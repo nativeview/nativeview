@@ -1,7 +1,7 @@
 //! Store-backed, zero-allocation declarative keyboard shortcut registry and packed rules.
 //!
 //! [`PackedShortcutRule`] (`2 × u32`) is the canonical wire & hot-path representation shared by:
-//! - [`ShortcutRegistry::resolve`] (UI dispatch in `nve-ui`), and
+//! - [`ShortcutRegistry::resolve`] (UI dispatch in `nativeview-ui`), and
 //! - `WebEventState::matches_prevent_default_shortcut` (synchronous Web `preventDefault()`).
 
 use crate::bindings::MAX_SHORTCUT_BINDINGS;
@@ -30,7 +30,7 @@ pub enum KeyTrigger {
 
 /// Whether a shortcut may fire while focus is inside an editable text control.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum ShortcutInputPolicy {
     /// Suppress shortcut while focus is inside a text input / textarea / contenteditable (default).
     #[default]

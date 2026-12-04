@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-secure-store-android"
+rootProject.name = "nativeview-secure-store-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

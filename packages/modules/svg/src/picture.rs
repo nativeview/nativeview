@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::num::write_f32;
-use nve_abi::ColorRgba;
+use nativeview_abi::num::write_f32;
+use nativeview_abi::ColorRgba;
 
 use crate::flat::compute_svg_content_hash;
 use crate::path_parser::MAX_SVG_COORD_ABS;
@@ -223,7 +223,7 @@ fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut Stri
             out.push('"');
         }
         Paint::CurrentColor { alpha } => {
-            out.push_str("var(--nve-svg-tint,#000)\"");
+            out.push_str("var(--nv-svg-tint,#000)\"");
             if alpha < 255 {
                 out.push(' ');
                 out.push_str(opacity_attr);
@@ -236,7 +236,7 @@ fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut Stri
 }
 
 /// Writes one `<path .../>` element (nothing for an empty path) preserving `Paint::CurrentColor`
-/// as `var(--nve-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
+/// as `var(--nv-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
 pub(crate) fn write_shape_paints_into(
     cmds: impl IntoIterator<Item = VectorPathCmd>,
     fill: Option<Paint>,
@@ -382,7 +382,7 @@ impl SvgPicture {
     }
 
     /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as
-    /// `var(--nve-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
+    /// `var(--nv-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
     pub fn write_svg_children_current_color_into(&self, out: &mut String) {
         for shape in self.shapes.iter() {
             write_shape_paints_into(

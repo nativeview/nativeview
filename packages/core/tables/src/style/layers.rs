@@ -1,8 +1,8 @@
-//! Core style-layer bitmasks and pure typed helpers shared across `nve-tables`, `nve-dioxus`,
+//! Core style-layer bitmasks and pure typed helpers shared across `nativeview-tables`, `nativeview-dioxus`,
 //! and UI accessibility/audit passes (zero runtime CSS string parsing).
 
-use nve_abi::Dimension;
-use nve_store::{Length, NodeId, NodeStore, Rgba};
+use nativeview_abi::Dimension;
+use nativeview_store::{Length, NodeId, NodeStore, Rgba};
 
 use crate::tables::Typography;
 
@@ -43,7 +43,7 @@ pub fn effective_text_color(store: &NodeStore, id: NodeId) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::ChangeSet;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn dim_to_length_converts_all_variants() {

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-codec` (`ByteWriter`/`ByteReader` + `#[derive(NveCodec)]`).
+//! Criterion micro-benchmarks for `nativeview-codec` (`ByteWriter`/`ByteReader` + `#[derive(NvCodec)]`).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,17 +8,17 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion, Throughput};
-    use nve_codec::{ByteReader, ByteWriter, NveCodec, NveDecode, NveEncode, SliceWriter};
+    use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode, SliceWriter};
 
     #[repr(u8)]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
     enum BenchKind {
         Click = 1,
         Input = 2,
         Scroll = 3,
     }
 
-    #[derive(Debug, Clone, PartialEq, NveCodec)]
+    #[derive(Debug, Clone, PartialEq, NvCodec)]
     struct BenchRecord {
         kind: BenchKind,
         seq: u64,
@@ -118,7 +118,7 @@ mod native {
         g_batch.finish();
 
         // String & byte-slice throughput benchmark (64 strings + 4 KiB blob).
-        let strings: Vec<&str> = (0..64).map(|_| "nve-codec-utf8-throughput-sample").collect();
+        let strings: Vec<&str> = (0..64).map(|_| "nv-codec-utf8-throughput-sample").collect();
         let blob = vec![0xABu8; 4096];
         let mut str_buf = ByteWriter::with_capacity(8192);
         str_buf.write_len(strings.len()).expect("len");

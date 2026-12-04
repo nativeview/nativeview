@@ -1,4 +1,4 @@
-//! Zero-allocation steady-state runtime tick (clean + dirty hook + steady-state NVE2) and
+//! Zero-allocation steady-state runtime tick (clean + dirty hook + steady-state NV02) and
 //! `scene_acquire`/`scene_release` verification with positive + cross-thread `CountingAlloc`
 //! isolation proofs.
 
@@ -8,23 +8,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nve_abi::{
-    FrameId, HostServiceId, InteractionEvent, NveBufferSlice, NveHostCallbacks, NveHostStatus,
-    NveRuntimeStatus, NveSizeConstraints, SurfaceId, ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME,
-    NVE_MEASURE_FLAG_DRY_RUN, NVE_MEASURE_FLAG_IDEAL, NVE_RUNTIME_ABI_VERSION,
-    NVE_RUNTIME_SCHEMA_HASH, SERVICE_WINDOW,
+use nativeview_abi::{
+    FrameId, HostServiceId, InteractionEvent, NvBufferSlice, NvHostCallbacks, NvHostStatus,
+    NvRuntimeStatus, NvSizeConstraints, SurfaceId, ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME,
+    NV_MEASURE_FLAG_DRY_RUN, NV_MEASURE_FLAG_IDEAL, NV_RUNTIME_ABI_VERSION,
+    NV_RUNTIME_SCHEMA_HASH, SERVICE_WINDOW,
 };
-use nve_tables::tables::{Interaction, Layout, Scroll, TextContent, Visual};
-use nve_engine::Viewport;
-use nve_runtime::{
+use nativeview_tables::tables::{Interaction, Layout, Scroll, TextContent, Visual};
+use nativeview_engine::Viewport;
+use nv_runtime::{
     AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, RuntimeError, SurfaceRuntime,
-    nve_runtime_get_interface,
+    nv_runtime_get_interface,
 };
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, Transaction};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, Transaction};
 
-nve_test_support::install_counting_allocator!();
-use nve_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
 
 #[test]
 fn counting_alloc_positive_and_thread_isolation_probe() {
@@ -73,7 +73,7 @@ fn counting_alloc_positive_and_thread_isolation_probe() {
     );
 }
 
-fn build_sample_nve2_frame() -> (NodeStore, ChangeSet, Vec<u8>) {
+fn build_sample_nv02_frame() -> (NodeStore, ChangeSet, Vec<u8>) {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     {
@@ -93,7 +93,7 @@ fn build_sample_nve2_frame() -> (NodeStore, ChangeSet, Vec<u8>) {
             .listen(InteractionEvent::Press);
 
         let label = tx.create();
-        tx.edit::<TextContent>(label).text("Hello NveRuntime");
+        tx.edit::<TextContent>(label).text("Hello NvRuntime");
 
         tx.set_children(card, &[label]);
         tx.set_children(scroller, &[card]);
@@ -107,8 +107,8 @@ fn build_sample_nve2_frame() -> (NodeStore, ChangeSet, Vec<u8>) {
 }
 
 #[test]
-fn steady_state_clean_and_dirty_nve2_ticks_are_zero_alloc() {
-    let (mut src_store, mut changes, initial_frame) = build_sample_nve2_frame();
+fn steady_state_clean_and_dirty_nv02_ticks_are_zero_alloc() {
+    let (mut src_store, mut changes, initial_frame) = build_sample_nv02_frame();
     let mut rt = RuntimeBuilder::new()
         .surface_id(SurfaceId::ROOT)
         .viewport(Viewport {
@@ -118,7 +118,7 @@ fn steady_state_clean_and_dirty_nve2_ticks_are_zero_alloc() {
         })
         .build();
 
-    rt.submit_nve2(&initial_frame).expect("submit initial NVE2");
+    rt.submit_nv02(&initial_frame).expect("submit initial NV02");
     assert_eq!(
         rt.metrics().expect("metrics").wire_bytes_rx,
         initial_frame.len() as u64
@@ -130,7 +130,7 @@ fn steady_state_clean_and_dirty_nve2_ticks_are_zero_alloc() {
     assert_eq!(hit, Some(card_id));
     {
         let g = rt.acquire_scene().expect("warm acquire");
-        assert_eq!(g.view().schema_hash, NVE_RUNTIME_SCHEMA_HASH);
+        assert_eq!(g.view().schema_hash, NV_RUNTIME_SCHEMA_HASH);
         assert!(g.view().node_capacity >= 4);
     }
 
@@ -150,7 +150,7 @@ fn steady_state_clean_and_dirty_nve2_ticks_are_zero_alloc() {
         "steady-state clean tick + hit_test + scene_acquire must perform 0 heap allocations"
     );
 
-    // 2. Pre-encode two alternating delta NVE2 frames mutating Visual opacity (even WITH Scroll
+    // 2. Pre-encode two alternating delta NV02 frames mutating Visual opacity (even WITH Scroll
     //    present so `reconcile_scroll_offsets` runs on every commit!).
     let mut enc = WireEncoder::default();
     let mut dummy = Vec::new();
@@ -173,21 +173,21 @@ fn steady_state_clean_and_dirty_nve2_ticks_are_zero_alloc() {
     enc.encode(&src_store, &changes, &mut delta_b);
 
     // Warm one delta submit so scratch buffers reach steady-state capacity.
-    rt.submit_nve2(&delta_a).expect("warm delta A");
-    rt.submit_nve2(&delta_b).expect("warm delta B");
+    rt.submit_nv02(&delta_a).expect("warm delta A");
+    rt.submit_nv02(&delta_b).expect("warm delta B");
     let rx_before = rt.metrics().expect("metrics before").wire_bytes_rx;
 
-    let (_, dirty_nve2_allocs) = count_allocs(|| {
+    let (_, dirty_nv02_allocs) = count_allocs(|| {
         for i in 0..32 {
             let payload = if i % 2 == 0 { &delta_a } else { &delta_b };
-            rt.submit_nve2(payload).expect("steady-state dirty submit_nve2");
+            rt.submit_nv02(payload).expect("steady-state dirty submit_nv02");
             let g = rt.acquire_scene().expect("acquire after submit");
             assert_eq!(g.view().dirty_count, 1);
         }
     });
     assert_eq!(
-        dirty_nve2_allocs, 0,
-        "steady-state dirty submit_nve2 + scroll reconcile + publish_scene must perform 0 allocs"
+        dirty_nv02_allocs, 0,
+        "steady-state dirty submit_nv02 + scroll reconcile + publish_scene must perform 0 allocs"
     );
     let rx_after = rt.metrics().expect("metrics after").wire_bytes_rx;
     assert_eq!(
@@ -256,7 +256,7 @@ impl RuntimeApp for DirectTestApp {
 
 #[test]
 fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scene_busy() {
-    let (store, changes, _) = build_sample_nve2_frame();
+    let (store, changes, _) = build_sample_nv02_frame();
     let calls = Arc::new(AtomicUsize::new(0));
     let animate_layout = Arc::new(AtomicBool::new(true));
     let mut rt = RuntimeBuilder::new()
@@ -284,7 +284,7 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
     {
         let guard = rt.acquire_scene().expect("acquire 1");
         let v = guard.view();
-        assert_eq!(v.schema_hash, NVE_RUNTIME_SCHEMA_HASH);
+        assert_eq!(v.schema_hash, NV_RUNTIME_SCHEMA_HASH);
         assert_eq!(v.frame_id, 1);
         assert!(v.node_capacity >= 5);
         // SAFETY: `guard` holds the reader lock and `node_capacity >= 5`.
@@ -296,7 +296,7 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
         assert_eq!(row3.child_len, 1);
 
         // Actual `SceneBusy` enforcement: attempting a write while `guard` is held MUST fail!
-        let api_ptr = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+        let api_ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
         // SAFETY: Static vtable for matching ABI version.
         let api = unsafe { *api_ptr };
         let handle = (&rt as *const SurfaceRuntime)
@@ -305,10 +305,10 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
         let mut changed = 0u32;
         // SAFETY: Valid live `SurfaceRuntime` on owner thread while `guard` holds scene read lock.
         let busy_rc = unsafe { (api.tick)(handle, 0.016, &mut changed) };
-        assert_eq!(busy_rc, NveRuntimeStatus::Busy.as_i32());
+        assert_eq!(busy_rc, NvRuntimeStatus::Busy.as_i32());
         // SAFETY: Valid live `SurfaceRuntime` on owner thread while `guard` holds scene read lock.
         let vp_rc = unsafe { (api.set_viewport)(handle, 500.0, 400.0, 1.0) };
-        assert_eq!(vp_rc, NveRuntimeStatus::Busy.as_i32());
+        assert_eq!(vp_rc, NvRuntimeStatus::Busy.as_i32());
     }
 
     // Tick 2: app is clean, ONLY hook mutates card width (220 -> 180) and Visual opacity (0.85 -> 0.5).
@@ -338,7 +338,7 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
         let rect4 = unsafe { *v.rects.add(4) };
         assert_eq!(rect4.width, 180.0, "stretched label follows the card width");
 
-        // Published `NveTableView` for `Visual` must report dirty_count >= 1!
+        // Published `NvTableView` for `Visual` must report dirty_count >= 1!
         // SAFETY: `guard` holds the reader lock for `table_count` views.
         let tables = unsafe { std::slice::from_raw_parts(v.tables, v.table_count as usize) };
         let visual_view = tables
@@ -347,7 +347,7 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
             .expect("Visual table published");
         assert!(
             visual_view.dirty_count >= 1 && !visual_view.dirty_owners.is_null(),
-            "FrameTickHook Visual edit must populate NveTableView::dirty_owners"
+            "FrameTickHook Visual edit must populate NvTableView::dirty_owners"
         );
     }
 
@@ -367,11 +367,11 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
         "steady-state dirty Visual FrameTickHook + commit + scroll reconcile + publish_scene must perform 0 allocs"
     );
 
-    // Reject `submit_nve2` while an app is attached.
+    // Reject `submit_nv02` while an app is attached.
     assert_eq!(
-        rt.submit_nve2(&[1, 2, 3]),
+        rt.submit_nv02(&[1, 2, 3]),
         Err(RuntimeError::InvalidArg(
-            "cannot submit NVE2 wire frames while an app is attached"
+            "cannot submit NV02 wire frames while an app is attached"
         ))
     );
 }
@@ -383,7 +383,7 @@ fn idle_frame_tick_hook_surface_runtime_tick_allocates_zero() {
         fn is_active(&self) -> bool {
             false
         }
-        fn tick(&mut self, _tx: &mut nve_store::Transaction<'_>, _dt_s: f32) -> bool {
+        fn tick(&mut self, _tx: &mut nativeview_store::Transaction<'_>, _dt_s: f32) -> bool {
             false
         }
     }
@@ -405,7 +405,7 @@ struct HostBoundDirectApp {
     store: NodeStore,
     changes: ChangeSet,
     dirty: bool,
-    host: Option<NveHostCallbacks>,
+    host: Option<NvHostCallbacks>,
     dispatched_batches: usize,
 }
 
@@ -432,7 +432,7 @@ impl RuntimeApp for HostBoundDirectApp {
         Some(&mut self.store)
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.host = callbacks;
     }
 
@@ -449,7 +449,7 @@ unsafe extern "C" fn noop_host_invoke(
     _service_id: u32,
     _method_id: u32,
     _request_id: u64,
-    _request: NveBufferSlice,
+    _request: NvBufferSlice,
     _out_buf: *mut u8,
     _out_cap: usize,
     out_len: *mut usize,
@@ -458,7 +458,7 @@ unsafe extern "C" fn noop_host_invoke(
         // SAFETY: Test stub writes 0 length.
         unsafe { *out_len = 0 };
     }
-    NveHostStatus::Ok.as_i32()
+    NvHostStatus::Ok.as_i32()
 }
 
 #[test]
@@ -467,12 +467,12 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
     let (_, probe) = count_allocs(|| black_box(Vec::<u8>::with_capacity(64)));
     assert!(probe >= 1, "CountingAlloc positive probe must observe >= 1 allocation");
 
-    let (store, changes, _) = build_sample_nve2_frame();
-    let app_host_slot: Arc<std::sync::Mutex<Option<NveHostCallbacks>>> =
+    let (store, changes, _) = build_sample_nv02_frame();
+    let app_host_slot: Arc<std::sync::Mutex<Option<NvHostCallbacks>>> =
         Arc::new(std::sync::Mutex::new(None));
     struct CapturingApp {
         inner: HostBoundDirectApp,
-        slot: Arc<std::sync::Mutex<Option<NveHostCallbacks>>>,
+        slot: Arc<std::sync::Mutex<Option<NvHostCallbacks>>>,
     }
     impl RuntimeApp for CapturingApp {
         fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
@@ -490,7 +490,7 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
             self.inner.direct_store_mut()
         }
-        fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
             *self.slot.lock().expect("slot lock") = callbacks;
             self.inner.bind_host(callbacks);
         }
@@ -516,7 +516,7 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
             slot: Arc::clone(&app_host_slot),
         }))
         .build();
-    rt.set_host_callbacks(Some(NveHostCallbacks {
+    rt.set_host_callbacks(Some(NvHostCallbacks {
         host_ctx: std::ptr::null_mut(),
         invoke: Some(noop_host_invoke),
         channel_publish: None,
@@ -529,34 +529,34 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         .expect("warm push");
     assert!(!rt.tick(1.0 / 60.0).expect("warm drain tick"));
     let probes = [
-        (NveSizeConstraints::loose(320.0, 240.0), NVE_MEASURE_FLAG_DRY_RUN),
+        (NvSizeConstraints::loose(320.0, 240.0), NV_MEASURE_FLAG_DRY_RUN),
         (
-            NveSizeConstraints {
+            NvSizeConstraints {
                 min_w: 160.0,
                 min_h: 90.0,
                 max_w: 160.0,
                 max_h: 90.0,
             },
-            NVE_MEASURE_FLAG_DRY_RUN,
+            NV_MEASURE_FLAG_DRY_RUN,
         ),
         (
-            NveSizeConstraints {
+            NvSizeConstraints {
                 min_w: 120.0,
                 min_h: 40.0,
                 max_w: 280.0,
                 max_h: 160.0,
             },
-            NVE_MEASURE_FLAG_DRY_RUN,
+            NV_MEASURE_FLAG_DRY_RUN,
         ),
-        (NveSizeConstraints::loose(400.0, 300.0), NVE_MEASURE_FLAG_DRY_RUN),
+        (NvSizeConstraints::loose(400.0, 300.0), NV_MEASURE_FLAG_DRY_RUN),
         (
-            NveSizeConstraints {
+            NvSizeConstraints {
                 min_w: 100.0,
                 min_h: 40.0,
                 max_w: 100.0,
                 max_h: 40.0,
             },
-            NVE_MEASURE_FLAG_DRY_RUN | NVE_MEASURE_FLAG_IDEAL,
+            NV_MEASURE_FLAG_DRY_RUN | NV_MEASURE_FLAG_IDEAL,
         ),
     ];
     for &(c, flags) in &probes {
@@ -572,7 +572,7 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
             let m = rt
                 .measure_surface(c, flags)
                 .expect("steady-state varying measure_surface");
-            if (flags & NVE_MEASURE_FLAG_IDEAL) != 0 {
+            if (flags & NV_MEASURE_FLAG_IDEAL) != 0 {
                 assert!(m.width >= 200.0 && m.height >= 80.0);
             } else if c.min_w == 160.0 && c.max_w == 160.0 {
                 assert_eq!((m.width, m.height), (160.0, 90.0));
@@ -609,13 +609,13 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
                     SERVICE_WINDOW,
                     METHOD_WINDOW_REQUEST_FRAME,
                     i,
-                    NveBufferSlice::EMPTY,
+                    NvBufferSlice::EMPTY,
                     std::ptr::null_mut(),
                     0,
                     &mut out_len,
                 )
             };
-            assert_eq!(rc, NveHostStatus::Ok.as_i32());
+            assert_eq!(rc, NvHostStatus::Ok.as_i32());
         }
     });
     assert_eq!(

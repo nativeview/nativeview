@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-clipboard-web` Direct-FFI shadow buffer dispatch.
+//! Criterion micro-benchmark for `nativeview-clipboard-web` Direct-FFI shadow buffer dispatch.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,10 +9,10 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::SurfaceToken;
-    use nve_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
-    use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient};
-    use nve_clipboard_web::WebClipboard;
+    use nativeview_abi::SurfaceToken;
+    use nativeview_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
+    use nativeview_clipboard::{box_clipboard_host_ops, DirectClipboardClient};
+    use nativeview_clipboard_web::WebClipboard;
 
     fn bench_web_clipboard(c: &mut Criterion) {
         let clip = Arc::new(WebClipboard::headless());

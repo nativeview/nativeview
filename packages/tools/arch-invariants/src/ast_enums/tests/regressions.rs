@@ -307,18 +307,18 @@ fn use_as_type_alias_sdk_alias_and_cross_crate_same_name_mirror() {
 
     // Reproduces exact `snapshot.rs` <-> `apply.rs` cross-crate `FlexDirection` mirror.
     let snapshot_rs = r#"
-        pub fn layout_snapshot_of(dir: nve_tables::tables::FlexDirection) -> nve_abi::FlexDirection {
+        pub fn layout_snapshot_of(dir: nativeview_tables::tables::FlexDirection) -> nativeview_abi::FlexDirection {
             match dir {
-                nve_tables::tables::FlexDirection::Column => nve_abi::FlexDirection::Column,
-                nve_tables::tables::FlexDirection::Row => nve_abi::FlexDirection::Row,
-                nve_tables::tables::FlexDirection::ColumnReverse => nve_abi::FlexDirection::ColumnReverse,
-                nve_tables::tables::FlexDirection::RowReverse => nve_abi::FlexDirection::RowReverse,
+                nativeview_tables::tables::FlexDirection::Column => nativeview_abi::FlexDirection::Column,
+                nativeview_tables::tables::FlexDirection::Row => nativeview_abi::FlexDirection::Row,
+                nativeview_tables::tables::FlexDirection::ColumnReverse => nativeview_abi::FlexDirection::ColumnReverse,
+                nativeview_tables::tables::FlexDirection::RowReverse => nativeview_abi::FlexDirection::RowReverse,
             }
         }
     "#;
     let apply_rs = r#"
-        use nve_abi::FlexDirection;
-        use nve_tables::tables::FlexDirection as TableFlexDir;
+        use nativeview_abi::FlexDirection;
+        use nativeview_tables::tables::FlexDirection as TableFlexDir;
         pub fn apply_dir(dir: FlexDirection) -> TableFlexDir {
             match dir {
                 FlexDirection::Column => TableFlexDir::Column,
@@ -329,8 +329,8 @@ fn use_as_type_alias_sdk_alias_and_cross_crate_same_name_mirror() {
         }
     "#;
     let dups = scan_with_crates(&[
-        ("snapshot.rs", snapshot_rs, Some("nve_backend_headless")),
-        ("apply.rs", apply_rs, Some("nve_dioxus")),
+        ("snapshot.rs", snapshot_rs, Some("nativeview_backend_headless")),
+        ("apply.rs", apply_rs, Some("nativeview_dioxus")),
     ]);
     assert_eq!(dups.len(), 1, "cross-crate FlexDirection mirror must be caught: {dups:?}");
     assert_eq!(dups[0].kind, DuplicateKind::Mirrored);
@@ -593,7 +593,7 @@ fn converters_hardening_and_zero_legacy_tables_double_report() {
     );
     assert!(
         violations.iter().any(|v| v.reason.contains("`fn secret_internal_convert`")),
-        "unnamed internal NVE->NVE enum converter must be caught: {violations:?}"
+        "unnamed internal NV->NV enum converter must be caught: {violations:?}"
     );
     assert!(
         !violations.iter().any(|v| v.reason.contains("`fn map_sdk`")),
@@ -626,7 +626,7 @@ fn converters_hardening_and_zero_legacy_tables_double_report() {
 #[test]
 fn tagged_union_variant_injection_from_allowed_but_unrelated_and_unit_rejected() {
     let src = r#"
-        use nve_tables::SystemColor as Sys;
+        use nativeview_tables::SystemColor as Sys;
         pub enum SystemColor { None, Accent }
         pub enum Unrelated { A, B }
         pub enum Adaptive { Fixed(u32), SysRole { role: Sys } }

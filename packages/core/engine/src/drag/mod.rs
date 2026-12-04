@@ -7,17 +7,17 @@ pub use contributor::{DragPayloadContributor, DragPayloadRegistry};
 
 use std::collections::VecDeque;
 
-use nve_abi::{
+use nativeview_abi::{
     DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, NodeId,
     MAX_DRAG_FILES,
 };
-use nve_tables::tables::{DragAcceptMask, DropEffect};
+use nativeview_tables::tables::{DragAcceptMask, DropEffect};
 
 /// Hard cap on live sandboxed browser `File` handles retained in [`DroppedFileLru`].
 pub const MAX_DROPPED_FILES: usize = MAX_DRAG_FILES;
 
 /// Internal MIME token stamped onto `DataTransfer` during in-app HTML5 drags.
-pub const NVE_INTERNAL_DRAG_MIME: &str = "application/x-nve-drag";
+pub const NV_INTERNAL_DRAG_MIME: &str = "application/x-nv-drag";
 
 /// Canonical W3C `DataTransfer.dropEffect` keyword.
 #[inline]
@@ -120,7 +120,7 @@ pub fn resolve_matched_drop_effect(
 ///
 /// Guarantees:
 /// - Rejected targets (`resolved_effect == DropEffect::None`, e.g. trusted `effectAllowed == "none"`)
-///   produce zero entered targets (preventing `[data-nve-drag-over]` flicker and spurious `DragEnter`)
+///   produce zero entered targets (preventing `[data-nv-drag-over]` flicker and spurious `DragEnter`)
 ///   while cleanly exiting any previously entered targets.
 /// - External OS sessions are cleared whenever the resulting entered chain is empty.
 pub fn plan_drag_hover_transition(
@@ -365,7 +365,7 @@ pub fn data_transfer_matches_accept(
             if accept.contains(DragAcceptMask::URI_LIST) {
                 return true;
             }
-        } else if ty.eq_ignore_ascii_case(NVE_INTERNAL_DRAG_MIME) {
+        } else if ty.eq_ignore_ascii_case(NV_INTERNAL_DRAG_MIME) {
             if accept.contains(DragAcceptMask::INTERNAL) {
                 return true;
             }

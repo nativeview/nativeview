@@ -2,11 +2,11 @@ plugins {
     id("com.android.library") version "8.8.2"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.modules.adaptivepaint"
+    namespace = "io.github.nativeview.modules.adaptivepaint"
     compileSdk = 36
 
     defaultConfig {
@@ -28,5 +28,5 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
+    api("io.github.nativeview:nativeview-host-java")
 }

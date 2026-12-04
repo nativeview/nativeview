@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveTextInputApple",
+    name: "NativeViewTextInputApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveTextInputApple", targets: ["NveTextInputApple"]),
-        .library(name: "NveTextInputSwiftUI", targets: ["NveTextInputSwiftUI"]),
+        .library(name: "NativeViewTextInputApple", targets: ["NativeViewTextInputApple"]),
+        .library(name: "NativeViewTextInputSwiftUI", targets: ["NativeViewTextInputSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,41 +15,41 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveTextInputApple",
+            name: "NativeViewTextInputApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveTextInputApple"
+            path: "apple/Sources/NativeViewTextInputApple"
         ),
         .target(
-            name: "NveTextInputSwiftUI",
+            name: "NativeViewTextInputSwiftUI",
             dependencies: [
-                "NveTextInputApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewTextInputApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveTextInputSwiftUI"
+            path: "swiftui/Sources/NativeViewTextInputSwiftUI"
         ),
         .testTarget(
-            name: "NveTextInputAppleTests",
+            name: "NativeViewTextInputAppleTests",
             dependencies: [
-                "NveTextInputApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewTextInputApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveTextInputAppleTests"
+            path: "apple/Tests/NativeViewTextInputAppleTests"
         ),
         .testTarget(
-            name: "NveTextInputSwiftUITests",
+            name: "NativeViewTextInputSwiftUITests",
             dependencies: [
-                "NveTextInputSwiftUI",
-                "NveTextInputApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
+                "NativeViewTextInputSwiftUI",
+                "NativeViewTextInputApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
             ],
-            path: "swiftui/Tests/NveTextInputSwiftUITests"
+            path: "swiftui/Tests/NativeViewTextInputSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

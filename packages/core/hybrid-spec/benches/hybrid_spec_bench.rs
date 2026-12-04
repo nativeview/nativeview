@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-hybrid-spec`:
+//! Criterion micro-benchmarks for `nativeview-hybrid-spec`:
 //! - `parse_hybrid_mod` (direct `TokenStream` / `ItemMod` proc-macro hot path)
 //! - `parse_hybrid_rust_spec` (bounded-stack file parser path)
 //! - `generate_hybrid_rust_body` (Rust emitter hot path)
@@ -12,11 +12,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_hybrid_spec::{generate_hybrid_rust_body, parse_hybrid_mod, parse_hybrid_rust_spec};
+    use nativeview_hybrid_spec::{generate_hybrid_rust_body, parse_hybrid_mod, parse_hybrid_rust_spec};
 
     const SAMPLE_MOD: &str = r#"
     pub mod ffi {
-        #[nve_hybrid_enum]
+        #[nv_hybrid_enum]
         #[repr(u8)]
         pub enum ColorScheme {
             Light = 1,
@@ -24,7 +24,7 @@ mod native {
             System = 3,
         }
 
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         #[repr(C)]
         pub struct ThemeSnapshot {
             pub scheme: ColorScheme,
@@ -33,21 +33,21 @@ mod native {
             pub accent_rgba: u32,
         }
 
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct Entry {
             pub key: String,
             pub value: Vec<u8>,
             pub note: Option<String>,
         }
 
-        #[nve_hybrid_module(name = "Vault", binding = "direct", impl = "host", interface_id = 0x2601)]
+        #[nv_hybrid_module(name = "Vault", binding = "direct", impl = "host", interface_id = 0x2601)]
         pub trait VaultSpec {
             #[batchable]
-            fn put(&self, entry: Entry) -> Result<(), NveModStatus>;
+            fn put(&self, entry: Entry) -> Result<(), NvModStatus>;
             #[batchable]
-            fn get(&self, key: String) -> Result<Option<Entry>, NveModStatus>;
-            fn theme(&self) -> Result<ThemeSnapshot, NveModStatus>;
-            async fn sync_now(&self) -> Result<u32, NveModStatus>;
+            fn get(&self, key: String) -> Result<Option<Entry>, NvModStatus>;
+            fn theme(&self) -> Result<ThemeSnapshot, NvModStatus>;
+            async fn sync_now(&self) -> Result<u32, NvModStatus>;
             #[event(retained)]
             fn on_theme_changed(&self, snapshot: ThemeSnapshot);
         }
@@ -55,9 +55,9 @@ mod native {
     "#;
 
     const SAMPLE_FILE: &str = r#"
-    #[nve_hybrid_spec(namespace = "bench_vault")]
+    #[nativeview_hybrid_spec(namespace = "bench_vault")]
     pub mod ffi {
-        #[nve_hybrid_enum]
+        #[nv_hybrid_enum]
         #[repr(u8)]
         pub enum ColorScheme {
             Light = 1,
@@ -65,7 +65,7 @@ mod native {
             System = 3,
         }
 
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         #[repr(C)]
         pub struct ThemeSnapshot {
             pub scheme: ColorScheme,
@@ -74,21 +74,21 @@ mod native {
             pub accent_rgba: u32,
         }
 
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct Entry {
             pub key: String,
             pub value: Vec<u8>,
             pub note: Option<String>,
         }
 
-        #[nve_hybrid_module(name = "Vault", binding = "direct", impl = "host", interface_id = 0x2601)]
+        #[nv_hybrid_module(name = "Vault", binding = "direct", impl = "host", interface_id = 0x2601)]
         pub trait VaultSpec {
             #[batchable]
-            fn put(&self, entry: Entry) -> Result<(), NveModStatus>;
+            fn put(&self, entry: Entry) -> Result<(), NvModStatus>;
             #[batchable]
-            fn get(&self, key: String) -> Result<Option<Entry>, NveModStatus>;
-            fn theme(&self) -> Result<ThemeSnapshot, NveModStatus>;
-            async fn sync_now(&self) -> Result<u32, NveModStatus>;
+            fn get(&self, key: String) -> Result<Option<Entry>, NvModStatus>;
+            fn theme(&self) -> Result<ThemeSnapshot, NvModStatus>;
+            async fn sync_now(&self) -> Result<u32, NvModStatus>;
             #[event(retained)]
             fn on_theme_changed(&self, snapshot: ThemeSnapshot);
         }

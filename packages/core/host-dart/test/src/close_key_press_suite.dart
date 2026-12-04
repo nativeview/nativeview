@@ -1,4 +1,4 @@
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-http-web` (`FetchConfig::build_url`,
+//! Criterion micro-benchmarks for `nativeview-http-web` (`FetchConfig::build_url`,
 //! `FetchConfig::build_url_into`, `CredentialsMode::as_js_str`, `BrowserClock::now_ms`).
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_http_web::{BrowserClock, CredentialsMode, FetchConfig};
-    use nve_query::Clock;
+    use nativeview_http_web::{BrowserClock, CredentialsMode, FetchConfig};
+    use nativeview_query::Clock;
 
     fn bench_http_web(c: &mut Criterion) {
         let mut g = c.benchmark_group("http_web");

@@ -1,14 +1,14 @@
-//! Wire-level encoding, hostile/corrupt `NVE2` bit-pattern totality, 64-bit single-word dirty
+//! Wire-level encoding, hostile/corrupt `NV02` bit-pattern totality, 64-bit single-word dirty
 //! deltas, and `pack_table` boundary invariant tests (split from `table_packing_tests.rs` to stay
 //! under `[INV:max-650-lines]`).
 
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
 
-use nve_abi::table::{effect, pack_table, FieldKind, OptEncoding, PackInput, PackKind, NO_VAL_WORD};
+use nativeview_abi::table::{effect, pack_table, FieldKind, OptEncoding, PackInput, PackKind, NO_VAL_WORD};
 
 use crate::wire::{WireDecoder, WireEncoder};
 use crate::{
-    word_flags, ChangeSet, GridLine, Length, NodeId, NodeStore, NveTable, Rgba, WordEnum,
+    word_flags, ChangeSet, GridLine, Length, NodeId, NodeStore, NvTable, Rgba, WordEnum,
 };
 
 fn commit_tx(tx: crate::Transaction<'_>) -> ChangeSet {
@@ -37,8 +37,8 @@ word_flags! {
 #[test]
 fn special_floats_wide_opt_transitions_and_64bit_single_word_dirty_delta() {
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.packing.wide_specials", storage = "sparse", flags = "publish")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.packing.wide_specials", storage = "sparse", flags = "publish")]
     struct WideSpecials {
         #[effect(paint)]
         wf32: Option<f32>,
@@ -127,7 +127,7 @@ fn special_floats_wide_opt_transitions_and_64bit_single_word_dirty_delta() {
         );
     }
 
-    // Single-word low-only and high-only 64-bit dirty mask + incremental NVE2 delta.
+    // Single-word low-only and high-only 64-bit dirty mask + incremental NV02 delta.
     let u64_word = WideSpecials::U64V.word as u32;
     let base: u64 = 0x1122_3344_5566_7788;
     let lo_changed: u64 = 0x1122_3344_AABB_CCDD;
@@ -182,7 +182,7 @@ fn special_floats_wide_opt_transitions_and_64bit_single_word_dirty_delta() {
 }
 
 #[test]
-fn untrusted_nve2_corrupt_raw_word_bits_decode_totally_without_panicking() {
+fn untrusted_nv02_corrupt_raw_word_bits_decode_totally_without_panicking() {
     #[repr(u8)]
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, WordEnum)]
     enum Bi {
@@ -192,8 +192,8 @@ fn untrusted_nve2_corrupt_raw_word_bits_decode_totally_without_panicking() {
     }
 
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.packing.corrupt", storage = "sparse", flags = "publish")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.packing.corrupt", storage = "sparse", flags = "publish")]
     struct CorruptTarget {
         #[effect(paint)]
         req_enum: WireTri,
@@ -236,7 +236,7 @@ fn untrusted_nve2_corrupt_raw_word_bits_decode_totally_without_panicking() {
         commit_tx(rtx);
     }
 
-    // Build a synthetic hostile 4-byte-aligned NVE2 Op::Patch frame setting ALL words to `0xFFFF_FFFF`.
+    // Build a synthetic hostile 4-byte-aligned NV02 Op::Patch frame setting ALL words to `0xFFFF_FFFF`.
     let word_count = CorruptTarget::DESC.words();
     let full_mask = if word_count == 32 {
         u32::MAX

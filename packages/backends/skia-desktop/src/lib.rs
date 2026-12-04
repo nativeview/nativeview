@@ -1,7 +1,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Reusable, module-free Skia desktop windowing, GPU swapchain presentation, input/IME/scroll/drag
 //! routing, 2-tier WebSocket hot reload, and Frame-0 persistence runtime (`winit` +
-//! `nve-backend-skia`).
+//! `nativeview-backend-skia`).
 
 pub mod a11y;
 pub mod app;
@@ -37,15 +37,15 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nve_abi::{
-    ColorRgba, FrameId, NveIntrinsicSize, NveSizeConstraints, SurfaceId, ValidatedEvents,
+use nativeview_abi::{
+    ColorRgba, FrameId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
-use nve_backend_skia::gpu::GpuBackendKind;
-use nve_backend_skia::PixelBuffer;
-use nve_engine::loader::LoaderError;
-use nve_engine::{BackendError, Frame0Miss, PersistenceError};
-use nve_interop::AppPresence;
-use nve_layout::{DynLayoutEngine, TaffyStoreLayout};
+use nativeview_backend_skia::gpu::GpuBackendKind;
+use nativeview_backend_skia::PixelBuffer;
+use nativeview_engine::loader::LoaderError;
+use nativeview_engine::{BackendError, Frame0Miss, PersistenceError};
+use nativeview_interop::AppPresence;
+use nativeview_layout::{DynLayoutEngine, TaffyStoreLayout};
 
 pub use a11y::{
     char_index_to_byte_offset, is_a11y_target_reachable, A11yAction, A11yEventOutcome,
@@ -62,7 +62,7 @@ pub use hot_app_slot::HotAppSlot;
 pub use hot_reload_client::HotReloadClient;
 pub use macos_bundle::{detect_macos_bundle, parse_presence_str, BundleDefaults};
 pub use multi_window::{HostWakeEvent, SurfaceWindow};
-pub use nve_wire::PairConnectConfig;
+pub use nativeview_wire::PairConnectConfig;
 pub use session::{
     new_shell_skia_replica_with_layout, DesktopSession, OffscreenMode, ShellSkiaBackend,
 };
@@ -89,9 +89,9 @@ pub enum DesktopHostError {
 impl fmt::Display for DesktopHostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Loader(err) => write!(f, "failed to load NVE app cdylib: {err}"),
+            Self::Loader(err) => write!(f, "failed to load NV app cdylib: {err}"),
             Self::Backend(err) => write!(f, "render backend error: {err}"),
-            Self::Frame0(err) => write!(f, "frame0.nve2 error: {err}"),
+            Self::Frame0(err) => write!(f, "frame0.nv02 error: {err}"),
             Self::Persistence(err) => write!(f, "persistence error: {err}"),
             Self::Io(err) => write!(f, "I/O error: {err}"),
             Self::Pairing(msg) => write!(f, "live pairing error: {msg}"),
@@ -176,7 +176,7 @@ impl LayoutEngineChoice {
     }
 }
 
-/// Configuration for the live desktop preview window and optional Frame-0 `frame0.nve2` cache.
+/// Configuration for the live desktop preview window and optional Frame-0 `frame0.nv02` cache.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesktopPreviewOptions {
     pub title: String,
@@ -216,7 +216,7 @@ impl Default for DesktopPreviewOptions {
     }
 }
 
-/// Runtime interface for an NVE app hosted inside [`DesktopSession`].
+/// Runtime interface for an NV app hosted inside [`DesktopSession`].
 pub trait DesktopApp {
     fn generation(&self) -> u64;
     fn render(&mut self, frame_id: FrameId) -> &[u8];
@@ -226,7 +226,7 @@ pub trait DesktopApp {
     fn take_close_request(&mut self) -> bool {
         false
     }
-    /// Forwards one binary `NVE_HOT_PATCH` frame to the app's `NveDevApi::apply_hot_patch`.
+    /// Forwards one binary `NV_HOT_PATCH` frame to the app's `NvDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
     fn reload(
         &mut self,
@@ -234,13 +234,13 @@ pub trait DesktopApp {
         surface_id: SurfaceId,
     ) -> Result<u64, DesktopHostError>;
 
-    fn measure_surface(&mut self, _constraints: NveSizeConstraints) -> Option<NveIntrinsicSize> {
+    fn measure_surface(&mut self, _constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
         None
     }
 
     fn reload_from_module(
         &mut self,
-        _new_module: &nve_engine::NveAppModule,
+        _new_module: &nativeview_engine::NvAppModule,
     ) -> Result<u64, DesktopHostError> {
         Ok(self.generation())
     }
@@ -275,8 +275,8 @@ pub trait DesktopApp {
         0
     }
 
-    fn direct_surface_token(&self) -> nve_abi::SurfaceToken {
-        nve_abi::SurfaceToken::NULL
+    fn direct_surface_token(&self) -> nativeview_abi::SurfaceToken {
+        nativeview_abi::SurfaceToken::NULL
     }
 
     fn install_wake_callback(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
@@ -382,7 +382,7 @@ pub fn run_paired_desktop_preview_with_bridge(
     host.run()
 }
 
-/// Headlessly connects to a remote `nve pair` server using [`MinimalDesktopHostBridge`],
+/// Headlessly connects to a remote `nv pair` server using [`MinimalDesktopHostBridge`],
 /// rasterizes Frame 1 to PNG or `P6` PPM, and disconnects cleanly.
 pub fn render_paired_headless_screenshot(
     pair_config: PairConnectConfig,
@@ -397,7 +397,7 @@ pub fn render_paired_headless_screenshot(
     )
 }
 
-/// Headlessly connects to a remote `nve pair` server using `host_bridge`, rasterizes Frame 1 to
+/// Headlessly connects to a remote `nv pair` server using `host_bridge`, rasterizes Frame 1 to
 /// PNG or `P6` PPM, and disconnects cleanly.
 pub fn render_paired_headless_screenshot_with_bridge(
     pair_config: PairConnectConfig,

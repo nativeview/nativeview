@@ -9,11 +9,11 @@
 use core::fmt;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Not};
 
-use nve_abi::ReprEnum;
-use nve_engine::{LayoutRect, Viewport};
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
-    Display, Isolation, Layout as NveLayout, Position, TextContent, Visual, is_translucent_opacity,
+use nativeview_abi::ReprEnum;
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
+    Display, Isolation, Layout as NvLayout, Position, TextContent, Visual, is_translucent_opacity,
 };
 
 use crate::scene::{StackingStyleSource, ZOrder};
@@ -50,7 +50,7 @@ impl InspectorFlags {
     /// The inspector toggle shortcut every host binds (devtools convention): `F12`, or
     /// `Cmd/Ctrl+Shift+I` (by key or physical `KeyI`), without `Alt`.
     #[inline]
-    pub fn is_toggle_shortcut(key: &str, code: &str, modifiers: nve_abi::EventFlags) -> bool {
+    pub fn is_toggle_shortcut(key: &str, code: &str, modifiers: nativeview_abi::EventFlags) -> bool {
         let command = modifiers.meta() || modifiers.ctrl();
         !modifiers.alt()
             && ((key == "F12" && !command)
@@ -313,8 +313,8 @@ pub fn resolve_fallback_box_edges(
     border_box: LayoutRect,
 ) -> ResolvedBoxEdges {
     let mut edges = ResolvedBoxEdges::default();
-    if let Some(l) = store.try_row::<NveLayout>(id) {
-        let px = |len: nve_store::Length| {
+    if let Some(l) = store.try_row::<NvLayout>(id) {
+        let px = |len: nativeview_store::Length| {
             if len.is_points() {
                 let v = len.value();
                 if v.is_finite() { v } else { 0.0 }

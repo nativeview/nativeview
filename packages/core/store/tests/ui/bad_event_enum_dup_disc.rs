@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::EventEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::EventEnum)]
 #[repr(u8)]
 enum DupDiscEvent {
     A = 0,

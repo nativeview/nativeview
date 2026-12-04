@@ -1,6 +1,6 @@
-name: nve_progress_flutter
+name: nativeview_progress_flutter
 description: >-
-  Flutter nve.progress module leaf: NveProgressTablePainter painting determinate, indeterminate,
+  Flutter nv.progress module leaf: NvProgressTablePainter painting determinate, indeterminate,
   and timer-interval progress bars via dart:ui Canvas and the generated ProgressTable mirror.
 version: 0.1.0
 publish_to: none
@@ -12,15 +12,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
-  nve_progress_dart:
+  nativeview_progress_dart:
     path: ../dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

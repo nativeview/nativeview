@@ -2,8 +2,8 @@
 //! color-agnostic reuse, GPU-canvas bypass, pixel parity against direct `MaskFilter::blur`,
 //! fallback conditions, entry/byte cap eviction, and memory-pressure trimming.
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 use skia_safe::{surfaces, BlurStyle, ClipOp, Color, MaskFilter, Paint, PaintStyle, RRect, Rect};
 
 use super::renderer_cache::{SkiaRendererCaches, MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES};

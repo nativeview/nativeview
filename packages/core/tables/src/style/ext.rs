@@ -1,12 +1,12 @@
 //! Ergonomic style & layout builder extension ([`StylePatchExt`]) directly on
-//! [`nve_store::RowPatch`] (and any wrapper exposing [`StylePatchExt::row_patch_mut`]).
+//! [`nativeview_store::RowPatch`] (and any wrapper exposing [`StylePatchExt::row_patch_mut`]).
 //!
 //! Every method writes typed masked word ops directly targeting core `tables::*` rows (`Layout`,
 //! `Visual`, `Typography`, `Transform`, `Interaction`, `GridLayout`, `GridItem`) with zero
 //! intermediate patch structs or codecs.
 
-use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nve_store::{Length, ResourceId, Rgba, RowPatch};
+use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_store::{Length, ResourceId, Rgba, RowPatch};
 
 use crate::style_layers::dim_to_length;
 use crate::interaction::CursorKind;

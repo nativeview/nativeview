@@ -1,5 +1,5 @@
 {
-  "name": "nve-rn-kit-example",
+  "name": "nativeview-rn-kit-example",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@nativeview/embed-card": "file:../../../target/embed-card-rn-pkg",
-    "@nve/react-native": "file:..",
+    "@nativeview/react-native": "file:..",
     "react": "19.3.0",
     "react-native": "0.88.1"
   },

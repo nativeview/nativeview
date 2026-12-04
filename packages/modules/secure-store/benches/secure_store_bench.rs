@@ -1,6 +1,6 @@
 //! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
 //! (`DirectSecureStoreClient`), and fenced Zero-Waste Wire (`WireSecureStoreClient` +
-//! `dispatch_secure_store_wire`) for `nve-secure-store`.
+//! `dispatch_secure_store_wire`) for `nativeview-secure-store`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -12,12 +12,12 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-    use nve_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
-    use nve_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
-    use nve_secure_store::{
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
+    use nativeview_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
+    use nativeview_secure_store::{
         box_secure_store_backend_host_ops, validate_key, DirectSecureStoreClient,
         SecureStoreBackend,
     };
@@ -54,21 +54,21 @@ mod native {
 
     impl GeneratedSecureStoreBackend for GenAdapter {
         #[inline]
-        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
-            validate_key(service, account).map_err(NveModStatus::from)?;
-            self.0.get(service, account).map_err(NveModStatus::from)
+        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
+            validate_key(service, account).map_err(NvModStatus::from)?;
+            self.0.get(service, account).map_err(NvModStatus::from)
         }
         #[inline]
-        fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
-            validate_key(service, account).map_err(NveModStatus::from)?;
+        fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
+            validate_key(service, account).map_err(NvModStatus::from)?;
             self.0
                 .set(service, account, secret)
-                .map_err(NveModStatus::from)
+                .map_err(NvModStatus::from)
         }
         #[inline]
-        fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
-            validate_key(service, account).map_err(NveModStatus::from)?;
-            self.0.delete(service, account).map_err(NveModStatus::from)
+        fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
+            validate_key(service, account).map_err(NvModStatus::from)?;
+            self.0.delete(service, account).map_err(NvModStatus::from)
         }
     }
 
@@ -116,7 +116,7 @@ mod native {
             b.iter(|| {
                 black_box(
                     cached
-                        .delete(black_box("app.nve"), black_box("token"))
+                        .delete(black_box("app.nv"), black_box("token"))
                         .expect("delete"),
                 )
             });
@@ -124,14 +124,14 @@ mod native {
         g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn SecureStoreBackend>().expect("slot");
-                black_box(svc.delete(black_box("app.nve"), black_box("token")).expect("delete"))
+                black_box(svc.delete(black_box("app.nv"), black_box("token")).expect("delete"))
             });
         });
         g.bench_function("direct_c_abi", |b| {
             b.iter(|| {
                 black_box(
                     direct
-                        .delete(black_box("app.nve"), black_box("token"))
+                        .delete(black_box("app.nv"), black_box("token"))
                         .expect("delete"),
                 )
             });
@@ -139,7 +139,7 @@ mod native {
         g.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
                 black_box(
-                    wire.delete(black_box("app.nve"), black_box("token"))
+                    wire.delete(black_box("app.nv"), black_box("token"))
                         .expect("delete"),
                 )
             });
@@ -151,7 +151,7 @@ mod native {
             b.iter(|| {
                 cached
                     .set(
-                        black_box("app.nve"),
+                        black_box("app.nv"),
                         black_box("token"),
                         black_box(b"s3cr3t-jwt"),
                     )
@@ -163,7 +163,7 @@ mod native {
             b.iter(|| {
                 let svc = slots.get::<dyn SecureStoreBackend>().expect("slot");
                 svc.set(
-                    black_box("app.nve"),
+                    black_box("app.nv"),
                     black_box("token"),
                     black_box(b"s3cr3t-jwt"),
                 )
@@ -175,7 +175,7 @@ mod native {
             b.iter(|| {
                 direct
                     .set(
-                        black_box("app.nve"),
+                        black_box("app.nv"),
                         black_box("token"),
                         black_box(b"s3cr3t-jwt"),
                     )
@@ -186,7 +186,7 @@ mod native {
         g2.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
                 wire.set(
-                    black_box("app.nve"),
+                    black_box("app.nv"),
                     black_box("token"),
                     black_box(b"s3cr3t-jwt"),
                 )

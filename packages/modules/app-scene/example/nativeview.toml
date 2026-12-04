@@ -1,0 +1,20 @@
+[app]
+name = "NV App Scene Demo"
+id = "io.github.nativeview.appscene.demo"
+executable = "NvAppSceneDemo"
+presence = "adaptive"
+multi_scene = true
+pip = true
+
+[app.shell]
+android = "compose"
+
+[web]
+root = "web"
+index = "index.html"
+
+[web.extension]
+name = "NV App Scene Demo"
+popup = "popup.html"
+service_worker = "background.js"
+assets = ["popup.js"]

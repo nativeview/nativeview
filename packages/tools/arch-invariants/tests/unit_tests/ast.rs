@@ -94,8 +94,8 @@ fn unit_syn_ast_checks_positive_and_negative() {
     let dups = ast_enums::scan_duplicate_enum_match_arms(&[("backends/skia.rs", backend_src, &ast_bk)]);
     assert_eq!(dups.len(), 1, "expected 1 mirrored fwd/rev from fingerprint scanner: {dups:?}");
 
-    let abi_a = syn::parse_file("#[derive(NveAbi)] #[nve_abi(size = 32)] #[repr(C)] pub struct NveNodeRow { pub x: u32 }\n#[repr(C)] pub struct NveApi { pub f: usize }").unwrap();
-    let abi_b = syn::parse_file("const _: () = { assert!(size_of::<NveApi>() == 8); assert!(align_of::<NveApi>() == 8); assert!(offset_of!(NveApi, f) == 0); };").unwrap();
+    let abi_a = syn::parse_file("#[derive(NvAbi)] #[nativeview_abi(size = 32)] #[repr(C)] pub struct NvNodeRow { pub x: u32 }\n#[repr(C)] pub struct NvApi { pub f: usize }").unwrap();
+    let abi_b = syn::parse_file("const _: () = { assert!(size_of::<NvApi>() == 8); assert!(align_of::<NvApi>() == 8); assert!(offset_of!(NvApi, f) == 0); };").unwrap();
     let store_a = syn::parse_file("#[repr(C)] pub struct NodeRow { pub x: u32 }\nconst _: () = { assert!(size_of::<NodeRow>() == 32); };").unwrap();
     let v_abi = ast_layout::scan_repr_c_abi_locks(
         &[("abi/a.rs".into(), &abi_a), ("abi/b.rs".into(), &abi_b)],
@@ -104,9 +104,9 @@ fn unit_syn_ast_checks_positive_and_negative() {
     assert_eq!(
         v_abi.len(),
         1,
-        "only missing NveEvent should fail: {v_abi:?}"
+        "only missing NvEvent should fail: {v_abi:?}"
     );
-    assert!(v_abi[0].reason.contains("`NveEvent`"));
+    assert!(v_abi[0].reason.contains("`NvEvent`"));
 
     assert!(hygiene::detect_personal_endpoint_or_path("/Users/alice/dev", false).is_some());
     assert!(hygiene::detect_personal_endpoint_or_path("https://box.tail.ts.net", false).is_some());
@@ -123,9 +123,9 @@ fn unit_syn_ast_checks_positive_and_negative() {
     );
     assert_eq!(
         hygiene::is_banned_legacy_persistence_path(
-            "cxx/nve-fabric-bridge/include/nve_snapshot.hpp"
+            "cxx/nv-fabric-bridge/include/nv_snapshot.hpp"
         ),
-        Some("nve_snapshot")
+        Some("nv_snapshot")
     );
     assert_eq!(
         hygiene::is_banned_legacy_persistence_path("hosts/skia-shell/src/window/instant_boot.rs"),
@@ -144,7 +144,7 @@ fn unit_syn_ast_checks_positive_and_negative() {
         Some("/reloc/")
     );
     assert_eq!(
-        hygiene::is_banned_legacy_persistence_path("cxx/nve-fabric-bridge/include/RELOC.hpp"),
+        hygiene::is_banned_legacy_persistence_path("cxx/nv-fabric-bridge/include/RELOC.hpp"),
         Some("/reloc/")
     );
     assert_eq!(
@@ -195,14 +195,14 @@ fn unit_syn_ast_checks_positive_and_negative() {
         ],
         "packages": [
             {{
-                "id": "path+file:///repo/packages/core/engine#0.1.0", "name": "nve-engine", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/engine#0.1.0", "name": "nativeview-engine", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/engine/Cargo.toml", "targets": {t_eng}, "features": {{}},
                 "dependencies": [
                     {{"name": "helper-crate", "req": "^0.1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/core/dioxus#0.1.0", "name": "nve-dioxus", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/dioxus#0.1.0", "name": "nativeview-dioxus", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/dioxus/Cargo.toml", "targets": {t_dx}, "features": {{}},
                 "dependencies": [
                     {{"name": "subsecond", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
@@ -250,8 +250,8 @@ fn unit_syn_ast_checks_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_eng = lib_target("nve_engine", "/repo/packages/core/engine"),
-        t_dx = lib_target("nve_dioxus", "/repo/packages/core/dioxus"),
+        t_eng = lib_target("nativeview_engine", "/repo/packages/core/engine"),
+        t_dx = lib_target("nativeview_dioxus", "/repo/packages/core/dioxus"),
         t_hlp = lib_target("helper_crate", "/cargo/helper-crate"),
         t_sub = lib_target("subsecond", "/cargo/subsecond"),
         t_mm = lib_target("memmap2", "/cargo/memmap2"),
@@ -260,11 +260,11 @@ fn unit_syn_ast_checks_positive_and_negative() {
     let mm_v = dag::check_no_memmap2_dep(&mm_graph);
     assert!(
         mm_v.iter()
-            .any(|v| v.snippet == "nve-engine -> helper-crate -> memmap2"),
+            .any(|v| v.snippet == "nativeview-engine -> helper-crate -> memmap2"),
         "transitive memmap2 in packages/core/engine must fail check_no_memmap2_dep: {mm_v:?}"
     );
     assert!(
-        !mm_v.iter().any(|v| v.snippet.contains("nve-dioxus")),
+        !mm_v.iter().any(|v| v.snippet.contains("nativeview-dioxus")),
         "transitive subsecond -> memmap2 in packages/core/dioxus must not false-positive: {mm_v:?}"
     );
     assert!(bench::check_bench_not_stub("fn main() {}").is_some());

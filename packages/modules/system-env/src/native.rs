@@ -1,7 +1,7 @@
 //! Native OS system theme & locale backends backed by the canonical per-OS C/ObjC cores
-//! (`NveSystemEnvAppleCore`, `nve_system_env_win_core`, `nve_system_env_linux_core`).
+//! (`NativeViewSystemEnvAppleCore`, `nv_system_env_win_core`, `nv_system_env_linux_core`).
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use crate::{LocaleSnapshot, SystemEnvBackend, ThemeSnapshot};
 
@@ -9,7 +9,7 @@ use crate::{LocaleSnapshot, SystemEnvBackend, ThemeSnapshot};
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 ))]
 use crate::{ColorScheme, ContrastLevel};
 
@@ -17,7 +17,7 @@ pub use crate::parse::{parse_linux_text_scale, parse_locale_tag};
 #[cfg(all(
     not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
     not(target_arch = "wasm32"),
-    not(all(target_os = "linux", nve_linux_gio))
+    not(all(target_os = "linux", nv_linux_gio))
 ))]
 use crate::parse::parse_positive_scale_env;
 
@@ -45,7 +45,7 @@ impl SystemEnvBackend for NativeSystemEnv {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 ))]
 #[repr(C)]
 #[derive(Default)]
@@ -63,7 +63,7 @@ struct CoreRawTheme {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 ))]
 fn theme_from_core(raw: CoreRawTheme) -> ThemeSnapshot {
     ThemeSnapshot {
@@ -85,7 +85,7 @@ fn theme_from_core(raw: CoreRawTheme) -> ThemeSnapshot {
     }
 }
 
-#[cfg(any(target_os = "windows", all(target_os = "linux", nve_linux_gio)))]
+#[cfg(any(target_os = "windows", all(target_os = "linux", nv_linux_gio)))]
 unsafe extern "C" fn raw_tag_locale_cb(
     ctx: *mut std::ffi::c_void,
     raw_tag: *const u8,
@@ -123,7 +123,7 @@ unsafe extern "C" fn raw_tag_locale_cb(
 mod platform {
     use std::ffi::c_void;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{LocaleSnapshot, TextDirection, ThemeSnapshot};
 
@@ -144,8 +144,8 @@ mod platform {
     );
 
     unsafe extern "C" {
-        fn nve_system_env_apple_rs_get_theme(out_theme: *mut CoreRawTheme);
-        fn nve_system_env_apple_rs_get_locale(cb: AppleLocaleCb, ctx: *mut c_void);
+        fn nv_system_env_apple_rs_get_theme(out_theme: *mut CoreRawTheme);
+        fn nv_system_env_apple_rs_get_locale(cb: AppleLocaleCb, ctx: *mut c_void);
     }
 
     fn decode_utf8(ptr: *const u8, len: usize, fallback: &str) -> String {
@@ -191,8 +191,8 @@ mod platform {
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
         let mut raw = CoreRawTheme::default();
-        // SAFETY: `&mut raw` is a valid aligned `CoreRawTheme` out-pointer matching `NveSystemEnvAppleTheme`.
-        unsafe { nve_system_env_apple_rs_get_theme(&mut raw) };
+        // SAFETY: `&mut raw` is a valid aligned `CoreRawTheme` out-pointer matching `NvSystemEnvAppleTheme`.
+        unsafe { nv_system_env_apple_rs_get_theme(&mut raw) };
         Ok(theme_from_core(raw))
     }
 
@@ -200,7 +200,7 @@ mod platform {
         let mut out = LocaleSnapshot::default();
         // SAFETY: `&mut out` lives for the entire synchronous C callback invocation.
         unsafe {
-            nve_system_env_apple_rs_get_locale(
+            nv_system_env_apple_rs_get_locale(
                 apple_locale_cb,
                 (&mut out as *mut LocaleSnapshot).cast(),
             );
@@ -213,7 +213,7 @@ mod platform {
 mod platform {
     use std::ffi::c_void;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{LocaleSnapshot, ThemeSnapshot};
 
@@ -229,18 +229,18 @@ mod platform {
     );
 
     unsafe extern "C" {
-        fn nve_system_env_win_rs_get_theme(
+        fn nv_system_env_win_rs_get_theme(
             owner_hwnd: *mut c_void,
             fallback_dpi: u32,
             out_theme: *mut CoreRawTheme,
         );
-        fn nve_system_env_win_rs_get_locale(cb: WinLocaleCb, ctx: *mut c_void);
+        fn nv_system_env_win_rs_get_locale(cb: WinLocaleCb, ctx: *mut c_void);
     }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
         let mut raw = CoreRawTheme::default();
-        // SAFETY: `&mut raw` is a valid out-pointer matching `NveSystemEnvWinTheme`.
-        unsafe { nve_system_env_win_rs_get_theme(std::ptr::null_mut(), 96, &mut raw) };
+        // SAFETY: `&mut raw` is a valid out-pointer matching `NvSystemEnvWinTheme`.
+        unsafe { nv_system_env_win_rs_get_theme(std::ptr::null_mut(), 96, &mut raw) };
         Ok(theme_from_core(raw))
     }
 
@@ -248,7 +248,7 @@ mod platform {
         let mut out = LocaleSnapshot::default();
         // SAFETY: `&mut out` lives for the entire synchronous C callback invocation.
         unsafe {
-            nve_system_env_win_rs_get_locale(
+            nv_system_env_win_rs_get_locale(
                 raw_tag_locale_cb,
                 (&mut out as *mut LocaleSnapshot).cast(),
             );
@@ -257,11 +257,11 @@ mod platform {
     }
 }
 
-#[cfg(all(target_os = "linux", nve_linux_gio))]
+#[cfg(all(target_os = "linux", nv_linux_gio))]
 mod platform {
     use std::ffi::c_void;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{LocaleSnapshot, ThemeSnapshot};
 
@@ -277,14 +277,14 @@ mod platform {
     );
 
     unsafe extern "C" {
-        fn nve_system_env_linux_rs_get_theme(scale_factor: f64, out_theme: *mut CoreRawTheme);
-        fn nve_system_env_linux_rs_get_locale(cb: LinuxLocaleCb, ctx: *mut c_void);
+        fn nv_system_env_linux_rs_get_theme(scale_factor: f64, out_theme: *mut CoreRawTheme);
+        fn nv_system_env_linux_rs_get_locale(cb: LinuxLocaleCb, ctx: *mut c_void);
     }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
         let mut raw = CoreRawTheme::default();
-        // SAFETY: `&mut raw` is a valid out-pointer matching `NveSystemEnvLinuxTheme`.
-        unsafe { nve_system_env_linux_rs_get_theme(1.0, &mut raw) };
+        // SAFETY: `&mut raw` is a valid out-pointer matching `NvSystemEnvLinuxTheme`.
+        unsafe { nv_system_env_linux_rs_get_theme(1.0, &mut raw) };
         Ok(theme_from_core(raw))
     }
 
@@ -292,7 +292,7 @@ mod platform {
         let mut out = LocaleSnapshot::default();
         // SAFETY: `&mut out` lives for the entire synchronous C callback invocation.
         unsafe {
-            nve_system_env_linux_rs_get_locale(
+            nv_system_env_linux_rs_get_locale(
                 raw_tag_locale_cb,
                 (&mut out as *mut LocaleSnapshot).cast(),
             );
@@ -304,10 +304,10 @@ mod platform {
 #[cfg(all(
     not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
     not(target_arch = "wasm32"),
-    not(all(target_os = "linux", nve_linux_gio))
+    not(all(target_os = "linux", nv_linux_gio))
 ))]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot};
 
@@ -333,9 +333,9 @@ mod platform {
                 .windows(4)
                 .any(|w| w.eq_ignore_ascii_case(b"dark"))
         });
-        let env_nve = std::env::var("NVE_TEXT_SCALE").ok();
+        let env_nv = std::env::var("NV_TEXT_SCALE").ok();
         let env_gtk = std::env::var("GTK_TEXT_SCALE").ok();
-        let font_scale_x1000 = parse_positive_scale_env(env_nve.as_deref())
+        let font_scale_x1000 = parse_positive_scale_env(env_nv.as_deref())
             .or_else(|| parse_positive_scale_env(env_gtk.as_deref()))
             .unwrap_or_else(|| {
                 let settings_ini = read_gtk_settings_ini();
@@ -368,7 +368,7 @@ mod platform {
 
 #[cfg(target_arch = "wasm32")]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{LocaleSnapshot, ThemeSnapshot};
 

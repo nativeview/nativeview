@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveSwiftUI",
+    name: "NativeViewSwiftUI",
     platforms: [
         .iOS(.v16),
         .macOS(.v13),
@@ -12,36 +12,36 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "NveSwiftUI",
-            targets: ["NveSwiftUI"]
+            name: "NativeViewSwiftUI",
+            targets: ["NativeViewSwiftUI"]
         ),
     ],
     dependencies: [
-        // Static host runtime + the generated C ABI (`nve codegen abi`), shared by every Apple host.
+        // Static host runtime + the generated C ABI (`nv codegen abi`), shared by every Apple host.
         .package(path: "../../core/host-swift"),
         // Shared Apple ARC Objective-C core (CoreText typography).
         .package(path: "../apple"),
     ],
     targets: [
         .target(
-            name: "NveSwiftUI",
+            name: "NativeViewSwiftUI",
             dependencies: [
-                .product(name: "NveAppleCore", package: "apple"),
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                .product(name: "NativeViewAppleCore", package: "apple"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "Sources/NveSwiftUI"
+            path: "Sources/NativeViewSwiftUI"
         ),
         .testTarget(
-            name: "NveSwiftUITests",
+            name: "NativeViewSwiftUITests",
             dependencies: [
-                "NveSwiftUI",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewSwiftUI",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "Tests/NveSwiftUITests"
+            path: "Tests/NativeViewSwiftUITests"
         ),
     ]
 )

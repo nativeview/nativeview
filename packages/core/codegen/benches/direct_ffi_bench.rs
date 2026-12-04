@@ -7,7 +7,7 @@
 //!    enum/bool validation!
 //! 3. **Zero-Waste `wire` (REAL generated `wire::Wire*Client` + `dispatch_*_wire`)** — compiled
 //!    `-C opt-level=3` from `direct_services.rs` over `ByteTransport`!
-//! 4. **Legacy `NveBinValue` / `NveHostCallbacks`** — framed `BinWriter` + `BinValueView` + `NveHostCallbacks::invoke`
+//! 4. **Legacy `NvBinValue` / `NvHostCallbacks`** — framed `BinWriter` + `BinValueView` + `NvHostCallbacks::invoke`
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -23,9 +23,9 @@ mod native {
     use std::time::{Duration, Instant, SystemTime};
 
     use criterion::{Criterion, criterion_group};
-    use nve_abi::{BinValueView, BinWriter, NveBufferSlice, NveHostCallbacks, NveHostStatus, NveModStatus};
-    use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
-    use nve_host_services::{
+    use nativeview_abi::{BinValueView, BinWriter, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvModStatus};
+    use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+    use nativeview_host_services::{
         SLOT_CLIPBOARD, ServiceHandle, ServiceSlot, ServiceSlotId, ServiceSlots,
     };
 
@@ -57,11 +57,11 @@ mod native {
     }
 
     trait BenchBackend: Send + Sync {
-        fn clear(&self) -> Result<(), NveModStatus>;
-        fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NveModStatus>;
-        fn write_text(&self, text: &str) -> Result<(), NveModStatus>;
-        fn current(&self) -> Result<ThemeSnapshot, NveModStatus>;
-        fn read_text(&self) -> Result<Option<String>, NveModStatus>;
+        fn clear(&self) -> Result<(), NvModStatus>;
+        fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NvModStatus>;
+        fn write_text(&self, text: &str) -> Result<(), NvModStatus>;
+        fn current(&self) -> Result<ThemeSnapshot, NvModStatus>;
+        fn read_text(&self) -> Result<Option<String>, NvModStatus>;
     }
 
     impl ServiceSlot for dyn BenchBackend {
@@ -75,26 +75,26 @@ mod native {
 
     impl BenchBackend for MemBackend {
         #[inline(never)]
-        fn clear(&self) -> Result<(), NveModStatus> {
+        fn clear(&self) -> Result<(), NvModStatus> {
             black_box(self.snap.pad);
             Ok(())
         }
         #[inline(never)]
-        fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NveModStatus> {
+        fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NvModStatus> {
             black_box(scheme as u8);
             Ok(())
         }
         #[inline(never)]
-        fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
+        fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
             black_box(text.len());
             Ok(())
         }
         #[inline(never)]
-        fn current(&self) -> Result<ThemeSnapshot, NveModStatus> {
+        fn current(&self) -> Result<ThemeSnapshot, NvModStatus> {
             Ok(black_box(self.snap))
         }
         #[inline(never)]
-        fn read_text(&self) -> Result<Option<String>, NveModStatus> {
+        fn read_text(&self) -> Result<Option<String>, NvModStatus> {
             Ok(Some(black_box(self.text).to_owned()))
         }
     }
@@ -108,26 +108,26 @@ use std::time::Instant;
 
 use direct_services::{
     ClipboardBackend, ColorScheme, DirectClipboardClient, DirectSystemThemeClient,
-    MotionPreference, NveModClipboardHostOps, NveModSystemThemeHostOps, SystemThemeBackend,
+    MotionPreference, NvModClipboardHostOps, NvModSystemThemeHostOps, SystemThemeBackend,
     ThemeSnapshot, box_clipboard_host_ops, box_system_theme_host_ops,
     wire::{
         WireClipboardClient, WireSystemThemeClient, dispatch_clipboard_wire,
         dispatch_system_theme_wire,
     },
 };
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken};
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken};
 
 struct BenchTheme {
     snap: ThemeSnapshot,
 }
 impl SystemThemeBackend for BenchTheme {
     #[inline(never)]
-    fn current(&self) -> Result<ThemeSnapshot, NveModStatus> {
+    fn current(&self) -> Result<ThemeSnapshot, NvModStatus> {
         Ok(black_box(self.snap))
     }
     #[inline(never)]
-    fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NveModStatus> {
+    fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NvModStatus> {
         black_box(scheme as u8);
         Ok(())
     }
@@ -138,25 +138,25 @@ struct BenchClip {
 }
 impl ClipboardBackend for BenchClip {
     #[inline(never)]
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         Ok(Some(black_box(self.text).to_owned()))
     }
     #[inline(never)]
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
         black_box(text.len());
         Ok(())
     }
     #[inline(never)]
-    fn read_bytes(&self, _mime: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn read_bytes(&self, _mime: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         Ok(None)
     }
     #[inline(never)]
-    fn write_bytes(&self, _mime: &str, data: &[u8]) -> Result<(), NveModStatus> {
+    fn write_bytes(&self, _mime: &str, data: &[u8]) -> Result<(), NvModStatus> {
         black_box(data.len());
         Ok(())
     }
     #[inline(never)]
-    fn clear(&self) -> Result<(), NveModStatus> {
+    fn clear(&self) -> Result<(), NvModStatus> {
         black_box(self.text.len());
         Ok(())
     }
@@ -176,9 +176,9 @@ impl ByteTransport for GeneratedWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID.raw() {
+        if service_id == direct_services::NV_MOD_SYSTEM_THEME_SERVICE_ID.raw() {
             dispatch_system_theme_wire(self.theme.as_ref(), method_id, req, on_reply)
-        } else if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID.raw() {
+        } else if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID.raw() {
             dispatch_clipboard_wire(self.clip.as_ref(), method_id, req, on_reply)
         } else {
             Err(TransportError::Unsupported)
@@ -191,8 +191,8 @@ impl ByteTransport for GeneratedWireTransport {
 }
 
 struct BenchState {
-    _owned_theme: OwnedHostOps<NveModSystemThemeHostOps>,
-    _owned_clip: OwnedHostOps<NveModClipboardHostOps>,
+    _owned_theme: OwnedHostOps<NvModSystemThemeHostOps>,
+    _owned_clip: OwnedHostOps<NvModClipboardHostOps>,
     direct_theme: DirectSystemThemeClient,
     direct_clip: DirectClipboardClient,
     wire_theme: WireSystemThemeClient<Arc<GeneratedWireTransport>>,
@@ -200,7 +200,7 @@ struct BenchState {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_bench_create() -> *mut c_void {
+pub extern "C" fn nv_bench_create() -> *mut c_void {
     let theme = Arc::new(BenchTheme {
         snap: ThemeSnapshot {
             scheme: ColorScheme::Dark,
@@ -234,14 +234,14 @@ pub extern "C" fn nve_bench_create() -> *mut c_void {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_bench_destroy(ptr: *mut c_void) {
+pub unsafe extern "C" fn nv_bench_destroy(ptr: *mut c_void) {
     if !ptr.is_null() {
         drop(unsafe { Box::from_raw(ptr.cast::<BenchState>()) });
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) -> u64 {
+pub unsafe extern "C" fn nv_bench_run(ptr: *mut c_void, op: u32, iters: u64) -> u64 {
     let st = unsafe { &*ptr.cast::<BenchState>() };
     let start = Instant::now();
     match op {
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
     impl LoadedGeneratedBench {
         fn build_and_load() -> Self {
             let dir = std::env::temp_dir().join(format!(
-                "nve_direct_ffi_bench_{}",
+                "nv_direct_ffi_bench_{}",
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&dir);
@@ -347,12 +347,12 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
             let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
             out.write_to_dir(&dir).expect("write generated Rust");
 
-            let (nve_abi_rlib, dep_dirs) = locate_nve_abi_for_bench();
+            let (nv_abi_rlib, dep_dirs) = locate_nv_abi_for_bench();
             let gen_rs = dir.join(&out.files[0].relative_path);
             let gen_rlib = dir.join("libdirect_services.rlib");
             run_rustc(
                 &dir,
-                &nve_abi_rlib,
+                &nv_abi_rlib,
                 &dep_dirs,
                 &[
                     "--crate-type=lib",
@@ -368,13 +368,13 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
             let harness_rs = dir.join("bench_cdylib.rs");
             std::fs::write(&harness_rs, GENERATED_BENCH_CDYLIB_SRC).expect("write bench cdylib");
             let cdylib = dir.join(format!(
-                "{}nve_direct_bench.{}",
+                "{}nv_direct_bench.{}",
                 std::env::consts::DLL_PREFIX,
                 std::env::consts::DLL_EXTENSION
             ));
             run_rustc(
                 &dir,
-                &nve_abi_rlib,
+                &nv_abi_rlib,
                 &dep_dirs,
                 &["--crate-type=cdylib", "-C", "opt-level=3", "-C", "lto=thin"],
                 &[("direct_services", gen_rlib.as_path())],
@@ -405,13 +405,13 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
 
             // SAFETY: Symbols match exact `#[unsafe(no_mangle)] extern "C"` signatures in `GENERATED_BENCH_CDYLIB_SRC`.
             let create: extern "C" fn() -> *mut c_void =
-                unsafe { core::mem::transmute(load_sym("nve_bench_create")) };
-            // SAFETY: Matches `nve_bench_destroy` signature.
+                unsafe { core::mem::transmute(load_sym("nv_bench_create")) };
+            // SAFETY: Matches `nv_bench_destroy` signature.
             let destroy: unsafe extern "C" fn(*mut c_void) =
-                unsafe { core::mem::transmute(load_sym("nve_bench_destroy")) };
-            // SAFETY: Matches `nve_bench_run` signature.
+                unsafe { core::mem::transmute(load_sym("nv_bench_destroy")) };
+            // SAFETY: Matches `nv_bench_run` signature.
             let run_fn: unsafe extern "C" fn(*mut c_void, u32, u64) -> u64 =
-                unsafe { core::mem::transmute(load_sym("nve_bench_run")) };
+                unsafe { core::mem::transmute(load_sym("nv_bench_run")) };
 
             let state = create();
             assert!(!state.is_null());
@@ -449,11 +449,11 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
         }
     }
 
-    fn locate_nve_abi_for_bench() -> (PathBuf, Vec<PathBuf>) {
-        black_box(nve_abi::NveValue::null());
+    fn locate_nv_abi_for_bench() -> (PathBuf, Vec<PathBuf>) {
+        black_box(nativeview_abi::NvValue::null());
         let exe = std::env::current_exe().expect("current_exe");
         let exe_dir = exe.parent().expect("exe parent");
-        let needle = b"nve_hybrid_free_bytes";
+        let needle = b"nv_hybrid_free_bytes";
         let scan = |dir: &Path| -> Vec<(SystemTime, PathBuf)> {
             std::fs::read_dir(dir)
                 .into_iter()
@@ -463,7 +463,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
                 .filter(|p| {
                     p.file_name()
                         .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("libnve_abi-") && n.ends_with(".rlib"))
+                        .is_some_and(|n| n.starts_with("libnativeview_abi-") && n.ends_with(".rlib"))
                 })
                 .filter(|p| {
                     std::fs::read(p)
@@ -488,7 +488,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
         let mut candidates = Vec::new();
         let mut dep_dirs = Vec::new();
         for pkg in std::fs::read_dir(build_root).into_iter().flatten().flatten() {
-            let is_abi = pkg.file_name() == "nve-abi";
+            let is_abi = pkg.file_name() == "nativeview-abi";
             for hash in std::fs::read_dir(pkg.path()).into_iter().flatten().flatten() {
                 let out = hash.path().join("out");
                 if !out.is_dir() {
@@ -503,13 +503,13 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
         let (_, best) = candidates
             .into_iter()
             .max_by_key(|(t, _)| *t)
-            .expect("wire-enabled libnve_abi-*.rlib");
+            .expect("wire-enabled libnativeview_abi-*.rlib");
         (best, dep_dirs)
     }
 
     fn run_rustc(
         work_dir: &Path,
-        nve_abi_rlib: &Path,
+        nv_abi_rlib: &Path,
         dep_dirs: &[PathBuf],
         args: &[&str],
         externs: &[(&str, &Path)],
@@ -522,7 +522,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
             cmd.arg("-L").arg(format!("dependency={}", d.display()));
         }
         cmd.arg("--extern")
-            .arg(format!("nve_abi={}", nve_abi_rlib.display()));
+            .arg(format!("nativeview_abi={}", nv_abi_rlib.display()));
         for (name, rlib) in externs {
             cmd.arg("--extern")
                 .arg(format!("{name}={}", rlib.display()));
@@ -542,13 +542,13 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
         );
     }
 
-    // ---- Tier 2b: Legacy `NveBinValue` / `NveHostCallbacks` ----
+    // ---- Tier 2b: Legacy `NvBinValue` / `NvHostCallbacks` ----
     unsafe extern "C" fn legacy_invoke(
         ctx: *mut c_void,
         _service_id: u32,
         method_id: u32,
         _request_id: u64,
-        request: NveBufferSlice,
+        request: NvBufferSlice,
         out_buf: *mut u8,
         out_cap: usize,
         out_len: *mut usize,
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
         let req = if request.len == 0 {
             &[][..]
         } else {
-            // SAFETY: caller provides a valid `NveBufferSlice` for the duration of `legacy_invoke`.
+            // SAFETY: caller provides a valid `NvBufferSlice` for the duration of `legacy_invoke`.
             unsafe { core::slice::from_raw_parts(request.ptr, request.len) }
         };
         let mut writer = BinWriter::with_capacity(64);
@@ -602,22 +602,22 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
                     writer.null();
                 }
             }
-            _ => return NveHostStatus::Unsupported as i32,
+            _ => return NvHostStatus::Unsupported as i32,
         }
         let resp = writer.finish().expect("bin writer");
         if resp.len() > out_cap {
-            return NveHostStatus::BufferTooSmall as i32;
+            return NvHostStatus::BufferTooSmall as i32;
         }
         // SAFETY: `resp.len() <= out_cap` and `out_buf`/`out_len` are valid non-overlapping outputs.
         unsafe {
             core::ptr::copy_nonoverlapping(resp.as_ptr(), out_buf, resp.len());
             *out_len = resp.len();
         }
-        NveHostStatus::Ok as i32
+        NvHostStatus::Ok as i32
     }
 
     #[inline]
-    fn invoke_legacy(cb: &NveHostCallbacks, method_id: u32, req: &[u8], out: &mut [u8]) -> usize {
+    fn invoke_legacy(cb: &NvHostCallbacks, method_id: u32, req: &[u8], out: &mut [u8]) -> usize {
         let mut out_len = 0usize;
         let invoke = cb.invoke.expect("legacy invoke fn");
         // SAFETY: `cb` points to the live `MemBackend` and `out` has capacity `out.len()`.
@@ -627,7 +627,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
                 SVC_ID,
                 method_id,
                 0,
-                NveBufferSlice::from_slice(req),
+                NvBufferSlice::from_slice(req),
                 out.as_mut_ptr(),
                 out.len(),
                 &mut out_len,
@@ -654,7 +654,7 @@ pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) ->
         let trait_arc: Arc<dyn BenchBackend> = Arc::clone(&backend) as Arc<dyn BenchBackend>;
         let slots = ServiceSlots::builder().set(trait_arc).build();
         let handle: ServiceHandle<dyn BenchBackend> = slots.handle().expect("slot handle");
-        let legacy_cb = NveHostCallbacks {
+        let legacy_cb = NvHostCallbacks {
             host_ctx: Arc::as_ptr(&backend).cast_mut().cast(),
             invoke: Some(legacy_invoke),
             channel_publish: None,

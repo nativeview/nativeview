@@ -1,13 +1,13 @@
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_shortcuts::{ActiveShortcuts, ShortcutBindings, Shortcuts};
-use nve_store::NveTable;
-use nve_tables::{FocusModality, LayoutDirection};
-use nve_ui::{
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_shortcuts::{ActiveShortcuts, ShortcutBindings, Shortcuts};
+use nativeview_store::NvTable;
+use nativeview_tables::{FocusModality, LayoutDirection};
+use nativeview_ui::{
     use_shortcut, Dialog, FocusScope, FocusableEntry, ModFlags, Orientation, PhysicalKeyCode,
     PlatformKeyStyle, RovingFocus, ShortcutHint, ShortcutInput, ShortcutProvider, ShortcutSpec,
     Theme, ThemeProvider,
@@ -48,11 +48,11 @@ fn ShortcutTestInner(mut dialog_open: Signal<bool>, open: bool) -> Element {
     }
 }
 
-fn find_by_test_id(store: &nve_store::NodeStore, tid: &str) -> Option<NodeId> {
+fn find_by_test_id(store: &nativeview_store::NodeStore, tid: &str) -> Option<NodeId> {
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
         if store
-            .try_row::<nve_tables::tables::DebugId>(id)
+            .try_row::<nativeview_tables::tables::DebugId>(id)
             .is_some_and(|d| d.test_id() == tid)
         {
             return Some(id);
@@ -307,19 +307,19 @@ fn ButtonStopPropApp() -> Element {
 #[component]
 fn ButtonStopPropInner() -> Element {
     use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, nve_ui::NamedShortcutKey::Enter),
+        ShortcutSpec::named(ModFlags::EMPTY, nativeview_ui::NamedShortcutKey::Enter),
         move || {
             ENTER_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
         },
     );
     use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, nve_ui::NamedShortcutKey::Space),
+        ShortcutSpec::named(ModFlags::EMPTY, nativeview_ui::NamedShortcutKey::Space),
         move || {
             ENTER_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
         },
     );
     rsx! {
-        nve_ui::Button {
+        nativeview_ui::Button {
             test_id: Some("stop-prop-btn".to_owned()),
             on_press: move |_| {
                 BTN_PRESS_HITS.fetch_add(1, Ordering::Relaxed);
@@ -331,7 +331,7 @@ fn ButtonStopPropInner() -> Element {
 
 #[test]
 fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
-    nve_tables::tables::register_core_tables();
+    nativeview_tables::tables::register_core_tables();
     BTN_PRESS_HITS.store(0, Ordering::Relaxed);
     ENTER_SHORTCUT_HITS.store(0, Ordering::Relaxed);
 

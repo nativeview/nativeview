@@ -3,7 +3,7 @@
 //! `> 512 B` heap-spill exact-1-allocation proofs.
 //!
 //! Compiles `direct_services.rs` -> `direct_services_hybrid.generated.rs` with `rustc -O` and
-//! executes a standalone binary that installs `nve_test_support`'s counting global allocator, so
+//! executes a standalone binary that installs `nativeview_test_support`'s counting global allocator, so
 //! measurements observe real optimized release codegen with zero test-harness allocator noise.
 
 mod common;
@@ -12,14 +12,14 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_alloc_guards_{tag}_{}",
+        "nv_direct_alloc_guards_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -39,15 +39,15 @@ use direct_services::{
         dispatch_system_theme_wire,
     },
 };
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
-use nve_test_support::count_allocs;
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 struct ZeroAllocTheme;
 impl SystemThemeBackend for ZeroAllocTheme {
-    fn current(&self) -> Result<ThemeSnapshot, NveModStatus> {
+    fn current(&self) -> Result<ThemeSnapshot, NvModStatus> {
         Ok(ThemeSnapshot {
             scheme: ColorScheme::Dark,
             high_contrast: true,
@@ -57,18 +57,18 @@ impl SystemThemeBackend for ZeroAllocTheme {
             font_scale: 1.5,
         })
     }
-    fn set_preferred_scheme(&self, _scheme: ColorScheme) -> Result<(), NveModStatus> {
+    fn set_preferred_scheme(&self, _scheme: ColorScheme) -> Result<(), NvModStatus> {
         Ok(())
     }
 }
 
 struct ZeroAllocClip;
 impl ClipboardBackend for ZeroAllocClip {
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> { Ok(None) }
-    fn write_text(&self, _text: &str) -> Result<(), NveModStatus> { Ok(()) }
-    fn read_bytes(&self, _mime: &str) -> Result<Option<Vec<u8>>, NveModStatus> { Ok(None) }
-    fn write_bytes(&self, _mime: &str, _data: &[u8]) -> Result<(), NveModStatus> { Ok(()) }
-    fn clear(&self) -> Result<(), NveModStatus> { Ok(()) }
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> { Ok(None) }
+    fn write_text(&self, _text: &str) -> Result<(), NvModStatus> { Ok(()) }
+    fn read_bytes(&self, _mime: &str) -> Result<Option<Vec<u8>>, NvModStatus> { Ok(None) }
+    fn write_bytes(&self, _mime: &str, _data: &[u8]) -> Result<(), NvModStatus> { Ok(()) }
+    fn clear(&self) -> Result<(), NvModStatus> { Ok(()) }
 }
 
 struct DirectDispatchTransport {
@@ -84,9 +84,9 @@ impl ByteTransport for DirectDispatchTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID.raw() {
+        if service_id == direct_services::NV_MOD_SYSTEM_THEME_SERVICE_ID.raw() {
             dispatch_system_theme_wire(&self.theme, method_id, req, on_reply)
-        } else if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID.raw() {
+        } else if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID.raw() {
             dispatch_clipboard_wire(&self.clip, method_id, req, on_reply)
         } else {
             Err(TransportError::Unsupported)
@@ -218,7 +218,7 @@ fn direct_ffi_and_zero_waste_wire_hot_paths_are_zero_alloc_with_exact_spill() {
         &["--crate-type=bin", "-C", "opt-level=2"],
         &[
             ("direct_services", rlib.as_path()),
-            ("nve_test_support", rustc.dependency_rlib("nve_test_support").as_path()),
+            ("nativeview_test_support", rustc.dependency_rlib("nativeview_test_support").as_path()),
         ],
         &main_rs,
         &exe,
@@ -247,11 +247,11 @@ use batch_services::{
         dispatch_note_vault_wire,
     },
 };
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{SurfaceId, SurfaceToken};
-use nve_test_support::count_allocs;
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{SurfaceId, SurfaceToken};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 struct ZeroAllocMenu;
 impl DesktopMenuBackend for ZeroAllocMenu {
@@ -290,9 +290,9 @@ impl ByteTransport for BatchDispatchTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id == batch_services::NVE_MOD_DESKTOP_MENU_SERVICE_ID.raw() {
+        if service_id == batch_services::NV_MOD_DESKTOP_MENU_SERVICE_ID.raw() {
             dispatch_desktop_menu_wire(&self.menu, method_id, req, on_reply)
-        } else if service_id == batch_services::NVE_MOD_NOTE_VAULT_SERVICE_ID.raw() {
+        } else if service_id == batch_services::NV_MOD_NOTE_VAULT_SERVICE_ID.raw() {
             dispatch_note_vault_wire(&self.vault, method_id, req, on_reply)
         } else {
             Err(TransportError::Unsupported)
@@ -479,7 +479,7 @@ fn direct_batch_hot_paths_are_zero_alloc_with_exact_spill() {
         &["--crate-type=bin", "-C", "opt-level=2"],
         &[
             ("batch_services", rlib.as_path()),
-            ("nve_test_support", rustc.dependency_rlib("nve_test_support").as_path()),
+            ("nativeview_test_support", rustc.dependency_rlib("nativeview_test_support").as_path()),
         ],
         &main_rs,
         &exe,

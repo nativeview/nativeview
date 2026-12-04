@@ -6,7 +6,7 @@
  * global `WebSocket`, global `fetch`) + local Chrome/Chromium `--headless=new`.
  *
  * Usage:
- *   node hosts/web-shell/e2e/run_e2e.mjs [--screenshot /tmp/nve_web_studio_e2e.png] [--rebuild] [--dev]
+ *   node hosts/web-shell/e2e/run_e2e.mjs [--screenshot /tmp/nv_web_studio_e2e.png] [--rebuild] [--dev]
  */
 
 import http from "node:http";
@@ -43,7 +43,7 @@ const MIME_TYPES = {
 };
 
 function parseArgs(argv) {
-  let screenshotPath = "/tmp/nve_web_studio_e2e.png";
+  let screenshotPath = "/tmp/nv_web_studio_e2e.png";
   let rebuild = false;
   let devBuild = false;
   for (let i = 0; i < argv.length; i++) {
@@ -83,7 +83,7 @@ function bundleFiles(bundle) {
   }
 }
 
-/** Bundles this run loads (only the selected suite's bundle under `NVE_E2E_ONLY`). */
+/** Bundles this run loads (only the selected suite's bundle under `NV_E2E_ONLY`). */
 function neededBundles() {
   return onlySuite() ? [onlySuite().bundle] : BUNDLES;
 }
@@ -91,13 +91,13 @@ function neededBundles() {
 /**
  * Every bundle (studio and counter included, which carry no test hook) installs the console panic
  * hook at instantiation: the wasm exports the `#[wasm_bindgen(start)]` entry and carries the hook's
- * `[NVE Web Panic]` prefix.
+ * `[NV Web Panic]` prefix.
  */
 function assertPanicHookInEveryBundle() {
   for (const bundle of neededBundles()) {
     const bytes = fs.readFileSync(bundleFiles(bundle).wasm);
     const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes)).map((e) => e.name);
-    if (!exports.includes("__wbindgen_start") || !bytes.includes("[NVE Web Panic]")) {
+    if (!exports.includes("__wbindgen_start") || !bytes.includes("[NV Web Panic]")) {
       throw new Error(`pkg/${bundle} does not install the panic hook at start (exports: ${exports.length})`);
     }
   }
@@ -127,7 +127,7 @@ function ensureWasmBuilt(rebuild, devBuild) {
 
 function findChromeBinary() {
   const candidates = [
-    process.env.NVE_CHROME_BIN,
+    process.env.NV_CHROME_BIN,
     process.env.CHROME_BIN,
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -152,7 +152,7 @@ function findChromeBinary() {
   }
 
   throw new Error(
-    "Chrome/Chromium binary not found. Set NVE_CHROME_BIN or install Google Chrome."
+    "Chrome/Chromium binary not found. Set NV_CHROME_BIN or install Google Chrome."
   );
 }
 
@@ -194,7 +194,7 @@ function startStaticServer(rootDir) {
 
 function launchHeadlessChrome(chromeBin) {
   return new Promise((resolve, reject) => {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nve-web-e2e-chrome-"));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-web-e2e-chrome-"));
     const args = [
       "--headless=new",
       "--remote-debugging-port=0",
@@ -384,7 +384,7 @@ async function waitForCondition(cdp, description, fnSource, timeoutMs = 15000) {
       viewportMode: document.querySelector('[data-testid="workspace-root"]')?.getAttribute('data-viewport-mode'),
       hasMobileTopBar: Boolean(document.querySelector('[data-testid="mobile-top-bar"]')),
       hasDesktopSidebar: Boolean(document.querySelector('[data-testid="desktop-sidebar"]')),
-      status: document.getElementById('nve-status')?.textContent,
+      status: document.getElementById('nv-status')?.textContent,
       text: document.getElementById('app')?.innerText?.slice(0, 400),
     }))()`
   ).catch(() => null);
@@ -492,27 +492,27 @@ function resolvePairArtifacts() {
   const libExt =
     process.platform === "darwin" ? "dylib" : process.platform === "win32" ? "dll" : "so";
 
-  const nveBin = path.join(targetDir, "debug", `nve${exeExt}`);
-  const kitchenSinkDylib = path.join(targetDir, "debug", `${libPrefix}nve_example_kitchen_sink.${libExt}`);
-  return { nveBin, kitchenSinkDylib };
+  const nvBin = path.join(targetDir, "debug", `nv${exeExt}`);
+  const kitchenSinkDylib = path.join(targetDir, "debug", `${libPrefix}nativeview_example_kitchen_sink.${libExt}`);
+  return { nvBin, kitchenSinkDylib };
 }
 
 function ensurePairArtifacts() {
-  const { nveBin, kitchenSinkDylib } = resolvePairArtifacts();
-  console.log("==> Building nve-cli + nve-example-kitchen-sink for live pair E2E...");
-  const res = spawnSync("cargo", ["build", "-p", "nve-example-kitchen-sink", "-p", "nve-cli"], {
+  const { nvBin, kitchenSinkDylib } = resolvePairArtifacts();
+  console.log("==> Building nativeview-cli + nativeview-example-kitchen-sink for live pair E2E...");
+  const res = spawnSync("cargo", ["build", "-p", "nativeview-example-kitchen-sink", "-p", "nativeview-cli"], {
     cwd: REPO_ROOT,
     stdio: "inherit",
   });
   if (res.status !== 0) {
-    throw new Error(`cargo build -p nve-example-kitchen-sink -p nve-cli failed with exit code ${res.status}`);
+    throw new Error(`cargo build -p nativeview-example-kitchen-sink -p nativeview-cli failed with exit code ${res.status}`);
   }
-  if (!fs.existsSync(nveBin) || !fs.existsSync(kitchenSinkDylib)) {
+  if (!fs.existsSync(nvBin) || !fs.existsSync(kitchenSinkDylib)) {
     throw new Error(
-      `Expected live pair artifacts after build:\n  nveBin=${nveBin} (exists=${fs.existsSync(nveBin)})\n  kitchenSinkDylib=${kitchenSinkDylib} (exists=${fs.existsSync(kitchenSinkDylib)})`
+      `Expected live pair artifacts after build:\n  nvBin=${nvBin} (exists=${fs.existsSync(nvBin)})\n  kitchenSinkDylib=${kitchenSinkDylib} (exists=${fs.existsSync(kitchenSinkDylib)})`
     );
   }
-  return { nveBin, kitchenSinkDylib };
+  return { nvBin, kitchenSinkDylib };
 }
 
 async function stopChildProcess(proc) {
@@ -536,10 +536,10 @@ async function stopChildProcess(proc) {
   }
 }
 
-function launchPairServer(nveBin, dylibPath) {
+function launchPairServer(nvBin, dylibPath) {
   return new Promise((resolve, reject) => {
     const proc = spawn(
-      nveBin,
+      nvBin,
       [
         "pair",
         "--dylib",
@@ -574,7 +574,7 @@ function launchPairServer(nveBin, dylibPath) {
     const timeout = setTimeout(() => {
       fail(
         new Error(
-          `Timed out waiting for NVE_PAIR_READY from nve pair.\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`
+          `Timed out waiting for NV_PAIR_READY from nv pair.\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`
         )
       );
     }, 15000);
@@ -582,7 +582,7 @@ function launchPairServer(nveBin, dylibPath) {
     proc.stdout.on("data", (chunk) => {
       stdoutBuf += chunk.toString("utf8");
       const match = stdoutBuf.match(
-        /^NVE_PAIR_READY\s+ws=(\S+)\s+token=(\S+)\s+udp=(\S+)\s+tcp=(\S+)(?:\s+cert_hash=(\S+))?\s*$/m
+        /^NV_PAIR_READY\s+ws=(\S+)\s+token=(\S+)\s+udp=(\S+)\s+tcp=(\S+)(?:\s+cert_hash=(\S+))?\s*$/m
       );
       if (match && !settled) {
         const [, wsUrl, token, udpAddr, tcpAddr] = match;
@@ -592,7 +592,7 @@ function launchPairServer(nveBin, dylibPath) {
         if (!(wsPort > 0 && udpPort > 0 && tcpPort === wsPort)) {
           fail(
             new Error(
-              `Invalid resolved ports in NVE_PAIR_READY: ws=${wsUrl} udp=${udpAddr} tcp=${tcpAddr}`
+              `Invalid resolved ports in NV_PAIR_READY: ws=${wsUrl} udp=${udpAddr} tcp=${tcpAddr}`
             )
           );
           return;
@@ -617,14 +617,14 @@ function launchPairServer(nveBin, dylibPath) {
     });
 
     proc.on("error", (err) => {
-      fail(new Error(`Failed to spawn nve pair (${nveBin}): ${err.message}`));
+      fail(new Error(`Failed to spawn nv pair (${nvBin}): ${err.message}`));
     });
 
     proc.on("exit", (code, signal) => {
       if (!settled) {
         fail(
           new Error(
-            `nve pair exited before NVE_PAIR_READY (code=${code}, signal=${signal}).\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`
+            `nv pair exited before NV_PAIR_READY (code=${code}, signal=${signal}).\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`
           )
         );
       }
@@ -745,12 +745,12 @@ async function main() {
         .join(" ");
       consoleLogs.push(`[console.${params.type}] ${text}`);
       if (params.type === "error" || params.type === "assert") {
-        if (allowExpectedOfflineWasmError && text.includes("[NVE Web] Boot failed:")) {
+        if (allowExpectedOfflineWasmError && text.includes("[NV Web] Boot failed:")) {
           return;
         }
         errors.push(`[console.${params.type}] ${text}`);
       }
-      if (text.includes("[NVE Web Panic]") || text.includes("panicked at")) {
+      if (text.includes("[NV Web Panic]") || text.includes("panicked at")) {
         errors.push(`[wasm-panic] ${text}`);
       }
     });
@@ -775,9 +775,9 @@ async function main() {
     // A wasm panic's stack is mostly wasm frames: V8's default 10-frame limit cuts off the JS
     // caller that crossed into Rust, which is the frame that explains the panic.
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: "Error.stackTraceLimit = 200;" });
-    // `NVE_E2E_CPU_THROTTLE=<rate>` slows the page's main thread by `rate`x, reproducing loaded-machine
+    // `NV_E2E_CPU_THROTTLE=<rate>` slows the page's main thread by `rate`x, reproducing loaded-machine
     // task interleavings (late DOM events, missed frames) on an idle one.
-    const cpuThrottle = Number(process.env.NVE_E2E_CPU_THROTTLE || 1);
+    const cpuThrottle = Number(process.env.NV_E2E_CPU_THROTTLE || 1);
     if (cpuThrottle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuThrottle });
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
@@ -790,7 +790,7 @@ async function main() {
     if (only) {
       await cdp.send("Page.navigate", { url: `${baseUrl}/${only.url}` });
       await waitForCondition(cdp, `${only.name}: app mounted`, only.ready);
-      const qaDir = process.env.NVE_KS_QA_DIR || "";
+      const qaDir = process.env.NV_KS_QA_DIR || "";
       try {
         await only.run({ cdp, evalJs, waitForCondition, clickElement, pressKey, capturePng, qaDir });
       } catch (err) {
@@ -800,22 +800,22 @@ async function main() {
       if (errors.length > 0) {
         throw new Error(`Browser console/runtime errors detected (${errors.length}):\n${errors.join("\n")}`);
       }
-      console.log(`==> NVE_E2E_ONLY=${only.name} E2E PASSED (0 console errors)`);
+      console.log(`==> NV_E2E_ONLY=${only.name} E2E PASSED (0 console errors)`);
       return;
     }
 
     // =========================================================================
-    // 1. Aether Workspace + NVE Studio Desktop 1280x800 (`/?app=studio&ws=off`)
+    // 1. Aether Workspace + NV Studio Desktop 1280x800 (`/?app=studio&ws=off`)
     // =========================================================================
-    console.log("==> [1/7] Testing Aether Workspace + NVE Studio Desktop 1280x800 (?app=studio&ws=off)...");
+    console.log("==> [1/7] Testing Aether Workspace + NV Studio Desktop 1280x800 (?app=studio&ws=off)...");
     await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off` });
     await waitForCondition(
       cdp,
       "production studio bundle loaded (studio exports only: no counter or dev probes)",
       () => {
-        const m = window.__nveWasmMod;
+        const m = window.__nvWasmMod;
         return (
-          window.__nveBundle === "studio" &&
+          window.__nvBundle === "studio" &&
           typeof m?.start_studio_workspace_app === "function" &&
           m.start_kitchen_sink_app === undefined &&
           m.run_semantic_style_hydration_probe === undefined &&
@@ -827,9 +827,9 @@ async function main() {
 
     await waitForCondition(
       cdp,
-      "StudioWorkspaceApp mounted with AETHER, Board, # engineering, NVE STUDIO",
+      "StudioWorkspaceApp mounted with AETHER, Board, # engineering, NV STUDIO",
       () => {
-        const ctrl = window.__nveController;
+        const ctrl = window.__nvController;
         const text = document.getElementById("app")?.innerText || "";
         return (
           ctrl &&
@@ -837,13 +837,13 @@ async function main() {
           text.includes("AETHER") &&
           text.includes("Board") &&
           text.includes("# engineering") &&
-          text.includes("NVE STUDIO") &&
+          text.includes("NV STUDIO") &&
           text.includes("AET-101")
         );
       }
     );
 
-    const studioNodeCount = await evalJs(cdp, `window.__nveController.node_count()`);
+    const studioNodeCount = await evalJs(cdp, `window.__nvController.node_count()`);
     if (!(studioNodeCount > 20)) {
       throw new Error(`Expected Studio node_count > 20, got ${studioNodeCount}`);
     }
@@ -853,7 +853,7 @@ async function main() {
       "AETHER",
       "Board",
       "# engineering",
-      "NVE STUDIO",
+      "NV STUDIO",
       "Issue Board",
       "AET-101",
       "Zero-copy EventRing ABI",
@@ -1034,7 +1034,7 @@ async function main() {
     );
     await waitForCondition(
       cdp,
-      "Islands NveChannelBus theme broadcast recorded",
+      "Islands NvChannelBus theme broadcast recorded",
       () => (document.querySelector('[data-testid="islands-summary"]')?.innerText || "").includes("Bus: 1 tx")
     );
     await clickElement(
@@ -1047,7 +1047,7 @@ async function main() {
       "Islands GestureArbitrator Claim recorded",
       () => (document.querySelector('[data-testid="islands-gesture-readout"]')?.innerText || "").includes("Claim | winner:")
     );
-    console.log("    PASS Islands view (NveChannelBus broadcast + GestureArbitrator Claim)");
+    console.log("    PASS Islands view (NvChannelBus broadcast + GestureArbitrator Claim)");
 
     // 1h. 100k Stream view jump #50k and #99,999
     await clickElement(cdp, `document.querySelector('[data-testid="nav-stream"]')`, "nav-stream");
@@ -1078,14 +1078,14 @@ async function main() {
     );
     console.log("    PASS 100k Stream view (#50k -> STR-50000, #99,999 -> STR-99999)");
 
-    // 1i. Metrics view `<canvas>` NVE_DRAW1 non-blank painted pixel verification
+    // 1i. Metrics view `<canvas>` NV_DRAW1 non-blank painted pixel verification
     await clickElement(cdp, `document.querySelector('[data-testid="nav-metrics"]')`, "nav-metrics");
     await waitForCondition(
       cdp,
-      "Metrics <canvas> rendered with NVE_DRAW1 draw ops",
+      "Metrics <canvas> rendered with NV_DRAW1 draw ops",
       () => {
         const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
-        return Boolean(c && c.width > 0 && c.height > 0 && Number(c.getAttribute("data-nve-draw-ops")) > 0);
+        return Boolean(c && c.width > 0 && c.height > 0 && Number(c.getAttribute("data-nv-draw-ops")) > 0);
       }
     );
     const canvasCheck = await evalJs(
@@ -1107,7 +1107,7 @@ async function main() {
         return {
           width: c.width,
           height: c.height,
-          drawOps: Number(c.getAttribute('data-nve-draw-ops') || 0),
+          drawOps: Number(c.getAttribute('data-nv-draw-ops') || 0),
           nonTransparent,
           distinctColors: colors.size,
         };
@@ -1119,7 +1119,7 @@ async function main() {
       );
     }
     console.log(
-      `    PASS Metrics <canvas> NVE_DRAW1 (${canvasCheck.width}x${canvasCheck.height}px, ops=${canvasCheck.drawOps}, painted=${canvasCheck.nonTransparent}px, colors=${canvasCheck.distinctColors})`
+      `    PASS Metrics <canvas> NV_DRAW1 (${canvasCheck.width}x${canvasCheck.height}px, ops=${canvasCheck.drawOps}, painted=${canvasCheck.nonTransparent}px, colors=${canvasCheck.distinctColors})`
     );
 
     // 1j. X-Ray toggle + deterministic time-travel Undo / First
@@ -1215,9 +1215,9 @@ async function main() {
       cdp,
       "production kitchen-sink bundle loaded (kitchen-sink exports only: no studio or dev probes)",
       () => {
-        const m = window.__nveWasmMod;
+        const m = window.__nvWasmMod;
         return (
-          window.__nveBundle === "kitchen-sink" &&
+          window.__nvBundle === "kitchen-sink" &&
           typeof m?.start_kitchen_sink_app === "function" &&
           m.start_studio_workspace_app === undefined &&
           m.run_semantic_style_hydration_probe === undefined &&
@@ -1231,12 +1231,12 @@ async function main() {
       cdp,
       "KitchenSinkApp mounted with Overview & Primitives and Count: 0",
       () => {
-        const ctrl = window.__nveController;
+        const ctrl = window.__nvController;
         const text = document.getElementById("app")?.innerText || "";
         return (
           ctrl &&
           ctrl.app_name === "KitchenSinkApp" &&
-          text.includes("NVE Kitchen Sink") &&
+          text.includes("NV Kitchen Sink") &&
           text.includes("Overview & Primitives") &&
           text.includes("Count: 0") &&
           text.includes("Increment +") &&
@@ -1313,7 +1313,7 @@ async function main() {
         return (
           text.includes("Subtree Error Caught") &&
           text.includes("Origin:") &&
-          text.includes("NVE Kitchen Sink")
+          text.includes("NV Kitchen Sink")
         );
       }
     );
@@ -1341,11 +1341,11 @@ async function main() {
     const unmountInspector = await evalJs(
       cdp,
       `(() => {
-        window.__nveController.set_inspector_flags(0x1f);
-        const before = Boolean(document.querySelector('body > [data-nve-inspector-host]'));
-        window.__nveController.unmount();
-        const after = Boolean(document.querySelector('[data-nve-inspector-host]'));
-        const flagsAfter = window.__nveController.inspector_flags();
+        window.__nvController.set_inspector_flags(0x1f);
+        const before = Boolean(document.querySelector('body > [data-nv-inspector-host]'));
+        window.__nvController.unmount();
+        const after = Boolean(document.querySelector('[data-nv-inspector-host]'));
+        const flagsAfter = window.__nvController.inspector_flags();
         return { before, after, flagsAfter };
       })()`
     );
@@ -1363,7 +1363,7 @@ async function main() {
       cdp,
       "StudioWorkspaceApp remounted with nav-docs and nav-workbench",
       () =>
-        window.__nveController?.app_name === "StudioWorkspaceApp" &&
+        window.__nvController?.app_name === "StudioWorkspaceApp" &&
         Boolean(document.querySelector('[data-testid="nav-docs"]')) &&
         Boolean(document.querySelector('[data-testid="nav-workbench"]'))
     );
@@ -1379,8 +1379,8 @@ async function main() {
           Boolean(document.querySelector('[data-testid="doc-tab-1"]')) &&
           Boolean(document.querySelector('[data-testid="doc-tab-2"]')) &&
           hdr.includes("7 blocks | 1/2 checks") &&
-          list.includes("RFC-042: Zero-Copy NveSceneView") &&
-          list.includes("Enable crash-safe Frame-0 NVE2 + StateFile local persistence in Studio")
+          list.includes("RFC-042: Zero-Copy NvSceneView") &&
+          list.includes("Enable crash-safe Frame-0 NV02 + StateFile local persistence in Studio")
         );
       }
     );
@@ -1403,7 +1403,7 @@ async function main() {
     );
 
     // Add a new block via the Docs composer.
-    const addedBlockDraft = "Stream binary NveWireFrame deltas over WebSocket";
+    const addedBlockDraft = "Stream binary NvWireFrame deltas over WebSocket";
     await typeIntoInput(
       cdp,
       `document.querySelector('[data-testid="doc-new-block-input"]')`,
@@ -1421,12 +1421,12 @@ async function main() {
       () => {
         const hdr = document.querySelector('[data-testid="docs-header"]')?.innerText || "";
         const blk = document.querySelector('[data-testid="doc-block-16"]')?.innerText || "";
-        return hdr.includes("8 blocks | 1/2 checks") && blk.includes("Stream binary NveWireFrame deltas over WebSocket");
+        return hdr.includes("8 blocks | 1/2 checks") && blk.includes("Stream binary NvWireFrame deltas over WebSocket");
       }
     );
 
     // Edit block #16 inline text and save.
-    const editedBlockText = "Verified binary NveWireFrame WebSocket streaming";
+    const editedBlockText = "Verified binary NvWireFrame WebSocket streaming";
     await clickElement(
       cdp,
       `document.querySelector('[data-testid="doc-block-edit-16"]')`,
@@ -1454,7 +1454,7 @@ async function main() {
       () =>
         !document.querySelector('[data-testid="doc-block-input-16"]') &&
         (document.querySelector('[data-testid="doc-block-16"]')?.innerText || "").includes(
-          "Verified binary NveWireFrame WebSocket streaming"
+          "Verified binary NvWireFrame WebSocket streaming"
         )
     );
 
@@ -1509,9 +1509,9 @@ async function main() {
         const md = document.querySelector('[data-testid="doc-markdown-preview"]')?.innerText || "";
         return (
           md.includes("MARKDOWN EXPORT") &&
-          md.includes("# RFC-042: Zero-Copy NveSceneView") &&
-          md.includes("- [x] Enable crash-safe Frame-0 NVE2 + StateFile local persistence in Studio") &&
-          md.includes("Verified binary NveWireFrame WebSocket streaming")
+          md.includes("# RFC-042: Zero-Copy NvSceneView") &&
+          md.includes("- [x] Enable crash-safe Frame-0 NV02 + StateFile local persistence in Studio") &&
+          md.includes("Verified binary NvWireFrame WebSocket streaming")
         );
       }
     );
@@ -1520,7 +1520,7 @@ async function main() {
       `document.querySelector('[data-testid="doc-markdown-preview"]')?.innerText || ''`
     );
     const editedPos = mdText.indexOf(editedBlockText);
-    const checkPos = mdText.indexOf("- [x] Enable crash-safe Frame-0 NVE2");
+    const checkPos = mdText.indexOf("- [x] Enable crash-safe Frame-0 NV02");
     if (!(editedPos >= 0 && checkPos > editedPos)) {
       throw new Error(
         `Markdown export did not reflect block reorder (editedPos=${editedPos}, checkPos=${checkPos}):\n${mdText}`
@@ -1646,43 +1646,43 @@ async function main() {
     );
 
     // =========================================================================
-    // 6. Live `nve pair` Binary WebSocket Thin-Client (`?pair=ws://...&token=...`)
+    // 6. Live `nv pair` Binary WebSocket Thin-Client (`?pair=ws://...&token=...`)
     // =========================================================================
-    console.log("==> [6/7] Testing Live nve pair Binary WebSocket Thin-Client (?pair=ws://...&token=...)...");
-    const { nveBin, kitchenSinkDylib } = ensurePairArtifacts();
+    console.log("==> [6/7] Testing Live nv pair Binary WebSocket Thin-Client (?pair=ws://...&token=...)...");
+    const { nvBin, kitchenSinkDylib } = ensurePairArtifacts();
     try {
-      pairServer = await launchPairServer(nveBin, kitchenSinkDylib);
-      assertIncludes(pairServer.stdout, "nve://pair?", "nve pair stdout URI");
+      pairServer = await launchPairServer(nvBin, kitchenSinkDylib);
+      assertIncludes(pairServer.stdout, "nv://pair?", "nv pair stdout URI");
       assertIncludes(
         pairServer.stdout,
         `?pair=${pairServer.wsUrl}&token=${pairServer.token}`,
-        "nve pair stdout browser query"
+        "nv pair stdout browser query"
       );
       console.log(
-        `    Spawned nve pair (ws=${pairServer.wsUrl}, udp=${pairServer.udpAddr}, tcp=${pairServer.tcpAddr})`
+        `    Spawned nv pair (ws=${pairServer.wsUrl}, udp=${pairServer.udpAddr}, tcp=${pairServer.tcpAddr})`
       );
 
       const pairPageUrl = `${baseUrl}/?pair=${encodeURIComponent(pairServer.wsUrl)}&token=${encodeURIComponent(pairServer.token)}`;
       await cdp.send("Page.navigate", { url: pairPageUrl });
-      await waitForCondition(cdp, "dev bundle loaded for ?pair=", () => window.__nveBundle === "dev");
+      await waitForCondition(cdp, "dev bundle loaded for ?pair=", () => window.__nvBundle === "dev");
 
       await waitForCondition(
         cdp,
         "Live paired thin-client connected with ZERO local WASM app and rendered Kitchen Sink Count: 0",
         () => {
-          const host = window.__nvePairHost;
-          const status = document.getElementById("nve-status");
+          const host = window.__nvPairHost;
+          const status = document.getElementById("nv-status");
           const app = document.getElementById("app");
           const text = app?.innerText || "";
           return (
-            window.__nveController === undefined &&
+            window.__nvController === undefined &&
             Boolean(host) &&
             host.is_connected() &&
             host.frames_received() >= 1 &&
             status?.dataset.state === "connected" &&
             status?.dataset.pairConnected === "true" &&
-            app?.dataset.nveMode === "paired" &&
-            text.includes("NVE Kitchen Sink") &&
+            app?.dataset.nvMode === "paired" &&
+            text.includes("NV Kitchen Sink") &&
             text.includes("Count: 0") &&
             text.includes("Increment +") &&
             text.includes("Reset")
@@ -1690,7 +1690,7 @@ async function main() {
         }
       );
 
-      // Click Increment + twice -> live EventBatch -> Rust KitchenSinkModule -> NveWireFrame delta -> DOM.
+      // Click Increment + twice -> live EventBatch -> Rust KitchenSinkModule -> NvWireFrame delta -> DOM.
       await clickElement(cdp, findByTestId("ks-counter-inc"), "Paired Increment + (1st click)");
       await waitForCondition(
         cdp,
@@ -1704,7 +1704,7 @@ async function main() {
         "Paired Kitchen Sink incremented to Count: 2 over live binary WebSocket",
         () =>
           (document.getElementById("app")?.innerText || "").includes("Count: 2") &&
-          Number(window.__nvePairHost?.frames_received() || 0) >= 3
+          Number(window.__nvPairHost?.frames_received() || 0) >= 3
       );
 
       // Click Reset -> verify Count: 0 round-trip.
@@ -1718,19 +1718,19 @@ async function main() {
       const pairStats = await evalJs(
         cdp,
         `(() => ({
-          sessionId: window.__nvePairHost?.session_id(),
-          framesReceived: Number(window.__nvePairHost?.frames_received() || 0),
-          nodeCount: Number(window.__nvePairHost?.node_count() || 0),
-          statusText: document.getElementById('nve-status')?.textContent,
-          pairState: document.getElementById('nve-status')?.dataset.pairState,
+          sessionId: window.__nvPairHost?.session_id(),
+          framesReceived: Number(window.__nvPairHost?.frames_received() || 0),
+          nodeCount: Number(window.__nvPairHost?.node_count() || 0),
+          statusText: document.getElementById('nv-status')?.textContent,
+          pairState: document.getElementById('nv-status')?.dataset.pairState,
         }))()`
       );
       console.log(
-        `    PASS Live nve pair Thin-Client (session=${pairStats.sessionId}, frames=${pairStats.framesReceived}, nodes=${pairStats.nodeCount}, Count: 0 -> 1 -> 2 -> 0, status="${pairStats.statusText}")`
+        `    PASS Live nv pair Thin-Client (session=${pairStats.sessionId}, frames=${pairStats.framesReceived}, nodes=${pairStats.nodeCount}, Count: 0 -> 1 -> 2 -> 0, status="${pairStats.statusText}")`
       );
 
-      // Gracefully disconnect before terminating the nve pair subprocess so Chrome logs no close error.
-      await evalJs(cdp, `window.__nvePairHost?.disconnect(); true`);
+      // Gracefully disconnect before terminating the nv pair subprocess so Chrome logs no close error.
+      await evalJs(cdp, `window.__nvPairHost?.disconnect(); true`);
       await cdp.send("Page.navigate", { url: "about:blank" });
     } finally {
       await stopChildProcess(pairServer?.proc);
@@ -1742,18 +1742,18 @@ async function main() {
     // =========================================================================
     console.log("==> [7/7] Testing Option 5 Hybrid CSS, Semantic SSR & Zero-Flicker Hydration (?app=studio&ws=off&ssr=1)...");
     await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&ssr=1` });
-    await waitForCondition(cdp, "production studio bundle loaded for ?ssr=1", () => window.__nveBundle === "studio");
+    await waitForCondition(cdp, "production studio bundle loaded for ?ssr=1", () => window.__nvBundle === "studio");
 
     await waitForCondition(
       cdp,
       "StudioWorkspaceApp hydrated over SSR DOM with 0 mismatches",
       () => {
-        const ctrl = window.__nveController;
+        const ctrl = window.__nvController;
         const text = document.getElementById("app")?.innerText || "";
         return (
           Boolean(ctrl) &&
           ctrl.is_hydrated() &&
-          Boolean(window.__nveSsrPreHydrate) &&
+          Boolean(window.__nvSsrPreHydrate) &&
           text.includes("AETHER") &&
           text.includes("AET-101")
         );
@@ -1763,9 +1763,9 @@ async function main() {
     const hydrateStats = await evalJs(
       cdp,
       `(() => {
-        const ctrl = window.__nveController;
-        const pre = window.__nveSsrPreHydrate;
-        const rootAfter = document.querySelector('#app [data-nve-id="1"]');
+        const ctrl = window.__nvController;
+        const pre = window.__nvSsrPreHydrate;
+        const rootAfter = document.querySelector('#app [data-nv-id="1"]');
         const searchAfter = document.querySelector('[data-testid="board-search-input"]');
         const statusAfter = document.querySelector('[data-testid="task-status-1"]');
         const invalidStyleAttrs = document.querySelectorAll('[font-weight],[text-align],[box-shadow]').length;
@@ -1818,7 +1818,7 @@ async function main() {
           text.includes("AET-102") &&
           !text.includes("AET-101") &&
           document.activeElement === inp &&
-          inp === window.__nveSsrPreHydrate.searchInput
+          inp === window.__nvSsrPreHydrate.searchInput
         );
       }
     );
@@ -1848,19 +1848,19 @@ async function main() {
       cdp,
       `(async () => {
         const box = document.createElement('div');
-        box.id = 'nve-island-probe';
+        box.id = 'nv-island-probe';
         box.innerHTML =
-          '<div data-nve-id="20" data-nve-island="isl-load" data-nve-hydrate="load"></div>' +
-          '<div data-nve-id="21" data-nve-island="isl-vis" data-nve-hydrate="visible" style="width:20px;height:20px;"></div>' +
-          '<div data-nve-id="22" data-nve-island="isl-int" data-nve-hydrate="interaction"><button id="isl-btn" data-nve-id="23">Go</button></div>' +
-          '<div data-nve-id="24" data-nve-island="isl-idle" data-nve-hydrate="idle"></div>';
+          '<div data-nv-id="20" data-nv-island="isl-load" data-nv-hydrate="load"></div>' +
+          '<div data-nv-id="21" data-nv-island="isl-vis" data-nv-hydrate="visible" style="width:20px;height:20px;"></div>' +
+          '<div data-nv-id="22" data-nv-island="isl-int" data-nv-hydrate="interaction"><button id="isl-btn" data-nv-id="23">Go</button></div>' +
+          '<div data-nv-id="24" data-nv-island="isl-idle" data-nv-hydrate="idle"></div>';
         document.body.appendChild(box);
         let replayedClicks = 0;
-        const intEl = box.querySelector('[data-nve-island="isl-int"]');
-        intEl.addEventListener('nve:island-hydrated', () => {
+        const intEl = box.querySelector('[data-nv-island="isl-int"]');
+        intEl.addEventListener('nv:island-hydrated', () => {
           box.querySelector('#isl-btn').addEventListener('click', () => { replayedClicks += 1; });
         });
-        const host = window.__nveWasmMod.ProgressiveIslandHost.attach('nve-island-probe');
+        const host = window.__nvWasmMod.ProgressiveIslandHost.attach('nv-island-probe');
         const loadImmediate = host.is_hydrated('isl-load');
         const intBeforeClick = host.is_hydrated('isl-int');
         box.querySelector('#isl-btn').click();
@@ -1899,9 +1899,9 @@ async function main() {
       cdp,
       "dev bundle (?bundle=dev) mounted StudioWorkspaceApp with the hydration probe export",
       () =>
-        window.__nveBundle === "dev" &&
-        typeof window.__nveWasmMod?.run_semantic_style_hydration_probe === "function" &&
-        window.__nveController?.app_name === "StudioWorkspaceApp"
+        window.__nvBundle === "dev" &&
+        typeof window.__nvWasmMod?.run_semantic_style_hydration_probe === "function" &&
+        window.__nvController?.app_name === "StudioWorkspaceApp"
     );
 
     // 7c. Verify semantic HTML5 tags + non-empty rendered box-shadow / font-weight / text-align
@@ -1910,14 +1910,14 @@ async function main() {
       cdp,
       `(() => {
         const host = document.createElement('div');
-        host.id = 'nve-style-probe';
+        host.id = 'nv-style-probe';
         document.body.appendChild(host);
         // First pass mounts SSR HTML + hydrates; capture pre-hydrate nodes from a second clean hydration pass.
-        const firstMismatches = window.__nveWasmMod.run_semantic_style_hydration_probe('nve-style-probe');
+        const firstMismatches = window.__nvWasmMod.run_semantic_style_hydration_probe('nv-style-probe');
         const cardBefore = host.querySelector('article[data-testid="probe-card"]');
         const headingBefore = host.querySelector('h1[data-testid="probe-heading"]');
         const linkBefore = host.querySelector('a[data-testid="probe-link"]');
-        const secondMismatches = window.__nveWasmMod.run_semantic_style_hydration_probe('nve-style-probe');
+        const secondMismatches = window.__nvWasmMod.run_semantic_style_hydration_probe('nv-style-probe');
         const cardAfter = host.querySelector('article[data-testid="probe-card"]');
         const headingAfter = host.querySelector('h1[data-testid="probe-heading"]');
         const linkAfter = host.querySelector('a[data-testid="probe-link"]');
@@ -1966,34 +1966,34 @@ async function main() {
       cdp,
       `(() => {
         const host = document.createElement('div');
-        host.id = 'nve-hostile-probe';
+        host.id = 'nv-hostile-probe';
         document.body.appendChild(host);
-        window.__nveWasmMod.run_hostile_frame_probe('nve-hostile-probe');
-        const all = (id) => host.querySelectorAll('[data-nve-id="' + id + '"]');
+        window.__nvWasmMod.run_hostile_frame_probe('nv-hostile-probe');
+        const all = (id) => host.querySelectorAll('[data-nv-id="' + id + '"]');
         const n = (id) => all(id)[0];
-        const id = (el) => el?.getAttribute('data-nve-id');
+        const id = (el) => el?.getAttribute('data-nv-id');
         const root = host.firstElementChild;
         const res = {
-          connected: host.isConnected && document.getElementById('nve-hostile-probe') === host,
+          connected: host.isConnected && document.getElementById('nv-hostile-probe') === host,
           rootTag: root?.tagName,
-          rootId: root?.getAttribute('data-nve-id'),
+          rootId: root?.getAttribute('data-nv-id'),
           rootChildren: root ? [...root.children].map(id).join(',') : '',
           counts: [2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => all(i).length).join(','),
           movedParent: id(n(6)?.parentElement),
           keptChildParent: id(n(7)?.parentElement),
           node6Tag: n(6)?.tagName,
-          node6HasPara: n(6)?.classList.contains('nve-p') || false,
+          node6HasPara: n(6)?.classList.contains('nv-p') || false,
           node6Text: n(6)?.textContent,
           node6Elements: n(6)?.childElementCount,
           node7Text: n(7)?.textContent,
           node7Tag: n(7)?.tagName,
-          node7HasInline: n(7)?.classList.contains('nve-i') || false,
+          node7HasInline: n(7)?.classList.contains('nv-i') || false,
           node9Tag: n(9)?.tagName,
-          node9HasPara: n(9)?.classList.contains('nve-p') || false,
+          node9HasPara: n(9)?.classList.contains('nv-p') || false,
           node9Text: n(9)?.textContent,
           node9Elements: n(9)?.childElementCount,
           node10Tag: n(10)?.tagName,
-          node10HasInline: n(10)?.classList.contains('nve-i') || false,
+          node10HasInline: n(10)?.classList.contains('nv-i') || false,
           node2Text: n(2)?.textContent,
           node2Elements: n(2)?.childElementCount,
           node2Class: n(2)?.getAttribute('class') || '',
@@ -2003,7 +2003,7 @@ async function main() {
           boxShadow: n(2) ? getComputedStyle(n(2)).boxShadow : '',
           hidden: [2, 3, 4, 6, 7, 8].filter((i) => n(i) && getComputedStyle(n(i)).display === 'none').join(','),
           inputType: n(3)?.getAttribute('type'),
-          drawOps: n(4)?.getAttribute('data-nve-draw-ops'),
+          drawOps: n(4)?.getAttribute('data-nv-draw-ops'),
           rawAttrs: host.querySelectorAll('[flex-wrap],[font-weight],[box-shadow],[securetextentry],[role]').length,
         };
         host.remove();
@@ -2056,12 +2056,12 @@ async function main() {
       cdp,
       `(() => {
         const host = document.createElement('div');
-        host.id = 'nve-track2a-probe';
+        host.id = 'nv-track2a-probe';
         host.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#fff;';
         document.body.appendChild(host);
-        const probe = new window.__nveWasmMod.Track2aProbe('nve-track2a-probe');
-        window.__nveTrack2aProbe = probe;
-        window.__nveTrack2aHost = host;
+        const probe = new window.__nvWasmMod.Track2aProbe('nv-track2a-probe');
+        window.__nvTrack2aProbe = probe;
+        window.__nvTrack2aHost = host;
         const by = (tid) => host.querySelector('[data-testid="' + tid + '"]');
         const sc = by('t2a-scroller');
         const dlg = by('t2a-dialog');
@@ -2078,8 +2078,8 @@ async function main() {
           ovLeft1: ov?.style.getPropertyValue('left') || '',
           ovTop1: ov?.style.getPropertyValue('top') || '',
           ovPosArea1: ov?.style.getPropertyValue('position-area') || '',
-          anchorName1: supportsAnchor ? getComputedStyle(anc).getPropertyValue('anchor-name') : '--nve-a-t2a-anchor',
-          disabledCapAttr: dcap?.getAttribute('data-nve-capture'),
+          anchorName1: supportsAnchor ? getComputedStyle(anc).getPropertyValue('anchor-name') : '--nv-a-t2a-anchor',
+          disabledCapAttr: dcap?.getAttribute('data-nv-capture'),
         };
         probe.step_open_overlays_and_reset_scroll_zero();
         const f2 = {
@@ -2122,14 +2122,14 @@ async function main() {
       buttons: 1,
       clickCount: 1,
     });
-    const dDownEv = await evalJs(cdp, `window.__nveTrack2aProbe.drain_events_summary()`);
+    const dDownEv = await evalJs(cdp, `window.__nvTrack2aProbe.drain_events_summary()`);
     await cdp.send("Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: 340,
       y: 340,
       buttons: 1,
     });
-    const dMoveEv = await evalJs(cdp, `window.__nveTrack2aProbe.drain_events_summary()`);
+    const dMoveEv = await evalJs(cdp, `window.__nvTrack2aProbe.drain_events_summary()`);
     await cdp.send("Input.dispatchMouseEvent", {
       type: "mouseReleased",
       x: 340,
@@ -2138,7 +2138,7 @@ async function main() {
       buttons: 0,
       clickCount: 1,
     });
-    await evalJs(cdp, `window.__nveTrack2aProbe.drain_events_summary()`);
+    await evalJs(cdp, `window.__nvTrack2aProbe.drain_events_summary()`);
 
     // Real Chromium pointer input on enabled capture target + mid-drag DOM removal!
     await cdp.send("Input.dispatchMouseEvent", {
@@ -2149,15 +2149,15 @@ async function main() {
       buttons: 1,
       clickCount: 1,
     });
-    const lDownEv = await evalJs(cdp, `window.__nveTrack2aProbe.drain_events_summary()`);
+    const lDownEv = await evalJs(cdp, `window.__nvTrack2aProbe.drain_events_summary()`);
     await cdp.send("Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: 360,
       y: 360,
       buttons: 1,
     });
-    const lMoveEv = await evalJs(cdp, `window.__nveTrack2aProbe.drain_events_summary()`);
-    await evalJs(cdp, `window.__nveTrack2aProbe.step_remove_live_cap()`);
+    const lMoveEv = await evalJs(cdp, `window.__nvTrack2aProbe.drain_events_summary()`);
+    await evalJs(cdp, `window.__nvTrack2aProbe.step_remove_live_cap()`);
     await cdp.send("Input.dispatchMouseEvent", {
       type: "mouseMoved",
       x: 380,
@@ -2175,11 +2175,11 @@ async function main() {
     const lAfterRemoveEv = await evalJs(
       cdp,
       `(() => {
-        const summary = window.__nveTrack2aProbe.drain_events_summary();
-        window.__nveTrack2aProbe.free();
-        delete window.__nveTrack2aProbe;
-        window.__nveTrack2aHost.remove();
-        delete window.__nveTrack2aHost;
+        const summary = window.__nvTrack2aProbe.drain_events_summary();
+        window.__nvTrack2aProbe.free();
+        delete window.__nvTrack2aProbe;
+        window.__nvTrack2aHost.remove();
+        delete window.__nvTrack2aHost;
         return summary;
       })()`
     );
@@ -2191,7 +2191,7 @@ async function main() {
       !t2aSetup.f1.ovLeft1 ||
       !t2aSetup.f1.ovTop1 ||
       t2aSetup.f1.ovPosArea1 !== "none" ||
-      !t2aSetup.f1.anchorName1.includes("--nve-a-t2a-anchor") ||
+      !t2aSetup.f1.anchorName1.includes("--nv-a-t2a-anchor") ||
       t2aSetup.f1.disabledCapAttr !== null ||
       t2aSetup.f2.dlgModal2 !== true ||
       t2aSetup.f2.popOpen2 !== true ||
@@ -2201,7 +2201,7 @@ async function main() {
       t2aSetup.f3.dlgModal3 !== false ||
       t2aSetup.f3.popOpen3 !== false ||
       t2aSetup.f3.leakedProps.length !== 0 ||
-      t2aSetup.f3.anchorName3.includes("--nve-a-t2a-anchor") ||
+      t2aSetup.f3.anchorName3.includes("--nv-a-t2a-anchor") ||
       dDownEv.includes("cap=1") ||
       dMoveEv.includes("8:") ||
       !lDownEv.includes("9:down:cap=1;") ||
@@ -2229,11 +2229,11 @@ async function main() {
     console.log("==> [8/8] Testing Cold SSG + 0ms Instant Snapshot & State Restore (.wasm blocked & unblocked, hydration, replay, ?reset=1)...");
     await cdp.send("Network.enable");
 
-    // Stage real pre-rendered `/examples/_runtime/{studio,kitchen-sink}.html` via `nve docs build`
+    // Stage real pre-rendered `/examples/_runtime/{studio,kitchen-sink}.html` via `nv docs build`
     // using the freshly built `hosts/web-shell/pkg/` bundles, served on a clean origin (empty localStorage).
-    const ssgTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nve-web-ssg-e2e-"));
+    const ssgTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-web-ssg-e2e-"));
     const ssgBuild = spawnSync(
-      nveBin,
+      nvBin,
       [
         "docs",
         "build",
@@ -2249,7 +2249,7 @@ async function main() {
     );
     if (ssgBuild.status !== 0) {
       throw new Error(
-        `nve docs build for SSG E2E failed (exit=${ssgBuild.status}):\n${ssgBuild.stdout}\n${ssgBuild.stderr}`
+        `nv docs build for SSG E2E failed (exit=${ssgBuild.status}):\n${ssgBuild.stdout}\n${ssgBuild.stderr}`
       );
     }
     const { server: ssgServer, port: ssgPort } = await startStaticServer(ssgTmpDir);
@@ -2269,17 +2269,17 @@ async function main() {
           "Cold first-visit Studio SSG rendered full initial UI at 0ms with empty localStorage and .wasm blocked",
           () => {
             const app = document.getElementById("app");
-            const status = document.getElementById("nve-status");
+            const status = document.getElementById("nv-status");
             const text = app?.innerText || "";
             return (
               localStorage.length === 0 &&
-              app?.dataset.nveRestored === undefined &&
-              window.__nveWasmMod === undefined &&
-              window.__nveController === undefined &&
-              Boolean(document.querySelector("style[data-nve-base]")) &&
-              Boolean(document.querySelector("style[data-nve-ssr][data-nve-hashes]")) &&
-              Boolean(app?.querySelector("[data-nve-ssr-hash]")) &&
-              typeof document.__nveHost?.replay?.app === "function" &&
+              app?.dataset.nvRestored === undefined &&
+              window.__nvWasmMod === undefined &&
+              window.__nvController === undefined &&
+              Boolean(document.querySelector("style[data-nv-base]")) &&
+              Boolean(document.querySelector("style[data-nv-ssr][data-nv-hashes]")) &&
+              Boolean(app?.querySelector("[data-nv-ssr-hash]")) &&
+              typeof document.__nvHost?.replay?.app === "function" &&
               text.includes("AETHER") &&
               text.includes("Issue Board") &&
               text.includes("AET-101") &&
@@ -2295,17 +2295,17 @@ async function main() {
           "Cold first-visit Kitchen Sink SSG rendered full initial UI at 0ms with empty localStorage and .wasm blocked",
           () => {
             const app = document.getElementById("app");
-            const status = document.getElementById("nve-status");
+            const status = document.getElementById("nv-status");
             const text = app?.innerText || "";
             return (
               localStorage.length === 0 &&
-              app?.dataset.nveRestored === undefined &&
-              window.__nveWasmMod === undefined &&
-              window.__nveController === undefined &&
-              Boolean(document.querySelector("style[data-nve-base]")) &&
-              Boolean(document.querySelector("style[data-nve-ssr][data-nve-hashes]")) &&
-              Boolean(app?.querySelector("[data-nve-ssr-hash]")) &&
-              text.includes("NVE Kitchen Sink") &&
+              app?.dataset.nvRestored === undefined &&
+              window.__nvWasmMod === undefined &&
+              window.__nvController === undefined &&
+              Boolean(document.querySelector("style[data-nv-base]")) &&
+              Boolean(document.querySelector("style[data-nv-ssr][data-nv-hashes]")) &&
+              Boolean(app?.querySelector("[data-nv-ssr-hash]")) &&
+              text.includes("NV Kitchen Sink") &&
               text.includes("Count: 0") &&
               text.includes("Increment +") &&
               status?.textContent === "Snapshot (offline)"
@@ -2333,12 +2333,12 @@ async function main() {
             `${label} cold SSG DOM present before .wasm resolves`,
             () =>
               localStorage.length === 0 &&
-              Boolean(document.querySelector('#app [data-nve-id="1"][data-nve-ssr-hash]')) &&
-              window.__nveController === undefined
+              Boolean(document.querySelector('#app [data-nv-id="1"][data-nv-ssr-hash]')) &&
+              window.__nvController === undefined
           );
           await evalJs(
             cdp,
-            `(() => { window.__nveColdSsgRootBefore = document.querySelector('#app [data-nve-id="1"]'); return Boolean(window.__nveColdSsgRootBefore); })()`
+            `(() => { window.__nvColdSsgRootBefore = document.querySelector('#app [data-nv-id="1"]'); return Boolean(window.__nvColdSsgRootBefore); })()`
           );
         } finally {
           for (const requestId of paused) {
@@ -2349,12 +2349,12 @@ async function main() {
         await waitForCondition(
           cdp,
           `${label} cold SSG hydrated with 0 mismatches`,
-          `() => window.__nveController?.app_name === ${JSON.stringify(expectedAppName)} && window.__nveController?.is_hydrated() === true`
+          `() => window.__nvController?.app_name === ${JSON.stringify(expectedAppName)} && window.__nvController?.is_hydrated() === true`
         );
         const stats = await evalJs(
           cdp,
           `(() => {
-            const ctrl = window.__nveController;
+            const ctrl = window.__nvController;
             return {
               hydrated: ctrl.is_hydrated(),
               restored: ctrl.restored_from_snapshot(),
@@ -2362,7 +2362,7 @@ async function main() {
               mismatchDetails: ctrl.hydration_mismatch_details(),
               mismatchNodes: [...new Set(ctrl.hydration_mismatch_details().split(' ').filter(Boolean).map((m) => m.split(':')[0]))]
                 .map((id) => {
-                  const el = document.querySelector('#app [data-nve-id="' + id + '"]');
+                  const el = document.querySelector('#app [data-nv-id="' + id + '"]');
                   if (!el) return id + ':gone';
                   const path = [];
                   for (let a = el; a && path.length < 6; a = a.parentElement) {
@@ -2374,7 +2374,7 @@ async function main() {
                 }),
               replaced: Number(ctrl.hydration_replaced_count()),
               adopted: Number(ctrl.hydration_adopted_count()),
-              rootIdentityPreserved: window.__nveColdSsgRootBefore === document.querySelector('#app [data-nve-id="1"]'),
+              rootIdentityPreserved: window.__nvColdSsgRootBefore === document.querySelector('#app [data-nv-id="1"]'),
             };
           })()`
         );
@@ -2392,14 +2392,14 @@ async function main() {
       };
 
       const coldKitchenSinkStats = await verifyColdSsgHydration(kitchenSinkSsgUrl, "Kitchen Sink", "KitchenSinkApp", 20);
-      await evalJs(cdp, `window.__nveController?.clear_snapshot(); localStorage.clear(); true`);
+      await evalJs(cdp, `window.__nvController?.clear_snapshot(); localStorage.clear(); true`);
       const coldStudioStats = await verifyColdSsgHydration(studioSsgUrl, "Studio", "StudioWorkspaceApp", 20);
       console.log(
         `    PASS Cold First-Visit SSG Hydration (Studio adopted=${coldStudioStats.adopted} mismatches=0 rootId=true; Kitchen Sink adopted=${coldKitchenSinkStats.adopted} mismatches=0 rootId=true)`
       );
 
-      // 8c. RETURNING USER VISIT: Mutate Studio on the SSG page, persist NVE_WEB_SNAPSHOT + WorkspaceState,
-      //     then block .wasm and assert <script data-nve-snapshot-boot> overrides default Board SSG with mutated Docs at 0ms!
+      // 8c. RETURNING USER VISIT: Mutate Studio on the SSG page, persist NV_WEB_SNAPSHOT + WorkspaceState,
+      //     then block .wasm and assert <script data-nv-snapshot-boot> overrides default Board SSG with mutated Docs at 0ms!
       await typeIntoInput(
         cdp,
         `document.querySelector('[data-testid="board-new-task-input"]')`,
@@ -2422,18 +2422,18 @@ async function main() {
       await waitForCondition(
         cdp,
         "Mutated Studio switched to Docs view",
-        () => (document.getElementById("app")?.innerText || "").includes("RFC-042: Zero-Copy NveSceneView")
+        () => (document.getElementById("app")?.innerText || "").includes("RFC-042: Zero-Copy NvSceneView")
       );
       await waitForCondition(
         cdp,
-        "Studio NVE_WEB_SNAPSHOT frame snapshot and NVE_WEB_STATE WorkspaceState persisted automatically to localStorage",
+        "Studio NV_WEB_SNAPSHOT frame snapshot and NV_WEB_STATE WorkspaceState persisted automatically to localStorage",
         () => {
-          const snap = localStorage.getItem("nve:snap:studio:v4") || "";
-          const state = localStorage.getItem("nve:state:studio:v4") || "";
+          const snap = localStorage.getItem("nv:snap:studio:v4") || "";
+          const state = localStorage.getItem("nv:state:studio:v4") || "";
           return (
-            snap.startsWith("NVE_WEB_SNAPSHOT|4|") &&
-            snap.includes("RFC-042: Zero-Copy NveSceneView") &&
-            state.startsWith("NVE_WEB_STATE|4|")
+            snap.startsWith("NV_WEB_SNAPSHOT|4|") &&
+            snap.includes("RFC-042: Zero-Copy NvSceneView") &&
+            state.startsWith("NV_WEB_STATE|4|")
           );
         }
       );
@@ -2448,17 +2448,17 @@ async function main() {
           "Returning-user 0ms snapshot overrode default Board SSG with mutated Docs view while .wasm was blocked",
           () => {
             const app = document.getElementById("app");
-            const status = document.getElementById("nve-status");
+            const status = document.getElementById("nv-status");
             const text = app?.innerText || "";
             return (
-              app?.dataset.nveRestored === "1" &&
-              window.__nveWasmMod === undefined &&
-              window.__nveController === undefined &&
-              Boolean(document.querySelector("style[data-nve-base]")) &&
-              Boolean(document.querySelector("style[data-nve-ssr][data-nve-hashes]")) &&
-              typeof document.__nveHost?.replay?.app === "function" &&
+              app?.dataset.nvRestored === "1" &&
+              window.__nvWasmMod === undefined &&
+              window.__nvController === undefined &&
+              Boolean(document.querySelector("style[data-nv-base]")) &&
+              Boolean(document.querySelector("style[data-nv-ssr][data-nv-hashes]")) &&
+              typeof document.__nvHost?.replay?.app === "function" &&
               text.includes("AETHER") &&
-              text.includes("RFC-042: Zero-Copy NveSceneView") &&
+              text.includes("RFC-042: Zero-Copy NvSceneView") &&
               !text.includes("Issue Board") &&
               status?.textContent === "Snapshot (offline)"
             );
@@ -2485,15 +2485,15 @@ async function main() {
           cdp,
           "0ms snapshot painted while .wasm request is paused mid-flight",
           () =>
-            document.getElementById("app")?.dataset.nveRestored === "1" &&
+            document.getElementById("app")?.dataset.nvRestored === "1" &&
             Boolean(document.querySelector('[data-testid="doc-tab-2"]')) &&
-            window.__nveController === undefined
+            window.__nvController === undefined
         );
         await evalJs(
           cdp,
           `(() => {
-            window.__nveSnapRootBefore = document.querySelector('#app [data-nve-id="1"]');
-            return Boolean(window.__nveSnapRootBefore);
+            window.__nvSnapRootBefore = document.querySelector('#app [data-nv-id="1"]');
+            return Boolean(window.__nvSnapRootBefore);
           })()`
         );
         await clickElement(cdp, `document.querySelector('[data-testid="doc-tab-2"]')`, "pre-hydration doc-tab-2");
@@ -2508,7 +2508,7 @@ async function main() {
         cdp,
         "WASM hydrated restored mutated Studio snapshot and replayed pre-hydration doc-tab-2 click",
         () => {
-          const ctrl = window.__nveController;
+          const ctrl = window.__nvController;
           const text = document.getElementById("app")?.innerText || "";
           return (
             Boolean(ctrl) &&
@@ -2522,8 +2522,8 @@ async function main() {
       const snapHydrateStats = await evalJs(
         cdp,
         `(() => {
-          const ctrl = window.__nveController;
-          const rootAfter = document.querySelector('#app [data-nve-id="1"]');
+          const ctrl = window.__nvController;
+          const rootAfter = document.querySelector('#app [data-nv-id="1"]');
           return {
             restored: ctrl.restored_from_snapshot(),
             hydrated: ctrl.is_hydrated(),
@@ -2531,7 +2531,7 @@ async function main() {
             replaced: Number(ctrl.hydration_replaced_count()),
             adopted: Number(ctrl.hydration_adopted_count()),
             replayed: Number(ctrl.hydration_replayed_events()),
-            rootIdentityPreserved: window.__nveSnapRootBefore === rootAfter,
+            rootIdentityPreserved: window.__nvSnapRootBefore === rootAfter,
           };
         })()`
       );
@@ -2566,9 +2566,9 @@ async function main() {
         cdp,
         "Kitchen Sink SSG reset to Count: 0 with 0-mismatch cold SSG hydration",
         () =>
-          window.__nveController?.app_name === "KitchenSinkApp" &&
-          window.__nveController?.is_hydrated() === true &&
-          Number(window.__nveController?.hydration_mismatch_count()) === 0 &&
+          window.__nvController?.app_name === "KitchenSinkApp" &&
+          window.__nvController?.is_hydrated() === true &&
+          Number(window.__nvController?.hydration_mismatch_count()) === 0 &&
           (document.getElementById("app")?.innerText || "").includes("Count: 0")
       );
       await cdp.send("Page.navigate", { url: kitchenSinkSsgUrl });
@@ -2576,7 +2576,7 @@ async function main() {
         cdp,
         "Kitchen Sink SSG mounted for mutation",
         () =>
-          window.__nveController?.app_name === "KitchenSinkApp" &&
+          window.__nvController?.app_name === "KitchenSinkApp" &&
           (document.getElementById("app")?.innerText || "").includes("Count: 0")
       );
       for (let i = 1; i <= 3; i++) {
@@ -2591,8 +2591,8 @@ async function main() {
         cdp,
         "Kitchen Sink snapshot + binary state persisted to localStorage",
         () =>
-          (localStorage.getItem("nve:snap:kitchen-sink:v2") || "").startsWith("NVE_WEB_SNAPSHOT|2|") &&
-          (localStorage.getItem("nve:state:kitchen-sink:v2") || "").startsWith("NVE_WEB_STATE|2|")
+          (localStorage.getItem("nv:snap:kitchen-sink:v2") || "").startsWith("NV_WEB_SNAPSHOT|2|") &&
+          (localStorage.getItem("nv:state:kitchen-sink:v2") || "").startsWith("NV_WEB_STATE|2|")
       );
 
       // Verify returning-user 0ms instant restore even with .wasm BLOCKED!
@@ -2605,10 +2605,10 @@ async function main() {
           "Kitchen Sink returning-user 0ms instant snapshot painted Count: 3 with .wasm blocked",
           () => {
             const app = document.getElementById("app");
-            const status = document.getElementById("nve-status");
+            const status = document.getElementById("nv-status");
             return (
-              app?.dataset.nveRestored === "1" &&
-              window.__nveWasmMod === undefined &&
+              app?.dataset.nvRestored === "1" &&
+              window.__nvWasmMod === undefined &&
               (app?.innerText || "").includes("Count: 3") &&
               status?.textContent === "Snapshot (offline)"
             );
@@ -2624,7 +2624,7 @@ async function main() {
         cdp,
         "Kitchen Sink hydrated restored Count: 3 snapshot with 0 mismatches",
         () => {
-          const ctrl = window.__nveController;
+          const ctrl = window.__nvController;
           return (
             Boolean(ctrl) &&
             ctrl.app_name === "KitchenSinkApp" &&
@@ -2644,15 +2644,15 @@ async function main() {
         cdp,
         "?reset=1 cleared localStorage and hydrated clean build-time SSG Studio Board with 0 mismatches",
         () => {
-          const ctrl = window.__nveController;
+          const ctrl = window.__nvController;
           const text = document.getElementById("app")?.innerText || "";
           return (
             ctrl?.app_name === "StudioWorkspaceApp" &&
             ctrl?.restored_from_snapshot() === false &&
             ctrl?.is_hydrated() === true &&
             Number(ctrl?.hydration_mismatch_count()) === 0 &&
-            localStorage.getItem("nve:snap:studio:v4") === null &&
-            localStorage.getItem("nve:state:studio:v4") === null &&
+            localStorage.getItem("nv:snap:studio:v4") === null &&
+            localStorage.getItem("nv:state:studio:v4") === null &&
             text.includes("Issue Board") &&
             text.includes("Done (1)") &&
             !text.includes("Zero-MS Snapshot Task")
@@ -2662,8 +2662,8 @@ async function main() {
       await evalJs(
         cdp,
         `(() => {
-          localStorage.setItem('nve:snap:studio:v4', 'NVE_WEB_SNAPSHOT|4|0000000000000000||0|0|0|15\\n<div data-nve-id="1">corrupt</div>');
-          localStorage.setItem('nve:state:studio:v4', 'NVE_WEB_STATE|4|!!!CORRUPT!!!');
+          localStorage.setItem('nv:snap:studio:v4', 'NV_WEB_SNAPSHOT|4|0000000000000000||0|0|0|15\\n<div data-nv-id="1">corrupt</div>');
+          localStorage.setItem('nv:state:studio:v4', 'NV_WEB_STATE|4|!!!CORRUPT!!!');
           return true;
         })()`
       );
@@ -2674,8 +2674,8 @@ async function main() {
         () => {
           const text = document.getElementById("app")?.innerText || "";
           return (
-            window.__nveController?.app_name === "StudioWorkspaceApp" &&
-            window.__nveController?.restored_from_snapshot() === false &&
+            window.__nvController?.app_name === "StudioWorkspaceApp" &&
+            window.__nvController?.restored_from_snapshot() === false &&
             text.includes("Issue Board") &&
             text.includes("AET-101")
           );
@@ -2688,7 +2688,7 @@ async function main() {
       fs.rmSync(ssgTmpDir, { recursive: true, force: true });
     }
 
-    // 8g. Host Services (`NVE_IFACE_HOST = 5`) Browser E2E:
+    // 8g. Host Services (`NV_IFACE_HOST = 5`) Browser E2E:
     //     - 5 mount/unmount cycles assert 0 leaked Rust & JS closure/listener slab entries
     //     - Live `prefers-color-scheme` dark <-> light transition flushes via `wasm_drain` microtask
     //     - Live DPR change re-arms `(resolution: <dpr>dppx)` watcher
@@ -2707,8 +2707,8 @@ async function main() {
       cdp,
       "dev bundle mounted Studio in Dark mode with host_services_slab_counts probe",
       () =>
-        window.__nveBundle === "dev" &&
-        typeof window.__nveWasmMod?.host_services_slab_counts === "function" &&
+        window.__nvBundle === "dev" &&
+        typeof window.__nvWasmMod?.host_services_slab_counts === "function" &&
         (document.getElementById("app")?.innerText || "").includes("Dark |")
     );
 
@@ -2716,23 +2716,23 @@ async function main() {
     // Studio surface 5 times and verify every Rust + JS closure/listener count returns to baseline.
     const baselineSlabs = await evalJs(
       cdp,
-      `Array.from(window.__nveWasmMod.host_services_slab_counts())`
+      `Array.from(window.__nvWasmMod.host_services_slab_counts())`
     );
     const cycleResult = await evalJs(
       cdp,
       `(() => {
-        const mod = window.__nveWasmMod;
-        let el = document.getElementById('nve-host-cycle-mount');
+        const mod = window.__nvWasmMod;
+        let el = document.getElementById('nv-host-cycle-mount');
         if (!el) {
           el = document.createElement('div');
-          el.id = 'nve-host-cycle-mount';
+          el.id = 'nv-host-cycle-mount';
           el.style.cssText = 'position:fixed;left:-9999px;top:0;width:800px;height:600px;';
           document.body.appendChild(el);
         }
         const beforeShells = mod.active_shell_count();
         let peakWatchers = 0;
         for (let i = 0; i < 5; i++) {
-          const ctrl = mod.start_studio_workspace_app_on_surface(90 + i, 'nve-host-cycle-mount', null);
+          const ctrl = mod.start_studio_workspace_app_on_surface(90 + i, 'nv-host-cycle-mount', null);
           const mid = Array.from(mod.host_services_slab_counts());
           peakWatchers = Math.max(peakWatchers, mid[7]);
           ctrl.unmount();
@@ -2766,15 +2766,15 @@ async function main() {
     const remountResult = await evalJs(
       cdp,
       `(() => {
-        const mod = window.__nveWasmMod;
+        const mod = window.__nvWasmMod;
         const el = document.createElement('div');
-        el.id = 'nve-host-remount-test';
+        el.id = 'nv-host-remount-test';
         el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
         document.body.appendChild(el);
-        const ctrl1 = mod.start_studio_workspace_app_on_surface(95, 'nve-host-remount-test', null);
+        const ctrl1 = mod.start_studio_workspace_app_on_surface(95, 'nv-host-remount-test', null);
         const afterFirst = Array.from(mod.host_services_slab_counts());
         // Replace surface 95 BEFORE ctrl1.free()!
-        const ctrl2 = mod.start_studio_workspace_app_on_surface(95, 'nve-host-remount-test', null);
+        const ctrl2 = mod.start_studio_workspace_app_on_surface(95, 'nv-host-remount-test', null);
         const afterReplace = Array.from(mod.host_services_slab_counts());
         ctrl2.unmount();
         ctrl2.free();
@@ -2804,7 +2804,7 @@ async function main() {
     const asyncClipResult = await evalJs(
       cdp,
       `(async () => {
-        const mod = window.__nveWasmMod;
+        const mod = window.__nvWasmMod;
         const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
         let pendingResolvers = [];
         Object.defineProperty(navigator, 'clipboard', {
@@ -2816,12 +2816,12 @@ async function main() {
         });
         try {
           const el = document.createElement('div');
-          el.id = 'nve-host-clip-async';
+          el.id = 'nv-host-clip-async';
           el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
           document.body.appendChild(el);
 
           // (a) Unmount BEFORE Promise resolves
-          const c1 = mod.start_studio_workspace_app_on_surface(98, 'nve-host-clip-async', null);
+          const c1 = mod.start_studio_workspace_app_on_surface(98, 'nv-host-clip-async', null);
           const req1 = mod.host_services_start_clipboard_read(98);
           const mid1 = Array.from(mod.host_services_slab_counts());
           c1.unmount();
@@ -2833,7 +2833,7 @@ async function main() {
           const after1 = Array.from(mod.host_services_slab_counts());
 
           // (b) Re-entrant unmount INSIDE live Promise settlement callback (WASM UAF + auto-reap guard!)
-          const c2 = mod.start_studio_workspace_app_on_surface(99, 'nve-host-clip-async', null);
+          const c2 = mod.start_studio_workspace_app_on_surface(99, 'nv-host-clip-async', null);
           const armed = mod.host_services_arm_reentrant_unmount(99);
           const req2 = mod.host_services_start_clipboard_read(99);
           const mid2 = Array.from(mod.host_services_slab_counts());
@@ -2881,10 +2881,10 @@ async function main() {
     const clipErrFallbackResult = await evalJs(
       cdp,
       `(async () => {
-        const mod = window.__nveWasmMod;
+        const mod = window.__nvWasmMod;
         const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
         const el = document.createElement('div');
-        el.id = 'nve-host-clip-err';
+        el.id = 'nv-host-clip-err';
         el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
         document.body.appendChild(el);
         try {
@@ -2896,7 +2896,7 @@ async function main() {
               writeText: () => Promise.resolve(),
             },
           });
-          const cDeny = mod.start_studio_workspace_app_on_surface(94, 'nve-host-clip-err', null);
+          const cDeny = mod.start_studio_workspace_app_on_surface(94, 'nv-host-clip-err', null);
           const seededDeny = mod.host_services_set_clipboard_shadow(94, 'stale-secret-must-not-leak');
           const probeDeny = mod.host_services_clipboard_read_probe(94);
           let denyRes = 'not-pending';
@@ -2915,7 +2915,7 @@ async function main() {
             configurable: true,
             value: undefined,
           });
-          const cMiss = mod.start_studio_workspace_app_on_surface(93, 'nve-host-clip-err', null);
+          const cMiss = mod.start_studio_workspace_app_on_surface(93, 'nv-host-clip-err', null);
           const seededMiss = mod.host_services_set_clipboard_shadow(93, 'shadow-fallback-ok');
           const probeMiss = mod.host_services_clipboard_read_probe(93);
           cMiss.unmount();
@@ -2982,7 +2982,7 @@ async function main() {
     const dprMqlResult = await evalJs(
       cdp,
       `(async () => {
-        const mod = window.__nveWasmMod;
+        const mod = window.__nvWasmMod;
         const origMatchMedia = window.matchMedia.bind(window);
         const origDprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
         const captured = [];
@@ -3002,12 +3002,12 @@ async function main() {
         try {
           setDpr(1);
           const el = document.createElement('div');
-          el.id = 'nve-host-dpr-mql';
+          el.id = 'nv-host-dpr-mql';
           el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
           document.body.appendChild(el);
 
           const startFires = mod.host_services_dpr_mql_fires();
-          const ctrl = mod.start_studio_workspace_app_on_surface(97, 'nve-host-dpr-mql', null);
+          const ctrl = mod.start_studio_workspace_app_on_surface(97, 'nv-host-dpr-mql', null);
           const dpr0 = mod.host_services_cached_dpr_x100(97);
           const q0 = captured[0]?.query || null;
 
@@ -3075,7 +3075,7 @@ async function main() {
     await waitForCondition(
       cdp,
       "WebSystemEnv cached scale_factor_x100 starts at 100 on 1x DPR",
-      () => window.__nveWasmMod.host_services_cached_dpr_x100(1) === 100
+      () => window.__nvWasmMod.host_services_cached_dpr_x100(1) === 100
     );
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
@@ -3086,7 +3086,7 @@ async function main() {
     await waitForCondition(
       cdp,
       "WebSystemEnv cached scale_factor_x100 updated to 200 on CDP DPR change (1x -> 2x)",
-      () => window.__nveWasmMod.host_services_cached_dpr_x100(1) === 200
+      () => window.__nvWasmMod.host_services_cached_dpr_x100(1) === 200
     );
     await cdp.send("Emulation.clearDeviceMetricsOverride");
 
@@ -3114,7 +3114,7 @@ async function main() {
     await waitForCondition(
       cdp,
       "WebSystemEnv cached contrast starts Standard when forced-colors is inactive",
-      () => window.__nveWasmMod.host_services_cached_contrast_high(1) === false
+      () => window.__nvWasmMod.host_services_cached_contrast_high(1) === false
     );
     await cdp.send("Emulation.setEmulatedMedia", {
       features: [{ name: "forced-colors", value: "active" }],
@@ -3123,7 +3123,7 @@ async function main() {
       await waitForCondition(
         cdp,
         "WebSystemEnv cached contrast flipped to High on forced-colors:active alone (no prefers-contrast)",
-        () => window.__nveWasmMod.host_services_cached_contrast_high(1) === true
+        () => window.__nvWasmMod.host_services_cached_contrast_high(1) === true
       );
       console.log("    PASS WebSystemEnv (forced-colors: active) alone -> ContrastLevel::High via live matchMedia");
     } finally {
@@ -3132,10 +3132,10 @@ async function main() {
     await waitForCondition(
       cdp,
       "WebSystemEnv cached contrast restored to Standard after clearing forced-colors",
-      () => window.__nveWasmMod.host_services_cached_contrast_high(1) === false
+      () => window.__nvWasmMod.host_services_cached_contrast_high(1) === false
     );
 
-    const slice1cQaDir = process.env.NVE_KS_QA_DIR || "";
+    const slice1cQaDir = process.env.NV_KS_QA_DIR || "";
     const captureSlice1cPng = async (client, dir, name) => {
       if (!dir) return;
       fs.mkdirSync(dir, { recursive: true });
@@ -3165,24 +3165,24 @@ async function main() {
       cdp,
       "dev bundle remounted for no-store inspector & deliberate panic probes",
       () =>
-        window.__nveBundle === "dev" &&
-        typeof window.__nveWasmMod?.panic_probe === "function" &&
-        typeof window.__nveWasmMod?.start_kitchen_sink_app_on_surface === "function"
+        window.__nvBundle === "dev" &&
+        typeof window.__nvWasmMod?.panic_probe === "function" &&
+        typeof window.__nvWasmMod?.start_kitchen_sink_app_on_surface === "function"
     );
     const noStoreSc = await evalJs(
       cdp,
       `(() => {
         const el = document.createElement('div');
-        el.id = 'nve-nostore-insp-probe';
+        el.id = 'nv-nostore-insp-probe';
         el.style.cssText = 'position:fixed;inset:0;width:1280px;height:840px;z-index:1000;background:#0f172a;';
         document.body.appendChild(el);
-        const ctrl = window.__nveWasmMod.start_kitchen_sink_app_on_surface(98, 'nve-nostore-insp-probe', null);
+        const ctrl = window.__nvWasmMod.start_kitchen_sink_app_on_surface(98, 'nv-nostore-insp-probe', null);
         try {
           const flags = ctrl.debug_set_inspector_flags_no_store(0x1f);
-          const host = document.querySelector('body > [data-nve-inspector-host]');
+          const host = document.querySelector('body > [data-nv-inspector-host]');
           const activeSc = host?.shadowRoot?.querySelectorAll('[data-role="sc-layer"] [data-active="1"]').length ?? 0;
           ctrl.unmount();
-          const hostAfterUnmount = Boolean(document.querySelector('[data-nve-inspector-host]'));
+          const hostAfterUnmount = Boolean(document.querySelector('[data-nv-inspector-host]'));
           return { flags, activeSc, hostAfterUnmount };
         } finally {
           ctrl.free();
@@ -3198,18 +3198,18 @@ async function main() {
     const logsBefore = consoleLogs.length;
     const panicOutcome = await evalJs(
       cdp,
-      `(() => { try { window.__nveWasmMod.panic_probe('nve-e2e-panic-probe'); return 'returned'; } catch (e) { return String(e); } })()`
+      `(() => { try { window.__nvWasmMod.panic_probe('nv-e2e-panic-probe'); return 'returned'; } catch (e) { return String(e); } })()`
     );
-    const panicLogs = consoleLogs.slice(logsBefore).filter((l) => l.includes("[NVE Web Panic]"));
+    const panicLogs = consoleLogs.slice(logsBefore).filter((l) => l.includes("[NV Web Panic]"));
     const location = `hosts/web-shell/src/wasm/probes/semantic_style.rs:${panicLine}:`;
     if (
       panicLogs.length !== 1 ||
-      !panicLogs[0].includes("nve-e2e-panic-probe") ||
+      !panicLogs[0].includes("nv-e2e-panic-probe") ||
       !panicLogs[0].includes(location) ||
       !/RuntimeError|unreachable/.test(panicOutcome)
     ) {
       throw new Error(
-        `Panic probe: expected one "[NVE Web Panic]" log with the message and ${location}, then a trap; got ${JSON.stringify({ panicLogs, panicOutcome })}`
+        `Panic probe: expected one "[NV Web Panic]" log with the message and ${location}, then a trap; got ${JSON.stringify({ panicLogs, panicOutcome })}`
       );
     }
     console.log(`    PASS Rust panic message + location in the console (${location}) in the ${devBuild ? "debug" : "release"} dev bundle`);

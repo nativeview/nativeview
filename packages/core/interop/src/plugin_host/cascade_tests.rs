@@ -1,15 +1,15 @@
 //! Cascade teardown, `GenerationExhausted`, canonicalizing event drain, and `Destroyed`
-//! lifecycle propagation tests for `NvePluginHost` / `InteropRuntime` (split from
+//! lifecycle propagation tests for `NvPluginHost` / `InteropRuntime` (split from
 //! `lifecycle_tests.rs` to stay under `[INV:max-650-lines]`).
 
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventFlags, EventId, InterfaceId, NveAppHandle, NveComponentApi, NveEvent, NveEventBatch,
-    RawEventBytes, SurfaceId, TimestampUs, NVE_IFACE_COMPONENT, NVE_IFACE_SURFACE,
-    NVE_TABLE_INTERACTION,
+use nativeview_abi::{
+    EventFlags, EventId, InterfaceId, NvAppHandle, NvComponentApi, NvEvent, NvEventBatch,
+    RawEventBytes, SurfaceId, TimestampUs, NV_IFACE_COMPONENT, NV_IFACE_SURFACE,
+    NV_TABLE_INTERACTION,
 };
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use super::lifecycle_tests::{
     p_set_props, plugin_v1_get_interface, plugin_v2_get_interface, surface_only_get_interface,
@@ -43,11 +43,11 @@ fn unload_plugin_cascades_subsystems_and_child_plugins() {
     {
         runtime.gestures.set_capabilities(
             parent_sid,
-            crate::GestureCapabilities::vertical_scroll(crate::FrameworkKind::Nve),
+            crate::GestureCapabilities::vertical_scroll(crate::FrameworkKind::Nv),
         );
         runtime.gestures.set_capabilities(
             child_sid,
-            crate::GestureCapabilities::vertical_scroll(crate::FrameworkKind::Nve),
+            crate::GestureCapabilities::vertical_scroll(crate::FrameworkKind::Nv),
         );
         let down = crate::PointerSample {
             pointer_id: 7,
@@ -56,7 +56,7 @@ fn unload_plugin_cascades_subsystems_and_child_plugins() {
             y: 10.0,
             delta_x: 0.0,
             delta_y: 0.0,
-            timestamp_us: nve_abi::TimestampUs(100),
+            timestamp_us: nativeview_abi::TimestampUs(100),
         };
         let _ = runtime.arbitrate_pointer(child_sid, down).unwrap();
         assert_eq!(runtime.gestures.active_pointer_count(), 1);
@@ -119,8 +119,8 @@ fn hot_swap_returns_generation_exhausted_at_u64_max() {
 
 #[test]
 fn drain_emitted_events_canonicalizes_non_canonical_c_pod_handles() {
-    static CORRUPT_EVENT: [NveEvent; 1] = [NveEvent {
-        table: NVE_TABLE_INTERACTION,
+    static CORRUPT_EVENT: [NvEvent; 1] = [NvEvent {
+        table: NV_TABLE_INTERACTION,
         // SAFETY: `SurfaceId` is `#[repr(transparent)]` over `u32`; simulating raw C POD bits.
         surface: unsafe { core::mem::transmute::<u32, SurfaceId>(0x0500_0000) },
         // SAFETY: `NodeId` is `#[repr(transparent)]` over `u32`; simulating raw C POD bits.
@@ -131,17 +131,17 @@ fn drain_emitted_events_canonicalizes_non_canonical_c_pod_handles() {
         payload: [0; 6],
         bytes: RawEventBytes::EMPTY,
     }];
-    unsafe extern "C" fn p_drain_corrupt_events(_handle: NveAppHandle) -> NveEventBatch {
-        NveEventBatch::from_parts(&CORRUPT_EVENT, &[])
+    unsafe extern "C" fn p_drain_corrupt_events(_handle: NvAppHandle) -> NvEventBatch {
+        NvEventBatch::from_parts(&CORRUPT_EVENT, &[])
     }
-    static CORRUPT_COMP: NveComponentApi = NveComponentApi {
+    static CORRUPT_COMP: NvComponentApi = NvComponentApi {
         set_props: p_set_props,
         drain_emitted_events: p_drain_corrupt_events,
     };
     unsafe extern "C" fn corrupt_events_get_interface(id: InterfaceId) -> *const c_void {
         match id {
-            NVE_IFACE_SURFACE => &P1_SURFACE as *const _ as *const c_void,
-            NVE_IFACE_COMPONENT => &CORRUPT_COMP as *const _ as *const c_void,
+            NV_IFACE_SURFACE => &P1_SURFACE as *const _ as *const c_void,
+            NV_IFACE_COMPONENT => &CORRUPT_COMP as *const _ as *const c_void,
             _ => std::ptr::null(),
         }
     }

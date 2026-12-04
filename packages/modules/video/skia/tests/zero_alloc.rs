@@ -1,24 +1,24 @@
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{
     CpuSkiaSurface, ExternalTextureQuery, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
     SkiaTableRegistry, SkiaTableSystem,
 };
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_resources::external_frame::{
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
-    FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Layout, Position};
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
-use nve_video::{VideoPlayer, VideoResizeMode};
-use nve_video_skia::{
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, Position};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_video::{VideoPlayer, VideoResizeMode};
+use nativeview_video_skia::{
     register_video_skia, video_session_texture_id, VideoFrameHub, VideoSkiaSystem,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 fn make_solid_bgra_lease(w: u32, h: u32, bgra: [u8; 4], seq: u64) -> ExternalFrameLease {
     let stride = w * 4;
@@ -26,8 +26,8 @@ fn make_solid_bgra_lease(w: u32, h: u32, bgra: [u8; 4], seq: u64) -> ExternalFra
     for _ in 0..(w * h) {
         data.extend_from_slice(&bgra);
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
         offset: 0,
         stride_bytes: stride,
         pixel_stride: 4,

@@ -1,16 +1,16 @@
 //! Standalone live date/timer text capability (`packages/modules/date-text`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nve-ui` dependencies: defines
-//! [`DateTextMode`] (`#[derive(WordEnum)]`), [`DateText`] (`#[derive(NveTable)]`, `nve.date_text`),
+//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines
+//! [`DateTextMode`] (`#[derive(WordEnum)]`), [`DateText`] (`#[derive(NvTable)]`, `nv.date_text`),
 //! [`DateTextRow`], and deterministic pure-Rust formatting (`format_at`, `write_iso8601_utc`)
 //! shared by SSR, Skia, and static hosts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_store::{NodeId, NveTable, Str, Transaction, WordEnum};
+use nativeview_store::{NodeId, NvTable, Str, Transaction, WordEnum};
 
-/// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nve-date-text-web` and
-/// `nve-date-text-skia` for zero-heap-allocation date/timer/ISO-8601 formatting.
+/// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nativeview-date-text-web` and
+/// `nativeview-date-text-skia` for zero-heap-allocation date/timer/ISO-8601 formatting.
 pub struct StackTextBuf {
     bytes: [u8; 64],
     len: usize,
@@ -65,7 +65,7 @@ impl core::fmt::Write for StackTextBuf {
 
 /// Formatting mode of a [`DateText`] node.
 ///
-/// Wire discriminants `0..=5` are mirrored into foreign host headers via `nve codegen abi`.
+/// Wire discriminants `0..=5` are mirrored into foreign host headers via `nv codegen abi`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum DateTextMode {
@@ -99,10 +99,10 @@ impl DateTextMode {
     }
 }
 
-/// Live date / countdown / timer text node table (`nve.date_text`).
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.date_text",
+/// Live date / countdown / timer text node table (`nv.date_text`).
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.date_text",
     storage = "sparse",
     flags = "publish | inherits_typography",
     priority = 80
@@ -405,9 +405,9 @@ impl DateTextRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeStore};
 
-    nve_test_support::install_counting_allocator!();
+    nativeview_test_support::install_counting_allocator!();
 
     fn fmt(start: i64, target: i64, mode: DateTextMode, fallback: &str, now: i64) -> String {
         let mut s = String::new();
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(row.datetime_epoch_s(), Some(1_700_000_125));
 
         let mut buf = String::with_capacity(64);
-        let (_, allocs_row) = nve_test_support::count_allocs(|| {
+        let (_, allocs_row) = nativeview_test_support::count_allocs(|| {
             buf.clear();
             row.format_at(1_700_000_060, &mut buf);
             buf.clear();
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(buf, "0:00");
 
         let mut stack = StackTextBuf::new();
-        let (resolved, allocs_stack) = nve_test_support::count_allocs(|| {
+        let (resolved, allocs_stack) = nativeview_test_support::count_allocs(|| {
             row.resolve_str(1_700_000_060, &mut stack).len()
         });
         assert_eq!(allocs_stack, 0);
@@ -554,7 +554,7 @@ mod tests {
         let row = store.try_row::<DateText>(n).expect("row");
         assert!(!row.is_time_varying());
         let mut stack = StackTextBuf::new();
-        let (len, allocs) = nve_test_support::count_allocs(|| {
+        let (len, allocs) = nativeview_test_support::count_allocs(|| {
             let s = row.resolve_str(1000, &mut stack);
             assert_eq!(s, long_fb);
             s.len()

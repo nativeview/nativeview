@@ -2,9 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
 
 final _textInputShape = TableShape(
   TextInputTable.key,
@@ -13,9 +13,9 @@ final _textInputShape = TableShape(
   TextInputTable.defaults,
 );
 
-/// Pure-Dart fake [NveCanvasController] that feeds [SceneBuilder] frames directly to real
-/// [NveCanvasView] + [NveTextInputFlutterOverlay] widgets without loading a native dylib.
-final class _FakeCanvasController extends ChangeNotifier implements NveCanvasController {
+/// Pure-Dart fake [NvCanvasController] that feeds [SceneBuilder] frames directly to real
+/// [NvCanvasView] + [NvTextInputFlutterOverlay] widgets without loading a native dylib.
+final class _FakeCanvasController extends ChangeNotifier implements NvCanvasController {
   _FakeCanvasController(this._scene, {this.synchronous = true});
 
   SceneReader _scene;
@@ -51,10 +51,10 @@ final class _FakeCanvasController extends ChangeNotifier implements NveCanvasCon
   String? get defaultFontFamily => null;
 
   @override
-  NveSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
+  NvSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
 
   @override
-  T withTree<T>(T Function(NveSceneTree tree) read) => read(NveSceneTree(_scene));
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
 
   @override
   void dispatch(List<RuntimeEvent> events) {
@@ -126,8 +126,8 @@ SceneReader _inputScene({
   bool multiline = false,
   bool readOnly = false,
   bool disabled = false,
-  int inputKind = NveInputKind.text,
-  int inputMode = NveInputMode.text,
+  int inputKind = NvInputKind.text,
+  int inputMode = NvInputMode.text,
   int? autofill,
   int maxLength = 0,
   int valueGen = 0,
@@ -168,109 +168,109 @@ SceneReader _inputScene({
 
 void main() {
   test('hints cover all 16 autofill variants, input modes, secure passwords, and grapheme clamping', () {
-    expect(NveTextInputFlutterHints.autofillHints(null), isNull);
-    expect(NveTextInputFlutterHints.autofillHints(NveAutofillHint.off), isNull);
+    expect(NvTextInputFlutterHints.autofillHints(null), isNull);
+    expect(NvTextInputFlutterHints.autofillHints(NvAutofillHint.off), isNull);
     final expectedHints = <int, String>{
-      NveAutofillHint.name: AutofillHints.name,
-      NveAutofillHint.givenName: AutofillHints.givenName,
-      NveAutofillHint.familyName: AutofillHints.familyName,
-      NveAutofillHint.email: AutofillHints.email,
-      NveAutofillHint.username: AutofillHints.username,
-      NveAutofillHint.currentPassword: AutofillHints.password,
-      NveAutofillHint.newPassword: AutofillHints.newPassword,
-      NveAutofillHint.oneTimeCode: AutofillHints.oneTimeCode,
-      NveAutofillHint.tel: AutofillHints.telephoneNumber,
-      NveAutofillHint.streetAddress: AutofillHints.streetAddressLine1,
-      NveAutofillHint.postalCode: AutofillHints.postalCode,
-      NveAutofillHint.country: AutofillHints.countryName,
-      NveAutofillHint.ccNumber: AutofillHints.creditCardNumber,
-      NveAutofillHint.ccExp: AutofillHints.creditCardExpirationDate,
-      NveAutofillHint.ccCsc: AutofillHints.creditCardSecurityCode,
+      NvAutofillHint.name: AutofillHints.name,
+      NvAutofillHint.givenName: AutofillHints.givenName,
+      NvAutofillHint.familyName: AutofillHints.familyName,
+      NvAutofillHint.email: AutofillHints.email,
+      NvAutofillHint.username: AutofillHints.username,
+      NvAutofillHint.currentPassword: AutofillHints.password,
+      NvAutofillHint.newPassword: AutofillHints.newPassword,
+      NvAutofillHint.oneTimeCode: AutofillHints.oneTimeCode,
+      NvAutofillHint.tel: AutofillHints.telephoneNumber,
+      NvAutofillHint.streetAddress: AutofillHints.streetAddressLine1,
+      NvAutofillHint.postalCode: AutofillHints.postalCode,
+      NvAutofillHint.country: AutofillHints.countryName,
+      NvAutofillHint.ccNumber: AutofillHints.creditCardNumber,
+      NvAutofillHint.ccExp: AutofillHints.creditCardExpirationDate,
+      NvAutofillHint.ccCsc: AutofillHints.creditCardSecurityCode,
     };
     for (final entry in expectedHints.entries) {
-      expect(NveTextInputFlutterHints.autofillHints(entry.key), <String>[entry.value]);
+      expect(NvTextInputFlutterHints.autofillHints(entry.key), <String>[entry.value]);
     }
 
     expect(
-      NveTextInputFlutterHints.keyboardType(
+      NvTextInputFlutterHints.keyboardType(
         secure: false,
         multiline: false,
-        inputKind: NveInputKind.text,
-        inputMode: NveInputMode.email,
+        inputKind: NvInputKind.text,
+        inputMode: NvInputMode.email,
       ),
       TextInputType.emailAddress,
     );
     expect(
-      NveTextInputFlutterHints.keyboardType(
+      NvTextInputFlutterHints.keyboardType(
         secure: true,
         multiline: false,
-        inputKind: NveInputKind.text,
-        inputMode: NveInputMode.numeric,
+        inputKind: NvInputKind.text,
+        inputMode: NvInputMode.numeric,
       ),
       const TextInputType.numberWithOptions(decimal: false),
     );
     expect(
-      NveTextInputFlutterHints.keyboardType(
+      NvTextInputFlutterHints.keyboardType(
         secure: true,
         multiline: true,
-        inputKind: NveInputKind.text,
-        inputMode: NveInputMode.text,
+        inputKind: NvInputKind.text,
+        inputMode: NvInputMode.text,
       ),
       TextInputType.visiblePassword,
     );
     expect(
-      NveTextInputFlutterHints.inputAction(
+      NvTextInputFlutterHints.inputAction(
         secure: false,
         multiline: false,
-        inputKind: NveInputKind.search,
-        inputMode: NveInputMode.text,
+        inputKind: NvInputKind.search,
+        inputMode: NvInputMode.text,
       ),
       TextInputAction.search,
     );
     expect(
-      NveTextInputFlutterHints.inputAction(
+      NvTextInputFlutterHints.inputAction(
         secure: false,
         multiline: true,
-        inputKind: NveInputKind.search,
-        inputMode: NveInputMode.search,
+        inputKind: NvInputKind.search,
+        inputMode: NvInputMode.search,
       ),
       TextInputAction.newline,
     );
     expect(
-      NveTextInputFlutterHints.inputAction(
+      NvTextInputFlutterHints.inputAction(
         secure: true,
         multiline: true,
-        inputKind: NveInputKind.text,
-        inputMode: NveInputMode.text,
+        inputKind: NvInputKind.text,
+        inputMode: NvInputMode.text,
       ),
       TextInputAction.done,
     );
     expect(
-      NveTextInputFlutterHints.capitalization(
+      NvTextInputFlutterHints.capitalization(
         secure: false,
-        inputKind: NveInputKind.text,
-        inputMode: NveInputMode.text,
-        autofill: NveAutofillHint.name,
+        inputKind: NvInputKind.text,
+        inputMode: NvInputMode.text,
+        autofill: NvAutofillHint.name,
       ),
       TextCapitalization.words,
     );
     expect(
-      NveTextInputFlutterHints.autocorrect(
+      NvTextInputFlutterHints.autocorrect(
         secure: false,
-        inputKind: NveInputKind.text,
-        inputMode: NveInputMode.text,
-        autofill: NveAutofillHint.oneTimeCode,
+        inputKind: NvInputKind.text,
+        inputMode: NvInputMode.text,
+        autofill: NvAutofillHint.oneTimeCode,
       ),
       isFalse,
     );
 
     const zwj = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
-    expect(NveTextInputFlutterHints.clampGraphemes('12345678', 6), '123456');
-    expect(NveTextInputFlutterHints.clampGraphemes('$zwj$zwj${zwj}12', 4), '$zwj$zwj${zwj}1');
-    expect(NveTextInputFlutterHints.wellFormedUtf16('abc\uD83D'), 'abc\uFFFD');
+    expect(NvTextInputFlutterHints.clampGraphemes('12345678', 6), '123456');
+    expect(NvTextInputFlutterHints.clampGraphemes('$zwj$zwj${zwj}12', 4), '$zwj$zwj${zwj}1');
+    expect(NvTextInputFlutterHints.wellFormedUtf16('abc\uD83D'), 'abc\uFFFD');
   });
 
-  testWidgets('NveTextInputTablePainter paints placeholder and exposes secure text-field semantics', (tester) async {
+  testWidgets('NvTextInputTablePainter paints placeholder and exposes secure text-field semantics', (tester) async {
     final b = SceneBuilder();
     final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
     final input = b.node(const Rect.fromLTWH(0, 50, 100, 40), parent: root);
@@ -280,7 +280,7 @@ void main() {
       ..bits(typographyShape, root, TypographyTable.color, packRgba(255, 0, 0))
       ..f32(typographyShape, root, TypographyTable.fontSize, 10)
       ..str(_textInputShape, input, TextInputTable.placeholder, 'Search');
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveTextInputTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvTextInputTablePainter()]);
     final px = (await tester.runAsync(
       () => rasterize(100, 100, (c) => painter.paint(c, b.tree(), Offset.zero)),
     ))!;
@@ -296,12 +296,12 @@ void main() {
       ..str(_textInputShape, pwd, TextInputTable.value, 'héllo')
       ..bits(_textInputShape, pwd, TextInputTable.secure, 1)
       ..str(_textInputShape, pwd, TextInputTable.placeholder, 'Password');
-    final asm = NveCanvasSemanticsAssembler();
+    final asm = NvCanvasSemanticsAssembler();
     final nodes = asm.build(
       sb.tree(),
       const Rect.fromLTWH(0, 0, 200, 100),
       (_, __) {},
-      tablePainters: <NveTablePainter>[NveTextInputTablePainter()],
+      tablePainters: <NvTablePainter>[NvTextInputTablePainter()],
     );
     expect(nodes, hasLength(1));
     final sem = nodes.single.getSemanticsData();
@@ -310,7 +310,7 @@ void main() {
     expect(sem.flagsCollection.isTextField, isTrue);
   });
 
-  testWidgets('NveTextInputFlutterOverlay supports controlled sync, transform, reject, and ValueGeneration reset',
+  testWidgets('NvTextInputFlutterOverlay supports controlled sync, transform, reject, and ValueGeneration reset',
       (tester) async {
     final c = _FakeCanvasController(_inputScene(value: 'fixed', valueGen: 1), synchronous: true);
     addTearDown(c.dispose);
@@ -321,10 +321,10 @@ void main() {
         child: SizedBox(
           width: 300,
           height: 120,
-          child: NveCanvasView(
+          child: NvCanvasView(
             controller: c,
-            tablePainters: <NveTablePainter>[NveTextInputTablePainter()],
-            overlays: const <NveTableOverlay<NveOverlayNodeSnapshot>>[NveTextInputFlutterOverlay()],
+            tablePainters: <NvTablePainter>[NvTextInputTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvTextInputFlutterOverlay()],
           ),
         ),
       ),
@@ -376,7 +376,7 @@ void main() {
     expect(editable().controller.text, 'HELLO');
   });
 
-  testWidgets('NveTextInputFlutterOverlay handles IME composition, maxLength, submit, hints, focus/blur, and unmount',
+  testWidgets('NvTextInputFlutterOverlay handles IME composition, maxLength, submit, hints, focus/blur, and unmount',
       (tester) async {
     final allComp =
         TextInputTable.listenerCompositionStart | TextInputTable.listenerCompositionUpdate | TextInputTable.listenerCompositionEnd;
@@ -385,8 +385,8 @@ void main() {
         value: '',
         placeholder: 'Search...',
         secure: false,
-        inputKind: NveInputKind.search,
-        autofill: NveAutofillHint.email,
+        inputKind: NvInputKind.search,
+        autofill: NvAutofillHint.email,
         maxLength: 4,
         listeners: allComp,
       ),
@@ -400,10 +400,10 @@ void main() {
         child: SizedBox(
           width: 300,
           height: 120,
-          child: NveCanvasView(
+          child: NvCanvasView(
             controller: c,
-            tablePainters: <NveTablePainter>[NveTextInputTablePainter()],
-            overlays: const <NveTableOverlay<NveOverlayNodeSnapshot>>[NveTextInputFlutterOverlay()],
+            tablePainters: <NvTablePainter>[NvTextInputTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvTextInputFlutterOverlay()],
           ),
         ),
       ),
@@ -418,7 +418,7 @@ void main() {
     // Focus the field via tap.
     await tester.tap(find.byType(EditableText));
     await tester.pump();
-    expect(c.dispatched.any((e) => e.interaction == NveInteractionEvent.focus), isTrue);
+    expect(c.dispatched.any((e) => e.interaction == NvInteractionEvent.focus), isTrue);
 
     // Active IME composition: 0 mid-composition change events; emits compositionStart + compositionUpdate.
     c.dispatched.clear();

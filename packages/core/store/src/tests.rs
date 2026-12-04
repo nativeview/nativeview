@@ -1,7 +1,7 @@
-use nve_abi::table::effect;
+use nativeview_abi::table::effect;
 
 use crate::{
-    ChangeSet, FlatResource, Length, NodeId, NodeStore, NveTable, RealizationOrder, Res, Rgba,
+    ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, RealizationOrder, Res, Rgba,
     Str, TableSlot, WordEnum, WordValue,
 };
 
@@ -28,7 +28,7 @@ impl Shadows {
 }
 
 impl FlatResource for Shadows {
-    const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.shadows");
+    const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.shadows");
     type View<'a> = Vec<f32>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -46,8 +46,8 @@ impl FlatResource for Shadows {
 }
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.visual", storage = "dense", flags = "publish")]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.visual", storage = "dense", flags = "publish")]
 pub struct Visual {
     /// Background color.
     #[effect(paint)]
@@ -70,8 +70,8 @@ pub struct Visual {
 }
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.text", storage = "sparse")]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.text", storage = "sparse")]
 pub struct Text {
     #[effect(measure)]
     pub text: Str,
@@ -80,10 +80,10 @@ pub struct Text {
     pub color: Rgba,
 }
 
-/// A sparse table published to the scene (`NveTableView` carries its row index).
+/// A sparse table published to the scene (`NvTableView` carries its row index).
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.badge", storage = "sparse", flags = "publish")]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.badge", storage = "sparse", flags = "publish")]
 pub struct Badge {
     #[effect(paint)]
     pub color: Rgba,
@@ -121,10 +121,10 @@ fn derive_emits_exact_layout_and_defaults() {
         ]
     );
     assert_eq!(
-        d.flags & nve_abi::table::table_flags::AFFECTS_LAYOUT,
-        nve_abi::table::table_flags::AFFECTS_LAYOUT
+        d.flags & nativeview_abi::table::table_flags::AFFECTS_LAYOUT,
+        nativeview_abi::table::table_flags::AFFECTS_LAYOUT
     );
-    assert_eq!(Visual::KEY, nve_abi::Key64::of("test.visual"));
+    assert_eq!(Visual::KEY, nativeview_abi::Key64::of("test.visual"));
     assert_eq!(Visual::ALIGN.mask, 0b11);
     assert_eq!(Visual::WRAP.mask, 0b100);
     assert_ne!(Visual::DESC.schema_hash, Text::DESC.schema_hash);
@@ -305,7 +305,7 @@ fn payload_bytes_borrows_canonical_bytes_and_tracks_in_place_rewrites() {
 #[test]
 fn replica_keeps_unknown_kinds_as_exact_words() {
     let mut replica = NodeStore::replica();
-    let kind = nve_abi::Key64::of("test.module_only_kind");
+    let kind = nativeview_abi::Key64::of("test.module_only_kind");
     let id = crate::ResourceId(2);
     let payload = [9u8, 8, 7, 6, 5, 4, 3, 2];
     assert!(replica.resources.define_at(id, kind, false, &[], &payload));
@@ -465,10 +465,10 @@ fn sparse_swap_remove_keeps_rows_consistent() {
     assert_eq!(t.owners.len(), 400);
 }
 
-/// Resolves node slot `index` through a published sparse `NveTableView` exactly as a host does.
-fn published_row_of(v: &nve_abi::table::NveTableView, index: u32) -> Option<u32> {
-    use nve_abi::table::{NVE_ROW_INDEX_PAGE_BITS, NVE_ROW_INDEX_PAGE_LEN};
-    let slot = (index >> NVE_ROW_INDEX_PAGE_BITS) as usize;
+/// Resolves node slot `index` through a published sparse `NvTableView` exactly as a host does.
+fn published_row_of(v: &nativeview_abi::table::NvTableView, index: u32) -> Option<u32> {
+    use nativeview_abi::table::{NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN};
+    let slot = (index >> NV_ROW_INDEX_PAGE_BITS) as usize;
     if slot >= v.row_index_dir_len as usize {
         return None;
     }
@@ -477,8 +477,8 @@ fn published_row_of(v: &nve_abi::table::NveTableView, index: u32) -> Option<u32>
     if page >= v.row_index_page_count {
         return None;
     }
-    let at = page as usize * NVE_ROW_INDEX_PAGE_LEN as usize + (index & (NVE_ROW_INDEX_PAGE_LEN - 1)) as usize;
-    // SAFETY: `at < row_index_page_count * NVE_ROW_INDEX_PAGE_LEN`.
+    let at = page as usize * NV_ROW_INDEX_PAGE_LEN as usize + (index & (NV_ROW_INDEX_PAGE_LEN - 1)) as usize;
+    // SAFETY: `at < row_index_page_count * NV_ROW_INDEX_PAGE_LEN`.
     let row_plus_one = unsafe { *v.row_index_pages.add(at) };
     (row_plus_one != 0 && row_plus_one <= v.row_count).then(|| row_plus_one - 1)
 }
@@ -528,7 +528,7 @@ fn published_row_index_tracks_swap_remove_compaction_and_slot_reuse() {
         assert!(!v.owners.is_null() || v.row_count == 0);
         // SAFETY: `owners` spans `row_count` raw ids of the live store.
         let owners = unsafe { core::slice::from_raw_parts(v.owners, v.row_count as usize) };
-        for index in 0..(s.capacity() as u32 + 2 * nve_abi::table::NVE_ROW_INDEX_PAGE_LEN) {
+        for index in 0..(s.capacity() as u32 + 2 * nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN) {
             let expected = owners
                 .iter()
                 .position(|&raw| raw.node_index().0 == index)
@@ -562,15 +562,15 @@ fn publish_table_views_and_surface_event_tracker_roundtrip() {
     }
 
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.widget_events", storage = "sparse", flags = "publish", events = WidgetEvent)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.widget_events", storage = "sparse", flags = "publish", events = WidgetEvent)]
     struct WidgetEvents {
         #[effect(semantics)]
         disabled: bool,
     }
 
     assert_eq!(WidgetEvents::DESC.events_word, 0);
-    assert_ne!(WidgetEvents::DESC.flags & nve_abi::table::table_flags::HAS_EVENTS, 0);
+    assert_ne!(WidgetEvents::DESC.flags & nativeview_abi::table::table_flags::HAS_EVENTS, 0);
     assert_eq!(WidgetEvents::DESC.defaults[0], 0);
 
     let mut store = NodeStore::new();
@@ -597,7 +597,7 @@ fn publish_table_views_and_surface_event_tracker_roundtrip() {
         let view = views
             .iter()
             .find(|v| v.key_lo == Visual::KEY.lo() && v.key_hi == Visual::KEY.hi())
-            .expect("published Visual NveTableView");
+            .expect("published Visual NvTableView");
         assert_eq!(view.words as usize, Visual::DESC.words());
         assert!(view.row_count as usize > n1.index());
         assert_eq!(view.dirty_count, 1);
@@ -696,11 +696,11 @@ fn publish_table_views_and_surface_event_tracker_roundtrip() {
         vec![(WidgetEvents::slot(), WidgetEvent::Press.event_id(), false)]
     );
 
-    // Uniform 64 B NveEvent batch + wire roundtrip.
+    // Uniform 64 B NvEvent batch + wire roundtrip.
     let mut batch = crate::EventBatchBuf::new();
     batch.push_event(
         WidgetEvents::KEY,
-        nve_abi::SurfaceId::new(7, 0),
+        nativeview_abi::SurfaceId::new(7, 0),
         n2,
         crate::TimestampUs(1234),
         WidgetEvent::Press,
@@ -755,7 +755,7 @@ fn replica_define_at_preserves_in_free_and_dedups_pending_free() {
 #[test]
 fn replica_mirrors_unknown_resource_kinds_as_exact_words() {
     let mut store = NodeStore::replica();
-    let kind = nve_abi::Key64::of("nve.res.test_unlinked_module_kind");
+    let kind = nativeview_abi::Key64::of("nv.res.test_unlinked_module_kind");
     let bytes = [7u8, 0, 1, 2, 3, 4, 5, 6];
     for (id, ephemeral) in [(1, false), (2, true)] {
         let rid = crate::ResourceId(id);
@@ -800,8 +800,8 @@ fn wire_define_resources_rejects_live_in_place_kind_mutation() {
     replica.resources.retain(rid);
     assert_eq!(replica.resource::<Shadows>(rid), Some(vec![3.5]));
 
-    // Craft an NVE2 wire frame attempting to overwrite live slot 1 with a different resource kind.
-    let foreign_kind = nve_abi::Key64::of("nve.res.test_mutated_kind");
+    // Craft an NV02 wire frame attempting to overwrite live slot 1 with a different resource kind.
+    let foreign_kind = nativeview_abi::Key64::of("nv.res.test_mutated_kind");
     let mut body = Vec::new();
     body.extend_from_slice(&rid.0.to_le_bytes());
     body.extend_from_slice(&foreign_kind.lo().to_le_bytes());
@@ -867,13 +867,13 @@ fn replica_define_at_retain_not_clobbered_by_intern() {
 #[test]
 fn install_dynamic_table_rejects_static_slot_and_schema_mismatch() {
     use crate::table::{MAX_STATIC_TABLE_SLOTS, OwnedTableDesc};
-    use nve_abi::table::{Storage, table_flags};
+    use nativeview_abi::table::{Storage, table_flags};
     use std::sync::Arc;
 
     let mut store = NodeStore::new();
     let make_desc = |schema_hash: u64| {
         Arc::new(OwnedTableDesc {
-            key: nve_hash::Key64(0xDEAD_BEEF_0000_0001),
+            key: nativeview_hash::Key64(0xDEAD_BEEF_0000_0001),
             name: "dyn.check".into(),
             schema_hash,
             storage: Storage::Sparse,
@@ -903,16 +903,16 @@ fn intern_distinct_rust_types_with_same_kind_do_not_alias() {
     struct CollideA(u32);
     #[derive(Debug, PartialEq)]
     struct CollideB(u32);
-    const SHARED_KIND: nve_hash::Key64 = nve_hash::Key64(nve_hash::const_id("test.collide.kind"));
+    const SHARED_KIND: nativeview_hash::Key64 = nativeview_hash::Key64(nativeview_hash::const_id("test.collide.kind"));
     impl FlatResource for CollideA {
-        const KIND: nve_hash::Key64 = SHARED_KIND;
+        const KIND: nativeview_hash::Key64 = SHARED_KIND;
         type View<'a> = u32;
         fn write_words(&self, out: &mut Vec<u32>) -> bool { out.push(self.0); true }
         fn validate(w: &[u32]) -> bool { w.len() == 1 }
         fn view(w: crate::ValidatedWords<'_, Self>) -> u32 { w[0] }
     }
     impl FlatResource for CollideB {
-        const KIND: nve_hash::Key64 = SHARED_KIND;
+        const KIND: nativeview_hash::Key64 = SHARED_KIND;
         type View<'a> = u32;
         fn write_words(&self, out: &mut Vec<u32>) -> bool { out.push(self.0); true }
         fn validate(w: &[u32]) -> bool { w.len() == 1 }
@@ -976,7 +976,7 @@ fn tables_schema_hash_is_order_and_duplicate_invariant_and_detects_schema_diff()
     assert_ne!(h_ab, h_a);
 
     // Same TableKey with a conflicting schema_hash must NOT be deduplicated away.
-    static CONFLICT_DESC: nve_abi::table::TableDesc = nve_abi::table::TableDesc {
+    static CONFLICT_DESC: nativeview_abi::table::TableDesc = nativeview_abi::table::TableDesc {
         schema_hash: Visual::DESC.schema_hash ^ 1,
         ..Visual::DESC
     };
@@ -1076,7 +1076,7 @@ fn build_wire_frame(ops: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
     build_wire_frame_num(1, ops)
 }
 
-fn encode_table_decl(desc: &nve_abi::table::TableDesc, wire_slot: u8) -> Vec<u8> {
+fn encode_table_decl(desc: &nativeview_abi::table::TableDesc, wire_slot: u8) -> Vec<u8> {
     let mut b = Vec::new();
     crate::wire::encode_declare_table_entry(&mut b, wire_slot, desc);
     b
@@ -1192,7 +1192,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     }
     let mut decls = Vec::new();
     for i in 0..32u8 {
-        let key = nve_hash::Key64(0xCAFE_D000_0000_0000 + u64::from(i));
+        let key = nativeview_hash::Key64(0xCAFE_D000_0000_0000 + u64::from(i));
         let name = format!("hostile.dyn.dense.{i:02}");
         crate::wire::DeclareTableWire {
             key,
@@ -1252,7 +1252,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
 
     // Re-declaring dynamic table 0 with mismatched storage flag must still fail SchemaMismatch.
     let mut mismatch_decl = Vec::new();
-    let key0 = nve_hash::Key64(0xCAFE_D000_0000_0000);
+    let key0 = nativeview_hash::Key64(0xCAFE_D000_0000_0000);
     crate::wire::DeclareTableWire {
         key: key0,
         schema_hash: 0x100,
@@ -1280,8 +1280,8 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     // Part B: Static Dense 32-word table amplification exceeds session slot budget and
     // returns WireError::Budget BEFORE allocating the dense column.
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "test.wire.dense_budget_32w", storage = "dense")]
+    #[derive(NvTable)]
+    #[nv_table(name = "test.wire.dense_budget_32w", storage = "dense")]
     struct BigDense32 {
         #[effect(paint)]
         w00: u32,
@@ -1382,8 +1382,8 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     // `Storage::Dense` on the wire via `encode_full` (no SchemaMismatch on a downstream peer that
     // statically registered the table as Dense) while the intermediate relay backs it sparsely.
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "test.wire.relay_dense_fidelity", storage = "dense")]
+    #[derive(NvTable)]
+    #[nv_table(name = "test.wire.relay_dense_fidelity", storage = "dense")]
     struct RelayDense {
         #[effect(paint)]
         val: u32,
@@ -1427,7 +1427,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     assert_eq!(relay_col.row_count(), 1);
     assert_eq!(
         relay_col.desc.storage(),
-        nve_abi::table::Storage::Dense,
+        nativeview_abi::table::Storage::Dense,
         "TableMeta::storage() must preserve declared wire Storage::Dense for relaying"
     );
 
@@ -1565,7 +1565,7 @@ fn wire_detach_on_high_index_node_across_sparse_and_dynamic_tables_dedups_sparse
     let text_slot = Text::slot();
     let mut decls = encode_table_decl(&Text::DESC, 0);
     for i in 1..=32u8 {
-        let key = nve_hash::Key64(0xCAFE_E000_0000_0000 + u64::from(i));
+        let key = nativeview_hash::Key64(0xCAFE_E000_0000_0000 + u64::from(i));
         let name = format!("sparse.detach.{i:02}");
         crate::wire::DeclareTableWire {
             key,
@@ -1962,7 +1962,7 @@ fn paged_index_duplicate_patch_avoids_over_reserve_and_stride_256_hits_budget() 
         let effects = vec![1u8; usize::from(words)];
         let mut decls = Vec::new();
         for i in 0..table_count {
-            let key = nve_hash::Key64(key_base + u64::from(i));
+            let key = nativeview_hash::Key64(key_base + u64::from(i));
             let name = format!("{prefix}.{i:02}");
             crate::wire::DeclareTableWire {
                 key,
@@ -2363,8 +2363,8 @@ fn opt_word_wide_option_64bit_flags_and_grid_line_roundtrip_and_wire() {
         }
     }
 
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.c2_all", storage = "sparse", flags = "publish")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.c2_all", storage = "sparse", flags = "publish")]
     #[allow(dead_code)]
     pub struct C2All {
         #[effect(paint)]
@@ -2388,7 +2388,7 @@ fn opt_word_wide_option_64bit_flags_and_grid_line_roundtrip_and_wire() {
         #[effect(semantics)]
         pub opt_node: Option<NodeId>,
         #[effect(semantics)]
-        pub opt_surf: Option<nve_abi::SurfaceId>,
+        pub opt_surf: Option<nativeview_abi::SurfaceId>,
         #[effect(paint)]
         pub wide_f32: Option<f32>,
         #[effect(paint)]
@@ -2422,7 +2422,7 @@ fn opt_word_wide_option_64bit_flags_and_grid_line_roundtrip_and_wire() {
         .opt_len(Some(Length::points(0.0)))
         .opt_grid(Some(GridLine::Span(3)))
         .opt_node(Some(NodeId::ROOT))
-        .opt_surf(Some(nve_abi::SurfaceId::ROOT))
+        .opt_surf(Some(nativeview_abi::SurfaceId::ROOT))
         .wide_f32(Some(0.0))
         .wide_u32(Some(u32::MAX))
         .wide_i32(Some(i32::MIN))
@@ -2444,7 +2444,7 @@ fn opt_word_wide_option_64bit_flags_and_grid_line_roundtrip_and_wire() {
     let mut dst = NodeStore::replica();
     let mut dec = WireDecoder::default();
     let mut dst_tx = dst.tx();
-    dec.apply(&mut dst_tx, &wire).expect("NVE2 decode C2All");
+    dec.apply(&mut dst_tx, &wire).expect("NV02 decode C2All");
     commit_tx(dst_tx);
 
     let d = dst.try_row::<C2All>(def_n).unwrap();
@@ -2475,7 +2475,7 @@ fn opt_word_wide_option_64bit_flags_and_grid_line_roundtrip_and_wire() {
     assert_eq!(f.opt_len(), Some(Length::points(0.0)));
     assert_eq!(f.opt_grid(), Some(GridLine::Span(3)));
     assert_eq!(f.opt_node(), Some(NodeId::ROOT));
-    assert_eq!(f.opt_surf(), Some(nve_abi::SurfaceId::ROOT));
+    assert_eq!(f.opt_surf(), Some(nativeview_abi::SurfaceId::ROOT));
     assert_eq!(f.wide_f32(), Some(0.0));
     assert_eq!(f.wide_u32(), Some(u32::MAX));
     assert_eq!(f.wide_i32(), Some(i32::MIN));

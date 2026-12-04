@@ -1,10 +1,10 @@
 //! Minimal ancestor scroll-into-view geometry over [`super::LaidOutScene`] (accounting for
 //! `virtual_top_spacer`, `Position::Sticky`, and live `Transform2D` overrides).
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::Scroll;
-use nve_tables::transform::{Transform2D, affine_map_aabb};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::Scroll;
+use nativeview_tables::transform::{Transform2D, affine_map_aabb};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 

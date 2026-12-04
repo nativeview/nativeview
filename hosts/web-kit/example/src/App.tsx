@@ -23,7 +23,7 @@ export function App() {
 
   return (
     <main style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 840, margin: '32px auto', padding: '0 16px' }}>
-      <h1>NVE Web Kit Example</h1>
+      <h1>NV Web Kit Example</h1>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
         {TONES.map((item) => (
           <button key={item.label} type="button" onClick={() => setTone(item.value)}>
@@ -66,7 +66,7 @@ export function App() {
             title="Secondary Surface"
             count={count * 2}
             tone={ThemeTone.Forest}
-            tags={['shared', '@nve/web']}
+            tags={['shared', '@nativeview/web']}
             badge={{ label: 'SURFACE 2', highlighted: false }}
             style={{ minHeight: 240 }}
             onIncrement={(detail) => pushLog(`surface2 onIncrement(${detail.newCount})`)}

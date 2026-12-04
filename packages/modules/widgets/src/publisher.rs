@@ -1,15 +1,15 @@
-//! Zero-Taffy exhaustive [`WidgetScenePublisher`] publishing standard `NveSceneView` frames
+//! Zero-Taffy exhaustive [`WidgetScenePublisher`] publishing standard `NvSceneView` frames
 //! (`[INV:single-scene-abi]`) with hard cross-platform widget budgets enforced non-destructively.
 
-use nve_abi::table::{NveTableView, TableKey};
-use nve_abi::{
-    slab_ptr, ByteLen, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView, SceneFact,
-    NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NVE_RUNTIME_SCHEMA_HASH,
+use nativeview_abi::table::{NvTableView, TableKey};
+use nativeview_abi::{
+    slab_ptr, ByteLen, NvLayoutRect, NvNodeRow, NvSceneFact, NvSceneView, SceneFact,
+    NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NV_RUNTIME_SCHEMA_HASH,
 };
-use nve_adaptive_paint::{AdaptivePaint, SystemColor};
-use nve_hash::Key64;
-use nve_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
-use nve_tables::tables::{Display, Layout};
+use nativeview_adaptive_paint::{AdaptivePaint, SystemColor};
+use nativeview_hash::Key64;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
+use nativeview_tables::tables::{Display, Layout};
 
 use crate::producer::{BudgetKind, WidgetError};
 
@@ -19,33 +19,33 @@ use crate::producer::{BudgetKind, WidgetError};
 /// launcher wrapper.
 pub const MAX_WIDGET_DEPTH: usize = 8;
 
-/// Maximum live widget nodes after pruning `nve.toggle` fallback descendants.
+/// Maximum live widget nodes after pruning `nv.toggle` fallback descendants.
 pub const MAX_WIDGET_NODES: usize = 64;
 
 /// Maximum serialized byte size of an `SvgPicture` flat-op stream (`2 KiB`).
 pub const MAX_SVG_OP_BYTES: usize = 2_048;
 
-/// Canonical `FlatResource::KIND` key of `nve-svg`'s `SvgPicture` resource (referenced by key
-/// so `nve-widgets` stays zero-dependency on `nve-svg`).
-pub const SVG_PICTURE_RESOURCE_KIND: Key64 = Key64::of("nve.res.svg_picture");
+/// Canonical `FlatResource::KIND` key of `nativeview-svg`'s `SvgPicture` resource (referenced by key
+/// so `nativeview-widgets` stays zero-dependency on `nativeview-svg`).
+pub const SVG_PICTURE_RESOURCE_KIND: Key64 = Key64::of("nv.res.svg_picture");
 
-/// Canonical `FlatResource::KIND` key of `nve-image`'s `ImageSrc` resource (referenced by key
-/// so `nve-widgets` stays zero-dependency on `nve-image`).
-pub const IMAGE_SRC_RESOURCE_KIND: Key64 = Key64::of("nve.res.image_src");
+/// Canonical `FlatResource::KIND` key of `nativeview-image`'s `ImageSrc` resource (referenced by key
+/// so `nativeview-widgets` stays zero-dependency on `nativeview-image`).
+pub const IMAGE_SRC_RESOURCE_KIND: Key64 = Key64::of("nv.res.image_src");
 
-/// Canonical `TableKey` of `nve-toggle`'s `Toggle` table (referenced by key so `nve-widgets`
-/// stays zero-dependency on `nve-toggle`).
-pub const TOGGLE_TABLE_KEY: TableKey = Key64::of("nve.toggle");
+/// Canonical `TableKey` of `nativeview-toggle`'s `Toggle` table (referenced by key so `nativeview-widgets`
+/// stays zero-dependency on `nativeview-toggle`).
+pub const TOGGLE_TABLE_KEY: TableKey = Key64::of("nv.toggle");
 
 const FACTS: usize = SceneFact::ALL.len();
 
-/// Reusable zero-Taffy scene publisher producing `NveSceneView`s accepted by Rust, C++, Swift,
+/// Reusable zero-Taffy scene publisher producing `NvSceneView`s accepted by Rust, C++, Swift,
 /// and Java `SceneReader::open()` with zero steady-state allocations across batch entries.
 pub struct WidgetScenePublisher {
-    facts: Box<[NveSceneFact; FACTS]>,
+    facts: Box<[NvSceneFact; FACTS]>,
     fact_scalars: Box<[u32; FACTS]>,
-    rects: Vec<NveLayoutRect>,
-    published_tables: Vec<NveTableView>,
+    rects: Vec<NvLayoutRect>,
+    published_tables: Vec<NvTableView>,
     published_dirty_buf: Vec<NodeId>,
     box_kinds: Vec<u8>,
     zero_u8_slab: Vec<u8>,
@@ -54,7 +54,7 @@ pub struct WidgetScenePublisher {
     empty_changes: ChangeSet,
     scene_epoch: u32,
     frame_id: u64,
-    published_view: NveSceneView,
+    published_view: NvSceneView,
 }
 
 impl Default for WidgetScenePublisher {
@@ -67,7 +67,7 @@ impl WidgetScenePublisher {
     /// Creates a new reusable publisher with `scene_epoch = 1` and heap-pinned `SceneFact` slabs.
     pub fn new() -> Self {
         Self {
-            facts: Box::new([NveSceneFact::default(); FACTS]),
+            facts: Box::new([NvSceneFact::default(); FACTS]),
             fact_scalars: Box::new([0u32; FACTS]),
             rects: Vec::new(),
             published_tables: Vec::new(),
@@ -79,7 +79,7 @@ impl WidgetScenePublisher {
             empty_changes: ChangeSet::default(),
             scene_epoch: 1,
             frame_id: 0,
-            published_view: NveSceneView::default(),
+            published_view: NvSceneView::default(),
         }
     }
 
@@ -101,33 +101,33 @@ impl WidgetScenePublisher {
         self.scene_epoch = self.scene_epoch.saturating_add(1).max(1);
     }
 
-    /// Validates widget budgets non-destructively and publishes `store` as a valid `NveSceneView`.
+    /// Validates widget budgets non-destructively and publishes `store` as a valid `NvSceneView`.
     ///
-    /// The returned `&'a NveSceneView` ties both `self` and `store` to `'a`, preventing `store`
+    /// The returned `&'a NvSceneView` ties both `self` and `store` to `'a`, preventing `store`
     /// from being mutated or dropped while the published view is borrowed.
-    pub fn publish<'a>(&'a mut self, store: &'a NodeStore) -> Result<&'a NveSceneView, WidgetError> {
+    pub fn publish<'a>(&'a mut self, store: &'a NodeStore) -> Result<&'a NvSceneView, WidgetError> {
         self.validate_budgets(store)?;
 
         let rows_slice = store.node_rows();
         let cap = rows_slice.len();
 
-        ensure_zero_slab(&mut self.rects, cap, NveLayoutRect::default());
-        ensure_zero_slab(&mut self.box_kinds, cap, NVE_BOX_KIND_BOX);
+        ensure_zero_slab(&mut self.rects, cap, NvLayoutRect::default());
+        ensure_zero_slab(&mut self.box_kinds, cap, NV_BOX_KIND_BOX);
         ensure_zero_slab(&mut self.zero_u8_slab, cap, 0u8);
 
         if cap > 0 {
-            self.box_kinds[0] = NVE_BOX_KIND_BOX;
+            self.box_kinds[0] = NV_BOX_KIND_BOX;
         }
         for (idx, row) in rows_slice.iter().enumerate().skip(1) {
             if !row.is_live() {
-                self.box_kinds[idx] = NVE_BOX_KIND_BOX;
+                self.box_kinds[idx] = NV_BOX_KIND_BOX;
                 continue;
             }
             let id = NodeId::new(idx as u32, row.generation);
             self.box_kinds[idx] = match store.try_row::<Layout>(id).map(|l| l.display()) {
-                Some(Display::None) => NVE_BOX_KIND_NONE,
-                Some(Display::Contents) => NVE_BOX_KIND_CONTENTS,
-                _ => NVE_BOX_KIND_BOX,
+                Some(Display::None) => NV_BOX_KIND_NONE,
+                Some(Display::Contents) => NV_BOX_KIND_CONTENTS,
+                _ => NV_BOX_KIND_BOX,
             };
         }
 
@@ -159,8 +159,8 @@ impl WidgetScenePublisher {
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
 
-        self.published_view = NveSceneView {
-            schema_hash: NVE_RUNTIME_SCHEMA_HASH,
+        self.published_view = NvSceneView {
+            schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: self.frame_id,
             node_capacity: cap as u32,
             dirty_count: 0,
@@ -176,8 +176,8 @@ impl WidgetScenePublisher {
             paragraph_run_count: 0,
             paragraph_text_len: ByteLen(0),
             overlay_count: 0,
-            // `NodeRow` and `NveNodeRow` are compile-time locked bit-for-bit identical in `nve-store`.
-            rows: slab_ptr(rows_slice).cast::<NveNodeRow>(),
+            // `NodeRow` and `NvNodeRow` are compile-time locked bit-for-bit identical in `nativeview-store`.
+            rows: slab_ptr(rows_slice).cast::<NvNodeRow>(),
             rects: slab_ptr(&self.rects),
             text_slab: slab_ptr(text_slab),
             // `NodeId` is `#[repr(transparent)]` over `u32`.
@@ -200,7 +200,7 @@ impl WidgetScenePublisher {
         Ok(&self.published_view)
     }
 
-    /// Non-destructively enforces `MAX_WIDGET_DEPTH`, `MAX_WIDGET_NODES` (pruning `nve.toggle`
+    /// Non-destructively enforces `MAX_WIDGET_DEPTH`, `MAX_WIDGET_NODES` (pruning `nv.toggle`
     /// fallback descendants before counting), `MAX_SVG_OP_BYTES`, and the inline raster ban.
     fn validate_budgets(&mut self, store: &NodeStore) -> Result<(), WidgetError> {
         self.walk_stack.clear();
@@ -247,9 +247,9 @@ impl WidgetScenePublisher {
                 });
             }
 
-            // Enforce inline raw raster ban (`nve.res.image_src`) and `MAX_SVG_OP_BYTES`
-            // (`nve.res.svg_picture`) on any resource referenced by this node without depending
-            // on `nve-image` or `nve-svg`.
+            // Enforce inline raw raster ban (`nv.res.image_src`) and `MAX_SVG_OP_BYTES`
+            // (`nv.res.svg_picture`) on any resource referenced by this node without depending
+            // on `nativeview-image` or `nativeview-svg`.
             for &(slot, word_idx) in &self.resource_fields {
                 if !store.has_slot(node, slot) {
                     continue;
@@ -266,11 +266,11 @@ impl WidgetScenePublisher {
                 }
                 if resources.is_live_with_kind(rid, IMAGE_SRC_RESOURCE_KIND) {
                     let bytes = resources.payload_bytes(rid).ok_or_else(|| {
-                        WidgetError::Codec("nve.res.image_src resource has no payload".into())
+                        WidgetError::Codec("nv.res.image_src resource has no payload".into())
                     })?;
                     if bytes.len() < 8 {
                         return Err(WidgetError::Codec(format!(
-                            "nve.res.image_src payload truncated ({} < 8 bytes)",
+                            "nv.res.image_src payload truncated ({} < 8 bytes)",
                             bytes.len()
                         )));
                     }
@@ -285,12 +285,12 @@ impl WidgetScenePublisher {
                                 .and_then(|end| bytes.get(8..end))
                                 .ok_or_else(|| {
                                     WidgetError::Codec(format!(
-                                        "nve.res.image_src URL length {len} exceeds payload ({} bytes)",
+                                        "nv.res.image_src URL length {len} exceeds payload ({} bytes)",
                                         bytes.len()
                                     ))
                                 })?;
                             let url = core::str::from_utf8(url_bytes).map_err(|_| {
-                                WidgetError::Codec("nve.res.image_src URL is not valid UTF-8".into())
+                                WidgetError::Codec("nv.res.image_src URL is not valid UTF-8".into())
                             })?;
                             let trimmed = url.trim_start();
                             if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
@@ -307,7 +307,7 @@ impl WidgetScenePublisher {
                         }
                         other => {
                             return Err(WidgetError::Codec(format!(
-                                "nve.res.image_src has unknown tag {other}"
+                                "nv.res.image_src has unknown tag {other}"
                             )));
                         }
                     }
@@ -323,7 +323,7 @@ impl WidgetScenePublisher {
                 }
             }
 
-            // Prune `nve.toggle` fallback descendants without mutating `store`.
+            // Prune `nv.toggle` fallback descendants without mutating `store`.
             if toggle_slot.is_some_and(|s| store.has_slot(node, s)) {
                 continue;
             }
@@ -340,7 +340,7 @@ impl WidgetScenePublisher {
 }
 
 /// Optional `<500 ns` stock Light-theme RGBA token-match fallback for legacy nodes that lack an
-/// explicit `nve.adaptive_paint` row.
+/// explicit `nv.adaptive_paint` row.
 ///
 /// Returns `SystemColor::None` when the node already carries `AdaptivePaint` or when `rgba` does
 /// not match a known stock Light-theme token.
@@ -360,7 +360,7 @@ pub fn fallback_system_color_for_node(
 /// onto semantic [`SystemColor`] roles (`<500 ns`, zero allocations).
 #[inline]
 pub const fn match_stock_light_theme_rgba(rgba: Rgba) -> SystemColor {
-    // Stock Light tokens aligned with `default_system_fallbacks` in `nve-adaptive-paint` + common light
+    // Stock Light tokens aligned with `default_system_fallbacks` in `nativeview-adaptive-paint` + common light
     // presets. Matched by `(r, g, b, a)` channels because `Rgba` stores `r | g<<8 | b<<16 | a<<24`.
     match (rgba.r(), rgba.g(), rgba.b(), rgba.a()) {
         (0xFF, 0xFF, 0xFF, 0xFF) => SystemColor::SurfaceBase,
@@ -415,7 +415,7 @@ fn ensure_zero_slab<T: Copy>(buf: &mut Vec<T>, len: usize, zero: T) {
 }
 
 #[inline]
-fn per_node_bytes_fact(fact: SceneFact, bytes: &[u8], cap: usize) -> NveSceneFact {
+fn per_node_bytes_fact(fact: SceneFact, bytes: &[u8], cap: usize) -> NvSceneFact {
     if cap == 0 {
         fact.entry(0, core::ptr::null())
     } else {
@@ -426,11 +426,11 @@ fn per_node_bytes_fact(fact: SceneFact, bytes: &[u8], cap: usize) -> NveSceneFac
 
 #[cfg(test)]
 mod tests {
-    use nve_store::{FlatResource, NveTable, Res, ValidatedWords};
+    use nativeview_store::{FlatResource, NvTable, Res, ValidatedWords};
 
     use super::*;
 
-    /// Test-only unvalidated `nve.res.image_src` resource allowing injection of arbitrary raw
+    /// Test-only unvalidated `nv.res.image_src` resource allowing injection of arbitrary raw
     /// words so `WidgetScenePublisher` fail-closed parsing is exercised directly.
     #[derive(Clone)]
     struct RawImageSrc(Vec<u32>);
@@ -453,8 +453,8 @@ mod tests {
         }
     }
 
-    #[derive(NveTable)]
-    #[nve_table(name = "nve.test.raw_image", storage = "sparse", flags = "publish")]
+    #[derive(NvTable)]
+    #[nv_table(name = "nv.test.raw_image", storage = "sparse", flags = "publish")]
     struct RawImageTable {
         #[effect(paint)]
         #[allow(dead_code)]

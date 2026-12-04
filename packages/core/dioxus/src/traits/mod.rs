@@ -12,7 +12,7 @@ use std::any::TypeId;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use nve_abi::hash::HashMap;
+use nativeview_abi::hash::HashMap;
 
 use dioxus_core::{
     current_scope_id, provide_context, try_consume_context, use_hook, Element, ReactiveContext,
@@ -24,7 +24,7 @@ use dioxus_signals::{ReadableExt, Signal, WritableExt};
 
 pub mod window;
 
-pub use nve_interop::traits::{
+pub use nativeview_interop::traits::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, BuiltinTraitSlot, BuiltinTraits,
     CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard, HighContrast, HostToolkit,
     KeyboardInsetFlags, KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind,
@@ -245,7 +245,7 @@ impl ReactiveTraitStore {
     }
 
     /// Updates trait `K`, notifying ONLY subscribers of `K` (and `use_environment` listeners) iff
-    /// the value actually changed. Performs zero NVE-side heap allocations in steady state.
+    /// the value actually changed. Performs zero NV-side heap allocations in steady state.
     pub fn set<K: TraitKey>(&self, value: K::Value) -> bool {
         let (scratch, prune_lists) = {
             let mut guard = self.inner.borrow_mut();

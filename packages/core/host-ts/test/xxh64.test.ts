@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { BinCodecError, Key64, Xxh64Hasher, constId, xxh64, xxh64Primes } from '../src/index.ts';
 import { VECTORS, seq, WIRE_SEED } from './golden.ts';
 
-test('golden vectors match Rust nve-hash (one-shot and every chunking)', () => {
+test('golden vectors match Rust nativeview-hash (one-shot and every chunking)', () => {
   for (const [label, bytes, seed, expected] of VECTORS) {
     assert.equal(xxh64(bytes, seed).toHex(), expected.toHex(), label);
     for (const step of [1, 3, 7, 13, 24, 31, 32, 33, 64, 100]) {
@@ -30,8 +30,8 @@ test('typed feeds and non-consuming digest', () => {
 });
 
 test('Key64 halves, conversions and 53-bit guards', () => {
-  const k = Key64.of('nve.visual');
-  assert.equal(k.toHex(), '33e73115985a4fd6');
+  const k = Key64.of('nv.visual');
+  assert.equal(k.toHex(), 'b3745baa3f92116c');
   assert.equal(constId('abc').toHex(), '44bc2cf5ad770999');
   assert.ok(new Key64(-1, -1).equals(new Key64(0xffff_ffff, 0xffff_ffff)), 'int32 patterns normalize');
   assert.equal(new Key64(-1, -1).toSignedBigInt(), -1n);
@@ -48,14 +48,14 @@ test('Key64 halves, conversions and 53-bit guards', () => {
   const le = new Uint8Array(9);
   k.writeLE(le, 1);
   assert.ok(Key64.readLE(le, 1).equals(k));
-  assert.equal(le[1], 0xd6);
+  assert.equal(le[1], 0x6c);
   assert.throws(() => Key64.readLE(le, 2), RangeError);
   // A key that only half fits throws before writing anything.
   const zeroed = new Uint8Array(9);
   assert.throws(() => k.writeLE(zeroed, 2), RangeError);
   assert.throws(() => k.writeLE(zeroed, -1), RangeError);
   assert.ok(zeroed.every((b) => b === 0), 'rejected writes leave every byte untouched');
-  assert.equal(String(k), 'Key64(0x33e73115985a4fd6)');
+  assert.equal(String(k), 'Key64(0xb3745baa3f92116c)');
   for (const bad of [NaN, 0.5, Infinity, -Infinity, 2 ** 53]) {
     assert.throws(() => new Key64(bad, 0), RangeError, `lo ${bad}`);
     assert.throws(() => new Key64(0, bad), RangeError, `hi ${bad}`);

@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use nve_abi::{NveGetInterfaceFn, NveMapEntry, NvePropsRef, NveStrSlice, NveValue, SurfaceId};
-use nve_engine::NveAppModule;
+use nativeview_abi::{NvGetInterfaceFn, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
+use nativeview_engine::NvAppModule;
 
 use crate::app::{CAbiAppAdapter, RuntimeApp};
 use crate::builder::RuntimeError;
@@ -37,7 +37,7 @@ struct AttachedSurface {
 }
 
 struct RuntimeModuleState {
-    current: NveAppModule,
+    current: NvAppModule,
     total_staged_loads: u64,
     attached: Vec<AttachedSurface>,
 }
@@ -71,7 +71,7 @@ impl Drop for ModuleAttachmentGuard {
 }
 
 /// Shared ref-counted handle to one loaded app module attached across any number of
-/// [`SurfaceRuntime`] instances (`NveModuleHandle` at the C ABI boundary).
+/// [`SurfaceRuntime`] instances (`NvModuleHandle` at the C ABI boundary).
 #[derive(Clone)]
 pub struct RuntimeModule {
     inner: Arc<RuntimeModuleInner>,
@@ -81,7 +81,7 @@ impl RuntimeModule {
     /// Stages and `dlopen`s `path` **once** (generation 1) into a shared [`RuntimeModule`].
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(path: &Path) -> Result<Self, RuntimeError> {
-        let module = NveAppModule::load_generation(path, crate::app_files::MODULE_STAGING_DIR, 1)
+        let module = NvAppModule::load_generation(path, crate::app_files::MODULE_STAGING_DIR, 1)
             .map_err(|e| crate::app_files::loader_error(e, path))?;
         Ok(Self::from_app_module(module))
     }
@@ -91,14 +91,14 @@ impl RuntimeModule {
         Err(RuntimeError::Unsupported("app files need a native filesystem"))
     }
 
-    /// Wraps a statically linked or in-process `nve_get_interface` entry point as a shared
+    /// Wraps a statically linked or in-process `nv_get_interface` entry point as a shared
     /// [`RuntimeModule`].
-    pub fn from_get_interface(get_iface: NveGetInterfaceFn) -> Self {
-        Self::from_app_module(NveAppModule::from_get_interface(get_iface))
+    pub fn from_get_interface(get_iface: NvGetInterfaceFn) -> Self {
+        Self::from_app_module(NvAppModule::from_get_interface(get_iface))
     }
 
-    /// Wraps a pre-loaded [`NveAppModule`].
-    pub fn from_app_module(module: NveAppModule) -> Self {
+    /// Wraps a pre-loaded [`NvAppModule`].
+    pub fn from_app_module(module: NvAppModule) -> Self {
         let initial_loads = module.staged_loads();
         Self {
             inner: Arc::new(RuntimeModuleInner {
@@ -112,8 +112,8 @@ impl RuntimeModule {
         }
     }
 
-    /// Returns a clone of the currently active [`NveAppModule`] generation.
-    pub fn current_module(&self) -> NveAppModule {
+    /// Returns a clone of the currently active [`NvAppModule`] generation.
+    pub fn current_module(&self) -> NvAppModule {
         self.inner
             .state
             .lock()
@@ -133,7 +133,7 @@ impl RuntimeModule {
     }
 
     /// Staged `cdylib` loads performed for the current generation (`1` for dylib loads, `0` for
-    /// static `nve_get_interface`).
+    /// static `nv_get_interface`).
     pub fn current_gen_staged_loads(&self) -> u64 {
         self.inner
             .state
@@ -162,7 +162,7 @@ impl RuntimeModule {
     }
 
     /// Attaches `runtime` to this shared module without staging or `dlopen`ing the library again,
-    /// forwarding optional `surface_key` and binary `props_bytes` via `NVE_IFACE_COMPONENT`.
+    /// forwarding optional `surface_key` and binary `props_bytes` via `NV_IFACE_COMPONENT`.
     pub fn attach_surface(
         &self,
         runtime: &SurfaceRuntime,
@@ -208,7 +208,7 @@ impl RuntimeModule {
     ///
     /// 1. Acquires `reload_lock` (serializing concurrent reloads and `attach_surface`).
     /// 2. Validates every live attached surface (`check_not_poisoned`, `check_owner_thread`, not
-    ///    `SceneBusy`) and snapshots each surface's state (`NVE_IFACE_DEV`) when `carry_state`.
+    ///    `SceneBusy`) and snapshots each surface's state (`NV_IFACE_DEV`) when `carry_state`.
     /// 3. Stages and `dlopen`s Gen `N+1` **once**.
     /// 4. Instantiates Gen `N+1` `CAbiAppAdapter`s for every attached surface (re-applying
     ///    `surface_key` / `initial_props` and restoring snapshots).
@@ -216,7 +216,7 @@ impl RuntimeModule {
     ///    before mutating any surface. If any surface is `SceneBusy` or invalid, every lock drops
     ///    and **zero** Gen `N` surfaces are mutated.
     /// 6. Atomically commits Gen `N+1` across all locked surfaces, drops write locks, destroys all
-    ///    Gen `N` handles outside locks, flushes wakes, and finally drops Gen `N`'s `NveAppModule`.
+    ///    Gen `N` handles outside locks, flushes wakes, and finally drops Gen `N`'s `NvAppModule`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reload(&self, new_path: &Path, carry_state: bool) -> Result<u64, RuntimeError> {
         let _reload_guard = self
@@ -227,7 +227,7 @@ impl RuntimeModule {
         let next_gen = self.generation() + 1;
         let targets = self.snapshot_attached_targets(carry_state)?;
         let new_module =
-            NveAppModule::load_generation(new_path, crate::app_files::MODULE_STAGING_DIR, next_gen)
+            NvAppModule::load_generation(new_path, crate::app_files::MODULE_STAGING_DIR, next_gen)
                 .map_err(|e| crate::app_files::loader_error(e, new_path))?;
         self.commit_reload_module(new_module, targets)
     }
@@ -238,10 +238,10 @@ impl RuntimeModule {
     }
 
     /// Transactional multi-surface reload using an in-process / statically linked
-    /// `nve_get_interface` entry point (useful for static swaps and unit tests on all targets).
+    /// `nv_get_interface` entry point (useful for static swaps and unit tests on all targets).
     pub fn reload_from_interface(
         &self,
-        get_iface: NveGetInterfaceFn,
+        get_iface: NvGetInterfaceFn,
         carry_state: bool,
     ) -> Result<u64, RuntimeError> {
         let _reload_guard = self
@@ -251,7 +251,7 @@ impl RuntimeModule {
             .unwrap_or_else(PoisonError::into_inner);
         let next_gen = self.generation() + 1;
         let targets = self.snapshot_attached_targets(carry_state)?;
-        let new_module = NveAppModule::from_get_interface_generation(get_iface, next_gen);
+        let new_module = NvAppModule::from_get_interface_generation(get_iface, next_gen);
         self.commit_reload_module(new_module, targets)
     }
 
@@ -309,7 +309,7 @@ impl RuntimeModule {
 
     fn commit_reload_module(
         &self,
-        new_module: NveAppModule,
+        new_module: NvAppModule,
         targets: Vec<ReloadTarget>,
     ) -> Result<u64, RuntimeError> {
         let next_gen = new_module.generation();
@@ -388,40 +388,40 @@ struct ReloadTarget {
     saved_state: Option<Vec<u8>>,
 }
 
-/// Applies non-empty `surface_key` and/or `initial_props` via `NVE_IFACE_COMPONENT::set_props`
-/// (best-effort; apps without `NVE_IFACE_COMPONENT` simply ignore it).
+/// Applies non-empty `surface_key` and/or `initial_props` via `NV_IFACE_COMPONENT::set_props`
+/// (best-effort; apps without `NV_IFACE_COMPONENT` simply ignore it).
 fn apply_initial_surface_props(app: &mut dyn RuntimeApp, surface_key: &str, props_bytes: &[u8]) {
     if surface_key.is_empty() && props_bytes.is_empty() {
         return;
     }
     let mut entries = [
-        NveMapEntry {
-            key: NveStrSlice::EMPTY,
-            value: NveValue::null(),
+        NvMapEntry {
+            key: NvStrSlice::EMPTY,
+            value: NvValue::null(),
         },
-        NveMapEntry {
-            key: NveStrSlice::EMPTY,
-            value: NveValue::null(),
+        NvMapEntry {
+            key: NvStrSlice::EMPTY,
+            value: NvValue::null(),
         },
     ];
     let mut count = 0usize;
     if !surface_key.is_empty() {
-        entries[count] = NveMapEntry {
-            key: NveStrSlice::from_str(SURFACE_KEY_PROP),
-            value: NveValue::from_str(surface_key),
+        entries[count] = NvMapEntry {
+            key: NvStrSlice::from_str(SURFACE_KEY_PROP),
+            value: NvValue::from_str(surface_key),
         };
         count += 1;
     }
     if !props_bytes.is_empty() {
-        entries[count] = NveMapEntry {
-            key: NveStrSlice::from_str(INITIAL_PROPS_PROP),
-            value: NveValue::from_bytes(props_bytes),
+        entries[count] = NvMapEntry {
+            key: NvStrSlice::from_str(INITIAL_PROPS_PROP),
+            value: NvValue::from_bytes(props_bytes),
         };
         count += 1;
     }
     // SAFETY: `entries[..count]` holds valid UTF-8 keys and valid borrowed `str`/`bytes` slices
     // for the synchronous duration of `app.set_props`.
-    let _ = app.set_props(unsafe { NvePropsRef::from_slice(&entries[..count]) });
+    let _ = app.set_props(unsafe { NvPropsRef::from_slice(&entries[..count]) });
 }
 
 impl SurfaceRuntime {
@@ -431,7 +431,7 @@ impl SurfaceRuntime {
     }
 
     /// Returns `true` if this surface was created with `SurfacePresentation::Headless`
-    /// (`NVE_RUNTIME_FLAG_HEADLESS`), allocating zero layout engine / scene resources.
+    /// (`NV_RUNTIME_FLAG_HEADLESS`), allocating zero layout engine / scene resources.
     pub fn is_headless(&self) -> bool {
         if self.core.poisoned.load(Ordering::Acquire) || self.core.is_destroyed() {
             return false;

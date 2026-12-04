@@ -1,11 +1,11 @@
-//! Opt-in [`nve_engine::FrameTickHook`] adapter ([`MotionRuntimeTickHook`]) advancing a
-//! [`MotionClock`] inside `nve_runtime::SurfaceRuntime::tick` with zero idle allocations.
+//! Opt-in [`nativeview_engine::FrameTickHook`] adapter ([`MotionRuntimeTickHook`]) advancing a
+//! [`MotionClock`] inside `nv_runtime::SurfaceRuntime::tick` with zero idle allocations.
 
 use std::sync::{Arc, Mutex};
 
-use nve_engine::FrameTickHook;
-use nve_store::{Length, Transaction};
-use nve_tables::tables::{Layout, Visual};
+use nativeview_engine::FrameTickHook;
+use nativeview_store::{Length, Transaction};
+use nativeview_tables::tables::{Layout, Visual};
 
 use crate::clock::{MotionClock, MotionKey};
 use crate::table::TransitionProperty;
@@ -177,8 +177,8 @@ impl FrameTickHook for MotionRuntimeTickHook {
 
 #[cfg(test)]
 mod tests {
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::tables::{register_core_tables, Layout, Visual};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{register_core_tables, Layout, Visual};
 
     use super::*;
     use crate::SpringSpec;
@@ -192,7 +192,7 @@ mod tests {
             let child = tx.create();
             tx.set_children(NodeId::ROOT, &[child]);
             tx.set(child, Visual::OPACITY, 0.0);
-            tx.set(child, Layout::WIDTH, nve_store::Length::points(10.0));
+            tx.set(child, Layout::WIDTH, nativeview_store::Length::points(10.0));
             let mut ch = ChangeSet::default();
             tx.commit_into(&mut ch);
             child

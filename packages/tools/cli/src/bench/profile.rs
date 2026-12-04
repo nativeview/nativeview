@@ -5,14 +5,14 @@ use std::ffi::{c_int, c_long};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use nve_abi::{EventSet, FrameId, InteractionEvent, SurfaceId, ROOT_NODE_ID};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::SkiaBackend;
-use nve_backend_web::WebBackend;
-use nve_engine::{FrameProfiler, FrameTiming, StoreBackend, StoreWireReplica, Viewport};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_abi::{EventSet, FrameId, InteractionEvent, SurfaceId, ROOT_NODE_ID};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::{FrameProfiler, FrameTiming, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{
     FlexDirection, Interaction, Layout, TextContent, Visual, core_realization_order,
     register_core_tables,
 };
@@ -154,7 +154,7 @@ pub(crate) fn measure_cold_init_latencies() -> Vec<ColdInitSample> {
         backend.set_viewport(SurfaceId::ROOT, Viewport::default());
         let mut replica = StoreWireReplica::new(backend, core_realization_order());
         replica
-            .submit_nve2_frame(&frame0)
+            .submit_nv02_frame(&frame0)
             .expect("cold-init frame0");
         let cold_init_us = t0.elapsed().as_micros() as u64;
         ColdInitSample {
@@ -198,22 +198,22 @@ pub(crate) fn collect_artifact_sizes(
     };
 
     if let Some(exe) = current_exe {
-        push_if_exists("nve-cli (current exe)".to_owned(), exe.to_path_buf());
+        push_if_exists("nativeview-cli (current exe)".to_owned(), exe.to_path_buf());
     }
 
     for profile in ["release", "debug"] {
         for (label, fname) in [
             (
-                format!("nve-example-kitchen-sink cdylib ({profile})"),
-                dylib_filename("nve_example_kitchen_sink"),
+                format!("nativeview-example-kitchen-sink cdylib ({profile})"),
+                dylib_filename("nativeview_example_kitchen_sink"),
             ),
             (
-                format!("nve-studio-workspace cdylib ({profile})"),
-                dylib_filename("nve_studio_workspace"),
+                format!("nativeview-studio-workspace cdylib ({profile})"),
+                dylib_filename("nativeview_studio_workspace"),
             ),
             (
-                format!("nve-skia-shell ({profile})"),
-                exe_filename("nve-skia-shell"),
+                format!("nativeview-skia-shell ({profile})"),
+                exe_filename("nativeview-skia-shell"),
             ),
         ] {
             push_if_exists(label, target_dir.join(profile).join(fname));
@@ -224,12 +224,12 @@ pub(crate) fn collect_artifact_sizes(
         if let Some(wasm) =
             web_shell_bundle_wasm(&workspace_root.join("hosts/web-shell/pkg").join(bundle))
         {
-            push_if_exists(format!("nve-web-shell WASM (pkg/{bundle})"), wasm);
+            push_if_exists(format!("nativeview-web-shell WASM (pkg/{bundle})"), wasm);
         }
     }
     push_if_exists(
-        "nve-web-shell WASM (wasm-release)".to_owned(),
-        target_dir.join("wasm32-unknown-unknown/wasm-release/nve_web_shell.wasm"),
+        "nativeview-web-shell WASM (wasm-release)".to_owned(),
+        target_dir.join("wasm32-unknown-unknown/wasm-release/nativeview_web_shell.wasm"),
     );
 
     results
@@ -361,7 +361,7 @@ pub(crate) fn run_backend_bench<B: StoreBackend>(
     feed.encode_initial(&mut init_bytes);
     let enc0_us = t_enc0.elapsed().as_micros() as u64;
     let init = replica
-        .submit_nve2_frame(&init_bytes)
+        .submit_nv02_frame(&init_bytes)
         .expect("initial bench frame");
     let init_total_us = enc0_us + init.decode_us + init.layout_us + init.diff_us + init.mount_us;
 
@@ -371,7 +371,7 @@ pub(crate) fn run_backend_bench<B: StoreBackend>(
         feed.encode_incremental(f, &mut patch);
         let enc_us = t_enc.elapsed().as_micros() as u64;
         let stats = replica
-            .submit_nve2_frame(&patch)
+            .submit_nv02_frame(&patch)
             .expect("incremental bench frame");
         profiler.record(FrameTiming {
             frame_id: FrameId(f),
@@ -472,9 +472,9 @@ mod tests {
     fn bench_helpers_generate_valid_initial_and_incremental_buffers_across_edge_cases() {
         let mut feed0 = BenchFeedSource::new(0);
         let empty_init = feed0.build_initial_frame();
-        assert_eq!(&empty_init[0..4], b"NVE2");
+        assert_eq!(&empty_init[0..4], b"NV02");
         let empty_patch = feed0.build_incremental_frame(2);
-        assert_eq!(&empty_patch[0..4], b"NVE2");
+        assert_eq!(&empty_patch[0..4], b"NV02");
 
         let mut feed3 = BenchFeedSource::new(3);
         let init3 = feed3.build_initial_frame();
@@ -489,26 +489,26 @@ mod tests {
         web.backend_mut()
             .set_viewport(SurfaceId::ROOT, Viewport::default());
 
-        headless.submit_nve2_frame(&init3).expect("headless init");
-        skia.submit_nve2_frame(&init3).expect("skia init");
-        web.submit_nve2_frame(&init3).expect("web init");
+        headless.submit_nv02_frame(&init3).expect("headless init");
+        skia.submit_nv02_frame(&init3).expect("skia init");
+        web.submit_nv02_frame(&init3).expect("web init");
         assert_eq!(web.store().live_nodes().count(), 1 + 3 * 2);
 
         let patch3 = feed3.build_incremental_frame(2);
-        headless.submit_nve2_frame(&patch3).expect("headless patch");
-        web.submit_nve2_frame(&patch3).expect("web patch");
+        headless.submit_nv02_frame(&patch3).expect("headless patch");
+        web.submit_nv02_frame(&patch3).expect("web patch");
         assert!(web.backend().render_html(web.store()).contains("Frame 2"));
 
         let mut feed50 = BenchFeedSource::new(50);
         let _ = feed50.build_initial_frame();
         let patch50 = feed50.build_incremental_frame(5);
-        assert_eq!(&patch50[0..4], b"NVE2");
+        assert_eq!(&patch50[0..4], b"NV02");
     }
 
     #[test]
     fn run_backend_bench_writes_valid_chrome_trace_json() {
         let trace_path = std::env::temp_dir().join(format!(
-            "nve-cli-bench-test-{}.trace.json",
+            "nv-cli-bench-test-{}.trace.json",
             std::process::id()
         ));
         let _ = std::fs::remove_file(&trace_path);
@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn collect_artifact_sizes_discovers_existing_binaries_and_ignores_missing() {
         let root = std::env::temp_dir().join(format!(
-            "nve-cli-artifacts-test-{}",
+            "nv-cli-artifacts-test-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&root);
@@ -567,20 +567,20 @@ mod tests {
         std::fs::create_dir_all(&release_dir).expect("mkdir release");
         std::fs::create_dir_all(&wasm_dir).expect("mkdir wasm");
 
-        let fake_exe = root.join("nve-fake");
-        let fake_dylib = release_dir.join(dylib_filename("nve_example_kitchen_sink"));
-        let fake_wasm = wasm_dir.join("nve_web_shell_bg.wasm");
+        let fake_exe = root.join("nv-fake");
+        let fake_dylib = release_dir.join(dylib_filename("nativeview_example_kitchen_sink"));
+        let fake_wasm = wasm_dir.join("nativeview_web_shell_bg.wasm");
         std::fs::write(&fake_exe, vec![0u8; 4096]).expect("write exe");
         std::fs::write(&fake_dylib, vec![1u8; 8192]).expect("write dylib");
         std::fs::write(&fake_wasm, vec![2u8; 2048]).expect("write wasm");
         std::fs::write(
             bundle_dir.join("manifest.json"),
-            r#"{"js":"0123456789abcdef/nve_web_shell.js","wasm":"0123456789abcdef/nve_web_shell_bg.wasm"}"#,
+            r#"{"js":"0123456789abcdef/nativeview_web_shell.js","wasm":"0123456789abcdef/nativeview_web_shell_bg.wasm"}"#,
         )
         .expect("write manifest");
         std::fs::create_dir_all(root.join("hosts/web-shell/pkg/counter")).expect("mkdir counter");
         std::fs::write(
-            root.join("hosts/web-shell/pkg/counter/nve_web_shell_bg.wasm"),
+            root.join("hosts/web-shell/pkg/counter/nativeview_web_shell_bg.wasm"),
             vec![3u8; 1024],
         )
         .expect("write counter");
@@ -594,7 +594,7 @@ mod tests {
         let custom_target = root.join("custom-target");
         let custom_debug = custom_target.join("debug");
         std::fs::create_dir_all(&custom_debug).expect("mkdir debug");
-        let custom_dylib = custom_debug.join(dylib_filename("nve_studio_workspace"));
+        let custom_dylib = custom_debug.join(dylib_filename("nativeview_studio_workspace"));
         std::fs::write(&custom_dylib, vec![4u8; 12_288]).expect("write studio");
         let custom_found = collect_artifact_sizes(&root, &custom_target, Some(&fake_exe));
         let _ = std::fs::remove_dir_all(&root);

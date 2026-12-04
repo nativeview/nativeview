@@ -1,5 +1,5 @@
 //! Shared deterministic chart geometry consumed by both SVG (`svg`) and native Skia
-//! (`nve-charts-skia`) renderers so plot margins, bars, polylines, treemaps, and heatmaps match
+//! (`nativeview-charts-skia`) renderers so plot margins, bars, polylines, treemaps, and heatmaps match
 //! identically across every platform.
 
 use crate::axes::{AxisLayout, AxisScale, PlotRect, compute_nice_axis};

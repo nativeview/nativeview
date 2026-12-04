@@ -1,5 +1,5 @@
 //! Shared zero-dependency `Tok`-based parser for C ABI type spellings and `extern "C" fn`
-//! signatures used by `#[derive(NveAbi)]`, `abi_consts!`, `abi_aliases!`, and `abi_callbacks!`.
+//! signatures used by `#[derive(NvAbi)]`, `abi_consts!`, `abi_aliases!`, and `abi_callbacks!`.
 
 use crate::parse::parse_string_literal;
 use crate::tok::{is_arrow, is_colon2, is_ident, is_punct, Delim, Tok};
@@ -30,8 +30,8 @@ pub(crate) fn unwrap_none(mut tokens: &[Tok]) -> &[Tok] {
     tokens
 }
 
-/// Formats a Rust ABI type token slice into its canonical short spelling (`*const NveMapEntry`,
-/// `[u32; 4]`, `Option<NveRuntimeWakeFn>`, `c_void`, `()`), stripping module paths and `r#` on
+/// Formats a Rust ABI type token slice into its canonical short spelling (`*const NvMapEntry`,
+/// `[u32; 4]`, `Option<NvRuntimeWakeFn>`, `c_void`, `()`), stripping module paths and `r#` on
 /// identifiers and rejecting nested inline `fn(...)` types.
 pub(crate) fn format_type(tokens: &[Tok]) -> Result<String, String> {
     let tokens = unwrap_none(tokens);

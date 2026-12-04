@@ -10,7 +10,7 @@ mod security;
 use std::collections::{HashMap, VecDeque};
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, NveCrdtDelta, OpId, PeerId};
+use nativeview_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId};
 
 pub use config::{
     is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal,
@@ -404,7 +404,7 @@ impl<P: RoomPolicy> Room<P> {
         if records.is_empty() || self.peers.is_empty() {
             return Ok(());
         }
-        let delta = NveCrdtDelta::new(sender, self.doc.version_vector().clone(), records);
+        let delta = NvCrdtDelta::new(sender, self.doc.version_vector().clone(), records);
         let frame = SyncFrame::new(
             self.config.room_id,
             SyncBody::SyncDelta {
@@ -527,8 +527,8 @@ impl<P: RoomPolicy> Room<P> {
             header: PresenceEntryHeader {
                 peer_id,
                 seq: 0,
-                cursor_x_bits: nve_codec::CANONICAL_F32_NAN_BITS,
-                cursor_y_bits: nve_codec::CANONICAL_F32_NAN_BITS,
+                cursor_x_bits: nativeview_codec::CANONICAL_F32_NAN_BITS,
+                cursor_y_bits: nativeview_codec::CANONICAL_F32_NAN_BITS,
                 flags: PRESENCE_FLAG_LEAVING,
                 meta_len: 0,
             },

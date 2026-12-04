@@ -1,6 +1,6 @@
 /**
  * Positional little-endian binary codec (`WireWriter` / `WireReader`) bit-identical to Rust
- * `nve-codec` (`ByteWriter` / `ByteReader`). Erasable TypeScript, zero dependencies.
+ * `nativeview-codec` (`ByteWriter` / `ByteReader`). Erasable TypeScript, zero dependencies.
  */
 import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
 

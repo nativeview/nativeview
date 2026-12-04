@@ -3,26 +3,26 @@
 
 use std::sync::Arc;
 
-use nve_abi::{
-    finite_non_neg_f32, ArenaOffset, ByteLen, NodeId, NveBufferSlice, NveEventBatch, NveMapEntry,
-    NvePropsRef, NveRuntimeHandle, NveRuntimeHitTestParagraphFn, NveRuntimeMeasureParagraphFn,
-    NveStrSlice, NveTextParagraphView, NveTextRun, TextRunFlags, NVE_BASE_DIR_AUTO,
-    NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
-    NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+use nativeview_abi::{
+    finite_non_neg_f32, ArenaOffset, ByteLen, NodeId, NvBufferSlice, NvEventBatch, NvMapEntry,
+    NvPropsRef, NvRuntimeHandle, NvRuntimeHitTestParagraphFn, NvRuntimeMeasureParagraphFn,
+    NvStrSlice, NvTextParagraphView, NvTextRun, TextRunFlags, NV_BASE_DIR_AUTO,
+    NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
+    NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
-use nve_engine::HotPatchMsg;
-use nve_layout::{TextMeasurer, TextStyle, heuristic_hit_test_paragraph};
-use nve_store::ResourceId;
-use nve_tables::tables::WhiteSpace;
+use nativeview_engine::HotPatchMsg;
+use nativeview_layout::{TextMeasurer, TextStyle, heuristic_hit_test_paragraph};
+use nativeview_store::ResourceId;
+use nativeview_tables::tables::WhiteSpace;
 
 use super::{host_bytes, required, with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
 
-/// [`TextMeasurer`] calling a host `NveRuntimeMeasureParagraphFn` (+ optional
-/// `NveRuntimeHitTestParagraphFn`) on the owner thread during layout / hit-testing.
+/// [`TextMeasurer`] calling a host `NvRuntimeMeasureParagraphFn` (+ optional
+/// `NvRuntimeHitTestParagraphFn`) on the owner thread during layout / hit-testing.
 struct HostParagraphMeasurer {
-    measure: NveRuntimeMeasureParagraphFn,
-    hit_test: Option<NveRuntimeHitTestParagraphFn>,
+    measure: NvRuntimeMeasureParagraphFn,
+    hit_test: Option<NvRuntimeHitTestParagraphFn>,
     ctx: SendPtr,
 }
 
@@ -33,11 +33,11 @@ impl TextMeasurer for HostParagraphMeasurer {
         }
         let lh = style.line_height;
         let (line_height, line_height_unit) = match lh.value() {
-            v if lh.is_auto() || !v.is_finite() || v <= 0.0 => (0.0, NVE_LINE_HEIGHT_AUTO),
-            v if lh.is_percent() => (v, NVE_LINE_HEIGHT_PERCENT),
-            v => (v, NVE_LINE_HEIGHT_POINTS),
+            v if lh.is_auto() || !v.is_finite() || v <= 0.0 => (0.0, NV_LINE_HEIGHT_AUTO),
+            v if lh.is_percent() => (v, NV_LINE_HEIGHT_PERCENT),
+            v => (v, NV_LINE_HEIGHT_POINTS),
         };
-        let run = NveTextRun {
+        let run = NvTextRun {
             text_off: ArenaOffset::ZERO,
             text_len: ByteLen(text.len() as u32),
             node_id: NodeId::NULL,
@@ -64,18 +64,18 @@ impl TextMeasurer for HostParagraphMeasurer {
             },
             _reserved: 0,
         };
-        let view = NveTextParagraphView {
+        let view = NvTextParagraphView {
             max_lines: style.max_lines,
             run_count: 1,
             text_align: style.text_align as u8,
             white_space: style.white_space as u8,
             word_break: style.word_break as u8,
             overflow_wrap: style.overflow_wrap as u8,
-            base_direction: NVE_BASE_DIR_AUTO,
-            flags: NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+            base_direction: NV_BASE_DIR_AUTO,
+            flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
             _reserved: 0,
-            text: NveStrSlice::from_str(text),
-            font_families_slab: NveStrSlice::from_str(style.font_family),
+            text: NvStrSlice::from_str(text),
+            font_families_slab: NvStrSlice::from_str(style.font_family),
             runs: &raw const run,
         };
         self.measure_paragraph(&view, max_width)
@@ -83,10 +83,10 @@ impl TextMeasurer for HostParagraphMeasurer {
 
     fn measure_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
-        let runs = nve_layout::paragraph_runs(paragraph);
+        let runs = nativeview_layout::paragraph_runs(paragraph);
         if runs.is_empty()
             || paragraph.text.len == 0
             || runs
@@ -116,7 +116,7 @@ impl TextMeasurer for HostParagraphMeasurer {
 
     fn hit_test_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
@@ -133,12 +133,12 @@ impl TextMeasurer for HostParagraphMeasurer {
 }
 
 pub(super) unsafe extern "C" fn rt_set_paragraph_measurer(
-    handle: NveRuntimeHandle,
-    measure: Option<NveRuntimeMeasureParagraphFn>,
-    hit_test: Option<NveRuntimeHitTestParagraphFn>,
+    handle: NvRuntimeHandle,
+    measure: Option<NvRuntimeMeasureParagraphFn>,
+    hit_test: Option<NvRuntimeHitTestParagraphFn>,
     ctx: *mut core::ffi::c_void,
 ) -> i32 {
-    with_runtime("nve_runtime::set_paragraph_measurer", handle, |rt| {
+    with_runtime("nv_runtime::set_paragraph_measurer", handle, |rt| {
         if measure.is_none() && hit_test.is_some() {
             return Err(RuntimeError::InvalidArg(
                 "set_paragraph_measurer: hit_test requires a non-null measure callback",
@@ -156,15 +156,15 @@ pub(super) unsafe extern "C" fn rt_set_paragraph_measurer(
 }
 
 pub(super) unsafe extern "C" fn rt_set_props(
-    handle: NveRuntimeHandle,
-    entries: *const NveMapEntry,
+    handle: NvRuntimeHandle,
+    entries: *const NvMapEntry,
     count: u32,
     out_changed: *mut u32,
 ) -> i32 {
-    with_runtime("nve_runtime::set_props", handle, |rt| {
+    with_runtime("nv_runtime::set_props", handle, |rt| {
         // SAFETY: Caller guarantees `entries` holds `count` valid entries for this call.
-        let props = unsafe { NvePropsRef::try_from_raw_parts(entries, count) }.ok_or(
-            RuntimeError::InvalidArg("invalid NveMapEntry array (null/misaligned pointer or len overflow)"),
+        let props = unsafe { NvPropsRef::try_from_raw_parts(entries, count) }.ok_or(
+            RuntimeError::InvalidArg("invalid NvMapEntry array (null/misaligned pointer or len overflow)"),
         )?;
         let changed = rt.set_props_shared(props)?;
         // SAFETY: `out_changed` is null or a valid caller out slot.
@@ -174,10 +174,10 @@ pub(super) unsafe extern "C" fn rt_set_props(
 }
 
 pub(super) unsafe extern "C" fn rt_drain_emitted_events(
-    handle: NveRuntimeHandle,
-    out_events: *mut NveEventBatch,
+    handle: NvRuntimeHandle,
+    out_events: *mut NvEventBatch,
 ) -> i32 {
-    with_runtime("nve_runtime::drain_emitted_events", handle, |rt| {
+    with_runtime("nv_runtime::drain_emitted_events", handle, |rt| {
         // Draining is destructive: validate the slot before any events leave the app.
         let out = required(out_events, "null out_events")?;
         let events = rt.drain_emitted_events_shared()?;
@@ -188,10 +188,10 @@ pub(super) unsafe extern "C" fn rt_drain_emitted_events(
 }
 
 pub(super) unsafe extern "C" fn rt_snapshot_state(
-    handle: NveRuntimeHandle,
-    out_state: *mut NveBufferSlice,
+    handle: NvRuntimeHandle,
+    out_state: *mut NvBufferSlice,
 ) -> i32 {
-    with_runtime("nve_runtime::snapshot_state", handle, |rt| {
+    with_runtime("nv_runtime::snapshot_state", handle, |rt| {
         let out = required(out_state, "null out_state")?;
         let state = rt.snapshot_state_shared()?;
         // SAFETY: `out` is a non-null caller out slot.
@@ -201,26 +201,26 @@ pub(super) unsafe extern "C" fn rt_snapshot_state(
 }
 
 pub(super) unsafe extern "C" fn rt_restore_state(
-    handle: NveRuntimeHandle,
-    state: NveBufferSlice,
+    handle: NvRuntimeHandle,
+    state: NvBufferSlice,
 ) -> i32 {
-    with_runtime("nve_runtime::restore_state", handle, |rt| {
+    with_runtime("nv_runtime::restore_state", handle, |rt| {
         // SAFETY: Caller guarantees `state` is readable for `state.len` bytes when valid.
-        let bytes = unsafe { host_bytes(state, "invalid state NveBufferSlice") }?;
+        let bytes = unsafe { host_bytes(state, "invalid state NvBufferSlice") }?;
         rt.restore_state_shared(bytes)
     })
 }
 
 pub(super) unsafe extern "C" fn rt_apply_hot_patch(
-    handle: NveRuntimeHandle,
-    patch: NveBufferSlice,
+    handle: NvRuntimeHandle,
+    patch: NvBufferSlice,
     out_changed: *mut u32,
 ) -> i32 {
-    with_runtime("nve_runtime::apply_hot_patch", handle, |rt| {
+    with_runtime("nv_runtime::apply_hot_patch", handle, |rt| {
         // SAFETY: Caller guarantees `patch` is readable for `len` bytes when valid.
-        let bytes = unsafe { host_bytes(patch, "invalid patch NveBufferSlice") }?;
+        let bytes = unsafe { host_bytes(patch, "invalid patch NvBufferSlice") }?;
         let patch = HotPatchMsg::from_bytes(bytes)
-            .map_err(|_| RuntimeError::InvalidArg("malformed NVE_HOT_PATCH frame"))?;
+            .map_err(|_| RuntimeError::InvalidArg("malformed NV_HOT_PATCH frame"))?;
         let changed = rt.apply_hot_patch_shared(&patch)?;
         // SAFETY: `out_changed` is null or a valid caller out slot.
         unsafe { write_opt(out_changed, u32::from(changed)) };
@@ -229,12 +229,12 @@ pub(super) unsafe extern "C" fn rt_apply_hot_patch(
 }
 
 pub(super) unsafe extern "C" fn rt_resource_payload(
-    handle: NveRuntimeHandle,
+    handle: NvRuntimeHandle,
     resource_id: u32,
     out_kind: *mut u64,
-    out_payload: *mut NveBufferSlice,
+    out_payload: *mut NvBufferSlice,
 ) -> i32 {
-    with_runtime("nve_runtime::resource_payload", handle, |rt| {
+    with_runtime("nv_runtime::resource_payload", handle, |rt| {
         let out = required(out_payload, "null out_payload")?;
         rt.check_not_poisoned()?;
         let _reader = rt.core.lock.scene_bound_read_guard().ok_or(RuntimeError::InvalidArg(
@@ -247,7 +247,7 @@ pub(super) unsafe extern "C" fn rt_resource_payload(
         // SAFETY: `out_kind` is null or a valid slot; `out` is a non-null caller out slot.
         unsafe {
             write_opt(out_kind, kind.0);
-            out.write(NveBufferSlice::from_slice(bytes));
+            out.write(NvBufferSlice::from_slice(bytes));
         }
         Ok(())
     })
@@ -264,16 +264,16 @@ mod tests {
 
     unsafe extern "C" fn record(
         _ctx: *mut core::ffi::c_void,
-        paragraph: *const NveTextParagraphView,
+        paragraph: *const NvTextParagraphView,
         max_width: f32,
         out_width: *mut f32,
         out_height: *mut f32,
     ) {
         // SAFETY: The runtime passes a live paragraph view whose slices are borrowed for the call.
         let view = unsafe { &*paragraph };
-        let runs = nve_layout::paragraph_runs(view);
+        let runs = nativeview_layout::paragraph_runs(view);
         let r = &runs[0];
-        let family = nve_layout::run_font_family(view, r).to_owned();
+        let family = nativeview_layout::run_font_family(view, r).to_owned();
         SEEN.lock().unwrap().push((
             r.font_size,
             r.font_weight,
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn host_measurer_sanitizes_the_style_and_skips_degenerate_sizes() {
-        use nve_store::Length;
+        use nativeview_store::Length;
 
         let m = HostParagraphMeasurer {
             measure: record,
@@ -319,11 +319,11 @@ mod tests {
         assert_eq!(
             *SEEN.lock().unwrap(),
             [
-                (12.0, 100, 0.0, NVE_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
-                (12.0, 900, 0.0, NVE_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
-                (12.0, 650, 150.0, NVE_LINE_HEIGHT_PERCENT, 0.0, mono(), 10.0),
-                (12.0, 400, 20.0, NVE_LINE_HEIGHT_POINTS, 1.5, mono(), 10.0),
-                (12.0, 400, 0.0, NVE_LINE_HEIGHT_AUTO, 0.0, mono(), inf),
+                (12.0, 100, 0.0, NV_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
+                (12.0, 900, 0.0, NV_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
+                (12.0, 650, 150.0, NV_LINE_HEIGHT_PERCENT, 0.0, mono(), 10.0),
+                (12.0, 400, 20.0, NV_LINE_HEIGHT_POINTS, 1.5, mono(), 10.0),
+                (12.0, 400, 0.0, NV_LINE_HEIGHT_AUTO, 0.0, mono(), inf),
             ]
         );
     }

@@ -1,14 +1,14 @@
-//! `NveSceneView::dirty_resources`: every frame lists exactly the live resource ids whose
+//! `NvSceneView::dirty_resources`: every frame lists exactly the live resource ids whose
 //! bytes changed (created, recycled from the free list), so hosts can key caches by resource id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{FrameId, ValidatedEvents};
-use nve_tables::tables::{Accessibility, AriaRelations};
-use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId, ValidatedWords};
+use nativeview_abi::{FrameId, ValidatedEvents};
+use nativeview_tables::tables::{Accessibility, AriaRelations};
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId, ValidatedWords};
 
 fn rel(controls: &str) -> AriaRelations {
     AriaRelations { controls: controls.to_owned(), ..Default::default() }
@@ -25,8 +25,8 @@ impl Session {
         Self { store: NodeStore::new(), encoder: WireEncoder::default(), target: NodeId::ROOT }
     }
 
-    /// One wire frame of `edit`, as a host-submitted `NVE2` delta.
-    fn frame(&mut self, edit: impl FnOnce(&mut nve_store::Transaction<'_>, &mut NodeId)) -> Vec<u8> {
+    /// One wire frame of `edit`, as a host-submitted `NV02` delta.
+    fn frame(&mut self, edit: impl FnOnce(&mut nativeview_store::Transaction<'_>, &mut NodeId)) -> Vec<u8> {
         let mut changes = ChangeSet::default();
         let mut tx = self.store.tx();
         edit(&mut tx, &mut self.target);
@@ -81,7 +81,7 @@ fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
         tx.set_children(NodeId::ROOT, &[n]);
         *target = n;
     });
-    rt.submit_nve2(&first).expect("keyframe");
+    rt.submit_nv02(&first).expect("keyframe");
     let created = dirty_only(&rt);
     assert_eq!(created.len(), 1, "a created resource is dirty");
     let a = created[0];
@@ -93,11 +93,11 @@ fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
     });
-    rt.submit_nve2(&touch).expect("plain delta");
+    rt.submit_nv02(&touch).expect("plain delta");
     assert_eq!(published(&rt, a).0, Vec::<u32>::new(), "untouched resources stay clean");
 
     // Swapping the resource releases `a` (freed at frame end) and defines a new id.
-    rt.submit_nve2(&s.set_rel("panel-b")).expect("swap to b");
+    rt.submit_nv02(&s.set_rel("panel-b")).expect("swap to b");
     let swapped = dirty_only(&rt);
     assert_eq!(swapped.len(), 1);
     let b = swapped[0];
@@ -105,7 +105,7 @@ fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
     assert!(published(&rt, a).1.is_empty(), "the released id is no longer live");
 
     // The next new resource recycles `a`'s slot with bumped generation: dirty, new bytes, old gen stale.
-    rt.submit_nve2(&s.set_rel("panel-c")).expect("swap to c");
+    rt.submit_nv02(&s.set_rel("panel-c")).expect("swap to c");
     let a_id = ResourceId(a);
     let recycled = ResourceId::new(a_id.index() as u32, a_id.generation().wrapping_add(1)).raw();
     let (dirty, bytes_c) = published(&rt, recycled);

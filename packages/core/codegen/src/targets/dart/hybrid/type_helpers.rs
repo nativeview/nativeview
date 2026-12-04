@@ -19,7 +19,7 @@ pub(super) fn spec_needs_dart_isolate(spec: &HybridFileSpec) -> bool {
         .any(|m| m.binding == HybridBinding::Direct && m.implementation == crate::schema::hybrid::HybridImpl::Host)
 }
 
-pub(super) fn spec_needs_nve_host_ffi(spec: &HybridFileSpec) -> bool {
+pub(super) fn spec_needs_nv_host_ffi(spec: &HybridFileSpec) -> bool {
     !spec.modules.is_empty() || !spec.views.is_empty()
 }
 
@@ -169,7 +169,7 @@ fn dart_ffi_array_element_type(elem: &HybridType, spec: &HybridFileSpec) -> Resu
         HybridType::U64 => Ok("ffi.Uint64".to_string()),
         HybridType::F32 => Ok("ffi.Float".to_string()),
         HybridType::F64 => Ok("ffi.Double".to_string()),
-        HybridType::Struct(name) => Ok(format!("NveHybrid{name}")),
+        HybridType::Struct(name) => Ok(format!("NvHybrid{name}")),
         HybridType::FixedArray { elem, .. } => {
             Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
         }
@@ -193,7 +193,7 @@ pub(super) fn dart_ffi_struct_field_type(ty: &HybridType, spec: &HybridFileSpec)
         | HybridType::U64
         | HybridType::Enum(_) => Ok("int".to_string()),
         HybridType::F32 | HybridType::F64 => Ok("double".to_string()),
-        HybridType::Struct(name) => Ok(format!("NveHybrid{name}")),
+        HybridType::Struct(name) => Ok(format!("NvHybrid{name}")),
         HybridType::FixedArray { elem, .. } => {
             Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
         }
@@ -206,7 +206,7 @@ pub(super) fn dart_ffi_struct_field_type(ty: &HybridType, spec: &HybridFileSpec)
 
 pub(super) fn dart_native_value_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("_NveHybridOpt{suffix}");
+        return format!("_NvHybridOpt{suffix}");
     }
     match ty {
         HybridType::Void => "ffi.Void".to_string(),
@@ -221,16 +221,16 @@ pub(super) fn dart_native_value_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         HybridType::U64 => "ffi.Uint64".to_string(),
         HybridType::F32 => "ffi.Float".to_string(),
         HybridType::F64 => "ffi.Double".to_string(),
-        HybridType::Struct(name) if ty.is_pod(spec) => format!("NveHybrid{name}"),
+        HybridType::Struct(name) if ty.is_pod(spec) => format!("NvHybrid{name}"),
         _ => "HybridOwnedBytes".to_string(),
     }
 }
 
 pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     match ty {
-        HybridType::String => "NveStrSlice".to_string(),
-        HybridType::Bytes => "NveBufferSlice".to_string(),
-        HybridType::Value => "NveValue".to_string(),
+        HybridType::String => "NvStrSlice".to_string(),
+        HybridType::Bytes => "NvBufferSlice".to_string(),
+        HybridType::Value => "NvValue".to_string(),
         HybridType::Bool
         | HybridType::U8
         | HybridType::U16
@@ -245,7 +245,7 @@ pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         | HybridType::Enum(_) => dart_native_value_type(ty, spec),
         HybridType::Struct(_) if ty.is_pod(spec) => dart_native_value_type(ty, spec),
         _ if ty.optional_pod_suffix(spec).is_some() => dart_native_value_type(ty, spec),
-        _ => "NveBufferSlice".to_string(),
+        _ => "NvBufferSlice".to_string(),
     }
 }
 
@@ -292,7 +292,7 @@ pub(super) fn dart_ffi_call_return_type(ty: &HybridType, spec: &HybridFileSpec) 
     }
 }
 
-/// Emits a 64-bit constant as a web-safe `Key64(lo, hi)` matching `nve_abi_const.generated.dart`.
+/// Emits a 64-bit constant as a web-safe `Key64(lo, hi)` matching `nv_abi_const.generated.dart`.
 pub(super) fn dart_key64_const(v: u64) -> String {
     let lo = v as u32;
     let hi = (v >> 32) as u32;
@@ -454,13 +454,13 @@ pub(super) fn emit_dart_bin_write(
         HybridType::Value => writeln!(out, "{indent}{w}.raw({expr}.bytes);"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}{{");
-            writeln!(out, "{indent}  final _nveOv{d} = {expr};");
-            writeln!(out, "{indent}  if (_nveOv{d} != null) {{");
+            writeln!(out, "{indent}  final _nvOv{d} = {expr};");
+            writeln!(out, "{indent}  if (_nvOv{d} != null) {{");
             emit_dart_bin_write(
                 out,
                 &format!("{indent}    "),
                 w,
-                &format!("_nveOv{d}"),
+                &format!("_nvOv{d}"),
                 inner,
             );
             writeln!(out, "{indent}  }} else {{");
@@ -470,17 +470,17 @@ pub(super) fn emit_dart_bin_write(
         }
         HybridType::Vec(inner) => {
             writeln!(out, "{indent}{{");
-            writeln!(out, "{indent}  final _nveArr{d} = {w}.beginArray({expr}.length);");
-            writeln!(out, "{indent}  for (final _nveEl{d} in {expr}) {{");
+            writeln!(out, "{indent}  final _nvArr{d} = {w}.beginArray({expr}.length);");
+            writeln!(out, "{indent}  for (final _nvEl{d} in {expr}) {{");
             emit_dart_bin_write(
                 out,
                 &format!("{indent}    "),
                 w,
-                &format!("_nveEl{d}"),
+                &format!("_nvEl{d}"),
                 inner,
             );
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  {w}.end(_nveArr{d});");
+            writeln!(out, "{indent}  {w}.end(_nvArr{d});");
             writeln!(out, "{indent}}}");
         }
         HybridType::FixedArray { elem: inner, len } => {
@@ -491,17 +491,17 @@ pub(super) fn emit_dart_bin_write(
                 "{indent}    throw RangeError.value({expr}.length, null, 'expected fixed length {len}');"
             );
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  final _nveArr{d} = {w}.beginArray({len});");
-            writeln!(out, "{indent}  for (final _nveEl{d} in {expr}) {{");
+            writeln!(out, "{indent}  final _nvArr{d} = {w}.beginArray({len});");
+            writeln!(out, "{indent}  for (final _nvEl{d} in {expr}) {{");
             emit_dart_bin_write(
                 out,
                 &format!("{indent}    "),
                 w,
-                &format!("_nveEl{d}"),
+                &format!("_nvEl{d}"),
                 inner,
             );
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  {w}.end(_nveArr{d});");
+            writeln!(out, "{indent}  {w}.end(_nvArr{d});");
             writeln!(out, "{indent}}}");
         }
         HybridType::Void
@@ -548,69 +548,69 @@ pub(super) fn emit_dart_bin_read(
             writeln!(out, "{indent}if ({r}.readNull()) {{");
             writeln!(out, "{indent}  {dst} = null;");
             writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  late final {} _nveOv{d};", dart_type(inner));
+            writeln!(out, "{indent}  late final {} _nvOv{d};", dart_type(inner));
             emit_dart_bin_read(
                 out,
                 &format!("{indent}  "),
                 r,
-                &format!("_nveOv{d}"),
+                &format!("_nvOv{d}"),
                 inner,
             );
-            writeln!(out, "{indent}  {dst} = _nveOv{d};");
+            writeln!(out, "{indent}  {dst} = _nvOv{d};");
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
             let inner_ty = dart_type(inner);
             writeln!(
                 out,
-                "{indent}{dst} = {r}.readArrayScope<List<{inner_ty}>>((_nveN{d}) {{"
+                "{indent}{dst} = {r}.readArrayScope<List<{inner_ty}>>((_nvN{d}) {{"
             );
-            writeln!(out, "{indent}  final _nveList{d} = <{inner_ty}>[];");
+            writeln!(out, "{indent}  final _nvList{d} = <{inner_ty}>[];");
             writeln!(
                 out,
-                "{indent}  for (var _nveI{d} = 0; _nveI{d} < _nveN{d}; _nveI{d}++) {{"
+                "{indent}  for (var _nvI{d} = 0; _nvI{d} < _nvN{d}; _nvI{d}++) {{"
             );
-            writeln!(out, "{indent}    late final {inner_ty} _nveEl{d};");
+            writeln!(out, "{indent}    late final {inner_ty} _nvEl{d};");
             emit_dart_bin_read(
                 out,
                 &format!("{indent}    "),
                 r,
-                &format!("_nveEl{d}"),
+                &format!("_nvEl{d}"),
                 inner,
             );
-            writeln!(out, "{indent}    _nveList{d}.add(_nveEl{d});");
+            writeln!(out, "{indent}    _nvList{d}.add(_nvEl{d});");
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  return _nveList{d};");
+            writeln!(out, "{indent}  return _nvList{d};");
             writeln!(out, "{indent}}});");
         }
         HybridType::FixedArray { elem: inner, len } => {
             let inner_ty = dart_type(inner);
             writeln!(
                 out,
-                "{indent}{dst} = {r}.readArrayScope<List<{inner_ty}>>((_nveN{d}) {{"
+                "{indent}{dst} = {r}.readArrayScope<List<{inner_ty}>>((_nvN{d}) {{"
             );
-            writeln!(out, "{indent}  if (_nveN{d} != {len}) {{");
+            writeln!(out, "{indent}  if (_nvN{d} != {len}) {{");
             writeln!(
                 out,
-                "{indent}    throw BinCodecException(_nveN{d} < {len} ? BinErrorKind.truncated : BinErrorKind.tooLarge, 'expected fixed length {len}, got $_nveN{d}');"
+                "{indent}    throw BinCodecException(_nvN{d} < {len} ? BinErrorKind.truncated : BinErrorKind.tooLarge, 'expected fixed length {len}, got $_nvN{d}');"
             );
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  final _nveList{d} = <{inner_ty}>[];");
+            writeln!(out, "{indent}  final _nvList{d} = <{inner_ty}>[];");
             writeln!(
                 out,
-                "{indent}  for (var _nveI{d} = 0; _nveI{d} < {len}; _nveI{d}++) {{"
+                "{indent}  for (var _nvI{d} = 0; _nvI{d} < {len}; _nvI{d}++) {{"
             );
-            writeln!(out, "{indent}    late final {inner_ty} _nveEl{d};");
+            writeln!(out, "{indent}    late final {inner_ty} _nvEl{d};");
             emit_dart_bin_read(
                 out,
                 &format!("{indent}    "),
                 r,
-                &format!("_nveEl{d}"),
+                &format!("_nvEl{d}"),
                 inner,
             );
-            writeln!(out, "{indent}    _nveList{d}.add(_nveEl{d});");
+            writeln!(out, "{indent}    _nvList{d}.add(_nvEl{d});");
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  return _nveList{d};");
+            writeln!(out, "{indent}  return _nvList{d};");
             writeln!(out, "{indent}}});");
         }
         HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {

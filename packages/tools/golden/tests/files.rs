@@ -4,14 +4,14 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use nve_golden::{
+use nativeview_golden::{
     GoldenArtifactDir, GoldenDiffConfig, GoldenDiffError, GoldenFileMode, GoldenFileOutcome, RgbaImage,
     check_golden_file, compare_golden, decode_png, diff_rgba, encode_png,
 };
 
 fn scratch(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    std::env::temp_dir().join(format!("nve-golden-{tag}-{}-{nanos}", std::process::id()))
+    std::env::temp_dir().join(format!("nv-golden-{tag}-{}-{nanos}", std::process::id()))
 }
 
 fn card(color: [u8; 4]) -> RgbaImage {
@@ -47,17 +47,17 @@ fn artifact_dir_rejects_in_tree_paths_and_writes_only_on_failure() {
     ] {
         assert!(GoldenArtifactDir::new(&forbidden).is_err(), "must reject {}", forbidden.display());
     }
-    assert!(GoldenArtifactDir::new(ws_root.join("target/nve-golden-dir-check")).is_ok());
+    assert!(GoldenArtifactDir::new(ws_root.join("target/nv-golden-dir-check")).is_ok());
 
     // The calling crate's compile-time `CARGO_TARGET_TMPDIR` (what `assert_golden!` passes) wins
     // over the system temp dir; Cargo never sets it at run time.
-    if std::env::var_os("NVE_GOLDEN_DIFF_DIR").is_none() {
+    if std::env::var_os("NV_GOLDEN_DIFF_DIR").is_none() {
         let tmpdir = env!("CARGO_TARGET_TMPDIR");
         assert!(std::env::var_os("CARGO_TARGET_TMPDIR").is_none(), "only a compile-time variable");
         let dir = GoldenArtifactDir::resolve(Some(tmpdir)).expect("target tmpdir accepted");
-        assert!(dir.path().ends_with("nve-golden-diffs") && dir.path().starts_with(std::fs::canonicalize(tmpdir).expect("tmpdir")));
+        assert!(dir.path().ends_with("nv-golden-diffs") && dir.path().starts_with(std::fs::canonicalize(tmpdir).expect("tmpdir")));
         let fallback = GoldenArtifactDir::resolve(None).expect("temp dir accepted");
-        assert!(fallback.path().ends_with("nve-golden-diffs") && !fallback.path().starts_with(std::fs::canonicalize(tmpdir).expect("tmpdir")));
+        assert!(fallback.path().ends_with("nv-golden-diffs") && !fallback.path().starts_with(std::fs::canonicalize(tmpdir).expect("tmpdir")));
         assert_eq!(GoldenArtifactDir::resolve(Some("")).expect("empty is unset"), fallback);
     }
 

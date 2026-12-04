@@ -1,4 +1,4 @@
-//! Core HTTP/RPC/form/CORS/CSRF integration tests for `nve-http-wasip2` using `MockWasiExchange`.
+//! Core HTTP/RPC/form/CORS/CSRF integration tests for `nativeview-http-wasip2` using `MockWasiExchange`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -7,18 +7,18 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::header::SET_COOKIE;
 use http::{HeaderValue, Method, Response, StatusCode};
-use nve_http_wasip2::testing::{MockExchangeReport, MockReadStep, MockWasiExchange};
-use nve_http_wasip2::{
+use nativeview_http_wasip2::testing::{MockExchangeReport, MockReadStep, MockWasiExchange};
+use nativeview_http_wasip2::{
     block_on, emit_response_async, handle_exchange, ResponseOutparamGuard, WasiHttpConfig,
     WasiHttpExchange, WasiMethod, WasiScheme,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     parse_invalidate_header, procedures, BoxFuture, CborCodec, DomainStatus, FieldErrors,
     FormDecode, FormPairs, InvalidateParse, RpcCodec, RpcStatus, Tag64, CONTENT_TYPE_CBOR,
     CONTENT_TYPE_FORM_URLENCODED, ERROR_KIND_DOMAIN, ERROR_KIND_FORM_VALIDATION,
     ERROR_KIND_PROTOCOL, HEADER_ERROR_KIND, HEADER_INVALIDATE,
 };
-use nve_server::{
+use nativeview_server::{
     extract_credential, AuthCredential, AuthError, AuthResolver, CorsPolicy, CsrfPolicy, Cx,
     RpcRegistry, Server, ServerConfig,
 };
@@ -113,7 +113,7 @@ impl AuthResolver<DemoState, DemoUser> for DemoAuth {
         _state: &'a DemoState,
         headers: &'a http::HeaderMap,
     ) -> BoxFuture<'a, Result<DemoUser, AuthError>> {
-        let resolved = match extract_credential(headers, "nve_session") {
+        let resolved = match extract_credential(headers, "nv_session") {
             AuthCredential::Bearer("secret-bearer") => Ok(DemoUser {
                 name: "bearer-user".to_owned(),
             }),
@@ -208,7 +208,7 @@ fn cbor_query_and_action_with_invalidate_tags_and_wildcard() {
     );
     assert_eq!(decode_cbor::<String>(&rep.body), "bearer-user:hello-edge");
 
-    // 2. CBOR action emitting Nve-Invalidate tags.
+    // 2. CBOR action emitting Nv-Invalidate tags.
     let (ex, handle) = MockWasiExchange::new(
         WasiMethod::Standard(Method::POST),
         Some("/rpc/demo.v1.Items/Create"),
@@ -217,7 +217,7 @@ fn cbor_query_and_action_with_invalidate_tags_and_wildcard() {
         .with_header("content-type", CONTENT_TYPE_CBOR)
         .with_header("origin", "https://app.example.test")
         .with_header("sec-fetch-site", "same-origin")
-        .with_header("cookie", "nve_session=valid-cookie")
+        .with_header("cookie", "nv_session=valid-cookie")
         .with_body(encode_cbor(&CreateItemInput {
             title: "Ship WASI P2".to_owned(),
         }));
@@ -387,7 +387,7 @@ fn duplicate_security_headers_fail_closed_via_header_append() {
         .with_header("content-type", CONTENT_TYPE_CBOR)
         .with_header("origin", "https://evil.example.test")
         .with_header("origin", "https://app.example.test")
-        .with_header("cookie", "nve_session=valid-cookie");
+        .with_header("cookie", "nv_session=valid-cookie");
     handle_exchange(&server, ex, cfg).unwrap();
     assert_eq!(h.report().status, Some(403));
 
@@ -401,7 +401,7 @@ fn duplicate_security_headers_fail_closed_via_header_append() {
         .with_header("origin", "https://app.example.test")
         .with_header("sec-fetch-site", "cross-site")
         .with_header("sec-fetch-site", "same-origin")
-        .with_header("cookie", "nve_session=valid-cookie");
+        .with_header("cookie", "nv_session=valid-cookie");
     handle_exchange(&server, ex, cfg).unwrap();
     assert_eq!(h.report().status, Some(403));
 
@@ -426,8 +426,8 @@ fn duplicate_security_headers_fail_closed_via_header_append() {
         .with_header("content-type", CONTENT_TYPE_CBOR)
         .with_header("origin", "https://app.example.test")
         .with_header("sec-fetch-site", "same-origin")
-        .with_header("cookie", "nve_session=attacker-cookie")
-        .with_header("cookie", "nve_session=valid-cookie");
+        .with_header("cookie", "nv_session=attacker-cookie")
+        .with_header("cookie", "nv_session=valid-cookie");
     handle_exchange(&server, ex, cfg).unwrap();
     let r = h.report();
     assert_clean(&r);
@@ -769,7 +769,7 @@ fn form_route_0js_post_redirect_and_validation_error() {
         .with_header("content-type", CONTENT_TYPE_FORM_URLENCODED)
         .with_header("origin", "https://app.example.test")
         .with_header("sec-fetch-site", "same-origin")
-        .with_header("cookie", "nve_session=valid-cookie")
+        .with_header("cookie", "nv_session=valid-cookie")
         .with_body(b"title=WASI+Form+Item".to_vec());
     handle_exchange(&server, ex, cfg).unwrap();
 
@@ -779,14 +779,14 @@ fn form_route_0js_post_redirect_and_validation_error() {
     assert_eq!(rep.header_values("location"), vec![b"/items".as_slice()]);
     assert!(rep.body.is_empty());
 
-    // 2. Invalid form POST -> 422 + Nve-Error-Kind: form-validation
+    // 2. Invalid form POST -> 422 + Nv-Error-Kind: form-validation
     let (ex, h_err) =
         MockWasiExchange::new(WasiMethod::Standard(Method::POST), Some("/items/create"));
     let ex = ex
         .with_header("content-type", CONTENT_TYPE_FORM_URLENCODED)
         .with_header("origin", "https://app.example.test")
         .with_header("sec-fetch-site", "same-origin")
-        .with_header("cookie", "nve_session=valid-cookie")
+        .with_header("cookie", "nv_session=valid-cookie")
         .with_body(b"title=   ".to_vec());
     handle_exchange(&server, ex, cfg).unwrap();
 

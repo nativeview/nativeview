@@ -4,10 +4,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nve_abi::{FrameId, SurfaceId, ValidatedEvents};
-use nve_engine::{AppFrame, HotPatchMsg, RuntimeApp, WakeBridge};
-use nve_runtime::PairReplicaClient;
-use nve_store::wire::WireEncoder;
+use nativeview_abi::{FrameId, SurfaceId, ValidatedEvents};
+use nativeview_engine::{AppFrame, HotPatchMsg, RuntimeApp, WakeBridge};
+use nv_runtime::PairReplicaClient;
+use nativeview_store::wire::WireEncoder;
 
 use crate::{session, DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopWindowHost};
 
@@ -71,15 +71,15 @@ impl DesktopApp for PairReplicaClient {
     }
 }
 
-/// Generic [`DesktopApp`] adapter hosting any [`nve_engine::RuntimeApp`] (such as
-/// `nve_dioxus::DioxusRuntimeApp`) inside [`DesktopSession`] / [`DesktopWindowHost`].
+/// Generic [`DesktopApp`] adapter hosting any [`nativeview_engine::RuntimeApp`] (such as
+/// `nativeview_dioxus::DioxusRuntimeApp`) inside [`DesktopSession`] / [`DesktopWindowHost`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
     // Declared first so `app` drops before `wake` clears.
     app: A,
     wake: Arc<WakeBridge>,
     encoder: WireEncoder,
-    changes_scratch: nve_store::ChangeSet,
+    changes_scratch: nativeview_store::ChangeSet,
     wire_buf: Vec<u8>,
     generation: u64,
 }
@@ -95,7 +95,7 @@ impl<A: RuntimeApp> RuntimeAppDesktopBridge<A> {
             app,
             wake,
             encoder: WireEncoder::default(),
-            changes_scratch: nve_store::ChangeSet::default(),
+            changes_scratch: nativeview_store::ChangeSet::default(),
             wire_buf: Vec::new(),
             generation: 1,
         }
@@ -190,8 +190,8 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
 }
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
-    /// Creates a [`DesktopWindowHost`] directly hosting any [`nve_engine::RuntimeApp`]
-    /// (such as `nve_dioxus::DioxusRuntimeApp`) with zero `cdylib` boundary.
+    /// Creates a [`DesktopWindowHost`] directly hosting any [`nativeview_engine::RuntimeApp`]
+    /// (such as `nativeview_dioxus::DioxusRuntimeApp`) with zero `cdylib` boundary.
     pub fn new_runtime_app(
         app: A,
         options: DesktopPreviewOptions,
@@ -213,7 +213,7 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
         } else {
             1.0
         };
-        let initial_viewport = nve_engine::Viewport {
+        let initial_viewport = nativeview_engine::Viewport {
             width: options.width,
             height: options.height,
             scale_factor: scale,

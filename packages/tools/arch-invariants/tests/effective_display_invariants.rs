@@ -1,7 +1,7 @@
 //! `[INV:host-effective-display]`: native hosts hide nodes on the runtime's `box_kinds` scene fact,
-//! never on the raw `nve.layout.display` base row.
+//! never on the raw `nv.layout.display` base row.
 
-use nve_arch_invariants::{assert_no_violations, effective_display_guard, repo_index};
+use nativeview_arch_invariants::{assert_no_violations, effective_display_guard, repo_index};
 
 /// Enforces [INV:host-effective-display]: no production source under `hosts/`,
 /// `packages/core/host-*`, `packages/backends/*`, or `packages/packs/*` (outside

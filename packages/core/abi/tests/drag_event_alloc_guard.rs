@@ -5,13 +5,13 @@
 
 use std::hint::black_box;
 
-use nve_abi::{
+use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSessionId, DragSourceKind, EventBatchBuf,
-    EventFlags, NodeId, SurfaceId, TimestampUs, ValidatedEvents, NVE_DROP_EFFECT_COPY,
+    EventFlags, NodeId, SurfaceId, TimestampUs, ValidatedEvents, NV_DROP_EFFECT_COPY,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn hot_drag_move_over_leave_zero_alloc_and_zero_arena_bytes() {
@@ -29,8 +29,8 @@ fn hot_drag_move_over_leave_zero_alloc_and_zero_arena_bytes() {
     let meta = DragEventMeta {
         session_id: DragSessionId(7),
         source_kind: DragSourceKind::Internal,
-        drop_effect: NVE_DROP_EFFECT_COPY,
-        allowed_effects: NVE_DROP_EFFECT_COPY,
+        drop_effect: NV_DROP_EFFECT_COPY,
+        allowed_effects: NV_DROP_EFFECT_COPY,
         outcome_flags: DragOutcomeFlags::EMPTY,
         source_node: src,
         item_count: 1,

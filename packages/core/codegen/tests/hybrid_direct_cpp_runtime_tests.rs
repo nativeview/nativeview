@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_cpp_runtime_{tag}_{}",
+        "nv_direct_cpp_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -39,14 +39,14 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use direct_services::{
     ClipboardBackend, ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
     DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
-    FileFilter, FilePickerOptions, MotionPreference, NveModClipboardHostOps,
-    NveModFileDialogHostOps, NveModSystemThemeHostOps, PickedFile, SystemThemeBackend,
+    FileFilter, FilePickerOptions, MotionPreference, NvModClipboardHostOps,
+    NvModFileDialogHostOps, NvModSystemThemeHostOps, PickedFile, SystemThemeBackend,
     ThemeSnapshot, decode_clipboard_on_changed, decode_clipboard_on_text_changed,
     decode_system_theme_on_theme_changed,
 };
-use nve_abi::{
-    HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 struct MathImpl;
@@ -54,8 +54,8 @@ impl DirectMathHybrid for MathImpl {
     fn add(a: i64, b: i64) -> i64 { a + b }
     fn format_label(prefix: &str, value: i32) -> String { format!("{prefix}:{value}") }
     fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> { data.iter().map(|b| b ^ key).collect() }
-    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
-        if b == 0 { Err(NveModStatus::InvalidArg) } else { Ok(a / b) }
+    fn checked_div(a: i64, b: i64) -> Result<i64, NvModStatus> {
+        if b == 0 { Err(NvModStatus::InvalidArg) } else { Ok(a / b) }
     }
     fn parse_non_empty(raw: Option<String>) -> Result<Option<String>, String> {
         match raw {
@@ -68,10 +68,10 @@ impl DirectMathHybrid for MathImpl {
     fn compute_async(
         _request_id: u64,
         seed: u64,
-        done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static,
+        done: impl FnOnce(Result<String, NvModStatus>) + Send + 'static,
     ) {
         if seed == 0 {
-            done(Err(NveModStatus::InvalidArg));
+            done(Err(NvModStatus::InvalidArg));
             return;
         }
         if seed == 999_001 {
@@ -107,10 +107,10 @@ impl DirectCounterHybrid for CounterImpl {
     fn increment(&mut self, delta: i32) -> i32 {
         self.count.fetch_add(delta, Ordering::SeqCst) + delta
     }
-    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> {
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NvModStatus> {
         Ok(self.tag.lock().unwrap().clone())
     }
-    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> {
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NvModStatus> {
         *self.tag.lock().unwrap() = tag;
         Ok(())
     }
@@ -142,42 +142,42 @@ unsafe extern "C" fn capture_event_sink(
     let cap = unsafe { &mut *ctx.cast::<Mutex<EventCapture>>() };
     let bytes = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
     let mut g = cap.lock().unwrap();
-    if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
+    if service_id == direct_services::NV_MOD_SYSTEM_THEME_SERVICE_ID
+        && event_id == direct_services::NV_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
     {
         if let Ok(ev) = decode_system_theme_on_theme_changed(bytes) {
-            g.theme_events.push((target, ev.snapshot, (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0));
+            g.theme_events.push((target, ev.snapshot, (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0));
             return 0;
         }
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     }
-    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_CHANGED
+    if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NV_MOD_CLIPBOARD_EVENT_ON_CHANGED
     {
         if let Ok(ev) = decode_clipboard_on_changed(bytes) {
             g.clip_events.push((target, ev.sequence));
             return 0;
         }
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     }
-    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
+    if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NV_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
     {
         if let Ok(ev) = decode_clipboard_on_text_changed(bytes) {
             g.clip_text_events.push(ev.text);
             return 0;
         }
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     }
-    NveModStatus::Unsupported.as_i32()
+    NvModStatus::Unsupported.as_i32()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_rust_calls_cpp_hosts(
-    theme_ops: *const NveModSystemThemeHostOps,
-    clip_ops: *const NveModClipboardHostOps,
-    dialog_ops: *const NveModFileDialogHostOps,
-    push_events_cb: extern "C" fn(NveDirectEventSink),
+pub unsafe extern "C" fn nv_test_rust_calls_cpp_hosts(
+    theme_ops: *const NvModSystemThemeHostOps,
+    clip_ops: *const NvModClipboardHostOps,
+    dialog_ops: *const NvModFileDialogHostOps,
+    push_events_cb: extern "C" fn(NvDirectEventSink),
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(9, 1), 2);
     let theme = unsafe { DirectSystemThemeClient::from_static_ops(theme_ops, surface) }
@@ -217,7 +217,7 @@ pub unsafe extern "C" fn nve_test_rust_calls_cpp_hosts(
     null_clear_ops.clear = None;
     let clip_no_clear = unsafe { DirectClipboardClient::from_static_ops(&null_clear_ops, surface) }
         .expect("clip without clear");
-    assert_eq!(clip_no_clear.clear(), Err(NveModStatus::Unsupported));
+    assert_eq!(clip_no_clear.clear(), Err(NvModStatus::Unsupported));
 
     // Async FileDialog calls completed on a C++ std::thread.
     let dialog = unsafe { DirectFileDialogClient::from_static_ops(dialog_ops, surface) }
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn nve_test_rust_calls_cpp_hosts(
 
     // Push events from C++ host into Rust sink.
     let cap = Box::new(Mutex::new(EventCapture::default()));
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*cap as *const Mutex<EventCapture>).cast_mut().cast(),
         emit_fn: Some(capture_event_sink),
     };
@@ -316,24 +316,24 @@ const CPP_HARNESS_SRC: &str = r#"
 
 #include "DirectServicesHybridSpec.generated.hpp"
 
-extern "C" int32_t nve_test_rust_calls_cpp_hosts(
-    const NveModSystemThemeHostOps* theme_ops,
-    const NveModClipboardHostOps* clip_ops,
-    const NveModFileDialogHostOps* dialog_ops,
-    void (*push_events_cb)(NveDirectEventSink));
+extern "C" int32_t nv_test_rust_calls_cpp_hosts(
+    const NvModSystemThemeHostOps* theme_ops,
+    const NvModClipboardHostOps* clip_ops,
+    const NvModFileDialogHostOps* dialog_ops,
+    void (*push_events_cb)(NvDirectEventSink));
 
-using namespace nve::hybrid;
+using namespace nv::hybrid;
 
 class MockThemeHost final : public HybridSystemThemeHost {
  public:
-  ThemeSnapshot current(NveSurfaceToken surface) override {
+  ThemeSnapshot current(NvSurfaceToken surface) override {
     if (surface.surface_id == 0u) {
       assert(surface.reload_gen == 0u && "forged non-canonical token must be canonicalized");
     }
     std::lock_guard<std::mutex> lk(mu_);
     return snap_;
   }
-  void setPreferredScheme(NveSurfaceToken, ColorScheme scheme) override {
+  void setPreferredScheme(NvSurfaceToken, ColorScheme scheme) override {
     std::lock_guard<std::mutex> lk(mu_);
     snap_.scheme = scheme;
   }
@@ -345,17 +345,17 @@ class MockThemeHost final : public HybridSystemThemeHost {
 
 class MockClipboardHost final : public HybridClipboardHost {
  public:
-  std::optional<std::string> readText(NveSurfaceToken) override { return text_; }
-  void writeText(NveSurfaceToken, std::string_view text) override { text_ = std::string(text); }
-  std::optional<std::vector<uint8_t>> readBytes(NveSurfaceToken, std::string_view mime) override {
+  std::optional<std::string> readText(NvSurfaceToken) override { return text_; }
+  void writeText(NvSurfaceToken, std::string_view text) override { text_ = std::string(text); }
+  std::optional<std::vector<uint8_t>> readBytes(NvSurfaceToken, std::string_view mime) override {
     auto it = blobs_.find(std::string(mime));
     if (it == blobs_.end()) return std::nullopt;
     return it->second;
   }
-  void writeBytes(NveSurfaceToken, std::string_view mime, std::span<const uint8_t> data) override {
+  void writeBytes(NvSurfaceToken, std::string_view mime, std::span<const uint8_t> data) override {
     blobs_[std::string(mime)] = std::vector<uint8_t>(data.begin(), data.end());
   }
-  void clear(NveSurfaceToken) override {
+  void clear(NvSurfaceToken) override {
     text_.reset();
     blobs_.clear();
   }
@@ -368,7 +368,7 @@ class MockClipboardHost final : public HybridClipboardHost {
 class MockFileDialogHost final : public HybridFileDialogHost {
  public:
   void openFiles(
-      NveSurfaceToken,
+      NvSurfaceToken,
       uint64_t,
       const FilePickerOptions& options,
       std::function<void(int32_t, std::optional<std::vector<PickedFile>>)> on_done) override {
@@ -382,27 +382,27 @@ class MockFileDialogHost final : public HybridFileDialogHost {
       assert(options.filters[0].label == "Rust");
       std::vector<PickedFile> out;
       out.push_back(PickedFile{"/tmp/lib.rs", "lib.rs", 4096u});
-      cb(NVE_MOD_OK, std::move(out));
+      cb(NV_MOD_OK, std::move(out));
     }).detach();
   }
   void pickFolder(
-      NveSurfaceToken,
+      NvSurfaceToken,
       uint64_t,
       const std::optional<std::string>& title,
       std::function<void(int32_t, std::optional<std::string>)> on_done) override {
     std::thread([title, cb = std::move(on_done)]() mutable {
       if (!title.has_value()) {
-        cb(NVE_MOD_OK_NONE, std::nullopt);
+        cb(NV_MOD_OK_NONE, std::nullopt);
       } else if (*title == "BAD_POS") {
         cb(42, std::string("bad-positive-status"));
       } else if (*title == "HOLD") {
         return;
       } else {
-        cb(NVE_MOD_OK, std::string("/var/tmp/nve-test/") + *title);
+        cb(NV_MOD_OK, std::string("/var/tmp/nv-test/") + *title);
       }
     }).detach();
   }
-  void cancel(NveSurfaceToken, uint64_t req_id) override {
+  void cancel(NvSurfaceToken, uint64_t req_id) override {
     last_cancelled_id_.store(req_id, std::memory_order_release);
     cancelled_.fetch_add(1, std::memory_order_relaxed);
   }
@@ -410,14 +410,14 @@ class MockFileDialogHost final : public HybridFileDialogHost {
   std::atomic<uint64_t> last_cancelled_id_{0};
 };
 
-static void push_events_from_cpp(NveDirectEventSink sink) {
-  const NveSurfaceToken target{9u, 2u};
+static void push_events_from_cpp(NvDirectEventSink sink) {
+  const NvSurfaceToken target{9u, 2u};
   const ThemeSnapshot snap{ColorScheme::System, false, MotionPreference::Full, 0u, 0xAABBCCDDu, 1.0f};
-  assert(SystemThemeHostRegistration::pushOnThemeChanged(sink, target, snap) == NVE_MOD_OK);
-  assert(ClipboardHostRegistration::pushOnChanged(sink, target, 42u) == NVE_MOD_OK);
-  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::nullopt) == NVE_MOD_OK);
-  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::string("")) == NVE_MOD_OK);
-  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::string("cpp-opt")) == NVE_MOD_OK);
+  assert(SystemThemeHostRegistration::pushOnThemeChanged(sink, target, snap) == NV_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnChanged(sink, target, 42u) == NV_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::nullopt) == NV_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::string("")) == NV_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::string("cpp-opt")) == NV_MOD_OK);
 }
 
 int main() {
@@ -430,15 +430,15 @@ int main() {
   assert(xored.size() == 3u && xored[0] == 0xBAu && xored[1] == 0x8Au && xored[2] == 0x55u);
   assert(math.checkedDiv(84, 2) == 42);
   bool caught_div_zero = false;
-  try { (void)math.checkedDiv(1, 0); } catch (const nve::host::DirectError& e) {
-    caught_div_zero = (e.code() == NVE_MOD_INVALID_ARG);
+  try { (void)math.checkedDiv(1, 0); } catch (const nv::host::DirectError& e) {
+    caught_div_zero = (e.code() == NV_MOD_INVALID_ARG);
   }
   assert(caught_div_zero);
   assert(!math.parseNonEmpty(std::nullopt).has_value());
   assert(math.parseNonEmpty(std::string("")) == std::optional<std::string>(""));
   assert(math.parseNonEmpty(std::string("ok")) == std::optional<std::string>("ok"));
   bool caught_str_err = false;
-  try { (void)math.parseNonEmpty(std::string("bad")); } catch (const nve::host::DirectError& e) {
+  try { (void)math.parseNonEmpty(std::string("bad")); } catch (const nv::host::DirectError& e) {
     caught_str_err = (std::string(e.what()) == "bad input");
   }
   assert(caught_str_err);
@@ -450,7 +450,7 @@ int main() {
   std::atomic<int> async_done{0};
   std::string async_val;
   math.computeAsync(77u, 9001u, [&](int32_t st, std::string v) {
-    assert(st == NVE_MOD_OK);
+    assert(st == NV_MOD_OK);
     async_val = std::move(v);
     async_done.store(1, std::memory_order_release);
   });
@@ -466,12 +466,12 @@ int main() {
     panic_before_st = st;
     panic_before_calls.fetch_add(1, std::memory_order_acq_rel);
   });
-  assert(panic_before_calls.load(std::memory_order_acquire) == 1 && panic_before_st == NVE_MOD_INTERNAL_ERROR);
+  assert(panic_before_calls.load(std::memory_order_acquire) == 1 && panic_before_st == NV_MOD_INTERNAL_ERROR);
 
   std::atomic<int> panic_after_calls{0};
   std::string panic_after_val;
   math.computeAsync(79u, 999002u, [&](int32_t st, std::string v) {
-    assert(st == NVE_MOD_OK);
+    assert(st == NV_MOD_OK);
     panic_after_val = std::move(v);
     panic_after_calls.fetch_add(1, std::memory_order_acq_rel);
   });
@@ -480,7 +480,7 @@ int main() {
   // P0-2: Concurrent race stress between DirectAsyncBox::trampoline (x2) and finish_start + late call.
   for (uint64_t iter = 0; iter < 200u; ++iter) {
     std::atomic<int> race_calls{0};
-    auto race_box = nve::host::DirectAsyncBox<
+    auto race_box = nv::host::DirectAsyncBox<
         std::function<void(uint64_t, int32_t, const uint8_t*, size_t)>>::create(
         [&](uint64_t, int32_t, const uint8_t*, size_t) {
           race_calls.fetch_add(1, std::memory_order_acq_rel);
@@ -488,16 +488,16 @@ int main() {
     void* raw_ctx = decltype(race_box)::element_type::retain_raw(race_box);
     static constexpr uint8_t ok_bytes[2] = {'o', 'k'};
     std::thread t1([raw_ctx, iter]() {
-      decltype(race_box)::element_type::trampoline(raw_ctx, iter, NVE_MOD_OK, ok_bytes, 2u);
+      decltype(race_box)::element_type::trampoline(raw_ctx, iter, NV_MOD_OK, ok_bytes, 2u);
     });
     std::thread t2([raw_ctx, iter]() {
-      decltype(race_box)::element_type::trampoline(raw_ctx, iter, NVE_MOD_OK, ok_bytes, 2u);
+      decltype(race_box)::element_type::trampoline(raw_ctx, iter, NV_MOD_OK, ok_bytes, 2u);
     });
-    race_box->finish_start(raw_ctx, iter, NVE_MOD_INTERNAL_ERROR);
+    race_box->finish_start(raw_ctx, iter, NV_MOD_INTERNAL_ERROR);
     t1.join();
     t2.join();
     // Late duplicate after resolution must be a safe no-op with zero UAF.
-    decltype(race_box)::element_type::trampoline(raw_ctx, iter, NVE_MOD_OK, ok_bytes, 2u);
+    decltype(race_box)::element_type::trampoline(raw_ctx, iter, NV_MOD_OK, ok_bytes, 2u);
     assert(race_calls.load(std::memory_order_acquire) == 1);
   }
 
@@ -520,7 +520,7 @@ int main() {
   SystemThemeHostRegistration theme_reg(theme_host);
   ClipboardHostRegistration clip_reg(clip_host);
   FileDialogHostRegistration dialog_reg(dialog_host);
-  assert(nve_test_rust_calls_cpp_hosts(
+  assert(nv_test_rust_calls_cpp_hosts(
              theme_reg.ops(), clip_reg.ops(), dialog_reg.ops(), &push_events_from_cpp) == 0);
 
   // 3. C++20 `wire_to_direct_file_dialog`: explicit request_id round-trip, cancel, & bad positive status.
@@ -540,7 +540,7 @@ int main() {
       cap->status = status;
       cap->payload.assign(len ? ptr : nullptr, len ? ptr + len : nullptr);
     };
-    const NveSurfaceToken surface{9u, 2u};
+    const NvSurfaceToken surface{9u, 2u};
 
     // 3a. Async Some(...) round-trip preserves exact explicit request_id.
     {
@@ -551,9 +551,9 @@ int main() {
       req[0] = 1u;
       std::memcpy(req.data() + 1u, title.data(), title.size());
       const int32_t rc = FileDialogHostRegistration::wire_to_direct_file_dialog(
-          dialog_reg.ops(), surface, explicit_id, NVE_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
+          dialog_reg.ops(), surface, explicit_id, NV_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
           req.data(), req.size(), on_wire_done, &cap);
-      assert(rc == NVE_MOD_OK);
+      assert(rc == NV_MOD_OK);
       for (int i = 0; i < 400; ++i) {
         {
           std::lock_guard<std::mutex> lk(cap.mu);
@@ -562,13 +562,13 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
       }
       std::lock_guard<std::mutex> lk(cap.mu);
-      assert(cap.done && cap.req_id == explicit_id && cap.status == NVE_MOD_OK);
-      const std::string expected = "/var/tmp/nve-test/wire-ok";
+      assert(cap.done && cap.req_id == explicit_id && cap.status == NV_MOD_OK);
+      const std::string expected = "/var/tmp/nv-test/wire-ok";
       assert(cap.payload.size() == 1u + expected.size() && cap.payload[0] == 1u);
       assert(std::memcmp(cap.payload.data() + 1u, expected.data(), expected.size()) == 0);
     }
 
-    // 3b. Unknown positive status (+42) from async op maps to NVE_MOD_CODEC with exact request_id.
+    // 3b. Unknown positive status (+42) from async op maps to NV_MOD_CODEC with exact request_id.
     {
       WireCapture cap;
       const uint64_t explicit_id = 0xCAFE56789ABCDEF0ULL;
@@ -577,9 +577,9 @@ int main() {
       req[0] = 1u;
       std::memcpy(req.data() + 1u, title.data(), title.size());
       const int32_t rc = FileDialogHostRegistration::wire_to_direct_file_dialog(
-          dialog_reg.ops(), surface, explicit_id, NVE_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
+          dialog_reg.ops(), surface, explicit_id, NV_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
           req.data(), req.size(), on_wire_done, &cap);
-      assert(rc == NVE_MOD_OK);
+      assert(rc == NV_MOD_OK);
       for (int i = 0; i < 400; ++i) {
         {
           std::lock_guard<std::mutex> lk(cap.mu);
@@ -588,7 +588,7 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
       }
       std::lock_guard<std::mutex> lk(cap.mu);
-      assert(cap.done && cap.req_id == explicit_id && cap.status == NVE_MOD_CODEC);
+      assert(cap.done && cap.req_id == explicit_id && cap.status == NV_MOD_CODEC);
       assert(cap.payload.empty());
     }
 
@@ -601,12 +601,12 @@ int main() {
       req[0] = 1u;
       std::memcpy(req.data() + 1u, title.data(), title.size());
       assert(FileDialogHostRegistration::wire_to_direct_file_dialog(
-                 dialog_reg.ops(), surface, cancel_id, NVE_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
-                 req.data(), req.size(), on_wire_done, &cap) == NVE_MOD_OK);
+                 dialog_reg.ops(), surface, cancel_id, NV_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
+                 req.data(), req.size(), on_wire_done, &cap) == NV_MOD_OK);
       uint8_t cancel_bytes[8];
       for (size_t i = 0; i < 8; ++i) cancel_bytes[i] = static_cast<uint8_t>((cancel_id >> (i * 8u)) & 0xFFu);
       assert(FileDialogHostRegistration::wire_to_direct_file_dialog(
-                 dialog_reg.ops(), surface, cancel_id, 0u, cancel_bytes, 8u, on_wire_done, &cap) == NVE_MOD_OK);
+                 dialog_reg.ops(), surface, cancel_id, 0u, cancel_bytes, 8u, on_wire_done, &cap) == NV_MOD_OK);
       assert(dialog_host.last_cancelled_id_.load(std::memory_order_acquire) == cancel_id);
     }
   }
@@ -638,8 +638,8 @@ fn c11_and_cpp20_direct_ffi_compile_with_qt_macros_and_run_bidirectional_e2e() {
         &c11_driver,
         "#include \"DirectServicesHybridAbi.generated.h\"\n\
          uint32_t ok(void) {\n\
-           uint32_t r = nve_mod_system_theme_unregister(NULL, NULL);\n\
-           return r + NVE_MOD_SYSTEM_THEME_SERVICE_ID;\n\
+           uint32_t r = nv_mod_system_theme_unregister(NULL, NULL);\n\
+           return r + NV_MOD_SYSTEM_THEME_SERVICE_ID;\n\
          }\n",
     )
     .unwrap();

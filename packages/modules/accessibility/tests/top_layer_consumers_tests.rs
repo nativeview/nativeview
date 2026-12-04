@@ -1,21 +1,21 @@
 //! One modal rule across consumers (`[INV:top-layer-single-definition]`): for a visible modal, a
 //! modal under a `StateRules`-hidden ancestor, and a modal under an `aria-hidden` ancestor, the
-//! shared predicate (`nve_tables::semantics::topmost_open_modal` with the scene's `DisplayEnv`),
+//! shared predicate (`nativeview_tables::semantics::topmost_open_modal` with the scene's `DisplayEnv`),
 //! focus recovery, semantic queries, the accessibility tree (`A11yGeometryProvider::topmost_modal`),
 //! hit-testing and scroll-latching inertness (`LaidOutScene::is_inert_under_modal`) agree.
 
 use accesskit::{NodeId as AkNodeId, TreeUpdate};
-use nve_abi::InteractionEvent;
-use nve_accessibility::{A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge};
-use nve_engine::{LayoutRect, Viewport};
-use nve_layout::{
+use nativeview_abi::InteractionEvent;
+use nativeview_accessibility::{A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge};
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_layout::{
     LaidOutScene, ResolvedOverlay, TaffyStoreLayout,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nve_tables::semantics_query::SemanticTree;
-use nve_tables::semantics::{SemanticStyleOracle, topmost_open_modal};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nativeview_tables::semantics_query::SemanticTree;
+use nativeview_tables::semantics::{SemanticStyleOracle, topmost_open_modal};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     Accessibility, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
     TextContent, core_realization_order,
 };

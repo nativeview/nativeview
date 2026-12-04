@@ -9,7 +9,7 @@ use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridTy
 #[derive(Debug, Clone)]
 pub struct DirectBatchMethodSpec<'a> {
     pub method: &'a HybridMethodSpec,
-    /// 1-based method opcode matching `NVE_MOD_<UPPER>_METHOD_<NAME>`.
+    /// 1-based method opcode matching `NV_MOD_<UPPER>_METHOD_<NAME>`.
     pub opcode: u16,
     pub ret: DirectReturnSpec,
     pub ok_ty: &'a HybridType,
@@ -65,7 +65,7 @@ impl<'a> DirectBatchSpec<'a> {
         })
     }
 
-    /// True iff the C-ABI `submit_batch` signature carries `(on_err: NveBytesSink, err_ctx: void*)`.
+    /// True iff the C-ABI `submit_batch` signature carries `(on_err: NvBytesSink, err_ctx: void*)`.
     #[inline]
     pub fn uses_err_sink(&self) -> bool {
         self.err_kind == DirectErrKind::String

@@ -26,8 +26,8 @@ struct ReprCStructInfo {
     line: usize,
     is_pub: bool,
     repr_c: bool,
-    derive_nve_abi: bool,
-    nve_abi_size: Option<usize>,
+    derive_nv_abi: bool,
+    nv_abi_size: Option<usize>,
     named_fields: Vec<String>,
 }
 
@@ -66,7 +66,7 @@ pub fn scan_repr_c_abi_locks(
 
     let mut violations = Vec::new();
     for st in &abi_structs {
-        if !st.is_pub || !st.repr_c || st.derive_nve_abi {
+        if !st.is_pub || !st.repr_c || st.derive_nv_abi {
             continue;
         }
         let has_size = compact.contains(&format!("size_of::<{}>()", st.name));
@@ -83,19 +83,19 @@ pub fn scan_repr_c_abi_locks(
                 st.line,
                 format!("pub struct {}", st.name),
                 format!(
-                    "#[repr(C)] ABI struct must derive `NveAbi` or declare compile-time size_of/align_of/offset_of! assertions (size={has_size}, align={has_align}, missing_offsets={missing_offsets:?})"
+                    "#[repr(C)] ABI struct must derive `NvAbi` or declare compile-time size_of/align_of/offset_of! assertions (size={has_size}, align={has_align}, missing_offsets={missing_offsets:?})"
                 ),
             ));
         }
     }
 
-    for (ty, expected) in [("NodeRow", 32usize), ("NveNodeRow", 32), ("NveEvent", 64)] {
+    for (ty, expected) in [("NodeRow", 32usize), ("NvNodeRow", 32), ("NvEvent", 64)] {
         let locked = abi_structs
             .iter()
             .chain(store_structs.iter())
             .find(|st| st.name == ty)
             .is_some_and(|st| {
-                st.nve_abi_size == Some(expected)
+                st.nv_abi_size == Some(expected)
                     || has_const_size_eq(&compact, &usize_consts, ty, expected)
             });
         if !locked {
@@ -141,8 +141,8 @@ fn collect_abi_items(
                     line: st.ident.span().start().line,
                     is_pub: matches!(st.vis, Visibility::Public(_)),
                     repr_c: has_attr_list_ident(&st.attrs, "repr", "C"),
-                    derive_nve_abi: has_attr_list_ident(&st.attrs, "derive", "NveAbi"),
-                    nve_abi_size: extract_nve_abi_size(&st.attrs),
+                    derive_nv_abi: has_attr_list_ident(&st.attrs, "derive", "NvAbi"),
+                    nv_abi_size: extract_nv_abi_size(&st.attrs),
                     named_fields,
                 });
             }
@@ -405,9 +405,9 @@ pub(crate) fn has_attr_list_ident(attrs: &[Attribute], attr_name: &str, target: 
     })
 }
 
-fn extract_nve_abi_size(attrs: &[Attribute]) -> Option<usize> {
+fn extract_nv_abi_size(attrs: &[Attribute]) -> Option<usize> {
     for a in attrs {
-        if !a.path().is_ident("nve_abi") {
+        if !a.path().is_ident("nativeview_abi") {
             continue;
         }
         let mut found = None;

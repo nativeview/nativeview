@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_progress_flutter/nve_progress_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
 
 final _progressShape =
     TableShape(ProgressTable.key, ProgressTable.words, !ProgressTable.dense, ProgressTable.defaults);
 
-NveSceneTree _progressScene({
+NvSceneTree _progressScene({
   double value = 0.0,
   double total = 1.0,
   bool indeterminate = false,
@@ -50,8 +50,8 @@ NveSceneTree _progressScene({
 void main() {
   test('determinate, countsDown, indeterminate, timer, and ancestor Typography fallback render accurately', () async {
     final tint = packRgba(37, 99, 235);
-    final painter = NveScenePainter(
-      tablePainters: <NveTablePainter>[NveProgressTablePainter.fixedNow(1025)],
+    final painter = NvScenePainter(
+      tablePainters: <NvTablePainter>[NvProgressTablePainter.fixedNow(1025)],
     );
 
     final halfPx = await rasterize(100, 20, (c) {
@@ -97,14 +97,14 @@ void main() {
       () async {
     var clockReads = 0;
     var now = 1020;
-    final progressPainter = NveProgressTablePainter(
+    final progressPainter = NvProgressTablePainter(
       nowEpochSeconds: () {
         clockReads++;
         return now;
       },
       tickInterval: const Duration(milliseconds: 50),
     );
-    final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[progressPainter]);
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[progressPainter]);
     final ticked = Completer<void>();
     var tickCount = 0;
     void onRepaint() {
@@ -152,7 +152,7 @@ void main() {
 
   test('invalid total, rounded clip, and empty rect are handled safely', () async {
     final tint = packRgba(234, 88, 12);
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveProgressTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvProgressTablePainter()]);
 
     final badTotalPx = await rasterize(100, 20, (c) {
       painter.paint(c, _progressScene(value: 10, total: 0, tint: tint), Offset.zero);

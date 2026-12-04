@@ -4,17 +4,17 @@ import { test } from 'node:test';
 import { CLOSE_KEY_VECTORS, TOP_LAYER_PRESS_VECTORS, TOP_LAYER_TREES } from './top_layer_vectors.generated.ts';
 import {
   Key64,
-  NVE_LAYOUT_RECT_LAYOUT as RECT,
-  NVE_NODE_ROW_FLAG_LIVE,
-  NVE_NODE_ROW_LAYOUT as ROW,
-  NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE as COE,
-  NVE_OVERLAY_FLAG_LIGHT_DISMISS as LD,
-  NVE_OVERLAY_FLAG_MODAL as MODAL,
-  NVE_OVERLAY_ITEM_LAYOUT as OVL,
-  NVE_SCROLL_OFFSET_LAYOUT as SCROLL,
-  NVE_TOP_LAYER_STATE_HIDDEN as HIDDEN,
-  NVE_TOP_LAYER_STATE_HOISTED as HOISTED,
-  NVE_TOP_LAYER_STATE_NONE as NONE,
+  NV_LAYOUT_RECT_LAYOUT as RECT,
+  NV_NODE_ROW_FLAG_LIVE,
+  NV_NODE_ROW_LAYOUT as ROW,
+  NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE as COE,
+  NV_OVERLAY_FLAG_LIGHT_DISMISS as LD,
+  NV_OVERLAY_FLAG_MODAL as MODAL,
+  NV_OVERLAY_ITEM_LAYOUT as OVL,
+  NV_SCROLL_OFFSET_LAYOUT as SCROLL,
+  NV_TOP_LAYER_STATE_HIDDEN as HIDDEN,
+  NV_TOP_LAYER_STATE_HOISTED as HOISTED,
+  NV_TOP_LAYER_STATE_NONE as NONE,
   OverlayPress,
   SceneError,
   isCloseRequestKey,
@@ -52,7 +52,7 @@ function open(ovs: readonly Ov[], states?: Uint8Array, treeScratch?: TopLayerTre
   const node = (i: number, parent: number, x: number, y: number, w: number, h: number): void => {
     rows.setUint32(i * ROW.size + ROW.parent, parent, true);
     rows.setUint8(i * ROW.size + ROW.primarySlot, 0xff);
-    rows.setUint8(i * ROW.size + ROW.flags, NVE_NODE_ROW_FLAG_LIVE);
+    rows.setUint8(i * ROW.size + ROW.flags, NV_NODE_ROW_FLAG_LIVE);
     [x, y, w, h].forEach((v, k) => rects.setFloat32(i * RECT.size + 4 * k, v, true));
   };
   node(1, 0, 0, 0, 400, 400);

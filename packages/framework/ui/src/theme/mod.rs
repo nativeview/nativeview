@@ -1,4 +1,4 @@
-//! Unified compile-time OKLCH design-token system for the whole NVE product family.
+//! Unified compile-time OKLCH design-token system for the whole NV product family.
 //!
 //! One neutral graphite base scale and per-brand accent hues generate every preset at compile
 //! time ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
@@ -15,12 +15,12 @@ use core::fmt;
 
 use dioxus_core::{provide_context, try_consume_context, use_hook, Element};
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::rsx;
+use nativeview_dioxus::rsx;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
-pub use nve_charts::ChartPalette;
+pub use nativeview_charts::ChartPalette;
 pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use tokens::{
@@ -71,13 +71,13 @@ pub fn ThemeProvider(#[props(default)] theme: Theme, children: Element) -> Eleme
 }
 
 /// Reads the nearest [`Theme`] (subscribing to theme switches and live
-/// [`nve_dioxus::traits::TextScale`] updates); falls back to [`Theme::LIGHT`] outside a provider.
+/// [`nativeview_dioxus::traits::TextScale`] updates); falls back to [`Theme::LIGHT`] outside a provider.
 ///
 /// Strictly zero heap allocations in steady state.
 pub fn use_theme() -> Theme {
     let base = try_consume_context::<Signal<Theme>>().map_or(Theme::LIGHT, |sig| *sig.read());
     let (scale, is_scoped) =
-        nve_dioxus::traits::use_trait_with_source::<nve_dioxus::traits::TextScale>();
+        nativeview_dioxus::traits::use_trait_with_source::<nativeview_dioxus::traits::TextScale>();
     if is_scoped {
         base.apply_scoped_text_scale(scale)
     } else {

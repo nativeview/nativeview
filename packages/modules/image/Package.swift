@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveImageApple",
+    name: "NativeViewImageApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveAppleImageCore", targets: ["NveAppleImageCore"]),
-        .library(name: "NveImageApple", targets: ["NveImageApple"]),
-        .library(name: "NveImageSwiftUI", targets: ["NveImageSwiftUI"]),
+        .library(name: "NativeViewAppleImageCore", targets: ["NativeViewAppleImageCore"]),
+        .library(name: "NativeViewImageApple", targets: ["NativeViewImageApple"]),
+        .library(name: "NativeViewImageSwiftUI", targets: ["NativeViewImageSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -17,8 +17,8 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveAppleImageCore",
-            path: "apple/Sources/NveAppleImageCore",
+            name: "NativeViewAppleImageCore",
+            path: "apple/Sources/NativeViewAppleImageCore",
             publicHeadersPath: "include",
             cSettings: [
                 .unsafeFlags([
@@ -34,47 +34,47 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveImageApple",
+            name: "NativeViewImageApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveMediaFit", package: "media-fit"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
             ],
-            path: "apple/Sources/NveImageApple"
+            path: "apple/Sources/NativeViewImageApple"
         ),
         .target(
-            name: "NveImageSwiftUI",
+            name: "NativeViewImageSwiftUI",
             dependencies: [
-                "NveAppleImageCore",
-                "NveImageApple",
-                .product(name: "NveMediaFit", package: "media-fit"),
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewAppleImageCore",
+                "NativeViewImageApple",
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveImageSwiftUI"
+            path: "swiftui/Sources/NativeViewImageSwiftUI"
         ),
         .testTarget(
-            name: "NveImageAppleTests",
+            name: "NativeViewImageAppleTests",
             dependencies: [
-                "NveImageApple",
-                .product(name: "NveMediaFit", package: "media-fit"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewImageApple",
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveImageAppleTests"
+            path: "apple/Tests/NativeViewImageAppleTests"
         ),
         .testTarget(
-            name: "NveImageSwiftUITests",
+            name: "NativeViewImageSwiftUITests",
             dependencies: [
-                "NveImageSwiftUI",
-                "NveImageApple",
-                "NveAppleImageCore",
-                .product(name: "NveMediaFit", package: "media-fit"),
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
+                "NativeViewImageSwiftUI",
+                "NativeViewImageApple",
+                "NativeViewAppleImageCore",
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
             ],
-            path: "swiftui/Tests/NveImageSwiftUITests"
+            path: "swiftui/Tests/NativeViewImageSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

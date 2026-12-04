@@ -1,21 +1,21 @@
-//! Zero-allocation guard for the direct typed fast path of `NveMutationWriter`: warm
+//! Zero-allocation guard for the direct typed fast path of `NvMutationWriter`: warm
 //! `TypedStyle` and numeric standalone attributes (`Float` / `Int`) must write straight into the
 //! `NodeStore` word tables without touching the heap.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 use dioxus_core::{
     AttributeValue, ElementId, IntoAttributeValue, Template, TemplateNode, WriteMutations,
 };
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_dioxus::{NveMutationWriter, TypedStyle, NVE_TYPED_STYLE_ATTR};
-use nve_store::{Length, Rgba};
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_dioxus::{NvMutationWriter, TypedStyle, NV_TYPED_STYLE_ATTR};
+use nativeview_store::{Length, Rgba};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{
     FlexDirection, Interaction, Layout, Responsive, Typography, Visual,
 };
-use nve_tables::StylePatchExt;
+use nativeview_tables::StylePatchExt;
 
 static VIEW_TEMPLATE: Template = Template {
     roots: &[TemplateNode::Element {
@@ -43,9 +43,9 @@ struct Frame {
 }
 
 impl Frame {
-    fn apply(&self, writer: &mut NveMutationWriter) {
+    fn apply(&self, writer: &mut NvMutationWriter) {
         writer.with_transaction(|tx| {
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &self.typed_style, EL1);
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &self.typed_style, EL1);
             tx.set_attribute("width", None, &self.width, EL1);
             tx.set_attribute("padding", None, &self.padding, EL1);
             tx.set_attribute("opacity", None, &self.opacity, EL1);
@@ -58,7 +58,7 @@ impl Frame {
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn direct_typed_attribute_updates_perform_zero_heap_allocations() {
     let (_, sanity) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(64)));
     assert!(sanity > 0, "allocator probe must observe a Vec allocation");
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|tx| {
         tx.load_template(VIEW_TEMPLATE, 0, ElementId(1));
         tx.load_template(VIEW_TEMPLATE, 0, EL1);
@@ -157,7 +157,7 @@ fn fixed_color_style_has_zero_heap_allocs_and_no_extension() {
     );
     assert!(!style.has_extension());
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|tx| {
         tx.load_template(VIEW_TEMPLATE, 0, EL1);
         tx.append_children(ElementId(0), 1);
@@ -173,12 +173,12 @@ fn fixed_color_style_has_zero_heap_allocs_and_no_extension() {
         .border_color(ColorRgba::rgb(148, 163, 184))
         .into_value();
     for _ in 0..2 {
-        writer.with_transaction(|tx| tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, EL1));
-        writer.with_transaction(|tx| tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_b, EL1));
+        writer.with_transaction(|tx| tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &attr_a, EL1));
+        writer.with_transaction(|tx| tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &attr_b, EL1));
     }
 
     let (_, apply_allocs) = count_allocs(|| {
-        writer.with_transaction(|tx| tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, EL1));
+        writer.with_transaction(|tx| tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &attr_a, EL1));
     });
     assert_eq!(apply_allocs, 0, "applying fixed-color TypedStyle must perform 0 heap allocs");
 

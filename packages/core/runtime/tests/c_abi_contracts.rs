@@ -1,5 +1,5 @@
 //! Comprehensive C ABI, memory-safety, concurrency, panic-boundary, thread-affinity, and
-//! validation contract tests for `nve-runtime`.
+//! validation contract tests for `nativeview-runtime`.
 
 #[path = "c_abi_contracts/direct_app.rs"]
 mod direct_app;
@@ -10,25 +10,25 @@ mod entry_points;
 
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventBatchBuf, FrameId, InteractionEvent, InterfaceId, NveBufferSlice, NveRuntimeApi,
-    NveRuntimeConfig, NveRuntimeMetrics, NveRuntimeStatus, NveSceneView, SurfaceId, TimestampUs,
-    ValidatedEvents, NVE_RUNTIME_ABI_VERSION,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, InteractionEvent, InterfaceId, NvBufferSlice, NvRuntimeApi,
+    NvRuntimeConfig, NvRuntimeMetrics, NvRuntimeStatus, NvSceneView, SurfaceId, TimestampUs,
+    ValidatedEvents, NV_RUNTIME_ABI_VERSION,
 };
-use nve_engine::NveApp;
-use nve_runtime::nve_runtime_get_interface;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Interaction, Layout, Scroll, TextContent, Visual};
+use nativeview_engine::NvApp;
+use nv_runtime::nv_runtime_get_interface;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Interaction, Layout, Scroll, TextContent, Visual};
 
-pub(crate) fn get_api() -> NveRuntimeApi {
-    let ptr = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+pub(crate) fn get_api() -> NvRuntimeApi {
+    let ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
     assert!(!ptr.is_null());
     // SAFETY: Static vtable returned for matching ABI version.
     unsafe { *ptr }
 }
 
-pub(crate) fn read_last_error(api: &NveRuntimeApi) -> String {
+pub(crate) fn read_last_error(api: &NvRuntimeApi) -> String {
     let mut buf = [0u8; 512];
     // SAFETY: Stack buffer valid for 512 bytes.
     let len = unsafe { (api.last_error)(buf.as_mut_ptr(), buf.len()) };
@@ -36,7 +36,7 @@ pub(crate) fn read_last_error(api: &NveRuntimeApi) -> String {
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
-pub(crate) fn build_nve2_with_nodes(count: usize, with_scroll: bool) -> Vec<u8> {
+pub(crate) fn build_nv02_with_nodes(count: usize, with_scroll: bool) -> Vec<u8> {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     {
@@ -69,7 +69,7 @@ pub(crate) fn build_nve2_with_nodes(count: usize, with_scroll: bool) -> Vec<u8> 
     out
 }
 
-/// Minimal `NveApp` exported via `export_nve_app!` for C ABI `attach_app_interface` testing.
+/// Minimal `NvApp` exported via `export_nv_app!` for C ABI `attach_app_interface` testing.
 struct MiniCAbiApp {
     clicks: u32,
     store: NodeStore,
@@ -79,7 +79,7 @@ struct MiniCAbiApp {
     dirty: bool,
 }
 
-impl NveApp for MiniCAbiApp {
+impl NvApp for MiniCAbiApp {
     fn create(_surface_id: SurfaceId) -> Self {
         Self {
             clicks: 0,
@@ -125,20 +125,20 @@ impl NveApp for MiniCAbiApp {
     }
 }
 
-nve_engine::export_nve_app!(MiniCAbiApp, symbol = nve_runtime_test_mini_app_get_interface);
+nativeview_engine::export_nv_app!(MiniCAbiApp, symbol = nv_runtime_test_mini_app_get_interface);
 
 unsafe extern "C" {
-    fn nve_runtime_test_mini_app_get_interface(interface_id: InterfaceId) -> *const c_void;
+    fn nv_runtime_test_mini_app_get_interface(interface_id: InterfaceId) -> *const c_void;
 }
 
 unsafe extern "C" fn failing_null_surface_get_interface(_interface_id: InterfaceId) -> *const c_void {
     std::ptr::null()
 }
 
-/// Appends an unknown opcode (`0xFF`, 0 words) to a valid `NVE2` frame while updating its 24-byte
+/// Appends an unknown opcode (`0xFF`, 0 words) to a valid `NV02` frame while updating its 24-byte
 /// header (`ops += 1`, `words += 2`) so `WireDecoder::validate_header` SUCCEEDS and every earlier
 /// op executes (including `NodeStore` reallocations) before failing mid-frame with `UnknownOp`.
-fn append_failing_op_to_valid_nve2(frame: &mut Vec<u8>) {
+fn append_failing_op_to_valid_nv02(frame: &mut Vec<u8>) {
     assert!(frame.len() >= 24 && frame.len().is_multiple_of(4));
     let ops = u32::from_le_bytes(frame[16..20].try_into().expect("4-byte ops field")) + 1;
     let words = u32::from_le_bytes(frame[20..24].try_into().expect("4-byte words field")) + 2;
@@ -182,19 +182,19 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
     let mut frame1 = Vec::new();
     enc.encode(&src_store, &changes, &mut frame1);
 
-    let mut view1 = NveSceneView::default();
+    let mut view1 = NvSceneView::default();
     // SAFETY: Valid handle, slice, and stack out pointer on owner thread.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&frame1)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&frame1)),
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(
             (api.scene_acquire)(h, &mut view1),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(!view1.rows.is_null() && view1.node_capacity >= 18);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
     let orig_rows_ptr = view1.rows;
     let orig_cap = view1.node_capacity;
@@ -206,20 +206,20 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
     // SAFETY: Valid handle and slice.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&bad_header)),
-            NveRuntimeStatus::Io.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&bad_header)),
+            NvRuntimeStatus::Io.as_i32()
         );
-        let mut preserved = NveSceneView::default();
+        let mut preserved = NvSceneView::default();
         assert_eq!(
             (api.scene_acquire)(h, &mut preserved),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(
             preserved.rows, orig_rows_ptr,
             "header-invalid wire frame must not blank the live published_view"
         );
         assert_eq!(preserved.node_capacity, orig_cap);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // 2. Non-vacuous mid-frame reallocation failure: encode 256 NEW nodes (valid header, forces
@@ -236,26 +236,26 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
     }
     let mut mid_fail_frame = Vec::new();
     enc.encode(&src_store, &changes, &mut mid_fail_frame);
-    append_failing_op_to_valid_nve2(&mut mid_fail_frame);
+    append_failing_op_to_valid_nv02(&mut mid_fail_frame);
     // SAFETY: Valid handle and slice.
-    let rc = unsafe { (api.submit_nve2)(h, NveBufferSlice::from_slice(&mid_fail_frame)) };
-    assert_eq!(rc, NveRuntimeStatus::Io.as_i32());
+    let rc = unsafe { (api.submit_nv02)(h, NvBufferSlice::from_slice(&mid_fail_frame)) };
+    assert_eq!(rc, NvRuntimeStatus::Io.as_i32());
     assert!(!read_last_error(&api).is_empty());
 
     // 3. `scene_acquire` MUST NOT return dangling pointers: `rows` must be NULL and capacity 0!
-    let mut view_after_err = NveSceneView::default();
+    let mut view_after_err = NvSceneView::default();
     // SAFETY: Valid handle and out pointer.
     unsafe {
         assert_eq!(
             (api.scene_acquire)(h, &mut view_after_err),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(
             view_after_err.rows.is_null() && view_after_err.node_capacity == 0,
             "mid-frame wire failure after reallocation must clear published_view"
         );
         assert!(view_after_err.tables.is_null() && view_after_err.table_count == 0);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // 3b. Because step 2 failed mid-frame after mutating `replica_store`, the runtime MUST have
@@ -273,24 +273,24 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
     // SAFETY: Valid handle and slice on owner thread.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&stale_delta)),
-            NveRuntimeStatus::Io.as_i32(),
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&stale_delta)),
+            NvRuntimeStatus::Io.as_i32(),
             "stale incremental delta must fail after mid-frame error reset (no leaked nodes)"
         );
     }
 
     let mut recovery_frame = Vec::new();
     WireEncoder::default().encode_full(&src_store, &mut recovery_frame);
-    let mut recovered = NveSceneView::default();
+    let mut recovered = NvSceneView::default();
     // SAFETY: Valid handle, slice, and out pointer.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&recovery_frame)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&recovery_frame)),
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(
             (api.scene_acquire)(h, &mut recovered),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(!recovered.rows.is_null() && !recovered.rects.is_null() && !recovered.tables.is_null());
         assert!(
@@ -302,67 +302,67 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
             recovered.rows, orig_rows_ptr,
             "expected Vec<NodeRow> backing buffer to have actually reallocated"
         );
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
-    // 4. Attach C ABI app, verify failed attach preserves live app & view, verify `submit_nve2`
+    // 4. Attach C ABI app, verify failed attach preserves live app & view, verify `submit_nv02`
     //    error preserves live view, then detach cleanly.
     let mut ev_buf = EventBatchBuf::new();
     ev_buf.push_press(SurfaceId::ROOT, NodeId::new(2, 0), TimestampUs(100), 10.0, 10.0);
     let mut changed = 0u32;
     let mut ev_changed = 0u32;
-    let mut detached_view = NveSceneView::default();
-    // SAFETY: Valid handle, exported `nve_get_interface` symbol, and stack slices on owner thread.
+    let mut detached_view = NvSceneView::default();
+    // SAFETY: Valid handle, exported `nv_get_interface` symbol, and stack slices on owner thread.
     unsafe {
         assert_eq!(
-            (api.attach_app_interface)(h, Some(nve_runtime_test_mini_app_get_interface)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.attach_app_interface)(h, Some(nv_runtime_test_mini_app_get_interface)),
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(
             (api.tick)(h, 0.016, &mut changed),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(changed, 1);
 
-        // Non-mutating errors (`submit_nve2` while app attached AND failing `attach_app_interface`)
+        // Non-mutating errors (`submit_nv02` while app attached AND failing `attach_app_interface`)
         // MUST preserve both the existing app and the live `published_view`!
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&frame1)),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&frame1)),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.attach_app_interface)(h, Some(failing_null_surface_get_interface)),
-            NveRuntimeStatus::Unsupported.as_i32()
+            NvRuntimeStatus::Unsupported.as_i32()
         );
         {
-            let mut intact = NveSceneView::default();
+            let mut intact = NvSceneView::default();
             assert_eq!(
                 (api.scene_acquire)(h, &mut intact),
-                NveRuntimeStatus::Ok.as_i32()
+                NvRuntimeStatus::Ok.as_i32()
             );
             assert!(
                 !intact.rows.is_null() && intact.node_capacity >= 3 && intact.frame_id >= 1,
-                "failed submit_nve2 / failed attach_app_interface must not blank live published_view"
+                "failed submit_nv02 / failed attach_app_interface must not blank live published_view"
             );
-            assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+            assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
         }
 
         // Dispatch an event to the STILL-ATTACHED C ABI app and re-tick.
         assert_eq!(
             (api.dispatch_events)(h, ev_buf.as_raw_batch(), &mut ev_changed),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(ev_changed, 1);
         assert_eq!(
             (api.tick)(h, 0.016, &mut changed),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(changed, 1);
         {
-            let mut v = NveSceneView::default();
+            let mut v = NvSceneView::default();
             assert_eq!(
                 (api.scene_acquire)(h, &mut v),
-                NveRuntimeStatus::Ok.as_i32()
+                NvRuntimeStatus::Ok.as_i32()
             );
             let text = std::str::from_utf8(std::slice::from_raw_parts(
                 v.text_slab,
@@ -370,23 +370,23 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
             ))
             .unwrap();
             assert!(text.contains("clicks=1"), "expected clicks=1 in `{text}`");
-            assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+            assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
         }
 
         // Detach app (`NULL`) -> published_view must be invalidated!
         assert_eq!(
             (api.attach_app_interface)(h, None),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(
             (api.scene_acquire)(h, &mut detached_view),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(
             detached_view.rows.is_null() && detached_view.node_capacity == 0,
             "detaching app via attach_app_interface(NULL) must invalidate published_view"
         );
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // SAFETY: Destroy handle once on owner thread.
@@ -394,10 +394,10 @@ fn failed_reallocating_wire_frame_and_detach_never_leave_dangling_published_view
 }
 
 #[test]
-fn submit_nve2_corrupt_header_preserves_scene_while_mid_frame_error_resets_store_and_layout() {
-    nve_tables::tables::register_core_tables();
+fn submit_nv02_corrupt_header_preserves_scene_while_mid_frame_error_resets_store_and_layout() {
+    nativeview_tables::tables::register_core_tables();
     let api = get_api();
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 1,
         width: 400.0,
         height: 300.0,
@@ -430,33 +430,33 @@ fn submit_nve2_corrupt_header_preserves_scene_while_mid_frame_error_resets_store
     let mut frame1 = Vec::new();
     enc.encode(&src, &changes, &mut frame1);
 
-    let mut view = NveSceneView::default();
+    let mut view = NvSceneView::default();
     // SAFETY: Valid handle, slice, and out pointers.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&frame1)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&frame1)),
+            NvRuntimeStatus::Ok.as_i32()
         );
-        assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
         let rects = std::slice::from_raw_parts(view.rects, view.node_capacity as usize);
         assert_eq!(rects[2].width, 120.0);
         assert_eq!(rects[2].height, 40.0);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // 1. Corrupt header fails before touching store -> live scene & layout rect stay 100% intact.
-    let bad_hdr = b"NOT_NVE2_HEADER_BYTES";
+    let bad_hdr = b"NOT_NV02_HEADER_BYTES";
     // SAFETY: Valid handle and slice.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(bad_hdr)),
-            NveRuntimeStatus::Io.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(bad_hdr)),
+            NvRuntimeStatus::Io.as_i32()
         );
-        assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
         let rects = std::slice::from_raw_parts(view.rects, view.node_capacity as usize);
         assert_eq!(rects[2].width, 120.0);
         assert_eq!(rects[2].height, 40.0);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // 2. Mid-frame corrupt body (valid header + CreateNodes(99) + invalid op 0xFF) MUST reset both
@@ -472,19 +472,19 @@ fn submit_nve2_corrupt_header_preserves_scene_while_mid_frame_error_resets_store
     }
     let mut bad_mid = Vec::new();
     enc.encode(&src, &changes, &mut bad_mid);
-    append_failing_op_to_valid_nve2(&mut bad_mid);
+    append_failing_op_to_valid_nv02(&mut bad_mid);
 
-    let mut metrics = NveRuntimeMetrics::default();
+    let mut metrics = NvRuntimeMetrics::default();
     // SAFETY: Valid handle and slices.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&bad_mid)),
-            NveRuntimeStatus::Io.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&bad_mid)),
+            NvRuntimeStatus::Io.as_i32()
         );
-        assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
         assert!(view.rows.is_null() && view.node_capacity == 0);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
-        assert_eq!((api.get_metrics)(h, &mut metrics), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.get_metrics)(h, &mut metrics), NvRuntimeStatus::Ok.as_i32());
         assert_eq!(metrics.live_nodes, 0);
     }
 
@@ -499,8 +499,8 @@ fn submit_nve2_corrupt_header_preserves_scene_while_mid_frame_error_resets_store
     // SAFETY: Valid handle and slice.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&stale_f3)),
-            NveRuntimeStatus::Io.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&stale_f3)),
+            NvRuntimeStatus::Io.as_i32()
         );
     }
 
@@ -524,15 +524,15 @@ fn submit_nve2_corrupt_header_preserves_scene_while_mid_frame_error_resets_store
     // SAFETY: Valid handle, slice, and out pointers.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&fresh_kf)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&fresh_kf)),
+            NvRuntimeStatus::Ok.as_i32()
         );
-        assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
         assert!(view.node_capacity >= 3 && view.node_capacity < 99);
         let rects = std::slice::from_raw_parts(view.rects, view.node_capacity as usize);
         assert_eq!(rects[2].width, 200.0);
         assert_eq!(rects[2].height, 50.0);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
         (api.destroy)(h);
     }
 }

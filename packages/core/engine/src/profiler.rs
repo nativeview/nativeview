@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use nve_abi::FrameId;
+use nativeview_abi::FrameId;
 
 /// Exact microsecond breakdown across every pipeline stage so performance stays measurable.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -99,7 +99,7 @@ impl FrameProfiler {
                 write_json_escaped(&mut out, name);
                 let _ = write!(
                     out,
-                    "\",\n    \"cat\": \"nve.frame\",\n    \"ph\": \"X\",\n    \"ts\": {cursor_ts},\n    \"dur\": {dur},\n    \"pid\": 1,\n    \"tid\": {tid}\n  }}"
+                    "\",\n    \"cat\": \"nv.frame\",\n    \"ph\": \"X\",\n    \"ts\": {cursor_ts},\n    \"dur\": {dur},\n    \"pid\": 1,\n    \"tid\": {tid}\n  }}"
                 );
                 cursor_ts += dur.max(1);
             }

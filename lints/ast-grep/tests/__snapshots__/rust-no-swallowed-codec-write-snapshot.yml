@@ -1,17 +1,17 @@
 id: rust-no-swallowed-codec-write
 snapshots:
-  "fn encode(v: &impl NveEncode, w: &mut ByteWriter) {\n    let _ = v.encode(w);\n}\n":
+  "fn encode(v: &impl NvEncode, w: &mut ByteWriter) {\n    let _ = v.encode(w);\n}\n":
     labels:
     - source: let _ = v.encode(w);
       style: primary
       start: 56
       end: 76
-    - source: NveEncode
+    - source: NvEncode
       style: secondary
       start: 19
       end: 28
     - source: |
-        fn encode(v: &impl NveEncode, w: &mut ByteWriter) {
+        fn encode(v: &impl NvEncode, w: &mut ByteWriter) {
             let _ = v.encode(w);
         }
       style: secondary

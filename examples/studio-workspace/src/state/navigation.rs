@@ -1,12 +1,12 @@
-//! Synchronized `nve-router` navigation, unified Environment `TraitStore` queries, and
-//! `nve-clipboard` / `nve-system-env` actions for [`WorkspaceState`].
+//! Synchronized `nativeview-router` navigation, unified Environment `TraitStore` queries, and
+//! `nativeview-clipboard` / `nativeview-system-env` actions for [`WorkspaceState`].
 
-use nve_dioxus::DirectHostHandle;
-use nve_host_services::ServiceError;
-use nve_interop::traits::{
+use nativeview_dioxus::DirectHostHandle;
+use nativeview_host_services::ServiceError;
+use nativeview_interop::traits::{
     ColorScheme, Locale, SizeClass, TraitEnvironment, TraitStore, ViewportChangeMask,
 };
-use nve_router::Routable;
+use nativeview_router::Routable;
 
 use crate::direct_host;
 use crate::routes::StudioRoute;
@@ -16,7 +16,7 @@ use crate::traits::{apply_studio_traits, build_studio_trait_store, StudioTraitBo
 use super::WorkspaceState;
 
 impl WorkspaceState {
-    /// Returns the active typed [`StudioRoute`] from the `nve-router` history stack.
+    /// Returns the active typed [`StudioRoute`] from the `nativeview-router` history stack.
     pub fn current_route(&self) -> &StudioRoute {
         self.router.current_route()
     }
@@ -31,12 +31,12 @@ impl WorkspaceState {
         self.router.current_deep_link()
     }
 
-    /// Returns `true` if the `nve-router` stack can step backward.
+    /// Returns `true` if the `nativeview-router` stack can step backward.
     pub fn can_navigate_back(&self) -> bool {
         self.router.can_go_back()
     }
 
-    /// Returns `true` if the `nve-router` stack can step forward.
+    /// Returns `true` if the `nativeview-router` stack can step forward.
     pub fn can_navigate_forward(&self) -> bool {
         self.router.can_go_forward()
     }
@@ -84,7 +84,7 @@ impl WorkspaceState {
     }
 
     /// Parses and navigates to a deep-link URI (`/docs`, `/task/2`, `/doc/2`,
-    /// `aether://studio/stream`, `nve-studio://channel/design`, or `https://studio.nve.dev/metrics`).
+    /// `aether://studio/stream`, `nv-studio://channel/design`, or `https://studio.nv.dev/metrics`).
     ///
     /// Returns `false` with zero state mutation when `uri` does not match a Studio route or
     /// already equals the active route.
@@ -103,7 +103,7 @@ impl WorkspaceState {
         true
     }
 
-    /// Navigates one entry backward in the `nve-router` history stack without discarding forward
+    /// Navigates one entry backward in the `nativeview-router` history stack without discarding forward
     /// entries, keeping `WorkspaceState::active_view` cleanly synchronized.
     pub fn navigate_back(&mut self) -> bool {
         let Some(route) = self.router.back() else {
@@ -114,7 +114,7 @@ impl WorkspaceState {
         true
     }
 
-    /// Navigates one entry forward in the `nve-router` history stack.
+    /// Navigates one entry forward in the `nativeview-router` history stack.
     pub fn navigate_forward(&mut self) -> bool {
         let Some(route) = self.router.forward() else {
             return false;

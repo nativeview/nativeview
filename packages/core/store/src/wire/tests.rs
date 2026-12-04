@@ -1,6 +1,6 @@
 use crate::tests::{Align, Shadows, Text, Visual};
 use crate::wire::{MAGIC, WireDecoder, WireEncoder, WireError};
-use crate::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, Transaction};
+use crate::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, Transaction};
 
 struct Pair {
     src: NodeStore,
@@ -86,7 +86,7 @@ impl Pair {
 }
 
 #[test]
-fn nve2_roundtrip_mirrors_store_across_frames() {
+fn nv02_roundtrip_mirrors_store_across_frames() {
     let mut p = Pair::new();
     let (mut a, mut b, mut c) = (NodeId::NULL, NodeId::NULL, NodeId::NULL);
     p.frame(|tx| {
@@ -126,7 +126,7 @@ fn nve2_roundtrip_mirrors_store_across_frames() {
 }
 
 #[test]
-fn nve2_declares_each_table_once_per_session() {
+fn nv02_declares_each_table_once_per_session() {
     let mut p = Pair::new();
     let mut n = NodeId::NULL;
     p.frame(|tx| {
@@ -144,7 +144,7 @@ fn nve2_declares_each_table_once_per_session() {
 }
 
 #[test]
-fn nve2_rejects_corrupt_frames_without_panicking() {
+fn nv02_rejects_corrupt_frames_without_panicking() {
     let mut p = Pair::new();
     p.frame(|tx| {
         let n = tx.create();
@@ -270,7 +270,7 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
      -> Vec<u8> {
         let mut b = Vec::new();
         crate::wire::DeclareTableWire {
-            key: nve_abi::Key64(key),
+            key: nativeview_abi::Key64(key),
             schema_hash,
             wire_slot,
             storage,
@@ -332,7 +332,7 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
     // 5b. Peer attempting to shadow static `Text` table with `str_words = 0` (even with matching
     //     key and schema hash!) is rejected with `SchemaMismatch`.
     let _ = Text::slot();
-    let td = &<Text as NveTable>::DESC;
+    let td = &<Text as NvTable>::DESC;
     let shadow_decl = build_decl(
         td.key.0,
         td.schema_hash,

@@ -1,0 +1,19 @@
+#pragma once
+
+#include <nv/haptics/HapticsHybridSpec.generated.hpp>
+
+namespace nv::haptics::apple {
+
+/// Apple (macOS `NSHapticFeedbackManager` & iOS `UIImpactFeedbackGenerator`/
+/// `UINotificationFeedbackGenerator`/`UISelectionFeedbackGenerator`) Direct-FFI Haptics host leaf.
+class AppleHapticsHost final : public nv::hybrid::HybridHapticsHost {
+ public:
+  AppleHapticsHost() = default;
+  ~AppleHapticsHost() override = default;
+
+  void impact(NvSurfaceToken surface, nv::hybrid::ImpactStyle style) override;
+  void notification(NvSurfaceToken surface, nv::hybrid::NotificationHaptic kind) override;
+  void selection(NvSurfaceToken surface) override;
+};
+
+}  // namespace nv::haptics::apple

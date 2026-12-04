@@ -1,5 +1,5 @@
-//! Live multi-room wire server ([`SyncWireServer`]) wiring [`NveWireServer`] + [`RoomRegistry`] +
-//! [`UiHostPool`] for CRDT peers, thin `NVE2` native clients, 20–30 Hz zero-alloc presence ticks,
+//! Live multi-room wire server ([`SyncWireServer`]) wiring [`NvWireServer`] + [`RoomRegistry`] +
+//! [`UiHostPool`] for CRDT peers, thin `NV02` native clients, 20–30 Hz zero-alloc presence ticks,
 //! abrupt disconnect eviction, and O(1)-memory backpressure recovery.
 
 use std::any::Any;
@@ -9,16 +9,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use nve_interop::crdt::CrdtRecord;
-use nve_sync::{AllowAllPolicy, OutboundPacket, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError};
-use nve_wire::{
-    NveWireServer, NveWireServerEvent, NveWireTransportError, NveWireTransportKind,
+use nativeview_interop::crdt::CrdtRecord;
+use nativeview_sync::{AllowAllPolicy, OutboundPacket, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError};
+use nativeview_wire::{
+    NvWireServer, NvWireServerEvent, NvWireTransportError, NvWireTransportKind,
 };
-use nve_wire_core::{NveWireChannel, NveWireHeader, NveWireKind};
+use nativeview_wire_core::{NvWireChannel, NvWireHeader, NvWireKind};
 use tokio::sync::{mpsc, watch};
 
 use crate::host_session::{UiHostAppFactory, UiHostControl, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
-use crate::projection::{NveWireProjection, ProjectionOutput};
+use crate::projection::{NvWireProjection, ProjectionOutput};
 use crate::registry::{
     current_epoch_ms, PresenceSubscription, RoomRegistry, SyncPresenceTickScratch,
 };
@@ -32,14 +32,14 @@ pub const DEFAULT_PRESENCE_TICK_MS: u64 = 33;
 #[derive(Debug, Clone)]
 pub struct PeerConnectInfo {
     pub session_id: u32,
-    pub transport: NveWireTransportKind,
+    pub transport: NvWireTransportKind,
     pub bearer_token: String,
     pub client_capabilities: u32,
     pub upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 /// Optional callback deciding whether a newly connected wire peer should receive a live server-side
-/// `NveWireProjection` thin-client UI session (returning `Some((room_id, app_factory))`).
+/// `NvWireProjection` thin-client UI session (returning `Some((room_id, app_factory))`).
 pub type ThinClientSelector =
     Arc<dyn Fn(&PeerConnectInfo) -> Option<(RoomId, UiHostAppFactory)> + Send + Sync>;
 
@@ -98,8 +98,8 @@ struct ThinSessionsState {
     sessions: HashMap<u32, ThinSessionEntry>,
 }
 
-/// Live server binding an [`NveWireServer`], a multi-room [`RoomRegistry`], and an optional
-/// [`UiHostPool`] for thin `NVE2` clients.
+/// Live server binding an [`NvWireServer`], a multi-room [`RoomRegistry`], and an optional
+/// [`UiHostPool`] for thin `NV02` clients.
 pub struct SyncWireServer<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
     ctx: WireDispatchCtx<P>,
     ui_pool: Option<UiHostPool>,
@@ -110,7 +110,7 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
     /// Attaches to `wire`'s unified `take_server_events()` lane and spawns the event/tick driver
     /// on `wire.runtime_handle()`.
     pub fn attach(
-        wire: Arc<NveWireServer>,
+        wire: Arc<NvWireServer>,
         registry: RoomRegistry<P>,
         ui_pool: Option<UiHostPool>,
         config: SyncWireServerConfig,
@@ -135,7 +135,7 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
     }
 
     #[inline]
-    pub fn wire(&self) -> &Arc<NveWireServer> {
+    pub fn wire(&self) -> &Arc<NvWireServer> {
         &self.ctx.wire
     }
 
@@ -150,7 +150,7 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
     }
 
     /// Mutates `room_id`'s authoritative `SyncDoc` (e.g. from an HTTP `POST` `FormRoute` action),
-    /// wakes all `HtmlDsdProjection` / `NveWireProjection` UI sessions, and immediately flushes
+    /// wakes all `HtmlDsdProjection` / `NvWireProjection` UI sessions, and immediately flushes
     /// the resulting CRDT delta to all connected QUIC / WebTransport / WSS CRDT peers.
     pub fn mutate_room_doc(
         &self,
@@ -186,7 +186,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
     ctx: WireDispatchCtx<P>,
     ui_pool: Option<UiHostPool>,
     config: SyncWireServerConfig,
-    mut events_rx: mpsc::Receiver<NveWireServerEvent>,
+    mut events_rx: mpsc::Receiver<NvWireServerEvent>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let thin_state = Arc::new(Mutex::new(ThinSessionsState::default()));
@@ -203,7 +203,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
             ev = events_rx.recv() => {
                 let Some(ev) = ev else { break };
                 match ev {
-                    NveWireServerEvent::PeerConnected {
+                    NvWireServerEvent::PeerConnected {
                         session_id,
                         transport,
                         bearer_token,
@@ -247,10 +247,10 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                             }
                         }
                     }
-                    NveWireServerEvent::Frame { session_id, frame, .. } => {
+                    NvWireServerEvent::Frame { session_id, frame, .. } => {
                         let now_ms = current_epoch_ms();
                         match frame.kind {
-                            NveWireKind::CrdtDelta => {
+                            NvWireKind::CrdtDelta => {
                                 if let Some(sync_sid) = SessionId::new(session_id) {
                                     outbound.clear();
                                     let _ = ctx.registry.handle_sync_frame_bytes(
@@ -264,7 +264,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                     }
                                 }
                             }
-                            NveWireKind::Presence => {
+                            NvWireKind::Presence => {
                                 if let Some(sync_sid) = SessionId::new(session_id) {
                                     outbound.clear();
                                     let _ = ctx.registry.handle_presence_bytes(
@@ -278,7 +278,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                     }
                                 }
                             }
-                            NveWireKind::EventBatch => {
+                            NvWireKind::EventBatch => {
                                 let ctrl = thin_state
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
@@ -291,7 +291,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                     ));
                                 }
                             }
-                            NveWireKind::KeyframeRequest => {
+                            NvWireKind::KeyframeRequest => {
                                 let target = thin_state
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
@@ -318,7 +318,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                             _ => {}
                         }
                     }
-                    NveWireServerEvent::PeerDisconnected { session_id } => {
+                    NvWireServerEvent::PeerDisconnected { session_id } => {
                         let removed = {
                             let mut st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
                             st.connected.remove(&session_id);
@@ -383,7 +383,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
 
 /// Retries at most one coalesced `KeyframeRequest` per tick for thin clients whose reliable queue
 /// previously overflowed and has now regained free capacity (zero spin when stalled).
-fn retry_thin_client_keyframes(wire: &NveWireServer, thin_state: &Mutex<ThinSessionsState>) {
+fn retry_thin_client_keyframes(wire: &NvWireServer, thin_state: &Mutex<ThinSessionsState>) {
     let mut ready: Vec<(mpsc::Sender<UiHostControl>, Arc<AtomicBool>)> = Vec::new();
     {
         let st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -432,7 +432,7 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
         .spawn_session(
             sub,
             factory,
-            NveWireProjection::new,
+            NvWireProjection::new,
             output_cap,
             None,
             move |packets| out_ctx.flush_outbound(packets),
@@ -468,7 +468,7 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
             .send_scene_keyframe_to_peer(session_id, seq, init_out.as_bytes())
         {
             Ok(true) => {}
-            Err(NveWireTransportError::Backpressure(_)) => {
+            Err(NvWireTransportError::Backpressure(_)) => {
                 needs_keyframe_retry.store(true, Ordering::Release);
             }
             Ok(false) | Err(_) => {
@@ -490,18 +490,18 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
     while let Some(out) = handle.output_rx.recv().await {
         let (kind, payload) = match out {
             ProjectionOutput::Initial(b) | ProjectionOutput::Resync(b) => {
-                (NveWireKind::SceneKeyframe, b)
+                (NvWireKind::SceneKeyframe, b)
             }
             ProjectionOutput::Commit(b) | ProjectionOutput::Final(b) => {
-                (NveWireKind::CommandDelta, b)
+                (NvWireKind::CommandDelta, b)
             }
         };
         let seq = next_seq.fetch_add(1, Ordering::Relaxed);
         let Ok(payload_len) = u32::try_from(payload.len()) else {
             continue;
         };
-        let header = NveWireHeader {
-            channel: NveWireChannel::UiScene,
+        let header = NvWireHeader {
+            channel: NvWireChannel::UiScene,
             kind,
             flags: 0,
             sequence: seq,
@@ -512,12 +512,12 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
         };
         match wire.send_raw_reliable_to_peer(session_id, kind, encoded) {
             Ok(true) => {
-                if kind == NveWireKind::SceneKeyframe {
+                if kind == NvWireKind::SceneKeyframe {
                     needs_keyframe_retry.store(false, Ordering::Release);
                 }
             }
             Ok(false) => break,
-            Err(NveWireTransportError::Backpressure(_)) => {
+            Err(NvWireTransportError::Backpressure(_)) => {
                 // Coalesce keyframe retry onto the 33ms tick once queue capacity recovers
                 // (never immediately emit `KeyframeRequest` in response to backpressure!).
                 if wire.peer_needs_keyframe(session_id) {
@@ -538,11 +538,11 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_wire::{NveWireClient, NveWireClientConfig, NveWireServerConfig};
+    use nativeview_wire::{NvWireClient, NvWireClientConfig, NvWireServerConfig};
 
     #[tokio::test]
     async fn retry_thin_client_keyframes_preserves_flag_when_control_tx_is_full() {
-        let server = NveWireServer::bind_async(NveWireServerConfig::new(
+        let server = NvWireServer::bind_async(NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("quic"),
             "127.0.0.1:0".parse().expect("wss"),
             "retry-tok",
@@ -550,10 +550,10 @@ mod tests {
         .await
         .expect("bind");
         let mut events_rx = server.take_server_events().expect("events");
-        let ws_url = format!("ws://{}/nve-wire", server.wss_addr());
-        let _client = NveWireClient::connect_ws(
+        let ws_url = format!("ws://{}/nativeview-wire", server.wss_addr());
+        let _client = NvWireClient::connect_ws(
             &ws_url,
-            &NveWireClientConfig::new("retry-tok", "retry-client"),
+            &NvWireClientConfig::new("retry-tok", "retry-client"),
         )
         .await
         .expect("connect ws");
@@ -562,7 +562,7 @@ mod tests {
             .expect("connected timeout")
             .expect("connected")
         {
-            NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+            NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
             other => unreachable!("expected PeerConnected, got {other:?}"),
         };
         assert!(server.peer_has_reliable_capacity(sid));

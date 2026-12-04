@@ -1,7 +1,7 @@
-//! Canonical `nve-codec` schema descriptor ([`DRAW_LIST_CODEC_DESC`]) and shared balanced
-//! clip-stack tracker ([`ClipDepthTracker`]) for flat 4-byte-aligned `nve.res.draw_list` streams.
+//! Canonical `nativeview-codec` schema descriptor ([`DRAW_LIST_CODEC_DESC`]) and shared balanced
+//! clip-stack tracker ([`ClipDepthTracker`]) for flat 4-byte-aligned `nv.res.draw_list` streams.
 
-use nve_codec::{
+use nativeview_codec::{
     FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
     FloatConstraint,
 };
@@ -17,11 +17,11 @@ pub(crate) const OP_STROKE_POLYLINE: u32 = 6;
 pub(crate) const OP_CLIP_RECT: u32 = 7;
 pub(crate) const OP_RESTORE_CLIP: u32 = 8;
 
-/// Canonical `nve-codec` schema descriptor for `nve.res.draw_list` (`FlatResource`), consumed by
-/// `nve-cli codegen abi` to emit zero-allocation decoders across C++, Swift, Java, Dart, and TS.
+/// Canonical `nativeview-codec` schema descriptor for `nv.res.draw_list` (`FlatResource`), consumed by
+/// `nativeview-cli codegen abi` to emit zero-allocation decoders across C++, Swift, Java, Dart, and TS.
 pub const DRAW_LIST_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "DrawList",
-    kind_name: "nve.res.draw_list",
+    kind_name: "nv.res.draw_list",
     max_ops_const_name: "MAX_DRAW_OPS",
     max_ops: MAX_DRAW_OPS as u32,
     header: &[],
@@ -201,7 +201,7 @@ pub const DRAW_LIST_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
 };
 
 /// Shared balanced clip-stack depth tracker enforcing [`MAX_CLIP_DEPTH`] (`64`) identically
-/// across Rust renderers (`nve-canvas-web`, `nve-canvas-skia`) and generated host decoders.
+/// across Rust renderers (`nativeview-canvas-web`, `nativeview-canvas-skia`) and generated host decoders.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ClipDepthTracker {
     depth: usize,

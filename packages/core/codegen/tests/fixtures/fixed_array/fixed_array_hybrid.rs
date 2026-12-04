@@ -1,18 +1,18 @@
-//! `[T; N]` across every shape a spec can hold it in: fields of a non-POD struct (the `NveBinValue`
+//! `[T; N]` across every shape a spec can hold it in: fields of a non-POD struct (the `NvBinValue`
 //! codec), fields of a POD struct (C arrays, nested too), method arguments and returns, options,
 //! `Result`s, and view props. `FixedBundle` is declared before the structs it holds: emitters
 //! order structs by dependency. `[u32; 1]` is a scalar in Swift's C import (a 1-tuple).
 
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum FixedKind {
         Alpha = 0,
         Beta = 1,
         Gamma = 7,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FixedBundle {
         pub label: String,
         pub coords: [u32; 4],
@@ -21,7 +21,7 @@ pub mod ffi {
         pub tag: Option<[u8; 3]>,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FixedPod {
         pub v: [f32; 4],
         pub points: [FixedPoint; 2],
@@ -32,13 +32,13 @@ pub mod ffi {
         pub cells: [[FixedPoint; 1]; 2],
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FixedPoint {
         pub x: i32,
         pub y: i32,
     }
 
-    #[nve_hybrid_module(name = "FixedCodec", binding = "vtable")]
+    #[nv_hybrid_module(name = "FixedCodec", binding = "vtable")]
     pub trait FixedCodecSpec {
         fn echo(&mut self, bundle: FixedBundle) -> FixedBundle;
         fn swap(&mut self, coords: [u32; 4]) -> [u32; 4];
@@ -50,7 +50,7 @@ pub mod ffi {
         fn maybe_mirror(&mut self, pod: Option<FixedPod>) -> Option<FixedPod>;
     }
 
-    #[nve_hybrid_view(name = "FixedView", binding = "vtable")]
+    #[nv_hybrid_view(name = "FixedView", binding = "vtable")]
     pub trait FixedViewSpec {
         #[prop]
         fn coords(&self) -> [u32; 4];

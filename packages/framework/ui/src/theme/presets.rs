@@ -1,11 +1,11 @@
 //! The resolved [`Theme`], brand presets, OS-following [`ThemeConfig`], and compile-time preset
 //! table (4 polarities × 3 brands, all `const`).
 
-use nve_abi::{ColorRgba, ColorScheme, ContrastLevel};
-use nve_charts::ChartPalette;
-use nve_interop::ThemeContext;
-use nve_store::Rgba;
-use nve_interop::traits::{TextScale, UiDensity};
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
+use nativeview_charts::ChartPalette;
+use nativeview_interop::ThemeContext;
+use nativeview_store::Rgba;
+use nativeview_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
 use super::scale::{Accent, Polarity, Scale, Tone, NEUTRAL_HUE};
@@ -37,7 +37,7 @@ impl AppBrand {
 
 /// User color-scheme preference; [`ThemeMode::System`] follows the OS.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = System)]
 pub enum ThemeMode {
     #[default]
@@ -79,7 +79,7 @@ impl ThemeMode {
     }
 }
 
-/// The host's current appearance (`nve-system-env` / trait environment).
+/// The host's current appearance (`nativeview-system-env` / trait environment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Appearance {
     pub scheme: ColorScheme,
@@ -128,7 +128,7 @@ impl ThemeConfig {
     }
 }
 
-/// Complete resolved design-token set consumed by every `nve-ui` component, `nve-docs`, and
+/// Complete resolved design-token set consumed by every `nativeview-ui` component, `nativeview-docs`, and
 /// Studio. `Copy`: reading it from context never allocates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {

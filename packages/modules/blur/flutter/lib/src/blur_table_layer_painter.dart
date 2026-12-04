@@ -1,4 +1,4 @@
-/// Opt-in [NveTableLayerPainter] for `nve.blur_surface` ([BlurSurfaceTable]) emitting composited
+/// Opt-in [NvTableLayerPainter] for `nv.blur_surface` ([BlurSurfaceTable]) emitting composited
 /// [BackdropFilterLayer] Gaussian blur + optional tint overlays in exact scene Z-order.
 library;
 
@@ -6,14 +6,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
-import 'package:nve_blur_dart/nve_blur_dart.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_blur_dart/nativeview_blur_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
-/// `nve.blur_surface` (`packages/modules/blur`): emits a [BackdropFilterLayer] with
-/// `ui.ImageFilter.blur` inside the clip already pushed by [NveScenePainter] (respecting `rect`
+/// `nv.blur_surface` (`packages/modules/blur`): emits a [BackdropFilterLayer] with
+/// `ui.ImageFilter.blur` inside the clip already pushed by [NvScenePainter] (respecting `rect`
 /// and `VisualTable.borderRadius`), followed by any optional `tint` overlay.
-final class NveBlurTableLayerPainter implements NveTableLayerPainter {
-  NveBlurTableLayerPainter();
+final class NvBlurTableLayerPainter implements NvTableLayerPainter {
+  NvBlurTableLayerPainter();
 
   final Paint _tintPaint = Paint()
     ..style = PaintingStyle.fill
@@ -28,7 +28,7 @@ final class NveBlurTableLayerPainter implements NveTableLayerPainter {
   @override
   void paintLayer(
     PaintingContext context,
-    NvePaintContext ctx,
+    NvPaintContext ctx,
     TableReader table,
     int row,
     int index,
@@ -40,7 +40,7 @@ final class NveBlurTableLayerPainter implements NveTableLayerPainter {
     }
     final material = table.enumValue(row, BlurSurfaceTable.material);
     final intensity = table.f32(row, BlurSurfaceTable.intensity);
-    final sigma = nveBlurSigma(material, intensity);
+    final sigma = nvBlurSigma(material, intensity);
     final tint = table.optColor(row, BlurSurfaceTable.tint);
     final hasTint = tint != null && tint.a > 0;
 
@@ -51,14 +51,14 @@ final class NveBlurTableLayerPainter implements NveTableLayerPainter {
         ),
         (inner, _) {
           if (hasTint) {
-            _tintPaint.color = nveColor(tint.packed);
+            _tintPaint.color = nvColor(tint.packed);
             inner.canvas.drawRect(rect, _tintPaint);
           }
         },
         Offset.zero,
       );
     } else if (hasTint) {
-      _tintPaint.color = nveColor(tint.packed);
+      _tintPaint.color = nvColor(tint.packed);
       context.canvas.drawRect(rect, _tintPaint);
     }
   }

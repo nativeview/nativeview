@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Toolchain-track size harness (docs/research/wasm-size/toolchain.md): build nve-web-shell once
+# Toolchain-track size harness (docs/research/wasm-size/toolchain.md): build nativeview-web-shell once
 # with a given toolchain/flag set, then post-process and report shipped sizes
 # (wasm raw/gzip -9/brotli -q 11, JS raw/gzip/brotli, total brotli) into target/wasm-size-out/results.txt.
 #
@@ -37,18 +37,18 @@ build)
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="${RF:-}" \
     CARGO_TARGET_DIR="$td" \
     ${PROFILE_ENV:-} \
-    cargo "+$tc" rustc --locked -p nve-web-shell --lib --crate-type cdylib \
+    cargo "+$tc" rustc --locked -p nativeview-web-shell --lib --crate-type cdylib \
     --target wasm32-unknown-unknown --profile wasm-release "$@")
-  cp "$td/wasm32-unknown-unknown/wasm-release/nve_web_shell.wasm" "$OUT/${name}.raw.wasm"
+  cp "$td/wasm32-unknown-unknown/wasm-release/nativeview_web_shell.wasm" "$OUT/${name}.raw.wasm"
   ls -l "$OUT/${name}.raw.wasm"
   ;;
 post)
   name="$1" label="$2" bg="$3" opt="$4"
   d=$(mktemp -d)
-  mkdir "$d/in" && cp "$OUT/${name}.raw.wasm" "$d/in/nve_web_shell.wasm"
+  mkdir "$d/in" && cp "$OUT/${name}.raw.wasm" "$d/in/nativeview_web_shell.wasm"
   # shellcheck disable=SC2086
-  wasm-bindgen --target web --out-dir "$d" --no-typescript $bg "$d/in/nve_web_shell.wasm" 2>"$d/bg.log" || { tail -5 "$d/bg.log"; exit 1; }
-  w="$d/nve_web_shell_bg.wasm"
+  wasm-bindgen --target web --out-dir "$d" --no-typescript $bg "$d/in/nativeview_web_shell.wasm" 2>"$d/bg.log" || { tail -5 "$d/bg.log"; exit 1; }
+  w="$d/nativeview_web_shell_bg.wasm"
   if [[ -n "$opt" ]]; then
     # shellcheck disable=SC2086
     if ! wasm-opt $opt "$w" -o "$w.o" >"$d/opt.log" 2>&1; then
@@ -56,8 +56,8 @@ post)
     fi
     mv "$w.o" "$w"
   fi
-  size_row "$w" "$d/nve_web_shell.js" "$name/$label"
-  mkdir -p "$OUT/final/$name-$label" && cp "$w" "$d/nve_web_shell.js" "$OUT/final/$name-$label/"
+  size_row "$w" "$d/nativeview_web_shell.js" "$name/$label"
+  mkdir -p "$OUT/final/$name-$label" && cp "$w" "$d/nativeview_web_shell.js" "$OUT/final/$name-$label/"
   rm -rf "$d"
   ;;
 final)
@@ -65,9 +65,9 @@ final)
   # wasm-opt -> terser; JS size includes the snippets/ files.
   name="$1"
   d=$(mktemp -d)
-  mkdir "$d/in" && cp "$OUT/${name}.raw.wasm" "$d/in/nve_web_shell.wasm"
-  wasm-bindgen --target web --out-dir "$d/o" --no-typescript --remove-producers-section "$d/in/nve_web_shell.wasm" 2>/dev/null
-  w="$d/o/nve_web_shell_bg.wasm"
+  mkdir "$d/in" && cp "$OUT/${name}.raw.wasm" "$d/in/nativeview_web_shell.wasm"
+  wasm-bindgen --target web --out-dir "$d/o" --no-typescript --remove-producers-section "$d/in/nativeview_web_shell.wasm" 2>/dev/null
+  w="$d/o/nativeview_web_shell_bg.wasm"
   python3 "$REPO/hosts/web-shell/tools/wat-snip.py" "$w" "$w" 'rustc_demangle\[' 'std\[[0-9a-f]+\]::backtrace' 2>/dev/null
   wasm-opt --strip-debug --strip-producers --strip-target-features --duplicate-function-elimination \
     --remove-unused-module-elements --vacuum --merge-blocks --dce --remove-unused-brs \

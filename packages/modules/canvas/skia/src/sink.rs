@@ -1,9 +1,9 @@
 //! [`CanvasSink`] emitting native Skia vector draw calls onto the renderer's [`PluginCanvas`]
 //! (recorded into a cached picture; no pixel buffer, no texture upload).
 
-use nve_abi::{finite_non_neg_f32, ColorRgba};
-use nve_backend_skia::{to_skia_color, PluginCanvas};
-use nve_canvas::{CanvasPaintSize, CanvasPainter, CanvasSink, GuardedPainter, PolylinePoints};
+use nativeview_abi::{finite_non_neg_f32, ColorRgba};
+use nativeview_backend_skia::{to_skia_color, PluginCanvas};
+use nativeview_canvas::{CanvasPaintSize, CanvasPainter, CanvasSink, GuardedPainter, PolylinePoints};
 use skia_safe::{
     BlendMode, ClipOp, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, RRect, Rect,
 };

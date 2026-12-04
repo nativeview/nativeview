@@ -3,21 +3,21 @@
 
 use std::sync::Arc;
 
-use nve_abi::table::{MAX_TABLE_SLOTS, Storage, TableDesc};
+use nativeview_abi::table::{MAX_TABLE_SLOTS, Storage, TableDesc};
 
 use crate::column::Column;
 use crate::id::{NodeId, NodeIndex, ResourceId, TableSet};
 use crate::store::{LIVE, NodeStore};
 use super::types::{StoreStats, TableStorage};
-use crate::table::{self, NveTable, OwnedTableDesc, TableMeta, TableSlot};
+use crate::table::{self, NvTable, OwnedTableDesc, TableMeta, TableSlot};
 
 impl NodeStore {
-    /// Word holding the `EventSet` listener bitmask for `slot`, or [`nve_abi::table::NO_VAL_WORD`]
+    /// Word holding the `EventSet` listener bitmask for `slot`, or [`nativeview_abi::table::NO_VAL_WORD`]
     /// when `slot` has no events or is not installed in this store.
     #[inline]
     pub fn events_word(&self, slot: TableSlot) -> u8 {
         self.table_meta(slot)
-            .map_or(nve_abi::table::NO_VAL_WORD, TableMeta::events_word)
+            .map_or(nativeview_abi::table::NO_VAL_WORD, TableMeta::events_word)
     }
 
     /// Raw 32-bit `EventSet` listener bitmask on live node `id` for `slot` (`0` if absent or no
@@ -25,7 +25,7 @@ impl NodeStore {
     #[inline]
     pub fn node_events_mask(&self, slot: TableSlot, id: NodeId) -> u32 {
         let ew = self.events_word(slot);
-        if ew == nve_abi::table::NO_VAL_WORD {
+        if ew == nativeview_abi::table::NO_VAL_WORD {
             return 0;
         }
         self.words(id, slot)
@@ -47,16 +47,16 @@ impl NodeStore {
         }
         match &self.columns[slot_idx] {
             None => {
-                if (desc.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
+                if (desc.flags & nativeview_abi::table::table_flags::STACKING_CONTEXT) != 0 {
                     self.stacking_context_tables.insert(slot);
                 }
-                if (desc.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+                if (desc.flags & nativeview_abi::table::table_flags::INLINE_CONTEXT) != 0 {
                     self.inline_context_slots.insert(slot);
                 }
-                if (desc.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+                if (desc.flags & nativeview_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                     self.non_inline_context_slots.insert(slot);
                 }
-                if (desc.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
+                if (desc.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
                     self.inherits_typography_slots.insert(slot);
                 }
                 let priority = desc.realization_priority;
@@ -224,7 +224,7 @@ impl NodeStore {
         }
     }
 
-    /// A table's storage exactly as published in `NveTableView`.
+    /// A table's storage exactly as published in `NvTableView`.
     pub fn table_storage(&self, slot: TableSlot) -> Option<TableStorage<'_>> {
         let c = self.columns[slot.0 as usize].as_ref()?;
         let rc = c.published_row_count(self.capacity());
@@ -251,7 +251,7 @@ impl NodeStore {
     /// so each entry is a live node owning a `T` row. O(rows) iteration instead of a scan over
     /// every slot. A dense `T` is a compile error (it has no owner list).
     #[inline]
-    pub fn row_owners<T: NveTable>(&self) -> &[NodeId] {
+    pub fn row_owners<T: NvTable>(&self) -> &[NodeId] {
         const { assert!(matches!(T::DESC.storage, Storage::Sparse), "row_owners needs a sparse table") };
         self.columns[T::slot().0 as usize]
             .as_ref()

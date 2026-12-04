@@ -1,0 +1,500 @@
+// NV host runtime: one native host surface over `libnv_runtime`.
+//
+// `HostSession` owns a `RuntimeSession`, the app it runs (an in-process `nv_get_interface`, a
+// runtime-loaded `cdylib` with state-preserving hot reload, or a paired remote via `pair_connect`),
+// the wake marshaling to the host's UI thread, typed 64-byte `NvEvent` input dispatch, and
+// app-state files (the runtime's checksummed, crash-atomic `StateFile`).
+// Every call except `post_wake` runs on the thread that created the session (the runtime's owner
+// thread); a host drives it with `pump()` from its UI loop whenever the wake callback fires.
+#pragma once
+
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "../generated/nv_abi.generated.h"
+#include "clock.hpp"
+#include "owned_events.hpp"
+#include "runtime_session.hpp"
+#include "top_layer_scene.hpp"
+
+namespace nv::host {
+
+/// Why loading an app module failed (`load_app_module` statuses; details in `last_error`).
+enum class ModuleError : uint8_t {
+  None = 0,
+  Open = 1,            // NV_RUNTIME_IO: missing / unreadable / not a loadable library
+  MissingEntry = 2,    // NV_RUNTIME_NOT_FOUND: no `nv_get_interface` export
+  MissingSurface = 3,  // NV_RUNTIME_UNSUPPORTED: no complete `NV_IFACE_SURFACE`
+  Attach = 4,          // any other status: the runtime refused the app (create failed, busy, ...)
+};
+
+[[nodiscard]] constexpr ModuleError module_error(NvRuntimeStatus status) noexcept {
+  switch (status) {
+    case NV_RUNTIME_OK: return ModuleError::None;
+    case NV_RUNTIME_IO: return ModuleError::Open;
+    case NV_RUNTIME_NOT_FOUND: return ModuleError::MissingEntry;
+    case NV_RUNTIME_UNSUPPORTED: return ModuleError::MissingSurface;
+    default: return ModuleError::Attach;
+  }
+}
+
+/// Builds uniform 64-byte pointer-free `NvEvent`s for one surface.
+struct EventFactory {
+  uint32_t surface_id = 1u;
+
+  [[nodiscard]] static uint64_t now_us() noexcept { return steady_now_us(); }
+
+  [[nodiscard]] static uint64_t now_ms() noexcept { return steady_now_ms(); }
+
+  [[nodiscard]] NvEvent base(uint64_t table, uint32_t node_id, uint32_t event_id, uint32_t flags = 0u) const noexcept {
+    NvEvent ev{};
+    ev.timestamp = now_us();
+    ev.table = table;
+    ev.surface = canonical_event_handle(surface_id);
+    ev.node = canonical_event_handle(node_id);
+    ev.event = event_id;
+    ev.flags = flags;
+    return ev;
+  }
+
+  /// Pointer event (`Press`, `LongPress`, `Pointer*`) at node-local `(x, y)`.
+  [[nodiscard]] NvEvent pointer(uint32_t node, NvInteractionEvent kind, float x, float y, uint32_t pointer_id = 0u,
+                                 uint32_t flags = 0u) const noexcept {
+    NvEvent ev = base(NV_TABLE_INTERACTION, node, static_cast<uint32_t>(kind), flags & ~kEventInternalFramingMask);
+    ev.payload[0] = std::bit_cast<uint32_t>(x);
+    ev.payload[1] = std::bit_cast<uint32_t>(y);
+    ev.payload[2] = pointer_id;
+    return ev;
+  }
+
+  [[nodiscard]] NvEvent press(uint32_t node, float x, float y) const noexcept {
+    return pointer(node, NV_INTERACTION_EVENT_PRESS, x, y);
+  }
+
+  [[nodiscard]] NvEvent long_press(uint32_t node, float x, float y) const noexcept {
+    return pointer(node, NV_INTERACTION_EVENT_LONG_PRESS, x, y);
+  }
+
+  [[nodiscard]] NvEvent focus(uint32_t node, bool focused) const noexcept {
+    return base(NV_TABLE_INTERACTION, node, focused ? NV_INTERACTION_EVENT_FOCUS : NV_INTERACTION_EVENT_BLUR);
+  }
+
+  [[nodiscard]] NvEvent wheel(uint32_t node, float delta_x, float delta_y, uint32_t flags = 0u) const noexcept {
+    NvEvent ev = base(NV_TABLE_INTERACTION, node, NV_INTERACTION_EVENT_WHEEL, flags & ~kEventInternalFramingMask);
+    ev.payload[0] = std::bit_cast<uint32_t>(delta_x);
+    ev.payload[1] = std::bit_cast<uint32_t>(delta_y);
+    return ev;
+  }
+
+  [[nodiscard]] NvEvent scroll(uint32_t node, float x, float y, float content_w, float content_h) const noexcept {
+    NvEvent ev = base(NV_TABLE_SCROLL, node, NV_SCROLL_EVENT_SCROLL);
+    ev.payload[0] = std::bit_cast<uint32_t>(x);
+    ev.payload[1] = std::bit_cast<uint32_t>(y);
+    ev.payload[2] = std::bit_cast<uint32_t>(content_w);
+    ev.payload[3] = std::bit_cast<uint32_t>(content_h);
+    return ev;
+  }
+
+  [[nodiscard]] NvEvent layout(uint32_t node, float x, float y, float width, float height) const noexcept {
+    NvEvent ev = base(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_LAYOUT);
+    ev.payload[0] = std::bit_cast<uint32_t>(x);
+    ev.payload[1] = std::bit_cast<uint32_t>(y);
+    ev.payload[2] = std::bit_cast<uint32_t>(width);
+    ev.payload[3] = std::bit_cast<uint32_t>(height);
+    return ev;
+  }
+};
+
+class HostSession {
+ public:
+  /// Posts "call `pump()` soon" to the host UI thread. Invoked on ANY thread; must not block.
+  using WakePoster = std::function<void()>;
+  /// Receives the app's outbound (`NvComponentApi::drain_emitted_events`) batch after each pump.
+  using EventSink = std::function<void(NvEventBatch)>;
+
+  /// Creates a runtime surface (`libnv_runtime` linked into the host).
+  [[nodiscard]] static std::unique_ptr<HostSession> create(const NvRuntimeConfig& cfg, std::string* out_error = nullptr) {
+    std::optional<RuntimeSession> rt =
+        RuntimeSession::create(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION), cfg);
+    if (!rt) {
+      if (out_error != nullptr) *out_error = "libnv_runtime rejected the ABI or surface config";
+      return nullptr;
+    }
+    return std::unique_ptr<HostSession>(new HostSession(std::move(*rt), cfg.surface_id));
+  }
+
+  ~HostSession() {
+    *alive_ = false;  // a `pump` whose sink destroys the session stops touching it
+    (void)runtime_.clear_wake_callback();  // drains in-flight wakes before `wake_` dies
+    (void)runtime_.clear_intrinsic_size_invalidated_callback();
+    (void)runtime_.clear_host_callbacks();
+  }
+  HostSession(const HostSession&) = delete;
+  HostSession& operator=(const HostSession&) = delete;
+
+  [[nodiscard]] RuntimeSession& runtime() noexcept { return runtime_; }
+  [[nodiscard]] const RuntimeSession& runtime() const noexcept { return runtime_; }
+  [[nodiscard]] const EventFactory& events() const noexcept { return events_; }
+  [[nodiscard]] uint32_t surface_id() const noexcept { return events_.surface_id; }
+  [[nodiscard]] bool has_app() const noexcept { return attached_ || runtime_.pair_is_connected(); }
+  /// The running app came from `load_module` / `reload_module`.
+  [[nodiscard]] bool has_module() const noexcept { return module_; }
+  [[nodiscard]] std::string last_error() const { return runtime_.last_error(); }
+
+  /// Installs (or with `{}` removes) the UI-thread wake poster.
+  void set_wake_poster(WakePoster poster) {
+    (void)runtime_.clear_wake_callback();
+    wake_ = std::move(poster);
+    if (wake_) (void)runtime_.set_wake_callback(&HostSession::on_wake, this);
+  }
+
+  void set_event_sink(EventSink sink) {
+    sink_ = sink ? std::make_shared<const EventSink>(std::move(sink)) : nullptr;
+  }
+
+  /// Runs an in-process app (`nv_get_interface` linked into the host).
+  bool attach(NvGetInterfaceFn get_interface) {
+    if (get_interface == nullptr) return false;
+    // A successful attach replaces any paired source; a failed one leaves everything running.
+    if (runtime_.attach_app_interface(get_interface) != NV_RUNTIME_OK) return false;
+    on_source_changed(true, false);
+    return true;
+  }
+
+  /// Loads and runs an app `cdylib` (the runtime loads a private copy, so a rebuilt file always
+  /// runs its new code). A failure leaves the running app untouched.
+  bool load_module(std::string_view path, ModuleError* out_error = nullptr, std::string* out_message = nullptr) {
+    return load(path, false, out_error, out_message);
+  }
+
+  /// Hot-reloads the app `cdylib` at `path` (typically just rebuilt), carrying its `NvDevApi`
+  /// state into the new app before it goes live.
+  bool reload_module(std::string_view path, ModuleError* out_error = nullptr, std::string* out_message = nullptr) {
+    return load(path, true, out_error, out_message);
+  }
+
+  /// Attaches this surface to a shared ref-counted `NvModuleHandle` (`AppModule`), forwarding
+  /// optional logical `surface_key` and binary initial `props_bytes`.
+  bool attach_shared_module(NvModuleHandle module, std::string_view surface_key = {},
+                            std::span<const uint8_t> props_bytes = {}, ModuleError* out_error = nullptr,
+                            std::string* out_message = nullptr) {
+    const ModuleError e = module_error(runtime_.attach_module(module, surface_key, props_bytes));
+    if (out_error != nullptr) *out_error = e;
+    if (e != ModuleError::None) {
+      if (out_message != nullptr) *out_message = runtime_.last_error();
+      return false;
+    }
+    on_source_changed(true, true);
+    return true;
+  }
+
+  template <class PumpFn>
+  bool attach_shared_and_pump(NvModuleHandle module, std::string_view surface_key,
+                              std::span<const uint8_t> props_bytes, PumpFn&& pump_fn,
+                              ModuleError* out_error = nullptr, std::string* out_message = nullptr) {
+    if (!attach_shared_module(module, surface_key, props_bytes, out_error, out_message)) return false;
+    (void)pump_fn();
+    return true;
+  }
+
+  /// Thin-client mode: frames come from a remote `nv dev` server, input goes upstream.
+  bool pair(std::string_view uri, std::string_view token, std::string* out_error = nullptr) {
+    if (runtime_.pair_connect(uri, token) != NV_RUNTIME_OK) {
+      if (out_error != nullptr) *out_error = runtime_.last_error();
+      return false;
+    }
+    on_source_changed(false, false, true);
+    return true;
+  }
+
+  /// Leaves paired mode, stopping the pairing worker whether it is connected, still connecting,
+  /// or reconnecting (no-op when not paired).
+  void unpair() {
+    if (!paired_) return;
+    paired_ = false;
+    (void)runtime_.pair_disconnect();
+  }
+
+  /// Advances the runtime (renders the app / applies paired frames) and forwards the app's
+  /// outbound events; `true` when the scene changed.
+  ///
+  /// The sink may re-enter the session (dispatch, pump, attach, reload, `set_event_sink`): it
+  /// gets an owned copy of the batch that no nested pump reuses, through a copy of the sink
+  /// that replacing it cannot destroy mid-call. It may even destroy the session: `pump` (and the
+  /// `dispatch` / `set_props` / `apply_hot_patch` that called it) then touches no member again.
+  /// Steady state allocates nothing: the batch slabs are reused.
+  bool pump(float dt_s = 0.0f) {
+    bool changed = false;
+    const bool ok = runtime_.tick(dt_s, &changed) == NV_RUNTIME_OK;
+    NvEventBatch out{};
+    if (sink_ && runtime_.drain_emitted_events(&out) == NV_RUNTIME_OK && out.events != nullptr &&
+        out.event_count != 0u) {
+      std::unique_ptr<OwnedEvents> batch = std::exchange(drained_, nullptr);  // a nested pump gets its own
+      if (!batch) batch = std::make_unique<OwnedEvents>();
+      batch->assign(out);
+      const std::shared_ptr<bool> alive = alive_;
+      const std::shared_ptr<const EventSink> sink = sink_;  // survives `set_event_sink` / `~HostSession`
+      (*sink)(batch->batch());
+      if (!*alive) return ok && changed;  // the sink destroyed the session
+      batch->clear();
+      if (!drained_) drained_ = std::move(batch);  // keeps the slabs' capacity for the next batch
+    }
+    return ok && changed;
+  }
+
+  /// Embedded-component props (`NvComponentApi::set_props`), then pump.
+  bool set_props(std::span<const NvMapEntry> props) {
+    bool changed = false;
+    if (runtime_.set_props(props.data(), static_cast<uint32_t>(props.size()), &changed) != NV_RUNTIME_OK) {
+      return false;
+    }
+    (void)pump();
+    return true;
+  }
+
+  /// One `NV_HOT_PATCH` Tier-1 hot patch (`NvDevApi::apply_hot_patch`), then pump.
+  bool apply_hot_patch(std::span<const uint8_t> patch) {
+    bool changed = false;
+    if (runtime_.apply_hot_patch(patch, &changed) != NV_RUNTIME_OK) return false;
+    (void)pump();
+    return changed;
+  }
+
+  /// Dispatches one event batch and pumps; `true` when the scene changed.
+  bool dispatch(NvEventBatch batch) {
+    bool changed = false;
+    if (runtime_.dispatch_events(batch, &changed) != NV_RUNTIME_OK) return false;
+    return pump() || changed;
+  }
+
+  /// Dispatches one event batch and pumps; returns `true` iff `dispatch_events` succeeded
+  /// (`NV_RUNTIME_OK`), regardless of whether the handler mutated the scene.
+  bool dispatch_ok(NvEventBatch batch) {
+    bool changed = false;
+    if (runtime_.dispatch_events(batch, &changed) != NV_RUNTIME_OK) return false;
+    (void)pump();
+    return true;
+  }
+
+  /// Dispatches one byte-free event stack-aligned (0 heap allocations) and pumps; returns `true`
+  /// iff `dispatch_events` succeeded (`NV_RUNTIME_OK`).
+  bool dispatch_ok(const NvEvent& ev) {
+    alignas(NV_EVENT_ALIGN) const NvEvent aligned = ev;
+    return dispatch_ok(NvEventBatch{&aligned, nullptr, 1u, 0u});
+  }
+
+  /// Dispatches an `OwnedEvents` batch and pumps; `true` when the scene changed.
+  bool dispatch(const OwnedEvents& batch) { return dispatch(batch.batch()); }
+
+  /// Dispatches one byte-free event (`press`, `pointer`, `focus`, `wheel`, `scroll`, `layout`)
+  /// with 64-byte stack alignment (zero heap allocations) and pumps.
+  bool dispatch(const NvEvent& ev) {
+    alignas(NV_EVENT_ALIGN) const NvEvent aligned = ev;
+    return dispatch(NvEventBatch{&aligned, nullptr, 1u, 0u});
+  }
+
+  /// Dispatches one keyboard event (`KeyDown` / `KeyUp`) and pumps; zero-alloc for `key <= 16 B`.
+  bool dispatch_key(uint32_t node, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                    uint32_t flags = 0u, uint32_t key_code = 0u) {
+    if (key.size() <= NV_EVENT_INLINE_KEY_CAP && code.size() <= std::numeric_limits<uint32_t>::max()) {
+      alignas(NV_EVENT_ALIGN) NvEvent ev = events_.base(NV_TABLE_INTERACTION, node, static_cast<uint32_t>(kind));
+      ev.payload[0] = key_code;
+      (void)pack_inline_key(ev.payload, key);
+      const auto clen = static_cast<uint32_t>(code.size());
+      ev.flags = (flags & ~kEventInternalFramingMask) | NV_EVENT_FLAG_INLINE_KEY_UTF8 |
+                 (clen != 0u ? NV_EVENT_FLAG_UTF8_BYTES : 0u);
+      ev.bytes = RawEventBytes{0u, clen};
+      return dispatch(NvEventBatch{&ev, clen != 0u ? reinterpret_cast<const uint8_t*>(code.data()) : nullptr, 1u, clen});
+    }
+    OwnedEvents tmp;
+    if (!tmp.push_key(events_.surface_id, node, EventFactory::now_us(), kind, key, code, flags, key_code)) return false;
+    return dispatch(tmp);
+  }
+
+  /// Dispatches one `nv.custom` named event and pumps.
+  bool dispatch_custom(uint32_t node, std::string_view name, std::span<const uint8_t> data = {},
+                       uint32_t flags = 0u) {
+    OwnedEvents tmp;
+    if (!tmp.push_custom(events_.surface_id, node, EventFactory::now_us(), name, data, flags)) return false;
+    return dispatch(tmp);
+  }
+
+  /// Dispatches one arbitrary table event zero-alloc and pumps.
+  bool dispatch_table_event(uint64_t table, uint32_t node, uint32_t event_id, uint32_t flags = 0u,
+                            std::array<uint32_t, 6> words = {}, std::span<const uint8_t> data = {}) {
+    if (data.size() > std::numeric_limits<uint32_t>::max()) return false;
+    alignas(NV_EVENT_ALIGN) NvEvent ev = events_.base(table, node, event_id, flags & ~kEventInternalFramingMask);
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    const auto len = static_cast<uint32_t>(data.size());
+    ev.bytes = RawEventBytes{0u, len};
+    return dispatch(NvEventBatch{&ev, len != 0u ? data.data() : nullptr, 1u, len});
+  }
+
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` zero-alloc and pumps.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u, std::array<uint32_t, 6> words = {}) {
+    if (text.size() > std::numeric_limits<uint32_t>::max()) return false;
+    if (!text.empty() && nv_utf8_valid(reinterpret_cast<const uint8_t*>(text.data()), text.size()) == 0) return false;
+    alignas(NV_EVENT_ALIGN) NvEvent ev =
+        events_.base(table, node, event_id, (flags & ~kEventInternalFramingMask) | NV_EVENT_FLAG_UTF8_BYTES);
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    const auto len = static_cast<uint32_t>(text.size());
+    ev.bytes = RawEventBytes{0u, len};
+    return dispatch(NvEventBatch{&ev, len != 0u ? reinterpret_cast<const uint8_t*>(text.data()) : nullptr, 1u, len});
+  }
+
+  /// Primary pointer DOWN against the top layer (`top_layer_press`): dispatches every
+  /// light-dismissed overlay's `close` as one batch and pumps. The caller resyncs after a
+  /// `LightDismiss` and swallows the press on `modal_barrier`. Allocation-free once warm.
+  PressResult press_top_layer(float x, float y, uint32_t hit) {
+    const PressResult r = top_layer_press(runtime_, x, y, hit, closes_, events_.surface_id, EventFactory::now_us());
+    if (!closes_.empty()) (void)dispatch(closes_);
+    return r;
+  }
+
+  /// The app's `NvDevApi::snapshot_state` bytes (empty when unsupported).
+  [[nodiscard]] std::vector<uint8_t> snapshot_state() {
+    std::span<const uint8_t> state;
+    if (runtime_.snapshot_state(&state) != NV_RUNTIME_OK) return {};
+    return std::vector<uint8_t>(state.begin(), state.end());
+  }
+
+  /// Persists the app state to `path` tagged with the host's `schema_version` (runtime
+  /// `save_state_file`); `false` (reason in `last_error`) when the app has no state or the write
+  /// failed.
+  bool save_state(std::string_view path, uint32_t schema_version) {
+    return runtime_.save_state_file(path, schema_version) == NV_RUNTIME_OK;
+  }
+
+  /// Restores state saved by `save_state` into the running app; `false` when there is no usable
+  /// file (missing, corrupt -> quarantined, other schema) or the app takes no state.
+  bool restore_state_file(std::string_view path, uint32_t schema_version) {
+    return runtime_.restore_state_file(path, schema_version) == NV_RUNTIME_OK;
+  }
+
+  /// Deletes the state file at `path` (cold start, e.g. `--reset-state`).
+  bool clear_state_file(std::string_view path) { return runtime_.clear_state_file(path) == NV_RUNTIME_OK; }
+
+  /// Measures the surface under `constraints` and `NV_MEASURE_FLAG_*` bits.
+  [[nodiscard]] NvRuntimeStatus measure_surface(const NvSizeConstraints& constraints, uint32_t flags,
+                                                 NvSurfaceMeasure* out_measure) noexcept {
+    return runtime_.measure_surface(constraints, flags, out_measure);
+  }
+
+  /// Registers or clears (`nullptr`) the intrinsic-size invalidation callback.
+  [[nodiscard]] NvRuntimeStatus set_intrinsic_size_invalidated_callback(
+      NvRuntimeIntrinsicSizeInvalidatedFn cb, void* ctx) noexcept {
+    return runtime_.set_intrinsic_size_invalidated_callback(cb, ctx);
+  }
+
+  /// Atomically persists the active scene as a Frame-0 `frame0.nv02` file on disk.
+  bool save_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u) {
+    return runtime_.save_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK;
+  }
+
+  /// Boots a persisted `frame0.nv02` file immediately (`false` on miss/corrupt/mismatch).
+  bool boot_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u) {
+    return runtime_.boot_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK;
+  }
+
+  /// Boots an in-memory `frame0.nv02` envelope immediately (`false` on corrupt/mismatch).
+  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id = 0u, uint64_t env_hash = 0u) {
+    return runtime_.boot_frame0_bytes(envelope, app_build_id, env_hash) == NV_RUNTIME_OK;
+  }
+
+  /// Installs or clears (`nullptr`) the host's `NV_IFACE_HOST = 5` callback table.
+  [[nodiscard]] NvRuntimeStatus set_host_callbacks(const NvHostCallbacks* callbacks) noexcept {
+    return runtime_.set_host_callbacks(callbacks);
+  }
+
+  /// Completes an asynchronous `Pending` host request from ANY thread.
+  [[nodiscard]] NvRuntimeStatus complete_host_request(uint64_t request_id, int32_t status,
+                                                       std::span<const uint8_t> payload = {}) const noexcept {
+    return runtime_.complete_host_request(request_id, status, payload);
+  }
+
+  /// Enqueues an unsolicited host push event from ANY thread.
+  [[nodiscard]] NvRuntimeStatus push_host_event(uint32_t service_id, uint32_t event_id,
+                                                 std::span<const uint8_t> payload = {}) const noexcept {
+    return runtime_.push_host_event(service_id, event_id, payload);
+  }
+
+  /// Enqueues an inbound host channel message from ANY thread.
+  [[nodiscard]] NvRuntimeStatus publish_host_channel(uint32_t channel_id, uint32_t flags = 0u,
+                                                      std::span<const uint8_t> payload = {}) const noexcept {
+    return runtime_.publish_host_channel(channel_id, flags, payload);
+  }
+
+  /// Registers a `NvMod<Name>HostOps` table in the non-reloaded direct host registry.
+  [[nodiscard]] int32_t register_host_ops(NvInterfaceId interface_id, uint64_t schema_hash,
+                                          const void* ops, size_t ops_size) const noexcept {
+    return runtime_.register_host_ops(interface_id, schema_hash, ops, ops_size);
+  }
+
+  /// Unregisters a previously registered `NvMod<Name>HostOps` table.
+  [[nodiscard]] bool unregister_host_ops(NvInterfaceId interface_id, uint64_t schema_hash,
+                                         const void* ops) const noexcept {
+    return runtime_.unregister_host_ops(interface_id, schema_hash, ops);
+  }
+
+  /// Non-reloaded direct-FFI push-event sink for generated `HostRegistration::push*` helpers.
+  [[nodiscard]] NvDirectEventSink direct_event_sink() const noexcept { return runtime_.direct_event_sink(); }
+
+  /// Active attached app's `(surface_id, reload_gen)` token (`{0, 0}` if detached).
+  [[nodiscard]] NvSurfaceToken direct_surface_token() const noexcept {
+    NvSurfaceToken tok{0u, 0u};
+    (void)runtime_.direct_surface_token(&tok);
+    return tok;
+  }
+
+ private:
+  HostSession(RuntimeSession rt, uint32_t surface_id) : runtime_(std::move(rt)) { events_.surface_id = surface_id; }
+
+  bool load(std::string_view path, bool carry_state, ModuleError* out_error, std::string* out_message) {
+    const ModuleError e = module_error(runtime_.load_app_module(path, carry_state));
+    if (out_error != nullptr) *out_error = e;
+    if (e != ModuleError::None) {
+      if (out_message != nullptr) *out_message = runtime_.last_error();
+      return false;
+    }
+    on_source_changed(true, true);
+    return true;
+  }
+
+  /// Any successful source switch replaces the previous source, pairing included.
+  void on_source_changed(bool attached, bool module, bool paired = false) noexcept {
+    attached_ = attached;
+    module_ = module;
+    paired_ = paired;
+  }
+
+  static void on_wake(void* ctx) {
+    auto* self = static_cast<HostSession*>(ctx);
+    if (self->wake_) self->wake_();
+  }
+
+  RuntimeSession runtime_;  // owns the app and its staged module
+  WakePoster wake_;
+  std::shared_ptr<const EventSink> sink_;
+  std::unique_ptr<OwnedEvents> drained_;
+  OwnedEvents closes_;  // `press_top_layer`'s reused light-dismiss batch
+  EventFactory events_;
+  /// `false` once the destructor ran; `pump` holds a copy across its sink call.
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+  bool attached_ = false;
+  bool module_ = false;
+  bool paired_ = false;  // a pairing worker runs (connected, connecting, or reconnecting)
+};
+
+}  // namespace nv::host

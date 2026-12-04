@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-backend-android"
+rootProject.name = "nativeview-backend-android"
 
 if (gradle.parent == null) {
     includeBuild("../../core/host-java")

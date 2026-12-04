@@ -11,13 +11,13 @@ use dioxus_core::{
     Runtime, ScopeId, Task,
 };
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::rsx;
+use nativeview_dioxus::rsx;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_query::{
+use nativeview_query::{
     Clock, OptimisticHandle, OptimisticTx, QueryClient, QueryClientConfig, QueryHandle,
     QuerySlotId, Shared,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     Action, BoxFuture, CborCodec, Procedure, RawCall, RawReply, RpcCodec, Transport, TransportError,
 };
 
@@ -65,20 +65,20 @@ impl Drop for OptimisticDropGuard {
 }
 
 /// Creates an interactive [`ErasedQueryClient`] backed by any native [`Transport`] and
-/// [`nve_query::SystemClock`].
+/// [`nativeview_query::SystemClock`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn erased_query_client<T: Transport>(transport: T) -> ErasedQueryClient {
     QueryClient::new(DynTransport::new(transport))
 }
 
-/// Creates a per-request SSR [`ErasedQueryClient`] in [`nve_query::QueryMode::Ssr`].
+/// Creates a per-request SSR [`ErasedQueryClient`] in [`nativeview_query::QueryMode::Ssr`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn erased_ssr_query_client<T: Transport>(transport: T) -> ErasedQueryClient {
     QueryClient::ssr(DynTransport::new(transport))
 }
 
 /// Creates an [`ErasedQueryClient`] with an explicit [`Clock`] and [`QueryClientConfig`]
-/// (required on `wasm32`, e.g. with `nve_http_web::BrowserClock`).
+/// (required on `wasm32`, e.g. with `nativeview_http_web::BrowserClock`).
 pub fn erased_query_client_with_clock<T: Transport>(
     transport: T,
     clock: Shared<dyn Clock>,
@@ -469,14 +469,14 @@ impl DioxusQueryBridge {
 
 pub(crate) fn consume_bridge() -> DioxusQueryBridge {
     try_consume_context::<DioxusQueryBridge>().expect(
-        "nve-query-dioxus hooks must be called inside a <QueryClientProvider>",
+        "nativeview-query-dioxus hooks must be called inside a <QueryClientProvider>",
     )
 }
 
 /// Provides an [`ErasedQueryClient`] and its zero-polling wake bridge to descendant components.
 ///
 /// Pass an optional `sleep` handle to override the exponential retry-backoff timer (defaults to
-/// [`nve_timer::sleep_ms`]; tests inject a deterministic mock).
+/// [`nativeview_timer::sleep_ms`]; tests inject a deterministic mock).
 #[component]
 pub fn QueryClientProvider(
     client: ErasedQueryClient,

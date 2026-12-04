@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-svg-web`: `SvgWebSystem` SSR attribute and inline SVG
+//! Criterion micro-benchmarks for `nativeview-svg-web`: `SvgWebSystem` SSR attribute and inline SVG
 //! element emission across a 32-icon `NodeStore`.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-    use nve_svg::{Svg, SvgPicture};
-    use nve_svg_web::SvgWebSystem;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_svg::{Svg, SvgPicture};
+    use nativeview_svg_web::SvgWebSystem;
 
     fn bench_svg_web_ssr(c: &mut Criterion) {
         let pic = SvgPicture::from_paths(

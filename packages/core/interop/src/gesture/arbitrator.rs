@@ -1,6 +1,6 @@
 //! Cross-framework touch and nested-scroll arbitration engine (`GestureArbitrator`).
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use super::types::{
     ArbitrationDecision, ArbitrationReason, FastKeyMap, GestureCapabilities, GestureDisposition,
@@ -18,7 +18,7 @@ struct ActivePointer {
 
 /// Cross-framework touch and nested-scroll arbitration engine.
 ///
-/// Solves inner-vs-outer scroll conflicts across framework boundaries (e.g. an NVE vertical
+/// Solves inner-vs-outer scroll conflicts across framework boundaries (e.g. an NV vertical
 /// `ScrollView` embedded inside a Flutter `ListView`, or a React Native horizontal carousel
 /// inside a SwiftUI vertical `ScrollView`).
 #[derive(Debug, Default)]

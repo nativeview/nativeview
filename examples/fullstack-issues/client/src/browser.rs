@@ -4,13 +4,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_dioxus::prelude::*;
-use nve_example_issues_api::IssueId;
-use nve_http_web::{
+use nativeview_dioxus::prelude::*;
+use nativeview_example_issues_api::IssueId;
+use nativeview_http_web::{
     attach_browser_lifecycle, BrowserClock, FetchConfig, FetchTransport, LifecycleGuard,
 };
-use nve_query::{QueryClientConfig, Shared};
-use nve_query_dioxus::{erased_query_client_with_clock, ErasedQueryClient};
+use nativeview_query::{QueryClientConfig, Shared};
+use nativeview_query_dioxus::{erased_query_client_with_clock, ErasedQueryClient};
 
 use crate::wasm_query_stream::QueryStreamGuard;
 use crate::IssuesApp;

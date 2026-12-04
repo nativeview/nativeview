@@ -4,11 +4,11 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use nve_abi::ColorRgba;
-use nve_canvas::{
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{
     CanvasPainter, CanvasSink, DrawList, DrawListRecorder, GuardedPainter, PolylinePoints,
 };
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_store::{FlatResource, ValidatedWords};
 
 #[derive(Default)]
 struct ChecksumSink {

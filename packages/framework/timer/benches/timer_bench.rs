@@ -1,4 +1,4 @@
-//! `nve-timer` hot paths: arming a sleep on first poll and cancelling it by drop (a tooltip hover
+//! `nativeview-timer` hot paths: arming a sleep on first poll and cancelling it by drop (a tooltip hover
 //! in then out before the delay elapses), the `sleep_ms(0)` fast path, and a burst of 64 armed
 //! sleeps cancelled together (pointer sweeping across a toolbar of tooltip triggers).
 
@@ -8,11 +8,11 @@ use std::pin::pin;
 use std::task::{Context, Waker};
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_timer::sleep_ms;
+use nativeview_timer::sleep_ms;
 
 fn bench_timer(c: &mut Criterion) {
     let mut cx = Context::from_waker(Waker::noop());
-    let mut g = c.benchmark_group("nve_timer");
+    let mut g = c.benchmark_group("nativeview_timer");
 
     g.bench_function("arm_then_cancel", |b| {
         b.iter(|| {

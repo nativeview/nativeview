@@ -1,7 +1,7 @@
 //! Guards that EVERY OS-native capability module under `packages/modules/*` keeps its `native`
 //! OS core feature strictly opt-in:
 //! - Dynamically discovers every root module crate under `packages/modules/<cap>/` whose
-//!   `build.rs` compiles an OS-native core (calls `nve_module_build::compile_*_core`, or uses
+//!   `build.rs` compiles an OS-native core (calls `nativeview_module_build::compile_*_core`, or uses
 //!   `cc::Build` alongside `src/spec.rs`, excluding pure C++ algorithm/layout crates like
 //!   `layout-yoga`).
 //! - Each discovered module declares `native` and does NOT enable it in `default`.
@@ -156,9 +156,9 @@ impl<'ast> Visit<'ast> for BuildScriptVisitor {
 }
 
 /// Returns `true` when `build_rs` compiles a native OS capability core: either via
-/// `nve_module_build::compile_*_core` or via `cc::Build` in a Direct-FFI spec module
+/// `nativeview_module_build::compile_*_core` or via `cc::Build` in a Direct-FFI spec module
 /// (`has_spec_rs == true`). Pure C++ algorithm crates (e.g. `layout-yoga`) have no `src/spec.rs`
-/// and do not call `nve_module_build::compile_*_core`.
+/// and do not call `nativeview_module_build::compile_*_core`.
 pub fn is_os_native_module_build_script(build_rs: &str, has_spec_rs: bool) -> bool {
     let Ok(ast) = syn::parse_file(build_rs) else {
         return false;
@@ -444,7 +444,7 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
                 1,
                 "default -> native",
                 format!(
-                    "`{mod_name}` default features must NOT enable `native` (causes duplicate ObjC class warnings when app dylibs load inside `nve-skia-shell`)"
+                    "`{mod_name}` default features must NOT enable `native` (causes duplicate ObjC class warnings when app dylibs load inside `nativeview-skia-shell`)"
                 ),
             ));
         }

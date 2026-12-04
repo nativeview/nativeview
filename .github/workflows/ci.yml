@@ -54,9 +54,9 @@ jobs:
       - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny)
         env:
           # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
-          NVE_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
+          NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          cargo test --locked -p nve-arch-invariants
+          cargo test --locked -p nativeview-arch-invariants
           npm install -g @ast-grep/cli@0.51.3
           ast-grep test && ast-grep scan
           cargo deny check
@@ -82,40 +82,40 @@ jobs:
 
       - name: Build and test Rust workspace + Skia shell + WASM check
         run: |
-          # Generated host ABI files first: tests check them against `nve-abi` (gitignored, never stale).
-          cargo run --locked -p nve-cli -- codegen abi
-          cargo run --locked -p nve-cli -- codegen abi --check
-          cargo build -p nve-example-kitchen-sink -p nve-studio-workspace
-          # Also runs every golden suite (nve-golden, nve-backend-skia, nve-skia-shell are members;
+          # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
+          cargo run --locked -p nativeview-cli -- codegen abi
+          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+          # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
-          cargo test --workspace --exclude nve-arch-invariants
-          cargo test --locked -p nve-backend-web-runtime --all-features
-          cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
-          cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nve-backend-skia --features skia-vulkan -- -D warnings
-          cargo clippy --locked -p nve-backend-skia-desktop --features skia-vulkan -- -D warnings
-          cargo clippy --locked -p nve-skia-shell --features skia-vulkan -- -D warnings
-          cargo run -p nve-skia-shell -- --help
+          cargo test --workspace --exclude nativeview-arch-invariants
+          cargo test --locked -p nativeview-backend-web-runtime --all-features
+          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia --features skia-vulkan -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-vulkan -- -D warnings
+          cargo clippy --locked -p nativeview-skia-shell --features skia-vulkan -- -D warnings
+          cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
-          cargo check --locked -p nve-web-shell --target wasm32-unknown-unknown
-          cargo check --locked -p nve-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
-          cargo check --locked -p nve-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
-          cargo check --locked -p nve-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
-          cargo check --locked -p nve-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
-          cargo check --locked -p nve-backend-web-runtime --features dev --target wasm32-unknown-unknown
-          cargo check --locked -p nve-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
-          cargo check --locked -p nve-backend-web-runtime --all-features --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-backend-web-runtime --features dev --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
+          cargo check --locked -p nativeview-backend-web-runtime --all-features --target wasm32-unknown-unknown
           cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked -p nve-web-shell --target wasm32-unknown-unknown -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --no-default-features --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features dev --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features multi-window --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --all-features --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-issues-client --features browser --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-kitchen-sink --features tv-web --lib -- -D warnings
-          # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nve new module`
-          # output and run `nve codegen abi` on it (reuses the warm workspace build, ~1.5 min).
-          cargo test --locked -p nve-arch-invariants --test module_scaffold_roundtrip -- --ignored
+          cargo clippy --locked -p nativeview-web-shell --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --no-default-features --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features dev --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features multi-window --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink --features tv-web --lib -- -D warnings
+          # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
+          # output and run `nv codegen abi` on it (reuses the warm workspace build, ~1.5 min).
+          cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
 
       - name: Run Python benchmark-regression unit tests
         run: python3 -B -m unittest discover -s scripts/tests -v
@@ -129,7 +129,7 @@ jobs:
       - name: Native modules C++ (camera, ASan + UBSan)
         run: |
           for mod in camera/cxx; do
-            cmake -S "packages/modules/$mod" -B "build/modules/$mod" -G Ninja -DNVE_HOST_CXX_BUILD_TESTS=OFF \
+            cmake -S "packages/modules/$mod" -B "build/modules/$mod" -G Ninja -DNV_HOST_CXX_BUILD_TESTS=OFF \
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" \
               -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
@@ -141,7 +141,7 @@ jobs:
         run: |
           CHROME_PATH=""
           for candidate in \
-            "${NVE_CHROME_BIN:-}" \
+            "${NV_CHROME_BIN:-}" \
             "${CHROME_BIN:-}" \
             /usr/bin/google-chrome \
             /usr/bin/google-chrome-stable \
@@ -171,43 +171,43 @@ jobs:
             cargo install --locked wasm-bindgen-cli --version "$LOCKED_VER"
           fi
           ./hosts/web-shell/build.sh --dev
-          NVE_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run_e2e.mjs --no-screenshot
+          NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run_e2e.mjs --no-screenshot
 
       - name: Verify docs content, static SSR build & headless Chrome E2E
         run: |
-          cargo run --locked -p nve-cli -- docs check
-          cargo run --locked -p nve-cli -- docs build \
+          cargo run --locked -p nativeview-cli -- docs check
+          cargo run --locked -p nativeview-cli -- docs build \
             --content docs/content \
             --out dist/docs \
             --base-path /nativeview \
             --site-url https://nativeview.github.io/nativeview \
             --web-shell-dist hosts/web-shell
-          node examples/nve-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nve-landing-shots
+          node examples/nativeview-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nv-landing-shots
 
       - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)
         run: |
-          cmake -S packages/backends/qt -B build/backend-qt-standalone -G Ninja -DNVE_MODULES=""
+          cmake -S packages/backends/qt -B build/backend-qt-standalone -G Ninja -DNV_MODULES=""
           cmake --build build/backend-qt-standalone
           cmake -S hosts/qt-shell -B build/qt-shell -G Ninja
           cmake --build build/qt-shell
-          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+          NV_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnativeview_example_kitchen_sink.so" \
             ctest --test-dir build/qt-shell --output-on-failure
-          cmake -S hosts/qt-shell -B build/qt-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake -S hosts/qt-shell -B build/qt-shell-nomod -G Ninja -DNV_MODULES=""
           cmake --build build/qt-shell-nomod
-          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+          NV_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnativeview_example_kitchen_sink.so" \
             ctest --test-dir build/qt-shell-nomod --output-on-failure
 
       - name: Build and test GTK4 backend & host shell (Xvfb)
         run: |
-          cmake -S packages/backends/gtk -B build/backend-gtk-standalone -G Ninja -DNVE_MODULES=""
+          cmake -S packages/backends/gtk -B build/backend-gtk-standalone -G Ninja -DNV_MODULES=""
           cmake --build build/backend-gtk-standalone
           cmake -S hosts/gtk-shell -B build/gtk-shell -G Ninja
           cmake --build build/gtk-shell
-          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+          NV_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnativeview_example_kitchen_sink.so" \
             xvfb-run -a ctest --test-dir build/gtk-shell --output-on-failure
-          cmake -S hosts/gtk-shell -B build/gtk-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake -S hosts/gtk-shell -B build/gtk-shell-nomod -G Ninja -DNV_MODULES=""
           cmake --build build/gtk-shell-nomod
-          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+          NV_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnativeview_example_kitchen_sink.so" \
             xvfb-run -a ctest --test-dir build/gtk-shell-nomod --output-on-failure
 
       # GCC-only diagnostics (`-Wdangling-reference`, aggregate rules, …) the MSVC Windows job misses.
@@ -215,14 +215,14 @@ jobs:
         run: |
           cmake -S packages/backends/windows -B build/backend-windows-mingw -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-            -DNVE_MODULES=""
+            -DNV_MODULES=""
           cmake --build build/backend-windows-mingw
           cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
           cmake --build build/windows-shell-mingw
           cmake -S hosts/windows-shell -B build/windows-shell-mingw-nomod -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-            -DNVE_MODULES=""
+            -DNV_MODULES=""
           cmake --build build/windows-shell-mingw-nomod
 
       - name: Build and test Android JNI host bridge
@@ -254,10 +254,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate NVE ABI bindings
+      - name: Generate NV ABI bindings
         run: |
-          cargo run --locked -p nve-cli -- codegen abi
-          cargo run --locked -p nve-cli -- codegen abi --check
+          cargo run --locked -p nativeview-cli -- codegen abi
+          cargo run --locked -p nativeview-cli -- codegen abi --check
 
       - name: Ensure Android SDK platform 36 is available
         run: |
@@ -321,52 +321,52 @@ jobs:
 
       - name: Build and test Rust workspace + Skia shell
         run: |
-          # Generated host ABI files first: tests check them against `nve-abi` (gitignored, never stale).
-          cargo run --locked -p nve-cli -- codegen abi
-          cargo run --locked -p nve-cli -- codegen abi --check
-          cargo build -p nve-example-kitchen-sink -p nve-studio-workspace -p nve-runtime -p nve-host-fixtures
+          # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
+          cargo run --locked -p nativeview-cli -- codegen abi
+          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime -p nativeview-host-fixtures
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
-          cargo test --locked -p nve-arch-invariants -- --skip growth::placement_tables_only_shrink
+          cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
           # Also runs every golden suite (see the Linux job).
-          cargo test --workspace --exclude nve-arch-invariants
-          cargo test --locked -p nve-backend-web-runtime --all-features
-          cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
-          cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nve-backend-skia --features skia-metal -- -D warnings
-          cargo clippy --locked -p nve-backend-skia-desktop --features skia-metal -- -D warnings
-          cargo clippy --locked -p nve-skia-shell --features skia-metal -- -D warnings
-          cargo run -p nve-skia-shell -- --help
+          cargo test --workspace --exclude nativeview-arch-invariants
+          cargo test --locked -p nativeview-backend-web-runtime --all-features
+          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia --features skia-metal -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-metal -- -D warnings
+          cargo clippy --locked -p nativeview-skia-shell --features skia-metal -- -D warnings
+          cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
 
       - name: Build and test macOS AppKit host shell
         run: |
           cmake -S hosts/macos-shell -B build/macos-shell -G Ninja
           cmake --build build/macos-shell
-          if otool -L build/macos-shell/nve_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
-            echo "error: default nve_macos_shell unexpectedly linked optional module frameworks" >&2
+          if otool -L build/macos-shell/nv_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+            echo "error: default nv_macos_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
-          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.dylib" \
-            NVE_TEST_STUDIO_DYLIB="$PWD/target/debug/libnve_studio_workspace.dylib" \
+          NV_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnativeview_example_kitchen_sink.dylib" \
+            NV_TEST_STUDIO_DYLIB="$PWD/target/debug/libnativeview_studio_workspace.dylib" \
             ctest --test-dir build/macos-shell --output-on-failure
 
-      - name: Build and test macOS AppKit host shell with all paint modules + empty NVE_MODULES
+      - name: Build and test macOS AppKit host shell with all paint modules + empty NV_MODULES
         run: |
           cmake -S hosts/macos-shell -B build/macos-shell-paint-modules -G Ninja \
-            -DNVE_SKIP_CODEGEN=ON \
-            -DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts"
-          cmake --build build/macos-shell-paint-modules --target nve_macos_shell nve_macos_paint_components_test
+            -DNV_SKIP_CODEGEN=ON \
+            -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts"
+          cmake --build build/macos-shell-paint-modules --target nv_macos_shell nv_macos_paint_components_test
           ctest --test-dir build/macos-shell-paint-modules -R macos_paint_components_test --output-on-failure
           cmake -S hosts/macos-shell -B build/macos-shell-empty -G Ninja \
-            -DNVE_SKIP_CODEGEN=ON \
-            -DNVE_MODULES=""
-          cmake --build build/macos-shell-empty --target nve_macos_shell
-          if otool -L build/macos-shell-empty/nve_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
-            echo "error: empty nve_macos_shell unexpectedly linked optional module frameworks" >&2
+            -DNV_SKIP_CODEGEN=ON \
+            -DNV_MODULES=""
+          cmake --build build/macos-shell-empty --target nv_macos_shell
+          if otool -L build/macos-shell-empty/nv_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+            echo "error: empty nv_macos_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
-          if nm -U build/macos-shell-empty/nve_macos_shell | grep -E 'NveAppleTextInput|NveInputTextField|NveSecureInputTextField|make_text_input_view_component|text_input5apple'; then
-            echo "error: empty nve_macos_shell unexpectedly linked text-input module symbols" >&2
+          if nm -U build/macos-shell-empty/nv_macos_shell | grep -E 'NvAppleTextInput|NvInputTextField|NvSecureInputTextField|make_text_input_view_component|text_input5apple'; then
+            echo "error: empty nv_macos_shell unexpectedly linked text-input module symbols" >&2
             exit 1
           fi
 
@@ -374,25 +374,25 @@ jobs:
         run: |
           SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \
             IPHONEOS_DEPLOYMENT_TARGET=17.0 \
-            cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim
-          RT_LIB="$PWD/target/aarch64-apple-ios-sim/debug/libnve_runtime.a"
+            cargo rustc --locked -p nativeview-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim
+          RT_LIB="$PWD/target/aarch64-apple-ios-sim/debug/libnv_runtime.a"
           cmake -S hosts/ios-shell -B build/ios-shell-base -G Ninja \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DNVE_SKIP_CODEGEN=ON \
-            -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
-            -DNVE_HOST_SANITIZE=OFF \
-            -DNVE_MODULES=""
-          cmake --build build/ios-shell-base --target nve_ios_shell --parallel
-          if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
-            echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+            -DNV_SKIP_CODEGEN=ON \
+            -DNV_RUNTIME_PREBUILT_LIB="$RT_LIB" \
+            -DNV_HOST_SANITIZE=OFF \
+            -DNV_MODULES=""
+          cmake --build build/ios-shell-base --target nv_ios_shell --parallel
+          if otool -L build/ios-shell-base/nv_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+            echo "error: default nv_ios_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
-          if nm -U build/ios-shell-base/nve_ios_shell | grep -E 'NveAppleTextInput|NveIosTextField|NveIosTextView|make_text_input_view_component|text_input5apple'; then
-            echo "error: default nve_ios_shell unexpectedly linked text-input module symbols" >&2
+          if nm -U build/ios-shell-base/nv_ios_shell | grep -E 'NvAppleTextInput|NvIosTextField|NvIosTextView|make_text_input_view_component|text_input5apple'; then
+            echo "error: default nv_ios_shell unexpectedly linked text-input module symbols" >&2
             exit 1
           fi
           cmake -S hosts/ios-shell -B build/ios-shell-all -G Ninja \
@@ -401,21 +401,21 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DNVE_SKIP_CODEGEN=ON \
-            -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
-            -DNVE_HOST_SANITIZE=OFF \
-            -DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
-          cmake --build build/ios-shell-all --target nve_ios_shell --parallel
-          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'AVFoundation'
-          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'WebKit'
-          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'ImageIO'
+            -DNV_SKIP_CODEGEN=ON \
+            -DNV_RUNTIME_PREBUILT_LIB="$RT_LIB" \
+            -DNV_HOST_SANITIZE=OFF \
+            -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
+          cmake --build build/ios-shell-all --target nv_ios_shell --parallel
+          otool -L build/ios-shell-all/nv_ios_shell | grep -q 'AVFoundation'
+          otool -L build/ios-shell-all/nv_ios_shell | grep -q 'WebKit'
+          otool -L build/ios-shell-all/nv_ios_shell | grep -q 'ImageIO'
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift
 
       - name: Native modules (camera AppKit adapter, ASan + UBSan)
         run: |
-          cmake -S packages/modules/camera/apple -B build/modules/camera-apple -G Ninja -DNVE_HOST_CXX_BUILD_TESTS=OFF \
+          cmake -S packages/modules/camera/apple -B build/modules/camera-apple -G Ninja -DNV_HOST_CXX_BUILD_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_OBJCXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
@@ -424,9 +424,9 @@ jobs:
 
       - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
         run: |
-          cargo build --locked -p nve-runtime -p nve-host-fixtures
-          export NVE_RUNTIME_LIB="$PWD/target/debug/libnve_runtime.dylib"
-          export NVE_HOST_FIXTURE_APP_LIB="$PWD/target/debug/libnve_host_fixture_app.dylib"
+          cargo build --locked -p nativeview-runtime -p nativeview-host-fixtures
+          export NV_RUNTIME_LIB="$PWD/target/debug/libnv_runtime.dylib"
+          export NV_HOST_FIXTURE_APP_LIB="$PWD/target/debug/libnativeview_host_fixture_app.dylib"
           swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors
           swift test --package-path packages/backends/swiftui -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/media-fit -Xswiftc -warnings-as-errors
@@ -450,7 +450,7 @@ jobs:
       - name: Build OS modules C-ABI bundle for Flutter standard pack
         run: |
           cmake -S cxx/os-modules -B build/os-modules -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_BUILD_TESTS=OFF
+            -DCMAKE_BUILD_TYPE=Debug -DNV_HOST_CXX_BUILD_TESTS=OFF
           cmake --build build/os-modules
           ctest --test-dir build/os-modules --output-on-failure
 
@@ -459,13 +459,13 @@ jobs:
           FLUTTER_EXPORT_TMP="$(mktemp -d)"
           FLUTTER_GENERATED="packages/backends/flutter/test/generated"
           trap 'rm -rf "$FLUTTER_EXPORT_TMP" "$FLUTTER_GENERATED"' EXIT
-          cargo run --locked -q -p nve-cli -- codegen export packages/backends/flutter/test/fixtures/export_spec.rs \
+          cargo run --locked -q -p nativeview-cli -- codegen export packages/backends/flutter/test/fixtures/export_spec.rs \
             --target flutter --out "$FLUTTER_EXPORT_TMP"
           mkdir -p "$FLUTTER_GENERATED"
           cp "$FLUTTER_EXPORT_TMP"/flutter/*.generated.dart "$FLUTTER_GENERATED/"
           (cd packages/backends/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
           rm -rf "$FLUTTER_GENERATED"
-          NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
+          NV_OS_MODULES_LIB="$PWD/build/os-modules/libnv_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
           for cap in blur camera canvas charts date-text gauge image media-fit progress svg text-input toggle; do
             (cd "packages/modules/$cap/dart" && dart pub get && dart analyze --fatal-infos && dart test)
@@ -498,32 +498,32 @@ jobs:
       - name: Build and test Rust workspace + Skia shell
         shell: pwsh
         run: |
-          # Generated host ABI files first: tests check them against `nve-abi` (gitignored, never stale).
-          cargo run --locked -p nve-cli -- codegen abi
-          cargo run --locked -p nve-cli -- codegen abi --check
-          cargo build -p nve-example-kitchen-sink -p nve-studio-workspace
+          # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
+          cargo run --locked -p nativeview-cli -- codegen abi
+          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
-          cargo test --locked -p nve-arch-invariants -- --skip growth::placement_tables_only_shrink
+          cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
           # Also runs every golden suite (see the Linux job).
-          cargo test --workspace --exclude nve-arch-invariants
-          cargo test --locked -p nve-backend-web-runtime --all-features
-          cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
-          cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
-          cargo clippy --locked -p nve-backend-skia --features skia-d3d -- -D warnings
-          cargo clippy --locked -p nve-backend-skia-desktop --features skia-d3d -- -D warnings
-          cargo clippy --locked -p nve-skia-shell --features skia-d3d -- -D warnings
-          cargo run -p nve-skia-shell -- --help
+          cargo test --workspace --exclude nativeview-arch-invariants
+          cargo test --locked -p nativeview-backend-web-runtime --all-features
+          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+          cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia --features skia-d3d -- -D warnings
+          cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-d3d -- -D warnings
+          cargo clippy --locked -p nativeview-skia-shell --features skia-d3d -- -D warnings
+          cargo run -p nativeview-skia-shell -- --help
           cargo bench --no-run
 
       - name: Build and test Windows backend & host shell
         shell: pwsh
         run: |
-          cmake -S packages/backends/windows -B build/backend-windows-standalone -G Ninja -DNVE_MODULES=""
+          cmake -S packages/backends/windows -B build/backend-windows-standalone -G Ninja -DNV_MODULES=""
           cmake --build build/backend-windows-standalone
           cmake -S hosts/windows-shell -B build/windows-shell -G Ninja
           cmake --build build/windows-shell
-          $env:NVE_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path
+          $env:NV_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path
           ctest --test-dir build/windows-shell --output-on-failure
-          cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNV_MODULES=""
           cmake --build build/windows-shell-nomod
           ctest --test-dir build/windows-shell-nomod --output-on-failure

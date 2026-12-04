@@ -1,8 +1,8 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "haptics")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "haptics")]
 pub mod ffi {
     /// Impact intensity style for `DirectHapticsClient::impact`.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum ImpactStyle {
         Light = 1,
         Medium = 2,
@@ -13,7 +13,7 @@ pub mod ffi {
 
     /// Notification feedback style for `DirectHapticsClient::notification`.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum NotificationHaptic {
         Success = 1,
         Warning = 2,
@@ -21,7 +21,7 @@ pub mod ffi {
     }
 
     /// Tactile haptic feedback host capability (`interface_id = 0x0016`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "Haptics",
         binding = "direct",
         impl = "host",
@@ -30,11 +30,11 @@ pub mod ffi {
     #[batchable]
     pub trait HapticsSpec {
         /// Triggers an impact haptic pulse with the requested intensity style.
-        fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus>;
+        fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus>;
         /// Triggers a notification haptic pattern (success, warning, or error).
-        fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus>;
+        fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus>;
         /// Triggers a lightweight selection-tick haptic.
-        fn selection(&self) -> Result<(), NveModStatus>;
+        fn selection(&self) -> Result<(), NvModStatus>;
     }
 }
 pub use ffi::*;

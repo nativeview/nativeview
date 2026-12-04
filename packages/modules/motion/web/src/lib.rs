@@ -1,4 +1,4 @@
-//! Web DOM & SSR adapter for `nve-motion` ([`MotionWebSystem`]): zero-JS native CSS
+//! Web DOM & SSR adapter for `nativeview-motion` ([`MotionWebSystem`]): zero-JS native CSS
 //! `transition` compilation with springs expressed as CSS `linear()` easings and automatic
 //! `@media (prefers-reduced-motion:reduce)` instant-snap handling.
 
@@ -6,13 +6,13 @@
 
 use std::sync::Mutex;
 
-use nve_abi::hash::HashMap;
-use nve_abi::num::{write_f32, write_u64};
-use nve_backend_web::css::{format_plugin_class, CssClassNaming};
-use nve_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
-use nve_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
-use nve_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::num::{write_f32, write_u64};
+use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
+use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
+use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
+use nativeview_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 #[cfg(test)]
 mod tests;
@@ -132,7 +132,7 @@ fn write_transition_list(specs: impl Iterator<Item = TransitionSpec>, legacy: bo
     out.push(';');
 }
 
-/// Content-addressed `transition` rule (`nve-t-<8hex>`) plus the optional shared
+/// Content-addressed `transition` rule (`nv-t-<8hex>`) plus the optional shared
 /// `@media (prefers-reduced-motion:reduce)` override.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledTransitionRule {
@@ -206,7 +206,7 @@ where
         )
     });
     Some(CompiledTransitionRule {
-        class_name: format_plugin_class(naming, "nve-t-", &[decls.as_bytes()]),
+        class_name: format_plugin_class(naming, "nv-t-", &[decls.as_bytes()]),
         decls,
         reduced_motion_rule,
     })
@@ -230,8 +230,8 @@ struct CachedTransition {
 impl CachedTransition {
     fn from_decls(decls: String, rm_decls: Option<String>) -> Self {
         let classes = [
-            format_plugin_class(CssClassNaming::Readable, "nve-t-", &[decls.as_bytes()]),
-            format_plugin_class(CssClassNaming::Compact, "nve-t-", &[decls.as_bytes()]),
+            format_plugin_class(CssClassNaming::Readable, "nv-t-", &[decls.as_bytes()]),
+            format_plugin_class(CssClassNaming::Compact, "nv-t-", &[decls.as_bytes()]),
         ];
         let rm = rm_decls.map(|rm| {
             let r = CompiledConditionalRule::new_with(
@@ -269,7 +269,7 @@ impl CachedTransition {
     }
 }
 
-/// `WebTableSystem` plugin for [`Motion`] (`nve.motion`).
+/// `WebTableSystem` plugin for [`Motion`] (`nv.motion`).
 ///
 /// Compiled rules are memoized by the `Transitions` resource words, so restyling a node never
 /// re-samples spring curves (bounded: the cache resets past [`MAX_CACHED_RULES`]).

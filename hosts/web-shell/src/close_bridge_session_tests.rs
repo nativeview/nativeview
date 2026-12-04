@@ -4,12 +4,12 @@
 //! changes and no frame renders (`None`), exactly like an empty queue. A rendered frame is the
 //! app's answer, never proof of delivery.
 
-use nve_abi::{EventFlags, SurfaceId, TimestampUs};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::Viewport;
-use nve_tables::TestIdExt;
+use nativeview_abi::{EventFlags, SurfaceId, TimestampUs};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::Viewport;
+use nativeview_tables::TestIdExt;
 
 use crate::session::WebAppSession;
 
@@ -32,7 +32,7 @@ fn session() -> WebAppSession {
     let mut session = WebAppSession::new(
         SurfaceId::ROOT,
         DioxusSurface::new(SurfaceId::ROOT, NestedCloseApp),
-        nve_web_html_web::register_web_html_systems,
+        nativeview_web_html_web::register_web_html_systems,
         WebBackend::new(),
         Viewport::default(),
     );

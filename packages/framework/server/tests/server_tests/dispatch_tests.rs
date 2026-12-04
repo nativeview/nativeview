@@ -8,12 +8,12 @@ use http::header::{
     COOKIE, LOCATION, ORIGIN, VARY,
 };
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
-use nve_rpc::{
+use nativeview_rpc::{
     call, CborCodec, CborLimits, Procedure, ReplyKind, RpcCodec, RpcError, RpcStatus, Tag64,
     CONTENT_TYPE_CBOR, CONTENT_TYPE_FORM_URLENCODED, ERROR_KIND_FORM_VALIDATION, HEADER_ERROR_KIND,
     HEADER_INVALIDATE, MAX_INVALIDATE_HEADER_TAGS,
 };
-use nve_server::{
+use nativeview_server::{
     parse_rpc_http_reply, protocol_error_response, AnonymousAuth, CorsPolicy, CsrfPolicy, Cx,
     DirectTransport, FormOutcome, FormRoute, RpcRegistry, RpcRegistryBuilder, Server, ServerConfig,
 };
@@ -51,7 +51,7 @@ fn server_handles_404_405_413_415_domain_ok_clamping_and_wildcard_invalidation()
         StatusCode::INTERNAL_SERVER_ERROR
     );
 
-    // Malformed `Nve-Invalidate` on HTTP 200 collapses to `invalidate_all = true` instead of
+    // Malformed `Nv-Invalidate` on HTTP 200 collapses to `invalidate_all = true` instead of
     // returning `TransportError` (so committed actions are never retried).
     let mut bad_inv_headers = HeaderMap::new();
     bad_inv_headers.insert(HEADER_INVALIDATE, HeaderValue::from_static("deadbeef"));
@@ -142,7 +142,7 @@ fn server_handles_404_405_413_415_domain_ok_clamping_and_wildcard_invalidation()
     );
 
     // 6. Action invalidating > 128 tags (via `invalidate_many`) AND explicit `cx.invalidate_all()`
-    //    both emit `Nve-Invalidate: *` -> `invalidate_all: true`.
+    //    both emit `Nv-Invalidate: *` -> `invalidate_all: true`.
     let bulk_count = (MAX_INVALIDATE_HEADER_TAGS as u64) + 20;
     let bulk_transport = DirectTransport::strict_http(server.clone())
         .with_bearer_token("native-token")
@@ -193,7 +193,7 @@ fn direct_transport_supports_trusted_ssr_and_strict_http_modes() {
     // DirectTransport succeeds on read-only Query without header spoofing, and blocks Action
     // unless `allow_trusted_actions(true)` is explicitly set!
     let ssr_transport = DirectTransport::new(server.clone())
-        .with_header(COOKIE, HeaderValue::from_static("nve_session=web-cookie"))
+        .with_header(COOKIE, HeaderValue::from_static("nv_session=web-cookie"))
         .with_header(
             http::header::HeaderName::from_static("sec-fetch-site"),
             HeaderValue::from_static("cross-site"),
@@ -223,12 +223,12 @@ fn direct_transport_supports_trusted_ssr_and_strict_http_modes() {
             &mut forged_body,
         )
         .unwrap();
-    let forged_err = block_on(nve_rpc::Transport::call_raw(
+    let forged_err = block_on(nativeview_rpc::Transport::call_raw(
         &ssr_transport,
-        nve_rpc::RawCall {
+        nativeview_rpc::RawCall {
             proc_id: Rename::ID,
             name: Rename::NAME,
-            effect: nve_rpc::Effect::Query,
+            effect: nativeview_rpc::Effect::Query,
             content_type: CONTENT_TYPE_CBOR,
             body: Bytes::from(forged_body),
         },
@@ -238,12 +238,12 @@ fn direct_transport_supports_trusted_ssr_and_strict_http_modes() {
 
     // Mismatched `content_type` on trusted DirectTransport MUST return 415 Unsupported Media Type
     // (parity with StrictHttp and HyperTransport).
-    let wrong_ct_reply = block_on(nve_rpc::Transport::call_raw(
+    let wrong_ct_reply = block_on(nativeview_rpc::Transport::call_raw(
         &ssr_transport,
-        nve_rpc::RawCall {
+        nativeview_rpc::RawCall {
             proc_id: Ping::ID,
             name: Ping::NAME,
-            effect: nve_rpc::Effect::Query,
+            effect: nativeview_rpc::Effect::Query,
             content_type: "application/json",
             body: Bytes::from_static(b"1"),
         },
@@ -272,7 +272,7 @@ fn direct_transport_supports_trusted_ssr_and_strict_http_modes() {
 
     // Strict HTTP mode enforces full CSRF rules and rejects the same cross-site cookie call with 403.
     let strict_transport = DirectTransport::strict_http(server.clone())
-        .with_header(COOKIE, HeaderValue::from_static("nve_session=web-cookie"))
+        .with_header(COOKIE, HeaderValue::from_static("nv_session=web-cookie"))
         .with_header(
             http::header::HeaderName::from_static("sec-fetch-site"),
             HeaderValue::from_static("cross-site"),
@@ -298,7 +298,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "https://app.example.com")
         .header("sec-fetch-site", "same-origin")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(b"id=7&title=Ship+Slice+1a"))
         .unwrap();
     let ok_resp = block_on(server.handle_request(ok_req));
@@ -306,7 +306,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
     assert_eq!(ok_resp.headers().get(LOCATION).unwrap(), "/issues/7");
     assert!(!ok_resp.headers().contains_key(HEADER_INVALIDATE));
 
-    // 2. 0-JS browser validation failure returns `422 text/plain` + `Nve-Error-Kind: form-validation`
+    // 2. 0-JS browser validation failure returns `422 text/plain` + `Nv-Error-Kind: form-validation`
     //    regardless of `Accept` (hydrated WASM & Native use local `FormDecode` + CBOR RPC).
     let browser_bad = Request::builder()
         .method(Method::POST)
@@ -314,7 +314,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .header(ACCEPT, "text/html,application/xhtml+xml")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "https://app.example.com")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(b"id=nope&title="))
         .unwrap();
     let browser_resp = block_on(server.handle_request(browser_bad));
@@ -339,7 +339,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .uri("/forms/rename")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "https://app.example.com")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(b"id=7&title=+++"))
         .unwrap();
     match block_on(server.execute_form_action(&rename_route, ssr_bad)) {
@@ -367,7 +367,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .uri("/forms/rename")
         .header(CONTENT_TYPE, "text/plain")
         .header(ORIGIN, "https://app.example.com")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(b"id=7&title=Smuggled"))
         .unwrap();
     assert_eq!(
@@ -380,7 +380,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .uri("/forms/rename")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "https://app.example.com")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(&[0xff, 0xfe]))
         .unwrap();
     assert_eq!(
@@ -394,7 +394,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .uri("/forms/rename")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "https://app.example.com")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from(too_many_fields))
         .unwrap();
     assert_eq!(
@@ -409,7 +409,7 @@ fn form_action_handles_0js_browser_and_enforces_limits() {
         .uri("/forms/bulk")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "https://app.example.com")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::new())
         .unwrap();
     match block_on(server.execute_form_action(&bulk_route, non_form_req)) {
@@ -457,7 +457,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
     );
     assert_eq!(
         resp.headers().get(ACCESS_CONTROL_EXPOSE_HEADERS).unwrap(),
-        "nve-error-kind, nve-invalidate"
+        "nv-error-kind, nv-invalidate"
     );
     assert_eq!(
         resp.headers().get(ACCESS_CONTROL_ALLOW_CREDENTIALS).unwrap(),
@@ -486,7 +486,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
         .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
         .header(ORIGIN, "http://localhost:8080")
         .header("sec-fetch-site", "cross-site")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from(body))
         .unwrap();
     let rpc_resp = block_on(server.handle_request(rpc_ok));
@@ -497,7 +497,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
     );
     assert_eq!(
         rpc_resp.headers().get(ACCESS_CONTROL_EXPOSE_HEADERS).unwrap(),
-        "nve-error-kind, nve-invalidate"
+        "nv-error-kind, nv-invalidate"
     );
 
     // 4. Auth failure (401) from allowed CORS origin STILL carries ACAO + Expose-Headers so
@@ -524,7 +524,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
         .header(ORIGIN, "http://localhost:8080")
         .header("sec-fetch-site", "cross-site")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(b"id=7&title=CSRF"))
         .unwrap();
     let cross_form_resp = block_on(server.handle_request(cross_form));
@@ -579,7 +579,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
         .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
         .header(ORIGIN, "http://localhost:8080")
         .header(ORIGIN, "http://localhost:8080")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from_static(&[0x01]))
         .unwrap();
     let dup_resp = block_on(server.handle_request(dup_origin));
@@ -619,7 +619,7 @@ fn opt_in_cors_policy_handles_preflight_rpc_errors_and_blocks_cross_site_forms()
         .uri("/rpc/demo.v1.Health/Ping")
         .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
         .header(ORIGIN, "http://localhost:8080")
-        .header(COOKIE, "nve_session=web-cookie")
+        .header(COOKIE, "nv_session=web-cookie")
         .body(Bytes::from(body2))
         .unwrap();
     let cookie_blocked_resp = block_on(bearer_cors_server.handle_request(cookie_blocked));

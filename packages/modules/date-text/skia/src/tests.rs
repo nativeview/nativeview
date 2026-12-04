@@ -1,10 +1,10 @@
 use super::*;
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
-use nve_date_text::DateTextMode;
-use nve_store::{ChangeSet, Rgba};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
+use nativeview_date_text::DateTextMode;
+use nativeview_store::{ChangeSet, Rgba};
 use skia_safe::Color;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn date_text_skia_paints_formatted_countdown_with_zero_allocs() {
@@ -23,7 +23,7 @@ fn date_text_skia_paints_formatted_countdown_with_zero_allocs() {
     let mut surf = CpuSkiaSurface::new_with_scale(80, 24, 1.0).expect("cpu surface");
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 80.0, 24.0, Rgba::WHITE);
-    let (painted, allocs) = nve_test_support::count_allocs(|| sys.paint(&store, n, &target));
+    let (painted, allocs) = nativeview_test_support::count_allocs(|| sys.paint(&store, n, &target));
     assert!(painted);
     assert_eq!(allocs, 0, "date-text Skia paint must be 0-alloc");
 
@@ -67,7 +67,7 @@ fn date_text_skia_honors_typography_watches_slot_and_untruncated_long_fallback()
     let mut surf = CpuSkiaSurface::new_with_scale(140, 28, 1.0).expect("cpu surface");
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 140.0, 28.0, Rgba::WHITE);
-    let (painted, allocs) = nve_test_support::count_allocs(|| sys.paint(&store, styled, &target));
+    let (painted, allocs) = nativeview_test_support::count_allocs(|| sys.paint(&store, styled, &target));
     assert!(painted);
     assert_eq!(allocs, 0);
     let mut buf = PixelBuffer::new(140, 28);
@@ -83,7 +83,7 @@ fn date_text_skia_honors_typography_watches_slot_and_untruncated_long_fallback()
     wide.canvas().clear(Color::BLACK);
     let wide_target = PluginCanvas::new(wide.canvas(), 800.0, 20.0, Rgba::WHITE);
     let (fb_painted, fb_allocs) =
-        nve_test_support::count_allocs(|| sys.paint(&store, long_fb_node, &wide_target));
+        nativeview_test_support::count_allocs(|| sys.paint(&store, long_fb_node, &wide_target));
     assert!(fb_painted);
     assert_eq!(fb_allocs, 0);
     let mut wide_buf = PixelBuffer::new(800, 20);

@@ -3,13 +3,13 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nve_abi::hash::HashMap;
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nve_text_input::{TextInputEvent, TextInputEventBufExt};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
 
-pub use nve_backend_web::IME_PROCESS_KEY_CODE;
+pub use nativeview_backend_web::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")]
-pub use nve_backend_web::{read_dom_control_value, write_dom_control_value};
+pub use nativeview_backend_web::{read_dom_control_value, write_dom_control_value};
 
 /// Tracks active CJK/dead-key IME composition state so `input` / `keydown` Enter commits do not
 /// prematurely trigger search/submit callbacks.

@@ -1,5 +1,5 @@
 //! `DioxusSurface` lifecycle over a single-owner [`NodeStore`], direct zero-copy
-//! `commit_to<B: StoreBackend>`, cross-boundary `NVE2` encoding (`render_nve2`), signal hydration,
+//! `commit_to<B: StoreBackend>`, cross-boundary `NV02` encoding (`render_nv02`), signal hydration,
 //! and surgical Tier-1 hot-patching.
 
 use std::cell::{Ref, RefCell, RefMut};
@@ -8,12 +8,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use dioxus_core::{ComponentFunction, Element, ScopeId, VirtualDom};
-use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, SurfaceId};
-use nve_engine::{BackendApplyStats, BackendError, HotPatchMsg, StoreBackend};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{Responsive, ResponsiveRules, ResponsiveRulesView};
+use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId};
+use nativeview_engine::{BackendApplyStats, BackendError, HotPatchMsg, StoreBackend};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{Responsive, ResponsiveRules, ResponsiveRulesView};
 
 use crate::direct_host::{provide_root_direct_host, DirectEventBus, DirectHostHandle};
 use crate::shared_atom::{provide_root_shared_atom_bridge, SharedAtomBridge};
@@ -28,7 +28,7 @@ use crate::traits::{
 };
 mod query;
 
-use crate::writer::NveMutationWriter;
+use crate::writer::NvMutationWriter;
 
 #[cfg(not(target_arch = "wasm32"))]
 struct FrameTimer(Instant);
@@ -59,12 +59,12 @@ impl FrameTimer {
 }
 
 /// Non-generic Dioxus-backed surface owning a single [`NodeStore`] and committing directly into
-/// any [`StoreBackend`] in-process (zero encode/decode, zero mirror tree) or encoding `NVE2`
+/// any [`StoreBackend`] in-process (zero encode/decode, zero mirror tree) or encoding `NV02`
 /// deltas for cross-boundary FFI/wire hosts.
 pub struct DioxusSurface {
     surface_id: SurfaceId,
     pub(crate) vdom: VirtualDom,
-    pub(crate) writer: NveMutationWriter,
+    pub(crate) writer: NvMutationWriter,
     pub(crate) event_slots: crate::events::EventSlots,
     /// Unconsumed close request of the last `dispatch_events` (see [`Self::take_close_request`]).
     pub(crate) close_request: bool,
@@ -84,7 +84,7 @@ pub struct DioxusSurface {
 
 impl Drop for DioxusSurface {
     fn drop(&mut self) {
-        // Clear `NveDirectHostEnv`, pending `LocalAsyncTable` continuations, event subscriber
+        // Clear `NvDirectHostEnv`, pending `LocalAsyncTable` continuations, event subscriber
         // closures, and `SharedAtom` signal slots inside `ScopeId::ROOT` strictly BEFORE `self.vdom`
         // drops so Signal-touching teardown never panics with `NoCurrentRuntime` and no `.dylib`
         // closure survives `dlclose`.
@@ -118,7 +118,7 @@ impl DioxusSurface {
         Self {
             surface_id,
             vdom,
-            writer: NveMutationWriter::new(surface_id),
+            writer: NvMutationWriter::new(surface_id),
             event_slots: crate::events::EventSlots::new(),
             close_request: false,
             unconsumed_key: false,
@@ -219,19 +219,19 @@ impl DioxusSurface {
         &self.direct_events
     }
 
-    /// Binds or clears `NVE_IFACE_HOST = 5` callbacks so cross-surface [`crate::SharedAtom`]
+    /// Binds or clears `NV_IFACE_HOST = 5` callbacks so cross-surface [`crate::SharedAtom`]
     /// wakes route through `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` in `cdylib` deployments.
-    pub fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    pub fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.shared_atoms.set_host_callbacks(callbacks);
     }
 
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) inside `ScopeId::ROOT`.
+    /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` (`NvDirectHostEnv`) inside `ScopeId::ROOT`.
     ///
     /// On unbind (`None`) or rebind to a different host generation, clears `env`, cancels the
     /// previous env's in-flight slab slots on that previous env, drops pending `LocalAsyncTable`
     /// continuations, and clears stale retained snapshots. Returns `true` when the active host
     /// environment actually changed (idempotent re-binds of an identical env return `false`).
-    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+    pub fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool {
         let direct_host = self.direct_host.clone();
         let direct_events = self.direct_events.clone();
         let unbinding = env.is_none();
@@ -245,7 +245,7 @@ impl DioxusSurface {
         })
     }
 
-    /// Dispatches one completed Direct-FFI async continuation (`NVE_IFACE_DIRECT_HOST = 6`) inside
+    /// Dispatches one completed Direct-FFI async continuation (`NV_IFACE_DIRECT_HOST = 6`) inside
     /// `ScopeId::ROOT` so Signal-writing continuations never panic with `NoCurrentRuntime`.
     pub fn dispatch_direct_completion(
         &mut self,
@@ -258,10 +258,10 @@ impl DioxusSurface {
             .in_scope(ScopeId::ROOT, || direct_host.complete_in_root_scope(local_req_id, status, payload))
     }
 
-    /// Dispatches one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`) through the root
+    /// Dispatches one Direct-FFI push event (`NV_IFACE_DIRECT_HOST = 6`) through the root
     /// [`DirectEventBus`] inside `ScopeId::ROOT`.
     ///
-    /// Retained events (`NVE_DIRECT_EVENT_FLAG_RETAINED`) update the retained snapshot in place
+    /// Retained events (`NV_DIRECT_EVENT_FLAG_RETAINED`) update the retained snapshot in place
     /// so components mounting on tick 0 immediately receive them on subscribe; non-retained events
     /// are delivered strictly to active subscribers with zero heap allocations in steady state.
     pub fn dispatch_direct_event(
@@ -278,8 +278,8 @@ impl DioxusSurface {
     }
 
     /// Copies live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, bound
-    /// `NveDirectHostEnv`, and retained Direct-FFI event snapshots) from `prev` onto this surface
-    /// when an `NveApp` rebuilds its `DioxusSurface` (e.g. on route/prop changes or state restore).
+    /// `NvDirectHostEnv`, and retained Direct-FFI event snapshots) from `prev` onto this surface
+    /// when an `NvApp` rebuilds its `DioxusSurface` (e.g. on route/prop changes or state restore).
     pub fn inherit_host_state_from(&self, prev: &Self) {
         self.traits
             .set::<KeyboardInsets>(prev.traits.peek::<KeyboardInsets>());
@@ -295,7 +295,7 @@ impl DioxusSurface {
     /// without blocking, registering `waker` if no work is immediately ready.
     ///
     /// Returns `true` when one or more scopes became dirty and a subsequent `commit_to` /
-    /// `render_nve2` should run. Hosts should re-call `poll_work` after flushing so newly
+    /// `render_nv02` should run. Hosts should re-call `poll_work` after flushing so newly
     /// spawned futures are polled and `waker` stays armed on the scheduler channel.
     /// Borrows this surface's cross-surface [`SharedAtomBridge`].
     #[inline]
@@ -324,7 +324,7 @@ impl DioxusSurface {
 
     /// Awaits the next dirty scope or completed async task on the underlying `VirtualDom`.
     ///
-    /// Used by streaming SSR executors (`nve-ssr`) inside a cancellation-safe `select!` loop
+    /// Used by streaming SSR executors (`nativeview-ssr`) inside a cancellation-safe `select!` loop
     /// paired with [`Self::commit_to`] so mutations are streamed out as suspense boundaries
     /// resolve.
     pub async fn wait_for_work(&mut self) {
@@ -393,7 +393,7 @@ impl DioxusSurface {
     }
 
     /// Encodes all signals registered on this surface (preserving any unconsumed pre-mount
-    /// hydration entries if called before initial mount) into a binary `NVE_SIG1` archive inside
+    /// hydration entries if called before initial mount) into a binary `NV_SIG1` archive inside
     /// `ScopeId::ROOT` so live `dioxus_signals::Signal<T>` readers never panic with `NoCurrentRuntime`.
     pub fn snapshot_signals(&self) -> Result<Vec<u8>, SignalArchiveError> {
         let registry = Rc::clone(&self.signal_registry);
@@ -402,7 +402,7 @@ impl DioxusSurface {
         })
     }
 
-    /// Hydrates registered signals on this surface from a binary `NVE_SIG1` archive inside
+    /// Hydrates registered signals on this surface from a binary `NV_SIG1` archive inside
     /// `ScopeId::ROOT` so live `dioxus_signals::Signal<T>` writers never panic with `NoCurrentRuntime`.
     ///
     /// Unregistered slots are cached in `SignalRegistry`'s pre-mount hydration snapshot until the
@@ -437,7 +437,7 @@ impl DioxusSurface {
             // fallback). Deeper cascades (a boundary's `on_error` re-rendering an ancestor that
             // throws into another boundary) settle in the drive loop, before anything is painted
             // or streamed: host pumps (`poll_work` -> commit, `MAX_PUMPS` per tick) and
-            // `nve-ssr`'s `flush_ssr_until_quiescent`. More passes here would not be safe: every
+            // `nativeview-ssr`'s `flush_ssr_until_quiescent`. More passes here would not be safe: every
             // pass also polls already-woken tasks, so a render-chained async burst (render wakes
             // a task, the task dirties the scope) would advance once per pass and defeat the
             // host's `MAX_PUMPS` paint yield; edit counts cannot tell the two apart (a re-render
@@ -476,9 +476,9 @@ impl DioxusSurface {
         Ok((reconcile_us, stats))
     }
 
-    /// Reconciles the `VirtualDom` and encodes the incremental `NVE2` delta frame into `out`.
+    /// Reconciles the `VirtualDom` and encodes the incremental `NV02` delta frame into `out`.
     /// Returns `(reconcile_us, encode_us)`.
-    pub fn render_nve2(&mut self, frame_id: FrameId, out: &mut Vec<u8>) -> (u64, u64) {
+    pub fn render_nv02(&mut self, frame_id: FrameId, out: &mut Vec<u8>) -> (u64, u64) {
         let reconcile_us = self.reconcile(frame_id);
         let t_enc = FrameTimer::start();
         out.clear();
@@ -487,9 +487,9 @@ impl DioxusSurface {
         (reconcile_us, t_enc.elapsed_us())
     }
 
-    /// Reconciles the `VirtualDom` and returns a borrowed `NVE2` delta slice valid until the next
-    /// frame (used by cross-boundary FFI `dlopen` / `nve-wire` hosts).
-    pub fn render_nve2_slice(&mut self, frame_id: FrameId) -> &[u8] {
+    /// Reconciles the `VirtualDom` and returns a borrowed `NV02` delta slice valid until the next
+    /// frame (used by cross-boundary FFI `dlopen` / `nativeview-wire` hosts).
+    pub fn render_nv02_slice(&mut self, frame_id: FrameId) -> &[u8] {
         let _ = self.reconcile(frame_id);
         self.wire_buf.clear();
         self.wire_encoder.encode(
@@ -500,7 +500,7 @@ impl DioxusSurface {
         &self.wire_buf
     }
 
-    /// Resets the `NVE2` encoder session so the next frame re-declares all tables.
+    /// Resets the `NV02` encoder session so the next frame re-declares all tables.
     pub fn reset_wire_encoder(&mut self) {
         self.wire_encoder.reset();
     }

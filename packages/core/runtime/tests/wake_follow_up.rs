@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nve_tables::tables::Visual;
-use nve_runtime::{FrameTickHook, RuntimeBuilder};
-use nve_store::{NodeId, Rgba, Transaction};
+use nativeview_tables::tables::Visual;
+use nv_runtime::{FrameTickHook, RuntimeBuilder};
+use nativeview_store::{NodeId, Rgba, Transaction};
 
 /// Script per tick: `Some(true)` requests a refresh, `Some(false)` writes a store change without
 /// requesting, `None` idles.

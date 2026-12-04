@@ -1,16 +1,16 @@
-/// Thin platform-channel [FilePickerDelegate] bridging `MethodChannel('dev.nve.filesystem')`.
+/// Thin platform-channel [FilePickerDelegate] bridging `MethodChannel('io.github.nativeview.filesystem')`.
 library;
 
 import 'package:flutter/services.dart' as services;
-import 'package:nve_filesystem_dart/nve_filesystem_dart.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'common.dart';
 
-/// Platform-channel [FilePickerDelegate] invoking `MethodChannel('dev.nve.filesystem')`.
+/// Platform-channel [FilePickerDelegate] invoking `MethodChannel('io.github.nativeview.filesystem')`.
 ///
 /// Maps `MissingPluginException` / `UNSUPPORTED` -> [ModStatus.unsupported], `null` / empty /
-/// `CANCELLED` -> `null` (translated by [DartFilesystemHost] per `filesystem.nve.rs` to
+/// `CANCELLED` -> `null` (translated by [DartFilesystemHost] per `filesystem.nv.rs` to
 /// `Ok(vec![])` for `pickFiles` and `Ok(None)` / `ModStatus.okNone` for `saveFile`), and
 /// `PERMISSION_DENIED` -> [ModStatus.permissionDenied]. Never fakes picker success.
 final class MethodChannelFilePickerDelegate implements FilePickerDelegate {
@@ -19,7 +19,7 @@ final class MethodChannelFilePickerDelegate implements FilePickerDelegate {
     this.onAsyncError,
   }) : channel = channel ?? defaultChannel;
 
-  static const services.MethodChannel defaultChannel = services.MethodChannel('dev.nve.filesystem');
+  static const services.MethodChannel defaultChannel = services.MethodChannel('io.github.nativeview.filesystem');
 
   final services.MethodChannel channel;
   final DirectAdapterAsyncErrorHandler? onAsyncError;

@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_progress_apple LANGUAGES C CXX OBJC OBJCXX)
+project(nv_progress_apple LANGUAGES C CXX OBJC OBJCXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_apple_view_module(
+nv_define_apple_view_module(
   NAME progress
   SOURCES
-    NveAppleProgressPlugin.mm
+    NvAppleProgressPlugin.mm
   FRAMEWORKS CoreGraphics QuartzCore
 )

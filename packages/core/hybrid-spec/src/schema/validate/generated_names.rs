@@ -8,7 +8,7 @@ use crate::naming::to_pascal_case;
 use crate::schema::{HybridFileSpec, PodOptionScope};
 
 /// The type namespaces generated names live in. C, C++, Swift (which imports the C header), and
-/// Dart share the C spellings; Rust never spells `NveHybrid<Name>` but has its own carriers.
+/// Dart share the C spellings; Rust never spells `NvHybrid<Name>` but has its own carriers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Scope {
     CFamily,
@@ -42,20 +42,20 @@ impl Registry {
 
 /// Checks every generated type name of every target against every other:
 /// - user aliases, enums, and structs: verbatim `Name` everywhere; enums and structs also the C
-///   type `NveHybrid<Name>` (C, Swift, Dart FFI), and structs the Rust carrier `NveHybridRaw<Name>`;
+///   type `NvHybrid<Name>` (C, Swift, Dart FFI), and structs the Rust carrier `NvHybridRaw<Name>`;
 /// - modules / views: `Hybrid<P>Spec`, `<P>Client` (C++), `<P>HybridClient` (Swift, Kotlin, Dart,
-///   TS), `<P>Hybrid` (Rust trait), `<P>WasmExports` (TS), `NveHybrid<P>VTable`; views also
+///   TS), `<P>Hybrid` (Rust trait), `<P>WasmExports` (TS), `NvHybrid<P>VTable`; views also
 ///   `<P>Props` and `<P><Event>Event`;
-/// - C options `NveHybridOpt<Suffix>` (one inner type per suffix), the file's `<Stem>HybridFile` (Swift) and
-///   `<Stem>HybridSchema` (Kotlin), and the runtime's `NveHybridStatus` / `NveHybridOwnedBytes`
-///   (everywhere) / `NveHybridValue` (Rust).
+/// - C options `NvHybridOpt<Suffix>` (one inner type per suffix), the file's `<Stem>HybridFile` (Swift) and
+///   `<Stem>HybridSchema` (Kotlin), and the runtime's `NvHybridStatus` / `NvHybridOwnedBytes`
+///   (everywhere) / `NvHybridValue` (Rust).
 pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(), SpecError> {
     let mut names = Registry(BTreeMap::new());
     let runtime = "the hybrid runtime";
-    names.claim(EVERY_SCOPE, "NveHybridStatus", runtime)?;
-    names.claim(EVERY_SCOPE, "NveModStatus", runtime)?;
-    names.claim(EVERY_SCOPE, "NveHybridOwnedBytes", runtime)?;
-    names.claim(&[Scope::Rust], "NveHybridValue", runtime)?;
+    names.claim(EVERY_SCOPE, "NvHybridStatus", runtime)?;
+    names.claim(EVERY_SCOPE, "NvModStatus", runtime)?;
+    names.claim(EVERY_SCOPE, "NvHybridOwnedBytes", runtime)?;
+    names.claim(&[Scope::Rust], "NvHybridValue", runtime)?;
     let stem = spec.stem_pascal();
     names.claim(EVERY_SCOPE, &format!("{stem}HybridFile"), "the spec file")?;
     names.claim(EVERY_SCOPE, &format!("{stem}HybridSchema"), "the spec file")?;
@@ -65,13 +65,13 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
     for e in &spec.enums {
         let origin = format!("enum '{}'", e.name);
         names.claim(EVERY_SCOPE, &e.name, &origin)?;
-        names.claim(&[Scope::CFamily], &format!("NveHybrid{}", e.name), &origin)?;
+        names.claim(&[Scope::CFamily], &format!("NvHybrid{}", e.name), &origin)?;
     }
     for s in &spec.structs {
         let origin = format!("struct '{}'", s.name);
         names.claim(EVERY_SCOPE, &s.name, &origin)?;
-        names.claim(&[Scope::CFamily], &format!("NveHybrid{}", s.name), &origin)?;
-        names.claim(&[Scope::Rust], &format!("NveHybridRaw{}", s.name), &origin)?;
+        names.claim(&[Scope::CFamily], &format!("NvHybrid{}", s.name), &origin)?;
+        names.claim(&[Scope::Rust], &format!("NvHybridRaw{}", s.name), &origin)?;
     }
     for m in &spec.modules {
         let origin = format!("module '{}'", m.name);
@@ -100,7 +100,7 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
             "{}HybridClient",
             "{}Hybrid",
             "{}WasmExports",
-            "NveHybrid{}VTable",
+            "NvHybrid{}VTable",
         ] {
             names.claim(EVERY_SCOPE, &pattern.replace("{}", &pascal), &origin)?;
         }
@@ -116,10 +116,10 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
         }
     }
     // Every use, not one per suffix: `Option<u32>` and `Option<U32>` (struct `U32`) would share
-    // `NveHybridOpt<U32>` with two layouts.
+    // `NvHybridOpt<U32>` with two layouts.
     for (suffix, inner) in spec.pod_option_uses(PodOptionScope::WithCFunctions) {
         let origin = format!("the C option of `{}`", inner.canonical_signature());
-        names.claim(EVERY_SCOPE, &format!("NveHybridOpt{suffix}"), &origin)?;
+        names.claim(EVERY_SCOPE, &format!("NvHybridOpt{suffix}"), &origin)?;
     }
     Ok(())
 }

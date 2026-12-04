@@ -1,4 +1,4 @@
-// macOS hit-testing over the real `libnve_runtime` (CSS semantics):
+// macOS hit-testing over the real `libnv_runtime` (CSS semantics):
 // - a `display: contents` wrapper around the whole app (as `ShortcutProvider`) gets no `NSView`, so
 //   no 0x0 view swallows the UI: `-hitTest:` lands on the pressable view and a synthetic click
 //   through `-[NSWindow sendEvent:]` on an inactive window reaches the press path; a label keeps
@@ -8,10 +8,10 @@
 //   hits the parent, and the same child under `overflow: hidden` is clipped from hit-testing.
 #import <AppKit/AppKit.h>
 
-#import "NveAppleComponentHost.h"
-#import "RCTNveMacComponentView.h"
+#import "NvAppleComponentHost.h"
+#import "RCTNvMacComponentView.h"
 
-#include <nve/host/nve2_writer.hpp>
+#include <nv/host/nv02_writer.hpp>
 
 #include <cstdio>
 #include <vector>
@@ -26,11 +26,11 @@ static int g_failures = 0;
   } while (0)
 
 /// Records the presses the native click recognizers hand to the runtime.
-@interface NveRecordingMacView : RCTNveMacComponentView
+@interface NvRecordingMacView : RCTNvMacComponentView
 @property (nonatomic) std::vector<uint32_t> presses;
 @end
 
-@implementation NveRecordingMacView
+@implementation NvRecordingMacView
 - (void)simulatePressOnNodeId:(uint32_t)nodeId atPoint:(CGPoint)point {
   _presses.push_back(nodeId);
   [super simulatePressOnNodeId:nodeId atPoint:point];
@@ -39,26 +39,26 @@ static int g_failures = 0;
 
 namespace {
 
-using nve::host::length_points;
-using nve::host::Nve2Writer;
+using nv::host::length_points;
+using nv::host::Nv02Writer;
 
 // ROOT(1) -> wrapper(2, display: contents) -> [panel(3) 200x100 padding 10 -> button(4) 80x30
 // pressable -> label(5) "Go"; parent(6) 50x50 -> child(7) 40x40 margin-left 60, pressable].
 constexpr uint32_t kRoot = 1u, kWrapper = 2u, kPanel = 3u, kButton = 4u, kLabel = 5u, kParent = 6u, kChild = 7u;
 
-void size(Nve2Writer &w, uint32_t node, float width, float height) {
-  CHECK(w.set(node, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(width)));
-  CHECK(w.set(node, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(height)));
+void size(Nv02Writer &w, uint32_t node, float width, float height) {
+  CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(width)));
+  CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(height)));
 }
 
-void pressable(Nve2Writer &w, uint32_t node) {
-  CHECK(w.set_events(node, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD,
-                     NVE_INTERACTION_EVENT_SET_PRESS));
+void pressable(Nv02Writer &w, uint32_t node) {
+  CHECK(w.set_events(node, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+                     NV_INTERACTION_EVENT_SET_PRESS));
 }
 
-bool submit(NveAppleComponentHost *host, Nve2Writer &w, uint64_t &frame) {
+bool submit(NvAppleComponentHost *host, Nv02Writer &w, uint64_t &frame) {
   const std::span<const uint8_t> bytes = w.finish(++frame);
-  return [host submitNve2Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]];
+  return [host submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]];
 }
 
 /// `-hitTest:` of the window's content at `p` (root-view coordinates).
@@ -86,8 +86,8 @@ bool no_empty_wrappers(NSView *view) {
 }
 
 void test_contents_wrapper_and_overflow_hit_testing() {
-  NveRecordingMacView *root = [[NveRecordingMacView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-  NveAppleComponentHost *host = root.nveHost;
+  NvRecordingMacView *root = [[NvRecordingMacView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+  NvAppleComponentHost *host = root.nvHost;
   CHECK(host != nil);
   if (host == nil) return;
   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
@@ -100,7 +100,7 @@ void test_contents_wrapper_and_overflow_hit_testing() {
   [window orderFrontRegardless];
   [host updateSurfaceWidth:400.0f height:300.0f scaleFactor:2.0f];
 
-  Nve2Writer w;
+  Nv02Writer w;
   uint64_t frame = 0u;
   for (uint32_t id = kRoot; id <= kChild; ++id) w.create(id);
   w.set_children(kRoot, std::vector<uint32_t>{kWrapper});
@@ -108,17 +108,17 @@ void test_contents_wrapper_and_overflow_hit_testing() {
   w.set_children(kPanel, std::vector<uint32_t>{kButton});
   w.set_children(kButton, std::vector<uint32_t>{kLabel});
   w.set_children(kParent, std::vector<uint32_t>{kChild});
-  CHECK(w.set(kWrapper, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_CONTENTS));
+  CHECK(w.set(kWrapper, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_CONTENTS));
   size(w, kPanel, 200.0f, 100.0f);
-  for (const NveFieldSpec f : {NVE_TABLE_LAYOUT_PADDING_LEFT, NVE_TABLE_LAYOUT_PADDING_TOP}) {
-    CHECK(w.set(kPanel, NVE_TABLE_LAYOUT_DESC, f, length_points(10.0f)));
+  for (const NvFieldSpec f : {NV_TABLE_LAYOUT_PADDING_LEFT, NV_TABLE_LAYOUT_PADDING_TOP}) {
+    CHECK(w.set(kPanel, NV_TABLE_LAYOUT_DESC, f, length_points(10.0f)));
   }
   size(w, kButton, 80.0f, 30.0f);
   pressable(w, kButton);
-  CHECK(w.set_str(kLabel, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "Go"));
+  CHECK(w.set_str(kLabel, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Go"));
   size(w, kParent, 50.0f, 50.0f);
   size(w, kChild, 40.0f, 40.0f);
-  CHECK(w.set(kChild, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_MARGIN_LEFT, length_points(60.0f)));
+  CHECK(w.set(kChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_MARGIN_LEFT, length_points(60.0f)));
   pressable(w, kChild);
   CHECK(submit(host, w, frame));
 
@@ -153,8 +153,8 @@ void test_contents_wrapper_and_overflow_hit_testing() {
   CHECK(root.presses == (std::vector<uint32_t>{kButton, kChild}));
 
   // `overflow: hidden` clips the child from both painting and hit-testing.
-  CHECK(w.set(kParent, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN));
-  CHECK(w.set(kParent, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_HIDDEN));
+  CHECK(w.set(kParent, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_HIDDEN));
+  CHECK(w.set(kParent, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_HIDDEN));
   CHECK(submit(host, w, frame));
   CHECK(parent.layer.masksToBounds);
   CHECK([host nodeIdForNativeView:hit(root, NSMakePoint(80, 120))] == 0u);
@@ -163,21 +163,21 @@ void test_contents_wrapper_and_overflow_hit_testing() {
   CHECK(root.presses.size() == 2u);
 
   // A radius alone does not clip (CSS): back to `visible` with a rounded parent.
-  CHECK(w.set(kParent, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_VISIBLE));
-  CHECK(w.set(kParent, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_VISIBLE));
-  CHECK(w.set_f32(kParent, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_RADIUS, 8.0f));
+  CHECK(w.set(kParent, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_VISIBLE));
+  CHECK(w.set(kParent, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_VISIBLE));
+  CHECK(w.set_f32(kParent, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 8.0f));
   CHECK(submit(host, w, frame));
   CHECK(!parent.layer.masksToBounds && parent.layer.cornerRadius == 8.0);
   CHECK(hit(root, NSMakePoint(80, 120)) == child);
 
   // The wrapper gains a box (a view holding panel and parent), then loses it again.
-  CHECK(w.set(kWrapper, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_FLEX));
+  CHECK(w.set(kWrapper, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_FLEX));
   size(w, kWrapper, 400.0f, 300.0f);
   CHECK(submit(host, w, frame));
   NSView *wrapper = [root nativeViewForNodeId:kWrapper];
   CHECK(wrapper != nil && wrapper.superview == content && panel.superview == wrapper && parent.superview == wrapper);
   CHECK(hit(root, NSMakePoint(50, 25)) == button && hit(root, NSMakePoint(80, 120)) == child);
-  CHECK(w.set(kWrapper, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_CONTENTS));
+  CHECK(w.set(kWrapper, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_CONTENTS));
   CHECK(submit(host, w, frame));
   CHECK([root nativeViewForNodeId:kWrapper] == nil && wrapper.superview == nil);
   CHECK(panel.superview == content && parent.superview == content && no_empty_wrappers(root));

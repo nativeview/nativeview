@@ -4,9 +4,9 @@
 //! scene for `SurfaceRuntime` hosts, live Skia visual rects in the desktop shell, DOM rects on
 //! the Web); events that already carry a norm are left untouched.
 
-use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, LayoutEvent, NodeId};
-use nve_store::NodeStore;
-use nve_tables::tables::{Interaction, Layout, PointerCaptureMode};
+use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, LayoutEvent, NodeId};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{Interaction, Layout, PointerCaptureMode};
 
 use super::PointerGeometry;
 
@@ -46,12 +46,12 @@ pub fn local_norm<G: PointerGeometry + ?Sized>(
     y: f32,
 ) -> Option<(f32, f32)> {
     let r = geometry.local_rect(owner)?;
-    nve_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
+    nativeview_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
 }
 
 /// Whether any pointer event of `events` still lacks a norm (callers copy a borrowed batch only
 /// then).
-pub fn needs_pointer_norms(events: nve_abi::ValidatedEvents<'_>) -> bool {
+pub fn needs_pointer_norms(events: nativeview_abi::ValidatedEvents<'_>) -> bool {
     events.iter().any(|ev| {
         ev.interaction().is_some_and(carries_position)
             && !ev.flags().contains(EventFlags::TARGET_LOCAL_NORM)
@@ -91,7 +91,7 @@ pub fn annotate_pointer_norms<G: PointerGeometry + ?Sized>(
         let (surface, ts, x, y) = (ev.surface(), ev.timestamp(), ev.x(), ev.y());
         if let Some(r) = geometry.local_rect(owner) {
             if needs_norm
-                && let Some((nx, ny)) = nve_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
+                && let Some((nx, ny)) = nativeview_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
             {
                 events.set_target_local_norm(index, nx, ny);
             }

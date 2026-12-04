@@ -262,7 +262,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::time::{Duration, Instant};
 
-    use nve_resources::external_frame::FrameBackpressureGate;
+    use nativeview_resources::external_frame::FrameBackpressureGate;
 
     use super::*;
 
@@ -312,7 +312,7 @@ mod tests {
         let finished = Arc::new(AtomicBool::new(false));
 
         let mut worker = AsyncRetirementWorker::spawn(
-            "nve-retire-test",
+            "nv-retire-test",
             MockDriver {
                 signaled: Arc::clone(&signaled),
                 fail_lost: Arc::clone(&fail_lost),
@@ -363,7 +363,7 @@ mod tests {
         let woke_cb = Arc::clone(&woke);
 
         let mut worker = AsyncRetirementWorker::spawn(
-            "nve-retire-loss-test",
+            "nv-retire-loss-test",
             MockDriver {
                 signaled: Arc::clone(&signaled),
                 fail_lost: Arc::clone(&fail_lost),

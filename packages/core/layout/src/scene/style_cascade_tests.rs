@@ -1,13 +1,13 @@
 //! Crate-internal guards of the one style cascade: `stacking_style` agrees with `effective_box`,
 //! hit-test plans key on the responsive epoch, and scroll anchoring reads cascaded position.
 
-use nve_abi::InteractionEvent;
-use nve_engine::Viewport;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_abi::InteractionEvent;
+use nativeview_engine::Viewport;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     ContainerType, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
     Responsive, ResponsiveRules, Scroll, StateRules, core_realization_order,
 };
@@ -23,8 +23,8 @@ fn vp(width: f32) -> Viewport {
     }
 }
 
-fn set<V: nve_store::ScalarField>(
-    prop: nve_store::Prop<Layout, V>,
+fn set<V: nativeview_store::ScalarField>(
+    prop: nativeview_store::Prop<Layout, V>,
     value: V,
 ) -> RowPatch {
     let mut p = RowPatch::new();
@@ -162,7 +162,7 @@ fn hit_test_plan_key_changes_only_with_responsive_resolution() {
 fn scroll_anchor_skips_a_box_a_media_rule_takes_out_of_flow() {
     let (store, mut scene, (scroller, positioned, in_flow)) = scene_with(800.0, |tx| {
         let scroller = sized(tx, 100.0, 100.0);
-        tx.edit::<Layout>(scroller).flex_direction(nve_tables::tables::FlexDirection::Column);
+        tx.edit::<Layout>(scroller).flex_direction(nativeview_tables::tables::FlexDirection::Column);
         tx.edit::<Scroll>(scroller);
         let spacer = sized(tx, 100.0, 60.0);
         let positioned = sized(tx, 100.0, 40.0);

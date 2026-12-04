@@ -4,8 +4,8 @@
 //! guaranteeing every `Accessibility` column has symmetric set and `AttributeValue::None` clear
 //! handling.
 
-use nve_store::NodeId;
-use nve_tables::tables::{
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
     AriaRole, AriaTriState,
 };

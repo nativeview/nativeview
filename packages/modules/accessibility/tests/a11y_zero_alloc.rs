@@ -5,13 +5,13 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, AriaRole, Visual};
+use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, Visual};
 
-use nve_test_support::{AllocStats, measure_process_allocs};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{AllocStats, measure_process_allocs};
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

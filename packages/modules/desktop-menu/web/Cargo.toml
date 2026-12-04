@@ -1,14 +1,14 @@
 [package]
-name = "nve-desktop-menu-web"
+name = "nativeview-desktop-menu-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Pure-WASM browser leaf for nve-desktop-menu honestly advertising all-false OS menu/tray capabilities and re-exporting zero-alloc accelerator matching for Web fallback menus"
+description = "Pure-WASM browser leaf for nativeview-desktop-menu honestly advertising all-false OS menu/tray capabilities and re-exporting zero-alloc accelerator matching for Web fallback menus"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-desktop-menu = { workspace = true }
-nve-host-services = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-desktop-menu = { workspace = true }
+nativeview-host-services = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

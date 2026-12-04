@@ -11,26 +11,26 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_abi::{
-        EventBatchBuf, EventFlags, EventSet, FrameId, InteractionEvent, NVE_POINTER_TYPE_MOUSE,
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, EventSet, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE,
         SurfaceId, TimestampUs, ValidatedEvents,
     };
-    use nve_engine::{AppFrame, RuntimeApp, Viewport};
-    use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-    use nve_store::wire::WireEncoder;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{
+    use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
+    use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+    use nativeview_store::wire::WireEncoder;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
         Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode,
         register_core_tables,
     };
-    use nve_test_support::count_allocs;
+    use nativeview_test_support::count_allocs;
 
     const TRACK: NodeId = NodeId::new(2, 0);
     const THUMB: NodeId = NodeId::new(3, 0);
@@ -123,7 +123,7 @@ mod native {
         for i in 0..64 {
             moves.push_pointer_ex(
                 SurfaceId::ROOT, THUMB, ts, InteractionEvent::PointerMove, i as f32 * 3.0, 20.0, 1, 1,
-                NVE_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
+                NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
             );
         }
         case(c, &mut rt, "pointer_moves_64", &moves);

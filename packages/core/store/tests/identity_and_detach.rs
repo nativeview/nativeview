@@ -1,8 +1,8 @@
 //! Store identity (`NodeStore::instance_id`) and the change records of still-live children that
 //! leave their parent.
 
-use nve_abi::table::effect;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_abi::table::effect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 fn effects_of(c: &ChangeSet, id: NodeId) -> Option<u8> {
     c.touched.iter().position(|&t| t == id).map(|i| c.effects[i])

@@ -3,12 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_svg_flutter/nve_svg_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 
-/// `nve.svg` on Flutter: the shared cross-host fixture (`packages/modules/svg/tests/fixtures`)
-/// painted through `dart:ui` paths, standalone and through [NveSvgTablePainter].
+/// `nv.svg` on Flutter: the shared cross-host fixture (`packages/modules/svg/tests/fixtures`)
+/// painted through `dart:ui` paths, standalone and through [NvSvgTablePainter].
 const String _fixtures = '../tests/fixtures';
 
 Uint8List _picture() => File('$_fixtures/native_paint.svgpic').readAsBytesSync();
@@ -70,7 +70,7 @@ Uint8List _svgBytes(int opCount, double vw, double vh, void Function(void Functi
   return w.toBytes();
 }
 
-NveSceneTree _svgScene({
+NvSceneTree _svgScene({
   required int resourceId,
   int? tint,
   double borderRadius = 0.0,
@@ -102,15 +102,15 @@ void main() {
     final bytes = _picture();
     var drawn = false;
     final square = await rasterize(
-        100, 100, (c) => drawn = NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
+        100, 100, (c) => drawn = NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
     expect(drawn, isTrue);
     _check(square, 100, 'flutter 100x100');
     final wide = await rasterize(
-        200, 100, (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 200, 100), bytes));
+        200, 100, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 200, 100), bytes));
     _check(wide, 200, 'flutter 200x100', offsetX: 50);
     expect(pixelAt(wide, 200, 20, 20).$4, 0, reason: 'letterbox stays empty');
     final doubled = await rasterize(
-        200, 200, (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 200, 200), bytes));
+        200, 200, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 200, 200), bytes));
     final stroke = pixelAt(doubled, 200, 50, 117);
     expect((stroke.$1, stroke.$2, stroke.$3), (0, 0, 0));
     expect((stroke.$4 - 153).abs(), lessThanOrEqualTo(3));
@@ -119,25 +119,25 @@ void main() {
 
   test('tint reaches only currentColor paints, keeping their opacity', () async {
     final px = await rasterize(100, 100,
-        (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), _picture(), tint: _fixtureTint()));
+        (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), _picture(), tint: _fixtureTint()));
     _check(px, 100, 'flutter tint', tinted: true);
   });
 
   test('implicit figures start at the current point; a bare Close paints nothing', () async {
     final bytes = _svgBytes(8, 10.0, 10.0, (u32, f32) {
-      u32(NveSvgPicture.opLineTo); f32(10); f32(0);
-      u32(NveSvgPicture.opLineTo); f32(10); f32(10);
-      u32(NveSvgPicture.opClose);
-      u32(NveSvgPicture.opLineTo); f32(10); f32(10);
-      u32(NveSvgPicture.opLineTo); f32(0); f32(10);
-      u32(NveSvgPicture.opPaintPath); u32(nveSvgPaintFill); u32(0xFF0000FF); u32(0); f32(0);
-      u32(NveSvgPicture.opClose);
-      u32(NveSvgPicture.opPaintPath); u32(nveSvgPaintFill); u32(0xFF00FF00); u32(0); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(10);
+      u32(NvSvgPicture.opClose);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(10);
+      u32(NvSvgPicture.opLineTo); f32(0); f32(10);
+      u32(NvSvgPicture.opPaintPath); u32(nvSvgPaintFill); u32(0xFF0000FF); u32(0); f32(0);
+      u32(NvSvgPicture.opClose);
+      u32(NvSvgPicture.opPaintPath); u32(nvSvgPaintFill); u32(0xFF00FF00); u32(0); f32(0);
     });
-    expect(NveSvgPicture.validate(bytes), isNull);
+    expect(NvSvgPicture.validate(bytes), isNull);
     var drawn = false;
     final px = await rasterize(
-        100, 100, (c) => drawn = NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
+        100, 100, (c) => drawn = NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
     expect(drawn, isTrue);
     for (final (x, y) in [(80, 20), (20, 80), (50, 50), (95, 5), (5, 95)]) {
       expect(pixelAt(px, 100, x, y), (255, 0, 0, 255), reason: '($x,$y) must be opaque red');
@@ -145,7 +145,7 @@ void main() {
   });
 
   test('one painter reuses its path across paints and resets trailing unpainted path ops', () async {
-    final painter = NveSvgPicturePainter();
+    final painter = NvSvgPicturePainter();
     final bytes = _picture();
     final first = await rasterize(100, 100, (c) => painter.paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
     final second = await rasterize(100, 100, (c) => painter.paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
@@ -154,28 +154,28 @@ void main() {
     expect(second, first);
 
     // Regression: stream with trailing unpainted path ops covering top-left must NOT contaminate
-    // the next SVG painted by the same reused NveSvgTablePainter.
+    // the next SVG painted by the same reused NvSvgTablePainter.
     final unpaintedTopLeft = _svgBytes(5, 10.0, 10.0, (u32, f32) {
-      u32(NveSvgPicture.opMoveTo); f32(0); f32(0);
-      u32(NveSvgPicture.opLineTo); f32(5); f32(0);
-      u32(NveSvgPicture.opLineTo); f32(5); f32(5);
-      u32(NveSvgPicture.opLineTo); f32(0); f32(5);
-      u32(NveSvgPicture.opClose);
+      u32(NvSvgPicture.opMoveTo); f32(0); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(5); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(5); f32(5);
+      u32(NvSvgPicture.opLineTo); f32(0); f32(5);
+      u32(NvSvgPicture.opClose);
       // Intentionally NO trailing opPaintPath!
     });
     final bottomRightSquare = _svgBytes(6, 10.0, 10.0, (u32, f32) {
-      u32(NveSvgPicture.opMoveTo); f32(6); f32(6);
-      u32(NveSvgPicture.opLineTo); f32(10); f32(6);
-      u32(NveSvgPicture.opLineTo); f32(10); f32(10);
-      u32(NveSvgPicture.opLineTo); f32(6); f32(10);
-      u32(NveSvgPicture.opClose);
-      u32(NveSvgPicture.opPaintPath); u32(nveSvgPaintFill); u32(packRgba(0, 0, 255)); u32(0); f32(0);
+      u32(NvSvgPicture.opMoveTo); f32(6); f32(6);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(6);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(10);
+      u32(NvSvgPicture.opLineTo); f32(6); f32(10);
+      u32(NvSvgPicture.opClose);
+      u32(NvSvgPicture.opPaintPath); u32(nvSvgPaintFill); u32(packRgba(0, 0, 255)); u32(0); f32(0);
     });
-    expect(NveSvgPicture.validate(unpaintedTopLeft), isNull);
-    expect(NveSvgPicture.validate(bottomRightSquare), isNull);
+    expect(NvSvgPicture.validate(unpaintedTopLeft), isNull);
+    expect(NvSvgPicture.validate(bottomRightSquare), isNull);
 
-    final tablePainter = NveSvgTablePainter();
-    final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[tablePainter]);
+    final tablePainter = NvSvgTablePainter();
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[tablePainter]);
     final resources = InMemorySceneResources({
       1: (SvgTable.pictureResourceKind, unpaintedTopLeft),
       2: (SvgTable.pictureResourceKind, bottomRightSquare),
@@ -206,26 +206,26 @@ void main() {
     scenePainter.dispose();
   });
 
-  test('borderRadius clips SVG corners both directly and through NveSvgTablePainter', () async {
+  test('borderRadius clips SVG corners both directly and through NvSvgTablePainter', () async {
     final fullRed = _svgBytes(6, 10.0, 10.0, (u32, f32) {
-      u32(NveSvgPicture.opMoveTo); f32(0); f32(0);
-      u32(NveSvgPicture.opLineTo); f32(10); f32(0);
-      u32(NveSvgPicture.opLineTo); f32(10); f32(10);
-      u32(NveSvgPicture.opLineTo); f32(0); f32(10);
-      u32(NveSvgPicture.opClose);
-      u32(NveSvgPicture.opPaintPath); u32(nveSvgPaintFill); u32(packRgba(255, 0, 0)); u32(0); f32(0);
+      u32(NvSvgPicture.opMoveTo); f32(0); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(10);
+      u32(NvSvgPicture.opLineTo); f32(0); f32(10);
+      u32(NvSvgPicture.opClose);
+      u32(NvSvgPicture.opPaintPath); u32(nvSvgPaintFill); u32(packRgba(255, 0, 0)); u32(0); f32(0);
     });
 
     final directPx = await rasterize(
       100,
       100,
-      (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), fullRed, borderRadius: 25.0),
+      (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), fullRed, borderRadius: 25.0),
     );
     expect(pixelAt(directPx, 100, 50, 50), (255, 0, 0, 255), reason: 'center painted');
     expect(pixelAt(directPx, 100, 2, 2).$4, 0, reason: 'top-left corner clipped by borderRadius');
     expect(pixelAt(directPx, 100, 97, 97).$4, 0, reason: 'bottom-right corner clipped by borderRadius');
 
-    final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[NveSvgTablePainter()]);
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[NvSvgTablePainter()]);
     final resources = InMemorySceneResources({3: (SvgTable.pictureResourceKind, fullRed)});
     final tablePx = await rasterize(
       100,
@@ -243,15 +243,15 @@ void main() {
       ),
     );
     expect(pixelAt(tablePx, 100, 50, 50), (255, 0, 0, 255));
-    expect(pixelAt(tablePx, 100, 2, 2).$4, 0, reason: 'NveSvgTablePainter forwards VisualTable.borderRadius');
+    expect(pixelAt(tablePx, 100, 2, 2).$4, 0, reason: 'NvSvgTablePainter forwards VisualTable.borderRadius');
     scenePainter.dispose();
   });
 
   test('a zero viewBox extent is rejected as nonPositiveFloat', () {
     final zeroWidth = Uint8List.fromList(_picture())..setRange(20, 24, [0, 0, 0, 0]);
-    expect(NveSvgPicture.validate(zeroWidth), NveSvgPictureError.nonPositiveFloat);
+    expect(NvSvgPicture.validate(zeroWidth), NvSvgPictureError.nonPositiveFloat);
     final negZeroHeight = Uint8List.fromList(_picture())..setRange(24, 28, [0, 0, 0, 0x80]);
-    expect(NveSvgPicture.validate(negZeroHeight), NveSvgPictureError.nonPositiveFloat);
+    expect(NvSvgPicture.validate(negZeroHeight), NvSvgPictureError.nonPositiveFloat);
   });
 
   test('hostile payloads paint nothing', () async {
@@ -264,14 +264,14 @@ void main() {
       Uint8List.fromList([...good, 0, 0, 0, 0]),
     ]) {
       var drawn = true;
-      final px = await rasterize(20, 20, (c) => drawn = NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 20, 20), bad));
+      final px = await rasterize(20, 20, (c) => drawn = NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 20, 20), bad));
       expect(drawn, isFalse);
       expect(pixelAt(px, 20, 10, 10).$4, 0);
     }
   });
 
-  test('NveSvgTablePainter draws the picture with tint through NveScenePainter', () async {
-    final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[NveSvgTablePainter()]);
+  test('NvSvgTablePainter draws the picture with tint through NvScenePainter', () async {
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[NvSvgTablePainter()]);
     final resources = InMemorySceneResources({7: (SvgTable.pictureResourceKind, _picture())});
 
     final plain = await rasterize(
@@ -288,7 +288,7 @@ void main() {
     );
     _check(tinted, 200, 'scene svg tint', offsetX: 50, tinted: true);
 
-    final foreign = InMemorySceneResources({7: (constId('nve.res.foreign'), _picture())});
+    final foreign = InMemorySceneResources({7: (constId('nv.res.foreign'), _picture())});
     final none = await rasterize(
       200,
       100,
@@ -296,13 +296,13 @@ void main() {
     );
     expect(pixelAt(none, 200, 65, 15).$4, 0, reason: 'a foreign resource kind paints nothing');
 
-    // Bare NveScenePainter has zero built-in svg knowledge.
+    // Bare NvScenePainter has zero built-in svg knowledge.
     final bare = await rasterize(
       200,
       100,
-      (c) => NveScenePainter().paint(c, _svgScene(resourceId: 7), Offset.zero, resources: resources),
+      (c) => NvScenePainter().paint(c, _svgScene(resourceId: 7), Offset.zero, resources: resources),
     );
-    expect(pixelAt(bare, 200, 65, 15).$4, 0, reason: 'unregistered NveScenePainter does not paint nve.svg');
+    expect(pixelAt(bare, 200, 65, 15).$4, 0, reason: 'unregistered NvScenePainter does not paint nv.svg');
     scenePainter.dispose();
   });
 }

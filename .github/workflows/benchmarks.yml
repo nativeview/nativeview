@@ -50,33 +50,33 @@ jobs:
 
       - name: Validate v2 benchmark schema and baselines
         run: |
-          cargo test --locked -p nve-bench-schema
-          cargo run --locked -p nve-cli -- bench check
+          cargo test --locked -p nativeview-bench-schema
+          cargo run --locked -p nativeview-cli -- bench check
 
-      - name: Generate NVE ABI bindings
-        run: cargo run --locked -p nve-cli -- codegen abi
+      - name: Generate NV ABI bindings
+        run: cargo run --locked -p nativeview-cli -- codegen abi
 
       - name: Build C++20 host read-path benchmark (Release)
         run: |
           cmake -S packages/core/host-cxx -B build/host-bench -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DNVE_HOST_CXX_BUILD_TESTS=OFF \
-            -DNVE_HOST_CXX_BUILD_BENCH=ON
-          cmake --build build/host-bench --target nve_host_cxx_bench
+            -DNV_HOST_CXX_BUILD_TESTS=OFF \
+            -DNV_HOST_CXX_BUILD_BENCH=ON
+          cmake --build build/host-bench --target nv_host_cxx_bench
 
       - name: Capture wall-clock benchmarks (v2)
         run: |
-          cargo run --locked -p nve-cli -- bench capture \
+          cargo run --locked -p nativeview-cli -- bench capture \
             --kind wall-clock \
             --run-rust \
-            --cxx-bin build/host-bench/nve_host_cxx_bench \
+            --cxx-bin build/host-bench/nv_host_cxx_bench \
             --preserve-tolerances benchmarks/baseline.json \
             --out build/benchmark-current.json
 
       - name: Compare against baseline (machine_id-safe)
         id: compare
         run: |
-          cargo run --locked -p nve-cli -- bench compare \
+          cargo run --locked -p nativeview-cli -- bench compare \
             --baseline benchmarks/baseline.json \
             --current build/benchmark-current.json \
             --threshold "${{ inputs.threshold || '15.0' }}" \
@@ -151,15 +151,15 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Generate NVE ABI bindings
-        run: cargo run --locked -p nve-cli -- codegen abi
+      - name: Generate NV ABI bindings
+        run: cargo run --locked -p nativeview-cli -- codegen abi
 
       - name: Build release web-shell WASM bundles (Studio & Kitchen Sink)
         run: ./hosts/web-shell/build.sh studio kitchen-sink
 
-      - name: Capture zero-noise deterministic metrics (WASM + NVE2 wire)
+      - name: Capture zero-noise deterministic metrics (WASM + NV02 wire)
         run: |
-          cargo run --locked -p nve-cli -- bench capture \
+          cargo run --locked -p nativeview-cli -- bench capture \
             --kind deterministic \
             --wasm-pkg-dir hosts/web-shell/pkg \
             --out build/deterministic-snapshot.json
@@ -194,7 +194,7 @@ jobs:
               exit "$probe_rc"
             fi
 
-            cargo run --locked -p nve-cli -- bench record \
+            cargo run --locked -p nativeview-cli -- bench record \
               --snapshot build/deterministic-snapshot.json \
               --history "$DATA_DIR/history.jsonl"
 

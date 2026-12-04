@@ -1,7 +1,7 @@
 //! Top-layer overlay hoisting for [`YogaLayoutEngine`]: open overlays leave their DOM parent's
 //! Yoga child list and are re-attached under the active root (viewport containing block).
 
-use nve_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::real::YogaLayoutEngine;
 
@@ -12,7 +12,7 @@ impl YogaLayoutEngine {
         self.top_layer.is_hoisted(cid)
     }
 
-    /// Re-attaches [`nve_layout::TopLayerIndex::hoisted`] onto `root`, detaching transitioning
+    /// Re-attaches [`nativeview_layout::TopLayerIndex::hoisted`] onto `root`, detaching transitioning
     /// overlays from their old Yoga parent before re-attaching them to satisfy Yoga's
     /// `getOwner() == nullptr` rule. Runs only when the hoisted set changed (`overlays_dirty`).
     pub(crate) fn reconcile_hoisted_overlays(&mut self, store: &NodeStore, root: NodeId) {

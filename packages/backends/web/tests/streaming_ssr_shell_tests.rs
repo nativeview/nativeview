@@ -1,22 +1,22 @@
 #![cfg(all(feature = "ssr", feature = "hydrate"))]
 //! Slice 1c streaming SSR shell over `NodeStore`:
 //! 1. CSP `style_nonce` stamping + attribute escaping + `</style` / `</script` breakout defense.
-//! 2. `.nve-slot,[data-nve-dsd-host]{display:contents}` reset & `streaming_http_headers()`.
-//! 3. Ephemeral `<div data-nve-dsd-host>` + Option B mid-stream wire ordering helpers.
+//! 2. `.nv-slot,[data-nv-dsd-host]{display:contents}` reset & `streaming_http_headers()`.
+//! 3. Ephemeral `<div data-nv-dsd-host>` + Option B mid-stream wire ordering helpers.
 //! 4. `render_ssr_streaming_shell` DSD placement hygiene (`<form>`, foster-parenting traps, nested
 //!    and duplicate slots) with trap tags supplied by a 3P `WebTableSystem`.
 //! 5. `pre_hydration_replay_script_tag` `composedPath` shadow-piercing capture, per-mount drains.
 
 mod support;
 
-use nve_backend_web::{
-    NVE_BASE_RESET_CSS, PAGE_MOUNT_ID, REPLAY_SCRIPT_MAX_BYTES, ReplayScope, SsrDocumentOptions,
+use nativeview_backend_web::{
+    NV_BASE_RESET_CSS, PAGE_MOUNT_ID, REPLAY_SCRIPT_MAX_BYTES, ReplayScope, SsrDocumentOptions,
     pre_hydration_replay_script_tag,
     StreamingDocumentOptions, StreamingError, StreamingSsrSession, format_light_dom_slot_chunk,
     scoped_slot_hiding_css, streaming_http_headers, write_document_head,
 };
-use nve_tables::tables::{Accessibility, AriaRole, Typography};
-use nve_store::{NodeId, NodeStore, Rgba, Transaction};
+use nativeview_tables::tables::{Accessibility, AriaRole, Typography};
+use nativeview_store::{NodeId, NodeStore, Rgba, Transaction};
 
 use support::*;
 
@@ -30,16 +30,16 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 #[test]
 fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
     assert!(
-        NVE_BASE_RESET_CSS
-            .contains(".nve-slot,[data-nve-dsd-host]:not([hidden]){display:contents}")
-            && NVE_BASE_RESET_CSS.contains("[data-nve-dsd-host][hidden]{display:none}"),
-        "base reset must include display:contents for DSD host and slot wrapper: {NVE_BASE_RESET_CSS}"
+        NV_BASE_RESET_CSS
+            .contains(".nv-slot,[data-nv-dsd-host]:not([hidden]){display:contents}")
+            && NV_BASE_RESET_CSS.contains("[data-nv-dsd-host][hidden]{display:none}"),
+        "base reset must include display:contents for DSD host and slot wrapper: {NV_BASE_RESET_CSS}"
     );
     let page = pre_hydration_replay_script_tag(PAGE_MOUNT_ID, ReplayScope::Page);
     assert!(page.contains("composedPath") && page.contains("getRootNode"));
     assert!(page.contains("getElementById('app')"));
     assert!(page.contains(".replay??={})['app']="), "drain registered per mount: {page}");
-    assert!(!page.contains("__nveReplayDrain"), "no page-global drain");
+    assert!(!page.contains("__nvReplayDrain"), "no page-global drain");
     assert!(page.contains(",W]"), "page scope captures <body> shortcut keys");
     let island = pre_hydration_replay_script_tag("island-ks\"');x", ReplayScope::Island);
     assert!(island.contains("getElementById('island-ksx')"), "id sanitized: {island}");
@@ -76,10 +76,10 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
     // 2. Opt-in `style_nonce` stamps attribute-escaped `nonce="..."` on base & ssr `<style>`.
     let opts = SsrDocumentOptions::default().with_style_nonce("abc\"&<>123");
     let with_nonce = web.render_ssr_document(&store, &opts);
-    assert!(with_nonce.contains("<style data-nve-base nonce=\"abc&quot;&amp;&lt;&gt;123\">"));
+    assert!(with_nonce.contains("<style data-nv-base nonce=\"abc&quot;&amp;&lt;&gt;123\">"));
     assert!(
         with_nonce
-            .contains("<style data-nve-ssr nonce=\"abc&quot;&amp;&lt;&gt;123\" data-nve-hashes=\"")
+            .contains("<style data-nv-ssr nonce=\"abc&quot;&amp;&lt;&gt;123\" data-nv-hashes=\"")
     );
     assert_eq!(
         SsrDocumentOptions::default()
@@ -100,17 +100,17 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
     let mut sess = StreamingSsrSession::new(stream_opts, ["s1"]);
     let shell = sess
         .begin_shell_with_head_scripts(
-            "<div data-nve-id=\"1\"><slot name=\"nve-slot-s1\"></slot></div>",
+            "<div data-nv-id=\"1\"><slot name=\"nv-slot-s1\"></slot></div>",
             "<link rel=\"modulepreload\" href=\"/app.js\">",
         )
         .unwrap();
     assert!(shell.contains("<link rel=\"modulepreload\" href=\"/app.js\">"));
-    assert!(shell.contains("<div id=\"app\" data-nve-stream-host=\"ssr\">\n<div data-nve-dsd-host>\n<template shadowrootmode=\"open\">\n"));
+    assert!(shell.contains("<div id=\"app\" data-nv-stream-host=\"ssr\">\n<div data-nv-dsd-host>\n<template shadowrootmode=\"open\">\n"));
     assert!(!contains_ignore_ascii_case(&shell, "</style><script>"));
     assert!(shell.contains("<\\/StYlE>"));
     assert!(shell.contains("<\\/STYLE>"));
-    assert!(shell.contains("<style data-nve-base nonce=\"req-nonce-42\">"));
-    assert!(shell.contains("<style data-nve-ssr nonce=\"req-nonce-42\" data-nve-hashes=\"s123\">"));
+    assert!(shell.contains("<style data-nv-base nonce=\"req-nonce-42\">"));
+    assert!(shell.contains("<style data-nv-ssr nonce=\"req-nonce-42\" data-nv-hashes=\"s123\">"));
 
     let chunk = sess
         .resolve_slot_with_hashes(
@@ -121,10 +121,10 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
         )
         .unwrap();
     assert!(chunk.contains(
-        "<style data-nve-ssr-chunk=\"s1\" nonce=\"req-nonce-42\" data-nve-hashes=\"sc1\">.c1{color:red}<\\/STYLE><img src=x></style>"
+        "<style data-nv-ssr-chunk=\"s1\" nonce=\"req-nonce-42\" data-nv-hashes=\"sc1\">.c1{color:red}<\\/STYLE><img src=x></style>"
     ));
     assert!(chunk.contains(
-        "<div slot=\"nve-slot-s1\" data-nve-slot=\"s1\" class=\"nve-slot\"><span>done</span></div>"
+        "<div slot=\"nv-slot-s1\" data-nv-slot=\"s1\" class=\"nv-slot\"><span>done</span></div>"
     ));
     assert!(!chunk.contains("role="));
     assert!(!chunk.contains("tabindex="));
@@ -133,7 +133,7 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
     let q_chunk = sess.emit_query_payload(7, "AQID</ScRiPt>BA==").unwrap();
     assert_eq!(
         q_chunk,
-        "<script type=\"application/x-nve-query\" data-nve-seq=\"7\">AQID\\u003c/ScRiPt>BA==</script><template data-nve-q-ack=\"7\"></template>\n"
+        "<script type=\"application/x-nv-query\" data-nv-seq=\"7\">AQID\\u003c/ScRiPt>BA==</script><template data-nv-q-ack=\"7\"></template>\n"
     );
     let boot = sess.emit_async_boot_script("/boot.js?v=1&a=\"2\"").unwrap();
     assert_eq!(
@@ -143,19 +143,19 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
     let end = sess.finish().unwrap();
     assert_eq!(
         end,
-        "<template data-nve-stream-end></template></div></div>\n</body>\n</html>\n"
+        "<template data-nv-stream-end></template></div></div>\n</body>\n</html>\n"
     );
     assert_eq!(
         sess.emit_query_payload(8, "AA=="),
         Err(StreamingError::StreamClosed)
     );
 
-    // 4. Live mode `<style data-nve-live-slots>` and `<style data-nve-live-slot>` also receive `nonce`.
+    // 4. Live mode `<style data-nv-live-slots>` and `<style data-nv-live-slot>` also receive `nonce`.
     let live_opts = StreamingDocumentOptions::default().with_style_nonce("live-nonce");
     let live_css = scoped_slot_hiding_css(["feed"]);
     let mut live_head = String::new();
     write_document_head(&live_opts, &live_css, None, &mut live_head);
-    assert!(live_head.contains("<style data-nve-live-slots nonce=\"live-nonce\">"));
+    assert!(live_head.contains("<style data-nv-live-slots nonce=\"live-nonce\">"));
     let upd = format_light_dom_slot_chunk(
         "dynamic",
         "<span>hi</span>",
@@ -164,7 +164,7 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
         Some("live-nonce"),
         true,
     );
-    assert!(upd.contains("<style data-nve-live-slot=\"dynamic\" nonce=\"live-nonce\">"));
+    assert!(upd.contains("<style data-nv-live-slot=\"dynamic\" nonce=\"live-nonce\">"));
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn dsd_placement_hygiene_rejects_form_ancestor_foster_traps_and_nested_slots() {
         );
     }
 
-    // 3. Nested `data-nve-stream-slot` inside another `data-nve-stream-slot` -> rejected.
+    // 3. Nested `data-nv-stream-slot` inside another `data-nv-stream-slot` -> rejected.
     let err = shell_err(&|tx| {
         let sus = suspense(tx, 2, "outer");
         let outer = stream_slot(tx, 3, "outer");

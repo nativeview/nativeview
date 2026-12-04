@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use nve_rpc::{ProcId, RpcError, RpcStatus, Tag64, TransportError, TransportErrorKind, STATUS_TABLE};
+use nativeview_rpc::{ProcId, RpcError, RpcStatus, Tag64, TransportError, TransportErrorKind, STATUS_TABLE};
 
 use crate::optimistic::OptimisticLayer;
 use crate::types::{IdentityBuildHasher, QueryOptions, SharedAny};
@@ -12,7 +12,7 @@ use crate::types::{IdentityBuildHasher, QueryOptions, SharedAny};
 pub(crate) const NONE_IDX: u32 = u32::MAX;
 pub(crate) const MAX_PROTOCOL_ERR_MSG_BYTES: usize = 256;
 
-/// Maps a raw `NVEQ` v2 `RpcStatus` discriminant byte back to [`RpcStatus`], rejecting `0` (`Ok`)
+/// Maps a raw `NV0Q` v2 `RpcStatus` discriminant byte back to [`RpcStatus`], rejecting `0` (`Ok`)
 /// and out-of-range values so error wire entries fail closed.
 #[inline]
 pub(crate) fn rpc_status_from_u8(raw: u8) -> Option<RpcStatus> {
@@ -34,7 +34,7 @@ pub(crate) fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
 }
 
 /// Raw wire representation of a settled query error stored in [`QueryPayload`] for zero-reencode
-/// `NVEQ` v2 dehydration and lazy client decoding.
+/// `NV0Q` v2 dehydration and lazy client decoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RawErrorWire {
     Domain { status: u8, body: Bytes },

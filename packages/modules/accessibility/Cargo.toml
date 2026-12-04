@@ -1,5 +1,5 @@
 [package]
-name = "nve-accessibility"
+name = "nativeview-accessibility"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,17 +9,17 @@ description = "Platform-agnostic AccessKit accessibility tree projection, increm
 default = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-hash = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-text-input = { workspace = true }
-nve-engine = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-engine = { workspace = true }
 accesskit = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
-nve-layout = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-layout = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

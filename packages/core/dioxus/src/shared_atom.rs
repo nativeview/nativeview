@@ -1,6 +1,6 @@
 //! Cross-surface reactive state ([`SharedAtom<T>`] and [`use_shared_atom`]) bridging independent
-//! [`crate::DioxusSurface`] `VirtualDom`s inside one shared [`nve_engine::NveAppModule`] with
-//! O(subscribers) [`WakeBridge`] / `NveHostCallbacks` notification, zero polling timers, zero
+//! [`crate::DioxusSurface`] `VirtualDom`s inside one shared [`nativeview_engine::NvAppModule`] with
+//! O(subscribers) [`WakeBridge`] / `NvHostCallbacks` notification, zero polling timers, zero
 //! cross-VDOM lock hazards, and zero heap allocations on steady-state wake dispatch
 //! (`[INV:cross-surface-reactive-wake]`).
 
@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard, Weak
 
 use dioxus_core::{use_drop, use_hook, ScopeId};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{
-    NveBufferSlice, NveHostCallbacks, SurfaceId, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
+use nativeview_abi::{
+    NvBufferSlice, NvHostCallbacks, SurfaceId, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
 };
-use nve_engine::WakeBridge;
+use nativeview_engine::WakeBridge;
 
 /// Stack capacity for wake fan-out before spilling to heap: up to 32 surfaces can subscribe
 /// to a single [`SharedAtom`] with **0 heap allocations** on `set` / `with_mut`.
@@ -23,7 +23,7 @@ static NEXT_SUBSCRIBER_ID: AtomicU64 = AtomicU64::new(1);
 
 enum PendingWake {
     Bridge(Arc<WakeBridge>),
-    Host(NveHostCallbacks),
+    Host(NvHostCallbacks),
 }
 
 impl PendingWake {
@@ -34,7 +34,7 @@ impl PendingWake {
             Self::Host(cb) => {
                 if let Some(invoke) = cb.invoke {
                     let mut out_len = 0usize;
-                    // SAFETY: `NveHostCallbacks` is cleared on `bind_host(None)` and surface drop;
+                    // SAFETY: `NvHostCallbacks` is cleared on `bind_host(None)` and surface drop;
                     // `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` takes an empty buffer and wakes
                     // the target surface's `WakeBridge` thread-safely with zero allocations.
                     unsafe {
@@ -43,7 +43,7 @@ impl PendingWake {
                             SERVICE_WINDOW,
                             METHOD_WINDOW_REQUEST_FRAME,
                             0,
-                            NveBufferSlice::EMPTY,
+                            NvBufferSlice::EMPTY,
                             std::ptr::null_mut(),
                             0,
                             &mut out_len,
@@ -81,7 +81,7 @@ enum AtomInit<T> {
 ///
 /// Mutating a [`SharedAtom`] from `SurfaceId(A)` (or any background thread) updates the stored
 /// value, increments its monotonic generation, and triggers each subscribed surface's
-/// [`WakeBridge`] (or `NveHostCallbacks` frame request across `cdylib` FFI) in O(subscribers) time
+/// [`WakeBridge`] (or `NvHostCallbacks` frame request across `cdylib` FFI) in O(subscribers) time
 /// with zero polling timers and zero cross-VDOM lock hazards (`[INV:cross-surface-reactive-wake]`).
 pub struct SharedAtom<T: Send + Sync + 'static> {
     init: AtomInit<T>,
@@ -336,7 +336,7 @@ struct SharedAtomBridgeInner {
     surface_id: SurfaceId,
     dirty: AtomicBool,
     wake: RwLock<Option<Arc<WakeBridge>>>,
-    host_callbacks: RwLock<Option<NveHostCallbacks>>,
+    host_callbacks: RwLock<Option<NvHostCallbacks>>,
     /// Deduplicated per-`(surface, atom_ptr)` `Signal<u64>` slots owned by this surface's
     /// `VirtualDom` (only mutated on the surface's owner thread inside `ScopeId::ROOT`).
     slots: Mutex<Vec<BridgeSlot>>,
@@ -344,7 +344,7 @@ struct SharedAtomBridgeInner {
 
 // SAFETY: `Signal<u64>` is a copyable `generational_box` handle that is ONLY read/written/dropped
 // on the surface's owner thread. Background threads only touch `dirty: AtomicBool`,
-// `wake: RwLock<Option<Arc<WakeBridge>>>`, and `host_callbacks: RwLock<Option<NveHostCallbacks>>`.
+// `wake: RwLock<Option<Arc<WakeBridge>>>`, and `host_callbacks: RwLock<Option<NvHostCallbacks>>`.
 unsafe impl Send for SharedAtomBridgeInner {}
 // SAFETY: As above.
 unsafe impl Sync for SharedAtomBridgeInner {}
@@ -371,7 +371,7 @@ impl SharedAtomBridgeInner {
 }
 
 /// Per-surface bridge provided in `ScopeId::ROOT` by [`crate::DioxusSurface`] that connects
-/// module-level [`SharedAtom<T>`] mutations to this surface's [`WakeBridge`] / `NveHostCallbacks`
+/// module-level [`SharedAtom<T>`] mutations to this surface's [`WakeBridge`] / `NvHostCallbacks`
 /// and deduplicated local `Signal<u64>` invalidation slots with zero cross-VDOM locking.
 #[derive(Clone)]
 pub struct SharedAtomBridge {
@@ -406,9 +406,9 @@ impl SharedAtomBridge {
         *guard = wake;
     }
 
-    /// Installs or clears host C-ABI callbacks (`NVE_IFACE_HOST = 5`) so `cdylib`
+    /// Installs or clears host C-ABI callbacks (`NV_IFACE_HOST = 5`) so `cdylib`
     /// (`CAbiAppAdapter`) surfaces wake their host via `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME`.
-    pub fn set_host_callbacks(&self, callbacks: Option<NveHostCallbacks>) {
+    pub fn set_host_callbacks(&self, callbacks: Option<NvHostCallbacks>) {
         let mut guard = self
             .inner
             .host_callbacks

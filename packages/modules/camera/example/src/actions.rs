@@ -4,11 +4,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, WritableExt};
-use nve_camera::{
+use nativeview_camera::{
     CameraSessionState, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
     RecordingOptions, SnapshotOptions, DEFAULT_SNAPSHOT_QUALITY,
 };
-use nve_dioxus::DirectHostHandle;
+use nativeview_dioxus::DirectHostHandle;
 
 use crate::capture_options::{
     format_captured_snapshot, hydrate_formats_for_active_device, next_snapshot_output_path,
@@ -98,8 +98,8 @@ pub fn request_camera_permission(
 }
 
 fn open_camera_with_env(
-    env: nve_abi::NveDirectHostEnv,
-    local_async: Arc<nve_abi::LocalAsyncTable>,
+    env: nativeview_abi::NvDirectHostEnv,
+    local_async: Arc<nativeview_abi::LocalAsyncTable>,
     mut signals: CameraDemoSignals,
     life: &CameraLifetime,
 ) {
@@ -166,8 +166,8 @@ fn open_camera_with_env(
 }
 
 fn hydrate_video_effects_from_env(
-    env: nve_abi::NveDirectHostEnv,
-    local_async: Arc<nve_abi::LocalAsyncTable>,
+    env: nativeview_abi::NvDirectHostEnv,
+    local_async: Arc<nativeview_abi::LocalAsyncTable>,
     sid: u32,
     mut signals: CameraDemoSignals,
 ) {
@@ -290,7 +290,7 @@ pub fn toggle_stream_active(host: &DirectHostHandle, mut signals: CameraDemoSign
         return;
     }
     let next_active = *signals.stream_paused.read();
-    match invoke_camera(host, |c| -> Result<_, nve_abi::NveModStatus> {
+    match invoke_camera(host, |c| -> Result<_, nativeview_abi::NvModStatus> {
         c.set_active(sid, next_active)?;
         Ok(c.get_video_effects(sid).ok())
     }) {
@@ -316,13 +316,13 @@ fn dispatch_photo_like(
     life: &CameraLifetime,
     sid: u32,
     pending_msg: String,
-    format_result: impl FnOnce(Result<&nve_camera::CapturedPhoto, nve_abi::NveModStatus>) -> String
+    format_result: impl FnOnce(Result<&nativeview_camera::CapturedPhoto, nativeview_abi::NvModStatus>) -> String
         + Send
         + 'static,
     start: impl FnOnce(
         &DirectCameraClient,
         u32,
-        Box<dyn FnOnce(Result<nve_camera::CapturedPhoto, nve_abi::NveModStatus>) + Send>,
+        Box<dyn FnOnce(Result<nativeview_camera::CapturedPhoto, nativeview_abi::NvModStatus>) + Send>,
     ) -> Option<u64>,
 ) {
     let _ = signals.photo_summary.try_write().map(|mut w| *w = pending_msg);

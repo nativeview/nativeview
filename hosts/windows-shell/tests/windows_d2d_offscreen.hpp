@@ -4,11 +4,11 @@
 
 #include "windows_test_helpers.hpp"
 
-#include "NveWinD2DInternal.hpp"
+#include "NvWinD2DInternal.hpp"
 
 #include <wincodec.h>
 
-namespace nve::win::test {
+namespace nv::win::test {
 
 struct Offscreen {
   IWICImagingFactory* wic = nullptr;
@@ -21,11 +21,11 @@ struct Offscreen {
 
   Offscreen(UINT width, UINT height) : w(width), h(height) {
     (void)::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    NVE_CHECK(SUCCEEDED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))));
-    NVE_CHECK(SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)));
-    NVE_CHECK(SUCCEEDED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)));
-    NVE_CHECK(SUCCEEDED(factory->CreateWicBitmapRenderTarget(bitmap, D2D1::RenderTargetProperties(), &rt)));
-    NVE_CHECK(SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f), &brush)));
+    NV_CHECK(SUCCEEDED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))));
+    NV_CHECK(SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)));
+    NV_CHECK(SUCCEEDED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory)));
+    NV_CHECK(SUCCEEDED(factory->CreateWicBitmapRenderTarget(bitmap, D2D1::RenderTargetProperties(), &rt)));
+    NV_CHECK(SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f), &brush)));
   }
   ~Offscreen() {
     cache.release();
@@ -41,9 +41,9 @@ struct Offscreen {
   uint32_t pixel(UINT x, UINT y) const {
     uint32_t out = 0u;
     const WICRect rect{static_cast<INT>(x), static_cast<INT>(y), 1, 1};
-    NVE_CHECK(SUCCEEDED(bitmap->CopyPixels(&rect, 4u, 4u, reinterpret_cast<BYTE*>(&out))));
+    NV_CHECK(SUCCEEDED(bitmap->CopyPixels(&rect, 4u, 4u, reinterpret_cast<BYTE*>(&out))));
     return out;
   }
 };
 
-}  // namespace nve::win::test
+}  // namespace nv::win::test

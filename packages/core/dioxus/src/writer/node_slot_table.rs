@@ -1,6 +1,6 @@
 //! Generic generation-checked dense per-node side table ([`NodeSlotTable`]).
 //!
-//! Replaces sparse per-node `HashMap<NodeId, T>` tables in `NveMutationWriter` with a dense
+//! Replaces sparse per-node `HashMap<NodeId, T>` tables in `NvMutationWriter` with a dense
 //! `NodeIndex`-indexed sparse-set layout:
 //! - **Zero hashing / probing**: lookups index `slots[node.node_index()]` directly and verify the
 //!   exact `NodeId` (index + 8-bit generation) against `entries[pos].owner == node`.
@@ -10,7 +10,7 @@
 //! - **Zero steady-state allocations**: `remove` swap-removes in `O(1)` without releasing backing
 //!   capacity, and `reset` / `reset_with` drains values and frees backing buffers on full reset.
 
-use nve_store::{IndexVec, NodeId, NodeIndex};
+use nativeview_store::{IndexVec, NodeId, NodeIndex};
 
 /// Sentinel in [`NodeSlotTable::slots`] meaning "no live entry at this node index".
 const EMPTY: u32 = u32::MAX;

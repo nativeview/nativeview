@@ -1,23 +1,23 @@
 //! Interactive Camera preview, still-photo capture & video recording showcase card for Kitchen Sink.
 //!
-//! Dogfoods the split Camera architecture (`DirectCameraClient` over `NVE_IFACE_DIRECT_HOST = 6`
-//! for control plane + `CameraPreviewTable` `"nve.camera.preview"` for presentation).
+//! Dogfoods the split Camera architecture (`DirectCameraClient` over `NV_IFACE_DIRECT_HOST = 6`
+//! for control plane + `CameraPreviewTable` `"nv.camera.preview"` for presentation).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_camera::{
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_camera::{
     CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock,
     CameraPhotoQualityPrioritization, CameraPosition, CameraPreviewTable, CameraResizeMode,
     CameraSessionConfig, CameraStabilizationMode, CameraTorchMode, DirectCameraClient,
     PhotoCaptureFormat, PhotoCaptureOptions, RecordingOptions, EVENT_RECORDING_PROGRESS,
-    NVE_MOD_CAMERA_SERVICE_ID,
+    NV_MOD_CAMERA_SERVICE_ID,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{table_attr_fn, use_direct_session_event};
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{table_attr_fn, use_direct_session_event};
+use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
 };
 
@@ -45,7 +45,7 @@ fn next_mirror(mode: CameraMirrorMode) -> CameraMirrorMode {
 
 fn revoke_blob_url(url: &str) {
     #[cfg(feature = "web")]
-    nve_camera_web::revoke_object_url(url);
+    nativeview_camera_web::revoke_object_url(url);
     #[cfg(not(feature = "web"))]
     let _ = url;
 }
@@ -96,11 +96,11 @@ pub fn CameraShowcaseCard() -> Element {
     // (two mounted CameraShowcaseCards never cross-talk).
     let mut progress_rec_status = record_status;
     use_direct_session_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_RECORDING_PROGRESS,
         Some(cur_sid).filter(|&s| s != 0),
         move |payload| {
-            if let Ok(ev) = nve_camera::decode_camera_recording_progress(payload) {
+            if let Ok(ev) = nativeview_camera::decode_camera_recording_progress(payload) {
                 let _ = progress_rec_status.try_write().map(|mut w| {
                     *w = format!(
                         "Recording live · session={} · {}ms · {} B",
@@ -185,14 +185,14 @@ pub fn CameraShowcaseCard() -> Element {
             gap: Some(12.0),
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.title.size)
                         .line_height_ratio(theme.typography.title.line_height)
                         .font_weight(700)
@@ -205,9 +205,9 @@ pub fn CameraShowcaseCard() -> Element {
                 }
             }
 
-            // Clipped rounded camera viewport with translucent NVE badge composited above <video>.
+            // Clipped rounded camera viewport with translucent NV badge composited above <video>.
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .position_relative()
                     .width_pct(100.0)
                     .height_px(240.0)
@@ -218,12 +218,12 @@ pub fn CameraShowcaseCard() -> Element {
                 view {
                     test_id: "ks-camera-preview",
                     accessibility_label: "Live camera video preview",
-                    nve_table: preview_table,
-                    nve_style: TypedStyle::new().width_pct(100.0).height_pct(100.0),
+                    nv_table: preview_table,
+                    nv_style: TypedStyle::new().width_pct(100.0).height_pct(100.0),
                 }
                 view {
                     test_id: "ks-camera-overlay-badge",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .position_absolute()
                         .inset_top_px(10.0)
                         .inset_left_px(10.0)
@@ -233,7 +233,7 @@ pub fn CameraShowcaseCard() -> Element {
                         .bg(ColorRgba::rgba(12, 16, 24, 196))
                         .border(1.0, ColorRgba::rgba(255, 255, 255, 56)),
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(cap_sz)
                             .line_height_ratio(cap_lh)
                             .font_weight(700)
@@ -245,7 +245,7 @@ pub fn CameraShowcaseCard() -> Element {
 
             // Interactive control bar
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("ks-camera-start".to_owned()),
                     variant: ButtonVariant::Primary,
@@ -531,14 +531,14 @@ pub fn CameraShowcaseCard() -> Element {
 
             // Live telemetry readouts (break-word safe for 390px mobile viewports)
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .flex_col()
                     .gap(4.0),
                 text {
                     test_id: "ks-camera-status",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(ui_sz)
                         .line_height_ratio(ui_lh)
                         .color(text_muted)
@@ -548,7 +548,7 @@ pub fn CameraShowcaseCard() -> Element {
                 }
                 text {
                     test_id: "ks-camera-photo-status",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(cap_sz)
                         .line_height_ratio(cap_lh)
                         .color(text_muted)
@@ -558,7 +558,7 @@ pub fn CameraShowcaseCard() -> Element {
                 }
                 text {
                     test_id: "ks-camera-record-status",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(cap_sz)
                         .line_height_ratio(cap_lh)
                         .color(text_muted)

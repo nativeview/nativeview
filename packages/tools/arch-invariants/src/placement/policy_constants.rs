@@ -1,7 +1,7 @@
 //! `[INV:host-policy-single-source]`, part (b): hand-copied policy constants in host languages.
 //!
-//! The manifest is every constant of the registered `nve_policy!` families (`nve_abi::policy`,
-//! registered in `nve_cli::policy_registry::POLICIES`, the list `nve codegen abi` renders), so
+//! The manifest is every constant of the registered `nv_policy!` families (`nativeview_abi::policy`,
+//! registered in `nativeview_cli::policy_registry::POLICIES`, the list `nv codegen abi` renders), so
 //! it never drifts from what hosts get generated. Over the comment- and string-stripped
 //! production code of every non-Rust host language, a line is flagged when:
 //!
@@ -24,7 +24,7 @@
 
 use std::collections::BTreeSet;
 
-use nve_abi::policy::{Policy, PolicyConstant, PolicyValue};
+use nativeview_abi::policy::{Policy, PolicyConstant, PolicyValue};
 
 use super::host_policy::{scan_stripped_sources, POLICY_SCAN_ROOTS};
 use super::{count_violation, identifier_words, why_violations, Slice};
@@ -63,25 +63,25 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
-        path: "packages/modules/svg/windows/include/nve/svg/windows/adaptive_card.hpp",
+        path: "packages/modules/svg/windows/include/nv/svg/windows/adaptive_card.hpp",
         name: "VIDEO_MAX_URI_BYTES",
         count: 1,
         retired_by: None,
         why: "Adaptive Cards 1.5 inline SVG data-URI byte budget (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
     },
     PolicyConstantException {
-        path: "packages/modules/widgets/android/src/main/java/dev/nve/modules/widgets/WidgetPrimitiveLowering.java",
+        path: "packages/modules/widgets/android/src/main/java/io/github/nativeview/modules/widgets/WidgetPrimitiveLowering.java",
         name: "FLYOUT_ANCHOR_GAP_PX",
         count: 1,
         retired_by: None,
         why: "Android AppWidget quantized spacer bucket midpoint (6 dp between 4 dp and 8 dp XML layouts), unrelated to desktop flyout anchor gap",
     },
     PolicyConstantException {
-        path: "packages/modules/widgets/windows/include/nve/widgets/windows/detail/emitter_helpers.hpp",
+        path: "packages/modules/widgets/windows/include/nv/widgets/windows/detail/emitter_helpers.hpp",
         name: "VIDEO_MAX_URI_BYTES",
         count: 1,
         retired_by: None,
-        why: "Windows Adaptive Cards 1.5 inline SVG data-URI cap on nve.image (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
+        why: "Windows Adaptive Cards 1.5 inline SVG data-URI cap on nv.image (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
     },
 ];
 

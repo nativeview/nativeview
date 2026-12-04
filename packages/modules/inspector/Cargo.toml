@@ -1,12 +1,12 @@
 [package]
-name = "nve-inspector"
+name = "nativeview-inspector"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Pure-spec visual layout inspector capability for Native View Engine"
 
 [dependencies]
-nve-layout = { workspace = true }
+nativeview-layout = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }

@@ -2,10 +2,10 @@
 //! `TraitEnvironment`, `TraitOverrides`, `TraitResolver`, `TraitStore`).
 
 use std::cell::Cell;
-use nve_interop::surface::{
+use nativeview_interop::surface::{
     ContrastLevel, FrameworkKind, SafeAreaInsets, SurfaceEnvironment, ThemeContext,
 };
-use nve_interop::traits::{
+use nativeview_interop::traits::{
     BuiltinTraitSlot, BuiltinTraits, CanHover, ColorScheme, ContainerSize, DeviceFormFactor,
     HasHardwareKeyboard, HighContrast, HostToolkit, Locale, Orientation, PlatformOs, PointerKind,
     ReducedMotion, ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides,
@@ -482,32 +482,32 @@ fn builtin_traits_19_slots_host_defaults_and_resolver_form_factors() {
 
     // KeyboardInsets integrates into TraitStore with per-trait revision tracking and overrides.
     let mut kb_store = TraitStore::new();
-    assert_eq!(kb_store.get::<nve_interop::KeyboardInsets>(), nve_interop::KeyboardInsets::HIDDEN);
-    assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 0);
-    let shown = nve_interop::KeyboardInsets::new(
+    assert_eq!(kb_store.get::<nativeview_interop::KeyboardInsets>(), nativeview_interop::KeyboardInsets::HIDDEN);
+    assert_eq!(kb_store.revision::<nativeview_interop::KeyboardInsets>(), 0);
+    let shown = nativeview_interop::KeyboardInsets::new(
         336.0,
         250,
-        nve_interop::KeyboardInsetFlags::VISIBLE
-            | nve_interop::KeyboardInsetFlags::INTERACTIVE_DISMISS,
+        nativeview_interop::KeyboardInsetFlags::VISIBLE
+            | nativeview_interop::KeyboardInsetFlags::INTERACTIVE_DISMISS,
     );
-    assert!(kb_store.set::<nve_interop::KeyboardInsets>(shown));
-    assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 1);
-    assert!(!kb_store.set::<nve_interop::KeyboardInsets>(shown));
-    assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 1);
+    assert!(kb_store.set::<nativeview_interop::KeyboardInsets>(shown));
+    assert_eq!(kb_store.revision::<nativeview_interop::KeyboardInsets>(), 1);
+    assert!(!kb_store.set::<nativeview_interop::KeyboardInsets>(shown));
+    assert_eq!(kb_store.revision::<nativeview_interop::KeyboardInsets>(), 1);
     assert_eq!(
-        nve_interop::effective_bottom_inset(34.0, kb_store.get::<nve_interop::KeyboardInsets>()),
+        nativeview_interop::effective_bottom_inset(34.0, kb_store.get::<nativeview_interop::KeyboardInsets>()),
         336.0
     );
-    let os_resized = nve_interop::KeyboardInsets::new(
+    let os_resized = nativeview_interop::KeyboardInsets::new(
         336.0,
         250,
-        nve_interop::KeyboardInsetFlags::VISIBLE
-            | nve_interop::KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+        nativeview_interop::KeyboardInsetFlags::VISIBLE
+            | nativeview_interop::KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
     );
-    assert!(kb_store.set::<nve_interop::KeyboardInsets>(os_resized));
-    assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 2);
+    assert!(kb_store.set::<nativeview_interop::KeyboardInsets>(os_resized));
+    assert_eq!(kb_store.revision::<nativeview_interop::KeyboardInsets>(), 2);
     assert_eq!(
-        nve_interop::effective_bottom_inset(34.0, kb_store.get::<nve_interop::KeyboardInsets>()),
+        nativeview_interop::effective_bottom_inset(34.0, kb_store.get::<nativeview_interop::KeyboardInsets>()),
         0.0
     );
 
@@ -629,7 +629,7 @@ fn builtin_traits_19_slots_host_defaults_and_resolver_form_factors() {
 
 #[test]
 fn trait_environment_from_builtins_sanitizes_raw_text_scale() {
-    use nve_interop::traits::{BuiltinTraits, TextScale, TraitEnvironment};
+    use nativeview_interop::traits::{BuiltinTraits, TextScale, TraitEnvironment};
 
     for (raw, expected) in [
         (f32::NAN, 1.0),

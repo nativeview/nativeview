@@ -1,19 +1,19 @@
 //! Kitchen Sink application state, thread-local mount handoff, and versioned binary
-//! state codec (`NVE_KITCHEN_SINK`) for 0ms web snapshots and Tier-2 hot-swap restore.
+//! state codec (`NV_KITCHEN_SINK`) for 0ms web snapshots and Tier-2 hot-swap restore.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use nve_desktop_menu::DesktopMenuCapabilities;
-use nve_motion::SpringSpec;
-use nve_i18n::{CalendarDate, Currency, LocaleId};
-use nve_ui::{AppBrand, Appearance, DateRange, Theme, ThemeConfig, UiDensity};
+use nativeview_desktop_menu::DesktopMenuCapabilities;
+use nativeview_motion::SpringSpec;
+use nativeview_i18n::{CalendarDate, Currency, LocaleId};
+use nativeview_ui::{AppBrand, Appearance, DateRange, Theme, ThemeConfig, UiDensity};
 
-/// The theme control uses the shared `nve_ui` modes: `System` ("Auto") follows the OS appearance.
-pub use nve_ui::ThemeMode;
+/// The theme control uses the shared `nativeview_ui` modes: `System` ("Auto") follows the OS appearance.
+pub use nativeview_ui::ThemeMode;
 
 /// 16-byte self-documenting ASCII magic identifying a binary Kitchen Sink state payload.
-pub const KITCHEN_SINK_STATE_MAGIC: [u8; 16] = *b"NVE_KITCHEN_SINK";
+pub const KITCHEN_SINK_STATE_MAGIC: [u8; 16] = *b"NV_KITCHEN_SINK\0";
 
 /// Schema version embedded in binary Kitchen Sink state snapshots.
 pub const KITCHEN_SINK_STATE_VERSION: u32 = 2;
@@ -30,8 +30,8 @@ pub const fn next_theme_mode(mode: ThemeMode) -> ThemeMode {
 const MAX_STR_LEN: usize = 2048;
 const MAX_MULTI_ITEMS: usize = 16;
 
-/// Gallery navigation sections covering every `nve-ui` component and engine primitive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+/// Gallery navigation sections covering every `nativeview-ui` component and engine primitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum GallerySection {
     #[default]
@@ -129,7 +129,7 @@ impl GallerySection {
 }
 
 /// Interactive `UiDensity` selector preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum DensityPreset {
     Compact = 0,
@@ -172,8 +172,8 @@ impl DensityPreset {
     }
 }
 
-/// Supported live `nve-i18n` locales in the toolbar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+/// Supported live `nativeview-i18n` locales in the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum LocalePreset {
     #[default]
@@ -236,7 +236,7 @@ impl LocalePreset {
 }
 
 /// Interactive Dynamic Type scale preset (`100%` / `150%` / `200%` / `300%`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum TextScalePreset {
     #[default]
@@ -279,7 +279,7 @@ impl TextScalePreset {
 }
 
 /// Interactive `SpringSpec` preset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 #[repr(u8)]
 pub enum SpringPreset {
     #[default]
@@ -381,7 +381,7 @@ impl Default for KitchenSinkState {
                 .ok()
                 .zip(CalendarDate::new(2026, 11, 28).ok())
                 .map(|(start, end)| DateRange::new(start, end)),
-            notes: "NVE binary CommandBuffer renders identically on Web, Skia, Apple, Android & Win32."
+            notes: "NV binary CommandBuffer renders identically on Web, Skia, Apple, Android & Win32."
                 .to_owned(),
             spring_preset: SpringPreset::Snappy,
             motion_toggled: false,
@@ -409,7 +409,7 @@ impl KitchenSinkState {
 /// Shared synchronized store bridging `KitchenSinkModule` and the Dioxus `KitchenSinkApp` tree.
 pub type SharedKitchenSinkStore = Arc<Mutex<KitchenSinkState>>;
 
-pub type SharedHostServices = Arc<nve_host_services::FfiHostServices>;
+pub type SharedHostServices = Arc<nativeview_host_services::FfiHostServices>;
 
 thread_local! {
     static PENDING_STORE: RefCell<Option<SharedKitchenSinkStore>> = const { RefCell::new(None) };
@@ -433,7 +433,7 @@ pub(crate) fn set_pending_host_services(host: Option<SharedHostServices>) {
 pub(crate) fn take_or_default_host_services() -> SharedHostServices {
     PENDING_HOST_SERVICES
         .with(|slot| slot.borrow_mut().take())
-        .unwrap_or_else(|| Arc::new(nve_host_services::FfiHostServices::new()))
+        .unwrap_or_else(|| Arc::new(nativeview_host_services::FfiHostServices::new()))
 }
 
 

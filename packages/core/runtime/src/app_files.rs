@@ -1,21 +1,21 @@
 //! App files on disk & Frame-0 keyframe boot: `cdylib` app modules loaded from private staged
-//! copies, crash-atomic [`StateFile`] persistence of `NVE_IFACE_DEV` state, and zero-`unsafe`
+//! copies, crash-atomic [`StateFile`] persistence of `NV_IFACE_DEV` state, and zero-`unsafe`
 //! [`Frame0File`] save/boot (disk on native; `boot_frame0_bytes` on all targets including wasm32).
 
 use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
-use nve_engine::loader::{
-    LoaderError, StagedDylib, is_valid_nve_interface_symbol, resolve_in_process_symbol,
+use nativeview_engine::loader::{
+    LoaderError, StagedDylib, is_valid_nv_interface_symbol, resolve_in_process_symbol,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use nve_engine::{
+use nativeview_engine::{
     CapabilityUnsupported, Frame0Meta, PersistenceError, StateFile, MAX_STATE_FILE_BYTES,
 };
-use nve_engine::{Frame0File, Frame0Miss};
-use nve_tables::tables::core_tables_schema_hash;
+use nativeview_engine::{Frame0File, Frame0Miss};
+use nativeview_tables::tables::core_tables_schema_hash;
 #[cfg(not(target_arch = "wasm32"))]
-use nve_tables::tables::CORE_TABLE_DESCS;
+use nativeview_tables::tables::CORE_TABLE_DESCS;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::{CAbiAppAdapter, RuntimeApp};
@@ -27,7 +27,7 @@ use crate::surface::SurfaceRuntime;
 /// Staging-root subdirectory (per user, see `StagedDylib`) holding staged module copies (each
 /// removed on unload).
 #[cfg(not(target_arch = "wasm32"))]
-pub const MODULE_STAGING_DIR: &str = "nve-runtime-modules";
+pub const MODULE_STAGING_DIR: &str = "nv-runtime-modules";
 
 /// The loader failure as a runtime error naming the module `path` (hosts show it to developers).
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,17 +37,17 @@ pub(crate) fn loader_error(e: LoaderError, path: &Path) -> RuntimeError {
         LoaderError::Io(e) => RuntimeError::Io(format!("cannot stage app module {path}: {e}")),
         LoaderError::Load(e) => RuntimeError::Io(format!("cannot load app module {path}: {e}")),
         LoaderError::InvalidSymbol => RuntimeError::InvalidArg(
-            "app symbol must be `nve_get_interface` or `nve_get_interface_<ident>`",
+            "app symbol must be `nv_get_interface` or `nv_get_interface_<ident>`",
         ),
         LoaderError::MissingEntry(_) | LoaderError::MissingSymbol => {
-            RuntimeError::NotFound("app module exports no matching `nve_get_interface` symbol")
+            RuntimeError::NotFound("app module exports no matching `nv_get_interface` symbol")
         }
         LoaderError::MissingSurfaceInterface | LoaderError::NullHandle => {
-            RuntimeError::Unsupported("app module exports no usable NVE_IFACE_SURFACE")
+            RuntimeError::Unsupported("app module exports no usable NV_IFACE_SURFACE")
         }
         LoaderError::AlreadyLoadedInPlace(_) => RuntimeError::Io(format!(
             "app module {path} is already loaded in place; push a versioned file or set {}",
-            nve_engine::loader::MODULE_STAGE_DIR_ENV
+            nativeview_engine::loader::MODULE_STAGE_DIR_ENV
         )),
     }
 }
@@ -59,19 +59,19 @@ fn persistence_error(e: PersistenceError) -> RuntimeError {
 
 fn frame0_miss_error(miss: Frame0Miss) -> RuntimeError {
     match miss {
-        Frame0Miss::NotFound => RuntimeError::NotFound("frame0.nve2 not found"),
-        Frame0Miss::Io(e) => RuntimeError::Io(format!("frame0.nve2 I/O error: {e}")),
-        Frame0Miss::FlagsMismatch(_) => RuntimeError::NotFound("frame0.nve2 unsupported flags"),
+        Frame0Miss::NotFound => RuntimeError::NotFound("frame0.nv02 not found"),
+        Frame0Miss::Io(e) => RuntimeError::Io(format!("frame0.nv02 I/O error: {e}")),
+        Frame0Miss::FlagsMismatch(_) => RuntimeError::NotFound("frame0.nv02 unsupported flags"),
         Frame0Miss::Corrupt(msg) => RuntimeError::NotFound(msg),
-        Frame0Miss::Backend(e) => RuntimeError::Io(format!("frame0.nve2 backend error: {e}")),
+        Frame0Miss::Backend(e) => RuntimeError::Io(format!("frame0.nv02 backend error: {e}")),
         Frame0Miss::SchemaMismatch { .. } => {
-            RuntimeError::NotFound("frame0.nve2 table schema hash mismatch")
+            RuntimeError::NotFound("frame0.nv02 table schema hash mismatch")
         }
         Frame0Miss::BuildIdMismatch { .. } => {
-            RuntimeError::NotFound("frame0.nve2 app_build_id mismatch")
+            RuntimeError::NotFound("frame0.nv02 app_build_id mismatch")
         }
         Frame0Miss::EnvHashMismatch { .. } => {
-            RuntimeError::NotFound("frame0.nve2 env_hash mismatch")
+            RuntimeError::NotFound("frame0.nv02 env_hash mismatch")
         }
     }
 }
@@ -96,7 +96,7 @@ impl SurfaceRuntime {
         self.check_owner_thread()
     }
 
-    /// Validates an in-memory `frame0.nve2` envelope buffer against `core_tables_schema_hash()`,
+    /// Validates an in-memory `frame0.nv02` envelope buffer against `core_tables_schema_hash()`,
     /// `app_build_id`, and `env_hash`, applies it to the replica store, lays out, and publishes
     /// Frame-0 immediately (supported on all targets including `wasm32`).
     pub fn boot_frame0_bytes(
@@ -227,7 +227,7 @@ impl SurfaceRuntime {
         self.attach_loaded_app(app, carry_state)
     }
 
-    /// Loads `symbol` (`""` defaults to `"nve_get_interface"`) from a private staged copy of
+    /// Loads `symbol` (`""` defaults to `"nv_get_interface"`) from a private staged copy of
     /// `path` (or from the current process image when `path` is empty) and attaches it atomically.
     pub fn load_app_module_symbol(
         &mut self,
@@ -244,8 +244,8 @@ impl SurfaceRuntime {
         symbol: &str,
         carry_state: bool,
     ) -> Result<(), RuntimeError> {
-        let effective = if symbol.is_empty() { "nve_get_interface" } else { symbol };
-        if !is_valid_nve_interface_symbol(effective) {
+        let effective = if symbol.is_empty() { "nv_get_interface" } else { symbol };
+        if !is_valid_nv_interface_symbol(effective) {
             return Err(loader_error(LoaderError::InvalidSymbol, path));
         }
         self.check_file_op()?;
@@ -253,7 +253,7 @@ impl SurfaceRuntime {
         let app = if path.as_os_str().is_empty() {
             let get_iface =
                 resolve_in_process_symbol(effective).map_err(|e| loader_error(e, path))?;
-            // SAFETY: `resolve_in_process_symbol` resolved a validated `nve_get_interface*` export
+            // SAFETY: `resolve_in_process_symbol` resolved a validated `nv_get_interface*` export
             // in the running process image.
             unsafe { CAbiAppAdapter::from_get_interface(get_iface, self.core.surface_id) }?
         } else {
@@ -274,13 +274,13 @@ impl SurfaceRuntime {
             && let Some(state) = self.app_state_copy()?
             && !state.is_empty()
         {
-            // A new module without `NVE_IFACE_DEV` starts fresh.
+            // A new module without `NV_IFACE_DEV` starts fresh.
             let _ = app.restore_state(&state);
         }
         self.attach_app_shared(Box::new(app))
     }
 
-    /// Owned copy of the attached app's state snapshot (`None` without an app or `NVE_IFACE_DEV`).
+    /// Owned copy of the attached app's state snapshot (`None` without an app or `NV_IFACE_DEV`).
     fn app_state_copy(&self) -> Result<Option<Vec<u8>>, RuntimeError> {
         self.with_write(|inner| {
             Ok(inner
@@ -305,7 +305,7 @@ impl SurfaceRuntime {
     ) -> Result<(), RuntimeError> {
         self.check_file_op()?;
         let state = self.with_write(|inner| {
-            with_app(inner, "app does not support state snapshots (NVE_IFACE_DEV)", |app| {
+            with_app(inner, "app does not support state snapshots (NV_IFACE_DEV)", |app| {
                 app.snapshot_state().map(<[u8]>::to_vec)
             })
         })?;
@@ -334,7 +334,7 @@ impl SurfaceRuntime {
         path: &Path,
         schema_version: u32,
     ) -> Result<(), RuntimeError> {
-        self.check_state_op("app does not support state restore (NVE_IFACE_DEV)")?;
+        self.check_state_op("app does not support state restore (NV_IFACE_DEV)")?;
         let file = StateFile::open(path, schema_version).map_err(persistence_error)?;
         let Some(state) = file.load().map_err(persistence_error)? else {
             let recovery = file.recovery_stats();
@@ -359,7 +359,7 @@ impl SurfaceRuntime {
         StateFile::remove(path).map_err(persistence_error)
     }
 
-    /// Atomically persists the active `NodeStore` as a Frame-0 `frame0.nve2` file tagged with
+    /// Atomically persists the active `NodeStore` as a Frame-0 `frame0.nv02` file tagged with
     /// `core_tables_schema_hash()`, `app_build_id`, and `env_hash`. Returns `NotFound` if the
     /// surface currently has zero live nodes.
     pub fn save_frame0_file(
@@ -404,7 +404,7 @@ impl SurfaceRuntime {
             .map_err(|e| RuntimeError::Io(format!("frame0 save failed: {e}")))
     }
 
-    /// Validates and boots a persisted `frame0.nve2` keyframe from `path` into `replica_store`,
+    /// Validates and boots a persisted `frame0.nv02` keyframe from `path` into `replica_store`,
     /// commits layout, and publishes Frame-0 immediately. Corrupt or mismatched files (schema,
     /// build id, env hash, flags, or wire decode failure) are automatically removed and reported
     /// as `NotFound`.
@@ -446,8 +446,8 @@ impl SurfaceRuntime {
         let (footer, payload) = match Frame0File::read_and_validate(path, meta) {
             Ok(v) => v,
             Err(miss) => {
-                // Only remove files carrying `NVE2` magic so unrelated files are never deleted.
-                if should_remove_frame0_file(&miss) && Frame0File::file_has_nve2_magic(path) {
+                // Only remove files carrying `NV02` magic so unrelated files are never deleted.
+                if should_remove_frame0_file(&miss) && Frame0File::file_has_nv02_magic(path) {
                     let _ = std::fs::remove_file(path);
                 }
                 return Err(frame0_miss_error(miss));
@@ -456,7 +456,7 @@ impl SurfaceRuntime {
         if let Err(err) =
             self.with_write(|inner| inner.boot_validated_frame0(&payload, footer.node_count as usize))
         {
-            if matches!(err, RuntimeError::NotFound(_)) && Frame0File::file_has_nve2_magic(path) {
+            if matches!(err, RuntimeError::NotFound(_)) && Frame0File::file_has_nv02_magic(path) {
                 let _ = std::fs::remove_file(path);
             }
             return Err(err);

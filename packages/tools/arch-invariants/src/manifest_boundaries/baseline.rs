@@ -37,36 +37,36 @@ pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
 /// approved thin shells after M3b-5. Must remain permanently empty.
 pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[];
 
-/// Strict-mode lock: M4-1..4 evicted all transitional `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx`
+/// Strict-mode lock: M4-1..4 evicted all transitional `PRIVATE` `nv::svg_cxx` / `nv::canvas_cxx`
 /// backend links. Must remain permanently empty.
 pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[];
 
 /// Approved thin-shell CMake library targets in `hosts/**` (JNI entrypoint & RN-Windows bridge).
 pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[
-    ("hosts/android-shell/CMakeLists.txt", "nve_android_shell"),
-    ("hosts/windows-shell/CMakeLists.txt", "nve_rnw_component"),
+    ("hosts/android-shell/CMakeLists.txt", "nv_android_shell"),
+    ("hosts/windows-shell/CMakeLists.txt", "nv_rnw_component"),
 ];
 
 /// Approved thin host-kit autolinking wrapper targets in `hosts/{rn-kit,nitro-ui-kit}` (re-exporting
 /// `packages/backends/*` & `packages/core/host-*` with zero capability logic in `hosts/`).
 pub const APPROVED_HOST_KIT_TARGETS: &[(&str, &str)] = &[
-    ("hosts/nitro-ui-kit/Package.swift", "NveAppleHost"),
-    ("hosts/nitro-ui-kit/Package.swift", "NveHost"),
+    ("hosts/nitro-ui-kit/Package.swift", "NativeViewAppleHost"),
+    ("hosts/nitro-ui-kit/Package.swift", "NativeViewHost"),
     ("hosts/rn-kit/android/build.gradle", "com.android.library"),
 ];
 
-/// Core CMake `nve::*` targets that backends are always allowed to link.
-pub const CORE_CMAKE_NVE_TARGETS: &[&str] = &[
-    "nve::host_cxx",
-    "nve::runtime",
-    "nve::host_test_support",
+/// Core CMake `nv::*` targets that backends are always allowed to link.
+pub const CORE_CMAKE_NV_TARGETS: &[&str] = &[
+    "nv::host_cxx",
+    "nv::runtime",
+    "nv::host_test_support",
 ];
 
 /// Only these module targets may ever appear in [`TRANSITIONAL_BACKEND_MODULE_DEPS`] (and only
 /// with `PRIVATE` visibility in CMake) until M4-4 evicts `svg` and `canvas`.
 pub const TRANSITIONAL_ALLOWED_TARGETS: &[&str] = &[
-    "nve::svg_cxx",
-    "nve::canvas_cxx",
+    "nv::svg_cxx",
+    "nv::canvas_cxx",
 ];
 
 #[cfg(test)]

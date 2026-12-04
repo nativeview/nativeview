@@ -90,7 +90,7 @@ impl DeepLinkConfig {
         }
     }
 
-    /// Registers a custom URL scheme (e.g. `"nve"` for `nve://app/issues/42`).
+    /// Registers a custom URL scheme (e.g. `"nv"` for `nv://app/issues/42`).
     #[expect(
         clippy::disallowed_methods,
         reason = "RFC 3986 deep-link config owns canonical lowercase scheme strings"
@@ -104,7 +104,7 @@ impl DeepLinkConfig {
     }
 
     /// Registers a host/authority prefix stripped for custom URL schemes (e.g. `"app"` so
-    /// `nve://app/issues/42` resolves directly to `"/issues/42"`).
+    /// `nv://app/issues/42` resolves directly to `"/issues/42"`).
     #[expect(
         clippy::disallowed_methods,
         reason = "RFC 3986 deep-link config owns canonical lowercase scheme host strings"

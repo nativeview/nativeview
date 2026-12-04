@@ -11,11 +11,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_engine::Viewport;
-    use nve_layout::{StoreLayoutEngine, TaffyStoreLayout};
-    use nve_layout_yoga::YogaLayoutEngine;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{Display, Layout, Overlay, OverlayLayer, core_realization_order};
+    use nativeview_engine::Viewport;
+    use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
+    use nativeview_layout_yoga::YogaLayoutEngine;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Display, Layout, Overlay, OverlayLayer, core_realization_order};
 
     const VP: Viewport = Viewport {
         width: 1280.0,

@@ -1,9 +1,9 @@
-//! Thorough unit, effect-tracking, and `NVE2` wire tests for `#[nve_table(inherited)]` +
+//! Thorough unit, effect-tracking, and `NV02` wire tests for `#[nv_table(inherited)]` +
 //! [`ResolvedRow`].
 
 use crate::wire::{WireDecoder, WireEncoder};
 use crate::{
-    effect, ChangeSet, FlatResource, InheritedTable, Length, NodeId, NodeStore, NveTable, Res,
+    effect, ChangeSet, FlatResource, InheritedTable, Length, NodeId, NodeStore, NvTable, Res,
     ResolvedRow, Rgba, Str, WordEnum,
 };
 
@@ -20,7 +20,7 @@ enum TestAlign {
 struct TestBlob(u32);
 
 impl FlatResource for TestBlob {
-    const KIND: nve_hash::Key64 = nve_hash::Key64::of("test.inherited.blob");
+    const KIND: nativeview_hash::Key64 = nativeview_hash::Key64::of("test.inherited.blob");
     type View<'a> = u32;
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
         out.push(self.0);
@@ -35,8 +35,8 @@ impl FlatResource for TestBlob {
 }
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.inherited.full", storage = "sparse", flags = "publish", inherited)]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.inherited.full", storage = "sparse", flags = "publish", inherited)]
 struct TestInherited {
     #[effect(paint)]
     #[default(Rgba::BLACK)]
@@ -271,7 +271,7 @@ fn multi_level_inheritance_explicit_default_override_and_clear() {
 }
 
 #[test]
-fn inherited_table_nve2_wire_roundtrip_propagates_word0_effects() {
+fn inherited_table_nv02_wire_roundtrip_propagates_word0_effects() {
     let mut src = NodeStore::new();
     let mut dst = NodeStore::replica();
     let mut changes = ChangeSet::default();

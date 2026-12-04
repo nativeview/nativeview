@@ -13,10 +13,10 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
+use nativeview_abi::{
     sink_bytes, BytesSinkError, DirectHostRegistry, DirectWireBridgeRegistry, HostOpsKeepAlive,
-    HostServiceId, InterfaceId, NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv,
-    NveDirectWireBridgeFn, NveModStatus, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    HostServiceId, InterfaceId, NvDirectCancelFn, NvDirectEventSink, NvDirectHostEnv,
+    NvDirectWireBridgeFn, NvModStatus, SurfaceToken, NV_DIRECT_ABI_VERSION,
 };
 
 use crate::app::RuntimeApp;
@@ -45,7 +45,7 @@ pub fn next_global_reload_gen() -> u32 {
     }
 }
 
-/// Heap-pinned non-reloaded context passed as `NveDirectHostEnv::env_ctx` to an attached app.
+/// Heap-pinned non-reloaded context passed as `NvDirectHostEnv::env_ctx` to an attached app.
 ///
 /// Deactivated BEFORE the app is unbound/dropped, and freed strictly AFTER `old_app` has been
 /// dropped (so `old_app` can never observe a dangling `env_ctx` or host ops lease even inside `destroy`).
@@ -54,7 +54,7 @@ struct DirectEnvState {
     queue: Arc<DirectSurfaceQueue>,
     wake: Arc<WakeBridge>,
     active: AtomicBool,
-    /// Refcounted leases pinning every `NveMod<Name>HostOps` table resolved by this app via
+    /// Refcounted leases pinning every `NvMod<Name>HostOps` table resolved by this app via
     /// `get_host_ops`, released strictly after `old_app` has been destroyed.
     leases: Mutex<Vec<(*const c_void, HostOpsKeepAlive)>>,
 }
@@ -101,19 +101,19 @@ impl DirectSurfaceBinding {
     }
 
     #[inline]
-    pub fn env(&self) -> NveDirectHostEnv {
+    pub fn env(&self) -> NvDirectHostEnv {
         let env_ctx = (&*self.state as *const DirectEnvState)
             .cast_mut()
             .cast::<c_void>();
-        NveDirectHostEnv {
-            abi_version: NVE_DIRECT_ABI_VERSION,
-            struct_size: size_of::<NveDirectHostEnv>() as u32,
+        NvDirectHostEnv {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: size_of::<NvDirectHostEnv>() as u32,
             surface: self.state.token,
             env_ctx,
             get_host_ops: Some(direct_env_get_host_ops),
             alloc_async_slot: Some(direct_env_alloc_async),
             cancel_async_slot: Some(direct_env_cancel_async),
-            async_done: Some(nve_runtime_direct_async_done),
+            async_done: Some(nv_runtime_direct_async_done),
             wake: Some(direct_env_wake),
         }
     }
@@ -220,7 +220,7 @@ unsafe extern "C" fn direct_env_alloc_async(
     env_ctx: *mut c_void,
     surface: SurfaceToken,
     local_req_id: u64,
-    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_fn: Option<NvDirectCancelFn>,
     cancel_ctx: *mut c_void,
 ) -> u64 {
     if env_ctx.is_null() {
@@ -256,21 +256,21 @@ unsafe extern "C" fn direct_env_alloc_async(
 
 unsafe extern "C" fn direct_env_cancel_async(env_ctx: *mut c_void, request_id: u64) -> i32 {
     if env_ctx.is_null() || request_id == 0 {
-        return NveModStatus::InvalidArg.as_i32();
+        return NvModStatus::InvalidArg.as_i32();
     }
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: `DirectSurfaceBinding` keeps `DirectEnvState` alive until after `app.destroy`.
         let state = unsafe { &*(env_ctx.cast::<DirectEnvState>()) };
         if !state.active.load(Ordering::Acquire) {
-            return NveModStatus::NotFound.as_i32();
+            return NvModStatus::NotFound.as_i32();
         }
         if DirectAsyncSlab::global().cancel_for_surface(state.token, request_id) {
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         } else {
-            NveModStatus::NotFound.as_i32()
+            NvModStatus::NotFound.as_i32()
         }
     }))
-    .unwrap_or_else(|_| NveModStatus::InternalError.as_i32())
+    .unwrap_or_else(|_| NvModStatus::InternalError.as_i32())
 }
 
 unsafe extern "C" fn direct_env_wake(env_ctx: *mut c_void) {
@@ -287,15 +287,15 @@ unsafe extern "C" fn direct_env_wake(env_ctx: *mut c_void) {
 }
 
 // ============================================================================
-// Non-reloaded C runtime symbols (`nve_runtime_*`)
+// Non-reloaded C runtime symbols (`nv_runtime_*`)
 // ============================================================================
 
-/// Registers a native host's `NveMod<Name>HostOps` table in the non-reloaded global registry.
+/// Registers a native host's `NvMod<Name>HostOps` table in the non-reloaded global registry.
 ///
 /// # Safety
 /// `ops` must satisfy [`DirectHostRegistry::register`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_runtime_register_host_ops(
+pub unsafe extern "C" fn nv_runtime_register_host_ops(
     interface_id: InterfaceId,
     schema_hash: u64,
     ops: *const c_void,
@@ -306,13 +306,13 @@ pub unsafe extern "C" fn nve_runtime_register_host_ops(
         unsafe { DirectHostRegistry::global().register(interface_id, schema_hash, ops, ops_size) }
             .as_i32()
     }))
-    .unwrap_or_else(|_| NveModStatus::InternalError.as_i32())
+    .unwrap_or_else(|_| NvModStatus::InternalError.as_i32())
 }
 
-/// Unregisters a previously registered `NveMod<Name>HostOps` table if it is still the active entry,
+/// Unregisters a previously registered `NvMod<Name>HostOps` table if it is still the active entry,
 /// waiting for active foreign-ops leases to drain before returning so foreign teardown is UAF-free.
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_runtime_unregister_host_ops(
+pub extern "C" fn nv_runtime_unregister_host_ops(
     interface_id: InterfaceId,
     schema_hash: u64,
     ops: *const c_void,
@@ -323,10 +323,10 @@ pub extern "C" fn nve_runtime_unregister_host_ops(
     .unwrap_or(0)
 }
 
-/// Looks up a registered `NveMod<Name>HostOps` pointer matching `(interface_id, schema_hash)` and
+/// Looks up a registered `NvMod<Name>HostOps` pointer matching `(interface_id, schema_hash)` and
 /// `ops_size >= expected_size` (`NULL` if missing).
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_runtime_get_host_ops(
+pub extern "C" fn nv_runtime_get_host_ops(
     interface_id: InterfaceId,
     schema_hash: u64,
     expected_size: usize,
@@ -337,7 +337,7 @@ pub extern "C" fn nve_runtime_get_host_ops(
     .unwrap_or(core::ptr::null())
 }
 
-/// Non-reloaded [`nve_abi::NveAsyncBytesDone`] trampoline routed through [`DirectAsyncSlab::global`].
+/// Non-reloaded [`nativeview_abi::NvAsyncBytesDone`] trampoline routed through [`DirectAsyncSlab::global`].
 ///
 /// `_user_ctx` is intentionally never dereferenced — `request_id` alone identifies the slot and its
 /// generation, so late invocations after `dlclose` are guaranteed safe and side-effect-free.
@@ -345,7 +345,7 @@ pub extern "C" fn nve_runtime_get_host_ops(
 /// # Safety
 /// When `(ptr, len)` is structurally valid, `ptr` must be readable for `len` bytes during this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_runtime_direct_async_done(
+pub unsafe extern "C" fn nv_runtime_direct_async_done(
     _user_ctx: *mut c_void,
     request_id: u64,
     status: i32,
@@ -359,13 +359,13 @@ pub unsafe extern "C" fn nve_runtime_direct_async_done(
     }));
 }
 
-/// Non-reloaded [`nve_abi::NveDirectEventSinkFn`] routing host push events into
+/// Non-reloaded [`nativeview_abi::NvDirectEventSinkFn`] routing host push events into
 /// [`DirectEventHub::global`].
 ///
 /// # Safety
 /// When `(ptr, len)` is structurally valid, `ptr` must be readable for `len` bytes during this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_runtime_direct_event_emit(
+pub unsafe extern "C" fn nv_runtime_direct_event_emit(
     _sink_ctx: *mut c_void,
     target: SurfaceToken,
     service_id: HostServiceId,
@@ -377,41 +377,41 @@ pub unsafe extern "C" fn nve_runtime_direct_event_emit(
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Foreign host guarantees `(ptr, len)` is readable when valid.
         let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
-            return NveModStatus::InvalidArg.as_i32();
+            return NvModStatus::InvalidArg.as_i32();
         };
         DirectEventHub::global()
             .emit(target, service_id, event_id, flags, bytes)
             .as_i32()
     }))
-    .unwrap_or_else(|_| NveModStatus::InternalError.as_i32())
+    .unwrap_or_else(|_| NvModStatus::InternalError.as_i32())
 }
 
-/// Returns the non-reloaded global [`NveDirectEventSink`] for native hosts to emit typed push events.
+/// Returns the non-reloaded global [`NvDirectEventSink`] for native hosts to emit typed push events.
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_runtime_direct_event_sink() -> NveDirectEventSink {
-    NveDirectEventSink {
+pub extern "C" fn nv_runtime_direct_event_sink() -> NvDirectEventSink {
+    NvDirectEventSink {
         sink_ctx: core::ptr::null_mut(),
-        emit_fn: Some(nve_runtime_direct_event_emit),
+        emit_fn: Some(nv_runtime_direct_event_emit),
     }
 }
 
 /// Registers a generated `wire_to_direct_<snake>` bridge function in [`DirectWireBridgeRegistry::global`]
-/// so `nve pair` thin clients can forward inbound wire RPCs to registered host ops without module crate deps.
+/// so `nv pair` thin clients can forward inbound wire RPCs to registered host ops without module crate deps.
 ///
 /// # Safety
-/// `bridge_fn` must be a valid [`NveDirectWireBridgeFn`] remaining valid for the process lifetime.
+/// `bridge_fn` must be a valid [`NvDirectWireBridgeFn`] remaining valid for the process lifetime.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_runtime_register_wire_bridge(
+pub unsafe extern "C" fn nv_runtime_register_wire_bridge(
     interface_id: InterfaceId,
     schema_hash: u64,
-    bridge_fn: NveDirectWireBridgeFn,
+    bridge_fn: NvDirectWireBridgeFn,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         DirectWireBridgeRegistry::global()
             .register_wire_bridge(interface_id, schema_hash, bridge_fn)
             .as_i32()
     }))
-    .unwrap_or_else(|_| NveModStatus::InternalError.as_i32())
+    .unwrap_or_else(|_| NvModStatus::InternalError.as_i32())
 }
 
 impl SurfaceRuntime {
@@ -434,8 +434,8 @@ mod tests {
     use core::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    use nve_abi::{HostServiceId, NveDirectHostEnv, SurfaceId, SurfaceToken};
-    use nve_engine::Viewport;
+    use nativeview_abi::{HostServiceId, NvDirectHostEnv, SurfaceId, SurfaceToken};
+    use nativeview_engine::Viewport;
 
     use super::{DirectEventHub, RuntimeError};
     use crate::app::{AppFrame, RuntimeApp};
@@ -443,17 +443,17 @@ mod tests {
     use crate::wake::WakeBridge;
 
     struct DummyApp {
-        env: Option<NveDirectHostEnv>,
+        env: Option<NvDirectHostEnv>,
         events: Arc<std::sync::Mutex<Vec<u32>>>,
     }
     impl RuntimeApp for DummyApp {
-        fn render_frame(&mut self, _: nve_abi::FrameId) -> AppFrame<'_> {
+        fn render_frame(&mut self, _: nativeview_abi::FrameId) -> AppFrame<'_> {
             AppFrame::Clean
         }
-        fn dispatch_events(&mut self, _: nve_abi::ValidatedEvents<'_>) -> bool {
+        fn dispatch_events(&mut self, _: nativeview_abi::ValidatedEvents<'_>) -> bool {
             false
         }
-        fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
             self.env = env;
         }
         fn dispatch_direct_event(&mut self, _: HostServiceId, event_id: u32, _: u32, _: &[u8]) -> bool {
@@ -494,16 +494,16 @@ mod tests {
     fn attach_app_unwind_unbinds_and_drops_app_before_direct_env() {
         struct PanicOnWakeApp {
             unbound: Arc<AtomicBool>,
-            env: Option<NveDirectHostEnv>,
+            env: Option<NvDirectHostEnv>,
         }
         impl RuntimeApp for PanicOnWakeApp {
-            fn render_frame(&mut self, _: nve_abi::FrameId) -> AppFrame<'_> {
+            fn render_frame(&mut self, _: nativeview_abi::FrameId) -> AppFrame<'_> {
                 AppFrame::Clean
             }
-            fn dispatch_events(&mut self, _: nve_abi::ValidatedEvents<'_>) -> bool {
+            fn dispatch_events(&mut self, _: nativeview_abi::ValidatedEvents<'_>) -> bool {
                 false
             }
-            fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+            fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
                 if env.is_none() {
                     self.unbound.store(true, Ordering::Release);
                 }

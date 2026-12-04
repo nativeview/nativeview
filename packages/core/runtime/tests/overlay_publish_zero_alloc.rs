@@ -1,22 +1,22 @@
-//! Positive-controlled `CountingAlloc` zero-allocation guard for `NveSceneView::overlays` and
-//! `NveSceneView::facts` publication (read back through `SceneReadGuard::fact`) and top-layer
+//! Positive-controlled `CountingAlloc` zero-allocation guard for `NvSceneView::overlays` and
+//! `NvSceneView::facts` publication (read back through `SceneReadGuard::fact`) and top-layer
 //! `hit_test` inside `SurfaceRuntime`.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
-use nve_abi::{InteractionEvent, SceneFact, NVE_TOP_LAYER_STATE_HOISTED};
-use nve_engine::Viewport;
-use nve_runtime::RuntimeBuilder;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_abi::{InteractionEvent, SceneFact, NV_TOP_LAYER_STATE_HOISTED};
+use nativeview_engine::Viewport;
+use nv_runtime::RuntimeBuilder;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Visual,
     core_realization_order,
 };
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
 #[test]
 fn runtime_overlay_publish_and_hit_test_are_zero_alloc() {
@@ -84,12 +84,12 @@ fn runtime_overlay_publish_and_hit_test_are_zero_alloc() {
             scale_factor: 1.0,
         })
         .build();
-    rt.submit_nve2(&init_frame).expect("submit init");
+    rt.submit_nv02(&init_frame).expect("submit init");
 
     // Warm initial publication & buffers.
     for i in 0..4usize {
         let payload = if i % 2 == 0 { &delta_a } else { &delta_b };
-        rt.submit_nve2(payload).expect("warm submit");
+        rt.submit_nv02(payload).expect("warm submit");
         let guard = rt.acquire_scene().expect("warm acquire");
         assert_eq!(guard.view().overlay_count, 1);
         drop(guard);
@@ -101,13 +101,13 @@ fn runtime_overlay_publish_and_hit_test_are_zero_alloc() {
         let mut count = 0usize;
         for i in 0..40usize {
             let payload = if i % 2 == 0 { &delta_a } else { &delta_b };
-            rt.submit_nve2(payload).expect("steady submit");
+            rt.submit_nv02(payload).expect("steady submit");
             let guard = rt.acquire_scene().expect("acquire");
             assert_eq!(guard.view().overlay_count, 1);
             black_box(guard.view().frame_id);
             // Scene facts publish with every frame and read back through the validating reader.
             let facts = guard.facts().expect("valid fact table");
-            assert_eq!(facts.bytes(SceneFact::TopLayerStates)[overlay_node.index()], NVE_TOP_LAYER_STATE_HOISTED);
+            assert_eq!(facts.bytes(SceneFact::TopLayerStates)[overlay_node.index()], NV_TOP_LAYER_STATE_HOISTED);
             black_box((
                 facts.bytes(SceneFact::BoxKinds).len(),
                 facts.bytes(SceneFact::Focusable).len(),

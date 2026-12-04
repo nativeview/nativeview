@@ -3,17 +3,17 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_date_text_flutter/nve_date_text_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
+import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 
 final _dateTextShape =
     TableShape(DateTextTable.key, DateTextTable.words, !DateTextTable.dense, DateTextTable.defaults);
 
-NveSceneTree _dateTextScene({
+NvSceneTree _dateTextScene({
   int startEpochS = 0,
   int targetEpochS = 0,
-  int mode = NveDateTextMode.timer,
+  int mode = NvDateTextMode.timer,
   String fallback = '',
   int? color,
   int? ancestorColor,
@@ -101,8 +101,8 @@ int _countOpaqueColor(Uint8List px, int width, int height, int r, int g, int b) 
 void main() {
   test('paints date/timer glyphs and honors ancestor Typography color, textAlign, letterSpacing, and textDecoration',
       () async {
-    final painter = NveScenePainter(
-      tablePainters: <NveTablePainter>[NveDateTextTablePainter.fixedNow(1000)],
+    final painter = NvScenePainter(
+      tablePainters: <NvTablePainter>[NvDateTextTablePainter.fixedNow(1000)],
     );
 
     final datePx = await rasterize(200, 32, (c) {
@@ -111,7 +111,7 @@ void main() {
         c,
         _dateTextScene(
           targetEpochS: 1709215509,
-          mode: NveDateTextMode.date,
+          mode: NvDateTextMode.date,
           ancestorColor: packRgba(220, 38, 38),
           fontSize: 16.0,
         ),
@@ -128,11 +128,11 @@ void main() {
       painter.paint(
         c,
         _dateTextScene(
-          mode: NveDateTextMode.timer,
+          mode: NvDateTextMode.timer,
           fallback: '0:42',
           color: packRgba(16, 185, 129),
           fontSize: 16.0,
-          textAlign: NveTextAlign.right,
+          textAlign: NvTextAlign.right,
         ),
         Offset.zero,
       );
@@ -144,7 +144,7 @@ void main() {
     final tightPx = await rasterize(200, 32, (c) {
       painter.paint(
         c,
-        _dateTextScene(mode: NveDateTextMode.timer, fallback: '1:05', color: packRgba(0, 0, 0), fontSize: 14.0),
+        _dateTextScene(mode: NvDateTextMode.timer, fallback: '1:05', color: packRgba(0, 0, 0), fontSize: 14.0),
         Offset.zero,
       );
     });
@@ -152,7 +152,7 @@ void main() {
       painter.paint(
         c,
         _dateTextScene(
-          mode: NveDateTextMode.timer,
+          mode: NvDateTextMode.timer,
           fallback: '1:05',
           color: packRgba(0, 0, 0),
           fontSize: 14.0,
@@ -171,7 +171,7 @@ void main() {
       painter.paint(
         c,
         _dateTextScene(
-          mode: NveDateTextMode.timer,
+          mode: NvDateTextMode.timer,
           fallback: '1 5',
           color: packRgba(0, 0, 0),
           fontSize: 14.0,
@@ -183,11 +183,11 @@ void main() {
       painter.paint(
         c,
         _dateTextScene(
-          mode: NveDateTextMode.timer,
+          mode: NvDateTextMode.timer,
           fallback: '1 5',
           color: packRgba(0, 0, 0),
           fontSize: 14.0,
-          textDecoration: NveTextDecoration.underline,
+          textDecoration: NvTextDecoration.underline,
         ),
         Offset.zero,
       );
@@ -204,14 +204,14 @@ void main() {
       () async {
     var clockReads = 0;
     var now = 1000;
-    final datePainter = NveDateTextTablePainter(
+    final datePainter = NvDateTextTablePainter(
       nowEpochSeconds: () {
         clockReads++;
         return now;
       },
       tickInterval: const Duration(milliseconds: 50),
     );
-    final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[datePainter]);
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[datePainter]);
     final ticked = Completer<void>();
     var tickCount = 0;
     void onRepaint() {
@@ -223,9 +223,9 @@ void main() {
 
     // Static modes (date, time, fallback-only timer) must never read clock or arm timer.
     await rasterize(200, 32, (c) {
-      scenePainter.paint(c, _dateTextScene(targetEpochS: 1709215509, mode: NveDateTextMode.date), Offset.zero);
-      scenePainter.paint(c, _dateTextScene(targetEpochS: 1709215509, mode: NveDateTextMode.time), Offset.zero);
-      scenePainter.paint(c, _dateTextScene(mode: NveDateTextMode.timer, fallback: 'IDLE'), Offset.zero);
+      scenePainter.paint(c, _dateTextScene(targetEpochS: 1709215509, mode: NvDateTextMode.date), Offset.zero);
+      scenePainter.paint(c, _dateTextScene(targetEpochS: 1709215509, mode: NvDateTextMode.time), Offset.zero);
+      scenePainter.paint(c, _dateTextScene(mode: NvDateTextMode.timer, fallback: 'IDLE'), Offset.zero);
     });
     expect(clockReads, 0, reason: 'static modes never read clock');
     expect(datePainter.hasPendingTick, isFalse, reason: 'static modes never arm repaint timer');
@@ -234,7 +234,7 @@ void main() {
     await rasterize(200, 32, (c) {
       scenePainter.paint(
         c,
-        _dateTextScene(startEpochS: 1000, targetEpochS: 1060, mode: NveDateTextMode.boundedCountdown),
+        _dateTextScene(startEpochS: 1000, targetEpochS: 1060, mode: NvDateTextMode.boundedCountdown),
         Offset.zero,
       );
       expect(datePainter.hasPendingTick, isTrue);
@@ -249,7 +249,7 @@ void main() {
     await rasterize(200, 32, (c) {
       scenePainter.paint(
         c,
-        _dateTextScene(startEpochS: 1000, targetEpochS: 1060, mode: NveDateTextMode.boundedCountdown),
+        _dateTextScene(startEpochS: 1000, targetEpochS: 1060, mode: NvDateTextMode.boundedCountdown),
         Offset.zero,
       );
     });
@@ -260,7 +260,7 @@ void main() {
     await rasterize(200, 32, (c) {
       scenePainter.paint(
         c,
-        _dateTextScene(startEpochS: 1000, targetEpochS: 1060, mode: NveDateTextMode.boundedCountdown),
+        _dateTextScene(startEpochS: 1000, targetEpochS: 1060, mode: NvDateTextMode.boundedCountdown),
         Offset.zero,
       );
       expect(datePainter.hasPendingTick, isTrue);
@@ -271,13 +271,13 @@ void main() {
   });
 
   test('clips borderRadius and handles empty rects cleanly', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveDateTextTablePainter.fixedNow(1000)]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvDateTextTablePainter.fixedNow(1000)]);
 
     final clippedPx = await rasterize(200, 32, (c) {
       painter.paint(
         c,
         _dateTextScene(
-          mode: NveDateTextMode.timer,
+          mode: NvDateTextMode.timer,
           fallback: 'MMMMMMMMMM',
           color: packRgba(0, 0, 0),
           fontSize: 24.0,

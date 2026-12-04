@@ -95,7 +95,7 @@ impl HybridFileSpec {
         if let Some(e) = self.enums.first() {
             return to_pascal_case(&e.name);
         }
-        "Nve".to_string()
+        "Nv".to_string()
     }
 
     /// snake_case stem used for Rust/Dart/TS generated filenames (`<stem>_hybrid.rs`, etc.).
@@ -104,21 +104,21 @@ impl HybridFileSpec {
     }
 
     /// Java/Kotlin package name derived from `namespace`.
-    /// Dotted namespaces (e.g. `"dev.nve.components"`) are kept verbatim; single-segment
-    /// namespaces (e.g. `"acme_media"`) are scoped under `"dev.nve.<snake>"`; omitted namespaces
-    /// default to `"dev.nve.components"`.
+    /// Dotted namespaces (e.g. `"io.github.nativeview.components"`) are kept verbatim; single-segment
+    /// namespaces (e.g. `"acme_media"`) are scoped under `"io.github.nativeview.<snake>"`; omitted namespaces
+    /// default to `"io.github.nativeview.components"`.
     pub fn android_package(&self) -> String {
         match self.namespace.as_deref().map(str::trim) {
             Some(ns) if !ns.is_empty() && ns.contains('.') => ns.to_owned(),
-            Some(ns) if !ns.is_empty() => format!("dev.nve.{}", to_snake_case(ns)),
-            _ => "dev.nve.components".to_owned(),
+            Some(ns) if !ns.is_empty() => format!("io.github.nativeview.{}", to_snake_case(ns)),
+            _ => "io.github.nativeview.components".to_owned(),
         }
     }
 
     /// Deterministic file-wide 64-bit schema hash covering all items in order.
     pub fn file_schema_hash(&self) -> u64 {
         let mut h = Xxh64Hasher::new(0);
-        hash_str(&mut h, "nve.hybrid.file.v1");
+        hash_str(&mut h, "nv.hybrid.file.v1");
         for c in &self.consts {
             hash_str(&mut h, "const");
             hash_str(&mut h, &c.name);
@@ -188,7 +188,7 @@ impl HybridFileSpec {
         out.push(s);
     }
 
-    /// Every `(suffix, inner)` use of a C option `NveHybridOpt<suffix>`: an `Option<T>` of a POD
+    /// Every `(suffix, inner)` use of a C option `NvHybridOpt<suffix>`: an `Option<T>` of a POD
     /// `T` as a parameter, return, or `Result` ok type of a method in `scope`. Two uses may share a
     /// suffix; validation rejects two different `inner`s on one suffix.
     pub fn pod_option_uses(
@@ -214,7 +214,7 @@ impl HybridFileSpec {
             })
     }
 
-    /// The distinct C options `NveHybridOpt<suffix>` of `scope`, by suffix.
+    /// The distinct C options `NvHybridOpt<suffix>` of `scope`, by suffix.
     pub fn collect_pod_option_types(&self, scope: PodOptionScope) -> Vec<(Cow<'static, str>, HybridType)> {
         let mut by_suffix: BTreeMap<Cow<'static, str>, HybridType> = BTreeMap::new();
         for (suffix, inner) in self.pod_option_uses(scope) {
@@ -308,16 +308,16 @@ impl HybridViewSpec {
 
     /// Deterministic, collision-free C vtable entry-point symbol for exporting this view.
     ///
-    /// Uses `symbol` if explicitly provided; otherwise `"nve_get_interface"` when `file` declares
-    /// at most one view, or `"nve_get_interface_<snake_name>"` when `file` declares multiple views.
+    /// Uses `symbol` if explicitly provided; otherwise `"nv_get_interface"` when `file` declares
+    /// at most one view, or `"nv_get_interface_<snake_name>"` when `file` declares multiple views.
     pub fn vtable_symbol(&self, file: &HybridFileSpec) -> String {
         if let Some(sym) = self.symbol.as_deref().filter(|s| !s.is_empty()) {
             return sym.to_owned();
         }
         if file.views.len() <= 1 {
-            "nve_get_interface".to_owned()
+            "nv_get_interface".to_owned()
         } else {
-            format!("nve_get_interface_{}", to_snake_case(&self.name))
+            format!("nv_get_interface_{}", to_snake_case(&self.name))
         }
     }
 
@@ -363,7 +363,7 @@ impl HybridViewSpec {
     /// and all transitively referenced structs and enums.
     pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
         let mut h = Xxh64Hasher::new(0);
-        hash_str(&mut h, "nve.hybrid.view.v2");
+        hash_str(&mut h, "nv.hybrid.view.v2");
         hash_str(&mut h, &self.name);
         hash_str(&mut h, self.binding.as_str());
         if let Some(id) = self.explicit_interface_id {

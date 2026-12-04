@@ -1,8 +1,8 @@
-# R8 keep rules for NveWidgetsAndroid JNI native methods and reverse callbacks.
--keep class dev.nve.modules.widgets.NveWidgetsNativeBridge {
+# R8 keep rules for NvWidgetsAndroid JNI native methods and reverse callbacks.
+-keep class io.github.nativeview.modules.widgets.NvWidgetsNativeBridge {
     native <methods>;
 }
--keep class dev.nve.modules.widgets.NveWidgetsHost {
+-keep class io.github.nativeview.modules.widgets.NvWidgetsHost {
     native <methods>;
     static int reloadTimelinesFromNative(long, byte[]);
     static java.lang.String[] activeWidgetsFromNative(long);

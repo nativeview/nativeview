@@ -1,6 +1,6 @@
-name: nve_charts_flutter
+name: nativeview_charts_flutter
 description: >-
-  Flutter nve.chart module leaf: NveChartTablePainter and NveChartPainter painting
+  Flutter nv.chart module leaf: NvChartTablePainter and NvChartPainter painting
   Bar, StackedBar, Line, Area, Sparkline, Treemap, and Heatmap charts via dart:ui Canvas.
 version: 0.1.0
 publish_to: none
@@ -12,15 +12,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_charts_dart:
+  nativeview_charts_dart:
     path: ../dart
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

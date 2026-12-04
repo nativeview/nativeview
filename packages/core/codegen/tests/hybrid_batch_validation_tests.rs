@@ -1,13 +1,13 @@
 //! Exhaustive parser, validator, and `DirectBatchSpec` tests covering rules R1–R13 for
 //! `#[batchable]` direct-FFI command-buffer codegen.
 
-use nve_codegen::frontend::parse_hybrid_rust_spec as parse_hybrid_spec;
-use nve_codegen::schema::hybrid::{HybridMethodSpec, HybridModuleSpec, HybridType};
-use nve_codegen::targets::batch_model::DirectBatchSpec;
-use nve_codegen::targets::direct_model::DirectErrKind;
+use nativeview_codegen::frontend::parse_hybrid_rust_spec as parse_hybrid_spec;
+use nativeview_codegen::schema::hybrid::{HybridMethodSpec, HybridModuleSpec, HybridType};
+use nativeview_codegen::targets::batch_model::DirectBatchSpec;
+use nativeview_codegen::targets::direct_model::DirectErrKind;
 
 fn wrap_spec(src: &str) -> String {
-    format!("#[nve_hybrid_spec]\npub mod ffi {{\n{src}\n}}\n")
+    format!("#[nativeview_hybrid_spec]\npub mod ffi {{\n{src}\n}}\n")
 }
 
 fn parse_err(src: &str) -> String {
@@ -21,14 +21,14 @@ fn valid_trait_and_method_batchable_specs_parse_and_lower() {
     // 1. Trait-level #[batchable] expands onto all sync methods while skipping #[event]
     let trait_level = parse_hybrid_spec(
         r#"
-        #[nve_hybrid_spec(namespace = "haptics")]
+        #[nativeview_hybrid_spec(namespace = "haptics")]
         pub mod ffi {
-            #[nve_hybrid_module(name = "Haptics", interface_id = 0x0016, binding = "direct", impl = "host")]
+            #[nv_hybrid_module(name = "Haptics", interface_id = 0x0016, binding = "direct", impl = "host")]
             #[batchable]
             pub trait HapticsSpec {
-                fn impact(&self, style: u8) -> Result<(), NveModStatus>;
+                fn impact(&self, style: u8) -> Result<(), NvModStatus>;
                 #[optional]
-                fn selection(&self) -> Result<(), NveModStatus>;
+                fn selection(&self) -> Result<(), NvModStatus>;
                 #[event]
                 fn fired(code: u32);
             }
@@ -48,9 +48,9 @@ fn valid_trait_and_method_batchable_specs_parse_and_lower() {
     // 2. Method-level #[batchable] mixed with async + infallible + replies + String error
     let method_level = parse_hybrid_spec(
         r#"
-        #[nve_hybrid_spec(namespace = "kv")]
+        #[nativeview_hybrid_spec(namespace = "kv")]
         pub mod ffi {
-            #[nve_hybrid_module(name = "Kv", interface_id = 0x0099, binding = "direct", impl = "rust")]
+            #[nv_hybrid_module(name = "Kv", interface_id = 0x0099, binding = "direct", impl = "rust")]
             pub trait KvSpec {
                 #[batchable]
                 fn put(&self, key: String, val: Vec<u8>) -> Result<(), String>;
@@ -84,19 +84,19 @@ fn valid_trait_and_method_batchable_specs_parse_and_lower() {
 fn r1_rejects_batchable_with_arguments() {
     let err_trait = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable(max = 16)]
-        pub trait MSpec { fn a(&self) -> Result<(), NveModStatus>; }
+        pub trait MSpec { fn a(&self) -> Result<(), NvModStatus>; }
         "#,
     );
     assert!(err_trait.contains("takes no arguments"), "{err_trait}");
 
     let err_method = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable = "yes"]
-            fn a(&self) -> Result<(), NveModStatus>;
+            fn a(&self) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -106,16 +106,16 @@ fn r1_rejects_batchable_with_arguments() {
 #[test]
 fn r2_rejects_batchable_on_disallowed_items() {
     for src in [
-        r#"#[batchable] #[nve_hybrid_struct] pub struct Foo { pub x: u32 }"#,
-        r#"#[batchable] #[repr(u32)] #[nve_hybrid_enum] pub enum E { A = 0 }"#,
+        r#"#[batchable] #[nv_hybrid_struct] pub struct Foo { pub x: u32 }"#,
+        r#"#[batchable] #[repr(u32)] #[nv_hybrid_enum] pub enum E { A = 0 }"#,
         r#"#[batchable] pub type MyId = u64;"#,
         r#"#[batchable] pub const K: u32 = 1;"#,
         r#"#[batchable] pub fn c_func(x: u32) -> u32;"#,
-        r#"#[nve_hybrid_view(name = "V")] #[batchable] pub trait VSpec { #[prop] fn x(&self) -> u32; }"#,
-        r#"#[nve_hybrid_struct] pub struct Foo { #[batchable] pub x: u32 }"#,
-        r#"#[repr(u32)] #[nve_hybrid_enum] pub enum E { #[batchable] A = 0 }"#,
-        r#"#[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")] pub trait MSpec { fn a(&self, #[batchable] x: u32) -> Result<(), NveModStatus>; }"#,
-        r#"#[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")] pub trait MSpec { #![batchable] fn a(&self) -> Result<(), NveModStatus>; }"#,
+        r#"#[nv_hybrid_view(name = "V")] #[batchable] pub trait VSpec { #[prop] fn x(&self) -> u32; }"#,
+        r#"#[nv_hybrid_struct] pub struct Foo { #[batchable] pub x: u32 }"#,
+        r#"#[repr(u32)] #[nv_hybrid_enum] pub enum E { #[batchable] A = 0 }"#,
+        r#"#[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")] pub trait MSpec { fn a(&self, #[batchable] x: u32) -> Result<(), NvModStatus>; }"#,
+        r#"#[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")] pub trait MSpec { #![batchable] fn a(&self) -> Result<(), NvModStatus>; }"#,
     ] {
         let err = parse_err(src);
         assert!(
@@ -129,10 +129,10 @@ fn r2_rejects_batchable_on_disallowed_items() {
 fn r3_rejects_duplicate_and_redundant_batchable() {
     let dup_trait = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         #[batchable]
-        pub trait MSpec { fn a(&self) -> Result<(), NveModStatus>; }
+        pub trait MSpec { fn a(&self) -> Result<(), NvModStatus>; }
         "#,
     );
     assert!(
@@ -142,11 +142,11 @@ fn r3_rejects_duplicate_and_redundant_batchable() {
 
     let dup_method = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
             #[batchable]
-            fn a(&self) -> Result<(), NveModStatus>;
+            fn a(&self) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -157,11 +157,11 @@ fn r3_rejects_duplicate_and_redundant_batchable() {
 
     let redundant = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         pub trait MSpec {
             #[batchable]
-            fn a(&self) -> Result<(), NveModStatus>;
+            fn a(&self) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -172,7 +172,7 @@ fn r3_rejects_duplicate_and_redundant_batchable() {
 fn r4_rejects_batchable_on_event() {
     let err = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
             #[event]
@@ -188,7 +188,7 @@ fn r5_r6_r7_rejects_non_direct_empty_trait_and_async() {
     // R5: non-direct binding (vtable)
     let r5 = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "vtable")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "vtable")]
         #[batchable]
         pub trait MSpec { fn a(&self); }
         "#,
@@ -198,7 +198,7 @@ fn r5_r6_r7_rejects_non_direct_empty_trait_and_async() {
     // R6: trait-level #[batchable] with zero methods (events only)
     let r6 = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         pub trait MSpec {
             #[event]
@@ -211,10 +211,10 @@ fn r5_r6_r7_rejects_non_direct_empty_trait_and_async() {
     // R7: async method marked #[batchable] (method-level & trait-level)
     let r7a = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
-            async fn slow(&self) -> Result<(), NveModStatus>;
+            async fn slow(&self) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -222,10 +222,10 @@ fn r5_r6_r7_rejects_non_direct_empty_trait_and_async() {
 
     let r7b = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         pub trait MSpec {
-            async fn slow(&self) -> Result<(), NveModStatus>;
+            async fn slow(&self) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -237,10 +237,10 @@ fn r8_rejects_non_wire_encodable_types_transitively() {
     // Value param
     let v_err = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
-            fn send(&self, val: Value) -> Result<(), NveModStatus>;
+            fn send(&self, val: Value) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -249,12 +249,12 @@ fn r8_rejects_non_wire_encodable_types_transitively() {
     // Handle in struct transitively
     let h_err = parse_err(
         r#"
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct Bad { pub h: Handle }
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
-            fn send(&self, b: Bad) -> Result<(), NveModStatus>;
+            fn send(&self, b: Bad) -> Result<(), NvModStatus>;
         }
         "#,
     );
@@ -263,7 +263,7 @@ fn r8_rejects_non_wire_encodable_types_transitively() {
     // Pointer in return type
     let p_err = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "rust")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "rust")]
         pub trait MSpec {
             #[batchable]
             fn ptr(&self) -> *const u8;
@@ -275,13 +275,13 @@ fn r8_rejects_non_wire_encodable_types_transitively() {
 
 #[test]
 fn r9_enforces_unified_error_type_across_batchable_methods() {
-    // Incompatible String vs NveModStatus -> rejected
+    // Incompatible String vs NvModStatus -> rejected
     let mixed = parse_err(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         pub trait MSpec {
-            fn a(&self) -> Result<(), NveModStatus>;
+            fn a(&self) -> Result<(), NvModStatus>;
             fn b(&self) -> Result<(), String>;
         }
         "#,
@@ -291,9 +291,9 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     // Two distinct custom enums -> rejected
     let two_enums = parse_err(
         r#"
-        #[repr(i32)] #[nve_hybrid_enum] pub enum ErrA { Fail = -1 }
-        #[repr(i32)] #[nve_hybrid_enum] pub enum ErrB { Fail = -1 }
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[repr(i32)] #[nv_hybrid_enum] pub enum ErrA { Fail = -1 }
+        #[repr(i32)] #[nv_hybrid_enum] pub enum ErrB { Fail = -1 }
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         pub trait MSpec {
             fn a(&self) -> Result<(), ErrA>;
@@ -306,8 +306,8 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     // Infallible + custom enum -> allowed (normalizes to custom enum)
     let ok = parse_hybrid_spec(&wrap_spec(
         r#"
-        #[repr(i32)] #[nve_hybrid_enum] pub enum ErrA { Fail = -1 }
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "rust")]
+        #[repr(i32)] #[nv_hybrid_enum] pub enum ErrA { Fail = -1 }
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "rust")]
         #[batchable]
         pub trait MSpec {
             fn a(&self) -> Result<(), ErrA>;
@@ -319,7 +319,7 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     let batch = DirectBatchSpec::from_module(&ok.modules[0], &ok).unwrap();
     assert_eq!(batch.err_kind, DirectErrKind::CustomEnum("ErrA".to_owned()));
 
-    // Custom #[repr(i32)] error enum colliding with NveModStatus protocol codes (-8..-11) -> rejected
+    // Custom #[repr(i32)] error enum colliding with NvModStatus protocol codes (-8..-11) -> rejected
     for (code, expected_name) in [
         (-8, "InternalError"),
         (-9, "SchemaMismatch"),
@@ -329,12 +329,12 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
         let src = format!(
             r#"
             #[repr(i32)]
-            #[nve_hybrid_enum]
+            #[nv_hybrid_enum]
             pub enum BadErr {{
                 DomainFail = -1,
                 BadCode = {code},
             }}
-            #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+            #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
             #[batchable]
             pub trait MSpec {{
                 fn a(&self) -> Result<(), BadErr>;
@@ -352,13 +352,13 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     let ok_custom = parse_hybrid_spec(&wrap_spec(
         r#"
         #[repr(i32)]
-        #[nve_hybrid_enum]
+        #[nv_hybrid_enum]
         pub enum GoodErr {
             NotFound = -1,
             Conflict = -12,
             QuotaExceeded = -100,
         }
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         #[batchable]
         pub trait MSpec {
             fn a(&self) -> Result<(), GoodErr>;
@@ -372,10 +372,10 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
 fn r10_rejects_more_than_65535_methods_on_batchable_module() {
     let mut spec = parse_hybrid_spec(&wrap_spec(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
-            fn op0(&self) -> Result<(), NveModStatus>;
+            fn op0(&self) -> Result<(), NvModStatus>;
         }
         "#,
     ))
@@ -406,12 +406,12 @@ fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
     // Non-batchable module CAN still declare a method named `batch` or struct `MBatch`!
     let non_batch = parse_hybrid_spec(&wrap_spec(
         r#"
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct MBatch { pub x: u32 }
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
-            fn batch(&self, x: MBatch) -> Result<(), NveModStatus>;
-            fn execute_batch(&self) -> Result<(), NveModStatus>;
+            fn batch(&self, x: MBatch) -> Result<(), NvModStatus>;
+            fn execute_batch(&self) -> Result<(), NvModStatus>;
         }
         "#,
     ));
@@ -438,11 +438,11 @@ fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
     ] {
         let src = format!(
             r#"
-            #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+            #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
             pub trait MSpec {{
                 #[batchable]
-                fn ok_op(&self) -> Result<(), NveModStatus>;
-                fn {reserved}(&self) -> Result<(), NveModStatus>;
+                fn ok_op(&self) -> Result<(), NvModStatus>;
+                fn {reserved}(&self) -> Result<(), NvModStatus>;
             }}
             "#
         );
@@ -454,12 +454,12 @@ fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
     for clash in ["MBatch", "MBatchOpRef", "MBatchIter"] {
         let src = format!(
             r#"
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct {clash} {{ pub x: u32 }}
-            #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+            #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
             pub trait MSpec {{
                 #[batchable]
-                fn ok_op(&self) -> Result<(), NveModStatus>;
+                fn ok_op(&self) -> Result<(), NvModStatus>;
             }}
             "#
         );
@@ -472,33 +472,33 @@ fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
 fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
     let base = parse_hybrid_spec(&wrap_spec(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
-            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
-            fn read(&self, x: u32) -> Result<u32, NveModStatus>;
+            fn ping(&self, x: u32) -> Result<(), NvModStatus>;
+            fn read(&self, x: u32) -> Result<u32, NvModStatus>;
         }
         "#,
     ))
     .unwrap();
     let void_batch = parse_hybrid_spec(&wrap_spec(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
-            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
-            fn read(&self, x: u32) -> Result<u32, NveModStatus>;
+            fn ping(&self, x: u32) -> Result<(), NvModStatus>;
+            fn read(&self, x: u32) -> Result<u32, NvModStatus>;
         }
         "#,
     ))
     .unwrap();
     let reply_batch = parse_hybrid_spec(&wrap_spec(
         r#"
-        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[nv_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
             #[batchable]
-            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+            fn ping(&self, x: u32) -> Result<(), NvModStatus>;
             #[batchable]
-            fn read(&self, x: u32) -> Result<u32, NveModStatus>;
+            fn read(&self, x: u32) -> Result<u32, NvModStatus>;
         }
         "#,
     ))

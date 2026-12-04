@@ -1,4 +1,4 @@
-//! Snapshot-verified compile-fail UI tests (`trybuild`) for `#[derive(NveAbi)]` (vtables,
+//! Snapshot-verified compile-fail UI tests (`trybuild`) for `#[derive(NvAbi)]` (vtables,
 //! transparent handles) and `#[derive(ReprEnum)]` diagnostics on stable `rustc`.
 
 #[cfg(not(target_arch = "wasm32"))]

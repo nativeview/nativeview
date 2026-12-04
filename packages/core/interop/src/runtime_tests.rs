@@ -2,7 +2,7 @@
 use std::sync::{Arc, Mutex};
 
 #[cfg(any(feature = "gesture", feature = "channel"))]
-use nve_abi::TimestampUs;
+use nativeview_abi::TimestampUs;
 
 use super::*;
 
@@ -19,16 +19,16 @@ fn nested_multi_framework_tree_env_propagation_and_cascading_teardown() {
         reduced_motion: false,
     };
 
-    // Flutter Root -> NVE Card -> React Native Fabric Island -> SwiftUI Island
+    // Flutter Root -> NV Card -> React Native Fabric Island -> SwiftUI Island
     let flutter_root = runtime
         .surfaces
         .register_root(FrameworkKind::Flutter, "FlutterAppRoot", root_env)
         .unwrap();
 
-    let nve_surface = runtime
+    let nv_surface = runtime
         .surfaces
         .register_surface(
-            SurfaceDescriptor::new(FrameworkKind::Nve, "NveCheckoutCard")
+            SurfaceDescriptor::new(FrameworkKind::Nv, "NvCheckoutCard")
                 .with_parent(flutter_root),
         )
         .unwrap();
@@ -37,7 +37,7 @@ fn nested_multi_framework_tree_env_propagation_and_cascading_teardown() {
         .surfaces
         .register_surface(
             SurfaceDescriptor::new(FrameworkKind::ReactNativeFabric, "RnMapSurface")
-                .with_parent(nve_surface),
+                .with_parent(nv_surface),
         )
         .unwrap();
 
@@ -57,7 +57,7 @@ fn nested_multi_framework_tree_env_propagation_and_cascading_teardown() {
     assert_eq!(runtime.surfaces.active_count(), 4);
     assert_eq!(
         runtime.surfaces.ancestor_chain(swiftui_island).unwrap(),
-        vec![swiftui_island, rn_island, nve_surface, flutter_root]
+        vec![swiftui_island, rn_island, nv_surface, flutter_root]
     );
 
     // Verify inherited safe area & scale factor flowed all the way down.
@@ -97,14 +97,14 @@ fn nested_multi_framework_tree_env_propagation_and_cascading_teardown() {
     );
     runtime
         .surfaces
-        .propagate_lifecycle(nve_surface, LifecycleState::Paused)
+        .propagate_lifecycle(nv_surface, LifecycleState::Paused)
         .unwrap();
     assert_eq!(
         runtime.surfaces.get(flutter_root).unwrap().state,
         LifecycleState::Resumed
     );
     assert_eq!(
-        runtime.surfaces.get(nve_surface).unwrap().state,
+        runtime.surfaces.get(nv_surface).unwrap().state,
         LifecycleState::Paused
     );
     assert_eq!(
@@ -114,7 +114,7 @@ fn nested_multi_framework_tree_env_propagation_and_cascading_teardown() {
 
     // Subscribe each child to a channel & attach teardown hooks to assert bottom-up order.
     let hook_order = Arc::new(Mutex::new(Vec::new()));
-    for id in [nve_surface, rn_island, swiftui_island] {
+    for id in [nv_surface, rn_island, swiftui_island] {
         let log = Arc::clone(&hook_order);
         runtime
             .surfaces
@@ -129,10 +129,10 @@ fn nested_multi_framework_tree_env_propagation_and_cascading_teardown() {
     }
     assert_eq!(runtime.channels.subscriber_count(TOPIC_THEME), 3);
 
-    // Cascading teardown of NVE subtree must destroy SwiftUI -> RN -> NVE, leaving Flutter root intact.
-    let torn = runtime.destroy_surface_cascade(nve_surface).unwrap();
+    // Cascading teardown of NV subtree must destroy SwiftUI -> RN -> NV, leaving Flutter root intact.
+    let torn = runtime.destroy_surface_cascade(nv_surface).unwrap();
     let torn_ids: Vec<SurfaceId> = torn.iter().map(|t| t.surface_id).collect();
-    assert_eq!(torn_ids, vec![swiftui_island, rn_island, nve_surface]);
+    assert_eq!(torn_ids, vec![swiftui_island, rn_island, nv_surface]);
     assert_eq!(*hook_order.lock().unwrap(), torn_ids);
 
     // Verify zero leaks: parent children cleared, subscriptions removed, active count == 1.
@@ -149,7 +149,7 @@ fn reparent_cycle_detection_and_lifecycle_guards() {
         .register_root(FrameworkKind::SwiftUI, "A", SurfaceEnvironment::default())
         .unwrap();
     let b = orch
-        .register_child(a, FrameworkKind::Nve, "B")
+        .register_child(a, FrameworkKind::Nv, "B")
         .unwrap();
     let c = orch
         .register_child(b, FrameworkKind::JetpackCompose, "C")
@@ -181,7 +181,7 @@ fn reparent_cycle_detection_and_lifecycle_guards() {
 #[test]
 fn gesture_arbitration_nested_vertical_scroll_handoff_and_orthogonal_axis() {
     let mut runtime = InteropRuntime::new();
-    // Outer Flutter vertical ListView -> Middle NVE horizontal carousel -> Inner RN vertical feed
+    // Outer Flutter vertical ListView -> Middle NV horizontal carousel -> Inner RN vertical feed
     let outer_flutter = runtime
         .surfaces
         .register_root(
@@ -192,7 +192,7 @@ fn gesture_arbitration_nested_vertical_scroll_handoff_and_orthogonal_axis() {
         .unwrap();
     let middle_carousel = runtime
         .surfaces
-        .register_child(outer_flutter, FrameworkKind::Nve, "MiddleCarousel")
+        .register_child(outer_flutter, FrameworkKind::Nv, "MiddleCarousel")
         .unwrap();
     let inner_rn_feed = runtime
         .surfaces
@@ -209,7 +209,7 @@ fn gesture_arbitration_nested_vertical_scroll_handoff_and_orthogonal_axis() {
     );
     runtime.gestures.set_capabilities(
         middle_carousel,
-        GestureCapabilities::horizontal_scroll(FrameworkKind::Nve),
+        GestureCapabilities::horizontal_scroll(FrameworkKind::Nv),
     );
     runtime.gestures.set_capabilities(
         inner_rn_feed,
@@ -302,7 +302,7 @@ fn gesture_arbitration_nested_vertical_scroll_handoff_and_orthogonal_axis() {
     assert_eq!(end.reason, ArbitrationReason::PointerEnded);
     assert_eq!(runtime.gestures.active_pointer_count(), 0);
 
-    // 3. Horizontal swipe inside inner vertical feed -> orthogonal pass-through to middle NVE carousel!
+    // 3. Horizontal swipe inside inner vertical feed -> orthogonal pass-through to middle NV carousel!
     runtime
         .arbitrate_pointer(
             inner_rn_feed,
@@ -340,7 +340,7 @@ fn gesture_arbitration_nested_vertical_scroll_handoff_and_orthogonal_axis() {
 #[cfg(feature = "channel")]
 #[test]
 fn channel_bus_zero_copy_pubsub_retained_state_and_unsub() {
-    let mut bus = NveChannelBus::new();
+    let mut bus = NvChannelBus::new();
 
     // Well-known channels have deterministic C-friendly IDs.
     assert_eq!(bus.channel_id(TOPIC_THEME), Some(CHANNEL_ID_THEME));

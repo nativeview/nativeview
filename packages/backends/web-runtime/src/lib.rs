@@ -1,4 +1,4 @@
-//! Module-free web host runtime (`nve-backend-web-runtime`) shared by `hosts/web-shell` and
+//! Module-free web host runtime (`nativeview-backend-web-runtime`) shared by `hosts/web-shell` and
 //! custom browser/SSR/mirror-DOM hosts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]

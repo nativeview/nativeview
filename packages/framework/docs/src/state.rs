@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use nve_mdx::{
+use nativeview_mdx::{
     CompiledPage, CompiledSite, NavNode, PrevNext, SearchHit, SearchHitRef, SearchIndex,
     SearchIndexError, SearchQueryScratch,
 };
-use nve_ui::{Appearance, Theme, ThemeMode};
+use nativeview_ui::{Appearance, Theme, ThemeMode};
 
 use crate::config::DocsSiteConfig;
 pub use crate::hooks::{
@@ -98,7 +98,7 @@ impl DocsViewport {
     }
 }
 
-/// Complete reactive state for a mounted `nve-docs` application surface.
+/// Complete reactive state for a mounted `nativeview-docs` application surface.
 #[derive(Clone)]
 pub struct DocsAppState {
     pub site: Arc<CompiledSite>,
@@ -110,9 +110,9 @@ pub struct DocsAppState {
     pub custom_pages: Arc<CustomPageRegistry>,
     pub host_services: DocsHostServices,
     pub active_route: DocsRoute,
-    /// Last known host appearance (`nve-system-env`).
+    /// Last known host appearance (`nativeview-system-env`).
     pub appearance: Appearance,
-    /// Last known sanitized host Dynamic Type multiplier (`nve-system-env`).
+    /// Last known sanitized host Dynamic Type multiplier (`nativeview-system-env`).
     pub text_scale: f32,
     pub viewport: DocsViewport,
     pub mobile_drawer_open: bool,
@@ -221,7 +221,7 @@ impl DocsAppState {
         self.search_index_source = source;
     }
 
-    /// Decode a binary `search.nve-idx` payload, verify its XXH64 checksum, install it as
+    /// Decode a binary `search.nv-idx` payload, verify its XXH64 checksum, install it as
     /// [`SearchIndexSource::BinaryFetched`], and return the indexed document count.
     pub fn load_search_index_bytes(&mut self, bytes: &[u8]) -> Result<usize, SearchIndexError> {
         let index = SearchIndex::decode(bytes)?;
@@ -238,8 +238,8 @@ impl DocsAppState {
 
     /// Resolve the active unscaled Docs-brand [`Theme`] from the user mode and host appearance.
     ///
-    /// Dynamic Type scaling is resolved from the single [`nve_dioxus::traits::TextScale`]
-    /// `ReactiveTraitStore` via [`nve_ui::use_theme`].
+    /// Dynamic Type scaling is resolved from the single [`nativeview_dioxus::traits::TextScale`]
+    /// `ReactiveTraitStore` via [`nativeview_ui::use_theme`].
     pub fn theme(&self) -> Theme {
         docs_theme_config(self.theme_mode()).resolve(self.appearance)
     }

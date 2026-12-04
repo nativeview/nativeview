@@ -1,25 +1,25 @@
 [package]
-name = "nve-image"
+name = "nativeview-image"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE image capability module: nve.image table, nve.res.image_src resource, IMAGE_CACHE_POLICY, bounded LRU image cache, pure-Rust PNG/data-URI decoder, and nve_image_cache_* C ABI."
+description = "Standalone opt-in NV image capability module: nv.image table, nv.res.image_src resource, IMAGE_CACHE_POLICY, bounded LRU image cache, pure-Rust PNG/data-URI decoder, and nv_image_cache_* C ABI."
 
 [features]
 default = []
-# Exports `#[unsafe(no_mangle)]` `nve_image_cache_*` C ABI symbols (enabled when linked by FFI/host shims).
+# Exports `#[unsafe(no_mangle)]` `nv_image_cache_*` C ABI symbols (enabled when linked by FFI/host shims).
 c-api = []
 
 [dependencies]
 base64 = { workspace = true }
 flate2 = { workspace = true }
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-media-fit = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -32,42 +32,42 @@ required-features = ["c-api"]
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveImageApple"
-java_package = "dev.nve.modules.image"
+[package.metadata.nativeview]
+swift_target = "NativeViewImageApple"
+java_package = "io.github.nativeview.modules.image"
 tables = ["Image"]
 
-[package.metadata.nve.c_abi_headers]
+[package.metadata.nativeview.c_abi_headers]
 image_cache = "c_api::IMAGE_CACHE_ABI_DESC"
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "image/apple"
-target = "nve::image_apple"
-raw_targets = ["nve_image_apple"]
-header = "\"NveAppleImagePlugin.h\""
+target = "nv::image_apple"
+raw_targets = ["nv_image_apple"]
+header = "\"NvAppleImagePlugin.h\""
 objc = true
-factory = "nve::image::apple::make_image_view_component"
+factory = "nv::image::apple::make_image_view_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "image/gtk"
-target = "nve::image_gtk"
-raw_targets = ["nve_image_gtk"]
-header = "<nve/image/gtk/image_component.hpp>"
-factory = "nve::image_gtk::make_image_component"
+target = "nv::image_gtk"
+raw_targets = ["nv_image_gtk"]
+header = "<nv/image/gtk/image_component.hpp>"
+factory = "nv::image_gtk::make_image_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "image/qt"
-target = "nve::image_qt"
-raw_targets = ["nve_image_qt"]
-header = "<nve/image/qt/image_paint_component.hpp>"
-factory = "nve::image_qt::make_image_paint_component"
+target = "nv::image_qt"
+raw_targets = ["nv_image_qt"]
+header = "<nv/image/qt/image_paint_component.hpp>"
+factory = "nv::image_qt::make_image_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "image/windows"
-target = "nve::image_windows"
-raw_targets = ["nve_image_windows"]
-header = "<nve/image/windows/image_paint_component.hpp>"
-factory = "nve::image_windows::make_image_paint_component"
+target = "nv::image_windows"
+raw_targets = ["nv_image_windows"]
+header = "<nv/image/windows/image_paint_component.hpp>"
+factory = "nv::image_windows::make_image_paint_component"

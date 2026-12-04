@@ -1,5 +1,5 @@
-//! Browser (`wasm32`) and SSR/headless leaf for `nve-app-scene`
-//! (`NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
+//! Browser (`wasm32`) and SSR/headless leaf for `nativeview-app-scene`
+//! (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
 //!
 //! Honestly probes browser extension (`chrome.action`/`browser.action`/popup), Document PiP
 //! (`window.documentPictureInPicture`), and Standard Web/PWA (`window.open`, DOM `[popover]`,
@@ -17,24 +17,24 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use nve_abi::{NveDirectEventSink, OwnedHostOps, SurfaceId, SurfaceToken};
-pub use nve_app_scene::{
+use nativeview_abi::{NvDirectEventSink, OwnedHostOps, SurfaceId, SurfaceToken};
+pub use nativeview_app_scene::{
     box_app_scene_backend_host_ops, AppPresence, AppSceneBackend, AppSceneCapabilities,
     AppSceneEvent, DismissPolicy, DisplayInfo, FlyoutAnchorKind, FlyoutChrome, FlyoutEdge,
-    FlyoutReanchorSpec, FlyoutSizing, NveModAppSceneHostOps, SceneState, ScreenRect, Size2f,
+    FlyoutReanchorSpec, FlyoutSizing, NvModAppSceneHostOps, SceneState, ScreenRect, Size2f,
     SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
     TRAY_TOGGLE_DEBOUNCE_MS,
 };
-use nve_app_scene::convert::{
+use nativeview_app_scene::convert::{
     alloc_surface_id_in, edge_to_interop, map_wm_error, record_flyout_dismissal_in,
     spec_to_presentation, surface_bounds_in,
 };
-use nve_app_scene::{
+use nativeview_app_scene::{
     emit_app_scene_surface_bounds_changed, emit_app_scene_surface_lifecycle,
     emit_app_scene_surface_state_changed, validate_size2f, validate_surface_open_spec,
 };
-use nve_host_services::ServiceError;
-use nve_interop::{
+use nativeview_host_services::ServiceError;
+use nativeview_interop::{
     compute_flyout_rect, BarEdge, SceneState as InteropSceneState, ToggleDebounce, WindowManager,
     WindowRect, DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
 };
@@ -79,7 +79,7 @@ pub(crate) struct WebSceneState {
     pub(crate) badge: Option<String>,
     pub(crate) debounce: ToggleDebounce,
     pub(crate) clock_ns: u64,
-    pub(crate) event_sink: Option<NveDirectEventSink>,
+    pub(crate) event_sink: Option<NvDirectEventSink>,
 }
 
 impl Default for WebSceneState {
@@ -207,14 +207,14 @@ impl WebAppScene {
         self.inner.instance_id
     }
 
-    /// Boxes this [`Arc<WebAppScene>`] into Direct-FFI [`OwnedHostOps<NveModAppSceneHostOps>`].
+    /// Boxes this [`Arc<WebAppScene>`] into Direct-FFI [`OwnedHostOps<NvModAppSceneHostOps>`].
     #[must_use]
-    pub fn into_host_ops(self: Arc<Self>) -> OwnedHostOps<NveModAppSceneHostOps> {
+    pub fn into_host_ops(self: Arc<Self>) -> OwnedHostOps<NvModAppSceneHostOps> {
         box_app_scene_backend_host_ops(self)
     }
 
     /// Attaches or clears the Direct-FFI event sink used to emit lifecycle/bounds/state events.
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         self.inner.lock().event_sink = sink;
     }
 
@@ -250,7 +250,7 @@ impl WebAppScene {
             .handle_native_surface_closed(surface_id, dismissed_outside);
     }
 
-    /// Applies an intrinsic layout measurement (`NVE_IFACE_LAYOUT::measure_surface`) to an
+    /// Applies an intrinsic layout measurement (`NV_IFACE_LAYOUT::measure_surface`) to an
     /// extension popup surface, clamping strictly to browser `800×600` and `[min_size, max_size]`.
     pub fn apply_intrinsic_popup_size(
         &self,
@@ -316,7 +316,7 @@ impl WebSceneInner {
 
     pub(crate) fn emit_lifecycle(
         &self,
-        sink: Option<NveDirectEventSink>,
+        sink: Option<NvDirectEventSink>,
         sid: SurfaceId,
         kind: SurfaceLifecycleKind,
     ) {
@@ -327,7 +327,7 @@ impl WebSceneInner {
 
     pub(crate) fn emit_state(
         &self,
-        sink: Option<NveDirectEventSink>,
+        sink: Option<NvDirectEventSink>,
         sid: SurfaceId,
         state: SceneState,
     ) {
@@ -338,7 +338,7 @@ impl WebSceneInner {
 
     pub(crate) fn emit_bounds(
         &self,
-        sink: Option<NveDirectEventSink>,
+        sink: Option<NvDirectEventSink>,
         sid: SurfaceId,
         rect: ScreenRect,
     ) {
@@ -435,8 +435,8 @@ impl WebSceneInner {
     pub(crate) fn handle_native_surface_closed(&self, sid: SurfaceId, dismissed_outside: bool) {
         enum Outcome {
             None,
-            Hibernated(Option<NveDirectEventSink>),
-            Closed(Option<NveDirectEventSink>, Vec<SurfaceId>),
+            Hibernated(Option<NvDirectEventSink>),
+            Closed(Option<NvDirectEventSink>, Vec<SurfaceId>),
         }
 
         let outcome = {

@@ -1,6 +1,6 @@
-name: nve_svg_dart
+name: nativeview_svg_dart
 description: >-
-  Pure-Dart nve.svg table mirror (SvgTable), flat nve.res.svg_picture decoder export,
+  Pure-Dart nv.svg table mirror (SvgTable), flat nv.res.svg_picture decoder export,
   and viewBox / currentColor resolution helpers.
 version: 0.1.0
 publish_to: none
@@ -9,7 +9,7 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:

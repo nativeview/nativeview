@@ -9,7 +9,7 @@ mod manager;
 
 use std::fmt;
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 use serde::{Deserialize, Serialize};
 
 pub use flyout::{
@@ -62,9 +62,9 @@ impl WindowRect {
     }
 }
 
-/// Window / scene lifecycle state (discriminants match `app_scene.nve.rs::SceneState`).
+/// Window / scene lifecycle state (discriminants match `app_scene.nv.rs::SceneState`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowState {
     #[default]
@@ -76,13 +76,13 @@ pub enum WindowState {
     Hibernated = 4,
 }
 
-/// Canonical alias matching `app_scene.nve.rs::SceneState`.
+/// Canonical alias matching `app_scene.nv.rs::SceneState`.
 pub type SceneState = WindowState;
 
 /// Process presence in OS app switchers, Dock, taskbar, and 0-window lifetime
-/// (discriminants match `app_scene.nve.rs::AppPresence`).
+/// (discriminants match `app_scene.nv.rs::AppPresence`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum AppPresence {
     #[default]
@@ -91,9 +91,9 @@ pub enum AppPresence {
     Adaptive = 3,
 }
 
-/// Preferred edge relative to a flyout anchor (discriminants match `app_scene.nve.rs::FlyoutEdge`).
+/// Preferred edge relative to a flyout anchor (discriminants match `app_scene.nv.rs::FlyoutEdge`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum FlyoutEdge {
     #[default]
@@ -104,9 +104,9 @@ pub enum FlyoutEdge {
     Right = 4,
 }
 
-/// Native window chrome style for an anchored flyout (discriminants match `app_scene.nve.rs::FlyoutChrome`).
+/// Native window chrome style for an anchored flyout (discriminants match `app_scene.nv.rs::FlyoutChrome`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum FlyoutChrome {
     #[default]
@@ -114,9 +114,9 @@ pub enum FlyoutChrome {
     AttachedPopover = 2,
 }
 
-/// Sizing mode for an anchored flyout (discriminants match `app_scene.nve.rs::FlyoutSizing`).
+/// Sizing mode for an anchored flyout (discriminants match `app_scene.nv.rs::FlyoutSizing`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum FlyoutSizing {
     #[default]
@@ -124,9 +124,9 @@ pub enum FlyoutSizing {
     Intrinsic = 2,
 }
 
-/// Dismissal policy for flyouts/panels/sheets (discriminants match `app_scene.nve.rs::DismissPolicy`).
+/// Dismissal policy for flyouts/panels/sheets (discriminants match `app_scene.nv.rs::DismissPolicy`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum DismissPolicy {
     #[default]
@@ -134,9 +134,9 @@ pub enum DismissPolicy {
     Transient = 1,
 }
 
-/// Surface backdrop/translucency material (discriminants match `app_scene.nve.rs::SurfaceMaterial`).
+/// Surface backdrop/translucency material (discriminants match `app_scene.nv.rs::SurfaceMaterial`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum SurfaceMaterial {
     #[default]
@@ -183,7 +183,7 @@ impl FlyoutAnchor {
     }
 }
 
-nve_abi::define_bitflags! {
+nativeview_abi::define_bitflags! {
     #[derive(Serialize, Deserialize)]
     pub struct WindowFlags(u32) {
         const RESIZABLE = 1 << 0;
@@ -227,7 +227,7 @@ pub struct WindowDescriptor {
 impl Default for WindowDescriptor {
     fn default() -> Self {
         Self {
-            title: "NVE Window".to_owned(),
+            title: "NV Window".to_owned(),
             bounds: WindowRect::default(),
             min_size: None,
             max_size: None,

@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-engine`: Frame-0 `NVE2` keyframe encoding & footer/XXH64
+//! Criterion benchmarks for `nativeview-engine`: Frame-0 `NV02` keyframe encoding & footer/XXH64
 //! validation plus atomic `StateFile` envelope round-trip.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,12 +9,12 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_tables::tables::{
+    use nativeview_tables::tables::{
         core_tables_schema_hash, EventSet, Interaction, InteractionEvent, Layout, TextContent,
         Typography, Visual,
     };
-    use nve_engine::{Frame0File, Frame0Meta, StateFile};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_engine::{Frame0File, Frame0Meta, StateFile};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
     fn build_1k_store() -> NodeStore {
         let mut store = NodeStore::new();
@@ -88,8 +88,8 @@ mod native {
     fn bench_input_chain(c: &mut Criterion) {
         use std::cell::RefCell;
 
-        use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs, ValidatedEvent};
-        use nve_engine::ext::input::{Disposition, InputInterceptor, InterceptorChain, KEY_DOWN};
+        use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs, ValidatedEvent};
+        use nativeview_engine::ext::input::{Disposition, InputInterceptor, InterceptorChain, KEY_DOWN};
 
         struct PassThrough;
         impl InputInterceptor<()> for PassThrough {

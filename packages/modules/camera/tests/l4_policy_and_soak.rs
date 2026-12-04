@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use nve_camera::{
+use nativeview_camera::{
     negotiate_format, validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
     validate_and_clamp_zoom_ramp, CameraConstraint, CameraConstraintKind, CameraDeviceInfo,
     CameraDimensions, CameraErrorCode, CameraFormatInfo, CameraFrameProcessor,
@@ -14,10 +14,10 @@ use nve_camera::{
     CameraSessionState, CameraStabilizationMode, CameraThermalState, CameraWhiteBalanceMode,
     CpuFrameDesc, DiskSpacePolicy, DiskStopDecision, FrameBackpressureGate, FrameColorRange,
     FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine,
-    NativeCamera, NveFramePlane, ThermalDegradationPolicy, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
+    NativeCamera, NvFramePlane, ThermalDegradationPolicy, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
     MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
 };
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 struct Rng64(u64);
 
@@ -381,14 +381,14 @@ fn make_cpu_lease(seq: u64) -> FrameLease {
             timestamp_ns: seq.saturating_mul(16_666_667),
             frame_seq: seq,
             planes: [
-                NveFramePlane {
+                NvFramePlane {
                     offset: 0,
                     stride_bytes: 16 * 4,
                     pixel_stride: 4,
                     _pad: 0,
                 },
-                NveFramePlane::default(),
-                NveFramePlane::default(),
+                NvFramePlane::default(),
+                NvFramePlane::default(),
             ],
         },
         buf,

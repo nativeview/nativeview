@@ -1,6 +1,6 @@
 //! Production Rust [`AppSceneBackend`] coordinator ([`HostAppScene`]) combining single-source
-//! [`nve_interop::WindowManager`], zero-alloc [`nve_interop::compute_flyout_rect`] /
-//! [`nve_interop::ToggleDebounce`], and canonical OS [`NativeAppScenePlatform`] primitives.
+//! [`nativeview_interop::WindowManager`], zero-alloc [`nativeview_interop::compute_flyout_rect`] /
+//! [`nativeview_interop::ToggleDebounce`], and canonical OS [`NativeAppScenePlatform`] primitives.
 //!
 //! Shared by `hosts/skia-shell` and headless integration tests so hosts stay thin and within
 //! `[INV:host-prod-loc-ratchet]`.
@@ -18,9 +18,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
-use nve_host_services::ServiceError;
-use nve_interop::{
+use nativeview_abi::{NvDirectEventSink, SurfaceId, SurfaceToken};
+use nativeview_host_services::ServiceError;
+use nativeview_interop::{
     SceneState as InteropSceneState, SurfacePresentation, ToggleDebounce, WindowError,
     WindowLifecycleState, WindowManager,
 };
@@ -105,14 +105,14 @@ impl CoordinatorState {
     }
 
     pub(super) fn has_promoting_window(&self) -> bool {
-        self.wm.effective_presence() == nve_interop::AppPresence::Standard
+        self.wm.effective_presence() == nativeview_interop::AppPresence::Standard
     }
 }
 
 /// Production [`AppSceneBackend`] shared by `hosts/skia-shell` and tests.
 pub struct HostAppScene {
     pub(super) platform: Arc<NativeAppScenePlatform>,
-    sink: Mutex<NveDirectEventSink>,
+    sink: Mutex<NvDirectEventSink>,
     anchor_resolver: Mutex<Option<StatusItemAnchorResolver>>,
     command_sink: Mutex<Option<AppSceneCommandSink>>,
     state: Mutex<CoordinatorState>,
@@ -125,13 +125,13 @@ impl std::fmt::Debug for HostAppScene {
 }
 
 impl HostAppScene {
-    pub fn new(sink: NveDirectEventSink) -> Arc<Self> {
+    pub fn new(sink: NvDirectEventSink) -> Arc<Self> {
         Self::with_platform(Arc::new(NativeAppScenePlatform::new(sink)), sink)
     }
 
     pub fn with_platform(
         platform: Arc<NativeAppScenePlatform>,
-        sink: NveDirectEventSink,
+        sink: NvDirectEventSink,
     ) -> Arc<Self> {
         Arc::new(Self {
             platform,
@@ -147,7 +147,7 @@ impl HostAppScene {
         &self.platform
     }
 
-    pub fn set_event_sink(&self, sink: NveDirectEventSink) {
+    pub fn set_event_sink(&self, sink: NvDirectEventSink) {
         *self.sink.lock().unwrap_or_else(PoisonError::into_inner) = sink;
         self.platform.set_event_sink(sink);
     }
@@ -540,7 +540,7 @@ impl HostAppScene {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn current_sink(&self) -> NveDirectEventSink {
+    fn current_sink(&self) -> NvDirectEventSink {
         *self.sink.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

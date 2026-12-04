@@ -1,4 +1,4 @@
-//! Lossless client-side `Rpc | Push` lane exposed by [`crate::NveWireClient::take_rpc_lane`] and
+//! Lossless client-side `Rpc | Push` lane exposed by [`crate::NvWireClient::take_rpc_lane`] and
 //! [`crate::ReconnectingWireClient::take_rpc_lane`].
 //!
 //! Inbound `Rpc | Push` channel frames are demuxed away from the lossy 256-slot UI queue into a
@@ -7,10 +7,10 @@
 //! calls onto a newer session.
 
 use bytes::Bytes;
-use nve_wire_core::NveWireFrame;
+use nativeview_wire_core::NvWireFrame;
 use tokio::sync::mpsc;
 
-use crate::NveWireTransportError;
+use crate::NvWireTransportError;
 
 /// Bounded capacity of the inbound [`RpcLaneEvent`] lane (producers await capacity).
 pub const RPC_LANE_EVENTS_CAP: usize = 1024;
@@ -23,8 +23,8 @@ pub enum RpcLaneEvent {
     /// A connection epoch started (`1, 2, ...`; standalone clients only ever report `1`).
     /// May repeat for the same epoch; consumers treat it idempotently.
     Connected { epoch: u64 },
-    /// One `NveWireChannel::Rpc | Push` frame received on the current epoch.
-    Frame(NveWireFrame),
+    /// One `NvWireChannel::Rpc | Push` frame received on the current epoch.
+    Frame(NvWireFrame),
     /// The connection epoch ended; every in-flight call on it must fail fast.
     Disconnected { epoch: u64 },
 }
@@ -58,7 +58,7 @@ impl RpcLaneSender {
     }
 
     /// Lossless send awaiting lane capacity.
-    pub async fn send(&self, epoch: u64, frame: Bytes) -> Result<(), NveWireTransportError> {
+    pub async fn send(&self, epoch: u64, frame: Bytes) -> Result<(), NvWireTransportError> {
         let res = match &self.0 {
             SenderKind::Direct(tx) => tx.send(frame).await.is_ok(),
             SenderKind::Session(tx) => tx.send(RpcOutbound { epoch, frame }).await.is_ok(),
@@ -67,7 +67,7 @@ impl RpcLaneSender {
     }
 
     /// Non-blocking send reporting `Backpressure` when the lane is full.
-    pub fn try_send(&self, epoch: u64, frame: Bytes) -> Result<(), NveWireTransportError> {
+    pub fn try_send(&self, epoch: u64, frame: Bytes) -> Result<(), NvWireTransportError> {
         match &self.0 {
             SenderKind::Direct(tx) => tx.try_send(frame).map_err(try_send_error),
             SenderKind::Session(tx) => tx
@@ -77,14 +77,14 @@ impl RpcLaneSender {
     }
 }
 
-fn lane_closed() -> NveWireTransportError {
-    NveWireTransportError::Io("RPC lane closed".to_owned())
+fn lane_closed() -> NvWireTransportError {
+    NvWireTransportError::Io("RPC lane closed".to_owned())
 }
 
-fn try_send_error<T>(err: mpsc::error::TrySendError<T>) -> NveWireTransportError {
+fn try_send_error<T>(err: mpsc::error::TrySendError<T>) -> NvWireTransportError {
     match err {
         mpsc::error::TrySendError::Full(_) => {
-            NveWireTransportError::Backpressure("RPC outbound lane full".to_owned())
+            NvWireTransportError::Backpressure("RPC outbound lane full".to_owned())
         }
         mpsc::error::TrySendError::Closed(_) => lane_closed(),
     }

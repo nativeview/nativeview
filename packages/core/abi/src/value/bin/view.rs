@@ -3,13 +3,13 @@ use std::marker::PhantomData;
 use crate::DecodeError;
 
 use super::codec::{read_u32_le, skip_validated_value, validate_value_at};
-use super::super::ffi_types::NveValueTag;
+use super::super::ffi_types::NvValueTag;
 
-/// Zero-copy, zero-allocation borrowed reader over a validated binary `NveBinValue` byte slice.
+/// Zero-copy, zero-allocation borrowed reader over a validated binary `NvBinValue` byte slice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinValueView<'a> {
     bytes: &'a [u8],
-    tag: NveValueTag,
+    tag: NvValueTag,
 }
 
 impl<'a> BinValueView<'a> {
@@ -27,13 +27,13 @@ impl<'a> BinValueView<'a> {
     pub(crate) fn from_validated(bytes: &'a [u8]) -> Self {
         let tag = bytes
             .first()
-            .and_then(|&raw| NveValueTag::try_from_u32(u32::from(raw)))
-            .unwrap_or(NveValueTag::Null);
+            .and_then(|&raw| NvValueTag::try_from_u32(u32::from(raw)))
+            .unwrap_or(NvValueTag::Null);
         Self { bytes, tag }
     }
 
     #[inline]
-    pub const fn tag(&self) -> NveValueTag {
+    pub const fn tag(&self) -> NvValueTag {
         self.tag
     }
 
@@ -44,17 +44,17 @@ impl<'a> BinValueView<'a> {
 
     #[inline]
     pub const fn is_null(&self) -> bool {
-        matches!(self.tag, NveValueTag::Null)
+        matches!(self.tag, NvValueTag::Null)
     }
 
     #[inline]
     pub fn as_bool(&self) -> Option<bool> {
-        (self.tag == NveValueTag::Bool).then(|| self.bytes[1] != 0)
+        (self.tag == NvValueTag::Bool).then(|| self.bytes[1] != 0)
     }
 
     #[inline]
     pub fn as_i64(&self) -> Option<i64> {
-        if self.tag != NveValueTag::I64 {
+        if self.tag != NvValueTag::I64 {
             return None;
         }
         let b: [u8; 8] = self.bytes[1..9].try_into().ok()?;
@@ -63,7 +63,7 @@ impl<'a> BinValueView<'a> {
 
     #[inline]
     pub fn as_f64(&self) -> Option<f64> {
-        if self.tag != NveValueTag::F64 {
+        if self.tag != NvValueTag::F64 {
             return None;
         }
         let b: [u8; 8] = self.bytes[1..9].try_into().ok()?;
@@ -73,15 +73,15 @@ impl<'a> BinValueView<'a> {
     #[inline]
     pub fn as_number(&self) -> Option<f64> {
         match self.tag {
-            NveValueTag::F64 => self.as_f64(),
-            NveValueTag::I64 => self.as_i64().map(|v| v as f64),
+            NvValueTag::F64 => self.as_f64(),
+            NvValueTag::I64 => self.as_i64().map(|v| v as f64),
             _ => None,
         }
     }
 
     #[inline]
     pub fn as_str(&self) -> Option<&'a str> {
-        if self.tag != NveValueTag::Str {
+        if self.tag != NvValueTag::Str {
             return None;
         }
         let len = read_u32_le(self.bytes, 1).ok()? as usize;
@@ -90,7 +90,7 @@ impl<'a> BinValueView<'a> {
 
     #[inline]
     pub fn as_bytes(&self) -> Option<&'a [u8]> {
-        if self.tag != NveValueTag::Bytes {
+        if self.tag != NvValueTag::Bytes {
             return None;
         }
         let len = read_u32_le(self.bytes, 1).ok()? as usize;
@@ -99,7 +99,7 @@ impl<'a> BinValueView<'a> {
 
     #[inline]
     pub fn array_len(&self) -> Option<usize> {
-        if self.tag != NveValueTag::Array {
+        if self.tag != NvValueTag::Array {
             return None;
         }
         Some(read_u32_le(self.bytes, 5).ok()? as usize)
@@ -138,7 +138,7 @@ impl<'a> BinValueView<'a> {
 
     #[inline]
     pub fn map_len(&self) -> Option<usize> {
-        if self.tag != NveValueTag::Map {
+        if self.tag != NvValueTag::Map {
             return None;
         }
         Some(read_u32_le(self.bytes, 5).ok()? as usize)

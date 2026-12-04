@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// Error returned by the bi-directional RN <-> NVE code generator.
+/// Error returned by the bi-directional RN <-> NV code generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodegenError {
     /// Lexical or syntactic error while parsing a React Native TypeScript/Flow spec.
@@ -9,7 +9,7 @@ pub enum CodegenError {
         col: usize,
         message: String,
     },
-    /// Semantic or validation error in a parsed RN spec or `#[nve_hybrid_view]` spec.
+    /// Semantic or validation error in a parsed RN spec or `#[nv_hybrid_view]` spec.
     Validation(String),
     /// Filesystem I/O failure when reading specs or writing generated outputs.
     Io { path: String, message: String },
@@ -51,14 +51,14 @@ impl fmt::Display for CodegenError {
     }
 }
 
-impl From<nve_hybrid_spec::SpecError> for CodegenError {
-    fn from(err: nve_hybrid_spec::SpecError) -> Self {
+impl From<nativeview_hybrid_spec::SpecError> for CodegenError {
+    fn from(err: nativeview_hybrid_spec::SpecError) -> Self {
         match err {
-            nve_hybrid_spec::SpecError::Parse {
+            nativeview_hybrid_spec::SpecError::Parse {
                 line, col, message, ..
             } => Self::Parse { line, col, message },
-            nve_hybrid_spec::SpecError::Validation { message, .. } => Self::Validation(message),
-            nve_hybrid_spec::SpecError::Io { path, message } => Self::Io { path, message },
+            nativeview_hybrid_spec::SpecError::Validation { message, .. } => Self::Validation(message),
+            nativeview_hybrid_spec::SpecError::Io { path, message } => Self::Io { path, message },
         }
     }
 }

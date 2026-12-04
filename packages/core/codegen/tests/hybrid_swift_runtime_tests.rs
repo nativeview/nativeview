@@ -1,6 +1,6 @@
 //! Generated hybrid Swift over the static `packages/core/host-swift` runtime: shape of the emitted
-//! code, and a live Swift <-> Rust end-to-end run (generated Swift clients linked against `NveHost`
-//! / `NveHostAbi` and a Rust staticlib built from the generated Rust vtables).
+//! code, and a live Swift <-> Rust end-to-end run (generated Swift clients linked against `NativeViewHost`
+//! / `NativeViewHostAbi` and a Rust staticlib built from the generated Rust vtables).
 
 mod common;
 
@@ -9,7 +9,7 @@ use std::process::Command;
 
 use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/swift_edge_hybrid.rs");
@@ -17,7 +17,7 @@ const PROVIDER_RS: &str = include_str!("fixtures/swift_e2e_provider.rs");
 const MAIN_SWIFT: &str = include_str!("fixtures/swift_e2e_main.swift");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nve_hybrid_swift_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_hybrid_swift_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp test dir");
     dir
@@ -34,9 +34,9 @@ fn generated_swift_uses_the_static_host_runtime() {
     let src = realistic_swift();
     for import in [
         "#if canImport(CryptoHybridAbi)\nimport CryptoHybridAbi\n#endif",
-        "import CNveAbi",
-        "import NveHost",
-        "import NveHostAbi",
+        "import CNvAbi",
+        "import NativeViewHost",
+        "import NativeViewHostAbi",
     ] {
         assert!(src.contains(import), "missing `{import}`");
     }
@@ -46,14 +46,14 @@ fn generated_swift_uses_the_static_host_runtime() {
     assert!(!src.contains("public let "), "no module-level globals");
     // No codec, error type, dynamic value, or helper is copied into generated code any more.
     for copied in [
-        "NveHybridBinWriter",
-        "NveHybridBinReader",
-        "NveHybridError",
-        "NveHybridDynamicValue",
+        "NvHybridBinWriter",
+        "NvHybridBinReader",
+        "NvHybridError",
+        "NvHybridDynamicValue",
         "unwrapOrThrow",
         "extension Optional",
-        "NveSwiftUI",
-        "NveDirect",
+        "NativeViewSwiftUI",
+        "NvDirect",
     ] {
         assert!(!src.contains(copied), "generated Swift still contains `{copied}`");
     }
@@ -61,19 +61,19 @@ fn generated_swift_uses_the_static_host_runtime() {
     assert!(src.contains("public func encodeBin(into w: inout BinWriter) throws(BinError) {"));
     assert!(src.contains("func inspectDynamic(meta: DynamicValue) throws -> DynamicValue"));
 
-    // `NveValue` props are a lossless tree; `Struct` / `Vec` props one `Bytes` payload; scalars,
+    // `NvValue` props are a lossless tree; `Struct` / `Vec` props one `Bytes` payload; scalars,
     // strings, and bytes their own tags; absent options `Null`.
-    assert!(src.contains("let _nveProp8 = try _nveTree.value(props.metadata)"));
-    assert!(src.contains("let _nveProp5 = try props.focusPoint.map { _nveSome in"));
-    assert!(src.contains("let _nveProp7 =\n            try _nveTree.encoded { _nveW in"));
-    assert!(src.contains("let _nveProp6 = _nveTree.bytes(props.drmKey)"));
+    assert!(src.contains("let _nvProp8 = try _nvTree.value(props.metadata)"));
+    assert!(src.contains("let _nvProp5 = try props.focusPoint.map { _nvSome in"));
+    assert!(src.contains("let _nvProp7 =\n            try _nvTree.encoded { _nvW in"));
+    assert!(src.contains("let _nvProp6 = _nvTree.bytes(props.drmKey)"));
     assert!(src.contains(
-        "let _nveProp4 = props.posterUrl.map { _nveSome in _nveTree.string(_nveSome) } ?? _nveTree.null()"
+        "let _nvProp4 = props.posterUrl.map { _nvSome in _nvTree.string(_nvSome) } ?? _nvTree.null()"
     ));
-    assert!(src.contains("let _nveStatus = withExtendedLifetime(_nveTree) {"));
-    // The `NveValue` argument is a tree kept alive across the call.
-    assert!(src.contains("let _nveArg0 = try _nveTree.value(meta)"));
-    assert!(src.contains("return try withExtendedLifetime(_nveTree) {"));
+    assert!(src.contains("let _nvStatus = withExtendedLifetime(_nvTree) {"));
+    // The `NvValue` argument is a tree kept alive across the call.
+    assert!(src.contains("let _nvArg0 = try _nvTree.value(meta)"));
+    assert!(src.contains("return try withExtendedLifetime(_nvTree) {"));
 }
 
 /// The specs linked into one Swift module, one Rust staticlib each crate: `(spec, stem, crate)`.
@@ -83,7 +83,7 @@ const E2E_SPECS: [(&str, &str, &str); 2] = [
 ];
 
 /// Builds the generated Rust crates and `PROVIDER_RS` into a static library exporting
-/// `nve_get_interface`.
+/// `nv_get_interface`.
 fn build_rust_provider(dir: &Path) -> PathBuf {
     let rustc = Rustc::locate();
     let rlibs: Vec<(&str, PathBuf)> = E2E_SPECS
@@ -108,7 +108,7 @@ fn generated_swift_calls_live_rust_provider_end_to_end() {
     }
     let dir = temp_test_dir("e2e");
     // Optimized, so ARC may release a value tree right after its last use; AddressSanitizer then
-    // catches any read through a pointer into a released `NveValueTree` or pinned buffer.
+    // catches any read through a pointer into a released `NvValueTree` or pinned buffer.
     let flags = ["-O", "-sanitize=address"];
     let host = build_host_swift(&dir, &flags);
 
@@ -130,8 +130,8 @@ fn generated_swift_calls_live_rust_provider_end_to_end() {
     }
     let staticlib = build_rust_provider(&dir);
     bridge.push_str(
-        "const void* nve_get_interface(uint32_t interface_id);\n\
-         size_t nve_test_prop_shape(uint32_t index, uint8_t* out, size_t cap);\n",
+        "const void* nv_get_interface(uint32_t interface_id);\n\
+         size_t nv_test_prop_shape(uint32_t index, uint8_t* out, size_t cap);\n",
     );
     let bridge_h = dir.join("bridge.h");
     std::fs::write(&bridge_h, bridge).expect("write bridging header");

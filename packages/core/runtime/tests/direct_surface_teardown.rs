@@ -7,18 +7,18 @@ use core::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    DirectHostRegistry, DirectOpsHeader, FrameId, InterfaceId, NveDirectHostEnv,
-    NveDirectSurfaceTeardownFn, NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
-    ValidatedEvents, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+use nativeview_abi::{
+    DirectHostRegistry, DirectOpsHeader, FrameId, InterfaceId, NvDirectHostEnv,
+    NvDirectSurfaceTeardownFn, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
+    ValidatedEvents, NV_DIRECT_ABI_VERSION, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
-use nve_runtime::{AppFrame, DirectSurfaceBinding, RuntimeApp, RuntimeBuilder, WakeBridge};
+use nv_runtime::{AppFrame, DirectSurfaceBinding, RuntimeApp, RuntimeBuilder, WakeBridge};
 
 #[repr(C)]
 struct TestSurfaceScopedOps {
     header: DirectOpsHeader,
     host_ctx: *mut c_void,
-    on_surface_teardown: Option<NveDirectSurfaceTeardownFn>,
+    on_surface_teardown: Option<NvDirectSurfaceTeardownFn>,
 }
 
 struct SpyState {
@@ -59,10 +59,10 @@ fn deactivate_and_invalidate_invokes_teardown_once_outside_locks_only_for_that_s
     let ctx = Box::into_raw(Box::new(Arc::clone(&spy))).cast::<c_void>();
     let ops = TestSurfaceScopedOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<TestSurfaceScopedOps>() as u32,
             interface_id: iface,
-            reserved: NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+            reserved: NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
             schema_hash: hash,
         },
         host_ctx: ctx,
@@ -70,7 +70,7 @@ fn deactivate_and_invalidate_invokes_teardown_once_outside_locks_only_for_that_s
     };
     // SAFETY: `ops` starts with a valid `DirectOpsHeader` and `ctx` matches `drop_spy_ctx`.
     let owned = unsafe { OwnedHostOps::new(ops, iface, hash, ctx, drop_spy_ctx) };
-    assert_eq!(owned.register_global(), NveModStatus::Ok);
+    assert_eq!(owned.register_global(), NvModStatus::Ok);
 
     let tok_a = SurfaceToken::new(SurfaceId::from_raw_or_null(41), 1);
     let tok_b = SurfaceToken::new(SurfaceId::from_raw_or_null(42), 1);
@@ -143,7 +143,7 @@ impl RuntimeApp for TokenCaptureApp {
         false
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         self.bound_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -162,10 +162,10 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     let cam_ctx = Box::into_raw(Box::new(Arc::clone(&cam_state))).cast::<c_void>();
     let cam_ops = TestSurfaceScopedOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<TestSurfaceScopedOps>() as u32,
             interface_id: cam_iface,
-            reserved: NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+            reserved: NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
             schema_hash: cam_hash,
         },
         host_ctx: cam_ctx,
@@ -174,7 +174,7 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     // SAFETY: `cam_ops` starts with a valid `DirectOpsHeader` and `cam_ctx` matches dropper.
     let owned_cam =
         unsafe { OwnedHostOps::new(cam_ops, cam_iface, cam_hash, cam_ctx, drop_camera_model_ctx) };
-    assert_eq!(owned_cam.register_global(), NveModStatus::Ok);
+    assert_eq!(owned_cam.register_global(), NvModStatus::Ok);
 
     // Non-`surface_scoped` linking model (`reserved == 0`): incoming URLs are keyed by OS
     // `surface_id` (not `reload_gen`) so hot reload never wipes undrained deep links.
@@ -183,7 +183,7 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     let link_queue: Arc<Mutex<Vec<(SurfaceId, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let link_ops = PlainLinkingModelOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<PlainLinkingModelOps>() as u32,
             interface_id: link_iface,
             reserved: 0,
@@ -195,7 +195,7 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     let owned_link = unsafe {
         OwnedHostOps::new(link_ops, link_iface, link_hash, core::ptr::null_mut(), |_| {})
     };
-    assert_eq!(owned_link.register_global(), NveModStatus::Ok);
+    assert_eq!(owned_link.register_global(), NvModStatus::Ok);
 
     let surface_id = SurfaceId::from_raw_or_null(55);
     let mut rt = RuntimeBuilder::new().surface_id(surface_id).build();
@@ -214,7 +214,7 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     link_queue
         .lock()
         .unwrap()
-        .push((surface_id, "nve://deep/link-before-reload".to_owned()));
+        .push((surface_id, "nv://deep/link-before-reload".to_owned()));
 
     // Hot-reload Gen 2 on the same `surface_id`: `reload_gen` rotates.
     rt.attach_app(Box::new(TokenCaptureApp {
@@ -245,7 +245,7 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     );
     assert_eq!(
         *link_queue.lock().unwrap(),
-        vec![(surface_id, "nve://deep/link-before-reload".to_owned())],
+        vec![(surface_id, "nv://deep/link-before-reload".to_owned())],
         "undrained linking deep links must survive hot reload"
     );
 
@@ -256,6 +256,6 @@ fn attach_app_hot_reload_tears_down_surface_scoped_sessions_while_preserving_lin
     assert!(cam_state.sessions.lock().unwrap().is_empty());
     assert_eq!(
         *link_queue.lock().unwrap(),
-        vec![(surface_id, "nve://deep/link-before-reload".to_owned())]
+        vec![(surface_id, "nv://deep/link-before-reload".to_owned())]
     );
 }

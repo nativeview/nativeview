@@ -1,12 +1,12 @@
 //! Native OS haptics backends delegating to:
-//! - Apple (macOS `NSHapticFeedbackManager` / iOS `UIFeedbackGenerator`): canonical `nve_haptics_apple_core.m`
-//! - Other targets (Linux / Windows / WASM): honest [`NveModStatus::Unsupported`].
+//! - Apple (macOS `NSHapticFeedbackManager` / iOS `UIFeedbackGenerator`): canonical `nv_haptics_apple_core.m`
+//! - Other targets (Linux / Windows / WASM): honest [`NvModStatus::Unsupported`].
 
-use nve_abi::NveModStatus;
+use nativeview_abi::NvModStatus;
 
 use crate::{HapticsBackend, ImpactStyle, NotificationHaptic};
 
-/// Native OS [`HapticsBackend`] (macOS/iOS via `NveHapticsAppleCore`, honest `Unsupported` elsewhere).
+/// Native OS [`HapticsBackend`] (macOS/iOS via `NativeViewHapticsAppleCore`, honest `Unsupported` elsewhere).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeHaptics;
 
@@ -17,29 +17,29 @@ impl NativeHaptics {
 }
 
 impl HapticsBackend for NativeHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus> {
         platform::impact(style)
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus> {
         platform::notification(kind)
     }
 
-    fn selection(&self) -> Result<(), NveModStatus> {
+    fn selection(&self) -> Result<(), NvModStatus> {
         platform::selection()
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod platform {
-    use nve_abi::NveModStatus;
+    use nativeview_abi::NvModStatus;
 
     use crate::{ImpactStyle, NotificationHaptic};
 
     const STATUS_OK: i32 = 0;
 
     const _: () = {
-        assert!(STATUS_OK == NveModStatus::Ok.as_i32());
+        assert!(STATUS_OK == NvModStatus::Ok.as_i32());
         assert!(ImpactStyle::Light as u8 == 1);
         assert!(ImpactStyle::Medium as u8 == 2);
         assert!(ImpactStyle::Heavy as u8 == 3);
@@ -51,56 +51,56 @@ mod platform {
     };
 
     unsafe extern "C" {
-        fn nve_haptics_apple_rs_impact(style: u8) -> i32;
-        fn nve_haptics_apple_rs_notification(kind: u8) -> i32;
-        fn nve_haptics_apple_rs_selection() -> i32;
+        fn nv_haptics_apple_rs_impact(style: u8) -> i32;
+        fn nv_haptics_apple_rs_notification(kind: u8) -> i32;
+        fn nv_haptics_apple_rs_selection() -> i32;
     }
 
-    fn map_haptics_status(rc: i32) -> Result<(), NveModStatus> {
+    fn map_haptics_status(rc: i32) -> Result<(), NvModStatus> {
         if rc == STATUS_OK {
             return Ok(());
         }
-        if rc == NveModStatus::Unsupported.as_i32() {
-            return Err(NveModStatus::Unsupported);
+        if rc == NvModStatus::Unsupported.as_i32() {
+            return Err(NvModStatus::Unsupported);
         }
-        if rc == NveModStatus::InvalidArg.as_i32() {
-            return Err(NveModStatus::InvalidArg);
+        if rc == NvModStatus::InvalidArg.as_i32() {
+            return Err(NvModStatus::InvalidArg);
         }
-        Err(NveModStatus::IoError)
+        Err(NvModStatus::IoError)
     }
 
-    pub fn impact(style: ImpactStyle) -> Result<(), NveModStatus> {
-        // SAFETY: Pure C-ABI call into `NveHapticsAppleCore` with validated `ImpactStyle` byte.
-        map_haptics_status(unsafe { nve_haptics_apple_rs_impact(style as u8) })
+    pub fn impact(style: ImpactStyle) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `NativeViewHapticsAppleCore` with validated `ImpactStyle` byte.
+        map_haptics_status(unsafe { nv_haptics_apple_rs_impact(style as u8) })
     }
 
-    pub fn notification(kind: NotificationHaptic) -> Result<(), NveModStatus> {
-        // SAFETY: Pure C-ABI call into `NveHapticsAppleCore` with validated `NotificationHaptic` byte.
-        map_haptics_status(unsafe { nve_haptics_apple_rs_notification(kind as u8) })
+    pub fn notification(kind: NotificationHaptic) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `NativeViewHapticsAppleCore` with validated `NotificationHaptic` byte.
+        map_haptics_status(unsafe { nv_haptics_apple_rs_notification(kind as u8) })
     }
 
-    pub fn selection() -> Result<(), NveModStatus> {
-        // SAFETY: Pure C-ABI call into `NveHapticsAppleCore`.
-        map_haptics_status(unsafe { nve_haptics_apple_rs_selection() })
+    pub fn selection() -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `NativeViewHapticsAppleCore`.
+        map_haptics_status(unsafe { nv_haptics_apple_rs_selection() })
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod platform {
-    use nve_abi::NveModStatus;
+    use nativeview_abi::NvModStatus;
 
     use crate::{ImpactStyle, NotificationHaptic};
 
-    pub fn impact(_style: ImpactStyle) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    pub fn impact(_style: ImpactStyle) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
-    pub fn notification(_kind: NotificationHaptic) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    pub fn notification(_kind: NotificationHaptic) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
-    pub fn selection() -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    pub fn selection() -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 }
 

@@ -1,10 +1,10 @@
 //! W3C `KeyboardEvent.code` and `KeyboardEvent.key` translation from `winit::keyboard` types
 //! with zero heap allocations.
 
-use nve_abi::{InteractionEvent, NodeId};
-use nve_store::NodeStore;
-use nve_tables::semantics::SemanticStyleOracle;
-use nve_tables::tables::Interaction;
+use nativeview_abi::{InteractionEvent, NodeId};
+use nativeview_store::NodeStore;
+use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_tables::tables::Interaction;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::session::ShellSkiaBackend;
@@ -19,7 +19,7 @@ pub(crate) fn has_keydown_listener(store: &NodeStore, id: NodeId) -> bool {
 
 pub(crate) fn find_keydown_target_from(store: &NodeStore, start: NodeId) -> NodeId {
     let mut cur = start;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         if store.is_live(cur) && has_keydown_listener(store, cur) {
             return cur;
         }
@@ -42,7 +42,7 @@ pub(crate) fn collect_tab_order(
     let cascade = backend.layout_tree().scene().style_cascade();
     let mut positive: Vec<(i16, usize, NodeId)> = Vec::new();
     let mut natural: Vec<NodeId> = Vec::new();
-    if cascade.is_subtree_display_none(store, root) || nve_engine::is_subtree_disabled(store, root) {
+    if cascade.is_subtree_display_none(store, root) || nativeview_engine::is_subtree_disabled(store, root) {
         return natural;
     }
     let mut stack = vec![root];
@@ -55,7 +55,7 @@ pub(crate) fn collect_tab_order(
         {
             continue;
         }
-        if nve_engine::is_focusable_self(store, id) {
+        if nativeview_engine::is_focusable_self(store, id) {
             let ti = store.try_row::<Interaction>(id).and_then(|i| i.tab_index());
             match ti {
                 Some(n) if n < 0 => {}
@@ -183,7 +183,7 @@ pub fn winit_key_str(key: &Key) -> Option<&str> {
         Key::Character(s) => (!s.is_empty()).then_some(s.as_str()),
         Key::Named(named) => match named {
             NamedKey::Enter => Some("Enter"),
-            NamedKey::Escape => Some(nve_abi::CLOSE_KEY_ESCAPE),
+            NamedKey::Escape => Some(nativeview_abi::CLOSE_KEY_ESCAPE),
             NamedKey::Space => Some(" "),
             NamedKey::Tab => Some("Tab"),
             NamedKey::Backspace => Some("Backspace"),

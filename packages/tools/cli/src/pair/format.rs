@@ -1,11 +1,11 @@
-//! URI formatting, token generation, dylib resolution, and telemetry helpers for `nve pair`.
+//! URI formatting, token generation, dylib resolution, and telemetry helpers for `nv pair`.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nve_abi::{NveMapEntry, NveValue};
-use nve_wire::{format_wire_uri, generate_bearer_token, NveWireServerMetrics};
+use nativeview_abi::{NvMapEntry, NvValue};
+use nativeview_wire::{format_wire_uri, generate_bearer_token, NvWireServerMetrics};
 
 use crate::cargo_env;
 
@@ -98,7 +98,7 @@ pub(crate) fn format_pair_ready_line(
 ) -> String {
     let ws_url = format_ws_url(host, wss_addr.port());
     format!(
-        "NVE_PAIR_READY ws={ws_url} token={token} udp={quic_addr} tcp={wss_addr} cert_hash={cert_hash_hex}"
+        "NV_PAIR_READY ws={ws_url} token={token} udp={quic_addr} tcp={wss_addr} cert_hash={cert_hash_hex}"
     )
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn format_pair_banner(
     );
     let browser_query = format_browser_pair_query(host, wss_addr.port(), token, Some(cert_hash_hex));
     format!(
-        "nve pair — Unified QUIC/WebTransport + WSS Device Pairing (NveWireFrame v2)\n  dylib:     {}\n  quic/h3:   https://{url_host}:{}/nve-wire (ALPN: h3, nve-wire-2; bound {quic_addr})\n  wss/ws:    wss://{url_host}:{}/nve-wire (bound {wss_addr})\n  cert_hash: {cert_hash_hex} (13-day ECDSA P-256)\n  token:     {token}\n  uri:       {uri}\n  browser:   {browser_query}\n",
+        "nv pair — Unified QUIC/WebTransport + WSS Device Pairing (NvWireFrame v2)\n  dylib:     {}\n  quic/h3:   https://{url_host}:{}/nativeview-wire (ALPN: h3, nv-wire-2; bound {quic_addr})\n  wss/ws:    wss://{url_host}:{}/nativeview-wire (bound {wss_addr})\n  cert_hash: {cert_hash_hex} (13-day ECDSA P-256)\n  token:     {token}\n  uri:       {uri}\n  browser:   {browser_query}\n",
         dylib_path.display(),
         quic_addr.port(),
         wss_addr.port(),
@@ -144,7 +144,7 @@ pub(crate) fn resolve_dylib_path(
             Err(format!("specified dylib does not exist: {}", path.display()))
         };
     }
-    let pkg = package.unwrap_or("nve-studio-workspace");
+    let pkg = package.unwrap_or("nativeview-studio-workspace");
     let meta = cargo_env::load_cargo_metadata(None)?;
     let has_explicit_build_target = std::env::var_os("CARGO_BUILD_TARGET")
         .is_some_and(|v| !v.is_empty());
@@ -173,7 +173,7 @@ pub(crate) struct SyncTelemetrySnapshot {
 impl SyncTelemetrySnapshot {
     pub(crate) fn from_server(
         has_quic: bool,
-        m: &NveWireServerMetrics,
+        m: &NvWireServerMetrics,
         elapsed: Duration,
     ) -> Self {
         let peers = m.connected_peers.min(u16::MAX as usize) as u16;
@@ -200,18 +200,18 @@ impl SyncTelemetrySnapshot {
         }
     }
 
-    pub(crate) fn as_prop_entries(&self) -> [NveMapEntry; 5] {
+    pub(crate) fn as_prop_entries(&self) -> [NvMapEntry; 5] {
         [
-            NveMapEntry::new("syncTransport", NveValue::from_str(self.transport)),
-            NveMapEntry::new("syncPeers", NveValue::i64(i64::from(self.peers))),
-            NveMapEntry::new("syncKbps", NveValue::f64(f64::from(self.kbps_tenths) / 10.0)),
-            NveMapEntry::new(
+            NvMapEntry::new("syncTransport", NvValue::from_str(self.transport)),
+            NvMapEntry::new("syncPeers", NvValue::i64(i64::from(self.peers))),
+            NvMapEntry::new("syncKbps", NvValue::f64(f64::from(self.kbps_tenths) / 10.0)),
+            NvMapEntry::new(
                 "syncCompression",
-                NveValue::f64(f64::from(self.compression_tenths) / 10.0),
+                NvValue::f64(f64::from(self.compression_tenths) / 10.0),
             ),
-            NveMapEntry::new(
+            NvMapEntry::new(
                 "syncRttMs",
-                NveValue::f64(f64::from(self.rtt_ms_tenths) / 10.0),
+                NvValue::f64(f64::from(self.rtt_ms_tenths) / 10.0),
             ),
         ]
     }

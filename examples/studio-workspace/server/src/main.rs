@@ -1,8 +1,8 @@
 //! Real 3-tier Aether Studio multiplayer sync server serving **one shared `Room`** across:
-//! 1. **Tier 1 (Browser WASM CRDT peers)**: `nve-sync-web` over WSS / WebTransport + static Studio assets.
-//! 2. **Tier 2 (Native CRDT & Thin `NVE2` peers)**: `WireSyncTransport` / `ReconnectingWireClient` over QUIC/WSS.
+//! 1. **Tier 1 (Browser WASM CRDT peers)**: `nativeview-sync-web` over WSS / WebTransport + static Studio assets.
+//! 2. **Tier 2 (Native CRDT & Thin `NV02` peers)**: `WireSyncTransport` / `ReconnectingWireClient` over QUIC/WSS.
 //! 3. **Tier 3 (0-JS HTML DSD browser peers)**: `SyncLiveHttpService` (`HtmlDsdProjection`) over real
-//!    TLS 1.3 + HTTP/2 (`h2`) with `<LiveSlot>`, `<Form method="post" target="nve-sink">` (`204 No Content`),
+//!    TLS 1.3 + HTTP/2 (`h2`) with `<LiveSlot>`, `<Form method="post" target="nv-sink">` (`204 No Content`),
 //!    strict `CsrfPolicy` (`Origin` / `Sec-Fetch-Site`), and `PresenceSubscription::MetaOnly`.
 //!
 //! Also includes a `--native-peer` mode connecting a real Native Rust `WireSyncTransport` peer over
@@ -20,16 +20,16 @@ use std::time::Duration;
 
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
-use nve_sync::{RoomConfig, RoomId};
-use nve_sync_server::{
+use nativeview_sync::{RoomConfig, RoomId};
+use nativeview_sync_server::{
     RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostAppFactory, UiHostPool,
     UiHostPoolConfig,
 };
-use nve_wire::{NveWireServer, NveWireServerConfig, generate_bearer_token};
+use nativeview_wire::{NvWireServer, NvWireServerConfig, generate_bearer_token};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use nve_studio_workspace::{
+use nativeview_studio_workspace::{
     DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, make_studio_live_room_surface, parse_sha256_hex,
 };
 
@@ -74,8 +74,8 @@ async fn run() -> Result<(), String> {
     let mut quic_bind: SocketAddr = "127.0.0.1:0"
         .parse()
         .map_err(|e| format!("invalid default quic bind: {e}"))?;
-    let mut web_dir: Option<PathBuf> = std::env::var_os("NVE_STUDIO_WEB_DIR").map(PathBuf::from);
-    let mut token = std::env::var("NVE_STUDIO_SYNC_TOKEN")
+    let mut web_dir: Option<PathBuf> = std::env::var_os("NV_STUDIO_WEB_DIR").map(PathBuf::from);
+    let mut token = std::env::var("NV_STUDIO_SYNC_TOKEN")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(generate_bearer_token);
@@ -202,15 +202,15 @@ async fn run() -> Result<(), String> {
         allowed_origins: ws_allowed_origins,
     });
 
-    let wire_cfg = NveWireServerConfig::new(quic_bind, wss_bind, token.clone())
+    let wire_cfg = NvWireServerConfig::new(quic_bind, wss_bind, token.clone())
         .with_ws_upgrade_policy(ws_policy)
         .with_token_verifier(Arc::new(move |tok| {
             tok == expected_tok || tok == expected_thin
         }));
     let wire_server = Arc::new(
-        NveWireServer::bind_async(wire_cfg)
+        NvWireServer::bind_async(wire_cfg)
             .await
-            .map_err(|e| format!("failed to bind NveWireServer: {e}"))?,
+            .map_err(|e| format!("failed to bind NvWireServer: {e}"))?,
     );
     let https_cert = wire_server.dev_certificate();
     let https_tls = TlsAcceptor::from(build_https_h2_tls_config(https_cert)?);

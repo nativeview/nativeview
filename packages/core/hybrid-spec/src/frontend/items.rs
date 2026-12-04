@@ -62,7 +62,7 @@ pub(super) fn parse_enum(
             &[],
             &[(
                 "batchable",
-                "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+                "#[batchable] is only valid on #[nv_hybrid_module] traits and methods",
             )],
             "an enum variant",
         )?;
@@ -138,7 +138,7 @@ pub(super) fn parse_record<'a>(
     if is_union && default_opt.is_some() {
         return Err(error_at(
             name.span(),
-            "`default` is only valid on `#[nve_hybrid_struct]`, not `#[nve_hybrid_union]`",
+            "`default` is only valid on `#[nv_hybrid_struct]`, not `#[nv_hybrid_union]`",
         ));
     }
     let no_default = default_opt.is_some_and(|v| !v);
@@ -149,7 +149,7 @@ pub(super) fn parse_record<'a>(
             &["offset", "offset64"],
             &[(
                 "batchable",
-                "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+                "#[batchable] is only valid on #[nv_hybrid_module] traits and methods",
             )],
             "a record field",
         )?;
@@ -184,8 +184,8 @@ pub(super) enum TraitSpec {
 
 pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
     let (module, view) = (
-        attrs::find(&t.attrs, "nve_hybrid_module"),
-        attrs::find(&t.attrs, "nve_hybrid_view"),
+        attrs::find(&t.attrs, "nv_hybrid_module"),
+        attrs::find(&t.attrs, "nv_hybrid_view"),
     );
     let trait_batchable = attrs::find(&t.attrs, "batchable");
     if view.is_some()
@@ -193,14 +193,14 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
     {
         return Err(error_at(
             attrs::span(a),
-            "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+            "#[batchable] is only valid on #[nv_hybrid_module] traits and methods",
         ));
     }
     let (marker, allowed) = match (module, view) {
         (Some(a), Some(_)) => {
             return Err(error_at(
                 attrs::span(a),
-                "trait cannot carry both #[nve_hybrid_module] and #[nve_hybrid_view]",
+                "trait cannot carry both #[nv_hybrid_module] and #[nv_hybrid_view]",
             ));
         }
         (Some(a), None) => (a, keys::MODULE),
@@ -208,7 +208,7 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
         (None, None) => {
             return Err(error_at(
                 t.ident.span(),
-                "trait in hybrid spec must be annotated with #[nve_hybrid_module] or #[nve_hybrid_view]",
+                "trait in hybrid spec must be annotated with #[nv_hybrid_module] or #[nv_hybrid_view]",
             ));
         }
     };
@@ -238,11 +238,11 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
     let doc = attrs::docs(&t.attrs);
     // This trait kind's member attributes, and the other kind's with the message naming the mix-up.
     const PROP_ONLY_VIEW: &str =
-        "#[prop] is only valid inside #[nve_hybrid_view], not #[nve_hybrid_module]";
-    const METHOD: &str = "#[method] is only valid inside #[nve_hybrid_view]";
-    const OPTIONAL: &str = "#[optional] is only valid inside #[nve_hybrid_module]";
+        "#[prop] is only valid inside #[nv_hybrid_view], not #[nv_hybrid_module]";
+    const METHOD: &str = "#[method] is only valid inside #[nv_hybrid_view]";
+    const OPTIONAL: &str = "#[optional] is only valid inside #[nv_hybrid_module]";
     const BATCHABLE: &str =
-        "#[batchable] is only valid on #[nve_hybrid_module] traits and methods";
+        "#[batchable] is only valid on #[nv_hybrid_module] traits and methods";
     let (member_attrs, misplaced, what): (&[&str], &[(&str, &str)], _) = if module.is_some() {
         (
             &["optional", "event", "batchable"],
@@ -475,7 +475,7 @@ pub(super) enum Receiver {
     Forbidden,
 }
 
-/// A body-less `#[nve_hybrid_c_fn] [pub] extern "C" fn f(..) [-> T];`.
+/// A body-less `#[nv_hybrid_c_fn] [pub] extern "C" fn f(..) [-> T];`.
 pub(super) fn c_function(
     sig: &Signature,
     doc: Option<String>,
@@ -549,7 +549,7 @@ pub(super) fn signature(
             &[],
             &[(
                 "batchable",
-                "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+                "#[batchable] is only valid on #[nv_hybrid_module] traits and methods",
             )],
             "a parameter",
         )?;

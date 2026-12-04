@@ -1,14 +1,14 @@
 //! Integration tests for CSS Grid, RTL logical edges, sticky positioning, overflow clipping,
 //! and `Transform2D` inverse hit-testing in [`HeadlessBackend`].
 
-use nve_abi::{InteractionEvent, SurfaceId};
-use nve_backend_headless::{GridTrack, HeadlessBackend};
-use nve_tables::tables::{
+use nativeview_abi::{InteractionEvent, SurfaceId};
+use nativeview_backend_headless::{GridTrack, HeadlessBackend};
+use nativeview_tables::tables::{
     Direction, Display, FlexDirection, GridLayout, GridTracks, Interaction, Layout, Overflow,
     Position, Transform, Visual,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
 #[test]
 fn sticky_clamping_overflow_clipping_and_transform_hit_test() {

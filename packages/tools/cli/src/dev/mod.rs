@@ -1,14 +1,14 @@
-//! `nve dev` — 2-tier hot-reload daemon unified onto `AppSelector`, `AppContext`, `NveSdkRoot`,
-//! and `NveManifest`, with `--skia` desktop preview (including macOS `.app` TCC wrapping),
+//! `nv dev` — 2-tier hot-reload daemon unified onto `AppSelector`, `AppContext`, `NvSdkRoot`,
+//! and `NvManifest`, with `--skia` desktop preview (including macOS `.app` TCC wrapping),
 //! dual-mode `--web` rebuilds (`hosts/web-shell` or standalone `[features] web` PWA), `--pair`
-//! live `NveWireFrame` streaming, worktree-scoped `session.json` + `events.jsonl`, and `nve dev wait`.
+//! live `NvWireFrame` streaming, worktree-scoped `session.json` + `events.jsonl`, and `nv dev wait`.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use crossbeam_channel::{bounded, unbounded, Sender};
-use nve_cli::manifest::NveManifest;
+use nativeview_cli::manifest::NvManifest;
 
 pub(crate) mod control;
 pub(crate) mod session;
@@ -87,7 +87,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
-    let manifest = NveManifest::load_for_dir(&app.manifest_dir).unwrap_or_else(|e| {
+    let manifest = NvManifest::load_for_dir(&app.manifest_dir).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
@@ -157,7 +157,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let client_ws_url = crate::pair::format::format_ws_url(&opts.host, ws_port);
     let coord_ws = Arc::clone(&coord);
     std::thread::Builder::new()
-        .name("nve-dev-ws-events".to_owned())
+        .name("nv-dev-ws-events".to_owned())
         .spawn(move || {
             while let Ok(ev) = ws_ev_rx.recv() {
                 coord_ws.on_ws_event(ev);
@@ -178,7 +178,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         std::process::exit(1);
     });
 
-    println!("nve dev — 2-Tier Hot Reload Daemon");
+    println!("nv dev — 2-Tier Hot Reload Daemon");
     println!("  package: {} ({})", app.package_name, app.manifest_dir.display());
     println!("  watch:   {} root(s) (primary: {})", watch_roots.len(), watch_roots[0].display());
     println!("  ws:      ws://{}:{ws_port} (local: {client_ws_url})", opts.host);
@@ -342,7 +342,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             let (pair_ev_tx, pair_ev_rx) = unbounded::<PairDaemonEvent>();
             let coord_pair = Arc::clone(&coord);
             let _ = std::thread::Builder::new()
-                .name("nve-dev-pair-events".to_owned())
+                .name("nv-dev-pair-events".to_owned())
                 .spawn(move || {
                     while let Ok(ev) = pair_ev_rx.recv() {
                         coord_pair.on_pair_event(ev);

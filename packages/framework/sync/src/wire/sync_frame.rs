@@ -1,4 +1,4 @@
-//! `SyncFrame` binary protocol codec (`NveWireChannel::StateSync`, `NveWireKind::CrdtDelta`).
+//! `SyncFrame` binary protocol codec (`NvWireChannel::StateSync`, `NvWireKind::CrdtDelta`).
 //!
 //! Layout (little-endian, strictly bounded, verified with `ByteReader::finish()`):
 //! - offset 0 (1B): `version: u8` (`= 1`)
@@ -8,11 +8,11 @@
 //! - offset 12..  : op-specific body
 
 use bytes::Bytes;
-use nve_codec::{ByteReader, ByteWriter, NveCodec, NveDecode, NveEncode};
-use nve_interop::crdt::{
-    MAX_VV_ENTRIES, MAX_WIRE_BYTES, NveCrdtDelta, OpId, PeerId, VersionVector,
+use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
+use nativeview_interop::crdt::{
+    MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
-use nve_wire_core::{NveWireChannel, NveWireFrame, NveWireFrameRef, NveWireKind};
+use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
 
 use crate::error::SyncError;
 use crate::handles::RoomId;
@@ -43,7 +43,7 @@ pub const MAX_REJECT_DETAIL_BYTES: usize = 256;
 
 /// `SyncFrame` operation discriminator.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum SyncOp {
     JoinRoom = 1,
     JoinAck = 2,
@@ -56,7 +56,7 @@ pub enum SyncOp {
 
 /// Client participation role negotiated during `JoinRoom`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvCodec)]
 pub enum PeerRole {
     #[default]
     CrdtPeer = 1,
@@ -66,7 +66,7 @@ pub enum PeerRole {
 
 /// Room write-authority policy negotiated in `JoinAck`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvCodec)]
 pub enum AuthorityMode {
     /// Standard local-first CRDT peer merge (peer-bound & HLC-drift-checked).
     #[default]
@@ -77,7 +77,7 @@ pub enum AuthorityMode {
 
 /// Typed rejection cause carried in `SyncReject`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum SyncRejectReason {
     Unauthorized = 1,
     InvalidSchema = 2,
@@ -115,7 +115,7 @@ pub enum SyncBody {
     },
     SyncDelta {
         room_epoch: u32,
-        delta: NveCrdtDelta,
+        delta: NvCrdtDelta,
     },
     SyncAck {
         peer_id: PeerId,
@@ -160,7 +160,7 @@ impl SyncFrameHeader {
     }
 }
 
-/// Framed room synchronization message carried on `NveWireChannel::StateSync`.
+/// Framed room synchronization message carried on `NvWireChannel::StateSync`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncFrame {
     pub flags: u16,
@@ -371,7 +371,7 @@ impl SyncFrame {
                     });
                 }
                 let raw_delta = r.read_exact(rem)?;
-                let delta = NveCrdtDelta::decode(raw_delta)?;
+                let delta = NvCrdtDelta::decode(raw_delta)?;
                 SyncBody::SyncDelta { room_epoch, delta }
             }
             SyncOp::SyncAck => {
@@ -405,28 +405,28 @@ impl SyncFrame {
         })
     }
 
-    /// Wraps this [`SyncFrame`] into an `NveWireFrame` on `NveWireChannel::StateSync`.
+    /// Wraps this [`SyncFrame`] into an `NvWireFrame` on `NvWireChannel::StateSync`.
     ///
-    /// Disables the outer `XXH64` trailer for `SyncDelta` because `NveCrdtDelta` already
+    /// Disables the outer `XXH64` trailer for `SyncDelta` because `NvCrdtDelta` already
     /// carries its own `XXH64` checksum trailer (preventing redundant double hashing).
-    pub fn to_wire_frame(&self, sequence: u32) -> Result<NveWireFrame, SyncError> {
+    pub fn to_wire_frame(&self, sequence: u32) -> Result<NvWireFrame, SyncError> {
         let payload = self.encode()?;
         let use_outer_xxh64 = !matches!(self.body, SyncBody::SyncDelta { .. });
-        Ok(NveWireFrame::new(NveWireKind::CrdtDelta, sequence, payload)
-            .with_channel(NveWireChannel::StateSync)
+        Ok(NvWireFrame::new(NvWireKind::CrdtDelta, sequence, payload)
+            .with_channel(NvWireChannel::StateSync)
             .with_xxh64(use_outer_xxh64))
     }
 
-    /// Decodes a [`SyncFrame`] carried inside a validated `NveWireFrameRef`.
+    /// Decodes a [`SyncFrame`] carried inside a validated `NvWireFrameRef`.
     pub fn from_wire_frame(
-        wire: NveWireFrameRef<'_>,
+        wire: NvWireFrameRef<'_>,
         max_delta_bytes: usize,
     ) -> Result<Self, SyncError> {
-        if wire.header.channel != NveWireChannel::StateSync
-            || wire.header.kind != NveWireKind::CrdtDelta
+        if wire.header.channel != NvWireChannel::StateSync
+            || wire.header.kind != NvWireKind::CrdtDelta
         {
             return Err(SyncError::InvalidValue(
-                "expected NveWireChannel::StateSync + NveWireKind::CrdtDelta",
+                "expected NvWireChannel::StateSync + NvWireKind::CrdtDelta",
             ));
         }
         Self::decode(wire.payload, max_delta_bytes)

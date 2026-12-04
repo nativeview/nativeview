@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_arch_invariants::direct_ffi_guard::{
+use nativeview_arch_invariants::direct_ffi_guard::{
     check_direct_ffi_specs_discovered, check_discovered_direct_specs,
     detect_legacy_os_service_id, detect_oversized_retry_symbol,
 };
-use nve_arch_invariants::repo_index;
-use nve_codegen::{CodegenError, DirectSpec};
+use nativeview_arch_invariants::repo_index;
+use nativeview_codegen::{CodegenError, DirectSpec};
 
 #[test]
 fn detects_banned_legacy_os_service_ids_as_whole_identifiers_only() {
@@ -31,7 +31,7 @@ fn detects_banned_legacy_os_service_ids_as_whole_identifiers_only() {
     assert_eq!(detect_legacy_os_service_id("SERVICE_CHANNEL"), None);
     assert_eq!(detect_legacy_os_service_id("SERVICE_WINDOW"), None);
     assert_eq!(
-        detect_legacy_os_service_id("NVE_MOD_CLIPBOARD_SERVICE_ID"),
+        detect_legacy_os_service_id("NV_MOD_CLIPBOARD_SERVICE_ID"),
         None
     );
     assert_eq!(
@@ -75,7 +75,7 @@ fn discovered_direct_specs_must_match_disk() {
         path: rel.into(),
         cap_dir: "clipboard".into(),
         stem: "clipboard".into(),
-        swift_target: "NveClipboardApple".into(),
+        swift_target: "NativeViewClipboardApple".into(),
         java_package: None,
     };
     let ok = "packages/modules/clipboard/src/spec.rs";
@@ -104,31 +104,31 @@ fn scratch_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// [INV:direct-ffi-specs-discovered] negative/mutation test: stray `*.nve.rs` files and stray
-/// `#[nve_hybrid_spec]` (direct, aliased, and `#[cfg_attr]`) outside `src/spec.rs` are rejected.
+/// [INV:direct-ffi-specs-discovered] negative/mutation test: stray `*.nv.rs` files and stray
+/// `#[nativeview_hybrid_spec]` (direct, aliased, and `#[cfg_attr]`) outside `src/spec.rs` are rejected.
 #[test]
-fn guard_rejects_stray_nve_rs_and_stray_hybrid_spec_attributes() {
-    let stray_nve = "packages/modules/clipboard/spec/legacy.nve.rs";
+fn guard_rejects_stray_nv_rs_and_stray_hybrid_spec_attributes() {
+    let stray_nv = "packages/modules/clipboard/spec/legacy.nv.rs";
     let stray_direct = "packages/modules/clipboard/src/stray_direct.rs";
     let stray_alias = "packages/modules/clipboard/src/stray_alias.rs";
     let stray_cfg_attr = "packages/modules/clipboard/src/stray_cfg_attr.rs";
 
     let idx = repo_index().overlaid(
         [
-            (stray_nve.to_owned(), "// legacy spec\n".to_owned()),
+            (stray_nv.to_owned(), "// legacy spec\n".to_owned()),
             (
                 stray_direct.to_owned(),
-                "#[nve_hybrid_macros::nve_hybrid_spec(namespace = \"stray\")]\npub mod ffi {}\n"
+                "#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"stray\")]\npub mod ffi {}\n"
                     .to_owned(),
             ),
             (
                 stray_alias.to_owned(),
-                "use nve_hybrid_macros::nve_hybrid_spec as my_spec;\n#[my_spec(namespace = \"stray\")]\npub mod ffi {}\n"
+                "use nativeview_hybrid_macros::nativeview_hybrid_spec as my_spec;\n#[my_spec(namespace = \"stray\")]\npub mod ffi {}\n"
                     .to_owned(),
             ),
             (
                 stray_cfg_attr.to_owned(),
-                "#[cfg_attr(all(), nve_hybrid_spec(namespace = \"stray\"))]\npub mod ffi {}\n"
+                "#[cfg_attr(all(), nativeview_hybrid_spec(namespace = \"stray\"))]\npub mod ffi {}\n"
                     .to_owned(),
             ),
         ],
@@ -139,8 +139,8 @@ fn guard_rejects_stray_nve_rs_and_stray_hybrid_spec_attributes() {
     assert!(
         violations
             .iter()
-            .any(|v| v.path == stray_nve && v.reason.contains(".nve.rs")),
-        "expected stray .nve.rs violation: {violations:#?}"
+            .any(|v| v.path == stray_nv && v.reason.contains(".nv.rs")),
+        "expected stray .nv.rs violation: {violations:#?}"
     );
     for stray in [stray_direct, stray_alias, stray_cfg_attr] {
         assert!(
@@ -153,9 +153,9 @@ fn guard_rejects_stray_nve_rs_and_stray_hybrid_spec_attributes() {
 }
 
 /// [INV:direct-ffi-specs-discovered] negative/mutation test: both direct and transitive
-/// `nve-codegen` dependencies under `packages/modules/` are rejected.
+/// `nativeview-codegen` dependencies under `packages/modules/` are rejected.
 #[test]
-fn guard_rejects_direct_and_transitive_nve_codegen_module_deps() {
+fn guard_rejects_direct_and_transitive_nv_codegen_module_deps() {
     let base = repo_index();
     let clip_manifest_rel = "packages/modules/clipboard/Cargo.toml";
     let hap_manifest_rel = "packages/modules/haptics/Cargo.toml";
@@ -165,7 +165,7 @@ fn guard_rejects_direct_and_transitive_nve_codegen_module_deps() {
         .expect("clipboard Cargo.toml")
         .replacen(
             "[dependencies]\n",
-            "[dependencies]\nnve-codegen = { workspace = true }\n",
+            "[dependencies]\nnativeview-codegen = { workspace = true }\n",
             1,
         );
     let hap_toml = base
@@ -173,7 +173,7 @@ fn guard_rejects_direct_and_transitive_nve_codegen_module_deps() {
         .expect("haptics Cargo.toml")
         .replacen(
             "[dependencies]\n",
-            "[dependencies]\nnve-clipboard = { workspace = true }\n",
+            "[dependencies]\nnativeview-clipboard = { workspace = true }\n",
             1,
         );
 
@@ -189,13 +189,13 @@ fn guard_rejects_direct_and_transitive_nve_codegen_module_deps() {
     assert!(
         violations
             .iter()
-            .any(|v| v.path == clip_manifest_rel && v.reason.contains("must not depend on `nve-codegen`")),
-        "expected direct nve-codegen violation for clipboard: {violations:#?}"
+            .any(|v| v.path == clip_manifest_rel && v.reason.contains("must not depend on `nativeview-codegen`")),
+        "expected direct nativeview-codegen violation for clipboard: {violations:#?}"
     );
     assert!(
         violations
             .iter()
-            .any(|v| v.path == hap_manifest_rel && v.reason.contains("transitively depend on `nve-codegen`")),
-        "expected transitive nve-codegen violation for haptics: {violations:#?}"
+            .any(|v| v.path == hap_manifest_rel && v.reason.contains("transitively depend on `nativeview-codegen`")),
+        "expected transitive nativeview-codegen violation for haptics: {violations:#?}"
     );
 }

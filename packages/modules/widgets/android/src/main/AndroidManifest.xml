@@ -1,20 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver
-            android:name=".NveWidgetActionReceiver"
+            android:name=".NvWidgetActionReceiver"
             android:exported="false" />
 
         <receiver
-            android:name=".NveWidgetScheduler$AlarmReceiver"
+            android:name=".NvWidgetScheduler$AlarmReceiver"
             android:exported="false" />
 
         <service
-            android:name=".NveWidgetScheduler$TimelineJobService"
+            android:name=".NvWidgetScheduler$TimelineJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <activity
-            android:name=".NveWidgetConfigureActivity"
+            android:name=".NvWidgetConfigureActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

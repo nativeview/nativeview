@@ -1,4 +1,4 @@
-//! Multi-file integration, adversarial, property, and zero-allocation test suite for `nve-query`.
+//! Multi-file integration, adversarial, property, and zero-allocation test suite for `nativeview-query`.
 
 mod adversarial_tests;
 mod core_tests;
@@ -12,14 +12,14 @@ use core::task::{Context, Poll, Waker};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
-use nve_query::Shared;
-use nve_rpc::{
+use nativeview_query::Shared;
+use nativeview_rpc::{
     procedures, BoxFuture, CborCodec, DomainStatus, Procedure, RawCall, RawReply, ReplyKind,
     RpcCodec, Tag64, Transport, TransportError,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 pub fn block_on<F: Future>(fut: F) -> F::Output {
     let mut fut = std::pin::pin!(fut);

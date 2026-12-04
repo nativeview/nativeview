@@ -2,9 +2,9 @@
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_dioxus::TableAttr;
-use nve_accessibility::TableSortDirection;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::TableAttr;
+use nativeview_accessibility::TableSortDirection;
 
 use crate::components::actions::ButtonPressable;
 use crate::components::html_tables::html_invoker_table;
@@ -29,8 +29,8 @@ pub fn TableHeaderCell(
     #[props(default)] row_span: Option<u16>,
     #[props(default)] headers: Option<String>,
     #[props(default)] abbr: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -47,7 +47,7 @@ pub fn TableHeaderCell(
         ..Default::default()
     });
     let combined_table =
-        TableAttr::chain_all([tag_attr(TableTag::Th), cell_html, cell_meta, nve_table]);
+        TableAttr::chain_all([tag_attr(TableTag::Th), cell_html, cell_meta, nv_table]);
 
     let (pad_x, pad_y) = if ctx.dense { (10.0, 5.0) } else { (12.0, 9.0) };
     let mut style = base_cell_style(align, col_span, pad_x, pad_y, theme.border.subtle)
@@ -62,7 +62,7 @@ pub fn TableHeaderCell(
             .inset_top_px(0.0)
             .z_index(1);
     }
-    let final_style = style.merge_opt(nve_style.as_ref());
+    let final_style = style.merge_opt(nv_style.as_ref());
 
     if let Some(handler) = on_sort {
         let glyph = sort_glyph(sort);
@@ -82,17 +82,17 @@ pub fn TableHeaderCell(
             view {
                 test_id: test_id,
                 accessibility_role: scope.aria_role(),
-                nve_table: combined_table,
-                nve_style: final_style,
+                nv_table: combined_table,
+                nv_style: final_style,
                 ButtonPressable {
                     tab_index: 0,
-                    nve_table: btn_table,
-                    nve_style: btn_style,
+                    nv_table: btn_table,
+                    nv_style: btn_style,
                     on_press: Some(handler),
                     {children}
                     text {
                         "aria-hidden": "true",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.caption.size)
                             .color(glyph_color),
                         "{glyph}"
@@ -105,8 +105,8 @@ pub fn TableHeaderCell(
             view {
                 test_id: test_id,
                 accessibility_role: scope.aria_role(),
-                nve_table: combined_table,
-                nve_style: final_style,
+                nv_table: combined_table,
+                nv_style: final_style,
                 {children}
             }
         }
@@ -123,8 +123,8 @@ pub fn TableCell(
     #[props(default)] row_span: Option<u16>,
     #[props(default)] headers: Option<String>,
     #[props(default)] numeric: bool,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -145,7 +145,7 @@ pub fn TableCell(
         cell_html,
         cell_meta,
         numeric_attr,
-        nve_table,
+        nv_table,
     ]);
 
     let resolved_align = align.unwrap_or(if numeric {
@@ -158,14 +158,14 @@ pub fn TableCell(
         .font_size(theme.typography.ui.size)
         .line_height_ratio(theme.typography.ui.line_height)
         .color(theme.text.primary)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     rsx! {
         view {
             test_id: test_id,
             accessibility_role: "cell",
-            nve_table: combined_table,
-            nve_style: style,
+            nv_table: combined_table,
+            nv_style: style,
             {children}
         }
     }

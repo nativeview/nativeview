@@ -1,5 +1,5 @@
-use nve_abi::SurfaceId;
-use nve_interop::{
+use nativeview_abi::SurfaceId;
+use nativeview_interop::{
     AppPresence, DismissPolicy, FlyoutAnchor, FlyoutChrome, FlyoutEdge, FlyoutSizing,
     FrameworkKind, InteropRuntime, SceneState, SurfaceDescriptor, SurfaceEnvironment,
     SurfaceMaterial, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
@@ -27,7 +27,7 @@ fn anchored_surface_flyout(
 fn window_manager_is_single_source_of_presentation_and_cascades_on_surface_destroy() {
     let mut rt = InteropRuntime::new();
     let _embedded = rt
-        .register_root(FrameworkKind::Nve, "EmbeddedCard", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "EmbeddedCard", SurfaceEnvironment::default())
         .unwrap();
     assert!(rt.windows.is_empty());
 
@@ -35,7 +35,7 @@ fn window_manager_is_single_source_of_presentation_and_cascades_on_surface_destr
         .with_bounds(WindowRect::new(100.0, 80.0, 1280.0, 800.0))
         .with_min_size(640.0, 480.0);
     let primary_surface = rt
-        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nve, "PrimaryWindow"))
+        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nv, "PrimaryWindow"))
         .unwrap();
 
     let sid = rt

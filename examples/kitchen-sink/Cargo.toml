@@ -1,11 +1,11 @@
 [package]
-name = "nve-example-kitchen-sink"
+name = "nativeview-example-kitchen-sink"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "nve_example_kitchen_sink"
+name = "nativeview_example_kitchen_sink"
 # rlib for direct headless/CLI/WASM embedding + cdylib for Tier-2 hot-swap reloading!
 crate-type = ["rlib", "cdylib"]
 
@@ -14,74 +14,74 @@ default = ["cdylib-export"]
 cdylib-export = []
 # The Kitchen Sink's web table plugins (`register_web_systems`) for every web host and prerenderer.
 web = [
-    "dep:nve-accessibility-web",
-    "dep:nve-backend-web",
-    "dep:nve-camera-web",
-    "dep:nve-canvas-web",
-    "dep:nve-image-web",
-    "dep:nve-linking-web",
-    "dep:nve-svg-web",
-    "dep:nve-text-input-web",
-    "dep:nve-web-html-web",
+    "dep:nativeview-accessibility-web",
+    "dep:nativeview-backend-web",
+    "dep:nativeview-camera-web",
+    "dep:nativeview-canvas-web",
+    "dep:nativeview-image-web",
+    "dep:nativeview-linking-web",
+    "dep:nativeview-svg-web",
+    "dep:nativeview-text-input-web",
+    "dep:nativeview-web-html-web",
 ]
-tv-web = ["web", "dep:nve-tv", "dep:nve-tv-web", "dep:wasm-bindgen", "dep:web-sys"]
+tv-web = ["web", "dep:nativeview-tv", "dep:nativeview-tv-web", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]
-nve-accessibility-web = { workspace = true, optional = true }
-nve-backend-web = { workspace = true, optional = true }
-nve-camera = { workspace = true }
-nve-camera-web = { workspace = true, optional = true }
-nve-canvas-web = { workspace = true, optional = true }
-nve-image-web = { workspace = true, optional = true }
-nve-linking-web = { workspace = true, optional = true }
-nve-svg-web = { workspace = true, optional = true }
-nve-text-input-web = { workspace = true, optional = true }
-nve-tv = { workspace = true, optional = true }
-nve-tv-web = { workspace = true, optional = true }
-nve-web-html-web = { workspace = true, optional = true }
-nve-abi = { workspace = true }
-nve-canvas = { workspace = true }
-nve-svg = { workspace = true }
-nve-svg-macros = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-store = { workspace = true }
-nve-host-services = { workspace = true }
-nve-interop = { workspace = true }
-nve-motion = { workspace = true }
-nve-ui = { workspace = true }
-nve-system-env = { workspace = true }
-nve-desktop-menu = { workspace = true }
-nve-i18n = { workspace = true }
-nve-web-html = { workspace = true }
+nativeview-accessibility-web = { workspace = true, optional = true }
+nativeview-backend-web = { workspace = true, optional = true }
+nativeview-camera = { workspace = true }
+nativeview-camera-web = { workspace = true, optional = true }
+nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
+nativeview-linking-web = { workspace = true, optional = true }
+nativeview-svg-web = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-tv = { workspace = true, optional = true }
+nativeview-tv-web = { workspace = true, optional = true }
+nativeview-web-html-web = { workspace = true, optional = true }
+nativeview-abi = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-svg-macros = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-motion = { workspace = true }
+nativeview-ui = { workspace = true }
+nativeview-system-env = { workspace = true }
+nativeview-desktop-menu = { workspace = true }
+nativeview-i18n = { workspace = true }
+nativeview-web-html = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
 
 [dev-dependencies]
-nve-accessibility-web = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-canvas-skia = { workspace = true }
-nve-canvas-web = { workspace = true }
-nve-image-skia = { workspace = true }
-nve-image-web = { workspace = true }
-nve-linking-web = { workspace = true }
-nve-svg-skia = { workspace = true }
-nve-svg-web = { workspace = true }
-nve-text-input-skia = { workspace = true }
-nve-text-input-web = { workspace = true }
-nve-web-html-web = { workspace = true }
+nativeview-accessibility-web = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-canvas-skia = { workspace = true }
+nativeview-canvas-web = { workspace = true }
+nativeview-image-skia = { workspace = true }
+nativeview-image-web = { workspace = true }
+nativeview-linking-web = { workspace = true }
+nativeview-svg-skia = { workspace = true }
+nativeview-svg-web = { workspace = true }
+nativeview-text-input-skia = { workspace = true }
+nativeview-text-input-web = { workspace = true }
+nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["Document", "Element", "Location", "Window", "console"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-nve-layout = { workspace = true }
-nve-layout-yoga = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-layout-yoga = { workspace = true }
 
 [lints]
 workspace = true

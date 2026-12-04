@@ -1,5 +1,5 @@
 //! Strongly typed `#[repr(transparent)]` ABI handles and scalar unit newtypes shared across
-//! `nve-abi`, `nve-store`, `nve-engine`, `nve-interop`, backends, modules, and C/foreign hosts.
+//! `nativeview-abi`, `nativeview-store`, `nativeview-engine`, `nativeview-interop`, backends, modules, and C/foreign hosts.
 //!
 //! Every handle has the exact size, alignment, and register calling convention of its underlying
 //! primitive (`u8`/`u16`/`u32`/`i32`/`u64`) while preventing accidental mixing of domain spaces
@@ -9,15 +9,15 @@ use core::fmt;
 use core::mem::{align_of, size_of};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
-use nve_abi_macros::NveAbi;
-use nve_codec::{ByteReader, ByteSink, CodecError, NveCodec, NveDecode, NveEncode};
+use nativeview_abi_macros::NvAbi;
+use nativeview_codec::{ByteReader, ByteSink, CodecError, NvCodec, NvDecode, NvEncode};
 
 /// Dense slot index into `NodeStore`'s node table (`0` is reserved for null).
 ///
 /// Distinct from [`NodeId`] (`index:24 | generation:8`) so internal slot-index lists cannot be
 /// accidentally mixed with generational `NodeId`s at compile time.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct NodeIndex(pub u32);
@@ -44,7 +44,7 @@ impl fmt::Display for NodeIndex {
 }
 
 /// Shared generational handle (`index: 24 | generation: 8`) implementation sealing the canonical
-/// null invariant (`x.is_null() <=> x == Self::NULL`) across constructors, `NveCodec`, and `serde`.
+/// null invariant (`x.is_null() <=> x == Self::NULL`) across constructors, `NvCodec`, and `serde`.
 macro_rules! impl_generational_handle {
     ($name:ident, $label:literal, $root_doc:literal) => {
         impl $name {
@@ -142,14 +142,14 @@ macro_rules! impl_generational_handle {
             }
         }
 
-        impl NveEncode for $name {
+        impl NvEncode for $name {
             #[inline]
             fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
                 w.put_u32(self.0)
             }
         }
 
-        impl NveDecode for $name {
+        impl NvDecode for $name {
             const MIN_ENCODED_BYTES: usize = 4;
 
             #[inline]
@@ -181,8 +181,8 @@ macro_rules! impl_generational_handle {
 /// Indices are recycled only at frame boundaries; the 8-bit generation catches stale IDs across
 /// frames without hash maps or heap allocations.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveAbi)]
-#[nve_abi(name = "NveNodeId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvAbi)]
+#[nativeview_abi(name = "NvNodeId")]
 pub struct NodeId(u32);
 
 impl_generational_handle!(
@@ -203,11 +203,11 @@ impl NodeId {
     }
 }
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const ID_ABI_CONSTS;
 
     /// Reserved root node ID for every surface (`NodeId::ROOT`).
-    #[nve_abi(name = "NVE_ROOT_NODE_ID")]
+    #[nativeview_abi(name = "NV_ROOT_NODE_ID")]
     pub const ROOT_NODE_ID: NodeId = NodeId::ROOT;
 }
 
@@ -217,8 +217,8 @@ nve_abi_macros::abi_consts! {
 /// `extern "C"` POD structs never trigger UB; FFI/wire ingress reads canonicalize any index-`0`
 /// bit pattern to [`SurfaceId::NULL`] via [`Self::from_raw_or_null`].
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveAbi)]
-#[nve_abi(name = "NveSurfaceId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvAbi)]
+#[nativeview_abi(name = "NvSurfaceId")]
 pub struct SurfaceId(u32);
 
 impl_generational_handle!(
@@ -229,8 +229,8 @@ impl_generational_handle!(
 
 /// Monotonic 64-bit frame identifier.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveFrameId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvFrameId")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct FrameId(pub u64);
@@ -259,8 +259,8 @@ impl fmt::Display for FrameId {
 
 /// Monotonic timestamp in microseconds.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveTimestampUs")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvTimestampUs")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct TimestampUs(pub u64);
@@ -282,8 +282,8 @@ impl fmt::Display for TimestampUs {
 
 /// Elapsed duration in microseconds.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveDurationUs")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvDurationUs")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DurationUs(pub u64);
@@ -305,7 +305,7 @@ impl fmt::Display for DurationUs {
 
 /// Elapsed duration in milliseconds.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DurationMs(pub u32);
@@ -327,7 +327,7 @@ impl fmt::Display for DurationMs {
 
 /// Unix timestamp in milliseconds.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct TimestampMs(pub u64);
@@ -349,8 +349,8 @@ impl fmt::Display for TimestampMs {
 
 /// Table-scoped event discriminant (`0..32`).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveEventId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvEventId")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct EventId(pub u32);
@@ -373,10 +373,10 @@ impl fmt::Display for EventId {
     }
 }
 
-/// Typed bitflags on a uniform 64-byte `NveEvent` (modifiers, pointer buttons, capture, IME).
+/// Typed bitflags on a uniform 64-byte `NvEvent` (modifiers, pointer buttons, capture, IME).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveEventFlags")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvEventFlags")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct EventFlags(pub u32);
@@ -442,8 +442,8 @@ impl BitAndAssign for EventFlags {
 
 /// Byte offset inside a flat arena or event batch byte buffer.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveArenaOffset")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvArenaOffset")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ArenaOffset(pub u32);
@@ -464,8 +464,8 @@ impl ArenaOffset {
 
 /// 32-bit byte length across ABI headers and arenas (never element counts).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveByteLen")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvByteLen")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ByteLen(pub u32);
@@ -486,7 +486,7 @@ impl ByteLen {
 
 /// Compact 16-bit byte length inside fixed-stride 64-byte scene records.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ShortLen(pub u16);
@@ -508,7 +508,7 @@ impl ShortLen {
 /// Realizing table slot index on a published node row (`0..128`), or [`PrimarySlot::NONE`]
 /// (`0xFF`) for a plain container node.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct PrimarySlot(pub u8);
@@ -545,7 +545,7 @@ impl Default for PrimarySlot {
 
 /// Stacking z-index layer order.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ZIndex(pub i32);
@@ -559,10 +559,10 @@ impl ZIndex {
     }
 }
 
-/// Modular C ABI interface identifier passed to `nve_get_interface`.
+/// Modular C ABI interface identifier passed to `nv_get_interface`.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveInterfaceId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvInterfaceId")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct InterfaceId(pub u32);

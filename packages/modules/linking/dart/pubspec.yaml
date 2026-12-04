@@ -1,4 +1,4 @@
-name: nve_linking_dart
+name: nativeview_linking_dart
 description: >-
   Direct-First Hybrid FFI Linking host leaf for Dart/Flutter (serviceId 0x0013).
 version: 0.1.0
@@ -8,7 +8,7 @@ environment:
   sdk: ">=3.4.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:

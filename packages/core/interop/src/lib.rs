@@ -1,6 +1,6 @@
-//! Universal Framework Compatibility Orchestration Layer for Native View Engine (NVE).
+//! Universal Framework Compatibility Orchestration Layer for Native View Engine (NV).
 //!
-//! Enables embedding NVE components natively inside any UI framework (React Native Fabric,
+//! Enables embedding NV components natively inside any UI framework (React Native Fabric,
 //! Flutter, SwiftUI/UIKit, Jetpack Compose, Web DOM) with unified surface lifecycle,
 //! layout negotiation, gesture arbitration, typed native views, and shared binary channels.
 
@@ -28,7 +28,7 @@ pub mod window;
 #[cfg(feature = "channel")]
 pub use channel::{
     CHANNEL_ID_AUTH, CHANNEL_ID_LOCALE, CHANNEL_ID_NAVIGATION, CHANNEL_ID_THEME, ChannelId,
-    ChannelMessage, ChannelPayload, NveChannelBus, PayloadEncoding, SubscriptionId, TOPIC_AUTH,
+    ChannelMessage, ChannelPayload, NvChannelBus, PayloadEncoding, SubscriptionId, TOPIC_AUTH,
     TOPIC_LOCALE, TOPIC_NAVIGATION, TOPIC_THEME,
 };
 pub use error::InteropError;
@@ -44,7 +44,7 @@ pub use layout::{
 };
 #[cfg(feature = "plugin-host")]
 pub use plugin_host::{
-    NvePluginHost, NvePluginSlot, PluginCapabilities, PluginError, PluginId, PluginMetadata,
+    NvPluginHost, NvPluginSlot, PluginCapabilities, PluginError, PluginId, PluginMetadata,
     PluginRequirement, PluginSlotMut, PluginSourceKind,
 };
 #[cfg(feature = "reconcile")]
@@ -76,7 +76,7 @@ pub use traits::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport,
 };
 
-pub use nve_abi::SurfaceId;
+pub use nativeview_abi::SurfaceId;
 
 /// Unified facade coordinating [`SurfaceOrchestrator`] and any enabled interop subsystems
 /// so teardown and arbitration stay strictly synchronized with zero leaked subscriptions or locks.
@@ -90,11 +90,11 @@ pub struct InteropRuntime {
     #[cfg(feature = "gesture")]
     pub gestures: GestureArbitrator,
     #[cfg(feature = "channel")]
-    pub channels: NveChannelBus,
+    pub channels: NvChannelBus,
     #[cfg(feature = "window")]
     pub windows: WindowManager,
     #[cfg(feature = "plugin-host")]
-    plugins: NvePluginHost,
+    plugins: NvPluginHost,
 }
 
 impl Default for InteropRuntime {
@@ -112,11 +112,11 @@ impl InteropRuntime {
             #[cfg(feature = "gesture")]
             gestures: GestureArbitrator::new(),
             #[cfg(feature = "channel")]
-            channels: NveChannelBus::new(),
+            channels: NvChannelBus::new(),
             #[cfg(feature = "window")]
             windows: WindowManager::new(),
             #[cfg(feature = "plugin-host")]
-            plugins: NvePluginHost::new(),
+            plugins: NvPluginHost::new(),
         }
     }
 
@@ -129,12 +129,12 @@ impl InteropRuntime {
     /// Read-only view of mounted plugin slots.
     #[cfg(feature = "plugin-host")]
     #[inline]
-    pub fn plugins(&self) -> &NvePluginHost {
+    pub fn plugins(&self) -> &NvPluginHost {
         &self.plugins
     }
 
     /// Returns a sealed mutable borrow guard ([`PluginSlotMut`]) for one mounted plugin slot
-    /// (for `render`/`dispatch_events`/`set_props`) without exposing raw `&mut NvePluginSlot`.
+    /// (for `render`/`dispatch_events`/`set_props`) without exposing raw `&mut NvPluginSlot`.
     #[cfg(feature = "plugin-host")]
     #[inline]
     pub fn plugin_mut(&mut self, plugin_id: PluginId) -> Option<PluginSlotMut<'_>> {
@@ -273,7 +273,7 @@ impl InteropRuntime {
     pub fn register_plugin_in_process(
         &mut self,
         name: impl Into<String>,
-        get_interface: nve_abi::NveGetInterfaceFn,
+        get_interface: nativeview_abi::NvGetInterfaceFn,
         req: PluginRequirement,
     ) -> Result<PluginId, PluginError> {
         self.plugins
@@ -292,13 +292,13 @@ impl InteropRuntime {
             .load_dynamic(&mut self.surfaces, name, dylib_path, req)
     }
 
-    /// Transactionally hot-swaps an existing plugin to a new in-process `nve_get_interface`
+    /// Transactionally hot-swaps an existing plugin to a new in-process `nv_get_interface`
     /// implementation after verifying its surface is still live in `self.surfaces`.
     #[cfg(feature = "plugin-host")]
     pub fn hot_swap_plugin_in_process(
         &mut self,
         plugin_id: PluginId,
-        new_get_interface: nve_abi::NveGetInterfaceFn,
+        new_get_interface: nativeview_abi::NvGetInterfaceFn,
         req: PluginRequirement,
     ) -> Result<u64, PluginError> {
         self.plugins

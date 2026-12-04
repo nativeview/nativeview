@@ -1,16 +1,16 @@
 //! `CountingAlloc` guard: steady-state `MotionClock` ticks and lookups allocate nothing.
 
 
-use nve_abi::NodeId;
-use nve_engine::FrameTickHook;
-use nve_motion::{
+use nativeview_abi::NodeId;
+use nativeview_engine::FrameTickHook;
+use nativeview_motion::{
     MotionClock, MotionKey, MotionRuntimeTickHook, SpringSpec, TransitionProperty, TransitionSpec,
 };
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{register_core_tables, Layout as NveLayout, Visual};
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{register_core_tables, Layout as NvLayout, Visual};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn steady_state_ticks_and_retargets_allocate_nothing() {
@@ -51,7 +51,7 @@ fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<Visual>(n).opacity(0.0).border_radius(0.0);
-        tx.edit::<NveLayout>(n)
+        tx.edit::<NvLayout>(n)
             .width(Length::points(50.0))
             .height(Length::points(40.0))
             .padding_top(Length::points(4.0))

@@ -1,13 +1,13 @@
 //! Opt-in Web TV D-Pad, remote, and gamepad controller wiring for `KitchenSinkApp`
-//! (`?tv=1`, auto-enabled on TV browsers, or live-toggled via `#nve-tv-toggle` / `set_tv_mode`).
+//! (`?tv=1`, auto-enabled on TV browsers, or live-toggled via `#nv-tv-toggle` / `set_tv_mode`).
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use nve_backend_web::WebBackend;
-use nve_tv::{RemoteAction, WebTvPlatform};
-use nve_tv_web::{WeakWebTvController, WebTvConfig, WebTvController};
+use nativeview_backend_web::WebBackend;
+use nativeview_tv::{RemoteAction, WebTvPlatform};
+use nativeview_tv_web::{WeakWebTvController, WebTvConfig, WebTvController};
 
 use crate::state::next_theme_mode;
 use crate::{GallerySection, KitchenSinkState};
@@ -123,14 +123,14 @@ fn should_auto_enable_tv(window: &web_sys::Window, platform: WebTvPlatform) -> b
 
 fn sync_dom_tv_attrs(container: &web_sys::Element, enabled: bool, platform: WebTvPlatform) {
     if enabled {
-        let _ = container.set_attribute("data-nve-tv-mode", "1");
-        let _ = container.set_attribute("data-nve-tv-platform", &format!("{platform:?}"));
+        let _ = container.set_attribute("data-nv-tv-mode", "1");
+        let _ = container.set_attribute("data-nv-tv-platform", &format!("{platform:?}"));
     } else {
-        let _ = container.remove_attribute("data-nve-tv-mode");
+        let _ = container.remove_attribute("data-nv-tv-mode");
     }
     if let Some(btn) = web_sys::window()
         .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id("nve-tv-toggle"))
+        .and_then(|d| d.get_element_by_id("nv-tv-toggle"))
     {
         let _ = btn.set_attribute("data-active", if enabled { "true" } else { "false" });
     }
@@ -155,9 +155,9 @@ fn defer_tv_uninstall(
         }
     };
     if attempt < 4 {
-        nve_backend_web::microtask::enqueue_microtask(owner_key, task);
+        nativeview_backend_web::microtask::enqueue_microtask(owner_key, task);
     } else {
-        nve_backend_web::microtask::enqueue_macrotask(owner_key, task);
+        nativeview_backend_web::microtask::enqueue_macrotask(owner_key, task);
     }
 }
 
@@ -167,7 +167,7 @@ impl KitchenSinkTvHandle {
         container: &web_sys::Element,
         host: Rc<dyn KitchenSinkTvHost>,
     ) -> Self {
-        let platform = nve_tv_web::platform::detect_platform();
+        let platform = nativeview_tv_web::platform::detect_platform();
         let handle = Self(Rc::new(RefCell::new(TvInner {
             container: container.clone(),
             host,
@@ -302,7 +302,7 @@ impl KitchenSinkTvHandle {
                         st.active_section = GallerySection::Overview;
                         true
                     });
-                    popped || nve_tv_web::platform::exit_to_platform(platform)
+                    popped || nativeview_tv_web::platform::exit_to_platform(platform)
                 }
                 RemoteAction::Play
                 | RemoteAction::Pause

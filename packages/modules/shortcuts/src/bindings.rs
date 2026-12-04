@@ -2,8 +2,8 @@
 //!
 //! Layout in `ResourceStore`'s `u32` slab: `[count: u32, meta_0, ch_0, meta_1, ch_1, ...]`.
 
-use nve_abi::Key64;
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::registry::PackedShortcutRule;
 
@@ -105,7 +105,7 @@ impl Iterator for ShortcutBindingsIter<'_> {
 impl ExactSizeIterator for ShortcutBindingsIter<'_> {}
 
 impl FlatResource for ShortcutBindings {
-    const KIND: Key64 = Key64::of("nve.res.shortcut_bindings");
+    const KIND: Key64 = Key64::of("nv.res.shortcut_bindings");
     type View<'a> = ShortcutBindingsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

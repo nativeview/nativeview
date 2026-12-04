@@ -1,11 +1,11 @@
 //! Flat word-stream `FlatResource` encoder, validator, and view for [`ChartSpec`], matching
 //! [`crate::CHART_SPEC_CODEC_DESC`] word-for-word.
 
-use nve_abi::{Key64, Xxh64Hasher};
-use nve_codec::{
+use nativeview_abi::{Key64, Xxh64Hasher};
+use nativeview_codec::{
     FloatConstraint, read_flat_op_str_words, validate_flat_op_str_words, write_flat_op_str_words,
 };
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::axes::{AxisFormat, AxisScale};
 use crate::desc::{
@@ -459,7 +459,7 @@ fn is_valid_color_slot(word: u32) -> bool {
 }
 
 impl FlatResource for ChartSpec {
-    const KIND: Key64 = Key64::of("nve.res.chart_spec");
+    const KIND: Key64 = Key64::of("nv.res.chart_spec");
     type View<'a> = ChartSpecView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

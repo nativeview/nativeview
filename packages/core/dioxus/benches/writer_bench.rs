@@ -1,4 +1,4 @@
-//! Criterion `writer_steady_state`: `NveMutationWriter` mutation throughput on a 32-item keyed
+//! Criterion `writer_steady_state`: `NvMutationWriter` mutation throughput on a 32-item keyed
 //! template list (same-value and changed attributes, keyed reorder, subtree remove +
 //! re-instantiate), reporting heap allocations per frame via a thread-local counting allocator.
 
@@ -6,7 +6,7 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../tests/support/writer_list.rs"]
 mod writer_list;
@@ -17,16 +17,16 @@ mod native {
     use std::time::{Duration, Instant};
 
     use criterion::{Criterion, criterion_group};
-    use nve_abi::SurfaceId;
-    use nve_dioxus::NveMutationWriter;
+    use nativeview_abi::SurfaceId;
+    use nativeview_dioxus::NvMutationWriter;
 
-    use nve_test_support::count_allocs;
+    use nativeview_test_support::count_allocs;
     use crate::writer_list::{
         ITEMS, Values, all_side_tables_attributes, changed_attributes, keyed_reorder, mount_list,
         remove_and_reinstantiate, same_value_attributes, store_changed, values,
     };
 
-    type Lane = fn(&mut NveMutationWriter, &Values, usize);
+    type Lane = fn(&mut NvMutationWriter, &Values, usize);
 
     /// `(name, lane, whether every frame changes the store)`.
     const LANES: [(&str, Lane, bool); 5] = [
@@ -42,8 +42,8 @@ mod native {
     /// table growth; every lane remounts a warmed writer (untimed) this often.
     const REMOUNT_EVERY: u64 = ITEMS as u64 * 128;
 
-    fn mounted(lane: Lane, v: &Values) -> NveMutationWriter {
-        let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    fn mounted(lane: Lane, v: &Values) -> NvMutationWriter {
+        let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
         mount_list(&mut writer, v);
         for i in 0..ITEMS * 4 {
             lane(&mut writer, v, i);
@@ -102,7 +102,7 @@ mod native {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // The per-frame allocation counts below are only meaningful if the counter is thread-scoped.
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     native::benches();
     criterion::Criterion::default()
         .configure_from_args()

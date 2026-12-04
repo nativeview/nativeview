@@ -1,10 +1,10 @@
 //! Pixel, CSS paint-order, HiDPI, and retained compositor oracle tests for inset `box-shadow`
 //! rendering through `gpu::skia_primitives` on Skia CPU raster.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{
     BoxShadow, BoxShadows, Layout, Position, TextContent, Typography, Visual,
 };
 

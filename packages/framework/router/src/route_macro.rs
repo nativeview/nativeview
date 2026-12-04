@@ -12,7 +12,7 @@
 ///
 /// # Example
 /// ```rust
-/// use nve_router::{define_routes, QueryParams, Routable};
+/// use nativeview_router::{define_routes, QueryParams, Routable};
 ///
 /// define_routes! {
 ///     pub enum AppRoute {
@@ -46,7 +46,7 @@ macro_rules! define_routes {
             ),* $(,)?
         }
     ) => {
-        $crate::__nve_define_routes_emit_enum! {
+        $crate::__nv_define_routes_emit_enum! {
             meta [ $(#[$enum_meta])* ]
             vis [ $vis ]
             name [ $name ]
@@ -69,7 +69,7 @@ macro_rules! define_routes {
                         $crate::route::__private::match_route_pattern($pat, path)
                     {
                         if let ::core::option::Option::Some(route) =
-                            $crate::__nve_define_routes_parse_variant!(
+                            $crate::__nv_define_routes_parse_variant!(
                                 $name,
                                 $variant,
                                 matched,
@@ -85,7 +85,7 @@ macro_rules! define_routes {
             }
 
             fn to_path(&self) -> ::std::string::String {
-                $crate::__nve_define_routes_emit_to_path! {
+                $crate::__nv_define_routes_emit_to_path! {
                     self_val = self,
                     name = $name,
                     arms [],
@@ -102,7 +102,7 @@ macro_rules! define_routes {
             }
 
             fn title(&self) -> ::core::option::Option<&'static str> {
-                $crate::__nve_define_routes_emit_title! {
+                $crate::__nv_define_routes_emit_title! {
                     self_val = self,
                     name = $name,
                     arms [],
@@ -123,7 +123,7 @@ macro_rules! define_routes {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_emit_enum {
+macro_rules! __nv_define_routes_emit_enum {
     (
         meta [ $(#[$enum_meta:meta])* ]
         vis [ $vis:vis ]
@@ -147,7 +147,7 @@ macro_rules! __nve_define_routes_emit_enum {
             $($tail:tt)*
         ]
     ) => {
-        $crate::__nve_define_routes_emit_enum! {
+        $crate::__nv_define_routes_emit_enum! {
             meta [ $($enum_meta)* ]
             vis [ $vis ]
             name [ $name ]
@@ -165,7 +165,7 @@ macro_rules! __nve_define_routes_emit_enum {
             $($tail:tt)*
         ]
     ) => {
-        $crate::__nve_define_routes_strip_fields! {
+        $crate::__nv_define_routes_strip_fields! {
             acc []
             rest [ $($raw_fields)+ ]
             cont {
@@ -183,7 +183,7 @@ macro_rules! __nve_define_routes_emit_enum {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_strip_fields {
+macro_rules! __nv_define_routes_strip_fields {
     (
         acc [ $($acc:tt)* ]
         rest []
@@ -197,7 +197,7 @@ macro_rules! __nve_define_routes_strip_fields {
             tail [ $($tail:tt)* ]
         }
     ) => {
-        $crate::__nve_define_routes_emit_enum! {
+        $crate::__nv_define_routes_emit_enum! {
             meta [ $($enum_meta)* ]
             vis [ $vis ]
             name [ $name ]
@@ -206,22 +206,22 @@ macro_rules! __nve_define_routes_strip_fields {
         }
     };
     (acc [ $($acc:tt)* ] rest [ #[query($qkey:literal)] $f:ident : $ty:ty $(, $($rest:tt)*)? ] cont $cont:tt) => {
-        $crate::__nve_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
+        $crate::__nv_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
     };
     (acc [ $($acc:tt)* ] rest [ #[query] $f:ident : $ty:ty $(, $($rest:tt)*)? ] cont $cont:tt) => {
-        $crate::__nve_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
+        $crate::__nv_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
     };
     (acc [ $($acc:tt)* ] rest [ #[fragment] $f:ident : $ty:ty $(, $($rest:tt)*)? ] cont $cont:tt) => {
-        $crate::__nve_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
+        $crate::__nv_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
     };
     (acc [ $($acc:tt)* ] rest [ $f:ident : $ty:ty $(, $($rest:tt)*)? ] cont $cont:tt) => {
-        $crate::__nve_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
+        $crate::__nv_define_routes_strip_fields! { acc [ $($acc)* $f : $ty, ] rest [ $($($rest)*)? ] cont $cont }
     };
 }
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_parse_variant {
+macro_rules! __nv_define_routes_parse_variant {
     ($name:ident, $variant:ident, $matched:ident, $query:ident, []) => {{
         let _ = (&$matched, &$query);
         ::core::option::Option::Some($name::$variant)
@@ -229,7 +229,7 @@ macro_rules! __nve_define_routes_parse_variant {
     ($name:ident, $variant:ident, $matched:ident, $query:ident, [ $($fields:tt)+ ]) => {{
         (|| -> ::core::option::Option<$name> {
             let _ = (&$matched, &$query);
-            $crate::__nve_define_routes_parse_fields!(
+            $crate::__nv_define_routes_parse_fields!(
                 matched = $matched,
                 query = $query,
                 name = $name,
@@ -243,7 +243,7 @@ macro_rules! __nve_define_routes_parse_variant {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_parse_fields {
+macro_rules! __nv_define_routes_parse_fields {
     (
         matched = $matched:ident, query = $query:ident, name = $name:ident, variant = $variant:ident,
         bound [ $($f:ident),* ], rest []
@@ -260,7 +260,7 @@ macro_rules! __nve_define_routes_parse_fields {
             ::core::option::Option::Some(::core::result::Result::Ok(v)) => ::core::option::Option::Some(v),
             ::core::option::Option::Some(::core::result::Result::Err(_)) => return ::core::option::Option::None,
         };
-        $crate::__nve_define_routes_parse_fields!(
+        $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
         )
@@ -271,7 +271,7 @@ macro_rules! __nve_define_routes_parse_fields {
         rest [ #[query($qkey:literal)] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {{
         let $f: $ty = $query.get_parse::<$ty>($qkey)?;
-        $crate::__nve_define_routes_parse_fields!(
+        $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
         )
@@ -287,7 +287,7 @@ macro_rules! __nve_define_routes_parse_fields {
                 ::core::option::Option::Some(::core::result::Result::Ok(v)) => ::core::option::Option::Some(v),
                 ::core::option::Option::Some(::core::result::Result::Err(_)) => return ::core::option::Option::None,
             };
-        $crate::__nve_define_routes_parse_fields!(
+        $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
         )
@@ -298,7 +298,7 @@ macro_rules! __nve_define_routes_parse_fields {
         rest [ #[query] $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {{
         let $f: $ty = $query.get_parse::<$ty>(::core::stringify!($f))?;
-        $crate::__nve_define_routes_parse_fields!(
+        $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
         )
@@ -315,7 +315,7 @@ macro_rules! __nve_define_routes_parse_fields {
                 ::core::result::Result::Err(_) => return ::core::option::Option::None,
             },
         };
-        $crate::__nve_define_routes_parse_fields!(
+        $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
         )
@@ -326,7 +326,7 @@ macro_rules! __nve_define_routes_parse_fields {
         rest [ $f:ident : $ty:ty $(, $($rest:tt)*)? ]
     ) => {{
         let $f: $ty = $matched.get(::core::stringify!($f))?.parse::<$ty>().ok()?;
-        $crate::__nve_define_routes_parse_fields!(
+        $crate::__nv_define_routes_parse_fields!(
             matched = $matched, query = $query, name = $name, variant = $variant,
             bound [ $($b,)* $f ], rest [ $($($rest)*)? ]
         )
@@ -335,7 +335,7 @@ macro_rules! __nve_define_routes_parse_fields {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_emit_to_path {
+macro_rules! __nv_define_routes_emit_to_path {
     (self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ], rest []) => {
         match $self_val {
             $($arms)*
@@ -345,7 +345,7 @@ macro_rules! __nve_define_routes_emit_to_path {
         self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
         rest [ arm { variant [ $variant:ident ] pat [ $pat:literal ] fields [] } $($tail:tt)* ]
     ) => {
-        $crate::__nve_define_routes_emit_to_path! {
+        $crate::__nv_define_routes_emit_to_path! {
             self_val = $self_val,
             name = $name,
             arms [
@@ -363,7 +363,7 @@ macro_rules! __nve_define_routes_emit_to_path {
         self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
         rest [ arm { variant [ $variant:ident ] pat [ $pat:literal ] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = __params, q = __query,
             names [], stmts [], rest [ $($fields)+ ],
             cont {
@@ -380,7 +380,7 @@ macro_rules! __nve_define_routes_emit_to_path {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_format_fields {
+macro_rules! __nv_define_routes_format_fields {
     (
         p = $p:ident, q = $q:ident,
         names [ $($f:ident),* ], stmts [ $($stmts:tt)* ], rest [],
@@ -389,7 +389,7 @@ macro_rules! __nve_define_routes_format_fields {
             arms [ $($arms:tt)* ], tail [ $($tail:tt)* ]
         }
     ) => {
-        $crate::__nve_define_routes_emit_to_path! {
+        $crate::__nv_define_routes_emit_to_path! {
             self_val = $self_val,
             name = $name,
             arms [
@@ -413,7 +413,7 @@ macro_rules! __nve_define_routes_format_fields {
         rest [ #[query($qkey:literal)] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ],
         cont $cont:tt
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = $p, q = $q,
             names [ $($n,)* $f ],
             stmts [ $($stmts)* if let ::core::option::Option::Some(v) = $f { $q.push($qkey, ::std::string::ToString::to_string(v)); } ],
@@ -427,7 +427,7 @@ macro_rules! __nve_define_routes_format_fields {
         rest [ #[query($qkey:literal)] $f:ident : $ty:ty $(, $($rest:tt)*)? ],
         cont $cont:tt
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = $p, q = $q,
             names [ $($n,)* $f ],
             stmts [ $($stmts)* $q.push($qkey, ::std::string::ToString::to_string($f)); ],
@@ -441,7 +441,7 @@ macro_rules! __nve_define_routes_format_fields {
         rest [ #[query] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ],
         cont $cont:tt
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = $p, q = $q,
             names [ $($n,)* $f ],
             stmts [ $($stmts)* if let ::core::option::Option::Some(v) = $f { $q.push(::core::stringify!($f), ::std::string::ToString::to_string(v)); } ],
@@ -455,7 +455,7 @@ macro_rules! __nve_define_routes_format_fields {
         rest [ #[query] $f:ident : $ty:ty $(, $($rest:tt)*)? ],
         cont $cont:tt
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = $p, q = $q,
             names [ $($n,)* $f ],
             stmts [ $($stmts)* $q.push(::core::stringify!($f), ::std::string::ToString::to_string($f)); ],
@@ -469,7 +469,7 @@ macro_rules! __nve_define_routes_format_fields {
         rest [ #[fragment] $f:ident : Option<$inner:ty> $(, $($rest:tt)*)? ],
         cont $cont:tt
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = $p, q = $q,
             names [ $($n,)* $f ],
             stmts [ $($stmts)* if let ::core::option::Option::Some(v) = $f { $q.set_fragment(::core::option::Option::Some(::std::string::ToString::to_string(v))); } ],
@@ -483,7 +483,7 @@ macro_rules! __nve_define_routes_format_fields {
         rest [ $f:ident : $ty:ty $(, $($rest:tt)*)? ],
         cont $cont:tt
     ) => {
-        $crate::__nve_define_routes_format_fields! {
+        $crate::__nv_define_routes_format_fields! {
             p = $p, q = $q,
             names [ $($n,)* $f ],
             stmts [ $($stmts)* $p.push((::core::stringify!($f), ::std::string::ToString::to_string($f))); ],
@@ -495,7 +495,7 @@ macro_rules! __nve_define_routes_format_fields {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __nve_define_routes_emit_title {
+macro_rules! __nv_define_routes_emit_title {
     (self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ], rest []) => {
         match $self_val {
             $($arms)*
@@ -505,7 +505,7 @@ macro_rules! __nve_define_routes_emit_title {
         self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
         rest [ arm { variant [ $variant:ident ] title [ $title:literal ] fields [] } $($tail:tt)* ]
     ) => {
-        $crate::__nve_define_routes_emit_title! {
+        $crate::__nv_define_routes_emit_title! {
             self_val = $self_val, name = $name,
             arms [ $($arms)* $name::$variant => ::core::option::Option::Some($title), ],
             rest [ $($tail)* ]
@@ -515,7 +515,7 @@ macro_rules! __nve_define_routes_emit_title {
         self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
         rest [ arm { variant [ $variant:ident ] title [] fields [] } $($tail:tt)* ]
     ) => {
-        $crate::__nve_define_routes_emit_title! {
+        $crate::__nv_define_routes_emit_title! {
             self_val = $self_val, name = $name,
             arms [ $($arms)* $name::$variant => ::core::option::Option::None, ],
             rest [ $($tail)* ]
@@ -525,7 +525,7 @@ macro_rules! __nve_define_routes_emit_title {
         self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
         rest [ arm { variant [ $variant:ident ] title [ $title:literal ] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
     ) => {
-        $crate::__nve_define_routes_emit_title! {
+        $crate::__nv_define_routes_emit_title! {
             self_val = $self_val, name = $name,
             arms [ $($arms)* $name::$variant { .. } => ::core::option::Option::Some($title), ],
             rest [ $($tail)* ]
@@ -535,7 +535,7 @@ macro_rules! __nve_define_routes_emit_title {
         self_val = $self_val:ident, name = $name:ident, arms [ $($arms:tt)* ],
         rest [ arm { variant [ $variant:ident ] title [] fields [ $($fields:tt)+ ] } $($tail:tt)* ]
     ) => {
-        $crate::__nve_define_routes_emit_title! {
+        $crate::__nv_define_routes_emit_title! {
             self_val = $self_val, name = $name,
             arms [ $($arms)* $name::$variant { .. } => ::core::option::Option::None, ],
             rest [ $($tail)* ]

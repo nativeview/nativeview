@@ -16,9 +16,9 @@
 //! ([`TopLayerIndex::sync_nodes`]) and invalidate on media / committed container env changes.
 //! Steady-state and open/close frames allocate nothing once the scratch buffers are warm.
 
-use nve_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NveTable, TableStorage};
-use nve_tables::semantics::walk_top_layer_chain;
-use nve_tables::tables::{Layout, Overlay, OverlayFlags, TopLayerState};
+use nativeview_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NvTable, TableStorage};
+use nativeview_tables::semantics::walk_top_layer_chain;
+use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, TopLayerState};
 
 use crate::DisplayEnv;
 
@@ -44,7 +44,7 @@ struct Candidate {
 #[derive(Debug)]
 pub struct TopLayerIndex {
     root: NodeId,
-    /// Per `NodeId::index()` state (`#[repr(u8)]`: published zero-copy in `NveSceneView`). Valid
+    /// Per `NodeId::index()` state (`#[repr(u8)]`: published zero-copy in `NvSceneView`). Valid
     /// for the full id in `owners`; a reused slot reads `None` through [`Self::state`].
     states: Vec<TopLayerState>,
     /// Full id owning each non-`None` slot (generation-safe state lookups).
@@ -421,7 +421,7 @@ impl TopLayerIndex {
     }
 
     /// Appends `id`'s root-first ancestor chain to `chains` when `id` is a top-layer root of
-    /// `root` under `env` (`nve_tables::semantics::walk_top_layer_chain`, the single predicate
+    /// `root` under `env` (`nativeview_tables::semantics::walk_top_layer_chain`, the single predicate
     /// focus, semantic queries and accessibility share).
     fn hoist_chain(
         &mut self,

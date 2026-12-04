@@ -1,6 +1,6 @@
 //! Isolated ShadowRoot Visual Layout & Recomposition Inspector overlay (`wasm32`).
 //!
-//! Attaches ONE `<div data-nve-inspector-host>` directly to the owner document's `<body>` —
+//! Attaches ONE `<div data-nv-inspector-host>` directly to the owner document's `<body>` —
 //! **strictly outside** `mount_root` — so SSR hydration, `collect_ancestors`, and `NodeStore`
 //! never observe it. Strictly splits DOM reads from DOM writes so commits trigger at most one
 //! batched layout flush when paint-flashes activate.
@@ -10,16 +10,16 @@ use crate::dom_view as view;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::NodeId;
-use nve_layout::{InspectorFlags, InspectorHeatTracker, SceneDirtyKind};
-use nve_store::{IndexVec, NodeIndex};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::NodeId;
+use nativeview_layout::{InspectorFlags, InspectorHeatTracker, SceneDirtyKind};
+use nativeview_store::{IndexVec, NodeIndex};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 
 use view::{
-    element_at_point, find_nve_element, make_btn, make_div, now_ms, owner_doc_and_win,
+    element_at_point, find_nv_element, make_btn, make_div, now_ms, owner_doc_and_win,
     BandElements, FlashSlot, PickerGuards, ScBadgeRead, SessionGuards, SharedOverlay,
     FLASH_DURATION_MS, MAX_FLASH_POOL, MAX_SC_POOL, OVERLAY_CSS,
 };
@@ -44,19 +44,19 @@ fn target_is_in_hud(ev_target: Option<web_sys::EventTarget>, st: &SharedOverlay)
         .is_some_and(|n| st.host.contains(Some(&n)) || st.hud.contains(Some(&n)))
 }
 
-/// Resolves the target NVE element for pointer/mouse/synthetic click events inside `PICKER_MODE`.
+/// Resolves the target NV element for pointer/mouse/synthetic click events inside `PICKER_MODE`.
 /// Synthetic / keyboard `.click()` events report `(0, 0)` with `detail == 0`, so those resolve via
 /// `ev.target()` first before falling back to `elementFromPoint`.
 fn resolve_picker_target(ev: &web_sys::Event, mount_root: &web_sys::Element) -> Option<web_sys::Element> {
     if let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() {
         if ev.type_() == "click" && me.client_x() == 0 && me.client_y() == 0 && me.detail() == 0 {
-            return find_nve_element(ev.target(), mount_root)
+            return find_nv_element(ev.target(), mount_root)
                 .or_else(|| element_at_point(0.0, 0.0, mount_root));
         }
         return element_at_point(me.client_x() as f64, me.client_y() as f64, mount_root)
-            .or_else(|| find_nve_element(ev.target(), mount_root));
+            .or_else(|| find_nv_element(ev.target(), mount_root));
     }
-    find_nve_element(ev.target(), mount_root)
+    find_nv_element(ev.target(), mount_root)
 }
 
 fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
@@ -273,7 +273,7 @@ impl WebInspectorOverlay {
             .create_element("div")
             .expect("inspector host")
             .unchecked_into();
-        let _ = host.set_attribute("data-nve-inspector-host", "1");
+        let _ = host.set_attribute("data-nv-inspector-host", "1");
         let _ = host.set_attribute(
             "style",
             "position:fixed;inset:0;pointer-events:none;z-index:2147483647;",
@@ -529,7 +529,7 @@ impl WebInspectorOverlay {
                 .flatten();
             let box_read = box_target.as_ref().and_then(|el| {
                 let read = st.read_box_model(el)?;
-                let flushes = nve_backend_web::key_events::parse_dom_node_id(&read.nid)
+                let flushes = nativeview_backend_web::key_events::parse_dom_node_id(&read.nid)
                     .and_then(|nid| node_flushes.get(nid.node_index()).filter(|&&(o, _, _)| o == nid))
                     .map(|&(_, count, _)| count);
                 Some((read, flushes))

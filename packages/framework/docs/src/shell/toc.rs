@@ -1,8 +1,8 @@
 //! Sticky right "On This Page" table of contents (`accessibility_role: "complementary"`, `220px`,
 //! hidden `< 1200pt`) and responsive mobile/tablet [`DocsTocMobile`] disclosure (`< 1200pt`).
 
-use nve_dioxus::prelude::*;
-use nve_ui::{accent_indicator, with_subtle_nav_states, Disclosure, Orientation, Separator};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{accent_indicator, with_subtle_nav_states, Disclosure, Orientation, Separator};
 
 use crate::state::{navigate_to_target, use_docs_state};
 
@@ -10,7 +10,7 @@ use crate::state::{navigate_to_target, use_docs_state};
 #[component]
 pub fn DocsToc() -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let active_anchor = snap.active_anchor.clone();
     let headings: Vec<_> = snap
@@ -28,10 +28,10 @@ pub fn DocsToc() -> Element {
     rsx! {
         view {
             test_id: "docs-toc",
-            nve_show_on: ShowOn(MediaQuery::min_width(1200)),
+            nv_show_on: ShowOn(MediaQuery::min_width(1200)),
             accessibility_role: "complementary",
             accessibility_label: "On this page",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_px(220.0)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
@@ -40,11 +40,11 @@ pub fn DocsToc() -> Element {
 
             Separator {
                 orientation: Orientation::Vertical,
-                nve_style: Some(TypedStyle::new().flex_shrink(0.0)),
+                nv_style: Some(TypedStyle::new().flex_shrink(0.0)),
             }
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_grow(1.0)
                     .flex_shrink(1.0)
                     .min_width_px(0.0)
@@ -55,19 +55,19 @@ pub fn DocsToc() -> Element {
 
                 text {
                     test_id: "docs-toc-title",
-                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.primary),
+                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.primary),
                     "On This Page"
                 }
 
                 if headings.is_empty() {
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
+                        nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                         "No sections"
                     }
                 } else {
                     scrollview {
                         test_id: "docs-toc-scroll",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .flex_grow(1.0)
                             .flex_shrink(1.0)
                             .min_height_px(0.0)
@@ -103,7 +103,7 @@ pub fn DocsToc() -> Element {
                                 );
 
                                 let toc_table = TableAttr::chain(
-                                    nve_ui::link_href_attr(href),
+                                    nativeview_ui::link_href_attr(href),
                                     crate::render::html_data_attrs(vec![(
                                         "active".to_owned(),
                                         if is_active { "true" } else { "false" }.to_owned(),
@@ -115,13 +115,13 @@ pub fn DocsToc() -> Element {
                                         test_id: "{tid}",
                                         accessibility_role: "link",
                                         aria_selected: if is_active { Some("true".to_owned()) } else { None },
-                                        nve_table: toc_table,
-                                        nve_style: item_style,
+                                        nv_table: toc_table,
+                                        nv_style: item_style,
                                         onpress: move |_| {
                                             navigate_to_target(state, None, Some(anchor_id.clone()));
                                         },
                                         view {
-                                            nve_style: TypedStyle::new()
+                                            nv_style: TypedStyle::new()
                                                 .width_px(2.0)
                                                 .height_px(14.0)
                                                 .flex_shrink(0.0)
@@ -129,7 +129,7 @@ pub fn DocsToc() -> Element {
                                                 .radius(1.0),
                                         }
                                         text {
-                                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
+                                            nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                             "{heading.text}"
                                         }
                                     }
@@ -143,11 +143,11 @@ pub fn DocsToc() -> Element {
     }
 }
 
-/// Collapsible mobile/tablet "On This Page" disclosure (`< 1200pt`) built on `nve_ui::Disclosure`.
+/// Collapsible mobile/tablet "On This Page" disclosure (`< 1200pt`) built on `nativeview_ui::Disclosure`.
 #[component]
 pub fn DocsTocMobile() -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let mut expanded = use_signal(|| false);
     let snap = state.read();
     let active_anchor = snap.active_anchor.clone();
@@ -180,15 +180,15 @@ pub fn DocsTocMobile() -> Element {
     rsx! {
         view {
             test_id: "docs-toc-mobile-wrap",
-            nve_show_on: ShowOn(MediaQuery::max_width(1199)),
-            nve_style: TypedStyle::new().width_pct(100.0),
+            nv_show_on: ShowOn(MediaQuery::max_width(1199)),
+            nv_style: TypedStyle::new().width_pct(100.0),
             Disclosure {
                 summary: summary,
                 open: Some(expanded()),
                 on_open_change: move |next| expanded.set(next),
                 test_id: Some("docs-toc-mobile".to_owned()),
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(4.0),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(4.0),
                     for heading in headings {
                         {
                             let is_active = active_anchor.as_deref() == Some(heading.id.as_str());
@@ -216,14 +216,14 @@ pub fn DocsTocMobile() -> Element {
                                     key: "mob-toc-{heading.id}",
                                     test_id: "{tid}",
                                     accessibility_role: "link",
-                                    nve_table: nve_ui::link_href_attr(href),
-                                    nve_style: item_style,
+                                    nv_table: nativeview_ui::link_href_attr(href),
+                                    nv_style: item_style,
                                     onpress: move |_| {
                                         expanded.set(false);
                                         navigate_to_target(state, None, Some(anchor_id.clone()));
                                     },
                                     view {
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .width_px(2.0)
                                             .height_px(14.0)
                                             .flex_shrink(0.0)
@@ -231,7 +231,7 @@ pub fn DocsTocMobile() -> Element {
                                             .radius(1.0),
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                         "{heading.text}"
                                     }
                                 }

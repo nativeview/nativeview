@@ -2,16 +2,16 @@
 //! siblings walk in DOM order, mixed ones sort `(z, index)` keys in a stack buffer (≤ 64
 //! siblings) or in scratch kept by the backend across queries (warmed once).
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[path = "support/z_siblings.rs"]
 mod z_siblings;
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 use z_siblings::ZSiblings;
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]
@@ -30,11 +30,11 @@ fn hit_testing_z_ordered_siblings_never_allocates() {
 
 #[test]
 fn stacking_plan_rebuild_and_mixed_sc_contents_hit_test_zero_allocs() {
-    use nve_abi::{EventSet, InteractionEvent, SurfaceId};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{
+    use nativeview_abi::{EventSet, InteractionEvent, SurfaceId};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
         Display, Interaction, Isolation, Layout, Position, Visual, core_realization_order,
     };
 

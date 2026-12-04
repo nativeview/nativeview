@@ -1,5 +1,5 @@
 /// Pure-Dart bar, line, Bruls–Huizing–van Wijk squarified treemap, and heatmap geometry engines
-/// matching `nve_charts::{geometry, treemap}`.
+/// matching `nativeview_charts::{geometry, treemap}`.
 library;
 
 import 'dart:math' as math;
@@ -19,7 +19,7 @@ final class ChartBarRect {
   final int seriesIdx;
   final int pointIdx;
   final ChartPlotRect rect;
-  final NveChartColorSlot colorSlot;
+  final NvChartColorSlot colorSlot;
   final double value;
 }
 
@@ -34,7 +34,7 @@ final class ChartTreemapGroupRect {
   final int groupIdx;
   final ChartPlotRect normRect;
   final ChartPlotRect headerNormRect;
-  final NveChartTreemapGroup group;
+  final NvChartTreemapGroup group;
   final bool showHeader;
 }
 
@@ -50,7 +50,7 @@ final class ChartTreemapTileRect {
   final int groupIdx;
   final int itemIdx;
   final ChartPlotRect normRect;
-  final NveChartTreemapItem item;
+  final NvChartTreemapItem item;
   final bool showLabel;
   final bool showDetail;
 }
@@ -64,7 +64,7 @@ final class ChartTreemapLayout {
 final class ChartHeatmapCellRect {
   const ChartHeatmapCellRect({required this.rect, required this.cell});
   final ChartPlotRect rect;
-  final NveChartHeatmapCell cell;
+  final NvChartHeatmapCell cell;
 }
 
 final class ChartHeatmapLayout {
@@ -84,12 +84,12 @@ final class ChartHeatmapLayout {
   final List<ChartHeatmapCellRect> cells;
 }
 
-List<ChartBarRect> computeChartBars(NveChartSpecData spec, ChartPlotRect plot, ChartAxisLayout axis) {
+List<ChartBarRect> computeChartBars(NvChartSpecData spec, ChartPlotRect plot, ChartAxisLayout axis) {
   final cats = chartCategoryCount(spec);
   final nSeries = spec.series.length;
   if (cats == 0 || nSeries == 0) return const <ChartBarRect>[];
   final out = <ChartBarRect>[];
-  final stacked = spec.kind == NveChartKind.stackedBar;
+  final stacked = spec.kind == NvChartKind.stackedBar;
   final horiz = isHorizontalBarChart(spec);
   final zeroFrac = axis.map(0.0);
 
@@ -179,12 +179,12 @@ List<ChartBarRect> computeChartBars(NveChartSpecData spec, ChartPlotRect plot, C
 double chartLineXAt(int idx, int count, ChartPlotRect plot) =>
     count <= 1 ? plot.x + plot.w * 0.5 : plot.x + (idx / (count - 1)) * plot.w;
 
-double _effectiveWeight(NveChartTreemapWeighting w, double raw) {
+double _effectiveWeight(NvChartTreemapWeighting w, double raw) {
   if (!raw.isFinite || raw <= 0.0) return 0.0;
   return switch (w) {
-    NveChartTreemapWeighting.raw => raw,
-    NveChartTreemapWeighting.sqrt => math.sqrt(raw),
-    NveChartTreemapWeighting.equal => 1.0,
+    NvChartTreemapWeighting.raw => raw,
+    NvChartTreemapWeighting.sqrt => math.sqrt(raw),
+    NvChartTreemapWeighting.equal => 1.0,
   };
 }
 
@@ -265,13 +265,13 @@ List<ChartPlotRect> _squarify(List<double> weights, ChartPlotRect bounds, double
   return out;
 }
 
-ChartTreemapLayout computeChartTreemap(NveChartSpecData spec, double refW, double refH) {
+ChartTreemapLayout computeChartTreemap(NvChartSpecData spec, double refW, double refH) {
   final wPx = refW.isFinite && refW > 1.0 ? refW : 640.0;
   final hPx = refH.isFinite && refH > 1.0 ? refH : 360.0;
-  final entries = <(int, NveChartTreemapGroup, double, List<(int, NveChartTreemapItem, double)>)>[];
+  final entries = <(int, NvChartTreemapGroup, double, List<(int, NvChartTreemapItem, double)>)>[];
   for (var gi = 0; gi < spec.treemapGroups.length; gi++) {
     final g = spec.treemapGroups[gi];
-    final items = <(int, NveChartTreemapItem, double)>[];
+    final items = <(int, NvChartTreemapItem, double)>[];
     var total = 0.0;
     for (var ii = 0; ii < g.items.length; ii++) {
       final eff = _effectiveWeight(spec.weighting, g.items[ii].weight);
@@ -342,7 +342,7 @@ ChartTreemapLayout computeChartTreemap(NveChartSpecData spec, double refW, doubl
   return ChartTreemapLayout(groups: outGroups, tiles: outTiles);
 }
 
-ChartHeatmapLayout computeChartHeatmap(NveChartSpecData spec, ChartPlotRect plot) {
+ChartHeatmapLayout computeChartHeatmap(NvChartSpecData spec, ChartPlotRect plot) {
   var rows = spec.yLabels.length;
   var cols = spec.xLabels.length;
   for (final c in spec.heatmapCells) {
@@ -379,10 +379,10 @@ ChartHeatmapLayout computeChartHeatmap(NveChartSpecData spec, ChartPlotRect plot
 }
 
 /// Hit-tests a treemap or heatmap chart at chart-local pixel coordinates `(x, y)` inside
-/// `(width, height)`, returning the matching [NveChartSelection] (matching
-/// `nve_charts::geometry::hit_test_chart`).
-NveChartSelection? hitTestChart(
-  NveChartSpecData spec,
+/// `(width, height)`, returning the matching [NvChartSelection] (matching
+/// `nativeview_charts::geometry::hit_test_chart`).
+NvChartSelection? hitTestChart(
+  NvChartSpecData spec,
   double width,
   double height,
   double x,
@@ -394,7 +394,7 @@ NveChartSelection? hitTestChart(
   final frame = computeChartFrame(spec, width, height);
   final plot = frame.plot;
   switch (spec.kind) {
-    case NveChartKind.treemap:
+    case NvChartKind.treemap:
       final layout = computeChartTreemap(spec, plot.w, plot.h);
       for (final tile in layout.tiles) {
         final tx = plot.x + tile.normRect.x * plot.w;
@@ -411,11 +411,11 @@ NveChartSelection? hitTestChart(
             tile.groupIdx <= 0xFFFF &&
             tile.itemIdx >= 0 &&
             tile.itemIdx <= 0xFFFF) {
-          return NveChartSelection(tile.groupIdx, tile.itemIdx);
+          return NvChartSelection(tile.groupIdx, tile.itemIdx);
         }
       }
       return null;
-    case NveChartKind.heatmap:
+    case NvChartKind.heatmap:
       final layout = computeChartHeatmap(spec, plot);
       for (final c in layout.cells) {
         final r = c.rect;
@@ -427,15 +427,15 @@ NveChartSelection? hitTestChart(
             c.cell.row <= 0xFFFF &&
             c.cell.col >= 0 &&
             c.cell.col <= 0xFFFF) {
-          return NveChartSelection(c.cell.row, c.cell.col);
+          return NvChartSelection(c.cell.row, c.cell.col);
         }
       }
       return null;
-    case NveChartKind.bar ||
-        NveChartKind.stackedBar ||
-        NveChartKind.line ||
-        NveChartKind.area ||
-        NveChartKind.sparkline:
+    case NvChartKind.bar ||
+        NvChartKind.stackedBar ||
+        NvChartKind.line ||
+        NvChartKind.area ||
+        NvChartKind.sparkline:
       return null;
   }
 }

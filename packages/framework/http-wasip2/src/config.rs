@@ -26,12 +26,12 @@ pub const DEFAULT_MAX_CONSECUTIVE_SELF_WAKES: usize = 1_000_000;
 /// Operational limits and routing options for [`crate::handle_exchange`] and
 /// [`crate::handle_exchange_async`].
 ///
-/// Incoming body byte limits come directly from `nve_server::ServerConfig::max_body_bytes`
+/// Incoming body byte limits come directly from `nativeview_server::ServerConfig::max_body_bytes`
 /// so server and transport limits never drift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WasiHttpConfig {
     /// When `true`, assumes an upstream edge router already stripped `ServerConfig::rpc_prefix`
-    /// from the incoming path (matching `nve_server::Server::preflight_request(..., true)`).
+    /// from the incoming path (matching `nativeview_server::Server::preflight_request(..., true)`).
     pub nested_rpc: bool,
     /// Hard maximum number of header entries accepted before emitting `431`.
     pub max_header_count: usize,

@@ -3,13 +3,13 @@
 //! stepping / formatting-free comparisons, Unicode typeahead push + match over a warmed buffer,
 //! radio navigation, the `Select` keyboard map, and the steady-state form sync comparison.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
-use nve_ui::form_draft::FormController;
-use nve_ui::{
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_ui::form_draft::FormController;
+use nativeview_ui::{
     enabled_index_of, parse_slider_key, radio_nav_index, radio_tab_stop, ListOption, SelectAction,
     SelectState, SliderRange, TypeaheadBuffer,
 };
@@ -32,7 +32,7 @@ fn slider_math_is_allocation_free_across_10k_ticks() {
             acc += thirds.step_by(black_box(acc % 10.0), (i % 21) - 10);
             acc += f64::from(thirds.percent(acc % 10.0));
             if let Some(step) = parse_slider_key(black_box("PageUp"), false, true, 10) {
-                acc += f64::from(matches!(step, nve_ui::SliderKeyStep::Steps(10)) as u8);
+                acc += f64::from(matches!(step, nativeview_ui::SliderKeyStep::Steps(10)) as u8);
             }
         }
         acc

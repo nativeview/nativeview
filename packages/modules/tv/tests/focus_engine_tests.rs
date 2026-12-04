@@ -1,7 +1,7 @@
 //! `SpatialFocusEngine` arena / NodeId semantics, explicit overrides, group memory, traps, wrap,
 //! repeat throttling, the gamepad repeater, and the dense action code space.
 
-use nve_tv::{
+use nativeview_tv::{
     DEFAULT_REPEAT_INTERVAL_US, DecimalDigit, FocusDirection, FocusOutcome, GamepadFrame,
     GamepadRepeater, NodeId, RemoteAction, RemoteInput, RepeatThrottle, SpatialFocusEngine,
     SpatialFocusGroupId, SpatialFocusNode, SpatialRect, standard_gamepad_button,

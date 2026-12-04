@@ -1,2 +1,2 @@
-# JNI entry points of `NveNativeImageCache` (`packages/modules/image/android/jni/NveAndroidImageCacheJni.cpp`).
--keep class dev.nve.modules.image.NveNativeImageCache { native <methods>; }
+# JNI entry points of `NvNativeImageCache` (`packages/modules/image/android/jni/NvAndroidImageCacheJni.cpp`).
+-keep class io.github.nativeview.modules.image.NvNativeImageCache { native <methods>; }

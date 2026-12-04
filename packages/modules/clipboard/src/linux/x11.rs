@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, PropertyNotifyEvent,
@@ -77,7 +77,7 @@ impl Atoms {
             string: Atom::from(AtomEnum::STRING),
             targets: intern_one(b"TARGETS")?,
             incr: intern_one(b"INCR")?,
-            property: intern_one(b"NVE_CLIPBOARD_DATA")?,
+            property: intern_one(b"NV_CLIPBOARD_DATA")?,
         })
     }
 
@@ -185,7 +185,7 @@ impl X11Clipboard {
         let worker_queue = Arc::clone(&queue);
 
         let handle = thread::Builder::new()
-            .name("nve-x11-clipboard".into())
+            .name("nv-x11-clipboard".into())
             .spawn(move || {
                 let state = X11WorkerState {
                     window,

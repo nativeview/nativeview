@@ -1,8 +1,8 @@
-//! Hit-test geometry forwarding to [`nve_layout::LaidOutScene`].
+//! Hit-test geometry forwarding to [`nativeview_layout::LaidOutScene`].
 
-use nve_tables::transform::Transform2D;
-use nve_layout::StoreLayoutEngine;
-use nve_store::{NodeId, NodeStore};
+use nativeview_tables::transform::Transform2D;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::HeadlessBackend;
 

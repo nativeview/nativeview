@@ -1,8 +1,8 @@
 //! Live [`SemanticTree`] access on [`HeadlessBackend`] through the scene's style cascade.
 
-use nve_layout::{StoreLayoutEngine, StyleCascade};
-use nve_store::NodeStore;
-use nve_tables::semantics_query::SemanticTree;
+use nativeview_layout::{StoreLayoutEngine, StyleCascade};
+use nativeview_store::NodeStore;
+use nativeview_tables::semantics_query::SemanticTree;
 
 use crate::HeadlessBackend;
 

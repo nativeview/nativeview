@@ -5,8 +5,8 @@
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
 
 pub use crate::components::bottom_sheet_state::{
     BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
@@ -42,11 +42,11 @@ pub fn BottomSheet(
     #[props(default)] on_dismiss: Option<EventHandler<()>>,
     #[props(default)] on_detent_change: Option<EventHandler<SheetDetent>>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-bottom-sheet", test_id.as_deref());
+    let base_id = use_instance_id("nv-bottom-sheet", test_id.as_deref());
     let mut inner_scroll_top = use_signal(|| 0.0f32);
     let mut drag = use_hook(|| CopyValue::new(SheetDragState::default()));
     let mut state = use_signal(|| {
@@ -109,7 +109,7 @@ pub fn BottomSheet(
             opacity: 1.0,
             box_shadow: theme.elevation.overlay,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let handle_hover = hover_bg(&theme, ColorRgba::TRANSPARENT);
     let handle_active = active_bg(&theme, ColorRgba::TRANSPARENT);
@@ -188,12 +188,12 @@ pub fn BottomSheet(
             view {
             id: "{base_id}",
             test_id: "{base_id}",
-            nve_table: sheet_table,
+            nv_table: sheet_table,
             accessibility_role: "dialog",
             aria_modal: "true",
             aria_labelledby: title_id.clone(),
             tab_index: -1,
-            nve_style: sheet_style,
+            nv_style: sheet_style,
             onpress: move |ev: PressEvent| ev.stop_propagation(),
             onclose: move |_: CustomEvent| {
                 if dismissible {
@@ -208,7 +208,7 @@ pub fn BottomSheet(
                 aria_valuemin: "{min_pct}",
                 aria_valuemax: "{max_pct}",
                 tab_index: 0,
-                nve_style: handle_wrap_style,
+                nv_style: handle_wrap_style,
                 onpointerdown: move |ev: PointerEvent| {
                     let d = ev.data();
                     if d.button == 0 {
@@ -299,20 +299,20 @@ pub fn BottomSheet(
                     }
                 },
                 view {
-                    nve_style: handle_bar_style,
+                    nv_style: handle_bar_style,
                 }
             }
             if let Some(ref heading) = title {
                 text {
                     id: title_id.clone(),
                     test_id: title_id.clone(),
-                    nve_style: title_style,
+                    nv_style: title_style,
                     "{heading}"
                 }
             }
             scrollview {
                 test_id: "{scroll_id}",
-                nve_style: scroll_style,
+                nv_style: scroll_style,
                 onscroll: move |ev: ScrollEvent| {
                     inner_scroll_top.set(ev.data().y.max(0.0));
                 },

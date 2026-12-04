@@ -5,18 +5,18 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_abi::SurfaceId;
-use nve_backend_skia::{CursorKind, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::{CursorKind, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Interaction, Layout, StateRules, TextContent, TextDecoration,
     Typography,
 };
 
-use nve_test_support::{AllocStats, measure_process_allocs};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{AllocStats, measure_process_allocs};
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

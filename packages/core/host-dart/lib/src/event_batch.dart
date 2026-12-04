@@ -1,11 +1,11 @@
-/// Uniform 64-byte `NveEvent` batch encoder/validator/decoder and `NVEV` v2 binary wire codec
-/// (web-safe, 53-bit-safe, bit-identical to Rust `nve_abi::event`).
+/// Uniform 64-byte `NvEvent` batch encoder/validator/decoder and `NV0V` v2 binary wire codec
+/// (web-safe, 53-bit-safe, bit-identical to Rust `nativeview_abi::event`).
 library;
 
 import 'dart:typed_data';
 
 import 'bin_codec.dart' show BinCodecException;
-import 'generated/nve_abi_const.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
 import 'hybrid_runtime.dart' show DynamicValue;
 import 'key64.dart';
 import 'runtime_event.dart';
@@ -15,17 +15,17 @@ import 'utf8.dart' show decodeUtf8PreserveBom, encodeUtf8CodePointAt, isValidUtf
 
 export 'runtime_event.dart';
 
-/// Wire magic bytes for a binary `EventBatch` frame (`"NVEV"`, little-endian).
-const int nveEventWireMagic = 0x5645564E;
+/// Wire magic bytes for a binary `EventBatch` frame (`"NV0V"`, little-endian).
+const int nvEventWireMagic = 0x5630564E;
 
-/// Wire format version for 64-byte `NveEvent` batches.
-const int nveEventWireVersion = 2;
+/// Wire format version for 64-byte `NvEvent` batches.
+const int nvEventWireVersion = 2;
 
-/// Fixed `NVEV` v2 header size (`magic[4] + version:u16 + count:u32 + bytes_len:u32`).
-const int nveEventWireHeaderSize = 14;
+/// Fixed `NV0V` v2 header size (`magic[4] + version:u16 + count:u32 + bytes_len:u32`).
+const int nvEventWireHeaderSize = 14;
 
 const int _internalFramingMask =
-    nveEventFlagUtf8Bytes | nveEventFlagInlineKeyUtf8 | nveEventFlagCustomNamed | nveEventFlagKeySplitBytes;
+    nvEventFlagUtf8Bytes | nvEventFlagInlineKeyUtf8 | nvEventFlagCustomNamed | nvEventFlagKeySplitBytes;
 
 int _canonicalHandle(int raw) => (raw & nodeIndexMask) == 0 ? 0 : (raw & 0xFFFFFFFF);
 
@@ -52,7 +52,7 @@ final class EventBatchException implements Exception {
   String toString() => 'EventBatchException(${kind.name}): $message';
 }
 
-/// Encoded batch of uniform 64-byte little-endian `NveEvent` records + companion byte arena.
+/// Encoded batch of uniform 64-byte little-endian `NvEvent` records + companion byte arena.
 final class EventBatch {
   const EventBatch._(this.eventCount, this.records, this.bytes);
 
@@ -62,7 +62,7 @@ final class EventBatch {
   final Uint8List records;
   final Uint8List bytes;
 
-  /// Encodes [events] into contiguous 64-byte LE `NveEvent` records + shared byte arena.
+  /// Encodes [events] into contiguous 64-byte LE `NvEvent` records + shared byte arena.
   ///
   /// Throws [BinCodecException] on lone UTF-16 surrogates and [ArgumentError] on unsupported
   /// structured values.
@@ -70,13 +70,13 @@ final class EventBatch {
     if (events.isEmpty) {
       return empty;
     }
-    final records = Uint8List(events.length * nveEventSize);
+    final records = Uint8List(events.length * nvEventSize);
     final view = ByteData.sublistView(records);
     final arena = _ArenaBuilder();
 
     for (var i = 0; i < events.length; i++) {
       final e = events[i];
-      final base = i * nveEventSize;
+      final base = i * nvEventSize;
       final ts = e.timestamp;
       final rawSurface = _canonicalHandle(e.surfaceId);
       final surface = rawSurface != 0 ? rawSurface : _canonicalHandle(defaultSurfaceId);
@@ -85,7 +85,7 @@ final class EventBatch {
       var byteOff = 0, byteLen = 0;
 
       final isGenericTable = e.isRawTable ||
-          (e.table != nveTableCustom && e.table != nveTableInteraction && e.table != nveTableScroll && e.table != nveTableLayout);
+          (e.table != nvTableCustom && e.table != nvTableInteraction && e.table != nvTableScroll && e.table != nvTableLayout);
       if (isGenericTable) {
         final rp = e.rawPayload;
         if (rp != null) {
@@ -98,7 +98,7 @@ final class EventBatch {
         }
         if (e.hasUtf8Text) {
           final textLen = utf8EncodedLength(e.text);
-          flags |= nveEventFlagUtf8Bytes;
+          flags |= nvEventFlagUtf8Bytes;
           if (textLen > 0) {
             byteOff = arena.length;
             arena.writeUtf8(e.text, textLen);
@@ -112,11 +112,11 @@ final class EventBatch {
             byteLen = rawData.length;
           }
         }
-      } else if (e.table == nveTableCustom) {
+      } else if (e.table == nvTableCustom) {
         final nameLen = utf8EncodedLength(e.name);
         final payloadBytes = e.data ?? (e.value != null ? DynamicValue.fromObject(e.value).bytes : null);
         final dataLen = payloadBytes?.length ?? 0;
-        flags |= nveEventFlagCustomNamed;
+        flags |= nvEventFlagCustomNamed;
         p0 = nameLen;
         if (nameLen + dataLen > 0) {
           byteOff = arena.length;
@@ -126,54 +126,54 @@ final class EventBatch {
           }
           byteLen = nameLen + dataLen;
         }
-      } else if (e.table == nveTableInteraction &&
-          (e.event == NveInteractionEvent.keyDown.code || e.event == NveInteractionEvent.keyUp.code)) {
+      } else if (e.table == nvTableInteraction &&
+          (e.event == NvInteractionEvent.keyDown.code || e.event == NvInteractionEvent.keyUp.code)) {
         final keyLen = utf8EncodedLength(e.key);
         final codeLen = utf8EncodedLength(e.code);
         p0 = e.keyCode & 0xFFFFFFFF;
         p1 = keyLen;
-        if (keyLen <= nveEventInlineKeyCap) {
-          flags |= nveEventFlagInlineKeyUtf8;
+        if (keyLen <= nvEventInlineKeyCap) {
+          flags |= nvEventFlagInlineKeyUtf8;
           _encodeUtf8Into(e.key, records, base + 40);
           if (codeLen > 0) {
-            flags |= nveEventFlagUtf8Bytes;
+            flags |= nvEventFlagUtf8Bytes;
             byteOff = arena.length;
             arena.writeUtf8(e.code, codeLen);
             byteLen = codeLen;
           }
         } else {
-          flags |= nveEventFlagKeySplitBytes | nveEventFlagUtf8Bytes;
+          flags |= nvEventFlagKeySplitBytes | nvEventFlagUtf8Bytes;
           byteOff = arena.length;
           arena
             ..writeUtf8(e.key, keyLen)
             ..writeUtf8(e.code, codeLen);
           byteLen = keyLen + codeLen;
         }
-      } else if (e.table == nveTableInteraction) {
-        switch (NveInteractionEvent.fromCode(e.event)) {
-          case NveInteractionEvent.press:
-          case NveInteractionEvent.longPress:
-          case NveInteractionEvent.wheel:
+      } else if (e.table == nvTableInteraction) {
+        switch (NvInteractionEvent.fromCode(e.event)) {
+          case NvInteractionEvent.press:
+          case NvInteractionEvent.longPress:
+          case NvInteractionEvent.wheel:
             p0 = f32ToBits(e.x);
             p1 = f32ToBits(e.y);
-          case NveInteractionEvent.pointerDown:
-          case NveInteractionEvent.pointerMove:
-          case NveInteractionEvent.pointerUp:
-          case NveInteractionEvent.pointerEnter:
-          case NveInteractionEvent.pointerLeave:
-          case NveInteractionEvent.pointerCancel:
+          case NvInteractionEvent.pointerDown:
+          case NvInteractionEvent.pointerMove:
+          case NvInteractionEvent.pointerUp:
+          case NvInteractionEvent.pointerEnter:
+          case NvInteractionEvent.pointerLeave:
+          case NvInteractionEvent.pointerCancel:
             p0 = f32ToBits(e.x);
             p1 = f32ToBits(e.y);
             p2 = e.pointerId & 0xFFFFFFFF;
             p3 = (e.pointerButtons & 0xFFFF) | ((e.pointerType & 0xFF) << 16);
-          case NveInteractionEvent.focus:
-          case NveInteractionEvent.blur:
-          case NveInteractionEvent.keyDown:
-          case NveInteractionEvent.keyUp:
+          case NvInteractionEvent.focus:
+          case NvInteractionEvent.blur:
+          case NvInteractionEvent.keyDown:
+          case NvInteractionEvent.keyUp:
           case null:
             break;
         }
-      } else if (e.table == nveTableScroll || e.table == nveTableLayout) {
+      } else if (e.table == nvTableScroll || e.table == nvTableLayout) {
         p0 = f32ToBits(e.x);
         p1 = f32ToBits(e.y);
         p2 = f32ToBits(e.width);
@@ -192,7 +192,7 @@ final class EventBatch {
         ..setUint32(base + 32, p0, Endian.little)
         ..setUint32(base + 36, p1, Endian.little);
       // Preserve inline key bytes already written to `records[base + 40 .. base + 56]`.
-      if ((flags & nveEventFlagInlineKeyUtf8) == 0) {
+      if ((flags & nvEventFlagInlineKeyUtf8) == 0) {
         view
           ..setUint32(base + 40, p2, Endian.little)
           ..setUint32(base + 44, p3, Endian.little)
@@ -207,64 +207,64 @@ final class EventBatch {
     return EventBatch._(events.length, records, arena.takeBytes());
   }
 
-  /// Encodes this batch as a little-endian `NVEV` v2 wire frame.
+  /// Encodes this batch as a little-endian `NV0V` v2 wire frame.
   Uint8List toWireBytes() {
-    final out = Uint8List(nveEventWireHeaderSize + records.length + bytes.length);
+    final out = Uint8List(nvEventWireHeaderSize + records.length + bytes.length);
     final h = ByteData.sublistView(out);
     h
-      ..setUint32(0, nveEventWireMagic, Endian.little)
-      ..setUint16(4, nveEventWireVersion, Endian.little)
+      ..setUint32(0, nvEventWireMagic, Endian.little)
+      ..setUint16(4, nvEventWireVersion, Endian.little)
       ..setUint32(6, eventCount, Endian.little)
       ..setUint32(10, bytes.length, Endian.little);
-    out.setRange(nveEventWireHeaderSize, nveEventWireHeaderSize + records.length, records);
-    out.setRange(nveEventWireHeaderSize + records.length, out.length, bytes);
+    out.setRange(nvEventWireHeaderSize, nvEventWireHeaderSize + records.length, records);
+    out.setRange(nvEventWireHeaderSize + records.length, out.length, bytes);
     return out;
   }
 
-  /// Decodes and validates a little-endian `NVEV` v2 wire frame (mirrors Rust `EventBatchBuf::decode_wire`).
+  /// Decodes and validates a little-endian `NV0V` v2 wire frame (mirrors Rust `EventBatchBuf::decode_wire`).
   factory EventBatch.fromWireBytes(Uint8List raw) {
-    if (raw.length < nveEventWireHeaderSize) {
-      throw const EventBatchException(EventBatchErrorKind.truncated, 'NVEV header truncated');
+    if (raw.length < nvEventWireHeaderSize) {
+      throw const EventBatchException(EventBatchErrorKind.truncated, 'NV0V header truncated');
     }
     final h = ByteData.sublistView(raw);
     final magic = h.getUint32(0, Endian.little);
-    if (magic != nveEventWireMagic) {
+    if (magic != nvEventWireMagic) {
       throw EventBatchException(EventBatchErrorKind.invalidMagic, 'magic 0x${magic.toRadixString(16)}');
     }
     final version = h.getUint16(4, Endian.little);
-    if (version != nveEventWireVersion) {
-      throw EventBatchException(EventBatchErrorKind.unsupportedVersion, 'NVEV version $version != $nveEventWireVersion');
+    if (version != nvEventWireVersion) {
+      throw EventBatchException(EventBatchErrorKind.unsupportedVersion, 'NV0V version $version != $nvEventWireVersion');
     }
     final count = h.getUint32(6, Endian.little);
     final bytesLen = h.getUint32(10, Endian.little);
-    final bodyRem = raw.length - nveEventWireHeaderSize;
-    if (count > bodyRem ~/ nveEventSize) {
-      throw EventBatchException(EventBatchErrorKind.truncated, 'NVEV truncated: $count events');
+    final bodyRem = raw.length - nvEventWireHeaderSize;
+    if (count > bodyRem ~/ nvEventSize) {
+      throw EventBatchException(EventBatchErrorKind.truncated, 'NV0V truncated: $count events');
     }
-    final evBytes = count * nveEventSize;
+    final evBytes = count * nvEventSize;
     if (bytesLen > bodyRem - evBytes) {
-      throw EventBatchException(EventBatchErrorKind.truncated, 'NVEV truncated: $bytesLen arena bytes');
+      throw EventBatchException(EventBatchErrorKind.truncated, 'NV0V truncated: $bytesLen arena bytes');
     }
-    final expectedTotal = nveEventWireHeaderSize + evBytes + bytesLen;
+    final expectedTotal = nvEventWireHeaderSize + evBytes + bytesLen;
     if (raw.length > expectedTotal) {
       throw EventBatchException(EventBatchErrorKind.trailingBytes, '${raw.length - expectedTotal} trailing bytes');
     }
-    final recView = Uint8List.sublistView(raw, nveEventWireHeaderSize, nveEventWireHeaderSize + evBytes);
-    final arenaView = Uint8List.sublistView(raw, nveEventWireHeaderSize + evBytes, expectedTotal);
+    final recView = Uint8List.sublistView(raw, nvEventWireHeaderSize, nvEventWireHeaderSize + evBytes);
+    final arenaView = Uint8List.sublistView(raw, nvEventWireHeaderSize + evBytes, expectedTotal);
     validateRaw(recView, arenaView);
     return EventBatch._(count, Uint8List.fromList(recView), Uint8List.fromList(arenaView));
   }
 
   /// Validates every 64-byte record in [records] against [arena] (mirrors Rust `validate_one_event`).
   static void validateRaw(Uint8List records, Uint8List arena) {
-    if (records.length % nveEventSize != 0) {
+    if (records.length % nvEventSize != 0) {
       throw EventBatchException(
-          EventBatchErrorKind.truncated, 'records length ${records.length} not multiple of $nveEventSize');
+          EventBatchErrorKind.truncated, 'records length ${records.length} not multiple of $nvEventSize');
     }
-    final count = records.length ~/ nveEventSize;
+    final count = records.length ~/ nvEventSize;
     final view = ByteData.sublistView(records);
     for (var i = 0; i < count; i++) {
-      final base = i * nveEventSize;
+      final base = i * nvEventSize;
       final flags = view.getUint32(base + 28, Endian.little);
       final p0 = view.getUint32(base + 32, Endian.little);
       final p1 = view.getUint32(base + 36, Endian.little);
@@ -274,10 +274,10 @@ final class EventBatch {
         throw EventBatchException(
             EventBatchErrorKind.spanOutOfBounds, 'event $i span [$off, +$len) outside arena (${arena.length})');
       }
-      final hasUtf8 = (flags & nveEventFlagUtf8Bytes) != 0;
-      final hasInlineKey = (flags & nveEventFlagInlineKeyUtf8) != 0;
-      final hasSplitKey = (flags & nveEventFlagKeySplitBytes) != 0;
-      final hasCustom = (flags & nveEventFlagCustomNamed) != 0;
+      final hasUtf8 = (flags & nvEventFlagUtf8Bytes) != 0;
+      final hasInlineKey = (flags & nvEventFlagInlineKeyUtf8) != 0;
+      final hasSplitKey = (flags & nvEventFlagKeySplitBytes) != 0;
+      final hasCustom = (flags & nvEventFlagCustomNamed) != 0;
       if ((hasInlineKey && hasSplitKey) || (hasCustom && (hasInlineKey || hasSplitKey))) {
         throw EventBatchException(
             EventBatchErrorKind.conflictingFlags, 'event $i conflicting framing flags 0x${flags.toRadixString(16)}');
@@ -286,9 +286,9 @@ final class EventBatch {
         throw EventBatchException(EventBatchErrorKind.invalidUtf8, 'event $i invalid UTF-8 bytes');
       }
       if (hasInlineKey) {
-        if (p1 > nveEventInlineKeyCap) {
+        if (p1 > nvEventInlineKeyCap) {
           throw EventBatchException(
-              EventBatchErrorKind.invalidInlineKeyLen, 'event $i inline key len $p1 > $nveEventInlineKeyCap');
+              EventBatchErrorKind.invalidInlineKeyLen, 'event $i inline key len $p1 > $nvEventInlineKeyCap');
         }
         if (!isValidUtf8(records, base + 40, base + 40 + p1)) {
           throw EventBatchException(EventBatchErrorKind.invalidUtf8, 'event $i invalid inline key UTF-8');
@@ -316,14 +316,14 @@ final class EventBatch {
   /// Validates and decodes raw `(records, arena)` into owned [RuntimeEvent]s (shared by wire + FFI).
   static List<RuntimeEvent> validateAndDecode(Uint8List records, Uint8List arena) {
     validateRaw(records, arena);
-    final count = records.length ~/ nveEventSize;
+    final count = records.length ~/ nvEventSize;
     if (count == 0) {
       return const <RuntimeEvent>[];
     }
     final view = ByteData.sublistView(records);
     final out = <RuntimeEvent>[];
     for (var i = 0; i < count; i++) {
-      final base = i * nveEventSize;
+      final base = i * nvEventSize;
       final ts = Key64(view.getUint32(base + 0, Endian.little), view.getUint32(base + 4, Endian.little));
       final table = Key64(view.getUint32(base + 8, Endian.little), view.getUint32(base + 12, Endian.little));
       final surface = _canonicalHandle(view.getUint32(base + 16, Endian.little));
@@ -343,10 +343,10 @@ final class EventBatch {
       String utf8Slice(Uint8List src, int start, int n) =>
           n == 0 ? '' : decodeUtf8PreserveBom(Uint8List.sublistView(src, start, start + n));
 
-      final hasUtf8 = (flags & nveEventFlagUtf8Bytes) != 0;
-      final hasInlineKey = (flags & nveEventFlagInlineKeyUtf8) != 0;
-      final hasSplitKey = (flags & nveEventFlagKeySplitBytes) != 0;
-      final hasCustom = (flags & nveEventFlagCustomNamed) != 0;
+      final hasUtf8 = (flags & nvEventFlagUtf8Bytes) != 0;
+      final hasInlineKey = (flags & nvEventFlagInlineKeyUtf8) != 0;
+      final hasSplitKey = (flags & nvEventFlagKeySplitBytes) != 0;
+      final hasCustom = (flags & nvEventFlagCustomNamed) != 0;
 
       var x = 0.0, y = 0.0, width = 0.0, height = 0.0;
       var pointerId = 0, pointerButtons = 0, pointerType = 0, keyCode = 0;
@@ -362,7 +362,7 @@ final class EventBatch {
           try {
             value = DynamicValue(rawData).toObject();
           } on BinCodecException {
-            // Malformed `NveBinValue` payload stays raw in `data` without dropping the batch.
+            // Malformed `NvBinValue` payload stays raw in `data` without dropping the batch.
             value = null;
           }
         }
@@ -380,32 +380,32 @@ final class EventBatch {
         data = Uint8List.fromList(Uint8List.sublistView(arena, off, off + len));
       }
 
-      if (table == nveTableInteraction) {
-        switch (NveInteractionEvent.fromCode(event)) {
-          case NveInteractionEvent.press:
-          case NveInteractionEvent.longPress:
-          case NveInteractionEvent.wheel:
+      if (table == nvTableInteraction) {
+        switch (NvInteractionEvent.fromCode(event)) {
+          case NvInteractionEvent.press:
+          case NvInteractionEvent.longPress:
+          case NvInteractionEvent.wheel:
             x = f32FromBits(p0);
             y = f32FromBits(p1);
-          case NveInteractionEvent.pointerDown:
-          case NveInteractionEvent.pointerMove:
-          case NveInteractionEvent.pointerUp:
-          case NveInteractionEvent.pointerEnter:
-          case NveInteractionEvent.pointerLeave:
-          case NveInteractionEvent.pointerCancel:
+          case NvInteractionEvent.pointerDown:
+          case NvInteractionEvent.pointerMove:
+          case NvInteractionEvent.pointerUp:
+          case NvInteractionEvent.pointerEnter:
+          case NvInteractionEvent.pointerLeave:
+          case NvInteractionEvent.pointerCancel:
             x = f32FromBits(p0);
             y = f32FromBits(p1);
             pointerId = p2;
             pointerButtons = p3 & 0xFFFF;
             pointerType = (p3 >>> 16) & 0xFF;
-          case NveInteractionEvent.focus:
-          case NveInteractionEvent.blur:
-          case NveInteractionEvent.keyDown:
-          case NveInteractionEvent.keyUp:
+          case NvInteractionEvent.focus:
+          case NvInteractionEvent.blur:
+          case NvInteractionEvent.keyDown:
+          case NvInteractionEvent.keyUp:
           case null:
             break;
         }
-      } else if (table == nveTableScroll || table == nveTableLayout) {
+      } else if (table == nvTableScroll || table == nvTableLayout) {
         x = f32FromBits(p0);
         y = f32FromBits(p1);
         width = f32FromBits(p2);

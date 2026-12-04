@@ -1,7 +1,7 @@
 //! Deep unit, property and 1M-row tests for `FenwickHeightTree`, `RowHeights` and `VirtualListState`
 //! slicing / navigation against an independent geometric reference.
 
-use nve_ui::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[test]
 fn fenwick_height_tree_100k_prefix_sums_lower_bound_and_live_updates() {

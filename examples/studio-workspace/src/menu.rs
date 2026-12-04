@@ -1,11 +1,11 @@
 //! Native desktop menu bar & context menu model for **Aether Studio Workspace**.
 //!
-//! Uses `nve-desktop-menu`'s flat parent-indexed [`MenuBuilder`] so macOS (`NSMenu`), Windows
+//! Uses `nativeview-desktop-menu`'s flat parent-indexed [`MenuBuilder`] so macOS (`NSMenu`), Windows
 //! (`HMENU` + `HACCEL`), Linux GTK4 (`GMenu`), and Qt 6 (`QMenuBar`) receive a real OS menu bar
 //! when `capabilities()` reports `has_app_menu_bar || has_window_menu_bar`, while Web and mobile
-//! hosts (which honestly report all-`false`) keep `nve-ui`'s in-window menus untouched.
+//! hosts (which honestly report all-`false`) keep `nativeview-ui`'s in-window menus untouched.
 
-use nve_desktop_menu::{
+use nativeview_desktop_menu::{
     MenuBuilder, MenuItemPatch, MenuItemSpec, PredefinedMenuRole,
 };
 
@@ -100,7 +100,7 @@ pub fn build_studio_menu(
         let m = m
             .action(MENU_FILE_IMPORT_MD, "Import Markdown...", "CmdOrCtrl+O")
             .action(MENU_FILE_EXPORT_MD, "Save Markdown...", "CmdOrCtrl+S");
-        let m = m.action(MENU_FILE_OPEN_DOCS, "Open NVE Docs", "");
+        let m = m.action(MENU_FILE_OPEN_DOCS, "Open NV Docs", "");
         if include_app_menu {
             m
         } else {
@@ -272,16 +272,16 @@ mod tests {
     use std::ffi::c_void;
     use std::sync::Arc;
 
-    use nve_abi::{
-        DirectOpsHeader, InterfaceId, NveDirectHostEnv, SurfaceId, SurfaceToken,
-        NVE_DIRECT_ABI_VERSION,
+    use nativeview_abi::{
+        DirectOpsHeader, InterfaceId, NvDirectHostEnv, SurfaceId, SurfaceToken,
+        NV_DIRECT_ABI_VERSION,
     };
-    use nve_desktop_menu::{
+    use nativeview_desktop_menu::{
         box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuCapabilities, MemoryDesktopMenu,
-        MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        MenuEventSource, NvModDesktopMenuHostOps, EVENT_MENU_ACTION,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
     };
-    use nve_engine::NveApp;
+    use nativeview_engine::NvApp;
 
     use super::*;
     use crate::StudioWorkspaceModule;
@@ -295,8 +295,8 @@ mod tests {
         if env_ctx.is_null() {
             return core::ptr::null();
         }
-        // SAFETY: `env_ctx` points to a pinned `OwnedHostOps<NveModDesktopMenuHostOps>` alive for the test.
-        let ops = unsafe { &*(env_ctx as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>) };
+        // SAFETY: `env_ctx` points to a pinned `OwnedHostOps<NvModDesktopMenuHostOps>` alive for the test.
+        let ops = unsafe { &*(env_ctx as *const nativeview_abi::OwnedHostOps<NvModDesktopMenuHostOps>) };
         if ops.interface_id() == interface_id && ops.schema_hash() == schema_hash {
             let ptr = ops.as_ptr().cast::<c_void>();
             // SAFETY: `ptr` is owned by `ops`.
@@ -309,12 +309,12 @@ mod tests {
         core::ptr::null()
     }
 
-    fn make_direct_env(ops: &nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>) -> NveDirectHostEnv {
-        NveDirectHostEnv {
-            abi_version: NVE_DIRECT_ABI_VERSION,
-            struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+    fn make_direct_env(ops: &nativeview_abi::OwnedHostOps<NvModDesktopMenuHostOps>) -> NvDirectHostEnv {
+        NvDirectHostEnv {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
             surface: SurfaceToken::new(SurfaceId::ROOT, 1),
-            env_ctx: (ops as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>).cast_mut().cast(),
+            env_ctx: (ops as *const nativeview_abi::OwnedHostOps<NvModDesktopMenuHostOps>).cast_mut().cast(),
             get_host_ops: Some(test_get_ops),
             alloc_async_slot: None,
             cancel_async_slot: None,
@@ -353,7 +353,7 @@ mod tests {
         payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&MENU_FILE_NEW_TASK.to_le_bytes());
         assert!(module.dispatch_direct_event(
-            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            NV_MOD_DESKTOP_MENU_SERVICE_ID,
             EVENT_MENU_ACTION,
             0,
             &payload,
@@ -366,7 +366,7 @@ mod tests {
         payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&MENU_VIEW_TOGGLE_STUDIO.to_le_bytes());
         assert!(module.dispatch_direct_event(
-            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            NV_MOD_DESKTOP_MENU_SERVICE_ID,
             EVENT_MENU_ACTION,
             0,
             &payload,
@@ -386,7 +386,7 @@ mod tests {
         payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&MENU_VIEW_DOCS.to_le_bytes());
         assert!(module.dispatch_direct_event(
-            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            NV_MOD_DESKTOP_MENU_SERVICE_ID,
             EVENT_MENU_ACTION,
             0,
             &payload,
@@ -406,11 +406,11 @@ mod tests {
 
         // Two-way sync: mutating state via props (outside inbound menu actions) updates native menu bar.
         let entries = [
-            nve_abi::NveMapEntry::new("view", nve_abi::NveValue::from_str("metrics")),
-            nve_abi::NveMapEntry::new("studioOpen", nve_abi::NveValue::bool(!toggled)),
+            nativeview_abi::NvMapEntry::new("view", nativeview_abi::NvValue::from_str("metrics")),
+            nativeview_abi::NvMapEntry::new("studioOpen", nativeview_abi::NvValue::bool(!toggled)),
         ];
-        // SAFETY: `entries` outlives the `NvePropsRef` borrow passed to `set_props`.
-        assert!(module.set_props(unsafe { nve_abi::NvePropsRef::from_slice(&entries) }));
+        // SAFETY: `entries` outlives the `NvPropsRef` borrow passed to `set_props`.
+        assert!(module.set_props(unsafe { nativeview_abi::NvPropsRef::from_slice(&entries) }));
         let metrics_item = mem
             .app_menu()
             .into_iter()

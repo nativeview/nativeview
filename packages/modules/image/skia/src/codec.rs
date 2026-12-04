@@ -1,18 +1,18 @@
-//! Skia native `skia_safe::Codec` decoder registration for `nve-image` (JPEG, WebP, GIF, etc.).
+//! Skia native `skia_safe::Codec` decoder registration for `nativeview-image` (JPEG, WebP, GIF, etc.).
 
 use std::sync::Once;
 
-use nve_image::cache::checked_rgba_len;
-use nve_image::{compute_scaled_dimensions, DecodedImage, ImageDecodeError};
+use nativeview_image::cache::checked_rgba_len;
+use nativeview_image::{compute_scaled_dimensions, DecodedImage, ImageDecodeError};
 
 static SKIA_CODEC_REGISTERED: Once = Once::new();
 
-/// Registers Skia's native `skia_safe::Codec` decoder (JPEG, WebP, GIF, etc.) with `nve-image`.
+/// Registers Skia's native `skia_safe::Codec` decoder (JPEG, WebP, GIF, etc.) with `nativeview-image`.
 /// Idempotent and zero-allocation after the first call.
 #[inline]
 pub fn register_skia_image_decoder() {
     SKIA_CODEC_REGISTERED.call_once(|| {
-        nve_image::register_image_decoder(decode_via_skia_codec);
+        nativeview_image::register_image_decoder(decode_via_skia_codec);
     });
 }
 

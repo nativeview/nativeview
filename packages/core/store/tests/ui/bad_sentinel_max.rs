@@ -1,7 +1,7 @@
-use nve_store::NveTable;
+use nativeview_store::NvTable;
 
-#[derive(NveTable)]
-#[nve_table(name = "ui.bad_sentinel_max", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "ui.bad_sentinel_max", storage = "sparse")]
 struct BadSentinelMax {
     #[effect(paint)]
     #[default(u32::MAX)]

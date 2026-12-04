@@ -1,13 +1,13 @@
-# `nve-module-build`
+# `nativeview-module-build`
 
-Lean `build.rs` helper crate (`cc`-only dependency) for NVE native OS capability modules
+Lean `build.rs` helper crate (`cc`-only dependency) for NV native OS capability modules
 (`packages/modules/*`).
 
 ## Purpose
 
-Capability modules generate their Rust Direct-FFI bindings via the `#[nve_hybrid_spec]` proc-macro
-(`nve-hybrid-macros`) and therefore have zero dependency on `nve-codegen` (or `askama`). Native
-OS module `build.rs` scripts use `nve-module-build` to compile Apple Objective-C, Windows Win32 C,
+Capability modules generate their Rust Direct-FFI bindings via the `#[nativeview_hybrid_spec]` proc-macro
+(`nativeview-hybrid-macros`) and therefore have zero dependency on `nativeview-codegen` (or `askama`). Native
+OS module `build.rs` scripts use `nativeview-module-build` to compile Apple Objective-C, Windows Win32 C,
 and Linux C / `pkg-config` cores declaratively without duplicating `cc::Build` boilerplate.
 
 ## Public API
@@ -28,5 +28,5 @@ and Linux C / `pkg-config` cores declaratively without duplicating `cc::Build` b
 ## Verification
 
 ```bash
-cargo test -p nve-module-build
+cargo test -p nativeview-module-build
 ```

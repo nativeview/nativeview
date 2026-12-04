@@ -6,9 +6,9 @@ snapshots:
       style: primary
       start: 17
       end: 30
-  "let cls = NVE_HOST_CLASS_VIEW\n":
+  "let cls = NV_HOST_CLASS_VIEW\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 10
       end: 29

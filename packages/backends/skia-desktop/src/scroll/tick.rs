@@ -2,8 +2,8 @@
 //! [`DesktopSession`], dispatching `ScrollEvent::Scroll` mid-fling only when clamped offsets move
 //! on listening containers and settling to 0% idle CPU when complete.
 
-use nve_abi::{EventBatchBuf, ScrollEvent, TimestampUs};
-use nve_tables::tables::Scroll;
+use nativeview_abi::{EventBatchBuf, ScrollEvent, TimestampUs};
+use nativeview_tables::tables::Scroll;
 
 use crate::session::{now_us, DesktopSession};
 use crate::DesktopApp;

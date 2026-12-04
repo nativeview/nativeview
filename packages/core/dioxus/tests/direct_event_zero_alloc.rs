@@ -1,17 +1,17 @@
-//! Per-thread `CountingAlloc` zero-allocation guard for steady-state `NVE_IFACE_DIRECT_HOST = 6`
+//! Per-thread `CountingAlloc` zero-allocation guard for steady-state `NV_IFACE_DIRECT_HOST = 6`
 //! direct event dispatch on [`DioxusSurface`] and [`DioxusRuntimeApp`].
 
 #![cfg(not(target_arch = "wasm32"))]
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_abi::{FrameId, HostServiceId, SurfaceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
-use nve_engine::RuntimeApp;
+use nativeview_abi::{FrameId, HostServiceId, SurfaceId, NV_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_engine::RuntimeApp;
 
 const SVC_LINKING: HostServiceId = HostServiceId(0x7300_0001);
 const SVC_SYSENV: HostServiceId = HostServiceId(0x7300_0002);
@@ -47,7 +47,7 @@ fn steady_direct_app() -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::col().width_px(240.0).height_px(60.0),
+            nv_style: TypedStyle::col().width_px(240.0).height_px(60.0),
             text { "steady direct event zero-alloc" }
         }
     }
@@ -56,7 +56,7 @@ fn steady_direct_app() -> Element {
 #[test]
 fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     // Positive control + cross-thread isolation probe.
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 
     let counters = SteadyCounters {
         non_retained_hits: Rc::new(Cell::new(0)),
@@ -73,7 +73,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     assert!(app.dispatch_direct_event(
         SVC_SYSENV,
         1,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         warm_retained,
     ));
     assert!(app.dispatch_direct_event(SVC_LINKING, 1, 0, b"myapp://warm"));
@@ -83,7 +83,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     counters.total_bytes.set(0);
 
     // 1. 1,000 non-retained dispatches to 3 subscribers -> 0 heap allocations.
-    let (delivered_nr, allocs_nr) = nve_test_support::count_allocs(|| {
+    let (delivered_nr, allocs_nr) = nativeview_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..1_000 {
             if app.dispatch_direct_event(SVC_LINKING, 1, 0, b"myapp://orders/99") {
@@ -100,13 +100,13 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     );
 
     // 2. 1,000 retained dispatches updating existing snapshot in place -> 0 heap allocations.
-    let (delivered_ret, allocs_ret) = nve_test_support::count_allocs(|| {
+    let (delivered_ret, allocs_ret) = nativeview_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..1_000 {
             if app.dispatch_direct_event(
                 SVC_SYSENV,
                 1,
-                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
                 b"theme=light;scale=1500",
             ) {
                 count += 1;
@@ -122,7 +122,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     );
 
     // 3. 1,000 dispatches with 0 matching subscribers -> 0 heap allocations.
-    let (delivered_unsub, allocs_unsub) = nve_test_support::count_allocs(|| {
+    let (delivered_unsub, allocs_unsub) = nativeview_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..1_000 {
             if app.dispatch_direct_event(SVC_UNSUBSCRIBED, 7, 0, b"ignored") {
@@ -137,8 +137,8 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
         "unsubscribed dispatch_direct_event must perform 0 heap allocations"
     );
 
-    // 4. Direct `DioxusSurface::dispatch_direct_event` (used by `NveApp` / `cdylib` path) -> 0 allocs.
-    let (delivered_surface, allocs_surface) = nve_test_support::count_allocs(|| {
+    // 4. Direct `DioxusSurface::dispatch_direct_event` (used by `NvApp` / `cdylib` path) -> 0 allocs.
+    let (delivered_surface, allocs_surface) = nativeview_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..500 {
             if app
@@ -159,7 +159,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
 
 #[test]
 fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dynamically() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 
     let bus = DirectEventBus::new();
     let svc = HostServiceId(0x7300_0099);
@@ -195,7 +195,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     payload_s99[..4].copy_from_slice(&99u32.to_le_bytes());
 
     // (a) Mismatched session_id skips all callbacks with 0 heap allocations.
-    let (delivered_mismatch, allocs_mismatch) = nve_test_support::count_allocs(|| {
+    let (delivered_mismatch, allocs_mismatch) = nativeview_test_support::count_allocs(|| {
         let mut delivered = 0usize;
         for _ in 0..500 {
             if bus.dispatch(svc, ev, 0, &payload_s99) {
@@ -215,7 +215,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     assert_eq!(hits_unbound.get(), 0);
 
     // (b) Matching session_id delivers only to the matching subscriber with 0 allocations.
-    let (delivered_s1, allocs_s1) = nve_test_support::count_allocs(|| {
+    let (delivered_s1, allocs_s1) = nativeview_test_support::count_allocs(|| {
         let mut delivered = 0usize;
         for _ in 0..200 {
             if bus.dispatch(svc, ev, 0, &payload_s1) {
@@ -234,7 +234,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     // (c) `set_session_id` updates the filter dynamically without re-subscribing (same sub ID, 0 allocs).
     let sub1_id = sub1.id();
     let count_before = bus.subscriber_count();
-    let ((), allocs_rebind) = nve_test_support::count_allocs(|| {
+    let ((), allocs_rebind) = nativeview_test_support::count_allocs(|| {
         sub1.set_session_id(Some(2));
     });
     assert_eq!(allocs_rebind, 0);
@@ -251,7 +251,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     let mut payload_max = [0u8; 8];
     payload_max[..4].copy_from_slice(&u32::MAX.to_le_bytes());
     sub1.set_session_id(None);
-    let (delivered_none, allocs_none) = nve_test_support::count_allocs(|| {
+    let (delivered_none, allocs_none) = nativeview_test_support::count_allocs(|| {
         bus.dispatch(svc, ev, 0, &payload_s0) || bus.dispatch(svc, ev, 0, &payload_max)
     });
     assert!(!delivered_none);
@@ -259,7 +259,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     assert_eq!(hits_unbound.get(), 0);
 
     sub_unbound.set_session_id(Some(0));
-    let (delivered_zero, allocs_zero) = nve_test_support::count_allocs(|| {
+    let (delivered_zero, allocs_zero) = nativeview_test_support::count_allocs(|| {
         let m_other = bus.dispatch(svc, ev, 0, &payload_s99);
         let m_zero = bus.dispatch(svc, ev, 0, &payload_s0);
         !m_other && m_zero
@@ -270,7 +270,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
 
     sub_unbound.set_session_id(Some(u32::MAX));
     let (delivered_max, allocs_max) =
-        nve_test_support::count_allocs(|| bus.dispatch(svc, ev, 0, &payload_max));
+        nativeview_test_support::count_allocs(|| bus.dispatch(svc, ev, 0, &payload_max));
     assert!(delivered_max);
     assert_eq!(allocs_max, 0);
     assert_eq!(hits_unbound.get(), 2);

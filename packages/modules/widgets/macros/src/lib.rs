@@ -1,8 +1,8 @@
-//! Procedural macros (`#[widget_action]`, `#[widget_rpc]`) for `nve-widgets`.
+//! Procedural macros (`#[widget_action]`, `#[widget_rpc]`) for `nativeview-widgets`.
 //!
 //! Both macros generate pure compile-time descriptors (zero `inventory`/`linkme`/`ctor`
 //! static-init registration), deterministic `ACTION_ID` + `SCHEMA_HASH` constants via
-//! `nve_hash::xxh64`, canonical `NveEncode`/`NveDecode` argument encoding, and `#[toggle_value]`
+//! `nativeview_hash::xxh64`, canonical `NvEncode`/`NvDecode` argument encoding, and `#[toggle_value]`
 //! parameter splicing for interactive `Switch` / toggle controls.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -12,7 +12,7 @@ mod parse;
 
 use proc_macro::TokenStream;
 
-/// Declares a typed local widget action backed by `nve.widget.action` and `WidgetActionRouter`.
+/// Declares a typed local widget action backed by `nv.widget.action` and `WidgetActionRouter`.
 ///
 /// # Attributes
 /// - `name = "<stable.action.name>"` (required): stable wire identifier hashed into `ACTION_ID`.
@@ -30,10 +30,10 @@ pub fn widget_action(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
-/// Declares an OS-native async `nve-rpc` widget action returning `RpcWidgetIntent<P, Op>`.
+/// Declares an OS-native async `nativeview-rpc` widget action returning `RpcWidgetIntent<P, Op>`.
 ///
 /// # Attributes
-/// - `procedure = <ProcedureType>` (required): type implementing `nve_rpc::Procedure`.
+/// - `procedure = <ProcedureType>` (required): type implementing `nativeview_rpc::Procedure`.
 /// - `reload = "<widget_kind>"` (required): widget kind to reload after execution.
 /// - `prefix = "<http_prefix>"` (optional, default `"/rpc"`): HTTP path prefix.
 ///

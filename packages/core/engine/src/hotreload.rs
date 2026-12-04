@@ -1,23 +1,23 @@
 use std::fmt;
 
-use nve_abi::Xxh64Hasher;
-use nve_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_abi::Xxh64Hasher;
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
-/// 16-byte wire magic identifying a binary `HotPatchMsg` frame (`NVE_HOT_PATCH\0\0\0`).
-pub const HOT_PATCH_WIRE_MAGIC: [u8; 16] = *b"NVE_HOT_PATCH\0\0\0";
+/// 16-byte wire magic identifying a binary `HotPatchMsg` frame (`NV_HOT_PATCH\0\0\0`).
+pub const HOT_PATCH_WIRE_MAGIC: [u8; 16] = *b"NV_HOT_PATCH\0\0\0\0";
 
 /// Wire protocol version immediately following [`HOT_PATCH_WIRE_MAGIC`].
 /// Version 2 replaces legacy CSS string `attr_updates` with binary `RowPatch` `u32` word payloads
 /// and 64-bit `xxh64` template identity keys.
 pub const HOT_PATCH_VERSION: u8 = 2;
 
-/// Maximum item count accepted per vector inside a binary `NVE_HOT_PATCH` frame to prevent OOM on corrupt input.
+/// Maximum item count accepted per vector inside a binary `NV_HOT_PATCH` frame to prevent OOM on corrupt input.
 const MAX_WIRE_ITEMS: usize = 65_536;
 
 /// Computes the deterministic 64-bit `xxh64` template identity key for `(rel_file, ordinal)`.
 ///
 /// Normalizes Windows `\` separators to `/` and strips leading `./` segments with zero heap
-/// allocation so compile-time `nve_dioxus::rsx!` anchors and `nve dev` (`rsx_diff`) always agree.
+/// allocation so compile-time `nativeview_dioxus::rsx!` anchors and `nv dev` (`rsx_diff`) always agree.
 /// Never returns `0` (`0` is reserved for unkeyed patches).
 #[inline]
 pub fn hot_patch_template_key(rel_file: &str, ordinal: u32) -> u64 {
@@ -45,7 +45,7 @@ pub fn hot_patch_template_key(rel_file: &str, ordinal: u32) -> u64 {
     if digest == 0 { 1 } else { digest }
 }
 
-/// Error returned when decoding a binary `NVE_HOT_PATCH` `HotPatchMsg` frame.
+/// Error returned when decoding a binary `NV_HOT_PATCH` `HotPatchMsg` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotPatchDecodeError {
     Truncated,
@@ -79,31 +79,31 @@ impl From<CodecError> for HotPatchDecodeError {
 impl fmt::Display for HotPatchDecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Truncated => f.write_str("truncated NVE_HOT_PATCH buffer"),
-            Self::InvalidMagic => f.write_str("invalid NVE_HOT_PATCH magic"),
+            Self::Truncated => f.write_str("truncated NV_HOT_PATCH buffer"),
+            Self::InvalidMagic => f.write_str("invalid NV_HOT_PATCH magic"),
             Self::UnsupportedVersion(v) => write!(
                 f,
                 "unsupported hot-patch wire version {v} (expected {HOT_PATCH_VERSION})"
             ),
-            Self::UnknownVariant(v) => write!(f, "unknown NVE_HOT_PATCH variant tag {v}"),
-            Self::InvalidBool(v) => write!(f, "invalid NVE_HOT_PATCH boolean tag {v}"),
-            Self::InvalidUtf8 => f.write_str("invalid UTF-8 in NVE_HOT_PATCH string"),
-            Self::LimitExceeded => f.write_str("NVE_HOT_PATCH collection limit exceeded"),
-            Self::TrailingBytes(n) => write!(f, "trailing {n} byte(s) in NVE_HOT_PATCH buffer"),
+            Self::UnknownVariant(v) => write!(f, "unknown NV_HOT_PATCH variant tag {v}"),
+            Self::InvalidBool(v) => write!(f, "invalid NV_HOT_PATCH boolean tag {v}"),
+            Self::InvalidUtf8 => f.write_str("invalid UTF-8 in NV_HOT_PATCH string"),
+            Self::LimitExceeded => f.write_str("NV_HOT_PATCH collection limit exceeded"),
+            Self::TrailingBytes(n) => write!(f, "trailing {n} byte(s) in NV_HOT_PATCH buffer"),
         }
     }
 }
 
 impl std::error::Error for HotPatchDecodeError {}
 
-/// Unified 2-tier hot-reload protocol broadcast by `nve dev` over WebSocket (binary v2
+/// Unified 2-tier hot-reload protocol broadcast by `nv dev` over WebSocket (binary v2
 /// frames, see [`HotPatchMsg::to_bytes`]) to Desktop Skia, iOS Simulator/Device, Android
-/// Emulator/Device, and Web clients, and handed to apps through `NveDevApi::apply_hot_patch`.
+/// Emulator/Device, and Web clients, and handed to apps through `NvDevApi::apply_hot_patch`.
 /// There is no JSON form and no CSS attribute string payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HotPatchMsg {
     /// Tier 1 (<10ms, zero recompile, works on physical iOS devices & browsers):
-    /// Applies a binary `nve_store::RowPatch` and/or targeted text update directly onto matching
+    /// Applies a binary `nativeview_store::RowPatch` and/or targeted text update directly onto matching
     /// `NodeStore` nodes identified by `(template_key, node_path)` or `target_test_id`.
     TemplatePatch {
         generation: u64,
@@ -113,7 +113,7 @@ pub enum HotPatchMsg {
         node_path: Vec<u16>,
         /// Optional `test_id` / `data-testid` / `testID` fallback targeting a specific RSX element.
         target_test_id: Option<String>,
-        /// Flat `u32` words encoded by `nve_store::RowPatch::write_words` (validated via
+        /// Flat `u32` words encoded by `nativeview_store::RowPatch::write_words` (validated via
         /// `RowPatchView::from_words` and applied directly via `Transaction::apply_row_patch`).
         row_patch_words: Vec<u32>,
         /// Positional `(text_index, new_text)` updates.
@@ -143,7 +143,7 @@ pub enum HotPatchMsg {
         detail: String,
     },
     /// Client -> daemon greeting sent immediately on WebSocket open (including after a Web
-    /// Tier-2 `location.reload()`) so `nve dev` knows the host type and booted bundle hash.
+    /// Tier-2 `location.reload()`) so `nv dev` knows the host type and booted bundle hash.
     ClientHello {
         client_kind: String,
         bundle_hash: String,
@@ -353,7 +353,7 @@ mod tests {
             },
             HotPatchMsg::DylibReload {
                 generation: 99,
-                dylib_path: "target/debug/libnve_studio_workspace.dylib".into(),
+                dylib_path: "target/debug/libnativeview_studio_workspace.dylib".into(),
                 build_ms: 287,
             },
             HotPatchMsg::DevStatus {

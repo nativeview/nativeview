@@ -1,7 +1,7 @@
-//! Thin CLI adapter over `nve_codegen::targets::export_pkg` manifest and anchor emitters.
+//! Thin CLI adapter over `nativeview_codegen::targets::export_pkg` manifest and anchor emitters.
 
-use nve_cli::manifest::NveManifest;
-use nve_codegen::{
+use nativeview_cli::manifest::NvManifest;
+use nativeview_codegen::{
     ExportPackageMeta, HybridFileSpec, emit_android_library_manifest_xml as cg_android_manifest,
     emit_apple_export_anchor_h as cg_anchor_h, emit_apple_export_anchor_m as cg_anchor_m,
     emit_nitro_android_build_gradle as cg_nitro_gradle,
@@ -47,7 +47,7 @@ pub(crate) fn emit_rn_pkg_package_json(ctx: &ExportContext) -> Result<String, St
 
 pub(crate) fn emit_rn_podspec(
     ctx: &ExportContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
 ) -> Result<String, String> {
     cg_rn_podspec(&ctx.ios_module_name, manifest.apple.resolved_rn_min_ios())
         .map_err(|e| e.to_string())
@@ -55,7 +55,7 @@ pub(crate) fn emit_rn_podspec(
 
 pub(crate) fn emit_rn_android_build_gradle(
     ctx: &ExportContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
 ) -> Result<String, String> {
     cg_rn_gradle(
         &ctx.android_package,
@@ -79,7 +79,7 @@ pub(crate) fn emit_nitro_pkg_package_json(ctx: &ExportContext) -> Result<String,
 
 pub(crate) fn emit_nitro_package_swift(
     ctx: &ExportContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
 ) -> Result<String, String> {
     cg_nitro_package_swift(
         &ctx.spec,

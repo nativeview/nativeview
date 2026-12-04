@@ -1,6 +1,6 @@
 //! Multi-DPI monochrome template tray icon generator (`16x16 @1x` + `32x32 @2x`).
 
-use nve_desktop_menu::TrayIconFrame;
+use nativeview_desktop_menu::TrayIconFrame;
 
 /// Generates a multi-DPI (`16x16 @1x` + `32x32 @2x`) monochrome template icon (`alpha` mask).
 #[must_use]

@@ -6,17 +6,17 @@ import PackageDescription
 // "cannot find '…' in scope" on a fresh clone.
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
-    "apple/Sources/NveLinkingApple/LinkingHybridSpec.generated.swift",
-    "apple/Tests/NveLinkingAppleTests/LinkingContractVectors.generated.swift",
+    "apple/Sources/NativeViewLinkingApple/LinkingHybridSpec.generated.swift",
+    "apple/Tests/NativeViewLinkingAppleTests/LinkingContractVectors.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
-    fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
+    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
 }
 
 let package = Package(
-    name: "NveLinkingApple",
+    name: "NativeViewLinkingApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveLinkingApple", targets: ["NveLinkingApple"]),
+        .library(name: "NativeViewLinkingApple", targets: ["NativeViewLinkingApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -25,13 +25,13 @@ let package = Package(
         .target(
             name: "LinkingHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/LinkingHybridAbi"
         ),
         .target(
-            name: "NveLinkingAppleCore",
-            path: "apple/Sources/NveLinkingAppleCore",
+            name: "NativeViewLinkingAppleCore",
+            path: "apple/Sources/NativeViewLinkingAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -39,24 +39,24 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveLinkingApple",
+            name: "NativeViewLinkingApple",
             dependencies: [
                 "LinkingHybridAbi",
-                "NveLinkingAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewLinkingAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveLinkingApple"
+            path: "apple/Sources/NativeViewLinkingApple"
         ),
         .testTarget(
-            name: "NveLinkingAppleTests",
+            name: "NativeViewLinkingAppleTests",
             dependencies: [
-                "NveLinkingApple",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewLinkingApple",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveLinkingAppleTests"
+            path: "apple/Tests/NativeViewLinkingAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

@@ -12,7 +12,7 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_host_services::{
+    use nativeview_host_services::{
         pack_typed, resolve_typed, CompletionSink, HandlerReply, HostServiceHandler,
         HostServiceRegistry, ServiceError, ServiceHandle, ServiceSlot, ServiceSlotId, ServiceSlots,
         SLOT_CLIPBOARD, SLOT_FILESYSTEM, SLOT_HAPTICS, SLOT_LINKING, SLOT_NOTIFICATIONS,

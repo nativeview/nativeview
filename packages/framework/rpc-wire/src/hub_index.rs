@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
-use nve_rpc::Tag64;
-use nve_wire::{NveWireRpcHandle, NveWireTransportError};
+use nativeview_rpc::Tag64;
+use nativeview_wire::{NvWireRpcHandle, NvWireTransportError};
 use tokio::sync::Notify;
 
 use crate::hub::{TagAuthorizer, TagInvalidationHubConfig, CATCHUP_RING_LEN};
@@ -417,7 +417,7 @@ fn collect_targets_fields(
     out.clear();
     if invalidate_all || tags.len() > MAX_PUSH_INVALIDATE_TAGS {
         // Only broadcast `INVALIDATE_ALL` to peers that explicitly opted into Push via `Sync`
-        // or `Subscribe` so UI-only `NveWireClient`s never receive unsolicited Push floods.
+        // or `Subscribe` so UI-only `NvWireClient`s never receive unsolicited Push floods.
         for (&sid, peer) in peers {
             if peer.push_opted_in && exclude_session != Some(sid) {
                 out.push(sid);
@@ -450,7 +450,7 @@ fn collect_targets_fields(
 pub(crate) struct HubShared {
     pub(crate) server_epoch: u64,
     pub(crate) inner: Mutex<HubState>,
-    pub(crate) wire: OnceLock<NveWireRpcHandle>,
+    pub(crate) wire: OnceLock<NvWireRpcHandle>,
     pub(crate) next_wire_seq: AtomicU32,
     pub(crate) has_backpressured: AtomicBool,
     pub(crate) backpressure_notify: Arc<Notify>,
@@ -510,7 +510,7 @@ impl HubShared {
                     delivered_any = true;
                     st.clear_backpressured(sid, seq);
                 }
-                Err(NveWireTransportError::Backpressure(_)) => {
+                Err(NvWireTransportError::Backpressure(_)) => {
                     idx += 1;
                 }
                 Err(_) => {

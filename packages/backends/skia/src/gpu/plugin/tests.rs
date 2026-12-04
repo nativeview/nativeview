@@ -4,13 +4,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::Layout;
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::Layout;
 
-use nve_store::{NveTable, Rgba, TableSlot};
-use nve_tables::tables::Visual;
+use nativeview_store::{NvTable, Rgba, TableSlot};
+use nativeview_tables::tables::Visual;
 use skia_safe::Color;
 
 use super::super::{CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, RendererCacheStats};
@@ -242,8 +242,8 @@ fn more_plugin_nodes_than_one_screen_stay_warm() {
 
 #[test]
 fn inherited_text_color_change_re_records() {
-    #[derive(nve_store::NveTable)]
-    #[nve_table(name = "nve.test.plugin_pictures.current_color", storage = "sparse")]
+    #[derive(nativeview_store::NvTable)]
+    #[nv_table(name = "nv.test.plugin_pictures.current_color", storage = "sparse")]
     #[allow(dead_code)]
     struct CurrentColorPlugin {
         #[effect(paint)]
@@ -274,7 +274,7 @@ fn inherited_text_color_change_re_records() {
         tx.edit::<Layout>(n)
             .width(Length::points(16.0))
             .height(Length::points(16.0));
-        tx.edit::<nve_tables::tables::Typography>(NodeId::ROOT)
+        tx.edit::<nativeview_tables::tables::Typography>(NodeId::ROOT)
             .color(Rgba::rgb(10, 200, 30));
         tx.edit::<CurrentColorPlugin>(n).tag(1);
         tx.commit_into(&mut changes);
@@ -306,7 +306,7 @@ fn inherited_text_color_change_re_records() {
     assert_eq!(render(&backend, &store), (0, Some((10, 200, 30))));
     {
         let mut tx = store.tx();
-        tx.edit::<nve_tables::tables::Typography>(NodeId::ROOT)
+        tx.edit::<nativeview_tables::tables::Typography>(NodeId::ROOT)
             .color(Rgba::rgb(200, 20, 90));
         tx.commit_into(&mut changes);
     }
@@ -441,8 +441,8 @@ fn removed_nodes_drop_their_pictures_in_every_presenter() {
 /// plugin's pixels: the first plugin's ink stays underneath, as with one DOM element per plugin.
 #[test]
 fn a_translucent_post_draw_clear_replaces_only_its_own_plugins_pixels() {
-    #[derive(nve_store::NveTable)]
-    #[nve_table(name = "nve.test.plugin_pictures.clearing_canvas", storage = "sparse")]
+    #[derive(nativeview_store::NvTable)]
+    #[nv_table(name = "nv.test.plugin_pictures.clearing_canvas", storage = "sparse")]
     #[allow(dead_code)]
     struct ClearingCanvasPlugin {
         #[effect(paint)]

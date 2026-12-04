@@ -1,7 +1,7 @@
-/// Pure-Dart gauge fraction normalization and style predicates matching `nve-gauge` Rust spec.
+/// Pure-Dart gauge fraction normalization and style predicates matching `nativeview-gauge` Rust spec.
 library;
 
-import 'nve_gauge_tables.generated.dart';
+import 'nv_gauge_tables.generated.dart';
 
 /// Normalizes [value] within `[min, max]` into `[0.0, 1.0]`, returning `0.0` on non-finite inputs
 /// or degenerate bounds (`max <= min`).
@@ -21,10 +21,10 @@ double normalizeGaugeFraction(double value, double min, double max) {
   return clamped == 0.0 ? 0.0 : clamped;
 }
 
-/// Returns `true` for circular [NveGaugeStyle] variants (`circular`, `circularCapacity`).
+/// Returns `true` for circular [NvGaugeStyle] variants (`circular`, `circularCapacity`).
 bool isCircularGaugeStyle(int style) =>
-    style == NveGaugeStyle.circular || style == NveGaugeStyle.circularCapacity;
+    style == NvGaugeStyle.circular || style == NvGaugeStyle.circularCapacity;
 
-/// Returns `true` for capacity [NveGaugeStyle] variants (`circularCapacity`, `linearCapacity`).
+/// Returns `true` for capacity [NvGaugeStyle] variants (`circularCapacity`, `linearCapacity`).
 bool isCapacityGaugeStyle(int style) =>
-    style == NveGaugeStyle.circularCapacity || style == NveGaugeStyle.linearCapacity;
+    style == NvGaugeStyle.circularCapacity || style == NvGaugeStyle.linearCapacity;

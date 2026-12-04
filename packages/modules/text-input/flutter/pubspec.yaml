@@ -1,8 +1,8 @@
-name: nve_text_input_flutter
+name: nativeview_text_input_flutter
 description: >-
-  Native View Engine (NVE) Flutter text-input component leaf (nve.text_input):
-  pluggable NveTextInputTablePainter for headless canvas/semantics rendering and
-  NveTextInputFlutterOverlay for live EditableText editing, IME composition,
+  Native View Engine (NV) Flutter text-input component leaf (nv.text_input):
+  pluggable NvTextInputTablePainter for headless canvas/semantics rendering and
+  NvTextInputFlutterOverlay for live EditableText editing, IME composition,
   autofill hints, grapheme maxLength, and ValueGeneration controlled sync.
 version: 0.1.0
 publish_to: none
@@ -14,15 +14,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
-  nve_text_input_dart:
+  nativeview_text_input_dart:
     path: ../dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

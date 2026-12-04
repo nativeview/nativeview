@@ -1,52 +1,52 @@
 //! Thin desktop shell capability bridge ([`SkiaHostServices`]) wiring the 9 native OS modules,
 //! 7 Skia component table systems, `SkiaInspector`, `AccessKit`, and optional `Yoga` into
-//! [`nve_backend_skia_desktop::DesktopHostBridge`].
+//! [`nativeview_backend_skia_desktop::DesktopHostBridge`].
 
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{OwnedHostOps, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED};
-use nve_app_scene::{
+use nativeview_abi::{OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_app_scene::{
     box_app_scene_backend_host_ops, AppSceneBackend, HostAppScene, OsCloseAction,
     ResolvedStatusAnchor, ScreenRect,
 };
-use nve_backend_skia_desktop::{
+use nativeview_backend_skia_desktop::{
     resolve_surface_token, scale_to_x100, A11yWindowAdapter, CoreHostServices, DebugOverlayHost,
     DesktopCloseAction, DesktopHostBridge, DesktopHostError, DesktopHostEvent, DesktopSceneCommand,
     ShellSkiaBackend, SurfaceOpenRequest, TextExchange, HostWakeEvent,
 };
 #[cfg(target_os = "macos")]
-use nve_backend_skia_desktop::DesktopSurfaceRole;
-use nve_camera::{register_camera_wire_bridge, CameraPreviewTable, NativeCamera};
-use nve_camera_skia::{register_camera_skia, CameraFrameHub};
-use nve_canvas_skia::CanvasSkiaSystem;
-use nve_charts_skia::ChartSkiaSystem;
-use nve_clipboard::{
+use nativeview_backend_skia_desktop::DesktopSurfaceRole;
+use nativeview_camera::{register_camera_wire_bridge, CameraPreviewTable, NativeCamera};
+use nativeview_camera_skia::{register_camera_skia, CameraFrameHub};
+use nativeview_canvas_skia::CanvasSkiaSystem;
+use nativeview_charts_skia::ChartSkiaSystem;
+use nativeview_clipboard::{
     box_clipboard_backend_host_ops, ClipboardBackend, FallbackClipboard, NativeClipboard,
     NativeDisplayHandle,
 };
-use nve_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
-use nve_filesystem::{box_filesystem_backend_host_ops, FilesystemBackend, NativeFilesystem};
-use nve_gauge_skia::GaugeSkiaSystem;
-use nve_haptics::{box_haptics_host_ops, HapticsBackend, NativeHaptics};
-use nve_image_skia::ImageSkiaSystem;
-use nve_host_services::{ServiceError, ServiceSlots};
-use nve_interop::{AppPresence, SurfacePresentation, WindowRect};
-use nve_layout::DynLayoutEngine;
-use nve_linking::{box_linking_backend_host_ops, LinkingBackend, NativeLinking};
-use nve_motion_skia::MotionDriver;
-use nve_progress_skia::ProgressSkiaSystem;
-use nve_runtime::direct::nve_runtime_direct_event_sink;
-use nve_secure_store::{box_secure_store_backend_host_ops, NativeSecureStore, SecureStoreBackend};
-use nve_store::NveTable;
-use nve_svg_skia::SvgSkiaSystem;
-use nve_text_input_skia::TextInputSkiaSystem;
-use nve_system_env::{
+use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
+use nativeview_filesystem::{box_filesystem_backend_host_ops, FilesystemBackend, NativeFilesystem};
+use nativeview_gauge_skia::GaugeSkiaSystem;
+use nativeview_haptics::{box_haptics_host_ops, HapticsBackend, NativeHaptics};
+use nativeview_image_skia::ImageSkiaSystem;
+use nativeview_host_services::{ServiceError, ServiceSlots};
+use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
+use nativeview_layout::DynLayoutEngine;
+use nativeview_linking::{box_linking_backend_host_ops, LinkingBackend, NativeLinking};
+use nativeview_motion_skia::MotionDriver;
+use nativeview_progress_skia::ProgressSkiaSystem;
+use nv_runtime::direct::nv_runtime_direct_event_sink;
+use nativeview_secure_store::{box_secure_store_backend_host_ops, NativeSecureStore, SecureStoreBackend};
+use nativeview_store::NvTable;
+use nativeview_svg_skia::SvgSkiaSystem;
+use nativeview_text_input_skia::TextInputSkiaSystem;
+use nativeview_system_env::{
     box_system_env_backend_host_ops, emit_system_env_locale_changed, emit_system_env_theme_changed,
     ColorScheme, LocaleSnapshot, NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend,
-    SystemEnvBridge, ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    SystemEnvBridge, ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -82,9 +82,9 @@ pub(crate) const fn winit_theme_to_color_scheme(theme: WinitTheme) -> ColorSchem
 
 pub(crate) fn theme_to_host_event(theme: ThemeSnapshot) -> DesktopHostEvent {
     DesktopHostEvent::DirectEvent {
-        service_id: NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        service_id: NV_MOD_SYSTEM_ENV_SERVICE_ID,
         event_id: EVENT_THEME_CHANGED,
-        flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+        flags: NV_DIRECT_EVENT_FLAG_RETAINED,
         payload: theme.to_repr_c_bytes().to_vec(),
         reduce_animations: Some(theme.reduced_motion),
     }
@@ -180,7 +180,7 @@ impl SkiaHostServices {
             live_source: Some(native_env),
         });
         let native_clipboard = Arc::new(NativeClipboard::new());
-        let sink = nve_runtime_direct_event_sink();
+        let sink = nv_runtime_direct_event_sink();
         let native_linking = Arc::new(NativeLinking::with_event_sink(sink));
         let camera_frame_hub = Arc::new(CameraFrameHub::new());
         let native_camera = NativeCamera::with_event_sink(sink);
@@ -233,7 +233,7 @@ impl SkiaHostServices {
         SystemEnvBridge::publish_theme_snapshot(core.typed_events(), initial_theme);
         SystemEnvBridge::publish_locale_snapshot(core.typed_events(), initial_locale.clone());
         let direct_ops = if register_ops {
-            let sink = nve_runtime_direct_event_sink();
+            let sink = nv_runtime_direct_event_sink();
             let _ = emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(initial_theme));
             let _ = emit_system_env_locale_changed(sink, SurfaceToken::NULL, initial_locale);
             register_direct_ops(&slots, native_camera.as_ref())
@@ -334,7 +334,7 @@ impl DesktopHostBridge for SkiaHostServices {
     fn create_text_exchange(&self) -> Box<dyn TextExchange> {
         match &self.native_clipboard {
             Some(cb) => Box::new(ClipboardTextExchange(FallbackClipboard::new(Arc::clone(cb)))),
-            None => nve_backend_skia_desktop::default_text_exchange(),
+            None => nativeview_backend_skia_desktop::default_text_exchange(),
         }
     }
 
@@ -349,9 +349,9 @@ impl DesktopHostBridge for SkiaHostServices {
 
     fn build_alt_layout_engine(&self) -> Result<DynLayoutEngine, DesktopHostError> {
         #[cfg(feature = "yoga")]
-        { Ok(Box::new(nve_layout_yoga::YogaLayoutEngine::new())) }
+        { Ok(Box::new(nativeview_layout_yoga::YogaLayoutEngine::new())) }
         #[cfg(not(feature = "yoga"))]
-        { Err(DesktopHostError::Layout("layout engine 'yoga' requires compiling `nve-skia-shell` with `--features yoga`".to_string())) }
+        { Err(DesktopHostError::Layout("layout engine 'yoga' requires compiling `nativeview-skia-shell` with `--features yoga`".to_string())) }
     }
 
     fn on_event_loop_created(&self, event_loop: &EventLoop<HostWakeEvent>) -> Option<Box<dyn Any>> {
@@ -444,7 +444,7 @@ impl DesktopHostBridge for SkiaHostServices {
     fn current_global_theme_event(&self) -> Option<DesktopHostEvent> { Some(theme_to_host_event(self.current_theme())) }
     fn publish_global_theme_direct(&self) {
         let _ = emit_system_env_theme_changed(
-            nve_runtime_direct_event_sink(),
+            nv_runtime_direct_event_sink(),
             SurfaceToken::NULL,
             RawThemeSnapshot::from(self.current_theme()),
         );
@@ -469,7 +469,7 @@ impl DesktopHostBridge for SkiaHostServices {
     fn publish_theme_for_surface(&self, surface_id: SurfaceId, token: SurfaceToken, fallback_scale: f32) -> Option<DesktopHostEvent> {
         let snap = self.theme_for_surface(surface_id, fallback_scale);
         let _ = emit_system_env_theme_changed(
-            nve_runtime_direct_event_sink(),
+            nv_runtime_direct_event_sink(),
             resolve_surface_token(surface_id, token),
             RawThemeSnapshot::from(snap),
         );

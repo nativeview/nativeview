@@ -1,22 +1,22 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_module_build::{native_feature_enabled, probe_pkg_config, split_pkg_config_flags};
+use nativeview_module_build::{native_feature_enabled, probe_pkg_config, split_pkg_config_flags};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn split_pkg_config_flags_parses_tokens_and_empty_input_is_zero_alloc() {
-    let (_empty, stats) = nve_test_support::measure_allocs(|| {
+    let (_empty, stats) = nativeview_test_support::measure_allocs(|| {
         let out = split_pkg_config_flags(black_box("   \t\n  "));
         assert!(out.is_empty());
         out
     });
     assert_eq!(stats.allocs, 0, "empty pkg-config output must not allocate: {stats:?}");
 
-    let (_probe, probe_stats) = nve_test_support::measure_allocs(|| Box::new(1u64));
+    let (_probe, probe_stats) = nativeview_test_support::measure_allocs(|| Box::new(1u64));
     assert!(probe_stats.allocs >= 1, "CountingAlloc positive control");
 
     let parsed = split_pkg_config_flags("-I/usr/include/glib-2.0  -pthread\n-lgio-2.0");
@@ -54,7 +54,7 @@ fn native_feature_enabled_reflects_cargo_feature_env() {
 #[test]
 fn probe_pkg_config_returns_none_for_nonexistent_package() {
     let _guard = ENV_LOCK.lock().expect("env lock");
-    assert!(probe_pkg_config("__nve_definitely_nonexistent_pkg_987654321__").is_none());
+    assert!(probe_pkg_config("__nv_definitely_nonexistent_pkg_987654321__").is_none());
 }
 
 #[cfg(unix)]
@@ -91,26 +91,26 @@ fn probe_pkg_config_returns_cflags_and_libs_and_rejects_partial_failures() {
 flag="$1"
 pkg="$2"
 case "$pkg:$flag" in
-  nve-stub-ok:--cflags)
-    printf '%s\n' '-I/opt/nve/include -DNVE_STUB=1 -DFLAG_ONLY'
+  nv-stub-ok:--cflags)
+    printf '%s\n' '-I/opt/nv/include -DNV_STUB=1 -DFLAG_ONLY'
     exit 0
     ;;
-  nve-stub-ok:--libs)
-    printf '%s\n' '-L/opt/nve/lib -lnve_stub -lgio-2.0'
+  nv-stub-ok:--libs)
+    printf '%s\n' '-L/opt/nv/lib -lnv_stub -lgio-2.0'
     exit 0
     ;;
-  nve-stub-libs-fail:--cflags)
-    printf '%s\n' '-I/opt/nve/include'
+  nv-stub-libs-fail:--cflags)
+    printf '%s\n' '-I/opt/nv/include'
     exit 0
     ;;
-  nve-stub-libs-fail:--libs)
+  nv-stub-libs-fail:--libs)
     exit 1
     ;;
-  nve-stub-cflags-fail:--cflags)
+  nv-stub-cflags-fail:--cflags)
     exit 1
     ;;
-  nve-stub-cflags-fail:--libs)
-    printf '%s\n' '-lnve_stub'
+  nv-stub-cflags-fail:--libs)
+    printf '%s\n' '-lnv_stub'
     exit 0
     ;;
   *)
@@ -132,19 +132,19 @@ esac
     // SAFETY: Serialized by `ENV_LOCK` across every test touching `PATH`.
     unsafe { std::env::set_var("PATH", &new_path) };
 
-    let (cflags, libs) = probe_pkg_config("nve-stub-ok").expect("positive stub probe");
-    assert_eq!(cflags, vec!["-I/opt/nve/include", "-DNVE_STUB=1", "-DFLAG_ONLY"]);
-    assert_eq!(libs, vec!["-L/opt/nve/lib", "-lnve_stub", "-lgio-2.0"]);
+    let (cflags, libs) = probe_pkg_config("nv-stub-ok").expect("positive stub probe");
+    assert_eq!(cflags, vec!["-I/opt/nv/include", "-DNV_STUB=1", "-DFLAG_ONLY"]);
+    assert_eq!(libs, vec!["-L/opt/nv/lib", "-lnv_stub", "-lgio-2.0"]);
 
     assert!(
-        probe_pkg_config("nve-stub-libs-fail").is_none(),
+        probe_pkg_config("nv-stub-libs-fail").is_none(),
         "--cflags ok / --libs fail must return None"
     );
     assert!(
-        probe_pkg_config("nve-stub-cflags-fail").is_none(),
+        probe_pkg_config("nv-stub-cflags-fail").is_none(),
         "--cflags fail / --libs ok must return None"
     );
-    assert!(probe_pkg_config("nve-stub-missing").is_none());
+    assert!(probe_pkg_config("nv-stub-missing").is_none());
 
     drop(_restore);
     let _ = fs::remove_dir_all(&bin_dir);

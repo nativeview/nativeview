@@ -1,23 +1,23 @@
-//! Slice 1c `nve-ssr` integration scenarios:
-//! 3. Real loopback HTTP/1.1 TCP disconnect via `nve_http_hyper::serve_service_with_shutdown`
+//! Slice 1c `nativeview-ssr` integration scenarios:
+//! 3. Real loopback HTTP/1.1 TCP disconnect via `nativeview_http_hyper::serve_service_with_shutdown`
 //!    proving in-flight RPC future drop guard fires within `< 250ms`.
 //! 4. Concurrent User A vs User B principal isolation over a shared `SsrLocalPool` and
-//!    `nve_server::DirectTransport`.
+//!    `nativeview_server::DirectTransport`.
 
 mod support;
 
 use core::time::Duration;
 
-use nve_abi::SurfaceId;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_query::QueryOptions;
-use nve_query_dioxus::prelude::*;
-use nve_rpc::BoxFuture;
-use nve_server::{
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_query::QueryOptions;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::BoxFuture;
+use nativeview_server::{
     AuthError, AuthResolver, CsrfPolicy, Cx, DirectTransport, RpcRegistry, Server, ServerConfig,
 };
-use nve_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
 
 use support::*;
 
@@ -142,7 +142,7 @@ async fn scenario_4_concurrent_user_a_vs_user_b_isolation_shared_pool() {
         let hydrated_profile = verify_client
             .read::<GetProfile>(h_prof)
             .data
-            .expect("hydrated profile in NVEQ");
+            .expect("hydrated profile in NV0Q");
 
         if is_alice {
             assert!(

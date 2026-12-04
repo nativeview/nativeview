@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-date-text-web`: `DateTextWebSystem` SSR emission across
+//! Criterion micro-benchmarks for `nativeview-date-text-web`: `DateTextWebSystem` SSR emission across
 //! 32 `<time>` nodes.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_date_text::{DateText, DateTextMode};
-    use nve_date_text_web::DateTextWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_date_text::{DateText, DateTextMode};
+    use nativeview_date_text_web::DateTextWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_date_text_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

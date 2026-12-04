@@ -7,14 +7,14 @@
 
 use std::path::Path;
 
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents,
 };
-use nve_backend_skia::{FocusModality, InteractionState};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{
+use nativeview_backend_skia::{FocusModality, InteractionState};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, PointerCaptureMode,
 };
 use winit::keyboard::{Key, ModifiersState, NamedKey};

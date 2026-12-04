@@ -1,8 +1,8 @@
 //! Platform-agnostic interaction visual-effect filtering shared by retained scene backends.
 
-use nve_abi::NodeId;
-use nve_store::NodeStore;
-use nve_tables::tables::Interaction;
+use nativeview_abi::NodeId;
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::Interaction;
 
 /// Returns `true` when an interaction state change (`:hover`/`:active`/`:focus`/`:disabled`) on
 /// `id` can actually alter painted output (either `id` is an inline node lifted to a paragraph,
@@ -87,7 +87,7 @@ pub fn filter_visual_interaction_dirty(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::ChangeSet;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn plain_container_has_no_visual_interaction_effect_while_focusable_does() {

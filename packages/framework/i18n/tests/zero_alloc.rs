@@ -1,6 +1,6 @@
-//! Zero-allocation heap-guard suite for `nve-i18n` hot paths.
+//! Zero-allocation heap-guard suite for `nativeview-i18n` hot paths.
 //!
-//! Installs the shared `nve_test_support` counting allocator, probes that it counts this thread's
+//! Installs the shared `nativeview_test_support` counting allocator, probes that it counts this thread's
 //! `Box`/`Vec` allocations and none of a sibling thread's, then enforces strict zero-allocation
 //! invariants on:
 //! - BCP-47 locale parsing (simple tags and `-u-` Unicode extensions)
@@ -12,14 +12,14 @@
 
 use std::hint::black_box;
 
-use nve_i18n::{
+use nativeview_i18n::{
     BuiltinI18nBackend, CalendarDate, CalendarTime, DateStyle, I18nBackend, LocaleId,
     MessageCatalog, NativeI18nBackend, NumberFormatOptions, PluralCategory, PluralKind,
     PluralOperands, TimeStyle, Weekday, parse_message, plural_category, plural_category_for_int,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_and_thread_isolation() {
@@ -37,7 +37,7 @@ fn counting_alloc_positive_probe_and_thread_isolation() {
         "positive probe failed: Vec allocation must increment CountingAlloc (got {vec_allocs})"
     );
 
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

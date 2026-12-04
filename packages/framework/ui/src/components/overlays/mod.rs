@@ -12,9 +12,9 @@ use std::rc::Rc;
 
 use dioxus_core::{use_drop, use_hook, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_tables::tables::OverlayLayer;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::tables::OverlayLayer;
 
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
@@ -75,11 +75,11 @@ pub fn Dialog(
     #[props(default)] on_focus_change: Option<EventHandler<Option<String>>>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-dialog", test_id.as_deref());
+    let base_id = use_instance_id("nv-dialog", test_id.as_deref());
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(DialogTrapCleanup::default())));
     let mut trap = use_signal(|| FocusTrap::from_ids(focusable_ids.iter().cloned()));
@@ -217,8 +217,8 @@ pub fn Dialog(
         });
 
     let is_compact = matches!(
-        nve_dioxus::traits::use_trait::<nve_dioxus::traits::SizeClass>(),
-        nve_dioxus::traits::SizeClass::Compact
+        nativeview_dioxus::traits::use_trait::<nativeview_dioxus::traits::SizeClass>(),
+        nativeview_dioxus::traits::SizeClass::Compact
     );
     let mut panel_style = TypedStyle::new()
         .flex_col()
@@ -242,7 +242,7 @@ pub fn Dialog(
     } else {
         panel_style.min_width_px(260.0)
     }
-    .merge_opt(nve_style.as_ref());
+    .merge_opt(nv_style.as_ref());
 
     let title_style = TypedStyle::new()
         .min_width_px(0.0)
@@ -285,7 +285,7 @@ pub fn Dialog(
     if let Some(ref pf) = previous_focus
         && !pf.is_empty()
     {
-        dialog_data.push(("nve-return-focus".to_owned(), pf.clone()));
+        dialog_data.push(("nv-return-focus".to_owned(), pf.clone()));
     }
     let dialog_table = crate::components::html_tables::html_dialog_table(
         open,
@@ -316,7 +316,7 @@ pub fn Dialog(
             view {
             id: "{dialog_id}",
             test_id: "{base_id}",
-            nve_table: dialog_table,
+            nv_table: dialog_table,
             accessibility_role: "dialog",
             accessibility_label: accessibility_label,
             aria_modal: "true",
@@ -324,7 +324,7 @@ pub fn Dialog(
             aria_describedby: desc_id.clone(),
             aria_controls: active_focus,
             tab_index: -1,
-            nve_style: panel_style,
+            nv_style: panel_style,
             onpress: move |ev: PressEvent| ev.stop_propagation(),
             onclose: move |_: CustomEvent| {
                 let _ = dismiss();
@@ -350,7 +350,7 @@ pub fn Dialog(
                 text {
                     id: title_id.clone(),
                     test_id: title_id.clone(),
-                    nve_style: title_style,
+                    nv_style: title_style,
                     "{heading}"
                 }
             }
@@ -358,7 +358,7 @@ pub fn Dialog(
                 text {
                     id: desc_id.clone(),
                     test_id: desc_id.clone(),
-                    nve_style: desc_style,
+                    nv_style: desc_style,
                     "{desc}"
                 }
             }
@@ -366,15 +366,15 @@ pub fn Dialog(
             if let Some(ref close_txt) = close_label {
                 button {
                     test_id: "{close_btn_id}",
-                    nve_table: close_invoker,
+                    nv_table: close_invoker,
                     accessibility_role: "button",
                     tab_index: 0,
-                    nve_style: trigger_style.clone(),
+                    nv_style: trigger_style.clone(),
                     onpress: move |_| {
                         let _ = dismiss();
                     },
                     text {
-                        nve_style: trigger_text_style.clone(),
+                        nv_style: trigger_text_style.clone(),
                         "{close_txt}"
                     }
                 }
@@ -389,17 +389,17 @@ pub fn Dialog(
                     button {
                         id: "{trigger_id}",
                         test_id: "{trigger_id}",
-                        nve_table: trigger_invoker,
+                        nv_table: trigger_invoker,
                         accessibility_role: "button",
                         tab_index: 0,
-                        nve_style: trigger_style,
+                        nv_style: trigger_style,
                         onpress: move |_| {
                             if let Some(handler) = on_open_change {
                                 handler.call(true);
                             }
                         },
                         text {
-                            nve_style: trigger_text_style,
+                            nv_style: trigger_text_style,
                             "{trig}"
                         }
                     }
@@ -432,13 +432,13 @@ pub fn Popover(
     #[props(default)] viewport: Option<Viewport>,
     #[props(default)] position_options: Option<PositionOptions>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
     let latch = use_close_latch(open);
 
-    let base_id = use_instance_id("nve-popover", test_id.as_deref());
+    let base_id = use_instance_id("nv-popover", test_id.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let content_id = format!("{base_id}-content");
 
@@ -455,7 +455,7 @@ pub fn Popover(
     let wrap_style = TypedStyle::new()
         .flex_col()
         .gap(theme.spacing.xs)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
@@ -567,16 +567,16 @@ pub fn Popover(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             pressable {
                 id: "{trigger_id}",
                 test_id: "{trigger_id}",
-                nve_table: popover_trigger_invoker,
+                nv_table: popover_trigger_invoker,
                 accessibility_role: "button",
                 aria_expanded: "{aria_expanded}",
                 aria_controls: "{content_id}",
                 tab_index: 0,
-                nve_style: trigger_style,
+                nv_style: trigger_style,
                 onpress: move |_| latch.toggle(on_open_change),
                 onkeydown: move |ev: KeyEvent| {
                     if matches!(ev.data().key.as_str(), "Enter" | " " | "Space") {
@@ -585,7 +585,7 @@ pub fn Popover(
                     }
                 },
                 text {
-                    nve_style: trigger_text_style,
+                    nv_style: trigger_text_style,
                     "{trigger_label}"
                 }
             }
@@ -593,10 +593,10 @@ pub fn Popover(
                 view {
                     id: "{content_id}",
                     test_id: "{content_id}",
-                    nve_table: popover_table,
+                    nv_table: popover_table,
                     accessibility_role: "dialog",
                     tab_index: -1,
-                    nve_style: panel_style,
+                    nv_style: panel_style,
                     // Native light dismiss / `Esc` / `popovertargetaction=hide` (target-only).
                     onclose: move |_: CustomEvent| {
                         let _ = latch.close(on_open_change);

@@ -1,7 +1,7 @@
 //! Target-language code emitters organized by output language, plus unified multi-target
 //! dispatchers for Hybrid FFI and RN import/export. Host ABI data lives in [`crate::abi`].
 
-pub use nve_hybrid_spec::model::{batch_model, direct_model};
+pub use nativeview_hybrid_spec::model::{batch_model, direct_model};
 pub mod c_cpp;
 pub mod dart;
 pub(crate) mod export_common;
@@ -84,7 +84,7 @@ pub fn generate_hybrid_all(
 // React Native Fabric Import / Export Dispatchers
 // ============================================================================
 
-/// Generates zero-JS, binary FFI Rust `nve-dioxus` bindings and a thin C++20 Fabric adapter
+/// Generates zero-JS, binary FFI Rust `nativeview-dioxus` bindings and a thin C++20 Fabric adapter
 /// from a parsed RN spec.
 pub fn generate_import_rn(spec: &ParsedRnSpec) -> Result<ImportRnOutput, CodegenError> {
     match spec {
@@ -125,7 +125,7 @@ fn generate_turbomodule_import(spec: &TurboModuleSpec) -> Result<ImportRnOutput,
     })
 }
 
-/// Generates a complete drop-in binary React Native Fabric NativeComponent package for an NVE view.
+/// Generates a complete drop-in binary React Native Fabric NativeComponent package for an NV view.
 pub fn generate_export_rn(
     file: &HybridFileSpec,
     view: &HybridViewSpec,

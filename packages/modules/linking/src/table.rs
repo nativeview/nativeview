@@ -1,15 +1,15 @@
-//! Cross-platform `nve.link` word table ([`Link`], [`LinkTarget`], [`LinkRel`], [`LinkRow`])
+//! Cross-platform `nv.link` word table ([`Link`], [`LinkTarget`], [`LinkRel`], [`LinkRow`])
 //! and drag-payload contributor ([`LinkDragContributor`]).
 
 use std::sync::Arc;
 
-use nve_abi::DragPayload;
-use nve_engine::drag::{
+use nativeview_abi::DragPayload;
+use nativeview_engine::drag::{
     build_internal_drag_payload, DragPayloadContributor, DragPayloadRegistry,
 };
-use nve_store::{word_flags, NodeId, NodeStore, NveTable, Str, Transaction, WordEnum};
+use nativeview_store::{word_flags, NodeId, NodeStore, NvTable, Str, Transaction, WordEnum};
 
-/// Navigation target context for an [`Link`] (`nve.link`).
+/// Navigation target context for an [`Link`] (`nv.link`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum LinkTarget {
@@ -60,8 +60,8 @@ impl LinkRel {
 }
 
 /// Cross-platform hyperlink target (`<a>` on web, URL opener / link semantics on native).
-#[derive(NveTable)]
-#[nve_table(name = "nve.link", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.link", storage = "sparse", flags = "publish")]
 pub struct Link {
     #[effect(realize, semantics)]
     pub href: Str,
@@ -71,7 +71,7 @@ pub struct Link {
     pub rel: LinkRel,
 }
 
-/// Value-keyed snapshot of a [`Link`] row for declarative UI builders (`nve_dioxus::table_attr`).
+/// Value-keyed snapshot of a [`Link`] row for declarative UI builders (`nativeview_dioxus::table_attr`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinkRow {
     pub href: String,
@@ -120,13 +120,13 @@ pub fn register_link_drag_contributor(registry: &mut DragPayloadRegistry) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::Key64;
-    use nve_store::ChangeSet;
+    use nativeview_abi::Key64;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn link_table_wire_layout_and_roundtrip() {
-        assert_eq!(Link::DESC.name, "nve.link");
-        assert_eq!(Link::DESC.key, Key64::of("nve.link"));
+        assert_eq!(Link::DESC.name, "nv.link");
+        assert_eq!(Link::DESC.key, Key64::of("nv.link"));
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
@@ -135,7 +135,7 @@ mod tests {
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
             let row = LinkRow {
-                href: "https://nve.dev/docs".into(),
+                href: "https://nv.dev/docs".into(),
                 target: LinkTarget::Blank,
                 rel: LinkRel::NOOPENER | LinkRel::NOFOLLOW,
             };
@@ -144,7 +144,7 @@ mod tests {
             n
         };
         let r = store.try_row::<Link>(n).expect("link row");
-        assert_eq!(r.href(), "https://nve.dev/docs");
+        assert_eq!(r.href(), "https://nv.dev/docs");
         assert_eq!(r.target(), LinkTarget::Blank);
         assert_eq!(r.rel(), LinkRel::NOOPENER | LinkRel::NOFOLLOW);
 

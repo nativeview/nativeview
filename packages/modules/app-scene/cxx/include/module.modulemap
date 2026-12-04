@@ -1,7 +1,7 @@
 module AppSceneHybridAbi [system] {
-  header "nve/app_scene/AppSceneHybridAbi.generated.h"
-  header "nve/app_scene/AppSceneHybridWire.generated.h"
-  header "nve/app_scene/nve_app_scene_surface_policy.generated.h"
-  header "nve/app_scene/app_scene_policy.h"
+  header "nv/app_scene/AppSceneHybridAbi.generated.h"
+  header "nv/app_scene/AppSceneHybridWire.generated.h"
+  header "nv/app_scene/nv_app_scene_surface_policy.generated.h"
+  header "nv/app_scene/app_scene_policy.h"
   export *
 }

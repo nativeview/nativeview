@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 
-final Key64 visual = Key64.of('nve.visual');
+final Key64 visual = Key64.of('nv.visual');
 
 final opacity = FieldSpec(0, FieldKind.u32, bits: 8);
 final z = FieldSpec(0, FieldKind.i32, shift: 8, bits: 12);
@@ -144,17 +144,17 @@ void runTableScene(Check c) {
   c.throwsA<ArgumentError>(
       () => TableReader(
           key: visual, slot: 0, words: 1, rowCount: 1, rows: words([5]), owners: words([7]), //
-          rowIndexDir: words([0]), rowIndexPages: ByteData(4 * (nveRowIndexPageLen - 1))),
+          rowIndexDir: words([0]), rowIndexPages: ByteData(4 * (nvRowIndexPageLen - 1))),
       'a partial page alone is no row index');
   c.eq(TableReader(key: visual, slot: 0, words: 1, rowCount: 0, rows: ByteData(0), owners: ByteData(0)).rowOf(1), null,
       'empty sparse table needs no index');
   // Hostile published indices: an entry past rowCount, a page id past the pages, a partial tail page.
-  final pageWords = Uint32List(nveRowIndexPageLen + 3)..[1] = 9;
+  final pageWords = Uint32List(nvRowIndexPageLen + 3)..[1] = 9;
   final hostile = TableReader(
       key: visual, slot: 0, words: 1, rowCount: 1, rows: words([5]), owners: words([1]), //
       rowIndexDir: words([0, 1]), rowIndexPages: ByteData.sublistView(pageWords));
   c.eq(hostile.rowOfNode(1), null, 'row + 1 past rowCount misses');
-  c.eq(hostile.rowOfNode(nveRowIndexPageLen), null, 'partial tail page is unreachable');
+  c.eq(hostile.rowOfNode(nvRowIndexPageLen), null, 'partial tail page is unreachable');
   c.throwsA<ArgumentError>(() => TableReader(key: visual, slot: 0, words: 2, rowCount: 3, rows: words([1, 2, 3, 4])), 'short rows');
   c.throwsA<ArgumentError>(() => TableReader(key: visual, slot: 0, words: 33, rowCount: 0, rows: ByteData(0)), '33 words');
   c.throwsA<ArgumentError>(() => TableReader(key: visual, slot: 0, words: 0, rowCount: 0, rows: ByteData(0)), '0 words');

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use nve_engine::{HotPatchMsg, NveAppModule};
+use nativeview_engine::{HotPatchMsg, NvAppModule};
 use winit::window::WindowId;
 
 use crate::hot_reload_client::{resolve_dylib_path, HotReloadClient};
@@ -38,7 +38,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             {
                 any_handled = true;
                 if let Err(err) = sw.session.render_and_rasterize() {
-                    eprintln!("[nve-backend-skia-desktop] per-window theme render error: {err}");
+                    eprintln!("[nativeview-backend-skia-desktop] per-window theme render error: {err}");
                 }
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
@@ -134,7 +134,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     .unwrap_or_else(|e| e.into_inner())
                     .generation()
                     .saturating_add(1);
-                match NveAppModule::load_generation(&resolved, "nve-hotswap", next_gen) {
+                match NvAppModule::load_generation(&resolved, "nv-hotswap", next_gen) {
                     Ok(new_mod) => {
                         let mut first_err: Option<String> = None;
                         for session in self.headless_surfaces.values_mut() {
@@ -144,7 +144,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 *build_ms,
                                 false,
                             ) {
-                                eprintln!("[nve-backend-skia-desktop] headless reload error: {err}");
+                                eprintln!("[nativeview-backend-skia-desktop] headless reload error: {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());
                                 }
@@ -157,7 +157,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 *build_ms,
                                 !sw.hibernated,
                             ) {
-                                eprintln!("[nve-backend-skia-desktop] {err}");
+                                eprintln!("[nativeview-backend-skia-desktop] {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());
                                 }
@@ -178,7 +178,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         continue;
                     }
                     Err(err) => {
-                        eprintln!("[nve-backend-skia-desktop] shared module load failed: {err}");
+                        eprintln!("[nativeview-backend-skia-desktop] shared module load failed: {err}");
                         Self::emit_reload_ack(self.hot_reload.as_ref(), *generation, false, false, t0.elapsed().as_millis() as u64, err.to_string());
                         continue;
                     }
@@ -205,7 +205,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let updated = match sw.session.handle_hot_patch_ref(msg, encoded.as_deref()) {
                     Ok(updated) => updated,
                     Err(err) => {
-                        eprintln!("[nve-backend-skia-desktop] {err}");
+                        eprintln!("[nativeview-backend-skia-desktop] {err}");
                         if first_err.is_none() { first_err = Some(err.to_string()); }
                         true
                     }
@@ -318,7 +318,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             return;
         }
         if let Err(err) = sw.session.render_and_rasterize() {
-            eprintln!("[nve-backend-skia-desktop] host batch render error: {err}");
+            eprintln!("[nativeview-backend-skia-desktop] host batch render error: {err}");
         }
         sw.sync_title();
         sw.sync_ime_state();

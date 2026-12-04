@@ -1,16 +1,16 @@
 //! Typed Direct-First push-event trait ([`DirectEvent`]) and zero-allocation emit/decode helpers
 //! lifted out of generated `emit_<mod>_<ev>` / `decode_<mod>_<ev>` bindings.
 
-use nve_codec::{with_stack_writer, ByteSink, CodecError, NveDecode, NveEncode, SliceWriter, StackWriter};
+use nativeview_codec::{with_stack_writer, ByteSink, CodecError, NvDecode, NvEncode, SliceWriter, StackWriter};
 
 use crate::host::HostServiceId;
 
-use super::{NveDirectEventSink, NveModStatus};
+use super::{NvDirectEventSink, NvModStatus};
 use super::super::SurfaceToken;
 
 /// Typed Direct-First push event metadata & wire framing contract implemented by every generated
 /// `<Module><Event>Event` struct.
-pub trait DirectEvent: NveEncode + NveDecode {
+pub trait DirectEvent: NvEncode + NvDecode {
     /// Owning capability module's [`HostServiceId`].
     const SERVICE_ID: HostServiceId;
     /// Module-scoped 1-based event identifier.
@@ -23,14 +23,14 @@ pub trait DirectEvent: NveEncode + NveDecode {
 
     /// Emits `self` through `sink` targeting `target`, preserving its exact canonical wire shape.
     #[inline]
-    fn emit_to(&self, sink: NveDirectEventSink, target: SurfaceToken) -> NveModStatus {
+    fn emit_to(&self, sink: NvDirectEventSink, target: SurfaceToken) -> NvModStatus {
         match Self::FIXED_SIZE {
             Some(0) => sink.emit_bytes(target, Self::SERVICE_ID, Self::EVENT_ID, Self::RETAINED, &[]),
             Some(n) if n <= 64 => {
                 let mut buf = [0u8; 64];
                 let mut sw = SliceWriter::new(&mut buf[..n]);
                 if self.encode(&mut sw).is_err() || sw.remaining() != 0 {
-                    return NveModStatus::Codec;
+                    return NvModStatus::Codec;
                 }
                 sink.emit_bytes(
                     target,
@@ -64,10 +64,10 @@ pub trait DirectEvent: NveEncode + NveDecode {
 /// Emits a [`DirectEvent`] through `sink` with zero heap allocation on small/fixed payloads.
 #[inline]
 pub fn emit_event<E: DirectEvent>(
-    sink: NveDirectEventSink,
+    sink: NvDirectEventSink,
     target: SurfaceToken,
     event: &E,
-) -> NveModStatus {
+) -> NvModStatus {
     event.emit_to(sink, target)
 }
 
@@ -81,13 +81,13 @@ pub fn decode_event<E: DirectEvent>(bytes: &[u8]) -> Result<E, CodecError> {
 /// using a stack-first `512 B` buffer.
 #[inline]
 pub fn emit_opt_raw_event(
-    sink: NveDirectEventSink,
+    sink: NvDirectEventSink,
     target: SurfaceToken,
     service_id: HostServiceId,
     event_id: u32,
     retained: bool,
     opt: Option<&[u8]>,
-) -> NveModStatus {
+) -> NvModStatus {
     match opt {
         None => sink.emit_bytes(target, service_id, event_id, retained, &[0u8]),
         Some(bytes) => emit_encoded_event(sink, target, service_id, event_id, retained, |w| {
@@ -100,18 +100,18 @@ pub fn emit_opt_raw_event(
 /// Encodes a positional event payload into a stack-first `512 B` [`StackWriter`] and emits it.
 #[inline]
 pub fn emit_encoded_event(
-    sink: NveDirectEventSink,
+    sink: NvDirectEventSink,
     target: SurfaceToken,
     service_id: HostServiceId,
     event_id: u32,
     retained: bool,
     encode: impl FnOnce(&mut StackWriter<'_>) -> Result<(), CodecError>,
-) -> NveModStatus {
+) -> NvModStatus {
     match with_stack_writer::<512, _>(encode, |bytes| {
         sink.emit_bytes(target, service_id, event_id, retained, bytes)
     }) {
         Ok(st) => st,
-        Err(_) => NveModStatus::Codec,
+        Err(_) => NvModStatus::Codec,
     }
 }
 

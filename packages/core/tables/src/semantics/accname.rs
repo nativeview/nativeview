@@ -1,8 +1,8 @@
 //! Zero-allocation [`SemanticScratch`] and W3C AccName 1.2 accessible-name computation over
 //! `&NodeStore`.
 
-use nve_abi::{NodeId, xxh64};
-use nve_store::{MAX_TREE_DEPTH, NodeStore, NveTable, TableStorage};
+use nativeview_abi::{NodeId, xxh64};
+use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, TableStorage};
 
 use crate::semantics::{
     SemanticStyleOracle, is_subtree_pruned, is_within_subtree,

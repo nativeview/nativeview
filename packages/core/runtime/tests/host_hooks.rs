@@ -1,20 +1,20 @@
 //! Embedding-host hook contracts: native text measurement, scene-guarded resource payloads, and
 //! the optional app capabilities (props, outbound events, state snapshots, hot patches) through
-//! both the Rust `SurfaceRuntime` API and the `NveRuntimeApi` C vtable.
+//! both the Rust `SurfaceRuntime` API and the `NvRuntimeApi` C vtable.
 
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventBatchBuf, FrameId, InterfaceId, NveBufferSlice, NveEventBatch, NveMapEntry, NvePropsRef,
-    NveValue, SurfaceId, TimestampUs, ValidatedEvents,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, InterfaceId, NvBufferSlice, NvEventBatch, NvMapEntry, NvPropsRef,
+    NvValue, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_tables::tables::{Accessibility, AriaRelations, Layout};
-use nve_engine::{HotPatchMsg, NveApp};
-use nve_runtime::{
-    AppFrame, NveAppAdapter, RuntimeApp, RuntimeBuilder, RuntimeError, SurfaceRuntime,
+use nativeview_tables::tables::{Accessibility, AriaRelations, Layout};
+use nativeview_engine::{HotPatchMsg, NvApp};
+use nv_runtime::{
+    AppFrame, NvAppAdapter, RuntimeApp, RuntimeBuilder, RuntimeError, SurfaceRuntime,
 };
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, NveTable, ResourceId, ValidatedWords};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, NvTable, ResourceId, ValidatedWords};
 
 mod common;
 use common::*;
@@ -53,7 +53,7 @@ fn resource_payload_borrows_published_bytes_only_under_scene_reader() {
     // SAFETY: Live handle; a null payload slot is rejected, a null kind slot is optional.
     unsafe {
         assert_eq!((s.api.resource_payload)(s.h, id.0, std::ptr::null_mut(), std::ptr::null_mut()), INVALID);
-        let mut payload = NveBufferSlice::EMPTY;
+        let mut payload = NvBufferSlice::EMPTY;
         assert_eq!((s.api.resource_payload)(s.h, id.0, std::ptr::null_mut(), &mut payload), OK);
         assert_eq!(payload.len, expected.len());
     }
@@ -81,7 +81,7 @@ fn rust_scene_guard_resource_payload_matches_store() {
     tx.edit::<Accessibility>(node).relations(Some(rel));
     tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
-    rt.submit_nve2(&encode(&store, &changes, &mut WireEncoder::default())).unwrap();
+    rt.submit_nv02(&encode(&store, &changes, &mut WireEncoder::default())).unwrap();
     rt.tick(0.0).unwrap();
     let id = store.row::<Accessibility>(node).relations();
     let g = rt.acquire_scene().unwrap();
@@ -107,7 +107,7 @@ fn resource_payload_survives_moving_the_runtime_after_publish() {
     let want = store.resources().payload_bytes(id).unwrap().to_vec();
 
     let mut boxed = Box::new(RuntimeBuilder::new().build());
-    boxed.submit_nve2(&encode(&store, &changes, &mut WireEncoder::default())).unwrap();
+    boxed.submit_nv02(&encode(&store, &changes, &mut WireEncoder::default())).unwrap();
     boxed.tick(0.0).unwrap();
     // Move out of the heap block, then reuse that block with junk of the same size, so a cached
     // address into the old location would read garbage (or trip ASan / Miri).
@@ -132,7 +132,7 @@ fn resource_payload_survives_moving_the_runtime_after_publish() {
 fn dense_tables_publish_null_owners_and_rows_within_node_capacity() {
     let mut rt = RuntimeBuilder::new().build();
     let (frame, _) = text_frame();
-    rt.submit_nve2(&frame).unwrap();
+    rt.submit_nv02(&frame).unwrap();
     rt.tick(0.0).unwrap();
     let g = rt.acquire_scene().unwrap();
     let v = g.view();
@@ -140,14 +140,14 @@ fn dense_tables_publish_null_owners_and_rows_within_node_capacity() {
     let tables = unsafe { std::slice::from_raw_parts(v.tables, v.table_count as usize) };
     let layout = tables
         .iter()
-        .find(|t| t.slot == u32::from(<Layout as NveTable>::slot().0))
+        .find(|t| t.slot == u32::from(<Layout as NvTable>::slot().0))
         .expect("Layout published");
     assert!(layout.owners.is_null(), "dense tables publish null owners");
     assert!(!layout.rows.is_null());
     assert!(layout.row_count <= v.node_capacity, "dense rows stay within node capacity");
 }
 
-/// In-process app implementing every optional capability, exported through `export_nve_app!`.
+/// In-process app implementing every optional capability, exported through `export_nv_app!`.
 #[derive(Default)]
 struct CapableApp {
     props: Vec<(String, i64)>,
@@ -158,7 +158,7 @@ struct CapableApp {
     patches: u32,
 }
 
-impl NveApp for CapableApp {
+impl NvApp for CapableApp {
     fn create(_surface_id: SurfaceId) -> Self {
         Self {
             snapshot: b"state-v1".to_vec(),
@@ -174,7 +174,7 @@ impl NveApp for CapableApp {
         false
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         self.props = props.iter().map(|(k, v)| (k.to_owned(), v.as_i64().unwrap_or(-1))).collect();
         self.emitted.clear();
         self.emitted.push_press(SurfaceId::ROOT, NodeId::new(7, 0), TimestampUs(10), 1.0, 2.0);
@@ -203,10 +203,10 @@ impl NveApp for CapableApp {
     }
 }
 
-nve_engine::export_nve_app!(CapableApp, symbol = nve_runtime_test_capable_app_get_interface);
+nativeview_engine::export_nv_app!(CapableApp, symbol = nv_runtime_test_capable_app_get_interface);
 
 unsafe extern "C" {
-    fn nve_runtime_test_capable_app_get_interface(interface_id: InterfaceId) -> *const c_void;
+    fn nv_runtime_test_capable_app_get_interface(interface_id: InterfaceId) -> *const c_void;
 }
 
 fn hot_patch_bytes() -> Vec<u8> {
@@ -226,23 +226,23 @@ fn hot_patch_bytes() -> Vec<u8> {
 #[test]
 fn c_abi_app_hooks_report_unsupported_without_app_and_reject_bad_args() {
     let s = Surface::new();
-    let entries = [NveMapEntry::new("count", NveValue::i64(3))];
+    let entries = [NvMapEntry::new("count", NvValue::i64(3))];
     let patch = hot_patch_bytes();
-    let (mut changed, mut events, mut state) = (9u32, NveEventBatch::EMPTY, NveBufferSlice::EMPTY);
+    let (mut changed, mut events, mut state) = (9u32, NvEventBatch::EMPTY, NvBufferSlice::EMPTY);
     // SAFETY: Live handle and valid buffers/out slots throughout.
     unsafe {
         assert_eq!((s.api.set_props)(s.h, entries.as_ptr(), 1, &mut changed), UNSUPPORTED);
         assert_eq!((s.api.drain_emitted_events)(s.h, &mut events), UNSUPPORTED);
         assert_eq!((s.api.snapshot_state)(s.h, &mut state), UNSUPPORTED);
-        assert_eq!((s.api.restore_state)(s.h, NveBufferSlice::from_slice(b"x")), UNSUPPORTED);
-        assert_eq!((s.api.apply_hot_patch)(s.h, NveBufferSlice::from_slice(&patch), &mut changed), UNSUPPORTED);
+        assert_eq!((s.api.restore_state)(s.h, NvBufferSlice::from_slice(b"x")), UNSUPPORTED);
+        assert_eq!((s.api.apply_hot_patch)(s.h, NvBufferSlice::from_slice(&patch), &mut changed), UNSUPPORTED);
         assert_eq!(changed, 9, "out slots untouched on failure");
         // Malformed inputs fail validation before any app lookup.
-        assert_eq!((s.api.apply_hot_patch)(s.h, NveBufferSlice::from_slice(b"NOPE"), &mut changed), INVALID);
+        assert_eq!((s.api.apply_hot_patch)(s.h, NvBufferSlice::from_slice(b"NOPE"), &mut changed), INVALID);
         assert_eq!((s.api.set_props)(s.h, std::ptr::null(), 2, &mut changed), INVALID);
         assert_eq!((s.api.drain_emitted_events)(s.h, std::ptr::null_mut()), INVALID);
         assert_eq!((s.api.snapshot_state)(s.h, std::ptr::null_mut()), INVALID);
-        let bad = NveBufferSlice { ptr: std::ptr::null(), len: 4 };
+        let bad = NvBufferSlice { ptr: std::ptr::null(), len: 4 };
         assert_eq!((s.api.restore_state)(s.h, bad), INVALID);
     }
 }
@@ -250,17 +250,17 @@ fn c_abi_app_hooks_report_unsupported_without_app_and_reject_bad_args() {
 #[test]
 fn c_abi_app_hooks_forward_to_attached_app() {
     let s = Surface::new();
-    // SAFETY: Live handle and exported `nve_get_interface` symbol.
-    assert_eq!(unsafe { (s.api.attach_app_interface)(s.h, Some(nve_runtime_test_capable_app_get_interface)) }, OK);
+    // SAFETY: Live handle and exported `nv_get_interface` symbol.
+    assert_eq!(unsafe { (s.api.attach_app_interface)(s.h, Some(nv_runtime_test_capable_app_get_interface)) }, OK);
     s.tick();
 
-    let entries = [NveMapEntry::new("count", NveValue::i64(3)), NveMapEntry::new("max", NveValue::i64(9))];
+    let entries = [NvMapEntry::new("count", NvValue::i64(3)), NvMapEntry::new("max", NvValue::i64(9))];
     let mut changed = 0u32;
     // SAFETY: Live handle; `entries` outlives the call.
     assert_eq!(unsafe { (s.api.set_props)(s.h, entries.as_ptr(), 2, &mut changed) }, OK);
     assert_eq!(changed, 1);
 
-    let mut events = NveEventBatch::EMPTY;
+    let mut events = NvEventBatch::EMPTY;
     // SAFETY: Live handle; the batch is read before the next runtime call.
     unsafe {
         assert_eq!((s.api.drain_emitted_events)(s.h, &mut events), OK);
@@ -273,34 +273,34 @@ fn c_abi_app_hooks_forward_to_attached_app() {
         assert_eq!(events.event_count, 0, "draining is destructive");
     }
 
-    let mut state = NveBufferSlice::EMPTY;
+    let mut state = NvBufferSlice::EMPTY;
     // SAFETY: Live handle and valid out slot; slice read before the next runtime call.
     unsafe {
         assert_eq!((s.api.snapshot_state)(s.h, &mut state), OK);
         assert_eq!(state.try_as_slice(), Some(&b"state-v1"[..]));
-        assert_eq!((s.api.restore_state)(s.h, NveBufferSlice::from_slice(b"state-v2")), OK);
+        assert_eq!((s.api.restore_state)(s.h, NvBufferSlice::from_slice(b"state-v2")), OK);
         let patch = hot_patch_bytes();
-        assert_eq!((s.api.apply_hot_patch)(s.h, NveBufferSlice::from_slice(&patch), &mut changed), OK);
+        assert_eq!((s.api.apply_hot_patch)(s.h, NvBufferSlice::from_slice(&patch), &mut changed), OK);
         assert_eq!(changed, 1);
     }
 
     // Writers are refused while the scene is held.
     let _ = s.acquire();
     // SAFETY: Live handle.
-    assert_eq!(unsafe { (s.api.restore_state)(s.h, NveBufferSlice::EMPTY) }, BUSY);
+    assert_eq!(unsafe { (s.api.restore_state)(s.h, NvBufferSlice::EMPTY) }, BUSY);
     s.release();
 }
 
 #[test]
-fn rust_app_hooks_forward_through_nve_app_adapter() {
+fn rust_app_hooks_forward_through_nv_app_adapter() {
     let mut rt = RuntimeBuilder::new()
-        .app(Box::new(NveAppAdapter::<CapableApp>::create(SurfaceId::ROOT)))
+        .app(Box::new(NvAppAdapter::<CapableApp>::create(SurfaceId::ROOT)))
         .build();
     rt.tick(0.0).unwrap();
     assert!(!rt.wake_bridge().is_pending(), "settled");
-    let entries = [NveMapEntry::new("count", NveValue::i64(3))];
+    let entries = [NvMapEntry::new("count", NvValue::i64(3))];
     // SAFETY: `entries` outlives the call.
-    let props = unsafe { NvePropsRef::from_slice(&entries) };
+    let props = unsafe { NvPropsRef::from_slice(&entries) };
     assert!(rt.set_props(props).unwrap());
     assert!(rt.wake_bridge().take_pending(), "changed props wake the host");
     assert_eq!(rt.drain_emitted_events().unwrap().len(), 2);
@@ -331,7 +331,7 @@ impl RuntimeApp for BareApp {
 fn rust_app_hooks_map_missing_capabilities_to_unsupported() {
     let mut rt = RuntimeBuilder::new().app(Box::new(BareApp)).build();
     let unsupported = |e: RuntimeError| matches!(e, RuntimeError::Unsupported(_));
-    assert!(unsupported(rt.set_props(NvePropsRef::EMPTY).unwrap_err()));
+    assert!(unsupported(rt.set_props(NvPropsRef::EMPTY).unwrap_err()));
     assert!(unsupported(rt.snapshot_state().unwrap_err()));
     assert!(unsupported(rt.restore_state(b"").unwrap_err()));
     assert!(rt.drain_emitted_events().is_err_and(unsupported));

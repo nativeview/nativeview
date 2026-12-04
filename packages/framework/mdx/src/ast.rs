@@ -1,4 +1,4 @@
-//! Core AST, frontmatter, and compiled-site types for `nve-mdx`.
+//! Core AST, frontmatter, and compiled-site types for `nativeview-mdx`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -186,7 +186,7 @@ impl CalloutKind {
     }
 }
 
-pub use nve_island::IslandTrigger;
+pub use nativeview_island::IslandTrigger;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabItem {

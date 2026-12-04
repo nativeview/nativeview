@@ -1,8 +1,8 @@
-//! File Picker & Standard Paths capability (`NVE_MOD_FILESYSTEM_SERVICE_ID`) backed by
+//! File Picker & Standard Paths capability (`NV_MOD_FILESYSTEM_SERVICE_ID`) backed by
 //! `src/spec.rs`.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
-//! (`SLOT_FILESYSTEM`), wire-free Direct-First C-ABI ops ([`NveModFilesystemHostOps`] /
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
+//! (`SLOT_FILESYSTEM`), wire-free Direct-First C-ABI ops ([`NvModFilesystemHostOps`] /
 //! [`DirectFilesystemClient`]), deterministic [`MemoryFilesystem`], and opt-in OS `NativeFilesystem`
 //! (behind feature `native`).
 
@@ -17,18 +17,18 @@ use std::sync::{Arc, Mutex};
 
 pub use spec::{
     box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
-    FilesystemAsyncBackend, NveModFilesystemHostOps, SaveFileOptions, StandardPathKind,
-    NVE_MOD_FILESYSTEM_SCHEMA_HASH, NVE_MOD_FILESYSTEM_SERVICE_ID,
+    FilesystemAsyncBackend, NvModFilesystemHostOps, SaveFileOptions, StandardPathKind,
+    NV_MOD_FILESYSTEM_SCHEMA_HASH, NV_MOD_FILESYSTEM_SERVICE_ID,
 };
-use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_FILESYSTEM};
+use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_FILESYSTEM};
 
 #[cfg(feature = "native")]
 pub use native::{native_standard_path, NativeFilesystem};
 
-pub const METHOD_STANDARD_PATH: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
-pub const METHOD_PICK_FILES: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_PICK_FILES;
-pub const METHOD_SAVE_FILE: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_SAVE_FILE;
+pub const METHOD_STANDARD_PATH: u32 = spec::NV_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
+pub const METHOD_PICK_FILES: u32 = spec::NV_MOD_FILESYSTEM_METHOD_PICK_FILES;
+pub const METHOD_SAVE_FILE: u32 = spec::NV_MOD_FILESYSTEM_METHOD_SAVE_FILE;
 
 impl FileFilter {
     pub fn new(
@@ -57,8 +57,8 @@ struct OwnedBackendAdapter<B: FilesystemBackend + ?Sized>(Arc<B>);
 
 impl<B: FilesystemBackend + ?Sized> spec::FilesystemBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
-        self.0.standard_path(kind).map_err(NveModStatus::from)
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
+        self.0.standard_path(kind).map_err(NvModStatus::from)
     }
 }
 
@@ -67,9 +67,9 @@ impl<B: FilesystemBackend + ?Sized> spec::FilesystemAsyncBackend for OwnedBacken
     fn pick_files(
         &self,
         opts: FilePickerOptions,
-        on_done: Box<dyn FnOnce(Result<Vec<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.pick_files(&opts).map_err(NveModStatus::from));
+        on_done(self.0.pick_files(&opts).map_err(NvModStatus::from));
         None
     }
 
@@ -77,18 +77,18 @@ impl<B: FilesystemBackend + ?Sized> spec::FilesystemAsyncBackend for OwnedBacken
     fn save_file(
         &self,
         opts: SaveFileOptions,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.save_file(&opts).map_err(NveModStatus::from));
+        on_done(self.0.save_file(&opts).map_err(NvModStatus::from));
         None
     }
 }
 
-/// Boxes any [`FilesystemBackend`] into a Direct-First C-ABI [`NveModFilesystemHostOps`] table
+/// Boxes any [`FilesystemBackend`] into a Direct-First C-ABI [`NvModFilesystemHostOps`] table
 /// (`pick_files` and `save_file` complete inline via `on_done` with zero thread spawn).
 pub fn box_filesystem_backend_host_ops<B: FilesystemBackend + ?Sized + 'static>(
     backend: Arc<B>,
-) -> OwnedHostOps<NveModFilesystemHostOps> {
+) -> OwnedHostOps<NvModFilesystemHostOps> {
     box_filesystem_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 

@@ -1,11 +1,11 @@
 #pragma once
 
-#include "NveWinHost.hpp"
+#include "NvWinHost.hpp"
 
-#include <nve/host/nve2_writer.hpp>
-#include <nve/host/testing/scratch_dir.hpp>
-#include <nve/host/testing/scripted_app.hpp>
-#include <nve/text_input/text_input_hints.hpp>
+#include <nv/host/nv02_writer.hpp>
+#include <nv/host/testing/scratch_dir.hpp>
+#include <nv/host/testing/scripted_app.hpp>
+#include <nv/text_input/text_input_hints.hpp>
 
 #include <cmath>
 #include <cstdlib>
@@ -18,76 +18,76 @@
 #include <utility>
 #include <vector>
 
-#define NVE_CHECK(expr)                                                                         \
+#define NV_CHECK(expr)                                                                         \
   do {                                                                                          \
     if (!(expr)) {                                                                              \
-      std::cerr << "NVE_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
+      std::cerr << "NV_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
       std::abort();                                                                             \
     }                                                                                           \
   } while (0)
 
-namespace nve::win::test {
+namespace nv::win::test {
 
 using host::testing::ScratchDir;
 using host::testing::ScriptedApp;
 
 inline bool approx(double a, double b, double eps = 1.5) { return std::fabs(a - b) <= eps; }
 
-/// A host surface (the factory only fails without `libnve_runtime` / DirectWrite).
-inline std::unique_ptr<NveWinHost> make_host(WinHostConfig config = {}) {
+/// A host surface (the factory only fails without `libnv_runtime` / DirectWrite).
+inline std::unique_ptr<NvWinHost> make_host(WinHostConfig config = {}) {
   std::string error;
-  std::unique_ptr<NveWinHost> host = NveWinHost::create(config, &error);
+  std::unique_ptr<NvWinHost> host = NvWinHost::create(config, &error);
   if (host == nullptr) {
-    std::cerr << "NveWinHost::create failed: " << error << "\n";
+    std::cerr << "NvWinHost::create failed: " << error << "\n";
     std::abort();
   }
   return host;
 }
 
 /// Renders the `ScriptedApp`'s pending ops and mirrors them into the visual tree.
-inline void flush(NveWinHost& host) {
+inline void flush(NvWinHost& host) {
   (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
   (void)host.pump();
 }
 
 /// Text node helper for scripted scenes.
-inline void text_node(host::Nve2Writer& w, uint32_t id, std::string_view text) {
+inline void text_node(host::Nv02Writer& w, uint32_t id, std::string_view text) {
   w.create(id);
-  (void)w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, text);
+  (void)w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, text);
 }
 
 /// Fixed-size box helper.
-inline void sized(host::Nve2Writer& w, uint32_t id, float width, float height) {
-  w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, host::length_points(width));
-  w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, host::length_points(height));
-  w.set_f32(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
+inline void sized(host::Nv02Writer& w, uint32_t id, float width, float height) {
+  w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, host::length_points(width));
+  w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, host::length_points(height));
+  w.set_f32(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
 }
 
-inline void events(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveInteractionEvent> kinds) {
+inline void events(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvInteractionEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveInteractionEvent k : kinds) mask |= host::event_set_bit(k);
-  (void)w.set_events(id, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, mask);
+  for (const NvInteractionEvent k : kinds) mask |= host::event_set_bit(k);
+  (void)w.set_events(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD, mask);
 }
 
-inline void events(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveTextInputEvent> kinds) {
+inline void events(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvTextInputEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveTextInputEvent k : kinds) mask |= nve::text_input::event_set_bit(k);
-  (void)w.set_events(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_EVENTS_WORD, mask);
+  for (const NvTextInputEvent k : kinds) mask |= nv::text_input::event_set_bit(k);
+  (void)w.set_events(id, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_EVENTS_WORD, mask);
 }
 
-inline void events(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveScrollEvent> kinds) {
+inline void events(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvScrollEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveScrollEvent k : kinds) mask |= host::event_set_bit(k);
-  (void)w.set_events(id, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_EVENTS_WORD, mask);
+  for (const NvScrollEvent k : kinds) mask |= host::event_set_bit(k);
+  (void)w.set_events(id, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, mask);
 }
 
-inline void events(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveLayoutEvent> kinds) {
+inline void events(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvLayoutEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveLayoutEvent k : kinds) mask |= host::event_set_bit(k);
-  (void)w.set_events(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_EVENTS_WORD, mask);
+  for (const NvLayoutEvent k : kinds) mask |= host::event_set_bit(k);
+  (void)w.set_events(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_EVENTS_WORD, mask);
 }
 
-inline const WinNodeVisual& node(const NveWinHost& host, uint32_t id,
+inline const WinNodeVisual& node(const NvWinHost& host, uint32_t id,
                                  std::source_location at = std::source_location::current()) {
   const WinNodeVisual* v = host.visual_tree().find(id);
   if (v == nullptr) {
@@ -97,19 +97,19 @@ inline const WinNodeVisual& node(const NveWinHost& host, uint32_t id,
   return *v;
 }
 
-inline Rect abs_rect(const NveWinHost& host, uint32_t id) {
+inline Rect abs_rect(const NvWinHost& host, uint32_t id) {
   const auto f = host.visual_tree().frame_of(id);
-  NVE_CHECK(f.has_value());
+  NV_CHECK(f.has_value());
   return f->rect;
 }
 
-inline std::pair<float, float> center(const NveWinHost& host, uint32_t id) {
+inline std::pair<float, float> center(const NvWinHost& host, uint32_t id) {
   const Rect r = abs_rect(host, id);
   return {r.x + r.width * 0.5f, r.y + r.height * 0.5f};
 }
 
 /// Node ids in paint order.
-inline std::vector<uint32_t> paint_order(const NveWinHost& host) {
+inline std::vector<uint32_t> paint_order(const NvWinHost& host) {
   struct Order {
     std::vector<uint32_t> ids;
     bool enter(const WinNodeVisual& n, const PaintFrame&) {
@@ -122,4 +122,4 @@ inline std::vector<uint32_t> paint_order(const NveWinHost& host) {
   return order.ids;
 }
 
-}  // namespace nve::win::test
+}  // namespace nv::win::test

@@ -1,13 +1,13 @@
-//! Block-level `nve-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables, blockquotes, rules).
+//! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables, blockquotes, rules).
 
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_mdx::{Block, ListItem, TableAlign};
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::{Block, ListItem, TableAlign};
 
 use crate::render::code_block::CodeBlockView;
 use crate::render::components::ComponentBlockView;
 use crate::render::directives::DirectiveBlockView;
-use nve_ui::{
+use nativeview_ui::{
     with_subtle_nav_states, Separator, Table, TableAlign as UiTableAlign, TableBody, TableCell,
     TableHead, TableHeaderCell, TableHeaderScope, TableRow,
 };
@@ -21,7 +21,7 @@ use crate::state::{navigate_to_target, use_docs_state};
 pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> Element {
     rsx! {
         view {
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(14.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(14.0),
             for (idx, block) in blocks.into_iter().enumerate() {
                 BlockView {
                     key: "{scope_prefix}-blk-{idx}",
@@ -36,7 +36,7 @@ pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> Element {
 #[component]
 fn BlockView(block: Block, scope_key: String) -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
 
     match block {
         Block::Heading {
@@ -86,16 +86,16 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                     accessibility_label: "{heading_text}",
                     "aria-level": "{level_str}",
                     "id": "{id}",
-                    nve_table: heading_attrs,
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0).padding_y(top_pad),
+                    nv_table: heading_attrs,
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0).padding_y(top_pad),
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .gap(6.0),
                         view {
-                            nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
+                            nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
                             InlinesView {
                                 inlines: content,
                                 font_size: font_size,
@@ -107,13 +107,13 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                                 test_id: "{anchor_tid}",
                                 accessibility_role: "link",
                                 accessibility_label: "Link to {heading_text}",
-                                nve_table: nve_ui::link_href_attr(anchor_href),
-                                nve_style: anchor_style,
+                                nv_table: nativeview_ui::link_href_attr(anchor_href),
+                                nv_style: anchor_style,
                                 onpress: move |_| {
                                     navigate_to_target(state, None, Some(anchor_id.clone()));
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.secondary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.secondary),
                                     "#"
                                 }
                             }
@@ -127,7 +127,7 @@ fn BlockView(block: Block, scope_key: String) -> Element {
         }
         Block::Paragraph { content, .. } => rsx! {
             view {
-                nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0),
+                nv_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0),
                 InlinesView {
                     inlines: content,
                     font_size: theme.typography.docs_body.size as u32,
@@ -170,7 +170,7 @@ fn BlockView(block: Block, scope_key: String) -> Element {
         Block::Blockquote { blocks, .. } => rsx! {
             view {
                 accessibility_role: "blockquote",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .flex_row()
@@ -180,14 +180,14 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                     .bg(theme.surface.base)
                     .border(1.0, theme.border.default),
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_px(3.0)
                         .flex_shrink(0.0)
                         .radius(2.0)
                         .bg(theme.status.info.text),
                 }
                 view {
-                    nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(8.0),
+                    nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(8.0),
                     BlocksView {
                         blocks: blocks,
                         scope_prefix: format!("{scope_key}-bq"),
@@ -216,12 +216,12 @@ fn BlockView(block: Block, scope_key: String) -> Element {
 #[component]
 fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: String) -> Element {
     let _state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
 
     rsx! {
         view {
             accessibility_role: "list",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0).padding_x(4.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0).padding_x(4.0),
             for (idx, item) in items.into_iter().enumerate() {
                 {
                     let marker = match item.checked {
@@ -242,13 +242,13 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
                             key: "{scope_prefix}-li-{idx}",
                             accessibility_role: "listitem",
                             aria_checked: checked_attr,
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_row()
                                 .align_items(FlexAlign::FlexStart)
                                 .gap(10.0),
                             text {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .font_size(theme.typography.body.size)
                                     .font_weight(600)
                                     .line_height_ratio(theme.typography.docs_body.line_height)
@@ -257,7 +257,7 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
                                 "{marker}"
                             }
                             view {
-                                nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(6.0),
+                                nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(6.0),
                                 BlocksView {
                                     blocks: item.blocks,
                                     scope_prefix: format!("{scope_prefix}-li-{idx}"),
@@ -274,12 +274,12 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
 #[component]
 fn TableView(
     alignments: Vec<TableAlign>,
-    headers: Vec<Vec<nve_mdx::Inline>>,
-    rows: Vec<Vec<Vec<nve_mdx::Inline>>>,
+    headers: Vec<Vec<nativeview_mdx::Inline>>,
+    rows: Vec<Vec<Vec<nativeview_mdx::Inline>>>,
     scope_key: String,
 ) -> Element {
     let _state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
 
     let cell_align = |col: usize| -> UiTableAlign {
         match alignments.get(col).copied().unwrap_or(TableAlign::None) {
@@ -362,7 +362,7 @@ fn TableView(
             striped: true,
             row_count: (total_rows > 0).then_some(total_rows as u32),
             col_count: (col_count > 0).then_some(col_count as u32),
-            nve_style: table_style,
+            nv_style: table_style,
             {sections}
         }
     }
@@ -372,14 +372,14 @@ fn TableView(
 mod tests {
     use std::sync::Arc;
 
-    use nve_backend_headless::HeadlessBackend;
-    use nve_backend_web::WebBackend;
-    use nve_tables::tables::{DebugId, Layout};
-    use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
-    use nve_store::{Length, NodeId};
-    use nve_abi::{FrameId, SurfaceId};
-    use nve_web_html_web::register_web_html_systems;
-    use nve_mdx::{CompileOptions, SiteSource, compile_site_with_validation};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_tables::tables::{DebugId, Layout};
+    use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
+    use nativeview_store::{Length, NodeId};
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_web_html_web::register_web_html_systems;
+    use nativeview_mdx::{CompileOptions, SiteSource, compile_site_with_validation};
 
     use crate::{
         DocsHostServices, DocsSiteConfig, DocsViewport, PlaygroundRegistry,
@@ -489,10 +489,10 @@ description: "Table column alignment verification."
                 }
             }
 
-            // 2. Verify WebBackend + nve-web-html-web emits semantic table tags, overflow-x wrapper, and cell wrapping.
+            // 2. Verify WebBackend + nativeview-web-html-web emits semantic table tags, overflow-x wrapper, and cell wrapping.
             let mut web = WebBackend::new();
             register_web_html_systems(web.table_registry_mut());
-            nve_accessibility_web::install_accessibility_web(&mut web);
+            nativeview_accessibility_web::install_accessibility_web(&mut web);
             web.commit(surface.store(), surface.last_changes())
                 .expect("web commit");
             let ssr = web.render_ssr(surface.store());
@@ -528,8 +528,8 @@ description: "Table column alignment verification."
 
     #[test]
     fn table_view_handles_headerless_and_jagged_rows_without_placeholders() {
-        use nve_mdx::{Block, Inline};
-        use nve_accessibility::TableSemantics;
+        use nativeview_mdx::{Block, Inline};
+        use nativeview_accessibility::TableSemantics;
 
         let mut src = SiteSource::new();
         src.insert("_meta.toml", "index = \"Headerless\"\n");

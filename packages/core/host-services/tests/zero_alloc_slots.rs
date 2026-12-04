@@ -1,16 +1,16 @@
 //! Per-thread `CountingAlloc` zero-allocation guards for lock-free [`ServiceSlots`] +
-//! [`ServiceHandle`] and [`nve_codec::ByteTransport`] + [`nve_codec::with_stack_writer`],
+//! [`ServiceHandle`] and [`nativeview_codec::ByteTransport`] + [`nativeview_codec::with_stack_writer`],
 //! plus snapshot isolation, refcount/drop accounting, and concurrency tests.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder, NveHostStatus};
-use nve_codec::{
+use nativeview_abi::{NvBufferSlice, NvHostCallbacks, NvHostEventBatchBuilder, NvHostStatus};
+use nativeview_codec::{
     call_sync_decode, try_with_stack_writer, with_stack_writer, ByteReader, ByteTransport,
     TransportDoneFn, TransportError,
 };
-use nve_host_services::{
+use nativeview_host_services::{
     CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceHandler,
     HostServiceProvider, HostServiceRegistry, ResponseBuf, ServiceError, ServiceHandle,
     ServiceSlot, ServiceSlotId, ServiceSlots, SLOT_CLIPBOARD, SLOT_FILESYSTEM, SLOT_HAPTICS,
@@ -19,8 +19,8 @@ use nve_host_services::{
 
 const TEST_SERVICE: u32 = 0x1001;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 trait TestBackend: Send + Sync {
     fn compute(&self, x: u64) -> u64;
@@ -297,7 +297,7 @@ fn ffi_host_services_pending_cancel_unbind_errors_single_shot_and_zero_leak() {
         _service_id: u32,
         _method_id: u32,
         _request_id: u64,
-        _request: NveBufferSlice,
+        _request: NvBufferSlice,
         out_buf: *mut u8,
         out_cap: usize,
         out_len: *mut usize,
@@ -309,9 +309,9 @@ fn ffi_host_services_pending_cancel_unbind_errors_single_shot_and_zero_leak() {
                 *out_len = 4;
             }
         }
-        NveHostStatus::Ok.as_i32()
+        NvHostStatus::Ok.as_i32()
     }
-    let raw_ok_ffi = FfiHostServices::with_callbacks(NveHostCallbacks {
+    let raw_ok_ffi = FfiHostServices::with_callbacks(NvHostCallbacks {
         host_ctx: core::ptr::null_mut(),
         invoke: Some(always_ok_invoke),
         channel_publish: None,
@@ -348,7 +348,7 @@ fn ffi_host_services_pending_cancel_unbind_errors_single_shot_and_zero_leak() {
     let req1 = handler.pending_ids.lock().unwrap().pop().expect("req1");
     assert_eq!(pending_id1, req1);
     assert_eq!(ffi.pending_request_count(), 1);
-    ffi.resolve_async_response(req1, NveHostStatus::Ok, b"async-resolved".to_vec());
+    ffi.resolve_async_response(req1, NvHostStatus::Ok, b"async-resolved".to_vec());
     assert_eq!(rx1.recv().unwrap(), Ok(b"async-resolved".to_vec()));
     assert_eq!(ffi.total_request_slot_count(), 0);
 
@@ -360,9 +360,9 @@ fn ffi_host_services_pending_cancel_unbind_errors_single_shot_and_zero_leak() {
     .unwrap()
     .expect("pending request id");
     let req2 = handler.pending_ids.lock().unwrap().pop().expect("req2");
-    let mut batch = NveHostEventBatchBuilder::new();
+    let mut batch = NvHostEventBatchBuilder::new();
     batch
-        .push_response(TEST_SERVICE, 1, req2, NveHostStatus::Ok, b"batch-resolved")
+        .push_response(TEST_SERVICE, 1, req2, NvHostStatus::Ok, b"batch-resolved")
         .unwrap();
     let stats = ffi.ingest_batch(batch.as_bytes()).unwrap();
     assert_eq!(stats.responses, 1);
@@ -530,6 +530,6 @@ fn service_slots_snapshot_overrides_type_mismatch_drop_accounting_and_threads() 
     let s1 = ServiceSlotId::alloc_user_slot().expect("user slot 1");
     let s2 = ServiceSlotId::alloc_user_slot().expect("user slot 2");
     assert_ne!(s1, s2);
-    assert!(s1.raw() >= nve_host_services::SLOT_USER_BASE);
-    assert!(ServiceSlotId::try_new(nve_host_services::MAX_SERVICE_SLOTS as u16).is_none());
+    assert!(s1.raw() >= nativeview_host_services::SLOT_USER_BASE);
+    assert!(ServiceSlotId::try_new(nativeview_host_services::MAX_SERVICE_SLOTS as u16).is_none());
 }

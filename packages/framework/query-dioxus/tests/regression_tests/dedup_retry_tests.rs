@@ -7,13 +7,13 @@ use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 use crate::{pump_settled, render_once, GetItem, NoopFlagWaker, RegTransport};
 

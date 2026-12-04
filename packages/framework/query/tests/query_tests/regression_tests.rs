@@ -1,4 +1,4 @@
-//! Targeted regression tests promoted from 4-lens dual review of `nve-query`.
+//! Targeted regression tests promoted from 4-lens dual review of `nativeview-query`.
 
 use core::future::Future;
 use core::pin::Pin;
@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
-use nve_rpc::{
+use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
+use nativeview_rpc::{
     BoxFuture, CallReply, CborCodec, Procedure, RawCall, RawReply, ReplyKind, RpcCodec, Tag64,
     Transport, TransportError,
 };
@@ -516,7 +516,7 @@ fn cancelled_leader_takeover_works_on_stale_data_and_prior_error() {
     let (bad_ticket, _) = client.begin_fetch_for::<GetItem>(h_err).unwrap();
     assert!(client.complete_fetch::<GetItem>(
         bad_ticket,
-        Err(nve_rpc::RpcError::Transport(TransportError::network("old failure"))),
+        Err(nativeview_rpc::RpcError::Transport(TransportError::network("old failure"))),
     ));
     assert!(client.read::<GetItem>(h_err).error.is_some());
 

@@ -9,12 +9,12 @@
 //! 7. Scroll chaining inside a scrollable open overlay stops at the overlay root (never chains into
 //!    a background DOM scroll container) and modal overlays block stale latched background scroll.
 
-use nve_engine::Viewport;
-use nve_layout::{
+use nativeview_engine::Viewport;
+use nativeview_layout::{
     LaidOutScene, ScrollInputKind, ScrollTouchPhase, SizeConstraints, TaffyStoreLayout,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
     Display, FlexDirection, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, Position, Scroll, Transform, Visual,
 };

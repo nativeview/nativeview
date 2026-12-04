@@ -1,7 +1,7 @@
 /**
  * Zero-dependency Headless Chrome CDP + process harness for `examples/fullstack-issues/e2e`:
  * Chrome discovery/launch, a minimal CDP client, the CORS/FetchTransport probe server, and the
- * issues server launcher (`NVE_ISSUES_TEST_HOOKS=1`).
+ * issues server launcher (`NV_ISSUES_TEST_HOOKS=1`).
  */
 
 import http from "node:http";
@@ -53,7 +53,7 @@ export function parseArgs(argv) {
 
 export function findChromeBinary() {
   const candidates = [
-    process.env.NVE_CHROME_BIN,
+    process.env.NV_CHROME_BIN,
     process.env.CHROME_BIN,
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -70,7 +70,7 @@ export function findChromeBinary() {
     const r = spawnSync("which", [cmd], { encoding: "utf8" });
     if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
   }
-  throw new Error("Chrome/Chromium binary not found. Set NVE_CHROME_BIN.");
+  throw new Error("Chrome/Chromium binary not found. Set NV_CHROME_BIN.");
 }
 
 export function runChecked(cmd, args, cwd = REPO_ROOT, extraEnv = null) {
@@ -89,8 +89,8 @@ export function startProbeServer(issuesPkgDir) {
   const corsHeaders = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "content-type, authorization, x-nve-csrf",
-    "Access-Control-Expose-Headers": "nve-error-kind, nve-invalidate",
+    "Access-Control-Allow-Headers": "content-type, authorization, x-nv-csrf",
+    "Access-Control-Expose-Headers": "nv-error-kind, nv-invalidate",
   };
   const MIME = {
     ".html": "text/html; charset=utf-8",
@@ -131,11 +131,11 @@ export function startProbeServer(issuesPkgDir) {
       }
 
       if (p === "/probe/rpc/probe.v1.Test/Ok") {
-        // Return valid CBOR u64(42) = 0x18 0x2a + Nve-Invalidate tag.
+        // Return valid CBOR u64(42) = 0x18 0x2a + Nv-Invalidate tag.
         res.writeHead(200, {
           ...corsHeaders,
           "Content-Type": "application/cbor",
-          "Nve-Invalidate": "0000000000000007,000000000000002a",
+          "Nv-Invalidate": "0000000000000007,000000000000002a",
         });
         res.end(Buffer.from([0x18, 0x2a]));
         return;
@@ -213,12 +213,12 @@ export function startIssuesServer(binPath, wasmDir, corsOrigin) {
   return new Promise((resolve, reject) => {
     const env = {
       ...process.env,
-      NVE_ISSUES_BIND: "127.0.0.1:0",
-      NVE_ISSUES_WASM_DIR: wasmDir,
-      NVE_ISSUES_TEST_HOOKS: "1",
+      NV_ISSUES_BIND: "127.0.0.1:0",
+      NV_ISSUES_WASM_DIR: wasmDir,
+      NV_ISSUES_TEST_HOOKS: "1",
     };
     if (corsOrigin) {
-      env.NVE_ISSUES_CORS_ORIGIN = corsOrigin;
+      env.NV_ISSUES_CORS_ORIGIN = corsOrigin;
     }
     const proc = spawn(binPath, [], {
       cwd: REPO_ROOT,
@@ -260,7 +260,7 @@ export function startIssuesServer(binPath, wasmDir, corsOrigin) {
 
 export function launchHeadlessChrome(chromeBin) {
   return new Promise((resolve, reject) => {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nve-issues-e2e-chrome-"));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-issues-e2e-chrome-"));
     const proc = spawn(
       chromeBin,
       [
@@ -407,7 +407,7 @@ export async function openTab(debugPort) {
   return cdp;
 }
 
-const CSP_BINDING = "__nveReportCspViolation";
+const CSP_BINDING = "__nvReportCspViolation";
 
 /**
  * Records CSP violations through three independent channels, so a silent regression in one

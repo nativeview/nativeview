@@ -1,19 +1,19 @@
 //! Heap-pinned, `Send + Sync` owned widget frame snapshot ([`OwnedWidgetFrame`]) produced by
 //! `WidgetLocalWorker`.
 //!
-//! Every raw pointer inside [`NveSceneView`], `NveTableView`, and `NveSceneFact` points strictly
+//! Every raw pointer inside [`NvSceneView`], `NvTableView`, and `NvSceneFact` points strictly
 //! into heap allocations owned via [`RawSlab`] / [`RawBox`] (`Box::into_raw` once after
 //! initialization, freed via `Box::from_raw` in `Drop` — zero `Box` `Unique` move-retag UB and
 //! zero intra-array `&mut` invalidation UB under Stacked/Tree Borrows).
 
-use nve_abi::table::{NveTableView, NVE_ROW_INDEX_PAGE_LEN};
-use nve_abi::{
-    ByteLen, NodeId as AbiNodeId, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView,
-    SceneFact, SceneFactShape, NVE_RUNTIME_SCHEMA_HASH,
+use nativeview_abi::table::{NvTableView, NV_ROW_INDEX_PAGE_LEN};
+use nativeview_abi::{
+    ByteLen, NodeId as AbiNodeId, NvLayoutRect, NvNodeRow, NvSceneFact, NvSceneView,
+    SceneFact, SceneFactShape, NV_RUNTIME_SCHEMA_HASH,
 };
-use nve_codec::ByteReader;
-use nve_store::{NodeStore, ResourceId};
-use nve_widgets::{WidgetError, WidgetScenePublisher};
+use nativeview_codec::ByteReader;
+use nativeview_store::{NodeStore, ResourceId};
+use nativeview_widgets::{WidgetError, WidgetScenePublisher};
 
 const FACTS: usize = SceneFact::ALL.len();
 
@@ -102,20 +102,20 @@ struct OwnedResourceEntry {
 
 struct OwnedWidgetFrameInner {
     // Declared FIRST so `view` drops before any raw heap slab it references.
-    view: NveSceneView,
-    _rows: RawSlab<NveNodeRow>,
-    _rects: RawSlab<NveLayoutRect>,
+    view: NvSceneView,
+    _rows: RawSlab<NvNodeRow>,
+    _rects: RawSlab<NvLayoutRect>,
     _text_slab: RawSlab<u8>,
     _children_slab: RawSlab<u32>,
-    _tables: RawSlab<NveTableView>,
+    _tables: RawSlab<NvTableView>,
     _table_slabs: Box<[OwnedTableSlabs]>,
-    _facts: RawBox<[NveSceneFact; FACTS]>,
+    _facts: RawBox<[NvSceneFact; FACTS]>,
     _fact_buffers: OwnedFactBuffers,
     /// Sorted by `id` for O(log R) lookup via [`OwnedWidgetFrame::resource_payload`].
     resources: Box<[OwnedResourceEntry]>,
 }
 
-/// Heap-pinned, immutable, `Send + Sync` snapshot of a published widget `NveSceneView` and its
+/// Heap-pinned, immutable, `Send + Sync` snapshot of a published widget `NvSceneView` and its
 /// referenced resources (including transitive child resources).
 ///
 /// Safe to send across threads from [`crate::WidgetLocalWorker`] without referencing the worker's
@@ -147,17 +147,17 @@ impl OwnedWidgetFrame {
     /// referenced by live nodes in `store`.
     ///
     /// # Safety
-    /// Every non-null pointer and length in `view`, its `NveTableView` entries, and its
-    /// `NveSceneFact` entries MUST point to valid, properly aligned, live memory corresponding to
+    /// Every non-null pointer and length in `view`, its `NvTableView` entries, and its
+    /// `NvSceneFact` entries MUST point to valid, properly aligned, live memory corresponding to
     /// `store` for the duration of this call.
-    pub unsafe fn snapshot_from(store: &NodeStore, view: &NveSceneView) -> Self {
+    pub unsafe fn snapshot_from(store: &NodeStore, view: &NvSceneView) -> Self {
         let cap = view.node_capacity as usize;
         let rows = copy_raw_slab(view.rows, cap);
         let rects = copy_raw_slab(view.rects, cap);
         let text_slab = copy_raw_slab(view.text_slab, view.text_slab_len as usize);
         let children_slab = copy_raw_slab(view.children_slab, view.children_slab_len as usize);
 
-        let src_tables: &[NveTableView] =
+        let src_tables: &[NvTableView] =
             if view.table_count == 0 || view.tables.is_null() || !view.tables.is_aligned() {
                 &[]
             } else {
@@ -173,10 +173,10 @@ impl OwnedWidgetFrame {
             let owners = copy_raw_slab(t.owners, t.row_count as usize);
             let row_index_dir = copy_raw_slab(t.row_index_dir, t.row_index_dir_len as usize);
             let pages_len = (t.row_index_page_count as usize)
-                .saturating_mul(NVE_ROW_INDEX_PAGE_LEN as usize);
+                .saturating_mul(NV_ROW_INDEX_PAGE_LEN as usize);
             let row_index_pages = copy_raw_slab(t.row_index_pages, pages_len);
 
-            owned_tables.push(NveTableView {
+            owned_tables.push(NvTableView {
                 rows: t_rows.as_ptr(),
                 owners: owners.as_ptr(),
                 dirty_owners: core::ptr::null(),
@@ -202,8 +202,8 @@ impl OwnedWidgetFrame {
         let (facts, fact_buffers) = unsafe { copy_scene_facts(view) };
         let resources = snapshot_live_resources(store);
 
-        let owned_view = NveSceneView {
-            schema_hash: NVE_RUNTIME_SCHEMA_HASH,
+        let owned_view = NvSceneView {
+            schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: view.frame_id,
             node_capacity: rows.len() as u32,
             dirty_count: 0,
@@ -234,7 +234,7 @@ impl OwnedWidgetFrame {
             paragraph_runs: core::ptr::null(),
             paragraph_text: core::ptr::null(),
             overlays: core::ptr::null(),
-            facts: facts.as_ptr().cast::<NveSceneFact>(),
+            facts: facts.as_ptr().cast::<NvSceneFact>(),
             fact_count: FACTS as u32,
         };
 
@@ -254,9 +254,9 @@ impl OwnedWidgetFrame {
         }
     }
 
-    /// Borrows the heap-pinned [`NveSceneView`] ready for any language's `SceneReader::open()`.
+    /// Borrows the heap-pinned [`NvSceneView`] ready for any language's `SceneReader::open()`.
     #[inline]
-    pub fn scene_view(&self) -> &NveSceneView {
+    pub fn scene_view(&self) -> &NvSceneView {
         &self.inner.view
     }
 
@@ -307,11 +307,11 @@ fn copy_raw_slab<T: Copy>(ptr: *const T, len: usize) -> RawSlab<T> {
     RawSlab::from_boxed(slice.into())
 }
 
-unsafe fn copy_scene_facts(view: &NveSceneView) -> (RawBox<[NveSceneFact; FACTS]>, OwnedFactBuffers) {
+unsafe fn copy_scene_facts(view: &NvSceneView) -> (RawBox<[NvSceneFact; FACTS]>, OwnedFactBuffers) {
     let mut scalar_vals = Box::new([0u32; FACTS]);
     let mut per_node_bytes: Vec<RawSlab<u8>> = Vec::with_capacity(FACTS);
 
-    let src_facts: &[NveSceneFact] =
+    let src_facts: &[NvSceneFact] =
         if view.fact_count == 0 || view.facts.is_null() || !view.facts.is_aligned() {
             &[]
         } else {
@@ -338,9 +338,9 @@ unsafe fn copy_scene_facts(view: &NveSceneView) -> (RawBox<[NveSceneFact; FACTS]
 
     let scalars = RawBox::from_box(scalar_vals);
     let scalars_base = scalars.as_ptr().cast::<u32>();
-    let mut facts = Box::new([NveSceneFact::default(); FACTS]);
+    let mut facts = Box::new([NvSceneFact::default(); FACTS]);
 
-    // Pass 2: assemble `NveSceneFact` descriptors pointing strictly into finalized raw buffers.
+    // Pass 2: assemble `NvSceneFact` descriptors pointing strictly into finalized raw buffers.
     for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
         match fact.shape() {
             SceneFactShape::Scalar => {
@@ -386,7 +386,7 @@ fn snapshot_live_resources(store: &NodeStore) -> Box<[OwnedResourceEntry]> {
         if !row.is_live() {
             continue;
         }
-        let node = nve_store::NodeId::new(idx as u32, row.generation);
+        let node = nativeview_store::NodeId::new(idx as u32, row.generation);
         for slot in store.table_slots() {
             if !store.has_slot(node, slot) {
                 continue;

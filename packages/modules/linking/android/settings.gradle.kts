@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-linking-android"
+rootProject.name = "nativeview-linking-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

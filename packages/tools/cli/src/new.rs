@@ -1,10 +1,10 @@
-//! `nve new module <cap>` / `nve new scene-fact <name>`: scaffolds through `nve-scaffold`.
+//! `nv new module <cap>` / `nv new scene-fact <name>`: scaffolds through `nativeview-scaffold`.
 
 use std::path::PathBuf;
 use std::process::exit;
 
 use clap::{Subcommand, ValueEnum};
-use nve_scaffold::{FactShape, Leaf, ModuleRequest, PlannedFile, SceneFactRequest};
+use nativeview_scaffold::{FactShape, Leaf, ModuleRequest, PlannedFile, SceneFactRequest};
 
 #[derive(Subcommand)]
 pub(crate) enum NewAction {
@@ -24,7 +24,7 @@ pub(crate) enum NewAction {
         #[arg(long)]
         spec: Option<SpecKind>,
         /// Mark the module as a realizing component plugin (`realization_priority = 100` +
-        /// `[package.metadata.nve.component]` catalog metadata).
+        /// `[package.metadata.nativeview.component]` catalog metadata).
         #[arg(long, default_value_t = false)]
         component: bool,
         /// Repository root to scaffold into.
@@ -33,7 +33,7 @@ pub(crate) enum NewAction {
     },
     /// Declare a scene fact ([INV:scene-facts-registered]): a `scene_facts!` registry entry, its
     /// arm in the runtime publisher's `source` match and a derivation stub on `LaidOutScene`; host
-    /// accessors come from `nve codegen abi`.
+    /// accessors come from `nv codegen abi`.
     SceneFact {
         /// Snake-case fact name (`focus_root`).
         name: String,
@@ -71,17 +71,17 @@ fn report(files: &[PlannedFile]) {
 }
 
 fn new_scene_fact(request: SceneFactRequest, root: PathBuf) {
-    let plan = nve_scaffold::plan_scene_fact(&root, &request).unwrap_or_else(|e| {
-        eprintln!("nve new scene-fact: {e}");
+    let plan = nativeview_scaffold::plan_scene_fact(&root, &request).unwrap_or_else(|e| {
+        eprintln!("nv new scene-fact: {e}");
         exit(2);
     });
     if let Err(e) = plan.write(&root) {
-        eprintln!("nve new scene-fact: write failed: {e}");
+        eprintln!("nv new scene-fact: write failed: {e}");
         exit(1);
     }
     report(&plan.files);
     println!("\nnext: derive `LaidOutScene::{}` in packages/core/layout/src/scene/fact_{}.rs", request.name, request.name);
-    println!("      cargo run -p nve-cli -- codegen abi   # accessors in every host SceneReader");
+    println!("      cargo run -p nativeview-cli -- codegen abi   # accessors in every host SceneReader");
 }
 
 fn new_module(
@@ -94,21 +94,21 @@ fn new_module(
 ) {
     let request = ModuleRequest::new(&cap, &summary, leaves, matches!(spec, Some(SpecKind::Direct)))
         .with_component(component);
-    let plan = match nve_scaffold::plan_module(&root, &request) {
+    let plan = match nativeview_scaffold::plan_module(&root, &request) {
         Ok(plan) => plan,
         Err(e) => {
-            eprintln!("nve new module: {e}");
+            eprintln!("nv new module: {e}");
             exit(2);
         }
     };
     if let Err(e) = plan.write(&root) {
-        eprintln!("nve new module: write failed: {e}");
+        eprintln!("nv new module: write failed: {e}");
         exit(1);
     }
     report(&plan.files);
     let packages: Vec<String> = plan.crate_names().iter().map(|c| format!("-p {c}")).collect();
     println!("\nnext: cargo test {}", packages.join(" "));
     if request.direct_spec {
-        println!("      cargo run -p nve-cli -- codegen abi   # host bindings of packages/modules/{}/src/spec.rs", plan.name.kebab);
+        println!("      cargo run -p nativeview-cli -- codegen abi   # host bindings of packages/modules/{}/src/spec.rs", plan.name.kebab);
     }
 }

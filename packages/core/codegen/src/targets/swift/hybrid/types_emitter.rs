@@ -1,10 +1,10 @@
-//! Swift hybrid enums, structs (C ABI + `NveBinValue` codecs), module / view protocols, and the
-//! vtable clients over the static `NveHost` / `NveHostAbi` runtime.
+//! Swift hybrid enums, structs (C ABI + `NvBinValue` codecs), module / view protocols, and the
+//! vtable clients over the static `NativeViewHost` / `NativeViewHostAbi` runtime.
 
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::{
-    emit_swift_bin_read, emit_swift_bin_write, emit_swift_nve_value, swift_default_value,
+    emit_swift_bin_read, emit_swift_bin_write, emit_swift_nv_value, swift_default_value,
     swift_type,
 };
 use super::direct::emitter::emit_swift_direct_module;
@@ -67,10 +67,10 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
         // Throws when a `[T]` standing for a spec `[T; N]` holds another count (`.truncated` /
         // `.tooLarge`, like the binary codec). `self.` keeps a field named `self` from meaning
         // the receiver.
-        writeln!(out, "    public func toAbi() throws -> NveHybrid{} {{", s.name);
-        writeln!(out, "        var _nveRaw = NveHybrid{}()", s.name);
+        writeln!(out, "    public func toAbi() throws -> NvHybrid{} {{", s.name);
+        writeln!(out, "        var _nvRaw = NvHybrid{}()", s.name);
         for f in &s.fields {
-            let field = format!("_nveRaw.{}", swift_member(&c_field_ident(&f.name)));
+            let field = format!("_nvRaw.{}", swift_member(&c_field_ident(&f.name)));
             let fname = swift_ident(&f.name);
             match &f.ty {
                 HybridType::Enum(_) => writeln!(out, "        {field} = self.{fname}.rawValue"),
@@ -81,13 +81,13 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
                 _ => writeln!(out, "        {field} = self.{fname}"),
             }
         }
-        writeln!(out, "        return _nveRaw");
+        writeln!(out, "        return _nvRaw");
         writeln!(out, "    }}");
         writeln!(out);
 
         writeln!(
             out,
-            "    public static func fromAbi(_ raw: NveHybrid{}) throws -> {} {{",
+            "    public static func fromAbi(_ raw: NvHybrid{}) throws -> {} {{",
             s.name, s.name
         );
         write!(out, "        {}(", s.name);
@@ -119,17 +119,17 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
         writeln!(out, "    }}");
     }
 
-    // `NveBinValue` map codec (field names reach the codec only through `self.` / `_nveOut.`).
+    // `NvBinValue` map codec (field names reach the codec only through `self.` / `_nvOut.`).
     writeln!(out);
     writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");
-    writeln!(out, "        let _nveMap = w.beginMap({})", s.fields.len());
+    writeln!(out, "        let _nvMap = w.beginMap({})", s.fields.len());
     for f in &s.fields {
         let fname = swift_ident(&f.name);
         let key_lit = escape_c_like_string(&f.name);
         writeln!(out, "        try w.writeMapKey(\"{key_lit}\")");
         emit_swift_bin_write(out, "        ", "w", &format!("self.{fname}"), &f.ty, 0);
     }
-    writeln!(out, "        try w.end(_nveMap)");
+    writeln!(out, "        try w.end(_nvMap)");
     writeln!(out, "    }}");
     writeln!(out);
 
@@ -139,21 +139,21 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
         s.name
     );
     // Open the map first: malformed input throws before any default (e.g. `[T; N]`) is built.
-    writeln!(out, "        let _nveCount = try r.beginMap()");
-    writeln!(out, "        var _nveOut = {}()", s.name);
-    writeln!(out, "        for _ in 0..<_nveCount {{");
+    writeln!(out, "        let _nvCount = try r.beginMap()");
+    writeln!(out, "        var _nvOut = {}()", s.name);
+    writeln!(out, "        for _ in 0..<_nvCount {{");
     writeln!(out, "            switch try r.readMapKey() {{");
     for f in &s.fields {
         let fname = swift_ident(&f.name);
         let key_lit = escape_c_like_string(&f.name);
         writeln!(out, "            case \"{key_lit}\":");
-        emit_swift_bin_read(out, "                ", "r", &format!("_nveOut.{fname}"), &f.ty, 0);
+        emit_swift_bin_read(out, "                ", "r", &format!("_nvOut.{fname}"), &f.ty, 0);
     }
     writeln!(out, "            default:");
     writeln!(out, "                try r.skipValue()");
     writeln!(out, "            }}");
     writeln!(out, "        }}");
-    writeln!(out, "        return _nveOut");
+    writeln!(out, "        return _nvOut");
     writeln!(out, "    }}");
     if spec_has_direct_modules(spec) {
         emit_swift_struct_wire_methods(out, s, spec);
@@ -167,17 +167,17 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
 fn swift_c_fixed_layout(ty: &HybridType) -> (&HybridType, String, Vec<usize>) {
     let (dims, elem) = ty.fixed_array_dims();
     let c_ty = match elem {
-        HybridType::Enum(name) | HybridType::Struct(name) => format!("NveHybrid{name}"),
+        HybridType::Enum(name) | HybridType::Struct(name) => format!("NvHybrid{name}"),
         other => swift_type(other),
     };
     (elem, c_ty, dims)
 }
 
-/// The flat C index of `_nveI0.._nveI{k}` in an array of `dims` (row-major).
+/// The flat C index of `_nvI0.._nvI{k}` in an array of `dims` (row-major).
 fn swift_flat_index(dims: &[usize]) -> String {
-    let mut flat = "_nveI0".to_string();
+    let mut flat = "_nvI0".to_string();
     for (k, len) in dims.iter().enumerate().skip(1) {
-        flat = format!("({flat} * {len} + _nveI{k})");
+        flat = format!("({flat} * {len} + _nvI{k})");
     }
     flat
 }
@@ -186,13 +186,13 @@ fn swift_flat_index(dims: &[usize]) -> String {
 /// every level holds exactly its spec length.
 fn emit_swift_fixed_to_abi(out: &mut CodeWriter, dst: &str, src: &str, ty: &HybridType) {
     let (elem, c_ty, dims) = swift_c_fixed_layout(ty);
-    writeln!(out, "        try withUnsafeMutableBytes(of: &{dst}) {{ _nveBuf in");
+    writeln!(out, "        try withUnsafeMutableBytes(of: &{dst}) {{ _nvBuf in");
     let mut indent = "            ".to_string();
     let mut value = src.to_string();
     for (k, len) in dims.iter().enumerate() {
         writeln!(out, "{indent}try BinError.requireCount({value}.count, exactly: {len})");
-        writeln!(out, "{indent}for _nveI{k} in 0..<{len} {{");
-        value = format!("{value}[_nveI{k}]");
+        writeln!(out, "{indent}for _nvI{k} in 0..<{len} {{");
+        value = format!("{value}[_nvI{k}]");
         indent.push_str("    ");
     }
     let converted = match elem {
@@ -203,7 +203,7 @@ fn emit_swift_fixed_to_abi(out: &mut CodeWriter, dst: &str, src: &str, ty: &Hybr
     let flat = swift_flat_index(&dims);
     writeln!(
         out,
-        "{indent}_nveBuf.storeBytes(of: {converted}, toByteOffset: {flat} * MemoryLayout<{c_ty}>.stride, as: {c_ty}.self)"
+        "{indent}_nvBuf.storeBytes(of: {converted}, toByteOffset: {flat} * MemoryLayout<{c_ty}>.stride, as: {c_ty}.self)"
     );
     for _ in &dims {
         indent.truncate(indent.len() - 4);
@@ -216,7 +216,7 @@ fn emit_swift_fixed_to_abi(out: &mut CodeWriter, dst: &str, src: &str, ty: &Hybr
 fn swift_fixed_from_abi(src: &str, ty: &HybridType) -> String {
     let (elem, c_ty, dims) = swift_c_fixed_layout(ty);
     let load = format!(
-        "_nveBuf.load(fromByteOffset: {} * MemoryLayout<{c_ty}>.stride, as: {c_ty}.self)",
+        "_nvBuf.load(fromByteOffset: {} * MemoryLayout<{c_ty}>.stride, as: {c_ty}.self)",
         swift_flat_index(&dims)
     );
     // Only enum and struct elements validate (`try`); scalars copy as they are.
@@ -226,9 +226,9 @@ fn swift_fixed_from_abi(src: &str, ty: &HybridType) -> String {
         _ => ("", load),
     };
     for (k, len) in dims.iter().enumerate().rev() {
-        body = format!("{try_}(0..<{len}).map {{ _nveI{k} in {body} }}");
+        body = format!("{try_}(0..<{len}).map {{ _nvI{k} in {body} }}");
     }
-    format!("{try_}withUnsafeBytes(of: {src}) {{ _nveBuf in {body} }}")
+    format!("{try_}withUnsafeBytes(of: {src}) {{ _nvBuf in {body} }}")
 }
 
 pub(super) fn emit_swift_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
@@ -321,13 +321,13 @@ pub(super) fn emit_swift_client(
     view: Option<&HybridViewSpec>,
     spec: &HybridFileSpec,
 ) {
-    let vtable = format!("NveHybrid{pascal}VTable");
+    let vtable = format!("NvHybrid{pascal}VTable");
     writeln!(out, "public final class {pascal}HybridClient: Hybrid{pascal}Spec {{");
     writeln!(out, "    public static let interfaceId: UInt32 = 0x{interface_id:08X}");
     writeln!(out, "    public static let schemaHash: UInt64 = 0x{schema_hash:016X}");
     writeln!(out);
     writeln!(out, "    private let vtable: UnsafePointer<{vtable}>");
-    writeln!(out, "    private let handle: NveAppHandle");
+    writeln!(out, "    private let handle: NvAppHandle");
     writeln!(out);
     writeln!(
         out,
@@ -376,52 +376,52 @@ pub(super) fn emit_swift_client(
     }
 
     // Owned buffers the peer returns: copied out, then released through its own allocator.
-    writeln!(out, "    private func takeBytes(_ raw: NveHybridOwnedBytes) -> [UInt8] {{");
+    writeln!(out, "    private func takeBytes(_ raw: NvHybridOwnedBytes) -> [UInt8] {{");
     writeln!(out, "        defer {{ self.vtable.pointee.free_bytes?(raw) }}");
     writeln!(out, "        guard let ptr = raw.ptr, raw.len > 0 else {{ return [] }}");
     writeln!(out, "        return Array(UnsafeBufferPointer(start: ptr, count: Int(raw.len)))");
     writeln!(out, "    }}");
     writeln!(out);
-    writeln!(out, "    private func takeString(_ raw: NveHybridOwnedBytes) -> String {{");
+    writeln!(out, "    private func takeString(_ raw: NvHybridOwnedBytes) -> String {{");
     writeln!(out, "        String(decoding: self.takeBytes(raw), as: UTF8.self)");
     writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);
 }
 
-/// `setProps`: every prop becomes one `NveMapEntry` whose `NveValue` lives in an `NveValueTree`
+/// `setProps`: every prop becomes one `NvMapEntry` whose `NvValue` lives in an `NvValueTree`
 /// kept alive across `set_props_direct` (keys are borrowed `StaticString`s).
 fn emit_swift_set_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
     writeln!(out, "    public func setProps(_ props: {pascal}Props) throws {{");
     writeln!(
         out,
-        "        guard let _nveFn = self.vtable.pointee.set_props_direct else {{ throw HybridError.nullFunction(\"set_props_direct\") }}"
+        "        guard let _nvFn = self.vtable.pointee.set_props_direct else {{ throw HybridError.nullFunction(\"set_props_direct\") }}"
     );
-    writeln!(out, "        let _nveTree = NveValueTree()");
+    writeln!(out, "        let _nvTree = NvValueTree()");
     for (idx, p) in v.props.iter().enumerate() {
         let pname = swift_ident(&p.name);
-        emit_swift_nve_value(
+        emit_swift_nv_value(
             out,
             "        ",
-            "_nveTree",
-            &format!("_nveProp{idx}"),
+            "_nvTree",
+            &format!("_nvProp{idx}"),
             &format!("props.{pname}"),
             &p.ty,
         );
     }
-    writeln!(out, "        let _nveEntries: [NveMapEntry] = [");
+    writeln!(out, "        let _nvEntries: [NvMapEntry] = [");
     for (idx, p) in v.props.iter().enumerate() {
         let key_lit = escape_c_like_string(&p.name);
-        writeln!(out, "            _nveTree.entry(\"{key_lit}\", _nveProp{idx}),");
+        writeln!(out, "            _nvTree.entry(\"{key_lit}\", _nvProp{idx}),");
     }
     writeln!(out, "        ]");
-    writeln!(out, "        let _nveStatus = withExtendedLifetime(_nveTree) {{");
+    writeln!(out, "        let _nvStatus = withExtendedLifetime(_nvTree) {{");
     writeln!(
         out,
-        "            _nveEntries.withUnsafeBufferPointer {{ _nveFn(self.handle, $0.baseAddress, UInt32($0.count)) }}"
+        "            _nvEntries.withUnsafeBufferPointer {{ _nvFn(self.handle, $0.baseAddress, UInt32($0.count)) }}"
     );
     writeln!(out, "        }}");
-    writeln!(out, "        try HybridStatus.check(_nveStatus)");
+    writeln!(out, "        try HybridStatus.check(_nvStatus)");
     writeln!(out, "    }}");
     writeln!(out);
 }

@@ -1,6 +1,6 @@
 //! Conformance cases of the top-layer pointer-down and close-key policy
-//! ([INV:top-layer-policy-conformance]). `nve codegen abi` evaluates every case with the reference
-//! ([`top_layer_press`], [`nve_abi::is_close_request_key`]) and emits the inputs plus the computed
+//! ([INV:top-layer-policy-conformance]). `nv codegen abi` evaluates every case with the reference
+//! ([`top_layer_press`], [`nativeview_abi::is_close_request_key`]) and emits the inputs plus the computed
 //! verdicts as `.generated.` vectors that the C++, Swift, Java, Dart and TS host suites run against
 //! their ports. Only the inputs are written here; every expected outcome is computed.
 //!
@@ -23,13 +23,13 @@
 //! └─ 60 second dialog
 //! ```
 
-use nve_abi::ColorRgba;
-use nve_store::NodeId;
-use nve_tables::tables::{OverlayLayer, OverlayPlacement};
+use nativeview_abi::ColorRgba;
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{OverlayLayer, OverlayPlacement};
 
 use super::{PressOutcome, ResolvedOverlay, TopLayerPress, top_layer_press, topmost_modal_index};
 
-/// Keys probed against `nve_abi::is_close_request_key` (exact, case-sensitive W3C `key` values).
+/// Keys probed against `nativeview_abi::is_close_request_key` (exact, case-sensitive W3C `key` values).
 pub const CLOSE_KEY_PROBES: &[&str] = &[
     "Escape", "GoBack", "Esc", "escape", "ESCAPE", "Back", "BrowserBack", "Enter", " Escape", "Escape ", "",
 ];

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_interop::crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::security::validate_record_security;
 use super::{
@@ -231,7 +231,7 @@ impl<P: RoomPolicy> Room<P> {
         session_id: SessionId,
         flags: u16,
         room_epoch: u32,
-        delta: NveCrdtDelta,
+        delta: NvCrdtDelta,
         now_ms: u64,
         mut applied_out: Option<&mut Vec<Bytes>>,
     ) -> Result<(), SyncError> {
@@ -398,7 +398,7 @@ impl<P: RoomPolicy> Room<P> {
                 self.config.room_id,
                 SyncBody::SyncDelta {
                     room_epoch: self.room_epoch,
-                    delta: NveCrdtDelta::new(session_peer, fanout_vv, accepted_records),
+                    delta: NvCrdtDelta::new(session_peer, fanout_vv, accepted_records),
                 },
             );
             let bytes = fanout.encode_bytes()?;
@@ -421,7 +421,7 @@ impl<P: RoomPolicy> Room<P> {
                 self.config.room_id,
                 SyncBody::SyncDelta {
                     room_epoch: self.room_epoch,
-                    delta: NveCrdtDelta::new(
+                    delta: NvCrdtDelta::new(
                         self.doc.local_peer(),
                         override_vv,
                         compensating_records,

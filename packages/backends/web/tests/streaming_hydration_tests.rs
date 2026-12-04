@@ -11,14 +11,14 @@
 
 mod support;
 
-use nve_abi::{EventBatchBuf, InteractionEvent};
-use nve_backend_web::{
+use nativeview_abi::{EventBatchBuf, InteractionEvent};
+use nativeview_backend_web::{
     CapturedPreHydrationEvent, PendingStreamSlot, StreamSlotState, StreamingDocumentOptions, StreamingSsrSession,
     WebBackend,
 };
-use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
-use nve_engine::StoreBackend;
-use nve_store::{NodeId, NodeStore, Transaction};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{NodeId, NodeStore, Transaction};
 
 use support::*;
 
@@ -57,26 +57,26 @@ fn streaming_shell_delta_css_dedup_and_shifted_id_post_and_mid_stream_hydration(
     assert_eq!(server.stream_slot_state(&store, nid(3), "slot1"), StreamSlotState::Pending);
     assert_eq!(server.stream_slot_state(&store, nid(6), "slot2"), StreamSlotState::Pending);
     assert_eq!(server.stream_slot_state(&store, nid(999), "slot1"), StreamSlotState::Unmounted);
-    // Shell keeps `<div data-nve-id="4" ... data-nve-stream-slot="slot1">` INSIDE `<slot>`.
+    // Shell keeps `<div data-nv-id="4" ... data-nv-stream-slot="slot1">` INSIDE `<slot>`.
     assert!(
         shell_out
             .ssr
             .html
-            .contains("<slot name=\"nve-slot-slot1\"><div data-nve-id=\"4\"")
+            .contains("<slot name=\"nv-slot-slot1\"><div data-nv-id=\"4\"")
     );
     assert!(
         shell_out
             .ssr
             .html
-            .contains("<slot name=\"nve-slot-slot2\"><div data-nve-id=\"7\"")
+            .contains("<slot name=\"nv-slot-slot2\"><div data-nv-id=\"7\"")
     );
     assert!(
         shell_out
             .ssr
             .html
-            .contains("data-nve-stream-slot=\"slot1\"")
+            .contains("data-nv-stream-slot=\"slot1\"")
     );
-    assert!(shell_out.ssr.html.contains("data-nve-suspense=\"slot2\""));
+    assert!(shell_out.ssr.html.contains("data-nv-suspense=\"slot2\""));
     assert_eq!(shell_out.ssr.html.matches("</slot>").count(), 2);
     // Plain SSR never emits shadow `<slot>` wrappers.
     assert!(!server.render_ssr(&store).html.contains("<slot "));
@@ -112,7 +112,7 @@ fn streaming_shell_delta_css_dedup_and_shifted_id_post_and_mid_stream_hydration(
         "already-sent shell rule must NOT re-emit"
     );
     assert!(
-        delta2.html.starts_with("<div data-nve-id=\"20\""),
+        delta2.html.starts_with("<div data-nv-id=\"20\""),
         "{}",
         delta2.html
     );
@@ -160,7 +160,7 @@ fn streaming_shell_delta_css_dedup_and_shifted_id_post_and_mid_stream_hydration(
 
     // --- TEST A2: TCP SPLIT right after `</div>` (slot-ack not yet parsed) ---
     // A closed `<div slot>` without its trailing ack is NOT complete: the shadow fallback stays.
-    let ack2 = "<template data-nve-slot-ack=\"slot2\"></template>";
+    let ack2 = "<template data-nv-slot-ack=\"slot2\"></template>";
     let split_at = chunk2.find(ack2).expect("chunk2 carries its slot ack");
     let split_client =
         WebBackend::hydrate_from_streaming_html(&format!("{shell_html}{}", &chunk2[..split_at]));
@@ -182,7 +182,7 @@ fn streaming_shell_delta_css_dedup_and_shifted_id_post_and_mid_stream_hydration(
     );
     assert!(delta1.style_css.is_empty());
     let chunk1 = sess.resolve_slot_delta("slot1", &delta1, None).unwrap();
-    assert!(!chunk1.contains("data-nve-ssr-chunk"));
+    assert!(!chunk1.contains("data-nv-ssr-chunk"));
     let trailer = sess.finish().unwrap();
 
     let full_html = format!("{shell_html}{chunk2}{chunk1}{trailer}");
@@ -305,7 +305,7 @@ fn tag_mismatch_replaces_only_the_diverging_subtree() {
     assert_eq!(rep.adopted_nodes, 2, "root + keep");
     assert_eq!(
         rep.mismatches,
-        vec![nve_backend_web::HydrationMismatch {
+        vec![nativeview_backend_web::HydrationMismatch {
             node_id: nid(3),
             expected_tag: "article".into(),
             actual_tag: "section".into(),
@@ -387,13 +387,13 @@ fn shifted_node_ids_remap_pre_hydration_click_replay() {
 fn duplicate_slot_chunks_in_streaming_html_last_wins_on_promotion() {
     let mut sess = StreamingSsrSession::new(StreamingDocumentOptions::default(), ["feed"]);
     let shell = sess
-        .begin_shell("<div data-nve-id=\"1\" class=\"nve\"><div data-nve-id=\"2\" class=\"nve\"><slot name=\"nve-slot-feed\"><div data-nve-id=\"3\" data-nve-stream-slot=\"feed\"><span>pending</span></div></slot></div></div>")
+        .begin_shell("<div data-nv-id=\"1\" class=\"nv\"><div data-nv-id=\"2\" class=\"nv\"><slot name=\"nv-slot-feed\"><div data-nv-id=\"3\" data-nv-stream-slot=\"feed\"><span>pending</span></div></slot></div></div>")
         .unwrap();
     let stale = sess
-        .resolve_slot("feed", "<span data-nve-id=\"10\">stale</span>", None)
+        .resolve_slot("feed", "<span data-nv-id=\"10\">stale</span>", None)
         .unwrap();
     let latest = sess
-        .resolve_slot("feed", "<button data-nve-id=\"11\">latest</button>", None)
+        .resolve_slot("feed", "<button data-nv-id=\"11\">latest</button>", None)
         .unwrap();
     let end = sess.finish().unwrap();
 
@@ -420,11 +420,11 @@ fn duplicate_slot_chunks_in_streaming_html_last_wins_on_promotion() {
 fn truncated_tcp_split_slot_chunk_does_not_prematurely_replace_pending_fallback() {
     let mut sess = StreamingSsrSession::new(StreamingDocumentOptions::default(), ["feed"]);
     let shell = sess
-        .begin_shell("<div data-nve-id=\"1\" class=\"nve\"><div data-nve-id=\"2\" data-nve-suspense=\"feed\"><slot name=\"nve-slot-feed\"><div data-nve-id=\"3\" data-nve-stream-slot=\"feed\"><span data-nve-id=\"4\">Loading...</span></div></slot></div></div>")
+        .begin_shell("<div data-nv-id=\"1\" class=\"nv\"><div data-nv-id=\"2\" data-nv-suspense=\"feed\"><slot name=\"nv-slot-feed\"><div data-nv-id=\"3\" data-nv-stream-slot=\"feed\"><span data-nv-id=\"4\">Loading...</span></div></slot></div></div>")
         .unwrap();
     // Simulate a TCP split midway through a Light-DOM slot chunk (unclosed `<div>`!).
     let truncated = format!(
-        "{shell}<div slot=\"nve-slot-feed\" data-nve-slot=\"feed\" class=\"nve-slot\"><button data-nve-id=\"10\">Half"
+        "{shell}<div slot=\"nv-slot-feed\" data-nv-slot=\"feed\" class=\"nv-slot\"><button data-nv-id=\"10\">Half"
     );
     let mut client = WebBackend::hydrate_from_streaming_html(&truncated);
     let fallback_slot = client.native_dom_instance_id(nid(3)).unwrap();

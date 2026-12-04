@@ -1,4 +1,4 @@
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Wake, Waker};
 
-use nve_abi::{SurfaceId, TimestampUs};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::Viewport;
+use nativeview_abi::{SurfaceId, TimestampUs};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::Viewport;
 
 use super::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 use crate::session::{AsyncPumpOutcome, WebAppSession};

@@ -1,21 +1,21 @@
 //! Unit tests for Progressive & Island DOM Hydration (`IslandTrigger`,
 //! `IslandHydrationScheduler`, event capture + replay, and Studio Workspace SSR byte reduction).
 
-use nve_tables::TestIdExt;
-use nve_abi::{NodeId, SurfaceId, TimestampUs};
-use nve_backend_web::{
+use nativeview_tables::TestIdExt;
+use nativeview_abi::{NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_web::{
     pre_hydration_replay_script_tag, snapshot_bootstrap_script_tag, CapturedPreHydrationEvent,
     MemorySnapshotStorage, ReplayScope, SnapshotApp, WebBackend, WebSnapshotStore,
     PAGE_MOUNT_ID, SNAPSHOT_BOOTSTRAP_MAX_BYTES,
 };
-use nve_tables::tables::register_core_tables;
-use nve_engine::Viewport;
-use nve_example_kitchen_sink::{KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION};
-use nve_store::{ChangeSet, NodeStore};
-use nve_studio_workspace::{STUDIO_SNAPSHOT_SCHEMA_VERSION, WORKSPACE_SNAPSHOT_MAGIC};
-use nve_web_html::{register_web_html_tables, HtmlDataAttrs};
+use nativeview_tables::tables::register_core_tables;
+use nativeview_engine::Viewport;
+use nativeview_example_kitchen_sink::{KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION};
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_studio_workspace::{STUDIO_SNAPSHOT_SCHEMA_VERSION, WORKSPACE_SNAPSHOT_MAGIC};
+use nativeview_web_html::{register_web_html_tables, HtmlDataAttrs};
 
-use nve_island::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};
+use nativeview_island::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};
 use crate::session::{WebAppSession, WebAppSessionExt};
 
 fn discover_from_store(store: &NodeStore) -> IslandHydrationScheduler {
@@ -23,7 +23,7 @@ fn discover_from_store(store: &NodeStore) -> IslandHydrationScheduler {
     nodes.sort_by_key(|id| id.raw());
     IslandHydrationScheduler::discover_from_attrs(nodes.into_iter().filter_map(|id| {
         let rid = store.try_row::<HtmlDataAttrs>(id)?.entries();
-        let attrs = store.resource::<nve_web_html::DataAttrList>(rid)?;
+        let attrs = store.resource::<nativeview_web_html::DataAttrList>(rid)?;
         Some((id, attrs.iter()))
     }))
 }
@@ -73,14 +73,14 @@ fn island_scheduler_discovers_all_four_triggers_and_replays_interactions() {
             let nid = NodeId::new(id, 0);
             let _ = tx.create_at(nid);
             children.push(nid);
-            let mut pairs = vec![("data-nve-island".to_owned(), name.to_owned())];
+            let mut pairs = vec![("data-nv-island".to_owned(), name.to_owned())];
             if let Some(tr) = trigger {
-                pairs.push(("data-nve-hydrate".to_owned(), tr.to_owned()));
+                pairs.push(("data-nv-hydrate".to_owned(), tr.to_owned()));
             }
             tx.set_resource(
                 nid,
                 HtmlDataAttrs::ENTRIES,
-                Some(nve_web_html::DataAttrList::from_pairs(pairs)),
+                Some(nativeview_web_html::DataAttrList::from_pairs(pairs)),
             );
         }
         tx.set_children(root, &children);
@@ -182,7 +182,7 @@ fn web_shell_index_html_embeds_snapshot_boot_and_replay_scripts_within_budget_an
     assert!(boot.len() < SNAPSHOT_BOOTSTRAP_MAX_BYTES, "{} B", boot.len());
     // The host page picks the app; the backend's boot script only reads the mount attributes.
     let expected_app_select = format!(
-        "a.dataset.nveSchema=p==\"kitchen-sink\"?{KITCHEN_SINK_STATE_VERSION}:{STUDIO_SNAPSHOT_SCHEMA_VERSION}"
+        "a.dataset.nvSchema=p==\"kitchen-sink\"?{KITCHEN_SINK_STATE_VERSION}:{STUDIO_SNAPSHOT_SCHEMA_VERSION}"
     );
     let main_close = html
         .find("</main>")
@@ -238,14 +238,14 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
         evs.push_press(SurfaceId::ROOT, docs_btn, TimestampUs(2), 10.0, 10.0);
     });
     session1.pump_events().unwrap();
-    assert!(session1.render_html().contains("RFC-042: Zero-Copy NveSceneView"));
+    assert!(session1.render_html().contains("RFC-042: Zero-Copy NvSceneView"));
 
     // 3. Persist canonical Frame-0 snapshot + binary WorkspaceState into WebSnapshotStore.
     let (state_bytes, payload) = session1
         .capture_canonical_snapshot(vec![(0, 120)])
         .expect("Studio must produce canonical snapshot + binary WorkspaceState");
     assert!(state_bytes.starts_with(&WORKSPACE_SNAPSHOT_MAGIC));
-    assert!(payload.html.contains("RFC-042: Zero-Copy NveSceneView"));
+    assert!(payload.html.contains("RFC-042: Zero-Copy NvSceneView"));
 
     let mut store = WebSnapshotStore::new(
         MemorySnapshotStorage::new(),
@@ -305,7 +305,7 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
         SurfaceId::ROOT,
         WebBackend::new(),
         vp,
-        Some(b"NVE_STUDIO_STATE-corrupt-truncated"),
+        Some(b"NV_STUDIO_STATE-corrupt-truncated"),
     );
     assert!(!corrupt_restored);
     corrupt_session.render_initial().unwrap();
@@ -368,7 +368,7 @@ fn extract_testid_node_id(html: &str, testid: &str) -> Option<NodeId> {
         .or_else(|| html.find(&format!("testid=\"{testid}\"")))?;
     let tag_start = html[..pos].rfind('<')?;
     let tag = &html[tag_start..pos];
-    let id_attr = "data-nve-id=\"";
+    let id_attr = "data-nv-id=\"";
     let id_pos = tag.find(id_attr)? + id_attr.len();
     let end = tag[id_pos..].find('"')?;
     tag[id_pos..id_pos + end].parse::<u32>().ok().map(|i| NodeId::new(i, 0))

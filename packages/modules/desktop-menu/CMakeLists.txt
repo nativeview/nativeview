@@ -1,26 +1,26 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_desktop_menu LANGUAGES C CXX)
+project(nativeview_desktop_menu LANGUAGES C CXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_os_module(
+nv_define_os_module(
   NAME desktop_menu
-  WIN_SOURCES            windows/nve_desktop_menu_win_core.c windows/NveDesktopMenuWin.cpp
+  WIN_SOURCES            windows/nv_desktop_menu_win_core.c windows/NvDesktopMenuWin.cpp
   WIN_LIBS               user32 gdi32 shell32
-  LINUX_SOURCES          linux/nve_desktop_menu_linux_sni_core.c
-  LINUX_GIO_DEFINE       NVE_DESKTOP_MENU_LINUX_HAS_GIO
-  GTK_SOURCES            gtk/NveDesktopMenuGtk.cpp
-  QT_SOURCES             qt/NveDesktopMenuQt.cpp
-  APPLE_SOURCES          apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m apple/NveDesktopMenuApple.mm
-  APPLE_PRIVATE_INCLUDES apple/Sources/NveDesktopMenuAppleCore/include
+  LINUX_SOURCES          linux/nv_desktop_menu_linux_sni_core.c
+  LINUX_GIO_DEFINE       NV_DESKTOP_MENU_LINUX_HAS_GIO
+  GTK_SOURCES            gtk/NvDesktopMenuGtk.cpp
+  QT_SOURCES             qt/NvDesktopMenuQt.cpp
+  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/nv_desktop_menu_apple_core.m apple/NativeViewDesktopMenuApple.mm
+  APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewDesktopMenuAppleCore/include
   APPLE_FRAMEWORKS_MACOS AppKit
 )
 
-if(TARGET nve_desktop_menu_gtk AND TARGET nve_desktop_menu_linux)
-  target_link_libraries(nve_desktop_menu_gtk PRIVATE nve::desktop_menu_linux)
+if(TARGET nv_desktop_menu_gtk AND TARGET nv_desktop_menu_linux)
+  target_link_libraries(nv_desktop_menu_gtk PRIVATE nv::desktop_menu_linux)
 endif()
 
-if(APPLE AND NOT IOS AND TARGET nve_desktop_menu_apple)
-  target_sources(nve_desktop_menu_apple PRIVATE qt/NveQtAppleWindow.mm)
-  set_source_files_properties(qt/NveQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+if(APPLE AND NOT IOS AND TARGET nv_desktop_menu_apple)
+  target_sources(nv_desktop_menu_apple PRIVATE qt/NvQtAppleWindow.mm)
+  set_source_files_properties(qt/NvQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()

@@ -19,7 +19,7 @@ on:
       - "packages/tools/progress-schema/**"
       - "packages/tools/bench-schema/**"
       - "packages/tools/cli/src/docs/**"
-      - "examples/nve-docs-site/**"
+      - "examples/nativeview-docs-site/**"
       - "examples/studio-workspace/**"
       - "examples/kitchen-sink/**"
       - "hosts/web-shell/**"
@@ -32,7 +32,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "nve-docs-pages"
+  group: "nv-docs-pages"
   cancel-in-progress: true
 
 jobs:
@@ -82,10 +82,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Generate NVE ABI bindings
+      - name: Generate NV ABI bindings
         run: |
-          cargo run --locked -p nve-cli -- codegen abi
-          cargo run --locked -p nve-cli -- codegen abi --check
+          cargo run --locked -p nativeview-cli -- codegen abi
+          cargo run --locked -p nativeview-cli -- codegen abi --check
 
       - name: Build lazy-loaded WASM example apps (Studio & Kitchen Sink)
         run: ./hosts/web-shell/build.sh studio kitchen-sink
@@ -115,7 +115,7 @@ jobs:
 
       - name: Build static SSR Landing, Docs & Examples site
         run: |
-          cargo run --locked -p nve-cli -- docs build \
+          cargo run --locked -p nativeview-cli -- docs build \
             --content docs/content \
             --out dist/docs \
             --base-path /nativeview \

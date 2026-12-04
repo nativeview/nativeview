@@ -2,8 +2,8 @@
 library;
 
 import 'package:flutter/services.dart' as services;
-import 'package:nve_haptics_dart/nve_haptics_dart.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'common.dart';
 

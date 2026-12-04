@@ -1,4 +1,4 @@
-# Pixels every native nve.svg renderer must produce for native_paint.svgpic drawn into a
+# Pixels every native nv.svg renderer must produce for native_paint.svgpic drawn into a
 # 100x100 target. The first line is the fixture tint; each pixel line is
 # `x y UNTINTED TINTED` (pixel column, row; straight RRGGBBAA; 00000000 = untouched).
 # A tint reaches only currentColor paints (untinted: black at the paint's opacity; tinted:

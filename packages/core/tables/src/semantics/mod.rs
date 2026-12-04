@@ -1,11 +1,11 @@
 //! Pure, zero-allocation semantic role resolution, tree exclusion, modal inertness, and W3C
 //! AccName 1.2 accessible-name computation directly over `&NodeStore`.
 //!
-//! Single source of truth consumed by `nve-accessibility`, `nve-engine`, `nve-backend-headless`,
-//! `nve-backend-web`, and `nve-dioxus` with zero `accesskit` or backend dependencies.
+//! Single source of truth consumed by `nativeview-accessibility`, `nativeview-engine`, `nativeview-backend-headless`,
+//! `nativeview-backend-web`, and `nativeview-dioxus` with zero `accesskit` or backend dependencies.
 
-use nve_abi::NodeId;
-use nve_store::{MAX_TREE_DEPTH, NodeStore, NveTable, TableStorage};
+use nativeview_abi::NodeId;
+use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, TableStorage};
 
 mod accname;
 pub mod query;
@@ -110,8 +110,8 @@ fn is_open_modal_row(store: &NodeStore, id: NodeId) -> bool {
 }
 
 /// The one top-layer predicate (`[INV:top-layer-single-definition]`), shared by layout hoisting
-/// (`nve_layout::TopLayerIndex`, with the engine's effective-display cascade as `oracle`), focus
-/// management (`nve-engine`, `nve-backend-web`), semantic queries and accessibility.
+/// (`nativeview_layout::TopLayerIndex`, with the engine's effective-display cascade as `oracle`), focus
+/// management (`nativeview-engine`, `nativeview-backend-web`), semantic queries and accessibility.
 ///
 /// `id` belongs to the top layer of `root` when it is live, not `root`, not inline, effectively
 /// neither `display: none` nor `display: contents`, connected to `root`, and no ancestor (`root`
@@ -262,7 +262,7 @@ pub trait SemanticStyleOracle {
     #[inline]
     fn is_subtree_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         let mut cur = Some(id);
-        for _ in 0..nve_store::MAX_TREE_DEPTH {
+        for _ in 0..nativeview_store::MAX_TREE_DEPTH {
             let Some(n) = cur else { break };
             if self.is_display_none(store, n) {
                 return true;

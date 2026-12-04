@@ -2,15 +2,15 @@
 //! `PointerCancel`), declarative synchronous pointer capture (`OnPrimaryDown`), `Press`-on-release,
 //! and OS window blur cancellation for [`DesktopSession`].
 
-use nve_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs, NVE_POINTER_TYPE_MOUSE,
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs, NV_POINTER_TYPE_MOUSE,
 };
-use nve_backend_skia::{FocusModality, InteractionState};
+use nativeview_backend_skia::{FocusModality, InteractionState};
 use winit::keyboard::ModifiersState;
 
 use crate::input::press_focus_at;
 pub(crate) use crate::pointer_helpers::mouse_button_code;
-use nve_engine::focus_query::is_subtree_disabled;
+use nativeview_engine::focus_query::is_subtree_disabled;
 
 pub(crate) mod helpers;
 #[cfg(test)]
@@ -52,7 +52,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             y,
             PRIMARY_POINTER_ID,
             self.pointer_buttons,
-            NVE_POINTER_TYPE_MOUSE,
+            NV_POINTER_TYPE_MOUSE,
             flags,
         );
     }
@@ -93,7 +93,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     y,
                     PRIMARY_POINTER_ID,
                     buttons,
-                    NVE_POINTER_TYPE_MOUSE,
+                    NV_POINTER_TYPE_MOUSE,
                     nb_flags,
                 );
             }
@@ -109,7 +109,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     y,
                     PRIMARY_POINTER_ID,
                     buttons,
-                    NVE_POINTER_TYPE_MOUSE,
+                    NV_POINTER_TYPE_MOUSE,
                     nb_flags,
                 );
             }
@@ -185,7 +185,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         let prev_focus = self.replica.backend().focused_node();
-        // One press hit, the deepest painted node (the `nve_layout::top_layer_press` host
+        // One press hit, the deepest painted node (the `nativeview_layout::top_layer_press` host
         // contract), feeds press focus and the top-layer press.
         let press_hit = self.replica.backend().hit_test_any(self.replica.store(), x, y);
         let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), press_hit);
@@ -195,7 +195,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             .hit_test_interaction(self.replica.store(), x, y)
             .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
 
-        // Top-layer light dismiss on primary pointer DOWN (`nve_layout::top_layer_press`, the rule
+        // Top-layer light dismiss on primary pointer DOWN (`nativeview_layout::top_layer_press`, the rule
         // every host shares): the backmost light-dismiss overlay outside the press and every one
         // above it close in this batch, front to back. Containment is transform-aware, so
         // non-interactive padding inside an overlay never dismisses it.
@@ -204,7 +204,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let backend = self.replica.backend();
             let scene = backend.layout_tree().scene();
             let overlays = scene.open_overlays();
-            let press = nve_layout::top_layer_press(
+            let press = nativeview_layout::top_layer_press(
                 overlays,
                 scene.topmost_modal(),
                 press_hit,

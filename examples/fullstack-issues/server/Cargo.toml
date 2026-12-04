@@ -1,23 +1,23 @@
 [package]
-name = "nve-example-issues-server"
+name = "nativeview-example-issues-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Reference fullstack issue-tracker server built on nve-rpc, nve-server, nve-http-hyper, and streaming nve-ssr."
+description = "Reference fullstack issue-tracker server built on nativeview-rpc, nativeview-server, nativeview-http-hyper, and streaming nativeview-ssr."
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-example-issues-api = { workspace = true }
-nve-example-issues-client = { workspace = true, features = ["web"] }
-nve-backend-web = { workspace = true, features = ["ssr"] }
-nve-dioxus = { workspace = true }
-nve-query = { workspace = true }
-nve-query-dioxus = { workspace = true }
-nve-ssr = { workspace = true }
-nve-ui = { workspace = true }
-nve-rpc = { workspace = true }
-nve-server = { workspace = true }
-nve-http-hyper = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-example-issues-api = { workspace = true }
+nativeview-example-issues-client = { workspace = true, features = ["web"] }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-dioxus = { workspace = true }
+nativeview-query = { workspace = true }
+nativeview-query-dioxus = { workspace = true }
+nativeview-ssr = { workspace = true }
+nativeview-ui = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-server = { workspace = true }
+nativeview-http-hyper = { workspace = true }
 http = { workspace = true }
 hyper = { workspace = true, features = ["server", "http1"] }
 tower-service = { workspace = true }
@@ -25,13 +25,13 @@ bytes = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-nve-canvas = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-store = { workspace = true }
-nve-web-html = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-web-html = { workspace = true }
 # The browser shell's issues session, to prove client and server register one plugin set.
-nve-web-shell = { version = "0.1.0", path = "../../../hosts/web-shell", default-features = false, features = ["app-issues"] }
+nativeview-web-shell = { version = "0.1.0", path = "../../../hosts/web-shell", default-features = false, features = ["app-issues"] }
 axum = { workspace = true, features = ["http1", "tokio"] }
 minicbor = { workspace = true }
 http-body-util = { workspace = true }

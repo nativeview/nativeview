@@ -2,13 +2,13 @@
 //!
 //! Strictly `impl = "host"` so Main Apps link the OS widget control plane (`WidgetCenter`,
 //! `AppWidgetManager`, `WidgetManager`, ActivityKit) while stateless OS widget extensions
-//! link only the lean `include/nve_widgets_scene.h` provider ABI.
+//! link only the lean `include/nv_widgets_scene.h` provider ABI.
 
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "widgets")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "widgets")]
 pub mod ffi {
     /// Dismissal timing policy when ending a Live Activity.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum LiveActivityDismissalPolicy {
         /// Platform default (remains on Lock Screen for up to ~4 hours).
         Default = 0,
@@ -19,7 +19,7 @@ pub mod ffi {
     }
 
     /// Metadata for one installed OS widget instance reported by the host.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct ActiveWidgetInfo {
         /// Registered widget kind identifier (e.g. `"todos"`).
         pub kind: String,
@@ -32,9 +32,9 @@ pub mod ffi {
     }
 
     /// Parameters for starting a new Live Activity (`state_bytes.len() <= 2400`).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct LiveActivityStartRequest {
-        /// Logical Live Activity kind (switched inside `NveLiveActivityAttributes`).
+        /// Logical Live Activity kind (switched inside `NvLiveActivityAttributes`).
         pub kind: String,
         /// Application-chosen stable instance identifier.
         pub instance_id: String,
@@ -49,7 +49,7 @@ pub mod ffi {
     }
 
     /// Parameters for updating an active Live Activity (`state_bytes.len() <= 2400`).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct LiveActivityUpdateRequest {
         /// Host-assigned activity identifier returned by `start_live_activity`.
         pub activity_id: String,
@@ -64,7 +64,7 @@ pub mod ffi {
     }
 
     /// Parameters for ending an active Live Activity (`final_state_bytes.len() <= 2400`).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct LiveActivityEndRequest {
         /// Host-assigned activity identifier returned by `start_live_activity`.
         pub activity_id: String,
@@ -79,7 +79,7 @@ pub mod ffi {
     }
 
     /// App-side OS widget & Live Activity host capability (`interface_id = 0x001D`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "WidgetsHost",
         binding = "direct",
         impl = "host",
@@ -87,20 +87,20 @@ pub mod ffi {
     )]
     pub trait WidgetsHostSpec {
         /// Requests the OS to reload timelines for one widget `kind`, or all kinds when `None`.
-        fn reload_timelines(&self, kind: Option<String>) -> Result<(), NveModStatus>;
+        fn reload_timelines(&self, kind: Option<String>) -> Result<(), NvModStatus>;
         /// Enumerates currently pinned/configured widget instances on this device.
-        fn active_widgets(&self) -> Result<Vec<ActiveWidgetInfo>, NveModStatus>;
-        /// Returns the absolute path to the OS shared container holding `widget-state.nve` + `outbox/`.
-        fn shared_container_dir(&self) -> Result<String, NveModStatus>;
+        fn active_widgets(&self) -> Result<Vec<ActiveWidgetInfo>, NvModStatus>;
+        /// Returns the absolute path to the OS shared container holding `widget-state.nv` + `outbox/`.
+        fn shared_container_dir(&self) -> Result<String, NvModStatus>;
         /// Starts a new Live Activity and returns the host-assigned `activity_id`.
         fn start_live_activity(
             &self,
             req: LiveActivityStartRequest,
-        ) -> Result<String, NveModStatus>;
+        ) -> Result<String, NvModStatus>;
         /// Updates an existing Live Activity's content state.
-        fn update_live_activity(&self, req: LiveActivityUpdateRequest) -> Result<(), NveModStatus>;
+        fn update_live_activity(&self, req: LiveActivityUpdateRequest) -> Result<(), NvModStatus>;
         /// Ends an existing Live Activity with a final content state and dismissal policy.
-        fn end_live_activity(&self, req: LiveActivityEndRequest) -> Result<(), NveModStatus>;
+        fn end_live_activity(&self, req: LiveActivityEndRequest) -> Result<(), NvModStatus>;
 
         /// Fired when the set of pinned/configured widgets changes on the device.
         #[event]

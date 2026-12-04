@@ -19,21 +19,21 @@ use hyper::body::{Body, Frame, SizeHint};
 use hyper::service::Service as _;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use nve_http_hyper::{
+use nativeview_http_hyper::{
     collect_body_limited, collect_body_limited_timeout, serve_rpc_with_shutdown,
-    serve_service_with_config, BodyReadError, HyperTransport, NveHyperService, ServeConfig,
+    serve_service_with_config, BodyReadError, HyperTransport, NvHyperService, ServeConfig,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     call, procedures, DomainStatus, Procedure, RpcError, RpcStatus, Tag64, CONTENT_TYPE_CBOR,
     MAX_INVALIDATE_HEADER_TAGS,
 };
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 /// Unknown-size multi-frame body proving streaming per-frame byte enforcement.
 struct ChunkedBody {
@@ -196,7 +196,7 @@ async fn loopback_hyper_server_client_roundtrip_caps_and_wildcard_invalidation()
         }
     );
 
-    // 3. Action returns explicit Nve-Invalidate tags; >128 returns wildcard `invalidate_all`.
+    // 3. Action returns explicit Nv-Invalidate tags; >128 returns wildcard `invalidate_all`.
     let bumped = call::<Bump>(&transport, &9).await.unwrap();
     assert_eq!(bumped.value, 10);
     assert_eq!(bumped.invalidated_tags, vec![Tag64::keyed("counter", 9)]);
@@ -245,7 +245,7 @@ async fn loopback_hyper_server_client_roundtrip_caps_and_wildcard_invalidation()
 }
 
 #[tokio::test]
-async fn nve_hyper_service_mounts_cleanly_in_axum_nest_service_and_route_service() {
+async fn nv_hyper_service_mounts_cleanly_in_axum_nest_service_and_route_service() {
     let server = build_demo_server(1024);
 
     let mut raw_reg = RpcRegistry::<(), ()>::builder();
@@ -263,12 +263,12 @@ async fn nve_hyper_service_mounts_cleanly_in_axum_nest_service_and_route_service
         },
     );
 
-    // Proves BOTH `Router::nest_service("/rpc", NveHyperService::nested(...))` AND
-    // `Router::route_service("/rpc-raw/{*rest}", NveHyperService::new(...))` work live at runtime.
+    // Proves BOTH `Router::nest_service("/rpc", NvHyperService::nested(...))` AND
+    // `Router::route_service("/rpc-raw/{*rest}", NvHyperService::new(...))` work live at runtime.
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .nest_service("/rpc", NveHyperService::nested(server))
-        .route_service("/rpc-raw/{*rest}", NveHyperService::new(raw_server));
+        .nest_service("/rpc", NvHyperService::nested(server))
+        .route_service("/rpc-raw/{*rest}", NvHyperService::new(raw_server));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -290,7 +290,7 @@ async fn nve_hyper_service_mounts_cleanly_in_axum_nest_service_and_route_service
         .unwrap();
     assert_eq!(health.status(), StatusCode::OK);
 
-    // 1. Live runtime call through `nest_service("/rpc", NveHyperService::nested(...))`.
+    // 1. Live runtime call through `nest_service("/rpc", NvHyperService::nested(...))`.
     let nested_transport = HyperTransport::new(format!("http://{addr}"));
     let reply = call::<Echo>(
         &nested_transport,
@@ -302,7 +302,7 @@ async fn nve_hyper_service_mounts_cleanly_in_axum_nest_service_and_route_service
     .unwrap();
     assert_eq!(reply.value.text, "nested in axum");
 
-    // 2. Live runtime call through `route_service("/rpc-raw/{*rest}", NveHyperService::new(...))`.
+    // 2. Live runtime call through `route_service("/rpc-raw/{*rest}", NvHyperService::new(...))`.
     let route_transport =
         HyperTransport::new(format!("http://{addr}")).with_rpc_prefix("/rpc-raw");
     let raw_reply = call::<Echo>(
@@ -322,7 +322,7 @@ async fn nve_hyper_service_mounts_cleanly_in_axum_nest_service_and_route_service
 #[tokio::test]
 async fn preflight_rejects_before_polling_body_and_stalled_body_returns_408() {
     let server = build_demo_server(256);
-    let svc = NveHyperService::new(server).with_body_read_timeout(Duration::from_millis(50));
+    let svc = NvHyperService::new(server).with_body_read_timeout(Duration::from_millis(50));
 
     // Cross-site request MUST reject with 403 WITHOUT polling `PanicIfPolledBody`.
     let bad_csrf = Request::builder()
@@ -384,7 +384,7 @@ async fn graceful_shutdown_closes_idle_keep_alive_connection_cleanly() {
         ..ServeConfig::default()
     };
     let task = tokio::spawn(async move {
-        serve_service_with_config(listener, NveHyperService::new(server), config, async {
+        serve_service_with_config(listener, NvHyperService::new(server), config, async {
             let _ = rx.await;
         })
         .await
@@ -455,11 +455,11 @@ async fn hyper_transport_background_runtime_works_on_non_tokio_thread_and_cors_o
         AnonymousAuth,
         CsrfPolicy::allow_origins(["http://127.0.0.1"]),
         ServerConfig::default()
-            .with_cors(nve_server::CorsPolicy::allow_origins(["http://localhost:8080"])),
+            .with_cors(nativeview_server::CorsPolicy::allow_origins(["http://localhost:8080"])),
     );
 
     // 1. CORS OPTIONS preflight MUST NOT poll the body (`PanicIfPolledBody`).
-    let svc = NveHyperService::new(server.clone());
+    let svc = NvHyperService::new(server.clone());
     let opt_req = Request::builder()
         .method(Method::OPTIONS)
         .uri("/rpc/hyper.v1.Test/Echo")
@@ -557,10 +557,10 @@ async fn hyper_transport_background_runtime_works_on_non_tokio_thread_and_cors_o
                 max_body_bytes: 8,
                 ..ServerConfig::default()
             }
-            .with_cors(nve_server::CorsPolicy::allow_origins(["http://localhost:8080"])),
+            .with_cors(nativeview_server::CorsPolicy::allow_origins(["http://localhost:8080"])),
         )
     };
-    let tiny_svc = NveHyperService::new(tiny_server);
+    let tiny_svc = NvHyperService::new(tiny_server);
     let big_cors_req = Request::builder()
         .method(Method::POST)
         .uri("/rpc/hyper.v1.Test/Echo")

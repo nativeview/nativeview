@@ -1,12 +1,12 @@
-//! Loopback end-to-end verification of `nve pair` remote `ByteTransport` forwarding:
-//! dev-machine `NveWireServer` + `PairByteTransport` + `PairHostRegistration` <-> paired-device
-//! `nve_runtime::SurfaceRuntime::pair_connect` over real TLS/QUIC/WSS loopback.
+//! Loopback end-to-end verification of `nv pair` remote `ByteTransport` forwarding:
+//! dev-machine `NvWireServer` + `PairByteTransport` + `PairHostRegistration` <-> paired-device
+//! `nv_runtime::SurfaceRuntime::pair_connect` over real TLS/QUIC/WSS loopback.
 //!
 //! Covers:
 //! 1. >16 KiB (`32 KiB`) UTF-8 `DirectClipboardClient::write_text` + `read_text` + `has_text` + `clear`
 //! 2. `DirectSystemEnvClient::get_theme` + `DirectLinkingClient::can_open_url` + `DirectHapticsClient`
 //! 3. Explicit async cancellation (`Tag=3 CallCancel`) AND disconnect cancellation (`pair_disconnect`)
-//!    both firing device-side `cancel(req_id)` cleanly and delivering `NveModStatus::Cancelled`
+//!    both firing device-side `cancel(req_id)` cleanly and delivering `NvModStatus::Cancelled`
 //! 4. Remote `theme_changed` retained event push (`Tag=4 EventPush`) from paired device's
 //!    `DirectEventHub::global()` into dev-machine `DirectEventHub`
 
@@ -16,33 +16,33 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use nve_abi::{
-    ColorScheme, ContrastLevel, HostServiceId, NveModStatus, SurfaceId, SurfaceToken,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    ColorScheme, ContrastLevel, HostServiceId, NvModStatus, SurfaceId, SurfaceToken,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_cli::pair_host::{PairByteTransport, PairHostRegistration};
-use nve_clipboard::spec::{
+use nativeview_cli::pair_host::{PairByteTransport, PairHostRegistration};
+use nativeview_clipboard::spec::{
     ClipboardAsyncBackend, ClipboardBackend as DirectClipboardOps,
 };
-use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient, MemoryClipboard};
-use nve_haptics::{box_haptics_host_ops, DirectHapticsClient, HapticsBackend, MemoryHaptics};
-use nve_linking::spec::LinkingBackend as DirectLinkingOps;
-use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, MemoryLinking};
-use nve_runtime::{
-    nve_runtime_direct_event_sink, DirectDrainScratch, DirectEventHub, DirectSurfaceQueue,
+use nativeview_clipboard::{box_clipboard_host_ops, DirectClipboardClient, MemoryClipboard};
+use nativeview_haptics::{box_haptics_host_ops, DirectHapticsClient, HapticsBackend, MemoryHaptics};
+use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
+use nativeview_linking::{box_linking_backend_host_ops, DirectLinkingClient, MemoryLinking};
+use nv_runtime::{
+    nv_runtime_direct_event_sink, DirectDrainScratch, DirectEventHub, DirectSurfaceQueue,
     RuntimeBuilder, WakeBridge,
 };
-use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
-use nve_system_env::{
+use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_system_env::{
     box_system_env_backend_host_ops, decode_system_env_theme_changed,
     emit_system_env_theme_changed, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
-    RawThemeSnapshot, ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    RawThemeSnapshot, ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-use nve_wire::{NveWireServer, NveWireServerConfig};
+use nativeview_wire::{NvWireServer, NvWireServerConfig};
 
 static GLOBAL_REG_LOCK: Mutex<()> = Mutex::new(());
 
-type PendingReadCallback = Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>;
+type PendingReadCallback = Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>;
 
 /// Device-side clipboard backend delegating sync calls to `MemoryClipboard` while holding
 /// `read_text_async` pending until explicitly cancelled so cancellation E2E is deterministic.
@@ -67,27 +67,27 @@ impl PendingCancelClipboard {
 }
 
 impl DirectClipboardOps for PendingCancelClipboard {
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-        nve_clipboard::ClipboardBackend::read_text(&self.mem).map_err(NveModStatus::from)
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+        nativeview_clipboard::ClipboardBackend::read_text(&self.mem).map_err(NvModStatus::from)
     }
 
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
-        nve_clipboard::ClipboardBackend::write_text(&self.mem, text).map_err(NveModStatus::from)
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+        nativeview_clipboard::ClipboardBackend::write_text(&self.mem, text).map_err(NvModStatus::from)
     }
 
-    fn has_text(&self) -> Result<bool, NveModStatus> {
-        nve_clipboard::ClipboardBackend::has_text(&self.mem).map_err(NveModStatus::from)
+    fn has_text(&self) -> Result<bool, NvModStatus> {
+        nativeview_clipboard::ClipboardBackend::has_text(&self.mem).map_err(NvModStatus::from)
     }
 
-    fn clear(&self) -> Result<(), NveModStatus> {
-        nve_clipboard::ClipboardBackend::clear(&self.mem).map_err(NveModStatus::from)
+    fn clear(&self) -> Result<(), NvModStatus> {
+        nativeview_clipboard::ClipboardBackend::clear(&self.mem).map_err(NvModStatus::from)
     }
 }
 
 impl ClipboardAsyncBackend for PendingCancelClipboard {
     fn read_text_async(
         &self,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
         let tok = self.next_tok.fetch_add(1, Ordering::Relaxed) as u64;
         self.pending_cbs
@@ -101,11 +101,11 @@ impl ClipboardAsyncBackend for PendingCancelClipboard {
     fn write_text_async(
         &self,
         text: &str,
-        on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
         on_done(
-            nve_clipboard::ClipboardBackend::write_text(&self.mem, text)
-                .map_err(NveModStatus::from),
+            nativeview_clipboard::ClipboardBackend::write_text(&self.mem, text)
+                .map_err(NvModStatus::from),
         );
         None
     }
@@ -118,7 +118,7 @@ impl ClipboardAsyncBackend for PendingCancelClipboard {
             .remove(&request_id)
         {
             self.cancel_count.fetch_add(1, Ordering::SeqCst);
-            cb(Err(NveModStatus::Cancelled));
+            cb(Err(NvModStatus::Cancelled));
         }
     }
 }
@@ -168,12 +168,12 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     let device_haptics_ops = box_haptics_host_ops(Arc::clone(&device_haptics));
     assert!(device_haptics_ops.register_global().is_ok());
 
-    // 2. Start dev-machine `NveWireServer` + `PairByteTransport` + `PairHostRegistration`.
+    // 2. Start dev-machine `NvWireServer` + `PairByteTransport` + `PairHostRegistration`.
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let token = "pair-host-e2e-secret-token";
-    let mut cfg = NveWireServerConfig::new(bind, bind, token);
+    let mut cfg = NvWireServerConfig::new(bind, bind, token);
     cfg.cert_sans.push("127.0.0.1".to_owned());
-    let server = NveWireServer::bind_sync(cfg).expect("bind loopback NveWireServer");
+    let server = NvWireServer::bind_sync(cfg).expect("bind loopback NvWireServer");
 
     let dev_event_hub = Arc::new(DirectEventHub::new());
     let dev_surface_tok = SurfaceToken::new(SurfaceId::new(7, 1), 1);
@@ -188,9 +188,9 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     .expect("attach PairByteTransport");
     let reg = PairHostRegistration::new(transport.clone());
 
-    // 3. Connect paired device (`nve_runtime::SurfaceRuntime::pair_connect`) over real loopback.
+    // 3. Connect paired device (`nv_runtime::SurfaceRuntime::pair_connect`) over real loopback.
     let uri = format!(
-        "nve://pair?host=127.0.0.1&quic={}&wss={}&token={}&cert_hash={}",
+        "nv://pair?host=127.0.0.1&quic={}&wss={}&token={}&cert_hash={}",
         server.quic_addr().port(),
         server.wss_addr().port(),
         token,
@@ -220,7 +220,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     assert_eq!(
         clip_client.read_text().expect("remote 32 KiB read_text").as_deref(),
         Some(payload_32k.as_str()),
-        "32 KiB clipboard payload must round-trip losslessly across nve pair"
+        "32 KiB clipboard payload must round-trip losslessly across nv pair"
     );
     clip_client.clear().expect("remote clipboard clear");
     assert!(!clip_client.has_text().expect("remote has_text after clear"));
@@ -238,7 +238,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
         DirectLinkingClient::from_owned_ops(reg.linking_ops(), SurfaceToken::NULL)
             .expect("DirectLinkingClient");
     assert!(linking_client
-        .can_open_url("https://nve.dev/pair")
+        .can_open_url("https://nv.dev/pair")
         .expect("remote can_open_url"));
 
     let haptics_client =
@@ -250,13 +250,13 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     // 5b. Oversized reply (> MAX_HOST_RPC_PAYLOAD_BYTES) must return an error CallResp immediately
     //     instead of silently dropping the response and hanging the caller.
     {
-        let oversized = "Z".repeat(nve_wire::MAX_HOST_RPC_PAYLOAD_BYTES + 128);
+        let oversized = "Z".repeat(nativeview_wire::MAX_HOST_RPC_PAYLOAD_BYTES + 128);
         device_clip.write_text(&oversized).expect("seed oversized device clipboard");
         let err = clip_client
             .read_text()
             .expect_err("oversized remote reply must fail fast with error CallResp");
         assert!(
-            matches!(err, NveModStatus::InvalidArg | NveModStatus::Codec),
+            matches!(err, NvModStatus::InvalidArg | NvModStatus::Codec),
             "expected InvalidArg/Codec for oversized reply, got {err:?}"
         );
         device_clip.write_text("restored").expect("restore small clipboard");
@@ -276,7 +276,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
         };
         let unrelated_target = SurfaceToken::new(SurfaceId::new(77, 1), 1);
         assert!(emit_system_env_theme_changed(
-            nve_runtime_direct_event_sink(),
+            nv_runtime_direct_event_sink(),
             unrelated_target,
             RawThemeSnapshot::from(other_surface_theme),
         )
@@ -294,7 +294,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
         scale_factor_x100: 300,
     };
     assert!(emit_system_env_theme_changed(
-        nve_runtime_direct_event_sink(),
+        nv_runtime_direct_event_sink(),
         SurfaceToken::NULL,
         RawThemeSnapshot::from(pushed_theme),
     )
@@ -309,9 +309,9 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
                 &mut received_theme,
                 |_, _, _, _| false,
                 |slot, svc: HostServiceId, ev_id, flags, payload| {
-                    if svc == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+                    if svc == NV_MOD_SYSTEM_ENV_SERVICE_ID
                         && ev_id == EVENT_THEME_CHANGED
-                        && (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0
+                        && (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0
                         && let Ok(ev) = decode_system_env_theme_changed(payload)
                     {
                         let snap = ThemeSnapshot::from(ev.snapshot);
@@ -360,7 +360,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
                 .unwrap();
             g = ng;
         }
-        assert_eq!(g.take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(g.take(), Some(Err(NvModStatus::Cancelled)));
     }
 
     // 8. Disconnect cancels in-flight async call on BOTH dev machine AND paired device.
@@ -398,7 +398,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
         }
         assert_eq!(
             g.take(),
-            Some(Err(NveModStatus::Cancelled)),
+            Some(Err(NvModStatus::Cancelled)),
             "dev-machine in-flight call must fail fast with Cancelled on peer disconnect"
         );
     }
@@ -411,18 +411,18 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
 
 #[test]
 fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
-    use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
-    use nve_app_scene::{
+    use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
+    use nativeview_app_scene::{
         box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
         decode_app_scene_surface_lifecycle, emit_app_scene_presence_changed,
         emit_app_scene_surface_lifecycle, AppPresence, DirectAppSceneClient, MemoryAppScene,
-        SurfaceLifecycleKind, SurfaceOpenSpec, NVE_MOD_APP_SCENE_SERVICE_ID,
+        SurfaceLifecycleKind, SurfaceOpenSpec, NV_MOD_APP_SCENE_SERVICE_ID,
     };
-    use nve_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
-    use nve_desktop_menu::{
+    use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
+    use nativeview_desktop_menu::{
         box_desktop_menu_backend_host_ops, decode_desktop_menu_tray_activated,
         emit_desktop_menu_tray_activated, DirectDesktopMenuClient, MemoryDesktopMenu,
-        TrayAnchorRect, TrayIconSpec, TrayTrigger, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        TrayAnchorRect, TrayIconSpec, TrayTrigger, NV_MOD_DESKTOP_MENU_SERVICE_ID,
     };
 
     let _guard = GLOBAL_REG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -437,12 +437,12 @@ fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
     let device_scene_ops = box_app_scene_backend_host_ops(Arc::clone(&device_scene));
     assert!(device_scene_ops.register_global().is_ok());
 
-    // 2. Start dev-machine `NveWireServer` + `PairByteTransport` + `PairHostRegistration`.
+    // 2. Start dev-machine `NvWireServer` + `PairByteTransport` + `PairHostRegistration`.
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let token = "pair-v1-app-scene-menu-token";
-    let mut cfg = NveWireServerConfig::new(bind, bind, token);
+    let mut cfg = NvWireServerConfig::new(bind, bind, token);
     cfg.cert_sans.push("127.0.0.1".to_owned());
-    let server = NveWireServer::bind_sync(cfg).expect("bind loopback NveWireServer");
+    let server = NvWireServer::bind_sync(cfg).expect("bind loopback NvWireServer");
 
     let dev_event_hub = Arc::new(DirectEventHub::new());
     let dev_surface_tok = SurfaceToken::new(SurfaceId::new(19, 1), 1);
@@ -458,7 +458,7 @@ fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
 
     // 3. Connect paired device over real loopback.
     let uri = format!(
-        "nve://pair?host=127.0.0.1&quic={}&wss={}&token={}&cert_hash={}",
+        "nv://pair?host=127.0.0.1&quic={}&wss={}&token={}&cert_hash={}",
         server.quic_addr().port(),
         server.wss_addr().port(),
         token,
@@ -523,16 +523,16 @@ fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
     // 6. Error-status propagation across the tunnel (InvalidArg) without dropping the connection.
     assert_eq!(
         scene_client.set_app_badge(Some("bad\0ctl".to_owned())),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         scene_client.close_surface(9999, true),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert!(scene_client.capabilities().is_ok());
 
     // 7. Push events (`tray_activated`, `surface_lifecycle`, `presence_changed`) across the tunnel.
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     assert!(emit_desktop_menu_tray_activated(
         sink,
         SurfaceToken::NULL,
@@ -566,14 +566,14 @@ fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
                 &mut (&mut seen_tray, &mut seen_lifecycle, &mut seen_presence),
                 |_, _, _, _| false,
                 |st, svc: HostServiceId, _ev_id, _flags, payload| {
-                    if svc == NVE_MOD_DESKTOP_MENU_SERVICE_ID {
+                    if svc == NV_MOD_DESKTOP_MENU_SERVICE_ID {
                         if let Ok(act) = decode_desktop_menu_tray_activated(payload)
                             && act.tray_id == 7
                             && act.trigger == TrayTrigger::LeftClick
                         {
                             *st.0 = true;
                         }
-                    } else if svc == NVE_MOD_APP_SCENE_SERVICE_ID {
+                    } else if svc == NV_MOD_APP_SCENE_SERVICE_ID {
                         if let Ok(lc) = decode_app_scene_surface_lifecycle(payload)
                             && lc.surface_id == sid
                             && lc.kind == SurfaceLifecycleKind::Opened

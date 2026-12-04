@@ -1,7 +1,7 @@
-//! Shared cross-platform NVE Widgets Demo library (`rlib` + `staticlib` + `cdylib`).
+//! Shared cross-platform NV Widgets Demo library (`rlib` + `staticlib` + `cdylib`).
 //!
-//! Exports `nve_widgets_demo_init()` alongside the 10 standard C ABI entry points from
-//! `packages/modules/widgets/include/nve_widgets_scene.h` for iOS WidgetKit `.appex` and Android
+//! Exports `nv_widgets_demo_init()` alongside the 10 standard C ABI entry points from
+//! `packages/modules/widgets/include/nv_widgets_scene.h` for iOS WidgetKit `.appex` and Android
 //! `AppWidgetProvider` JNI hosts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -11,19 +11,19 @@ pub mod widgets;
 
 use std::sync::Arc;
 
-use nve_abi::NveRuntimeStatus;
-use nve_codec::NveEncode;
-use nve_widgets::{
+use nativeview_abi::NvRuntimeStatus;
+use nativeview_codec::NvEncode;
+use nativeview_widgets::{
     WidgetActionRouter, WidgetConfigOption, WidgetError, WidgetFamily, WidgetReloadPolicy,
     WidgetRuntime, WidgetTimelineEntry, WidgetTimelineMeta,
 };
-use nve_widgets_dioxus::DioxusWidgetProducer;
+use nativeview_widgets_dioxus::DioxusWidgetProducer;
 
-pub use nve_widgets::ffi::{
-    nve_widget_batch_begin, nve_widget_batch_end, nve_widget_batch_render,
-    nve_widget_batch_resource_payload, nve_widget_complete_http_action,
-    nve_widget_configure_container, nve_widget_dispatch_action, nve_widget_free_buffer,
-    nve_widget_get_timeline, nve_widget_list_config_options,
+pub use nativeview_widgets::ffi::{
+    nv_widget_batch_begin, nv_widget_batch_end, nv_widget_batch_render,
+    nv_widget_batch_resource_payload, nv_widget_complete_http_action,
+    nv_widget_configure_container, nv_widget_dispatch_action, nv_widget_free_buffer,
+    nv_widget_get_timeline, nv_widget_list_config_options,
 };
 
 use crate::model::{
@@ -97,7 +97,7 @@ fn config_options_for_todos(query: &str) -> Result<Vec<WidgetConfigOption>, Widg
         .map(|(id, title)| WidgetConfigOption {
             id: id.to_owned(),
             title: title.to_owned(),
-            subtitle: Some("NVE Widgets Demo".to_owned()),
+            subtitle: Some("NV Widgets Demo".to_owned()),
         })
         .collect())
 }
@@ -132,23 +132,23 @@ pub fn build_demo_runtime() -> WidgetRuntime {
 ///
 /// Safe to call multiple times from host app/extension startup; subsequent calls return `0`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_widgets_demo_init() -> i32 {
-    // Keep all 10 `nve_widget_*` C ABI functions referenced so `staticlib` / `cdylib` links retain
+pub extern "C" fn nv_widgets_demo_init() -> i32 {
+    // Keep all 10 `nv_widget_*` C ABI functions referenced so `staticlib` / `cdylib` links retain
     // them for `dlsym(RTLD_DEFAULT, ...)` and JNI symbol resolution.
     let _keep: [*const (); 10] = [
-        nve_widget_configure_container as *const (),
-        nve_widget_get_timeline as *const (),
-        nve_widget_dispatch_action as *const (),
-        nve_widget_complete_http_action as *const (),
-        nve_widget_list_config_options as *const (),
-        nve_widget_free_buffer as *const (),
-        nve_widget_batch_begin as *const (),
-        nve_widget_batch_render as *const (),
-        nve_widget_batch_resource_payload as *const (),
-        nve_widget_batch_end as *const (),
+        nv_widget_configure_container as *const (),
+        nv_widget_get_timeline as *const (),
+        nv_widget_dispatch_action as *const (),
+        nv_widget_complete_http_action as *const (),
+        nv_widget_list_config_options as *const (),
+        nv_widget_free_buffer as *const (),
+        nv_widget_batch_begin as *const (),
+        nv_widget_batch_render as *const (),
+        nv_widget_batch_resource_payload as *const (),
+        nv_widget_batch_end as *const (),
     ];
     std::hint::black_box(_keep);
 
     let _ = WidgetRuntime::install(build_demo_runtime());
-    NveRuntimeStatus::Ok as i32
+    NvRuntimeStatus::Ok as i32
 }

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{
-    ChangeSet, FlatResource, Length, NodeId, NodeStore, NveTable, Rgba, RowPatch, RowPatchView,
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{
+    ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, Rgba, RowPatch, RowPatchView,
     ValidatedWords,
 };
 
@@ -20,14 +20,14 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     let mut keys = std::collections::BTreeSet::new();
     for d in CORE_TABLE_DESCS {
         assert!(
-            d.words() <= nve_abi::table::MAX_TABLE_WORDS,
+            d.words() <= nativeview_abi::table::MAX_TABLE_WORDS,
             "table `{}` has {} words (> 32)",
             d.name,
             d.words()
         );
         assert_eq!(d.word_effects.len(), d.defaults.len());
         assert!(
-            nve_store::slot_of(d.key).is_some(),
+            nativeview_store::slot_of(d.key).is_some(),
             "`{}` is not registered by register_core_tables",
             d.name
         );
@@ -39,10 +39,10 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         .iter()
         .find(|f| f.name == "visibility")
         .unwrap();
-    assert_eq!(vis_field.effects, nve_abi::table::effect::PAINT);
+    assert_eq!(vis_field.effects, nativeview_abi::table::effect::PAINT);
     assert_eq!(
         Visual::DESC.word_effects[vis_field.word as usize],
-        nve_abi::table::effect::PAINT
+        nativeview_abi::table::effect::PAINT
     );
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
     // Layout::container_type packs into existing Word 24 (26 words total, 0 extra words).
@@ -63,16 +63,16 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     ] {
         let f = Scroll::DESC.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(f.word, sb_word, "{name} must share Word 2 with scrollbars");
-        assert_eq!(f.effects, nve_abi::table::effect::PAINT);
+        assert_eq!(f.effects, nativeview_abi::table::effect::PAINT);
         assert_eq!(
             Scroll::DESC.word_effects[f.word as usize],
-            nve_abi::table::effect::PAINT
+            nativeview_abi::table::effect::PAINT
         );
     }
 }
 
 #[test]
-fn core_tables_roundtrip_through_nve2_wire() {
+fn core_tables_roundtrip_through_nv02_wire() {
     register_core_tables();
     let mut src = NodeStore::new();
     src.set_realization_order(core_realization_order());
@@ -108,15 +108,15 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
             90.0,
             vec![
-                GradientStop::new(0.0, nve_abi::ColorRgba::rgb(255, 0, 0)),
-                GradientStop::new(1.0, nve_abi::ColorRgba::rgb(0, 0, 255)),
+                GradientStop::new(0.0, nativeview_abi::ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(1.0, nativeview_abi::ColorRgba::rgb(0, 0, 255)),
             ],
         ))));
     tx.edit::<Typography>(n)
         .font_size(20.0)
         .font_weight(700)
         .font_family("Inter");
-    tx.edit::<TextContent>(n).text("Hello NVE2");
+    tx.edit::<TextContent>(n).text("Hello NV02");
     tx.edit::<Transform>(n).translate_x(12.0).rotate_deg(15.0);
     tx.edit::<Responsive>(n)
         .rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
@@ -165,7 +165,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
     dst.set_realization_order(core_realization_order());
     let mut dec = WireDecoder::default();
     let mut dst_tx = dst.tx();
-    dec.apply(&mut dst_tx, &wire).expect("NVE2 decode");
+    dec.apply(&mut dst_tx, &wire).expect("NV02 decode");
     let mut dst_changes = ChangeSet::default();
     dst_tx.commit_into(&mut dst_changes);
 
@@ -208,8 +208,8 @@ fn core_tables_roundtrip_through_nve2_wire() {
         BackgroundFill::linear(
             90.0,
             vec![
-                GradientStop::new(0.0, nve_abi::ColorRgba::rgb(255, 0, 0)),
-                GradientStop::new(1.0, nve_abi::ColorRgba::rgb(0, 0, 255)),
+                GradientStop::new(0.0, nativeview_abi::ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(1.0, nativeview_abi::ColorRgba::rgb(0, 0, 255)),
             ],
         )
     );
@@ -244,7 +244,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
     assert_eq!(typo.font_family(), "Inter");
 
     let tc = dst.try_row::<TextContent>(n).unwrap();
-    assert_eq!(tc.text(), "Hello NVE2");
+    assert_eq!(tc.text(), "Hello NV02");
 
     // 6. StateRules exact field equality
     let ia = dst.try_row::<Interaction>(n).unwrap();
@@ -308,7 +308,7 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     let make_20_patch = |base_key: u64| -> Vec<u32> {
         let mut w = vec![20u32];
         for i in 0..20u64 {
-            let k = nve_abi::Key64(base_key + i);
+            let k = nativeview_abi::Key64(base_key + i);
             w.extend_from_slice(&[k.lo(), k.hi(), 1, 0, u32::MAX, i as u32]);
         }
         w
@@ -338,8 +338,8 @@ fn background_fill_and_grid_tracks_reject_non_finite_and_negative_domain_floats(
     use crate::layout_ext::{GridSingleTrack, GridTrackUnit};
     use crate::paint::{LinearGradient, RadialGradient};
 
-    let red = nve_abi::ColorRgba::rgb(255, 0, 0);
-    let blue = nve_abi::ColorRgba::rgb(0, 0, 255);
+    let red = nativeview_abi::ColorRgba::rgb(255, 0, 0);
+    let blue = nativeview_abi::ColorRgba::rgb(0, 0, 255);
     let ok_stops = Arc::from([GradientStop::new(0.0, red), GradientStop::new(1.0, blue)]);
 
     // 1. BackgroundFillRes: NaN, +inf, -inf in angle / center / radius / stop offset, and negative radius.

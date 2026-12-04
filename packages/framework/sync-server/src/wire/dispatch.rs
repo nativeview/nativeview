@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::{Bytes, BytesMut};
-use nve_sync::{OutboundChannel, OutboundPacket, RoomPolicy, SessionId};
-use nve_wire::{NveWireServer, NveWireTransportError};
-use nve_wire_core::{
-    encode_wire_frame_into_slice, NveWireChannel, NveWireHeader, NveWireKind,
-    NVE_WIRE_FLAG_DATAGRAM,
+use nativeview_sync::{OutboundChannel, OutboundPacket, RoomPolicy, SessionId};
+use nativeview_wire::{NvWireServer, NvWireTransportError};
+use nativeview_wire_core::{
+    encode_wire_frame_into_slice, NvWireChannel, NvWireHeader, NvWireKind,
+    NV_WIRE_FLAG_DATAGRAM,
 };
 
 use crate::registry::RoomRegistry;
@@ -19,14 +19,14 @@ use crate::registry::RoomRegistry;
 const MAX_PENDING_RELIABLE_PRESENCE_PER_PEER: usize = 64;
 
 #[inline]
-pub(crate) fn map_outbound_channel(ch: OutboundChannel) -> (NveWireChannel, NveWireKind, u8) {
+pub(crate) fn map_outbound_channel(ch: OutboundChannel) -> (NvWireChannel, NvWireKind, u8) {
     match ch {
-        OutboundChannel::ReliableSync => (NveWireChannel::StateSync, NveWireKind::CrdtDelta, 0),
-        OutboundChannel::ReliablePresence => (NveWireChannel::Presence, NveWireKind::Presence, 0),
+        OutboundChannel::ReliableSync => (NvWireChannel::StateSync, NvWireKind::CrdtDelta, 0),
+        OutboundChannel::ReliablePresence => (NvWireChannel::Presence, NvWireKind::Presence, 0),
         OutboundChannel::PresenceDatagram => (
-            NveWireChannel::Presence,
-            NveWireKind::Presence,
-            NVE_WIRE_FLAG_DATAGRAM,
+            NvWireChannel::Presence,
+            NvWireKind::Presence,
+            NV_WIRE_FLAG_DATAGRAM,
         ),
     }
 }
@@ -35,7 +35,7 @@ pub(crate) fn map_outbound_channel(ch: OutboundChannel) -> (NveWireChannel, NveW
 /// secondary `Vec` -> `Bytes::copy_from_slice` copy.
 pub(crate) fn encode_into_bytes(
     buf: &mut BytesMut,
-    header: NveWireHeader,
+    header: NvWireHeader,
     payload: &[u8],
 ) -> Option<Bytes> {
     let total = header.total_wire_len();
@@ -71,7 +71,7 @@ impl PendingRecovery {
 }
 
 pub(crate) struct WireDispatchCtx<P: RoomPolicy + Send + 'static> {
-    pub(crate) wire: Arc<NveWireServer>,
+    pub(crate) wire: Arc<NvWireServer>,
     pub(crate) registry: RoomRegistry<P>,
     pub(crate) next_seq: Arc<AtomicU32>,
     pub(crate) pending: Arc<Mutex<PendingRecovery>>,
@@ -89,7 +89,7 @@ impl<P: RoomPolicy + Send + 'static> Clone for WireDispatchCtx<P> {
 }
 
 impl<P: RoomPolicy + Send + 'static> WireDispatchCtx<P> {
-    pub(crate) fn new(wire: Arc<NveWireServer>, registry: RoomRegistry<P>) -> Self {
+    pub(crate) fn new(wire: Arc<NvWireServer>, registry: RoomRegistry<P>) -> Self {
         Self {
             wire,
             registry,
@@ -104,13 +104,13 @@ impl<P: RoomPolicy + Send + 'static> WireDispatchCtx<P> {
         pkt: OutboundPacket,
         buf: &mut BytesMut,
         requeue_on_backpressure: bool,
-    ) -> Result<bool, NveWireTransportError> {
+    ) -> Result<bool, NvWireTransportError> {
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         let (channel, kind, flags) = map_outbound_channel(pkt.channel);
         let Ok(payload_len) = u32::try_from(pkt.payload.len()) else {
             return Ok(false);
         };
-        let header = NveWireHeader {
+        let header = NvWireHeader {
             channel,
             kind,
             flags,
@@ -124,7 +124,7 @@ impl<P: RoomPolicy + Send + 'static> WireDispatchCtx<P> {
             return Ok(self.wire.send_raw_datagram_to_peer(sid, encoded));
         }
         let res = self.wire.send_raw_reliable_to_peer(sid, kind, encoded);
-        if matches!(res, Err(NveWireTransportError::Backpressure(_))) && requeue_on_backpressure {
+        if matches!(res, Err(NvWireTransportError::Backpressure(_))) && requeue_on_backpressure {
             let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             match pkt.channel {
                 OutboundChannel::ReliableSync => {
@@ -174,7 +174,7 @@ impl<P: RoomPolicy + Send + 'static> WireDispatchCtx<P> {
                         queue.clear();
                         break;
                     }
-                    Err(NveWireTransportError::Backpressure(_)) => {
+                    Err(NvWireTransportError::Backpressure(_)) => {
                         queue.push_front(payload);
                         let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
                         let entry = guard.reliable_presence.entry(sid).or_default();

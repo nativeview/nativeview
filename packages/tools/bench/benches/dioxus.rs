@@ -1,11 +1,11 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use nve_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nve_bench::create_bench_dioxus_surface;
-use nve_tables::tables::Interaction;
-use nve_engine::HotPatchMsg;
-use nve_store::NodeStore;
+use nativeview_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
+use nativeview_bench::create_bench_dioxus_surface;
+use nativeview_tables::tables::Interaction;
+use nativeview_engine::HotPatchMsg;
+use nativeview_store::NodeStore;
 
 fn find_pressable_node_id(store: &NodeStore) -> NodeId {
     store
@@ -26,14 +26,14 @@ fn bench_dioxus(c: &mut Criterion) {
     group.bench_function("initial_frame_render", |b| {
         b.iter_batched(
             create_bench_dioxus_surface,
-            |mut surface| black_box(surface.render_nve2_slice(FrameId(1)).len()),
+            |mut surface| black_box(surface.render_nv02_slice(FrameId(1)).len()),
             BatchSize::SmallInput,
         );
     });
 
-    // Incremental state update diff (Press event -> signal increment -> VDOM diff + NVE2 encode)
+    // Incremental state update diff (Press event -> signal increment -> VDOM diff + NV02 encode)
     let mut surface = create_bench_dioxus_surface();
-    let _ = surface.render_nve2_slice(FrameId(1));
+    let _ = surface.render_nv02_slice(FrameId(1));
     let btn_id = find_pressable_node_id(surface.store());
     let mut frame_id = FrameId(1);
 
@@ -51,24 +51,24 @@ fn bench_dioxus(c: &mut Criterion) {
             );
             let handled = surface.dispatch_events(ev_buf.as_validated());
             debug_assert!(handled);
-            black_box(surface.render_nve2_slice(frame_id).len())
+            black_box(surface.render_nv02_slice(frame_id).len())
         });
     });
 
     // Tier-1 hot patch application (queue TemplatePatch + render frame applying attr/text patches)
     let mut patch_surface = create_bench_dioxus_surface();
-    let _ = patch_surface.render_nve2_slice(FrameId(1));
+    let _ = patch_surface.render_nv02_slice(FrameId(1));
     let mut generation = 1u64;
     let mut pframe = FrameId(1);
 
     let mut words_a = Vec::new();
-    let mut rp_a = nve_store::RowPatch::new();
-    rp_a.set(nve_tables::tables::Visual::OPACITY, 0.85);
-    assert!(nve_store::FlatResource::write_words(&rp_a, &mut words_a));
+    let mut rp_a = nativeview_store::RowPatch::new();
+    rp_a.set(nativeview_tables::tables::Visual::OPACITY, 0.85);
+    assert!(nativeview_store::FlatResource::write_words(&rp_a, &mut words_a));
     let mut words_b = Vec::new();
-    let mut rp_b = nve_store::RowPatch::new();
-    rp_b.set(nve_tables::tables::Visual::OPACITY, 0.95);
-    assert!(nve_store::FlatResource::write_words(&rp_b, &mut words_b));
+    let mut rp_b = nativeview_store::RowPatch::new();
+    rp_b.set(nativeview_tables::tables::Visual::OPACITY, 0.95);
+    assert!(nativeview_store::FlatResource::write_words(&rp_b, &mut words_b));
 
     group.bench_function("tier1_hot_patch_apply", |b| {
         b.iter(|| {
@@ -90,7 +90,7 @@ fn bench_dioxus(c: &mut Criterion) {
             };
             let accepted = patch_surface.apply_hot_patch(&patch);
             debug_assert!(accepted);
-            black_box(patch_surface.render_nve2_slice(pframe).len())
+            black_box(patch_surface.render_nv02_slice(pframe).len())
         });
     });
 

@@ -1,23 +1,23 @@
-//! Deep transport, C ABI `NVE_IFACE_HOST = 5`, `HostServiceRegistry`, fault-injection,
-//! zero-serialization [`TypedEventBus`] / [`TypedAsyncTable`], and `NveChannelBus` tests
-//! for `nve-host-services`.
+//! Deep transport, C ABI `NV_IFACE_HOST = 5`, `HostServiceRegistry`, fault-injection,
+//! zero-serialization [`TypedEventBus`] / [`TypedAsyncTable`], and `NvChannelBus` tests
+//! for `nativeview-host-services`.
 
 use std::any::{Any, TypeId};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    NveAppHandle, NveBufferSlice, NveHostApi, NveHostCallbacks, NveHostStatus,
-    NVE_CHANNEL_FLAG_RETAIN, NVE_IFACE_HOST,
+use nativeview_abi::{
+    NvAppHandle, NvBufferSlice, NvHostApi, NvHostCallbacks, NvHostStatus,
+    NV_CHANNEL_FLAG_RETAIN, NV_IFACE_HOST,
 };
-use nve_host_services::{
+use nativeview_host_services::{
     pack_typed, resolve_typed, ByteReader, ByteWriter, CompletionSink,
     FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceHandler, HostServiceProvider,
-    HostServiceRegistry, InvokeResult, MemoryHostServices, NveDecode, NveEncode, PermissionStatus,
+    HostServiceRegistry, InvokeResult, MemoryHostServices, NvDecode, NvEncode, PermissionStatus,
     ServiceError, TypedEventBus, FFI_MAX_RESPONSE_BYTES, FFI_STACK_BUF_SIZE, MAX_PAYLOAD_BYTES,
 };
-use nve_interop::CHANNEL_ID_THEME;
+use nativeview_interop::CHANNEL_ID_THEME;
 
 const TEST_SERVICE_ECHO: u32 = 0x1001;
 const TEST_METHOD_ECHO: u32 = 1;
@@ -173,7 +173,7 @@ fn memory_host_services_fault_injection_typed_async_and_typed_events() {
     mem.inject_status(
         TEST_SERVICE_ECHO,
         TEST_METHOD_ECHO,
-        NveHostStatus::PermissionDenied,
+        NvHostStatus::PermissionDenied,
     );
     assert_eq!(
         mem.invoke_sync(TEST_SERVICE_ECHO, TEST_METHOD_ECHO, b"ok"),
@@ -194,7 +194,7 @@ fn memory_host_services_fault_injection_typed_async_and_typed_events() {
         panic!("expected Pending");
     };
     assert_eq!(mem.take_async_response(request_id), None);
-    mem.complete_async(request_id, NveHostStatus::Ok, b"done".to_vec());
+    mem.complete_async(request_id, NvHostStatus::Ok, b"done".to_vec());
     assert_eq!(
         mem.take_async_response(request_id),
         Some(Ok(b"done".to_vec()))
@@ -252,7 +252,7 @@ unsafe extern "C" fn mock_c_invoke(
     service_id: u32,
     method_id: u32,
     request_id: u64,
-    _request: NveBufferSlice,
+    _request: NvBufferSlice,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
@@ -266,31 +266,31 @@ unsafe extern "C" fn mock_c_invoke(
             (TEST_SERVICE_ECHO, 1) => {
                 *out_len = 1;
                 if out_cap < 1 {
-                    return NveHostStatus::BufferTooSmall.as_i32();
+                    return NvHostStatus::BufferTooSmall.as_i32();
                 }
                 *out_buf = 1;
-                NveHostStatus::Ok.as_i32()
+                NvHostStatus::Ok.as_i32()
             }
             (TEST_SERVICE_ECHO, 2) => {
                 let needed = host.large_payload.len();
                 *out_len = needed;
                 if out_cap < needed {
-                    return NveHostStatus::BufferTooSmall.as_i32();
+                    return NvHostStatus::BufferTooSmall.as_i32();
                 }
                 std::ptr::copy_nonoverlapping(host.large_payload.as_ptr(), out_buf, needed);
-                NveHostStatus::Ok.as_i32()
+                NvHostStatus::Ok.as_i32()
             }
             (TEST_SERVICE_ECHO, 3) => {
                 host.last_pending_req_id
                     .store(request_id as usize, Ordering::SeqCst);
                 *out_len = 0;
-                NveHostStatus::Pending.as_i32()
+                NvHostStatus::Pending.as_i32()
             }
             (TEST_SERVICE_ECHO, 99) => {
                 *out_len = FFI_MAX_RESPONSE_BYTES + 1024;
-                NveHostStatus::BufferTooSmall.as_i32()
+                NvHostStatus::BufferTooSmall.as_i32()
             }
-            _ => NveHostStatus::Unsupported.as_i32(),
+            _ => NvHostStatus::Unsupported.as_i32(),
         }
     }
 }
@@ -299,7 +299,7 @@ unsafe extern "C" fn mock_c_channel_publish(
     host_ctx: *mut c_void,
     channel_id: u32,
     flags: u32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
     // SAFETY: Test binds `host_ctx` to a live `Box<MockCAbiHost>` and `payload` is valid for this callback.
     let (host, bytes) = unsafe {
@@ -311,8 +311,8 @@ unsafe extern "C" fn mock_c_channel_publish(
     host.published_channels
         .lock()
         .expect("test published_channels mutex")
-        .push((channel_id, (flags & NVE_CHANNEL_FLAG_RETAIN) != 0, bytes));
-    NveHostStatus::Ok.as_i32()
+        .push((channel_id, (flags & NV_CHANNEL_FLAG_RETAIN) != 0, bytes));
+    NvHostStatus::Ok.as_i32()
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn ffi_host_services_fast_path_buffer_too_small_retry_and_typed_events() {
         large_payload: large_payload.clone(),
         published_channels: Mutex::new(Vec::new()),
     });
-    let callbacks = NveHostCallbacks {
+    let callbacks = NvHostCallbacks {
         host_ctx: (&*host as *const MockCAbiHost) as *mut c_void,
         invoke: Some(mock_c_invoke),
         channel_publish: Some(mock_c_channel_publish),
@@ -337,7 +337,7 @@ fn ffi_host_services_fast_path_buffer_too_small_retry_and_typed_events() {
     assert_eq!(small, vec![1]);
     assert_eq!(host.invoke_calls.load(Ordering::SeqCst), 1);
 
-    // Single-shot lean NVE_IFACE_HOST = 5 returns BufferTooSmall without a 2nd-pass retry.
+    // Single-shot lean NV_IFACE_HOST = 5 returns BufferTooSmall without a 2nd-pass retry.
     assert_eq!(
         ffi.invoke_sync(TEST_SERVICE_ECHO, 2, &[]),
         Err(ServiceError::BufferTooSmall {
@@ -382,14 +382,14 @@ fn ffi_host_services_fast_path_buffer_too_small_retry_and_typed_events() {
 }
 
 #[test]
-fn c_abi_nve_iface_host_5_roundtrip_via_host_callback_bridge() {
+fn c_abi_nv_iface_host_5_roundtrip_via_host_callback_bridge() {
     struct MiniHostApp {
         ffi: FfiHostServices,
         dispatched_bytes: usize,
     }
 
-    unsafe extern "C" fn app_bind_host(handle: NveAppHandle, callbacks: *const NveHostCallbacks) {
-        // SAFETY: Test passes a valid `MiniHostApp` handle and optional `NveHostCallbacks` pointer.
+    unsafe extern "C" fn app_bind_host(handle: NvAppHandle, callbacks: *const NvHostCallbacks) {
+        // SAFETY: Test passes a valid `MiniHostApp` handle and optional `NvHostCallbacks` pointer.
         let (app, bound) = unsafe {
             let app = &mut *(handle as *mut MiniHostApp);
             let bound = (!callbacks.is_null()).then(|| *callbacks);
@@ -399,8 +399,8 @@ fn c_abi_nve_iface_host_5_roundtrip_via_host_callback_bridge() {
     }
 
     unsafe extern "C" fn app_dispatch_host_events(
-        handle: NveAppHandle,
-        batch: NveBufferSlice,
+        handle: NvAppHandle,
+        batch: NvBufferSlice,
     ) -> u32 {
         // SAFETY: Test passes a valid `MiniHostApp` handle and live `batch` buffer slice.
         let (app, bytes) = unsafe { (&mut *(handle as *mut MiniHostApp), batch.as_slice()) };
@@ -408,26 +408,26 @@ fn c_abi_nve_iface_host_5_roundtrip_via_host_callback_bridge() {
         u32::from(!bytes.is_empty())
     }
 
-    static MINI_HOST_API: NveHostApi = NveHostApi {
+    static MINI_HOST_API: NvHostApi = NvHostApi {
         bind_host: app_bind_host,
         dispatch_host_events: app_dispatch_host_events,
     };
 
-    unsafe extern "C" fn mini_get_interface(id: nve_abi::InterfaceId) -> *const c_void {
-        if id == NVE_IFACE_HOST {
-            (&MINI_HOST_API as *const NveHostApi).cast()
+    unsafe extern "C" fn mini_get_interface(id: nativeview_abi::InterfaceId) -> *const c_void {
+        if id == NV_IFACE_HOST {
+            (&MINI_HOST_API as *const NvHostApi).cast()
         } else {
             std::ptr::null()
         }
     }
 
-    // SAFETY: `mini_get_interface` returns `&MINI_HOST_API` for `NVE_IFACE_HOST`.
-    let host_api = unsafe { *(mini_get_interface(NVE_IFACE_HOST) as *const NveHostApi) };
+    // SAFETY: `mini_get_interface` returns `&MINI_HOST_API` for `NV_IFACE_HOST`.
+    let host_api = unsafe { *(mini_get_interface(NV_IFACE_HOST) as *const NvHostApi) };
     let mut app = Box::new(MiniHostApp {
         ffi: FfiHostServices::new(),
         dispatched_bytes: 0,
     });
-    let app_handle = (&mut *app as *mut MiniHostApp) as NveAppHandle;
+    let app_handle = (&mut *app as *mut MiniHostApp) as NvAppHandle;
 
     let big = vec![0xCDu8; FFI_STACK_BUF_SIZE + 512];
     let mem = MemoryHostServices::new().with_handler(EchoHandler {
@@ -435,7 +435,7 @@ fn c_abi_nve_iface_host_5_roundtrip_via_host_callback_bridge() {
     });
     let bridge = HostCallbackBridge::new(mem);
     let cbs = bridge.callbacks();
-    // SAFETY: `app_handle` points to `app` and `cbs` points to a valid `NveHostCallbacks`.
+    // SAFETY: `app_handle` points to `app` and `cbs` points to a valid `NvHostCallbacks`.
     unsafe { (host_api.bind_host)(app_handle, &cbs) };
 
     assert_eq!(
@@ -454,7 +454,7 @@ fn c_abi_nve_iface_host_5_roundtrip_via_host_callback_bridge() {
     let payload = [1u8, 2, 3, 4];
     // SAFETY: `app_handle` and `payload` remain live for the synchronous FFI dispatch call.
     let dirty = unsafe {
-        (host_api.dispatch_host_events)(app_handle, NveBufferSlice::from_slice(&payload))
+        (host_api.dispatch_host_events)(app_handle, NvBufferSlice::from_slice(&payload))
     };
     assert_eq!(dirty, 1);
     assert_eq!(app.dispatched_bytes, 4);
@@ -472,7 +472,7 @@ fn binary_codec_primitives_and_permission_status() {
     w.write_i64(-987_654_321);
     w.write_f32(1.5);
     w.write_f64(-2.25);
-    Some("nve").encode(&mut w).unwrap();
+    Some("nv").encode(&mut w).unwrap();
     Option::<&[u8]>::None.encode(&mut w).unwrap();
     vec!["a".to_string(), "b".to_string()].encode(&mut w).unwrap();
     let bytes = w.into_bytes();
@@ -489,7 +489,7 @@ fn binary_codec_primitives_and_permission_status() {
     assert_eq!(r.read_f64().unwrap(), -2.25);
     assert_eq!(
         Option::<String>::decode(&mut r).unwrap().as_deref(),
-        Some("nve")
+        Some("nv")
     );
     assert_eq!(
         r.read_opt(|r| Ok(r.read_bytes(MAX_PAYLOAD_BYTES)?.to_vec())).unwrap(),
@@ -551,15 +551,15 @@ fn typed_in_process_dispatch_bypasses_wire_serialization_completely() {
 
     let direct = resolve_typed::<dyn DirectGreetBackend>(&mem, 0x1099, 1)
         .expect("in-process typed backend must resolve");
-    assert_eq!(direct.greet("NVE"), "hello NVE");
+    assert_eq!(direct.greet("NV"), "hello NV");
     // Proves zero wire serialization / handle() calls occurred on in-process dispatch!
     assert_eq!(handler.wire_calls.load(Ordering::SeqCst), 0);
 
     // Fault injection forces fallback to wire path so tests still intercept calls cleanly.
-    mem.inject_status(0x1099, 1, NveHostStatus::PermissionDenied);
+    mem.inject_status(0x1099, 1, NvHostStatus::PermissionDenied);
     assert!(resolve_typed::<dyn DirectGreetBackend>(&mem, 0x1099, 1).is_none());
     assert_eq!(
-        mem.invoke_sync(0x1099, 1, b"NVE"),
+        mem.invoke_sync(0x1099, 1, b"NV"),
         Err(ServiceError::PermissionDenied)
     );
     // Once one-shot fault is consumed, zero-serialization direct dispatch resumes immediately!
@@ -582,7 +582,7 @@ fn ffi_async_callback_concurrent_immediate_resolution_never_drops_or_hangs() {
         _service_id: u32,
         method_id: u32,
         request_id: u64,
-        _request: NveBufferSlice,
+        _request: NvBufferSlice,
         _out_buf: *mut u8,
         _out_cap: usize,
         out_len: *mut usize,
@@ -597,19 +597,19 @@ fn ffi_async_callback_concurrent_immediate_resolution_never_drops_or_hangs() {
             // Re-entrant synchronous resolution before returning Pending.
             host.mode_reentrant.fetch_add(1, Ordering::Relaxed);
             host.ffi
-                .resolve_async_response(request_id, NveHostStatus::Ok, payload);
+                .resolve_async_response(request_id, NvHostStatus::Ok, payload);
         } else {
             // Cross-thread immediate resolution racing against `invoke_with_callback` return.
             let ffi = Arc::clone(&host.ffi);
             let handle = std::thread::spawn(move || {
-                ffi.resolve_async_response(request_id, NveHostStatus::Ok, payload);
+                ffi.resolve_async_response(request_id, NvHostStatus::Ok, payload);
             });
             // Let the worker thread resolve BEFORE this FFI call returns Pending on half the runs.
             if request_id.is_multiple_of(2) {
                 let _ = handle.join();
             }
         }
-        NveHostStatus::Pending.as_i32()
+        NvHostStatus::Pending.as_i32()
     }
 
     let ffi = Arc::new(FfiHostServices::new());
@@ -617,7 +617,7 @@ fn ffi_async_callback_concurrent_immediate_resolution_never_drops_or_hangs() {
         ffi: Arc::clone(&ffi),
         mode_reentrant: AtomicUsize::new(0),
     });
-    ffi.bind(Some(NveHostCallbacks {
+    ffi.bind(Some(NvHostCallbacks {
         host_ctx: (&*host as *const RacingHost) as *mut c_void,
         invoke: Some(racing_invoke),
         channel_publish: None,

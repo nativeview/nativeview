@@ -5,26 +5,26 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_backend_web::{
+use nativeview_backend_web::{
     ResolvedNodeStyle, WebBackend, WebStoreRenderer, WebSystemCommitCtx, WebTableCaps,
     WebTableSystem,
 };
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSet, TableSlot};
-use nve_tables::tables::{Accessibility, Visual};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Accessibility, Visual};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug0", storage = "sparse")] #[allow(dead_code)] struct WPlug0 { #[effect(paint)] val: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug1", storage = "sparse")] #[allow(dead_code)] struct WPlug1 { #[effect(paint)] val: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug2", storage = "sparse")] #[allow(dead_code)] struct WPlug2 { #[effect(paint)] val: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug3", storage = "sparse")] #[allow(dead_code)] struct WPlug3 { #[effect(paint)] val: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug4", storage = "sparse")] #[allow(dead_code)] struct WPlug4 { #[effect(paint)] val: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug5", storage = "sparse")] #[allow(dead_code)] struct WPlug5 { #[effect(paint)] val: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_web.plug6", storage = "sparse")] #[allow(dead_code)] struct WPlug6 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug0", storage = "sparse")] #[allow(dead_code)] struct WPlug0 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug1", storage = "sparse")] #[allow(dead_code)] struct WPlug1 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug2", storage = "sparse")] #[allow(dead_code)] struct WPlug2 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug3", storage = "sparse")] #[allow(dead_code)] struct WPlug3 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug4", storage = "sparse")] #[allow(dead_code)] struct WPlug4 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug5", storage = "sparse")] #[allow(dead_code)] struct WPlug5 { #[effect(paint)] val: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_web.plug6", storage = "sparse")] #[allow(dead_code)] struct WPlug6 { #[effect(paint)] val: u32 }
 
 struct SimpleWebSys(TableSlot);
 impl WebTableSystem for SimpleWebSys {
@@ -38,8 +38,8 @@ impl WebTableSystem for SimpleWebSys {
     }
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.m1_web.tag_low", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.m1_web.tag_low", storage = "sparse")]
 #[allow(dead_code)]
 struct WTagLow {
     #[effect(realize)]
@@ -53,8 +53,8 @@ impl WebTableSystem for WTagLowSys {
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> { Some("article") }
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.m1_web.tag_high", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.m1_web.tag_high", storage = "sparse")]
 #[allow(dead_code)]
 struct WTagHigh {
     #[effect(realize)]
@@ -76,7 +76,7 @@ impl WebTableSystem for WTagHighSys {
         }
     }
     fn write_structural_css(&self, _store: &NodeStore, _node: NodeId, id_scope: Option<&str>, out: &mut String) {
-        out.push_str("--nve-struct-hook:");
+        out.push_str("--nv-struct-hook:");
         out.push_str(id_scope.unwrap_or("root"));
         out.push(';');
     }
@@ -92,8 +92,8 @@ impl WebTableSystem for WTagHighSys {
     }
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.m1_web.watched", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.m1_web.watched", storage = "sparse")]
 #[allow(dead_code)]
 struct WWatched {
     #[effect(paint)]
@@ -163,9 +163,9 @@ fn web_ten_plugins_warm_commit_zero_allocs_priority_id_scope_and_structural_css(
 
     // Priority order + id_scope + structural CSS hook in SSR & commit ctx.
     let ssr = backend.render_ssr(&store);
-    assert!(ssr.html.contains("<section data-nve-id="), "higher priority tag must win: {}", ssr.html);
+    assert!(ssr.html.contains("<section data-nv-id="), "higher priority tag must win: {}", ssr.html);
     assert!(ssr.html.contains("data-scope=\"isl1\""), "id_scope must flow to SSR plugin attrs: {}", ssr.html);
-    assert!(ssr.style_css.contains("--nve-struct-hook:isl1;"), "structural CSS decl hook must hash into stylesheet: {}", ssr.style_css);
+    assert!(ssr.style_css.contains("--nv-struct-hook:isl1;"), "structural CSS decl hook must hash into stylesheet: {}", ssr.style_css);
     assert!(ssr.style_css.contains(".sc-isl1{--sc:1;}"), "id_scope must flow to resolve_style: {}", ssr.style_css);
     assert!(
         backend
@@ -235,7 +235,7 @@ fn web_ten_plugins_warm_commit_zero_allocs_priority_id_scope_and_structural_css(
 fn web_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
-    use nve_backend_web::WebTableRegistry;
+    use nativeview_backend_web::WebTableRegistry;
 
     let reg = WebTableRegistry::new();
     assert!(reg.get(TableSlot::NONE).is_none());
@@ -343,7 +343,7 @@ fn web_registry_register_panics_on_out_of_range_slot() {
     impl WebTableSystem for BadWebSlotSys {
         fn slot(&self) -> TableSlot { TableSlot(128) }
     }
-    let mut reg = nve_backend_web::WebTableRegistry::new();
+    let mut reg = nativeview_backend_web::WebTableRegistry::new();
     reg.register(BadWebSlotSys);
 }
 
@@ -423,24 +423,24 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
 fn is_safe_web_url_is_zero_alloc_on_normal_urls() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (_, allocs) = count_allocs(|| {
-        assert!(nve_backend_web::is_safe_web_url(black_box("https://example.com/docs")));
-        assert!(nve_backend_web::is_safe_web_url(black_box("http://localhost:8080/a")));
-        assert!(nve_backend_web::is_safe_web_url(black_box("mailto:hi@example.com")));
-        assert!(nve_backend_web::is_safe_web_url(black_box("/docs/start")));
-        assert!(nve_backend_web::is_safe_web_url(black_box("  https://example.com  ")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("javascript:alert(1)")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("data:text/html,<script>")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("data:image/svg+xml,<svg>")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("vbscript:msgbox(1)")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("file:///etc/passwd")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("//evil.com")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("/\\evil.com")));
-        assert!(!nve_backend_web::is_safe_web_url(black_box("   ")));
+        assert!(nativeview_backend_web::is_safe_web_url(black_box("https://example.com/docs")));
+        assert!(nativeview_backend_web::is_safe_web_url(black_box("http://localhost:8080/a")));
+        assert!(nativeview_backend_web::is_safe_web_url(black_box("mailto:hi@example.com")));
+        assert!(nativeview_backend_web::is_safe_web_url(black_box("/docs/start")));
+        assert!(nativeview_backend_web::is_safe_web_url(black_box("  https://example.com  ")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("javascript:alert(1)")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("data:text/html,<script>")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("data:image/svg+xml,<svg>")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("vbscript:msgbox(1)")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("file:///etc/passwd")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("//evil.com")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("/\\evil.com")));
+        assert!(!nativeview_backend_web::is_safe_web_url(black_box("   ")));
     });
     assert_eq!(allocs, 0, "is_safe_web_url must perform 0 heap allocations on non-smuggled URLs");
     // Control-char-smuggled URLs fall back to Cow::Owned and are still rejected.
-    assert!(!nve_backend_web::is_safe_web_url("java\tscript:alert(1)"));
-    assert!(!nve_backend_web::is_safe_web_url("java\nscript:alert(1)"));
+    assert!(!nativeview_backend_web::is_safe_web_url("java\tscript:alert(1)"));
+    assert!(!nativeview_backend_web::is_safe_web_url("java\nscript:alert(1)"));
 }
 
 #[test]
@@ -452,7 +452,7 @@ fn web_registry_tracked_events_mask_registers_replaces_and_updates_dynamically()
         fn tracked_events_word(&self) -> Option<u8> { Some(self.1) }
     }
 
-    let mut reg = nve_backend_web::WebTableRegistry::new();
+    let mut reg = nativeview_backend_web::WebTableRegistry::new();
     let bit3 = WPlug3::slot().bit();
     let bit4 = WPlug4::slot().bit();
     assert_eq!(reg.tracked_events_mask(), 0);

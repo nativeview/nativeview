@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 
 /// Axis numeric scale.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Linear)]
 pub enum AxisScale {
     #[default]
@@ -15,7 +15,7 @@ pub enum AxisScale {
 
 /// Axis tick label unit formatter.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Auto)]
 pub enum AxisFormat {
     #[default]

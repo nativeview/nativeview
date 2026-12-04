@@ -10,9 +10,9 @@ mod common;
 
 use common::UiHarness;
 use dioxus_core::Callback;
-use nve_dioxus::prelude::*;
-use nve_tables::tables::{OverflowAnchor, Scroll};
-use nve_ui::prelude::*;
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::tables::{OverflowAnchor, Scroll};
+use nativeview_ui::prelude::*;
 
 #[test]
 fn fenwick_and_row_heights_prepend_preserve_exact_prefix_sums_and_uniform_fast_path() {
@@ -89,7 +89,7 @@ fn PrependVirtualListApp() -> Element {
                     prepend_anchor: anchor,
                     // Even if caller passes a custom style with OverflowAnchor::Auto,
                     // VirtualList must enforce OverflowAnchor::None as Layer-2 authority.
-                    nve_style: TypedStyle::new().overflow_anchor(OverflowAnchor::Auto),
+                    nv_style: TypedStyle::new().overflow_anchor(OverflowAnchor::Auto),
                     render_row: Callback::new(move |(idx, _sel): (usize, bool)| rsx! {
                         text { "row-{idx}" }
                     }),

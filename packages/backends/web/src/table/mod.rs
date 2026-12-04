@@ -1,6 +1,6 @@
 //! Uniform plugin system (`WebTableSystem` + `WebTableRegistry`) and word-table `WebStoreRenderer`.
 //!
-//! `nve-backend-web` has **zero dependencies** on any capability module (`svg`, `canvas`, `blur`,
+//! `nativeview-backend-web` has **zero dependencies** on any capability module (`svg`, `canvas`, `blur`,
 //! `webview`, `video`, `camera`, `web-element`, `web-html`, or 3P crates). Every capability
 //! registers a [`WebTableSystem`] covering BOTH live DOM updates and SSR HTML emission uniformly.
 //!
@@ -15,11 +15,11 @@
 
 use std::sync::Arc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::table::effect;
-use nve_tables::tables::{Transform, Typography, Visual};
-use nve_engine::{BackendApplyStats, BackendError, StoreBackend};
-use nve_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::table::effect;
+use nativeview_tables::tables::{Transform, Typography, Visual};
+use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
+use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
 mod ctx;
 mod registry;
@@ -79,9 +79,9 @@ pub struct WebStoreRenderer {
     /// Reusable per-commit visited guard for `queue_connected_sync_subtree` (keeps top-down mounts
     /// $O(N)$ instead of $O(N \cdot D)$; cleared once per commit in `drain_connected_sync`).
     #[cfg(any(target_arch = "wasm32", test))]
-    connected_visited: nve_abi::hash::HashSet<NodeId>,
+    connected_visited: nativeview_abi::hash::HashSet<NodeId>,
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-    pub(crate) deferred_controls: nve_abi::hash::HashSet<NodeId>,
+    pub(crate) deferred_controls: nativeview_abi::hash::HashSet<NodeId>,
     pub events: EventBatchBuf,
     pub composite_fast_lane_hits: u64,
     pub full_style_rebuilds: u64,
@@ -146,7 +146,7 @@ impl WebStoreRenderer {
     }
 }
 
-pub(crate) fn write_transform_css(tf: nve_tables::tables::TransformRef<'_>, out: &mut String) {
+pub(crate) fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out: &mut String) {
     use core::fmt::Write as _;
     let (tx, ty) = (tf.translate_x(), tf.translate_y());
     let (sx, sy) = (tf.scale_x(), tf.scale_y());
@@ -517,7 +517,7 @@ impl StoreBackend for WebStoreRenderer {
         "web-store"
     }
 
-    fn set_viewport(&mut self, _surface_id: nve_abi::SurfaceId, _viewport: nve_engine::Viewport) {}
+    fn set_viewport(&mut self, _surface_id: nativeview_abi::SurfaceId, _viewport: nativeview_engine::Viewport) {}
 
     fn commit(
         &mut self,

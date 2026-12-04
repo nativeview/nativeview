@@ -5,17 +5,17 @@ use core::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    DirectHostRegistry, DirectOpsHeader, InterfaceId, NveDirectSurfaceTeardownFn, NveModStatus,
-    OwnedHostOps, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+use nativeview_abi::{
+    DirectHostRegistry, DirectOpsHeader, InterfaceId, NvDirectSurfaceTeardownFn, NvModStatus,
+    OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+    NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
 
 #[repr(C)]
 struct SurfaceScopedTestOps {
     header: DirectOpsHeader,
     host_ctx: *mut c_void,
-    on_surface_teardown: Option<NveDirectSurfaceTeardownFn>,
+    on_surface_teardown: Option<NvDirectSurfaceTeardownFn>,
 }
 
 #[repr(C)]
@@ -68,15 +68,15 @@ fn make_scoped_owned(
     iface: InterfaceId,
     hash: u64,
     log: Arc<TeardownLog>,
-    teardown: Option<NveDirectSurfaceTeardownFn>,
+    teardown: Option<NvDirectSurfaceTeardownFn>,
 ) -> OwnedHostOps<SurfaceScopedTestOps> {
     let ctx = Box::into_raw(Box::new(log)).cast::<c_void>();
     let ops = SurfaceScopedTestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<SurfaceScopedTestOps>() as u32,
             interface_id: iface,
-            reserved: NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+            reserved: NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
             schema_hash: hash,
         },
         host_ctx: ctx,
@@ -110,7 +110,7 @@ fn notify_surface_teardown_runs_outside_locks_for_all_scoped_entries_and_ignores
     );
     let plain_ops = PlainTestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<PlainTestOps>() as u32,
             interface_id: InterfaceId(0x7003),
             reserved: 0,
@@ -129,9 +129,9 @@ fn notify_surface_teardown_runs_outside_locks_for_all_scoped_entries_and_ignores
         )
     };
 
-    assert_eq!(reg.register_owned(&scoped_sibling), NveModStatus::Ok);
-    assert_eq!(reg.register_owned(&scoped_ok), NveModStatus::Ok);
-    assert_eq!(reg.register_owned(&plain_owned), NveModStatus::Ok);
+    assert_eq!(reg.register_owned(&scoped_sibling), NvModStatus::Ok);
+    assert_eq!(reg.register_owned(&scoped_ok), NvModStatus::Ok);
+    assert_eq!(reg.register_owned(&plain_owned), NvModStatus::Ok);
 
     // Null surface is ignored.
     reg.notify_surface_teardown(SurfaceToken::NULL);
@@ -155,7 +155,7 @@ fn register_rejects_unknown_reserved_flags_or_truncated_surface_scoped_struct() 
     let reg = DirectHostRegistry::new();
     let bad_flag = PlainTestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<PlainTestOps>() as u32,
             interface_id: InterfaceId(0x7010),
             reserved: 1 << 7,
@@ -172,14 +172,14 @@ fn register_rejects_unknown_reserved_flags_or_truncated_surface_scoped_struct() 
             size_of::<PlainTestOps>(),
         )
     };
-    assert_eq!(st, NveModStatus::InvalidArg);
+    assert_eq!(st, NvModStatus::InvalidArg);
 
     let truncated = PlainTestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<PlainTestOps>() as u32,
             interface_id: InterfaceId(0x7011),
-            reserved: NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+            reserved: NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
             schema_hash: 0xBB,
         },
         host_ctx: core::ptr::null_mut(),
@@ -193,5 +193,5 @@ fn register_rejects_unknown_reserved_flags_or_truncated_surface_scoped_struct() 
             size_of::<PlainTestOps>(),
         )
     };
-    assert_eq!(st2, NveModStatus::InvalidArg);
+    assert_eq!(st2, NvModStatus::InvalidArg);
 }

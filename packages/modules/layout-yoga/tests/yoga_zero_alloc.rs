@@ -4,21 +4,21 @@
 #[path = "support/require_yoga.rs"]
 mod require_yoga;
 
-use nve_engine::Viewport;
-use nve_layout::StoreLayoutEngine;
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{
     Layout, Overlay, OverlayFlags, OverlayLayer, TextContent, Typography, Visual,
 };
 use require_yoga::require_yoga_or_skip;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_and_thread_isolation_probe() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn yoga_overlay_open_close_structural_and_display_toggle_frames_are_zero_alloc()
 
     // Commits `edit` (unmeasured) and returns the allocations of sync + layout.
     let mut frame = |yoga: &mut YogaLayoutEngine,
-                     edit: &mut dyn FnMut(&mut nve_store::Transaction<'_>)| {
+                     edit: &mut dyn FnMut(&mut nativeview_store::Transaction<'_>)| {
         let mut tx = store.tx();
         edit(&mut tx);
         tx.commit_into(&mut changes);
@@ -228,7 +228,7 @@ fn yoga_overlay_open_close_structural_and_display_toggle_frames_are_zero_alloc()
     // 4 warm-up frames, then 16 measured frames that must allocate 0 times.
     let mut lane = |yoga: &mut YogaLayoutEngine,
                     name: &str,
-                    edit: &mut dyn FnMut(u32, &mut nve_store::Transaction<'_>)| {
+                    edit: &mut dyn FnMut(u32, &mut nativeview_store::Transaction<'_>)| {
         for i in 0..20u32 {
             let (allocs, _) = frame(yoga, &mut |tx| edit(i, tx));
             if i >= 4 {
@@ -278,9 +278,9 @@ fn yoga_overlay_open_close_structural_and_display_toggle_frames_are_zero_alloc()
     let leaf = rows[3];
     lane(&mut yoga, "display toggle", &mut |i, tx| {
         let display = if i % 2 == 0 {
-            nve_tables::tables::Display::None
+            nativeview_tables::tables::Display::None
         } else {
-            nve_tables::tables::Display::Flex
+            nativeview_tables::tables::Display::Flex
         };
         tx.edit::<Layout>(leaf).display(display);
     });
@@ -298,7 +298,7 @@ fn yoga_overlay_open_close_structural_and_display_toggle_frames_are_zero_alloc()
     // Positive control: hiding the overlays' ancestor recomputes and re-attaches.
     let (_, _) = frame(&mut yoga, &mut |tx| {
         tx.edit::<Layout>(host)
-            .display(nve_tables::tables::Display::None);
+            .display(nativeview_tables::tables::Display::None);
     });
     assert_eq!(yoga.top_layer().recompute_count(), recomputes + 1);
     assert_eq!(yoga.hoist_reconcile_count(), reattach + 1);

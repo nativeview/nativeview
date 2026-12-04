@@ -1,8 +1,8 @@
 /**
- * The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and their
+ * The frame's top-layer overlays (`NvSceneView::overlays`, back to front) and their
  * `top_layer_states` scene fact, validated once, plus the one overlay check that needs the host's
  * hit node: the pointer-press outcome ({@link topLayerPress}), the HTML "hide popovers until" rule
- * of the Rust reference `nve_layout::hide_popovers_until`, pinned by the generated conformance
+ * of the Rust reference `nativeview_layout::hide_popovers_until`, pinned by the generated conformance
  * vectors ([INV:top-layer-policy-conformance]). The topmost modal and the close-request target are
  * runtime scene facts (`SceneReader.facts`), never derived here. Items are read by index, never
  * decoded into objects.
@@ -14,21 +14,21 @@
  * `topLayerState` reads the frame and is valid only while it is.
  */
 import {
-  NVE_OVERLAY_FLAG_BACKDROP_SCRIM,
-  NVE_OVERLAY_FLAG_LIGHT_DISMISS,
-  NVE_OVERLAY_FLAG_MASK,
-  NVE_OVERLAY_FLAG_MODAL,
-  NVE_OVERLAY_ITEM_LAYOUT,
-  NVE_OVERLAY_ITEM_SIZE,
-  NVE_OVERLAY_LAYER_MAX,
-  NVE_TOP_LAYER_STATE_HOISTED,
-  NVE_TOP_LAYER_STATE_NONE,
-} from './generated/nve_abi.generated.ts';
+  NV_OVERLAY_FLAG_BACKDROP_SCRIM,
+  NV_OVERLAY_FLAG_LIGHT_DISMISS,
+  NV_OVERLAY_FLAG_MASK,
+  NV_OVERLAY_FLAG_MODAL,
+  NV_OVERLAY_ITEM_LAYOUT,
+  NV_OVERLAY_ITEM_SIZE,
+  NV_OVERLAY_LAYER_MAX,
+  NV_TOP_LAYER_STATE_HOISTED,
+  NV_TOP_LAYER_STATE_NONE,
+} from './generated/nv_abi.generated.ts';
 import { SceneError } from './scene_slabs.ts';
 import type { SceneReader } from './scene_reader.ts';
 import { isIntIn } from './table_reader.ts';
 
-const OVL = NVE_OVERLAY_ITEM_LAYOUT;
+const OVL = NV_OVERLAY_ITEM_LAYOUT;
 
 /** Outcome kind of {@link topLayerPress}. */
 export const OverlayPress = {
@@ -59,7 +59,7 @@ export interface TopLayerTree {
 
 /**
  * The "hide popovers until" outcome of a primary pointer DOWN at viewport `(x, y)` on hit node
- * `hit` (`0`: none; the deepest painted node) over the little-endian `NveOverlayItem`s of `items`
+ * `hit` (`0`: none; the deepest painted node) over the little-endian `NvOverlayItem`s of `items`
  * (back to front), with the `topmost_modal` fact `topmostModal` (`0`, or a node not open: none;
  * the MODAL flags are never read). Only
  * light-dismiss overlays and the topmost modal take part; a manual overlay never stops the walk
@@ -98,7 +98,7 @@ export function topLayerPress(
   let inside = false;
   for (let i = count - 1; i >= 0; i--) {
     const at = i * OVL.size;
-    const light = (flags(i) & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
+    const light = (flags(i) & NV_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
     const w = items.getFloat32(at + OVL.width, true);
     const h = items.getFloat32(at + OVL.height, true);
     const rx = items.getFloat32(at + OVL.x, true);
@@ -127,7 +127,7 @@ export function topLayerPress(
     return { outcome: barrier ? OverlayPress.blockedByModal : inside ? OverlayPress.inside : OverlayPress.none, target: 0, modalBarrier: barrier };
   }
   for (let i = count - 1; i >= from; i--) {
-    if ((flags(i) & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0) dismiss(node(i));
+    if ((flags(i) & NV_OVERLAY_FLAG_LIGHT_DISMISS) !== 0) dismiss(node(i));
   }
   return { outcome: OverlayPress.lightDismiss, target: node(from), modalBarrier: barrier };
 }
@@ -168,10 +168,10 @@ export class OverlaySlab implements TopLayerTree {
     this.scene = scene;
     this.topmostModal = topmostModal;
     const cap = scene.nodeCapacity;
-    if (items.byteLength % NVE_OVERLAY_ITEM_SIZE !== 0) {
-      throw new SceneError('missingSlab', `overlays ${items.byteLength} B is not a multiple of ${NVE_OVERLAY_ITEM_SIZE}`);
+    if (items.byteLength % NV_OVERLAY_ITEM_SIZE !== 0) {
+      throw new SceneError('missingSlab', `overlays ${items.byteLength} B is not a multiple of ${NV_OVERLAY_ITEM_SIZE}`);
     }
-    this.count = items.byteLength / NVE_OVERLAY_ITEM_SIZE;
+    this.count = items.byteLength / NV_OVERLAY_ITEM_SIZE;
     this.states = states;
     if (this.count > 0 && seen.length < cap) seen = new Uint32Array(cap);
     stamp = (stamp + 1) >>> 0;
@@ -198,10 +198,10 @@ export class OverlaySlab implements TopLayerTree {
         throw new SceneError('invalidOverlay', `overlay ${i} invalid rect`);
       }
       const flags = items.getUint16(at + OVL.flags, true);
-      if (items.getUint8(at + OVL.layer) > NVE_OVERLAY_LAYER_MAX || items.getUint8(at + OVL.pad) !== 0 || (flags & ~NVE_OVERLAY_FLAG_MASK) !== 0) {
+      if (items.getUint8(at + OVL.layer) > NV_OVERLAY_LAYER_MAX || items.getUint8(at + OVL.pad) !== 0 || (flags & ~NV_OVERLAY_FLAG_MASK) !== 0) {
         throw new SceneError('invalidOverlay', `overlay ${i} invalid flags/layer/pad`);
       }
-      if (this.states[idx] !== NVE_TOP_LAYER_STATE_HOISTED) {
+      if (this.states[idx] !== NV_TOP_LAYER_STATE_HOISTED) {
         throw new SceneError('invalidTopLayerState', `overlay ${i} node ${nid} not hoisted`);
       }
     }
@@ -243,12 +243,12 @@ export class OverlaySlab implements TopLayerTree {
     return this.items.getFloat32(this.at(i) + OVL.height, true);
   }
 
-  /** `NVE_OVERLAY_FLAG_*` bits. */
+  /** `NV_OVERLAY_FLAG_*` bits. */
   flags(i: number): number {
     return this.items.getUint16(this.at(i) + OVL.flags, true);
   }
 
-  /** `NVE_OVERLAY_LAYER_*`. */
+  /** `NV_OVERLAY_LAYER_*`. */
   layer(i: number): number {
     return this.items.getUint8(this.at(i) + OVL.layer);
   }
@@ -264,15 +264,15 @@ export class OverlaySlab implements TopLayerTree {
   }
 
   isModal(i: number): boolean {
-    return (this.flags(i) & NVE_OVERLAY_FLAG_MODAL) !== 0;
+    return (this.flags(i) & NV_OVERLAY_FLAG_MODAL) !== 0;
   }
 
   hasBackdropScrim(i: number): boolean {
-    return (this.flags(i) & NVE_OVERLAY_FLAG_BACKDROP_SCRIM) !== 0;
+    return (this.flags(i) & NV_OVERLAY_FLAG_BACKDROP_SCRIM) !== 0;
   }
 
   lightDismiss(i: number): boolean {
-    return (this.flags(i) & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
+    return (this.flags(i) & NV_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
   }
 
   private at(i: number): number {
@@ -293,13 +293,13 @@ export class OverlaySlab implements TopLayerTree {
   }
 
   /**
-   * O(1) `NVE_TOP_LAYER_STATE_*` of packed `nodeId` in the attached frame: `HOISTED` for an open
+   * O(1) `NV_TOP_LAYER_STATE_*` of packed `nodeId` in the attached frame: `HOISTED` for an open
    * top-layer root, `HIDDEN` for a closed overlay root (its subtree stays alive but hidden), `NONE`
    * otherwise and for dead, stale, or out-of-range ids. Hosts never walk ancestors.
    */
   topLayerState(nodeId: number): number {
     const idx = this.scene.indexOf(nodeId);
-    return idx <= 0 ? NVE_TOP_LAYER_STATE_NONE : (this.states[idx] ?? NVE_TOP_LAYER_STATE_NONE);
+    return idx <= 0 ? NV_TOP_LAYER_STATE_NONE : (this.states[idx] ?? NV_TOP_LAYER_STATE_NONE);
   }
 
   /** Inclusive containment over the captured tree (valid after the frame is reused). O(depth). */

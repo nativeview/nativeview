@@ -1,5 +1,5 @@
 use super::NodeLists;
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 /// Deterministic SplitMix64 stream for model-based tests.
 struct Rng(u64);

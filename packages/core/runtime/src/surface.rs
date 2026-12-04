@@ -4,11 +4,11 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nve_abi::{Key64, NveRuntimeMetrics, NveSceneView, SurfaceId, ValidatedEvents};
-use nve_engine::Viewport;
-use nve_layout::DynLayoutEngine;
-use nve_store::{ChangeSet, NodeId, ResourceId};
-use nve_tables::tables::{Overflow, Scroll, Visual};
+use nativeview_abi::{Key64, NvRuntimeMetrics, NvSceneView, SurfaceId, ValidatedEvents};
+use nativeview_engine::Viewport;
+use nativeview_layout::DynLayoutEngine;
+use nativeview_store::{ChangeSet, NodeId, ResourceId};
+use nativeview_tables::tables::{Overflow, Scroll, Visual};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::builder::{RuntimeBuilder, RuntimeError};
@@ -20,11 +20,11 @@ use crate::wake::{WakeBridge, WakeCallback};
 
 /// RAII read guard returned by [`SurfaceRuntime::acquire_scene`].
 ///
-/// Guarantees that the zero-copy [`NveSceneView`] pointers stay valid and immutable until
+/// Guarantees that the zero-copy [`NvSceneView`] pointers stay valid and immutable until
 /// this guard is dropped.
 pub struct SceneReadGuard<'a> {
     runtime: &'a SurfaceRuntime,
-    view: NveSceneView,
+    view: NvSceneView,
     /// `view`'s fact table, resolved lazily once on first `facts()` read.
     facts: std::cell::OnceCell<
         Result<crate::scene_fact_reader::ResolvedFacts, crate::scene_fact_reader::SceneFactError>,
@@ -33,7 +33,7 @@ pub struct SceneReadGuard<'a> {
 
 impl<'a> SceneReadGuard<'a> {
     #[inline]
-    pub fn view(&self) -> &NveSceneView {
+    pub fn view(&self) -> &NvSceneView {
         &self.view
     }
 
@@ -66,7 +66,7 @@ impl Drop for SceneReadGuard<'_> {
 /// - **Owner-thread only**: mutating, layout, and app/pairing operations (`attach_app`,
 ///   `detach_app`, `pair_connect`, `pair_disconnect`, `add_tick_hook`, `set_viewport`,
 ///   `swap_layout_engine`, `set_paragraph_measurer`, `set_props`, `drain_emitted_events`,
-///   `snapshot_state`, `restore_state`, `submit_nve2`, `tick`, `dispatch_events`, `apply_hot_patch`,
+///   `snapshot_state`, `restore_state`, `submit_nv02`, `tick`, `dispatch_events`, `apply_hot_patch`,
 ///   `hit_test`, `hit_test_interaction`, `scroll_by`, and FFI `destroy`) MUST execute on the
 ///   thread that created the runtime. Cross-thread calls fail with [`RuntimeError::InvalidArg`].
 /// - **Cross-thread safe**: `acquire_scene` / `scene_acquire` (+ `resource_payload` while it is
@@ -134,7 +134,7 @@ impl SurfaceRuntime {
         self.attach_app_shared(app)
     }
 
-    /// Connects this surface as a thin client to a live `nve pair` / `nve-wire` server,
+    /// Connects this surface as a thin client to a live `nv pair` / `nativeview-wire` server,
     /// replacing any local app or previous pairing.
     pub fn pair_connect(&mut self, uri: &str, token: &str) -> Result<(), RuntimeError> {
         self.pair_connect_shared(uri, token)
@@ -145,7 +145,7 @@ impl SurfaceRuntime {
             self.check_not_poisoned()?;
             self.check_owner_thread()?;
             return Err(RuntimeError::Unsupported(
-                "nve-runtime built without wire pairing support",
+                "nativeview-runtime built without wire pairing support",
             ));
         }
         // Validate URI/token/cert pin up front BEFORE mutating or disconnecting any live session.
@@ -215,7 +215,7 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    /// Disconnects any active embedded `nve-wire` pairing session and invalidates its scene view.
+    /// Disconnects any active embedded `nativeview-wire` pairing session and invalidates its scene view.
     pub fn pair_disconnect(&mut self) -> Result<(), RuntimeError> {
         self.pair_disconnect_shared()
     }
@@ -225,7 +225,7 @@ impl SurfaceRuntime {
             self.check_not_poisoned()?;
             self.check_owner_thread()?;
             return Err(RuntimeError::Unsupported(
-                "nve-runtime built without wire pairing support",
+                "nativeview-runtime built without wire pairing support",
             ));
         }
         let (was_non_empty, old_pair) = self.with_write(|inner| {
@@ -370,12 +370,12 @@ impl SurfaceRuntime {
         Ok(unsafe { &*self.core.inner.get() }.state.layout_engine_name)
     }
 
-    pub fn submit_nve2(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
-        self.submit_nve2_shared(bytes)
+    pub fn submit_nv02(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
+        self.submit_nv02_shared(bytes)
     }
 
-    pub(crate) fn submit_nve2_shared(&self, bytes: &[u8]) -> Result<(), RuntimeError> {
-        let layout_invalidated = self.with_write(|inner| inner.submit_nve2(bytes))?;
+    pub(crate) fn submit_nv02_shared(&self, bytes: &[u8]) -> Result<(), RuntimeError> {
+        let layout_invalidated = self.with_write(|inner| inner.submit_nv02(bytes))?;
         if layout_invalidated {
             self.core.intrinsic_size.notify();
         }
@@ -404,7 +404,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn tick_shared(&self, dt_s: f32) -> Result<bool, RuntimeError> {
-        let dt = nve_engine::ext::frame::clamp_dt_s(dt_s);
+        let dt = nativeview_engine::ext::frame::clamp_dt_s(dt_s);
         let (changed, follow_up, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
             let _ = self.core.wake.take_pending();
@@ -549,7 +549,7 @@ impl SurfaceRuntime {
         }
     }
 
-    /// Acquires a zero-copy [`NveSceneView`] guarded by the surface's reader lock.
+    /// Acquires a zero-copy [`NvSceneView`] guarded by the surface's reader lock.
     pub fn acquire_scene(&self) -> Result<SceneReadGuard<'_>, RuntimeError> {
         self.check_not_poisoned()?;
         if !self.core.lock.try_acquire_read() {
@@ -575,7 +575,7 @@ impl SurfaceRuntime {
         Some((resources.kind(id)?, resources.payload_bytes(id)?))
     }
 
-    pub fn metrics(&self) -> Result<NveRuntimeMetrics, RuntimeError> {
+    pub fn metrics(&self) -> Result<NvRuntimeMetrics, RuntimeError> {
         self.check_not_poisoned()?;
         let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: `read_guard()` prevents concurrent writes to `inner` while `overlay_live_metrics`

@@ -1,9 +1,9 @@
 // Live Direct-FFI OS modules & Flutter adapter integration suite:
 // 1. Real Flutter `SystemChannels.platform` (`Clipboard.getData`/`setData`, `HapticFeedback.vibrate`),
-//    `MethodChannel('dev.nve.filesystem')`, `MethodChannel('dev.nve.linking')`, and
+//    `MethodChannel('io.github.nativeview.filesystem')`, `MethodChannel('io.github.nativeview.linking')`, and
 //    `PlatformDispatcher` / `WidgetsBindingObserver` reactivity under `TestWidgetsFlutterBinding`.
-// 2. Real end-to-end Rust `Direct*Client` (`nve_direct_os_probe_get_interface` in
-//    `libnve_host_fixture_app`) <-> `libnve_runtime` v8 <-> Dart `NativeCallable` thunks,
+// 2. Real end-to-end Rust `Direct*Client` (`nv_direct_os_probe_get_interface` in
+//    `libnativeview_host_fixture_app`) <-> `libnv_runtime` v8 <-> Dart `NativeCallable` thunks,
 //    >20 KiB clipboard & >18 KiB secure-store round-trips, async completion + explicit cancel,
 //    late/duplicate completion suppression, retained `DirectEventHub` snapshot replay across
 //    app hot-reload detach/re-attach, unregister, and post-`dispose()` safety.
@@ -14,7 +14,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_standard_flutter/nve_standard_flutter.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
 String _lib(String env, String stem) {
   final fromEnv = Platform.environment[env];
@@ -24,15 +24,15 @@ String _lib(String env, String stem) {
   final name = Platform.isWindows ? '$stem.dll' : Platform.isMacOS ? 'lib$stem.dylib' : 'lib$stem.so';
   final path = '${Directory.current.path}/../../../target/debug/$name';
   if (!File(path).existsSync()) {
-    throw StateError('$name not found: set $env or run `cargo build -p nve-runtime -p nve-host-fixtures`');
+    throw StateError('$name not found: set $env or run `cargo build -p nativeview-runtime -p nativeview-host-fixtures`');
   }
   return path;
 }
 
-RuntimeApi _openRuntimeApi() => RuntimeApi.open(_lib('NVE_RUNTIME_LIB', 'nve_runtime'));
+RuntimeApi _openRuntimeApi() => RuntimeApi.open(_lib('NV_RUNTIME_LIB', 'nv_runtime'));
 
 ffi.DynamicLibrary _openFixtureLib() =>
-    ffi.DynamicLibrary.open(_lib('NVE_HOST_FIXTURE_APP_LIB', 'nve_host_fixture_app'));
+    ffi.DynamicLibrary.open(_lib('NV_HOST_FIXTURE_APP_LIB', 'nativeview_host_fixture_app'));
 
 List<RuntimeEvent> _probe(RuntimeSession session, Map<String, Object?> props) {
   session.setProps(props);
@@ -49,7 +49,7 @@ Map<Object?, Object?> _eventMap(List<RuntimeEvent> events, String name) {
 }
 
 void main() {
-  testWidgets('Full live libnve_runtime v8 FFI E2E: all 6 OS modules, async/cancel, events, hot-reload, dispose',
+  testWidgets('Full live libnv_runtime v8 FFI E2E: all 6 OS modules, async/cancel, events, hot-reload, dispose',
       (tester) async {
     final openedUrls = <String>[];
     String? mockClipboard = 'initial-platform-clip';
@@ -102,7 +102,7 @@ void main() {
       FlutterLinkingAdapter.defaultChannel,
       (call) async {
         if (call.method == 'launchUrl') {
-          return 'nve://cold-start/home';
+          return 'nv://cold-start/home';
         }
         if (call.method == 'openUrl') {
           openedUrls.add((call.arguments as Map<Object?, Object?>)['url']! as String);
@@ -135,7 +135,7 @@ void main() {
     final api = _openRuntimeApi();
     final fixtureLib = _openFixtureLib();
     final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 2);
-    final modules = NveDirectOsModules(
+    final modules = NvDirectOsModules(
       accentRgba: accentColorToRgba(const ui.Color(0xFF1A73E8)),
       linkingAdapter: FlutterLinkingAdapter(
         enableChannelLauncher: true,
@@ -153,7 +153,7 @@ void main() {
     await modules.flushPendingAdapters(); // queues the cold-start launchUrl from the mock channel
 
     // Attach real Rust DirectOsProbeApp.
-    session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
+    session.attachAppLibrary(fixtureLib, symbol: 'nv_direct_os_probe_get_interface');
     session.tick(0);
     final initialEvents = session.drainEmittedEvents();
     final seededTheme = _eventMap(initialEvents, 'direct_theme');
@@ -178,7 +178,7 @@ void main() {
     });
 
     // 3. Clipboard: >20 KiB UTF-8 sync round-trip + async Clipboard.getData completion + clear.
-    final largeText = 'NVE-FLUTTER-DIRECT-CLIP-é🚀-' * 800;
+    final largeText = 'NV-FLUTTER-DIRECT-CLIP-é🚀-' * 800;
     expect(largeText.length, greaterThan(20000));
     final clipSync = _eventMap(
       _probe(session, <String, Object?>{'cmd': 'clipboard_sync', 'text': largeText, 'write': true, 'clear': false}),
@@ -217,7 +217,7 @@ void main() {
     expect(pickOk['status'], 0);
     expect(pickOk['paths'], ['/flutter/picked_1.txt', '/flutter/picked_2.md']);
 
-    // pickFiles user dismissal -> Ok(vec![]) (status 0, empty paths) per filesystem.nve.rs
+    // pickFiles user dismissal -> Ok(vec![]) (status 0, empty paths) per filesystem.nv.rs
     pickerMode = 'cancel';
     _probe(session, const {'cmd': 'filesystem_pick_files', 'title': 'Cancelled Dialog'});
     await tester.pump();
@@ -226,7 +226,7 @@ void main() {
     expect(pickDismissed['status'], 0);
     expect(pickDismissed['paths'], isEmpty);
 
-    // saveFile user dismissal -> Ok(None) (status 0, has_path: false) per filesystem.nve.rs
+    // saveFile user dismissal -> Ok(None) (status 0, has_path: false) per filesystem.nv.rs
     _probe(session, const {'cmd': 'filesystem_save_file', 'title': 'Cancelled Save', 'default_name': 'demo.txt'});
     await tester.pump();
     session.tick(0);
@@ -272,15 +272,15 @@ void main() {
     // 6. Linking: queued launch URL (take_pending_url), canOpenUrl, openUrl, dangerous scheme
     //    rejection, and a payload-free url_received wake-up the probe drains.
     final lnkValid = _eventMap(
-      _probe(session, const {'cmd': 'linking_probe', 'url': 'https://nve.dev/flutter', 'open': true}),
+      _probe(session, const {'cmd': 'linking_probe', 'url': 'https://nv.dev/flutter', 'open': true}),
       'linking_probe',
     );
     expect(lnkValid['has_pending'], isTrue);
-    expect(lnkValid['pending_url'], 'nve://cold-start/home');
+    expect(lnkValid['pending_url'], 'nv://cold-start/home');
     expect(lnkValid['can_open'], isTrue);
     expect(lnkValid['open_status'], 0);
     await modules.flushPendingAdapters();
-    expect(openedUrls, ['https://nve.dev/flutter']);
+    expect(openedUrls, ['https://nv.dev/flutter']);
 
     final lnkDanger = _eventMap(
       _probe(session, const {'cmd': 'linking_probe', 'url': 'javascript:alert(1)', 'open': true}),
@@ -289,17 +289,17 @@ void main() {
     expect(lnkDanger['can_open'], isFalse);
     expect(lnkDanger['open_status'], ModStatus.invalidArg.code);
 
-    // Push incoming deep-link URL via NveDirectOsModules.onUrlOpened -> DirectEventHub -> Rust!
-    expect(modules.onUrlOpened('nve://item/42?src=push'), ModStatus.ok.code);
+    // Push incoming deep-link URL via NvDirectOsModules.onUrlOpened -> DirectEventHub -> Rust!
+    expect(modules.onUrlOpened('nv://item/42?src=push'), ModStatus.ok.code);
     session.tick(0);
     final pushUrl = _eventMap(session.drainEmittedEvents(), 'direct_url');
-    expect(pushUrl['url'], 'nve://item/42?src=push');
+    expect(pushUrl['url'], 'nv://item/42?src=push');
     expect(pushUrl['count'], 1);
 
     // 7. SecureStore: default backend MUST return Unsupported (zero plaintext fallback),
     //    then opt-in backend round-trips >18 KiB binary secret + delete cleanly.
     final secUnsupported = _eventMap(
-      _probe(session, const {'cmd': 'secure_store_probe', 'service': 'nve.app', 'account': 'tok', 'secret': 'pw'}),
+      _probe(session, const {'cmd': 'secure_store_probe', 'service': 'nv.app', 'account': 'tok', 'secret': 'pw'}),
       'secure_store_probe',
     );
     expect(secUnsupported['set_status'], ModStatus.unsupported.code);
@@ -310,7 +310,7 @@ void main() {
     final secOk = _eventMap(
       _probe(session, const {
         'cmd': 'secure_store_probe',
-        'service': 'nve.app',
+        'service': 'nv.app',
         'account': 'large-secret',
         'secret': '0123456789ABCDEF',
         'repeat': 1200, // 1200 * 17 = 20,400 bytes (> 18 KiB)
@@ -346,7 +346,7 @@ void main() {
     expect(liveLocale['tag'], 'ar-EG');
     expect(liveLocale['language'], 'ar');
     expect(liveLocale['region'], 'EG');
-    expect(liveLocale['text_direction'], NveSystemTextDirection.rtl.rawValue);
+    expect(liveLocale['text_direction'], NvSystemTextDirection.rtl.rawValue);
 
     // Direct pull via DirectSystemEnvClient agrees with live PlatformDispatcher state.
     final pullEnv = _eventMap(_probe(session, const {'cmd': 'system_env_probe'}), 'system_env_probe');
@@ -357,11 +357,11 @@ void main() {
     expect(pullEnv['font_scale_x1000'], 1500);
     expect(pullEnv['locale_status'], 0);
     expect(pullEnv['tag'], 'ar-EG');
-    expect(pullEnv['text_direction'], NveSystemTextDirection.rtl.rawValue);
+    expect(pullEnv['text_direction'], NvSystemTextDirection.rtl.rawValue);
 
     // 9. Hot-reload simulation: detach and re-attach app -> DirectEventHub replays latest retained snapshots!
     session.detachApp();
-    session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
+    session.attachAppLibrary(fixtureLib, symbol: 'nv_direct_os_probe_get_interface');
     session.tick(0);
     final replayedEvents = session.drainEmittedEvents();
     final replayedTheme = _eventMap(replayedEvents, 'direct_theme');
@@ -377,7 +377,7 @@ void main() {
     expect(modules.isDisposed, isTrue);
     expect(modules.isRegistered, isFalse);
 
-    session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
+    session.attachAppLibrary(fixtureLib, symbol: 'nv_direct_os_probe_get_interface');
     final afterDisposePresence = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(afterDisposePresence, <Object?, Object?>{
       'bound': true,
@@ -392,7 +392,7 @@ void main() {
     // Mutating PlatformDispatcher or calling onUrlOpened after dispose must be harmless no-ops.
     tester.platformDispatcher.platformBrightnessTestValue = ui.Brightness.light;
     await tester.pump();
-    expect(modules.onUrlOpened('nve://after-dispose'), ModStatus.ok.code);
+    expect(modules.onUrlOpened('nv://after-dispose'), ModStatus.ok.code);
     session.tick(0);
     expect(session.drainEmittedEvents(), isEmpty);
     expect(() => modules.registerOnSession(session), throwsStateError);
@@ -403,24 +403,24 @@ void main() {
     final slowClipboardGate = Completer<String?>();
     final slowClipboard = InMemoryClipboardAdapter(asyncReadHook: (_) => slowClipboardGate.future);
 
-    final controller = NveCanvasController.open(
-      runtimeLibrary: _lib('NVE_RUNTIME_LIB', 'nve_runtime'),
+    final controller = NvCanvasController.open(
+      runtimeLibrary: _lib('NV_RUNTIME_LIB', 'nv_runtime'),
       app: _openFixtureLib(),
-      appSymbol: 'nve_direct_os_probe_get_interface',
+      appSymbol: 'nv_direct_os_probe_get_interface',
     );
-    final modules = NveDirectOsModules(clipboardAdapter: slowClipboard);
+    final modules = NvDirectOsModules(clipboardAdapter: slowClipboard);
     addTearDown(() {
       controller.dispose();
       modules.dispose();
     });
 
-    // Register via NveCanvasController.
+    // Register via NvCanvasController.
     expect(modules.registerOnController(controller), ModStatus.ok.code);
     expect(modules.isRegistered, isTrue);
 
-    // Default NveDirectOsModules() linking MUST return honest false / Unsupported (zero fake Ok).
+    // Default NvDirectOsModules() linking MUST return honest false / Unsupported (zero fake Ok).
     final defaultLnk = _eventMap(
-      _probe(controller.session, const {'cmd': 'linking_probe', 'url': 'https://nve.dev/default', 'open': true}),
+      _probe(controller.session, const {'cmd': 'linking_probe', 'url': 'https://nv.dev/default', 'open': true}),
       'linking_probe',
     );
     expect(defaultLnk['can_open'], isFalse);
@@ -440,13 +440,13 @@ void main() {
     expect(modules.isRegistered, isFalse);
     expect(modules.registerOnController(controller), ModStatus.ok.code);
     expect(modules.isRegistered, isTrue);
-    controller.session.attachAppLibrary(_openFixtureLib(), symbol: 'nve_direct_os_probe_get_interface');
+    controller.session.attachAppLibrary(_openFixtureLib(), symbol: 'nv_direct_os_probe_get_interface');
     controller.session.tick(0);
 
-    // Incoming deep link delivered over MethodChannel('dev.nve.linking') -> DirectEventHub -> Rust!
+    // Incoming deep link delivered over MethodChannel('io.github.nativeview.linking') -> DirectEventHub -> Rust!
     final codec = const StandardMethodCodec();
     final encodedCall = codec.encodeMethodCall(
-      const MethodCall('onUrlOpened', <String, Object?>{'url': 'nve://channel/deep-link'}),
+      const MethodCall('onUrlOpened', <String, Object?>{'url': 'nv://channel/deep-link'}),
     );
     await tester.runAsync(
       () => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
@@ -457,9 +457,9 @@ void main() {
     );
     controller.session.tick(0);
     final channelUrl = _eventMap(controller.session.drainEmittedEvents(), 'direct_url');
-    expect(channelUrl['url'], 'nve://channel/deep-link');
+    expect(channelUrl['url'], 'nv://channel/deep-link');
 
-    // Start slow async clipboard read across live libnve_runtime, detach app mid-flight (which
+    // Start slow async clipboard read across live libnv_runtime, detach app mid-flight (which
     // invalidates the surface's async slot + releases surface leases), then dispose modules!
     final started = _probe(controller.session, const {'cmd': 'clipboard_read_async'});
     expect(_eventMap(started, 'async_started')['req_id'], greaterThan(0));
@@ -478,21 +478,21 @@ void main() {
     expect(controller.session.drainEmittedEvents().where((e) => e.name == 'clipboard_async_done'), isEmpty);
 
     // Pure-Dart headless mode (bindFlutterAdapters: false) reports honest Unsupported where unbound.
-    final headless = NveDirectOsModules(bindFlutterAdapters: false);
+    final headless = NvDirectOsModules(bindFlutterAdapters: false);
     addTearDown(headless.dispose);
     expect(
-      () => headless.clipboard.readText(nveSurfaceToken()),
+      () => headless.clipboard.readText(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => headless.haptics.selection(nveSurfaceToken()),
+      () => headless.haptics.selection(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => headless.secureStore.getValue(nveSurfaceToken(), 'svc', 'acct'),
+      () => headless.secureStore.getValue(nvSurfaceToken(), 'svc', 'acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
-    expect(Directory(headless.filesystem.standardPath(nveSurfaceToken(), StandardPathKind.temp)).existsSync(), isTrue);
+    expect(Directory(headless.filesystem.standardPath(nvSurfaceToken(), StandardPathKind.temp)).existsSync(), isTrue);
 
     // Explicit openUrlHandler / canOpenUrlHandler on FlutterLinkingAdapter works without MethodChannel.
     final customOpened = <Uri>[];
@@ -500,9 +500,9 @@ void main() {
       openUrlHandler: customOpened.add,
       canOpenUrlHandler: (uri) => uri.scheme == 'https',
     );
-    expect(customLinking.canOpenUrl(Uri.parse('https://nve.dev')), isTrue);
+    expect(customLinking.canOpenUrl(Uri.parse('https://nv.dev')), isTrue);
     expect(customLinking.canOpenUrl(Uri.parse('mailto:a@b.c')), isFalse);
-    customLinking.openUrl(Uri.parse('https://nve.dev/custom'));
-    expect(customOpened, [Uri.parse('https://nve.dev/custom')]);
+    customLinking.openUrl(Uri.parse('https://nv.dev/custom'));
+    expect(customOpened, [Uri.parse('https://nv.dev/custom')]);
   });
 }

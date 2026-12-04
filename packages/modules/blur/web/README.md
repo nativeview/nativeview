@@ -1,6 +1,6 @@
-# `nve-blur-web`
+# `nativeview-blur-web`
 
-Thin Web (`nve-backend-web`) leaf adapter for `nve-blur` rendering CSS `backdrop-filter: blur(...)` surfaces.
+Thin Web (`nativeview-backend-web`) leaf adapter for `nativeview-blur` rendering CSS `backdrop-filter: blur(...)` surfaces.
 
 ## Role & API
 
@@ -8,11 +8,11 @@ Thin Web (`nve-backend-web`) leaf adapter for `nve-blur` rendering CSS `backdrop
 
 ## Invariants
 
-- Leaf backend adapter only; depends on `nve-blur` and `nve-backend-web` without leaking into core crates.
+- Leaf backend adapter only; depends on `nativeview-blur` and `nativeview-backend-web` without leaking into core crates.
 - Supports both SSR HTML/CSS generation and live WASM DOM patching.
 
 ## Verification
 
 ```bash
-cargo test -p nve-blur-web
+cargo test -p nativeview-blur-web
 ```

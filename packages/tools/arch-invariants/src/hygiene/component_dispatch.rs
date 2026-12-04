@@ -2,13 +2,13 @@
 //!
 //! Ensures production source files in non-Rust backends (`packages/backends/{apple,swiftui,
 //! android,compose,flutter,gtk,qt,windows}`) contain zero string-literal module table names
-//! dynamically discovered from `#[nve_table(name = "...")]` under `packages/modules/` — enforcing
+//! dynamically discovered from `#[nv_table(name = "...")]` under `packages/modules/` — enforcing
 //! that component dispatch stays strictly slot-indexed / bitmask-driven through `ComponentRegistry`
 //! and module leaves rather than ad-hoc table-name string matching inside backends.
 
 use std::collections::BTreeSet;
 
-use crate::scene::core_tables::discover_nve_tables_under;
+use crate::scene::core_tables::discover_nv_tables_under;
 use crate::source_lexer::{strip_path, Strip};
 use crate::{is_self_invariant_file, line_at, RepoIndex, Violation};
 
@@ -25,29 +25,29 @@ pub const NON_RUST_BACKEND_ROOTS: &[&str] = &[
 ];
 
 /// Historical / shorthand component table aliases merged with AST-discovered module table names so
-/// neither canonical `#[nve_table(name = ...)]` names nor legacy shorthands can reappear.
+/// neither canonical `#[nv_table(name = ...)]` names nor legacy shorthands can reappear.
 pub const HISTORICAL_COMPONENT_TABLE_ALIASES: &[&str] = &[
-    "nve.charts",
-    "nve.blur",
-    "nve.video",
-    "nve.webview",
-    "nve.camera",
+    "nv.charts",
+    "nv.blur",
+    "nv.video",
+    "nv.webview",
+    "nv.camera",
 ];
 
 fn is_non_rust_backend_path(rel: &str) -> bool {
     NON_RUST_BACKEND_ROOTS.iter().any(|root| rel.starts_with(root))
 }
 
-/// Discovers every production `#[nve_table(name = "...")]` table name under `packages/modules/`
+/// Discovers every production `#[nv_table(name = "...")]` table name under `packages/modules/`
 /// and merges [`HISTORICAL_COMPONENT_TABLE_ALIASES`].
 pub fn discover_banned_module_table_names(idx: &RepoIndex) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = discover_nve_tables_under(idx, "packages/modules")
+    let mut names: BTreeSet<String> = discover_nv_tables_under(idx, "packages/modules")
         .into_iter()
         .filter_map(|(_, def)| def.table_name)
         .collect();
     assert!(
         !names.is_empty(),
-        "zero_overhead_component_dispatch must discover >= 1 production #[nve_table(name = ...)] under packages/modules/"
+        "zero_overhead_component_dispatch must discover >= 1 production #[nv_table(name = ...)] under packages/modules/"
     );
     for &alias in HISTORICAL_COMPONENT_TABLE_ALIASES {
         names.insert(alias.to_string());
@@ -93,7 +93,7 @@ pub fn scan_non_rust_component_dispatch(
         return;
     };
     for (idx, line) in code_with_strings.lines().enumerate() {
-        if !line.contains("nve.") {
+        if !line.contains("nv.") {
             continue;
         }
         let ln = idx + 1;
@@ -132,30 +132,30 @@ mod tests {
     fn discovers_real_module_table_names_and_flags_them_across_non_rust_backends() {
         let banned = discover_banned_module_table_names(repo_index());
         for expected in [
-            "nve.image",
-            "nve.text_input",
-            "nve.link",
-            "nve.svg",
-            "nve.canvas",
-            "nve.chart",
-            "nve.toggle",
-            "nve.gauge",
-            "nve.progress",
-            "nve.date_text",
-            "nve.blur_surface",
-            "nve.video_player",
-            "nve.web_view",
-            "nve.camera.preview",
-            "nve.table_semantics",
-            "nve.adaptive_paint",
-            "nve.shortcuts",
-            "nve.stream_boundary",
-            "nve.motion",
-            "nve.island",
-            "nve.widget.style",
-            "nve.widget.action",
-            "nve.web_html",
-            "nve.web_element",
+            "nv.image",
+            "nv.text_input",
+            "nv.link",
+            "nv.svg",
+            "nv.canvas",
+            "nv.chart",
+            "nv.toggle",
+            "nv.gauge",
+            "nv.progress",
+            "nv.date_text",
+            "nv.blur_surface",
+            "nv.video_player",
+            "nv.web_view",
+            "nv.camera.preview",
+            "nv.table_semantics",
+            "nv.adaptive_paint",
+            "nv.shortcuts",
+            "nv.stream_boundary",
+            "nv.motion",
+            "nv.island",
+            "nv.widget.style",
+            "nv.widget.action",
+            "nv.web_html",
+            "nv.web_element",
         ] {
             assert!(
                 banned.contains(expected),
@@ -165,68 +165,68 @@ mod tests {
 
         for (rel, snippet) in [
             (
-                "packages/backends/apple/NveAppleSurface.mm",
-                "if (name == \"nve.image\") { draw(); }",
+                "packages/backends/apple/NvAppleSurface.mm",
+                "if (name == \"nv.image\") { draw(); }",
             ),
             (
-                "packages/backends/swiftui/Sources/NveSwiftUI/NveSurface.swift",
-                "let key = \"nve.text_input\"",
+                "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSurface.swift",
+                "let key = \"nv.text_input\"",
             ),
             (
-                "packages/backends/android/src/main/java/dev/nve/android/View.java",
-                "if (table.equals(\"nve.svg\")) return true;",
+                "packages/backends/android/src/main/java/io/github/nativeview/android/View.java",
+                "if (table.equals(\"nv.svg\")) return true;",
             ),
             (
-                "packages/backends/compose/src/main/kotlin/dev/nve/compose/Node.kt",
-                "val k = \"nve.canvas\"",
-            ),
-            (
-                "packages/backends/flutter/lib/src/painter.dart",
-                "const key = 'nve.blur_surface';",
-            ),
-            (
-                "packages/backends/gtk/src/NveGtk.cpp",
-                "const char* k = \"nve.table_semantics\";",
-            ),
-            (
-                "packages/backends/qt/src/NveQt.cpp",
-                "const char* k = \"nve.chart\";",
-            ),
-            (
-                "packages/backends/windows/src/NveWin.cpp",
-                "const char* k = \"nve.camera.preview\";",
-            ),
-            (
-                "packages/backends/windows/src/NveWin.cpp",
-                "const char* k = \"nve.web_view\";",
-            ),
-            (
-                "packages/backends/gtk/src/NveGtk.cpp",
-                "const char* k = \"nve.video_player\";",
-            ),
-            (
-                "packages/backends/qt/src/NveQt.cpp",
-                "const char* k = \"nve.adaptive_paint\";",
-            ),
-            (
-                "packages/backends/swiftui/Sources/NveSwiftUI/NveSurface.swift",
-                "let k = \"nve.shortcuts\"",
-            ),
-            (
-                "packages/backends/android/src/main/java/dev/nve/android/View.java",
-                "String k = \"nve.motion\";",
-            ),
-            (
-                "packages/backends/compose/src/main/kotlin/dev/nve/compose/Node.kt",
-                "val k = \"nve.island\"",
+                "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/Node.kt",
+                "val k = \"nv.canvas\"",
             ),
             (
                 "packages/backends/flutter/lib/src/painter.dart",
-                "const k = 'nve.widget.style';",
+                "const key = 'nv.blur_surface';",
             ),
             (
-                "packages/backends/apple/NveAppleSurface.mm",
-                "const char* k = \"nve.web_html\";",
+                "packages/backends/gtk/src/NvGtk.cpp",
+                "const char* k = \"nv.table_semantics\";",
+            ),
+            (
+                "packages/backends/qt/src/NvQt.cpp",
+                "const char* k = \"nv.chart\";",
+            ),
+            (
+                "packages/backends/windows/src/NvWin.cpp",
+                "const char* k = \"nv.camera.preview\";",
+            ),
+            (
+                "packages/backends/windows/src/NvWin.cpp",
+                "const char* k = \"nv.web_view\";",
+            ),
+            (
+                "packages/backends/gtk/src/NvGtk.cpp",
+                "const char* k = \"nv.video_player\";",
+            ),
+            (
+                "packages/backends/qt/src/NvQt.cpp",
+                "const char* k = \"nv.adaptive_paint\";",
+            ),
+            (
+                "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSurface.swift",
+                "let k = \"nv.shortcuts\"",
+            ),
+            (
+                "packages/backends/android/src/main/java/io/github/nativeview/android/View.java",
+                "String k = \"nv.motion\";",
+            ),
+            (
+                "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/Node.kt",
+                "val k = \"nv.island\"",
+            ),
+            (
+                "packages/backends/flutter/lib/src/painter.dart",
+                "const k = 'nv.widget.style';",
+            ),
+            (
+                "packages/backends/apple/NvAppleSurface.mm",
+                "const char* k = \"nv.web_html\";",
             ),
         ] {
             assert!(
@@ -241,16 +241,16 @@ mod tests {
         let banned = discover_banned_module_table_names(repo_index());
         for (rel, snippet) in [
             (
-                "packages/backends/apple/NveAppleSurface.mm",
-                "// \"nve.video_player\" and \"nve.web_view\" live in packages/modules/*",
+                "packages/backends/apple/NvAppleSurface.mm",
+                "// \"nv.video_player\" and \"nv.web_view\" live in packages/modules/*",
             ),
             (
                 "packages/backends/flutter/lib/src/painter.dart",
-                "/// 'nve.text_input' is handled by NveTextInputFlutterOverlay\nconst core = 'nve.layout';",
+                "/// 'nv.text_input' is handled by NvTextInputFlutterOverlay\nconst core = 'nv.layout';",
             ),
             (
-                "packages/backends/gtk/src/NveGtk.cpp",
-                "const char* k = \"nve.accessibility\";",
+                "packages/backends/gtk/src/NvGtk.cpp",
+                "const char* k = \"nv.accessibility\";",
             ),
         ] {
             let hits = scan(rel, snippet, &banned);

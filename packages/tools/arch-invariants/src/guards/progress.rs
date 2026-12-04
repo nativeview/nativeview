@@ -3,7 +3,7 @@
 //! module leaves, and allowlisted module example platforms) and verifies `docs/progress-history.jsonl`
 //! is internally valid (valid JSONL, strictly ascending ISO dates, consistent level sums).
 
-use nve_progress_schema::{
+use nativeview_progress_schema::{
     PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH, RepoInventory, parse_progress_json,
     validate_history_jsonl, validate_progress_doc,
 };

@@ -1,5 +1,5 @@
-//! Skia renders against the shared `nve-golden` harness: the checked-in reference
-//! (`tests/goldens/*.png`, `assert_golden!`, blessed locally via `NVE_UPDATE_GOLDENS=1`), render
+//! Skia renders against the shared `nativeview-golden` harness: the checked-in reference
+//! (`tests/goldens/*.png`, `assert_golden!`, blessed locally via `NV_UPDATE_GOLDENS=1`), render
 //! determinism, layout-driven masks, and `PixelBuffer` <-> straight-alpha RGBA conversion.
 //!
 //! The checked-in scene is deliberately anti-aliasing free: every edge is integer-aligned at
@@ -12,13 +12,13 @@
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::text::CosmicTextEngine;
-use nve_backend_skia::{PixelBuffer, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, assert_golden, decode_png, diff_rgba, encode_png};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, TextContent, Visual};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::text::CosmicTextEngine;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, assert_golden, decode_png, diff_rgba, encode_png};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, TextContent, Visual};
 
 #[path = "support/golden.rs"]
 mod golden_support;
@@ -62,7 +62,7 @@ fn render_card(card_color: Rgba) -> PixelBuffer {
         tx.commit_into(&mut changes);
     }
     let mut backend = SkiaBackend::with_layout_and_text_engine(
-        nve_layout::TaffyStoreLayout::new(),
+        nativeview_layout::TaffyStoreLayout::new(),
         Arc::new(CosmicTextEngine::new_without_system_fonts()),
     );
     backend.set_viewport(
@@ -114,7 +114,7 @@ fn text_render_is_deterministic_without_system_fonts() {
     }
     let engine = Arc::new(CosmicTextEngine::new_without_system_fonts());
     let render = |engine: Arc<CosmicTextEngine>| {
-        let mut backend = SkiaBackend::with_layout_and_text_engine(nve_layout::TaffyStoreLayout::new(), engine);
+        let mut backend = SkiaBackend::with_layout_and_text_engine(nativeview_layout::TaffyStoreLayout::new(), engine);
         backend.set_viewport(SurfaceId::ROOT, Viewport { width: 120.0, height: 64.0, scale_factor: 1.0 });
         backend.commit(&store, &changes).expect("commit");
         let mut fb = PixelBuffer::new_transparent_rgba(120, 64);

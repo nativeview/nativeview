@@ -8,12 +8,12 @@
 //!   O(1) exactly-once completion, atomic stale/duplicate rejection, TOCTOU-free surface-token
 //!   allocation gating, and host cancellation strictly outside the slab mutex.
 //! - Enforces Delta 2.2: a corrupt `(NULL, len > 0)` or `len > isize::MAX` slice from a foreign
-//!   host is rewritten to `(NveModStatus::Codec, &[])` instead of silently becoming an empty `Ok`.
+//!   host is rewritten to `(NvModStatus::Codec, &[])` instead of silently becoming an empty `Ok`.
 
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nve_abi::{BytesSinkError, HostOpsKeepAlive, NveDirectCancelFn, NveModStatus, SurfaceToken};
+use nativeview_abi::{BytesSinkError, HostOpsKeepAlive, NvDirectCancelFn, NvModStatus, SurfaceToken};
 
 use crate::direct::event_hub::{DirectCompletion, DirectSurfaceQueue};
 use crate::direct::small_bytes::SmallBytes;
@@ -42,7 +42,7 @@ const fn decode_request_id(request_id: u64) -> Option<(usize, u64)> {
 struct SendCancelCtx(*mut c_void);
 
 // SAFETY: Host `cancel_ctx` pointers belong to non-reloaded host backends and are synchronized by
-// the host across threads per `NveDirectCancelFn` (and pinned by `HostOpsKeepAlive` when registered).
+// the host across threads per `NvDirectCancelFn` (and pinned by `HostOpsKeepAlive` when registered).
 unsafe impl Send for SendCancelCtx {}
 // SAFETY: Shared references never dereference the opaque pointer.
 unsafe impl Sync for SendCancelCtx {}
@@ -68,7 +68,7 @@ struct AsyncSlot {
     generation: u64,
     state: SlotState,
     target: Option<DirectTarget>,
-    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_fn: Option<NvDirectCancelFn>,
     cancel_ctx: SendCancelCtx,
     keep_alive: Option<HostOpsKeepAlive>,
 }
@@ -101,7 +101,7 @@ impl SlabInner {
     fn alloc_slot(
         &mut self,
         target: DirectTarget,
-        cancel_fn: Option<NveDirectCancelFn>,
+        cancel_fn: Option<NvDirectCancelFn>,
         cancel_ctx: *mut c_void,
         keep_alive: Option<HostOpsKeepAlive>,
     ) -> u64 {
@@ -148,7 +148,7 @@ impl SlabInner {
 }
 
 struct PendingCancel {
-    cancel_fn: NveDirectCancelFn,
+    cancel_fn: NvDirectCancelFn,
     cancel_ctx: SendCancelCtx,
     token: SurfaceToken,
     request_id: u64,
@@ -174,7 +174,7 @@ pub struct DirectAsyncSlab {
 }
 
 impl DirectAsyncSlab {
-    /// Process-global slab used by `SurfaceRuntime` and `nve_runtime_direct_async_done`.
+    /// Process-global slab used by `SurfaceRuntime` and `nv_runtime_direct_async_done`.
     #[inline]
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<DirectAsyncSlab> = OnceLock::new();
@@ -209,7 +209,7 @@ impl DirectAsyncSlab {
         token: SurfaceToken,
         queue: Arc<DirectSurfaceQueue>,
         local_req_id: u64,
-        cancel_fn: Option<NveDirectCancelFn>,
+        cancel_fn: Option<NvDirectCancelFn>,
         cancel_ctx: *mut c_void,
         keep_alive: Option<HostOpsKeepAlive>,
     ) -> u64 {
@@ -237,7 +237,7 @@ impl DirectAsyncSlab {
     pub fn alloc_inline_slot(
         &self,
         on_done: impl FnOnce(u64, i32, Result<&[u8], BytesSinkError>) + Send + 'static,
-        cancel_fn: Option<NveDirectCancelFn>,
+        cancel_fn: Option<NvDirectCancelFn>,
         cancel_ctx: *mut c_void,
     ) -> u64 {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -288,7 +288,7 @@ impl DirectAsyncSlab {
                 // Delta 2.2: corrupt `(NULL, >0)` or `> isize::MAX` slices MUST surface as `Codec`.
                 let (effective_status, bytes) = match payload {
                     Ok(b) => (status, SmallBytes::<64>::from_slice(b)),
-                    Err(_) => (NveModStatus::Codec.as_i32(), SmallBytes::<64>::EMPTY),
+                    Err(_) => (NvModStatus::Codec.as_i32(), SmallBytes::<64>::EMPTY),
                 };
                 queue.push_completion(DirectCompletion {
                     local_req_id,
@@ -458,7 +458,7 @@ mod tests {
     use core::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use nve_abi::{BytesSinkError, NveModStatus, SurfaceId, SurfaceToken};
+    use nativeview_abi::{BytesSinkError, NvModStatus, SurfaceId, SurfaceToken};
 
     use super::DirectAsyncSlab;
     use crate::direct::event_hub::DirectSurfaceQueue;
@@ -544,10 +544,10 @@ mod tests {
         assert!(q.has_queued());
         struct Probe(Option<(u64, i32, Vec<u8>)>);
         impl crate::app::RuntimeApp for Probe {
-            fn render_frame(&mut self, _: nve_abi::FrameId) -> crate::app::AppFrame<'_> {
+            fn render_frame(&mut self, _: nativeview_abi::FrameId) -> crate::app::AppFrame<'_> {
                 crate::app::AppFrame::Clean
             }
-            fn dispatch_events(&mut self, _: nve_abi::ValidatedEvents<'_>) -> bool {
+            fn dispatch_events(&mut self, _: nativeview_abi::ValidatedEvents<'_>) -> bool {
                 false
             }
             fn dispatch_direct_completion(&mut self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
@@ -559,6 +559,6 @@ mod tests {
         let mut scratch = crate::direct::event_hub::DirectDrainScratch::default();
         let (dirtied, more) = q.drain_into_app(&mut scratch, &mut probe);
         assert!(dirtied && !more);
-        assert_eq!(probe.0, Some((77, NveModStatus::Codec.as_i32(), Vec::new())));
+        assert_eq!(probe.0, Some((77, NvModStatus::Codec.as_i32(), Vec::new())));
     }
 }

@@ -1,9 +1,9 @@
-//! Typed deep-linkable routing (`packages/framework/router`) for **Aether Workspace** + **NVE Studio**.
+//! Typed deep-linkable routing (`packages/framework/router`) for **Aether Workspace** + **NV Studio**.
 //!
 //! Maps every [`ActiveView`] plus typed detail endpoints (`/task/:id`, `/doc/:id`) onto clean
 //! URLs with a Back/Forward history stack synchronized with [`crate::state::WorkspaceState`].
 
-use nve_router::{define_routes, DeepLinkConfig, NavigationError, Routable, RouterState};
+use nativeview_router::{define_routes, DeepLinkConfig, NavigationError, Routable, RouterState};
 
 use crate::state::{ActiveView, ChannelKind, WorkspaceSnapshot};
 
@@ -11,10 +11,10 @@ use crate::state::{ActiveView, ChannelKind, WorkspaceSnapshot};
 pub const STUDIO_DEEP_LINK_SCHEME: &str = "aether";
 /// Canonical authority host for custom-scheme deep links.
 pub const STUDIO_DEEP_LINK_HOST: &str = "studio";
-/// Alternate custom URL scheme accepted for direct Studio deep links (`nve-studio://...`).
-pub const STUDIO_ALT_DEEP_LINK_SCHEME: &str = "nve-studio";
+/// Alternate custom URL scheme accepted for direct Studio deep links (`nv-studio://...`).
+pub const STUDIO_ALT_DEEP_LINK_SCHEME: &str = "nv-studio";
 /// Canonical HTTPS universal-link hostname for Studio Workspace deep links.
-pub const STUDIO_UNIVERSAL_LINK_HOST: &str = "studio.nve.dev";
+pub const STUDIO_UNIVERSAL_LINK_HOST: &str = "studio.nv.dev";
 
 define_routes! {
     /// Typed routes for Aether Studio Workspace views and deep-linked entities.
@@ -140,8 +140,8 @@ impl StudioRoute {
     }
 
     /// Parses a relative path (`/docs`, `/task/1`, `/doc/2`, `/channels?channel=design`,
-    /// `/channel/design`), custom-scheme URI (`aether://studio/doc/2`, `nve-studio://channel/design`),
-    /// or HTTPS universal link (`https://studio.nve.dev/stream`) into a typed [`StudioRoute`].
+    /// `/channel/design`), custom-scheme URI (`aether://studio/doc/2`, `nv-studio://channel/design`),
+    /// or HTTPS universal link (`https://studio.nv.dev/stream`) into a typed [`StudioRoute`].
     ///
     /// Returns `None` silently for unrecognized hosts or non-Studio URLs (such as normal Web
     /// shell loads `http://127.0.0.1:8080/?app=studio` or GitHub Pages URLs).
@@ -170,12 +170,12 @@ fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a st
     head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
 }
 
-/// Normalizes `nve-studio://<host>[/<rest>]` and `/channel/<slug>` aliases into canonical paths
+/// Normalizes `nv-studio://<host>[/<rest>]` and `/channel/<slug>` aliases into canonical paths
 /// accepted by [`StudioRoute::deep_link_config`], preserving strict host/scheme validation.
 fn normalize_studio_deep_link(uri: &str) -> Option<String> {
-    // 1. `nve-studio://<route-path>` -> `/<route-path>`
+    // 1. `nv-studio://<route-path>` -> `/<route-path>`
     let path_owned: String;
-    let candidate = if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "nve-studio://") {
+    let candidate = if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "nv-studio://") {
         let cleaned = rest.trim_start_matches('/');
         if cleaned.is_empty() {
             return None;
@@ -190,7 +190,7 @@ fn normalize_studio_deep_link(uri: &str) -> Option<String> {
             return None;
         }
         rest
-    } else if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "https://studio.nve.dev") {
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "https://studio.nv.dev") {
         if rest.is_empty() || rest == "/" {
             return Some("/board".to_owned());
         }
@@ -223,7 +223,7 @@ fn normalize_studio_deep_link(uri: &str) -> Option<String> {
     Some(candidate.to_owned())
 }
 
-/// Synchronized Back/Forward navigation stack wrapping [`nve_router::RouterState<StudioRoute>`].
+/// Synchronized Back/Forward navigation stack wrapping [`nativeview_router::RouterState<StudioRoute>`].
 #[derive(Debug, Clone)]
 pub struct StudioRouter {
     inner: RouterState<StudioRoute>,
@@ -343,7 +343,7 @@ impl StudioRouter {
         self.inner.replace(route).is_ok()
     }
 
-    /// Navigates to an already-parsed deep-link [`StudioRoute`] via `nve_router`.
+    /// Navigates to an already-parsed deep-link [`StudioRoute`] via `nativeview_router`.
     pub fn apply_deep_link_route(
         &mut self,
         route: StudioRoute,

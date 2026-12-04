@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use nve_progress_schema::{
+use nativeview_progress_schema::{
     LeafStatus, Level, ModuleCategory, ModuleEntry, PROGRESS_JSON_PATH, ProgressDisposition,
     extract_interface_id, parse_progress_json,
 };
@@ -76,7 +76,7 @@ fn member_key(line: &str) -> Option<String> {
 }
 
 fn dependency_key(line: &str) -> Option<String> {
-    if !line.starts_with("nve-") {
+    if !line.starts_with("nativeview-") {
         return None;
     }
     let path = line.split("path = \"").nth(1)?.split('"').next()?;
@@ -92,12 +92,12 @@ pub fn edit_root_manifest(
     let text = read(repo_root, "Cargo.toml")?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let mut crates = vec![(
-        format!("nve-{}", name.kebab),
+        format!("nativeview-{}", name.kebab),
         format!("{MODULES_PREFIX}{}", name.kebab),
     )];
     crates.extend(req.leaves.iter().filter(|l| l.is_rust()).map(|l| {
         (
-            format!("nve-{}-{l}", name.kebab),
+            format!("nativeview-{}-{l}", name.kebab),
             format!("{MODULES_PREFIX}{}/{l}", name.kebab),
         )
     }));
@@ -122,11 +122,11 @@ pub fn edit_root_manifest(
 }
 
 const CLI_MANIFEST_REL: &str = "packages/tools/cli/Cargo.toml";
-const CLI_MODULES_MARKER: &str = "# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nve]`)";
+const CLI_MODULES_MARKER: &str = "# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)";
 const CLI_MODULES_END_MARKER: &str = "# end capability modules";
 
 /// Adds a table-declaring module root crate to `packages/tools/cli/Cargo.toml` in sorted order so
-/// `packages/tools/cli/build.rs` auto-registers its `[package.metadata.nve].tables`.
+/// `packages/tools/cli/build.rs` auto-registers its `[package.metadata.nativeview].tables`.
 pub fn edit_cli_manifest(repo_root: &Path, name: &CapName) -> Result<PlannedFile, ScaffoldError> {
     let text = read(repo_root, CLI_MANIFEST_REL)?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
@@ -141,15 +141,15 @@ pub fn edit_cli_manifest(repo_root: &Path, name: &CapName) -> Result<PlannedFile
         )));
     };
     let end = start + 1 + rel_end;
-    let pkg = format!("nve-{}", name.kebab);
+    let pkg = format!("nativeview-{}", name.kebab);
     let new_line = format!("{pkg} = {{ workspace = true }}");
     let slice = &lines[start + 1..end];
     if slice
         .iter()
-        .any(|l| !l.starts_with("nve-") || !l.ends_with("= { workspace = true }"))
+        .any(|l| !l.starts_with("nativeview-") || !l.ends_with("= { workspace = true }"))
     {
         return Err(ScaffoldError(format!(
-            "{CLI_MANIFEST_REL} capability-module block must only contain `nve-* = {{ workspace = true }}` entries"
+            "{CLI_MANIFEST_REL} capability-module block must only contain `nv-* = {{ workspace = true }}` entries"
         )));
     }
     if slice.windows(2).any(|w| w[0] >= w[1]) {
@@ -193,7 +193,7 @@ fn expanded_leaf_dirs(leaves: &[Leaf]) -> BTreeMap<String, LeafStatus> {
     map
 }
 
-/// Inserts a sorted L0 module entry into `docs/progress.json` via `nve-progress-schema`.
+/// Inserts a sorted L0 module entry into `docs/progress.json` via `nativeview-progress-schema`.
 pub fn edit_progress_json(
     repo_root: &Path,
     name: &CapName,
@@ -228,7 +228,7 @@ pub fn edit_progress_json(
         example_platforms: Vec::new(),
         disposition: ProgressDisposition::Implement,
         summary: format!(
-            "{}. Scaffolded by `nve new module`: leaf registration stubs{spec_note}, no capability logic yet.",
+            "{}. Scaffolded by `nv new module`: leaf registration stubs{spec_note}, no capability logic yet.",
             req.summary.trim_end_matches('.')
         ),
         gaps: vec![

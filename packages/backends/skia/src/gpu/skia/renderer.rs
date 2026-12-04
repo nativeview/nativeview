@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, Color, FontMgr, Matrix, Paint, PaintStyle, RRect, Rect};
@@ -29,7 +29,7 @@ pub fn to_skia_color(c: ColorRgba) -> Color {
     Color::from_argb(c.a, c.r, c.g, c.b)
 }
 
-/// Paints an NVE retained [`DisplayList`] (or retained scene) directly onto any
+/// Paints an NV retained [`DisplayList`] (or retained scene) directly onto any
 /// [`skia_safe::Canvas`], shaping text with `CosmicTextEngine` (HarfBuzz) and caching
 /// `Typeface`, `TextBlob`, `Image`, plugin pictures, and blur `MaskFilter`s per presenter via
 /// bounded `SlabLru`s.
@@ -84,7 +84,7 @@ impl SkiaCanvasRenderer {
     /// Inspects a direct-paint plugin's per-presenter [`crate::DirectPluginCache`] by table slot.
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
         self.caches.borrow().inspect_direct_cache(slot, f)
@@ -93,7 +93,7 @@ impl SkiaCanvasRenderer {
     /// Mutably inspects a direct-paint plugin's per-presenter [`crate::DirectPluginCache`] by table slot.
     pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Option<R> {
         self.caches.borrow_mut().inspect_direct_cache_mut(slot, f)
@@ -386,7 +386,7 @@ impl SkiaCanvasRenderer {
                         } else {
                             crate::table_system::SkiaPaintPhase::Foreground
                         };
-                        let (font_size, font_weight) = nve_tables::tables::resolve_inherited_font(plugins.0, *node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT);
+                        let (font_size, font_weight) = nativeview_tables::tables::resolve_inherited_font(plugins.0, *node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT);
                         crate::gpu::plugin::direct::draw_plugin_op(
                             canvas,
                             &self.font_mgr,
@@ -455,7 +455,7 @@ impl SkiaCanvasRenderer {
         let style = crate::PluginTextStyle {
             font_size,
             font_weight: 400,
-            color: nve_store::Rgba::rgb(226, 232, 240),
+            color: nativeview_store::Rgba::rgb(226, 232, 240),
             monospace: false,
         };
         let mut caches = self.caches.borrow_mut();

@@ -1,10 +1,10 @@
-//! Benchmarks for hot `nve-backend-web-runtime` state machines (`WakeScheduler`, `WebDirectState`).
+//! Benchmarks for hot `nativeview-backend-web-runtime` state machines (`WakeScheduler`, `WebDirectState`).
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_abi::{SurfaceId, SurfaceToken};
-use nve_backend_web_runtime::{PumpNext, WakeScheduler, WebDirectCompletion, WebDirectEvent, WebDirectState};
+use nativeview_abi::{SurfaceId, SurfaceToken};
+use nativeview_backend_web_runtime::{PumpNext, WakeScheduler, WebDirectCompletion, WebDirectEvent, WebDirectState};
 
 fn bench_wake_scheduler_cycle(c: &mut Criterion) {
     c.bench_function("web_runtime_wake_scheduler_direct_and_microtask_cycle", |b| {

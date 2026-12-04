@@ -7,7 +7,7 @@
 
 use core::mem::{align_of, size_of};
 
-use nve_abi_macros::ReprEnum;
+use nativeview_abi_macros::ReprEnum;
 
 /// Canonical light/dark color scheme (`Light = 1`, `Dark = 2`).
 ///

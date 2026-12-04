@@ -1,22 +1,22 @@
-//! Standalone `nve.text_input` capability module: [`TextInput`], [`TextInputEvent`],
+//! Standalone `nv.text_input` capability module: [`TextInput`], [`TextInputEvent`],
 //! [`InputKind`], [`InputMode`], and [`AutofillHint`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod input_hints;
 
-use nve_abi::{
-    EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NveAbi, SurfaceId, TimestampUs,
+use nativeview_abi::{
+    EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NvAbi, SurfaceId, TimestampUs,
     ValidatedEvent,
 };
-use nve_store::{NveTable, Str, Transaction};
+use nativeview_store::{NvTable, Str, Transaction};
 
 pub use input_hints::{AutofillHint, InputKind, InputMode};
 
-/// Events emitted by the [`TextInput`] table (`nve.text_input`).
+/// Events emitted by the [`TextInput`] table (`nv.text_input`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
-#[nve_abi(name = "NveTextInputEvent", c_prefix = "NVE_TEXT_INPUT_EVENT_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
+#[nativeview_abi(name = "NvTextInputEvent", c_prefix = "NV_TEXT_INPUT_EVENT_")]
 pub enum TextInputEvent {
     Change = 0,
     Submit = 1,
@@ -25,10 +25,10 @@ pub enum TextInputEvent {
     CompositionEnd = 4,
 }
 
-/// Text input field (`nve.text_input`).
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.text_input",
+/// Text input field (`nv.text_input`).
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.text_input",
     storage = "sparse",
     flags = "publish | no_inline_context | inherits_typography",
     priority = 40,
@@ -67,7 +67,7 @@ pub struct TextInput {
     pub value_gen: u32,
 }
 
-/// Owned value-keyed snapshot for writing a [`TextInput`] row through `nve_dioxus::table_attr`.
+/// Owned value-keyed snapshot for writing a [`TextInput`] row through `nativeview_dioxus::table_attr`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TextInputRow {
     pub value: String,
@@ -215,12 +215,12 @@ pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
     ti.multiline() && !is_password_input(ti)
 }
 
-const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nve.text_input").0);
+const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
 const _: () = assert!(TextInput::DESC.words() == 13);
 const _: () = assert!(TextInput::DESC.events_word == 0);
 const _: () = assert!(TextInput::DESC.fields.len() == 13);
 const _: () = assert!(
-    (TextInput::DESC.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
+    (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );
 const _: () = assert!(core::mem::size_of::<TextInputEvent>() == 1);
 const _: () = assert!(TextInputEvent::COUNT == 5);
@@ -229,22 +229,22 @@ const _: () = assert!(TextInputEvent::EVENT_SET.flags);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::schema::NveEnumSchema;
-    use nve_abi::{EventId, EventSet, ValidatedEvents};
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_test_support::count_allocs;
+    use nativeview_abi::schema::NvEnumSchema;
+    use nativeview_abi::{EventId, EventSet, ValidatedEvents};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_test_support::count_allocs;
 
-    nve_test_support::install_counting_allocator!();
+    nativeview_test_support::install_counting_allocator!();
 
     #[test]
     fn text_input_table_key_words_defaults_and_roundtrip() {
-        assert_eq!(TextInput::DESC.name, "nve.text_input");
-        assert_eq!(TextInput::DESC.key, Key64::of("nve.text_input"));
+        assert_eq!(TextInput::DESC.name, "nv.text_input");
+        assert_eq!(TextInput::DESC.key, Key64::of("nv.text_input"));
         assert_eq!(TextInput::DESC.words(), 13);
         assert_eq!(TextInput::DESC.events_word, 0);
         assert_eq!(TextInput::DESC.realization_priority, 40);
         assert_ne!(
-            TextInput::DESC.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY,
+            TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY,
             0
         );
 
@@ -496,8 +496,8 @@ mod tests {
     #[test]
     fn text_input_event_abi_and_event_set() {
         assert_eq!(TextInputEvent::COUNT, 5);
-        assert_eq!(TextInputEvent::SCHEMA.name, "NveTextInputEvent");
-        assert_eq!(TextInputEvent::SCHEMA.c_prefix, Some("NVE_TEXT_INPUT_EVENT_"));
+        assert_eq!(TextInputEvent::SCHEMA.name, "NvTextInputEvent");
+        assert_eq!(TextInputEvent::SCHEMA.c_prefix, Some("NV_TEXT_INPUT_EVENT_"));
         assert_eq!(TextInputEvent::EVENT_SET.name, "TextInputEventSet");
 
         let expected = [

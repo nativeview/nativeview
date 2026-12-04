@@ -1,5 +1,5 @@
 {
-  "name": "@nve/web",
+  "name": "@nativeview/web",
   "version": "0.1.0",
   "description": "Shared Native View Engine Web runtime (BinWriter, BinReader, Key64, and binary codecs) for embeddable web-pkg components.",
   "type": "module",

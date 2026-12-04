@@ -1,8 +1,8 @@
 //! Cross-target progressive & island hydration scheduler ([`IslandSpec`],
 //! [`CapturedInteraction`], [`IslandHydrationScheduler`]).
 
-use nve_abi::hash::HashMap;
-use nve_abi::NodeId;
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::NodeId;
 
 use crate::IslandTrigger;
 
@@ -42,7 +42,7 @@ impl IslandHydrationScheduler {
     }
 
     /// Discovers islands from `(NodeId, data_attrs)` pairs in deterministic `NodeId` order,
-    /// parsing `data-nve-island` / `nve-island` and `data-nve-hydrate` / `nve-hydrate`
+    /// parsing `data-nv-island` / `nativeview-island` and `data-nv-hydrate` / `nv-hydrate`
     /// (defaulting to [`IslandTrigger::Load`]).
     pub fn discover_from_attrs<'a, I, A>(nodes: I) -> Self
     where
@@ -55,13 +55,13 @@ impl IslandHydrationScheduler {
             let mut trigger = IslandTrigger::Load;
             for (k, v) in attrs {
                 match k {
-                    "data-nve-island" | "nve-island" => {
+                    "data-nv-island" | "nativeview-island" => {
                         let trimmed = v.trim();
                         if !trimmed.is_empty() {
                             island_id = Some(trimmed);
                         }
                     }
-                    "data-nve-hydrate" | "nve-hydrate" => {
+                    "data-nv-hydrate" | "nv-hydrate" => {
                         if let Some(parsed) = IslandTrigger::parse(v) {
                             trigger = parsed;
                         }

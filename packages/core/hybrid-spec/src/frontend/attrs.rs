@@ -8,7 +8,7 @@ use syn::{AttrStyle, Attribute, Expr, Lit, LitInt, Meta};
 use super::types::{error_at, reject_expr_attrs, unsigned, unsigned_u32};
 use crate::error::SpecError;
 
-/// Standard Rust attributes safe to accept and forward onto a `#[nve_hybrid_spec]` module.
+/// Standard Rust attributes safe to accept and forward onto a `#[nativeview_hybrid_spec]` module.
 pub const SAFE_MODULE_ATTRS: &[&str] = &[
     "doc",
     "allow",
@@ -19,17 +19,17 @@ pub const SAFE_MODULE_ATTRS: &[&str] = &[
     "deprecated",
 ];
 
-/// The `nve_hybrid_*` markers this frontend understands; any other `nve_hybrid_*` is a typo.
+/// The `nv_hybrid_*` markers this frontend understands; any other `nv_hybrid_*` is a typo.
 const MARKERS: &[&str] = &[
-    "nve_hybrid_spec",
-    "nve_hybrid_enum",
-    "nve_hybrid_struct",
-    "nve_hybrid_union",
-    "nve_hybrid_module",
-    "nve_hybrid_view",
-    "nve_hybrid_const",
-    "nve_hybrid_alias",
-    "nve_hybrid_c_fn",
+    "nativeview_hybrid_spec",
+    "nv_hybrid_enum",
+    "nv_hybrid_struct",
+    "nv_hybrid_union",
+    "nv_hybrid_module",
+    "nv_hybrid_view",
+    "nv_hybrid_const",
+    "nv_hybrid_alias",
+    "nv_hybrid_c_fn",
 ];
 
 /// Value-taking keys accepted by each attribute (`key = value`).
@@ -60,7 +60,7 @@ pub(super) fn is_named(a: &Attribute, name: &str) -> bool {
     a.path().segments.last().is_some_and(|s| s.ident == name)
 }
 
-/// Outer attribute whose last path segment is `name` (`nve_hybrid_module`, `nve::nve_hybrid_module`).
+/// Outer attribute whose last path segment is `name` (`nv_hybrid_module`, `nv::nv_hybrid_module`).
 pub(super) fn find<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a Attribute> {
     outer(attrs).find(|a| is_named(a, name))
 }
@@ -102,7 +102,7 @@ pub(super) fn reject_cfg_attrs(attrs: &[Attribute]) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// The `nve_hybrid_*` markers in `attrs` are known, valid on this item kind (`allowed`,
+/// The `nv_hybrid_*` markers in `attrs` are known, valid on this item kind (`allowed`,
 /// described as `what`), outer, and each given at most once. `cfg` is rejected.
 pub(super) fn check_markers(
     attrs: &[Attribute],
@@ -126,7 +126,7 @@ pub(super) fn check_markers(
             if !allowed.contains(&"batchable") {
                 return Err(error_at(
                     seg.span(),
-                    "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+                    "#[batchable] is only valid on #[nv_hybrid_module] traits and methods",
                 ));
             }
             if matches!(a.style, AttrStyle::Inner(_)) {
@@ -142,7 +142,7 @@ pub(super) fn check_markers(
             seen.push(name);
             continue;
         }
-        if !name.starts_with("nve_hybrid_") {
+        if !name.starts_with("nv_hybrid_") {
             continue;
         }
         if !MARKERS.contains(&name.as_str()) {

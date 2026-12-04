@@ -1,4 +1,4 @@
-//! `nve codegen` — host ABI data, hybrid FFI specs, React Native import, and multi-target export.
+//! `nv codegen` — host ABI data, hybrid FFI specs, React Native import, and multi-target export.
 
 mod linking_contract;
 mod top_layer;
@@ -6,7 +6,7 @@ mod top_layer;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use nve_codegen::{ExportTarget, HybridTarget};
+use nativeview_codegen::{ExportTarget, HybridTarget};
 
 #[derive(Subcommand)]
 pub(crate) enum CodegenAction {
@@ -20,9 +20,9 @@ pub(crate) enum CodegenAction {
         #[arg(long, default_value = ".")]
         out: PathBuf,
     },
-    /// Parse a declarative Rust `#[nve_hybrid_*]` spec file and emit binary FFI bindings.
+    /// Parse a declarative Rust `#[nv_hybrid_*]` spec file and emit binary FFI bindings.
     Hybrid {
-        /// Path to the declarative Rust `#[nve_hybrid_spec]` spec file (`.rs`).
+        /// Path to the declarative Rust `#[nativeview_hybrid_spec]` spec file (`.rs`).
         spec: PathBuf,
         /// Target language(s): `rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`, or `all` (comma-separated allowed).
         #[arg(long, default_value = "all")]
@@ -39,9 +39,9 @@ pub(crate) enum CodegenAction {
         #[arg(long, default_value = "generated/import-rn")]
         out: PathBuf,
     },
-    /// Export `#[nve_hybrid_view]` declarations from a Rust `#[nve_hybrid_spec]` file into native wrappers.
+    /// Export `#[nv_hybrid_view]` declarations from a Rust `#[nativeview_hybrid_spec]` file into native wrappers.
     Export {
-        /// Path to the declarative Rust `#[nve_hybrid_spec]` spec file (`.rs`).
+        /// Path to the declarative Rust `#[nativeview_hybrid_spec]` spec file (`.rs`).
         spec: PathBuf,
         /// Target framework(s): `rn`, `nitro-ui`, `web`, `swiftui`, `compose`, `flutter`, or `all` (comma-separated allowed).
         #[arg(long, default_value = "all")]
@@ -90,7 +90,7 @@ pub(crate) fn parse_hybrid_targets(target: &str) -> Result<Vec<HybridTarget>, St
 }
 
 fn write_or_check_generated(
-    files: &[nve_codegen::GeneratedFile],
+    files: &[nativeview_codegen::GeneratedFile],
     out_root: &Path,
     check: bool,
     regen_hint: &str,
@@ -139,59 +139,59 @@ fn write_or_check_generated(
 // Auto-generated module table & flat-op codec registry from `packages/tools/cli/build.rs`.
 //
 // Compile-time vs `--out` overlay semantics:
-//   - `TableDesc` and `FlatOpStreamDesc` are Rust `const` values compiled into `nve-cli` from the
+//   - `TableDesc` and `FlatOpStreamDesc` are Rust `const` values compiled into `nativeview-cli` from the
 //     checkout it was built in (`build.rs` scans `packages/modules/*/Cargo.toml` for
-//     `[package.metadata.nve.{tables,codecs}]`). `nve codegen abi --out <dir>` writes all compiled
+//     `[package.metadata.nativeview.{tables,codecs}]`). `nv codegen abi --out <dir>` writes all compiled
 //     table/codec mirrors under `<dir>`.
 //   - Source-parsed inputs (`src/spec.rs` Direct-FFI specs and `Cargo.toml` CMake catalog metadata)
 //     overlay `<out>` on top of the checkout at runtime so scaffold probes work without rebuilding.
 include!(concat!(env!("OUT_DIR"), "/module_registry.generated.rs"));
 
-/// Cross-module shared value sets (e.g. `nve-media-fit`: `ImageFit`, `ImageSampling`) emitted
+/// Cross-module shared value sets (e.g. `nativeview-media-fit`: `ImageFit`, `ImageSampling`) emitted
 /// once per owning module across C/C++, Swift, Java, Dart, and TypeScript.
-fn shared_value_set_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+fn shared_value_set_files() -> Result<Vec<nativeview_codegen::GeneratedFile>, nativeview_codegen::CodegenError> {
     let mut out = Vec::with_capacity(REGISTERED_SHARED_VALUE_SETS.len() * 5);
     for s in REGISTERED_SHARED_VALUE_SETS {
-        out.push(nve_codegen::generate_shared_value_sets_c(
+        out.push(nativeview_codegen::generate_shared_value_sets_c(
             s.stem,
             s.sets,
             format!(
-                "packages/modules/{}/cxx/include/nve/{}/nve_{}_values.generated.h",
+                "packages/modules/{}/cxx/include/nv/{}/nv_{}_values.generated.h",
                 s.cap_dir, s.stem, s.stem
             ),
         )?);
         if let Some(swift_target) = s.swift_target {
-            out.push(nve_codegen::generate_shared_value_sets_swift(
+            out.push(nativeview_codegen::generate_shared_value_sets_swift(
                 s.sets,
                 format!(
-                    "packages/modules/{}/apple/Sources/{}/Nve{}Values.generated.swift",
+                    "packages/modules/{}/apple/Sources/{}/Nv{}Values.generated.swift",
                     s.cap_dir, swift_target, s.pascal
                 ),
             )?);
         }
         if let Some(java_pkg) = s.java_package {
             let pkg_path = java_pkg.replace('.', "/");
-            out.push(nve_codegen::generate_shared_value_sets_java(
+            out.push(nativeview_codegen::generate_shared_value_sets_java(
                 &format!("{java_pkg}.generated"),
-                &format!("Nve{}Values", s.pascal),
+                &format!("Nv{}Values", s.pascal),
                 s.sets,
                 format!(
-                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Values.java",
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nv{}Values.java",
                     s.cap_dir, s.pascal
                 ),
             )?);
         }
-        out.push(nve_codegen::generate_shared_value_sets_dart(
+        out.push(nativeview_codegen::generate_shared_value_sets_dart(
             s.sets,
             format!(
-                "packages/modules/{}/dart/lib/src/nve_{}_values.generated.dart",
+                "packages/modules/{}/dart/lib/src/nv_{}_values.generated.dart",
                 s.cap_dir, s.stem
             ),
         )?);
-        out.push(nve_codegen::generate_shared_value_sets_ts(
+        out.push(nativeview_codegen::generate_shared_value_sets_ts(
             s.sets,
             format!(
-                "packages/modules/{}/ts/nve_{}_values.generated.ts",
+                "packages/modules/{}/ts/nv_{}_values.generated.ts",
                 s.cap_dir, s.stem
             ),
         )?);
@@ -202,28 +202,28 @@ fn shared_value_set_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codeg
 /// Capability-module table mirrors (C++, Swift, Java, Dart, TypeScript) emitted into each module's
 /// own language leaves.
 fn module_table_files(
-    core_tables: &[&nve_store::TableDesc],
-    shared_sets: &[&'static nve_abi::table::ValueSetDesc],
-) -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+    core_tables: &[&nativeview_store::TableDesc],
+    shared_sets: &[&'static nativeview_abi::table::ValueSetDesc],
+) -> Result<Vec<nativeview_codegen::GeneratedFile>, nativeview_codegen::CodegenError> {
     let mut out = Vec::with_capacity(REGISTERED_MODULE_TABLES.len() * 5);
     for m in REGISTERED_MODULE_TABLES {
         // C/C++ per-module table header.
-        out.push(nve_codegen::generate_module_table_header(
+        out.push(nativeview_codegen::generate_module_table_header(
             m.stem,
             m.tables,
             core_tables,
             shared_sets,
-            format!("packages/modules/{}/cxx/include/nve/{}/nve_{}_tables.generated.h", m.cap_dir, m.stem, m.stem),
+            format!("packages/modules/{}/cxx/include/nv/{}/nv_{}_tables.generated.h", m.cap_dir, m.stem, m.stem),
         )?);
-        // Swift per-module table mirror (for modules with a Swift target linking `NveHost`).
+        // Swift per-module table mirror (for modules with a Swift target linking `NativeViewHost`).
         if let Some(swift_target) = m.swift_tables_target {
-            out.push(nve_codegen::generate_swift_module_table_file(
-                &format!("Nve{}Tables", m.pascal),
+            out.push(nativeview_codegen::generate_swift_module_table_file(
+                &format!("Nv{}Tables", m.pascal),
                 m.tables,
                 core_tables,
                 shared_sets,
                 format!(
-                    "packages/modules/{}/apple/Sources/{}/Nve{}Tables.generated.swift",
+                    "packages/modules/{}/apple/Sources/{}/Nv{}Tables.generated.swift",
                     m.cap_dir, swift_target, m.pascal
                 ),
             )?);
@@ -231,34 +231,34 @@ fn module_table_files(
         // Java per-module table mirror (for modules with an Android/JVM leaf).
         if let Some(java_pkg) = m.java_package {
             let pkg_path = java_pkg.replace('.', "/");
-            out.push(nve_codegen::generate_java_module_table_file(
+            out.push(nativeview_codegen::generate_java_module_table_file(
                 &format!("{java_pkg}.generated"),
-                &format!("Nve{}Tables", m.pascal),
+                &format!("Nv{}Tables", m.pascal),
                 m.tables,
                 core_tables,
                 shared_sets,
                 format!(
-                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Tables.java",
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nv{}Tables.java",
                     m.cap_dir, m.pascal
                 ),
             )?);
         }
         // Dart per-module table mirror.
-        out.push(nve_codegen::generate_dart_module_table_file(
-            &format!("Nve{}Tables", m.pascal),
-            &format!("nve{}Tables", m.pascal),
+        out.push(nativeview_codegen::generate_dart_module_table_file(
+            &format!("Nv{}Tables", m.pascal),
+            &format!("nv{}Tables", m.pascal),
             m.tables,
             core_tables,
             shared_sets,
-            format!("packages/modules/{}/dart/lib/src/nve_{}_tables.generated.dart", m.cap_dir, m.stem),
+            format!("packages/modules/{}/dart/lib/src/nv_{}_tables.generated.dart", m.cap_dir, m.stem),
         )?);
         // TypeScript per-module table mirror.
-        out.push(nve_codegen::generate_ts_module_table_file(
-            &format!("NVE_{}_TABLES", m.stem.to_ascii_uppercase()),
+        out.push(nativeview_codegen::generate_ts_module_table_file(
+            &format!("NV_{}_TABLES", m.stem.to_ascii_uppercase()),
             m.tables,
             core_tables,
             shared_sets,
-            format!("packages/modules/{}/ts/nve_{}_tables.generated.ts", m.cap_dir, m.stem),
+            format!("packages/modules/{}/ts/nv_{}_tables.generated.ts", m.cap_dir, m.stem),
         )?);
     }
     Ok(out)
@@ -274,53 +274,53 @@ fn discovery_roots<'a>(out_root: &'a Path, checkout: &'a Path) -> Vec<&'a Path> 
     roots
 }
 
-/// The module specs `nve codegen abi` renders: the [`nve_checkout`]'s, overlaid by `out_root`'s
+/// The module specs `nv codegen abi` renders: the [`nv_checkout`]'s, overlaid by `out_root`'s
 /// when `--out` names another Cargo workspace (e.g. the scaffold probe, which holds only its
 /// new module).
-fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, String> {
-    let checkout = nve_checkout(out_root)?;
+fn discovered_specs(out_root: &Path) -> Result<Vec<nativeview_codegen::DirectSpec>, String> {
+    let checkout = nv_checkout(out_root)?;
     let roots = discovery_roots(out_root, checkout.as_path());
-    nve_codegen::discover_direct_specs_in(&roots).map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
+    nativeview_codegen::discover_direct_specs_in(&roots).map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
 }
 
 fn discovered_module_layouts(
     out_root: &Path,
-    specs: &[nve_codegen::DirectSpec],
-) -> Result<Vec<nve_codegen::ModuleLayout>, String> {
-    let checkout = nve_checkout(out_root)?;
+    specs: &[nativeview_codegen::DirectSpec],
+) -> Result<Vec<nativeview_codegen::ModuleLayout>, String> {
+    let checkout = nv_checkout(out_root)?;
     let roots = discovery_roots(out_root, checkout.as_path());
-    nve_codegen::discover_module_layouts_in(&roots, specs)
+    nativeview_codegen::discover_module_layouts_in(&roots, specs)
         .map_err(|e| format!("module layout discovery failed: {e}"))
 }
 
-fn discovered_catalog(out_root: &Path) -> Result<nve_codegen::ModuleCatalog, String> {
-    let checkout = nve_checkout(out_root)?;
+fn discovered_catalog(out_root: &Path) -> Result<nativeview_codegen::ModuleCatalog, String> {
+    let checkout = nv_checkout(out_root)?;
     let roots = discovery_roots(out_root, checkout.as_path());
-    nve_codegen::discover_module_catalog_in(&roots)
+    nativeview_codegen::discover_module_catalog_in(&roots)
         .map_err(|e| format!("CMake module catalog discovery failed: {e}"))
 }
 
 /// Standalone C11/C++20 (and Java when `java_package` is set) module ABI files generated from
-/// `#[derive(NveAbi)]` descriptors declared under `[package.metadata.nve.c_abi_headers]`.
-fn module_c_abi_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+/// `#[derive(NvAbi)]` descriptors declared under `[package.metadata.nativeview.c_abi_headers]`.
+fn module_c_abi_files() -> Result<Vec<nativeview_codegen::GeneratedFile>, nativeview_codegen::CodegenError> {
     let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len() * 2);
     for entry in REGISTERED_MODULE_C_ABI {
-        out.push(nve_codegen::generate_module_c_abi_header(
+        out.push(nativeview_codegen::generate_module_c_abi_header(
             entry.desc,
             entry.header_stem,
             format!(
-                "packages/modules/{}/cxx/include/nve/{}/nve_{}_abi.generated.h",
+                "packages/modules/{}/cxx/include/nv/{}/nv_{}_abi.generated.h",
                 entry.cap_dir, entry.mod_stem, entry.header_stem
             ),
         )?);
         if let Some(java_pkg) = entry.java_package {
             let pkg_path = java_pkg.replace('.', "/");
-            out.push(nve_codegen::generate_module_java_abi_file(
+            out.push(nativeview_codegen::generate_module_java_abi_file(
                 &format!("{java_pkg}.generated"),
-                &format!("Nve{}Abi", entry.header_pascal),
+                &format!("Nv{}Abi", entry.header_pascal),
                 entry.desc,
                 format!(
-                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Abi.java",
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nv{}Abi.java",
                     entry.cap_dir, entry.header_pascal
                 ),
             )?);
@@ -330,47 +330,47 @@ fn module_c_abi_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
-    let templates = nve_checkout(out_root)?.join(CODEGEN_TEMPLATES_REL);
-    nve_codegen::verify_embedded_templates(&templates).map_err(|e| e.to_string())?;
-    write_or_check_generated(&abi_generated_files(out_root)?, out_root, check, "cargo nve codegen abi")
+    let templates = nv_checkout(out_root)?.join(CODEGEN_TEMPLATES_REL);
+    nativeview_codegen::verify_embedded_templates(&templates).map_err(|e| e.to_string())?;
+    write_or_check_generated(&abi_generated_files(out_root)?, out_root, check, "cargo nv codegen abi")
 }
 
-/// Marks the root of an NVE source checkout.
+/// Marks the root of an NV source checkout.
 const CODEGEN_TEMPLATES_REL: &str = "packages/core/codegen/templates";
 
-/// The NVE checkout `nve codegen abi` runs for: the nearest ancestor of `out_root`, else of the
-/// working directory, that holds the `nve-codegen` templates. Its templates and module specs are
+/// The NV checkout `nv codegen abi` runs for: the nearest ancestor of `out_root`, else of the
+/// working directory, that holds the `nativeview-codegen` templates. Its templates and module specs are
 /// the sources codegen reads. Never `CARGO_MANIFEST_DIR`: a cached build of another worktree
 /// carries that worktree's path, and reading its templates or specs would silently render (and
 /// `--check`) the other worktree's files.
-fn nve_checkout(out_root: &Path) -> Result<PathBuf, String> {
+fn nv_checkout(out_root: &Path) -> Result<PathBuf, String> {
     let starts = [std::path::absolute(out_root).ok(), std::env::current_dir().ok()];
-    find_nve_checkout(starts.iter().flatten()).ok_or_else(|| {
+    find_nv_checkout(starts.iter().flatten()).ok_or_else(|| {
         format!(
-            "nve codegen abi runs inside an NVE checkout: no {CODEGEN_TEMPLATES_REL} above --out {} or the working directory",
+            "nv codegen abi runs inside an NV checkout: no {CODEGEN_TEMPLATES_REL} above --out {} or the working directory",
             out_root.display()
         )
     })
 }
 
-fn find_nve_checkout<'a>(starts: impl IntoIterator<Item = &'a PathBuf>) -> Option<PathBuf> {
+fn find_nv_checkout<'a>(starts: impl IntoIterator<Item = &'a PathBuf>) -> Option<PathBuf> {
     starts
         .into_iter()
         .find_map(|start| start.ancestors().find(|dir| dir.join(CODEGEN_TEMPLATES_REL).is_dir()).map(Path::to_path_buf))
 }
 
-/// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
-/// vectors, every registered `nve_policy!` family, the host bindings of every discovered
+/// The registry of every file `nv codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
+/// vectors, every registered `nv_policy!` family, the host bindings of every discovered
 /// `packages/modules/*/src/spec.rs` and the linking contract vectors.
-pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
-    use nve_tables::tables::CORE_TABLE_DESCS;
-    let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
+pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nativeview_codegen::GeneratedFile>, String> {
+    use nativeview_tables::tables::CORE_TABLE_DESCS;
+    let mut files = nativeview_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
-    let all_shared_sets: Vec<&'static nve_abi::table::ValueSetDesc> = REGISTERED_SHARED_VALUE_SETS
+    let all_shared_sets: Vec<&'static nativeview_abi::table::ValueSetDesc> = REGISTERED_SHARED_VALUE_SETS
         .iter()
         .flat_map(|s| s.sets.iter().copied())
         .collect();
-    nve_codegen::validate_merged_shared_value_sets(CORE_TABLE_DESCS, &all_shared_sets)
+    nativeview_codegen::validate_merged_shared_value_sets(CORE_TABLE_DESCS, &all_shared_sets)
         .map_err(|e| format!("shared value-set validation failed: {e}"))?;
     files.extend(
         shared_value_set_files()
@@ -385,12 +385,12 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
             .map_err(|e| format!("module C ABI codegen failed: {e}"))?,
     );
     files.extend(
-        nve_codegen::generate_java_host_files()
+        nativeview_codegen::generate_java_host_files()
             .map_err(|e| format!("Java host codegen failed: {e}"))?,
     );
     for codec in REGISTERED_FLAT_OP_CODECS {
         files.extend(
-            nve_codegen::generate_flat_op_codec_files_for_module(
+            nativeview_codegen::generate_flat_op_codec_files_for_module(
                 codec.desc,
                 codec.cap_dir,
                 codec.swift_target,
@@ -400,22 +400,22 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
         );
     }
     files.extend(
-        nve_codegen::generate_top_layer_vector_files(&top_layer::top_layer_vectors())
+        nativeview_codegen::generate_top_layer_vector_files(&top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
     );
     let specs = discovered_specs(out_root)?;
     let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(
-        nve_codegen::generate_policy_files(nve_cli::policy_registry::POLICIES, &module_layouts)
-            .map_err(|e| format!("nve_policy codegen failed: {e}"))?,
+        nativeview_codegen::generate_policy_files(nativeview_cli::policy_registry::POLICIES, &module_layouts)
+            .map_err(|e| format!("nv_policy codegen failed: {e}"))?,
     );
     files.extend(
-        nve_codegen::generate_direct_spec_host_files(&specs)
+        nativeview_codegen::generate_direct_spec_host_files(&specs)
             .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?,
     );
     let catalog = discovered_catalog(out_root)?;
     files.push(
-        nve_codegen::generate_cmake_module_catalog(&catalog)
+        nativeview_codegen::generate_cmake_module_catalog(&catalog)
             .map_err(|e| format!("CMake module catalog codegen failed: {e}"))?,
     );
     files.extend(linking_contract::linking_contract_files());
@@ -428,15 +428,15 @@ pub(crate) fn run_codegen_export(
     out_root: &Path,
 ) -> Result<Vec<(ExportTarget, PathBuf, Vec<PathBuf>)>, String> {
     let targets = parse_export_targets(target)?;
-    let spec = nve_codegen::parse_hybrid_rust_spec_file(spec_path)
+    let spec = nativeview_codegen::parse_hybrid_rust_spec_file(spec_path)
         .map_err(|e| format!("hybrid spec parse failed for {}: {e}", spec_path.display()))?;
     if spec.views.is_empty() {
         return Err(format!(
-            "export failed for {}: spec declares no #[nve_hybrid_view] traits",
+            "export failed for {}: spec declares no #[nv_hybrid_view] traits",
             spec_path.display()
         ));
     }
-    let bundles = nve_codegen::export_all_targets(&spec, &targets)
+    let bundles = nativeview_codegen::export_all_targets(&spec, &targets)
         .map_err(|e| format!("export failed for {}: {e}", spec_path.display()))?;
 
     let mut summary = Vec::with_capacity(bundles.len());
@@ -456,9 +456,9 @@ pub(crate) fn run_codegen_hybrid(
     out_root: &Path,
 ) -> Result<Vec<(HybridTarget, PathBuf, Vec<PathBuf>)>, String> {
     let targets = parse_hybrid_targets(target)?;
-    let spec = nve_codegen::parse_hybrid_rust_spec_file(spec_path)
+    let spec = nativeview_codegen::parse_hybrid_rust_spec_file(spec_path)
         .map_err(|e| format!("hybrid spec parse failed for {}: {e}", spec_path.display()))?;
-    let outputs = nve_codegen::generate_hybrid_all(&spec, &targets)
+    let outputs = nativeview_codegen::generate_hybrid_all(&spec, &targets)
         .map_err(|e| format!("hybrid codegen failed for {}: {e}", spec_path.display()))?;
 
     let mut summary = Vec::with_capacity(outputs.len());
@@ -481,8 +481,8 @@ pub(crate) fn cmd_codegen(action: CodegenAction) {
                     "{verb} {} host ABI / table / XXH64 vector file(s) in {} (core_hash=0x{:016X}, runtime_hash=0x{:016X}){}",
                     paths.len(),
                     out.display(),
-                    nve_abi::NVE_CORE_ABI_SCHEMA_HASH,
-                    nve_abi::NVE_RUNTIME_SCHEMA_HASH,
+                    nativeview_abi::NV_CORE_ABI_SCHEMA_HASH,
+                    nativeview_abi::NV_RUNTIME_SCHEMA_HASH,
                     if check { "." } else { ":" }
                 );
                 if !check {
@@ -514,7 +514,7 @@ pub(crate) fn cmd_codegen(action: CodegenAction) {
             }
         }
         CodegenAction::ImportRn { spec, out } => {
-            let generated = nve_codegen::import_rn_file(&spec).unwrap_or_else(|e| {
+            let generated = nativeview_codegen::import_rn_file(&spec).unwrap_or_else(|e| {
                 eprintln!("import-rn failed for {}: {e}", spec.display());
                 std::process::exit(1);
             });

@@ -1,22 +1,22 @@
 [package]
-name = "nve-charts-web"
+name = "nativeview-charts-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-charts = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-charts = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Element", "Event", "KeyboardEvent", "NodeList"] }
 
 [dev-dependencies]
-nve-engine = { workspace = true }
+nativeview-engine = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

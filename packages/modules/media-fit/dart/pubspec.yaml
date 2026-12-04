@@ -1,4 +1,4 @@
-name: nve_media_fit
+name: nativeview_media_fit
 description: >-
   Pure-Dart shared ImageFit / ImageSampling value sets and aspect-preserving media placement
   and sampling resolution math.

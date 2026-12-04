@@ -34,7 +34,7 @@
 //!   [`TopLayerPress::modal_barrier`]: a light-dismissing press is not swallowed (HTML: the click
 //!   that closes a popover still reaches what it lands on).
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use super::ResolvedOverlay;
 

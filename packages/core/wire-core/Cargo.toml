@@ -1,13 +1,13 @@
 [package]
-name = "nve-wire-core"
+name = "nativeview-wire-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sans-I/O NveWireFrame v2 protocol, Bearer-token handshake, and URI/session state machine (wasm32-clean)"
+description = "Sans-I/O NvWireFrame v2 protocol, Bearer-token handshake, and URI/session state machine (wasm32-clean)"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -17,7 +17,7 @@ name = "wire_core_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

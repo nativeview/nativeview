@@ -109,7 +109,7 @@ impl VulkanRetirementPool {
         }
         if self.worker.is_none() {
             self.worker = AsyncRetirementWorker::spawn(
-                "nve-vk-retire",
+                "nv-vk-retire",
                 VkRetirementDriver { device: device.clone(), free_fences: Arc::clone(&self.free_fences) },
                 None,
             );
@@ -227,7 +227,7 @@ impl Drop for VulkanDeviceOwner {
             self.leaked_flag
                 .store(true, std::sync::atomic::Ordering::Release);
             eprintln!(
-                "[nve-backend-skia] Vulkan GrDirectContext still has external references at \
+                "[nativeview-backend-skia] Vulkan GrDirectContext still has external references at \
                  swapchain drop; leaking VkDevice/VkInstance/libvulkan to prevent use-after-free"
             );
             return;

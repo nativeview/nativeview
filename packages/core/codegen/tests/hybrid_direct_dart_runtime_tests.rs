@@ -14,7 +14,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
@@ -25,17 +25,17 @@ use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use direct_services::{
     ClipboardBackend, ColorScheme, DirectClipboardClient, DirectCounterHybrid, DirectMathHybrid,
-    DirectSystemThemeClient, NveModClipboardHostOps, NveModSystemThemeHostOps, SystemThemeBackend,
+    DirectSystemThemeClient, NvModClipboardHostOps, NvModSystemThemeHostOps, SystemThemeBackend,
     ThemeSnapshot, decode_clipboard_on_text_changed, decode_system_theme_on_theme_changed,
 };
-use nve_abi::{
-    HostServiceId, NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    HostServiceId, NvModStatus, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 static LAST_CANCELLED: AtomicU64 = AtomicU64::new(0);
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_test_last_cancelled() -> u64 {
+pub extern "C" fn nv_test_last_cancelled() -> u64 {
     LAST_CANCELLED.load(Ordering::SeqCst)
 }
 
@@ -50,9 +50,9 @@ impl DirectMathHybrid for MathImpl {
     fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> {
         data.iter().map(|b| b ^ key).collect()
     }
-    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
+    fn checked_div(a: i64, b: i64) -> Result<i64, NvModStatus> {
         if b == 0 {
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         } else {
             Ok(a / b)
         }
@@ -70,10 +70,10 @@ impl DirectMathHybrid for MathImpl {
     fn compute_async(
         request_id: u64,
         seed: u64,
-        done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static,
+        done: impl FnOnce(Result<String, NvModStatus>) + Send + 'static,
     ) {
         if seed == 0 {
-            done(Err(NveModStatus::InvalidArg));
+            done(Err(NvModStatus::InvalidArg));
             return;
         }
         // Complete on a REAL background OS thread to prove Dart's DirectAsyncBridge copies
@@ -107,10 +107,10 @@ impl DirectCounterHybrid for CounterImpl {
     fn increment(&mut self, delta: i32) -> i32 {
         self.count.fetch_add(delta, Ordering::SeqCst) + delta
     }
-    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> {
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NvModStatus> {
         Ok(self.tag.lock().unwrap().clone())
     }
-    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> {
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NvModStatus> {
         *self.tag.lock().unwrap() = tag;
         Ok(())
     }
@@ -125,9 +125,9 @@ direct_services::export_direct_counter_direct!(CounterImpl);
 
 /// Exercises Dart `impl = "host"` (`SystemTheme` + `Clipboard`) synchronously on the Dart isolate!
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_call_dart_hosts(
-    theme_ops: *const NveModSystemThemeHostOps,
-    clip_ops: *const NveModClipboardHostOps,
+pub unsafe extern "C" fn nv_test_call_dart_hosts(
+    theme_ops: *const NvModSystemThemeHostOps,
+    clip_ops: *const NvModClipboardHostOps,
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let Some(theme) = (unsafe { DirectSystemThemeClient::from_static_ops(theme_ops, surface) }) else {
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn nve_test_call_dart_hosts(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_verify_event_sink(
+pub unsafe extern "C" fn nv_test_verify_event_sink(
     _ctx: *mut c_void,
     _target: SurfaceToken,
     service_id: HostServiceId,
@@ -186,10 +186,10 @@ pub unsafe extern "C" fn nve_test_verify_event_sink(
     } else {
         unsafe { core::slice::from_raw_parts(ptr, len) }
     };
-    if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
+    if service_id == direct_services::NV_MOD_SYSTEM_THEME_SERVICE_ID
+        && event_id == direct_services::NV_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
     {
-        if (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) == 0 {
+        if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) == 0 {
             return -201;
         }
         return match decode_system_theme_on_theme_changed(bytes) {
@@ -197,8 +197,8 @@ pub unsafe extern "C" fn nve_test_verify_event_sink(
             _ => -202,
         };
     }
-    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
+    if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NV_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
     {
         return match decode_clipboard_on_text_changed(bytes) {
             Ok(ev) => match ev.text.as_deref() {
@@ -218,9 +218,9 @@ const DART_E2E_DRIVER: &str = r#"
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_direct_dart_e2e/direct_services_hybrid.generated.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nv_direct_dart_e2e/direct_services_hybrid.generated.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) {
@@ -239,10 +239,10 @@ final class _DartThemeHost extends HybridSystemThemeHost {
   );
 
   @override
-  ThemeSnapshot current(NveSurfaceToken surface) => _snap;
+  ThemeSnapshot current(NvSurfaceToken surface) => _snap;
 
   @override
-  void setPreferredScheme(NveSurfaceToken surface, ColorScheme scheme) {
+  void setPreferredScheme(NvSurfaceToken surface, ColorScheme scheme) {
     _snap = ThemeSnapshot(
       scheme: scheme,
       highContrast: _snap.highContrast,
@@ -259,19 +259,19 @@ final class _DartClipboardHost extends HybridClipboardHost {
   final Map<String, Uint8List> _blobs = <String, Uint8List>{};
 
   @override
-  String? readText(NveSurfaceToken surface) => _text;
+  String? readText(NvSurfaceToken surface) => _text;
 
   @override
-  void writeText(NveSurfaceToken surface, String text) => _text = text;
+  void writeText(NvSurfaceToken surface, String text) => _text = text;
 
   @override
-  Uint8List? readBytes(NveSurfaceToken surface, String mime) => _blobs[mime];
+  Uint8List? readBytes(NvSurfaceToken surface, String mime) => _blobs[mime];
 
   @override
-  void writeBytes(NveSurfaceToken surface, String mime, Uint8List data) => _blobs[mime] = Uint8List.fromList(data);
+  void writeBytes(NvSurfaceToken surface, String mime, Uint8List data) => _blobs[mime] = Uint8List.fromList(data);
 
   @override
-  void clear(NveSurfaceToken surface) {
+  void clear(NvSurfaceToken surface) {
     _text = null;
     _blobs.clear();
   }
@@ -280,19 +280,19 @@ final class _DartClipboardHost extends HybridClipboardHost {
 typedef _LastCancelledNative = ffi.Uint64 Function();
 typedef _LastCancelledDart = int Function();
 typedef _CallHostsNative = ffi.Int32 Function(
-  ffi.Pointer<NveModSystemThemeHostOps>,
-  ffi.Pointer<NveModClipboardHostOps>,
+  ffi.Pointer<NvModSystemThemeHostOps>,
+  ffi.Pointer<NvModClipboardHostOps>,
 );
 typedef _CallHostsDart = int Function(
-  ffi.Pointer<NveModSystemThemeHostOps>,
-  ffi.Pointer<NveModClipboardHostOps>,
+  ffi.Pointer<NvModSystemThemeHostOps>,
+  ffi.Pointer<NvModClipboardHostOps>,
 );
 
 Future<void> main(List<String> args) async {
   final lib = ffi.DynamicLibrary.open(args[0]);
-  final lastCancelled = lib.lookupFunction<_LastCancelledNative, _LastCancelledDart>('nve_test_last_cancelled');
-  final callHosts = lib.lookupFunction<_CallHostsNative, _CallHostsDart>('nve_test_call_dart_hosts');
-  final eventSinkFn = lib.lookup<ffi.NativeFunction<NveDirectEventSinkNative>>('nve_test_verify_event_sink');
+  final lastCancelled = lib.lookupFunction<_LastCancelledNative, _LastCancelledDart>('nv_test_last_cancelled');
+  final callHosts = lib.lookupFunction<_CallHostsNative, _CallHostsDart>('nv_test_call_dart_hosts');
+  final eventSinkFn = lib.lookup<ffi.NativeFunction<NvDirectEventSinkNative>>('nv_test_verify_event_sink');
 
   // 1. DirectMath sync + REAL background-thread async fn!
   final math = DirectMathDirectClient.resolve(lib);
@@ -396,10 +396,10 @@ Future<void> main(List<String> args) async {
   }
 
   // 5. Cross-language typed #[event] emission (including Option<String> [0]/[1]/[1, raw...]) decoded by Rust!
-  final sink = ffi.Struct.create<NveDirectEventSink>()
+  final sink = ffi.Struct.create<NvDirectEventSink>()
     ..sinkCtx = ffi.nullptr
     ..emitFn = eventSinkFn;
-  final target = ffi.Struct.create<NveSurfaceToken>()
+  final target = ffi.Struct.create<NvSurfaceToken>()
     ..surfaceId = 1
     ..reloadGen = 1;
   expect(emitSystemThemeOnThemeChanged(sink, target, const SystemThemeOnThemeChangedEvent(snapshot: snap)) == 0, 'emit ThemeSnapshot');
@@ -413,7 +413,7 @@ Future<void> main(List<String> args) async {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_dart_runtime_{tag}_{}",
+        "nv_direct_dart_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -431,12 +431,12 @@ fn dart_direct_full_spec_passes_strict_analyze_and_runs_bidirectional_e2e() {
     let bin_dir = dir.join("bin");
     std::fs::create_dir_all(&lib_dir).unwrap();
     std::fs::create_dir_all(&bin_dir).unwrap();
-    common::dart::setup_offline_dart_pkg(&dir, "nve_direct_dart_e2e");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_direct_dart_e2e");
 
     let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
     let dart_out = generate_hybrid_target(&spec, HybridTarget::Dart).expect("generate Dart");
     let dart_src = &dart_out.files[0].content;
-    assert!(!dart_src.contains("NveHybridDirectMathVTable"));
+    assert!(!dart_src.contains("NvHybridDirectMathVTable"));
     assert!(!dart_src.contains("freeBytes"));
     assert!(dart_src.contains("DirectMathDirectClient"));
     assert!(dart_src.contains("DirectAsyncBridge"));
@@ -479,15 +479,15 @@ fn dart_direct_opt_bool_and_host_cancel_surrogate_edge_cases() {
         return;
     }
     const EDGE_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "dart_edge")]
+#[nativeview_hybrid_spec(namespace = "dart_edge")]
 pub mod ffi {
-    #[nve_hybrid_module(name = "BoolClient", binding = "direct", impl = "rust", stateless = true)]
+    #[nv_hybrid_module(name = "BoolClient", binding = "direct", impl = "rust", stateless = true)]
     pub trait BoolClientSpec {
         fn echo_opt_bool(v: Option<bool>) -> Option<bool>;
-        fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+        fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NvModStatus>;
     }
 
-    #[nve_hybrid_module(name = "EdgeHost", binding = "direct", impl = "host")]
+    #[nv_hybrid_module(name = "EdgeHost", binding = "direct", impl = "host")]
     pub trait EdgeHostSpec {
         fn echo_opt_bool(v: Option<bool>) -> Result<Option<bool>, String>;
         fn fail_sync_str() -> Result<String, String>;
@@ -500,18 +500,18 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 
 use dart_edge::{
-    BoolClientHybrid, DirectEdgeHostClient, EdgeHostBackend, NveHybridOptBool,
-    NveModEdgeHostHostOps,
+    BoolClientHybrid, DirectEdgeHostClient, EdgeHostBackend, NvHybridOptBool,
+    NvModEdgeHostHostOps,
 };
-use nve_abi::{
-    DirectHostRegistry, InterfaceId, NveModStatus, SurfaceId, SurfaceToken,
+use nativeview_abi::{
+    DirectHostRegistry, InterfaceId, NvModStatus, SurfaceId, SurfaceToken,
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 struct BoolImpl;
 impl BoolClientHybrid for BoolImpl {
     fn echo_opt_bool(v: Option<bool>) -> Option<bool> { v }
-    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus> { Ok(v) }
+    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NvModStatus> { Ok(v) }
 }
 dart_edge::export_bool_client_direct!(BoolImpl);
 
@@ -524,7 +524,7 @@ fn test_registry() -> &'static DirectHostRegistry {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_reg_host_ops(
+pub unsafe extern "C" fn nv_test_reg_host_ops(
     interface_id: u32,
     schema_hash: u64,
     ops: *const c_void,
@@ -534,7 +534,7 @@ pub unsafe extern "C" fn nve_test_reg_host_ops(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_unreg_host_ops(
+pub unsafe extern "C" fn nv_test_unreg_host_ops(
     interface_id: u32,
     schema_hash: u64,
     ops: *const c_void,
@@ -547,8 +547,8 @@ pub unsafe extern "C" fn nve_test_unreg_host_ops(
 /// Dart sets a unique non-null `hostCtx` that pins ops across async cancellation — and holds the
 /// lease on a background thread for 30ms before dropping it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_pin_host_ctx_on_bg_thread(
-    ops: *const NveModEdgeHostHostOps,
+pub unsafe extern "C" fn nv_test_pin_host_ctx_on_bg_thread(
+    ops: *const NvModEdgeHostHostOps,
 ) -> i32 {
     LEASE_DROPPED_ON_BG.store(false, Ordering::SeqCst);
     let raw = unsafe { &*ops };
@@ -567,25 +567,25 @@ pub unsafe extern "C" fn nve_test_pin_host_ctx_on_bg_thread(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_test_lease_dropped_on_bg() -> u8 {
+pub extern "C" fn nv_test_lease_dropped_on_bg() -> u8 {
     u8::from(LEASE_DROPPED_ON_BG.load(Ordering::SeqCst))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_test_unreg_call_count() -> u32 {
+pub extern "C" fn nv_test_unreg_call_count() -> u32 {
     UNREG_CALLS.load(Ordering::SeqCst)
 }
 
-/// Hostile symbol that returns non-canonical `value = 2` inside `NveHybridOptBool`.
+/// Hostile symbol that returns non-canonical `value = 2` inside `NvHybridOptBool`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_mod_bool_client_hostile_opt_bool() -> NveHybridOptBool {
-    NveHybridOptBool { is_some: 1, value: 2 }
+pub extern "C" fn nv_mod_bool_client_hostile_opt_bool() -> NvHybridOptBool {
+    NvHybridOptBool { is_some: 1, value: 2 }
 }
 
 /// Calls sync `EdgeHost` methods (valid `Option<bool>`, hostile `Option<bool>` byte 2, and
 /// lone-surrogate sync `DirectException`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_dart_edge_sync(ops: *const NveModEdgeHostHostOps) -> i32 {
+pub unsafe extern "C" fn nv_test_dart_edge_sync(ops: *const NvModEdgeHostHostOps) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let Some(client) = (unsafe { DirectEdgeHostClient::from_static_ops(ops, surface) }) else {
         return -101;
@@ -594,7 +594,7 @@ pub unsafe extern "C" fn nve_test_dart_edge_sync(ops: *const NveModEdgeHostHostO
     if client.echo_opt_bool(Some(false)).ok() != Some(Some(false)) { return -103; }
     if client.echo_opt_bool(Some(true)).ok() != Some(Some(true)) { return -104; }
 
-    // Hostile non-canonical bool byte `2` inside `NveHybridOptBool` -> Dart host returns InvalidArg.
+    // Hostile non-canonical bool byte `2` inside `NvHybridOptBool` -> Dart host returns InvalidArg.
     let raw = unsafe { &*ops };
     let echo_fn = raw.echo_opt_bool.unwrap();
     let mut out_b: u8 = 0;
@@ -602,13 +602,13 @@ pub unsafe extern "C" fn nve_test_dart_edge_sync(ops: *const NveModEdgeHostHostO
         echo_fn(
             raw.host_ctx,
             surface,
-            NveHybridOptBool { is_some: 1, value: 2 },
+            NvHybridOptBool { is_some: 1, value: 2 },
             &mut out_b,
             None,
             core::ptr::null_mut(),
         )
     };
-    if bad_rc != NveModStatus::InvalidArg.as_i32() {
+    if bad_rc != NvModStatus::InvalidArg.as_i32() {
         return -105;
     }
 
@@ -634,8 +634,8 @@ unsafe extern "C" fn capture_async_done(
 /// Starts async `run_async_str(tag, req_id)` on the Dart isolate AND invokes `ops.cancel(cancel_req_id)`
 /// from a background Rust OS thread!
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_dart_edge_start_async_and_bg_cancel(
-    ops: *const NveModEdgeHostHostOps,
+pub unsafe extern "C" fn nv_test_dart_edge_start_async_and_bg_cancel(
+    ops: *const NvModEdgeHostHostOps,
     req_id: u64,
     cancel_req_id: u64,
     resolve_ok: u8,
@@ -672,7 +672,7 @@ pub unsafe extern "C" fn nve_test_dart_edge_start_async_and_bg_cancel(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_test_dart_edge_poll_async_status() -> i32 {
+pub extern "C" fn nv_test_dart_edge_poll_async_status() -> i32 {
     ASYNC_STATUS.lock().unwrap().unwrap_or(9999)
 }
 "#;
@@ -680,9 +680,9 @@ pub extern "C" fn nve_test_dart_edge_poll_async_status() -> i32 {
 import 'dart:async';
 import 'dart:ffi' as ffi;
 
-import 'package:nve_direct_dart_edge/dart_edge_hybrid.generated.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nv_direct_dart_edge/dart_edge_hybrid.generated.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) throw StateError('assertion failed: $msg');
@@ -694,15 +694,15 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
   int lastRequestId = 0;
 
   @override
-  bool? echoOptBool(NveSurfaceToken surface, bool? v) => v;
+  bool? echoOptBool(NvSurfaceToken surface, bool? v) => v;
 
   @override
-  String failSyncStr(NveSurfaceToken surface) {
+  String failSyncStr(NvSurfaceToken surface) {
     throw const DirectException(-1, 'bad \uD800 surrogate');
   }
 
   @override
-  Future<String> runAsyncStr(NveSurfaceToken surface, String tag, {int requestId = 0}) {
+  Future<String> runAsyncStr(NvSurfaceToken surface, String tag, {int requestId = 0}) {
     lastRequestId = requestId;
     if (tag == 'late-ok') {
       return lateOkGate.future;
@@ -723,19 +723,19 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
   }
 }
 
-typedef _EdgeSyncNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>);
-typedef _EdgeSyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>);
+typedef _EdgeSyncNative = ffi.Int32 Function(ffi.Pointer<NvModEdgeHostHostOps>);
+typedef _EdgeSyncDart = int Function(ffi.Pointer<NvModEdgeHostHostOps>);
 typedef _EdgeStartAsyncNative = ffi.Int32 Function(
-  ffi.Pointer<NveModEdgeHostHostOps>,
+  ffi.Pointer<NvModEdgeHostHostOps>,
   ffi.Uint64,
   ffi.Uint64,
   ffi.Uint8,
 );
-typedef _EdgeStartAsyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>, int, int, int);
+typedef _EdgeStartAsyncDart = int Function(ffi.Pointer<NvModEdgeHostHostOps>, int, int, int);
 typedef _PollStatusNative = ffi.Int32 Function();
 typedef _PollStatusDart = int Function();
-typedef _PinHostCtxNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>);
-typedef _PinHostCtxDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>);
+typedef _PinHostCtxNative = ffi.Int32 Function(ffi.Pointer<NvModEdgeHostHostOps>);
+typedef _PinHostCtxDart = int Function(ffi.Pointer<NvModEdgeHostHostOps>);
 typedef _LeaseDroppedNative = ffi.Uint8 Function();
 typedef _LeaseDroppedDart = int Function();
 typedef _UnregCountNative = ffi.Uint32 Function();
@@ -743,19 +743,19 @@ typedef _UnregCountDart = int Function();
 
 Future<void> main(List<String> args) async {
   final lib = ffi.DynamicLibrary.open(args[0]);
-  final callSync = lib.lookupFunction<_EdgeSyncNative, _EdgeSyncDart>('nve_test_dart_edge_sync');
+  final callSync = lib.lookupFunction<_EdgeSyncNative, _EdgeSyncDart>('nv_test_dart_edge_sync');
   final startAsync = lib.lookupFunction<_EdgeStartAsyncNative, _EdgeStartAsyncDart>(
-    'nve_test_dart_edge_start_async_and_bg_cancel',
+    'nv_test_dart_edge_start_async_and_bg_cancel',
   );
   final pollStatus = lib.lookupFunction<_PollStatusNative, _PollStatusDart>(
-    'nve_test_dart_edge_poll_async_status',
+    'nv_test_dart_edge_poll_async_status',
   );
-  final regFn = lib.lookupFunction<NveDirectRegisterOpsNative, NveDirectRegisterOpsDart>('nve_test_reg_host_ops');
+  final regFn = lib.lookupFunction<NvDirectRegisterOpsNative, NvDirectRegisterOpsDart>('nv_test_reg_host_ops');
   final unregFn =
-      lib.lookupFunction<NveDirectUnregisterOpsNative, NveDirectUnregisterOpsDart>('nve_test_unreg_host_ops');
-  final pinHostCtx = lib.lookupFunction<_PinHostCtxNative, _PinHostCtxDart>('nve_test_pin_host_ctx_on_bg_thread');
-  final leaseDropped = lib.lookupFunction<_LeaseDroppedNative, _LeaseDroppedDart>('nve_test_lease_dropped_on_bg');
-  final unregCount = lib.lookupFunction<_UnregCountNative, _UnregCountDart>('nve_test_unreg_call_count');
+      lib.lookupFunction<NvDirectUnregisterOpsNative, NvDirectUnregisterOpsDart>('nv_test_unreg_host_ops');
+  final pinHostCtx = lib.lookupFunction<_PinHostCtxNative, _PinHostCtxDart>('nv_test_pin_host_ctx_on_bg_thread');
+  final leaseDropped = lib.lookupFunction<_LeaseDroppedNative, _LeaseDroppedDart>('nv_test_lease_dropped_on_bg');
+  final unregCount = lib.lookupFunction<_UnregCountNative, _UnregCountDart>('nv_test_unreg_call_count');
 
   // P0-3: Option<bool> client roundtrip (null, false, true) + hostile decodeBoolAbi(2) rejection.
   final client = BoolClientDirectClient.resolve(lib);
@@ -788,7 +788,7 @@ Future<void> main(List<String> args) async {
     );
 
     final syncRc = callSync(reg.opsPointer);
-    expect(syncRc == 0, 'nve_test_dart_edge_sync failed: $syncRc');
+    expect(syncRc == 0, 'nv_test_dart_edge_sync failed: $syncRc');
 
     final asyncStartRc = startAsync(reg.opsPointer, 42, 777, 0);
     expect(asyncStartRc == 0, 'startAsync failed: $asyncStartRc');
@@ -835,7 +835,7 @@ Future<void> main(List<String> args) async {
     let bin_dir = dir.join("bin");
     std::fs::create_dir_all(&lib_dir).unwrap();
     std::fs::create_dir_all(&bin_dir).unwrap();
-    common::dart::setup_offline_dart_pkg(&dir, "nve_direct_dart_edge");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_direct_dart_edge");
 
     let spec = parse_hybrid_rust_spec(EDGE_SPEC).expect("parse dart_edge");
     let dart_out = generate_hybrid_target(&spec, HybridTarget::Dart).expect("generate Dart");

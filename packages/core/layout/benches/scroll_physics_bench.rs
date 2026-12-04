@@ -9,12 +9,12 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_engine::Viewport;
-    use nve_layout::{
+    use nativeview_engine::Viewport;
+    use nativeview_layout::{
         LaidOutScene, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase, TaffyStoreLayout,
     };
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
         FlexDirection, Layout, OverscrollBehavior, Scroll, ScrollAxes, register_core_tables,
     };
 

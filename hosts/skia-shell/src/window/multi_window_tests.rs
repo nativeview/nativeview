@@ -2,12 +2,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_tables::tables::{register_core_tables, FlexDirection, Interaction, Layout, Visual};
-use nve_engine::Viewport;
-use nve_interop::{SurfacePresentation, WindowDescriptor, WindowError, WindowRect};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_tables::tables::{register_core_tables, FlexDirection, Interaction, Layout, Visual};
+use nativeview_engine::Viewport;
+use nativeview_interop::{SurfacePresentation, WindowDescriptor, WindowError, WindowRect};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 
 use super::multi_window::HeadlessMultiWindowHost;
 use super::{DesktopApp, DesktopHostError, DesktopSession};
@@ -222,15 +222,15 @@ fn close_veto_and_cascading_child_cleanup_and_exit_policy() {
             30,
             SurfaceId::new(3, 0),
             SurfacePresentation::AnchoredFlyout {
-                anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                anchor: nativeview_interop::FlyoutAnchor::SurfaceRect {
                     surface_id: SurfaceId::new(2, 0),
                     rect: WindowRect::new(10.0, 10.0, 80.0, 28.0),
                 },
-                sizing: nve_interop::FlyoutSizing::Fixed,
-                preferred_edge: nve_interop::FlyoutEdge::Auto,
-                chrome: nve_interop::FlyoutChrome::FloatingPanel,
-                dismiss: nve_interop::DismissPolicy::Transient,
-                material: nve_interop::SurfaceMaterial::PopoverVibrancy,
+                sizing: nativeview_interop::FlyoutSizing::Fixed,
+                preferred_edge: nativeview_interop::FlyoutEdge::Auto,
+                chrome: nativeview_interop::FlyoutChrome::FloatingPanel,
+                dismiss: nativeview_interop::DismissPolicy::Transient,
+                material: nativeview_interop::SurfaceMaterial::PopoverVibrancy,
                 descriptor: WindowDescriptor::new("Popover", 180.0, 140.0),
             },
             make_session(SurfaceId::new(3, 0), 180.0, 140.0),

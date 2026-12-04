@@ -1,17 +1,17 @@
 //! Single-run zero-copy fast path and multi-run DFS compiler for [`ParagraphStore`], including
 //! `StateRules` cascade application and split `layout_hash` / `paint_hash` computation.
 
-use nve_abi::{
-    ArenaOffset, ByteLen, NodeId, NveParagraphSpan, NveTextRun, ParagraphRunCount,
-    ParagraphRunIndex, TextRunFlags, Xxh64Hasher, xxh64, NVE_BASE_DIR_AUTO, NVE_BASE_DIR_LTR,
-    NVE_BASE_DIR_RTL, NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
-    NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NVE_PARAGRAPH_FLAG_MULTI_STYLE,
-    NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+use nativeview_abi::{
+    ArenaOffset, ByteLen, NodeId, NvParagraphSpan, NvTextRun, ParagraphRunCount,
+    ParagraphRunIndex, TextRunFlags, Xxh64Hasher, xxh64, NV_BASE_DIR_AUTO, NV_BASE_DIR_LTR,
+    NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
+    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
+    NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
-use nve_engine::InteractionTracker;
-use nve_store::{NodeStore, Rgba, Span};
-use nve_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
-use nve_tables::tables::{
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{NodeStore, Rgba, Span};
+use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Direction, Interaction, Layout, PointerCaptureMode, TextContent,
     Typography, Visual, WhiteSpace, is_node_display_none,
 };
@@ -57,10 +57,10 @@ impl ParagraphStore {
         );
 
         let base_direction = match store.try_row::<Layout>(pid).map(|l| l.direction()) {
-            Some(Direction::Ltr) => NVE_BASE_DIR_LTR,
-            Some(Direction::Rtl) => NVE_BASE_DIR_RTL,
-            _ if parent_rtl => NVE_BASE_DIR_RTL,
-            _ => NVE_BASE_DIR_AUTO,
+            Some(Direction::Ltr) => NV_BASE_DIR_LTR,
+            Some(Direction::Rtl) => NV_BASE_DIR_RTL,
+            _ if parent_rtl => NV_BASE_DIR_RTL,
+            _ => NV_BASE_DIR_AUTO,
         };
 
         let children = store.children(pid);
@@ -70,8 +70,8 @@ impl ParagraphStore {
             self.scratch_runs.clear();
             let tc_span = store
                 .try_row::<TextContent>(pid)
-                .map_or(nve_store::StrSpan::EMPTY, |tc| tc.text_span());
-            let mut flags = NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB;
+                .map_or(nativeview_store::StrSpan::EMPTY, |tc| tc.text_span());
+            let mut flags = NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB;
             if !tc_span.is_empty() {
                 let run = build_text_run(
                     0,
@@ -83,7 +83,7 @@ impl ParagraphStore {
                     false,
                 );
                 if run.text_decoration != 0 {
-                    flags |= NVE_PARAGRAPH_FLAG_MULTI_STYLE;
+                    flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
                 }
                 self.scratch_runs.push(run);
             }
@@ -221,10 +221,10 @@ impl ParagraphStore {
 
             let mut flags = 0u8;
             if any_interactive {
-                flags |= NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
+                flags |= NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
             }
             if self.scratch_runs.len() > 1 || any_bg_or_dec {
-                flags |= NVE_PARAGRAPH_FLAG_MULTI_STYLE;
+                flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
             }
             (0u32, self.scratch_text.len() as u32, false, flags)
         };
@@ -237,7 +237,7 @@ impl ParagraphStore {
             &self.scratch_text
         };
 
-        let mut new_span = NveParagraphSpan {
+        let mut new_span = NvParagraphSpan {
             owner_node_id: pid,
             text_off: ArenaOffset(span_text_off),
             text_len: ByteLen(span_text_len),
@@ -431,7 +431,7 @@ fn build_text_run(
     background: Rgba,
     is_interactive: bool,
     hidden: bool,
-) -> NveTextRun {
+) -> NvTextRun {
     let font_size = if style.font_size.is_finite() && style.font_size > 0.0 {
         style.font_size
     } else {
@@ -443,13 +443,13 @@ fn build_text_run(
         0.0
     };
     let (line_height, line_height_unit) = if style.line_height.is_auto() {
-        (0.0, NVE_LINE_HEIGHT_AUTO)
+        (0.0, NV_LINE_HEIGHT_AUTO)
     } else if style.line_height.is_percent() {
         let v = style.line_height.value();
-        (if v.is_finite() { v } else { 0.0 }, NVE_LINE_HEIGHT_PERCENT)
+        (if v.is_finite() { v } else { 0.0 }, NV_LINE_HEIGHT_PERCENT)
     } else {
         let v = style.line_height.value();
-        (if v.is_finite() { v } else { 0.0 }, NVE_LINE_HEIGHT_POINTS)
+        (if v.is_finite() { v } else { 0.0 }, NV_LINE_HEIGHT_POINTS)
     };
     let mut run_flags = TextRunFlags::EMPTY;
     if is_interactive {
@@ -461,7 +461,7 @@ fn build_text_run(
     if hidden {
         run_flags |= TextRunFlags::HIDDEN;
     }
-    NveTextRun {
+    NvTextRun {
         text_off: ArenaOffset(text_off),
         text_len: ByteLen(text_len),
         node_id,
@@ -483,10 +483,10 @@ fn build_text_run(
 }
 
 fn compute_paragraph_hashes(
-    span: &NveParagraphSpan,
+    span: &NvParagraphSpan,
     text_bytes: &[u8],
     families_slab: &[u8],
-    runs: &[NveTextRun],
+    runs: &[NvTextRun],
 ) -> (u64, u64) {
     let mut lh = Xxh64Hasher::new(0x5041_5241_4C41_5931);
     lh.update(&span.max_lines.to_le_bytes());

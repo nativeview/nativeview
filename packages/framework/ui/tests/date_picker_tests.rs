@@ -4,9 +4,9 @@
 mod common;
 
 use common::UiHarness;
-use nve_dioxus::prelude::*;
-use nve_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth, Weekday};
-use nve_ui::prelude::*;
+use nativeview_dioxus::prelude::*;
+use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth, Weekday};
+use nativeview_ui::prelude::*;
 
 fn d(year: i32, month: u8, day: u8) -> CalendarDate {
     CalendarDate::new(year, month, day).expect("valid test date")
@@ -277,8 +277,8 @@ fn date_range_reversed_normalization_hover_preview_and_keyboard_selection() {
     assert_eq!(range.anchor(), None);
     let expected_short = format!(
         "{} – {}",
-        nve_i18n::format_date(&loc("en-US"), d(2024, 3, 10), DateStyle::Short),
-        nve_i18n::format_date(&loc("en-US"), d(2024, 3, 15), DateStyle::Short),
+        nativeview_i18n::format_date(&loc("en-US"), d(2024, 3, 10), DateStyle::Short),
+        nativeview_i18n::format_date(&loc("en-US"), d(2024, 3, 15), DateStyle::Short),
     );
     assert_eq!(
         range.formatted_selected(DateStyle::Short).as_deref(),

@@ -1,4 +1,4 @@
-//! Browser WebSocket / WebTransport sync driver and `wasm32` bindings for `nve-sync`.
+//! Browser WebSocket / WebTransport sync driver and `wasm32` bindings for `nativeview-sync`.
 //!
 //! Zero `tokio`, `hyper`, `axum`, or `serde_json` dependencies across all targets. The sans-I/O
 //! [`WebSyncDriver`] and [`WireStreamDeframer`] compile, benchmark, and test deterministically

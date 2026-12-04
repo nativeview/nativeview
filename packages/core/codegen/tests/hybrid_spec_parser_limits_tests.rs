@@ -1,11 +1,11 @@
 //! Stack-safety, nesting bounds, long-flat-spec scaling, doc preservation, and prop-default /
 //! nested-option validation tests for the `syn`-based hybrid `.rs` spec frontend.
 
-use nve_codegen::{CodegenError, parse_hybrid_rust_spec};
+use nativeview_codegen::{CodegenError, parse_hybrid_rust_spec};
 
 /// `(line, col, message)` of the parse error `source` must raise, or the unexpected outcome.
 fn wrap_mod(source: &str) -> String {
-    format!("#[nve_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n")
+    format!("#[nativeview_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n")
 }
 
 fn try_location(source: &str) -> Result<(usize, usize, String), String> {
@@ -69,12 +69,12 @@ fn deep_nesting_of_every_form_is_rejected_on_a_small_stack() {
     ];
     let mut sources: Vec<String> = types
         .iter()
-        .map(|ty| format!("#[nve_hybrid_struct]\npub struct S {{ pub x: {ty} }}"))
+        .map(|ty| format!("#[nv_hybrid_struct]\npub struct S {{ pub x: {ty} }}"))
         .collect();
     sources.extend(
         exprs
             .iter()
-            .map(|e| format!("#[nve_hybrid_const]\npub const X: u32 = {e};")),
+            .map(|e| format!("#[nv_hybrid_const]\npub const X: u32 = {e};")),
     );
     let results = on_small_stack(move || {
         sources
@@ -101,29 +101,29 @@ fn nesting_under_the_bound_and_long_flat_specs_still_parse() {
         })
     };
     ok(format!(
-        "#[nve_hybrid_struct]\npub struct S {{ pub x: {}u8{} }}",
+        "#[nv_hybrid_struct]\npub struct S {{ pub x: {}u8{} }}",
         "Vec<".repeat(40),
         ">".repeat(40)
     ))
     .expect("40 Vec<");
     ok(format!(
-        "#[nve_hybrid_struct]\npub struct S {{ pub x: {}u8 }}",
+        "#[nv_hybrid_struct]\npub struct S {{ pub x: {}u8 }}",
         "*const ".repeat(60)
     ))
     .expect("60 *const");
     let not_nesting = |e: String| assert!(!e.contains("nesting too deep"), "{e}");
     not_nesting(
         ok(format!(
-            "#[nve_hybrid_struct]\npub struct S {{ pub x: [u8; {}1{}] }}",
+            "#[nv_hybrid_struct]\npub struct S {{ pub x: [u8; {}1{}] }}",
             "(".repeat(100),
             ")".repeat(100)
         ))
         .expect_err("a parenthesized array length is not a literal"),
     );
     let docs = "//! doc line\n".repeat(150);
-    ok(format!("{docs}#[nve_hybrid_const]\npub const X: u32 = 1;")).expect("150 //! lines");
+    ok(format!("{docs}#[nv_hybrid_const]\npub const X: u32 = 1;")).expect("150 //! lines");
     let consts: String = (0..70)
-        .map(|i| format!("#[nve_hybrid_const]\npub const F{i}: u32 = 1 << {i};\n"))
+        .map(|i| format!("#[nv_hybrid_const]\npub const F{i}: u32 = 1 << {i};\n"))
         .collect();
     not_nesting(ok(consts).expect_err("`1 << i` is not an unsigned literal"));
     // The heaviest recursive forms just under the bound: accepted by the pre-check (the value
@@ -140,7 +140,7 @@ fn nesting_under_the_bound_and_long_flat_specs_still_parse() {
     ] {
         not_nesting(
             ok(format!(
-                "#[nve_hybrid_const]\npub const X: u32 = {}1;",
+                "#[nv_hybrid_const]\npub const X: u32 = {}1;",
                 form.repeat(115 / tokens)
             ))
             .expect_err("not an unsigned literal"),
@@ -148,23 +148,23 @@ fn nesting_under_the_bound_and_long_flat_specs_still_parse() {
     }
     not_nesting(
         ok(format!(
-            "#[nve_hybrid_const]\npub const X: u32 = 1{};",
+            "#[nv_hybrid_const]\npub const X: u32 = 1{};",
             " + 1".repeat(55)
         ))
         .expect_err("not a literal"),
     );
     let structs: String = (0..300)
-        .map(|i| format!("/// Doc.\n#[nve_hybrid_struct]\npub struct S{i} {{ pub x: u32 }}\n"))
+        .map(|i| format!("/// Doc.\n#[nv_hybrid_struct]\npub struct S{i} {{ pub x: u32 }}\n"))
         .collect();
     ok(structs).expect("300 items");
     let attrs: String = (0..200).map(|i| format!("#[doc = \"{i}\"]\n")).collect();
-    ok(format!("{attrs}#[nve_hybrid_const]\npub const X: u32 = 1;")).expect("200 outer attributes");
+    ok(format!("{attrs}#[nv_hybrid_const]\npub const X: u32 = 1;")).expect("200 outer attributes");
 }
 
 #[test]
 fn block_docs_and_prop_default_ranges() {
     let spec = parse_hybrid_rust_spec(&wrap_mod(
-        "/**\n * First line.\n * Second line.\n */\n#[nve_hybrid_const]\npub const X: u32 = 1;",
+        "/**\n * First line.\n * Second line.\n */\n#[nv_hybrid_const]\npub const X: u32 = 1;",
     ))
     .expect("block doc");
     assert_eq!(
@@ -178,7 +178,7 @@ fn block_docs_and_prop_default_ranges() {
         ("u32", "-1"),
     ] {
         let source = wrap_mod(&format!(
-            "#[nve_hybrid_view]\npub trait V {{ #[prop(default = {default})] fn x(&self) -> {ty}; }}"
+            "#[nv_hybrid_view]\npub trait V {{ #[prop(default = {default})] fn x(&self) -> {ty}; }}"
         ));
         assert!(
             matches!(
@@ -190,7 +190,7 @@ fn block_docs_and_prop_default_ranges() {
     }
     assert!(
         parse_hybrid_rust_spec(&wrap_mod(
-            "#[nve_hybrid_view]\npub trait V { #[prop(default = 255)] fn x(&self) -> u8; }"
+            "#[nv_hybrid_view]\npub trait V { #[prop(default = 255)] fn x(&self) -> u8; }"
         ))
         .is_ok()
     );
@@ -311,7 +311,7 @@ fn every_recursive_form_parses_on_its_sized_stack() {
         sources.push((
             form.0.into(),
             format!(
-                "#[nve_hybrid_struct]\npub struct S {{ pub x: {} }}",
+                "#[nv_hybrid_struct]\npub struct S {{ pub x: {} }}",
                 nest(form)
             ),
         ));
@@ -319,14 +319,14 @@ fn every_recursive_form_parses_on_its_sized_stack() {
     for form in exprs {
         sources.push((
             form.0.into(),
-            format!("#[nve_hybrid_const]\npub const X: u32 = {};", nest(form)),
+            format!("#[nv_hybrid_const]\npub const X: u32 = {};", nest(form)),
         ));
     }
     for form in pats {
         sources.push((
             form.0.into(),
             format!(
-                "#[nve_hybrid_const]\npub const X: u32 = {{ let {} = 1; 1 }};",
+                "#[nv_hybrid_const]\npub const X: u32 = {{ let {} = 1; 1 }};",
                 nest(form)
             ),
         ));
@@ -340,22 +340,22 @@ fn every_recursive_form_parses_on_its_sized_stack() {
     sources.push((
         "3 statements".into(),
         format!(
-            "#[nve_hybrid_const]\npub const X: u32 = {{ {deep_neg}x; {deep_neg}x; {deep_neg}x }};"
+            "#[nv_hybrid_const]\npub const X: u32 = {{ {deep_neg}x; {deep_neg}x; {deep_neg}x }};"
         ),
     ));
-    sources.push(("let-else".into(), format!("#[nve_hybrid_const]\npub const X: u32 = {{ let Some(x) = {deep_neg}a else {{ return }}; {deep_neg}x }};")));
+    sources.push(("let-else".into(), format!("#[nv_hybrid_const]\npub const X: u32 = {{ let Some(x) = {deep_neg}a else {{ return }}; {deep_neg}x }};")));
     sources.push((
         "3 tuple elements".into(),
-        format!("#[nve_hybrid_const]\npub const X: u32 = ({deep_neg}1, {deep_neg}1, {deep_neg}1);"),
+        format!("#[nv_hybrid_const]\npub const X: u32 = ({deep_neg}1, {deep_neg}1, {deep_neg}1);"),
     ));
     let deep_ref = "&".repeat(MAX_PATH_TOKENS - 100);
     sources.push((
         "3 items".into(),
         (0..3)
-            .map(|i| format!("#[nve_hybrid_struct]\npub struct S{i} {{ pub x: {deep_ref}u8 }}\n"))
+            .map(|i| format!("#[nv_hybrid_struct]\npub struct S{i} {{ pub x: {deep_ref}u8 }}\n"))
             .collect(),
     ));
-    sources.push(("3 fields".into(), format!("#[nve_hybrid_struct]\npub struct S {{ pub a: [{deep_ref}u8; 1], pub b: {deep_ref}u8, pub c: {deep_ref}u8 }}")));
+    sources.push(("3 fields".into(), format!("#[nv_hybrid_struct]\npub struct S {{ pub a: [{deep_ref}u8; 1], pub b: {deep_ref}u8, pub c: {deep_ref}u8 }}")));
     for (name, source) in &sources {
         assert_valid_rust(name, source);
         parse_without_depth_error(name, source);
@@ -368,7 +368,7 @@ fn every_recursive_form_parses_on_its_sized_stack() {
 fn the_path_bound_cap_is_exact() {
     let spec = |k: usize| {
         format!(
-            "#[nve_hybrid_const]\npub const X: u32 = {}1;",
+            "#[nv_hybrid_const]\npub const X: u32 = {}1;",
             "-".repeat(k)
         )
     };
@@ -396,7 +396,7 @@ fn long_flat_specs_parse() {
     let blocks: String = (0..300)
         .map(|i| {
             format!(
-                "extern \"C\" {{\n    #[nve_hybrid_c_fn]\n    pub fn f{i}(a: u32) -> u32;\n}}\n"
+                "extern \"C\" {{\n    #[nv_hybrid_c_fn]\n    pub fn f{i}(a: u32) -> u32;\n}}\n"
             )
         })
         .collect();
@@ -409,7 +409,7 @@ fn long_flat_specs_parse() {
     );
     let consts: String = (0..3000)
         .map(|i| {
-            format!("/// Doc {i}.\n/// More.\n#[nve_hybrid_const]\npub const C{i}: u32 = {i};\n")
+            format!("/// Doc {i}.\n/// More.\n#[nv_hybrid_const]\npub const C{i}: u32 = {i};\n")
         })
         .collect();
     assert_eq!(
@@ -423,7 +423,7 @@ fn long_flat_specs_parse() {
         .map(|i| format!("    /// Doc.\n    fn m{i}(&self, a: u32) -> u32;\n"))
         .collect();
     let spec = parse_hybrid_rust_spec(&wrap_mod(&format!(
-        "#[nve_hybrid_module]\npub trait T {{\n{members}}}"
+        "#[nv_hybrid_module]\npub trait T {{\n{members}}}"
     )))
     .expect("3000 members");
     assert_eq!(spec.modules[0].methods.len(), 3000);
@@ -431,18 +431,18 @@ fn long_flat_specs_parse() {
         .map(|i| format!("    /// Doc.\n    pub f{i}: Option<Vec<u8>>,\n"))
         .collect();
     let spec = parse_hybrid_rust_spec(&wrap_mod(&format!(
-        "#[nve_hybrid_struct]\npub struct S {{\n{fields}}}"
+        "#[nv_hybrid_struct]\npub struct S {{\n{fields}}}"
     )))
     .expect("1000 fields");
     assert_eq!(spec.structs[0].fields.len(), 1000);
     let variants: String = (0..1000).map(|i| format!("    V{i} = {i},\n")).collect();
     let spec =
-        parse_hybrid_rust_spec(&wrap_mod(&format!("#[nve_hybrid_enum]\npub enum E {{\n{variants}}}")))
+        parse_hybrid_rust_spec(&wrap_mod(&format!("#[nv_hybrid_enum]\npub enum E {{\n{variants}}}")))
             .expect("1000 variants");
     assert_eq!(spec.enums[0].variants.len(), 1000);
     let header = "//! Header line.\n".repeat(2000);
     parse_hybrid_rust_spec(&format!(
-        "{header}#[nve_hybrid_spec]\npub mod ffi {{\n#[nve_hybrid_const]\npub const X: u32 = 1;\n}}"
+        "{header}#[nativeview_hybrid_spec]\npub mod ffi {{\n#[nv_hybrid_const]\npub const X: u32 = 1;\n}}"
     ))
     .expect("2000 //! lines");
 }
@@ -451,8 +451,8 @@ fn long_flat_specs_parse() {
 #[test]
 fn line_docs_keep_markdown_and_block_docs_keep_indentation() {
     let spec = parse_hybrid_rust_spec(&wrap_mod(
-        "/// * bullet\n/// **bold** and *em*\n#[nve_hybrid_const]\npub const X: u32 = 1;\n\
-         /**\n * Title.\n *\n *     code();\n * * nested bullet\n */\n#[nve_hybrid_const]\npub const Y: u32 = 2;",
+        "/// * bullet\n/// **bold** and *em*\n#[nv_hybrid_const]\npub const X: u32 = 1;\n\
+         /**\n * Title.\n *\n *     code();\n * * nested bullet\n */\n#[nv_hybrid_const]\npub const Y: u32 = 2;",
     ))
     .expect("docs");
     assert_eq!(
@@ -465,7 +465,7 @@ fn line_docs_keep_markdown_and_block_docs_keep_indentation() {
     );
     // A block doc that starts with an indented code line keeps that indentation.
     let spec = parse_hybrid_rust_spec(&wrap_mod(
-        "/**\n *     indented();\n */\n#[nve_hybrid_const]\npub const Z: u32 = 3;",
+        "/**\n *     indented();\n */\n#[nv_hybrid_const]\npub const Z: u32 = 3;",
     ))
     .expect("indented block doc");
     assert_eq!(spec.consts[0].doc.as_deref(), Some("    indented();"));
@@ -476,7 +476,7 @@ fn line_docs_keep_markdown_and_block_docs_keep_indentation() {
 fn unsigned_and_usize_prop_defaults_are_range_checked() {
     let prop = |ty: &str, default: &str| {
         parse_hybrid_rust_spec(&wrap_mod(&format!(
-            "#[nve_hybrid_view]\npub trait V {{ #[prop(default = {default})] fn x(&self) -> {ty}; }}"
+            "#[nv_hybrid_view]\npub trait V {{ #[prop(default = {default})] fn x(&self) -> {ty}; }}"
         )))
     };
     for (ty, default) in [
@@ -506,10 +506,10 @@ fn unsigned_and_usize_prop_defaults_are_range_checked() {
 fn ambiguous_nested_options_are_rejected() {
     for ty in [
         "Option<Option<u32>>",
-        "Option<NveValue>",
+        "Option<NvValue>",
         "Vec<Option<Option<String>>>",
     ] {
-        let source = wrap_mod(&format!("#[nve_hybrid_module]\npub trait T {{ fn f(&self, a: {ty}); }}"));
+        let source = wrap_mod(&format!("#[nv_hybrid_module]\npub trait T {{ fn f(&self, a: {ty}); }}"));
         match parse_hybrid_rust_spec(&source) {
             Err(CodegenError::Validation(message)) => {
                 assert!(message.contains("ambiguous on the wire"), "{ty}: {message}");
@@ -518,7 +518,7 @@ fn ambiguous_nested_options_are_rejected() {
         }
     }
     parse_hybrid_rust_spec(&wrap_mod(
-        "#[nve_hybrid_module]\npub trait T { fn f(&self, a: Option<Vec<Option<u32>>>); }",
+        "#[nv_hybrid_module]\npub trait T { fn f(&self, a: Option<Vec<Option<u32>>>); }",
     ))
     .expect("an option inside a sequence is unambiguous");
 }

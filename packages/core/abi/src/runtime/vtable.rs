@@ -1,127 +1,127 @@
-//! `NveRuntimeApi` vtable and `NveRuntimeGetInterfaceFn` entry-point signature, derived directly
-//! via `#[derive(NveAbi)]` and `abi_callbacks!` (single source of truth for C/Dart/Java/TS
-//! bindings, compile-time slot locks, and [`super::NVE_RUNTIME_SCHEMA_HASH`]).
+//! `NvRuntimeApi` vtable and `NvRuntimeGetInterfaceFn` entry-point signature, derived directly
+//! via `#[derive(NvAbi)]` and `abi_callbacks!` (single source of truth for C/Dart/Java/TS
+//! bindings, compile-time slot locks, and [`super::NV_RUNTIME_SCHEMA_HASH`]).
 
 use core::ffi::c_void;
 
-use nve_abi_macros::NveAbi;
+use nativeview_abi_macros::NvAbi;
 
 use super::{
-    NveModuleHandle, NveRuntimeConfig, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
-    NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
-    NveRuntimeWakeFn, NveSceneView, NveSurfaceMeasure,
+    NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
+    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
+    NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure,
 };
-use crate::event::NveEventBatch;
-use crate::ffi::{NveBufferSlice, NveGetInterfaceFn, NveSizeConstraints};
-use crate::host::{HostRequestId, HostServiceId, NveHostCallbacks};
+use crate::event::NvEventBatch;
+use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
+use crate::host::{HostRequestId, HostServiceId, NvHostCallbacks};
 use crate::id::{InterfaceId, NodeId};
-use crate::sink::SurfaceToken as NveSurfaceToken;
-use crate::value::{NveMapEntry, NveStrSlice};
+use crate::sink::SurfaceToken as NvSurfaceToken;
+use crate::value::{NvMapEntry, NvStrSlice};
 
-/// Single exported C ABI vtable returned by `nve_runtime_get_interface(uint32_t abi_version)`.
+/// Single exported C ABI vtable returned by `nv_runtime_get_interface(uint32_t abi_version)`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(vtable, slots_offset = 16)]
-pub struct NveRuntimeApi {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(vtable, slots_offset = 16)]
+pub struct NvRuntimeApi {
+    #[nativeview_abi(offset = 0)]
     pub abi_version: u32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub struct_size: u32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub schema_hash: u64,
     /// Creates a surface bound to the calling (owner) thread; NULL config = defaults.
-    pub create: unsafe extern "C" fn(config: *const NveRuntimeConfig) -> NveRuntimeHandle,
+    pub create: unsafe extern "C" fn(config: *const NvRuntimeConfig) -> NvRuntimeHandle,
     /// Owner thread; drains wake callbacks and readers, then frees.
-    pub destroy: unsafe extern "C" fn(handle: NveRuntimeHandle),
+    pub destroy: unsafe extern "C" fn(handle: NvRuntimeHandle),
     /// Installs (NULL clears) the wake callback.
     pub set_wake_callback: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        cb: Option<NveRuntimeWakeFn>,
+        handle: NvRuntimeHandle,
+        cb: Option<NvRuntimeWakeFn>,
         ctx: *mut c_void,
     ) -> i32,
     /// Owner thread; finite, > 0.
     pub set_viewport: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         width: f32,
         height: f32,
         scale_factor: f32,
     ) -> i32,
     /// Owner thread; installs a native paragraph measurer and optional per-run glyph hit-tester (NULL restores the built-in one) and relayouts; `ctx` must outlive it.
     pub set_paragraph_measurer: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        measure: Option<NveRuntimeMeasureParagraphFn>,
-        hit_test: Option<NveRuntimeHitTestParagraphFn>,
+        handle: NvRuntimeHandle,
+        measure: Option<NvRuntimeMeasureParagraphFn>,
+        hit_test: Option<NvRuntimeHitTestParagraphFn>,
         ctx: *mut c_void,
     ) -> i32,
-    /// Owner thread; attaches (NULL detaches) an `nve_get_interface` app.
+    /// Owner thread; attaches (NULL detaches) an `nv_get_interface` app.
     pub attach_app_interface: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        get_iface: Option<NveGetInterfaceFn>,
+        handle: NvRuntimeHandle,
+        get_iface: Option<NvGetInterfaceFn>,
     ) -> i32,
-    /// Owner thread; loads an app cdylib from a private staged copy (a rebuilt file always runs new code) and attaches it; the old module unloads after its app is destroyed. Nonzero carry_state restores the running app's NVE_IFACE_DEV state into the new app before it goes live. IO: cannot stage/open; NOT_FOUND: no nve_get_interface; UNSUPPORTED: no complete NVE_IFACE_SURFACE (or wasm32). A failure leaves the running app or pairing untouched.
+    /// Owner thread; loads an app cdylib from a private staged copy (a rebuilt file always runs new code) and attaches it; the old module unloads after its app is destroyed. Nonzero carry_state restores the running app's NV_IFACE_DEV state into the new app before it goes live. IO: cannot stage/open; NOT_FOUND: no nv_get_interface; UNSUPPORTED: no complete NV_IFACE_SURFACE (or wasm32). A failure leaves the running app or pairing untouched.
     pub load_app_module: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        utf8_path: NveStrSlice,
+        handle: NvRuntimeHandle,
+        utf8_path: NvStrSlice,
         carry_state: u32,
     ) -> i32,
-    /// Owner thread; forwards embedding-host props (NVE_IFACE_COMPONENT); UNSUPPORTED without it.
+    /// Owner thread; forwards embedding-host props (NV_IFACE_COMPONENT); UNSUPPORTED without it.
     pub set_props: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        entries: *const NveMapEntry,
+        handle: NvRuntimeHandle,
+        entries: *const NvMapEntry,
         count: u32,
         out_changed: *mut u32,
     ) -> i32,
     /// Owner thread; drains app-emitted events, borrowed until the next owner-thread call.
     pub drain_emitted_events:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, out_events: *mut NveEventBatch) -> i32,
-    /// Owner thread; app state snapshot (NVE_IFACE_DEV), borrowed until the next owner-thread call.
+        unsafe extern "C" fn(handle: NvRuntimeHandle, out_events: *mut NvEventBatch) -> i32,
+    /// Owner thread; app state snapshot (NV_IFACE_DEV), borrowed until the next owner-thread call.
     pub snapshot_state:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, out_state: *mut NveBufferSlice) -> i32,
+        unsafe extern "C" fn(handle: NvRuntimeHandle, out_state: *mut NvBufferSlice) -> i32,
     /// Owner thread; restores a snapshot and schedules a re-render.
-    pub restore_state: unsafe extern "C" fn(handle: NveRuntimeHandle, state: NveBufferSlice) -> i32,
+    pub restore_state: unsafe extern "C" fn(handle: NvRuntimeHandle, state: NvBufferSlice) -> i32,
     /// Owner thread; writes the app's state snapshot as a crash-atomic checksummed StateFile (an older-schema file is rotated to <file>.v<n>, a corrupt one quarantined); NOT_FOUND when the app has no state.
     pub save_state_file: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        utf8_path: NveStrSlice,
+        handle: NvRuntimeHandle,
+        utf8_path: NvStrSlice,
         schema_version: u32,
     ) -> i32,
     /// Owner thread; restores a save_state_file file into the app; NOT_FOUND when missing, corrupt (quarantined to <file>.corrupt), or older-schema (rotated to <file>.v<n>); IO for a newer schema.
     pub restore_state_file: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        utf8_path: NveStrSlice,
+        handle: NvRuntimeHandle,
+        utf8_path: NvStrSlice,
         schema_version: u32,
     ) -> i32,
     /// Owner thread; deletes a state file (cold start); OK when already absent.
     pub clear_state_file:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, utf8_path: NveStrSlice) -> i32,
-    /// Owner thread; validates and forwards one `NVE_HOT_PATCH` hot patch (NVE_IFACE_DEV).
+        unsafe extern "C" fn(handle: NvRuntimeHandle, utf8_path: NvStrSlice) -> i32,
+    /// Owner thread; validates and forwards one `NV_HOT_PATCH` hot patch (NV_IFACE_DEV).
     pub apply_hot_patch: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        patch: NveBufferSlice,
+        handle: NvRuntimeHandle,
+        patch: NvBufferSlice,
         out_changed: *mut u32,
     ) -> i32,
-    /// Owner thread; applies an NVE2 frame (no app attached).
-    pub submit_nve2:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, frame: NveBufferSlice) -> i32,
+    /// Owner thread; applies an NV02 frame (no app attached).
+    pub submit_nv02:
+        unsafe extern "C" fn(handle: NvRuntimeHandle, frame: NvBufferSlice) -> i32,
     /// Owner thread; renders, lays out, publishes.
     pub tick:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, dt_s: f32, out_changed: *mut u32) -> i32,
+        unsafe extern "C" fn(handle: NvRuntimeHandle, dt_s: f32, out_changed: *mut u32) -> i32,
     /// Owner thread.
     pub dispatch_events: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        batch: NveEventBatch,
+        handle: NvRuntimeHandle,
+        batch: NvEventBatch,
         out_changed: *mut u32,
     ) -> i32,
     /// Owner thread; 0 = no hit.
     pub hit_test: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         x: f32,
         y: f32,
         out_node_id: *mut NodeId,
     ) -> i32,
     /// Owner thread.
     pub scroll_by: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         node_id: NodeId,
         dx: f32,
         dy: f32,
@@ -130,105 +130,105 @@ pub struct NveRuntimeApi {
     ) -> i32,
     /// Any thread; BUSY while a write is in progress.
     pub scene_acquire:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, out_view: *mut NveSceneView) -> i32,
+        unsafe extern "C" fn(handle: NvRuntimeHandle, out_view: *mut NvSceneView) -> i32,
     /// Any thread.
-    pub scene_release: unsafe extern "C" fn(handle: NveRuntimeHandle) -> i32,
+    pub scene_release: unsafe extern "C" fn(handle: NvRuntimeHandle) -> i32,
     /// Any thread holding scene_acquire; canonical payload bytes + kind Key64 of a published ResourceId, borrowed until scene_release; NOT_FOUND when stale.
     pub resource_payload: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         resource_id: u32,
         out_kind: *mut u64,
-        out_payload: *mut NveBufferSlice,
+        out_payload: *mut NvBufferSlice,
     ) -> i32,
     /// Any thread.
     pub get_metrics:
-        unsafe extern "C" fn(handle: NveRuntimeHandle, out_metrics: *mut NveRuntimeMetrics) -> i32,
+        unsafe extern "C" fn(handle: NvRuntimeHandle, out_metrics: *mut NvRuntimeMetrics) -> i32,
     /// Owner thread; replaces the local app or previous pairing (a rejected URI/token leaves it running).
     pub pair_connect: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        uri: NveStrSlice,
-        token: NveStrSlice,
+        handle: NvRuntimeHandle,
+        uri: NvStrSlice,
+        token: NvStrSlice,
     ) -> i32,
     /// Owner thread.
-    pub pair_disconnect: unsafe extern "C" fn(handle: NveRuntimeHandle) -> i32,
+    pub pair_disconnect: unsafe extern "C" fn(handle: NvRuntimeHandle) -> i32,
     /// Any thread.
-    pub pair_is_connected: unsafe extern "C" fn(handle: NveRuntimeHandle) -> u32,
+    pub pair_is_connected: unsafe extern "C" fn(handle: NvRuntimeHandle) -> u32,
     /// Calling thread's last error (NUL-terminated); returns the full byte length.
     pub last_error: unsafe extern "C" fn(out_buf: *mut u8, cap: usize) -> usize,
-    /// Owner thread; measures surface under constraints (`NVE_MEASURE_FLAG_DRY_RUN` never mutates committed viewport/rects or publishes; `NVE_MEASURE_FLAG_IDEAL` requests intrinsic unconstrained size).
+    /// Owner thread; measures surface under constraints (`NV_MEASURE_FLAG_DRY_RUN` never mutates committed viewport/rects or publishes; `NV_MEASURE_FLAG_IDEAL` requests intrinsic unconstrained size).
     pub measure_surface: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        constraints: *const NveSizeConstraints,
+        handle: NvRuntimeHandle,
+        constraints: *const NvSizeConstraints,
         flags: u32,
-        out_measure: *mut NveSurfaceMeasure,
+        out_measure: *mut NvSurfaceMeasure,
     ) -> i32,
     /// Installs (NULL clears and drains) the intrinsic-size-invalidated callback; invoked outside internal locks on layout-affecting commits.
     pub set_intrinsic_size_invalidated_callback: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        cb: Option<NveRuntimeIntrinsicSizeInvalidatedFn>,
+        handle: NvRuntimeHandle,
+        cb: Option<NvRuntimeIntrinsicSizeInvalidatedFn>,
         ctx: *mut c_void,
     ) -> i32,
-    /// Owner thread; writes the active scene as a crash-atomic checksummed Frame-0 NVE2 file; NOT_FOUND when empty, UNSUPPORTED on wasm32.
+    /// Owner thread; writes the active scene as a crash-atomic checksummed Frame-0 NV02 file; NOT_FOUND when empty, UNSUPPORTED on wasm32.
     pub save_frame0_file: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        utf8_path: NveStrSlice,
+        handle: NvRuntimeHandle,
+        utf8_path: NvStrSlice,
         app_build_id: u64,
         env_hash: u64,
     ) -> i32,
-    /// Owner thread; validates and boots a Frame-0 NVE2 file into the replica scene; auto-removes corrupt/mismatched files and returns NOT_FOUND, UNSUPPORTED on wasm32.
+    /// Owner thread; validates and boots a Frame-0 NV02 file into the replica scene; auto-removes corrupt/mismatched files and returns NOT_FOUND, UNSUPPORTED on wasm32.
     pub boot_frame0_file: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        utf8_path: NveStrSlice,
+        handle: NvRuntimeHandle,
+        utf8_path: NvStrSlice,
         app_build_id: u64,
         env_hash: u64,
     ) -> i32,
-    /// Owner thread; validates and boots an in-memory Frame-0 NVE2 envelope into the replica scene (works on wasm32).
+    /// Owner thread; validates and boots an in-memory Frame-0 NV02 envelope into the replica scene (works on wasm32).
     pub boot_frame0_bytes: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        envelope: NveBufferSlice,
+        handle: NvRuntimeHandle,
+        envelope: NvBufferSlice,
         app_build_id: u64,
         env_hash: u64,
     ) -> i32,
-    /// Owner thread; installs (NULL clears and drains) host capability callbacks for NVE_IFACE_HOST = 5.
+    /// Owner thread; installs (NULL clears and drains) host capability callbacks for NV_IFACE_HOST = 5.
     pub set_host_callbacks: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        callbacks: *const NveHostCallbacks,
+        handle: NvRuntimeHandle,
+        callbacks: *const NvHostCallbacks,
     ) -> i32,
-    /// Any thread; completes an in-flight NVE_HOST_PENDING request in the runtime host router and triggers wake (stale/unknown ids are dropped).
+    /// Any thread; completes an in-flight NV_HOST_PENDING request in the runtime host router and triggers wake (stale/unknown ids are dropped).
     pub complete_host_request: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         request_id: HostRequestId,
         status: i32,
-        payload: NveBufferSlice,
+        payload: NvBufferSlice,
     ) -> i32,
     /// Any thread; enqueues an unsolicited host push event for delivery on the next tick and triggers wake.
     pub push_host_event: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         service_id: HostServiceId,
         event_id: u32,
-        payload: NveBufferSlice,
+        payload: NvBufferSlice,
     ) -> i32,
     /// Any thread; enqueues an inbound host channel message for delivery on the next tick and triggers wake.
     pub publish_host_channel: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         channel_id: u32,
         flags: u32,
-        payload: NveBufferSlice,
+        payload: NvBufferSlice,
     ) -> i32,
-    /// Any thread; registers a `NveMod<Name>HostOps` table in the non-reloaded global registry.
+    /// Any thread; registers a `NvMod<Name>HostOps` table in the non-reloaded global registry.
     pub register_host_ops: unsafe extern "C" fn(
         interface_id: InterfaceId,
         schema_hash: u64,
         ops: *const c_void,
         ops_size: usize,
     ) -> i32,
-    /// Any thread; unregisters a `NveMod<Name>HostOps` table and drains active foreign leases (`1` = removed, `0` = not found).
+    /// Any thread; unregisters a `NvMod<Name>HostOps` table and drains active foreign leases (`1` = removed, `0` = not found).
     pub unregister_host_ops: unsafe extern "C" fn(
         interface_id: InterfaceId,
         schema_hash: u64,
         ops: *const c_void,
     ) -> u32,
-    /// Any thread; looks up a registered `NveMod<Name>HostOps` pointer matching `(interface_id, schema_hash)` and `ops_size >= expected_size` (`NULL` if missing).
+    /// Any thread; looks up a registered `NvMod<Name>HostOps` pointer matching `(interface_id, schema_hash)` and `ops_size >= expected_size` (`NULL` if missing).
     pub get_host_ops: unsafe extern "C" fn(
         interface_id: InterfaceId,
         schema_hash: u64,
@@ -245,7 +245,7 @@ pub struct NveRuntimeApi {
     /// Any thread; emits a direct-FFI host push event into the non-reloaded `DirectEventHub`.
     pub direct_event_emit: unsafe extern "C" fn(
         sink_ctx: *mut c_void,
-        target: NveSurfaceToken,
+        target: NvSurfaceToken,
         service_id: HostServiceId,
         event_id: u32,
         flags: u32,
@@ -254,60 +254,60 @@ pub struct NveRuntimeApi {
     ) -> i32,
     /// Any thread; writes the active attached app's `(surface_id, reload_gen)` token (`SurfaceToken::NULL` when detached) into `out_token`.
     pub direct_surface_token: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        out_token: *mut NveSurfaceToken,
+        handle: NvRuntimeHandle,
+        out_token: *mut NvSurfaceToken,
     ) -> i32,
     /// Owner thread; writes the deepest painted node at viewport `(x, y)` (no listener filter;
     /// `NodeId::NULL`: none) into `out_node_id`: the press hit every host feeds the top-layer press
-    /// policy and press focus (`nve_layout::top_layer_press`). `hit_test` stays the event target.
+    /// policy and press focus (`nativeview_layout::top_layer_press`). `hit_test` stays the event target.
     pub hit_test_painted: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
+        handle: NvRuntimeHandle,
         x: f32,
         y: f32,
         out_node_id: *mut NodeId,
     ) -> i32,
     /// Any thread; stages and `dlopen`s an app `cdylib` once into a shared ref-counted module
     /// handle (`NULL` on error; inspect `last_error`).
-    pub module_load: unsafe extern "C" fn(utf8_path: NveStrSlice) -> NveModuleHandle,
-    /// Any thread; wraps a statically linked `nve_get_interface` entry point as a shared module
+    pub module_load: unsafe extern "C" fn(utf8_path: NvStrSlice) -> NvModuleHandle,
+    /// Any thread; wraps a statically linked `nv_get_interface` entry point as a shared module
     /// handle (`NULL` on error or when `get_iface` is `NULL`).
     pub module_from_interface:
-        unsafe extern "C" fn(get_iface: Option<NveGetInterfaceFn>) -> NveModuleHandle,
+        unsafe extern "C" fn(get_iface: Option<NvGetInterfaceFn>) -> NvModuleHandle,
     /// Releases a module handle created by `module_load` or `module_from_interface` (attached
     /// surfaces retain their own `Arc<StagedDylib>` until detached or destroyed).
-    pub module_destroy: unsafe extern "C" fn(module: NveModuleHandle),
+    pub module_destroy: unsafe extern "C" fn(module: NvModuleHandle),
     /// Owner thread; attaches a surface to a shared `module` (sharing the single loaded `cdylib`),
-    /// forwarding optional logical `surface_key` and binary `props_bytes` via `NVE_IFACE_COMPONENT`.
+    /// forwarding optional logical `surface_key` and binary `props_bytes` via `NV_IFACE_COMPONENT`.
     pub attach_module: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        module: NveModuleHandle,
-        surface_key: NveStrSlice,
-        props_bytes: NveBufferSlice,
+        handle: NvRuntimeHandle,
+        module: NvModuleHandle,
+        surface_key: NvStrSlice,
+        props_bytes: NvBufferSlice,
     ) -> i32,
     /// Owner thread; atomically reloads `module` across every live attached surface: stages and
     /// `dlopen`s Gen N+1 once, snapshots/restores state when `carry_state != 0`, recreates every
     /// attached surface with incremented `reload_gen`, deactivates Gen N direct bindings, and drops
     /// Gen N. Any failure before commit leaves every Gen N surface untouched.
     pub module_reload: unsafe extern "C" fn(
-        module: NveModuleHandle,
-        new_utf8_path: NveStrSlice,
+        module: NvModuleHandle,
+        new_utf8_path: NvStrSlice,
         carry_state: u32,
     ) -> i32,
-    /// Owner thread; validates `symbol_name` (`""` -> `nve_get_interface`, otherwise
-    /// `nve_get_interface` or `nve_get_interface_[A-Za-z0-9_]+`), loads it from staged `utf8_path`
+    /// Owner thread; validates `symbol_name` (`""` -> `nv_get_interface`, otherwise
+    /// `nv_get_interface` or `nv_get_interface_[A-Za-z0-9_]+`), loads it from staged `utf8_path`
     /// (or from the current process image when `utf8_path` is empty), optionally carries state,
     /// and attaches atomically. Any failure leaves the running app or pairing untouched.
     pub load_app_module_symbol: unsafe extern "C" fn(
-        handle: NveRuntimeHandle,
-        utf8_path: NveStrSlice,
-        symbol_name: NveStrSlice,
+        handle: NvRuntimeHandle,
+        utf8_path: NvStrSlice,
+        symbol_name: NvStrSlice,
         carry_state: u32,
     ) -> i32,
 }
 
-nve_abi_macros::abi_callbacks! {
+nativeview_abi_macros::abi_callbacks! {
     pub(super) const RUNTIME_ENTRY_CALLBACKS;
 
-    /// Entry-point signature exported by `libnve_runtime` (`nve_runtime_get_interface`).
-    pub type NveRuntimeGetInterfaceFn = unsafe extern "C" fn(abi_version: u32) -> *const NveRuntimeApi;
+    /// Entry-point signature exported by `libnv_runtime` (`nv_runtime_get_interface`).
+    pub type NvRuntimeGetInterfaceFn = unsafe extern "C" fn(abi_version: u32) -> *const NvRuntimeApi;
 }

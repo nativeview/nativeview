@@ -1,14 +1,14 @@
 [package]
-name = "nve-haptics-web"
+name = "nativeview-haptics-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Haptics provider (NVE_MOD_HAPTICS_SERVICE_ID) backed by navigator.vibrate"
+description = "Browser Web Haptics provider (NV_MOD_HAPTICS_SERVICE_ID) backed by navigator.vibrate"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-haptics = { workspace = true }
-nve-host-services = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-haptics = { workspace = true }
+nativeview-host-services = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -21,7 +21,7 @@ name = "haptics_web_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

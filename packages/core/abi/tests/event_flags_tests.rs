@@ -1,5 +1,5 @@
-use nve_abi::event::{EventBatchBuf, InteractionEvent, NVE_POINTER_TYPE_MOUSE};
-use nve_abi::{target_local_norm, EventFlags, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::event::{EventBatchBuf, InteractionEvent, NV_POINTER_TYPE_MOUSE};
+use nativeview_abi::{target_local_norm, EventFlags, NodeId, SurfaceId, TimestampUs};
 
 #[test]
 fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
@@ -34,7 +34,7 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
         40.0,
         1,
         1,
-        NVE_POINTER_TYPE_MOUSE,
+        NV_POINTER_TYPE_MOUSE,
         EventFlags::EMPTY,
         Some((0.25, 0.75)),
     );
@@ -60,7 +60,7 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
         40.0,
         1,
         1,
-        NVE_POINTER_TYPE_MOUSE,
+        NV_POINTER_TYPE_MOUSE,
         EventFlags::TARGET_LOCAL_NORM,
         Some((f32::NAN, 0.5)),
     );
@@ -102,12 +102,12 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
 
 #[test]
 fn raw_ffi_ingress_rejects_hostile_target_local_norm_events() {
-    use nve_abi::event::{EventValidationError, NveEvent, ValidatedEvents, NVE_TABLE_INTERACTION};
-    use nve_abi::EventId;
+    use nativeview_abi::event::{EventValidationError, NvEvent, ValidatedEvents, NV_TABLE_INTERACTION};
+    use nativeview_abi::EventId;
 
     // 1. TARGET_LOCAL_NORM combined with INLINE_KEY_UTF8 collides on payload[4..6].
-    let mut conflicting = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let mut conflicting = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::new(3, 1),
         TimestampUs(10),
@@ -123,8 +123,8 @@ fn raw_ffi_ingress_rejects_hostile_target_local_norm_events() {
 
     // 2. TARGET_LOCAL_NORM with NaN or Inf payload floats is rejected at ingress.
     for (nx, ny) in [(f32::NAN, 0.5), (0.5, f32::INFINITY), (f32::NEG_INFINITY, 0.0)] {
-        let mut bad = NveEvent::new(
-            NVE_TABLE_INTERACTION,
+        let mut bad = NvEvent::new(
+            NV_TABLE_INTERACTION,
             SurfaceId::ROOT,
             NodeId::new(4, 1),
             TimestampUs(11),
@@ -140,8 +140,8 @@ fn raw_ffi_ingress_rejects_hostile_target_local_norm_events() {
     }
 
     // 3. Finite TARGET_LOCAL_NORM passes ingress and decodes cleanly.
-    let mut ok = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let mut ok = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::new(5, 1),
         TimestampUs(12),
@@ -159,12 +159,12 @@ fn raw_ffi_ingress_rejects_hostile_target_local_norm_events() {
 
 #[test]
 fn set_target_local_norm_patches_in_place_and_keeps_the_batch_sealed() {
-    use nve_abi::event::ValidatedEvents;
+    use nativeview_abi::event::ValidatedEvents;
 
     let mut buf = EventBatchBuf::new();
     buf.push_pointer_ex(
         SurfaceId::ROOT, NodeId::new(3, 1), TimestampUs(1), InteractionEvent::PointerMove,
-        40.0, 10.0, 1, 1, nve_abi::NVE_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
+        40.0, 10.0, 1, 1, nativeview_abi::NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
     );
     buf.push_key_down(SurfaceId::ROOT, NodeId::new(4, 1), TimestampUs(2), "a", "KeyA", EventFlags::EMPTY, 65);
     assert!(!buf.set_target_local_norm(0, f32::NAN, 0.5), "non-finite norms are refused");

@@ -3,9 +3,9 @@
 //! 2. Headless type-safe `FormState` / `FieldState<T>` validation & dirty-tracking
 //! 3. Bounded transactional & burst-coalescing `UndoRedoStack<T>`
 
-use nve_ui::form::{FieldState, FormState};
-use nve_ui::history::UndoRedoStack;
-use nve_ui::positioning::{
+use nativeview_ui::form::{FieldState, FormState};
+use nativeview_ui::history::UndoRedoStack;
+use nativeview_ui::positioning::{
     compute_overlay_position, point_in_safe_polygon, Placement, Point, PositionOptions, Rect, Size,
     Viewport,
 };
@@ -259,7 +259,7 @@ fn safe_polygon_corridor_all_directions_and_edge_cases() {
 #[test]
 fn form_dirty_tracking_touched_visibility_cross_field_and_order() {
     let mut form = FormState::new();
-    form.register_field("email", String::from("ada@nve.dev"))
+    form.register_field("email", String::from("ada@nv.dev"))
         .with_validator(|v: &String| {
             if v.contains('@') {
                 Ok(())
@@ -323,7 +323,7 @@ fn form_dirty_tracking_touched_visibility_cross_field_and_order() {
     assert_eq!(form.visible_error("confirm_password"), None); // untouched so far
 
     // Fix email -> first_error_field advances in registration order to confirm_password.
-    form.set_value("email", String::from("grace@nve.dev"));
+    form.set_value("email", String::from("grace@nv.dev"));
     assert_eq!(form.first_error_field(), Some("confirm_password"));
 
     // Introduce age error -> age is registered BEFORE confirm_password, so first_error_field is age!
@@ -358,7 +358,7 @@ fn form_dirty_tracking_touched_visibility_cross_field_and_order() {
     assert!(form.can_pop());
     assert_eq!(
         form.value::<String>("email").map(String::as_str),
-        Some("grace@nve.dev")
+        Some("grace@nv.dev")
     );
     assert_eq!(form.error("email"), None);
 }

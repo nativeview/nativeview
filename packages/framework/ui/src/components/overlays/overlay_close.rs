@@ -5,7 +5,7 @@
 
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_signals::CopyValue;
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 
 use crate::shortcuts::{use_modal_shortcut_barrier, ModalShortcutBarrier};
 

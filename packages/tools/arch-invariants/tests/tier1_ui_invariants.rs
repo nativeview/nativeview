@@ -2,16 +2,16 @@
 //! - `[INV:dynamic-type-monotonic]`: `Typography::scaled` and `Theme::with_text_scale` maintain
 //!   strict typographic hierarchy order, monotonic growth in `scale`, linear scaling on UI/body
 //!   roles across `1.0×..=3.0×`, idempotency, and finite sanitization across `[0.5, 3.5]`.
-//! - `[INV:dynamic-type-no-fixed-text-height]`: text-bearing `nve-ui` components never hardcode
+//! - `[INV:dynamic-type-no-fixed-text-height]`: text-bearing `nativeview-ui` components never hardcode
 //!   `.height_px(...)` constraints that clip 150%–300% Dynamic Type.
 //! - Core Controls (Slice C): `slider-no-text-input`, `tooltip-focusable-describedby`,
 //!   `controls-form-draft-safe` (see `core_controls_guard`).
 
-use nve_arch_invariants::{
+use nativeview_arch_invariants::{
     assert_no_violations, core_controls_guard, dynamic_type_guard, gpu_drop_order_guard,
     repo_index, state_border_guard,
 };
-use nve_ui::{Theme, Typography};
+use nativeview_ui::{Theme, Typography};
 
 /// Enforces `[INV:dynamic-type-monotonic]` across 301 samples covering `[0.50, 3.50]`.
 #[test]
@@ -107,7 +107,7 @@ fn inv_dynamic_type_monotonic() {
 fn inv_dynamic_type_no_fixed_text_height() {
     let violations = dynamic_type_guard::check_dynamic_type_no_fixed_text_height(repo_index());
     assert_no_violations(
-        "no fixed height_px on text-bearing nve-ui components ([INV:dynamic-type-no-fixed-text-height])",
+        "no fixed height_px on text-bearing nativeview-ui components ([INV:dynamic-type-no-fixed-text-height])",
         &violations,
     );
 }
@@ -149,7 +149,7 @@ fn inv_controls_form_draft_safe() {
 fn inv_ui_state_invariant_border_width() {
     let violations = state_border_guard::check_ui_state_invariant_border_width(repo_index());
     assert_no_violations(
-        "nve-ui border width identical in every non-focus state ([INV:ui-state-invariant-border-width])",
+        "nativeview-ui border width identical in every non-focus state ([INV:ui-state-invariant-border-width])",
         &violations,
     );
 }

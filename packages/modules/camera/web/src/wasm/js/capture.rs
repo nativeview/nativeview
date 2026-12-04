@@ -1,5 +1,5 @@
 //! Browser `MediaRecorder` lifecycle (start/pause/resume) and RGBA frame readback helpers for
-//! `nve-camera-web`, operating on the session entry object returned by `wasm_js`.
+//! `nativeview-camera-web`, operating on the session entry object returned by `wasm_js`.
 
 use wasm_bindgen::prelude::*;
 
@@ -13,7 +13,7 @@ function pickMime(hasAudio) {
   return '';
 }
 
-export function nve_web_cam_start_recording_entry(entry, sessionId, enableAudio, bitrateBps, onProgress, onRecErr) {
+export function nv_web_cam_start_recording_entry(entry, sessionId, enableAudio, bitrateBps, onProgress, onRecErr) {
   if (!entry || !entry.videoTrack) return -5;
   if (typeof MediaRecorder !== 'function') return -2;
   if (entry.recorder || entry.stopping) return -4;
@@ -45,13 +45,13 @@ export function nve_web_cam_start_recording_entry(entry, sessionId, enableAudio,
   } catch (_) { entry.recorder = null; entry.stopping = false; return -2; }
 }
 
-export function nve_web_cam_pause_recording_entry(e) {
+export function nv_web_cam_pause_recording_entry(e) {
   if (!e) return -5;
   if (e.recorder?.state !== 'recording') return -4;
   try { e.recorder.pause(); e.recordingPauseStart = performance.now(); return 0; } catch (_) { return -2; }
 }
 
-export function nve_web_cam_resume_recording_entry(e) {
+export function nv_web_cam_resume_recording_entry(e) {
   if (!e) return -5;
   if (e.recorder?.state !== 'paused') return -4;
   try {
@@ -61,7 +61,7 @@ export function nve_web_cam_resume_recording_entry(e) {
   } catch (_) { return -2; }
 }
 
-export function nve_web_cam_read_frame_rgba_entry(e, v) {
+export function nv_web_cam_read_frame_rgba_entry(e, v) {
   if (!e || !v) return new Uint8Array(0);
   const w = v.videoWidth || e.width || 0, h = v.videoHeight || e.height || 0;
   if (w <= 0 || h <= 0) return new Uint8Array(0);
@@ -76,7 +76,7 @@ export function nve_web_cam_read_frame_rgba_entry(e, v) {
 }
 ")]
 extern "C" {
-    pub(crate) fn nve_web_cam_start_recording_entry(
+    pub(crate) fn nv_web_cam_start_recording_entry(
         entry: &JsValue,
         session_id: u32,
         enable_audio: bool,
@@ -84,9 +84,9 @@ extern "C" {
         on_progress: &JsValue,
         on_rec_err: &JsValue,
     ) -> i32;
-    pub(crate) fn nve_web_cam_pause_recording_entry(entry: &JsValue) -> i32;
-    pub(crate) fn nve_web_cam_resume_recording_entry(entry: &JsValue) -> i32;
-    pub(crate) fn nve_web_cam_read_frame_rgba_entry(
+    pub(crate) fn nv_web_cam_pause_recording_entry(entry: &JsValue) -> i32;
+    pub(crate) fn nv_web_cam_resume_recording_entry(entry: &JsValue) -> i32;
+    pub(crate) fn nv_web_cam_read_frame_rgba_entry(
         entry: &JsValue,
         video: &JsValue,
     ) -> js_sys::Uint8Array;

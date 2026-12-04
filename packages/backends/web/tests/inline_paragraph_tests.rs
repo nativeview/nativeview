@@ -1,24 +1,24 @@
 //! Web backend multi-run inline attributed `text {}` SSR, CSS reset, and hydration parity tests.
 
-use nve_backend_web::{WebBackend, NVE_BASE_RESET_CSS};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
+use nativeview_backend_web::{WebBackend, NV_BASE_RESET_CSS};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
 
 #[test]
 fn base_reset_css_defines_paragraph_block_and_inline_flow_classes() {
     assert!(
-        NVE_BASE_RESET_CSS.contains(":where(.nve-p){display:block}"),
-        "base reset must define `:where(.nve-p){{display:block}}`"
+        NV_BASE_RESET_CSS.contains(":where(.nv-p){display:block}"),
+        "base reset must define `:where(.nv-p){{display:block}}`"
     );
     assert!(
-        NVE_BASE_RESET_CSS.contains(":where(.nve-i){display:inline}"),
-        "base reset must define `:where(.nve-i){{display:inline}}`"
+        NV_BASE_RESET_CSS.contains(":where(.nv-i){display:inline}"),
+        "base reset must define `:where(.nv-i){{display:inline}}`"
     );
 }
 
 #[test]
-fn multi_run_paragraph_ssr_emits_span_nve_p_and_inline_children_never_p_or_flex_div() {
+fn multi_run_paragraph_ssr_emits_span_nv_p_and_inline_children_never_p_or_flex_div() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut web = WebBackend::new();
@@ -52,15 +52,15 @@ fn multi_run_paragraph_ssr_emits_span_nve_p_and_inline_children_never_p_or_flex_
     let html = web.render_html(&store);
 
     assert!(
-        html.contains("<span data-nve-id=\"2\" class=\"nve nve-p"),
-        "multi-run paragraph root must render as `<span class=\"nve nve-p ...\">`, got:\n{html}"
+        html.contains("<span data-nv-id=\"2\" class=\"nv nv-p"),
+        "multi-run paragraph root must render as `<span class=\"nv nv-p ...\">`, got:\n{html}"
     );
     assert!(
-        html.contains("<span data-nve-id=\"3\" class=\"nve nve-i"),
-        "inline text leaf must receive `.nve-i`, got:\n{html}"
+        html.contains("<span data-nv-id=\"3\" class=\"nv nv-i"),
+        "inline text leaf must receive `.nv-i`, got:\n{html}"
     );
     assert!(
-        html.contains("<span data-nve-id=\"5\" class=\"nve nve-i")
+        html.contains("<span data-nv-id=\"5\" class=\"nv nv-i")
             && html.contains("role=\"link\""),
         "inline semantic link node must render inline with role=\"link\", got:\n{html}"
     );
@@ -73,10 +73,10 @@ fn multi_run_paragraph_ssr_emits_span_nve_p_and_inline_children_never_p_or_flex_
         "all inline text runs must appear in SSR markup, got:\n{html}"
     );
 
-    // Single-run childless `text { "Solo" }` must NOT get `.nve-p` or `.nve-i`.
+    // Single-run childless `text { "Solo" }` must NOT get `.nv-p` or `.nv-i`.
     assert!(
-        html.contains("<span data-nve-id=\"7\" class=\"nve\">Solo</span>"),
-        "single-run childless text stays plain `<span class=\"nve\">`, got:\n{html}"
+        html.contains("<span data-nv-id=\"7\" class=\"nv\">Solo</span>"),
+        "single-run childless text stays plain `<span class=\"nv\">`, got:\n{html}"
     );
 }
 
@@ -109,15 +109,15 @@ fn inline_formatting_wrappers_and_br_emit_valid_html5_inline_tags_with_own_text(
     web.commit(&store, &changes).expect("commit");
     let html = web.render_html(&store);
     assert!(
-        html.contains("Lead <span data-nve-id=\"3\" class=\"nve nve-i"),
+        html.contains("Lead <span data-nv-id=\"3\" class=\"nv nv-i"),
         "inline formatting wrapper must emit `<span>` (never `<div>`) after leading own text, got:\n{html}"
     );
     assert!(
-        html.contains("<br data-nve-id=\"5\" class=\"nve nve-i\">"),
+        html.contains("<br data-nv-id=\"5\" class=\"nv nv-i\">"),
         "inline `br` must emit real void `<br>` tag, got:\n{html}"
     );
     assert!(
-        !html.contains("</br>") && !html.contains("<div data-nve-id=\"3\""),
+        !html.contains("</br>") && !html.contains("<div data-nv-id=\"3\""),
         "must never emit invalid `<div>` inside `<span>` or `</br>`, got:\n{html}"
     );
 }

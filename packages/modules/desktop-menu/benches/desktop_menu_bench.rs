@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-desktop-menu`:
+//! Criterion benchmarks for `nativeview-desktop-menu`:
 //! - 50-item and 500-item DAG ingress validation (`validate_menu_items`)
 //! - `set_app_menu` across `ServiceSlots` and Direct C-ABI (`DirectDesktopMenuClient`)
 //! - O(1) incremental `update_item`
@@ -13,15 +13,15 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::SurfaceToken;
-    use nve_desktop_menu::spec::DesktopMenuBackend as _;
-    use nve_desktop_menu::{
+    use nativeview_abi::SurfaceToken;
+    use nativeview_desktop_menu::spec::DesktopMenuBackend as _;
+    use nativeview_desktop_menu::{
         box_desktop_menu_backend_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform,
         BarEdge, DesktopMenuBackend, DirectDesktopMenuClient, MemoryDesktopMenu, MenuItemKind,
         MenuItemPatch, MenuItemSpec, PredefinedMenuRole, TrayAnchorRect, TrayIconPatch,
         TrayIconSpec,
     };
-    use nve_host_services::ServiceSlotsBuilder;
+    use nativeview_host_services::ServiceSlotsBuilder;
 
     fn build_flat_menu(total_items: u32) -> Vec<MenuItemSpec> {
         let mut out = Vec::with_capacity(total_items as usize);

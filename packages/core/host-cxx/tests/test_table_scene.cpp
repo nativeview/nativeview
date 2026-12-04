@@ -1,5 +1,5 @@
 // C++20 suite: TableReader / SceneReader over views shaped exactly like the generated
-// `NveTableView` / `NveSceneView` (layout locked here with the Rust `offset_of!` values).
+// `NvTableView` / `NvSceneView` (layout locked here with the Rust `offset_of!` values).
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,16 +9,16 @@
 #include <string_view>
 #include <vector>
 
-#include "nve/generated/nve_jni_frame.generated.hpp"
-#include "nve/host/runtime_session.hpp"
-#include "nve/host/scene_reader.hpp"
-#include "nve/host/table_reader.hpp"
+#include "nv/generated/nv_jni_frame.generated.hpp"
+#include "nv/host/runtime_session.hpp"
+#include "nv/host/scene_reader.hpp"
+#include "nv/host/table_reader.hpp"
 #include "check.h"
 #include "scene_fixture.hpp"
 
 namespace {
 
-// Mirrors Rust `nve_abi::table::NveTableView`; its 64-bit layout is locked below.
+// Mirrors Rust `nativeview_abi::table::NvTableView`; its 64-bit layout is locked below.
 struct TestTableView {
   uint32_t key_lo, key_hi, slot, words, row_count, dirty_count, detached_count, row_index_dir_len, row_index_page_count,
       _pad0;
@@ -30,40 +30,40 @@ struct TestTableView {
   const uint32_t* row_index_pages;
 };
 
-NVE_STATIC_ASSERT(offsetof(TestTableView, dirty_count) == 20, "NveTableView.dirty_count @20");
-NVE_STATIC_ASSERT(offsetof(TestTableView, detached_count) == 24, "NveTableView.detached_count @24");
-NVE_STATIC_ASSERT(offsetof(TestTableView, row_index_page_count) == 32, "NveTableView.row_index_page_count @32");
-NVE_STATIC_ASSERT(offsetof(TestTableView, _pad0) == 36, "NveTableView._pad0 @36");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(TestTableView) == 88, "NveTableView is 88 bytes on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(TestTableView) == 64, "NveTableView is 64 bytes on 32-bit");
-NVE_STATIC_ASSERT(sizeof(TestTableView) == sizeof(NveTableView), "mirror matches the generated NveTableView");
-NVE_STATIC_ASSERT(sizeof(NveSurfaceMeasure) == 16, "NveSurfaceMeasure is 16 bytes");
-NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.width @0");
-NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, height) == 4, "NveSurfaceMeasure.height @4");
-NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, first_baseline) == 8, "NveSurfaceMeasure.first_baseline @8");
-NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, last_baseline) == 12, "NveSurfaceMeasure.last_baseline @12");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 208, "NveSceneView is 208 bytes on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 144, "NveSceneView is 144 bytes on 32-bit");
+NV_STATIC_ASSERT(offsetof(TestTableView, dirty_count) == 20, "NvTableView.dirty_count @20");
+NV_STATIC_ASSERT(offsetof(TestTableView, detached_count) == 24, "NvTableView.detached_count @24");
+NV_STATIC_ASSERT(offsetof(TestTableView, row_index_page_count) == 32, "NvTableView.row_index_page_count @32");
+NV_STATIC_ASSERT(offsetof(TestTableView, _pad0) == 36, "NvTableView._pad0 @36");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(TestTableView) == 88, "NvTableView is 88 bytes on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(TestTableView) == 64, "NvTableView is 64 bytes on 32-bit");
+NV_STATIC_ASSERT(sizeof(TestTableView) == sizeof(NvTableView), "mirror matches the generated NvTableView");
+NV_STATIC_ASSERT(sizeof(NvSurfaceMeasure) == 16, "NvSurfaceMeasure is 16 bytes");
+NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, width) == 0, "NvSurfaceMeasure.width @0");
+NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, height) == 4, "NvSurfaceMeasure.height @4");
+NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, first_baseline) == 8, "NvSurfaceMeasure.first_baseline @8");
+NV_STATIC_ASSERT(offsetof(NvSurfaceMeasure, last_baseline) == 12, "NvSurfaceMeasure.last_baseline @12");
+NV_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NvSceneView) == 208, "NvSceneView is 208 bytes on 64-bit");
+NV_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NvSceneView) == 144, "NvSceneView is 144 bytes on 32-bit");
 
-using nve::host::field;
-using nve::host::Key64;
-using nve::host::LengthValue;
-using nve::host::SceneError;
-using nve::host::SceneReader;
-using nve::host::TableReader;
-using nve::host::test_fixture::f32_bits;
-using nve::host::test_fixture::kSchema;
-using nve::host::test_fixture::kVisual;
-using nve::host::test_fixture::make_rows;
-using nve::host::test_fixture::SceneFixture;
+using nv::host::field;
+using nv::host::Key64;
+using nv::host::LengthValue;
+using nv::host::SceneError;
+using nv::host::SceneReader;
+using nv::host::TableReader;
+using nv::host::test_fixture::f32_bits;
+using nv::host::test_fixture::kSchema;
+using nv::host::test_fixture::kVisual;
+using nv::host::test_fixture::make_rows;
+using nv::host::test_fixture::SceneFixture;
 
-constexpr auto kOpacity = field(0, 0, 8, NVE_FIELD_U32);
-constexpr auto kZ = field(0, 8, 12, NVE_FIELD_I32);
-constexpr auto kVisible = field(0, 20, 1, NVE_FIELD_BOOL);
-constexpr auto kWidth = field(1, 0, 32, NVE_FIELD_LENGTH);
-constexpr auto kColor = field(2, 0, 32, NVE_FIELD_COLOR);
-constexpr auto kLabel = field(3, 0, 32, NVE_FIELD_STR);
-constexpr auto kScale = field(5, 0, 32, NVE_FIELD_F32);
+constexpr auto kOpacity = field(0, 0, 8, NV_FIELD_U32);
+constexpr auto kZ = field(0, 8, 12, NV_FIELD_I32);
+constexpr auto kVisible = field(0, 20, 1, NV_FIELD_BOOL);
+constexpr auto kWidth = field(1, 0, 32, NV_FIELD_LENGTH);
+constexpr auto kColor = field(2, 0, 32, NV_FIELD_COLOR);
+constexpr auto kLabel = field(3, 0, 32, NV_FIELD_STR);
+constexpr auto kScale = field(5, 0, 32, NV_FIELD_F32);
 
 void test_table_reader_dense() {
   const std::vector<uint32_t> rows = make_rows();
@@ -80,10 +80,10 @@ void test_table_reader_dense() {
   CHECK(t->i32(1, kZ) == 2047);
   CHECK(t->boolean(0, kVisible) == true);
   CHECK(t->boolean(1, kVisible) == false);
-  CHECK(t->length(0, kWidth) == (LengthValue{NVE_LENGTH_PERCENT, 50.0f}));
-  CHECK(t->length(1, kWidth)->unit == NVE_LENGTH_AUTO);
+  CHECK(t->length(0, kWidth) == (LengthValue{NV_LENGTH_PERCENT, 50.0f}));
+  CHECK(t->length(1, kWidth)->unit == NV_LENGTH_AUTO);
   CHECK(t->color(0, kColor)->a() == 0x80 && t->color(0, kColor)->r() == 0x10);
-  CHECK(t->str(0, kLabel) == (nve::host::StrSpan{0u, 3u}));
+  CHECK(t->str(0, kLabel) == (nv::host::StrSpan{0u, 3u}));
   CHECK(t->f32(0, kScale) == 1.5f);
   CHECK(t->dirty_owners().size() == 1u && t->dirty_owners()[0] == 0x01000001u);
   CHECK(t->detached_owners().size() == 1u && t->detached_owners()[0] == 0x01000002u);
@@ -93,7 +93,7 @@ void test_table_reader_dense() {
   // Out of range rows / words never read.
   CHECK(!t->u32(2, kOpacity).has_value());
   CHECK(!t->word(0, 6).has_value());
-  CHECK(!t->str(0, field(5, 0, 32, NVE_FIELD_STR)).has_value());  // second word past the row
+  CHECK(!t->str(0, field(5, 0, 32, NV_FIELD_STR)).has_value());  // second word past the row
   CHECK(t->row(9).empty() && t->row(1).size() == 6u);
 }
 
@@ -103,11 +103,11 @@ void test_table_reader_sparse_and_invalid() {
   // Paged row index (`row + 1`): node 7 -> row 0, node 3 -> row 1 in page 0; node 260 sits in
   // page 1 (directory slot 1) with a stale `row + 1` past `row_count`; directory slot 2 is
   // `NO_PAGE`, slot 3 names a page that does not exist.
-  std::vector<uint32_t> pages(2u * NVE_ROW_INDEX_PAGE_LEN, 0u);
+  std::vector<uint32_t> pages(2u * NV_ROW_INDEX_PAGE_LEN, 0u);
   pages[7] = 1u;
   pages[3] = 2u;
-  pages[NVE_ROW_INDEX_PAGE_LEN + 4u] = 3u;
-  const std::array<uint32_t, 4> dir = {0u, 1u, NVE_ROW_INDEX_NO_PAGE, 9u};
+  pages[NV_ROW_INDEX_PAGE_LEN + 4u] = 3u;
+  const std::array<uint32_t, 4> dir = {0u, 1u, NV_ROW_INDEX_NO_PAGE, 9u};
   const TestTableView sparse{1u, 2u, 0u, 6u, 2u, 0u, 0u, 4u, 2u, 0u, rows.data(), owners.data(), nullptr, nullptr,
                              dir.data(), pages.data()};
   const std::optional<TableReader> t = TableReader::from_view(sparse);
@@ -115,10 +115,10 @@ void test_table_reader_sparse_and_invalid() {
   CHECK(t->row_of_node(7u) == 0u);
   CHECK(t->row_of_node(3u) == 1u);
   CHECK(!t->row_of_node(4u).has_value());                            // no row
-  CHECK(!t->row_of_node(NVE_ROW_INDEX_PAGE_LEN + 4u).has_value());   // row + 1 past row_count
-  CHECK(!t->row_of_node(2u * NVE_ROW_INDEX_PAGE_LEN).has_value());   // NO_PAGE
-  CHECK(!t->row_of_node(3u * NVE_ROW_INDEX_PAGE_LEN).has_value());   // page out of range
-  CHECK(!t->row_of_node(4u * NVE_ROW_INDEX_PAGE_LEN).has_value());   // past the directory
+  CHECK(!t->row_of_node(NV_ROW_INDEX_PAGE_LEN + 4u).has_value());   // row + 1 past row_count
+  CHECK(!t->row_of_node(2u * NV_ROW_INDEX_PAGE_LEN).has_value());   // NO_PAGE
+  CHECK(!t->row_of_node(3u * NV_ROW_INDEX_PAGE_LEN).has_value());   // page out of range
+  CHECK(!t->row_of_node(4u * NV_ROW_INDEX_PAGE_LEN).has_value());   // past the directory
   CHECK(!t->row_of_node(0xFFFFFFFFu).has_value());
   CHECK(t->row_of(0x02000003u) == 1u);
   CHECK(!t->row_of(0x03000003u).has_value());  // same slot, other generation
@@ -167,19 +167,19 @@ void test_hostile_specs_and_views() {
   const auto t = TableReader::make(kVisual, 0u, 6u, 2u, rows, {}, {});
   CHECK(t.has_value());
   // Raw C specs bypass `field()`: every malformed one reads as nullopt, never a UB shift (UBSan).
-  const NveFieldSpec bad[] = {
-      {0, 0, 0, NVE_FIELD_U32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {0, 0, 33, NVE_FIELD_U32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {0, 31, 2, NVE_FIELD_I32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {0, 255, 255, NVE_FIELD_I32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {40, 0, 32, NVE_FIELD_U32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {6, 0, 32, NVE_FIELD_U32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {5, 0, 32, NVE_FIELD_STR, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {5, 0, 32, NVE_FIELD_U64, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {0, 0, 32, 99, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0},
-      {0, 0, 1, NVE_FIELD_F32, NVE_OPT_WIDE_BIT, 6, NVE_NO_EXPLICIT_BIT, 0},
+  const NvFieldSpec bad[] = {
+      {0, 0, 0, NV_FIELD_U32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {0, 0, 33, NV_FIELD_U32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {0, 31, 2, NV_FIELD_I32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {0, 255, 255, NV_FIELD_I32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {40, 0, 32, NV_FIELD_U32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {6, 0, 32, NV_FIELD_U32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {5, 0, 32, NV_FIELD_STR, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {5, 0, 32, NV_FIELD_U64, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {0, 0, 32, 99, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0},
+      {0, 0, 1, NV_FIELD_F32, NV_OPT_WIDE_BIT, 6, NV_NO_EXPLICIT_BIT, 0},
   };
-  for (const NveFieldSpec& f : bad) {
+  for (const NvFieldSpec& f : bad) {
     CHECK(!t->bits(0, f).has_value());
     CHECK(!t->i32(0, f).has_value());
     CHECK(!t->f32(0, f).has_value());
@@ -187,28 +187,28 @@ void test_hostile_specs_and_views() {
     CHECK(!t->str(0, f).has_value());
   }
   // `str()` only reads `Str` specs that fit the row (a U32 spec at word 3 is not a string).
-  CHECK(!t->str(0, NveFieldSpec{3, 0, 32, NVE_FIELD_U32, NVE_OPT_REQUIRED, NVE_NO_VAL_WORD, NVE_NO_EXPLICIT_BIT, 0})
+  CHECK(!t->str(0, NvFieldSpec{3, 0, 32, NV_FIELD_U32, NV_OPT_REQUIRED, NV_NO_VAL_WORD, NV_NO_EXPLICIT_BIT, 0})
              .has_value());
   CHECK(t->str(0, kLabel).has_value());
   // Optional, 64-bit, GridLine, explicit-bit, and EventSet reads.
-  constexpr auto kOptBool = field(0, 0, 2, NVE_FIELD_ENUM, NVE_OPT_PLUS_ONE);
-  constexpr auto kOptI16 = field(0, 2, 17, NVE_FIELD_I32, NVE_OPT_BIT0_PRESENT);
-  constexpr auto kOptWideF = field(0, 19, 1, NVE_FIELD_F32, NVE_OPT_WIDE_BIT, 1);
-  constexpr auto kWideF64 = field(2, 0, 32, NVE_FIELD_F64);
-  constexpr auto kGrid = field(4, 0, 16, NVE_FIELD_GRID_LINE);
-  constexpr auto kOptGrid = field(4, 16, 16, NVE_FIELD_GRID_LINE, NVE_OPT_TAG_XOR);
+  constexpr auto kOptBool = field(0, 0, 2, NV_FIELD_ENUM, NV_OPT_PLUS_ONE);
+  constexpr auto kOptI16 = field(0, 2, 17, NV_FIELD_I32, NV_OPT_BIT0_PRESENT);
+  constexpr auto kOptWideF = field(0, 19, 1, NV_FIELD_F32, NV_OPT_WIDE_BIT, 1);
+  constexpr auto kWideF64 = field(2, 0, 32, NV_FIELD_F64);
+  constexpr auto kGrid = field(4, 0, 16, NV_FIELD_GRID_LINE);
+  constexpr auto kOptGrid = field(4, 16, 16, NV_FIELD_GRID_LINE, NV_OPT_TAG_XOR);
   const uint64_t f64_bits = std::bit_cast<uint64_t>(3.25);
-  const uint32_t gl_bits = nve_grid_line_encode(NveGridLine{NVE_GRID_LINE_SPAN, 0, 4u});
+  const uint32_t gl_bits = nv_grid_line_encode(NvGridLine{NV_GRID_LINE_SPAN, 0, 4u});
   const uint32_t w0 = 2u | (((static_cast<uint32_t>(-12) & 0xFFFFu) << 1u | 1u) << 2u) | (1u << 19u);
   const std::array<uint32_t, 5> ext_row = {w0, f32_bits(9.5f), static_cast<uint32_t>(f64_bits),
                                            static_cast<uint32_t>(f64_bits >> 32u),
-                                           gl_bits | ((gl_bits ^ NVE_GRID_LINE_TAG_NICHE) << 16u)};
+                                           gl_bits | ((gl_bits ^ NV_GRID_LINE_TAG_NICHE) << 16u)};
   const auto ext = TableReader::make(kVisual, 1u, 5u, 1u, ext_row, {}, {});
   CHECK(ext.has_value());
   CHECK(ext->boolean(0, kOptBool) == true && ext->i32(0, kOptI16) == -12 && ext->f32(0, kOptWideF) == 9.5f);
   CHECK(ext->f64(0, kWideF64) == 3.25 && ext->u64(0, kWideF64) == f64_bits);
-  CHECK(ext->grid_line(0, kGrid) == (nve::host::GridLineValue{NVE_GRID_LINE_SPAN, 0, 4u}));
-  CHECK(ext->grid_line(0, kOptGrid) == (nve::host::GridLineValue{NVE_GRID_LINE_SPAN, 0, 4u}));
+  CHECK(ext->grid_line(0, kGrid) == (nv::host::GridLineValue{NV_GRID_LINE_SPAN, 0, 4u}));
+  CHECK(ext->grid_line(0, kOptGrid) == (nv::host::GridLineValue{NV_GRID_LINE_SPAN, 0, 4u}));
   const std::array<uint32_t, 5> empty_row{};
   const auto ext0 = TableReader::make(kVisual, 1u, 5u, 1u, empty_row, {}, {});
   CHECK(!ext0->boolean(0, kOptBool).has_value() && !ext0->i32(0, kOptI16).has_value() &&
@@ -225,7 +225,7 @@ void test_hostile_specs_and_views() {
 
 void test_scene_reader() {
   const SceneFixture fx;
-  const NveSceneView view = fx.view();
+  const NvSceneView view = fx.view();
   SceneError err = SceneError::NullView;
   const auto scene = SceneReader::open(&view, kSchema, &err);
   CHECK(scene.has_value() && err == SceneError::None);
@@ -243,7 +243,7 @@ void test_scene_reader() {
   CHECK(!scene->node_children(3).has_value());
   CHECK(scene->row(3) == nullptr && scene->rect(3) == nullptr && scene->row(2) != nullptr);
   uint32_t visited = 0;
-  scene->for_each_dirty([&](uint32_t index, const NveNodeRow& n, const NveLayoutRect& r) {
+  scene->for_each_dirty([&](uint32_t index, const NvNodeRow& n, const NvLayoutRect& r) {
     CHECK(n.child_off == fx.node_rows[index].child_off);
     CHECK(r.width == static_cast<float>(index + 1u));
     ++visited;
@@ -257,7 +257,7 @@ void test_scene_reader() {
   // A leading BOM is text, never stripped.
   SceneFixture bom;
   bom.text = "\xEF\xBB\xBF\xEF\xBB\xBFx";
-  const NveSceneView bom_view = bom.view();
+  const NvSceneView bom_view = bom.view();
   const auto bom_scene = SceneReader::open(&bom_view, kSchema);
   CHECK(bom_scene.has_value() && bom_scene->text(0, 7) == "\xEF\xBB\xBF\xEF\xBB\xBFx");
   CHECK(bom_scene->text(0, 3) == "\xEF\xBB\xBF");
@@ -268,7 +268,7 @@ void test_scene_reader_rejects() {
   SceneError err = SceneError::None;
   CHECK(!SceneReader::open(nullptr, kSchema, &err) && err == SceneError::NullView);
 
-  NveSceneView v = fx.view();
+  NvSceneView v = fx.view();
   CHECK(!SceneReader::open(&v, Key64{kSchema.value ^ 1u}, &err) && err == SceneError::SchemaMismatch);
 
   v = fx.view();
@@ -280,7 +280,7 @@ void test_scene_reader_rejects() {
   v.rows = nullptr;  // null with zero count is fine
   v.rects = nullptr;
   v.dirty_count = 0;
-  nve::host::SceneFactsTable no_nodes{};  // per-node facts follow the capacity
+  nv::host::SceneFactsTable no_nodes{};  // per-node facts follow the capacity
   no_nodes.bind(v);
   CHECK(SceneReader::open(&v, kSchema, &err).has_value());
 
@@ -299,13 +299,13 @@ void test_scene_reader_rejects() {
 
   // Table slots index the 128-bit row `table_set`: in range and unique.
   for (const uint32_t slot : {128u, 0xFFFFFFFFu}) {
-    std::vector<NveTableView> bad = fx.tables;
+    std::vector<NvTableView> bad = fx.tables;
     bad[0].slot = slot;
     v = fx.view();
     v.tables = bad.data();
     CHECK(!SceneReader::open(&v, kSchema, &err) && err == SceneError::InvalidTable);
   }
-  std::vector<NveTableView> twice{fx.tables[0], fx.tables[0]};
+  std::vector<NvTableView> twice{fx.tables[0], fx.tables[0]};
   twice[1].key_lo ^= 1u;  // another table, same slot
   v = fx.view();
   v.tables = twice.data();
@@ -331,20 +331,20 @@ void test_scene_reader_paragraphs() {
   // slot 2 as inline child with gen 1 -> id 0x01000002).
   fx.node_rows[1].generation = 2u;
   fx.node_rows[2].generation = 1u;
-  fx.node_rows[2].flags = static_cast<uint8_t>(NVE_NODE_ROW_FLAG_LIVE | NVE_NODE_ROW_FLAG_INLINE);
+  fx.node_rows[2].flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE | NV_NODE_ROW_FLAG_INLINE);
   const std::string_view para_text = "h\xC3\xA9 world";  // "hé world" (9 bytes: "hé"=3, " world"=6)
   const std::string_view font_slab = "Inter,h\xC3\xA9";   // "Inter" @0..5, "hé" @6..9
   fx.text = font_slab;
-  const std::array<uint32_t, 3> n2p = {NVE_PARAGRAPH_NONE, 0u, NVE_PARAGRAPH_NONE};
-  NveTextRun r0 = nve::host::make_text_run(0u, 3u, 16.0f, 400u);
+  const std::array<uint32_t, 3> n2p = {NV_PARAGRAPH_NONE, 0u, NV_PARAGRAPH_NONE};
+  NvTextRun r0 = nv::host::make_text_run(0u, 3u, 16.0f, 400u);
   r0.node_id = (2u << 24u) | 1u;
   r0.font_family_off = 0u;
   r0.font_family_len = 5u;
-  NveTextRun r1 = nve::host::make_text_run(3u, 6u, 20.0f, 700u);
+  NvTextRun r1 = nv::host::make_text_run(3u, 6u, 20.0f, 700u);
   r1.node_id = (1u << 24u) | 2u;
   r1.color = 0xFF0000FFu;
-  const std::array<NveTextRun, 2> runs = {r0, r1};
-  NveParagraphSpan span{};
+  const std::array<NvTextRun, 2> runs = {r0, r1};
+  NvParagraphSpan span{};
   span.owner_node_id = (2u << 24u) | 1u;
   span.text_off = 0u;
   span.text_len = static_cast<uint32_t>(para_text.size());
@@ -352,7 +352,7 @@ void test_scene_reader_paragraphs() {
   span.run_len = 2u;
   span.flags = 0u;  // uses `paragraph_text`
 
-  NveSceneView v = fx.view();
+  NvSceneView v = fx.view();
   v.node_to_paragraph = n2p.data();
   v.paragraphs = &span;
   v.paragraph_count = 1u;
@@ -367,78 +367,78 @@ void test_scene_reader_paragraphs() {
   if (!scene) return;
   CHECK(!scene->is_inline(1u) && scene->is_inline(2u));
   CHECK(scene->paragraph_of(0u) == nullptr && scene->paragraph_of(2u) == nullptr);
-  const NveParagraphSpan* got = scene->paragraph_of(1u);
+  const NvParagraphSpan* got = scene->paragraph_of(1u);
   CHECK(got != nullptr && scene->paragraph_text_of(*got) == para_text);
   const auto pv = scene->paragraph_view(1u);
   CHECK(pv.has_value() && pv->run_count == 2u);
-  CHECK(nve::host::run_text_view(*pv, pv->runs[0]) == "h\xC3\xA9");
-  CHECK(nve::host::run_text_view(*pv, pv->runs[1]) == " world");
-  CHECK(nve::host::run_font_family_view(*pv, pv->runs[0]) == "Inter");
+  CHECK(nv::host::run_text_view(*pv, pv->runs[0]) == "h\xC3\xA9");
+  CHECK(nv::host::run_text_view(*pv, pv->runs[1]) == " world");
+  CHECK(nv::host::run_font_family_view(*pv, pv->runs[0]) == "Inter");
 
   // Dead or wrong-owner node slot returns nullptr from paragraph_of().
   {
-    NveParagraphSpan wrong_owner = span;
+    NvParagraphSpan wrong_owner = span;
     wrong_owner.owner_node_id = (9u << 24u) | 1u;
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.paragraphs = &wrong_owner;
     const auto bs = SceneReader::open(&bv, kSchema, &err);
     CHECK(bs.has_value() && bs->paragraph_of(1u) == nullptr);
   }
 
   // Malformed paragraph slabs MUST be rejected at ingress.
-  const std::array<uint32_t, 3> bad_n2p = {NVE_PARAGRAPH_NONE, 1u, NVE_PARAGRAPH_NONE};
+  const std::array<uint32_t, 3> bad_n2p = {NV_PARAGRAPH_NONE, 1u, NV_PARAGRAPH_NONE};
   {
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.node_to_paragraph = bad_n2p.data();
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {
-    NveParagraphSpan bad_span = span;
+    NvParagraphSpan bad_span = span;
     bad_span.text_len = 99u;
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.paragraphs = &bad_span;
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {
-    NveParagraphSpan mid_utf8 = span;
+    NvParagraphSpan mid_utf8 = span;
     mid_utf8.text_off = 2u;  // splits "é"
     mid_utf8.text_len = 1u;
-    NveTextRun r = nve::host::make_text_run(0u, 1u, 16.0f);
-    NveSceneView bv = v;
+    NvTextRun r = nv::host::make_text_run(0u, 1u, 16.0f);
+    NvSceneView bv = v;
     bv.paragraphs = &mid_utf8;
     bv.paragraph_runs = &r;
     bv.paragraph_run_count = 1u;
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {
-    std::array<NveTextRun, 2> gapped = runs;
+    std::array<NvTextRun, 2> gapped = runs;
     gapped[1].text_off = 4u;  // gap at byte 3
     gapped[1].text_len = 5u;
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.paragraph_runs = gapped.data();
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {
-    std::array<NveTextRun, 2> split_run = runs;
+    std::array<NvTextRun, 2> split_run = runs;
     split_run[0].text_len = 2u;  // splits "é"
     split_run[1].text_off = 2u;
     split_run[1].text_len = 7u;
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.paragraph_runs = split_run.data();
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {
-    std::array<NveTextRun, 2> bad_ff = runs;
+    std::array<NvTextRun, 2> bad_ff = runs;
     bad_ff[0].font_family_off = 7u;  // splits "é" in font_slab
     bad_ff[0].font_family_len = 1u;
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.paragraph_runs = bad_ff.data();
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {
-    NveParagraphSpan empty_with_runs = span;
+    NvParagraphSpan empty_with_runs = span;
     empty_with_runs.text_len = 0u;
-    NveSceneView bv = v;
+    NvSceneView bv = v;
     bv.paragraphs = &empty_with_runs;
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
@@ -447,16 +447,16 @@ void test_scene_reader_paragraphs() {
 void test_count_fits_with_32_bit_limits() {
   // The address-space guard is parameterized, so this 64-bit run exercises 32-bit limits directly.
   constexpr uint64_t kPtrdiff32 = 0x7FFFFFFFu;  // PTRDIFF_MAX on a 32-bit host
-  static_assert(nve::host::count_fits(0x1FFFFFFFu, 4u, kPtrdiff32));
-  static_assert(!nve::host::count_fits(0x20000000u, 4u, kPtrdiff32));
-  static_assert(!nve::host::count_fits(0xFFFFFFFFu, 4u, kPtrdiff32));  // u32::MAX dirty rows
-  static_assert(!nve::host::count_fits(0xFFFFFFFFu, 64u, kPtrdiff32));  // u32::MAX 64-byte nodes
-  static_assert(nve::host::count_fits(0x1FFFFFFu, 64u, kPtrdiff32));
-  static_assert(!nve::host::count_fits(1u, 0u, kPtrdiff32));  // zero-size elements are refused
-  static_assert(nve::host::count_fits(0u, 64u, 0u));
-  static_assert(!nve::host::count_fits(32ull * 0xFFFFFFFFu, 4u, kPtrdiff32));  // max table rows x 32 words
-  static_assert(nve::host::count_fits(32ull * 0xFFFFFFFFu, 4u, static_cast<uint64_t>(INT64_MAX)));
-  CHECK(nve::host::count_fits_host(0xFFFFFFFFu, 4u) == (sizeof(void*) == 8));
+  static_assert(nv::host::count_fits(0x1FFFFFFFu, 4u, kPtrdiff32));
+  static_assert(!nv::host::count_fits(0x20000000u, 4u, kPtrdiff32));
+  static_assert(!nv::host::count_fits(0xFFFFFFFFu, 4u, kPtrdiff32));  // u32::MAX dirty rows
+  static_assert(!nv::host::count_fits(0xFFFFFFFFu, 64u, kPtrdiff32));  // u32::MAX 64-byte nodes
+  static_assert(nv::host::count_fits(0x1FFFFFFu, 64u, kPtrdiff32));
+  static_assert(!nv::host::count_fits(1u, 0u, kPtrdiff32));  // zero-size elements are refused
+  static_assert(nv::host::count_fits(0u, 64u, 0u));
+  static_assert(!nv::host::count_fits(32ull * 0xFFFFFFFFu, 4u, kPtrdiff32));  // max table rows x 32 words
+  static_assert(nv::host::count_fits(32ull * 0xFFFFFFFFu, 4u, static_cast<uint64_t>(INT64_MAX)));
+  CHECK(nv::host::count_fits_host(0xFFFFFFFFu, 4u) == (sizeof(void*) == 8));
 }
 
 void test_scene_slab_counts_fit_the_address_space() {
@@ -464,7 +464,7 @@ void test_scene_slab_counts_fit_the_address_space() {
   // span is formed; on 64-bit hosts the same count is representable (the children slab is never
   // read at open).
   SceneFixture fx;
-  NveSceneView v = fx.view();
+  NvSceneView v = fx.view();
   v.children_slab_len = 0xFFFFFFFFu;
   SceneError err = SceneError::None;
   const bool opened = SceneReader::open(&v, kSchema, &err).has_value();
@@ -476,7 +476,7 @@ void test_scene_slab_counts_fit_the_address_space() {
 }
 
 void test_table_count_transitions_and_compact_jni_frame_bounds() {
-  namespace jf = nve::jni_frame;
+  namespace jf = nv::jni_frame;
   CHECK(jf::header_len(0u) == jf::H_TABLES);
   CHECK(jf::slabs_len(0u) == jf::S_TABLES);
   CHECK(jf::header_len(jf::MAX_TABLES) == jf::HEADER_LEN);
@@ -487,13 +487,13 @@ void test_table_count_transitions_and_compact_jni_frame_bounds() {
   const std::vector<uint32_t> rows2 = make_rows();
   const std::array<uint32_t, 1> dirty1 = {1u};
   const std::array<uint32_t, 1> detached1 = {2u};
-  const std::array<NveTableView, 2> two_tables = {
+  const std::array<NvTableView, 2> two_tables = {
       fx.tables[0],
-      NveTableView{Key64::of("nve.test.second").lo(), Key64::of("nve.test.second").hi(), 7u, 6u, 2u, 1u, 1u, 0u, 0u,
+      NvTableView{Key64::of("nv.test.second").lo(), Key64::of("nv.test.second").hi(), 7u, 6u, 2u, 1u, 1u, 0u, 0u,
                    0u, rows2.data(), nullptr, dirty1.data(), detached1.data(), nullptr, nullptr},
   };
   for (const uint32_t count : {0u, 2u, 1u, 2u}) {
-    NveSceneView v = fx.view();
+    NvSceneView v = fx.view();
     v.table_count = count;
     v.tables = count == 0u ? nullptr : two_tables.data();
     SceneError err = SceneError::None;
@@ -504,14 +504,14 @@ void test_table_count_transitions_and_compact_jni_frame_bounds() {
     CHECK(jf::header_len(count) == jf::H_TABLES + count * jf::TABLE_HEADER_STRIDE);
     CHECK(jf::slabs_len(count) == jf::S_TABLES + count * jf::TABLE_SLAB_STRIDE);
     if (count == 2u) {
-      const auto second = r->find_table(Key64::of("nve.test.second"));
+      const auto second = r->find_table(Key64::of("nv.test.second"));
       CHECK(second.has_value());
       if (second) {
         CHECK(second->dirty_owners().size() == 1u && second->dirty_owners()[0] == 1u);
         CHECK(second->detached_owners().size() == 1u && second->detached_owners()[0] == 2u);
       }
     } else {
-      CHECK(!r->find_table(Key64::of("nve.test.second")).has_value());
+      CHECK(!r->find_table(Key64::of("nv.test.second")).has_value());
     }
   }
 }
@@ -529,9 +529,9 @@ int main() {
   test_scene_reader_rejects();
   test_scene_reader_paragraphs();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_table_scene_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_table_scene_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_table_scene_test: ok\n");
+  printf("nv_host_table_scene_test: ok\n");
   return 0;
 }

@@ -1,6 +1,6 @@
 id: no-legacy-nodestore-symbols-cpp
 snapshots:
-  "auto t = nve::ComponentKind::Text;\n":
+  "auto t = nv::ComponentKind::Text;\n":
     labels:
     - source: ComponentKind
       style: primary
@@ -18,9 +18,9 @@ snapshots:
       style: primary
       start: 6
       end: 16
-  "int c = NVE_HOST_CLASS_VIEW;\n":
+  "int c = NV_HOST_CLASS_VIEW;\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 8
       end: 27

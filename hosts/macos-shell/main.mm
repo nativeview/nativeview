@@ -1,14 +1,14 @@
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
-#import "NveAppleComponentHost.h"
-#import "NveMacOsModules.h"
-#import "NveMacWindowManager.h"
-#import "RCTNveMacComponentView.h"
+#import "NvAppleComponentHost.h"
+#import "NvMacOsModules.h"
+#import "NvMacWindowManager.h"
+#import "RCTNvMacComponentView.h"
 
-#include "NveAppleDemoApp.hpp"
+#include "NvAppleDemoApp.hpp"
 
-#include <nve/host/launch_options.hpp>
-#include <nve/host/runtime_session.hpp>
+#include <nv/host/launch_options.hpp>
+#include <nv/host/runtime_session.hpp>
 
 #include <algorithm>
 #include <csignal>
@@ -21,19 +21,19 @@
 
 namespace {
 
-void register_opted_in_plugins(RCTNveMacComponentView *rootView, nve::macos::DirectOsModules *osModules) {
+void register_opted_in_plugins(RCTNvMacComponentView *rootView, nv::macos::DirectOsModules *osModules) {
   if (rootView != nil && osModules != nullptr) {
-    nve::host_modules::register_view_plugins(rootView, osModules->optionalModules());
+    nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
   }
 }
 
-NSWindowStyleMask style_mask_for_spec(const nve::hybrid::SurfaceOpenSpec &spec) {
+NSWindowStyleMask style_mask_for_spec(const nv::hybrid::SurfaceOpenSpec &spec) {
   const bool decorated = (spec.flags & (1u << 1u)) != 0u;
   const bool resizable = (spec.flags & (1u << 0u)) != 0u;
   if (!decorated) return NSWindowStyleMaskBorderless;
   NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
   if (resizable) mask |= NSWindowStyleMaskResizable;
-  if (spec.role == nve::hybrid::SurfaceRole::Primary || spec.role == nve::hybrid::SurfaceRole::Secondary) {
+  if (spec.role == nv::hybrid::SurfaceRole::Primary || spec.role == nv::hybrid::SurfaceRole::Secondary) {
     mask |= NSWindowStyleMaskMiniaturizable;
   }
   return mask;
@@ -47,7 +47,7 @@ void headless_runtime_wake_cb(void *ctx) {
 
 }  // namespace
 
-@interface NveMacAppDelegate : NSObject <NSApplicationDelegate>
+@interface NvMacAppDelegate : NSObject <NSApplicationDelegate>
 @property (nonatomic, copy, nullable) NSString *dylibPath;
 @property (nonatomic, copy, nullable) NSString *pairConnect;
 @property (nonatomic, copy, nullable) NSString *pairToken;
@@ -56,19 +56,19 @@ void headless_runtime_wake_cb(void *ctx) {
 @property (nonatomic, copy, nullable) NSString *initialTitle;
 @property (nonatomic, assign) CGFloat initialWidth;
 @property (nonatomic, assign) CGFloat initialHeight;
-@property (nonatomic, assign) nve::hybrid::AppPresence initialPresence;
-@property (nonatomic, strong) NveMacWindowManager *windowManager;
+@property (nonatomic, assign) nv::hybrid::AppPresence initialPresence;
+@property (nonatomic, strong) NvMacWindowManager *windowManager;
 @property (nonatomic, assign) uint32_t primarySurfaceId;
 @property (nonatomic, strong, nullable) dispatch_source_t sigintSource;
 @property (nonatomic, strong, nullable) dispatch_source_t sigtermSource;
 @property (nonatomic, strong, nullable) dispatch_source_t headlessWakeSource;
 @end
 
-@implementation NveMacAppDelegate {
-  std::unique_ptr<nve::macos::DirectOsModules> _osModules;
-  nve::host::AppModule _sharedModule;
-  std::optional<nve::host::RuntimeSession> _headlessSession;
-  std::unordered_map<uint32_t, nve::hybrid::SurfaceOpenSpec> _flyoutSpecs;
+@implementation NvMacAppDelegate {
+  std::unique_ptr<nv::macos::DirectOsModules> _osModules;
+  nv::host::AppModule _sharedModule;
+  std::optional<nv::host::RuntimeSession> _headlessSession;
+  std::unordered_map<uint32_t, nv::hybrid::SurfaceOpenSpec> _flyoutSpecs;
 }
 
 - (void)_deliverUrl:(nullable NSString *)url {
@@ -78,7 +78,7 @@ void headless_runtime_wake_cb(void *ctx) {
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification {
   (void)notification;
-  _osModules = std::make_unique<nve::macos::DirectOsModules>();
+  _osModules = std::make_unique<nv::macos::DirectOsModules>();
   [self _deliverUrl:self.launchUrl];
 }
 
@@ -142,12 +142,12 @@ void headless_runtime_wake_cb(void *ctx) {
   [self _teardownAll];
 }
 
-- (void)_attachSurfaceView:(RCTNveMacComponentView *)rootView
+- (void)_attachSurfaceView:(RCTNvMacComponentView *)rootView
                  surfaceId:(uint32_t)surfaceId
                 surfaceKey:(NSString *)surfaceKey
               initialProps:(nullable NSData *)initialProps {
   register_opted_in_plugins(rootView, _osModules.get());
-  NveAppleComponentHost *host = [NveAppleComponentHost hostForRootView:rootView];
+  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];
   if (_sharedModule.valid() && host != nil) {
     NSError *err = nil;
     if (![host attachModule:_sharedModule.handle()
@@ -159,17 +159,17 @@ void headless_runtime_wake_cb(void *ctx) {
             surfaceId, surfaceKey, err.localizedDescription ?: @"unknown error");
     }
   } else if (self.dylibPath.length == 0) {
-    [rootView attachNveInterface:&nve::apple::DemoApp::get_interface surfaceId:surfaceId];
+    [rootView attachNvInterface:&nv::apple::DemoApp::get_interface surfaceId:surfaceId];
   }
 }
 
-- (std::optional<nve::hybrid::ScreenRect>)_measureAndResizeFlyout:(uint32_t)surfaceId {
+- (std::optional<nv::hybrid::ScreenRect>)_measureAndResizeFlyout:(uint32_t)surfaceId {
   auto it = _flyoutSpecs.find(surfaceId);
-  if (it == _flyoutSpecs.end() || it->second.sizing != nve::hybrid::FlyoutSizing::Intrinsic) {
+  if (it == _flyoutSpecs.end() || it->second.sizing != nv::hybrid::FlyoutSizing::Intrinsic) {
     return std::nullopt;
   }
-  RCTNveMacComponentView *view = [self.windowManager componentViewForSurfaceId:surfaceId];
-  NveAppleComponentHost *host = view != nil ? [NveAppleComponentHost hostForRootView:view] : nil;
+  RCTNvMacComponentView *view = [self.windowManager componentViewForSurfaceId:surfaceId];
+  NvAppleComponentHost *host = view != nil ? [NvAppleComponentHost hostForRootView:view] : nil;
   if (host == nil || _osModules == nullptr) return std::nullopt;
   const auto &spec = it->second;
   const float maxW =
@@ -193,26 +193,26 @@ void headless_runtime_wake_cb(void *ctx) {
 }
 
 - (void)_wireAppSceneDelegate {
-  __weak NveMacAppDelegate *weakSelf = self;
-  nve::app_scene::HostDelegate del;
+  __weak NvMacAppDelegate *weakSelf = self;
+  nv::app_scene::HostDelegate del;
   del.resolve_status_item = [modules = _osModules.get()](uint32_t tray_id) {
     return modules->resolveStatusItemAnchor(tray_id);
   };
-  del.on_open_surface = [weakSelf](uint32_t sid, const nve::hybrid::SurfaceOpenSpec &spec,
-                                   const nve::hybrid::ScreenRect &bounds, void *nsStatusItem) {
+  del.on_open_surface = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec,
+                                   const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
     auto specCopy = spec;
     const auto boundsCopy = bounds;
     dispatch_async(dispatch_get_main_queue(), ^{
-      NveMacAppDelegate *self = weakSelf;
+      NvMacAppDelegate *self = weakSelf;
       if (self == nil || self->_osModules == nullptr) return;
       NSString *key = [NSString stringWithUTF8String:specCopy.surfaceKey.c_str()] ?: @"surface";
       NSData *props = specCopy.initialProps.empty()
                           ? nil
                           : [NSData dataWithBytes:specCopy.initialProps.data()
                                            length:specCopy.initialProps.size()];
-      if (specCopy.role == nve::hybrid::SurfaceRole::AnchoredFlyout) {
+      if (specCopy.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
         self->_flyoutSpecs[sid] = specCopy;
-        RCTNveMacComponentView *view =
+        RCTNvMacComponentView *view =
             [self.windowManager openFlyoutWithSurfaceId:sid
                                            rawAppleCore:self->_osModules->appScene().raw_apple_core()
                                                    spec:specCopy
@@ -220,19 +220,19 @@ void headless_runtime_wake_cb(void *ctx) {
                                              statusItem:nsStatusItem
                                                 present:NO];
         if (view == nil) return;
-        if (specCopy.dismiss == nve::hybrid::DismissPolicy::Transient) {
+        if (specCopy.dismiss == nv::hybrid::DismissPolicy::Transient) {
           view.onUnconsumedEscape = ^{
-            NveMacAppDelegate *s = weakSelf;
+            NvMacAppDelegate *s = weakSelf;
             if (s != nil && s->_osModules != nullptr) {
               s->_osModules->appScene().handle_transient_dismiss(sid, true);
             }
           };
         }
         [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props];
-        NveAppleComponentHost *host = [NveAppleComponentHost hostForRootView:view];
+        NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
         if (host != nil) {
           host.onIntrinsicSizeInvalidated = ^{
-            NveMacAppDelegate *s = weakSelf;
+            NvMacAppDelegate *s = weakSelf;
             if (s != nil) (void)[s _measureAndResizeFlyout:sid];
           };
         }
@@ -243,16 +243,16 @@ void headless_runtime_wake_cb(void *ctx) {
                                   preferredEdge:static_cast<uint8_t>(specCopy.preferredEdge)];
         return;
       }
-      NSString *title = [NSString stringWithUTF8String:specCopy.title.c_str()] ?: @"NVE";
-      const auto cocoa = nve::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(boundsCopy);
+      NSString *title = [NSString stringWithUTF8String:specCopy.title.c_str()] ?: @"NV";
+      const auto cocoa = nv::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(boundsCopy);
       const NSRect frame = NSMakeRect(cocoa.x, cocoa.y, cocoa.width, cocoa.height);
       const BOOL isModal =
-          (specCopy.flags & (1u << 4u)) != 0u || specCopy.role == nve::hybrid::SurfaceRole::Sheet;
+          (specCopy.flags & (1u << 4u)) != 0u || specCopy.role == nv::hybrid::SurfaceRole::Sheet;
       const BOOL alwaysOnTop = (specCopy.flags & (1u << 3u)) != 0u;
       const BOOL cascade = specCopy.parentSurfaceId != 0u &&
-                           (specCopy.role == nve::hybrid::SurfaceRole::Sheet ||
-                            specCopy.role == nve::hybrid::SurfaceRole::FloatingPanel || isModal);
-      RCTNveMacComponentView *view =
+                           (specCopy.role == nv::hybrid::SurfaceRole::Sheet ||
+                            specCopy.role == nv::hybrid::SurfaceRole::FloatingPanel || isModal);
+      RCTNvMacComponentView *view =
           [self.windowManager openWindowWithSurfaceId:sid
                                                 title:title
                                                 frame:frame
@@ -265,14 +265,14 @@ void headless_runtime_wake_cb(void *ctx) {
       if (view != nil) [self _attachSurfaceView:view surfaceId:sid surfaceKey:key initialProps:props];
     });
   };
-  del.on_show_surface = [weakSelf](uint32_t sid, const nve::hybrid::SurfaceOpenSpec &spec,
-                                   const nve::hybrid::ScreenRect &bounds, void *nsStatusItem) {
+  del.on_show_surface = [weakSelf](uint32_t sid, const nv::hybrid::SurfaceOpenSpec &spec,
+                                   const nv::hybrid::ScreenRect &bounds, void *nsStatusItem) {
     auto specCopy = spec;
     const auto boundsCopy = bounds;
     dispatch_async(dispatch_get_main_queue(), ^{
-      NveMacAppDelegate *self = weakSelf;
+      NvMacAppDelegate *self = weakSelf;
       if (self == nil) return;
-      if (specCopy.role == nve::hybrid::SurfaceRole::AnchoredFlyout) {
+      if (specCopy.role == nv::hybrid::SurfaceRole::AnchoredFlyout) {
         self->_flyoutSpecs[sid] = specCopy;
         const auto measuredBounds = [self _measureAndResizeFlyout:sid].value_or(boundsCopy);
         [self.windowManager showFlyoutSurfaceId:sid
@@ -292,7 +292,7 @@ void headless_runtime_wake_cb(void *ctx) {
   del.on_close_surfaces = [weakSelf](const std::vector<uint32_t> &ids) {
     auto idsCopy = ids;
     dispatch_async(dispatch_get_main_queue(), ^{
-      NveMacAppDelegate *self = weakSelf;
+      NvMacAppDelegate *self = weakSelf;
       if (self == nil) return;
       for (uint32_t sid : idsCopy) self->_flyoutSpecs.erase(sid);
       [self.windowManager teardownSurfaceIds:idsCopy];
@@ -311,39 +311,39 @@ void headless_runtime_wake_cb(void *ctx) {
       if (ns != nil) [weakSelf.windowManager setTitle:ns forSurfaceId:sid];
     });
   };
-  del.on_set_bounds = [weakSelf](uint32_t sid, const nve::hybrid::ScreenRect &b) {
+  del.on_set_bounds = [weakSelf](uint32_t sid, const nv::hybrid::ScreenRect &b) {
     const auto boundsCopy = b;
     dispatch_async(dispatch_get_main_queue(), ^{
-      NveMacAppDelegate *self = weakSelf;
+      NvMacAppDelegate *self = weakSelf;
       if (self == nil) return;
       if ([self.windowManager flyoutForSurfaceId:sid] != nullptr) {
         [self.windowManager setFlyoutBounds:boundsCopy forSurfaceId:sid];
       } else {
-        const auto cocoa = nve::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(boundsCopy);
+        const auto cocoa = nv::app_scene::AppleFlyoutWindow::top_left_to_cocoa_frame(boundsCopy);
         [self.windowManager setFrame:NSMakeRect(cocoa.x, cocoa.y, cocoa.width, cocoa.height)
                         forSurfaceId:sid];
       }
     });
   };
-  del.on_set_state = [weakSelf](uint32_t sid, nve::hybrid::SceneState st) {
+  del.on_set_state = [weakSelf](uint32_t sid, nv::hybrid::SceneState st) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      NveMacAppDelegate *self = weakSelf;
+      NvMacAppDelegate *self = weakSelf;
       if (self == nil) return;
-      if (st == nve::hybrid::SceneState::Hibernated) {
+      if (st == nv::hybrid::SceneState::Hibernated) {
         [self.windowManager hibernateSurfaceId:sid];
         return;
       }
-      if (st == nve::hybrid::SceneState::Normal &&
+      if (st == nv::hybrid::SceneState::Normal &&
           [self.windowManager flyoutForSurfaceId:sid] != nullptr) {
         auto it = self->_flyoutSpecs.find(sid);
         void *statusItem = nullptr;
         uint8_t edge = 0u;
-        nve::hybrid::ScreenRect bounds{};
+        nv::hybrid::ScreenRect bounds{};
         if (it != self->_flyoutSpecs.end()) {
           edge = static_cast<uint8_t>(it->second.preferredEdge);
           bounds = [self _measureAndResizeFlyout:sid].value_or(it->second.initialBounds);
           if (self->_osModules != nullptr &&
-              it->second.anchorKind == nve::hybrid::FlyoutAnchorKind::StatusItem &&
+              it->second.anchorKind == nv::hybrid::FlyoutAnchorKind::StatusItem &&
               it->second.anchorId != 0u) {
             if (auto resolved = self->_osModules->resolveStatusItemAnchor(it->second.anchorId)) {
               statusItem = resolved->ns_status_item;
@@ -358,12 +358,12 @@ void headless_runtime_wake_cb(void *ctx) {
       }
       NSWindow *w = [self.windowManager windowForSurfaceId:sid];
       if (w == nil) return;
-      if (st == nve::hybrid::SceneState::Minimized) [w miniaturize:nil];
-      else if (st == nve::hybrid::SceneState::Maximized) [w zoom:nil];
-      else if (st == nve::hybrid::SceneState::Normal) [w makeKeyAndOrderFront:nil];
+      if (st == nv::hybrid::SceneState::Minimized) [w miniaturize:nil];
+      else if (st == nv::hybrid::SceneState::Maximized) [w zoom:nil];
+      else if (st == nv::hybrid::SceneState::Normal) [w makeKeyAndOrderFront:nil];
     });
   };
-  del.on_reanchor_flyout = [weakSelf](uint32_t sid, const nve::hybrid::ScreenRect &b) {
+  del.on_reanchor_flyout = [weakSelf](uint32_t sid, const nv::hybrid::ScreenRect &b) {
     const auto boundsCopy = b;
     dispatch_async(dispatch_get_main_queue(), ^{
       [weakSelf.windowManager setFlyoutBounds:boundsCopy forSurfaceId:sid];
@@ -375,24 +375,24 @@ void headless_runtime_wake_cb(void *ctx) {
   _osModules->appScene().set_delegate(std::move(del));
 }
 
-- (void)_bootHeadlessControllerWithApi:(const NveRuntimeApi *)api {
+- (void)_bootHeadlessControllerWithApi:(const NvRuntimeApi *)api {
   (void)_osModules->appScene().register_initial_surface(
-      self.primarySurfaceId, "controller", NVE_WM_PRES_HEADLESS, self.initialPresence);
+      self.primarySurfaceId, "controller", NV_WM_PRES_HEADLESS, self.initialPresence);
   [self.windowManager setAppPresence:static_cast<uint8_t>(self.initialPresence)];
   [self.windowManager openHeadlessSurfaceId:self.primarySurfaceId];
 
-  NveRuntimeConfig cfg =
-      nve::host::RuntimeSession::default_config(self.primarySurfaceId, 1.0f, 1.0f, 1.0f);
-  cfg.flags = NVE_RUNTIME_FLAG_HEADLESS;
-  _headlessSession = nve::host::RuntimeSession::create(api, cfg);
+  NvRuntimeConfig cfg =
+      nv::host::RuntimeSession::default_config(self.primarySurfaceId, 1.0f, 1.0f, 1.0f);
+  cfg.flags = NV_RUNTIME_FLAG_HEADLESS;
+  _headlessSession = nv::host::RuntimeSession::create(api, cfg);
   if (!_headlessSession.has_value()) return;
 
   dispatch_source_t wakeSrc =
       dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0, 0, dispatch_get_main_queue());
   if (wakeSrc != nil) {
-    __weak NveMacAppDelegate *weakSelf = self;
+    __weak NvMacAppDelegate *weakSelf = self;
     dispatch_source_set_event_handler(wakeSrc, ^{
-      NveMacAppDelegate *s = weakSelf;
+      NvMacAppDelegate *s = weakSelf;
       if (s != nil && s->_headlessSession.has_value()) (void)s->_headlessSession->tick(0.0f);
     });
     dispatch_resume(wakeSrc);
@@ -402,38 +402,38 @@ void headless_runtime_wake_cb(void *ctx) {
   if (_sharedModule.valid()) {
     (void)_headlessSession->attach_module(_sharedModule.handle(), "controller");
   } else {
-    (void)_headlessSession->attach_app_interface(&nve::apple::DemoApp::get_interface);
+    (void)_headlessSession->attach_app_interface(&nv::apple::DemoApp::get_interface);
   }
   (void)_headlessSession->tick(0.0f);
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   (void)notification;
-  const NveRuntimeApi *api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  const NvRuntimeApi *api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   (void)_osModules->registerAll(api);
-  self.windowManager = [[NveMacWindowManager alloc] initWithAppScene:&_osModules->appScene()];
+  self.windowManager = [[NvMacWindowManager alloc] initWithAppScene:&_osModules->appScene()];
   self.primarySurfaceId = 1u;
-  __weak NveMacAppDelegate *weakSelf = self;
+  __weak NvMacAppDelegate *weakSelf = self;
   self.windowManager.onAppCloseRequested = ^(uint32_t sid) {
-    NveMacAppDelegate *s = weakSelf;
+    NvMacAppDelegate *s = weakSelf;
     if (s == nil || s->_osModules == nullptr) return;
     // Pump attached surface(s) so any `EVENT_SURFACE_LIFECYCLE` subscriber sees `CloseRequested`.
-    if (RCTNveMacComponentView *v = [s.windowManager componentViewForSurfaceId:sid]) [v renderNveFrame];
+    if (RCTNvMacComponentView *v = [s.windowManager componentViewForSurfaceId:sid]) [v renderNvFrame];
     if (s->_headlessSession.has_value()) (void)s->_headlessSession->tick(0.0f);
     // If no subscriber vetoed or closed synchronously, auto-confirm so standard apps still close.
     if (s->_osModules->appScene().is_surface_open(sid)) {
       try {
-        s->_osModules->appScene().respondCloseRequest(NveSurfaceToken{0u, 0u}, sid, true);
+        s->_osModules->appScene().respondCloseRequest(NvSurfaceToken{0u, 0u}, sid, true);
       } catch (...) {
       }
     }
   };
   self.windowManager.onWindowClosed = ^(uint32_t sid) {
-    NveMacAppDelegate *s = weakSelf;
+    NvMacAppDelegate *s = weakSelf;
     if (s != nil) s->_flyoutSpecs.erase(sid);
   };
   self.windowManager.onAllWindowsClosed = ^{
-    NveMacAppDelegate *s = weakSelf;
+    NvMacAppDelegate *s = weakSelf;
     if (s != nil && s->_osModules != nullptr &&
         s->_osModules->appScene().should_exit_on_last_window_closed()) {
       [NSApp terminate:nil];
@@ -443,25 +443,25 @@ void headless_runtime_wake_cb(void *ctx) {
   [self _installSignalHandlers];
 
   if (self.dylibPath.length > 0 && self.pairConnect.length == 0) {
-    if (auto mod = nve::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) {
+    if (auto mod = nv::host::AppModule::load(api, self.dylibPath.UTF8String ?: "")) {
       _sharedModule = std::move(*mod);
     } else {
-      NSLog(@"Failed to load shared NVE dylib %@", self.dylibPath);
+      NSLog(@"Failed to load shared NV dylib %@", self.dylibPath);
     }
   }
 
-  if (self.initialPresence != nve::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
+  if (self.initialPresence != nv::hybrid::AppPresence::Standard && self.pairConnect.length == 0) {
     [self _bootHeadlessControllerWithApi:api];
     return;
   }
 
   const CGFloat initW = self.initialWidth >= 1.0 ? self.initialWidth : 640.0;
   const CGFloat initH = self.initialHeight >= 1.0 ? self.initialHeight : 420.0;
-  NSString *initTitle = self.initialTitle.length > 0 ? self.initialTitle : @"NVE macOS Host Shell";
+  NSString *initTitle = self.initialTitle.length > 0 ? self.initialTitle : @"NV macOS Host Shell";
   (void)_osModules->appScene().register_initial_surface(
-      self.primarySurfaceId, "main", NVE_WM_PRES_PRIMARY, nve::hybrid::AppPresence::Standard,
+      self.primarySurfaceId, "main", NV_WM_PRES_PRIMARY, nv::hybrid::AppPresence::Standard,
       static_cast<float>(initW), static_cast<float>(initH));
-  RCTNveMacComponentView *rootView =
+  RCTNvMacComponentView *rootView =
       [self.windowManager openWindowWithSurfaceId:self.primarySurfaceId
                                             title:initTitle
                                             frame:NSMakeRect(0, 0, initW, initH)
@@ -474,19 +474,19 @@ void headless_runtime_wake_cb(void *ctx) {
 
   if (self.pairConnect.length > 0) {
     register_opted_in_plugins(rootView, _osModules.get());
-    NveAppleComponentHost *host = [NveAppleComponentHost hostForRootView:rootView];
+    NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];
     NSError *err = nil;
     if (!host || ![host connectPairedEndpoint:self.pairConnect token:(self.pairToken ?: @"")
                                     surfaceId:self.primarySurfaceId error:&err]) {
       NSLog(@"Failed to connect paired client to %@: %@", self.pairConnect, err.localizedDescription ?: @"unknown error");
     } else {
-      [self.windowManager setTitle:[NSString stringWithFormat:@"NVE macOS Host Shell (Paired: %@)", self.pairConnect]
+      [self.windowManager setTitle:[NSString stringWithFormat:@"NV macOS Host Shell (Paired: %@)", self.pairConnect]
                       forSurfaceId:self.primarySurfaceId];
     }
   } else {
     [self _attachSurfaceView:rootView surfaceId:self.primarySurfaceId surfaceKey:@"main" initialProps:nil];
     if (self.launchProps.count > 0 && ![rootView applyPropsDictionary:self.launchProps]) {
-      NSLog(@"NVE dylib %@ rejected --prop values %@", self.dylibPath, self.launchProps);
+      NSLog(@"NV dylib %@ rejected --prop values %@", self.dylibPath, self.launchProps);
     }
   }
 }
@@ -509,32 +509,32 @@ void headless_runtime_wake_cb(void *ctx) {
 
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
-    nve::host::LaunchOptions opts;
+    nv::host::LaunchOptions opts;
     std::string parseError;
-    switch (nve::host::parse_launch_args(argc, argv, opts, &parseError)) {
-      case nve::host::LaunchParse::Help:
-        std::printf("Usage: %s %.*s\n", argv[0], static_cast<int>(nve::host::kLaunchUsage.size()),
-                    nve::host::kLaunchUsage.data());
+    switch (nv::host::parse_launch_args(argc, argv, opts, &parseError)) {
+      case nv::host::LaunchParse::Help:
+        std::printf("Usage: %s %.*s\n", argv[0], static_cast<int>(nv::host::kLaunchUsage.size()),
+                    nv::host::kLaunchUsage.data());
         return 0;
-      case nve::host::LaunchParse::Error:
+      case nv::host::LaunchParse::Error:
         std::fprintf(stderr, "error: %s\n", parseError.c_str());
         return 2;
-      case nve::host::LaunchParse::Run:
+      case nv::host::LaunchParse::Run:
         break;
     }
 
     if (opts.pair_transport.empty()) {
-      if (const char *env = std::getenv("NVE_PAIR_TRANSPORT"); env != nullptr && env[0] != '\0') {
-        const auto canonical = nve::host::canonical_pair_transport(env);
+      if (const char *env = std::getenv("NV_PAIR_TRANSPORT"); env != nullptr && env[0] != '\0') {
+        const auto canonical = nv::host::canonical_pair_transport(env);
         if (!canonical.has_value()) {
           std::fprintf(stderr, "error: invalid --pair-transport '%s'\n", env);
           return 2;
         }
         opts.pair_transport.assign(*canonical);
         if (!opts.pair_uri.empty()) {
-          const auto rewritten = nve::host::apply_pair_transport(opts.pair_uri, opts.pair_transport);
+          const auto rewritten = nv::host::apply_pair_transport(opts.pair_uri, opts.pair_transport);
           if (!rewritten.has_value()) {
-            std::fprintf(stderr, "error: invalid --pair URI for NVE_PAIR_TRANSPORT='%s'\n", env);
+            std::fprintf(stderr, "error: invalid --pair URI for NV_PAIR_TRANSPORT='%s'\n", env);
             return 2;
           }
           opts.pair_uri = *rewritten;
@@ -543,7 +543,7 @@ int main(int argc, const char *argv[]) {
     }
 
     NSString *initialTitle = nil;
-    nve::macos::apply_main_bundle_defaults(opts, &initialTitle);
+    nv::macos::apply_main_bundle_defaults(opts, &initialTitle);
 
     if (!opts.props.empty() && opts.dylib_path.empty()) {
       std::fprintf(stderr, "error: --prop applies to the app loaded with --dylib\n");
@@ -564,13 +564,13 @@ int main(int argc, const char *argv[]) {
     const auto toNSString = [](const std::string &s) -> NSString * {
       return s.empty() ? nil : [NSString stringWithUTF8String:s.c_str()];
     };
-    const auto presence = static_cast<nve::hybrid::AppPresence>(opts.presence);
+    const auto presence = static_cast<nv::hybrid::AppPresence>(opts.presence);
     const bool regularPolicy =
-        !opts.pair_uri.empty() || (presence == nve::hybrid::AppPresence::Standard);
+        !opts.pair_uri.empty() || (presence == nv::hybrid::AppPresence::Standard);
     NSApplication *app = [NSApplication sharedApplication];
     [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular
                                            : NSApplicationActivationPolicyAccessory];
-    NveMacAppDelegate *delegate = [[NveMacAppDelegate alloc] init];
+    NvMacAppDelegate *delegate = [[NvMacAppDelegate alloc] init];
     delegate.dylibPath = toNSString(opts.dylib_path);
     delegate.pairConnect = toNSString(opts.pair_uri);
     delegate.pairToken = toNSString(opts.pair_token);

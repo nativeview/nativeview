@@ -1,4 +1,4 @@
-//! Per-thread `CountingAlloc` zero-allocation guards for `nve-desktop-menu` v2:
+//! Per-thread `CountingAlloc` zero-allocation guards for `nativeview-desktop-menu` v2:
 //! - `capabilities()` (8-byte POD across `ServiceSlots`, Direct C-ABI, and Zero-Waste Wire)
 //! - `remove_tray_icon()` and `get_tray_anchor_rect()` (`Ok(Some(28B POD))` / `Ok(None)`)
 //! - `menu_action`, `tray_activated` (28B `TrayAnchorRect`), and `tray_availability_changed`
@@ -11,11 +11,11 @@ use std::ffi::c_void;
 use std::hint::black_box;
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
-use nve_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
-use nve_desktop_menu::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
+use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
+use nativeview_desktop_menu::{
     box_desktop_menu_backend_host_ops, decode_desktop_menu_menu_action,
     decode_desktop_menu_tray_activated, decode_desktop_menu_tray_availability_changed,
     emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
@@ -23,12 +23,12 @@ use nve_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient,
     MenuEventSource, MenuItemPatch, MenuItemSpec, TrayAnchorRect, TrayIconPatch, TrayIconSpec,
     TrayTrigger, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED,
-    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 struct NoAllocDesktopMenu {
     caps: DesktopMenuCapabilities,
@@ -78,36 +78,36 @@ impl DesktopMenuBackend for NoAllocDesktopMenu {
 struct GenAdapter(Arc<NoAllocDesktopMenu>);
 
 impl GeneratedDesktopMenuBackend for GenAdapter {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
-        self.0.capabilities().map_err(NveModStatus::from)
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus> {
+        self.0.capabilities().map_err(NvModStatus::from)
     }
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
-        self.0.set_app_menu(items).map_err(NveModStatus::from)
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
+        self.0.set_app_menu(items).map_err(NvModStatus::from)
     }
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
         self.0
             .set_window_menu(surface_id, items)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
-        self.0.update_item(patch).map_err(NveModStatus::from)
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus> {
+        self.0.update_item(patch).map_err(NvModStatus::from)
     }
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
-        self.0.show_context_menu(req).map_err(NveModStatus::from)
+    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus> {
+        self.0.show_context_menu(req).map_err(NvModStatus::from)
     }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
-        self.0.set_tray_icon(spec).map_err(NveModStatus::from)
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus> {
+        self.0.set_tray_icon(spec).map_err(NvModStatus::from)
     }
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NveModStatus> {
-        self.0.update_tray_icon(patch).map_err(NveModStatus::from)
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus> {
+        self.0.update_tray_icon(patch).map_err(NvModStatus::from)
     }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
-        self.0.remove_tray_icon(tray_id).map_err(NveModStatus::from)
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus> {
+        self.0.remove_tray_icon(tray_id).map_err(NvModStatus::from)
     }
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NveModStatus> {
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus> {
         self.0
             .get_tray_anchor_rect(tray_id)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
 }
 
@@ -238,8 +238,8 @@ fn desktop_menu_hot_paths_capabilities_anchor_rect_events_and_accelerator_are_ze
         ptr: *const u8,
         len: usize,
     ) -> i32 {
-        if service_id != NVE_MOD_DESKTOP_MENU_SERVICE_ID || len > 64 {
-            return NveModStatus::InvalidArg.as_i32();
+        if service_id != NV_MOD_DESKTOP_MENU_SERVICE_ID || len > 64 {
+            return NvModStatus::InvalidArg.as_i32();
         }
         // SAFETY: `ctx` points to stack-local `StackSinkState` for the duration of `emit`.
         let st = unsafe { &mut *(ctx as *mut StackSinkState) };
@@ -248,34 +248,34 @@ fn desktop_menu_hot_paths_capabilities_anchor_rect_events_and_accelerator_are_ze
         match event_id {
             EVENT_MENU_ACTION => {
                 let Ok(ev) = decode_desktop_menu_menu_action(bytes) else {
-                    return NveModStatus::Codec.as_i32();
+                    return NvModStatus::Codec.as_i32();
                 };
                 st.last_item_id = ev.item_id;
             }
             EVENT_TRAY_ACTIVATED => {
                 let Ok(ev) = decode_desktop_menu_tray_activated(bytes) else {
-                    return NveModStatus::Codec.as_i32();
+                    return NvModStatus::Codec.as_i32();
                 };
                 st.last_item_id = ev.tray_id;
             }
             EVENT_TRAY_AVAILABILITY_CHANGED => {
                 let Ok(ev) = decode_desktop_menu_tray_availability_changed(bytes) else {
-                    return NveModStatus::Codec.as_i32();
+                    return NvModStatus::Codec.as_i32();
                 };
                 st.last_item_id = u32::from(ev.available);
             }
-            _ => return NveModStatus::InvalidArg.as_i32(),
+            _ => return NvModStatus::InvalidArg.as_i32(),
         }
         st.last_len = len;
         st.count += 1;
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
     let mut sink_state = StackSinkState {
         last_item_id: 0,
         last_len: 0,
         count: 0,
     };
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&mut sink_state as *mut StackSinkState).cast::<c_void>(),
         emit_fn: Some(stack_sink_emit),
     };
@@ -289,7 +289,7 @@ fn desktop_menu_hot_paths_capabilities_anchor_rect_events_and_accelerator_are_ze
                     42,
                     black_box(i),
                 ),
-                NveModStatus::Ok
+                NvModStatus::Ok
             );
             assert_eq!(
                 emit_desktop_menu_tray_activated(
@@ -299,11 +299,11 @@ fn desktop_menu_hot_paths_capabilities_anchor_rect_events_and_accelerator_are_ze
                     TrayTrigger::LeftClick,
                     expected_anchor,
                 ),
-                NveModStatus::Ok
+                NvModStatus::Ok
             );
             assert_eq!(
                 emit_desktop_menu_tray_availability_changed(sink, SurfaceToken::NULL, true),
-                NveModStatus::Ok
+                NvModStatus::Ok
             );
         }
     });

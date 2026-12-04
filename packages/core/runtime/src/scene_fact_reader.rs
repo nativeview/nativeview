@@ -1,25 +1,25 @@
-//! The Rust `SceneReader` of `NveSceneView::facts` ([INV:scene-facts-registered]), with the
+//! The Rust `SceneReader` of `NvSceneView::facts` ([INV:scene-facts-registered]), with the
 //! generated host resolvers' semantics: the table is resolved lazily once per acquired view and
-//! rejected as a whole on a bad table (`fact_count > NVE_SCENE_FACT_MAX`, null table), an unknown
+//! rejected as a whole on a bad table (`fact_count > NV_SCENE_FACT_MAX`, null table), an unknown
 //! or duplicate id, a missing fact, a `stride` / `count` other than the registered shape, null
 //! data, or an element out of range (a per-node `u8` above its maximum, a scalar node id outside
 //! `node_capacity` or — when `rows` is non-null — not `LIVE` with matching generation). Reads are
 //! O(1) after. Zero allocations.
 
-use nve_abi::{
-    NodeId, NveSceneView, SceneFact, SceneFactElem, SceneFactShape, NVE_NODE_ROW_FLAG_LIVE,
-    NVE_SCENE_FACT_MAX,
+use nativeview_abi::{
+    NodeId, NvSceneView, SceneFact, SceneFactElem, SceneFactShape, NV_NODE_ROW_FLAG_LIVE,
+    NV_SCENE_FACT_MAX,
 };
 
 use crate::surface::SceneReadGuard;
 
 const FACTS: usize = SceneFact::ALL.len();
-const _: () = assert!(FACTS > 0 && FACTS <= NVE_SCENE_FACT_MAX as usize && FACTS <= 32);
+const _: () = assert!(FACTS > 0 && FACTS <= NV_SCENE_FACT_MAX as usize && FACTS <= 32);
 
 /// Why a published fact table was rejected (the generated host resolvers' `SceneFactError`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SceneFactError {
-    /// `fact_count > NVE_SCENE_FACT_MAX`, or a non-empty table at null.
+    /// `fact_count > NV_SCENE_FACT_MAX`, or a non-empty table at null.
     Table,
     /// An entry whose `fact_id` no registered fact has.
     Unknown,
@@ -44,14 +44,14 @@ impl ResolvedFacts {
     ///
     /// # Safety
     /// `v`'s `facts` table and every entry's `data` must be readable (the reader lock is held).
-    pub(crate) unsafe fn resolve(v: &NveSceneView) -> Result<Self, SceneFactError> {
-        if v.fact_count > NVE_SCENE_FACT_MAX || (v.fact_count != 0 && v.facts.is_null()) {
+    pub(crate) unsafe fn resolve(v: &NvSceneView) -> Result<Self, SceneFactError> {
+        if v.fact_count > NV_SCENE_FACT_MAX || (v.fact_count != 0 && v.facts.is_null()) {
             return Err(SceneFactError::Table);
         }
         let table = if v.fact_count == 0 {
             &[][..]
         } else {
-            // SAFETY: non-null, `fact_count <= NVE_SCENE_FACT_MAX` entries published until release.
+            // SAFETY: non-null, `fact_count <= NV_SCENE_FACT_MAX` entries published until release.
             unsafe { core::slice::from_raw_parts(v.facts, v.fact_count as usize) }
         };
         let mut out = [(core::ptr::null(), 0usize); FACTS];
@@ -96,7 +96,7 @@ impl ResolvedFacts {
                         } else if !v.rows.is_null() {
                             // SAFETY: `v.rows` has `v.node_capacity` entries while the reader lock is held.
                             let row = unsafe { &*v.rows.add(idx) };
-                            (row.flags & NVE_NODE_ROW_FLAG_LIVE) != 0 && row.generation == id.generation()
+                            (row.flags & NV_NODE_ROW_FLAG_LIVE) != 0 && row.generation == id.generation()
                         } else {
                             true
                         }
@@ -168,7 +168,7 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
-    use nve_abi::{NveSceneFact, NveSceneView, SceneFact, SceneFactElem, SceneFactShape};
+    use nativeview_abi::{NvSceneFact, NvSceneView, SceneFact, SceneFactElem, SceneFactShape};
 
     use super::{ResolvedFacts, SceneFactError, SceneFacts, FACTS};
 
@@ -178,7 +178,7 @@ mod tests {
     struct Fixture {
         per_node: [u8; CAPACITY as usize * 16],
         scalar: [u8; 4],
-        table: Vec<NveSceneFact>,
+        table: Vec<NvSceneFact>,
     }
 
     impl Fixture {
@@ -196,11 +196,11 @@ mod tests {
         }
 
         fn resolve(&self) -> Result<ResolvedFacts, SceneFactError> {
-            let view = NveSceneView {
+            let view = NvSceneView {
                 facts: self.table.as_ptr(),
                 fact_count: self.table.len() as u32,
                 node_capacity: CAPACITY,
-                ..NveSceneView::default()
+                ..NvSceneView::default()
             };
             // SAFETY: every entry borrows `self`'s buffers, alive for the call.
             unsafe { ResolvedFacts::resolve(&view) }
@@ -230,7 +230,7 @@ mod tests {
             assert_eq!(len, expected, "{fact:?}");
         }
         assert_eq!(facts.node(SceneFact::ALL[scalar_slot()]), None, "0 is no node");
-        assert!(FACTS <= nve_abi::NVE_SCENE_FACT_MAX as usize);
+        assert!(FACTS <= nativeview_abi::NV_SCENE_FACT_MAX as usize);
     }
 
     #[test]
@@ -254,7 +254,7 @@ mod tests {
         }
         let mut f = Fixture::new();
         let first = f.table[0];
-        f.table.extend((0..nve_abi::NVE_SCENE_FACT_MAX).map(|_| first));
+        f.table.extend((0..nativeview_abi::NV_SCENE_FACT_MAX).map(|_| first));
         assert_eq!(f.resolve().err(), Some(SceneFactError::Table), "too many entries");
     }
 }

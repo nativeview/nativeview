@@ -3,13 +3,13 @@
 
 use std::any::Any;
 
-use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, SurfaceId, ValidatedEvents};
-use nve_backend_web::{WebBackend, WebTableRegistry};
-use nve_dioxus::DioxusSurface;
-use nve_engine::{BackendApplyStats, BackendError, Viewport};
-use nve_store::NodeStore;
+use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId, ValidatedEvents};
+use nativeview_backend_web::{WebBackend, WebTableRegistry};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{BackendApplyStats, BackendError, Viewport};
+use nativeview_store::NodeStore;
 
-/// Hosted application seam decoupled from specific app crates so `nve-backend-web-runtime`
+/// Hosted application seam decoupled from specific app crates so `nativeview-backend-web-runtime`
 /// remains reusable across any web host or bundle.
 pub trait WebSessionApp: 'static {
     /// Registers the hosted app family's shared web table plugins (the same set its SSR server
@@ -38,7 +38,7 @@ pub trait WebSessionApp: 'static {
     fn store(&self) -> &NodeStore;
 
     #[cfg(feature = "dev")]
-    fn apply_hot_patch(&mut self, _patch: &nve_engine::HotPatchMsg) -> bool {
+    fn apply_hot_patch(&mut self, _patch: &nativeview_engine::HotPatchMsg) -> bool {
         false
     }
 
@@ -48,7 +48,7 @@ pub trait WebSessionApp: 'static {
 
     fn take_unconsumed_key(&mut self) -> bool;
 
-    fn bind_host(&mut self, _callbacks: Option<NveHostCallbacks>) -> bool {
+    fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) -> bool {
         false
     }
 
@@ -56,7 +56,7 @@ pub trait WebSessionApp: 'static {
         false
     }
 
-    fn bind_direct_host(&mut self, _env: Option<NveDirectHostEnv>) -> bool {
+    fn bind_direct_host(&mut self, _env: Option<NvDirectHostEnv>) -> bool {
         false
     }
 
@@ -139,7 +139,7 @@ impl WebSessionApp for DioxusWebApp {
     }
 
     #[cfg(feature = "dev")]
-    fn apply_hot_patch(&mut self, patch: &nve_engine::HotPatchMsg) -> bool {
+    fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool {
         self.surface.apply_hot_patch(patch)
     }
 
@@ -159,7 +159,7 @@ impl WebSessionApp for DioxusWebApp {
         self.surface.dispatch_window_inset_events(batch).0
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool {
         self.surface.bind_direct_host(env)
     }
 

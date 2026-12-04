@@ -1,4 +1,4 @@
-//! Browser `wasm32` leaf provider for `nve-linking` (`NVE_MOD_LINKING_SERVICE_ID`).
+//! Browser `wasm32` leaf provider for `nativeview-linking` (`NV_MOD_LINKING_SERVICE_ID`).
 //!
 //! Enforces `validate_linking_url` plus a strict browser scheme allowlist (`http`, `https`, `mailto`,
 //! `tel`) rejecting `javascript:`, `data:`, `file:`, and other dangerous schemes before calling
@@ -10,9 +10,9 @@ pub mod table;
 
 use std::sync::{Arc, Mutex};
 
-use nve_host_services::ServiceError;
-pub use nve_linking::DirectLinkingClient;
-use nve_linking::{validate_linking_url, LinkingBackend, PendingUrlQueue, BROADCAST_SURFACE};
+use nativeview_host_services::ServiceError;
+pub use nativeview_linking::DirectLinkingClient;
+use nativeview_linking::{validate_linking_url, LinkingBackend, PendingUrlQueue, BROADCAST_SURFACE};
 pub use table::{install_linking_web, register_linking_web_tables, LinkWebSystem};
 
 /// Allowed external URL schemes in a browser context (case-insensitive ASCII).
@@ -114,10 +114,10 @@ mod tests {
         let a_clone = a.clone();
         let b = WebLinking::new();
         assert_eq!(a.take_pending_url().unwrap(), None, "no page URL outside wasm32");
-        a.enqueue_url(" nve://doc/1 ").unwrap();
+        a.enqueue_url(" nv://doc/1 ").unwrap();
         assert!(a.enqueue_url("not a url").is_err());
         assert_eq!(b.take_pending_url().unwrap(), None, "separate instances stay isolated");
-        assert_eq!(a_clone.take_pending_url().unwrap().as_deref(), Some("nve://doc/1"));
+        assert_eq!(a_clone.take_pending_url().unwrap().as_deref(), Some("nv://doc/1"));
         assert_eq!(a.take_pending_url().unwrap(), None);
     }
 }
@@ -127,7 +127,7 @@ mod wasm_impl {
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(inline_js = "
-export function nve_web_open_url(url) {
+export function nv_web_open_url(url) {
   try {
     if (typeof window === 'undefined' || typeof window.open !== 'function') return false;
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -137,7 +137,7 @@ export function nve_web_open_url(url) {
   }
 }
 
-export function nve_web_page_url() {
+export function nv_web_page_url() {
   try {
     if (typeof window !== 'undefined' && window.location && typeof window.location.href === 'string') {
       return window.location.href;
@@ -147,16 +147,16 @@ export function nve_web_page_url() {
 }
 ")]
     extern "C" {
-        fn nve_web_open_url(url: &str) -> bool;
-        fn nve_web_page_url() -> String;
+        fn nv_web_open_url(url: &str) -> bool;
+        fn nv_web_page_url() -> String;
     }
 
     pub(super) fn open_url(url: &str) -> bool {
-        nve_web_open_url(url)
+        nv_web_open_url(url)
     }
 
     pub(super) fn page_url() -> Option<String> {
-        let href = nve_web_page_url();
+        let href = nv_web_page_url();
         (!href.is_empty()).then_some(href)
     }
 }

@@ -1,15 +1,15 @@
 //! Pure UAX #29 grapheme-safe UTF-8 editing, paste line-ending normalization, W3C key
 //! classification, and geometry/value helpers for [`crate::TextInputSkiaSystem`].
 
-use nve_abi::{EventFlags, NodeId};
-use nve_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
-use nve_text_input::{TextInputEvent, TextInputEventBufExt};
-use nve_engine::editing::{
+use nativeview_abi::{EventFlags, NodeId};
+use nativeview_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
+use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, normalize_line_endings,
     prev_grapheme_boundary,
 };
-use nve_engine::LayoutRect;
-use nve_store::NodeStore;
+use nativeview_engine::LayoutRect;
+use nativeview_store::NodeStore;
 
 use crate::geometry::{
     compute_text_input_inner_rect, compute_text_input_scroll_x, cursor_byte_index_at_local_x,

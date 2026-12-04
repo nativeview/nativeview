@@ -3,12 +3,12 @@
 
 use core::mem::MaybeUninit;
 
-use nve_codec::{ByteReader, ByteSink, CodecError, StackWriter};
+use nativeview_codec::{ByteReader, ByteSink, CodecError, StackWriter};
 
 use super::{
-    BatchReadError, BatchReplyToken, NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS,
+    BatchReadError, BatchReplyToken, NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS,
 };
-use super::super::direct::NveModStatus;
+use super::super::direct::NvModStatus;
 
 #[inline]
 fn read_le_u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -38,66 +38,66 @@ impl<'a> BatchReplyTable<'a> {
     }
 
     /// Validates `bytes` in a single zero-allocation pass, verifying
-    /// `actual_reply_count == expected_replies`, strict `<= NVE_DIRECT_BATCH_MAX_BYTES`,
+    /// `actual_reply_count == expected_replies`, strict `<= NV_DIRECT_BATCH_MAX_BYTES`,
     /// overflow-proof trailer math, and monotonic offsets.
     pub fn parse(
         bytes: &'a [u8],
         batch_gen: u32,
         expected_replies: u32,
-    ) -> Result<Self, NveModStatus> {
-        if bytes.len() > NVE_DIRECT_BATCH_MAX_BYTES {
-            return Err(NveModStatus::Codec);
+    ) -> Result<Self, NvModStatus> {
+        if bytes.len() > NV_DIRECT_BATCH_MAX_BYTES {
+            return Err(NvModStatus::Codec);
         }
         if bytes.is_empty() {
             return if expected_replies == 0 {
                 Ok(Self::empty(batch_gen))
             } else {
-                Err(NveModStatus::Codec)
+                Err(NvModStatus::Codec)
             };
         }
         if expected_replies == 0 || bytes.len() < 12 {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         }
         let Some(reply_count) = read_le_u32_at(bytes, bytes.len() - 4) else {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         };
         if reply_count == 0
-            || reply_count > NVE_DIRECT_BATCH_MAX_OPS
+            || reply_count > NV_DIRECT_BATCH_MAX_OPS
             || reply_count != expected_replies
         {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         }
         let Some(trailer_bytes) = (reply_count as usize)
             .checked_add(2)
             .and_then(|n| n.checked_mul(4))
         else {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         };
         if trailer_bytes > bytes.len() {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         }
         let trailer_start = bytes.len() - trailer_bytes;
         let Some(first_off) = read_le_u32_at(bytes, trailer_start) else {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         };
         if first_off != 0 {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         }
         let mut prev = 0u32;
         for i in 0..(reply_count as usize) {
             let Some(next) = read_le_u32_at(bytes, trailer_start + (i + 1) * 4) else {
-                return Err(NveModStatus::Codec);
+                return Err(NvModStatus::Codec);
             };
             let Some(min_next) = prev.checked_add(2) else {
-                return Err(NveModStatus::Codec);
+                return Err(NvModStatus::Codec);
             };
             if next < min_next || (next as usize) > trailer_start {
-                return Err(NveModStatus::Codec);
+                return Err(NvModStatus::Codec);
             }
             prev = next;
         }
         if (prev as usize) != trailer_start {
-            return Err(NveModStatus::Codec);
+            return Err(NvModStatus::Codec);
         }
         Ok(Self {
             bytes,
@@ -195,7 +195,7 @@ impl OwnedBatchReplies {
         bytes: Vec<u8>,
         batch_gen: u32,
         expected_replies: u32,
-    ) -> Result<Self, NveModStatus> {
+    ) -> Result<Self, NvModStatus> {
         let parsed = BatchReplyTable::parse(&bytes, batch_gen, expected_replies)?;
         let trailer_start = parsed.trailer_start;
         let reply_count = parsed.reply_count;
@@ -339,10 +339,10 @@ impl<'a> BatchReplyWriter<'a> {
     #[inline]
     fn push_offset(&mut self, off: u32) -> Result<(), CodecError> {
         let count = self.offsets.len();
-        if count >= NVE_DIRECT_BATCH_MAX_OPS as usize {
+        if count >= NV_DIRECT_BATCH_MAX_OPS as usize {
             return Err(CodecError::LenOverflow {
                 len: count + 1,
-                max: NVE_DIRECT_BATCH_MAX_OPS as usize,
+                max: NV_DIRECT_BATCH_MAX_OPS as usize,
             });
         }
         self.offsets.push(off);
@@ -362,20 +362,20 @@ impl<'a> BatchReplyWriter<'a> {
         }
         let res = (|| -> Result<(), CodecError> {
             let start = self.writer.len();
-            if start > NVE_DIRECT_BATCH_MAX_BYTES {
+            if start > NV_DIRECT_BATCH_MAX_BYTES {
                 return Err(CodecError::LenOverflow {
                     len: start,
-                    max: NVE_DIRECT_BATCH_MAX_BYTES,
+                    max: NV_DIRECT_BATCH_MAX_BYTES,
                 });
             }
             self.push_offset(start as u32)?;
             self.writer.put_u16(opcode)?;
             encode(&mut self.writer)?;
             let end = self.writer.len();
-            if end > NVE_DIRECT_BATCH_MAX_BYTES {
+            if end > NV_DIRECT_BATCH_MAX_BYTES {
                 return Err(CodecError::LenOverflow {
                     len: end,
-                    max: NVE_DIRECT_BATCH_MAX_BYTES,
+                    max: NV_DIRECT_BATCH_MAX_BYTES,
                 });
             }
             Ok(())
@@ -403,12 +403,12 @@ impl<'a> BatchReplyWriter<'a> {
                         .checked_add(trailer_bytes)
                         .ok_or(CodecError::LenOverflow {
                             len: usize::MAX,
-                            max: NVE_DIRECT_BATCH_MAX_BYTES,
+                            max: NV_DIRECT_BATCH_MAX_BYTES,
                         })?;
-                    if total > NVE_DIRECT_BATCH_MAX_BYTES {
+                    if total > NV_DIRECT_BATCH_MAX_BYTES {
                         return Err(CodecError::LenOverflow {
                             len: total,
-                            max: NVE_DIRECT_BATCH_MAX_BYTES,
+                            max: NV_DIRECT_BATCH_MAX_BYTES,
                         });
                     }
                     for &off in self.offsets.as_slice() {

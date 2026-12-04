@@ -84,7 +84,7 @@ pub(super) fn validate_batchable_module(
             })?;
         }
         // R9 — Unified error type across all batchable methods (infallible normalizes cleanly)
-        //      and custom #[repr(i32)] error discriminants must not collide with NveModStatus
+        //      and custom #[repr(i32)] error discriminants must not collide with NvModStatus
         //      protocol codes (-8 InternalError, -9 SchemaMismatch, -10 NullHandle, -11 Codec).
         if let HybridType::Result { err, .. } = &method.return_type {
             if let HybridType::Enum(ename) = err.as_ref()
@@ -95,7 +95,7 @@ pub(super) fn validate_batchable_module(
                         && let Some(status_name) = reserved_batch_protocol_status_name(code)
                     {
                         return Err(SpecError::validation(format!(
-                            "module '{}': #[batchable] custom error enum '{}::{}' discriminant {} collides with reserved NveModStatus::{status_name} protocol code",
+                            "module '{}': #[batchable] custom error enum '{}::{}' discriminant {} collides with reserved NvModStatus::{status_name} protocol code",
                             m.name, enum_spec.name, v.name, code
                         )));
                     }

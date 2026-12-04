@@ -6,8 +6,8 @@
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_tables::LayoutDirection;
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::LayoutDirection;
 
 use crate::components::control_chrome::{
     control_desc_style, control_label_style, control_value_style, join_describedby, slider_fill_style,
@@ -44,7 +44,7 @@ pub fn Slider(
     #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
@@ -55,7 +55,7 @@ pub fn Slider(
     let range = SliderRange::new(min, max, step);
 
     let base_id = use_instance_id(
-        "nve-slider",
+        "nv-slider",
         id.as_deref()
             .filter(|s| !s.is_empty())
             .or(test_id.as_deref()),
@@ -87,7 +87,7 @@ pub fn Slider(
         .gap(theme.spacing.xs)
         .width_pct(100.0)
         .min_width_px(0.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let merged_desc = merge_aria_describedby(join_describedby(aria_describedby, desc_id.clone()), tip_ctx);
     let a11y_label = accessibility_label.or_else(|| label.clone());
@@ -111,21 +111,21 @@ pub fn Slider(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             if label.is_some() || show_value {
                 ScaledRow {
                     if let Some(ref lbl) = label {
                         text {
                             id: label_id.clone(),
                             test_id: label_id.clone(),
-                            nve_style: control_label_style(&theme, disabled),
+                            nv_style: control_label_style(&theme, disabled),
                             "{lbl}"
                         }
                     }
                     if show_value {
                         text {
                             test_id: format!("{base_id}-value"),
-                            nve_style: control_value_style(&theme, disabled),
+                            nv_style: control_value_style(&theme, disabled),
                             "{shown_value}"
                         }
                     }
@@ -145,7 +145,7 @@ pub fn Slider(
                 aria_valuetext: value_text,
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
-                nve_style: track_style,
+                nv_style: track_style,
                 onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
                 onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
                 onpointerdown: move |ev: PointerEvent| {
@@ -178,12 +178,12 @@ pub fn Slider(
                     }
                 },
                 view {
-                    nve_style: slider_rail_style(&theme, m, is_vertical),
-                    view { nve_style: slider_fill_style(&theme, 0.0, pct, is_vertical, is_rtl) }
+                    nv_style: slider_rail_style(&theme, m, is_vertical),
+                    view { nv_style: slider_fill_style(&theme, 0.0, pct, is_vertical, is_rtl) }
                 }
                 view {
                     test_id: format!("{base_id}-thumb"),
-                    nve_style: slider_thumb_style(&theme, m, pct, is_vertical, is_rtl, disabled, tip_ctx),
+                    nv_style: slider_thumb_style(&theme, m, pct, is_vertical, is_rtl, disabled, tip_ctx),
                 }
             }
             if let Some(field) = name {
@@ -195,14 +195,14 @@ pub fn Slider(
                     test_id: desc_id.clone(),
                     accessibility_role: "alert",
                     aria_live: "assertive",
-                    nve_style: control_desc_style(&theme, true),
+                    nv_style: control_desc_style(&theme, true),
                     "{err_msg}"
                 }
             } else if let Some(ref help_msg) = helper_text {
                 text {
                     id: desc_id.clone(),
                     test_id: desc_id.clone(),
-                    nve_style: control_desc_style(&theme, false),
+                    nv_style: control_desc_style(&theme, false),
                     "{help_msg}"
                 }
             }

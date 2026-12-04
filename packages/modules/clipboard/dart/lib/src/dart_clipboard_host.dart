@@ -3,8 +3,8 @@ library;
 
 import 'dart:async';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
 
 import 'clipboard_hybrid.generated.dart';
 
@@ -29,7 +29,7 @@ abstract interface class ClipboardPlatformAdapter {
   Future<void> writeTextAsync(String text);
 }
 
-/// Validates clipboard UTF-8 text per the shared NVE clipboard contract (rejects embedded NULs).
+/// Validates clipboard UTF-8 text per the shared NV clipboard contract (rejects embedded NULs).
 void validateClipboardText(String text) {
   if (text.contains('\u0000')) {
     throw DirectException(
@@ -150,19 +150,19 @@ final class DartClipboardHost extends HybridClipboardHost {
   int get pendingRequestCount => _pending.length;
 
   @override
-  String? readText(NveSurfaceToken surface) => _adapter.readTextSync();
+  String? readText(NvSurfaceToken surface) => _adapter.readTextSync();
 
   @override
-  void writeText(NveSurfaceToken surface, String text) {
+  void writeText(NvSurfaceToken surface, String text) {
     validateClipboardText(text);
     _adapter.writeTextSync(text);
   }
 
   @override
-  bool hasText(NveSurfaceToken surface) => _adapter.hasTextSync();
+  bool hasText(NvSurfaceToken surface) => _adapter.hasTextSync();
 
   @override
-  void clear(NveSurfaceToken surface) => _adapter.clearSync();
+  void clear(NvSurfaceToken surface) => _adapter.clearSync();
 
   Future<T> _runCancellable<T>(int requestId, Future<T> Function() start) {
     if (requestId != 0 && _cancelledTombstones.remove(requestId)) {
@@ -216,11 +216,11 @@ final class DartClipboardHost extends HybridClipboardHost {
   }
 
   @override
-  Future<String?> readTextAsync(NveSurfaceToken surface, {int requestId = 0}) =>
+  Future<String?> readTextAsync(NvSurfaceToken surface, {int requestId = 0}) =>
       _runCancellable<String?>(requestId, _adapter.readTextAsync);
 
   @override
-  Future<void> writeTextAsync(NveSurfaceToken surface, String text, {int requestId = 0}) =>
+  Future<void> writeTextAsync(NvSurfaceToken surface, String text, {int requestId = 0}) =>
       _runCancellable<void>(requestId, () {
         validateClipboardText(text);
         return _adapter.writeTextAsync(text);

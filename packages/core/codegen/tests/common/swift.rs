@@ -1,4 +1,4 @@
-//! Builds the static Swift host runtime (`packages/core/host-swift`: `NveHost`, `NveHostAbi`) as
+//! Builds the static Swift host runtime (`packages/core/host-swift`: `NativeViewHost`, `NativeViewHostAbi`) as
 //! real Swift 6 modules for generated-code compiler tests, from a fresh copy plus freshly generated
 //! ABI files, so no test depends on generated files existing in the repo.
 
@@ -7,15 +7,15 @@ use std::process::Command;
 
 use super::{copy_tree, workspace_root, write_generated_c_abi_headers};
 
-/// Search paths of a built host runtime: `include` holds the `CNveAbi` module (generated C ABI) and
-/// `modules` the `NveHost` / `NveHostAbi` `.swiftmodule`s and static libraries.
+/// Search paths of a built host runtime: `include` holds the `CNvAbi` module (generated C ABI) and
+/// `modules` the `NativeViewHost` / `NativeViewHostAbi` `.swiftmodule`s and static libraries.
 pub struct SwiftHost {
     pub include: PathBuf,
     pub modules: PathBuf,
 }
 
 impl SwiftHost {
-    /// `-I include -I modules`: enough to `import CNveAbi, NveHost, NveHostAbi`.
+    /// `-I include -I modules`: enough to `import CNvAbi, NativeViewHost, NativeViewHostAbi`.
     pub fn search_args(&self, cmd: &mut Command) {
         cmd.arg("-I").arg(&self.include).arg("-I").arg(&self.modules);
     }
@@ -24,20 +24,20 @@ impl SwiftHost {
     pub fn lib_args(&self, cmd: &mut Command) {
         cmd.arg("-L")
             .arg(&self.modules)
-            .args(["-lNveHostAbi", "-lNveHost"]);
+            .args(["-lNativeViewHostAbi", "-lNativeViewHost"]);
     }
 }
 
 /// Strict flags every Swift compile in these tests uses.
 pub const SWIFT_STRICT: [&str; 3] = ["-swift-version", "6", "-warnings-as-errors"];
 
-/// Builds `NveHost` and `NveHostAbi` under `dir`; `extra` is passed to every `swiftc` (e.g.
+/// Builds `NativeViewHost` and `NativeViewHostAbi` under `dir`; `extra` is passed to every `swiftc` (e.g.
 /// `-sanitize=address`).
 pub fn build_host_swift(dir: &Path, extra: &[&str]) -> SwiftHost {
     let include = dir.join("include");
     write_generated_c_abi_headers(&include);
     let host_cxx = workspace_root().join("packages/core/host-cxx/include/module.modulemap");
-    let raw_map = std::fs::read_to_string(&host_cxx).expect("read CNveAbi module map");
+    let raw_map = std::fs::read_to_string(&host_cxx).expect("read CNvAbi module map");
     let filtered_map: String = raw_map
         .lines()
         .filter(|line| {
@@ -52,13 +52,13 @@ pub fn build_host_swift(dir: &Path, extra: &[&str]) -> SwiftHost {
         .map(|line| format!("{line}\n"))
         .collect();
     std::fs::write(include.join("module.modulemap"), filtered_map)
-        .expect("write CNveAbi module map");
+        .expect("write CNvAbi module map");
 
     let sources = dir.join("host-swift");
     let pkg = workspace_root().join("packages/core/host-swift/Sources");
-    copy_tree(&pkg.join("NveHost"), &sources.join("NveHost"));
-    copy_tree(&pkg.join("NveHostAbi"), &sources.join("NveHostAbi"));
-    let generated = nve_codegen::generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
+    copy_tree(&pkg.join("NativeViewHost"), &sources.join("NativeViewHost"));
+    copy_tree(&pkg.join("NativeViewHostAbi"), &sources.join("NativeViewHostAbi"));
+    let generated = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host ABI files");
     for file in generated {
         if let Some(rel) = file
@@ -72,7 +72,7 @@ pub fn build_host_swift(dir: &Path, extra: &[&str]) -> SwiftHost {
     let modules = dir.join("modules");
     std::fs::create_dir_all(&modules).expect("create Swift module dir");
     let host = SwiftHost { include, modules };
-    for module in ["NveHost", "NveHostAbi"] {
+    for module in ["NativeViewHost", "NativeViewHostAbi"] {
         let mut cmd = Command::new("swiftc");
         cmd.args(SWIFT_STRICT)
             .args(extra)

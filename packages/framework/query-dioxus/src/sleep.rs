@@ -1,8 +1,8 @@
-//! Retry-backoff sleep abstraction (`SleepCallback`) defaulting to the shared [`nve_timer`]
+//! Retry-backoff sleep abstraction (`SleepCallback`) defaulting to the shared [`nativeview_timer`]
 //! one-shot timer, with injectable deterministic test hooks.
 
-use nve_query::Shared;
-use nve_rpc::BoxFuture;
+use nativeview_query::Shared;
+use nativeview_rpc::BoxFuture;
 
 /// Async sleep callback used by [`crate::QueryClientProvider`] for exponential retry backoff.
 #[cfg(not(target_arch = "wasm32"))]
@@ -46,7 +46,7 @@ impl PartialEq for SleepHandle {
 impl Eq for SleepHandle {}
 
 /// Returns the default platform [`SleepCallback`]: the shared cancel-on-drop
-/// [`nve_timer::sleep_ms`] (one timer thread on native, `setTimeout` on `wasm32`).
+/// [`nativeview_timer::sleep_ms`] (one timer thread on native, `setTimeout` on `wasm32`).
 pub fn default_sleep_callback() -> SleepCallback {
-    Shared::new(|ms: u32| -> BoxFuture<'static, ()> { Box::pin(nve_timer::sleep_ms(ms)) })
+    Shared::new(|ms: u32| -> BoxFuture<'static, ()> { Box::pin(nativeview_timer::sleep_ms(ms)) })
 }

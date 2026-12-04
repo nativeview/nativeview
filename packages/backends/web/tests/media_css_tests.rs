@@ -1,44 +1,44 @@
-//! CSS `@media` condition and De Morgan negation tests for `nve_backend_web::media_css`, and the
+//! CSS `@media` condition and De Morgan negation tests for `nativeview_backend_web::media_css`, and the
 //! base reset's native overlay rules.
 
-use nve_abi::ColorScheme;
-use nve_backend_web::media_css::{
+use nativeview_abi::ColorScheme;
+use nativeview_backend_web::media_css::{
     color_scheme_as_css, color_scheme_negated_css, write_media_css_condition,
     write_negated_media_css_conditions,
 };
-use nve_backend_web::NVE_BASE_RESET_CSS;
-use nve_tables::media::{MediaEnv, MediaPointer, MediaQuery};
+use nativeview_backend_web::NV_BASE_RESET_CSS;
+use nativeview_tables::media::{MediaEnv, MediaPointer, MediaQuery};
 
 #[test]
 fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
     assert!(
-        NVE_BASE_RESET_CSS
-            .contains(".nve:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}"),
-        "base reset must keep UA display:none on closed <dialog> and [popover]: {NVE_BASE_RESET_CSS}"
+        NV_BASE_RESET_CSS
+            .contains(".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}"),
+        "base reset must keep UA display:none on closed <dialog> and [popover]: {NV_BASE_RESET_CSS}"
     );
-    assert!(NVE_BASE_RESET_CSS.contains("dialog.nve::backdrop{"), "dialog::backdrop styled");
+    assert!(NV_BASE_RESET_CSS.contains("dialog.nv::backdrop{"), "dialog::backdrop styled");
     // Open dialogs and open popovers must never be hidden unconditionally.
     for forbidden in ["dialog[open]{display:none", ":popover-open{display:none", "dialog{display:none"] {
-        assert!(!NVE_BASE_RESET_CSS.contains(forbidden), "{forbidden}");
+        assert!(!NV_BASE_RESET_CSS.contains(forbidden), "{forbidden}");
     }
 }
 
 #[test]
 fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
-    use nve_backend_web::css::write_store_node_css;
-    use nve_store::{ChangeSet, NodeStore, Rgba};
-    use nve_tables::tables::{register_core_tables, Visual};
+    use nativeview_backend_web::css::write_store_node_css;
+    use nativeview_store::{ChangeSet, NodeStore, Rgba};
+    use nativeview_tables::tables::{register_core_tables, Visual};
 
-    let base_layer_start = NVE_BASE_RESET_CSS
-        .find("@layer nve-base{")
-        .expect("@layer nve-base start");
-    let unlayered_dialog = NVE_BASE_RESET_CSS
-        .find(".nve:is(dialog:not([open])")
+    let base_layer_start = NV_BASE_RESET_CSS
+        .find("@layer nv-base{")
+        .expect("@layer nv-base start");
+    let unlayered_dialog = NV_BASE_RESET_CSS
+        .find(".nv:is(dialog:not([open])")
         .expect("unlayered section start");
-    let base_layer = &NVE_BASE_RESET_CSS[base_layer_start..unlayered_dialog];
-    let unlayered = &NVE_BASE_RESET_CSS[unlayered_dialog..];
+    let base_layer = &NV_BASE_RESET_CSS[base_layer_start..unlayered_dialog];
+    let unlayered = &NV_BASE_RESET_CSS[unlayered_dialog..];
 
-    // Tier 1 inside `@layer nve-base`: system colors only (zero geometry change on toggle).
+    // Tier 1 inside `@layer nv-base`: system colors only (zero geometry change on toggle).
     let tier1_start = base_layer
         .find("@media (forced-colors:active){")
         .expect("tier-1 forced-colors block");
@@ -58,10 +58,10 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     // Tier 2 unlayered: focus ring, checked/selected Highlight, dashed LinkText invalid, disabled GrayText, SVG/canvas.
     assert!(unlayered.contains("@media (forced-colors:active){"));
     assert!(unlayered.contains("outline:2px solid Highlight;outline-offset:2px"));
-    let checked_rule = ":where(.nve[role=\"checkbox\"][aria-checked=\"true\"] > .nve:first-child,.nve[role=\"checkbox\"][aria-checked=\"mixed\"] > .nve:first-child,.nve[role=\"switch\"][aria-checked=\"true\"] > .nve:first-child){border-color:Highlight}";
-    let selected_rule = ":where(.nve[aria-selected=\"true\"],.nve[aria-pressed=\"true\"]){border-color:Highlight}";
-    let invalid_rule = ":where(input.nve[aria-invalid=\"true\"],textarea.nve[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}";
-    let disabled_rule = ":where(button.nve:disabled,input.nve:disabled,textarea.nve:disabled,.nve[aria-disabled=\"true\"],.nve[aria-disabled=\"true\"] .nve,.nve:has(> input.nve:disabled,> textarea.nve:disabled) > .nve){opacity:1!important;color:GrayText;border-color:GrayText}";
+    let checked_rule = ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight}";
+    let selected_rule = ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight}";
+    let invalid_rule = ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}";
+    let disabled_rule = ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText;border-color:GrayText}";
     let checked_pos = unlayered
         .find(checked_rule)
         .expect("checked rule with uniform :where() 0,0,0 specificity");
@@ -78,9 +78,9 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
         disabled_pos > checked_pos && disabled_pos > selected_pos && disabled_pos > invalid_pos,
         "disabled GrayText rule MUST follow checked/selected/invalid at equal (0,0,0) specificity so disabled controls always render GrayText"
     );
-    assert!(unlayered.contains("dialog.nve::backdrop{background:Canvas;opacity:.75}"));
-    assert!(unlayered.contains("svg.nve{forced-color-adjust:auto}"));
-    assert!(unlayered.contains("canvas.nve,[data-nve-preserve-color]{forced-color-adjust:none}"));
+    assert!(unlayered.contains("dialog.nv::backdrop{background:Canvas;opacity:.75}"));
+    assert!(unlayered.contains("svg.nv{forced-color-adjust:auto}"));
+    assert!(unlayered.contains("canvas.nv,[data-nv-preserve-color]{forced-color-adjust:none}"));
 
     // Transparent border with `border_width > 0` emits `border:<w>px solid transparent;` for zero-jump layout parity.
     register_core_tables();

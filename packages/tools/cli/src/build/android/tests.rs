@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_cli::manifest::{AndroidShell, ManifestAppInfo, NveManifest};
+use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 
 use super::bundle::{
     android_apk_output_path, android_cmake_configure_args, android_shell_cache_dir,
@@ -154,7 +154,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
     assert_eq!(compare_version_names("35.0.0-alpha1", "35.0.0-rc1"), Ordering::Less);
     assert_eq!(compare_version_names("35.0.0-rc2", "35.0.0-rc1"), Ordering::Greater);
 
-    let tmp = std::env::temp_dir().join(format!("nve-android-tools-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-android-tools-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let sdk_a = tmp.join("sdk-a");
     let sdk_b = tmp.join("sdk-b");
@@ -195,13 +195,13 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
         Path::new("/ndk/android.toolchain.cmake"),
         26,
         true,
-        Path::new("/target/libnve_runtime.a"),
-        Path::new("/target/libnve_image.so"),
+        Path::new("/target/libnv_runtime.a"),
+        Path::new("/target/libnativeview_image.so"),
         &NinjaLocation::Bundled(found_ninja.clone()),
     );
-    assert!(cfg.contains(&"/target/nve-hosts/android-shell-arm64-v8a-api26-release".to_owned()));
+    assert!(cfg.contains(&"/target/nv-hosts/android-shell-arm64-v8a-api26-release".to_owned()));
     assert!(cfg.contains(&format!("-DCMAKE_MAKE_PROGRAM={}", found_ninja.display())));
-    assert!(cfg.contains(&"-DNVE_IMAGE_CACHE_PREBUILT_LIB=/target/libnve_image.so".to_owned()));
+    assert!(cfg.contains(&"-DNV_IMAGE_CACHE_PREBUILT_LIB=/target/libnativeview_image.so".to_owned()));
 
     // Java `.properties` escaping for Windows drive letters, backslashes, `=`, and leading spaces.
     assert_eq!(
@@ -214,7 +214,7 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
 
 #[test]
 fn pure_rust_zip_appender_gradle_apk_metadata_and_copy_if_changed() {
-    let tmp = std::env::temp_dir().join(format!("nve-android-zip-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-android-zip-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).unwrap();
 
@@ -227,7 +227,7 @@ fn pure_rust_zip_appender_gradle_apk_metadata_and_copy_if_changed() {
 
     append_stored_entries_to_zip(
         &apk,
-        &[("classes.dex", b"dex\n035\0payload"), ("lib/arm64-v8a/libnve_app.so", b"\x7fELFso")],
+        &[("classes.dex", b"dex\n035\0payload"), ("lib/arm64-v8a/libnv_app.so", b"\x7fELFso")],
     )
     .expect("append stored entries");
 
@@ -239,8 +239,8 @@ fn pure_rust_zip_appender_gradle_apk_metadata_and_copy_if_changed() {
     assert!(bytes.windows(b"classes.dex".len()).any(|w| w == b"classes.dex"));
     assert!(
         bytes
-            .windows(b"lib/arm64-v8a/libnve_app.so".len())
-            .any(|w| w == b"lib/arm64-v8a/libnve_app.so")
+            .windows(b"lib/arm64-v8a/libnv_app.so".len())
+            .any(|w| w == b"lib/arm64-v8a/libnv_app.so")
     );
 
     // `find_gradle_apk` prefers `output-metadata.json` and avoids `-unsigned.apk`.
@@ -292,7 +292,7 @@ fn adb_device_selection_and_am_start_validation() {
     assert!(validate_am_start_output("Starting: Intent { ... }\nStatus: ok\nComplete\n", "").is_ok());
     assert!(
         validate_am_start_output(
-            "Starting: Intent { ... }\nError type 3\nError: Activity class {dev.nve/.MainActivity} does not exist.\n",
+            "Starting: Intent { ... }\nError type 3\nError: Activity class {io.github.nativeview/.MainActivity} does not exist.\n",
             ""
         )
         .is_err()
@@ -303,14 +303,14 @@ fn adb_device_selection_and_am_start_validation() {
 
 #[test]
 fn synthesizes_compose_gradle_projects_for_base_and_camera_apps() {
-    let sdk = Path::new("/opt/nve-sdk");
+    let sdk = Path::new("/opt/nv-sdk");
     let android_sdk = Path::new("/opt/android-sdk");
 
-    let base_manifest = NveManifest::parse_toml(
+    let base_manifest = NvManifest::parse_toml(
         r#"
 [app]
-name = "NVE App Scene Demo"
-id = "dev.nve.appscene.demo"
+name = "NV App Scene Demo"
+id = "io.github.nativeview.appscene.demo"
 multi_scene = true
 pip = true
 
@@ -319,44 +319,44 @@ android = "compose"
 "#,
     )
     .unwrap();
-    let base_info = ManifestAppInfo::new("nve-example-app-scene-demo", "0.1.0", "nve_app_scene_demo");
+    let base_info = ManifestAppInfo::new("nativeview-example-app-scene-demo", "0.1.0", "nativeview_app_scene_demo");
 
     let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false);
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/backends/compose\")"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/image/android\") { name = \"nve-image-android\" }"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/image/compose\") { name = \"nve-image-compose\" }"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/media-fit/android\") { name = \"nve-media-fit-android\" }"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/android\")"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/compose\")"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/android\")"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/compose\")"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/text-input/android\") { name = \"nve-text-input-android\" }"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/text-input/compose\") { name = \"nve-text-input-compose\" }"));
-    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/packs/standard-android\")"));
-    assert!(!base_settings.contains("dev.nve:camera"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/backends/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/android\") { name = \"nativeview-image-android\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/image/compose\") { name = \"nativeview-image-compose\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/media-fit/android\") { name = \"nativeview-media-fit-android\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/svg/android\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/svg/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/canvas/android\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/canvas/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/text-input/android\") { name = \"nativeview-text-input-android\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/text-input/compose\") { name = \"nativeview-text-input-compose\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/packs/standard-android\")"));
+    assert!(!base_settings.contains("io.github.nativeview:camera"));
 
     let base_gradle =
-        render_compose_build_gradle("dev.nve.appscene.demo", &base_manifest, &base_info, false);
+        render_compose_build_gradle("io.github.nativeview.appscene.demo", &base_manifest, &base_info, false);
     assert!(base_gradle.contains("id(\"com.android.application\") version \"8.8.2\""));
     assert!(base_gradle.contains("id(\"org.jetbrains.kotlin.android\") version \"2.1.10\""));
-    assert!(base_gradle.contains("applicationId = \"dev.nve.appscene.demo\""));
-    assert!(base_gradle.contains("implementation(\"dev.nve:nve-standard-android\")"));
-    assert!(!base_gradle.contains("implementation(\"dev.nve:camera\")"));
+    assert!(base_gradle.contains("applicationId = \"io.github.nativeview.appscene.demo\""));
+    assert!(base_gradle.contains("implementation(\"io.github.nativeview:nativeview-standard-android\")"));
+    assert!(!base_gradle.contains("implementation(\"io.github.nativeview:camera\")"));
 
-    let base_kt = render_compose_main_activity("dev.nve.appscene.demo", false);
-    assert!(base_kt.contains("class MainActivity : NveHostActivity()"));
+    let base_kt = render_compose_main_activity("io.github.nativeview.appscene.demo", false);
+    assert!(base_kt.contains("class MainActivity : NvHostActivity()"));
     assert!(!base_kt.contains("EXTRA_APP_PATH"));
     assert!(base_kt.contains("intent?.let"));
-    assert!(base_kt.contains("EXTRA_NVE_SURFACE_KEY"));
-    assert!(base_kt.contains("EXTRA_NVE_SURFACE_TITLE"));
+    assert!(base_kt.contains("EXTRA_NV_SURFACE_KEY"));
+    assert!(base_kt.contains("EXTRA_NV_SURFACE_TITLE"));
     assert!(base_kt.contains("controller?.setProps"));
     assert!(!base_kt.contains("CameraHostBridge"));
 
-    let cam_manifest = NveManifest::parse_toml(
+    let cam_manifest = NvManifest::parse_toml(
         r#"
 [app]
-name = "NVE Camera Demo"
-id = "dev.nve.camera.demo"
+name = "NV Camera Demo"
+id = "io.github.nativeview.camera.demo"
 
 [app.shell]
 android = "compose"
@@ -368,9 +368,9 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
 "#,
     )
     .unwrap();
-    let cam_info = ManifestAppInfo::new("nve-example-camera-demo", "0.1.0", "nve_camera_demo");
+    let cam_info = ManifestAppInfo::new("nativeview-example-camera-demo", "0.1.0", "nativeview_camera_demo");
 
-    let tmp = std::env::temp_dir().join(format!("nve-compose-synth-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-compose-synth-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let proj = synthesize_compose_project(
         &tmp,
@@ -384,14 +384,14 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
 
     let settings = fs::read_to_string(&proj.settings_gradle).unwrap();
     assert!(settings.contains("packages/modules/camera/android"));
-    assert!(settings.contains("dev.nve:camera"));
+    assert!(settings.contains("io.github.nativeview:camera"));
 
     let gradle = fs::read_to_string(&proj.build_gradle).unwrap();
     assert!(gradle.contains("minSdk = 26"));
-    assert!(gradle.contains("implementation(\"dev.nve:camera\")"));
+    assert!(gradle.contains("implementation(\"io.github.nativeview:camera\")"));
 
     let kt = fs::read_to_string(&proj.main_activity_kt).unwrap();
-    assert!(kt.contains("package dev.nve.camera.demo"));
+    assert!(kt.contains("package io.github.nativeview.camera.demo"));
     assert!(kt.contains("AndroidCameraHost"));
     assert!(kt.contains("CameraHostBridge.register("));
     assert!(kt.contains("ActivityCameraDelegate"));
@@ -404,7 +404,7 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
 
     // Changing app id cleans stale MainActivity.kt from previous package path.
     let old_kt = proj.main_activity_kt.clone();
-    let renamed = NveManifest::parse_toml("[app]\nid = \"dev.nve.camera.v2\"\n").unwrap();
+    let renamed = NvManifest::parse_toml("[app]\nid = \"io.github.nativeview.camera.v2\"\n").unwrap();
     let proj2 = synthesize_compose_project(&tmp, sdk, android_sdk, &renamed, &cam_info, &[]).unwrap();
     assert!(!old_kt.exists(), "stale MainActivity.kt must be removed");
     assert!(proj2.main_activity_kt.is_file());
@@ -414,7 +414,7 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
 
 #[test]
 fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
-    let default_manifest = NveManifest::default();
+    let default_manifest = NvManifest::default();
     assert_eq!(
         resolve_target_and_shell(Some("android"), None, &default_manifest).unwrap(),
         (BuildTarget::Android, Some(HostShell::View))
@@ -427,20 +427,20 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     assert!(resolve_target_and_shell(Some("macos"), Some("compose"), &default_manifest).is_err());
 
     assert_eq!(
-        android_launch_component("dev.nve.demo", AndroidShell::View),
-        "dev.nve.demo/dev.nve.android.NveMainActivity"
+        android_launch_component("io.github.nativeview.demo", AndroidShell::View),
+        "io.github.nativeview.demo/io.github.nativeview.android.NvMainActivity"
     );
     assert_eq!(
-        android_launch_component("dev.nve.demo", AndroidShell::Compose),
-        "dev.nve.demo/.MainActivity"
+        android_launch_component("io.github.nativeview.demo", AndroidShell::Compose),
+        "io.github.nativeview.demo/.MainActivity"
     );
     assert_eq!(
-        android_apk_output_path(Path::new("/out"), "nve_demo", false),
-        PathBuf::from("/out/nve_demo-debug.apk")
+        android_apk_output_path(Path::new("/out"), "nv_demo", false),
+        PathBuf::from("/out/nv_demo-debug.apk")
     );
     assert_eq!(
-        android_apk_output_path(Path::new("/out"), "nve_demo", true),
-        PathBuf::from("/out/nve_demo-release.apk")
+        android_apk_output_path(Path::new("/out"), "nv_demo", true),
+        PathBuf::from("/out/nv_demo-release.apk")
     );
 
     let root = cargo_env::find_workspace_root();
@@ -466,13 +466,13 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     assert!(view_plan.contains("target:   android (shell=view)"));
     assert!(view_plan.contains("android-shell-arm64-v8a-api24-debug"));
     assert!(view_plan.contains("--target aarch64-linux-android"));
-    assert!(view_plan.contains("-p nve-image"));
-    assert!(view_plan.contains("-DNVE_IMAGE_CACHE_PREBUILT_LIB="));
-    assert!(view_plan.contains("libnve_image.so"));
+    assert!(view_plan.contains("-p nativeview-image"));
+    assert!(view_plan.contains("-DNV_IMAGE_CACHE_PREBUILT_LIB="));
+    assert!(view_plan.contains("libnativeview_image.so"));
     assert!(view_plan.contains("javac --release 11"));
     assert!(view_plan.contains("d8 --min-api 24"));
     assert!(view_plan.contains("aapt2 link"));
-    assert!(view_plan.contains("nve_app_scene_demo-debug.apk"));
+    assert!(view_plan.contains("nativeview_app_scene_demo-debug.apk"));
 
     let compose_run = run_run_command(
         AppRunOptions {
@@ -496,13 +496,13 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     )
     .expect("android compose run dry-run");
     assert!(compose_run.contains("target:   android (shell=compose)"));
-    assert!(compose_run.contains("dev.nve:nve-standard-android, dev.nve:camera"));
+    assert!(compose_run.contains("io.github.nativeview:nativeview-standard-android, io.github.nativeview:camera"));
     assert!(compose_run.contains("assembleRelease --no-daemon"));
-    assert!(!compose_run.contains("-PnveSkipCodegen"));
-    assert!(compose_run.contains("nve_camera_demo-release.apk"));
+    assert!(!compose_run.contains("-PnvSkipCodegen"));
+    assert!(compose_run.contains("nativeview_camera_demo-release.apk"));
     assert!(compose_run.contains("adb -s emulator-5554 install -r"));
     assert!(
         compose_run
-            .contains("adb -s emulator-5554 shell am start -W -n dev.nve.camera.demo/.MainActivity")
+            .contains("adb -s emulator-5554 shell am start -W -n io.github.nativeview.camera.demo/.MainActivity")
     );
 }

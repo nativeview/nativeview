@@ -1,13 +1,13 @@
 //! Target-independent sequencing, byte-cap, and Base64 pre-validation state machine for Option B
-//! `<script type="application/x-nve-query" data-nve-seq="N">` SSR hydration streams.
+//! `<script type="application/x-nv-query" data-nv-seq="N">` SSR hydration streams.
 
 use std::borrow::Cow;
 use std::fmt;
 
-/// Hard cap on the number of `application/x-nve-query` chunks ingested per document.
+/// Hard cap on the number of `application/x-nv-query` chunks ingested per document.
 pub const MAX_STREAM_CHUNKS: usize = 256;
 
-/// Hard cap on total decoded `NVEQ` payload bytes ingested per document (8 MiB).
+/// Hard cap on total decoded `NV0Q` payload bytes ingested per document (8 MiB).
 pub const MAX_STREAM_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 
 /// Reason a streaming query chunk was rejected before or after Base64 decoding.

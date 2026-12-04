@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-tables` hot paths: zero-copy `RowPatchView` snapshot
+//! Criterion micro-benchmarks for `nativeview-tables` hot paths: zero-copy `RowPatchView` snapshot
 //! application, direct `NodeStore` patch commits, 2D affine transforms, and gradient sampling.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,9 +9,9 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::ColorRgba;
-    use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, RowPatch, RowPatchView};
-    use nve_tables::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, RowPatch, RowPatchView};
+    use nativeview_tables::{
         affine_concat, affine_map_point, apply_patch_view_to_layout,
         apply_patch_view_to_layout_ext, apply_patch_view_to_visual, sample_gradient_stops,
         transform_from_patch_view, GradientStop, LayoutExt, LayoutSnapshot, StylePatchExt,
@@ -19,7 +19,7 @@ mod native {
     };
 
     fn bench_row_patch_apply(c: &mut Criterion) {
-        nve_tables::tables::register_core_tables();
+        nativeview_tables::tables::register_core_tables();
         let patch_a = RowPatch::new()
             .bg(ColorRgba::rgb(15, 23, 42))
             .opacity(0.85)
@@ -133,7 +133,7 @@ mod native {
     }
 
     fn build_semantic_bench_tree(node_count: usize) -> (NodeStore, String) {
-        use nve_tables::tables::{
+        use nativeview_tables::tables::{
             Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, TextContent,
             register_core_tables,
         };
@@ -170,9 +170,9 @@ mod native {
 
     fn bench_semantics_queries(c: &mut Criterion) {
         use core::ops::ControlFlow;
-        use nve_tables::semantics::SemanticScratch;
-        use nve_tables::semantics_query::{RoleQuery, SemanticTree, TextMatch};
-        use nve_tables::tables::AriaRole;
+        use nativeview_tables::semantics::SemanticScratch;
+        use nativeview_tables::semantics_query::{RoleQuery, SemanticTree, TextMatch};
+        use nativeview_tables::tables::AriaRole;
 
         let (store_1k, label_1k) = build_semantic_bench_tree(1_000);
         let mut scratch_1k = SemanticScratch::with_capacity(1_000);
@@ -240,7 +240,7 @@ mod native {
     }
 
     fn build_nested_paragraph_tree(paragraphs: usize, depth: usize) -> NodeStore {
-        use nve_tables::tables::{Display, Layout, TextContent, register_core_tables};
+        use nativeview_tables::tables::{Display, Layout, TextContent, register_core_tables};
         register_core_tables();
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

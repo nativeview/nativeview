@@ -1,8 +1,8 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "webview")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "webview")]
 pub mod ffi {
     /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 8)]
+    #[nv_hybrid_struct(size = 8)]
     pub struct WebViewCapabilities {
         #[offset(0)]
         pub supported: bool,
@@ -24,7 +24,7 @@ pub mod ffi {
 
     /// 8-byte C-ABI POD navigation & mount state snapshot (zero heap allocation).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 8)]
+    #[nv_hybrid_struct(size = 8)]
     pub struct WebViewNavigationState {
         #[offset(0)]
         pub progress_bps: u32,
@@ -39,7 +39,7 @@ pub mod ffi {
     }
 
     /// Initial session configuration for [`WebViewSpec::create_session`].
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct WebViewConfig {
         pub initial_url: String,
         pub allows_back_forward: bool,
@@ -48,7 +48,7 @@ pub mod ffi {
     }
 
     /// Cross-platform embedded WebView control-plane service (`interface_id = 0x001B`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "WebView",
         binding = "direct",
         impl = "host",
@@ -57,38 +57,38 @@ pub mod ffi {
     )]
     pub trait WebViewSpec {
         /// Returns the host's native WebView capability flags (8-byte POD, 0-alloc).
-        fn capabilities(&self) -> Result<WebViewCapabilities, NveModStatus>;
+        fn capabilities(&self) -> Result<WebViewCapabilities, NvModStatus>;
         /// Synchronously creates a surface-owned WebView session and returns its non-zero `session_id`.
-        fn create_session(&self, config: WebViewConfig) -> Result<u32, NveModStatus>;
+        fn create_session(&self, config: WebViewConfig) -> Result<u32, NvModStatus>;
         /// Closes and releases a WebView session owned by the caller.
-        fn close_session(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn close_session(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Navigates `session_id` to a validated safe URL (`https://`, `http://`, or `about:blank`).
-        fn navigate(&self, session_id: u32, url: String) -> Result<(), NveModStatus>;
+        fn navigate(&self, session_id: u32, url: String) -> Result<(), NvModStatus>;
         /// Loads inline HTML into `session_id` with an optional validated `base_url`.
         fn load_html(
             &self,
             session_id: u32,
             html: String,
             base_url: Option<String>,
-        ) -> Result<(), NveModStatus>;
+        ) -> Result<(), NvModStatus>;
         /// Reloads the current page in `session_id`.
-        fn reload(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn reload(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Stops any in-flight navigation or load in `session_id`.
-        fn stop_loading(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn stop_loading(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Navigates back in `session_id`'s history stack when allowed.
-        fn go_back(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn go_back(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Navigates forward in `session_id`'s history stack when allowed.
-        fn go_forward(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn go_forward(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Toggles back/forward gesture & history navigation policy for `session_id` (POD, 0-alloc).
-        fn set_allows_back_forward(&self, session_id: u32, enabled: bool) -> Result<(), NveModStatus>;
+        fn set_allows_back_forward(&self, session_id: u32, enabled: bool) -> Result<(), NvModStatus>;
         /// Queries the current navigation and mount-attachment state of `session_id` (8-byte POD, 0-alloc).
-        fn navigation_state(&self, session_id: u32) -> Result<WebViewNavigationState, NveModStatus>;
+        fn navigation_state(&self, session_id: u32) -> Result<WebViewNavigationState, NvModStatus>;
         /// Queries the current URL of `session_id`.
-        fn current_url(&self, session_id: u32) -> Result<String, NveModStatus>;
+        fn current_url(&self, session_id: u32) -> Result<String, NvModStatus>;
         /// Posts a UTF-8 message into the hosted document in `session_id`.
-        fn post_message(&self, session_id: u32, message: String) -> Result<(), NveModStatus>;
+        fn post_message(&self, session_id: u32, message: String) -> Result<(), NvModStatus>;
         /// Evaluates JavaScript asynchronously in `session_id` and returns its stringified result.
-        async fn evaluate_script(&self, session_id: u32, script: String) -> Result<String, NveModStatus>;
+        async fn evaluate_script(&self, session_id: u32, script: String) -> Result<String, NvModStatus>;
 
         /// Fired when a provisional navigation starts for `session_id`.
         #[event]

@@ -1,7 +1,7 @@
 //! Unit tests of the host-runtime drift guard's declaration parsing (`host_runtimes::decl`):
 //! every way a mirror can drift must produce a problem, and comments can never satisfy a check.
 
-use nve_arch_invariants::host_runtimes::decl::{
+use nativeview_arch_invariants::host_runtimes::decl::{
     Syntax, block, check_block, code_block, contains_hex_token, declarations, declared_values,
     forbidden_identifiers, strip_comments,
 };
@@ -43,9 +43,9 @@ fn exact_sets_pass_in_every_syntax() {
             "{body}"
         );
     }
-    let prefixed = "typedef enum K { NVE_FIELD_U32 = 0, NVE_FIELD_BOOL = 1 } K;";
+    let prefixed = "typedef enum K { NV_FIELD_U32 = 0, NV_FIELD_BOOL = 1 } K;";
     let kinds = set(&[("U32", 0), ("Bool", 1)]);
-    assert!(check_block(&kinds, Syntax::Assign, "nve_field_", &[], prefixed).is_empty());
+    assert!(check_block(&kinds, Syntax::Assign, "nv_field_", &[], prefixed).is_empty());
     let renamed = "enum K { u32, boolean }";
     assert!(check_block(&kinds, Syntax::Ordered, "", &[("Bool", "boolean")], renamed).is_empty());
 }
@@ -141,11 +141,11 @@ fn comments_and_comparisons_never_count_as_declarations() {
         Vec::<i64>::new()
     );
     assert_eq!(
-        declared_values("#define NVE_MAX_TABLE_WORDS 32u", "NVE_MAX_TABLE_WORDS"),
+        declared_values("#define NV_MAX_TABLE_WORDS 32u", "NV_MAX_TABLE_WORDS"),
         vec![32]
     );
     assert_eq!(
-        declared_values("#define NVE_MAX_TABLE_WORDS 320u", "NVE_MAX_TABLE_WORDS"),
+        declared_values("#define NV_MAX_TABLE_WORDS 320u", "NV_MAX_TABLE_WORDS"),
         vec![320]
     );
     assert_eq!(

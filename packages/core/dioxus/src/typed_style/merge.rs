@@ -1,13 +1,13 @@
 //! Bitmask tracking and field-granular merging (`TypedStyle::merge` / `merge_opt`) so caller
-//! `nve_style` overrides only overwrite properties they explicitly set.
+//! `nv_style` overrides only overwrite properties they explicitly set.
 
 use core::ops::BitOrAssign;
 
-use nve_tables::layout_ext::LayoutExt;
+use nativeview_tables::layout_ext::LayoutExt;
 
 use super::TypedStyle;
 
-/// Typed bitmask tracking which [`nve_tables::LayoutSnapshot`] fields were set on a [`TypedStyle`].
+/// Typed bitmask tracking which [`nativeview_tables::LayoutSnapshot`] fields were set on a [`TypedStyle`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LayoutMask(u32);
@@ -25,7 +25,7 @@ impl BitOrAssign<u32> for LayoutMask {
     fn bitor_assign(&mut self, rhs: u32) { self.0 |= rhs; }
 }
 
-/// Typed bitmask tracking which [`nve_tables::VisualSnapshot`] fields were set on a [`TypedStyle`].
+/// Typed bitmask tracking which [`nativeview_tables::VisualSnapshot`] fields were set on a [`TypedStyle`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct StyleMask(u16);
@@ -239,8 +239,8 @@ impl TypedStyle {
             let other_axes = other.overflow_axes;
             if other_axes != 0 {
                 let (mut cx, mut cy) = self.overflow.unwrap_or((
-                    nve_tables::tables::Overflow::Visible,
-                    nve_tables::tables::Overflow::Visible,
+                    nativeview_tables::tables::Overflow::Visible,
+                    nativeview_tables::tables::Overflow::Visible,
                 ));
                 if other_axes & OV_X != 0 { cx = ox; }
                 if other_axes & OV_Y != 0 { cy = oy; }

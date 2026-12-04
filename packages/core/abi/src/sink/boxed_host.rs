@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
-use nve_codec::{CodecError, NveDecode, StackWriter};
+use nativeview_codec::{CodecError, NvDecode, StackWriter};
 
-use super::direct::{NveAsyncBytesDone, NveBytesSink, NveModStatus};
+use super::direct::{NvAsyncBytesDone, NvBytesSink, NvModStatus};
 use super::direct::async_call::DirectAsyncSender;
 use super::protocol::{direct_bytes_arg, direct_str_arg};
 use super::{invoke_bytes_sink, SurfaceToken};
@@ -44,14 +44,14 @@ impl<B: ?Sized> Drop for ActiveIdGuard<B> {
     }
 }
 
-/// Boxes an `Arc<B>` for a sync-only `NveMod<Name>HostOps::host_ctx` (freed by [`drop_boxed_arc`]).
+/// Boxes an `Arc<B>` for a sync-only `NvMod<Name>HostOps::host_ctx` (freed by [`drop_boxed_arc`]).
 #[must_use]
 #[inline]
 pub fn into_boxed_sync_ctx<B: ?Sized>(backend: Arc<B>) -> *mut c_void {
     Box::into_raw(Box::new(backend)).cast::<c_void>()
 }
 
-/// Boxes an `Arc<B>` inside a [`BoxedAsyncHost`] for an async-capable `NveMod<Name>HostOps::host_ctx`
+/// Boxes an `Arc<B>` inside a [`BoxedAsyncHost`] for an async-capable `NvMod<Name>HostOps::host_ctx`
 /// (freed by [`drop_boxed_async_ctx`]).
 #[must_use]
 #[inline]
@@ -97,7 +97,7 @@ pub unsafe fn run_boxed_sync_batch_op<B: ?Sized>(
     cmds_len: usize,
     out_failed_op: *mut u32,
     require_on_ok: bool,
-    on_ok: Option<NveBytesSink>,
+    on_ok: Option<NvBytesSink>,
     f: impl FnOnce(&B, &[u8]) -> i32,
 ) -> i32 {
     // SAFETY: Forwarded caller contracts; `run_direct_batch_ffi` returns `NullHandle` before
@@ -133,7 +133,7 @@ pub unsafe fn run_boxed_async_batch_op<B: ?Sized>(
     cmds_len: usize,
     out_failed_op: *mut u32,
     require_on_ok: bool,
-    on_ok: Option<NveBytesSink>,
+    on_ok: Option<NvBytesSink>,
     f: impl FnOnce(&B, &[u8]) -> i32,
 ) -> i32 {
     // SAFETY: Forwarded caller contracts; `run_direct_batch_ffi` returns `NullHandle` before
@@ -162,14 +162,14 @@ pub unsafe fn run_boxed_async_batch_op<B: ?Sized>(
 #[inline]
 pub unsafe fn run_boxed_sync_op<B: ?Sized>(host_ctx: *mut c_void, f: impl FnOnce(&B) -> i32) -> i32 {
     if host_ctx.is_null() {
-        return NveModStatus::NullHandle.as_i32();
+        return NvModStatus::NullHandle.as_i32();
     }
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Non-null `host_ctx` was created by `into_boxed_sync_ctx::<B>`.
         let backend = Arc::clone(unsafe { &*host_ctx.cast::<Arc<B>>() });
         f(backend.as_ref())
     }))
-    .unwrap_or(NveModStatus::InternalError.as_i32())
+    .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
 /// Runs an `on_surface_teardown` callback on a sync-only boxed host (`host_ctx = Box<Arc<B>>`)
@@ -226,14 +226,14 @@ pub unsafe fn run_boxed_async_sync_op<B: ?Sized>(
     f: impl FnOnce(&B) -> i32,
 ) -> i32 {
     if host_ctx.is_null() {
-        return NveModStatus::NullHandle.as_i32();
+        return NvModStatus::NullHandle.as_i32();
     }
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
         let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
         f(holder.backend.as_ref())
     }))
-    .unwrap_or(NveModStatus::InternalError.as_i32())
+    .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
 /// Runs an asynchronous op on a [`BoxedAsyncHost<B>`] with null-handle guard, argument decoding,
@@ -242,15 +242,15 @@ pub unsafe fn run_boxed_async_sync_op<B: ?Sized>(
 ///
 /// # Safety
 /// - When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
-/// - `on_done` and `done_ctx` must satisfy the [`NveAsyncBytesDone`] C ABI contract.
+/// - `on_done` and `done_ctx` must satisfy the [`NvAsyncBytesDone`] C ABI contract.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub unsafe fn run_boxed_async_op<B, Args, R>(
     host_ctx: *mut c_void,
     request_id: u64,
-    on_done: Option<NveAsyncBytesDone>,
+    on_done: Option<NvAsyncBytesDone>,
     done_ctx: *mut c_void,
-    decode_args: impl FnOnce() -> Result<Args, NveModStatus>,
+    decode_args: impl FnOnce() -> Result<Args, NvModStatus>,
     start: impl FnOnce(&B, Args, Box<dyn FnOnce(R) + Send>) -> Option<u64>,
     send_result: impl FnOnce(&mut DirectAsyncSender, R) + Send + 'static,
     cancel_backend: impl FnOnce(&B, u64),
@@ -260,7 +260,7 @@ where
     R: 'static,
 {
     if host_ctx.is_null() {
-        return NveModStatus::NullHandle.as_i32();
+        return NvModStatus::NullHandle.as_i32();
     }
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
@@ -270,7 +270,7 @@ where
             Err(st) => return st.as_i32(),
         };
         let Some(done_fn) = on_done else {
-            return NveModStatus::InvalidArg.as_i32();
+            return NvModStatus::InvalidArg.as_i32();
         };
         let (mut sender, scope) = DirectAsyncSender::new(done_fn, done_ctx, request_id);
         let finished = Arc::new(AtomicBool::new(false));
@@ -286,7 +286,7 @@ where
         {
             let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
             if map.contains_key(&request_id) {
-                return NveModStatus::InvalidArg.as_i32();
+                return NvModStatus::InvalidArg.as_i32();
             }
             map.insert(request_id, AsyncSlotState::Pending);
         }
@@ -327,7 +327,7 @@ where
                         cancel_backend(holder.backend.as_ref(), bid);
                     }));
                 }
-                scope.finish(Ok(NveModStatus::Ok.as_i32()))
+                scope.finish(Ok(NvModStatus::Ok.as_i32()))
             }
             Err(payload) => {
                 holder
@@ -339,7 +339,7 @@ where
             }
         }
     }))
-    .unwrap_or(NveModStatus::InternalError.as_i32())
+    .unwrap_or(NvModStatus::InternalError.as_i32())
 }
 
 /// Cancels an in-flight async request on a [`BoxedAsyncHost<B>`] (transitions `Pending -> Cancelled`
@@ -393,7 +393,7 @@ pub unsafe fn direct_opt_str_arg(
     is_some: u8,
     ptr: *const u8,
     len: usize,
-) -> Result<Option<String>, NveModStatus> {
+) -> Result<Option<String>, NvModStatus> {
     match is_some {
         0 => Ok(None),
         1 => {
@@ -401,7 +401,7 @@ pub unsafe fn direct_opt_str_arg(
             let s = unsafe { direct_str_arg(ptr, len) }?;
             Ok(Some(String::from(s)))
         }
-        _ => Err(NveModStatus::InvalidArg),
+        _ => Err(NvModStatus::InvalidArg),
     }
 }
 
@@ -414,7 +414,7 @@ pub unsafe fn direct_opt_bytes_arg(
     is_some: u8,
     ptr: *const u8,
     len: usize,
-) -> Result<Option<Vec<u8>>, NveModStatus> {
+) -> Result<Option<Vec<u8>>, NvModStatus> {
     match is_some {
         0 => Ok(None),
         1 => {
@@ -422,36 +422,36 @@ pub unsafe fn direct_opt_bytes_arg(
             let b = unsafe { direct_bytes_arg(ptr, len) }?;
             Ok(Some(b.to_vec()))
         }
-        _ => Err(NveModStatus::InvalidArg),
+        _ => Err(NvModStatus::InvalidArg),
     }
 }
 
-/// Decodes a wire-encoded direct-FFI argument `(ptr, len)` via `NveDecode::decode_exact`.
+/// Decodes a wire-encoded direct-FFI argument `(ptr, len)` via `NvDecode::decode_exact`.
 ///
 /// # Safety
 /// `(ptr, len)` must satisfy [`super::sink_bytes`] preconditions.
 #[inline]
-pub unsafe fn direct_wire_arg<T: NveDecode>(
+pub unsafe fn direct_wire_arg<T: NvDecode>(
     ptr: *const u8,
     len: usize,
-) -> Result<T, NveModStatus> {
+) -> Result<T, NvModStatus> {
     // SAFETY: Forwarded caller contract.
     let raw = unsafe { direct_bytes_arg(ptr, len) }?;
-    T::decode_exact(raw).map_err(|_| NveModStatus::InvalidArg)
+    T::decode_exact(raw).map_err(|_| NvModStatus::InvalidArg)
 }
 
-/// Writes a POD `ok` value into `out_ok` and returns `NveModStatus::Ok` (or `InvalidArg` if null).
+/// Writes a POD `ok` value into `out_ok` and returns `NvModStatus::Ok` (or `InvalidArg` if null).
 ///
 /// # Safety
 /// When non-null, `out_ok` must be valid for a write of `T`.
 #[inline]
 pub unsafe fn deliver_sync_pod<T>(out_ok: *mut T, val: T) -> i32 {
     if out_ok.is_null() {
-        return NveModStatus::InvalidArg.as_i32();
+        return NvModStatus::InvalidArg.as_i32();
     }
     // SAFETY: Non-null caller-provided out-pointer.
     unsafe { *out_ok = val };
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 /// Writes `Option<T>` into `out_ok` (`Some` -> `Ok`, `None` -> `OkNone`).
@@ -465,35 +465,35 @@ pub unsafe fn deliver_sync_opt_pod<T>(out_ok: *mut T, val: Option<T>) -> i32 {
             // SAFETY: Forwarded caller contract for `out_ok`.
             unsafe { deliver_sync_pod(out_ok, v) }
         }
-        None => NveModStatus::OkNone.as_i32(),
+        None => NvModStatus::OkNone.as_i32(),
     }
 }
 
 /// Delivers raw bytes through a sync `on_ok` sink (`Ok` if present, `InvalidArg` if `None`).
 ///
 /// # Safety
-/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+/// `on_ok` and `ok_ctx` must satisfy the [`NvBytesSink`] C ABI contract.
 #[inline]
 pub unsafe fn deliver_sync_bytes(
-    on_ok: Option<NveBytesSink>,
+    on_ok: Option<NvBytesSink>,
     ok_ctx: *mut c_void,
     bytes: &[u8],
 ) -> i32 {
     // SAFETY: Forwarded caller contract.
     if unsafe { invoke_bytes_sink(on_ok, ok_ctx, bytes) } {
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     } else {
-        NveModStatus::InvalidArg.as_i32()
+        NvModStatus::InvalidArg.as_i32()
     }
 }
 
 /// Delivers `Option<T: AsRef<[u8]>>` through a sync `on_ok` sink (`Some` -> `Ok`, `None` -> `OkNone`).
 ///
 /// # Safety
-/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+/// `on_ok` and `ok_ctx` must satisfy the [`NvBytesSink`] C ABI contract.
 #[inline]
 pub unsafe fn deliver_sync_opt_bytes<T: AsRef<[u8]>>(
-    on_ok: Option<NveBytesSink>,
+    on_ok: Option<NvBytesSink>,
     ok_ctx: *mut c_void,
     val: Option<T>,
 ) -> i32 {
@@ -502,43 +502,43 @@ pub unsafe fn deliver_sync_opt_bytes<T: AsRef<[u8]>>(
             // SAFETY: Forwarded caller contract for `(on_ok, ok_ctx)`.
             unsafe { deliver_sync_bytes(on_ok, ok_ctx, v.as_ref()) }
         }
-        None => NveModStatus::OkNone.as_i32(),
+        None => NvModStatus::OkNone.as_i32(),
     }
 }
 
 /// Stack-first encodes a wire value and delivers it through a sync `on_ok` sink.
 ///
 /// # Safety
-/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+/// `on_ok` and `ok_ctx` must satisfy the [`NvBytesSink`] C ABI contract.
 #[inline]
 pub unsafe fn deliver_sync_wire(
-    on_ok: Option<NveBytesSink>,
+    on_ok: Option<NvBytesSink>,
     ok_ctx: *mut c_void,
     encode: impl FnOnce(&mut StackWriter<'_>) -> Result<(), CodecError>,
 ) -> i32 {
-    match nve_codec::with_stack_writer::<512, _>(encode, |b| {
+    match nativeview_codec::with_stack_writer::<512, _>(encode, |b| {
         // SAFETY: Forwarded caller contract for `(on_ok, ok_ctx)`.
         unsafe { invoke_bytes_sink(on_ok, ok_ctx, b) }
     }) {
-        Ok(true) => NveModStatus::Ok.as_i32(),
-        Ok(false) => NveModStatus::InvalidArg.as_i32(),
-        Err(_) => NveModStatus::Codec.as_i32(),
+        Ok(true) => NvModStatus::Ok.as_i32(),
+        Ok(false) => NvModStatus::InvalidArg.as_i32(),
+        Err(_) => NvModStatus::Codec.as_i32(),
     }
 }
 
 /// Stack-first encodes an optional wire value and delivers it through a sync `on_ok` sink.
 ///
 /// # Safety
-/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+/// `on_ok` and `ok_ctx` must satisfy the [`NvBytesSink`] C ABI contract.
 #[inline]
 pub unsafe fn deliver_sync_opt_wire<T>(
-    on_ok: Option<NveBytesSink>,
+    on_ok: Option<NvBytesSink>,
     ok_ctx: *mut c_void,
     val: Option<T>,
     encode: impl FnOnce(T, &mut StackWriter<'_>) -> Result<(), CodecError>,
 ) -> i32 {
     match val {
-        None => NveModStatus::OkNone.as_i32(),
+        None => NvModStatus::OkNone.as_i32(),
         Some(v) => {
             // SAFETY: Forwarded caller contract for `(on_ok, ok_ctx)`.
             unsafe { deliver_sync_wire(on_ok, ok_ctx, |w| encode(v, w)) }
@@ -546,27 +546,27 @@ pub unsafe fn deliver_sync_opt_wire<T>(
     }
 }
 
-/// Delivers a UTF-8 error message through `on_err` and returns `NveModStatus::ErrMessage`.
+/// Delivers a UTF-8 error message through `on_err` and returns `NvModStatus::ErrMessage`.
 ///
 /// # Safety
-/// `on_err` and `err_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+/// `on_err` and `err_ctx` must satisfy the [`NvBytesSink`] C ABI contract.
 #[inline]
 pub unsafe fn deliver_sync_err_string(
-    on_err: Option<NveBytesSink>,
+    on_err: Option<NvBytesSink>,
     err_ctx: *mut c_void,
     msg: &str,
 ) -> i32 {
     // SAFETY: Forwarded caller contract.
     let _ = unsafe { invoke_bytes_sink(on_err, err_ctx, msg.as_bytes()) };
-    NveModStatus::ErrMessage.as_i32()
+    NvModStatus::ErrMessage.as_i32()
 }
 
 /// Delivers an `Option<T: AsRef<[u8]>>` async ok value through `sender`.
 #[inline]
 pub fn send_async_opt_bytes<T: AsRef<[u8]>>(sender: &mut DirectAsyncSender, val: Option<T>) {
     match val {
-        Some(v) => sender.send(NveModStatus::Ok.as_i32(), v.as_ref()),
-        None => sender.send(NveModStatus::OkNone.as_i32(), &[]),
+        Some(v) => sender.send(NvModStatus::Ok.as_i32(), v.as_ref()),
+        None => sender.send(NvModStatus::OkNone.as_i32(), &[]),
     }
 }
 
@@ -576,12 +576,12 @@ pub fn send_async_wire(
     sender: &mut DirectAsyncSender,
     encode: impl FnOnce(&mut StackWriter<'_>) -> Result<(), CodecError>,
 ) {
-    if nve_codec::with_stack_writer::<512, _>(encode, |b| {
-        sender.send(NveModStatus::Ok.as_i32(), b);
+    if nativeview_codec::with_stack_writer::<512, _>(encode, |b| {
+        sender.send(NvModStatus::Ok.as_i32(), b);
     })
     .is_err()
     {
-        sender.send(NveModStatus::Codec.as_i32(), &[]);
+        sender.send(NvModStatus::Codec.as_i32(), &[]);
     }
 }
 
@@ -593,7 +593,7 @@ pub fn send_async_opt_wire<T>(
     encode: impl FnOnce(T, &mut StackWriter<'_>) -> Result<(), CodecError>,
 ) {
     match val {
-        None => sender.send(NveModStatus::OkNone.as_i32(), &[]),
+        None => sender.send(NvModStatus::OkNone.as_i32(), &[]),
         Some(v) => send_async_wire(sender, |w| encode(v, w)),
     }
 }
@@ -605,7 +605,7 @@ pub fn send_async_err_code(sender: &mut DirectAsyncSender, code: i32) {
         if code < 0 {
             code
         } else {
-            NveModStatus::Codec.as_i32()
+            NvModStatus::Codec.as_i32()
         },
         &[],
     );

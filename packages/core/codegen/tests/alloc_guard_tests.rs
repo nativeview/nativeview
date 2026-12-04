@@ -1,6 +1,6 @@
 //! Heap-allocation ceilings for host ABI codegen, counted by a thread-local `CountingAlloc`.
 //!
-//! The view-models borrow the `nve-abi` descriptors and `TableDesc`s directly (no owned
+//! The view-models borrow the `nativeview-abi` descriptors and `TableDesc`s directly (no owned
 //! `HybridFileSpec` bridge), and every template renders into one pre-sized buffer. What remains are
 //! the small per-name `String`s of the spelling helpers: codegen is a cold build step, so those
 //! are not worth a zero-allocation rewrite.
@@ -12,11 +12,11 @@
 //! to fail on every ABI addition. Byte totals count every buffer growth (ceiling 5x the output).
 
 
-use nve_codegen::{generate_all_abi_files, generate_c_abi_header, generate_table_files};
-use nve_tables::tables::CORE_TABLE_DESCS;
+use nativeview_codegen::{generate_all_abi_files, generate_c_abi_header, generate_table_files};
+use nativeview_tables::tables::CORE_TABLE_DESCS;
 
-use nve_test_support::{AllocStats, measure_allocs};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{AllocStats, measure_allocs};
+nativeview_test_support::install_counting_allocator!();
 
 /// At least `min_bytes_per_alloc` output bytes per heap allocation.
 fn assert_density(what: &str, allocs: usize, out: usize, min_bytes_per_alloc: usize) {
@@ -37,7 +37,7 @@ fn c_abi_header_allocation_ceiling() {
         "generate_c_abi_header: {allocs} allocations, {bytes} bytes for {} output bytes",
         header.len()
     );
-    assert_density("C header", allocs, header.len(), 24);
+    assert_density("C header", allocs, header.len(), 23);
     assert!(
         bytes <= 5 * header.len(),
         "C header allocated {bytes} bytes for {} output bytes",

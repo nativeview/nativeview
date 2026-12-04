@@ -6,13 +6,13 @@ import {
   isCloseRequestKey,
   Key64,
   sceneFactEntries,
-  NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
-  NVE_OVERLAY_FLAG_MASK,
-  NVE_OVERLAY_ITEM_LAYOUT,
-  NVE_OVERLAY_LAYER_MAX,
-  NVE_TOP_LAYER_STATE_HIDDEN as HIDDEN,
-  NVE_TOP_LAYER_STATE_HOISTED as HOISTED,
-  NVE_TOP_LAYER_STATE_NONE as NONE,
+  NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
+  NV_OVERLAY_FLAG_MASK,
+  NV_OVERLAY_ITEM_LAYOUT,
+  NV_OVERLAY_LAYER_MAX,
+  NV_TOP_LAYER_STATE_HIDDEN as HIDDEN,
+  NV_TOP_LAYER_STATE_HOISTED as HOISTED,
+  NV_TOP_LAYER_STATE_NONE as NONE,
   SceneReader,
 } from '../src/index.ts';
 import type { SceneSlabs } from '../src/index.ts';
@@ -46,7 +46,7 @@ test('top-layer overlays and ingress rejections', () => {
     ...over,
   });
   const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0, anchor = 0): DataView => {
-    const d = new DataView(new ArrayBuffer(NVE_OVERLAY_ITEM_LAYOUT.size));
+    const d = new DataView(new ArrayBuffer(NV_OVERLAY_ITEM_LAYOUT.size));
     d.setUint32(0, nid, true);
     d.setFloat32(4, x, true);
     d.setFloat32(8, y, true);
@@ -55,11 +55,11 @@ test('top-layer overlays and ingress rejections', () => {
     d.setUint16(20, flags, true);
     d.setUint8(22, layer);
     d.setUint8(23, pad);
-    d.setUint32(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 0xc8030201, true);
-    d.setUint32(NVE_OVERLAY_ITEM_LAYOUT.anchorNodeId, anchor, true);
+    d.setUint32(NV_OVERLAY_ITEM_LAYOUT.backdropColor, 0xc8030201, true);
+    d.setUint32(NV_OVERLAY_ITEM_LAYOUT.anchorNodeId, anchor, true);
     return d;
   };
-  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3 | NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE, 2, 0, NODE_ID(3, 1)) }));
+  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3 | NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE, 2, 0, NODE_ID(3, 1)) }));
   const ov = s.overlays;
   assert.equal(ov.anchorNodeId(0), NODE_ID(3, 1));
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 0, NODE_ID(3, 7)) })), 'stale anchor');
@@ -71,7 +71,7 @@ test('top-layer overlays and ingress rejections', () => {
   assert.equal(ov.width(0), 200);
   assert.equal(ov.height(0), 120);
   assert.equal(ov.layer(0), 2);
-  assert.ok(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && (ov.flags(0) & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0);
+  assert.ok(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && (ov.flags(0) & NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0);
   assert.equal(ov.backdropColor(0), 0xc8030201, 'backdrop color roundtrips unsigned');
   assert.equal(ov.topLayerState(NODE_ID(2, 2)), HOISTED);
   assert.equal(ov.topLayerState(NODE_ID(3, 1)), HIDDEN);
@@ -99,8 +99,8 @@ test('top-layer overlays and ingress rejections', () => {
     overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1),
     facts: sceneFactEntries({ topLayerStates: Uint8Array.of(NONE, NONE, HIDDEN, NONE), boxKinds: new Uint8Array(CAP) }),
   })), 'overlay not hoisted');
-  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, NVE_OVERLAY_FLAG_MASK + 1, 1) })), 'unknown flag bit');
-  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, NVE_OVERLAY_LAYER_MAX + 1) })), 'layer past max');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, NV_OVERLAY_FLAG_MASK + 1, 1) })), 'unknown flag bit');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, NV_OVERLAY_LAYER_MAX + 1) })), 'layer past max');
   assert.equal(ov.find(NODE_ID(2, 2)), 0);
   assert.equal(ov.find(0xdead), -1);
   assert.throws(() => ov.nodeId(1), RangeError);

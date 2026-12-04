@@ -1,8 +1,8 @@
-//! Shared client-side keyframe resynchronization state machine for `nve-wire` consumers
-//! (`nve-runtime` `PairSession` and `nve-skia-shell` `PairedRemoteApp`).
+//! Shared client-side keyframe resynchronization state machine for `nativeview-wire` consumers
+//! (`nativeview-runtime` `PairSession` and `nativeview-skia-shell` `PairedRemoteApp`).
 
 /// Tracks `waiting_for_keyframe` and rate-limited `(session_id, resync_epoch)` `KeyframeRequest`
-/// recovery across reconnects, bounded-queue overflows, and `NVE2` decode errors.
+/// recovery across reconnects, bounded-queue overflows, and `NV02` decode errors.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WireResyncState {
     waiting_for_keyframe: bool,
@@ -62,7 +62,7 @@ impl WireResyncState {
         self.request_keyframe_once(session_id, send_request);
     }
 
-    /// Handles an `NVE2` decode/apply error by entering `waiting_for_keyframe` and sending a
+    /// Handles an `NV02` decode/apply error by entering `waiting_for_keyframe` and sending a
     /// rate-limited `KeyframeRequest`.
     #[inline]
     pub fn on_decode_error(&mut self, session_id: u64, send_request: impl FnOnce() -> bool) {

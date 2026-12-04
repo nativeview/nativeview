@@ -1,22 +1,22 @@
 //! End-to-end tests for `DioxusSurface` directly over `NodeStore`, `TypedStyle`, `TableAttr`
-//! extensibility, surgical `HotPatchMsg`, direct event dispatch, and `NVE2` wire round-trip.
+//! extensibility, surgical `HotPatchMsg`, direct event dispatch, and `NV02` wire round-trip.
 
-use nve_tables::TestIdExt;
-use nve_abi::{
+use nativeview_tables::TestIdExt;
+use nativeview_abi::{
     ColorRgba, EventBatchBuf, FrameId, InteractionEvent, SurfaceId, TimestampUs,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Interaction, Layout, TextContent, Typography, Visual,
 };
-use nve_engine::HotPatchMsg;
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba};
+use nativeview_engine::HotPatchMsg;
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba};
 
 use crate::prelude::*;
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "acme.badge", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "acme.badge", storage = "sparse", flags = "publish")]
 struct CustomBadge {
     #[effect(paint)]
     pub count: u32,
@@ -41,8 +41,8 @@ fn CounterApp() -> Element {
     rsx! {
         view {
             test_id: "card-root",
-            nve_style: card_style,
-            nve_table: badge_attr,
+            nv_style: card_style,
+            nv_table: badge_attr,
             pressable {
                 test_id: "inc-btn",
                 onpress: move |_| count += 1,
@@ -59,10 +59,10 @@ fn CounterApp() -> Element {
 
 
 #[test]
-fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
+fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nv02_roundtrip() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, CounterApp);
     let mut wire_bytes = Vec::new();
-    let (_rec_us, _enc_us) = surface.render_nve2(FrameId(1), &mut wire_bytes);
+    let (_rec_us, _enc_us) = surface.render_nv02(FrameId(1), &mut wire_bytes);
     assert!(!wire_bytes.is_empty());
 
     let card = surface.store().get_by_test_id("card-root").unwrap_or_else(|e| panic!("{e}"));
@@ -103,7 +103,7 @@ fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
     assert_eq!(a11y.role(), Some(AriaRole::TextBox));
     assert_eq!(a11y.label(), "Your name");
 
-    // Replicate frame 1 into an independent NodeStore via NVE2 WireDecoder.
+    // Replicate frame 1 into an independent NodeStore via NV02 WireDecoder.
     let mut replica = NodeStore::replica();
     let mut decoder = WireDecoder::default();
     let mut replica_changes = ChangeSet::default();
@@ -118,13 +118,13 @@ fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
         0
     );
 
-    // Dispatch a Press event on the button and verify reactive update + NVE2 delta.
+    // Dispatch a Press event on the button and verify reactive update + NV02 delta.
     let mut ev_buf = EventBatchBuf::new();
     ev_buf.push_press(SurfaceId::ROOT, btn, TimestampUs(100), 10.0, 10.0);
     let handled = surface.dispatch_events(ev_buf.as_validated());
     assert!(handled);
 
-    surface.render_nve2(FrameId(2), &mut wire_bytes);
+    surface.render_nv02(FrameId(2), &mut wire_bytes);
     assert_eq!(
         surface.store().try_row::<CustomBadge>(card).unwrap().count(),
         1
@@ -146,7 +146,7 @@ fn MultiCardApp() -> Element {
         view {
             view {
                 test_id: "card-alpha",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .padding(8.0)
                     .bg(ColorRgba::rgb(0x11, 0x11, 0x11))
                     .radius(4.0),
@@ -154,7 +154,7 @@ fn MultiCardApp() -> Element {
             }
             view {
                 test_id: "card-beta",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .padding(8.0)
                     .bg(ColorRgba::rgb(0x22, 0x22, 0x22))
                     .radius(4.0),
@@ -173,11 +173,11 @@ fn targeted_hot_patch_updates_only_addressed_node_and_text() {
     let beta = surface.store().get_by_test_id("card-beta").unwrap_or_else(|e| panic!("{e}"));
     let beta_bg = surface.store().try_row::<Visual>(beta).unwrap().background();
 
-    let mut rp = nve_store::RowPatch::new();
+    let mut rp = nativeview_store::RowPatch::new();
     rp.set(Visual::BACKGROUND, Rgba::rgb(37, 99, 235));
     rp.set(Visual::BORDER_RADIUS, 16.0);
     let mut row_patch_words = Vec::new();
-    assert!(nve_store::FlatResource::write_words(&rp, &mut row_patch_words));
+    assert!(nativeview_store::FlatResource::write_words(&rp, &mut row_patch_words));
 
     assert!(surface.apply_hot_patch(&HotPatchMsg::TemplatePatch {
         generation: 2,
@@ -262,7 +262,7 @@ fn CascadeApp() -> Element {
     }
 }
 
-/// The host drive-loop contract (`WebAppSession::pump_async_work_with`, `nve-ssr`
+/// The host drive-loop contract (`WebAppSession::pump_async_work_with`, `nativeview-ssr`
 /// `flush_ssr_until_quiescent`): `reconcile`, then `poll_work` -> `reconcile` until idle, settles
 /// a multi-hop sync cascade within a few pumps, without any async wake-up.
 #[test]
@@ -297,7 +297,7 @@ fn retained_event_clone_is_isolated_and_layout_and_table_events_dispatch() {
     use std::rc::Rc;
 
     use dioxus_core::Event;
-    use nve_abi::{EventFlags, EventId, Key64};
+    use nativeview_abi::{EventFlags, EventId, Key64};
 
     type Shared<T> = Rc<RefCell<Vec<T>>>;
 
@@ -305,7 +305,7 @@ fn retained_event_clone_is_isolated_and_layout_and_table_events_dispatch() {
     struct Log {
         retained_presses: Shared<Event<PressEventData>>,
         layouts: Shared<(f32, f32, f32, f32)>,
-        table_events: Shared<(nve_abi::table::TableKey, EventId, Vec<u8>)>,
+        table_events: Shared<(nativeview_abi::table::TableKey, EventId, Vec<u8>)>,
     }
 
     impl PartialEq for Log {
@@ -384,9 +384,9 @@ fn retained_event_clone_is_isolated_and_layout_and_table_events_dispatch() {
 
 #[test]
 fn value_table_attr_compares_by_value_and_detaches_on_clear() {
-    use nve_tables::tables::Transform;
+    use nativeview_tables::tables::Transform;
 
-    fn write(tx: &mut nve_store::Transaction<'_>, node: NodeId, x: &f32) {
+    fn write(tx: &mut nativeview_store::Transaction<'_>, node: NodeId, x: &f32) {
         tx.edit::<Transform>(node).translate_x(*x);
     }
     let a = crate::table_attr::<Transform, _>(4.0f32, write);
@@ -409,7 +409,7 @@ fn third_party_table_event_honors_no_bubble_flag() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use nve_abi::{EventFlags, EventId, Key64};
+    use nativeview_abi::{EventFlags, EventId, Key64};
 
     #[derive(Clone)]
     struct Log(Rc<RefCell<Vec<&'static str>>>);
@@ -473,8 +473,8 @@ fn pointer_event_data_cancel_capture_fixed_and_controlled_scroll_seq() {
     use std::rc::Rc;
 
     use crate::prelude::PointerId;
-    use nve_abi::{EventFlags, InteractionEvent, NVE_POINTER_TYPE_PEN};
-    use nve_tables::tables::{Interaction, Layout, PointerCaptureMode, Position, Scroll};
+    use nativeview_abi::{EventFlags, InteractionEvent, NV_POINTER_TYPE_PEN};
+    use nativeview_tables::tables::{Interaction, Layout, PointerCaptureMode, Position, Scroll};
 
     type PointerLog = Vec<(PointerId, u8, u16, u8, bool, bool)>;
 
@@ -501,7 +501,7 @@ fn pointer_event_data_cancel_capture_fixed_and_controlled_scroll_seq() {
                 requested_scroll_seq: 3u32,
                 view {
                     test_id: "thumb",
-                    nve_style: thumb_style,
+                    nv_style: thumb_style,
                     onpointermove: move |e: PointerEvent| {
                         let d = e.data();
                         on_move.borrow_mut().push((
@@ -560,7 +560,7 @@ fn pointer_event_data_cancel_capture_fixed_and_controlled_scroll_seq() {
         20.0,
         7,
         1,
-        NVE_POINTER_TYPE_PEN,
+        NV_POINTER_TYPE_PEN,
         EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE).union(EventFlags::MOD_SHIFT),
     );
     evs.push_pointer_cancel(
@@ -576,7 +576,7 @@ fn pointer_event_data_cancel_capture_fixed_and_controlled_scroll_seq() {
     assert_eq!(
         rec.0.borrow().as_slice(),
         &[
-            (PointerId(7), 0, 1, NVE_POINTER_TYPE_PEN, true, true),
+            (PointerId(7), 0, 1, NV_POINTER_TYPE_PEN, true, true),
             (PointerId(7), 0, 0, 0, true, false),
         ]
     );
@@ -603,7 +603,7 @@ fn set_aria_relation_empty_on_absent_node_skips_creating_accessibility_row() {
     surface.reconcile(FrameId(1));
     let node = surface.store().get_by_test_id("plain-node").unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        !surface.store().has::<nve_tables::tables::Accessibility>(node),
+        !surface.store().has::<nativeview_tables::tables::Accessibility>(node),
         "clearing empty ARIA relations on a node with no Accessibility row must not allocate one"
     );
 }
@@ -616,7 +616,7 @@ fn set_aria_relation_empty_on_absent_node_skips_creating_accessibility_row() {
 fn bubbling_pointer_down_from_listenerless_child_reaches_parent_and_bubbles() {
     use std::cell::RefCell;
     use std::rc::Rc;
-    use nve_abi::{EventFlags, NVE_POINTER_TYPE_MOUSE};
+    use nativeview_abi::{EventFlags, NV_POINTER_TYPE_MOUSE};
 
     #[derive(Clone, Default)]
     struct Log(Rc<RefCell<Vec<&'static str>>>);
@@ -640,7 +640,7 @@ fn bubbling_pointer_down_from_listenerless_child_reaches_parent_and_bubbles() {
                     onpointerdown: move |_: PointerEvent| l2.0.borrow_mut().push("handle"),
                     view {
                         test_id: "styled-child",
-                        nve_style: bar_style,
+                        nv_style: bar_style,
                         view {
                             test_id: "static-grandchild",
                         }
@@ -671,7 +671,7 @@ fn bubbling_pointer_down_from_listenerless_child_reaches_parent_and_bubbles() {
         20.0,
         1,
         1,
-        NVE_POINTER_TYPE_MOUSE,
+        NV_POINTER_TYPE_MOUSE,
         EventFlags::CAPTURE,
     );
     evs.push_pointer_ex(
@@ -683,7 +683,7 @@ fn bubbling_pointer_down_from_listenerless_child_reaches_parent_and_bubbles() {
         22.0,
         1,
         1,
-        NVE_POINTER_TYPE_MOUSE,
+        NV_POINTER_TYPE_MOUSE,
         EventFlags::EMPTY,
     );
     assert!(surface.dispatch_events(evs.as_validated()));

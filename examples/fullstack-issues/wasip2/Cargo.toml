@@ -1,18 +1,18 @@
 [package]
-name = "nve-example-issues-wasip2"
+name = "nativeview-example-issues-wasip2"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "WASI Preview 2 HTTP Component Model fixture for examples/fullstack-issues built on nve-server and nve-http-wasip2."
+description = "WASI Preview 2 HTTP Component Model fixture for examples/fullstack-issues built on nativeview-server and nativeview-http-wasip2."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-nve-example-issues-api = { workspace = true }
-nve-rpc = { workspace = true }
-nve-server = { workspace = true }
-nve-http-wasip2 = { workspace = true }
+nativeview-example-issues-api = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-server = { workspace = true }
+nativeview-http-wasip2 = { workspace = true }
 http = { workspace = true }
 minicbor = { workspace = true }
 

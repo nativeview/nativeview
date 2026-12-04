@@ -1,4 +1,4 @@
-//! `nve progress`: inspect, update, snapshot, and validate `docs/progress.json` and
+//! `nv progress`: inspect, update, snapshot, and validate `docs/progress.json` and
 //! `docs/progress-history.jsonl` (`[INV:progress-ssot-synced]`).
 
 use std::fs;
@@ -7,7 +7,7 @@ use std::process::{Command, exit};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
-use nve_progress_schema::{
+use nativeview_progress_schema::{
     AreaKind, LeafStatus, Level, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH, ProgressDisposition,
     ProgressDoc, RepoInventory, UiStatus, ValidationIssue, build_history_entry,
     format_history_jsonl, is_valid_iso_date, parse_history_jsonl, parse_progress_json,
@@ -115,7 +115,7 @@ pub(crate) fn cmd_progress(action: ProgressAction) {
         ProgressAction::Check { root } => run_check(&root),
     };
     if let Err(err) = result {
-        eprintln!("nve progress: {err}");
+        eprintln!("nv progress: {err}");
         exit(1);
     }
 }
@@ -131,7 +131,7 @@ fn run_status(root: &Path) -> Result<(), String> {
     let rollup = doc.rollup();
 
     println!(
-        "NVE Progress Snapshot (schema v{}, updated {})",
+        "NV Progress Snapshot (schema v{}, updated {})",
         doc.schema_version, doc.updated
     );
     println!();
@@ -249,7 +249,7 @@ fn parse_leaf_updates(raw: &[String]) -> Result<Vec<(String, LeafStatus)>, Strin
         }
         let status: LeafStatus = status_raw
             .parse()
-            .map_err(|e: nve_progress_schema::SchemaError| e.0)?;
+            .map_err(|e: nativeview_progress_schema::SchemaError| e.0)?;
         parsed.push((name.to_owned(), status));
     }
     Ok(parsed)
@@ -257,7 +257,7 @@ fn parse_leaf_updates(raw: &[String]) -> Result<Vec<(String, LeafStatus)>, Strin
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "maps CLI flags of `nve progress set` directly into one atomic write"
+    reason = "maps CLI flags of `nv progress set` directly into one atomic write"
 )]
 fn run_set(
     root: &Path,
@@ -301,7 +301,7 @@ fn run_set(
         })?;
         let area: AreaKind = area_raw
             .parse()
-            .map_err(|e: nve_progress_schema::SchemaError| e.0)?;
+            .map_err(|e: nativeview_progress_schema::SchemaError| e.0)?;
         if !has_entry_flags {
             return Err(
                 "nothing to update: pass --level, --disposition, --summary, --add-gap, --clear-gaps, or --leaf".into(),
@@ -357,7 +357,7 @@ fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Res
         ));
     }
     let commit = git_head_short(root);
-    let source_loc = nve_progress_schema::count_repo_source_loc(root);
+    let source_loc = nativeview_progress_schema::count_repo_source_loc(root);
     let entry = build_history_entry(date, commit, label, &doc, &inv, source_loc);
 
     let history_path = root.join(PROGRESS_HISTORY_PATH);

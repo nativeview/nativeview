@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-desktop-menu-web` (`capabilities` POD + shortcut matching).
+//! Criterion micro-benchmark for `nativeview-desktop-menu-web` (`capabilities` POD + shortcut matching).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,12 +9,12 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::SurfaceToken;
-    use nve_desktop_menu::spec::DesktopMenuBackend as _;
-    use nve_desktop_menu::{
+    use nativeview_abi::SurfaceToken;
+    use nativeview_desktop_menu::spec::DesktopMenuBackend as _;
+    use nativeview_desktop_menu::{
         box_desktop_menu_backend_host_ops, DesktopMenuBackend, DirectDesktopMenuClient,
     };
-    use nve_desktop_menu_web::WebDesktopMenu;
+    use nativeview_desktop_menu_web::WebDesktopMenu;
 
     fn bench_desktop_menu_web(c: &mut Criterion) {
         let web = Arc::new(WebDesktopMenu::new());

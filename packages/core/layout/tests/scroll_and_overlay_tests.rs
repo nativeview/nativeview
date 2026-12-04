@@ -5,22 +5,22 @@
 //!    ancestor `CursorKind` inheritance (including disabled `Pointer` -> `NotAllowed`).
 
 
-use nve_abi::{EventSet, InteractionEvent};
-use nve_engine::Viewport;
-use nve_layout::overlay::{
+use nativeview_abi::{EventSet, InteractionEvent};
+use nativeview_engine::Viewport;
+use nativeview_layout::overlay::{
     Placement, PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
-use nve_layout::{LaidOutScene, TaffyStoreLayout};
-use nve_tables::semantics::is_subtree_closed_overlay;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::interaction::CursorKind;
-use nve_test_support::count_allocs;
-use nve_tables::tables::{
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_tables::semantics::is_subtree_closed_overlay;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::interaction::CursorKind;
+use nativeview_test_support::count_allocs;
+use nativeview_tables::tables::{
     DebugId, FlexDirection, Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, Position, Scroll, Transform, Visual, register_core_tables,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn requested_scroll_seq_supports_repeat_jump_to_zero_preserves_user_scroll_and_is_zero_alloc() {
@@ -135,7 +135,7 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
         tx.edit::<Layout>(sc)
             .width(Length::points(100.0))
             .height(Length::points(100.0));
-        tx.edit::<Scroll>(sc).axes(nve_tables::tables::ScrollAxes::Both);
+        tx.edit::<Scroll>(sc).axes(nativeview_tables::tables::ScrollAxes::Both);
         tx.edit::<Layout>(child)
             .flex_shrink(0.0)
             .width(Length::points(400.0))

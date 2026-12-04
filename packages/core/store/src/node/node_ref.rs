@@ -1,13 +1,13 @@
 //! Zero-cost validated read handle ([`NodeRef`]) to a live node in [`NodeStore`].
 
-use nve_abi::table::Word;
+use nativeview_abi::table::Word;
 
 use crate::id::{NodeId, NodeIndex, ResourceId, TableSet};
 use crate::resource::FlatResource;
 use crate::row::RowRef;
 use crate::span_pool::{StrArena, StrSpan};
 use crate::store::{NodeRow, NodeStore};
-use crate::table::{NveTable, TableSlot};
+use crate::table::{NvTable, TableSlot};
 
 /// Zero-cost validated read handle to a live node (`Copy`, 2 registers: `&NodeStore` + `NodeIndex`).
 ///
@@ -67,7 +67,7 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline(always)]
-    pub fn has<T: NveTable>(self) -> bool {
+    pub fn has<T: NvTable>(self) -> bool {
         self.raw_row().tables.contains(T::slot())
     }
 
@@ -86,7 +86,7 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline(always)]
-    fn words_for<T: NveTable>(self) -> Option<&'a [Word]> {
+    fn words_for<T: NvTable>(self) -> Option<&'a [Word]> {
         let slot = T::slot();
         let w = self.words(slot)?;
         debug_assert_eq!(
@@ -102,13 +102,13 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline(always)]
-    pub fn try_row<T: NveTable>(self) -> Option<T::Ref<'a>> {
+    pub fn try_row<T: NvTable>(self) -> Option<T::Ref<'a>> {
         self.words_for::<T>()
             .map(|w| T::from_row_ref(RowRef::new(w, &self.store.text, T::DESC.str_words)))
     }
 
     #[inline(always)]
-    pub fn row<T: NveTable>(self) -> T::Ref<'a> {
+    pub fn row<T: NvTable>(self) -> T::Ref<'a> {
         let w = self.words_for::<T>().unwrap_or(T::DESC.defaults);
         T::from_row_ref(RowRef::new(w, &self.store.text, T::DESC.str_words))
     }

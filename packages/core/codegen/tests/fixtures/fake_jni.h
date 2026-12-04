@@ -1,4 +1,4 @@
-// A functional fake of the JNI surface the generated glue and `nve/host/jni.hpp` use (direct
+// A functional fake of the JNI surface the generated glue and `nv/host/jni.hpp` use (direct
 // buffers, UTF-16 strings, byte arrays, exceptions), recording what Java would see, for tests
 // that compile and *run* the glue without a JVM.
 #pragma once

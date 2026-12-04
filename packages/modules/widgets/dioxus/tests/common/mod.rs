@@ -1,43 +1,43 @@
 //! Shared test fixtures and Rust `SceneReader::open()` validator mirroring
-//! `nve::host::SceneReader::open()`.
+//! `nv::host::SceneReader::open()`.
 
 #![allow(dead_code)]
 
 use dioxus_core_macro::{component, rsx};
 use dioxus_signals::ReadableExt;
 use minicbor::{Decode, Encode};
-use nve_abi::table::{
-    NveTableView, NVE_ROW_INDEX_NO_PAGE, NVE_ROW_INDEX_PAGE_BITS, NVE_ROW_INDEX_PAGE_LEN,
+use nativeview_abi::table::{
+    NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
-use nve_abi::{
-    Key64, NveLayoutRect, NveNodeRow, NveSceneView, SceneFact, SceneFactElem, SceneFactShape,
-    NVE_NODE_ROW_FLAG_LIVE, NVE_RUNTIME_SCHEMA_HASH, NVE_SCENE_FACT_MAX,
+use nativeview_abi::{
+    Key64, NvLayoutRect, NvNodeRow, NvSceneView, SceneFact, SceneFactElem, SceneFactShape,
+    NV_NODE_ROW_FLAG_LIVE, NV_RUNTIME_SCHEMA_HASH, NV_SCENE_FACT_MAX,
 };
-use nve_codec::{NveCodec, NveEncode};
-use nve_dioxus::prelude::*;
-use nve_rpc::{Action, Procedure};
-use nve_store::{NodeId, NveTable};
-use nve_tables::tables::TextContent;
-use nve_ui::{Button, Card, Col, Row, Switch};
-use nve_widgets::{
+use nativeview_codec::{NvCodec, NvEncode};
+use nativeview_dioxus::prelude::*;
+use nativeview_rpc::{Action, Procedure};
+use nativeview_store::{NodeId, NvTable};
+use nativeview_tables::tables::TextContent;
+use nativeview_ui::{Button, Card, Col, Row, Switch};
+use nativeview_widgets::{
     widget_action, widget_rpc, ImageAccentMode, RpcWidgetIntent, WidgetConfigOption, WidgetDomain,
     WidgetReloadPolicy, WidgetTimelineEntry, WidgetTimelineMeta,
 };
-use nve_widgets_dioxus::{
+use nativeview_widgets_dioxus::{
     use_widget_entry, widget_style, DioxusWidgetProducer, WidgetPressActionExt,
     WidgetToggleActionExt,
 };
 
 pub struct RustSceneReader<'a> {
-    pub view: &'a NveSceneView,
-    pub rows: &'a [NveNodeRow],
+    pub view: &'a NvSceneView,
+    pub rows: &'a [NvNodeRow],
     pub text_slab: &'a str,
-    pub tables: &'a [NveTableView],
+    pub tables: &'a [NvTableView],
 }
 
 impl<'a> RustSceneReader<'a> {
-    pub fn open(view: &'a NveSceneView) -> Result<Self, String> {
-        if view.schema_hash != NVE_RUNTIME_SCHEMA_HASH {
+    pub fn open(view: &'a NvSceneView) -> Result<Self, String> {
+        if view.schema_hash != NV_RUNTIME_SCHEMA_HASH {
             return Err("schema_hash mismatch".into());
         }
         if view.scene_epoch == 0 {
@@ -54,8 +54,8 @@ impl<'a> RustSceneReader<'a> {
             if view.rows.is_null() || view.rects.is_null() {
                 return Err("null rows or rects slab".into());
             }
-            if !(view.rows as usize).is_multiple_of(align_of::<NveNodeRow>())
-                || !(view.rects as usize).is_multiple_of(align_of::<NveLayoutRect>())
+            if !(view.rows as usize).is_multiple_of(align_of::<NvNodeRow>())
+                || !(view.rects as usize).is_multiple_of(align_of::<NvLayoutRect>())
             {
                 return Err("misaligned rows or rects slab".into());
             }
@@ -103,7 +103,7 @@ impl<'a> RustSceneReader<'a> {
             }
         }
 
-        if view.fact_count > NVE_SCENE_FACT_MAX || (view.fact_count > 0 && view.facts.is_null()) {
+        if view.fact_count > NV_SCENE_FACT_MAX || (view.fact_count > 0 && view.facts.is_null()) {
             return Err("invalid facts table header".into());
         }
         // SAFETY: validated non-null `facts` slice for `fact_count` entries.
@@ -153,23 +153,23 @@ impl<'a> RustSceneReader<'a> {
         })
     }
 
-    pub fn find_table(&self, key: Key64) -> Option<&'a NveTableView> {
+    pub fn find_table(&self, key: Key64) -> Option<&'a NvTableView> {
         let lo = key.0 as u32;
         let hi = (key.0 >> 32) as u32;
         self.tables.iter().find(|t| t.key_lo == lo && t.key_hi == hi)
     }
 
-    pub fn table_row_words(&self, table: &'a NveTableView, node_idx: usize) -> Option<&'a [u32]> {
+    pub fn table_row_words(&self, table: &'a NvTableView, node_idx: usize) -> Option<&'a [u32]> {
         if node_idx == 0 || node_idx >= self.rows.len() {
             return None;
         }
-        if self.rows[node_idx].flags & NVE_NODE_ROW_FLAG_LIVE == 0 {
+        if self.rows[node_idx].flags & NV_NODE_ROW_FLAG_LIVE == 0 {
             return None;
         }
         let row_idx = if table.row_index_dir.is_null() {
             node_idx
         } else {
-            let dir_idx = node_idx >> NVE_ROW_INDEX_PAGE_BITS;
+            let dir_idx = node_idx >> NV_ROW_INDEX_PAGE_BITS;
             if dir_idx >= table.row_index_dir_len as usize {
                 return None;
             }
@@ -178,12 +178,12 @@ impl<'a> RustSceneReader<'a> {
                 core::slice::from_raw_parts(table.row_index_dir, table.row_index_dir_len as usize)
             };
             let page = dir[dir_idx];
-            if page == NVE_ROW_INDEX_NO_PAGE || page >= table.row_index_page_count {
+            if page == NV_ROW_INDEX_NO_PAGE || page >= table.row_index_page_count {
                 return None;
             }
-            let page_len = NVE_ROW_INDEX_PAGE_LEN as usize;
+            let page_len = NV_ROW_INDEX_PAGE_LEN as usize;
             let total_entries = (table.row_index_page_count as usize) * page_len;
-            // SAFETY: `row_index_pages` has `row_index_page_count * NVE_ROW_INDEX_PAGE_LEN` entries.
+            // SAFETY: `row_index_pages` has `row_index_page_count * NV_ROW_INDEX_PAGE_LEN` entries.
             let pages = unsafe { core::slice::from_raw_parts(table.row_index_pages, total_entries) };
             let entry = pages[(page as usize) * page_len + (node_idx & (page_len - 1))];
             if entry == 0 {
@@ -223,14 +223,14 @@ impl<'a> RustSceneReader<'a> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
 pub struct TodoState {
     pub hour: u8,
     pub done: bool,
     pub completed_clicks: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub enum TodoOp {
     SetDone { id: u64, done: bool },
     Complete { id: u64 },
@@ -292,7 +292,7 @@ pub fn TodoWidgetRoot() -> Element {
 
     rsx! {
         Card {
-            nve_table: Some(
+            nv_table: Some(
                 widget_style()
                     .accentable()
                     .privacy_sensitive()
@@ -366,14 +366,14 @@ pub fn make_todo_producer() -> DioxusWidgetProducer {
         .build()
 }
 
-pub fn find_node_by_test_id(store: &nve_store::NodeStore, target: &str) -> Option<NodeId> {
+pub fn find_node_by_test_id(store: &nativeview_store::NodeStore, target: &str) -> Option<NodeId> {
     for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
         if !row.is_live() {
             continue;
         }
         let id = NodeId::new(idx as u32, row.generation);
         if store
-            .try_row::<nve_tables::tables::DebugId>(id)
+            .try_row::<nativeview_tables::tables::DebugId>(id)
             .is_some_and(|d| d.test_id() == target)
         {
             return Some(id);

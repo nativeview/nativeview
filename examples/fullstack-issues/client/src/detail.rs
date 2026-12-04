@@ -1,13 +1,13 @@
 //! Inline issue detail, `<ActionForm<RenameIssue>>`, and comments panel for `IssuesApp`.
 
 use dioxus_core::EventHandler;
-use nve_dioxus::prelude::*;
-use nve_example_issues_api::{
+use nativeview_dioxus::prelude::*;
+use nativeview_example_issues_api::{
     AddComment, Comment, Issue, ListComments, RenameIssue,
 };
-use nve_query::QueryOptions;
-use nve_query_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_query::QueryOptions;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 use crate::state_badge;
 
@@ -46,7 +46,7 @@ pub(crate) fn IssueDetailPanel(
                 Row {
                     gap: Some(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(16.0).font_weight(700).color(fg),
+                        nv_style: TypedStyle::new().font_size(16.0).font_weight(700).color(fg),
                         "Issue #{id_num}"
                     }
                     Badge {
@@ -66,7 +66,7 @@ pub(crate) fn IssueDetailPanel(
             ActionForm::<RenameIssue> {
                 test_id: "rename-issue-form".to_owned(),
                 action: "/issues/rename".to_owned(),
-                persist_key: Some(format!("nve-issues-rename-{id_num}")),
+                persist_key: Some(format!("nv-issues-rename-{id_num}")),
                 on_success: move |updated: Issue| {
                     on_renamed.call(updated);
                 },
@@ -97,18 +97,18 @@ pub(crate) fn IssueDetailPanel(
             Col {
                 gap: Some(8.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
+                    nv_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
                     "Comments ({comments.len()})"
                 }
                 if comments_query.is_loading() {
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).color(muted),
+                        nv_style: TypedStyle::new().font_size(13.0).color(muted),
                         "Loading comments..."
                     }
                 } else if comments.is_empty() {
                     text {
                         test_id: "comments-empty",
-                        nve_style: TypedStyle::new().font_size(13.0).color(muted),
+                        nv_style: TypedStyle::new().font_size(13.0).color(muted),
                         "No comments yet."
                     }
                 } else {
@@ -116,7 +116,7 @@ pub(crate) fn IssueDetailPanel(
                         view {
                             key: "{comment.id.0}",
                             test_id: "comment-row-{comment.id.0}",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .padding(10.0)
                                 .radius(8.0)
@@ -125,11 +125,11 @@ pub(crate) fn IssueDetailPanel(
                                 .flex_col()
                                 .gap(4.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
+                                nv_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
                                 "{comment.author}"
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(14.0).color(fg),
+                                nv_style: TypedStyle::new().font_size(14.0).color(fg),
                                 "{comment.body}"
                             }
                         }
@@ -140,7 +140,7 @@ pub(crate) fn IssueDetailPanel(
             ActionForm::<AddComment> {
                 test_id: "add-comment-form".to_owned(),
                 action: "/issues/comment".to_owned(),
-                persist_key: Some(format!("nve-issues-comment-{id_num}")),
+                persist_key: Some(format!("nv-issues-comment-{id_num}")),
                 reset_on_success: true,
                 FormHiddenField {
                     name: "issue_id".to_owned(),

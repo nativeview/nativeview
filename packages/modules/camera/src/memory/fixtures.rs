@@ -8,7 +8,7 @@ use crate::spec::{
     CameraPosition, CameraStabilizationMode, CapturedPhoto, PhotoCaptureFormat,
     PhotoCaptureOptions, SnapshotOptions,
 };
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 pub(crate) fn default_devices_and_formats(
 ) -> (Vec<CameraDeviceInfo>, BTreeMap<String, Vec<CameraFormatInfo>>) {
@@ -177,7 +177,7 @@ pub(crate) fn build_memory_photo(
     };
     let mut file_path = opts
         .output_path
-        .unwrap_or_else(|| format!("/tmp/nve_camera_photo_{seq}.{ext}"));
+        .unwrap_or_else(|| format!("/tmp/nv_camera_photo_{seq}.{ext}"));
     let raw_file_path = match opts.format {
         PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => Some(file_path.clone()),
         PhotoCaptureFormat::RawPlusJpeg => {
@@ -227,7 +227,7 @@ pub(crate) fn build_memory_snapshot(
     let file_path = opts
         .output_path
         .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| format!("/tmp/nve_camera_snapshot_{seq}.{ext}"));
+        .unwrap_or_else(|| format!("/tmp/nv_camera_snapshot_{seq}.{ext}"));
     Ok(CapturedPhoto {
         file_path,
         width,

@@ -90,7 +90,7 @@ pub(super) fn parse_on_stack<T: Send>(
 ) -> Result<T, SpecError> {
     std::thread::scope(|scope| {
         let thread = Builder::new()
-            .name("nve-hybrid-spec".into())
+            .name("nativeview-hybrid-spec".into())
             .stack_size(PARSE_STACK)
             .spawn_scoped(scope, || -> Result<T, DetachedError> {
                 let tokens = lex(body).map_err(DetachedError::from)?;
@@ -321,8 +321,8 @@ mod tests {
         // Inline `mod <ident> { ... }` bodies also restart per item, while expressions inside
         // them and deeply nested `mod` chains remain strictly bounded.
         let many_in_mod = format!(
-            "#[nve_hybrid_spec] pub mod ffi {{ {} }}",
-            "/// Doc.\n#[nve_hybrid_struct]\npub struct S { pub x: u32 }\n".repeat(400)
+            "#[nativeview_hybrid_spec] pub mod ffi {{ {} }}",
+            "/// Doc.\n#[nv_hybrid_struct]\npub struct S { pub x: u32 }\n".repeat(400)
         );
         assert!(bound(&many_in_mod)? < 24);
         assert_eq!(bound("pub mod ffi { const X: u8 = A {} + A {} + A {}; }")?, 18);

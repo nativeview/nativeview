@@ -3,12 +3,12 @@
 use wasm_bindgen::prelude::*;
 
 type ProbeResultsMap = std::sync::Arc<
-    std::sync::Mutex<std::collections::HashMap<u64, Result<Option<String>, nve_abi::NveModStatus>>>,
+    std::sync::Mutex<std::collections::HashMap<u64, Result<Option<String>, nativeview_abi::NvModStatus>>>,
 >;
 
 thread_local! {
-    static PROBE_ASYNC: std::sync::Arc<nve_abi::LocalAsyncTable> =
-        std::sync::Arc::new(nve_abi::LocalAsyncTable::new());
+    static PROBE_ASYNC: std::sync::Arc<nativeview_abi::LocalAsyncTable> =
+        std::sync::Arc::new(nativeview_abi::LocalAsyncTable::new());
     static PROBE_RESULTS: ProbeResultsMap =
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
 }
@@ -17,7 +17,7 @@ fn with_active_host_guard<R>(
     surface_id: u32,
     f: impl FnOnce(&crate::host_services::wasm_drain::WebHostRuntimeGuard) -> R,
 ) -> Option<R> {
-    nve_abi::SurfaceId::from_raw(surface_id)
+    nativeview_abi::SurfaceId::from_raw(surface_id)
         .and_then(|sid| crate::host_services::wasm_drain::with_active_host_guard(sid, f))
 }
 
@@ -27,9 +27,9 @@ fn with_active_host_guard<R>(
 ///   sysenv_js_watchers]`.
 #[wasm_bindgen]
 pub fn host_services_slab_counts() -> Vec<u32> {
-    let (tasks, trampolines, js_tasks) = nve_backend_web_runtime::debug_drain_counts();
-    let clip = nve_clipboard_web::WebClipboard::debug_slab_counts();
-    let sysenv = nve_system_env_web::WebThemeWatcher::debug_slab_counts();
+    let (tasks, trampolines, js_tasks) = nativeview_backend_web_runtime::debug_drain_counts();
+    let clip = nativeview_clipboard_web::WebClipboard::debug_slab_counts();
+    let sysenv = nativeview_system_env_web::WebThemeWatcher::debug_slab_counts();
     vec![
         tasks as u32,
         trampolines as u32,
@@ -58,7 +58,7 @@ pub fn host_services_cached_dpr_x100(surface_id: u32) -> u16 {
 #[wasm_bindgen]
 pub fn host_services_cached_contrast_high(surface_id: u32) -> bool {
     with_active_host_guard(surface_id, |g| {
-        g.backend().services().system_env().current_theme().contrast == nve_abi::ContrastLevel::High
+        g.backend().services().system_env().current_theme().contrast == nativeview_abi::ContrastLevel::High
     })
     .unwrap_or(false)
 }
@@ -67,18 +67,18 @@ pub fn host_services_cached_contrast_high(surface_id: u32) -> bool {
 /// listener (excluding `resize` fallbacks) has fired.
 #[wasm_bindgen]
 pub fn host_services_dpr_mql_fires() -> u32 {
-    nve_system_env_web::WebThemeWatcher::debug_dpr_mql_fire_count()
+    nativeview_system_env_web::WebThemeWatcher::debug_dpr_mql_fire_count()
 }
 
 /// Returns `[tracked_canvases, armed_systems, js_watchers, mql_fires]` from `CanvasWebSystem`.
 #[wasm_bindgen]
 pub fn canvas_dpr_watcher_counts() -> Vec<u32> {
-    let counts = nve_canvas_web::CanvasWebSystem::debug_dpr_watcher_counts();
+    let counts = nativeview_canvas_web::CanvasWebSystem::debug_dpr_watcher_counts();
     vec![
         counts.tracked_canvases as u32,
         counts.armed_systems as u32,
         counts.js_watchers as u32,
-        nve_canvas_web::CanvasWebSystem::debug_dpr_mql_fire_count(),
+        nativeview_canvas_web::CanvasWebSystem::debug_dpr_mql_fire_count(),
     ]
 }
 
@@ -86,7 +86,7 @@ pub fn canvas_dpr_watcher_counts() -> Vec<u32> {
 /// returning its `request_id` (`0` if completed synchronously or surface missing).
 #[wasm_bindgen]
 pub fn host_services_start_clipboard_read(surface_id: u32) -> u64 {
-    use nve_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
+    use nativeview_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
     with_active_host_guard(surface_id, |g| {
         let services = g.backend().services();
         let env = services.direct_env();
@@ -107,12 +107,12 @@ pub fn host_services_start_clipboard_read(surface_id: u32) -> u64 {
 /// `surface_id` re-entrantly from inside an active JS Promise settlement callback.
 #[wasm_bindgen]
 pub fn host_services_arm_reentrant_unmount(surface_id: u32) -> bool {
-    nve_abi::SurfaceId::from_raw(surface_id)
+    nativeview_abi::SurfaceId::from_raw(surface_id)
         .and_then(|sid| {
             with_active_host_guard(surface_id, |g| {
                 g.backend().services().direct_state().set_on_ready(Some(
                     std::sync::Arc::new(move || {
-                        nve_backend_web_runtime::remove_active_shell(sid);
+                        nativeview_backend_web_runtime::remove_active_shell(sid);
                     }),
                 ));
             })
@@ -134,12 +134,12 @@ pub fn host_services_set_clipboard_shadow(surface_id: u32, text: Option<String>)
 #[wasm_bindgen]
 pub fn host_services_clipboard_read_probe(surface_id: u32) -> String {
     use std::sync::{Arc, Mutex};
-    use nve_abi::NveModStatus;
-    use nve_backend_web_runtime::lock_unpoisoned;
-    use nve_clipboard::ClipboardAsyncBackend;
+    use nativeview_abi::NvModStatus;
+    use nativeview_backend_web_runtime::lock_unpoisoned;
+    use nativeview_clipboard::ClipboardAsyncBackend;
 
     with_active_host_guard(surface_id, |g| {
-        type ClipboardReadResult = Result<Option<String>, NveModStatus>;
+        type ClipboardReadResult = Result<Option<String>, NvModStatus>;
         let sync_res: Arc<Mutex<Option<ClipboardReadResult>>> = Arc::new(Mutex::new(None));
         let tok_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
         let sync_cb = Arc::clone(&sync_res);
@@ -181,7 +181,7 @@ pub fn host_services_clipboard_read_probe(surface_id: u32) -> String {
 /// `"err:<status_i32>"`, or `"none"`.
 #[wasm_bindgen]
 pub fn host_services_take_clipboard_result(surface_id: u32, request_id: u64) -> String {
-    use nve_backend_web_runtime::lock_unpoisoned;
+    use nativeview_backend_web_runtime::lock_unpoisoned;
     with_active_host_guard(surface_id, |_| {
         PROBE_RESULTS.with(|r| match lock_unpoisoned(r).remove(&request_id) {
             None => "none".to_owned(),

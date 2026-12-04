@@ -4,8 +4,8 @@ use core::fmt;
 
 use bytes::Bytes;
 use http::{Response, StatusCode};
-use nve_rpc::RpcStatus;
-use nve_server::protocol_error_response;
+use nativeview_rpc::RpcStatus;
+use nativeview_server::protocol_error_response;
 
 use crate::exchange::WasiStreamError;
 
@@ -20,7 +20,7 @@ pub enum ExecutorError {
     /// `block_on` was invoked re-entrantly while another `block_on` already owns the thread-local
     /// `wasi:io/poll` reactor.
     ReentrantBlockOn,
-    /// A WASI `Pollable` future was polled outside an active `nve_http_wasip2::block_on` reactor.
+    /// A WASI `Pollable` future was polled outside an active `nativeview_http_wasip2::block_on` reactor.
     /// Futures never block inside `Future::poll`; drive them with [`crate::block_on`].
     NoActiveReactor,
 }
@@ -33,7 +33,7 @@ impl ExecutorError {
             Self::StalledFuture => "async handler stalled without registering a WASI pollable",
             Self::ReentrantBlockOn => "re-entrant WASI poll executor invocation is not supported",
             Self::NoActiveReactor => {
-                "WASI pollable future polled outside an active nve_http_wasip2::block_on reactor"
+                "WASI pollable future polled outside an active nativeview_http_wasip2::block_on reactor"
             }
         }
     }

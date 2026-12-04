@@ -1,6 +1,6 @@
-//! `nve new scene-fact <name>` ([INV:scene-facts-registered]): declares a fact in the
+//! `nv new scene-fact <name>` ([INV:scene-facts-registered]): declares a fact in the
 //! `scene_facts!` registry, adds its arm to the runtime publisher's one `source` match and a
-//! derivation stub on `LaidOutScene`. Host accessors come from `nve codegen abi`; nothing else
+//! derivation stub on `LaidOutScene`. Host accessors come from `nv codegen abi`; nothing else
 //! spells the fact.
 
 use std::fmt;
@@ -58,17 +58,17 @@ impl fmt::Display for FactShape {
     }
 }
 
-/// What `nve new scene-fact` was asked to create.
+/// What `nv new scene-fact` was asked to create.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneFactRequest {
-    /// Snake-case fact name (`nve.fact.<name>`, accessor names).
+    /// Snake-case fact name (`nv.fact.<name>`, accessor names).
     pub name: String,
     pub shape: FactShape,
     /// One-line host-facing description (the generated accessors' doc comment).
     pub doc: String,
 }
 
-/// Everything `nve new scene-fact` writes, rendered in memory.
+/// Everything `nv new scene-fact` writes, rendered in memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneFactPlan {
     pub request: SceneFactRequest,
@@ -123,7 +123,7 @@ pub fn plan_scene_fact(repo_root: &Path, request: &SceneFactRequest) -> Result<S
         FactShape::PerNode { .. } => (
             format!("FactSource::Derived(fill_{name})"),
             format!(
-                "\n/// The `{name}` fact over `capacity` slots (`nve new scene-fact`): every slot starts at `0`, then\n\
+                "\n/// The `{name}` fact over `capacity` slots (`nv new scene-fact`): every slot starts at `0`, then\n\
                  /// `LaidOutScene::{name}` writes the slots it knows.\n\
                  fn fill_{name}(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {{\n\
                  \x20   out.clear();\n\
@@ -145,7 +145,7 @@ pub fn plan_scene_fact(repo_root: &Path, request: &SceneFactRequest) -> Result<S
 
     let (import, signature, body, contract) = match request.shape {
         FactShape::Scalar => (
-            "use nve_store::NodeId;\n\n",
+            "use nativeview_store::NodeId;\n\n",
             format!("pub fn {name}(&self) -> Option<NodeId>"),
             "None",
             "The runtime publishes it every frame (`None`: `0`, no node).".to_string(),

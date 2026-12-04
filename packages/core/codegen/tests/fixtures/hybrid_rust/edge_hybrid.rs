@@ -5,11 +5,11 @@
 // `out_err`, `instance`, `entries`, `props`, `surface_id`, `sink`, `value`, `fields`, `m`,
 // `default`).
 
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    use nve_abi::NveValue;
+    use nativeview_abi::NvValue;
 
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum Tone {
         Low = 0,
@@ -17,27 +17,27 @@ pub mod ffi {
     }
 
     /// No 0 variant: a zeroed C value is not a valid `Phase`.
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum Phase {
         Active = 1,
         Paused = 2,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct Rgba {
         pub channels: [f32; 4],
         pub tone: Tone,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct Pulse {
         pub phase: Phase,
         pub live: bool,
         pub level: u8,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct Frame {
         pub status: Pulse,
         pub history: [Phase; 2],
@@ -46,7 +46,7 @@ pub mod ffi {
         pub grid: [[bool; 33]; 2],
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct Node {
         pub name: String,
         pub depth: u16,
@@ -57,18 +57,18 @@ pub mod ffi {
         pub accent: Option<Rgba>,
         pub children: Vec<Option<Vec<i32>>>,
         pub blobs: Vec<Vec<u8>>,
-        pub extra: NveValue,
+        pub extra: NvValue,
         pub m: Option<u64>,
         pub fields: Vec<Tone>,
         pub pair: [String; 2],
         pub digest: [u8; 64],
     }
 
-    #[nve_hybrid_module(name = "Shadow", binding = "vtable")]
+    #[nv_hybrid_module(name = "Shadow", binding = "vtable")]
     pub trait ShadowSpec {
         fn shadow(&self, handle: i64, out_err: &str, out_ok: &[u8], instance: Node, entries: u32) -> Result<Node, String>;
         fn pick(&self, tone: Option<Tone>, color: Option<Rgba>) -> Option<Tone>;
-        fn echo_value(&self, value: NveValue) -> Result<NveValue, String>;
+        fn echo_value(&self, value: NvValue) -> Result<NvValue, String>;
         fn tones(&self, tones: Vec<Tone>) -> Vec<Tone>;
         fn strict(&self, tone: Tone) -> u32;
         fn fail_always(&self, nodes: Vec<Node>) -> Result<(), String>;
@@ -78,7 +78,7 @@ pub mod ffi {
         fn toggle(&self, on: bool) -> Result<bool, String>;
     }
 
-    #[nve_hybrid_view(name = "Canvas", binding = "vtable")]
+    #[nv_hybrid_view(name = "Canvas", binding = "vtable")]
     pub trait CanvasSpec {
         #[prop]
         fn node(&self) -> Node;
@@ -87,11 +87,11 @@ pub mod ffi {
         #[prop]
         fn layers(&self) -> Vec<Node>;
         #[prop]
-        fn extra(&self) -> NveValue;
+        fn extra(&self) -> NvValue;
         #[prop]
         fn seed(&self) -> [u8; 48];
         #[event]
-        fn on_change(&self, surface_id: u32, sink: Node, values: Vec<Option<String>>, extra: NveValue, maybe: Option<Rgba>, tone: Tone);
+        fn on_change(&self, surface_id: u32, sink: Node, values: Vec<Option<String>>, extra: NvValue, maybe: Option<Rgba>, tone: Tone);
         #[event]
         fn on_ping(&self);
         #[event]
@@ -100,7 +100,7 @@ pub mod ffi {
         fn snapshot(&self, props: u32) -> Node;
     }
 
-    #[nve_hybrid_view(name = "Blank", binding = "vtable")]
+    #[nv_hybrid_view(name = "Blank", binding = "vtable")]
     pub trait BlankSpec {
         #[event]
         fn on_tap(&self, x: f32);

@@ -1,24 +1,24 @@
 //! Integration & zero-allocation guard tests for [`LeafMeasureHook`].
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_abi::{FlexAlign, FlexDirection};
-use nve_engine::Viewport;
-use nve_layout::{
+use nativeview_abi::{FlexAlign, FlexDirection};
+use nativeview_engine::Viewport;
+use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, SizeConstraints, StoreLayoutEngine,
     TaffyStoreLayout,
 };
-use nve_store::{ChangeSet, Length, NodeStore, NveTable};
-use nve_tables::tables::{ContainerType, Layout, TextContent, Typography};
-use nve_test_support::count_allocs;
+use nativeview_store::{ChangeSet, Length, NodeStore, NvTable};
+use nativeview_tables::tables::{ContainerType, Layout, TextContent, Typography};
+use nativeview_test_support::count_allocs;
 
 /// Non-core custom capability table with `effect::MEASURE` fields.
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.custom_measured_leaf", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.custom_measured_leaf", storage = "sparse")]
 struct CustomMeasuredLeaf {
     #[effect(measure)]
     pub intrinsic_w: f32,
@@ -31,8 +31,8 @@ struct CustomMeasuredLeaf {
 
 /// Secondary non-core measured table for multi-hook registration order & fallthrough tests.
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.secondary_measured_leaf", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.secondary_measured_leaf", storage = "sparse")]
 struct SecondaryMeasuredLeaf {
     #[effect(measure)]
     pub width: f32,
@@ -84,7 +84,7 @@ impl LeafMeasureHook for ContextProbeHook {
         }
         // Verify inherited typography + text measurer are wired into `LeafMeasureContext`.
         let font_size = ctx.resolved_text.font_size;
-        let style = nve_layout::TextStyle::sized(font_size);
+        let style = nativeview_layout::TextStyle::sized(font_size);
         let (tw, th) = ctx.text_measurer.measure("AB", &style, None);
         assert!(tw > 0.0 && th > 0.0);
         if let Some(ar) = ctx.aspect_ratio {

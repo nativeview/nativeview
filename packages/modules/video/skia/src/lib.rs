@@ -1,22 +1,22 @@
-//! Thin Skia leaf adapter connecting [`VideoPlayer`] to `nve-backend-skia`'s generic
+//! Thin Skia leaf adapter connecting [`VideoPlayer`] to `nativeview-backend-skia`'s generic
 //! external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::sync::Arc;
 
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
     SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
-use nve_engine::LayoutRect;
-use nve_media_fit::{compute_placement, ImageFit, ImageSampling};
-use nve_resources::external_frame::{
+use nativeview_engine::LayoutRect;
+use nativeview_media_fit::{compute_placement, ImageFit, ImageSampling};
+use nativeview_resources::external_frame::{
     ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
     ExternalTextureId, FrameWakeFn, LatestFrameSlot,
 };
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_video::{VideoPlayer, VideoResizeMode};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_video::{VideoPlayer, VideoResizeMode};
 
 /// High-bit namespace tag isolating video session [`ExternalTextureId`]s from other capabilities.
 pub const VIDEO_TEXTURE_ID_TAG: u64 = 0x5649_4400_0000_0000;
@@ -199,8 +199,8 @@ pub fn register_video_skia(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::ChangeSet;
-    use nve_video::ImageSampling;
+    use nativeview_store::ChangeSet;
+    use nativeview_video::ImageSampling;
 
     #[test]
     fn video_binding_maps_session_id_and_fit_lock_free() {

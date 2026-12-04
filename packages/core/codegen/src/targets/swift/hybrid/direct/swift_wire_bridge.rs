@@ -1,5 +1,5 @@
 //! Swift 6 `wireToDirect` bridge emitter for `<Pascal>HostRegistration` so native Swift hosts
-//! registering `NveMod<Name>HostOps` can also serve inbound `nve pair` wire RPCs.
+//! registering `NvMod<Name>HostOps` can also serve inbound `nv pair` wire RPCs.
 
 use crate::naming::{c_field_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
@@ -35,16 +35,16 @@ pub(crate) fn emit_swift_wire_to_direct(
 
     writeln!(
         out,
-        "    public static let wireToDirect: NveDirectWireBridgeFn = {{ rawOps, surface, requestId, methodId, reqPtr, reqLen, onDone, doneCtx in"
+        "    public static let wireToDirect: NvDirectWireBridgeFn = {{ rawOps, surface, requestId, methodId, reqPtr, reqLen, onDone, doneCtx in"
     );
     writeln!(out, "        guard let rawOps else {{ return ModStatus.nullHandle.rawValue }}");
     writeln!(out, "        if reqLen < 0 || (reqLen > 0 && reqPtr == nil) {{ return ModStatus.invalidArg.rawValue }}");
     writeln!(out, "        let ops = rawOps.assumingMemoryBound(to: {ops}.self).pointee");
     writeln!(
         out,
-        "        if ops.abi_version != UInt32(NVE_DIRECT_ABI_VERSION) || ops.struct_size < UInt32(MemoryLayout<{ops}>.stride) || ops.interface_id != {pascal}DirectConstants.serviceId || ops.schema_hash != {pascal}DirectConstants.schemaHash {{ return ModStatus.schemaMismatch.rawValue }}"
+        "        if ops.abi_version != UInt32(NV_DIRECT_ABI_VERSION) || ops.struct_size < UInt32(MemoryLayout<{ops}>.stride) || ops.interface_id != {pascal}DirectConstants.serviceId || ops.schema_hash != {pascal}DirectConstants.schemaHash {{ return ModStatus.schemaMismatch.rawValue }}"
     );
-    writeln!(out, "        let _canon = surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
+    writeln!(out, "        let _canon = surface.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
     writeln!(out, "        let _req: [UInt8] = (reqLen > 0 && reqPtr != nil) ? Array(UnsafeBufferPointer(start: reqPtr!, count: reqLen)) : []");
     writeln!(out, "        if methodId == 0 {{");
     writeln!(out, "            guard _req.count == 8 else {{ return ModStatus.invalidArg.rawValue }}");
@@ -168,7 +168,7 @@ fn emit_swift_wire_method_case(
                 writeln!(out, "{ind}let _c{idx} = {}", swift_to_c_scalar(&format!("_p{idx}"), &p.ty));
             }
             DirectParamKind::OptPod { suffix, inner } => {
-                writeln!(out, "{ind}var _c{idx} = NveHybridOpt{suffix}()");
+                writeln!(out, "{ind}var _c{idx} = NvHybridOpt{suffix}()");
                 writeln!(
                     out,
                     "{ind}if let _v{idx} = _p{idx} {{ _c{idx}.is_some = 1; _c{idx}.value = {} }}",

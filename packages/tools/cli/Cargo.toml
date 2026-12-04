@@ -1,15 +1,15 @@
 [package]
-name = "nve-cli"
+name = "nativeview-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "nve_cli"
+name = "nativeview_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "nve"
+name = "nv"
 path = "src/main.rs"
 
 [dependencies]
@@ -22,55 +22,55 @@ serde_json = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
 tungstenite = { workspace = true }
-nve-abi = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-runtime = { workspace = true }
-nve-dioxus = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-runtime = { workspace = true }
+nativeview-dioxus = { workspace = true }
 dioxus-core = { workspace = true }
-nve-codegen = { workspace = true }
-# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nve]`)
-nve-adaptive-paint = { workspace = true }
-nve-app-scene = { workspace = true }
-nve-blur = { workspace = true }
-nve-camera = { workspace = true }
-nve-canvas = { workspace = true }
-nve-charts = { workspace = true }
-nve-clipboard = { workspace = true }
-nve-date-text = { workspace = true }
-nve-desktop-menu = { workspace = true }
-nve-filesystem = { workspace = true }
-nve-gauge = { workspace = true }
-nve-haptics = { workspace = true }
-nve-image = { workspace = true }
-nve-linking = { workspace = true }
-nve-media-fit = { workspace = true }
-nve-progress = { workspace = true }
-nve-secure-store = { workspace = true }
-nve-svg = { workspace = true }
-nve-system-env = { workspace = true }
-nve-text-input = { workspace = true }
-nve-toggle = { workspace = true }
-nve-video = { workspace = true }
-nve-webview = { workspace = true }
-nve-widgets = { workspace = true }
+nativeview-codegen = { workspace = true }
+# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)
+nativeview-adaptive-paint = { workspace = true }
+nativeview-app-scene = { workspace = true }
+nativeview-blur = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-charts = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-date-text = { workspace = true }
+nativeview-desktop-menu = { workspace = true }
+nativeview-filesystem = { workspace = true }
+nativeview-gauge = { workspace = true }
+nativeview-haptics = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-progress = { workspace = true }
+nativeview-secure-store = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-system-env = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-toggle = { workspace = true }
+nativeview-video = { workspace = true }
+nativeview-webview = { workspace = true }
+nativeview-widgets = { workspace = true }
 # end capability modules
-nve-wire = { workspace = true, features = ["client", "server"] }
-nve-backend-headless = { workspace = true }
-nve-layout = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-mdx = { workspace = true }
-nve-bench-schema = { workspace = true }
-nve-progress-schema = { workspace = true }
-nve-scaffold = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
+nativeview-backend-headless = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-mdx = { workspace = true }
+nativeview-bench-schema = { workspace = true }
+nativeview-progress-schema = { workspace = true }
+nativeview-scaffold = { workspace = true }
 
 [build-dependencies]
 toml = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

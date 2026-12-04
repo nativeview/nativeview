@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", test))]
-use nve_backend_skia::gpu::MemoryPressureLevel;
+use nativeview_backend_skia::gpu::MemoryPressureLevel;
 
 use crate::multi_window::HostWakeEvent;
 
@@ -130,8 +130,8 @@ mod imp {
         unsafe {
             register_nsobject_subclass(
                 &OBSERVER_CLASS,
-                b"NveSkiaShellSystemObserver\0",
-                b"nveOnWorkspaceDidWake:\0",
+                b"NvSkiaShellSystemObserver\0",
+                b"nvOnWorkspaceDidWake:\0",
                 on_workspace_did_wake as *const c_void,
             )
         }
@@ -169,7 +169,7 @@ mod imp {
                 if obs_cls.is_null() {
                     return std::ptr::null_mut();
                 }
-                // SAFETY: Allocates an `NveSkiaShellSystemObserver` instance and registers it with
+                // SAFETY: Allocates an `NvSkiaShellSystemObserver` instance and registers it with
                 // `[[NSWorkspace sharedWorkspace] notificationCenter]`.
                 unsafe {
                     let alloc = msg_id0(obs_cls, sel(b"alloc\0"));
@@ -188,7 +188,7 @@ mod imp {
                         .push((observer as usize, sink));
                     let add_obs: unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id) =
                         std::mem::transmute(objc_msgSend as *const ());
-                    let wake_sel = sel(b"nveOnWorkspaceDidWake:\0");
+                    let wake_sel = sel(b"nvOnWorkspaceDidWake:\0");
                     let add_sel = sel(b"addObserver:selector:name:object:\0");
                     for name in [
                         "NSWorkspaceDidWakeNotification",

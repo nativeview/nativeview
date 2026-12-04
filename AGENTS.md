@@ -7,31 +7,31 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
 - [docs/architecture.md](docs/architecture.md) — Layers, ADRs, and full `[INV:<id>]` mechanical invariant registry.
 - [docs/BACKLOG.md](docs/BACKLOG.md) — Open roadmap (keep open-only).
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — Shipped milestones.
-- [docs/progress.json](docs/progress.json) — L0–L4 maturity SSOT (`nve progress status|set|snapshot|check`).
+- [docs/progress.json](docs/progress.json) — L0–L4 maturity SSOT (`nv progress status|set|snapshot|check`).
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Known upstream/toolchain/OS bugs and mitigations.
-- [docs/iteration-speed.md](docs/iteration-speed.md) — UI hot-reload loop (`nve dev wait`), builds, tests, and benchmarks.
+- [docs/iteration-speed.md](docs/iteration-speed.md) — UI hot-reload loop (`nv dev wait`), builds, tests, and benchmarks.
 - [docs/design/backend-slimming.md](docs/design/backend-slimming.md) — Backend/host placement rules and extension points.
 - [docs/delegate-brief.md](docs/delegate-brief.md) — Required lines for implementation delegate briefs.
 
 ## Core Invariants
 
-- **Single IR & generated C ABI**: `packages/core/engine` has zero `dioxus-core`. Cross-language boundaries use one flat `NveSceneView` / `SceneReader` (no C++ bridge). Single-source all cross-language C ABI / FFI specs in `packages/core/abi` (`#[derive(NveAbi)]`) or `packages/modules/*/src/spec.rs` (`#[nve_hybrid_spec]`) and shared policies in `nve_policy!`. Before writing any FFI mirror, codec, constant table, or test helper, check and extend `nve-abi`, `nve-codegen`, `nve-codec`, and `nve-test-support`.
-- **Never commit generated or build artifacts**: Generated files use `*.generated.*` (Java: `dev.nve.host.generated`), stay gitignored, and regenerate via `cargo run --locked -p nve-cli -- codegen abi` (`--check` for parity). Never commit traces, screenshots, or golden diffs (refs `<= 16 KiB` in `<crate>/tests/goldens/`, blessed locally via `NVE_UPDATE_GOLDENS=1`).
+- **Single IR & generated C ABI**: `packages/core/engine` has zero `dioxus-core`. Cross-language boundaries use one flat `NvSceneView` / `SceneReader` (no C++ bridge). Single-source all cross-language C ABI / FFI specs in `packages/core/abi` (`#[derive(NvAbi)]`) or `packages/modules/*/src/spec.rs` (`#[nativeview_hybrid_spec]`) and shared policies in `nv_policy!`. Before writing any FFI mirror, codec, constant table, or test helper, check and extend `nativeview-abi`, `nativeview-codegen`, `nativeview-codec`, and `nativeview-test-support`.
+- **Never commit generated or build artifacts**: Generated files use `*.generated.*` (Java: `io.github.nativeview.host.generated`), stay gitignored, and regenerate via `cargo run --locked -p nativeview-cli -- codegen abi` (`--check` for parity). Never commit traces, screenshots, or golden diffs (refs `<= 16 KiB` in `<crate>/tests/goldens/`, blessed locally via `NV_UPDATE_GOLDENS=1`).
 - **Data-oriented & clean**: In-process paths read direct typed `NodeStore` word tables (zero per-node heap fields, zero runtime `serde_json`, zero legacy shims/backwards compat). Use `const fn xxh64` (zero FNV-1a [INV:zero-fnv1a]), typed `#[repr(transparent)]` handles, `< 650` lines/file, `<= 16` `.rs` files/dir (group `<prefix>_*.rs` into `<prefix>/`), and drop Skia surfaces/`DirectContext` before native GPU devices/windows.
-- **Modules & placement**: One standalone crate per capability under `packages/modules/<cap>/` (scaffold with `nve new module <cap>`); single-source OS cores (`apple/`, `windows/`, `linux/`, `android/`, `web/`), zero GTK3/`muda`/`tray-icon`. Core and backends never depend on modules; `hosts/` holds no library code. Backends hold only rendering/glue listed in `BACKEND_SUBMODULES`; new capability logic goes in a module leaf behind a core extension point (≥ 2 consumers), and shared host policy travels via `SceneFacts` (`nve new scene-fact`), Direct-FFI, or generated constants. Placement tables only shrink vs `origin/main` (growth requires a `Placement-Growth: <TABLE> <key>: <reason>` trailer).
+- **Modules & placement**: One standalone crate per capability under `packages/modules/<cap>/` (scaffold with `nv new module <cap>`); single-source OS cores (`apple/`, `windows/`, `linux/`, `android/`, `web/`), zero GTK3/`muda`/`tray-icon`. Core and backends never depend on modules; `hosts/` holds no library code. Backends hold only rendering/glue listed in `BACKEND_SUBMODULES`; new capability logic goes in a module leaf behind a core extension point (≥ 2 consumers), and shared host policy travels via `SceneFacts` (`nv new scene-fact`), Direct-FFI, or generated constants. Placement tables only shrink vs `origin/main` (growth requires a `Placement-Growth: <TABLE> <key>: <reason>` trailer).
 - **Platform-native first, all-platforms parity & dogfood**: Prefer OS/browser APIs first; express UI interaction states via `TypedStyle` state rules. Whenever adding or extending any capability, interaction, or rendering feature, implement it across **every** supported platform leaf for that module (Web, Skia, C++/GTK/Qt/Windows, Apple/SwiftUI, Android/Compose, Dart/Flutter — never leave platforms behind). Fix missing engine primitives when dogfooding exposes them instead of patching app code.
 
 ## Workflow
 
-- **Design & verification**: Question premises and audit live code + existing generators before designing. Run multi-pass fresh-eyes adversarial review (`gemini-4-neon`) across perf, soundness, ergonomics, verification honesty, placement, and anti-reinvention. Enforce invariants mechanically in `packages/tools/arch-invariants` (tag `[INV:<id>]` in `docs/architecture.md` / `docs/BACKLOG.md`), guard 0-alloc hot paths with `nve_test_support::CountingAlloc`, and ship latency + allocation benchmarks for perf work. Never silence or work around invariant/lint failures — fix the root cause.
+- **Design & verification**: Question premises and audit live code + existing generators before designing. Run multi-pass fresh-eyes adversarial review (`gemini-4-neon`) across perf, soundness, ergonomics, verification honesty, placement, and anti-reinvention. Enforce invariants mechanically in `packages/tools/arch-invariants` (tag `[INV:<id>]` in `docs/architecture.md` / `docs/BACKLOG.md`), guard 0-alloc hot paths with `nativeview_test_support::CountingAlloc`, and ship latency + allocation benchmarks for perf work. Never silence or work around invariant/lint failures — fix the root cause.
 - **Delegation & landing**: Delegate via T3 `delegate_task` with the lines from [docs/delegate-brief.md](docs/delegate-brief.md) (`isolation: "shared"` for one editor, `"worktree"` for parallel editors — delete promptly after landing; `samuel-pc` for Windows). Never restrict delegate paths — every delegate owns the full repo and fixes shared foundations when needed. Land committed, verified milestones directly onto `main` + `git push origin main` (no `integration` branch); keep `docs/BACKLOG.md`, `docs/progress.json`, and `docs/CHANGELOG.md` updated.
 
 ## Quick Verification
 
 ```bash
 ./scripts/check-all.sh --quick
-cargo run --locked -p nve-cli -- codegen abi --check
+cargo run --locked -p nativeview-cli -- codegen abi --check
 cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-For fast UI hot-reload (`cargo nve dev` / `nve dev wait`), see [docs/iteration-speed.md](docs/iteration-speed.md).
+For fast UI hot-reload (`cargo nv dev` / `nv dev wait`), see [docs/iteration-speed.md](docs/iteration-speed.md).

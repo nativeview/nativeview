@@ -2,7 +2,7 @@ import 'u64_math.dart';
 import 'xxh64.dart';
 
 /// 64-bit identity key or unsigned 64-bit value as two unsigned 32-bit halves
-/// (Rust `nve_hash::Key64`). Exact on the Dart VM and on the web, compared without `BigInt`.
+/// (Rust `nativeview_hash::Key64`). Exact on the Dart VM and on the web, compared without `BigInt`.
 final class Key64 implements Comparable<Key64> {
   /// `lo` and `hi` must each be in `0 ..= 0xFFFFFFFF` (checked in debug builds).
   const Key64(this.lo, this.hi)

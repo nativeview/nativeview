@@ -8,19 +8,19 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use bytes::Bytes;
 use http::{Response, StatusCode};
-use nve_abi::FrameId;
-use nve_backend_web::{
+use nativeview_abi::FrameId;
+use nativeview_backend_web::{
     push_async_boot_script, push_modulepreload_link, push_query_payload_tag,
     push_stylesheet_links, streaming_http_headers, PendingStreamSlot, SsrDocumentOptions,
     StreamSlotState, StreamingDocumentOptions, StreamingShellOutput, StreamingSsrSession,
-    WebBackend, NVE_STREAM_KEEPALIVE_COMMENT, PAGE_MOUNT_ID, pre_hydration_replay_script_tag,
+    WebBackend, NV_STREAM_KEEPALIVE_COMMENT, PAGE_MOUNT_ID, pre_hydration_replay_script_tag,
     ReplayScope,
 };
-use nve_dioxus::DioxusSurface;
-use nve_http_hyper::HttpBody;
-use nve_query::{nveq_entry_count, DehydrateCursor, QueryHandle};
-use nve_query_dioxus::{ErasedQueryClient, SsrBoundaryRegistry};
-use nve_store::NodeStore;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query::{nv0q_entry_count, DehydrateCursor, QueryHandle};
+use nativeview_query_dioxus::{ErasedQueryClient, SsrBoundaryRegistry};
+use nativeview_store::NodeStore;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 
 use crate::options::{SsrPageOptions, StreamPlan, FAST_PATH_HTTP_HEADERS};
@@ -31,7 +31,7 @@ const MAX_SSR_SYNC_FOLLOWUP_PASSES: usize = 16;
 
 /// Drains immediately ready synchronous follow-ups (e.g., a cached/in-memory waterfall step
 /// resolving on first poll before re-suspending on an async step, or a `SuspenseBoundary`
-/// mounting its fallback) strictly within `nve-ssr` without leaking `wait_for_work()` polling into
+/// mounting its fallback) strictly within `nativeview-ssr` without leaking `wait_for_work()` polling into
 /// `DioxusSurface::reconcile` on interactive hosts.
 fn flush_ssr_until_quiescent(
     surface: &mut DioxusSurface,
@@ -87,11 +87,11 @@ fn render_fast_path_response(
     push_modulepreload_link(page.modulepreload_src.as_deref(), &mut head_extra);
 
     let mut body_scripts = String::with_capacity(dehydrated.len().saturating_mul(2) + 160);
-    if nveq_entry_count(&dehydrated).unwrap_or(0) > 0 {
+    if nv0q_entry_count(&dehydrated).unwrap_or(0) > 0 {
         let b64 = BASE64_STANDARD.encode(&dehydrated);
         push_query_payload_tag(0, None, &b64, &mut body_scripts);
     }
-    body_scripts.push_str("<template data-nve-stream-end></template>\n");
+    body_scripts.push_str("<template data-nv-stream-end></template>\n");
     push_async_boot_script(page.async_boot_src.as_deref(), &mut body_scripts);
     if let Some(extra) = page.body_scripts.as_deref().filter(|s| !s.is_empty()) {
         body_scripts.push_str(extra);
@@ -151,7 +151,7 @@ fn prepare_streaming_session(
         initial.push('\n');
     }
 
-    // Always emit `seq=0` + `data-nve-q-ack="0"` on the streaming path so `async_boot_src` is
+    // Always emit `seq=0` + `data-nv-q-ack="0"` on the streaming path so `async_boot_src` is
     // strictly ordered after `ack=0` for deterministic mid-stream WASM hydration.
     let mut cursor = DehydrateCursor::new();
     let seq0 = client.dehydrate_initial_stream_chunk(pending_handles, &mut cursor)?;
@@ -293,7 +293,7 @@ pub(crate) async fn execute_render_streaming<F>(
                 if !send_chunk_until_deadline(
                     &tx,
                     &mut deadline,
-                    Bytes::from_static(NVE_STREAM_KEEPALIVE_COMMENT.as_bytes()),
+                    Bytes::from_static(NV_STREAM_KEEPALIVE_COMMENT.as_bytes()),
                 )
                 .await
                 {
@@ -341,7 +341,7 @@ pub(crate) async fn execute_render_streaming<F>(
                         .map(|entry| entry.query_handles())
                         .unwrap_or_default();
                     registry.mark_flushed(&slot.slot_id);
-                    let delta_nveq = match client.dehydrate_handles_delta(&handles, &mut cursor) {
+                    let delta_nv0q = match client.dehydrate_handles_delta(&handles, &mut cursor) {
                         Ok(bytes) => bytes,
                         Err(_) => {
                             should_break = true;
@@ -354,9 +354,9 @@ pub(crate) async fn execute_render_streaming<F>(
                         &mut shell_out.style_tracker,
                     );
 
-                    // One atomic chunk: slot-bound `NVEQ` strictly BEFORE `<div slot>` + ack.
-                    let b64 = (nveq_entry_count(&delta_nveq).unwrap_or(0) > 0)
-                        .then(|| BASE64_STANDARD.encode(&delta_nveq));
+                    // One atomic chunk: slot-bound `NV0Q` strictly BEFORE `<div slot>` + ack.
+                    let b64 = (nv0q_entry_count(&delta_nv0q).unwrap_or(0) > 0)
+                        .then(|| BASE64_STANDARD.encode(&delta_nv0q));
                     let payload = b64.as_deref().map(|b64| (next_seq, b64));
                     let chunk = match session.resolve_slot_delta(&slot.slot_id, &delta_dom, payload)
                     {

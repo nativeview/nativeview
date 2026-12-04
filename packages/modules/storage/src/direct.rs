@@ -5,30 +5,30 @@ use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
-use nve_abi::codec::{ByteSink, DEFAULT_MAX_BYTES};
-use nve_abi::{
-    set_current_batch_op, BatchError, BatchReplyWriter, NveModStatus,
-    NVE_DIRECT_BATCH_NO_OP_INDEX,
+use nativeview_abi::codec::{ByteSink, DEFAULT_MAX_BYTES};
+use nativeview_abi::{
+    set_current_batch_op, BatchError, BatchReplyWriter, NvModStatus,
+    NV_DIRECT_BATCH_NO_OP_INDEX,
 };
 
 use crate::engine::KvStoreManager;
 use crate::spec::{
-    StorageBatchIter, StorageBatchOpRef, StorageHybrid, NVE_MOD_STORAGE_METHOD_DELETE,
-    NVE_MOD_STORAGE_METHOD_GET,
+    StorageBatchIter, StorageBatchOpRef, StorageHybrid, NV_MOD_STORAGE_METHOD_DELETE,
+    NV_MOD_STORAGE_METHOD_GET,
 };
 use crate::{
     validate_key, validate_namespace, validate_value, StorageError, StorageWriteOp, MAX_BATCH_OPS,
 };
 
-/// Maps [`StorageError`] onto the direct-FFI [`NveModStatus`] wire code.
+/// Maps [`StorageError`] onto the direct-FFI [`NvModStatus`] wire code.
 #[must_use]
 #[inline]
-pub fn storage_error_to_status(err: &StorageError) -> NveModStatus {
+pub fn storage_error_to_status(err: &StorageError) -> NvModStatus {
     match err {
-        StorageError::InvalidArg(_) => NveModStatus::InvalidArg,
-        StorageError::Io(_) => NveModStatus::IoError,
-        StorageError::Corrupt(_) => NveModStatus::Codec,
-        StorageError::Internal(_) => NveModStatus::InternalError,
+        StorageError::InvalidArg(_) => NvModStatus::InvalidArg,
+        StorageError::Io(_) => NvModStatus::IoError,
+        StorageError::Corrupt(_) => NvModStatus::Codec,
+        StorageError::Internal(_) => NvModStatus::InternalError,
     }
 }
 
@@ -113,7 +113,7 @@ impl DirectStorageEngine {
     fn flush_write_run(
         &mut self,
         pending: &mut PendingWriteRun<'_>,
-    ) -> Result<(), BatchError<NveModStatus>> {
+    ) -> Result<(), BatchError<NvModStatus>> {
         let Some((namespace, first_op_idx)) = pending.active.take() else {
             return Ok(());
         };
@@ -137,7 +137,7 @@ impl DirectStorageEngine {
         key: &[u8],
         pending: &PendingWriteRun<'_>,
         op_idx: u32,
-    ) -> Result<bool, BatchError<NveModStatus>> {
+    ) -> Result<bool, BatchError<NvModStatus>> {
         if let Some((ns, _)) = pending.active
             && ns == namespace
             && let Some(&exists) = pending.key_state.get(key)
@@ -156,7 +156,7 @@ impl DirectStorageEngine {
 }
 
 impl StorageHybrid for DirectStorageEngine {
-    fn get(&mut self, namespace: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, namespace: &str, key: &[u8]) -> Result<Option<Vec<u8>>, NvModStatus> {
         let store = self
             .manager
             .get_or_open(namespace)
@@ -164,7 +164,7 @@ impl StorageHybrid for DirectStorageEngine {
         store.get(key).map_err(|e| storage_error_to_status(&e))
     }
 
-    fn put(&mut self, namespace: &str, key: &[u8], value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, namespace: &str, key: &[u8], value: &[u8]) -> Result<(), NvModStatus> {
         let store = self
             .manager
             .get_or_open(namespace)
@@ -174,7 +174,7 @@ impl StorageHybrid for DirectStorageEngine {
             .map_err(|e| storage_error_to_status(&e))
     }
 
-    fn delete(&mut self, namespace: &str, key: &[u8]) -> Result<bool, NveModStatus> {
+    fn delete(&mut self, namespace: &str, key: &[u8]) -> Result<bool, NvModStatus> {
         let store = self
             .manager
             .get_or_open(namespace)
@@ -186,7 +186,7 @@ impl StorageHybrid for DirectStorageEngine {
         &mut self,
         cmds: &[u8],
         on_replies: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), BatchError<NveModStatus>> {
+    ) -> Result<(), BatchError<NvModStatus>> {
         let mut iter = StorageBatchIter::parse(cmds).map_err(BatchError::protocol)?;
         if iter.remaining_ops() == 0 {
             iter.finish().map_err(BatchError::protocol)?;
@@ -202,7 +202,7 @@ impl StorageHybrid for DirectStorageEngine {
             let (op_idx, op) = match item {
                 Ok(v) => v,
                 Err((idx, st)) => {
-                    set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
+                    set_current_batch_op(NV_DIRECT_BATCH_NO_OP_INDEX);
                     return Err(BatchError::protocol_at(idx, st));
                 }
             };
@@ -218,14 +218,14 @@ impl StorageHybrid for DirectStorageEngine {
                     let val = store
                         .get_ref(key)
                         .map_err(|e| BatchError::op(op_idx, storage_error_to_status(&e)))?;
-                    rw.write_reply(NVE_MOD_STORAGE_METHOD_GET as u16, |w| match val {
+                    rw.write_reply(NV_MOD_STORAGE_METHOD_GET as u16, |w| match val {
                         Some(bytes) => {
                             ByteSink::put_bool(w, true)?;
                             ByteSink::put_bytes_max(w, bytes, DEFAULT_MAX_BYTES)
                         }
                         None => ByteSink::put_bool(w, false),
                     })
-                    .map_err(|_| BatchError::protocol_at(op_idx, NveModStatus::Codec))?;
+                    .map_err(|_| BatchError::protocol_at(op_idx, NvModStatus::Codec))?;
                 }
                 StorageBatchOpRef::Put {
                     namespace,
@@ -256,19 +256,19 @@ impl StorageHybrid for DirectStorageEngine {
                     if existed {
                         pending.stage_delete(namespace, op_idx, key);
                     }
-                    rw.write_reply(NVE_MOD_STORAGE_METHOD_DELETE as u16, |w| {
+                    rw.write_reply(NV_MOD_STORAGE_METHOD_DELETE as u16, |w| {
                         ByteSink::put_bool(w, existed)
                     })
-                    .map_err(|_| BatchError::protocol_at(op_idx, NveModStatus::Codec))?;
+                    .map_err(|_| BatchError::protocol_at(op_idx, NvModStatus::Codec))?;
                 }
             }
         }
-        set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
+        set_current_batch_op(NV_DIRECT_BATCH_NO_OP_INDEX);
         iter.finish().map_err(BatchError::protocol)?;
         self.flush_write_run(&mut pending)?;
         let bytes = rw
             .finish()
-            .map_err(|_| BatchError::protocol(NveModStatus::Codec))?;
+            .map_err(|_| BatchError::protocol(NvModStatus::Codec))?;
         on_replies(bytes);
         Ok(())
     }

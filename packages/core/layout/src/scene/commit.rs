@@ -3,9 +3,9 @@
 //! [`LaidOutScene::commit_frame_with`], so sync → layout → scroll → overlays → focus (→ scroll,
 //! overlays again after a focus-driven re-layout) runs in exactly one order everywhere.
 
-use nve_engine::FocusRecoveryResult;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::transform::Transform2D;
+use nativeview_engine::FocusRecoveryResult;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
 

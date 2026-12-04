@@ -310,7 +310,7 @@ impl Scanner<'_> {
         let mut pos = open + 1;
         let mut child_idx = 0u32;
         let mut standalone_bits = 0u64;
-        let mut nve_style_range: Option<Range<usize>> = None;
+        let mut nv_style_range: Option<Range<usize>> = None;
         while pos < close {
             // Attribute spread (`..expr,`): skip before children without incrementing `child_idx`.
             if pos + 1 < close && lex.is_punct(pos, b'.') && lex.is_punct(pos + 1, b'.') {
@@ -320,7 +320,7 @@ impl Scanner<'_> {
                 continue;
             }
             if let Some(attr) = parse_rsx_attribute(lex, pos, close) {
-                if is_native && attr.name == "nve_style" {
+                if is_native && attr.name == "nv_style" {
                     if scan_typed_style_chain(
                         lex,
                         attr.value.start,
@@ -343,8 +343,8 @@ impl Scanner<'_> {
                             }
                         }
                         let range_end = self.index.spans.len();
-                        if range_end > range_start && nve_style_range.is_none() {
-                            nve_style_range = Some(range_start..range_end);
+                        if range_end > range_start && nv_style_range.is_none() {
+                            nv_style_range = Some(range_start..range_end);
                         }
                     } else {
                         self.scan_rust_range(attr.value.start, attr.value.end);
@@ -375,10 +375,10 @@ impl Scanner<'_> {
             }
             pos = self.scan_one_rsx_child(pos, close, child_owner, &mut child_idx);
         }
-        // Standalone numeric attrs beat `nve_style` in `NveMutationWriter`: drop any `nve_style`
+        // Standalone numeric attrs beat `nv_style` in `NvMutationWriter`: drop any `nv_style`
         // spans on this element whose property slots are shadowed by a standalone attr here.
         if standalone_bits != 0
-            && let Some(range) = nve_style_range
+            && let Some(range) = nv_style_range
         {
             for idx in range.rev() {
                 if let SpanKind::Attr(spec) = self.index.spans[idx].kind

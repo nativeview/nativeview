@@ -1,17 +1,17 @@
 //! Hot-swappable `cdylib` app slot ([`HotAppSlot`]) preserving state snapshots, lean
-//! `NVE_IFACE_HOST = 5` callbacks, and reload-safe Direct-First (`NVE_IFACE_DIRECT_HOST = 6`)
+//! `NV_IFACE_HOST = 5` callbacks, and reload-safe Direct-First (`NV_IFACE_DIRECT_HOST = 6`)
 //! bindings across Tier-2 reloads.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use nve_abi::{
-    FrameId, NveIntrinsicSize, NveMapEntry, NveSizeConstraints, NveStrSlice, NveValue, SurfaceId,
+use nativeview_abi::{
+    FrameId, NvIntrinsicSize, NvMapEntry, NvSizeConstraints, NvStrSlice, NvValue, SurfaceId,
     SurfaceToken, ValidatedEvents,
 };
-use nve_engine::loader::HotAppInstance;
-use nve_engine::{NveAppModule, WakeBridge};
-use nve_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
+use nativeview_engine::loader::HotAppInstance;
+use nativeview_engine::{NvAppModule, WakeBridge};
+use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
 
 use crate::core_services::{CoreHostServices, SlotHostBinding};
 use crate::host_bridge::DesktopHostEvent;
@@ -35,21 +35,21 @@ fn apply_surface_mount_props(inst: &mut HotAppInstance, surface_key: &str, initi
         return;
     }
     let mut entries = [
-        NveMapEntry { key: NveStrSlice::EMPTY, value: NveValue::null() },
-        NveMapEntry { key: NveStrSlice::EMPTY, value: NveValue::null() },
+        NvMapEntry { key: NvStrSlice::EMPTY, value: NvValue::null() },
+        NvMapEntry { key: NvStrSlice::EMPTY, value: NvValue::null() },
     ];
     let mut n = 0usize;
     if !surface_key.is_empty() {
-        entries[n] = NveMapEntry {
-            key: NveStrSlice::from_str("surface_key"),
-            value: NveValue::from_str(surface_key),
+        entries[n] = NvMapEntry {
+            key: NvStrSlice::from_str("surface_key"),
+            value: NvValue::from_str(surface_key),
         };
         n += 1;
     }
     if !initial_props.is_empty() {
-        entries[n] = NveMapEntry {
-            key: NveStrSlice::from_str("initial_props"),
-            value: NveValue::from_bytes(initial_props),
+        entries[n] = NvMapEntry {
+            key: NvStrSlice::from_str("initial_props"),
+            value: NvValue::from_bytes(initial_props),
         };
         n += 1;
     }
@@ -80,10 +80,10 @@ impl HotAppSlot {
         Self::load_with_state(dylib_path, surface_id, None)
     }
 
-    /// Instantiates a surface slot backed by one shared [`NveAppModule`] without staging or
+    /// Instantiates a surface slot backed by one shared [`NvAppModule`] without staging or
     /// `dlopen`ing the library again (`[INV:multi-surface-shared-dylib]`).
     pub fn from_module(
-        module: &NveAppModule,
+        module: &NvAppModule,
         surface_id: SurfaceId,
         surface_key: &str,
         initial_props: &[u8],
@@ -278,13 +278,13 @@ impl DesktopApp for HotAppSlot {
         }
     }
 
-    fn measure_surface(&mut self, constraints: NveSizeConstraints) -> Option<NveIntrinsicSize> {
+    fn measure_surface(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
         self.instance.as_mut().and_then(|inst| inst.measure(constraints))
     }
 
     fn reload_from_module(
         &mut self,
-        new_module: &NveAppModule,
+        new_module: &NvAppModule,
     ) -> Result<u64, DesktopHostError> {
         if let Some(inst) = self.instance.as_mut() {
             let state = inst.snapshot_state();

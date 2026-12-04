@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! Headless behavioral integration tests for `nve-query-dioxus`:
+//! Headless behavioral integration tests for `nativeview-query-dioxus`:
 //! 1. Zero-input async frame wake (Blocker B1 guard): a background thread resolves a query with
 //!    ZERO user events, triggering `DioxusSurface::poll_work` and producing the updated frame!
 //! 2. `use_query` key switch, `keep_previous_data`, dense recycled slot signals (0 leaks on drop).
@@ -7,23 +7,23 @@
 //! 4. `<ActionForm<P>>` local 0ms `FormDecode` validation, CBOR RPC submit, server `FieldErrors`
 //!    inline binding, draft preservation on error, and clean baseline commit on success.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use core::task::{Poll, Waker};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_abi::{FrameId, SurfaceId};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_rpc::{
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::{
     procedures, BoxFuture, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure,
     RawCall, RawReply, ReplyKind, RpcCodec, RpcStatus, Tag64, Transport, TransportError,
 };
-use nve_ui::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -258,9 +258,9 @@ impl std::task::Wake for FlagWaker {
 
 fn new_web_backend() -> WebBackend {
     let mut web = WebBackend::new();
-    nve_web_html_web::register_web_html_systems(web.table_registry_mut());
+    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     web.table_registry_mut()
-        .register(nve_text_input_web::TextInputWebSystem::new());
+        .register(nativeview_text_input_web::TextInputWebSystem::new());
     web
 }
 
@@ -464,12 +464,12 @@ fn zero_input_async_wake_signal_recycling_and_action_form_work_end_to_end() {
     // 3. ActionForm local 0ms `FormDecode` validation (empty title -> 0 network calls, inline error!).
     let actions_before = transport.state.lock().unwrap().action_calls;
     let form_node = surface.store().get_by_test_id("rename-form").unwrap_or_else(|e| panic!("{e}"));
-    let mut submit_ev = nve_abi::EventBatchBuf::new();
-    nve_web_html::HtmlFormEventBufExt::push_form_submit(
+    let mut submit_ev = nativeview_abi::EventBatchBuf::new();
+    nativeview_web_html::HtmlFormEventBufExt::push_form_submit(
         &mut submit_ev,
         SurfaceId::ROOT,
         form_node,
-        nve_abi::TimestampUs::ZERO,
+        nativeview_abi::TimestampUs::ZERO,
         "",
     );
     assert!(surface.dispatch_events(submit_ev.as_validated()));
@@ -632,8 +632,8 @@ fn use_action_run_optimistic_updates_immediately_and_rolls_back_on_error() {
     let btn = surface.store().get_by_test_id("opt-fail-btn").unwrap_or_else(|e| panic!("{e}"));
 
     // Click triggers `run_optimistic`: synchronous patch appears immediately while RPC is in flight!
-    let mut press_ev = nve_abi::EventBatchBuf::new();
-    press_ev.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
+    let mut press_ev = nativeview_abi::EventBatchBuf::new();
+    press_ev.push_press(SurfaceId::ROOT, btn, nativeview_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(press_ev.as_validated()));
     let _ = render_html(&mut surface, &mut web, &mut frame);
     let _ = pump_all_async(&mut surface, &mut web, &waker, &mut frame);

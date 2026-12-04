@@ -1,9 +1,9 @@
 [package]
-name = "nve-app-scene"
+name = "nativeview-app-scene"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE multi-surface app lifecycle, presence, anchored flyout, and display capability module (NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A, SLOT_APP_SCENE = 9)"
+description = "Standalone opt-in NV multi-surface app lifecycle, presence, anchored flyout, and display capability module (NV_MOD_APP_SCENE_SERVICE_ID = 0x001A, SLOT_APP_SCENE = 9)"
 
 [features]
 default = ["spec"]
@@ -14,18 +14,18 @@ spec = []
 native = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-interop = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-interop = { workspace = true }
 
 [build-dependencies]
-nve-module-build = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
-nve-app-scene = { workspace = true, features = ["native"] }
-nve-codec = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-app-scene = { workspace = true, features = ["native"] }
+nativeview-codec = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -37,11 +37,11 @@ harness = false
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveAppSceneApple"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewAppSceneApple"
 
-[package.metadata.nve.direct_host]
+[package.metadata.nativeview.direct_host]
 os_spec = true
 apple_os_target = true
 routing = "os_only"

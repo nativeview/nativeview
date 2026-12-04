@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{HostServiceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_abi::{HostServiceId, NV_DIRECT_EVENT_FLAG_RETAINED};
 
 use crate::app::RuntimeApp;
 use crate::direct::small_bytes::SmallBytes;
@@ -110,7 +110,7 @@ impl DirectSurfaceQueue {
     /// unlocking). Returns `true` if enqueued/coalesced or `false` if dropped as a stale retained version.
     pub(crate) fn push_event_no_wake(&self, item: DirectEvent) -> bool {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let is_retained = (item.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0;
+        let is_retained = (item.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0;
         if is_retained && item.retained_version != 0 {
             let key = (item.service_id, item.event_id);
             if let Some((_, ver)) = guard.retained_versions.iter_mut().find(|(k, _)| *k == key) {
@@ -123,7 +123,7 @@ impl DirectSurfaceQueue {
             }
             // Coalesce an already-queued retained snapshot for the same `(service_id, event_id)`.
             if let Some(existing) = guard.events.iter_mut().find(|e| {
-                (e.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0
+                (e.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0
                     && e.service_id == item.service_id
                     && e.event_id == item.event_id
             }) {
@@ -138,7 +138,7 @@ impl DirectSurfaceQueue {
             if let Some(pos) = guard
                 .events
                 .iter()
-                .position(|e| (e.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) == 0)
+                .position(|e| (e.flags & NV_DIRECT_EVENT_FLAG_RETAINED) == 0)
             {
                 let _ = guard.events.remove(pos);
             } else {

@@ -1,5 +1,5 @@
-//! Target-independent sans-I/O [`WebSyncDriver`] state machine driving `NveWireHello` handshake,
-//! `SyncFrame` / `PresenceFrame` mux/demux over `NveWireFrame` v2 (reliable stream + RFC 9221
+//! Target-independent sans-I/O [`WebSyncDriver`] state machine driving `NvWireHello` handshake,
+//! `SyncFrame` / `PresenceFrame` mux/demux over `NvWireFrame` v2 (reliable stream + RFC 9221
 //! datagrams), exponential-jitter reconnects, Ping/Pong heartbeats, 20–30 Hz presence ticks,
 //! `visibilitychange` / `pagehide` clean teardown, and zero-alloc steady-state presence paths.
 
@@ -7,23 +7,23 @@ mod lifecycle;
 
 pub use lifecycle::RoomDriverAdapter;
 
-use nve_sync::{
+use nativeview_sync::{
     PeerId, PresenceOp, RoomStatus, SyncBody, SyncClient, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_wire_core::{
-    NveWireChannel, NveWireClientSession, NveWireError, NveWireHeader, NveWireIngestRef,
-    NveWireKind, NveWireRejectReason, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_HEADER_SIZE,
-    NVE_WIRE_TRAILER_SIZE,
+use nativeview_wire_core::{
+    NvWireChannel, NvWireClientSession, NvWireError, NvWireHeader, NvWireIngestRef,
+    NvWireKind, NvWireRejectReason, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_HEADER_SIZE,
+    NV_WIRE_TRAILER_SIZE,
 };
 
 use crate::config::{
     ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,
 };
 
-/// Stack buffer size sufficient for any single-peer `PresenceFrame` wrapped in `NveWireFrame` v2
+/// Stack buffer size sufficient for any single-peer `PresenceFrame` wrapped in `NvWireFrame` v2
 /// (16B header + 296B max single presence + 8B optional XXH64 trailer = 320B).
 pub const PRESENCE_WIRE_BUF_LEN: usize =
-    NVE_WIRE_HEADER_SIZE + PRESENCE_SINGLE_UPDATE_BUF_LEN + NVE_WIRE_TRAILER_SIZE;
+    NV_WIRE_HEADER_SIZE + PRESENCE_SINGLE_UPDATE_BUF_LEN + NV_WIRE_TRAILER_SIZE;
 
 /// Lifecycle phase of [`WebSyncDriver`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub enum DriverIngestResult {
         datagrams_enabled: bool,
     },
     HandshakeRejected {
-        reason: NveWireRejectReason,
+        reason: NvWireRejectReason,
         detail: String,
     },
     SyncApplied,
@@ -73,16 +73,16 @@ pub enum DriverIngestResult {
     ServerBye,
     /// Non-sync frame (e.g. `SceneKeyframe`, `CommandDelta`, `Rpc`, `Push`) sharing the wire.
     PassThrough {
-        kind: NveWireKind,
+        kind: NvWireKind,
         payload_len: usize,
     },
 }
 
-/// Sans-I/O protocol driver coordinating [`NveWireClientSession`] and [`SyncClient`].
+/// Sans-I/O protocol driver coordinating [`NvWireClientSession`] and [`SyncClient`].
 pub struct WebSyncDriver {
     config: WebSyncConfig,
     caps: BrowserCapabilities,
-    wire: NveWireClientSession,
+    wire: NvWireClientSession,
     backoff: ReconnectBackoff,
     phase: DriverPhase,
     server_capabilities: u32,
@@ -103,7 +103,7 @@ pub struct WebSyncDriver {
 
 impl WebSyncDriver {
     pub fn new(config: WebSyncConfig, caps: BrowserCapabilities) -> Self {
-        let wire = NveWireClientSession::new(
+        let wire = NvWireClientSession::new(
             config.bearer_token.clone(),
             config.client_name.clone(),
         )
@@ -173,7 +173,7 @@ impl WebSyncDriver {
     }
 
     #[inline]
-    pub fn wire_metrics(&self) -> nve_wire_core::NveWireMetrics {
+    pub fn wire_metrics(&self) -> nativeview_wire_core::NvWireMetrics {
         self.wire.metrics()
     }
 
@@ -191,7 +191,7 @@ impl WebSyncDriver {
         Ok(transport)
     }
 
-    /// Handles transport open using detected capability datagram support, building `NveWireHello`.
+    /// Handles transport open using detected capability datagram support, building `NvWireHello`.
     pub fn on_transport_open(
         &mut self,
         transport: ActiveTransportKind,
@@ -201,7 +201,7 @@ impl WebSyncDriver {
     }
 
     /// Handles transport open with runtime-reported datagram availability (e.g. WebTransport
-    /// `hasDgrams`), building the initial `NveWireHello` binary frame.
+    /// `hasDgrams`), building the initial `NvWireHello` binary frame.
     pub fn on_transport_open_with_datagrams(
         &mut self,
         transport: ActiveTransportKind,
@@ -222,35 +222,35 @@ impl WebSyncDriver {
 
     fn validate_reliable_header(&self, bytes: &[u8]) -> Result<(), WebSyncError> {
         if self.phase == DriverPhase::Closed {
-            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+            return Err(WebSyncError::Wire(NvWireError::InvalidPayload(
                 "frame received after driver closed",
             )));
         }
-        let hdr = NveWireHeader::decode(bytes, self.config.max_frame_bytes)?;
+        let hdr = NvWireHeader::decode(bytes, self.config.max_frame_bytes)?;
         if hdr.channel != hdr.kind.default_channel() {
-            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+            return Err(WebSyncError::Wire(NvWireError::InvalidPayload(
                 "wire frame channel does not match frame kind",
             )));
         }
         let phase_ok = match hdr.kind {
-            NveWireKind::HelloAck | NveWireKind::Reject => {
+            NvWireKind::HelloAck | NvWireKind::Reject => {
                 matches!(self.phase, DriverPhase::Handshaking { .. })
             }
-            NveWireKind::Ping | NveWireKind::Pong | NveWireKind::Bye => matches!(
+            NvWireKind::Ping | NvWireKind::Pong | NvWireKind::Bye => matches!(
                 self.phase,
                 DriverPhase::Handshaking { .. } | DriverPhase::Ready { .. }
             ),
             _ => matches!(self.phase, DriverPhase::Ready { .. }),
         };
         if !phase_ok {
-            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+            return Err(WebSyncError::Wire(NvWireError::InvalidPayload(
                 "wire frame kind not permitted in current driver phase",
             )));
         }
         Ok(())
     }
 
-    /// Processes one complete binary `NveWireFrame` v2 received on the reliable stream
+    /// Processes one complete binary `NvWireFrame` v2 received on the reliable stream
     /// (WebSocket binary message or WebTransport bidi stream). Zero heap allocations for
     /// steady-state `Presence` and `Pong` frames.
     pub fn on_reliable_bytes(
@@ -263,18 +263,18 @@ impl WebSyncDriver {
         let ev = self.wire.ingest_frame_ref(bytes)?;
         self.last_rx_ms = now_ms;
         match ev {
-            NveWireIngestRef::Connected {
+            NvWireIngestRef::Connected {
                 session_id,
                 server_capabilities,
             } => {
                 let DriverPhase::Handshaking { transport } = self.phase else {
-                    return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                    return Err(WebSyncError::Wire(NvWireError::InvalidPayload(
                         "HelloAck outside Handshaking phase",
                     )));
                 };
                 let datagrams_enabled = transport == ActiveTransportKind::WebTransport
                     && self.transport_datagrams
-                    && (server_capabilities & NVE_WIRE_CAP_DATAGRAMS) != 0;
+                    && (server_capabilities & NV_WIRE_CAP_DATAGRAMS) != 0;
                 self.server_capabilities = server_capabilities;
                 self.phase = DriverPhase::Ready {
                     transport,
@@ -298,47 +298,47 @@ impl WebSyncDriver {
                     datagrams_enabled,
                 })
             }
-            NveWireIngestRef::Rejected { reason, detail } => {
+            NvWireIngestRef::Rejected { reason, detail } => {
                 self.phase = DriverPhase::Closed;
                 client.disconnect();
                 Ok(DriverIngestResult::HandshakeRejected { reason, detail })
             }
-            NveWireIngestRef::CrdtDelta(payload) => {
+            NvWireIngestRef::CrdtDelta(payload) => {
                 let frame = SyncFrame::decode(payload, self.config.max_delta_bytes)?;
                 client.handle_sync_frame(frame, now_ms)?;
                 Ok(DriverIngestResult::SyncApplied)
             }
-            NveWireIngestRef::Presence(payload) => {
+            NvWireIngestRef::Presence(payload) => {
                 let n = client.handle_presence_bytes(payload, now_ms)?;
                 Ok(DriverIngestResult::PresenceApplied(n))
             }
-            NveWireIngestRef::Ping => Ok(DriverIngestResult::ControlPing),
-            NveWireIngestRef::Pong => {
+            NvWireIngestRef::Ping => Ok(DriverIngestResult::ControlPing),
+            NvWireIngestRef::Pong => {
                 self.last_ping_sent_ms = None;
                 Ok(DriverIngestResult::ControlPong)
             }
-            NveWireIngestRef::Bye => {
+            NvWireIngestRef::Bye => {
                 let _ = self.on_transport_closed(client, now_ms);
                 Ok(DriverIngestResult::ServerBye)
             }
-            NveWireIngestRef::SceneKeyframe(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::SceneKeyframe,
+            NvWireIngestRef::SceneKeyframe(p) => Ok(DriverIngestResult::PassThrough {
+                kind: NvWireKind::SceneKeyframe,
                 payload_len: p.len(),
             }),
-            NveWireIngestRef::CommandDelta(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::CommandDelta,
+            NvWireIngestRef::CommandDelta(p) => Ok(DriverIngestResult::PassThrough {
+                kind: NvWireKind::CommandDelta,
                 payload_len: p.len(),
             }),
-            NveWireIngestRef::HotPatch(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::HotPatch,
+            NvWireIngestRef::HotPatch(p) => Ok(DriverIngestResult::PassThrough {
+                kind: NvWireKind::HotPatch,
                 payload_len: p.len(),
             }),
-            NveWireIngestRef::Rpc(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::Rpc,
+            NvWireIngestRef::Rpc(p) => Ok(DriverIngestResult::PassThrough {
+                kind: NvWireKind::Rpc,
                 payload_len: p.len(),
             }),
-            NveWireIngestRef::Push(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::Push,
+            NvWireIngestRef::Push(p) => Ok(DriverIngestResult::PassThrough {
+                kind: NvWireKind::Push,
                 payload_len: p.len(),
             }),
         }
@@ -352,27 +352,27 @@ impl WebSyncDriver {
         now_ms: u64,
     ) -> Result<DriverIngestResult, WebSyncError> {
         if !matches!(self.phase, DriverPhase::Ready { .. }) {
-            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+            return Err(WebSyncError::Wire(NvWireError::InvalidPayload(
                 "datagram received outside Ready phase",
             )));
         }
-        let hdr = NveWireHeader::decode(bytes, self.config.max_frame_bytes)?;
-        if hdr.kind != NveWireKind::Presence
-            || hdr.channel != NveWireChannel::Presence
+        let hdr = NvWireHeader::decode(bytes, self.config.max_frame_bytes)?;
+        if hdr.kind != NvWireKind::Presence
+            || hdr.channel != NvWireChannel::Presence
             || !hdr.is_datagram()
         {
-            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
-                "datagram lane requires Presence channel with NVE_WIRE_FLAG_DATAGRAM",
+            return Err(WebSyncError::Wire(NvWireError::InvalidPayload(
+                "datagram lane requires Presence channel with NV_WIRE_FLAG_DATAGRAM",
             )));
         }
         let ev = self.wire.ingest_frame_ref(bytes)?;
         self.last_rx_ms = now_ms;
         match ev {
-            NveWireIngestRef::Presence(payload) => {
+            NvWireIngestRef::Presence(payload) => {
                 let n = client.handle_presence_bytes(payload, now_ms)?;
                 Ok(DriverIngestResult::PresenceApplied(n))
             }
-            _ => Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+            _ => Err(WebSyncError::Wire(NvWireError::InvalidPayload(
                 "non-presence frame received on datagram lane",
             ))),
         }
@@ -408,7 +408,7 @@ impl WebSyncDriver {
     }
 
     fn encode_polled_presence(
-        wire: &mut NveWireClientSession,
+        wire: &mut NvWireClientSession,
         payload: &[u8],
         datagrams_enabled: bool,
         dst: &mut [u8],
@@ -424,7 +424,7 @@ impl WebSyncDriver {
         }
     }
 
-    /// Polls `client`'s presence throttler and encodes one `NveWireFrame` v2 packet directly into
+    /// Polls `client`'s presence throttler and encodes one `NvWireFrame` v2 packet directly into
     /// `dst` with **0 heap allocations**. Returns `Ok(Some((len, send_as_datagram)))`.
     /// Normal updates are gated on `RoomStatus::Connected` (still allowing `PeerLeft` on leave).
     pub fn poll_presence_wire_into(

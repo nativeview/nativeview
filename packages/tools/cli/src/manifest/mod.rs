@@ -1,4 +1,4 @@
-//! Declarative `nve.toml` app manifest schema (`#[serde(deny_unknown_fields)]`) and
+//! Declarative `nativeview.toml` app manifest schema (`#[serde(deny_unknown_fields)]`) and
 //! deterministic platform manifest emitters (macOS/iOS `Info.plist`, Apple entitlements,
 //! Android `AndroidManifest.xml`, and Web MV3 `manifest.json`).
 
@@ -134,7 +134,7 @@ pub struct AppShellSection {
     pub android: Option<AndroidShell>,
 }
 
-/// `[app]` section of `nve.toml`.
+/// `[app]` section of `nativeview.toml`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AppSection {
     pub name: Option<String>,
@@ -148,12 +148,12 @@ pub struct AppSection {
     pub shell: AppShellSection,
 }
 
-/// `[apple]` section of `nve.toml`.
+/// `[apple]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppleSection {
     pub min_macos: String,
     pub min_ios: String,
-    /// `true` when `[apple].min_ios` was explicitly set in `nve.toml`.
+    /// `true` when `[apple].min_ios` was explicitly set in `nativeview.toml`.
     pub min_ios_explicit: bool,
     pub url_schemes: Vec<String>,
     pub usage_descriptions: BTreeMap<String, String>,
@@ -197,7 +197,7 @@ impl AppleSection {
     }
 }
 
-/// `[android]` section of `nve.toml`.
+/// `[android]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidSection {
     pub min_sdk: u32,
@@ -211,7 +211,7 @@ impl Default for AndroidSection {
     }
 }
 
-/// `[web.extension]` section of `nve.toml` (Manifest V3 browser extension).
+/// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebExtensionSection {
     pub name: Option<String>,
@@ -231,7 +231,7 @@ impl Default for WebExtensionSection {
     }
 }
 
-/// `[web]` section of `nve.toml`.
+/// `[web]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSection {
     pub root: String,
@@ -245,9 +245,9 @@ impl Default for WebSection {
     }
 }
 
-/// Root validated `nve.toml` manifest.
+/// Root validated `nativeview.toml` manifest.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct NveManifest {
+pub struct NvManifest {
     pub app: AppSection,
     pub apple: AppleSection,
     pub android: AndroidSection,
@@ -255,7 +255,7 @@ pub struct NveManifest {
     pub export: Option<ExportSection>,
 }
 
-/// Errors returned when parsing, validating, or emitting `nve.toml` manifests.
+/// Errors returned when parsing, validating, or emitting `nativeview.toml` manifests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
     Io(String),
@@ -266,9 +266,9 @@ pub enum ManifestError {
 impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(msg) => write!(f, "failed to read nve.toml: {msg}"),
-            Self::TomlParse(msg) => write!(f, "invalid nve.toml: {msg}"),
-            Self::InvalidField { field, reason } => write!(f, "invalid nve.toml field '{field}': {reason}"),
+            Self::Io(msg) => write!(f, "failed to read nativeview.toml: {msg}"),
+            Self::TomlParse(msg) => write!(f, "invalid nativeview.toml: {msg}"),
+            Self::InvalidField { field, reason } => write!(f, "invalid nativeview.toml field '{field}': {reason}"),
         }
     }
 }
@@ -277,7 +277,7 @@ impl std::error::Error for ManifestError {}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawNveManifest {
+struct RawNvManifest {
     #[serde(default)]
     app: RawAppSection,
     #[serde(default)]
@@ -356,10 +356,10 @@ struct RawWebSection {
     extension: Option<RawWebExtensionSection>,
 }
 
-impl NveManifest {
-    /// Parses and validates an `nve.toml` document string.
+impl NvManifest {
+    /// Parses and validates an `nativeview.toml` document string.
     pub fn parse_toml(src: &str) -> Result<Self, ManifestError> {
-        let raw: RawNveManifest =
+        let raw: RawNvManifest =
             toml::from_str(src).map_err(|e| ManifestError::TomlParse(e.to_string()))?;
 
         let presence = match raw.app.presence.as_deref() {
@@ -498,16 +498,16 @@ impl NveManifest {
         })
     }
 
-    /// Loads `nve.toml` from `path`.
+    /// Loads `nativeview.toml` from `path`.
     pub fn load_file(path: &Path) -> Result<Self, ManifestError> {
         let raw = fs::read_to_string(path)
             .map_err(|e| ManifestError::Io(format!("{}: {e}", path.display())))?;
         Self::parse_toml(&raw)
     }
 
-    /// Strictly loads `<manifest_dir>/nve.toml` if present, else returns [`Self::default`].
+    /// Strictly loads `<manifest_dir>/nativeview.toml` if present, else returns [`Self::default`].
     pub fn load_for_dir(manifest_dir: &Path) -> Result<Self, ManifestError> {
-        let path = manifest_dir.join("nve.toml");
+        let path = manifest_dir.join("nativeview.toml");
         if path.is_file() { Self::load_file(&path) } else { Ok(Self::default()) }
     }
 
@@ -517,7 +517,7 @@ impl NveManifest {
         self.app.name.clone().unwrap_or_else(|| info.package_name.clone())
     }
 
-    /// Resolved reverse-DNS app identifier (defaults to `dev.nve.<sanitized_lib_name>`).
+    /// Resolved reverse-DNS app identifier (defaults to `io.github.nativeview.<sanitized_lib_name>`).
     #[must_use]
     pub fn resolved_id(&self, info: &ManifestAppInfo) -> String {
         if let Some(id) = &self.app.id {
@@ -533,7 +533,7 @@ impl NveManifest {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(".");
-        format!("dev.nve.{}", if compact.is_empty() { "app" } else { &compact })
+        format!("io.github.nativeview.{}", if compact.is_empty() { "app" } else { &compact })
     }
 
     /// Resolved Mach-O / executable name (defaults to `PascalCase(app.name)` or `info.lib_name`).
@@ -566,13 +566,13 @@ impl NveManifest {
         emit::emit_macos_info_plist(self, info, bundle_id_override)
     }
 
-    /// Emits a complete iOS/iPadOS XML `Info.plist` (including `NveIosSceneDelegate`).
+    /// Emits a complete iOS/iPadOS XML `Info.plist` (including `NvIosSceneDelegate`).
     #[must_use]
     pub fn emit_ios_info_plist(&self, info: &ManifestAppInfo) -> String {
         emit::emit_ios_info_plist(self, info, false)
     }
 
-    /// Emits an iOS Simulator `Info.plist` including the `nve://` pairing scheme and local-network usage description.
+    /// Emits an iOS Simulator `Info.plist` including the `nv://` pairing scheme and local-network usage description.
     #[must_use]
     pub fn emit_ios_sim_info_plist(&self, info: &ManifestAppInfo) -> String {
         emit::emit_ios_info_plist(self, info, true)

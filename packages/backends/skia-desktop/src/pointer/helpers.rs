@@ -1,15 +1,15 @@
 //! Pure pointer event encoding, ancestor-chain lookup, and disabled-subtree capture helpers
 //! shared by [`crate::pointer`].
 
-use nve_abi::{EventFlags, InteractionEvent, NodeId};
-use nve_backend_skia::CursorKind;
-use nve_store::NodeStore;
-use nve_tables::tables::{Interaction, PointerCaptureMode};
+use nativeview_abi::{EventFlags, InteractionEvent, NodeId};
+use nativeview_backend_skia::CursorKind;
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{Interaction, PointerCaptureMode};
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 use winit::window::CursorIcon;
 
-/// Translates an NVE [`CursorKind`] into the corresponding native desktop `winit::window::CursorIcon`.
+/// Translates an NV [`CursorKind`] into the corresponding native desktop `winit::window::CursorIcon`.
 #[inline]
 pub fn cursor_kind_to_winit(kind: CursorKind) -> CursorIcon {
     match kind {
@@ -67,11 +67,11 @@ pub(crate) fn pointer_flags(mods: ModifiersState, button: u8, extra: EventFlags)
 }
 
 pub(crate) fn find_capture_target(store: &NodeStore, start: NodeId) -> Option<NodeId> {
-    if nve_engine::focus_query::is_subtree_disabled(store, start) {
+    if nativeview_engine::focus_query::is_subtree_disabled(store, start) {
         return None;
     }
     let mut cur = start;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         if let Some(inter) = store.try_row::<Interaction>(cur)
             && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown
         {
@@ -101,7 +101,7 @@ pub(crate) fn any_ancestor(
     mut pred: impl FnMut(NodeId) -> bool,
 ) -> bool {
     let mut cur = start;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         if pred(cur) {
             return true;
         }

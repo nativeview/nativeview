@@ -1,10 +1,10 @@
 //! Surface-scoped browser `F12` / `Cmd|Ctrl+Shift+I` Visual Layout Inspector toggle shortcut
-//! (`InspectorShortcutGuard`), guarded by [`nve_backend_web::document_host::MOUNT_ROOT_SELECTOR`].
+//! (`InspectorShortcutGuard`), guarded by [`nativeview_backend_web::document_host::MOUNT_ROOT_SELECTOR`].
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_inspector::InspectorFlags;
+use nativeview_inspector::InspectorFlags;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -27,7 +27,7 @@ fn event_belongs_to_other_surface(
     mount_root: &web_sys::Element,
 ) -> bool {
     let other_root = |el: web_sys::Element| {
-        el.closest(nve_backend_web::document_host::MOUNT_ROOT_SELECTOR)
+        el.closest(nativeview_backend_web::document_host::MOUNT_ROOT_SELECTOR)
             .ok()
             .flatten()
             .is_some_and(|root| root != *mount_root)
@@ -43,7 +43,7 @@ fn event_belongs_to_other_surface(
 
 /// Installs a surface-scoped `F12` / `Cmd|Ctrl+Shift+I` listener on `window` that calls
 /// `on_toggle()` only when the event targets `mount_root` (or the outer document when no other
-/// `[data-nve-root]` owns the event or active element) and `suspended` is `false`.
+/// `[data-nv-root]` owns the event or active element) and `suspended` is `false`.
 pub fn install_inspector_shortcut<F>(
     window: &web_sys::Window,
     mount_root: &web_sys::Element,
@@ -58,7 +58,7 @@ where
         if suspended.get() || ev.repeat() || ev.is_composing() {
             return;
         }
-        let mods = nve_abi::EventFlags::from_modifiers(
+        let mods = nativeview_abi::EventFlags::from_modifiers(
             ev.meta_key(),
             ev.ctrl_key(),
             ev.shift_key(),

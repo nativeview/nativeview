@@ -1,5 +1,5 @@
-//! Criterion benchmarks for `nve-widgets`:
-//! - 24-entry `NveWidgetBatch` reuse latency
+//! Criterion benchmarks for `nativeview-widgets`:
+//! - 24-entry `NvWidgetBatch` reuse latency
 //! - `WidgetScenePublisher::publish` latency
 //! - `WidgetActionRouter::lookup_spec` sorted-slice binary search latency
 
@@ -11,21 +11,21 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_codec::NveCodec;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{register_core_tables, Layout, TextContent, Typography, Visual};
-    use nve_widgets::{
-        register_widget_tables, widget_action, NveWidgetBatch, WidgetActionBinding,
+    use nativeview_codec::NvCodec;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_tables::tables::{register_core_tables, Layout, TextContent, Typography, Visual};
+    use nativeview_widgets::{
+        register_widget_tables, widget_action, NvWidgetBatch, WidgetActionBinding,
         WidgetActionRouter, WidgetBatchSession, WidgetDomain, WidgetEntryInput, WidgetError,
         WidgetFamily, WidgetProducer, WidgetScenePublisher, WidgetStyleRow, WidgetTimelineMeta,
     };
 
-    #[derive(Debug, Clone, Default, NveCodec)]
+    #[derive(Debug, Clone, Default, NvCodec)]
     struct BenchDomain {
         count: u64,
     }
 
-    #[derive(Debug, Clone, NveCodec)]
+    #[derive(Debug, Clone, NvCodec)]
     enum BenchOp {
         Add(u64),
     }
@@ -158,7 +158,7 @@ mod native {
 
     fn bench_widgets(c: &mut Criterion) {
         let producer = BenchProducer;
-        let mut batch = NveWidgetBatch::begin_with(&producer, "bench", WidgetFamily::SystemSmall, &[])
+        let mut batch = NvWidgetBatch::begin_with(&producer, "bench", WidgetFamily::SystemSmall, &[])
             .expect("begin_batch");
         // Warm up slab capacities once.
         let _ = batch.render_entry_view(0, &[]).expect("warmup");

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use nve_abi::hash::HashMap;
-use nve_abi::SurfaceId;
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::SurfaceId;
 
 use super::types::{
     EnvironmentOverrides, FrameworkKind, LifecycleState, SurfaceDescriptor, SurfaceEnvironment,
@@ -40,7 +40,7 @@ impl SurfaceSlot {
 }
 
 /// Hierarchical dense-slab registry of surfaces spanning heterogeneous UI frameworks
-/// (e.g. Flutter root -> NVE surface -> React Native Fabric island -> SwiftUI island).
+/// (e.g. Flutter root -> NV surface -> React Native Fabric island -> SwiftUI island).
 ///
 /// Backed by a compact generational `Vec<SurfaceSlot>` + FIFO free queue (`index:24 | generation:8`,
 /// slot `0` reserved sentinel so [`SurfaceId::NULL`] is never live) for O(1) lookup, insert,

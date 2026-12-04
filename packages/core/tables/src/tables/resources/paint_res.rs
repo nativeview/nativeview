@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, Key64};
-use nve_store::{FlatResource, Rgba, ValidatedWords};
+use nativeview_abi::{ColorRgba, Key64};
+use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
 use crate::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use crate::tables::box_shadow::BoxShadow;
@@ -103,7 +103,7 @@ impl Iterator for BoxShadowsIter<'_> {
 impl ExactSizeIterator for BoxShadowsIter<'_> {}
 
 impl FlatResource for BoxShadows {
-    const KIND: Key64 = Key64::of("nve.res.box_shadows");
+    const KIND: Key64 = Key64::of("nv.res.box_shadows");
     type View<'a> = BoxShadowsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -277,7 +277,7 @@ impl BackgroundFillView<'_> {
 }
 
 impl FlatResource for BackgroundFillRes {
-    const KIND: Key64 = Key64::of("nve.res.background_fill");
+    const KIND: Key64 = Key64::of("nv.res.background_fill");
     type View<'a> = BackgroundFillView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

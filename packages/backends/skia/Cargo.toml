@@ -1,5 +1,5 @@
 [package]
-name = "nve-backend-skia"
+name = "nativeview-backend-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -31,14 +31,14 @@ skia-d3d = [
 ]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-store = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-layout = { workspace = true }
-nve-resources = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-resources = { workspace = true }
 cosmic-text = { workspace = true }
 unicode-segmentation = { workspace = true }
 base64 = { workspace = true }
@@ -96,8 +96,8 @@ windows = { version = "0.62.0", optional = true, features = [
 ] }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
-nve-golden = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-golden = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

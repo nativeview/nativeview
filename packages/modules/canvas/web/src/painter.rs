@@ -2,7 +2,7 @@
 //! [`WebCanvas2dPainter`] (`GuardedPainter`) for HTML5 `<canvas>` 2D contexts.
 
 #[cfg(any(target_arch = "wasm32", test))]
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 /// Zero-heap-allocation stack formatter producing CSS `rgb(r,g,b)` / `rgba(r,g,b,0.xxxx)` strings.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -138,13 +138,13 @@ pub(crate) fn compute_canvas_backing_size(logical_w: f64, logical_h: f64, dpr: f
 
 #[cfg(target_arch = "wasm32")]
 mod dom {
-    use nve_abi::ColorRgba;
-    use nve_canvas::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_canvas::{
         Canvas, CanvasPaintSize, CanvasPainter, CanvasSink, DirectCanvasRegistry, DrawList,
         GuardedPainter, PolylinePoints,
     };
-    use nve_store::{NodeId, NodeStore};
-    use nve_tables::tables::Layout;
+    use nativeview_store::{NodeId, NodeStore};
+    use nativeview_tables::tables::Layout;
     use wasm_bindgen::JsCast;
 
     use super::{
@@ -272,7 +272,7 @@ mod dom {
                 return;
             }
             if points.len() == 1 {
-                // 1-point polyline dot parity with `nve-canvas-skia`.
+                // 1-point polyline dot parity with `nativeview-canvas-skia`.
                 if let Some((px, py)) = points.get(0) {
                     let radius = (f64::from(width) * 0.5).max(0.5);
                     let mut css = CssColorBuf::new();
@@ -432,14 +432,14 @@ mod dom {
             canvas.set_width(backing_w);
             if auto_axis_needs_css_lock(logical_w, f64::from(canvas.client_width()), backing_w) {
                 let _ = canvas.style().set_property("width", &format!("{logical_w}px"));
-                let _ = canvas.set_attribute("data-nve-canvas-lock-w", "1");
+                let _ = canvas.set_attribute("data-nv-canvas-lock-w", "1");
             }
         }
         if canvas.height() != backing_h {
             canvas.set_height(backing_h);
             if auto_axis_needs_css_lock(logical_h, f64::from(canvas.client_height()), backing_h) {
                 let _ = canvas.style().set_property("height", &format!("{logical_h}px"));
-                let _ = canvas.set_attribute("data-nve-canvas-lock-h", "1");
+                let _ = canvas.set_attribute("data-nv-canvas-lock-h", "1");
             }
         }
 
@@ -494,13 +494,13 @@ mod dom {
                 geometry.explicit_h = Some(f64::from(l.height().value()));
             }
             // Release any auto-axis inline CSS lock once `Layout` supplies an explicit CSS size.
-            if !l.width().is_auto() && canvas.has_attribute("data-nve-canvas-lock-w") {
+            if !l.width().is_auto() && canvas.has_attribute("data-nv-canvas-lock-w") {
                 let _ = canvas.style().remove_property("width");
-                let _ = canvas.remove_attribute("data-nve-canvas-lock-w");
+                let _ = canvas.remove_attribute("data-nv-canvas-lock-w");
             }
-            if !l.height().is_auto() && canvas.has_attribute("data-nve-canvas-lock-h") {
+            if !l.height().is_auto() && canvas.has_attribute("data-nv-canvas-lock-h") {
                 let _ = canvas.style().remove_property("height");
-                let _ = canvas.remove_attribute("data-nve-canvas-lock-h");
+                let _ = canvas.remove_attribute("data-nv-canvas-lock-h");
             }
         }
         let has_direct = direct.is_some_and(|reg| reg.contains(node));

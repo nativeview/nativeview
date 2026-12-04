@@ -1,6 +1,6 @@
-use nve_abi::hash::HashMap;
+use nativeview_abi::hash::HashMap;
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 use serde::{Deserialize, Serialize};
 
 use crate::error::InteropError;
@@ -143,7 +143,7 @@ impl SizeConstraints {
     }
 }
 
-/// C-compatible intrinsic size reported by an embedded NVE or foreign-framework surface.
+/// C-compatible intrinsic size reported by an embedded NV or foreign-framework surface.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct IntrinsicSize {
@@ -226,7 +226,7 @@ pub struct LayoutResult {
     pub clipped: bool,
 }
 
-/// Trait implemented by any NVE or bridged foreign surface that can report its
+/// Trait implemented by any NV or bridged foreign surface that can report its
 /// intrinsic dimensions to Flutter `RenderBox`, RN Yoga, SwiftUI `sizeThatFits`,
 /// and Jetpack Compose `MeasurePolicy`.
 pub trait MeasurableSurface {

@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_core::{consume_context, use_drop, use_hook};
 use dioxus_signals::{ReadableExt, SyncSignal, WritableExt};
-use nve_mdx::{SearchIndex, SearchIndexError};
-use nve_router::try_use_navigator;
-use nve_system_env::SystemEnvBridge;
+use nativeview_mdx::{SearchIndex, SearchIndexError};
+use nativeview_router::try_use_navigator;
+use nativeview_system_env::SystemEnvBridge;
 
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, SearchIndexSource};
@@ -17,7 +17,7 @@ use crate::theme::snapshot_appearance;
 pub type DocsState = SyncSignal<DocsAppState>;
 
 /// Thread-safe handle bound to the mounted [`DocsState`] so hosts can inject fetched binary
-/// `search.nve-idx` buffers, update scroll-spy active headings, or clear timed copy indicators.
+/// `search.nv-idx` buffers, update scroll-spy active headings, or clear timed copy indicators.
 #[derive(Clone, Default)]
 pub struct DocsStateHandle(Arc<Mutex<Option<DocsState>>>);
 
@@ -93,18 +93,18 @@ impl DocsStateHandle {
     }
 }
 
-/// Consume the shared reactive [`DocsAppState`] signal inside any `nve-docs` component.
+/// Consume the shared reactive [`DocsAppState`] signal inside any `nativeview-docs` component.
 pub fn use_docs_state() -> DocsState {
     consume_context::<DocsState>()
 }
 
-/// Follows live OS appearance and Dynamic Type scale changes (`nve-system-env` theme events) into
-/// [`DocsAppState::appearance`] and the surface's single [`nve_dioxus::traits::TextScale`]
-/// `ReactiveTraitStore` so `nve-docs` views and `nve-ui` controls always share one text scale.
+/// Follows live OS appearance and Dynamic Type scale changes (`nativeview-system-env` theme events) into
+/// [`DocsAppState::appearance`] and the surface's single [`nativeview_dioxus::traits::TextScale`]
+/// `ReactiveTraitStore` so `nativeview-docs` views and `nativeview-ui` controls always share one text scale.
 pub fn use_follow_os_appearance(state: DocsState) {
     let current_scale = state.read().text_scale;
-    if let Some(store) = nve_dioxus::traits::use_trait_store() {
-        let _ = store.set::<nve_dioxus::traits::TextScale>(current_scale);
+    if let Some(store) = nativeview_dioxus::traits::use_trait_store() {
+        let _ = store.set::<nativeview_dioxus::traits::TextScale>(current_scale);
     }
     let host = use_hook(|| state.peek().host_services.clone());
     let subscription = use_hook(|| {
@@ -128,7 +128,7 @@ pub fn use_follow_os_appearance(state: DocsState) {
     });
 }
 
-/// Navigate both [`DocsAppState`] and the surrounding `nve-router` [`Navigator`](nve_router::Navigator).
+/// Navigate both [`DocsAppState`] and the surrounding `nativeview-router` [`Navigator`](nativeview_router::Navigator).
 pub fn navigate_to(mut state: DocsState, route: DocsRoute) {
     let nav_route = route.clone();
     state.write().navigate(route);
@@ -155,7 +155,7 @@ pub fn navigate_to_target(
     }
 }
 
-/// Sync `DocsAppState::active_route` when `nve-router` drives navigation externally (e.g. Back/Forward).
+/// Sync `DocsAppState::active_route` when `nativeview-router` drives navigation externally (e.g. Back/Forward).
 pub fn sync_route_from_router(mut state: DocsState, route: &DocsRoute) {
     if state.read().active_route != *route {
         state.write().navigate(route.clone());

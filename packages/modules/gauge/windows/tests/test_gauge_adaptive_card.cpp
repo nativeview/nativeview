@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include <nve/gauge/windows/adaptive_card.hpp>
+#include <nv/gauge/windows/adaptive_card.hpp>
 
 namespace {
 
@@ -104,7 +104,7 @@ struct TestJsonWriter {
   }
 };
 
-static_assert(nve::gauge::windows::JsonSink<TestJsonWriter>);
+static_assert(nv::gauge::windows::JsonSink<TestJsonWriter>);
 
 // Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
@@ -278,7 +278,7 @@ void test_json_validator_hardening() {
 }
 
 void test_normalize_fraction_parity() {
-  using nve::gauge::windows::normalize_fraction;
+  using nv::gauge::windows::normalize_fraction;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
   const float fmax = std::numeric_limits<float>::max();
@@ -305,11 +305,11 @@ void test_normalize_fraction_parity() {
 }
 
 void test_circular_ring_svg_decoding_and_clamping() {
-  using namespace nve::gauge::windows;
+  using namespace nv::gauge::windows;
   static constexpr std::string_view kPrefix = "data:image/svg+xml;base64,";
 
   // Translucent tint (a = 128 -> 0.502), r=0x34 g=0xc7 b=0x59 -> packed 0x8059C734.
-  const std::string uri = build_circular_ring_data_uri(0.5f, GaugeStyle::CircularCapacity, nve::host::Rgba{0x8059C734u}, 64u);
+  const std::string uri = build_circular_ring_data_uri(0.5f, GaugeStyle::CircularCapacity, nv::host::Rgba{0x8059C734u}, 64u);
   CHECK(uri.starts_with(kPrefix) && uri.size() < MAX_RING_DATA_URI_BYTES);
   const std::string xml = decode_base64(std::string_view(uri).substr(kPrefix.size()));
   CHECK(xml.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 36 36\">"));
@@ -320,7 +320,7 @@ void test_circular_ring_svg_decoding_and_clamping() {
   CHECK(xml.find("stroke-width=\"4.5\"") != std::string::npos);
 
   // Opaque tint omits value-arc `stroke-opacity`; `100%` has `stroke-dashoffset="0.00"`.
-  const std::string full_uri = build_circular_ring_data_uri(1.0f, GaugeStyle::Circular, nve::host::Rgba{0xFF59C734u}, 4u);
+  const std::string full_uri = build_circular_ring_data_uri(1.0f, GaugeStyle::Circular, nv::host::Rgba{0xFF59C734u}, 4u);
   const std::string full_xml = decode_base64(std::string_view(full_uri).substr(kPrefix.size()));
   CHECK(full_xml.find("width=\"16\" height=\"16\"") != std::string::npos);  // clamped min 16
   CHECK(count_occurrences(full_xml, "<circle ") == 2u);
@@ -328,14 +328,14 @@ void test_circular_ring_svg_decoding_and_clamping() {
   CHECK(full_xml.find("stroke-dashoffset=\"0.00\"") != std::string::npos);
 
   // `0%` omits the value arc circle completely; `ring_size_px > 256` clamps to 256.
-  const std::string zero_uri = build_circular_ring_data_uri(0.0f, GaugeStyle::Circular, nve::host::Rgba{0xFF59C734u}, 999u);
+  const std::string zero_uri = build_circular_ring_data_uri(0.0f, GaugeStyle::Circular, nv::host::Rgba{0xFF59C734u}, 999u);
   const std::string zero_xml = decode_base64(std::string_view(zero_uri).substr(kPrefix.size()));
   CHECK(zero_xml.find("width=\"256\" height=\"256\"") != std::string::npos);
   CHECK(count_occurrences(zero_xml, "<circle ") == 1u);
 }
 
 void test_all_four_styles_and_linear_bar_invariants() {
-  using namespace nve::gauge::windows;
+  using namespace nv::gauge::windows;
 
   for (const GaugeStyle style :
        {GaugeStyle::Circular, GaugeStyle::CircularCapacity, GaugeStyle::Linear, GaugeStyle::LinearCapacity}) {
@@ -346,7 +346,7 @@ void test_all_four_styles_and_linear_bar_invariants() {
     data.style = style;
     data.label = "Temp \"CPU\"\n\\C\t\x01";
     data.value_text = "72%";
-    data.tint = nve::host::Rgba{0xFF59C734u};
+    data.tint = nv::host::Rgba{0xFF59C734u};
 
     TestJsonWriter sink;
     write_adaptive_card_gauge(sink, data);
@@ -425,13 +425,13 @@ void test_all_four_styles_and_linear_bar_invariants() {
 }
 
 void test_scene_table_decode_roundtrip_and_missing_defaults() {
-  using namespace nve::gauge::windows;
+  using namespace nv::gauge::windows;
 
   const std::string text_slab = "CPU Load64%";
-  std::array<NveNodeRow, 2> rows{};
-  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  std::array<NvNodeRow, 2> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
-  std::array<NveLayoutRect, 2> rects{};
+  std::array<NvLayoutRect, 2> rects{};
 
   auto f32_bits = [](float v) {
     uint32_t bits = 0u;
@@ -440,19 +440,19 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   };
   std::array<uint32_t, 9> words{
       f32_bits(64.0f), f32_bits(0.0f), f32_bits(100.0f),
-      static_cast<uint32_t>(NVE_GAUGE_STYLE_CIRCULAR_CAPACITY) | (1u << 2u),
+      static_cast<uint32_t>(NV_GAUGE_STYLE_CIRCULAR_CAPACITY) | (1u << 2u),
       0u, 8u, 8u, 3u, 0xFF34C759u,
   };
-  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, 1> owners{nv::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_GAUGE_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_GAUGE_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_GAUGE_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_GAUGE_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_GAUGE_WORDS;
+  tbl.words = NV_TABLE_GAUGE_WORDS;
   tbl.row_count = 1u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -461,20 +461,20 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 2u;
@@ -487,7 +487,7 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   if (!scene) return;
 
@@ -524,6 +524,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_gauge_windows: ok");
+  std::puts("nv_gauge_windows: ok");
   return 0;
 }

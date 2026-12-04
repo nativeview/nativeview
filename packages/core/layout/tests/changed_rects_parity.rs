@@ -5,14 +5,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nve_abi::InteractionEvent;
-use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::InteractionEvent;
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags,
     OverlayLayer, Position, Responsive, StateRules, Visual, core_realization_order,
 };
@@ -515,7 +515,7 @@ fn subtree_inherit_rebuilds_parent_box_children_on_non_promoted_was_contents_fli
         &mut layout,
         Some(&interaction),
         |tx| {
-            tx.edit::<nve_tables::tables::Typography>(inner).font_size(20.0);
+            tx.edit::<nativeview_tables::tables::Typography>(inner).font_size(20.0);
         },
     ));
     assert_eq!(layout.full_inherit_walk_count(), full_before);

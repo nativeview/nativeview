@@ -1,4 +1,4 @@
-//! Sans-I/O unified SDUI & multiplayer room engine (`nve-sync`).
+//! Sans-I/O unified SDUI & multiplayer room engine (`nativeview-sync`).
 //!
 //! Provides data-oriented CRDT state storage ([`SyncDoc`]), hard-bounded zero-allocation
 //! ephemeral presence ([`PresenceTable`], [`PresenceThrottler`]), strictly bounded Tier-2
@@ -32,8 +32,8 @@ pub use handles::{
     ROOM_ID_SEED, STATE_KEY_SEED,
 };
 pub use hub::{MemorySyncHub, NetworkFaults};
-pub use nve_interop::crdt::{
-    CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NveCrdtDelta, OpId, PeerId, VersionVector,
+pub use nativeview_interop::crdt::{
+    CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
 pub use presence::{
     decode_presence_meta, encode_presence_meta_into, seq_is_newer, PresenceIngestOutcome,

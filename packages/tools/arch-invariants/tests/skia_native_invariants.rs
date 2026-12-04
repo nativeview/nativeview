@@ -1,7 +1,7 @@
 //! Skia renderer native-drawing invariants (`[INV:skia-only-rasterizer]`,
 //! `[INV:plugins-native-skia]`).
 
-use nve_arch_invariants::{assert_no_violations, repo_index, skia_native_guard};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, skia_native_guard};
 
 /// Enforces `[INV:skia-only-rasterizer]`: mandatory `skia-safe`, zero hand-written rasterizer.
 #[test]

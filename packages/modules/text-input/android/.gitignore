@@ -1,4 +1,4 @@
 .gradle/
 build/
 local.properties
-src/main/java/dev/nve/modules/textinput/generated/
+src/main/java/io/github/nativeview/modules/textinput/generated/

@@ -1,14 +1,14 @@
 [package]
-name = "nve-clipboard-web"
+name = "nativeview-clipboard-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Clipboard provider (NVE_MOD_CLIPBOARD_SERVICE_ID) with shadow buffer, copy/paste listeners, and async navigator.clipboard.readText() completion"
+description = "Browser Web Clipboard provider (NV_MOD_CLIPBOARD_SERVICE_ID) with shadow buffer, copy/paste listeners, and async navigator.clipboard.readText() completion"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-clipboard = { workspace = true }
-nve-host-services = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-host-services = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -21,7 +21,7 @@ name = "clipboard_web_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

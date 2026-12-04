@@ -65,7 +65,7 @@ pub const PENDING_LOC_SLACK: usize = 25;
 /// The allowlist. Sorted by crate, then path.
 pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(HEADLESS, "commit.rs", "StoreBackend commit, diff and lifecycle of the headless renderer"),
-    glue(HEADLESS, "hit_test.rs", "forwards hit-test geometry to nve_layout::LaidOutScene"),
+    glue(HEADLESS, "hit_test.rs", "forwards hit-test geometry to nativeview_layout::LaidOutScene"),
     glue(HEADLESS, "interaction.rs", "forwards pseudo-state and cursor queries to LaidOutScene"),
     infra(HEADLESS, "lib.rs", "crate root: the generic headless StoreBackend over any layout engine"),
     glue(HEADLESS, "semantics.rs", "exposes the live SemanticTree through the scene style cascade"),
@@ -73,7 +73,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(SKIA, "font.rs", "embedded bitmap fallback font for headless text rendering"),
     infra(SKIA, "frame_hook.rs", "SkiaFrameHook paint-override adapter onto the shared frame clock"),
     render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
-    glue(SKIA, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
+    glue(SKIA, "hit_test.rs", "thin hit-test delegate to nativeview_layout::LaidOutScene geometry"),
     infra(SKIA, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
     render(SKIA, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
     render(SKIA, "pixel_buffer.rs", "pixel buffer read back from Skia surfaces for presenters and tests"),
@@ -113,7 +113,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     infra(WEB_RUNTIME, "host/", "Direct-FFI host environment state, async slot slab and wasm32 event drain"),
     infra(WEB_RUNTIME, "lib.rs", "crate root: WebAppSession, WebSurfaceController and web runtime seams"),
     glue(WEB_RUNTIME, "multi_window.rs", "multi-surface browser popup specification and WindowManager host"),
-    glue(WEB_RUNTIME, "pairing.rs", "NveWireFrame v2 pairing state machine and remote frame session"),
+    glue(WEB_RUNTIME, "pairing.rs", "NvWireFrame v2 pairing state machine and remote frame session"),
     infra(WEB_RUNTIME, "session/", "cross-target WebAppSession, WebSessionApp seam, host bridge and hot reload"),
     glue(WEB_RUNTIME, "wake/", "bounded async task wake scheduler with microtask/macrotask yielding"),
     glue(WEB_RUNTIME, "wasm/", "wasm32 multi-surface registry, controllers, popups, snapshots, pairing and SSR"),

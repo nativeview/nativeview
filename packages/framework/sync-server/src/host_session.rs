@@ -1,5 +1,5 @@
 //! Dedicated `!Send` `LocalSet` worker pool ([`UiHostPool`]) and unified reactive UI session loop
-//! driving ONE [`DioxusSurface`] inside `<RoomProvider>` for BOTH [`crate::NveWireProjection`] and
+//! driving ONE [`DioxusSurface`] inside `<RoomProvider>` for BOTH [`crate::NvWireProjection`] and
 //! [`crate::HtmlDsdProjection`].
 
 use core::future::Future;
@@ -10,12 +10,12 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use nve_abi::{EventBatchBuf, FrameId};
-use nve_dioxus::DioxusSurface;
-use nve_interop::crdt::MAX_WIRE_BYTES;
-use nve_store::ChangeSet;
-use nve_sync::{OutboundPacket, RoomPolicy, SessionId, SyncFrame};
-use nve_sync_dioxus::RoomHandle;
+use nativeview_abi::{EventBatchBuf, FrameId};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_interop::crdt::MAX_WIRE_BYTES;
+use nativeview_store::ChangeSet;
+use nativeview_sync::{OutboundPacket, RoomPolicy, SessionId, SyncFrame};
+use nativeview_sync_dioxus::RoomHandle;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
@@ -36,7 +36,7 @@ pub type UiHostAppFactory = Arc<dyn Fn(RoomHandle) -> DioxusSurface + Send + Syn
 /// Control message sent into a live `UiHostSession` running on [`UiHostPool`].
 #[derive(Debug, Clone)]
 pub enum UiHostControl {
-    /// Upstream `NVEV` v2 event ring from a thin native client (`DioxusSurface::dispatch_events`).
+    /// Upstream `NV0V` v2 event ring from a thin native client (`DioxusSurface::dispatch_events`).
     EventBatch(Bytes),
     /// Explicit full-snapshot resync request (`KeyframeRequest` from a reconnecting/overflowed peer).
     KeyframeRequest,
@@ -109,7 +109,7 @@ struct UiHostPoolInner {
 }
 
 /// Cloneable handle to a fixed pool of dedicated OS threads running single-threaded Tokio
-/// `LocalSet` runtimes for `!Send` [`DioxusSurface`] host sessions (`NveWireProjection` and
+/// `LocalSet` runtimes for `!Send` [`DioxusSurface`] host sessions (`NvWireProjection` and
 /// `HtmlDsdProjection` alike).
 #[derive(Clone)]
 pub struct UiHostPool {
@@ -146,7 +146,7 @@ impl UiHostPool {
             let (tx, mut rx) = mpsc::channel::<(UiHostJob, OwnedSemaphorePermit)>(max_sessions);
 
             std::thread::Builder::new()
-                .name(format!("nve-ui-host-{idx}"))
+                .name(format!("nv-ui-host-{idx}"))
                 .spawn(move || {
                     let local = tokio::task::LocalSet::new();
                     rt.block_on(async move {
@@ -231,7 +231,7 @@ impl UiHostPool {
     /// quiescent reconciliation + `projection.emit_initial(...)`, and returns
     /// `(initial_output, UiHostSessionHandle)`.
     ///
-    /// Both [`crate::NveWireProjection`] and [`crate::HtmlDsdProjection`] share this single loop.
+    /// Both [`crate::NvWireProjection`] and [`crate::HtmlDsdProjection`] share this single loop.
     pub async fn spawn_session<Pr, P, MakePr, OnOut>(
         &self,
         sub: UiRoomSubscription<P>,
@@ -336,7 +336,7 @@ fn ingest_ui_event<P: RoomPolicy + Send + 'static>(
 
 fn flush_host_records<P, OnOut>(
     sub: &UiRoomSubscription<P>,
-    host_records: &mut Vec<nve_interop::crdt::CrdtRecord>,
+    host_records: &mut Vec<nativeview_interop::crdt::CrdtRecord>,
     outbound: &mut Vec<(SessionId, OutboundPacket)>,
     on_host_outbound: &mut OnOut,
 ) where

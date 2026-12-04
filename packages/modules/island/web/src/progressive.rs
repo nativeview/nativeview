@@ -1,18 +1,18 @@
-//! Browser `wasm32` controller driving progressive `[data-nve-island]` hydration triggers
+//! Browser `wasm32` controller driving progressive `[data-nv-island]` hydration triggers
 //! (`load`, `visible` via `IntersectionObserver`, `interaction` with capture+replay, `idle`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::NodeId;
-use nve_island::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::NodeId;
+use nativeview_island::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 #[wasm_bindgen(inline_js = "
-export function nve_intersecting_targets(entries) {
+export function nv_intersecting_targets(entries) {
   const out = [];
   if (!entries) return out;
   for (let i = 0; i < entries.length; i++) {
@@ -22,14 +22,14 @@ export function nve_intersecting_targets(entries) {
   return out;
 }
 
-export function nve_schedule_idle(cb) {
+export function nv_schedule_idle(cb) {
   if (typeof requestIdleCallback === 'function') {
     return requestIdleCallback(() => cb());
   }
   return -setTimeout(() => cb(), 1);
 }
 
-export function nve_cancel_idle(handle) {
+export function nv_cancel_idle(handle) {
   if (!handle) return;
   if (handle > 0 && typeof cancelIdleCallback === 'function') {
     cancelIdleCallback(handle);
@@ -38,16 +38,16 @@ export function nve_cancel_idle(handle) {
   }
 }
 
-export function nve_dispatch_hydrated_event(el, islandId, trigger) {
+export function nv_dispatch_hydrated_event(el, islandId, trigger) {
   if (!el) return;
-  el.setAttribute('data-nve-hydrated', 'true');
-  el.dispatchEvent(new CustomEvent('nve:island-hydrated', {
+  el.setAttribute('data-nv-hydrated', 'true');
+  el.dispatchEvent(new CustomEvent('nv:island-hydrated', {
     bubbles: true,
     detail: { islandId, trigger },
   }));
 }
 
-export function nve_replay_interaction(target, eventType, clientX, clientY, key) {
+export function nv_replay_interaction(target, eventType, clientX, clientY, key) {
   if (!target) return false;
   try {
     if (eventType === 'click') {
@@ -79,11 +79,11 @@ export function nve_replay_interaction(target, eventType, clientX, clientY, key)
 }
 ")]
 extern "C" {
-    fn nve_intersecting_targets(entries: &JsValue) -> Vec<web_sys::Element>;
-    fn nve_schedule_idle(cb: &JsValue) -> i32;
-    fn nve_cancel_idle(handle: i32);
-    fn nve_dispatch_hydrated_event(el: &web_sys::Element, island_id: &str, trigger: &str);
-    fn nve_replay_interaction(
+    fn nv_intersecting_targets(entries: &JsValue) -> Vec<web_sys::Element>;
+    fn nv_schedule_idle(cb: &JsValue) -> i32;
+    fn nv_cancel_idle(handle: i32);
+    fn nv_dispatch_hydrated_event(el: &web_sys::Element, island_id: &str, trigger: &str);
+    fn nv_replay_interaction(
         target: &web_sys::Element,
         event_type: &str,
         client_x: i32,
@@ -119,7 +119,7 @@ impl Drop for InteractionCaptureHandle {
     }
 }
 
-/// Browser `wasm32` controller driving progressive `[data-nve-island]` hydration triggers
+/// Browser `wasm32` controller driving progressive `[data-nv-island]` hydration triggers
 /// (`load`, `visible` via `IntersectionObserver`, `interaction` with capture+replay, `idle`).
 #[wasm_bindgen]
 pub struct ProgressiveIslandHost {
@@ -135,7 +135,7 @@ pub struct ProgressiveIslandHost {
 impl Drop for ProgressiveIslandHost {
     fn drop(&mut self) {
         if self.idle_handle != 0 {
-            nve_cancel_idle(self.idle_handle);
+            nv_cancel_idle(self.idle_handle);
             self.idle_handle = 0;
         }
         if let Some(obs) = self.observer.take() {
@@ -168,7 +168,7 @@ fn attach_interaction_trap(
             }
             let target_nid = target_el
                 .as_ref()
-                .and_then(|t| t.get_attribute("data-nve-id"))
+                .and_then(|t| t.get_attribute("data-nv-id"))
                 .and_then(|s| s.parse::<u32>().ok().and_then(NodeId::from_raw));
             let captured = CapturedInteraction {
                 island_id: island_id.clone(),
@@ -182,14 +182,14 @@ fn attach_interaction_trap(
             drop(guard);
             if let Some(replays) = replays {
                 stop();
-                nve_dispatch_hydrated_event(
+                nv_dispatch_hydrated_event(
                     &island_el,
                     &island_id,
                     IslandTrigger::Interaction.as_str(),
                 );
                 if let Some(tgt) = target_el {
                     for rep in replays {
-                        if nve_replay_interaction(
+                        if nv_replay_interaction(
                             &tgt,
                             &rep.event_type,
                             rep.client_x,
@@ -294,23 +294,23 @@ impl ProgressiveIslandHost {
         let mut has_idle = false;
 
         let list = container
-            .query_selector_all("[data-nve-island]")
+            .query_selector_all("[data-nv-island]")
             .map_err(|e| JsValue::from_str(&format!("query_selector_all failed: {e:?}")))?;
         for i in 0..list.length() {
             let Some(node) = list.item(i) else { continue };
             let Ok(el) = node.dyn_into::<web_sys::Element>() else {
                 continue;
             };
-            let island_id = el.get_attribute("data-nve-island").unwrap_or_default();
+            let island_id = el.get_attribute("data-nv-island").unwrap_or_default();
             if island_id.trim().is_empty() {
                 continue;
             }
             let node_id = el
-                .get_attribute("data-nve-id")
+                .get_attribute("data-nv-id")
                 .and_then(|s| s.parse::<u32>().ok().and_then(NodeId::from_raw))
                 .unwrap_or(NodeId::NULL);
             let trigger = el
-                .get_attribute("data-nve-hydrate")
+                .get_attribute("data-nv-hydrate")
                 .and_then(|s| IslandTrigger::parse(&s))
                 .unwrap_or(IslandTrigger::Load);
 
@@ -333,21 +333,21 @@ impl ProgressiveIslandHost {
         for id in loaded_ids {
             let el = island_elements.borrow().get(&id).cloned();
             if let Some(el) = el {
-                nve_dispatch_hydrated_event(&el, &id, IslandTrigger::Load.as_str());
+                nv_dispatch_hydrated_event(&el, &id, IslandTrigger::Load.as_str());
             }
         }
 
         let (observer, on_intersect) = if !visible_els.is_empty() {
             let sched_vis = Rc::clone(&scheduler);
             let cb = Closure::<dyn FnMut(JsValue)>::new(move |entries: JsValue| {
-                for target in nve_intersecting_targets(&entries) {
-                    if let Some(id) = target.get_attribute("data-nve-island")
+                for target in nv_intersecting_targets(&entries) {
+                    if let Some(id) = target.get_attribute("data-nv-island")
                         && let Ok(mut guard) = sched_vis.try_borrow_mut()
                     {
                         let newly_hydrated = guard.on_visible(&id);
                         drop(guard);
                         if newly_hydrated {
-                            nve_dispatch_hydrated_event(
+                            nv_dispatch_hydrated_event(
                                 &target,
                                 &id,
                                 IslandTrigger::Visible.as_str(),
@@ -388,11 +388,11 @@ impl ProgressiveIslandHost {
                 for id in idle_ids {
                     let el = els_idle.borrow().get(&id).cloned();
                     if let Some(el) = el {
-                        nve_dispatch_hydrated_event(&el, &id, IslandTrigger::Idle.as_str());
+                        nv_dispatch_hydrated_event(&el, &id, IslandTrigger::Idle.as_str());
                     }
                 }
             });
-            let handle = nve_schedule_idle(cb.as_ref());
+            let handle = nv_schedule_idle(cb.as_ref());
             (handle, Some(cb))
         } else {
             (0, None)

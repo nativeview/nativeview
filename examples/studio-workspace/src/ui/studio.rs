@@ -1,20 +1,20 @@
-//! Docked / drawer **NVE Studio** live self-editing meta-workbench panel.
+//! Docked / drawer **NV Studio** live self-editing meta-workbench panel.
 //!
-//! Built with shared `nve-ui` primitives (`Card`, `Button`, `Badge`, `Separator`), exposing
+//! Built with shared `nativeview-ui` primitives (`Card`, `Button`, `Badge`, `Separator`), exposing
 //! Accent swatches, Corner Radius, Density, Live Taffy <-> Yoga Layout Engine switcher,
-//! X-Ray HUD, Live Sync & multi-peer binary `NveCrdtDelta` CRDT telemetry (with Sync Now and
+//! X-Ray HUD, Live Sync & multi-peer binary `NvCrdtDelta` CRDT telemetry (with Sync Now and
 //! Partition/Heal controls), and deterministic Time-Travel Scrubber.
 //!
 //! [`StudioPanel`] subscribes to the `studio` domain; [`SyncCard`] to `sync` and
 //! [`TimeTravelCard`] to `inspector`, so telemetry ticks and history scrubs repaint only their card.
 
 use dioxus_core::EventHandler;
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::TraitScope;
-use nve_dioxus::{DirectHostHandle, use_direct_host};
-use nve_sync::RoomStatus;
-use nve_sync_dioxus::{use_presence_reader, use_room_status};
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::TraitScope;
+use nativeview_dioxus::{DirectHostHandle, use_direct_host};
+use nativeview_sync::RoomStatus;
+use nativeview_sync_dioxus::{use_presence_reader, use_room_status};
+use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
@@ -45,21 +45,21 @@ fn OptionRow(
     options: Vec<(&'static str, &'static str, bool)>,
     apply: EventHandler<usize>,
 ) -> Element {
-    nve_dioxus::render_probe::record_render("OptionRow");
+    nativeview_dioxus::render_probe::record_render("OptionRow");
     let s = use_studio_style();
     rsx! {
         view {
             accessibility_role: "radiogroup",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0),
             for (idx, (tid, label, selected)) in options.into_iter().enumerate() {
                 pressable {
                     key: "{tid}",
                     test_id: "{tid}",
                     accessibility_role: "radio",
                     aria_checked: if selected { "true" } else { "false" },
-                    nve_style: segment_style(&s, selected),
+                    nv_style: segment_style(&s, selected),
                     onpress: move |_| apply.call(idx),
-                    text { nve_style: text_style(s.control_fg(selected), 11.0), "{label}" }
+                    text { nv_style: text_style(s.control_fg(selected), 11.0), "{label}" }
                 }
             }
         }
@@ -114,7 +114,7 @@ const ENGINES: &[(LayoutEngineMode, &str, &str)] = &[
 
 #[component]
 pub(crate) fn StudioPanel(mobile: bool) -> Element {
-    nve_dioxus::render_probe::record_render("StudioPanel");
+    nativeview_dioxus::render_probe::record_render("StudioPanel");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -140,16 +140,16 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
     rsx! {
         view {
             test_id: "studio-panel",
-            nve_table: data_attrs([("layout-engine", engine.as_str().to_owned())]),
-            nve_style: panel_style,
+            nv_table: data_attrs([("layout-engine", engine.as_str().to_owned())]),
+            nv_style: panel_style,
 
             view {
-                nve_style: row_between().outline(s.row()),
-                text { nve_style: text_style(t.text.primary, 12.0), "NVE STUDIO" }
+                nv_style: row_between().outline(s.row()),
+                text { nv_style: text_style(t.text.primary, 12.0), "NV STUDIO" }
                 Badge {
                     label: "LIVE SELF-EDIT".to_string(),
                     variant: BadgeVariant::Accent,
-                    nve_style: Some(s.compact_control(
+                    nv_style: Some(s.compact_control(
                         badge_dims(badge_min_w("LIVE SELF-EDIT") as f32, 17.0),
                         4,
                         s.m.pill_radius,
@@ -171,8 +171,8 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 variant: CardVariant::Subtle,
                 padding: Some(5.0),
                 gap: Some(3.0),
-                nve_style: Some(section.clone()),
-                text { nve_style: text_style(caption, 9.0), "ACCENT" }
+                nv_style: Some(section.clone()),
+                text { nv_style: text_style(caption, 9.0), "ACCENT" }
                 OptionRow {
                     options: options(&ACCENTS[..2], config.accent),
                     apply: {
@@ -193,8 +193,8 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 variant: CardVariant::Subtle,
                 padding: Some(5.0),
                 gap: Some(3.0),
-                nve_style: Some(section.clone()),
-                text { nve_style: text_style(caption, 9.0), "RADIUS (0 / 12 / 18)" }
+                nv_style: Some(section.clone()),
+                text { nv_style: text_style(caption, 9.0), "RADIUS (0 / 12 / 18)" }
                 OptionRow {
                     options: options(RADII, config.radius),
                     apply: {
@@ -202,7 +202,7 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                         move |idx| apply_choice(store, &h, RADII, idx, WorkspaceState::set_radius)
                     },
                 }
-                text { nve_style: text_style(caption, 9.0), "DENSITY" }
+                text { nv_style: text_style(caption, 9.0), "DENSITY" }
                 OptionRow {
                     options: options(DENSITIES, config.density),
                     apply: {
@@ -216,8 +216,8 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 variant: CardVariant::Subtle,
                 padding: Some(5.0),
                 gap: Some(3.0),
-                nve_style: Some(section),
-                text { nve_style: text_style(caption, 9.0), "LAYOUT ENGINE" }
+                nv_style: Some(section),
+                text { nv_style: text_style(caption, 9.0), "LAYOUT ENGINE" }
                 OptionRow {
                     options: options(ENGINES, engine),
                     apply: {
@@ -227,9 +227,9 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 }
                 view {
                     test_id: "layout-engine-readout",
-                    nve_table: data_attrs([("layout-engine", engine.as_str().to_owned())]),
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0),
-                    text { nve_style: text_style(t.text.link, 9.0), "{engine.readout_label()}" }
+                    nv_table: data_attrs([("layout-engine", engine.as_str().to_owned())]),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0),
+                    text { nv_style: text_style(t.text.link, 9.0), "{engine.readout_label()}" }
                 }
             }
 
@@ -237,7 +237,7 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: Some("toggle-xray".into()),
-                nve_style: Some(s.compact_control(
+                nv_style: Some(s.compact_control(
                     TypedStyle::new().width_pct(100.0).height_px(24.0).min_height_px(24.0).flex_shrink(0.0),
                     4,
                     s.m.button_radius,
@@ -257,12 +257,12 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
     }
 }
 
-/// Live `nve-sync` multiplayer room status, online count, `SyncDigest` anti-entropy trigger,
+/// Live `nativeview-sync` multiplayer room status, online count, `SyncDigest` anti-entropy trigger,
 /// and offline/reconnect control (reads ONLY `status_signal` and `presence_meta_signal` — 0
 /// re-renders on 30 Hz remote cursor moves).
 #[component]
 fn SyncCard() -> Element {
-    nve_dioxus::render_probe::record_render("SyncCard");
+    nativeview_dioxus::render_probe::record_render("SyncCard");
     let store = use_studio();
     let s = use_studio_style();
     let t = s.t;
@@ -310,17 +310,17 @@ fn SyncCard() -> Element {
             test_id: Some("studio-sync-telemetry".into()),
             padding: Some(5.0),
             gap: Some(3.0),
-            nve_style: Some(section_style(&s)),
+            nv_style: Some(section_style(&s)),
             view {
-                nve_table: data_attrs([("sync-transport", sync.transport.as_str().to_owned())]),
-                nve_style: between.clone(),
-                text { nve_style: text_style(t.text.tertiary, 9.0), "LIVE SYNC" }
+                nv_table: data_attrs([("sync-transport", sync.transport.as_str().to_owned())]),
+                nv_style: between.clone(),
+                text { nv_style: text_style(t.text.tertiary, 9.0), "LIVE SYNC" }
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("sync-transport-cycle".into()),
                     accessibility_label: Some("Cycle live sync transport mode".into()),
-                    nve_style: Some(s.compact_control(
+                    nv_style: Some(s.compact_control(
                         min_w_dims(badge_min_w(transport) as f32, 17.0),
                         4,
                         s.m.pill_radius,
@@ -331,19 +331,19 @@ fn SyncCard() -> Element {
                 }
             }
             view {
-                nve_style: between.clone(),
-                text { nve_style: text_style(t.text.primary, 9.0), "{peers}" }
-                text { nve_style: text_style(t.text.secondary, 9.0), "{metrics}" }
+                nv_style: between.clone(),
+                text { nv_style: text_style(t.text.primary, 9.0), "{peers}" }
+                text { nv_style: text_style(t.text.secondary, 9.0), "{metrics}" }
             }
             Separator {}
             view {
                 test_id: "studio-sync-status",
-                nve_style: between,
-                text { nve_style: text_style(t.text.link, 9.0), "{room_lbl}" }
+                nv_style: between,
+                text { nv_style: text_style(t.text.link, 9.0), "{room_lbl}" }
                 Badge {
                     label: status_lbl.to_string(),
                     variant: status_variant,
-                    nve_style: Some(s.compact_control(
+                    nv_style: Some(s.compact_control(
                         badge_dims(badge_min_w(status_lbl) as f32, 15.0),
                         3,
                         s.m.pill_radius,
@@ -352,13 +352,13 @@ fn SyncCard() -> Element {
                 }
             }
             view {
-                nve_style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0),
+                nv_style: TypedStyle::new().width_pct(100.0).flex_row().gap(4.0),
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("sync-digest-now".into()),
-                    accessibility_label: Some("Run nve-sync SyncDigest catch-up now".into()),
-                    nve_style: Some(segment_style(&s, true)),
+                    accessibility_label: Some("Run nativeview-sync SyncDigest catch-up now".into()),
+                    nv_style: Some(segment_style(&s, true)),
                     on_press: move |_| {
                         if let Some(ctrl) = sync_ctrl {
                             ctrl.sync_digest_now();
@@ -372,7 +372,7 @@ fn SyncCard() -> Element {
                     disabled: conn_disabled,
                     test_id: Some("sync-toggle-offline".into()),
                     accessibility_label: Some("Toggle offline mode or reconnect room".into()),
-                    nve_style: Some(s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, None)),
+                    nv_style: Some(s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, None)),
                     on_press: move |_| {
                         if let Some(ctrl) = sync_ctrl {
                             ctrl.perform_connection_action(room_status);
@@ -390,7 +390,7 @@ fn SyncCard() -> Element {
 /// Deterministic time-travel scrubber.
 #[component]
 fn TimeTravelCard() -> Element {
-    nve_dioxus::render_probe::record_render("TimeTravelCard");
+    nativeview_dioxus::render_probe::record_render("TimeTravelCard");
     let store = use_studio();
     let s = use_studio_style();
     let t = s.t;
@@ -407,17 +407,17 @@ fn TimeTravelCard() -> Element {
             variant: CardVariant::Subtle,
             padding: Some(5.0),
             gap: Some(3.0),
-            nve_style: Some(section_style(&s)),
-            text { nve_style: text_style(t.text.tertiary, 9.0), "TIME TRAVEL" }
-            text { nve_style: text_style(t.text.primary, 10.0), "Snapshot {i.snapshot_index} / {i.history_len}" }
-            text { nve_style: text_style(t.text.link, 9.0), "{i.action_label}" }
+            nv_style: Some(section_style(&s)),
+            text { nv_style: text_style(t.text.tertiary, 9.0), "TIME TRAVEL" }
+            text { nv_style: text_style(t.text.primary, 10.0), "Snapshot {i.snapshot_index} / {i.history_len}" }
+            text { nv_style: text_style(t.text.link, 9.0), "{i.action_label}" }
             view {
-                nve_style: btn_row.clone(),
+                nv_style: btn_row.clone(),
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("tt-first".into()),
-                    nve_style: Some(undo_style.clone()),
+                    nv_style: Some(undo_style.clone()),
                     on_press: move |_| store.update(|st| st.scrub_first()),
                     "<< #1"
                 }
@@ -425,18 +425,18 @@ fn TimeTravelCard() -> Element {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("tt-undo".into()),
-                    nve_style: Some(undo_style),
+                    nv_style: Some(undo_style),
                     on_press: move |_| store.update(|st| st.scrub_undo()),
                     "< Undo"
                 }
             }
             view {
-                nve_style: btn_row,
+                nv_style: btn_row,
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("tt-redo".into()),
-                    nve_style: Some(redo_style.clone()),
+                    nv_style: Some(redo_style.clone()),
                     on_press: move |_| store.update(|st| st.scrub_redo()),
                     "Redo >"
                 }
@@ -444,7 +444,7 @@ fn TimeTravelCard() -> Element {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("tt-live".into()),
-                    nve_style: Some(redo_style),
+                    nv_style: Some(redo_style),
                     on_press: move |_| store.update(|st| st.scrub_live()),
                     "Live >>"
                 }

@@ -1,4 +1,4 @@
-//! Inbound C ABI (`nve_image_cache_*`) exposing the shared bounded LRU image cache policy
+//! Inbound C ABI (`nv_image_cache_*`) exposing the shared bounded LRU image cache policy
 //! (lookup, bucket selection, in-flight coalescing with TTL + cancel, generation fencing,
 //! failed-decode backoff, memory-pressure trim, and eviction callbacks) to C++ / Swift / Java /
 //! Dart hosts with zero allocations on the hit path.
@@ -11,28 +11,28 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
-use nve_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NveEnumSchema, NveStructSchema};
-use nve_abi::{MemoryPressureLevel, NveAbi};
-use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
+use nativeview_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NvEnumSchema, NvStructSchema};
+use nativeview_abi::{MemoryPressureLevel, NvAbi};
+use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 use crate::policy::{quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS};
 
 pub use ffi::{
-    destroy_boxed_handle, nve_image_cache_cancel, nve_image_cache_create, nve_image_cache_deliver,
-    nve_image_cache_destroy, nve_image_cache_fail, nve_image_cache_lookup,
-    nve_image_cache_lookup_retained, nve_image_cache_peek_retained, nve_image_cache_stats,
-    nve_image_cache_trim,
+    destroy_boxed_handle, nv_image_cache_cancel, nv_image_cache_create, nv_image_cache_deliver,
+    nv_image_cache_destroy, nv_image_cache_fail, nv_image_cache_lookup,
+    nv_image_cache_lookup_retained, nv_image_cache_peek_retained, nv_image_cache_stats,
+    nv_image_cache_trim,
 };
 
 /// Maximum time an in-flight decode entry stays coalesced before a subsequent `lookup()` may
 /// retry it (30 s), preventing permanent wedging if a worker is dropped without calling `cancel`.
 pub const IN_FLIGHT_TTL_MS: u64 = 30_000;
 
-/// Lookup status returned by [`nve_image_cache_lookup`].
+/// Lookup status returned by [`nv_image_cache_lookup`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveAbi)]
-#[nve_abi(c_prefix = "NVE_IMAGE_LOOKUP_")]
-pub enum NveImageLookupStatus {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(c_prefix = "NV_IMAGE_LOOKUP_")]
+pub enum NvImageLookupStatus {
     Miss = 0,
     Hit = 1,
     InFlight = 2,
@@ -40,56 +40,56 @@ pub enum NveImageLookupStatus {
     Invalid = 4,
 }
 
-pub const NVE_IMAGE_LOOKUP_MISS: u8 = NveImageLookupStatus::Miss as u8;
-pub const NVE_IMAGE_LOOKUP_HIT: u8 = NveImageLookupStatus::Hit as u8;
-pub const NVE_IMAGE_LOOKUP_IN_FLIGHT: u8 = NveImageLookupStatus::InFlight as u8;
-pub const NVE_IMAGE_LOOKUP_FAILED_BACKOFF: u8 = NveImageLookupStatus::FailedBackoff as u8;
-pub const NVE_IMAGE_LOOKUP_INVALID: u8 = NveImageLookupStatus::Invalid as u8;
+pub const NV_IMAGE_LOOKUP_MISS: u8 = NvImageLookupStatus::Miss as u8;
+pub const NV_IMAGE_LOOKUP_HIT: u8 = NvImageLookupStatus::Hit as u8;
+pub const NV_IMAGE_LOOKUP_IN_FLIGHT: u8 = NvImageLookupStatus::InFlight as u8;
+pub const NV_IMAGE_LOOKUP_FAILED_BACKOFF: u8 = NvImageLookupStatus::FailedBackoff as u8;
+pub const NV_IMAGE_LOOKUP_INVALID: u8 = NvImageLookupStatus::Invalid as u8;
 
-nve_abi::abi_callbacks! {
+nativeview_abi::abi_callbacks! {
     pub(crate) const IMAGE_CACHE_ABI_CALLBACKS;
 
     /// Callback invoked outside the cache lock whenever a handle stored in the cache is evicted,
-    /// replaced, trimmed, or destroyed. `evict_ctx` must remain valid until `nve_image_cache_destroy`
-    /// returns, and `evict_cb` must not re-enter `nve_image_cache_destroy`.
-    pub type NveImageEvictCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+    /// replaced, trimmed, or destroyed. `evict_ctx` must remain valid until `nv_image_cache_destroy`
+    /// returns, and `evict_cb` must not re-enter `nv_image_cache_destroy`.
+    pub type NvImageEvictCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
 
-    /// Callback invoked while holding the cache mutex on a HIT in `nve_image_cache_lookup_retained`
-    /// or `nve_image_cache_peek_retained`. Must not re-enter `nve_image_cache_*`, acquire outer locks
+    /// Callback invoked while holding the cache mutex on a HIT in `nv_image_cache_lookup_retained`
+    /// or `nv_image_cache_peek_retained`. Must not re-enter `nv_image_cache_*`, acquire outer locks
     /// that could deadlock with `evict_cb`, or unwind. Skipped when `user_handle == 0`.
-    pub type NveImageRetainCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+    pub type NvImageRetainCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
 }
 
-/// Result of one [`nve_image_cache_lookup`] call.
+/// Result of one [`nv_image_cache_lookup`] call.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, NveAbi)]
-#[nve_abi(size_64 = 24)]
-pub struct NveImageLookupResult {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, Default, NvAbi)]
+#[nativeview_abi(size_64 = 24)]
+pub struct NvImageLookupResult {
+    #[nativeview_abi(offset = 0)]
     pub status: u8,
-    #[nve_abi(offset = 1)]
+    #[nativeview_abi(offset = 1)]
     pub _pad0: u8,
-    #[nve_abi(offset = 2)]
+    #[nativeview_abi(offset = 2)]
     pub bucket: u16,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub generation: u32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub width: u32,
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub height: u32,
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub user_handle: usize,
 }
 
-/// Single-source `#[derive(NveAbi)]` descriptor rendered by `nve codegen abi` into
-/// `packages/modules/image/cxx/include/nve/image/nve_image_cache_abi.generated.h`.
+/// Single-source `#[derive(NvAbi)]` descriptor rendered by `nv codegen abi` into
+/// `packages/modules/image/cxx/include/nv/image/nv_image_cache_abi.generated.h`.
 pub const IMAGE_CACHE_ABI_DESC: AbiFileDescriptor = AbiFileDescriptor {
-    namespace: Some("NveImageCacheAbi"),
+    namespace: Some("NvImageCacheAbi"),
     consts: &[],
     aliases: &[],
     callbacks: IMAGE_CACHE_ABI_CALLBACKS,
-    enums: &[<NveImageLookupStatus as NveEnumSchema>::SCHEMA],
-    records: &[AbiRecordDescriptor::Struct(<NveImageLookupResult as NveStructSchema>::SCHEMA)],
+    enums: &[<NvImageLookupStatus as NvEnumSchema>::SCHEMA],
+    records: &[AbiRecordDescriptor::Struct(<NvImageLookupResult as NvStructSchema>::SCHEMA)],
     vtables: &[],
 };
 
@@ -107,7 +107,7 @@ struct InFlightEntry {
     started_ms: u64,
 }
 
-struct NveImageCacheInner {
+struct NvImageCacheInner {
     lru: SlabLru<u64, CachedHostImage, IdentityU64BuildHasher>,
     failed_until_ms: SlabLru<u64, u64, IdentityU64BuildHasher>,
     in_flight: HashMap<u64, InFlightEntry, IdentityU64BuildHasher>,
@@ -115,19 +115,19 @@ struct NveImageCacheInner {
 }
 
 /// Thread-safe opaque handle to a host-facing image cache policy instance.
-pub struct NveImageCache {
-    inner: Mutex<NveImageCacheInner>,
-    evict_cb: Option<NveImageEvictCb>,
+pub struct NvImageCache {
+    inner: Mutex<NvImageCacheInner>,
+    evict_cb: Option<NvImageEvictCb>,
     evict_ctx: usize,
 }
 
 // SAFETY: `evict_ctx` is an opaque host context pointer passed back only to `evict_cb`.
-unsafe impl Send for NveImageCache {}
+unsafe impl Send for NvImageCache {}
 // SAFETY: all mutable state is guarded by `Mutex`.
-unsafe impl Sync for NveImageCache {}
+unsafe impl Sync for NvImageCache {}
 
-impl NveImageCache {
-    /// Creates a new [`NveImageCache`].
+impl NvImageCache {
+    /// Creates a new [`NvImageCache`].
     ///
     /// # Safety
     /// If `evict_cb` is `Some`, `evict_ctx` must remain valid until `self` is dropped and
@@ -135,13 +135,13 @@ impl NveImageCache {
     pub unsafe fn new(
         max_entries: usize,
         max_bytes: usize,
-        evict_cb: Option<NveImageEvictCb>,
+        evict_cb: Option<NvImageEvictCb>,
         evict_ctx: *mut c_void,
     ) -> Self {
         let cap = max_entries.max(1);
         let bytes = max_bytes.max(1024);
         Self {
-            inner: Mutex::new(NveImageCacheInner {
+            inner: Mutex::new(NvImageCacheInner {
                 lru: SlabLru::with_initial_capacity_and_hasher(
                     cap,
                     bytes,
@@ -164,7 +164,7 @@ impl NveImageCache {
 
     #[inline]
     fn key(url: &[u8], bucket: u16) -> u64 {
-        nve_abi::xxh64(url, u64::from(bucket))
+        nativeview_abi::xxh64(url, u64::from(bucket))
     }
 
     #[inline]
@@ -187,7 +187,7 @@ impl NveImageCache {
 
     /// Looks up `(url, target_w, target_h)`. Zero allocations on the hit path.
     #[inline]
-    pub fn lookup(&self, url: &[u8], target_w: f32, target_h: f32, now_ms: u64) -> NveImageLookupResult {
+    pub fn lookup(&self, url: &[u8], target_w: f32, target_h: f32, now_ms: u64) -> NvImageLookupResult {
         // SAFETY: `retain_cb` is `None`.
         unsafe { self.lookup_retained(url, target_w, target_h, now_ms, None, std::ptr::null_mut()) }
     }
@@ -214,7 +214,7 @@ impl NveImageCache {
             return false;
         }
         let k = Self::key(url, bucket);
-        let fail_k = nve_abi::xxh64(url, 0);
+        let fail_k = nativeview_abi::xxh64(url, 0);
         let mut evicted = Vec::new();
         let inserted = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -263,7 +263,7 @@ impl NveImageCache {
             return;
         }
         let k = Self::key(url, bucket);
-        let fail_k = nve_abi::xxh64(url, 0);
+        let fail_k = nativeview_abi::xxh64(url, 0);
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if generation != inner.generation {
             return;
@@ -302,12 +302,12 @@ impl NveImageCache {
         target_w: f32,
         target_h: f32,
         now_ms: u64,
-        retain_cb: Option<NveImageRetainCb>,
+        retain_cb: Option<NvImageRetainCb>,
         retain_ctx: *mut c_void,
-    ) -> NveImageLookupResult {
+    ) -> NvImageLookupResult {
         if url.is_empty() || !target_w.is_finite() || !target_h.is_finite() {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_INVALID,
+            return NvImageLookupResult {
+                status: NV_IMAGE_LOOKUP_INVALID,
                 ..Default::default()
             };
         }
@@ -318,7 +318,7 @@ impl NveImageCache {
             0
         };
         let k = Self::key(url, bucket);
-        let fail_k = nve_abi::xxh64(url, 0);
+        let fail_k = nativeview_abi::xxh64(url, 0);
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let generation = inner.generation;
         if let Some(entry) = inner.lru.get_mut(&k)
@@ -330,8 +330,8 @@ impl NveImageCache {
                 // SAFETY: invoked while holding `inner` lock so `user_handle` cannot be evicted concurrently.
                 unsafe { cb(entry.user_handle, retain_ctx) };
             }
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_HIT,
+            return NvImageLookupResult {
+                status: NV_IMAGE_LOOKUP_HIT,
                 _pad0: 0,
                 bucket,
                 generation,
@@ -343,8 +343,8 @@ impl NveImageCache {
         if let Some(until) = inner.failed_until_ms.get_mut(&fail_k)
             && now_ms < *until
         {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_FAILED_BACKOFF,
+            return NvImageLookupResult {
+                status: NV_IMAGE_LOOKUP_FAILED_BACKOFF,
                 _pad0: 0,
                 bucket,
                 generation,
@@ -357,8 +357,8 @@ impl NveImageCache {
             && entry.generation == generation
             && now_ms.saturating_sub(entry.started_ms) < IN_FLIGHT_TTL_MS
         {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_IN_FLIGHT,
+            return NvImageLookupResult {
+                status: NV_IMAGE_LOOKUP_IN_FLIGHT,
                 _pad0: 0,
                 bucket,
                 generation,
@@ -368,8 +368,8 @@ impl NveImageCache {
             };
         }
         inner.in_flight.insert(k, InFlightEntry { generation, started_ms: now_ms });
-        NveImageLookupResult {
-            status: NVE_IMAGE_LOOKUP_MISS,
+        NvImageLookupResult {
+            status: NV_IMAGE_LOOKUP_MISS,
             _pad0: 0,
             bucket,
             generation,
@@ -389,12 +389,12 @@ impl NveImageCache {
         url: &[u8],
         target_w: f32,
         target_h: f32,
-        retain_cb: Option<NveImageRetainCb>,
+        retain_cb: Option<NvImageRetainCb>,
         retain_ctx: *mut c_void,
-    ) -> NveImageLookupResult {
+    ) -> NvImageLookupResult {
         if url.is_empty() || !target_w.is_finite() || !target_h.is_finite() {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_INVALID,
+            return NvImageLookupResult {
+                status: NV_IMAGE_LOOKUP_INVALID,
                 ..Default::default()
             };
         }
@@ -416,8 +416,8 @@ impl NveImageCache {
                 // SAFETY: invoked while holding `inner` lock so `user_handle` cannot be evicted concurrently.
                 unsafe { cb(entry.user_handle, retain_ctx) };
             }
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_HIT,
+            return NvImageLookupResult {
+                status: NV_IMAGE_LOOKUP_HIT,
                 _pad0: 0,
                 bucket,
                 generation,
@@ -426,8 +426,8 @@ impl NveImageCache {
                 user_handle: entry.user_handle,
             };
         }
-        NveImageLookupResult {
-            status: NVE_IMAGE_LOOKUP_MISS,
+        NvImageLookupResult {
+            status: NV_IMAGE_LOOKUP_MISS,
             _pad0: 0,
             bucket,
             generation,
@@ -456,7 +456,7 @@ impl NveImageCache {
     }
 }
 
-impl Drop for NveImageCache {
+impl Drop for NvImageCache {
     fn drop(&mut self) {
         let mut evicted = Vec::new();
         let inner = self.inner.get_mut().unwrap_or_else(PoisonError::into_inner);

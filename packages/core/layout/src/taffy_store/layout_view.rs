@@ -3,11 +3,11 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use nve_engine::InteractionTracker;
-use nve_engine::ext::slot_registry::SlotRegistry;
-use nve_store::{NodeId, NodeStore, NveTable};
-use nve_tables::media::MediaEnv;
-use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayout};
+use nativeview_engine::InteractionTracker;
+use nativeview_engine::ext::slot_registry::SlotRegistry;
+use nativeview_store::{NodeId, NodeStore, NvTable};
+use nativeview_tables::media::MediaEnv;
+use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Layout as NvLayout};
 
 use taffy::geometry::Size;
 use taffy::style::{AvailableSpace, BoxSizing};
@@ -86,7 +86,7 @@ pub(super) fn ix(n: taffy::NodeId) -> usize {
 }
 
 #[inline(always)]
-pub(super) fn tid_from_nve(id: NodeId) -> taffy::NodeId {
+pub(super) fn tid_from_nv(id: NodeId) -> taffy::NodeId {
     taffy::NodeId::from(id.index() as u64)
 }
 
@@ -118,16 +118,16 @@ impl<'s> LayoutView<'s> {
         // `Interaction` lookup for nodes without box-patching state rules).
         let (source, mut effective) = match responsive {
             Some(r) => {
-                let layout = Some(self.store.row_from_words::<NveLayout>(&r.layout_words));
+                let layout = Some(self.store.row_from_words::<NvLayout>(&r.layout_words));
                 let base = EffectiveBox::from_layout(self.store, id, layout, r.show_on_hidden);
                 (LayoutSource::Responsive(r), base)
             }
             None => {
                 let raw = self
                     .store
-                    .words(id, NveLayout::slot())
+                    .words(id, NvLayout::slot())
                     .and_then(|w| w.first_chunk::<26>());
-                let layout = raw.map(|w| self.store.row_from_words::<NveLayout>(w));
+                let layout = raw.map(|w| self.store.row_from_words::<NvLayout>(w));
                 let base = EffectiveBox::from_layout(self.store, id, layout, false);
                 (
                     LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)),
@@ -142,7 +142,7 @@ impl<'s> LayoutView<'s> {
                 inert: None,
             }
             .apply_state(self.store, id, effective);
-        } else if effective.display == NveDisplay::None {
+        } else if effective.display == NvDisplay::None {
             effective.container_type = ContainerType::Normal;
         }
         let mut flags = StyleViewFlags::empty();
@@ -191,7 +191,7 @@ impl<'s> LayoutView<'s> {
         if !is_responsive {
             return self
                 .store
-                .try_row::<NveLayout>(id)
+                .try_row::<NvLayout>(id)
                 .and_then(|l| l.aspect_ratio())
                 .filter(|&r| r.is_finite() && r > 0.0);
         }
@@ -383,7 +383,7 @@ impl<'s> LayoutView<'s> {
             let id = self.id_of(n);
             let has_ratio = self
                 .store
-                .try_row::<NveLayout>(id)
+                .try_row::<NvLayout>(id)
                 .and_then(|l| l.aspect_ratio())
                 .is_some_and(|r| r.is_finite() && r > 0.0);
             if !has_ratio {
@@ -439,7 +439,7 @@ impl TraversePartialTree for LayoutView<'_> {
         self.box_children(parent)
             .iter()
             .copied()
-            .map(tid_from_nve as fn(NodeId) -> taffy::NodeId)
+            .map(tid_from_nv as fn(NodeId) -> taffy::NodeId)
     }
 
     #[inline]
@@ -449,7 +449,7 @@ impl TraversePartialTree for LayoutView<'_> {
 
     #[inline]
     fn get_child_id(&self, parent: taffy::NodeId, child_index: usize) -> taffy::NodeId {
-        tid_from_nve(self.box_children(parent)[child_index])
+        tid_from_nv(self.box_children(parent)[child_index])
     }
 }
 

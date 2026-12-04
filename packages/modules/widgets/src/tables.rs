@@ -1,9 +1,9 @@
-//! Widget-specific `NveTable` definitions (`WidgetStyle`, `WidgetAction`) and canonical
+//! Widget-specific `NvTable` definitions (`WidgetStyle`, `WidgetAction`) and canonical
 //! `WidgetActionPayload` `FlatResource`.
 
-use nve_codec::NveCodec;
-use nve_hash::Key64;
-use nve_store::{FlatResource, NodeId, NveTable, Res, Str, Transaction, ValidatedWords, WordEnum};
+use nativeview_codec::NvCodec;
+use nativeview_hash::Key64;
+use nativeview_store::{FlatResource, NodeId, NvTable, Res, Str, Transaction, ValidatedWords, WordEnum};
 
 /// Maximum serialized byte length of a [`WidgetActionPayload`] (`4 KiB`, matching `MAX_OP_BYTES`).
 pub const MAX_ACTION_PAYLOAD_BYTES: usize = 4_096;
@@ -20,14 +20,14 @@ pub const WIDGET_ACTION_TAKES_TOGGLE_BOOL: u8 = 1 << 0;
 /// `WidgetAction::flags` bit: activating the control opens the containing app at `route`.
 pub const WIDGET_ACTION_OPENS_APP: u8 = 1 << 1;
 
-/// `WidgetAction::codec` discriminant: canonical `nve-codec` binary arguments.
-pub const WIDGET_ACTION_CODEC_NVE_CODEC: u8 = 0;
-/// `WidgetAction::codec` discriminant: `nve-rpc` CBOR procedure arguments.
+/// `WidgetAction::codec` discriminant: canonical `nativeview-codec` binary arguments.
+pub const WIDGET_ACTION_CODEC_NV_CODEC: u8 = 0;
+/// `WidgetAction::codec` discriminant: `nativeview-rpc` CBOR procedure arguments.
 pub const WIDGET_ACTION_CODEC_RPC_CBOR: u8 = 1;
 
 /// Controls how widget images/icons respond to OS accented/tinted rendering modes (iOS 18+).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
 pub enum ImageAccentMode {
     #[default]
     Auto = 0,
@@ -39,18 +39,18 @@ pub enum ImageAccentMode {
 
 /// Wire payload codec identifier carried in [`WidgetAction::codec`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
 pub enum WidgetActionCodec {
     #[default]
-    NveCodec = 0,
+    NvCodec = 0,
     RpcCbor = 1,
 }
 
-/// Sparse widget-only rendering hints (`nve.widget.style`, 1 word = 4 B).
+/// Sparse widget-only rendering hints (`nv.widget.style`, 1 word = 4 B).
 ///
-/// Separate from core `nve.adaptive_paint` so `nve-ui` stays zero-dependency on `nve-widgets`.
-#[derive(NveTable)]
-#[nve_table(name = "nve.widget.style", storage = "sparse", flags = "publish")]
+/// Separate from core `nv.adaptive_paint` so `nativeview-ui` stays zero-dependency on `nativeview-widgets`.
+#[derive(NvTable)]
+#[nv_table(name = "nv.widget.style", storage = "sparse", flags = "publish")]
 pub struct WidgetStyle {
     /// Bitmask of `WIDGET_STYLE_*` flags (`ACCENTABLE | PRIVACY_SENSITIVE | CONTAINER_RELATIVE_SHAPE`).
     #[effect(paint)]
@@ -64,7 +64,7 @@ pub struct WidgetStyle {
 ///
 /// Word layout: `[byte_len: u32, payload_bytes_le_padded_to_4...]`.
 /// Every trailing padding byte in the last `u32` word MUST equal `0`, preventing `ResourceStore`'s
-/// 4-byte word granularity from corrupting `NveDecode` or CBOR decoders.
+/// 4-byte word granularity from corrupting `NvDecode` or CBOR decoders.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WidgetActionPayload {
     pub bytes: Vec<u8>,
@@ -78,7 +78,7 @@ impl WidgetActionPayload {
     }
 
     /// Validates a little-endian raw byte buffer (such as one returned by
-    /// `nve_widget_batch_resource_payload`) and returns the exact unpadded canonical payload slice.
+    /// `nv_widget_batch_resource_payload`) and returns the exact unpadded canonical payload slice.
     pub fn decode_canonical_bytes(raw_le_bytes: &[u8]) -> Option<&[u8]> {
         if raw_le_bytes.len() < 4 || !raw_le_bytes.len().is_multiple_of(4) {
             return None;
@@ -101,7 +101,7 @@ impl WidgetActionPayload {
 }
 
 impl FlatResource for WidgetActionPayload {
-    const KIND: Key64 = Key64::of("nve.res.widget_action_payload");
+    const KIND: Key64 = Key64::of("nv.res.widget_action_payload");
     type View<'a> = &'a [u8];
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -161,12 +161,12 @@ impl FlatResource for WidgetActionPayload {
     }
 }
 
-/// Sparse interactive widget action descriptor (`nve.widget.action`, 8 words = 32 B).
+/// Sparse interactive widget action descriptor (`nv.widget.action`, 8 words = 32 B).
 ///
 /// All fields carry `#[effect(events)]` so attaching or updating widget actions never triggers
 /// layout or paint invalidation.
-#[derive(NveTable)]
-#[nve_table(name = "nve.widget.action", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.widget.action", storage = "sparse", flags = "publish")]
 pub struct WidgetAction {
     /// Deterministic `xxh64(NAME)` identifier matching `WidgetActionRouter`.
     #[effect(events)]
@@ -177,7 +177,7 @@ pub struct WidgetAction {
     /// Bitmask of `WIDGET_ACTION_*` flags (`TAKES_TOGGLE_BOOL | OPENS_APP`).
     #[effect(events)]
     pub action_flags: u8,
-    /// Payload codec (`WidgetActionCodec::NveCodec` or `WidgetActionCodec::RpcCbor`).
+    /// Payload codec (`WidgetActionCodec::NvCodec` or `WidgetActionCodec::RpcCbor`).
     #[effect(events)]
     pub codec: WidgetActionCodec,
     /// Optional deep-link or RPC route string.
@@ -307,8 +307,8 @@ impl WidgetActionRow {
     }
 }
 
-/// Ensures both widget tables (`nve.widget.style`, `nve.widget.action`) are registered in the
-/// global `nve-store` static table registry.
+/// Ensures both widget tables (`nv.widget.style`, `nv.widget.action`) are registered in the
+/// global `nativeview-store` static table registry.
 #[inline]
 pub fn register_widget_tables() {
     let _ = WidgetStyle::slot();
@@ -316,8 +316,8 @@ pub fn register_widget_tables() {
 }
 
 const _: () = {
-    assert!(<WidgetStyle as NveTable>::DESC.words() == 1);
-    assert!(<WidgetAction as NveTable>::DESC.words() == 8);
-    assert!(WidgetActionCodec::NveCodec as u8 == WIDGET_ACTION_CODEC_NVE_CODEC);
+    assert!(<WidgetStyle as NvTable>::DESC.words() == 1);
+    assert!(<WidgetAction as NvTable>::DESC.words() == 8);
+    assert!(WidgetActionCodec::NvCodec as u8 == WIDGET_ACTION_CODEC_NV_CODEC);
     assert!(WidgetActionCodec::RpcCbor as u8 == WIDGET_ACTION_CODEC_RPC_CBOR);
 };

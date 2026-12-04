@@ -28,20 +28,20 @@ pub struct GoldenArtifactDir {
 
 impl GoldenArtifactDir {
     /// Resolves the artifact directory in precedence order:
-    /// 1. `$NVE_GOLDEN_DIFF_DIR` (runtime, when set and non-empty)
-    /// 2. `<target_tmpdir>/nve-golden-diffs`: the calling integration test's `CARGO_TARGET_TMPDIR`,
+    /// 1. `$NV_GOLDEN_DIFF_DIR` (runtime, when set and non-empty)
+    /// 2. `<target_tmpdir>/nv-golden-diffs`: the calling integration test's `CARGO_TARGET_TMPDIR`,
     ///    which Cargo sets only at **compile** time, so [`crate::assert_golden!`] passes
     ///    `option_env!("CARGO_TARGET_TMPDIR")` of the calling crate (`None` for unit tests)
-    /// 3. `std::env::temp_dir().join("nve-golden-diffs")`
+    /// 3. `std::env::temp_dir().join("nv-golden-diffs")`
     pub fn resolve(target_tmpdir: Option<&str>) -> Result<Self, GoldenDiffError> {
-        if let Some(dir) = std::env::var_os("NVE_GOLDEN_DIFF_DIR")
+        if let Some(dir) = std::env::var_os("NV_GOLDEN_DIFF_DIR")
             && !dir.is_empty()
         {
             return Self::new(PathBuf::from(dir));
         }
         match target_tmpdir.filter(|d| !d.is_empty()) {
-            Some(dir) => Self::new(Path::new(dir).join("nve-golden-diffs")),
-            None => Self::new(std::env::temp_dir().join("nve-golden-diffs")),
+            Some(dir) => Self::new(Path::new(dir).join("nv-golden-diffs")),
+            None => Self::new(std::env::temp_dir().join("nv-golden-diffs")),
         }
     }
 

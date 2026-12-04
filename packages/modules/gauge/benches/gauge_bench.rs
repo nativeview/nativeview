@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-gauge`: fraction normalization and sparse `NodeStore`
+//! Criterion micro-benchmarks for `nativeview-gauge`: fraction normalization and sparse `NodeStore`
 //! row reads/writes.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_gauge::{Gauge, GaugeStyle};
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_gauge::{Gauge, GaugeStyle};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_gauge_hot_paths(c: &mut Criterion) {
         c.bench_function("gauge_normalize_fraction", |b| {

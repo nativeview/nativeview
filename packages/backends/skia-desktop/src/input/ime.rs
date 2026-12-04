@@ -1,8 +1,8 @@
-//! Generic IME event forwarding (`winit::event::Ime` -> [`nve_backend_skia::EditImeEvent`]) for
+//! Generic IME event forwarding (`winit::event::Ime` -> [`nativeview_backend_skia::EditImeEvent`]) for
 //! [`DesktopSession`].
 
-use nve_abi::{EventBatchBuf, TimestampUs};
-use nve_backend_skia::EditImeEvent;
+use nativeview_abi::{EventBatchBuf, TimestampUs};
+use nativeview_backend_skia::EditImeEvent;
 use winit::event::Ime;
 
 use crate::session::{now_us, DesktopSession};
@@ -22,7 +22,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Routes `winit::event::Ime` (`Enabled` / `Preedit` / `Commit` / `Disabled`) to the focused
-    /// editable control's registered [`nve_backend_skia::SkiaEditHandler`].
+    /// editable control's registered [`nativeview_backend_skia::SkiaEditHandler`].
     pub fn handle_ime(&mut self, ime: &Ime) -> Result<bool, DesktopHostError> {
         self.reset_multi_click();
         let Some(focused_id) = self.replica.backend().focused_node() else {

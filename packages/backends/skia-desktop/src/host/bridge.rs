@@ -1,15 +1,15 @@
 //! Extensible [`DesktopHostBridge`] trait and module-free [`MinimalDesktopHostBridge`] decoupling
-//! `nve-backend-skia-desktop` from all optional `packages/modules/*` OS/UI capabilities.
+//! `nativeview-backend-skia-desktop` from all optional `packages/modules/*` OS/UI capabilities.
 
 use std::any::Any;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{HostServiceId, NveHostEventBatchBuilder, SurfaceId, SurfaceToken};
-use nve_interop::{
+use nativeview_abi::{HostServiceId, NvHostEventBatchBuilder, SurfaceId, SurfaceToken};
+use nativeview_interop::{
     AppPresence, DismissPolicy, FlyoutSizing, SurfaceMaterial, SurfacePresentation,
     WindowLifecycleEvent, WindowManager, WindowRect, WindowState,
 };
-use nve_layout::DynLayoutEngine;
+use nativeview_layout::DynLayoutEngine;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Theme as WinitTheme, Window};
 
@@ -44,7 +44,7 @@ pub fn resolve_surface_token(surface_id: SurfaceId, token: SurfaceToken) -> Surf
 }
 
 /// Direct typed host event delivered in-process to mounted desktop apps without coupling
-/// `nve-backend-skia-desktop` to optional module schemas.
+/// `nativeview-backend-skia-desktop` to optional module schemas.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DesktopHostEvent {
     DirectEvent {
@@ -141,7 +141,7 @@ pub enum DesktopCloseAction {
 /// Host capability bridge injected into [`crate::DesktopWindowHost`] by a runnable shell
 /// (e.g. `hosts/skia-shell`).
 ///
-/// Keeps `nve-backend-skia-desktop` strictly free of optional `packages/modules/*` dependencies
+/// Keeps `nativeview-backend-skia-desktop` strictly free of optional `packages/modules/*` dependencies
 /// while preserving zero-overhead Direct-FFI, component plugin registration, accessibility,
 /// multi-window scene coordination, and theme/DPI isolation.
 pub trait DesktopHostBridge: Send + Sync {
@@ -324,14 +324,14 @@ pub trait DesktopHostBridge: Send + Sync {
         self.core_services().take_pending_app_wake()
     }
 
-    fn drain_broadcasts_into(&self, builder: &mut NveHostEventBatchBuilder) -> usize {
+    fn drain_broadcasts_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
         self.core_services().drain_broadcasts_into(builder)
     }
 
     fn drain_batch_for_owner_into(
         &self,
         owner_tag: u64,
-        builder: &mut NveHostEventBatchBuilder,
+        builder: &mut NvHostEventBatchBuilder,
     ) -> usize {
         self.core_services()
             .drain_batch_for_owner_into(owner_tag, builder)

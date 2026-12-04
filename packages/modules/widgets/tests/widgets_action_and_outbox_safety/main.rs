@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use minicbor::{Decode, Encode};
-use nve_codec::{NveCodec, NveEncode};
-use nve_rpc::{Action, CborCodec, DomainStatus, Procedure, RpcCodec};
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore};
-use nve_widgets::{
+use nativeview_codec::{NvCodec, NvEncode};
+use nativeview_rpc::{Action, CborCodec, DomainStatus, Procedure, RpcCodec};
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+use nativeview_widgets::{
     register_widget_tables, widget_action, widget_rpc, DispatchError, HttpActionCompletion,
     HttpCompletionErrorKind, OpId, OutboxOpKind, RpcWidgetIntent, WidgetActionBinding,
     WidgetActionCodec, WidgetActionPayload, WidgetActionRequest, WidgetActionResult,
@@ -29,20 +29,20 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn temp_container(label: &str) -> PathBuf {
     let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let dir = std::env::temp_dir().join(format!("nve_widgets_test_{label}_{pid}_{n}"));
+    let dir = std::env::temp_dir().join(format!("nv_widgets_test_{label}_{pid}_{n}"));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp container");
     dir
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, NvCodec)]
 pub(crate) struct TodoDomain {
     pub(crate) done_mask: u64,
     pub(crate) total_edits: u64,
     pub(crate) last_note: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub(crate) enum TodoOp {
     SetDone { id: u64, done: bool },
     Rename { id: u64, title: String },
@@ -151,7 +151,7 @@ fn macro_schema_hash_flips_on_arg_type_or_order_and_toggle_splices() {
         rename_order_swapped::SCHEMA_HASH,
         rename_type_changed::SCHEMA_HASH
     );
-    assert_eq!(complete_task::SPEC.codec, WidgetActionCodec::NveCodec);
+    assert_eq!(complete_task::SPEC.codec, WidgetActionCodec::NvCodec);
 
     let call_last = set_todo_done(7);
     assert_eq!(
@@ -381,13 +381,13 @@ fn widget_action_payload_rejects_non_canonical_and_nonzero_padding() {
             action_id: 42,
             schema_hash: 99,
             flags: 0,
-            codec: WidgetActionCodec::NveCodec,
+            codec: WidgetActionCodec::NvCodec,
             route: "/todo/1".to_owned(),
             payload: vec![1, 2, 3],
         },
     ));
     tx.commit_into(&mut ChangeSet::default());
-    let row = store.try_row::<nve_widgets::WidgetAction>(n).expect("row");
+    let row = store.try_row::<nativeview_widgets::WidgetAction>(n).expect("row");
     assert_eq!(
         store.resource::<WidgetActionPayload>(row.payload()),
         Some(&[1u8, 2, 3][..])

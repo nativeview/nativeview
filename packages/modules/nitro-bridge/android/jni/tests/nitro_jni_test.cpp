@@ -1,4 +1,4 @@
-#include "nve_nitro_jni.hpp"
+#include "nv_nitro_jni.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -9,18 +9,18 @@
 #include <string>
 #include <vector>
 
-#define NVE_CHECK(expr)                                                                         \
+#define NV_CHECK(expr)                                                                         \
   do {                                                                                          \
     if (!(expr)) {                                                                              \
-      std::fprintf(stderr, "NVE_CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #expr);       \
+      std::fprintf(stderr, "NV_CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #expr);       \
       std::abort();                                                                             \
     }                                                                                           \
   } while (false)
 
 namespace {
 
-using namespace nve::nitro;
-using namespace nve::nitro::jni;
+using namespace nv::nitro;
+using namespace nv::nitro::jni;
 
 struct FakeJString {
   std::string value;
@@ -153,44 +153,44 @@ void test_lifecycle_direct_buffers_and_binary_invocation() {
   });
 
   // Invalid creation edge cases.
-  NVE_CHECK(Java_dev_nve_nitro_NveNitroRuntime_nativeCreateHybridObject(&env, nullptr, nullptr) == 0);
-  NVE_CHECK(Java_dev_nve_nitro_NveNitroRuntime_nativeCreateHybridObject(nullptr, nullptr, nullptr) == 0);
+  NV_CHECK(Java_io_github_nativeview_nitro_NvNitroRuntime_nativeCreateHybridObject(&env, nullptr, nullptr) == 0);
+  NV_CHECK(Java_io_github_nativeview_nitro_NvNitroRuntime_nativeCreateHybridObject(nullptr, nullptr, nullptr) == 0);
   FakeJString missing_name{"DoesNotExist"};
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeCreateHybridObject(
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeCreateHybridObject(
           &env, nullptr, reinterpret_cast<jstring>(&missing_name)) == 0);
-  NVE_CHECK(g_active_utf_borrows == 0);
+  NV_CHECK(g_active_utf_borrows == 0);
 
   // Create HybridObject -> raw jlong pointer returned directly (zero fbjni).
   FakeJString valid_name{"BenchHybrid"};
-  const jlong ptr = Java_dev_nve_nitro_NveNitroRuntime_nativeCreateHybridObject(
+  const jlong ptr = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeCreateHybridObject(
       &env, nullptr, reinterpret_cast<jstring>(&valid_name));
-  NVE_CHECK(ptr != 0);
-  NVE_CHECK(g_active_utf_borrows == 0);
-  NVE_CHECK(!tracked.expired());
+  NV_CHECK(ptr != 0);
+  NV_CHECK(g_active_utf_borrows == 0);
+  NV_CHECK(!tracked.expired());
 
   // Memory size query.
-  NVE_CHECK(Java_dev_nve_nitro_NveNitroRuntime_nativeGetMemorySize(&env, nullptr, 0) == 0);
-  const jlong mem_size = Java_dev_nve_nitro_NveNitroRuntime_nativeGetMemorySize(&env, nullptr, ptr);
-  NVE_CHECK(mem_size >= static_cast<jlong>(sizeof(BenchHybrid) + 8u));
+  NV_CHECK(Java_io_github_nativeview_nitro_NvNitroRuntime_nativeGetMemorySize(&env, nullptr, 0) == 0);
+  const jlong mem_size = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeGetMemorySize(&env, nullptr, ptr);
+  NV_CHECK(mem_size >= static_cast<jlong>(sizeof(BenchHybrid) + 8u));
 
   // Allocate reusable DirectByteBuffers + reject invalid sizes.
-  NVE_CHECK(Java_dev_nve_nitro_NveNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 0) == nullptr);
-  NVE_CHECK(Java_dev_nve_nitro_NveNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, -16) == nullptr);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeAllocDirectBuffer(
+  NV_CHECK(Java_io_github_nativeview_nitro_NvNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 0) == nullptr);
+  NV_CHECK(Java_io_github_nativeview_nitro_NvNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, -16) == nullptr);
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeAllocDirectBuffer(
           &env, nullptr, static_cast<jint>(kMaxDirectBufferBytes + 1u)) == nullptr);
-  NVE_CHECK(nve_nitro_jni_live_direct_buffer_count() == 0u);
+  NV_CHECK(nv_nitro_jni_live_direct_buffer_count() == 0u);
 
-  jobject in_buf_obj = Java_dev_nve_nitro_NveNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 256);
-  jobject out_buf_obj = Java_dev_nve_nitro_NveNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 256);
-  NVE_CHECK(in_buf_obj != nullptr && out_buf_obj != nullptr);
-  NVE_CHECK(nve_nitro_jni_live_direct_buffer_count() == 2u);
+  jobject in_buf_obj = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 256);
+  jobject out_buf_obj = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 256);
+  NV_CHECK(in_buf_obj != nullptr && out_buf_obj != nullptr);
+  NV_CHECK(nv_nitro_jni_live_direct_buffer_count() == 2u);
 
   auto* in_buf = reinterpret_cast<FakeDirectBuffer*>(in_buf_obj);
   auto* out_buf = reinterpret_cast<FakeDirectBuffer*>(out_buf_obj);
-  NVE_CHECK(in_buf->address != nullptr && in_buf->capacity == 256);
-  NVE_CHECK(out_buf->address != nullptr && out_buf->capacity == 256);
+  NV_CHECK(in_buf->address != nullptr && in_buf->capacity == 256);
+  NV_CHECK(out_buf->address != nullptr && out_buf->capacity == 256);
 
   // 1,000 zero-copy DirectByteBuffer roundtrips with ZERO ExceptionCheck() calls!
   auto* in_bytes = static_cast<uint8_t*>(in_buf->address);
@@ -200,105 +200,105 @@ void test_lifecycle_direct_buffers_and_binary_invocation() {
     in_bytes[1] = static_cast<uint8_t>((i >> 8) & 0xFF);
     in_bytes[2] = 0xDEu;
     in_bytes[3] = 0xADu;
-    const jint written = Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+    const jint written = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
         &env, nullptr, ptr, kMethodEchoBytes, in_buf_obj, 4, out_buf_obj);
-    NVE_CHECK(written == 4);
-    NVE_CHECK(std::memcmp(in_bytes, out_bytes, 4u) == 0);
+    NV_CHECK(written == 4);
+    NV_CHECK(std::memcmp(in_bytes, out_bytes, 4u) == 0);
   }
-  NVE_CHECK(g_exception_checks == 0);
+  NV_CHECK(g_exception_checks == 0);
 
   // Zero-input call (directIn == nullptr, inLen == 0) -> "pong".
-  const jint pong_len = Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  const jint pong_len = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
       &env, nullptr, ptr, kMethodPing, nullptr, 0, out_buf_obj);
-  NVE_CHECK(pong_len == 4);
-  NVE_CHECK(std::memcmp(out_bytes, "pong", 4u) == 0);
+  NV_CHECK(pong_len == 4);
+  NV_CHECK(std::memcmp(out_bytes, "pong", 4u) == 0);
 
   // Increment by 7 -> 17 (8-byte little-endian i64).
   in_bytes[0] = 7u;
-  const jint inc_len = Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  const jint inc_len = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
       &env, nullptr, ptr, kMethodIncrement, in_buf_obj, 1, out_buf_obj);
-  NVE_CHECK(inc_len == 8);
+  NV_CHECK(inc_len == 8);
   int64_t decoded_val = 0;
   std::memcpy(&decoded_val, out_bytes, sizeof(decoded_val));
-  NVE_CHECK(decoded_val == 17);
+  NV_CHECK(decoded_val == 17);
 
   // Custom fast-slot method registration (ID 42 -> "xorBytes") and overflow-slot registration (ID 1024 -> "tag").
-  NVE_CHECK(!nve_nitro_jni_register_method_id(42, nullptr));
-  NVE_CHECK(!nve_nitro_jni_register_method_id(42, ""));
-  NVE_CHECK(nve_nitro_jni_register_method_id(42, "xorBytes"));
-  NVE_CHECK(nve_nitro_jni_register_method_id(1024, "tag"));
+  NV_CHECK(!nv_nitro_jni_register_method_id(42, nullptr));
+  NV_CHECK(!nv_nitro_jni_register_method_id(42, ""));
+  NV_CHECK(nv_nitro_jni_register_method_id(42, "xorBytes"));
+  NV_CHECK(nv_nitro_jni_register_method_id(1024, "tag"));
   in_bytes[0] = 0x10u;
   in_bytes[1] = 0x20u;
   in_bytes[2] = 0x30u;
-  const jint xor_len = Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  const jint xor_len = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
       &env, nullptr, ptr, 42, in_buf_obj, 3, out_buf_obj);
-  NVE_CHECK(xor_len == 3);
-  NVE_CHECK(out_bytes[0] == (0x10u ^ 0xA5u) && out_bytes[1] == (0x20u ^ 0xA5u) && out_bytes[2] == (0x30u ^ 0xA5u));
+  NV_CHECK(xor_len == 3);
+  NV_CHECK(out_bytes[0] == (0x10u ^ 0xA5u) && out_bytes[1] == (0x20u ^ 0xA5u) && out_bytes[2] == (0x30u ^ 0xA5u));
 
-  const jint tag_len = Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  const jint tag_len = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
       &env, nullptr, ptr, 1024, nullptr, 0, out_buf_obj);
-  NVE_CHECK(tag_len == 8); // "bench:17"
-  NVE_CHECK(std::memcmp(out_bytes, "bench:17", 8u) == 0);
+  NV_CHECK(tag_len == 8); // "bench:17"
+  NV_CHECK(std::memcmp(out_bytes, "bench:17", 8u) == 0);
 
   // Error handling & buffer safety guards.
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(&env, nullptr, 0, kMethodPing, nullptr, 0, out_buf_obj) ==
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(&env, nullptr, 0, kMethodPing, nullptr, 0, out_buf_obj) ==
       kErrInvalidHandle);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, 9999, nullptr, 0, out_buf_obj) ==
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, 9999, nullptr, 0, out_buf_obj) ==
       kErrNotFound);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
           &env, nullptr, ptr, kMethodFail, nullptr, 0, out_buf_obj) == kErrInvocationFailed);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, kMethodEchoBytes, in_buf_obj, -1, out_buf_obj) ==
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, kMethodEchoBytes, in_buf_obj, -1, out_buf_obj) ==
       kErrInvalidBuffer);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, kMethodEchoBytes, nullptr, 4, out_buf_obj) ==
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, kMethodEchoBytes, nullptr, 4, out_buf_obj) ==
       kErrInvalidBuffer);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, kMethodEchoBytes, in_buf_obj, 257, out_buf_obj) ==
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(&env, nullptr, ptr, kMethodEchoBytes, in_buf_obj, 257, out_buf_obj) ==
       kErrInvalidBuffer);
 
   // Non-direct ByteBuffer (GetDirectBufferAddress == nullptr) safely rejected.
   FakeDirectBuffer non_direct{nullptr, 16};
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
           &env, nullptr, ptr, kMethodEchoBytes, reinterpret_cast<jobject>(&non_direct), 4, out_buf_obj) ==
       kErrInvalidBuffer);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
           &env, nullptr, ptr, kMethodPing, nullptr, 0, reinterpret_cast<jobject>(&non_direct)) ==
       kErrInvalidBuffer);
 
   // Output buffer too small -> kErrBufferTooSmall (-4).
-  jobject tiny_out_obj = Java_dev_nve_nitro_NveNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 2);
-  NVE_CHECK(tiny_out_obj != nullptr);
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  jobject tiny_out_obj = Java_io_github_nativeview_nitro_NvNitroRuntime_nativeAllocDirectBuffer(&env, nullptr, 2);
+  NV_CHECK(tiny_out_obj != nullptr);
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
           &env, nullptr, ptr, kMethodPing, nullptr, 0, tiny_out_obj) == kErrBufferTooSmall);
 
   // Disposing the underlying HybridObject causes ERR_DISPOSED (-3) on subsequent calls.
   if (auto locked = tracked.lock()) {
     locked->dispose();
   }
-  NVE_CHECK(
-      Java_dev_nve_nitro_NveNitroRuntime_nativeInvokeBinary(
+  NV_CHECK(
+      Java_io_github_nativeview_nitro_NvNitroRuntime_nativeInvokeBinary(
           &env, nullptr, ptr, kMethodPing, nullptr, 0, out_buf_obj) == kErrDisposed);
 
   // Releasing via nativeDisposeHybridObject destroys the HybridObject completely (zero leak).
-  Java_dev_nve_nitro_NveNitroRuntime_nativeDisposeHybridObject(&env, nullptr, 0);
-  Java_dev_nve_nitro_NveNitroRuntime_nativeDisposeHybridObject(&env, nullptr, ptr);
-  NVE_CHECK(tracked.expired());
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeDisposeHybridObject(&env, nullptr, 0);
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeDisposeHybridObject(&env, nullptr, ptr);
+  NV_CHECK(tracked.expired());
 
   // Freeing all direct buffers (plus idempotent double-free & null-free) leaves zero leaks.
-  Java_dev_nve_nitro_NveNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, nullptr);
-  Java_dev_nve_nitro_NveNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, in_buf_obj);
-  Java_dev_nve_nitro_NveNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, in_buf_obj);
-  Java_dev_nve_nitro_NveNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, out_buf_obj);
-  Java_dev_nve_nitro_NveNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, tiny_out_obj);
-  NVE_CHECK(nve_nitro_jni_live_direct_buffer_count() == 0u);
-  NVE_CHECK(g_exception_checks == 0);
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, nullptr);
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, in_buf_obj);
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, in_buf_obj);
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, out_buf_obj);
+  Java_io_github_nativeview_nitro_NvNitroRuntime_nativeFreeDirectBuffer(&env, nullptr, tiny_out_obj);
+  NV_CHECK(nv_nitro_jni_live_direct_buffer_count() == 0u);
+  NV_CHECK(g_exception_checks == 0);
 
   reg.unregister_hybrid_object("BenchHybrid");
   g_fake_buffers.clear();
@@ -308,6 +308,6 @@ void test_lifecycle_direct_buffers_and_binary_invocation() {
 
 int main() {
   test_lifecycle_direct_buffers_and_binary_invocation();
-  std::puts("nve_nitro_jni_test: ALL PASSED");
+  std::puts("nv_nitro_jni_test: ALL PASSED");
   return 0;
 }

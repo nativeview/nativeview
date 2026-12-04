@@ -1,27 +1,27 @@
 //! Multi-surface application routing helpers ([`DioxusMultiSurfaceApp`], [`SurfaceMountCtx`],
-//! and [`DioxusMultiSurfaceNveApp`]) routing `surface_key` and optional binary `initial_props`
+//! and [`DioxusMultiSurfaceNvApp`]) routing `surface_key` and optional binary `initial_props`
 //! cleanly to per-surface root components across both in-process [`crate::DioxusRuntimeApp`] and
-//! `cdylib` [`nve_engine::NveApp`] deployments.
+//! `cdylib` [`nativeview_engine::NvApp`] deployments.
 
 use std::marker::PhantomData;
 
 use dioxus_core::{Element, ScopeId};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
-    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
+use nativeview_abi::{
+    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
+    NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
-use nve_engine::{HotPatchMsg, NveApp};
+use nativeview_engine::{HotPatchMsg, NvApp};
 
 use crate::runtime_app::{DioxusRuntimeApp, HostProps};
 use crate::surface::DioxusSurface;
 
 /// Canonical prop name carrying the logical surface route key (matches
-/// `nve_runtime::SURFACE_KEY_PROP`).
+/// `nv_runtime::SURFACE_KEY_PROP`).
 pub const SURFACE_KEY_PROP: &str = "surface_key";
 
 /// Canonical prop name carrying opaque binary initial props (matches
-/// `nve_runtime::INITIAL_PROPS_PROP`).
+/// `nv_runtime::INITIAL_PROPS_PROP`).
 pub const INITIAL_PROPS_PROP: &str = "initial_props";
 
 /// Context handed to [`DioxusMultiSurfaceApp::mount_surface`] describing which surface is being
@@ -86,20 +86,20 @@ pub trait DioxusMultiSurfaceApp: Sized + 'static {
         ""
     }
 
-    /// Optional intrinsic size override for `NVE_IFACE_LAYOUT`.
-    fn measure(surface: &mut DioxusSurface, constraints: NveSizeConstraints) -> NveIntrinsicSize {
-        crate::nve_app::default_measure_surface(surface, constraints)
+    /// Optional intrinsic size override for `NV_IFACE_LAYOUT`.
+    fn measure(surface: &mut DioxusSurface, constraints: NvSizeConstraints) -> NvIntrinsicSize {
+        crate::nv_app::default_measure_surface(surface, constraints)
     }
 
-    /// Optional hit-test disposition override for `NVE_IFACE_LAYOUT`.
+    /// Optional hit-test disposition override for `NV_IFACE_LAYOUT`.
     fn hit_test(
         surface: &mut DioxusSurface,
         _x: f32,
         _y: f32,
         _pointer_phase: u8,
-    ) -> NveGestureDisposition {
+    ) -> NvGestureDisposition {
         let _ = surface;
-        NveGestureDisposition::Claim
+        NvGestureDisposition::Claim
     }
 }
 
@@ -166,17 +166,17 @@ pub fn create_multi_surface_runtime_app<A: DioxusMultiSurfaceApp>(
     ))
 }
 
-/// [`nve_engine::NveApp`] wrapper for exporting a [`DioxusMultiSurfaceApp`] over
-/// `nve_engine::export_nve_app!`, routing `surface_key` and `initial_props` received via
-/// `NVE_IFACE_COMPONENT::set_props` (including `RuntimeApi::attach_module`).
-pub struct DioxusMultiSurfaceNveApp<A: DioxusMultiSurfaceApp> {
+/// [`nativeview_engine::NvApp`] wrapper for exporting a [`DioxusMultiSurfaceApp`] over
+/// `nativeview_engine::export_nv_app!`, routing `surface_key` and `initial_props` received via
+/// `NV_IFACE_COMPONENT::set_props` (including `RuntimeApi::attach_module`).
+pub struct DioxusMultiSurfaceNvApp<A: DioxusMultiSurfaceApp> {
     surface: DioxusSurface,
     route: SurfaceRouteSignals,
     state_scratch: Vec<u8>,
     _app: PhantomData<fn() -> A>,
 }
 
-impl<A: DioxusMultiSurfaceApp> DioxusMultiSurfaceNveApp<A> {
+impl<A: DioxusMultiSurfaceApp> DioxusMultiSurfaceNvApp<A> {
     #[inline]
     pub fn surface(&self) -> &DioxusSurface {
         &self.surface
@@ -188,7 +188,7 @@ impl<A: DioxusMultiSurfaceApp> DioxusMultiSurfaceNveApp<A> {
     }
 }
 
-impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
+impl<A: DioxusMultiSurfaceApp> NvApp for DioxusMultiSurfaceNvApp<A> {
     fn create(surface_id: SurfaceId) -> Self {
         let default_key = A::default_surface_key(surface_id).to_owned();
         let mut surface = DioxusSurface::new(surface_id, multi_surface_root::<A>);
@@ -210,7 +210,7 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        self.surface.render_nve2_slice(frame_id)
+        self.surface.render_nv02_slice(frame_id)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
@@ -225,7 +225,7 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
         self.surface.poll_work(waker)
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         let mut changed = false;
         let mut route = self.route.clone();
         self.surface.in_root_scope(|| {
@@ -248,11 +248,11 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
         changed
     }
 
-    fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         A::measure(&mut self.surface, constraints)
     }
 
-    fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NveGestureDisposition {
+    fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NvGestureDisposition {
         A::hit_test(&mut self.surface, x, y, pointer_phase)
     }
 
@@ -261,7 +261,7 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
     }
 
     fn snapshot_state(&mut self) -> &[u8] {
-        crate::nve_app::snapshot_surface_state(&self.surface, &mut self.state_scratch)
+        crate::nv_app::snapshot_surface_state(&self.surface, &mut self.state_scratch)
     }
 
     fn restore_state(&mut self, state: &[u8]) {
@@ -270,7 +270,7 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
         }
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.surface.bind_host(callbacks);
     }
 
@@ -278,7 +278,7 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
         self.surface.dispatch_window_inset_events(batch).0
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         self.surface.bind_direct_host(env);
     }
 

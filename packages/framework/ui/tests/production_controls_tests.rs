@@ -7,9 +7,9 @@
 mod common;
 
 use common::UiHarness;
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
-use nve_ui::Orientation;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
+use nativeview_ui::Orientation;
 
 // ---------------------------------------------------------------------------
 // 1. Anchored Overlay Wiring E2E (`Popover`, `Tooltip`, `DropdownMenu`)
@@ -280,14 +280,14 @@ fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
     assert_eq!(
         h.overlay_row(h.find("cb-listbox")),
         Some((
-            nve_tables::tables::OverlayLayer::Popover,
+            nativeview_tables::tables::OverlayLayer::Popover,
             "cb-input".to_owned(),
-            nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::FLIP
-                | nve_tables::tables::OverlayFlags::SHIFT
-                | nve_tables::tables::OverlayFlags::AUTO_SIZE
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
-                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
+            nativeview_tables::tables::OverlayFlags::OPEN
+                | nativeview_tables::tables::OverlayFlags::FLIP
+                | nativeview_tables::tables::OverlayFlags::SHIFT
+                | nativeview_tables::tables::OverlayFlags::AUTO_SIZE
+                | nativeview_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
 
@@ -295,8 +295,8 @@ fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
     h.keydown("cb-input", "Escape", false);
     assert!(h.maybe_find("cb-listbox").is_none());
     let cb_input = h.find("cb-input");
-    assert_eq!(h.cursor(cb_input), Some(nve_tables::interaction::CursorKind::Text));
-    assert!(h.has_state_rule(cb_input, nve_tables::interaction::InteractionState::FOCUS));
+    assert_eq!(h.cursor(cb_input), Some(nativeview_tables::interaction::CursorKind::Text));
+    assert!(h.has_state_rule(cb_input, nativeview_tables::interaction::InteractionState::FOCUS));
     assert_eq!(h.border_width(cb_input), 1.0);
 }
 
@@ -451,15 +451,15 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
     // Pointer drag resizes primary pane and suppresses the trailing `Press` collapse!
     assert_eq!(
         h.capture_mode(h.find("sp-divider")),
-        Some(nve_tables::tables::PointerCaptureMode::OnPrimaryDown)
+        Some(nativeview_tables::tables::PointerCaptureMode::OnPrimaryDown)
     );
     assert_eq!(
         h.cursor(h.find("sp-divider")),
-        Some(nve_tables::interaction::CursorKind::ColResize)
+        Some(nativeview_tables::interaction::CursorKind::ColResize)
     );
-    h.pointer_event("sp-divider", nve_abi::InteractionEvent::PointerDown, 440.0, 50.0, 1, true);
-    h.pointer_event("sp-divider", nve_abi::InteractionEvent::PointerMove, 520.0, 50.0, 1, true);
-    h.pointer_event("sp-divider", nve_abi::InteractionEvent::PointerUp, 520.0, 50.0, 0, true);
+    h.pointer_event("sp-divider", nativeview_abi::InteractionEvent::PointerDown, 440.0, 50.0, 1, true);
+    h.pointer_event("sp-divider", nativeview_abi::InteractionEvent::PointerMove, 520.0, 50.0, 1, true);
+    h.pointer_event("sp-divider", nativeview_abi::InteractionEvent::PointerUp, 520.0, 50.0, 0, true);
     // Trailing Press after a drag (>2px) must NOT toggle collapse!
     h.press("sp-divider");
     assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some("false"));
@@ -660,32 +660,32 @@ fn bottom_sheet_pointer_drag_snaps_and_dismisses_in_top_layer() {
     assert_eq!(
         h.overlay_row(sheet),
         Some((
-            nve_tables::tables::OverlayLayer::Modal,
+            nativeview_tables::tables::OverlayLayer::Modal,
             String::new(),
-            nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
-                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
+            nativeview_tables::tables::OverlayFlags::OPEN
+                | nativeview_tables::tables::OverlayFlags::BACKDROP_SCRIM
+                | nativeview_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     let handle = h.find("sheet-handle");
     assert_eq!(
         h.capture_mode(handle),
-        Some(nve_tables::tables::PointerCaptureMode::OnPrimaryDown)
+        Some(nativeview_tables::tables::PointerCaptureMode::OnPrimaryDown)
     );
-    assert_eq!(h.cursor(handle), Some(nve_tables::interaction::CursorKind::Grab));
+    assert_eq!(h.cursor(handle), Some(nativeview_tables::interaction::CursorKind::Grab));
 
     // Drag downward by 260px on a 600px viewport from Half (300px -> 40px < Peek/2) -> dismiss!
-    h.pointer_event("sheet-handle", nve_abi::InteractionEvent::PointerDown, 200.0, 300.0, 1, true);
-    h.pointer_event("sheet-handle", nve_abi::InteractionEvent::PointerMove, 200.0, 560.0, 1, true);
-    h.pointer_event("sheet-handle", nve_abi::InteractionEvent::PointerUp, 200.0, 560.0, 0, true);
+    h.pointer_event("sheet-handle", nativeview_abi::InteractionEvent::PointerDown, 200.0, 300.0, 1, true);
+    h.pointer_event("sheet-handle", nativeview_abi::InteractionEvent::PointerMove, 200.0, 560.0, 1, true);
+    h.pointer_event("sheet-handle", nativeview_abi::InteractionEvent::PointerUp, 200.0, 560.0, 0, true);
     assert!(h.maybe_find("sheet").is_none());
     assert_eq!(h.text_of("sheet-status"), "false|half");
 }
 
 #[component]
 fn HoverTooltipAndRangeApp() -> Element {
-    let today = nve_i18n::CalendarDate::new(2026, 6, 15).expect("valid test date");
+    let today = nativeview_i18n::CalendarDate::new(2026, 6, 15).expect("valid test date");
     rsx! {
         ThemeProvider {
             theme: Theme::LIGHT,
@@ -693,7 +693,7 @@ fn HoverTooltipAndRangeApp() -> Element {
                 Tooltip {
                     test_id: "hover-tip",
                     content: "Top-layer hint",
-                    trigger: nve_ui::TooltipTrigger::Wrapper,
+                    trigger: nativeview_ui::TooltipTrigger::Wrapper,
                     open_delay_ms: 40,
                     hover_grace_ms: 40,
                     text { "Target" }
@@ -714,9 +714,9 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 
     // PointerEnter opens Tooltip in OverlayLayer::Tooltip after the open delay (real
-    // `nve_timer` on native hosts); PointerLeave closes it after the hover grace.
-    let enter = nve_abi::InteractionEvent::PointerEnter;
-    let leave = nve_abi::InteractionEvent::PointerLeave;
+    // `nativeview_timer` on native hosts); PointerLeave closes it after the hover grace.
+    let enter = nativeview_abi::InteractionEvent::PointerEnter;
+    let leave = nativeview_abi::InteractionEvent::PointerLeave;
     h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
     assert!(h.maybe_find("hover-tip-bubble").is_none(), "open is delayed");
     // A pointer that leaves before the delay never opens it.
@@ -730,12 +730,12 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
     assert_eq!(
         h.overlay_row(bubble),
         Some((
-            nve_tables::tables::OverlayLayer::Tooltip,
+            nativeview_tables::tables::OverlayLayer::Tooltip,
             "hover-tip-trigger".to_owned(),
-            nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::FLIP
-                | nve_tables::tables::OverlayFlags::SHIFT
-                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
+            nativeview_tables::tables::OverlayFlags::OPEN
+                | nativeview_tables::tables::OverlayFlags::FLIP
+                | nativeview_tables::tables::OverlayFlags::SHIFT
+                | nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
@@ -745,7 +745,7 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
 
     // DateRangePicker: clicking anchor (June 10) + hovering June 14 previews June 10..=14!
     h.press("hover-drp-cell-2026-06-10");
-    h.pointer_event("hover-drp-cell-2026-06-14", nve_abi::InteractionEvent::PointerEnter, 20.0, 20.0, 0, false);
+    h.pointer_event("hover-drp-cell-2026-06-14", nativeview_abi::InteractionEvent::PointerEnter, 20.0, 20.0, 0, false);
     assert_eq!(
         h.raw_str(h.find("hover-drp-cell-2026-06-12"), "data-in-range"),
         Some("true")
@@ -764,7 +764,7 @@ fn LoneTooltipApp() -> Element {
             Tooltip {
                 test_id: "hover-tip",
                 content: "Top-layer hint",
-                trigger: nve_ui::TooltipTrigger::Wrapper,
+                trigger: nativeview_ui::TooltipTrigger::Wrapper,
                 open_delay_ms: 40,
                 hover_grace_ms: 40,
                 text { "Target" }
@@ -776,8 +776,8 @@ fn LoneTooltipApp() -> Element {
 #[test]
 fn pending_tooltip_escape_raises_the_close_request_and_visible_one_consumes_it() {
     let mut h = UiHarness::new(LoneTooltipApp);
-    let enter = nve_abi::InteractionEvent::PointerEnter;
-    let leave = nve_abi::InteractionEvent::PointerLeave;
+    let enter = nativeview_abi::InteractionEvent::PointerEnter;
+    let leave = nativeview_abi::InteractionEvent::PointerLeave;
     // Escape cancels a pending open without being consumed: it raises the close request that
     // closes the topmost escapable overlay (an enclosing dialog in real apps).
     h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);

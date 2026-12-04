@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-gauge-android"
+rootProject.name = "nativeview-gauge-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

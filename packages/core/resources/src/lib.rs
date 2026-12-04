@@ -5,5 +5,5 @@
 
 pub mod external_frame;
 
-pub use nve_abi::MemoryPressureLevel;
-pub use nve_store::next_nonzero_u64;
+pub use nativeview_abi::MemoryPressureLevel;
+pub use nativeview_store::next_nonzero_u64;

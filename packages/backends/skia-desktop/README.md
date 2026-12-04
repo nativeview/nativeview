@@ -1,7 +1,7 @@
-# `nve-backend-skia-desktop`
+# `nativeview-backend-skia-desktop`
 
 Module-free Skia desktop windowing, GPU swapchain presentation, input/IME/scroll/drag routing,
-hot-reload, and multi-window host runtime built on `winit` and `nve-backend-skia`.
+hot-reload, and multi-window host runtime built on `winit` and `nativeview-backend-skia`.
 
 Optional capabilities (OS host services, component table systems, accessibility tree adapters,
 debug overlays, and native pasteboards) are injected by thin runnable shells such as
@@ -10,12 +10,12 @@ and [`TextExchange`].
 
 ```rust,no_run
 use std::path::{Path, PathBuf};
-use nve_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
-use nve_backend_skia_desktop::{
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia_desktop::{
     DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
     MinimalDesktopHostBridge,
 };
-use nve_engine::Viewport;
+use nativeview_engine::Viewport;
 
 // 1. Live multi-window desktop host over a hot-swappable app cdylib:
 let bridge = MinimalDesktopHostBridge::new();

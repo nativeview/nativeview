@@ -1,6 +1,6 @@
 //! `Visual` (dense), `Typography` / `TextContent` (sparse), `Transform`, `Responsive`.
 
-use nve_store::{word_flags, Length, NveTable, Res, Rgba, Str, WordEnum};
+use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 
 use super::resources::{BackgroundFillRes, BoxShadows, ContainerRules, ResponsiveRules};
 
@@ -57,8 +57,8 @@ pub enum Isolation {
 }
 
 /// Paint + compositor inputs every node can have. Dense: read by every paint pass.
-#[derive(NveTable)]
-#[nve_table(name = "nve.visual", storage = "dense", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.visual", storage = "dense", flags = "publish")]
 pub struct Visual {
     #[effect(paint)]
     pub background: Rgba,
@@ -195,9 +195,9 @@ word_flags! {
 }
 
 /// Inherited text styling. Hidden word 0 tracks per-field explicit overrides via
-/// `#[nve_table(inherited)]`; unset fields inherit branchlessly through `ResolvedRow<Typography>`.
-#[derive(NveTable)]
-#[nve_table(name = "nve.typography", storage = "sparse", flags = "publish", inherited)]
+/// `#[nv_table(inherited)]`; unset fields inherit branchlessly through `ResolvedRow<Typography>`.
+#[derive(NvTable)]
+#[nv_table(name = "nv.typography", storage = "sparse", flags = "publish", inherited)]
 pub struct Typography {
     #[effect(paint)]
     #[default(Rgba::BLACK)]
@@ -241,23 +241,23 @@ pub struct Typography {
 }
 
 const _: () = {
-    assert!(<Typography as nve_store::NveTable>::DESC.words() == 10);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 10);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]
 /// rows up the ancestor chain using `InheritedTable` explicit-field bits (0-alloc).
 #[inline]
 pub fn resolve_inherited_font_explicit(
-    store: &nve_store::NodeStore,
-    id: nve_store::NodeId,
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
 ) -> (Option<f32>, Option<u16>) {
-    use nve_store::NveTable;
+    use nativeview_store::NvTable;
     let size_bit = Typography::FONT_SIZE.explicit_mask();
     let weight_bit = Typography::FONT_WEIGHT.explicit_mask();
     let mut font_size = None;
     let mut font_weight = None;
     let mut cur = Some(id);
-    for _ in 0..nve_store::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
         let Some(n) = cur else { break };
         if let Some(words) = store.words(n, Typography::slot()) {
             let explicit = words.first().copied().unwrap_or(0);
@@ -290,8 +290,8 @@ pub fn resolve_inherited_font_explicit(
 /// `(default_font_size, default_font_weight)` when neither `id` nor any ancestor sets them.
 #[inline]
 pub fn resolve_inherited_font(
-    store: &nve_store::NodeStore,
-    id: nve_store::NodeId,
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
     default_font_size: f32,
     default_font_weight: u16,
 ) -> (f32, u16) {
@@ -307,8 +307,8 @@ pub fn resolve_inherited_font(
 /// `default_font_size` (e.g. `14.0`).
 #[inline]
 pub fn resolve_inherited_font_or_override(
-    store: &nve_store::NodeStore,
-    id: nve_store::NodeId,
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
     resolved_size: f32,
     default_font_size: f32,
 ) -> f32 {
@@ -323,9 +323,9 @@ pub fn resolve_inherited_font_or_override(
 
 /// Text run content. Presence makes a node a text leaf (DOM inline text, `UILabel`, measured
 /// leaf in layout).
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.text",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.text",
     storage = "sparse",
     flags = "publish | inline_context | inherits_typography",
     priority = 10
@@ -336,8 +336,8 @@ pub struct TextContent {
 }
 
 /// 2D affine transform (compositor-only).
-#[derive(NveTable)]
-#[nve_table(name = "nve.transform", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.transform", storage = "sparse", flags = "publish")]
 pub struct Transform {
     #[effect(composite)]
     pub translate_x: f32,
@@ -361,8 +361,8 @@ pub struct Transform {
 }
 
 /// `@media` visibility gate and responsive `@media` / `@container` rule patches.
-#[derive(NveTable)]
-#[nve_table(name = "nve.responsive", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.responsive", storage = "sparse", flags = "publish")]
 pub struct Responsive {
     /// `MediaQuery` bytes 0..4 (`min_width_px | max_width_px << 16`); `0` = unconstrained.
     #[effect(layout, paint)]

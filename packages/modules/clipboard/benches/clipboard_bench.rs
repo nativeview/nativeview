@@ -1,6 +1,6 @@
 //! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
 //! (`DirectClipboardClient`), and fenced Zero-Waste Wire (`WireClipboardClient` +
-//! `dispatch_clipboard_wire`) for `nve-clipboard`.
+//! `dispatch_clipboard_wire`) for `nativeview-clipboard`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -12,14 +12,14 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_clipboard::spec::wire::{dispatch_clipboard_wire, WireClipboardClient};
-    use nve_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
-    use nve_clipboard::{
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_clipboard::spec::wire::{dispatch_clipboard_wire, WireClipboardClient};
+    use nativeview_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
+    use nativeview_clipboard::{
         box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient,
     };
-    use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
     #[derive(Default)]
     struct BenchClipboard {
@@ -55,17 +55,17 @@ mod native {
     struct GenAdapter(Arc<BenchClipboard>);
 
     impl GeneratedClipboardBackend for GenAdapter {
-        fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-            self.0.read_text().map_err(NveModStatus::from)
+        fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+            self.0.read_text().map_err(NvModStatus::from)
         }
-        fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
-            self.0.write_text(text).map_err(NveModStatus::from)
+        fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+            self.0.write_text(text).map_err(NvModStatus::from)
         }
-        fn has_text(&self) -> Result<bool, NveModStatus> {
-            self.0.has_text().map_err(NveModStatus::from)
+        fn has_text(&self) -> Result<bool, NvModStatus> {
+            self.0.has_text().map_err(NvModStatus::from)
         }
-        fn clear(&self) -> Result<(), NveModStatus> {
-            self.0.clear().map_err(NveModStatus::from)
+        fn clear(&self) -> Result<(), NvModStatus> {
+            self.0.clear().map_err(NvModStatus::from)
         }
     }
 

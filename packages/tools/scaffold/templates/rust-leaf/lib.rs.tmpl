@@ -1,16 +1,16 @@
-//! {{Leaf}} leaf of `nve-{{cap}}`: renders the `nve.{{snake}}` table through [`{{system}}`].
+//! {{Leaf}} leaf of `nativeview-{{cap}}`: renders the `nv.{{snake}}` table through [`{{system}}`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 {{#leaf_skia}}
-use nve_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 {{/leaf_skia}}
 {{^leaf_skia}}
-use nve_backend_web::{WebTableRegistry, WebTableSystem};
-use nve_store::{NveTable, TableSlot};
+use nativeview_backend_web::{WebTableRegistry, WebTableSystem};
+use nativeview_store::{NvTable, TableSlot};
 {{/leaf_skia}}
-use nve_{{snake}}::{{pascal}};
+use nativeview_{{snake}}::{{pascal}};
 
 /// [`{{system}}`] of the [`{{pascal}}`] table.
 #[derive(Debug, Default, Clone, Copy)]

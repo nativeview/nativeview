@@ -1,32 +1,32 @@
-/// Opt-in [NveTablePainter] for `nve.chart` ([ChartTable]) decoding `nve.res.chart_spec` and
-/// `nve.res.chart_palette` resources (with bounded LRU caching keyed by resource id + version)
-/// and painting them via [NveChartPainter].
+/// Opt-in [NvTablePainter] for `nv.chart` ([ChartTable]) decoding `nv.res.chart_spec` and
+/// `nv.res.chart_palette` resources (with bounded LRU caching keyed by resource id + version)
+/// and painting them via [NvChartPainter].
 library;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/rendering.dart';
-import 'package:nve_charts_dart/nve_charts_dart.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'chart_painter.dart';
 
 typedef _ChartCacheKey = (int specId, int specVer, int palId, int palVer);
-typedef _ChartCacheEntry = (NveChartSpecData? spec, NveChartPalette palette);
+typedef _ChartCacheEntry = (NvChartSpecData? spec, NvChartPalette palette);
 
-/// `nve.chart` (`packages/modules/charts`): reads `spec: Res<ChartSpec>` and optional
+/// `nv.chart` (`packages/modules/charts`): reads `spec: Res<ChartSpec>` and optional
 /// `palette: Res<ChartPalette>` using generated [ChartTable] specs and renders through
-/// [NveChartPainter]. Decoded `(spec, palette)` pairs are LRU-cached by
+/// [NvChartPainter]. Decoded `(spec, palette)` pairs are LRU-cached by
 /// `(specId, specVersion, paletteId, paletteVersion)` so warm frames do zero XXH64/decode work.
-final class NveChartTablePainter extends NveTablePainter {
-  NveChartTablePainter([NveChartPainter? painter, this.maxCacheEntries = 64])
+final class NvChartTablePainter extends NvTablePainter {
+  NvChartTablePainter([NvChartPainter? painter, this.maxCacheEntries = 64])
       : assert(maxCacheEntries > 0, 'maxCacheEntries must be positive'),
-        _painter = painter ?? NveChartPainter();
+        _painter = painter ?? NvChartPainter();
 
-  final NveChartPainter _painter;
+  final NvChartPainter _painter;
   final int maxCacheEntries;
   final Map<_ChartCacheKey, _ChartCacheEntry> _cache = <_ChartCacheKey, _ChartCacheEntry>{};
   final Expando<ResourceVersions> _versionsByResources =
-      Expando<ResourceVersions>('NveChartTablePainter.versions');
+      Expando<ResourceVersions>('NvChartTablePainter.versions');
   int _decodeCount = 0;
 
   @visibleForTesting
@@ -38,7 +38,7 @@ final class NveChartTablePainter extends NveTablePainter {
   @override
   Key64 get tableKey => ChartTable.key;
 
-  ResourceVersions _versionsFor(NveSceneResources resources) =>
+  ResourceVersions _versionsFor(NvSceneResources resources) =>
       _versionsByResources[resources] ??= ResourceVersions();
 
   void _evictVersion(int retiredVersion) {
@@ -46,7 +46,7 @@ final class NveChartTablePainter extends NveTablePainter {
   }
 
   @override
-  void onFrame(NveSceneTree tree, NveSceneResources? resources) {
+  void onFrame(NvSceneTree tree, NvSceneResources? resources) {
     if (resources == null) return;
     final s = tree.s;
     _versionsFor(resources).observe(
@@ -58,7 +58,7 @@ final class NveChartTablePainter extends NveTablePainter {
   }
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final resources = ctx.resources;
     if (resources == null) {
       return;
@@ -81,11 +81,11 @@ final class NveChartTablePainter extends NveTablePainter {
     } else {
       _decodeCount++;
       final specBytes = resources.payload(specId, expectedKind: ChartTable.specResourceKind);
-      final spec = (specBytes != null && specBytes.isNotEmpty) ? NveChartSpecData.decode(specBytes) : null;
+      final spec = (specBytes != null && specBytes.isNotEmpty) ? NvChartSpecData.decode(specBytes) : null;
       final palBytes =
           palId == 0 ? null : resources.payload(palId, expectedKind: ChartTable.paletteResourceKind);
-      final palette = (palBytes != null ? NveChartPalette.decode(palBytes) : null) ??
-          NveChartPalette.defaultDark;
+      final palette = (palBytes != null ? NvChartPalette.decode(palBytes) : null) ??
+          NvChartPalette.defaultDark;
       entry = (spec, palette);
       if (_cache.length >= maxCacheEntries) {
         _cache.remove(_cache.keys.first);
@@ -97,7 +97,7 @@ final class NveChartTablePainter extends NveTablePainter {
     if (spec == null) {
       return;
     }
-    final NveChartSelection? selected;
+    final NvChartSelection? selected;
     if (ChartTable.selectedGroup.fits(table.words) && ChartTable.selectedItem.fits(table.words)) {
       final selGroup = table.optU32(row, ChartTable.selectedGroup);
       final selItem = table.optU32(row, ChartTable.selectedItem);
@@ -105,7 +105,7 @@ final class NveChartTablePainter extends NveTablePainter {
               selItem != null &&
               selGroup <= 0xFFFF &&
               selItem <= 0xFFFF)
-          ? NveChartSelection(selGroup, selItem)
+          ? NvChartSelection(selGroup, selItem)
           : null;
     } else {
       selected = null;

@@ -6,7 +6,7 @@
  *   browser's native `@container` evaluation.
  * - Zero JS re-render: a `MutationObserver` over the pane subtree records no attribute, class, or
  *   child mutations while the container crosses both breakpoints.
- * - Cascade: the container rules live in `@layer nve-cq` (declared after `nve-m`).
+ * - Cascade: the container rules live in `@layer nv-cq` (declared after `nv-m`).
  * - Nested containers: a height query inside an `inline-size` container (itself inside a `size`
  *   container) answers from the outer `size` container, at its exact edge.
  * - A `display: contents` node drops its `@container` `display` rule (it stays `contents`).
@@ -28,7 +28,7 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
       pane.scrollIntoView({ block: 'center' });
       const layered = [...document.adoptedStyleSheets, ...document.styleSheets]
         .flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } })
-        .some((r) => r.cssText.startsWith('@layer nve-cq') && r.cssText.includes('@container (') && r.cssText.includes(' width'));
+        .some((r) => r.cssText.startsWith('@layer nv-cq') && r.cssText.includes('@container (') && r.cssText.includes(' width'));
       const read = () => ({
         containerType: getComputedStyle(pane).containerType,
         rowDir: getComputedStyle(row).flexDirection,
@@ -96,7 +96,7 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
   const fail = (msg) => {
     throw new Error(`@container E2E: ${msg}: ${JSON.stringify(result)}`);
   };
-  if (!result.layered) fail("no `@layer nve-cq{@container ...}` rule in the live stylesheets");
+  if (!result.layered) fail("no `@layer nv-cq{@container ...}` rule in the live stylesheets");
   if (s[0].containerType !== "inline-size") fail("pane must compute container-type: inline-size");
   if (s[0].rowDir !== "row" || s[2].rowDir !== "row") fail("ScaledRow must stay a row in a 400px container");
   if (s[1].rowDir !== "column") fail("ScaledRow must stack in a 260px container");

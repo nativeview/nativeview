@@ -3,8 +3,8 @@
 //! Verifies that checked-in standard component packs (`packages/packs/standard-{swift,android,
 //! flutter}`) stay strictly consistent between their manifests (`Package.swift`,
 //! `settings.gradle.kts` + `build.gradle.kts`, `pubspec.yaml`), on-disk module leaf paths, and
-//! component registration / export entrypoints (`NveStandardComponents.swift`,
-//! `NveStandardAndroidComponents.kt`, `nve_standard_flutter.dart` + `standard_painters.dart`),
+//! component registration / export entrypoints (`NvStandardComponents.swift`,
+//! `NvStandardAndroidComponents.kt`, `nativeview_standard_flutter.dart` + `standard_painters.dart`),
 //! and that no unguarded pack directory exists under `packages/packs/`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,15 +20,15 @@ pub const GUARDED_PACK_DIRS: &[&str] = &["standard-swift", "standard-android", "
 
 const SWIFT_PKG: &str = "packages/packs/standard-swift/Package.swift";
 const SWIFT_REG: &str =
-    "packages/packs/standard-swift/Sources/NveStandardSwift/NveStandardComponents.swift";
+    "packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift";
 
 const ANDROID_BUILD: &str = "packages/packs/standard-android/build.gradle.kts";
 const ANDROID_SETTINGS: &str = "packages/packs/standard-android/settings.gradle.kts";
 const ANDROID_REG: &str =
-    "packages/packs/standard-android/src/main/kotlin/dev/nve/compose/NveStandardAndroidComponents.kt";
+    "packages/packs/standard-android/src/main/kotlin/io/github/nativeview/compose/NvStandardAndroidComponents.kt";
 
 const FLUTTER_PUBSPEC: &str = "packages/packs/standard-flutter/pubspec.yaml";
-const FLUTTER_LIB: &str = "packages/packs/standard-flutter/lib/nve_standard_flutter.dart";
+const FLUTTER_LIB: &str = "packages/packs/standard-flutter/lib/nativeview_standard_flutter.dart";
 const FLUTTER_PAINTERS: &str = "packages/packs/standard-flutter/lib/src/standard_painters.dart";
 
 fn push_sync(out: &mut Vec<Violation>, path: &str, snippet: &str, msg: impl Into<String>) {
@@ -133,7 +133,7 @@ fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
     None
 }
 
-/// Validates `packages/packs/standard-swift` (`Package.swift` <-> `NveStandardComponents.swift`).
+/// Validates `packages/packs/standard-swift` (`Package.swift` <-> `NvStandardComponents.swift`).
 pub fn validate_swift_pack(
     package_swift: &str,
     reg_swift: &str,
@@ -195,7 +195,7 @@ pub fn validate_swift_pack(
                 push_sync(out, SWIFT_PKG, &prod, format!("sharedTargetDeps product `{prod}` references undeclared package `{pkg}`"));
             }
             shared_dep_pkgs.insert(pkg.clone());
-            if prod.starts_with("Nve") && prod.ends_with("SwiftUI") && pkg != "swiftui" {
+            if prod.starts_with("NativeView") && prod.ends_with("SwiftUI") && pkg != "swiftui" {
                 swiftui_products.insert(prod, pkg);
             }
         }
@@ -227,16 +227,16 @@ pub fn validate_swift_pack(
 
     static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
     let import_re =
-        IMPORT_RE.get_or_init(|| Regex::new(r"(?m)^\s*import\s+(Nve\w+SwiftUI)\b").expect("re"));
+        IMPORT_RE.get_or_init(|| Regex::new(r"(?m)^\s*import\s+(NativeView\w+SwiftUI)\b").expect("re"));
     let imported_swiftui: BTreeSet<String> = import_re
         .captures_iter(&reg_code)
         .map(|c| c[1].to_string())
-        .filter(|n| n != "NveSwiftUI")
+        .filter(|n| n != "NativeViewSwiftUI")
         .collect();
 
     static COMP_RE: OnceLock<Regex> = OnceLock::new();
     let comp_re = COMP_RE
-        .get_or_init(|| Regex::new(r"\bNve([A-Za-z0-9]+?)(?:Paint|Overlay)Component\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)(?:Paint|Overlay)Component\(").expect("re"));
     let registered_stems: BTreeSet<String> = comp_re
         .captures_iter(&reg_code)
         .map(|c| normalize_stem(&c[1]))
@@ -244,21 +244,21 @@ pub fn validate_swift_pack(
 
     for prod in swiftui_products.keys() {
         if !imported_swiftui.contains(prod) {
-            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not imported in NveStandardComponents.swift"));
+            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not imported in NvStandardComponents.swift"));
         }
-        let stem = prod.strip_prefix("Nve").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(prod);
+        let stem = prod.strip_prefix("NativeView").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(prod);
         if !registered_stems.contains(&normalize_stem(stem)) {
-            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not registered in NveStandardComponents.register(on:)"));
+            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not registered in NvStandardComponents.register(on:)"));
         }
     }
     for imp in &imported_swiftui {
         if !swiftui_products.contains_key(imp) {
-            push_sync(out, SWIFT_REG, imp, format!("Imported `{imp}` in NveStandardComponents.swift is missing from Package.swift sharedTargetDeps"));
+            push_sync(out, SWIFT_REG, imp, format!("Imported `{imp}` in NvStandardComponents.swift is missing from Package.swift sharedTargetDeps"));
         }
     }
     let declared_stems: BTreeSet<String> = swiftui_products
         .keys()
-        .map(|p| normalize_stem(p.strip_prefix("Nve").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(p)))
+        .map(|p| normalize_stem(p.strip_prefix("NativeView").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(p)))
         .collect();
     for stem in &registered_stems {
         if !declared_stems.contains(stem) {
@@ -268,7 +268,7 @@ pub fn validate_swift_pack(
 }
 
 /// Validates `packages/packs/standard-android` (`settings.gradle.kts` + `build.gradle.kts` <->
-/// `NveStandardAndroidComponents.kt`).
+/// `NvStandardAndroidComponents.kt`).
 pub fn validate_android_pack(
     build_gradle: &str,
     settings_gradle: &str,
@@ -301,17 +301,17 @@ pub fn validate_android_pack(
     require_non_empty(included_modules.is_empty(), ANDROID_SETTINGS, "included_modules", out);
 
     static API_RE: OnceLock<Regex> = OnceLock::new();
-    let api_re = API_RE.get_or_init(|| Regex::new(r#"api\("dev\.nve:([^"]+)"\)"#).expect("api re"));
+    let api_re = API_RE.get_or_init(|| Regex::new(r#"api\("io\.github\.nativeview:([^"]+)"\)"#).expect("api re"));
     let api_modules: BTreeSet<String> = api_re
         .captures_iter(&build_code)
         .map(|c| c[1].to_string())
-        .filter(|art| !matches!(art.as_str(), "nve-host-java" | "nve-backend-android" | "nve-backend-compose"))
+        .filter(|art| !matches!(art.as_str(), "nativeview-host-java" | "nativeview-backend-android" | "nativeview-backend-compose"))
         .collect();
     require_non_empty(api_modules.is_empty(), ANDROID_BUILD, "api_modules", out);
 
     for art in &api_modules {
         if !included_modules.contains_key(art) {
-            push_sync(out, ANDROID_BUILD, art, format!("Declared `api(\"dev.nve:{art}\")` missing matching `includeBuild` in settings.gradle.kts"));
+            push_sync(out, ANDROID_BUILD, art, format!("Declared `api(\"io.github.nativeview:{art}\")` missing matching `includeBuild` in settings.gradle.kts"));
         }
     }
     for art in included_modules.keys() {
@@ -322,12 +322,12 @@ pub fn validate_android_pack(
 
     let compose_caps: BTreeSet<String> = api_modules
         .iter()
-        .filter_map(|a| a.strip_prefix("nve-").and_then(|s| s.strip_suffix("-compose")))
+        .filter_map(|a| a.strip_prefix("nativeview-").and_then(|s| s.strip_suffix("-compose")))
         .map(str::to_string)
         .collect();
     let android_caps: BTreeSet<String> = api_modules
         .iter()
-        .filter_map(|a| a.strip_prefix("nve-").and_then(|s| s.strip_suffix("-android")))
+        .filter_map(|a| a.strip_prefix("nativeview-").and_then(|s| s.strip_suffix("-android")))
         .map(str::to_string)
         .collect();
     require_non_empty(compose_caps.is_empty(), ANDROID_BUILD, "compose_caps", out);
@@ -335,17 +335,17 @@ pub fn validate_android_pack(
 
     for cap in &compose_caps {
         if !android_caps.contains(cap) {
-            let android_art = format!("nve-{cap}-android");
-            push_sync(out, ANDROID_BUILD, &android_art, format!("Compose component `nve-{cap}-compose` is missing paired `{android_art}` in build.gradle.kts"));
+            let android_art = format!("nativeview-{cap}-android");
+            push_sync(out, ANDROID_BUILD, &android_art, format!("Compose component `nativeview-{cap}-compose` is missing paired `{android_art}` in build.gradle.kts"));
         }
     }
 
     static COMPOSE_COMP_RE: OnceLock<Regex> = OnceLock::new();
     static ANDROID_COMP_RE: OnceLock<Regex> = OnceLock::new();
     let compose_re = COMPOSE_COMP_RE
-        .get_or_init(|| Regex::new(r"\bNve([A-Za-z0-9]+)ComposeComponent\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+)ComposeComponent\(").expect("re"));
     let android_re = ANDROID_COMP_RE
-        .get_or_init(|| Regex::new(r"\bNve([A-Za-z0-9]+)AndroidComponent\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+)AndroidComponent\(").expect("re"));
 
     let reg_compose: BTreeSet<String> =
         compose_re.captures_iter(&reg_code).map(|c| normalize_stem(&c[1])).collect();
@@ -357,25 +357,25 @@ pub fn validate_android_pack(
     for cap in &compose_caps {
         let stem = normalize_stem(cap);
         if !reg_compose.contains(&stem) {
-            push_sync(out, ANDROID_REG, cap, format!("Declared `nve-{cap}-compose` is not registered in NveStandardAndroidComponents.composeRegistry()"));
+            push_sync(out, ANDROID_REG, cap, format!("Declared `nativeview-{cap}-compose` is not registered in NvStandardAndroidComponents.composeRegistry()"));
         }
         if !reg_android.contains(&stem) {
-            push_sync(out, ANDROID_REG, cap, format!("Declared `nve-{cap}-android` is not registered in NveStandardAndroidComponents.androidRegistry()"));
+            push_sync(out, ANDROID_REG, cap, format!("Declared `nativeview-{cap}-android` is not registered in NvStandardAndroidComponents.androidRegistry()"));
         }
     }
     for stem in &reg_compose {
         if !declared_compose_stems.contains(stem) {
-            push_sync(out, ANDROID_REG, stem, format!("Registered Compose component `{stem}` has no `nve-*-compose` dependency in build.gradle.kts"));
+            push_sync(out, ANDROID_REG, stem, format!("Registered Compose component `{stem}` has no `nativeview-*-compose` dependency in build.gradle.kts"));
         }
     }
     for stem in &reg_android {
         if !declared_android_stems.contains(stem) {
-            push_sync(out, ANDROID_REG, stem, format!("Registered Android component `{stem}` has no matching `nve-*-android` dependency in build.gradle.kts"));
+            push_sync(out, ANDROID_REG, stem, format!("Registered Android component `{stem}` has no matching `nativeview-*-android` dependency in build.gradle.kts"));
         }
     }
 }
 
-/// Validates `packages/packs/standard-flutter` (`pubspec.yaml` <-> `nve_standard_flutter.dart` +
+/// Validates `packages/packs/standard-flutter` (`pubspec.yaml` <-> `nativeview_standard_flutter.dart` +
 /// `standard_painters.dart`).
 pub fn validate_flutter_pack(
     pubspec: &str,
@@ -427,40 +427,40 @@ pub fn validate_flutter_pack(
 
     static EXPORT_RE: OnceLock<Regex> = OnceLock::new();
     let export_re = EXPORT_RE
-        .get_or_init(|| Regex::new(r#"export\s+['"]package:(nve_[a-z0-9_]+)/"#).expect("re"));
+        .get_or_init(|| Regex::new(r#"export\s+['"]package:(nativeview_[a-z0-9_]+)/"#).expect("re"));
     let exported: BTreeSet<String> = export_re
         .captures_iter(&lib_code)
         .map(|c| c[1].to_string())
-        .filter(|p| p != "nve_flutter" && p != "nve_host")
+        .filter(|p| p != "nativeview_flutter" && p != "nativeview_host")
         .collect();
 
     for pkg in deps.keys() {
         if !exported.contains(pkg) {
-            push_sync(out, FLUTTER_LIB, pkg, format!("Declared pubspec.yaml module `{pkg}` is not re-exported by nve_standard_flutter.dart"));
+            push_sync(out, FLUTTER_LIB, pkg, format!("Declared pubspec.yaml module `{pkg}` is not re-exported by nativeview_standard_flutter.dart"));
         }
     }
     for pkg in &exported {
         if !deps.contains_key(pkg) {
-            push_sync(out, FLUTTER_LIB, pkg, format!("Re-exported `{pkg}` in nve_standard_flutter.dart is missing from pubspec.yaml dependencies"));
+            push_sync(out, FLUTTER_LIB, pkg, format!("Re-exported `{pkg}` in nativeview_standard_flutter.dart is missing from pubspec.yaml dependencies"));
         }
     }
 
     static FLUTTER_IMP_RE: OnceLock<Regex> = OnceLock::new();
     let imp_re = FLUTTER_IMP_RE
-        .get_or_init(|| Regex::new(r#"import\s+['"]package:(nve_[a-z0-9_]+_flutter)/"#).expect("re"));
+        .get_or_init(|| Regex::new(r#"import\s+['"]package:(nativeview_[a-z0-9_]+_flutter)/"#).expect("re"));
     let imported_painters: BTreeSet<String> = imp_re
         .captures_iter(&painters_code)
         .map(|c| c[1].to_string())
-        .filter(|p| p != "nve_flutter")
+        .filter(|p| p != "nativeview_flutter")
         .collect();
 
     static PAINTER_REG_RE: OnceLock<Regex> = OnceLock::new();
     static OVERLAY_REG_RE: OnceLock<Regex> = OnceLock::new();
     let painter_re = PAINTER_REG_RE.get_or_init(|| {
-        Regex::new(r"\bNve([A-Za-z0-9]+?)(?:TablePainter|TableLayerPainter)\(").expect("re")
+        Regex::new(r"\bNv([A-Za-z0-9]+?)(?:TablePainter|TableLayerPainter)\(").expect("re")
     });
     let overlay_re = OVERLAY_REG_RE
-        .get_or_init(|| Regex::new(r"\bNve([A-Za-z0-9]+?)FlutterOverlay\(").expect("re"));
+        .get_or_init(|| Regex::new(r"\bNv([A-Za-z0-9]+?)FlutterOverlay\(").expect("re"));
     let registered_painters: BTreeSet<String> =
         painter_re.captures_iter(&painters_code).map(|c| normalize_stem(&c[1])).collect();
     let registered_overlays: BTreeSet<String> =
@@ -475,7 +475,7 @@ pub fn validate_flutter_pack(
         if !imported_painters.contains(*pkg) {
             push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not imported in standard_painters.dart"));
         }
-        let stem = normalize_stem(pkg.strip_prefix("nve_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(pkg));
+        let stem = normalize_stem(pkg.strip_prefix("nativeview_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(pkg));
         if !registered_painters.contains(&stem) {
             push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not registered as a TablePainter/TableLayerPainter in standard_painters.dart"));
         }
@@ -496,16 +496,16 @@ pub fn validate_flutter_pack(
     }
     let declared_stems: BTreeSet<String> = component_pkgs
         .iter()
-        .map(|p| normalize_stem(p.strip_prefix("nve_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(p)))
+        .map(|p| normalize_stem(p.strip_prefix("nativeview_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(p)))
         .collect();
     for stem in &registered_painters {
         if !declared_stems.contains(stem) {
-            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter painter stem `{stem}` has no `nve_*_flutter` dependency in pubspec.yaml"));
+            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter painter stem `{stem}` has no `nativeview_*_flutter` dependency in pubspec.yaml"));
         }
     }
     for stem in &registered_overlays {
         if !declared_stems.contains(stem) {
-            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter overlay stem `{stem}` has no `nve_*_flutter` dependency in pubspec.yaml"));
+            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter overlay stem `{stem}` has no `nativeview_*_flutter` dependency in pubspec.yaml"));
         }
     }
 }

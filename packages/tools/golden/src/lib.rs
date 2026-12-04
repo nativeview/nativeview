@@ -5,7 +5,7 @@
 //! - [`diff_rgba`]: strict L∞ or perceptual YIQ ΔE + 3×3 anti-aliasing detector with
 //!   [`MaskRegion`] exclusion and **0 heap allocations** on the comparison path.
 //! - [`assert_golden!`] / [`check_golden_file`]: compare a render with a checked-in reference PNG
-//!   (`<crate>/tests/goldens/*.png`), blessed via `NVE_UPDATE_GOLDENS=1` (refused under `CI`).
+//!   (`<crate>/tests/goldens/*.png`), blessed via `NV_UPDATE_GOLDENS=1` (refused under `CI`).
 //! - [`GoldenArtifactDir`]: out-of-tree failure artifact writer
 //!   (`[INV:golden-artifacts-out-of-tree]`) that refuses tracked source paths and writes
 //!   `.expected.png` / `.actual.png` / `.diff.png` only on failure.

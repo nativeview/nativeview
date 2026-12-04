@@ -1,9 +1,9 @@
 //! `wasm32` 120 Hz compositor-only CSSOM fast lane (`apply_compositor_properties_live`) and
 //! exact controlled scroll sync (`sync_requested_scroll`).
 
-use nve_abi::ScrollEvent;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{is_translucent_opacity, Isolation, Scroll, Transform, Visual};
+use nativeview_abi::ScrollEvent;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{is_translucent_opacity, Isolation, Scroll, Transform, Visual};
 use wasm_bindgen::JsCast;
 
 use crate::WebBackend;

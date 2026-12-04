@@ -1,6 +1,6 @@
-# Native View Engine (`nve`)
+# Native View Engine (`nv`)
 
-**Native View Engine (`nve`)** is a native-speed, multi-backend cross-platform UI engine written in Rust and C++20. Write declarative UI once in Rust (Dioxus 0.7 `rsx!` + fine-grained signals, or any custom frontend) and drive **real platform-native views**, **GPU/Skia canvases**, and **Web WASM + Semantic HTML5 SSR** from one zero-copy binary ABI — with sub-second agentic hot reload and zero JS VM overhead.
+**Native View Engine (`nv`)** is a native-speed, multi-backend cross-platform UI engine written in Rust and C++20. Write declarative UI once in Rust (Dioxus 0.7 `rsx!` + fine-grained signals, or any custom frontend) and drive **real platform-native views**, **GPU/Skia canvases**, and **Web WASM + Semantic HTML5 SSR** from one zero-copy binary ABI — with sub-second agentic hot reload and zero JS VM overhead.
 
 [Documentation](https://nativeview.github.io/nativeview/docs) · [Live Progress](https://nativeview.github.io/nativeview/progress) · [Live Benchmarks](https://nativeview.github.io/nativeview/benchmarks) · [Examples](https://nativeview.github.io/nativeview/examples) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/BACKLOG.md)
 
@@ -26,7 +26,7 @@
 
 ## Live Benchmarks & Performance
 
-Real measured medians from [`benchmarks/baseline.json`](benchmarks/baseline.json) (`cargo nve bench` on Apple M1 Ultra + C++20 `nve_host_cxx_bench --json`) and deterministic `NVE2` wire sizes in [`benchmarks/history.jsonl`](benchmarks/history.jsonl):
+Real measured medians from [`benchmarks/baseline.json`](benchmarks/baseline.json) (`cargo nv bench` on Apple M1 Ultra + C++20 `nv_host_cxx_bench --json`) and deterministic `NV02` wire sizes in [`benchmarks/history.jsonl`](benchmarks/history.jsonl):
 
 <a href="https://nativeview.github.io/nativeview/benchmarks">
   <picture>
@@ -66,27 +66,27 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | [`accessibility`](packages/modules/accessibility) | L2 | Bridge | — | — | — | — | ◐ | — | — | — | — |
-| [`blur`](packages/modules/blur) | L1 | `NveTable` | ✓ | — | ✓ | — | ◐ | — | — | — | ◐ |
-| [`canvas`](packages/modules/canvas) | L1 | `NveTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`charts`](packages/modules/charts) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
-| [`date-text`](packages/modules/date-text) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`gauge`](packages/modules/gauge) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`inspector`](packages/modules/inspector) | L2 | `NveTable` | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`blur`](packages/modules/blur) | L1 | `NvTable` | ✓ | — | ✓ | — | ◐ | — | — | — | ◐ |
+| [`canvas`](packages/modules/canvas) | L1 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`charts`](packages/modules/charts) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
+| [`date-text`](packages/modules/date-text) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`gauge`](packages/modules/gauge) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`inspector`](packages/modules/inspector) | L2 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
 | [`layout-yoga`](packages/modules/layout-yoga) | L1 | Layout C++ | — | — | — | — | — | — | — | — | — |
-| [`motion`](packages/modules/motion) | L1 | `NveTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`progress`](packages/modules/progress) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
-| [`svg`](packages/modules/svg) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
-| [`toggle`](packages/modules/toggle) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`motion`](packages/modules/motion) | L1 | `NvTable` | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`progress`](packages/modules/progress) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
+| [`svg`](packages/modules/svg) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
+| [`toggle`](packages/modules/toggle) | L2 | `NvTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`widgets`](packages/modules/widgets) | L2 | Direct `0x001D` | ✓ | — | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### Web & Interop Extensions (4 Modules)
 
 | Module | Lvl | ABI / FFI | Web | Skia | Apple | Android | Win | Linux | GTK | Qt | Dart/Flut |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [`island`](packages/modules/island) | L2 | `NveTable` | ✓ | — | — | — | — | — | — | — | — |
+| [`island`](packages/modules/island) | L2 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 | [`nitro-bridge`](packages/modules/nitro-bridge) | L1 | C++ / JNI | — | — | — | ◐ | — | — | — | — | — |
-| [`web-element`](packages/modules/web-element) | L1 | `NveTable` | ✓ | — | — | — | — | — | — | — | — |
-| [`web-html`](packages/modules/web-html) | L1 | `NveTable` | ✓ | — | — | — | — | — | — | — | — |
+| [`web-element`](packages/modules/web-element) | L1 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
+| [`web-html`](packages/modules/web-html) | L1 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 
 <details>
 <summary><strong>What's Missing / Next Up</strong> (honest gaps from <code>docs/progress.json</code> &amp; <code>docs/BACKLOG.md</code>)</summary>
@@ -105,10 +105,10 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 ## Architecture at a Glance
 
 ```text
-Rust App (Dioxus 0.7 rsx! via nve-dioxus, or any NveApp frontend)
-  │  Single-source #[derive(NveAbi)] & #[nve_hybrid_spec] (ABI v14)
-  │  nve_get_interface(1..=6): Surface | Layout | Component | Dev | Host | DirectHost (6)
-  │  Bit-packed NodeStore tables → NVE2 wire slabs → single zero-copy NveSceneView
+Rust App (Dioxus 0.7 rsx! via nativeview-dioxus, or any NvApp frontend)
+  │  Single-source #[derive(NvAbi)] & #[nativeview_hybrid_spec] (ABI v14)
+  │  nv_get_interface(1..=6): Surface | Layout | Component | Dev | Host | DirectHost (6)
+  │  Bit-packed NodeStore tables → NV02 wire slabs → single zero-copy NvSceneView
   ▼
 packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{cxx,swift,java,dart,ts,android})
   ├──► 12 Platform Hosts (hosts/*)
@@ -120,9 +120,9 @@ packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{c
   │     Camera (0x0019), OS Widgets (0x001D), App-Scene (0x001A), Desktop Menu (0x0017),
   │     Charts (Web+Skia SVG), SVG, Gauge, Progress, Motion, TV Spatial Nav, ...
   └──► Fullstack, Sync & Tooling (packages/framework/*, packages/tools/*)
-        nve-ui (OKLCH 4-polarity Theme), nve-router, nve-i18n, nve-mdx, nve-docs,
-        nve-rpc / nve-rpc-wire / nve-ssr / nve-query / nve-sync (QUIC/WT/WSS CRDT + SDUI),
-        nve-codegen (6 languages), nve-cli (nve dev wait, nve progress, nve bench, nve new)
+        nativeview-ui (OKLCH 4-polarity Theme), nativeview-router, nativeview-i18n, nativeview-mdx, nativeview-docs,
+        nativeview-rpc / nativeview-rpc-wire / nativeview-ssr / nativeview-query / nativeview-sync (QUIC/WT/WSS CRDT + SDUI),
+        nativeview-codegen (6 languages), nativeview-cli (nv dev wait, nv progress, nv bench, nv new)
 ```
 
 ---
@@ -131,19 +131,19 @@ packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{c
 
 ```bash
 # 1. Verify ABI codegen parity and run the fast cross-platform check suite
-cargo run --locked -p nve-cli -- codegen abi --check
+cargo run --locked -p nativeview-cli -- codegen abi --check
 ./scripts/check-all.sh --quick
 
 # 2. Check honest repo progress or run Criterion + C++20 benchmarks
-cargo run --locked -p nve-cli -- progress status
-cargo bench -p nve-bench
+cargo run --locked -p nativeview-cli -- progress status
+cargo bench -p nativeview-bench
 
 # 3. Iterate on Rust UI with sub-second agentic hot reload (Skia, Web, or iOS Sim)
-cargo nve dev --package nve-studio-workspace --pair --auto-ports --skia
-cargo nve dev wait examples/studio-workspace/src/lib.rs --require-host --json
+cargo nv dev --package nativeview-studio-workspace --pair --auto-ports --skia
+cargo nv dev wait examples/studio-workspace/src/lib.rs --require-host --json
 
 # 4. Build the static SSR docs + live /progress & /benchmarks dashboards locally
-cargo run --locked -p nve-docs-site --bin nve-docs-site -- build --out dist/docs --skip-wasm
+cargo run --locked -p nativeview-docs-site --bin nativeview-docs-site -- build --out dist/docs --skip-wasm
 ```
 
 ---

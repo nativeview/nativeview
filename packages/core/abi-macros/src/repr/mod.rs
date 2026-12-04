@@ -316,13 +316,13 @@ fn emit(e: &ParsedReprEnum) -> String {
 
     let _ = writeln!(
         out,
-        "#[allow(dead_code)]\nimpl {id} {{\n    pub const COUNT: usize = {count};\n    pub const ALL: [Self; {count}] = [{all_items}];\n\n    #[inline(always)]\n    pub const fn as_{r}(self) -> {r} {{\n        self as {r}\n    }}\n\n    #[inline]\n    pub const fn try_from_{r}(__nve_raw: {r}) -> ::core::option::Option<Self> {{\n        match __nve_raw {{\n            {try_arms}_ => ::core::option::Option::None,\n        }}\n    }}"
+        "#[allow(dead_code)]\nimpl {id} {{\n    pub const COUNT: usize = {count};\n    pub const ALL: [Self; {count}] = [{all_items}];\n\n    #[inline(always)]\n    pub const fn as_{r}(self) -> {r} {{\n        self as {r}\n    }}\n\n    #[inline]\n    pub const fn try_from_{r}(__nv_raw: {r}) -> ::core::option::Option<Self> {{\n        match __nv_raw {{\n            {try_arms}_ => ::core::option::Option::None,\n        }}\n    }}"
     );
 
     if let Some(ref fb) = e.fallback {
         let _ = writeln!(
             out,
-            "\n    #[inline]\n    pub const fn from_{r}(__nve_raw: {r}) -> Self {{\n        match Self::try_from_{r}(__nve_raw) {{\n            ::core::option::Option::Some(__nve_v) => __nve_v,\n            ::core::option::Option::None => Self::{fb},\n        }}\n    }}"
+            "\n    #[inline]\n    pub const fn from_{r}(__nv_raw: {r}) -> Self {{\n        match Self::try_from_{r}(__nv_raw) {{\n            ::core::option::Option::Some(__nv_v) => __nv_v,\n            ::core::option::Option::None => Self::{fb},\n        }}\n    }}"
         );
     }
 

@@ -1,18 +1,18 @@
-//! Discovery of the Direct-FFI capability specs `nve codegen abi` renders, and the module-leaf
-//! layout their host bindings (and module-homed `nve_policy!` constants) land in.
+//! Discovery of the Direct-FFI capability specs `nv codegen abi` renders, and the module-leaf
+//! layout their host bindings (and module-homed `nv_policy!` constants) land in.
 //!
-//! Every `packages/modules/<cap>/src/spec.rs` carrying a `#[nve_hybrid_spec]` module is a spec: no
+//! Every `packages/modules/<cap>/src/spec.rs` carrying a `#[nativeview_hybrid_spec]` module is a spec: no
 //! registration list exists (`[INV:direct-ffi-specs-discovered]`). `<cap>` comes from the path,
 //! `<stem>` from `parsed.stem_snake()`, and the Swift target directory from the module root crate's
 //! `packages/modules/<cap>/Cargo.toml`:
 //!
 //! ```toml
-//! [package.metadata.nve]
-//! swift_target = "Nve<Pascal>Apple"
+//! [package.metadata.nativeview]
+//! swift_target = "Nv<Pascal>Apple"
 //! ```
 //!
 //! A spec whose module lacks that key fails discovery with a message naming the file, and two
-//! specs with one stem fail it too: their C/C++ headers would collide under `nve/<stem>/` on the
+//! specs with one stem fail it too: their C/C++ headers would collide under `nv/<stem>/` on the
 //! shared include path.
 
 use std::path::{Path, PathBuf};
@@ -33,11 +33,11 @@ pub struct DirectSpec {
     pub path: PathBuf,
     /// Module directory name (`secure-store`).
     pub cap_dir: String,
-    /// Spec namespace/stem (`secure_store`): the C/C++ include directory under `cxx/include/nve/`.
+    /// Spec namespace/stem (`secure_store`): the C/C++ include directory under `cxx/include/nv/`.
     pub stem: String,
-    /// `[package.metadata.nve] swift_target`: the `apple/Sources/<target>` directory.
+    /// `[package.metadata.nativeview] swift_target`: the `apple/Sources/<target>` directory.
     pub swift_target: String,
-    /// Optional `[package.metadata.nve] java_package` (e.g. `dev.nve.modules.secure_store`).
+    /// Optional `[package.metadata.nativeview] java_package` (e.g. `io.github.nativeview.modules.secure_store`).
     pub java_package: Option<String>,
 }
 
@@ -72,16 +72,16 @@ impl DirectSpec {
 }
 
 /// Discovered leaf layout of any capability module under `packages/modules/<cap>`, whether backed
-/// by a Direct-FFI `src/spec.rs` or a table/policy-only `[package.metadata.nve]` manifest.
+/// by a Direct-FFI `src/spec.rs` or a table/policy-only `[package.metadata.nativeview]` manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleLayout {
     /// Module directory name (`image`, `secure-store`).
     pub cap_dir: String,
     /// C/C++ include stem (`image`, `secure_store`).
     pub stem: String,
-    /// Optional `[package.metadata.nve]` `swift_target` / `swift_tables_target`.
+    /// Optional `[package.metadata.nativeview]` `swift_target` / `swift_tables_target`.
     pub swift_target: Option<String>,
-    /// Optional `[package.metadata.nve]` `java_package` (e.g. `dev.nve.modules.image`).
+    /// Optional `[package.metadata.nativeview]` `java_package` (e.g. `io.github.nativeview.modules.image`).
     pub java_package: Option<String>,
     /// `true` for Direct-FFI modules (`web/ts`), `false` for table/policy-only modules (`ts`).
     pub has_direct_spec: bool,
@@ -89,15 +89,15 @@ pub struct ModuleLayout {
 
 impl ModuleLayout {
     /// `packages/modules/<cap>/<leaf dir>`, failing clearly if `AppleSources` or `JavaGenerated`
-    /// is requested for a module without the required `[package.metadata.nve]` metadata.
+    /// is requested for a module without the required `[package.metadata.nativeview]` metadata.
     pub fn leaf_dir(&self, leaf: ModuleLeaf) -> Result<String, CodegenError> {
         let root = format!("{MODULES_DIR}/{}", self.cap_dir);
         Ok(match leaf {
-            ModuleLeaf::CxxInclude => format!("{root}/cxx/include/nve/{}", self.stem),
+            ModuleLeaf::CxxInclude => format!("{root}/cxx/include/nv/{}", self.stem),
             ModuleLeaf::AppleSources => {
                 let target = self.swift_target.as_deref().ok_or_else(|| {
                     CodegenError::validation(format!(
-                        "module `{}` has no `[package.metadata.nve] swift_target` for Swift output",
+                        "module `{}` has no `[package.metadata.nativeview] swift_target` for Swift output",
                         self.cap_dir
                     ))
                 })?;
@@ -106,13 +106,13 @@ impl ModuleLayout {
             ModuleLeaf::JavaGenerated => {
                 let pkg = self.java_package.as_deref().ok_or_else(|| {
                     CodegenError::validation(format!(
-                        "module `{}` has no `[package.metadata.nve] java_package` for Java output",
+                        "module `{}` has no `[package.metadata.nativeview] java_package` for Java output",
                         self.cap_dir
                     ))
                 })?;
                 format!("{root}/android/src/main/java/{}/generated", pkg.replace('.', "/"))
             }
-            ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/dev/nve/hybrid"),
+            ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/io/github/nativeview/hybrid"),
             ModuleLeaf::Jni => format!("{root}/android/jni"),
             ModuleLeaf::WebTs => {
                 if self.has_direct_spec {
@@ -143,26 +143,26 @@ fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, CodegenError> {
     Ok(out)
 }
 
-/// `[package.metadata.nve]` (`swift_target`, optional `java_package`) of `manifest`.
+/// `[package.metadata.nativeview]` (`swift_target`, optional `java_package`) of `manifest`.
 fn direct_spec_metadata(manifest: &Path, spec_rel: &str) -> Result<(String, Option<String>), CodegenError> {
     let text = std::fs::read_to_string(manifest).map_err(|e| io(manifest, e))?;
     let table: toml::Table = text.parse().map_err(|e| io(manifest, e))?;
-    let nve = table
+    let nv = table
         .get("package")
         .and_then(|p| p.get("metadata"))
-        .and_then(|m| m.get("nve"))
+        .and_then(|m| m.get("nativeview"))
         .and_then(toml::Value::as_table);
-    let target = nve
+    let target = nv
         .and_then(|n| n.get("swift_target"))
         .and_then(toml::Value::as_str)
         .ok_or_else(|| {
             CodegenError::validation(format!(
-                "{spec_rel}: its module manifest {} has no `[package.metadata.nve] swift_target = \"Nve<Pascal>Apple\"`",
+                "{spec_rel}: its module manifest {} has no `[package.metadata.nativeview] swift_target = \"Nv<Pascal>Apple\"`",
                 manifest.display()
             ))
         })?;
     let swift_target = validate_swift_target(target, manifest)?;
-    let java_package = parse_optional_java_package(nve, manifest)?;
+    let java_package = parse_optional_java_package(nv, manifest)?;
     Ok((swift_target, java_package))
 }
 
@@ -187,7 +187,7 @@ fn validate_java_package(pkg: &str, manifest: &Path) -> Result<String, CodegenEr
         });
     if !valid {
         return Err(CodegenError::validation(format!(
-            "{}: java_package `{pkg}` must be a dot-separated Java package identifier (e.g. `dev.nve.modules.image`)",
+            "{}: java_package `{pkg}` must be a dot-separated Java package identifier (e.g. `io.github.nativeview.modules.image`)",
             manifest.display()
         )));
     }
@@ -195,15 +195,15 @@ fn validate_java_package(pkg: &str, manifest: &Path) -> Result<String, CodegenEr
 }
 
 fn parse_optional_java_package(
-    nve: Option<&toml::Table>,
+    nv: Option<&toml::Table>,
     manifest: &Path,
 ) -> Result<Option<String>, CodegenError> {
-    let Some(val) = nve.and_then(|n| n.get("java_package")) else {
+    let Some(val) = nv.and_then(|n| n.get("java_package")) else {
         return Ok(None);
     };
     let pkg = val.as_str().ok_or_else(|| {
         CodegenError::validation(format!(
-            "{}: `[package.metadata.nve] java_package` must be a string",
+            "{}: `[package.metadata.nativeview] java_package` must be a string",
             manifest.display()
         ))
     })?;
@@ -211,7 +211,7 @@ fn parse_optional_java_package(
 }
 
 /// Discovers [`ModuleLayout`]s for every capability module across `roots`: every discovered
-/// [`DirectSpec`] plus every table/policy-only module carrying `[package.metadata.nve]` in its
+/// [`DirectSpec`] plus every table/policy-only module carrying `[package.metadata.nativeview]` in its
 /// `Cargo.toml` (earlier roots win per `cap_dir` for `--out` overlay).
 pub fn discover_module_layouts_in(
     roots: &[&Path],
@@ -233,23 +233,23 @@ pub fn discover_module_layouts_in(
             }
             let text = std::fs::read_to_string(&manifest).map_err(|e| io(&manifest, e))?;
             let parsed: toml::Table = text.parse().map_err(|e| io(&manifest, e))?;
-            let Some(nve) = parsed
+            let Some(nv) = parsed
                 .get("package")
                 .and_then(|p| p.get("metadata"))
-                .and_then(|m| m.get("nve"))
+                .and_then(|m| m.get("nativeview"))
                 .and_then(toml::Value::as_table)
             else {
                 continue;
             };
-            let swift_raw = nve
+            let swift_raw = nv
                 .get("swift_target")
-                .or_else(|| nve.get("swift_tables_target"))
+                .or_else(|| nv.get("swift_tables_target"))
                 .and_then(toml::Value::as_str);
             let swift_target = match swift_raw {
                 Some(t) => Some(validate_swift_target(t, &manifest)?),
                 None => None,
             };
-            let java_package = parse_optional_java_package(Some(nve), &manifest)?;
+            let java_package = parse_optional_java_package(Some(nv), &manifest)?;
             by_cap.insert(
                 cap_dir.to_owned(),
                 ModuleLayout {
@@ -265,9 +265,9 @@ pub fn discover_module_layouts_in(
     Ok(by_cap.into_values().collect())
 }
 
-pub use nve_hybrid_spec::source_has_hybrid_spec_attr;
+pub use nativeview_hybrid_spec::source_has_hybrid_spec_attr;
 
-/// Every `packages/modules/*/src/spec.rs` carrying `#[...nve_hybrid_spec...]` under `repo_root`,
+/// Every `packages/modules/*/src/spec.rs` carrying `#[...nativeview_hybrid_spec...]` under `repo_root`,
 /// sorted by path.
 pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, CodegenError> {
     let mut out = Vec::new();
@@ -291,12 +291,12 @@ pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, Codege
     unique_stems(out)
 }
 
-/// Rejects two specs with one stem (`nve/<stem>/` include directories would collide).
+/// Rejects two specs with one stem (`nv/<stem>/` include directories would collide).
 fn unique_stems(specs: Vec<DirectSpec>) -> Result<Vec<DirectSpec>, CodegenError> {
     for (i, spec) in specs.iter().enumerate() {
         if let Some(first) = specs[..i].iter().find(|s| s.stem == spec.stem) {
             return Err(CodegenError::validation(format!(
-                "{} and {} share the spec stem `{}`: their headers would collide under `nve/{}/`; rename one",
+                "{} and {} share the spec stem `{}`: their headers would collide under `nv/{}/`; rename one",
                 first.spec_rel, spec.spec_rel, spec.stem, spec.stem
             )));
         }
@@ -357,11 +357,11 @@ mod tests {
 
     fn minimal_spec(ns: &str, pascal: &str, id: u16) -> String {
         format!(
-            "#[nve_hybrid_macros::nve_hybrid_spec(namespace = \"{ns}\")]\n\
+            "#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"{ns}\")]\n\
              pub mod ffi {{\n\
-                 #[nve_hybrid_module(name = \"{pascal}\", binding = \"direct\", impl = \"host\", interface_id = 0x{id:04X})]\n\
+                 #[nv_hybrid_module(name = \"{pascal}\", binding = \"direct\", impl = \"host\", interface_id = 0x{id:04X})]\n\
                  pub trait {pascal}Spec {{\n\
-                     fn ping(&self) -> Result<bool, NveModStatus>;\n\
+                     fn ping(&self) -> Result<bool, NvModStatus>;\n\
                  }}\n\
              }}\n\
              pub use ffi::*;\n"
@@ -369,7 +369,7 @@ mod tests {
     }
 
     fn fixture(name: &str, modules: &[(&str, Option<&str>, &str)]) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("nve_direct_specs_{name}_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("nv_direct_specs_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for (cap, spec_src, manifest) in modules {
             let dir = root.join(MODULES_DIR).join(cap);
@@ -382,19 +382,19 @@ mod tests {
         root
     }
 
-    const META: &str = "[package]\nname = \"x\"\n\n[package.metadata.nve]\nswift_target = \"NveSecureStoreApple\"\n";
+    const META: &str = "[package]\nname = \"x\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewSecureStoreApple\"\n";
 
     #[test]
     fn discovers_sorted_specs_with_their_swift_target() {
         let ss = minimal_spec("secure_store", "SecureStore", 0x2001);
         let alpha = minimal_spec("alpha", "Alpha", 0x2002);
         let beta = minimal_spec("beta", "Beta", 0x2003);
-        let plain = "// plain spec.rs mentioning nve_hybrid_spec only in a comment\npub const X: u32 = 1;\n";
+        let plain = "// plain spec.rs mentioning nativeview_hybrid_spec only in a comment\npub const X: u32 = 1;\n";
         let root = fixture(
             "ok",
             &[
                 ("secure-store", Some(&ss), META),
-                ("tv", Some(plain), "[package]\nname = \"nve-tv\"\n"),
+                ("tv", Some(plain), "[package]\nname = \"nativeview-tv\"\n"),
                 ("alpha", Some(&alpha), &META.replace("SecureStore", "Alpha")),
             ],
         );
@@ -402,9 +402,9 @@ mod tests {
         let rels: Vec<&str> = specs.iter().map(|s| s.spec_rel.as_str()).collect();
         assert_eq!(rels, ["packages/modules/alpha/src/spec.rs", "packages/modules/secure-store/src/spec.rs"]);
         let s = &specs[1];
-        assert_eq!((s.cap_dir.as_str(), s.stem.as_str(), s.swift_target.as_str()), ("secure-store", "secure_store", "NveSecureStoreApple"));
-        assert_eq!(s.leaf_dir(ModuleLeaf::CxxInclude).unwrap(), "packages/modules/secure-store/cxx/include/nve/secure_store");
-        assert_eq!(s.leaf_dir(ModuleLeaf::AppleSources).unwrap(), "packages/modules/secure-store/apple/Sources/NveSecureStoreApple");
+        assert_eq!((s.cap_dir.as_str(), s.stem.as_str(), s.swift_target.as_str()), ("secure-store", "secure_store", "NativeViewSecureStoreApple"));
+        assert_eq!(s.leaf_dir(ModuleLeaf::CxxInclude).unwrap(), "packages/modules/secure-store/cxx/include/nv/secure_store");
+        assert_eq!(s.leaf_dir(ModuleLeaf::AppleSources).unwrap(), "packages/modules/secure-store/apple/Sources/NativeViewSecureStoreApple");
         assert_eq!(s.path, root.join(&s.spec_rel));
         assert!(discover_direct_specs(&root.join("absent")).expect("no modules dir").is_empty());
         let overlay = fixture("overlay", &[("secure-store", Some(&ss), META), ("beta", Some(&beta), &META.replace("SecureStore", "Beta"))]);
@@ -426,9 +426,9 @@ mod tests {
             let _ = std::fs::remove_dir_all(&root);
             err
         };
-        let err = error("missing", "[package]\nname = \"nve-haptics\"\n");
+        let err = error("missing", "[package]\nname = \"nativeview-haptics\"\n");
         assert!(err.contains("packages/modules/haptics/src/spec.rs") && err.contains("swift_target"), "{err}");
-        assert!(error("invalid", &META.replace("NveSecureStoreApple", "nve-haptics")).contains("PascalCase"));
+        assert!(error("invalid", &META.replace("NativeViewSecureStoreApple", "nativeview-haptics")).contains("PascalCase"));
         assert!(!error("broken", "[package").is_empty(), "unparsable manifest");
     }
 
@@ -444,7 +444,7 @@ mod tests {
         );
         let err = discover_direct_specs(&root).expect_err("duplicate stem").to_string();
         assert!(
-            err.contains("packages/modules/alpha/src/spec.rs") && err.contains("packages/modules/beta/src/spec.rs") && err.contains("nve/shared/"),
+            err.contains("packages/modules/alpha/src/spec.rs") && err.contains("packages/modules/beta/src/spec.rs") && err.contains("nv/shared/"),
             "{err}"
         );
         let other = fixture("dup-overlay", &[("gamma", Some(&shared), &META.replace("SecureStore", "Gamma"))]);

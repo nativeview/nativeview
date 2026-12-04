@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! Integration tests for `nve-widgets-dioxus` optional `app-rpc` feature wiring `#[widget_rpc]`
+//! Integration tests for `nativeview-widgets-dioxus` optional `app-rpc` feature wiring `#[widget_rpc]`
 //! onto `DioxusQueryBridge::run_optimistic_action` via non-hook `try_consume_context` inside loops,
 //! verifying real `OptimisticTx` patches, CBOR payload polarity, optimistic row-unmount survival,
 //! and rollback on transport failure.
@@ -12,17 +12,17 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_core_macro::{component, rsx};
 use minicbor::{Decode, Encode};
-use nve_abi::{EventBatchBuf, FrameId, NodeId as AbiNodeId, SurfaceId, TimestampUs};
-use nve_codec::NveCodec;
-use nve_dioxus::prelude::*;
-use nve_query_dioxus::{erased_query_client, use_query, QueryClientProvider};
-use nve_rpc::{Action, Procedure, Query, RawCall, RawReply, ReplyKind, Transport, TransportError};
-use nve_store::NodeId;
-use nve_ui::{Button, Col, Row, Switch};
-use nve_widgets::{widget_rpc, RpcWidgetIntent, WidgetAction};
-use nve_widgets_dioxus::{rpc_press_action_app_optimistic, rpc_toggle_action_app_optimistic};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId as AbiNodeId, SurfaceId, TimestampUs};
+use nativeview_codec::NvCodec;
+use nativeview_dioxus::prelude::*;
+use nativeview_query_dioxus::{erased_query_client, use_query, QueryClientProvider};
+use nativeview_rpc::{Action, Procedure, Query, RawCall, RawReply, ReplyKind, Transport, TransportError};
+use nativeview_store::NodeId;
+use nativeview_ui::{Button, Col, Row, Switch};
+use nativeview_widgets::{widget_rpc, RpcWidgetIntent, WidgetAction};
+use nativeview_widgets_dioxus::{rpc_press_action_app_optimistic, rpc_toggle_action_app_optimistic};
 
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 enum ItemOp {
     Complete(u64),
     Toggle { id: u64, done: bool },
@@ -140,7 +140,7 @@ impl Transport for RecordingTransport {
 
 #[derive(Clone)]
 struct TestAppCtx {
-    client: nve_query_dioxus::ErasedQueryClient,
+    client: nativeview_query_dioxus::ErasedQueryClient,
 }
 
 #[component]
@@ -287,14 +287,14 @@ fn app_rpc_optimistic_row_unmount_survival_cbor_polarity_and_rollback() {
     );
 }
 
-fn find_test_id(store: &nve_store::NodeStore, target: &str) -> Option<NodeId> {
+fn find_test_id(store: &nativeview_store::NodeStore, target: &str) -> Option<NodeId> {
     for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
         if !row.is_live() {
             continue;
         }
         let id = NodeId::new(idx as u32, row.generation);
         if store
-            .try_row::<nve_tables::tables::DebugId>(id)
+            .try_row::<nativeview_tables::tables::DebugId>(id)
             .is_some_and(|d| d.test_id() == target)
         {
             return Some(id);

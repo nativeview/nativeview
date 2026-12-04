@@ -1,13 +1,13 @@
 //! Island entrypoint (`mount_island`) delegating lifecycle [`IslandState`] management to
-//! [`nve_island_web::IslandController`].
+//! [`nativeview_island_web::IslandController`].
 
 use std::cell::Cell;
 
-use nve_abi::SurfaceId;
-use nve_backend_web_runtime::{MountMode, WebAppSession, clear_persisted_snapshot};
-use nve_island::{IslandConfig, island_storage_key};
-pub use nve_island_web::IslandController;
-use nve_island_web::IslandMountHandle;
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web_runtime::{MountMode, WebAppSession, clear_persisted_snapshot};
+use nativeview_island::{IslandConfig, island_storage_key};
+pub use nativeview_island_web::IslandController;
+use nativeview_island_web::IslandMountHandle;
 use wasm_bindgen::prelude::*;
 
 use crate::app_sessions::{WebAppSessionExt, schema_version_for_slug};
@@ -45,7 +45,7 @@ fn mount_for_slug(
         "studio" => start_shell_surface("StudioWorkspaceApp", sid, mount_id, ws_url, hydrate, mode, WebAppSession::new_studio_workspace, None)?,
         #[cfg(feature = "app-kitchen-sink")]
         "kitchen-sink" => start_shell_surface("KitchenSinkApp", sid, mount_id, ws_url, hydrate, mode, WebAppSession::new_kitchen_sink, None)?,
-        other => return Err(JsValue::from_str(&format!("nve-web-shell bundle does not include island app '{other}'"))),
+        other => return Err(JsValue::from_str(&format!("nativeview-web-shell bundle does not include island app '{other}'"))),
     };
     Ok(Box::new(ctrl))
 }

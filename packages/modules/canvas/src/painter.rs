@@ -2,7 +2,7 @@
 //! [`GuardedPainter`] enforcing one canonical sanitization + `MAX_CLIP_DEPTH = 64` + RAII `Drop`
 //! clip-unwind contract across `DrawListRecorder`, Skia, and Web.
 
-use nve_abi::{finite_non_neg_f32, ColorRgba};
+use nativeview_abi::{finite_non_neg_f32, ColorRgba};
 
 use crate::desc::ClipDepthTracker;
 use crate::polyline::{PolylineBacking, PolylinePoints};
@@ -29,7 +29,7 @@ impl CanvasPaintSize {
 ///
 /// Write one `paint_scene(p: &mut (impl CanvasPainter + ?Sized), size: CanvasPaintSize, ...)`
 /// function and drive it either directly in-process (zero `DrawList` encode/decode) or into a
-/// recorded [`crate::DrawList`] for SSR, `NVE2` wire, `Frame0File`, or out-of-process hosts.
+/// recorded [`crate::DrawList`] for SSR, `NV02` wire, `Frame0File`, or out-of-process hosts.
 pub trait CanvasPainter {
     fn clear(&mut self, color: ColorRgba);
     fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: ColorRgba);

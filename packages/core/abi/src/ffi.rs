@@ -1,60 +1,60 @@
-//! Modular zero-cost C ABI (`nve_get_interface`) shared between Rust (`nve-engine`),
-//! `libnve_runtime` (which attaches app modules to its surfaces), ObjC++ (`hosts/apple-common`),
+//! Modular zero-cost C ABI (`nv_get_interface`) shared between Rust (`nativeview-engine`),
+//! `libnv_runtime` (which attaches app modules to its surfaces), ObjC++ (`hosts/apple-common`),
 //! Kotlin/JNI (`hosts/android-shell`, `packages/backends/{android,compose}`), Dart FFI (`packages/backends/flutter`),
 //! Swift (`hosts/swiftui-kit`), and Tier-2 hot-swappable app `cdylib`s.
 //!
-//! Instead of a monolithic vtable that grows on every feature, each NVE module exports ONE
-//! entry point `nve_get_interface(uint32_t interface_id) -> *const c_void`. Hosts query the
+//! Instead of a monolithic vtable that grows on every feature, each NV module exports ONE
+//! entry point `nv_get_interface(uint32_t interface_id) -> *const c_void`. Hosts query the
 //! small 2–4 function `const` interface tables they need once at load time and call them directly
 //! in CPU registers (~1–2 ns overhead for scalar ops like `measure`/`hit_test`, and single-slice
 //! batched `CommandBuffer` / `EventRing` transfers for bulk per-frame tree mutations).
 
 use std::ffi::c_void;
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
-use crate::event::NveEventBatch;
+use crate::event::NvEventBatch;
 use crate::id::{FrameId, InterfaceId, SurfaceId};
-use crate::value::{NveMapEntry, NveValueTag};
+use crate::value::{NvMapEntry, NvValueTag};
 
-/// Compile-time XXH64 schema fingerprint for NVE's Core C ABI, derived directly from
+/// Compile-time XXH64 schema fingerprint for NV's Core C ABI, derived directly from
 /// `crate::schema::core_abi_descriptor()` (zero hardcoded hex literals).
-pub const NVE_CORE_ABI_SCHEMA_HASH: u64 = crate::schema::compute_core_abi_schema_hash();
+pub const NV_CORE_ABI_SCHEMA_HASH: u64 = crate::schema::compute_core_abi_schema_hash();
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const FFI_ABI_CONSTS;
 
-    /// Wire magic bytes (`"NVE2"` little-endian).
-    #[nve_abi(hex)]
-    pub const NVE_ABI_MAGIC: u32 = u32::from_le_bytes(*b"NVE2");
-    /// Binary `NVE2` wire protocol version.
-    pub const NVE_ABI_VERSION: u32 = 1;
-    /// `NveSurfaceApi::dispatch_events` result bit: app state changed; render a new frame.
-    pub const NVE_DISPATCH_RESULT_DIRTY: u32 = 1 << 0;
-    /// `NveSurfaceApi::dispatch_events` result bit: the batch carried a close request (an
+    /// Wire magic bytes (`"NV02"` little-endian).
+    #[nativeview_abi(hex)]
+    pub const NV_ABI_MAGIC: u32 = u32::from_le_bytes(*b"NV02");
+    /// Binary `NV02` wire protocol version.
+    pub const NV_ABI_VERSION: u32 = 1;
+    /// `NvSurfaceApi::dispatch_events` result bit: app state changed; render a new frame.
+    pub const NV_DISPATCH_RESULT_DIRTY: u32 = 1 << 0;
+    /// `NvSurfaceApi::dispatch_events` result bit: the batch carried a close request (an
     /// `Escape` / `GoBack` key down no listener consumed); the runtime routes it to the topmost
     /// open overlay that owns close requests.
-    pub const NVE_DISPATCH_RESULT_CLOSE_REQUEST: u32 = 1 << 1;
+    pub const NV_DISPATCH_RESULT_CLOSE_REQUEST: u32 = 1 << 1;
 }
 
 crate::define_bitflags! {
-    /// Typed `NveSurfaceApi::dispatch_events` result (`NVE_DISPATCH_RESULT_*` bits).
+    /// Typed `NvSurfaceApi::dispatch_events` result (`NV_DISPATCH_RESULT_*` bits).
     #[derive(Default)]
     pub struct DispatchResult(u32) {
         /// App state changed; render a new frame.
-        const DIRTY = NVE_DISPATCH_RESULT_DIRTY;
+        const DIRTY = NV_DISPATCH_RESULT_DIRTY;
         /// Unconsumed close request ([INV:close-request-single-path]).
-        const CLOSE_REQUEST = NVE_DISPATCH_RESULT_CLOSE_REQUEST;
+        const CLOSE_REQUEST = NV_DISPATCH_RESULT_CLOSE_REQUEST;
     }
 }
 
 impl DispatchResult {
-    /// Encodes one `NveApp` / `RuntimeApp` dispatch outcome.
+    /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome.
     #[inline]
     pub const fn new(dirty: bool, close_request: bool) -> Self {
         Self(
-            ((dirty as u32) * NVE_DISPATCH_RESULT_DIRTY)
-                | ((close_request as u32) * NVE_DISPATCH_RESULT_CLOSE_REQUEST),
+            ((dirty as u32) * NV_DISPATCH_RESULT_DIRTY)
+                | ((close_request as u32) * NV_DISPATCH_RESULT_CLOSE_REQUEST),
         )
     }
 
@@ -69,11 +69,11 @@ impl DispatchResult {
     }
 }
 
-pub const NVE_IFACE_SURFACE: InterfaceId = InterfaceId(1);
-pub const NVE_IFACE_LAYOUT: InterfaceId = InterfaceId(2);
-pub const NVE_IFACE_COMPONENT: InterfaceId = InterfaceId(3);
-pub const NVE_IFACE_DEV: InterfaceId = InterfaceId(4);
-pub const NVE_IFACE_HOST: InterfaceId = InterfaceId(5);
+pub const NV_IFACE_SURFACE: InterfaceId = InterfaceId(1);
+pub const NV_IFACE_LAYOUT: InterfaceId = InterfaceId(2);
+pub const NV_IFACE_COMPONENT: InterfaceId = InterfaceId(3);
+pub const NV_IFACE_DEV: InterfaceId = InterfaceId(4);
+pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
 
 /// Pointer of a borrowed slab published across the C ABI: NULL when empty (every zero-count slab
 /// is published as NULL, never as a dangling non-null pointer).
@@ -88,14 +88,14 @@ pub fn slab_ptr<T>(slab: &[T]) -> *const T {
 
 /// Borrowed immutable byte slice across the C ABI.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 16)]
-pub struct NveBufferSlice {
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 16)]
+pub struct NvBufferSlice {
     pub ptr: *const u8,
     pub len: usize,
 }
 
-impl NveBufferSlice {
+impl NvBufferSlice {
     pub const EMPTY: Self = Self {
         ptr: std::ptr::null(),
         len: 0,
@@ -134,22 +134,22 @@ impl NveBufferSlice {
     }
 }
 
-/// Box layout constraints passed to `NveLayoutApi::measure`.
+/// Box layout constraints passed to `NvLayoutApi::measure`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, NveAbi)]
-#[nve_abi(size = 16)]
-pub struct NveSizeConstraints {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, PartialEq, NvAbi)]
+#[nativeview_abi(size = 16)]
+pub struct NvSizeConstraints {
+    #[nativeview_abi(offset = 0)]
     pub min_w: f32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub min_h: f32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub max_w: f32,
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub max_h: f32,
 }
 
-impl NveSizeConstraints {
+impl NvSizeConstraints {
     pub const fn loose(max_w: f32, max_h: f32) -> Self {
         Self {
             min_w: 0.0,
@@ -160,24 +160,24 @@ impl NveSizeConstraints {
     }
 }
 
-/// Measured intrinsic dimensions returned by `NveLayoutApi::measure`.
+/// Measured intrinsic dimensions returned by `NvLayoutApi::measure`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Default, NveAbi)]
-#[nve_abi(size = 8)]
-pub struct NveIntrinsicSize {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
+#[nativeview_abi(size = 8)]
+pub struct NvIntrinsicSize {
+    #[nativeview_abi(offset = 0)]
     pub width: f32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub height: f32,
 }
 
 
-/// Gesture arbitration disposition returned by `NveLayoutApi::hit_test`.
+/// Gesture arbitration disposition returned by `NvLayoutApi::hit_test`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveAbi, ReprEnum)]
-#[nve_abi(c_prefix = "NVE_GESTURE_", dart_fallback = "PassThrough")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi, ReprEnum)]
+#[nativeview_abi(c_prefix = "NV_GESTURE_", dart_fallback = "PassThrough")]
 #[repr_enum(fallback = PassThrough)]
-pub enum NveGestureDisposition {
+pub enum NvGestureDisposition {
     Claim = 1,
     PassThrough = 2,
     DeferToParent = 3,
@@ -195,7 +195,7 @@ pub enum DecodeError {
     TrailingBytes(usize),
     MaxDepthExceeded,
     /// A value's wire tag differs from the tag its declared type requires (`found` is the raw tag).
-    UnexpectedTag { expected: NveValueTag, found: u32 },
+    UnexpectedTag { expected: NvValueTag, found: u32 },
     /// An integer does not fit the named declared type.
     OutOfRange(&'static str),
     /// A required struct field is absent.
@@ -213,67 +213,67 @@ impl std::fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-nve_abi_macros::abi_aliases! {
+nativeview_abi_macros::abi_aliases! {
     pub(crate) const FFI_ABI_ALIASES;
 
-    /// Opaque handle to an instantiated NVE app/component.
-    pub type NveAppHandle = *mut c_void;
+    /// Opaque handle to an instantiated NV app/component.
+    pub type NvAppHandle = *mut c_void;
 }
 
-nve_abi_macros::abi_callbacks! {
+nativeview_abi_macros::abi_callbacks! {
     pub(crate) const FFI_ABI_CALLBACKS;
 
-    /// Single exported entry point per NVE module (`nve_get_interface`).
-    pub type NveGetInterfaceFn = unsafe extern "C" fn(interface_id: InterfaceId) -> *const c_void;
+    /// Single exported entry point per NV module (`nv_get_interface`).
+    pub type NvGetInterfaceFn = unsafe extern "C" fn(interface_id: InterfaceId) -> *const c_void;
 }
 
-/// Required core surface interface (`NVE_IFACE_SURFACE = 1`).
+/// Required core surface interface (`NV_IFACE_SURFACE = 1`).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(interface = NVE_IFACE_SURFACE)]
-pub struct NveSurfaceApi {
-    pub create: unsafe extern "C" fn(surface_id: SurfaceId) -> NveAppHandle,
-    pub destroy: unsafe extern "C" fn(handle: NveAppHandle),
-    pub render: unsafe extern "C" fn(handle: NveAppHandle, frame_id: FrameId) -> NveBufferSlice,
-    pub dispatch_events: unsafe extern "C" fn(handle: NveAppHandle, batch: NveEventBatch) -> u32,
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_SURFACE)]
+pub struct NvSurfaceApi {
+    pub create: unsafe extern "C" fn(surface_id: SurfaceId) -> NvAppHandle,
+    pub destroy: unsafe extern "C" fn(handle: NvAppHandle),
+    pub render: unsafe extern "C" fn(handle: NvAppHandle, frame_id: FrameId) -> NvBufferSlice,
+    pub dispatch_events: unsafe extern "C" fn(handle: NvAppHandle, batch: NvEventBatch) -> u32,
 }
 
-/// Optional layout & gesture interface (`NVE_IFACE_LAYOUT = 2`). Zero-serialization register calls.
+/// Optional layout & gesture interface (`NV_IFACE_LAYOUT = 2`). Zero-serialization register calls.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(interface = NVE_IFACE_LAYOUT)]
-pub struct NveLayoutApi {
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_LAYOUT)]
+pub struct NvLayoutApi {
     pub measure:
-        unsafe extern "C" fn(handle: NveAppHandle, constraints: NveSizeConstraints) -> NveIntrinsicSize,
+        unsafe extern "C" fn(handle: NvAppHandle, constraints: NvSizeConstraints) -> NvIntrinsicSize,
     pub hit_test: unsafe extern "C" fn(
-        handle: NveAppHandle,
+        handle: NvAppHandle,
         x: f32,
         y: f32,
         pointer_phase: u8,
     ) -> u8,
 }
 
-/// Optional embedded component props & outbound event interface (`NVE_IFACE_COMPONENT = 3`).
+/// Optional embedded component props & outbound event interface (`NV_IFACE_COMPONENT = 3`).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(interface = NVE_IFACE_COMPONENT)]
-pub struct NveComponentApi {
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_COMPONENT)]
+pub struct NvComponentApi {
     pub set_props:
-        unsafe extern "C" fn(handle: NveAppHandle, entries: *const NveMapEntry, count: u32) -> u32,
-    pub drain_emitted_events: unsafe extern "C" fn(handle: NveAppHandle) -> NveEventBatch,
+        unsafe extern "C" fn(handle: NvAppHandle, entries: *const NvMapEntry, count: u32) -> u32,
+    pub drain_emitted_events: unsafe extern "C" fn(handle: NvAppHandle) -> NvEventBatch,
 }
 
-/// Optional dev / 2-tier hot-reload interface (`NVE_IFACE_DEV = 4`, may be NULL in release builds).
+/// Optional dev / 2-tier hot-reload interface (`NV_IFACE_DEV = 4`, may be NULL in release builds).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(interface = NVE_IFACE_DEV)]
-pub struct NveDevApi {
-    /// Applies one binary `NVE_HOT_PATCH` `HotPatchMsg` frame exactly as broadcast by `nve dev`
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_DEV)]
+pub struct NvDevApi {
+    /// Applies one binary `NV_HOT_PATCH` `HotPatchMsg` frame exactly as broadcast by `nv dev`
     /// (returns 1 when the app changed; 0 for non-template or malformed frames).
     pub apply_hot_patch:
-        unsafe extern "C" fn(handle: NveAppHandle, patch: NveBufferSlice) -> u32,
-    pub snapshot_state: unsafe extern "C" fn(handle: NveAppHandle) -> NveBufferSlice,
-    pub restore_state: unsafe extern "C" fn(handle: NveAppHandle, state: NveBufferSlice),
+        unsafe extern "C" fn(handle: NvAppHandle, patch: NvBufferSlice) -> u32,
+    pub snapshot_state: unsafe extern "C" fn(handle: NvAppHandle) -> NvBufferSlice,
+    pub restore_state: unsafe extern "C" fn(handle: NvAppHandle, state: NvBufferSlice),
 }
 
 #[cfg(test)]
@@ -284,18 +284,18 @@ mod tests {
 
     #[test]
     fn core_c_header_matches_compile_time_schema_hash_when_present() {
-        assert_ne!(NVE_CORE_ABI_SCHEMA_HASH, 0);
+        assert_ne!(NV_CORE_ABI_SCHEMA_HASH, 0);
         let header_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../host-cxx/include/nve/generated/nve_abi.generated.h");
+            .join("../host-cxx/include/nv/generated/nv_abi.generated.h");
         if !header_path.is_file() {
             return;
         }
         let content = std::fs::read_to_string(&header_path)
-            .expect("read generated host-cxx nve_abi.generated.h");
-        let expected_macro = format!("0x{NVE_CORE_ABI_SCHEMA_HASH:016X}ULL");
+            .expect("read generated host-cxx nv_abi.generated.h");
+        let expected_macro = format!("0x{NV_CORE_ABI_SCHEMA_HASH:016X}ULL");
         assert!(
             content.contains(&expected_macro),
-            "nve_abi.generated.h schema hash drift! Expected {expected_macro} in {}",
+            "nv_abi.generated.h schema hash drift! Expected {expected_macro} in {}",
             header_path.display()
         );
     }

@@ -1,5 +1,5 @@
-//! Zero-dependency `Tok`-based parser for `#[derive(NveAbi)]` supporting `#[repr(C)]` structs,
-//! unions, vtables (`#[nve_abi(interface = ...)]` / `#[nve_abi(vtable)]`), `#[repr(transparent)]`
+//! Zero-dependency `Tok`-based parser for `#[derive(NvAbi)]` supporting `#[repr(C)]` structs,
+//! unions, vtables (`#[nativeview_abi(interface = ...)]` / `#[nativeview_abi(vtable)]`), `#[repr(transparent)]`
 //! handle newtypes, and `#[repr(u8|u16|u32|i32)]` enums.
 
 use proc_macro::TokenStream;
@@ -17,7 +17,7 @@ use crate::{
     ParsedVtableMethod,
 };
 
-const DEFAULT_CRATE_PATH: &str = "::nve_abi::schema";
+const DEFAULT_CRATE_PATH: &str = "::nativeview_abi::schema";
 
 pub(crate) fn parse_item(input: TokenStream) -> Result<ParsedItem, String> {
     parse_item_tokens(&from_stream(input))
@@ -32,12 +32,12 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
     let rust_ident = expect_ident(tokens, &mut pos, "type name")?;
     if is_punct(tokens, pos, '<') {
         return Err(format!(
-            "#[derive(NveAbi)] does not support generics on `{rust_ident}`"
+            "#[derive(NvAbi)] does not support generics on `{rust_ident}`"
         ));
     }
     if is_ident(tokens, pos, "where") {
         return Err(format!(
-            "#[derive(NveAbi)] does not support `where` clauses on `{rust_ident}`"
+            "#[derive(NvAbi)] does not support `where` clauses on `{rust_ident}`"
         ));
     }
 
@@ -72,7 +72,7 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
                 is_vtable = true;
             }
             "slots_offset" => slots_offset = Some(v.usize(&k)?),
-            other => return Err(format!("unknown #[nve_abi] item key `{other}`")),
+            other => return Err(format!("unknown #[nativeview_abi] item key `{other}`")),
         }
     }
 
@@ -101,12 +101,12 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
             || slots_offset.is_some()
         {
             return Err(format!(
-                "#[derive(NveAbi)] on `#[repr(transparent)]` `{rust_ident}` only supports `name`/`doc`/`crate_path`"
+                "#[derive(NvAbi)] on `#[repr(transparent)]` `{rust_ident}` only supports `name`/`doc`/`crate_path`"
             ));
         }
         let Some(Tok::Group(Delim::Paren, inner)) = tokens.get(pos) else {
             return Err(format!(
-                "#[derive(NveAbi)] on `#[repr(transparent)]` `{rust_ident}` requires a single-field tuple struct"
+                "#[derive(NvAbi)] on `#[repr(transparent)]` `{rust_ident}` requires a single-field tuple struct"
             ));
         };
         let (rust_target, abi_target) = parse_single_tuple_field(inner, &rust_ident)?;
@@ -122,14 +122,14 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
 
     let Some(Tok::Group(Delim::Brace, body)) = tokens.get(pos) else {
         return Err(format!(
-            "#[derive(NveAbi)] requires a braced body on `{rust_ident}`"
+            "#[derive(NvAbi)] requires a braced body on `{rust_ident}`"
         ));
     };
 
     if kw == "struct" && (iface_id.is_some() || is_vtable) {
         if !repr_c || repr_align.is_some() || repr_int.is_some() {
             return Err(format!(
-                "#[derive(NveAbi)] vtable `{rust_ident}` requires plain `#[repr(C)]` (no `align`/`packed`/int repr)"
+                "#[derive(NvAbi)] vtable `{rust_ident}` requires plain `#[repr(C)]` (no `align`/`packed`/int repr)"
             ));
         }
         if size.is_some()
@@ -145,19 +145,19 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
         let resolved_module = if iface_id.is_some() {
             if slots_offset.is_some() {
                 return Err(format!(
-                    "`slots_offset` is not valid on `#[nve_abi(interface = ...)]` vtable `{rust_ident}`"
+                    "`slots_offset` is not valid on `#[nativeview_abi(interface = ...)]` vtable `{rust_ident}`"
                 ));
             }
             let inferred = match module_name {
                 Some(m) => m,
                 None => abi_name
-                    .strip_prefix("Nve")
+                    .strip_prefix("Nv")
                     .and_then(|s| s.strip_suffix("Api"))
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
                     .ok_or_else(|| {
                         format!(
-                            "#[derive(NveAbi)] on `{rust_ident}` cannot infer `module_name` from `{abi_name}` (expected `Nve<Name>Api` or explicit `module_name = \"...\"`)"
+                            "#[derive(NvAbi)] on `{rust_ident}` cannot infer `module_name` from `{abi_name}` (expected `Nv<Name>Api` or explicit `module_name = \"...\"`)"
                         )
                     })?,
             };
@@ -190,7 +190,7 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
         "struct" | "union" => {
             if !repr_c || repr_int.is_some() {
                 return Err(format!(
-                    "#[derive(NveAbi)] on `{rust_ident}` requires #[repr(C)]"
+                    "#[derive(NvAbi)] on `{rust_ident}` requires #[repr(C)]"
                 ));
             }
             if c_prefix.is_some() || dart_fb.is_some() {
@@ -217,11 +217,11 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
         "enum" => {
             if repr_c || repr_transparent || repr_align.is_some() {
                 return Err(format!(
-                    "#[derive(NveAbi)] enum `{rust_ident}` requires plain `#[repr(u8|u16|u32|i32)]` (no `C`/`transparent`/`align`/`packed`)"
+                    "#[derive(NvAbi)] enum `{rust_ident}` requires plain `#[repr(u8|u16|u32|i32)]` (no `C`/`transparent`/`align`/`packed`)"
                 ));
             }
             let repr = repr_int.ok_or_else(|| {
-                format!("#[derive(NveAbi)] on `{rust_ident}` requires #[repr(u8|u16|u32|i32)]")
+                format!("#[derive(NvAbi)] on `{rust_ident}` requires #[repr(u8|u16|u32|i32)]")
             })?;
             if size.is_some() || size_64.is_some() || align.is_some() {
                 return Err(format!(
@@ -240,7 +240,7 @@ pub(crate) fn parse_item_tokens(tokens: &[Tok]) -> Result<ParsedItem, String> {
             }))
         }
         other => Err(format!(
-            "#[derive(NveAbi)] expects struct/union/enum; found `{other}`"
+            "#[derive(NvAbi)] expects struct/union/enum; found `{other}`"
         )),
     }
 }
@@ -268,7 +268,7 @@ fn parse_raw_fields(tokens: &[Tok]) -> Result<Vec<RawField<'_>>, String> {
                 "offset64" => off64 = Some(v.usize(&k)?),
                 "c_type" => c_type = Some(v.str(&k)?),
                 "doc" => a.doc_override = Some(v.str(&k)?),
-                other => return Err(format!("unknown #[nve_abi] field key `{other}`")),
+                other => return Err(format!("unknown #[nativeview_abi] field key `{other}`")),
             }
         }
         skip_vis(tokens, &mut pos);
@@ -356,13 +356,13 @@ fn parse_vtable_body(
         } else {
             if is_interface {
                 return Err(format!(
-                    "#[nve_abi(interface = ...)] vtable `{vtable_name}` cannot contain data header field `{}`",
+                    "#[nativeview_abi(interface = ...)] vtable `{vtable_name}` cannot contain data header field `{}`",
                     f.rust_ident
                 ));
             }
             if seen_fn {
                 return Err(format!(
-                    "#[nve_abi(vtable)] data field `{}` cannot appear after function-pointer slots on `{vtable_name}`",
+                    "#[nativeview_abi(vtable)] data field `{}` cannot appear after function-pointer slots on `{vtable_name}`",
                     f.rust_ident
                 ));
             }
@@ -386,7 +386,7 @@ fn parse_vtable_body(
 
     if methods.is_empty() {
         return Err(format!(
-            "#[derive(NveAbi)] vtable `{vtable_name}` must declare at least one function-pointer slot"
+            "#[derive(NvAbi)] vtable `{vtable_name}` must declare at least one function-pointer slot"
         ));
     }
     Ok((header_fields, methods))
@@ -431,7 +431,7 @@ fn parse_single_tuple_field(inner: &[Tok], struct_name: &str) -> Result<(String,
     }
     if fields.len() != 1 {
         return Err(format!(
-            "#[derive(NveAbi)] on `#[repr(transparent)]` `{struct_name}` requires exactly 1 field, found {}",
+            "#[derive(NvAbi)] on `#[repr(transparent)]` `{struct_name}` requires exactly 1 field, found {}",
             fields.len()
         ));
     }
@@ -449,7 +449,7 @@ fn parse_variants(tokens: &[Tok], enum_name: &str) -> Result<Vec<ParsedVariant>,
             if k == "doc" {
                 a.doc_override = Some(v.str(&k)?);
             } else {
-                return Err(format!("unknown #[nve_abi] variant key `{k}`"));
+                return Err(format!("unknown #[nativeview_abi] variant key `{k}`"));
             }
         }
         let rust_ident = expect_ident(tokens, &mut pos, "enum variant")?;
@@ -458,7 +458,7 @@ fn parse_variants(tokens: &[Tok], enum_name: &str) -> Result<Vec<ParsedVariant>,
             Some(Tok::Group(Delim::Paren | Delim::Brace, _))
         ) {
             return Err(format!(
-                "#[derive(NveAbi)] enum `{enum_name}::{rust_ident}` must be unit-only"
+                "#[derive(NvAbi)] enum `{enum_name}::{rust_ident}` must be unit-only"
             ));
         }
         if is_punct(tokens, pos, '=') {

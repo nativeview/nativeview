@@ -5,17 +5,17 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::{
+use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSessionId, DragSourceKind, EventFlags,
     NodeId,
 };
-use nve_tables::tables::{DragDrop, DropEffect};
+use nativeview_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-use nve_engine::drag::{
+use nativeview_engine::drag::{
     build_internal_drag_payload, data_transfer_matches_accept, drag_enter_leave_metas,
-    effect_allowed_web_str, plan_drag_hover_transition, DroppedFileLru, NVE_INTERNAL_DRAG_MIME,
+    effect_allowed_web_str, plan_drag_hover_transition, DroppedFileLru, NV_INTERNAL_DRAG_MIME,
 };
 use crate::events::{
     collect_ancestors, owned_target, target_to_element, DomListenerGuard, WebEventState,
@@ -24,7 +24,7 @@ use crate::events_dom::EventSinks;
 
 pub(crate) use crate::drag_dom_targets::attach_drop_targets;
 
-pub(crate) const DRAG_OVER_ATTR: &str = "data-nve-drag-over";
+pub(crate) const DRAG_OVER_ATTR: &str = "data-nv-drag-over";
 
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveWebDrag {
@@ -99,7 +99,7 @@ impl DragDomState {
         *self.active.borrow_mut() = None;
     }
 
-    pub(crate) fn prune_removed(&self, store: &nve_store::NodeStore) {
+    pub(crate) fn prune_removed(&self, store: &nativeview_store::NodeStore) {
         let mut entered = self.entered.borrow_mut();
         entered.retain(|(id, el)| {
             if store.is_live(*id) {
@@ -376,7 +376,7 @@ fn attach_dragstart(
         if let Some(dt) = de.data_transfer() {
             dt.set_effect_allowed(effect_allowed_web_str(drop_effect));
             let _ = dt.set_data(
-                NVE_INTERNAL_DRAG_MIME,
+                NV_INTERNAL_DRAG_MIME,
                 &format!("{}:{}", source_node.raw(), mime),
             );
             if !mime.is_empty() && !mime.eq_ignore_ascii_case("text/plain") {

@@ -1,7 +1,7 @@
-name: nve_charts_dart
+name: nativeview_charts_dart
 description: >-
-  Pure-Dart nve.chart table mirror (ChartTable), generated nve.res.chart_spec flat-op decoder
-  (NveChartSpec), strict chart model/palette codecs, and deterministic chart geometry engine.
+  Pure-Dart nv.chart table mirror (ChartTable), generated nv.res.chart_spec flat-op decoder
+  (NvChartSpec), strict chart model/palette codecs, and deterministic chart geometry engine.
 version: 0.1.0
 publish_to: none
 
@@ -9,7 +9,7 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:

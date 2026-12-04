@@ -8,7 +8,7 @@
 
 use core::fmt;
 
-use nve_store::WordEnum;
+use nativeview_store::WordEnum;
 
 /// Semantic kind of a text input field (`<input type="...">` on web, native keyboard/masking hints).
 #[repr(u8)]

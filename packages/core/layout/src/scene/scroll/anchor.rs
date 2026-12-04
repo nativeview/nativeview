@@ -9,17 +9,17 @@
 //! container-relative position delta before clamping whenever `requested_scroll_seq` did not seek
 //! this frame, keeping visible content pinned with zero 1-frame jump and zero steady-state allocs.
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Display, Overflow, OverflowAnchor, Overlay, Position, Scroll};
-use nve_tables::semantics::SemanticStyleOracle;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Display, Overflow, OverflowAnchor, Overlay, Position, Scroll};
+use nativeview_tables::semantics::SemanticStyleOracle;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
 use super::super::style_cascade::StackingStyle;
 use super::{ScrollOffsets, scroll_axes_allow};
-use nve_tables::semantics::is_subtree_closed_overlay;
+use nativeview_tables::semantics::is_subtree_closed_overlay;
 
 const ANCHOR_AXIS_X: u8 = 1 << 0;
 const ANCHOR_AXIS_Y: u8 = 1 << 1;

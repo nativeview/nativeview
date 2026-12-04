@@ -1,15 +1,15 @@
 //! Comprehensive WAI-ARIA role resolution, W3C AccName 1.2 computation, visibility/exclusion,
 //! modal inertness, and ergonomic semantic query tests over `NodeStore`.
 
-use nve_abi::InteractionEvent;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::TestIdExt;
-use nve_tables::semantics::{
+use nativeview_abi::InteractionEvent;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::TestIdExt;
+use nativeview_tables::semantics::{
     ResolvedRole, SemanticScratch, StaticSemanticOracle, compute_accessible_name_into,
     resolve_node_role, resolve_semantic_role,
 };
-use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
-use nve_tables::tables::{
+use nativeview_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
+use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Interaction,
     Layout, Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent, Visibility,
     Visual, register_core_tables,
@@ -460,7 +460,7 @@ fn role_resolution_presentational_conflict_and_state_filters_and_errors() {
             .role(Some(AriaRole::Presentation));
         tx.edit::<Interaction>(secure_with_pres)
             .captures_text_keys(true)
-            .listen(nve_abi::InteractionEvent::Press);
+            .listen(nativeview_abi::InteractionEvent::Press);
 
         // Heading level 2.
         let h2 = tx.create();

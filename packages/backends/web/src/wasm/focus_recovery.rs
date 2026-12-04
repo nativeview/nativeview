@@ -1,18 +1,18 @@
 //! Live `wasm32` DOM pre-removal and post-commit deterministic focus recovery backed by
-//! [`nve_engine::resolve_focus_recovery`].
+//! [`nativeview_engine::resolve_focus_recovery`].
 //!
 //! Focusing a pre-existing surviving sibling **before** `el.remove()` natively preserves
 //! `:focus-visible` across Chromium, WebKit, and Gecko. Newly mounted targets, modals, and
 //! `autofocus` hand off to the post-Step-8 fallback pass.
 
-use nve_engine::{
+use nativeview_engine::{
     is_focusable_node, is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor,
     topmost_open_modal, FocusAnchor, FocusRecoveryResult,
 };
-use nve_store::{NodeId, NodeStore};
-use nve_tables::interaction::FocusModality;
-use nve_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
-use nve_tables::tables::Interaction;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::interaction::FocusModality;
+use nativeview_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
+use nativeview_tables::tables::Interaction;
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsCast;
 
@@ -41,7 +41,7 @@ fn is_dom_rendered(el: &web_sys::Element) -> bool {
 /// cascade does not run on Web. Only valid after the DOM commit (pre-commit DOM is stale).
 struct CommittedDomOracle<'a> {
     window: Option<web_sys::Window>,
-    live_elements: &'a nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+    live_elements: &'a nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
 }
 
 impl SemanticStyleOracle for CommittedDomOracle<'_> {
@@ -81,7 +81,7 @@ fn is_dom_text_entry(el: &web_sys::Element) -> bool {
 
 #[inline]
 fn dom_node_id(el: &web_sys::Element) -> Option<NodeId> {
-    el.get_attribute("data-nve-id").and_then(|raw| parse_dom_node_id(&raw))
+    el.get_attribute("data-nv-id").and_then(|raw| parse_dom_node_id(&raw))
 }
 
 fn active_node_in_surface(
@@ -110,7 +110,7 @@ fn active_node_in_surface(
 }
 
 /// Whether `active_el` is a focusable strict descendant of a live, visible, enabled, non-inert
-/// plugin host (`owns_children()`, plugin-owned inner HTML, or pre-hydration SSR `data-nve-html-hash`),
+/// plugin host (`owns_children()`, plugin-owned inner HTML, or pre-hydration SSR `data-nv-html-hash`),
 /// so focus inside its subtree is preserved across unrelated commits.
 #[inline]
 fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
@@ -128,9 +128,9 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
             || r.plugin_inner_html(id).is_some()
             || host_el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR))
         && !oracle.is_subtree_display_none(store, id)
-        && !nve_engine::is_subtree_closed_overlay(store, id)
-        && !nve_engine::is_subtree_disabled(store, id)
-        && !nve_tables::semantics::resolve_effective_visibility_hidden(store, oracle, id)
+        && !nativeview_engine::is_subtree_closed_overlay(store, id)
+        && !nativeview_engine::is_subtree_disabled(store, id)
+        && !nativeview_tables::semantics::resolve_effective_visibility_hidden(store, oracle, id)
         && !oracle.is_inert(store, id)
 }
 
@@ -177,14 +177,14 @@ fn snapshot_pre_removal_dom_anchor(
     anchor.was_text_entry = was_text_entry;
 
     let mut cur = host_el.clone();
-    for depth in 0..nve_layout::MAX_TREE_DEPTH {
+    for depth in 0..nativeview_layout::MAX_TREE_DEPTH {
         if cur.is_same_node(Some(mount_root)) {
             break;
         }
         let Some(parent_el) = cur.parent_element() else {
             break;
         };
-        // Count preceding sibling elements with `data-nve-id` to match `NodeStore::children`.
+        // Count preceding sibling elements with `data-nv-id` to match `NodeStore::children`.
         let mut idx = 0usize;
         let mut prev_sib = cur.previous_element_sibling();
         while let Some(s) = prev_sib {
@@ -219,7 +219,7 @@ fn snapshot_pre_removal_dom_anchor(
 
 pub(crate) fn focus_dom_node(
     doc: &web_sys::Document,
-    live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+    live_elements: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
     target: NodeId,
     prevent_scroll: bool,
 ) -> bool {

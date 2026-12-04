@@ -6,17 +6,17 @@
 //! `focused -> blurred`, `checked -> unchecked`, or `error -> valid` deterministically reset every
 //! prior property with zero stale styles.
 
-use nve_abi::ColorRgba;
-pub use nve_adaptive_paint::{
+use nativeview_abi::ColorRgba;
+pub use nativeview_adaptive_paint::{
     AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone, SystemColor,
 };
-use nve_dioxus::{TextAlign, TypedStyle};
-use nve_tables::tables::BoxShadow;
+use nativeview_dioxus::{TextAlign, TypedStyle};
+use nativeview_tables::tables::BoxShadow;
 
 /// Typed full visual surface specification emitted atomically by [`SurfaceStyleExt::surface`].
 ///
 /// Defaults to `C = ColorRgba` (zero-allocation fixed paint); pass [`AdaptiveColor`] or
-/// [`nve_dioxus::SystemColor`] directly or via [`TypedSurfaceStyle::adaptive`] for OS adaptive
+/// [`nativeview_dioxus::SystemColor`] directly or via [`TypedSurfaceStyle::adaptive`] for OS adaptive
 /// system colors and Light/Dark pairs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypedSurfaceStyle<C = ColorRgba> {

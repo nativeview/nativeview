@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-text-input-compose"
+rootProject.name = "nativeview-text-input-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-text-input-android" }
+    includeBuild("../android") { name = "nativeview-text-input-android" }
 }

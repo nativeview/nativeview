@@ -55,7 +55,7 @@ HybridFileSpec {
                 "Modes.",
             ),
             c_prefix: Some(
-                "NVE_MODE_",
+                "NV_MODE_",
             ),
             repr: Some(
                 "u8",
@@ -264,7 +264,7 @@ HybridFileSpec {
                 ),
             ),
             c_name: Some(
-                "NveCameraApi",
+                "NvCameraApi",
             ),
         },
     ],
@@ -412,7 +412,7 @@ HybridFileSpec {
     ],
     c_functions: [
         HybridMethodSpec {
-            name: "nve_cam_open",
+            name: "nv_cam_open",
             params: [
                 HybridParamSpec {
                     name: "handle",

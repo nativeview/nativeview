@@ -6,49 +6,49 @@ order: 7
 
 # Qt 6 & GTK4 Desktop Shells (`hosts/qt-shell`, `hosts/gtk-shell`)
 
-Both desktop Linux / cross-platform C++ shells run on `libnve_runtime` through `packages/core/host-cxx` (`nve::host::HostSession`, `SceneReader`, and the O(changed) `RetainedTree<Adapter>` reconciler), sharing layout, hot-swap, `NVE_DRAW1`, and live pairing.
+Both desktop Linux / cross-platform C++ shells run on `libnv_runtime` through `packages/core/host-cxx` (`nv::host::HostSession`, `SceneReader`, and the O(changed) `RetainedTree<Adapter>` reconciler), sharing layout, hot-swap, `NV_DRAW1`, and live pairing.
 
 ## Qt 6 Shell (`hosts/qt-shell`)
 
 `hosts/qt-shell` ships **two** native Qt 6 adapters from one codebase:
 
-### 1. GPU Qt Quick Scene Graph (`NveQtQuickItem`)
+### 1. GPU Qt Quick Scene Graph (`NvQtQuickItem`)
 
-Enabled automatically whenever `Qt6::Quick` is installed (`QML_ELEMENT` / `NveSurface` in QML module `Nve 1.0`):
+Enabled automatically whenever `Qt6::Quick` is installed (`QML_ELEMENT` / `NvSurface` in QML module `Nv 1.0`):
 
-- Consumes NVE's zero-copy `NveSceneView` (via `SceneReader`) directly onto Qt 6's hardware-accelerated RHI Scene Graph (**Metal** on macOS, **Vulkan/OpenGL** on Linux, **D3D11/12** on Windows, Software for offscreen CI).
-- Builds a retained `QSGNode` tree (`NveQtSGBuilder`) using `QSGTransformNode`, `QSGOpacityNode`, `QSGClipNode` (hardware scissor for rects, stencil geometry for rounded rects), `DrawTriangles` rounded-rect/border geometry nodes, and generation-tracked HiDPI `QSGTexture` text caching (`NveQtTextCache`) so unchanged text never re-rasterizes.
-- Dispatches press, wheel scroll, focus/blur, and text input via zero-copy `NveDirectEvent` and supports live `geometryChange`, `replaySnapshot` / `saveSnapshot`, and atomic `hotReload`.
+- Consumes NV's zero-copy `NvSceneView` (via `SceneReader`) directly onto Qt 6's hardware-accelerated RHI Scene Graph (**Metal** on macOS, **Vulkan/OpenGL** on Linux, **D3D11/12** on Windows, Software for offscreen CI).
+- Builds a retained `QSGNode` tree (`NvQtSGBuilder`) using `QSGTransformNode`, `QSGOpacityNode`, `QSGClipNode` (hardware scissor for rects, stencil geometry for rounded rects), `DrawTriangles` rounded-rect/border geometry nodes, and generation-tracked HiDPI `QSGTexture` text caching (`NvQtTextCache`) so unchanged text never re-rasterizes.
+- Dispatches press, wheel scroll, focus/blur, and text input via zero-copy `NvDirectEvent` and supports live `geometryChange`, `replaySnapshot` / `saveSnapshot`, and atomic `hotReload`.
 
-### 2. Retained `QWidget` Adapter (`NveQtWidget`)
+### 2. Retained `QWidget` Adapter (`NvQtWidget`)
 
-- Embeds NVE inside any existing `QWidget` application via `nve::host::RetainedTree` with a Qt widget adapter.
-- Maps primitives to antialiased `NveQtBoxWidget`, `QLabel`, `QScrollArea`, `QLineEdit`, and `QPainter` `NVE_DRAW1` custom widgets (`NveQtCustomWidgets.cpp`) with Qt Accessibility (`NveQtTextInputA11y.cpp`).
-- Multi-window lifecycle handled by `NveQtWindowManager.{hpp,cpp}` (`Qt::WindowModal` + `QCloseEvent::ignore()` close veto).
+- Embeds NV inside any existing `QWidget` application via `nv::host::RetainedTree` with a Qt widget adapter.
+- Maps primitives to antialiased `NvQtBoxWidget`, `QLabel`, `QScrollArea`, `QLineEdit`, and `QPainter` `NV_DRAW1` custom widgets (`NvQtCustomWidgets.cpp`) with Qt Accessibility (`NvQtTextInputA11y.cpp`).
+- Multi-window lifecycle handled by `NvQtWindowManager.{hpp,cpp}` (`Qt::WindowModal` + `QCloseEvent::ignore()` close veto).
 
 ```bash title="Build, test offscreen, and launch Qt Quick or QWidget mode"
-cargo build -p nve-example-kitchen-sink
+cargo build -p nativeview-example-kitchen-sink
 
 cmake -S hosts/qt-shell -B hosts/qt-shell/build -G Ninja
 cmake --build hosts/qt-shell/build
 ctest --test-dir hosts/qt-shell/build --output-on-failure
 
 # GPU Qt Quick mode (omit --quick for QWidget mode)
-./hosts/qt-shell/build/nve_qt_shell --quick target/debug/libnve_example_kitchen_sink.dylib
+./hosts/qt-shell/build/nv_qt_shell --quick target/debug/libnativeview_example_kitchen_sink.dylib
 ```
 
 ## Linux GTK4 Shell (`hosts/gtk-shell`)
 
 `hosts/gtk-shell` targets Linux Wayland/X11 (and macOS GTK4 via Homebrew) using native **Pango**, **Cairo**, and **AT-SPI**:
 
-- **`NveGtkHost`** — Registers a native Pango text measurer (one cached `PangoLayout`) that measures each label with the typography it paints (family list, size, weight, style, letter spacing, absolute line height, `nowrap` / `pre`, `max_lines` ellipsizing; shared `font_family_list` / `line_height_points` with the CSS painter) and reconciles native GTK4 widgets:
+- **`NvGtkHost`** — Registers a native Pango text measurer (one cached `PangoLayout`) that measures each label with the typography it paints (family list, size, weight, style, letter spacing, absolute line height, `nowrap` / `pre`, `max_lines` ellipsizing; shared `font_family_list` / `line_height_points` with the CSS painter) and reconciles native GTK4 widgets:
   - `View` / `Pressable` / wrapper `Text` → `GtkFixed` (`GTK_OVERFLOW_HIDDEN` when rounded)
   - Leaf `Text` → `GtkLabel` (`wrap = TRUE`, `can_target = FALSE`)
   - `ScrollView` → `GtkScrolledWindow` wrapping an inner `GtkFixed`
-  - `TextInput` → `GtkEntry` with native IME + AT-SPI accessibility (`NveGtkStyleA11y.cpp`)
-  - `SkiaCanvas` & `Image` → Cairo `cairo_t` `NVE_DRAW1` + `GdkTexture` (`NveGtkMedia.cpp`)
-- **Scoped CSS** — Applies `.nve-host-<id>-node-<node_id>` rules via one `GtkCssProvider`, guarded with `GTK_CHECK_VERSION(4, 12, 0)` for GTK 4.6–4.24+ compatibility.
-- **Multi-window** — `NveGtkWindowManager.{hpp,cpp}` binds `GtkWindow`, `gtk_window_set_transient_for`, `gtk_window_set_modal`, and `close-request` veto.
+  - `TextInput` → `GtkEntry` with native IME + AT-SPI accessibility (`NvGtkStyleA11y.cpp`)
+  - `SkiaCanvas` & `Image` → Cairo `cairo_t` `NV_DRAW1` + `GdkTexture` (`NvGtkMedia.cpp`)
+- **Scoped CSS** — Applies `.nv-host-<id>-node-<node_id>` rules via one `GtkCssProvider`, guarded with `GTK_CHECK_VERSION(4, 12, 0)` for GTK 4.6–4.24+ compatibility.
+- **Multi-window** — `NvGtkWindowManager.{hpp,cpp}` binds `GtkWindow`, `gtk_window_set_transient_for`, `gtk_window_set_modal`, and `close-request` veto.
 
 <Callout kind="info" title="GTK 4.24.2 unmapped widget coordinates">
 In GTK 4.24.2, `gtk_fixed_get_child_position` returns `(0, 0)` for unmapped/offscreen test widgets. `hosts/gtk-shell/tests/gtk_shell_test.cpp` reads child positions via `gtk_fixed_get_child_transform` + `gsk_transform_to_translate`.
@@ -61,5 +61,5 @@ cmake --build hosts/gtk-shell/build
 # Desktop or headless CI (Linux)
 xvfb-run -a ctest --test-dir hosts/gtk-shell/build --output-on-failure
 
-./hosts/gtk-shell/build/nve_gtk_shell --dylib target/debug/libnve_studio_workspace.so
+./hosts/gtk-shell/build/nv_gtk_shell --dylib target/debug/libnativeview_studio_workspace.so
 ```

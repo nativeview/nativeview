@@ -4,21 +4,21 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_abi::SurfaceId;
-use nve_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
-use nve_app_scene::{
+use nativeview_abi::SurfaceId;
+use nativeview_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
+use nativeview_app_scene::{
     AppPresence, AppSceneEvent, DirectAppSceneClient, SurfaceLifecycleKind,
     EVENT_DISPLAYS_CHANGED, EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE,
-    NVE_MOD_APP_SCENE_SERVICE_ID,
+    NV_MOD_APP_SCENE_SERVICE_ID,
 };
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
-use nve_desktop_menu::{
+use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
+use nativeview_desktop_menu::{
     DesktopMenuEvent, DirectDesktopMenuClient, MenuBuilder, TrayIconPatch, TrayIconSpec,
     TrayTrigger, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED,
-    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{use_direct_event, use_direct_host, use_shared_atom};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{use_direct_event, use_direct_host, use_shared_atom};
 
 use crate::icons::build_tray_icon_frames;
 use crate::model::{
@@ -95,8 +95,8 @@ fn install_tray_or_fallback(
     let spec = TrayIconSpec {
         tray_id: TRAY_ID,
         title: metrics.tray_title(),
-        tooltip: "NVE App Scene Demo".to_owned(),
-        accessible_label: "NVE App Scene Demo".to_owned(),
+        tooltip: "NV App Scene Demo".to_owned(),
+        accessible_label: "NV App Scene Demo".to_owned(),
         icon_frames: build_tray_icon_frames(),
         is_template: true,
         visible: true,
@@ -166,7 +166,7 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
     // Tray click -> toggle anchored flyout popover.
     let host_tray = host.clone();
     use_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_TRAY_ACTIVATED,
         move |payload| {
             let Some(DesktopMenuEvent::TrayActivated {
@@ -191,7 +191,7 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
     let host_menu = host.clone();
     let sync_menu = Rc::clone(&sync);
     use_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         move |payload| {
             let Some(DesktopMenuEvent::MenuAction { item_id, .. }) =
@@ -226,7 +226,7 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
     let host_avail = host.clone();
     let sync_avail = Rc::clone(&sync);
     use_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_TRAY_AVAILABILITY_CHANGED,
         move |payload| {
             let Some(DesktopMenuEvent::TrayAvailabilityChanged { available }) =
@@ -262,7 +262,7 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
     // while `"settings"` is open.
     let host_life = host.clone();
     use_direct_event(
-        NVE_MOD_APP_SCENE_SERVICE_ID,
+        NV_MOD_APP_SCENE_SERVICE_ID,
         EVENT_SURFACE_LIFECYCLE,
         move |payload| {
             let Some(AppSceneEvent::SurfaceLifecycle {
@@ -300,7 +300,7 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
     );
 
     use_direct_event(
-        NVE_MOD_APP_SCENE_SERVICE_ID,
+        NV_MOD_APP_SCENE_SERVICE_ID,
         EVENT_DISPLAYS_CHANGED,
         move |payload| {
             if let Some(AppSceneEvent::DisplaysChanged { displays }) =
@@ -313,7 +313,7 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
 
     let sync_pres = Rc::clone(&sync);
     use_direct_event(
-        NVE_MOD_APP_SCENE_SERVICE_ID,
+        NV_MOD_APP_SCENE_SERVICE_ID,
         EVENT_PRESENCE_CHANGED,
         move |payload| {
             if let Some(AppSceneEvent::PresenceChanged { presence }) =

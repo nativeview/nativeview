@@ -1,4 +1,4 @@
-//! RAII owner of a heap-pinned, reference-counted Rust `NveMod<Name>HostOps` table
+//! RAII owner of a heap-pinned, reference-counted Rust `NvMod<Name>HostOps` table
 //! ([`OwnedHostOps`]) shared between [`DirectHostRegistry`] and generated `box_<snake>_host_ops`.
 
 use core::ffi::c_void;
@@ -7,7 +7,7 @@ use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use super::direct::{DirectOpsHeader, NveModStatus};
+use super::direct::{DirectOpsHeader, NvModStatus};
 use super::registry::{DirectHostRegistry, HostOpsKeepAlive, HostOpsLease};
 use super::SurfaceToken;
 use crate::id::InterfaceId;
@@ -52,7 +52,7 @@ impl Drop for OwnedOpsPin {
     }
 }
 
-/// RAII owner of a heap-pinned, reference-counted `NveMod<Name>HostOps` table wrapping a Rust
+/// RAII owner of a heap-pinned, reference-counted `NvMod<Name>HostOps` table wrapping a Rust
 /// `Arc<B>` backend (emitted by generated `box_<snake>_host_ops` for `impl = "host"` modules).
 ///
 /// Dropping `OwnedHostOps<T>` unregisters the table from [`DirectHostRegistry::global`], while any
@@ -183,7 +183,7 @@ impl<T> OwnedHostOps<T> {
     }
 
     /// Safely registers this ops table in [`DirectHostRegistry::global`] (auto-unregistered on drop).
-    pub fn register_global(&self) -> NveModStatus {
+    pub fn register_global(&self) -> NvModStatus {
         let status = DirectHostRegistry::global().register_owned(self);
         if status.is_ok() {
             self.registered_global.store(true, Ordering::Release);

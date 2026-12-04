@@ -1,4 +1,4 @@
-//! Lightweight `wasm32` browser DOM mount entry for `nve-example-app-scene-demo`.
+//! Lightweight `wasm32` browser DOM mount entry for `nativeview-example-app-scene-demo`.
 //!
 //! Wires `WebBackend::mount_into`, `WebAppScene` (DOM `[popover]`, Document PiP, MV3 extension
 //! action badge / `navigator.setAppBadge`), `WebDesktopMenu`, direct event routing (`set_event_sink`),
@@ -15,19 +15,19 @@ use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use nve_abi::{
+use nativeview_abi::{
     sink_bytes, DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId,
-    NveBufferSlice, NveDirectEventSink, NveDirectHostEnv, NveHostCallbacks, NveMapEntry,
-    NveModStatus, NvePropsRef, NveStrSlice, NveValue, OwnedHostOps, SurfaceId, SurfaceToken,
-    METHOD_WINDOW_REQUEST_FRAME, NVE_DIRECT_ABI_VERSION, SERVICE_WINDOW,
+    NvBufferSlice, NvDirectEventSink, NvDirectHostEnv, NvHostCallbacks, NvMapEntry,
+    NvModStatus, NvPropsRef, NvStrSlice, NvValue, OwnedHostOps, SurfaceId, SurfaceToken,
+    METHOD_WINDOW_REQUEST_FRAME, NV_DIRECT_ABI_VERSION, SERVICE_WINDOW,
 };
-use nve_app_scene::{box_app_scene_backend_host_ops, NveModAppSceneHostOps};
-use nve_app_scene_web::WebAppScene;
-use nve_backend_web::WebBackend;
-use nve_desktop_menu::{box_desktop_menu_backend_host_ops, NveModDesktopMenuHostOps};
-use nve_desktop_menu_web::WebDesktopMenu;
-use nve_dioxus::DioxusMultiSurfaceNveApp;
-use nve_engine::{NveApp, StoreBackend, Viewport};
+use nativeview_app_scene::{box_app_scene_backend_host_ops, NvModAppSceneHostOps};
+use nativeview_app_scene_web::WebAppScene;
+use nativeview_backend_web::WebBackend;
+use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, NvModDesktopMenuHostOps};
+use nativeview_desktop_menu_web::WebDesktopMenu;
+use nativeview_dioxus::DioxusMultiSurfaceNvApp;
+use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -45,8 +45,8 @@ struct PendingDirectEvent {
 /// after `app.bind_direct_host(None)` and `app.bind_host(None)` in `WebDemoSession::drop`.
 struct DemoWebOps {
     app_scene_backend: Arc<WebAppScene>,
-    app_scene: OwnedHostOps<NveModAppSceneHostOps>,
-    desktop_menu: OwnedHostOps<NveModDesktopMenuHostOps>,
+    app_scene: OwnedHostOps<NvModAppSceneHostOps>,
+    desktop_menu: OwnedHostOps<NvModDesktopMenuHostOps>,
     pending_events: RefCell<VecDeque<PendingDirectEvent>>,
     session_weak: RefCell<Weak<RefCell<WebDemoSession>>>,
 }
@@ -93,13 +93,13 @@ unsafe extern "C" fn emit_demo_web_event(
     len: usize,
 ) -> i32 {
     if sink_ctx.is_null() {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     }
     // SAFETY: `sink_ctx` points to the pinned `DemoWebOps` kept alive until `app_scene_backend.set_event_sink(None)` in `Drop`.
     let ops = unsafe { &*(sink_ctx as *const DemoWebOps) };
     // SAFETY: Caller guarantees `(ptr, len)` is readable for the duration of the callback.
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     };
     ops.pending_events.borrow_mut().push_back(PendingDirectEvent {
         service_id,
@@ -110,7 +110,7 @@ unsafe extern "C" fn emit_demo_web_event(
     if let Some(rc) = ops.session_weak.borrow().upgrade() {
         schedule_demo_pump(rc);
     }
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 unsafe extern "C" fn invoke_demo_web_host(
@@ -118,7 +118,7 @@ unsafe extern "C" fn invoke_demo_web_host(
     service_id: u32,
     method_id: u32,
     _req_id: u64,
-    _payload: NveBufferSlice,
+    _payload: NvBufferSlice,
     _out_buf: *mut u8,
     _out_cap: usize,
     out_len: *mut usize,
@@ -146,7 +146,7 @@ fn schedule_demo_pump(session: Rc<RefCell<WebDemoSession>>) {
         return;
     }
     let owner_key = Rc::as_ptr(&session) as usize;
-    nve_backend_web::microtask::enqueue_microtask(owner_key, move || {
+    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
         if let Ok(mut guard) = session.try_borrow_mut() {
             guard.pump_all();
         }
@@ -175,7 +175,7 @@ fn read_browser_viewport(window: &web_sys::Window) -> Viewport {
 struct WebDemoSession {
     surface_key: String,
     frame_id: FrameId,
-    app: DioxusMultiSurfaceNveApp<AppSceneDemoApp>,
+    app: DioxusMultiSurfaceNvApp<AppSceneDemoApp>,
     backend: WebBackend,
     window: web_sys::Window,
     resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
@@ -302,14 +302,14 @@ pub fn start_app_scene_demo(
         session_weak: RefCell::new(Weak::new()),
     }));
     let env_ptr = raw_ops.cast::<c_void>();
-    app_scene.set_event_sink(Some(NveDirectEventSink {
+    app_scene.set_event_sink(Some(NvDirectEventSink {
         sink_ctx: env_ptr,
         emit_fn: Some(emit_demo_web_event),
     }));
 
-    let env = NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
         surface: SurfaceToken::new(SurfaceId::ROOT, 1),
         env_ctx: env_ptr,
         get_host_ops: Some(resolve_demo_web_ops),
@@ -319,14 +319,14 @@ pub fn start_app_scene_demo(
         wake: None,
     };
 
-    let mut app = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
-    let key_entries = [NveMapEntry {
-        key: NveStrSlice::from_str("surface_key"),
-        value: NveValue::from_str(surface_key),
+    let mut app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let key_entries = [NvMapEntry {
+        key: NvStrSlice::from_str("surface_key"),
+        value: NvValue::from_str(surface_key),
     }];
     // SAFETY: `key_entries` is valid for the synchronous `set_props` call.
-    let _ = app.set_props(unsafe { NvePropsRef::from_slice(&key_entries) });
-    app.bind_host(Some(NveHostCallbacks {
+    let _ = app.set_props(unsafe { NvPropsRef::from_slice(&key_entries) });
+    app.bind_host(Some(NvHostCallbacks {
         host_ctx: env_ptr,
         invoke: Some(invoke_demo_web_host),
         channel_publish: None,

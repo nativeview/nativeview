@@ -56,7 +56,7 @@ fn fact_cases_tell_the_fact_from_the_flags() {
 
 #[test]
 fn close_key_probes_include_both_keys_and_near_misses() {
-    let hits: Vec<_> = CLOSE_KEY_PROBES.iter().filter(|k| nve_abi::is_close_request_key(k)).collect();
+    let hits: Vec<_> = CLOSE_KEY_PROBES.iter().filter(|k| nativeview_abi::is_close_request_key(k)).collect();
     assert_eq!(hits, [&"Escape", &"GoBack"]);
     assert!(CLOSE_KEY_PROBES.len() > 6);
 }

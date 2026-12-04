@@ -1,15 +1,15 @@
-// Native `libnve_runtime` FFI suite: `dart run --enable-asserts test/runtime_session_test.dart`.
+// Native `libnv_runtime` FFI suite: `dart run --enable-asserts test/runtime_session_test.dart`.
 //
-// Loads `libnve_runtime`, the kitchen-sink app module, and the echo fixture app
-// (`NVE_RUNTIME_LIB` / `NVE_KITCHEN_SINK_LIB` / `NVE_HOST_FIXTURE_APP_LIB`, else `<repo>/target/debug`;
-// build with `cargo build -p nve-runtime -p nve-example-kitchen-sink -p nve-host-fixtures`).
+// Loads `libnv_runtime`, the kitchen-sink app module, and the echo fixture app
+// (`NV_RUNTIME_LIB` / `NV_KITCHEN_SINK_LIB` / `NV_HOST_FIXTURE_APP_LIB`, else `<repo>/target/debug`;
+// build with `cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`).
 import 'dart:convert' show jsonEncode;
 import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'src/check.dart';
 import 'src/runtime_ingress_suite.dart';
@@ -30,10 +30,10 @@ String _lib(String env, String stem) {
     }
   }
   throw StateError(
-      '$name not found: set $env or run `cargo build -p nve-runtime -p nve-example-kitchen-sink -p nve-host-fixtures`');
+      '$name not found: set $env or run `cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`');
 }
 
-void _expectStatus(Check c, NveRuntimeStatus status, void Function() body, String what) {
+void _expectStatus(Check c, NvRuntimeStatus status, void Function() body, String what) {
   final e = c.throwsA<RuntimeException>(body, what);
   if (e != null) {
     c.eq(e.status, status, '$what status');
@@ -113,7 +113,7 @@ List<(int, double, double)> _pressTargets(SceneReader s, double viewportHeight) 
   return [
     for (var i = 1; i < s.nodeCapacity; i++)
       if (s.rowOf(interaction, i) case final r when r >= 0)
-        if (interaction!.eventMask(r, InteractionTable.eventsWord) & NveInteractionEventSet.press != 0 &&
+        if (interaction!.eventMask(r, InteractionTable.eventsWord) & NvInteractionEventSet.press != 0 &&
             s.width(i) > 0 &&
             s.y(i) + s.height(i) / 2 > 0 &&
             s.y(i) + s.height(i) / 2 < viewportHeight)
@@ -135,12 +135,12 @@ bool _sameBytes(Uint8List a, Uint8List b) {
 
 /// Resource kind of each core table's resource field(s), by table name.
 const _resourceKinds = {
-  'nve.grid': 'nve.res.grid_tracks',
-  'nve.visual': 'nve.res.box_shadows|nve.res.background_fill',
-  'nve.motion': 'nve.res.transitions',
-  'nve.responsive': 'nve.res.responsive_rules',
-  'nve.interaction': 'nve.res.state_rules',
-  'nve.accessibility': 'nve.res.aria_relations',
+  'nv.grid': 'nv.res.grid_tracks',
+  'nv.visual': 'nv.res.box_shadows|nv.res.background_fill',
+  'nv.motion': 'nv.res.transitions',
+  'nv.responsive': 'nv.res.responsive_rules',
+  'nv.interaction': 'nv.res.state_rules',
+  'nv.accessibility': 'nv.res.aria_relations',
 };
 
 /// Slice 2B-0 embedding-host hooks against the kitchen sink.
@@ -151,7 +151,7 @@ void _runtimeHooks(Check c, RuntimeSession session) {
     c.eq(session.resourcePayload(0), null, 'resource id 0 is absent');
     c.eq(session.resourcePayload(0xFFFFFF), null, 'unknown resource id is NOT_FOUND');
     var n = 0;
-    for (final info in nveTables) {
+    for (final info in nvTables) {
       final table = s.findTable(info.key);
       if (table == null) {
         continue;
@@ -189,12 +189,12 @@ void _runtimeHooks(Check c, RuntimeSession session) {
   session.restoreState(snapshot);
   session.tick(0);
   c.that(_sameBytes(session.snapshotState(), snapshot), 'restore -> snapshot round-trips');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.applyHotPatch(Uint8List(4)), 'malformed NVE_HOT_PATCH patch');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.applyHotPatch(Uint8List(4)), 'malformed NV_HOT_PATCH patch');
 
   // ---- state files (crash-atomic StateFile round trip) --------------------------------------
-  final dir = Directory.systemTemp.createTempSync('nve_state_');
+  final dir = Directory.systemTemp.createTempSync('nv_state_');
   try {
-    final path = '${dir.path}/app.nve';
+    final path = '${dir.path}/app.nv';
     c.eq(session.restoreStateFile(path, 1), false, 'missing state file restores nothing');
     c.eq(session.saveStateFile(path, 1), true, 'kitchen sink state saved');
     c.that(File(path).existsSync(), 'state file written');
@@ -209,13 +209,13 @@ void _runtimeHooks(Check c, RuntimeSession session) {
   }
 }
 
-/// Encodes a minimal valid core-only `NVE2` keyframe creating [childCount] children under
+/// Encodes a minimal valid core-only `NV02` keyframe creating [childCount] children under
 /// `rootNodeId` (zero optional module tables) so `saveFrame0File` -> `bootFrame0File` round-trips
 /// against `core_tables_schema_hash()`.
-Uint8List _coreOnlyFrame0Nve2({required int childCount}) {
+Uint8List _coreOnlyFrame0Nv02({required int childCount}) {
   final totalNodes = 1 + childCount;
   final words = <int>[
-    0x3245564E, // "NVE2" LE
+    0x3230564E, // "NV02" LE
     3, // version = 3, flags = 0
     1, 0, // frame = 1 (u64 LE)
     2, // op_count = 2 (CreateNodes, SetChildren)
@@ -239,18 +239,18 @@ Uint8List _coreOnlyFrame0Nve2({required int childCount}) {
   return out;
 }
 
-/// Runtime ABI v6 wrapper invocation against live `libnve_runtime`: `measureSurface`,
+/// Runtime ABI v6 wrapper invocation against live `libnv_runtime`: `measureSurface`,
 /// `setIntrinsicSizeInvalidatedListener`, `saveFrame0File` / `bootFrame0File` / `bootFrame0Bytes`,
 /// `setHostCallbacks`, `completeHostRequest`, `pushHostEvent`, and `publishHostChannel`.
 void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession attached) {
   // 1. `measureSurface` DRY_RUN + IDEAL + invalid constraints against live kitchen-sink scene.
-  final bounded = attached.measureSurface(minW: 0, minH: 0, maxW: 320, maxH: 240, flags: nveMeasureFlagDryRun);
+  final bounded = attached.measureSurface(minW: 0, minH: 0, maxW: 320, maxH: 240, flags: nvMeasureFlagDryRun);
   c.that(bounded.width > 0 && bounded.width <= 320.5 && bounded.height > 0 && bounded.height <= 240.5,
       'bounded measureSurface fits [0..320] x [0..240] (${bounded.width}x${bounded.height})');
   final ideal = attached.measureSurface(
-      minW: 0, minH: 0, maxW: 100, maxH: 50, flags: nveMeasureFlagDryRun | nveMeasureFlagIdeal);
+      minW: 0, minH: 0, maxW: 100, maxH: 50, flags: nvMeasureFlagDryRun | nvMeasureFlagIdeal);
   c.that(ideal.width > 0 && ideal.height > 0, 'ideal measureSurface returns positive size');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => attached.measureSurface(minW: -1), 'negative minW rejected');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => attached.measureSurface(minW: -1), 'negative minW rejected');
 
   // 2. `setIntrinsicSizeInvalidatedListener`: register, re-register, and clear cleanly.
   attached.setIntrinsicSizeInvalidatedListener(() {});
@@ -258,34 +258,34 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   attached.setIntrinsicSizeInvalidatedListener(null);
 
   // 3. Frame-0 save -> boot via file & bytes into fresh sessions.
-  //    Kitchen sink uses optional module table `HtmlDataAttrs`, so its `frame0.nve2` carries a
+  //    Kitchen sink uses optional module table `HtmlDataAttrs`, so its `frame0.nv02` carries a
   //    non-core schema hash (rejected by core-only cold boot); core-only scenes round-trip fully.
-  final dir = Directory.systemTemp.createTempSync('nve_frame0_');
+  final dir = Directory.systemTemp.createTempSync('nv_frame0_');
   try {
-    final ksPath = '${dir.path}/kitchen_sink_frame0.nve2';
+    final ksPath = '${dir.path}/kitchen_sink_frame0.nv02';
     c.eq(attached.saveFrame0File(ksPath, appBuildId: 77, envHash: 88), true, 'saveFrame0File persists kitchen sink');
-    c.that(File(ksPath).existsSync(), 'kitchen-sink frame0.nve2 exists on disk');
+    c.that(File(ksPath).existsSync(), 'kitchen-sink frame0.nv02 exists on disk');
     final ksBytes = File(ksPath).readAsBytesSync();
-    c.that(ksBytes.length > 40, 'kitchen-sink frame0.nve2 non-empty');
+    c.that(ksBytes.length > 40, 'kitchen-sink frame0.nv02 non-empty');
 
-    final corePath = '${dir.path}/core_frame0.nve2';
+    final corePath = '${dir.path}/core_frame0.nv02';
     final coreProducer = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
     try {
-      coreProducer.submitNve2(_coreOnlyFrame0Nve2(childCount: 12));
+      coreProducer.submitNv02(_coreOnlyFrame0Nv02(childCount: 12));
       coreProducer.tick(0);
       c.eq(coreProducer.saveFrame0File(corePath, appBuildId: 77, envHash: 88), true,
           'saveFrame0File persists core-only scene');
     } finally {
       coreProducer.dispose();
     }
-    c.that(File(corePath).existsSync(), 'core frame0.nve2 exists on disk');
+    c.that(File(corePath).existsSync(), 'core frame0.nv02 exists on disk');
     final savedBytes = File(corePath).readAsBytesSync();
-    c.that(savedBytes.length > 40, 'core frame0.nve2 non-empty');
+    c.that(savedBytes.length > 40, 'core frame0.nv02 non-empty');
 
     final cold = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
     try {
-      c.eq(cold.saveFrame0File('${dir.path}/empty.nve2'), false, 'empty surface saveFrame0File returns false');
-      c.eq(cold.bootFrame0File('${dir.path}/missing.nve2', appBuildId: 77, envHash: 88), false,
+      c.eq(cold.saveFrame0File('${dir.path}/empty.nv02'), false, 'empty surface saveFrame0File returns false');
+      c.eq(cold.bootFrame0File('${dir.path}/missing.nv02', appBuildId: 77, envHash: 88), false,
           'missing frame0 file returns false');
       c.eq(cold.bootFrame0Bytes(ksBytes, appBuildId: 77, envHash: 88), false,
           'core-only bootFrame0Bytes rejects optional-module-table snapshot');
@@ -296,7 +296,7 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
       c.eq(cold.bootFrame0Bytes(Uint8List.fromList([1, 2, 3, 4]), appBuildId: 77, envHash: 88), false,
           'corrupt bootFrame0Bytes returns false');
       c.eq(cold.bootFrame0File(corePath, appBuildId: 78, envHash: 88), false, 'mismatched buildId returns false');
-      c.that(!File(corePath).existsSync(), 'mismatched NVE2 frame0 file auto-removed');
+      c.that(!File(corePath).existsSync(), 'mismatched NV02 frame0 file auto-removed');
     } finally {
       cold.dispose();
     }
@@ -318,8 +318,8 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   final tok = attached.directSurfaceTokenStruct();
   final (tokSid, tokGen) = attached.directSurfaceToken();
   c.eq((tok.surfaceId, tok.reloadGen), (tokSid, tokGen), 'directSurfaceTokenStruct matches directSurfaceToken');
-  final canonBroadcast = nveSurfaceToken(surfaceId: 0, reloadGen: 99);
-  c.eq((canonBroadcast.surfaceId, canonBroadcast.reloadGen), (0, 0), 'nveSurfaceToken canonicalizes broadcast');
+  final canonBroadcast = nvSurfaceToken(surfaceId: 0, reloadGen: 99);
+  c.eq((canonBroadcast.surfaceId, canonBroadcast.reloadGen), (0, 0), 'nvSurfaceToken canonicalizes broadcast');
   attached.directAsyncDone(999999, ModStatus.cancelled.code);
   attached.directAsyncDone(999998, ModStatus.ok.code, Uint8List.fromList([1, 2, 3, 4]));
   c.eq(
@@ -339,20 +339,20 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   );
 }
 
-/// Real app-emitted events across the runtime C ABI: `libnve_host_fixture_app` echoes props as a
-/// structured `Custom` event (`NveBinValue` payload) and, on `malformed`, first emits a `"malformed"`
-/// custom event carrying invalid `NveBinValue` payload bytes (`[0xFF]`).
+/// Real app-emitted events across the runtime C ABI: `libnativeview_host_fixture_app` echoes props as a
+/// structured `Custom` event (`NvBinValue` payload) and, on `malformed`, first emits a `"malformed"`
+/// custom event carrying invalid `NvBinValue` payload bytes (`[0xFF]`).
 void _fixtureAppEvents(Check c, RuntimeApi api) {
   final session = RuntimeSession(api, surfaceId: 7);
   try {
-    session.attachAppLibrary(ffi.DynamicLibrary.open(_lib('NVE_HOST_FIXTURE_APP_LIB', 'nve_host_fixture_app')));
+    session.attachAppLibrary(ffi.DynamicLibrary.open(_lib('NV_HOST_FIXTURE_APP_LIB', 'nativeview_host_fixture_app')));
     session.tick(0);
     c.eq(session.drainEmittedEvents(), const <RuntimeEvent>[], 'nothing emitted before props');
     c.eq(session.setProps({'count': 3, 'label': 'hi'}), true, 'new props re-render the fixture app');
     final events = session.drainEmittedEvents();
     c.eq(events.length, 1, 'one emitted event');
     if (events case [final e]) {
-      c.eq(e.table, nveTableCustom, 'custom table');
+      c.eq(e.table, nvTableCustom, 'custom table');
       c.that(e.isCustom, 'custom event');
       c.eq((e.name, e.nodeId, e.surfaceId), ('props', 1, 7), 'name + node + surface');
       c.eq(jsonEncode(e.value), '{"count":2,"keys":["count","label"],"ok":true,"ratio":0.5}', 'structured value');
@@ -363,8 +363,8 @@ void _fixtureAppEvents(Check c, RuntimeApi api) {
     final mixed = session.drainEmittedEvents();
     c.eq(mixed.map((e) => e.name).join('|'), 'malformed|props', 'malformed payload leaves batch intact');
     if (mixed.length == 2) {
-      c.eq(mixed[0].value, null, 'invalid NveBinValue decodes as null value');
-      c.eq(mixed[0].data?.toList().join(','), '255', 'invalid NveBinValue raw bytes preserved');
+      c.eq(mixed[0].value, null, 'invalid NvBinValue decodes as null value');
+      c.eq(mixed[0].data?.toList().join(','), '255', 'invalid NvBinValue raw bytes preserved');
       c.eq(jsonEncode(mixed[1].value), '{"count":1,"keys":["malformed"],"ok":true,"ratio":0.5}', 'second event intact');
     }
     // Wake listener swaps: re-registering and clearing never leaves a dangling callable.
@@ -379,8 +379,8 @@ void _fixtureAppEvents(Check c, RuntimeApi api) {
 void main() {
   final c = Check();
   runRuntimeIngress(c);
-  c.throwsA<ArgumentError>(() => RuntimeApi.open('/nonexistent/libnve_runtime_missing.dylib'), 'missing library');
-  final api = RuntimeApi.open(_lib('NVE_RUNTIME_LIB', 'nve_runtime'));
+  c.throwsA<ArgumentError>(() => RuntimeApi.open('/nonexistent/libnv_runtime_missing.dylib'), 'missing library');
+  final api = RuntimeApi.open(_lib('NV_RUNTIME_LIB', 'nv_runtime'));
   c.eq(api.lastError(), '', 'no error before any call');
 
   final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
@@ -396,20 +396,20 @@ void main() {
   c.eq(session.withScene((s) => s.nodeCapacity) >= 0, true, 'scene still readable after the rejected dispose');
   final first = session.withScene((s) => s);
   c.that(identical(session.withScene((s) => s), first), 'unchanged publication reuses the validated reader');
-  session.withScene((_) => _expectStatus(c, NveRuntimeStatus.busy, () => session.tick(0), 'tick while scene held'));
-  session.submitNve2(Uint8List(0));
-  _expectStatus(c, NveRuntimeStatus.io, () => session.submitNve2(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8])),
-      'garbage NVE2 frame is a wire decode error');
-  _expectStatus(c, NveRuntimeStatus.notFound, () => session.scrollBy(rootNodeId, 0, 10), 'root is no scroll container');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.scrollBy(rootNodeId, double.nan, 0), 'non-finite scroll');
+  session.withScene((_) => _expectStatus(c, NvRuntimeStatus.busy, () => session.tick(0), 'tick while scene held'));
+  session.submitNv02(Uint8List(0));
+  _expectStatus(c, NvRuntimeStatus.io, () => session.submitNv02(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8])),
+      'garbage NV02 frame is a wire decode error');
+  _expectStatus(c, NvRuntimeStatus.notFound, () => session.scrollBy(rootNodeId, 0, 10), 'root is no scroll container');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.scrollBy(rootNodeId, double.nan, 0), 'non-finite scroll');
   c.eq(session.hitTest(10, 10), null, 'empty scene hit-test misses');
-  c.throwsA<Object>(() => session.dispatchEvents([RuntimeEvent.tableText(Key64.of('nve.test.sample'), 0, '\uD800', nodeId: 1)]), 'lone surrogate rejected');
+  c.throwsA<Object>(() => session.dispatchEvents([RuntimeEvent.tableText(Key64.of('nv.test.sample'), 0, '\uD800', nodeId: 1)]), 'lone surrogate rejected');
   c.eq(session.dispatchEvents(const []), false, 'empty batch');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.pairConnect('not a uri'), 'malformed pair uri');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.pairConnect('not a uri'), 'malformed pair uri');
   c.eq(session.isPairConnected, false, 'not paired');
 
-  // ---- live app: kitchen-sink module attached through `nve_get_interface` -------------------
-  final module = ffi.DynamicLibrary.open(_lib('NVE_KITCHEN_SINK_LIB', 'nve_example_kitchen_sink'));
+  // ---- live app: kitchen-sink module attached through `nv_get_interface` -------------------
+  final module = ffi.DynamicLibrary.open(_lib('NV_KITCHEN_SINK_LIB', 'nativeview_example_kitchen_sink'));
   var wakes = 0;
   session
     ..setWakeListener(() => wakes++)
@@ -431,8 +431,8 @@ void main() {
   c.that(bottom > 0, 'layout has height ($bottom)');
   final m = session.metrics();
   c.that(m.liveNodes >= live && m.frameId > 0, 'metrics (${m.liveNodes} live, frame ${m.frameId})');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.submitNve2(Uint8List.fromList([0, 0, 0, 0])),
-      'NVE2 rejected while an app is attached');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.submitNv02(Uint8List.fromList([0, 0, 0, 0])),
+      'NV02 rejected while an app is attached');
 
   if (interactive > 0) {
     final (cx, cy, id) = session.withScene((s) => (s.x(interactive) + s.width(interactive) / 2,
@@ -445,8 +445,8 @@ void main() {
     var rerendered = false, changed = false;
     for (final (target, x, y) in targets.take(40)) {
       rerendered = session.dispatchEvents([
-            RuntimeEvent.pointer(NveInteractionEvent.pointerDown, target, x, y),
-            RuntimeEvent.pointer(NveInteractionEvent.pointerUp, target, x, y),
+            RuntimeEvent.pointer(NvInteractionEvent.pointerDown, target, x, y),
+            RuntimeEvent.pointer(NvInteractionEvent.pointerUp, target, x, y),
             RuntimeEvent.press(target, x, y),
           ]) ||
           rerendered;
@@ -505,7 +505,7 @@ void main() {
   session.tick(1 / 60);
   final wide = session.withScene((s) => _summarize(s).$4);
   c.that(wide > right, 'wider viewport relayouts natively ($right -> $wide)');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.setViewport(-1, 600, 1), 'negative viewport');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.setViewport(-1, 600, 1), 'negative viewport');
 
   session.detachApp();
   c.eq(session.appLibrary, null, 'detach drops the module');
@@ -524,7 +524,7 @@ void main() {
   c.eq(wakes, 0, 'no spurious wakes from a synchronous app');
 
   c.failures.forEach(stderr.writeln);
-  stdout.writeln('nve_host runtime ffi: ${c.passed} checks passed, ${c.failed} failed');
+  stdout.writeln('nativeview_host runtime ffi: ${c.passed} checks passed, ${c.failed} failed');
   if (c.failed != 0) {
     exitCode = 1;
   }

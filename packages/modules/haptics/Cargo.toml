@@ -1,9 +1,9 @@
 [package]
-name = "nve-haptics"
+name = "nativeview-haptics"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE tactile haptic feedback capability module (NVE_MOD_HAPTICS_SERVICE_ID = 0x0016)"
+description = "Standalone opt-in NV tactile haptic feedback capability module (NV_MOD_HAPTICS_SERVICE_ID = 0x0016)"
 
 [features]
 default = ["spec"]
@@ -14,12 +14,12 @@ spec = []
 native = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 
 [build-dependencies]
-nve-module-build = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -29,17 +29,17 @@ name = "haptics_bench"
 harness = false
 
 [dev-dependencies]
-nve-haptics = { workspace = true, features = ["native"] }
-nve-test-support = { workspace = true }
+nativeview-haptics = { workspace = true, features = ["native"] }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveHapticsApple"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewHapticsApple"
 
-[package.metadata.nve.direct_host]
+[package.metadata.nativeview.direct_host]
 os_spec = true
 default_os_link = true
 apple_os_target = true

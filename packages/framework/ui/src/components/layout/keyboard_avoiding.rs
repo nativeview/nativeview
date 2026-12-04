@@ -1,10 +1,10 @@
 //! Reactive soft-keyboard inset hooks ([`use_keyboard_insets`], [`use_effective_bottom_inset`])
-//! and [`KeyboardAvoidingView`] layout container built directly on `nve_dioxus::use_trait`.
+//! and [`KeyboardAvoidingView`] layout container built directly on `nativeview_dioxus::use_trait`.
 
 use dioxus_core_macro::Props;
-use nve_abi::EdgeInsets;
-use nve_dioxus::prelude::*;
-pub use nve_dioxus::{effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets};
+use nativeview_abi::EdgeInsets;
+use nativeview_dioxus::prelude::*;
+pub use nativeview_dioxus::{effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets};
 
 /// Subscribes strictly to the [`KeyboardInsets`] trait from the nearest [`TraitScope`] or
 /// [`TraitProvider`] (zero re-renders on unrelated trait updates).
@@ -30,7 +30,7 @@ pub fn use_effective_bottom_inset() -> f32 {
 pub fn KeyboardAvoidingView(
     #[props(default = true)] include_safe_area: bool,
     #[props(default)] extra_bottom_padding: f32,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -56,12 +56,12 @@ pub fn KeyboardAvoidingView(
             bottom,
             left: 0.0,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     rsx! {
         view {
             test_id: test_id,
-            nve_style: container_style,
+            nv_style: container_style,
             {children}
         }
     }

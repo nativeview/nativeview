@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-webview-web`: `WebViewWebSystem` SSR emission.
+//! Criterion micro-benchmarks for `nativeview-webview-web`: `WebViewWebSystem` SSR emission.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_webview::WebView;
-    use nve_webview_web::WebViewWebSystem;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_webview::WebView;
+    use nativeview_webview_web::WebViewWebSystem;
 
     fn bench_webview_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();
@@ -19,7 +19,7 @@ mod native {
         let mut children = Vec::with_capacity(16);
         for _ in 0..16 {
             let n = tx.create();
-            tx.edit::<WebView>(n).initial_url("https://nve.dev/docs");
+            tx.edit::<WebView>(n).initial_url("https://nv.dev/docs");
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);

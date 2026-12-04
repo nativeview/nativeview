@@ -416,7 +416,7 @@ fn zero_false_positives_on_distinct_bodies_guards_noops_small_prelude_and_distin
                 Ty::F32 => "float",
                 Ty::F64 => "double",
                 Ty::Str => "const char*",
-                Ty::Val => "NveValue",
+                Ty::Val => "NvValue",
                 Ty::Void => "void",
             }
         }
@@ -426,7 +426,7 @@ fn zero_false_positives_on_distinct_bodies_guards_noops_small_prelude_and_distin
                 Ty::U8 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 => "int",
                 Ty::F32 | Ty::F64 => "double",
                 Ty::Str => "String",
-                Ty::Val => "NveValue",
+                Ty::Val => "NvValue",
                 Ty::Void => "void",
             }
         }

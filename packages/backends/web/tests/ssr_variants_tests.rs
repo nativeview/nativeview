@@ -1,10 +1,10 @@
 //! `ssr_style_overrides`: restyling a base SSR render into another appearance by content class,
 //! per node when a shared base class diverges, and refusing structurally different trees.
 
-use nve_backend_web::ssr_variants::{ssr_style_overrides, write_scoped_overrides, SsrVariantMismatch};
-use nve_backend_web::{ResolvedNodeStyle, WebBackend, WebTableRegistry, WebTableSystem};
-use nve_tables::tables::{DebugId, Visual};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nativeview_backend_web::ssr_variants::{ssr_style_overrides, write_scoped_overrides, SsrVariantMismatch};
+use nativeview_backend_web::{ResolvedNodeStyle, WebBackend, WebTableRegistry, WebTableSystem};
+use nativeview_tables::tables::{DebugId, Visual};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, TableSlot};
 
 /// Root with one child per background; equal colors share one SSR content class.
 fn tree(backgrounds: &[(u8, u8, u8)]) -> NodeStore {
@@ -37,9 +37,9 @@ fn nodes_sharing_a_class_are_restyled_by_that_class_once() {
     let reg = WebTableRegistry::new();
     let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT, ACCENT]), &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
-    let struct_sel = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => ".n",
-        nve_backend_web::CssClassNaming::Compact => "._n",
+    let struct_sel = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => ".n",
+        nativeview_backend_web::CssClassNaming::Compact => "._n",
     };
     assert!(rules[0].selector.starts_with(struct_sel), "{rules:?}");
     assert!(rules[0].declarations.contains("background:#f6f6f8"), "{rules:?}");
@@ -56,7 +56,7 @@ fn a_shared_base_class_that_diverges_falls_back_to_node_ids() {
     let reg = WebTableRegistry::new();
     let rules = ssr_style_overrides(&base, &tree(&[LIGHT, DARK]), &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
-    assert!(rules[0].selector.starts_with("[data-nve-id=\""), "{rules:?}");
+    assert!(rules[0].selector.starts_with("[data-nv-id=\""), "{rules:?}");
     let html = WebBackend::new().render_ssr(&base).html;
     let attr = &rules[0].selector[1..rules[0].selector.len() - 1];
     assert!(html.contains(attr), "{attr} missing from {html}");
@@ -112,9 +112,9 @@ fn scoped_output_prefixes_every_selector_and_merges_equal_declarations() {
     let mut css = String::new();
     write_scoped_overrides(&rules, "html.x", &mut css);
     assert_eq!(css.matches('{').count(), 1, "equal declarations share one rule: {css}");
-    let struct_sel = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => "html.x .n",
-        nve_backend_web::CssClassNaming::Compact => "html.x ._n",
+    let struct_sel = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => "html.x .n",
+        nativeview_backend_web::CssClassNaming::Compact => "html.x ._n",
     };
     assert_eq!(css.matches(struct_sel).count(), 2, "{css}");
 }
@@ -130,7 +130,7 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
             let Some(row) = store.try_row::<DebugId>(node) else { return };
             let val = row.slot();
             if !val.is_empty() {
-                out.push_hashed_class_rule("nve-plug-", format!("accent-color:{val};"));
+                out.push_hashed_class_rule("nv-plug-", format!("accent-color:{val};"));
             }
         }
     }
@@ -156,9 +156,9 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
     let light = make("#0284c7", "#16a34a");
     let rules = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
     assert_eq!(rules.len(), 2, "{rules:?}");
-    let plug_sel = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => ".nve-plug-",
-        nve_backend_web::CssClassNaming::Compact => "._p",
+    let plug_sel = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => ".nv-plug-",
+        nativeview_backend_web::CssClassNaming::Compact => "._p",
     };
     assert!(
         rules.iter().any(|r| r.selector.starts_with(plug_sel) && r.declarations == "accent-color:#0284c7;"),
@@ -175,12 +175,12 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
     assert_eq!(unset_rules.len(), 2, "{unset_rules:?}");
     assert!(unset_rules.iter().all(|r| r.declarations == "accent-color:unset;"), "{unset_rules:?}");
 
-    // 3. Plugin rule absent in base (no classes at all on `bare`), added in variant -> `[data-nve-id]`.
+    // 3. Plugin rule absent in base (no classes at all on `bare`), added in variant -> `[data-nv-id]`.
     let added = ssr_style_overrides(&cleared, &light, &reg).expect("same tree");
     assert_eq!(added.len(), 2, "{added:?}");
     assert!(
-        added.iter().any(|r| r.selector.starts_with("[data-nve-id=\"") && r.declarations == "accent-color:#0284c7;"),
-        "classless base node gaining plugin class must fall back to [data-nve-id]: {added:?}"
+        added.iter().any(|r| r.selector.starts_with("[data-nv-id=\"") && r.declarations == "accent-color:#0284c7;"),
+        "classless base node gaining plugin class must fall back to [data-nv-id]: {added:?}"
     );
 }
 
@@ -196,7 +196,7 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
             let val = row.slot();
             if !val.is_empty() {
                 // Intentionally omit trailing `;` to exercise `;` separator hardening.
-                out.push_hashed_class_rule("nve-plug-", format!("--nve-plug-tint:{val}"));
+                out.push_hashed_class_rule("nv-plug-", format!("--nv-plug-tint:{val}"));
             }
         }
     }
@@ -217,37 +217,37 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
     let mut reg = WebTableRegistry::new();
     reg.register(TintPlugin);
 
-    // 1. Plain node has `.n111`, plugin node has `.n111.nve-plug-xxx`. Only plain changes bg:
-    //    emitting `.n111 { background:#f6f6f8; }` would clobber `with_plug`, so plain must fall back to `[data-nve-id]`.
+    // 1. Plain node has `.n111`, plugin node has `.n111.nv-plug-xxx`. Only plain changes bg:
+    //    emitting `.n111 { background:#f6f6f8; }` would clobber `with_plug`, so plain must fall back to `[data-nv-id]`.
     let base = make(DARK, DARK, "#38bdf8");
     let variant_only_plain = make(LIGHT, DARK, "#38bdf8");
     let rules = ssr_style_overrides(&base, &variant_only_plain, &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
-    assert!(rules[0].selector.starts_with("[data-nve-id=\""), "must not clobber superset node: {rules:?}");
+    assert!(rules[0].selector.starts_with("[data-nv-id=\""), "must not clobber superset node: {rules:?}");
     assert_eq!(rules[0].declarations, "background:#f6f6f8;");
 
-    // 2. Plain changes bg to LIGHT; plugin node keeps DARK bg and changes tint -> plain falls back to `[data-nve-id]`,
-    //    plugin node keeps its compound `.n111.nve-plug-xxx`, and `write_scoped_overrides` emits `[data-nve-id]` AFTER class rules.
+    // 2. Plain changes bg to LIGHT; plugin node keeps DARK bg and changes tint -> plain falls back to `[data-nv-id]`,
+    //    plugin node keeps its compound `.n111.nv-plug-xxx`, and `write_scoped_overrides` emits `[data-nv-id]` AFTER class rules.
     let variant_diverge = make(LIGHT, DARK, "#0284c7");
     let rules2 = ssr_style_overrides(&base, &variant_diverge, &reg).expect("same tree");
     assert_eq!(rules2.len(), 2, "{rules2:?}");
-    let plug_sel = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => ".nve-plug-",
-        nve_backend_web::CssClassNaming::Compact => "._p",
+    let plug_sel = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => ".nv-plug-",
+        nativeview_backend_web::CssClassNaming::Compact => "._p",
     };
     assert!(rules2[0].selector.contains(plug_sel), "class rule first: {rules2:?}");
-    assert_eq!(rules2[0].declarations, "--nve-plug-tint:#0284c7;");
-    assert!(rules2[1].selector.starts_with("[data-nve-id=\""), "node id fallback second: {rules2:?}");
+    assert_eq!(rules2[0].declarations, "--nv-plug-tint:#0284c7;");
+    assert!(rules2[1].selector.starts_with("[data-nv-id=\""), "node id fallback second: {rules2:?}");
     assert_eq!(rules2[1].declarations, "background:#f6f6f8;");
 
     let mut css = String::new();
     write_scoped_overrides(&rules2, "html.x", &mut css);
     let class_pos = css.find(plug_sel).expect("class selector");
-    let id_pos = css.find("[data-nve-id=").expect("id selector");
-    assert!(class_pos < id_pos, "write_scoped_overrides must emit class rules before [data-nve-id]: {css}");
+    let id_pos = css.find("[data-nv-id=").expect("id selector");
+    assert!(class_pos < id_pos, "write_scoped_overrides must emit class rules before [data-nv-id]: {css}");
 
     // 3. Compatible shared override: BOTH change bg to LIGHT, plugin node also changes tint ->
-    //    plain `.n111` stays a class rule (zero clobber) and `.n111.nve-plug-xxx` updates tint+bg.
+    //    plain `.n111` stays a class rule (zero clobber) and `.n111.nv-plug-xxx` updates tint+bg.
     let variant_compat = make(LIGHT, LIGHT, "#0284c7");
     let rules3 = ssr_style_overrides(&base, &variant_compat, &reg).expect("same tree");
     assert!(
@@ -258,7 +258,7 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
 
 #[test]
 fn web_ssr_emits_user_select_and_webkit_prefix_only_when_non_auto() {
-    use nve_tables::tables::{TextContent, Typography, UserSelect};
+    use nativeview_tables::tables::{TextContent, Typography, UserSelect};
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
@@ -315,7 +315,7 @@ fn web_ssr_emits_user_select_and_webkit_prefix_only_when_non_auto() {
         out.style_css
     );
 
-    let raw_html = nve_backend_web::WebStoreRenderer::new().render_ssr(&store, NodeId::ROOT);
+    let raw_html = nativeview_backend_web::WebStoreRenderer::new().render_ssr(&store, NodeId::ROOT);
     assert!(raw_html.contains("user-select:auto;-webkit-user-select:auto;"), "html: {raw_html}");
     assert!(raw_html.contains("user-select:text;-webkit-user-select:text;"), "html: {raw_html}");
     assert!(raw_html.contains("user-select:none;-webkit-user-select:none;"), "html: {raw_html}");
@@ -339,8 +339,8 @@ fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
             let val = row.slot();
             if !val.is_empty() {
                 out.push_hashed_class_rule(
-                    "nve-nst-",
-                    format!("--nve-nested-fg:{val};& .tip{{opacity:0;pointer-events:none;}}& .band:is(:hover,:focus-within) .tip{{opacity:1;}}"),
+                    "nv-nst-",
+                    format!("--nv-nested-fg:{val};& .tip{{opacity:0;pointer-events:none;}}& .band:is(:hover,:focus-within) .tip{{opacity:1;}}"),
                 );
             }
         }
@@ -365,11 +365,11 @@ fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
 
     let diff = ssr_style_overrides(&dark, &light, &reg).expect("matching tree");
     assert_eq!(diff.len(), 1, "{diff:?}");
-    assert_eq!(diff[0].declarations, "--nve-nested-fg:#0284c7;");
+    assert_eq!(diff[0].declarations, "--nv-nested-fg:#0284c7;");
 
     let unset = ssr_style_overrides(&dark, &cleared, &reg).expect("matching tree");
     assert_eq!(unset.len(), 1, "{unset:?}");
-    assert_eq!(unset[0].declarations, "--nve-nested-fg:unset;");
+    assert_eq!(unset[0].declarations, "--nv-nested-fg:unset;");
     assert!(
         !unset[0].declarations.contains('{') && !unset[0].declarations.contains("pointer-events"),
         "nested blocks must never leak into :unset overrides: {:?}",

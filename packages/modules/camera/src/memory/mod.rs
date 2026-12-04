@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::spec::{
     emit_camera_session_state_changed, emit_camera_video_effects_changed, CameraCapabilities,
@@ -79,7 +79,7 @@ impl MemoryCameraBackend {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).system_effects_ui_opens
     }
 
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).event_sink = sink;
     }
 

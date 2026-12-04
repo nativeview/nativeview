@@ -1,12 +1,12 @@
 //! Z-ordered, clip-aware, scroll-shifted, sticky-clamped, animated `Transform2D` hit testing for
-//! [`crate::SkiaBackend`] delegating directly to [`nve_layout::LaidOutScene`].
+//! [`crate::SkiaBackend`] delegating directly to [`nativeview_layout::LaidOutScene`].
 
-use nve_abi::NodeId;
-use nve_layout::{LaidOutScene, StoreLayoutEngine};
-use nve_store::NodeStore;
+use nativeview_abi::NodeId;
+use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
+use nativeview_store::NodeStore;
 
-use nve_engine::InteractionTracker;
-use nve_tables::interaction::{CursorKind, FocusModality, InteractionState};
+use nativeview_engine::InteractionTracker;
+use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
 
 use crate::SkiaBackend;
 
@@ -129,7 +129,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .scene()
             .paragraphs()
             .map_or(&[][..], |p| p.dirty_paint_paragraphs());
-        let filtered = nve_layout::interaction::filter_visual_interaction_dirty(
+        let filtered = nativeview_layout::interaction::filter_visual_interaction_dirty(
             store,
             dirty,
             dirty_paras,

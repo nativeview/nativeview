@@ -5,23 +5,23 @@ fn codegen_reads_the_checkout_of_out_or_cwd_not_the_build() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
     let same = |found: Result<PathBuf, String>| found.unwrap().canonicalize().unwrap() == repo;
     // Out root inside the checkout (any depth), relative or absolute.
-    assert!(same(nve_checkout(Path::new("."))));
-    assert!(same(nve_checkout(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))));
+    assert!(same(nv_checkout(Path::new("."))));
+    assert!(same(nv_checkout(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))));
     // Out root outside any checkout: the working directory's checkout (cargo test runs in it).
-    assert!(same(nve_checkout(&std::env::temp_dir().join("nve-no-checkout"))));
+    assert!(same(nv_checkout(&std::env::temp_dir().join("nv-no-checkout"))));
 
     // Another checkout (a replayed build's own would be this repo): its specs, not this repo's.
-    let other = std::env::temp_dir().join(format!("nve_cli_other_checkout_{}", std::process::id()));
+    let other = std::env::temp_dir().join(format!("nv_cli_other_checkout_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&other);
     std::fs::create_dir_all(other.join(CODEGEN_TEMPLATES_REL)).unwrap();
     let out = other.join("packages/core/host-cxx");
     std::fs::create_dir_all(&out).unwrap();
-    assert_eq!(nve_checkout(&out).unwrap(), other);
+    assert_eq!(nv_checkout(&out).unwrap(), other);
     assert_eq!(discovered_specs(&out).unwrap(), [], "the other checkout has no module specs");
     // The out root wins over the working directory; no start inside a checkout is an error.
-    assert_eq!(find_nve_checkout([&out, &repo]), Some(other.clone()));
-    let outside = std::env::temp_dir().join("nve-no-checkout");
-    assert_eq!(find_nve_checkout([&outside, &std::env::temp_dir()]), None);
+    assert_eq!(find_nv_checkout([&out, &repo]), Some(other.clone()));
+    let outside = std::env::temp_dir().join("nv-no-checkout");
+    assert_eq!(find_nv_checkout([&outside, &std::env::temp_dir()]), None);
     std::fs::remove_dir_all(&other).unwrap();
 }
 
@@ -51,7 +51,7 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert!(parse_hybrid_targets("rust,").is_err());
 
     let tmp = std::env::temp_dir().join(format!(
-        "nve_cli_codegen_e2e_{}",
+        "nv_cli_codegen_e2e_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -78,90 +78,90 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
             .count();
         assert_eq!(per_spec, 8, "{} must emit 8 host bindings (C ABI, C11 wire, C++, Swift, Kotlin, JNI, TS, Dart)", spec.stem);
     }
-    assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_wire_c11.generated.h").exists());
+    assert!(tmp.join("packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h").exists());
     for vectors in [
         "packages/modules/linking/cxx/tests/linking_contract_vectors.generated.hpp",
-        "packages/modules/linking/apple/Tests/NveLinkingAppleTests/LinkingContractVectors.generated.swift",
+        "packages/modules/linking/apple/Tests/NativeViewLinkingAppleTests/LinkingContractVectors.generated.swift",
         "packages/modules/linking/dart/test/src/linking_contract_vectors.generated.dart",
     ] {
         assert!(tmp.join(vectors).is_file(), "missing {vectors}");
     }
-    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveModuleTables.java").exists());
-    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveSvgPicture.java").exists());
-    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveDrawList.java").exists());
-    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveChartSpec.java").exists());
-    assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
-    assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveDrawList.generated.swift").exists());
-    assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveSvgPicture.generated.swift").exists());
-    assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveChartSpec.generated.swift").exists());
-    assert!(!tmp.join("packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart").exists());
-    assert!(!tmp.join("packages/core/host-dart/lib/nve_draw_list.generated.dart").exists());
-    assert!(!tmp.join("packages/core/host-dart/lib/nve_svg_picture.generated.dart").exists());
-    assert!(tmp.join("packages/modules/canvas/apple/Sources/NveCanvasApple/NveDrawList.generated.swift").exists());
-    assert!(tmp.join("packages/modules/svg/apple/Sources/NveSvgApple/NveSvgPicture.generated.swift").exists());
-    assert!(tmp.join("packages/modules/charts/apple/Sources/NveChartsApple/NveChartSpec.generated.swift").exists());
-    assert!(tmp.join("packages/modules/svg/apple/Sources/NveSvgApple/NveSvgTables.generated.swift").exists());
-    assert!(tmp.join("packages/modules/canvas/apple/Sources/NveCanvasApple/NveCanvasTables.generated.swift").exists());
-    assert!(tmp.join("packages/modules/svg/dart/lib/src/nve_svg_tables.generated.dart").exists());
-    assert!(tmp.join("packages/modules/svg/dart/lib/src/nve_svg_picture.generated.dart").exists());
-    assert!(tmp.join("packages/modules/canvas/dart/lib/src/nve_canvas_tables.generated.dart").exists());
-    assert!(tmp.join("packages/modules/canvas/dart/lib/src/nve_draw_list.generated.dart").exists());
-    assert!(tmp.join("packages/modules/svg/android/src/main/java/dev/nve/modules/svg/generated/NveSvgTables.java").exists());
-    assert!(tmp.join("packages/modules/svg/android/src/main/java/dev/nve/modules/svg/generated/NveSvgPicture.java").exists());
-    assert!(tmp.join("packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java").exists());
-    assert!(tmp.join("packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveDrawList.java").exists());
-    assert!(tmp.join("packages/modules/charts/apple/Sources/NveChartsApple/NveChartsTables.generated.swift").exists());
-    assert!(tmp.join("packages/modules/charts/android/src/main/java/dev/nve/modules/charts/generated/NveChartsTables.java").exists());
-    assert!(tmp.join("packages/modules/charts/android/src/main/java/dev/nve/modules/charts/generated/NveChartSpec.java").exists());
-    assert!(tmp.join("packages/modules/charts/dart/lib/src/nve_charts_tables.generated.dart").exists());
-    assert!(tmp.join("packages/modules/charts/ts/nve_charts_tables.generated.ts").exists());
-    assert!(tmp.join("packages/modules/widgets/apple/Sources/NveWidgetsProviderApple/NveWidgetsTables.generated.swift").exists());
-    assert!(tmp.join("packages/modules/camera/android/src/main/java/dev/nve/camera/generated/NveCameraTables.java").exists());
-    assert!(tmp.join("cxx/cmake/NveModuleCatalog.generated.cmake").exists());
-    assert!(tmp.join("packages/modules/image/apple/Sources/NveImageApple/NveImageCachePolicy.generated.swift").exists());
-    assert!(tmp.join("packages/modules/image/cxx/include/nve/image/nve_image_cache_policy.generated.h").exists());
-    assert!(tmp.join("packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java").exists());
-    assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
-    assert!(!tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
-    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());
-    assert!(tmp.join("packages/modules/image/cxx/include/nve/image/nve_image_cache_abi.generated.h").exists());
-    assert!(tmp.join("packages/modules/media-fit/apple/Sources/NveMediaFit/NveMediaFitValues.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvModuleTables.java").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvSvgPicture.java").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvDrawList.java").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvChartSpec.java").exists());
+    assert!(!tmp.join("packages/core/host-swift/Sources/NativeViewHost/NvModuleTables.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-swift/Sources/NativeViewHost/NvDrawList.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-swift/Sources/NativeViewHost/NvSvgPicture.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-swift/Sources/NativeViewHost/NvChartSpec.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-dart/lib/src/generated/nv_module_tables.generated.dart").exists());
+    assert!(!tmp.join("packages/core/host-dart/lib/nv_draw_list.generated.dart").exists());
+    assert!(!tmp.join("packages/core/host-dart/lib/nv_svg_picture.generated.dart").exists());
+    assert!(tmp.join("packages/modules/canvas/apple/Sources/NativeViewCanvasApple/NvDrawList.generated.swift").exists());
+    assert!(tmp.join("packages/modules/svg/apple/Sources/NativeViewSvgApple/NvSvgPicture.generated.swift").exists());
+    assert!(tmp.join("packages/modules/charts/apple/Sources/NativeViewChartsApple/NvChartSpec.generated.swift").exists());
+    assert!(tmp.join("packages/modules/svg/apple/Sources/NativeViewSvgApple/NvSvgTables.generated.swift").exists());
+    assert!(tmp.join("packages/modules/canvas/apple/Sources/NativeViewCanvasApple/NvCanvasTables.generated.swift").exists());
+    assert!(tmp.join("packages/modules/svg/dart/lib/src/nv_svg_tables.generated.dart").exists());
+    assert!(tmp.join("packages/modules/svg/dart/lib/src/nv_svg_picture.generated.dart").exists());
+    assert!(tmp.join("packages/modules/canvas/dart/lib/src/nv_canvas_tables.generated.dart").exists());
+    assert!(tmp.join("packages/modules/canvas/dart/lib/src/nv_draw_list.generated.dart").exists());
+    assert!(tmp.join("packages/modules/svg/android/src/main/java/io/github/nativeview/modules/svg/generated/NvSvgTables.java").exists());
+    assert!(tmp.join("packages/modules/svg/android/src/main/java/io/github/nativeview/modules/svg/generated/NvSvgPicture.java").exists());
+    assert!(tmp.join("packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/generated/NvCanvasTables.java").exists());
+    assert!(tmp.join("packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/generated/NvDrawList.java").exists());
+    assert!(tmp.join("packages/modules/charts/apple/Sources/NativeViewChartsApple/NvChartsTables.generated.swift").exists());
+    assert!(tmp.join("packages/modules/charts/android/src/main/java/io/github/nativeview/modules/charts/generated/NvChartsTables.java").exists());
+    assert!(tmp.join("packages/modules/charts/android/src/main/java/io/github/nativeview/modules/charts/generated/NvChartSpec.java").exists());
+    assert!(tmp.join("packages/modules/charts/dart/lib/src/nv_charts_tables.generated.dart").exists());
+    assert!(tmp.join("packages/modules/charts/ts/nv_charts_tables.generated.ts").exists());
+    assert!(tmp.join("packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple/NvWidgetsTables.generated.swift").exists());
+    assert!(tmp.join("packages/modules/camera/android/src/main/java/io/github/nativeview/camera/generated/NvCameraTables.java").exists());
+    assert!(tmp.join("cxx/cmake/NvModuleCatalog.generated.cmake").exists());
+    assert!(tmp.join("packages/modules/image/apple/Sources/NativeViewImageApple/NvImageCachePolicy.generated.swift").exists());
+    assert!(tmp.join("packages/modules/image/cxx/include/nv/image/nv_image_cache_policy.generated.h").exists());
+    assert!(tmp.join("packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCachePolicy.java").exists());
+    assert!(!tmp.join("packages/core/host-swift/Sources/NativeViewHost/NvImageCachePolicy.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-cxx/include/nv/generated/nv_image_cache_policy.generated.h").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvImageCachePolicy.java").exists());
+    assert!(tmp.join("packages/modules/image/cxx/include/nv/image/nv_image_cache_abi.generated.h").exists());
+    assert!(tmp.join("packages/modules/media-fit/apple/Sources/NativeViewMediaFit/NvMediaFitValues.generated.swift").exists());
     let layouts = discovered_module_layouts(&tmp, &specs).expect("discover module layouts");
-    let img_policy_files = nve_codegen::generate_policy_files(&[&nve_image::policy::IMAGE_CACHE_POLICY], &layouts)
-        .expect("table-only nve-image policy resolves via PolicyHome::Module");
+    let img_policy_files = nativeview_codegen::generate_policy_files(&[&nativeview_image::policy::IMAGE_CACHE_POLICY], &layouts)
+        .expect("table-only nativeview-image policy resolves via PolicyHome::Module");
     assert_eq!(img_policy_files.len(), 3);
-    assert!(tmp.join("packages/modules/linking/cxx/include/nve/linking/nve_deep_link_policy.generated.h").exists());
-    assert!(tmp.join("packages/modules/linking/apple/Sources/NveLinkingApple/NveDeepLinkPolicy.generated.swift").exists());
-    assert!(tmp.join("packages/modules/linking/dart/lib/src/nve_deep_link_policy.generated.dart").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridWire.generated.h").exists());
-    assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());
-    assert!(tmp.join("packages/modules/camera/cxx/include/nve/camera/CameraHybridWire.generated.h").exists());
-    assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h").exists());
-    assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp").exists());
-    assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridWire.generated.h").exists());
-    assert!(tmp.join("packages/modules/clipboard/apple/Sources/NveClipboardApple/ClipboardHybridSpec.generated.swift").exists());
-    assert!(tmp.join("packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt").exists());
+    assert!(tmp.join("packages/modules/linking/cxx/include/nv/linking/nv_deep_link_policy.generated.h").exists());
+    assert!(tmp.join("packages/modules/linking/apple/Sources/NativeViewLinkingApple/NvDeepLinkPolicy.generated.swift").exists());
+    assert!(tmp.join("packages/modules/linking/dart/lib/src/nv_deep_link_policy.generated.dart").exists());
+    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
+    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
+    assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nv/desktop_menu/DesktopMenuHybridWire.generated.h").exists());
+    assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());
+    assert!(tmp.join("packages/modules/camera/cxx/include/nv/camera/CameraHybridWire.generated.h").exists());
+    assert!(tmp.join("packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridAbi.generated.h").exists());
+    assert!(tmp.join("packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridSpec.generated.hpp").exists());
+    assert!(tmp.join("packages/modules/clipboard/cxx/include/nv/clipboard/ClipboardHybridWire.generated.h").exists());
+    assert!(tmp.join("packages/modules/clipboard/apple/Sources/NativeViewClipboardApple/ClipboardHybridSpec.generated.swift").exists());
+    assert!(tmp.join("packages/modules/clipboard/android/src/main/kotlin/io/github/nativeview/hybrid/ClipboardHybridSpec.generated.kt").exists());
     assert!(tmp.join("packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp").exists());
     assert!(tmp.join("packages/modules/clipboard/web/ts/clipboard_hybrid.generated.ts").exists());
     assert!(tmp.join("packages/modules/clipboard/dart/lib/src/clipboard_hybrid.generated.dart").exists());
     assert!(run_codegen_abi(&tmp, true).is_ok());
 
-    let target_file = tmp.join("packages/core/host-ts/src/generated/nve_abi.generated.ts");
+    let target_file = tmp.join("packages/core/host-ts/src/generated/nv_abi.generated.ts");
     std::fs::write(&target_file, "// drifted\n").unwrap();
     let drift_err = run_codegen_abi(&tmp, true).unwrap_err();
-    assert!(drift_err.contains("packages/core/host-ts/src/generated/nve_abi.generated.ts"));
+    assert!(drift_err.contains("packages/core/host-ts/src/generated/nv_abi.generated.ts"));
 
-    // `codegen export` from `#[nve_hybrid_spec]` `.rs`: exports all 6 targets and refuses specs with no views.
+    // `codegen export` from `#[nativeview_hybrid_spec]` `.rs`: exports all 6 targets and refuses specs with no views.
     let view_spec_file = tmp.join("counter_card.rs");
     std::fs::write(
         &view_spec_file,
         r#"
-#[nve_hybrid_spec(namespace = "dev.nve.components")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.components")]
 pub mod counter_card {
-    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_get_interface_counter_card")]
-    pub trait NveCounterCardSpec {
+    #[nv_hybrid_view(name = "NvCounterCard", symbol = "nv_get_interface_counter_card")]
+    pub trait NvCounterCardSpec {
         #[prop(default = 0)]
         fn initial_count(&self) -> i32;
         #[event]
@@ -175,31 +175,31 @@ pub mod counter_card {
     let export_out = tmp.join("export_out");
     let export_summary = run_codegen_export(&view_spec_file, "all", &export_out).expect("export all targets");
     assert_eq!(export_summary.len(), 6);
-    assert!(export_out.join("react-native/NveCounterCardNativeComponent.generated.ts").exists());
-    assert!(export_out.join("react-native/NveCounterCardComponentView.generated.mm").exists());
-    assert!(export_out.join("react-native/NveCounterCardViewManager.generated.kt").exists());
-    assert!(export_out.join("react-native/NveCounterCardReactPackage.generated.kt").exists());
-    assert!(export_out.join("react-native/NveCounterCardRnwComponentView.generated.hpp").exists());
-    assert!(export_out.join("nitro-ui/src/specs/NativeNveCounterCard.nitro.ts").exists());
-    assert!(export_out.join("nitro-ui/src/NveCounterCard.ts").exists());
-    assert!(export_out.join("nitro-ui/ios/HybridNativeNveCounterCard.swift").exists());
-    assert!(export_out.join("nitro-ui/android/src/main/java/com/margelo/nitro/dev/nve/components/HybridNativeNveCounterCard.kt").exists());
+    assert!(export_out.join("react-native/NvCounterCardNativeComponent.generated.ts").exists());
+    assert!(export_out.join("react-native/NvCounterCardComponentView.generated.mm").exists());
+    assert!(export_out.join("react-native/NvCounterCardViewManager.generated.kt").exists());
+    assert!(export_out.join("react-native/NvCounterCardReactPackage.generated.kt").exists());
+    assert!(export_out.join("react-native/NvCounterCardRnwComponentView.generated.hpp").exists());
+    assert!(export_out.join("nitro-ui/src/specs/NativeNvCounterCard.nitro.ts").exists());
+    assert!(export_out.join("nitro-ui/src/NvCounterCard.ts").exists());
+    assert!(export_out.join("nitro-ui/ios/HybridNativeNvCounterCard.swift").exists());
+    assert!(export_out.join("nitro-ui/android/src/main/java/com/margelo/nitro/io/github/nativeview/components/HybridNativeNvCounterCard.kt").exists());
     assert!(export_out.join("nitro-ui/nitro.json").exists());
-    assert!(export_out.join("web-component/nve-counter-card.generated.js").exists());
-    assert!(export_out.join("web-component/nve-counter-card.generated.d.ts").exists());
-    assert!(export_out.join("web-component/NveCounterCard.generated.tsx").exists());
-    assert!(export_out.join("swiftui/NveCounterCardView.generated.swift").exists());
-    assert!(export_out.join("compose/NveCounterCardComposable.generated.kt").exists());
-    assert!(export_out.join("flutter/nve_counter_card.generated.dart").exists());
+    assert!(export_out.join("web-component/nv-counter-card.generated.js").exists());
+    assert!(export_out.join("web-component/nv-counter-card.generated.d.ts").exists());
+    assert!(export_out.join("web-component/NvCounterCard.generated.tsx").exists());
+    assert!(export_out.join("swiftui/NvCounterCardView.generated.swift").exists());
+    assert!(export_out.join("compose/NvCounterCardComposable.generated.kt").exists());
+    assert!(export_out.join("flutter/nv_counter_card.generated.dart").exists());
     assert!(run_codegen_export(&tmp.join("missing.rs"), "all", &export_out).is_err());
 
     let spec_file = tmp.join("greeter.rs");
     std::fs::write(
         &spec_file,
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nve_hybrid_module(name = "Greeter")]
+    #[nv_hybrid_module(name = "Greeter")]
     pub trait GreeterSpec {
         fn hello(&self, name: &str) -> String;
     }

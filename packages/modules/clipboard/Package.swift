@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveClipboardApple",
+    name: "NativeViewClipboardApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveClipboardApple", targets: ["NveClipboardApple"]),
+        .library(name: "NativeViewClipboardApple", targets: ["NativeViewClipboardApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -14,13 +14,13 @@ let package = Package(
         .target(
             name: "ClipboardHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/ClipboardHybridAbi"
         ),
         .target(
-            name: "NveClipboardAppleCore",
-            path: "apple/Sources/NveClipboardAppleCore",
+            name: "NativeViewClipboardAppleCore",
+            path: "apple/Sources/NativeViewClipboardAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -28,24 +28,24 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveClipboardApple",
+            name: "NativeViewClipboardApple",
             dependencies: [
                 "ClipboardHybridAbi",
-                "NveClipboardAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewClipboardAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveClipboardApple"
+            path: "apple/Sources/NativeViewClipboardApple"
         ),
         .testTarget(
-            name: "NveClipboardAppleTests",
+            name: "NativeViewClipboardAppleTests",
             dependencies: [
-                "NveClipboardApple",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewClipboardApple",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveClipboardAppleTests"
+            path: "apple/Tests/NativeViewClipboardAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

@@ -1,4 +1,4 @@
-// Generated flat `u32`-word `nve.res.draw_list` codec (`nve_draw_list.generated.ts`):
+// Generated flat `u32`-word `nv.res.draw_list` codec (`nv_draw_list.generated.ts`):
 // golden word layout, all 8 opcodes, subarray non-zero `byteOffset`, strict validation
 // (including negative radius/width & non-4B lengths), and `MAX_CLIP_DEPTH = 64` balancing.
 import assert from 'node:assert/strict';
@@ -6,16 +6,16 @@ import { test } from 'node:test';
 
 import { Key64 } from '@nativeview/host';
 import {
-  NVE_DRAW_LIST_HEADER_SIZE,
-  NVE_DRAW_LIST_KIND,
-  NVE_DRAW_LIST_MAX_CLIP_DEPTH,
-  NVE_DRAW_LIST_MAX_DRAW_OPS,
-  NVE_DRAW_LIST_MAX_POLYLINE_POINTS,
-  NveDrawListError,
-  NveDrawListOpcode,
+  NV_DRAW_LIST_HEADER_SIZE,
+  NV_DRAW_LIST_KIND,
+  NV_DRAW_LIST_MAX_CLIP_DEPTH,
+  NV_DRAW_LIST_MAX_DRAW_OPS,
+  NV_DRAW_LIST_MAX_POLYLINE_POINTS,
+  NvDrawListError,
+  NvDrawListOpcode,
   decodeDrawList,
   validateDrawList,
-  type NveDrawListSink,
+  type NvDrawListSink,
 } from '@nativeview/host/draw-list';
 
 function f32Bits(v: number): number {
@@ -38,7 +38,7 @@ function packRgba(r: number, g: number, b: number, a = 255): number {
   return ((r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16) | ((a & 0xff) << 24)) >>> 0;
 }
 
-class RecordingSink implements NveDrawListSink {
+class RecordingSink implements NvDrawListSink {
   readonly ops: string[] = [];
   onClear(color: number): void {
     this.ops.push(`clear:${color}`);
@@ -77,24 +77,24 @@ function buildAll8Ops(): Uint8Array {
   const white = packRgba(255, 255, 255, 255);
   return packWords([
     8,
-    NveDrawListOpcode.Clear, c1,
-    NveDrawListOpcode.FillRect, f32Bits(1), f32Bits(2), f32Bits(3), f32Bits(4), white,
-    NveDrawListOpcode.FillRoundedRect, f32Bits(0), f32Bits(0), f32Bits(10), f32Bits(10), f32Bits(2.5), white,
-    NveDrawListOpcode.FillCircle, f32Bits(5), f32Bits(6), f32Bits(3), white,
-    NveDrawListOpcode.StrokeLine, f32Bits(0), f32Bits(0), f32Bits(3), f32Bits(4), f32Bits(2), white,
-    NveDrawListOpcode.StrokePolyline, f32Bits(1.5), white, 3,
+    NvDrawListOpcode.Clear, c1,
+    NvDrawListOpcode.FillRect, f32Bits(1), f32Bits(2), f32Bits(3), f32Bits(4), white,
+    NvDrawListOpcode.FillRoundedRect, f32Bits(0), f32Bits(0), f32Bits(10), f32Bits(10), f32Bits(2.5), white,
+    NvDrawListOpcode.FillCircle, f32Bits(5), f32Bits(6), f32Bits(3), white,
+    NvDrawListOpcode.StrokeLine, f32Bits(0), f32Bits(0), f32Bits(3), f32Bits(4), f32Bits(2), white,
+    NvDrawListOpcode.StrokePolyline, f32Bits(1.5), white, 3,
     f32Bits(0), f32Bits(0), f32Bits(5), f32Bits(7.5), f32Bits(-2), f32Bits(12),
-    NveDrawListOpcode.ClipRect, f32Bits(1), f32Bits(2), f32Bits(30), f32Bits(40),
-    NveDrawListOpcode.RestoreClip,
+    NvDrawListOpcode.ClipRect, f32Bits(1), f32Bits(2), f32Bits(30), f32Bits(40),
+    NvDrawListOpcode.RestoreClip,
   ]);
 }
 
 test('generated DrawList decodes all 8 golden opcodes from subarray with non-zero byteOffset', () => {
-  assert.ok(NVE_DRAW_LIST_KIND.equals(Key64.of('nve.res.draw_list')));
-  assert.equal(NVE_DRAW_LIST_HEADER_SIZE, 4);
-  assert.equal(NVE_DRAW_LIST_MAX_DRAW_OPS, 65536);
-  assert.equal(NVE_DRAW_LIST_MAX_POLYLINE_POINTS, 16384);
-  assert.equal(NVE_DRAW_LIST_MAX_CLIP_DEPTH, 64);
+  assert.ok(NV_DRAW_LIST_KIND.equals(Key64.of('nv.res.draw_list')));
+  assert.equal(NV_DRAW_LIST_HEADER_SIZE, 4);
+  assert.equal(NV_DRAW_LIST_MAX_DRAW_OPS, 65536);
+  assert.equal(NV_DRAW_LIST_MAX_POLYLINE_POINTS, 16384);
+  assert.equal(NV_DRAW_LIST_MAX_CLIP_DEPTH, 64);
 
   const all8 = buildAll8Ops();
   assert.equal(all8.byteLength, 44 * 4);
@@ -113,9 +113,9 @@ test('generated DrawList decodes all 8 golden opcodes from subarray with non-zer
 
   // Empty stream, 0-pt polyline with -0.0 width, and negative rect coords are valid.
   assert.equal(validateDrawList(packWords([0])), null);
-  assert.equal(validateDrawList(packWords([1, NveDrawListOpcode.StrokePolyline, f32Bits(-0), 0, 0])), null);
+  assert.equal(validateDrawList(packWords([1, NvDrawListOpcode.StrokePolyline, f32Bits(-0), 0, 0])), null);
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.FillRect, f32Bits(-1), f32Bits(-2), f32Bits(-3), f32Bits(-4), 0])),
+    validateDrawList(packWords([1, NvDrawListOpcode.FillRect, f32Bits(-1), f32Bits(-2), f32Bits(-3), f32Bits(-4), 0])),
     null,
   );
 });
@@ -123,66 +123,66 @@ test('generated DrawList decodes all 8 golden opcodes from subarray with non-zer
 test('generated DrawList rejects truncated, trailing, oversized, non-finite, and negative payloads without callbacks', () => {
   const all8 = buildAll8Ops();
   for (let cut = 0; cut < all8.byteLength; cut++) {
-    assert.equal(validateDrawList(all8.subarray(0, cut)), NveDrawListError.Truncated, `cut=${cut}`);
+    assert.equal(validateDrawList(all8.subarray(0, cut)), NvDrawListError.Truncated, `cut=${cut}`);
   }
   for (let extra = 1; extra <= 4; extra++) {
     const withExtra = new Uint8Array(all8.byteLength + extra);
     withExtra.set(all8, 0);
-    assert.equal(validateDrawList(withExtra), NveDrawListError.TrailingBytes, `extra=${extra}`);
+    assert.equal(validateDrawList(withExtra), NvDrawListError.TrailingBytes, `extra=${extra}`);
   }
 
-  assert.equal(validateDrawList(packWords([NVE_DRAW_LIST_MAX_DRAW_OPS + 1])), NveDrawListError.OpCountExceedsLimit);
-  assert.equal(validateDrawList(packWords([0xffff_ffff])), NveDrawListError.OpCountExceedsLimit);
-  assert.equal(validateDrawList(packWords([1, 0])), NveDrawListError.UnknownOpcode);
-  assert.equal(validateDrawList(packWords([1, 9])), NveDrawListError.UnknownOpcode);
-  assert.equal(validateDrawList(packWords([1, 0x0001_0001])), NveDrawListError.UnknownOpcode);
+  assert.equal(validateDrawList(packWords([NV_DRAW_LIST_MAX_DRAW_OPS + 1])), NvDrawListError.OpCountExceedsLimit);
+  assert.equal(validateDrawList(packWords([0xffff_ffff])), NvDrawListError.OpCountExceedsLimit);
+  assert.equal(validateDrawList(packWords([1, 0])), NvDrawListError.UnknownOpcode);
+  assert.equal(validateDrawList(packWords([1, 9])), NvDrawListError.UnknownOpcode);
+  assert.equal(validateDrawList(packWords([1, 0x0001_0001])), NvDrawListError.UnknownOpcode);
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.StrokePolyline, f32Bits(1), 0, NVE_DRAW_LIST_MAX_POLYLINE_POINTS + 1])),
-    NveDrawListError.SliceLenExceedsLimit,
+    validateDrawList(packWords([1, NvDrawListOpcode.StrokePolyline, f32Bits(1), 0, NV_DRAW_LIST_MAX_POLYLINE_POINTS + 1])),
+    NvDrawListError.SliceLenExceedsLimit,
   );
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.FillRect, f32Bits(Number.NaN), 0, 0, 0, 0])),
-    NveDrawListError.NonFiniteFloat,
+    validateDrawList(packWords([1, NvDrawListOpcode.FillRect, f32Bits(Number.NaN), 0, 0, 0, 0])),
+    NvDrawListError.NonFiniteFloat,
   );
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.FillCircle, 0, 0, f32Bits(Number.NEGATIVE_INFINITY), 0])),
-    NveDrawListError.NonFiniteFloat,
+    validateDrawList(packWords([1, NvDrawListOpcode.FillCircle, 0, 0, f32Bits(Number.NEGATIVE_INFINITY), 0])),
+    NvDrawListError.NonFiniteFloat,
   );
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.FillRoundedRect, 0, 0, f32Bits(10), f32Bits(10), f32Bits(-0.5), 0])),
-    NveDrawListError.NegativeFloat,
+    validateDrawList(packWords([1, NvDrawListOpcode.FillRoundedRect, 0, 0, f32Bits(10), f32Bits(10), f32Bits(-0.5), 0])),
+    NvDrawListError.NegativeFloat,
   );
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.FillCircle, 0, 0, f32Bits(-1), 0])),
-    NveDrawListError.NegativeFloat,
+    validateDrawList(packWords([1, NvDrawListOpcode.FillCircle, 0, 0, f32Bits(-1), 0])),
+    NvDrawListError.NegativeFloat,
   );
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.StrokeLine, 0, 0, f32Bits(1), f32Bits(1), f32Bits(-0.25), 0])),
-    NveDrawListError.NegativeFloat,
+    validateDrawList(packWords([1, NvDrawListOpcode.StrokeLine, 0, 0, f32Bits(1), f32Bits(1), f32Bits(-0.25), 0])),
+    NvDrawListError.NegativeFloat,
   );
   assert.equal(
-    validateDrawList(packWords([1, NveDrawListOpcode.StrokePolyline, f32Bits(-2), 0, 0])),
-    NveDrawListError.NegativeFloat,
+    validateDrawList(packWords([1, NvDrawListOpcode.StrokePolyline, f32Bits(-2), 0, 0])),
+    NvDrawListError.NegativeFloat,
   );
 
-  // Retired legacy NVE_DRAW1 15-byte header rejected.
-  const legacy = new TextEncoder().encode('NVE_DRAW1\x01\x00\x00\x00\x00\x00');
-  assert.equal(validateDrawList(legacy), NveDrawListError.OpCountExceedsLimit);
+  // Retired legacy NV_DRAW1 15-byte header rejected.
+  const legacy = new TextEncoder().encode('NV_DRAW1\x01\x00\x00\x00\x00\x00');
+  assert.equal(validateDrawList(legacy), NvDrawListError.OpCountExceedsLimit);
 
   // Malformed second op invokes zero sink callbacks.
   const zero = new RecordingSink();
-  const bad2 = packWords([2, NveDrawListOpcode.Clear, 1, NveDrawListOpcode.FillCircle, 0, 0, f32Bits(-1), 0]);
-  assert.equal(decodeDrawList(bad2, zero), NveDrawListError.NegativeFloat);
+  const bad2 = packWords([2, NvDrawListOpcode.Clear, 1, NvDrawListOpcode.FillCircle, 0, 0, f32Bits(-1), 0]);
+  assert.equal(decodeDrawList(bad2, zero), NvDrawListError.NegativeFloat);
   assert.equal(zero.ops.length, 0);
 });
 
 test('generated DrawList enforces MAX_CLIP_DEPTH = 64 with overflow tracking and finally unwind', () => {
-  const cap = NVE_DRAW_LIST_MAX_CLIP_DEPTH;
+  const cap = NV_DRAW_LIST_MAX_CLIP_DEPTH;
   const deepWords: number[] = [cap + 2 + 2 + 1];
   for (let i = 0; i < cap + 2; i++) {
-    deepWords.push(NveDrawListOpcode.ClipRect, 0, 0, f32Bits(10), f32Bits(10));
+    deepWords.push(NvDrawListOpcode.ClipRect, 0, 0, f32Bits(10), f32Bits(10));
   }
-  deepWords.push(NveDrawListOpcode.RestoreClip, NveDrawListOpcode.RestoreClip, NveDrawListOpcode.Clear, 7);
+  deepWords.push(NvDrawListOpcode.RestoreClip, NvDrawListOpcode.RestoreClip, NvDrawListOpcode.Clear, 7);
 
   const sink = new RecordingSink();
   assert.equal(decodeDrawList(packWords(deepWords), sink), null);
@@ -202,9 +202,9 @@ test('generated DrawList enforces MAX_CLIP_DEPTH = 64 with overflow tracking and
   }
   const twoClips = packWords([
     3,
-    NveDrawListOpcode.RestoreClip,
-    NveDrawListOpcode.ClipRect, f32Bits(1), f32Bits(2), f32Bits(3), f32Bits(4),
-    NveDrawListOpcode.ClipRect, f32Bits(1), f32Bits(2), f32Bits(3), f32Bits(4),
+    NvDrawListOpcode.RestoreClip,
+    NvDrawListOpcode.ClipRect, f32Bits(1), f32Bits(2), f32Bits(3), f32Bits(4),
+    NvDrawListOpcode.ClipRect, f32Bits(1), f32Bits(2), f32Bits(3), f32Bits(4),
   ]);
   const throwing = new ThrowingSink();
   assert.throws(
@@ -216,9 +216,9 @@ test('generated DrawList enforces MAX_CLIP_DEPTH = 64 with overflow tracking and
   // Throw while overflowed (depth == 64, overflow == 2): exactly 64 restores unwind, NOT 66.
   const overflowThrowWords: number[] = [cap + 2 + 1];
   for (let i = 0; i < cap + 2; i++) {
-    overflowThrowWords.push(NveDrawListOpcode.ClipRect, 0, 0, f32Bits(10), f32Bits(10));
+    overflowThrowWords.push(NvDrawListOpcode.ClipRect, 0, 0, f32Bits(10), f32Bits(10));
   }
-  overflowThrowWords.push(NveDrawListOpcode.Clear, 99);
+  overflowThrowWords.push(NvDrawListOpcode.Clear, 99);
   class OverflowThrowingSink extends RecordingSink {
     override onClear(color: number): void {
       super.onClear(color);

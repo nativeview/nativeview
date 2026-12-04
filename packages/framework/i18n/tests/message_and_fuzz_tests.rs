@@ -1,7 +1,7 @@
 //! Exhaustive ICU MessageFormat tests, custom `I18nBackend` static-dispatch tests,
 //! error/recursion-bound tests, and zero-panic adversarial fuzz tests.
 
-use nve_i18n::{
+use nativeview_i18n::{
     BuiltinI18nBackend, CalendarDate, DateStyle, I18nBackend, I18nError, LocaleId,
     MAX_NESTING_DEPTH, MessageArgs, MessageValue, NumberFormatOptions, PluralCategory, PluralKind,
     PluralOperands, RelativeUnit, Weekday, format_message, format_message_into,

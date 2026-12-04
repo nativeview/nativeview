@@ -5,7 +5,7 @@
 //! Strictly scoped to custom-drawn surfaces (`SkiaBackend` / `skia-shell`); OS-native scroll
 //! widget hosts never drive synthetic scroll physics.
 
-use nve_tables::tables::OverscrollBehavior;
+use nativeview_tables::tables::OverscrollBehavior;
 
 use super::physics_pool::ScrollTimestampMs;
 

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-storage` (storage WAL put, batch, zero-copy `get_ref`,
+//! Criterion micro-benchmarks for `nativeview-storage` (storage WAL put, batch, zero-copy `get_ref`,
 //! prefix scan, full `XXH64` + commit-marker WAL replay, and compaction).
 
 #[cfg(target_arch = "wasm32")]
@@ -11,9 +11,9 @@ mod native {
     use std::sync::Mutex;
 
     use criterion::{criterion_group, BatchSize, BenchmarkId, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
-    use nve_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, StorageWriteOp};
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
+    use nativeview_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, StorageWriteOp};
 
     struct InlineBenchTransport(Mutex<DirectStorageEngine>);
 
@@ -183,7 +183,7 @@ mod native {
             });
         }
         // Disk fsync coalescing at N = 16 (16 sync_data() calls vs 1 atomic WAL sync_data())
-        let disk_dir = std::env::temp_dir().join(format!("nve_storage_bench_{}", std::process::id()));
+        let disk_dir = std::env::temp_dir().join(format!("nv_storage_bench_{}", std::process::id()));
         let _ = fs::remove_dir_all(&disk_dir);
         fs::create_dir_all(&disk_dir).expect("create disk bench dir");
         let k16 = &keys[..16];

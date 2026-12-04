@@ -1,4 +1,4 @@
-//! Exact diagnostic unit tests for `#[derive(NveCodec)]` validation and code emission.
+//! Exact diagnostic unit tests for `#[derive(NvCodec)]` validation and code emission.
 
 use super::{derive_tokens, Delim, Tok};
 
@@ -87,7 +87,7 @@ fn assert_err_contains(src: &str, expected: &str) {
 }
 
 #[test]
-fn derive_nve_codec_rejects_every_invalid_shape_with_exact_diagnostics() {
+fn derive_nv_codec_rejects_every_invalid_shape_with_exact_diagnostics() {
     assert_err_contains(
         "struct BadGeneric<T>(T);",
         "does not support generics on `BadGeneric`",
@@ -109,31 +109,31 @@ fn derive_nve_codec_rejects_every_invalid_shape_with_exact_diagnostics() {
         "expected struct body or `;` on `MissingSemicolon`",
     );
     assert_err_contains(
-        "struct FieldAttr { #[nve_codec(skip)] a: u8 }",
-        "does not support field-level `#[nve_codec(...)]` attributes",
+        "struct FieldAttr { #[nativeview_codec(skip)] a: u8 }",
+        "does not support field-level `#[nativeview_codec(...)]` attributes",
     );
     assert_err_contains(
-        "struct TupleFieldAttr(#[nve_codec(skip)] u8);",
-        "does not support field-level `#[nve_codec(...)]` attributes",
+        "struct TupleFieldAttr(#[nativeview_codec(skip)] u8);",
+        "does not support field-level `#[nativeview_codec(...)]` attributes",
     );
     assert_err_contains(
-        "enum VariantFieldAttr { #[nve_codec(tag = 1)] A { #[nve_codec(skip)] x: u8 } }",
-        "does not support field-level `#[nve_codec(...)]` attributes",
+        "enum VariantFieldAttr { #[nativeview_codec(tag = 1)] A { #[nativeview_codec(skip)] x: u8 } }",
+        "does not support field-level `#[nativeview_codec(...)]` attributes",
     );
     assert_err_contains(
-        "#[repr(u8)] enum Conflicting { #[nve_codec(tag = 1)] A(u8) = 2 }",
-        "cannot specify both `#[nve_codec(tag = ...)]` and `= discriminant`",
+        "#[repr(u8)] enum Conflicting { #[nativeview_codec(tag = 1)] A(u8) = 2 }",
+        "cannot specify both `#[nativeview_codec(tag = ...)]` and `= discriminant`",
     );
     assert_err_contains(
-        "#[repr(u8)] enum UnitTagAttr { #[nve_codec(tag = 1)] A }",
-        "unit-only enum `UnitTagAttr` forbids `#[nve_codec(tag = ...)]`",
+        "#[repr(u8)] enum UnitTagAttr { #[nativeview_codec(tag = 1)] A }",
+        "unit-only enum `UnitTagAttr` forbids `#[nativeview_codec(tag = ...)]`",
     );
     assert_err_contains(
-        "enum OutOfRange { #[nve_codec(tag = 256)] TooBig(u8) }",
+        "enum OutOfRange { #[nativeview_codec(tag = 256)] TooBig(u8) }",
         "tag 256 out of range for `u8`",
     );
     assert_err_contains(
-        "enum DupTag { #[nve_codec(tag = 1)] A(u8), #[nve_codec(tag = 1)] B(u16) }",
+        "enum DupTag { #[nativeview_codec(tag = 1)] A(u8), #[nativeview_codec(tag = 1)] B(u16) }",
         "duplicate tag 1 on `A` and `B`",
     );
     assert_err_contains(
@@ -145,8 +145,8 @@ fn derive_nve_codec_rejects_every_invalid_shape_with_exact_diagnostics() {
         "data-carrying enum `BadDataRepr` uses u8 variant tags",
     );
     assert_err_contains(
-        "#[nve_codec(unknown_key = \"x\")] struct BadKey(u8);",
-        "unknown #[nve_codec] item key `unknown_key`",
+        "#[nativeview_codec(unknown_key = \"x\")] struct BadKey(u8);",
+        "unknown #[nativeview_codec] item key `unknown_key`",
     );
     assert_err_contains(
         "enum EmptyEnum {}",
@@ -159,18 +159,18 @@ fn derive_nve_codec_rejects_every_invalid_shape_with_exact_diagnostics() {
 }
 
 #[test]
-fn derive_nve_codec_emits_hygienic_locals_and_i64_raw_discriminant() {
+fn derive_nv_codec_emits_hygienic_locals_and_i64_raw_discriminant() {
     let code = derive_tokens(&lex("#[repr(i32)] enum Signed { Neg = -1i32, Pos = 1 }"))
         .expect("signed enum should derive");
-    assert!(code.contains("fn encode<__NveW: ::nve_codec::ByteSink + ?Sized>(&self, __nve_w: &mut __NveW)"));
-    assert!(code.contains("::nve_codec::ByteSink::put_i32(__nve_w, self.to_repr())"));
-    assert!(code.contains("let __nve_raw = __nve_r.read_i32()?;"));
-    assert!(code.contains("raw: ::core::primitive::i64::from(__nve_raw)"));
+    assert!(code.contains("fn encode<__NvW: ::nativeview_codec::ByteSink + ?Sized>(&self, __nv_w: &mut __NvW)"));
+    assert!(code.contains("::nativeview_codec::ByteSink::put_i32(__nv_w, self.to_repr())"));
+    assert!(code.contains("let __nv_raw = __nv_r.read_i32()?;"));
+    assert!(code.contains("raw: ::core::primitive::i64::from(__nv_raw)"));
 
-    let data_code = derive_tokens(&lex("enum Data { #[nve_codec(tag = 1)] V { raw: u8, other: u8 } }"))
+    let data_code = derive_tokens(&lex("enum Data { #[nativeview_codec(tag = 1)] V { raw: u8, other: u8 } }"))
         .expect("data enum with raw/other fields should derive");
-    assert!(data_code.contains("::nve_codec::ByteSink::put_u8(__nve_w, 1_u8)?;"));
-    assert!(data_code.contains("__nve_other =>"));
+    assert!(data_code.contains("::nativeview_codec::ByteSink::put_u8(__nv_w, 1_u8)?;"));
+    assert!(data_code.contains("__nv_other =>"));
     assert!(data_code.contains("__f_raw"));
     assert!(data_code.contains("__f_other"));
 }

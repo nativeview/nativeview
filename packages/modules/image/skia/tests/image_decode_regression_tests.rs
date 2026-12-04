@@ -4,8 +4,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_backend_skia::MemoryPressureLevel;
-use nve_image::{
+use nativeview_backend_skia::MemoryPressureLevel;
+use nativeview_image::{
     decode_png_scaled, DecodeMode, ImageCache, ImageFit, ImageLookup, ManualClock,
     FAILED_DECODE_RETRY_MS,
 };
@@ -15,7 +15,7 @@ mod png_fixtures;
 use png_fixtures::{make_split_png, SPLIT_BLUE, SPLIT_RED};
 
 fn temp_png(tag: &str, png: &[u8]) -> (std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!("nve_img_skia_reg_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_img_skia_reg_{tag}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("img.png");
     std::fs::write(&path, png).expect("write temp PNG");
@@ -101,7 +101,7 @@ fn generation_bump_wakes_exactly_once_and_moderate_trim_never_wakes() {
 
 #[test]
 fn undecodable_source_is_never_re_decoded_within_a_generation() {
-    let dir = std::env::temp_dir().join(format!("nve_img_skia_corrupt_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_img_skia_corrupt_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("corrupt.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot really a png at all").expect("write");
@@ -128,7 +128,7 @@ fn undecodable_source_is_never_re_decoded_within_a_generation() {
 
 #[test]
 fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
-    let dir = std::env::temp_dir().join(format!("nve_img_skia_retry_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_img_skia_retry_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("late.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\npartially written").expect("write");
@@ -176,7 +176,7 @@ fn requests_before_dimensions_are_known_share_one_decode() {
 fn inline_bytes_reveal_natural_size_before_any_decode() {
     let png = make_split_png(1024, 768, false);
     let (cache, _, _) = counting_cache(16, 64 * 1024 * 1024);
-    let key = "nve-res://enc/inline-test";
+    let key = "nv-res://enc/inline-test";
     let _ = cache.lookup_or_enqueue_async(key, 200.0, 400.0, ImageFit::Contain, || Some(&png[..]));
     assert_eq!(cache.peek_cached_dimensions(key), Some((1024, 768)));
     cache.drain_workers();
@@ -271,7 +271,7 @@ fn holding_workers_while_one_decodes_and_another_is_queued_panics_on_drain() {
 
 #[test]
 fn a_failed_decode_wakes_then_wakes_again_when_its_backoff_ends() {
-    let dir = std::env::temp_dir().join(format!("nve_img_skia_fail_wake_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_img_skia_fail_wake_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("late.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot yet").expect("write");

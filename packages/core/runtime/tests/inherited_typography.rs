@@ -2,10 +2,10 @@
 //! ancestor dirties exactly the text / text-input descendants that inherit it (paint-only
 //! changes move no rect), so retained hosts restyle `dirty_indices` without whole-tree walks.
 
-use nve_tables::tables::{Layout, TextContent, Typography};
+use nativeview_tables::tables::{Layout, TextContent, Typography};
 
-#[derive(nve_store::NveTable)]
-#[nve_table(
+#[derive(nativeview_store::NvTable)]
+#[nv_table(
     name = "test.inherited_typo_leaf",
     storage = "sparse",
     flags = "publish | no_inline_context | inherits_typography"
@@ -17,14 +17,14 @@ struct InheritedTypoLeaf {
 }
 use std::sync::Arc;
 
-use nve_engine::{LayoutRect, Viewport};
-use nve_layout::{StoreLayoutEngine, TextMeasurer};
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_layout::{StoreLayoutEngine, TextMeasurer};
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
-nve_test_support::install_counting_allocator!();
-use nve_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
 
 struct Session {
     store: NodeStore,
@@ -90,7 +90,7 @@ fn mount_with(builder: RuntimeBuilder) -> (SurfaceRuntime, Session, Tree) {
         tree = Some(t);
     });
     let mut rt = builder.build();
-    rt.submit_nve2(&keyframe).expect("keyframe");
+    rt.submit_nv02(&keyframe).expect("keyframe");
     (rt, s, tree.expect("tree"))
 }
 
@@ -116,7 +116,7 @@ fn indexes(ids: &[NodeId]) -> Vec<u32> {
 fn an_ancestor_typography_edit_dirties_inheriting_text_descendants_only() {
     let (mut rt, mut s, t) = mount();
     let outer = t.outer;
-    rt.submit_nve2(&s.frame(|tx| {
+    rt.submit_nv02(&s.frame(|tx| {
         tx.edit::<Typography>(outer).color(Rgba::rgb(9, 9, 9));
     }))
     .expect("paint-only edit");
@@ -133,7 +133,7 @@ fn an_ancestor_typography_edit_dirties_inheriting_text_descendants_only() {
 fn nested_typography_changes_in_one_frame_list_each_descendant_once() {
     let (mut rt, mut s, t) = mount();
     let (outer, inner) = (t.outer, t.inner);
-    rt.submit_nve2(&s.frame(|tx| {
+    rt.submit_nv02(&s.frame(|tx| {
         tx.edit::<Typography>(outer).color(Rgba::rgb(4, 4, 4));
         tx.edit::<Typography>(inner).color(Rgba::rgb(5, 5, 5));
     }))
@@ -149,7 +149,7 @@ fn nested_typography_changes_in_one_frame_list_each_descendant_once() {
 fn detaching_an_ancestor_typography_dirties_its_inheriting_descendants() {
     let (mut rt, mut s, t) = mount();
     let inner = t.inner;
-    rt.submit_nve2(&s.frame(|tx| tx.detach::<Typography>(inner))).expect("detach");
+    rt.submit_nv02(&s.frame(|tx| tx.detach::<Typography>(inner))).expect("detach");
     let d = dirty(&rt);
     assert!(d.contains(&(t.deep_text.index() as u32)), "deep text lost its inherited weight: {d:?}");
     assert!(!d.contains(&(t.mid_text.index() as u32)), "siblings outside the detached subtree stay clean: {d:?}");
@@ -159,7 +159,7 @@ fn detaching_an_ancestor_typography_dirties_its_inheriting_descendants() {
 fn edits_without_typography_changes_dirty_no_descendants() {
     let (mut rt, mut s, t) = mount();
     let mid = t.mid_text;
-    rt.submit_nve2(&s.frame(|tx| {
+    rt.submit_nv02(&s.frame(|tx| {
         tx.edit::<TextContent>(mid).text("mud");
     }))
     .expect("text edit");
@@ -183,7 +183,7 @@ fn a_reparented_subtree_dirties_its_inheriting_text_descendants() {
     // `plain` (a leaf container without text) moves too: only text / input descendants join.
     let wrapper_text = {
         let mut created = None;
-        rt.submit_nve2(&s.frame(|tx| {
+        rt.submit_nv02(&s.frame(|tx| {
             let text = tx.create();
             fixed(tx, text);
             tx.edit::<TextContent>(text).text("wrapped");
@@ -193,7 +193,7 @@ fn a_reparented_subtree_dirties_its_inheriting_text_descendants() {
         .expect("wrap");
         created.expect("text")
     };
-    rt.submit_nve2(&s.frame(|tx| {
+    rt.submit_nv02(&s.frame(|tx| {
         tx.set_children(t.outer, &[t.inner, t.mid_text, t.input]);
         tx.set_children(t.inner, &[t.deep_text, t.plain]);
     }))
@@ -204,7 +204,7 @@ fn a_reparented_subtree_dirties_its_inheriting_text_descendants() {
     assert!(!d.contains(&(t.other_text.index() as u32)), "{d:?}");
 
     let tree = &t;
-    rt.submit_nve2(&s.frame(|tx| move_inner(tx, tree, true))).expect("inner to root");
+    rt.submit_nv02(&s.frame(|tx| move_inner(tx, tree, true))).expect("inner to root");
     let d = dirty(&rt);
     for text in [t.deep_text, wrapper_text] {
         assert!(d.contains(&(text.index() as u32)), "{text:?} inherits from a new ancestor: {d:?}");
@@ -219,16 +219,16 @@ fn a_reparented_subtree_dirties_its_inheriting_text_descendants() {
 /// path — decode, commit, inherited-typography walk, delta, publish.
 /// Lays out nothing, but keeps the engine contract: its `TopLayerIndex` is synced (the runtime
 /// publishes it zero-copy as `top_layer_states`).
-struct NoLayout(nve_layout::TopLayerIndex);
+struct NoLayout(nativeview_layout::TopLayerIndex);
 
 impl StoreLayoutEngine for NoLayout {
     fn name(&self) -> &'static str {
         "none"
     }
     fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        self.0.sync(store, changes, &nve_layout::DisplayEnv::default());
+        self.0.sync(store, changes, &nativeview_layout::DisplayEnv::default());
     }
-    fn top_layer(&self) -> &nve_layout::TopLayerIndex {
+    fn top_layer(&self) -> &nativeview_layout::TopLayerIndex {
         &self.0
     }
     fn compute_layout(&mut self, _store: &NodeStore, _root: NodeId, _viewport: Viewport) -> bool {
@@ -244,7 +244,7 @@ impl StoreLayoutEngine for NoLayout {
 #[test]
 fn steady_state_typography_and_reparent_frames_are_zero_alloc() {
     let (mut rt, mut s, t) =
-        mount_with(RuntimeBuilder::new().layout(Box::new(NoLayout(nve_layout::TopLayerIndex::new()))));
+        mount_with(RuntimeBuilder::new().layout(Box::new(NoLayout(nativeview_layout::TopLayerIndex::new()))));
     let frames: Vec<Vec<u8>> = (0..24u8)
         .map(|i| {
             let tree = &t;
@@ -256,10 +256,10 @@ fn steady_state_typography_and_reparent_frames_are_zero_alloc() {
         .collect();
     let (warm, measured) = frames.split_at(8);
     for f in warm {
-        rt.submit_nve2(f).expect("warm-up frame");
+        rt.submit_nv02(f).expect("warm-up frame");
     }
     let (results, allocs) = count_allocs(|| {
-        measured.iter().map(|f| rt.submit_nve2(f).is_ok()).fold(true, |a, ok| a & ok)
+        measured.iter().map(|f| rt.submit_nv02(f).is_ok()).fold(true, |a, ok| a & ok)
     });
     assert!(results, "every frame applies");
     assert_eq!(allocs, 0, "typography + reparent frames allocate nothing once warm");

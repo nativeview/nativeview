@@ -1,4 +1,4 @@
-//! Multiplexed binary RPC transport and server-push `Tag64` invalidation hub over `nve-wire`.
+//! Multiplexed binary RPC transport and server-push `Tag64` invalidation hub over `nativeview-wire`.
 //!
 //! Feature split:
 //! - `--no-default-features`: sans-I/O [`wire_codec`] (`wasm32-unknown-unknown` & `wasm32-wasip2` clean).
@@ -54,13 +54,13 @@ pub use hub::{
 #[cfg(feature = "server")]
 pub use server::{WireRpcServer, WireRpcServerConfig, DEFAULT_MAX_CONCURRENT_CALLS_PER_PEER};
 
-/// Errors produced when attaching or driving `nve-rpc-wire` endpoints.
+/// Errors produced when attaching or driving `nativeview-rpc-wire` endpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireRpcError {
     Codec(WireCodecError),
-    Wire(nve_wire_core::NveWireError),
+    Wire(nativeview_wire_core::NvWireError),
     #[cfg(any(feature = "client", feature = "server"))]
-    Transport(nve_wire::NveWireTransportError),
+    Transport(nativeview_wire::NvWireTransportError),
     LaneAlreadyTaken(&'static str),
     InvalidConfig(&'static str),
 }
@@ -72,17 +72,17 @@ impl From<WireCodecError> for WireRpcError {
     }
 }
 
-impl From<nve_wire_core::NveWireError> for WireRpcError {
+impl From<nativeview_wire_core::NvWireError> for WireRpcError {
     #[inline]
-    fn from(err: nve_wire_core::NveWireError) -> Self {
+    fn from(err: nativeview_wire_core::NvWireError) -> Self {
         Self::Wire(err)
     }
 }
 
 #[cfg(any(feature = "client", feature = "server"))]
-impl From<nve_wire::NveWireTransportError> for WireRpcError {
+impl From<nativeview_wire::NvWireTransportError> for WireRpcError {
     #[inline]
-    fn from(err: nve_wire::NveWireTransportError) -> Self {
+    fn from(err: nativeview_wire::NvWireTransportError) -> Self {
         Self::Transport(err)
     }
 }

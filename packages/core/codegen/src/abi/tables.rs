@@ -5,11 +5,11 @@
 
 use std::collections::BTreeSet;
 
-use nve_abi::table::{
+use nativeview_abi::table::{
     FieldDesc, FieldKind, MAX_TABLE_WORDS, NO_VAL_WORD, OptEncoding, Storage, TableDesc,
     ValueSetDesc, table_flags,
 };
-use nve_hash::Key64;
+use nativeview_hash::Key64;
 
 use super::model::U64Split;
 use crate::error::CodegenError;
@@ -30,9 +30,9 @@ pub struct EventEnumModel {
 #[derive(Debug)]
 pub struct TableModel<'a> {
     pub desc: &'a TableDesc,
-    /// `nve.text_input` -> `TextInput` (hosts nest it under `NveTables`).
+    /// `nv.text_input` -> `TextInput` (hosts nest it under `NvTables`).
     pub ident: String,
-    /// `nve.text_input` -> `TEXT_INPUT` (C macro / Java constant prefix).
+    /// `nv.text_input` -> `TEXT_INPUT` (C macro / Java constant prefix).
     pub screaming: String,
     pub key: U64Split,
     pub schema: U64Split,
@@ -50,7 +50,7 @@ impl TableModel<'_> {
         self.desc.events_word
     }
 
-    /// Word 0 is the explicit-override mask (`#[nve_table(inherited)]`).
+    /// Word 0 is the explicit-override mask (`#[nv_table(inherited)]`).
     pub fn inherited(&self) -> bool {
         self.desc.inherited
     }
@@ -97,7 +97,7 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
     let mut out = Vec::with_capacity(tables.len());
     for desc in tables {
         super::validate::table(desc)?;
-        let short = desc.name.strip_prefix("nve.").unwrap_or(desc.name);
+        let short = desc.name.strip_prefix("nv.").unwrap_or(desc.name);
         let ident = super::spell::pascal(short);
         if !names.insert(ident.clone()) {
             return Err(table_error(desc, "duplicate table name"));
@@ -144,9 +144,9 @@ fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<Even
         .strip_suffix("Set")
         .filter(|s| !s.is_empty())
         .unwrap_or(set.name);
-    // Avoid `NveNveFooEvent` / `NVE_NVE_FOO_EVENT` when an `EventSet` already carries an `Nve` prefix.
+    // Avoid `NvNvFooEvent` / `NV_NV_FOO_EVENT` when an `EventSet` already carries an `Nv` prefix.
     let name = stripped
-        .strip_prefix("Nve")
+        .strip_prefix("Nv")
         .filter(|s| s.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
         .unwrap_or(stripped)
         .to_owned();
@@ -263,14 +263,14 @@ fn field_model<'a>(
 
 /// Distinct named value sets (`WordEnum` variants, flag bits, `EventSet` listener bits) the
 /// `tables` carry, in first-use order. Sets sharing a name must be identical; names must spell
-/// identifiers, every emitted `NVE_<SET>_<VALUE>` constant must be unique across all sets and
-/// clear of the `NVE_TABLE_*` namespace, and every value must fit its field once encoded.
+/// identifiers, every emitted `NV_<SET>_<VALUE>` constant must be unique across all sets and
+/// clear of the `NV_TABLE_*` namespace, and every value must fit its field once encoded.
 pub fn value_sets(tables: &[TableModel<'_>]) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
     value_sets_with_core(tables, &[], true)
 }
 
 /// Like [`value_sets`], validating `tables` against already-emitted `shared_sets` (core
-/// `NveTables` value sets plus any registered cross-module shared value sets, e.g. `nve-media-fit`).
+/// `NvTables` value sets plus any registered cross-module shared value sets, e.g. `nativeview-media-fit`).
 ///
 /// Any value set whose name matches an entry in `shared_sets` MUST have an identical definition
 /// (otherwise validation fails with `"defined twice differently"`). When `omit_shared` is `true`
@@ -325,7 +325,7 @@ pub fn value_sets_with_core(
     Ok(out)
 }
 
-/// Validates and deduplicates standalone shared value sets (such as `nve-media-fit`'s `ImageFit`
+/// Validates and deduplicates standalone shared value sets (such as `nativeview-media-fit`'s `ImageFit`
 /// and `ImageSampling`), rejecting empty/invalid names, duplicate constant spellings, or
 /// conflicting redefinitions.
 pub fn validate_shared_value_sets(
@@ -372,7 +372,7 @@ fn fits(f: &FieldDesc, v: u32) -> bool {
 }
 
 /// A set's name and member spellings are identifiers unique after each host's escaping, its
-/// values are distinct (single bits for a flag set), and its `NVE_<SET>_<VALUE>` constants are
+/// values are distinct (single bits for a flag set), and its `NV_<SET>_<VALUE>` constants are
 /// new.
 fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(), String> {
     let prefix = super::spell::screaming(set.name);
@@ -386,7 +386,7 @@ fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(),
     for &(name, value) in set.values {
         let constant = format!("{prefix}_{}", super::spell::screaming(name));
         if !is_ident(name) || !constants.insert(constant.clone()) {
-            return Err(format!("bad or duplicate name `{name}` (NVE_{constant})"));
+            return Err(format!("bad or duplicate name `{name}` (NV_{constant})"));
         }
         if !swift.insert(super::spell::swift::variant(name)) || !dart.insert(super::spell::dart::variant(name)) {
             return Err(format!("name `{name}` collides with another member once escaped"));
@@ -407,33 +407,33 @@ pub(super) fn table_error(desc: &TableDesc, why: &str) -> CodegenError {
 
 /// `FieldKind` as spelled by each host runtime's enum.
 pub mod kind {
-    use nve_abi::table::FieldKind;
+    use nativeview_abi::table::FieldKind;
 
     /// `(kind, C, Swift / Dart, TypeScript, Java)`.
     type Row = (FieldKind, &'static str, &'static str, &'static str, &'static str);
 
     const NAMES: [Row; 14] = [
-        (FieldKind::U32, "NVE_FIELD_U32", "u32", "U32", "U32"),
-        (FieldKind::I32, "NVE_FIELD_I32", "i32", "I32", "I32"),
-        (FieldKind::F32, "NVE_FIELD_F32", "f32", "F32", "F32"),
-        (FieldKind::Bool, "NVE_FIELD_BOOL", "bool", "Bool", "BOOL"),
-        (FieldKind::Enum, "NVE_FIELD_ENUM", "enumeration", "Enum", "ENUM"),
-        (FieldKind::Color, "NVE_FIELD_COLOR", "color", "Color", "COLOR"),
-        (FieldKind::Length, "NVE_FIELD_LENGTH", "length", "Length", "LENGTH"),
-        (FieldKind::Str, "NVE_FIELD_STR", "str", "Str", "STR"),
-        (FieldKind::Resource, "NVE_FIELD_RESOURCE", "resource", "Resource", "RESOURCE"),
-        (FieldKind::Node, "NVE_FIELD_NODE", "node", "Node", "NODE"),
-        (FieldKind::U64, "NVE_FIELD_U64", "u64", "U64", "U64"),
-        (FieldKind::I64, "NVE_FIELD_I64", "i64", "I64", "I64"),
-        (FieldKind::F64, "NVE_FIELD_F64", "f64", "F64", "F64"),
-        (FieldKind::GridLine, "NVE_FIELD_GRID_LINE", "gridLine", "GridLine", "GRID_LINE"),
+        (FieldKind::U32, "NV_FIELD_U32", "u32", "U32", "U32"),
+        (FieldKind::I32, "NV_FIELD_I32", "i32", "I32", "I32"),
+        (FieldKind::F32, "NV_FIELD_F32", "f32", "F32", "F32"),
+        (FieldKind::Bool, "NV_FIELD_BOOL", "bool", "Bool", "BOOL"),
+        (FieldKind::Enum, "NV_FIELD_ENUM", "enumeration", "Enum", "ENUM"),
+        (FieldKind::Color, "NV_FIELD_COLOR", "color", "Color", "COLOR"),
+        (FieldKind::Length, "NV_FIELD_LENGTH", "length", "Length", "LENGTH"),
+        (FieldKind::Str, "NV_FIELD_STR", "str", "Str", "STR"),
+        (FieldKind::Resource, "NV_FIELD_RESOURCE", "resource", "Resource", "RESOURCE"),
+        (FieldKind::Node, "NV_FIELD_NODE", "node", "Node", "NODE"),
+        (FieldKind::U64, "NV_FIELD_U64", "u64", "U64", "U64"),
+        (FieldKind::I64, "NV_FIELD_I64", "i64", "I64", "I64"),
+        (FieldKind::F64, "NV_FIELD_F64", "f64", "F64", "F64"),
+        (FieldKind::GridLine, "NV_FIELD_GRID_LINE", "gridLine", "GridLine", "GRID_LINE"),
     ];
 
     fn row(k: FieldKind) -> Row {
         NAMES[k as usize]
     }
 
-    /// C `NveFieldKind` constant.
+    /// C `NvFieldKind` constant.
     pub fn c(k: &FieldKind) -> &'static str {
         row(*k).1
     }
@@ -474,25 +474,25 @@ pub mod kind {
 
 /// `OptEncoding` as spelled by each host runtime's enum.
 pub mod opt {
-    use nve_abi::table::OptEncoding;
+    use nativeview_abi::table::OptEncoding;
 
     /// `(encoding, C, Swift / Dart, TypeScript, Java)`.
     type Row = (OptEncoding, &'static str, &'static str, &'static str, &'static str);
 
     const NAMES: [Row; 6] = [
-        (OptEncoding::Required, "NVE_OPT_REQUIRED", "required", "Required", "REQUIRED"),
-        (OptEncoding::ZeroNiche, "NVE_OPT_ZERO_NICHE", "zeroNiche", "ZeroNiche", "ZERO_NICHE"),
-        (OptEncoding::Bit0Present, "NVE_OPT_BIT0_PRESENT", "bit0Present", "Bit0Present", "BIT0_PRESENT"),
-        (OptEncoding::PlusOne, "NVE_OPT_PLUS_ONE", "plusOne", "PlusOne", "PLUS_ONE"),
-        (OptEncoding::TagXor, "NVE_OPT_TAG_XOR", "tagXor", "TagXor", "TAG_XOR"),
-        (OptEncoding::WideBit, "NVE_OPT_WIDE_BIT", "wideBit", "WideBit", "WIDE_BIT"),
+        (OptEncoding::Required, "NV_OPT_REQUIRED", "required", "Required", "REQUIRED"),
+        (OptEncoding::ZeroNiche, "NV_OPT_ZERO_NICHE", "zeroNiche", "ZeroNiche", "ZERO_NICHE"),
+        (OptEncoding::Bit0Present, "NV_OPT_BIT0_PRESENT", "bit0Present", "Bit0Present", "BIT0_PRESENT"),
+        (OptEncoding::PlusOne, "NV_OPT_PLUS_ONE", "plusOne", "PlusOne", "PLUS_ONE"),
+        (OptEncoding::TagXor, "NV_OPT_TAG_XOR", "tagXor", "TagXor", "TAG_XOR"),
+        (OptEncoding::WideBit, "NV_OPT_WIDE_BIT", "wideBit", "WideBit", "WIDE_BIT"),
     ];
 
     fn row(o: OptEncoding) -> Row {
         NAMES[o as usize]
     }
 
-    /// C `NveOptEncoding` constant.
+    /// C `NvOptEncoding` constant.
     pub fn c(o: &OptEncoding) -> &'static str {
         row(*o).1
     }

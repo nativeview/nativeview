@@ -1,5 +1,5 @@
-//! Benchmark capture collectors for Criterion (`rust::*`), `nve_host_cxx_bench` (`cxx::*`),
-//! web-shell WASM bundles (`wasm::*`), and deterministic NVE2 wire / artifact metrics (`runtime::*`).
+//! Benchmark capture collectors for Criterion (`rust::*`), `nv_host_cxx_bench` (`cxx::*`),
+//! web-shell WASM bundles (`wasm::*`), and deterministic NV02 wire / artifact metrics (`runtime::*`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use nve_bench_schema::{
+use nativeview_bench_schema::{
     BenchMetric, BenchSnapshot, BenchUnit, DEFAULT_MICROBENCH_TOLERANCE_PCT, DEFAULT_THRESHOLD_PCT,
     DEFAULT_WASM_BROTLI_BUDGET_BYTES, MICROBENCH_THRESHOLD_NS, MachineInfo, SnapshotKind,
     derive_metric_group, is_valid_iso_date_or_timestamp, parse_snapshot_json, slugify_segment,
@@ -20,7 +20,7 @@ use crate::progress::{git_head_short, now_utc_timestamp, today_utc_iso};
 /// Filesystem mtime granularity slack so coarse-clock ext4/overlayfs never drops fresh Criterion outputs.
 const CRITERION_MTIME_SLACK: Duration = Duration::from_secs(2);
 
-/// Options controlling `nve bench capture`.
+/// Options controlling `nv bench capture`.
 #[derive(Debug, Clone)]
 pub(crate) struct CaptureOptions {
     pub kind: SnapshotKind,
@@ -51,7 +51,7 @@ impl Default for CaptureOptions {
             kind: SnapshotKind::WallClock,
             criterion_dir: None,
             run_rust: false,
-            package: "nve-bench".to_owned(),
+            package: "nativeview-bench".to_owned(),
             sample_size: 20,
             warm_up_time: 0.3,
             measurement_time: 0.5,
@@ -270,7 +270,7 @@ fn run_rust_criterion(repo_root: &Path, opts: &CaptureOptions) -> Result<(), Str
     if let Some(filter) = &opts.filter {
         cmd.arg(filter);
     }
-    eprintln!("[nve bench] running Rust Criterion suite (`{}`)...", opts.package);
+    eprintln!("[nv bench] running Rust Criterion suite (`{}`)...", opts.package);
     let status = cmd
         .status()
         .map_err(|e| format!("spawn `cargo bench`: {e}"))?;
@@ -303,7 +303,7 @@ fn run_cxx_bench_binary(
     if let Some(f) = filter {
         cmd.args(["--filter", f]);
     }
-    eprintln!("[nve bench] running C++ host benchmark `{}`...", cxx_bin.display());
+    eprintln!("[nv bench] running C++ host benchmark `{}`...", cxx_bin.display());
     let output = cmd
         .output()
         .map_err(|e| format!("run {}: {e}", cxx_bin.display()))?;
@@ -407,7 +407,7 @@ fn read_criterion_full_id(estimates_path: &Path, criterion_dir: &Path) -> String
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-/// Parses `nve_host_cxx_bench --json` output into `cxx::*` metrics.
+/// Parses `nv_host_cxx_bench --json` output into `cxx::*` metrics.
 pub(crate) fn parse_cxx_json(
     raw: &str,
     default_tol: f64,
@@ -550,22 +550,22 @@ fn accumulate_wasm_bundle_bytes(dir: &Path, raw: &mut u64, gzip: &mut u64, brotl
     }
 }
 
-/// Collects hardware-independent `runtime::*` metrics (deterministic NVE2 wire payload sizes).
+/// Collects hardware-independent `runtime::*` metrics (deterministic NV02 wire payload sizes).
 pub(crate) fn collect_deterministic_runtime_metrics() -> BTreeMap<String, BenchMetric> {
     let mut feed0 = BenchFeedSource::new(0);
     let mut feed100 = BenchFeedSource::new(100);
     let mut feed1000 = BenchFeedSource::new(1000);
     let entries = [
-        ("nve2_wire/frame0_empty_bytes", feed0.build_initial_frame().len()),
-        ("nve2_wire/rows_100_init_bytes", feed100.build_initial_frame().len()),
-        ("nve2_wire/rows_1000_init_bytes", feed1000.build_initial_frame().len()),
-        ("nve2_wire/rows_1000_patch_10_bytes", feed1000.build_incremental_frame(2).len()),
+        ("nv02_wire/frame0_empty_bytes", feed0.build_initial_frame().len()),
+        ("nv02_wire/rows_100_init_bytes", feed100.build_initial_frame().len()),
+        ("nv02_wire/rows_1000_init_bytes", feed1000.build_initial_frame().len()),
+        ("nv02_wire/rows_1000_patch_10_bytes", feed1000.build_incremental_frame(2).len()),
     ];
     let mut out = BTreeMap::new();
     for (name, bytes) in entries {
         out.insert(
             format!("runtime::{name}"),
-            BenchMetric::deterministic(name, "nve2_wire", BenchUnit::Bytes, bytes as f64, None),
+            BenchMetric::deterministic(name, "nv02_wire", BenchUnit::Bytes, bytes as f64, None),
         );
     }
     out

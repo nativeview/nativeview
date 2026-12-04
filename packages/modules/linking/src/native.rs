@@ -1,11 +1,11 @@
 //! Native OS URL launcher & inbound deep-link backend backed by the canonical per-OS C/ObjC
-//! cores (`NveLinkingAppleCore`, `nve_linking_win_core`, `nve_linking_linux_core`).
+//! cores (`NativeViewLinkingAppleCore`, `nv_linking_win_core`, `nv_linking_linux_core`).
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::{
     emit_linking_url_received, validate_linking_url, LinkingBackend, PendingUrlQueue,
@@ -16,7 +16,7 @@ type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 struct NativeLinkingInner {
     pending: Mutex<PendingUrlQueue>,
-    event_sink: Mutex<Option<NveDirectEventSink>>,
+    event_sink: Mutex<Option<NvDirectEventSink>>,
     wake_cb: Mutex<Option<WakeCallback>>,
 }
 
@@ -89,13 +89,13 @@ impl NativeLinking {
         }
     }
 
-    pub fn with_event_sink(sink: NveDirectEventSink) -> Self {
+    pub fn with_event_sink(sink: NvDirectEventSink) -> Self {
         let this = Self::new();
         this.set_event_sink(Some(sink));
         this
     }
 
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         *self
             .inner
             .event_sink
@@ -157,7 +157,7 @@ impl LinkingBackend for NativeLinking {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 ))]
 fn map_status(code: i32, op: &str) -> ServiceError {
     match code {
@@ -171,7 +171,7 @@ fn map_status(code: i32, op: &str) -> ServiceError {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     #[cfg(target_os = "macos")]
     use std::ffi::c_void;
@@ -184,7 +184,7 @@ mod platform {
 
     #[cfg(target_os = "macos")]
     #[repr(C)]
-    pub struct NveLinkingAppleUrlHook {
+    pub struct NvLinkingAppleUrlHook {
         _private: [u8; 0],
     }
 
@@ -192,24 +192,24 @@ mod platform {
     type UrlCallback = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
 
     unsafe extern "C" {
-        fn nve_linking_apple_rs_open_url(url: *const u8, url_len: usize) -> i32;
-        fn nve_linking_apple_rs_can_open_url(
+        fn nv_linking_apple_rs_open_url(url: *const u8, url_len: usize) -> i32;
+        fn nv_linking_apple_rs_can_open_url(
             url: *const u8,
             url_len: usize,
             out_can: *mut u8,
         ) -> i32;
         #[cfg(target_os = "macos")]
-        fn nve_linking_apple_rs_install_get_url_hook(
+        fn nv_linking_apple_rs_install_get_url_hook(
             on_url: UrlCallback,
             ctx: *mut c_void,
-        ) -> *mut NveLinkingAppleUrlHook;
+        ) -> *mut NvLinkingAppleUrlHook;
         #[cfg(target_os = "macos")]
-        fn nve_linking_apple_rs_uninstall_get_url_hook(hook: *mut NveLinkingAppleUrlHook);
+        fn nv_linking_apple_rs_uninstall_get_url_hook(hook: *mut NvLinkingAppleUrlHook);
     }
 
     pub fn open_url(url: &str) -> Result<(), ServiceError> {
         // SAFETY: `url.as_ptr()` is valid for `url.len()` bytes for the duration of the FFI call.
-        let rc = unsafe { nve_linking_apple_rs_open_url(url.as_ptr(), url.len()) };
+        let rc = unsafe { nv_linking_apple_rs_open_url(url.as_ptr(), url.len()) };
         if rc == 0 {
             Ok(())
         } else {
@@ -220,7 +220,7 @@ mod platform {
     pub fn can_open_url(url: &str) -> Result<bool, ServiceError> {
         let mut can: u8 = 0;
         // SAFETY: `url` bytes and `&mut can` are valid for the duration of the FFI call.
-        let rc = unsafe { nve_linking_apple_rs_can_open_url(url.as_ptr(), url.len(), &mut can) };
+        let rc = unsafe { nv_linking_apple_rs_can_open_url(url.as_ptr(), url.len(), &mut can) };
         if rc == 0 {
             Ok(can != 0)
         } else {
@@ -230,11 +230,11 @@ mod platform {
 
     #[cfg(target_os = "macos")]
     pub struct RawGetUrlHook {
-        hook: *mut NveLinkingAppleUrlHook,
+        hook: *mut NvLinkingAppleUrlHook,
         ctx: *mut Weak<NativeLinkingInner>,
     }
 
-    // SAFETY: `NveLinkingAppleUrlHook` synchronizes handler access internally with a mutex and
+    // SAFETY: `NvLinkingAppleUrlHook` synchronizes handler access internally with a mutex and
     // `Weak<NativeLinkingInner>` is `Send + Sync`.
     #[cfg(target_os = "macos")]
     unsafe impl Send for RawGetUrlHook {}
@@ -247,7 +247,7 @@ mod platform {
         fn drop(&mut self) {
             // SAFETY: uninstall detaches the ObjC handler before freeing the heap-allocated `Weak`.
             unsafe {
-                nve_linking_apple_rs_uninstall_get_url_hook(self.hook);
+                nv_linking_apple_rs_uninstall_get_url_hook(self.hook);
                 if !self.ctx.is_null() {
                     drop(Box::from_raw(self.ctx));
                     self.ctx = std::ptr::null_mut();
@@ -274,7 +274,7 @@ mod platform {
     pub fn install_get_url_hook(weak: Weak<NativeLinkingInner>) -> Option<RawGetUrlHook> {
         let ctx = Box::into_raw(Box::new(weak));
         // SAFETY: `ctx` remains valid until `RawGetUrlHook::drop` uninstalls the hook first.
-        let hook = unsafe { nve_linking_apple_rs_install_get_url_hook(on_apple_get_url, ctx.cast()) };
+        let hook = unsafe { nv_linking_apple_rs_install_get_url_hook(on_apple_get_url, ctx.cast()) };
         if hook.is_null() {
             // SAFETY: install failed so no handler holds `ctx`.
             unsafe { drop(Box::from_raw(ctx)) };
@@ -286,18 +286,18 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::map_status;
 
     unsafe extern "C" {
-        fn nve_linking_win_rs_open_url(
+        fn nv_linking_win_rs_open_url(
             owner_hwnd: *mut std::ffi::c_void,
             url: *const u8,
             url_len: usize,
             out_shell_rc: *mut isize,
         ) -> i32;
-        fn nve_linking_win_rs_can_open_url(
+        fn nv_linking_win_rs_can_open_url(
             url: *const u8,
             url_len: usize,
             out_can: *mut u8,
@@ -308,7 +308,7 @@ mod platform {
         let mut shell_rc: isize = 0;
         // SAFETY: `url` bytes and `&mut shell_rc` are valid for the duration of the FFI call.
         let rc = unsafe {
-            nve_linking_win_rs_open_url(
+            nv_linking_win_rs_open_url(
                 std::ptr::null_mut(),
                 url.as_ptr(),
                 url.len(),
@@ -329,7 +329,7 @@ mod platform {
     pub fn can_open_url(url: &str) -> Result<bool, ServiceError> {
         let mut can: u8 = 0;
         // SAFETY: `url` bytes and `&mut can` are valid for the duration of the FFI call.
-        let rc = unsafe { nve_linking_win_rs_can_open_url(url.as_ptr(), url.len(), &mut can) };
+        let rc = unsafe { nv_linking_win_rs_can_open_url(url.as_ptr(), url.len(), &mut can) };
         if rc == 0 {
             Ok(can != 0)
         } else {
@@ -338,15 +338,15 @@ mod platform {
     }
 }
 
-#[cfg(all(target_os = "linux", nve_linux_gio))]
+#[cfg(all(target_os = "linux", nv_linux_gio))]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::map_status;
 
     unsafe extern "C" {
-        fn nve_linking_linux_rs_open_url(url: *const u8, url_len: usize) -> i32;
-        fn nve_linking_linux_rs_can_open_url(
+        fn nv_linking_linux_rs_open_url(url: *const u8, url_len: usize) -> i32;
+        fn nv_linking_linux_rs_can_open_url(
             url: *const u8,
             url_len: usize,
             out_can: *mut u8,
@@ -355,7 +355,7 @@ mod platform {
 
     pub fn open_url(url: &str) -> Result<(), ServiceError> {
         // SAFETY: `url` bytes are valid for the duration of the FFI call.
-        let rc = unsafe { nve_linking_linux_rs_open_url(url.as_ptr(), url.len()) };
+        let rc = unsafe { nv_linking_linux_rs_open_url(url.as_ptr(), url.len()) };
         if rc == 0 {
             Ok(())
         } else {
@@ -366,7 +366,7 @@ mod platform {
     pub fn can_open_url(url: &str) -> Result<bool, ServiceError> {
         let mut can: u8 = 0;
         // SAFETY: `url` bytes and `&mut can` are valid for the duration of the FFI call.
-        let rc = unsafe { nve_linking_linux_rs_can_open_url(url.as_ptr(), url.len(), &mut can) };
+        let rc = unsafe { nv_linking_linux_rs_can_open_url(url.as_ptr(), url.len(), &mut can) };
         if rc == 0 {
             Ok(can != 0)
         } else {
@@ -378,12 +378,12 @@ mod platform {
 #[cfg(all(
     not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
     not(target_arch = "wasm32"),
-    not(all(target_os = "linux", nve_linux_gio))
+    not(all(target_os = "linux", nv_linux_gio))
 ))]
 mod platform {
     use std::process::Command;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     fn has_xdg_open() -> bool {
         let Some(paths) = std::env::var_os("PATH") else {
@@ -416,7 +416,7 @@ mod platform {
 
 #[cfg(target_arch = "wasm32")]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     pub fn open_url(_url: &str) -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)

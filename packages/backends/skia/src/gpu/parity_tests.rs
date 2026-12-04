@@ -1,5 +1,5 @@
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 
 use super::super::*;
 use super::sample_parity_display_list;
@@ -353,10 +353,10 @@ fn hardware_metal_gpu_renders_clips_and_rounded_rects() {
 #[test]
 fn zero_copy_xrgb8888_wrap_pixels_matches_cpu_skia_surface_rgb() {
     use crate::{FramePaintLayers, SkiaBackend, SkiaCanvasRenderer};
-    use nve_abi::{NodeId, SurfaceId};
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-    use nve_tables::tables::{register_core_tables, Layout, Visual};
+    use nativeview_abi::{NodeId, SurfaceId};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+    use nativeview_tables::tables::{register_core_tables, Layout, Visual};
 
     register_core_tables();
     let mut store = NodeStore::new();

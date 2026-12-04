@@ -1,39 +1,39 @@
 //! Themed cross-platform media, linking, data & live-time display primitives: [`Image`], [`Link`],
 //! [`Gauge`], [`Progress`], [`DateText`], and [`ChartView`].
 //!
-//! Each component writes its standalone capability table (`nve.image`, `nve.link`, `nve.gauge`,
-//! `nve.progress`, `nve.date_text`, `nve.chart`) via value-keyed [`table_attr`] and composes
+//! Each component writes its standalone capability table (`nv.image`, `nv.link`, `nv.gauge`,
+//! `nv.progress`, `nv.date_text`, `nv.chart`) via value-keyed [`table_attr`] and composes
 //! caller [`TableAttr`]s via [`TableAttr::chain_opt`] with zero extra wrapper nodes.
 
 use std::sync::Arc;
 
 use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, SurfaceToken};
-pub use nve_charts::{
+use nativeview_abi::{ColorRgba, SurfaceToken};
+pub use nativeview_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartKind, ChartPalette,
     ChartPoint, ChartReferenceLine, ChartSelection, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem, TreemapWeighting,
 };
-use nve_charts::ChartRow;
-use nve_date_text::DateTextRow;
-pub use nve_date_text::DateTextMode;
-use nve_dioxus::dioxus_elements::events as nve_events;
-use nve_dioxus::prelude::*;
-use nve_gauge::GaugeRow;
-pub use nve_gauge::GaugeStyle;
-use nve_image::ImageRow;
-pub use nve_image::{ImageFit, ImageSampling, ImageSrc};
-use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
-use nve_linking::DirectLinkingClient;
-pub use nve_linking::{LinkRel, LinkRow, LinkTarget, LinkingBackend};
-use nve_progress::ProgressRow;
-use nve_store::Rgba;
+use nativeview_charts::ChartRow;
+use nativeview_date_text::DateTextRow;
+pub use nativeview_date_text::DateTextMode;
+use nativeview_dioxus::dioxus_elements::events as nv_events;
+use nativeview_dioxus::prelude::*;
+use nativeview_gauge::GaugeRow;
+pub use nativeview_gauge::GaugeStyle;
+use nativeview_image::ImageRow;
+pub use nativeview_image::{ImageFit, ImageSampling, ImageSrc};
+use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+use nativeview_linking::DirectLinkingClient;
+pub use nativeview_linking::{LinkRel, LinkRow, LinkTarget, LinkingBackend};
+use nativeview_progress::ProgressRow;
+use nativeview_store::Rgba;
 
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::use_theme;
 
-/// Value-keyed [`TableAttr`] attaching `nve.link` (`nve_linking::Link`) onto any RSX node with
+/// Value-keyed [`TableAttr`] attaching `nv.link` (`nativeview_linking::Link`) onto any RSX node with
 /// zero extra wrapper nodes.
 #[inline]
 pub fn link_table_attr(
@@ -46,7 +46,7 @@ pub fn link_table_attr(
         target,
         rel,
     };
-    table_attr::<nve_linking::Link, _>(row, LinkRow::write)
+    table_attr::<nativeview_linking::Link, _>(row, LinkRow::write)
 }
 
 /// Convenience shorthand for [`link_table_attr`] with default target and empty `rel`.
@@ -63,7 +63,7 @@ pub fn provide_linking_backend(backend: Arc<dyn LinkingBackend>) {
 }
 
 /// Opens a safe external hyperlink (`http://`, `https://`, `mailto:`, `tel:`) via the registered
-/// `nve-linking` backend:
+/// `nativeview-linking` backend:
 ///
 /// 1. Dioxus context `Arc<dyn LinkingBackend>` (via [`provide_linking_backend`]),
 /// 2. Bound `DirectHostHandle` (`DirectLinkingClient::from_env`),
@@ -72,14 +72,14 @@ pub fn provide_linking_backend(backend: Arc<dyn LinkingBackend>) {
 /// Rejects unsafe or non-external URLs and no-ops gracefully (returning `false`) when no linking
 /// backend is registered.
 pub fn open_external_url(url: &str) -> bool {
-    let Ok(url) = nve_linking::validate_external_link_url(url) else {
+    let Ok(url) = nativeview_linking::validate_external_link_url(url) else {
         return false;
     };
     if dioxus_core::Runtime::try_current().is_some() {
         if let Some(backend) = dioxus_core::try_consume_context::<Arc<dyn LinkingBackend>>() {
             return backend.open_url(url).is_ok();
         }
-        if let Some(handle) = nve_dioxus::direct_host::try_use_direct_host()
+        if let Some(handle) = nativeview_dioxus::direct_host::try_use_direct_host()
             && let Some(env) = handle.peek_env()
             // SAFETY: `DirectHostHandle` guarantees `env` remains valid while bound to the
             // surface, and `client` is dropped synchronously before returning.
@@ -101,9 +101,9 @@ pub fn open_external_url(url: &str) -> bool {
 /// native browser navigation).
 pub fn external_link_listeners(href: &str) -> Vec<Attribute> {
     #[cfg(not(target_arch = "wasm32"))]
-    if nve_linking::is_safe_external_link_url(href) {
+    if nativeview_linking::is_safe_external_link_url(href) {
         let ext_url = href.to_owned();
-        return vec![nve_events::onpress(move |_| {
+        return vec![nv_events::onpress(move |_| {
             open_external_url(&ext_url);
         })];
     }
@@ -112,9 +112,9 @@ pub fn external_link_listeners(href: &str) -> Vec<Attribute> {
     Vec::new()
 }
 
-/// Cross-platform hyperlink (`nve.link`) backed by `nve-linking`.
+/// Cross-platform hyperlink (`nv.link`) backed by `nativeview-linking`.
 ///
-/// Attaches [`nve_linking::Link`] via value-keyed [`table_attr`], `Interaction { cursor: Pointer,
+/// Attaches [`nativeview_linking::Link`] via value-keyed [`table_attr`], `Interaction { cursor: Pointer,
 /// focusable: true }`, and `Accessibility { role: Some(AriaRole::Link) }` on a single `pressable`
 /// node, composing any caller [`TableAttr`] via [`TableAttr::chain_opt`]. When `onpress` is `None`
 /// on native targets and `href` is a safe external URL (`http://`, `https://`, `mailto:`, `tel:`),
@@ -129,17 +129,17 @@ pub fn Link(
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     children: Element,
 ) -> Element {
     let listeners = if let Some(cb) = onpress {
-        vec![nve_events::onpress(move |ev| cb.call(ev))]
+        vec![nv_events::onpress(move |ev| cb.call(ev))]
     } else {
         external_link_listeners(&href)
     };
-    let combined_table = TableAttr::chain_opt(Some(link_table_attr(href, target, rel)), nve_table);
-    let style = nve_style.unwrap_or_default();
+    let combined_table = TableAttr::chain_opt(Some(link_table_attr(href, target, rel)), nv_table);
+    let style = nv_style.unwrap_or_default();
 
     rsx! {
         pressable {
@@ -147,15 +147,15 @@ pub fn Link(
             accessibility_role: "link",
             accessibility_label: accessibility_label,
             accessibility_hint: accessibility_hint,
-            nve_table: combined_table,
-            nve_style: style,
+            nv_table: combined_table,
+            nv_style: style,
             ..listeners,
             {children}
         }
     }
 }
 
-/// Cross-platform raster image (`nve.image`) backed by `nve-image`.
+/// Cross-platform raster image (`nv.image`) backed by `nativeview-image`.
 #[component]
 pub fn Image(
     #[props(into)] src: ImageSrc,
@@ -167,8 +167,8 @@ pub fn Image(
     #[props(default)] intrinsic_height: Option<u16>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let decorative = alt.as_deref() == Some("") && accessibility_label.is_none();
     let role = if decorative { "presentation" } else { "img" };
@@ -186,22 +186,22 @@ pub fn Image(
         intrinsic_width,
         intrinsic_height,
     };
-    let image_table = table_attr::<nve_image::Image, _>(row, ImageRow::write);
-    let combined_table = TableAttr::chain_opt(Some(image_table), nve_table);
+    let image_table = table_attr::<nativeview_image::Image, _>(row, ImageRow::write);
+    let combined_table = TableAttr::chain_opt(Some(image_table), nv_table);
 
     rsx! {
         view {
             test_id: test_id,
             accessibility_role: role,
             accessibility_label: label,
-            nve_table: combined_table,
-            nve_style: nve_style.unwrap_or_default(),
+            nv_table: combined_table,
+            nv_style: nv_style.unwrap_or_default(),
         }
     }
 }
 
 /// Bounded gauge displaying `value` within `[min, max]` as a circular ring or linear bar
-/// (`nve.gauge`).
+/// (`nv.gauge`).
 #[component]
 pub fn Gauge(
     value: f32,
@@ -212,8 +212,8 @@ pub fn Gauge(
     #[props(default)] value_text: Option<String>,
     #[props(default)] tint: Option<ColorRgba>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let base_style = if style.is_circular() {
@@ -230,7 +230,7 @@ pub fn Gauge(
             .min_height_px(theme.scaled_control_px(12.0))
             .color(theme.text.primary)
     }
-    .merge_opt(nve_style.as_ref());
+    .merge_opt(nv_style.as_ref());
 
     let row = GaugeRow {
         value,
@@ -241,21 +241,21 @@ pub fn Gauge(
         value_text: value_text.unwrap_or_default(),
         tint: tint.map(Rgba::from),
     };
-    let gauge_table = table_attr::<nve_gauge::Gauge, _>(row, GaugeRow::write);
-    let combined_table = TableAttr::chain_opt(Some(gauge_table), nve_table);
+    let gauge_table = table_attr::<nativeview_gauge::Gauge, _>(row, GaugeRow::write);
+    let combined_table = TableAttr::chain_opt(Some(gauge_table), nv_table);
 
     rsx! {
         view {
             test_id: test_id,
             accessibility_role: "meter",
             accessibility_label: label,
-            nve_table: combined_table,
-            nve_style: base_style,
+            nv_table: combined_table,
+            nv_style: base_style,
         }
     }
 }
 
-/// Determinate, indeterminate, or timer-interval progress indicator (`nve.progress`).
+/// Determinate, indeterminate, or timer-interval progress indicator (`nv.progress`).
 #[component]
 pub fn Progress(
     #[props(default)] value: f32,
@@ -267,8 +267,8 @@ pub fn Progress(
     #[props(default)] tint: Option<ColorRgba>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let bar_style = TypedStyle::new()
@@ -276,7 +276,7 @@ pub fn Progress(
         .min_width_px(0.0)
         .min_height_px(theme.scaled_control_px(8.0))
         .radius(theme.radius.full)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let row = ProgressRow {
         value,
@@ -287,22 +287,22 @@ pub fn Progress(
         timer_end_s,
         tint: tint.map(Rgba::from),
     };
-    let progress_table = table_attr::<nve_progress::Progress, _>(row, ProgressRow::write);
-    let combined_table = TableAttr::chain_opt(Some(progress_table), nve_table);
+    let progress_table = table_attr::<nativeview_progress::Progress, _>(row, ProgressRow::write);
+    let combined_table = TableAttr::chain_opt(Some(progress_table), nv_table);
 
     rsx! {
         view {
             test_id: test_id,
             accessibility_role: "progressbar",
             accessibility_label: accessibility_label,
-            nve_table: combined_table,
-            nve_style: bar_style,
+            nv_table: combined_table,
+            nv_style: bar_style,
         }
     }
 }
 
 /// Live OS-native timer, bounded countdown, relative duration, or wall-clock date/time text
-/// (`nve.date_text`).
+/// (`nv.date_text`).
 #[component]
 pub fn DateText(
     #[props(default)] start_epoch_s: i64,
@@ -310,8 +310,8 @@ pub fn DateText(
     #[props(default)] mode: DateTextMode,
     #[props(default)] fallback: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let txt_style = TypedStyle::new()
@@ -324,7 +324,7 @@ pub fn DateText(
             text_align: TextAlign::Left,
             opacity: 1.0,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let row = DateTextRow {
         start_epoch_s,
@@ -332,19 +332,19 @@ pub fn DateText(
         mode,
         fallback: fallback.unwrap_or_default(),
     };
-    let date_table = table_attr::<nve_date_text::DateText, _>(row, DateTextRow::write);
-    let combined_table = TableAttr::chain_opt(Some(date_table), nve_table);
+    let date_table = table_attr::<nativeview_date_text::DateText, _>(row, DateTextRow::write);
+    let combined_table = TableAttr::chain_opt(Some(date_table), nv_table);
 
     rsx! {
         text {
             test_id: test_id,
-            nve_table: combined_table,
-            nve_style: txt_style,
+            nv_table: combined_table,
+            nv_style: txt_style,
         }
     }
 }
 
-/// Cross-platform data visualization (`nve.chart`) backed by `nve-charts` across Web & Skia.
+/// Cross-platform data visualization (`nv.chart`) backed by `nativeview-charts` across Web & Skia.
 #[component]
 pub fn ChartView(
     spec: ChartSpec,
@@ -354,8 +354,8 @@ pub fn ChartView(
     #[props(default)] selected: Option<ChartSelection>,
     #[props(default)] on_select: Option<EventHandler<ChartSelection>>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let resolved_palette = palette.unwrap_or(theme.charts);
@@ -373,7 +373,7 @@ pub fn ChartView(
         .min_width_px(0.0)
         .height_px(default_h)
         .color(theme.text.primary)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let label_for_a11y = aria_label.clone().or_else(|| title.clone());
     #[cfg(not(target_arch = "wasm32"))]
@@ -395,37 +395,37 @@ pub fn ChartView(
         aria_label: aria_label.unwrap_or_default(),
         selected,
     };
-    let chart_table = table_attr::<nve_charts::Chart, _>(row, ChartRow::write);
+    let chart_table = table_attr::<nativeview_charts::Chart, _>(row, ChartRow::write);
     let listener_table = on_select.map(|_| {
-        table_listener_attr::<nve_charts::Chart>(nve_abi::EventSet::one(ChartEvent::Select))
+        table_listener_attr::<nativeview_charts::Chart>(nativeview_abi::EventSet::one(ChartEvent::Select))
     });
     let combined_table = TableAttr::chain_opt(
         TableAttr::chain_opt(Some(chart_table), listener_table),
-        nve_table,
+        nv_table,
     );
 
     let mut listeners: Vec<Attribute> = Vec::new();
     if let Some(cb) = on_select {
-        listeners.push(nve_events::ontableevent(move |ev: TableEvent| {
+        listeners.push(nv_events::ontableevent(move |ev: TableEvent| {
             let data = ev.data();
-            if data.table_key == nve_charts::Chart::KEY
-                && <ChartEvent as nve_abi::EventEnum>::from_event_id(data.event_id)
+            if data.table_key == nativeview_charts::Chart::KEY
+                && <ChartEvent as nativeview_abi::EventEnum>::from_event_id(data.event_id)
                     == Some(ChartEvent::Select)
-                && let Some(sel) = nve_charts::decode_chart_selection(&data.words)
+                && let Some(sel) = nativeview_charts::decode_chart_selection(&data.words)
             {
                 cb.call(sel);
             }
         }));
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(hit_spec) = spec_for_hit {
-            listeners.push(nve_events::onlayout(move |ev: RawNveEvent| {
+            listeners.push(nv_events::onlayout(move |ev: RawNvEvent| {
                 let w = ev.data().raw.payload_f32(2);
                 let h = ev.data().raw.payload_f32(3);
                 if w.is_finite() && h.is_finite() && w > 1.0 && h > 1.0 {
                     measured_size.set((w, h));
                 }
             }));
-            listeners.push(nve_events::onpointerdown(move |ev: PointerEvent| {
+            listeners.push(nv_events::onpointerdown(move |ev: PointerEvent| {
                 let data = ev.data();
                 if data.button != 0 {
                     return;
@@ -433,7 +433,7 @@ pub fn ChartView(
                 if let (Some(nx), Some(ny)) = (data.norm_x, data.norm_y) {
                     let (w, h) = *measured_size.peek();
                     if let Some(sel) =
-                        nve_charts::hit_test_chart(&hit_spec, w, h, nx * w, ny * h)
+                        nativeview_charts::hit_test_chart(&hit_spec, w, h, nx * w, ny * h)
                     {
                         cb.call(sel);
                     }
@@ -447,8 +447,8 @@ pub fn ChartView(
             test_id: test_id,
             accessibility_role: "region",
             accessibility_label: label_for_a11y,
-            nve_table: combined_table,
-            nve_style: base_style,
+            nv_table: combined_table,
+            nv_style: base_style,
             ..listeners,
         }
     }
@@ -458,12 +458,12 @@ pub fn ChartView(
 mod tests {
     use std::sync::Arc;
 
-    use nve_abi::{ColorRgba, FrameId, SurfaceId};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_image::{read_image_src, Image as ImageTable, ImageFit, ImageSampling, ImageSrc, ImageSrcView};
-    use nve_store::Rgba;
-    use nve_tables::tables::{Accessibility, AriaRole};
-    use nve_tables::TestIdExt;
+    use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_image::{read_image_src, Image as ImageTable, ImageFit, ImageSampling, ImageSrc, ImageSrcView};
+    use nativeview_store::Rgba;
+    use nativeview_tables::tables::{Accessibility, AriaRole};
+    use nativeview_tables::TestIdExt;
 
     use super::*;
 
@@ -549,8 +549,8 @@ mod tests {
 
     #[test]
     fn chart_view_selects_via_table_event_and_native_pointer_hit_test() {
-        use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, TimestampUs, NVE_POINTER_TYPE_MOUSE};
-        use nve_charts::{ChartEventBufExt, chart_selection_of};
+        use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, TimestampUs, NV_POINTER_TYPE_MOUSE};
+        use nativeview_charts::{ChartEventBufExt, chart_selection_of};
 
         fn sample_treemap() -> ChartSpec {
             ChartSpec::treemap().treemap_group(
@@ -587,11 +587,11 @@ mod tests {
         let interactive = surface.store().find_by_test_id("interactive-chart").expect("interactive");
         let static_id = surface.store().find_by_test_id("static-chart").expect("static");
 
-        let inter_row = surface.store().try_row::<nve_charts::Chart>(interactive).expect("row");
+        let inter_row = surface.store().try_row::<nativeview_charts::Chart>(interactive).expect("row");
         assert!(inter_row.listeners().contains(ChartEvent::Select));
         assert_eq!(chart_selection_of(inter_row), Some(ChartSelection::new(0, 0)));
 
-        let static_row = surface.store().try_row::<nve_charts::Chart>(static_id).expect("row");
+        let static_row = surface.store().try_row::<nativeview_charts::Chart>(static_id).expect("row");
         assert!(!static_row.listeners().contains(ChartEvent::Select));
 
         // 1. Direct ChartEvent::Select updates selected state.
@@ -599,14 +599,14 @@ mod tests {
         batch.push_chart_select(SurfaceId::ROOT, interactive, TimestampUs(10), ChartSelection::new(0, 1));
         assert!(surface.dispatch_events(batch.as_validated()));
         surface.commit_to(FrameId(2), &mut backend).expect("commit");
-        let after_ev = surface.store().try_row::<nve_charts::Chart>(interactive).expect("row");
+        let after_ev = surface.store().try_row::<nativeview_charts::Chart>(interactive).expect("row");
         assert_eq!(chart_selection_of(after_ev), Some(ChartSelection::new(0, 1)));
 
         // 2. Native PointerDown with target-local norm hits tile (0, 0) after Layout sets chart size.
         let spec = sample_treemap();
         let (w, h) = (400.0f32, 240.0f32);
-        let frame = nve_charts::geometry::compute_chart_frame(&spec, w, h);
-        let layout = nve_charts::geometry::compute_treemap_for_spec(&spec, frame.plot);
+        let frame = nativeview_charts::geometry::compute_chart_frame(&spec, w, h);
+        let layout = nativeview_charts::geometry::compute_treemap_for_spec(&spec, frame.plot);
         let t0 = layout.tiles.iter().find(|t| t.group_idx == 0 && t.item_idx == 0).expect("tile 0");
         let (tx, ty, tw, th) = t0.rect.to_pixels(frame.plot.x, frame.plot.y, frame.plot.w, frame.plot.h);
         let (nx, ny) = ((tx + tw * 0.5) / w, (ty + th * 0.5) / h);
@@ -626,13 +626,13 @@ mod tests {
             ty + th * 0.5,
             1,
             1,
-            NVE_POINTER_TYPE_MOUSE,
+            NV_POINTER_TYPE_MOUSE,
             EventFlags::EMPTY,
             Some((nx, ny)),
         );
         assert!(surface.dispatch_events(ptr_batch.as_validated()));
         surface.commit_to(FrameId(4), &mut backend).expect("commit");
-        let after_ptr = surface.store().try_row::<nve_charts::Chart>(interactive).expect("row");
+        let after_ptr = surface.store().try_row::<nativeview_charts::Chart>(interactive).expect("row");
         assert_eq!(chart_selection_of(after_ptr), Some(ChartSelection::new(0, 0)));
     }
 }

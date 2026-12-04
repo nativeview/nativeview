@@ -5,12 +5,12 @@ valid:
     pub struct MyComponentKind;
   - |
     // ComponentKind, RenderSink, RawPropValue in comments are ignored.
-    const MSG: &str = "NVE_HOST_CLASS_VIEW";
+    const MSG: &str = "NV_HOST_CLASS_VIEW";
   - |
     #[cfg(test)]
     mod tests {
         fn check(_k: ComponentKind, _s: &dyn RenderSink, _p: RawPropValue) {
-            let _ = NVE_HOST_CLASS_VIEW;
+            let _ = NV_HOST_CLASS_VIEW;
         }
     }
   - |
@@ -24,7 +24,7 @@ invalid:
   - |
     pub fn flush<S: RenderSink>(sink: &mut S) {}
   - |
-    pub const VIEW: u32 = NVE_HOST_CLASS_VIEW;
+    pub const VIEW: u32 = NV_HOST_CLASS_VIEW;
   - |
     pub fn prop(v: RawPropValue, s: RawStyleProps, spec: NativeViewSpec) {}
   - |
@@ -48,11 +48,11 @@ valid:
     const char* s = "RenderSink";
 invalid:
   - |
-    int c = NVE_HOST_CLASS_VIEW;
+    int c = NV_HOST_CLASS_VIEW;
   - |
     auto v = ComponentKind::View;
   - |
-    auto t = nve::ComponentKind::Text;
+    auto t = nv::ComponentKind::Text;
   - |
     namespace RenderSink {}
   - |
@@ -62,10 +62,10 @@ id: no-legacy-nodestore-symbols-c
 valid:
   - |
     struct NodeHandle { int id; };
-    const char *s = "NVE_HOST_CLASS_VIEW";
+    const char *s = "NV_HOST_CLASS_VIEW";
 invalid:
   - |
-    int c = NVE_HOST_CLASS_VIEW;
+    int c = NV_HOST_CLASS_VIEW;
   - |
     typedef int ComponentKind;
 ---
@@ -77,7 +77,7 @@ valid:
     const s = "ComponentKind";
 invalid:
   - |
-    const cls = NVE_HOST_CLASS_TEXT;
+    const cls = NV_HOST_CLASS_TEXT;
   - |
     function render(kind: ComponentKind): void {}
   - |
@@ -103,7 +103,7 @@ valid:
     const s = "RawStyleProps";
 invalid:
   - |
-    const cls = NVE_HOST_CLASS_VIEW;
+    const cls = NV_HOST_CLASS_VIEW;
   - |
     const obj = { ComponentKind };
   - |
@@ -114,10 +114,10 @@ valid:
   - |
     struct NodeHandle {}
     // ComponentKind in comment
-    let s = "NVE_HOST_CLASS_VIEW"
+    let s = "NV_HOST_CLASS_VIEW"
 invalid:
   - |
-    let cls = NVE_HOST_CLASS_VIEW
+    let cls = NV_HOST_CLASS_VIEW
   - |
     func mount(kind: ComponentKind) {}
   - |
@@ -131,7 +131,7 @@ valid:
     val s = "ComponentKind"
 invalid:
   - |
-    val cls = NVE_HOST_CLASS_VIEW
+    val cls = NV_HOST_CLASS_VIEW
   - |
     fun mount(kind: ComponentKind) {}
   - |
@@ -142,10 +142,10 @@ valid:
   - |
     class NodeHandle {}
     // RenderSink in comment
-    const s = 'NVE_HOST_CLASS_VIEW';
+    const s = 'NV_HOST_CLASS_VIEW';
 invalid:
   - |
-    const cls = NVE_HOST_CLASS_VIEW;
+    const cls = NV_HOST_CLASS_VIEW;
   - |
     void mount(ComponentKind kind) {}
   - |
@@ -157,6 +157,6 @@ valid:
     class NodeHandle {}
 invalid:
   - |
-    class Host { int cls = NVE_HOST_CLASS_VIEW; }
+    class Host { int cls = NV_HOST_CLASS_VIEW; }
   - |
     interface RenderSink {}

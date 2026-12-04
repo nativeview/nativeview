@@ -5,10 +5,10 @@
 //! strictly inside [`ExternalTextureCache`] (owned by `SkiaRendererCaches`) and are evicted on
 //! `SkiaRendererCaches::evict_gpu_entries` (`[INV:gpu-context-loss-drop-order]`).
 
-use nve_engine::LayoutRect;
+use nativeview_engine::LayoutRect;
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
-use nve_resources::external_frame::{FrameBackingKind, FramePixelFormat, FrameTransfer};
-use nve_resources::external_frame::{with_decoded_cpu_frame, CpuPixelLayout, ExternalFrame, ExternalFrameLease, ExternalFrameRegistry, ExternalTextureId};
+use nativeview_resources::external_frame::{FrameBackingKind, FramePixelFormat, FrameTransfer};
+use nativeview_resources::external_frame::{with_decoded_cpu_frame, CpuPixelLayout, ExternalFrame, ExternalFrameLease, ExternalFrameRegistry, ExternalTextureId};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{self, DirectContext};
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]

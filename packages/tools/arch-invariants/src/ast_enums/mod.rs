@@ -2,7 +2,7 @@
 //! 1. Structural same-file & cross-file duplicated enum match/assignment dispatch tables
 //!    (same-direction AND mirrored, enforced unconditionally with a shrink-only ratchet baseline).
 //! 2. Duplicate `pub enum` definitions (by name and by identical unit-variant set across workspace),
-//!    redundant internal NVE->NVE enum/discriminant converters (by signature AND match body),
+//!    redundant internal NV->NV enum/discriminant converters (by signature AND match body),
 //!    compact discriminant matches, and core enum<->str keyword tables (`Stage::Post1B1D`).
 
 mod baseline;

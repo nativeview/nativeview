@@ -1,15 +1,15 @@
 [package]
-name = "nve-backend-headless"
+name = "nativeview-backend-headless"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-layout = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -23,7 +23,7 @@ name = "frame0_boot"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

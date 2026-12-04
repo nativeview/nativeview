@@ -2,11 +2,11 @@
 //! top-layer state (`:modal`, `:popover-open`, `closedby` backdrop fallback, modality flips,
 //! moves, retags), plus re-exported hydration probes (`wasm_dom_hydration_probe`).
 
-use nve_backend_web::WebBackend;
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
-use nve_tables::tables::{Accessibility, TextContent, register_core_tables};
-use nve_web_html::{
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
+use nativeview_tables::tables::{Accessibility, TextContent, register_core_tables};
+use nativeview_web_html::{
     ClosedBy, HtmlSemantics, PopoverMode, SemanticElement, register_web_html_tables,
 };
 use wasm_bindgen::prelude::*;
@@ -14,55 +14,55 @@ use wasm_bindgen::prelude::*;
 #[path = "dom_hydration.rs"]
 mod hydration;
 
-pub use hydration::{nve_probe_container_root_hydration, nve_probe_select_hydration};
+pub use hydration::{nv_probe_container_root_hydration, nv_probe_select_hydration};
 
 #[wasm_bindgen(inline_js = "
-export function nve_probe_native_closedby() {
+export function nv_probe_native_closedby() {
   return 'closedBy' in HTMLDialogElement.prototype;
 }
-export function nve_probe_press(el, x, y) {
+export function nv_probe_press(el, x, y) {
   el.dispatchEvent(new PointerEvent('pointerdown', {
     bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
     button: 0, buttons: 1, isPrimary: true, pointerType: 'mouse',
   }));
 }
-export function nve_probe_value(el) {
+export function nv_probe_value(el) {
   return el.value;
 }
-export function nve_probe_set_move_before(enabled) {
+export function nv_probe_set_move_before(enabled) {
   const proto = Element.prototype;
   if (!enabled && Object.prototype.hasOwnProperty.call(proto, 'moveBefore')) {
-    window.__nveMoveBefore = Object.getOwnPropertyDescriptor(proto, 'moveBefore');
+    window.__nvMoveBefore = Object.getOwnPropertyDescriptor(proto, 'moveBefore');
     delete proto.moveBefore;
-  } else if (enabled && window.__nveMoveBefore) {
-    Object.defineProperty(proto, 'moveBefore', window.__nveMoveBefore);
-    delete window.__nveMoveBefore;
+  } else if (enabled && window.__nvMoveBefore) {
+    Object.defineProperty(proto, 'moveBefore', window.__nvMoveBefore);
+    delete window.__nvMoveBefore;
   }
   return typeof proto.moveBefore === 'function';
 }
-export function nve_probe_reset_beforetoggle(el) {
-  if (el.__nveBT === undefined) {
-    el.addEventListener('beforetoggle', () => { el.__nveBT += 1; });
+export function nv_probe_reset_beforetoggle(el) {
+  if (el.__nvBT === undefined) {
+    el.addEventListener('beforetoggle', () => { el.__nvBT += 1; });
   }
-  el.__nveBT = 0;
+  el.__nvBT = 0;
 }
-export function nve_probe_beforetoggle_count(el) {
-  return el.__nveBT || 0;
+export function nv_probe_beforetoggle_count(el) {
+  return el.__nvBT || 0;
 }
 ")]
 extern "C" {
-    fn nve_probe_native_closedby() -> bool;
-    fn nve_probe_press(el: &web_sys::Element, x: f64, y: f64);
-    fn nve_probe_value(el: &web_sys::Element) -> String;
+    fn nv_probe_native_closedby() -> bool;
+    fn nv_probe_press(el: &web_sys::Element, x: f64, y: f64);
+    fn nv_probe_value(el: &web_sys::Element) -> String;
     /// Hides (`false`) or restores (`true`) `Element.prototype.moveBefore`; returns whether it
     /// is available afterwards.
-    fn nve_probe_set_move_before(enabled: bool) -> bool;
-    fn nve_probe_reset_beforetoggle(el: &web_sys::Element);
-    fn nve_probe_beforetoggle_count(el: &web_sys::Element) -> u32;
+    fn nv_probe_set_move_before(enabled: bool) -> bool;
+    fn nv_probe_reset_beforetoggle(el: &web_sys::Element);
+    fn nv_probe_beforetoggle_count(el: &web_sys::Element) -> u32;
 }
 
 pub(super) fn element_value(el: &web_sys::Element) -> String {
-    nve_probe_value(el)
+    nv_probe_value(el)
 }
 
 pub(crate) type ProbeResult = Result<String, String>;
@@ -123,7 +123,7 @@ pub(crate) fn report(result: ProbeResult) -> String {
 /// top layer follows: `:modal` after `open=true`, closed after `open=false`, non-modal `show()`,
 /// `:popover-open` toggling, and the `closedby="any"` backdrop fallback (passive when native).
 #[wasm_bindgen]
-pub fn nve_probe_native_overlays() -> String {
+pub fn nv_probe_native_overlays() -> String {
     report(run_native_overlays())
 }
 
@@ -139,7 +139,7 @@ fn run_native_overlays() -> ProbeResult {
 
 fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
     let mut web = WebBackend::mount_into(host.clone());
-    nve_example_issues_client::register_web_systems(web.table_registry_mut());
+    nativeview_example_issues_client::register_web_systems(web.table_registry_mut());
     let mut store = new_store();
     let (dialog_n, popover_n) = (NodeId::new(2, 0), NodeId::new(3, 0));
     commit(&mut web, &mut store, |tx| {
@@ -155,7 +155,7 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
         tx.edit::<HtmlSemantics>(popover_n)
             // Manual: the fallback-move `showModal()` re-sync hides auto popovers (docs/UPSTREAM.md).
             .popover(Some(PopoverMode::Manual))
-            .data_nve_open(true);
+            .data_nv_open(true);
         tx.set_children(NodeId::ROOT, &[dialog_n, popover_n]);
     })?;
     let dialog = query(host, "dialog")?;
@@ -166,12 +166,12 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
     )?;
     check(
         matches(&popover, ":popover-open"),
-        "data_nve_open popover must match :popover-open",
+        "data_nv_open popover must match :popover-open",
     )?;
 
     commit(&mut web, &mut store, |tx| {
         tx.edit::<HtmlSemantics>(dialog_n).open(false);
-        tx.edit::<HtmlSemantics>(popover_n).data_nve_open(false);
+        tx.edit::<HtmlSemantics>(popover_n).data_nv_open(false);
     })?;
     check(
         !dialog.has_attribute("open") && !matches(&dialog, ":modal"),
@@ -179,7 +179,7 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
     )?;
     check(
         !matches(&popover, ":popover-open"),
-        "data_nve_open=false must hidePopover()",
+        "data_nv_open=false must hidePopover()",
     )?;
 
     commit(&mut web, &mut store, |tx| {
@@ -204,7 +204,7 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
     )?;
     let mut moves = String::new();
     for state_preserving in [true, false] {
-        let available = nve_probe_set_move_before(state_preserving);
+        let available = nv_probe_set_move_before(state_preserving);
         let toggled = check(
             available == state_preserving,
             &format!("moveBefore toggle mismatch: requested={state_preserving}, available={available}"),
@@ -212,7 +212,7 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
         let result = toggled.and_then(|()| {
             drive_overlay_resync(&mut web, &mut store, host, &dialog, &popover, state_preserving)
         });
-        nve_probe_set_move_before(true);
+        nv_probe_set_move_before(true);
         result.map_err(|e| format!("{e} (moveBefore={available})"))?;
         moves.push_str(if available {
             "moveBefore "
@@ -221,8 +221,8 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
         });
     }
     // A synthetic primary press at the viewport corner targets the dialog itself (backdrop hit).
-    nve_probe_press(&dialog, 1.0, 1.0);
-    let native = nve_probe_native_closedby();
+    nv_probe_press(&dialog, 1.0, 1.0);
+    let native = nv_probe_native_closedby();
     if native {
         check(
             dialog.has_attribute("open"),
@@ -272,21 +272,21 @@ fn drive_overlay_resync(
 
     let (sibling, auto_pop_n) = (NodeId::new(4, 0), NodeId::new(10, 0));
     commit(web, store, |tx| {
-        tx.edit::<HtmlSemantics>(popover_n).data_nve_open(true);
+        tx.edit::<HtmlSemantics>(popover_n).data_nv_open(true);
         let _ = tx.create_at(sibling);
         tx.edit::<TextContent>(sibling).text("sibling");
         let _ = tx.create_at(auto_pop_n);
         tx.edit::<HtmlSemantics>(auto_pop_n)
             .popover(Some(PopoverMode::Auto))
-            .data_nve_open(true);
+            .data_nv_open(true);
         tx.set_children(NodeId::ROOT, &[sibling, dialog_n, popover_n, auto_pop_n]);
     })?;
-    let auto_pop = query(host, &format!("[data-nve-id=\"{}\"]", auto_pop_n.raw()))?;
+    let auto_pop = query(host, &format!("[data-nv-id=\"{}\"]", auto_pop_n.raw()))?;
     check(
         matches(&auto_pop, ":popover-open"),
         "(b) canary auto popover must open before moveBefore checks",
     )?;
-    nve_probe_reset_beforetoggle(popover);
+    nv_probe_reset_beforetoggle(popover);
     // The child-order cursor never moves the element it stands on: `dialog` must come first.
     for (order, label, check_popover_bt) in [
         ([dialog_n, sibling, popover_n, auto_pop_n], "(b) moved open modal <dialog>", false),
@@ -306,7 +306,7 @@ fn drive_overlay_resync(
                 ),
             )?;
         } else {
-            let bt = nve_probe_beforetoggle_count(popover);
+            let bt = nv_probe_beforetoggle_count(popover);
             check(
                 if state_preserving { bt == 0 } else { bt > 0 },
                 &format!("{label}: expected beforetoggle {} (got {bt})", if state_preserving { "== 0" } else { "> 0" }),
@@ -322,7 +322,7 @@ fn drive_overlay_resync(
         state_preserving,
     )?;
     commit(web, store, |tx| {
-        tx.edit::<HtmlSemantics>(auto_pop_n).data_nve_open(false);
+        tx.edit::<HtmlSemantics>(auto_pop_n).data_nv_open(false);
     })?;
     commit(web, store, |tx| {
         tx.remove(auto_pop_n);
@@ -342,7 +342,7 @@ fn drive_overlay_resync(
             tx.edit::<Accessibility>(n).modal(true);
             tx.append_child(NodeId::ROOT, n);
         })?;
-        let selector = format!("[data-nve-id=\"{}\"]", n.raw());
+        let selector = format!("[data-nv-id=\"{}\"]", n.raw());
         check(
             query(host, &selector)?
                 .matches("details[open]")
@@ -394,7 +394,7 @@ fn drive_ancestor_resync(
     // overlays, proving attaching a disconnected subtree still runs Step-6 connected sync.
     let auto_pop_n = NodeId::new(10, 0);
     commit(web, store, |tx| {
-        tx.edit::<HtmlSemantics>(auto_pop_n).data_nve_open(false);
+        tx.edit::<HtmlSemantics>(auto_pop_n).data_nv_open(false);
         for n in [wrapper, inner_dialog, inner_popover] {
             let _ = tx.create_at(n);
         }
@@ -406,13 +406,13 @@ fn drive_ancestor_resync(
         tx.edit::<Accessibility>(inner_dialog).modal(true);
         tx.edit::<HtmlSemantics>(inner_popover)
             .popover(Some(PopoverMode::Manual))
-            .data_nve_open(true);
+            .data_nv_open(true);
         tx.set_children(wrapper, &[inner_dialog, inner_popover]);
     })?;
     commit(web, store, |tx| tx.append_child(NodeId::ROOT, wrapper))?;
-    let wrapper_sel = format!("[data-nve-id=\"{}\"]", wrapper.raw());
-    let dialog_sel = format!("[data-nve-id=\"{}\"]", inner_dialog.raw());
-    let popover_sel = format!("[data-nve-id=\"{}\"]", inner_popover.raw());
+    let wrapper_sel = format!("[data-nv-id=\"{}\"]", wrapper.raw());
+    let dialog_sel = format!("[data-nv-id=\"{}\"]", inner_dialog.raw());
+    let popover_sel = format!("[data-nv-id=\"{}\"]", inner_popover.raw());
     let in_top_layer = |what: &str| -> Result<(), String> {
         let d = query(host, &dialog_sel)?;
         let p = query(host, &popover_sel)?;
@@ -426,15 +426,15 @@ fn drive_ancestor_resync(
     // Re-open the canary auto popover now that `inner_dialog` finished its initial `showModal()`,
     // calibrating both the `moveBefore` (stays open) and fallback `showModal()` (closes) paths.
     commit(web, store, |tx| {
-        tx.edit::<HtmlSemantics>(auto_pop_n).data_nve_open(true);
+        tx.edit::<HtmlSemantics>(auto_pop_n).data_nv_open(true);
     })?;
     check(matches(auto_pop, ":popover-open"), "(d) canary auto popover open")?;
-    nve_probe_reset_beforetoggle(&inner_pop_el);
+    nv_probe_reset_beforetoggle(&inner_pop_el);
     let mut moved = vec![wrapper];
     moved.extend_from_slice(roots);
     commit(web, store, |tx| tx.set_children(NodeId::ROOT, &moved))?;
     in_top_layer("ancestor moved")?;
-    let bt_move = nve_probe_beforetoggle_count(&inner_pop_el);
+    let bt_move = nv_probe_beforetoggle_count(&inner_pop_el);
     let canary_after_move = matches(auto_pop, ":popover-open");
     check(
         (bt_move == 0) == state_preserving && canary_after_move == state_preserving,
@@ -446,17 +446,17 @@ fn drive_ancestor_resync(
     if !state_preserving {
         // Re-arm the canary after fallback move closed it so fallback retag proves it fires too.
         commit(web, store, |tx| {
-            tx.edit::<HtmlSemantics>(auto_pop_n).data_nve_open(false);
+            tx.edit::<HtmlSemantics>(auto_pop_n).data_nv_open(false);
         })?;
         commit(web, store, |tx| {
-            tx.edit::<HtmlSemantics>(auto_pop_n).data_nve_open(true);
+            tx.edit::<HtmlSemantics>(auto_pop_n).data_nv_open(true);
         })?;
         check(
             matches(auto_pop, ":popover-open"),
             "(d) canary auto popover re-armed before ancestor retag",
         )?;
     }
-    nve_probe_reset_beforetoggle(&inner_pop_el);
+    nv_probe_reset_beforetoggle(&inner_pop_el);
     commit(web, store, |tx| {
         tx.edit::<HtmlSemantics>(wrapper)
             .element(Some(SemanticElement::Article));
@@ -468,7 +468,7 @@ fn drive_ancestor_resync(
         "(d) wrapper retagged to <article>",
     )?;
     in_top_layer("ancestor retagged")?;
-    let bt_retag = nve_probe_beforetoggle_count(&inner_pop_el);
+    let bt_retag = nv_probe_beforetoggle_count(&inner_pop_el);
     let canary_after_retag = matches(auto_pop, ":popover-open");
     check(
         (bt_retag == 0) == state_preserving && canary_after_retag == state_preserving,
@@ -479,7 +479,7 @@ fn drive_ancestor_resync(
     )?;
     commit(web, store, |tx| {
         tx.edit::<HtmlSemantics>(inner_dialog).open(false);
-        tx.edit::<HtmlSemantics>(inner_popover).data_nve_open(false);
+        tx.edit::<HtmlSemantics>(inner_popover).data_nv_open(false);
     })?;
     commit(web, store, |tx| {
         tx.remove(wrapper);

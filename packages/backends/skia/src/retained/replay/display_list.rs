@@ -1,7 +1,7 @@
 //! Flat [`DisplayList`] materialization sink over [`super::CompositorScene`].
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 
 use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
 use crate::retained::chunks::LocalPaintOp;

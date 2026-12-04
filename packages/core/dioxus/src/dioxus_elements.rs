@@ -2,20 +2,20 @@
 //!
 //! Supports both native names (`view`, `text`, `pressable`, `scrollview`)
 //! and familiar HTML aliases (`div`, `span`, `p`, `button`, `form`, `dialog`,
-//! `details`, `summary`), plus uniform extensible `nve_table` attachment for capability modules.
+//! `details`, `summary`), plus uniform extensible `nv_table` attachment for capability modules.
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 
 use core::marker::PhantomData;
 
 use dioxus_core::{Attribute, AttributeValue, Event};
-use nve_abi::table::{TableKey, Word};
-use nve_abi::{
-    DragPayload, DragSessionId, DragSourceKind, EventFlags, EventId, EventSet, NveEvent,
+use nativeview_abi::table::{TableKey, Word};
+use nativeview_abi::{
+    DragPayload, DragSessionId, DragSourceKind, EventFlags, EventId, EventSet, NvEvent,
     SurfaceId, TimestampUs,
 };
-use nve_store::{HasEvents, NodeId, NodeRef, NodeStore};
-use nve_tables::tables::DropEffect;
+use nativeview_store::{HasEvents, NodeId, NodeRef, NodeStore};
+use nativeview_tables::tables::DropEffect;
 
 pub type AttributeDescription = (&'static str, Option<&'static str>, bool);
 
@@ -53,7 +53,7 @@ pub struct PointerEventData {
     pub pointer_id: PointerId,
     pub button: u8,
     pub buttons: u16,
-    /// Pointer device kind (`NVE_POINTER_TYPE_MOUSE = 0`, `PEN = 1`, `TOUCH = 2`).
+    /// Pointer device kind (`NV_POINTER_TYPE_MOUSE = 0`, `PEN = 1`, `TOUCH = 2`).
     pub pointer_type: u8,
     pub captured: bool,
     pub shift: bool,
@@ -147,14 +147,14 @@ impl TableEventData {
     }
 }
 
-/// Generic 64-byte [`NveEvent`] payload carrying the fixed POD header plus a reusable byte buffer.
+/// Generic 64-byte [`NvEvent`] payload carrying the fixed POD header plus a reusable byte buffer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NveEventData {
-    pub raw: NveEvent,
+pub struct NvEventData {
+    pub raw: NvEvent,
     pub bytes: Vec<u8>,
 }
 
-impl NveEventData {
+impl NvEventData {
     #[inline(always)] pub const fn table(&self) -> TableKey { self.raw.table }
     #[inline(always)] pub const fn surface(&self) -> SurfaceId { self.raw.surface }
     #[inline(always)] pub const fn node(&self) -> NodeId { self.raw.node }
@@ -234,7 +234,7 @@ pub type FocusEvent = Event<FocusEventData>;
 pub type KeyEvent = Event<KeyEventData>;
 pub type DragEvent = Event<DragEventData>;
 pub type TableEvent = Event<TableEventData>;
-pub type RawNveEvent = Event<NveEventData>;
+pub type RawNvEvent = Event<NvEventData>;
 
 macro_rules! define_attrs {
     ($($ident:ident => $name:literal),* $(,)?) => {
@@ -292,9 +292,9 @@ macro_rules! define_element {
             pub const NAME_SPACE: Option<&'static str> = None;
 
             define_attrs! {
-                nve_style => "nve_style",
-                nve_show_on => "nve-show-on",
-                nve_table => "nve_table",
+                nv_style => "nv_style",
+                nv_show_on => "nv-show-on",
+                nv_table => "nv_table",
                 width => "width",
                 height => "height",
                 min_width => "min-width",
@@ -421,7 +421,7 @@ rsx_events! {
     ondragover => ("ondragover", DragEvent),
     ondragleave => ("ondragleave", DragEvent),
     ondrop => ("ondrop", DragEvent),
-    onlayout => ("onlayout", RawNveEvent),
+    onlayout => ("onlayout", RawNvEvent),
     ontableevent => ("ontableevent", TableEvent),
     // User/browser-initiated `<dialog>` / `[popover]` closes (bridged by capability plugins).
     onclose => ("onclose", crate::CustomEvent),
@@ -432,9 +432,9 @@ rsx_events! {
 pub mod GlobalAttributes {
     use super::AttributeDescription;
     define_attrs! {
-        nve_style => "nve_style",
-        nve_show_on => "nve-show-on",
-        nve_table => "nve_table",
+        nv_style => "nv_style",
+        nv_show_on => "nv-show-on",
+        nv_table => "nv_table",
         draggable => "draggable",
         drop_accept => "dropAccept",
         drop_effect => "dropEffect",
@@ -447,5 +447,5 @@ pub mod GlobalAttributes {
 
 /// Engine backend traits re-exported for downstream UI crates and headless surface harnesses.
 pub mod backend {
-    pub use nve_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
+    pub use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
 }

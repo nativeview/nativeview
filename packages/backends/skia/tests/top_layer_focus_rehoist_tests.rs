@@ -2,11 +2,11 @@
 //! commit (`InteractionChange::relayout`): the Skia focus path must resync its retained scene, so
 //! the hidden modal stops painting immediately and paints again on blur (R3 review P1-B).
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{FocusModality, InteractionState, PixelBuffer, SkiaBackend, StateStyleRule};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{FocusModality, InteractionState, PixelBuffer, SkiaBackend, StateStyleRule};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::tables::{
     Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules, Visual,
     register_core_tables,
 };

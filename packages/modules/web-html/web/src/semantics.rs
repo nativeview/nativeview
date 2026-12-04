@@ -1,22 +1,22 @@
 //! [`HtmlSemanticsWebSystem`]: semantic element tags, `open` / `closedby` / `popover` attributes,
 //! and the native `<dialog>` / `[popover]` top-layer state they drive (see [`crate::overlay`]).
 
-use nve_abi::ColorRgba;
-use nve_backend_web::css::WriteCss;
-use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
-use nve_store::{NodeId, NodeStore, NveTable, TableSet, TableSlot};
-use nve_web_html::HtmlSemantics;
+use nativeview_abi::ColorRgba;
+use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::html::write_attr as push_attr;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_web_html::HtmlSemantics;
 
 #[cfg(target_arch = "wasm32")]
 use crate::overlay;
 
-/// `WebTableSystem` plugin for [`HtmlSemantics`] (`nve.html.semantics`).
+/// `WebTableSystem` plugin for [`HtmlSemantics`] (`nv.html.semantics`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlSemanticsWebSystem;
 
-/// `--nve-backdrop:<color>;` (read by `dialog.nve::backdrop`) for an overlay painting a scrim
+/// `--nv-backdrop:<color>;` (read by `dialog.nv::backdrop`) for an overlay painting a scrim
 /// (`Modal` layer or `BACKDROP_SCRIM`), from its `Overlay::backdrop_color`.
 fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
     let Some(ov) = store.try_row::<Overlay>(node) else {
@@ -25,7 +25,7 @@ fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
     if ov.layer() != OverlayLayer::Modal && !ov.options().contains(OverlayFlags::BACKDROP_SCRIM) {
         return;
     }
-    out.push_str("--nve-backdrop:");
+    out.push_str("--nv-backdrop:");
     ColorRgba::from(ov.backdrop_color()).write_css(out);
     out.push(';');
 }
@@ -67,10 +67,10 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         } else {
             row.open()
         };
-        let effective_data_nve_open = if !is_dialog && row.popover().is_some() {
-            overlay_open.unwrap_or(row.data_nve_open())
+        let effective_data_nv_open = if !is_dialog && row.popover().is_some() {
+            overlay_open.unwrap_or(row.data_nv_open())
         } else {
-            row.data_nve_open()
+            row.data_nv_open()
         };
         if effective_open {
             out.push_str(" open");
@@ -84,8 +84,8 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         if let Some(pa) = row.popover_action() {
             push_attr("popovertargetaction", pa.as_html_attr(), out);
         }
-        if effective_data_nve_open {
-            push_attr("data-nve-open", "true", out);
+        if effective_data_nv_open {
+            push_attr("data-nv-open", "true", out);
         }
     }
 
@@ -141,15 +141,15 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         } else {
             ctx.remove_attr(node, "popovertargetaction");
         }
-        let effective_data_nve_open = if !is_dialog && row.popover().is_some() {
-            overlay_open.unwrap_or(row.data_nve_open())
+        let effective_data_nv_open = if !is_dialog && row.popover().is_some() {
+            overlay_open.unwrap_or(row.data_nv_open())
         } else {
-            row.data_nve_open()
+            row.data_nv_open()
         };
-        if effective_data_nve_open {
-            ctx.set_attr(node, "data-nve-open", "true");
+        if effective_data_nv_open {
+            ctx.set_attr(node, "data-nv-open", "true");
         } else {
-            ctx.remove_attr(node, "data-nve-open");
+            ctx.remove_attr(node, "data-nv-open");
         }
         // Top-layer state is applied in Step 6, after child reconciliation placed (and possibly
         // moved) every element: a Step-5 move would evict a `:modal` applied any earlier.
@@ -174,12 +174,12 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn native_event_bridges(&self) -> &'static [nve_backend_web::NativeEventBridge] {
+    fn native_event_bridges(&self) -> &'static [nativeview_backend_web::NativeEventBridge] {
         &overlay::CLOSE_BRIDGES
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn native_event_sweep(&self) -> Option<nve_backend_web::NativeEventSweep> {
+    fn native_event_sweep(&self) -> Option<nativeview_backend_web::NativeEventSweep> {
         Some(overlay::sweep_native_closes)
     }
 }

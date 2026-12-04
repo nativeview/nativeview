@@ -1,40 +1,40 @@
 //! Scene facts ([INV:scene-facts-registered]): per-frame facts the runtime already derives,
-//! published on [`super::NveSceneView::facts`] as a small table of typed slabs so every host reads
+//! published on [`super::NvSceneView::facts`] as a small table of typed slabs so every host reads
 //! the runtime's answer instead of re-deriving top-layer / close-request policy per language.
 //!
-//! A fact is declared once, as a [`SceneFact`] variant: its name (identity `const_id("nve.fact.<name>")`),
+//! A fact is declared once, as a [`SceneFact`] variant: its name (identity `const_id("nv.fact.<name>")`),
 //! its [`SceneFactShape`] (one element per node slot, or one scalar), and its [`SceneFactElem`]
-//! (element type and validation). `nve codegen abi` emits a typed accessor and the table resolver
+//! (element type and validation). `nv codegen abi` emits a typed accessor and the table resolver
 //! for all five host `SceneReader`s (C++, Swift, Java, Dart, TypeScript) from [`SceneFact::ALL`];
 //! the runtime publishes every variant through one exhaustive `match`, so a fact is either
 //! registered, published and readable everywhere, or it does not exist. Adding one needs no
-//! `NveSceneView` layout change (the table grows by one entry, `<= NVE_SCENE_FACT_MAX`).
+//! `NvSceneView` layout change (the table grows by one entry, `<= NV_SCENE_FACT_MAX`).
 
-use nve_abi_macros::NveAbi;
+use nativeview_abi_macros::NvAbi;
 
 use crate::{const_id, Key64};
 
-use super::{NVE_BOX_KIND_NONE, NVE_SCENE_FACT_MAX, NVE_TOP_LAYER_STATE_HIDDEN};
+use super::{NV_BOX_KIND_NONE, NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN};
 
-/// One entry of `NveSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
+/// One entry of `NvSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
 /// valid until `scene_release`. `align(8)`: 24 bytes on every data model (i686 included).
 #[repr(C, align(8))]
-#[derive(Debug, Clone, Copy, NveAbi)]
-pub struct NveSceneFact {
-    /// `const_id("nve.fact.<name>")` of a [`SceneFact`].
-    #[nve_abi(offset = 0, c_type = "u64")]
+#[derive(Debug, Clone, Copy, NvAbi)]
+pub struct NvSceneFact {
+    /// `const_id("nv.fact.<name>")` of a [`SceneFact`].
+    #[nativeview_abi(offset = 0, c_type = "u64")]
     pub fact_id: Key64,
     /// Bytes per element (the fact's [`SceneFactElem::stride`]).
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub stride: u32,
     /// Element count: `node_capacity` for a per-node fact, `1` for a scalar one.
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub count: u32,
     /// Borrowed `count * stride` bytes (never null when `count > 0`).
     pub data: *const u8,
 }
 
-impl Default for NveSceneFact {
+impl Default for NvSceneFact {
     fn default() -> Self {
         Self { fact_id: Key64(0), stride: 0, count: 0, data: core::ptr::null() }
     }
@@ -75,13 +75,13 @@ impl SceneFactElem {
 
 /// Declares the registry: the [`SceneFact`] enum (declaration order = table order), its
 /// [`SceneFact::ALL`] list and one [`SceneFactSpec`] per variant, the identity derived from the
-/// name. `nve new scene-fact <name>` appends one entry; nothing else spells a fact.
+/// name. `nv new scene-fact <name>` appends one entry; nothing else spells a fact.
 macro_rules! scene_facts {
     ($(
         $(#[$meta:meta])*
         $variant:ident { name: $name:literal, shape: $shape:ident, elem: $($elem:ident)::+ $({ $($field:ident: $value:expr),* })?, doc: $doc:literal, }
     ),* $(,)?) => {
-        /// Every published scene fact. Variant order is the order of `NveSceneView::facts`.
+        /// Every published scene fact. Variant order is the order of `NvSceneView::facts`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum SceneFact {
             $($(#[$meta])* $variant,)*
@@ -95,7 +95,7 @@ macro_rules! scene_facts {
             const SPECS: [SceneFactSpec; Self::ALL.len()] = [$(
                 SceneFactSpec {
                     name: $name,
-                    id: const_id(concat!("nve.fact.", $name)),
+                    id: const_id(concat!("nv.fact.", $name)),
                     shape: SceneFactShape::$shape,
                     elem: SceneFactElem::$($elem)::+ $({ $($field: $value),* })?,
                     doc: $doc,
@@ -106,14 +106,14 @@ macro_rules! scene_facts {
 }
 
 scene_facts! {
-    /// Per node: `NVE_TOP_LAYER_STATE_*`. `HOISTED` for every effectively-open top-layer root,
+    /// Per node: `NV_TOP_LAYER_STATE_*`. `HOISTED` for every effectively-open top-layer root,
     /// `HIDDEN` for every closed overlay root (hosts keep its subtree alive but hidden), `NONE`
     /// otherwise: top-layer membership in O(1), never an ancestor walk.
     TopLayerStates {
         name: "top_layer_states",
         shape: PerNode,
-        elem: U8 { max: NVE_TOP_LAYER_STATE_HIDDEN },
-        doc: "NVE_TOP_LAYER_STATE_* of node slot `index`: HOISTED open top-layer root, HIDDEN closed overlay root (alive, hidden), else NONE.",
+        elem: U8 { max: NV_TOP_LAYER_STATE_HIDDEN },
+        doc: "NV_TOP_LAYER_STATE_* of node slot `index`: HOISTED open top-layer root, HIDDEN closed overlay root (alive, hidden), else NONE.",
     },
     /// The open overlay the runtime closes for an unconsumed `Escape` / `GoBack` key down
     /// (`LaidOutScene::close_request_target`), or `0`. A host that must answer "will you consume
@@ -134,18 +134,18 @@ scene_facts! {
         elem: NodeId,
         doc: "Topmost open modal overlay, or 0: everything outside it and the overlays above it is inert (never disabled).",
     },
-    /// Per node: `NVE_BOX_KIND_*`, the node's own effective `display` under the runtime's full
+    /// Per node: `NV_BOX_KIND_*`, the node's own effective `display` under the runtime's full
     /// style cascade (`show_on`, `@media`, `@container`, state rules, closed overlay, hidden
     /// input), like CSS's computed value (not inherited: a hidden root's native view hides its
     /// subtree): `BOX`, `CONTENTS` (no box, children attach to the nearest box ancestor) or `NONE`.
-    /// Hosts hide on it; the raw `nve.layout.display` column is only the base row.
+    /// Hosts hide on it; the raw `nv.layout.display` column is only the base row.
     BoxKinds {
         name: "box_kinds",
         shape: PerNode,
-        elem: U8 { max: NVE_BOX_KIND_NONE },
-        doc: "NVE_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
+        elem: U8 { max: NV_BOX_KIND_NONE },
+        doc: "NV_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
     },
-    /// Per node: `1` when the node can hold focus (`nve_engine::is_focusable_node`: live, shown
+    /// Per node: `1` when the node can hold focus (`nativeview_engine::is_focusable_node`: live, shown
     /// — no `display: none` ancestor-or-self under the cascaded style —, enabled, in no closed
     /// overlay, and focusable itself), else `0`. Hosts that own focus (canvas hosts) walk press
     /// focus and validate the focused node against it instead of re-deriving the rule.
@@ -162,7 +162,7 @@ scene_facts! {
 pub struct SceneFactSpec {
     /// Snake-case name (generated accessors are named after it).
     pub name: &'static str,
-    /// `const_id("nve.fact.<name>")`.
+    /// `const_id("nv.fact.<name>")`.
     pub id: u64,
     pub shape: SceneFactShape,
     pub elem: SceneFactElem,
@@ -197,13 +197,13 @@ impl SceneFact {
     }
 
     /// The table entry for this fact over `count` elements at `data`.
-    pub const fn entry(self, count: u32, data: *const u8) -> NveSceneFact {
-        NveSceneFact { fact_id: Key64(self.id()), stride: self.elem().stride(), count, data }
+    pub const fn entry(self, count: u32, data: *const u8) -> NvSceneFact {
+        NvSceneFact { fact_id: Key64(self.id()), stride: self.elem().stride(), count, data }
     }
 }
 
 const _: () = {
-    assert!(SceneFact::ALL.len() as u32 <= NVE_SCENE_FACT_MAX);
+    assert!(SceneFact::ALL.len() as u32 <= NV_SCENE_FACT_MAX);
     // Identities are distinct and each variant sits at its own `ALL` / `SPECS` position.
     let mut i = 0;
     while i < SceneFact::ALL.len() {
@@ -219,7 +219,7 @@ const _: () = {
 
 impl SceneFact {
     /// Feeds the fact registry (ids, shapes, element types) into a schema hash, so a host
-    /// generated from another registry fails the `NVE_RUNTIME_SCHEMA_HASH` check.
+    /// generated from another registry fails the `NV_RUNTIME_SCHEMA_HASH` check.
     pub const fn hash_registry_into(h: &mut crate::Xxh64Hasher) {
         let mut i = 0;
         while i < Self::ALL.len() {

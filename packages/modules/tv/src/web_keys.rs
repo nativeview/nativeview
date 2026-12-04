@@ -11,7 +11,7 @@
 //!    except for vendor-named keys (webOS `PageUp` / `PageDown` channel keys, Xbox `Gamepad*`,
 //!    Tizen `XF86*`).
 //!
-//! Pure Rust (no `web-sys`): browser glue lives in `nve-tv-web`.
+//! Pure Rust (no `web-sys`): browser glue lives in `nativeview-tv-web`.
 
 use crate::action::{DecimalDigit, FocusDirection, RemoteAction};
 

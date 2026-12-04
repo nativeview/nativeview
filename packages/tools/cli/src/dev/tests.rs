@@ -1,24 +1,24 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 
 use super::*;
 
 #[test]
 fn hot_reload_helpers_cover_platform_paths_and_filters() {
-    let dylib = dylib_path_for_package_in(Path::new("target"), "nve-example-kitchen-sink");
+    let dylib = dylib_path_for_package_in(Path::new("target"), "nativeview-example-kitchen-sink");
     let s = dylib.to_string_lossy();
-    assert!(s.contains("nve_example_kitchen_sink"), "unexpected path: {s}");
+    assert!(s.contains("nativeview_example_kitchen_sink"), "unexpected path: {s}");
     if cfg!(target_os = "macos") {
-        assert_eq!(s, "target/debug/libnve_example_kitchen_sink.dylib");
+        assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.dylib");
     } else if cfg!(target_os = "windows") {
-        assert_eq!(s, "target/debug/nve_example_kitchen_sink.dll");
+        assert_eq!(s, "target/debug/nativeview_example_kitchen_sink.dll");
     } else {
-        assert_eq!(s, "target/debug/libnve_example_kitchen_sink.so");
+        assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.so");
     }
 
-    let custom_dylib = dylib_path_for_package_in(Path::new("/var/cache/cargo"), "nve-studio-workspace");
+    let custom_dylib = dylib_path_for_package_in(Path::new("/var/cache/cargo"), "nativeview-studio-workspace");
     assert!(custom_dylib.starts_with("/var/cache/cargo/debug"));
 
     assert_eq!(ws_bind_addr("0.0.0.0", 8089), "0.0.0.0:8089");
@@ -53,9 +53,9 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
 
 #[test]
 fn skia_shell_subprocess_resolution_and_args_reject_missing_override() {
-    let err = resolve_explicit_skia_shell_bin(OsStr::new("/nonexistent/path/to/nve-skia-shell"))
-        .expect_err("non-existent NVE_SKIA_SHELL_BIN must return explicit error");
-    assert!(err.contains("NVE_SKIA_SHELL_BIN"), "unexpected err: {err}");
+    let err = resolve_explicit_skia_shell_bin(OsStr::new("/nonexistent/path/to/nativeview-skia-shell"))
+        .expect_err("non-existent NV_SKIA_SHELL_BIN must return explicit error");
+    assert!(err.contains("NV_SKIA_SHELL_BIN"), "unexpected err: {err}");
     assert!(resolve_explicit_skia_shell_bin(OsStr::new("")).is_err());
 
     let parsed =
@@ -67,7 +67,7 @@ fn skia_shell_subprocess_resolution_and_args_reject_missing_override() {
     let args = skia_shell_args(
         Path::new("target/debug/libapp.dylib"),
         "ws://127.0.0.1:8089",
-        &NveManifest::default(),
+        &NvManifest::default(),
     );
     assert_eq!(
         args,
@@ -131,7 +131,7 @@ fn deferred_skia_launch_waits_for_first_successful_rebuild() {
 #[test]
 fn watch_classifier_forces_tier2_rebuild_until_first_build_succeeds() {
     let dir = std::env::temp_dir().join(format!(
-        "nve-dev-watch-guard-{}",
+        "nv-dev-watch-guard-{}",
         std::process::id()
     ));
     let _ = std::fs::create_dir_all(&dir);
@@ -156,7 +156,7 @@ fn watch_classifier_forces_tier2_rebuild_until_first_build_succeeds() {
 
 #[test]
 fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
-    let dir = std::env::temp_dir().join(format!("nve-dev-watch-typed-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv-dev-watch-typed-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("ui.rs");
     let base = "fn ui() -> Element {\n    rsx! {\n        view { test_id: \"a\", padding: 8.0 }\n        view { test_id: \"b\", opacity: 0.5 }\n    }\n}\n";
@@ -180,12 +180,12 @@ fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
                 target_test_id,
                 ..
             } => {
-                let view = nve_store::RowPatchView::from_words(row_patch_words)
+                let view = nativeview_store::RowPatchView::from_words(row_patch_words)
                     .expect("valid binary RowPatch");
                 (
                     target_test_id.clone(),
-                    view.get_prop(nve_tables::tables::Layout::PADDING_TOP),
-                    view.get_prop(nve_tables::tables::Visual::OPACITY),
+                    view.get_prop(nativeview_tables::tables::Layout::PADDING_TOP),
+                    view.get_prop(nativeview_tables::tables::Visual::OPACITY),
                 )
             }
             other => panic!("unexpected {other:?}"),
@@ -196,7 +196,7 @@ fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
         vec![
             (
                 Some("a".to_owned()),
-                Some(nve_store::Length::points(12.5)),
+                Some(nativeview_store::Length::points(12.5)),
                 None
             ),
             (Some("b".to_owned()), None, Some(0.75)),
@@ -241,8 +241,8 @@ fn web_dev_redirect_wires_bare_urls_to_the_daemon_socket_and_respects_explicit_m
     }
     for target in [
         "/pkg/dev/manifest.json",
-        "/pkg/dev/0123456789abcdef/nve_web_shell.js",
-        "/pkg/dev/0123456789abcdef/nve_web_shell_bg.wasm",
+        "/pkg/dev/0123456789abcdef/nativeview_web_shell.js",
+        "/pkg/dev/0123456789abcdef/nativeview_web_shell_bg.wasm",
         "/e2e/run_e2e.mjs",
     ] {
         assert_eq!(r(target, Some("h:8088")), None, "{target}");
@@ -276,16 +276,16 @@ fn synthetic_app(
 #[test]
 fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     let sdk_root_path = cargo_env::find_workspace_root();
-    let sdk_root = cargo_env::NveSdkRoot(sdk_root_path.clone());
+    let sdk_root = cargo_env::NvSdkRoot(sdk_root_path.clone());
     let target_dir = sdk_root_path.join("target");
-    let default_manifest = NveManifest::default();
+    let default_manifest = NvManifest::default();
 
     // 1. Workspace hosts/web-shell apps keep the fast `web_shell.rs` path even though they also
     //    declare a `[features] web` feature.
     for (pkg, expected_features) in [
-        ("nve-studio-workspace", Vec::<String>::new()),
-        ("nve-example-kitchen-sink", Vec::<String>::new()),
-        ("nve-example-issues-client", vec!["app-issues".to_owned()]),
+        ("nativeview-studio-workspace", Vec::<String>::new()),
+        ("nativeview-example-kitchen-sink", Vec::<String>::new()),
+        ("nativeview-example-issues-client", vec!["app-issues".to_owned()]),
     ] {
         let app = synthetic_app(
             pkg,
@@ -317,8 +317,8 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
 
     // Fictional package name must NOT be mapped to `hosts/web-shell`.
     let fictional = synthetic_app(
-        "nve-example-fullstack-issues",
-        "nve_example_fullstack_issues",
+        "nv-example-fullstack-issues",
+        "nv_example_fullstack_issues",
         sdk_root_path.join("examples/fullstack-issues"),
         target_dir.clone(),
         false,
@@ -330,11 +330,11 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     );
 
     // 2. Standalone `[features] web` app uses `build_web_app` and serves `<out_dir>/pwa/`.
-    let mut custom_web_manifest = NveManifest::default();
+    let mut custom_web_manifest = NvManifest::default();
     custom_web_manifest.web.index = "app.html".to_owned();
     let standalone = synthetic_app(
-        "nve-example-camera-demo",
-        "nve_camera_demo",
+        "nativeview-example-camera-demo",
+        "nativeview_camera_demo",
         sdk_root_path.join("packages/modules/camera/example"),
         target_dir.clone(),
         true,
@@ -352,8 +352,8 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     assert_eq!(
         standalone_topo,
         DevWebTopology::StandaloneApp {
-            out_dir: target_dir.join("nve-apps/nve_camera_demo/web"),
-            pwa_dir: target_dir.join("nve-apps/nve_camera_demo/web/pwa"),
+            out_dir: target_dir.join("nv-apps/nativeview_camera_demo/web"),
+            pwa_dir: target_dir.join("nv-apps/nativeview_camera_demo/web/pwa"),
             web_index: "app.html".to_owned(),
         }
     );
@@ -362,8 +362,8 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     //    - implicit default skips web cleanly (never silently rebuilds `hosts/web-shell`)
     //    - explicit `--web` returns an actionable error.
     let no_web = synthetic_app(
-        "nve-example-widgets-demo",
-        "nve_widgets_demo",
+        "nativeview-example-widgets-demo",
+        "nativeview_widgets_demo",
         sdk_root_path.join("packages/modules/widgets/example"),
         target_dir,
         false,
@@ -375,7 +375,7 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     );
     let err = resolve_dev_web_topology(&no_web, &sdk_root, &default_manifest, true, false, false, false)
         .expect_err("explicit --web on non-web app must error");
-    assert!(err.contains("nve-example-widgets-demo"), "got: {err}");
+    assert!(err.contains("nativeview-example-widgets-demo"), "got: {err}");
     assert!(err.contains("web"), "got: {err}");
 }
 
@@ -388,13 +388,13 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
 
     // 1. Plain app (default manifest): direct launch even on macOS.
     let plain_app = synthetic_app(
-        "nve-studio-workspace",
-        "nve_studio_workspace",
+        "nativeview-studio-workspace",
+        "nativeview_studio_workspace",
         root.join("examples/studio-workspace"),
         target_dir.clone(),
         true,
     );
-    let plain_manifest = NveManifest::default();
+    let plain_manifest = NvManifest::default();
     assert!(!plain_manifest.requires_macos_app_bundle());
     let plain_plan = plan_skia_dev_launch(&plain_app, &plain_manifest, &dylib, ws_url, true);
     assert_eq!(plain_plan.mode, SkiaLaunchMode::Direct);
@@ -408,14 +408,14 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
         ]
     );
 
-    // 2. `packages/modules/camera/example`: TCC bundle (`dev.nve.camera.demo.skia`) on macOS,
+    // 2. `packages/modules/camera/example`: TCC bundle (`io.github.nativeview.camera.demo.skia`) on macOS,
     //    explicit `--dylib` + `--ws` + `--width 920 --height 860`.
     let cam_dir = root.join("packages/modules/camera/example");
-    let cam_manifest = NveManifest::load_for_dir(&cam_dir).expect("load camera nve.toml");
+    let cam_manifest = NvManifest::load_for_dir(&cam_dir).expect("load camera nativeview.toml");
     assert!(cam_manifest.requires_macos_app_bundle());
     let cam_app = synthetic_app(
-        "nve-example-camera-demo",
-        "nve_camera_demo",
+        "nativeview-example-camera-demo",
+        "nativeview_camera_demo",
         cam_dir,
         target_dir.clone(),
         true,
@@ -424,8 +424,8 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
     assert_eq!(
         cam_macos.mode,
         SkiaLaunchMode::MacosAppBundle {
-            out_dir: target_dir.join("nve-dev/bundles/nve_camera_demo"),
-            bundle_id: "dev.nve.camera.demo.skia".to_owned(),
+            out_dir: target_dir.join("nv-dev/bundles/nativeview_camera_demo"),
+            bundle_id: "io.github.nativeview.camera.demo.skia".to_owned(),
         }
     );
     assert_eq!(
@@ -447,11 +447,11 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
 
     // 3. `packages/modules/app-scene/example`: adaptive presence -> macOS `.app` bundle + `--presence adaptive`.
     let scene_dir = root.join("packages/modules/app-scene/example");
-    let scene_manifest = NveManifest::load_for_dir(&scene_dir).expect("load app-scene nve.toml");
+    let scene_manifest = NvManifest::load_for_dir(&scene_dir).expect("load app-scene nativeview.toml");
     assert!(scene_manifest.requires_macos_app_bundle());
     let scene_app = synthetic_app(
-        "nve-example-app-scene-demo",
-        "nve_app_scene_demo",
+        "nativeview-example-app-scene-demo",
+        "nativeview_app_scene_demo",
         scene_dir,
         target_dir.clone(),
         true,
@@ -460,8 +460,8 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
     assert_eq!(
         scene_macos.mode,
         SkiaLaunchMode::MacosAppBundle {
-            out_dir: target_dir.join("nve-dev/bundles/nve_app_scene_demo"),
-            bundle_id: "dev.nve.appscene.demo.skia".to_owned(),
+            out_dir: target_dir.join("nv-dev/bundles/nativeview_app_scene_demo"),
+            bundle_id: "io.github.nativeview.appscene.demo.skia".to_owned(),
         }
     );
     assert_eq!(
@@ -495,8 +495,8 @@ fn resolve_watch_roots_and_session_root_cover_standalone_camera_example() {
         cargo_env::host_target_triple(),
     )
     .expect("resolve standalone camera example");
-    assert_eq!(app.package_name, "nve-example-camera-demo");
-    assert_eq!(app.lib_name, "nve_camera_demo");
+    assert_eq!(app.package_name, "nativeview-example-camera-demo");
+    assert_eq!(app.lib_name, "nativeview_camera_demo");
     assert!(app.has_web_feature);
 
     let roots = resolve_watch_roots(&[], &app, &[]);

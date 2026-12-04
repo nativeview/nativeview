@@ -12,15 +12,15 @@ snapshots:
       style: primary
       start: 0
       end: 15
-  "NveDirectEvent ev{};\n":
+  "NvDirectEvent ev{};\n":
     labels:
-    - source: NveDirectEvent
+    - source: NvDirectEvent
       style: primary
       start: 0
       end: 14
-  "NveEventPayloadTag tag;\n":
+  "NvEventPayloadTag tag;\n":
     labels:
-    - source: NveEventPayloadTag
+    - source: NvEventPayloadTag
       style: primary
       start: 0
       end: 18
@@ -36,13 +36,13 @@ snapshots:
       style: primary
       start: 9
       end: 24
-  "auto t = NveEventPayloadTag::Point;\n":
+  "auto t = NvEventPayloadTag::Point;\n":
     labels:
-    - source: NveEventPayloadTag
+    - source: NvEventPayloadTag
       style: primary
       start: 9
       end: 27
-  "nve::EventPayload payload;\n":
+  "nv::EventPayload payload;\n":
     labels:
     - source: EventPayload
       style: primary

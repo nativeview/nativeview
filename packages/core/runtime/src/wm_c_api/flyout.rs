@@ -1,32 +1,32 @@
-//! Zero-allocation flyout placement, HiDPI snapping, and toggle-debounce C ABI (`nve_wm_*`).
+//! Zero-allocation flyout placement, HiDPI snapping, and toggle-debounce C ABI (`nv_wm_*`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use nve_interop::{
+use nativeview_interop::{
     compute_flyout_placement, snap_rect_to_scale, BarEdge, FlyoutEdge, ToggleDebounce,
     DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS,
 };
 
 use super::types::{
-    interop_rect_to_wm, wm_rect_to_interop, NveWmRect, NveWmToggleDebounce,
+    interop_rect_to_wm, wm_rect_to_interop, NvWmRect, NvWmToggleDebounce,
 };
 
-/// Zero-allocation C ABI wrapper for [`nve_interop::compute_flyout_placement`].
+/// Zero-allocation C ABI wrapper for [`nativeview_interop::compute_flyout_placement`].
 ///
 /// # Safety
 /// `out_rect` must be non-null and writable; non-null `out_resolved_edge` / `out_flipped` must be writable.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn nve_wm_compute_flyout_rect(
-    anchor: NveWmRect,
+pub unsafe extern "C" fn nv_wm_compute_flyout_rect(
+    anchor: NvWmRect,
     content_width: f32,
     content_height: f32,
-    work_area: NveWmRect,
+    work_area: NvWmRect,
     preferred_edge: u8,
     bar_edge: u8,
     anchor_gap: f32,
     clamp_margin: f32,
-    out_rect: *mut NveWmRect,
+    out_rect: *mut NvWmRect,
     out_resolved_edge: *mut u8,
     out_flipped: *mut u8,
 ) -> u8 {
@@ -61,16 +61,16 @@ pub unsafe extern "C" fn nve_wm_compute_flyout_rect(
     .unwrap_or(0)
 }
 
-/// Zero-allocation C ABI wrapper for [`nve_interop::snap_rect_to_scale`].
+/// Zero-allocation C ABI wrapper for [`nativeview_interop::snap_rect_to_scale`].
 ///
 /// # Safety
 /// `out_rect` must be non-null and writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_wm_snap_rect_to_scale(
-    rect: NveWmRect,
-    work_area: NveWmRect,
+pub unsafe extern "C" fn nv_wm_snap_rect_to_scale(
+    rect: NvWmRect,
+    work_area: NvWmRect,
     scale_factor: f32,
-    out_rect: *mut NveWmRect,
+    out_rect: *mut NvWmRect,
 ) -> u8 {
     catch_unwind(AssertUnwindSafe(|| {
         if out_rect.is_null() {
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn nve_wm_snap_rect_to_scale(
     .unwrap_or(0)
 }
 
-fn debounce_from_abi(d: &NveWmToggleDebounce) -> ToggleDebounce {
+fn debounce_from_abi(d: &NvWmToggleDebounce) -> ToggleDebounce {
     let mut td = ToggleDebounce::from_raw_ns(d.window_ns);
     if d.has_dismissal != 0 {
         td.record_dismissal(
@@ -99,13 +99,13 @@ fn debounce_from_abi(d: &NveWmToggleDebounce) -> ToggleDebounce {
     td
 }
 
-/// Initializes a [`NveWmToggleDebounce`]; `window_ms == 0` selects [`DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS`].
+/// Initializes a [`NvWmToggleDebounce`]; `window_ms == 0` selects [`DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS`].
 ///
 /// # Safety
 /// `debounce` must be null or writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_wm_toggle_debounce_init(
-    debounce: *mut NveWmToggleDebounce,
+pub unsafe extern "C" fn nv_wm_toggle_debounce_init(
+    debounce: *mut NvWmToggleDebounce,
     window_ms: u64,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -120,10 +120,10 @@ pub unsafe extern "C" fn nve_wm_toggle_debounce_init(
         let td = ToggleDebounce::new(effective_ms);
         // SAFETY: `debounce` checked non-null above.
         unsafe {
-            debounce.write(NveWmToggleDebounce {
+            debounce.write(NvWmToggleDebounce {
                 last_dismissed_ns: 0,
                 window_ns: td.window_ns(),
-                anchor_rect: NveWmRect::default(),
+                anchor_rect: NvWmRect::default(),
                 has_dismissal: 0,
                 has_anchor_rect: 0,
                 _reserved: [0; 6],
@@ -135,11 +135,11 @@ pub unsafe extern "C" fn nve_wm_toggle_debounce_init(
 /// # Safety
 /// `debounce` must be null or writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_wm_toggle_debounce_record(
-    debounce: *mut NveWmToggleDebounce,
+pub unsafe extern "C" fn nv_wm_toggle_debounce_record(
+    debounce: *mut NvWmToggleDebounce,
     now_ns: u64,
     has_anchor: u8,
-    anchor: NveWmRect,
+    anchor: NvWmRect,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if debounce.is_null() {
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn nve_wm_toggle_debounce_record(
         d.anchor_rect = if has_anchor != 0 {
             anchor
         } else {
-            NveWmRect::default()
+            NvWmRect::default()
         };
     }));
 }
@@ -161,8 +161,8 @@ pub unsafe extern "C" fn nve_wm_toggle_debounce_record(
 /// # Safety
 /// `debounce` must be null or valid for read/write.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_wm_toggle_debounce_should_suppress(
-    debounce: *mut NveWmToggleDebounce,
+pub unsafe extern "C" fn nv_wm_toggle_debounce_should_suppress(
+    debounce: *mut NvWmToggleDebounce,
     now_ns: u64,
     has_point: u8,
     px: f32,
@@ -191,7 +191,7 @@ pub unsafe extern "C" fn nve_wm_toggle_debounce_should_suppress(
 /// # Safety
 /// `debounce` must be null or writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_wm_toggle_debounce_clear(debounce: *mut NveWmToggleDebounce) {
+pub unsafe extern "C" fn nv_wm_toggle_debounce_clear(debounce: *mut NvWmToggleDebounce) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if debounce.is_null() {
             return;

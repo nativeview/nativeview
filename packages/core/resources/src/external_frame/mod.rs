@@ -1,5 +1,5 @@
-//! Capability-agnostic zero-copy external frame ABI (`NveVideoFrame`, re-exported from
-//! `nve_abi::external_frame`), RAII [`ExternalFrameLease`], non-blocking
+//! Capability-agnostic zero-copy external frame ABI (`NvVideoFrame`, re-exported from
+//! `nativeview_abi::external_frame`), RAII [`ExternalFrameLease`], non-blocking
 //! [`FrameBackpressureGate`], and atomic-fast-path [`LatestFrameSlot`].
 //!
 //! Designed to cross Rust / C / C++ / Objective-C / JNI / WASM boundaries with zero heap
@@ -12,12 +12,12 @@ mod sync;
 
 pub use cpu_decode::{with_decoded_cpu_frame, CpuPixelLayout, DecodedCpuFrame};
 pub use lease::{CpuFrameDesc, CpuPlanesGuard, ExternalFrameLease};
-pub use nve_abi::external_frame::{
+pub use nativeview_abi::external_frame::{
     ExternalFrameError, ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace,
-    FramePixelFormat, FrameTransfer, NveFrameMapCpuFn, NveFramePlane, NveFrameReleaseFn,
-    NveFrameRetainFn, NveFrameUnmapCpuFn, NveMappedPlane, NveVideoFrame,
-    NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED, NVE_FRAME_FLAG_MIRRORED,
-    NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE, NVE_VIDEO_FRAME_VERSION,
+    FramePixelFormat, FrameTransfer, NvFrameMapCpuFn, NvFramePlane, NvFrameReleaseFn,
+    NvFrameRetainFn, NvFrameUnmapCpuFn, NvMappedPlane, NvVideoFrame,
+    NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED,
+    NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE, NV_VIDEO_FRAME_VERSION,
 };
 pub use source::{
     ExternalFrameHub, ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
@@ -31,7 +31,7 @@ pub use sync::{
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExternalMirrorMode {
-    /// Follow the frame's own `NVE_FRAME_FLAG_MIRRORED` flag.
+    /// Follow the frame's own `NV_FRAME_FLAG_MIRRORED` flag.
     #[default]
     Auto = 0,
     /// Never mirror horizontally, even when the frame reports `is_mirrored()`.
@@ -53,5 +53,5 @@ impl ExternalMirrorMode {
     }
 }
 
-/// Capability-neutral alias for [`NveVideoFrame`] used by backend rendering seams.
-pub type ExternalFrame = NveVideoFrame;
+/// Capability-neutral alias for [`NvVideoFrame`] used by backend rendering seams.
+pub type ExternalFrame = NvVideoFrame;

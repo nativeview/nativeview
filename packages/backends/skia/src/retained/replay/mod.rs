@@ -1,11 +1,11 @@
 //! Zero-allocation iterative CSS 2.1 Appendix E traversal engine over [`super::CompositorScene`]
-//! and its embedded [`nve_layout::StackingPlan`].
+//! and its embedded [`nativeview_layout::StackingPlan`].
 //! Clip stack, DisplayList, software, and Skia Canvas sinks live in sibling modules.
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
-use nve_layout::{ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket};
-use nve_tables::tables::is_translucent_opacity;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket};
+use nativeview_tables::tables::is_translucent_opacity;
 
 mod clips;
 pub(crate) mod display_list;

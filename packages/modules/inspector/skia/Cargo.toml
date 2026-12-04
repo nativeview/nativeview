@@ -1,24 +1,24 @@
 [package]
-name = "nve-inspector-skia"
+name = "nativeview-inspector-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Skia PaintLayer leaf for the Native View Engine visual layout inspector"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-engine = { workspace = true }
-nve-inspector = { workspace = true }
-nve-layout = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-inspector = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 skia-safe = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [[bench]]
 name = "inspector_bench"

@@ -70,8 +70,8 @@ impl HybridType {
             }
             Self::Struct(name) => format!("struct:{name}"),
             Self::Enum(name) => format!("enum:{name}"),
-            Self::Value => "nve_value".to_string(),
-            Self::ModStatus => "nve_mod_status".to_string(),
+            Self::Value => "nv_value".to_string(),
+            Self::ModStatus => "nv_mod_status".to_string(),
             Self::ConstPtr(inner) => format!("*const {}", inner.canonical_signature()),
             Self::MutPtr(inner) => format!("*mut {}", inner.canonical_signature()),
             Self::FixedArray { elem, len } => format!("[{};{len}]", elem.canonical_signature()),
@@ -255,7 +255,7 @@ impl HybridType {
     }
 
     /// Returns the deterministic C-ABI option wrapper suffix if and only if `self` is a valid
-    /// POD type in `file` with a direct `NveHybridOpt<Suffix>` representation.
+    /// POD type in `file` with a direct `NvHybridOpt<Suffix>` representation.
     pub fn pod_opt_suffix_for(&self, file: &HybridFileSpec) -> Option<Cow<'static, str>> {
         self.is_pod(file).then(|| self.pod_opt_suffix()).flatten()
     }

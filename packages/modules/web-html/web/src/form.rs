@@ -1,15 +1,15 @@
-//! `WebTableSystem` plugin for [`HtmlForm`] (`nve.html.form`): `<form>` tag, SSR & live DOM
+//! `WebTableSystem` plugin for [`HtmlForm`] (`nv.html.form`): `<form>` tag, SSR & live DOM
 //! attributes, lazy `wasm32` `submit` root delegation, and pre-hydration `Submit` replay.
 
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_backend_web::html::write_attr as push_attr;
+use nativeview_backend_web::{
     is_safe_web_url, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_web_html::{HtmlForm, HtmlFormEvent, HtmlFormEventBufExt};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_web_html::{HtmlForm, HtmlFormEvent, HtmlFormEventBufExt};
 
-/// `WebTableSystem` plugin for [`HtmlForm`] (`nve.html.form`).
+/// `WebTableSystem` plugin for [`HtmlForm`] (`nv.html.form`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlFormWebSystem;
 
@@ -130,7 +130,7 @@ impl WebTableSystem for HtmlFormWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_root_listeners(&self, ctx: &mut nve_backend_web::WebRootEventsCtx<'_>) {
+    fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
         let slot = HtmlForm::slot();
         let submit_ev = HtmlFormEvent::Submit.event_id();
         if !ctx.state.has_active_slot_event(slot, submit_ev) {
@@ -143,10 +143,10 @@ impl WebTableSystem for HtmlFormWebSystem {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         ctx.on_root("submit", false, move |ev| {
-            let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
+            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
             };
-            let chain = nve_backend_web::collect_ancestors(&el, &r);
+            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
             let Some(&(id, _)) =
                 sinks.find(&chain, |st, id| st.listens_slot(slot, id, submit_ev))
             else {

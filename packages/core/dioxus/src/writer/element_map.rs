@@ -6,7 +6,7 @@
 //! (generation included), so stale bindings never alias a recycled `ElementId` or node slot.
 
 use dioxus_core::ElementId;
-use nve_store::{Idx, IndexVec, NodeId, NodeIndex};
+use nativeview_store::{Idx, IndexVec, NodeId, NodeIndex};
 
 /// Dense index of a Dioxus `ElementId` slab slot.
 #[repr(transparent)]

@@ -4,7 +4,7 @@
 //! Rule: a [`Tone`]'s `solid` is only a fill or a non-text indicator; text on it is `on_solid`,
 //! and tone-colored text on a surface is `text`.
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 use crate::components::actions::{BadgeVariant, ButtonVariant};
 #[cfg(feature = "overlays")]

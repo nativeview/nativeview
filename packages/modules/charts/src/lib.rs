@@ -1,7 +1,7 @@
 //! Standalone data-visualization capability (`packages/modules/charts`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, `nve-ui`, or `serde_json` dependencies:
-//! defines [`Chart`] (`#[derive(NveTable)]`, `nve.chart`), [`ChartSpec`] (`FlatResource` with
+//! Pure-spec root crate with zero backend, Dioxus, `nativeview-ui`, or `serde_json` dependencies:
+//! defines [`Chart`] (`#[derive(NvTable)]`, `nv.chart`), [`ChartSpec`] (`FlatResource` with
 //! [`CHART_SPEC_CODEC_DESC`]), [`ChartPalette`] (`FlatResource`), nice-tick linear/`log10` axes,
 //! Bruls–Huizing–van Wijk squarified treemaps, shared plot geometry, and standalone + Web SVG
 //! emitters.
@@ -44,15 +44,15 @@ pub use treemap::{
     treemap_pill_vertical,
 };
 
-use nve_abi::{
-    EventBatchBuf, EventEnum, EventFlags, NveAbi, SurfaceId, TimestampUs, ValidatedEvent,
+use nativeview_abi::{
+    EventBatchBuf, EventEnum, EventFlags, NvAbi, SurfaceId, TimestampUs, ValidatedEvent,
 };
-use nve_store::{NodeId, NveTable, Res, Str, Transaction};
+use nativeview_store::{NodeId, NvTable, Res, Str, Transaction};
 
-/// Events emitted by the [`Chart`] table (`nve.chart`).
+/// Events emitted by the [`Chart`] table (`nv.chart`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
-#[nve_abi(name = "NveChartEvent", c_prefix = "NVE_CHART_EVENT_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
+#[nativeview_abi(name = "NvChartEvent", c_prefix = "NV_CHART_EVENT_")]
 pub enum ChartEvent {
     /// User selected/activated a chart item (e.g. a treemap tile or heatmap cell).
     /// Inline words carry `[group_idx, item_idx, 0, 0, 0, 0]`.
@@ -74,10 +74,10 @@ impl ChartSelection {
     }
 }
 
-/// Standalone data-visualization node table (`nve.chart`).
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.chart",
+/// Standalone data-visualization node table (`nv.chart`).
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.chart",
     storage = "sparse",
     flags = "publish",
     priority = 105,

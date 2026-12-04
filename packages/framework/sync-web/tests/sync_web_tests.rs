@@ -1,35 +1,35 @@
-//! Exhaustive deterministic tests for `nve-sync-web`:
-//! 1. Full `NveWireHello` -> `HelloAck` -> `JoinRoom` -> `JoinAck` -> `SyncDelta` + `PresenceFrame`
-//!    round-trip against authoritative `nve_sync::Room` (WebTransport datagrams + WebSocket fallback).
+//! Exhaustive deterministic tests for `nativeview-sync-web`:
+//! 1. Full `NvWireHello` -> `HelloAck` -> `JoinRoom` -> `JoinAck` -> `SyncDelta` + `PresenceFrame`
+//!    round-trip against authoritative `nativeview_sync::Room` (WebTransport datagrams + WebSocket fallback).
 //! 2. WebTransport pre-handshake failure -> automatic fallback to WebSocket.
 //! 3. Exponential + deterministic jitter `ReconnectBackoff` bounds & reset.
 //! 4. Idle heartbeat Ping/Pong keepalive and Pong timeout reconnect.
 //! 5. `visibilitychange` (cursor clear on hide; `SyncDigest` / fast reconnect on show) and
 //!    `pagehide` (synchronous `PresenceOp::PeerLeft` + `LeaveRoom` + `Bye` + `Closed`).
 //! 6. `WireStreamDeframer` arbitrary chunk split reassembly + oversized frame pre-alloc rejection.
-//! 7. `RoomDriverAdapter` end-to-end integration with `nve_sync_dioxus::RoomHandle`.
+//! 7. `RoomDriverAdapter` end-to-end integration with `nativeview_sync_dioxus::RoomHandle`.
 
-use nve_sync::{
+use nativeview_sync::{
     OutboundChannel, PeerId, PresenceFrameView, PresenceOp, PresenceTickScratch, Room, RoomConfig,
     RoomId, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncFrame, SyncKey,
 };
-use nve_sync_dioxus::{ManualSyncClock, RoomHandle, Shared};
-use nve_sync_web::{
+use nativeview_sync_dioxus::{ManualSyncClock, RoomHandle, Shared};
+use nativeview_sync_web::{
     ActiveTransportKind, BrowserCapabilities, DriverAction, DriverIngestResult, DriverPhase,
     ReconnectBackoff, RoomDriverAdapter, WebSyncConfig, WebSyncDriver, WebSyncError,
     WireStreamDeframer,
 };
-use nve_wire_core::{
-    NveWireChannel, NveWireFrame, NveWireFrameRef, NveWireHello, NveWireHelloAck, NveWireKind,
-    NveWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION,
-    NVE_WIRE_CAP_DATAGRAMS,
+use nativeview_wire_core::{
+    NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireHello, NvWireHelloAck, NvWireKind,
+    NvWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION,
+    NV_WIRE_CAP_DATAGRAMS,
 };
 
 fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
-    NveWireFrame::new(
-        NveWireKind::HelloAck,
+    NvWireFrame::new(
+        NvWireKind::HelloAck,
         1,
-        NveWireHelloAck {
+        NvWireHelloAck {
             session_id,
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             server_capabilities: caps,
@@ -48,8 +48,8 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
     let mut room = Room::new(RoomConfig::new(room_id));
     let mut scratch = PresenceTickScratch::with_capacity(16);
 
-    let cfg = WebSyncConfig::new("wss://sync.example/nve-wire")
-        .with_webtransport_url("https://sync.example:4433/nve-wire")
+    let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire")
+        .with_webtransport_url("https://sync.example:4433/nativeview-wire")
         .with_bearer_token("secret-bearer");
 
     let mut d1 = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
@@ -67,34 +67,34 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
     assert_eq!(t2, ActiveTransportKind::WebSocket);
 
     let h1 = d1.on_transport_open(t1, 1_000).expect("h1");
-    let h1_ref = NveWireFrameRef::decode(&h1, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("decode h1");
-    assert_eq!(h1_ref.header.kind, NveWireKind::Hello);
-    let h1_body = NveWireHello::decode(h1_ref.payload).expect("hello body");
+    let h1_ref = NvWireFrameRef::decode(&h1, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("decode h1");
+    assert_eq!(h1_ref.header.kind, NvWireKind::Hello);
+    let h1_body = NvWireHello::decode(h1_ref.payload).expect("hello body");
     assert_eq!(h1_body.bearer_token, "secret-bearer");
 
     let _h2 = d2.on_transport_open(t2, 1_000).expect("h2");
 
     let ack1 = d1
-        .on_reliable_bytes(&build_hello_ack(1, NVE_WIRE_CAP_DATAGRAMS), &mut c1, 1_010)
+        .on_reliable_bytes(&build_hello_ack(1, NV_WIRE_CAP_DATAGRAMS), &mut c1, 1_010)
         .expect("ack1");
     assert_eq!(
         ack1,
         DriverIngestResult::HandshakeComplete {
             session_id: 1,
-            server_capabilities: NVE_WIRE_CAP_DATAGRAMS,
+            server_capabilities: NV_WIRE_CAP_DATAGRAMS,
             datagrams_enabled: true,
         }
     );
     assert!(d1.uses_datagrams());
 
     let ack2 = d2
-        .on_reliable_bytes(&build_hello_ack(2, NVE_WIRE_CAP_DATAGRAMS), &mut c2, 1_010)
+        .on_reliable_bytes(&build_hello_ack(2, NV_WIRE_CAP_DATAGRAMS), &mut c2, 1_010)
         .expect("ack2");
     assert_eq!(
         ack2,
         DriverIngestResult::HandshakeComplete {
             session_id: 2,
-            server_capabilities: NVE_WIRE_CAP_DATAGRAMS,
+            server_capabilities: NV_WIRE_CAP_DATAGRAMS,
             datagrams_enabled: false,
         }
     );
@@ -118,13 +118,13 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
             })
             .expect("tick");
             for raw in rel {
-                let wf = NveWireFrameRef::decode(&raw, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("wf");
+                let wf = NvWireFrameRef::decode(&raw, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("wf");
                 match wf.header.kind {
-                    NveWireKind::CrdtDelta => {
+                    NvWireKind::CrdtDelta => {
                         let sf = SyncFrame::from_wire_frame(wf, 16 * 1024 * 1024).expect("sf");
                         room.handle_sync_frame(sid, sf, now_ms).expect("room sync");
                     }
-                    NveWireKind::Presence => {
+                    NvWireKind::Presence => {
                         let _ = room
                             .handle_presence_bytes(sid, wf.payload, now_ms)
                             .expect("room presence");
@@ -133,9 +133,9 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
                 }
             }
             for raw in dgrams {
-                let wf = NveWireFrameRef::decode(&raw, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("dg");
+                let wf = NvWireFrameRef::decode(&raw, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("dg");
                 assert!(wf.header.is_datagram());
-                assert_eq!(wf.header.kind, NveWireKind::Presence);
+                assert_eq!(wf.header.kind, NvWireKind::Presence);
                 let _ = room
                     .handle_presence_bytes(sid, wf.payload, now_ms)
                     .expect("room dgram");
@@ -153,22 +153,22 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
             };
             match pkt.channel {
                 OutboundChannel::ReliableSync => {
-                    let wf = NveWireFrame::new(NveWireKind::CrdtDelta, seq, pkt.payload.to_vec())
-                        .with_channel(NveWireChannel::StateSync)
+                    let wf = NvWireFrame::new(NvWireKind::CrdtDelta, seq, pkt.payload.to_vec())
+                        .with_channel(NvWireChannel::StateSync)
                         .encode()
                         .expect("wrap sync");
                     let _ = drv.on_reliable_bytes(&wf, cli, now_ms).expect("rx sync");
                 }
                 OutboundChannel::ReliablePresence => {
-                    let wf = NveWireFrame::new(NveWireKind::Presence, seq, pkt.payload.to_vec())
-                        .with_channel(NveWireChannel::Presence)
+                    let wf = NvWireFrame::new(NvWireKind::Presence, seq, pkt.payload.to_vec())
+                        .with_channel(NvWireChannel::Presence)
                         .encode()
                         .expect("wrap rel pres");
                     let _ = drv.on_reliable_bytes(&wf, cli, now_ms).expect("rx pres");
                 }
                 OutboundChannel::PresenceDatagram => {
-                    let wf = NveWireFrame::new(NveWireKind::Presence, seq, pkt.payload.to_vec())
-                        .with_channel(NveWireChannel::Presence)
+                    let wf = NvWireFrame::new(NvWireKind::Presence, seq, pkt.payload.to_vec())
+                        .with_channel(NvWireChannel::Presence)
                         .with_datagram(true)
                         .with_xxh64(false)
                         .encode()
@@ -203,8 +203,8 @@ fn end_to_end_wire_driver_and_authoritative_room_sync_and_presence_datagrams() {
 
 #[test]
 fn webtransport_failure_falls_back_to_websocket_and_backoff_is_bounded_deterministic() {
-    let cfg = WebSyncConfig::new("wss://fallback.example/nve-wire")
-        .with_webtransport_url("https://fallback.example:4433/nve-wire")
+    let cfg = WebSyncConfig::new("wss://fallback.example/nativeview-wire")
+        .with_webtransport_url("https://fallback.example:4433/nativeview-wire")
         .with_reconnect_backoff(250, 4_000)
         .with_jitter_seed(0xBEEF);
 
@@ -247,7 +247,7 @@ fn webtransport_failure_falls_back_to_websocket_and_backoff_is_bounded_determini
 #[test]
 fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     let room_id = RoomId::of("test.lifecycle");
-    let cfg = WebSyncConfig::new("wss://sync.example/nve-wire").with_heartbeat(5_000, 2_000);
+    let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire").with_heartbeat(5_000, 2_000);
     let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
     let mut client = SyncClient::new(room_id, PeerId::new(9));
 
@@ -269,11 +269,11 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         })
         .unwrap();
     assert_eq!(ping_frames.len(), 1);
-    let ping_wf = NveWireFrameRef::decode(&ping_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
-    assert_eq!(ping_wf.header.kind, NveWireKind::Ping);
+    let ping_wf = NvWireFrameRef::decode(&ping_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    assert_eq!(ping_wf.header.kind, NvWireKind::Ping);
 
     // Server Pong keeps connection alive.
-    let pong = NveWireFrame::new(NveWireKind::Pong, 2, Vec::new()).encode().unwrap();
+    let pong = NvWireFrame::new(NvWireKind::Pong, 2, Vec::new()).encode().unwrap();
     assert_eq!(
         driver.on_reliable_bytes(&pong, &mut client, 6_100).unwrap(),
         DriverIngestResult::ControlPong
@@ -284,11 +284,11 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(9),
-            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nve_sync::VersionVector::new(),
+            version_vector: nativeview_sync::VersionVector::new(),
         },
     );
     let join_ack_wf = join_ack.to_wire_frame(3).unwrap().encode().unwrap();
@@ -308,7 +308,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         })
         .unwrap();
     assert_eq!(vis_frames.len(), 1, "hiding page must flush cleared cursor immediately");
-    let cleared_wf = NveWireFrameRef::decode(&vis_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let cleared_wf = NvWireFrameRef::decode(&vis_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     let cleared_pv = PresenceFrameView::from_wire_frame(cleared_wf).unwrap();
     assert!(!cleared_pv.entries().next().unwrap().header.has_cursor());
 
@@ -321,7 +321,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         })
         .unwrap();
     assert_eq!(fg_frames.len(), 1);
-    let digest_wf = NveWireFrameRef::decode(&fg_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let digest_wf = NvWireFrameRef::decode(&fg_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     let digest_sf = SyncFrame::from_wire_frame(digest_wf, 1024 * 1024).unwrap();
     assert!(matches!(digest_sf.body, SyncBody::SyncDigest { .. }));
 
@@ -339,22 +339,22 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     assert_eq!(driver.phase(), DriverPhase::Closed);
     assert_eq!(exit_reliable.len(), 3, "pagehide must flush PeerLeft + LeaveRoom + Bye");
 
-    let f0 = NveWireFrameRef::decode(&exit_reliable[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
-    assert_eq!(f0.header.kind, NveWireKind::Presence);
+    let f0 = NvWireFrameRef::decode(&exit_reliable[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    assert_eq!(f0.header.kind, NvWireKind::Presence);
     assert!(!f0.header.is_datagram(), "PeerLeft must ride reliable stream");
     let pv0 = PresenceFrameView::from_wire_frame(f0).unwrap();
     assert_eq!(pv0.header.op, PresenceOp::PeerLeft);
 
-    let f1 = NveWireFrameRef::decode(&exit_reliable[1], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let f1 = NvWireFrameRef::decode(&exit_reliable[1], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     let sf1 = SyncFrame::from_wire_frame(f1, 1024 * 1024).unwrap();
     assert!(matches!(sf1.body, SyncBody::LeaveRoom { peer_id } if peer_id == PeerId::new(9)));
 
-    let f2 = NveWireFrameRef::decode(&exit_reliable[2], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
-    assert_eq!(f2.header.kind, NveWireKind::Bye);
+    let f2 = NvWireFrameRef::decode(&exit_reliable[2], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    assert_eq!(f2.header.kind, NvWireKind::Bye);
 
     // 4. Heartbeat timeout triggers CloseTransport + Reconnecting on a fresh session.
     let mut d_to = WebSyncDriver::new(
-        WebSyncConfig::new("wss://sync.example/nve-wire").with_heartbeat(1_000, 500),
+        WebSyncConfig::new("wss://sync.example/nativeview-wire").with_heartbeat(1_000, 500),
         BrowserCapabilities::websocket_only(),
     );
     let mut c_to = SyncClient::new(room_id, PeerId::new(10));
@@ -376,16 +376,16 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
 
     // 5. Reject closes driver cleanly.
     let mut d_rej = WebSyncDriver::new(
-        WebSyncConfig::new("wss://sync.example/nve-wire"),
+        WebSyncConfig::new("wss://sync.example/nativeview-wire"),
         BrowserCapabilities::websocket_only(),
     );
     let mut c_rej = SyncClient::new(room_id, PeerId::new(11));
     let tr_rej = d_rej.begin_connect().unwrap();
     let _ = d_rej.on_transport_open(tr_rej, 0).unwrap();
-    let rej_bytes = NveWireFrame::new(
-        NveWireKind::Reject,
+    let rej_bytes = NvWireFrame::new(
+        NvWireKind::Reject,
         1,
-        NveWireRejectReason::Unauthorized.encode("bad token"),
+        NvWireRejectReason::Unauthorized.encode("bad token"),
     )
     .encode()
     .unwrap();
@@ -393,7 +393,7 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     assert_eq!(
         rej_res,
         DriverIngestResult::HandshakeRejected {
-            reason: NveWireRejectReason::Unauthorized,
+            reason: NvWireRejectReason::Unauthorized,
             detail: "bad token".to_owned(),
         }
     );
@@ -402,10 +402,10 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
 
 #[test]
 fn stream_deframer_handles_arbitrary_chunks_and_enforces_frame_cap() {
-    let f1 = NveWireFrame::new(NveWireKind::Ping, 1, b"alpha".to_vec())
+    let f1 = NvWireFrame::new(NvWireKind::Ping, 1, b"alpha".to_vec())
         .encode()
         .unwrap();
-    let f2 = NveWireFrame::new(NveWireKind::Pong, 2, b"beta-payload".to_vec())
+    let f2 = NvWireFrame::new(NvWireKind::Pong, 2, b"beta-payload".to_vec())
         .encode()
         .unwrap();
     let mut combined = Vec::new();
@@ -429,7 +429,7 @@ fn stream_deframer_handles_arbitrary_chunks_and_enforces_frame_cap() {
     assert_eq!(deframer.buffered_len(), 0);
 
     // Oversized payload header is rejected immediately BEFORE buffering the body.
-    let big = NveWireFrame::new(NveWireKind::CrdtDelta, 3, vec![0u8; 2048])
+    let big = NvWireFrame::new(NvWireKind::CrdtDelta, 3, vec![0u8; 2048])
         .encode()
         .unwrap();
     let err = deframer
@@ -437,7 +437,7 @@ fn stream_deframer_handles_arbitrary_chunks_and_enforces_frame_cap() {
         .expect_err("must reject header exceeding max_frame_bytes");
     assert!(matches!(
         err,
-        WebSyncError::Wire(nve_wire_core::NveWireError::FrameTooLarge { .. })
+        WebSyncError::Wire(nativeview_wire_core::NvWireError::FrameTooLarge { .. })
     ));
 }
 
@@ -448,7 +448,7 @@ fn room_driver_adapter_bridges_web_driver_into_dioxus_room_handle() {
     let clock = Shared::new(ManualSyncClock::new(2_000));
     let room = RoomHandle::local_client_with_clock(room_id, PeerId::new(1), clock);
 
-    let cfg = WebSyncConfig::new("wss://sync.example/nve-wire");
+    let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire");
     let driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
     let mut adapter = RoomDriverAdapter::new(driver, room.clone());
 
@@ -463,11 +463,11 @@ fn room_driver_adapter_bridges_web_driver_into_dioxus_room_handle() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(1),
-            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nve_sync::VersionVector::new(),
+            version_vector: nativeview_sync::VersionVector::new(),
         },
     )
     .to_wire_frame(2)
@@ -489,7 +489,7 @@ fn room_driver_adapter_bridges_web_driver_into_dioxus_room_handle() {
         .unwrap();
     assert!(
         sent.iter().any(|raw| {
-            NveWireFrameRef::decode(raw, DEFAULT_MAX_WIRE_FRAME_BYTES)
+            NvWireFrameRef::decode(raw, DEFAULT_MAX_WIRE_FRAME_BYTES)
                 .ok()
                 .and_then(|wf| SyncFrame::from_wire_frame(wf, 1024 * 1024).ok())
                 .is_some_and(|sf| matches!(sf.body, SyncBody::SyncDelta { .. }))
@@ -501,7 +501,7 @@ fn room_driver_adapter_bridges_web_driver_into_dioxus_room_handle() {
 #[test]
 fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use nve_sync::{
+    use nativeview_sync::{
         encode_single_presence_into, PresenceEntryRef, PRESENCE_SINGLE_UPDATE_BUF_LEN,
     };
 
@@ -511,7 +511,7 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     let mut frames = Vec::new();
     let mut wire_stream = Vec::new();
     for seq in 1..=8u32 {
-        let f = NveWireFrame::new(NveWireKind::Ping, seq, vec![seq as u8; 100])
+        let f = NvWireFrame::new(NvWireKind::Ping, seq, vec![seq as u8; 100])
             .encode()
             .unwrap();
         wire_stream.extend_from_slice(&f);
@@ -548,8 +548,8 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     let mut hostile = Vec::with_capacity(16 + 1024 * 1024);
     hostile.extend_from_slice(b"NW");
     hostile.push(2);
-    hostile.push(NveWireChannel::StateSync as u8);
-    hostile.push(NveWireKind::CrdtDelta as u8);
+    hostile.push(NvWireChannel::StateSync as u8);
+    hostile.push(NvWireKind::CrdtDelta as u8);
     hostile.push(0);
     hostile.extend_from_slice(&[0, 0]);
     hostile.extend_from_slice(&1u32.to_le_bytes());
@@ -561,7 +561,7 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         .expect_err("must reject oversized header immediately");
     assert!(matches!(
         err,
-        WebSyncError::Wire(nve_wire_core::NveWireError::FrameTooLarge { .. })
+        WebSyncError::Wire(nativeview_wire_core::NvWireError::FrameTooLarge { .. })
     ));
     assert_eq!(
         deframer.buffered_len(),
@@ -572,8 +572,8 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     // P1-2 & P2-2 & P2-5: Connecting/Handshaking timeout triggers CloseTransport + WT -> WS
     // fallback; runtime `has_dgrams = false` disables datagrams; pagehide in Connecting closes.
     let room_id = RoomId::of("test.web.review_regressions");
-    let cfg = WebSyncConfig::new("wss://sync.example/nve-wire")
-        .with_webtransport_url("https://sync.example:4433/nve-wire")
+    let cfg = WebSyncConfig::new("wss://sync.example/nativeview-wire")
+        .with_webtransport_url("https://sync.example:4433/nativeview-wire")
         .with_handshake_timeout_ms(500)
         .with_reconnect_backoff(100, 1_000);
     let mut d = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
@@ -629,13 +629,13 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         .on_transport_open_with_datagrams(ActiveTransportKind::WebTransport, false, 100)
         .unwrap();
     let res = d_nodg
-        .on_reliable_bytes(&build_hello_ack(2, NVE_WIRE_CAP_DATAGRAMS), &mut c_nodg, 110)
+        .on_reliable_bytes(&build_hello_ack(2, NV_WIRE_CAP_DATAGRAMS), &mut c_nodg, 110)
         .unwrap();
     assert_eq!(
         res,
         DriverIngestResult::HandshakeComplete {
             session_id: 2,
-            server_capabilities: NVE_WIRE_CAP_DATAGRAMS,
+            server_capabilities: NV_WIRE_CAP_DATAGRAMS,
             datagrams_enabled: false,
         }
     );
@@ -672,8 +672,8 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         &mut p_payload,
     )
     .unwrap();
-    let dg_frame = NveWireFrame::new(NveWireKind::Presence, 2, p_payload[..p_len].to_vec())
-        .with_channel(NveWireChannel::Presence)
+    let dg_frame = NvWireFrame::new(NvWireKind::Presence, 2, p_payload[..p_len].to_vec())
+        .with_channel(NvWireChannel::Presence)
         .with_datagram(true)
         .with_xxh64(false)
         .encode()
@@ -681,12 +681,12 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     assert!(d5.on_datagram_bytes(&dg_frame, &mut c5, 1_005).is_err());
 
     // HelloAck with session_id == 0 or wrong schema_version MUST be rejected.
-    let bad_sid = build_hello_ack(0, NVE_WIRE_CAP_DATAGRAMS);
+    let bad_sid = build_hello_ack(0, NV_WIRE_CAP_DATAGRAMS);
     assert!(d5.on_reliable_bytes(&bad_sid, &mut c5, 1_006).is_err());
-    let bad_schema = NveWireFrame::new(
-        NveWireKind::HelloAck,
+    let bad_schema = NvWireFrame::new(
+        NvWireKind::HelloAck,
         1,
-        NveWireHelloAck {
+        NvWireHelloAck {
             session_id: 5,
             schema_version: 99,
             server_capabilities: 0,
@@ -699,10 +699,10 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
     assert!(d5.on_reliable_bytes(&bad_schema, &mut c5, 1_007).is_err());
 
     // Wrong channel (HelloAck sent on StateSync channel) MUST be rejected.
-    let wrong_ch = NveWireFrame::new(
-        NveWireKind::HelloAck,
+    let wrong_ch = NvWireFrame::new(
+        NvWireKind::HelloAck,
         1,
-        NveWireHelloAck {
+        NvWireHelloAck {
             session_id: 5,
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             server_capabilities: 0,
@@ -710,24 +710,24 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         .encode()
         .to_vec(),
     )
-    .with_channel(NveWireChannel::StateSync)
+    .with_channel(NvWireChannel::StateSync)
     .encode()
     .unwrap();
     assert!(d5.on_reliable_bytes(&wrong_ch, &mut c5, 1_008).is_err());
 
     // Valid HelloAck transitions to Ready, duplicate HelloAck in Ready MUST be rejected.
     let _ = d5
-        .on_reliable_bytes(&build_hello_ack(5, NVE_WIRE_CAP_DATAGRAMS), &mut c5, 1_010)
+        .on_reliable_bytes(&build_hello_ack(5, NV_WIRE_CAP_DATAGRAMS), &mut c5, 1_010)
         .unwrap();
     assert!(
-        d5.on_reliable_bytes(&build_hello_ack(5, NVE_WIRE_CAP_DATAGRAMS), &mut c5, 1_011)
+        d5.on_reliable_bytes(&build_hello_ack(5, NV_WIRE_CAP_DATAGRAMS), &mut c5, 1_011)
             .is_err()
     );
 
-    // Datagram lane MUST reject a Presence frame lacking `NVE_WIRE_FLAG_DATAGRAM`.
+    // Datagram lane MUST reject a Presence frame lacking `NV_WIRE_FLAG_DATAGRAM`.
     let non_dg_presence =
-        NveWireFrame::new(NveWireKind::Presence, 3, p_payload[..p_len].to_vec())
-            .with_channel(NveWireChannel::Presence)
+        NvWireFrame::new(NvWireKind::Presence, 3, p_payload[..p_len].to_vec())
+            .with_channel(NvWireChannel::Presence)
             .encode()
             .unwrap();
     assert!(d5.on_datagram_bytes(&non_dg_presence, &mut c5, 1_012).is_err());
@@ -745,11 +745,11 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(5),
-            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nve_sync::VersionVector::new(),
+            version_vector: nativeview_sync::VersionVector::new(),
         },
     )
     .to_wire_frame(4)
@@ -796,11 +796,11 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(7),
-            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nve_sync::VersionVector::new(),
+            version_vector: nativeview_sync::VersionVector::new(),
         },
     )
     .to_wire_frame(2)
@@ -853,11 +853,11 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
         room_id,
         SyncBody::JoinAck {
             assigned_peer_id: PeerId::new(1),
-            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
             presence_hz: 30,
             max_presence_bytes: 256,
             room_epoch: 1,
-            version_vector: nve_sync::VersionVector::new(),
+            version_vector: nativeview_sync::VersionVector::new(),
         },
     )
     .to_wire_frame(2)
@@ -911,7 +911,7 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
         .unwrap();
     assert!(
         out_frames.iter().any(|raw| {
-            NveWireFrameRef::decode(raw, DEFAULT_MAX_WIRE_FRAME_BYTES)
+            NvWireFrameRef::decode(raw, DEFAULT_MAX_WIRE_FRAME_BYTES)
                 .ok()
                 .and_then(|wf| SyncFrame::from_wire_frame(wf, 1024 * 1024).ok())
                 .is_some_and(|sf| matches!(sf.body, SyncBody::JoinRoom { .. }))

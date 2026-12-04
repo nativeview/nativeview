@@ -1,11 +1,11 @@
 //! Generic intrinsic leaf-measurement extension point ([`LeafMeasureHook`]) for capability tables
 //! (e.g. `TextInput`, `Toggle`, `Gauge`, `Video`, `WebView`, `Camera`, or other capability modules).
 //!
-//! Hooks are stored in a [`SlotRegistry`](nve_engine::ext::slot_registry::SlotRegistry) on the
+//! Hooks are stored in a [`SlotRegistry`](nativeview_engine::ext::slot_registry::SlotRegistry) on the
 //! layout engine: an empty registry is 32 B inline and exits in 1 branch with zero heap
 //! allocations, while populated registries dispatch in O(1) via the node's `TableSet` bitmask.
 
-use nve_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore};
 
 pub use taffy::geometry::Size;
 pub use taffy::style::AvailableSpace;
@@ -31,7 +31,7 @@ pub struct LeafMeasureContext<'a> {
     pub aspect_ratio: Option<f32>,
 }
 
-/// Intrinsic content-box measurement hook registered per [`nve_store::TableSlot`] on
+/// Intrinsic content-box measurement hook registered per [`nativeview_store::TableSlot`] on
 /// [`crate::StoreLayoutEngine::register_measure_hook`].
 ///
 /// Returning `Some(size)` supplies the leaf's content-box dimensions in logical points (non-finite

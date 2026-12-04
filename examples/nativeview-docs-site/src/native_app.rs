@@ -1,0 +1,199 @@
+//! Native `NvApp` implementation and `export_nv_app!` C ABI export so the exact same
+//! `native-view-engine` documentation site runs natively inside Desktop Skia, macOS, Windows,
+//! iOS, Android, SwiftUI, and Flutter hosts.
+
+use std::sync::Arc;
+
+use nativeview_abi::{
+    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvIntrinsicSize,
+    NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
+};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_docs::DocsViewport;
+use nativeview_engine::{HotPatchMsg, NvApp};
+use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_system_env::{
+    decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
+};
+
+use crate::host::DocsHost;
+use crate::site::embedded_compiled_site;
+
+/// Native host module exporting the embedded `nativeview-docs-site` application over `nv_get_interface`.
+pub struct DocsSiteModule {
+    surface_id: SurfaceId,
+    route: String,
+    viewport: DocsViewport,
+    /// Pure-spec host state; theme and clipboard sync live via `NV_IFACE_DIRECT_HOST = 6`.
+    host: DocsHost,
+    surface: DioxusSurface,
+    last_state_buf: Vec<u8>,
+}
+
+impl DocsSiteModule {
+    /// A module on an explicit host (tests, embedders with their own appearance source).
+    pub fn with_host(surface_id: SurfaceId, host: DocsHost) -> Self {
+        let route = "/".to_string();
+        let viewport = DocsViewport::desktop_default();
+        let surface = host.mount(surface_id, embedded_compiled_site(), &route, "", viewport);
+        Self { surface_id, route, viewport, host, surface, last_state_buf: Vec::new() }
+    }
+
+    pub fn surface(&self) -> &DioxusSurface {
+        &self.surface
+    }
+
+    pub fn host(&self) -> &DocsHost {
+        &self.host
+    }
+
+    fn rebuild_surface(&mut self) {
+        let next = self.host.mount(self.surface_id, embedded_compiled_site(), &self.route, "", self.viewport);
+        next.inherit_host_state_from(&self.surface);
+        self.surface = next;
+    }
+}
+
+impl NvApp for DocsSiteModule {
+    fn create(surface_id: SurfaceId) -> Self {
+        Self::with_host(surface_id, DocsHost::native())
+    }
+
+    fn render(&mut self, frame_id: FrameId) -> &[u8] {
+        self.surface.render_nv02_slice(frame_id)
+    }
+
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        self.surface.dispatch_events(events)
+    }
+
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
+    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
+        let w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
+            constraints.max_w.max(constraints.min_w)
+        } else {
+            self.viewport.width
+        };
+        let h = if constraints.max_h.is_finite() && constraints.max_h > 0.0 {
+            constraints.max_h.max(constraints.min_h)
+        } else {
+            self.viewport.height
+        };
+        if (w - self.viewport.width).abs() > 1.0 || (h - self.viewport.height).abs() > 1.0 {
+            let prev_mode = self.viewport.mode_label();
+            self.viewport = DocsViewport::new(w, h);
+            if self.viewport.mode_label() != prev_mode {
+                self.rebuild_surface();
+            }
+        }
+        NvIntrinsicSize {
+            width: w,
+            height: h,
+        }
+    }
+
+    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
+        NvGestureDisposition::Claim
+    }
+
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
+        if let Some(route) = props.get("route").and_then(|v| v.as_str()) {
+            self.route = route.to_string();
+            self.rebuild_surface();
+            return true;
+        }
+        false
+    }
+
+    /// Lean `NV_IFACE_HOST = 5` dispatch strictly for `SERVICE_WINDOW` keyboard/safe-area insets.
+    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        self.surface.dispatch_window_inset_events(batch).0
+    }
+
+    /// Binds the non-reloaded Direct-First host environment (`NV_IFACE_DIRECT_HOST = 6`),
+    /// routes clipboard writes through the bound host, and syncs the host's current theme snapshot
+    /// when available.
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
+        self.surface.bind_direct_host(env);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.host.bind_direct_host(env);
+        if let Some(env) = env {
+            let local_async = Arc::clone(self.surface.direct_host().local_async());
+            // SAFETY: `env` was provided by the live host in `NvDirectHostApi::bind_direct_host`
+            // and remains valid for the duration of this synchronous call.
+            let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) };
+            if let Some(client) = client
+                && let Ok(raw) = client.get_theme()
+            {
+                let theme = ThemeSnapshot::from(raw);
+                self.host.publish_theme(theme);
+                let _ = self.surface.set_text_scale(theme.font_scale());
+            }
+        }
+    }
+
+    fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        self.surface
+            .dispatch_direct_completion(local_req_id, status, payload)
+    }
+
+    /// Direct-FFI appearance push events (`NV_MOD_SYSTEM_ENV_SERVICE_ID` / `EVENT_THEME_CHANGED`)
+    /// re-theme the mounted docs in place through `nativeview-system-env`, with no rebuild.
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        let surface_handled =
+            self.surface
+                .dispatch_direct_event(service_id, event_id, flags, payload);
+        if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
+            && event_id == EVENT_THEME_CHANGED
+            && let Ok(ev) = decode_system_env_theme_changed(payload)
+        {
+            let theme = ThemeSnapshot::from(ev.snapshot);
+            self.host.publish_theme(theme);
+            let _ = self.surface.set_text_scale(theme.font_scale());
+            return true;
+        }
+        surface_handled
+    }
+
+    fn apply_hot_patch(&mut self, msg: &HotPatchMsg) -> bool {
+        self.surface.apply_hot_patch(msg)
+    }
+
+    fn snapshot_state(&mut self) -> &[u8] {
+        // Binary route snapshot: magic "NVDS" + UTF-8 route bytes.
+        self.last_state_buf.clear();
+        self.last_state_buf.extend_from_slice(b"NVDS");
+        self.last_state_buf.extend_from_slice(self.route.as_bytes());
+        &self.last_state_buf
+    }
+
+    fn restore_state(&mut self, state: &[u8]) {
+        if let Some(rest) = state.strip_prefix(b"NVDS")
+            && let Ok(route) = std::str::from_utf8(rest)
+            && !route.is_empty()
+        {
+            self.route = route.to_string();
+            self.rebuild_surface();
+        }
+    }
+}
+
+#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
+mod cdylib_export {
+    nativeview_engine::export_nv_app!(super::DocsSiteModule);
+}

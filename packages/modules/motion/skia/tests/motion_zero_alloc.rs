@@ -5,17 +5,17 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_abi::SurfaceId;
-use nve_backend_skia::retained::SceneDirtyKind;
-use nve_backend_skia::SkiaBackend;
-use nve_engine::{StoreBackend, Viewport};
-use nve_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
-use nve_motion_skia::MotionDriver;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, Transform, Visual};
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::retained::SceneDirtyKind;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
+use nativeview_motion_skia::MotionDriver;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Transform, Visual};
 
-use nve_test_support::{AllocStats, measure_allocs};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{AllocStats, measure_allocs};
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

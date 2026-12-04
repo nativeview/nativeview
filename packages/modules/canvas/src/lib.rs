@@ -1,9 +1,9 @@
 //! Standalone vector Canvas capability (`packages/modules/canvas`).
 //!
-//! Pure-spec root crate with zero backend dependencies: defines [`Canvas`] (`#[derive(NveTable)]`),
+//! Pure-spec root crate with zero backend dependencies: defines [`Canvas`] (`#[derive(NvTable)]`),
 //! the object-safe [`CanvasPainter`] / [`CanvasSink`] / [`GuardedPainter`] pipeline, optional
 //! in-process [`DirectCanvasRegistry`] + [`write_canvas`], the flat 4-byte-aligned [`DrawList`]
-//! (`nve_store::FlatResource`, `nve.res.draw_list`), and [`DRAW_LIST_CODEC_DESC`] for
+//! (`nativeview_store::FlatResource`, `nv.res.draw_list`), and [`DRAW_LIST_CODEC_DESC`] for
 //! cross-language host decoder codegen.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -26,11 +26,11 @@ pub use types::{
     paint_sparkline, CanvasOp, ImageResizeMode, MAX_CLIP_DEPTH, MAX_DRAW_OPS, MAX_POLYLINE_POINTS,
 };
 
-use nve_store::{NveTable, Res};
+use nativeview_store::{NvTable, Res};
 
-/// Vector canvas node table (`nve.canvas`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.canvas", storage = "sparse", flags = "publish", priority = 115)]
+/// Vector canvas node table (`nv.canvas`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.canvas", storage = "sparse", flags = "publish", priority = 115)]
 pub struct Canvas {
     #[effect(realize, paint)]
     pub draw_list: Res<DrawList>,
@@ -45,8 +45,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use nve_abi::ColorRgba;
-    use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
 
     #[test]
     fn canvas_table_and_ephemeral_draw_list_work() {
@@ -235,7 +235,7 @@ mod tests {
             MAX_CLIP_DEPTH
         );
         assert_eq!(
-            nve_abi::Key64::of(DRAW_LIST_CODEC_DESC.kind_name),
+            nativeview_abi::Key64::of(DRAW_LIST_CODEC_DESC.kind_name),
             <DrawList as FlatResource>::KIND
         );
     }

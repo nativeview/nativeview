@@ -1,13 +1,13 @@
-//! Integration tests for `cargo nve docs check` and `cargo nve docs build`.
+//! Integration tests for `cargo nv docs check` and `cargo nv docs build`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_mdx::{SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SearchIndex};
+use nativeview_mdx::{SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SearchIndex};
 
-fn nve_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_nve")
+fn nv_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_nv")
 }
 
 fn repo_root() -> PathBuf {
@@ -19,7 +19,7 @@ fn repo_root() -> PathBuf {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve-docs-cli-test-{tag}-{}",
+        "nv-docs-cli-test-{tag}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -29,11 +29,11 @@ fn temp_test_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn docs_check_passes_on_official_docs_content() {
-    let output = Command::new(nve_bin())
+    let output = Command::new(nv_bin())
         .current_dir(repo_root())
         .args(["docs", "check", "--content", "docs/content"])
         .output()
-        .expect("run nve docs check");
+        .expect("run nv docs check");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -61,11 +61,11 @@ fn docs_check_fails_non_zero_on_broken_link_and_unknown_demo() {
     )
     .unwrap();
 
-    let output = Command::new(nve_bin())
+    let output = Command::new(nv_bin())
         .args(["docs", "check", "--content"])
         .arg(&dir)
         .output()
-        .expect("run nve docs check on broken content");
+        .expect("run nv docs check on broken content");
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -90,11 +90,11 @@ fn docs_check_generic_validates_standalone_external_mdx_without_site_package() {
     )
     .unwrap();
 
-    let output = Command::new(nve_bin())
+    let output = Command::new(nv_bin())
         .args(["docs", "check", "--generic", "--content"])
         .arg(&dir)
         .output()
-        .expect("run nve docs check --generic");
+        .expect("run nv docs check --generic");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -109,7 +109,7 @@ fn docs_check_generic_validates_standalone_external_mdx_without_site_package() {
 #[test]
 fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_index() {
     let out_dir = temp_test_dir("build-base");
-    let output = Command::new(nve_bin())
+    let output = Command::new(nv_bin())
         .current_dir(repo_root())
         .args([
             "docs",
@@ -125,7 +125,7 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
         ])
         .arg(&out_dir)
         .output()
-        .expect("run nve docs build --skip-wasm");
+        .expect("run nv docs build --skip-wasm");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -142,7 +142,7 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
 
     // Verify binary search index decodes and answers queries
     let idx_bytes =
-        fs::read(out_dir.join(SEARCH_INDEX_FILE_NAME)).expect("read search.nve-idx");
+        fs::read(out_dir.join(SEARCH_INDEX_FILE_NAME)).expect("read search.nv-idx");
     assert_eq!(&idx_bytes[..SEARCH_INDEX_MAGIC.len()], SEARCH_INDEX_MAGIC);
     let index = SearchIndex::decode(&idx_bytes).expect("decode search index");
     let hits = index.query("VirtualList", 5);
@@ -171,11 +171,11 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
     // Inspect Landing root index.html (must NOT download Studio WASM)
     let root_html = fs::read_to_string(out_dir.join("index.html")).expect("read root index.html");
     assert!(root_html.contains("<!doctype html>"));
-    assert!(root_html.contains("<style data-nve-base>"));
-    assert!(root_html.contains("<style data-nve-ssr data-nve-hashes=\""));
+    assert!(root_html.contains("<style data-nv-base>"));
+    assert!(root_html.contains("<style data-nv-ssr data-nv-hashes=\""));
     assert!(root_html.contains("<h1"));
     assert!(root_html.contains("Native-speed UI in Rust"));
-    assert!(!root_html.contains("nve_web_shell.js"));
+    assert!(!root_html.contains("nativeview_web_shell.js"));
     assert!(
         root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""),
         "expected base_path + /docs prefixed quickstart CTA href"
@@ -191,10 +191,10 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
     assert!(examples_html.contains("Interactive Examples &amp; Live Playgrounds") || examples_html.contains("Interactive Examples"));
     let studio_html = fs::read_to_string(out_dir.join("examples/studio/index.html"))
         .expect("read examples/studio/index.html");
-    assert!(studio_html.contains("Back to Examples") && studio_html.contains("data-nve-example-fallback=\"studio\""));
+    assert!(studio_html.contains("Back to Examples") && studio_html.contains("data-nv-example-fallback=\"studio\""));
     let kitchen_sink_html = fs::read_to_string(out_dir.join("examples/kitchen-sink/index.html"))
         .expect("read examples/kitchen-sink/index.html");
-    assert!(kitchen_sink_html.contains("Back to Examples") && kitchen_sink_html.contains("data-nve-example-fallback=\"kitchen-sink\""));
+    assert!(kitchen_sink_html.contains("Back to Examples") && kitchen_sink_html.contains("data-nv-example-fallback=\"kitchen-sink\""));
 
     // Inspect /docs/ and nested /docs/guides/ui-components/ semantic HTML5
     let docs_root_html =
@@ -207,7 +207,7 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
 
     let guide_html = fs::read_to_string(out_dir.join("docs/guides/ui-components/index.html"))
         .expect("read docs/guides/ui-components/index.html");
-    assert!(guide_html.contains("<h1") && guide_html.contains("data-nve-island=\"ui-playground\""));
+    assert!(guide_html.contains("<h1") && guide_html.contains("data-nv-island=\"ui-playground\""));
 
     let _ = fs::remove_dir_all(&out_dir);
 }
@@ -224,19 +224,19 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
     .unwrap();
     for (bundle, hash) in [("studio", "0123456789abcdef"), ("kitchen-sink", "fedcba9876543210"), ("dev", "00112233aabbccdd")] {
         let dir = unified_src.join("pkg").join(bundle).join(hash);
-        fs::create_dir_all(dir.join("snippets/nve-web-shell-1/")).unwrap();
-        fs::write(dir.join("nve_web_shell.js"), "export default function(){}").unwrap();
-        fs::write(dir.join("nve_web_shell_bg.wasm"), b"\0asm").unwrap();
-        fs::write(dir.join("snippets/nve-web-shell-1/inline0.js"), "export const x = 1;").unwrap();
+        fs::create_dir_all(dir.join("snippets/nv-web-shell-1/")).unwrap();
+        fs::write(dir.join("nativeview_web_shell.js"), "export default function(){}").unwrap();
+        fs::write(dir.join("nativeview_web_shell_bg.wasm"), b"\0asm").unwrap();
+        fs::write(dir.join("snippets/nv-web-shell-1/inline0.js"), "export const x = 1;").unwrap();
         fs::write(
             unified_src.join("pkg").join(bundle).join("manifest.json"),
-            format!("{{\"js\":\"{hash}/nve_web_shell.js\",\"wasm\":\"{hash}/nve_web_shell_bg.wasm\"}}"),
+            format!("{{\"js\":\"{hash}/nativeview_web_shell.js\",\"wasm\":\"{hash}/nativeview_web_shell_bg.wasm\"}}"),
         )
         .unwrap();
     }
 
     let out_unified = temp_test_dir("ws-unified-out");
-    let status = Command::new(nve_bin())
+    let status = Command::new(nv_bin())
         .current_dir(repo_root())
         .args([
             "docs",
@@ -255,10 +255,10 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
     let runtime_pkg = out_unified.join("examples/_runtime/pkg");
     for file in [
         "studio/manifest.json",
-        "studio/0123456789abcdef/nve_web_shell_bg.wasm",
-        "studio/0123456789abcdef/snippets/nve-web-shell-1/inline0.js",
+        "studio/0123456789abcdef/nativeview_web_shell_bg.wasm",
+        "studio/0123456789abcdef/snippets/nv-web-shell-1/inline0.js",
         "kitchen-sink/manifest.json",
-        "kitchen-sink/fedcba9876543210/nve_web_shell.js",
+        "kitchen-sink/fedcba9876543210/nativeview_web_shell.js",
     ] {
         assert!(runtime_pkg.join(file).is_file(), "{file} copied");
     }
@@ -272,26 +272,26 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
     assert!(studio_unified.contains("data-testid=\"portal-reset-btn\""));
     let studio_runtime_html =
         fs::read_to_string(out_unified.join("examples/_runtime/studio.html")).unwrap();
-    assert!(studio_runtime_html.contains("data-nve-base"));
-    assert!(studio_runtime_html.contains("data-nve-ssr"));
-    assert!(studio_runtime_html.contains("data-nve-snapshot-boot"));
-    assert!(studio_runtime_html.contains("data-nve-replay"));
+    assert!(studio_runtime_html.contains("data-nv-base"));
+    assert!(studio_runtime_html.contains("data-nv-ssr"));
+    assert!(studio_runtime_html.contains("data-nv-snapshot-boot"));
+    assert!(studio_runtime_html.contains("data-nv-replay"));
     let kitchen_sink_unified =
         fs::read_to_string(out_unified.join("examples/kitchen-sink/index.html")).unwrap();
     assert!(kitchen_sink_unified.contains("../_runtime/kitchen-sink.html?app=kitchen-sink&ws=off&embed=1"));
     let kitchen_sink_runtime_html =
         fs::read_to_string(out_unified.join("examples/_runtime/kitchen-sink.html")).unwrap();
-    assert!(kitchen_sink_runtime_html.contains("data-nve-ssr"));
-    assert!(kitchen_sink_runtime_html.contains("data-nve-snapshot-boot"));
+    assert!(kitchen_sink_runtime_html.contains("data-nv-ssr"));
+    assert!(kitchen_sink_runtime_html.contains("data-nv-snapshot-boot"));
 
     // A `pkg/` without the app's manifest is not a bundle for that app, and an explicit
     // `--web-shell-dist` missing a bundle fails the build instead of shipping a fallback page.
     let no_manifest_src = temp_test_dir("ws-no-manifest-src");
     fs::create_dir_all(no_manifest_src.join("pkg/studio/0123456789abcdef")).unwrap();
     fs::write(no_manifest_src.join("index.html"), "<html></html>").unwrap();
-    fs::write(no_manifest_src.join("pkg/studio/0123456789abcdef/nve_web_shell_bg.wasm"), b"\0asm").unwrap();
+    fs::write(no_manifest_src.join("pkg/studio/0123456789abcdef/nativeview_web_shell_bg.wasm"), b"\0asm").unwrap();
     let out_no_manifest = temp_test_dir("ws-no-manifest-out");
-    let output_nm = Command::new(nve_bin())
+    let output_nm = Command::new(nv_bin())
         .current_dir(repo_root())
         .args(["docs", "build", "--content", "docs/content", "--skip-wasm", "--web-shell-dist"])
         .arg(&no_manifest_src)
@@ -304,11 +304,11 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
     assert!(stderr_nm.contains("has no WASM bundle for [\"studio\", \"kitchen-sink\"]"), "{stderr_nm}");
     assert!(!out_no_manifest.join("examples/studio/index.html").exists(), "no fallback page may be emitted");
 
-    // 2. Future per-app layout (`<dist>/studio/` + `<dist>/kitchen-sink/` + shared `nve_dom.js`)
+    // 2. Future per-app layout (`<dist>/studio/` + `<dist>/kitchen-sink/` + shared `nv_dom.js`)
     let per_app_src = temp_test_dir("ws-perapp-src");
     fs::create_dir_all(per_app_src.join("studio")).unwrap();
     fs::create_dir_all(per_app_src.join("kitchen-sink")).unwrap();
-    fs::write(per_app_src.join("nve_dom.js"), "// thin interpreter").unwrap();
+    fs::write(per_app_src.join("nv_dom.js"), "// thin interpreter").unwrap();
     fs::write(
         per_app_src.join("studio/index.html"),
         "<html><head></head><body>studio per-app</body></html>",
@@ -323,7 +323,7 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
     fs::write(per_app_src.join("kitchen-sink/kitchen-sink.wasm"), b"\0asm").unwrap();
 
     let out_per_app = temp_test_dir("ws-perapp-out");
-    let status2 = Command::new(nve_bin())
+    let status2 = Command::new(nv_bin())
         .current_dir(repo_root())
         .args([
             "docs",
@@ -340,7 +340,7 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
         .expect("run docs build with per-app web-shell");
     assert!(status2.success());
     assert!(out_per_app.join("examples/studio/app/studio.wasm").is_file());
-    assert!(out_per_app.join("examples/studio/nve_dom.js").is_file());
+    assert!(out_per_app.join("examples/studio/nv_dom.js").is_file());
     assert!(out_per_app.join("examples/kitchen-sink/app/kitchen-sink.wasm").is_file());
     let studio_per = fs::read_to_string(out_per_app.join("examples/studio/index.html")).unwrap();
     assert!(studio_per.contains("./app/index.html?ws=off&embed=1"));

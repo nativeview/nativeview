@@ -55,5 +55,5 @@ jobs:
             echo "::warning::push base $BEFORE is not an ancestor of $GITHUB_SHA (force push); comparing with $BASE"
             BEFORE="$BASE"
           fi
-          NVE_PLACEMENT_BASE="$BEFORE" NVE_PLACEMENT_HEAD="$GITHUB_SHA" \
-            cargo test --locked -p nve-arch-invariants --test placement -- growth::
+          NV_PLACEMENT_BASE="$BEFORE" NV_PLACEMENT_HEAD="$GITHUB_SHA" \
+            cargo test --locked -p nativeview-arch-invariants --test placement -- growth::

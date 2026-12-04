@@ -1,4 +1,4 @@
-//! Browser `wasm32` DOM iframe binding and lazy `window` `"message"` listener for `nve-webview-web`.
+//! Browser `wasm32` DOM iframe binding and lazy `window` `"message"` listener for `nativeview-webview-web`.
 //!
 //! All `!Send` `web_sys::HtmlIFrameElement` handles and `wasm-bindgen` closures stay inside
 //! `thread_local!` maps keyed by `registry_id` (zero `unsafe impl Send`, strict multi-surface
@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nve_abi::NveModStatus;
-use nve_webview::{
+use nativeview_abi::NvModStatus;
+use nativeview_webview::{
     clamp_message_body, emit_web_view_error, emit_web_view_load_end, emit_web_view_load_start,
     emit_web_view_message,
 };
@@ -324,15 +324,15 @@ pub(crate) fn post_message_mounted(
     registry_id: u64,
     session_id: u32,
     message: &str,
-) -> Result<(), NveModStatus> {
+) -> Result<(), NvModStatus> {
     let Some(iframe) = cloned_iframe(registry_id, session_id) else {
-        return Err(NveModStatus::NotFound);
+        return Err(NvModStatus::NotFound);
     };
     let Some(win) = iframe.content_window() else {
-        return Err(NveModStatus::NotFound);
+        return Err(NvModStatus::NotFound);
     };
     win.post_message(&JsValue::from_str(message), "*")
-        .map_err(|_| NveModStatus::InternalError)
+        .map_err(|_| NvModStatus::InternalError)
 }
 
 pub(crate) fn detach_session_iframe(registry_id: u64, session_id: u32) {

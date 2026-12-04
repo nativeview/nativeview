@@ -1,7 +1,7 @@
 //! Pure C11 Direct-First Hybrid ABI emitter (`<Stem>HybridAbi.generated.h` additions):
-//! - `NVE_MOD_<UPPER>_{SERVICE_ID,SCHEMA_HASH,METHOD_*,EVENT_*}` constants
-//! - `impl = "rust"` direct `NVE_API nve_mod_<snake>_*` prototypes
-//! - `impl = "host"` `NveMod<Name>HostOps` structs + `NVE_STATIC_ASSERT` offset locks +
+//! - `NV_MOD_<UPPER>_{SERVICE_ID,SCHEMA_HASH,METHOD_*,EVENT_*}` constants
+//! - `impl = "rust"` direct `NV_API nv_mod_<snake>_*` prototypes
+//! - `impl = "host"` `NvMod<Name>HostOps` structs + `NV_STATIC_ASSERT` offset locks +
 //!   header-only `static inline` register / event / async-completion helpers.
 
 use crate::naming::{c_field_ident, to_snake_case};
@@ -37,7 +37,7 @@ pub(crate) fn push_c11_direct_params(
             out.push(format!("{} {pn}", c11_direct_scalar_type(ty, spec)));
         }
         DirectParamKind::OptPod { suffix, .. } => {
-            out.push(format!("NveHybridOpt{suffix} {pn}"));
+            out.push(format!("NvHybridOpt{suffix} {pn}"));
         }
         DirectParamKind::Str | DirectParamKind::Bytes | DirectParamKind::WireEncoded => {
             out.push(format!("const uint8_t* {pn}_ptr"));
@@ -53,18 +53,18 @@ pub(crate) fn push_c11_direct_params(
 
 fn c11_method_tail_params(out: &mut Vec<String>, ret: &DirectReturnSpec, spec: &HybridFileSpec) {
     if ret.is_async {
-        out.push("NveAsyncBytesDone on_done".to_owned());
+        out.push("NvAsyncBytesDone on_done".to_owned());
         out.push("void* done_ctx".to_owned());
     } else {
         if let Some(pod) = ret.sync_out_pod() {
             out.push(format!("{}* out_ok", c11_direct_scalar_type(pod, spec)));
         }
         if ret.uses_sync_ok_sink() {
-            out.push("NveBytesSink on_ok".to_owned());
+            out.push("NvBytesSink on_ok".to_owned());
             out.push("void* ok_ctx".to_owned());
         }
         if ret.uses_sync_err_sink() {
-            out.push("NveBytesSink on_err".to_owned());
+            out.push("NvBytesSink on_err".to_owned());
             out.push("void* err_ctx".to_owned());
         }
     }
@@ -77,7 +77,7 @@ fn c11_return_type(ret: &DirectReturnSpec, spec: &HybridFileSpec) -> String {
     match &ret.ok {
         DirectOkKind::Void => "void".to_owned(),
         DirectOkKind::Scalar(ty) => c11_direct_scalar_type(ty, spec),
-        DirectOkKind::OptPod { suffix, .. } => format!("NveHybridOpt{suffix}"),
+        DirectOkKind::OptPod { suffix, .. } => format!("NvHybridOpt{suffix}"),
         _ => "int32_t".to_owned(),
     }
 }
@@ -130,23 +130,23 @@ fn emit_c11_direct_rust_protos(
 ) {
     writeln!(
         out,
-        "NVE_API uint32_t {}(void);",
+        "NV_API uint32_t {}(void);",
         mod_c_fn_name(&m.name, "abi_version")
     );
     writeln!(
         out,
-        "NVE_API uint64_t {}(void);",
+        "NV_API uint64_t {}(void);",
         mod_c_fn_name(&m.name, "schema_hash")
     );
     if !m.stateless {
         writeln!(
             out,
-            "NVE_API NveAppHandle {}(void);",
+            "NV_API NvAppHandle {}(void);",
             mod_c_fn_name(&m.name, "create")
         );
         writeln!(
             out,
-            "NVE_API void {}(NveAppHandle handle);",
+            "NV_API void {}(NvAppHandle handle);",
             mod_c_fn_name(&m.name, "destroy")
         );
     }
@@ -155,7 +155,7 @@ fn emit_c11_direct_rust_protos(
         let c_name = mod_c_fn_name(&m.name, &method.name);
         let mut params = Vec::new();
         if !m.stateless {
-            params.push("NveAppHandle handle".to_owned());
+            params.push("NvAppHandle handle".to_owned());
         }
         if method.is_async {
             params.push("uint64_t request_id".to_owned());
@@ -171,16 +171,16 @@ fn emit_c11_direct_rust_protos(
         };
         writeln!(
             out,
-            "NVE_API {} {c_name}({plist});",
+            "NV_API {} {c_name}({plist});",
             c11_return_type(&ret, spec)
         );
         if method.is_async {
             let cancel_p = if m.stateless {
                 "uint64_t request_id"
             } else {
-                "NveAppHandle handle, uint64_t request_id"
+                "NvAppHandle handle, uint64_t request_id"
             };
-            writeln!(out, "NVE_API void {c_name}_cancel({cancel_p});");
+            writeln!(out, "NV_API void {c_name}_cancel({cancel_p});");
         }
     }
     if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
@@ -203,19 +203,19 @@ fn emit_c11_direct_host_ops(
     writeln!(out, "typedef struct {ops} {{");
     writeln!(out, "  uint32_t abi_version;");
     writeln!(out, "  uint32_t struct_size;");
-    writeln!(out, "  NveInterfaceId interface_id;");
+    writeln!(out, "  NvInterfaceId interface_id;");
     writeln!(out, "  uint32_t reserved;");
     writeln!(out, "  uint64_t schema_hash;");
     writeln!(out, "  void* host_ctx;");
     if m.surface_scoped {
-        writeln!(out, "  NveDirectSurfaceTeardownFn on_surface_teardown;");
+        writeln!(out, "  NvDirectSurfaceTeardownFn on_surface_teardown;");
     }
     for method in &m.methods {
         emit_c11_host_op_slot(out, method, spec);
     }
     let batch = DirectBatchSpec::from_module(m, spec);
     if has_async {
-        writeln!(out, "  NveDirectCancelFn cancel;");
+        writeln!(out, "  NvDirectCancelFn cancel;");
     }
     if let Some(ref b) = batch {
         emit_c11_host_submit_batch_slot(out, b);
@@ -223,29 +223,29 @@ fn emit_c11_direct_host_ops(
     writeln!(out, "}} {ops};");
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(offsetof({ops}, abi_version) == 0u, \"{ops}::abi_version offset\");"
+        "NV_STATIC_ASSERT(offsetof({ops}, abi_version) == 0u, \"{ops}::abi_version offset\");"
     );
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(offsetof({ops}, struct_size) == 4u, \"{ops}::struct_size offset\");"
+        "NV_STATIC_ASSERT(offsetof({ops}, struct_size) == 4u, \"{ops}::struct_size offset\");"
     );
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(offsetof({ops}, interface_id) == 8u, \"{ops}::interface_id offset\");"
+        "NV_STATIC_ASSERT(offsetof({ops}, interface_id) == 8u, \"{ops}::interface_id offset\");"
     );
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(offsetof({ops}, schema_hash) == 16u, \"{ops}::schema_hash offset\");"
+        "NV_STATIC_ASSERT(offsetof({ops}, schema_hash) == 16u, \"{ops}::schema_hash offset\");"
     );
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(offsetof({ops}, host_ctx) == 24u, \"{ops}::host_ctx offset\");"
+        "NV_STATIC_ASSERT(offsetof({ops}, host_ctx) == 24u, \"{ops}::host_ctx offset\");"
     );
     let td_slots = usize::from(m.surface_scoped);
     if m.surface_scoped {
         writeln!(
             out,
-            "NVE_STATIC_ASSERT(offsetof({ops}, on_surface_teardown) == 24u + sizeof(void*), \"{ops}::on_surface_teardown offset\");"
+            "NV_STATIC_ASSERT(offsetof({ops}, on_surface_teardown) == 24u + sizeof(void*), \"{ops}::on_surface_teardown offset\");"
         );
     }
     let ptr_fields = 1usize + td_slots + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
@@ -253,28 +253,28 @@ fn emit_c11_direct_host_ops(
         let sb_idx = 1usize + td_slots + m.methods.len() + usize::from(has_async);
         writeln!(
             out,
-            "NVE_STATIC_ASSERT(offsetof({ops}, submit_batch) == 24u + {sb_idx}u * sizeof(void*), \"{ops}::submit_batch offset\");"
+            "NV_STATIC_ASSERT(offsetof({ops}, submit_batch) == 24u + {sb_idx}u * sizeof(void*), \"{ops}::submit_batch offset\");"
         );
     }
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(sizeof({ops}) == ((24u + {ptr_fields}u * sizeof(void*) + NVE_ALIGNOF({ops}) - 1u) & ~(NVE_ALIGNOF({ops}) - 1u)), \"{ops} total size\");"
+        "NV_STATIC_ASSERT(sizeof({ops}) == ((24u + {ptr_fields}u * sizeof(void*) + NV_ALIGNOF({ops}) - 1u) & ~(NV_ALIGNOF({ops}) - 1u)), \"{ops} total size\");"
     );
     writeln!(out);
 
     let expected_reserved = if m.surface_scoped {
-        "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+        "NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"
     } else {
         "0u"
     };
     writeln!(
         out,
-        "static inline int32_t nve_mod_{snake}_register(NveDirectRegisterOpsFn reg_fn, const {ops}* ops) {{"
+        "static inline int32_t nv_mod_{snake}_register(NvDirectRegisterOpsFn reg_fn, const {ops}* ops) {{"
     );
-    writeln!(out, "  if (!reg_fn || !ops) return NVE_MOD_INVALID_ARG;");
+    writeln!(out, "  if (!reg_fn || !ops) return NV_MOD_INVALID_ARG;");
     writeln!(
         out,
-        "  if (ops->abi_version != NVE_DIRECT_ABI_VERSION || ops->struct_size != (uint32_t)sizeof({ops}) || ops->interface_id != {svc_const} || ops->reserved != {expected_reserved} || ops->schema_hash != {hash_const}) return NVE_MOD_SCHEMA_MISMATCH;"
+        "  if (ops->abi_version != NV_DIRECT_ABI_VERSION || ops->struct_size != (uint32_t)sizeof({ops}) || ops->interface_id != {svc_const} || ops->reserved != {expected_reserved} || ops->schema_hash != {hash_const}) return NV_MOD_SCHEMA_MISMATCH;"
     );
     writeln!(
         out,
@@ -284,7 +284,7 @@ fn emit_c11_direct_host_ops(
     writeln!(out);
     writeln!(
         out,
-        "static inline uint32_t nve_mod_{snake}_unregister(NveDirectUnregisterOpsFn unreg_fn, const {ops}* ops) {{"
+        "static inline uint32_t nv_mod_{snake}_unregister(NvDirectUnregisterOpsFn unreg_fn, const {ops}* ops) {{"
     );
     writeln!(out, "  if (!unreg_fn || !ops) return 0u;");
     writeln!(
@@ -298,15 +298,15 @@ fn emit_c11_direct_host_ops(
         let ev_snake = to_snake_case(&ev.name);
         let ev_const = mod_event_id_const(&m.name, &ev.name);
         let flags = if ev.retained {
-            "NVE_DIRECT_EVENT_FLAG_RETAINED"
+            "NV_DIRECT_EVENT_FLAG_RETAINED"
         } else {
             "0u"
         };
         writeln!(
             out,
-            "static inline int32_t nve_mod_{snake}_push_{ev_snake}_raw(NveDirectEventSink sink, NveSurfaceToken target, const uint8_t* ptr, size_t len) {{"
+            "static inline int32_t nv_mod_{snake}_push_{ev_snake}_raw(NvDirectEventSink sink, NvSurfaceToken target, const uint8_t* ptr, size_t len) {{"
         );
-        writeln!(out, "  if (!sink.emit_fn) return NVE_MOD_UNSUPPORTED;");
+        writeln!(out, "  if (!sink.emit_fn) return NV_MOD_UNSUPPORTED;");
         writeln!(
             out,
             "  if (target.surface_id == 0u) target.reload_gen = 0u;"
@@ -325,7 +325,7 @@ fn emit_c11_direct_host_ops(
         let m_snake = to_snake_case(&method.name);
         writeln!(
             out,
-            "static inline void nve_mod_{snake}_{m_snake}_complete_raw(NveAsyncBytesDone on_done, void* ctx, uint64_t request_id, int32_t status, const uint8_t* ptr, size_t len) {{"
+            "static inline void nv_mod_{snake}_{m_snake}_complete_raw(NvAsyncBytesDone on_done, void* ctx, uint64_t request_id, int32_t status, const uint8_t* ptr, size_t len) {{"
         );
         writeln!(
             out,
@@ -336,21 +336,21 @@ fn emit_c11_direct_host_ops(
         if ret.is_option_ok() {
             writeln!(
                 out,
-                "static inline void nve_mod_{snake}_{m_snake}_complete_none(NveAsyncBytesDone on_done, void* ctx, uint64_t request_id) {{"
+                "static inline void nv_mod_{snake}_{m_snake}_complete_none(NvAsyncBytesDone on_done, void* ctx, uint64_t request_id) {{"
             );
             writeln!(
                 out,
-                "  if (on_done) on_done(ctx, request_id, NVE_MOD_OK_NONE, NULL, 0u);"
+                "  if (on_done) on_done(ctx, request_id, NV_MOD_OK_NONE, NULL, 0u);"
             );
             writeln!(out, "}}");
         }
         writeln!(
             out,
-            "static inline void nve_mod_{snake}_{m_snake}_complete_err(NveAsyncBytesDone on_done, void* ctx, uint64_t request_id, int32_t err_code) {{"
+            "static inline void nv_mod_{snake}_{m_snake}_complete_err(NvAsyncBytesDone on_done, void* ctx, uint64_t request_id, int32_t err_code) {{"
         );
         writeln!(
             out,
-            "  if (on_done) on_done(ctx, request_id, err_code < 0 ? err_code : NVE_MOD_INTERNAL_ERROR, NULL, 0u);"
+            "  if (on_done) on_done(ctx, request_id, err_code < 0 ? err_code : NV_MOD_INTERNAL_ERROR, NULL, 0u);"
         );
         writeln!(out, "}}");
     }
@@ -365,7 +365,7 @@ fn emit_c11_host_op_slot(
     spec: &HybridFileSpec,
 ) {
     let ret = DirectReturnSpec::classify(method, spec);
-    let mut params = vec!["void* host_ctx".to_owned(), "NveSurfaceToken surface".to_owned()];
+    let mut params = vec!["void* host_ctx".to_owned(), "NvSurfaceToken surface".to_owned()];
     if method.is_async {
         params.push("uint64_t request_id".to_owned());
     }

@@ -1,7 +1,7 @@
-use nve_store::NveTable;
+use nativeview_store::NvTable;
 
-#[derive(NveTable)]
-#[nve_table(name = "ui.bad_sentinel_nan", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "ui.bad_sentinel_nan", storage = "sparse")]
 struct BadSentinelNan {
     #[effect(paint)]
     #[default(f32::NAN)]

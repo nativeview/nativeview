@@ -1,6 +1,6 @@
-//! Web DOM & SSR adapter for `nve-charts` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-charts` (`WebTableSystem`).
 //!
-//! Emits CSP-safe semantic `<svg>` referencing `--nve-chart-*` CSS custom properties
+//! Emits CSP-safe semantic `<svg>` referencing `--nv-chart-*` CSS custom properties
 //! contributed through `StyleSheetCache` (zero inline `<style>` tags, 4-polarity SSR diffable),
 //! with discrete zero-JS hover/focus crosshair bands and keyboard-focusable treemap/heatmap tiles.
 
@@ -8,21 +8,21 @@
 
 use core::fmt::Write as _;
 
-use nve_abi::ColorRgba;
-use nve_backend_web::css::WriteCss;
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_charts::{
+use nativeview_abi::ColorRgba;
+use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_charts::{
     Chart, ChartEvent, ChartKind, ChartPalette, ChartSpec, WebSvgOptions, chart_selection_of,
     write_web_svg_inner_with_options,
 };
 #[cfg(any(target_arch = "wasm32", test))]
-use nve_charts::ChartSelection;
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{Accessibility, Layout};
+use nativeview_charts::ChartSelection;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{Accessibility, Layout};
 
 #[cfg(target_arch = "wasm32")]
-use nve_charts::ChartEventBufExt;
+use nativeview_charts::ChartEventBufExt;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
@@ -46,21 +46,21 @@ const _: () = {
 };
 
 /// Static deduplicated CSS Nesting rules for zero-JS hover/focus crosshair bands and interactive
-/// treemap/heatmap tile states (brace-depth-aware `ssr_style_overrides` diffs only `--nve-chart-*`
+/// treemap/heatmap tile states (brace-depth-aware `ssr_style_overrides` diffs only `--nv-chart-*`
 /// custom properties).
 const CHART_INTERACTION_CSS: &str = concat!(
-    "& .nve-ch-tip{opacity:0;pointer-events:none;}",
-    "& .nve-ch-rule{opacity:0;}",
-    "& .nve-ch-band:is(:hover,:focus-within) .nve-ch-tip{opacity:1;}",
-    "& .nve-ch-band:is(:hover,:focus-within) .nve-ch-rule{opacity:1;}",
-    "& .nve-ch-band:focus{outline:none;}",
-    "& .nve-ch-tile{outline:none;}",
-    "& .nve-ch-tile text{user-select:none;pointer-events:none;}",
-    "& .nve-ch-tile[role=\"button\"]{cursor:pointer;}",
-    "& .nve-ch-tile:is(:hover,:focus-visible) rect:first-of-type{stroke:var(--nve-chart-focus);stroke-width:1.75;stroke-opacity:1;fill-opacity:0.34;}",
-    "& .nve-ch-tile[data-selected=\"true\"] rect:first-of-type{stroke:var(--nve-chart-focus);stroke-width:2.25;stroke-opacity:1;fill-opacity:0.38;}",
-    "&[data-nve-chart-kind=\"heatmap\"] .nve-ch-tile[data-selected=\"true\"] rect:first-of-type{fill-opacity:0.42;}",
-    "& .nve-ch-tile[data-selected=\"true\"]:focus-visible{outline:2px solid var(--nve-chart-focus);outline-offset:1px;}",
+    "& .nv-ch-tip{opacity:0;pointer-events:none;}",
+    "& .nv-ch-rule{opacity:0;}",
+    "& .nv-ch-band:is(:hover,:focus-within) .nv-ch-tip{opacity:1;}",
+    "& .nv-ch-band:is(:hover,:focus-within) .nv-ch-rule{opacity:1;}",
+    "& .nv-ch-band:focus{outline:none;}",
+    "& .nv-ch-tile{outline:none;}",
+    "& .nv-ch-tile text{user-select:none;pointer-events:none;}",
+    "& .nv-ch-tile[role=\"button\"]{cursor:pointer;}",
+    "& .nv-ch-tile:is(:hover,:focus-visible) rect:first-of-type{stroke:var(--nv-chart-focus);stroke-width:1.75;stroke-opacity:1;fill-opacity:0.34;}",
+    "& .nv-ch-tile[data-selected=\"true\"] rect:first-of-type{stroke:var(--nv-chart-focus);stroke-width:2.25;stroke-opacity:1;fill-opacity:0.38;}",
+    "&[data-nv-chart-kind=\"heatmap\"] .nv-ch-tile[data-selected=\"true\"] rect:first-of-type{fill-opacity:0.42;}",
+    "& .nv-ch-tile[data-selected=\"true\"]:focus-visible{outline:2px solid var(--nv-chart-focus);outline-offset:1px;}",
 );
 
 #[cfg(target_arch = "wasm32")]
@@ -81,7 +81,7 @@ fn sync_live_selection(el: &web_sys::Element, selected: Option<ChartSelection>) 
         let mut selector = String::with_capacity(64);
         let _ = write!(
             selector,
-            "[data-nve-chart-group=\"{}\"][data-nve-chart-item=\"{}\"]",
+            "[data-nv-chart-group=\"{}\"][data-nv-chart-item=\"{}\"]",
             sel.group_idx, sel.item_idx
         );
         if let Ok(Some(tile)) = el.query_selector(&selector) {
@@ -97,19 +97,19 @@ fn sync_live_selection(el: &web_sys::Element, selected: Option<ChartSelection>) 
 fn resolve_tile_selection(
     target: &web_sys::Element,
     root: &web_sys::Element,
-    sinks: &nve_backend_web::WebRootEventSinks,
+    sinks: &nativeview_backend_web::WebRootEventSinks,
 ) -> Option<(NodeId, ChartSelection)> {
-    let tile = target.closest("[data-nve-chart-item]").ok()??;
+    let tile = target.closest("[data-nv-chart-item]").ok()??;
     if !root.contains(Some(&tile)) {
         return None;
     }
-    let group_idx = tile.get_attribute("data-nve-chart-group")?.parse::<u16>().ok()?;
-    let item_idx = tile.get_attribute("data-nve-chart-item")?.parse::<u16>().ok()?;
-    let chain = nve_backend_web::collect_ancestors(&tile, root);
+    let group_idx = tile.get_attribute("data-nv-chart-group")?.parse::<u16>().ok()?;
+    let item_idx = tile.get_attribute("data-nv-chart-item")?.parse::<u16>().ok()?;
+    let chain = nativeview_backend_web::collect_ancestors(&tile, root);
     let slot = Chart::slot();
     let select_ev = ChartEvent::Select.event_id();
     let &(id, ref chart_el) = sinks.find(&chain, |st, id| st.listens_slot(slot, id, select_ev))?;
-    if let Ok(Some(owner)) = tile.closest("[data-nve-chart-kind]")
+    if let Ok(Some(owner)) = tile.closest("[data-nv-chart-kind]")
         && !chart_el.is_same_node(Some(&owner))
     {
         return None;
@@ -117,7 +117,7 @@ fn resolve_tile_selection(
     Some((id, ChartSelection::new(group_idx, item_idx)))
 }
 
-/// `WebTableSystem` plugin for [`Chart`] (`nve.chart`).
+/// `WebTableSystem` plugin for [`Chart`] (`nv.chart`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ChartWebSystem;
 
@@ -209,8 +209,8 @@ impl WebTableSystem for ChartWebSystem {
         Some(Chart::DESC.events_word)
     }
 
-    fn watched_slots(&self) -> nve_store::TableSet {
-        nve_store::TableSet(Accessibility::slot().bit() | Layout::slot().bit())
+    fn watched_slots(&self) -> nativeview_store::TableSet {
+        nativeview_store::TableSet(Accessibility::slot().bit() | Layout::slot().bit())
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
@@ -222,7 +222,7 @@ impl WebTableSystem for ChartWebSystem {
             return;
         };
         if let Some(spec) = store.resource::<ChartSpec>(row.spec()) {
-            write_attr("data-nve-chart-kind", spec.kind().as_str(), out);
+            write_attr("data-nv-chart-kind", spec.kind().as_str(), out);
         }
         let label = if !row.aria_label().is_empty() {
             row.aria_label()
@@ -247,8 +247,8 @@ impl WebTableSystem for ChartWebSystem {
             .unwrap_or_default();
         let mut palette_decls = String::with_capacity(320);
         Self::write_palette_css(&palette, &mut palette_decls);
-        out.push_hashed_class_rule("nve-chp-", palette_decls);
-        out.push_class_rule("nve-ch".to_owned(), CHART_INTERACTION_CSS.to_owned());
+        out.push_hashed_class_rule("nv-chp-", palette_decls);
+        out.push_class_rule("nv-ch".to_owned(), CHART_INTERACTION_CSS.to_owned());
     }
 
     fn commit_node(
@@ -282,9 +282,9 @@ impl WebTableSystem for ChartWebSystem {
         let spec_view = store.resource::<ChartSpec>(row.spec());
         if dirty_words == 0 || (dirty_words & SPEC_WORD_MASK) != 0 {
             if let Some(spec) = spec_view {
-                ctx.set_attr(node, "data-nve-chart-kind", spec.kind().as_str());
+                ctx.set_attr(node, "data-nv-chart-kind", spec.kind().as_str());
             } else {
-                ctx.remove_attr(node, "data-nve-chart-kind");
+                ctx.remove_attr(node, "data-nv-chart-kind");
             }
         }
         let label = if !row.aria_label().is_empty() {
@@ -328,7 +328,7 @@ impl WebTableSystem for ChartWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_root_listeners(&self, ctx: &mut nve_backend_web::WebRootEventsCtx<'_>) {
+    fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
         let slot = Chart::slot();
         let select_ev = ChartEvent::Select.event_id();
         if !ctx.state.has_active_slot_event(slot, select_ev) || ctx.suspended {
@@ -341,7 +341,7 @@ impl WebTableSystem for ChartWebSystem {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         ctx.on_root("click", false, move |ev| {
-            let Some(target) = nve_backend_web::target_to_element(ev.target()) else {
+            let Some(target) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
             };
             if let Some((id, sel)) = resolve_tile_selection(&target, &r, &sinks) {
@@ -367,7 +367,7 @@ impl WebTableSystem for ChartWebSystem {
             if key != "Enter" && key != " " {
                 return;
             }
-            let Some(target) = nve_backend_web::target_to_element(ev.target()) else {
+            let Some(target) = nativeview_backend_web::target_to_element(ev.target()) else {
                 return;
             };
             if let Some((id, sel)) = resolve_tile_selection(&target, &r, &sinks) {
@@ -383,14 +383,14 @@ impl WebTableSystem for ChartWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::ssr_variants::ssr_style_overrides;
-    use nve_backend_web::{WebBackend, WebTableRegistry};
-    use nve_charts::{
+    use nativeview_backend_web::ssr_variants::ssr_style_overrides;
+    use nativeview_backend_web::{WebBackend, WebTableRegistry};
+    use nativeview_charts::{
         AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartReferenceLine, ChartRow, ChartSeries,
         ChartTreemapGroup, ChartTreemapItem,
     };
-    use nve_engine::StoreBackend;
-    use nve_store::{ChangeSet, Rgba};
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, Rgba};
 
     fn sample_line_spec() -> ChartSpec {
         ChartSpec::line()
@@ -466,33 +466,33 @@ mod tests {
         web.register_table_system(ChartWebSystem);
         let ssr = web.render_ssr(&store);
 
-        assert!(ssr.html.contains("data-nve-chart-kind=\"line\""), "{}", ssr.html);
-        assert!(ssr.html.contains("data-nve-chart-kind=\"treemap\""), "{}", ssr.html);
-        assert!(ssr.html.contains("data-nve-chart-kind=\"heatmap\""), "{}", ssr.html);
+        assert!(ssr.html.contains("data-nv-chart-kind=\"line\""), "{}", ssr.html);
+        assert!(ssr.html.contains("data-nv-chart-kind=\"treemap\""), "{}", ssr.html);
+        assert!(ssr.html.contains("data-nv-chart-kind=\"heatmap\""), "{}", ssr.html);
         assert!(ssr.html.contains("<title>Maturity &lt;Trend&gt;</title>"), "{}", ssr.html);
-        assert!(ssr.html.contains("var(--nve-chart-s0)"), "{}", ssr.html);
-        assert!(ssr.html.contains("class=\"nve-ch-band\""), "{}", ssr.html);
+        assert!(ssr.html.contains("var(--nv-chart-s0)"), "{}", ssr.html);
+        assert!(ssr.html.contains("class=\"nv-ch-band\""), "{}", ssr.html);
         assert!(ssr.html.contains("data-flip=\"left\""), "{}", ssr.html);
-        assert!(ssr.html.contains("class=\"nve-ch-tile\""), "{}", ssr.html);
+        assert!(ssr.html.contains("class=\"nv-ch-tile\""), "{}", ssr.html);
         assert!(ssr.html.contains("role=\"button\" aria-pressed=\"true\""), "{}", ssr.html);
         assert!(ssr.html.contains("data-selected=\"true\""), "{}", ssr.html);
         assert!(!ssr.html.contains("<style"), "strict CSP: zero inline <style> in SVG HTML");
         assert!(!ssr.html.contains("fill=\"#"), "Web SVG must use CSS vars, never baked hex");
-        assert!(ssr.style_css.contains("--nve-chart-s0:#38bdf8;"), "{}", ssr.style_css);
-        assert!(ssr.style_css.contains(".nve-ch{"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("--nv-chart-s0:#38bdf8;"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains(".nv-ch{"), "{}", ssr.style_css);
 
         // Live DOM commit path populates plugin_inner_html and attributes cleanly.
         web.commit(&store, &changes).expect("commit");
         assert!(
             web.renderer()
                 .plugin_inner_html(line_n)
-                .is_some_and(|s| s.contains("<polyline") && s.contains("nve-ch-band"))
+                .is_some_and(|s| s.contains("<polyline") && s.contains("nv-ch-band"))
         );
         assert!(
             web.renderer()
                 .plugin_attrs(line_n)
                 .iter()
-                .any(|(k, v)| k == "data-nve-chart-kind" && v == "line")
+                .any(|(k, v)| k == "data-nv-chart-kind" && v == "line")
         );
     }
 
@@ -543,9 +543,9 @@ mod tests {
             let overrides = ssr_style_overrides(&dark, variant, &reg).expect("matching tree");
             assert_eq!(overrides.len(), 1, "{label}: expected 1 class override: {overrides:?}");
             let decls = &overrides[0].declarations;
-            assert!(decls.contains("--nve-chart-bg:"), "{label}: {decls}");
+            assert!(decls.contains("--nv-chart-bg:"), "{label}: {decls}");
             assert!(
-                !decls.contains(".nve-ch-band") && !decls.contains("opacity"),
+                !decls.contains(".nv-ch-band") && !decls.contains("opacity"),
                 "{label}: static nested rules must never leak into polarity overrides: {decls}"
             );
         }
@@ -575,7 +575,7 @@ mod tests {
         web.register_table_system(ChartWebSystem);
         web.commit(&store, &changes).expect("initial commit");
         let initial_svg = web.renderer().plugin_inner_html(n).expect("initial svg").to_owned();
-        assert!(web.renderer().plugin_attrs(n).iter().any(|(k, v)| k == "data-nve-chart-kind" && v == "line"));
+        assert!(web.renderer().plugin_attrs(n).iter().any(|(k, v)| k == "data-nv-chart-kind" && v == "line"));
 
         // Palette-only edit must not rebuild `<svg>` innerHTML.
         let mut tx = store.tx();
@@ -594,14 +594,14 @@ mod tests {
         assert_eq!(web.renderer().plugin_inner_html(n), Some(initial_svg.as_str()));
         assert!(!web.renderer().plugin_attrs(n).iter().any(|(k, _)| k == "aria-label"));
 
-        // Clearing `spec` to `None` removes `data-nve-chart-kind` and clears `inner_html`.
+        // Clearing `spec` to `None` removes `data-nv-chart-kind` and clears `inner_html`.
         let mut tx = store.tx();
         tx.edit::<Chart>(n).spec(None);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
         web.commit(&store, &changes).expect("clear spec commit");
         assert!(web.renderer().plugin_inner_html(n).is_none());
-        assert!(!web.renderer().plugin_attrs(n).iter().any(|(k, _)| k == "data-nve-chart-kind"));
+        assert!(!web.renderer().plugin_attrs(n).iter().any(|(k, _)| k == "data-nv-chart-kind"));
     }
 
     #[test]
@@ -634,7 +634,7 @@ mod tests {
         web.commit(&store, &changes).expect("initial commit");
         let svg0 = web.renderer().plugin_inner_html(hm).expect("initial svg");
         assert!(svg0.contains("aria-label=\"Charts · Web — L2\""), "{svg0}");
-        assert!(svg0.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"0\" role=\"button\" aria-pressed=\"true\""), "{svg0}");
+        assert!(svg0.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"0\" role=\"button\" aria-pressed=\"true\""), "{svg0}");
 
         // Selection-only update dirties ONLY `SELECTED_WORD_MASK` (zero `SVG_DIRTY_MASK` bits).
         let mut tx = store.tx();
@@ -650,6 +650,6 @@ mod tests {
         assert_eq!(dirty & SVG_DIRTY_MASK, 0, "selection-only edit must not dirty SVG_DIRTY_MASK");
         web.commit(&store, &changes).expect("selection commit");
         let svg1 = web.renderer().plugin_inner_html(hm).expect("updated mirror svg");
-        assert!(svg1.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg1}");
+        assert!(svg1.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg1}");
     }
 }

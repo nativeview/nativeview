@@ -1,4 +1,4 @@
-//! Core WASI Preview 2 HTTP <-> `nve-server` adapter routines:
+//! Core WASI Preview 2 HTTP <-> `nativeview-server` adapter routines:
 //! request metadata translation, zero-body-read preflight, bounded streaming body read,
 //! safe chunked outgoing response writes, and `wasi:io/poll`-driven entrypoints.
 
@@ -8,8 +8,8 @@ use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue};
 use http::uri::{Authority, PathAndQuery, Scheme};
 use http::{HeaderMap, Method, Request, Response, Uri};
-use nve_rpc::{CodecFormat, MaybeSend, MaybeSync, RpcStatus};
-use nve_server::{protocol_error_response, AuthResolver, PreparedCors, Server};
+use nativeview_rpc::{CodecFormat, MaybeSend, MaybeSync, RpcStatus};
+use nativeview_server::{protocol_error_response, AuthResolver, PreparedCors, Server};
 
 use crate::config::WasiHttpConfig;
 use crate::error::{BodyReadError, RequestTranslationError, ResponseWriteError};
@@ -495,7 +495,7 @@ where
 /// [`crate::block_on`] (for example, inside custom async middleware wrapped by `block_on`).
 ///
 /// Streaming reads and writes never block inside `Future::poll`; polling this future outside an
-/// active `nve_http_wasip2::block_on` reactor returns [`ResponseWriteError::Executor`] / HTTP `500`
+/// active `nativeview_http_wasip2::block_on` reactor returns [`ResponseWriteError::Executor`] / HTTP `500`
 /// with [`crate::ExecutorError::NoActiveReactor`] instead of blocking.
 pub async fn handle_exchange_async<S, U, A, C, E>(
     server: &Server<S, U, A, C>,

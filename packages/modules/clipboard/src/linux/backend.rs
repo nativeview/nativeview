@@ -5,7 +5,7 @@ use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use super::wayland::WaylandClipboard;
 use super::x11::X11Clipboard;

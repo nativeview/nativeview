@@ -1,11 +1,11 @@
 /**
- * Zero-copy reader over one published word table (`NveTableView`).
+ * Zero-copy reader over one published word table (`NvTableView`).
  *
  * Dense tables: row `i` belongs to node index `i` (`owners === null`). Sparse tables: row `r`
  * belongs to raw `NodeId` `owners[r]` (unsorted), found in O(1) through the published paged
  * node-index → row index. Out-of-range reads throw `RangeError`.
  */
-import { NVE_ROW_INDEX_NO_PAGE, NVE_ROW_INDEX_PAGE_BITS, NVE_ROW_INDEX_PAGE_LEN } from './generated/nve_abi.generated.ts';
+import { NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN } from './generated/nv_abi.generated.ts';
 import { Key64 } from './key64.ts';
 
 /** Low bits of a raw `NodeId` holding its slot index (`index: 24 | generation: 8`). */
@@ -17,7 +17,7 @@ export const NO_VAL_WORD = 0xff;
 /** Maximum words per table row (Rust `MAX_TABLE_WORDS`). */
 export const MAX_TABLE_WORDS = 32;
 
-/** How a field's bits are interpreted (Rust `nve_abi::table::FieldKind`). */
+/** How a field's bits are interpreted (Rust `nativeview_abi::table::FieldKind`). */
 export const FieldKind = {
   U32: 0,
   I32: 1,
@@ -36,7 +36,7 @@ export const FieldKind = {
 } as const;
 export type FieldKind = (typeof FieldKind)[keyof typeof FieldKind];
 
-/** Optionality and wire-bit encoding strategy (Rust `nve_abi::table::OptEncoding`). */
+/** Optionality and wire-bit encoding strategy (Rust `nativeview_abi::table::OptEncoding`). */
 export const OptEncoding = {
   Required: 0,
   ZeroNiche: 1,
@@ -60,7 +60,7 @@ export function isTwoWordKind(kind: FieldKind): boolean {
 /**
  * One field of a table row: `bits` wide at `shift` inside `word` (`Str` / 64-bit kinds span two
  * words; `OptEncoding.WideBit` puts a 1-bit presence flag at `(word, shift)` and the 32-bit value
- * in `valWord`). On `#[nve_table(inherited)]` tables, `explicitBit` names the field's bit in word 0
+ * in `valWord`). On `#[nv_table(inherited)]` tables, `explicitBit` names the field's bit in word 0
  * and `inherits` marks fields that fall back to the parent row when unset.
  *
  * Nominal (the ES private field keeps plain object literals out) and always well-formed: the
@@ -162,7 +162,7 @@ export function extractSigned(f: FieldSpec, value: number): number {
 export const LengthUnit = { Points: 0, Percent: 1, Auto: 2 } as const;
 export type LengthUnit = (typeof LengthUnit)[keyof typeof LengthUnit];
 
-/** Decoded `nve_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits). */
+/** Decoded `nativeview_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits). */
 export interface LengthValue {
   readonly unit: LengthUnit;
   readonly value: number;
@@ -171,7 +171,7 @@ export interface LengthValue {
 export const GridLineKind = { Auto: 0, Line: 1, Span: 2 } as const;
 export type GridLineKind = (typeof GridLineKind)[keyof typeof GridLineKind];
 
-/** Decoded `nve_store::GridLine` (16-bit tagged placement: `Auto`, signed 14-bit `Line`, unsigned 14-bit `Span`). */
+/** Decoded `nativeview_store::GridLine` (16-bit tagged placement: `Auto`, signed 14-bit `Line`, unsigned 14-bit `Span`). */
 export interface GridLineValue {
   readonly kind: GridLineKind;
   readonly value: number;
@@ -224,7 +224,7 @@ export interface TableReaderInit {
   readonly dirtyCount?: number;
   readonly detachedOwners?: DataView;
   readonly detachedCount?: number;
-  /** Sparse tables: page of every `NVE_ROW_INDEX_PAGE_LEN` node indices (`NVE_ROW_INDEX_NO_PAGE` = none). */
+  /** Sparse tables: page of every `NV_ROW_INDEX_PAGE_LEN` node indices (`NV_ROW_INDEX_NO_PAGE` = none). */
   readonly rowIndexDir?: DataView;
   /** Sparse tables: `row + 1` per node index of each page (`0` = no row); a partial tail page is dropped. */
   readonly rowIndexPages?: DataView;
@@ -259,19 +259,19 @@ export class TableReader {
     const pages: Uint32Array[] = [];
     init.owners.forEach((owner, r) => {
       const index = owner & NODE_INDEX_MASK;
-      const dirSlot = index >>> NVE_ROW_INDEX_PAGE_BITS;
-      while (dir.length <= dirSlot) dir.push(NVE_ROW_INDEX_NO_PAGE);
-      if (dir[dirSlot] === NVE_ROW_INDEX_NO_PAGE) {
+      const dirSlot = index >>> NV_ROW_INDEX_PAGE_BITS;
+      while (dir.length <= dirSlot) dir.push(NV_ROW_INDEX_NO_PAGE);
+      if (dir[dirSlot] === NV_ROW_INDEX_NO_PAGE) {
         dir[dirSlot] = pages.length;
-        pages.push(new Uint32Array(NVE_ROW_INDEX_PAGE_LEN));
+        pages.push(new Uint32Array(NV_ROW_INDEX_PAGE_LEN));
       }
       const page = pages[dir[dirSlot]!]!;
-      const entry = index & (NVE_ROW_INDEX_PAGE_LEN - 1);
+      const entry = index & (NV_ROW_INDEX_PAGE_LEN - 1);
       if (page[entry] !== 0) throw new RangeError(`rows ${page[entry]! - 1} and ${r} share node index ${index}`);
       page[entry] = r + 1;
     });
-    const flat = new Uint32Array(pages.length * NVE_ROW_INDEX_PAGE_LEN);
-    pages.forEach((p, i) => flat.set(p, i * NVE_ROW_INDEX_PAGE_LEN));
+    const flat = new Uint32Array(pages.length * NV_ROW_INDEX_PAGE_LEN);
+    pages.forEach((p, i) => flat.set(p, i * NV_ROW_INDEX_PAGE_LEN));
     const view = (a: Uint32Array) => new DataView(a.buffer, a.byteOffset, a.byteLength);
     return new TableReader({
       ...init,
@@ -303,7 +303,7 @@ export class TableReader {
     if (wordsIn(init.dirtyOwners) < dirtyCount) throw new RangeError(`dirtyOwners hold ${wordsIn(init.dirtyOwners)} words`);
     if (wordsIn(init.detachedOwners) < detachedCount) throw new RangeError(`detachedOwners hold ${wordsIn(init.detachedOwners)} words`);
     // Sparse rows without a row index (one whole page at least) could never be resolved.
-    if (init.owners && init.rowCount > 0 && (wordsIn(init.rowIndexDir) === 0 || wordsIn(init.rowIndexPages) < NVE_ROW_INDEX_PAGE_LEN)) {
+    if (init.owners && init.rowCount > 0 && (wordsIn(init.rowIndexDir) === 0 || wordsIn(init.rowIndexPages) < NV_ROW_INDEX_PAGE_LEN)) {
       throw new RangeError(`sparse table with ${init.rowCount} rows publishes no row index`);
     }
     this.key = init.key;
@@ -321,7 +321,7 @@ export class TableReader {
     this.dir = init.rowIndexDir ?? null;
     this.pages = init.rowIndexPages ?? null;
     // Whole pages only (like C++ `TableReader::make`): a partial tail page is unreachable.
-    this.pageCount = Math.floor(wordsIn(init.rowIndexPages) / NVE_ROW_INDEX_PAGE_LEN);
+    this.pageCount = Math.floor(wordsIn(init.rowIndexPages) / NV_ROW_INDEX_PAGE_LEN);
   }
 
   get isSparse(): boolean {
@@ -556,11 +556,11 @@ export class TableReader {
   rowOfNode(index: number): number | null {
     if (!this.owners) return isIntIn(index, 0, this.rowCount - 1) ? index : null;
     if (!isIntIn(index, 0, NODE_INDEX_MASK) || !this.dir || !this.pages) return null;
-    const dirSlot = index >>> NVE_ROW_INDEX_PAGE_BITS;
+    const dirSlot = index >>> NV_ROW_INDEX_PAGE_BITS;
     if (dirSlot >= wordsIn(this.dir)) return null;
     const page = this.dir.getUint32(dirSlot * 4, true);
-    if (page === NVE_ROW_INDEX_NO_PAGE || page >= this.pageCount) return null;
-    const rowPlusOne = this.pages.getUint32((page * NVE_ROW_INDEX_PAGE_LEN + (index & (NVE_ROW_INDEX_PAGE_LEN - 1))) * 4, true);
+    if (page === NV_ROW_INDEX_NO_PAGE || page >= this.pageCount) return null;
+    const rowPlusOne = this.pages.getUint32((page * NV_ROW_INDEX_PAGE_LEN + (index & (NV_ROW_INDEX_PAGE_LEN - 1))) * 4, true);
     return rowPlusOne === 0 || rowPlusOne > this.rowCount ? null : rowPlusOne - 1;
   }
 

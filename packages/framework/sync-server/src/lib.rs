@@ -1,10 +1,10 @@
-//! Unified live multiplayer & Server-Driven UI (SDUI) server (`nve-sync-server`).
+//! Unified live multiplayer & Server-Driven UI (SDUI) server (`nativeview-sync-server`).
 //!
-//! Coordinates one authoritative [`nve_sync::Room`] per `RoomId` across all three client tiers:
+//! Coordinates one authoritative [`nativeview_sync::Room`] per `RoomId` across all three client tiers:
 //! 1. Offline-first CRDT peers via [`SyncWireServer`] and native [`WireSyncTransport`].
-//! 2. Thin `NVE2` native clients via [`UiHostPool`] + [`NveWireProjection`] (zero `mirror_store`).
+//! 2. Thin `NV02` native clients via [`UiHostPool`] + [`NvWireProjection`] (zero `mirror_store`).
 //! 3. Zero-JS HTTP/2+ HTML Declarative Shadow DOM browsers via [`UiHostPool`] +
-//!    [`HtmlDsdProjection`] + `nve-server` `FormRoute` (`204 No Content` while live, `303 See Other`
+//!    [`HtmlDsdProjection`] + `nativeview-server` `FormRoute` (`204 No Content` while live, `303 See Other`
 //!    after compaction cap or on HTTP/1.1).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -30,7 +30,7 @@ pub use http_live::{
     DEFAULT_LIVE_SESSION_QUERY, DEFAULT_MAX_LIVE_SESSIONS,
 };
 pub use projection::{
-    HtmlDsdConfig, HtmlDsdProjection, NveWireProjection, ProjectionOutput, UiProjection,
+    HtmlDsdConfig, HtmlDsdProjection, NvWireProjection, ProjectionOutput, UiProjection,
 };
 pub use registry::{
     PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch, UiRoomSubscription,

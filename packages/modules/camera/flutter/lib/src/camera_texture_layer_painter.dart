@@ -1,4 +1,4 @@
-/// Opt-in [NveTableLayerPainter] for `nve.camera.preview` ([CameraPreviewTable]) painting live
+/// Opt-in [NvTableLayerPainter] for `nv.camera.preview` ([CameraPreviewTable]) painting live
 /// zero-copy GPU camera textures via Flutter [TextureLayer] in exact scene Z-order.
 library;
 
@@ -7,15 +7,15 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
-import 'package:nve_camera/nve_camera.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_media_fit/nve_media_fit.dart' show NveImageSampling;
+import 'package:nativeview_camera/nativeview_camera.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_media_fit/nativeview_media_fit.dart' show NvImageSampling;
 
 import 'camera_texture_registry.dart';
 
-/// Paints `nve.camera.preview` nodes as composited [TextureLayer]s inside `packages/backends/flutter`'s
-/// [NveScenePainter], preserving clips, rounded corners, transforms, opacity, and overlay Z-order.
-final class CameraTextureLayerPainter implements NveTableLayerPainter {
+/// Paints `nv.camera.preview` nodes as composited [TextureLayer]s inside `packages/backends/flutter`'s
+/// [NvScenePainter], preserving clips, rounded corners, transforms, opacity, and overlay Z-order.
+final class CameraTextureLayerPainter implements NvTableLayerPainter {
   CameraTextureLayerPainter({
     required this.registry,
     this.filterQuality = FilterQuality.medium,
@@ -33,7 +33,7 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
   @override
   void paintLayer(
     PaintingContext context,
-    NvePaintContext ctx,
+    NvPaintContext ctx,
     TableReader table,
     int row,
     int index,
@@ -75,15 +75,15 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
     });
   }
 
-  /// Maps shared `ImageSampling` (`NveImageSampling`) to Flutter [FilterQuality].
+  /// Maps shared `ImageSampling` (`NvImageSampling`) to Flutter [FilterQuality].
   static FilterQuality resolveFilterQuality(
     int sampling, {
     FilterQuality fallback = FilterQuality.medium,
   }) =>
       switch (sampling) {
-        NveImageSampling.nearest => FilterQuality.none,
-        NveImageSampling.linear => FilterQuality.low,
-        NveImageSampling.high => FilterQuality.high,
+        NvImageSampling.nearest => FilterQuality.none,
+        NvImageSampling.linear => FilterQuality.low,
+        NvImageSampling.high => FilterQuality.high,
         _ => fallback,
       };
 
@@ -115,31 +115,31 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
     final norm = ((entryOrientationDeg % 360) + 360) % 360;
     final snapped = ((norm + 45) ~/ 90 * 90) % 360;
     return switch (orientationLock) {
-      NveCameraOrientationLock.portrait => snapped == 90 || snapped == 270 ? snapped : 0,
-      NveCameraOrientationLock.landscapeLeft => 90,
-      NveCameraOrientationLock.landscapeRight => 270,
-      NveCameraOrientationLock.portraitUpsideDown => 180,
+      NvCameraOrientationLock.portrait => snapped == 90 || snapped == 270 ? snapped : 0,
+      NvCameraOrientationLock.landscapeLeft => 90,
+      NvCameraOrientationLock.landscapeRight => 270,
+      NvCameraOrientationLock.portraitUpsideDown => 180,
       _ => snapped,
     };
   }
 
   /// Resolves horizontal mirror policy (`auto` defers to device/front-facing default).
   static bool shouldMirror(int mirrorMode, bool entryMirrored) => switch (mirrorMode) {
-        NveCameraMirrorMode.always => true,
-        NveCameraMirrorMode.never => false,
+        NvCameraMirrorMode.always => true,
+        NvCameraMirrorMode.never => false,
         _ => entryMirrored,
       };
 
-  /// Computes destination rect inside [bounds] honoring [NveCameraResizeMode] (`cover`, `contain`, `fill`).
+  /// Computes destination rect inside [bounds] honoring [NvCameraResizeMode] (`cover`, `contain`, `fill`).
   static Rect computeDestRect(Rect bounds, int srcWidth, int srcHeight, int fitMode) {
-    if (srcWidth <= 0 || srcHeight <= 0 || fitMode == NveCameraResizeMode.fill) {
+    if (srcWidth <= 0 || srcHeight <= 0 || fitMode == NvCameraResizeMode.fill) {
       return bounds;
     }
     final srcAspect = srcWidth / srcHeight;
     final dstAspect = bounds.width / bounds.height;
     final double w;
     final double h;
-    if (fitMode == NveCameraResizeMode.contain) {
+    if (fitMode == NvCameraResizeMode.contain) {
       if (srcAspect > dstAspect) {
         w = bounds.width;
         h = w / srcAspect;

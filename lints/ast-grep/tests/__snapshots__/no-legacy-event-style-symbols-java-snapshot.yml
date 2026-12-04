@@ -1,8 +1,8 @@
 id: no-legacy-event-style-symbols-java
 snapshots:
-  "class Bridge { NveDirectEvent ev; }\n":
+  "class Bridge { NvDirectEvent ev; }\n":
     labels:
-    - source: NveDirectEvent
+    - source: NvDirectEvent
       style: primary
       start: 15
       end: 29

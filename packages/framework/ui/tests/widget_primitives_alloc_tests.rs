@@ -5,18 +5,18 @@
 
 use std::hint::black_box;
 
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_store::{NodeId, Transaction};
-use nve_linking::Link;
-use nve_tables::tables::Visual;
-use nve_test_support::count_allocs;
-use nve_ui::{
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_store::{NodeId, Transaction};
+use nativeview_linking::Link;
+use nativeview_tables::tables::Visual;
+use nativeview_test_support::count_allocs;
+use nativeview_ui::{
     AdaptiveColor, AdaptiveStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,
     TypedTextStyle,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 fn link_leaf(href: &'static str) -> TableAttr {
     table_attr::<Link, _>(href, |tx: &mut Transaction<'_>, node: NodeId, h: &&'static str| {
@@ -119,12 +119,12 @@ fn table_attr_chain_all_allocates_zero_for_single_and_once_for_three() {
     assert!(none_res.is_none());
     assert_eq!(none_allocs, 0, "chain_all with all None must not allocate");
 
-    let one = link_leaf("nve://only");
+    let one = link_leaf("nv://only");
     let (one_res, one_allocs) = count_allocs(|| TableAttr::chain_all([None, Some(one), None]));
     assert!(one_res.is_some());
     assert_eq!(one_allocs, 0, "chain_all with one Some must not allocate");
 
-    let a = link_leaf("nve://a");
+    let a = link_leaf("nv://a");
     let b = z_leaf(1);
     let c = z_leaf(2);
     let (many_res, many_allocs) = count_allocs(|| TableAttr::chain_all([Some(a), Some(b), Some(c)]));

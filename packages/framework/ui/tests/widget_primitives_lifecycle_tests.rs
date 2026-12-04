@@ -11,22 +11,22 @@ use common::UiHarness;
 use dioxus_core::{Element, EventHandler};
 use dioxus_core_macro::component;
 use dioxus_signals::{Signal, WritableExt};
-use nve_abi::{ColorRgba, InteractionEvent, NodeId};
-use nve_dioxus::prelude::*;
-use nve_gauge::{Gauge as GaugeTable, GaugeRow};
-use nve_progress::{Progress as ProgressTable, ProgressRow};
-use nve_store::{Length, Transaction};
-use nve_linking::Link;
-use nve_tables::tables::{Interaction, Layout, Visual};
+use nativeview_abi::{ColorRgba, InteractionEvent, NodeId};
+use nativeview_dioxus::prelude::*;
+use nativeview_gauge::{Gauge as GaugeTable, GaugeRow};
+use nativeview_progress::{Progress as ProgressTable, ProgressRow};
+use nativeview_store::{Length, Transaction};
+use nativeview_linking::Link;
+use nativeview_tables::tables::{Interaction, Layout, Visual};
 #[cfg(feature = "overlays")]
-use nve_ui::Tooltip;
-use nve_ui::{
+use nativeview_ui::Tooltip;
+use nativeview_ui::{
     encode_form_draft, AdaptiveColor, AdaptivePaint, Button, Form, FormController,
     FormDraftStorage, Gauge, Input, MemoryFormDraftStorage, Progress, Spacer, SurfaceStyleExt,
     Switch, SystemColor, Theme, ThemeProvider, TypedSurfaceStyle, TypedTextStyle,
 };
 #[cfg(feature = "web-html")]
-use nve_web_html::{ButtonType, HtmlFormControl, HtmlInvoker, HtmlSemantics, PopoverAction};
+use nativeview_web_html::{ButtonType, HtmlFormControl, HtmlInvoker, HtmlSemantics, PopoverAction};
 
 fn link_table(href: &'static str) -> TableAttr {
     table_attr::<Link, _>(href.to_owned(), |tx: &mut Transaction<'_>, node: NodeId, h: &String| {
@@ -48,7 +48,7 @@ fn has_listener(h: &UiHarness, id: NodeId, ev: InteractionEvent) -> bool {
 }
 
 #[test]
-fn dynamic_some_to_none_detaches_html_invoker_action_and_nve_table_rows() {
+fn dynamic_some_to_none_detaches_html_invoker_action_and_nv_table_rows() {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Phase {
         AllSet,
@@ -86,7 +86,7 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_nve_table_rows() {
 
         let action = match cur {
             Phase::AllSet | Phase::PartialClear => {
-                Some(PressAction::table_only(link_table("nve://dyn-action")))
+                Some(PressAction::table_only(link_table("nv://dyn-action")))
             }
             Phase::AllCleared => None,
         };
@@ -120,7 +120,7 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_nve_table_rows() {
                     popovertarget,
                     popovertargetaction,
                     action,
-                    nve_table: extra_table,
+                    nv_table: extra_table,
                     "Dynamic"
                 }
                 Input {
@@ -138,7 +138,7 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_nve_table_rows() {
 
     assert_eq!(
         h.surface.store().try_row::<Link>(btn_id).expect("action Link").href(),
-        "nve://dyn-action"
+        "nv://dyn-action"
     );
     assert_eq!(h.surface.store().try_row::<Visual>(btn_id).expect("Visual").z_index(), Some(13));
     #[cfg(feature = "web-html")]
@@ -171,17 +171,17 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_nve_table_rows() {
         );
     }
 
-    // Partial clear: command/commandfor/name/value/popovertargetaction/nve_table cleared while
+    // Partial clear: command/commandfor/name/value/popovertargetaction/nv_table cleared while
     // popovertarget, button_type, and action remain.
     h.press("to-partial");
     assert_eq!(h.find("dyn-btn"), btn_id);
     assert_eq!(
         h.surface.store().try_row::<Link>(btn_id).expect("retained action Link").href(),
-        "nve://dyn-action"
+        "nv://dyn-action"
     );
     assert!(
         h.surface.store().try_row::<Visual>(btn_id).and_then(|v| v.z_index()).is_none(),
-        "removed caller nve_table must clear Visual::z_index"
+        "removed caller nv_table must clear Visual::z_index"
     );
     #[cfg(feature = "web-html")]
     {
@@ -449,7 +449,7 @@ fn switch_form_draft_restoration_forwards_to_toggle_action_when_on_change_none()
             c
         });
 
-        let action = ToggleAction::new(link_table("nve://alerts"), move |next| {
+        let action = ToggleAction::new(link_table("nv://alerts"), move |next| {
             RESTORED.with(|r| r.borrow_mut().push(next));
             let mut sig = checked;
             sig.set(next);
@@ -544,7 +544,7 @@ fn typed_surface_and_text_style_builders_and_adaptive_detach_transition() {
                 }
                 text {
                     test_id: Some("adapt-detach".to_owned()),
-                    nve_style: style,
+                    nv_style: style,
                     "Sample"
                 }
             }

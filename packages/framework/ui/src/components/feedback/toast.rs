@@ -3,8 +3,8 @@
 
 use dioxus_core::{provide_context, try_consume_context, use_hook};
 use dioxus_core_macro::Props;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::components::html_tables::{html_popover_table, OverlaySpec};
@@ -277,11 +277,11 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         return rsx! {};
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-toast-viewport");
+    let base_id = test_id.as_deref().unwrap_or("nv-toast-viewport");
 
     let is_compact = matches!(
-        nve_dioxus::traits::use_trait::<nve_dioxus::traits::SizeClass>(),
-        nve_dioxus::traits::SizeClass::Compact
+        nativeview_dioxus::traits::use_trait::<nativeview_dioxus::traits::SizeClass>(),
+        nativeview_dioxus::traits::SizeClass::Compact
     );
     let base_stack = TypedStyle::new()
         .position_fixed()
@@ -297,8 +297,8 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         base_stack.max_width_px(358.0).at(
             MediaQuery::max_width(390),
             RowPatch::new()
-                .inset_left(nve_abi::Dimension::Points(16.0))
-                .max_width(nve_abi::Dimension::Auto),
+                .inset_left(nativeview_abi::Dimension::Points(16.0))
+                .max_width(nativeview_abi::Dimension::Auto),
         )
     };
 
@@ -401,16 +401,16 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
                 test_id: "{toast_tid}",
                 accessibility_role: "status",
                 aria_live: "{live_str}",
-                nve_style: card_style,
+                nv_style: card_style,
                 view {
-                    nve_style: body_col_style.clone(),
+                    nv_style: body_col_style.clone(),
                     text {
-                        nve_style: title_style.clone(),
+                        nv_style: title_style.clone(),
                         "{title}"
                     }
                     if let Some(d) = desc {
                         text {
-                            nve_style: desc_style.clone(),
+                            nv_style: desc_style.clone(),
                             "{d}"
                         }
                     }
@@ -420,12 +420,12 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
                     accessibility_role: "button",
                     accessibility_label: "Dismiss notification",
                     tab_index: 0,
-                    nve_style: dismiss_style.clone(),
+                    nv_style: dismiss_style.clone(),
                     onpress: move |_| {
                         ctrl.dismiss(id);
                     },
                     text {
-                        nve_style: dismiss_text_style.clone(),
+                        nv_style: dismiss_text_style.clone(),
                         "Dismiss"
                     }
                 }
@@ -441,8 +441,8 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_table: toast_overlay,
-            nve_style: stack_style,
+            nv_table: toast_overlay,
+            nv_style: stack_style,
             {rendered.into_iter()}
         }
     }

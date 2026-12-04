@@ -1,7 +1,7 @@
 //! Workspace architectural invariant suite: crate DAG boundaries and cross-file `syn` AST checks
 //! (see `tests/unit_tests/` for synthetic positive/negative unit tests).
 
-use nve_arch_invariants::{
+use nativeview_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, core_tables_guard, dag,
     dup_functions, examples_dag, hot_path, image_eviction_guard, is_self_invariant_file,
     link_eviction_guard, manifest_boundaries, native_build, repo_index, rpc_dag,
@@ -105,7 +105,7 @@ fn no_image_in_core_or_backends() {
     let idx = repo_index();
     let violations = image_eviction_guard::check_no_image_in_core_or_backends(idx);
     assert_no_violations(
-        "Zero NVE Image/ImageFit/ImageSampling/ImageSrc/ImageCache/ImageDestRect definitions or references in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends])",
+        "Zero NV Image/ImageFit/ImageSampling/ImageSrc/ImageCache/ImageDestRect definitions or references in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends])",
         &violations,
     );
 }
@@ -116,7 +116,7 @@ fn no_link_in_core_or_backends() {
     let idx = repo_index();
     let violations = link_eviction_guard::check_no_link_in_core_or_backends(idx);
     assert_no_violations(
-        "Zero NVE Link/LinkTarget/LinkRel/LinkRow/NVE_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
+        "Zero NV Link/LinkTarget/LinkRel/LinkRow/NV_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
         &violations,
     );
 }
@@ -127,7 +127,7 @@ fn no_text_input_in_core_or_backends() {
     let idx = repo_index();
     let violations = text_input_eviction_guard::check_no_text_input_in_core_or_backends(idx);
     assert_no_violations(
-        "Zero NVE TextInput/InputKind/InputMode/AutofillHint/TextInputEvent/ValueGeneration/ControlledText definitions or references in packages/core/* and packages/backends/* ([INV:no-text-input-in-core-or-backends])",
+        "Zero NV TextInput/InputKind/InputMode/AutofillHint/TextInputEvent/ValueGeneration/ControlledText definitions or references in packages/core/* and packages/backends/* ([INV:no-text-input-in-core-or-backends])",
         &violations,
     );
 }
@@ -138,7 +138,7 @@ fn no_table_semantics_in_core_or_backends() {
     let idx = repo_index();
     let violations = table_semantics_eviction_guard::check_no_table_semantics_in_core_or_backends(idx);
     assert_no_violations(
-        "Zero NVE TableSemantics/AriaSortDirection/nve.table_semantics definitions or references in packages/core/* and packages/backends/* ([INV:no-table-semantics-in-core-or-backends])",
+        "Zero NV TableSemantics/AriaSortDirection/nv.table_semantics definitions or references in packages/core/* and packages/backends/* ([INV:no-table-semantics-in-core-or-backends])",
         &violations,
     );
 }
@@ -238,7 +238,7 @@ fn no_manual_repr_enum_converters() {
     let mut violations = Vec::new();
     ast_enums::scan_manual_repr_enum_converters_with_crates(&all_refs, &mut violations);
     assert_no_violations(
-        "Zero hand-written integer-to-enum converters for #[repr(<int>)] unit enums (derive ReprEnum / WordEnum / NveCodec)",
+        "Zero hand-written integer-to-enum converters for #[repr(<int>)] unit enums (derive ReprEnum / WordEnum / NvCodec)",
         &violations,
     );
 }
@@ -264,7 +264,7 @@ fn cross_file_enums_converters_and_match_tables() {
 
     assert_staged_ratchet(
         Stage::Post1B1D,
-        "Cross-file duplicate enums, redundant NVE->NVE converters, discriminant matches, core str tables",
+        "Cross-file duplicate enums, redundant NV->NV converters, discriminant matches, core str tables",
         57,
         &violations,
     );
@@ -290,7 +290,7 @@ fn cross_file_repr_c_abi_layout_asserts_and_cache_line_locks() {
     let violations = ast_layout::scan_repr_c_abi_locks(&abi_refs, &store_refs);
 
     assert_no_violations(
-        "Cross-file #[repr(C)] ABI layout asserts & cache-line locks (NodeRow=32, NveNodeRow=32, NveEvent=64)",
+        "Cross-file #[repr(C)] ABI layout asserts & cache-line locks (NodeRow=32, NvNodeRow=32, NvEvent=64)",
         &violations,
     );
 }
@@ -301,7 +301,7 @@ fn single_source_generated_abi_no_hand_written_mirrors_or_ad_hoc_offset_of() {
     let idx = repo_index();
     let violations = single_source_abi_guard::check_single_source_generated_abi(idx);
     assert_no_violations(
-        "Single-source generated C ABI ([INV:single-source-generated-abi]): zero new hand-written C/C++ offsetof locks, zero duplicate Nve* definitions, zero ad-hoc Rust offset_of! outside packages/core/abi, and zero stale baseline entries",
+        "Single-source generated C ABI ([INV:single-source-generated-abi]): zero new hand-written C/C++ offsetof locks, zero duplicate Nv* definitions, zero ad-hoc Rust offset_of! outside packages/core/abi, and zero stale baseline entries",
         &violations,
     );
 }
@@ -326,7 +326,7 @@ fn sync_repr_c_layout_and_cache_line_locks() {
         .collect();
     let violations = ast_layout::scan_sync_layout_locks(&sync_refs);
     assert_no_violations(
-        "nve-sync #[repr(C)] cache-line & wire header locks (SyncSlotMeta=64/align64, PresenceSlotMeta=48, PresenceFrameHeader=16, PresenceEntryHeader=24)",
+        "nativeview-sync #[repr(C)] cache-line & wire header locks (SyncSlotMeta=64/align64, PresenceSlotMeta=48, PresenceFrameHeader=16, PresenceEntryHeader=24)",
         &violations,
     );
 }

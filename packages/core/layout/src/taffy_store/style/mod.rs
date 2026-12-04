@@ -3,14 +3,14 @@
 
 use std::cell::Ref;
 
-use nve_abi::define_bitflags;
-use nve_store::{Length, NodeId, NodeStore, NveTable, Word};
-use nve_tables::tables::{
-    AlignContent as NveAlignContent, AlignItems as NveAlignItems, AlignSelf as NveAlignSelf,
-    BoxSizing as NveBoxSizing, ContainerType, Display as NveDisplay,
-    FlexDirection as NveFlexDirection, FlexWrap as NveFlexWrap, GridLine as NveGridLine,
-    JustifyContent as NveJustifyContent, Layout as NveLayout, Overflow as NveOverflow,
-    Position as NvePosition, Visual,
+use nativeview_abi::define_bitflags;
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, Word};
+use nativeview_tables::tables::{
+    AlignContent as NvAlignContent, AlignItems as NvAlignItems, AlignSelf as NvAlignSelf,
+    BoxSizing as NvBoxSizing, ContainerType, Display as NvDisplay,
+    FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap, GridLine as NvGridLine,
+    JustifyContent as NvJustifyContent, Layout as NvLayout, Overflow as NvOverflow,
+    Position as NvPosition, Visual,
 };
 
 use taffy::geometry::{Line, Point, Rect, Size};
@@ -41,7 +41,7 @@ define_bitflags! {
 
 /// Static default words for nodes without an attached `Layout` row.
 pub(crate) const DEFAULT_LAYOUT_WORDS: &[Word; 26] =
-    match NveLayout::DESC.defaults.first_chunk::<26>() {
+    match NvLayout::DESC.defaults.first_chunk::<26>() {
         Some(w) => w,
         None => panic!("Layout table must have 26 words"),
     };
@@ -86,12 +86,12 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn layout(&self) -> nve_tables::tables::LayoutRef<'_> {
+    pub(crate) fn layout(&self) -> nativeview_tables::tables::LayoutRef<'_> {
         let words: &[Word; 26] = match &self.source {
             LayoutSource::Direct(w) => w,
             LayoutSource::Responsive(r) => &r.layout_words,
         };
-        self.store.row_from_words::<NveLayout>(words)
+        self.store.row_from_words::<NvLayout>(words)
     }
 
     #[inline(always)]
@@ -106,7 +106,7 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn effective_display(&self) -> NveDisplay {
+    pub(crate) fn effective_display(&self) -> NvDisplay {
         self.effective.display
     }
 
@@ -124,7 +124,7 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn effective_overflow(&self) -> (NveOverflow, NveOverflow) {
+    fn effective_overflow(&self) -> (NvOverflow, NvOverflow) {
         match self.responsive() {
             Some(r) => (r.overflow_x, r.overflow_y),
             None => {
@@ -168,12 +168,12 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn placement(start: NveGridLine, end: NveGridLine) -> Line<GridPlacement<String>> {
-        fn map_line(g: NveGridLine) -> GridPlacement<String> {
+    pub(crate) fn placement(start: NvGridLine, end: NvGridLine) -> Line<GridPlacement<String>> {
+        fn map_line(g: NvGridLine) -> GridPlacement<String> {
             match g {
-                NveGridLine::Auto => GridPlacement::Auto,
-                NveGridLine::Line(n) => GridPlacement::Line(n.into()),
-                NveGridLine::Span(n) => GridPlacement::Span(n),
+                NvGridLine::Auto => GridPlacement::Auto,
+                NvGridLine::Line(n) => GridPlacement::Line(n.into()),
+                NvGridLine::Span(n) => GridPlacement::Span(n),
             }
         }
         Line {
@@ -199,7 +199,7 @@ impl CoreStyle for StyleView<'_> {
     fn contain(&self) -> Contain {
         let ct = self.effective_container_type();
         if ct != ContainerType::Normal
-            && (self.is_root() || self.effective_display() != NveDisplay::Contents)
+            && (self.is_root() || self.effective_display() != NvDisplay::Contents)
         {
             Contain::LAYOUT
         } else {
@@ -210,8 +210,8 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn box_sizing(&self) -> BoxSizing {
         match self.layout().box_sizing() {
-            NveBoxSizing::BorderBox => BoxSizing::BorderBox,
-            NveBoxSizing::ContentBox => BoxSizing::ContentBox,
+            NvBoxSizing::BorderBox => BoxSizing::BorderBox,
+            NvBoxSizing::ContentBox => BoxSizing::ContentBox,
         }
     }
 
@@ -227,10 +227,10 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn overflow(&self) -> Point<Overflow> {
         let (ox, oy) = self.effective_overflow();
-        let map = |o: NveOverflow| match o {
-            NveOverflow::Visible => Overflow::Visible,
-            NveOverflow::Hidden => Overflow::Hidden,
-            NveOverflow::Scroll | NveOverflow::Auto => Overflow::Scroll,
+        let map = |o: NvOverflow| match o {
+            NvOverflow::Visible => Overflow::Visible,
+            NvOverflow::Hidden => Overflow::Hidden,
+            NvOverflow::Scroll | NvOverflow::Auto => Overflow::Scroll,
         };
         Point {
             x: map(ox),
@@ -244,18 +244,18 @@ impl CoreStyle for StyleView<'_> {
             return Position::Fixed;
         }
         match self.effective.position {
-            NvePosition::Static => Position::Static,
-            NvePosition::Relative => Position::Relative,
-            NvePosition::Absolute => Position::Absolute,
-            NvePosition::Sticky => Position::Sticky,
-            NvePosition::Fixed => Position::Fixed,
+            NvPosition::Static => Position::Static,
+            NvPosition::Relative => Position::Relative,
+            NvPosition::Absolute => Position::Absolute,
+            NvPosition::Sticky => Position::Sticky,
+            NvPosition::Fixed => Position::Fixed,
         }
     }
 
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
         let is_open_ov = self.is_hoisted_open_overlay();
-        let is_contents = !self.is_root() && self.effective_display() == NveDisplay::Contents;
+        let is_contents = !self.is_root() && self.effective_display() == NvDisplay::Contents;
         let has_tf = !self.is_hidden()
             && !is_contents
             && match self.responsive() {
@@ -272,7 +272,7 @@ impl CoreStyle for StyleView<'_> {
     fn inset(&self) -> Rect<LengthPercentageAuto> {
         let l = self.layout();
         if !self.is_hoisted_open_overlay()
-            && matches!(self.effective.position, NvePosition::Static | NvePosition::Sticky)
+            && matches!(self.effective.position, NvPosition::Static | NvPosition::Sticky)
         {
             return Rect::auto();
         }
@@ -371,19 +371,19 @@ impl FlexboxContainerStyle for StyleView<'_> {
     #[inline]
     fn flex_direction(&self) -> FlexDirection {
         match self.layout().flex_direction() {
-            NveFlexDirection::Column => FlexDirection::Column,
-            NveFlexDirection::Row => FlexDirection::Row,
-            NveFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
-            NveFlexDirection::RowReverse => FlexDirection::RowReverse,
+            NvFlexDirection::Column => FlexDirection::Column,
+            NvFlexDirection::Row => FlexDirection::Row,
+            NvFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+            NvFlexDirection::RowReverse => FlexDirection::RowReverse,
         }
     }
 
     #[inline]
     fn flex_wrap(&self) -> FlexWrap {
         match self.layout().flex_wrap() {
-            NveFlexWrap::NoWrap => FlexWrap::NoWrap,
-            NveFlexWrap::Wrap => FlexWrap::Wrap,
-            NveFlexWrap::WrapReverse => FlexWrap::WrapReverse,
+            NvFlexWrap::NoWrap => FlexWrap::NoWrap,
+            NvFlexWrap::Wrap => FlexWrap::Wrap,
+            NvFlexWrap::WrapReverse => FlexWrap::WrapReverse,
         }
     }
 
@@ -399,36 +399,36 @@ impl FlexboxContainerStyle for StyleView<'_> {
     #[inline]
     fn align_content(&self) -> AlignContent {
         match self.layout().align_content() {
-            NveAlignContent::Stretch => AlignContent::STRETCH,
-            NveAlignContent::FlexStart => AlignContent::FLEX_START,
-            NveAlignContent::Center => AlignContent::CENTER,
-            NveAlignContent::FlexEnd => AlignContent::FLEX_END,
-            NveAlignContent::SpaceBetween => AlignContent::SPACE_BETWEEN,
-            NveAlignContent::SpaceAround => AlignContent::SPACE_AROUND,
-            NveAlignContent::SpaceEvenly => AlignContent::SPACE_EVENLY,
+            NvAlignContent::Stretch => AlignContent::STRETCH,
+            NvAlignContent::FlexStart => AlignContent::FLEX_START,
+            NvAlignContent::Center => AlignContent::CENTER,
+            NvAlignContent::FlexEnd => AlignContent::FLEX_END,
+            NvAlignContent::SpaceBetween => AlignContent::SPACE_BETWEEN,
+            NvAlignContent::SpaceAround => AlignContent::SPACE_AROUND,
+            NvAlignContent::SpaceEvenly => AlignContent::SPACE_EVENLY,
         }
     }
 
     #[inline]
     fn align_items(&self) -> AlignItems {
         match self.layout().align_items() {
-            NveAlignItems::Stretch => AlignItems::STRETCH,
-            NveAlignItems::FlexStart => AlignItems::FLEX_START,
-            NveAlignItems::Center => AlignItems::CENTER,
-            NveAlignItems::FlexEnd => AlignItems::FLEX_END,
-            NveAlignItems::Baseline => AlignItems::BASELINE,
+            NvAlignItems::Stretch => AlignItems::STRETCH,
+            NvAlignItems::FlexStart => AlignItems::FLEX_START,
+            NvAlignItems::Center => AlignItems::CENTER,
+            NvAlignItems::FlexEnd => AlignItems::FLEX_END,
+            NvAlignItems::Baseline => AlignItems::BASELINE,
         }
     }
 
     #[inline]
     fn justify_content(&self) -> AlignContent {
         match self.layout().justify_content() {
-            NveJustifyContent::FlexStart => AlignContent::FLEX_START,
-            NveJustifyContent::Center => AlignContent::CENTER,
-            NveJustifyContent::FlexEnd => AlignContent::FLEX_END,
-            NveJustifyContent::SpaceBetween => AlignContent::SPACE_BETWEEN,
-            NveJustifyContent::SpaceAround => AlignContent::SPACE_AROUND,
-            NveJustifyContent::SpaceEvenly => AlignContent::SPACE_EVENLY,
+            NvJustifyContent::FlexStart => AlignContent::FLEX_START,
+            NvJustifyContent::Center => AlignContent::CENTER,
+            NvJustifyContent::FlexEnd => AlignContent::FLEX_END,
+            NvJustifyContent::SpaceBetween => AlignContent::SPACE_BETWEEN,
+            NvJustifyContent::SpaceAround => AlignContent::SPACE_AROUND,
+            NvJustifyContent::SpaceEvenly => AlignContent::SPACE_EVENLY,
         }
     }
 }
@@ -452,12 +452,12 @@ impl FlexboxItemStyle for StyleView<'_> {
     #[inline]
     fn align_self(&self) -> Option<AlignSelf> {
         match self.layout().align_self() {
-            NveAlignSelf::Auto => None,
-            NveAlignSelf::Stretch => Some(AlignSelf::STRETCH),
-            NveAlignSelf::FlexStart => Some(AlignSelf::FLEX_START),
-            NveAlignSelf::Center => Some(AlignSelf::CENTER),
-            NveAlignSelf::FlexEnd => Some(AlignSelf::FLEX_END),
-            NveAlignSelf::Baseline => Some(AlignSelf::BASELINE),
+            NvAlignSelf::Auto => None,
+            NvAlignSelf::Stretch => Some(AlignSelf::STRETCH),
+            NvAlignSelf::FlexStart => Some(AlignSelf::FLEX_START),
+            NvAlignSelf::Center => Some(AlignSelf::CENTER),
+            NvAlignSelf::FlexEnd => Some(AlignSelf::FLEX_END),
+            NvAlignSelf::Baseline => Some(AlignSelf::BASELINE),
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Hyper HTTP/1.1 + HTTP/2 server adapter and `tower_service::Service` wrapper for `nve-server`.
+//! Hyper HTTP/1.1 + HTTP/2 server adapter and `tower_service::Service` wrapper for `nativeview-server`.
 
 use core::convert::Infallible;
 use core::future::Future;
@@ -15,8 +15,8 @@ use hyper::body::Body;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use hyper_util::server::graceful::GracefulShutdown;
-use nve_rpc::{CborCodec, CodecFormat, RpcStatus};
-use nve_server::{protocol_error_response, AuthResolver, Server};
+use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
+use nativeview_server::{protocol_error_response, AuthResolver, Server};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
@@ -57,18 +57,18 @@ impl Default for ServeConfig {
     }
 }
 
-/// `Clone + Send + Sync + 'static` adapter wrapping [`nve_server::Server`] for both
+/// `Clone + Send + Sync + 'static` adapter wrapping [`nativeview_server::Server`] for both
 /// `hyper::service::Service` and `tower_service::Service` (mountable in Axum via
 /// `Router::route_service` or `Router::nest_service`).
 ///
 /// Runs route, method, CSRF, `Content-Type`, and auth preflight BEFORE reading any body frames.
-pub struct NveHyperService<S, U, A, C = CborCodec> {
+pub struct NvHyperService<S, U, A, C = CborCodec> {
     server: Server<S, U, A, C>,
     nested_rpc: bool,
     body_read_timeout: Duration,
 }
 
-impl<S, U, A, C> Clone for NveHyperService<S, U, A, C> {
+impl<S, U, A, C> Clone for NvHyperService<S, U, A, C> {
     #[inline]
     fn clone(&self) -> Self {
         Self {
@@ -79,9 +79,9 @@ impl<S, U, A, C> Clone for NveHyperService<S, U, A, C> {
     }
 }
 
-impl<S, U, A, C> NveHyperService<S, U, A, C> {
+impl<S, U, A, C> NvHyperService<S, U, A, C> {
     /// Creates a top-level service matching both `<rpc_prefix>/<Procedure::NAME>` and any
-    /// server-configured [`nve_server::FormRoute`]s.
+    /// server-configured [`nativeview_server::FormRoute`]s.
     #[inline]
     pub fn new(server: Server<S, U, A, C>) -> Self {
         Self {
@@ -116,10 +116,10 @@ impl<S, U, A, C> NveHyperService<S, U, A, C> {
 }
 
 /// Maps a [`BodyReadError`] into a Connect-compatible JSON protocol error HTTP response (`413` /
-/// `408` / `400`) and applies any validated [`nve_server::PreparedCors`] headers.
+/// `408` / `400`) and applies any validated [`nativeview_server::PreparedCors`] headers.
 pub fn body_read_error_response<S, U, A, C>(
     server: &Server<S, U, A, C>,
-    cors: nve_server::PreparedCors,
+    cors: nativeview_server::PreparedCors,
     err: BodyReadError,
 ) -> Response<Bytes>
 where
@@ -184,7 +184,7 @@ where
     Ok(resp.map(Full::new))
 }
 
-impl<S, U, A, C, B> hyper::service::Service<Request<B>> for NveHyperService<S, U, A, C>
+impl<S, U, A, C, B> hyper::service::Service<Request<B>> for NvHyperService<S, U, A, C>
 where
     S: Clone + Send + Sync + 'static,
     U: Clone + Send + Sync + 'static,
@@ -207,7 +207,7 @@ where
     }
 }
 
-impl<S, U, A, C, B> tower_service::Service<Request<B>> for NveHyperService<S, U, A, C>
+impl<S, U, A, C, B> tower_service::Service<Request<B>> for NvHyperService<S, U, A, C>
 where
     S: Clone + Send + Sync + 'static,
     U: Clone + Send + Sync + 'static,
@@ -352,7 +352,7 @@ where
     serve_service_with_config(listener, service, ServeConfig::default(), shutdown).await
 }
 
-/// Convenience wrapper serving [`NveHyperService`] directly on `listener` until `shutdown`.
+/// Convenience wrapper serving [`NvHyperService`] directly on `listener` until `shutdown`.
 pub async fn serve_rpc_with_shutdown<S, U, A, C, F>(
     listener: TcpListener,
     server: Server<S, U, A, C>,
@@ -365,5 +365,5 @@ where
     C: CodecFormat,
     F: Future<Output = ()>,
 {
-    serve_service_with_shutdown(listener, NveHyperService::new(server), shutdown).await
+    serve_service_with_shutdown(listener, NvHyperService::new(server), shutdown).await
 }

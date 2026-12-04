@@ -1,11 +1,11 @@
 //! Native Skia GPU/CPU gradient shaders (`gradient::shaders::linear_gradient` / `radial_gradient`)
 //!, reusing caller scratch buffers for zero per-frame allocations.
 
-use nve_abi::ColorRgba;
-use nve_tables::paint::{
+use nativeview_abi::ColorRgba;
+use nativeview_tables::paint::{
     normalize_stops_in_place, stops_are_normalized, BackgroundFill, GradientStop,
 };
-use nve_engine::LayoutRect;
+use nativeview_engine::LayoutRect;
 use skia_safe::gradient::{
     self, interpolation::InPremul, Colors as GradientColors, Gradient, Interpolation,
 };

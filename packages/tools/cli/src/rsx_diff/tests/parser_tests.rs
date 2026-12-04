@@ -112,7 +112,7 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
         .map(|c| c.target.test_id.as_deref())
         .collect();
     assert_eq!(owners, vec![Some("root"), Some("root")]);
-    // Every native tag of `nve_dioxus::dioxus_elements` is patchable.
+    // Every native tag of `nativeview_dioxus::dioxus_elements` is patchable.
     for tag in [
         "view",
         "div",
@@ -138,15 +138,15 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
     );
     assert!(
         !crate::rsx_diff::attrs::is_native_tag("a"),
-        "`a` is a standalone `nve-linking` component (`Link`), not a built-in native tag"
+        "`a` is a standalone `nativeview-linking` component (`Link`), not a built-in native tag"
     );
     assert!(
         !crate::rsx_diff::attrs::is_native_tag("textinput"),
-        "`textinput` is a standalone `nve-text-input` component (`TextInput`), not a built-in native tag"
+        "`textinput` is a standalone `nativeview-text-input` component (`TextInput`), not a built-in native tag"
     );
     assert!(
         !crate::rsx_diff::attrs::is_native_tag("input"),
-        "`input` is a standalone `nve-text-input` component (`TextInput`), not a built-in native tag"
+        "`input` is a standalone `nativeview-text-input` component (`TextInput`), not a built-in native tag"
     );
 }
 

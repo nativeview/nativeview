@@ -9,18 +9,18 @@
 
 use core::fmt::{self, Write as _};
 
-use nve_abi::table::effect;
-use nve_abi::{ColorRgba, NodeId};
-use nve_engine::LayoutRect;
-use nve_layout::StoreLayoutEngine;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::table::effect;
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_engine::LayoutRect;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_store::{ChangeSet, NodeStore};
 
-pub use nve_layout::{
+pub use nativeview_layout::{
     InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, LayoutWarningFlags, NodeHeat,
     ResolvedBoxEdges, StackingReasonFlags, ZOrder, DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
 
-use nve_backend_skia::{CosmicTextEngine, SceneDirtyKind, SkiaBackend};
+use nativeview_backend_skia::{CosmicTextEngine, SceneDirtyKind, SkiaBackend};
 
 use crate::build;
 
@@ -434,7 +434,7 @@ impl SkiaInspector {
         &mut self,
         backend: &SkiaBackend<L>,
         store: &NodeStore,
-        changes: &nve_store::ChangeSet,
+        changes: &nativeview_store::ChangeSet,
     ) {
         if let Some(insp) = self.0.as_deref_mut() {
             insp.record_commit_head(store, changes);

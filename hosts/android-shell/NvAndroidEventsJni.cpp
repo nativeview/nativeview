@@ -1,0 +1,831 @@
+// `NV0V` v2 `EventRing` (written by `io.github.nativeview.host.EventRingWriter`) -> aligned `NvEventBatch` ->
+// `NvRuntimeApi::dispatch_events`, outbound `drain_emitted_events` -> `NV0V` v2, binary
+// `NvBinValue` map props -> `set_props`, plus the host text measurer, wake, intrinsic-size
+// invalidation, and `NV_IFACE_HOST = 5` callback bridges into Java.
+#include "NvAndroidSurface.hpp"
+
+#include <nv/host/bin_codec.hpp>
+#include <nv/host/jni.hpp>
+#include <nv/host/utf16.hpp>
+#include <nv/host/value_tree.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <span>
+
+using nv::android::AndroidSurface;
+using nv::android::clear_exception;
+using nv::android::direct_buffer_span;
+using nv::android::owned_surface;
+using nv::android::release_scene;
+using nv::android::status_of;
+using nv::android::surface_of;
+using nv::android::write_out;
+
+namespace nv::android {
+
+void JavaMeasurer::release(JNIEnv* env) noexcept {
+  if (target != nullptr && env != nullptr) env->DeleteGlobalRef(target);
+  target = nullptr;
+  measure_paragraph_method = nullptr;
+  hit_test_paragraph_method = nullptr;
+}
+
+void JavaHostBridge::release(JNIEnv* env) noexcept {
+  if (env != nullptr) {
+    if (target != nullptr) env->DeleteGlobalRef(target);
+    if (byte_array_cls != nullptr) env->DeleteGlobalRef(byte_array_cls);
+  }
+  target = nullptr;
+  invoke_method = nullptr;
+  publish_method = nullptr;
+  byte_array_cls = nullptr;
+}
+
+}  // namespace nv::android
+
+namespace {
+
+/// Validates an `NV0V` v2 wire frame (14-byte header + `count * 64 B NvEvent` + `bytes_len` byte
+/// arena), copies the records into the 64-byte-aligned reusable scratch `out` (patching
+/// `surface == 0` to `default_surface_id`), and borrows the arena slice into `*out_arena`.
+bool decode_nv0v(const uint8_t* data, size_t len, uint32_t default_surface_id,
+                 std::vector<NvEvent, nv::host::AlignedAllocator<NvEvent, NV_EVENT_ALIGN>>& out,
+                 std::span<const uint8_t>* out_arena) {
+  if (len < nv::host::kEventWireHeaderSize) return false;
+  if (nv_load_u32_le(data + 0u) != nv::host::kEventWireMagic) return false;
+  if (nv_load_u16_le(data + 4u) != nv::host::kEventWireVersion) return false;
+  const uint32_t count = nv_load_u32_le(data + 6u);
+  const uint32_t blen = nv_load_u32_le(data + 10u);
+  const uint64_t ev_bytes = uint64_t{count} * NV_EVENT_SIZE;
+  const uint64_t expected = nv::host::kEventWireHeaderSize + ev_bytes + uint64_t{blen};
+  if (expected != len) return false;
+  const std::span<const uint8_t> arena{
+      data + nv::host::kEventWireHeaderSize + static_cast<size_t>(ev_bytes), blen};
+  out.resize(count);
+  for (uint32_t i = 0u; i < count; ++i) {
+    std::memcpy(&out[i], data + nv::host::kEventWireHeaderSize + size_t{i} * NV_EVENT_SIZE, NV_EVENT_SIZE);
+    if (!nv::host::validate_event_record(out[i], arena)) {
+      out.clear();
+      return false;
+    }
+    out[i].surface = nv::host::canonical_event_handle(out[i].surface);
+    out[i].node = nv::host::canonical_event_handle(out[i].node);
+    if (out[i].surface == 0u) out[i].surface = nv::host::canonical_event_handle(default_surface_id);
+  }
+  *out_arena = arena;
+  return true;
+}
+
+/// Calls `callback(env)` on the current thread inside a bounded local reference frame (defense in
+/// depth for daemon threads that never return to Java). Any Java exception is logged and cleared.
+template <class Fn>
+void with_env(JavaVM* jvm, Fn&& callback) {
+  JNIEnv* env = nv::host::jni::thread_env(jvm);
+  if (env == nullptr) return;
+  if (env->PushLocalFrame(16) != JNI_OK) {
+    clear_exception(env);
+    return;
+  }
+  callback(env);
+  if (env->ExceptionCheck()) {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+  }
+  env->PopLocalFrame(nullptr);
+}
+
+/// Copies a Java `byte[]` into a small stack buffer (or heap vector above 512 B) and passes its
+/// span to `fn`, avoiding off-heap `DirectByteBuffer` allocations on cross-thread host ingress.
+template <class Fn>
+jint with_byte_array_span(JNIEnv* env, jbyteArray arr, Fn&& fn) {
+  if (arr == nullptr) return static_cast<jint>(fn(std::span<const uint8_t>{}));
+  const jsize len = env->GetArrayLength(arr);
+  if (len <= 0) return static_cast<jint>(fn(std::span<const uint8_t>{}));
+  constexpr jsize kStackCap = 512;
+  if (len <= kStackCap) {
+    uint8_t stack[kStackCap];
+    env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(stack));
+    if (clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<jint>(fn(std::span<const uint8_t>(stack, static_cast<size_t>(len))));
+  }
+  std::vector<uint8_t> heap(static_cast<size_t>(len));
+  env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(heap.data()));
+  if (clear_exception(env)) return NV_RUNTIME_INVALID_ARG;
+  return static_cast<jint>(fn(std::span<const uint8_t>(heap.data(), heap.size())));
+}
+
+void on_wake(void* ctx) {
+  auto* s = static_cast<AndroidSurface*>(ctx);
+  if (s->jvm == nullptr || s->wake.target == nullptr) return;
+  with_env(s->jvm, [&](JNIEnv* env) { env->CallVoidMethod(s->wake.target, s->wake.method); });
+}
+
+void on_intrinsic_size_invalidated(void* ctx) {
+  auto* s = static_cast<AndroidSurface*>(ctx);
+  if (s->jvm == nullptr || s->intrinsic_size_invalidated.target == nullptr) return;
+  with_env(s->jvm, [&](JNIEnv* env) {
+    env->CallVoidMethod(s->intrinsic_size_invalidated.target, s->intrinsic_size_invalidated.method);
+  });
+}
+
+int32_t on_host_invoke(void* host_ctx, uint32_t service_id, uint32_t method_id, uint64_t request_id,
+                       NvBufferSlice request, uint8_t* out_buf, size_t out_cap, size_t* out_len) {
+  if (out_len != nullptr) *out_len = 0u;
+  auto* s = static_cast<AndroidSurface*>(host_ctx);
+  if (s == nullptr || s->jvm == nullptr || s->host_bridge.target == nullptr) return NV_HOST_UNSUPPORTED;
+  if ((request.len > 0u && request.ptr == nullptr) ||
+      request.len > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+    return NV_HOST_INVALID_ARG;
+  }
+  int32_t rc = NV_HOST_INTERNAL_ERROR;
+  with_env(s->jvm, [&](JNIEnv* env) {
+    jbyteArray jreq = env->NewByteArray(static_cast<jsize>(request.len));
+    if (jreq == nullptr || env->ExceptionCheck()) return;
+    if (request.len > 0u) {
+      env->SetByteArrayRegion(jreq, 0, static_cast<jsize>(request.len),
+                              reinterpret_cast<const jbyte*>(request.ptr));
+      if (env->ExceptionCheck()) {
+        env->DeleteLocalRef(jreq);
+        return;
+      }
+    }
+    jobjectArray out_holder = env->NewObjectArray(1, s->host_bridge.byte_array_cls, nullptr);
+    if (out_holder == nullptr || env->ExceptionCheck()) {
+      env->DeleteLocalRef(jreq);
+      return;
+    }
+    const jint jrc = env->CallIntMethod(s->host_bridge.target, s->host_bridge.invoke_method,
+                                        static_cast<jint>(service_id), static_cast<jint>(method_id),
+                                        static_cast<jlong>(request_id), jreq, out_holder);
+    env->DeleteLocalRef(jreq);
+    if (env->ExceptionCheck()) {
+      env->DeleteLocalRef(out_holder);
+      rc = NV_HOST_INTERNAL_ERROR;
+      return;
+    }
+    if (jrc != NV_HOST_OK) {
+      env->DeleteLocalRef(out_holder);
+      rc = static_cast<int32_t>(jrc);
+      return;
+    }
+    auto reply = static_cast<jbyteArray>(env->GetObjectArrayElement(out_holder, 0));
+    env->DeleteLocalRef(out_holder);
+    if (env->ExceptionCheck()) {
+      rc = NV_HOST_INTERNAL_ERROR;
+      return;
+    }
+    if (reply == nullptr) {
+      rc = NV_HOST_OK;
+      return;
+    }
+    const jsize rlen = env->GetArrayLength(reply);
+    const size_t reply_len = rlen > 0 ? static_cast<size_t>(rlen) : 0u;
+    if (out_len != nullptr) *out_len = reply_len;
+    if (reply_len > out_cap) {
+      env->DeleteLocalRef(reply);
+      rc = NV_HOST_BUFFER_TOO_SMALL;
+      return;
+    }
+    if (reply_len > 0u) {
+      if (out_buf == nullptr) {
+        env->DeleteLocalRef(reply);
+        rc = NV_HOST_INVALID_ARG;
+        return;
+      }
+      env->GetByteArrayRegion(reply, 0, rlen, reinterpret_cast<jbyte*>(out_buf));
+    }
+    env->DeleteLocalRef(reply);
+    rc = env->ExceptionCheck() ? NV_HOST_INTERNAL_ERROR : NV_HOST_OK;
+  });
+  return rc;
+}
+
+int32_t on_host_channel_publish(void* host_ctx, uint32_t channel_id, uint32_t flags, NvBufferSlice payload) {
+  auto* s = static_cast<AndroidSurface*>(host_ctx);
+  if (s == nullptr || s->jvm == nullptr || s->host_bridge.target == nullptr) return NV_HOST_UNSUPPORTED;
+  if ((payload.len > 0u && payload.ptr == nullptr) ||
+      payload.len > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+    return NV_HOST_INVALID_ARG;
+  }
+  int32_t rc = NV_HOST_INTERNAL_ERROR;
+  with_env(s->jvm, [&](JNIEnv* env) {
+    jbyteArray jpay = env->NewByteArray(static_cast<jsize>(payload.len));
+    if (jpay == nullptr || env->ExceptionCheck()) return;
+    if (payload.len > 0u) {
+      env->SetByteArrayRegion(jpay, 0, static_cast<jsize>(payload.len),
+                              reinterpret_cast<const jbyte*>(payload.ptr));
+      if (env->ExceptionCheck()) {
+        env->DeleteLocalRef(jpay);
+        return;
+      }
+    }
+    const jint jrc = env->CallIntMethod(s->host_bridge.target, s->host_bridge.publish_method,
+                                        static_cast<jint>(channel_id), static_cast<jint>(flags), jpay);
+    env->DeleteLocalRef(jpay);
+    if (!env->ExceptionCheck()) rc = static_cast<int32_t>(jrc);
+  });
+  return rc;
+}
+
+/// Marshaled UTF-16 text + per-run parallel JNI arrays for `NativeRuntime.TextMeasurer`.
+struct MarshaledParagraph {
+  jstring text = nullptr;
+  jintArray starts = nullptr;
+  jintArray ends = nullptr;
+  jintArray node_ids = nullptr;
+  jintArray flags = nullptr;
+  jfloatArray font_sizes = nullptr;
+  jintArray font_weights = nullptr;
+  jintArray font_styles = nullptr;
+  jobjectArray font_families = nullptr;
+  jfloatArray letter_spacings = nullptr;
+  jfloatArray line_heights = nullptr;
+  jintArray line_height_units = nullptr;
+};
+
+bool marshal_paragraph(JNIEnv* env, const NvTextParagraphView& para, bool include_hit_fields, MarshaledParagraph& out) {
+  std::u16string u16;
+  const uint32_t run_count = (para.runs != nullptr) ? para.run_count : 0u;
+  if (run_count > static_cast<uint32_t>(std::numeric_limits<jsize>::max())) return false;
+  std::vector<jint> starts, ends, node_ids, flags, font_weights, font_styles, line_height_units;
+  std::vector<jfloat> font_sizes, letter_spacings, line_heights;
+  starts.reserve(run_count);
+  ends.reserve(run_count);
+  font_sizes.reserve(run_count);
+  font_weights.reserve(run_count);
+  font_styles.reserve(run_count);
+  letter_spacings.reserve(run_count);
+  line_heights.reserve(run_count);
+  line_height_units.reserve(run_count);
+  if (include_hit_fields) {
+    node_ids.reserve(run_count);
+    flags.reserve(run_count);
+  }
+  jclass string_cls = env->FindClass("java/lang/String");
+  if (string_cls == nullptr || env->ExceptionCheck()) return false;
+  jstring empty_str = env->NewString(nullptr, 0);
+  if (empty_str == nullptr || env->ExceptionCheck()) return false;
+  out.font_families = env->NewObjectArray(static_cast<jsize>(run_count), string_cls, empty_str);
+  env->DeleteLocalRef(string_cls);
+  if (out.font_families == nullptr || env->ExceptionCheck()) {
+    env->DeleteLocalRef(empty_str);
+    return false;
+  }
+  if (run_count > 0u) {
+    for (uint32_t i = 0u; i < run_count; ++i) {
+      const NvTextRun& run = para.runs[i];
+      const std::u16string piece = nv::host::utf8_to_utf16_lossy(nv::host::run_text_view(para, run));
+      const jint s = static_cast<jint>(u16.size());
+      u16.append(piece);
+      const jint e = static_cast<jint>(u16.size());
+      starts.push_back(s);
+      ends.push_back(e);
+      font_sizes.push_back(run.font_size);
+      font_weights.push_back(static_cast<jint>(run.font_weight));
+      font_styles.push_back(static_cast<jint>(run.font_style));
+      letter_spacings.push_back(run.letter_spacing);
+      line_heights.push_back(run.line_height);
+      line_height_units.push_back(static_cast<jint>(run.line_height_unit));
+      if (include_hit_fields) {
+        node_ids.push_back(static_cast<jint>(run.node_id));
+        flags.push_back(static_cast<jint>(run.run_flags));
+      }
+      const std::string_view fam = nv::host::run_font_family_view(para, run);
+      if (!fam.empty()) {
+        const std::u16string fam16 = nv::host::utf8_to_utf16_lossy(fam);
+        if (fam16.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+          env->DeleteLocalRef(empty_str);
+          return false;
+        }
+        jstring jfam = env->NewString(reinterpret_cast<const jchar*>(fam16.data()), static_cast<jsize>(fam16.size()));
+        if (jfam == nullptr || env->ExceptionCheck()) {
+          env->DeleteLocalRef(empty_str);
+          return false;
+        }
+        env->SetObjectArrayElement(out.font_families, static_cast<jsize>(i), jfam);
+        env->DeleteLocalRef(jfam);
+        if (env->ExceptionCheck()) {
+          env->DeleteLocalRef(empty_str);
+          return false;
+        }
+      }
+    }
+  } else {
+    u16 = nv::host::utf8_to_utf16_lossy(nv::host::str_view(para.text));
+  }
+  env->DeleteLocalRef(empty_str);
+  if (u16.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return false;
+  out.text = env->NewString(reinterpret_cast<const jchar*>(u16.data()), static_cast<jsize>(u16.size()));
+  const auto make_ints = [&](const std::vector<jint>& v) -> jintArray {
+    jintArray a = env->NewIntArray(static_cast<jsize>(v.size()));
+    if (a != nullptr && !v.empty()) env->SetIntArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
+    return a;
+  };
+  const auto make_floats = [&](const std::vector<jfloat>& v) -> jfloatArray {
+    jfloatArray a = env->NewFloatArray(static_cast<jsize>(v.size()));
+    if (a != nullptr && !v.empty()) env->SetFloatArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
+    return a;
+  };
+  out.starts = make_ints(starts);
+  out.ends = make_ints(ends);
+  out.font_sizes = make_floats(font_sizes);
+  out.font_weights = make_ints(font_weights);
+  out.font_styles = make_ints(font_styles);
+  out.letter_spacings = make_floats(letter_spacings);
+  out.line_heights = make_floats(line_heights);
+  out.line_height_units = make_ints(line_height_units);
+  if (include_hit_fields) {
+    out.node_ids = make_ints(node_ids);
+    out.flags = make_ints(flags);
+  }
+  return out.text != nullptr && out.starts != nullptr && out.ends != nullptr && out.font_sizes != nullptr &&
+         out.font_weights != nullptr && out.font_styles != nullptr && out.font_families != nullptr &&
+         out.letter_spacings != nullptr && out.line_heights != nullptr && out.line_height_units != nullptr &&
+         (!include_hit_fields || (out.node_ids != nullptr && out.flags != nullptr)) && !env->ExceptionCheck();
+}
+
+/// `NvRuntimeMeasureParagraphFn` over `NativeRuntime.TextMeasurer#measureParagraph`: preserves
+/// every run's typography (size, weight, style, family, letter spacing, line height) and paragraph
+/// alignment/direction across JNI.
+void on_measure(void* ctx, const NvTextParagraphView* para, float max_width, float* out_w, float* out_h) {
+  if (para == nullptr) return;
+  auto* s = static_cast<AndroidSurface*>(ctx);
+  if (s->jvm == nullptr || s->measurer.target == nullptr || s->measurer.measure_paragraph_method == nullptr ||
+      s->measure_out == nullptr) {
+    return;
+  }
+  with_env(s->jvm, [&](JNIEnv* env) {
+    if (env->PushLocalFrame(32) != JNI_OK) {
+      nv::android::clear_exception(env);
+      return;
+    }
+    MarshaledParagraph mp{};
+    if (marshal_paragraph(env, *para, false, mp)) {
+      const float nan_out[2] = {NAN, NAN};
+      env->SetFloatArrayRegion(s->measure_out, 0, 2, nan_out);  // a measurer that writes nothing -> 0 x 0
+      if (!env->ExceptionCheck()) {
+        env->CallVoidMethod(s->measurer.target, s->measurer.measure_paragraph_method, mp.text, mp.starts, mp.ends,
+                            mp.font_sizes, mp.font_weights, mp.font_styles, mp.font_families, mp.letter_spacings,
+                            mp.line_heights, mp.line_height_units, static_cast<jint>(para->text_align),
+                            static_cast<jint>(para->base_direction), static_cast<jint>(para->max_lines),
+                            static_cast<jint>(para->white_space), static_cast<jint>(para->word_break),
+                            static_cast<jint>(para->overflow_wrap), max_width, s->measure_out);
+        if (!env->ExceptionCheck()) {
+          float wh[2] = {NAN, NAN};
+          env->GetFloatArrayRegion(s->measure_out, 0, 2, wh);
+          if (!env->ExceptionCheck()) {
+            *out_w = wh[0];
+            *out_h = wh[1];
+          }
+        }
+      }
+    }
+    // Never call `PopLocalFrame` with a pending JNI exception (`-Xcheck:jni` treats that as fatal).
+    nv::android::clear_exception(env);
+    env->PopLocalFrame(nullptr);
+  });
+}
+
+/// `NvRuntimeHitTestParagraphFn` over `NativeRuntime.TextMeasurer#hitTestParagraph`.
+uint32_t on_hit_test(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y) {
+  if (para == nullptr || para->runs == nullptr || para->run_count == 0u) return 0u;
+  auto* s = static_cast<AndroidSurface*>(ctx);
+  if (s->jvm == nullptr || s->measurer.target == nullptr || s->measurer.hit_test_paragraph_method == nullptr) {
+    return 0u;
+  }
+  uint32_t hit = 0u;
+  with_env(s->jvm, [&](JNIEnv* env) {
+    if (env->PushLocalFrame(32) != JNI_OK) {
+      nv::android::clear_exception(env);
+      return;
+    }
+    MarshaledParagraph mp{};
+    if (marshal_paragraph(env, *para, true, mp)) {
+      const jint res = env->CallIntMethod(
+          s->measurer.target, s->measurer.hit_test_paragraph_method, mp.text, mp.starts, mp.ends, mp.node_ids,
+          mp.flags, mp.font_sizes, mp.font_weights, mp.font_styles, mp.font_families, mp.letter_spacings,
+          mp.line_heights, mp.line_height_units, static_cast<jint>(para->text_align),
+          static_cast<jint>(para->base_direction), static_cast<jint>(para->max_lines),
+          static_cast<jint>(para->white_space), static_cast<jint>(para->word_break),
+          static_cast<jint>(para->overflow_wrap), box_width, x, y);
+      if (!env->ExceptionCheck()) hit = static_cast<uint32_t>(res);
+    }
+    nv::android::clear_exception(env);
+    env->PopLocalFrame(nullptr);
+  });
+  return hit;
+}
+
+/// Resolves `target`'s `name` + `sig` method and creates a `GlobalRef` into `out` without
+/// modifying any existing slot; `false` on failure (with pending JNI exceptions cleared).
+bool prepare_callback(JNIEnv* env, nv::android::JavaCallback& out, jobject target, const char* name,
+                      const char* sig) {
+  out = {};
+  if (target == nullptr) return true;
+  jclass cls = env->GetObjectClass(target);
+  if (cls == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (cls != nullptr) env->DeleteLocalRef(cls);
+    return false;
+  }
+  jmethodID mid = env->GetMethodID(cls, name, sig);
+  env->DeleteLocalRef(cls);
+  if (mid == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    return false;
+  }
+  jobject ref = env->NewGlobalRef(target);
+  if (ref == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (ref != nullptr) env->DeleteGlobalRef(ref);
+    return false;
+  }
+  out.target = ref;
+  out.method = mid;
+  return true;
+}
+
+/// Replaces `slot` with `target`'s `name` + `sig` method; `false` (slot cleared) when it has none.
+bool bind_callback(JNIEnv* env, nv::android::JavaCallback& slot, jobject target, const char* name,
+                   const char* sig) {
+  slot.release(env);
+  return prepare_callback(env, slot, target, name, sig);
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_dispatchEvents(JNIEnv* env, jclass, jlong handle,
+                                                                     jobject ring, jint len, jintArray out_changed) {
+  AndroidSurface* s = owned_surface(handle);
+  write_out(env, out_changed, 0);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  const auto* data = ring != nullptr ? static_cast<const uint8_t*>(env->GetDirectBufferAddress(ring)) : nullptr;
+  std::span<const uint8_t> arena;
+  if (data == nullptr || len < static_cast<jint>(nv::host::kEventWireHeaderSize) ||
+      static_cast<jlong>(len) > env->GetDirectBufferCapacity(ring) ||
+      !decode_nv0v(data, static_cast<size_t>(len), s->surface_id, s->events, &arena)) {
+    s->last_error = "malformed NV0V v2 EventRing (direct buffer, exact length, valid framing & UTF-8 required)";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  release_scene(*s);
+  bool changed = false;
+  const NvEventBatch batch{
+      s->events.empty() ? nullptr : s->events.data(),
+      arena.empty() ? nullptr : arena.data(),
+      static_cast<uint32_t>(s->events.size()),
+      static_cast<uint32_t>(arena.size()),
+  };
+  const NvRuntimeStatus st = s->session.dispatch_events(batch, &changed);
+  write_out(env, out_changed, changed ? 1 : 0);
+  return status_of(*s, st);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasurer(JNIEnv* env, jclass, jlong handle,
+                                                                      jobject measurer) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  release_scene(*s);
+  if (measurer == nullptr) {
+    const NvRuntimeStatus st = s->session.clear_paragraph_measurer();
+    if (st == NV_RUNTIME_OK) s->measurer.release(env);
+    return status_of(*s, st);
+  }
+  // Prepare the new measurer & out array before touching the runtime so replacing an active
+  // measurer triggers only ONE relayout/wake (never clear + set) and leaves the old one intact on error.
+  jclass cls = env->GetObjectClass(measurer);
+  if (cls == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (cls != nullptr) env->DeleteLocalRef(cls);
+    s->last_error = "failed resolving TextMeasurer class";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  jmethodID measure_mid = env->GetMethodID(
+      cls, "measureParagraph", "(Ljava/lang/String;[I[I[F[I[I[Ljava/lang/String;[F[F[IIIIIIIF[F)V");
+  if (measure_mid == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    measure_mid = nullptr;
+  }
+  jmethodID hit_mid = env->GetMethodID(
+      cls, "hitTestParagraph", "(Ljava/lang/String;[I[I[I[I[F[I[I[Ljava/lang/String;[F[F[IIIIIIIFFF)I");
+  if (hit_mid == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    hit_mid = nullptr;
+  }
+  env->DeleteLocalRef(cls);
+  if (measure_mid == nullptr || hit_mid == nullptr) {
+    s->last_error = "TextMeasurer missing measureParagraph(...) or hitTestParagraph(...) method";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  jobject global = env->NewGlobalRef(measurer);
+  if (global == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (global != nullptr) env->DeleteGlobalRef(global);
+    s->last_error = "out of memory binding TextMeasurer";
+    return NV_RUNTIME_ERROR;
+  }
+  nv::android::JavaMeasurer next{global, measure_mid, hit_mid};
+  if (s->measure_out == nullptr) {
+    jfloatArray local = env->NewFloatArray(2);
+    if (local == nullptr || env->ExceptionCheck()) {
+      clear_exception(env);
+      if (local != nullptr) env->DeleteLocalRef(local);
+      next.release(env);
+      s->last_error = "out of memory allocating the measurer out array";
+      return NV_RUNTIME_ERROR;
+    }
+    auto global_out = static_cast<jfloatArray>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (global_out == nullptr || env->ExceptionCheck()) {
+      clear_exception(env);
+      if (global_out != nullptr) env->DeleteGlobalRef(global_out);
+      next.release(env);
+      s->last_error = "out of memory allocating the measurer out array";
+      return NV_RUNTIME_ERROR;
+    }
+    s->measure_out = global_out;
+  }
+  nv::android::JavaMeasurer prev = s->measurer;
+  s->measurer = next;
+  const NvRuntimeStatus st = s->session.set_paragraph_measurer(&on_measure, &on_hit_test, s);
+  if (st != NV_RUNTIME_OK) {
+    s->measurer = prev;
+    next.release(env);
+  } else {
+    prev.release(env);
+  }
+  return status_of(*s, st);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setWakeListener(JNIEnv* env, jclass, jlong handle,
+                                                                      jobject listener) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  // Clearing drains in-flight wakes, so the old global ref is never used after release.
+  NvRuntimeStatus st = s->session.clear_wake_callback();
+  if (st != NV_RUNTIME_OK) return status_of(*s, st);
+  if (!bind_callback(env, s->wake, listener, "run", "()V")) {
+    s->last_error = "wake listener has no run() method";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  if (listener == nullptr) return status_of(*s, NV_RUNTIME_OK);
+  st = s->session.set_wake_callback(&on_wake, s);
+  if (st != NV_RUNTIME_OK) s->wake.release(env);
+  return status_of(*s, st);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setProps(JNIEnv* env, jclass, jlong handle, jobject bin_map,
+                                                                jint len, jintArray out_changed) {
+  AndroidSurface* s = owned_surface(handle);
+  write_out(env, out_changed, 0);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  std::span<const uint8_t> bytes;
+  if (!direct_buffer_span(env, bin_map, len, &bytes)) {
+    s->last_error = "setProps needs a direct buffer holding `length` bytes";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  if (bytes.empty()) {
+    release_scene(*s);
+    bool changed = false;
+    const NvRuntimeStatus st = s->session.set_props(nullptr, 0u, &changed);
+    write_out(env, out_changed, changed ? 1 : 0);
+    return status_of(*s, st);
+  }
+  nv::host::BinReader reader(bytes);
+  s->props_tree.clear();
+  const NvValue root = s->props_tree.read_value(reader);
+  if (!reader.ok() || !reader.at_end() || root.tag != NV_VAL_MAP ||
+      root.data.map_val.len > std::numeric_limits<uint32_t>::max()) {
+    s->props_tree.clear();
+    s->last_error = "setProps expects a single valid NvBinValue Map in a direct buffer";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  release_scene(*s);
+  bool changed = false;
+  const NvRuntimeStatus st =
+      s->session.set_props(root.data.map_val.ptr, static_cast<uint32_t>(root.data.map_val.len), &changed);
+  s->props_tree.clear();
+  write_out(env, out_changed, changed ? 1 : 0);
+  return status_of(*s, st);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_io_github_nativeview_host_NativeRuntime_drainEmittedEvents(JNIEnv* env, jclass, jlong handle,
+                                                                                jintArray out_status) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) {
+    write_out(env, out_status, NV_RUNTIME_INVALID_ARG);
+    return nullptr;
+  }
+  release_scene(*s);
+  NvEventBatch batch{nullptr, nullptr, 0u, 0u};
+  const NvRuntimeStatus st = s->session.drain_emitted_events(&batch);
+  // Apps without `NV_IFACE_COMPONENT` (or detached/Frame-0/paired surfaces) return UNSUPPORTED:
+  // never clobber `last_error` or allocate an error string for a benign capability check.
+  if (st == NV_RUNTIME_UNSUPPORTED) {
+    write_out(env, out_status, static_cast<jint>(st));
+    return nullptr;
+  }
+  const jint code = status_of(*s, st);
+  write_out(env, out_status, code);
+  if (st != NV_RUNTIME_OK || batch.events == nullptr || batch.event_count == 0u) return nullptr;
+  if (batch.bytes_len > 0u && batch.bytes == nullptr) {
+    s->last_error = "drainEmittedEvents returned null arena for non-zero bytes_len";
+    write_out(env, out_status, NV_RUNTIME_ERROR);
+    return nullptr;
+  }
+  const uint64_t ev_bytes = uint64_t{batch.event_count} * NV_EVENT_SIZE;
+  const uint64_t total = nv::host::kEventWireHeaderSize + ev_bytes + uint64_t{batch.bytes_len};
+  if (total > static_cast<uint64_t>(std::numeric_limits<jsize>::max())) {
+    s->last_error = "drainEmittedEvents batch exceeds JNI array limit";
+    write_out(env, out_status, NV_RUNTIME_ERROR);
+    return nullptr;
+  }
+  uint8_t hdr[nv::host::kEventWireHeaderSize];
+  nv_store_u32_le(hdr + 0u, nv::host::kEventWireMagic);
+  nv_store_u16_le(hdr + 4u, nv::host::kEventWireVersion);
+  nv_store_u32_le(hdr + 6u, batch.event_count);
+  nv_store_u32_le(hdr + 10u, batch.bytes_len);
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(total));
+  if (out == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    s->last_error = "out of memory allocating emitted events byte array";
+    write_out(env, out_status, NV_RUNTIME_ERROR);
+    return nullptr;
+  }
+  env->SetByteArrayRegion(out, 0, static_cast<jsize>(nv::host::kEventWireHeaderSize),
+                          reinterpret_cast<const jbyte*>(hdr));
+  if (clear_exception(env)) {
+    s->last_error = "failed writing emitted events header";
+    write_out(env, out_status, NV_RUNTIME_ERROR);
+    return nullptr;
+  }
+  env->SetByteArrayRegion(out, static_cast<jsize>(nv::host::kEventWireHeaderSize), static_cast<jsize>(ev_bytes),
+                          reinterpret_cast<const jbyte*>(batch.events));
+  if (clear_exception(env)) {
+    s->last_error = "failed writing emitted events records";
+    write_out(env, out_status, NV_RUNTIME_ERROR);
+    return nullptr;
+  }
+  if (batch.bytes_len > 0u) {
+    env->SetByteArrayRegion(out, static_cast<jsize>(nv::host::kEventWireHeaderSize + ev_bytes),
+                            static_cast<jsize>(batch.bytes_len), reinterpret_cast<const jbyte*>(batch.bytes));
+    if (clear_exception(env)) {
+      s->last_error = "failed writing emitted events payload";
+      write_out(env, out_status, NV_RUNTIME_ERROR);
+      return nullptr;
+    }
+  }
+  return out;
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setIntrinsicSizeInvalidatedListener(JNIEnv* env, jclass,
+                                                                                           jlong handle,
+                                                                                           jobject listener) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  NvRuntimeStatus st = s->session.clear_intrinsic_size_invalidated_callback();
+  if (st != NV_RUNTIME_OK) return status_of(*s, st);
+  if (!bind_callback(env, s->intrinsic_size_invalidated, listener, "run", "()V")) {
+    s->last_error = "intrinsic size listener has no run() method";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  if (listener == nullptr) return status_of(*s, NV_RUNTIME_OK);
+  st = s->session.set_intrinsic_size_invalidated_callback(&on_intrinsic_size_invalidated, s);
+  if (st != NV_RUNTIME_OK) s->intrinsic_size_invalidated.release(env);
+  return status_of(*s, st);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setHostCallbackBridge(JNIEnv* env, jclass, jlong handle,
+                                                                             jobject bridge) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  NvRuntimeStatus st = s->session.clear_host_callbacks();
+  if (st != NV_RUNTIME_OK) return status_of(*s, st);
+  s->host_bridge.release(env);
+  if (bridge == nullptr) return status_of(*s, NV_RUNTIME_OK);
+  jclass cls = env->GetObjectClass(bridge);
+  if (cls == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (cls != nullptr) env->DeleteLocalRef(cls);
+    s->last_error = "failed resolving HostCallbackBridge class";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  jmethodID invoke_mid = env->GetMethodID(cls, "invoke", "(IIJ[B[[B)I");
+  if (invoke_mid == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    invoke_mid = nullptr;
+  }
+  jmethodID publish_mid = invoke_mid != nullptr ? env->GetMethodID(cls, "publishChannel", "(II[B)I") : nullptr;
+  if (publish_mid == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    publish_mid = nullptr;
+  }
+  env->DeleteLocalRef(cls);
+  if (invoke_mid == nullptr || publish_mid == nullptr) {
+    s->last_error = "HostCallbackBridge missing invoke(int,int,long,byte[],byte[][]) or publishChannel(int,int,byte[])";
+    return NV_RUNTIME_INVALID_ARG;
+  }
+  jclass local_byte_arr = env->FindClass("[B");
+  if (local_byte_arr == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (local_byte_arr != nullptr) env->DeleteLocalRef(local_byte_arr);
+    s->last_error = "out of memory resolving byte[] class for HostCallbackBridge";
+    return NV_RUNTIME_ERROR;
+  }
+  jobject global_cls = env->NewGlobalRef(local_byte_arr);
+  env->DeleteLocalRef(local_byte_arr);
+  if (global_cls == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (global_cls != nullptr) env->DeleteGlobalRef(global_cls);
+    s->last_error = "out of memory binding HostCallbackBridge class ref";
+    return NV_RUNTIME_ERROR;
+  }
+  jobject global_target = env->NewGlobalRef(bridge);
+  if (global_target == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    if (global_target != nullptr) env->DeleteGlobalRef(global_target);
+    env->DeleteGlobalRef(global_cls);
+    s->last_error = "out of memory binding HostCallbackBridge";
+    return NV_RUNTIME_ERROR;
+  }
+  s->host_bridge.target = global_target;
+  s->host_bridge.invoke_method = invoke_mid;
+  s->host_bridge.publish_method = publish_mid;
+  s->host_bridge.byte_array_cls = static_cast<jclass>(global_cls);
+  const NvHostCallbacks cbs{s, &on_host_invoke, &on_host_channel_publish};
+  st = s->session.set_host_callbacks(&cbs);
+  if (st != NV_RUNTIME_OK) s->host_bridge.release(env);
+  return status_of(*s, st);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_completeHostRequest__JJILjava_nio_ByteBuffer_2I(
+    JNIEnv* env, jclass, jlong handle, jlong request_id, jint host_status, jobject payload, jint len) {
+  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  std::span<const uint8_t> bytes;
+  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
+  return static_cast<jint>(
+      s->session.complete_host_request(static_cast<uint64_t>(request_id), static_cast<int32_t>(host_status), bytes));
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_completeHostRequest__JJI_3B(JNIEnv* env, jclass, jlong handle,
+                                                                                   jlong request_id, jint host_status,
+                                                                                   jbyteArray payload) {
+  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
+    return s->session.complete_host_request(static_cast<uint64_t>(request_id), static_cast<int32_t>(host_status),
+                                            bytes);
+  });
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_pushHostEvent__JIILjava_nio_ByteBuffer_2I(
+    JNIEnv* env, jclass, jlong handle, jint service_id, jint event_id, jobject payload, jint len) {
+  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  std::span<const uint8_t> bytes;
+  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
+  return static_cast<jint>(
+      s->session.push_host_event(static_cast<uint32_t>(service_id), static_cast<uint32_t>(event_id), bytes));
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_pushHostEvent__JII_3B(JNIEnv* env, jclass, jlong handle,
+                                                                           jint service_id, jint event_id,
+                                                                           jbyteArray payload) {
+  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
+    return s->session.push_host_event(static_cast<uint32_t>(service_id), static_cast<uint32_t>(event_id), bytes);
+  });
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_publishHostChannel__JIILjava_nio_ByteBuffer_2I(
+    JNIEnv* env, jclass, jlong handle, jint channel_id, jint flags, jobject payload, jint len) {
+  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  std::span<const uint8_t> bytes;
+  if (!direct_buffer_span(env, payload, len, &bytes)) return NV_RUNTIME_INVALID_ARG;
+  return static_cast<jint>(
+      s->session.publish_host_channel(static_cast<uint32_t>(channel_id), static_cast<uint32_t>(flags), bytes));
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_publishHostChannel__JII_3B(JNIEnv* env, jclass, jlong handle,
+                                                                                jint channel_id, jint flags,
+                                                                                jbyteArray payload) {
+  // Any thread: must not touch owner-thread fields (`scene`, `last_error`).
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  return with_byte_array_span(env, payload, [&](std::span<const uint8_t> bytes) {
+    return s->session.publish_host_channel(static_cast<uint32_t>(channel_id), static_cast<uint32_t>(flags), bytes);
+  });
+}
+
+}  // extern "C"

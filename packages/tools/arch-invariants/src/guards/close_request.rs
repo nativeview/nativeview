@@ -3,7 +3,7 @@
 //! (`ValidatedEvent::is_close_request_key_down` -> `LaidOutScene::close_request_events`), never
 //! through a component's own key handler.
 //!
-//! Close-key string literals in non-test `nve-ui` sources are allowed only in the widget-internal
+//! Close-key string literals in non-test `nativeview-ui` sources are allowed only in the widget-internal
 //! key policies below, where focus stays on a trigger that owns the key (WAI-ARIA combobox /
 //! listbox / tooltip patterns) and the handler consumes it, so no close request follows. Every
 //! other component closes through its overlay's `onclose`.
@@ -11,7 +11,7 @@
 //! Hosts (`hosts/**`, every shell language) forward `Escape` / Back as plain key events and send
 //! `close` only for a light dismiss ([`check_host_close_sends`]).
 //!
-//! An app wrapper (`impl NveApp | RuntimeApp | DesktopApp`) whose `dispatch_events` forwards to an
+//! An app wrapper (`impl NvApp | RuntimeApp | DesktopApp`) whose `dispatch_events` forwards to an
 //! inner app or surface must forward `take_close_request` too: the trait default (`false`) would
 //! silently drop every close request of the wrapped app.
 
@@ -57,7 +57,7 @@ pub fn scan_close_key_literals(rel: &str, raw: &str, ast: &syn::File, out: &mut 
 
         fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
             let value = lit.value();
-            if nve_abi::is_close_request_key(&value) {
+            if nativeview_abi::is_close_request_key(&value) {
                 let ln = lit.span().start().line;
                 self.out.push(Violation::new(
                     self.rel,
@@ -75,10 +75,10 @@ pub fn scan_close_key_literals(rel: &str, raw: &str, ast: &syn::File, out: &mut 
     visitor.visit_file(ast);
 }
 
-/// Close-key literals in non-test `nve-ui` sources outside [`WIDGET_KEY_POLICY_FILES`].
+/// Close-key literals in non-test `nativeview-ui` sources outside [`WIDGET_KEY_POLICY_FILES`].
 pub fn check_close_request_single_path(idx: &RepoIndex) -> Vec<Violation> {
     let files = idx.rs_files_under(AUDITED_DIR);
-    assert!(!files.is_empty(), "expected nve-ui sources under {AUDITED_DIR}");
+    assert!(!files.is_empty(), "expected nativeview-ui sources under {AUDITED_DIR}");
     let mut violations = Vec::new();
     for rel in files {
         if idx.is_test_tooling(&rel) || WIDGET_KEY_POLICY_FILES.contains(&rel.as_str()) {
@@ -92,7 +92,7 @@ pub fn check_close_request_single_path(idx: &RepoIndex) -> Vec<Violation> {
 }
 
 /// App traits whose implementors report close requests.
-pub const APP_TRAITS: [&str; 3] = ["NveApp", "RuntimeApp", "DesktopApp"];
+pub const APP_TRAITS: [&str; 3] = ["NvApp", "RuntimeApp", "DesktopApp"];
 
 /// Reports every app-trait impl in `ast` whose `dispatch_events` forwards to another
 /// `.dispatch_events(..)` call but that does not define `take_close_request`.
@@ -352,7 +352,7 @@ fn is_physical_code_value(line: &str, at: usize) -> bool {
 /// Reports, in host source `raw`, every close-request key spelled as a string literal
 /// (`"Escape"`, `'GoBack'`, `@"Escape"`) outside comments and physical-key `code` values: hosts
 /// use the generated constants (C++ `CLOSE_KEY_*`, Swift `CloseRequestKey`, Java / Dart / TS
-/// `CLOSE_KEY_*` / `closeKey*`), so the one list in `nve_abi::CLOSE_REQUEST_KEYS` stays the only
+/// `CLOSE_KEY_*` / `closeKey*`), so the one list in `nativeview_abi::CLOSE_REQUEST_KEYS` stays the only
 /// spelling ([INV:close-request-single-path]).
 pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     let test_ranges = rust_cfg_test_ranges(rel, raw);
@@ -360,7 +360,7 @@ pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violatio
         if line_in_ranges(i + 1, &test_ranges) || is_comment(line) {
             continue;
         }
-        for key in nve_abi::CLOSE_REQUEST_KEYS {
+        for key in nativeview_abi::CLOSE_REQUEST_KEYS {
             for quote in ['"', '\''] {
                 let lit = format!("{quote}{key}{quote}");
                 for (at, _) in line.match_indices(&lit) {
@@ -395,10 +395,10 @@ mod tests {
     #[test]
     fn flags_app_wrappers_that_drop_close_requests() {
         let src = r#"
-            impl NveApp for Dropping {
+            impl NvApp for Dropping {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.surface.dispatch_events(e) }
             }
-            impl nve_runtime::RuntimeApp for Forwarding {
+            impl nv_runtime::RuntimeApp for Forwarding {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.app.take_close_request() }
             }
@@ -459,7 +459,7 @@ mod tests {
         };
         let ok = scan(
             r#"
-            out.key = nve::host::CLOSE_KEY_ESCAPE; out.code = "Escape";
+            out.key = nv::host::CLOSE_KEY_ESCAPE; out.code = "Escape";
             KeyCode::Escape => "Escape",
             c.forwardCloseKey(closeKeyEscape, code: 'Escape', down: true);
             {"code": "Escape", code ="GoBack"}
@@ -512,11 +512,11 @@ mod tests {
     fn backend_paths_are_scanned_and_rust_cfg_test_blocks_are_skipped() {
         let sources = [
             (
-                "packages/backends/apple/NveAppleHost.mm",
+                "packages/backends/apple/NativeViewAppleHost.mm",
                 "[host forwardCloseKey:@\"Escape\" down:YES repeat:NO];\nsend(target, \"close\");\n",
             ),
             (
-                "packages/backends/compose/src/main/kotlin/NveSurface.kt",
+                "packages/backends/compose/src/main/kotlin/NvSurface.kt",
                 "fun onBack() { dispatchClose(topmostDismissibleOverlayId) }\n",
             ),
             (
@@ -540,9 +540,9 @@ mod tests {
         let read = |rel: &str| sources.iter().find(|(p, _)| *p == rel).map(|(_, s)| (*s).to_owned());
 
         let sends = scan_host_sources_in(paths.iter().copied(), HOST_CLOSE_SEND_ROOTS, read, scan_host_close_sends);
-        assert!(sends.iter().any(|v| v.path == "packages/backends/apple/NveAppleHost.mm"), "{sends:?}");
+        assert!(sends.iter().any(|v| v.path == "packages/backends/apple/NativeViewAppleHost.mm"), "{sends:?}");
         assert!(
-            sends.iter().any(|v| v.path == "packages/backends/compose/src/main/kotlin/NveSurface.kt"),
+            sends.iter().any(|v| v.path == "packages/backends/compose/src/main/kotlin/NvSurface.kt"),
             "{sends:?}"
         );
         assert!(
@@ -569,7 +569,7 @@ mod tests {
             scan_host_close_key_literals,
         );
         assert_eq!(lits.len(), 2, "{lits:?}");
-        assert!(lits.iter().any(|v| v.path == "packages/backends/apple/NveAppleHost.mm"), "{lits:?}");
+        assert!(lits.iter().any(|v| v.path == "packages/backends/apple/NativeViewAppleHost.mm"), "{lits:?}");
         assert!(
             lits.iter().any(|v| v.path == "packages/packs/standard-flutter/lib/src/bad_pack.dart"),
             "packages/packs/* sources must be scanned for close-key literals: {lits:?}"

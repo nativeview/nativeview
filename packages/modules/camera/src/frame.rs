@@ -1,14 +1,14 @@
-//! Lifetime-safe zero-copy frame types re-exported from `nve-resources::external_frame` plus the
+//! Lifetime-safe zero-copy frame types re-exported from `nativeview-resources::external_frame` plus the
 //! in-process [`CameraFrameProcessor`] callback trait.
 
-pub use nve_resources::external_frame::{
+pub use nativeview_resources::external_frame::{
     CpuFrameDesc, CpuPlanesGuard, ExternalFrameError, ExternalFrameLease, ExternalTextureId,
     FrameBackingKind, FrameBackpressureGate, FrameColorRange, FrameColorSpace, FramePermit,
-    FramePixelFormat, FrameTransfer, FrameWakeFn, LatestFrameSlot, NveFrameMapCpuFn, NveFramePlane,
-    NveFrameReleaseFn, NveFrameRetainFn, NveFrameUnmapCpuFn, NveMappedPlane, NveVideoFrame,
+    FramePixelFormat, FrameTransfer, FrameWakeFn, LatestFrameSlot, NvFrameMapCpuFn, NvFramePlane,
+    NvFrameReleaseFn, NvFrameRetainFn, NvFrameUnmapCpuFn, NvMappedPlane, NvVideoFrame,
     OwnedFramePermit, DEFAULT_MAX_IN_FLIGHT_FRAMES, MAX_IN_FLIGHT_FRAMES,
-    NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED, NVE_FRAME_FLAG_MIRRORED,
-    NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE, NVE_VIDEO_FRAME_VERSION,
+    NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED,
+    NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE, NV_VIDEO_FRAME_VERSION,
 };
 
 /// Domain alias for a lifetime-managed zero-copy camera frame lease.

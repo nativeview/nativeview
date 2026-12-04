@@ -75,9 +75,9 @@ snapshots:
       style: secondary
       start: 28
       end: 53
-  "pub struct LayoutNode {\n    pub children: Vec<nve_store::NodeId>,\n}\n":
+  "pub struct LayoutNode {\n    pub children: Vec<nativeview_store::NodeId>,\n}\n":
     labels:
-    - source: Vec<nve_store::NodeId>
+    - source: Vec<nativeview_store::NodeId>
       style: primary
       start: 42
       end: 64
@@ -89,11 +89,11 @@ snapshots:
       style: secondary
       start: 57
       end: 63
-    - source: nve_store::NodeId
+    - source: nativeview_store::NodeId
       style: secondary
       start: 46
       end: 63
-    - source: nve_store::NodeId
+    - source: nativeview_store::NodeId
       style: secondary
       start: 46
       end: 63
@@ -103,12 +103,12 @@ snapshots:
       end: 21
     - source: |-
         pub struct LayoutNode {
-            pub children: Vec<nve_store::NodeId>,
+            pub children: Vec<nativeview_store::NodeId>,
         }
       style: secondary
       start: 0
       end: 67
-    - source: "pub children: Vec<nve_store::NodeId>"
+    - source: "pub children: Vec<nativeview_store::NodeId>"
       style: secondary
       start: 28
       end: 64
@@ -149,9 +149,9 @@ snapshots:
       style: secondary
       start: 28
       end: 63
-  "pub struct Node {\n    pub children: std::vec::Vec<nve_store::NodeId>,\n}\n":
+  "pub struct Node {\n    pub children: std::vec::Vec<nativeview_store::NodeId>,\n}\n":
     labels:
-    - source: std::vec::Vec<nve_store::NodeId>
+    - source: std::vec::Vec<nativeview_store::NodeId>
       style: primary
       start: 36
       end: 68
@@ -167,11 +167,11 @@ snapshots:
       style: secondary
       start: 61
       end: 67
-    - source: nve_store::NodeId
+    - source: nativeview_store::NodeId
       style: secondary
       start: 50
       end: 67
-    - source: nve_store::NodeId
+    - source: nativeview_store::NodeId
       style: secondary
       start: 50
       end: 67
@@ -181,12 +181,12 @@ snapshots:
       end: 15
     - source: |-
         pub struct Node {
-            pub children: std::vec::Vec<nve_store::NodeId>,
+            pub children: std::vec::Vec<nativeview_store::NodeId>,
         }
       style: secondary
       start: 0
       end: 71
-    - source: "pub children: std::vec::Vec<nve_store::NodeId>"
+    - source: "pub children: std::vec::Vec<nativeview_store::NodeId>"
       style: secondary
       start: 22
       end: 68

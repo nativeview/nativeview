@@ -1,8 +1,8 @@
 use super::*;
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
-use nve_store::{ChangeSet, Rgba};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
+use nativeview_store::{ChangeSet, Rgba};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn progress_bar_paints_determinate_and_indeterminate_with_zero_allocs() {
@@ -25,7 +25,7 @@ fn progress_bar_paints_determinate_and_indeterminate_with_zero_allocs() {
     let mut surf = CpuSkiaSurface::new_with_scale(100, 10, 1.0).expect("cpu surface");
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 100.0, 10.0, Rgba::WHITE);
-    let (ok, allocs) = nve_test_support::count_allocs(|| sys.paint(&store, det, &target));
+    let (ok, allocs) = nativeview_test_support::count_allocs(|| sys.paint(&store, det, &target));
     assert!(ok);
     assert_eq!(allocs, 0, "determinate progress paint must be 0-alloc");
     let mut buf = PixelBuffer::new(100, 10);
@@ -35,7 +35,7 @@ fn progress_bar_paints_determinate_and_indeterminate_with_zero_allocs() {
 
     surf.canvas().clear(Color::BLACK);
     let target2 = PluginCanvas::new(surf.canvas(), 100.0, 10.0, Rgba::WHITE);
-    let (ok2, allocs2) = nve_test_support::count_allocs(|| sys.paint(&store, indet, &target2));
+    let (ok2, allocs2) = nativeview_test_support::count_allocs(|| sys.paint(&store, indet, &target2));
     assert!(ok2);
     assert_eq!(allocs2, 0, "indeterminate progress paint must be 0-alloc");
     surf.copy_to_pixel_buffer(&mut buf).expect("readback");
@@ -67,7 +67,7 @@ fn progress_skia_counts_down_and_flags_time_varying_for_timer_intervals() {
     let mut surf = CpuSkiaSurface::new_with_scale(100, 10, 1.0).expect("cpu surface");
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 100.0, 10.0, Rgba::WHITE);
-    let (ok, allocs) = nve_test_support::count_allocs(|| sys.paint(&store, timer_bar, &target));
+    let (ok, allocs) = nativeview_test_support::count_allocs(|| sys.paint(&store, timer_bar, &target));
     assert!(ok);
     assert_eq!(allocs, 0);
     let mut buf = PixelBuffer::new(100, 10);

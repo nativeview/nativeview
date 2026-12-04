@@ -2,29 +2,29 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveAdaptivePaintApple",
+    name: "NativeViewAdaptivePaintApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveAdaptivePaintApple", targets: ["NveAdaptivePaintApple"]),
+        .library(name: "NativeViewAdaptivePaintApple", targets: ["NativeViewAdaptivePaintApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
     ],
     targets: [
         .target(
-            name: "NveAdaptivePaintApple",
+            name: "NativeViewAdaptivePaintApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveAdaptivePaintApple"
+            path: "apple/Sources/NativeViewAdaptivePaintApple"
         ),
         .testTarget(
-            name: "NveAdaptivePaintAppleTests",
+            name: "NativeViewAdaptivePaintAppleTests",
             dependencies: [
-                "NveAdaptivePaintApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewAdaptivePaintApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveAdaptivePaintAppleTests"
+            path: "apple/Tests/NativeViewAdaptivePaintAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

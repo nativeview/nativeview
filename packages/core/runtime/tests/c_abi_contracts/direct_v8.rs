@@ -4,15 +4,15 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_abi::{
-    DirectOpsHeader, HostServiceId, InterfaceId, NveModStatus, NveRuntimeConfig, NveRuntimeStatus,
-    NveSurfaceToken, SurfaceId, NVE_DIRECT_ABI_VERSION,
+use nativeview_abi::{
+    DirectOpsHeader, HostServiceId, InterfaceId, NvModStatus, NvRuntimeConfig, NvRuntimeStatus,
+    NvSurfaceToken, SurfaceId, NV_DIRECT_ABI_VERSION,
 };
 
 use super::get_api;
 
 const TEST_IFACE_ID: InterfaceId = InterfaceId(0x00F0_8001);
-const TEST_SCHEMA_HASH: u64 = nve_abi::xxh64(b"nve.test.direct_v8_schema", 0);
+const TEST_SCHEMA_HASH: u64 = nativeview_abi::xxh64(b"nv.test.direct_v8_schema", 0);
 static DROP_HITS: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
@@ -32,12 +32,12 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
     let null_h = std::ptr::null_mut();
 
     // 1. Null-handle and invalid-arg guards on v8 slots 37..=42.
-    let mut out_token = NveSurfaceToken::NULL;
+    let mut out_token = NvSurfaceToken::NULL;
     // SAFETY: Null pointers and invalid args are explicitly guarded by every v8 C ABI entry point.
     unsafe {
         assert_eq!(
             (api.register_host_ops)(TEST_IFACE_ID, TEST_SCHEMA_HASH, std::ptr::null(), 0),
-            NveModStatus::InvalidArg.as_i32()
+            NvModStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.unregister_host_ops)(TEST_IFACE_ID, TEST_SCHEMA_HASH, std::ptr::null()),
@@ -49,30 +49,30 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
         );
         assert_eq!(
             (api.direct_surface_token)(null_h, &mut out_token),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.direct_surface_token)(null_h, std::ptr::null_mut()),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         (api.direct_async_done)(
             std::ptr::null_mut(),
             1,
-            NveModStatus::Ok.as_i32(),
+            NvModStatus::Ok.as_i32(),
             std::ptr::null(),
             0,
         );
         assert_eq!(
             (api.direct_event_emit)(
                 std::ptr::null_mut(),
-                NveSurfaceToken::NULL,
+                NvSurfaceToken::NULL,
                 HostServiceId(TEST_IFACE_ID.0),
                 1,
                 0,
                 std::ptr::null(),
                 4
             ),
-            NveModStatus::InvalidArg.as_i32()
+            NvModStatus::InvalidArg.as_i32()
         );
     }
 
@@ -81,7 +81,7 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
     let ops_size = std::mem::size_of::<DummyDirectOps>();
     let ops = Box::into_raw(Box::new(DummyDirectOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: ops_size as u32,
             interface_id: TEST_IFACE_ID,
             reserved: 0,
@@ -95,7 +95,7 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
     unsafe {
         assert_eq!(
             (api.register_host_ops)(TEST_IFACE_ID, TEST_SCHEMA_HASH, ops.cast(), ops_size),
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         );
         let got = (api.get_host_ops)(TEST_IFACE_ID, TEST_SCHEMA_HASH, ops_size);
         assert_eq!(got, ops.cast::<c_void>());
@@ -121,7 +121,7 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
     }
 
     // 3. Live runtime surface token & cross-thread v8 calls.
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 11,
         width: 320.0,
         height: 240.0,
@@ -138,40 +138,40 @@ fn c_abi_v8_direct_slots_null_guards_cross_thread_and_lifecycle() {
     unsafe {
         assert_eq!(
             (api.direct_surface_token)(h, &mut out_token),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
-        assert_eq!(out_token, NveSurfaceToken::NULL);
+        assert_eq!(out_token, NvSurfaceToken::NULL);
     }
 
     let h_addr = h as usize;
     std::thread::spawn(move || {
         let h_bg = h_addr as *mut c_void;
-        let mut bg_tok = NveSurfaceToken::new(SurfaceId::ROOT, 99);
+        let mut bg_tok = NvSurfaceToken::new(SurfaceId::ROOT, 99);
         // SAFETY: `h_bg` stays alive until this thread joins; v8 direct slots are thread-safe.
         unsafe {
             assert_eq!(
                 (api.direct_surface_token)(h_bg, &mut bg_tok),
-                NveRuntimeStatus::Ok.as_i32()
+                NvRuntimeStatus::Ok.as_i32()
             );
-            assert_eq!(bg_tok, NveSurfaceToken::NULL);
+            assert_eq!(bg_tok, NvSurfaceToken::NULL);
             (api.direct_async_done)(
                 std::ptr::null_mut(),
                 999,
-                NveModStatus::Ok.as_i32(),
+                NvModStatus::Ok.as_i32(),
                 std::ptr::null(),
                 0,
             );
             assert_eq!(
                 (api.direct_event_emit)(
                     std::ptr::null_mut(),
-                    NveSurfaceToken::NULL,
+                    NvSurfaceToken::NULL,
                     HostServiceId(TEST_IFACE_ID.0),
                     7,
                     0,
                     std::ptr::null(),
                     0
                 ),
-                NveModStatus::Ok.as_i32()
+                NvModStatus::Ok.as_i32()
             );
         }
     })

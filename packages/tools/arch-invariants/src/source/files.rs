@@ -58,7 +58,7 @@ pub fn unknown_ext(rel: &str) -> Option<&str> {
 
 /// Generated output: `*.generated.*` files and the generated Java package.
 pub fn is_generated_source(rel: &str) -> bool {
-    rel.contains(".generated.") || rel.contains("/dev/nve/host/generated/")
+    rel.contains(".generated.") || rel.contains("/io/github/nativeview/host/generated/")
 }
 
 /// Test, bench or e2e tooling in any language.

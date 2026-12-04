@@ -1,12 +1,12 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_backend_web::{ResolvedNodeStyle, WebBackend, WebTableSystem};
-use nve_charts::{
+use nativeview_backend_web::{ResolvedNodeStyle, WebBackend, WebTableSystem};
+use nativeview_charts::{
     AxisFormat, ChartColorSlot, ChartPalette, ChartRow, ChartSeries, ChartSpec,
 };
-use nve_charts_web::ChartWebSystem;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_charts_web::ChartWebSystem;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 fn bench_charts_web(c: &mut Criterion) {
     let mut store = NodeStore::new();

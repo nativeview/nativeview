@@ -4,9 +4,9 @@
 mod fill;
 pub use fill::*;
 
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 /// A runtime at [`NARROW`] holding [`fill`]'s tree and its first leaf.
 pub fn build(columns: usize, leaves: usize, gate: Gate) -> (SurfaceRuntime, NodeId) {
@@ -21,7 +21,7 @@ pub fn build(columns: usize, leaves: usize, gate: Gate) -> (SurfaceRuntime, Node
     let mut buf = Vec::new();
     WireEncoder::default().encode(&store, &changes, &mut buf);
     let mut rt = RuntimeBuilder::new().viewport(viewport(NARROW)).build();
-    rt.submit_nve2(&buf).expect("submit");
+    rt.submit_nv02(&buf).expect("submit");
     (rt, first_leaf)
 }
 

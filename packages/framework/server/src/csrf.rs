@@ -5,7 +5,7 @@ use core::fmt;
 
 use http::header::{AsHeaderName, CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{HeaderMap, HeaderName, Method};
-use nve_rpc::RpcStatus;
+use nativeview_rpc::RpcStatus;
 
 use crate::auth::extract_bearer_token_strict;
 
@@ -375,7 +375,7 @@ fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a st
 /// (avoiding Chrome's 2-minute implicit Lax+POST window).
 ///
 /// For production HTTPS deployments (`secure = true`), prefer prefixing the cookie name with
-/// `"__Host-"` (e.g. `"__Host-nve_session"`) so browsers enforce `Secure`, `Path=/`, and no
+/// `"__Host-"` (e.g. `"__Host-nv_session"`) so browsers enforce `Secure`, `Path=/`, and no
 /// `Domain` attribute against sibling-subdomain cookie tossing.
 pub fn build_session_cookie(
     name: &str,

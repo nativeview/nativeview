@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use nve_abi::schema::AbiFileDescriptor;
-use nve_abi::table::TableDesc;
+use nativeview_abi::schema::AbiFileDescriptor;
+use nativeview_abi::table::TableDesc;
 
 use super::layout::{RecordLayout, Ty};
 use super::tables::table_error;
@@ -82,7 +82,7 @@ const KEYWORDS: &[&str] = &[
     "with",
 ];
 
-/// Members every generated table already has (`NveTables.X.key`, `NVE_TABLE_X_WORDS`,
+/// Members every generated table already has (`NvTables.X.key`, `NV_TABLE_X_WORDS`,
 /// `X.DEFAULTS`, the C `_FIELD_LIST` X-macro, ...) and Dart's `Object` members, paired with their
 /// `camelCase` spelling: a field that spells the same `camelCase` or `SCREAMING_SNAKE` name would
 /// collide.
@@ -218,7 +218,7 @@ pub(super) fn abi_on(
 }
 
 fn check_param_names(
-    params: &[nve_abi::schema::AbiParamDescriptor],
+    params: &[nativeview_abi::schema::AbiParamDescriptor],
     owner: &str,
     fn_name: &str,
 ) -> Result<(), CodegenError> {

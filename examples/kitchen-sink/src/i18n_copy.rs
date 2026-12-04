@@ -1,6 +1,6 @@
-//! Localization & `PseudoLocalizer` helpers powered by `nve-i18n`.
+//! Localization & `PseudoLocalizer` helpers powered by `nativeview-i18n`.
 
-use nve_i18n::{
+use nativeview_i18n::{
     first_day_of_week, format_currency, format_date, format_number, format_relative_time,
     plural_category_for_int, pseudo_localize, CalendarDate, DateStyle, NumberFormatOptions,
     PluralKind, RelativeUnit, TextDirection, Weekday,
@@ -8,7 +8,7 @@ use nve_i18n::{
 
 use crate::state::LocalePreset;
 
-/// Applies `nve_i18n::pseudo_localize` when the toolbar PseudoLocalizer toggle is enabled.
+/// Applies `nativeview_i18n::pseudo_localize` when the toolbar PseudoLocalizer toggle is enabled.
 #[inline]
 pub fn copy(text: &str, pseudo: bool) -> String {
     if pseudo {
@@ -18,7 +18,7 @@ pub fn copy(text: &str, pseudo: bool) -> String {
     }
 }
 
-/// Live ICU formatting readout derived directly from `nve-i18n`.
+/// Live ICU formatting readout derived directly from `nativeview-i18n`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocaleReadout {
     pub canonical_tag: String,

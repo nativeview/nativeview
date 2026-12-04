@@ -4,15 +4,15 @@
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_resources::external_frame::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalTextureId,
-    FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NveFramePlane,
-    NVE_VIDEO_FRAME_MAX_PLANES,
+    FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NvFramePlane,
+    NV_VIDEO_FRAME_MAX_PLANES,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{Layout, Position, Visual};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::tables::{Layout, Position, Visual};
 
 use super::ExternalTextureCache;
 use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
@@ -22,8 +22,8 @@ use crate::{
 };
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.ext_surface", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.ext_surface", storage = "sparse", flags = "publish")]
 struct TestExtSurface {
     #[effect(realize, paint)]
     #[default(0u32)]
@@ -201,14 +201,14 @@ fn make_cpu_nv12_quadrant_frame(w: u32, h: u32, seq: u64) -> ExternalFrameLease 
             data[idx + 1] = cr;
         }
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
         offset: 0,
         stride_bytes: y_stride,
         pixel_stride: 1,
         _pad: 0,
     };
-    planes[1] = NveFramePlane {
+    planes[1] = NvFramePlane {
         offset: y_len as u32,
         stride_bytes: uv_stride,
         pixel_stride: 2,
@@ -264,8 +264,8 @@ fn make_cpu_bgra_quadrant_frame(
             data[px + 3] = 255;
         }
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
         offset: 0,
         stride_bytes: stride,
         pixel_stride: 4,
@@ -553,9 +553,9 @@ fn external_texture_visual_opacity_odd_nv12_3x3_and_rec709_limited() {
             data[idx + 1] = cr;
         }
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
-    planes[1] = NveFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 2, _pad: 0 };
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
+    planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 2, _pad: 0 };
     let rec709 = ExternalFrameLease::from_cpu_buffer(
         CpuFrameDesc {
             width: w,
@@ -588,8 +588,8 @@ fn external_texture_visual_opacity_odd_nv12_3x3_and_rec709_limited() {
 #[test]
 fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sweep() {
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "nve.test.ext_badge_paint", storage = "sparse", flags = "publish")]
+    #[derive(NvTable)]
+    #[nv_table(name = "nv.test.ext_badge_paint", storage = "sparse", flags = "publish")]
     struct BadgePaintTable {
         #[effect(realize, paint)]
         #[default(false)]
@@ -734,12 +734,12 @@ mod metal_iosurface_tests {
     use std::sync::atomic::{fence, AtomicIsize, AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use nve_abi::ColorRgba;
-    use nve_resources::external_frame::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_resources::external_frame::{
         ExternalFrame, ExternalFrameLease, ExternalTextureId, FrameBackingKind, FrameColorRange,
-        FrameColorSpace, FramePixelFormat, FrameTransfer, NveFramePlane, NveMappedPlane,
-        NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED, NVE_VIDEO_FRAME_MAX_PLANES,
-        NVE_VIDEO_FRAME_VERSION,
+        FrameColorSpace, FramePixelFormat, FrameTransfer, NvFramePlane, NvMappedPlane,
+        NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_VIDEO_FRAME_MAX_PLANES,
+        NV_VIDEO_FRAME_VERSION,
     };
 
     use super::{
@@ -836,7 +836,7 @@ mod metal_iosurface_tests {
 
     unsafe extern "C" fn iosurface_map_cpu(
         ctx: *mut c_void,
-        out_planes: *mut NveMappedPlane,
+        out_planes: *mut NvMappedPlane,
         max_planes: u32,
         out_plane_count: *mut u32,
     ) -> bool {
@@ -869,7 +869,7 @@ mod metal_iosurface_tests {
             };
             // SAFETY: caller provides `out_planes` with capacity `max_planes >= count`.
             unsafe {
-                *out_planes.add(i) = NveMappedPlane {
+                *out_planes.add(i) = NvMappedPlane {
                     data: base.cast_const(),
                     len: stride * height,
                     stride_bytes: stride as u32,
@@ -955,7 +955,7 @@ mod metal_iosurface_tests {
             (pb, surface)
         };
 
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
         // SAFETY: lock real `IOSurface` for CPU write, populate quadrant pixels, then unlock.
         unsafe {
             assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
@@ -975,7 +975,7 @@ mod metal_iosurface_tests {
                             row[px + 3] = 255;
                         }
                     }
-                    planes[0] = NveFramePlane {
+                    planes[0] = NvFramePlane {
                         offset: 0,
                         stride_bytes: stride as u32,
                         pixel_stride: 4,
@@ -1008,13 +1008,13 @@ mod metal_iosurface_tests {
                             row[cx * 2 + 1] = cr;
                         }
                     }
-                    planes[0] = NveFramePlane {
+                    planes[0] = NvFramePlane {
                         offset: 0,
                         stride_bytes: y_stride as u32,
                         pixel_stride: 1,
                         _pad: 0,
                     };
-                    planes[1] = NveFramePlane {
+                    planes[1] = NvFramePlane {
                         offset: 0,
                         stride_bytes: uv_stride as u32,
                         pixel_stride: 2,
@@ -1038,7 +1038,7 @@ mod metal_iosurface_tests {
         })) as *mut c_void;
 
         let frame = ExternalFrame {
-            version: NVE_VIDEO_FRAME_VERSION,
+            version: NV_VIDEO_FRAME_VERSION,
             plane_count,
             pixel_format: pixel_format as u8,
             color_space: if pixel_format == FramePixelFormat::Nv12 {
@@ -1048,7 +1048,7 @@ mod metal_iosurface_tests {
             },
             transfer: FrameTransfer::Srgb as u8,
             color_range: FrameColorRange::Full as u8,
-            flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE,
+            flags: NV_FRAME_FLAG_GPU_BACKED | NV_FRAME_FLAG_CPU_MAPPABLE,
             _pad0: 0,
             width: w,
             height: h,
@@ -1283,7 +1283,7 @@ mod metal_iosurface_tests {
             (pb, surface)
         };
 
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
         // SAFETY: populate pixels via IOSurface backing of `pb`.
         unsafe {
             assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
@@ -1302,7 +1302,7 @@ mod metal_iosurface_tests {
                             row[px + 3] = 255;
                         }
                     }
-                    planes[0] = NveFramePlane { offset: 0, stride_bytes: stride as u32, pixel_stride: 4, _pad: 0 };
+                    planes[0] = NvFramePlane { offset: 0, stride_bytes: stride as u32, pixel_stride: 4, _pad: 0 };
                 }
                 FramePixelFormat::Nv12 => {
                     let y_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 0);
@@ -1332,8 +1332,8 @@ mod metal_iosurface_tests {
                             row[cx * 2 + 1] = cr;
                         }
                     }
-                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
-                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
+                    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
+                    planes[1] = NvFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
                 }
                 _ => {}
             }
@@ -1371,7 +1371,7 @@ mod metal_iosurface_tests {
         }
         unsafe extern "C" fn cvpb_map_cpu(
             ctx: *mut c_void,
-            out_planes: *mut NveMappedPlane,
+            out_planes: *mut NvMappedPlane,
             max_planes: u32,
             out_plane_count: *mut u32,
         ) -> bool {
@@ -1401,7 +1401,7 @@ mod metal_iosurface_tests {
                 };
                 // SAFETY: caller provides `out_planes` with capacity `max_planes >= count`.
                 unsafe {
-                    *out_planes.add(i) = NveMappedPlane {
+                    *out_planes.add(i) = NvMappedPlane {
                         data: base.cast_const(),
                         len: stride * height,
                         stride_bytes: stride as u32,
@@ -1432,13 +1432,13 @@ mod metal_iosurface_tests {
         })) as *mut c_void;
 
         let frame = ExternalFrame {
-            version: NVE_VIDEO_FRAME_VERSION,
+            version: NV_VIDEO_FRAME_VERSION,
             plane_count,
             pixel_format: pixel_format as u8,
             color_space: color_space as u8,
             transfer: FrameTransfer::Srgb as u8,
             color_range: color_range as u8,
-            flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE,
+            flags: NV_FRAME_FLAG_GPU_BACKED | NV_FRAME_FLAG_CPU_MAPPABLE,
             _pad0: 0,
             width: w,
             height: h,
@@ -1543,10 +1543,10 @@ mod metal_iosurface_tests {
 
         // Unmount preview node so draw_plugin_op is no longer called for it at all.
         let mut tx = store.tx();
-        tx.set_children(nve_store::NodeId::ROOT, &[]);
-        let mut cs = nve_store::ChangeSet::default();
+        tx.set_children(nativeview_store::NodeId::ROOT, &[]);
+        let mut cs = nativeview_store::ChangeSet::default();
         tx.commit_into(&mut cs);
-        use nve_engine::StoreBackend;
+        use nativeview_engine::StoreBackend;
         backend.commit(&store, &cs).expect("commit unmount");
         let (scene2, reg2) = backend.scene_paint_parts();
         // Frame +1 (1 unseen frame): tolerated.
@@ -1754,7 +1754,7 @@ mod metal_iosurface_tests {
 
     #[test]
     fn external_texture_metal_push_completion_prevents_backpressure_gate_deadlock() {
-        use nve_resources::external_frame::{FrameBackpressureGate, OwnedFramePermit};
+        use nativeview_resources::external_frame::{FrameBackpressureGate, OwnedFramePermit};
         use std::time::{Duration, Instant};
 
         struct GatedIosurfaceCtx {
@@ -1801,7 +1801,7 @@ mod metal_iosurface_tests {
                 live_counter: Arc::clone(&live_refs),
                 _permit: permit,
             })) as *mut c_void;
-            frame.flags = NVE_FRAME_FLAG_GPU_BACKED;
+            frame.flags = NV_FRAME_FLAG_GPU_BACKED;
             frame.lease_ctx = ctx;
             frame.retain_fn = Some(gated_retain);
             frame.release_fn = Some(gated_release);
@@ -1966,7 +1966,7 @@ mod metal_iosurface_tests {
                 (pb, surface)
             };
 
-            let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+            let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
             // SAFETY: lock IOSurface backing to write 10-bit MSB-aligned P010 quadrant samples.
             unsafe {
                 assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
@@ -1992,8 +1992,8 @@ mod metal_iosurface_tests {
                     }
                 }
                 assert_eq!(IOSurfaceUnlock(iosurface, 0, ptr::null_mut()), 0);
-                planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 2, _pad: 0 };
-                planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 4, _pad: 0 };
+                planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 2, _pad: 0 };
+                planes[1] = NvFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 4, _pad: 0 };
             }
 
             struct P010Ctx {
@@ -2024,7 +2024,7 @@ mod metal_iosurface_tests {
             }
             unsafe extern "C" fn p010_map(
                 ctx: *mut c_void,
-                out_planes: *mut NveMappedPlane,
+                out_planes: *mut NvMappedPlane,
                 max_planes: u32,
                 out_count: *mut u32,
             ) -> bool {
@@ -2046,7 +2046,7 @@ mod metal_iosurface_tests {
                     };
                     // SAFETY: `out_planes` has capacity `>= count`.
                     unsafe {
-                        *out_planes.add(i) = NveMappedPlane {
+                        *out_planes.add(i) = NvMappedPlane {
                             data: base.cast_const(),
                             len: stride * height,
                             stride_bytes: stride as u32,
@@ -2074,13 +2074,13 @@ mod metal_iosurface_tests {
                 live: Arc::clone(&live_refs),
             })) as *mut c_void;
             let frame = ExternalFrame {
-                version: NVE_VIDEO_FRAME_VERSION,
+                version: NV_VIDEO_FRAME_VERSION,
                 plane_count: 2,
                 pixel_format: FramePixelFormat::P010 as u8,
                 color_space: cs as u8,
                 transfer: FrameTransfer::Srgb as u8,
                 color_range: range as u8,
-                flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE,
+                flags: NV_FRAME_FLAG_GPU_BACKED | NV_FRAME_FLAG_CPU_MAPPABLE,
                 _pad0: 0,
                 width: w,
                 height: h,
@@ -2193,7 +2193,7 @@ mod metal_iosurface_tests {
                 assert!(!surface.is_null());
                 (pb, surface)
             };
-            let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+            let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
             // SAFETY: lock IOSurface and fill Y/UV planes.
             unsafe {
                 assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
@@ -2216,11 +2216,11 @@ mod metal_iosurface_tests {
                             row[cx * 4 + 2..cx * 4 + 4].copy_from_slice(&cr16.to_le_bytes());
                         }
                     }
-                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 2, _pad: 0 };
-                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 4, _pad: 0 };
+                    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 2, _pad: 0 };
+                    planes[1] = NvFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 4, _pad: 0 };
                 } else {
-                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
-                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
+                    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
+                    planes[1] = NvFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
                 }
                 assert_eq!(IOSurfaceUnlock(iosurface, 0, ptr::null_mut()), 0);
             }
@@ -2245,7 +2245,7 @@ mod metal_iosurface_tests {
                     drop(unsafe { Box::from_raw(ctx as *mut HdrCtx) });
                 }
             }
-            unsafe extern "C" fn map_cpu(ctx: *mut c_void, out: *mut NveMappedPlane, max: u32, cnt: *mut u32) -> bool {
+            unsafe extern "C" fn map_cpu(ctx: *mut c_void, out: *mut NvMappedPlane, max: u32, cnt: *mut u32) -> bool {
                 // SAFETY: `ctx` is a live `HdrCtx` and `st.surface` is kept alive by `st.pb`.
                 let st = unsafe { &*(ctx as *const HdrCtx) };
                 // SAFETY: lock backing `IOSurfaceRef` for read-only CPU access.
@@ -2257,7 +2257,7 @@ mod metal_iosurface_tests {
                         (IOSurfaceGetBaseAddressOfPlane(st.surface, i), IOSurfaceGetBytesPerRowOfPlane(st.surface, i), IOSurfaceGetHeightOfPlane(st.surface, i))
                     };
                     // SAFETY: caller provides `out` with capacity `>= n`.
-                    unsafe { *out.add(i) = NveMappedPlane { data: b.cast_const(), len: s * h, stride_bytes: s as u32, pixel_stride: if i == 0 { 2 } else { 4 }, _pad: 0 }; }
+                    unsafe { *out.add(i) = NvMappedPlane { data: b.cast_const(), len: s * h, stride_bytes: s as u32, pixel_stride: if i == 0 { 2 } else { 4 }, _pad: 0 }; }
                 }
                 // SAFETY: `cnt` is a valid writable output pointer.
                 unsafe { *cnt = n };
@@ -2273,9 +2273,9 @@ mod metal_iosurface_tests {
             let ctx = Box::into_raw(Box::new(HdrCtx { pb, surface: iosurface, refs: AtomicUsize::new(1), live })) as *mut c_void;
             let raw_handle = if backing == FrameBackingKind::Iosurface { iosurface as usize as u64 } else { pb as usize as u64 };
             let frame = ExternalFrame {
-                version: NVE_VIDEO_FRAME_VERSION, plane_count: 2, pixel_format: FramePixelFormat::P010 as u8,
+                version: NV_VIDEO_FRAME_VERSION, plane_count: 2, pixel_format: FramePixelFormat::P010 as u8,
                 color_space: cs as u8, transfer: transfer as u8, color_range: range as u8,
-                flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE, _pad0: 0, width: w, height: h,
+                flags: NV_FRAME_FLAG_GPU_BACKED | NV_FRAME_FLAG_CPU_MAPPABLE, _pad0: 0, width: w, height: h,
                 rotation_deg: 0, _pad1: 0, source_id: 9, timestamp_ns: seq * 16_666_667, frame_seq: seq,
                 planes, backing_kind: backing as u8, _pad2: [0; 3], raw_handle, aux_handle: 0, lease_ctx: ctx,
                 retain_fn: Some(retain), release_fn: Some(release), map_cpu_fn: Some(map_cpu), unmap_cpu_fn: Some(unmap_cpu),
@@ -2554,8 +2554,8 @@ fn external_texture_downscale_resampling_auto_vs_nearest_vs_linear() {
         );
         backend.commit(&store, &changes).expect("commit");
 
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-        planes[0] = NveFramePlane {
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+        planes[0] = NvFramePlane {
             offset: 0,
             stride_bytes: src_w * 4,
             pixel_stride: 4,

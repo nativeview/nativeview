@@ -1,5 +1,5 @@
 [package]
-name = "nve-svg-macros"
+name = "nativeview-svg-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,11 +9,11 @@ proc-macro = true
 
 [dependencies]
 # Host-only (proc-macro): the markup parser never reaches an app's target build.
-nve-store = { workspace = true }
-nve-svg = { workspace = true, features = ["markup"] }
+nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true, features = ["markup"] }
 
 [dev-dependencies]
-nve-svg = { workspace = true }
+nativeview-svg = { workspace = true }
 
 [lints]
 workspace = true

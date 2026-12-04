@@ -1,9 +1,9 @@
-//! `[INV:module-scaffold-roundtrip]`: `nve new module` output passes every repository guard out of
+//! `[INV:module-scaffold-roundtrip]`: `nv new module` output passes every repository guard out of
 //! the box. The default test lays both module shapes (a table module with Rust leaves, and a
 //! Direct-FFI module with every leaf) over the working tree ([`RepoIndex::overlaid`], package graph
 //! included) and runs every registered guard ([`REPO_GUARDS`]) on it, so a new guard covers
 //! scaffold output without touching this file; the `#[ignore]`d test (full `check-all`, Linux CI)
-//! compiles, lints and runs the generated crates and runs `nve codegen abi` on them. Nothing
+//! compiles, lints and runs the generated crates and runs `nv codegen abi` on them. Nothing
 //! touches the real tree.
 
 use std::collections::BTreeSet;
@@ -13,12 +13,12 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use nve_arch_invariants::guards::{run_repo_guards, GuardInputs, REPO_GUARDS};
-use nve_arch_invariants::rust_modules::RustFileKind;
-use nve_arch_invariants::{repo_index, repo_root, RepoIndex};
-use nve_cli::policy_registry::POLICIES;
-use nve_arch_invariants::scene_facts_guard;
-use nve_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, ModuleRequest, SceneFactRequest};
+use nativeview_arch_invariants::guards::{run_repo_guards, GuardInputs, REPO_GUARDS};
+use nativeview_arch_invariants::rust_modules::RustFileKind;
+use nativeview_arch_invariants::{repo_index, repo_root, RepoIndex};
+use nativeview_cli::policy_registry::POLICIES;
+use nativeview_arch_invariants::scene_facts_guard;
+use nativeview_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, ModuleRequest, SceneFactRequest};
 
 /// The three shapes: a table module rendered by Rust leaves, a Direct-FFI module with every leaf,
 /// and a spec-only Direct-FFI module (`direct_spec = true, leaves = []`, `src/spec.rs` with no `build.rs`).
@@ -44,7 +44,7 @@ fn probe_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn module_files(plan: &ModulePlan) -> impl Iterator<Item = &nve_scaffold::PlannedFile> {
+fn module_files(plan: &ModulePlan) -> impl Iterator<Item = &nativeview_scaffold::PlannedFile> {
     plan.files.iter().filter(|f| !f.edits_existing)
 }
 
@@ -52,13 +52,13 @@ fn guard_inputs() -> GuardInputs<'static> {
     GuardInputs { policies: POLICIES }
 }
 
-fn rendered((guard, v): &(&str, nve_arch_invariants::Violation)) -> String {
+fn rendered((guard, v): &(&str, nativeview_arch_invariants::Violation)) -> String {
     format!("{guard}: {}:{}: {} [{}]", v.path, v.line, v.reason, v.snippet)
 }
 
 /// A violation's identity across trees: guard, path and message, never the line (an overlay
 /// that shifts lines must not turn a known violation into a new one).
-fn identity((guard, v): &(&str, nve_arch_invariants::Violation)) -> (String, String, String) {
+fn identity((guard, v): &(&str, nativeview_arch_invariants::Violation)) -> (String, String, String) {
     ((*guard).to_owned(), v.path.clone(), v.reason.clone())
 }
 
@@ -124,14 +124,14 @@ fn scaffold_violations(plan: &ModulePlan, idx: &RepoIndex) -> Vec<String> {
     for manifest in files.iter().filter(|f| f.rel.ends_with("/Cargo.toml")) {
         let crate_rel = manifest.rel.trim_end_matches("/Cargo.toml");
         let tests = format!("{crate_rel}/tests/");
-        if !files.iter().any(|f| f.rel.starts_with(&tests) && f.content.contains("nve_test_support::install_counting_allocator!()")) {
-            v.push(format!("{crate_rel}: no nve_test_support::install_counting_allocator!() guard"));
+        if !files.iter().any(|f| f.rel.starts_with(&tests) && f.content.contains("nativeview_test_support::install_counting_allocator!()")) {
+            v.push(format!("{crate_rel}: no nativeview_test_support::install_counting_allocator!() guard"));
         }
     }
     v
 }
 
-/// Enforces [INV:module-scaffold-roundtrip]: both module shapes `nve new module` renders, laid over
+/// Enforces [INV:module-scaffold-roundtrip]: both module shapes `nv new module` renders, laid over
 /// the working tree, add no violation to any registered repository guard and keep the scaffold's
 /// own promises; the shared-file edits keep the workspace sorted, and `--spec direct` declares its
 /// Swift target.
@@ -160,7 +160,7 @@ fn scaffolded_modules_pass_every_repository_guard() {
             assert!(members.contains(&path), "[INV:module-scaffold-roundtrip] {name} ({path}) is no workspace member");
         }
         let progress_file = plan.files.iter().find(|f| f.rel == "docs/progress.json").expect("docs/progress.json edit");
-        let progress = nve_progress_schema::parse_progress_json(&progress_file.content).expect("edited docs/progress.json parses");
+        let progress = nativeview_progress_schema::parse_progress_json(&progress_file.content).expect("edited docs/progress.json parses");
         assert!(
             progress.areas.modules.windows(2).all(|w| w[0].id < w[1].id),
             "[INV:module-scaffold-roundtrip] docs/progress.json modules must stay sorted"
@@ -171,31 +171,31 @@ fn scaffolded_modules_pass_every_repository_guard() {
             .iter()
             .find(|m| m.id == plan.name.kebab)
             .expect("[INV:module-scaffold-roundtrip] no docs/progress.json entry");
-        assert_eq!(entry.level, nve_progress_schema::Level::L0);
+        assert_eq!(entry.level, nativeview_progress_schema::Level::L0);
         assert_eq!(entry.direct_spec, plan.request.direct_spec);
         assert_eq!(entry.interface_id.is_some(), plan.request.direct_spec);
 
         let module_toml: toml::Table = plan.files.iter().find(|f| f.rel == format!("packages/modules/{}/Cargo.toml", plan.name.kebab)).expect("root crate").content.parse().expect("toml");
-        let nve_meta = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve"));
-        let swift_target = nve_meta.and_then(|n| n.get("swift_target")?.as_str());
-        let expected = plan.request.direct_spec.then(|| format!("Nve{}Apple", plan.name.pascal));
-        assert_eq!(swift_target, expected.as_deref(), "[INV:module-scaffold-roundtrip] [package.metadata.nve] swift_target");
+        let nv_meta = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nativeview"));
+        let swift_target = nv_meta.and_then(|n| n.get("swift_target")?.as_str());
+        let expected = plan.request.direct_spec.then(|| format!("NativeView{}Apple", plan.name.pascal));
+        assert_eq!(swift_target, expected.as_deref(), "[INV:module-scaffold-roundtrip] [package.metadata.nativeview] swift_target");
         if plan.request.has_table() {
-            let tables: Vec<&str> = nve_meta
+            let tables: Vec<&str> = nv_meta
                 .and_then(|n| n.get("tables")?.as_array())
                 .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
                 .unwrap_or_default();
-            assert_eq!(tables, vec![plan.name.pascal.as_str()], "[INV:module-scaffold-roundtrip] [package.metadata.nve] tables");
+            assert_eq!(tables, vec![plan.name.pascal.as_str()], "[INV:module-scaffold-roundtrip] [package.metadata.nativeview] tables");
             let cli_file = plan.files.iter().find(|f| f.rel == "packages/tools/cli/Cargo.toml").expect("cli Cargo.toml edit");
             let cli_toml: toml::Table = cli_file.content.parse().expect("edited cli Cargo.toml parses");
             let cli_deps = cli_toml["dependencies"].as_table().expect("cli dependencies");
-            let root_pkg = format!("nve-{}", plan.name.kebab);
+            let root_pkg = format!("nativeview-{}", plan.name.kebab);
             assert!(cli_deps.contains_key(&root_pkg), "[INV:module-scaffold-roundtrip] cli/Cargo.toml missing {root_pkg}");
         }
         if plan.request.component {
-            let opt = nve_meta
+            let opt = nv_meta
                 .and_then(|n| n.get("component")?.get("optional")?.as_bool());
-            assert_eq!(opt, Some(true), "[INV:module-scaffold-roundtrip] [package.metadata.nve.component] optional");
+            assert_eq!(opt, Some(true), "[INV:module-scaffold-roundtrip] [package.metadata.nativeview.component] optional");
             let lib_rs = plan
                 .files
                 .iter()
@@ -212,9 +212,9 @@ fn scaffolded_modules_pass_every_repository_guard() {
                 fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
                 fs::write(p, &f.content).expect("write");
             }
-            let catalog = nve_codegen::discover_module_catalog_in(&[ws.as_path(), &repo_root()])
+            let catalog = nativeview_codegen::discover_module_catalog_in(&[ws.as_path(), &repo_root()])
                 .expect("[INV:module-scaffold-roundtrip] discover catalog with scaffolded --component");
-            let cmake = nve_codegen::generate_cmake_module_catalog(&catalog)
+            let cmake = nativeview_codegen::generate_cmake_module_catalog(&catalog)
                 .expect("[INV:module-scaffold-roundtrip] emit catalog with scaffolded --component");
             assert!(
                 cmake.content.contains(&plan.name.snake),
@@ -233,9 +233,9 @@ fn scaffolded_modules_pass_every_repository_guard() {
 }
 
 /// Enforces [INV:module-scaffold-roundtrip] and [INV:scene-facts-registered] for
-/// `nve new scene-fact`: both shapes, laid over the working tree, add no violation to any registered
+/// `nv new scene-fact`: both shapes, laid over the working tree, add no violation to any registered
 /// guard (the scene-fact guard among them: one registry entry, one publisher arm), every edited or
-/// created Rust file parses, the derivation stub is production code reached from `nve-layout`, and
+/// created Rust file parses, the derivation stub is production code reached from `nativeview-layout`, and
 /// a taken or malformed name is refused.
 #[test]
 fn scaffolded_scene_facts_pass_every_repository_guard() {
@@ -262,7 +262,7 @@ fn scaffolded_scene_facts_pass_every_repository_guard() {
         }
         let stub = plan.files.iter().find(|f| !f.edits_existing).expect("derivation stub");
         if idx.rust_file_kinds().kind(&stub.rel) == RustFileKind::Unreached || !idx.is_production_source(&stub.rel) {
-            violations.push(format!("{}: not production code reached from nve-layout", stub.rel));
+            violations.push(format!("{}: not production code reached from nativeview-layout", stub.rel));
         }
         let registry = idx.parse_rust(scene_facts_guard::REGISTRY).expect("overlaid registry");
         let entries = scene_facts_guard::registry_entries(&registry.ast).expect("entries");
@@ -309,7 +309,7 @@ fn overlay_guards_catch_a_broken_scaffold() {
     let plan = probe_plans().remove(0);
     let module = format!("packages/modules/{}", plan.name.kebab);
     let lib = format!("{module}/src/lib.rs");
-    let oversized: String = (0..=nve_arch_invariants::hygiene::MAX_PROD_LINES).map(|i| format!("pub fn f{i}() {{}}\n")).collect();
+    let oversized: String = (0..=nativeview_arch_invariants::hygiene::MAX_PROD_LINES).map(|i| format!("pub fn f{i}() {{}}\n")).collect();
     let files = plan
         .files
         .iter()
@@ -348,7 +348,7 @@ fn scaffold_reintroducing_deferred_module_passes_and_corrupted_history_fails() {
         .iter()
         .find(|f| f.rel == "docs/progress.json")
         .expect("docs/progress.json edit");
-    let doc = nve_progress_schema::parse_progress_json(&progress_file.content).expect("parse");
+    let doc = nativeview_progress_schema::parse_progress_json(&progress_file.content).expect("parse");
     assert!(
         !doc.deferred_modules.iter().any(|d| d.id == "audio"),
         "scaffolding `audio` must drop it from deferred_modules"
@@ -426,8 +426,8 @@ fn run(what: &str, cmd: &mut Command) {
 
 /// Enforces [INV:module-scaffold-roundtrip] end to end (full `check-all`): the generated crates
 /// pass Clippy `-D warnings` on all targets and their tests (zero-alloc guard, registration smoke
-/// tests, benches in test mode), and `nve codegen abi` discovers the Direct-FFI spec from its
-/// `[package.metadata.nve]` without any registration edit and stays `--check`-clean.
+/// tests, benches in test mode), and `nv codegen abi` discovers the Direct-FFI spec from its
+/// `[package.metadata.nativeview]` without any registration edit and stays `--check`-clean.
 #[test]
 #[ignore = "compiles the probe crates (minutes); run by full check-all"]
 fn scaffolded_modules_build_lint_test_and_codegen() {
@@ -446,7 +446,7 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
         if plan.request.direct_spec || plan.request.component {
             for check in [false, true] {
                 let mut cmd = Command::new(env!("CARGO"));
-                cmd.current_dir(&root).args(["run", "--locked", "--offline", "-q", "-p", "nve-cli", "--", "codegen", "abi", "--out"]).arg(&ws);
+                cmd.current_dir(&root).args(["run", "--locked", "--offline", "-q", "-p", "nativeview-cli", "--", "codegen", "abi", "--out"]).arg(&ws);
                 if check {
                     cmd.arg("--check");
                 }
@@ -454,16 +454,16 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
             }
             if plan.request.direct_spec {
                 let swift = ws.join(format!(
-                    "packages/modules/{}/apple/Sources/Nve{p}Apple/{p}HybridSpec.generated.swift",
+                    "packages/modules/{}/apple/Sources/NativeView{p}Apple/{p}HybridSpec.generated.swift",
                     plan.name.kebab,
                     p = plan.name.pascal
                 ));
                 assert!(swift.is_file(), "[INV:module-scaffold-roundtrip] codegen did not discover the scaffolded spec: no {}", swift.display());
             }
             if plan.request.component {
-                let catalog_path = ws.join(nve_codegen::CMAKE_CATALOG_PATH);
+                let catalog_path = ws.join(nativeview_codegen::CMAKE_CATALOG_PATH);
                 let catalog_txt = fs::read_to_string(&catalog_path)
-                    .expect("[INV:module-scaffold-roundtrip] codegen did not emit NveModuleCatalog.generated.cmake");
+                    .expect("[INV:module-scaffold-roundtrip] codegen did not emit NvModuleCatalog.generated.cmake");
                 assert!(
                     catalog_txt.contains(&plan.name.snake),
                     "[INV:module-scaffold-roundtrip] codegen catalog missing scaffolded component `{}`",

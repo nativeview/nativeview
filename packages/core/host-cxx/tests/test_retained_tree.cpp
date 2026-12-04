@@ -1,4 +1,4 @@
-// Live `libnve_runtime` tests of `RetainedTree`'s O(changed) contract: geometry-only changes reach
+// Live `libnv_runtime` tests of `RetainedTree`'s O(changed) contract: geometry-only changes reach
 // `move` (not `update`), adapters without `move` fall back to `update`, parent-relative origins stay
 // exact across parent moves and reparents, sparse rows resolve correctly across swap-remove
 // compaction and slot reuse, cascade-recreated views are relinked, skipped frames and new scene
@@ -16,9 +16,9 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/core_resources.hpp"
-#include "nve/host/demo_counter_app.hpp"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/core_resources.hpp"
+#include "nv/host/demo_counter_app.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 // Counts every C++ heap allocation of this binary (the Rust runtime uses its own allocator).
 namespace {
@@ -35,22 +35,22 @@ void operator delete(void* p, size_t) noexcept { std::free(p); }
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 using testing::MovingRecorder;
 using testing::Recorder;
 template <class A>
 using Harness = testing::TreeHarness<A>;
 
-void set_height(Nve2Writer& w, uint32_t id, float h) {
-  w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(h));
+void set_height(Nv02Writer& w, uint32_t id, float h) {
+  w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(h));
 }
 
 /// ROOT(1) -> column(2)[a(3) h=30, b(4) h=40, c(5) h=50].
 template <class A>
 void mount_column(Harness<A>& h) {
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
   set_height(w, 3u, 30.0f);
   set_height(w, 4u, 40.0f);
   set_height(w, 5u, 50.0f);
@@ -78,7 +78,7 @@ void test_moved_only_nodes_get_move_not_update() {
 
   // Content + move in one frame: a full `update` (with the new geometry), never a `move` too.
   set_height(h.w, 3u, 30.0f);
-  h.w.set(4u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(4, 5, 6));
+  h.w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(4, 5, 6));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v[4].updates == b_updates + 1 && v[4].moves == 1);
@@ -106,9 +106,9 @@ void test_parent_origin_move_refreshes_child_local() {
   Harness<MovingRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);  // 2 column, 3 spacer, 4 p, 5 x
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
   set_height(w, 3u, 20.0f);
   set_height(w, 5u, 10.0f);
   w.set_children(4u, std::vector<uint32_t>{5u});
@@ -119,7 +119,7 @@ void test_parent_origin_move_refreshes_child_local() {
   auto& v = h.rec.views;
   CHECK(v[4].local.y == 20.0f && v[5].local.y == 0.0f);
   set_height(w, 3u, 10.0f);
-  w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_TOP, length_points(10.0f));
+  w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_TOP, length_points(10.0f));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v[4].local.y == 10.0f);
@@ -132,11 +132,11 @@ void test_reparent_with_unchanged_absolute_rect() {
   Harness<MovingRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);  // 2 column, 3 p1, 4 p2, 5 x
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
   set_height(w, 3u, 20.0f);
-  w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_TOP, length_points(20.0f));
+  w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_TOP, length_points(20.0f));
   set_height(w, 4u, 20.0f);
   set_height(w, 5u, 10.0f);
   w.set_children(3u, std::vector<uint32_t>{5u});
@@ -160,13 +160,13 @@ void test_reparent_between_styled_parents_at_one_origin() {
   Harness<MovingRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;  // ROOT(1) -> column(2)[p1(3)[p2(4), x(5) "x"]]: p2 empty at p1's origin
+  Nv02Writer& w = h.w;  // ROOT(1) -> column(2)[p1(3)[p2(4), x(5) "x"]]: p2 empty at p1's origin
   for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
   for (const auto& [id, size] : {std::pair{3u, 20.0f}, std::pair{4u, 30.0f}}) {
-    w.set_f32(id, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, size);
+    w.set_f32(id, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, size);
   }
-  CHECK(w.set_str(5u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "x"));
+  CHECK(w.set_str(5u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "x"));
   set_height(w, 5u, 10.0f);
   w.set_children(3u, std::vector<uint32_t>{4u, 5u});
   w.set_children(2u, std::vector<uint32_t>{3u});
@@ -175,7 +175,7 @@ void test_reparent_between_styled_parents_at_one_origin() {
   (void)h.sync();
   auto& v = h.rec.views;
   CHECK(v[5].attached_to == 3u && v[5].style.font_size == 20.0f);
-  const NveLayoutRect local = v[5].local;
+  const NvLayoutRect local = v[5].local;
   w.set_children(4u, std::vector<uint32_t>{5u});
   CHECK(h.submit());
   (void)h.sync();
@@ -191,14 +191,14 @@ void test_sparse_rows_survive_compaction_and_slot_reuse() {
   Harness<MovingRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   std::map<uint32_t, std::string> expect;  // packed id -> text
   w.create(1u);
   std::vector<uint32_t> kids;
   for (uint32_t id = 2u; id <= 9u; ++id) {
     w.create(id);
     expect[id] = "t" + std::to_string(id);
-    CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, expect[id]));
+    CHECK(w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, expect[id]));
     kids.push_back(id);
   }
   w.set_children(1u, kids);
@@ -222,7 +222,7 @@ void test_sparse_rows_survive_compaction_and_slot_reuse() {
   // Remove two middle rows and detach a third: the tail rows move into their places.
   w.remove(4u);
   w.remove(6u);
-  w.detach(3u, NVE_TABLE_TEXT_DESC);
+  w.detach(3u, NV_TABLE_TEXT_DESC);
   expect.erase(4u);
   expect.erase(6u);
   expect[3u] = "";
@@ -236,11 +236,11 @@ void test_sparse_rows_survive_compaction_and_slot_reuse() {
   for (const uint32_t id : {make_node_id(4u, 1u), make_node_id(6u, 1u), 10u, 11u}) {
     w.create(id);
     expect[id] = "n" + std::to_string(id);
-    CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, expect[id]));
+    CHECK(w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, expect[id]));
     kids.push_back(id);
   }
   expect[9u] = "edited";
-  CHECK(w.set_str(9u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "edited"));
+  CHECK(w.set_str(9u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "edited"));
   w.set_children(1u, kids);
   CHECK(h.submit());
   (void)h.sync();
@@ -257,16 +257,16 @@ void test_cascade_recreated_view_is_relinked() {
   Harness<SizeTaggedRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 4u; ++id) w.create(id);  // 2 styled parent, 3 cascaded child, 4 grandchild
-  w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 16.0f);
+  w.set_f32(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 16.0f);
   w.set_children(3u, std::vector<uint32_t>{4u});
   w.set_children(2u, std::vector<uint32_t>{3u});
   w.set_children(1u, std::vector<uint32_t>{2u});
   CHECK(h.submit());
   (void)h.sync();
   const int destroys = h.rec.destroys;
-  w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 40.0f);
+  w.set_f32(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 40.0f);
   CHECK(h.submit());
   (void)h.sync();
   auto& v = h.rec.views;
@@ -283,9 +283,9 @@ void test_skipped_frame_resyncs_fully() {
   CHECK(h.host != nullptr);
   if (!h.host) return;
   mount_column(h);
-  CHECK(h.w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "first"));
+  CHECK(h.w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "first"));
   CHECK(h.submit());
-  CHECK(h.w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "second"));
+  CHECK(h.w.set_str(4u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "second"));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.views[3].text == "first" && h.rec.views[4].text == "second");
@@ -301,9 +301,9 @@ void test_container_move_leaves_its_subtree_alone() {
   Harness<MovingRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;  // ROOT(1) -> column(2)[spacer(3), box(4)[row(5)[leaf(6), leaf(7)]]]
+  Nv02Writer& w = h.w;  // ROOT(1) -> column(2)[spacer(3), box(4)[row(5)[leaf(6), leaf(7)]]]
   for (uint32_t id = 1u; id <= 7u; ++id) w.create(id);
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
   set_height(w, 3u, 10.0f);
   set_height(w, 6u, 5.0f);
   set_height(w, 7u, 5.0f);
@@ -314,7 +314,7 @@ void test_container_move_leaves_its_subtree_alone() {
   CHECK(h.submit());
   CHECK(h.sync() == 7u);
   auto& v = h.rec.views;
-  const NveLayoutRect leaf = v[7].local;
+  const NvLayoutRect leaf = v[7].local;
   set_height(w, 3u, 30.0f);
   CHECK(h.submit());
   CHECK(h.sync() == 1u && v[3].updates == 2);  // the spacer
@@ -331,13 +331,13 @@ void test_dirty_resource_updates_its_clean_users() {
   CHECK(h.host != nullptr);
   if (!h.host) return;
   h.rec.module[5u] = 7u;  // node 5 also draws resource 7 (as a canvas would its draw list)
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   const auto rel = [](const char* c) { return encode_aria_relations(AriaRelations{c, {}, {}, {}}); };
   w.define_resource(7u, kAriaRelationsKind, rel("panel-a"));
   w.define_resource(8u, kBoxShadowsKind, encode_box_shadows(std::vector<BoxShadow>{BoxShadow{}}));
-  w.set(3u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
-  w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
-  w.set(5u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 8u);
+  w.set(3u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_RELATIONS, 7u);
+  w.set(4u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_RELATIONS, 7u);
+  w.set(5u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BOX_SHADOWS, 8u);
   mount_column(h);
   auto& v = h.rec.views;
   const auto updates = [&] { return std::vector<int>{v[2].updates, v[3].updates, v[4].updates, v[5].updates}; };
@@ -364,10 +364,10 @@ void test_dirty_resource_updates_its_clean_users() {
   before = updates();
   CHECK(h.sync() == 1u && v[5].updates == before[3] + 1);
 
-  // A background fill (`nve.res.background_fill`, solid: u32 tag 0 + u32 RGBA) read by the column.
-  const Key64 kFillKind = Key64::of("nve.res.background_fill");
+  // A background fill (`nv.res.background_fill`, solid: u32 tag 0 + u32 RGBA) read by the column.
+  const Key64 kFillKind = Key64::of("nv.res.background_fill");
   w.define_resource(12u, kFillKind, std::vector<uint8_t>{0u, 0u, 0u, 0u, 1u, 2u, 3u, 4u});
-  w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND_FILL, 12u);
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND_FILL, 12u);
   CHECK(h.submit());
   (void)h.sync();
   w.define_resource(12u, kFillKind, std::vector<uint8_t>{0u, 0u, 0u, 0u, 9u, 8u, 7u, 6u});
@@ -378,7 +378,7 @@ void test_dirty_resource_updates_its_clean_users() {
 
   // Node 3 re-points to 9: a later republish of 7 reaches only nodes 4 and 5; one of 9 only 3.
   w.define_resource(9u, kAriaRelationsKind, rel("panel-c"));
-  w.set(3u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 9u);
+  w.set(3u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_RELATIONS, 9u);
   CHECK(h.submit());
   (void)h.sync();
   w.define_resource(7u, kAriaRelationsKind, rel("panel-d"));
@@ -422,7 +422,7 @@ void test_new_scene_epoch_runs_a_full_pass() {
   CHECK(testing::published_scene_epoch(*h.host) != epoch);
   CHECK(h.sync() > 0u);
   CHECK(h.rec.views.count(40u) == 0u);  // no removal was published: only the full pass drops it
-  CHECK(h.rec.views[CounterApp::kTitle].text == "NVE native host");
+  CHECK(h.rec.views[CounterApp::kTitle].text == "NV native host");
   CHECK(h.rec.views[CounterApp::kColumn].updates > column_updates);  // same node: kept, re-applied
   CHECK(h.rec.creates < creates + 6);
   CHECK(h.rec.views[CounterApp::kCount].text == CounterApp::count_label(0));
@@ -448,7 +448,7 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
   Harness<Counter> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   constexpr uint32_t kRows = 1000u, kNodes = 10000u, kFirstRow = 4u, kFirstLeaf = kFirstRow + kRows;
   for (uint32_t id = 1u; id < kFirstLeaf + (kNodes - kFirstLeaf); ++id) w.create(id);
   std::vector<uint32_t> rows, leaves;
@@ -457,7 +457,7 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
     rows.push_back(id);
   }
   for (uint32_t id = kFirstLeaf; id < kNodes; ++id) {
-    CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "leaf"));
+    CHECK(w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "leaf"));
     set_height(w, id, 1.0f);
     leaves.push_back(id);
   }
@@ -468,7 +468,7 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
   constexpr uint32_t kSharedRes = 77u, kResUsers = 100u;
   w.define_resource(kSharedRes, kAriaRelationsKind, encode_aria_relations(AriaRelations{"rel-0", {}, {}, {}}));
   for (uint32_t i = 0u; i < kResUsers; ++i)
-    w.set(kFirstLeaf + 100u + i, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, kSharedRes);
+    w.set(kFirstLeaf + 100u + i, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_RELATIONS, kSharedRes);
   CHECK(h.submit());
   using Clock = std::chrono::steady_clock;
   const auto us = [](Clock::duration d) { return std::chrono::duration<double, std::micro>(d).count(); };
@@ -480,7 +480,7 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
   double paint_us = 0.0;
   size_t paint_allocs = 0u;
   for (uint32_t round = 0u; round < 8u; ++round) {
-    w.set(kFirstLeaf + 7u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(static_cast<uint8_t>(round), 1, 2));
+    w.set(kFirstLeaf + 7u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(static_cast<uint8_t>(round), 1, 2));
     CHECK(h.submit());
     auto guard = h.host->runtime().acquire_scene();
     CHECK(guard.has_value());
@@ -587,7 +587,7 @@ void test_sync_hooks_finish_runs_on_exception() {
 
   // 1. Throw from `begin_sync()`: `finish_sync()` must NOT run; retry runs a full sync.
   h.rec.throw_on_begin = true;
-  h.w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(7, 8, 9));
+  h.w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(7, 8, 9));
   CHECK(h.submit());
   expect_throw("begin");
   CHECK(h.rec.begins == 2 && h.rec.finishes == 1 && !h.rec.in_sync);
@@ -597,7 +597,7 @@ void test_sync_hooks_finish_runs_on_exception() {
 
   // 2. Throw from `update()`: unwind runs `finish_sync()`; retry recovers with a full pass.
   h.rec.throw_on_update = true;
-  h.w.set(4u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
+  h.w.set(4u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
   CHECK(h.submit());
   expect_throw("update");
   CHECK(h.rec.begins == 4 && h.rec.finishes == 3 && !h.rec.in_sync);
@@ -611,7 +611,7 @@ void test_sync_hooks_finish_runs_on_exception() {
 
   // 4. Throw from normal-path `finish_sync()`: called once, frame not committed, retry runs full.
   h.rec.throw_on_finish = true;
-  h.w.set(5u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(4, 5, 6));
+  h.w.set(5u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(4, 5, 6));
   CHECK(h.submit());
   expect_throw("finish");
   CHECK(h.rec.begins == 7 && h.rec.finishes == 6 && !h.rec.in_sync);
@@ -637,9 +637,9 @@ int main() {
   test_ten_thousand_nodes_sync_is_o_changed();
   test_sync_hooks_finish_runs_on_exception();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_retained_tree_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_retained_tree_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_retained_tree_test: ok\n");
+  printf("nv_host_retained_tree_test: ok\n");
   return 0;
 }

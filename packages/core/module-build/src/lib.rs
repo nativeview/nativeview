@@ -1,7 +1,7 @@
-//! Shared `build.rs` helpers (`cc`-only) for NVE native OS capability modules.
+//! Shared `build.rs` helpers (`cc`-only) for NV native OS capability modules.
 //!
 //! Consolidates Apple Objective-C, Win32 C, and Linux C / `pkg-config` native core compilation
-//! across `packages/modules/*` and `nve new module` templates without pulling in `nve-codegen`.
+//! across `packages/modules/*` and `nv new module` templates without pulling in `nativeview-codegen`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

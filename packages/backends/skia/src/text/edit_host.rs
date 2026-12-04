@@ -1,10 +1,10 @@
 //! Generic focused-control editing extension point ([`SkiaEditHandler`]) implemented by opt-in
-//! capability leaves (such as `nve-text-input-skia`) and consumed by `SkiaBackend` and desktop
+//! capability leaves (such as `nativeview-text-input-skia`) and consumed by `SkiaBackend` and desktop
 //! hosts without coupling either backend to any capability table.
 
-use nve_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
-use nve_engine::LayoutRect;
-use nve_store::NodeStore;
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
+use nativeview_engine::LayoutRect;
+use nativeview_store::NodeStore;
 
 use crate::text::CosmicTextEngine;
 

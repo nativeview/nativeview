@@ -1,7 +1,7 @@
-//! Skia [`SkiaTableSystem`] + [`SkiaEditHandler`] leaf adapter for `nve.text_input`
+//! Skia [`SkiaTableSystem`] + [`SkiaEditHandler`] leaf adapter for `nv.text_input`
 //! ([`TextInputSkiaSystem`]).
 //!
-//! Registering [`TextInputSkiaSystem::new`] onto a [`SkiaBackend`](nve_backend_skia::SkiaBackend)
+//! Registering [`TextInputSkiaSystem::new`] onto a [`SkiaBackend`](nativeview_backend_skia::SkiaBackend)
 //! wires both direct-paint rendering (focus ring, selection highlights, placeholder, password
 //! bullet masking, multiline text, IME preedit underline, device-pixel-snapped caret) and
 //! interactive UAX #29 editing, BiDi caret navigation, clipboard copy/cut/paste, pointer
@@ -16,15 +16,15 @@ mod paint;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     CosmicTextEngine, DirectPaintCtx, PluginCanvas, SkiaEditHandler, SkiaPaintPhase,
     SkiaTableSystem,
 };
-use nve_engine::editing::{clamp_grapheme_boundary, TextFocusState};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, NveTable, TableSet, TableSlot};
-use nve_tables::tables::{Layout, TextContent, Typography};
-use nve_text_input::TextInput;
+use nativeview_engine::editing::{clamp_grapheme_boundary, TextFocusState};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Layout, TextContent, Typography};
+use nativeview_text_input::TextInput;
 
 use crate::edit::effective_value;
 use crate::geometry::{
@@ -59,7 +59,7 @@ impl TextInputSkiaState {
 }
 
 /// Direct-paint [`SkiaTableSystem`] + [`SkiaEditHandler`] plugin for [`TextInput`]
-/// (`nve.text_input`).
+/// (`nv.text_input`).
 ///
 /// Cloning shares the same internal editing state (`Arc<Mutex<...>>`), so callers and tests can
 /// retain a handle to inspect caret/selection/IME state while registering the system onto a

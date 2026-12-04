@@ -1,9 +1,9 @@
-use nve_abi::{EventSet, InteractionEvent, NVE_PRIMARY_SLOT_NONE, SurfaceId};
-use nve_tables::tables::{
+use nativeview_abi::{EventSet, InteractionEvent, NV_PRIMARY_SLOT_NONE, SurfaceId};
+use nativeview_tables::tables::{
     core_realization_order, FlexDirection, Interaction, Layout, TextContent, Typography, Visual,
 };
-use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba};
+use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba};
 
 use crate::{HeadlessBackend, HeadlessMutation};
 
@@ -58,12 +58,12 @@ fn headless_commit_layout_hit_test_scene_view_and_frame0_export() {
     assert_eq!(backend.hit_test(&store, 100.0, 20.0), None);
 
     // The plain root realizes no table; the title's realizing table is `TextContent`.
-    assert_eq!(store.primary_slot(NodeId::ROOT).0, NVE_PRIMARY_SLOT_NONE);
+    assert_eq!(store.primary_slot(NodeId::ROOT).0, NV_PRIMARY_SLOT_NONE);
     assert_eq!(store.primary_slot(title), TextContent::slot());
 
-    // Frame-0 NVE2 export round-trips cleanly into a cold replica with live layout.
+    // Frame-0 NV02 export round-trips cleanly into a cold replica with live layout.
     let meta = Frame0Meta {
-        table_schema_hash: nve_tables::tables::core_tables_schema_hash(),
+        table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
         app_build_id: 1,
         env_hash: 0,
     };
@@ -85,7 +85,7 @@ fn headless_commit_layout_hit_test_scene_view_and_frame0_export() {
 
 #[test]
 fn visibility_hidden_blocks_hit_test_while_opacity_zero_remains_hittable_and_fixed_uses_viewport() {
-    use nve_tables::tables::{BoxShadow, BoxShadows, Position, Visibility};
+    use nativeview_tables::tables::{BoxShadow, BoxShadows, Position, Visibility};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -169,7 +169,7 @@ fn visibility_hidden_blocks_hit_test_while_opacity_zero_remains_hittable_and_fix
 
 #[test]
 fn hit_test_recurses_into_visible_child_under_visibility_hidden_parent() {
-    use nve_tables::tables::Visibility;
+    use nativeview_tables::tables::Visibility;
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = HeadlessBackend::new();
@@ -215,8 +215,8 @@ fn hit_test_recurses_into_visible_child_under_visibility_hidden_parent() {
 
 #[test]
 fn display_none_collapses_to_zero_layout_no_hit_and_auto_cursor() {
-    use nve_tables::interaction::CursorKind;
-    use nve_tables::tables::Display;
+    use nativeview_tables::interaction::CursorKind;
+    use nativeview_tables::tables::Display;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

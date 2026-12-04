@@ -1,4 +1,4 @@
-//! Dioxus 0.7 reactive multiplayer & live SDUI bridge (`nve-sync-dioxus`) built on `nve-sync`.
+//! Dioxus 0.7 reactive multiplayer & live SDUI bridge (`nativeview-sync-dioxus`) built on `nativeview-sync`.
 //!
 //! Portable across native desktop/mobile/server and `wasm32-unknown-unknown` with zero `tokio`,
 //! `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies.
@@ -25,9 +25,9 @@ pub use hooks::{
 };
 pub use live_slot::{
     LiveInputSlot, LiveInputSlotProps, LiveSlot, LiveSlotProps, StreamBoundary, StreamSlotRole,
-    NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+    NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR,
 };
-pub use nve_sync::{
+pub use nativeview_sync::{
     OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
     SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncValue,
 };
@@ -52,7 +52,7 @@ pub mod prelude {
     };
     pub use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence};
     pub use crate::runtime::{OutboundWakeKind, RoomHandle, SyncListItem};
-    pub use nve_sync::{
+    pub use nativeview_sync::{
         OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
         SyncListKey, SyncRejectReason, SyncValue,
     };

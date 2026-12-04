@@ -2,9 +2,9 @@
 //! (`TransportError`), and zero-waste stack-first request encoding helpers (`StackWriter`,
 //! `with_stack_writer`, `try_with_stack_writer`, and canonical float stack encoders).
 //!
-//! Lives in `nve-codec` (`#![forbid(unsafe_code)]`, zero runtime/engine/ABI dependencies) so
+//! Lives in `nativeview-codec` (`#![forbid(unsafe_code)]`, zero runtime/engine/ABI dependencies) so
 //! capability modules, RPC clients, and host adapters can share one clean transport abstraction
-//! without coupling to `nve-abi` or `nve-host-services`.
+//! without coupling to `nativeview-abi` or `nativeview-host-services`.
 
 use core::fmt;
 use std::sync::Arc;
@@ -479,7 +479,7 @@ pub const fn encode_f64_stack(v: f64) -> [u8; 8] {
     canonical_f64_bits(v).to_le_bytes()
 }
 
-/// Encodes an optional raw UTF-8 string using NVE's zero-framing `OptRawStr` layout
+/// Encodes an optional raw UTF-8 string using NV's zero-framing `OptRawStr` layout
 /// (`[0]` for `None`, `[1, utf8...]` for `Some`) in a single allocation.
 #[must_use]
 #[inline]
@@ -495,7 +495,7 @@ pub fn encode_opt_raw_str(text: Option<&str>) -> Vec<u8> {
     }
 }
 
-/// Decodes an optional raw UTF-8 string from NVE's zero-framing `OptRawStr` layout, preserving
+/// Decodes an optional raw UTF-8 string from NV's zero-framing `OptRawStr` layout, preserving
 /// exact [`CodecError`] diagnostics (`Truncated`, `TrailingBytes`, `InvalidUtf8`, `BadBool`).
 #[inline]
 pub fn decode_opt_raw_str(bytes: &[u8]) -> Result<Option<String>, CodecError> {

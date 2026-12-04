@@ -1,18 +1,18 @@
-//! Registration smoke test of `nve-{{cap}}-{{leaf}}`, plus a zero-allocation guard on its lookup.
+//! Registration smoke test of `nativeview-{{cap}}-{{leaf}}`, plus a zero-allocation guard on its lookup.
 
 use std::hint::black_box;
 
-use nve_backend_{{leaf}}::{{registry}};
-use nve_store::NveTable;
-use nve_test_support::count_allocs;
-use nve_{{snake}}::{{pascal}};
+use nativeview_backend_{{leaf}}::{{registry}};
+use nativeview_store::NvTable;
+use nativeview_test_support::count_allocs;
+use nativeview_{{snake}}::{{pascal}};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn register_installs_the_{{snake}}_table_system() {
     let mut registry = {{registry}}::new();
-    nve_{{snake}}_{{leaf}}::register(&mut registry);
+    nativeview_{{snake}}_{{leaf}}::register(&mut registry);
     assert_eq!(registry.iter().len(), 1);
     let system = registry.get({{pascal}}::slot()).expect("the {{cap}} {{leaf}} leaf is registered");
     assert_eq!(system.slot(), {{pascal}}::slot());

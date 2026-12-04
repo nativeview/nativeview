@@ -1,15 +1,15 @@
-/// Flutter [Canvas] chart renderer supporting all 7 [NveChartKind] visualizations matching
-/// `nve-charts-skia` geometry, palette slots, axes, reference lines, treemaps, and heatmaps.
+/// Flutter [Canvas] chart renderer supporting all 7 [NvChartKind] visualizations matching
+/// `nativeview-charts-skia` geometry, palette slots, axes, reference lines, treemaps, and heatmaps.
 library;
 
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:nve_charts_dart/nve_charts_dart.dart';
-import 'package:nve_flutter/nve_flutter.dart' show nveColor;
+import 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart' show nvColor;
 
-final class NveChartPainter {
-  NveChartPainter();
+final class NvChartPainter {
+  NvChartPainter();
 
   final Paint _fill = Paint()
     ..style = PaintingStyle.fill
@@ -24,13 +24,13 @@ final class NveChartPainter {
   final Path _linePath = Path();
   final Path _areaPath = Path();
 
-  static Color _color(NveChartPalette pal, NveChartColorSlot slot, [double alphaScale = 1.0]) {
+  static Color _color(NvChartPalette pal, NvChartColorSlot slot, [double alphaScale = 1.0]) {
     final packed = pal.colorRgba(slot);
     if (alphaScale >= 0.999) {
-      return nveColor(packed);
+      return nvColor(packed);
     }
     final a = ((((packed >>> 24) & 0xFF) * alphaScale).round()).clamp(0, 255);
-    return nveColor((packed & 0x00FFFFFF) | (a << 24));
+    return nvColor((packed & 0x00FFFFFF) | (a << 24));
   }
 
   /// Paints [spec] with [palette] inside [bounds] on [canvas], clipped by [borderRadius],
@@ -38,10 +38,10 @@ final class NveChartPainter {
   void paint(
     Canvas canvas,
     Rect bounds,
-    NveChartSpecData spec,
-    NveChartPalette palette, {
+    NvChartSpecData spec,
+    NvChartPalette palette, {
     double borderRadius = 0.0,
-    NveChartSelection? selected,
+    NvChartSelection? selected,
   }) {
     if (!bounds.width.isFinite ||
         !bounds.height.isFinite ||
@@ -62,7 +62,7 @@ final class NveChartPainter {
       }
       canvas.translate(bounds.left, bounds.top);
 
-      _fill.color = _color(palette, NveChartColorSlot.bg);
+      _fill.color = _color(palette, NvChartColorSlot.bg);
       canvas.drawRRect(
         RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, frame.width, frame.height), const Radius.circular(6.0)),
         _fill,
@@ -73,13 +73,13 @@ final class NveChartPainter {
       }
 
       switch (spec.kind) {
-        case NveChartKind.bar || NveChartKind.stackedBar:
+        case NvChartKind.bar || NvChartKind.stackedBar:
           _paintBars(canvas, spec, palette, plot);
-        case NveChartKind.line || NveChartKind.area || NveChartKind.sparkline:
+        case NvChartKind.line || NvChartKind.area || NvChartKind.sparkline:
           _paintLines(canvas, spec, palette, plot);
-        case NveChartKind.treemap:
+        case NvChartKind.treemap:
           _paintTreemap(canvas, spec, palette, plot, selected);
-        case NveChartKind.heatmap:
+        case NvChartKind.heatmap:
           _paintHeatmap(canvas, spec, palette, plot, selected);
       }
     } finally {
@@ -153,9 +153,9 @@ final class NveChartPainter {
     }
   }
 
-  void _paintLegend(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, double startX, double y, double w) {
+  void _paintLegend(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, double startX, double y, double w) {
     var cx = startX;
-    final textColor = _color(pal, NveChartColorSlot.textMuted);
+    final textColor = _color(pal, NvChartColorSlot.textMuted);
     for (final s in spec.series) {
       if (s.name.isEmpty || cx > w - 16.0) continue;
       _fill.color = _color(pal, s.colorSlot);
@@ -178,15 +178,15 @@ final class NveChartPainter {
 
   void _paintAxes(
     Canvas canvas,
-    NveChartSpecData spec,
-    NveChartPalette pal,
+    NvChartSpecData spec,
+    NvChartPalette pal,
     ChartPlotRect plot,
     ChartAxisLayout axis,
     bool isBar,
   ) {
-    final gridColor = _color(pal, NveChartColorSlot.grid);
-    final axisColor = _color(pal, NveChartColorSlot.axis);
-    final muted = _color(pal, NveChartColorSlot.textMuted);
+    final gridColor = _color(pal, NvChartColorSlot.grid);
+    final axisColor = _color(pal, NvChartColorSlot.axis);
+    final muted = _color(pal, NvChartColorSlot.textMuted);
 
     if (spec.horizontal && isBar) {
       for (final tick in axis.ticks) {
@@ -269,8 +269,8 @@ final class NveChartPainter {
     }
   }
 
-  void _paintAxisTitles(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, ChartPlotRect plot) {
-    final muted = _color(pal, NveChartColorSlot.textMuted);
+  void _paintAxisTitles(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, ChartPlotRect plot) {
+    final muted = _color(pal, NvChartColorSlot.textMuted);
     if (spec.xTitle.isNotEmpty) {
       _paintText(
         canvas,
@@ -302,8 +302,8 @@ final class NveChartPainter {
 
   void _paintReferenceLines(
     Canvas canvas,
-    NveChartSpecData spec,
-    NveChartPalette pal,
+    NvChartSpecData spec,
+    NvChartPalette pal,
     ChartPlotRect plot,
     ChartAxisLayout axis,
   ) {
@@ -347,7 +347,7 @@ final class NveChartPainter {
     }
   }
 
-  void _paintBars(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, ChartPlotRect plot) {
+  void _paintBars(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, ChartPlotRect plot) {
     final axis = computeChartValueAxis(spec);
     _paintAxes(canvas, spec, pal, plot, axis, true);
     for (final b in computeChartBars(spec, plot, axis)) {
@@ -362,13 +362,13 @@ final class NveChartPainter {
     _paintReferenceLines(canvas, spec, pal, plot, axis);
   }
 
-  void _paintLines(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, ChartPlotRect plot) {
+  void _paintLines(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, ChartPlotRect plot) {
     final axis = computeChartValueAxis(spec);
-    if (spec.kind != NveChartKind.sparkline) {
+    if (spec.kind != NvChartKind.sparkline) {
       _paintAxes(canvas, spec, pal, plot, axis, false);
     }
     final cats = chartCategoryCount(spec);
-    final strokeW = spec.kind == NveChartKind.sparkline ? 1.75 : 2.0;
+    final strokeW = spec.kind == NvChartKind.sparkline ? 1.75 : 2.0;
 
     for (final s in spec.series) {
       final pts = <Offset>[];
@@ -380,7 +380,7 @@ final class NveChartPainter {
       }
       if (pts.isEmpty) continue;
       final color = _color(pal, s.colorSlot);
-      if ((spec.kind == NveChartKind.area || s.areaFill) && pts.length >= 2) {
+      if ((spec.kind == NvChartKind.area || s.areaFill) && pts.length >= 2) {
         _areaPath
           ..reset()
           ..moveTo(pts.first.dx, plot.bottom);
@@ -415,23 +415,23 @@ final class NveChartPainter {
         canvas.drawCircle(pts.first, 3.0, _fill);
       }
     }
-    if (spec.kind != NveChartKind.sparkline) {
+    if (spec.kind != NvChartKind.sparkline) {
       _paintReferenceLines(canvas, spec, pal, plot, axis);
     }
   }
 
   void _paintTreemap(
     Canvas canvas,
-    NveChartSpecData spec,
-    NveChartPalette pal,
+    NvChartSpecData spec,
+    NvChartPalette pal,
     ChartPlotRect plot,
-    NveChartSelection? selected,
+    NvChartSelection? selected,
   ) {
     final layout = computeChartTreemap(spec, plot.w, plot.h);
-    final surfaceColor = _color(pal, NveChartColorSlot.surface);
-    final gridColor = _color(pal, NveChartColorSlot.grid);
-    final textColor = _color(pal, NveChartColorSlot.text);
-    final mutedColor = _color(pal, NveChartColorSlot.textMuted);
+    final surfaceColor = _color(pal, NvChartColorSlot.surface);
+    final gridColor = _color(pal, NvChartColorSlot.grid);
+    final textColor = _color(pal, NvChartColorSlot.text);
+    final mutedColor = _color(pal, NvChartColorSlot.textMuted);
 
     for (final g in layout.groups) {
       final gx = plot.x + g.normRect.x * plot.w;
@@ -512,7 +512,7 @@ final class NveChartPainter {
       }
       if (isSelected) {
         _stroke
-          ..color = _color(pal, NveChartColorSlot.focus)
+          ..color = _color(pal, NvChartColorSlot.focus)
           ..strokeWidth = 2.25;
       } else {
         _stroke
@@ -554,15 +554,15 @@ final class NveChartPainter {
 
   void _paintHeatmap(
     Canvas canvas,
-    NveChartSpecData spec,
-    NveChartPalette pal,
+    NvChartSpecData spec,
+    NvChartPalette pal,
     ChartPlotRect plot,
-    NveChartSelection? selected,
+    NvChartSelection? selected,
   ) {
     final layout = computeChartHeatmap(spec, plot);
     if (layout.rows == 0 || layout.cols == 0) return;
-    final muted = _color(pal, NveChartColorSlot.textMuted);
-    final textColor = _color(pal, NveChartColorSlot.text);
+    final muted = _color(pal, NvChartColorSlot.textMuted);
+    final textColor = _color(pal, NvChartColorSlot.text);
 
     for (var ri = 0; ri < math.min(spec.yLabels.length, layout.rows); ri++) {
       final short = truncateChartLabel(spec.yLabels[ri], 10);
@@ -604,7 +604,7 @@ final class NveChartPainter {
       canvas.drawRRect(rr, _fill);
       if (isSelected) {
         _stroke
-          ..color = _color(pal, NveChartColorSlot.focus)
+          ..color = _color(pal, NvChartColorSlot.focus)
           ..strokeWidth = 2.25;
       } else {
         _stroke

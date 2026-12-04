@@ -1,6 +1,6 @@
 //! Branchless dirty tracking ([`DirtyList`]) and table row writer ([`RowWriter`]).
 
-use nve_abi::table::Word;
+use nativeview_abi::table::Word;
 
 use crate::id::{NodeIndex, ResourceId};
 pub(crate) mod patch;

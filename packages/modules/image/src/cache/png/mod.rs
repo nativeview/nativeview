@@ -12,7 +12,7 @@ use std::io::Read;
 
 use flate2::bufread::ZlibDecoder;
 
-use nve_media_fit::compute_scaled_dimensions;
+use nativeview_media_fit::compute_scaled_dimensions;
 mod chunks;
 pub(super) mod rows;
 

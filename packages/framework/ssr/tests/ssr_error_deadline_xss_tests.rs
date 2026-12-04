@@ -1,10 +1,10 @@
-//! Slice 1c `nve-ssr` integration scenarios:
+//! Slice 1c `nativeview-ssr` integration scenarios:
 //! 5. Post-headers `DomainErr` inside `<QuerySuspense>` streaming `<ErrorBoundary>` fallback +
-//!    `DomainErr` `NVEQ` v2 entry with zero mismatches and zero duplicate client RPCs.
-//! 6. `total_deadline` expiry emitting `<template data-nve-stream-end>` cleanly and client
+//!    `DomainErr` `NV0Q` v2 entry with zero mismatches and zero duplicate client RPCs.
+//! 6. `total_deadline` expiry emitting `<template data-nv-stream-end>` cleanly and client
 //!    recovery via `QueryClient::finish_ssr_stream()`.
 //! 7. Adversarial XSS payloads across query data and `SsrPageOptions` attributes safely escaped
-//!    and round-tripping byte-for-byte in `NVEQ` v2.
+//!    and round-tripping byte-for-byte in `NV0Q` v2.
 
 mod support;
 
@@ -12,20 +12,20 @@ use core::time::Duration;
 use std::time::Instant;
 
 use http::StatusCode;
-use nve_abi::{FrameId, SurfaceId};
-use nve_backend_web::{NVE_STREAM_KEEPALIVE_COMMENT, WebBackend};
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_http_hyper::HttpBody;
-use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_web::{NV_STREAM_KEEPALIVE_COMMENT, WebBackend};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
 use tokio::sync::oneshot;
 
 use support::*;
 
 // ---------------------------------------------------------------------------
-// Test 5: Post-headers DomainErr streams ErrorBoundary fallback + NVEQ DomainErr
+// Test 5: Post-headers DomainErr streams ErrorBoundary fallback + NV0Q DomainErr
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -84,7 +84,7 @@ async fn scenario_5_post_headers_domain_err_streams_error_boundary_and_hydrates_
     let mut body = resp.into_body();
 
     let shell = read_next_chunk(&mut body).await.unwrap();
-    assert!(shell.contains("<slot name=\"nve-slot-secret-panel\">"));
+    assert!(shell.contains("<slot name=\"nv-slot-secret-panel\">"));
 
     // Resolve with DomainErr post-headers!
     transport.release("secret-panel");
@@ -95,10 +95,10 @@ async fn scenario_5_post_headers_domain_err_streams_error_boundary_and_hydrates_
     assert!(err_chunk.contains("DOMAIN_ERR_UI:"), "{err_chunk}");
     assert!(err_chunk.contains("insufficient role"), "{err_chunk}");
     let q1 = err_chunk
-        .find("data-nve-seq=\"1\"")
-        .expect("seq=1 DomainErr NVEQ");
+        .find("data-nv-seq=\"1\"")
+        .expect("seq=1 DomainErr NV0Q");
     let slot = err_chunk
-        .find("<div slot=\"nve-slot-secret-panel\"")
+        .find("<div slot=\"nv-slot-secret-panel\"")
         .expect("resolved error slot");
     assert!(q1 < slot);
 
@@ -207,16 +207,16 @@ async fn scenario_6_total_deadline_expiry_emits_stream_end_and_client_recovers()
     assert!(full_html.contains("READY:Fast Ready"), "{full_html}");
     assert!(full_html.contains("WAIT_SLOW"), "{full_html}");
     assert!(
-        !full_html.contains("<div slot=\"nve-slot-slow\""),
+        !full_html.contains("<div slot=\"nv-slot-slow\""),
         "{full_html}"
     );
     assert!(
-        full_html.contains(NVE_STREAM_KEEPALIVE_COMMENT),
+        full_html.contains(NV_STREAM_KEEPALIVE_COMMENT),
         "keepalive should tick before deadline"
     );
     assert!(
         full_html
-            .contains("<template data-nve-stream-end></template></div></div>\n</body>\n</html>\n"),
+            .contains("<template data-nv-stream-end></template></div></div>\n</body>\n</html>\n"),
         "deadline expiry must emit clean stream-end trailer: {full_html}"
     );
 
@@ -243,7 +243,7 @@ async fn scenario_6_total_deadline_expiry_emits_stream_end_and_client_recovers()
     );
     assert_eq!(cli_transport.call_count(), 0);
 
-    // Client detects `<template data-nve-stream-end>` and calls `finish_ssr_stream()` ->
+    // Client detects `<template data-nv-stream-end>` and calls `finish_ssr_stream()` ->
     // recovers ONLY `slow` via client Transport (1 RPC, NOT re-fetching `fast`!)
     assert_eq!(cli_client.finish_ssr_stream(), 1);
     pump_client_settled(&mut cli_surface, &mut cli_web, &mut frame);
@@ -260,7 +260,7 @@ async fn scenario_6_total_deadline_expiry_emits_stream_end_and_client_recovers()
 }
 
 // ---------------------------------------------------------------------------
-// Test 7: Adversarial XSS escaping & lossless NVEQ v2 round-trip
+// Test 7: Adversarial XSS escaping & lossless NV0Q v2 round-trip
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -329,7 +329,7 @@ async fn scenario_7_adversarial_xss_payloads_safely_escaped_and_round_tripped() 
         transport.set_ok("n", XSS_NUL);
         if streaming {
             // Hybrid waterfall: "s" resolves synchronously during Frame 1, then "st" suspends
-            // asynchronously (forcing SuspenseBoundary to restore `<NveStreamSlot>` before headers!),
+            // asynchronously (forcing SuspenseBoundary to restore `<NvStreamSlot>` before headers!),
             // then "t" resolves synchronously and "n" suspends asynchronously mid-stream.
             transport.gate("st");
             transport.gate("n");
@@ -397,7 +397,7 @@ async fn scenario_7_adversarial_xss_payloads_safely_escaped_and_round_tripped() 
             "async_boot_src must be attribute-escaped ({streaming}): {html}"
         );
 
-        // Verify lossless byte-for-byte NVEQ v2 round-trip of ALL 4 adversarial payloads!
+        // Verify lossless byte-for-byte NV0Q v2 round-trip of ALL 4 adversarial payloads!
         let verify_client = erased_query_client(ControlledTransport::default());
         let hydrated_stats = hydrate_client_from_html(&verify_client, &html);
         for (k, expected) in [
@@ -415,7 +415,7 @@ async fn scenario_7_adversarial_xss_payloads_safely_escaped_and_round_tripped() 
                     "missing round-tripped XSS payload for streaming={streaming}, key={k}, hydrated={hydrated_stats:?}, html={html}"
                 )
             });
-            assert_eq!(got.body, expected, "lossless NVEQ round-trip for key={k}");
+            assert_eq!(got.body, expected, "lossless NV0Q round-trip for key={k}");
         }
     }
 }

@@ -3,7 +3,7 @@
 use core::time::Duration;
 
 use http::StatusCode;
-use nve_backend_web::WebBackend;
+use nativeview_backend_web::WebBackend;
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
 pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(5);
@@ -70,13 +70,13 @@ impl SsrLocalPoolConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamPlan {
     /// Maximum wall-clock time spent waiting for pending suspense slots after the shell flushes.
-    /// When exceeded, the server emits `<template data-nve-stream-end></template>` cleanly so the
+    /// When exceeded, the server emits `<template data-nv-stream-end></template>` cleanly so the
     /// client recovers remaining pending slots via `QueryClient::finish_ssr_stream()`.
     pub total_deadline: Duration,
-    /// Interval between `<!-- nve-keepalive -->\n` proxy heartbeats (`Duration::ZERO` disables
+    /// Interval between `<!-- nv-keepalive -->\n` proxy heartbeats (`Duration::ZERO` disables
     /// keepalive comments).
     pub keepalive_interval: Duration,
-    /// Bounded `mpsc::channel<Bytes>` capacity feeding Hyper's [`nve_http_hyper::ChannelBody`].
+    /// Bounded `mpsc::channel<Bytes>` capacity feeding Hyper's [`nativeview_http_hyper::ChannelBody`].
     pub channel_capacity: usize,
 }
 
@@ -134,10 +134,10 @@ pub struct SsrPageOptions {
     /// Optional ES module URL preloaded via `<link rel="modulepreload" href="...">` in `<head>`.
     pub modulepreload_src: Option<String>,
     /// Optional ES module URL emitted as `<script type="module" async src="..."></script>`
-    /// strictly after `seq=0` query hydration ack (or `<template data-nve-stream-end>` on fast path).
+    /// strictly after `seq=0` query hydration ack (or `<template data-nv-stream-end>` on fast path).
     pub async_boot_src: Option<String>,
     /// Opt-in pre-hydration inline event replay snippet (`false` by default for strict
-    /// zero-inline-JS CSP). Enabling it emits an inline `<script data-nve-replay>`, which a strict
+    /// zero-inline-JS CSP). Enabling it emits an inline `<script data-nv-replay>`, which a strict
     /// CSP blocks unless `script-src` allows it (its hash or a per-request nonce, or a relaxed
     /// `'unsafe-inline'`).
     pub enable_event_replay: bool,

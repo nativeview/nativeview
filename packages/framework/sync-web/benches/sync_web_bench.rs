@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-sync-web`:
+//! Criterion micro-benchmarks for `nativeview-sync-web`:
 //! - Outbound `WebSyncDriver` presence datagram framing (`poll_presence_wire_into`)
 //! - Inbound `WebSyncDriver` presence datagram dispatch (`on_datagram_bytes`)
 //! - Outbound & inbound `SyncFrame` framing latency
@@ -12,35 +12,35 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_sync::{
-        encode_single_presence_into, CrdtRecord, CrdtValue, HlcTimestamp, NveCrdtDelta, OpId,
+    use nativeview_sync::{
+        encode_single_presence_into, CrdtRecord, CrdtValue, HlcTimestamp, NvCrdtDelta, OpId,
         PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey, SyncBody, SyncClient, SyncFrame,
         VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
     };
-    use nve_sync_web::{
+    use nativeview_sync_web::{
         BrowserCapabilities, WebSyncConfig, WebSyncDriver, WireStreamDeframer,
         PRESENCE_WIRE_BUF_LEN,
     };
-    use nve_wire_core::{
-        encode_wire_frame_into_slice, NveWireChannel, NveWireFrame, NveWireHeader,
-        NveWireHelloAck, NveWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS,
-        NVE_WIRE_FLAG_DATAGRAM,
+    use nativeview_wire_core::{
+        encode_wire_frame_into_slice, NvWireChannel, NvWireFrame, NvWireHeader,
+        NvWireHelloAck, NvWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS,
+        NV_WIRE_FLAG_DATAGRAM,
     };
 
     fn ready_driver(room_id: RoomId, peer: PeerId) -> (WebSyncDriver, SyncClient) {
-        let cfg = WebSyncConfig::new("wss://bench.invalid/nve-wire")
-            .with_webtransport_url("https://bench.invalid:4433/nve-wire");
+        let cfg = WebSyncConfig::new("wss://bench.invalid/nativeview-wire")
+            .with_webtransport_url("https://bench.invalid:4433/nativeview-wire");
         let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::webtransport_and_websocket());
         let mut client = SyncClient::new(room_id, peer);
         let tr = driver.begin_connect().expect("begin");
         let _ = driver.on_transport_open(tr, 1_000).expect("open");
-        let ack = NveWireFrame::new(
-            NveWireKind::HelloAck,
+        let ack = NvWireFrame::new(
+            NvWireKind::HelloAck,
             1,
-            NveWireHelloAck {
+            NvWireHelloAck {
                 session_id: 1,
                 schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
-                server_capabilities: NVE_WIRE_CAP_DATAGRAMS,
+                server_capabilities: NV_WIRE_CAP_DATAGRAMS,
             }
             .encode()
             .to_vec(),
@@ -53,7 +53,7 @@ mod native {
             room_id,
             SyncBody::JoinAck {
                 assigned_peer_id: peer,
-                authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+                authority_mode: nativeview_sync::AuthorityMode::CrdtPeer,
                 presence_hz: 30,
                 max_presence_bytes: 256,
                 room_epoch: 1,
@@ -114,10 +114,10 @@ mod native {
                 )
                 .expect("encode presence");
                 let wlen = encode_wire_frame_into_slice(
-                    NveWireHeader {
-                        channel: NveWireChannel::Presence,
-                        kind: NveWireKind::Presence,
-                        flags: NVE_WIRE_FLAG_DATAGRAM,
+                    NvWireHeader {
+                        channel: NvWireChannel::Presence,
+                        kind: NvWireKind::Presence,
+                        flags: NV_WIRE_FLAG_DATAGRAM,
                         sequence: rx_step,
                         payload_len: plen as u32,
                     },
@@ -184,7 +184,7 @@ mod native {
                     room_id,
                     SyncBody::SyncDelta {
                         room_epoch: 1,
-                        delta: NveCrdtDelta::new(PeerId::new(4), vv, vec![rec]),
+                        delta: NvCrdtDelta::new(PeerId::new(4), vv, vec![rec]),
                     },
                 );
                 let wf = sf.to_wire_frame(remote_seq as u32).expect("wf");
@@ -202,10 +202,10 @@ mod native {
         let plen = encode_single_presence_into(room_id, PresenceOp::Update, 1_000, entry, &mut p_payload)
             .expect("encode");
         let wlen = encode_wire_frame_into_slice(
-            NveWireHeader {
-                channel: NveWireChannel::Presence,
-                kind: NveWireKind::Presence,
-                flags: NVE_WIRE_FLAG_DATAGRAM,
+            NvWireHeader {
+                channel: NvWireChannel::Presence,
+                kind: NvWireKind::Presence,
+                flags: NV_WIRE_FLAG_DATAGRAM,
                 sequence: 99,
                 payload_len: plen as u32,
             },

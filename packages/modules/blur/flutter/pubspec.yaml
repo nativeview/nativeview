@@ -1,6 +1,6 @@
-name: nve_blur_flutter
+name: nativeview_blur_flutter
 description: >-
-  Flutter nve.blur_surface module leaf: NveBlurTableLayerPainter emitting composited
+  Flutter nv.blur_surface module leaf: NvBlurTableLayerPainter emitting composited
   BackdropFilterLayer blur + tint overlays driven by the generated BlurSurfaceTable mirror.
 version: 0.1.0
 publish_to: none
@@ -12,15 +12,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_blur_dart:
+  nativeview_blur_dart:
     path: ../dart
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

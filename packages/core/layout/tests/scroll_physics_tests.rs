@@ -2,14 +2,14 @@
 //! `overscroll-behavior` 3x3 chaining matrix, macOS no-double-momentum rule, `reduced_motion`,
 //! and Layer-1 CSS scroll anchoring (`overflow-anchor: auto | none`).
 
-use nve_engine::Viewport;
-use nve_layout::{
+use nativeview_engine::Viewport;
+use nativeview_layout::{
     AxisPhase, LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, ScrollInputKind, ScrollPhysicsProfile,
     ScrollTouchPhase, TaffyStoreLayout, normalize_shift_wheel, rubber_band_forward,
     rubber_band_inverse,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
     Display, FlexDirection, Layout, Overflow, OverflowAnchor, OverscrollBehavior, Scroll,
     ScrollAxes, Visual, register_core_tables,
 };

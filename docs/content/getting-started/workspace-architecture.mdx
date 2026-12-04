@@ -12,33 +12,33 @@ The `native-view-engine` monorepo enforces a strict, layered dependency DAG. Low
 
 ```text
                        ┌──────────────────────┐
-                       │       nve-abi        │  Uniform 64B NveEvent + NVEV v2 EventRing,
-                       │   (no heavy deps)    │  NveSceneView (32B NodeRow), NveValue, C ABI
+                       │       nativeview-abi        │  Uniform 64B NvEvent + NV0V v2 EventRing,
+                       │   (no heavy deps)    │  NvSceneView (32B NodeRow), NvValue, C ABI
                        └──────────┬───────────┘
            ┌──────────────────────┼──────────────────────┐
            ▼                      ▼                      ▼
    ┌───────────────┐      ┌───────────────┐      ┌───────────────┐
-   │  nve-tables   │      │  nve-engine   │      │  nve-interop  │
-   │Core NveTables │      │NveApp, Layout │      │Surfaces, CRDT │
-   │FlatResources  │      │Frame0 + State │      │NveCrdtDelta   │
+   │  nativeview-tables   │      │  nativeview-engine   │      │  nativeview-interop  │
+   │Core NvTables │      │NvApp, Layout │      │Surfaces, CRDT │
+   │FlatResources  │      │Frame0 + State │      │NvCrdtDelta   │
    └───────┬───────┘      └───────┬───────┘      └───────┬───────┘
            │                      │                      │
      ┌─────┴──────────┬───────────┼───────────┬──────────┴─────┐
      ▼                ▼           ▼           ▼                ▼
 ┌──────────┐  ┌────────────┐ ┌───────────┐ ┌─────────┐ ┌──────────────┐
-│nve-dioxus│  │nve-layout- │ │nve-host-  │ │nve-back-│ │nve-codegen   │
+│nativeview-dioxus│  │nv-layout- │ │nv-host-  │ │nv-back-│ │nativeview-codegen   │
 │rsx!+sig  │  │yoga (C++20)│ │services + │ │ends     │ │5-target + ABI│
 └────┬─────┘  └────────────┘ │modules/*  │ └────┬────┘ └──────────────┘
      ├──────────────┬────────┴─────┬─────┘      │
      ▼              ▼             ▼           ▼
 ┌──────────┐  ┌──────────┐  ┌──────────┐ ┌────────────────────────────┐
-│  nve-ui  │  │nve-router│  │ nve-mdx  │ │ Hosts & Shells             │
-│15 comps  │  │Nav + web │  │SearchIdx │ │ libnve_runtime + host-*    │
+│  nativeview-ui  │  │nativeview-router│  │ nativeview-mdx  │ │ Hosts & Shells             │
+│15 comps  │  │Nav + web │  │SearchIdx │ │ libnv_runtime + host-*    │
 └────┬─────┘  └────┬─────┘  └────┬─────┘ │ hosts/{apple,win,qt,gtk,   │
      └─────────────┴─────────────┘       │ android,compose,swiftui,   │
                    ▼                     │ flutter,skia,web}          │
              ┌──────────┐                └────────────────────────────┘
-             │ nve-docs │
+             │ nativeview-docs │
              └──────────┘
 ```
 
@@ -52,38 +52,38 @@ The root `Cargo.toml` defines 33 workspace members split into core runtime (`pac
 
 | Crate | Path | Responsibility |
 | :--- | :--- | :--- |
-| `nve-abi` | `packages/core/abi` | Uniform pointer-free 64-byte `NveEvent` + `NVEV` v2 `EventRing` / `NveEventBatch`, `TableDesc`, the single `NveSceneView` (32-byte `NveNodeRow` + 16-byte `NveLayoutRect` slabs), `#[repr(transparent)]` domain handles, `NveValue` bump-arena types, and `nve_get_interface(1..=5)`. |
-| `nve-tables` | `packages/core/tables` | Pure, platform-agnostic `#[derive(NveTable)]` core tables (`Layout`, `Visual`, `Typography`, `Text`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`) and core `FlatResource` specs (`ImageSrc`, `BoxShadows`, `BackgroundFill`, `GridTracks`, `StateRules`). |
-| `nve-canvas` | `packages/modules/canvas` | Standalone `nve.canvas` table and canonical 4-byte-aligned `FlatResource` `nve.res.draw_list` vector draw-list IR (`DrawList`, `DrawListRecorder`, `DrawListView`) with leaf `web/`, `skia/`, and C++20 `cxx/` renderers. |
-| `nve-engine` | `packages/core/engine` | `NveApp` trait + `export_nve_app!` panic-safe C ABI macro, `StoreBackend`, `StoreWireReplica`, `SurfaceRunner`, 6-stage `FrameProfiler`, zero-`unsafe` `Frame0File` (`frame0.nve2`) + atomic `StateFile` (`state.nve`), `HotPatchMsg` (`NVE_HOT_PATCH`), and `cdylib` loader. |
-| `nve-layout` | `packages/core/layout` | Shared `StoreLayoutEngine` + `TextMeasurer` traits and the default direct `TaffyStoreLayout` engine used by headless, Skia, and the host runtime. |
-| `nve-layout-yoga` | `packages/modules/layout-yoga` | Opt-in real C++20 React Native Yoga (`yogacore`) `StoreLayoutEngine` module with `YGNodeSetMeasureFunc` callbacks to Rust `TextMeasurer` (gracefully degrades when `RN_REACT_COMMON_DIR` is unset). |
-| `nve-dioxus` | `packages/core/dioxus` | Dioxus `0.7.10` `WriteMutations` adapter emitting `CommandBuffer`s, native-first `dioxus_elements` (`view`, `text`, `pressable`, `scrollview`, `image`, `textinput`, `skia_canvas`), 12 ARIA/`tabIndex` attributes, Tier-1 RSX hot-patcher, and `SignalArchive` (`NVE_SIG1`/`NVE_SGD1`). |
-| `nve-ui` | `packages/framework/ui` | 15 accessible, zero-external-CSS Dioxus UI components, OKLCH `Theme` / `ThemeProvider`, direct `TypedStyle` (`SurfaceStyleExt`), `FocusTrap` / `RovingFocus`, and 100k-row `FenwickHeightTree` `VirtualList`. |
-| `nve-router` | `packages/framework/router` | Zero-proc-macro `define_routes!`, stack/tab/modal/guard/deep-link state machines, `NavPacket` channel bridge (`CHANNEL_ID_NAVIGATION = 4`), Dioxus `RouterProvider`/`Outlet`/`Link`, and `nve-router::web` History API adapter. |
-| `nve-host-services` | `packages/core/host-services` | Minimal host-capability dispatch core: `HostServiceProvider`, `HostServiceHandler`, direct zero-serialization typed lookup (`resolve_typed`), `FfiHostServices` over `NVE_IFACE_HOST = 5`, `HostCallbackBridge`, `HostServiceRegistry`, and `MemoryHostServices`. |
-| `nve-interop` | `packages/core/interop` | `SurfaceOrchestrator`, `LayoutNegotiator`, `GestureArbitrator`, `NveChannelBus`, `WindowManager` (`WindowCommand` / `WindowLifecycleEvent`), panic-isolated `NvePluginHost`, `NveCrdtDelta` binary CRDT engine, and `NveWireFrame` live delta transport. |
-| `nve-codegen` | `packages/core/codegen` | Askama-templated host ABI data for `packages/core/host-*` (15 generated files: Core + Scene ABI, word tables, XXH64 vectors), Nitro-style `#[nve_hybrid_*]` 6-target codegen, React Native `import-rn`, and 6-target `#[nve_hybrid_view]` exporters (RN, Nitro UI, Flutter, SwiftUI, Compose, Web). |
-| `nve-mdx` | `packages/framework/mdx` | Zero-dependency pure-Rust `.md`/`.mdx` parser, Nextra-style `_meta.toml` nav builder, compile-time schema/link/anchor validator, multi-language syntax highlighter, and binary `SearchIndex` (`search.nve-idx`) full-text search index. |
-| `nve-docs` | `packages/framework/docs` | Reusable Fumadocs × Linear documentation site framework built entirely on `nve-ui`, `nve-router`, `nve-host-services` (`nve-clipboard`, `nve-system-env`), and `nve-mdx`. |
-| `nve-backend-headless` | `packages/backends/headless` | Pure-Rust `taffy 0.16` Flexbox layout + mutation recorder + ASCII/JSON tree inspector for sub-millisecond unit/integration tests. |
-| `nve-backend-skia` | `packages/backends/skia` | Cross-platform retained display list, `cosmic-text 0.19` text shaping, `PixelBuffer` software rasterizer, and opt-in `skia-safe` GPU swapchains (`skia`, `skia-metal`, `skia-vulkan`, `skia-d3d`). |
-| `nve-backend-web` | `packages/backends/web` | `wasm32` DOM + CSS Flexbox backend, structural CSS class cache, `<canvas>` `nve.res.draw_list` renderer (`nve-canvas-web`), semantic HTML5 SSR (`render_ssr`), and progressive DOM hydration (`hydrate_into`). |
-| `nve-cli` | `packages/tools/cli` | Developer CLI (`cargo nve`): `doctor`, `inspect`, `bench`, `dev`, `pair`, and `codegen`. |
-| `nve-bench` | `packages/tools/bench` | Criterion `0.8.2` statistical benchmark suite covering ABI, scene, value, layout, Skia, Web, Dioxus, and interop hot paths. |
-| `nve-clipboard` .. `nve-system-env` | `packages/modules/*` | 6 standalone OS host-capability modules (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`) with direct typed in-process backends, OS drivers, and `NVE_IFACE_HOST = 5` cross-language codecs. |
-| `nve-storage` | `packages/modules/storage` | Standalone pure-Rust crash-safe WAL binary KV store (`KvStore`, `KvStoreManager`, `StorageBackend`, `NativeStorage`, `MemoryStorage`) depending only on `nve-codec` and `nve-hash` (zero `nve-host-services` dependency). |
-| `nve-camera` | `packages/modules/camera` | Optional VisionCamera v5 adapter and typed `CameraPreview` `NativeViewSpec` (`NVE_VIEW_PROPS`/`NVE_VIEW_COMMAND`/`NVCF`, 40B `#[repr(C)]` `CameraFrameWireLayout`). |
-| `nve-tv` | `packages/modules/tv` | Opt-in TV spatial focus engine, remote action mapper onto direct `NativeEventKind::KeyDown`, and title-safe overscan calculator. |
+| `nativeview-abi` | `packages/core/abi` | Uniform pointer-free 64-byte `NvEvent` + `NV0V` v2 `EventRing` / `NvEventBatch`, `TableDesc`, the single `NvSceneView` (32-byte `NvNodeRow` + 16-byte `NvLayoutRect` slabs), `#[repr(transparent)]` domain handles, `NvValue` bump-arena types, and `nv_get_interface(1..=5)`. |
+| `nativeview-tables` | `packages/core/tables` | Pure, platform-agnostic `#[derive(NvTable)]` core tables (`Layout`, `Visual`, `Typography`, `Text`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`) and core `FlatResource` specs (`ImageSrc`, `BoxShadows`, `BackgroundFill`, `GridTracks`, `StateRules`). |
+| `nativeview-canvas` | `packages/modules/canvas` | Standalone `nv.canvas` table and canonical 4-byte-aligned `FlatResource` `nv.res.draw_list` vector draw-list IR (`DrawList`, `DrawListRecorder`, `DrawListView`) with leaf `web/`, `skia/`, and C++20 `cxx/` renderers. |
+| `nativeview-engine` | `packages/core/engine` | `NvApp` trait + `export_nv_app!` panic-safe C ABI macro, `StoreBackend`, `StoreWireReplica`, `SurfaceRunner`, 6-stage `FrameProfiler`, zero-`unsafe` `Frame0File` (`frame0.nv02`) + atomic `StateFile` (`state.nv`), `HotPatchMsg` (`NV_HOT_PATCH`), and `cdylib` loader. |
+| `nativeview-layout` | `packages/core/layout` | Shared `StoreLayoutEngine` + `TextMeasurer` traits and the default direct `TaffyStoreLayout` engine used by headless, Skia, and the host runtime. |
+| `nativeview-layout-yoga` | `packages/modules/layout-yoga` | Opt-in real C++20 React Native Yoga (`yogacore`) `StoreLayoutEngine` module with `YGNodeSetMeasureFunc` callbacks to Rust `TextMeasurer` (gracefully degrades when `RN_REACT_COMMON_DIR` is unset). |
+| `nativeview-dioxus` | `packages/core/dioxus` | Dioxus `0.7.10` `WriteMutations` adapter emitting `CommandBuffer`s, native-first `dioxus_elements` (`view`, `text`, `pressable`, `scrollview`, `image`, `textinput`, `skia_canvas`), 12 ARIA/`tabIndex` attributes, Tier-1 RSX hot-patcher, and `SignalArchive` (`NV_SIG1`/`NV_SGD1`). |
+| `nativeview-ui` | `packages/framework/ui` | 15 accessible, zero-external-CSS Dioxus UI components, OKLCH `Theme` / `ThemeProvider`, direct `TypedStyle` (`SurfaceStyleExt`), `FocusTrap` / `RovingFocus`, and 100k-row `FenwickHeightTree` `VirtualList`. |
+| `nativeview-router` | `packages/framework/router` | Zero-proc-macro `define_routes!`, stack/tab/modal/guard/deep-link state machines, `NavPacket` channel bridge (`CHANNEL_ID_NAVIGATION = 4`), Dioxus `RouterProvider`/`Outlet`/`Link`, and `nativeview-router::web` History API adapter. |
+| `nativeview-host-services` | `packages/core/host-services` | Minimal host-capability dispatch core: `HostServiceProvider`, `HostServiceHandler`, direct zero-serialization typed lookup (`resolve_typed`), `FfiHostServices` over `NV_IFACE_HOST = 5`, `HostCallbackBridge`, `HostServiceRegistry`, and `MemoryHostServices`. |
+| `nativeview-interop` | `packages/core/interop` | `SurfaceOrchestrator`, `LayoutNegotiator`, `GestureArbitrator`, `NvChannelBus`, `WindowManager` (`WindowCommand` / `WindowLifecycleEvent`), panic-isolated `NvPluginHost`, `NvCrdtDelta` binary CRDT engine, and `NvWireFrame` live delta transport. |
+| `nativeview-codegen` | `packages/core/codegen` | Askama-templated host ABI data for `packages/core/host-*` (15 generated files: Core + Scene ABI, word tables, XXH64 vectors), Nitro-style `#[nv_hybrid_*]` 6-target codegen, React Native `import-rn`, and 6-target `#[nv_hybrid_view]` exporters (RN, Nitro UI, Flutter, SwiftUI, Compose, Web). |
+| `nativeview-mdx` | `packages/framework/mdx` | Zero-dependency pure-Rust `.md`/`.mdx` parser, Nextra-style `_meta.toml` nav builder, compile-time schema/link/anchor validator, multi-language syntax highlighter, and binary `SearchIndex` (`search.nv-idx`) full-text search index. |
+| `nativeview-docs` | `packages/framework/docs` | Reusable Fumadocs × Linear documentation site framework built entirely on `nativeview-ui`, `nativeview-router`, `nativeview-host-services` (`nativeview-clipboard`, `nativeview-system-env`), and `nativeview-mdx`. |
+| `nativeview-backend-headless` | `packages/backends/headless` | Pure-Rust `taffy 0.16` Flexbox layout + mutation recorder + ASCII/JSON tree inspector for sub-millisecond unit/integration tests. |
+| `nativeview-backend-skia` | `packages/backends/skia` | Cross-platform retained display list, `cosmic-text 0.19` text shaping, `PixelBuffer` software rasterizer, and opt-in `skia-safe` GPU swapchains (`skia`, `skia-metal`, `skia-vulkan`, `skia-d3d`). |
+| `nativeview-backend-web` | `packages/backends/web` | `wasm32` DOM + CSS Flexbox backend, structural CSS class cache, `<canvas>` `nv.res.draw_list` renderer (`nativeview-canvas-web`), semantic HTML5 SSR (`render_ssr`), and progressive DOM hydration (`hydrate_into`). |
+| `nativeview-cli` | `packages/tools/cli` | Developer CLI (`cargo nv`): `doctor`, `inspect`, `bench`, `dev`, `pair`, and `codegen`. |
+| `nativeview-bench` | `packages/tools/bench` | Criterion `0.8.2` statistical benchmark suite covering ABI, scene, value, layout, Skia, Web, Dioxus, and interop hot paths. |
+| `nativeview-clipboard` .. `nativeview-system-env` | `packages/modules/*` | 6 standalone OS host-capability modules (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`) with direct typed in-process backends, OS drivers, and `NV_IFACE_HOST = 5` cross-language codecs. |
+| `nativeview-storage` | `packages/modules/storage` | Standalone pure-Rust crash-safe WAL binary KV store (`KvStore`, `KvStoreManager`, `StorageBackend`, `NativeStorage`, `MemoryStorage`) depending only on `nativeview-codec` and `nativeview-hash` (zero `nativeview-host-services` dependency). |
+| `nativeview-camera` | `packages/modules/camera` | Optional VisionCamera v5 adapter and typed `CameraPreview` `NativeViewSpec` (`NV_VIEW_PROPS`/`NV_VIEW_COMMAND`/`NVCF`, 40B `#[repr(C)]` `CameraFrameWireLayout`). |
+| `nativeview-tv` | `packages/modules/tv` | Opt-in TV spatial focus engine, remote action mapper onto direct `NativeEventKind::KeyDown`, and title-safe overscan calculator. |
 
 ## Runtime & Platform Host Shells (`packages/core/host-*`, `hosts/`)
 
-Every native shell runs on one engine, `libnve_runtime` (`packages/core/runtime`), which decodes `NVE2` frames into its `NodeStore`, runs layout, owns app loading / hot reload / live pairing, and publishes a single `NveSceneView` straight from its `NodeStore` slabs. Hosts read it through the static per-language packages `packages/core/host-{cxx,swift,java,dart,ts}` (each with one `SceneReader`) and only mount native views:
+Every native shell runs on one engine, `libnv_runtime` (`packages/core/runtime`), which decodes `NV02` frames into its `NodeStore`, runs layout, owns app loading / hot reload / live pairing, and publishes a single `NvSceneView` straight from its `NodeStore` slabs. Hosts read it through the static per-language packages `packages/core/host-{cxx,swift,java,dart,ts}` (each with one `SceneReader`) and only mount native views:
 
 - **`packages/core/host-cxx`** — Header-only C++20 host library: `SceneReader`, `TableReader`, `RuntimeSession`, `HostSession`, `RetainedTree<Adapter>` (O(changed) native-view reconciler), and shared launch / URL / controlled-text policy.
-- **`hosts/apple-common/`** — Shared UIKit/AppKit ABI loader, hot-swap controller, `NveAppleSceneReconciler`, CoreGraphics `NveAppleCanvasView`, and `NveAppleImageCache` reused by `hosts/macos-shell` and `hosts/ios-shell`.
+- **`hosts/apple-common/`** — Shared UIKit/AppKit ABI loader, hot-swap controller, `NvAppleSceneReconciler`, CoreGraphics `NvAppleCanvasView`, and `NvAppleImageCache` reused by `hosts/macos-shell` and `hosts/ios-shell`.
 - **Desktop shells** — `hosts/skia-shell` (`winit` + GPU/`softbuffer`), `hosts/macos-shell` (AppKit + RN-macOS), `hosts/windows-shell` (Win32/Direct2D/DirectWrite + RNW 0.88 components), `hosts/qt-shell` (Qt 6 Widgets + Quick `QSGNode`), `hosts/gtk-shell` (GTK4/Pango/Cairo).
-- **Mobile & embedder kits** — `hosts/ios-shell` (UIKit/iPadOS `UIScene`), `hosts/android-shell` (JNI DirectByteBuffers + zero-Gradle APK launcher), `packages/backends/android` (`dev.nve.android`) + `packages/backends/compose` (`dev.nve.compose`) + `packages/packs/standard-android` (`dev.nve:nve-standard-android`), `hosts/swiftui-kit` (`NveSwiftUI`), `packages/backends/flutter` (`nve_flutter`) + `packages/packs/standard-flutter` (`nve_standard_flutter`).
+- **Mobile & embedder kits** — `hosts/ios-shell` (UIKit/iPadOS `UIScene`), `hosts/android-shell` (JNI DirectByteBuffers + zero-Gradle APK launcher), `packages/backends/android` (`io.github.nativeview.android`) + `packages/backends/compose` (`io.github.nativeview.compose`) + `packages/packs/standard-android` (`io.github.nativeview:nativeview-standard-android`), `hosts/swiftui-kit` (`NativeViewSwiftUI`), `packages/backends/flutter` (`nativeview_flutter`) + `packages/packs/standard-flutter` (`nativeview_standard_flutter`).
 - **Web shell** — `hosts/web-shell` (`wasm-bindgen`, one production bundle per app plus a `dev` bundle, `ACTIVE_SHELLS` multi-window, `?pair=ws://` live pairing).
 
 ## Workspace Build Profiles

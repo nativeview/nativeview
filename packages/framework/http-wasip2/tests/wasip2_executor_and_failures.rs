@@ -1,5 +1,5 @@
 //! Executor contract, body-timeout edge cases, outgoing failure-injection, and positive WASI
-//! invariant probe tests for `nve-http-wasip2`.
+//! invariant probe tests for `nativeview-http-wasip2`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -9,18 +9,18 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 
 use http::Method;
-use nve_http_wasip2::testing::{MockClock, MockExchangeReport, MockReadStep, MockWasiExchange};
-use nve_http_wasip2::{
+use nativeview_http_wasip2::testing::{MockClock, MockExchangeReport, MockReadStep, MockWasiExchange};
+use nativeview_http_wasip2::{
     block_on, block_on_with_self_wake_limit, handle_exchange, handle_exchange_async,
     wait_either_pollable, wait_pollable, ExecutorError, PollRace, Pollable, ResponseOutparamGuard,
     ResponseWriteError, WasiHttpConfig, WasiHttpExchange, WasiIncomingBody, WasiInputStream,
     WasiMethod, WasiOutgoingBody, WasiOutgoingResponse, WasiOutputStream, WasiStreamError,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     decode_protocol_error_json, procedures, BoxFuture, CborCodec, RpcCodec, RpcStatus,
     CONTENT_TYPE_CBOR, ERROR_KIND_PROTOCOL, HEADER_ERROR_KIND,
 };
-use nve_server::{
+use nativeview_server::{
     extract_credential, AuthCredential, AuthError, AuthResolver, CorsPolicy, CsrfPolicy, Cx,
     RpcRegistry, Server, ServerConfig,
 };

@@ -1,27 +1,27 @@
 /**
- * The borrowed slabs of one `NveSceneView` frame (`SceneSlabs`), the `SceneError` every scene check
+ * The borrowed slabs of one `NvSceneView` frame (`SceneSlabs`), the `SceneError` every scene check
  * throws, the per-slab ingress checks, and the zero-copy read of a view out of wasm32 linear memory
- * through the generated `NVE_SCENE_LAYOUT_WASM32` offsets, so this static runtime never hard-codes
+ * through the generated `NV_SCENE_LAYOUT_WASM32` offsets, so this static runtime never hard-codes
  * a layout. `SceneReader` validates the cross-slab invariants on top.
  */
 import {
-  NVE_LAYOUT_RECT_LAYOUT,
-  NVE_NODE_ROW_LAYOUT,
-  NVE_OVERLAY_ITEM_SIZE,
-  NVE_PARAGRAPH_SPAN_SIZE,
-  NVE_ROW_INDEX_PAGE_LEN,
-  NVE_SCENE_FACT_MAX,
-  NVE_SCROLL_OFFSET_LAYOUT,
-  NVE_TEXT_RUN_SIZE,
-} from './generated/nve_abi.generated.ts';
+  NV_LAYOUT_RECT_LAYOUT,
+  NV_NODE_ROW_LAYOUT,
+  NV_OVERLAY_ITEM_SIZE,
+  NV_PARAGRAPH_SPAN_SIZE,
+  NV_ROW_INDEX_PAGE_LEN,
+  NV_SCENE_FACT_MAX,
+  NV_SCROLL_OFFSET_LAYOUT,
+  NV_TEXT_RUN_SIZE,
+} from './generated/nv_abi.generated.ts';
 import type { SceneFactEntry } from './generated/scene_facts.generated.ts';
 import { Key64 } from './key64.ts';
 import type { SceneLayout } from './scene_layout.ts';
 import { MAX_TABLE_WORDS, TableReader, isIntIn } from './table_reader.ts';
 
-const ROW = NVE_NODE_ROW_LAYOUT;
-const RECT = NVE_LAYOUT_RECT_LAYOUT;
-const SCROLL = NVE_SCROLL_OFFSET_LAYOUT;
+const ROW = NV_NODE_ROW_LAYOUT;
+const RECT = NV_LAYOUT_RECT_LAYOUT;
+const SCROLL = NV_SCROLL_OFFSET_LAYOUT;
 
 export type SceneErrorKind =
   | 'schemaMismatch'
@@ -65,14 +65,14 @@ export interface SceneSlabs {
   readonly paragraphRuns?: DataView;
   readonly paragraphText?: Uint8Array;
   readonly overlays?: DataView;
-  /** The `NveSceneView::facts` entries (resolved by the generated `resolveSceneFacts`). */
+  /** The `NvSceneView::facts` entries (resolved by the generated `resolveSceneFacts`). */
   readonly facts: readonly SceneFactEntry[];
 }
 
 export const EMPTY = new DataView(new ArrayBuffer(0));
 export const EMPTY_BYTES = new Uint8Array(0);
 
-/** Reads the `NveSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
+/** Reads the `NvSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
 export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number, layout: SceneLayout, expectedSchema: Key64): SceneSlabs {
   const mem = new DataView(memory);
   const u32 = (at: number): number => {
@@ -124,7 +124,7 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
           detachedOwners: slab(u32(t + tl.detachedOwners), tableDetached, 4, `table ${i} detachedOwners`),
           detachedCount: tableDetached,
           rowIndexDir: slab(u32(t + tl.rowIndexDir), u32(t + tl.rowIndexDirLen), 4, `table ${i} rowIndexDir`),
-          rowIndexPages: slab(u32(t + tl.rowIndexPages), u32(t + tl.rowIndexPageCount) * NVE_ROW_INDEX_PAGE_LEN, 4, `table ${i} rowIndexPages`),
+          rowIndexPages: slab(u32(t + tl.rowIndexPages), u32(t + tl.rowIndexPageCount) * NV_ROW_INDEX_PAGE_LEN, 4, `table ${i} rowIndexPages`),
         }),
       );
     } catch (e) {
@@ -139,7 +139,7 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
   const paraText = slab(field(layout.paragraphText), field(layout.paragraphTextLen), 1, 'paragraphText');
   const fl = layout.sceneFact;
   const factCount = field(layout.factCount);
-  if (factCount > NVE_SCENE_FACT_MAX) throw new SceneError('invalidSceneFact', `${factCount} facts > ${NVE_SCENE_FACT_MAX}`);
+  if (factCount > NV_SCENE_FACT_MAX) throw new SceneError('invalidSceneFact', `${factCount} facts > ${NV_SCENE_FACT_MAX}`);
   const factsView = slab(field(layout.facts), factCount, fl.size, 'facts');
   const facts: SceneFactEntry[] = [];
   for (let i = 0; i < factCount; i++) {
@@ -171,10 +171,10 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
     scrollOffsets: slab(field(layout.scrollOffsets), field(layout.scrollCount), SCROLL.size, 'scrollOffsets'),
     sceneEpoch: field(layout.sceneEpoch),
     nodeToParagraph: paraCount > 0 || n2pPtr !== 0 ? slab(n2pPtr, cap, 4, 'nodeToParagraph') : EMPTY,
-    paragraphs: slab(field(layout.paragraphs), paraCount, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs'),
-    paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NVE_TEXT_RUN_SIZE, 'paragraphRuns'),
+    paragraphs: slab(field(layout.paragraphs), paraCount, NV_PARAGRAPH_SPAN_SIZE, 'paragraphs'),
+    paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NV_TEXT_RUN_SIZE, 'paragraphRuns'),
     paragraphText: new Uint8Array(paraText.buffer, paraText.byteOffset, paraText.byteLength),
-    overlays: slab(field(layout.overlays), field(layout.overlayCount), NVE_OVERLAY_ITEM_SIZE, 'overlays'),
+    overlays: slab(field(layout.overlays), field(layout.overlayCount), NV_OVERLAY_ITEM_SIZE, 'overlays'),
     facts,
     tables,
   };

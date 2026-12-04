@@ -1,21 +1,21 @@
-//! Zero-allocation typed cache invalidation tags (`Tag64`) and `Nve-Invalidate` HTTP header
+//! Zero-allocation typed cache invalidation tags (`Tag64`) and `Nv-Invalidate` HTTP header
 //! formatting/parsing with explicit `*` wildcard overflow semantics.
 
 use core::fmt::{self, Write as _};
 
-use nve_hash::Xxh64Hasher;
+use nativeview_hash::Xxh64Hasher;
 
 /// Domain-separated XXH64 seed for cache invalidation tags.
 pub const TAG_SEED: u64 = 0x4E56_455F_5441_4731;
 
 /// Standard HTTP response header carrying comma-separated 16-hex invalidated [`Tag64`] hashes
 /// or `"*"` when an action invalidates more than [`MAX_INVALIDATE_HEADER_TAGS`] tags.
-pub const HEADER_INVALIDATE: &str = "nve-invalidate";
+pub const HEADER_INVALIDATE: &str = "nv-invalidate";
 
 /// Wildcard token emitted when an action invalidates more than [`MAX_INVALIDATE_HEADER_TAGS`].
 pub const INVALIDATE_ALL_WILDCARD: &str = "*";
 
-/// Maximum explicit tags emitted/retained in a single `Nve-Invalidate` header before collapsing
+/// Maximum explicit tags emitted/retained in a single `Nv-Invalidate` header before collapsing
 /// to [`INVALIDATE_ALL_WILDCARD`].
 pub const MAX_INVALIDATE_HEADER_TAGS: usize = 128;
 
@@ -27,7 +27,7 @@ const TAG_KIND_STATIC: u8 = 0x01;
 const TAG_KIND_KEYED_U64: u8 = 0x02;
 const TAG_KIND_KEYED_STR: u8 = 0x03;
 
-/// Result of parsing a `Nve-Invalidate` header value.
+/// Result of parsing a `Nv-Invalidate` header value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidateParse {
     /// Explicit deduplicated tags were appended to `out`.
@@ -96,7 +96,7 @@ impl Tag64 {
         }
         let mut val = 0u64;
         for b in trimmed.bytes() {
-            let nibble = u64::from(nve_codec::hex_nibble(b)?);
+            let nibble = u64::from(nativeview_codec::hex_nibble(b)?);
             val = (val << 4) | nibble;
         }
         Some(Self(val))
@@ -229,7 +229,7 @@ impl TagSink {
     }
 }
 
-/// Formats a [`TagSink`] as a `Nve-Invalidate` header value, emitting `"*"` when latched into
+/// Formats a [`TagSink`] as a `Nv-Invalidate` header value, emitting `"*"` when latched into
 /// wildcard overflow and `None` when empty.
 pub fn format_invalidate_sink(sink: &TagSink) -> Option<String> {
     if sink.is_overflow_all() {
@@ -238,7 +238,7 @@ pub fn format_invalidate_sink(sink: &TagSink) -> Option<String> {
     format_invalidate_header(sink.as_slice())
 }
 
-/// Formats `tags` as a comma-separated lowercase 16-hex `Nve-Invalidate` header value into `out`.
+/// Formats `tags` as a comma-separated lowercase 16-hex `Nv-Invalidate` header value into `out`.
 ///
 /// When `tags.len() > MAX_INVALIDATE_HEADER_TAGS`, writes [`INVALIDATE_ALL_WILDCARD`] (`"*"`) so
 /// clients invalidate cleanly instead of truncating tags.
@@ -256,7 +256,7 @@ pub fn format_invalidate_header_into(tags: &[Tag64], out: &mut String) {
     }
 }
 
-/// Formats `tags` as a `Nve-Invalidate` header value, returning `None` when `tags` is empty and
+/// Formats `tags` as a `Nv-Invalidate` header value, returning `None` when `tags` is empty and
 /// `"*"` when `tags.len() > MAX_INVALIDATE_HEADER_TAGS`.
 pub fn format_invalidate_header(tags: &[Tag64]) -> Option<String> {
     if tags.is_empty() {
@@ -270,7 +270,7 @@ pub fn format_invalidate_header(tags: &[Tag64]) -> Option<String> {
     Some(out)
 }
 
-/// Parses a `Nve-Invalidate` header value into `out`, collapsing `"*"` or tag counts exceeding
+/// Parses a `Nv-Invalidate` header value into `out`, collapsing `"*"` or tag counts exceeding
 /// [`MAX_INVALIDATE_HEADER_TAGS`] into [`InvalidateParse::All`] and rejecting malformed syntax or
 /// excessive comma floods.
 pub fn parse_invalidate_header(
@@ -281,7 +281,7 @@ pub fn parse_invalidate_header(
     for part in raw.split(',') {
         segments += 1;
         if segments > MAX_INVALIDATE_HEADER_SEGMENTS {
-            return Err("too many segments in Nve-Invalidate header");
+            return Err("too many segments in Nv-Invalidate header");
         }
         let trimmed = part.trim();
         if trimmed.is_empty() {
@@ -291,7 +291,7 @@ pub fn parse_invalidate_header(
             out.clear();
             return Ok(InvalidateParse::All);
         }
-        let tag = Tag64::from_hex(trimmed).ok_or("invalid hex tag in Nve-Invalidate header")?;
+        let tag = Tag64::from_hex(trimmed).ok_or("invalid hex tag in Nv-Invalidate header")?;
         if !out.contains(&tag) {
             if out.len() >= MAX_INVALIDATE_HEADER_TAGS {
                 out.clear();

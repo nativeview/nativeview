@@ -2,7 +2,7 @@
 
 use core::any::TypeId;
 
-use nve_sync::{
+use nativeview_sync::{
     decode_presence_meta, encode_presence_meta_into, CrdtRecord, MaybeSend, MaybeSync, OpId,
     PeerId, PresenceFrameView, PresenceOp, PresenceTable, RoomId, Shared, StateKey, SyncClient,
     SyncDoc, SyncError, SyncFrame, SyncKey, SyncListKey, SyncRejectReason, SyncSlotId, SyncValue,

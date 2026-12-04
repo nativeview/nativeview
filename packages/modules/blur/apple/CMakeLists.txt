@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_blur_apple LANGUAGES C CXX OBJC OBJCXX)
+project(nv_blur_apple LANGUAGES C CXX OBJC OBJCXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_apple_view_module(
+nv_define_apple_view_module(
   NAME blur
   SOURCES
-    Sources/NveBlurAppleCore/nve_blur_apple_core.m
-    NveAppleBlurSurfaceView.mm
+    Sources/NativeViewBlurAppleCore/nv_blur_apple_core.m
+    NvAppleBlurSurfaceView.mm
   PUBLIC_INCLUDES
-    Sources/NveBlurAppleCore/include
+    Sources/NativeViewBlurAppleCore/include
   FRAMEWORKS QuartzCore
 )

@@ -1,8 +1,8 @@
 id: no-legacy-nodestore-symbols-javascript
 snapshots:
-  "const cls = NVE_HOST_CLASS_VIEW;\n":
+  "const cls = NV_HOST_CLASS_VIEW;\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 12
       end: 31

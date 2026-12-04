@@ -1,14 +1,14 @@
-//! Zero-allocation `CountingAlloc` and shadow-buffer lifecycle tests for `nve-clipboard-web`.
+//! Zero-allocation `CountingAlloc` and shadow-buffer lifecycle tests for `nativeview-clipboard-web`.
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_clipboard::spec::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
-use nve_clipboard::{box_clipboard_host_ops, ClipboardBackend, DirectClipboardClient};
-use nve_clipboard_web::WebClipboard;
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_clipboard::spec::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
+use nativeview_clipboard::{box_clipboard_host_ops, ClipboardBackend, DirectClipboardClient};
+use nativeview_clipboard_web::WebClipboard;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
@@ -30,7 +30,7 @@ fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
     assert_eq!(allocs, 0, "DirectClipboardClient::has_text must do zero heap allocs");
 
     assert_eq!(direct.read_text().unwrap().as_deref(), Some("hello-web"));
-    assert_eq!(direct.write_text("bad\0nul"), Err(NveModStatus::InvalidArg));
+    assert_eq!(direct.write_text("bad\0nul"), Err(NvModStatus::InvalidArg));
 
     let async_out = Arc::new(Mutex::new(None));
     let async_out_c = Arc::clone(&async_out);

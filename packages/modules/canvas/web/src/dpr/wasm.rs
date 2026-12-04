@@ -3,8 +3,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use nve_canvas::{DirectCanvasRegistry, DrawList};
-use nve_store::NodeId;
+use nativeview_canvas::{DirectCanvasRegistry, DrawList};
+use nativeview_store::NodeId;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
@@ -27,9 +27,9 @@ function currentDpr() {
   return Number.isFinite(d) && d > 0 ? d : 1.0;
 }
 
-export function nve_web_canvas_watch_dpr(id, onChange) {
+export function nv_web_canvas_watch_dpr(id, onChange) {
   if (typeof window === 'undefined') return;
-  nve_web_canvas_unwatch_dpr(id);
+  nv_web_canvas_unwatch_dpr(id);
   const entry = {
     disposed: false,
     dprMql: null,
@@ -121,7 +121,7 @@ export function nve_web_canvas_watch_dpr(id, onChange) {
   watchers.set(id, entry);
 }
 
-export function nve_web_canvas_observe_element(id, el, w, h) {
+export function nv_web_canvas_observe_element(id, el, w, h) {
   const entry = watchers.get(id);
   if (!entry || entry.disposed || !entry.resizeObserver || !el) return;
   const already = entry.observed.has(el);
@@ -131,7 +131,7 @@ export function nve_web_canvas_observe_element(id, el, w, h) {
   }
 }
 
-export function nve_web_canvas_unobserve_element(id, el) {
+export function nv_web_canvas_unobserve_element(id, el) {
   const entry = watchers.get(id);
   if (!entry || !el || !entry.observed.has(el)) return;
   entry.observed.delete(el);
@@ -140,7 +140,7 @@ export function nve_web_canvas_unobserve_element(id, el) {
   }
 }
 
-export function nve_web_canvas_unwatch_dpr(id) {
+export function nv_web_canvas_unwatch_dpr(id) {
   const entry = watchers.get(id);
   if (!entry) return;
   entry.disposed = true;
@@ -165,15 +165,15 @@ export function nve_web_canvas_unwatch_dpr(id) {
   }
 }
 
-export function nve_web_canvas_watcher_count() {
+export function nv_web_canvas_watcher_count() {
   return watchers.size;
 }
 
-export function nve_web_canvas_dpr_mql_fires() {
+export function nv_web_canvas_dpr_mql_fires() {
   return dprMqlFires;
 }
 
-export function nve_web_canvas_schedule_reap(cb) {
+export function nv_web_canvas_schedule_reap(cb) {
   const run = () => { try { cb(); } catch (_) {} };
   if (typeof queueMicrotask === 'function') {
     queueMicrotask(run);
@@ -183,13 +183,13 @@ export function nve_web_canvas_schedule_reap(cb) {
 }
 ")]
 extern "C" {
-    fn nve_web_canvas_watch_dpr(id: f64, on_change: &JsValue);
-    fn nve_web_canvas_observe_element(id: f64, el: &web_sys::Element, w: f64, h: f64);
-    fn nve_web_canvas_unobserve_element(id: f64, el: &web_sys::Element);
-    fn nve_web_canvas_unwatch_dpr(id: f64);
-    fn nve_web_canvas_watcher_count() -> u32;
-    fn nve_web_canvas_dpr_mql_fires() -> u32;
-    fn nve_web_canvas_schedule_reap(cb: &JsValue);
+    fn nv_web_canvas_watch_dpr(id: f64, on_change: &JsValue);
+    fn nv_web_canvas_observe_element(id: f64, el: &web_sys::Element, w: f64, h: f64);
+    fn nv_web_canvas_unobserve_element(id: f64, el: &web_sys::Element);
+    fn nv_web_canvas_unwatch_dpr(id: f64);
+    fn nv_web_canvas_watcher_count() -> u32;
+    fn nv_web_canvas_dpr_mql_fires() -> u32;
+    fn nv_web_canvas_schedule_reap(cb: &JsValue);
 }
 
 struct MountedCanvasEntry {
@@ -218,7 +218,7 @@ fn reap_deferred_closures() {
 
 fn schedule_deferred_reap() {
     if !REAP_SCHEDULED.with(|f| f.replace(true)) {
-        REAP_CLOSURE.with(|reap| nve_web_canvas_schedule_reap(reap.as_ref()));
+        REAP_CLOSURE.with(|reap| nv_web_canvas_schedule_reap(reap.as_ref()));
     }
 }
 
@@ -265,30 +265,30 @@ pub(crate) fn track_canvas(
     if let Some(prev) = replaced
         && prev.canvas != canvas
     {
-        nve_web_canvas_unobserve_element(system_id as f64, prev.canvas.as_ref());
+        nv_web_canvas_unobserve_element(system_id as f64, prev.canvas.as_ref());
     }
     if transition == WatcherTransition::Arm {
         let cb = Closure::<dyn FnMut(bool)>::new(move |force_all| {
             repaint_on_change(system_id, force_all);
         });
-        nve_web_canvas_watch_dpr(system_id as f64, cb.as_ref());
+        nv_web_canvas_watch_dpr(system_id as f64, cb.as_ref());
         let (should_unwatch, evicted) =
             CORE.with(|core| core.borrow_mut().commit_armed_closure(system_id, cb));
         if should_unwatch {
-            nve_web_canvas_unwatch_dpr(system_id as f64);
+            nv_web_canvas_unwatch_dpr(system_id as f64);
         }
         drop(evicted);
     }
     let (obs_w, obs_h) = last_paint.map_or((0.0, 0.0), |(w, h, _)| (w, h));
-    nve_web_canvas_observe_element(system_id as f64, canvas.as_ref(), obs_w, obs_h);
+    nv_web_canvas_observe_element(system_id as f64, canvas.as_ref(), obs_w, obs_h);
 }
 
 pub(crate) fn untrack_canvas(system_id: u64, node: NodeId) {
     let (disarmed, evicted, removed) = CORE.with(|core| core.borrow_mut().untrack_entry(system_id, node));
     if disarmed {
-        nve_web_canvas_unwatch_dpr(system_id as f64);
+        nv_web_canvas_unwatch_dpr(system_id as f64);
     } else if let Some(entry) = removed {
-        nve_web_canvas_unobserve_element(system_id as f64, entry.canvas.as_ref());
+        nv_web_canvas_unobserve_element(system_id as f64, entry.canvas.as_ref());
     }
     drop(evicted);
 }
@@ -296,14 +296,14 @@ pub(crate) fn untrack_canvas(system_id: u64, node: NodeId) {
 pub(crate) fn clear_system(system_id: u64) {
     let (disarmed, evicted) = CORE.with(|core| core.borrow_mut().clear_system(system_id));
     if disarmed {
-        nve_web_canvas_unwatch_dpr(system_id as f64);
+        nv_web_canvas_unwatch_dpr(system_id as f64);
     }
     drop(evicted);
 }
 
 pub(crate) fn dispose_system(system_id: u64) {
     let evicted = CORE.with(|core| core.borrow_mut().dispose_system(system_id));
-    nve_web_canvas_unwatch_dpr(system_id as f64);
+    nv_web_canvas_unwatch_dpr(system_id as f64);
     drop(evicted);
 }
 
@@ -319,10 +319,10 @@ fn repaint_on_change(system_id: u64, force_all: bool) {
         )
     });
     if retained.disarmed {
-        nve_web_canvas_unwatch_dpr(system_id as f64);
+        nv_web_canvas_unwatch_dpr(system_id as f64);
     } else {
         for pruned in retained.pruned {
-            nve_web_canvas_unobserve_element(system_id as f64, pruned.canvas.as_ref());
+            nv_web_canvas_unobserve_element(system_id as f64, pruned.canvas.as_ref());
         }
     }
     drop(retained.evicted);
@@ -361,7 +361,7 @@ fn repaint_on_change(system_id: u64, force_all: bool) {
                 entry.last_paint = Some((logical_w, logical_h, dpr));
             }
         });
-        nve_web_canvas_observe_element(system_id as f64, canvas.as_ref(), logical_w, logical_h);
+        nv_web_canvas_observe_element(system_id as f64, canvas.as_ref(), logical_w, logical_h);
         paint_canvas_element_with_size(
             &canvas,
             logical_w,
@@ -379,10 +379,10 @@ pub(crate) fn debug_counts() -> CanvasDprWatcherCounts {
     CanvasDprWatcherCounts {
         tracked_canvases,
         armed_systems,
-        js_watchers: nve_web_canvas_watcher_count() as usize,
+        js_watchers: nv_web_canvas_watcher_count() as usize,
     }
 }
 
 pub(crate) fn debug_dpr_mql_fire_count() -> u32 {
-    nve_web_canvas_dpr_mql_fires()
+    nv_web_canvas_dpr_mql_fires()
 }

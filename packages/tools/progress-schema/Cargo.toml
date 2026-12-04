@@ -1,5 +1,5 @@
 [package]
-name = "nve-progress-schema"
+name = "nativeview-progress-schema"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

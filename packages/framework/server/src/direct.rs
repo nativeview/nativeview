@@ -1,9 +1,9 @@
-//! In-process [`nve_rpc::Transport`] (`DirectTransport`) for SSR loaders and integration tests.
+//! In-process [`nativeview_rpc::Transport`] (`DirectTransport`) for SSR loaders and integration tests.
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
-use nve_rpc::{
+use nativeview_rpc::{
     format_rpc_path, BoxFuture, CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, ProcId,
     RawCall, RawReply, RpcStatus, TagSink, Transport, TransportError,
 };
@@ -16,8 +16,8 @@ use crate::server::Server;
 #[derive(Clone)]
 enum DirectMode<U> {
     /// Trusted in-process SSR mode: skips browser CSRF checks for read-only
-    /// [`nve_rpc::Effect::Query`] calls so SSR loaders can forward navigation `Cookie` +
-    /// `Sec-Fetch-Site: cross-site` headers safely. Rejects [`nve_rpc::Effect::Action`] unless
+    /// [`nativeview_rpc::Effect::Query`] calls so SSR loaders can forward navigation `Cookie` +
+    /// `Sec-Fetch-Site: cross-site` headers safely. Rejects [`nativeview_rpc::Effect::Action`] unless
     /// explicitly enabled via [`DirectTransport::allow_trusted_actions`].
     Trusted {
         principal_override: Option<U>,
@@ -93,7 +93,7 @@ where
         }
     }
 
-    /// Opts a trusted in-process transport into executing state-mutating [`nve_rpc::Effect::Action`]
+    /// Opts a trusted in-process transport into executing state-mutating [`nativeview_rpc::Effect::Action`]
     /// procedures without browser CSRF checks (e.g. trusted backend jobs or tests).
     ///
     /// Has no effect on [`Self::strict_http`] transports, which always enforce CSRF on actions.
@@ -173,10 +173,10 @@ where
     C: Clone + MaybeSend + MaybeSync + 'static,
 {
     /// Executes a binary RPC call directly by [`ProcId`] with zero `http::Response` allocation
-    /// and zero ASCII-hex `Nve-Invalidate` round-trip.
+    /// and zero ASCII-hex `Nv-Invalidate` round-trip.
     ///
     /// Does NOT invoke `ServerConfig::invalidation_hook`; instead returns `Option<TagSink>` so
-    /// multiplexed wire servers (e.g. `nve-rpc-wire`) can broadcast invalidations while excluding
+    /// multiplexed wire servers (e.g. `nativeview-rpc-wire`) can broadcast invalidations while excluding
     /// the originating peer session.
     pub async fn execute_raw_rpc(
         &self,

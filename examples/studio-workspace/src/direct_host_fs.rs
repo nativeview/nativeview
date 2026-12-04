@@ -1,4 +1,4 @@
-//! Bounded, cancellable async `nve-filesystem` Markdown import/save helpers and
+//! Bounded, cancellable async `nativeview-filesystem` Markdown import/save helpers and
 //! [`FsOpController`] for **Aether Studio Workspace** (Patch E).
 
 use std::cell::RefCell;
@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use dioxus_core::try_consume_context;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::NveModStatus;
-use nve_dioxus::DirectHostHandle;
-use nve_filesystem::{
+use nativeview_abi::NvModStatus;
+use nativeview_dioxus::DirectHostHandle;
+use nativeview_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend,
     FilesystemBackend, SaveFileOptions,
 };
-use nve_host_services::ServiceSlots;
+use nativeview_host_services::ServiceSlots;
 
 use crate::direct_host::{copy_text, haptic_confirm_batch, haptic_selection};
 use crate::sdk::StudioHostServices;
@@ -30,7 +30,7 @@ fn direct_fs_client(host: Option<&DirectHostHandle>) -> Option<DirectFilesystemC
     unsafe { DirectFilesystemClient::from_env(env, Arc::clone(h.local_async())) }
 }
 
-/// Returns `true` when Direct-FFI `nve-filesystem` or an explicit test `ServiceSlots` backend exists.
+/// Returns `true` when Direct-FFI `nativeview-filesystem` or an explicit test `ServiceSlots` backend exists.
 pub fn filesystem_available(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> bool {
     direct_fs_client(host).is_some()
         || slots.and_then(|s| s.get::<dyn FilesystemBackend>()).is_some()
@@ -310,10 +310,10 @@ impl FsOpController {
         let req_id = if let Some(c) = direct_fs_client(host) {
             c.pick_files(opts, Box::new(move |res| finish_markdown_import(op_gen, res)))
         } else if let Some(b) = services.slots().get::<dyn FilesystemBackend>() {
-            finish_markdown_import(op_gen, b.pick_files(&opts).map_err(NveModStatus::from));
+            finish_markdown_import(op_gen, b.pick_files(&opts).map_err(NvModStatus::from));
             None
         } else {
-            finish_markdown_import(op_gen, Err(NveModStatus::Unsupported));
+            finish_markdown_import(op_gen, Err(NvModStatus::Unsupported));
             None
         };
         self.record_req_id(op_gen, req_id);
@@ -347,10 +347,10 @@ impl FsOpController {
         let req_id = if let Some(c) = direct_fs_client(host) {
             c.save_file(opts, Box::new(move |res| finish_markdown_save(op_gen, markdown, res)))
         } else if let Some(b) = services.slots().get::<dyn FilesystemBackend>() {
-            finish_markdown_save(op_gen, markdown, b.save_file(&opts).map_err(NveModStatus::from));
+            finish_markdown_save(op_gen, markdown, b.save_file(&opts).map_err(NvModStatus::from));
             None
         } else {
-            finish_markdown_save(op_gen, markdown, Err(NveModStatus::Unsupported));
+            finish_markdown_save(op_gen, markdown, Err(NvModStatus::Unsupported));
             None
         };
         self.record_req_id(op_gen, req_id);
@@ -361,7 +361,7 @@ impl FsOpController {
     }
 }
 
-fn finish_markdown_import(op_gen: u64, res: Result<Vec<String>, NveModStatus>) {
+fn finish_markdown_import(op_gen: u64, res: Result<Vec<String>, NvModStatus>) {
     if let Some(ctrl) = FsOpController::from_root()
         && !ctrl.finish_op(op_gen)
     {
@@ -370,7 +370,7 @@ fn finish_markdown_import(op_gen: u64, res: Result<Vec<String>, NveModStatus>) {
     let Some(store) = StudioStore::from_root() else {
         return;
     };
-    let (host, services) = (nve_dioxus::try_use_direct_host(), store.services());
+    let (host, services) = (nativeview_dioxus::try_use_direct_host(), store.services());
     match res {
         Ok(paths) if !paths.is_empty() => match read_markdown_file_bounded(&paths[0]) {
             Ok(content) => {
@@ -389,17 +389,17 @@ fn finish_markdown_import(op_gen: u64, res: Result<Vec<String>, NveModStatus>) {
             }
             Err(msg) => store.update(|st| st.set_status_notice(msg)),
         },
-        Ok(_) | Err(NveModStatus::Cancelled) => {
+        Ok(_) | Err(NvModStatus::Cancelled) => {
             store.update(|st| st.set_status_notice("Import cancelled"));
         }
-        Err(NveModStatus::Unsupported) => {
+        Err(NvModStatus::Unsupported) => {
             store.update(|st| st.set_status_notice("File picker unavailable on this host"));
         }
         Err(err) => store.update(|st| st.set_status_notice(format!("Import failed ({err:?})"))),
     }
 }
 
-fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String>, NveModStatus>) {
+fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String>, NvModStatus>) {
     if let Some(ctrl) = FsOpController::from_root()
         && !ctrl.finish_op(op_gen)
     {
@@ -408,7 +408,7 @@ fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String
     let Some(store) = StudioStore::from_root() else {
         return;
     };
-    let (host, services) = (nve_dioxus::try_use_direct_host(), store.services());
+    let (host, services) = (nativeview_dioxus::try_use_direct_host(), store.services());
     match res {
         Ok(Some(path)) => match write_markdown_file(&path, &markdown) {
             Ok(()) => {
@@ -422,10 +422,10 @@ fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String
             }
             Err(msg) => store.update(|st| st.set_status_notice(msg)),
         },
-        Ok(None) | Err(NveModStatus::Cancelled) => {
+        Ok(None) | Err(NvModStatus::Cancelled) => {
             store.update(|st| st.set_status_notice("Save cancelled"));
         }
-        Err(NveModStatus::Unsupported) => {
+        Err(NvModStatus::Unsupported) => {
             let copied = copy_text(host.as_ref(), Some(services.slots()), &markdown).is_ok();
             let notice = if copied {
                 "File picker unavailable — copied MD & opened preview"

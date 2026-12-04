@@ -4,10 +4,10 @@
 //! Each role pair is checked on every surface it can appear on (translucent tokens are
 //! composited first). All violations are collected so one run reports the full matrix.
 
-use nve_abi::ColorRgba;
-use nve_interop::traits::UiDensity;
-use nve_interop::{ColorScheme, ContrastLevel};
-use nve_ui::{
+use nativeview_abi::ColorRgba;
+use nativeview_interop::traits::UiDensity;
+use nativeview_interop::{ColorScheme, ContrastLevel};
+use nativeview_ui::{
     apca_contrast, composite, relative_luminance, wcag_contrast, Accent, AppBrand, Appearance,
     accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors,
     error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
@@ -452,7 +452,7 @@ fn layout_tokens_are_consistent() {
 }
 
 /// Runtime half of `[INV:ui-state-invariant-border-width]` (the AST guard in
-/// `nve-arch-invariants` cannot see widths split across `if state { A } else { B }` struct
+/// `nativeview-arch-invariants` cannot see widths split across `if state { A } else { B }` struct
 /// literals): every role paint keeps ONE border width across all non-focus states, per theme.
 /// Focus (`focused: true`) is exempt until the layout-neutral `outline` primitive lands (BACKLOG).
 #[test]

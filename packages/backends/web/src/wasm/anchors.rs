@@ -2,8 +2,8 @@
 //! against `DebugId::id` and re-syncing affected target nodes on attach, detach, remove, or
 //! retarget).
 
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
-use nve_tables::tables::{DebugId, Overlay};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
+use nativeview_tables::tables::{DebugId, Overlay};
 
 use crate::WebBackend;
 
@@ -49,8 +49,8 @@ impl WebBackend {
                     })
                 }));
         if need_lookup {
-            let mut by_id: nve_abi::hash::HashMap<&str, NodeId> =
-                nve_abi::hash::HashMap::default();
+            let mut by_id: nativeview_abi::hash::HashMap<&str, NodeId> =
+                nativeview_abi::hash::HashMap::default();
             if let Some(TableStorage {
                 owners, row_count, ..
             }) = store.table_storage(DebugId::slot())

@@ -1,18 +1,18 @@
 //! Zero-steady-state-allocation builder populating [`InspectorOverlayList`] from live
 //! `SkiaBackend` layout, stacking plan, and heat-tracker state.
 
-use nve_abi::{ColorRgba, NodeId};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{LayoutRect, Viewport};
-use nve_layout::{
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_layout::{
     compute_layout_warnings, compute_stacking_reasons, margin_edge_bands,
     resolve_fallback_box_edges, ring_bands, CompactEdges, ScopeKind, StackingStyleSource,
     StoreLayoutEngine,
 };
-use nve_store::NodeStore;
-use nve_tables::tables::DebugId;
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::DebugId;
 
-use nve_backend_skia::{SceneDirtyKind, SkiaBackend, SkiaFrameHooks, SkiaStackingStyleSource};
+use nativeview_backend_skia::{SceneDirtyKind, SkiaBackend, SkiaFrameHooks, SkiaStackingStyleSource};
 
 use crate::state::{
     InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, InspectorOverlayList,

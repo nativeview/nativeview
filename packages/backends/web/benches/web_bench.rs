@@ -1,5 +1,5 @@
-//! Criterion benchmarks for `nve-backend-web`: SSR HTML5 + deduplicated CSS emission over
-//! `NodeStore` and `NVE_WEB_STATE` base64 state envelope encode/decode.
+//! Criterion benchmarks for `nativeview-backend-web`: SSR HTML5 + deduplicated CSS emission over
+//! `NodeStore` and `NV_WEB_STATE` base64 state envelope encode/decode.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,11 +9,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::snapshot::{decode_state_envelope, encode_state_envelope};
-    use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
-    use nve_tables::tables::{Layout, TextContent, Visual};
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, SurfaceId, TableSlot};
+    use nativeview_backend_web::snapshot::{decode_state_envelope, encode_state_envelope};
+    use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
+    use nativeview_tables::tables::{Layout, TextContent, Visual};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, SurfaceId, TableSlot};
 
     fn bench_web_ssr_and_snapshot(c: &mut Criterion) {
         let mut store = NodeStore::new();
@@ -59,16 +59,16 @@ mod native {
             });
         });
 
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug0", storage = "sparse")] #[allow(dead_code)] struct BenchPlug0 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug1", storage = "sparse")] #[allow(dead_code)] struct BenchPlug1 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug2", storage = "sparse")] #[allow(dead_code)] struct BenchPlug2 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug3", storage = "sparse")] #[allow(dead_code)] struct BenchPlug3 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug4", storage = "sparse")] #[allow(dead_code)] struct BenchPlug4 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug5", storage = "sparse")] #[allow(dead_code)] struct BenchPlug5 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug6", storage = "sparse")] #[allow(dead_code)] struct BenchPlug6 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug7", storage = "sparse")] #[allow(dead_code)] struct BenchPlug7 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug8", storage = "sparse")] #[allow(dead_code)] struct BenchPlug8 { #[effect(paint)] v: u32 }
-        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug9", storage = "sparse")] #[allow(dead_code)] struct BenchPlug9 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug0", storage = "sparse")] #[allow(dead_code)] struct BenchPlug0 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug1", storage = "sparse")] #[allow(dead_code)] struct BenchPlug1 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug2", storage = "sparse")] #[allow(dead_code)] struct BenchPlug2 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug3", storage = "sparse")] #[allow(dead_code)] struct BenchPlug3 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug4", storage = "sparse")] #[allow(dead_code)] struct BenchPlug4 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug5", storage = "sparse")] #[allow(dead_code)] struct BenchPlug5 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug6", storage = "sparse")] #[allow(dead_code)] struct BenchPlug6 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug7", storage = "sparse")] #[allow(dead_code)] struct BenchPlug7 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug8", storage = "sparse")] #[allow(dead_code)] struct BenchPlug8 { #[effect(paint)] v: u32 }
+        #[derive(NvTable)] #[nv_table(name = "nv.bench.web_plug9", storage = "sparse")] #[allow(dead_code)] struct BenchPlug9 { #[effect(paint)] v: u32 }
 
         struct BenchPlugSys(TableSlot);
         impl WebTableSystem for BenchPlugSys {
@@ -79,7 +79,7 @@ mod native {
             }
             fn commit_node(
                 &self,
-                ctx: &mut nve_backend_web::WebSystemCommitCtx<'_>,
+                ctx: &mut nativeview_backend_web::WebSystemCommitCtx<'_>,
                 _store: &NodeStore,
                 node: NodeId,
                 _dirty_words: u32,
@@ -166,9 +166,9 @@ mod native {
     /// Key hooks: empty (one branch) vs two pass-through interceptors; the replay writes the
     /// one-key batch too (the live listener builds it only when a hook is registered).
     fn bench_web_key_interceptors(c: &mut Criterion) {
-        use nve_abi::ValidatedEvent;
-        use nve_backend_web::{WebKeyDown, WebKeyContext};
-        use nve_engine::ext::input::{Disposition, InputInterceptor};
+        use nativeview_abi::ValidatedEvent;
+        use nativeview_backend_web::{WebKeyDown, WebKeyContext};
+        use nativeview_engine::ext::input::{Disposition, InputInterceptor};
 
         struct PassThrough;
         impl InputInterceptor<WebKeyContext> for PassThrough {

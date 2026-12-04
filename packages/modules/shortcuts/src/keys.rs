@@ -1,9 +1,9 @@
 //! Modifier flags, platform key styling, and canonical W3C physical/named shortcut keys.
 //!
-//! All lookup tables are static and zero-allocation; enum discriminants use `#[derive(nve_abi::ReprEnum)]`
+//! All lookup tables are static and zero-allocation; enum discriminants use `#[derive(nativeview_abi::ReprEnum)]`
 //! with zero manual integer-to-enum converters (`[INV:no-manual-repr-enum-converters]`).
 
-use nve_abi::define_bitflags;
+use nativeview_abi::define_bitflags;
 
 define_bitflags! {
     /// Portable keyboard modifier mask packed into 5 bits (`0..5`).
@@ -58,7 +58,7 @@ impl ModFlags {
 
 /// Platform convention for [`ModFlags::PRIMARY`] and [`crate::ShortcutSpec::format_into`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum PlatformKeyStyle {
     /// macOS / iOS (`PRIMARY == Meta`, glyphs `⌘⇧⌥⌃`).
     Apple = 0,
@@ -113,7 +113,7 @@ impl PlatformKeyStyle {
 
 /// Discriminant for how a [`crate::PackedShortcutRule`] matches a `KeyDown` event.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum KeyMatchKind {
     /// Layout-aware character match against `ev.key` (e.g. `?`, `[`, `]`, `Cmd+Z` on AZERTY/QWERTZ).
     LogicalChar = 0,
@@ -125,7 +125,7 @@ pub enum KeyMatchKind {
 
 /// Canonical W3C `KeyboardEvent.code` physical key positions (`#[repr(u8)]`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum PhysicalKeyCode {
     #[default]
     None = 0,
@@ -398,7 +398,7 @@ impl PhysicalKeyCode {
 
 /// Canonical named W3C `KeyboardEvent.key` values (`#[repr(u8)]`, starting at `1`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum NamedShortcutKey {
     Enter = 1,
     Escape = 2,

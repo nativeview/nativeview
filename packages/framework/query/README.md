@@ -1,4 +1,4 @@
-# `nve-query`
+# `nativeview-query`
 
 Runtime-agnostic, sans-I/O data-oriented query & mutation cache for `native-view-engine`.
 
@@ -11,8 +11,8 @@ Runtime-agnostic, sans-I/O data-oriented query & mutation cache for `native-view
 - **Zero-Encode Hydration Seam**: preserves `CallReply::raw_body` for compact binary `dehydrate_bytes` / `hydrate_bytes` without a global type registry.
 
 ```rust
-use nve_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
-use nve_rpc::{procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, RpcCodec, Transport, TransportError};
+use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
+use nativeview_rpc::{procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, RpcCodec, Transport, TransportError};
 use bytes::Bytes;
 
 procedures! {
@@ -54,8 +54,8 @@ client.unsubscribe(handle);
 ## Verification
 
 ```bash
-cargo test -p nve-query
-cargo check -p nve-query --target wasm32-unknown-unknown
-cargo check -p nve-query --target wasm32-wasip2
-cargo bench -p nve-query --no-run
+cargo test -p nativeview-query
+cargo check -p nativeview-query --target wasm32-unknown-unknown
+cargo check -p nativeview-query --target wasm32-wasip2
+cargo bench -p nativeview-query --no-run
 ```

@@ -1,16 +1,16 @@
 //! Section 6: Motion, Graphics & Resilience — interactive `SpringSpec` (`snappy`/`gentle`/
-//! `bouncy`/`stiff`) + `TransitionSpec` respecting `ReducedMotion`, live `Canvas` (`NVE_DRAW1`)
+//! `bouncy`/`stiff`) + `TransitionSpec` respecting `ReducedMotion`, live `Canvas` (`NV_DRAW1`)
 //! sparkline & bar chart, and live `UiErrorBoundary` subtree error catch + Retry recovery.
 
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_canvas::{Canvas, DrawList};
-use nve_motion::{
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_canvas::{Canvas, DrawList};
+use nativeview_motion::{
     write_transitions, EasingCurve, Motion, MotionClock, MotionKey, MotionPreference,
     TransitionSpec,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::table_attr_fn;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::table_attr_fn;
+use nativeview_ui::{
     ui_error, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorFallback,
     UiErrorReport,
@@ -162,7 +162,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
     rsx! {
         view {
             test_id: "section-motion",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
 
             SectionHeader {
                 title: copy("Motion, Graphics & Resilience", pseudo),
@@ -171,25 +171,25 @@ pub fn MotionSection(handle: AppHandle) -> Element {
             }
 
             view {
-                nve_style: responsive_two_col(scale),
+                nv_style: responsive_two_col(scale),
 
                 // SpringSpec & TransitionSpec Card
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-motion-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"SpringSpec & TransitionSpec\", pseudo)}"
                             }
                             Badge {
@@ -199,7 +199,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                         }
 
                         view {
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                             for preset in SpringPreset::ALL {
                                 Button {
                                     key: "{preset.id()}",
@@ -220,12 +220,12 @@ pub fn MotionSection(handle: AppHandle) -> Element {
 
                         text {
                             test_id: "ks-spring-metrics",
-                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "k={spec.stiffness:.0}, c={spec.damping:.0}, m={spec.mass:.1} · 80ms={t80:.1}% · 200ms={t200:.1}% · 500ms={t500:.1}%"
                         }
 
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .padding(8.0)
                                 .radius(10.0)
@@ -233,13 +233,13 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                                 .border(1.0, border),
                             view {
                                 test_id: "ks-motion-pill",
-                                nve_style: motion_pill_style,
-                                nve_table: nve_dioxus::table_attr::<Motion, _>(
+                                nv_style: motion_pill_style,
+                                nv_table: nativeview_dioxus::table_attr::<Motion, _>(
                                     motion_pill_transitions,
                                     |tx, node, specs| write_transitions(tx, node, specs),
                                 ),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
+                                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
                                     if snap.motion_toggled { "Expanded Target State" } else { "Compact Rest State" }
                                 }
                             }
@@ -257,23 +257,23 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                     }
                 }
 
-                // NVE_DRAW1 Canvas Card
+                // NV_DRAW1 Canvas Card
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-canvas-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"Canvas (DrawList)\", pseudo)}"
                             }
                             Badge {
@@ -286,12 +286,12 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                             test_id: "ks-draw1-canvas",
                             accessibility_label: "Live DrawList telemetry visualization",
                             accessibility_role: "image",
-                            nve_table: canvas_table,
-                            nve_style: TypedStyle::new().width_pct(100.0).height_px(100.0).radius(8.0),
+                            nv_table: canvas_table,
+                            nv_style: TypedStyle::new().width_pct(100.0).height_px(100.0).radius(8.0),
                         }
 
                         view {
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                             Button {
                                 test_id: Some("ks-canvas-mode".to_owned()),
                                 variant: ButtonVariant::Primary,
@@ -323,14 +323,14 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"UiErrorBoundary Subtree Isolation\", pseudo)}"
                     }
                     Badge {
@@ -339,7 +339,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                     }
                 }
                 text {
-                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                     "Triggering a render error inside the isolated subtree catches the UiErrorReport with source location while keeping the rest of the gallery live."
                 }
 
@@ -366,7 +366,7 @@ fn IsolatedWidgetSubtree(mut armed_error: Signal<bool>) -> Element {
     rsx! {
         view {
             test_id: "ks-error-subtree-healthy",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
@@ -378,10 +378,10 @@ fn IsolatedWidgetSubtree(mut armed_error: Signal<bool>) -> Element {
                 .bg(theme.surface.subtle)
                 .border(1.0, theme.border.default),
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0),
                 Badge { label: "Healthy".to_owned(), variant: BadgeVariant::Success }
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.ui.size)
                         .line_height_ratio(theme.typography.ui.line_height)
                         .color(theme.text.primary),
@@ -415,7 +415,7 @@ fn ErrorFallbackCard(
             test_id: "ks-error-boundary-fallback",
             accessibility_role: "alert",
             aria_live: "assertive",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_col()
                 .gap(8.0)
@@ -424,14 +424,14 @@ fn ErrorFallbackCard(
                 .bg(theme.surface.subtle)
                 .border(1.0, danger),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .gap(8.0),
                 Badge { label: "Subtree Error Caught".to_owned(), variant: BadgeVariant::Danger }
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.ui.size)
                         .line_height_ratio(theme.typography.ui.line_height)
                         .font_weight(700)
@@ -441,21 +441,21 @@ fn ErrorFallbackCard(
             }
             text {
                 test_id: "ks-error-source-location",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.caption.size)
                     .line_height_ratio(theme.typography.caption.line_height)
                     .color(theme.text.tertiary),
                 "Origin: {loc_text} (previous resets: {reset_count})"
             }
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.ui.size)
                     .line_height_ratio(theme.typography.ui.line_height)
                     .color(theme.text.primary),
                 "Sibling controls and the rest of Kitchen Sink remain completely unaffected."
             }
             view {
-                nve_style: TypedStyle::new().flex_row().gap(8.0),
+                nv_style: TypedStyle::new().flex_row().gap(8.0),
                 Button {
                     test_id: Some("ks-error-boundary-retry".to_owned()),
                     variant: ButtonVariant::Primary,

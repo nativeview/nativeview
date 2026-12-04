@@ -1,5 +1,5 @@
 //! The surface-scoped `wasm32` keydown listener: DOM facts in, one `KeyDown` out, around the
-//! generic key hooks of `nve_engine::ext::input` that capability modules register
+//! generic key hooks of `nativeview_engine::ext::input` that capability modules register
 //! ([`crate::WebBackend::add_key_interceptor`] before the app's `KeyDown`,
 //! [`crate::WebBackend::add_key_default_action`] after one the app did not consume), plus the
 //! widget / `Escape` `preventDefault()` rules. Every key down (live, synthetic through
@@ -9,12 +9,12 @@
 use std::cell::RefCell;
 use std::rc::Weak;
 
-use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
-use nve_engine::ext::input::{
+use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
+use nativeview_engine::ext::input::{
     DefaultAction, DefaultActionChain, Disposition, InputChain, InputHookId, InputInterceptor,
     InterceptorChain, KEY_DOWN,
 };
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use crate::events::EventSinks;
 
@@ -46,7 +46,7 @@ impl ArrowAxes {
     }
 
     /// Axes owned by the nearest element matching [`ARROW_OWNER_SELECTOR`]:
-    /// - `data-nve-spatial-nav="off"` owns both; any other value opts a widget back into spatial
+    /// - `data-nv-spatial-nav="off"` owns both; any other value opts a widget back into spatial
     ///   navigation (owns none).
     /// - Native `<select>` owns Up / Down (Left / Right still leave it).
     /// - Roles: `slider`, `tablist`, `menubar` horizontal; `listbox`, `menu`, `combobox`,
@@ -87,7 +87,7 @@ impl ArrowAxes {
 }
 
 /// `Element.closest` selector of the elements [`ArrowAxes::of_widget`] classifies.
-pub const ARROW_OWNER_SELECTOR: &str = "[data-nve-spatial-nav],select,[role=slider],\
+pub const ARROW_OWNER_SELECTOR: &str = "[data-nv-spatial-nav],select,[role=slider],\
     [role=tablist],[role=menubar],[role=listbox],[role=menu],[role=radiogroup],[role=radio],\
     [role=combobox],[role=spinbutton],[role=grid],[role=treegrid],[role=tree]";
 
@@ -161,7 +161,7 @@ pub fn should_prevent_default_close_key(
     modifiers: EventFlags,
     app_key_unconsumed: Option<bool>,
 ) -> bool {
-    (marked_close_request || nve_abi::is_close_request_key(key))
+    (marked_close_request || nativeview_abi::is_close_request_key(key))
         && !modifiers.meta()
         && !modifiers.ctrl()
         && !modifiers.alt()
@@ -181,7 +181,7 @@ pub struct WebKeyContext {
     /// remote's vendor Back): the app consuming it then suppresses the browser default, like
     /// `Escape` ([`should_prevent_default_close_key`]).
     pub close_request: bool,
-    /// Set by a pass-through interceptor (e.g. `nve-shortcuts-web`) that wants the browser's
+    /// Set by a pass-through interceptor (e.g. `nativeview-shortcuts-web`) that wants the browser's
     /// default action suppressed synchronously (`ev.prevent_default()`) while still dispatching
     /// `KeyDown` to the app.
     pub prevent_default: bool,
@@ -204,7 +204,7 @@ pub struct WebKeyDown<'a> {
     pub is_composing: bool,
     /// Target is a text-editing control (`<input>` text-like, `<textarea>`, contenteditable).
     pub in_text_input: bool,
-    /// Nearest `data-nve-id` ancestor of the target (the focused node).
+    /// Nearest `data-nv-id` ancestor of the target (the focused node).
     pub target_node: Option<NodeId>,
     pub timestamp_us: u64,
     pub cx: WebKeyContext,
@@ -239,7 +239,7 @@ impl<'a> WebKeyDown<'a> {
     }
 }
 
-/// The surface's key hooks (`nve_engine::ext::input`): interceptors run before the app's
+/// The surface's key hooks (`nativeview_engine::ext::input`): interceptors run before the app's
 /// `KeyDown`, default actions after one the app did not consume. Registration order is priority.
 pub(crate) struct WebKeyHooks {
     pub(crate) interceptors: RefCell<InterceptorChain<WebKeyContext>>,
@@ -379,7 +379,7 @@ pub fn is_text_like_input_type(input_type: &str) -> bool {
     .any(|t| input_type.eq_ignore_ascii_case(t))
 }
 
-/// Parses a `data-nve-id` attribute value; the null node (index `0`) and garbage yield `None`.
+/// Parses a `data-nv-id` attribute value; the null node (index `0`) and garbage yield `None`.
 pub fn parse_dom_node_id(attr: &str) -> Option<NodeId> {
     attr.parse::<u32>().ok().and_then(NodeId::from_raw)
 }
@@ -393,8 +393,8 @@ mod wasm {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use nve_abi::{EventFlags, InteractionEvent, NodeId, TimestampUs};
-    use nve_tables::tables::Interaction;
+    use nativeview_abi::{EventFlags, InteractionEvent, NodeId, TimestampUs};
+    use nativeview_tables::tables::Interaction;
     use wasm_bindgen::JsCast;
 
     use super::{
@@ -429,7 +429,7 @@ mod wasm {
                     &w.tag_name(),
                     w.get_attribute("role").as_deref(),
                     w.get_attribute("aria-orientation").as_deref(),
-                    w.get_attribute("data-nve-spatial-nav").as_deref(),
+                    w.get_attribute("data-nv-spatial-nav").as_deref(),
                 )
             })
     }

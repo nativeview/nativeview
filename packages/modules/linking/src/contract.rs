@@ -1,5 +1,5 @@
 //! The one incoming deep-link contract every Linking leaf implements (C++/ObjC++/JNI, Swift,
-//! Dart, Rust), plus the conformance vectors `nve codegen abi` renders into each leaf's tests.
+//! Dart, Rust), plus the conformance vectors `nv codegen abi` renders into each leaf's tests.
 //!
 //! - **Validation** ([`validate_linking_url`]): trim ASCII whitespace (`SP HT LF FF CR`), then
 //!   require `1..=`[`MAX_URL_BYTES`] UTF-8 bytes, no byte `<= 0x20` or `== 0x7F` (no interior
@@ -16,11 +16,11 @@
 
 use std::collections::VecDeque;
 
-use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-use nve_host_services::ServiceError;
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_host_services::ServiceError;
 
-nve_abi::nve_policy! {
-    /// Incoming deep-link queue and validation caps (`nve_linking::contract`).
+nativeview_abi::nv_policy! {
+    /// Incoming deep-link queue and validation caps (`nativeview_linking::contract`).
     pub policy DEEP_LINK_POLICY = "deep-link" in PolicyHome::Module("linking"), consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/linking/cxx/include/" },
         PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/linking/apple/Sources/" },
@@ -191,31 +191,31 @@ pub enum QueueStep {
 
 /// The validation conformance vectors every leaf's validator must reproduce.
 pub fn validation_vectors() -> Vec<ValidationVector> {
-    let at_cap = format!("nve://{}", "a".repeat(MAX_URL_BYTES - "nve://".len()));
+    let at_cap = format!("nv://{}", "a".repeat(MAX_URL_BYTES - "nv://".len()));
     let over_cap = format!("{at_cap}a");
     let ok = |i: &str, e: &str| ValidationVector { input: i.to_owned(), expected: Some(e.to_owned()) };
     let bad = |i: &str| ValidationVector { input: i.to_owned(), expected: None };
     vec![
-        ok("nve://doc/1", "nve://doc/1"),
-        ok(" \t\n\x0C\rnve://trim\r\n ", "nve://trim"),
+        ok("nv://doc/1", "nv://doc/1"),
+        ok(" \t\n\x0C\rnv://trim\r\n ", "nv://trim"),
         ok("HTTPS://Example.com/a?b=c#d", "HTTPS://Example.com/a?b=c#d"),
         ok("x-y.z+1:rest", "x-y.z+1:rest"),
         ok("mailto:team@example.com", "mailto:team@example.com"),
-        ok("nve://caf\u{e9}/\u{1F680}", "nve://caf\u{e9}/\u{1F680}"),
+        ok("nv://caf\u{e9}/\u{1F680}", "nv://caf\u{e9}/\u{1F680}"),
         ok(&format!("  {at_cap}  "), &at_cap),
         bad(""),
         bad(" \t\r\n"),
         bad(&over_cap),
-        bad("nve://has space"),
-        bad("nve://tab\there"),
-        bad("nve://ctl\u{1}"),
-        bad("nve://del\u{7F}"),
+        bad("nv://has space"),
+        bad("nv://tab\there"),
+        bad("nv://ctl\u{1}"),
+        bad("nv://del\u{7F}"),
         bad("no-scheme"),
         bad(":nothing"),
         bad("1bad://x"),
         bad("bad_scheme://x"),
         bad("https:"),
-        bad("\u{B}nve://vertical-tab-is-not-trimmed"),
+        bad("\u{B}nv://vertical-tab-is-not-trimmed"),
     ]
 }
 
@@ -229,50 +229,50 @@ pub fn queue_script() -> Vec<QueueStep> {
     let mut s = vec![
         take(1, None),
         // Cold start: a broadcast launch URL queued before any surface exists, delivered once.
-        QueueStep::EnqueueLaunch { target: 0, url: "  nve://launch ".into(), accepted: true },
-        QueueStep::EnqueueLaunch { target: 0, url: "nve://launch".into(), accepted: true },
-        take(1, Some("nve://launch")),
+        QueueStep::EnqueueLaunch { target: 0, url: "  nv://launch ".into(), accepted: true },
+        QueueStep::EnqueueLaunch { target: 0, url: "nv://launch".into(), accepted: true },
+        take(1, Some("nv://launch")),
         take(1, None),
         // Replay after the entry was drained queues it again (fresh runtime).
-        QueueStep::EnqueueLaunch { target: 0, url: "nve://launch".into(), accepted: true },
-        take(2, Some("nve://launch")),
+        QueueStep::EnqueueLaunch { target: 0, url: "nv://launch".into(), accepted: true },
+        take(2, Some("nv://launch")),
         // Rejected input never enters the queue.
         QueueStep::Enqueue { target: 0, url: "not a url".into(), accepted: false },
         QueueStep::EnqueueLaunch { target: 0, url: String::new(), accepted: false },
         take(0, None),
         // FIFO with targeting: surface 1 skips surface 2's entry without reordering it.
-        enq(2, "nve://for-2"),
-        enq(0, "nve://any"),
-        enq(1, "nve://for-1"),
-        take(1, Some("nve://any")),
-        take(1, Some("nve://for-1")),
+        enq(2, "nv://for-2"),
+        enq(0, "nv://any"),
+        enq(1, "nv://for-1"),
+        take(1, Some("nv://any")),
+        take(1, Some("nv://for-1")),
         take(1, None),
         take(0, None),
-        take(2, Some("nve://for-2")),
+        take(2, Some("nv://for-2")),
         // Duplicates are distinct deliveries (no deduplication outside `enqueue_launch`).
-        enq(0, "nve://twice"),
-        enq(0, "nve://twice"),
-        take(3, Some("nve://twice")),
-        take(4, Some("nve://twice")),
+        enq(0, "nv://twice"),
+        enq(0, "nv://twice"),
+        take(3, Some("nv://twice")),
+        take(4, Some("nv://twice")),
         take(3, None),
         // A destroyed surface's targeted entries are dropped; broadcast ones survive.
-        enq(5, "nve://dead-1"),
-        enq(0, "nve://keep"),
-        enq(5, "nve://dead-2"),
-        enq(6, "nve://other"),
+        enq(5, "nv://dead-1"),
+        enq(0, "nv://keep"),
+        enq(5, "nv://dead-2"),
+        enq(6, "nv://other"),
         QueueStep::Discard { surface: 5 },
         QueueStep::Discard { surface: 0 },
-        take(5, Some("nve://keep")),
+        take(5, Some("nv://keep")),
         take(5, None),
-        take(6, Some("nve://other")),
+        take(6, Some("nv://other")),
     ];
     // Overflow evicts the oldest entries, across targets.
     let total = MAX_PENDING_URLS + 3;
     for i in 0..total {
-        s.push(enq(if i % 2 == 0 { 0 } else { 7 }, &format!("nve://burst/{i}")));
+        s.push(enq(if i % 2 == 0 { 0 } else { 7 }, &format!("nv://burst/{i}")));
     }
     for i in total - MAX_PENDING_URLS..total {
-        s.push(take(7, Some(&format!("nve://burst/{i}"))));
+        s.push(take(7, Some(&format!("nv://burst/{i}"))));
     }
     s.push(take(7, None));
     s
@@ -351,7 +351,7 @@ mod tests {
             "file:///etc/passwd",
             "data:text/html,<script>alert(1)</script>",
             "vbscript:msgbox(1)",
-            "nve://internal-deep-link",
+            "nv://internal-deep-link",
         ] {
             assert!(
                 !is_safe_external_link_url(bad),

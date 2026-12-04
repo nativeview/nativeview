@@ -1,17 +1,17 @@
 //! Internal [`SurfaceState`] and [`RuntimeInner`] owning `LaidOutScene`, reusable `ChangeSet`
 //! scratch buffers, `WireDecoder`, and `FrameTickHook`s (publication lives in `publish.rs`).
 
-use nve_abi::table::{effect, NveTableView};
-use nve_abi::{
-    EventBatchBuf, FrameId, NodeId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow,
-    NveOverlayItem, NveRuntimeMetrics, NveSceneView, NveScrollOffset,
+use nativeview_abi::table::{effect, NvTableView};
+use nativeview_abi::{
+    EventBatchBuf, FrameId, NodeId, NvHostEventBatchBuilder, NvLayoutRect, NvNodeRow,
+    NvOverlayItem, NvRuntimeMetrics, NvSceneView, NvScrollOffset,
 };
-use nve_engine::LayoutRect;
-use nve_layout::{DynLayoutEngine, LaidOutScene};
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{DynLayoutEngine, LaidOutScene};
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
 
-use nve_engine::ext::frame::FrameTickRegistry;
+use nativeview_engine::ext::frame::FrameTickRegistry;
 use crate::app::{AppFrame, RuntimeApp};
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
@@ -32,12 +32,12 @@ pub(crate) fn changes_affect_layout(changes: &ChangeSet) -> bool {
 }
 
 // Full field-by-field + little-endian proof (including `pub(crate)` `flags` and
-// `ChildSpan::{off, len}`) is enforced at compile time in `nve_store::store`.
+// `ChildSpan::{off, len}`) is enforced at compile time in `nativeview_store::store`.
 const _: () = {
     use core::mem::{align_of, size_of};
     assert!(cfg!(target_endian = "little"));
-    assert!(size_of::<nve_store::NodeRow>() == size_of::<NveNodeRow>());
-    assert!(align_of::<nve_store::NodeRow>() >= align_of::<NveNodeRow>());
+    assert!(size_of::<nativeview_store::NodeRow>() == size_of::<NvNodeRow>());
+    assert!(align_of::<nativeview_store::NodeRow>() >= align_of::<NvNodeRow>());
 };
 
 /// Upper bound on synchronous `render_frame -> poll_async_work` pumps within a single `tick()`.
@@ -52,8 +52,8 @@ pub(crate) struct SurfaceState {
     pub(crate) headless: bool,
     pub(crate) frame_id: FrameId,
     /// Reused copy of a dispatched batch that needs `TARGET_LOCAL_NORM` annotation.
-    pub(crate) pointer_norm_scratch: nve_abi::EventBatchBuf,
-    /// `NveSceneView::scene_epoch`: bumped by every scene reset.
+    pub(crate) pointer_norm_scratch: nativeview_abi::EventBatchBuf,
+    /// `NvSceneView::scene_epoch`: bumped by every scene reset.
     pub(crate) scene_epoch: u32,
     /// Cached engine name so `layout_engine_name()` never touches `&StoreLayoutEngine` cross-thread.
     pub(crate) layout_engine_name: &'static str,
@@ -69,24 +69,24 @@ pub(crate) struct SurfaceState {
     pub(crate) tick_hooks: FrameTickRegistry,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
-    pub(crate) published_tables: Vec<NveTableView>,
+    pub(crate) published_tables: Vec<NvTableView>,
     pub(crate) published_dirty_buf: Vec<NodeId>,
-    /// Visual scroll shifts published through `NveSceneView::scroll_offsets`.
-    pub(crate) published_scroll: Vec<NveScrollOffset>,
+    /// Visual scroll shifts published through `NvSceneView::scroll_offsets`.
+    pub(crate) published_scroll: Vec<NvScrollOffset>,
     /// Sorted, deduplicated live resource ids (re)defined on the published frame.
     pub(crate) dirty_resources: Vec<u32>,
-    /// Open top-layer overlays in back-to-front paint order published through `NveSceneView::overlays`.
-    pub(crate) published_overlays: Vec<NveOverlayItem>,
-    /// `NveSceneView::facts` and the scalar facts it borrows.
+    /// Open top-layer overlays in back-to-front paint order published through `NvSceneView::overlays`.
+    pub(crate) published_overlays: Vec<NvOverlayItem>,
+    /// `NvSceneView::facts` and the scalar facts it borrows.
     pub(crate) published_facts: crate::scene_facts::PublishedFacts,
-    pub(crate) published_view: NveSceneView,
+    pub(crate) published_view: NvSceneView,
     /// `ResourceStore` of the store `published_view` borrows; lets `resource_payload` serve any
     /// `scene_acquire` thread without touching `!Sync` apps.
     pub(crate) published_resources: PublishedResources,
     /// [`NodeStore::instance_id`] last committed (`0` after reset); a different store resets epoch.
     pub(crate) committed_store: u64,
-    pub(crate) metrics: NveRuntimeMetrics,
-    pub(crate) host_batch_builder: NveHostEventBatchBuilder,
+    pub(crate) metrics: NvRuntimeMetrics,
+    pub(crate) host_batch_builder: NvHostEventBatchBuilder,
     pub(crate) direct_drain_scratch: DirectDrainScratch,
     /// Reused one-event batch carrying a routed close request (`crate::close_request`).
     pub(crate) close_request_batch: EventBatchBuf,
@@ -234,7 +234,7 @@ impl RuntimeInner {
         };
         if let Err(err) = apply_res {
             // Discard mid-frame partial mutations immediately so `replica_store` and
-            // `LaidOutScene` stay synchronized across `submit_nve2`, `AppFrame::Wire`, and pair.
+            // `LaidOutScene` stay synchronized across `submit_nv02`, `AppFrame::Wire`, and pair.
             if had_live_nodes {
                 state.intrinsic_size_dirty = true;
             }
@@ -540,15 +540,15 @@ impl RuntimeInner {
         (follow_up, armed_ack)
     }
 
-    pub(crate) fn submit_nve2(&mut self, bytes: &[u8]) -> Result<bool, RuntimeError> {
+    pub(crate) fn submit_nv02(&mut self, bytes: &[u8]) -> Result<bool, RuntimeError> {
         if self.app.is_some() {
             return Err(RuntimeError::InvalidArg(
-                "cannot submit NVE2 wire frames while an app is attached",
+                "cannot submit NV02 wire frames while an app is attached",
             ));
         }
         if self.pair.is_some() {
             return Err(RuntimeError::InvalidArg(
-                "cannot submit NVE2 wire frames while a pair session is attached",
+                "cannot submit NV02 wire frames while a pair session is attached",
             ));
         }
         if bytes.is_empty() {
@@ -566,7 +566,7 @@ impl RuntimeInner {
         Ok(layout_invalidated)
     }
 
-    /// Atomically decodes a pre-validated Frame-0 `NVE2` keyframe payload into a staging
+    /// Atomically decodes a pre-validated Frame-0 `NV02` keyframe payload into a staging
     /// `NodeStore`, verifies `expected_nodes`, and ONLY swaps/publishes on success so any failure
     /// preserves the prior live scene intact.
     pub(crate) fn boot_validated_frame0(
@@ -597,10 +597,10 @@ impl RuntimeInner {
             res
         };
         if decode_res.is_err() {
-            return Err(RuntimeError::NotFound("frame0.nve2 NVE2 decode failed"));
+            return Err(RuntimeError::NotFound("frame0.nv02 NV02 decode failed"));
         }
         if staging.stats().live_nodes != expected_nodes {
-            return Err(RuntimeError::NotFound("frame0.nve2 node_count mismatch"));
+            return Err(RuntimeError::NotFound("frame0.nv02 node_count mismatch"));
         }
         self.state.reset_scene_epoch();
         self.replica_store = staging;
@@ -614,8 +614,8 @@ impl RuntimeInner {
 }
 
 #[inline]
-pub(crate) fn layout_rect_to_abi(r: LayoutRect) -> NveLayoutRect {
-    NveLayoutRect {
+pub(crate) fn layout_rect_to_abi(r: LayoutRect) -> NvLayoutRect {
+    NvLayoutRect {
         x: r.x,
         y: r.y,
         width: r.width,

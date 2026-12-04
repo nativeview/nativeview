@@ -1,5 +1,5 @@
 //! Unit & hardening tests for table-generic [`RowPatch`], flat-buffer [`ResourceStore`]
-//! nested child refcounting, cycle rejection, topological `NVE2` wire transfer, and adversarial
+//! nested child refcounting, cycle rejection, topological `NV02` wire transfer, and adversarial
 //! corruption guards.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,7 +29,7 @@ enum PatchAlign {
 struct ChildBlob(Vec<u32>);
 
 impl FlatResource for ChildBlob {
-    const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.patch.child_blob");
+    const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.patch.child_blob");
     type View<'a> = &'a [u32];
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -50,8 +50,8 @@ impl FlatResource for ChildBlob {
 }
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.patch.box", storage = "sparse", flags = "publish")]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.patch.box", storage = "sparse", flags = "publish")]
 struct PatchBox {
     #[effect(layout)]
     #[default(Length::AUTO)]
@@ -77,8 +77,8 @@ struct PatchBox {
 }
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.patch.typo", storage = "sparse", flags = "publish", inherited)]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.patch.typo", storage = "sparse", flags = "publish", inherited)]
 struct PatchTypo {
     #[effect(paint)]
     #[default(Rgba::BLACK)]
@@ -354,7 +354,7 @@ fn row_patch_validation_rejects_corrupt_and_hostile_wire_inputs() {
         &child_bytes
     ));
 
-    // Hostile NVE2 DefineResources with non-zero reserved flags or misaligned byte_len rejected.
+    // Hostile NV02 DefineResources with non-zero reserved flags or misaligned byte_len rejected.
     let mut body = Vec::new();
     body.extend_from_slice(&1u32.to_le_bytes());
     body.extend_from_slice(&ChildBlob::KIND.lo().to_le_bytes());
@@ -394,7 +394,7 @@ fn wire_resource_validation_is_cached_once_across_repeated_gets() {
     struct CountedBlob(u32);
 
     impl FlatResource for CountedBlob {
-        const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.patch.counted_blob");
+        const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.patch.counted_blob");
         type View<'a> = u32;
 
         fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -450,7 +450,7 @@ fn three_node_indirect_cycle_live_child_swap_and_ephemeral_cycle_fallback() {
     assert_eq!(replica.stats().resources_live, 3);
     assert_eq!(replica.resources().children_of(c), &[]);
 
-    // 2. Crafted NVE2 wire frame attempting the same 3-node indirect cycle C -> A MUST fail cleanly.
+    // 2. Crafted NV02 wire frame attempting the same 3-node indirect cycle C -> A MUST fail cleanly.
     let mut body = Vec::new();
     body.extend_from_slice(&c.0.to_le_bytes());
     body.extend_from_slice(&ChildBlob::KIND.lo().to_le_bytes());
@@ -603,7 +603,7 @@ fn resource_id_lifecycle_rejects_zombie_cross_kind_and_aba_reuse() {
     #[derive(Debug, Clone)]
     struct OtherBlob(u32);
     impl FlatResource for OtherBlob {
-        const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.patch.other_blob");
+        const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.patch.other_blob");
         type View<'a> = u32;
         fn write_words(&self, out: &mut Vec<u32>) -> bool {
             out.push(self.0);
@@ -703,7 +703,7 @@ fn row_patch_unbounded_merge_word_mask_and_view_hardening() {
     let build_20_table_words = |base_key: u64| -> Vec<u32> {
         let mut w = vec![20u32];
         for i in 0..20u64 {
-            let k = nve_abi::Key64(base_key + i);
+            let k = nativeview_abi::Key64(base_key + i);
             w.extend_from_slice(&[k.lo(), k.hi(), 1, 0, u32::MAX, i as u32]);
         }
         w
@@ -733,7 +733,7 @@ fn apply_row_patch_inherited_rejected_resource_preserves_parent_and_explicit_mas
     #[derive(Debug, Clone)]
     struct WrongKindRes(u32);
     impl FlatResource for WrongKindRes {
-        const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.patch.inherited_wrong_kind");
+        const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.patch.inherited_wrong_kind");
         type View<'a> = u32;
         fn write_words(&self, out: &mut Vec<u32>) -> bool {
             out.push(self.0);
@@ -748,8 +748,8 @@ fn apply_row_patch_inherited_rejected_resource_preserves_parent_and_explicit_mas
     }
 
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.patch.inherited_res", storage = "sparse", flags = "publish", inherited)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.patch.inherited_res", storage = "sparse", flags = "publish", inherited)]
     struct InheritedWithRes {
         #[effect(paint)]
         #[default(Rgba::BLACK)]
@@ -874,8 +874,8 @@ fn apply_row_patch_inherited_rejected_resource_preserves_parent_and_explicit_mas
 #[test]
 fn apply_row_patch_inherited_64bit_hi_word_skip_and_orphan_word0_preserve_inheritance() {
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.patch.inherited_wide64", storage = "sparse", flags = "publish", inherited)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.patch.inherited_wide64", storage = "sparse", flags = "publish", inherited)]
     struct InheritedWide64 {
         #[effect(paint)]
         #[default(Rgba::BLACK)]
@@ -921,7 +921,7 @@ fn apply_row_patch_inherited_64bit_hi_word_skip_and_orphan_word0_preserve_inheri
     };
 
     // Helper: construct a canonical single-table wire RowPatchView with ascending word ops.
-    let build_wire_patch = |key: nve_abi::table::TableKey, ops: &[(u8, u16, u32, u32)]| -> Vec<u32> {
+    let build_wire_patch = |key: nativeview_abi::table::TableKey, ops: &[(u8, u16, u32, u32)]| -> Vec<u32> {
         let mut sorted = ops.to_vec();
         sorted.sort_by_key(|o| o.0);
         let mut w = vec![1u32, key.lo(), key.hi(), sorted.len() as u32];
@@ -1126,8 +1126,8 @@ fn apply_row_patch_inherited_64bit_hi_word_skip_and_orphan_word0_preserve_inheri
 #[test]
 fn apply_row_patch_inherited_packed_sibling_and_partial_mask_reject_forged_explicit_bits() {
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.patch.inherited_packed", storage = "sparse", flags = "publish", inherited)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.patch.inherited_packed", storage = "sparse", flags = "publish", inherited)]
     struct InheritedPacked {
         #[effect(paint)]
         align: PatchAlign,

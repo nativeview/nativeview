@@ -10,17 +10,17 @@ use crate::dup_functions::tokenize::{Kind, Tokens};
 use crate::source_lexer::Lang;
 use crate::{line_at, Violation};
 
-use super::is_nve_type_name;
+use super::is_nv_type_name;
 
-const ASSERT_MACROS: &[&str] = &["NVE_STATIC_ASSERT", "static_assert", "_Static_assert", "C_ASSERT"];
-const OFFSETOF_FUNCS: &[&str] = &["offsetof", "NVE_OFFSETOF", "__builtin_offsetof"];
+const ASSERT_MACROS: &[&str] = &["NV_STATIC_ASSERT", "static_assert", "_Static_assert", "C_ASSERT"];
+const OFFSETOF_FUNCS: &[&str] = &["offsetof", "NV_OFFSETOF", "__builtin_offsetof"];
 const ATTR_WITH_PARENS: &[&str] = &[
     "__attribute__",
     "__attribute",
     "__declspec",
     "alignas",
     "_Alignas",
-    "NVE_ALIGNAS",
+    "NV_ALIGNAS",
 ];
 
 fn strip_bom(raw: &str) -> &str {
@@ -34,7 +34,7 @@ pub(super) fn lex_cpp(raw: &str) -> (&str, Tokens<'_>) {
 }
 
 /// Rule A: scans a C/C++/ObjC source or header for static assertions containing `offsetof(`,
-/// `NVE_OFFSETOF(`, or `__builtin_offsetof(`.
+/// `NV_OFFSETOF(`, or `__builtin_offsetof(`.
 pub fn scan_c_offsetof_asserts(rel: &str, raw: &str) -> Vec<Violation> {
     let (text, tokens) = lex_cpp(raw);
     scan_c_offsetof_asserts_tokens(rel, text, &tokens)
@@ -63,7 +63,7 @@ pub(super) fn scan_c_offsetof_asserts_tokens(
                     start_line,
                     line_at(text, start_line),
                     format!(
-                        "Hand-written `{kw}(offsetof(...))` ABI layout lock in non-generated C/C++/ObjC file ([INV:single-source-generated-abi]); define the struct in `packages/core/abi` with `#[derive(NveAbi)]` or `packages/modules/<cap>/spec/*.nve.rs` and run `nve codegen abi`"
+                        "Hand-written `{kw}(offsetof(...))` ABI layout lock in non-generated C/C++/ObjC file ([INV:single-source-generated-abi]); define the struct in `packages/core/abi` with `#[derive(NvAbi)]` or `packages/modules/<cap>/spec/*.nv.rs` and run `nv codegen abi`"
                     ),
                 ));
             }
@@ -75,15 +75,15 @@ pub(super) fn scan_c_offsetof_asserts_tokens(
     violations
 }
 
-/// Rule B helper: extracts every `Nve<Name>` `struct`/`enum`/`union`/`class` **definition** (with
+/// Rule B helper: extracts every `Nv<Name>` `struct`/`enum`/`union`/`class` **definition** (with
 /// `{ ... }`) from a C/C++ header, ignoring forward declarations, opaque pointer typedefs, inline
-/// function parameter types, template type parameters, and `sizeof(struct NveFoo)` expressions.
-pub fn extract_header_nve_definitions(raw: &str) -> Vec<(String, usize)> {
+/// function parameter types, template type parameters, and `sizeof(struct NvFoo)` expressions.
+pub fn extract_header_nv_definitions(raw: &str) -> Vec<(String, usize)> {
     let (text, tokens) = lex_cpp(raw);
-    extract_header_nve_definitions_tokens(text, &tokens)
+    extract_header_nv_definitions_tokens(text, &tokens)
 }
 
-pub(super) fn extract_header_nve_definitions_tokens(
+pub(super) fn extract_header_nv_definitions_tokens(
     text: &str,
     tokens: &Tokens<'_>,
 ) -> Vec<(String, usize)> {
@@ -149,11 +149,11 @@ pub(super) fn extract_header_nve_definitions_tokens(
                 continue;
             }
             // Before `:` and `{`: `(`, `)`, `*`, `,`, `>` mean a parameter/return type, template
-            // parameter (`template <class NveParam>`), or expression (`sizeof(struct NveFoo)`).
+            // parameter (`template <class NvParam>`), or expression (`sizeof(struct NvFoo)`).
             if matches!(t, "(" | ")" | "*" | "," | ">") {
                 break;
             }
-            // Template specialization args (`template <> struct NveFoo<int> {`): skip after tag.
+            // Template specialization args (`template <> struct NvFoo<int> {`): skip after tag.
             if t == "<" {
                 if tag_name.is_some() {
                     j = tokens.skip_angles(j).unwrap_or(tokens.len());
@@ -177,7 +177,7 @@ pub(super) fn extract_header_nve_definitions_tokens(
                         j = end + 1;
                         continue;
                     }
-                    // Skip leading visibility/export macro (`struct NVE_API NveFoo {`) when another
+                    // Skip leading visibility/export macro (`struct NV_API NvFoo {`) when another
                     // identifier follows that is not a post-name keyword/attribute.
                     let next = tokens.text(j + 1);
                     if tokens.is_ident(j + 1)
@@ -200,14 +200,14 @@ pub(super) fn extract_header_nve_definitions_tokens(
             continue;
         };
         if let Some((name, off)) = tag_name
-            && is_nve_type_name(name)
+            && is_nv_type_name(name)
             && seen.insert(name.to_owned())
         {
             out.push((name.to_owned(), line_number_at(text, off)));
         }
         if is_typedef && let Some(close_idx) = tokens.partner(brace_idx) {
             for (alias, off) in extract_typedef_value_aliases(tokens, close_idx + 1) {
-                if is_nve_type_name(alias) && seen.insert(alias.to_owned()) {
+                if is_nv_type_name(alias) && seen.insert(alias.to_owned()) {
                     out.push((alias.to_owned(), line_number_at(text, off)));
                 }
             }
@@ -218,7 +218,7 @@ pub(super) fn extract_header_nve_definitions_tokens(
 }
 
 /// Returns `true` if the statement containing token `kw_idx` begins with `typedef` (allowing
-/// qualifiers or attributes such as `typedef __attribute__((packed)) struct { ... } NveFoo;`).
+/// qualifiers or attributes such as `typedef __attribute__((packed)) struct { ... } NvFoo;`).
 fn statement_has_leading_typedef(tokens: &Tokens<'_>, kw_idx: usize) -> bool {
     let mut k = kw_idx;
     while k > 0 {
@@ -241,8 +241,8 @@ fn statement_has_leading_typedef(tokens: &Tokens<'_>, kw_idx: usize) -> bool {
     false
 }
 
-/// Extracts non-pointer typedef declarator names between `}` and `;` (e.g. `NveFoo, *NveFooPtr;`
-/// yields `NveFoo`, skipping pointer alias `*NveFooPtr`).
+/// Extracts non-pointer typedef declarator names between `}` and `;` (e.g. `NvFoo, *NvFooPtr;`
+/// yields `NvFoo`, skipping pointer alias `*NvFooPtr`).
 fn extract_typedef_value_aliases<'a>(tokens: &Tokens<'a>, start: usize) -> Vec<(&'a str, usize)> {
     let mut aliases = Vec::new();
     let mut i = start;

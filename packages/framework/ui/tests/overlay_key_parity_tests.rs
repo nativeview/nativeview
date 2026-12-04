@@ -5,9 +5,9 @@
 mod common;
 
 use common::UiHarness;
-use nve_abi::EventBatchBuf;
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_abi::EventBatchBuf;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[component]
 fn DropdownKeyAuditApp() -> Element {

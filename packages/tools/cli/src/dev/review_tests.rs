@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use nve_cli::manifest::NveManifest;
+use nativeview_cli::manifest::NvManifest;
 
 use super::*;
 use crate::build::apple::macos_bundle::compute_dev_bundle_stamp;
@@ -15,7 +15,7 @@ use crate::rsx_diff::RsxWatchCache;
 
 fn make_temp(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve-dev-review-{label}-{}-{}",
+        "nv-dev-review-{label}-{}-{}",
         std::process::id(),
         now_unix_ms()
     ));
@@ -26,9 +26,9 @@ fn make_temp(label: &str) -> PathBuf {
 
 #[test]
 fn watch_filter_rejects_ignored_dirs_and_excluded_outputs_while_allowing_dot_worktree_ancestors() {
-    let watch_root = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nve/wt1/packages/app");
-    let target_dir = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nve/wt1/target");
-    let web_out = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nve/wt1/hosts/web-shell/pkg/dev");
+    let watch_root = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nv/wt1/packages/app");
+    let target_dir = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nv/wt1/target");
+    let web_out = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nv/wt1/hosts/web-shell/pkg/dev");
     let roots = vec![watch_root.clone()];
     let excluded = vec![target_dir.clone(), web_out.clone()];
 
@@ -59,7 +59,7 @@ fn watch_filter_rejects_ignored_dirs_and_excluded_outputs_while_allowing_dot_wor
 
     // Paths under explicit `excluded_dirs` (target_dir / web_out_dir) MUST be rejected.
     assert!(!is_relevant_source_path_in(
-        &target_dir.join("nve-apps/app/web/pwa/index.html"),
+        &target_dir.join("nv-apps/app/web/pwa/index.html"),
         &roots,
         &excluded,
     ));
@@ -143,7 +143,7 @@ fn non_rs_web_assets_and_dot_web_root_are_hashed_and_deduped_across_force_scans(
     fs::write(&popup_html, "<popup/>").unwrap();
     fs::write(&bg_js, "console.log(1);").unwrap();
 
-    let manifest = NveManifest::parse_toml(
+    let manifest = NvManifest::parse_toml(
         r#"
 [web]
 root = "."
@@ -170,8 +170,8 @@ service_worker = "background.js"
         path_deps: Vec::new(),
     };
     let topo = DevWebTopology::StandaloneApp {
-        out_dir: app_dir.join("target/nve-apps/demo/web"),
-        pwa_dir: app_dir.join("target/nve-apps/demo/web/pwa"),
+        out_dir: app_dir.join("target/nv-apps/demo/web"),
+        pwa_dir: app_dir.join("target/nv-apps/demo/web/pwa"),
         web_index: "app.html".into(),
     };
 
@@ -222,23 +222,23 @@ service_worker = "background.js"
 #[test]
 fn dev_bundle_cache_stamp_tracks_binary_plist_and_entitlements() {
     let tmp = make_temp("bundle-stamp");
-    let bin = tmp.join("nve-skia-shell");
+    let bin = tmp.join("nativeview-skia-shell");
     fs::write(&bin, b"macho-v1").unwrap();
 
-    let s1 = compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>1</plist>", None)
+    let s1 = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None)
         .unwrap();
-    let s2 = compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>1</plist>", None)
+    let s2 = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None)
         .unwrap();
     assert_eq!(s1, s2, "identical inputs must produce identical bundle stamp");
 
     let s_plist =
-        compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>2</plist>", None)
+        compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>2</plist>", None)
             .unwrap();
     assert_ne!(s1, s_plist, "plist change must invalidate bundle stamp");
 
     let s_ent = compute_dev_bundle_stamp(
         "Demo",
-        "dev.nve.demo.skia",
+        "io.github.nativeview.demo.skia",
         &bin,
         "<plist>1</plist>",
         Some("<ent/>"),
@@ -247,7 +247,7 @@ fn dev_bundle_cache_stamp_tracks_binary_plist_and_entitlements() {
     assert_ne!(s1, s_ent, "entitlements change must invalidate bundle stamp");
 
     fs::write(&bin, b"macho-v2-longer").unwrap();
-    let s_bin = compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>1</plist>", None)
+    let s_bin = compute_dev_bundle_stamp("Demo", "io.github.nativeview.demo.skia", &bin, "<plist>1</plist>", None)
         .unwrap();
     assert_ne!(s1, s_bin, "shell binary change must invalidate bundle stamp");
 
@@ -274,7 +274,7 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
 
     let err = super::wait::validate_dev_subcommand_flags(
         &status_act,
-        Some(&PathBuf::from("/opt/nve")),
+        Some(&PathBuf::from("/opt/nv")),
         &[],
         "0.0.0.0",
         9001,
@@ -288,12 +288,12 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
         None,
         true,
     )
-    .expect_err("daemon-only flags must be rejected on `nve dev status`");
+    .expect_err("daemon-only flags must be rejected on `nv dev status`");
     assert!(err.contains("--sdk-root"), "got: {err}");
     assert!(err.contains("--port"), "got: {err}");
     assert!(err.contains("--skia"), "got: {err}");
     assert!(err.contains("--auto-ports"), "got: {err}");
-    assert!(err.contains("nve dev status"), "got: {err}");
+    assert!(err.contains("nv dev status"), "got: {err}");
 
     let tmp = make_temp("dev-client-ws");
     let ext_app = tmp.join("ext-app");

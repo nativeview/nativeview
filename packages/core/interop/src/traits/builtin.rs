@@ -73,7 +73,7 @@ impl BuiltinTraitSlot {
 /// Extensible typed environment key modeled after SwiftUI `EnvironmentKey` and Compose
 /// `CompositionLocal`.
 ///
-/// Built-in NVE traits resolve in O(1) directly from [`BuiltinTraits`] with zero hashing and zero
+/// Built-in NV traits resolve in O(1) directly from [`BuiltinTraits`] with zero hashing and zero
 /// heap allocation. User-defined keys only implement `Value` and `default_value()` and are stored
 /// in a persistent copy-on-write `TypeId` overlay.
 pub trait TraitKey: 'static {
@@ -102,7 +102,7 @@ pub trait TraitKey: 'static {
     }
 }
 
-/// Compact, `Copy`, zero-allocation storage for all built-in NVE environment traits.
+/// Compact, `Copy`, zero-allocation storage for all built-in NV environment traits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BuiltinTraits {
     pub platform_os: PlatformOs,

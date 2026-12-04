@@ -1,10 +1,10 @@
 //! Procedure contract validation, exhaustive JSON protocol-error codec roundtrip, tag
-//! domain-separation/overflow, and transport error-clamping tests for `nve-rpc`.
+//! domain-separation/overflow, and transport error-clamping tests for `nativeview-rpc`.
 
 use core::future::Future as _;
 
 use bytes::Bytes;
-use nve_rpc::{
+use nativeview_rpc::{
     call_with_codec, decode_protocol_error_json, encode_protocol_error_json,
     format_invalidate_header, format_invalidate_sink, format_rpc_path, is_valid_procedure_name,
     classify_http_reply, parse_invalidate_header, Action, BoxFuture, CborCodec, EffectKind,

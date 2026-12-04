@@ -1,5 +1,5 @@
 //! Zero-string-parse typed style attribute (`TypedStyle`) passed directly through Dioxus
-//! `AttributeValue::Any` into `NveMutationWriter`, writing straight into `NodeStore` word tables.
+//! `AttributeValue::Any` into `NvMutationWriter`, writing straight into `NodeStore` word tables.
 
 mod apply;
 mod builders;
@@ -20,18 +20,18 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, IntoAttributeValue};
-use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nve_store::Length;
-use nve_tables::interaction::CursorKind;
-use nve_tables::layout_ext::LayoutExt;
-use nve_tables::media::MediaQuery;
-use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_store::Length;
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::layout_ext::LayoutExt;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::tables::{
     BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
-use nve_tables::transform::Transform2D;
-use nve_tables::{LayoutSnapshot, VisualSnapshot};
+use nativeview_tables::transform::Transform2D;
+use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
 
 use merge::{
     LayoutExtMask, LayoutMask, StyleMask, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW,
@@ -40,14 +40,14 @@ use merge::{
     L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y, L_WIDTH,
 };
 
-/// Attribute wire name recognized by [`crate::NveMutationWriter`] for direct [`TypedStyle`] props.
-pub const NVE_TYPED_STYLE_ATTR: &str = "nve_style";
+/// Attribute wire name recognized by [`crate::NvMutationWriter`] for direct [`TypedStyle`] props.
+pub const NV_TYPED_STYLE_ATTR: &str = "nv_style";
 
-/// Attribute wire name recognized by [`crate::NveMutationWriter`] for standalone [`MediaQuery`]
-/// conditional visibility (`nve_show_on`).
-pub const NVE_SHOW_ON_ATTR: &str = "nve_show_on";
+/// Attribute wire name recognized by [`crate::NvMutationWriter`] for standalone [`MediaQuery`]
+/// conditional visibility (`nv_show_on`).
+pub const NV_SHOW_ON_ATTR: &str = "nv_show_on";
 
-/// Ergonomic `IntoAttributeValue` wrapper carrying a [`MediaQuery`] into `rsx!` `nve_show_on`.
+/// Ergonomic `IntoAttributeValue` wrapper carrying a [`MediaQuery`] into `rsx!` `nv_show_on`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShowOn(pub MediaQuery);
 
@@ -69,7 +69,7 @@ impl IntoAttributeValue for ShowOn {
 ///
 /// Writes directly into `NodeStore` word tables (`Layout`, `Visual`, `Typography`, `Transform`,
 /// `Interaction`, `Responsive`, `GridLayout`, `GridItem`) without formatting or parsing
-/// any CSS strings. Capability-module tables (e.g. `nve_motion::Motion`) attach via `nve_table`.
+/// any CSS strings. Capability-module tables (e.g. `nativeview_motion::Motion`) attach via `nv_table`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypedStyle {
     pub(crate) layout: LayoutSnapshot,
@@ -198,7 +198,7 @@ impl TypedStyle {
 
     #[inline]
     pub(super) fn sanitize(v: f32) -> f32 {
-        let max = nve_abi::num::MAX_STYLE_SCALAR;
+        let max = nativeview_abi::num::MAX_STYLE_SCALAR;
         if v.is_finite() { v.clamp(-max, max) } else { 0.0 }
     }
 
@@ -415,7 +415,7 @@ impl TypedStyle {
     }
 
     #[inline]
-    pub fn align_self(mut self, align: nve_tables::tables::AlignSelf) -> Self {
+    pub fn align_self(mut self, align: nativeview_tables::tables::AlignSelf) -> Self {
         self.layout.align_self = align;
         self.layout_mask |= L_ALIGN_SELF;
         self

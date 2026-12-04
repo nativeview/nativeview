@@ -1,8 +1,8 @@
 id: no-legacy-nodestore-symbols-java
 snapshots:
-  "class Host { int cls = NVE_HOST_CLASS_VIEW; }\n":
+  "class Host { int cls = NV_HOST_CLASS_VIEW; }\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 23
       end: 42

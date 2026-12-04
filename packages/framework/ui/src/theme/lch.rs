@@ -4,7 +4,7 @@
 //! parsing; the same functions run at runtime for custom accent overrides. Transcendental
 //! functions are implemented with range-reduced series (accurate to well below 1/255 per channel).
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 /// Chroma ceiling for generated colors (the sRGB gamut peaks near C 0.32).
 pub const MAX_CHROMA: f32 = 0.4;

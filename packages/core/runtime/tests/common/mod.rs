@@ -1,23 +1,23 @@
 //! Helpers shared by the runtime integration tests (each test binary compiles its own copy).
 #![allow(dead_code)]
 
-use nve_abi::{
-    NveBufferSlice, NveRuntimeApi, NveRuntimeHandle, NveSceneView, NveRuntimeStatus,
-    NVE_RUNTIME_ABI_VERSION,
+use nativeview_abi::{
+    NvBufferSlice, NvRuntimeApi, NvRuntimeHandle, NvSceneView, NvRuntimeStatus,
+    NV_RUNTIME_ABI_VERSION,
 };
-use nve_tables::tables::{Layout, TextContent};
-use nve_runtime::nve_runtime_get_interface;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, TextContent};
+use nv_runtime::nv_runtime_get_interface;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
-pub const OK: i32 = NveRuntimeStatus::Ok as i32;
-pub const INVALID: i32 = NveRuntimeStatus::InvalidArg as i32;
-pub const UNSUPPORTED: i32 = NveRuntimeStatus::Unsupported as i32;
-pub const BUSY: i32 = NveRuntimeStatus::Busy as i32;
-pub const NOT_FOUND: i32 = NveRuntimeStatus::NotFound as i32;
+pub const OK: i32 = NvRuntimeStatus::Ok as i32;
+pub const INVALID: i32 = NvRuntimeStatus::InvalidArg as i32;
+pub const UNSUPPORTED: i32 = NvRuntimeStatus::Unsupported as i32;
+pub const BUSY: i32 = NvRuntimeStatus::Busy as i32;
+pub const NOT_FOUND: i32 = NvRuntimeStatus::NotFound as i32;
 
-pub fn api() -> NveRuntimeApi {
-    let ptr = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+pub fn api() -> NvRuntimeApi {
+    let ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
     assert!(!ptr.is_null());
     // SAFETY: Static vtable returned for the matching ABI version.
     unsafe { *ptr }
@@ -25,8 +25,8 @@ pub fn api() -> NveRuntimeApi {
 
 /// RAII C-ABI surface for the duration of one test.
 pub struct Surface {
-    pub api: NveRuntimeApi,
-    pub h: NveRuntimeHandle,
+    pub api: NvRuntimeApi,
+    pub h: NvRuntimeHandle,
 }
 
 impl Surface {
@@ -40,7 +40,7 @@ impl Surface {
 
     pub fn submit(&self, frame: &[u8]) {
         // SAFETY: Live handle; `frame` outlives the call.
-        assert_eq!(unsafe { (self.api.submit_nve2)(self.h, NveBufferSlice::from_slice(frame)) }, OK);
+        assert_eq!(unsafe { (self.api.submit_nv02)(self.h, NvBufferSlice::from_slice(frame)) }, OK);
         self.tick();
     }
 
@@ -49,8 +49,8 @@ impl Surface {
         assert_eq!(unsafe { (self.api.tick)(self.h, 0.0, std::ptr::null_mut()) }, OK);
     }
 
-    pub fn acquire(&self) -> NveSceneView {
-        let mut view = NveSceneView::default();
+    pub fn acquire(&self) -> NvSceneView {
+        let mut view = NvSceneView::default();
         // SAFETY: Live handle and valid out slot.
         assert_eq!(unsafe { (self.api.scene_acquire)(self.h, &mut view) }, OK);
         view
@@ -73,7 +73,7 @@ impl Surface {
     }
 
     pub fn resource(&self, id: u32) -> (i32, u64, Vec<u8>) {
-        let (mut kind, mut payload) = (0u64, NveBufferSlice::EMPTY);
+        let (mut kind, mut payload) = (0u64, NvBufferSlice::EMPTY);
         // SAFETY: Live handle and valid out slots.
         let st = unsafe { (self.api.resource_payload)(self.h, id, &mut kind, &mut payload) };
         // SAFETY: On OK the payload is readable while the caller's scene reader is held.

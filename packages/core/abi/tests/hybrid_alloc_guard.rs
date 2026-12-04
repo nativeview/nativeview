@@ -4,14 +4,14 @@
 #![cfg(feature = "wire")]
 
 
-use nve_abi::BinWriter;
-use nve_abi::hybrid::{
-    NveHybridOwnedBytes, NveHybridStatus, decode_array, decode_bin_arg, decode_bool, fail,
-    nve_hybrid_alloc_bytes, nve_hybrid_free_bytes, store_bytes,
+use nativeview_abi::BinWriter;
+use nativeview_abi::hybrid::{
+    NvHybridOwnedBytes, NvHybridStatus, decode_array, decode_bin_arg, decode_bool, fail,
+    nv_hybrid_alloc_bytes, nv_hybrid_free_bytes, store_bytes,
 };
 
-use nve_test_support::{AllocStats, measure_allocs};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{AllocStats, measure_allocs};
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn null_out_pointers_release_owned_buffers() {
@@ -20,11 +20,11 @@ fn null_out_pointers_release_owned_buffers() {
         let status = unsafe {
             fail(
                 std::ptr::null_mut(),
-                NveHybridStatus::InvalidArg,
+                NvHybridStatus::InvalidArg,
                 "x".repeat(4096),
             )
         };
-        assert_eq!(status, NveHybridStatus::InvalidArg as i32);
+        assert_eq!(status, NvHybridStatus::InvalidArg as i32);
     });
     assert_eq!(leaked, 0);
     let ((), AllocStats { live_bytes: leaked, .. }) = measure_allocs(|| {
@@ -32,13 +32,13 @@ fn null_out_pointers_release_owned_buffers() {
         unsafe {
             store_bytes(
                 std::ptr::null_mut(),
-                NveHybridOwnedBytes::from_vec(vec![7; 4096]),
+                NvHybridOwnedBytes::from_vec(vec![7; 4096]),
             )
         };
     });
     assert_eq!(leaked, 0);
     let ((), AllocStats { live_bytes: leaked, .. }) = measure_allocs(|| {
-        let buf = NveHybridOwnedBytes::from_vec(Vec::with_capacity(256));
+        let buf = NvHybridOwnedBytes::from_vec(Vec::with_capacity(256));
         assert!(buf.ptr.is_null(), "an empty vector crosses as `EMPTY`");
     });
     assert_eq!(leaked, 0, "its capacity is released, not handed out");
@@ -48,12 +48,12 @@ fn null_out_pointers_release_owned_buffers() {
 fn empty_impossible_and_carrier_work_allocates_nothing() {
     let ((), AllocStats { live_bytes: leaked, allocs, .. }) = measure_allocs(|| {
         for buf in [
-            nve_hybrid_alloc_bytes(0),
-            nve_hybrid_alloc_bytes(usize::MAX),
+            nv_hybrid_alloc_bytes(0),
+            nv_hybrid_alloc_bytes(usize::MAX),
         ] {
             assert!(buf.ptr.is_null());
             // SAFETY: `EMPTY` is always releasable.
-            unsafe { nve_hybrid_free_bytes(buf) };
+            unsafe { nv_hybrid_free_bytes(buf) };
         }
     });
     assert_eq!((leaked, allocs), (0, 0));
@@ -66,9 +66,9 @@ fn empty_impossible_and_carrier_work_allocates_nothing() {
     assert_eq!(decoded.map(|g| g[0][7]), Ok(false));
 
     let ((), AllocStats { live_bytes: leaked, allocs, .. }) = measure_allocs(|| {
-        let buf = nve_hybrid_alloc_bytes(1024);
-        // SAFETY: Allocated by `nve_hybrid_alloc_bytes`, released once.
-        unsafe { nve_hybrid_free_bytes(buf) };
+        let buf = nv_hybrid_alloc_bytes(1024);
+        // SAFETY: Allocated by `nv_hybrid_alloc_bytes`, released once.
+        unsafe { nv_hybrid_free_bytes(buf) };
     });
     assert_eq!((leaked, allocs), (0, 1));
 }

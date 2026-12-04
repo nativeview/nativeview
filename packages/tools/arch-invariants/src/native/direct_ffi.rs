@@ -4,11 +4,11 @@
 //! - `[INV:no-oversized-retry-cache]`: bans re-introduction of the retired 4 KiB
 //!   `OversizedRetryCache` / `dispatch_ffi_invoke_with_cache` / `HostServiceByteTransport` /
 //!   `CallbackRetryIds` / `dispatch_wire_to_reply` retry plumbing and `wire_transport.rs`.
-//! - `[INV:direct-ffi-specs-discovered]`: zero legacy `*.nve.rs` files exist; every
-//!   `#[nve_hybrid_spec]` under `packages/modules` lives at `packages/modules/<cap>/src/spec.rs`
-//!   and is found by `nve codegen abi`'s own discovery (`nve_codegen::discover_direct_specs`, no
-//!   registration list) with its module's `[package.metadata.nve] swift_target`; and zero crates
-//!   under `packages/modules/` depend on `nve-codegen`.
+//! - `[INV:direct-ffi-specs-discovered]`: zero legacy `*.nv.rs` files exist; every
+//!   `#[nativeview_hybrid_spec]` under `packages/modules` lives at `packages/modules/<cap>/src/spec.rs`
+//!   and is found by `nv codegen abi`'s own discovery (`nativeview_codegen::discover_direct_specs`, no
+//!   registration list) with its module's `[package.metadata.nativeview] swift_target`; and zero crates
+//!   under `packages/modules/` depend on `nativeview-codegen`.
 //! - `[INV:direct-batch-zero-alloc-and-parity]`: enforces Phase 5 `#[batchable]` ABI constants,
 //!   Rust/C11 layout-lock parity on batchable specs, zero `submit_batch` overhead on non-batchable
 //!   specs, non-overlap with `FlatOpStreamDesc`, and positive-controlled `CountingAlloc` batch guards.
@@ -16,12 +16,12 @@
 use std::collections::BTreeSet;
 
 use guppy::graph::PackageGraph;
-use nve_codegen::direct_specs::{MODULES_DIR, source_has_hybrid_spec_attr};
+use nativeview_codegen::direct_specs::{MODULES_DIR, source_has_hybrid_spec_attr};
 
 use crate::persistence_guard::contains_ident_word;
 use crate::{DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file};
 
-/// Retired legacy OS service IDs replaced by generated `NVE_MOD_<CAP>_SERVICE_ID` Direct-FFI specs.
+/// Retired legacy OS service IDs replaced by generated `NV_MOD_<CAP>_SERVICE_ID` Direct-FFI specs.
 pub const BANNED_LEGACY_OS_SERVICE_IDS: &[&str] = &[
     "SERVICE_CLIPBOARD",
     "SERVICE_FILESYSTEM",
@@ -82,7 +82,7 @@ pub fn check_no_legacy_os_service_ids(idx: &RepoIndex) -> Vec<Violation> {
                     i + 1,
                     line,
                     format!(
-                        "Retired legacy OS service ID `{sym}` is permanently banned ([INV:no-legacy-os-service-ids]); use Direct-First `NVE_MOD_<CAP>_SERVICE_ID`"
+                        "Retired legacy OS service ID `{sym}` is permanently banned ([INV:no-legacy-os-service-ids]); use Direct-First `NV_MOD_<CAP>_SERVICE_ID`"
                     ),
                 ));
             }
@@ -100,7 +100,7 @@ pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
             RETIRED_WIRE_TRANSPORT_PATH,
             1,
             RETIRED_WIRE_TRANSPORT_PATH,
-            "Retired legacy `wire_transport.rs` is permanently banned ([INV:no-oversized-retry-cache]); use Direct-First `NveMod<Name>HostOps` and `nve-codec` `ByteTransport`",
+            "Retired legacy `wire_transport.rs` is permanently banned ([INV:no-oversized-retry-cache]); use Direct-First `NvMod<Name>HostOps` and `nativeview-codec` `ByteTransport`",
         ));
     }
     for rel in &idx.tracked {
@@ -121,7 +121,7 @@ pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
                     i + 1,
                     line,
                     format!(
-                        "Retired legacy 4 KiB retry symbol `{sym}` is permanently banned ([INV:no-oversized-retry-cache]); use zero-retry `NveBytesSink` / Direct-First FFI"
+                        "Retired legacy 4 KiB retry symbol `{sym}` is permanently banned ([INV:no-oversized-retry-cache]); use zero-retry `NvBytesSink` / Direct-First FFI"
                     ),
                 ));
             }
@@ -130,13 +130,13 @@ pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Compares the `#[nve_hybrid_spec]` files the guard's own walk found (`disk`) with what
-/// `nve codegen abi`'s discovery (`nve_codegen::discover_direct_specs`) produced: a spec
-/// discovery misses (wrong location) or cannot resolve (no `[package.metadata.nve] swift_target`)
+/// Compares the `#[nativeview_hybrid_spec]` files the guard's own walk found (`disk`) with what
+/// `nv codegen abi`'s discovery (`nativeview_codegen::discover_direct_specs`) produced: a spec
+/// discovery misses (wrong location) or cannot resolve (no `[package.metadata.nativeview] swift_target`)
 /// would get no host bindings (`[INV:direct-ffi-specs-discovered]`).
 pub fn check_discovered_direct_specs(
     disk: &BTreeSet<String>,
-    discovered: Result<Vec<nve_codegen::DirectSpec>, nve_codegen::CodegenError>,
+    discovered: Result<Vec<nativeview_codegen::DirectSpec>, nativeview_codegen::CodegenError>,
 ) -> Vec<Violation> {
     let discovered = match discovered {
         Ok(specs) => specs,
@@ -145,7 +145,7 @@ pub fn check_discovered_direct_specs(
                 MODULES_DIR,
                 0,
                 "discover_direct_specs",
-                format!("`nve codegen abi` cannot discover the module specs: {e} ([INV:direct-ffi-specs-discovered])"),
+                format!("`nv codegen abi` cannot discover the module specs: {e} ([INV:direct-ffi-specs-discovered])"),
             )];
         }
     };
@@ -156,7 +156,7 @@ pub fn check_discovered_direct_specs(
             spec,
             1,
             spec,
-            "`#[nve_hybrid_spec]` outside `packages/modules/<cap>/src/spec.rs`: `nve codegen abi` never discovers it ([INV:direct-ffi-specs-discovered])",
+            "`#[nativeview_hybrid_spec]` outside `packages/modules/<cap>/src/spec.rs`: `nv codegen abi` never discovers it ([INV:direct-ffi-specs-discovered])",
         ));
     }
     for &spec in found.iter().filter(|s| !disk.contains(**s)) {
@@ -165,7 +165,7 @@ pub fn check_discovered_direct_specs(
     violations
 }
 
-/// Enforces zero direct or transitive non-dev `nve-codegen` dependencies across all crates under
+/// Enforces zero direct or transitive non-dev `nativeview-codegen` dependencies across all crates under
 /// `packages/modules/` (`[INV:direct-ffi-specs-discovered]`).
 fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -179,14 +179,14 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
         let manifest = crate::dag::rel_manifest(&pkg);
         let mut reported = false;
         for link in pkg.direct_links() {
-            if link.to().name() == "nve-codegen"
+            if link.to().name() == "nativeview-codegen"
                 && (link.normal().is_present() || link.build().is_present())
             {
                 violations.push(Violation::new(
                     &manifest,
                     0,
-                    format!("{} -> nve-codegen", pkg.name()),
-                    "Capability modules must use `#[nve_hybrid_macros::nve_hybrid_spec]` in `src/spec.rs` and must not depend on `nve-codegen` ([INV:direct-ffi-specs-discovered])",
+                    format!("{} -> nativeview-codegen", pkg.name()),
+                    "Capability modules must use `#[nativeview_hybrid_macros::nativeview_hybrid_spec]` in `src/spec.rs` and must not depend on `nativeview-codegen` ([INV:direct-ffi-specs-discovered])",
                 ));
                 reported = true;
             }
@@ -197,13 +197,13 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
         let chains = crate::dag::transitive_chains(graph, pkg.id(), false, crate::dag::TARGET_TRIPLES_ALL);
         for (dep_id, chain) in chains {
             if let Ok(dep) = graph.metadata(dep_id)
-                && dep.name() == "nve-codegen"
+                && dep.name() == "nativeview-codegen"
             {
                 violations.push(Violation::new(
                     &manifest,
                     0,
                     chain.join(" -> "),
-                    "Capability modules must not transitively depend on `nve-codegen` ([INV:direct-ffi-specs-discovered])",
+                    "Capability modules must not transitively depend on `nativeview-codegen` ([INV:direct-ffi-specs-discovered])",
                 ));
             }
         }
@@ -212,19 +212,19 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
 }
 
 /// Enforces `[INV:direct-ffi-specs-discovered]`:
-/// 1. Zero legacy `*.nve.rs` files exist anywhere in the repository.
-/// 2. Every `#[nve_hybrid_spec]` under `packages/modules/` lives at `packages/modules/<cap>/src/spec.rs`
-///    and is discovered by `nve codegen abi` with its module's `[package.metadata.nve] swift_target`.
-/// 3. Zero crates under `packages/modules/` depend on `nve-codegen` (normal or build).
+/// 1. Zero legacy `*.nv.rs` files exist anywhere in the repository.
+/// 2. Every `#[nativeview_hybrid_spec]` under `packages/modules/` lives at `packages/modules/<cap>/src/spec.rs`
+///    and is discovered by `nv codegen abi` with its module's `[package.metadata.nativeview] swift_target`.
+/// 3. Zero crates under `packages/modules/` depend on `nativeview-codegen` (normal or build).
 pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
     for rel in idx.live_files(&["packages", "hosts", "examples"]) {
-        if rel.ends_with(".nve.rs") {
+        if rel.ends_with(".nv.rs") {
             violations.push(Violation::new(
                 &rel,
                 1,
                 &rel,
-                "Legacy `.nve.rs` spec files are retired; use `#[nve_hybrid_macros::nve_hybrid_spec]` in `src/spec.rs` ([INV:direct-ffi-specs-discovered])",
+                "Legacy `.nv.rs` spec files are retired; use `#[nativeview_hybrid_macros::nativeview_hybrid_spec]` in `src/spec.rs` ([INV:direct-ffi-specs-discovered])",
             ));
         }
     }
@@ -242,19 +242,19 @@ pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
         }
     }
     assert!(!disk.is_empty(), "direct-ffi spec scanner must find >= 1 packages/modules/*/src/spec.rs file");
-    violations.extend(check_discovered_direct_specs(&disk, nve_codegen::discover_direct_specs(&idx.fs_root)));
+    violations.extend(check_discovered_direct_specs(&disk, nativeview_codegen::discover_direct_specs(&idx.fs_root)));
     violations.extend(modules_zero_codegen_dep(&idx.graph));
     violations
 }
 
-/// Phase 5 `#[batchable]` ABI constants required in `nve_abi::CORE_CONSTS`.
+/// Phase 5 `#[batchable]` ABI constants required in `nativeview_abi::CORE_CONSTS`.
 pub const REQUIRED_BATCH_ABI_CONSTS: &[&str] = &[
-    "NVE_DIRECT_BATCH_VERSION",
-    "NVE_DIRECT_BATCH_HEADER_SIZE",
-    "NVE_DIRECT_BATCH_MAX_OPS",
-    "NVE_DIRECT_BATCH_MAX_BYTES",
-    "NVE_DIRECT_BATCH_NO_OP_INDEX",
-    "NVE_DIRECT_METHOD_SUBMIT_BATCH",
+    "NV_DIRECT_BATCH_VERSION",
+    "NV_DIRECT_BATCH_HEADER_SIZE",
+    "NV_DIRECT_BATCH_MAX_OPS",
+    "NV_DIRECT_BATCH_MAX_BYTES",
+    "NV_DIRECT_BATCH_NO_OP_INDEX",
+    "NV_DIRECT_METHOD_SUBMIT_BATCH",
 ];
 
 /// Verifies generated Rust and C11 outputs for a single parsed `src/spec.rs` spec match
@@ -262,7 +262,7 @@ pub const REQUIRED_BATCH_ABI_CONSTS: &[&str] = &[
 /// layout locks / exports, while non-batchable modules incur zero `submit_batch` tokens.
 pub fn verify_batch_spec_codegen_parity(
     rel: &str,
-    spec: &nve_codegen::HybridFileSpec,
+    spec: &nativeview_codegen::HybridFileSpec,
     rust_src: &str,
     c_header_src: &str,
 ) -> Vec<Violation> {
@@ -295,11 +295,11 @@ pub fn verify_batch_spec_codegen_parity(
         if !m.methods.iter().any(|mt| mt.batchable) {
             continue;
         }
-        let pascal = nve_codegen::naming::to_pascal_case(&m.name);
-        let snake = nve_codegen::naming::to_snake_case(&m.name);
+        let pascal = nativeview_codegen::naming::to_pascal_case(&m.name);
+        let snake = nativeview_codegen::naming::to_snake_case(&m.name);
         match m.implementation {
-            nve_codegen::HybridImpl::Host => {
-                let rust_lock = format!("offset_of!(NveMod{pascal}HostOps, submit_batch)");
+            nativeview_codegen::HybridImpl::Host => {
+                let rust_lock = format!("offset_of!(NvMod{pascal}HostOps, submit_batch)");
                 if !rust_src.contains(&rust_lock) {
                     violations.push(Violation::new(
                         rel,
@@ -308,24 +308,24 @@ pub fn verify_batch_spec_codegen_parity(
                         "Batchable host module missing Rust `offset_of!(..., submit_batch)` lock ([INV:direct-batch-zero-alloc-and-parity])",
                     ));
                 }
-                let c_lock = format!("offsetof(NveMod{pascal}HostOps, submit_batch)");
-                if !c_header_src.contains(&c_lock) || !c_header_src.contains("NVE_STATIC_ASSERT") {
+                let c_lock = format!("offsetof(NvMod{pascal}HostOps, submit_batch)");
+                if !c_header_src.contains(&c_lock) || !c_header_src.contains("NV_STATIC_ASSERT") {
                     violations.push(Violation::new(
                         rel,
                         1,
                         &c_lock,
-                        "Batchable host module missing C11 `NVE_STATIC_ASSERT(offsetof(..., submit_batch))` lock ([INV:direct-batch-zero-alloc-and-parity])",
+                        "Batchable host module missing C11 `NV_STATIC_ASSERT(offsetof(..., submit_batch))` lock ([INV:direct-batch-zero-alloc-and-parity])",
                     ));
                 }
             }
-            nve_codegen::HybridImpl::Rust => {
-                let c_sym = format!("nve_mod_{snake}_submit_batch");
+            nativeview_codegen::HybridImpl::Rust => {
+                let c_sym = format!("nv_mod_{snake}_submit_batch");
                 if !rust_src.contains(&c_sym) || !rust_src.contains("fn execute_batch") {
                     violations.push(Violation::new(
                         rel,
                         1,
                         &c_sym,
-                        "Batchable rust module missing `nve_mod_<snake>_submit_batch` / `execute_batch` ([INV:direct-batch-zero-alloc-and-parity])",
+                        "Batchable rust module missing `nv_mod_<snake>_submit_batch` / `execute_batch` ([INV:direct-batch-zero-alloc-and-parity])",
                     ));
                 }
                 if !c_header_src.contains(&c_sym) {
@@ -333,7 +333,7 @@ pub fn verify_batch_spec_codegen_parity(
                         rel,
                         1,
                         &c_sym,
-                        "Batchable rust module missing C11 `nve_mod_<snake>_submit_batch` prototype ([INV:direct-batch-zero-alloc-and-parity])",
+                        "Batchable rust module missing C11 `nv_mod_<snake>_submit_batch` prototype ([INV:direct-batch-zero-alloc-and-parity])",
                     ));
                 }
             }
@@ -342,13 +342,13 @@ pub fn verify_batch_spec_codegen_parity(
     violations
 }
 
-/// Enforces `[INV:direct-batch-zero-alloc-and-parity]` across `nve-abi`, `nve-codegen`, all
+/// Enforces `[INV:direct-batch-zero-alloc-and-parity]` across `nativeview-abi`, `nativeview-codegen`, all
 /// module `src/spec.rs` specs, and positive-controlled `CountingAlloc` batch guard suites.
 pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
 
-    // 1. All 6 batch ABI constants must exist in `nve_abi::schema::core_abi_descriptor().consts`.
-    let present: BTreeSet<&str> = nve_abi::schema::core_abi_descriptor()
+    // 1. All 6 batch ABI constants must exist in `nativeview_abi::schema::core_abi_descriptor().consts`.
+    let present: BTreeSet<&str> = nativeview_abi::schema::core_abi_descriptor()
         .consts
         .iter()
         .map(|c| c.name)
@@ -400,7 +400,7 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
     }
 
     // 3. Parse and generate Rust + C11 for every discovered `packages/modules/*/src/spec.rs` spec.
-    let spec_paths: Vec<String> = match nve_codegen::discover_direct_specs(&idx.fs_root) {
+    let spec_paths: Vec<String> = match nativeview_codegen::discover_direct_specs(&idx.fs_root) {
         Ok(specs) => specs.into_iter().map(|s| s.spec_rel).collect(),
         Err(e) => {
             violations.push(Violation::new(
@@ -418,7 +418,7 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
         let Some(src) = idx.read_text(rel) else {
             continue;
         };
-        let spec = match nve_codegen::parse_hybrid_rust_spec(&src) {
+        let spec = match nativeview_codegen::parse_hybrid_rust_spec(&src) {
             Ok(s) => s,
             Err(e) => {
                 violations.push(Violation::new(rel, 1, rel, format!("parse spec failed: {e}")));
@@ -434,14 +434,14 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
         } else {
             non_batchable_specs += 1;
         }
-        let rust_out = match nve_codegen::generate_hybrid_target(&spec, nve_codegen::HybridTarget::Rust) {
+        let rust_out = match nativeview_codegen::generate_hybrid_target(&spec, nativeview_codegen::HybridTarget::Rust) {
             Ok(o) => o,
             Err(e) => {
                 violations.push(Violation::new(rel, 1, rel, format!("rust codegen failed: {e}")));
                 continue;
             }
         };
-        let cpp_out = match nve_codegen::generate_hybrid_target(&spec, nve_codegen::HybridTarget::Cpp) {
+        let cpp_out = match nativeview_codegen::generate_hybrid_target(&spec, nativeview_codegen::HybridTarget::Cpp) {
             Ok(o) => o,
             Err(e) => {
                 violations.push(Violation::new(rel, 1, rel, format!("c/c++ codegen failed: {e}")));
@@ -461,12 +461,12 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
             .unwrap_or("");
         violations.extend(verify_batch_spec_codegen_parity(rel, &spec, rust_src, c_hdr_src));
         for target in [
-            nve_codegen::HybridTarget::Swift,
-            nve_codegen::HybridTarget::Kotlin,
-            nve_codegen::HybridTarget::TypeScript,
-            nve_codegen::HybridTarget::Dart,
+            nativeview_codegen::HybridTarget::Swift,
+            nativeview_codegen::HybridTarget::Kotlin,
+            nativeview_codegen::HybridTarget::TypeScript,
+            nativeview_codegen::HybridTarget::Dart,
         ] {
-            let out = match nve_codegen::generate_hybrid_target(&spec, target) {
+            let out = match nativeview_codegen::generate_hybrid_target(&spec, target) {
                 Ok(o) => o,
                 Err(e) => {
                     violations.push(Violation::new(

@@ -1,16 +1,16 @@
 [package]
-name = "nve-charts"
+name = "nativeview-charts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -22,40 +22,40 @@ harness = false
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveChartsApple"
-java_package = "dev.nve.modules.charts"
+[package.metadata.nativeview]
+swift_target = "NativeViewChartsApple"
+java_package = "io.github.nativeview.modules.charts"
 tables = ["Chart"]
 codecs = ["CHART_SPEC_CODEC_DESC"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "charts/apple"
-target = "nve::charts_apple"
-raw_targets = ["nve_charts_apple"]
-header = "\"NveAppleChartsPlugin.h\""
+target = "nv::charts_apple"
+raw_targets = ["nv_charts_apple"]
+header = "\"NvAppleChartsPlugin.h\""
 objc = true
-factory = "nve::charts::apple::make_charts_paint_component"
+factory = "nv::charts::apple::make_charts_paint_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "charts/gtk"
-target = "nve::charts_gtk"
-raw_targets = ["nve_charts_gtk"]
-header = "<nve/charts/gtk/charts_paint_component.hpp>"
-factory = "nve::charts_gtk::make_charts_paint_component"
+target = "nv::charts_gtk"
+raw_targets = ["nv_charts_gtk"]
+header = "<nv/charts/gtk/charts_paint_component.hpp>"
+factory = "nv::charts_gtk::make_charts_paint_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "charts/qt"
-target = "nve::charts_qt"
-raw_targets = ["nve_charts_qt"]
-header = "<nve/charts/qt/charts_paint_component.hpp>"
-factory = "nve::charts_qt::make_charts_paint_component"
+target = "nv::charts_qt"
+raw_targets = ["nv_charts_qt"]
+header = "<nv/charts/qt/charts_paint_component.hpp>"
+factory = "nv::charts_qt::make_charts_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "charts/windows"
-target = "nve::charts_windows"
-raw_targets = ["nve_charts_windows"]
-header = "<nve/charts/windows/charts_paint_component.hpp>"
-factory = "nve::charts_windows::make_charts_paint_component"
+target = "nv::charts_windows"
+raw_targets = ["nv_charts_windows"]
+header = "<nv/charts/windows/charts_paint_component.hpp>"
+factory = "nv::charts_windows::make_charts_paint_component"

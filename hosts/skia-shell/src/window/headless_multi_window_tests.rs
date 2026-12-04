@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{LayoutRect, Viewport};
-use nve_interop::{SurfacePresentation, WindowCommand, WindowError, WindowManager};
-use nve_system_env::LocaleSnapshot;
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_interop::{SurfacePresentation, WindowCommand, WindowError, WindowManager};
+use nativeview_system_env::LocaleSnapshot;
 use winit::window::Theme as WinitTheme;
 
 use super::multi_window::{CloseVetoHandler, SecondaryAppFactory};

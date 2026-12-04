@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-progress`: determinate/timer `fraction_at` and sparse
+//! Criterion micro-benchmarks for `nativeview-progress`: determinate/timer `fraction_at` and sparse
 //! `NodeStore` row reads.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_progress::Progress;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_progress::Progress;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_progress_hot_paths(c: &mut Criterion) {
         c.bench_function("progress_compute_fraction_timer", |b| {

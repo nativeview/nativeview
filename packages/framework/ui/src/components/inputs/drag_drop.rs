@@ -6,8 +6,8 @@
 
 use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_dioxus::dioxus_elements::events as nve_events;
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::dioxus_elements::events as nv_events;
+use nativeview_dioxus::prelude::*;
 
 use crate::components::interactive::hover_bg;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
@@ -24,7 +24,7 @@ pub fn Draggable(
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     #[props(default)] ondragstart: Option<EventHandler<DragEvent>>,
     #[props(default)] ondragmove: Option<EventHandler<DragEvent>>,
     #[props(default)] ondragend: Option<EventHandler<DragEvent>>,
@@ -56,18 +56,18 @@ pub fn Draggable(
                 p
             }
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let mut listeners: Vec<Attribute> = Vec::new();
     if active {
         if let Some(cb) = ondragstart {
-            listeners.push(nve_events::ondragstart(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondragstart(move |ev| cb.call(ev)));
         }
         if let Some(cb) = ondragmove {
-            listeners.push(nve_events::ondragmove(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondragmove(move |ev| cb.call(ev)));
         }
         if let Some(cb) = ondragend {
-            listeners.push(nve_events::ondragend(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondragend(move |ev| cb.call(ev)));
         }
     }
 
@@ -81,7 +81,7 @@ pub fn Draggable(
             drop_effect: DropEffectAttr(drop_effect),
             drag_mime: drag_mime,
             drag_data: drag_data,
-            nve_style: style,
+            nv_style: style,
             ..listeners,
             {children}
         }
@@ -97,7 +97,7 @@ pub fn DropZone(
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     #[props(default)] ondragenter: Option<EventHandler<DragEvent>>,
     #[props(default)] ondragover: Option<EventHandler<DragEvent>>,
     #[props(default)] ondragleave: Option<EventHandler<DragEvent>>,
@@ -125,21 +125,21 @@ pub fn DropZone(
             box_shadow: None,
         })
         .on_drag_over_with(|p| p.bg(drag_bg).border_color(drag_border))
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let mut listeners: Vec<Attribute> = Vec::new();
     if active {
         if let Some(cb) = ondragenter {
-            listeners.push(nve_events::ondragenter(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondragenter(move |ev| cb.call(ev)));
         }
         if let Some(cb) = ondragover {
-            listeners.push(nve_events::ondragover(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondragover(move |ev| cb.call(ev)));
         }
         if let Some(cb) = ondragleave {
-            listeners.push(nve_events::ondragleave(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondragleave(move |ev| cb.call(ev)));
         }
         if let Some(cb) = ondrop {
-            listeners.push(nve_events::ondrop(move |ev| cb.call(ev)));
+            listeners.push(nv_events::ondrop(move |ev| cb.call(ev)));
         }
     }
 
@@ -151,7 +151,7 @@ pub fn DropZone(
             disabled: disabled,
             drop_accept: DropAccept(effective_accept),
             drop_effect: DropEffectAttr(drop_effect),
-            nve_style: style,
+            nv_style: style,
             ..listeners,
             {children}
         }
@@ -162,12 +162,12 @@ pub fn DropZone(
 mod tests {
     use super::*;
     use crate::theme::{Theme, ThemeProvider};
-    use nve_abi::{DragDropEvent, FrameId, SurfaceId};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_dioxus::DioxusSurface;
-    use nve_layout::LaidOutScene;
-    use nve_tables::TestIdExt;
-    use nve_tables::tables::DragDrop;
+    use nativeview_abi::{DragDropEvent, FrameId, SurfaceId};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_dioxus::DioxusSurface;
+    use nativeview_layout::LaidOutScene;
+    use nativeview_tables::TestIdExt;
+    use nativeview_tables::tables::DragDrop;
 
     #[test]
     fn draggable_and_drop_zone_attach_only_provided_listeners_and_respect_empty_accept() {
@@ -238,7 +238,7 @@ mod tests {
         let empty_row = store.try_row::<DragDrop>(zone_empty).expect("empty zone row");
         assert!(empty_row.accept().is_empty());
         assert!(empty_row.listeners().is_empty(), "accept=EMPTY must attach 0 drop listeners");
-        assert!(!LaidOutScene::<nve_layout::TaffyStoreLayout>::is_drop_target(store, zone_empty));
+        assert!(!LaidOutScene::<nativeview_layout::TaffyStoreLayout>::is_drop_target(store, zone_empty));
 
         let zone_files = store.get_by_test_id("zone-drop-only").unwrap_or_else(|e| panic!("{e}"));
         let files_row = store.try_row::<DragDrop>(zone_files).expect("files zone row");
@@ -247,6 +247,6 @@ mod tests {
         assert!(!files_row.listeners().contains(DragDropEvent::DragEnter));
         assert!(!files_row.listeners().contains(DragDropEvent::DragOver));
         assert!(!files_row.listeners().contains(DragDropEvent::DragLeave));
-        assert!(LaidOutScene::<nve_layout::TaffyStoreLayout>::is_drop_target(store, zone_files));
+        assert!(LaidOutScene::<nativeview_layout::TaffyStoreLayout>::is_drop_target(store, zone_files));
     }
 }

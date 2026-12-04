@@ -1,4 +1,4 @@
-//! `NveSceneView` change-set contract:
+//! `NvSceneView` change-set contract:
 //!
 //! - `dirty_indices`: every live node created this frame or whose row, table rows, or child list
 //!   changed — exactly once;
@@ -13,11 +13,11 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{FrameId, NveLayoutRect, NveNodeRow, ValidatedEvents, NVE_NODE_ROW_FLAG_LIVE};
-use nve_tables::tables::{Layout, Visual};
-use nve_engine::Viewport;
-use nve_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_abi::{FrameId, NvLayoutRect, NvNodeRow, ValidatedEvents, NV_NODE_ROW_FLAG_LIVE};
+use nativeview_tables::tables::{Layout, Visual};
+use nativeview_engine::Viewport;
+use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
 struct StoreApp {
     store: NodeStore,
@@ -69,24 +69,24 @@ struct Frame {
     dirty: Vec<u32>,
     moved: Vec<u32>,
     removed: Vec<u32>,
-    rects: Vec<NveLayoutRect>,
-    rows: Vec<NveNodeRow>,
+    rects: Vec<NvLayoutRect>,
+    rows: Vec<NvNodeRow>,
 }
 
 impl Frame {
     fn live(&self, i: usize) -> bool {
-        self.rows.get(i).is_some_and(|r| r.flags & NVE_NODE_ROW_FLAG_LIVE != 0)
+        self.rows.get(i).is_some_and(|r| r.flags & NV_NODE_ROW_FLAG_LIVE != 0)
     }
 
     /// Origin relative to the parent's rect (own origin for parentless nodes).
     /// Box of slot `i` relative to its parent's rect (absolute for roots).
-    fn local(&self, i: usize) -> NveLayoutRect {
+    fn local(&self, i: usize) -> NvLayoutRect {
         let r = self.rects[i];
         match NodeId::from_raw(self.rows[i].parent) {
             None => r,
             Some(p) => {
                 let p = p.index();
-                NveLayoutRect { x: r.x - self.rects[p].x, y: r.y - self.rects[p].y, ..r }
+                NvLayoutRect { x: r.x - self.rects[p].x, y: r.y - self.rects[p].y, ..r }
             }
         }
     }

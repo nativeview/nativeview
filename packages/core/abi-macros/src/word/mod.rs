@@ -1,5 +1,5 @@
 //! Zero-dependency `#[derive(WordEnum)]` for packed fieldless `#[repr(u8)]` / contiguous `0..N`
-//! enums used inside `#[derive(NveTable)]` rows.
+//! enums used inside `#[derive(NvTable)]` rows.
 //!
 //! Emits:
 //! - `pub const COUNT: usize`
@@ -10,8 +10,8 @@
 //! - `pub const fn from_word(bits: u32) -> Self` (total; out-of-range bits fall back to the
 //!   `#[default]` variant when present, otherwise variant 0)
 //! - `pub const fn opt_to_word(v: Option<Self>) -> u32` (`None` -> `0`, `Some(v)` -> `v + 1`)
-//! - `impl ::nve_store::WordValue`
-//! - `impl ::nve_store::OptWord` (with `OPT_BITS = ceil(log2(COUNT + 1))`, `0 = None`,
+//! - `impl ::nativeview_store::WordValue`
+//! - `impl ::nativeview_store::OptWord` (with `OPT_BITS = ceil(log2(COUNT + 1))`, `0 = None`,
 //!   `disc + 1 = Some(v)`)
 //!
 //! Rejects at compile time:
@@ -28,7 +28,7 @@ use crate::tok::{attr_name, expect_ident, from_stream, is_ident, is_punct, skip_
 #[cfg(test)]
 mod tests;
 
-const DEFAULT_CRATE_PATH: &str = "::nve_store";
+const DEFAULT_CRATE_PATH: &str = "::nativeview_store";
 
 struct ParsedWordEnum {
     ident: String,
@@ -283,7 +283,7 @@ impl {id} {{
     pub const COUNT: usize = {count};
     pub const BITS: u8 = {bits};
     pub const ALL: &'static [Self] = &[{all_items}];
-    /// Named variants mirrored to hosts as `NVE_<TYPE>_<VARIANT>`.
+    /// Named variants mirrored to hosts as `NV_<TYPE>_<VARIANT>`.
     pub const VALUE_SET: {s}::__private::ValueSetDesc = {s}::__private::ValueSetDesc {{
         name: "{id}",
         flags: false,
@@ -296,24 +296,24 @@ impl {id} {{
     }}
 
     #[inline(always)]
-    pub const fn try_from_word(__nve_bits: u32) -> ::core::option::Option<Self> {{
-        match __nve_bits {{
+    pub const fn try_from_word(__nv_bits: u32) -> ::core::option::Option<Self> {{
+        match __nv_bits {{
             {try_match_arms}_ => ::core::option::Option::None,
         }}
     }}
 
     #[inline(always)]
-    pub const fn from_word(__nve_bits: u32) -> Self {{
-        match __nve_bits {{
+    pub const fn from_word(__nv_bits: u32) -> Self {{
+        match __nv_bits {{
             {match_arms}_ => Self::{fallback},
         }}
     }}
 
     #[inline(always)]
-    pub const fn opt_to_word(__nve_v: ::core::option::Option<Self>) -> u32 {{
-        match __nve_v {{
+    pub const fn opt_to_word(__nv_v: ::core::option::Option<Self>) -> u32 {{
+        match __nv_v {{
             ::core::option::Option::None => 0,
-            ::core::option::Option::Some(__nve_x) => (__nve_x as u32) + 1,
+            ::core::option::Option::Some(__nv_x) => (__nv_x as u32) + 1,
         }}
     }}
 }}
@@ -330,8 +330,8 @@ impl {s}::WordValue for {id} {{
     }}
 
     #[inline(always)]
-    fn from_bits(__nve_bits: u32) -> Self {{
-        Self::from_word(__nve_bits)
+    fn from_bits(__nv_bits: u32) -> Self {{
+        Self::from_word(__nv_bits)
     }}
 }}
 
@@ -343,13 +343,13 @@ impl {s}::OptWord for {id} {{
         ::core::option::Option::Some(&Self::VALUE_SET);
 
     #[inline(always)]
-    fn opt_to_bits(__nve_v: ::core::option::Option<Self>) -> u32 {{
-        Self::opt_to_word(__nve_v)
+    fn opt_to_bits(__nv_v: ::core::option::Option<Self>) -> u32 {{
+        Self::opt_to_word(__nv_v)
     }}
 
     #[inline(always)]
-    fn opt_from_bits(__nve_bits: u32) -> ::core::option::Option<Self> {{
-        Self::try_from_word(__nve_bits.wrapping_sub(1))
+    fn opt_from_bits(__nv_bits: u32) -> ::core::option::Option<Self> {{
+        Self::try_from_word(__nv_bits.wrapping_sub(1))
     }}
 }}
 "#

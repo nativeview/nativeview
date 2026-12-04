@@ -4,7 +4,7 @@
 use core::fmt;
 use std::sync::Arc;
 
-use nve_rpc::{Action, Procedure, Tag64, DEFAULT_MAX_FORM_FIELDS, DEFAULT_RPC_PREFIX};
+use nativeview_rpc::{Action, Procedure, Tag64, DEFAULT_MAX_FORM_FIELDS, DEFAULT_RPC_PREFIX};
 
 use crate::cors::CorsPolicy;
 use crate::csrf::validate_same_origin_redirect;
@@ -81,7 +81,7 @@ pub struct ServerConfig {
     /// (`POST /rpc/*` + `OPTIONS`). Disabled (`None`) by default.
     pub cors: Option<CorsPolicy>,
     /// Optional callback invoked when an HTTP, Form, or `DirectTransport` [`Action`] commits with
-    /// invalidated cache tags (used by server-push bridges such as `nve-rpc-wire`).
+    /// invalidated cache tags (used by server-push bridges such as `nativeview-rpc-wire`).
     pub invalidation_hook: Option<InvalidationHook>,
 }
 

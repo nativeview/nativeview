@@ -3,16 +3,16 @@
 
 use core::marker::PhantomData;
 
-use nve_codec::{try_write_fixed, ByteReader, ByteSink, CodecError, SliceWriter, StackWriter};
+use nativeview_codec::{try_write_fixed, ByteReader, ByteSink, CodecError, SliceWriter, StackWriter};
 
 use super::{
     next_batch_gen, read_batch_header, write_batch_header, BatchError, BatchReplyToken,
-    NVE_DIRECT_BATCH_HEADER_SIZE, NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS,
-    NVE_DIRECT_BATCH_NO_OP_INDEX,
+    NV_DIRECT_BATCH_HEADER_SIZE, NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS,
+    NV_DIRECT_BATCH_NO_OP_INDEX,
 };
 use super::call::set_current_batch_op;
 use super::replies::BatchReplyWriter;
-use super::super::direct::NveModStatus;
+use super::super::direct::NvModStatus;
 
 /// Stack-first, reusable `#[batchable]` command-buffer builder parameterized by `SCHEMA_HASH`.
 ///
@@ -23,7 +23,7 @@ pub struct DirectBatchBuf<'a, const SCHEMA_HASH: u64> {
     op_count: u32,
     reply_count: u32,
     batch_gen: u32,
-    encode_err: Option<NveModStatus>,
+    encode_err: Option<NvModStatus>,
 }
 
 impl<const SCHEMA_HASH: u64> Default for DirectBatchBuf<'static, SCHEMA_HASH> {
@@ -43,10 +43,10 @@ impl<const SCHEMA_HASH: u64> DirectBatchBuf<'static, SCHEMA_HASH> {
     #[must_use]
     #[inline]
     pub fn with_capacity(cap: usize) -> Self {
-        let mut writer = StackWriter::with_capacity(cap.max(NVE_DIRECT_BATCH_HEADER_SIZE));
+        let mut writer = StackWriter::with_capacity(cap.max(NV_DIRECT_BATCH_HEADER_SIZE));
         let encode_err = write_batch_header(&mut writer, 0, SCHEMA_HASH)
             .err()
-            .map(|_| NveModStatus::Codec);
+            .map(|_| NvModStatus::Codec);
         Self {
             writer,
             op_count: 0,
@@ -65,7 +65,7 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
         let mut writer = StackWriter::new(stack_buf);
         let encode_err = write_batch_header(&mut writer, 0, SCHEMA_HASH)
             .err()
-            .map(|_| NveModStatus::Codec);
+            .map(|_| NvModStatus::Codec);
         Self {
             writer,
             op_count: 0,
@@ -84,7 +84,7 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
         self.batch_gen = next_batch_gen();
         self.encode_err = write_batch_header(&mut self.writer, 0, SCHEMA_HASH)
             .err()
-            .map(|_| NveModStatus::Codec);
+            .map(|_| NvModStatus::Codec);
     }
 
     #[must_use]
@@ -113,7 +113,7 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
 
     /// Returns the framed command-buffer bytes (or `&[]` when empty), failing if any append overflowed.
     #[inline]
-    pub fn as_bytes(&self) -> Result<&[u8], NveModStatus> {
+    pub fn as_bytes(&self) -> Result<&[u8], NvModStatus> {
         if let Some(err) = self.encode_err {
             return Err(err);
         }
@@ -132,12 +132,12 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
         if self.encode_err.is_some() {
             return;
         }
-        if self.op_count >= NVE_DIRECT_BATCH_MAX_OPS {
-            self.encode_err = Some(NveModStatus::Codec);
+        if self.op_count >= NV_DIRECT_BATCH_MAX_OPS {
+            self.encode_err = Some(NvModStatus::Codec);
             return;
         }
-        if encode(&mut self.writer).is_err() || self.writer.len() > NVE_DIRECT_BATCH_MAX_BYTES {
-            self.encode_err = Some(NveModStatus::Codec);
+        if encode(&mut self.writer).is_err() || self.writer.len() > NV_DIRECT_BATCH_MAX_BYTES {
+            self.encode_err = Some(NvModStatus::Codec);
             return;
         }
         self.op_count += 1;
@@ -145,7 +145,7 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
             self.reply_count += 1;
         }
         if self.writer.patch_u32(4, self.op_count).is_err() {
-            self.encode_err = Some(NveModStatus::Codec);
+            self.encode_err = Some(NvModStatus::Codec);
         }
     }
 
@@ -207,7 +207,7 @@ pub struct DirectBatchIter<'a, Op, const SCHEMA_HASH: u64> {
 impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
     /// Parses and validates the 16-byte command-buffer header.
     #[inline]
-    pub fn parse(cmds: &'a [u8]) -> Result<Self, NveModStatus> {
+    pub fn parse(cmds: &'a [u8]) -> Result<Self, NvModStatus> {
         let (remaining, reader) = read_batch_header(cmds, SCHEMA_HASH)?;
         Ok(Self {
             reader,
@@ -230,9 +230,9 @@ impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
     }
 
     #[inline]
-    pub fn finish(self) -> Result<(), NveModStatus> {
+    pub fn finish(self) -> Result<(), NvModStatus> {
         if self.remaining != 0 || self.reader.finish().is_err() {
-            Err(NveModStatus::Codec)
+            Err(NvModStatus::Codec)
         } else {
             Ok(())
         }
@@ -254,16 +254,16 @@ impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
             let op = match Op::decode_op(&mut self.reader) {
                 Ok(v) => v,
                 Err(_) => {
-                    set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
-                    return Err(BatchError::protocol_at(idx, NveModStatus::Codec));
+                    set_current_batch_op(NV_DIRECT_BATCH_NO_OP_INDEX);
+                    return Err(BatchError::protocol_at(idx, NvModStatus::Codec));
                 }
             };
             if let Err(err) = f(idx, op) {
-                set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
+                set_current_batch_op(NV_DIRECT_BATCH_NO_OP_INDEX);
                 return Err(err);
             }
         }
-        set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
+        set_current_batch_op(NV_DIRECT_BATCH_NO_OP_INDEX);
         self.finish().map_err(BatchError::protocol)
     }
 
@@ -300,7 +300,7 @@ impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
         self.try_for_each_batch_err(|idx, op| f(idx, op, &mut rw))?;
         let reply_bytes = rw
             .finish()
-            .map_err(|_| BatchError::protocol(NveModStatus::Codec))?;
+            .map_err(|_| BatchError::protocol(NvModStatus::Codec))?;
         on_replies(reply_bytes);
         Ok(())
     }
@@ -309,7 +309,7 @@ impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
 impl<'a, Op: BatchOpDecode<'a>, const SCHEMA_HASH: u64> Iterator
     for DirectBatchIter<'a, Op, SCHEMA_HASH>
 {
-    type Item = Result<(u32, Op), (u32, NveModStatus)>;
+    type Item = Result<(u32, Op), (u32, NvModStatus)>;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
@@ -323,7 +323,7 @@ impl<'a, Op: BatchOpDecode<'a>, const SCHEMA_HASH: u64> Iterator
             Ok(v) => Some(Ok((idx, v))),
             Err(_) => {
                 self.remaining = 0;
-                Some(Err((idx, NveModStatus::Codec)))
+                Some(Err((idx, NvModStatus::Codec)))
             }
         }
     }

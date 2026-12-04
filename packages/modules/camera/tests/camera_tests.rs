@@ -1,9 +1,9 @@
-//! Integration, negotiation matrix, orientation round-trip, and Direct-FFI tests for `nve-camera`.
+//! Integration, negotiation matrix, orientation round-trip, and Direct-FFI tests for `nativeview-camera`.
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_camera::{
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_camera::{
     box_camera_backend_host_ops, clamp_controls_for_device, clamp_exposure_bias, clamp_fps,
     clamp_zoom, emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
     emit_camera_recording_progress, emit_camera_session_state_changed,
@@ -16,9 +16,9 @@ use nve_camera::{
     CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
     CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient,
     FramePixelFormat, MemoryCameraBackend, NormalizedRect, PhotoCaptureFormat, PhotoCaptureOptions,
-    RecordingOptions, ResolvedPreviewTransform, NVE_MOD_CAMERA_SERVICE_ID,
+    RecordingOptions, ResolvedPreviewTransform, NV_MOD_CAMERA_SERVICE_ID,
 };
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 fn fmt(
     id: u32,
@@ -588,7 +588,7 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
         payload_ptr: *const u8,
         payload_len: usize,
     ) -> i32 {
-        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        assert_eq!(service_id, NV_MOD_CAMERA_SERVICE_ID);
         let bytes = if payload_len == 0 {
             &[]
         } else {
@@ -601,7 +601,7 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
         list.lock().unwrap().push(ev);
         0
     }
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: Arc::as_ptr(&received).cast_mut().cast(),
         emit_fn: Some(capture_event),
     };
@@ -612,13 +612,13 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
     emit_camera_thermal_state_changed(sink, tok, CameraThermalState::Serious);
     emit_camera_recording_progress(sink, tok, 1, 2500, 128_000);
     emit_camera_error(sink, tok, 1, 500, "device lost");
-    let vfx = nve_camera::CameraVideoEffectsState {
+    let vfx = nativeview_camera::CameraVideoEffectsState {
         portrait_enabled: true,
         portrait_aperture: 2.8,
-        available_reactions: vec![nve_camera::CameraReactionKind::Heart],
+        available_reactions: vec![nativeview_camera::CameraReactionKind::Heart],
         ..Default::default()
     };
-    nve_camera::emit_camera_video_effects_changed(sink, tok, 1, vfx.clone());
+    nativeview_camera::emit_camera_video_effects_changed(sink, tok, 1, vfx.clone());
 
     let events = received.lock().unwrap().clone();
     assert_eq!(
@@ -655,9 +655,9 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
 }
 
 fn call_async<T: Send + 'static>(
-    invoke: impl FnOnce(Box<dyn FnOnce(Result<T, NveModStatus>) + Send>) -> Option<u64>,
-) -> Result<T, NveModStatus> {
-    let slot: Arc<Mutex<Option<Result<T, NveModStatus>>>> = Arc::new(Mutex::new(None));
+    invoke: impl FnOnce(Box<dyn FnOnce(Result<T, NvModStatus>) + Send>) -> Option<u64>,
+) -> Result<T, NvModStatus> {
+    let slot: Arc<Mutex<Option<Result<T, NvModStatus>>>> = Arc::new(Mutex::new(None));
     let slot_c = Arc::clone(&slot);
     let _ = invoke(Box::new(move |res| {
         *slot_c.lock().expect("async callback mutex") = Some(res);
@@ -759,7 +759,7 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
     })
     .unwrap();
     let busy = call_async(|cb| client.configure_session(sid, base_cfg, cb));
-    assert_eq!(busy, Err(NveModStatus::InvalidArg));
+    assert_eq!(busy, Err(NvModStatus::InvalidArg));
 
     // 6. stop_recording
     let video = call_async(|cb| client.stop_recording(sid, cb)).unwrap();
@@ -995,7 +995,7 @@ fn orientation_ground_truth_directions_and_extreme_aspect_overflow() {
 
 #[test]
 fn memory_camera_tracks_owner_surface_routes_events_and_tears_down_per_surface() {
-    use nve_abi::SurfaceId;
+    use nativeview_abi::SurfaceId;
 
     let mem = Arc::new(MemoryCameraBackend::new());
     let emitted = Arc::new(Mutex::new(Vec::<(SurfaceToken, u32, CameraEvent)>::new()));
@@ -1008,16 +1008,16 @@ fn memory_camera_tracks_owner_surface_routes_events_and_tears_down_per_surface()
         ptr: *const u8,
         len: usize,
     ) -> i32 {
-        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        assert_eq!(service_id, NV_MOD_CAMERA_SERVICE_ID);
         // SAFETY: Direct-FFI emit contract guarantees `(ptr, len)` is readable for the call.
         let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
         let ev = CameraEvent::read_direct(event_id, bytes).expect("decode camera event");
         // SAFETY: `ctx` points to `emitted` kept alive for the test's duration.
         let log = unsafe { &*ctx.cast::<Mutex<Vec<(SurfaceToken, u32, CameraEvent)>>>() };
         log.lock().unwrap().push((target, event_id, ev));
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
-    mem.set_event_sink(Some(NveDirectEventSink {
+    mem.set_event_sink(Some(NvDirectEventSink {
         sink_ctx: Arc::as_ptr(&emitted).cast_mut().cast(),
         emit_fn: Some(capture_emit),
     }));
@@ -1053,7 +1053,7 @@ fn memory_camera_tracks_owner_surface_routes_events_and_tears_down_per_surface()
     owned_ops.notify_surface_teardown(surf_a);
     assert!(mem.session(sid_a).is_none());
     assert!(mem.session(sid_b).is_some());
-    assert_eq!(client_a.set_active(sid_a, true), Err(NveModStatus::NotFound));
+    assert_eq!(client_a.set_active(sid_a, true), Err(NvModStatus::NotFound));
     assert_eq!(client_b.set_active(sid_b, true), Ok(()));
 
     let events = emitted.lock().unwrap();
@@ -1201,9 +1201,9 @@ fn supported_photo_dimensions_negotiation_max_photo_dims_and_prioritization() {
 
 #[test]
 fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
-    assert_eq!(nve_camera::normalize_snapshot_quality(0), nve_camera::DEFAULT_SNAPSHOT_QUALITY);
-    assert_eq!(nve_camera::normalize_snapshot_quality(85), 85);
-    assert_eq!(nve_camera::normalize_snapshot_quality(255), 100);
+    assert_eq!(nativeview_camera::normalize_snapshot_quality(0), nativeview_camera::DEFAULT_SNAPSHOT_QUALITY);
+    assert_eq!(nativeview_camera::normalize_snapshot_quality(85), 85);
+    assert_eq!(nativeview_camera::normalize_snapshot_quality(255), 100);
 
     let mem = Arc::new(MemoryCameraBackend::new());
     let front_sid = mem
@@ -1220,7 +1220,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     let snap = mem
         .take_snapshot(
             front_sid,
-            nve_camera::SnapshotOptions {
+            nativeview_camera::SnapshotOptions {
                 quality: 0,
                 output_path: Some("/tmp/mem_snap.jpg".into()),
                 format: PhotoCaptureFormat::Jpeg,
@@ -1242,7 +1242,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     let heif_snap = mem
         .take_snapshot(
             front_sid,
-            nve_camera::SnapshotOptions {
+            nativeview_camera::SnapshotOptions {
                 quality: 90,
                 output_path: None,
                 format: PhotoCaptureFormat::Heif,
@@ -1260,7 +1260,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
         assert_eq!(
             mem.take_snapshot(
                 front_sid,
-                nve_camera::SnapshotOptions {
+                nativeview_camera::SnapshotOptions {
                     quality: 85,
                     output_path: None,
                     format: fmt,
@@ -1271,14 +1271,14 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     }
 
     // Direct-FFI client roundtrip succeeds on active session.
-    let owned = nve_camera::box_camera_backend_host_ops(Arc::clone(&mem) as _);
-    let client = nve_camera::DirectCameraClient::from_owned_ops(&owned, nve_abi::SurfaceToken::NULL)
+    let owned = nativeview_camera::box_camera_backend_host_ops(Arc::clone(&mem) as _);
+    let client = nativeview_camera::DirectCameraClient::from_owned_ops(&owned, nativeview_abi::SurfaceToken::NULL)
         .expect("direct camera client");
     let direct_out = Arc::new(std::sync::Mutex::new(None));
     let direct_cb = Arc::clone(&direct_out);
     let _ = client.take_snapshot(
         front_sid,
-        nve_camera::SnapshotOptions {
+        nativeview_camera::SnapshotOptions {
             quality: 80,
             output_path: Some("/tmp/direct_snap.jpg".into()),
             format: PhotoCaptureFormat::Jpeg,
@@ -1296,7 +1296,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     assert!(matches!(
         mem.take_snapshot(
             front_sid,
-            nve_camera::SnapshotOptions {
+            nativeview_camera::SnapshotOptions {
                 quality: 85,
                 output_path: None,
                 format: PhotoCaptureFormat::Jpeg,
@@ -1307,7 +1307,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     assert_eq!(
         mem.take_snapshot(
             9999,
-            nve_camera::SnapshotOptions {
+            nativeview_camera::SnapshotOptions {
                 quality: 85,
                 output_path: None,
                 format: PhotoCaptureFormat::Jpeg,
@@ -1319,7 +1319,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
 
 #[test]
 fn memory_camera_video_effects_roundtrip_clamping_and_errors() {
-    use nve_camera::{CameraReactionKind, CameraVideoEffectKind};
+    use nativeview_camera::{CameraReactionKind, CameraVideoEffectKind};
     let mem = MemoryCameraBackend::new();
 
     // Default state: Center Stage off, unknown session fails with NotFound.

@@ -12,8 +12,8 @@ use dioxus_core::{
     CapturedError, RenderError, SuspendedFuture, Task,
 };
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_query::{QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared};
-use nve_rpc::{encode_args, CborCodec, Procedure, Query, RpcCodec, RpcError};
+use nativeview_query::{QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared};
+use nativeview_rpc::{encode_args, CborCodec, Procedure, Query, RpcCodec, RpcError};
 
 use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient};
 use crate::suspense::BoundaryQuerySet;

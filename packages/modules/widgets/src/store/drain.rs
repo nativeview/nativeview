@@ -5,8 +5,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use nve_codec::NveEncode;
-use nve_engine::persistence::StateFile;
+use nativeview_codec::NvEncode;
+use nativeview_engine::persistence::StateFile;
 
 use crate::domain::WidgetDomain;
 
@@ -21,7 +21,7 @@ pub const IOS_F_SETPROTECTIONCLASS: core::ffi::c_int = 64;
 pub const IOS_PROTECTION_CLASS_C: core::ffi::c_int = 3;
 
 impl WidgetOutboxStore {
-    /// Atomically publishes `snapshot` to `widget-state.nve` (`create_new` + iOS `CLASS_C`
+    /// Atomically publishes `snapshot` to `widget-state.nv` (`create_new` + iOS `CLASS_C`
     /// before write + `sync_all` + `rename` + dir `fsync`).
     pub fn publish_snapshot<D: WidgetDomain>(
         &self,
@@ -131,7 +131,7 @@ impl WidgetOutboxStore {
     }
 
     /// Step 4 of the crash-safe drain: unlinks ONLY the specific drained filenames AFTER
-    /// `publish_snapshot` has synced & renamed `widget-state.nve`.
+    /// `publish_snapshot` has synced & renamed `widget-state.nv`.
     pub fn unlink_drained_files(&self, filenames: &[String]) -> Result<(), OutboxError> {
         if filenames.is_empty() {
             return Ok(());

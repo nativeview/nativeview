@@ -7,20 +7,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use nve_wire_core::{NveWireFrame, NveWireKind, NveWireUri};
+use nativeview_wire_core::{NvWireFrame, NvWireKind, NvWireUri};
 use tokio::sync::mpsc;
 
 use crate::client::inbound::ClientInboundEvent;
 use super::driver::{ReconnectConfig, SharedState, WireInboundItem};
 use crate::rpc_lane::{RpcLaneEvent, RpcOutbound};
-use crate::{NveWireClient, NveWireClientConfig, NveWireTransportError};
+use crate::{NvWireClient, NvWireClientConfig, NvWireTransportError};
 
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(150);
 
 pub(crate) enum OutboundCmd {
     Events { session_id: u64, bytes: Vec<u8> },
-    Frame { session_id: u64, frame: NveWireFrame },
-    Datagram { session_id: u64, frame: NveWireFrame },
+    Frame { session_id: u64, frame: NvWireFrame },
+    Datagram { session_id: u64, frame: NvWireFrame },
     RequestKeyframe { session_id: u64 },
     /// FIFO sentinel queued by `ReconnectingWireClient::flush_and_shutdown`: drains all earlier
     /// outbound frames in order, then ends the session and lets `close_graceful` flush `Bye`.
@@ -64,7 +64,7 @@ fn push_inbound_item(
             let keep = match &full_item {
                 WireInboundItem::SessionStarted { .. } => true,
                 WireInboundItem::Frame { frame, .. } => {
-                    frame.kind == NveWireKind::SceneKeyframe
+                    frame.kind == NvWireKind::SceneKeyframe
                 }
                 WireInboundItem::Overflowed { .. } => false,
             };
@@ -99,7 +99,7 @@ fn push_inbound_overflow(
 }
 
 pub(crate) async fn activate_session(
-    client: &NveWireClient,
+    client: &NvWireClient,
     reconnected: bool,
     shared: &SharedState,
     inbound_tx: &Sender<WireInboundItem>,
@@ -159,13 +159,13 @@ async fn send_rpc_event_or_stop(
     }
 }
 
-pub(crate) type InitialSession = (NveWireClient, u64, Option<mpsc::Receiver<RpcLaneEvent>>);
+pub(crate) type InitialSession = (NvWireClient, u64, Option<mpsc::Receiver<RpcLaneEvent>>);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reconnect_loop(
     mut initial: Option<InitialSession>,
-    uri: NveWireUri,
-    client_cfg: NveWireClientConfig,
+    uri: NvWireUri,
+    client_cfg: NvWireClientConfig,
     reconnect_cfg: ReconnectConfig,
     shared: Arc<SharedState>,
     inbound_tx: Sender<WireInboundItem>,
@@ -195,7 +195,7 @@ pub(crate) async fn reconnect_loop(
             let conn_res = tokio::select! {
                 biased;
                 _ = &mut stop_fut => break,
-                res = NveWireClient::connect_uri_async(&uri, &client_cfg) => res,
+                res = NvWireClient::connect_uri_async(&uri, &client_cfg) => res,
             };
             match conn_res {
                 Ok(c) => {
@@ -214,7 +214,7 @@ pub(crate) async fn reconnect_loop(
                     had_prior_session = true;
                     (c, sid, rpc_rx)
                 }
-                Err(NveWireTransportError::Auth(msg)) => {
+                Err(NvWireTransportError::Auth(msg)) => {
                     // Server authentication / schema rejection is terminal; do not spin forever.
                     shared.set_last_error(Some(msg));
                     shared.auth_rejections.fetch_add(1, Ordering::Release);
@@ -301,7 +301,7 @@ async fn recv_client_rpc(rx: &mut Option<mpsc::Receiver<RpcLaneEvent>>) -> Optio
 /// session on clean close / stream error so final replies/pushes are never dropped by unbiased
 /// `select!` branch ordering. Returns `true` if interrupted by shutdown.
 async fn drain_buffered_client_rpc(
-    client: &NveWireClient,
+    client: &NvWireClient,
     client_rpc_rx: &mut Option<mpsc::Receiver<RpcLaneEvent>>,
     shared: &SharedState,
 ) -> bool {
@@ -343,7 +343,7 @@ async fn recv_rpc_outbound(
 /// opposed to transport disconnect).
 #[allow(clippy::too_many_arguments)]
 async fn drive_session(
-    client: &NveWireClient,
+    client: &NvWireClient,
     session_id: u64,
     mut client_rpc_rx: Option<mpsc::Receiver<RpcLaneEvent>>,
     shared: &SharedState,
@@ -417,7 +417,7 @@ async fn drive_session(
                         }
                         match client.send_events(bytes) {
                             Ok(()) => shared.update_metrics_from(client),
-                            Err(NveWireTransportError::Backpressure(_)) => {
+                            Err(NvWireTransportError::Backpressure(_)) => {
                                 shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(_) => {
@@ -432,7 +432,7 @@ async fn drive_session(
                         }
                         match client.send_frame(&frame) {
                             Ok(()) => shared.update_metrics_from(client),
-                            Err(NveWireTransportError::Backpressure(_)) => {
+                            Err(NvWireTransportError::Backpressure(_)) => {
                                 shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(_) => {
@@ -447,7 +447,7 @@ async fn drive_session(
                         }
                         match client.send_datagram(&frame) {
                             Ok(()) => shared.update_metrics_from(client),
-                            Err(NveWireTransportError::Backpressure(_)) => {
+                            Err(NvWireTransportError::Backpressure(_)) => {
                                 shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(_) => {

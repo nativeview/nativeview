@@ -1,6 +1,6 @@
 //! Tier-1 hot-reload differ benchmarks: latency (Criterion) and heap allocations (`CountingAlloc`)
 //! per diff on the real `ui_chrome.rs` and a synthetic 5,000-line `rsx!` file, for the cold path
-//! (fresh baseline: lex + index both sides) and the warm `nve dev` path (cached baseline tokens and
+//! (fresh baseline: lex + index both sides) and the warm `nv dev` path (cached baseline tokens and
 //! index: lex the save only).
 //!
 //! Guards (the bench aborts otherwise): every scenario classifies as expected, stays within its
@@ -11,12 +11,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use nve_test_support::measure_process_allocs;
+use nativeview_test_support::measure_process_allocs;
 
 #[allow(
     dead_code,
     unused_imports,
-    reason = "the bench drives only `Baseline` (the watch cache serves `nve dev`); \
+    reason = "the bench drives only `Baseline` (the watch cache serves `nv dev`); \
               `cargo check --benches` sets cfg(test) without the test harness, so the module's \
               `#[test]` fns are stripped and their imports look unused"
 )]
@@ -34,7 +34,7 @@ use fixture::{replace_last, synthetic_rsx_source};
 use rsx_diff::DiffOutcome;
 use rsx_diff::cache::Baseline;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Expect {
@@ -83,7 +83,7 @@ fn scenarios() -> Vec<Scenario> {
         scenario(
             "ui_chrome/text_edit",
             &ui,
-            ui.replacen("\"LOCAL-FIRST | NVE\"", "\"LOCAL-FIRST | LIVE\"", 1),
+            ui.replacen("\"LOCAL-FIRST | NV\"", "\"LOCAL-FIRST | LIVE\"", 1),
             Expect::Tier1,
             (32, 160 * KB),
             (24, 80 * KB),
@@ -139,7 +139,7 @@ fn scenarios() -> Vec<Scenario> {
     ]
 }
 
-/// A baseline whose tokens and index are already cached, as after the first save in `nve dev`.
+/// A baseline whose tokens and index are already cached, as after the first save in `nv dev`.
 fn warm_baseline(s: &Scenario) -> Baseline {
     let mut baseline = Baseline::new(s.old.clone());
     let _ = baseline.classify("bench.rs", &s.new, 1);

@@ -1,6 +1,6 @@
-// `nve codegen abi` output against this package's static runtime: every generated table key is
+// `nv codegen abi` output against this package's static runtime: every generated table key is
 // `xxh64(name)`, every field spec fits its row, generated `EventSet` / `inherited` metadata is
-// coherent, the wasm32 `SceneLayout` / `NveEvent` layouts match the generated struct layouts, and
+// coherent, the wasm32 `SceneLayout` / `NvEvent` layouts match the generated struct layouts, and
 // a `TableReader` reads generated default rows with generated field specs.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -13,17 +13,17 @@ import {
   Key64,
   LayoutTable,
   NO_VAL_WORD,
-  NVE_EVENT_BATCH_LAYOUT,
-  NVE_EVENT_INLINE_KEY_CAP,
-  NVE_EVENT_LAYOUT,
-  NVE_EVENT_SIZE,
-  NVE_LAYOUT_RECT_LAYOUT,
-  NVE_NODE_ROW_LAYOUT,
-  NVE_SCENE_LAYOUT_WASM32,
-  NVE_SCENE_VIEW_LAYOUT,
-  NVE_TABLE_VIEW_LAYOUT,
-  NVE_SCENE_FACT_LAYOUT,
-  NVE_TABLES,
+  NV_EVENT_BATCH_LAYOUT,
+  NV_EVENT_INLINE_KEY_CAP,
+  NV_EVENT_LAYOUT,
+  NV_EVENT_SIZE,
+  NV_LAYOUT_RECT_LAYOUT,
+  NV_NODE_ROW_LAYOUT,
+  NV_SCENE_LAYOUT_WASM32,
+  NV_SCENE_VIEW_LAYOUT,
+  NV_TABLE_VIEW_LAYOUT,
+  NV_SCENE_FACT_LAYOUT,
+  NV_TABLES,
   RAW_EVENT_BYTES_LAYOUT,
   ScrollTable,
   TableReader,
@@ -37,8 +37,8 @@ function defaultReader(t: { readonly key: Key64; readonly words: number; readonl
 }
 
 test('generated tables agree with the runtime', () => {
-  assert.ok(NVE_TABLES.length > 0);
-  for (const t of NVE_TABLES) {
+  assert.ok(NV_TABLES.length > 0);
+  for (const t of NV_TABLES) {
     assert.ok(t.key.equals(Key64.of(t.name)), `${t.name} key is xxh64(name)`);
     assert.ok(t.words >= 1 && t.words <= 32, `${t.name} word count`);
     assert.ok(
@@ -59,19 +59,19 @@ test('generated tables agree with the runtime', () => {
 });
 
 test('wasm32 scene and event layouts match the generated struct layouts', () => {
-  const { size: _viewSize, ...viewFields } = NVE_SCENE_VIEW_LAYOUT;
-  const { tableView, sceneFact, ...sceneFields } = NVE_SCENE_LAYOUT_WASM32;
+  const { size: _viewSize, ...viewFields } = NV_SCENE_VIEW_LAYOUT;
+  const { tableView, sceneFact, ...sceneFields } = NV_SCENE_LAYOUT_WASM32;
   assert.deepEqual(sceneFields, viewFields);
-  assert.deepEqual(sceneFact, NVE_SCENE_FACT_LAYOUT);
-  const { size: tableViewSize, ...tableFields } = NVE_TABLE_VIEW_LAYOUT;
+  assert.deepEqual(sceneFact, NV_SCENE_FACT_LAYOUT);
+  const { size: tableViewSize, ...tableFields } = NV_TABLE_VIEW_LAYOUT;
   const { stride, ...tableViewFields } = tableView;
   assert.equal(stride, tableViewSize);
   assert.deepEqual(tableViewFields, tableFields);
-  assert.equal(NVE_NODE_ROW_LAYOUT.size, 32);
-  assert.equal(NVE_LAYOUT_RECT_LAYOUT.size, 16);
-  assert.equal(NVE_EVENT_SIZE, 64);
-  assert.equal(NVE_EVENT_INLINE_KEY_CAP, 16);
-  assert.deepEqual(NVE_EVENT_LAYOUT, {
+  assert.equal(NV_NODE_ROW_LAYOUT.size, 32);
+  assert.equal(NV_LAYOUT_RECT_LAYOUT.size, 16);
+  assert.equal(NV_EVENT_SIZE, 64);
+  assert.equal(NV_EVENT_INLINE_KEY_CAP, 16);
+  assert.deepEqual(NV_EVENT_LAYOUT, {
     size: 64,
     timestamp: 0,
     table: 8,
@@ -83,7 +83,7 @@ test('wasm32 scene and event layouts match the generated struct layouts', () => 
     bytes: 56,
   });
   assert.deepEqual(RAW_EVENT_BYTES_LAYOUT, { size: 8, offset: 0, len: 4 });
-  assert.deepEqual(NVE_EVENT_BATCH_LAYOUT, { size: 16, events: 0, bytes: 4, eventCount: 8, bytesLen: 12 });
+  assert.deepEqual(NV_EVENT_BATCH_LAYOUT, { size: 16, events: 0, bytes: 4, eventCount: 8, bytesLen: 12 });
 });
 
 test('generated field specs read generated default rows (optional, GridLine, EventSet, inherited Typography)', () => {

@@ -44,7 +44,7 @@ const STREAM_SUBJECTS: &[&str] = &[
     "Skia GPU surface handoff",
     "WASM DOM flexbox commit",
     "QUIC live pairing ack window",
-    "Frame-0 NVE2 keyframe boot",
+    "Frame-0 NV02 keyframe boot",
 ];
 const STREAM_DETAILS: &[&str] = &[
     "Zero per-frame heap allocation; deterministic O(log N) prefix sum slice.",

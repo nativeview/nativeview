@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use nve_abi::ColorRgba;
-use nve_interop::{ColorScheme, ContrastLevel, ThemeContext};
-use nve_ui::prelude::*;
-use nve_ui::{wcag_contrast, Hex, Oklch};
+use nativeview_abi::ColorRgba;
+use nativeview_interop::{ColorScheme, ContrastLevel, ThemeContext};
+use nativeview_ui::prelude::*;
+use nativeview_ui::{wcag_contrast, Hex, Oklch};
 
 #[test]
 fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
@@ -40,7 +40,7 @@ fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
     assert_eq!(q.items()[0].id, id3);
 
     // TypedStyle + SurfaceStyleExt sanitizes non-finite numbers and emits full visual property sets.
-    let st = nve_dioxus::TypedStyle::new()
+    let st = nativeview_dioxus::TypedStyle::new()
         .width_px(f32::NAN)
         .height_px(f32::INFINITY)
         .surface(TypedSurfaceStyle {
@@ -51,8 +51,8 @@ fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
             opacity: 1.0,
             box_shadow: None,
         });
-    assert_eq!(st.layout().width, nve_abi::Dimension::Points(0.0));
-    assert_eq!(st.layout().height, nve_abi::Dimension::Points(0.0));
+    assert_eq!(st.layout().width, nativeview_abi::Dimension::Points(0.0));
+    assert_eq!(st.layout().height, nativeview_abi::Dimension::Points(0.0));
     assert_eq!(st.style().background, ColorRgba::WHITE);
     assert_eq!(st.style().border_width, 0.0);
     assert_eq!(st.style().border_color, ColorRgba::TRANSPARENT);

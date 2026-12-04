@@ -150,8 +150,8 @@ mod imp {
         unsafe {
             register_nsobject_subclass(
                 &DISPLAY_LINK_TARGET_CLASS,
-                b"NveSkiaShellDisplayLinkTarget\0",
-                b"nveOnDisplayLink:\0",
+                b"NvSkiaShellDisplayLinkTarget\0",
+                b"nvOnDisplayLink:\0",
                 on_ca_display_link as *const c_void,
             )
         }
@@ -227,7 +227,7 @@ mod imp {
                     DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).push((target as usize, ctx));
 
                     let create_fn: unsafe extern "C" fn(Id, Sel, Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
-                    let display_link = create_fn(ns_window, create_sel, target, sel(b"nveOnDisplayLink:\0"));
+                    let display_link = create_fn(ns_window, create_sel, target, sel(b"nvOnDisplayLink:\0"));
                     if display_link.is_null() {
                         Self::remove_target_and_release(target);
                         return None;
@@ -417,14 +417,14 @@ mod imp {
             let before_len = DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).len();
             with_autorelease_pool(|| {
                 let target_cls = display_link_target_class();
-                assert!(!target_cls.is_null(), "NveSkiaShellDisplayLinkTarget must register");
+                assert!(!target_cls.is_null(), "NvSkiaShellDisplayLinkTarget must register");
                 assert_eq!(target_cls, display_link_target_class());
 
-                // SAFETY: Allocates a target, dispatches `nveOnDisplayLink:`, and releases it.
+                // SAFETY: Allocates a target, dispatches `nvOnDisplayLink:`, and releases it.
                 unsafe {
                     let target = msg_id0(msg_id0(target_cls, sel(b"alloc\0")), sel(b"init\0"));
                     assert!(!target.is_null());
-                    let tick_sel = sel(b"nveOnDisplayLink:\0");
+                    let tick_sel = sel(b"nvOnDisplayLink:\0");
                     assert!(responds_to_selector(target, tick_sel));
 
                     let tick_pending = Arc::new(AtomicBool::new(false));

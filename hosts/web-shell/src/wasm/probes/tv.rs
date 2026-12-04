@@ -1,52 +1,52 @@
-//! E2E-only (`issues-probes`) live probe of a real `nve_tv_web::WebTvController` on a mounted
+//! E2E-only (`issues-probes`) live probe of a real `nativeview_tv_web::WebTvController` on a mounted
 //! `WebBackend`: `run_e2e.mjs` sends TRUSTED CDP keys, so the backend's window `keydown`
 //! listener (surface scoping, `owned_arrows`, `target_node`), the controller, and its DOM layer
 //! (`dom.rs`: just-in-time rects, traps, focus, scroll, Select) all run for real.
 //!
-//! The fixture is plain HTML with `data-nve-id` attributes: the controller only reads the DOM.
+//! The fixture is plain HTML with `data-nv-id` attributes: the controller only reads the DOM.
 //! The probe also checks re-entrancy (a `focusin` listener and the action handler use the
 //! controller while it dispatches) and that `uninstall` releases the controller (no `Rc` cycle).
 
 use std::cell::{Cell, RefCell};
 
-use nve_backend_web::WebBackend;
-use nve_tv_web::{WeakWebTvController, WebTvConfig, WebTvController};
+use nativeview_backend_web::WebBackend;
+use nativeview_tv_web::{WeakWebTvController, WebTvConfig, WebTvController};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 use crate::wasm_dom_probe::report;
 
-/// Rows (two focus groups, one explicit `data-nve-next-down`, a disabled and an invisible
+/// Rows (two focus groups, one explicit `data-nv-next-down`, a disabled and an invisible
 /// button), an ARIA tablist, a native `<select>` beside a button, a modal `<dialog>` with
 /// `tabindex=-1` (never Select-clicked), and a hidden focus trap that must not shadow the page.
-const FIXTURE: &str = r#"<div data-nve-id="100" style="padding:8px">
-<style>#nve-tv-probe button,#nve-tv-probe select{width:90px;height:36px;margin:4px}</style>
-<div data-nve-focus-group="row1" style="display:flex">
-  <button data-nve-id="101" id="tv-a">A</button>
-  <button data-nve-id="102" id="tv-b" data-nve-next-down="tv-f">B</button>
-  <button data-nve-id="103" id="tv-c">C</button>
-  <button data-nve-id="104" id="tv-disabled" disabled>X</button>
-  <button data-nve-id="105" id="tv-invisible" style="visibility:hidden">Y</button>
+const FIXTURE: &str = r#"<div data-nv-id="100" style="padding:8px">
+<style>#nv-tv-probe button,#nv-tv-probe select{width:90px;height:36px;margin:4px}</style>
+<div data-nv-focus-group="row1" style="display:flex">
+  <button data-nv-id="101" id="tv-a">A</button>
+  <button data-nv-id="102" id="tv-b" data-nv-next-down="tv-f">B</button>
+  <button data-nv-id="103" id="tv-c">C</button>
+  <button data-nv-id="104" id="tv-disabled" disabled>X</button>
+  <button data-nv-id="105" id="tv-invisible" style="visibility:hidden">Y</button>
 </div>
-<div data-nve-focus-group="row2" style="display:flex">
-  <button data-nve-id="111" id="tv-d">D</button>
-  <button data-nve-id="112" id="tv-e">E</button>
-  <button data-nve-id="113" id="tv-f">F</button>
+<div data-nv-focus-group="row2" style="display:flex">
+  <button data-nv-id="111" id="tv-d">D</button>
+  <button data-nv-id="112" id="tv-e">E</button>
+  <button data-nv-id="113" id="tv-f">F</button>
 </div>
 <div role="tablist" style="display:flex">
-  <button data-nve-id="121" id="tv-tab1" role="tab">T1</button>
-  <button data-nve-id="122" id="tv-tab2" role="tab">T2</button>
+  <button data-nv-id="121" id="tv-tab1" role="tab">T1</button>
+  <button data-nv-id="122" id="tv-tab2" role="tab">T2</button>
 </div>
 <div style="display:flex">
-  <select data-nve-id="131" id="tv-select"><option>1</option><option>2</option><option>3</option></select>
-  <button data-nve-id="141" id="tv-open">Open</button>
+  <select data-nv-id="131" id="tv-select"><option>1</option><option>2</option><option>3</option></select>
+  <button data-nv-id="141" id="tv-open">Open</button>
 </div>
-<dialog data-nve-id="150" id="tv-dialog" tabindex="-1">
-  <button data-nve-id="151" id="tv-ok">OK</button>
-  <button data-nve-id="152" id="tv-cancel">Cancel</button>
+<dialog data-nv-id="150" id="tv-dialog" tabindex="-1">
+  <button data-nv-id="151" id="tv-ok">OK</button>
+  <button data-nv-id="152" id="tv-cancel">Cancel</button>
 </dialog>
-<div data-nve-focus-trap hidden><button data-nve-id="160">hidden trap</button></div>
+<div data-nv-focus-trap hidden><button data-nv-id="160">hidden trap</button></div>
 </div>"#;
 
 #[derive(Default)]
@@ -72,7 +72,7 @@ thread_local! {
 
 /// Mounts the fixture under `<body>` in a fresh `WebBackend` with a `WebTvController` installed.
 #[wasm_bindgen]
-pub fn nve_probe_tv_mount() -> String {
+pub fn nv_probe_tv_mount() -> String {
     report(mount())
 }
 
@@ -81,7 +81,7 @@ fn mount() -> Result<String, String> {
         .and_then(|w| w.document())
         .ok_or("missing document")?;
     let host = doc.create_element("div").map_err(|_| "create host")?;
-    host.set_id("nve-tv-probe");
+    host.set_id("nv-tv-probe");
     doc.body()
         .ok_or("missing body")?
         .append_child(&host)
@@ -129,14 +129,14 @@ fn mount() -> Result<String, String> {
     });
     Ok(format!(
         "WebTvController mounted ({:?})",
-        nve_tv_web::platform::detect_platform()
+        nativeview_tv_web::platform::detect_platform()
     ))
 }
 
 /// Re-entrancy summary: `focusin` listeners fired by the controller's own `focus()` and the
 /// action handler both found the controller's state free.
 #[wasm_bindgen]
-pub fn nve_probe_tv_reentrancy() -> String {
+pub fn nv_probe_tv_reentrancy() -> String {
     report(REENTRY.with(|r| {
         let (free, busy) = (r.focusin_free.get(), r.focusin_busy.get());
         let actions = r.actions.borrow();
@@ -160,7 +160,7 @@ pub fn nve_probe_tv_reentrancy() -> String {
 
 /// Uninstalls the controller, removes the fixture, and checks nothing keeps it alive.
 #[wasm_bindgen]
-pub fn nve_probe_tv_unmount() -> String {
+pub fn nv_probe_tv_unmount() -> String {
     report(TV.with(|t| t.borrow_mut().take()).map_or_else(
         || Err("TV probe not mounted".to_owned()),
         |mut mounted| {

@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveHostEventBatchBuilder, SurfaceId};
-use nve_engine::{Frame0Meta, NveAppModule, Viewport};
-use nve_interop::{AppPresence, SurfacePresentation, WindowDescriptor, WindowFlags};
-use nve_runtime::PairReplicaClient;
-use nve_wire::PairConnectConfig;
+use nativeview_abi::{NvHostEventBatchBuilder, SurfaceId};
+use nativeview_engine::{Frame0Meta, NvAppModule, Viewport};
+use nativeview_interop::{AppPresence, SurfacePresentation, WindowDescriptor, WindowFlags};
+use nv_runtime::PairReplicaClient;
+use nativeview_wire::PairConnectConfig;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
@@ -31,9 +31,9 @@ use crate::vsync::WindowVsyncPacer;
 use crate::{DesktopApp, DesktopHostError, DesktopPreviewOptions, HotAppSlot};
 
 /// Live multi-window `winit` desktop host supporting direct hardware GPU swapchains (`skia-metal`,
-/// `skia-vulkan`, `skia-d3d`) with `softbuffer` fallback, optional Frame-0 `frame0.nve2` pre-warm,
-/// `WindowManager` lifecycle/modal/veto rules, `NVE_IFACE_HOST = 5` host services, and thin-client
-/// `NveWireFrame` pairing.
+/// `skia-vulkan`, `skia-d3d`) with `softbuffer` fallback, optional Frame-0 `frame0.nv02` pre-warm,
+/// `WindowManager` lifecycle/modal/veto rules, `NV_IFACE_HOST = 5` host services, and thin-client
+/// `NvWireFrame` pairing.
 pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) options: DesktopPreviewOptions,
     pub(crate) primary_session: Option<DesktopSession<A>>,
@@ -42,15 +42,15 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) windows: HashMap<WindowId, SurfaceWindow<A>>,
     pub(crate) headless_surfaces: BTreeMap<SurfaceId, DesktopSession<A>>,
     pub(crate) flyout_specs: HashMap<SurfaceId, SurfaceOpenRequest>,
-    pub(crate) shared_module: Option<Arc<Mutex<NveAppModule>>>,
+    pub(crate) shared_module: Option<Arc<Mutex<NvAppModule>>>,
     pub(crate) surface_to_window: BTreeMap<SurfaceId, WindowId>,
     pub(crate) host_services: Arc<dyn DesktopHostBridge>,
-    pub(crate) host_batch_builder: NveHostEventBatchBuilder,
+    pub(crate) host_batch_builder: NvHostEventBatchBuilder,
     exit_on_primary_close: bool,
     pub(crate) close_veto_handler: Option<CloseVetoHandler>,
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
     pub(crate) hot_reload: Option<HotReloadClient>,
-    pub(crate) pending_reload_acks: nve_wire::PendingReloadAckTracker<WindowId>,
+    pub(crate) pending_reload_acks: nativeview_wire::PendingReloadAckTracker<WindowId>,
     pub(crate) macos_observers: Option<MacOsSystemObservers>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
@@ -95,9 +95,9 @@ impl DesktopWindowHost<HotAppSlot> {
             .ok()
         });
 
-        let module = Arc::new(Mutex::new(NveAppModule::load_generation(
+        let module = Arc::new(Mutex::new(NvAppModule::load_generation(
             &dylib_path,
-            "nve-hotswap",
+            "nv-hotswap",
             1,
         )?));
         let initial_key = if options.presence != AppPresence::Standard {
@@ -185,7 +185,7 @@ impl DesktopWindowHost<PairReplicaClient> {
         let initial_timeout = pair_config.initial_frame_timeout;
         let app = PairReplicaClient::connect_for_surface(
             pair_config,
-            "nve-skia-shell",
+            "nativeview-skia-shell",
             options.surface_id,
         )
         .map_err(|e| DesktopHostError::Pairing(e.to_string()))?;
@@ -261,12 +261,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             shared_module: None,
             surface_to_window: BTreeMap::new(),
             host_services,
-            host_batch_builder: NveHostEventBatchBuilder::with_capacity(4096),
+            host_batch_builder: NvHostEventBatchBuilder::with_capacity(4096),
             exit_on_primary_close: true,
             close_veto_handler: None,
             secondary_app_factory: None,
             hot_reload: None,
-            pending_reload_acks: nve_wire::PendingReloadAckTracker::default(),
+            pending_reload_acks: nativeview_wire::PendingReloadAckTracker::default(),
             macos_observers: None,
             wheel_scratch: Vec::new(),
             proxy: None,
@@ -327,7 +327,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         };
         if let Some(Err(err)) = saved {
             eprintln!(
-                "[nve-backend-skia-desktop] Warning: failed to save frame0.nve2 to '{}': {err}",
+                "[nativeview-backend-skia-desktop] Warning: failed to save frame0.nv02 to '{}': {err}",
                 frame0_path.display()
             );
         }
@@ -446,7 +446,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let scale = window.scale_factor() as f32;
         if let Err(err) = session.resize(size.width.max(1), size.height.max(1), scale) {
             eprintln!(
-                "[nve-backend-skia-desktop] initial resize/render failed for surface {surface_id}: {err}"
+                "[nativeview-backend-skia-desktop] initial resize/render failed for surface {surface_id}: {err}"
             );
         }
         apply_window_state(&window, desc.state);
@@ -479,7 +479,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             modifiers: ModifiersState::empty(),
             ime_allowed: false,
             last_ime_cursor_rect: None,
-            last_cursor: nve_backend_skia::CursorKind::Auto,
+            last_cursor: nativeview_backend_skia::CursorKind::Auto,
             last_telemetry: None,
             a11y_synced_store_gen: store_gen,
             redraw_pending: false,
@@ -602,7 +602,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             AppPresence::Standard,
         );
         if let Err(err) = self.spawn_os_window(event_loop, self.options.surface_id, pres, session) {
-            eprintln!("[nve-backend-skia-desktop] failed to create primary window: {err}");
+            eprintln!("[nativeview-backend-skia-desktop] failed to create primary window: {err}");
             event_loop.exit();
             return;
         }

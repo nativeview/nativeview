@@ -1,6 +1,6 @@
-# `nve-clipboard-web`
+# `nativeview-clipboard-web`
 
-Thin browser `wasm32` leaf provider for `nve-clipboard` implementing `ClipboardBackend` and `ClipboardAsyncBackend`.
+Thin browser `wasm32` leaf provider for `nativeview-clipboard` implementing `ClipboardBackend` and `ClipboardAsyncBackend`.
 
 ## Key Public API
 
@@ -9,12 +9,12 @@ Thin browser `wasm32` leaf provider for `nve-clipboard` implementing `ClipboardB
 
 ## Dependency Invariants
 
-- Depends only on `nve-abi`, `nve-clipboard`, `nve-host-services`, and `wasm-bindgen` on `wasm32`.
+- Depends only on `nativeview-abi`, `nativeview-clipboard`, `nativeview-host-services`, and `wasm-bindgen` on `wasm32`.
 - Zero `web-sys` feature bloat; compact `#[wasm_bindgen(inline_js = ...)]` bindings only.
 - Never depended on by `packages/core/*` or `packages/backends/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-clipboard-web
+cargo test -p nativeview-clipboard-web
 ```

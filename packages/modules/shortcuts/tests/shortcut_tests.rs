@@ -1,15 +1,15 @@
 use std::hint::black_box;
 
-use nve_shortcuts::{
+use nativeview_shortcuts::{
     KeyMatchKind, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
     PlatformKeyStyle, ShortcutBindings, ShortcutInput, ShortcutRegistry, ShortcutSpec, Shortcuts,
     MAX_SHORTCUT_BINDINGS,
 };
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, NveTable, ValidatedWords};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, NvTable, ValidatedWords};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn physical_logical_named_shortcuts_handle_international_layouts_ime_and_scopes() {
@@ -190,7 +190,7 @@ fn shortcut_resolve_and_collect_are_strictly_zero_allocation() {
 }
 
 #[test]
-fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nve2_wire() {
+fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nv02_wire() {
     let _ = Shortcuts::slot();
     let rules = vec![
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK)
@@ -229,8 +229,8 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nve2_wire() {
         0
     ]));
 
-    // Full NVE2 store wire roundtrip via `Shortcuts` table.
-    nve_shortcuts::register_shortcuts_tables();
+    // Full NV02 store wire roundtrip via `Shortcuts` table.
+    nativeview_shortcuts::register_shortcuts_tables();
     let mut src = NodeStore::new();
     let mut changes = ChangeSet::default();
     let n = {

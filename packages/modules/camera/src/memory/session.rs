@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::spec::{
     CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
@@ -62,7 +62,7 @@ pub(crate) struct MemoryCameraState {
     pub(crate) video_effects: CameraVideoEffectsState,
     pub(crate) last_reaction: Option<CameraReactionKind>,
     pub(crate) system_effects_ui_opens: u32,
-    pub(crate) event_sink: Option<NveDirectEventSink>,
+    pub(crate) event_sink: Option<NvDirectEventSink>,
     pub(crate) next_session_id: u32,
     pub(crate) photo_seq: u64,
 }

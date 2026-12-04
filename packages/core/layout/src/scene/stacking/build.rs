@@ -1,7 +1,7 @@
 //! Zero-allocation iterative CSR builder for [`super::StackingPlan`].
 
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Display, Interaction, Overlay, Position, TextContent};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Display, Interaction, Overlay, Position, TextContent};
 
 use crate::MAX_TREE_DEPTH;
 

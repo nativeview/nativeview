@@ -9,15 +9,15 @@ use syn::{Attribute, Item, Lit};
 use crate::ast_layout::has_attr_list_ident;
 use crate::is_cfg_test_attr;
 
-use super::is_nve_type_name;
+use super::is_nv_type_name;
 
 const RUST_REPR_INTS: &[&str] = &[
     "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
 ];
 
 /// Rule B helper: collects every Rust `#[repr(C|transparent|<int>)]` `struct`/`enum`/`union`
-/// name starting with `Nve` (plus any explicit `#[nve_abi(name = "Nve...")]` ABI name).
-pub fn collect_rust_repr_nve_types(rel: &str, ast: &syn::File, out: &mut BTreeMap<String, String>) {
+/// name starting with `Nv` (plus any explicit `#[nativeview_abi(name = "Nv...")]` ABI name).
+pub fn collect_rust_repr_nv_types(rel: &str, ast: &syn::File, out: &mut BTreeMap<String, String>) {
     if is_cfg_test_attr(&ast.attrs) {
         return;
     }
@@ -52,11 +52,11 @@ fn record_rust_abi_names(
     attrs: &[Attribute],
     out: &mut BTreeMap<String, String>,
 ) {
-    if is_nve_type_name(rust_name) {
+    if is_nv_type_name(rust_name) {
         out.entry(rust_name.to_owned()).or_insert_with(|| rel.to_owned());
     }
-    if let Some(abi_name) = extract_nve_abi_name(attrs)
-        && is_nve_type_name(&abi_name)
+    if let Some(abi_name) = extract_nv_abi_name(attrs)
+        && is_nv_type_name(&abi_name)
     {
         out.entry(abi_name).or_insert_with(|| rel.to_owned());
     }
@@ -70,9 +70,9 @@ fn has_abi_repr(attrs: &[Attribute]) -> bool {
             .any(|int_ty| has_attr_list_ident(attrs, "repr", int_ty))
 }
 
-fn extract_nve_abi_name(attrs: &[Attribute]) -> Option<String> {
+fn extract_nv_abi_name(attrs: &[Attribute]) -> Option<String> {
     for a in attrs {
-        if !a.path().is_ident("nve_abi") {
+        if !a.path().is_ident("nativeview_abi") {
             continue;
         }
         let mut found = None;

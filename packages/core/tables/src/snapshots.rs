@@ -1,8 +1,8 @@
 //! Value-type resolved snapshots ([`VisualSnapshot`], [`LayoutSnapshot`]) and zero-alloc
 //! [`RowPatch`] / [`RowPatchView`] snapshot application helpers.
 
-use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nve_store::{prop_written, NveTable, RowPatch, RowPatchView, Word};
+use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use crate::layout_ext::{LayoutDirection, LayoutExt};
 use crate::tables::{

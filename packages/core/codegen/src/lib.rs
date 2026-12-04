@@ -1,20 +1,20 @@
-//! Bi-directional & multi-target Native View Engine (NVE) code generator.
+//! Bi-directional & multi-target Native View Engine (NV) code generator.
 //!
 //! Organized as a compiler pipeline:
 //! - [`abi`]: Askama-rendered host ABI data (Core + Scene ABI, word-table field specs, golden
 //!   XXH64 vectors) for the static `packages/core/host-*` runtimes.
 //! - [`schema`]: Intermediate representations and validation (`export`, `hybrid`).
-//! - [`frontend`]: Input specification parsers (`rn_spec`, and `hybrid_spec` via `nve-hybrid-spec`).
+//! - [`frontend`]: Input specification parsers (`rn_spec`, and `hybrid_spec` via `nativeview-hybrid-spec`).
 //! - [`targets`]: Output-language code emitters (`c_cpp`, `rust`, `swift`, `kotlin_java`, `dart`,
 //!   `typescript`) plus unified multi-target dispatchers.
 //!
 //! - [`direct_specs`]: discovery of the `packages/modules/*/src/spec.rs` Direct-FFI specs and
 //!   their module-leaf layout.
 //!
-//! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `nve-hybrid-spec` (the hybrid
+//! Dependencies: `nativeview-abi` / `nativeview-hash` (ABI descriptors, XXH64), `nativeview-hybrid-spec` (the hybrid
 //! spec IR, `syn` 2 frontend, and Rust emitter), `serde` derives on the IR, `askama` (templates),
-//! and `toml` (module `[package.metadata.nve]` for spec discovery). Reading specs
-//! from JSON files is the CLI's job (`nve-cli`), so this crate never links `serde_json`.
+//! and `toml` (module `[package.metadata.nativeview]` for spec discovery). Reading specs
+//! from JSON files is the CLI's job (`nativeview-cli`), so this crate never links `serde_json`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -24,29 +24,29 @@ pub mod embedded_templates;
 pub mod error;
 pub mod frontend;
 pub mod module_catalog;
-pub use nve_hybrid_spec::naming;
+pub use nativeview_hybrid_spec::naming;
 pub mod schema;
 pub mod targets;
-pub(crate) use nve_hybrid_spec::writer;
+pub(crate) use nativeview_hybrid_spec::writer;
 
-// Compile-time locks keeping `nve-hybrid-spec`'s self-contained ABI constants identical to `nve-abi`.
+// Compile-time locks keeping `nativeview-hybrid-spec`'s self-contained ABI constants identical to `nativeview-abi`.
 const _: () = {
-    assert!(nve_hybrid_spec::NVE_HYBRID_ABI_VERSION == nve_abi::hybrid::NVE_HYBRID_ABI_VERSION);
+    assert!(nativeview_hybrid_spec::NV_HYBRID_ABI_VERSION == nativeview_abi::hybrid::NV_HYBRID_ABI_VERSION);
 
-    let all = nve_abi::NveModStatus::ALL;
-    let reserved = nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES;
+    let all = nativeview_abi::NvModStatus::ALL;
+    let reserved = nativeview_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES;
     let mut reserved_idx = 0;
     let mut i = 0;
     while i < all.len() {
         let status = all[i];
         let code = status.as_i32();
-        if nve_abi::is_batch_protocol_status(status) {
+        if nativeview_abi::is_batch_protocol_status(status) {
             assert!(reserved_idx < reserved.len());
             assert!(reserved[reserved_idx].0 == code);
-            assert!(nve_hybrid_spec::reserved_batch_protocol_status_name(code).is_some());
+            assert!(nativeview_hybrid_spec::reserved_batch_protocol_status_name(code).is_some());
             reserved_idx += 1;
         } else {
-            assert!(nve_hybrid_spec::reserved_batch_protocol_status_name(code).is_none());
+            assert!(nativeview_hybrid_spec::reserved_batch_protocol_status_name(code).is_none());
         }
         i += 1;
     }
@@ -55,7 +55,7 @@ const _: () = {
 
 use std::path::Path;
 
-pub use nve_codec::FlatOpStreamDesc;
+pub use nativeview_codec::FlatOpStreamDesc;
 pub use abi::{
     generate_abi_files, generate_all_abi_files, generate_c_abi_header,
     generate_dart_module_table_file, generate_flat_op_codec_files,
@@ -104,7 +104,7 @@ pub use schema::hybrid::{
     HybridDefaultValue, HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec,
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
     HybridPropSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
-    NVE_HYBRID_ABI_VERSION, NVE_HYBRID_INTERFACE_ID_BASE,
+    NV_HYBRID_ABI_VERSION, NV_HYBRID_INTERFACE_ID_BASE,
 };
 pub use targets::{
     generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,
@@ -115,7 +115,7 @@ pub use targets::{
 };
 
 // ===========================================================================
-// Direction 1: `import_rn` (RN -> NVE)
+// Direction 1: `import_rn` (RN -> NV)
 // ===========================================================================
 
 /// Parse RN spec source text and emit zero-JS Rust + C++20 Fabric adapter files.
@@ -124,7 +124,7 @@ pub fn import_rn_source(source: &str) -> Result<ImportRnOutput, CodegenError> {
     generate_import_rn(&parsed)
 }
 
-/// CLI entrypoint (`nve codegen import-rn`): parse a `.ts`/`.js` spec file on disk
+/// CLI entrypoint (`nv codegen import-rn`): parse a `.ts`/`.js` spec file on disk
 /// (following RN re-export wrappers automatically) and emit Rust + C++20 files.
 pub fn import_rn_file(spec_path: &Path) -> Result<ImportRnOutput, CodegenError> {
     let parsed = parse_rn_spec_file(spec_path)?;
@@ -135,7 +135,7 @@ pub fn import_rn_file(spec_path: &Path) -> Result<ImportRnOutput, CodegenError> 
 // Direction 2: Target-Specific Exporters
 // ===========================================================================
 
-/// Export one `#[nve_hybrid_view]` to a drop-in React Native Fabric NativeComponent package (5 files).
+/// Export one `#[nv_hybrid_view]` to a drop-in React Native Fabric NativeComponent package (5 files).
 pub fn export_rn(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -143,7 +143,7 @@ pub fn export_rn(
     generate_export_rn(file, view)
 }
 
-/// Export one `#[nve_hybrid_view]` to a `margelo/nitro-ui` bare Nitro view package (5 files).
+/// Export one `#[nv_hybrid_view]` to a `margelo/nitro-ui` bare Nitro view package (5 files).
 pub fn export_nitro_ui(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -151,7 +151,7 @@ pub fn export_nitro_ui(
     generate_export_nitro_ui(file, view)
 }
 
-/// Export one `#[nve_hybrid_view]` to a typed Flutter `StatefulWidget` using `dart:ffi` + `nve_flutter`.
+/// Export one `#[nv_hybrid_view]` to a typed Flutter `StatefulWidget` using `dart:ffi` + `nativeview_flutter`.
 pub fn export_flutter(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -159,7 +159,7 @@ pub fn export_flutter(
     generate_export_flutter(file, view)
 }
 
-/// Export one `#[nve_hybrid_view]` to a typed SwiftUI `View` wrapping `NveSwiftUI.NveSurfaceRepresentable`.
+/// Export one `#[nv_hybrid_view]` to a typed SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
 pub fn export_swiftui(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -167,7 +167,7 @@ pub fn export_swiftui(
     generate_export_swiftui(file, view)
 }
 
-/// Export one `#[nve_hybrid_view]` to a typed Jetpack Compose `@Composable` wrapping `dev.nve.compose.NveSurface`.
+/// Export one `#[nv_hybrid_view]` to a typed Jetpack Compose `@Composable` wrapping `io.github.nativeview.compose.NvSurface`.
 pub fn export_compose(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -175,7 +175,7 @@ pub fn export_compose(
     generate_export_compose(file, view)
 }
 
-/// Export one `#[nve_hybrid_view]` to a Light-DOM Custom Element `<nve-...>` + `.d.ts` + typed React `.tsx`.
+/// Export one `#[nv_hybrid_view]` to a Light-DOM Custom Element `<nv-...>` + `.d.ts` + typed React `.tsx`.
 pub fn export_web_component(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -184,10 +184,10 @@ pub fn export_web_component(
 }
 
 // ===========================================================================
-// Unified Multi-Target Export API (`nve codegen export --target ...`)
+// Unified Multi-Target Export API (`nv codegen export --target ...`)
 // ===========================================================================
 
-/// Exports every `#[nve_hybrid_view]` in `file` to one requested [`ExportTarget`].
+/// Exports every `#[nv_hybrid_view]` in `file` to one requested [`ExportTarget`].
 pub fn export_target(
     file: &HybridFileSpec,
     target: ExportTarget,
@@ -195,7 +195,7 @@ pub fn export_target(
     file.validate()?;
     if file.views.is_empty() {
         return Err(CodegenError::validation(
-            "hybrid spec declares no #[nve_hybrid_view] traits to export",
+            "hybrid spec declares no #[nv_hybrid_view] traits to export",
         ));
     }
     let mut files = Vec::new();
@@ -256,7 +256,7 @@ pub fn export_target(
     Ok(MultiTargetExportOutput { target, files })
 }
 
-/// Exports every `#[nve_hybrid_view]` in `file` across multiple [`ExportTarget`]s (or [`ExportTarget::ALL`]).
+/// Exports every `#[nv_hybrid_view]` in `file` across multiple [`ExportTarget`]s (or [`ExportTarget::ALL`]).
 pub fn export_all_targets(
     file: &HybridFileSpec,
     targets: &[ExportTarget],
@@ -272,31 +272,31 @@ pub fn export_all_targets(
 #[cfg(test)]
 mod hybrid_spec_parity_tests {
     #[test]
-    fn reserved_batch_protocol_statuses_match_nve_abi() {
+    fn reserved_batch_protocol_statuses_match_nv_abi() {
         let mut expected = Vec::new();
-        for status in nve_abi::NveModStatus::ALL {
-            if nve_abi::is_batch_protocol_status(status) {
+        for status in nativeview_abi::NvModStatus::ALL {
+            if nativeview_abi::is_batch_protocol_status(status) {
                 expected.push((status.as_i32(), format!("{status:?}")));
             }
         }
-        let actual: Vec<(i32, String)> = nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES
+        let actual: Vec<(i32, String)> = nativeview_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES
             .iter()
             .map(|&(code, name)| (code, name.to_owned()))
             .collect();
         assert_eq!(
             actual, expected,
-            "nve-hybrid-spec RESERVED_BATCH_PROTOCOL_STATUSES drifted from nve_abi::is_batch_protocol_status"
+            "nativeview-hybrid-spec RESERVED_BATCH_PROTOCOL_STATUSES drifted from nativeview_abi::is_batch_protocol_status"
         );
-        for &(code, name) in nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES {
+        for &(code, name) in nativeview_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES {
             assert_eq!(
-                nve_hybrid_spec::reserved_batch_protocol_status_name(code),
+                nativeview_hybrid_spec::reserved_batch_protocol_status_name(code),
                 Some(name)
             );
         }
-        for status in nve_abi::NveModStatus::ALL {
-            if !nve_abi::is_batch_protocol_status(status) {
+        for status in nativeview_abi::NvModStatus::ALL {
+            if !nativeview_abi::is_batch_protocol_status(status) {
                 assert_eq!(
-                    nve_hybrid_spec::reserved_batch_protocol_status_name(status.as_i32()),
+                    nativeview_hybrid_spec::reserved_batch_protocol_status_name(status.as_i32()),
                     None
                 );
             }

@@ -1,28 +1,28 @@
-//! Self-documenting pairing URI parser & formatter for QUIC (`nve-wire-2`), WebTransport (`h3`),
+//! Self-documenting pairing URI parser & formatter for QUIC (`nv-wire-2`), WebTransport (`h3`),
 //! and TLS WebSocket (`wss://`) endpoints with pinned SHA-256 certificate hashes.
 
-use crate::frame::NveWireError;
+use crate::frame::NvWireError;
 
-/// Default QUIC ALPN identifier for native `nve-wire` peers.
-pub const DEFAULT_WIRE_QUIC_ALPN: &str = "nve-wire-2";
+/// Default QUIC ALPN identifier for native `nativeview-wire` peers.
+pub const DEFAULT_WIRE_QUIC_ALPN: &str = "nv-wire-2";
 
-/// Default QUIC / WebTransport UDP port for `nve pair`.
+/// Default QUIC / WebTransport UDP port for `nv pair`.
 pub const DEFAULT_WIRE_QUIC_PORT: u16 = 8091;
 
-/// Default TLS WebSocket (`wss://`) fallback port for `nve pair`.
+/// Default TLS WebSocket (`wss://`) fallback port for `nv pair`.
 pub const DEFAULT_WIRE_WSS_PORT: u16 = 8092;
 
 /// Default WebSocket / WebTransport path.
-pub const DEFAULT_WIRE_WSS_PATH: &str = "/nve-wire";
+pub const DEFAULT_WIRE_WSS_PATH: &str = "/nativeview-wire";
 
-/// Transport selection mode for `nve-wire` clients.
+/// Transport selection mode for `nativeview-wire` clients.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_codec::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
 #[repr_enum(fallback = Auto)]
-pub enum NveWireTransportKind {
+pub enum NvWireTransportKind {
     /// Race QUIC first, fall back to WSS after 250ms (Happy Eyeballs).
     Auto = 0,
-    /// Native raw QUIC (`nve-wire-2` ALPN).
+    /// Native raw QUIC (`nv-wire-2` ALPN).
     Quic = 1,
     /// HTTP/3 WebTransport (`h3` ALPN).
     WebTransport = 2,
@@ -32,8 +32,8 @@ pub enum NveWireTransportKind {
     Ws = 4,
 }
 
-impl NveWireTransportKind {
-    pub fn parse(raw: &str) -> Result<Self, NveWireError> {
+impl NvWireTransportKind {
+    pub fn parse(raw: &str) -> Result<Self, NvWireError> {
         let s = raw.trim();
         if s.is_empty()
             || s.eq_ignore_ascii_case("auto")
@@ -55,7 +55,7 @@ impl NveWireTransportKind {
         {
             Ok(Self::Ws)
         } else {
-            Err(NveWireError::InvalidPayload("unknown transport kind"))
+            Err(NvWireError::InvalidPayload("unknown transport kind"))
         }
     }
 
@@ -70,14 +70,14 @@ impl NveWireTransportKind {
     }
 }
 
-/// Parsed pairing / wire endpoint URI (`nve://pair?...`, `quic://`, `https://`, `wss://`, `ws://`).
+/// Parsed pairing / wire endpoint URI (`nv://pair?...`, `quic://`, `https://`, `wss://`, `ws://`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NveWireUri {
+pub struct NvWireUri {
     pub host: String,
     pub quic_port: Option<u16>,
     pub wss_port: Option<u16>,
     pub path: String,
-    pub transport: NveWireTransportKind,
+    pub transport: NvWireTransportKind,
     pub token: String,
     pub cert_sha256: Option<[u8; 32]>,
     pub width: Option<u32>,
@@ -97,7 +97,7 @@ pub fn format_cert_hash_hex(hash: &[u8; 32]) -> String {
 
 /// Parses a 64-character hex string (with optional `:` separators) into a 32-byte SHA-256 hash
 /// with zero heap allocations.
-pub fn parse_cert_hash_hex(hex: &str) -> Result<[u8; 32], NveWireError> {
+pub fn parse_cert_hash_hex(hex: &str) -> Result<[u8; 32], NvWireError> {
     let mut cleaned = [0u8; 64];
     let mut count = 0usize;
     for b in hex.bytes() {
@@ -105,26 +105,26 @@ pub fn parse_cert_hash_hex(hex: &str) -> Result<[u8; 32], NveWireError> {
             continue;
         }
         if count == 64 {
-            return Err(NveWireError::InvalidPayload("cert_hash must be 64 hex chars"));
+            return Err(NvWireError::InvalidPayload("cert_hash must be 64 hex chars"));
         }
         cleaned[count] = b;
         count += 1;
     }
     if count != 64 {
-        return Err(NveWireError::InvalidPayload("cert_hash must be 64 hex chars"));
+        return Err(NvWireError::InvalidPayload("cert_hash must be 64 hex chars"));
     }
     let mut out = [0u8; 32];
     for i in 0..32 {
-        let hi = nve_codec::hex_nibble(cleaned[i * 2])
-            .ok_or(NveWireError::InvalidPayload("invalid hex character in cert_hash"))?;
-        let lo = nve_codec::hex_nibble(cleaned[i * 2 + 1])
-            .ok_or(NveWireError::InvalidPayload("invalid hex character in cert_hash"))?;
+        let hi = nativeview_codec::hex_nibble(cleaned[i * 2])
+            .ok_or(NvWireError::InvalidPayload("invalid hex character in cert_hash"))?;
+        let lo = nativeview_codec::hex_nibble(cleaned[i * 2 + 1])
+            .ok_or(NvWireError::InvalidPayload("invalid hex character in cert_hash"))?;
         out[i] = (hi << 4) | lo;
     }
     Ok(out)
 }
 
-/// Formats a canonical `nve://pair?...` URI containing QUIC port, WSS port, Bearer token, and cert hash.
+/// Formats a canonical `nv://pair?...` URI containing QUIC port, WSS port, Bearer token, and cert hash.
 pub fn format_wire_uri(
     host: &str,
     quic_port: u16,
@@ -135,7 +135,7 @@ pub fn format_wire_uri(
     height: u32,
 ) -> String {
     let mut uri = format!(
-        "nve://pair?host={host}&quic={quic_port}&wss={wss_port}&token={token}&w={width}&h={height}"
+        "nv://pair?host={host}&quic={quic_port}&wss={wss_port}&token={token}&w={width}&h={height}"
     );
     if let Some(hash) = cert_sha256 {
         uri.push_str("&cert_hash=");
@@ -144,30 +144,30 @@ pub fn format_wire_uri(
     uri
 }
 
-/// Parses `nve://pair?...`, `quic://host:port`, `https://host:port/path`, `wss://...`, `ws://...`,
+/// Parses `nv://pair?...`, `quic://host:port`, `https://host:port/path`, `wss://...`, `ws://...`,
 /// or bare `host:port` endpoints.
-pub fn parse_wire_uri(raw: &str) -> Result<NveWireUri, NveWireError> {
+pub fn parse_wire_uri(raw: &str) -> Result<NvWireUri, NvWireError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(NveWireError::InvalidPayload("empty wire URI"));
+        return Err(NvWireError::InvalidPayload("empty wire URI"));
     }
 
-    if let Some(rest) = trimmed.strip_prefix("nve://") {
-        return parse_nve_pair_scheme(rest);
+    if let Some(rest) = trimmed.strip_prefix("nv://") {
+        return parse_nv_pair_scheme(rest);
     }
 
     let (transport, remainder) = if let Some(r) = trimmed.strip_prefix("quic://") {
-        (NveWireTransportKind::Quic, r)
+        (NvWireTransportKind::Quic, r)
     } else if let Some(r) = trimmed.strip_prefix("wt://") {
-        (NveWireTransportKind::WebTransport, r)
+        (NvWireTransportKind::WebTransport, r)
     } else if let Some(r) = trimmed.strip_prefix("https://") {
-        (NveWireTransportKind::WebTransport, r)
+        (NvWireTransportKind::WebTransport, r)
     } else if let Some(r) = trimmed.strip_prefix("wss://") {
-        (NveWireTransportKind::Wss, r)
+        (NvWireTransportKind::Wss, r)
     } else if let Some(r) = trimmed.strip_prefix("ws://") {
-        (NveWireTransportKind::Ws, r)
+        (NvWireTransportKind::Ws, r)
     } else {
-        (NveWireTransportKind::Auto, trimmed)
+        (NvWireTransportKind::Auto, trimmed)
     };
 
     let (authority_and_path, query) = match remainder.split_once('?') {
@@ -181,12 +181,12 @@ pub fn parse_wire_uri(raw: &str) -> Result<NveWireUri, NveWireError> {
 
     let (host, port) = split_host_port(authority)?;
     let (quic_port, wss_port) = match transport {
-        NveWireTransportKind::Quic | NveWireTransportKind::WebTransport => (port, None),
-        NveWireTransportKind::Wss | NveWireTransportKind::Ws => (None, port),
-        NveWireTransportKind::Auto => (port, port),
+        NvWireTransportKind::Quic | NvWireTransportKind::WebTransport => (port, None),
+        NvWireTransportKind::Wss | NvWireTransportKind::Ws => (None, port),
+        NvWireTransportKind::Auto => (port, port),
     };
 
-    let mut uri = NveWireUri {
+    let mut uri = NvWireUri {
         host,
         quic_port,
         wss_port,
@@ -203,17 +203,17 @@ pub fn parse_wire_uri(raw: &str) -> Result<NveWireUri, NveWireError> {
     Ok(uri)
 }
 
-fn parse_nve_pair_scheme(rest: &str) -> Result<NveWireUri, NveWireError> {
+fn parse_nv_pair_scheme(rest: &str) -> Result<NvWireUri, NvWireError> {
     let query = rest
         .split_once('?')
         .map(|(_, q)| q)
-        .ok_or(NveWireError::InvalidPayload("nve://pair URI missing query parameters"))?;
-    let mut uri = NveWireUri {
+        .ok_or(NvWireError::InvalidPayload("nv://pair URI missing query parameters"))?;
+    let mut uri = NvWireUri {
         host: String::new(),
         quic_port: None,
         wss_port: None,
         path: DEFAULT_WIRE_WSS_PATH.to_owned(),
-        transport: NveWireTransportKind::Auto,
+        transport: NvWireTransportKind::Auto,
         token: String::new(),
         cert_sha256: None,
         width: None,
@@ -221,15 +221,15 @@ fn parse_nve_pair_scheme(rest: &str) -> Result<NveWireUri, NveWireError> {
     };
     apply_query_params(&mut uri, query)?;
     if uri.host.is_empty() {
-        return Err(NveWireError::InvalidPayload("nve://pair URI missing host"));
+        return Err(NvWireError::InvalidPayload("nv://pair URI missing host"));
     }
     if uri.quic_port.is_none() && uri.wss_port.is_none() {
-        return Err(NveWireError::InvalidPayload("nve://pair URI missing quic or wss port"));
+        return Err(NvWireError::InvalidPayload("nv://pair URI missing quic or wss port"));
     }
     Ok(uri)
 }
 
-fn apply_query_params(uri: &mut NveWireUri, query: &str) -> Result<(), NveWireError> {
+fn apply_query_params(uri: &mut NvWireUri, query: &str) -> Result<(), NvWireError> {
     for pair in query.split('&') {
         if pair.is_empty() {
             continue;
@@ -242,19 +242,19 @@ fn apply_query_params(uri: &mut NveWireUri, query: &str) -> Result<(), NveWireEr
             "quic" | "udp" => {
                 uri.quic_port = Some(
                     v.parse::<u16>()
-                        .map_err(|_| NveWireError::InvalidPayload("invalid quic port"))?,
+                        .map_err(|_| NvWireError::InvalidPayload("invalid quic port"))?,
                 );
             }
             "wss" | "ws" | "tcp" => {
                 uri.wss_port = Some(
                     v.parse::<u16>()
-                        .map_err(|_| NveWireError::InvalidPayload("invalid wss port"))?,
+                        .map_err(|_| NvWireError::InvalidPayload("invalid wss port"))?,
                 );
             }
             "path" => uri.path = v.to_owned(),
             "token" => uri.token = v.to_owned(),
             "cert_hash" | "cert" => uri.cert_sha256 = Some(parse_cert_hash_hex(v)?),
-            "transport" => uri.transport = NveWireTransportKind::parse(v)?,
+            "transport" => uri.transport = NvWireTransportKind::parse(v)?,
             "w" => uri.width = v.parse::<u32>().ok(),
             "h" => uri.height = v.parse::<u32>().ok(),
             _ => {}
@@ -263,24 +263,24 @@ fn apply_query_params(uri: &mut NveWireUri, query: &str) -> Result<(), NveWireEr
     Ok(())
 }
 
-fn split_host_port(authority: &str) -> Result<(String, Option<u16>), NveWireError> {
+fn split_host_port(authority: &str) -> Result<(String, Option<u16>), NvWireError> {
     if authority.is_empty() {
-        return Err(NveWireError::InvalidPayload("empty host"));
+        return Err(NvWireError::InvalidPayload("empty host"));
     }
     if let Some(bracketed) = authority.strip_prefix('[') {
         let (host, rest) = bracketed
             .split_once(']')
-            .ok_or(NveWireError::InvalidPayload("unclosed IPv6 host bracket"))?;
+            .ok_or(NvWireError::InvalidPayload("unclosed IPv6 host bracket"))?;
         let port = if let Some(port_str) = rest.strip_prefix(':') {
             Some(
                 port_str
                     .parse::<u16>()
-                    .map_err(|_| NveWireError::InvalidPayload("invalid port"))?,
+                    .map_err(|_| NvWireError::InvalidPayload("invalid port"))?,
             )
         } else if rest.is_empty() {
             None
         } else {
-            return Err(NveWireError::InvalidPayload("unexpected suffix after IPv6 host"));
+            return Err(NvWireError::InvalidPayload("unexpected suffix after IPv6 host"));
         };
         return Ok((host.to_owned(), port));
     }

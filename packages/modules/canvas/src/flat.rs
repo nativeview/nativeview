@@ -2,9 +2,9 @@
 //! encoding, and zero-copy [`DrawListView`] / [`CanvasOpRef`] slab readers + single canonical
 //! [`DrawListView::replay`].
 
-use nve_abi::{ColorRgba, Key64};
-use nve_codec::FloatConstraint;
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_abi::{ColorRgba, Key64};
+use nativeview_codec::FloatConstraint;
+use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::desc::{
     DRAW_LIST_CODEC_DESC, OP_CLEAR, OP_CLIP_RECT, OP_FILL_CIRCLE, OP_FILL_RECT,
@@ -328,7 +328,7 @@ fn word_non_negative(word: u32) -> bool {
     FloatConstraint::NonNegative.check(f32::from_bits(word))
 }
 
-/// Validates and encodes a raw slice of [`CanvasOp`] into canonical flat `nve.res.draw_list` words.
+/// Validates and encodes a raw slice of [`CanvasOp`] into canonical flat `nv.res.draw_list` words.
 /// Rolls `out` back to its initial length and returns `false` if any operation violates wire bounds.
 pub(crate) fn encode_ops_into(ops: &[CanvasOp], out: &mut Vec<u32>) -> bool {
     if ops.len() > MAX_DRAW_OPS {

@@ -1,1 +1,1 @@
-rootProject.name = "nve-nitro-android"
+rootProject.name = "nativeview-nitro-android"

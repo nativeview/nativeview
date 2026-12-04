@@ -1,9 +1,9 @@
 //! The laid-out scene as a [`PointerGeometry`] (X3): pointer norms relative to an owner's visual
 //! box (scroll offsets, sticky clamping, `Transform2D` and top-layer hoisting applied).
 
-use nve_engine::LayoutRect;
-use nve_engine::ext::input::PointerGeometry;
-use nve_store::{NodeId, NodeStore};
+use nativeview_engine::LayoutRect;
+use nativeview_engine::ext::input::PointerGeometry;
+use nativeview_store::{NodeId, NodeStore};
 
 use super::LaidOutScene;
 use crate::StoreLayoutEngine;

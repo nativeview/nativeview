@@ -11,7 +11,7 @@ use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Body, Incoming};
-use nve_http_hyper::{serve_service_with_config, ChannelBody, HttpBody, ServeConfig};
+use nativeview_http_hyper::{serve_service_with_config, ChannelBody, HttpBody, ServeConfig};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, Mutex};
@@ -126,7 +126,7 @@ impl hyper::service::Service<Request<Incoming>> for StreamingTestService {
                             tokio::select! {
                                 _ = tx.closed() => break,
                                 _ = tick.tick() => {
-                                    if tx.send(Bytes::from_static(b"<!-- nve-keepalive -->\n")).await.is_err() {
+                                    if tx.send(Bytes::from_static(b"<!-- nv-keepalive -->\n")).await.is_err() {
                                         break;
                                     }
                                 }

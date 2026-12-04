@@ -10,10 +10,10 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::Layout;
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::tables::Layout;
 
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::renderer_cache::{
@@ -26,8 +26,8 @@ use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaT
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend};
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.second_plugin_4b_pass2", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.second_plugin_4b_pass2", storage = "sparse")]
 #[allow(dead_code)]
 struct SecondPlugin {
     #[effect(paint)]
@@ -79,8 +79,8 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -329,8 +329,8 @@ fn dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf() {
     let mut sw = match crate::VulkanSwapchain::new_offscreen(cfg) {
         Ok(sw) => sw,
         Err(GpuSurfaceError::DeviceUnavailable(reason)) => {
-            if std::env::var_os("NVE_REQUIRE_VULKAN_PARITY").is_some() {
-                panic!("NVE_REQUIRE_VULKAN_PARITY=1 set but Vulkan unavailable: {reason}");
+            if std::env::var_os("NV_REQUIRE_VULKAN_PARITY").is_some() {
+                panic!("NV_REQUIRE_VULKAN_PARITY=1 set but Vulkan unavailable: {reason}");
             }
             eprintln!("SKIP(dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf): {reason}");
             return;

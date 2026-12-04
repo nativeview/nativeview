@@ -15,7 +15,7 @@ use super::settle::{
 use super::ws::WsHubEvent;
 use crate::pair::PairDaemonEvent;
 
-/// Wake trigger sent from the control server into the `nve dev` watch loop.
+/// Wake trigger sent from the control server into the `nv dev` watch loop.
 #[derive(Debug)]
 pub(crate) enum WatchTrigger {
     ForceScan {
@@ -498,7 +498,7 @@ impl DevCoordinator {
                         entry.last_acked_seq = acked_seq;
                         entry.last_ack_status = status;
                     }
-                    let ok = status == nve_wire::FRAME_ACK_STATUS_APPLIED;
+                    let ok = status == nativeview_wire::FRAME_ACK_STATUS_APPLIED;
                     let (seq, generation, target_seq, applied_ms) = cycle_meta.unwrap_or((0, 0, None, 0));
                     let newly_satisfied = target_seq.is_some_and(|t| acked_seq >= t && prev_seq < t);
                     if newly_satisfied {
@@ -573,7 +573,7 @@ impl DevCoordinator {
                 Vec::new(),
                 watched_roots,
                 format!("'{}' is outside watched Rust roots; hot reload will not trigger for this file", bad.display()),
-                Some("Tier-3 host/runtime/ABI changes require rebuilding the host shell, or restart `nve dev` with `--watch <dir>`.".to_owned()),
+                Some("Tier-3 host/runtime/ABI changes require rebuilding the host shell, or restart `nv dev` with `--watch <dir>`.".to_owned()),
             );
         }
 

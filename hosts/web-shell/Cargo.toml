@@ -1,5 +1,5 @@
 [package]
-name = "nve-web-shell"
+name = "nativeview-web-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,137 +10,137 @@ license.workspace = true
 crate-type = ["rlib"]
 
 [features]
-# Default = the `nve dev` / test shell: both demo apps and all dev infrastructure.
+# Default = the `nv dev` / test shell: both demo apps and all dev infrastructure.
 # Production bundles (hosts/web-shell/build.sh): `--no-default-features --features app-studio`
 # (or `app-kitchen-sink`): exactly one app, no hot reload, pairing, popups or scene mirror.
 default = ["app-studio", "app-kitchen-sink", "dev", "multi-window"]
 web-host-services = [
-    "dep:nve-app-scene",
-    "dep:nve-app-scene-web",
-    "dep:nve-camera",
-    "dep:nve-camera-web",
-    "dep:nve-clipboard",
-    "dep:nve-clipboard-web",
-    "dep:nve-desktop-menu",
-    "dep:nve-desktop-menu-web",
-    "dep:nve-haptics",
-    "dep:nve-haptics-web",
-    "dep:nve-linking",
-    "dep:nve-linking-web",
-    "dep:nve-video",
-    "dep:nve-video-web",
-    "dep:nve-webview",
-    "dep:nve-webview-web",
+    "dep:nativeview-app-scene",
+    "dep:nativeview-app-scene-web",
+    "dep:nativeview-camera",
+    "dep:nativeview-camera-web",
+    "dep:nativeview-clipboard",
+    "dep:nativeview-clipboard-web",
+    "dep:nativeview-desktop-menu",
+    "dep:nativeview-desktop-menu-web",
+    "dep:nativeview-haptics",
+    "dep:nativeview-haptics-web",
+    "dep:nativeview-linking",
+    "dep:nativeview-linking-web",
+    "dep:nativeview-video",
+    "dep:nativeview-video-web",
+    "dep:nativeview-webview",
+    "dep:nativeview-webview-web",
 ]
-app-studio = ["dep:nve-studio-workspace", "nve-studio-workspace/web", "web-host-services"]
+app-studio = ["dep:nativeview-studio-workspace", "nativeview-studio-workspace/web", "web-host-services"]
 app-kitchen-sink = [
-    "dep:nve-example-kitchen-sink",
-    "nve-example-kitchen-sink/web",
-    "nve-example-kitchen-sink/tv-web",
+    "dep:nativeview-example-kitchen-sink",
+    "nativeview-example-kitchen-sink/web",
+    "nativeview-example-kitchen-sink/tv-web",
     "web-host-services",
 ]
 app-issues = [
     "dep:dioxus-core",
-    "dep:nve-example-issues-api",
-    "dep:nve-example-issues-client",
-    "nve-example-issues-client/web",
-    "nve-example-issues-client/browser",
+    "dep:nativeview-example-issues-api",
+    "dep:nativeview-example-issues-client",
+    "nativeview-example-issues-client/web",
+    "nativeview-example-issues-client/browser",
 ]
 # Opt-in browser E2E probes for `FetchTransport`, cross-origin CORS, native overlays (a real
-# `nve-ui` `Dialog`), hydration parity, and a live `nve-tv-web` D-Pad controller (excluded from
+# `nativeview-ui` `Dialog`), hydration parity, and a live `nativeview-tv-web` D-Pad controller (excluded from
 # production `app-issues`).
 issues-probes = [
     "app-issues",
     "dep:bytes",
     "dep:dioxus-core-macro",
-    "dep:nve-http-web",
-    "dep:nve-rpc",
-    "dep:nve-test-support",
-    "dep:nve-timer",
-    "dep:nve-tv-web",
-    "dep:nve-ui",
+    "dep:nativeview-http-web",
+    "dep:nativeview-rpc",
+    "dep:nativeview-test-support",
+    "dep:nativeview-timer",
+    "dep:nativeview-tv-web",
+    "dep:nativeview-ui",
 ]
 # E2E-only dev probes (`wasm_probe.rs`), enabled by `dev`.
-dev-probes = ["web-host-services", "dep:nve-canvas", "dep:nve-canvas-web"]
-# `nve dev` Tier-1/2 hot-reload WebSocket (binary NVE_HOT_PATCH), the `NveWebHost` NveWireFrame
+dev-probes = ["web-host-services", "dep:nativeview-canvas", "dep:nativeview-canvas-web"]
+# `nv dev` Tier-1/2 hot-reload WebSocket (binary NV_HOT_PATCH), the `NvWebHost` NvWireFrame
 # pairing client, and the dev E2E probes.
 dev = [
     "dev-probes",
-    "nve-backend-web-runtime/dev",
-    "dep:nve-accessibility-web",
-    "dep:nve-blur-web",
-    "dep:nve-canvas",
-    "dep:nve-canvas-web",
-    "dep:nve-date-text-web",
-    "dep:nve-image-web",
-    "dep:nve-svg-web",
-    "dep:nve-text-input-web",
+    "nativeview-backend-web-runtime/dev",
+    "dep:nativeview-accessibility-web",
+    "dep:nativeview-blur-web",
+    "dep:nativeview-canvas",
+    "dep:nativeview-canvas-web",
+    "dep:nativeview-date-text-web",
+    "dep:nativeview-image-web",
+    "dep:nativeview-svg-web",
+    "dep:nativeview-text-input-web",
     "web-host-services",
 ]
-# Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
-multi-window = ["nve-backend-web-runtime/multi-window"]
+# Popup windows + `BroadcastChannel` window sync (`nativeview-interop` WindowManager).
+multi-window = ["nativeview-backend-web-runtime/multi-window"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-shortcuts-web = { workspace = true }
-nve-system-env = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-text-input = { workspace = true }
-nve-accessibility-web = { workspace = true, optional = true }
-nve-blur-web = { workspace = true, optional = true }
-nve-canvas = { workspace = true, optional = true }
-nve-canvas-web = { workspace = true, optional = true }
-nve-date-text-web = { workspace = true, optional = true }
-nve-image-web = { workspace = true, optional = true }
-nve-svg-web = { workspace = true, optional = true }
-nve-text-input-web = { workspace = true, optional = true }
-nve-motion-web = { workspace = true }
-nve-web-html = { workspace = true }
-nve-web-html-web = { workspace = true }
-nve-engine = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-backend-web-runtime = { workspace = true, features = ["wasm-bindgen-exports"] }
-nve-inspector-web = { workspace = true }
-nve-app-scene = { workspace = true, optional = true }
-nve-app-scene-web = { workspace = true, optional = true }
-nve-camera = { workspace = true, optional = true }
-nve-camera-web = { workspace = true, optional = true }
-nve-clipboard = { workspace = true, optional = true }
-nve-clipboard-web = { workspace = true, optional = true }
-nve-desktop-menu = { workspace = true, optional = true }
-nve-desktop-menu-web = { workspace = true, optional = true }
-nve-haptics = { workspace = true, optional = true }
-nve-haptics-web = { workspace = true, optional = true }
-nve-host-services = { workspace = true }
-nve-interop = { workspace = true }
-nve-island = { workspace = true }
-nve-island-web = { workspace = true }
-nve-linking = { workspace = true, optional = true }
-nve-linking-web = { workspace = true, optional = true }
-nve-system-env-web = { workspace = true }
-nve-video = { workspace = true, optional = true }
-nve-video-web = { workspace = true, optional = true }
-nve-webview = { workspace = true, optional = true }
-nve-webview-web = { workspace = true, optional = true }
-nve-example-kitchen-sink = { workspace = true, optional = true }
-nve-studio-workspace = { workspace = true, optional = true }
+nativeview-abi = { workspace = true }
+nativeview-shortcuts-web = { workspace = true }
+nativeview-system-env = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-accessibility-web = { workspace = true, optional = true }
+nativeview-blur-web = { workspace = true, optional = true }
+nativeview-canvas = { workspace = true, optional = true }
+nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-date-text-web = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
+nativeview-svg-web = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-motion-web = { workspace = true }
+nativeview-web-html = { workspace = true }
+nativeview-web-html-web = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-backend-web-runtime = { workspace = true, features = ["wasm-bindgen-exports"] }
+nativeview-inspector-web = { workspace = true }
+nativeview-app-scene = { workspace = true, optional = true }
+nativeview-app-scene-web = { workspace = true, optional = true }
+nativeview-camera = { workspace = true, optional = true }
+nativeview-camera-web = { workspace = true, optional = true }
+nativeview-clipboard = { workspace = true, optional = true }
+nativeview-clipboard-web = { workspace = true, optional = true }
+nativeview-desktop-menu = { workspace = true, optional = true }
+nativeview-desktop-menu-web = { workspace = true, optional = true }
+nativeview-haptics = { workspace = true, optional = true }
+nativeview-haptics-web = { workspace = true, optional = true }
+nativeview-host-services = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-island = { workspace = true }
+nativeview-island-web = { workspace = true }
+nativeview-linking = { workspace = true, optional = true }
+nativeview-linking-web = { workspace = true, optional = true }
+nativeview-system-env-web = { workspace = true }
+nativeview-video = { workspace = true, optional = true }
+nativeview-video-web = { workspace = true, optional = true }
+nativeview-webview = { workspace = true, optional = true }
+nativeview-webview-web = { workspace = true, optional = true }
+nativeview-example-kitchen-sink = { workspace = true, optional = true }
+nativeview-studio-workspace = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 dioxus-core = { workspace = true, optional = true }
 dioxus-core-macro = { workspace = true, optional = true }
-nve-ui = { workspace = true, optional = true }
-nve-tv-web = { workspace = true, optional = true }
-nve-test-support = { workspace = true, optional = true }
-nve-rpc = { workspace = true, optional = true }
-nve-http-web = { workspace = true, optional = true }
-nve-timer = { workspace = true, optional = true }
-nve-example-issues-api = { workspace = true, optional = true }
-nve-example-issues-client = { workspace = true, optional = true }
+nativeview-ui = { workspace = true, optional = true }
+nativeview-tv-web = { workspace = true, optional = true }
+nativeview-test-support = { workspace = true, optional = true }
+nativeview-rpc = { workspace = true, optional = true }
+nativeview-http-web = { workspace = true, optional = true }
+nativeview-timer = { workspace = true, optional = true }
+nativeview-example-issues-api = { workspace = true, optional = true }
+nativeview-example-issues-client = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-nve-image = { workspace = true }
-nve-wire = { workspace = true, features = ["client", "server"] }
+nativeview-image = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -5,8 +5,8 @@
 
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
 
-use nve_abi::table::{FieldKind, OptEncoding, ValueSetDesc};
-use nve_abi::SurfaceId;
+use nativeview_abi::table::{FieldKind, OptEncoding, ValueSetDesc};
+use nativeview_abi::SurfaceId;
 
 use super::WordValue;
 use crate::NodeId;
@@ -20,7 +20,7 @@ use crate::NodeId;
 ///
 /// Valid `#[derive(WordEnum)]` (positive control):
 /// ```
-/// use nve_store::{OptWord, WordEnum, WordValue};
+/// use nativeview_store::{OptWord, WordEnum, WordValue};
 /// #[repr(u8)]
 /// #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, WordEnum)]
 /// enum Good { #[default] Off = 0, On = 1 }
@@ -31,7 +31,7 @@ use crate::NodeId;
 ///
 /// Rejecting a hand-rolled `Unset` variant:
 /// ```compile_fail
-/// use nve_store::WordEnum;
+/// use nativeview_store::WordEnum;
 /// #[repr(u8)]
 /// #[derive(Clone, Copy, WordEnum)]
 /// enum Bad { Unset = 0, On = 1 }
@@ -39,7 +39,7 @@ use crate::NodeId;
 ///
 /// Rejecting non-contiguous discriminants:
 /// ```compile_fail
-/// use nve_store::WordEnum;
+/// use nativeview_store::WordEnum;
 /// #[repr(u8)]
 /// #[derive(Clone, Copy, WordEnum)]
 /// enum BadGap { A = 0, B = 2 }
@@ -47,7 +47,7 @@ use crate::NodeId;
 ///
 /// Rejecting data-carrying variants:
 /// ```compile_fail
-/// use nve_store::WordEnum;
+/// use nativeview_store::WordEnum;
 /// #[repr(u8)]
 /// #[derive(Clone, Copy, WordEnum)]
 /// enum BadData { A = 0, B(u8) }
@@ -55,8 +55,8 @@ use crate::NodeId;
 ///
 /// Valid resource field via `Res<R>` (positive control):
 /// ```
-/// use nve_store::{FlatResource, NveTable, Res, ValidatedWords};
-/// use nve_abi::Key64;
+/// use nativeview_store::{FlatResource, NvTable, Res, ValidatedWords};
+/// use nativeview_abi::Key64;
 /// struct Blob(Vec<u32>);
 /// impl FlatResource for Blob {
 ///     const KIND: Key64 = Key64::of("doctest.blob");
@@ -65,22 +65,22 @@ use crate::NodeId;
 ///     fn validate(_words: &[u32]) -> bool { true }
 ///     fn view(words: ValidatedWords<'_, Self>) -> &[u32] { words.as_slice() }
 /// }
-/// #[derive(NveTable)]
-/// #[nve_table(name = "doctest.res_ok", storage = "sparse")]
+/// #[derive(NvTable)]
+/// #[nv_table(name = "doctest.res_ok", storage = "sparse")]
 /// struct ResOk { #[effect(paint)] blob: Res<Blob> }
 /// let _ = ResOk::KEY;
 /// ```
 ///
 /// Valid integer narrowing `#[bits(N)]` (positive control):
 /// ```
-/// use nve_store::NveTable;
-/// #[derive(NveTable)]
-/// #[nve_table(name = "doctest.bits_ok", storage = "sparse")]
+/// use nativeview_store::NvTable;
+/// #[derive(NvTable)]
+/// #[nv_table(name = "doctest.bits_ok", storage = "sparse")]
 /// struct BitsOk {
 ///     #[effect(paint)] #[bits(4)] #[default(-3i8)] small_i: i8,
 ///     #[effect(paint)] #[bits(6)] #[default(63u8)] small_u: u8,
 /// }
-/// assert_eq!(<BitsOk as NveTable>::DESC.words(), 1);
+/// assert_eq!(<BitsOk as NvTable>::DESC.words(), 1);
 /// ```
 ///
 /// Exact compile-failure diagnostics (error codes and messages) for raw `ResourceId`, narrowed

@@ -160,32 +160,32 @@ pub fn push_async_boot_script(src: Option<&str>, out: &mut String) {
 }
 
 /// Appends an inert Option B query payload with its parser-completion ack:
-/// `<script type="application/x-nve-query" data-nve-seq="{seq}"[ data-nve-slot-for="{slot}"]>{b64}</script><template data-nve-q-ack="{seq}"></template>\n`.
+/// `<script type="application/x-nv-query" data-nv-seq="{seq}"[ data-nv-slot-for="{slot}"]>{b64}</script><template data-nv-q-ack="{seq}"></template>\n`.
 ///
 /// `slot_for` binds a slot chunk's payload to its `<div slot>` markup: clients ingest it only
-/// once that slot's `data-nve-slot-ack` arrived (or the promotion adopted the slot), so data and
+/// once that slot's `data-nv-slot-ack` arrived (or the promotion adopted the slot), so data and
 /// markup always become visible to hydration together.
 #[cfg(feature = "ssr")]
-pub fn push_query_payload_tag(seq: u64, slot_for: Option<&str>, base64_nveq: &str, out: &mut String) {
+pub fn push_query_payload_tag(seq: u64, slot_for: Option<&str>, base64_nv0q: &str, out: &mut String) {
     let _ = write!(
         out,
-        "<script type=\"application/x-nve-query\" data-nve-seq=\"{seq}\""
+        "<script type=\"application/x-nv-query\" data-nv-seq=\"{seq}\""
     );
     if let Some(slot) = slot_for {
-        out.push_str(" data-nve-slot-for=\"");
+        out.push_str(" data-nv-slot-for=\"");
         push_attr_escaped(slot, out);
         out.push('"');
     }
     out.push('>');
-    push_script_data_escaped(base64_nveq, out);
-    let _ = writeln!(out, "</script><template data-nve-q-ack=\"{seq}\"></template>");
+    push_script_data_escaped(base64_nv0q, out);
+    let _ = writeln!(out, "</script><template data-nv-q-ack=\"{seq}\"></template>");
 }
 
 /// Parents whose direct children the HTML5 parser foster-parents out (a streamed DSD `<slot>`
 /// placed directly inside them would be relocated, breaking out-of-order slot delivery).
 pub const FOSTER_PARENT_TRAP_TAGS: &[&str] = &["table", "tbody", "thead", "tfoot", "tr", "colgroup"];
 
-/// HTML void elements NVE can emit (no content, no end tag).
+/// HTML void elements NV can emit (no content, no end tag).
 #[inline]
 pub fn is_void_html_tag(tag: &str) -> bool {
     matches!(tag, "img" | "input" | "br" | "hr" | "meta" | "link" | "col")

@@ -1,6 +1,6 @@
 //! Generation-checked chunk allocation helpers for [`super::emit`] and [`super::sync`].
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use crate::retained::chunks::{ChunkArenas, NodeChunkMeta};
 use crate::retained::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};

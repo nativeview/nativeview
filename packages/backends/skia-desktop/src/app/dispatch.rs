@@ -2,7 +2,7 @@
 //! [`DesktopSession::dispatch_app_events`], which also routes the app's close request
 //! ([INV:close-request-single-path]) to `LaidOutScene::close_request_target`.
 
-use nve_abi::{DispatchResult, EventBatchBuf, TimestampUs, ValidatedEvents, ROOT_NODE_ID};
+use nativeview_abi::{DispatchResult, EventBatchBuf, TimestampUs, ValidatedEvents, ROOT_NODE_ID};
 
 use crate::session::{now_us, DesktopSession};
 use crate::DesktopApp;

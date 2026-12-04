@@ -1,24 +1,24 @@
 [package]
-name = "nve-layout-yoga"
+name = "nativeview-layout-yoga"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Real React Native Yoga C++20 LayoutEngine implementation for native-view-engine"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-layout = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
 
 [build-dependencies]
 cc = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-runtime = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-runtime = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -1,4 +1,4 @@
-//! Compile-time SVG icon baking for `nve.svg`: [`svg_picture!`] parses an SVG file with
+//! Compile-time SVG icon baking for `nv.svg`: [`svg_picture!`] parses an SVG file with
 //! `SvgPicture::from_markup` while the app compiles and embeds only the canonical flat picture
 //! words, so app binaries and web bundles never link an XML parser.
 
@@ -7,15 +7,15 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use nve_store::FlatResource;
-use nve_svg::SvgPicture;
+use nativeview_store::FlatResource;
+use nativeview_svg::SvgPicture;
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
-/// `svg_picture!("assets/icons/house.svg")`: the [`nve_svg::SvgPicture`] of an SVG file (path
+/// `svg_picture!("assets/icons/house.svg")`: the [`nativeview_svg::SvgPicture`] of an SVG file (path
 /// relative to the calling crate's `Cargo.toml`), parsed at compile time. Markup outside the
 /// static icon subset is a compile error naming the file and the reason; editing the file
-/// rebuilds the caller. The calling crate depends on `nve-svg` (the expansion names
-/// `::nve_svg`). Each evaluation decodes the embedded words, so keep the result in a
+/// rebuilds the caller. The calling crate depends on `nativeview-svg` (the expansion names
+/// `::nativeview_svg`). Each evaluation decodes the embedded words, so keep the result in a
 /// `LazyLock` (clones share their shapes).
 #[proc_macro]
 pub fn svg_picture(input: TokenStream) -> TokenStream {
@@ -77,7 +77,7 @@ fn bake(path: &Path) -> Result<String, String> {
     let picture = SvgPicture::from_markup(&markup).map_err(|e| format!("{shown}: {e}"))?;
     let mut words = Vec::new();
     if !picture.write_words(&mut words) {
-        return Err(format!("{shown}: the picture exceeds the nve.svg wire caps"));
+        return Err(format!("{shown}: the picture exceeds the nv.svg wire caps"));
     }
     let path_lit = format!("{:?}", path.to_str().ok_or_else(|| format!("{shown}: path is not UTF-8"))?);
     let mut code = String::with_capacity(160 + words.len() * 12);
@@ -90,7 +90,7 @@ fn bake(path: &Path) -> Result<String, String> {
     for w in &words {
         let _ = write!(code, "{w:#x},");
     }
-    code.push_str("]; match ::nve_svg::SvgPicture::from_words(&WORDS) { ::core::option::Option::Some(p) => p, ::core::option::Option::None => ::core::unreachable!() } }");
+    code.push_str("]; match ::nativeview_svg::SvgPicture::from_words(&WORDS) { ::core::option::Option::Some(p) => p, ::core::option::Option::None => ::core::unreachable!() } }");
     Ok(code)
 }
 
@@ -99,7 +99,7 @@ mod tests {
     use super::*;
 
     fn write(name: &str, body: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nve-svg-macros-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nv-svg-macros-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join(name);
         std::fs::write(&path, body).expect("write svg");

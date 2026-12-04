@@ -1,6 +1,6 @@
-//! Browser `MediaStreamTrack.applyConstraints` & smooth zoom-ramp controls for `nve-camera-web`.
+//! Browser `MediaStreamTrack.applyConstraints` & smooth zoom-ramp controls for `nativeview-camera-web`.
 //!
-//! Operates directly on the session entry object returned by `wasm_js::nve_web_cam_session_entry`
+//! Operates directly on the session entry object returned by `wasm_js::nv_web_cam_session_entry`
 //! so `wasm_js.rs` stays focused on stream/preview/recording lifecycle and well below 650 lines.
 
 use wasm_bindgen::prelude::*;
@@ -76,7 +76,7 @@ function startZoomRamp(e, vt, caps, target, rate) {
   return 0;
 }
 
-export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
+export function nv_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
   const vt = e && e.videoTrack ? e.videoTrack : null;
   if (!vt) return -5;
   if (kind === 6) { cancelRamp(e); return 0; }
@@ -152,7 +152,7 @@ export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
 }
 ")]
 extern "C" {
-    pub(crate) fn nve_web_cam_apply_control_entry(
+    pub(crate) fn nv_web_cam_apply_control_entry(
         entry: &JsValue,
         kind: u32,
         v1: f64,

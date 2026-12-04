@@ -1,4 +1,4 @@
-//! Shared Kotlin binary `NveBinValue` (`BinWriter` / `BinReader`) type & codec emitters
+//! Shared Kotlin binary `NvBinValue` (`BinWriter` / `BinReader`) type & codec emitters
 //! shared across `compose.rs` (`export_compose`) and Kotlin targets.
 
 use crate::naming::{escape_kotlin_string, format_float_literal, kotlin_ident, to_camel_case};

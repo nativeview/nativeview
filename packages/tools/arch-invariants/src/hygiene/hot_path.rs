@@ -259,7 +259,7 @@ pub fn check_zero_fnv1a_repo_wide(idx: &RepoIndex) -> Vec<Violation> {
                     rel,
                     line_idx + 1,
                     line,
-                    "FNV-1a is banned; standardize on `const fn xxh64` (`nve-hash` / `nve-abi`)",
+                    "FNV-1a is banned; standardize on `const fn xxh64` (`nativeview-hash` / `nativeview-abi`)",
                 ));
             }
         }

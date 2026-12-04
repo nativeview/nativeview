@@ -1,4 +1,4 @@
-// Live Rust provider of `overlay_hybrid.nve.rs` (`hybrid_kotlin_runtime_tests`), built as a staticlib.
+// Live Rust provider of `overlay_hybrid.nv.rs` (`hybrid_kotlin_runtime_tests`), built as a staticlib.
 
 use std::ffi::c_void;
 use overlay_view_hybrid::*;
@@ -12,7 +12,7 @@ impl OverlayViewHybrid for LiveOverlay {
     fn apply_props(&mut self, props: OverlayViewProps) { self.props = props; }
     fn current_overlay(&mut self) -> Option<Overlay> { self.props.overlay.clone() }
     fn current_overlays(&mut self) -> Vec<Overlay> { self.props.overlays.clone() }
-    fn current_extra(&mut self) -> NveHybridValue { self.props.extra.clone() }
+    fn current_extra(&mut self) -> NvHybridValue { self.props.extra.clone() }
     fn summary(&mut self) -> String {
         let p = &self.props;
         format!(
@@ -38,12 +38,12 @@ impl OverlayViewHybrid for LiveOverlay {
     }
 }
 
-static VTABLE: NveHybridOverlayViewVTable = build_overlay_view_vtable::<LiveOverlay>();
+static VTABLE: NvHybridOverlayViewVTable = build_overlay_view_vtable::<LiveOverlay>();
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
-    if interface_id == NVE_HYBRID_OVERLAY_VIEW_INTERFACE_ID {
-        (&VTABLE as *const NveHybridOverlayViewVTable).cast()
+pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {
+    if interface_id == NV_HYBRID_OVERLAY_VIEW_INTERFACE_ID {
+        (&VTABLE as *const NvHybridOverlayViewVTable).cast()
     } else {
         std::ptr::null()
     }

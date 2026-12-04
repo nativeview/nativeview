@@ -1,21 +1,21 @@
-//! Criterion latency benchmarks for `nve-rpc-wire`:
+//! Criterion latency benchmarks for `nativeview-rpc-wire`:
 //! - Binary `wire_codec` encode/decode hot paths (`RpcOp::{Call, Reply}`, `PushOp::Invalidate`)
 //! - `TagInvalidationHub::collect_targets_into` fan-out across 64 subscribed peers
-//! - Live loopback QUIC (`nve-wire-2` dedicated stream 1) and WSS CBOR RPC round-trips
+//! - Live loopback QUIC (`nv-wire-2` dedicated stream 1) and WSS CBOR RPC round-trips
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_rpc::{call, procedures, ProcId, ReplyKind, Tag64};
-use nve_rpc_wire::{
+use nativeview_rpc::{call, procedures, ProcId, ReplyKind, Tag64};
+use nativeview_rpc_wire::{
     encode_push_invalidate_into, encode_rpc_call_into, encode_rpc_reply_into,
     frame_rpc_payload_into, PushInvalidateView, RpcMessageView, RpcReplyView, TagInvalidationHub,
     TagInvalidationHubConfig, WireRpcServer, WireRpcServerConfig, WireTransport,
     WireTransportConfig,
 };
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
-use nve_wire::{
-    generate_bearer_token, NveWireClient, NveWireClientConfig, NveWireServer, NveWireServerConfig,
+use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_wire::{
+    generate_bearer_token, NvWireClient, NvWireClientConfig, NvWireServer, NvWireServerConfig,
 };
 
 procedures! {
@@ -34,7 +34,7 @@ fn bench_wire_codec_and_hub(c: &mut Criterion) {
     let mut payload = Vec::with_capacity(512);
     let mut framed = Vec::with_capacity(512);
 
-    c.bench_function("nve_rpc_wire_codec_call_encode_frame_decode_256b", |b| {
+    c.bench_function("nv_rpc_wire_codec_call_encode_frame_decode_256b", |b| {
         b.iter(|| {
             encode_rpc_call_into(
                 black_box(42),
@@ -51,7 +51,7 @@ fn bench_wire_codec_and_hub(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("nve_rpc_wire_codec_reply_8tags_encode_decode_256b", |b| {
+    c.bench_function("nv_rpc_wire_codec_reply_8tags_encode_decode_256b", |b| {
         b.iter(|| {
             encode_rpc_reply_into(
                 black_box(42),
@@ -73,7 +73,7 @@ fn bench_wire_codec_and_hub(c: &mut Criterion) {
     });
 
     encode_push_invalidate_into(7, 100, false, &tags, &mut payload).expect("encode inv");
-    c.bench_function("nve_rpc_wire_codec_push_invalidate_8tags_decode", |b| {
+    c.bench_function("nv_rpc_wire_codec_push_invalidate_8tags_decode", |b| {
         b.iter(|| {
             let view = PushInvalidateView::decode(black_box(&payload)).expect("decode inv");
             let mut sum = 0u64;
@@ -91,7 +91,7 @@ fn bench_wire_codec_and_hub(c: &mut Criterion) {
         hub.subscribe(sid, [shared, Tag64::keyed("peer", u64::from(sid))]);
     }
     let mut out = Vec::with_capacity(128);
-    c.bench_function("nve_rpc_wire_hub_collect_targets_64_peers", |b| {
+    c.bench_function("nv_rpc_wire_hub_collect_targets_64_peers", |b| {
         b.iter(|| {
             hub.collect_targets_into(black_box(&[shared]), false, Some(1), &mut out);
             black_box(out.len())
@@ -113,7 +113,7 @@ fn bench_wire_codec_and_hub(c: &mut Criterion) {
         stress_hub.subscribe(sid, sub_tags);
     }
     let mut stress_out = Vec::with_capacity(1024);
-    c.bench_function("nve_rpc_wire_hub_collect_targets_8tags_256_peers", |b| {
+    c.bench_function("nv_rpc_wire_hub_collect_targets_8tags_256_peers", |b| {
         b.iter(|| {
             stress_hub.collect_targets_into(black_box(&shared_8), false, Some(1), &mut stress_out);
             black_box(stress_out.len())
@@ -141,7 +141,7 @@ fn bench_live_loopback_transports(c: &mut Criterion) {
             ServerConfig::default(),
         );
         let token = generate_bearer_token();
-        let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+        let wire_server = NvWireServer::bind_async(NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("addr"),
             "127.0.0.1:0".parse().expect("addr"),
             token.clone(),
@@ -155,17 +155,17 @@ fn bench_live_loopback_transports(c: &mut Criterion) {
         )
         .expect("attach wire rpc server");
 
-        let client_cfg = NveWireClientConfig::new(token, "bench-client")
+        let client_cfg = NvWireClientConfig::new(token, "bench-client")
             .with_cert_sha256(wire_server.cert_sha256());
-        let quic_client = NveWireClient::connect_quic(wire_server.quic_addr(), &client_cfg)
+        let quic_client = NvWireClient::connect_quic(wire_server.quic_addr(), &client_cfg)
             .await
             .expect("connect quic");
         let quic_transport =
             WireTransport::from_owned_wire_client(quic_client, WireTransportConfig::default())
                 .expect("quic transport");
 
-        let wss_url = format!("wss://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
-        let wss_client = NveWireClient::connect_ws(&wss_url, &client_cfg)
+        let wss_url = format!("wss://127.0.0.1:{}/nativeview-wire", wire_server.wss_addr().port());
+        let wss_client = NvWireClient::connect_ws(&wss_url, &client_cfg)
             .await
             .expect("connect wss");
         let wss_transport =
@@ -175,7 +175,7 @@ fn bench_live_loopback_transports(c: &mut Criterion) {
         (wire_server, wire_rpc, quic_transport, wss_transport)
     });
 
-    c.bench_function("nve_rpc_wire_live_quic_stream1_cbor_rpc", |b| {
+    c.bench_function("nv_rpc_wire_live_quic_stream1_cbor_rpc", |b| {
         b.iter(|| {
             let reply = rt
                 .block_on(call::<WirePing>(&quic_transport, black_box(&41u64)))
@@ -184,7 +184,7 @@ fn bench_live_loopback_transports(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("nve_rpc_wire_live_wss_cbor_rpc", |b| {
+    c.bench_function("nv_rpc_wire_live_wss_cbor_rpc", |b| {
         b.iter(|| {
             let reply = rt
                 .block_on(call::<WirePing>(&wss_transport, black_box(&41u64)))

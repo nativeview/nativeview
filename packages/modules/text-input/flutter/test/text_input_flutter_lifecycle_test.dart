@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
 
 final _textInputShape = TableShape(
   TextInputTable.key,
@@ -12,7 +12,7 @@ final _textInputShape = TableShape(
   TextInputTable.defaults,
 );
 
-final class _FakeController extends ChangeNotifier implements NveCanvasController {
+final class _FakeController extends ChangeNotifier implements NvCanvasController {
   _FakeController(this._scene, {this.synchronous = true});
 
   SceneReader _scene;
@@ -42,9 +42,9 @@ final class _FakeController extends ChangeNotifier implements NveCanvasControlle
   @override
   String? get defaultFontFamily => null;
   @override
-  NveSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
+  NvSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
   @override
-  T withTree<T>(T Function(NveSceneTree tree) read) => read(NveSceneTree(_scene));
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
   @override
   void dispatch(List<RuntimeEvent> events) {
     dispatched.addAll(events);
@@ -138,23 +138,23 @@ SceneReader _scrollClippedScene({required int frameId, required double scrollY, 
   final root = b.node(const Rect.fromLTWH(0, 0, 300, 120));
   final scroller = b.node(const Rect.fromLTWH(0, 0, 300, 100), parent: root);
   b
-    ..bits(scrollShape, scroller, ScrollTable.axes, NveScrollAxes.vertical)
-    ..bits(visualShape, scroller, VisualTable.overflowY, NveOverflow.hidden)
+    ..bits(scrollShape, scroller, ScrollTable.axes, NvScrollAxes.vertical)
+    ..bits(visualShape, scroller, VisualTable.overflowY, NvOverflow.hidden)
     ..f32(visualShape, scroller, VisualTable.opacity, 1.0)
     ..scrollOffset(scroller, 0, scrollY);
   _addInput(b, scroller, const Rect.fromLTWH(10, 10, 200, 40), value: value);
   return b.build(frameId: Key64(frameId, 0));
 }
 
-Widget _wrapCanvas(_FakeController c, {List<NveTableOverlay<NveOverlayNodeSnapshot>>? overlays}) => Directionality(
+Widget _wrapCanvas(_FakeController c, {List<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays}) => Directionality(
       textDirection: TextDirection.ltr,
       child: SizedBox(
         width: 300,
         height: 160,
-        child: NveCanvasView(
+        child: NvCanvasView(
           controller: c,
-          tablePainters: <NveTablePainter>[NveTextInputTablePainter()],
-          overlays: overlays ?? const <NveTableOverlay<NveOverlayNodeSnapshot>>[NveTextInputFlutterOverlay()],
+          tablePainters: <NvTablePainter>[NvTextInputTablePainter()],
+          overlays: overlays ?? const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvTextInputFlutterOverlay()],
         ),
       ),
     );
@@ -185,9 +185,9 @@ void main() {
                   SizedBox(
                     width: 300,
                     height: 160,
-                    child: NveCanvasView(
+                    child: NvCanvasView(
                       controller: c,
-                      overlays: const <NveTableOverlay<NveOverlayNodeSnapshot>>[NveTextInputFlutterOverlay()],
+                      overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvTextInputFlutterOverlay()],
                     ),
                   ),
                 ],
@@ -220,7 +220,7 @@ void main() {
     expect(c.focusedNodeId, 0);
     final compEndIdx = c.dispatched.indexWhere((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventCompositionEnd);
     final changeIdx = c.dispatched.indexWhere((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventChange);
-    final blurIdx = c.dispatched.indexWhere((e) => e.interaction == NveInteractionEvent.blur);
+    final blurIdx = c.dispatched.indexWhere((e) => e.interaction == NvInteractionEvent.blur);
     expect(compEndIdx, greaterThanOrEqualTo(0));
     expect(changeIdx, greaterThan(compEndIdx));
     expect(blurIdx, greaterThan(changeIdx));
@@ -236,7 +236,7 @@ void main() {
     await tester.pump();
     expect(find.byType(EditableText), findsNothing);
     expect(c.focusedNodeId, 0);
-    expect(c.dispatched.any((e) => e.interaction == NveInteractionEvent.blur && e.nodeId == inputNode), isTrue);
+    expect(c.dispatched.any((e) => e.interaction == NvInteractionEvent.blur && e.nodeId == inputNode), isTrue);
   });
 
   testWidgets('disabled input sets IgnorePointer and readOnly, and ValueGeneration reset replays after composition cancel',
@@ -334,7 +334,7 @@ void main() {
     expect(secondAfter.controller.text, 'edited-second');
   });
 
-  testWidgets('scroll clip hide->show preserves RenderNveCanvas identity and scene epoch reset remounts fresh state',
+  testWidgets('scroll clip hide->show preserves RenderNvCanvas identity and scene epoch reset remounts fresh state',
       (tester) async {
     final c = _FakeController(_scrollClippedScene(frameId: 1, scrollY: 0), synchronous: false);
     addTearDown(c.dispose);
@@ -342,21 +342,21 @@ void main() {
     await tester.pumpWidget(_wrapCanvas(c));
     await tester.pump();
 
-    final renderBefore = tester.allRenderObjects.whereType<RenderNveCanvas>().single;
+    final renderBefore = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
     expect(find.byType(EditableText), findsOneWidget);
 
-    // Scroll input completely out of clip rect (0 active overlays): RenderNveCanvas must NOT remount!
+    // Scroll input completely out of clip rect (0 active overlays): RenderNvCanvas must NOT remount!
     c.publish(_scrollClippedScene(frameId: 2, scrollY: 200));
     await tester.pump();
     expect(find.byType(EditableText), findsNothing);
-    final renderHidden = tester.allRenderObjects.whereType<RenderNveCanvas>().single;
+    final renderHidden = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
     expect(identical(renderBefore, renderHidden), isTrue);
 
-    // Scroll input back into view: same RenderNveCanvas instance!
+    // Scroll input back into view: same RenderNvCanvas instance!
     c.publish(_scrollClippedScene(frameId: 3, scrollY: 0));
     await tester.pump();
     expect(find.byType(EditableText), findsOneWidget);
-    final renderShown = tester.allRenderObjects.whereType<RenderNveCanvas>().single;
+    final renderShown = tester.allRenderObjects.whereType<RenderNvCanvas>().single;
     expect(identical(renderBefore, renderShown), isTrue);
 
     // Scene epoch reset with the same nodeId remounts fresh overlay widget state with the new value.
@@ -370,7 +370,7 @@ void main() {
     expect(ctrlAfterEpoch.text, 'fresh-epoch');
   });
 
-  testWidgets('0-input frames bypass NveCanvasView setState rebuilds completely', (tester) async {
+  testWidgets('0-input frames bypass NvCanvasView setState rebuilds completely', (tester) async {
     SceneReader noInputScene(int frameId) {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 300, 120));
@@ -383,37 +383,37 @@ void main() {
     var overlayBuilds = 0;
 
     final countingOverlay = _CountingOverlay(() => overlayBuilds++);
-    await tester.pumpWidget(_wrapCanvas(c, overlays: <NveTableOverlay<NveOverlayNodeSnapshot>>[countingOverlay]));
+    await tester.pumpWidget(_wrapCanvas(c, overlays: <NvTableOverlay<NvOverlayNodeSnapshot>>[countingOverlay]));
     await tester.pump();
 
-    final canvasElement = tester.element(find.byType(NveCanvasView));
+    final canvasElement = tester.element(find.byType(NvCanvasView));
     var dirtyCount = 0;
     for (var frame = 2; frame <= 10; frame++) {
       c.publish(noInputScene(frame));
       if (canvasElement.dirty) dirtyCount++;
       await tester.pump();
     }
-    expect(dirtyCount, 0, reason: '0-input frames must not call setState on NveCanvasView');
+    expect(dirtyCount, 0, reason: '0-input frames must not call setState on NvCanvasView');
     expect(overlayBuilds, 0);
   });
 }
 
-final class _CountingOverlay extends NveTableOverlay<NveTextInputOverlaySnapshot> {
+final class _CountingOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> {
   _CountingOverlay(this.onBuild);
   final VoidCallback onBuild;
-  final NveTextInputFlutterOverlay _inner = const NveTextInputFlutterOverlay();
+  final NvTextInputFlutterOverlay _inner = const NvTextInputFlutterOverlay();
 
   @override
   Key64 get tableKey => _inner.tableKey;
 
   @override
-  NveTextInputOverlaySnapshot? capture(
-    NveSceneTree tree,
+  NvTextInputOverlaySnapshot? capture(
+    NvSceneTree tree,
     TableReader table,
     int row,
     int index,
     Rect visualRect,
-    NveTextStyle textStyle, {
+    NvTextStyle textStyle, {
     required bool visible,
     required bool disabled,
     required int zOrder,
@@ -423,7 +423,7 @@ final class _CountingOverlay extends NveTableOverlay<NveTextInputOverlaySnapshot
           visible: visible, disabled: disabled, zOrder: zOrder, clipRect: clipRect);
 
   @override
-  Widget buildOverlay(BuildContext context, NveCanvasController controller, NveTextInputOverlaySnapshot snapshot) {
+  Widget buildOverlay(BuildContext context, NvCanvasController controller, NvTextInputOverlaySnapshot snapshot) {
     onBuild();
     return _inner.buildOverlay(context, controller, snapshot);
   }

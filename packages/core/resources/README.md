@@ -1,4 +1,4 @@
-# `nve-resources`
+# `nativeview-resources`
 
 Shared zero-copy resource and memory-pressure primitives for Native View Engine:
 

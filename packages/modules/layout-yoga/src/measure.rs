@@ -8,15 +8,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nve_layout::{MAX_TREE_DEPTH, ParagraphStore, TextMeasurer};
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_layout::{MAX_TREE_DEPTH, ParagraphStore, TextMeasurer};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
     FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
 };
 
 use crate::ffi::{
-    NveYogaMeasureHook, YGNodeRef, nve_yg_node_detach_and_clear, nve_yg_node_free,
-    nve_yg_node_set_measure_hook,
+    NvYogaMeasureHook, YGNodeRef, nv_yg_node_detach_and_clear, nv_yg_node_free,
+    nv_yg_node_set_measure_hook,
 };
 
 pub(crate) struct YogaNodeEntry {
@@ -27,7 +27,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
     /// Effective `display` under live pseudo-state, for nodes whose `StateRules` patch it.
-    pub(crate) state_display: Option<nve_tables::tables::Display>,
+    pub(crate) state_display: Option<nativeview_tables::tables::Display>,
     pub(crate) synced_epoch: u32,
     pub(crate) children_synced_epoch: u32,
     pub(crate) measure_hook: Option<YogaMeasureHook>,
@@ -55,15 +55,15 @@ impl YogaNodeEntry {
             .get_or_insert_with(|| YogaMeasureHook::new(id));
         let hook_ptr = hook.hook_ptr();
         // SAFETY: `self.yg_node` is a live owned Yoga node and `hook_ptr` points to a stable
-        // `NveYogaMeasureHook` owned by `self` (detached before free).
-        self.measure_attached = unsafe { nve_yg_node_set_measure_hook(self.yg_node, hook_ptr) };
+        // `NvYogaMeasureHook` owned by `self` (detached before free).
+        self.measure_attached = unsafe { nv_yg_node_set_measure_hook(self.yg_node, hook_ptr) };
     }
 
     pub(crate) fn detach_and_free_measure_state(&mut self) {
         // SAFETY: `self.yg_node` is a live owned Yoga node; clearing hook before freeing
         // `measure_hook` ensures Yoga never dereferences freed memory.
         unsafe {
-            let _ = nve_yg_node_set_measure_hook(self.yg_node, std::ptr::null_mut());
+            let _ = nv_yg_node_set_measure_hook(self.yg_node, std::ptr::null_mut());
         }
         self.measure_attached = false;
         if let Some(hook) = self.measure_hook.take() {
@@ -76,8 +76,8 @@ impl YogaNodeEntry {
         // SAFETY: `self.yg_node` is exclusively owned, detached before free, and freed before
         // `self.measure_hook` is reclaimed.
         unsafe {
-            nve_yg_node_detach_and_clear(self.yg_node);
-            nve_yg_node_free(self.yg_node);
+            nv_yg_node_detach_and_clear(self.yg_node);
+            nv_yg_node_free(self.yg_node);
         }
         if let Some(hook) = self.measure_hook.take() {
             // SAFETY: `yg_node` was detached and freed above.
@@ -106,11 +106,11 @@ const MEASURE_MODE_AT_MOST: u8 = 2;
 
 /// Heap-pinned 16-byte Yoga measure hook carrying only the paragraph root's raw `NodeId` in
 /// `user_data` (zero per-node `String`, `TextStyle`, or `Arc` allocations).
-pub(crate) struct YogaMeasureHook(NonNull<NveYogaMeasureHook>);
+pub(crate) struct YogaMeasureHook(NonNull<NvYogaMeasureHook>);
 
 impl YogaMeasureHook {
     pub(crate) fn new(id: NodeId) -> Self {
-        let raw = Box::into_raw(Box::new(NveYogaMeasureHook {
+        let raw = Box::into_raw(Box::new(NvYogaMeasureHook {
             callback: rust_measure_callback,
             user_data: (id.raw() as usize) as *mut c_void,
         }));
@@ -119,7 +119,7 @@ impl YogaMeasureHook {
     }
 
     #[inline]
-    pub(crate) fn hook_ptr(&self) -> *mut NveYogaMeasureHook {
+    pub(crate) fn hook_ptr(&self) -> *mut NvYogaMeasureHook {
         self.0.as_ptr()
     }
 
@@ -143,7 +143,7 @@ thread_local! {
 }
 
 /// Scoped RAII guard installing zero-copy `&NodeStore` + `&ParagraphStore` + `&dyn TextMeasurer`
-/// for the synchronous duration of `nve_yg_node_calculate_layout` / `nve_yg_node_measure_layout`.
+/// for the synchronous duration of `nv_yg_node_calculate_layout` / `nv_yg_node_measure_layout`.
 pub(crate) struct ActiveYogaMeasureScope<'a> {
     prev: Option<ActiveMeasureCtx>,
     _lifetime: core::marker::PhantomData<&'a ()>,
@@ -257,7 +257,7 @@ extern "C" fn rust_measure_callback(
         }
     };
     // SAFETY: `out_width` and `out_height` are non-null stack pointers passed by
-    // `nve_yoga_measure_trampoline` in `yoga_shim.cpp`.
+    // `nv_yoga_measure_trampoline` in `yoga_shim.cpp`.
     unsafe {
         *out_width = w;
         *out_height = h;
@@ -268,7 +268,7 @@ extern "C" fn rust_measure_callback(
 /// scrolling main axis.
 pub(crate) fn preserve_scroll_child_intrinsic_size(
     store: &NodeStore,
-    top_layer: &nve_layout::TopLayerIndex,
+    top_layer: &nativeview_layout::TopLayerIndex,
     id: NodeId,
 ) -> bool {
     if top_layer.is_hoisted(id) {

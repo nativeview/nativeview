@@ -2,11 +2,11 @@
 //! zero `YGNodeRef`s / zero `LayoutRect`s while the owning paragraph root measures concatenated
 //! multi-run text and updates accurately on inline edits.
 
-use nve_engine::Viewport;
-use nve_layout::StoreLayoutEngine;
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, AriaRole, Layout, TextContent, Typography};
+use nativeview_engine::Viewport;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, Layout, TextContent, Typography};
 
 #[test]
 fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs() {
@@ -133,7 +133,7 @@ fn yoga_attaches_measure_on_late_text_content_and_syncs_inline_to_box_and_direct
         let mut tx = store.tx();
         tx.detach::<TextContent>(outer_para);
         tx.edit::<Layout>(NodeId::ROOT)
-            .direction(nve_tables::tables::Direction::Rtl);
+            .direction(nativeview_tables::tables::Direction::Rtl);
         tx.commit_into(&mut changes);
     }
     yoga.sync_changes(&store, &changes);
@@ -144,7 +144,7 @@ fn yoga_attaches_measure_on_late_text_content_and_syncs_inline_to_box_and_direct
         .paragraphs()
         .and_then(|p| p.paragraph_of(late_box))
         .expect("late_box span");
-    assert_eq!(span.base_direction, nve_abi::NVE_BASE_DIR_RTL);
+    assert_eq!(span.base_direction, nativeview_abi::NV_BASE_DIR_RTL);
 }
 
 #[test]

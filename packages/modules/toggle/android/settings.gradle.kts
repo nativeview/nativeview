@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-toggle-android"
+rootProject.name = "nativeview-toggle-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

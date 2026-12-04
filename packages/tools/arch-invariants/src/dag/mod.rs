@@ -40,7 +40,7 @@ pub const APPROVED_HOST_CARGO_TOMLS: &[&str] = &[
     "hosts/web-shell/Cargo.toml",
 ];
 
-/// Pre-existing runtime `serde_json` allowlist (empty: `nve-codegen` reads no JSON since Track 1B-1e).
+/// Pre-existing runtime `serde_json` allowlist (empty: `nativeview-codegen` reads no JSON since Track 1B-1e).
 const PENDING_CLEANUP_SERDE_JSON: &[(&str, &str)] = &[];
 
 pub(crate) const TARGET_TRIPLES_ALL: &[&str] = &[
@@ -226,7 +226,7 @@ pub fn check_packages_to_hosts_deps(graph: &PackageGraph) -> Vec<Violation> {
                 rel_manifest(&pkg),
                 1,
                 "[lib]",
-                "`hosts/skia-shell` must be binary-only (no `[lib]` target); spawn `nve-skia-shell` as a subprocess",
+                "`hosts/skia-shell` must be binary-only (no `[lib]` target); spawn `nativeview-skia-shell` as a subprocess",
             ));
         }
         if !dir.starts_with("packages/") {
@@ -321,7 +321,7 @@ pub fn check_desktop_zero_gtk3_muda_tray_icon(graph: &PackageGraph) -> Vec<Viola
                         1,
                         snippet,
                         format!(
-                            "Direct dependency on `{name}` is permanently banned ([INV:desktop-zero-gtk3-muda-tray-icon]); use `nve-desktop-menu` direct OS leaves (AppKit / Win32 / GTK4 / Qt 6)"
+                            "Direct dependency on `{name}` is permanently banned ([INV:desktop-zero-gtk3-muda-tray-icon]); use `nativeview-desktop-menu` direct OS leaves (AppKit / Win32 / GTK4 / Qt 6)"
                         ),
                     ));
                 }
@@ -540,7 +540,7 @@ pub fn check_module_root_spec_and_wasm32_dev_deps(graph: &PackageGraph) -> Vec<V
                 for (dep_id, chain) in transitive_chains(graph, pkg.id(), false, TARGET_TRIPLES_ALL)
                 {
                     if let Ok(dep) = graph.metadata(dep_id)
-                        && (dep.name().starts_with("nve-backend-")
+                        && (dep.name().starts_with("nativeview-backend-")
                             || BANNED_PLATFORM_CRATES.contains(&dep.name()))
                     {
                         violations.push(Violation::new(
@@ -570,7 +570,7 @@ pub fn check_module_root_spec_and_wasm32_dev_deps(graph: &PackageGraph) -> Vec<V
         if in_wasm_layer {
             for link in pkg.direct_links() {
                 let dep_name = link.to().name();
-                if matches!(dep_name, "skia-safe" | "nve-backend-skia" | "criterion")
+                if matches!(dep_name, "skia-safe" | "nativeview-backend-skia" | "criterion")
                     && link.dev().status().enabled_on(&wasm32) != EnabledTernary::Disabled
                 {
                     violations.push(Violation::new(

@@ -1,14 +1,14 @@
 //! Browser-initiated overlay closes: a bridged native `close` (`<dialog>` `close`, `[popover]`
-//! `toggle` to `closed`, delivered target-only via `NVE_EVENT_FLAG_NO_BUBBLE`) drives `Dialog` /
+//! `toggle` to `closed`, delivered target-only via `NV_EVENT_FLAG_NO_BUBBLE`) drives `Dialog` /
 //! `Popover` / `DropdownMenu` `on_open_change(false)` exactly once per open period, is a no-op
 //! while already closed, and never reaches an enclosing overlay.
 
 mod common;
 
 use common::UiHarness;
-use nve_abi::EventBatchBuf;
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_abi::EventBatchBuf;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[component]
 fn OverlayCloseApp() -> Element {
@@ -451,12 +451,12 @@ fn dialog_close_latch_dedupes_same_batch_and_escape_closes_topmost_first() {
     assert_eq!(
         h.overlay_row(h.find("scrim-dlg")),
         Some((
-            nve_tables::tables::OverlayLayer::Modal,
+            nativeview_tables::tables::OverlayLayer::Modal,
             String::new(),
-            nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
-                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
+            nativeview_tables::tables::OverlayFlags::OPEN
+                | nativeview_tables::tables::OverlayFlags::BACKDROP_SCRIM
+                | nativeview_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     // A host that ALSO sends a native `close` with the `Escape` in one batch: the runtime close

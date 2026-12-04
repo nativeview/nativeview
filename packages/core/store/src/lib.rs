@@ -2,18 +2,18 @@
 //!
 //! - Every node is a bare [`NodeId`] with attached tables; no component kinds. Backends derive a
 //!   native realizing slot (`primary_slot`) from the attached tables via [`RealizationOrder`].
-//! - Tables are `#[derive(NveTable)]` structs: fixed rows of `<= 32` `u32` words (dense or paged
+//! - Tables are `#[derive(NvTable)]` structs: fixed rows of `<= 32` `u32` words (dense or paged
 //!   sparse), strings in one [`StrArena`], children in one flat [`SpanPool`], blobs in the
 //!   refcounted, deduplicated [`ResourceStore`].
 //! - Writes go through a [`Transaction`] (branchless word write + dirty mask + first-dirty append);
 //!   [`Transaction::commit_into`] yields a reusable [`ChangeSet`] that in-process backends consume
 //!   with `&NodeStore` (zero copies, zero encoding). Across process / `dlopen` / network
-//!   boundaries [`wire`] encodes the same `ChangeSet` as table-major `NVE2` and applies it to a
+//!   boundaries [`wire`] encodes the same `ChangeSet` as table-major `NV02` and applies it to a
 //!   replica store.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-extern crate self as nve_store;
+extern crate self as nativeview_store;
 
 /// Maximum tree depth any walk over a `NodeStore` (ancestor chains, DFS, layout, hit-testing,
 /// semantics, publication) descends before truncating; guards corrupt cyclic parent pointers.
@@ -42,15 +42,15 @@ pub use id::{next_nonzero_u64, Idx, IndexVec, NodeId, NodeIndex, ResourceId, Tab
 pub use inherited::{InheritedTable, ResolvedRow};
 pub use node::node_mut::{NodeMut, TempResources};
 pub use node::node_ref::NodeRef;
-pub use nve_abi::{
-    EventBatchBuf, EventEnum, EventFlags, EventId, EventSet, NveEvent, NveEventBatch, SurfaceId,
+pub use nativeview_abi::{
+    EventBatchBuf, EventEnum, EventFlags, EventId, EventSet, NvEvent, NvEventBatch, SurfaceId,
     TimestampUs, ValidatedEvent, ValidatedEvents,
 };
-pub use nve_abi::table::{
+pub use nativeview_abi::table::{
     effect, table_flags, FieldDesc, FieldKind, OptEncoding, Storage, TableDesc, TableKey,
     ValueSetDesc, Word,
 };
-pub use nve_abi_macros::{NveTable, ReprEnum, WordEnum};
+pub use nativeview_abi_macros::{NvTable, ReprEnum, WordEnum};
 pub use resource::{words_as_le_bytes, FlatResource, ResourceStore, MAX_RESOURCE_WORDS};
 pub use resource::ingress::{
     padded_word_len, read_bytes_words, read_fixed_str_pack, read_fixed_str_pack_unchecked,
@@ -67,7 +67,7 @@ pub use node::row::{NodeRow, INLINE, LIVE};
 pub use store::NodeStore;
 pub use store::types::{RealizationOrder, StoreStats, TableStorage};
 pub use table::{
-    desc, slot_of, tables_schema_hash, HasEvents, NveTable, Prop, RegistryError, Res, ResProp,
+    desc, slot_of, tables_schema_hash, HasEvents, NvTable, Prop, RegistryError, Res, ResProp,
     ScalarField, Str, StrProp, TableField, TableSlot, MAX_STATIC_TABLE_SLOTS,
 };
 pub use tx::{Transaction, TxCore};
@@ -81,13 +81,13 @@ pub mod __private {
         opt_nz_u16_to_word, opt_nz_u32_to_word, opt_nz_u8_to_word, opt_surf_to_word,
         opt_u16_to_word, opt_u8_to_word,
     };
-    pub use nve_abi::define_bitflags;
-    pub use nve_abi::table::{
+    pub use nativeview_abi::define_bitflags;
+    pub use nativeview_abi::table::{
         compute_table_schema_hash, finalize_table_flags, pack_table, trim_bytes, trim_words,
         FieldDesc, FieldKind, OptEncoding, PackInput, PackKind, PackLayout, Storage, TableDesc,
         ValueSetDesc, NO_VAL_WORD,
     };
-    pub use nve_hash::{const_id, Key64};
+    pub use nativeview_hash::{const_id, Key64};
 }
 
 #[cfg(test)]

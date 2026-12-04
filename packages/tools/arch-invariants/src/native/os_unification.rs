@@ -308,7 +308,7 @@ fn check_toolkit_leaf_no_os_reimpl(rel: &str, content: &str, violations: &mut Ve
                     line_no,
                     raw,
                     format!(
-                        "[INV:os-module-single-source] `{rel}` must not branch on `{macro_name}` inside a `gtk/` or `qt/` leaf; route OS-specific logic through canonical `apple/` or `windows/` leaves via `NveOsModules.cmake`"
+                        "[INV:os-module-single-source] `{rel}` must not branch on `{macro_name}` inside a `gtk/` or `qt/` leaf; route OS-specific logic through canonical `apple/` or `windows/` leaves via `NvOsModules.cmake`"
                     ),
                 ));
                 continue;

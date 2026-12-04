@@ -1,19 +1,19 @@
-//! Integration tests for `AdaptiveStyleExt` and `StyleExtension` on `nve_dioxus::TypedStyle`.
+//! Integration tests for `AdaptiveStyleExt` and `StyleExtension` on `nativeview_dioxus::TypedStyle`.
 
 use std::hint::black_box;
 
 use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue, WriteMutations};
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_adaptive_paint::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_adaptive_paint::{
     AdaptiveColor, AdaptivePaint, AdaptiveStyleExt, SemanticTone, SystemColor,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{NveMutationWriter, TypedStyle};
-use nve_store::Rgba;
-use nve_tables::tables::{Typography, Visual};
-use nve_test_support::count_allocs;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{NvMutationWriter, TypedStyle};
+use nativeview_store::Rgba;
+use nativeview_tables::tables::{Typography, Visual};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
@@ -78,11 +78,11 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
     assert!(overwritten.adaptive_paint().is_none());
 
     // 5. Apply -> update -> revert to Fixed -> clear_diff_from in NodeStore.
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|tx| {
         tx.create_placeholder(ElementId(1));
         tx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &base.clone().into_value(),
             ElementId(1),
@@ -105,7 +105,7 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
     let fg_only = TypedStyle::new().color_adaptive(AdaptiveColor::pair(light_fg, dark_fg));
     writer.with_transaction(|tx| {
         tx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &fg_only.into_value(),
             ElementId(1),
@@ -128,7 +128,7 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
     let fixed_only = TypedStyle::new().color(ColorRgba::BLACK);
     writer.with_transaction(|tx| {
         tx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &fixed_only.into_value(),
             ElementId(1),
@@ -143,10 +143,10 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
         Rgba::BLACK
     );
 
-    // Re-attach adaptive and remove nve_style (`AttributeValue::None`) -> detaches AdaptivePaint.
+    // Re-attach adaptive and remove nv_style (`AttributeValue::None`) -> detaches AdaptivePaint.
     writer.with_transaction(|tx| {
         tx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &base.into_value(),
             ElementId(1),
@@ -155,7 +155,7 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
     assert!(writer.store().has::<AdaptivePaint>(node));
     writer.with_transaction(|tx| {
         tx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::None,
             ElementId(1),
@@ -163,7 +163,7 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
     });
     assert!(
         !writer.store().has::<AdaptivePaint>(node),
-        "clearing nve_style must detach AdaptivePaint"
+        "clearing nv_style must detach AdaptivePaint"
     );
 }
 
@@ -187,7 +187,7 @@ fn fixed_color_adaptive_builders_zero_alloc_and_zero_adaptive_paint_rows() {
     assert!(!style_a.has_extension());
     assert!(style_a.adaptive_paint().is_none());
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|tx| {
         tx.create_placeholder(ElementId(1));
         tx.append_children(ElementId(0), 1);
@@ -202,23 +202,23 @@ fn fixed_color_adaptive_builders_zero_alloc_and_zero_adaptive_paint_rows() {
     // Warm node tables and writer caches.
     for _ in 0..2 {
         writer.with_transaction(|tx| {
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, ElementId(1));
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &attr_a, ElementId(1));
         });
         writer.with_transaction(|tx| {
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_b, ElementId(1));
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &attr_b, ElementId(1));
         });
     }
 
-    // 2. Steady-state commit through `NveMutationWriter` performs 0 heap allocations and creates
+    // 2. Steady-state commit through `NvMutationWriter` performs 0 heap allocations and creates
     //    0 `AdaptivePaint` rows.
     let (_, apply_allocs) = count_allocs(|| {
         writer.with_transaction(|tx| {
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, ElementId(1));
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &attr_a, ElementId(1));
         });
     });
     assert_eq!(
         apply_allocs, 0,
-        "applying fixed-color adaptive builders through NveMutationWriter must perform 0 heap allocs"
+        "applying fixed-color adaptive builders through NvMutationWriter must perform 0 heap allocs"
     );
 
     let node = writer.resolve_el(ElementId(1)).expect("element bound");

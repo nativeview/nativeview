@@ -1,15 +1,15 @@
-//! [INV:scene-facts-registered]: every registered scene fact, including one `nve new scene-fact`
+//! [INV:scene-facts-registered]: every registered scene fact, including one `nv new scene-fact`
 //! just added, reads back through the validating Rust reader in its registered shape on every
 //! frame: a per-node fact covers every node slot (`count == node_capacity`), a scalar one is one
 //! element. A fact whose source yields a short or empty column (the reader, like every host
 //! reader, rejects it) fails here.
 
-use nve_abi::{SceneFact, SceneFactShape};
-use nve_engine::Viewport;
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
-use nve_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer};
+use nativeview_abi::{SceneFact, SceneFactShape};
+use nativeview_engine::Viewport;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
+use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer};
 
 /// Asserts every registered fact reads back in its registered shape; returns the node capacity.
 fn assert_every_fact_readable(rt: &SurfaceRuntime) -> u32 {
@@ -26,7 +26,7 @@ fn assert_every_fact_readable(rt: &SurfaceRuntime) -> u32 {
     capacity
 }
 
-/// A store mirrored into a runtime through `NVE2` frames.
+/// A store mirrored into a runtime through `NV02` frames.
 struct Session {
     rt: SurfaceRuntime,
     store: NodeStore,
@@ -49,7 +49,7 @@ impl Session {
         tx.commit_into(&mut self.changes);
         self.buf.clear();
         self.enc.encode(&self.store, &self.changes, &mut self.buf);
-        self.rt.submit_nve2(&self.buf).expect("submit");
+        self.rt.submit_nv02(&self.buf).expect("submit");
     }
 }
 

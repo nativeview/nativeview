@@ -1,4 +1,4 @@
-//! End-to-end 3-tier heterogeneous multiplayer + SDUI test suite (`nve-sync-server`).
+//! End-to-end 3-tier heterogeneous multiplayer + SDUI test suite (`nativeview-sync-server`).
 //!
 //! Covers:
 //! 1. Stage-2 HTML DSD projection guarantees (HTTP/1.1 PRG `303`, CSP `style_nonce`,
@@ -8,9 +8,9 @@
 //!    eviction, and 1-slot coalesced WSS presence mailbox (`LatestBytesSlot`).
 //! 4. Live loopback 3-tier heterogeneous room:
 //!    - Peer A: Offline-first CRDT (`WireSyncTransport` over QUIC) + 30 Hz cursor burst + abrupt drop.
-//!    - Peer B: Thin `NVE2` client (`ReconnectingWireClient` + `StoreWireReplica<HeadlessBackend>` +
+//!    - Peer B: Thin `NV02` client (`ReconnectingWireClient` + `StoreWireReplica<HeadlessBackend>` +
 //!      `WireResyncState`) dispatching upstream `EventBatch` press into server `Room::doc`.
-//!    - Peer C: Zero-JS HTML DSD browser over real loopback HTTP/2 + `nve-server` `FormRoute`
+//!    - Peer C: Zero-JS HTML DSD browser over real loopback HTTP/2 + `nativeview-server` `FormRoute`
 //!      (`403` CSRF -> `204` live `<slot>` deltas -> 0 cursor updates -> compaction cap -> `303` ->
 //!      HTTP/1.1 degradation).
 
@@ -27,39 +27,39 @@ use http::header::{CONTENT_TYPE, LOCATION, ORIGIN};
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_web::{FormActionResponse, StreamingMode, WebBackend, NVE_STREAM_END_TRAILER};
-use nve_dioxus::prelude::*;
-use nve_engine::StoreWireReplica;
-use nve_rpc::{
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_web::{FormActionResponse, StreamingMode, WebBackend, NV_STREAM_END_TRAILER};
+use nativeview_dioxus::prelude::*;
+use nativeview_engine::StoreWireReplica;
+use nativeview_rpc::{
     procedures, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus,
     CONTENT_TYPE_FORM_URLENCODED,
 };
-use nve_server::{
+use nativeview_server::{
     extract_cookie_value, AnonymousAuth, AuthError, AuthResolver, CsrfPolicy, Cx, RpcRegistry,
     Server, ServerConfig,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore, RealizationOrder};
-use nve_sync::{
+use nativeview_store::{ChangeSet, NodeId, NodeStore, RealizationOrder};
+use nativeview_sync::{
     PeerId, RoomConfig, RoomId, RoomStatus, SyncCounterKey, SyncKey, SyncListKey,
 };
-use nve_sync_dioxus::{
+use nativeview_sync_dioxus::{
     use_presence_reader, use_synced_counter, use_synced_list, use_synced_state, LiveInputSlot,
     LiveSlot, RoomHandle, RoomProvider,
 };
-use nve_sync_server::{
+use nativeview_sync_server::{
     extract_upgrade_principal, HtmlDsdConfig, HtmlDsdProjection, RoomRegistry, SyncLiveHttpConfig,
     SyncLiveHttpService, SyncWireServer, SyncWireServerConfig, SyncWsUpgradePolicy,
     UiHostAppFactory, UiHostPool, UiHostPoolConfig, UiProjection, WireSyncTransport,
 };
-use nve_tables::tables::{Accessibility, AriaRole, TextContent};
-use nve_web_html::{StreamBoundary, StreamSlotRole};
-use nve_wire::{
-    NveWireChannel, NveWireClient, NveWireClientConfig, NveWireFrame, NveWireKind, NveWireServer,
-    NveWireServerConfig, NveWireServerEvent, NveWireTransportError, NveWireTransportKind,
-    NveWireUri, ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState,
-    DEFAULT_MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM,
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_wire::{
+    NvWireChannel, NvWireClient, NvWireClientConfig, NvWireFrame, NvWireKind, NvWireServer,
+    NvWireServerConfig, NvWireServerEvent, NvWireTransportError, NvWireTransportKind,
+    NvWireUri, ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState,
+    DEFAULT_MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -167,7 +167,7 @@ fn make_board_surface(room: RoomHandle) -> DioxusSurface {
 }
 
 // ============================================================================
-// Form action procedure wired through `nve-server` `FormRoute`
+// Form action procedure wired through `nativeview-server` `FormRoute`
 // ============================================================================
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
@@ -252,10 +252,10 @@ fn html_dsd_http1_degrades_to_closed_prg_shell_and_303() {
         .expect("initial output");
     let html = std::str::from_utf8(init.as_bytes()).expect("utf8");
 
-    assert!(html.contains("data-nve-stream-host=\"prg-fallback\""));
-    assert!(!html.contains("name=\"nve-sink\""));
-    assert!(!html.contains("data-nve-live-slots"));
-    assert!(html.ends_with(NVE_STREAM_END_TRAILER));
+    assert!(html.contains("data-nv-stream-host=\"prg-fallback\""));
+    assert!(!html.contains("name=\"nv-sink\""));
+    assert!(!html.contains("data-nv-live-slots"));
+    assert!(html.ends_with(NV_STREAM_END_TRAILER));
     assert!(!html.contains("<script"));
     assert!(!proj.is_live_active());
     assert!(proj.is_closed());
@@ -317,9 +317,9 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
         .expect("emit_initial")
         .expect("initial");
     let shell = std::str::from_utf8(init.as_bytes()).expect("utf8");
-    assert!(shell.contains("<style data-nve-base nonce=\"nonce-abc123\">"));
-    assert!(shell.contains("<style data-nve-live-slots nonce=\"nonce-abc123\">"));
-    assert!(shell.contains("name=\"nve-sink\""));
+    assert!(shell.contains("<style data-nv-base nonce=\"nonce-abc123\">"));
+    assert!(shell.contains("<style data-nv-live-slots nonce=\"nonce-abc123\">"));
+    assert!(shell.contains("name=\"nv-sink\""));
     assert!(!shell.contains("<script"));
     assert!(live_flag.load(Ordering::Acquire));
     assert_eq!(proj.form_action_response(), FormActionResponse::NoContent204);
@@ -345,7 +345,7 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
         .expect("output commit 1")
         .expect("chunk1");
     let c1_html = std::str::from_utf8(chunk1.as_bytes()).expect("utf8");
-    assert!(c1_html.contains("slot=\"nve-slot-status\""));
+    assert!(c1_html.contains("slot=\"nv-slot-status\""));
     assert!(c1_html.contains("Status 1"));
     assert!(!c1_html.contains("composer"));
     assert!(!proj.needs_compaction());
@@ -362,10 +362,10 @@ fn html_dsd_csp_style_nonce_input_immutability_and_compaction_cap() {
         .emit_commit(&store, &changes)
         .expect("output commit 2")
         .expect("chunk2");
-    assert!(matches!(chunk2, nve_sync_server::ProjectionOutput::Final(_)));
+    assert!(matches!(chunk2, nativeview_sync_server::ProjectionOutput::Final(_)));
     let c2_html = std::str::from_utf8(chunk2.as_bytes()).expect("utf8");
     assert!(c2_html.contains("Status 2"));
-    assert!(c2_html.ends_with(NVE_STREAM_END_TRAILER));
+    assert!(c2_html.ends_with(NV_STREAM_END_TRAILER));
     assert!(proj.needs_compaction());
     assert!(proj.is_closed());
     assert!(!live_flag.load(Ordering::Acquire));
@@ -395,7 +395,7 @@ impl AuthResolver<(), CookieUser> for CookieAuth {
         _state: &(),
         headers: &HeaderMap,
     ) -> Option<Result<CookieUser, AuthError>> {
-        match extract_cookie_value(headers, "nve_sid") {
+        match extract_cookie_value(headers, "nv_sid") {
             Some("valid-session") => Some(Ok(CookieUser {
                 name: "alice".to_owned(),
             })),
@@ -441,7 +441,7 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     let csrf = CsrfPolicy::allow_origins(["http://localhost", "http://127.0.0.1"]);
     let policy = SyncWsUpgradePolicy::new((), CookieAuth, csrf).into_arc();
 
-    let mut cfg = NveWireServerConfig::new(
+    let mut cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("addr"),
         "127.0.0.1:0".parse().expect("addr"),
         "wire-hello-token",
@@ -449,14 +449,14 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     .with_ws_upgrade_policy(policy);
     cfg.allow_plain_loopback_ws = true;
 
-    let server = NveWireServer::bind_async(cfg).await.expect("bind wire server");
+    let server = NvWireServer::bind_async(cfg).await.expect("bind wire server");
     let mut events_rx = server.take_server_events().expect("take server events");
     let ws_addr = server.wss_addr();
 
     // 1. Cross-origin Origin header with valid cookie -> 403 Forbidden BEFORE 101!
     let evil_resp = raw_ws_upgrade_status(
         ws_addr,
-        "Origin: https://evil.example\r\nSec-Fetch-Site: cross-site\r\nCookie: nve_sid=valid-session\r\n",
+        "Origin: https://evil.example\r\nSec-Fetch-Site: cross-site\r\nCookie: nv_sid=valid-session\r\n",
     )
     .await;
     assert!(
@@ -467,7 +467,7 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     // 2. Same-origin Origin but Sec-Fetch-Site: cross-site -> 403 Forbidden BEFORE 101!
     let cross_site_resp = raw_ws_upgrade_status(
         ws_addr,
-        "Origin: http://localhost\r\nSec-Fetch-Site: cross-site\r\nCookie: nve_sid=valid-session\r\n",
+        "Origin: http://localhost\r\nSec-Fetch-Site: cross-site\r\nCookie: nv_sid=valid-session\r\n",
     )
     .await;
     assert!(
@@ -478,7 +478,7 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     // 3. Same-origin Origin + invalid cookie -> 401 Unauthorized BEFORE 101!
     let unauth_resp = raw_ws_upgrade_status(
         ws_addr,
-        "Origin: http://localhost\r\nSec-Fetch-Site: same-origin\r\nCookie: nve_sid=wrong\r\n",
+        "Origin: http://localhost\r\nSec-Fetch-Site: same-origin\r\nCookie: nv_sid=wrong\r\n",
     )
     .await;
     assert!(
@@ -488,22 +488,22 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
     assert_eq!(server.peer_count(), 0);
 
     // 4. Same-origin + valid session cookie -> 101 + HelloAck + CookieUser principal attached!
-    let uri = NveWireUri {
+    let uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: None,
         wss_port: Some(ws_addr.port()),
         token: "wire-hello-token".to_owned(),
         cert_sha256: None,
-        transport: NveWireTransportKind::Ws,
+        transport: NvWireTransportKind::Ws,
         path: "/wire".to_owned(),
         width: None,
         height: None,
     };
-    let client_cfg = NveWireClientConfig::new("wire-hello-token", "ws-cookie-peer")
+    let client_cfg = NvWireClientConfig::new("wire-hello-token", "ws-cookie-peer")
         .with_ws_header("Origin", "http://localhost")
         .with_ws_header("Sec-Fetch-Site", "same-origin")
-        .with_ws_header("Cookie", "nve_sid=valid-session");
-    let client = NveWireClient::connect_uri_async(&uri, &client_cfg)
+        .with_ws_header("Cookie", "nv_sid=valid-session");
+    let client = NvWireClient::connect_uri_async(&uri, &client_cfg)
         .await
         .expect("same-origin cookie WS client must connect");
 
@@ -512,7 +512,7 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
         .expect("event timeout")
         .expect("event present");
     match ev {
-        NveWireServerEvent::PeerConnected {
+        NvWireServerEvent::PeerConnected {
             upgrade_context, ..
         } => {
             let user = extract_upgrade_principal::<CookieUser>(upgrade_context.as_ref())
@@ -532,7 +532,7 @@ async fn ws_upgrade_policy_rejects_cross_origin_cswsh_before_101_and_allows_same
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_presence() {
-    let mut cfg = NveWireServerConfig::new(
+    let mut cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("addr"),
         "127.0.0.1:0".parse().expect("addr"),
         "bp-token",
@@ -541,7 +541,7 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
     .with_slow_peer_timeout(Duration::from_millis(150));
     cfg.allow_plain_loopback_ws = true;
 
-    let server = NveWireServer::bind_async(cfg).await.expect("bind");
+    let server = NvWireServer::bind_async(cfg).await.expect("bind");
     let mut events_rx = server.take_server_events().expect("take events");
     let ws_addr = server.wss_addr();
 
@@ -551,7 +551,7 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
         .await
         .expect("ws connect");
 
-    let mut session = nve_wire::NveWireClientSession::new("bp-token", "stalled-ws-peer");
+    let mut session = nativeview_wire::NvWireClientSession::new("bp-token", "stalled-ws-peer");
     let hello = session.build_hello().expect("hello");
     ws_stream
         .send(tokio_tungstenite::tungstenite::Message::Binary(hello.into()))
@@ -574,25 +574,25 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
         .expect("connected timeout")
         .expect("connected")
     {
-        NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+        NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
         other => panic!("expected PeerConnected, got {other:?}"),
     };
 
     // First test 1-slot presence coalescing while the peer is alive: blast 25 presence frames
     // rapidly so LatestBytesSlot overwrites stale frames instead of queuing 25 frames!
     for seq in 1..=25u32 {
-        let pframe = NveWireFrame::new(NveWireKind::Presence, seq, vec![seq as u8; 32])
-            .with_channel(NveWireChannel::Presence);
+        let pframe = NvWireFrame::new(NvWireKind::Presence, seq, vec![seq as u8; 32])
+            .with_channel(NvWireChannel::Presence);
         let _ = server.send_datagram_to_peer(peer_sid, &pframe);
     }
 
     // Saturate the TCP send buffer + 4-slot bounded reliable channel with 64 KiB payloads so
     // `try_enqueue_reliable` hits Full, sets `needs_digest` + `needs_keyframe`, and eventually
     // evicts the stalled peer past `slow_peer_timeout` (150ms)!
-    let big_delta = NveWireFrame::new(NveWireKind::CommandDelta, 1, vec![0xAB; 64 * 1024])
-        .with_channel(NveWireChannel::UiScene);
-    let big_sync = NveWireFrame::new(NveWireKind::CrdtDelta, 2, vec![0xCD; 64 * 1024])
-        .with_channel(NveWireChannel::StateSync);
+    let big_delta = NvWireFrame::new(NvWireKind::CommandDelta, 1, vec![0xAB; 64 * 1024])
+        .with_channel(NvWireChannel::UiScene);
+    let big_sync = NvWireFrame::new(NvWireKind::CrdtDelta, 2, vec![0xCD; 64 * 1024])
+        .with_channel(NvWireChannel::StateSync);
     let big_delta_bytes = Bytes::from(big_delta.encode().expect("encode delta"));
     let big_sync_bytes = Bytes::from(big_sync.encode().expect("encode sync"));
 
@@ -605,9 +605,9 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
     // so BOTH `CommandDelta` (`needs_keyframe`) and `CrdtDelta` (`needs_digest`) deterministically
     // hit `Full` before `slow_peer_timeout` (150ms) evicts the peer.
     for _ in 0..256 {
-        if let Err(NveWireTransportError::Backpressure(_)) = server.send_raw_reliable_to_peer(
+        if let Err(NvWireTransportError::Backpressure(_)) = server.send_raw_reliable_to_peer(
             peer_sid,
-            NveWireKind::CommandDelta,
+            NvWireKind::CommandDelta,
             big_delta_bytes.clone(),
         ) {
             saw_backpressure = true;
@@ -615,9 +615,9 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
                 saw_needs_keyframe = true;
             }
         }
-        if let Err(NveWireTransportError::Backpressure(_)) = server.send_raw_reliable_to_peer(
+        if let Err(NvWireTransportError::Backpressure(_)) = server.send_raw_reliable_to_peer(
             peer_sid,
-            NveWireKind::CrdtDelta,
+            NvWireKind::CrdtDelta,
             big_sync_bytes.clone(),
         ) {
             saw_backpressure = true;
@@ -636,7 +636,7 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
         for _ in 0..8 {
             let _ = server.send_raw_reliable_to_peer(
                 peer_sid,
-                NveWireKind::CrdtDelta,
+                NvWireKind::CrdtDelta,
                 big_sync_bytes.clone(),
             );
         }
@@ -666,7 +666,7 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
             tokio::time::timeout(Duration::from_millis(200), events_rx.recv()).await
             && matches!(
                 ev,
-                NveWireServerEvent::PeerDisconnected { session_id } if session_id == peer_sid
+                NvWireServerEvent::PeerDisconnected { session_id } if session_id == peer_sid
             )
         {
             saw_disconnected = true;
@@ -679,7 +679,7 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
     let (mut ws2, _) = tokio_tungstenite::connect_async(&ws_url)
         .await
         .expect("ws2 connect");
-    let mut s2 = nve_wire::NveWireClientSession::new("bp-token", "coalesce-ws-peer");
+    let mut s2 = nativeview_wire::NvWireClientSession::new("bp-token", "coalesce-ws-peer");
     ws2.send(tokio_tungstenite::tungstenite::Message::Binary(
         s2.build_hello().expect("hello2").into(),
     ))
@@ -691,16 +691,16 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
         .expect("sid2")
         .expect("sid2 ev")
     {
-        NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+        NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
         other => panic!("expected PeerConnected, got {other:?}"),
     };
 
     // Push 200 rapid presence datagrams in a tight sync loop so the single LatestBytesSlot
     // coalesces overwritten frames (`coalesced_presence > 0`) and never queues all 200!
     for seq in 1..=200u32 {
-        let mut f = NveWireFrame::new(NveWireKind::Presence, seq, vec![seq as u8; 16])
-            .with_channel(NveWireChannel::Presence);
-        f.flags |= NVE_WIRE_FLAG_DATAGRAM;
+        let mut f = NvWireFrame::new(NvWireKind::Presence, seq, vec![seq as u8; 16])
+            .with_channel(NvWireChannel::Presence);
+        f.flags |= NV_WIRE_FLAG_DATAGRAM;
         let encoded = Bytes::from(f.encode().expect("enc"));
         let _ = server.send_raw_datagram_to_peer(sid2, encoded);
     }
@@ -710,8 +710,8 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
     while Instant::now() < drain_deadline {
         match tokio::time::timeout(Duration::from_millis(50), ws2.next()).await {
             Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(bin)))) => {
-                if let Ok(frame) = NveWireFrame::decode(&bin, DEFAULT_MAX_WIRE_FRAME_BYTES)
-                    && frame.kind == NveWireKind::Presence
+                if let Ok(frame) = NvWireFrame::decode(&bin, DEFAULT_MAX_WIRE_FRAME_BYTES)
+                    && frame.kind == NvWireKind::Presence
                 {
                     received_seqs.push(frame.sequence);
                     if frame.sequence == 200 {
@@ -743,16 +743,16 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
 }
 
 // ============================================================================
-// 4. Full 3-Tier Heterogeneous Loopback E2E (QUIC CRDT + NVE2 Thin + HTTP/2 DSD)
+// 4. Full 3-Tier Heterogeneous Loopback E2E (QUIC CRDT + NV02 Thin + HTTP/2 DSD)
 // ============================================================================
 
-/// Spawns ONE real production `nve_http_hyper::serve_service_with_shutdown` listener serving BOTH
+/// Spawns ONE real production `nativeview_http_hyper::serve_service_with_shutdown` listener serving BOTH
 /// HTTP/1.1 AND HTTP/2 (`auto::Builder`) concurrently on the same socket!
 async fn spawn_prod_http_server<S>(service: S) -> (SocketAddr, tokio::sync::oneshot::Sender<()>)
 where
     S: hyper::service::Service<
             Request<hyper::body::Incoming>,
-            Response = http::Response<nve_http_hyper::HttpBody>,
+            Response = http::Response<nativeview_http_hyper::HttpBody>,
             Error = core::convert::Infallible,
         > + Clone
         + Send
@@ -764,7 +764,7 @@ where
     let addr = listener.local_addr().expect("prod http addr");
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
-        let _ = nve_http_hyper::serve_service_with_shutdown(listener, service, async move {
+        let _ = nativeview_http_hyper::serve_service_with_shutdown(listener, service, async move {
             let _ = rx.await;
         })
         .await;
@@ -810,7 +810,7 @@ async fn read_body_chunk_timeout(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
+async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     let room_id = RoomId::of("collab-board-3tier");
     let registry = RoomRegistry::new();
     registry.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
@@ -825,7 +825,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     let thin_factory = Arc::clone(&app_factory);
     let thin_room = room_id;
 
-    let wire_cfg = NveWireServerConfig::new(
+    let wire_cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("addr"),
         "127.0.0.1:0".parse().expect("addr"),
         "shared-token",
@@ -834,7 +834,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         tok == "peer-a-crdt" || tok == "peer-b-thin" || tok == "peer-d-crdt"
     }));
     let wire_server = Arc::new(
-        NveWireServer::bind_async(wire_cfg)
+        NvWireServer::bind_async(wire_cfg)
             .await
             .expect("bind wire"),
     );
@@ -854,7 +854,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .expect("attach sync wire"),
     );
 
-    // Build `nve-server` `Server` + `FormRoute` (`/rooms/update-title`) with strict CsrfPolicy!
+    // Build `nativeview-server` `Server` + `FormRoute` (`/rooms/update-title`) with strict CsrfPolicy!
     let mut rpc_builder = RpcRegistry::<BoardHttpState, (), CborCodec>::builder();
     rpc_builder.register_with_form::<UpdateTitle, _, _>(
         |cx: Cx<BoardHttpState, ()>, req: UpdateTitleReq| async move {
@@ -921,18 +921,18 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .rga_push(BLOCKS_KEY, &"Block 3".to_owned())
         .expect("b3");
 
-    let peer_a_uri = NveWireUri {
+    let peer_a_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(quic_port),
         wss_port: None,
         token: "peer-a-crdt".to_owned(),
         cert_sha256: Some(cert_sha),
-        transport: NveWireTransportKind::Quic,
+        transport: NvWireTransportKind::Quic,
         path: "/wire".to_owned(),
         width: None,
         height: None,
     };
-    let peer_a_cfg = NveWireClientConfig::new("peer-a-crdt", "peer-a").with_cert_sha256(cert_sha);
+    let peer_a_cfg = NvWireClientConfig::new("peer-a-crdt", "peer-a").with_cert_sha256(cert_sha);
     let mut peer_a = WireSyncTransport::connect_sync(
         peer_a_room.clone(),
         peer_a_uri,
@@ -962,20 +962,20 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     assert_eq!(peer_a_room.status(), RoomStatus::Connected);
 
     // =========================================================================
-    // Peer B: Thin NVE2 native client (`ReconnectingWireClient` + `StoreWireReplica`)
+    // Peer B: Thin NV02 native client (`ReconnectingWireClient` + `StoreWireReplica`)
     // =========================================================================
-    let peer_b_uri = NveWireUri {
+    let peer_b_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(quic_port),
         wss_port: None,
         token: "peer-b-thin".to_owned(),
         cert_sha256: Some(cert_sha),
-        transport: NveWireTransportKind::Quic,
+        transport: NvWireTransportKind::Quic,
         path: "/wire".to_owned(),
         width: None,
         height: None,
     };
-    let peer_b_cfg = NveWireClientConfig::new("peer-b-thin", "peer-b").with_cert_sha256(cert_sha);
+    let peer_b_cfg = NvWireClientConfig::new("peer-b-thin", "peer-b").with_cert_sha256(cert_sha);
     let mut peer_b = ReconnectingWireClient::connect_sync(
         peer_b_uri,
         peer_b_cfg,
@@ -1002,10 +1002,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
                     resync_b.on_session_started(session_id, reconnected, got_initial_kf);
                 }
                 WireInboundItem::Frame { frame, .. }
-                    if frame.kind == NveWireKind::SceneKeyframe =>
+                    if frame.kind == NvWireKind::SceneKeyframe =>
                 {
                     replica_b
-                        .submit_nve2_keyframe(&frame.payload)
+                        .submit_nv02_keyframe(&frame.payload)
                         .expect("apply initial keyframe");
                     resync_b.mark_keyframe_applied();
                     got_initial_kf = true;
@@ -1024,8 +1024,8 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         "Peer B SceneKeyframe must reflect Peer A offline edits: {initial_b_text}"
     );
 
-    // Peer B clicks the button -> sends upstream NVEV v2 EventBatch -> mutates Room::doc!
-    let button_node = find_pressable_node(replica_b.store()).expect("button node in NVE2 store");
+    // Peer B clicks the button -> sends upstream NV0V v2 EventBatch -> mutates Room::doc!
+    let button_node = find_pressable_node(replica_b.store()).expect("button node in NV02 store");
     let mut ev_buf = EventBatchBuf::new();
     ev_buf.push_press(test_surface_id(), button_node, TimestampUs(1_000), 10.0, 10.0);
     let mut ev_wire = Vec::new();
@@ -1048,13 +1048,13 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         }
         while let Some(item) = peer_b.try_recv_item() {
             if let WireInboundItem::Frame { frame, .. } = item {
-                if frame.kind == NveWireKind::CommandDelta {
+                if frame.kind == NvWireKind::CommandDelta {
                     replica_b
-                        .submit_nve2_frame(&frame.payload)
+                        .submit_nv02_frame(&frame.payload)
                         .expect("apply delta");
-                } else if frame.kind == NveWireKind::SceneKeyframe {
+                } else if frame.kind == NvWireKind::SceneKeyframe {
                     replica_b
-                        .submit_nve2_keyframe(&frame.payload)
+                        .submit_nv02_keyframe(&frame.payload)
                         .expect("apply kf");
                 }
                 let txt = collect_store_text(replica_b.store());
@@ -1066,7 +1066,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(peer_a_saw_click, "Peer A (QUIC CRDT) must see Peer B click");
-    assert!(peer_b_saw_click, "Peer B (NVE2) must receive CommandDelta for its click");
+    assert!(peer_b_saw_click, "Peer B (NV02) must receive CommandDelta for its click");
 
     // Verify Peer B WireResyncState KeyframeRequest recovery!
     resync_b.on_overflowed(peer_b_session, || peer_b.request_keyframe().is_ok());
@@ -1074,10 +1074,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline && resync_b.is_waiting_for_keyframe() {
         if let Some(WireInboundItem::Frame { frame, .. }) = peer_b.try_recv_item()
-            && frame.kind == NveWireKind::SceneKeyframe
+            && frame.kind == NvWireKind::SceneKeyframe
         {
             replica_b
-                .submit_nve2_keyframe(&frame.payload)
+                .submit_nv02_keyframe(&frame.payload)
                 .expect("apply resync keyframe");
             resync_b.mark_keyframe_applied();
             break;
@@ -1091,7 +1091,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
 
     // =========================================================================
     // Peer C: Zero-JS HTML DSD browser over real production HTTP/2 + FormRoute
-    //         (real Set-Cookie token, zero custom `x-nve-live-session` header!)
+    //         (real Set-Cookie token, zero custom `x-nv-live-session` header!)
     // =========================================================================
     let h2_tcp = TcpStream::connect(http_addr).await.expect("connect h2");
     let (mut h2_tx, h2_conn) = hyper::client::conn::http2::handshake(
@@ -1116,7 +1116,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         live_resp.headers().get("x-accel-buffering").and_then(|v| v.to_str().ok()),
         Some("no")
     );
-    let live_cookie = extract_cookie_pair(&live_resp, nve_sync_server::DEFAULT_LIVE_SESSION_COOKIE)
+    let live_cookie = extract_cookie_pair(&live_resp, nativeview_sync_server::DEFAULT_LIVE_SESSION_COOKIE)
         .expect("HTTP/2 GET /rooms/live must mint Set-Cookie live session token");
     assert_eq!(live_service.live_sessions().len(), 1);
     let mut live_body = live_resp.into_body();
@@ -1124,7 +1124,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .await
         .expect("initial DSD shell chunk");
     assert!(initial_html.contains("<template shadowrootmode=\"open\">"));
-    assert!(initial_html.contains("name=\"nve-sink\""));
+    assert!(initial_html.contains("name=\"nv-sink\""));
     assert!(initial_html.contains("title=Offline Title"));
     assert!(initial_html.contains("clicks=1"));
     assert!(!initial_html.contains("<script"));
@@ -1153,9 +1153,9 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .expect("collect h1")
         .to_bytes();
     let h1_html = String::from_utf8_lossy(&h1_bytes);
-    assert!(h1_html.contains("data-nve-stream-host=\"prg-fallback\""));
-    assert!(!h1_html.contains("name=\"nve-sink\""));
-    assert!(h1_html.ends_with(NVE_STREAM_END_TRAILER));
+    assert!(h1_html.contains("data-nv-stream-host=\"prg-fallback\""));
+    assert!(!h1_html.contains("name=\"nv-sink\""));
+    assert!(h1_html.ends_with(NV_STREAM_END_TRAILER));
     let post_h1_concurrent = Request::builder()
         .method(Method::POST)
         .uri("/rooms/update-title")
@@ -1212,7 +1212,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .await
         .expect("live DSD delta chunk");
     assert!(
-        delta_chunk.contains("slot=\"nve-slot-board-output\"")
+        delta_chunk.contains("slot=\"nv-slot-board-output\"")
             && delta_chunk.contains("title=From ZeroJS H2"),
         "expected output slot update on Peer C, got: {delta_chunk}"
     );
@@ -1233,10 +1233,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         }
         while let Some(item) = peer_b.try_recv_item() {
             if let WireInboundItem::Frame { frame, .. } = item {
-                if frame.kind == NveWireKind::CommandDelta {
-                    let _ = replica_b.submit_nve2_frame(&frame.payload);
-                } else if frame.kind == NveWireKind::SceneKeyframe {
-                    let _ = replica_b.submit_nve2_keyframe(&frame.payload);
+                if frame.kind == NvWireKind::CommandDelta {
+                    let _ = replica_b.submit_nv02_frame(&frame.payload);
+                } else if frame.kind == NvWireKind::SceneKeyframe {
+                    let _ = replica_b.submit_nv02_keyframe(&frame.payload);
                 }
                 if collect_store_text(replica_b.store()).contains("title=From ZeroJS H2") {
                     b_conv = true;
@@ -1253,18 +1253,18 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     // =========================================================================
     // Connect observer Peer D over QUIC to verify Peer A's cursor presence & abrupt eviction.
     let peer_d_room = RoomHandle::local_client(room_id, PeerId::new(104));
-    let peer_d_uri = NveWireUri {
+    let peer_d_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(quic_port),
         wss_port: None,
         token: "peer-d-crdt".to_owned(),
         cert_sha256: Some(cert_sha),
-        transport: NveWireTransportKind::Quic,
+        transport: NvWireTransportKind::Quic,
         path: "/wire".to_owned(),
         width: None,
         height: None,
     };
-    let peer_d_cfg = NveWireClientConfig::new("peer-d-crdt", "peer-d").with_cert_sha256(cert_sha);
+    let peer_d_cfg = NvWireClientConfig::new("peer-d-crdt", "peer-d").with_cert_sha256(cert_sha);
     let mut peer_d = WireSyncTransport::connect_sync(
         peer_d_room.clone(),
         peer_d_uri,
@@ -1329,7 +1329,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     let _ = read_body_chunk_timeout(&mut live_body, Duration::from_millis(150)).await;
 
     // =========================================================================
-    // Compaction Cap -> NVE_STREAM_END_TRAILER + 303 See Other + RAII cleanup
+    // Compaction Cap -> NV_STREAM_END_TRAILER + 303 See Other + RAII cleanup
     // =========================================================================
     // Drive remaining POST updates until max_live_updates closes Peer C's HTTP/2 stream!
     let mut saw_trailer = false;
@@ -1355,7 +1355,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         }
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
         if let Some(chunk) = read_body_chunk_timeout(&mut live_body, Duration::from_secs(2)).await
-            && chunk.contains(NVE_STREAM_END_TRAILER)
+            && chunk.contains(NV_STREAM_END_TRAILER)
         {
             saw_trailer = true;
             break;
@@ -1363,7 +1363,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     }
     assert!(
         saw_trailer,
-        "crossing max_live_updates must close Peer C's HTTP/2 stream with NVE_STREAM_END_TRAILER"
+        "crossing max_live_updates must close Peer C's HTTP/2 stream with NV_STREAM_END_TRAILER"
     );
     drop(live_body);
 

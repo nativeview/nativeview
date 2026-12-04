@@ -5,15 +5,15 @@
 //! Hover rules are wrapped in `@media (hover:hover)` by default so touch taps on mobile/hybrid
 //! devices never suffer sticky `:hover` states.
 
-use nve_tables::interaction::{CursorKind, InteractionState};
-use nve_tables::tables::StateRulesView;
-use nve_store::NodeStore;
+use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::tables::StateRulesView;
+use nativeview_store::NodeStore;
 
 use crate::css::{format_content_class_with, CssClassNaming};
 use crate::media_css::write_row_patch_view_decls;
 
 /// One compiled, content-addressed CSS interactive pseudo-state rule
-/// (`nve-s-<8hex>`).
+/// (`nv-s-<8hex>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledStateRule {
     pub class_name: String,
@@ -38,12 +38,12 @@ impl CompiledStateRule {
             out.push_str(":active");
         }
         if non_disabled.contains(InteractionState::DRAG_OVER) {
-            out.push_str("[data-nve-drag-over]");
+            out.push_str("[data-nv-drag-over]");
         }
     }
 
-    /// Writes the pseudo-class selector list (e.g. `.nve-s-01234567:hover:focus-visible` or
-    /// `.nve-s-01234567:disabled,.nve-s-01234567[aria-disabled="true"]`) into `out`.
+    /// Writes the pseudo-class selector list (e.g. `.nv-s-01234567:hover:focus-visible` or
+    /// `.nv-s-01234567:disabled,.nv-s-01234567[aria-disabled="true"]`) into `out`.
     pub fn write_selector_into(&self, out: &mut String) {
         let non_disabled = self.state.difference(InteractionState::DISABLED);
         if self.state.contains(InteractionState::DISABLED) {
@@ -108,20 +108,20 @@ pub const fn format_cursor_rule_with(
 ) -> Option<(&'static str, &'static str)> {
     match (cursor, naming) {
         (CursorKind::Auto, _) => None,
-        (CursorKind::Default, CssClassNaming::Readable) => Some(("nve-c-default", "cursor:default;")),
-        (CursorKind::Pointer, CssClassNaming::Readable) => Some(("nve-c-pointer", "cursor:pointer;")),
-        (CursorKind::Text, CssClassNaming::Readable) => Some(("nve-c-text", "cursor:text;")),
-        (CursorKind::Grab, CssClassNaming::Readable) => Some(("nve-c-grab", "cursor:grab;")),
-        (CursorKind::Grabbing, CssClassNaming::Readable) => Some(("nve-c-grabbing", "cursor:grabbing;")),
-        (CursorKind::NotAllowed, CssClassNaming::Readable) => Some(("nve-c-not-allowed", "cursor:not-allowed;")),
-        (CursorKind::ColResize, CssClassNaming::Readable) => Some(("nve-c-col-resize", "cursor:col-resize;")),
-        (CursorKind::RowResize, CssClassNaming::Readable) => Some(("nve-c-row-resize", "cursor:row-resize;")),
-        (CursorKind::Move, CssClassNaming::Readable) => Some(("nve-c-move", "cursor:move;")),
-        (CursorKind::Crosshair, CssClassNaming::Readable) => Some(("nve-c-crosshair", "cursor:crosshair;")),
-        (CursorKind::Progress, CssClassNaming::Readable) => Some(("nve-c-progress", "cursor:progress;")),
-        (CursorKind::Wait, CssClassNaming::Readable) => Some(("nve-c-wait", "cursor:wait;")),
-        (CursorKind::Copy, CssClassNaming::Readable) => Some(("nve-c-copy", "cursor:copy;")),
-        (CursorKind::Alias, CssClassNaming::Readable) => Some(("nve-c-alias", "cursor:alias;")),
+        (CursorKind::Default, CssClassNaming::Readable) => Some(("nv-c-default", "cursor:default;")),
+        (CursorKind::Pointer, CssClassNaming::Readable) => Some(("nv-c-pointer", "cursor:pointer;")),
+        (CursorKind::Text, CssClassNaming::Readable) => Some(("nv-c-text", "cursor:text;")),
+        (CursorKind::Grab, CssClassNaming::Readable) => Some(("nv-c-grab", "cursor:grab;")),
+        (CursorKind::Grabbing, CssClassNaming::Readable) => Some(("nv-c-grabbing", "cursor:grabbing;")),
+        (CursorKind::NotAllowed, CssClassNaming::Readable) => Some(("nv-c-not-allowed", "cursor:not-allowed;")),
+        (CursorKind::ColResize, CssClassNaming::Readable) => Some(("nv-c-col-resize", "cursor:col-resize;")),
+        (CursorKind::RowResize, CssClassNaming::Readable) => Some(("nv-c-row-resize", "cursor:row-resize;")),
+        (CursorKind::Move, CssClassNaming::Readable) => Some(("nv-c-move", "cursor:move;")),
+        (CursorKind::Crosshair, CssClassNaming::Readable) => Some(("nv-c-crosshair", "cursor:crosshair;")),
+        (CursorKind::Progress, CssClassNaming::Readable) => Some(("nv-c-progress", "cursor:progress;")),
+        (CursorKind::Wait, CssClassNaming::Readable) => Some(("nv-c-wait", "cursor:wait;")),
+        (CursorKind::Copy, CssClassNaming::Readable) => Some(("nv-c-copy", "cursor:copy;")),
+        (CursorKind::Alias, CssClassNaming::Readable) => Some(("nv-c-alias", "cursor:alias;")),
         (CursorKind::Default, CssClassNaming::Compact) => Some(("_c0", "cursor:default;")),
         (CursorKind::Pointer, CssClassNaming::Compact) => Some(("_c1", "cursor:pointer;")),
         (CursorKind::Text, CssClassNaming::Compact) => Some(("_c2", "cursor:text;")),
@@ -150,14 +150,14 @@ pub const fn format_cursor_rule(cursor: CursorKind) -> Option<(&'static str, &'s
     format_cursor_rule_with(cursor, naming)
 }
 
-/// Formats a deterministic content-addressed state class token under `naming` (`nve-s-<8hex>`
+/// Formats a deterministic content-addressed state class token under `naming` (`nv-s-<8hex>`
 /// or `_s<6base62>`) for `(state, decls)`.
 pub fn format_state_class_with(
     naming: CssClassNaming,
     state: InteractionState,
     decls: &str,
 ) -> String {
-    format_content_class_with(naming, "nve-s-", "_s", &[&[state.bits(), 0], decls.as_bytes()])
+    format_content_class_with(naming, "nv-s-", "_s", &[&[state.bits(), 0], decls.as_bytes()])
 }
 
 /// Formats a deterministic content-addressed class token for `(state, decls)` using
@@ -178,7 +178,7 @@ pub fn compile_node_state_rules_view_with(
     if rules.is_empty() {
         return;
     }
-    let mut ordered: Vec<(InteractionState, nve_store::RowPatchView<'_>)> = rules
+    let mut ordered: Vec<(InteractionState, nativeview_store::RowPatchView<'_>)> = rules
         .iter()
         .filter(|(s, p)| !s.is_empty() && !p.is_empty())
         .collect();

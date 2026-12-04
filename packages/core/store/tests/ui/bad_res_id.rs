@@ -1,7 +1,7 @@
-use nve_store::{NveTable, ResourceId};
+use nativeview_store::{NvTable, ResourceId};
 
-#[derive(NveTable)]
-#[nve_table(name = "ui.bad_res", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "ui.bad_res", storage = "sparse")]
 struct BadRes {
     #[effect(paint)]
     raw: ResourceId,

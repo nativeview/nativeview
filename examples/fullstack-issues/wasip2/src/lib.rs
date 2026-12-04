@@ -1,22 +1,22 @@
-//! Real `wasm32-wasip2` HTTP Component Model fixture wiring `nve-example-issues-api`
-//! (reusing its shared [`CoreIssueStore`]) + sans-I/O `nve-server` + `nve-http-wasip2`
-//! via `export_nve_wasip2_handler!`.
+//! Real `wasm32-wasip2` HTTP Component Model fixture wiring `nativeview-example-issues-api`
+//! (reusing its shared [`CoreIssueStore`]) + sans-I/O `nativeview-server` + `nativeview-http-wasip2`
+//! via `export_nv_wasip2_handler!`.
 
 use core::cell::OnceCell;
 
 use http::HeaderMap;
-use nve_example_issues_api::{
+use nativeview_example_issues_api::{
     AddComment, AddCommentInput, CloseIssue, CloseIssueInput, CoreIssueStore, CreateIssue,
     CreateIssueInput, GetIssue, GetWorkspaceStats, IssueFilter, IssueId, ListComments, ListIssues,
     RenameIssue, RenameIssueInput, StatsRequest,
 };
-use nve_rpc::{procedures, BoxFuture};
-use nve_server::{
+use nativeview_rpc::{procedures, BoxFuture};
+use nativeview_server::{
     extract_credential, AuthCredential, AuthError, AuthResolver, CorsPolicy, CsrfPolicy, Cx,
     RpcRegistry, Server, ServerConfig,
 };
 
-pub const SESSION_COOKIE_NAME: &str = "nve_issues_session";
+pub const SESSION_COOKIE_NAME: &str = "nv_issues_session";
 pub const DEMO_WEB_COOKIE_TOKEN: &str = "web-demo-session";
 pub const DEMO_NATIVE_BEARER_TOKEN: &str = "native-demo-bearer";
 
@@ -75,8 +75,8 @@ impl AuthResolver<CoreIssueStore, EdgeActor> for EdgeAuth {
 
 pub type EdgeIssuesServer = Server<CoreIssueStore, EdgeActor, EdgeAuth>;
 
-/// Builds the full sans-I/O `nve-server` instance for the WASI P2 issues component, backed by
-/// the shared [`CoreIssueStore`] from `nve-example-issues-api`.
+/// Builds the full sans-I/O `nativeview-server` instance for the WASI P2 issues component, backed by
+/// the shared [`CoreIssueStore`] from `nativeview-example-issues-api`.
 pub fn build_edge_issues_server() -> EdgeIssuesServer {
     let mut reg = RpcRegistry::<CoreIssueStore, EdgeActor>::builder();
 
@@ -143,7 +143,7 @@ pub fn build_edge_issues_server() -> EdgeIssuesServer {
 
 /// Per-component-instance cached server accessor.
 ///
-/// Uses `thread_local! { OnceCell<_> }` + O(1) `Arc::clone` because `nve_server::Server` is
+/// Uses `thread_local! { OnceCell<_> }` + O(1) `Arc::clone` because `nativeview_server::Server` is
 /// intentionally `?Send + ?Sync` on `wasm32`. Note that per-request WASI hosts such as
 /// `wasmtime serve` instantiate a fresh component instance per HTTP request, while persistent
 /// component hosts that reuse an instance share this cached `Server`.
@@ -154,15 +154,15 @@ pub fn edge_server() -> EdgeIssuesServer {
     SERVER.with(|cell| cell.get_or_init(build_edge_issues_server).clone())
 }
 
-nve_http_wasip2::export_nve_wasip2_handler!(edge_server);
+nativeview_http_wasip2::export_nv_wasip2_handler!(edge_server);
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use http::Method;
-    use nve_example_issues_api::Issue;
-    use nve_http_wasip2::testing::MockWasiExchange;
-    use nve_http_wasip2::{handle_exchange, WasiHttpConfig, WasiMethod};
-    use nve_rpc::{CborCodec, RpcCodec, CONTENT_TYPE_CBOR, HEADER_INVALIDATE};
+    use nativeview_example_issues_api::Issue;
+    use nativeview_http_wasip2::testing::MockWasiExchange;
+    use nativeview_http_wasip2::{handle_exchange, WasiHttpConfig, WasiMethod};
+    use nativeview_rpc::{CborCodec, RpcCodec, CONTENT_TYPE_CBOR, HEADER_INVALIDATE};
 
     use super::*;
 
@@ -191,7 +191,7 @@ mod tests {
         let issues: Vec<Issue> = CborCodec::default().decode_bounded(&rep.body).unwrap();
         assert_eq!(issues.len(), 3);
 
-        // 2. Create issue emits Nve-Invalidate header; duplicate title (case-folded) rejects cleanly.
+        // 2. Create issue emits Nv-Invalidate header; duplicate title (case-folded) rejects cleanly.
         let mut create_req = Vec::new();
         CborCodec::default()
             .encode_into(

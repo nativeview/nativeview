@@ -1,6 +1,6 @@
 //! Architectural invariant tests for drag-and-drop lazy listener discipline.
 
-use nve_arch_invariants::{assert_no_violations, drag_drop_guard, repo_index};
+use nativeview_arch_invariants::{assert_no_violations, drag_drop_guard, repo_index};
 
 /// Enforces [INV:drag-drop-zero-idle-listeners].
 #[test]

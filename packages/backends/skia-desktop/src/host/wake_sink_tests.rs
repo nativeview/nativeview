@@ -5,12 +5,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
-use nve_backend_skia::{DirectPaintCtx, PluginCanvas, SkiaTableSystem};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{register_core_tables, Layout};
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia::{DirectPaintCtx, PluginCanvas, SkiaTableSystem};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{register_core_tables, Layout};
 
 use crate::host_bridge::{CoreHostServices, DesktopHostBridge};
 use crate::window_host::DesktopWindowHost;
@@ -19,8 +19,8 @@ use crate::{
     ShellSkiaBackend,
 };
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.desktop_wake_direct_plugin", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.desktop_wake_direct_plugin", storage = "sparse")]
 #[allow(dead_code)]
 struct SpyDirectTable {
     #[effect(paint)]

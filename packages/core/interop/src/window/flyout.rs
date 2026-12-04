@@ -19,9 +19,9 @@ pub const DEFAULT_FLYOUT_ANCHOR_GAP_PX: f32 = 6.0;
 pub const DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS: u64 = 200;
 
 /// Screen edge hosting the OS menu bar, taskbar, or panel where a status item lives
-/// (discriminants match `desktop_menu.nve.rs::BarEdge`).
+/// (discriminants match `desktop_menu.nv.rs::BarEdge`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum BarEdge {
     #[default]

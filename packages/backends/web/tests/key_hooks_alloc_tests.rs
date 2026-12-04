@@ -6,12 +6,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_abi::ValidatedEvent;
-use nve_backend_web::{WebBackend, WebKeyContext, WebKeyDown};
-use nve_engine::ext::input::{DefaultAction, Disposition, InputInterceptor};
-use nve_test_support::count_allocs;
+use nativeview_abi::ValidatedEvent;
+use nativeview_backend_web::{WebBackend, WebKeyContext, WebKeyDown};
+use nativeview_engine::ext::input::{DefaultAction, Disposition, InputInterceptor};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 struct Pass;
 

@@ -1,7 +1,7 @@
 //! ABI type spellings and the C layout of every record on 32-bit and 64-bit targets.
 //!
-//! `#[derive(NveAbi)]` records `rustc`'s field offsets for the build target only. Hosts also run on
-//! 32-bit targets, so this module recomputes every record's C layout for the three data models NVE
+//! `#[derive(NvAbi)]` records `rustc`'s field offsets for the build target only. Hosts also run on
+//! 32-bit targets, so this module recomputes every record's C layout for the three data models NV
 //! runs on, from the field types:
 //!
 //! - **LP64 / LLP64** (64-bit pointers);
@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nve_abi::schema::{AbiFieldDescriptor, AbiFileDescriptor, AbiRecordDescriptor};
+use nativeview_abi::schema::{AbiFieldDescriptor, AbiFileDescriptor, AbiRecordDescriptor};
 
 use crate::error::CodegenError;
 
@@ -65,7 +65,7 @@ impl Scalar {
     }
 }
 
-/// The C data models NVE hosts run on, in [`Width`] order.
+/// The C data models NV hosts run on, in [`Width`] order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     /// 64-bit pointers.
@@ -94,8 +94,8 @@ impl Model {
     }
 }
 
-/// One parsed ABI type spelling (`u32`, `*const NveValue`, `[u32; 5]`, `Option<NveHostInvokeFn>`,
-/// `NveStrSlice`, `()`).
+/// One parsed ABI type spelling (`u32`, `*const NvValue`, `[u32; 5]`, `Option<NvHostInvokeFn>`,
+/// `NvStrSlice`, `()`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty<'a> {
     Unit,
@@ -265,7 +265,7 @@ pub struct RecordLayout<'a> {
     pub size: Width,
     pub align: Width,
     pub fields: Vec<FieldLayout<'a>>,
-    /// Rust `#[repr(C, align(N <= 16))]`, reproduced in C with `NVE_ALIGNAS(N)` (`_Alignas` /
+    /// Rust `#[repr(C, align(N <= 16))]`, reproduced in C with `NV_ALIGNAS(N)` (`_Alignas` /
     /// `alignas`) whenever it exceeds some data model's natural alignment.
     pub alignas: Option<usize>,
     /// Rust `align(N)` that only aligns Rust-owned slabs (it changes no size and no containing
@@ -292,7 +292,7 @@ pub fn layout_records<'a>(
 
 /// [`layout_records`] for files whose records may store records, aliases, or callbacks of an
 /// already laid out header they include (`base`, `base_files`), e.g. the runtime ABI storing
-/// `NveStrSlice` by value.
+/// `NvStrSlice` by value.
 pub fn layout_records_on<'a>(
     base: &[RecordLayout<'a>],
     base_files: &[&'a AbiFileDescriptor],
@@ -496,7 +496,7 @@ fn layout_record<'a>(
     })
 }
 
-/// Largest `align(N)` C reproduces with `NVE_ALIGNAS(N)` (Swift's ClangImporter rejects more).
+/// Largest `align(N)` C reproduces with `NV_ALIGNAS(N)` (Swift's ClangImporter rejects more).
 pub const MAX_C_ALIGNAS: usize = 16;
 
 /// `n` rounded up to `align` (a power of two, so never 0), or `None` on overflow.

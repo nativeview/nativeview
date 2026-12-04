@@ -1,7 +1,7 @@
-use nve_store::NveTable;
+use nativeview_store::NvTable;
 
-#[derive(NveTable)]
-#[nve_table(name = "ui.bad_narrow_i8", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "ui.bad_narrow_i8", storage = "sparse")]
 struct BadNarrowI8 {
     #[effect(paint)]
     #[bits(4)]

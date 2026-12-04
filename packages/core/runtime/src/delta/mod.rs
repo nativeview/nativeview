@@ -1,4 +1,4 @@
-//! `SceneDelta`: the per-frame node change sets published in `NveSceneView` — content-dirty
+//! `SceneDelta`: the per-frame node change sets published in `NvSceneView` — content-dirty
 //! (`dirty_indices`), geometry-only (`moved_indices`), and `removed_ids` — plus the published rects.
 //!
 //! The two index sets are exact and disjoint: a node is in `dirty` when it was created or its row,
@@ -14,10 +14,10 @@
 //! (paint-only edits move no rect), so retained hosts restyle exactly `dirty` instead of walking
 //! the whole tree.
 //!
-//! Each frame also publishes every slot's `box_kinds` fact (`NVE_BOX_KIND_*`): the node's own
+//! Each frame also publishes every slot's `box_kinds` fact (`NV_BOX_KIND_*`): the node's own
 //! effective box under the scene's full style cascade (`show_on`, `@media`, `@container`, state
 //! rules, closed overlay, hidden input), like CSS's computed `display`, so hosts never re-derive
-//! it from the raw `nve.layout.display` base row. It is per node, not inherited: a native view
+//! it from the raw `nv.layout.display` base row. It is per node, not inherited: a native view
 //! hierarchy hides a hidden root's subtree, and a kept-alive closed overlay's subtree keeps its
 //! kinds (no view churn across close / reopen). A slot whose kind flips joins `dirty`, so hosts
 //! re-read its visibility even when its rect did not move. Kinds are re-resolved only where the
@@ -26,21 +26,21 @@
 //! committed `@container` env), and the `Interaction` row owners when the scene's
 //! `interaction_epoch` moved (pseudo-state). A relayout no longer resolves every slot.
 
-use nve_abi::table::effect;
-use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NveLayoutRect};
-use nve_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{Interaction, Responsive, Typography};
+use nativeview_abi::table::effect;
+use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
+use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{Interaction, Responsive, Typography};
 
 use crate::state::layout_rect_to_abi;
 
 #[derive(Default)]
 pub(crate) struct SceneDelta {
     /// Published absolute layout rect per node slot.
-    pub(crate) rects: Vec<NveLayoutRect>,
+    pub(crate) rects: Vec<NvLayoutRect>,
     /// Published box of each node slot relative to its parent's rect (absolute for roots).
-    locals: Vec<NveLayoutRect>,
-    /// Published `NVE_BOX_KIND_*` per node slot (the `box_kinds` scene fact).
+    locals: Vec<NvLayoutRect>,
+    /// Published `NV_BOX_KIND_*` per node slot (the `box_kinds` scene fact).
     pub(crate) box_kinds: Vec<u8>,
     /// The top-layer roots hoisted by the last recorded frame, and this frame's (reused).
     hoisted: Vec<NodeId>,
@@ -103,9 +103,9 @@ impl SceneDelta {
     ) {
         let paragraphs = scene.paragraphs();
         let cap = store.capacity();
-        self.rects.resize(cap, NveLayoutRect::default());
-        self.locals.resize(cap, NveLayoutRect::default());
-        self.box_kinds.resize(cap, NVE_BOX_KIND_BOX);
+        self.rects.resize(cap, NvLayoutRect::default());
+        self.locals.resize(cap, NvLayoutRect::default());
+        self.box_kinds.resize(cap, NV_BOX_KIND_BOX);
         if self.stamp.len() < cap {
             self.stamp.resize(cap, 0);
         }
@@ -164,7 +164,7 @@ impl SceneDelta {
             return;
         };
         self.incremental_rect_passes += 1;
-        let default_rect = NveLayoutRect::default();
+        let default_rect = NvLayoutRect::default();
         for &id in changed_rects {
             let idx = id.index();
             let prev = self.rects.get(idx).copied().unwrap_or(default_rect);
@@ -225,7 +225,7 @@ impl SceneDelta {
             }
             let cidx = child.index();
             self.update_rect_slot(store, scene, cidx);
-            if self.box_kinds.get(cidx).copied() == Some(NVE_BOX_KIND_CONTENTS)
+            if self.box_kinds.get(cidx).copied() == Some(NV_BOX_KIND_CONTENTS)
                 && !store.is_inline_context_root(child)
             {
                 self.inherit_stack.extend_from_slice(store.children(child));
@@ -290,10 +290,10 @@ impl SceneDelta {
         let r = id.and_then(layout_of).unwrap_or_default();
         self.rects[idx] = r;
         let local = match id {
-            None => NveLayoutRect::default(),
+            None => NvLayoutRect::default(),
             Some(id) if top_layer.is_hoisted(id) => r,
             Some(id) => match store.parent(id).and_then(layout_of) {
-                Some(p) => NveLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
+                Some(p) => NvLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
                 None => r,
             },
         };
@@ -331,7 +331,7 @@ impl SceneDelta {
             if let Some(kind) = self.box_kinds.get_mut(id.index())
                 && !store.is_live(id)
             {
-                *kind = NVE_BOX_KIND_BOX;
+                *kind = NV_BOX_KIND_BOX;
             }
         }
         for &id in changes.created.iter().chain(&changes.touched) {
@@ -387,7 +387,7 @@ impl SceneDelta {
 
     /// Re-resolves live `id`'s published kind, dirtying it when it flips. Inline nodes publish
     /// `BOX` (their runs render through the paragraph root, whose hidden runs carry
-    /// `NVE_TEXT_RUN_FLAG_HIDDEN`), and so does the root (the viewport box).
+    /// `NV_TEXT_RUN_FLAG_HIDDEN`), and so does the root (the viewport box).
     #[inline]
     fn refresh_box_kind(&mut self, store: &NodeStore, id: NodeId, effective_box: impl Fn(NodeId) -> EffectiveBox) {
         let idx = id.index();
@@ -398,7 +398,7 @@ impl SceneDelta {
         let kind = if boxed && id != NodeId::ROOT {
             box_kind(effective_box(id))
         } else {
-            NVE_BOX_KIND_BOX
+            NV_BOX_KIND_BOX
         };
         if self.box_kinds[idx] != kind {
             self.box_kinds[idx] = kind;
@@ -489,21 +489,21 @@ impl SceneDelta {
 #[cfg(test)]
 mod tests;
 
-/// The `NVE_BOX_KIND_*` of an effective box.
+/// The `NV_BOX_KIND_*` of an effective box.
 #[inline]
 fn box_kind(b: EffectiveBox) -> u8 {
     if b.is_none() {
-        NVE_BOX_KIND_NONE
+        NV_BOX_KIND_NONE
     } else if b.is_contents() {
-        NVE_BOX_KIND_CONTENTS
+        NV_BOX_KIND_CONTENTS
     } else {
-        NVE_BOX_KIND_BOX
+        NV_BOX_KIND_BOX
     }
 }
 
 /// Bit equality: total and reflexive (a NaN box equals itself; `-0.0` differs from `0.0`), so a
 /// non-finite rect can neither re-list a node every frame nor hide a real change.
 #[inline]
-fn same_bits(a: &NveLayoutRect, b: &NveLayoutRect) -> bool {
+fn same_bits(a: &NvLayoutRect, b: &NvLayoutRect) -> bool {
     [a.x, a.y, a.width, a.height].map(f32::to_bits) == [b.x, b.y, b.width, b.height].map(f32::to_bits)
 }

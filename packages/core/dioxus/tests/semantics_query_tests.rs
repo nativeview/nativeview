@@ -1,13 +1,13 @@
 //! Integration tests for ergonomic WAI-ARIA semantic UI queries on [`DioxusSurface`].
 
-use nve_abi::{FrameId, SurfaceId};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{
     AriaRole, AriaTriState, DioxusSurface, OverlayFlags, OverlayLayer, RoleQuery,
     SemanticQueryError, TextMatch, table_attr_fn,
 };
-use nve_tables::TestIdExt;
-use nve_tables::tables::Overlay;
+use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::Overlay;
 
 #[component]
 fn SemanticFormApp() -> Element {
@@ -40,7 +40,7 @@ fn SemanticFormApp() -> Element {
                 }
             }
             view {
-                nve_table: table_attr_fn(|tx, node| {
+                nv_table: table_attr_fn(|tx, node| {
                     tx.edit::<Overlay>(node)
                         .layer(OverlayLayer::Modal)
                         .options(OverlayFlags::NONE);

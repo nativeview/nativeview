@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! End-to-end `VirtualDom` & `DioxusSurface` integration tests for `nve-sync-dioxus`:
+//! End-to-end `VirtualDom` & `DioxusSurface` integration tests for `nativeview-sync-dioxus`:
 //! 1. Two mounted `VirtualDom` peers linked via `MemorySyncHub` exercising optimistic local
 //!    updates, `is_pending_ack` transitions, and remote CRDT convergence (LWW + RGA + PN-Counter).
 //! 2. `AuthorityMode::ServerValidated` rejection + automatic UI rollback & `last_rejected()`.
@@ -16,20 +16,20 @@ use std::rc::Rc;
 use dioxus_core::{consume_context, use_hook, Element, NoOpMutations, VirtualDom};
 use dioxus_core_macro::component;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{FrameId, NodeId, SurfaceId};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_store::NodeStore;
-use nve_sync::{
+use nativeview_abi::{FrameId, NodeId, SurfaceId};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_store::NodeStore;
+use nativeview_sync::{
     impl_sync_value_cbor, AuthorityMode, CrdtRecord, CrdtValue, MemorySyncHub, OpId, PeerId,
     PeerPrincipal, PresenceTable, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId,
     SyncClient, SyncCounterKey, SyncDoc, SyncKey, SyncListKey, SyncRejectReason,
     PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_sync_dioxus::prelude::*;
-use nve_sync_dioxus::StreamBoundary;
-use nve_tables::TestIdExt;
+use nativeview_sync_dioxus::prelude::*;
+use nativeview_sync_dioxus::StreamBoundary;
+use nativeview_tables::TestIdExt;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -57,7 +57,7 @@ fn sync_room_to_hub<P: RoomPolicy>(
     // Push outbound sync frames from `room`'s SyncClient into `hub`'s room directly via swap-in.
     while let Some(frame) = room.pop_sync_outbound() {
         let bytes = frame.encode_bytes().expect("encode outbound");
-        let decoded = nve_sync::SyncFrame::decode(&bytes, hub.room().config().max_delta_bytes)
+        let decoded = nativeview_sync::SyncFrame::decode(&bytes, hub.room().config().max_delta_bytes)
             .expect("decode outbound");
         let _ = hub.room_mut().handle_sync_frame(sid, decoded, now_ms);
     }
@@ -74,7 +74,7 @@ fn deliver_hub_to_rooms<P: RoomPolicy>(
     peers: &[(SessionId, &RoomHandle)],
     now_ms: u64,
 ) {
-    let mut scratch = nve_sync::PresenceTickScratch::with_capacity(16);
+    let mut scratch = nativeview_sync::PresenceTickScratch::with_capacity(16);
     let _ = hub.room_mut().flush_presence_tick(now_ms, &mut scratch);
 
     for _ in 0..8 {
@@ -92,14 +92,14 @@ fn deliver_hub_to_rooms<P: RoomPolicy>(
                 continue;
             };
             match pkt.channel {
-                nve_sync::OutboundChannel::ReliableSync => {
-                    let frame = nve_sync::SyncFrame::decode(&pkt.payload, max_delta)
+                nativeview_sync::OutboundChannel::ReliableSync => {
+                    let frame = nativeview_sync::SyncFrame::decode(&pkt.payload, max_delta)
                         .expect("decode reliable sync");
                     room.ingest_sync_frame(frame, now_ms)
                         .expect("ingest sync frame");
                 }
-                nve_sync::OutboundChannel::ReliablePresence
-                | nve_sync::OutboundChannel::PresenceDatagram => {
+                nativeview_sync::OutboundChannel::ReliablePresence
+                | nativeview_sync::OutboundChannel::PresenceDatagram => {
                     let _ = room
                         .ingest_presence_bytes(&pkt.payload, now_ms)
                         .expect("ingest presence");
@@ -132,7 +132,7 @@ impl RoomPolicy for RejectBannedTitlePolicy {
         principal: &PeerPrincipal,
         record: &CrdtRecord,
     ) -> Result<(), (SyncRejectReason, &'static str)> {
-        if principal.role == nve_sync::PeerRole::ReadOnly {
+        if principal.role == nativeview_sync::PeerRole::ReadOnly {
             return Err((SyncRejectReason::Unauthorized, "read-only"));
         }
         if let CrdtRecord::LwwSet {
@@ -432,12 +432,12 @@ fn cursor_30hz_updates_trigger_zero_rerenders_of_owner_and_meta_components() {
         name: "Bob".to_owned(),
         color: "green".to_owned(),
     };
-    let bob_bytes = match nve_sync::SyncValue::to_crdt_value(&bob).expect("encode bob") {
+    let bob_bytes = match nativeview_sync::SyncValue::to_crdt_value(&bob).expect("encode bob") {
         CrdtValue::Bytes(b) => b,
         _ => unreachable!(),
     };
     let mut buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-    let join_entry = nve_sync::PresenceEntryRef::new(
+    let join_entry = nativeview_sync::PresenceEntryRef::new(
         PeerId::new(2),
         1,
         Some((10.0, 20.0)),
@@ -445,9 +445,9 @@ fn cursor_30hz_updates_trigger_zero_rerenders_of_owner_and_meta_components() {
         &bob_bytes,
     )
     .expect("bob join");
-    let len = nve_sync::encode_single_presence_into(
+    let len = nativeview_sync::encode_single_presence_into(
         room_id,
-        nve_sync::PresenceOp::Update,
+        nativeview_sync::PresenceOp::Update,
         1_000,
         join_entry,
         &mut buf,
@@ -469,7 +469,7 @@ fn cursor_30hz_updates_trigger_zero_rerenders_of_owner_and_meta_components() {
         let now = 1_000 + u64::from(seq) * 33;
         let x = seq as f32 * 5.0;
         let y = seq as f32 * 2.5;
-        let entry = nve_sync::PresenceEntryRef::new(
+        let entry = nativeview_sync::PresenceEntryRef::new(
             PeerId::new(2),
             seq,
             Some((x, y)),
@@ -477,9 +477,9 @@ fn cursor_30hz_updates_trigger_zero_rerenders_of_owner_and_meta_components() {
             &bob_bytes,
         )
         .expect("cursor entry");
-        let n = nve_sync::encode_single_presence_into(
+        let n = nativeview_sync::encode_single_presence_into(
             room_id,
-            nve_sync::PresenceOp::Update,
+            nativeview_sync::PresenceOp::Update,
             now as u32,
             entry,
             &mut buf,
@@ -541,7 +541,7 @@ fn key_switch_and_unmount_recycle_slot_signals_without_leaks() {
 
     #[component]
     fn Child(idx: u64) -> Element {
-        let key = SyncKey::<u64>::from_state_key(nve_sync::StateKey::from_raw(500 + idx));
+        let key = SyncKey::<u64>::from_state_key(nativeview_sync::StateKey::from_raw(500 + idx));
         let st = use_synced_state(key, move || idx * 10);
         let _ = st.get();
         rsx! { text { "child" } }
@@ -644,16 +644,16 @@ fn in_process_doc_room_handle_and_live_slots_emit_stream_boundary_roles() {
     }
 
     let mut web = WebBackend::new();
-    nve_web_html_web::register_web_html_systems(web.table_registry_mut());
+    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, SduiRoot).with_context(room.clone());
     surface.commit_to(FrameId(1), &mut web).expect("initial commit");
 
     let html = web.render_html(surface.store());
     assert!(html.contains("Connected:Server SSR Title"), "{html}");
-    assert!(html.contains("data-nve-stream-slot=\"feed\""), "{html}");
-    assert!(html.contains("data-nve-slot-role=\"output\""), "{html}");
-    assert!(html.contains("data-nve-stream-slot=\"composer\""), "{html}");
-    assert!(html.contains("data-nve-slot-role=\"input\""), "{html}");
+    assert!(html.contains("data-nv-stream-slot=\"feed\""), "{html}");
+    assert!(html.contains("data-nv-slot-role=\"output\""), "{html}");
+    assert!(html.contains("data-nv-stream-slot=\"composer\""), "{html}");
+    assert!(html.contains("data-nv-slot-role=\"input\""), "{html}");
 
     let find = |store: &NodeStore, tid: &str| -> NodeId {
         store.get_by_test_id(tid)
@@ -690,8 +690,8 @@ fn in_process_doc_room_handle_and_live_slots_emit_stream_boundary_roles() {
 #[test]
 fn review_regressions_idle_wakes_rebind_unmount_zero_cbor_room_swap_and_rollback() {
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use nve_sync::{
-        decode_presence_meta, encode_single_presence_into, NveCrdtDelta, PresenceEntryRef,
+    use nativeview_sync::{
+        decode_presence_meta, encode_single_presence_into, NvCrdtDelta, PresenceEntryRef,
         PresenceFrameView, PresenceOp, SyncBody, SyncError, SyncFrame, SyncValue, VersionVector,
     };
 
@@ -808,7 +808,7 @@ fn review_regressions_idle_wakes_rebind_unmount_zero_cbor_room_swap_and_rollback
         RoomId::of("wrong.room"),
         SyncBody::SyncDelta {
             room_epoch: 3,
-            delta: NveCrdtDelta::new(PeerId::new(8), VersionVector::new(), Vec::new()),
+            delta: NvCrdtDelta::new(PeerId::new(8), VersionVector::new(), Vec::new()),
         },
     );
     assert!(matches!(
@@ -819,7 +819,7 @@ fn review_regressions_idle_wakes_rebind_unmount_zero_cbor_room_swap_and_rollback
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 99,
-            delta: NveCrdtDelta::new(PeerId::new(8), VersionVector::new(), Vec::new()),
+            delta: NvCrdtDelta::new(PeerId::new(8), VersionVector::new(), Vec::new()),
         },
     );
     assert!(matches!(
@@ -1007,7 +1007,7 @@ fn review_regressions_idle_wakes_rebind_unmount_zero_cbor_room_swap_and_rollback
     svdom.in_runtime(|| {
         for i in 0..300u64 {
             let (slot, ver) = room_b
-                .ensure_slot(nve_sync::StateKey::from_raw(9000 + i), nve_sync::SyncSlotKind::Lww)
+                .ensure_slot(nativeview_sync::StateKey::from_raw(9000 + i), nativeview_sync::SyncSlotKind::Lww)
                 .unwrap();
             let _ = live_bridge.acquire_slot_signal(slot, ver);
             live_bridge.release_slot_signal(slot);

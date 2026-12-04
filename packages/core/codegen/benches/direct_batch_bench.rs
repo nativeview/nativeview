@@ -23,7 +23,7 @@ mod native {
     use std::time::{Duration, SystemTime};
 
     use criterion::{BenchmarkId, Criterion, Throughput, criterion_group};
-    use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+    use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
     const BATCH_SERVICES_SPEC: &str = include_str!("../tests/fixtures/batch_services.rs");
 
@@ -36,15 +36,15 @@ use std::time::Instant;
 use batch_services::{
     BatchRecord, DesktopMenuBackend, DesktopMenuBatch, DesktopMenuBatchIter, DesktopMenuBatchOpRef,
     DirectDesktopMenuClient, DirectNoteVaultClient, MenuError, MenuItemKind, MenuRect,
-    NoteVaultAsyncBackend, NoteVaultBackend, NoteVaultBatch, NveModDesktopMenuHostOps,
-    NveModNoteVaultHostOps, box_desktop_menu_host_ops, box_note_vault_host_ops,
+    NoteVaultAsyncBackend, NoteVaultBackend, NoteVaultBatch, NvModDesktopMenuHostOps,
+    NvModNoteVaultHostOps, box_desktop_menu_host_ops, box_note_vault_host_ops,
     wire::{
         WireDesktopMenuClient, WireNoteVaultClient, dispatch_desktop_menu_wire,
         dispatch_note_vault_wire,
     },
 };
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{BatchError, BatchReplyToken, OwnedHostOps, SurfaceId, SurfaceToken};
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{BatchError, BatchReplyToken, OwnedHostOps, SurfaceId, SurfaceToken};
 
 struct LockFreeMenu;
 impl DesktopMenuBackend for LockFreeMenu {
@@ -176,9 +176,9 @@ impl ByteTransport for BatchWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id == batch_services::NVE_MOD_DESKTOP_MENU_SERVICE_ID.raw() {
+        if service_id == batch_services::NV_MOD_DESKTOP_MENU_SERVICE_ID.raw() {
             dispatch_desktop_menu_wire(self.menu.as_ref(), method_id, req, on_reply)
-        } else if service_id == batch_services::NVE_MOD_NOTE_VAULT_SERVICE_ID.raw() {
+        } else if service_id == batch_services::NV_MOD_NOTE_VAULT_SERVICE_ID.raw() {
             dispatch_note_vault_wire(self.vault.as_ref(), method_id, req, on_reply)
         } else {
             Err(TransportError::Unsupported)
@@ -190,9 +190,9 @@ impl ByteTransport for BatchWireTransport {
 }
 
 struct BenchState {
-    _owned_menu: OwnedHostOps<NveModDesktopMenuHostOps>,
-    _owned_mutex_menu: OwnedHostOps<NveModDesktopMenuHostOps>,
-    _owned_vault: OwnedHostOps<NveModNoteVaultHostOps>,
+    _owned_menu: OwnedHostOps<NvModDesktopMenuHostOps>,
+    _owned_mutex_menu: OwnedHostOps<NvModDesktopMenuHostOps>,
+    _owned_vault: OwnedHostOps<NvModNoteVaultHostOps>,
     direct_menu: DirectDesktopMenuClient,
     mutex_menu: DirectDesktopMenuClient,
     direct_vault: DirectNoteVaultClient,
@@ -208,7 +208,7 @@ struct BenchState {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_batch_bench_create() -> *mut c_void {
+pub extern "C" fn nv_batch_bench_create() -> *mut c_void {
     let menu = Arc::new(LockFreeMenu);
     let mm = Arc::new(MutexMenu::default());
     let vault = Arc::new(Some64Vault {
@@ -250,7 +250,7 @@ pub extern "C" fn nve_batch_bench_create() -> *mut c_void {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_batch_bench_destroy(ptr: *mut c_void) {
+pub unsafe extern "C" fn nv_batch_bench_destroy(ptr: *mut c_void) {
     if !ptr.is_null() {
         drop(unsafe { Box::from_raw(ptr.cast::<BenchState>()) });
     }
@@ -288,7 +288,7 @@ fn encode_mixed_vault(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, iters: u64) -> u64 {
+pub unsafe extern "C" fn nv_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, iters: u64) -> u64 {
     let st = unsafe { &mut *ptr.cast::<BenchState>() };
     let n = (n as usize).min(st.void_inputs.len());
     let start = Instant::now();
@@ -572,7 +572,7 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
     impl LoadedBatchBench {
         fn build_and_load() -> Self {
             let dir = std::env::temp_dir().join(format!(
-                "nve_direct_batch_bench_{}",
+                "nv_direct_batch_bench_{}",
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&dir);
@@ -582,12 +582,12 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
             let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
             out.write_to_dir(&dir).expect("write generated Rust");
 
-            let (nve_abi_rlib, dep_dirs) = locate_nve_abi_for_bench();
+            let (nv_abi_rlib, dep_dirs) = locate_nv_abi_for_bench();
             let gen_rs = dir.join(&out.files[0].relative_path);
             let gen_rlib = dir.join("libbatch_services.rlib");
             run_rustc(
                 &dir,
-                &nve_abi_rlib,
+                &nv_abi_rlib,
                 &dep_dirs,
                 &["--crate-type=lib", "--crate-name=batch_services", "-C", "opt-level=3"],
                 &[],
@@ -598,13 +598,13 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
             let harness_rs = dir.join("bench_batch_cdylib.rs");
             std::fs::write(&harness_rs, GENERATED_BATCH_CDYLIB_SRC).expect("write batch cdylib");
             let cdylib = dir.join(format!(
-                "{}nve_direct_batch_bench.{}",
+                "{}nv_direct_batch_bench.{}",
                 std::env::consts::DLL_PREFIX,
                 std::env::consts::DLL_EXTENSION
             ));
             run_rustc(
                 &dir,
-                &nve_abi_rlib,
+                &nv_abi_rlib,
                 &dep_dirs,
                 &["--crate-type=cdylib", "-C", "opt-level=3", "-C", "lto=thin"],
                 &[("batch_services", gen_rlib.as_path())],
@@ -635,13 +635,13 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
 
             // SAFETY: Exported symbol signatures match `GENERATED_BATCH_CDYLIB_SRC`.
             let create: extern "C" fn() -> *mut c_void =
-                unsafe { core::mem::transmute(load_sym("nve_batch_bench_create")) };
-            // SAFETY: Matches `nve_batch_bench_destroy`.
+                unsafe { core::mem::transmute(load_sym("nv_batch_bench_create")) };
+            // SAFETY: Matches `nv_batch_bench_destroy`.
             let destroy: unsafe extern "C" fn(*mut c_void) =
-                unsafe { core::mem::transmute(load_sym("nve_batch_bench_destroy")) };
-            // SAFETY: Matches `nve_batch_bench_run`.
+                unsafe { core::mem::transmute(load_sym("nv_batch_bench_destroy")) };
+            // SAFETY: Matches `nv_batch_bench_run`.
             let run_fn: unsafe extern "C" fn(*mut c_void, u32, u32, u64) -> u64 =
-                unsafe { core::mem::transmute(load_sym("nve_batch_bench_run")) };
+                unsafe { core::mem::transmute(load_sym("nv_batch_bench_run")) };
 
             let state = create();
             assert!(!state.is_null());
@@ -679,8 +679,8 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
         }
     }
 
-    fn locate_nve_abi_for_bench() -> (PathBuf, Vec<PathBuf>) {
-        black_box(nve_abi::NVE_DIRECT_BATCH_VERSION);
+    fn locate_nv_abi_for_bench() -> (PathBuf, Vec<PathBuf>) {
+        black_box(nativeview_abi::NV_DIRECT_BATCH_VERSION);
         let exe = std::env::current_exe().expect("current_exe");
         let exe_dir = exe.parent().expect("exe parent");
         let needle = b"run_direct_batch_ffi";
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
                 .filter(|p| {
                     p.file_name()
                         .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("libnve_abi-") && n.ends_with(".rlib"))
+                        .is_some_and(|n| n.starts_with("libnativeview_abi-") && n.ends_with(".rlib"))
                 })
                 .filter(|p| {
                     std::fs::read(p)
@@ -717,7 +717,7 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
         let mut candidates = Vec::new();
         let mut dep_dirs = Vec::new();
         for pkg in std::fs::read_dir(build_root).into_iter().flatten().flatten() {
-            let is_abi = pkg.file_name() == "nve-abi";
+            let is_abi = pkg.file_name() == "nativeview-abi";
             for hash in std::fs::read_dir(pkg.path()).into_iter().flatten().flatten() {
                 let out = hash.path().join("out");
                 if !out.is_dir() {
@@ -732,13 +732,13 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
         let (_, best) = candidates
             .into_iter()
             .max_by_key(|(t, _)| *t)
-            .expect("Phase 5 batch-enabled libnve_abi-*.rlib");
+            .expect("Phase 5 batch-enabled libnativeview_abi-*.rlib");
         (best, dep_dirs)
     }
 
     fn run_rustc(
         work_dir: &Path,
-        nve_abi_rlib: &Path,
+        nv_abi_rlib: &Path,
         dep_dirs: &[PathBuf],
         args: &[&str],
         externs: &[(&str, &Path)],
@@ -751,7 +751,7 @@ pub unsafe extern "C" fn nve_batch_bench_run(ptr: *mut c_void, op: u32, n: u32, 
             cmd.arg("-L").arg(format!("dependency={}", d.display()));
         }
         cmd.arg("--extern")
-            .arg(format!("nve_abi={}", nve_abi_rlib.display()));
+            .arg(format!("nativeview_abi={}", nv_abi_rlib.display()));
         for (name, rlib) in externs {
             cmd.arg("--extern")
                 .arg(format!("{name}={}", rlib.display()));

@@ -1,4 +1,4 @@
-//! Issue Board view (`ActiveView::Board`) built on shared `nve-ui` primitives (`TabsRoot`,
+//! Issue Board view (`ActiveView::Board`) built on shared `nativeview-ui` primitives (`TabsRoot`,
 //! `TabList`, `TabTrigger`, `Input`, `Button`, `Card`, `Badge`) with live search, custom issue
 //! composer, and scrollable task cards with PNG avatar `Image`s.
 //!
@@ -6,9 +6,9 @@
 //! typing re-renders the composer only; each [`TaskCard`] is memoized on its task so a status
 //! change re-renders one card.
 
-use nve_dioxus::prelude::*;
-use nve_dioxus::use_direct_host;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::use_direct_host;
+use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit,
     Input, TabList, TabTrigger, TabsRoot,
 };
@@ -60,7 +60,7 @@ fn board_button_style(s: &StudioStyle, width: u32, active: bool) -> TypedStyle {
 /// New-issue composer: the only board part subscribed to `board_draft`.
 #[component]
 fn BoardComposer() -> Element {
-    nve_dioxus::render_probe::record_render("BoardComposer");
+    nativeview_dioxus::render_probe::record_render("BoardComposer");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -68,9 +68,9 @@ fn BoardComposer() -> Element {
     let host_sub = host.clone();
     rsx! {
         view {
-            nve_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
+            nv_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
             view {
-                nve_style: TypedStyle::new().flex_1(),
+                nv_style: TypedStyle::new().flex_1(),
                 Input {
                     test_id: Some("board-new-task-input".into()),
                     placeholder: Some("New custom issue title...".into()),
@@ -89,7 +89,7 @@ fn BoardComposer() -> Element {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: Some("board-new-task-submit".into()),
-                nve_style: Some(board_button_style(&s, 56, true)),
+                nv_style: Some(board_button_style(&s, 56, true)),
                 on_press: move |_| {
                     if store.update(|st| st.submit_new_task_draft()) {
                         let services = store.services();
@@ -104,7 +104,7 @@ fn BoardComposer() -> Element {
 
 #[component]
 pub(crate) fn BoardView() -> Element {
-    nve_dioxus::render_probe::record_render("BoardView");
+    nativeview_dioxus::render_probe::record_render("BoardView");
     let store = use_studio();
     let s = use_studio_style();
     let board = store.board.read();
@@ -128,14 +128,14 @@ pub(crate) fn BoardView() -> Element {
         TabsRoot {
             value: Some(filter_key(filter).to_string()),
             id_prefix: Some("board-filter".into()),
-            nve_style: Some(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).gap(0.0)),
+            nv_style: Some(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).gap(0.0)),
             on_change: move |next: String| {
                 let flt = parse_filter(&next);
                 store.update(|st| st.set_board_filter(flt));
             },
             TabList {
                 accessibility_label: Some("Board issue filter".into()),
-                nve_style: Some(
+                nv_style: Some(
                     TypedStyle::new()
                         .width_pct(100.0)
                         .flex_shrink(0.0)
@@ -154,7 +154,7 @@ pub(crate) fn BoardView() -> Element {
                         key: "{tid}",
                         value: filter_key(flt).to_string(),
                         test_id: Some(tid.into()),
-                        nve_style: Some(
+                        nv_style: Some(
                             TypedStyle::new()
                                 .width_px(pill_w as f32)
                                 .height_px(26.0)
@@ -176,16 +176,16 @@ pub(crate) fn BoardView() -> Element {
         }
 
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_col()
                 .gap(5.0)
                 .outline(row),
             view {
-                nve_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
+                nv_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
                 view {
-                    nve_style: TypedStyle::new().flex_1(),
+                    nv_style: TypedStyle::new().flex_1(),
                     Input {
                         test_id: Some("board-search-input".into()),
                         placeholder: Some("Filter issues...".into()),
@@ -199,7 +199,7 @@ pub(crate) fn BoardView() -> Element {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some("board-search-clear".into()),
-                        nve_style: Some(board_button_style(&s, 48, false)),
+                        nv_style: Some(board_button_style(&s, 48, false)),
                         on_press: move |_| store.update(|st| st.set_board_search_query("")),
                         "Clear"
                     }
@@ -209,7 +209,7 @@ pub(crate) fn BoardView() -> Element {
         }
 
         scrollview {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_1()
                 .flex_col()
@@ -225,7 +225,7 @@ pub(crate) fn BoardView() -> Element {
 /// One issue card; re-renders only when its task, focus, or the style changes.
 #[component]
 fn TaskCard(task: TaskItem, focused: bool) -> Element {
-    nve_dioxus::render_probe::record_render("TaskCard");
+    nativeview_dioxus::render_probe::record_render("TaskCard");
     let store = use_studio();
     let s = use_studio_style();
     let tid = task.id;
@@ -266,41 +266,41 @@ fn TaskCard(task: TaskItem, focused: bool) -> Element {
             variant: CardVariant::Elevated,
             padding: Some(s.m.card_pad as f32),
             gap: Some(s.m.card_gap as f32),
-            nve_style: Some(card_style),
+            nv_style: Some(card_style),
             view {
-                nve_style: row_between().outline(s.row()),
+                nv_style: row_between().outline(s.row()),
                 pressable {
                     test_id: "task-open-{tid}",
-                    nve_style: row_center(6.0),
+                    nv_style: row_center(6.0),
                     onpress: move |_| store.update(|st| {
                         let _ = st.navigate_to(StudioRoute::Task { id: tid });
                     }),
                     Badge {
                         label: task.priority.label().to_string(),
                         variant: priority_badge_variant(task.priority),
-                        nve_style: Some(p_style),
+                        nv_style: Some(p_style),
                     }
-                    text { nve_style: text_style(muted, 11.0), "{task.key}" }
+                    text { nv_style: text_style(muted, 11.0), "{task.key}" }
                 }
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some(format!("task-status-{tid}")),
-                    nve_style: Some(st_btn_style),
+                    nv_style: Some(st_btn_style),
                     on_press: move |_| store.update(|st| st.cycle_task_status(tid)),
                     "{task.status.label()}"
                 }
             }
-            text { nve_style: text_style(s.t.text.primary, 12.0), "{task.title}" }
+            text { nv_style: text_style(s.t.text.primary, 12.0), "{task.title}" }
             view {
-                nve_style: row_center(6.0).width_pct(100.0).flex_shrink(0.0),
+                nv_style: row_center(6.0).width_pct(100.0).flex_shrink(0.0),
                 Image {
                     test_id: Some(format!("task-avatar-{tid}")),
                     src: avatar_src,
                     alt: Some(task.assignee.clone()),
                     fit: ImageFit::Cover,
                     accessibility_label: Some(format!("Assignee avatar {}", task.assignee)),
-                    nve_style: Some(
+                    nv_style: Some(
                         TypedStyle::new()
                             .width_px(18.0)
                             .height_px(18.0)
@@ -309,7 +309,7 @@ fn TaskCard(task: TaskItem, focused: bool) -> Element {
                             .border(1.0, s.t.border.default),
                     ),
                 }
-                text { nve_style: text_style(muted, 11.0), "{meta_line}" }
+                text { nv_style: text_style(muted, 11.0), "{meta_line}" }
             }
         }
     }

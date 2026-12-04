@@ -2,9 +2,9 @@
 //! the `winit` host (`Resized`, `ScaleFactorChanged`, deferred reconcile) and headless multi-window
 //! hosts, so tests exercise the production code rather than a copy.
 
-use nve_abi::SurfaceId;
-use nve_engine::Viewport;
-use nve_interop::{WindowManager, WindowRect};
+use nativeview_abi::SurfaceId;
+use nativeview_engine::Viewport;
+use nativeview_interop::{WindowManager, WindowRect};
 
 use crate::host_bridge::DesktopHostBridge;
 use crate::session::DesktopSession;

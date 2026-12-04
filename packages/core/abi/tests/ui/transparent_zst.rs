@@ -1,7 +1,7 @@
-use nve_abi::NveAbi;
+use nativeview_abi::NvAbi;
 
 #[repr(transparent)]
-#[derive(NveAbi)]
+#[derive(NvAbi)]
 struct EmptyTransparent(pub ());
 
 fn main() {}

@@ -4,8 +4,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_abi::{NveModStatus, NVE_DIRECT_EVENT_FLAG_RETAINED};
-use nve_wire::{
+use nativeview_abi::{NvModStatus, NV_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_wire::{
     encode_host_rpc_frame, HostRpcMsg, RpcLaneSender, MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 use tokio::sync::Notify;
@@ -59,7 +59,7 @@ impl OutboundFifo {
                 // Guarantee the caller always receives an error reply instead of hanging forever.
                 let fallback = HostRpcMsg::CallResp {
                     call_id,
-                    status: NveModStatus::Codec.as_i32(),
+                    status: NvModStatus::Codec.as_i32(),
                     payload: Vec::new(),
                 };
                 let Ok(bytes) = encode_host_rpc_frame(&fallback, 0) else {
@@ -119,7 +119,7 @@ impl OutboundFifo {
             return;
         };
         let retained_key =
-            ((flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0).then_some((service_id, event_id));
+            ((flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0).then_some((service_id, event_id));
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed {
             return;

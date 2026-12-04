@@ -1,8 +1,8 @@
-//! Standalone embedded crash-safe binary KV / record store (`NVE_STORAGE_WAL` append-only WAL) with
+//! Standalone embedded crash-safe binary KV / record store (`NV_STORAGE_WAL` append-only WAL) with
 //! direct [`KvStore`], [`KvStoreManager`], [`StorageBackend`], [`NativeStorage`], and
 //! [`MemoryStorage`] APIs.
 //!
-//! Pure Rust library with zero dependency on `nve-engine`, `nve-store`, or `nve-host-services`.
+//! Pure Rust library with zero dependency on `nativeview-engine`, `nativeview-store`, or `nativeview-host-services`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -15,15 +15,15 @@ mod wal;
 
 use core::fmt;
 
-use nve_codec::{CodecError, DEFAULT_MAX_ITEMS};
+use nativeview_codec::{CodecError, DEFAULT_MAX_ITEMS};
 
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
 pub use direct::{storage_error_to_status, DirectStorageEngine};
 pub use engine::{KvStore, KvStoreManager};
 pub use spec::{
     default_execute_storage_batch, StorageBatch, StorageBatchIter, StorageBatchOpRef,
-    StorageHybrid, NVE_MOD_STORAGE_METHOD_DELETE, NVE_MOD_STORAGE_METHOD_GET,
-    NVE_MOD_STORAGE_METHOD_PUT, NVE_MOD_STORAGE_SCHEMA_HASH, NVE_MOD_STORAGE_SERVICE_ID,
+    StorageHybrid, NV_MOD_STORAGE_METHOD_DELETE, NV_MOD_STORAGE_METHOD_GET,
+    NV_MOD_STORAGE_METHOD_PUT, NV_MOD_STORAGE_SCHEMA_HASH, NV_MOD_STORAGE_SERVICE_ID,
 };
 pub use wal::{
     STORAGE_WAL_COMMIT_MARKER, STORAGE_WAL_FILE_EXT, STORAGE_WAL_HEADER_LEN, STORAGE_WAL_MAGIC,

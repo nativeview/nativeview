@@ -1,10 +1,10 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_island::{
+use nativeview_island::{
     island_storage_key, IslandCommand, IslandConfig, IslandProps, IslandState, IslandTrigger,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 fn bench_island_core(c: &mut Criterion) {
     c.bench_function("island/config_parse_and_ws_url", |b| {
@@ -40,7 +40,7 @@ fn bench_island_core(c: &mut Criterion) {
     };
     let props = IslandProps {
         app: "studio".into(),
-        src: "/examples/_islands/studio/0123456789abcdef/nve_web_shell.js".into(),
+        src: "/examples/_islands/studio/0123456789abcdef/nativeview_web_shell.js".into(),
         instance: "island-studio".into(),
         config: String::new(),
         trigger: IslandTrigger::Load,

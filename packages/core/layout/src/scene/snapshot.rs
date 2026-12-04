@@ -1,13 +1,13 @@
 //! Value-type layout/visual snapshots and visibility helpers over `NodeStore`.
 
-use nve_abi::ColorRgba;
-use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
-use nve_tables::tables::{Layout as NveLayout, Typography, box_visual};
-use nve_store::{Length, NodeId, NodeStore};
+use nativeview_abi::ColorRgba;
+use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+use nativeview_tables::tables::{Layout as NvLayout, Typography, box_visual};
+use nativeview_store::{Length, NodeId, NodeStore};
 
 /// Extracts a value-type [`LayoutSnapshot`] from `store` for `id`.
 pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
-    let Some(l) = store.try_row::<NveLayout>(id) else {
+    let Some(l) = store.try_row::<NvLayout>(id) else {
         return LayoutSnapshot::default();
     };
     let px = |len: Length| if len.is_points() { len.value() } else { 0.0 };
@@ -25,13 +25,13 @@ pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
         flex_grow: l.flex_grow(),
         flex_shrink: l.flex_shrink(),
         gap: px(l.row_gap()).max(px(l.column_gap())),
-        padding: nve_abi::EdgeInsets {
+        padding: nativeview_abi::EdgeInsets {
             top: px(l.padding_top()),
             right: px(l.padding_right()),
             bottom: px(l.padding_bottom()),
             left: px(l.padding_left()),
         },
-        margin: nve_abi::EdgeInsets {
+        margin: nativeview_abi::EdgeInsets {
             top: px(l.margin_top()),
             right: px(l.margin_right()),
             bottom: px(l.margin_bottom()),

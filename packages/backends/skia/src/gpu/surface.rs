@@ -2,7 +2,7 @@
 //! offscreen hardware GPU render targets when `skia-metal` / `skia-vulkan` / `skia-d3d` are
 //! active, with automatic fallback to [`CpuSkiaSurface`].
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 use super::d3d12;
@@ -106,7 +106,7 @@ impl GpuSurface {
 
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
         match self {
@@ -122,7 +122,7 @@ impl GpuSurface {
 
     pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Option<R> {
         match self {

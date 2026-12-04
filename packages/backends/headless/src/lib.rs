@@ -1,5 +1,5 @@
-//! Pure-Rust headless [`nve_engine::StoreBackend`] generic over any [`StoreLayoutEngine`]
-//! (defaulting to `nve_layout::TaffyStoreLayout` directly over `NodeStore` word columns).
+//! Pure-Rust headless [`nativeview_engine::StoreBackend`] generic over any [`StoreLayoutEngine`]
+//! (defaulting to `nativeview_layout::TaffyStoreLayout` directly over `NodeStore` word columns).
 //!
 //! Wraps [`LaidOutScene`] and adds mutation diffing, hit testing, and ASCII tree + rect
 //! inspection.
@@ -14,27 +14,27 @@ mod semantics;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use nve_engine::{LayoutRect, Viewport};
-use nve_layout::{LaidOutScene, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nve_store::{EventBatchBuf, NodeId, NodeStore, SurfaceId, TableSlot};
-use nve_tables::tables::TextContent;
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_layout::{LaidOutScene, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
+use nativeview_store::{EventBatchBuf, NodeId, NodeStore, SurfaceId, TableSlot};
+use nativeview_tables::tables::TextContent;
 
-pub use nve_engine::InteractionTracker;
-pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
-pub use nve_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle};
-pub use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
-pub use nve_tables::tables::{AriaRole, AriaTriState};
-pub use nve_tables::layout_ext::{
+pub use nativeview_engine::InteractionTracker;
+pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+pub use nativeview_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle};
+pub use nativeview_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
+pub use nativeview_tables::tables::{AriaRole, AriaTriState};
+pub use nativeview_tables::layout_ext::{
     GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack, GridTrackPlacement,
     GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
 };
-pub use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-pub use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
-pub use nve_tables::tables::Display;
-pub use nve_tables::{RowPatch, StylePatchExt};
-pub use nve_layout::{layout_snapshot_of, visual_snapshot_of};
+pub use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+pub use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+pub use nativeview_tables::tables::Display;
+pub use nativeview_tables::{RowPatch, StylePatchExt};
+pub use nativeview_layout::{layout_snapshot_of, visual_snapshot_of};
 
-pub(crate) use nve_layout::MAX_TREE_DEPTH;
+pub(crate) use nativeview_layout::MAX_TREE_DEPTH;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeadlessMutation {
@@ -126,8 +126,8 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.viewport()
     }
 
-    /// See [`nve_layout::LaidOutScene::set_media_env`].
-    pub fn set_media_env(&mut self, env: nve_tables::media::MediaEnv) -> bool {
+    /// See [`nativeview_layout::LaidOutScene::set_media_env`].
+    pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> bool {
         self.scene.set_media_env(env)
     }
 
@@ -185,12 +185,12 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         ) {
             let r = backend.layout_of(id).unwrap_or_default();
             let _ = write!(out, "{:indent$}Node#{} ({:.0},{:.0} {:.0}×{:.0})", "", id.raw(), r.x, r.y, r.width, r.height, indent = depth * 2);
-            if let Some(dbg) = store.try_row::<nve_tables::tables::DebugId>(id)
+            if let Some(dbg) = store.try_row::<nativeview_tables::tables::DebugId>(id)
                 && !dbg.test_id().is_empty()
             {
                 let _ = write!(out, " [{}]", dbg.test_id());
             }
-            if let Some(tc) = store.try_row::<nve_tables::tables::TextContent>(id)
+            if let Some(tc) = store.try_row::<nativeview_tables::tables::TextContent>(id)
                 && !tc.text().is_empty()
             {
                 let _ = write!(out, " \"{}\"", tc.text());
@@ -205,7 +205,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         out
     }
 
-    /// Events queued for the next [`nve_engine::StoreBackend::drain_events`] (e.g. synthetic
+    /// Events queued for the next [`nativeview_engine::StoreBackend::drain_events`] (e.g. synthetic
     /// input injected by tests or harnesses through the typed `EventBatchBuf::push_*` builders).
     #[inline]
     pub fn pending_events_mut(&mut self) -> &mut EventBatchBuf {

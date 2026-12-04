@@ -1,4 +1,4 @@
-//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nve.table_semantics`
+//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nv.table_semantics`
 //! ([`TableSemanticsWebSystem`]).
 //!
 //! Emits WAI-ARIA table/grid metadata (`aria-rowcount`, `aria-colcount`, `aria-rowindex`,
@@ -8,15 +8,15 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_abi::num::format_u64;
-pub use nve_accessibility::{
+use nativeview_abi::num::format_u64;
+pub use nativeview_accessibility::{
     ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSortDirection,
 };
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{
     WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 const ROW_COUNT_MASK: u32 = 1u32 << TableSemantics::ROW_COUNT.word();
 const COL_COUNT_MASK: u32 = 1u32 << TableSemantics::COL_COUNT.word();
@@ -26,7 +26,7 @@ const ROW_SPAN_MASK: u32 = 1u32 << TableSemantics::ROW_SPAN.word();
 const COL_SPAN_MASK: u32 = 1u32 << TableSemantics::COL_SPAN.word();
 const SORT_MASK: u32 = 1u32 << TableSemantics::SORT.word();
 
-/// [`WebTableSystem`] plugin for [`TableSemantics`] (`nve.table_semantics`).
+/// [`WebTableSystem`] plugin for [`TableSemantics`] (`nv.table_semantics`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TableSemanticsWebSystem;
 

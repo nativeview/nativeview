@@ -1,17 +1,17 @@
 //! Semantic color slots and 14-color resolved [`ChartPalette`] (`FlatResource`).
 //!
 //! Native backends (Skia, Apple, Android) and standalone SVG paint the resolved `Rgba` values
-//! directly; the Web leaf emits them as `--nve-chart-*` CSS custom properties in `resolve_style`
+//! directly; the Web leaf emits them as `--nv-chart-*` CSS custom properties in `resolve_style`
 //! so static 4-polarity SSR diffing swaps dark/light/high-contrast palettes without mutating SVG.
 
 use core::fmt::Write as _;
 
-use nve_abi::Key64;
-use nve_store::{FlatResource, Rgba, ValidatedWords};
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
 /// Semantic color slot referenced by chart series, treemap tiles, heatmap cells, and axes.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Series0)]
 pub enum ChartColorSlot {
     #[default]
@@ -38,45 +38,45 @@ impl ChartColorSlot {
         Self::from_u8((index % 6) as u8)
     }
 
-    /// CSS custom property name (`--nve-chart-*`) emitted by `nve-charts-web`.
+    /// CSS custom property name (`--nv-chart-*`) emitted by `nativeview-charts-web`.
     #[inline]
     pub const fn css_var_name(self) -> &'static str {
         match self {
-            Self::Series0 => "--nve-chart-s0",
-            Self::Series1 => "--nve-chart-s1",
-            Self::Series2 => "--nve-chart-s2",
-            Self::Series3 => "--nve-chart-s3",
-            Self::Series4 => "--nve-chart-s4",
-            Self::Series5 => "--nve-chart-s5",
-            Self::Bg => "--nve-chart-bg",
-            Self::Surface => "--nve-chart-surface",
-            Self::Grid => "--nve-chart-grid",
-            Self::Axis => "--nve-chart-axis",
-            Self::Text => "--nve-chart-text",
-            Self::TextMuted => "--nve-chart-muted",
-            Self::Focus => "--nve-chart-focus",
-            Self::Threshold => "--nve-chart-threshold",
+            Self::Series0 => "--nv-chart-s0",
+            Self::Series1 => "--nv-chart-s1",
+            Self::Series2 => "--nv-chart-s2",
+            Self::Series3 => "--nv-chart-s3",
+            Self::Series4 => "--nv-chart-s4",
+            Self::Series5 => "--nv-chart-s5",
+            Self::Bg => "--nv-chart-bg",
+            Self::Surface => "--nv-chart-surface",
+            Self::Grid => "--nv-chart-grid",
+            Self::Axis => "--nv-chart-axis",
+            Self::Text => "--nv-chart-text",
+            Self::TextMuted => "--nv-chart-muted",
+            Self::Focus => "--nv-chart-focus",
+            Self::Threshold => "--nv-chart-threshold",
         }
     }
 
-    /// CSS `var(--nve-chart-*)` expression referenced inside Web SVG elements.
+    /// CSS `var(--nv-chart-*)` expression referenced inside Web SVG elements.
     #[inline]
     pub const fn css_var(self) -> &'static str {
         match self {
-            Self::Series0 => "var(--nve-chart-s0)",
-            Self::Series1 => "var(--nve-chart-s1)",
-            Self::Series2 => "var(--nve-chart-s2)",
-            Self::Series3 => "var(--nve-chart-s3)",
-            Self::Series4 => "var(--nve-chart-s4)",
-            Self::Series5 => "var(--nve-chart-s5)",
-            Self::Bg => "var(--nve-chart-bg)",
-            Self::Surface => "var(--nve-chart-surface)",
-            Self::Grid => "var(--nve-chart-grid)",
-            Self::Axis => "var(--nve-chart-axis)",
-            Self::Text => "var(--nve-chart-text)",
-            Self::TextMuted => "var(--nve-chart-muted)",
-            Self::Focus => "var(--nve-chart-focus)",
-            Self::Threshold => "var(--nve-chart-threshold)",
+            Self::Series0 => "var(--nv-chart-s0)",
+            Self::Series1 => "var(--nv-chart-s1)",
+            Self::Series2 => "var(--nv-chart-s2)",
+            Self::Series3 => "var(--nv-chart-s3)",
+            Self::Series4 => "var(--nv-chart-s4)",
+            Self::Series5 => "var(--nv-chart-s5)",
+            Self::Bg => "var(--nv-chart-bg)",
+            Self::Surface => "var(--nv-chart-surface)",
+            Self::Grid => "var(--nv-chart-grid)",
+            Self::Axis => "var(--nv-chart-axis)",
+            Self::Text => "var(--nv-chart-text)",
+            Self::TextMuted => "var(--nv-chart-muted)",
+            Self::Focus => "var(--nv-chart-focus)",
+            Self::Threshold => "var(--nv-chart-threshold)",
         }
     }
 }
@@ -200,7 +200,7 @@ impl ChartPalette {
 }
 
 impl FlatResource for ChartPalette {
-    const KIND: Key64 = Key64::of("nve.res.chart_palette");
+    const KIND: Key64 = Key64::of("nv.res.chart_palette");
     type View<'a> = ChartPalette;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

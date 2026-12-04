@@ -1,7 +1,7 @@
 //! Time-driven eased transitions ([`TimedTransition`]), unified [`MotionTrack`]s, and the
 //! zero-idle-CPU [`MotionClock`] track slab.
 
-use nve_abi::{Key64, NodeId};
+use nativeview_abi::{Key64, NodeId};
 
 use crate::easing::EasingCurve;
 use crate::interpolate::lerp_f32;

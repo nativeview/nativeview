@@ -1,8 +1,8 @@
 //! Taffy CSS Grid style traits of [`StyleView`]: word-encoded track lists, placements, and the
 //! `@container`-aware template resolution.
 
-use nve_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
-use nve_tables::tables::{GridItem, GridLayout, GridTracks, GridTracksIter};
+use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
+use nativeview_tables::tables::{GridItem, GridLayout, GridTracks, GridTracksIter};
 
 use taffy::geometry::{Line, MinMax, Size};
 use taffy::style::{

@@ -1,13 +1,13 @@
 //! Interactive `:::demo{id="..."}` / `<LiveDemo id="..." />` playground frame with `Preview | Code`
-//! `nve_ui` WAI-ARIA tabs and `data-nve-island` / `data-nve-hydrate` progressive hydration attributes.
+//! `nativeview_ui` WAI-ARIA tabs and `data-nv-island` / `data-nv-hydrate` progressive hydration attributes.
 
 use std::sync::Arc;
 
 use dioxus_core_macro::Props;
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_mdx::{Block, IslandTrigger, highlight_code};
-use nve_ui::{Separator, TabList, TabPanel, TabTrigger, TabsRoot};
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::{Block, IslandTrigger, highlight_code};
+use nativeview_ui::{Separator, TabList, TabPanel, TabTrigger, TabsRoot};
 
 use crate::registry::PlaygroundRenderer;
 use crate::render::code_block::HighlightedCodeView;
@@ -41,7 +41,7 @@ pub fn LiveDemoView(
 ) -> Element {
     let mut state = use_docs_state();
     let tab_group = format!("demo-mode-{id}-{scope_key}");
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let mode = snap.active_tab(&tab_group, "preview");
     let entry = snap.playgrounds.get(&id).cloned();
@@ -81,11 +81,11 @@ pub fn LiveDemoView(
             test_id: "docs-demo-{id}",
             accessibility_role: "region",
             accessibility_label: "{display_title}",
-            nve_table: crate::render::html_data_attrs(vec![
-                ("nve-island".to_owned(), id.clone()),
-                ("nve-hydrate".to_owned(), hydrate_str.to_owned()),
+            nv_table: crate::render::html_data_attrs(vec![
+                ("nativeview-island".to_owned(), id.clone()),
+                ("nv-hydrate".to_owned(), hydrate_str.to_owned()),
             ]),
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_col()
                 .radius(10.0)
@@ -97,14 +97,14 @@ pub fn LiveDemoView(
                 value: Some(normalized_mode.to_owned()),
                 default_value: "preview".to_owned(),
                 id_prefix: Some(format!("docs-demo-{id}")),
-                nve_style: Some(TypedStyle::new().width_pct(100.0).gap(0.0)),
+                nv_style: Some(TypedStyle::new().width_pct(100.0).gap(0.0)),
                 on_change: move |next: String| {
                     state.write().set_active_tab(group_for_change.clone(), next);
                 },
 
                 // Header with title, hydration strategy badge, and Preview | Code TabList
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
@@ -114,7 +114,7 @@ pub fn LiveDemoView(
                         .padding_xy(12.0, 8.0),
 
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .flex_row()
                             .flex_wrap(FlexWrap::Wrap)
                             .flex_shrink(1.0)
@@ -122,17 +122,17 @@ pub fn LiveDemoView(
                             .align_items(FlexAlign::Center)
                             .gap(8.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(700).color(theme.text.primary),
+                            nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(700).color(theme.text.primary),
                             "{display_title}"
                         }
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .padding_xy(6.0, 1.0)
                                 .radius(4.0)
                                 .bg(theme.surface.base)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{hydrate_str}"
                             }
                         }
@@ -140,17 +140,17 @@ pub fn LiveDemoView(
 
                     TabList {
                         accessibility_label: Some(format!("{display_title} view mode")),
-                        nve_style: Some(TypedStyle::new().flex_shrink(0.0).padding(2.0).gap(4.0)),
+                        nv_style: Some(TypedStyle::new().flex_shrink(0.0).padding(2.0).gap(4.0)),
                         TabTrigger {
                             value: "preview".to_owned(),
                             test_id: Some(format!("docs-demo-tab-preview-{id}")),
-                            nve_style: Some(TypedStyle::new().padding_xy(9.0, 4.0)),
+                            nv_style: Some(TypedStyle::new().padding_xy(9.0, 4.0)),
                             "Preview"
                         }
                         TabTrigger {
                             value: "code".to_owned(),
                             test_id: Some(format!("docs-demo-tab-code-{id}")),
-                            nve_style: Some(TypedStyle::new().padding_xy(9.0, 4.0)),
+                            nv_style: Some(TypedStyle::new().padding_xy(9.0, 4.0)),
                             "Code"
                         }
                     }
@@ -161,7 +161,7 @@ pub fn LiveDemoView(
                 TabPanel {
                     value: "preview".to_owned(),
                     test_id: Some(format!("docs-demo-preview-{id}")),
-                    nve_style: Some(
+                    nv_style: Some(
                         TypedStyle::new()
                             .width_pct(100.0)
                             .min_height_px(min_height as f32)
@@ -177,7 +177,7 @@ pub fn LiveDemoView(
                         }
                     } else {
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
+                            nv_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                             "Interactive demo '{id}' is not registered in PlaygroundRegistry."
                         }
                     }
@@ -186,7 +186,7 @@ pub fn LiveDemoView(
                 TabPanel {
                     value: "code".to_owned(),
                     test_id: Some(format!("docs-demo-code-{id}")),
-                    nve_style: Some(
+                    nv_style: Some(
                         TypedStyle::new()
                             .width_pct(100.0)
                             .padding(10.0)

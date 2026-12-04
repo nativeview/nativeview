@@ -1,7 +1,7 @@
 //! Low-level little-endian binary reader/writer primitives and sub-record encoders/decoders
 //! for the binary [`super::WorkspaceState`] snapshot codec.
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use crate::ui::islands::{IslandCardState, IslandHostKind, IslandsSnapshot};
 

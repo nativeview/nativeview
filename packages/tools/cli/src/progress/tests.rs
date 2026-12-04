@@ -1,11 +1,11 @@
-//! Behavioral tests for `nve progress` (`run_status`, `run_set`, `run_snapshot`, `run_check`).
+//! Behavioral tests for `nv progress` (`run_status`, `run_set`, `run_snapshot`, `run_check`).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_progress_schema::{
+use nativeview_progress_schema::{
     ArchTrap, AreaEntry, Areas, DeferredModule, LeafStatus, Level, ModuleCategory, ModuleEntry,
     PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH, ProgressDisposition, ProgressDoc, RubricEntry,
     SCHEMA_VERSION, TrapPosition, UiItem, UiMaturity, UiSection, UiStatus, UiTier,
@@ -19,7 +19,7 @@ struct TempRepo(PathBuf);
 impl TempRepo {
     fn new(label: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "nve-progress-cli-test-{label}-{}-{}",
+            "nv-progress-cli-test-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -67,7 +67,7 @@ impl TempRepo {
         self.write("packages/modules/camera/Cargo.toml", "[package]\nname = \"cam\"\n");
         self.write(
             "packages/modules/camera/src/spec.rs",
-            "#[nve_hybrid_spec(interface_id = 0x0019)] mod camera {}\n",
+            "#[nativeview_hybrid_spec(interface_id = 0x0019)] mod camera {}\n",
         );
         self.write("packages/modules/camera/web/Cargo.toml", "[package]\nname = \"cam-web\"\n");
         self.write("packages/tools/cli/Cargo.toml", "[package]\nname = \"cli\"\n");

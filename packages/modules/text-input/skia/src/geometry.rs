@@ -1,13 +1,13 @@
 //! Pure geometry, BiDi hit-testing, horizontal scrolling, selection rects, and device-pixel-snapped
-//! caret/IME rect calculations for `nve.text_input` on Skia.
+//! caret/IME rect calculations for `nv.text_input` on Skia.
 
-use nve_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{resolve_inherited_font, Layout, TextContent};
-use nve_text_input::{effective_multiline, is_password_input, InputKind, TextInput};
+use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{resolve_inherited_font, Layout, TextContent};
+use nativeview_text_input::{effective_multiline, is_password_input, InputKind, TextInput};
 
-use nve_backend_skia::{CosmicTextEngine, DEFAULT_FONT_WEIGHT};
+use nativeview_backend_skia::{CosmicTextEngine, DEFAULT_FONT_WEIGHT};
 
 pub(crate) const CARET_WIDTH: f32 = 2.0;
 pub const DEFAULT_TEXT_INPUT_FONT_SIZE: f32 = 14.0;
@@ -98,7 +98,7 @@ pub fn compute_text_input_inner_rect(
     let (pad_l, pad_r, mut pad_t, pad_b) = store
         .try_row::<Layout>(id)
         .map(|l| {
-            let px = |len: nve_store::Length| {
+            let px = |len: nativeview_store::Length| {
                 if len.is_points() {
                     len.value().max(0.0)
                 } else {

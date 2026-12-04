@@ -1,20 +1,20 @@
-/// Pluggable interactive Flutter [NveTableOverlay] for `nve.text_input` ([TextInputTable]):
-/// mounts a live [EditableText] with controlled-text sync ([NveControlledText] +
+/// Pluggable interactive Flutter [NvTableOverlay] for `nv.text_input` ([TextInputTable]):
+/// mounts a live [EditableText] with controlled-text sync ([NvControlledText] +
 /// `SceneFact::ValueGeneration`), IME composition events, grapheme-safe `maxLength` clamping,
 /// autofill hints, secure masking, submit, and focus/blur routing via `RuntimeEvent.tableText`.
 library;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_text_input_dart/nve_text_input_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 import 'text_input_flutter_hints.dart';
 
-/// Frame-independent snapshot of one live `nve.text_input` node captured by
-/// [NveTextInputFlutterOverlay].
-final class NveTextInputOverlaySnapshot extends NveOverlayNodeSnapshot {
-  const NveTextInputOverlaySnapshot({
+/// Frame-independent snapshot of one live `nv.text_input` node captured by
+/// [NvTextInputFlutterOverlay].
+final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
+  const NvTextInputOverlaySnapshot({
     required super.nodeId,
     required super.rect,
     required super.textStyle,
@@ -51,7 +51,7 @@ final class NveTextInputOverlaySnapshot extends NveOverlayNodeSnapshot {
 
   @override
   bool operator ==(Object other) =>
-      other is NveTextInputOverlaySnapshot &&
+      other is NvTextInputOverlaySnapshot &&
       other.nodeId == nodeId &&
       other.rect == rect &&
       other.textStyle == textStyle &&
@@ -96,28 +96,28 @@ final class NveTextInputOverlaySnapshot extends NveOverlayNodeSnapshot {
       );
 }
 
-/// Interactive Flutter widget overlay for `nve.text_input`, mounted via [NveCanvasView.overlays].
-final class NveTextInputFlutterOverlay extends NveTableOverlay<NveTextInputOverlaySnapshot> {
-  const NveTextInputFlutterOverlay();
+/// Interactive Flutter widget overlay for `nv.text_input`, mounted via [NvCanvasView.overlays].
+final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> {
+  const NvTextInputFlutterOverlay();
 
   @override
   Key64 get tableKey => TextInputTable.key;
 
   @override
-  NveTextInputOverlaySnapshot? capture(
-    NveSceneTree tree,
+  NvTextInputOverlaySnapshot? capture(
+    NvSceneTree tree,
     TableReader table,
     int row,
     int index,
     Rect visualRect,
-    NveTextStyle textStyle, {
+    NvTextStyle textStyle, {
     required bool visible,
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
   }) {
     final s = tree.s;
-    return NveTextInputOverlaySnapshot(
+    return NvTextInputOverlaySnapshot(
       nodeId: s.nodeId(index),
       rect: visualRect,
       textStyle: textStyle,
@@ -136,29 +136,29 @@ final class NveTextInputFlutterOverlay extends NveTableOverlay<NveTextInputOverl
       maxLength: table.optU32(row, TextInputTable.maxLength) ?? 0,
       valueGen: table.u32(row, TextInputTable.valueGen),
       listeners: table.eventMask(row, TextInputTable.eventsWord),
-      innerPadding: NveTextInputFlutterHints.innerPadding(tree, index, visualRect, textStyle.fontSize),
+      innerPadding: NvTextInputFlutterHints.innerPadding(tree, index, visualRect, textStyle.fontSize),
     );
   }
 
   @override
-  Widget buildOverlay(BuildContext context, NveCanvasController controller, NveTextInputOverlaySnapshot snapshot) =>
-      _NveTextInputOverlayWidget(controller: controller, snapshot: snapshot);
+  Widget buildOverlay(BuildContext context, NvCanvasController controller, NvTextInputOverlaySnapshot snapshot) =>
+      _NvTextInputOverlayWidget(controller: controller, snapshot: snapshot);
 }
 
-class _NveTextInputOverlayWidget extends StatefulWidget {
-  const _NveTextInputOverlayWidget({required this.controller, required this.snapshot});
+class _NvTextInputOverlayWidget extends StatefulWidget {
+  const _NvTextInputOverlayWidget({required this.controller, required this.snapshot});
 
-  final NveCanvasController controller;
-  final NveTextInputOverlaySnapshot snapshot;
+  final NvCanvasController controller;
+  final NvTextInputOverlaySnapshot snapshot;
 
   @override
-  State<_NveTextInputOverlayWidget> createState() => _NveTextInputOverlayWidgetState();
+  State<_NvTextInputOverlayWidget> createState() => _NvTextInputOverlayWidgetState();
 }
 
-class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> {
+class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   late final TextEditingController _textController;
   late final FocusNode _focusNode;
-  final NveControlledText _controlled = NveControlledText();
+  final NvControlledText _controlled = NvControlledText();
   bool _wasFocused = false;
   bool _wasComposing = false;
   String _lastComposingText = '';
@@ -170,11 +170,11 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
     _textController = TextEditingController(text: snap.value);
     _controlled.appPublished(snap.value, snap.value, valueGen: snap.valueGen);
     _textController.addListener(_onEditingValueChanged);
-    _focusNode = FocusNode(debugLabel: 'NveTextInput(${snap.nodeId})')..addListener(_onFocusChanged);
+    _focusNode = FocusNode(debugLabel: 'NvTextInput(${snap.nodeId})')..addListener(_onFocusChanged);
   }
 
   @override
-  void didUpdateWidget(covariant _NveTextInputOverlayWidget oldWidget) {
+  void didUpdateWidget(covariant _NvTextInputOverlayWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     final snap = widget.snapshot;
     final val = _textController.value;
@@ -228,7 +228,7 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
   void _emitCompositionIfSubscribed(int eventId, String text) {
     final bit = textInputEventBit(eventId);
     if (bit != 0 && (widget.snapshot.listeners & bit) != 0) {
-      _emitTableText(eventId, NveTextInputFlutterHints.wellFormedUtf16(text));
+      _emitTableText(eventId, NvTextInputFlutterHints.wellFormedUtf16(text));
     }
   }
 
@@ -262,8 +262,8 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
       _emitCompositionIfSubscribed(TextInputTable.eventCompositionEnd, ended);
     }
 
-    final repaired = NveTextInputFlutterHints.wellFormedUtf16(incoming.text);
-    final clamped = NveTextInputFlutterHints.clampGraphemes(repaired, snap.maxLength);
+    final repaired = NvTextInputFlutterHints.wellFormedUtf16(incoming.text);
+    final clamped = NvTextInputFlutterHints.clampGraphemes(repaired, snap.maxLength);
     if (clamped != incoming.text || (forceEndComposition && incoming.composing.isValid)) {
       _controlled.withHostWrite(() {
         final sel = incoming.selection;
@@ -376,31 +376,31 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
               readOnly: snap.readOnly || !enabled,
               obscureText: masked,
               maxLines: effectiveMultiline ? null : 1,
-              keyboardType: NveTextInputFlutterHints.keyboardType(
+              keyboardType: NvTextInputFlutterHints.keyboardType(
                 secure: snap.secure,
                 multiline: snap.multiline,
                 inputKind: snap.inputKind,
                 inputMode: snap.inputMode,
               ),
-              textInputAction: NveTextInputFlutterHints.inputAction(
+              textInputAction: NvTextInputFlutterHints.inputAction(
                 secure: snap.secure,
                 multiline: snap.multiline,
                 inputKind: snap.inputKind,
                 inputMode: snap.inputMode,
               ),
-              textCapitalization: NveTextInputFlutterHints.capitalization(
+              textCapitalization: NvTextInputFlutterHints.capitalization(
                 secure: snap.secure,
                 inputKind: snap.inputKind,
                 inputMode: snap.inputMode,
                 autofill: snap.autofill,
               ),
-              autocorrect: NveTextInputFlutterHints.autocorrect(
+              autocorrect: NvTextInputFlutterHints.autocorrect(
                 secure: snap.secure,
                 inputKind: snap.inputKind,
                 inputMode: snap.inputMode,
                 autofill: snap.autofill,
               ),
-              autofillHints: NveTextInputFlutterHints.autofillHints(snap.autofill),
+              autofillHints: NvTextInputFlutterHints.autofillHints(snap.autofill),
               onSubmitted: _onSubmitted,
             ),
           ],

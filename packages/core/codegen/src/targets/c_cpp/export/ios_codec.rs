@@ -1,4 +1,4 @@
-//! Binary `nve::host::BinWriter` / `BinReader` helpers for iOS ObjC++ RN Fabric `export_rn`.
+//! Binary `nv::host::BinWriter` / `BinReader` helpers for iOS ObjC++ RN Fabric `export_rn`.
 
 use crate::naming::{cpp_ident, escape_c_like_string, to_camel_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec};
@@ -16,14 +16,14 @@ pub(crate) fn emit_objc_codec_helpers(
 
     writeln!(out, "namespace {{");
     writeln!(out, "template <typename T>");
-    writeln!(out, "struct NveIsStdOptional : std::false_type {{}};");
+    writeln!(out, "struct NvIsStdOptional : std::false_type {{}};");
     writeln!(out, "template <typename T>");
-    writeln!(out, "struct NveIsStdOptional<std::optional<T>> : std::true_type {{}};");
+    writeln!(out, "struct NvIsStdOptional<std::optional<T>> : std::true_type {{}};");
     writeln!(out);
     if uses_dynamic {
         writeln!(
             out,
-            "void nveWriteFollyDynamic(nve::host::BinWriter &w, const folly::dynamic &v) {{"
+            "void nvWriteFollyDynamic(nv::host::BinWriter &w, const folly::dynamic &v) {{"
         );
         writeln!(out, "  if (v.isNull()) {{ w.write_null(); }}");
         writeln!(out, "  else if (v.isBool()) {{ w.write_bool(v.asBool()); }}");
@@ -43,7 +43,7 @@ pub(crate) fn emit_objc_codec_helpers(
         );
         writeln!(
             out,
-            "    for (const auto &el : v) {{ nveWriteFollyDynamic(w, el); }}"
+            "    for (const auto &el : v) {{ nvWriteFollyDynamic(w, el); }}"
         );
         writeln!(out, "    w.end(m);");
         writeln!(out, "  }} else if (v.isObject()) {{");
@@ -53,7 +53,7 @@ pub(crate) fn emit_objc_codec_helpers(
         );
         writeln!(out, "    for (const auto &kv : v.items()) {{");
         writeln!(out, "      w.write_map_key(kv.first.asString());");
-        writeln!(out, "      nveWriteFollyDynamic(w, kv.second);");
+        writeln!(out, "      nvWriteFollyDynamic(w, kv.second);");
         writeln!(out, "    }}");
         writeln!(out, "    w.end(m);");
         writeln!(out, "  }} else {{ w.write_null(); }}");
@@ -61,45 +61,45 @@ pub(crate) fn emit_objc_codec_helpers(
         writeln!(out);
         writeln!(
             out,
-            "folly::dynamic nveReadFollyDynamic(nve::host::BinReader &r) {{"
+            "folly::dynamic nvReadFollyDynamic(nv::host::BinReader &r) {{"
         );
         writeln!(out, "  switch (r.peek_tag()) {{");
         writeln!(
             out,
-            "    case nve::host::BinTag::Null: r.read_null(); return nullptr;"
+            "    case nv::host::BinTag::Null: r.read_null(); return nullptr;"
         );
         writeln!(
             out,
-            "    case nve::host::BinTag::Bool: return r.read_bool();"
+            "    case nv::host::BinTag::Bool: return r.read_bool();"
         );
-        writeln!(out, "    case nve::host::BinTag::I64: return r.read_i64();");
-        writeln!(out, "    case nve::host::BinTag::F64: return r.read_f64();");
+        writeln!(out, "    case nv::host::BinTag::I64: return r.read_i64();");
+        writeln!(out, "    case nv::host::BinTag::F64: return r.read_f64();");
         writeln!(
             out,
-            "    case nve::host::BinTag::Str: return std::string(r.read_str());"
+            "    case nv::host::BinTag::Str: return std::string(r.read_str());"
         );
-        writeln!(out, "    case nve::host::BinTag::Bytes: {{");
+        writeln!(out, "    case nv::host::BinTag::Bytes: {{");
         writeln!(out, "      auto b = r.read_bytes();");
         writeln!(out, "      folly::dynamic arr = folly::dynamic::array;");
         writeln!(out, "      for (uint8_t byte : b) {{ arr.push_back(static_cast<int>(byte)); }}");
         writeln!(out, "      return arr;");
         writeln!(out, "    }}");
-        writeln!(out, "    case nve::host::BinTag::Array: {{");
+        writeln!(out, "    case nv::host::BinTag::Array: {{");
         writeln!(out, "      auto m = r.begin_array();");
         writeln!(out, "      folly::dynamic arr = folly::dynamic::array;");
         writeln!(
             out,
-            "      for (uint32_t i = 0; i < m.count && r.ok(); ++i) {{ arr.push_back(nveReadFollyDynamic(r)); }}"
+            "      for (uint32_t i = 0; i < m.count && r.ok(); ++i) {{ arr.push_back(nvReadFollyDynamic(r)); }}"
         );
         writeln!(out, "      r.end(m);");
         writeln!(out, "      return arr;");
         writeln!(out, "    }}");
-        writeln!(out, "    case nve::host::BinTag::Map: {{");
+        writeln!(out, "    case nv::host::BinTag::Map: {{");
         writeln!(out, "      auto m = r.begin_map();");
         writeln!(out, "      folly::dynamic obj = folly::dynamic::object;");
         writeln!(out, "      for (uint32_t i = 0; i < m.count && r.ok(); ++i) {{");
         writeln!(out, "        std::string k(r.read_map_key());");
-        writeln!(out, "        obj[std::move(k)] = nveReadFollyDynamic(r);");
+        writeln!(out, "        obj[std::move(k)] = nvReadFollyDynamic(r);");
         writeln!(out, "      }}");
         writeln!(out, "      r.end(m);");
         writeln!(out, "      return obj;");
@@ -115,9 +115,9 @@ pub(crate) fn emit_objc_codec_helpers(
     }
 
     for s in structs {
-        let fn_w = format!("nveWriteStruct{}", s.name);
+        let fn_w = format!("nvWriteStruct{}", s.name);
         writeln!(out, "template <typename T>");
-        writeln!(out, "[[maybe_unused]] void {fn_w}(nve::host::BinWriter &w, const T &val) {{");
+        writeln!(out, "[[maybe_unused]] void {fn_w}(nv::host::BinWriter &w, const T &val) {{");
         writeln!(out, "  auto _m = w.begin_map({});", s.fields.len());
         for f in &s.fields {
             let key = escape_c_like_string(&f.name);
@@ -129,11 +129,11 @@ pub(crate) fn emit_objc_codec_helpers(
         writeln!(out, "}}");
         writeln!(out);
 
-        let fn_r = format!("nveReadStruct{}", s.name);
+        let fn_r = format!("nvReadStruct{}", s.name);
         writeln!(out, "template <typename T>");
-        writeln!(out, "[[maybe_unused]] T {fn_r}(nve::host::BinReader &r) {{");
+        writeln!(out, "[[maybe_unused]] T {fn_r}(nv::host::BinReader &r) {{");
         writeln!(out, "  T out{{}};");
-        writeln!(out, "  if (r.peek_tag() != nve::host::BinTag::Map) {{ r.skip_value(); return out; }}");
+        writeln!(out, "  if (r.peek_tag() != nv::host::BinTag::Map) {{ r.skip_value(); return out; }}");
         writeln!(out, "  auto _m = r.begin_map();");
         writeln!(out, "  for (uint32_t _i = 0; _i < _m.count && r.ok(); ++_i) {{");
         writeln!(out, "    const std::string_view _k = r.read_map_key();");
@@ -159,7 +159,7 @@ pub(crate) fn emit_objc_codec_helpers(
         if has_methods {
             writeln!(
                 out,
-                "[[maybe_unused]] void nveWriteObjcStruct{}(nve::host::BinWriter &w, id obj) {{",
+                "[[maybe_unused]] void nvWriteObjcStruct{}(nv::host::BinWriter &w, id obj) {{",
                 s.name
             );
             writeln!(out, "  NSDictionary *dict = [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;");
@@ -185,7 +185,7 @@ pub(crate) fn emit_objc_codec_helpers(
 }
 
 fn emit_objc_dynamic_writer(out: &mut CodeWriter) {
-    writeln!(out, "[[maybe_unused]] void nveWriteObjcValue(nve::host::BinWriter &w, id obj) {{");
+    writeln!(out, "[[maybe_unused]] void nvWriteObjcValue(nv::host::BinWriter &w, id obj) {{");
     writeln!(out, "  if (obj == nil || [obj isKindOfClass:[NSNull class]]) {{ w.write_null(); }}");
     writeln!(out, "  else if ([obj isKindOfClass:[NSNumber class]]) {{");
     writeln!(out, "    NSNumber *n = (NSNumber *)obj;");
@@ -203,14 +203,14 @@ fn emit_objc_dynamic_writer(out: &mut CodeWriter) {
     writeln!(out, "  }} else if ([obj isKindOfClass:[NSArray class]]) {{");
     writeln!(out, "    NSArray *arr = (NSArray *)obj;");
     writeln!(out, "    auto _m = w.begin_array(static_cast<uint32_t>(arr.count));");
-    writeln!(out, "    for (id el in arr) {{ nveWriteObjcValue(w, el); }}");
+    writeln!(out, "    for (id el in arr) {{ nvWriteObjcValue(w, el); }}");
     writeln!(out, "    w.end(_m);");
     writeln!(out, "  }} else if ([obj isKindOfClass:[NSDictionary class]]) {{");
     writeln!(out, "    NSDictionary *dict = (NSDictionary *)obj;");
     writeln!(out, "    auto _m = w.begin_map(static_cast<uint32_t>(dict.count));");
     writeln!(out, "    for (id k in dict) {{");
     writeln!(out, "      w.write_map_key([[k description] UTF8String] ?: \"\");");
-    writeln!(out, "      nveWriteObjcValue(w, dict[k]);");
+    writeln!(out, "      nvWriteObjcValue(w, dict[k]);");
     writeln!(out, "    }}");
     writeln!(out, "    w.end(_m);");
     writeln!(out, "  }} else {{ w.write_null(); }}");
@@ -273,8 +273,8 @@ pub(crate) fn emit_objc_ns_arg_write(
             writeln!(out, "{indent}  {w}.end({m});");
             writeln!(out, "{indent}}} else {{ auto {m} = {w}.begin_array(0u); {w}.end({m}); }}");
         }
-        HybridType::Struct(s) => writeln!(out, "{indent}nveWriteObjcStruct{s}({w}, {expr});"),
-        HybridType::Value => writeln!(out, "{indent}nveWriteObjcValue({w}, {expr});"),
+        HybridType::Struct(s) => writeln!(out, "{indent}nvWriteObjcStruct{s}({w}, {expr});"),
+        HybridType::Value => writeln!(out, "{indent}nvWriteObjcValue({w}, {expr});"),
         _ => writeln!(out, "{indent}{w}.write_null();"),
     }
 }
@@ -321,7 +321,7 @@ pub(crate) fn emit_cpp_write_expr(
             writeln!(out, "{indent}[&](const auto &{v}) {{");
             writeln!(
                 out,
-                "{indent}  if constexpr (NveIsStdOptional<std::decay_t<decltype({v})>>::value) {{"
+                "{indent}  if constexpr (NvIsStdOptional<std::decay_t<decltype({v})>>::value) {{"
             );
             writeln!(out, "{indent}    if ({v}.has_value()) {{");
             emit_cpp_write_expr(
@@ -352,8 +352,8 @@ pub(crate) fn emit_cpp_write_expr(
             writeln!(out, "{indent}  {w}.end({m});");
             writeln!(out, "{indent}}}");
         }
-        HybridType::Struct(s) => writeln!(out, "{indent}nveWriteStruct{s}({w}, {expr});"),
-        HybridType::Value => writeln!(out, "{indent}nveWriteFollyDynamic({w}, {expr});"),
+        HybridType::Struct(s) => writeln!(out, "{indent}nvWriteStruct{s}({w}, {expr});"),
+        HybridType::Value => writeln!(out, "{indent}nvWriteFollyDynamic({w}, {expr});"),
         _ => writeln!(out, "{indent}{w}.write_null();"),
     }
 }
@@ -371,11 +371,11 @@ pub(crate) fn emit_cpp_read_expr(
             let d = format!("_optd{depth}");
             let ov = format!("_ov{depth}");
             writeln!(out, "{indent}[&](auto &{d}) {{");
-            writeln!(out, "{indent}  if ({r}.peek_tag() == nve::host::BinTag::Null) {{");
+            writeln!(out, "{indent}  if ({r}.peek_tag() == nv::host::BinTag::Null) {{");
             writeln!(out, "{indent}    {r}.read_null();");
-            writeln!(out, "{indent}    if constexpr (NveIsStdOptional<std::decay_t<decltype({d})>>::value) {{ {d}.reset(); }}");
+            writeln!(out, "{indent}    if constexpr (NvIsStdOptional<std::decay_t<decltype({d})>>::value) {{ {d}.reset(); }}");
             writeln!(out, "{indent}  }} else {{");
-            writeln!(out, "{indent}    if constexpr (NveIsStdOptional<std::decay_t<decltype({d})>>::value) {{");
+            writeln!(out, "{indent}    if constexpr (NvIsStdOptional<std::decay_t<decltype({d})>>::value) {{");
             writeln!(out, "{indent}      typename std::decay_t<decltype({d})>::value_type {ov}{{}};");
             emit_cpp_read_expr(out, &format!("{indent}      "), r, &ov, inner, depth + 1);
             writeln!(out, "{indent}      {d} = std::move({ov});");
@@ -413,7 +413,7 @@ pub(crate) fn emit_cpp_read_expr(
             let m = format!("_am{depth}");
             let idx = format!("_j{depth}");
             let el = format!("_el{depth}");
-            writeln!(out, "{indent}if ({r}.peek_tag() == nve::host::BinTag::Array) {{");
+            writeln!(out, "{indent}if ({r}.peek_tag() == nv::host::BinTag::Array) {{");
             writeln!(out, "{indent}  auto {m} = {r}.begin_array();");
             writeln!(out, "{indent}  {dst}.clear(); {dst}.reserve(std::min<size_t>({m}.count, 4096u));");
             writeln!(out, "{indent}  for (uint32_t {idx} = 0; {idx} < {m}.count && {r}.ok(); ++{idx}) {{");
@@ -425,9 +425,9 @@ pub(crate) fn emit_cpp_read_expr(
             writeln!(out, "{indent}}} else {{ {r}.skip_value(); }}");
         }
         HybridType::Struct(s) => {
-            writeln!(out, "{indent}{dst} = nveReadStruct{s}<decltype({dst})>({r});");
+            writeln!(out, "{indent}{dst} = nvReadStruct{s}<decltype({dst})>({r});");
         }
-        HybridType::Value => writeln!(out, "{indent}{dst} = nveReadFollyDynamic({r});"),
+        HybridType::Value => writeln!(out, "{indent}{dst} = nvReadFollyDynamic({r});"),
         _ => writeln!(out, "{indent}{r}.skip_value();"),
     }
 }

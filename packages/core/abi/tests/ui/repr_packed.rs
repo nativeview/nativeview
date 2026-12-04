@@ -1,7 +1,7 @@
-use nve_abi::NveAbi;
+use nativeview_abi::NvAbi;
 
 #[repr(C, packed)]
-#[derive(NveAbi)]
+#[derive(NvAbi)]
 struct PackedStruct {
     pub a: u8,
     pub b: u32,

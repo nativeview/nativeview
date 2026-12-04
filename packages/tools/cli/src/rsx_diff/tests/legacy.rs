@@ -1,16 +1,16 @@
-//! Static text, standalone numeric, and `nve_style: TypedStyle::...` Tier-1 binary `RowPatch` tests.
+//! Static text, standalone numeric, and `nv_style: TypedStyle::...` Tier-1 binary `RowPatch` tests.
 
 use std::path::PathBuf;
 
-use nve_engine::hot_patch_template_key;
-use nve_store::{Length, Rgba};
-use nve_tables::tables::{Layout, Typography, Visual};
+use nativeview_engine::hot_patch_template_key;
+use nativeview_store::{Length, Rgba};
+use nativeview_tables::tables::{Layout, Typography, Visual};
 
 use super::super::{DiffOutcome, RsxWatchCache};
 use super::{diff_rsx_source, expect_patch, expect_tier1};
 
 pub(super) const SAMPLE_COMPONENT: &str = r##"
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 
 #[component]
 pub fn DemoCard() -> Element {
@@ -19,16 +19,16 @@ pub fn DemoCard() -> Element {
         view {
             test_id: "card-root",
             padding: 12.0,
-            nve_style: TypedStyle::col().bg(ColorRgba::rgb(15, 23, 42)),
+            nv_style: TypedStyle::col().bg(ColorRgba::rgb(15, 23, 42)),
             text {
                 test_id: "channel-title",
                 font_size: 16.0,
-                nve_style: TypedStyle::new().color(ColorRgba::rgb(255, 255, 255)),
+                nv_style: TypedStyle::new().color(ColorRgba::rgb(255, 255, 255)),
                 "# engineering"
             }
             pressable {
                 test_id: "cta-btn",
-                nve_style: TypedStyle::new().bg(ColorRgba::rgb(37, 99, 235)),
+                nv_style: TypedStyle::new().bg(ColorRgba::rgb(37, 99, 235)),
                 onpress: move |_| count += 1,
                 text { "Count: {count}" }
                 text { "Ship It" }
@@ -62,7 +62,7 @@ fn tier1_text_only_edit_inside_rsx_emits_targeted_replacement() {
 }
 
 #[test]
-fn tier1_typed_attr_and_nve_style_literal_edits_emit_binary_row_patch_words() {
+fn tier1_typed_attr_and_nv_style_literal_edits_emit_binary_row_patch_words() {
     let updated = SAMPLE_COMPONENT
         .replace("padding: 12.0,", "padding: 24.0,")
         .replace("ColorRgba::rgb(15, 23, 42)", "ColorRgba::rgb(30, 41, 59)");
@@ -230,7 +230,7 @@ pub fn RawDemo() -> Element {
     rsx! {
         view {
             test_id: "raw-card",
-            nve_style: TypedStyle::new().flex_direction_str(r#"row"#),
+            nv_style: TypedStyle::new().flex_direction_str(r#"row"#),
             text {
                 test_id: "raw-quote",
                 r#"Say "hello" with \slashes\ and {{braces}}"#

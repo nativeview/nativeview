@@ -49,11 +49,11 @@ fn emit_reply_decoders(
         }
         let mn = rust_ident(&bm.method.name);
         let ok_ty = rust_owned_type(bm.ok_ty);
-        let dec = wire_decode_expr("_nve_r", bm.ok_ty, false);
+        let dec = wire_decode_expr("_nv_r", bm.ok_ty, false);
         writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(
             out,
-            "fn _nve_dec_{snake}_{mn}(_nve_r: &mut nve_abi::codec::ByteReader<'_>) -> {RESULT}<{ok_ty}, nve_abi::codec::CodecError> {{ {RESULT}::Ok({dec}) }}"
+            "fn _nv_dec_{snake}_{mn}(_nv_r: &mut nativeview_abi::codec::ByteReader<'_>) -> {RESULT}<{ok_ty}, nativeview_abi::codec::CodecError> {{ {RESULT}::Ok({dec}) }}"
         );
     }
     writeln!(out);
@@ -75,9 +75,9 @@ fn emit_batch_op_closure(
     bm: &crate::model::batch_model::DirectBatchMethodSpec<'_>,
     indent: &str,
 ) {
-    writeln!(out, "{indent}nve_abi::codec::ByteSink::put_u16(_nve_w, {}u16)?;", bm.opcode);
+    writeln!(out, "{indent}nativeview_abi::codec::ByteSink::put_u16(_nv_w, {}u16)?;", bm.opcode);
     for p in &bm.method.params {
-        emit_wire_encode_stmt(out, indent, "_nve_w", &rust_ident(&p.name), &p.ty);
+        emit_wire_encode_stmt(out, indent, "_nv_w", &rust_ident(&p.name), &p.ty);
     }
     writeln!(out, "{indent}{RESULT}::Ok(())");
 }
@@ -91,7 +91,7 @@ fn emit_batch_builder(
     spec: &HybridFileSpec,
 ) {
     writeln!(out, "/// Stack-first, reusable `#[batchable]` command-buffer builder for `{pascal}`.");
-    writeln!(out, "pub struct {pascal}Batch<'a>(nve_abi::DirectBatchBuf<'a, {hash_const}>);");
+    writeln!(out, "pub struct {pascal}Batch<'a>(nativeview_abi::DirectBatchBuf<'a, {hash_const}>);");
     writeln!(out);
     writeln!(out, "impl ::core::default::Default for {pascal}Batch<'static> {{");
     writeln!(out, "    #[inline] fn default() -> Self {{ Self::new() }}");
@@ -99,19 +99,19 @@ fn emit_batch_builder(
     writeln!(out);
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl {pascal}Batch<'static> {{");
-    writeln!(out, "    #[must_use] #[inline] pub fn new() -> Self {{ Self(nve_abi::DirectBatchBuf::new()) }}");
-    writeln!(out, "    #[must_use] #[inline] pub fn with_capacity(cap: usize) -> Self {{ Self(nve_abi::DirectBatchBuf::with_capacity(cap)) }}");
+    writeln!(out, "    #[must_use] #[inline] pub fn new() -> Self {{ Self(nativeview_abi::DirectBatchBuf::new()) }}");
+    writeln!(out, "    #[must_use] #[inline] pub fn with_capacity(cap: usize) -> Self {{ Self(nativeview_abi::DirectBatchBuf::with_capacity(cap)) }}");
     writeln!(out, "}}");
     writeln!(out);
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl<'a> {pascal}Batch<'a> {{");
-    writeln!(out, "    #[must_use] #[inline] pub fn new_in(stack_buf: &'a mut [u8]) -> Self {{ Self(nve_abi::DirectBatchBuf::new_in(stack_buf)) }}");
+    writeln!(out, "    #[must_use] #[inline] pub fn new_in(stack_buf: &'a mut [u8]) -> Self {{ Self(nativeview_abi::DirectBatchBuf::new_in(stack_buf)) }}");
     writeln!(out, "    #[inline] pub fn reset_batch(&mut self) {{ self.0.reset(); }}");
     writeln!(out, "    #[must_use] #[inline] pub const fn op_count(&self) -> u32 {{ self.0.op_count() }}");
     writeln!(out, "    #[must_use] #[inline] pub const fn expected_replies(&self) -> u32 {{ self.0.expected_replies() }}");
     writeln!(out, "    #[must_use] #[inline] pub const fn is_batch_empty(&self) -> bool {{ self.0.is_empty() }}");
     writeln!(out, "    #[must_use] #[inline] pub const fn batch_gen(&self) -> u32 {{ self.0.batch_gen() }}");
-    writeln!(out, "    #[inline] pub fn batch_bytes(&self) -> {RESULT}<&[u8], nve_abi::NveModStatus> {{ self.0.as_bytes() }}");
+    writeln!(out, "    #[inline] pub fn batch_bytes(&self) -> {RESULT}<&[u8], nativeview_abi::NvModStatus> {{ self.0.as_bytes() }}");
     writeln!(out);
 
     for bm in &batch.methods {
@@ -125,11 +125,11 @@ fn emit_batch_builder(
         }
         if bm.has_reply {
             let ok_ty = rust_owned_type(bm.ok_ty);
-            writeln!(out, ") -> nve_abi::BatchReplyToken<{ok_ty}> {{");
+            writeln!(out, ") -> nativeview_abi::BatchReplyToken<{ok_ty}> {{");
             if let Some(n) = fixed_len {
-                writeln!(out, "        self.0.push_fixed_reply_op::<{n}, _>({}u16, _nve_dec_{snake}_{mn}, |_nve_w| {{", bm.opcode);
+                writeln!(out, "        self.0.push_fixed_reply_op::<{n}, _>({}u16, _nv_dec_{snake}_{mn}, |_nv_w| {{", bm.opcode);
             } else {
-                writeln!(out, "        self.0.push_reply_op({}u16, _nve_dec_{snake}_{mn}, |_nve_w| {{", bm.opcode);
+                writeln!(out, "        self.0.push_reply_op({}u16, _nv_dec_{snake}_{mn}, |_nv_w| {{", bm.opcode);
             }
             emit_batch_op_closure(out, bm, "            ");
             writeln!(out, "        }})");
@@ -137,9 +137,9 @@ fn emit_batch_builder(
         } else {
             writeln!(out, ") -> &mut Self {{");
             if let Some(n) = fixed_len {
-                writeln!(out, "        self.0.push_fixed_void_op::<{n}>(|_nve_w| {{");
+                writeln!(out, "        self.0.push_fixed_void_op::<{n}>(|_nv_w| {{");
             } else {
-                writeln!(out, "        self.0.push_void_op(|_nve_w| {{");
+                writeln!(out, "        self.0.push_void_op(|_nv_w| {{");
             }
             emit_batch_op_closure(out, bm, "            ");
             writeln!(out, "        }});");

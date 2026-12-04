@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-camera`: `FrameLease` clone/drop, `LatestFrameSlot`
+//! Criterion micro-benchmarks for `nativeview-camera`: `FrameLease` clone/drop, `LatestFrameSlot`
 //! publish/take, `FrameBackpressureGate`, `negotiate_format`, orientation mapping, and slim
 //! `CameraPreviewTable` reads.
 
@@ -10,15 +10,15 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_camera::{
+    use nativeview_camera::{
         map_view_point_to_sensor, negotiate_format, resolve_max_photo_dimensions,
         resolve_preview_transform, CameraConstraint, CameraConstraintKind, CameraDimensions,
         CameraFormatInfo, CameraMirrorMode, CameraOrientationLock, CameraPixelFormatKind,
         CameraPreviewTable, CameraResizeMode, CameraStabilizationMode, CpuFrameDesc,
         FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat,
-        FrameTransfer, LatestFrameSlot, NveFramePlane,
+        FrameTransfer, LatestFrameSlot, NvFramePlane,
     };
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_camera_foundation(c: &mut Criterion) {
         let buf = vec![0u8; 64 * 64 * 4].into_boxed_slice();
@@ -36,14 +36,14 @@ mod native {
                 timestamp_ns: 1_000,
                 frame_seq: 1,
                 planes: [
-                    NveFramePlane {
+                    NvFramePlane {
                         offset: 0,
                         stride_bytes: 64 * 4,
                         pixel_stride: 4,
                         _pad: 0,
                     },
-                    NveFramePlane::default(),
-                    NveFramePlane::default(),
+                    NvFramePlane::default(),
+                    NvFramePlane::default(),
                 ],
             },
             buf,

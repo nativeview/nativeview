@@ -3,14 +3,14 @@
 
 use std::collections::BTreeSet;
 
-use nve_arch_invariants::dag::{
+use nativeview_arch_invariants::dag::{
     check_os_native_build_script, check_os_native_example_manifest,
     check_os_native_features_opt_in, is_os_native_module_build_script,
 };
-use nve_arch_invariants::os_unification_guard::{
+use nativeview_arch_invariants::os_unification_guard::{
     check_os_module_single_source, check_os_module_single_source_files,
 };
-use nve_arch_invariants::{assert_no_violations, repo_index};
+use nativeview_arch_invariants::{assert_no_violations, repo_index};
 
 /// Enforces [INV:os-module-single-source]: Pure-OS modules (`secure-store`, `haptics`) have zero
 /// `gtk/` or `qt/` leaves; toolkit leaves (`gtk/`, `qt/`) have zero `#if __APPLE__` / `_WIN32`
@@ -27,15 +27,15 @@ fn os_modules_enforce_single_source_unification() {
 fn unit_pure_os_modules_reject_gtk_and_qt_leaves() {
     let bad = vec![
         (
-            "packages/modules/secure-store/gtk/NveSecureStoreGtk.cpp".into(),
+            "packages/modules/secure-store/gtk/NvSecureStoreGtk.cpp".into(),
             "int x = 0;\n".into(),
         ),
         (
-            "packages/modules/haptics/qt/NveHapticsQt.cpp".into(),
+            "packages/modules/haptics/qt/NvHapticsQt.cpp".into(),
             "int y = 0;\n".into(),
         ),
         (
-            "packages/modules/clipboard/gtk/NveClipboardGtk.cpp".into(),
+            "packages/modules/clipboard/gtk/NvClipboardGtk.cpp".into(),
             "// Linux display-server exception is permitted.\nint ok = 1;\n".into(),
         ),
     ];
@@ -50,7 +50,7 @@ fn unit_toolkit_leaves_reject_apple_and_win32_os_api_reimpls() {
     let files = vec![
         // Clean Qt file using Q_OS_MACOS and comments mentioning NSPasteboard must pass.
         (
-            "packages/modules/desktop-menu/qt/NveDesktopMenuQt.cpp".into(),
+            "packages/modules/desktop-menu/qt/NvDesktopMenuQt.cpp".into(),
             r#"
 // Never uses NSPasteboard or #include <windows.h>
 /* SecItemCopyMatching is Apple-only */
@@ -62,7 +62,7 @@ static const bool kHasAppMenu = true;
         ),
         // Dirty GTK file with #if defined(__APPLE__), #import <AppKit/AppKit.h>, NSPasteboard.
         (
-            "packages/modules/clipboard/gtk/NveClipboardGtk.cpp".into(),
+            "packages/modules/clipboard/gtk/NvClipboardGtk.cpp".into(),
             r#"
 #if defined(__APPLE__)
 #import <AppKit/AppKit.h>
@@ -73,7 +73,7 @@ void bad() { (void)NSPasteboard; }
         ),
         // Dirty Qt file with _WIN32 + <windows.h> + CredReadW.
         (
-            "packages/modules/filesystem/qt/NveFilesystemQt.cpp".into(),
+            "packages/modules/filesystem/qt/NvFilesystemQt.cpp".into(),
             r#"
 #ifdef _WIN32
 #include <windows.h>
@@ -100,9 +100,9 @@ fn unit_module_rust_src_rejects_raw_objc_and_win32_links() {
         (
             "packages/modules/linking/src/native.rs".into(),
             r#"
-//! Zero raw objc_msgSend here; calls nve_linking_apple_core.
+//! Zero raw objc_msgSend here; calls nv_linking_apple_core.
 unsafe extern "C" {
-    fn nve_linking_apple_rs_open_url() -> i32;
+    fn nv_linking_apple_rs_open_url() -> i32;
 }
 "#
             .into(),
@@ -131,73 +131,73 @@ unsafe extern "C" {
 #[test]
 fn unit_apple_core_objc_interface_namespacing_positive_and_negative() {
     let files = vec![
-        // Good: build.rs defines NVE_GOOD_APPLE_RUST_BUILD and .m renames @interface before decl.
+        // Good: build.rs defines NV_GOOD_APPLE_RUST_BUILD and .m renames @interface before decl.
         (
             "packages/modules/good-mod/build.rs".into(),
             r#"
 fn main() {
     cc::Build::new()
-        .file("apple/Sources/NveGoodAppleCore/nve_good_apple_core.m")
-        .define("NVE_GOOD_APPLE_RUST_BUILD", "1")
-        .compile("nve_good_apple_core");
+        .file("apple/Sources/NativeViewGoodAppleCore/nv_good_apple_core.m")
+        .define("NV_GOOD_APPLE_RUST_BUILD", "1")
+        .compile("nv_good_apple_core");
 }
 "#
             .into(),
         ),
         (
-            "packages/modules/good-mod/apple/Sources/NveGoodAppleCore/nve_good_apple_core.m".into(),
+            "packages/modules/good-mod/apple/Sources/NativeViewGoodAppleCore/nv_good_apple_core.m".into(),
             r#"
-#ifdef NVE_GOOD_APPLE_RUST_BUILD
-#define NveGoodHelper NveGoodRustHelper
+#ifdef NV_GOOD_APPLE_RUST_BUILD
+#define NvGoodHelper NvGoodRustHelper
 #endif
-@interface NveGoodHelper : NSObject
+@interface NvGoodHelper : NSObject
 @end
-@interface NveGoodHelper ()
+@interface NvGoodHelper ()
 @end
 "#
             .into(),
         ),
-        // Bad: missing #define for NveBadLeakyClass + #define inside #else branch must not count.
+        // Bad: missing #define for NvBadLeakyClass + #define inside #else branch must not count.
         (
             "packages/modules/bad-mod/build.rs".into(),
             r#"
 fn main() {
     cc::Build::new()
-        .file("apple/Sources/NveBadAppleCore/nve_bad_apple_core.m")
-        .define("NVE_BAD_APPLE_RUST_BUILD", "1")
-        .compile("nve_bad_apple_core");
+        .file("apple/Sources/NativeViewBadAppleCore/nv_bad_apple_core.m")
+        .define("NV_BAD_APPLE_RUST_BUILD", "1")
+        .compile("nv_bad_apple_core");
 }
 "#
             .into(),
         ),
         (
-            "packages/modules/bad-mod/apple/Sources/NveBadAppleCore/nve_bad_apple_core.m".into(),
+            "packages/modules/bad-mod/apple/Sources/NativeViewBadAppleCore/nv_bad_apple_core.m".into(),
             r#"
-#ifdef NVE_BAD_APPLE_RUST_BUILD
-#define NveBadOkClass NveBadRustOkClass
+#ifdef NV_BAD_APPLE_RUST_BUILD
+#define NvBadOkClass NvBadRustOkClass
 #else
-#define NveBadElseClass NveBadRustElseClass
+#define NvBadElseClass NvBadRustElseClass
 #endif
-@interface NveBadOkClass : NSObject
+@interface NvBadOkClass : NSObject
 @end
-@interface NveBadElseClass : NSObject
+@interface NvBadElseClass : NSObject
 @end
-@interface NveBadLeakyClass : NSObject
+@interface NvBadLeakyClass : NSObject
 @end
 "#
             .into(),
         ),
         // Unrelated non-Cargo native-view AppleCore (no build.rs) must not be flagged.
         (
-            "packages/modules/blur/apple/Sources/NveBlurAppleCore/nve_blur_apple_core.m".into(),
-            "@interface NveAppleBlurTintOverlayView : NSView\n@end\n".into(),
+            "packages/modules/blur/apple/Sources/NativeViewBlurAppleCore/nv_blur_apple_core.m".into(),
+            "@interface NvAppleBlurTintOverlayView : NSView\n@end\n".into(),
         ),
     ];
 
     let v = check_os_module_single_source_files(&files);
-    assert_eq!(v.len(), 2, "expected NveBadElseClass + NveBadLeakyClass violations: {v:#?}");
-    assert!(v.iter().any(|x| x.reason.contains("NveBadElseClass")));
-    assert!(v.iter().any(|x| x.reason.contains("NveBadLeakyClass")));
+    assert_eq!(v.len(), 2, "expected NvBadElseClass + NvBadLeakyClass violations: {v:#?}");
+    assert!(v.iter().any(|x| x.reason.contains("NvBadElseClass")));
+    assert!(v.iter().any(|x| x.reason.contains("NvBadLeakyClass")));
     assert!(v.iter().all(|x| !x.path.contains("good-mod") && !x.path.contains("blur")));
 }
 
@@ -208,14 +208,14 @@ fn unit_apple_core_declarative_module_build_defines_recognized() {
             "packages/modules/decl-good/build.rs".into(),
             r#"
 fn main() {
-    nve_module_build::compile_apple_core(&nve_module_build::AppleCoreConfig {
-        source: "apple/Sources/NveDeclGoodAppleCore/nve_decl_good_apple_core.m",
-        header: "apple/Sources/NveDeclGoodAppleCore/include/nve_decl_good_apple_core.h",
-        include_dir: "apple/Sources/NveDeclGoodAppleCore/include",
+    nativeview_module_build::compile_apple_core(&nativeview_module_build::AppleCoreConfig {
+        source: "apple/Sources/NativeViewDeclGoodAppleCore/nv_decl_good_apple_core.m",
+        header: "apple/Sources/NativeViewDeclGoodAppleCore/include/nv_decl_good_apple_core.h",
+        include_dir: "apple/Sources/NativeViewDeclGoodAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
-        defines: &[("NVE_DECL_GOOD_APPLE_RUST_BUILD", "1")],
-        lib_name: "nve_decl_good_apple_core",
+        defines: &[("NV_DECL_GOOD_APPLE_RUST_BUILD", "1")],
+        lib_name: "nv_decl_good_apple_core",
         frameworks: &["Foundation"],
         macos_frameworks: &[],
         ios_frameworks: &[],
@@ -225,13 +225,13 @@ fn main() {
             .into(),
         ),
         (
-            "packages/modules/decl-good/apple/Sources/NveDeclGoodAppleCore/nve_decl_good_apple_core.m"
+            "packages/modules/decl-good/apple/Sources/NativeViewDeclGoodAppleCore/nv_decl_good_apple_core.m"
                 .into(),
             r#"
-#ifdef NVE_DECL_GOOD_APPLE_RUST_BUILD
-#define NveDeclHelper NveDeclRustHelper
+#ifdef NV_DECL_GOOD_APPLE_RUST_BUILD
+#define NvDeclHelper NvDeclRustHelper
 #endif
-@interface NveDeclHelper : NSObject
+@interface NvDeclHelper : NSObject
 @end
 "#
             .into(),
@@ -240,14 +240,14 @@ fn main() {
             "packages/modules/decl-missing/build.rs".into(),
             r#"
 fn main() {
-    nve_module_build::compile_apple_core(&nve_module_build::AppleCoreConfig {
-        source: "apple/Sources/NveDeclMissingAppleCore/nve_decl_missing_apple_core.m",
-        header: "apple/Sources/NveDeclMissingAppleCore/include/nve_decl_missing_apple_core.h",
-        include_dir: "apple/Sources/NveDeclMissingAppleCore/include",
+    nativeview_module_build::compile_apple_core(&nativeview_module_build::AppleCoreConfig {
+        source: "apple/Sources/NativeViewDeclMissingAppleCore/nv_decl_missing_apple_core.m",
+        header: "apple/Sources/NativeViewDeclMissingAppleCore/include/nv_decl_missing_apple_core.h",
+        include_dir: "apple/Sources/NativeViewDeclMissingAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
         defines: &[],
-        lib_name: "nve_decl_missing_apple_core",
+        lib_name: "nv_decl_missing_apple_core",
         frameworks: &["Foundation"],
         macos_frameworks: &[],
         ios_frameworks: &[],
@@ -257,9 +257,9 @@ fn main() {
             .into(),
         ),
         (
-            "packages/modules/decl-missing/apple/Sources/NveDeclMissingAppleCore/nve_decl_missing_apple_core.m"
+            "packages/modules/decl-missing/apple/Sources/NativeViewDeclMissingAppleCore/nv_decl_missing_apple_core.m"
                 .into(),
-            "@interface NveDeclMissing : NSObject\n@end\n".into(),
+            "@interface NvDeclMissing : NSObject\n@end\n".into(),
         ),
     ];
 
@@ -285,8 +285,8 @@ fn os_native_features_stay_opt_in_and_isolated_from_app_dylibs() {
 fn unit_os_native_build_script_classifier_and_gate_positive_and_negative() {
     let module_build_helper_good = r#"
 fn main() {
-    if !nve_module_build::native_feature_enabled() { return; }
-    nve_module_build::compile_apple_core(&cfg);
+    if !nativeview_module_build::native_feature_enabled() { return; }
+    nativeview_module_build::compile_apple_core(&cfg);
 }
 "#;
     assert!(is_os_native_module_build_script(module_build_helper_good, true));
@@ -303,7 +303,7 @@ fn main() {
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
     if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
-    nve_module_build::compile_apple_core(&cfg);
+    nativeview_module_build::compile_apple_core(&cfg);
 }
 "#;
     assert!(
@@ -362,9 +362,9 @@ fn main() {
 #[test]
 fn unit_os_native_example_manifest_guard_positive_and_negative() {
     let os_mods: BTreeSet<String> = [
-        "nve-app-scene",
-        "nve-camera",
-        "nve-desktop-menu",
+        "nativeview-app-scene",
+        "nativeview-camera",
+        "nativeview-desktop-menu",
     ]
     .into_iter()
     .map(str::to_string)
@@ -372,18 +372,18 @@ fn unit_os_native_example_manifest_guard_positive_and_negative() {
 
     let good_example = r#"
 [dependencies]
-nve-app-scene = { path = ".." }
-nve-desktop-menu = { path = "../../desktop-menu" }
+nativeview-app-scene = { path = ".." }
+nativeview-desktop-menu = { path = "../../desktop-menu" }
 
 [dev-dependencies]
-nve-app-scene = { path = "..", features = ["native"] }
+nativeview-app-scene = { path = "..", features = ["native"] }
 "#;
     assert!(
         check_os_native_example_manifest(
             "packages/modules/app-scene/example/Cargo.toml",
             good_example,
             &os_mods,
-            Some("nve-app-scene"),
+            Some("nativeview-app-scene"),
         )
         .is_empty()
     );
@@ -391,15 +391,15 @@ nve-app-scene = { path = "..", features = ["native"] }
     // Enabling native on a sibling OS module inside an example must fail.
     let bad_sibling = r#"
 [dependencies]
-nve-app-scene = { path = ".." }
-nve-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
+nativeview-app-scene = { path = ".." }
+nativeview-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
 "#;
     assert_eq!(
         check_os_native_example_manifest(
             "packages/modules/app-scene/example/Cargo.toml",
             bad_sibling,
             &os_mods,
-            Some("nve-app-scene"),
+            Some("nativeview-app-scene"),
         )
         .len(),
         1
@@ -408,14 +408,14 @@ nve-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
     // Single-quoted feature, weak dep feature, renamed alias, target dep, and multiline table must all fail.
     let bad_single_quote = r#"
 [dependencies]
-nve-camera = { path = "..", features = ['native'] }
+nativeview-camera = { path = "..", features = ['native'] }
 "#;
     assert_eq!(
         check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_single_quote,
             &os_mods,
-            Some("nve-camera"),
+            Some("nativeview-camera"),
         )
         .len(),
         1
@@ -423,16 +423,16 @@ nve-camera = { path = "..", features = ['native'] }
 
     let bad_weak_feature = r#"
 [features]
-default = ["nve-camera?/native"]
+default = ["nativeview-camera?/native"]
 [dependencies]
-nve-camera = { path = ".." }
+nativeview-camera = { path = ".." }
 "#;
     assert_eq!(
         check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_weak_feature,
             &os_mods,
-            Some("nve-camera"),
+            Some("nativeview-camera"),
         )
         .len(),
         1
@@ -442,21 +442,21 @@ nve-camera = { path = ".." }
 [features]
 extra = ["cam?/native"]
 [dependencies]
-cam = { package = "nve-camera", path = "..", features = ["native"] }
+cam = { package = "nativeview-camera", path = "..", features = ["native"] }
 "#;
     assert_eq!(
         check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_renamed,
             &os_mods,
-            Some("nve-camera"),
+            Some("nativeview-camera"),
         )
         .len(),
         2
     );
 
     let bad_multiline_table = r#"
-[dependencies.nve-camera]
+[dependencies.nv-camera]
 path = ".."
 features = [
     "native",
@@ -467,7 +467,7 @@ features = [
             "packages/modules/camera/example/Cargo.toml",
             bad_multiline_table,
             &os_mods,
-            Some("nve-camera"),
+            Some("nativeview-camera"),
         )
         .len(),
         1
@@ -475,16 +475,16 @@ features = [
 
     let bad_target_dep = r#"
 [dependencies]
-nve-camera = { path = ".." }
+nativeview-camera = { path = ".." }
 [target.'cfg(target_os = "macos")'.dependencies]
-nve-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
+nativeview-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
 "#;
     assert_eq!(
         check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_target_dep,
             &os_mods,
-            Some("nve-camera"),
+            Some("nativeview-camera"),
         )
         .len(),
         1

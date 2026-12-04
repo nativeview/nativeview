@@ -1,0 +1,543 @@
+package io.github.nativeview.compose
+
+import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.BinTag
+import io.github.nativeview.host.BinWriter
+import io.github.nativeview.host.EventRingReader
+import io.github.nativeview.host.EventRingWriter
+import io.github.nativeview.host.FrameHost
+import io.github.nativeview.host.HybridRuntime
+import io.github.nativeview.host.Key64
+import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.SurfaceMeasure
+import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
+import io.github.nativeview.host.generated.NvTables
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.nio.ByteBuffer
+
+/** JVM double of `NativeRuntimeHost`: serves [TestScene] frames and records ABI v6 calls and `NV0V` v2 batches. */
+class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
+    var startStatus = NvRuntimeAbi.STATUS_OK
+    var setPropsStatus = NvRuntimeAbi.STATUS_OK
+    var setPropsChanged = true
+    var restoreStateStatus = NvRuntimeAbi.STATUS_OK
+    var hotPatchStatus = NvRuntimeAbi.STATUS_OK
+    var hotPatchChanged = true
+    var throwOnClosedStructural = false
+    var renderCount = 0
+    val started = ArrayList<NvSource>()
+    val viewports = ArrayList<List<Float>>()
+    val rings = ArrayList<EventRingReader>()
+    val scrolls = ArrayList<Triple<Int, Float, Float>>()
+    val propsHistory = ArrayList<ByteArray>()
+    val hotPatches = ArrayList<ByteArray>()
+    val hostCompletions = ArrayList<Triple<Long, Int, ByteArray?>>()
+    val hostPushEvents = ArrayList<Triple<Int, Int, ByteArray?>>()
+    val hostChannels = ArrayList<Triple<Int, Int, ByteArray?>>()
+    var stateBytes: ByteArray? = byteArrayOf(1, 2, 3)
+    var savedStateFiles = HashMap<String, Pair<Int, ByteArray>>()
+    var savedFrame0Files = HashMap<String, Pair<Long, Long>>()
+    var bootedFrame0Bytes: ByteArray? = null
+    var measuredResult: SurfaceMeasure? = SurfaceMeasure(120f, 44f, 32f, 32f)
+    var lastMeasureConstraints: FloatArray? = null
+    var lastMeasureFlags: Int = 0
+    var intrinsicListener: Runnable? = null
+    var hostBridge: NvHostBridge? = null
+    var measurer: NativeRuntime.TextMeasurer? = null
+    var closed = false
+    var synchronous = true
+    var emittedListenerInstalled = false
+        private set
+    private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
+    private var emittedListener: ((ByteArray) -> Unit)? = null
+    private val pendingEmitted = ArrayDeque<ByteArray>()
+
+    fun enqueueEmitted(write: (EventRingWriter) -> Unit) {
+        val ring = EventRingWriter(ByteBuffer.allocate(4096), 1)
+        write(ring)
+        pendingEmitted.addLast(ring.buffer().array().copyOf(ring.length()))
+    }
+
+    fun enqueueRawEmitted(raw: ByteArray) {
+        pendingEmitted.addLast(raw)
+    }
+
+    private fun flushEmitted() {
+        val cb = emittedListener ?: return
+        while (pendingEmitted.isNotEmpty()) {
+            cb(pendingEmitted.removeFirst())
+        }
+    }
+
+    override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
+        this.listener = listener
+    }
+
+    override fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?) {
+        this.emittedListener = listener
+        this.emittedListenerInstalled = listener != null
+    }
+
+    override fun start(source: NvSource): Int {
+        started.add(source)
+        if (startStatus == NvRuntimeAbi.STATUS_OK) synchronous = source is NvSource.App
+        return startStatus
+    }
+
+    override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int {
+        viewports.add(listOf(widthDp, heightDp, density))
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int {
+        if (closed && throwOnClosedStructural && measurer != null) {
+            throw IllegalStateException("setTextMeasurer on a closed surface")
+        }
+        this.measurer = measurer
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    /** Resources served to the frame listener by id. */
+    val resources = HashMap<Int, NvResource>()
+    private var frames = 0L
+
+    /** Delivers [scene] as the next frame (consecutive frame ids, so captures chain). */
+    override fun render(): Boolean {
+        renderCount++
+        scene.frameId = ++frames
+        listener?.invoke(scene.reader()) { resources[it] }
+        flushEmitted()
+        return true
+    }
+
+    override fun send(write: FrameHost.EventWriter): Int {
+        val ring = EventRingWriter(ByteBuffer.allocate(4096), 1)
+        write.write(ring)
+        rings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
+        flushEmitted()
+        return 0
+    }
+
+    override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int {
+        scrolls.add(Triple(nodeId, dxDp, dyDp))
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun pressHit(xDp: Float, yDp: Float): Long = 0L
+
+    override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int {
+        if (setPropsStatus != NvRuntimeAbi.STATUS_OK) return setPropsStatus
+        propsHistory.add(binMap.copyOf())
+        if (outChanged != null && outChanged.isNotEmpty()) outChanged[0] = setPropsChanged
+        flushEmitted()
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun drainEmittedEvents(): ByteArray? =
+        if (pendingEmitted.isEmpty()) null else pendingEmitted.removeFirst()
+
+    override fun snapshotState(): ByteArray? = stateBytes?.copyOf()
+
+    override fun restoreState(state: ByteArray): Int {
+        if (restoreStateStatus != NvRuntimeAbi.STATUS_OK) return restoreStateStatus
+        stateBytes = state.copyOf()
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun saveStateFile(path: String, schemaVersion: Int): Int {
+        savedStateFiles[path] = schemaVersion to (stateBytes?.copyOf() ?: ByteArray(0))
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun restoreStateFile(path: String, schemaVersion: Int): Int {
+        val saved = savedStateFiles[path] ?: return NvRuntimeAbi.STATUS_NOT_FOUND
+        if (saved.first != schemaVersion) return NvRuntimeAbi.STATUS_NOT_FOUND
+        stateBytes = saved.second.copyOf()
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun clearStateFile(path: String): Int {
+        savedStateFiles.remove(path)
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun saveFrame0File(path: String, appBuildId: Long, envHash: Long): Int {
+        savedFrame0Files[path] = appBuildId to envHash
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun bootFrame0File(path: String, appBuildId: Long, envHash: Long): Int {
+        val saved = savedFrame0Files[path] ?: return NvRuntimeAbi.STATUS_NOT_FOUND
+        return if (saved == (appBuildId to envHash)) NvRuntimeAbi.STATUS_OK else NvRuntimeAbi.STATUS_NOT_FOUND
+    }
+
+    override fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long, envHash: Long): Int {
+        bootedFrame0Bytes = envelope.copyOf()
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun applyHotPatch(patch: ByteArray, outChanged: BooleanArray?): Int {
+        if (hotPatchStatus != NvRuntimeAbi.STATUS_OK) return hotPatchStatus
+        hotPatches.add(patch.copyOf())
+        if (outChanged != null && outChanged.isNotEmpty()) outChanged[0] = hotPatchChanged
+        flushEmitted()
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun measureSurface(
+        minWidthDp: Float,
+        minHeightDp: Float,
+        maxWidthDp: Float,
+        maxHeightDp: Float,
+        flags: Int,
+    ): SurfaceMeasure? {
+        lastMeasureConstraints = floatArrayOf(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp)
+        lastMeasureFlags = flags
+        return measuredResult
+    }
+
+    override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int {
+        if (closed && throwOnClosedStructural) {
+            throw IllegalStateException("setIntrinsicSizeInvalidatedListener on a closed surface")
+        }
+        intrinsicListener = listener
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun setHostCallbackBridge(bridge: NvHostBridge?): Int {
+        if (closed && throwOnClosedStructural) {
+            throw IllegalStateException("setHostCallbackBridge on a closed surface")
+        }
+        hostBridge = bridge
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray?): Int {
+        hostCompletions.add(Triple(requestId, hostStatus, payload?.copyOf()))
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int {
+        hostPushEvents.add(Triple(serviceId, eventId, payload?.copyOf()))
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun publishHostChannel(channelId: Int, flags: Int, payload: ByteArray?): Int {
+        hostChannels.add(Triple(channelId, flags, payload?.copyOf()))
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override val dispatchIsSynchronous: Boolean get() = synchronous
+
+    override val lastError: String get() = "app library missing"
+
+    override fun close() {
+        closed = true
+    }
+}
+
+class NvSurfaceControllerTest {
+    private fun scene() = TestScene().node(2, 1, 0f, 0f, 100f, 40f).also {
+        it.set(it.table(NvTables.Text.KEY, NvTables.Text.WORDS), 2, NvTables.Text.TEXT, "Hi")
+    }
+
+    @Test
+    fun startRendersTheFirstFrame() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        assertTrue(c.start(NvSource.App("/data/app/libnv_app.so")))
+        assertEquals(listOf<NvSource>(NvSource.App("/data/app/libnv_app.so")), host.started)
+        assertEquals("Hi", c.scene.at(0x1000002).text)
+        assertNull(c.error)
+    }
+
+    @Test
+    fun failedStartReportsTheRuntimeError() {
+        val host = FakeRuntimeHost(scene()).apply { startStatus = NvRuntimeAbi.STATUS_NOT_FOUND }
+        val c = NvSurfaceController(host)
+        assertFalse(c.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire", "t")))
+        assertEquals("start failed (6): app library missing", c.error)
+        assertEquals(0L, c.scene.frameId)
+        assertEquals(0, c.scene.size)
+        assertTrue(c.dispatchIsSynchronous, "failed pair start keeps synchronous flag unchanged")
+    }
+
+    @Test
+    fun dispatchIsSynchronousDelegatesToHost() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        assertTrue(c.dispatchIsSynchronous)
+        assertTrue(c.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire")))
+        assertFalse(c.dispatchIsSynchronous)
+        host.synchronous = true
+        assertTrue(c.dispatchIsSynchronous, "delegates live to host rather than caching locally")
+    }
+
+    @Test
+    fun inputBecomesRuntimeEvents() {
+        val testTable = Key64.of(0x1122334455667788L)
+        val testEventA = 0
+        val testEventB = 1
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        c.press(0x1000002, 50f, 20f)
+        c.sendTableEventText(testTable, testEventA, 0x1000003, "h\u00e9")
+        c.sendTableEventText(testTable, testEventB, 0x1000003, "done")
+        c.focusChanged(0x1000003, true)
+        c.focusChanged(0x1000003, false)
+        c.scrolled(0x1000004, 0f, 12f, 0f, 30f, 100f, 300f)
+        c.scrolled(0xFF000005.toInt(), 0f, 1f, 0f, 1f, 100f, 300f)
+        assertEquals(1, host.rings[0].count())
+        assertTrue(host.rings[0].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS))
+        assertEquals(0x1000002, host.rings[0].node(0))
+        assertEquals(50f to 20f, host.rings[0].payloadF32(0, 0) to host.rings[0].payloadF32(0, 1))
+        assertEquals(1, host.rings[1].count())
+        assertTrue(host.rings[1].isEvent(testTable, testEventA))
+        assertEquals(0x1000003, host.rings[1].node(0))
+        assertEquals(3, host.rings[1].bytesLen(0), "UTF-8 byte length")
+        assertEquals("h\u00e9", host.rings[1].text(0))
+        assertTrue(host.rings[2].isEvent(testTable, testEventB))
+        assertEquals(0x1000003, host.rings[2].node(0))
+        assertEquals("done", host.rings[2].text(0))
+        assertTrue(host.rings[3].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_FOCUS))
+        assertEquals(0x1000003, host.rings[3].node(0))
+        assertTrue(host.rings[4].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_BLUR))
+        assertEquals(0x1000003, host.rings[4].node(0))
+        assertTrue(host.rings[5].isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SCROLL))
+        assertEquals(0x1000004, host.rings[5].node(0))
+        assertEquals(
+            listOf(0f, 30f, 100f, 300f),
+            List(4) { host.rings[5].payloadF32(0, it) },
+        )
+        assertEquals(
+            listOf(Triple(0x1000004, 0f, 12f), Triple(0xFF000005.toInt(), 0f, 1f)), host.scrolls,
+            "native scroll syncs runtime offsets with exact raw u32 ids (no float truncation)",
+        )
+    }
+
+    @Test
+    fun viewportChangesAreDeduplicatedAndInvalidOnesIgnored() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        c.setViewport(360f, 800f, 2f)
+        c.setViewport(360f, 800f, 2f)
+        c.setViewport(0f, 800f, 2f)
+        c.setViewport(Float.NaN, 800f, 2f)
+        c.setViewport(400f, 800f, 2f)
+        assertEquals(listOf(listOf(360f, 800f, 2f), listOf(400f, 800f, 2f)), host.viewports)
+    }
+
+    @Test
+    fun measurerAndCloseReachTheHost() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        val m = NativeRuntime.TextMeasurer { _, _, _, _, out -> out[0] = 1f; out[1] = 1f }
+        c.setTextMeasurer(m)
+        assertEquals(m, host.measurer)
+        c.setTextMeasurer(null)
+        assertNull(host.measurer)
+        c.close()
+        assertTrue(host.closed)
+    }
+
+    @Test
+    fun abiV6PropsEventsStateFrame0HotPatchMeasureAndHostBridge() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        val seenEvents = ArrayList<NvEmittedEvent>()
+        c.onEvent = { seenEvents.add(it) }
+
+        val replyPayload = BinWriter().apply {
+            val m = beginMap(1)
+            writeMapKey("count")
+            writeI64(7)
+            end(m)
+        }.toByteArray()
+        host.enqueueEmitted { it.custom(0, 123L, "onCountChange", replyPayload) }
+
+        assertTrue(c.setProps { w ->
+            val m = w.beginMap(1)
+            w.writeMapKey("initialCount")
+            w.writeI64(7)
+            w.end(m)
+        })
+        assertEquals(1, host.propsHistory.size)
+        val r = BinReader(host.propsHistory[0])
+        assertEquals(BinTag.MAP, r.peekTag())
+        val m = r.beginMap()
+        assertEquals(1, m.count)
+        assertEquals("initialCount", r.readMapKey())
+        assertEquals(7L, r.readI64())
+        r.end(m)
+
+        assertEquals(1, seenEvents.size)
+        assertTrue(seenEvents[0].isCustom)
+        assertEquals("onCountChange", seenEvents[0].name)
+        val evReader = seenEvents[0].payloadReader()
+        val evMark = evReader.beginMap()
+        assertEquals("count", evReader.readMapKey())
+        assertEquals(7L, evReader.readI64())
+        evReader.end(evMark)
+
+        assertArrayEquals(byteArrayOf(1, 2, 3), c.snapshotState())
+        assertTrue(c.restoreState(byteArrayOf(9, 8)))
+        assertArrayEquals(byteArrayOf(9, 8), c.snapshotState())
+        assertTrue(c.saveStateFile("/tmp/state.nv", 1))
+        assertTrue(c.restoreState(byteArrayOf(0)))
+        assertTrue(c.restoreStateFile("/tmp/state.nv", 1))
+        assertArrayEquals(byteArrayOf(9, 8), c.snapshotState())
+        assertTrue(c.clearStateFile("/tmp/state.nv"))
+        assertFalse(c.restoreStateFile("/tmp/state.nv", 1))
+
+        assertTrue(c.saveFrame0File("/tmp/f0.nv02", 42L, 99L))
+        assertTrue(c.bootFrame0File("/tmp/f0.nv02", 42L, 99L))
+        assertFalse(c.bootFrame0File("/tmp/f0.nv02", 43L, 99L))
+        assertTrue(c.bootFrame0Bytes(byteArrayOf(4, 5, 6), 42L, 99L))
+        assertArrayEquals(byteArrayOf(4, 5, 6), host.bootedFrame0Bytes)
+
+        assertTrue(c.applyHotPatch("NV_HOT_PATCH\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)))
+        assertEquals(1, host.hotPatches.size)
+
+        val measured = c.measureSurface(0f, 0f, 320f, Float.POSITIVE_INFINITY, NvRuntimeAbi.MEASURE_FLAG_DRY_RUN)
+        assertNotNull(measured)
+        assertEquals(120f, measured!!.width)
+        assertEquals(44f, measured.height)
+        assertTrue(measured.hasFirstBaseline())
+        assertEquals(32f, measured.firstBaseline)
+
+        var invalidated = 0
+        val listener = Runnable { invalidated++ }
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.setIntrinsicSizeInvalidatedListener(listener))
+        host.intrinsicListener?.run()
+        assertEquals(1, invalidated)
+
+        val bridge = object : NvHostBridge {
+            override fun invoke(
+                serviceId: Int,
+                methodId: Int,
+                requestId: Long,
+                request: ByteArray,
+                outPayload: Array<ByteArray?>,
+            ): Int = HybridRuntime.HostStatus.OK.code
+
+            override fun publishChannel(channelId: Int, flags: Int, payload: ByteArray): Int =
+                HybridRuntime.HostStatus.OK.code
+        }
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.setHostBridge(bridge))
+        assertEquals(bridge, host.hostBridge)
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.completeHostRequest(10L, HybridRuntime.HostStatus.OK.code, byteArrayOf(7)))
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.pushHostEvent(0x0010, 1, byteArrayOf(8)))
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.publishHostChannel(42, 1, byteArrayOf(9)))
+        assertEquals(1, host.hostCompletions.size)
+        assertEquals(1, host.hostPushEvents.size)
+        assertEquals(1, host.hostChannels.size)
+    }
+
+    @Test
+    fun manualDrainEmittedEventsWorksWhenOnEventIsNullAndTogglesDynamically() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        assertFalse(host.emittedListenerInstalled, "no host emitted listener installed while onEvent == null")
+
+        host.enqueueEmitted { it.custom(0, 10L, "queuedWhileManual", byteArrayOf(1, 2)) }
+        c.render()
+        c.setProps(ByteArray(0))
+        c.press(0x1000002, 1f, 1f)
+
+        val drained = c.drainEmittedEvents()
+        assertNotNull(drained, "manual drainEmittedEvents returns batch when onEvent == null")
+        val reader = EventRingReader().attach(drained!!)
+        assertEquals(1, reader.count())
+        assertEquals("queuedWhileManual", reader.customName(0))
+        assertArrayEquals(byteArrayOf(1, 2), reader.customData(0))
+        assertNull(c.drainEmittedEvents())
+
+        // Installing onEvent wires the host listener dynamically
+        val seen = ArrayList<String>()
+        c.onEvent = { seen.add(it.name) }
+        assertTrue(host.emittedListenerInstalled)
+        host.enqueueEmitted { it.custom(0, 11L, "viaListener", null) }
+        c.render()
+        assertEquals(listOf("viaListener"), seen)
+
+        // Clearing onEvent detaches the host listener again so manual drain works again
+        c.onEvent = null
+        assertFalse(host.emittedListenerInstalled)
+        host.enqueueEmitted { it.custom(0, 12L, "manualAgain", null) }
+        c.render()
+        val drained2 = c.drainEmittedEvents()
+        assertNotNull(drained2)
+        assertEquals("manualAgain", EventRingReader().attach(drained2!!).customName(0))
+    }
+
+    @Test
+    fun errorPathsUnchangedMutationsMalformedBatchesAndClosedTeardownAreSafe() {
+        val host = FakeRuntimeHost(scene())
+        val c = NvSurfaceController(host)
+        val seen = ArrayList<NvEmittedEvent>()
+        c.onEvent = { seen.add(it) }
+
+        // Malformed NV0V batches (empty, bad magic, truncated) are silently dropped without throwing
+        host.enqueueRawEmitted(ByteArray(0))
+        host.enqueueRawEmitted(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+        host.enqueueRawEmitted(byteArrayOf(0x4E, 0x56, 0x30, 0x56, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0))
+        c.render()
+        assertTrue(seen.isEmpty(), "malformed NV0V batches never deliver events")
+
+        // setProps / restoreState / applyHotPatch error paths report error and skip render()
+        val rendersBefore = host.renderCount
+        host.setPropsStatus = NvRuntimeAbi.STATUS_INVALID_ARG
+        assertFalse(c.setProps(ByteArray(0)))
+        assertTrue(c.error?.startsWith("setProps failed (") == true)
+        assertEquals(rendersBefore, host.renderCount)
+        host.setPropsStatus = NvRuntimeAbi.STATUS_OK
+
+        host.restoreStateStatus = NvRuntimeAbi.STATUS_IO
+        assertFalse(c.restoreState(byteArrayOf(1)))
+        assertTrue(c.error?.startsWith("restoreState failed (") == true)
+        assertEquals(rendersBefore, host.renderCount)
+        host.restoreStateStatus = NvRuntimeAbi.STATUS_OK
+
+        host.hotPatchStatus = NvRuntimeAbi.STATUS_UNSUPPORTED
+        assertFalse(c.applyHotPatch(byteArrayOf(1)))
+        assertTrue(c.error?.startsWith("applyHotPatch failed (") == true)
+        assertEquals(rendersBefore, host.renderCount)
+        host.hotPatchStatus = NvRuntimeAbi.STATUS_OK
+
+        // changed == false skips host.render() in setProps and applyHotPatch
+        host.setPropsChanged = false
+        assertTrue(c.setProps(ByteArray(0)))
+        assertNull(c.error)
+        assertEquals(rendersBefore, host.renderCount, "unchanged setProps skips render()")
+
+        host.hotPatchChanged = false
+        assertTrue(c.applyHotPatch(byteArrayOf(1, 2)))
+        assertNull(c.error)
+        assertEquals(rendersBefore, host.renderCount, "unchanged applyHotPatch skips render()")
+
+        // changed == true triggers host.render()
+        host.setPropsChanged = true
+        assertTrue(c.setProps(ByteArray(0)))
+        assertEquals(rendersBefore + 1, host.renderCount)
+        host.hotPatchChanged = true
+        assertTrue(c.applyHotPatch(byteArrayOf(1, 2)))
+        assertEquals(rendersBefore + 2, host.renderCount)
+
+        // Null-clearing teardown calls after close() are safe no-ops even when host throws on closed surfaces
+        host.throwOnClosedStructural = true
+        c.close()
+        assertTrue(host.closed)
+        assertFalse(host.emittedListenerInstalled)
+        c.setTextMeasurer(null)
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.setHostBridge(null))
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.setIntrinsicSizeInvalidatedListener(null))
+    }
+}

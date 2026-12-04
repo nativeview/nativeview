@@ -1,7 +1,7 @@
 use crate::TaffyStoreLayout;
-use nve_tables::tables::{Display, FlexDirection, Layout, Position, Visual};
-use nve_engine::Viewport;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Display, FlexDirection, Layout, Position, Visual};
+use nativeview_engine::Viewport;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
 pub(crate) const VP: Viewport = Viewport {
     width: 400.0,

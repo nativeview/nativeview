@@ -1,15 +1,15 @@
 use super::*;
-use nve_abi::SurfaceId;
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-use nve_charts::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nativeview_charts::{
     AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartPalette, ChartReferenceLine, ChartRow,
     ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::Layout;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::Layout;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 fn count_non_bg_pixels(buf: &PixelBuffer, bg: Rgba) -> usize {
     let mut n = 0usize;
@@ -190,19 +190,19 @@ fn warm_frame_picture_cache_replay_incurs_zero_heap_allocs() {
         .render_scene_cached_with_plugins(
             scene,
             1.0,
-            nve_abi::ColorRgba::BLACK,
+            nativeview_abi::ColorRgba::BLACK,
             Some((&store, registry)),
         )
         .expect("cold render");
     let before_hits = surface.cache_stats().plugin_hits;
 
     // Warm frame replays cached Picture with strictly 0 heap allocations.
-    let (_, allocs) = nve_test_support::count_allocs(|| {
+    let (_, allocs) = nativeview_test_support::count_allocs(|| {
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
-                nve_abi::ColorRgba::BLACK,
+                nativeview_abi::ColorRgba::BLACK,
                 Some((&store, registry)),
             )
             .expect("warm render");

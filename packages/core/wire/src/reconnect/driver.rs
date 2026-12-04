@@ -10,14 +10,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, Receiver};
-use nve_wire_core::{NveWireFrame, NveWireMetrics, NveWireTransportKind, NveWireUri};
+use nativeview_wire_core::{NvWireFrame, NvWireMetrics, NvWireTransportKind, NvWireUri};
 use tokio::sync::{mpsc, Notify};
 
 use super::loop_task::{activate_session, reconnect_loop, OutboundCmd};
 use crate::rpc_lane::{
     RpcLane, RpcLaneEvent, RpcLaneSender, RpcOutbound, RPC_LANE_EVENTS_CAP, RPC_OUTBOUND_CAP,
 };
-use crate::{NveWireClient, NveWireClientConfig, NveWireTransportError};
+use crate::{NvWireClient, NvWireClientConfig, NvWireTransportError};
 
 /// Callback fired on inbound frames and connection state transitions.
 pub type WireWakeCallback = Arc<dyn Fn() + Send + Sync>;
@@ -32,10 +32,10 @@ pub(crate) const RECONNECT_OUTBOUND_CAP: usize = 256;
 pub enum WireInboundItem {
     /// A transport connection was established under monotonic local `session_id` (`1, 2, ...`).
     SessionStarted { session_id: u64, reconnected: bool },
-    /// An `NveWireFrame` received on `session_id`.
+    /// An `NvWireFrame` received on `session_id`.
     Frame {
         session_id: u64,
-        frame: NveWireFrame,
+        frame: NvWireFrame,
     },
     /// The bounded inbound queue overflowed on `session_id`; stale deltas were dropped and
     /// consumers must reset / wait for a fresh `SceneKeyframe` (or `frame == 1`).
@@ -80,8 +80,8 @@ pub(crate) struct SharedState {
     base_client_dropped_inbound: AtomicU64,
     cur_client_dropped_inbound: AtomicU64,
     pub(crate) last_error: Mutex<Option<String>>,
-    metrics: Mutex<NveWireMetrics>,
-    base_metrics: Mutex<NveWireMetrics>,
+    metrics: Mutex<NvWireMetrics>,
+    base_metrics: Mutex<NvWireMetrics>,
     wake: RwLock<Option<WireWakeCallback>>,
     rpc_lane: Mutex<RpcLaneState>,
     pub(crate) frame_ack: crate::frame_ack::FrameAckCoalescer,
@@ -95,7 +95,7 @@ impl SharedState {
         Self {
             connected,
             dedicated_rpc_stream: AtomicBool::new(false),
-            transport: AtomicU8::new(NveWireTransportKind::Auto as u8),
+            transport: AtomicU8::new(NvWireTransportKind::Auto as u8),
             server_session_id: AtomicU32::new(0),
             active_session_id: AtomicU64::new(0),
             next_session_seq: AtomicU64::new(1),
@@ -106,8 +106,8 @@ impl SharedState {
             base_client_dropped_inbound: AtomicU64::new(0),
             cur_client_dropped_inbound: AtomicU64::new(0),
             last_error: Mutex::new(None),
-            metrics: Mutex::new(NveWireMetrics::default()),
-            base_metrics: Mutex::new(NveWireMetrics::default()),
+            metrics: Mutex::new(NvWireMetrics::default()),
+            base_metrics: Mutex::new(NvWireMetrics::default()),
             wake: RwLock::new(wake),
             rpc_lane: Mutex::new(RpcLaneState::default()),
             frame_ack: crate::frame_ack::FrameAckCoalescer::new(),
@@ -174,10 +174,10 @@ impl SharedState {
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = err;
     }
 
-    pub(crate) fn update_metrics_from(&self, client: &NveWireClient) {
+    pub(crate) fn update_metrics_from(&self, client: &NvWireClient) {
         let cur = client.metrics();
         let base = *self.base_metrics.lock().unwrap_or_else(|e| e.into_inner());
-        let combined = NveWireMetrics {
+        let combined = NvWireMetrics {
             session_id: cur.session_id,
             frames_received: base.frames_received.saturating_add(cur.frames_received),
             keyframes_received: base.keyframes_received.saturating_add(cur.keyframes_received),
@@ -217,7 +217,7 @@ impl SharedState {
     }
 }
 
-/// Auto-reconnecting `nve-wire` client driven by ONE dedicated Tokio `current_thread` runtime.
+/// Auto-reconnecting `nativeview-wire` client driven by ONE dedicated Tokio `current_thread` runtime.
 pub struct ReconnectingWireClient {
     shared: Arc<SharedState>,
     inbound_rx: Receiver<WireInboundItem>,
@@ -231,11 +231,11 @@ impl ReconnectingWireClient {
     /// Spawns a non-blocking reconnecting client on a single dedicated `current_thread` Tokio
     /// runtime thread. Connects immediately and reconnects with exponential backoff on drops.
     pub fn spawn(
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
-    ) -> Result<Self, NveWireTransportError> {
+    ) -> Result<Self, NvWireTransportError> {
         Self::spawn_with_connected_flag(
             uri,
             client_cfg,
@@ -247,12 +247,12 @@ impl ReconnectingWireClient {
 
     /// Same as [`Self::spawn`], storing live connection state in a caller-owned `Arc<AtomicBool>`.
     pub fn spawn_with_connected_flag(
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
         connected_flag: Arc<AtomicBool>,
-    ) -> Result<Self, NveWireTransportError> {
+    ) -> Result<Self, NvWireTransportError> {
         Self::start_worker(uri, client_cfg, reconnect_cfg, wake, connected_flag, false)
     }
 
@@ -260,11 +260,11 @@ impl ReconnectingWireClient {
     /// then continues driving the live session and automatic exponential-backoff reconnects on one
     /// dedicated `current_thread` Tokio runtime thread.
     pub fn connect_sync(
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
-    ) -> Result<Self, NveWireTransportError> {
+    ) -> Result<Self, NvWireTransportError> {
         Self::start_worker(
             uri,
             client_cfg,
@@ -276,21 +276,21 @@ impl ReconnectingWireClient {
     }
 
     fn start_worker(
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
         connected_flag: Arc<AtomicBool>,
         wait_initial: bool,
-    ) -> Result<Self, NveWireTransportError> {
+    ) -> Result<Self, NvWireTransportError> {
         let shared = Arc::new(SharedState::new(wake, connected_flag));
         let (inbound_tx, inbound_rx) = bounded(RECONNECT_INBOUND_CAP);
         let inbound_drain = inbound_rx.clone();
         let (outbound_tx, outbound_rx) = mpsc::channel(RECONNECT_OUTBOUND_CAP);
         let (rpc_out_tx, rpc_out_rx) = mpsc::channel(RPC_OUTBOUND_CAP);
-        let (rt_tx, rt_rx) = bounded::<Result<tokio::runtime::Handle, NveWireTransportError>>(1);
+        let (rt_tx, rt_rx) = bounded::<Result<tokio::runtime::Handle, NvWireTransportError>>(1);
         let (init_tx, init_rx) = if wait_initial {
-            let (tx, rx) = bounded::<Result<(), NveWireTransportError>>(1);
+            let (tx, rx) = bounded::<Result<(), NvWireTransportError>>(1);
             (Some(tx), Some(rx))
         } else {
             (None, None)
@@ -298,7 +298,7 @@ impl ReconnectingWireClient {
 
         let w_shared = Arc::clone(&shared);
         let worker = thread::Builder::new()
-            .name("nve-wire-client".to_owned())
+            .name("nv-wire-client".to_owned())
             .spawn(move || {
                 let rt = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -309,7 +309,7 @@ impl ReconnectingWireClient {
                         rt
                     }
                     Err(e) => {
-                        let err = NveWireTransportError::Io(e.to_string());
+                        let err = NvWireTransportError::Io(e.to_string());
                         let _ = rt_tx.send(Err(err.clone()));
                         if let Some(tx) = init_tx {
                             let _ = tx.send(Err(err));
@@ -319,7 +319,7 @@ impl ReconnectingWireClient {
                 };
                 rt.block_on(async move {
                     let initial = if let Some(tx) = init_tx {
-                        match NveWireClient::connect_uri_async(&uri, &client_cfg).await {
+                        match NvWireClient::connect_uri_async(&uri, &client_cfg).await {
                             Ok(client) => {
                                 let rpc_rx = client.take_rpc_events();
                                 let sid = activate_session(
@@ -335,7 +335,7 @@ impl ReconnectingWireClient {
                             }
                             Err(e) => {
                                 w_shared.set_last_error(Some(e.to_string()));
-                                if matches!(e, NveWireTransportError::Auth(_)) {
+                                if matches!(e, NvWireTransportError::Auth(_)) {
                                     w_shared.auth_rejections.fetch_add(1, Ordering::Release);
                                 }
                                 w_shared.close_rpc_lane();
@@ -362,7 +362,7 @@ impl ReconnectingWireClient {
                 // Never stall `handle.join()` on in-flight blocking DNS lookup tasks.
                 rt.shutdown_background();
             })
-            .map_err(|e| NveWireTransportError::Io(format!("spawn wire worker failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Io(format!("spawn wire worker failed: {e}")))?;
 
         let runtime_handle = match rt_rx.recv() {
             Ok(Ok(handle)) => handle,
@@ -372,7 +372,7 @@ impl ReconnectingWireClient {
             }
             Err(_) => {
                 let _ = worker.join();
-                return Err(NveWireTransportError::Io(
+                return Err(NvWireTransportError::Io(
                     "wire worker exited before runtime initialized".to_owned(),
                 ));
             }
@@ -387,7 +387,7 @@ impl ReconnectingWireClient {
                 }
                 Err(_) => {
                     let _ = worker.join();
-                    return Err(NveWireTransportError::Io(
+                    return Err(NvWireTransportError::Io(
                         "wire worker exited before handshake completed".to_owned(),
                     ));
                 }
@@ -437,8 +437,8 @@ impl ReconnectingWireClient {
     }
 
     #[inline]
-    pub fn transport_kind(&self) -> NveWireTransportKind {
-        NveWireTransportKind::from_u8(self.shared.transport.load(Ordering::Acquire))
+    pub fn transport_kind(&self) -> NvWireTransportKind {
+        NvWireTransportKind::from_u8(self.shared.transport.load(Ordering::Acquire))
     }
 
     /// Protocol `HelloAck.session_id` assigned by the server (`0` before first handshake).
@@ -495,7 +495,7 @@ impl ReconnectingWireClient {
     }
 
     #[inline]
-    pub fn metrics(&self) -> NveWireMetrics {
+    pub fn metrics(&self) -> NvWireMetrics {
         *self.shared.metrics.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -514,7 +514,7 @@ impl ReconnectingWireClient {
         self.inbound_rx.recv_timeout(timeout).ok()
     }
 
-    pub fn try_recv_frame(&self) -> Option<NveWireFrame> {
+    pub fn try_recv_frame(&self) -> Option<NvWireFrame> {
         while let Ok(item) = self.inbound_rx.try_recv() {
             if let WireInboundItem::Frame { frame, .. } = item {
                 return Some(frame);
@@ -523,7 +523,7 @@ impl ReconnectingWireClient {
         None
     }
 
-    pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NveWireFrame> {
+    pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NvWireFrame> {
         let deadline = Instant::now() + timeout;
         loop {
             let now = Instant::now();
@@ -542,13 +542,13 @@ impl ReconnectingWireClient {
         &self,
         count_drop: bool,
         make_cmd: impl FnOnce(u64) -> OutboundCmd,
-    ) -> Result<(), NveWireTransportError> {
+    ) -> Result<(), NvWireTransportError> {
         let sid = self.shared.active_session_id.load(Ordering::Acquire);
         if sid == 0 || !self.is_connected() {
             if count_drop {
                 self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
             }
-            return Err(NveWireTransportError::Io(
+            return Err(NvWireTransportError::Io(
                 "wire client not connected".to_owned(),
             ));
         }
@@ -556,7 +556,7 @@ impl ReconnectingWireClient {
             if count_drop {
                 self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
             }
-            return Err(NveWireTransportError::Io("wire client shut down".to_owned()));
+            return Err(NvWireTransportError::Io("wire client shut down".to_owned()));
         };
         tx.try_send(make_cmd(sid)).map_err(|e| {
             if count_drop {
@@ -564,32 +564,32 @@ impl ReconnectingWireClient {
             }
             match e {
                 mpsc::error::TrySendError::Full(_) => {
-                    NveWireTransportError::Backpressure("wire client outbound queue full".to_owned())
+                    NvWireTransportError::Backpressure("wire client outbound queue full".to_owned())
                 }
                 mpsc::error::TrySendError::Closed(_) => {
-                    NveWireTransportError::Io("wire worker channel closed".to_owned())
+                    NvWireTransportError::Io("wire worker channel closed".to_owned())
                 }
             }
         })
     }
 
     /// Queues an upstream `EventBatch`, reliable frame, unreliable datagram, or `KeyframeRequest`.
-    pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NveWireTransportError> {
+    pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(true, |session_id| OutboundCmd::Events {
             session_id,
             bytes: event_ring_bytes.into(),
         })
     }
 
-    pub fn send_frame(&self, frame: NveWireFrame) -> Result<(), NveWireTransportError> {
+    pub fn send_frame(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame { session_id, frame })
     }
 
-    pub fn send_datagram(&self, frame: NveWireFrame) -> Result<(), NveWireTransportError> {
+    pub fn send_datagram(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram { session_id, frame })
     }
 
-    pub fn request_keyframe(&self) -> Result<(), NveWireTransportError> {
+    pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe { session_id })
     }
 

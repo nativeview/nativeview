@@ -1,4 +1,4 @@
-//! App files through the `NveRuntimeApi` C vtable: `load_app_module` stages a private copy of a
+//! App files through the `NvRuntimeApi` C vtable: `load_app_module` stages a private copy of a
 //! real (rustc-built) app `cdylib`, so reloading a file rebuilt in place runs the NEW code with the
 //! carried state, failed loads keep the running app, and staged copies are deleted on unload; and
 //! `save_state_file` / `restore_state_file` / `clear_state_file` persist app state as the engine's
@@ -11,20 +11,20 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use loader_common::{compile_test_cdylib, dylib_ext, SHARED_ABI_DEFS};
-use nve_abi::{
-    NveBufferSlice, NveRuntimeApi, NveRuntimeConfig, NveRuntimeHandle, NveSceneView, NveRuntimeStatus,
-    NveStrSlice, NVE_RUNTIME_ABI_VERSION,
+use nativeview_abi::{
+    NvBufferSlice, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvSceneView, NvRuntimeStatus,
+    NvStrSlice, NV_RUNTIME_ABI_VERSION,
 };
-use nve_engine::StateFile;
-use nve_engine::loader::staging_dir;
-use nve_runtime::{MODULE_STAGING_DIR, nve_runtime_get_interface};
+use nativeview_engine::StateFile;
+use nativeview_engine::loader::staging_dir;
+use nv_runtime::{MODULE_STAGING_DIR, nv_runtime_get_interface};
 
-const OK: i32 = NveRuntimeStatus::Ok as i32;
-const INVALID: i32 = NveRuntimeStatus::InvalidArg as i32;
-const UNSUPPORTED: i32 = NveRuntimeStatus::Unsupported as i32;
-const IO: i32 = NveRuntimeStatus::Io as i32;
-const NOT_FOUND: i32 = NveRuntimeStatus::NotFound as i32;
-const BUSY: i32 = NveRuntimeStatus::Busy as i32;
+const OK: i32 = NvRuntimeStatus::Ok as i32;
+const INVALID: i32 = NvRuntimeStatus::InvalidArg as i32;
+const UNSUPPORTED: i32 = NvRuntimeStatus::Unsupported as i32;
+const IO: i32 = NvRuntimeStatus::Io as i32;
+const NOT_FOUND: i32 = NvRuntimeStatus::NotFound as i32;
+const BUSY: i32 = NvRuntimeStatus::Busy as i32;
 
 /// A stateful app whose snapshot is `<VERSION>:<state>` (empty without state); `restore_state`
 /// keeps what follows the first `:`, so a snapshot of any version restores into any other.
@@ -34,25 +34,25 @@ unsafe extern "C" fn create(_: u32) -> *mut c_void {
     Box::into_raw(Box::new(App { state: Vec::new(), snap: Vec::new() })).cast()
 }
 unsafe extern "C" fn destroy(h: *mut c_void) { drop(unsafe { Box::from_raw(h.cast::<App>()) }); }
-unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NveBufferSlice {
-    NveBufferSlice { ptr: std::ptr::null(), len: 0 }
+unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {
+    NvBufferSlice { ptr: std::ptr::null(), len: 0 }
 }
-unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
-unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NveBufferSlice) -> u32 { 0 }
-unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NveBufferSlice {
+unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
+unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NvBufferSlice) -> u32 { 0 }
+unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {
     let app = unsafe { &mut *h.cast::<App>() };
-    if app.state.is_empty() { return NveBufferSlice { ptr: std::ptr::null(), len: 0 }; }
+    if app.state.is_empty() { return NvBufferSlice { ptr: std::ptr::null(), len: 0 }; }
     app.snap = [VERSION, b":", &app.state].concat();
-    NveBufferSlice { ptr: app.snap.as_ptr(), len: app.snap.len() }
+    NvBufferSlice { ptr: app.snap.as_ptr(), len: app.snap.len() }
 }
-unsafe extern "C" fn restore_state(h: *mut c_void, s: NveBufferSlice) {
+unsafe extern "C" fn restore_state(h: *mut c_void, s: NvBufferSlice) {
     let app = unsafe { &mut *h.cast::<App>() };
     let bytes = if s.len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(s.ptr, s.len) } };
     let at = bytes.iter().position(|&b| b == b':').map_or(0, |i| i + 1);
     app.state = bytes[at..].to_vec();
 }
-static SURFACE: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-static DEV: NveDevApi = NveDevApi { apply_hot_patch, snapshot_state, restore_state };
+static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static DEV: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
 #[repr(C)]
 struct RawSurface([*const c_void; 4]);
 unsafe impl Sync for RawSurface {}
@@ -60,7 +60,7 @@ static PARTIAL: RawSurface = RawSurface([
     create as *const c_void, destroy as *const c_void, render as *const c_void, std::ptr::null(),
 ]);
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
     match (id, VARIANT) {
         (1, "partial") => (&raw const PARTIAL).cast(),
         (1, "full") => (&raw const SURFACE).cast(),
@@ -82,7 +82,7 @@ struct Fixtures {
 fn fixtures() -> &'static Fixtures {
     static FIXTURES: OnceLock<Fixtures> = OnceLock::new();
     FIXTURES.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nve-runtime-app-files");
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nv-runtime-app-files");
         std::fs::create_dir_all(&dir).expect("fixture dir");
         let app = |name: &str, version: &str, variant: &str| {
             let src = format!(
@@ -91,14 +91,14 @@ fn fixtures() -> &'static Fixtures {
             compile_test_cdylib(&dir, name, &src)
         };
         Fixtures {
-            v1: app("nve_app_v1", "v1", "full"),
-            v2: app("nve_app_v2", "v2", "full"),
-            no_surface: app("nve_app_no_surface", "v1", "none"),
-            partial_surface: app("nve_app_partial_surface", "v1", "partial"),
+            v1: app("nv_app_v1", "v1", "full"),
+            v2: app("nv_app_v2", "v2", "full"),
+            no_surface: app("nv_app_no_surface", "v1", "none"),
+            partial_surface: app("nv_app_partial_surface", "v1", "partial"),
             no_entry: compile_test_cdylib(
                 &dir,
-                "nve_app_no_entry",
-                "#[unsafe(no_mangle)] pub extern \"C\" fn not_nve_get_interface() -> u32 { 1 }",
+                "nv_app_no_entry",
+                "#[unsafe(no_mangle)] pub extern \"C\" fn not_nv_get_interface() -> u32 { 1 }",
             ),
         }
     })
@@ -109,7 +109,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("nve-runtime-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nv-runtime-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         Self(dir)
@@ -124,18 +124,18 @@ impl Drop for Scratch {
 
 /// One runtime surface driven through the C vtable on the test thread.
 struct Rt {
-    api: NveRuntimeApi,
-    h: NveRuntimeHandle,
+    api: NvRuntimeApi,
+    h: NvRuntimeHandle,
 }
 
 impl Rt {
     fn new() -> Self {
-        let ptr = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+        let ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
         assert!(!ptr.is_null());
         // SAFETY: Static vtable returned for the matching ABI version.
         let api = unsafe { *ptr };
         // SAFETY: NULL config selects defaults; the handle is destroyed in `Drop` on this thread.
-        let h = unsafe { (api.create)(std::ptr::null::<NveRuntimeConfig>()) };
+        let h = unsafe { (api.create)(std::ptr::null::<NvRuntimeConfig>()) };
         assert!(!h.is_null());
         Self { api, h }
     }
@@ -143,11 +143,11 @@ impl Rt {
     fn load(&self, path: &Path, carry_state: bool) -> i32 {
         let path = path.to_str().expect("UTF-8 test path");
         // SAFETY: Live handle on its owner thread; `path` outlives the call.
-        unsafe { (self.api.load_app_module)(self.h, NveStrSlice::from_str(path), u32::from(carry_state)) }
+        unsafe { (self.api.load_app_module)(self.h, NvStrSlice::from_str(path), u32::from(carry_state)) }
     }
 
     fn snapshot(&self) -> Result<Vec<u8>, i32> {
-        let mut out = NveBufferSlice::EMPTY;
+        let mut out = NvBufferSlice::EMPTY;
         // SAFETY: Live handle; the borrowed slice is copied before the next call.
         let rc = unsafe { (self.api.snapshot_state)(self.h, &mut out) };
         if rc != OK {
@@ -159,7 +159,7 @@ impl Rt {
 
     fn restore(&self, state: &[u8]) -> i32 {
         // SAFETY: Live handle; `state` outlives the call.
-        unsafe { (self.api.restore_state)(self.h, NveBufferSlice::from_slice(state)) }
+        unsafe { (self.api.restore_state)(self.h, NvBufferSlice::from_slice(state)) }
     }
 
     fn save_file(&self, path: &Path, schema: u32) -> i32 {
@@ -198,8 +198,8 @@ impl Drop for Rt {
     }
 }
 
-fn str_slice(path: &Path) -> NveStrSlice {
-    NveStrSlice::from_str(path.to_str().expect("UTF-8 test path"))
+fn str_slice(path: &Path) -> NvStrSlice {
+    NvStrSlice::from_str(path.to_str().expect("UTF-8 test path"))
 }
 
 /// This process's staged copies (`<staging dir>/<stem>_<label>_<pid>_<seq>.<ext>`) of modules
@@ -282,9 +282,9 @@ fn failed_module_loads_keep_the_running_app_and_leave_no_staged_copy() {
         (&dir.0.join("missing.so"), IO, "cannot stage"),
         (Path::new(""), IO, "cannot stage"),
         (&garbage, IO, "cannot load"),
-        (&fx.no_entry, NOT_FOUND, "nve_get_interface"),
-        (&fx.no_surface, UNSUPPORTED, "NVE_IFACE_SURFACE"),
-        (&fx.partial_surface, UNSUPPORTED, "NVE_IFACE_SURFACE"),
+        (&fx.no_entry, NOT_FOUND, "nv_get_interface"),
+        (&fx.no_surface, UNSUPPORTED, "NV_IFACE_SURFACE"),
+        (&fx.partial_surface, UNSUPPORTED, "NV_IFACE_SURFACE"),
     ];
     for (path, status, message) in cases {
         for carry in [false, true] {
@@ -300,8 +300,8 @@ fn failed_module_loads_keep_the_running_app_and_leave_no_staged_copy() {
 
     // Invalid arguments are refused before anything is staged.
     let bad_utf8 = [0xFFu8, 0xFE];
-    let bad = NveStrSlice { ptr: bad_utf8.as_ptr(), len: bad_utf8.len() };
-    let null_with_len = NveStrSlice { ptr: std::ptr::null(), len: 4 };
+    let bad = NvStrSlice { ptr: bad_utf8.as_ptr(), len: bad_utf8.len() };
+    let null_with_len = NvStrSlice { ptr: std::ptr::null(), len: 4 };
     // SAFETY: Both slices are rejected by validation; null handles are guarded.
     unsafe {
         assert_eq!((rt.api.load_app_module)(rt.h, bad, 0), INVALID);
@@ -313,7 +313,7 @@ fn failed_module_loads_keep_the_running_app_and_leave_no_staged_copy() {
     let v1 = fx.v1.clone();
     let off_thread = std::thread::spawn(move || {
         // SAFETY: The runtime rejects non-owner threads before touching any state.
-        unsafe { (rt_api().load_app_module)(handle as NveRuntimeHandle, str_slice(&v1), 0) }
+        unsafe { (rt_api().load_app_module)(handle as NvRuntimeHandle, str_slice(&v1), 0) }
     })
     .join()
     .unwrap();
@@ -321,7 +321,7 @@ fn failed_module_loads_keep_the_running_app_and_leave_no_staged_copy() {
     assert_eq!(staged_copies(&stem(&fx.v1)), 1, "only the running module is staged");
 
     // A held scene refuses the load before anything is staged, loaded or created.
-    let mut view = NveSceneView::default();
+    let mut view = NvSceneView::default();
     // SAFETY: `rt.h` is live; the scene is released below on this thread.
     assert_eq!(unsafe { (rt.api.scene_acquire)(rt.h, &mut view) }, OK);
     assert_eq!(rt.load(&fx.v2, true), BUSY);
@@ -331,17 +331,17 @@ fn failed_module_loads_keep_the_running_app_and_leave_no_staged_copy() {
     assert_eq!(rt.snapshot().unwrap(), b"v1:live");
 }
 
-fn rt_api() -> NveRuntimeApi {
+fn rt_api() -> NvRuntimeApi {
     // SAFETY: Static vtable returned for the matching ABI version.
-    unsafe { *nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION) }
+    unsafe { *nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION) }
 }
 
 #[test]
 fn state_files_round_trip_quarantine_corruption_and_rotate_older_schemas() {
     let fx = fixtures();
     let dir = Scratch::new("state-files");
-    let path = dir.0.join("nested").join("app.nvestate");
-    let sibling = |suffix: &str| dir.0.join("nested").join(format!("app.nvestate.{suffix}"));
+    let path = dir.0.join("nested").join("app.nvstate");
+    let sibling = |suffix: &str| dir.0.join("nested").join(format!("app.nvstate.{suffix}"));
     let rt = Rt::new();
 
     assert_eq!(rt.save_file(&path, 7), UNSUPPORTED, "no app");
@@ -433,8 +433,8 @@ fn disk(dir: &Path) -> Vec<(String, Vec<u8>)> {
 fn state_calls_that_cannot_complete_never_touch_the_disk() {
     let fx = fixtures();
     let dir = Scratch::new("state-preconditions");
-    let path = dir.0.join("app.nvestate");
-    let missing_dir = dir.0.join("never-created").join("app.nvestate");
+    let path = dir.0.join("app.nvstate");
+    let missing_dir = dir.0.join("never-created").join("app.nvstate");
     let rt = Rt::new();
     assert_eq!(rt.load(&fx.v1, false), OK);
     assert_eq!(rt.restore(b"s:abc"), OK);
@@ -451,7 +451,7 @@ fn state_calls_that_cannot_complete_never_touch_the_disk() {
     for (bytes, schema) in cases {
         std::fs::write(&path, bytes).unwrap();
         let before = disk(&dir.0);
-        let mut view = NveSceneView::default();
+        let mut view = NvSceneView::default();
         // SAFETY: `rt.h` is live; the scene is released below on this thread.
         assert_eq!(unsafe { (rt.api.scene_acquire)(rt.h, &mut view) }, OK);
         assert_eq!(rt.restore_file(&path, schema), BUSY, "restore while a scene is held");

@@ -1,13 +1,13 @@
-//! `NveSceneView::scene_epoch`: hosts detect every scene reset (keyframe, detach) even when the new scene reuses the same node ids.
+//! `NvSceneView::scene_epoch`: hosts detect every scene reset (keyframe, detach) even when the new scene reuses the same node ids.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-use nve_tables::tables::TextContent;
-use nve_abi::{FrameId, ValidatedEvents};
-use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::TextContent;
+use nativeview_abi::{FrameId, ValidatedEvents};
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 /// A fresh one-text keyframe (frame 1 of a new session: same node ids every time).
 fn keyframe(text: &str) -> Vec<u8> {
@@ -51,16 +51,16 @@ fn epoch(rt: &SurfaceRuntime) -> (u32, u64) {
 fn every_scene_reset_bumps_the_epoch_and_plain_frames_do_not() {
     let mut rt = RuntimeBuilder::new().build();
     let (e0, _) = epoch(&rt);
-    rt.submit_nve2(&keyframe("a")).expect("first keyframe");
+    rt.submit_nv02(&keyframe("a")).expect("first keyframe");
     let (e1, f1) = epoch(&rt);
     assert_eq!(e1, e0, "the first session starts in the current epoch");
 
-    rt.submit_nve2(&keyframe("b")).expect("second keyframe resets the replica");
+    rt.submit_nv02(&keyframe("b")).expect("second keyframe resets the replica");
     let (e2, f2) = epoch(&rt);
     assert_eq!(e2, e1.wrapping_add(1), "a new keyframe discards the old scene");
     assert!(f2 > f1, "frame ids stay monotonic across epochs");
 
-    assert!(rt.submit_nve2(&[1, 2, 3, 4]).is_err(), "corrupt header");
+    assert!(rt.submit_nv02(&[1, 2, 3, 4]).is_err(), "corrupt header");
     let (e3, _) = epoch(&rt);
     assert_eq!(e3, e2, "a frame rejected before applying keeps the scene and its epoch");
 
@@ -77,15 +77,15 @@ fn every_scene_reset_bumps_the_epoch_and_plain_frames_do_not() {
     assert_eq!(epoch(&rt).0, e4.wrapping_add(1), "detaching the app discards its scene");
 }
 
-/// Valid `NVE2` header and first op, then an unknown op: the body fails mid-transaction.
+/// Valid `NV02` header and first op, then an unknown op: the body fails mid-transaction.
 fn mid_frame_corrupt(frame_num: u32) -> Vec<u8> {
     let words: [u32; 12] = [
-        nve_store::wire::MAGIC,
-        u32::from(nve_store::wire::VERSION),
+        nativeview_store::wire::MAGIC,
+        u32::from(nativeview_store::wire::VERSION),
         frame_num,
         0,
         2,
-        12, // header: "NVE2", current version, frame, flags, 2 ops, 12 words
+        12, // header: "NV02", current version, frame, flags, 2 ops, 12 words
         3 | (1 << 16),
         1,
         99, // CreateNodes(count 1) -> node 99
@@ -99,12 +99,12 @@ fn mid_frame_corrupt(frame_num: u32) -> Vec<u8> {
 #[test]
 fn a_frame_failing_mid_body_resets_the_scene_into_a_new_epoch() {
     let mut rt = RuntimeBuilder::new().build();
-    rt.submit_nve2(&keyframe("a")).expect("keyframe");
+    rt.submit_nv02(&keyframe("a")).expect("keyframe");
     let (e0, _) = epoch(&rt);
-    assert!(rt.submit_nve2(&mid_frame_corrupt(2)).is_err(), "corrupt body");
+    assert!(rt.submit_nv02(&mid_frame_corrupt(2)).is_err(), "corrupt body");
     let (e1, _) = epoch(&rt);
     assert_eq!(e1, e0.wrapping_add(1), "partially applied ops are discarded with a new epoch");
-    rt.submit_nve2(&keyframe("b")).expect("recovery keyframe");
+    rt.submit_nv02(&keyframe("b")).expect("recovery keyframe");
     assert_eq!(epoch(&rt).0, e1, "the first keyframe after the reset stays in the reset epoch");
 }
 

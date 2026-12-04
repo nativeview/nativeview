@@ -1,10 +1,10 @@
 use core::mem::{align_of, size_of};
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
-use crate::{DecodeError, NveBufferSlice};
+use crate::{DecodeError, NvBufferSlice};
 
-use super::ffi_views::NveValueRef;
+use super::ffi_views::NvValueRef;
 
 /// Validates raw FFI slice preconditions before calling `std::slice::from_raw_parts`:
 /// - Non-null pointers must satisfy `ptr.is_aligned()` whenever `align_of::<T>() > 1`.
@@ -35,16 +35,16 @@ pub(crate) unsafe fn guarded_slice<'a, T>(ptr: *const T, len: usize) -> Option<&
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-/// Borrowed UTF-8 string slice matching `NveStrSlice` in `nve_abi.generated.h`.
+/// Borrowed UTF-8 string slice matching `NvStrSlice` in `nv_abi.generated.h`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 16)]
-pub struct NveStrSlice {
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 16)]
+pub struct NvStrSlice {
     pub ptr: *const u8,
     pub len: usize,
 }
 
-impl NveStrSlice {
+impl NvStrSlice {
     pub const EMPTY: Self = Self {
         ptr: std::ptr::null(),
         len: 0,
@@ -86,11 +86,11 @@ impl NveStrSlice {
     }
 }
 
-/// Discriminant tags shared between `NveValue::tag` and the binary `NveBinValue` wire format.
+/// Discriminant tags shared between `NvValue::tag` and the binary `NvBinValue` wire format.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveAbi, ReprEnum)]
-#[nve_abi(c_prefix = "NVE_VAL_")]
-pub enum NveValueTag {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi, ReprEnum)]
+#[nativeview_abi(c_prefix = "NV_VAL_")]
+pub enum NvValueTag {
     Null = 0,
     Bool = 1,
     I64 = 2,
@@ -101,62 +101,62 @@ pub enum NveValueTag {
     Map = 7,
 }
 
-/// Contiguous slice of `NveValue` items.
+/// Contiguous slice of `NvValue` items.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 16)]
-pub struct NveValueArray {
-    pub ptr: *const NveValue,
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 16)]
+pub struct NvValueArray {
+    pub ptr: *const NvValue,
     pub len: usize,
 }
 
-/// Contiguous slice of `NveMapEntry` key/value pairs.
+/// Contiguous slice of `NvMapEntry` key/value pairs.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 16)]
-pub struct NveValueMap {
-    pub ptr: *const NveMapEntry,
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 16)]
+pub struct NvValueMap {
+    pub ptr: *const NvMapEntry,
     pub len: usize,
 }
 
-/// Untagged union payload inside `NveValue`.
+/// Untagged union payload inside `NvValue`.
 #[repr(C)]
-#[derive(Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 16)]
-pub union NveValueData {
+#[derive(Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 16)]
+pub union NvValueData {
     pub bool_val: u8,
     pub i64_val: i64,
     pub f64_val: f64,
-    pub str_val: NveStrSlice,
-    pub bytes_val: NveBufferSlice,
-    pub array_val: NveValueArray,
-    pub map_val: NveValueMap,
+    pub str_val: NvStrSlice,
+    pub bytes_val: NvBufferSlice,
+    pub array_val: NvValueArray,
+    pub map_val: NvValueMap,
 }
 
-/// Tagged union value matching `struct NveValue` in `nve_abi.generated.h` (24 bytes, align 8 on 64-bit).
+/// Tagged union value matching `struct NvValue` in `nv_abi.generated.h` (24 bytes, align 8 on 64-bit).
 #[repr(C)]
-#[derive(Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 24)]
-pub struct NveValue {
-    /// `NveValueTag` discriminant.
+#[derive(Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 24)]
+pub struct NvValue {
+    /// `NvValueTag` discriminant.
     pub tag: u32,
-    pub data: NveValueData,
+    pub data: NvValueData,
 }
 
-impl NveValue {
+impl NvValue {
     #[inline]
     pub const fn null() -> Self {
         Self {
-            tag: NveValueTag::Null as u32,
-            data: NveValueData { i64_val: 0 },
+            tag: NvValueTag::Null as u32,
+            data: NvValueData { i64_val: 0 },
         }
     }
 
     #[inline]
     pub const fn bool(v: bool) -> Self {
         Self {
-            tag: NveValueTag::Bool as u32,
-            data: NveValueData {
+            tag: NvValueTag::Bool as u32,
+            data: NvValueData {
                 bool_val: if v { 1 } else { 0 },
             },
         }
@@ -165,54 +165,54 @@ impl NveValue {
     #[inline]
     pub const fn i64(v: i64) -> Self {
         Self {
-            tag: NveValueTag::I64 as u32,
-            data: NveValueData { i64_val: v },
+            tag: NvValueTag::I64 as u32,
+            data: NvValueData { i64_val: v },
         }
     }
 
     #[inline]
     pub const fn f64(v: f64) -> Self {
         Self {
-            tag: NveValueTag::F64 as u32,
-            data: NveValueData { f64_val: v },
+            tag: NvValueTag::F64 as u32,
+            data: NvValueData { f64_val: v },
         }
     }
 
     #[inline]
-    pub const fn str(s: NveStrSlice) -> Self {
+    pub const fn str(s: NvStrSlice) -> Self {
         Self {
-            tag: NveValueTag::Str as u32,
-            data: NveValueData { str_val: s },
+            tag: NvValueTag::Str as u32,
+            data: NvValueData { str_val: s },
         }
     }
 
     #[inline]
     pub const fn from_str(s: &str) -> Self {
-        Self::str(NveStrSlice::from_str(s))
+        Self::str(NvStrSlice::from_str(s))
     }
 
     #[inline]
-    pub const fn bytes(b: NveBufferSlice) -> Self {
+    pub const fn bytes(b: NvBufferSlice) -> Self {
         Self {
-            tag: NveValueTag::Bytes as u32,
-            data: NveValueData { bytes_val: b },
+            tag: NvValueTag::Bytes as u32,
+            data: NvValueData { bytes_val: b },
         }
     }
 
     #[inline]
     pub const fn from_bytes(b: &[u8]) -> Self {
-        Self::bytes(NveBufferSlice {
+        Self::bytes(NvBufferSlice {
             ptr: b.as_ptr(),
             len: b.len(),
         })
     }
 
     #[inline]
-    pub const fn array(elems: &[NveValue]) -> Self {
+    pub const fn array(elems: &[NvValue]) -> Self {
         Self {
-            tag: NveValueTag::Array as u32,
-            data: NveValueData {
-                array_val: NveValueArray {
+            tag: NvValueTag::Array as u32,
+            data: NvValueData {
+                array_val: NvValueArray {
                     ptr: elems.as_ptr(),
                     len: elems.len(),
                 },
@@ -221,11 +221,11 @@ impl NveValue {
     }
 
     #[inline]
-    pub const fn map(entries: &[NveMapEntry]) -> Self {
+    pub const fn map(entries: &[NvMapEntry]) -> Self {
         Self {
-            tag: NveValueTag::Map as u32,
-            data: NveValueData {
-                map_val: NveValueMap {
+            tag: NvValueTag::Map as u32,
+            data: NvValueData {
+                map_val: NvValueMap {
                     ptr: entries.as_ptr(),
                     len: entries.len(),
                 },
@@ -233,39 +233,39 @@ impl NveValue {
         }
     }
 
-    /// Borrow a zero-copy `NveValueRef<'a>` view over this FFI value.
+    /// Borrow a zero-copy `NvValueRef<'a>` view over this FFI value.
     ///
     /// # Safety
     /// All nested pointers reachable from `self` (`str_val`, `bytes_val`, `array_val`, `map_val`)
     /// must remain valid and immutable for `'a`.
     #[inline]
-    pub unsafe fn as_ref<'a>(&'a self) -> NveValueRef<'a> {
+    pub unsafe fn as_ref<'a>(&'a self) -> NvValueRef<'a> {
         // SAFETY: Caller guarantees all nested pointers reachable from `self` remain valid for `'a`.
-        unsafe { NveValueRef::from_raw(self) }
+        unsafe { NvValueRef::from_raw(self) }
     }
 }
 
-impl Default for NveValue {
+impl Default for NvValue {
     #[inline]
     fn default() -> Self {
         Self::null()
     }
 }
 
-/// Key/value entry matching `struct NveMapEntry` in `nve_abi.generated.h` (40 bytes, align 8 on 64-bit).
+/// Key/value entry matching `struct NvMapEntry` in `nv_abi.generated.h` (40 bytes, align 8 on 64-bit).
 #[repr(C)]
-#[derive(Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 40)]
-pub struct NveMapEntry {
-    pub key: NveStrSlice,
-    pub value: NveValue,
+#[derive(Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 40)]
+pub struct NvMapEntry {
+    pub key: NvStrSlice,
+    pub value: NvValue,
 }
 
-impl NveMapEntry {
+impl NvMapEntry {
     #[inline]
-    pub const fn new(key: &str, value: NveValue) -> Self {
+    pub const fn new(key: &str, value: NvValue) -> Self {
         Self {
-            key: NveStrSlice::from_str(key),
+            key: NvStrSlice::from_str(key),
             value,
         }
     }

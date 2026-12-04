@@ -1,5 +1,5 @@
-name: nve_progress_dart
-description: Pure-Dart nve.progress table mirror (ProgressTable) and fraction evaluator.
+name: nativeview_progress_dart
+description: Pure-Dart nv.progress table mirror (ProgressTable) and fraction evaluator.
 version: 0.1.0
 publish_to: none
 
@@ -7,7 +7,7 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:

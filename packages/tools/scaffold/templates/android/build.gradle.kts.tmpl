@@ -3,12 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
-// The generated `dev.nve.hybrid.Hybrid{{pascal}}Host` (`nve codegen abi`) needs the static Java
-// host runtime (`dev.nve.host`).
-val nveRepoRoot = projectDir.resolve("../../../..").canonicalFile
+// The generated `io.github.nativeview.hybrid.Hybrid{{pascal}}Host` (`nv codegen abi`) needs the static Java
+// host runtime (`io.github.nativeview.host`).
+val nvRepoRoot = projectDir.resolve("../../../..").canonicalFile
 
 android {
-    namespace = "dev.nve.{{flat}}"
+    namespace = "io.github.nativeview.{{flat}}"
     compileSdk = 35
 
     defaultConfig {
@@ -25,5 +25,5 @@ android {
         jvmTarget = "17"
     }
 
-    sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-java/src/main/java"))
+    sourceSets.getByName("main").java.srcDir(nvRepoRoot.resolve("packages/core/host-java/src/main/java"))
 }

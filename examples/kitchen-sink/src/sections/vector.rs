@@ -1,4 +1,4 @@
-//! Section 7: Vector Graphics — `nve.svg` drawn with each host's native path API: real Lucide
+//! Section 7: Vector Graphics — `nv.svg` drawn with each host's native path API: real Lucide
 //! icon files baked at compile time by `svg_picture!` (the app never links an XML parser),
 //! theme-driven `currentColor` tints that leave fixed colors alone, nonzero vs even-odd fill
 //! rules, open round-capped strokes, quadratic / cubic curves, and `viewBox` `xMidYMid meet`
@@ -6,12 +6,12 @@
 
 use std::sync::LazyLock;
 
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_dioxus::table_attr;
-use nve_svg::{parse_svg_path_data, FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape};
-use nve_svg_macros::svg_picture;
-use nve_ui::{
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::table_attr;
+use nativeview_svg::{parse_svg_path_data, FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape};
+use nativeview_svg_macros::svg_picture;
+use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
 };
 
@@ -131,7 +131,7 @@ impl ThemeTone {
     }
 }
 
-/// One `nve.svg` node of `width x height`, optionally framed so the `meet` letterboxing shows.
+/// One `nv.svg` node of `width x height`, optionally framed so the `meet` letterboxing shows.
 #[component]
 fn SvgTile(
     picture: SvgPicture,
@@ -159,20 +159,20 @@ fn SvgTile(
     };
     rsx! {
         view {
-            nve_style: TypedStyle::new().flex_col().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0),
+            nv_style: TypedStyle::new().flex_col().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0),
             view {
-                nve_style: frame.flex_shrink(0.0),
+                nv_style: frame.flex_shrink(0.0),
                 view {
                     test_id: "{test_id}",
                     accessibility_label: "{label}",
                     accessibility_role: "image",
-                    nve_table: svg,
-                    nve_style: TypedStyle::new().width_px(width).height_px(height),
+                    nv_table: svg,
+                    nv_style: TypedStyle::new().width_px(width).height_px(height),
                 }
             }
             if let Some(caption) = caption {
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.caption.size)
                         .line_height_ratio(theme.typography.caption.line_height)
                         .color(theme.text.tertiary),
@@ -188,7 +188,7 @@ fn Blurb(text: String) -> Element {
     let theme = use_theme();
     rsx! {
         text {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .font_size(theme.typography.ui.size)
                 .line_height_ratio(theme.typography.ui.line_height)
                 .color(theme.text.secondary),
@@ -202,14 +202,14 @@ fn CardTitle(title: String, badge: String) -> Element {
     let theme = use_theme();
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
                 .gap(6.0),
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.title.size)
                     .line_height_ratio(theme.typography.title.line_height)
                     .font_weight(700)
@@ -249,18 +249,18 @@ pub fn VectorSection(handle: AppHandle) -> Element {
     rsx! {
         view {
             test_id: "section-vector",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
 
             SectionHeader {
                 title: copy("Vector Graphics (SVG)", pseudo),
-                subtitle: copy("nve.svg pictures painted with each platform's native path API: real icon files baked from SVG markup at compile time, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.", pseudo),
+                subtitle: copy("nv.svg pictures painted with each platform's native path API: real icon files baked from SVG markup at compile time, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.", pseudo),
                 tag: format!("{} Vector Demos", GallerySection::Vector.badge_count()),
             }
 
             view {
-                nve_style: responsive_two_col(scale),
+                nv_style: responsive_two_col(scale),
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-svg-icons-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -269,11 +269,11 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         CardTitle { title: copy("Icon Set from SVG Files", pseudo), badge: "Lucide".to_owned() }
                         Blurb { text: copy("Upstream icon files (stroke=currentColor) baked at compile time with svg_picture!; the tint follows the selected theme tone and flips with Dark/Light.", pseudo) }
                         view {
-                            nve_style: row.clone().gap(6.0),
+                            nv_style: row.clone().gap(6.0),
                             for (name, pic) in pictures.icons.iter().cloned() {
                                 view {
                                     key: "{name}",
-                                    nve_style: icon_cell.clone(),
+                                    nv_style: icon_cell.clone(),
                                     SvgTile {
                                         picture: pic,
                                         tint: Some(icon_tint),
@@ -286,7 +286,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                             }
                         }
                         view {
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                             for t in ThemeTone::PICKER {
                                 Button {
                                     key: "{t.id()}",
@@ -301,7 +301,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-svg-tint-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -310,7 +310,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         CardTitle { title: copy("currentColor vs Fixed Colors", pseudo), badge: "tint".to_owned() }
                         Blurb { text: copy("A tint is the CSS color of the picture: only paints authored as currentColor take it, keeping their opacity. Fixed colors stay, like the red badge, and a picture without currentColor ignores the tint entirely.", pseudo) }
                         view {
-                            nve_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
+                            nv_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
                             for t in ThemeTone::MIXED {
                                 SvgTile {
                                     key: "{t.id()}",
@@ -325,7 +325,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                             }
                         }
                         view {
-                            nve_style: row.clone().gap(16.0),
+                            nv_style: row.clone().gap(16.0),
                             SvgTile {
                                 picture: pictures.landscape.clone(),
                                 tint: None,
@@ -346,7 +346,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                             }
                         }
                         view {
-                            nve_style: row.clone(),
+                            nv_style: row.clone(),
                             for t in ThemeTone::STATUS {
                                 SvgTile {
                                     key: "{t.id()}",
@@ -365,9 +365,9 @@ pub fn VectorSection(handle: AppHandle) -> Element {
             }
 
             view {
-                nve_style: responsive_two_col(scale),
+                nv_style: responsive_two_col(scale),
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-svg-fill-rule-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -378,9 +378,9 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         for (rule, star, rings) in pictures.fill_rules.iter().cloned() {
                             view {
                                 key: "{rule}",
-                                nve_style: row.clone().align_items(FlexAlign::Center).gap(16.0),
+                                nv_style: row.clone().align_items(FlexAlign::Center).gap(16.0),
                                 text {
-                                    nve_style: rule_label.clone(),
+                                    nv_style: rule_label.clone(),
                                     "{rule}"
                                 }
                                 SvgTile {
@@ -404,7 +404,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-svg-curves-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -413,7 +413,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         CardTitle { title: copy("Strokes & Curves", pseudo), badge: "Q · C".to_owned() }
                         Blurb { text: copy("Open paths stay open and strokes scale with the picture. Grey lines are the Bézier control polygons: Q has one control point, C has two, and the true curves never touch them.", pseudo) }
                         view {
-                            nve_style: row.clone().gap(16.0),
+                            nv_style: row.clone().gap(16.0),
                             for (id, caption, pic) in pictures.strokes.iter().cloned() {
                                 SvgTile {
                                     key: "{id}",
@@ -439,7 +439,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                 CardTitle { title: copy("Sizes & viewBox meet", pseudo), badge: "xMidYMid meet".to_owned() }
                 Blurb { text: copy("One picture at any size stays crisp; in a box of another aspect ratio it scales uniformly to fit and centers (framed boxes show the letterboxing).", pseudo) }
                 view {
-                    nve_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
+                    nv_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
                     for size in [16.0f32, 20.0, 24.0, 32.0, 48.0, 64.0] {
                         SvgTile {
                             key: "{size}",
@@ -454,7 +454,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
-                    nve_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
+                    nv_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
                     for (id, w, h) in [("wide", 168.0f32, 56.0f32), ("tall", 56.0, 112.0), ("square", 96.0, 96.0)] {
                         SvgTile {
                             key: "{id}",

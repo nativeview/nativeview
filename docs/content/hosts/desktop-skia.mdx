@@ -1,12 +1,12 @@
 ---
 title: "Desktop Skia & winit"
-description: "Cross-platform GPU Skia (Metal, Vulkan, Direct3D 12) and zero-C++ softbuffer rendering via nve-backend-skia and nve-skia-shell."
+description: "Cross-platform GPU Skia (Metal, Vulkan, Direct3D 12) and zero-C++ softbuffer rendering via nativeview-backend-skia and nativeview-skia-shell."
 order: 2
 ---
 
-# Desktop Skia & `winit` (`nve-backend-skia` + `nve-skia-shell`)
+# Desktop Skia & `winit` (`nativeview-backend-skia` + `nativeview-skia-shell`)
 
-`packages/backends/skia` is a pure rendering backend reading `NodeStore` / `NVE2` scenes, computing Flexbox/Grid layout via any pluggable `StoreLayoutEngine` (defaulting to Taffy), shaping text with `cosmic-text 0.19`, and rendering through a retained `CompositorScene`. `hosts/skia-shell` wraps it in a runnable cross-platform `winit 0.30` desktop window host (`nve-skia-shell`).
+`packages/backends/skia` is a pure rendering backend reading `NodeStore` / `NV02` scenes, computing Flexbox/Grid layout via any pluggable `StoreLayoutEngine` (defaulting to Taffy), shaping text with `cosmic-text 0.19`, and rendering through a retained `CompositorScene`. `hosts/skia-shell` wraps it in a runnable cross-platform `winit 0.30` desktop window host (`nativeview-skia-shell`).
 
 ## GPU Swapchains & Zero-C++ Default
 
@@ -26,26 +26,26 @@ order: 2
 
 - **`CosmicTextEngine`** (`packages/backends/skia/src/text.rs`) — Plugs directly into `LayoutEngine::set_text_measurer` for accurate multi-line glyph shaping, font fallback, and cached glyph atlas rasterization (`text_cache.rs`).
 - **Interactive `TextInput`** (`packages/backends/skia/src/text_input.rs`) — Full cursor positioning, click-and-drag text selection, `Shift+Arrow` selection, word-jump editing, clipboard copy/cut/paste, and `winit` IME composition (`Ime::Preedit` / `Ime::Commit`).
-- **Image cache & `NVE_DRAW1`** (`image_cache/`, `display_list.rs`) — Decodes PNG/JPEG assets with `ImageResizeMode` (`Cover`, `Contain`, `Stretch`, `Center`) and renders `NVE_DRAW1` vector draw lists natively on both GPU Skia and software `PixelBuffer`.
-- **Multi-window** — `nve-skia-shell` tracks multiple `winit` `WindowId`s mapped to independent `SurfaceId`s with per-window layout viewports and focus routing.
+- **Image cache & `NV_DRAW1`** (`image_cache/`, `display_list.rs`) — Decodes PNG/JPEG assets with `ImageResizeMode` (`Cover`, `Contain`, `Stretch`, `Center`) and renders `NV_DRAW1` vector draw lists natively on both GPU Skia and software `PixelBuffer`.
+- **Multi-window** — `nativeview-skia-shell` tracks multiple `winit` `WindowId`s mapped to independent `SurfaceId`s with per-window layout viewports and focus routing.
 
-## Running `nve-skia-shell`
+## Running `nativeview-skia-shell`
 
 ```bash title="Local cdylib preview, Frame-0 snapshot boot, headless PNG, and thin-client pairing"
 # 1. Local cdylib with live hot-reload WebSocket (default ws://127.0.0.1:8089)
-cargo run -p nve-skia-shell -- target/debug/libnve_studio_workspace.dylib \
+cargo run -p nativeview-skia-shell -- target/debug/libnativeview_studio_workspace.dylib \
   --width 1280 --height 800
 
-# 2. Pre-warm Frame-0 NVE2 keyframe before dylib load & atomically save on exit
-cargo run -p nve-skia-shell -- target/debug/libnve_studio_workspace.dylib \
-  --no-ws --frame0 studio.frame0.nve2
+# 2. Pre-warm Frame-0 NV02 keyframe before dylib load & atomically save on exit
+cargo run -p nativeview-skia-shell -- target/debug/libnativeview_studio_workspace.dylib \
+  --no-ws --frame0 studio.frame0.nv02
 
 # 3. Headless PNG or P6 PPM screenshot (CI-safe, no window opened)
-cargo run -p nve-skia-shell -- target/debug/libnve_example_kitchen_sink.dylib \
+cargo run -p nativeview-skia-shell -- target/debug/libnativeview_example_kitchen_sink.dylib \
   --no-ws --screenshot kitchen-sink.png --width 1280 --height 800 --scale 2.0 --no-hud
 
-# 4. Zero-cdylib thin client connected to a remote `cargo nve pair` session
-cargo run -p nve-skia-shell -- \
+# 4. Zero-cdylib thin client connected to a remote `cargo nv pair` session
+cargo run -p nativeview-skia-shell -- \
   --pair-connect 127.0.0.1:8091 --pair-transport udp --pair-token dev-secret
 ```
 
@@ -57,5 +57,5 @@ From `benchmarks/baseline.json` (Apple Silicon):
 - **1,000-node display list / rasterize (`393×852`):** `961.7 µs` / `982.0 µs`
 
 <Callout kind="tip" title="Testing Skia D3D12 on Windows">
-On Windows 11 with MSVC, `cargo test -p nve-backend-skia --features skia-d3d` runs the full 32-test Direct3D 12 swapchain and surface suite.
+On Windows 11 with MSVC, `cargo test -p nativeview-backend-skia --features skia-d3d` runs the full 32-test Direct3D 12 swapchain and surface suite.
 </Callout>

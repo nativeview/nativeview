@@ -1,9 +1,9 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_http_hyper::{serve_rpc_with_shutdown, HyperTransport};
-use nve_rpc::{call, procedures};
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_http_hyper::{serve_rpc_with_shutdown, HyperTransport};
+use nativeview_rpc::{call, procedures};
+use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
@@ -42,7 +42,7 @@ fn bench_hyper_loopback_rpc(c: &mut Criterion) {
     });
 
     let transport = HyperTransport::new(format!("http://{addr}"));
-    c.bench_function("nve_http_hyper_loopback_cbor_rpc", |b| {
+    c.bench_function("nv_http_hyper_loopback_cbor_rpc", |b| {
         b.iter(|| {
             let reply = rt
                 .block_on(call::<LoopPing>(&transport, black_box(&41u64)))

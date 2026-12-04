@@ -1,6 +1,6 @@
-//! End-to-end integration tests for live `NveWireFrame` v2 pairing in `nve-skia-shell`
-//! (raw QUIC `nve-wire-2`, HTTP/3 WebTransport `h3`, TLS `wss://`, and loopback `ws://`)
-//! plus `NVE_HOT_PATCH` binary hot-reload frames.
+//! End-to-end integration tests for live `NvWireFrame` v2 pairing in `nativeview-skia-shell`
+//! (raw QUIC `nv-wire-2`, HTTP/3 WebTransport `h3`, TLS `wss://`, and loopback `ws://`)
+//! plus `NV_HOT_PATCH` binary hot-reload frames.
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
@@ -9,16 +9,16 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EventBatchBuf, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId,
 };
-use nve_tables::tables::{register_core_tables, FlexDirection, Interaction, Layout, Visual};
-use nve_engine::{HotPatchMsg, Viewport};
-use nve_runtime::{PairReplicaClient, RuntimeError};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-use nve_wire::{
-    NveWireKind, NveWireServer, NveWireServerConfig, NveWireTransportKind, ReconnectConfig,
+use nativeview_tables::tables::{register_core_tables, FlexDirection, Interaction, Layout, Visual};
+use nativeview_engine::{HotPatchMsg, Viewport};
+use nv_runtime::{PairReplicaClient, RuntimeError};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_wire::{
+    NvWireKind, NvWireServer, NvWireServerConfig, NvWireTransportKind, ReconnectConfig,
 };
 use tungstenite::Message;
 
@@ -127,12 +127,12 @@ struct TestPairServer {
 
 impl TestPairServer {
     fn start(token: &str) -> Self {
-        let server = NveWireServer::bind_sync(NveWireServerConfig::new(
+        let server = NvWireServer::bind_sync(NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             "127.0.0.1:0".parse().unwrap(),
             token,
         ))
-        .expect("bind NveWireServer");
+        .expect("bind NvWireServer");
         let quic_addr = server.quic_addr();
         let wss_addr = server.wss_addr();
         let cert_sha256 = server.cert_sha256();
@@ -148,7 +148,7 @@ impl TestPairServer {
             while !stop_flag.load(Ordering::Relaxed) {
                 let mut mutated = false;
                 while let Some(msg) = server.try_recv_inbound() {
-                    if msg.frame.kind == NveWireKind::EventBatch {
+                    if msg.frame.kind == NvWireKind::EventBatch {
                         mutated |= app.dispatch(&msg.frame.payload);
                     }
                 }
@@ -221,7 +221,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
         let mut ws = tungstenite::accept(stream).expect("ws handshake");
         let binary_msg = HotPatchMsg::TemplatePatch {
             generation: 7,
-            template_key: nve_engine::hot_patch_template_key("counter.rs", 0),
+            template_key: nativeview_engine::hot_patch_template_key("counter.rs", 0),
             node_path: vec![0, 1],
             target_test_id: Some("counter-title".into()),
             row_patch_words: vec![],
@@ -239,7 +239,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
         ))
         .unwrap();
         ws.send(Message::Binary(
-            b"NVE_HOT_PATCH\0\0\0\x02\x03garbage".to_vec().into(),
+            b"NV_HOT_PATCH\0\0\0\x02\x03garbage".to_vec().into(),
         ))
         .unwrap();
         ws.send(Message::Binary(status_msg.to_bytes().unwrap().into()))
@@ -258,17 +258,17 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
     let first = client
         .receiver()
         .recv_timeout(Duration::from_secs(3))
-        .expect("binary NVE_HOT_PATCH message");
+        .expect("binary NV_HOT_PATCH message");
     let second = client
         .receiver()
         .recv_timeout(Duration::from_secs(3))
-        .expect("second NVE_HOT_PATCH message");
+        .expect("second NV_HOT_PATCH message");
 
     assert_eq!(
         first,
         HotPatchMsg::TemplatePatch {
             generation: 7,
-            template_key: nve_engine::hot_patch_template_key("counter.rs", 0),
+            template_key: nativeview_engine::hot_patch_template_key("counter.rs", 0),
             node_path: vec![0, 1],
             target_test_id: Some("counter-title".into()),
             row_patch_words: vec![],
@@ -352,24 +352,24 @@ fn hot_reload_client_sends_client_hello_and_reload_ack_full_duplex() {
 #[test]
 fn paired_remote_app_e2e_quic_webtransport_wss_and_ws_rasterizes_and_mutates_pixels() {
     for transport in [
-        NveWireTransportKind::Quic,
-        NveWireTransportKind::WebTransport,
-        NveWireTransportKind::Wss,
-        NveWireTransportKind::Ws,
+        NvWireTransportKind::Quic,
+        NvWireTransportKind::WebTransport,
+        NvWireTransportKind::Wss,
+        NvWireTransportKind::Ws,
     ] {
         let server = TestPairServer::start("skia-pair-e2e-token");
         let addr = match transport {
-            NveWireTransportKind::Quic => format!("quic://{}", server.quic_addr),
-            NveWireTransportKind::WebTransport => format!("https://{}/nve-wire", server.quic_addr),
-            NveWireTransportKind::Wss => format!("wss://{}/nve-wire", server.wss_addr),
-            NveWireTransportKind::Ws | NveWireTransportKind::Auto => format!("ws://{}/nve-wire", server.wss_addr),
+            NvWireTransportKind::Quic => format!("quic://{}", server.quic_addr),
+            NvWireTransportKind::WebTransport => format!("https://{}/nativeview-wire", server.quic_addr),
+            NvWireTransportKind::Wss => format!("wss://{}/nativeview-wire", server.wss_addr),
+            NvWireTransportKind::Ws | NvWireTransportKind::Auto => format!("ws://{}/nativeview-wire", server.wss_addr),
         };
         let wakes = Arc::new(AtomicUsize::new(0));
         let wakes_cb = Arc::clone(&wakes);
 
         let cfg = PairConnectConfig::new(addr, server.token.clone(), transport)
             .with_cert_sha256(server.cert_sha256);
-        let mut app = PairReplicaClient::connect(cfg, "nve-skia-shell")
+        let mut app = PairReplicaClient::connect(cfg, "nativeview-skia-shell")
             .unwrap_or_else(|e| panic!("connect {transport:?} failed: {e}"));
         app.install_wake_callback(Arc::new(move || {
             wakes_cb.fetch_add(1, Ordering::SeqCst);
@@ -416,16 +416,16 @@ fn paired_headless_screenshot_writes_png_and_rejects_bad_token() {
 
     let bad = PairReplicaClient::connect(
         PairConnectConfig::new(
-            format!("ws://{}/nve-wire", server.wss_addr),
+            format!("ws://{}/nativeview-wire", server.wss_addr),
             "wrong-token",
-            NveWireTransportKind::Ws,
+            NvWireTransportKind::Ws,
         ),
-        "nve-skia-shell",
+        "nativeview-skia-shell",
     );
     assert!(matches!(bad, Err(RuntimeError::Io(_))));
 
     let out_path = std::env::temp_dir().join(format!(
-        "nve_skia_paired_shot_{}.png",
+        "nv_skia_paired_shot_{}.png",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&out_path);
@@ -440,9 +440,9 @@ fn paired_headless_screenshot_writes_png_and_rejects_bad_token() {
     };
     render_paired_headless_screenshot(
         PairConnectConfig::new(
-            format!("wss://{}/nve-wire", server.wss_addr),
+            format!("wss://{}/nativeview-wire", server.wss_addr),
             server.token.clone(),
-            NveWireTransportKind::Wss,
+            NvWireTransportKind::Wss,
         )
         .with_cert_sha256(server.cert_sha256),
         opts,
@@ -456,20 +456,20 @@ fn paired_headless_screenshot_writes_png_and_rejects_bad_token() {
     let _ = std::fs::remove_file(Path::new(&out_path));
 }
 
-fn connect_ws_pair_session(token: &str) -> (NveWireServer, DesktopSession<PairReplicaClient>) {
+fn connect_ws_pair_session(token: &str) -> (NvWireServer, DesktopSession<PairReplicaClient>) {
     register_core_tables();
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
     .expect("bind server");
     let cfg = PairConnectConfig::new(
-        format!("ws://{}/nve-wire", server.wss_addr()),
+        format!("ws://{}/nativeview-wire", server.wss_addr()),
         token,
-        NveWireTransportKind::Ws,
+        NvWireTransportKind::Ws,
     );
-    let app = PairReplicaClient::connect(cfg, "nve-skia-shell").expect("connect paired app");
+    let app = PairReplicaClient::connect(cfg, "nativeview-skia-shell").expect("connect paired app");
     let viewport = Viewport {
         width: 240.0,
         height: 160.0,
@@ -532,12 +532,12 @@ fn paired_remote_app_preserves_multi_delta_batch_order_and_resets_on_high_frame_
         "Frame 1 must not be overwritten by Frame 2 before applying"
     );
 
-    // Now send a SceneKeyframe whose NVE2 header has frame = 5 (> 1) with a fresh tree (node 9,
+    // Now send a SceneKeyframe whose NV02 header has frame = 5 (> 1) with a fresh tree (node 9,
     // yellow fill) and verify StoreWireReplica resets cleanly (node 2 gone, yellow rendered).
     let (store2, _) = build_solid_bg_store(node9, Rgba::rgb(250, 204, 21));
     let mut kf_bytes = Vec::new();
     WireEncoder::default().encode_full(&store2, &mut kf_bytes);
-    // Patch NVE2 frame_lo (offset 8..12) from 1 to 5 to verify SceneKeyframe resets even when frame > 1.
+    // Patch NV02 frame_lo (offset 8..12) from 1 to 5 to verify SceneKeyframe resets even when frame > 1.
     kf_bytes[8..12].copy_from_slice(&5u32.to_le_bytes());
 
     assert_eq!(server.broadcast_scene_keyframe(5, &kf_bytes).unwrap(), 1);
@@ -570,7 +570,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
     WireEncoder::default().encode(&store, &changes, &mut f1);
 
     assert_eq!(server.broadcast_scene_keyframe(1, &f1).unwrap(), 1);
-    assert_eq!(server.broadcast_command_delta(2, b"CORRUPT_NVE2_FRAME").unwrap(), 1);
+    assert_eq!(server.broadcast_command_delta(2, b"CORRUPT_NV02_FRAME").unwrap(), 1);
     let wait_rx = |sess: &DesktopSession<PairReplicaClient>, target: u64| {
         let deadline = Instant::now() + Duration::from_secs(2);
         while sess.app().frames_received() < target && Instant::now() < deadline {
@@ -599,7 +599,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
         while Instant::now() < deadline {
             let rem = deadline.saturating_duration_since(Instant::now());
             match server.recv_inbound_timeout(rem) {
-                Some(m) if m.frame.kind == NveWireKind::FrameAck => continue,
+                Some(m) if m.frame.kind == NvWireKind::FrameAck => continue,
                 other => return other,
             }
         }
@@ -608,7 +608,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
 
     let req = recv_non_ack(Duration::from_secs(2))
         .expect("server receives KeyframeRequest after corrupt Frame 2");
-    assert_eq!(req.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(req.frame.kind, NvWireKind::KeyframeRequest);
 
     // 2. While waiting for a valid keyframe: a corrupt SceneKeyframe MUST NOT clear waiting state
     //    or spam another KeyframeRequest!
@@ -649,7 +649,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
         .expect("valid keyframe + trailing delta must apply cleanly");
     assert_eq!(session.pixel_buffer().get_rgb(50, 50), Some((16, 185, 129)));
 
-    // 3b. Mid-frame corrupt delta (valid NVE2 header + CreateNodes(99) + corrupt op 0xFE) must
+    // 3b. Mid-frame corrupt delta (valid NV02 header + CreateNodes(99) + corrupt op 0xFE) must
     //     recover cleanly, request a keyframe, and reset cleanly on recovery (no leaked node 99)!
     let mut mid_corrupt = Vec::new();
     for _ in 0..6 {
@@ -662,7 +662,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
     mid_corrupt.extend_from_slice(&1u32.to_le_bytes());
     mid_corrupt.extend_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
     let total_words = (mid_corrupt.len() / 4) as u32;
-    mid_corrupt[0..4].copy_from_slice(&0x3245_564Eu32.to_le_bytes());
+    mid_corrupt[0..4].copy_from_slice(&0x3230_564Eu32.to_le_bytes());
     mid_corrupt[4..8].copy_from_slice(&1u32.to_le_bytes());
     mid_corrupt[8..12].copy_from_slice(&6u32.to_le_bytes());
     mid_corrupt[12..16].copy_from_slice(&0u32.to_le_bytes());
@@ -676,7 +676,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
         .expect("mid-frame corrupt delta must recover, not return Err");
     let req2 = recv_non_ack(Duration::from_secs(2))
         .expect("server receives KeyframeRequest after mid-frame corrupt delta");
-    assert_eq!(req2.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(req2.frame.kind, NvWireKind::KeyframeRequest);
 
     assert!(server
         .send_scene_keyframe_to_peer(req2.session_id, 7, &kf_yellow)
@@ -693,13 +693,13 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
 
     // 4. Terminal auth rejection surfaces `[AUTH REJECTED]` in remote_status_banner!
     let bad_cfg = PairConnectConfig::new(
-        format!("ws://{}/nve-wire", server.wss_addr()),
+        format!("ws://{}/nativeview-wire", server.wss_addr()),
         "wrong-token-for-banner",
-        NveWireTransportKind::Ws,
+        NvWireTransportKind::Ws,
     );
     let mut bad_app = PairReplicaClient::spawn_with_reconnect(
         bad_cfg,
-        "nve-skia-shell",
+        "nativeview-skia-shell",
         ReconnectConfig {
             initial_backoff: Duration::from_millis(20),
             max_backoff: Duration::from_millis(40),

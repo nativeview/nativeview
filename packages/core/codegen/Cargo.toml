@@ -1,5 +1,5 @@
 [package]
-name = "nve-codegen"
+name = "nativeview-codegen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,24 +9,24 @@ license.workspace = true
 # (RUSTSEC-2024-0442), and the defaults are what codegen needs (`templates/`, whitespace preserved);
 # every `#[template]` sets `escape = "none"`, so no extension can HTML-escape generated code.
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-hybrid-spec = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-hybrid-spec = { workspace = true }
 serde = { workspace = true }
-# `[package.metadata.nve]` of module manifests (Direct-FFI spec discovery).
+# `[package.metadata.nativeview]` of module manifests (Direct-FFI spec discovery).
 toml = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 # The real core `TableDesc`s for ABI tests and benches (the library takes any `&[&TableDesc]`).
-nve-tables = { workspace = true }
+nativeview-tables = { workspace = true }
 # Parser stack-bound probe tests (`tests/hybrid_spec_parser_limits_tests.rs`).
 syn = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-nve-host-services = { workspace = true }
+nativeview-host-services = { workspace = true }
 
 [[bench]]
 name = "codegen_bench"

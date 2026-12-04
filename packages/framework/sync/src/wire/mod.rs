@@ -1,5 +1,5 @@
 //! Strictly bounded Tier-2 binary wire codecs (`SyncFrame` and `PresenceFrame`) built on
-//! `nve-codec` and carried inside `NveWireFrame` v2 (`StateSync` & `Presence` channels).
+//! `nativeview-codec` and carried inside `NvWireFrame` v2 (`StateSync` & `Presence` channels).
 
 pub mod presence_frame;
 pub mod sync_frame;

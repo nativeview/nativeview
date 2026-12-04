@@ -1,7 +1,7 @@
 //! Domain models, configuration enums, live sync telemetry, and initial seed snapshot
-//! for **Aether Workspace** + **NVE Studio**.
+//! for **Aether Workspace** + **NV Studio**.
 
-use nve_ui::Accent;
+use nativeview_ui::Accent;
 
 use crate::ui::islands::IslandsSnapshot;
 
@@ -23,7 +23,7 @@ pub const MAX_TELEMETRY_SAMPLES: usize = 24;
 pub const MOBILE_BREAKPOINT_PT: f32 = 620.0;
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum ActiveView {
     Board = 0,
     ChannelEngineering = 1,
@@ -51,7 +51,7 @@ impl ActiveView {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum BoardFilter {
     All = 0,
     Active = 1,
@@ -59,7 +59,7 @@ pub enum BoardFilter {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum Priority {
     P0 = 0,
     P1 = 1,
@@ -77,7 +77,7 @@ impl Priority {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum TaskStatus {
     Todo = 0,
     InProgress = 1,
@@ -138,7 +138,7 @@ pub struct ChatMessage {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum AccentTheme {
     Cyan = 0,
     Violet = 1,
@@ -172,7 +172,7 @@ impl AccentTheme {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum CornerRadiusMode {
     Sharp = 0,
     Soft = 1,
@@ -198,7 +198,7 @@ impl CornerRadiusMode {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum DensityMode {
     Normal = 0,
     Compact = 1,
@@ -214,7 +214,7 @@ impl DensityMode {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 pub enum LayoutEngineMode {
     #[default]
     Taffy = 0,
@@ -251,9 +251,9 @@ impl LayoutEngineMode {
     }
 }
 
-/// Active transport backing NVE Live Sync / Pairing sessions.
+/// Active transport backing NV Live Sync / Pairing sessions.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 pub enum SyncTransportMode {
     #[default]
     LanQuic = 0,
@@ -314,7 +314,7 @@ impl SyncTransportMode {
     }
 }
 
-/// Live Sync / Pairing telemetry displayed in the docked NVE Studio inspector card.
+/// Live Sync / Pairing telemetry displayed in the docked NV Studio inspector card.
 ///
 /// Rates, ratios, and latencies are stored in fixed-point tenths so `WorkspaceState` preserves
 /// exact `Eq` determinism across binary snapshot/restore and tests.

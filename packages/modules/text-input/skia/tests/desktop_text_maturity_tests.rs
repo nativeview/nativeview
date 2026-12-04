@@ -1,22 +1,22 @@
 use std::path::Path;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_backend_skia::{grapheme_count, is_grapheme_boundary};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia::{grapheme_count, is_grapheme_boundary};
+use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, Typography, Visual,
 };
-use nve_text_input::{text_input_event, TextInput, TextInputEvent};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_text_input::{text_input_event, TextInput, TextInputEvent};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use nve_backend_skia::{normalize_line_endings, paragraph_bounds_at, word_bounds_at};
-use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
-use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
-use nve_text_input_skia::edit::{sanitize_pasted_multiline, sanitize_pasted_single_line};
-use nve_text_input_skia::TextInputSkiaSystem;
+use nativeview_backend_skia::{normalize_line_endings, paragraph_bounds_at, word_bounds_at};
+use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
+use nativeview_text_input_skia::edit::{sanitize_pasted_multiline, sanitize_pasted_single_line};
+use nativeview_text_input_skia::TextInputSkiaSystem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoggedEvent {

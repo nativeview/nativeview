@@ -1,5 +1,5 @@
 //! Browser `wasm32` mount entrypoint matching `export_web_component`'s generated
-//! `mod.mount_nve_component(componentName, mountRoot, propsBytes, onEvent, hotReloadUrl)` contract.
+//! `mod.mount_nv_component(componentName, mountRoot, propsBytes, onEvent, hotReloadUrl)` contract.
 //!
 //! Uses interior mutability (`&self` methods + `RefCell` borrow release before invoking JS
 //! callbacks) so synchronous JS/React event handlers that update props or dispatch commands never
@@ -9,20 +9,20 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::{Array, Function, Uint8Array};
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId};
-use nve_backend_web::WebBackend;
-use nve_engine::{NveApp, StoreBackend, Viewport};
-use nve_svg_web::SvgWebSystem;
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId};
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::{NvApp, StoreBackend, Viewport};
+use nativeview_svg_web::SvgWebSystem;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-use crate::{EmbedCardNveApp, create_embed_card_app};
+use crate::{EmbedCardNvApp, create_embed_card_app};
 
 type PendingEvents = (Function, Vec<(String, Vec<u8>)>);
 
 struct WebCardSession {
     frame_id: FrameId,
-    app: EmbedCardNveApp,
+    app: EmbedCardNvApp,
     backend: WebBackend,
     on_event: Function,
     last_viewport: Viewport,
@@ -81,7 +81,7 @@ fn deliver_events(on_event: &Function, events: Vec<(String, Vec<u8>)>) {
     }
 }
 
-/// Live JS handle returned by [`mount_nve_component`] and owned by `<nve-embed-card>`.
+/// Live JS handle returned by [`mount_nv_component`] and owned by `<nativeview-embed-card>`.
 #[wasm_bindgen]
 pub struct EmbedCardWebHandle {
     session: Rc<RefCell<WebCardSession>>,
@@ -99,7 +99,7 @@ impl Drop for EmbedCardWebHandle {
 
 #[wasm_bindgen]
 impl EmbedCardWebHandle {
-    /// Applies updated binary `NveBinValue` map props from the Light-DOM Custom Element.
+    /// Applies updated binary `NvBinValue` map props from the Light-DOM Custom Element.
     pub fn set_props_binary(&self, props_bin: &[u8]) {
         let pending = {
             let Ok(mut guard) = self.session.try_borrow_mut() else {
@@ -116,7 +116,7 @@ impl EmbedCardWebHandle {
         }
     }
 
-    /// Dispatches a named imperative command with optional `NveBinValue` payload bytes.
+    /// Dispatches a named imperative command with optional `NvBinValue` payload bytes.
     pub fn dispatch_command_binary(&self, command_name: &str, payload_bin: &[u8]) {
         let pending = {
             let Ok(mut guard) = self.session.try_borrow_mut() else {
@@ -149,9 +149,9 @@ fn measure_element_viewport(el: &web_sys::Element) -> Viewport {
     }
 }
 
-/// Standard `export_web_component` WASM mount entrypoint invoked by `<nve-embed-card>`.
+/// Standard `export_web_component` WASM mount entrypoint invoked by `<nativeview-embed-card>`.
 #[wasm_bindgen]
-pub fn mount_nve_component(
+pub fn mount_nv_component(
     _component_name: &str,
     mount_root: web_sys::Element,
     initial_props_bin: &[u8],

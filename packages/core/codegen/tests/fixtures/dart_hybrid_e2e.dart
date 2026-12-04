@@ -1,10 +1,10 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_dart_e2e/crypto_hybrid.generated.dart';
-import 'package:nve_dart_e2e/multi_opt_shadow_hybrid.generated.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nv_dart_e2e/crypto_hybrid.generated.dart';
+import 'package:nv_dart_e2e/multi_opt_shadow_hybrid.generated.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) {
@@ -35,7 +35,7 @@ void main(List<String> args) {
 
   // ---- 1. Crypto module ----
   final crypto = CryptoHybridClient.resolve(lib);
-  expectEq(crypto.version(), '\uFEFFnve-dart-1.0', 'version preserves BOM');
+  expectEq(crypto.version(), '\uFEFFnv-dart-1.0', 'version preserves BOM');
   expectEq(crypto.add(19, 23), 42, 'add');
 
   final input = Uint8List.fromList(<int>[0x10, 0x20, 0x30]);
@@ -107,7 +107,7 @@ void main(List<String> args) {
   expect(caughtEmptyBatch, 'batchSign empty list throws HybridException("empty batch")');
   crypto.resetCache();
 
-  // ---- 2. HybridType::Value across method param & return (NO NVE_VAL_BYTES double-wrapping!) ----
+  // ---- 2. HybridType::Value across method param & return (NO NV_VAL_BYTES double-wrapping!) ----
   final minI64 = const Key64(0, 0x80000000).toSignedInt();
   final maxI64 = const Key64(0xFFFFFFFF, 0x7FFFFFFF).toSignedInt();
   final u64MaxBits = const Key64(0xFFFFFFFF, 0xFFFFFFFF).toSignedInt();
@@ -175,7 +175,7 @@ void main(List<String> args) {
   final video = VideoSurfaceHybridClient.resolve(lib);
   video.setProps(
     VideoSurfaceProps(
-      sourceUrl: 'https://nve.dev/clip.mp4',
+      sourceUrl: 'https://nv.dev/clips.mp4',
       muted: true,
       quality: VideoQuality.uhd4k,
     ),
@@ -187,7 +187,7 @@ void main(List<String> args) {
   // Now set present Option<String>, Option<FramePoint>, Bytes, Vec<i32>, AND rich DynamicValue metadata.
   video.setProps(
     VideoSurfaceProps(
-      sourceUrl: 'https://nve.dev/clip.mp4',
+      sourceUrl: 'https://nv.dev/clips.mp4',
       muted: true,
       quality: VideoQuality.uhd4k,
       posterUrl: 'p.png',
@@ -313,7 +313,7 @@ void main(List<String> args) {
   expect(caughtNullVtable, 'fromVtable(nullptr) throws HybridException(nullHandle)');
 
   HybridArena.using<void>((arena) {
-    final fakeCryptoVt = arena.allocStruct<NveHybridCryptoVTable>(ffi.sizeOf<NveHybridCryptoVTable>());
+    final fakeCryptoVt = arena.allocStruct<NvHybridCryptoVTable>(ffi.sizeOf<NvHybridCryptoVTable>());
     fakeCryptoVt.ref
       ..abiVersion = CryptoHybridClient.abiVersion + 1
       ..interfaceId = CryptoHybridClient.interfaceId
@@ -346,14 +346,14 @@ void main(List<String> args) {
       (ffi.Pointer<ffi.Void> _) {},
     );
     final setPropsFailCb = ffi.NativeCallable<HybridSetPropsDirectNative>.isolateLocal(
-      (ffi.Pointer<ffi.Void> _, ffi.Pointer<NveMapEntry> __, int ___) => HybridStatus.invalidArg.code,
+      (ffi.Pointer<ffi.Void> _, ffi.Pointer<NvMapEntry> __, int ___) => HybridStatus.invalidArg.code,
       exceptionalReturn: -1,
     );
     try {
       final realVideoVt = hybridResolveInterface(lib, VideoSurfaceHybridClient.interfaceId, 'VideoSurface')
-          .cast<NveHybridVideoSurfaceVTable>();
+          .cast<NvHybridVideoSurfaceVTable>();
       final fakeVideoVt =
-          arena.allocStruct<NveHybridVideoSurfaceVTable>(ffi.sizeOf<NveHybridVideoSurfaceVTable>());
+          arena.allocStruct<NvHybridVideoSurfaceVTable>(ffi.sizeOf<NvHybridVideoSurfaceVTable>());
       fakeVideoVt.ref
         ..abiVersion = VideoSurfaceHybridClient.abiVersion
         ..interfaceId = VideoSurfaceHybridClient.interfaceId

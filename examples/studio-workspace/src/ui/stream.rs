@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 
 use crate::ui::store::use_studio;
 use crate::ui::style::{StudioStyleExt, data_attrs, row_between, text_style, use_studio_style};
@@ -16,7 +16,7 @@ use crate::virtual_list::{DEFAULT_STREAM_ROW_COUNT, StreamVirtualEngine};
 
 #[component]
 pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
-    nve_dioxus::render_probe::record_render("Stream100kPanel");
+    nativeview_dioxus::render_probe::record_render("Stream100kPanel");
     let store = use_studio();
     let s = use_studio_style();
     let t = s.t;
@@ -109,7 +109,7 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_row()
@@ -117,7 +117,7 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
                 .outline(row_ol),
             pressable {
                 test_id: "stream-jump-top",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_1()
                     .height_px(26.0)
                     .justify_content(FlexJustify::Center)
@@ -126,35 +126,35 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
                     .radius(pill_r)
                     .outline(neutral_ol),
                 onpress: move |_| store.update(|st| st.set_stream_scroll_offset(0)),
-                text { nve_style: text_style(t.text.primary, 10.0), "#0" }
+                text { nv_style: text_style(t.text.primary, 10.0), "#0" }
             }
             pressable {
                 test_id: "stream-jump-50k",
-                nve_style: accent_jump_btn.clone(),
+                nv_style: accent_jump_btn.clone(),
                 onpress: move |_| store.update(|st| st.set_stream_scroll_offset(offset_50k)),
-                text { nve_style: text_style(t.text.link, 10.0), "#50k" }
+                text { nv_style: text_style(t.text.link, 10.0), "#50k" }
             }
             pressable {
                 test_id: "stream-jump-end",
-                nve_style: accent_jump_btn,
+                nv_style: accent_jump_btn,
                 onpress: move |_| store.update(|st| st.set_stream_scroll_offset(offset_end)),
-                text { nve_style: text_style(t.text.link, 10.0), "#99,999" }
+                text { nv_style: text_style(t.text.link, 10.0), "#99,999" }
             }
             pressable {
                 test_id: "stream-page-up",
-                nve_style: page_btn.clone(),
+                nv_style: page_btn.clone(),
                 onpress: move |_| store.update(|st| st.set_stream_scroll_offset(page_up_y)),
-                text { nve_style: text_style(t.text.secondary, 10.0), "Up" }
+                text { nv_style: text_style(t.text.secondary, 10.0), "Up" }
             }
             pressable {
                 test_id: "stream-page-down",
-                nve_style: page_btn,
+                nv_style: page_btn,
                 onpress: move |_| store.update(|st| st.set_stream_scroll_offset(page_down_y)),
-                text { nve_style: text_style(t.text.secondary, 10.0), "Dn" }
+                text { nv_style: text_style(t.text.secondary, 10.0), "Dn" }
             }
             pressable {
                 test_id: "stream-toggle-heights",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_px(48.0)
                     .height_px(26.0)
                     .flex_shrink(0.0)
@@ -165,7 +165,7 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
                     .outline(s.control(var_h)),
                 onpress: move |_| store.update(|st| st.toggle_stream_variable_heights()),
                 text {
-                    nve_style: text_style(if var_h { t.text.link } else { t.text.secondary }, 10.0),
+                    nv_style: text_style(if var_h { t.text.link } else { t.text.secondary }, 10.0),
                     if var_h { "Var H" } else { "Fix H" }
                 }
             }
@@ -173,20 +173,20 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
 
         view {
             test_id: "stream-window-readout",
-            nve_style: row_between()
+            nv_style: row_between()
                 .padding_xy(9.0, 5.0)
                 .bg(t.surface.base)
                 .radius(btn_r)
                 .outline(s.card()),
-            text { nve_style: text_style(t.text.secondary, 10.0), "{readout_text}" }
+            text { nv_style: text_style(t.text.secondary, 10.0), "{readout_text}" }
         }
 
         // O(viewport) recycled-slot container: mounts ONLY `[start..end)` with exact 1:1 row
         // pitch (`gap: 0px`) and zero node churn across 100,000-row jumps.
         scrollview {
             test_id: "stream-viewport",
-            nve_table: viewport_attrs,
-            nve_style: TypedStyle::new()
+            nv_table: viewport_attrs,
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_1()
                 .flex_col()
@@ -207,7 +207,7 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
                         pressable {
                             key: "vslot-{slot_idx}",
                             test_id: "stream-row-{row_idx}",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .height_px(row.height_px as f32)
                                 .flex_shrink(0.0)
@@ -220,16 +220,16 @@ pub(crate) fn Stream100kPanel(is_mobile: bool) -> Element {
                                 .border(1.0, rbc),
                             onpress: move |_| store.update(|st| st.toggle_stream_row_expanded(row_idx)),
                             view {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .width_pct(100.0)
                                     .flex_row()
                                     .justify_content(FlexJustify::SpaceBetween)
                                     .align_items(FlexAlign::Center),
-                                text { nve_style: text_style(t.text.primary, 10.0), "{summary_lbl}" }
-                                text { nve_style: text_style(t.text.tertiary, 9.0), "{meta_lbl}" }
+                                text { nv_style: text_style(t.text.primary, 10.0), "{summary_lbl}" }
+                                text { nv_style: text_style(t.text.tertiary, 9.0), "{meta_lbl}" }
                             }
                             if row.is_expanded {
-                                text { nve_style: text_style(t.text.secondary, 10.0), "{row.detail}" }
+                                text { nv_style: text_style(t.text.secondary, 10.0), "{row.detail}" }
                             }
                         }
                     }

@@ -2,37 +2,37 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
-import 'package:nve_canvas_dart/nve_canvas_dart.dart';
-import 'package:nve_flutter/nve_flutter.dart' show nveColor;
+import 'package:nativeview_canvas_dart/nativeview_canvas_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart' show nvColor;
 
-/// Zero-copy flat `nve.res.draw_list` (`u32`-word) Flutter [Canvas] painter driven by the
-/// generated [NveDrawList] validator and balanced streaming decoder.
-class NveDrawListPainter {
-  NveDrawListPainter();
+/// Zero-copy flat `nv.res.draw_list` (`u32`-word) Flutter [Canvas] painter driven by the
+/// generated [NvDrawList] validator and balanced streaming decoder.
+class NvDrawListPainter {
+  NvDrawListPainter();
 
   final _FlutterDrawListSink _sink = _FlutterDrawListSink();
 
-  /// Strictly validates a flat `nve.res.draw_list` (`u32`-word) buffer zero-copy via the
-  /// generated [NveDrawList.validateView] decoder without allocating per-op objects.
-  static NveDrawListResult validate(Uint8List bytes) => validateNveDrawList(bytes);
+  /// Strictly validates a flat `nv.res.draw_list` (`u32`-word) buffer zero-copy via the
+  /// generated [NvDrawList.validateView] decoder without allocating per-op objects.
+  static NvDrawListResult validate(Uint8List bytes) => validateNvDrawList(bytes);
 
-  /// Validates and paints raw flat `nve.res.draw_list` word bytes onto [canvas] within [bounds]
+  /// Validates and paints raw flat `nv.res.draw_list` word bytes onto [canvas] within [bounds]
   /// (with local origin translated to `bounds.topLeft` and clipped).
-  NveDrawListResult paint(
+  NvDrawListResult paint(
     Canvas canvas,
     Rect bounds,
     Uint8List rawBytes, {
     double borderRadius = 0.0,
   }) {
-    if (rawBytes.lengthInBytes < nveDrawHeaderSize) {
-      return mapNveDrawListError(NveDrawListError.truncated);
+    if (rawBytes.lengthInBytes < nvDrawHeaderSize) {
+      return mapNvDrawListError(NvDrawListError.truncated);
     }
     final ByteData view = ByteData.sublistView(rawBytes);
-    final NveDrawListError? err = NveDrawList.validateView(view);
+    final NvDrawListError? err = NvDrawList.validateView(view);
     if (err != null) {
-      return mapNveDrawListError(err);
+      return mapNvDrawListError(err);
     }
-    final NveDrawListResult check = NveDrawListResult.ok(
+    final NvDrawListResult check = NvDrawListResult.ok(
       opCount: view.getUint32(0, Endian.little),
     );
     if (bounds.width <= 0.0 || bounds.height <= 0.0) {
@@ -49,7 +49,7 @@ class NveDrawListPainter {
       canvas.translate(bounds.left, bounds.top);
       _sink.bind(canvas, Rect.fromLTWH(0.0, 0.0, bounds.width, bounds.height));
       try {
-        NveDrawList.streamValidatedView(view, _sink);
+        NvDrawList.streamValidatedView(view, _sink);
       } finally {
         _sink.unbind();
       }
@@ -61,7 +61,7 @@ class NveDrawListPainter {
   }
 }
 
-final class _FlutterDrawListSink implements NveDrawListSink {
+final class _FlutterDrawListSink implements NvDrawListSink {
   final Paint _fillPaint = Paint()
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
@@ -91,7 +91,7 @@ final class _FlutterDrawListSink implements NveDrawListSink {
   @override
   void onClear(int color) {
     if (((color >>> 24) & 0xFF) > 0) {
-      _fillPaint.color = nveColor(color);
+      _fillPaint.color = nvColor(color);
       _canvas!.drawRect(_localBounds, _fillPaint);
     }
   }
@@ -99,7 +99,7 @@ final class _FlutterDrawListSink implements NveDrawListSink {
   @override
   void onFillRect(double x, double y, double w, double h, int color) {
     if (w > 0.0 && h > 0.0 && ((color >>> 24) & 0xFF) > 0) {
-      _fillPaint.color = nveColor(color);
+      _fillPaint.color = nvColor(color);
       _canvas!.drawRect(Rect.fromLTWH(x, y, w, h), _fillPaint);
     }
   }
@@ -107,7 +107,7 @@ final class _FlutterDrawListSink implements NveDrawListSink {
   @override
   void onFillRoundedRect(double x, double y, double w, double h, double radius, int color) {
     if (w > 0.0 && h > 0.0 && ((color >>> 24) & 0xFF) > 0) {
-      _fillPaint.color = nveColor(color);
+      _fillPaint.color = nvColor(color);
       final Rect rect = Rect.fromLTWH(x, y, w, h);
       final double r = math.max(0.0, radius);
       if (r > 0.0) {
@@ -121,7 +121,7 @@ final class _FlutterDrawListSink implements NveDrawListSink {
   @override
   void onFillCircle(double cx, double cy, double radius, int color) {
     if (radius > 0.0 && ((color >>> 24) & 0xFF) > 0) {
-      _fillPaint.color = nveColor(color);
+      _fillPaint.color = nvColor(color);
       _canvas!.drawCircle(Offset(cx, cy), radius, _fillPaint);
     }
   }
@@ -130,7 +130,7 @@ final class _FlutterDrawListSink implements NveDrawListSink {
   void onStrokeLine(double x0, double y0, double x1, double y1, double width, int color) {
     if (width > 0.0 && ((color >>> 24) & 0xFF) > 0) {
       _strokePaint
-        ..color = nveColor(color)
+        ..color = nvColor(color)
         ..strokeWidth = width;
       _canvas!.drawLine(Offset(x0, y0), Offset(x1, y1), _strokePaint);
     }
@@ -144,7 +144,7 @@ final class _FlutterDrawListSink implements NveDrawListSink {
     }
     _polylinePath.reset();
     _strokePaint
-      ..color = nveColor(color)
+      ..color = nvColor(color)
       ..strokeWidth = width;
   }
 

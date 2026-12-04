@@ -1,6 +1,6 @@
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas};
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-use nve_svg::{Svg, SvgPicture};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_svg::{Svg, SvgPicture};
 use skia_safe::{Color, surfaces};
 
 use super::*;
@@ -174,7 +174,7 @@ fn empty_pictures_and_empty_targets_draw_nothing_while_zero_view_box_falls_back_
 /// `currentColor` paints).
 #[test]
 fn skia_paints_the_shared_native_fixture() {
-    use nve_store::{FlatResource, ValidatedWords};
+    use nativeview_store::{FlatResource, ValidatedWords};
     use skia_safe::{AlphaType, ColorType, ImageInfo};
 
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/");

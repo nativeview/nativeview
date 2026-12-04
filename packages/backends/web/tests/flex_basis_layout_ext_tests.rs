@@ -5,14 +5,14 @@
 
 mod support;
 
-use nve_backend_web::NVE_BASE_RESET_CSS;
-use nve_tables::tables::Layout;
-use nve_store::{Length, NodeId, NodeStore};
+use nativeview_backend_web::NV_BASE_RESET_CSS;
+use nativeview_tables::tables::Layout;
+use nativeview_store::{Length, NodeId, NodeStore};
 
 use support::*;
 
 fn class_of(html: &str, id: u32) -> String {
-    let at = html.find(&format!("data-nve-id=\"{id}\"")).expect("node in html");
+    let at = html.find(&format!("data-nv-id=\"{id}\"")).expect("node in html");
     let tag_start = html[..at].rfind('<').expect("tag start");
     let tag = &html[tag_start..at + html[at..].find('>').expect("tag end")];
     let cls = tag.split("class=\"").nth(1).expect("class attr");
@@ -49,8 +49,8 @@ fn typed_flex_basis_hashes_emits_and_resets_without_raw_attrs() {
             ssr.style_css
         );
     }
-    // The base reset never sets a basis for `.nve` nodes, so a node's longhand is never overridden.
-    assert!(!NVE_BASE_RESET_CSS.contains("flex-basis"));
+    // The base reset never sets a basis for `.nv` nodes, so a node's longhand is never overridden.
+    assert!(!NV_BASE_RESET_CSS.contains("flex-basis"));
     assert!(!ssr.style_css.contains("flex:"), "{}", ssr.style_css);
     assert_eq!(ssr.style_css.matches("flex-basis:").count(), 4, "auto emits nothing");
     assert!(!ssr.html.contains("flex-basis="), "{}", ssr.html);

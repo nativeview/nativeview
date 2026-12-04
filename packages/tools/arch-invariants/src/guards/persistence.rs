@@ -1,5 +1,5 @@
 //! Permanent `[INV:no-reloc-mmap-snapshot]` path and symbol scanners banning re-introduction of
-//! retired `mmap_arena`, `reloc_scene`, `nve_snapshot`, `instant_boot`, `mmap_snapshot`, and
+//! retired `mmap_arena`, `reloc_scene`, `nv_snapshot`, `instant_boot`, `mmap_snapshot`, and
 //! `/reloc/` persistence code across the repository.
 
 
@@ -12,7 +12,7 @@ pub const LIVE_TREES: &[&str] = &["packages", "hosts", "cxx", "examples"];
 pub const BANNED_LEGACY_PERSISTENCE_PATH_TOKENS: &[&str] = &[
     "mmap_arena",
     "reloc_scene",
-    "nve_snapshot",
+    "nv_snapshot",
     "instant_boot",
     "mmap_snapshot",
 ];
@@ -118,7 +118,7 @@ pub fn check_banned_legacy_persistence_symbols(idx: &RepoIndex) -> Vec<Violation
                     i + 1,
                     line,
                     format!(
-                        "Retired legacy persistence symbol `{sym}` is permanently banned ([INV:no-reloc-mmap-snapshot]); use Frame-0 `NVE2` (`Frame0File`) + atomic `StateFile`"
+                        "Retired legacy persistence symbol `{sym}` is permanently banned ([INV:no-reloc-mmap-snapshot]); use Frame-0 `NV02` (`Frame0File`) + atomic `StateFile`"
                     ),
                 ));
             }
@@ -127,7 +127,7 @@ pub fn check_banned_legacy_persistence_symbols(idx: &RepoIndex) -> Vec<Violation
     violations
 }
 
-/// Bans re-introduction of deleted `mmap_arena`, `reloc_scene`, `nve_snapshot`, `instant_boot`,
+/// Bans re-introduction of deleted `mmap_arena`, `reloc_scene`, `nv_snapshot`, `instant_boot`,
 /// `mmap_snapshot`, or `/reloc/` paths across tracked files and live workspace trees
 /// (`packages/`, `hosts/`, `cxx/`, `examples/`).
 pub fn check_banned_legacy_persistence_paths(idx: &RepoIndex) -> Vec<Violation> {
@@ -145,7 +145,7 @@ pub fn check_banned_legacy_persistence_paths(idx: &RepoIndex) -> Vec<Violation> 
                 0,
                 &rel,
                 format!(
-                    "Retired legacy persistence path token `{tok}` is permanently banned; use Frame-0 `NVE2` (`Frame0File`) + atomic `StateFile`"
+                    "Retired legacy persistence path token `{tok}` is permanently banned; use Frame-0 `NV02` (`Frame0File`) + atomic `StateFile`"
                 ),
             ));
         }

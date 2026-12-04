@@ -1,4 +1,4 @@
-# `nve-i18n`
+# `nativeview-i18n`
 
 Platform-first, `wasm32`-ready CLDR internationalization and localization crate (`packages/framework/i18n`, **Framework layer**) using OS/browser APIs first (Apple `CoreFoundation` on macOS/iOS, browser `Intl.*` on `wasm32`) with a pure-Rust `BuiltinI18nBackend` fallback for SSR/headless/non-Apple targets.
 
@@ -10,7 +10,7 @@ Platform-first, `wasm32`-ready CLDR internationalization and localization crate 
 - `format::{CalendarDate, CalendarTime, Currency, DateStyle, TimeStyle, LocaleMetadata, MeasurementSystem, NumberFormatOptions, NumberStyle, RoundingMode, format_time, locale_metadata, format_currency_minor, format_relative_time_auto}`
 
 ```rust
-use nve_i18n::{BuiltinI18nBackend, LocaleId, MessageCatalog, Translator};
+use nativeview_i18n::{BuiltinI18nBackend, LocaleId, MessageCatalog, Translator};
 
 let en = LocaleId::parse("en-US-u-fw-mon").unwrap();
 let catalog = MessageCatalog::new(en.clone());
@@ -25,6 +25,6 @@ let _tr = Translator::with_backend(catalog, en, BuiltinI18nBackend);
 ## Verification
 
 ```bash
-cargo test --locked -p nve-i18n
-cargo bench --locked -p nve-i18n --bench i18n_bench -- --quick
+cargo test --locked -p nativeview-i18n
+cargo bench --locked -p nativeview-i18n --bench i18n_bench -- --quick
 ```

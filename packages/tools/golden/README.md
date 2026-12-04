@@ -1,4 +1,4 @@
-# `nve-golden`
+# `nativeview-golden`
 
 Renderer-agnostic golden pixel diffing, used from `[dev-dependencies]` only.
 
@@ -7,14 +7,14 @@ Renderer-agnostic golden pixel diffing, used from `[dev-dependencies]` only.
 - `diff_rgba`: strict L∞ or perceptual YIQ ΔE with a 3×3 anti-aliasing detector and `MaskRegion`
   exclusion; zero heap allocations on the comparison path.
 - `assert_golden!("name", image.view(), config)` compares against
-  `<crate>/tests/goldens/name.png`. `NVE_UPDATE_GOLDENS=1` blesses locally and is refused under
+  `<crate>/tests/goldens/name.png`. `NV_UPDATE_GOLDENS=1` blesses locally and is refused under
   `CI`; a within-tolerance re-bless keeps the reference bytes.
 - Failure artifacts (`.expected.png`, `.actual.png`, `.diff.png`) go only to
   `GoldenArtifactDir` (temp dir or `<workspace>/target/`), never into tracked trees
   (`[INV:golden-artifacts-out-of-tree]`).
 
 ```rust
-use nve_golden::{GoldenDiffConfig, RgbaImage, diff_rgba};
+use nativeview_golden::{GoldenDiffConfig, RgbaImage, diff_rgba};
 
 let expected = RgbaImage::new(4, 4, [15, 23, 42, 255]);
 let mut actual = expected.clone();

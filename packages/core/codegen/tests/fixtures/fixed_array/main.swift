@@ -1,8 +1,8 @@
 // `[T; N]` (Swift `[T]`) over the generated Swift bindings, against the live Rust provider: the
-// `NveBinValue` codec (lossless; wrong lengths rejected on encode and decode), POD C tuples (nested
+// `NvBinValue` codec (lossless; wrong lengths rejected on encode and decode), POD C tuples (nested
 // too) in `toAbi` / `fromAbi`, `Option<[T; N]>` / `Result<Option<[T; N]>, String>` returns, and
 // `[T; N]` view props.
-import NveHost
+import NativeViewHost
 
 func require(_ cond: Bool, _ what: String, line: Int = #line) {
     if !cond { fatalError("FAILED line \(line): \(what)") }
@@ -151,7 +151,7 @@ badKind.kinds.1 = 99
 expect(HybridError.invalidEnum("FixedKind", 99), "fromAbi of an undeclared kind") { _ = try FixedPod.fromAbi(badKind) }
 
 // Live calls into the Rust provider.
-let codec = try FixedCodecHybridClient.resolve(getInterface: nve_get_interface)
+let codec = try FixedCodecHybridClient.resolve(getInterface: nv_get_interface)
 let echoed = try codec.echo(bundle: sampleBundle())
 require(echoed.label == "fixed!" && echoed.coords == [42, 0, 0xFFFF_FFFF, 1], "echo coords")
 require(echoed.points == [FixedPoint(x: .max, y: .min), FixedPoint(x: -7, y: 8)], "echo points")
@@ -175,7 +175,7 @@ require(mirrored.one == [42] && mirrored.cells == [[FixedPoint(x: 7, y: 8)], [Fi
 require(try codec.maybeMirror(pod: samplePod()) == mirrored, "maybeMirror present")
 require(try codec.maybeMirror(pod: nil) == nil, "maybeMirror absent")
 
-let view = try FixedViewHybridClient.resolve(getInterface: nve_get_interface)
+let view = try FixedViewHybridClient.resolve(getInterface: nv_get_interface)
 var props = FixedViewProps(coords: [5, 6, 7, 8], tag: [4, 5, 6], pod: samplePod())
 try view.setProps(props)
 let summary = try view.summary()

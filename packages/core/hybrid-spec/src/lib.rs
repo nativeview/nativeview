@@ -1,8 +1,8 @@
 //! Lean declarative Direct-FFI / Hybrid FFI specification IR, `syn` 2 frontend,
 //! shared Direct / `#[batchable]` lowering model, and Rust bindings emitter.
 //!
-//! Depends strictly on `nve-hash`, `proc-macro2`, and `syn` so proc-macro expansion in
-//! `nve-hybrid-macros` compiles in parallel with `nve-abi` and `nve-codec` without pulling in
+//! Depends strictly on `nativeview-hash`, `proc-macro2`, and `syn` so proc-macro expansion in
+//! `nativeview-hybrid-macros` compiles in parallel with `nativeview-abi` and `nativeview-codec` without pulling in
 //! Askama templates, TOML parsing, or foreign-host emitters.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -29,7 +29,7 @@ pub use schema::{
     HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec, HybridFileSpec,
     HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridPropSpec,
     HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, InterfaceId,
-    NVE_HYBRID_ABI_VERSION, NVE_HYBRID_INTERFACE_ID_BASE, NVE_HYBRID_INTERFACE_ID_MASK,
+    NV_HYBRID_ABI_VERSION, NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK,
     PodOptionScope, RESERVED_BATCH_PROTOCOL_STATUSES, compute_hybrid_interface_id,
     reserved_batch_protocol_status_name,
 };

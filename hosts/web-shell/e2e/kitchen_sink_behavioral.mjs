@@ -3,7 +3,7 @@
  * for `KitchenSinkApp` (`/?app=kitchen-sink&ws=off`).
  *
  * Called by `run_e2e.mjs` (Section 3) and optionally captures full section + overlay PNGs into
- * `process.env.NVE_KS_QA_DIR` (e.g. `/tmp/ks-qa`) for visual inspection.
+ * `process.env.NV_KS_QA_DIR` (e.g. `/tmp/ks-qa`) for visual inspection.
  */
 
 import fs from "node:fs";
@@ -64,7 +64,7 @@ export async function runKitchenSinkBehavioralSuite({
   waitForCondition,
   clickElement,
   pressKey,
-  qaDir = process.env.NVE_KS_QA_DIR || "",
+  qaDir = process.env.NV_KS_QA_DIR || "",
 }) {
   const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
   await setViewport(cdp, 1280, 840, false);
@@ -75,7 +75,7 @@ export async function runKitchenSinkBehavioralSuite({
   await capturePng(cdp, qaDir, "desktop-01-overview");
 
   // [INV:drag-drop-zero-idle-listeners]: Overview mounts zero drag sources or drop targets.
-  const idleDragListeners = await evalJs(cdp, `window.__nveController?.has_any_drag_listeners()`);
+  const idleDragListeners = await evalJs(cdp, `window.__nvController?.has_any_drag_listeners()`);
   if (idleDragListeners !== false) {
     throw new Error(`Expected zero idle drag listeners on Overview, got ${JSON.stringify(idleDragListeners)}`);
   }
@@ -602,17 +602,17 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(
     cdp,
     "Dropdown selection toast rendered",
-    () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"] [aria-label="Dismiss notification"]'))
+    () => Boolean(document.querySelector('[data-testid="nv-toast-viewport"] [aria-label="Dismiss notification"]'))
   );
   await clickElement(
     cdp,
-    `document.querySelector('[data-testid="nve-toast-viewport"] [aria-label="Dismiss notification"]')`,
+    `document.querySelector('[data-testid="nv-toast-viewport"] [aria-label="Dismiss notification"]')`,
     "Dismiss dropdown selection toast"
   );
   await waitForCondition(
     cdp,
     "Toast dismissed cleanly",
-    () => !document.querySelector('[data-testid="nve-toast-viewport"]')
+    () => !document.querySelector('[data-testid="nv-toast-viewport"]')
   );
 
   // Hover Tooltip: pointerenter opens in top-layer :popover-open near anchor, pointerleave closes!
@@ -836,7 +836,7 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(
     cdp,
     "MANUAL Toast open in :popover-open top layer",
-    () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')?.matches(":popover-open"))
+    () => Boolean(document.querySelector('[data-testid="nv-toast-viewport"]')?.matches(":popover-open"))
   );
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
@@ -844,7 +844,7 @@ export async function runKitchenSinkBehavioralSuite({
   await new Promise((r) => setTimeout(r, 60));
   const manualToastSurvived = await evalJs(
     cdp,
-    `Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')?.matches(':popover-open'))`
+    `Boolean(document.querySelector('[data-testid="nv-toast-viewport"]')?.matches(':popover-open'))`
   );
   if (!manualToastSurvived) {
     throw new Error("MANUAL Toast must survive outside clicks and Escape");
@@ -853,7 +853,7 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(
     cdp,
     "MANUAL Toast cleared",
-    () => !document.querySelector('[data-testid="nve-toast-viewport"]')
+    () => !document.querySelector('[data-testid="nv-toast-viewport"]')
   );
 
   // Desktop Menu, Context Menu & System Tray card: Web honestly reports all-Off capabilities
@@ -876,17 +876,17 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(
     cdp,
     "Desktop context menu fallback toast rendered",
-    () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')?.textContent?.includes("In-Window Context Fallback"))
+    () => Boolean(document.querySelector('[data-testid="nv-toast-viewport"]')?.textContent?.includes("In-Window Context Fallback"))
   );
   await clickElement(
     cdp,
-    `document.querySelector('[data-testid="nve-toast-viewport"] [aria-label="Dismiss notification"]')`,
+    `document.querySelector('[data-testid="nv-toast-viewport"] [aria-label="Dismiss notification"]')`,
     "Dismiss desktop context menu fallback toast"
   );
   await waitForCondition(
     cdp,
     "Desktop fallback toast dismissed cleanly",
-    () => !document.querySelector('[data-testid="nve-toast-viewport"]')
+    () => !document.querySelector('[data-testid="nv-toast-viewport"]')
   );
 
   // =========================================================================
@@ -1150,16 +1150,16 @@ export async function runKitchenSinkBehavioralSuite({
   const layoutDragAttached = await evalJs(
     cdp,
     `({
-      any: window.__nveController?.has_any_drag_listeners(),
-      src: window.__nveController?.has_drag_source_listeners(),
-      dst: window.__nveController?.has_drop_target_listeners(),
+      any: window.__nvController?.has_any_drag_listeners(),
+      src: window.__nvController?.has_drag_source_listeners(),
+      dst: window.__nvController?.has_drop_target_listeners(),
     })`
   );
   if (!layoutDragAttached.any || !layoutDragAttached.src || !layoutDragAttached.dst) {
     throw new Error(`Expected lazy drag source & drop target listeners on Layout, got ${JSON.stringify(layoutDragAttached)}`);
   }
 
-  // Internal drag Alpha -> slot-2 (Gamma): dragstart -> dragover (preventDefault + data-nve-drag-over) -> drop -> dragend
+  // Internal drag Alpha -> slot-2 (Gamma): dragstart -> dragover (preventDefault + data-nv-drag-over) -> drop -> dragend
   const internalDragResult = await evalJs(
     cdp,
     `(() => {
@@ -1168,14 +1168,14 @@ export async function runKitchenSinkBehavioralSuite({
       if (!src || !dst) return { ok: false, reason: 'missing drag elements' };
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 20 }));
-      const customMime = dt.getData('application/x-nve-ks-item');
+      const customMime = dt.getData('application/x-nv-ks-item');
       const overEv = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 });
       dst.dispatchEvent(overEv);
-      const hasAttrDuringHover = dst.hasAttribute('data-nve-drag-over');
+      const hasAttrDuringHover = dst.hasAttribute('data-nv-drag-over');
       const overPrevented = overEv.defaultPrevented;
       const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 });
       dst.dispatchEvent(dropEv);
-      const hasAttrAfterDrop = dst.hasAttribute('data-nve-drag-over');
+      const hasAttrAfterDrop = dst.hasAttribute('data-nv-drag-over');
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 }));
       return { ok: true, customMime, hasAttrDuringHover, overPrevented, dropPrevented: dropEv.defaultPrevented, hasAttrAfterDrop };
     })()`
@@ -1196,7 +1196,7 @@ export async function runKitchenSinkBehavioralSuite({
     () => (document.querySelector('[data-testid="ks-drag-meta"]')?.textContent || "").includes("order=[Beta, Gamma, Alpha]")
   );
 
-  // Cross-effect internal drag (Move Draggable -> Copy DropZone) + dragover miss clearing data-nve-drag-over
+  // Cross-effect internal drag (Move Draggable -> Copy DropZone) + dragover miss clearing data-nv-drag-over
   const crossEffectResult = await evalJs(
     cdp,
     `(() => {
@@ -1209,13 +1209,13 @@ export async function runKitchenSinkBehavioralSuite({
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 20 }));
       // Transition directly via dragenter from Move slot-0 -> Copy file drop zone.
       slot0.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 40, clientY: 20 }));
-      const enteredSlot0 = slot0.hasAttribute('data-nve-drag-over');
+      const enteredSlot0 = slot0.hasAttribute('data-nv-drag-over');
       zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
-      const slot0ClearedOnTransition = !slot0.hasAttribute('data-nve-drag-over');
-      const attrOnZone = zone.hasAttribute('data-nve-drag-over');
-      // Moving dragover onto a non-drop element must clear stale data-nve-drag-over.
+      const slot0ClearedOnTransition = !slot0.hasAttribute('data-nv-drag-over');
+      const attrOnZone = zone.hasAttribute('data-nv-drag-over');
+      // Moving dragover onto a non-drop element must clear stale data-nv-drag-over.
       outside.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 10, clientY: 10 }));
-      const clearedOnMiss = !zone.hasAttribute('data-nve-drag-over');
+      const clearedOnMiss = !zone.hasAttribute('data-nv-drag-over');
       // Re-enter and drop onto Copy zone.
       zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
       const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 });
@@ -1257,15 +1257,15 @@ export async function runKitchenSinkBehavioralSuite({
       dt.items.add(new File(['hello'], 'demo.txt', { type: 'text/plain' }));
       dt.items.add(new File(['{}'], 'meta.json', { type: 'application/json' }));
       zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
-      const enteredAttr = zone.hasAttribute('data-nve-drag-over');
+      const enteredAttr = zone.hasAttribute('data-nv-drag-over');
       child.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 105, clientY: 105 }));
       zone.dispatchEvent(new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: dt, relatedTarget: child, clientX: 105, clientY: 105 }));
-      const retainedAttr = zone.hasAttribute('data-nve-drag-over');
+      const retainedAttr = zone.hasAttribute('data-nv-drag-over');
       const overEv = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 105, clientY: 105 });
       child.dispatchEvent(overEv);
       const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 105, clientY: 105 });
       child.dispatchEvent(dropEv);
-      const clearedAttr = !zone.hasAttribute('data-nve-drag-over');
+      const clearedAttr = !zone.hasAttribute('data-nv-drag-over');
       return { enteredAttr, retainedAttr, overPrevented: overEv.defaultPrevented, dropPrevented: dropEv.defaultPrevented, clearedAttr };
     })()`
   );
@@ -1302,12 +1302,12 @@ export async function runKitchenSinkBehavioralSuite({
       if (!m) return { ok: false, reason: 'missing handles in ' + meta };
       const handles = m[1].split(',').map((s) => s.trim()).filter(Boolean);
       if (handles.length !== 2) return { ok: false, reason: 'expected 2 handles, got ' + handles.length };
-      const bytes0 = await window.__nveController.read_dropped_file(BigInt(handles[0]));
-      const bytes1 = await window.__nveController.read_dropped_file(BigInt(handles[1]));
+      const bytes0 = await window.__nvController.read_dropped_file(BigInt(handles[0]));
+      const bytes1 = await window.__nvController.read_dropped_file(BigInt(handles[1]));
       const dec = new TextDecoder();
       return {
         ok: true,
-        count: window.__nveController.dropped_file_count(),
+        count: window.__nvController.dropped_file_count(),
         text0: dec.decode(bytes0),
         text1: dec.decode(bytes1),
       };
@@ -1324,13 +1324,13 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(cdp, "Motion section mounted", () => Boolean(document.querySelector('[data-testid="section-motion"]')));
   await capturePng(cdp, qaDir, "desktop-06-motion");
 
-  // 6b. Vector Graphics (`nve.svg` inline <svg>), then back to Motion for the checks below.
+  // 6b. Vector Graphics (`nv.svg` inline <svg>), then back to Motion for the checks below.
   await runVectorSectionSuite({ cdp, evalJs, waitForCondition, clickElement, qaDir });
   await clickElement(cdp, findByTestId("ks-nav-motion"), "Back to Motion section");
   await waitForCondition(cdp, "Motion section remounted", () => Boolean(document.querySelector('[data-testid="section-motion"]')));
 
   // [INV:drag-drop-zero-idle-listeners]: Leaving Layout detaches every drag listener cleanly.
-  const postLayoutDragListeners = await evalJs(cdp, `window.__nveController?.has_any_drag_listeners()`);
+  const postLayoutDragListeners = await evalJs(cdp, `window.__nvController?.has_any_drag_listeners()`);
   if (postLayoutDragListeners !== false) {
     throw new Error(`Expected drag listeners to detach after leaving Layout, got ${JSON.stringify(postLayoutDragListeners)}`);
   }

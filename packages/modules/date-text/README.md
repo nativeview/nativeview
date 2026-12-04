@@ -1,7 +1,7 @@
-# `nve-date-text`
+# `nativeview-date-text`
 
 Pure-spec capability crate for live timers, bounded countdowns, relative durations, and UTC
-date/time displays: the `DateText` (`nve.date_text`) sparse `NveTable` and `DateTextMode` enum.
+date/time displays: the `DateText` (`nv.date_text`) sparse `NvTable` and `DateTextMode` enum.
 
 ## Role & API
 
@@ -14,12 +14,12 @@ date/time displays: the `DateText` (`nve.date_text`) sparse `NveTable` and `Date
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nve-ui`, or platform dependencies.
+- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
 - `BoundedCountdown` clamps strictly at `0:00` once `now_epoch_s >= target_epoch_s`.
-- Leaf backend adapters live in `web/` (`nve-date-text-web`) and `skia/` (`nve-date-text-skia`).
+- Leaf backend adapters live in `web/` (`nativeview-date-text-web`) and `skia/` (`nativeview-date-text-skia`).
 
 ## Verification
 
 ```bash
-cargo test -p nve-date-text -p nve-date-text-web -p nve-date-text-skia
+cargo test -p nativeview-date-text -p nativeview-date-text-web -p nativeview-date-text-skia
 ```

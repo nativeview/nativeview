@@ -1,11 +1,11 @@
 [package]
-name = "nve-gauge"
+name = "nativeview-gauge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-store = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -17,39 +17,39 @@ harness = false
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveGaugeApple"
-java_package = "dev.nve.modules.gauge"
+[package.metadata.nativeview]
+swift_target = "NativeViewGaugeApple"
+java_package = "io.github.nativeview.modules.gauge"
 tables = ["Gauge"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "gauge/apple"
-target = "nve::gauge_apple"
-raw_targets = ["nve_gauge_apple"]
-header = "\"NveAppleGaugePlugin.h\""
+target = "nv::gauge_apple"
+raw_targets = ["nv_gauge_apple"]
+header = "\"NvAppleGaugePlugin.h\""
 objc = true
-factory = "nve::gauge::apple::make_gauge_paint_component"
+factory = "nv::gauge::apple::make_gauge_paint_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "gauge/gtk"
-target = "nve::gauge_gtk"
-raw_targets = ["nve_gauge_gtk"]
-header = "<nve/gauge/gtk/gauge_paint_component.hpp>"
-factory = "nve::gauge_gtk::make_gauge_paint_component"
+target = "nv::gauge_gtk"
+raw_targets = ["nv_gauge_gtk"]
+header = "<nv/gauge/gtk/gauge_paint_component.hpp>"
+factory = "nv::gauge_gtk::make_gauge_paint_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "gauge/qt"
-target = "nve::gauge_qt"
-raw_targets = ["nve_gauge_qt"]
-header = "<nve/gauge/qt/gauge_paint_component.hpp>"
-factory = "nve::gauge_qt::make_gauge_paint_component"
+target = "nv::gauge_qt"
+raw_targets = ["nv_gauge_qt"]
+header = "<nv/gauge/qt/gauge_paint_component.hpp>"
+factory = "nv::gauge_qt::make_gauge_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "gauge/windows"
-target = "nve::gauge_windows"
-raw_targets = ["nve_gauge_windows"]
-header = "<nve/gauge/windows/gauge_paint_component.hpp>"
-factory = "nve::gauge_windows::make_gauge_paint_component"
+target = "nv::gauge_windows"
+raw_targets = ["nv_gauge_windows"]
+header = "<nv/gauge/windows/gauge_paint_component.hpp>"
+factory = "nv::gauge_windows::make_gauge_paint_component"

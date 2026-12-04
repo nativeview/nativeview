@@ -1,5 +1,5 @@
 //! Dart (`dart:ffi`) Direct-First `impl = "host"` emitter:
-//! - Emits `NveMod<Pascal>HostOps extends ffi.Struct` (matching C11/Rust 24-byte header + ops)
+//! - Emits `NvMod<Pascal>HostOps extends ffi.Struct` (matching C11/Rust 24-byte header + ops)
 //! - Emits `abstract class Hybrid<Pascal>Host` & isolate-bound `<Pascal>HostRegistration`
 //!   using `NativeCallable.isolateLocal`, non-null `hostCtx` pinning for `DirectHostRegistry` /
 //!   `DirectAsyncSlab`, RAII-safe `close()` (cancels/settles in-flight async ops and unregisters
@@ -27,7 +27,7 @@ fn dart_direct_host_method_sig(method: &HybridMethodSpec) -> String {
         HybridType::Result { ok, .. } => dart_type(ok),
         other => dart_type(other),
     };
-    let mut params = vec!["NveSurfaceToken surface".to_owned()];
+    let mut params = vec!["NvSurfaceToken surface".to_owned()];
     params.extend(
         method
             .params
@@ -62,7 +62,7 @@ pub(crate) fn emit_dart_direct_host_module(
         let ret = DirectReturnSpec::classify(method, spec);
         let mut native_params = vec![
             "ffi.Pointer<ffi.Void>".to_owned(),
-            "NveSurfaceToken".to_owned(),
+            "NvSurfaceToken".to_owned(),
         ];
         if method.is_async {
             native_params.push("ffi.Uint64".to_owned());
@@ -71,18 +71,18 @@ pub(crate) fn emit_dart_direct_host_module(
             push_dart_direct_param_types(&p.ty, spec, &mut native_params, None);
         }
         if method.is_async {
-            native_params.push("ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>".to_owned());
+            native_params.push("ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>".to_owned());
             native_params.push("ffi.Pointer<ffi.Void>".to_owned());
         } else {
             if let Some(pod) = ret.sync_out_pod() {
                 native_params.push(format!("ffi.Pointer<{}>", dart_direct_c_scalar_native(pod, spec)));
             }
             if ret.uses_sync_ok_sink() {
-                native_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+                native_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
                 native_params.push("ffi.Pointer<ffi.Void>".to_owned());
             }
             if ret.uses_sync_err_sink() {
-                native_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+                native_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
                 native_params.push("ffi.Pointer<ffi.Void>".to_owned());
             }
         }
@@ -98,13 +98,13 @@ pub(crate) fn emit_dart_direct_host_module(
     }
     writeln!(out);
 
-    writeln!(out, "final class NveMod{pascal}HostOps extends ffi.Struct {{");
-    writeln!(out, "  external NveDirectOpsHeader header;");
+    writeln!(out, "final class NvMod{pascal}HostOps extends ffi.Struct {{");
+    writeln!(out, "  external NvDirectOpsHeader header;");
     writeln!(out, "  external ffi.Pointer<ffi.Void> hostCtx;");
     if m.surface_scoped {
         writeln!(
             out,
-            "  external ffi.Pointer<ffi.NativeFunction<NveDirectSurfaceTeardownNative>> onSurfaceTeardown;"
+            "  external ffi.Pointer<ffi.NativeFunction<NvDirectSurfaceTeardownNative>> onSurfaceTeardown;"
         );
     }
     for method in &m.methods {
@@ -118,7 +118,7 @@ pub(crate) fn emit_dart_direct_host_module(
     if has_async {
         writeln!(
             out,
-            "  external ffi.Pointer<ffi.NativeFunction<NveDirectCancelNative>> cancel;"
+            "  external ffi.Pointer<ffi.NativeFunction<NvDirectCancelNative>> cancel;"
         );
     }
     if batch.is_some() {
@@ -144,7 +144,7 @@ pub(crate) fn emit_dart_direct_host_module(
         }
     }
     if m.surface_scoped {
-        writeln!(out, "  void onSurfaceTeardown(NveSurfaceToken surface) {{}}");
+        writeln!(out, "  void onSurfaceTeardown(NvSurfaceToken surface) {{}}");
     }
     if has_async {
         writeln!(out, "  void cancel(int requestId) {{}}");
@@ -157,7 +157,7 @@ pub(crate) fn emit_dart_direct_host_module(
 
     writeln!(
         out,
-        "/// Isolate-bound registration of a Dart [Hybrid{pascal}Host] into `NveMod{pascal}HostOps`."
+        "/// Isolate-bound registration of a Dart [Hybrid{pascal}Host] into `NvMod{pascal}HostOps`."
     );
     writeln!(out, "///");
     writeln!(
@@ -166,7 +166,7 @@ pub(crate) fn emit_dart_direct_host_module(
     );
     writeln!(
         out,
-        "/// on the owning isolate thread (the isolate driving `libnve_runtime`)."
+        "/// on the owning isolate thread (the isolate driving `libnv_runtime`)."
     );
     if m.surface_scoped {
         writeln!(
@@ -190,34 +190,34 @@ pub(crate) fn emit_dart_direct_host_module(
     writeln!(out);
     writeln!(out, "  final Isolate _ownerIsolate = Isolate.current;");
     writeln!(out, "  final Hybrid{pascal}Host _impl;");
-    writeln!(out, "  final ffi.Pointer<NveMod{pascal}HostOps> _ops;");
+    writeln!(out, "  final ffi.Pointer<NvMod{pascal}HostOps> _ops;");
     for (idx, method) in m.methods.iter().enumerate() {
         let mp = to_pascal_case(&method.name);
         writeln!(out, "  ffi.NativeCallable<_{pascal}Host{mp}Native>? _cb{idx};");
     }
     if m.surface_scoped {
-        writeln!(out, "  ffi.NativeCallable<NveDirectSurfaceTeardownNative>? _cbTeardown;");
+        writeln!(out, "  ffi.NativeCallable<NvDirectSurfaceTeardownNative>? _cbTeardown;");
     }
     if has_async {
-        writeln!(out, "  ffi.NativeCallable<NveDirectCancelNative>? _cbCancel;");
+        writeln!(out, "  ffi.NativeCallable<NvDirectCancelNative>? _cbCancel;");
         writeln!(out, "  final Map<int, void Function(bool)> _inFlight = <int, void Function(bool)>{{}};");
     }
     if batch.is_some() {
         writeln!(out, "  ffi.NativeCallable<_{pascal}HostSubmitBatchNative>? _cbSubmitBatch;");
     }
-    writeln!(out, "  NveDirectUnregisterOpsDart? _unregFn;");
+    writeln!(out, "  NvDirectUnregisterOpsDart? _unregFn;");
     writeln!(out, "  bool _registered = false;");
     writeln!(out, "  bool _closed = false;");
     writeln!(out);
 
-    writeln!(out, "  {pascal}HostRegistration(this._impl) : _ops = NativeHeap.zeroed<NveMod{pascal}HostOps>(ffi.sizeOf<NveMod{pascal}HostOps>()) {{");
+    writeln!(out, "  {pascal}HostRegistration(this._impl) : _ops = NativeHeap.zeroed<NvMod{pascal}HostOps>(ffi.sizeOf<NvMod{pascal}HostOps>()) {{");
     writeln!(out, "    try {{");
     writeln!(out, "      _ops.ref.header");
-    writeln!(out, "        ..abiVersion = nveDirectAbiVersion");
-    writeln!(out, "        ..structSize = ffi.sizeOf<NveMod{pascal}HostOps>()");
+    writeln!(out, "        ..abiVersion = nvDirectAbiVersion");
+    writeln!(out, "        ..structSize = ffi.sizeOf<NvMod{pascal}HostOps>()");
     writeln!(out, "        ..interfaceId = serviceId");
     let reserved_val = if m.surface_scoped {
-        "nveDirectOpsFlagSurfaceScoped"
+        "nvDirectOpsFlagSurfaceScoped"
     } else {
         "0"
     };
@@ -227,7 +227,7 @@ pub(crate) fn emit_dart_direct_host_module(
     if m.surface_scoped {
         writeln!(
             out,
-            "      final _teardownCallable = ffi.NativeCallable<NveDirectSurfaceTeardownNative>.listener(_thunkSurfaceTeardown)..keepIsolateAlive = false;"
+            "      final _teardownCallable = ffi.NativeCallable<NvDirectSurfaceTeardownNative>.listener(_thunkSurfaceTeardown)..keepIsolateAlive = false;"
         );
         writeln!(out, "      _cbTeardown = _teardownCallable;");
         writeln!(out, "      _ops.ref.onSurfaceTeardown = _teardownCallable.nativeFunction;");
@@ -245,7 +245,7 @@ pub(crate) fn emit_dart_direct_host_module(
     if has_async {
         writeln!(
             out,
-            "      final _cancelCallable = ffi.NativeCallable<NveDirectCancelNative>.listener(_thunkCancel)..keepIsolateAlive = false;"
+            "      final _cancelCallable = ffi.NativeCallable<NvDirectCancelNative>.listener(_thunkCancel)..keepIsolateAlive = false;"
         );
         writeln!(out, "      _cbCancel = _cancelCallable;");
         writeln!(out, "      _ops.ref.cancel = _cancelCallable.nativeFunction;");
@@ -265,13 +265,13 @@ pub(crate) fn emit_dart_direct_host_module(
     writeln!(out, "  }}");
     writeln!(out);
 
-    writeln!(out, "  ffi.Pointer<NveMod{pascal}HostOps> get opsPointer => _ops;");
+    writeln!(out, "  ffi.Pointer<NvMod{pascal}HostOps> get opsPointer => _ops;");
     writeln!(out, "  bool get isClosed => _closed;");
     writeln!(out, "  bool get isRegistered => !_closed && _registered;");
     writeln!(out);
     writeln!(
         out,
-        "  int registerWith(NveDirectRegisterOpsDart regFn, {{NveDirectUnregisterOpsDart? unregFn}}) {{"
+        "  int registerWith(NvDirectRegisterOpsDart regFn, {{NvDirectUnregisterOpsDart? unregFn}}) {{"
     );
     writeln!(out, "    if (Isolate.current != _ownerIsolate) {{");
     writeln!(
@@ -283,7 +283,7 @@ pub(crate) fn emit_dart_direct_host_module(
     writeln!(out, "    if (_registered) return ModStatus.invalidArg.code;");
     writeln!(
         out,
-        "    final rc = regFn(serviceId, schemaHash.toSignedInt(), _ops.cast<ffi.Void>(), ffi.sizeOf<NveMod{pascal}HostOps>());"
+        "    final rc = regFn(serviceId, schemaHash.toSignedInt(), _ops.cast<ffi.Void>(), ffi.sizeOf<NvMod{pascal}HostOps>());"
     );
     writeln!(out, "    if (rc >= 0) {{");
     writeln!(out, "      _unregFn = unregFn;");
@@ -344,7 +344,7 @@ pub(crate) fn emit_dart_direct_host_module(
     if m.surface_scoped {
         writeln!(
             out,
-            "  void _thunkSurfaceTeardown(ffi.Pointer<ffi.Void> _, NveSurfaceToken surface) {{"
+            "  void _thunkSurfaceTeardown(ffi.Pointer<ffi.Void> _, NvSurfaceToken surface) {{"
         );
         writeln!(out, "    if (_closed || surface.surfaceId == 0) return;");
         writeln!(out, "    try {{ _impl.onSurfaceTeardown(surface); }} on Object catch (_) {{}}");
@@ -353,7 +353,7 @@ pub(crate) fn emit_dart_direct_host_module(
     if has_async {
         writeln!(
             out,
-            "  void _thunkCancel(ffi.Pointer<ffi.Void> _, NveSurfaceToken _s, int requestId) {{"
+            "  void _thunkCancel(ffi.Pointer<ffi.Void> _, NvSurfaceToken _s, int requestId) {{"
         );
         writeln!(out, "    if (_closed) return;");
         writeln!(out, "    final _abort = _inFlight.remove(requestId);");

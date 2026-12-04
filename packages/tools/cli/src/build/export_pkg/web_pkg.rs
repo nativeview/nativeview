@@ -1,5 +1,5 @@
 //! Turnkey `--target web-pkg` builder: thin composable npm package (WASM cdylib +
-//! `wasm-bindgen --target web` + `generate_export_web_component` + npm manifests with peer `@nve/web`,
+//! `wasm-bindgen --target web` + `generate_export_web_component` + npm manifests with peer `@nativeview/web`,
 //! zero runtime vendoring).
 
 use std::fs;
@@ -11,7 +11,7 @@ use super::manifests::{
 };
 use super::{prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportContext};
 use crate::build::pipeline::{app_wasm_spec, BuildTarget, ResolvedBuildPlan, WASM_TARGET};
-use crate::cargo_env::{build_artifact, AppContext, NveSdkRoot};
+use crate::cargo_env::{build_artifact, AppContext, NvSdkRoot};
 use crate::web_shell;
 
 /// Runs `wasm-bindgen --target web --out-dir <out_dir> --out-name <out_name> <wasm_input>`
@@ -37,7 +37,7 @@ fn run_wasm_bindgen_web_pkg(
 /// Formats the deterministic `--dry-run` plan for `--target web-pkg`.
 pub(crate) fn format_web_pkg_plan(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     ctx: &ExportContext,
     plan: &ResolvedBuildPlan,
 ) -> String {
@@ -45,7 +45,7 @@ pub(crate) fn format_web_pkg_plan(
     let wasm_cmd = app_wasm_spec(app, plan.release).cargo_args().join(" ");
     let out_name = format!("{}_web", ctx.crate_lib_stem);
     let mut out = format!(
-        "Native View Engine — Export Package Plan (web-pkg)\n  app:      {} (lib={})\n  spec:     {}\n  views:    {}\n  package:  {}@{}\n  runtime:  @nve/web (peerDependency)\n  sdk_root: {}\n  profile:  {profile}\n  out_dir:  {}\n\n",
+        "Native View Engine — Export Package Plan (web-pkg)\n  app:      {} (lib={})\n  spec:     {}\n  views:    {}\n  package:  {}@{}\n  runtime:  @nativeview/web (peerDependency)\n  sdk_root: {}\n  profile:  {profile}\n  out_dir:  {}\n\n",
         app.package_name,
         app.lib_name,
         ctx.spec_path.display(),
@@ -61,7 +61,7 @@ pub(crate) fn format_web_pkg_plan(
         plan.out_dir.display()
     ));
     out.push_str(&format!(
-        "[3/4] Web Component + React TSX codegen (imports '@nve/web')\n  out  {}/src/ (<nve-*>.generated.js, .generated.d.ts, <Name>.generated.tsx, index.ts)\n\n",
+        "[3/4] Web Component + React TSX codegen (imports '@nativeview/web')\n  out  {}/src/ (<nv-*>.generated.js, .generated.d.ts, <Name>.generated.tsx, index.ts)\n\n",
         plan.out_dir.display()
     ));
     out.push_str(&format!(
@@ -75,7 +75,7 @@ pub(crate) fn format_web_pkg_plan(
 /// Executes a live `--target web-pkg` build into `out_dir`.
 pub(crate) fn build_web_pkg(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     ctx: &ExportContext,
     out_dir: &Path,
     release: bool,
@@ -107,7 +107,7 @@ pub(crate) fn build_web_pkg(
 
     println!("==> Generating Web Component + React TSX wrappers...");
     for view in &ctx.spec.views {
-        let generated = nve_codegen::generate_export_web_component(&ctx.spec, view)
+        let generated = nativeview_codegen::generate_export_web_component(&ctx.spec, view)
             .map_err(|e| format!("export_web_component failed for '{}': {e}", view.name))?;
         write_text_file(
             &src_dir.join(&generated.element_js.relative_path),

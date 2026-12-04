@@ -5,15 +5,15 @@
 
 use std::hint::black_box;
 
-use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_NONE, NveLayoutRect};
-use nve_layout::{DynLayoutEngine, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_NONE, NvLayoutRect};
+use nativeview_layout::{DynLayoutEngine, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags,
     OverlayLayer, Position, StateRules, TextContent, Typography, register_core_tables,
 };
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
 use super::{SceneDelta, same_bits};
 use crate::state::layout_rect_to_abi;
@@ -23,7 +23,7 @@ use crate::state::layout_rect_to_abi;
 mod fill;
 use fill::{fill, viewport, Gate, NARROW, WIDE};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 struct Fixture {
     store: NodeStore,
@@ -97,17 +97,17 @@ fn record_is_allocation_free_on_every_box_kind_path() {
         let mut allocs = 0;
         for _ in 0..4 {
             allocs += f.resize_allocs(WIDE);
-            let wide = if gate == Gate::Flip { NVE_BOX_KIND_NONE } else { NVE_BOX_KIND_BOX };
+            let wide = if gate == Gate::Flip { NV_BOX_KIND_NONE } else { NV_BOX_KIND_BOX };
             assert_eq!(f.kind(), wide, "{gate:?}");
             if gate == Gate::Flip {
                 assert!(f.delta.dirty.len() >= 1000, "{gate:?}: every leaf flipped: {}", f.delta.dirty.len());
             }
             allocs += f.resize_allocs(NARROW);
-            assert_eq!(f.kind(), NVE_BOX_KIND_BOX, "{gate:?}");
+            assert_eq!(f.kind(), NV_BOX_KIND_BOX, "{gate:?}");
             allocs += f.touch_allocs(Display::None);
-            assert_eq!(f.kind(), NVE_BOX_KIND_NONE, "{gate:?}");
+            assert_eq!(f.kind(), NV_BOX_KIND_NONE, "{gate:?}");
             allocs += f.touch_allocs(Display::Flex);
-            assert_eq!(f.kind(), NVE_BOX_KIND_BOX, "{gate:?}");
+            assert_eq!(f.kind(), NV_BOX_KIND_BOX, "{gate:?}");
         }
         assert_eq!(allocs, 0, "{gate:?}: SceneDelta::record allocated");
     }
@@ -331,7 +331,7 @@ fn incremental_scene_delta_matches_full_scan_oracle_across_all_transitions() {
     }
     let laid = scene.commit_frame(&store, &changes).layout_ran;
     assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "remove slot");
-    assert_eq!(inc.rects[leaf_to_remove.index()], NveLayoutRect::default());
+    assert_eq!(inc.rects[leaf_to_remove.index()], NvLayoutRect::default());
 
     let reused = {
         let mut tx = store.tx();
@@ -557,7 +557,7 @@ fn focus_recovery_double_layout_and_reparent_under_detached_match_oracle() {
     let laid = scene.commit_frame(&store, &changes).layout_ran;
     assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "detach outer");
 
-    assert_ne!(inc.rects[live_grandchild.index()], NveLayoutRect::default());
+    assert_ne!(inc.rects[live_grandchild.index()], NvLayoutRect::default());
     {
         let mut tx = store.tx();
         tx.set_children(detached_host, &[live_sub]);
@@ -574,7 +574,7 @@ fn focus_recovery_double_layout_and_reparent_under_detached_match_oracle() {
         laid,
         "reparent live subtree under already-detached nested container",
     );
-    assert_eq!(inc.rects[live_grandchild.index()], NveLayoutRect::default());
+    assert_eq!(inc.rects[live_grandchild.index()], NvLayoutRect::default());
 }
 
 #[test]

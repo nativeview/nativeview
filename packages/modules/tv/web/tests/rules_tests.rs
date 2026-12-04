@@ -1,7 +1,7 @@
 //! Pure DOM decision rules behind the `wasm32` controller: focusability, focus-trap activity,
 //! Select activation targets, and multi-pad slot resets.
 
-use nve_tv_web::rules::{
+use nativeview_tv_web::rules::{
     ActivationFacts, BackDialogDismissFacts, FocusableFacts, MAX_GAMEPADS, TrapFacts,
     absent_pad_slots, can_dismiss_popover, is_editable, is_hidden_visibility,
     is_text_like_input_type, parse_tabindex, should_synthetically_dismiss_back,
@@ -173,7 +173,7 @@ fn traps_must_be_rendered_non_inert_and_modal_or_explicit() {
         .is_active(),
         "non-modal show()"
     );
-    // Legacy engines without `:modal`: `aria-modal` (written by NVE for modal dialogs).
+    // Legacy engines without `:modal`: `aria-modal` (written by NV for modal dialogs).
     assert!(
         TrapFacts {
             modal: None,

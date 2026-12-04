@@ -7,8 +7,8 @@ import 'dart:io';
 import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
 
 import 'filesystem_hybrid.generated.dart';
 
@@ -17,7 +17,7 @@ typedef StandardPathResolver = String? Function(StandardPathKind kind);
 
 /// Pluggable non-blocking file & directory picker delegate for [DartFilesystemHost].
 ///
-/// Return `null` when the user dismisses the dialog: per `filesystem.nve.rs`, [DartFilesystemHost]
+/// Return `null` when the user dismisses the dialog: per `filesystem.nv.rs`, [DartFilesystemHost]
 /// resolves user-dismissed `pickFiles` to `const <String>[]` (`Ok(vec![])`) and user-dismissed
 /// `saveFile` to `null` (`Ok(None)` / `ModStatus.okNone`), reserving `ModStatus.cancelled` (`-6`)
 /// strictly for programmatic `cancel(requestId)` / pre-cancel tombstones.
@@ -193,7 +193,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
   int get pendingRequestCount => _pendingCancels.length;
 
   @override
-  String standardPath(NveSurfaceToken surface, StandardPathKind kind) {
+  String standardPath(NvSurfaceToken surface, StandardPathKind kind) {
     final override = _standardPathResolver?.call(kind);
     if (override != null) {
       final clean = normalizeDirectoryPath(override);
@@ -206,7 +206,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
   }
 
   @override
-  Future<List<String>> pickFiles(NveSurfaceToken surface, FilePickerOptions opts, {int requestId = 0}) {
+  Future<List<String>> pickFiles(NvSurfaceToken surface, FilePickerOptions opts, {int requestId = 0}) {
     final delegate = _pickerDelegate;
     if (delegate == null) {
       return Future<List<String>>.error(
@@ -276,7 +276,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
   }
 
   @override
-  Future<String?> saveFile(NveSurfaceToken surface, SaveFileOptions opts, {int requestId = 0}) {
+  Future<String?> saveFile(NvSurfaceToken surface, SaveFileOptions opts, {int requestId = 0}) {
     final delegate = _pickerDelegate;
     if (delegate == null) {
       return Future<String?>.error(
@@ -390,7 +390,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
     _requireNonEmptyPath(path);
     final target = File(path);
     final parent = target.parent;
-    final tmp = File('${target.path}.nve-tmp-$pid-${Isolate.current.hashCode}-${++_atomicTmpCounter}');
+    final tmp = File('${target.path}.nv-tmp-$pid-${Isolate.current.hashCode}-${++_atomicTmpCounter}');
     try {
       if (!parent.existsSync()) {
         parent.createSync(recursive: true);

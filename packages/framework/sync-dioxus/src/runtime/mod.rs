@@ -6,7 +6,7 @@ mod ops;
 
 use core::any::TypeId;
 
-use nve_sync::{
+use nativeview_sync::{
     CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey, SyncBody,
     SyncClient, SyncDoc, SyncError, SyncFrame, SyncSlotId, SyncSlotKind,
 };
@@ -267,7 +267,7 @@ pub struct SyncRoomRuntime {
 }
 
 /// Cloneable, `PartialEq` room handle provided to `<RoomProvider room>` and consumed by all
-/// `nve-sync-dioxus` hooks and transport adapters (`nve-sync-web`, native transports, Slice 3
+/// `nativeview-sync-dioxus` hooks and transport adapters (`nativeview-sync-web`, native transports, Slice 3
 /// server `UiHostSession`).
 #[derive(Clone)]
 pub struct RoomHandle(pub(crate) Shared<SyncRoomRuntime>);
@@ -380,7 +380,7 @@ impl RoomHandle {
         });
     }
 
-    /// Registers a transport outbound notification callback (used by `nve-sync-web` and native
+    /// Registers a transport outbound notification callback (used by `nativeview-sync-web` and native
     /// transports to flush `SyncDelta` / `Presence` without polling).
     pub fn set_outbound_callback(&self, cb: OutboundWakeCb) -> u64 {
         self.0.state.with(|st| {
@@ -513,7 +513,7 @@ impl RoomHandle {
                                     .apply_delta_with_frontier(
                                         &delta,
                                         now_ms,
-                                        (frame.flags & nve_sync::SYNC_FLAG_FULL_SNAPSHOT) != 0,
+                                        (frame.flags & nativeview_sync::SYNC_FLAG_FULL_SNAPSHOT) != 0,
                                     )
                                     .map(|_| ())
                             }

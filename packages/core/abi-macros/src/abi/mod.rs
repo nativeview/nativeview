@@ -2,7 +2,7 @@
 //! callback typedefs: `abi_consts!`, `abi_aliases!`, and `abi_callbacks!`.
 //!
 //! Each macro emits the exact Rust items verbatim (preserving `///` docs and other attributes
-//! while stripping `#[nve_abi(...)]` helper attributes) alongside a `const` descriptor slice.
+//! while stripping `#[nativeview_abi(...)]` helper attributes) alongside a `const` descriptor slice.
 
 use std::fmt::Write as _;
 
@@ -19,7 +19,7 @@ use crate::tok::{
 #[cfg(test)]
 mod tests;
 
-const DEFAULT_CRATE_PATH: &str = "::nve_abi::schema";
+const DEFAULT_CRATE_PATH: &str = "::nativeview_abi::schema";
 
 struct ItemHeader {
     vis: String,
@@ -142,19 +142,19 @@ fn collect_helper_attrs(tokens: &[Tok], pos: &mut usize) -> Result<HelperAttrs, 
             name,
             rest,
             true,
-            &["nve_abi", "cfg"],
+            &["nativeview_abi", "cfg"],
             "`abi_{consts,aliases,callbacks}!`",
         )?;
         match name {
-            "nve_abi" => {
-                let args = paren_inner(rest).ok_or("expected `#[nve_abi(...)]`")?;
+            "nativeview_abi" => {
+                let args = paren_inner(rest).ok_or("expected `#[nativeview_abi(...)]`")?;
                 let mut k = 0;
                 while k < args.len() {
-                    let key = expect_ident(args, &mut k, "nve_abi option")?;
+                    let key = expect_ident(args, &mut k, "nativeview_abi option")?;
                     if is_punct(args, k, '=') {
                         k += 1;
                         let Some(Tok::Literal(lit)) = args.get(k) else {
-                            return Err(format!("expected string literal for `#[nve_abi({key} = ...)]`"));
+                            return Err(format!("expected string literal for `#[nativeview_abi({key} = ...)]`"));
                         };
                         k += 1;
                         let val = parse_string_literal(lit)?;
@@ -162,13 +162,13 @@ fn collect_helper_attrs(tokens: &[Tok], pos: &mut usize) -> Result<HelperAttrs, 
                             "name" => out.name_override = Some(val),
                             "target" => out.target_override = Some(val),
                             "doc" => out.doc_override = Some(val),
-                            other => return Err(format!("unknown #[nve_abi] key `{other}`")),
+                            other => return Err(format!("unknown #[nativeview_abi] key `{other}`")),
                         }
                     } else {
                         match key.as_str() {
                             "hex" => out.hex = true,
                             "skip" => out.skip = true,
-                            other => return Err(format!("unknown #[nve_abi] flag `{other}`")),
+                            other => return Err(format!("unknown #[nativeview_abi] flag `{other}`")),
                         }
                     }
                     if is_punct(args, k, ',') {

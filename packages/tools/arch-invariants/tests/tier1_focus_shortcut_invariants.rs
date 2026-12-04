@@ -1,34 +1,34 @@
 //! Architectural invariant guards for Tier-1 focus recovery, `:focus-visible` modality,
 //! store-backed declarative keyboard shortcuts, and Web `preventDefault()` discipline.
 
-use nve_tables::semantics::StaticSemanticOracle;
+use nativeview_tables::semantics::StaticSemanticOracle;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_arch_invariants::repo_index;
-use nve_backend_web::key_events::{should_prevent_default_widget_key, ArrowAxes};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::{
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_arch_invariants::repo_index;
+use nativeview_backend_web::key_events::{should_prevent_default_widget_key, ArrowAxes};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{
     resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor, FocusRecoveryResult,
     InteractionTracker,
 };
-use nve_shortcuts::{
+use nativeview_shortcuts::{
     ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
     Shortcuts,
 };
-use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
-use nve_tables::tables::{register_core_tables, Interaction, CORE_TABLE_DESCS};
-use nve_ui::{use_shortcut, ShortcutProvider};
+use nativeview_store::{ChangeSet, NodeStore, NvTable};
+use nativeview_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
+use nativeview_tables::tables::{register_core_tables, Interaction, CORE_TABLE_DESCS};
+use nativeview_ui::{use_shortcut, ShortcutProvider};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 /// Enforces [INV:focus-unmount-recovery].
 #[test]
 fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     register_core_tables();
 
     let mut store = NodeStore::new();
@@ -162,7 +162,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
 /// Enforces [INV:focus-visible-modality].
 #[test]
 fn focus_visible_modality_matches_w3c_matrix_with_zero_allocs() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 
     // Pointer focus on a button omits :focus-visible; pointer focus on text entry shows it;
     // keyboard focus always shows it; programmatic focus inherits last input modality.
@@ -243,14 +243,14 @@ fn InvShortcutChild() -> Element {
 /// Enforces [INV:shortcut-zero-alloc-dispatch].
 #[test]
 fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     register_core_tables();
 
     assert!(
         !CORE_TABLE_DESCS
             .iter()
             .any(|d| d.name == Shortcuts::DESC.name),
-        "[INV:shortcut-zero-alloc-dispatch] Shortcuts must live in standalone nve-shortcuts (not CORE_TABLE_DESCS)"
+        "[INV:shortcut-zero-alloc-dispatch] Shortcuts must live in standalone nativeview-shortcuts (not CORE_TABLE_DESCS)"
     );
     assert_eq!(
         Shortcuts::DESC.defaults.len(),
@@ -285,7 +285,7 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
     );
 
     // End-to-end DioxusSurface fallback to Shortcuts owner when KeyDown targets NodeId::ROOT:
-    // <= 2 upstream Dioxus event-boxing allocs per dispatch (0 NVE allocs).
+    // <= 2 upstream Dioxus event-boxing allocs per dispatch (0 NV allocs).
     INV_SHORTCUT_HITS.store(0, Ordering::Relaxed);
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, InvShortcutApp);
     let _ = surface.reconcile(FrameId(1));
@@ -327,11 +327,11 @@ fn web_prevent_default_guard_bans_legacy_hacks_and_preserves_native_browser_keys
     );
 
     let docs_wasm_src = idx
-        .read_text("examples/nve-docs-site/src/wasm/mod.rs")
+        .read_text("examples/nativeview-docs-site/src/wasm/mod.rs")
         .expect("read docs-site wasm/mod.rs");
     assert!(
         !docs_wasm_src.contains("retarget_root_keydown"),
-        "[INV:web-prevent-default-guard] legacy retarget_root_keydown hack must stay deleted in nve-docs-site"
+        "[INV:web-prevent-default-guard] legacy retarget_root_keydown hack must stay deleted in nativeview-docs-site"
     );
 
     let skia_kb_src = idx

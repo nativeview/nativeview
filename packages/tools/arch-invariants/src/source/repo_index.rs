@@ -3,7 +3,7 @@
 //! [`RepoIndex`] is the live working tree: tracked files, the cargo package graph, and file reads
 //! (untracked files on disk included, so a new file fails before it is committed). Guards never
 //! touch the file system directly; they ask the index. That makes [`RepoIndex::overlaid`] exact:
-//! the same guards run on the working tree with planned files laid over it (the `nve new module`
+//! the same guards run on the working tree with planned files laid over it (the `nv new module`
 //! round trip, `[INV:module-scaffold-roundtrip]`), including the package graph of new crates.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,7 +63,7 @@ pub struct RepoIndex {
     pub tracked: Vec<String>,
     pub graph: Arc<PackageGraph>,
     /// A directory holding this repository's files for tools that read the file system
-    /// themselves (`nve_codegen` discovery): [`Self::root`], or an overlay's shadow workspace.
+    /// themselves (`nativeview_codegen` discovery): [`Self::root`], or an overlay's shadow workspace.
     pub fs_root: PathBuf,
     disk: DiskTree,
     /// Planned files laid over the working tree (path → content); empty for the live index.

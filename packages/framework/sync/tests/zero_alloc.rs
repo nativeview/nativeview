@@ -1,4 +1,4 @@
-//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nve-sync`:
+//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nativeview-sync`:
 //! - Warm `PresenceFrame` encode (`SliceWriter`) & zero-alloc decode (`PresenceFrameView`)
 //! - `PresenceTable::ingest_update` & `PresenceTable::flush_dirty_frames_into`
 //! - `PresenceThrottler::set_cursor` & `poll_flush_into`
@@ -7,8 +7,8 @@
 
 use std::hint::black_box;
 
-use nve_interop::crdt::RgaList;
-use nve_sync::{
+use nativeview_interop::crdt::RgaList;
+use nativeview_sync::{
     encode_presence_frame_into, encode_single_presence_into, impl_sync_value_cbor, CrdtRecord,
     CrdtValue, HlcTimestamp, OpId, PeerId, PresenceEntryHeader, PresenceEntryRef,
     PresenceFrameHeader, PresenceFrameView, PresenceOp, PresenceTable, PresenceThrottler,
@@ -27,8 +27,8 @@ struct CachedCard {
 
 impl_sync_value_cbor!(CachedCard);
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_observes_heap_alloc() {
@@ -203,7 +203,7 @@ fn sync_doc_lww_read_dirty_drain_and_rga_warm_read_zero_alloc() {
                 .set_lww(black_box(k_num), &black_box(step), 2_000 + step)
                 .expect("lww scalar overwrite");
             if let Some(val) = doc.read_lww_scalar(black_box(k_num)) {
-                sum = sum.wrapping_add(u64::from(matches!(val, nve_sync::CrdtValue::U64(_))));
+                sum = sum.wrapping_add(u64::from(matches!(val, nativeview_sync::CrdtValue::U64(_))));
             }
             sum = sum.wrapping_add(doc.read_lww_u64(black_box(k_num)).unwrap_or(0));
             doc.drain_dirty_slots(&mut dirty_scratch);

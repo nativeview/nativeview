@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NveQtQuickItem.hpp"
+#include "NvQtQuickItem.hpp"
 #include "qt_test_helpers.hpp"
 
 #include <QAccessible>
@@ -12,18 +12,18 @@
 #include <utility>
 #include <vector>
 
-namespace nve::qt::test {
+namespace nv::qt::test {
 
-/// `NveQtQuickItem` keeping the root of the scene graph it returned (render thread = GUI thread
+/// `NvQtQuickItem` keeping the root of the scene graph it returned (render thread = GUI thread
 /// with the software backend), so tests can inspect the retained `QSGNode` tree.
-class ProbeItem final : public NveQtQuickItem {
+class ProbeItem final : public NvQtQuickItem {
  public:
-  using NveQtQuickItem::NveQtQuickItem;
+  using NvQtQuickItem::NvQtQuickItem;
   const QSGNode* sg_root = nullptr;
 
  protected:
   QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData* data) override {
-    QSGNode* root = NveQtQuickItem::updatePaintNode(old, data);
+    QSGNode* root = NvQtQuickItem::updatePaintNode(old, data);
     sg_root = root;
     return root;
   }
@@ -48,7 +48,7 @@ struct QuickHarness {
   QImage grab() { return window.grabWindow(); }
   QColor at(int x, int y) { return grab().pixelColor(x, y); }
   QPointF center(uint32_t id) const { return item->nodeRect(id).center(); }
-  const QSGNode* sg(uint32_t id) const { return NveQtQuickItem::retainedSGNodeForNodeId(item->sg_root, id); }
+  const QSGNode* sg(uint32_t id) const { return NvQtQuickItem::retainedSGNodeForNodeId(item->sg_root, id); }
 
   void mouse(QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons buttons) {
     QMouseEvent ev(type, pos, pos, window.mapToGlobal(pos), button, buttons, Qt::NoModifier);
@@ -122,4 +122,4 @@ inline QAccessibleInterface* find_accessible(QAccessibleInterface* root, const Q
   return nullptr;
 }
 
-}  // namespace nve::qt::test
+}  // namespace nv::qt::test

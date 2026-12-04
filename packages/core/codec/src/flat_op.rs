@@ -10,7 +10,7 @@
 //! `r | (g << 8) | (b << 16) | (a << 24)`, or IEEE-754 `f32`). Variable-length
 //! [`FlatOpFieldType::StrSlice`] fields encode `[byte_len: u32, zero_padded_utf8_le_words...]`
 //! (`1 + byte_len.div_ceil(4)` words, strict UTF-8, trailing padding bytes zeroed, matching
-//! `nve-store`'s `write_str_words`/`validate_str_words`). Variable-length
+//! `nativeview-store`'s `write_str_words`/`validate_str_words`). Variable-length
 //! [`FlatOpFieldType::Point2Slice`] fields encode `[count: u32, (x: f32, y: f32) * count]` and
 //! must appear as the final field of their operation. Optional fixed [`FlatOpStreamDesc::header`]
 //! scalar fields (e.g. a picture `viewBox`) follow `op_count` and reach every generated sink once,
@@ -62,7 +62,7 @@ pub enum FlatOpFieldType {
     /// Variable-length word-padded UTF-8 string slice:
     /// `[byte_len: u32, zero_padded_utf8_le_words...]` (`1 + byte_len.div_ceil(4)` words).
     ///
-    /// Matches `nve-store`'s `write_str_words` / `validate_str_words` wire layout: strict UTF-8,
+    /// Matches `nativeview-store`'s `write_str_words` / `validate_str_words` wire layout: strict UTF-8,
     /// `byte_len <= max_bytes`, and trailing padding bytes in the final word MUST be zero.
     StrSlice {
         /// Strict upper bound on encoded UTF-8 byte length.
@@ -163,7 +163,7 @@ pub struct FlatOpScopeDesc {
 /// Complete schema descriptor for one flat 4-byte-aligned word-op stream resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FlatOpStreamDesc {
-    /// `PascalCase` stream name (e.g. `"DrawList"` -> `NveDrawList` / `nve_draw_list`).
+    /// `PascalCase` stream name (e.g. `"DrawList"` -> `NvDrawList` / `nv_draw_list`).
     pub name: &'static str,
     /// Canonical resource kind string hashed via XXH64 (`Key64::of(kind_name)`).
     pub kind_name: &'static str,

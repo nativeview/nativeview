@@ -1,18 +1,18 @@
-//! Error types for `nve-sync-server`.
+//! Error types for `nativeview-sync-server`.
 
 use core::fmt;
 
-use nve_backend_web::StreamingError;
-use nve_sync::{RoomId, SyncError};
-use nve_wire::NveWireTransportError;
-use nve_wire_core::NveWireError;
+use nativeview_backend_web::StreamingError;
+use nativeview_sync::{RoomId, SyncError};
+use nativeview_wire::NvWireTransportError;
+use nativeview_wire_core::NvWireError;
 
-/// Unified error type returned by `nve-sync-server` registry, transport, and projection APIs.
+/// Unified error type returned by `nativeview-sync-server` registry, transport, and projection APIs.
 #[derive(Debug)]
 pub enum SyncServerError {
     Sync(SyncError),
-    WireCore(NveWireError),
-    Wire(NveWireTransportError),
+    WireCore(NvWireError),
+    Wire(NvWireTransportError),
     Streaming(StreamingError),
     RoomNotFound(RoomId),
     LaneAlreadyTaken(&'static str),
@@ -31,16 +31,16 @@ impl From<SyncError> for SyncServerError {
     }
 }
 
-impl From<NveWireError> for SyncServerError {
+impl From<NvWireError> for SyncServerError {
     #[inline]
-    fn from(err: NveWireError) -> Self {
+    fn from(err: NvWireError) -> Self {
         Self::WireCore(err)
     }
 }
 
-impl From<NveWireTransportError> for SyncServerError {
+impl From<NvWireTransportError> for SyncServerError {
     #[inline]
-    fn from(err: NveWireTransportError) -> Self {
+    fn from(err: NvWireTransportError) -> Self {
         Self::Wire(err)
     }
 }

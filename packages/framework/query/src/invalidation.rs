@@ -1,7 +1,7 @@
 //! O(k) tag invalidation, O(1) wildcard invalidation, focus/reconnect refetch queries,
 //! bounded GC sweep, and cache diagnostics on [`QueryClient`].
 
-use nve_rpc::Tag64;
+use nativeview_rpc::Tag64;
 
 use crate::engine::{run_side_effects, QueryClient};
 use crate::slab::{

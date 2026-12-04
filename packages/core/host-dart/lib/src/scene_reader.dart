@@ -1,16 +1,16 @@
-/// Validated zero-copy reader over one borrowed `NveSceneView` frame.
+/// Validated zero-copy reader over one borrowed `NvSceneView` frame.
 ///
-/// Mirrors the C++ `nve::host::SceneReader`: construction validates the schema hash, every
+/// Mirrors the C++ `nv::host::SceneReader`: construction validates the schema hash, every
 /// slab against its count, the text slab's UTF-8, every dirty / moved index, the scroll-offset
 /// order, and every published table once, in O(changed + tables) (never O(capacity)); a node's
 /// child range is checked when [children] reads it. Later reads are plain typed-list loads. Native hosts
-/// wrap the borrowed pointers with `Pointer.asTypedList` (`package:nve_host/nve_host_ffi.dart`);
+/// wrap the borrowed pointers with `Pointer.asTypedList` (`package:nativeview_host/nv_host_ffi.dart`);
 /// tests and web hosts pass ordinary typed lists.
 library;
 
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart' show nveTopLayerStateHoisted;
+import 'generated/nv_abi_const.generated.dart' show nvTopLayerStateHoisted;
 import 'generated/scene_facts.generated.dart';
 import 'key64.dart';
 import 'overlay_slab.dart';
@@ -44,31 +44,31 @@ final class SceneException implements Exception {
   String toString() => 'SceneException(${kind.name}): $message';
 }
 
-/// `u32` words per `NveNodeRow` (32 bytes).
+/// `u32` words per `NvNodeRow` (32 bytes).
 const int nodeRowWords = 8;
 
-/// `f32` values per `NveLayoutRect` (16 bytes).
+/// `f32` values per `NvLayoutRect` (16 bytes).
 const int layoutRectFloats = 4;
 
-/// `u32` words per `NveScrollOffset` (`node_id`, `x` bits, `y` bits; 12 bytes).
+/// `u32` words per `NvScrollOffset` (`node_id`, `x` bits, `y` bits; 12 bytes).
 const int scrollOffsetWords = 3;
 
-/// `u32` words per `NveParagraphSpan` (32 bytes).
+/// `u32` words per `NvParagraphSpan` (32 bytes).
 const int paragraphSpanWords = 8;
 
-/// `u32` words per `NveTextRun` (48 bytes).
+/// `u32` words per `NvTextRun` (48 bytes).
 const int textRunWords = 12;
 
 /// Sentinel in `node_to_paragraph` meaning the node is not a paragraph root.
 const int paragraphNone = 0xFFFFFFFF;
 
-/// `NveParagraphSpan.flags`: text slice lives zero-copy in `text_slab`.
+/// `NvParagraphSpan.flags`: text slice lives zero-copy in `text_slab`.
 const int paragraphFlagStoreTextSlab = 1 << 0;
 
 /// Raw `NodeId` of every surface root (index 1, generation 0).
 const int rootNodeId = 1;
 
-/// `NveNodeRow.primary_slot` of a plain container.
+/// `NvNodeRow.primary_slot` of a plain container.
 const int primarySlotNone = 0xFF;
 
 /// Highest table slot a 128-bit `table_set` can address.
@@ -244,7 +244,7 @@ final class SceneReader {
   }
 
   void _requireHoisted(int nodeId, String what) {
-    if (nodeId != 0 && facts.topLayerStatesAt(nodeId & nodeIndexMask) != nveTopLayerStateHoisted) {
+    if (nodeId != 0 && facts.topLayerStatesAt(nodeId & nodeIndexMask) != nvTopLayerStateHoisted) {
       throw SceneException(SceneErrorKind.invalidTopLayerState, '$what node $nodeId not hoisted');
     }
   }

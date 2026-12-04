@@ -1,14 +1,14 @@
-//! Background full-duplex WebSocket client subscribing to `nve dev` (`HotPatchMsg` binary v2
+//! Background full-duplex WebSocket client subscribing to `nv dev` (`HotPatchMsg` binary v2
 //! frames), waking the `winit` event loop on incoming patches, and sending `ClientHello` /
-//! `ReloadAck` frames back with `<1 ms` latency via [`nve_wire::BinaryWsClient`].
+//! `ReloadAck` frames back with `<1 ms` latency via [`nativeview_wire::BinaryWsClient`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use crossbeam_channel::Receiver;
-use nve_engine::HotPatchMsg;
-use nve_wire::BinaryWsClient;
+use nativeview_engine::HotPatchMsg;
+use nativeview_wire::BinaryWsClient;
 
 pub(crate) fn resolve_dylib_path(raw_path: &str) -> PathBuf {
     let p = PathBuf::from(raw_path);
@@ -24,7 +24,7 @@ pub(crate) fn resolve_dylib_path(raw_path: &str) -> PathBuf {
     p
 }
 
-/// Full-duplex background WebSocket client for `nve dev` binary `HotPatchMsg` frames.
+/// Full-duplex background WebSocket client for `nv dev` binary `HotPatchMsg` frames.
 pub struct HotReloadClient {
     inner: BinaryWsClient<HotPatchMsg>,
 }
@@ -59,7 +59,7 @@ impl HotReloadClient {
         self.inner.try_drain()
     }
 
-    /// Non-blocking send of a `HotPatchMsg::ReloadAck` frame back to `nve dev`.
+    /// Non-blocking send of a `HotPatchMsg::ReloadAck` frame back to `nv dev`.
     #[inline]
     pub fn send_ack(&self, msg: &HotPatchMsg) -> bool {
         msg.to_bytes().is_ok_and(|b| self.inner.send_binary(b))
@@ -71,7 +71,7 @@ impl HotReloadClient {
 }
 
 impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
-    /// Processes a 2-tier hot-reload message from `nve dev` and returns `true` when the app
+    /// Processes a 2-tier hot-reload message from `nv dev` and returns `true` when the app
     /// state / frame changed (for `TemplatePatch`: whether any template actually matched).
     pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<bool, crate::DesktopHostError> {
         self.handle_hot_patch_ref(&msg, None)
@@ -156,11 +156,11 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         }
     }
 
-    /// Transactionally reloads this session onto a pre-loaded shared [`nve_engine::NveAppModule`]
+    /// Transactionally reloads this session onto a pre-loaded shared [`nativeview_engine::NvAppModule`]
     /// so multi-surface apps share one `dlopen` handle across reload generations.
     pub fn handle_shared_module_reload(
         &mut self,
-        new_module: &nve_engine::NveAppModule,
+        new_module: &nativeview_engine::NvAppModule,
         generation: u64,
         build_ms: u64,
         rasterize: bool,
@@ -183,7 +183,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         Ok(true)
     }
 
-    fn reset_replica_after_reload(&mut self, layout: nve_layout::DynLayoutEngine) {
+    fn reset_replica_after_reload(&mut self, layout: nativeview_layout::DynLayoutEngine) {
         let prev_overlay_bits = self.debug_overlay_flags_bits();
         self.replica = crate::session::new_shell_skia_replica_with_bridge(
             self.surface_id,

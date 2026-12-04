@@ -1,7 +1,7 @@
 //! Deep edge-case unit tests for 2D geometric `SpatialFocusEngine`.
 
-use nve_store::NodeId;
-use nve_ui::{
+use nativeview_store::NodeId;
+use nativeview_ui::{
     FocusDirection, FocusOutcome, RemoteAction, RemoteInput, ScrollRegion, SpatialFocusEngine,
     SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
 };

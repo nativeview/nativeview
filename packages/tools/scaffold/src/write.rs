@@ -46,7 +46,7 @@ impl Journal {
     /// Writes `content` to a sibling temp file of `path` (renamed over it by [`Self::replace`]).
     fn stage(&mut self, path: &Path, content: &str) -> io::Result<PathBuf> {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(".nve-scaffold.tmp");
+        name.push(".nv-scaffold.tmp");
         let temp = path.with_file_name(name);
         let _ = fs::remove_file(&temp);
         self.temps.push(temp.clone());

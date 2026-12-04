@@ -1,11 +1,11 @@
 //! Cross-browser CSS Anchor Positioning (`anchor-name`, `position-anchor`, `position-area`,
-//! `position-try-fallbacks`) for `nve.overlay` nodes plus a cleanup-safe `getBoundingClientRect()`
-//! and [`nve_layout::overlay::compute_overlay_position`] fallback on `wasm32` when native CSS
+//! `position-try-fallbacks`) for `nv.overlay` nodes plus a cleanup-safe `getBoundingClientRect()`
+//! and [`nativeview_layout::overlay::compute_overlay_position`] fallback on `wasm32` when native CSS
 //! Anchor Positioning is unsupported or `OverlayFlags::AUTO_SIZE` is active.
 
-use nve_abi::table::effect;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
-use nve_tables::tables::{
+use nativeview_abi::table::effect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
+use nativeview_tables::tables::{
     DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Side, Transform,
 };
 
@@ -23,18 +23,18 @@ pub const FALLBACK_STYLE_PROPS: [&str; 8] = [
     "max-height",
 ];
 
-/// Applies the canonical overlay fallback sync + inline `style` + `data-nve-overlay` update
+/// Applies the canonical overlay fallback sync + inline `style` + `data-nv-overlay` update
 /// sequence in strict order:
 /// 1. Sync/remove JS anchor fallback state FIRST so exiting fallback clears old positioning
 ///    properties before fresh author inline styles are written.
 /// 2. Write (or remove) the element's freshly computed `style` attribute.
-/// 3. Sync the `data-nve-overlay` attribute.
+/// 3. Sync the `data-nv-overlay` attribute.
 #[inline]
 pub fn apply_overlay_and_inline_style(
     store: &NodeStore,
     id: NodeId,
     inline_style: &str,
-    sync_fallback: impl FnOnce(Option<&nve_tables::tables::OverlayRef<'_>>),
+    sync_fallback: impl FnOnce(Option<&nativeview_tables::tables::OverlayRef<'_>>),
     set_inline_style: impl FnOnce(&str),
     set_overlay_attr: impl FnOnce(Option<&'static str>),
 ) {
@@ -53,12 +53,12 @@ pub fn apply_overlay_and_inline_style(
     }
 }
 
-/// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nve-a-<ident>`).
+/// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nv-a-<ident>`).
 pub fn write_anchor_ident(raw_id: &str, out: &mut String) {
     crate::document_host::scope::write_scoped_anchor_ident(None, raw_id, out);
 }
 
-/// Sanitizes `raw_id` into a surface-scoped CSS `<dashed-ident>` (`--nve-a-[<scope>--]<ident>`).
+/// Sanitizes `raw_id` into a surface-scoped CSS `<dashed-ident>` (`--nv-a-[<scope>--]<ident>`).
 pub fn write_anchor_ident_scoped(id_scope: Option<&str>, raw_id: &str, out: &mut String) {
     crate::document_host::scope::write_scoped_anchor_ident(id_scope, raw_id, out);
 }
@@ -199,7 +199,7 @@ fn write_viewport_clamped_overlay_bounds(
     out: &mut String,
 ) {
     use core::fmt::Write as _;
-    use nve_tables::tables::{Overflow, Visual};
+    use nativeview_tables::tables::{Overflow, Visual};
 
     let layout = store.try_row::<Layout>(id);
     match layout.as_ref().map(|l| l.max_width()) {
@@ -272,7 +272,7 @@ pub fn should_reposition_overlay_anchors(
     scroll_synced: bool,
     store: &NodeStore,
     changes: &ChangeSet,
-    anchor_targets: &nve_abi::hash::HashMap<NodeId, NodeId>,
+    anchor_targets: &nativeview_abi::hash::HashMap<NodeId, NodeId>,
 ) -> bool {
     if !has_fallback_entries {
         return false;
@@ -293,7 +293,7 @@ pub fn should_reposition_overlay_anchors(
             |nid: NodeId| tf_tc.nodes.contains(&nid) || tf_tc.detached.contains(&nid);
         for &anchor_id in anchor_targets.values() {
             let mut cur = Some(anchor_id);
-            for _ in 0..nve_layout::MAX_TREE_DEPTH {
+            for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
                 let Some(nid) = cur else {
                     break;
                 };
@@ -315,12 +315,12 @@ mod live {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use nve_abi::hash::HashMap;
-    use nve_layout::overlay::{
+    use nativeview_abi::hash::HashMap;
+    use nativeview_layout::overlay::{
         PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
     };
-    use nve_store::{NodeId, NodeStore};
-    use nve_tables::tables::{Overlay, OverlayFlags};
+    use nativeview_store::{NodeId, NodeStore};
+    use nativeview_tables::tables::{Overlay, OverlayFlags};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::wasm_bindgen;
@@ -330,7 +330,7 @@ mod live {
     use crate::events::DomListenerGuard;
 
     #[wasm_bindgen(inline_js = "
-export function nve_supports_css_anchor() {
+export function nv_supports_css_anchor() {
   return typeof CSS !== 'undefined'
     && typeof CSS.supports === 'function'
     && CSS.supports('anchor-name', '--a')
@@ -338,7 +338,7 @@ export function nve_supports_css_anchor() {
 }
 ")]
     extern "C" {
-        fn nve_supports_css_anchor() -> bool;
+        fn nv_supports_css_anchor() -> bool;
     }
 
     use super::FALLBACK_STYLE_PROPS;
@@ -371,7 +371,7 @@ export function nve_supports_css_anchor() {
     impl Default for OverlayAnchorFallbackManager {
         fn default() -> Self {
             Self {
-                supports_css_anchor: nve_supports_css_anchor(),
+                supports_css_anchor: nv_supports_css_anchor(),
                 entries: Rc::new(RefCell::new(HashMap::default())),
                 dirty: false,
                 listeners: None,
@@ -475,7 +475,7 @@ export function nve_supports_css_anchor() {
     }
 
     /// Resolves the anchor `id` inside the overlay's own mount root, skipping nested
-    /// `[data-nve-root]` descendants and applying `data-nve-scope` if present
+    /// `[data-nv-root]` descendants and applying `data-nv-scope` if present
     /// ([INV:web-multi-surface-isolation]).
     fn scoped_anchor(overlay: &web_sys::Element, id: &str) -> Option<web_sys::Element> {
         let root = overlay.closest(crate::document_host::MOUNT_ROOT_SELECTOR).ok()??;
@@ -585,8 +585,8 @@ export function nve_supports_css_anchor() {
 
 #[cfg(test)]
 mod tests {
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, OverlayPlacement};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, OverlayPlacement};
 
     use super::write_overlay_anchor_css;
 

@@ -1,27 +1,27 @@
 /// Typography resolution and color conversion over a published runtime scene: one inherited
-/// [NveTextStyle] per node, following the host rule (`nve::host::inherit_text_style`): a
+/// [NvTextStyle] per node, following the host rule (`nv::host::inherit_text_style`): a
 /// `Typography` field applies exactly when its `__explicit` override bit is on; otherwise the
 /// parent's value flows down, whatever the row's default bits hold.
 library;
 
 import 'package:flutter/painting.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 /// Opaque black: the default text color of every backend.
-const int nveDefaultTextColor = 0xFF000000;
+const int nvDefaultTextColor = 0xFF000000;
 
 /// Flutter [Color] of a packed `r | g << 8 | b << 16 | a << 24` word.
-Color nveColor(int packed) =>
+Color nvColor(int packed) =>
     Color.fromARGB((packed >>> 24) & 0xFF, packed & 0xFF, (packed >>> 8) & 0xFF, (packed >>> 16) & 0xFF);
 
 /// Inherited text attributes of one node.
-final class NveTextStyle {
-  const NveTextStyle({
-    this.color = nveDefaultTextColor,
+final class NvTextStyle {
+  const NvTextStyle({
+    this.color = nvDefaultTextColor,
     this.fontSize = 16,
     this.fontWeight = 400,
     this.italic = false,
-    this.textAlign = NveTextAlign.start,
+    this.textAlign = NvTextAlign.start,
     this.fontFamily,
     this.letterSpacing,
     this.lineHeight,
@@ -35,7 +35,7 @@ final class NveTextStyle {
   final int fontWeight;
   final bool italic;
 
-  /// `NveTextAlign` word value.
+  /// `NvTextAlign` word value.
   final int textAlign;
   final String? fontFamily;
   final double? letterSpacing;
@@ -44,11 +44,11 @@ final class NveTextStyle {
   final double? lineHeight;
   final int? maxLines;
 
-  /// `NveTextDecoration` bits.
+  /// `NvTextDecoration` bits.
   final int decoration;
 
   /// This style overridden by node [index]'s `Typography` row in [table] (if any).
-  NveTextStyle resolve(SceneReader s, TableReader? table, int index) {
+  NvTextStyle resolve(SceneReader s, TableReader? table, int index) {
     final row = s.rowOf(table, index);
     if (row < 0) {
       return this;
@@ -62,12 +62,12 @@ final class NveTextStyle {
     final rawSize = has(TypographyTable.fontSize) ? t.f32(row, TypographyTable.fontSize) : fontSize;
     final size = rawSize.isFinite && rawSize > 0 ? rawSize : fontSize;
     final family = has(TypographyTable.fontFamily) ? s.str(t, row, TypographyTable.fontFamily) : fontFamily;
-    return NveTextStyle(
+    return NvTextStyle(
       color: has(TypographyTable.color) ? t.color(row, TypographyTable.color).packed : color,
       fontSize: size,
       fontWeight: has(TypographyTable.fontWeight) ? t.u32(row, TypographyTable.fontWeight) : fontWeight,
       italic: has(TypographyTable.fontStyle)
-          ? t.enumValue(row, TypographyTable.fontStyle) != NveFontStyle.normal
+          ? t.enumValue(row, TypographyTable.fontStyle) != NvFontStyle.normal
           : italic,
       textAlign: has(TypographyTable.textAlign) ? t.enumValue(row, TypographyTable.textAlign) : textAlign,
       fontFamily: family == null || family.isEmpty ? null : family,
@@ -105,7 +105,7 @@ final class NveTextStyle {
 
   /// Flutter text style (optionally with another [colorOverride]).
   TextStyle toTextStyle({int? colorOverride}) => TextStyle(
-        color: nveColor(colorOverride ?? color),
+        color: nvColor(colorOverride ?? color),
         fontSize: fontSize,
         fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
@@ -113,15 +113,15 @@ final class NveTextStyle {
         letterSpacing: letterSpacing,
         height: lineHeight != null && fontSize > 0 ? lineHeight! / fontSize : null,
         decoration: TextDecoration.combine([
-          if (decoration & NveTextDecoration.underline != 0) TextDecoration.underline,
-          if (decoration & NveTextDecoration.overline != 0) TextDecoration.overline,
-          if (decoration & NveTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
+          if (decoration & NvTextDecoration.underline != 0) TextDecoration.underline,
+          if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
+          if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
         ]),
       );
 
   @override
   bool operator ==(Object other) =>
-      other is NveTextStyle &&
+      other is NvTextStyle &&
       other.color == color &&
       other.fontSize == fontSize &&
       other.fontWeight == fontWeight &&
@@ -138,11 +138,11 @@ final class NveTextStyle {
       color, fontSize, fontWeight, italic, textAlign, fontFamily, letterSpacing, lineHeight, maxLines, decoration);
 
   TextAlign get flutterAlign => switch (textAlign) {
-        NveTextAlign.end => TextAlign.end,
-        NveTextAlign.left => TextAlign.left,
-        NveTextAlign.right => TextAlign.right,
-        NveTextAlign.center => TextAlign.center,
-        NveTextAlign.justify => TextAlign.justify,
+        NvTextAlign.end => TextAlign.end,
+        NvTextAlign.left => TextAlign.left,
+        NvTextAlign.right => TextAlign.right,
+        NvTextAlign.center => TextAlign.center,
+        NvTextAlign.justify => TextAlign.justify,
         _ => TextAlign.start,
       };
 }

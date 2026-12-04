@@ -1,9 +1,9 @@
 //! Sidebar navigation item for `KitchenSinkShell`.
 
 use dioxus_core::EventHandler;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_ui::{use_theme, Badge, BadgeVariant};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{use_theme, Badge, BadgeVariant};
 
 use crate::i18n_copy::copy;
 use crate::sections;
@@ -58,7 +58,7 @@ pub(crate) fn SidebarNavItem(
     };
     let tv_hint = sections::tv_data_attrs(
         next_right
-            .map(|id| vec![("data-nve-next-right", id.to_owned())])
+            .map(|id| vec![("data-nv-next-right", id.to_owned())])
             .unwrap_or_default(),
     );
 
@@ -69,8 +69,8 @@ pub(crate) fn SidebarNavItem(
             accessibility_role: "tab",
             aria_selected: if active { "true" } else { "false" },
             tab_index: 0,
-            nve_table: tv_hint,
-            nve_style: nav_style,
+            nv_table: tv_hint,
+            nv_style: nav_style,
             onpress: move |_| on_select.call(()),
             onkeydown: move |ev: KeyEvent| {
                 if matches!(ev.data().key.as_str(), "Enter" | " " | "Space") {
@@ -78,7 +78,7 @@ pub(crate) fn SidebarNavItem(
                 }
             },
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.ui.size)
                     .line_height_ratio(theme.typography.ui.line_height)
                     .font_weight(600)

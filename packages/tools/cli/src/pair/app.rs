@@ -1,16 +1,16 @@
-//! [`PairedApp`] abstraction and [`PairedHotApp`] dynamic `cdylib` implementation for `nve pair`.
+//! [`PairedApp`] abstraction and [`PairedHotApp`] dynamic `cdylib` implementation for `nv pair`.
 
 use std::borrow::Cow;
 use std::path::Path;
 
-use nve_abi::{DispatchResult, FrameId, NveMapEntry, SurfaceId, SurfaceToken, ValidatedEvents};
-use nve_dioxus::DioxusSurface;
-use nve_engine::loader::HotAppInstance;
-use nve_runtime::{
+use nativeview_abi::{DispatchResult, FrameId, NvMapEntry, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::loader::HotAppInstance;
+use nv_runtime::{
     next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding, WakeBridge,
 };
 
-/// Runtime abstraction over a live NVE app hosted by [`crate::pair::PairSession`].
+/// Runtime abstraction over a live NV app hosted by [`crate::pair::PairSession`].
 pub(crate) trait PairedApp {
     fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]>;
     /// The app's full dispatch outcome. [`PairSession`] renders on [`DispatchResult::is_dirty`]
@@ -18,7 +18,7 @@ pub(crate) trait PairedApp {
     /// client's browser close watchers close the overlay natively, reporting the bridged `close`
     /// upstream ([INV:close-request-single-path]).
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult;
-    fn set_props(&mut self, _entries: &[NveMapEntry]) -> bool {
+    fn set_props(&mut self, _entries: &[NvMapEntry]) -> bool {
         false
     }
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
@@ -69,7 +69,7 @@ impl PairedApp for PairedHotApp {
         let dirty = self.instance.dispatch_events(events);
         DispatchResult::new(dirty, self.instance.take_close_request())
     }
-    fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
+    fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
         self.instance.set_props(entries)
     }
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
@@ -112,7 +112,7 @@ impl PairedApp for PairedHotApp {
 
 impl PairedApp for DioxusSurface {
     fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
-        Cow::Borrowed(self.render_nve2_slice(frame_id))
+        Cow::Borrowed(self.render_nv02_slice(frame_id))
     }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
         let dirty = DioxusSurface::dispatch_events(self, events);

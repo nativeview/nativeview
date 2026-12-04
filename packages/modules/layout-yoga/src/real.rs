@@ -4,19 +4,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_layout::{
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_layout::{
     HeuristicTextMeasurer, MAX_TREE_DEPTH, ParagraphStore, ResolvedTextStyle, SizeConstraints,
     DisplayEnv, StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::YogaUnavailableError;
 use crate::ffi::{
-    YGConfigRef, YGNodeRef, nve_yg_config_free, nve_yg_config_new,
-    nve_yg_config_set_point_scale_factor, nve_yg_node_calculate_layout,
-    nve_yg_node_detach_and_clear, nve_yg_node_free, nve_yg_node_get_layout_rect,
-    nve_yg_node_mark_dirty, nve_yg_node_set_fixed_size,
+    YGConfigRef, YGNodeRef, nv_yg_config_free, nv_yg_config_new,
+    nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout,
+    nv_yg_node_detach_and_clear, nv_yg_node_free, nv_yg_node_get_layout_rect,
+    nv_yg_node_mark_dirty, nv_yg_node_set_fixed_size,
 };
 use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
 
@@ -86,7 +86,7 @@ impl YogaLayoutEngine {
         text_measurer: Arc<dyn TextMeasurer>,
     ) -> Result<Self, YogaUnavailableError> {
         // SAFETY: Allocates a fresh `YGConfigRef` freed in `Drop`.
-        let config = unsafe { nve_yg_config_new() };
+        let config = unsafe { nv_yg_config_new() };
         if config.is_null() {
             return Err(YogaUnavailableError::with_message(
                 "React Native Yoga YGConfigNew returned null",
@@ -145,13 +145,13 @@ impl YogaLayoutEngine {
         for entry in self.nodes.values() {
             // SAFETY: Detaches every live Yoga node before freeing.
             unsafe {
-                nve_yg_node_detach_and_clear(entry.yg_node);
+                nv_yg_node_detach_and_clear(entry.yg_node);
             }
         }
         for (_, mut entry) in self.nodes.drain() {
             // SAFETY: Every `yg_node` was detached above and is freed once here.
             unsafe {
-                nve_yg_node_free(entry.yg_node);
+                nv_yg_node_free(entry.yg_node);
             }
             if let Some(hook) = entry.measure_hook.take() {
                 // SAFETY: `yg_node` was detached and freed above.
@@ -172,7 +172,7 @@ impl YogaLayoutEngine {
                 continue;
             };
             // SAFETY: `entry.yg_node` is a live owned Yoga node after `calculate_layout`.
-            let raw = unsafe { nve_yg_node_get_layout_rect(entry.yg_node) };
+            let raw = unsafe { nv_yg_node_get_layout_rect(entry.yg_node) };
             let rect = LayoutRect {
                 x: origin_x + raw.x,
                 y: origin_y + raw.y,
@@ -209,7 +209,7 @@ impl Drop for YogaLayoutEngine {
         if !self.config.is_null() {
             // SAFETY: All nodes using `self.config` were freed above.
             unsafe {
-                nve_yg_config_free(self.config);
+                nv_yg_config_free(self.config);
             }
             self.config = std::ptr::null_mut();
         }
@@ -336,9 +336,9 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays
             // live for the entire synchronous Yoga layout call.
             unsafe {
-                nve_yg_config_set_point_scale_factor(self.config, viewport.scale_factor);
-                nve_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
-                nve_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
+                nv_yg_config_set_point_scale_factor(self.config, viewport.scale_factor);
+                nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
+                nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
             }
         }
         self.computed_rects.clear();
@@ -348,7 +348,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             for entry in self.nodes.values() {
                 if entry.measure_attached {
                     // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                    unsafe { nve_yg_node_mark_dirty(entry.yg_node) };
+                    unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
                 }
             }
             self.layout_dirty = true;
@@ -381,7 +381,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         for entry in self.nodes.values() {
             if entry.measure_attached {
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nve_yg_node_mark_dirty(entry.yg_node) };
+                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
             }
         }
         self.layout_dirty = true;

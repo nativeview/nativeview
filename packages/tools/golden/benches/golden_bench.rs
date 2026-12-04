@@ -4,7 +4,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, diff_rgba};
+use nativeview_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, diff_rgba};
 
 fn split_frame() -> RgbaImage {
     let mut img = RgbaImage::new(1280, 720, [15, 23, 42, 255]);

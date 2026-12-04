@@ -2,11 +2,11 @@
 //! positional hydration), `COMPOSITE`-only 120 Hz fast lane, and `WebTableRegistry` plugin DOM
 //! synchronization.
 
-use nve_abi::table::effect;
-use nve_tables::tables::{
+use nativeview_abi::table::effect;
+use nativeview_tables::tables::{
     DebugId, DragDrop, Interaction, Overlay, PointerCaptureMode, Scroll,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use wasm_bindgen::JsCast;
 
 use crate::css::write_compositor_css;
@@ -80,7 +80,7 @@ impl WebBackend {
         self.pending_roving_focus.clear();
         self.focus_anchor.clear();
         self.focus_dfs_scratch.clear();
-        self.last_input_modality = nve_tables::FocusModality::Pointer;
+        self.last_input_modality = nativeview_tables::FocusModality::Pointer;
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
@@ -202,7 +202,7 @@ impl WebBackend {
             let had_inline_cls = self
                 .live_elements
                 .get(&id)
-                .is_some_and(|e| crate::wasm_dom_inline::has_css_class(e, "nve-p"));
+                .is_some_and(|e| crate::wasm_dom_inline::has_css_class(e, "nv-p"));
             let (el, restore_focus) = if let Some(existing) = self.live_elements.get(&id).cloned() {
                 if id != NodeId::ROOT && !existing.tag_name().eq_ignore_ascii_case(tag) {
                     let fresh = create_dom_element(&doc, id, tag, ns);
@@ -294,7 +294,7 @@ impl WebBackend {
                 self.renderer.registry().resolve_tag(store, parent)
             };
             self.sync_own_text_node(&doc, store, parent, &parent_el, ptag);
-            // Recursively resync `.nve-p` / `.nve-i` and `div <-> span` tags across transitions.
+            // Recursively resync `.nv-p` / `.nv-i` and `div <-> span` tags across transitions.
             let mut inline_retagged = Vec::new();
             self.resync_inline_subtree(&doc, store, parent, &mut inline_retagged);
             for &cid in wanted {
@@ -393,7 +393,7 @@ impl WebBackend {
         was_active
     }
 
-    fn sync_element_tabindex(&mut self, id: NodeId, el: &web_sys::Element, tag: &str, inter: nve_tables::tables::InteractionRef<'_>) {
+    fn sync_element_tabindex(&mut self, id: NodeId, el: &web_sys::Element, tag: &str, inter: nativeview_tables::tables::InteractionRef<'_>) {
         let mut buf = [0u8; 8];
         let has_href = tag.eq_ignore_ascii_case("a") && el.get_attribute("href").is_some_and(|h| !h.is_empty());
         let ti = crate::table_system::effective_tab_index(tag, has_href, inter.focusable(), inter.disabled(), inter.tab_index())
@@ -408,7 +408,7 @@ impl WebBackend {
         let resolved =
             self.stylesheet
                 .resolve_node_with_active(store, id, self.renderer.registry(), active);
-        // The `class` attribute, never `className`: SVG-namespace elements (`nve.svg`) expose
+        // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
         // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
         if el.get_attribute("class").as_deref().unwrap_or_default() != resolved.classes {
             let _ = el.set_attribute("class", &resolved.classes);
@@ -444,16 +444,16 @@ impl WebBackend {
             },
             |state| {
                 if let Some(s) = state {
-                    let _ = el.set_attribute("data-nve-overlay", s);
+                    let _ = el.set_attribute("data-nv-overlay", s);
                 } else {
-                    let _ = el.remove_attribute("data-nve-overlay");
+                    let _ = el.remove_attribute("data-nv-overlay");
                 }
             },
         );
 
         let dbg = store.try_row::<DebugId>(id);
         let dom_id = dbg.map_or("", |d| d.id());
-        // An adopted mount container (`<div id="app" data-nve-id="1">`) keeps its host `id`.
+        // An adopted mount container (`<div id="app" data-nv-id="1">`) keeps its host `id`.
         if !dom_id.is_empty() || id != NodeId::ROOT || self.mount_root.as_ref() != Some(el) {
             let scoped = crate::document_host::scope::scope_dom_id(self.id_scope(), dom_id);
             set_or_remove_attr(el, "id", &scoped);
@@ -470,8 +470,8 @@ impl WebBackend {
                 self.sync_element_tabindex(id, el, tag, inter);
             }
             let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
-            set_or_remove_attr(el, "data-nve-capture", cap);
-            set_bool_attr(el, "data-nve-keep-focus", inter.keep_focus_on_press());
+            set_or_remove_attr(el, "data-nv-capture", cap);
+            set_bool_attr(el, "data-nv-keep-focus", inter.keep_focus_on_press());
             let want_autofocus = inter.autofocus() && !inter.disabled();
             if want_autofocus && !el.has_attribute("autofocus") {
                 let _ = el.set_attribute("autofocus", "");
@@ -481,7 +481,7 @@ impl WebBackend {
             }
         } else {
             let pa = self.renderer.plugin_attrs(id);
-            for attr in ["disabled", "aria-disabled", "tabindex", "data-nve-capture", "data-nve-keep-focus", "autofocus"] {
+            for attr in ["disabled", "aria-disabled", "tabindex", "data-nv-capture", "data-nv-keep-focus", "autofocus"] {
                 if crate::aria::should_remove_core_attr(attr, pa) { let _ = el.remove_attribute(attr); }
             }
         }
@@ -549,6 +549,6 @@ pub(crate) fn create_dom_element(
         doc.create_element(tag)
             .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
     };
-    let _ = el.set_attribute("data-nve-id", &id.raw().to_string());
+    let _ = el.set_attribute("data-nv-id", &id.raw().to_string());
     el
 }

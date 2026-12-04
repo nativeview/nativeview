@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_abi::table::{MAX_TABLE_SLOTS, TableDesc, Word};
+use nativeview_abi::table::{MAX_TABLE_SLOTS, TableDesc, Word};
 
 use crate::column::Column;
 use crate::id::{IndexVec, NodeId, NodeIndex, ResourceId, TableSet};
@@ -20,7 +20,7 @@ pub(crate) use crate::node::row::{
 pub use crate::node::row::{NodeRow, INLINE, LIVE};
 use crate::span_pool::{SpanPool, StrArena, StrSpan};
 use types::RealizationOrder;
-use crate::table::{self, NveTable, TableMeta, TableSlot};
+use crate::table::{self, NvTable, TableMeta, TableSlot};
 use crate::wire::WireError;
 use crate::wire::budget::SessionBudget;
 
@@ -115,7 +115,7 @@ impl NodeStore {
         s
     }
 
-    /// Fallibly pre-sizes core arenas ahead of a bulk `NVE2` apply (O(1) allocs independent of `N`),
+    /// Fallibly pre-sizes core arenas ahead of a bulk `NV02` apply (O(1) allocs independent of `N`),
     /// bounding `node_count` by `payload_bytes / 4` and [`NodeId::MAX_INDEX`].
     pub fn reserve_for_frame0(
         &mut self,
@@ -262,7 +262,7 @@ impl NodeStore {
         &mut self,
         slot: TableSlot,
         priority: u8,
-        key: nve_abi::table::TableKey,
+        key: nativeview_abi::table::TableKey,
     ) {
         if priority == 0 || self.realization_mask.contains(slot) {
             return;
@@ -294,19 +294,19 @@ impl NodeStore {
         self.realization_mask = TableSet(order.slots.iter().fold(0u128, |m, &s| m | s.bit()));
         for &slot in &order.slots {
             if let Some(d) = table::try_desc(slot) {
-                if (d.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+                if (d.flags & nativeview_abi::table::table_flags::INLINE_CONTEXT) != 0 {
                     self.inline_context_slots.insert(slot);
                 }
-                if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+                if (d.flags & nativeview_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                     self.non_inline_context_slots.insert(slot);
                 }
-                if (d.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
+                if (d.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
                     self.inherits_typography_slots.insert(slot);
                 }
             }
         }
         self.realization = order;
-        let mut installed = [(TableSlot(0), 0u8, nve_abi::Key64(0)); MAX_TABLE_SLOTS];
+        let mut installed = [(TableSlot(0), 0u8, nativeview_abi::Key64(0)); MAX_TABLE_SLOTS];
         let mut installed_len = 0usize;
         for (i, col) in self.columns.iter().enumerate() {
             if let Some(col) = col {
@@ -402,7 +402,7 @@ impl NodeStore {
     }
 
     /// Dense contiguous slice of all [`NodeRow`] slots (slot 0 is reserved null; live nodes live
-    /// in `1..capacity()` with `flags & LIVE != 0`). Published zero-copy in `NveSceneView`.
+    /// in `1..capacity()` with `flags & LIVE != 0`). Published zero-copy in `NvSceneView`.
     #[inline]
     pub fn node_rows(&self) -> &[NodeRow] {
         self.nodes.as_slice()
@@ -428,7 +428,7 @@ impl NodeStore {
         self.get(id).map_or(TableSlot::NONE, NodeRef::primary_slot)
     }
 
-    /// `true` when `id` is live and carries `NVE_NODE_ROW_FLAG_INLINE` (descendant of a paragraph root).
+    /// `true` when `id` is live and carries `NV_NODE_ROW_FLAG_INLINE` (descendant of a paragraph root).
     #[inline(always)]
     pub fn is_inline(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(NodeRef::is_inline)
@@ -455,7 +455,7 @@ impl NodeStore {
     }
 
     #[inline(always)]
-    pub fn has<T: NveTable>(&self, id: NodeId) -> bool {
+    pub fn has<T: NvTable>(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(NodeRef::has::<T>)
     }
 
@@ -472,13 +472,13 @@ impl NodeStore {
 
     /// Typed row of `T` on `id`, if attached.
     #[inline]
-    pub fn try_row<T: NveTable>(&self, id: NodeId) -> Option<T::Ref<'_>> {
+    pub fn try_row<T: NvTable>(&self, id: NodeId) -> Option<T::Ref<'_>> {
         self.get(id)?.try_row::<T>()
     }
 
     /// Typed row of `T` on `id`, or the table defaults when not attached.
     #[inline]
-    pub fn row<T: NveTable>(&self, id: NodeId) -> T::Ref<'_> {
+    pub fn row<T: NvTable>(&self, id: NodeId) -> T::Ref<'_> {
         self.get(id).map_or_else(
             || T::from_row_ref(RowRef::new(T::DESC.defaults, &self.text, T::DESC.str_words)),
             NodeRef::row::<T>,
@@ -489,7 +489,7 @@ impl NodeStore {
     /// with a [`RowPatchView`]). Requires `T` to contain no string words (`T::DESC.str_words == 0`)
     /// so caller-synthesized words can never index out of `StrArena`.
     #[inline]
-    pub fn row_from_words<'a, T: NveTable>(&'a self, words: &'a [Word]) -> T::Ref<'a> {
+    pub fn row_from_words<'a, T: NvTable>(&'a self, words: &'a [Word]) -> T::Ref<'a> {
         assert!(
             T::DESC.str_words == 0 && words.len() >= T::DESC.words(),
             "row_from_words requires a string-free table and >= {} words",
@@ -500,7 +500,7 @@ impl NodeStore {
 
     /// Copies the raw words of `T` on `id` (or `T::DESC.defaults` if unattached) into `out`.
     #[inline]
-    pub fn copy_row_words<T: NveTable>(&self, id: NodeId, out: &mut [Word]) {
+    pub fn copy_row_words<T: NvTable>(&self, id: NodeId, out: &mut [Word]) {
         let n = T::DESC.words();
         debug_assert!(out.len() >= n);
         let src = self
@@ -528,13 +528,13 @@ impl NodeStore {
         &self.text
     }
 
-    /// The contiguous UTF-8 text slab (published as `NveSceneView::text_slab`).
+    /// The contiguous UTF-8 text slab (published as `NvSceneView::text_slab`).
     #[inline]
     pub fn text_slab(&self) -> &[u8] {
         self.text.data()
     }
 
-    /// The contiguous child id slab (published as `NveSceneView::children_slab`).
+    /// The contiguous child id slab (published as `NvSceneView::children_slab`).
     #[inline]
     pub fn children_slab(&self) -> &[NodeId] {
         self.children.data()
@@ -558,9 +558,9 @@ impl NodeStore {
             .and_then(|c| c.desc.as_static())
     }
 
-    /// Canonical [`nve_abi::table::TableKey`] of any installed table (static or wire-declared).
+    /// Canonical [`nativeview_abi::table::TableKey`] of any installed table (static or wire-declared).
     #[inline]
-    pub fn table_key(&self, slot: TableSlot) -> Option<nve_abi::table::TableKey> {
+    pub fn table_key(&self, slot: TableSlot) -> Option<nativeview_abi::table::TableKey> {
         self.table_meta(slot).map(TableMeta::key)
     }
 
@@ -579,16 +579,16 @@ impl NodeStore {
                 slot.0
             );
             let d = table::desc(slot);
-            if (d.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
+            if (d.flags & nativeview_abi::table::table_flags::STACKING_CONTEXT) != 0 {
                 self.stacking_context_tables.insert(slot);
             }
-            if (d.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+            if (d.flags & nativeview_abi::table::table_flags::INLINE_CONTEXT) != 0 {
                 self.inline_context_slots.insert(slot);
             }
-            if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+            if (d.flags & nativeview_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                 self.non_inline_context_slots.insert(slot);
             }
-            if (d.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
+            if (d.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0 {
                 self.inherits_typography_slots.insert(slot);
             }
             self.columns[slot_idx] = Some(Column::new(TableMeta::Static(d)));
@@ -601,7 +601,7 @@ impl NodeStore {
     }
 
     #[inline]
-    pub(crate) fn column_mut_typed<T: NveTable>(&mut self, slot: TableSlot) -> &mut Column {
+    pub(crate) fn column_mut_typed<T: NvTable>(&mut self, slot: TableSlot) -> &mut Column {
         let col = self.column_mut(slot);
         debug_assert_eq!(
             col.desc.key(),

@@ -1,4 +1,4 @@
-//! The one generic emitter of `nve_policy!` constants ([`nve_abi::policy`]) for every host
+//! The one generic emitter of `nv_policy!` constants ([`nativeview_abi::policy`]) for every host
 //! language a policy's consumers read, plus the symbol names each consumer must read (shared with
 //! the `[INV:host-policy-single-source]` read check, so emitter and guard never disagree).
 //!
@@ -6,32 +6,32 @@
 //!
 //! | Language | File | Scalar | Table |
 //! |---|---|---|---|
-//! | C (C/C++/ObjC) | `nve_<family>_policy.generated.h` | `#define NVE_NAME 16u` | `NVE_NAME[NVE_NAME_COUNT]` |
-//! | Swift | `Nve<Family>Policy.generated.swift` | `Nve<Family>Policy.maxItems` | `[Int]` |
-//! | Java | `dev/nve/host/generated/Nve<Family>Policy.java` | `Nve<Family>Policy.NAME` | `maxItems(index)`, `NAME_COUNT` |
-//! | Kotlin | `Nve<Family>Policy.generated.kt` | `Nve<Family>Policy.NAME` | `List<Int>` |
+//! | C (C/C++/ObjC) | `nv_<family>_policy.generated.h` | `#define NV_NAME 16u` | `NV_NAME[NV_NAME_COUNT]` |
+//! | Swift | `Nv<Family>Policy.generated.swift` | `Nv<Family>Policy.maxItems` | `[Int]` |
+//! | Java | `io/github/nativeview/host/generated/Nv<Family>Policy.java` | `Nv<Family>Policy.NAME` | `maxItems(index)`, `NAME_COUNT` |
+//! | Kotlin | `Nv<Family>Policy.generated.kt` | `Nv<Family>Policy.NAME` | `List<Int>` |
 //!
 //! Java and Kotlin integers follow the Rust type, never the value: `u64` is `long` / `Long`,
 //! every other type (`usize` included, a size) is `int` / `Int` and must hold its value.
-//! | TypeScript | `nve_<family>_policy.generated.ts` | `Nve<Family>Policy.maxItems` | `readonly number[]` |
-//! | Dart | `nve_<family>_policy.generated.dart` | `Nve<Family>Policy.maxItems` | `List<int>` |
+//! | TypeScript | `nv_<family>_policy.generated.ts` | `Nv<Family>Policy.maxItems` | `readonly number[]` |
+//! | Dart | `nv_<family>_policy.generated.dart` | `Nv<Family>Policy.maxItems` | `List<int>` |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use nve_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyLang, PolicyValue};
+use nativeview_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyLang, PolicyValue};
 
 use super::spell::{camel, pascal};
 use crate::direct_specs::{ModuleLayout, ModuleLeaf};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
-/// A generated symbol a consumer must read: `NVE_NAME` (C) or `Container.member`.
+/// A generated symbol a consumer must read: `NV_NAME` (C) or `Container.member`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicySymbol {
     /// The Rust constant it renders.
     pub constant: &'static str,
-    /// `Nve<Family>Policy` (absent for the global C macros).
+    /// `Nv<Family>Policy` (absent for the global C macros).
     pub container: Option<String>,
     pub member: String,
 }
@@ -41,9 +41,9 @@ fn snake(family: &str) -> String {
     family.replace('-', "_")
 }
 
-/// `Nve<Family>Policy`.
+/// `Nv<Family>Policy`.
 pub fn policy_container(policy: &Policy) -> String {
-    format!("Nve{}Policy", pascal(policy.family))
+    format!("Nv{}Policy", pascal(policy.family))
 }
 
 /// The symbols of `policy` a `lang` consumer must read, one per constant.
@@ -55,7 +55,7 @@ pub fn policy_read_symbols(policy: &Policy, lang: PolicyLang) -> Vec<PolicySymbo
         .map(|c| {
             let table = matches!(c.value, PolicyValue::Table { .. });
             let (container, member) = match lang {
-                PolicyLang::C => (None, format!("NVE_{}", c.name)),
+                PolicyLang::C => (None, format!("NV_{}", c.name)),
                 PolicyLang::Java if table => (Some(container.clone()), camel(c.name)),
                 PolicyLang::Java | PolicyLang::Kotlin => (Some(container.clone()), c.name.to_owned()),
                 PolicyLang::Swift | PolicyLang::TypeScript | PolicyLang::Dart => (Some(container.clone()), camel(c.name)),
@@ -80,12 +80,12 @@ fn jvm_long(c: &PolicyConstant) -> bool {
     rust_ty(c) == "u64"
 }
 
-/// The `NVE_<NAME>` (and, for a table, `NVE_<NAME>_COUNT`) names a constant renders in C; Java
+/// The `NV_<NAME>` (and, for a table, `NV_<NAME>_COUNT`) names a constant renders in C; Java
 /// fields are the same names without the prefix.
 fn c_names(c: &PolicyConstant) -> Vec<String> {
-    let mut names = vec![format!("NVE_{}", c.name)];
+    let mut names = vec![format!("NV_{}", c.name)];
     if matches!(c.value, PolicyValue::Table { .. }) {
-        names.push(format!("NVE_{}_COUNT", c.name));
+        names.push(format!("NV_{}_COUNT", c.name));
     }
     names
 }
@@ -93,13 +93,13 @@ fn c_names(c: &PolicyConstant) -> Vec<String> {
 /// Values every target can represent: unsigned Rust types, tables of fixed-width elements, and
 /// magnitudes within the target's integer (Java / Kotlin `int`, TypeScript's 2^53).
 fn validate(policy: &Policy, langs: &[PolicyLang]) -> Result<(), CodegenError> {
-    let fail = |c: &PolicyConstant, why: &str| Err(CodegenError::validation(format!("nve_policy `{}` constant `{}`: {why}", policy.family, c.name)));
+    let fail = |c: &PolicyConstant, why: &str| Err(CodegenError::validation(format!("nv_policy `{}` constant `{}`: {why}", policy.family, c.name)));
     let kebab = policy.family.split('-').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
     if !kebab {
-        return Err(CodegenError::validation(format!("nve_policy family `{}` must be kebab-case", policy.family)));
+        return Err(CodegenError::validation(format!("nv_policy family `{}` must be kebab-case", policy.family)));
     }
     if policy.constants.is_empty() || policy.consumers.is_empty() {
-        return Err(CodegenError::validation(format!("nve_policy `{}` needs constants and consumers", policy.family)));
+        return Err(CodegenError::validation(format!("nv_policy `{}` needs constants and consumers", policy.family)));
     }
     for c in policy.constants {
         let (ty, values): (&str, &[u64]) = match &c.value {
@@ -135,19 +135,19 @@ pub fn policy_langs(policy: &Policy) -> Vec<PolicyLang> {
 fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<String, CodegenError> {
     let (snake, container) = (snake(policy.family), policy_container(policy));
     let file = match lang {
-        PolicyLang::C => format!("nve_{snake}_policy.generated.h"),
+        PolicyLang::C => format!("nv_{snake}_policy.generated.h"),
         PolicyLang::Swift => format!("{container}.generated.swift"),
         PolicyLang::Java => format!("{container}.java"),
         PolicyLang::Kotlin => format!("{container}.generated.kt"),
-        PolicyLang::TypeScript => format!("nve_{snake}_policy.generated.ts"),
-        PolicyLang::Dart => format!("nve_{snake}_policy.generated.dart"),
+        PolicyLang::TypeScript => format!("nv_{snake}_policy.generated.ts"),
+        PolicyLang::Dart => format!("nv_{snake}_policy.generated.dart"),
     };
-    let unsupported = |home: &str| CodegenError::validation(format!("nve_policy `{}`: {home} has no {lang:?} runtime", policy.family));
+    let unsupported = |home: &str| CodegenError::validation(format!("nv_policy `{}`: {home} has no {lang:?} runtime", policy.family));
     let dir = match policy.home {
         PolicyHome::Core => match lang {
-            PolicyLang::C => "packages/core/host-cxx/include/nve/generated".to_owned(),
-            PolicyLang::Swift => "packages/core/host-swift/Sources/NveHost".to_owned(),
-            PolicyLang::Java => "packages/core/host-java/src/main/java/dev/nve/host/generated".to_owned(),
+            PolicyLang::C => "packages/core/host-cxx/include/nv/generated".to_owned(),
+            PolicyLang::Swift => "packages/core/host-swift/Sources/NativeViewHost".to_owned(),
+            PolicyLang::Java => "packages/core/host-java/src/main/java/io/github/nativeview/host/generated".to_owned(),
             PolicyLang::TypeScript => "packages/core/host-ts/src/generated".to_owned(),
             PolicyLang::Dart => "packages/core/host-dart/lib/src/generated".to_owned(),
             PolicyLang::Kotlin => return Err(unsupported("the core")),
@@ -155,7 +155,7 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
         PolicyHome::Module(cap) => {
             let layout = modules.iter().find(|m| m.cap_dir == cap).ok_or_else(|| {
                 CodegenError::validation(format!(
-                    "nve_policy `{}`: module `{cap}` has no discovered `src/spec.rs` or `[package.metadata.nve]` manifest to locate its leaves",
+                    "nv_policy `{}`: module `{cap}` has no discovered `src/spec.rs` or `[package.metadata.nativeview]` manifest to locate its leaves",
                     policy.family
                 ))
             })?;
@@ -205,11 +205,11 @@ fn list(values: &[u64]) -> String {
 }
 
 fn header(policy: &Policy) -> String {
-    format!("@generated by nve-codegen (abi/policy.rs) from nve_policy `{}`. DO NOT EDIT.", policy.family)
+    format!("@generated by nativeview-codegen (abi/policy.rs) from nv_policy `{}`. DO NOT EDIT.", policy.family)
 }
 
 fn render_c(p: &Policy) -> String {
-    let guard = format!("NVE_{}_POLICY_GENERATED_H", snake(p.family).to_ascii_uppercase());
+    let guard = format!("NV_{}_POLICY_GENERATED_H", snake(p.family).to_ascii_uppercase());
     let mut o = format!("/* {} */\n#ifndef {guard}\n#define {guard}\n\n", header(p));
     if p.constants.iter().any(|c| matches!(c.value, PolicyValue::Table { .. })) {
         o.push_str("#include <stdint.h>\n\n");
@@ -221,11 +221,11 @@ fn render_c(p: &Policy) -> String {
         match c.value {
             PolicyValue::Int { value, .. } => {
                 let suffix = if value > u64::from(u32::MAX) { "ull" } else { "u" };
-                let _ = writeln!(o, "#define NVE_{} {value}{suffix}", c.name);
+                let _ = writeln!(o, "#define NV_{} {value}{suffix}", c.name);
             }
             PolicyValue::Table { elem, values } => {
-                let _ = writeln!(o, "#define NVE_{}_COUNT {}u", c.name, values.len());
-                let _ = writeln!(o, "static const uint{}_t NVE_{n}[NVE_{n}_COUNT] = {{{}}};", &elem[1..], list(values), n = c.name);
+                let _ = writeln!(o, "#define NV_{}_COUNT {}u", c.name, values.len());
+                let _ = writeln!(o, "static const uint{}_t NV_{n}[NV_{n}_COUNT] = {{{}}};", &elem[1..], list(values), n = c.name);
             }
         }
     }
@@ -250,17 +250,17 @@ fn render_swift(p: &Policy) -> String {
 
 fn java_package_for(policy: &Policy, modules: &[ModuleLayout]) -> Result<String, CodegenError> {
     match policy.home {
-        PolicyHome::Core => Ok("dev.nve.host.generated".to_owned()),
+        PolicyHome::Core => Ok("io.github.nativeview.host.generated".to_owned()),
         PolicyHome::Module(cap) => {
             let layout = modules.iter().find(|m| m.cap_dir == cap).ok_or_else(|| {
                 CodegenError::validation(format!(
-                    "nve_policy `{}`: module `{cap}` has no discovered `src/spec.rs` or `[package.metadata.nve]` manifest to locate its Java package",
+                    "nv_policy `{}`: module `{cap}` has no discovered `src/spec.rs` or `[package.metadata.nativeview]` manifest to locate its Java package",
                     policy.family
                 ))
             })?;
             let pkg = layout.java_package.as_deref().ok_or_else(|| {
                 CodegenError::validation(format!(
-                    "nve_policy `{}`: module `{cap}` has no `[package.metadata.nve] java_package` for Java output",
+                    "nv_policy `{}`: module `{cap}` has no `[package.metadata.nativeview] java_package` for Java output",
                     policy.family
                 ))
             })?;
@@ -296,7 +296,7 @@ fn render_java(p: &Policy, package_name: &str) -> String {
 }
 
 fn render_kotlin(p: &Policy) -> String {
-    let mut o = format!("// {}\npackage dev.nve.hybrid\n\n", header(p));
+    let mut o = format!("// {}\npackage io.github.nativeview.hybrid\n\n", header(p));
     block_doc(&mut o, "", "/**", p.doc);
     let _ = writeln!(o, "object {} {{", policy_container(p));
     for c in p.constants {
@@ -345,28 +345,28 @@ fn render_dart(p: &Policy) -> String {
 }
 
 /// Every consumer-language file of every policy; module-homed policies are located through the
-/// discovered [`ModuleLayout`]s (Direct-FFI `src/spec.rs` modules and `[package.metadata.nve]`
+/// discovered [`ModuleLayout`]s (Direct-FFI `src/spec.rs` modules and `[package.metadata.nativeview]`
 /// table-only modules).
 pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut out = Vec::new();
     // Global C macro names: the core ABI's, then every C-consuming policy's.
     let mut c_owners: BTreeMap<String, String> =
-        nve_abi::schema::core_abi_descriptor().consts.iter().map(|c| (c.name.to_owned(), "nve_abi::CORE_CONSTS".to_owned())).collect();
+        nativeview_abi::schema::core_abi_descriptor().consts.iter().map(|c| (c.name.to_owned(), "nativeview_abi::CORE_CONSTS".to_owned())).collect();
     for (i, p) in policies.iter().enumerate() {
         if policies[..i].iter().any(|q| q.family == p.family) {
-            return Err(CodegenError::validation(format!("nve_policy family `{}` is registered twice", p.family)));
+            return Err(CodegenError::validation(format!("nv_policy family `{}` is registered twice", p.family)));
         }
         let langs = policy_langs(p);
         validate(p, &langs)?;
         let mut own = BTreeSet::new();
         for name in p.constants.iter().flat_map(c_names) {
             if !own.insert(name.clone()) {
-                return Err(CodegenError::validation(format!("nve_policy `{}`: `{name}` is declared twice (a constant and a table count?)", p.family)));
+                return Err(CodegenError::validation(format!("nv_policy `{}`: `{name}` is declared twice (a constant and a table count?)", p.family)));
             }
             if langs.contains(&PolicyLang::C)
-                && let Some(owner) = c_owners.insert(name.clone(), format!("nve_policy `{}`", p.family))
+                && let Some(owner) = c_owners.insert(name.clone(), format!("nv_policy `{}`", p.family))
             {
-                return Err(CodegenError::validation(format!("nve_policy `{}`: C macro `{name}` collides with {owner}", p.family)));
+                return Err(CodegenError::validation(format!("nv_policy `{}`: C macro `{name}` collides with {owner}", p.family)));
             }
         }
         for lang in langs {

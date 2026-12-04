@@ -1,10 +1,10 @@
-//! Unit tests for `nve-progress-schema`: canonical serialization, derived rollups,
+//! Unit tests for `nativeview-progress-schema`: canonical serialization, derived rollups,
 //! `RepoInventory` extraction, `docs/progress.json` validation, and `docs/progress-history.jsonl`
 //! validation.
 
 use std::collections::BTreeMap;
 
-use nve_progress_schema::{
+use nativeview_progress_schema::{
     ArchTrap, AreaEntry, AreaKind, Areas, DeferredModule, HistoryEntry, LeafStatus, Level,
     ModuleCategory, ModuleEntry, ProgressDisposition, ProgressDoc, RepoInventory, RubricEntry,
     TrapPosition, UiItem, UiMaturity, UiSection, UiStatus, UiTier, build_history_entry,
@@ -46,7 +46,7 @@ fn sample_doc_and_inv() -> (ProgressDoc, RepoInventory) {
     ];
     let inv = RepoInventory::from_tracked_paths(paths, |rel| {
         (rel == "packages/modules/camera/src/spec.rs")
-            .then(|| "#[nve_hybrid_spec(interface_id = 0x0019)] mod camera {}".to_owned())
+            .then(|| "#[nativeview_hybrid_spec(interface_id = 0x0019)] mod camera {}".to_owned())
     });
 
     let mut leaves = BTreeMap::new();
@@ -369,7 +369,7 @@ fn negative_schema_inventory_and_validation_edge_cases() {
         /* outer /* nested interface_id = 0x8888 */ interface_id = 0x7777 */
         const DOC: &str = "interface_id = 0x6666";
         const my_interface_id: u16 = 0x5555;
-        #[nve_hybrid_spec(interface_id  =  0x00_1E)]
+        #[nativeview_hybrid_spec(interface_id  =  0x00_1E)]
         mod demo {}
     "#;
     assert_eq!(extract_interface_id(spec_src), Some(0x001E));

@@ -2,11 +2,11 @@
 //! commits produce `DisplayList` output identical to a fresh `sync_full_scene` across `:hover`,
 //! `:focus`, structural fallbacks, scroll+sticky+overlay, inline paragraphs, and 1k-card commits.
 
-use nve_abi::SurfaceId;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::SurfaceId;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     ContainerType, DebugId, Display, FlexDirection, Interaction, Layout, Overflow, Overlay,
     OverlayFlags, OverlayLayer, Position, Scroll, StateRules, TextContent, Typography,
     Visual,
@@ -620,7 +620,7 @@ fn inherited_typography_with_layout_delta_updates_untouched_moved_text_child() {
     assert_eq!(backend.scene().stats().layout_tree_syncs, full_before);
     assert_eq!(
         backend.scene().chunk_for_node(child).unwrap().resolved_text.text_color,
-        nve_abi::ColorRgba::rgba(34, 197, 94, 255)
+        nativeview_abi::ColorRgba::rgba(34, 197, 94, 255)
     );
     assert_matches_full_resync(&mut backend, &store, "inherited typography + layout delta");
 }

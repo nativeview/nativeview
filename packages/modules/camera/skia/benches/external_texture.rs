@@ -2,21 +2,21 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_backend_skia::{ExternalTextureQuery, SkiaTableRegistry, SkiaTableSystem};
-use nve_engine::LayoutRect;
-use nve_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode};
-use nve_camera_skia::{
+use nativeview_backend_skia::{ExternalTextureQuery, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_engine::LayoutRect;
+use nativeview_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode};
+use nativeview_camera_skia::{
     camera_session_texture_id, register_camera_skia, CameraFrameHub, CameraSkiaSystem,
 };
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
-    FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 fn make_bgra_lease(seq: u64) -> ExternalFrameLease {
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
         offset: 0,
         stride_bytes: 16,
         pixel_stride: 4,

@@ -1,7 +1,7 @@
 //! Typed `box-shadow` value shared by the `BoxShadows` resource, web CSS emission, and Skia
-//! rasterization (formatting lives in `nve-backend-web`).
+//! rasterization (formatting lives in `nativeview-backend-web`).
 
-use nve_store::Rgba;
+use nativeview_store::Rgba;
 
 /// One drop (or inset) shadow in logical points.
 #[derive(Debug, Clone, Copy, PartialEq)]

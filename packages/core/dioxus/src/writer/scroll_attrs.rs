@@ -1,8 +1,8 @@
 //! Scroll container string attribute parsing and clearing (`overscroll-behavior*`,
 //! `overflow-anchor`) for [`StoreMutationTx`].
 
-use nve_store::NodeId;
-use nve_tables::tables::{Overflow, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, Visual};
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{Overflow, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, Visual};
 
 use super::StoreMutationTx;
 

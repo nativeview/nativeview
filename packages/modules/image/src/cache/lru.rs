@@ -1,4 +1,4 @@
-//! Thread-safe quantized bounded LRU image cache backed by [`nve_store::lru::SlabLru`] with
+//! Thread-safe quantized bounded LRU image cache backed by [`nativeview_store::lru::SlabLru`] with
 //! O(1) zero-allocation touch, lock-free per-slot handle validation, CLOCK second-chance recency,
 //! bounded lazy async decoding, generation-fenced memory pressure trimming, and bounded
 //! `register_png_bytes` source retention.
@@ -22,8 +22,8 @@ use super::{
     ImageDecodeError, ImageSlot, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
     DEFAULT_MAX_CACHE_ENTRIES, MAX_IMAGE_CACHE_SLOTS,
 };
-use nve_abi::MemoryPressureLevel;
-use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
+use nativeview_abi::MemoryPressureLevel;
+use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 /// Thread-safe bounded quantized LRU cache for decoded images with lazy async worker pool.
 #[derive(Debug)]
@@ -349,8 +349,8 @@ impl ImageCache {
     /// encoded bytes inside a bounded LRU (64 entries / 16 MiB) for re-hydration after eviction.
     pub fn register_png_bytes(&self, png_bytes: &[u8]) -> Result<String, ImageDecodeError> {
         let key = format!(
-            "nve-mem://png/{:016x}-{}",
-            nve_abi::xxh64(png_bytes, 0),
+            "nv-mem://png/{:016x}-{}",
+            nativeview_abi::xxh64(png_bytes, 0),
             png_bytes.len()
         );
         let _ = self.get_or_decode_png_bytes(&key, png_bytes)?;

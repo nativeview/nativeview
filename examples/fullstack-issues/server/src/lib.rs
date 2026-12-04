@@ -1,5 +1,5 @@
-//! Reference fullstack issue-tracker server library wiring `nve-rpc`, `nve-server`,
-//! `nve-http-hyper`, and streaming `nve-ssr` of the shared `nve-example-issues-client` UI.
+//! Reference fullstack issue-tracker server library wiring `nativeview-rpc`, `nativeview-server`,
+//! `nativeview-http-hyper`, and streaming `nativeview-ssr` of the shared `nativeview-example-issues-client` UI.
 
 pub mod assets;
 pub mod auth;
@@ -8,12 +8,12 @@ pub mod ssr;
 pub mod store;
 mod test_hooks;
 
-use nve_example_issues_api::{
+use nativeview_example_issues_api::{
     AddComment, AddCommentInput, CloseIssue, CloseIssueInput, CreateIssue, CreateIssueInput,
     GetIssue, GetWorkspaceStats, IssueFilter, IssueId, ListComments, ListIssues, RenameIssue,
     RenameIssueInput, StatsRequest,
 };
-use nve_server::{CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_server::{CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 
 use crate::auth::{Actor, IssuesAuth};
 use crate::store::IssueStore;

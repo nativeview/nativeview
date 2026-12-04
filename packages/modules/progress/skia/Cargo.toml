@@ -1,17 +1,17 @@
 [package]
-name = "nve-progress-skia"
+name = "nativeview-progress-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-backend-skia = { workspace = true }
-nve-progress = { workspace = true }
-nve-store = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-progress = { workspace = true }
+nativeview-store = { workspace = true }
 skia-safe = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

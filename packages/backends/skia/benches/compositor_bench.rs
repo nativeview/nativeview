@@ -7,15 +7,15 @@ mod native_bench {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_tables::tables::{
+    use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_tables::tables::{
         FlexDirection, Interaction, Isolation, Layout, Overflow, Position, Scroll, Transform,
         Visual,
     };
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
-    use nve_backend_skia::{CpuSkiaSurface, SkiaBackend};
+    use nativeview_backend_skia::{CpuSkiaSurface, SkiaBackend};
 
     fn build_1000_node_tree(
         with_sticky: bool,

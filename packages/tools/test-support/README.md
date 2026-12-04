@@ -1,9 +1,9 @@
-# `nve-test-support`
+# `nativeview-test-support`
 
 Shared, dev-only test tooling for the workspace.
 
 - `alloc`: the one counting global allocator. A test or bench binary installs it with
-  `nve_test_support::install_counting_allocator!();` and measures with `count_allocs`,
+  `nativeview_test_support::install_counting_allocator!();` and measures with `count_allocs`,
   `measure_allocs` (this thread) or `measure_process_allocs` (every thread); `AllocStats` reports
   allocations, bytes, net live bytes, peak live bytes and the largest request. Measuring without the
   allocator installed panics instead of reporting a false zero.
@@ -11,8 +11,8 @@ Shared, dev-only test tooling for the workspace.
   test and the `issues-probes` live Chrome probe.
 
 ```rust
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
-let (v, allocs) = nve_test_support::count_allocs(|| vec![1u8; 16]);
+let (v, allocs) = nativeview_test_support::count_allocs(|| vec![1u8; 16]);
 assert_eq!((v.len(), allocs), (16, 1));
 ```

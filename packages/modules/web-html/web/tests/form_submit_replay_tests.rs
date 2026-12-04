@@ -1,15 +1,15 @@
 //! Regression tests for `HtmlFormWebSystem` (`WebTableCaps::SUBMIT_TARGET`) pre-hydration
 //! `<form>` Submit replay and child hydration without `VALUE_CONTROL` / `owns_children`.
 
-use nve_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
-use nve_backend_web::{
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_web::{
     CapturedPreHydrationEvent, WebBackend, WebEventState, WebTableCaps, WebTableSystem,
 };
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
-use nve_web_html::{html_form_event, FormMethod, HtmlForm, HtmlFormEvent};
-use nve_web_html_web::{register_web_html_systems, HtmlFormWebSystem};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
+use nativeview_web_html::{html_form_event, FormMethod, HtmlForm, HtmlFormEvent};
+use nativeview_web_html_web::{register_web_html_systems, HtmlFormWebSystem};
 
 fn drain(web: &mut WebBackend) -> EventBatchBuf {
     let mut out = EventBatchBuf::new();
@@ -104,12 +104,12 @@ fn pre_hydration_form_submit_replays_html_form_submit_and_hydrates_children() {
 /// `HtmlFormWebSystem`, `push_submit_replay` routes each target node to its own matching plugin.
 #[test]
 fn submit_replay_dispatches_to_matching_submit_target_system_only() {
-    use nve_tables::tables::DebugId;
+    use nativeview_tables::tables::DebugId;
 
-    const CONTROL_KEY: nve_abi::Key64 = nve_abi::Key64::of("test.control_submit");
+    const CONTROL_KEY: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.control_submit");
 
     #[repr(u8)]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::EventEnum)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::EventEnum)]
     enum DummyControlEvent {
         Submit = 0,
     }

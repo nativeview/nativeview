@@ -1,8 +1,8 @@
 //! Reactive embedding-host bridge primitives provided in `ScopeId::ROOT` by
 //! [`crate::DioxusRuntimeApp`] and [`crate::DioxusSurfaceApp`]:
-//! - [`HostProps`]: canonical single-buffer `NveBinValue` map snapshot under one `RwLock`.
+//! - [`HostProps`]: canonical single-buffer `NvBinValue` map snapshot under one `RwLock`.
 //! - [`HostEventEmitter`]: outbound `EventBatchBuf` queue drained by embedding hosts.
-//! - [`HostCommands`]: bounded FIFO queue of surface-level `nve.custom` commands (`NodeId::NULL`).
+//! - [`HostCommands`]: bounded FIFO queue of surface-level `nv.custom` commands (`NodeId::NULL`).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use dioxus_core::ScopeId;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{
-    BinValueView, BinWriter, DecodeError, EventBatchBuf, NodeId, NvePropsRef, NveValueTag,
-    NveValueTree, SurfaceId, TimestampUs, encode_bin_value,
+use nativeview_abi::{
+    BinValueView, BinWriter, DecodeError, EventBatchBuf, NodeId, NvPropsRef, NvValueTag,
+    NvValueTree, SurfaceId, TimestampUs, encode_bin_value,
 };
 
-/// Canonical 9-byte empty `NveBinValue` map (`tag=Map, payload_len=0, entry_count=0`).
-const EMPTY_BIN_MAP: [u8; 9] = [NveValueTag::Map as u8, 0, 0, 0, 0, 0, 0, 0, 0];
+/// Canonical 9-byte empty `NvBinValue` map (`tag=Map, payload_len=0, entry_count=0`).
+const EMPTY_BIN_MAP: [u8; 9] = [NvValueTag::Map as u8, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// Upper bound on queued unhandled host commands before oldest entries are evicted.
 pub const MAX_QUEUED_COMMANDS: usize = 256;
@@ -33,7 +33,7 @@ pub(crate) fn track_rev_signal(rev_signal: Option<Signal<u64>>) {
 /// Embedding-host props snapshot provided in `ScopeId::ROOT` context by
 /// [`crate::DioxusRuntimeApp`] and [`crate::DioxusSurfaceApp`].
 ///
-/// Stores a single canonical `NveBinValue` map buffer under one `RwLock` so prop reads and
+/// Stores a single canonical `NvBinValue` map buffer under one `RwLock` so prop reads and
 /// typed `HybridCodec` / `decode_props_bin` decoding happen zero-copy directly from the wire
 /// bytes with byte-equality diffing on updates.
 #[derive(Clone, Default)]
@@ -112,12 +112,12 @@ impl HostProps {
         self.get_with(key, |v| v.as_bool()).flatten()
     }
 
-    pub fn get_hybrid<T: nve_abi::hybrid::HybridCodec>(&self, key: &str) -> Option<T> {
+    pub fn get_hybrid<T: nativeview_abi::hybrid::HybridCodec>(&self, key: &str) -> Option<T> {
         self.get_with(key, |v| T::decode_bin(v).ok()).flatten()
     }
 
-    /// Zero-copy decodes the full props map directly from the stored `NveBinValue` bytes
-    /// (zero intermediate `NveValueTree` allocation).
+    /// Zero-copy decodes the full props map directly from the stored `NvBinValue` bytes
+    /// (zero intermediate `NvValueTree` allocation).
     pub fn decode_bin<P>(
         &self,
         decode: impl FnOnce(BinValueView<'_>) -> Result<P, DecodeError>,
@@ -125,40 +125,40 @@ impl HostProps {
         self.with_map_view_res(decode)
     }
 
-    /// Decodes the props map via an `NvePropsRef`-based decoder (for callers using
+    /// Decodes the props map via an `NvPropsRef`-based decoder (for callers using
     /// `Props::decode_props`). Prefer [`Self::decode_bin`] with `Props::decode_props_bin`
-    /// on hot render paths to avoid temporary `NveValueTree` construction.
+    /// on hot render paths to avoid temporary `NvValueTree` construction.
     pub fn decode_view_props<P>(
         &self,
-        decode: impl FnOnce(NvePropsRef<'_>) -> Result<P, DecodeError>,
+        decode: impl FnOnce(NvPropsRef<'_>) -> Result<P, DecodeError>,
     ) -> Result<P, DecodeError> {
         self.with_map_view_res(|view| {
             if view.map_len().unwrap_or(0) == 0 {
-                return decode(NvePropsRef::EMPTY);
+                return decode(NvPropsRef::EMPTY);
             }
-            let tree = NveValueTree::new(view);
-            decode(tree.as_value_ref().as_map().unwrap_or(NvePropsRef::EMPTY))
+            let tree = NvValueTree::new(view);
+            decode(tree.as_value_ref().as_map().unwrap_or(NvPropsRef::EMPTY))
         })
     }
 
-    /// Replaces the stored props snapshot directly from validated binary `NveBinValue` map bytes.
+    /// Replaces the stored props snapshot directly from validated binary `NvBinValue` map bytes.
     /// Rejects non-map values with [`DecodeError::UnexpectedTag`]; empty slices clear to an empty map.
     pub(crate) fn replace_from_binary(&self, raw: &[u8]) -> Result<bool, DecodeError> {
         if raw.is_empty() {
             return Ok(self.swap_canonical_bytes(&[]));
         }
         let view = BinValueView::parse(raw)?;
-        if view.tag() != NveValueTag::Map {
+        if view.tag() != NvValueTag::Map {
             return Err(DecodeError::UnexpectedTag {
-                expected: NveValueTag::Map,
+                expected: NvValueTag::Map,
                 found: view.tag() as u32,
             });
         }
         Ok(self.swap_canonical_bytes(raw))
     }
 
-    /// Encodes `props` once into canonical `NveBinValue` map bytes and swaps if changed.
-    pub(crate) fn replace_from_props(&self, props: NvePropsRef<'_>) -> bool {
+    /// Encodes `props` once into canonical `NvBinValue` map bytes and swaps if changed.
+    pub(crate) fn replace_from_props(&self, props: NvPropsRef<'_>) -> bool {
         if props.is_empty() {
             return self.swap_canonical_bytes(&[]);
         }
@@ -177,7 +177,7 @@ impl HostProps {
 
 /// Outbound component event queue provided in `ScopeId::ROOT` context by
 /// [`crate::DioxusRuntimeApp`] and [`crate::DioxusSurfaceApp`], drained by embedding hosts via
-/// `NveComponentApi::drain_emitted_events` / `NveApp::drain_emitted_events`.
+/// `NvComponentApi::drain_emitted_events` / `NvApp::drain_emitted_events`.
 #[derive(Clone, Default)]
 pub struct HostEventEmitter {
     surface_id: SurfaceId,
@@ -214,7 +214,7 @@ impl HostEventEmitter {
 type CommandQueue = Arc<Mutex<VecDeque<(String, Vec<u8>)>>>;
 
 /// Bounded reactive queue of host-dispatched imperative component commands (surface-level
-/// `nve.custom` events targeting `NodeId::NULL`), provided in `ScopeId::ROOT` by
+/// `nv.custom` events targeting `NodeId::NULL`), provided in `ScopeId::ROOT` by
 /// [`crate::DioxusSurfaceApp`].
 #[derive(Clone, Default)]
 pub struct HostCommands {
@@ -276,7 +276,7 @@ mod tests {
         let bad_bytes = bad_w.finish().expect("encode i64");
         assert!(matches!(
             props.replace_from_binary(&bad_bytes),
-            Err(DecodeError::UnexpectedTag { expected: NveValueTag::Map, .. })
+            Err(DecodeError::UnexpectedTag { expected: NvValueTag::Map, .. })
         ));
 
         // Valid map updates once and deduplicates identical bytes.

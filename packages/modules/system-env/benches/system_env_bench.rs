@@ -1,6 +1,6 @@
 //! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
 //! (`DirectSystemEnvClient`), and fenced Zero-Waste Wire (`WireSystemEnvClient` +
-//! `dispatch_system_env_wire`) for `nve-system-env`.
+//! `dispatch_system_env_wire`) for `nativeview-system-env`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -11,12 +11,12 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-    use nve_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-    use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
-    use nve_system_env::{
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
+    use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
+    use nativeview_system_env::{
         box_system_env_backend_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient,
         LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, ThemeSnapshot,
     };
@@ -58,15 +58,15 @@ mod native {
     struct GenAdapter(Arc<BenchSystemEnv>);
 
     impl GeneratedSystemEnvBackend for GenAdapter {
-        fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+        fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
             self.0
                 .get_theme()
                 .map(RawThemeSnapshot::from)
-                .map_err(NveModStatus::from)
+                .map_err(NvModStatus::from)
         }
 
-        fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
-            self.0.get_locale().map_err(NveModStatus::from)
+        fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
+            self.0.get_locale().map_err(NvModStatus::from)
         }
     }
 

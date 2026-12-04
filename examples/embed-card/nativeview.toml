@@ -1,0 +1,11 @@
+[app]
+name = "NV Embed Card"
+id = "io.github.nativeview.embed.card"
+width = 360
+height = 240
+
+[export]
+spec = "src/spec.rs"
+package_name = "@nativeview/embed-card"
+android_package = "io.github.nativeview.embed_card"
+ios_module_name = "NvEmbedCard"

@@ -1,6 +1,6 @@
-//! Zero-allocation `PresenceFrame` binary codec (`NveWireChannel::Presence`, `NveWireKind::Presence`).
+//! Zero-allocation `PresenceFrame` binary codec (`NvWireChannel::Presence`, `NvWireKind::Presence`).
 //!
-//! Hard-capped at [`MAX_PRESENCE_FRAME_BYTES`] (`1,180` bytes) so `16 B NveWireHeader + <= 1,180 B`
+//! Hard-capped at [`MAX_PRESENCE_FRAME_BYTES`] (`1,180` bytes) so `16 B NvWireHeader + <= 1,180 B`
 //! fits inside a single QUIC RFC 9221 MTU datagram with zero IP fragmentation.
 //!
 //! Layout (little-endian, natural alignment, zero padding):
@@ -13,12 +13,12 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
-use nve_codec::{
-    canonical_f32_bits, ByteReader, ByteSink, ByteWriter, NveCodec, NveDecode, SliceWriter,
+use nativeview_codec::{
+    canonical_f32_bits, ByteReader, ByteSink, ByteWriter, NvCodec, NvDecode, SliceWriter,
     CANONICAL_F32_NAN_BITS,
 };
-use nve_interop::crdt::PeerId;
-use nve_wire_core::{NveWireChannel, NveWireFrame, NveWireFrameRef, NveWireKind};
+use nativeview_interop::crdt::PeerId;
+use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
 
 use crate::error::SyncError;
 use crate::handles::RoomId;
@@ -60,7 +60,7 @@ pub const PRESENCE_FLAGS_KNOWN_MASK: u16 =
 
 /// Presence message operation discriminator.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum PresenceOp {
     /// Ephemeral peer update (RFC 9221 datagram friendly).
     Update = 1,
@@ -344,16 +344,16 @@ impl PresenceFrame {
         Ok(out)
     }
 
-    /// Wraps this [`PresenceFrame`] in an `NveWireFrame` on `NveWireChannel::Presence`.
+    /// Wraps this [`PresenceFrame`] in an `NvWireFrame` on `NvWireChannel::Presence`.
     ///
     /// `PresenceOp::Update` uses RFC 9221 datagram framing (`with_datagram(true)`, no outer
     /// `XXH64` so `16 + <= 1,180 <= 1,196 B` fits one QUIC MTU datagram); `BatchSnapshot` and
     /// `PeerLeft` ride the reliable stream (`with_datagram(false)`).
-    pub fn to_wire_frame(&self, sequence: u32) -> Result<NveWireFrame, SyncError> {
+    pub fn to_wire_frame(&self, sequence: u32) -> Result<NvWireFrame, SyncError> {
         let payload = self.encode()?;
         let is_datagram = self.header.op == PresenceOp::Update;
-        Ok(NveWireFrame::new(NveWireKind::Presence, sequence, payload)
-            .with_channel(NveWireChannel::Presence)
+        Ok(NvWireFrame::new(NvWireKind::Presence, sequence, payload)
+            .with_channel(NvWireChannel::Presence)
             .with_datagram(is_datagram)
             .with_xxh64(!is_datagram))
     }
@@ -368,7 +368,7 @@ pub fn encode_presence_frame_into(
 ) -> Result<usize, SyncError> {
     let total = validate_encode_plan(header, entries.len(), |i| (entries[i].header, entries[i].meta))?;
     if dst.len() < total {
-        return Err(SyncError::Codec(nve_codec::CodecError::Truncated {
+        return Err(SyncError::Codec(nativeview_codec::CodecError::Truncated {
             needed: total,
             remaining: dst.len(),
         }));
@@ -431,13 +431,13 @@ impl<'a> PresenceFrameView<'a> {
         })
     }
 
-    /// Decodes a `PresenceFrameView` carried inside a validated `NveWireFrameRef`.
-    pub fn from_wire_frame(wire: NveWireFrameRef<'a>) -> Result<Self, SyncError> {
-        if wire.header.channel != NveWireChannel::Presence
-            || wire.header.kind != NveWireKind::Presence
+    /// Decodes a `PresenceFrameView` carried inside a validated `NvWireFrameRef`.
+    pub fn from_wire_frame(wire: NvWireFrameRef<'a>) -> Result<Self, SyncError> {
+        if wire.header.channel != NvWireChannel::Presence
+            || wire.header.kind != NvWireKind::Presence
         {
             return Err(SyncError::InvalidValue(
-                "expected NveWireChannel::Presence + NveWireKind::Presence",
+                "expected NvWireChannel::Presence + NvWireKind::Presence",
             ));
         }
         Self::decode(wire.payload)

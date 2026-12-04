@@ -1,23 +1,23 @@
-//! Bearer-token TLS 1.3 handshake messages (`Hello`, `HelloAck`, `Reject`) for `NveWireFrame` v2.
+//! Bearer-token TLS 1.3 handshake messages (`Hello`, `HelloAck`, `Reject`) for `NvWireFrame` v2.
 
-use nve_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NveCodec, SliceWriter};
+use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NvCodec, SliceWriter};
 
-use crate::frame::NveWireError;
+use crate::frame::NvWireError;
 
 /// Default wire schema version negotiated during `Hello` / `HelloAck`.
 pub const DEFAULT_WIRE_SCHEMA_VERSION: u16 = 2;
 
-/// Capability flag: peer supports full `NVE2` `SceneKeyframe` frames.
-pub const NVE_WIRE_CAP_SCENE_ARCHIVE: u32 = 1 << 0;
+/// Capability flag: peer supports full `NV02` `SceneKeyframe` frames.
+pub const NV_WIRE_CAP_SCENE_ARCHIVE: u32 = 1 << 0;
 /// Capability flag: peer supports RFC 9221 unreliable datagrams.
-pub const NVE_WIRE_CAP_DATAGRAMS: u32 = 1 << 2;
-/// Capability flag: peer speaks the opaque `NveWireKind::Rpc` request/reply lane.
-pub const NVE_WIRE_CAP_RPC: u32 = 1 << 4;
-/// Capability flag: peer speaks the opaque `NveWireKind::Push` server-push lane.
-pub const NVE_WIRE_CAP_PUSH: u32 = 1 << 5;
+pub const NV_WIRE_CAP_DATAGRAMS: u32 = 1 << 2;
+/// Capability flag: peer speaks the opaque `NvWireKind::Rpc` request/reply lane.
+pub const NV_WIRE_CAP_RPC: u32 = 1 << 4;
+/// Capability flag: peer speaks the opaque `NvWireKind::Push` server-push lane.
+pub const NV_WIRE_CAP_PUSH: u32 = 1 << 5;
 /// Capability flag: peer opens/accepts a dedicated second QUIC/WebTransport bidi stream (stream 1)
 /// for `Rpc | Push` frames so multi-MB keyframes on stream 0 never head-of-line-block them.
-pub const NVE_WIRE_CAP_DEDICATED_RPC_STREAM: u32 = 1 << 6;
+pub const NV_WIRE_CAP_DEDICATED_RPC_STREAM: u32 = 1 << 6;
 
 const MAX_TOKEN_BYTES: usize = 512;
 const MAX_CLIENT_NAME_BYTES: usize = 128;
@@ -34,10 +34,10 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     len_diff == 0 && diff == 0
 }
 
-/// Handshake rejection reason carried in `NveWireKind::Reject` payloads.
+/// Handshake rejection reason carried in `NvWireKind::Reject` payloads.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
-pub enum NveWireRejectReason {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
+pub enum NvWireRejectReason {
     Unauthorized = 1,
     SchemaVersionMismatch = 2,
     UnsupportedVersion = 3,
@@ -45,7 +45,7 @@ pub enum NveWireRejectReason {
     FrameTooLarge = 5,
 }
 
-impl NveWireRejectReason {
+impl NvWireRejectReason {
     pub fn encode(self, detail: &str) -> Vec<u8> {
         let mut clipped_len = detail.len().min(256);
         while clipped_len > 0 && !detail.is_char_boundary(clipped_len) {
@@ -60,23 +60,23 @@ impl NveWireRejectReason {
         w.into_bytes()
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<(Self, String), NveWireError> {
+    pub fn decode(bytes: &[u8]) -> Result<(Self, String), NvWireError> {
         if bytes.len() < 4 {
-            return Err(NveWireError::Truncated {
+            return Err(NvWireError::Truncated {
                 expected: 4,
                 actual: bytes.len(),
             });
         }
         let mut r = ByteReader::new(bytes);
         let reason = Self::from_repr(r.read_u8()?)
-            .ok_or(NveWireError::InvalidPayload("unknown reject reason"))?;
+            .ok_or(NvWireError::InvalidPayload("unknown reject reason"))?;
         r.expect_zero(1)?;
         let detail_len = usize::from(r.read_u16()?);
         if r.remaining() != detail_len {
-            return Err(NveWireError::InvalidPayload("reject detail length mismatch"));
+            return Err(NvWireError::InvalidPayload("reject detail length mismatch"));
         }
         let detail = std::str::from_utf8(r.read_exact(detail_len)?)
-            .map_err(|_| NveWireError::InvalidUtf8)?
+            .map_err(|_| NvWireError::InvalidUtf8)?
             .to_owned();
         Ok((reason, detail))
     }
@@ -84,34 +84,34 @@ impl NveWireRejectReason {
 
 /// Client `Hello` payload carrying the real Bearer token over TLS 1.3 (never derived from a hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NveWireHello {
+pub struct NvWireHello {
     pub schema_version: u16,
     pub capabilities: u32,
     pub bearer_token: String,
     pub client_name: String,
 }
 
-impl NveWireHello {
+impl NvWireHello {
     pub fn new(bearer_token: impl Into<String>, client_name: impl Into<String>) -> Self {
         Self {
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
-            capabilities: NVE_WIRE_CAP_SCENE_ARCHIVE
-                | NVE_WIRE_CAP_DATAGRAMS
-                | NVE_WIRE_CAP_RPC
-                | NVE_WIRE_CAP_PUSH,
+            capabilities: NV_WIRE_CAP_SCENE_ARCHIVE
+                | NV_WIRE_CAP_DATAGRAMS
+                | NV_WIRE_CAP_RPC
+                | NV_WIRE_CAP_PUSH,
             bearer_token: bearer_token.into(),
             client_name: client_name.into(),
         }
     }
 
-    pub fn encode(&self) -> Result<Vec<u8>, NveWireError> {
+    pub fn encode(&self) -> Result<Vec<u8>, NvWireError> {
         let token = self.bearer_token.as_bytes();
         let name = self.client_name.as_bytes();
         if token.len() > MAX_TOKEN_BYTES {
-            return Err(NveWireError::InvalidPayload("bearer token exceeds 512 bytes"));
+            return Err(NvWireError::InvalidPayload("bearer token exceeds 512 bytes"));
         }
         if name.len() > MAX_CLIENT_NAME_BYTES {
-            return Err(NveWireError::InvalidPayload("client name exceeds 128 bytes"));
+            return Err(NvWireError::InvalidPayload("client name exceeds 128 bytes"));
         }
         let mut w = ByteWriter::with_capacity(10 + token.len() + name.len());
         w.write_u16(self.schema_version);
@@ -123,9 +123,9 @@ impl NveWireHello {
         Ok(w.into_bytes())
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, NveWireError> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, NvWireError> {
         if bytes.len() < 10 {
-            return Err(NveWireError::Truncated {
+            return Err(NvWireError::Truncated {
                 expected: 10,
                 actual: bytes.len(),
             });
@@ -136,16 +136,16 @@ impl NveWireHello {
         let token_len = usize::from(r.read_u16()?);
         let name_len = usize::from(r.read_u16()?);
         if token_len > MAX_TOKEN_BYTES || name_len > MAX_CLIENT_NAME_BYTES {
-            return Err(NveWireError::InvalidPayload("hello string exceeds limit"));
+            return Err(NvWireError::InvalidPayload("hello string exceeds limit"));
         }
         if r.remaining() != token_len + name_len {
-            return Err(NveWireError::InvalidPayload("hello payload length mismatch"));
+            return Err(NvWireError::InvalidPayload("hello payload length mismatch"));
         }
         let bearer_token = std::str::from_utf8(r.read_exact(token_len)?)
-            .map_err(|_| NveWireError::InvalidUtf8)?
+            .map_err(|_| NvWireError::InvalidUtf8)?
             .to_owned();
         let client_name = std::str::from_utf8(r.read_exact(name_len)?)
-            .map_err(|_| NveWireError::InvalidUtf8)?
+            .map_err(|_| NvWireError::InvalidUtf8)?
             .to_owned();
         Ok(Self {
             schema_version,
@@ -158,13 +158,13 @@ impl NveWireHello {
 
 /// Server `HelloAck` payload confirming session ID and negotiated capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NveWireHelloAck {
+pub struct NvWireHelloAck {
     pub session_id: u32,
     pub schema_version: u16,
     pub server_capabilities: u32,
 }
 
-impl NveWireHelloAck {
+impl NvWireHelloAck {
     pub const ENCODED_LEN: usize = 12;
 
     #[inline]
@@ -187,9 +187,9 @@ impl NveWireHelloAck {
         write_fixed::<{ Self::ENCODED_LEN }>(|w| self.write_to_sink(w))
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, NveWireError> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, NvWireError> {
         if bytes.len() != Self::ENCODED_LEN {
-            return Err(NveWireError::Truncated {
+            return Err(NvWireError::Truncated {
                 expected: Self::ENCODED_LEN,
                 actual: bytes.len(),
             });
@@ -216,9 +216,9 @@ mod tests {
     fn reject_detail_clips_on_utf8_char_boundary() {
         let detail = "€".repeat(100);
         assert_eq!(detail.len(), 300);
-        let bytes = NveWireRejectReason::Unauthorized.encode(&detail);
-        let (reason, decoded) = NveWireRejectReason::decode(&bytes).expect("must decode valid UTF-8");
-        assert_eq!(reason, NveWireRejectReason::Unauthorized);
+        let bytes = NvWireRejectReason::Unauthorized.encode(&detail);
+        let (reason, decoded) = NvWireRejectReason::decode(&bytes).expect("must decode valid UTF-8");
+        assert_eq!(reason, NvWireRejectReason::Unauthorized);
         assert_eq!(decoded.len(), 255);
         assert_eq!(decoded, "€".repeat(85));
     }

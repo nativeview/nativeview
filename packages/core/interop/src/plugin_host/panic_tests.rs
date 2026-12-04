@@ -1,12 +1,12 @@
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventBatchBuf, FrameId, InterfaceId, NveGestureDisposition, NveIntrinsicSize, NveMapEntry,
-    NveSizeConstraints, SurfaceId, TimestampUs, ValidatedEvents,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, InterfaceId, NvGestureDisposition, NvIntrinsicSize, NvMapEntry,
+    NvSizeConstraints, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_tables::tables::TextContent;
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::TextContent;
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::error::InteropError;
 
@@ -31,7 +31,7 @@ fn decode_first_text(bytes: &[u8]) -> String {
     let mut dec = WireDecoder::default();
     let mut changes = ChangeSet::default();
     let mut tx = replica.tx();
-    dec.apply(&mut tx, bytes).expect("decode nve2");
+    dec.apply(&mut tx, bytes).expect("decode nv02");
     tx.commit_into(&mut changes);
     let child = replica.children(NodeId::ROOT)[0];
     replica
@@ -41,7 +41,7 @@ fn decode_first_text(bytes: &[u8]) -> String {
         .to_owned()
 }
 
-// ---- End-to-end panicking `export_nve_app!` plugin survival verification ----
+// ---- End-to-end panicking `export_nv_app!` plugin survival verification ----
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HostPanicMode {
     Healthy,
@@ -87,7 +87,7 @@ impl Drop for ExportedFlakyPlugin {
     }
 }
 
-impl nve_engine::NveApp for ExportedFlakyPlugin {
+impl nativeview_engine::NvApp for ExportedFlakyPlugin {
     fn create(surface_id: SurfaceId) -> Self {
         if get_host_panic_mode() == HostPanicMode::PanicCreate {
             panic!("flaky plugin exploded in create");
@@ -119,24 +119,24 @@ impl nve_engine::NveApp for ExportedFlakyPlugin {
         true
     }
 
-    fn measure(&mut self, _constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(&mut self, _constraints: NvSizeConstraints) -> NvIntrinsicSize {
         if get_host_panic_mode() == HostPanicMode::PanicMeasure {
             panic!("flaky plugin exploded in measure");
         }
-        NveIntrinsicSize {
+        NvIntrinsicSize {
             width: 111.0,
             height: 22.0,
         }
     }
 
-    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NveGestureDisposition {
+    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
         if get_host_panic_mode() == HostPanicMode::PanicHitTest {
             panic!("flaky plugin exploded in hit_test");
         }
-        NveGestureDisposition::Claim
+        NvGestureDisposition::Claim
     }
 
-    fn set_props(&mut self, _props: nve_abi::NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, _props: nativeview_abi::NvPropsRef<'_>) -> bool {
         if get_host_panic_mode() == HostPanicMode::PanicSetProps {
             panic!("flaky plugin exploded in set_props");
         }
@@ -151,7 +151,7 @@ impl nve_engine::NveApp for ExportedFlakyPlugin {
         self.out_events.as_validated()
     }
 
-    fn apply_hot_patch(&mut self, _patch: &nve_engine::HotPatchMsg) -> bool {
+    fn apply_hot_patch(&mut self, _patch: &nativeview_engine::HotPatchMsg) -> bool {
         if get_host_panic_mode() == HostPanicMode::PanicHotPatch {
             panic!("flaky plugin exploded in apply_hot_patch");
         }
@@ -182,7 +182,7 @@ struct ExportedHealthyPlugin {
     frame_buf: Vec<u8>,
 }
 
-impl nve_engine::NveApp for ExportedHealthyPlugin {
+impl nativeview_engine::NvApp for ExportedHealthyPlugin {
     fn create(surface_id: SurfaceId) -> Self {
         Self {
             _surface_id: surface_id,
@@ -202,19 +202,19 @@ impl nve_engine::NveApp for ExportedHealthyPlugin {
     }
 }
 
-nve_engine::export_nve_app!(ExportedFlakyPlugin, symbol = nve_test_flaky_plugin_iface);
-nve_engine::export_nve_app!(
+nativeview_engine::export_nv_app!(ExportedFlakyPlugin, symbol = nv_test_flaky_plugin_iface);
+nativeview_engine::export_nv_app!(
     ExportedHealthyPlugin,
-    symbol = nve_test_healthy_plugin_iface
+    symbol = nv_test_healthy_plugin_iface
 );
 
 unsafe extern "C" {
-    fn nve_test_flaky_plugin_iface(interface_id: InterfaceId) -> *const c_void;
-    fn nve_test_healthy_plugin_iface(interface_id: InterfaceId) -> *const c_void;
+    fn nv_test_flaky_plugin_iface(interface_id: InterfaceId) -> *const c_void;
+    fn nv_test_healthy_plugin_iface(interface_id: InterfaceId) -> *const c_void;
 }
 
 #[test]
-fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_healthy() {
+fn export_nv_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_healthy() {
     set_host_panic_mode(HostPanicMode::Healthy);
     let mut runtime = crate::InteropRuntime::new();
 
@@ -222,7 +222,7 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
     let healthy_id = runtime
         .register_plugin_in_process(
             "healthy-sibling",
-            nve_test_healthy_plugin_iface,
+            nv_test_healthy_plugin_iface,
             PluginRequirement::SURFACE_ONLY,
         )
         .expect("mount healthy sibling");
@@ -233,14 +233,14 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
     let create_err: InteropError = runtime
         .register_plugin_in_process(
             "flaky",
-            nve_test_flaky_plugin_iface,
+            nv_test_flaky_plugin_iface,
             PluginRequirement::EMBEDDED_COMPONENT,
         )
         .unwrap_err()
         .into();
     match create_err {
         InteropError::Plugin(msg) => {
-            assert!(msg.contains("NveSurfaceApi::create"), "got: {msg}");
+            assert!(msg.contains("NvSurfaceApi::create"), "got: {msg}");
             assert!(msg.contains("flaky plugin exploded in create"), "got: {msg}");
         }
         other => panic!("expected InteropError::Plugin, got {other:?}"),
@@ -253,7 +253,7 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
     let flaky_id = runtime
         .register_plugin_in_process(
             "flaky",
-            nve_test_flaky_plugin_iface,
+            nv_test_flaky_plugin_iface,
             PluginRequirement::EMBEDDED_COMPONENT,
         )
         .expect("mount flaky plugin");
@@ -292,7 +292,7 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
 
     // 5. Panicking `set_props`.
     set_host_panic_mode(HostPanicMode::PanicSetProps);
-    let entries = [NveMapEntry::new("k", nve_abi::NveValue::i64(1))];
+    let entries = [NvMapEntry::new("k", nativeview_abi::NvValue::i64(1))];
     let props_err: InteropError = runtime
         .plugin_mut(flaky_id)
         .unwrap()
@@ -310,21 +310,21 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
         runtime
             .plugin_mut(flaky_id)
             .unwrap()
-            .measure(NveSizeConstraints::loose(200.0, 100.0)),
+            .measure(NvSizeConstraints::loose(200.0, 100.0)),
         None
     );
 
     set_host_panic_mode(HostPanicMode::PanicHitTest);
     assert_eq!(
         runtime.plugin_mut(flaky_id).unwrap().hit_test(1.0, 2.0, 0),
-        NveGestureDisposition::PassThrough
+        NvGestureDisposition::PassThrough
     );
 
     set_host_panic_mode(HostPanicMode::PanicDrainEvents);
     assert!(runtime.plugin_mut(flaky_id).unwrap().drain_emitted_events().is_empty());
 
     set_host_panic_mode(HostPanicMode::PanicHotPatch);
-    let patch = nve_engine::HotPatchMsg::DevStatus { message: "x".into(), latency_ms: 0 }
+    let patch = nativeview_engine::HotPatchMsg::DevStatus { message: "x".into(), latency_ms: 0 }
         .to_bytes()
         .unwrap();
     assert!(!runtime.plugin_mut(flaky_id).unwrap().apply_hot_patch(&patch));
@@ -343,7 +343,7 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
     let swap_err = runtime
         .hot_swap_plugin_in_process(
             flaky_id,
-            nve_test_flaky_plugin_iface,
+            nv_test_flaky_plugin_iface,
             PluginRequirement::EMBEDDED_COMPONENT,
         )
         .unwrap_err();

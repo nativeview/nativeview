@@ -1,6 +1,6 @@
-ios/nve-host/
+ios/nv-host/
 ios/*.xcframework/
-android/nve-host/
+android/nv-host/
 android/src/main/jniLibs/
 nitrogen/
 example/node_modules/

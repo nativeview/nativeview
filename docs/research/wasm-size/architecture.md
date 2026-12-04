@@ -1,6 +1,6 @@
 # WASM size research: architecture track
 
-How small can the NVE web bundle get, which architectural changes get it there, and is it worth leaving Rust? Every number below was measured on branch `t3/wasm-size-architecture`, starting from `4e046ca` (stable rustc 1.98.1, wasm-bindgen 0.2.130, binaryen 133), unless it is marked *est.* (estimate) or *cited*.
+How small can the NV web bundle get, which architectural changes get it there, and is it worth leaving Rust? Every number below was measured on branch `t3/wasm-size-architecture`, starting from `4e046ca` (stable rustc 1.98.1, wasm-bindgen 0.2.130, binaryen 133), unless it is marked *est.* (estimate) or *cited*.
 
 **Protocol.** I measure the shipped artifacts after `wasm-bindgen --target web`: the wasm as raw bytes, `gzip -9` and `brotli -q 11`, and the JS glue the same way. **total br** is wasm br plus JS br. The tooling is in [`architecture/`](architecture/):
 
@@ -17,9 +17,9 @@ How small can the NVE web bundle get, which architectural changes get it there, 
 | **no_std Rust counter**, raw imports, CommandBuffer passed to a JS interpreter | **629** | **1,025** |
 | Leptos 0.8 CSR counter (same UI, same profile) | 28,616 | 33,670 |
 | dioxus-web 0.7.10 counter (same UI, same profile) | 100,995 | 108,500 |
-| NVE today: minimal counter-only shell (`hosts/web-min`) | 122,829 | 127,207 |
-| NVE today: minimal studio-only shell | 201,609 | 205,975 |
-| NVE today: full `nve-web-shell` (both apps + dev/infra) | 251,485 | 260,115 |
+| NV today: minimal counter-only shell (`hosts/web-min`) | 122,829 | 127,207 |
+| NV today: minimal studio-only shell | 201,609 | 205,975 |
+| NV today: full `nativeview-web-shell` (both apps + dev/infra) | 251,485 | 260,115 |
 
 - **The gap is architecture, not language.** Rust reaches 1.6× of hand-written WAT, for the same design. The 120–200× gap to today's bundle comes from five things: the VDOM runtime (dioxus-core), Rust std's panic/fmt/backtrace machinery, decoding the CommandBuffer into the DOM inside wasm (web-sys plus closures), runtime parsing of style strings, and shipping dev features and both apps in one bundle.
 - **Do not leave Rust.** No other language delivers an engine like this one at a smaller size with the same shared native engine (details under "Change compiler/language?" below).
@@ -39,9 +39,9 @@ How small can the NVE web bundle get, which architectural changes get it there, 
 - **Result:** 935 B raw / 550 gz / **430 br**. The [loader](architecture/floor-wat/loader.js) is 342 B / **222 br**. **Total 652 B br.**
 - **Verified:** with Node (`verify.mjs`: 1, 2, 3, reset to 0, 1, and 1235 after 1,234 clicks) and in real headless Chrome (`browser-check.html` clicks the DOM buttons; the observed text sequence was `["1","2","3","0","1"]`).
 
-### 1.2 no_std Rust with raw imports and NVE's architecture (measured)
+### 1.2 no_std Rust with raw imports and NV's architecture (measured)
 
-[`architecture/floor-rs/src/lib.rs`](architecture/floor-rs/src/lib.rs) is a standalone crate (`#![no_std]`, no wasm-bindgen, no allocator) that mirrors NVE's design at its minimum:
+[`architecture/floor-rs/src/lib.rs`](architecture/floor-rs/src/lib.rs) is a standalone crate (`#![no_std]`, no wasm-bindgen, no allocator) that mirrors NV's design at its minimum:
 
 - **CommandBuffer:** one flat binary buffer per frame, handed to JS with a single import call (`f(ptr,len)`). It has three opcodes: `DefineTemplate`, `MountTemplate` and `SetText`.
 - **Templates:** the static UI is a compile-time HTML template, instantiated with `<template>` plus `cloneNode`, which is what Solid, Svelte and Leptos do.
@@ -64,10 +64,10 @@ Per-crate attribution (twiggy, symbol build, `crate-attrib.py`) of the **counter
 |---|---:|---:|---|---:|
 | State (signals) | dioxus_signals + generational_box + parking_lot ≈ 6 K | ≈ 3 K | One `Cell` per signal plus a subscriber list (fine-grained) | 0.3–2 K |
 | Reconcile/patch | dioxus_core 51.5 K, plus most of core 70 K / alloc 30 K / hashbrown 16 K | dioxus_core 47.2 K, core 38 K, alloc 21 K, hashbrown 11 K | No VDOM: static parts are templates; dynamic slots are effects that emit ops directly; only keyed lists need an LIS diff | 1–3 K |
-| CommandBuffer encoder | nve_dioxus 24.7 K (writer, typed-attr string parser, hot patch, test ids) | 21.4 K | Byte pushes from the compiled templates and slots; styles already typed at compile time | 0.3–1 K (floor-rs: ~200 B) |
-| Style parsing | nve_components 9.5 K + `f32::from_str` 3.8 K + flt2dec ~9 K | 4.2 K + … | None at runtime (compile-time `StyleProps`) | 0 |
-| Event decode | part of nve_dioxus/nve_abi | — | `(slot, kind, payload)` parameters or a fixed-layout ring | 0.1–0.5 K |
-| DOM apply | nve_backend_web 25.3 K + wasm_bindgen/web_sys 5 K + 80 imports 4.6 K, **plus 23.7 KB of JS glue** | moved to JS: 8.5 KB of glue left | JS interpreter of the CommandBuffer (like Dioxus's sledgehammer interpreter) | 2–4 K of JS (~1–1.5 KB br) |
+| CommandBuffer encoder | nativeview_dioxus 24.7 K (writer, typed-attr string parser, hot patch, test ids) | 21.4 K | Byte pushes from the compiled templates and slots; styles already typed at compile time | 0.3–1 K (floor-rs: ~200 B) |
+| Style parsing | nv_components 9.5 K + `f32::from_str` 3.8 K + flt2dec ~9 K | 4.2 K + … | None at runtime (compile-time `StyleProps`) | 0 |
+| Event decode | part of nativeview_dioxus/nativeview_abi | — | `(slot, kind, payload)` parameters or a fixed-layout ring | 0.1–0.5 K |
+| DOM apply | nativeview_backend_web 25.3 K + wasm_bindgen/web_sys 5 K + 80 imports 4.6 K, **plus 23.7 KB of JS glue** | moved to JS: 8.5 KB of glue left | JS interpreter of the CommandBuffer (like Dioxus's sledgehammer interpreter) | 2–4 K of JS (~1–1.5 KB br) |
 | Allocator | dlmalloc 7.1 K | 5.0 K | Bump/arena per frame plus a small free-list (runtime track) | 0.2–2 K |
 | Panics/fmt/backtrace | rustc_demangle 18.5 K, anyhow 7.2 K, std 7 K, panic strings and paths ~13.5 K of rodata | demangle **still 14.8 K**, anyhow 5.5 K | immediate-abort, no `fmt` in the hot path, no anyhow | ~0 |
 | App (CounterApp) | 1.9 K | 1.6 K | template data plus 2 handlers | ~0.3 K |
@@ -90,7 +90,7 @@ Per-crate attribution (twiggy, symbol build, `crate-attrib.py`) of the **counter
 
 The studio sources contain 71 handlers, 80 `for` loops, about 225 `if` blocks and **244 interpolated `style:` strings against 76 static ones (76% dynamic)**. Even `{TEXT_PRIMARY}`, a `const`, turns a whole style attribute dynamic. That means a `format!` String allocation at render, a runtime `;`/`:` split plus `f32::from_str` in `apply_typed_attr_with_ext`, and string-diffing. Dioxus already compiles the static structure to `Template` data, so **the code is the dynamic slots and the control flow**, not the static markup.
 
-**Upper-bound experiment.** I rewrote all 244 interpolated style literals to static ones (throwaway, reverted). Studio-only went from 201,609 to **193,560 B br (−8.0 KB, −4%)**. This also drops the value computations, so the realistic saving from compile-time styles is about 4–8 KB br. Removing the runtime parser saves a few KB more (`nve_components` typed-attr parsing, `f32::from_str`, and flt2dec once CSS writing also leaves wasm).
+**Upper-bound experiment.** I rewrote all 244 interpolated style literals to static ones (throwaway, reverted). Studio-only went from 201,609 to **193,560 B br (−8.0 KB, −4%)**. This also drops the value computations, so the realistic saving from compile-time styles is about 4–8 KB br. Removing the runtime parser saves a few KB more (`nv_components` typed-attr parsing, `f32::from_str`, and flt2dec once CSS writing also leaves wasm).
 
 **Studio `.rodata` (115 KB).**
 
@@ -119,13 +119,13 @@ In the counter-only build the rodata is 47.8 KB, of which 25 KB is strings and o
 
 What these show:
 
-- **Dev and infra features cost 51.6 KB br (20%).** Hot reload (serde_json `HotPatchMsg`, 11 K raw for the deserializer alone), pairing, multi-window and popup, nve-interop, the scene table and the preinit cache all ship to production. They belong behind cargo features (`dev`, `pair`, `multiwindow`): a production build has no hot-reload socket at all. Lazy-loading them is the wrong tool.
+- **Dev and infra features cost 51.6 KB br (20%).** Hot reload (serde_json `HotPatchMsg`, 11 K raw for the deserializer alone), pairing, multi-window and popup, nativeview-interop, the scene table and the preinit cache all ship to production. They belong behind cargo features (`dev`, `pair`, `multiwindow`): a production build has no hot-reload socket at all. Lazy-loading them is the wrong tool.
 - **Linking the counter next to studio costs only 2.5 KB br,** because the runtime is shared. Splitting one app per bundle matters for the counter (127 vs 208 KB) and hardly for studio.
 - **The paired thin client needs no app code at all.** It only renders remote CommandBuffers. It should be its own bundle, about 30–50 KB br *est.*: backend, socket and std, without Dioxus.
 - **Studio-specific code is 78.8 KB br.** Applying the construct cost model per file (`ui_*.rs`), the switchable panels (docs, studio, workbench, palette, board, metrics, islands, channels, stream) are about **54%** of the studio UI code. The CRDT sync and codec modules are about 13% more and are only needed when syncing. Splitting by panel with `#[wasm_split]` would defer roughly **30–40 KB br** of the initial studio download *(est.)*.
   - Caveats, all cited: the Dioxus 0.7 wasm-split is experimental and tied to `dx` and the router; fat LTO + `codegen-units=1` crashes `wasm-split-cli` (open PR [#5795](https://github.com/DioxusLabs/dioxus/pull/5795)); split routes render twice under SSR hydration ([discussion #5287](https://github.com/DioxusLabs/dioxus/discussions/5287)).
   - The shared runtime (dioxus-core, std) always stays in the main module, so splitting helps big apps and never the counter.
-- **SSR and islands:** studio is interactive almost everywhere, so islands help little there. For `examples/nve-docs-site` they are the main lever. Cited: Leptos's islands demo drops from 274 KB to 24 KB uncompressed ([book.leptos.dev/islands.html](https://book.leptos.dev/islands.html)). For NVE: `WebBackend::render_html` already produces frame-0 HTML; add `data-nve-id` hydration that adopts the existing nodes instead of creating them.
+- **SSR and islands:** studio is interactive almost everywhere, so islands help little there. For `examples/nativeview-docs-site` they are the main lever. Cited: Leptos's islands demo drops from 274 KB to 24 KB uncompressed ([book.leptos.dev/islands.html](https://book.leptos.dev/islands.html)). For NV: `WebBackend::render_html` already produces frame-0 HTML; add `data-nv-id` hydration that adopts the existing nodes instead of creating them.
 
 ## 4. Wizer (measured)
 
@@ -148,7 +148,7 @@ Wizer 10.0.0 was installed into a private root, so `build.sh` was unaffected.
 |---|---|---|
 | Hand-written WAT | DOM counter **652 B br total** (measured); hello WASI 143 B | this repo; [RIoT Secure](https://riotsecure.se/blog/wasm_binary_size_in_high_Level_languages) |
 | Rust no_std, raw imports | DOM counter **1,025 B br total** (measured) | this repo |
-| Rust plus a framework | Leptos 0.8 counter 33.7 KB br; dioxus-web 0.7 108.5 KB br; NVE today 127 KB br (measured) | this repo |
+| Rust plus a framework | Leptos 0.8 counter 33.7 KB br; dioxus-web 0.7 108.5 KB br; NV today 127 KB br (measured) | this repo |
 | C (Emscripten standalone / WASI SDK) | fib 577 B / 269 B; hello 10.6 KB / 14 KB (libc printf) | [RIoT Secure](https://riotsecure.se/blog/wasm_binary_size_in_high_Level_languages) |
 | Zig (freestanding, ReleaseSmall) | 432 B cart; the default panic handler pulls in std.fmt (4.3 → 14.5 KB); zigdom DOM demo ~24 KB | [wasmcart-zig](https://github.com/wasmcart/wasmcart-zig), [zigdom](https://github.com/ewaldhorn/zigdom) |
 | AssemblyScript | `stub` runtime = bump allocator; `incremental` = TLSF + GC (no byte figure in the docs) | [AS runtime](https://www.assemblyscript.org/runtime.html) |
@@ -159,7 +159,7 @@ Wizer 10.0.0 was installed into a private root, so `build.sh` was unaffected.
 | C# Blazor WASM (.NET 10) | ~2.1–2.25 MB br first load | [csharp-coder](https://www.csharp-coder.com/2026/08/blazor-webassembly-tutorial-2026-build.html) |
 | Grain | no reliable published DOM-app numbers found | — |
 
-**The WasmGC angle.** WasmGC removes the linear-memory allocator and refcounting for GC languages: Kotlin, Dart and MoonBit get a small hello world partly because of it. For NVE it does not fit:
+**The WasmGC angle.** WasmGC removes the linear-memory allocator and refcounting for GC languages: Kotlin, Dart and MoonBit get a small hello world partly because of it. For NV it does not fit:
 
 1. rustc has no WasmGC codegen and none on the 2026 roadmap ([Rust project goals 2026](https://goals.rust-lang.org/2026/wasm-components.html)).
 2. The `CommandBuffer` is a byte buffer in linear memory by design (zero-copy for every host). GC structs would need copying at the boundary.
@@ -168,7 +168,7 @@ Wizer 10.0.0 was installed into a private root, so `build.sh` was unaffected.
 **Verdict: stay with Rust.**
 
 - The measured language overhead is ~400 B br over hand-written WAT.
-- The NVE engine, ABI and codec are shared with the iOS, macOS, Android, Skia and Fabric hosts. A second language would duplicate the encoder and decoder and break the "single binary IR" invariant.
+- The NV engine, ABI and codec are shared with the iOS, macOS, Android, Skia and Fabric hosts. A second language would duplicate the encoder and decoder and break the "single binary IR" invariant.
 - Every size win available elsewhere (no GC runtime, no fmt, templates, fine-grained reactivity) is reachable in Rust with no_std/`build-std`, immediate-abort panics, raw `#[link(wasm_import_module)]` imports and a compiled view macro.
 - C and Zig would give the same floor with less safety. MoonBit and AssemblyScript would give a similar floor and lose the shared engine. Kotlin, Dart, C# and Go are strictly larger.
 
@@ -181,12 +181,12 @@ Savings are total br (wasm + JS) from the stage before. Measured with `hosts/web
 | 1 | One app per bundle; hot reload, pairing, multi-window, popup, interop, scene table and preinit/Wizer behind cargo features (prod has none) | **−132.9 KB** (260.1 → 127.2) | **−54.1 KB** (→ 206.0) | S–M | low | The `?app=` switch becomes separate bundles; dev features need a `--dev` build; the paired thin client becomes its own bundle |
 | 2 | Remove Wizer and the preinit cache, use SSR frame-0 HTML | avoids +61.7 KB if Wizer is ever made to work; included in #1 | same | S | low | `is_preinitialized`/`take_preinit_*` API |
 | 3 | `build-std` + `-Cpanic=immediate-abort` (toolchain track) | **−17.7 KB** (→ 109.5) | **−21.0 KB** (→ 184.9) | S | medium (nightly) | panic messages in the console |
-| 4 | JS-side CommandBuffer interpreter: one import per frame; events come back as one encoded batch; nve-backend-web/web-sys out of wasm | **−20.4 KB** (→ 89.1), +~1.5–3 KB interpreter *(est.)* | **−20.0 KB** (→ 164.9), same + | M | medium | in-wasm `WebBackend` (keep it as the native test mirror); the canvas and IntersectionObserver paths move to JS |
+| 4 | JS-side CommandBuffer interpreter: one import per frame; events come back as one encoded batch; nativeview-backend-web/web-sys out of wasm | **−20.4 KB** (→ 89.1), +~1.5–3 KB interpreter *(est.)* | **−20.0 KB** (→ 164.9), same + | M | medium | in-wasm `WebBackend` (keep it as the native test mirror); the canvas and IntersectionObserver paths move to JS |
 | 5 | Drop anyhow/`std::backtrace` from dioxus-core (patch or fork), which kills rustc_demangle (14.8 K raw, survives immediate-abort through a vtable in the table) | ~−6–8 KB *(est.)* | same | S–M | low | Dioxus error-boundary formatting |
 | 6 | Compile-time styles (typed `StyleProps`/`LayoutProps` from rsx, `const` folding, no runtime CSS parser, no flt2dec when JS writes CSS) | ~−3–5 KB *(est.)* | −4 to −8 KB (upper bound −8.0 measured) | M–L | low | string `style:` syntax becomes a typed macro (all examples) |
-| 7 | Pre-encoded templates: CommandBuffer fragment / `<template>` + `cloneNode`; SSR hydration by `data-nve-id` | ~−2 KB *(est.)* | ~−3–6 KB *(est.)*; much faster frame 0 | M | medium | the writer's template walk; hot-patch of static attrs |
+| 7 | Pre-encoded templates: CommandBuffer fragment / `<template>` + `cloneNode`; SSR hydration by `data-nv-id` | ~−2 KB *(est.)* | ~−3–6 KB *(est.)*; much faster frame 0 | M | medium | the writer's template walk; hot-patch of static attrs |
 | 8 | Per-panel `#[wasm_split]` / own split tool for studio panels and CRDT sync | 0 | **−30–40 KB initial** *(est.)* | L | high (upstream bugs above) | needs wasm-split integration in `build.sh`; async panel load |
-| 9 | Replace the Dioxus VDOM with a compiled fine-grained renderer (`nve-view!`: static parts are templates, slots are signal effects emitting CommandBuffer ops) | 89 → ~10–15 KB *(est.; Leptos-class 33.7 KB with std, measured)* | ~165 → ~70–90 KB *(est.)* | XL | high | the whole Dioxus API (rsx/hooks), subsecond/RSX hot reload, every example; native hosts gain the same win |
+| 9 | Replace the Dioxus VDOM with a compiled fine-grained renderer (`nv-view!`: static parts are templates, slots are signal effects emitting CommandBuffer ops) | 89 → ~10–15 KB *(est.; Leptos-class 33.7 KB with std, measured)* | ~165 → ~70–90 KB *(est.)* | XL | high | the whole Dioxus API (rsx/hooks), subsecond/RSX hot reload, every example; native hosts gain the same win |
 | 10 | no_std app/runtime layer with raw imports (no wasm-bindgen), frame-arena allocator, no `core::fmt` | ~−5–10 KB *(est.)*; floor 1.0 KB measured | ~−10–20 KB *(est.)* | XL | high | std collections and formatting in app code; wasm-bindgen ergonomics |
 
 ## 7. Staged roadmap
@@ -206,7 +206,7 @@ Savings are total br (wasm + JS) from the stage before. Measured with `hosts/web
 
 - **Stages 1–3 are cheap and measured:** −171 KB br for the counter (−66%) and −95 KB for studio (−37%). They need no engine redesign.
 - **Stages 4–5 are incremental.**
-- **Stage 6 is the real architectural decision.** The VDOM plus its monomorphisations (dioxus_core 47 K + most of core 38 K / alloc 21 K / hashbrown 11 K) is about 60% of what remains after stage 3. The comparison with Leptos (fine-grained, 28.6 KB br wasm) versus dioxus-web (VDOM, 101 KB) at identical UI and profile confirms it. NVE's binary CommandBuffer already *is* the retained-mode op stream a fine-grained renderer emits, so dropping the VDOM fits the architecture and benefits the native hosts too.
+- **Stage 6 is the real architectural decision.** The VDOM plus its monomorphisations (dioxus_core 47 K + most of core 38 K / alloc 21 K / hashbrown 11 K) is about 60% of what remains after stage 3. The comparison with Leptos (fine-grained, 28.6 KB br wasm) versus dioxus-web (VDOM, 101 KB) at identical UI and profile confirms it. NV's binary CommandBuffer already *is* the retained-mode op stream a fine-grained renderer emits, so dropping the VDOM fits the architecture and benefits the native hosts too.
 - **The hand-written-WAT size is reachable only for trivial apps.** For studio, the floor is set by the app's own logic: workspace state, CRDT codec, virtual list, palette search.
 
 ## Upstream bugs and quirks found
@@ -227,17 +227,17 @@ All are also recorded in `docs/UPSTREAM.md`.
 
 - **toolchain:** build-std + immediate-abort measured −17.7 KB (counter) / −21.0 KB (studio) on the minimal shell. rustc_demangle survives it (see above). `wasm-opt -Oz` makes gzip *worse* on the full shell (310,944 → 315,548), but brotli only slightly so.
 - **boundary:** a JS CommandBuffer interpreter (stage 3) measured −20 KB br. It replaces 80 web-sys imports and the per-listener closures with one import per frame and one export per event batch. The JS glue drops from 23.7 KB to 8.5 KB raw, most of it wasm-bindgen's own boilerplate, which raw imports would remove.
-- **runtime:** dlmalloc (5–7 K) could become a frame arena. The CommandBuffer could live in a static scratch area (floor-rs needs no allocator at all). `hashbrown` (11–20 K) comes from dioxus-core and NVE node maps; dense `Vec` slabs keyed by `NodeId` would remove it.
+- **runtime:** dlmalloc (5–7 K) could become a frame arena. The CommandBuffer could live in a static scratch area (floor-rs needs no allocator at all). `hashbrown` (11–20 K) comes from dioxus-core and NV node maps; dense `Vec` slabs keyed by `NodeId` would remove it.
 
 ## Prototypes in this branch
 
 - `hosts/web-min/`: the minimal shell. Features:
   - `counter` / `studio`: one app per bundle;
   - `js-apply`: no wasm DOM backend; size probe only, the JS interpreter is not written;
-  - `probe`: cost model; mounts the component file named by env `NVE_PROBE`.
+  - `probe`: cost model; mounts the component file named by env `NV_PROBE`.
 - Tests: `tests/frame0_dump.rs` writes the frame-0 SSR HTML and CommandBuffer; `tests/frame0_heap.rs` measures the live heap after frame 0 (what Wizer would snapshot).
-  - Run them with `cargo test -p nve-web-min --features counter,studio`.
-  - Build with `docs/research/wasm-size/architecture/build-crate.sh nve-web-min nve_web_min <label> --features counter`.
+  - Run them with `cargo test -p nv-web-min --features counter,studio`.
+  - Build with `docs/research/wasm-size/architecture/build-crate.sh nv-web-min nv_web_min <label> --features counter`.
 - `docs/research/wasm-size/architecture/floor-wat/`: hand-written WAT counter, loader and a Node check.
   - Build: `wat2wasm counter.wat -o counter.wasm && wasm-opt -Oz counter.wasm -o counter.opt.wasm && node verify.mjs`.
 - `docs/research/wasm-size/architecture/floor-rs/`: no_std Rust counter (standalone crate) and its opcode-interpreting loader.

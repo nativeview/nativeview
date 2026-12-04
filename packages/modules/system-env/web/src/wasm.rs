@@ -1,11 +1,11 @@
 //! Browser `wasm32` `wasm-bindgen` bindings & re-entrant-safe [`ReentrantSlotSlab`] for
-//! `nve-system-env-web` (`matchMedia`, re-arming DPR queries, and `languagechange` listeners).
+//! `nativeview-system-env-web` (`matchMedia`, re-arming DPR queries, and `languagechange` listeners).
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use nve_host_services::ReentrantSlotSlab;
-use nve_system_env::SystemEnvEvent;
+use nativeview_host_services::ReentrantSlotSlab;
+use nativeview_system_env::SystemEnvEvent;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
@@ -24,7 +24,7 @@ const QUERIES = [
 const watchers = new Map();
 let dprMqlFires = 0;
 
-export function nve_web_sysenv_media_flags() {
+export function nv_web_sysenv_media_flags() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 0;
   let bits = 0;
   for (let i = 0; i < QUERIES.length; i++) {
@@ -33,7 +33,7 @@ export function nve_web_sysenv_media_flags() {
   return bits;
 }
 
-export function nve_web_sysenv_dpr() {
+export function nv_web_sysenv_dpr() {
   if (typeof window === 'undefined') return 1.0;
   const d = Number(window.devicePixelRatio);
   return Number.isFinite(d) && d > 0 ? d : 1.0;
@@ -106,7 +106,7 @@ function clampFontScaleX1000(scale) {
   return Math.round(Math.min(3.5, Math.max(0.5, scale)) * 1000);
 }
 
-export function nve_web_sysenv_font_scale() {
+export function nv_web_sysenv_font_scale() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return 1.0;
   let medProbe = null;
   let appleProbe = null;
@@ -132,7 +132,7 @@ export function nve_web_sysenv_font_scale() {
   }
 }
 
-export function nve_web_sysenv_lang() {
+export function nv_web_sysenv_lang() {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language) {
       return navigator.language;
@@ -141,7 +141,7 @@ export function nve_web_sysenv_lang() {
   return 'en-US';
 }
 
-export function nve_web_sysenv_tz() {
+export function nv_web_sysenv_tz() {
   try {
     if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -151,7 +151,7 @@ export function nve_web_sysenv_tz() {
   return 'UTC';
 }
 
-export function nve_web_sysenv_hour24() {
+export function nv_web_sysenv_hour24() {
   try {
     if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
       const opts = Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions();
@@ -161,14 +161,14 @@ export function nve_web_sysenv_hour24() {
   return false;
 }
 
-export function nve_web_sysenv_watch(id, onTheme, onLocale) {
+export function nv_web_sysenv_watch(id, onTheme, onLocale) {
   if (typeof window === 'undefined') return;
-  nve_web_sysenv_unwatch(id);
+  nv_web_sysenv_unwatch(id);
   const entry = {
     disposed: false,
     mqls: [],
     dprMql: null,
-    lastDpr: nve_web_sysenv_dpr(),
+    lastDpr: nv_web_sysenv_dpr(),
     fontProbe: null,
     appleFontProbe: null,
     fontRo: null,
@@ -189,7 +189,7 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
       entry.dprMql = null;
     }
     if (entry.disposed || typeof window.matchMedia !== 'function') return;
-    const dpr = nve_web_sysenv_dpr();
+    const dpr = nv_web_sysenv_dpr();
     entry.lastDpr = dpr;
     try {
       const mql = window.matchMedia(`(resolution: ${dpr}dppx)`);
@@ -232,7 +232,7 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
   };
   const onResize = () => {
     if (entry.disposed) return;
-    const dpr = nve_web_sysenv_dpr();
+    const dpr = nv_web_sysenv_dpr();
     if (dpr !== entry.lastDpr) {
       if (entry.fontProbe) {
         entry.lastFontScaleX1000 = clampFontScaleX1000(computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe));
@@ -290,7 +290,7 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
   watchers.set(id, entry);
 }
 
-export function nve_web_sysenv_unwatch(id) {
+export function nv_web_sysenv_unwatch(id) {
   const entry = watchers.get(id);
   if (!entry) return;
   entry.disposed = true;
@@ -324,15 +324,15 @@ export function nve_web_sysenv_unwatch(id) {
   }
 }
 
-export function nve_web_sysenv_watcher_count() {
+export function nv_web_sysenv_watcher_count() {
   return watchers.size;
 }
 
-export function nve_web_sysenv_dpr_mql_fires() {
+export function nv_web_sysenv_dpr_mql_fires() {
   return dprMqlFires;
 }
 
-export function nve_web_sysenv_schedule_reap(cb) {
+export function nv_web_sysenv_schedule_reap(cb) {
   const run = () => { try { cb(); } catch (_) {} };
   if (typeof queueMicrotask === 'function') {
     queueMicrotask(run);
@@ -342,17 +342,17 @@ export function nve_web_sysenv_schedule_reap(cb) {
 }
 ")]
 extern "C" {
-    fn nve_web_sysenv_media_flags() -> u32;
-    fn nve_web_sysenv_dpr() -> f32;
-    fn nve_web_sysenv_font_scale() -> f32;
-    fn nve_web_sysenv_lang() -> String;
-    fn nve_web_sysenv_tz() -> String;
-    fn nve_web_sysenv_hour24() -> bool;
-    fn nve_web_sysenv_watch(id: f64, on_theme: &JsValue, on_locale: &JsValue);
-    fn nve_web_sysenv_unwatch(id: f64);
-    fn nve_web_sysenv_watcher_count() -> u32;
-    fn nve_web_sysenv_dpr_mql_fires() -> u32;
-    fn nve_web_sysenv_schedule_reap(cb: &JsValue);
+    fn nv_web_sysenv_media_flags() -> u32;
+    fn nv_web_sysenv_dpr() -> f32;
+    fn nv_web_sysenv_font_scale() -> f32;
+    fn nv_web_sysenv_lang() -> String;
+    fn nv_web_sysenv_tz() -> String;
+    fn nv_web_sysenv_hour24() -> bool;
+    fn nv_web_sysenv_watch(id: f64, on_theme: &JsValue, on_locale: &JsValue);
+    fn nv_web_sysenv_unwatch(id: f64);
+    fn nv_web_sysenv_watcher_count() -> u32;
+    fn nv_web_sysenv_dpr_mql_fires() -> u32;
+    fn nv_web_sysenv_schedule_reap(cb: &JsValue);
 }
 
 type WatchClosure = Closure<dyn FnMut()>;
@@ -376,7 +376,7 @@ fn schedule_deferred_reap() {
     if REAP_SCHEDULED.with(|f| f.replace(true)) {
         return;
     }
-    REAP_CLOSURE.with(|cb| nve_web_sysenv_schedule_reap(cb.as_ref()));
+    REAP_CLOSURE.with(|cb| nv_web_sysenv_schedule_reap(cb.as_ref()));
 }
 
 struct ActiveWatcherGuard(u64);
@@ -391,31 +391,31 @@ impl Drop for ActiveWatcherGuard {
 }
 
 pub(crate) fn query_media_flags() -> u32 {
-    nve_web_sysenv_media_flags()
+    nv_web_sysenv_media_flags()
 }
 
 pub(crate) fn query_dpr() -> f32 {
-    nve_web_sysenv_dpr()
+    nv_web_sysenv_dpr()
 }
 
 pub(crate) fn query_font_scale() -> f32 {
-    nve_web_sysenv_font_scale()
+    nv_web_sysenv_font_scale()
 }
 
 pub(crate) fn query_language() -> String {
-    nve_web_sysenv_lang()
+    nv_web_sysenv_lang()
 }
 
 pub(crate) fn query_timezone() -> String {
-    nve_web_sysenv_tz()
+    nv_web_sysenv_tz()
 }
 
 pub(crate) fn query_uses_24h() -> bool {
-    nve_web_sysenv_hour24()
+    nv_web_sysenv_hour24()
 }
 
 pub(crate) fn debug_dpr_mql_fire_count() -> u32 {
-    nve_web_sysenv_dpr_mql_fires()
+    nv_web_sysenv_dpr_mql_fires()
 }
 
 pub(crate) fn reap_deferred() {
@@ -441,7 +441,7 @@ pub(crate) fn install_watcher(id: u64, env: Arc<WebSystemEnv>, on_event: SystemE
         env.set_locale(next.clone());
         on_event(SystemEnvEvent::LocaleChanged(next));
     });
-    nve_web_sysenv_watch(id as f64, on_theme.as_ref(), on_locale.as_ref());
+    nv_web_sysenv_watch(id as f64, on_theme.as_ref(), on_locale.as_ref());
     let evicted = WATCHER_SLAB.with(|slab| {
         slab.borrow_mut().insert(
             id,
@@ -455,7 +455,7 @@ pub(crate) fn install_watcher(id: u64, env: Arc<WebSystemEnv>, on_event: SystemE
 }
 
 pub(crate) fn uninstall_watcher(id: u64) {
-    nve_web_sysenv_unwatch(id as f64);
+    nv_web_sysenv_unwatch(id as f64);
     let evicted = WATCHER_SLAB.with(|slab| slab.borrow_mut().remove_or_defer(id));
     drop(evicted);
 }
@@ -463,6 +463,6 @@ pub(crate) fn uninstall_watcher(id: u64) {
 pub(crate) fn debug_slab_counts() -> SystemEnvSlabCounts {
     SystemEnvSlabCounts {
         rust_watchers: WATCHER_SLAB.with(|slab| slab.borrow().len()),
-        js_watchers: nve_web_sysenv_watcher_count() as usize,
+        js_watchers: nv_web_sysenv_watcher_count() as usize,
     }
 }

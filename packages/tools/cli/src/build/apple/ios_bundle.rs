@@ -2,8 +2,8 @@
 //!
 //! Layout emitted under `<out_dir>/<Executable>.app`:
 //! - `<Executable>`      (real arm64 iOS Simulator Mach-O shell binary, chmod 0755)
-//! - `libnve_app.dylib`  (app cdylib with `@executable_path/libnve_app.dylib`, omitted for `--pair-only`)
-//! - `Info.plist`        (generated from `nve.toml`, linted via `plutil -lint`)
+//! - `libnv_app.dylib`  (app cdylib with `@executable_path/libnv_app.dylib`, omitted for `--pair-only`)
+//! - `Info.plist`        (generated from `nativeview.toml`, linted via `plutil -lint`)
 //!
 //! Signed bottom-up with ad-hoc `codesign` via [`super::macos_bundle::sign_apple_bundle`].
 
@@ -12,17 +12,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{ManifestAppInfo, NveManifest};
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
 use super::macos_bundle::{run_checked, set_mode, sign_apple_bundle};
 use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
     locate_cmake_shell_binary, modules_cache_key, push_apple_clang_pins, reset_stale_cmake_cache,
 };
-use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NveSdkRoot};
+use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NvSdkRoot};
 
 pub(crate) const IOS_SIM_RUST_TARGET: &str = "aarch64-apple-ios-sim";
-pub(crate) const IOS_SIM_CMAKE_TARGET: &str = "nve_ios_shell";
+pub(crate) const IOS_SIM_CMAKE_TARGET: &str = "nv_ios_shell";
 
 /// Resolved paths inside a packaged iOS Simulator `.app` bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub(crate) enum SimulatorGuiApp {
 }
 
 /// Shared iOS Simulator host CMake build directory:
-/// `<target_dir>/nve-hosts/ios-sim-shell-<profile>-ios<min_ios>-<modules_key>/`.
+/// `<target_dir>/nv-hosts/ios-sim-shell-<profile>-ios<min_ios>-<modules_key>/`.
 pub(crate) fn ios_sim_host_cache_dir(
     target_dir: &Path,
     release: bool,
@@ -61,7 +61,7 @@ pub(crate) fn ios_sim_host_cache_dir(
 ) -> PathBuf {
     let profile = if release { "release" } else { "debug" };
     let key = modules_cache_key(modules);
-    target_dir.join("nve-hosts").join(format!("ios-sim-shell-{profile}-ios{min_ios}-{key}"))
+    target_dir.join("nv-hosts").join(format!("ios-sim-shell-{profile}-ios{min_ios}-{key}"))
 }
 
 pub(crate) fn ios_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, String> {
@@ -75,7 +75,7 @@ pub(crate) fn ios_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<St
     env
 }
 
-/// Cargo spec to prebuild `libnve_runtime.a` for an iOS Rust target triple.
+/// Cargo spec to prebuild `libnv_runtime.a` for an iOS Rust target triple.
 pub(crate) fn ios_runtime_staticlib_spec(
     sdk_root: &Path,
     target_dir: &Path,
@@ -87,9 +87,9 @@ pub(crate) fn ios_runtime_staticlib_spec(
     BuildArtifactSpec {
         manifest_path: Some(sdk_root.join("Cargo.toml")),
         working_dir: sdk_root.to_path_buf(),
-        package: "nve-runtime".to_owned(),
+        package: "nativeview-runtime".to_owned(),
         package_id: String::new(),
-        artifact_name: "nve_runtime".to_owned(),
+        artifact_name: "nv_runtime".to_owned(),
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: Some(rust_triple.to_owned()),
@@ -103,7 +103,7 @@ pub(crate) fn ios_runtime_staticlib_spec(
     }
 }
 
-/// Cargo spec to prebuild `libnve_runtime.a` for `aarch64-apple-ios-sim`.
+/// Cargo spec to prebuild `libnv_runtime.a` for `aarch64-apple-ios-sim`.
 pub(crate) fn ios_sim_runtime_spec(
     sdk_root: &Path,
     target_dir: &Path,
@@ -165,10 +165,10 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args.push("-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned());
     args.push(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={min_ios}"));
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
-    args.push("-DNVE_SKIP_CODEGEN=ON".to_owned());
-    args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
-    args.push("-DNVE_HOST_SANITIZE=OFF".to_owned());
-    args.push(format!("-DNVE_MODULES={}", modules.join(";")));
+    args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
+    args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
+    args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
     args
 }
@@ -345,7 +345,7 @@ fn resolve_iphonesimulator_sdkroot() -> Result<String, String> {
 }
 
 fn ensure_ios_sim_host_shell(
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     release: bool,
     modules: &[String],
@@ -360,7 +360,7 @@ fn ensure_ios_sim_host_shell(
     println!("==> Ensuring generated ABI headers...");
     crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
 
-    println!("==> Prebuilding nve-runtime staticlib ({IOS_SIM_RUST_TARGET})...");
+    println!("==> Prebuilding nativeview-runtime staticlib ({IOS_SIM_RUST_TARGET})...");
     let rt_spec = ios_sim_runtime_spec(sdk_root.path(), target_dir, release, Some(sdkroot), min_ios);
     let runtime_lib = build_artifact(&rt_spec)?;
 
@@ -414,7 +414,7 @@ fn ensure_ios_sim_host_shell(
 /// Packages `shell_binary` and optional `app_dylib` into a signed iOS Simulator `<Executable>.app`.
 pub(crate) fn package_ios_sim_app_bundle(
     out_dir: &Path,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell_binary: &Path,
     app_dylib: Option<&Path>,
@@ -443,7 +443,7 @@ pub(crate) fn package_ios_sim_app_bundle(
 
     let dylib_path = match app_dylib {
         Some(src) => {
-            let dest = app_bundle.join("libnve_app.dylib");
+            let dest = app_bundle.join("libnv_app.dylib");
             fs::copy(src, &dest).map_err(|e| {
                 format!("failed to copy app dylib '{}' -> '{}': {e}", src.display(), dest.display())
             })?;
@@ -452,7 +452,7 @@ pub(crate) fn package_ios_sim_app_bundle(
                 "install_name_tool",
                 &[
                     "-id".to_owned(),
-                    "@executable_path/libnve_app.dylib".to_owned(),
+                    "@executable_path/libnv_app.dylib".to_owned(),
                     dest.display().to_string(),
                 ],
             )?;
@@ -484,8 +484,8 @@ pub(crate) fn package_ios_sim_app_bundle(
 /// builds cached `hosts/ios-shell`, and packages + signs `<Executable>.app`.
 pub(crate) fn build_ios_sim_app(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
     pair_only: bool,
@@ -597,7 +597,7 @@ pub(crate) fn launch_ios_sim_app(
     let mut launch = Command::new("xcrun");
     launch.args(["simctl", "launch", &device.udid, bundle_id]).args(shell_args);
     if let Some(uri) = pair_uri {
-        launch.env("SIMCTL_CHILD_NVE_PAIR_CONNECT", uri);
+        launch.env("SIMCTL_CHILD_NV_PAIR_CONNECT", uri);
     }
     let status = launch
         .status()

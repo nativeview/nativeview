@@ -1,11 +1,11 @@
 // Flutter SDK adapter integration tests: real `SystemChannels.platform` (`Clipboard.getData`/
-// `setData`, `HapticFeedback.vibrate`) and `MethodChannel('dev.nve.filesystem')` under
+// `setData`, `HapticFeedback.vibrate`) and `MethodChannel('io.github.nativeview.filesystem')` under
 // `TestWidgetsFlutterBinding`.
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_standard_flutter/nve_standard_flutter.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
 void main() {
   testWidgets('FlutterClipboardAdapter & FlutterHapticsAdapter drive SystemChannels.platform', (tester) async {
@@ -145,7 +145,7 @@ void main() {
   });
 
   testWidgets('MethodChannelFilePickerDelegate handles Unsupported, Cancelled, Success, and Cancel', (tester) async {
-    const channel = MethodChannel('dev.nve.filesystem');
+    const channel = MethodChannel('io.github.nativeview.filesystem');
     final delegate = MethodChannelFilePickerDelegate(channel: channel);
     final host = DartFilesystemHost(pickerDelegate: delegate);
     const pickOpts = FilePickerOptions(
@@ -165,11 +165,11 @@ void main() {
     // 1. Unbound native MethodChannel -> MissingPluginException -> ModStatus.unsupported.
     await tester.runAsync(() async {
       await expectLater(
-        host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 1),
+        host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 1),
         throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
       );
       await expectLater(
-        host.saveFile(nveSurfaceToken(), saveOpts, requestId: 2),
+        host.saveFile(nvSurfaceToken(), saveOpts, requestId: 2),
         throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
       );
     });
@@ -202,23 +202,23 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     });
 
-    // User dismissal (null or PlatformException('CANCELLED')) -> Ok(vec![]) / Ok(None) per filesystem.nve.rs.
-    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 3), isEmpty);
-    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 30), isNull);
+    // User dismissal (null or PlatformException('CANCELLED')) -> Ok(vec![]) / Ok(None) per filesystem.nv.rs.
+    expect(await host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 3), isEmpty);
+    expect(await host.saveFile(nvSurfaceToken(), saveOpts, requestId: 30), isNull);
     mode = 'cancel_exc';
-    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 4), isEmpty);
+    expect(await host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 4), isEmpty);
     mode = 'denied';
     await expectLater(
-      host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 5),
+      host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 5),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
     );
     mode = 'ok';
-    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 6), ['/docs/a.txt', '/docs/b.txt']);
-    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 7), '/docs/report.txt');
+    expect(await host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 6), ['/docs/a.txt', '/docs/b.txt']);
+    expect(await host.saveFile(nvSurfaceToken(), saveOpts, requestId: 7), '/docs/report.txt');
 
     // Explicit cancel forwards requestId to MethodChannel and resolves pending future as Cancelled.
     mode = 'slow';
-    final pending = host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 88);
+    final pending = host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 88);
     await tester.pump();
     host.cancel(88);
     await delegate.flushPending();

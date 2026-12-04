@@ -1,7 +1,7 @@
 //! Identity (`DebugId`: `testID`/`id`/`slot`) string attributes.
 
-use nve_tables::tables::DebugId;
-use nve_store::NodeId;
+use nativeview_tables::tables::DebugId;
+use nativeview_store::NodeId;
 
 use super::StoreMutationTx;
 

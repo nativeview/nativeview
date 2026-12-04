@@ -1,7 +1,7 @@
 /* Canonical Windows C11 core for `{{cap}}`.
- * Compiled identically by CMake (`nve_{{snake}}_win`) and Cargo (`nve-{{cap}}` `build.rs`). */
-#ifndef NVE_{{upper}}_WIN_CORE_H
-#define NVE_{{upper}}_WIN_CORE_H
+ * Compiled identically by CMake (`nv_{{snake}}_win`) and Cargo (`nativeview-{{cap}}` `build.rs`). */
+#ifndef NV_{{upper}}_WIN_CORE_H
+#define NV_{{upper}}_WIN_CORE_H
 
 #include <stdint.h>
 
@@ -9,15 +9,15 @@
 extern "C" {
 #endif
 
-#ifdef NVE_{{upper}}_WIN_RUST_BUILD
-#define nve_{{snake}}_win_is_supported nve_{{snake}}_win_rs_is_supported
+#ifdef NV_{{upper}}_WIN_RUST_BUILD
+#define nv_{{snake}}_win_is_supported nv_{{snake}}_win_rs_is_supported
 #endif
 
 /* Returns 1 when `{{cap}}` is supported on this Windows host, else 0. */
-uint8_t nve_{{snake}}_win_is_supported(void);
+uint8_t nv_{{snake}}_win_is_supported(void);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* NVE_{{upper}}_WIN_CORE_H */
+#endif /* NV_{{upper}}_WIN_CORE_H */

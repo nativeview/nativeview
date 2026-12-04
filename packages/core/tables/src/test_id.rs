@@ -3,8 +3,8 @@
 
 use core::ops::ControlFlow;
 
-use nve_abi::NodeId;
-use nve_store::NodeStore;
+use nativeview_abi::NodeId;
+use nativeview_store::NodeStore;
 
 use crate::semantics_query::{SemanticQueryError, SemanticTree};
 use crate::tables::DebugId;

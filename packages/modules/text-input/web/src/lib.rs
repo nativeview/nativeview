@@ -1,7 +1,7 @@
-//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nve.text_input` ([`TextInputWebSystem`]).
+//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nv.text_input` ([`TextInputWebSystem`]).
 //!
-//! Registering [`TextInputWebSystem::new`] onto a [`WebTableRegistry`](nve_backend_web::WebTableRegistry)
-//! or [`WebBackend`](nve_backend_web::WebBackend) provides `<input>` / `<textarea>` tag resolution,
+//! Registering [`TextInputWebSystem::new`] onto a [`WebTableRegistry`](nativeview_backend_web::WebTableRegistry)
+//! or [`WebBackend`](nativeview_backend_web::WebBackend) provides `<input>` / `<textarea>` tag resolution,
 //! SSR attributes & `<textarea>` value text, live `wasm32` DOM sync with echo suppression, lazy
 //! `input`/`composition*`/`submit`/`Enter` listeners, and 3-way SSR hydration reconciliation.
 
@@ -12,14 +12,14 @@ pub mod sync;
 use core::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use nve_abi::hash::HashSet;
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nve_backend_web::html::{push_text_escaped, write_attr};
-use nve_backend_web::{
+use nativeview_abi::hash::HashSet;
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_web::html::{push_text_escaped, write_attr};
+use nativeview_backend_web::{
     WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
-use nve_store::{NodeStore, NveTable, TableSlot};
-use nve_text_input::{
+use nativeview_store::{NodeStore, NvTable, TableSlot};
+use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
     TextInputEventBufExt,
 };
@@ -31,7 +31,7 @@ pub use sync::{
 #[cfg(target_arch = "wasm32")]
 pub use sync::{read_dom_control_value, write_dom_control_value};
 
-/// [`WebTableSystem`] plugin for [`TextInput`] (`nve.text_input`).
+/// [`WebTableSystem`] plugin for [`TextInput`] (`nv.text_input`).
 ///
 /// Cloning shares the underlying [`InputSyncTracker`] and [`ImeCompositionGuard`] so callers and
 /// tests can inspect composition/echo state while registering the plugin on a `WebBackend`.
@@ -355,7 +355,7 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_root_listeners(&self, ctx: &mut nve_backend_web::WebRootEventsCtx<'_>) {
+    fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
         use wasm_bindgen::JsCast;
 
         let slot = TextInput::slot();
@@ -383,10 +383,10 @@ impl WebTableSystem for TextInputWebSystem {
                 if ime.should_suppress_input() {
                     return;
                 }
-                let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
                 let Some((id, target_el)) = sinks.find(&chain, |st, id| {
                     mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                         || st.listens_slot(slot, id, change_ev)
@@ -411,10 +411,10 @@ impl WebTableSystem for TextInputWebSystem {
             let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("compositionstart", false, move |ev| {
-                let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
                 if let Some(&(id, _)) = sinks.find(&chain, |st, id| {
                     mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                         || st.listens_slot(slot, id, comp_start_ev)
@@ -431,10 +431,10 @@ impl WebTableSystem for TextInputWebSystem {
             let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("compositionupdate", false, move |ev| {
-                let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
                 if let Some(&(id, _)) = sinks.find(&chain, |st, id| {
                     mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                         || st.listens_slot(slot, id, comp_update_ev)
@@ -456,10 +456,10 @@ impl WebTableSystem for TextInputWebSystem {
             let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("compositionend", false, move |ev| {
-                let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
                 if let Some((id, target_el)) = sinks.find(&chain, |st, id| {
                     mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
                         || st.listens_slot(slot, id, comp_end_ev)
@@ -491,10 +491,10 @@ impl WebTableSystem for TextInputWebSystem {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
             ctx.on_root("submit", false, move |ev| {
-                let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
                 let Some(&(id, _)) =
                     sinks.find(&chain, |st, id| st.listens_slot(slot, id, submit_ev))
                 else {
@@ -514,7 +514,7 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn handle_key_before_app(&self, ctx: &mut nve_backend_web::WebKeyBeforeAppCtx<'_>) -> bool {
+    fn handle_key_before_app(&self, ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>) -> bool {
         use wasm_bindgen::JsCast;
         let flags = ctx.down.flags();
         let command = flags.meta() || flags.ctrl() || flags.alt();

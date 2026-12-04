@@ -1,19 +1,19 @@
-//! Binary host-capability C ABI (`NVE_IFACE_HOST = 5`), reserved service IDs,
-//! `NveHostStatus`, `NveHostCallbacks`, and `NveHostApi`.
+//! Binary host-capability C ABI (`NV_IFACE_HOST = 5`), reserved service IDs,
+//! `NvHostStatus`, `NvHostCallbacks`, and `NvHostApi`.
 
 use std::ffi::c_void;
 use std::fmt;
 
-use nve_abi_macros::{NveAbi, ReprEnum};
-use nve_codec::NveCodec;
+use nativeview_abi_macros::{NvAbi, ReprEnum};
+use nativeview_codec::NvCodec;
 
-use crate::ffi::{NveAppHandle, NveBufferSlice};
+use crate::ffi::{NvAppHandle, NvBufferSlice};
 use crate::InterfaceId;
 
 /// Typed host capability service identifier (`SERVICE_CHANNEL`, `SERVICE_WINDOW`, or direct spec `interface_id`).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveHostServiceId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvHostServiceId")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct HostServiceId(pub u32);
@@ -31,10 +31,10 @@ impl fmt::Display for HostServiceId {
     }
 }
 
-/// Typed asynchronous host capability request identifier (`NVE_HOST_PENDING` correlation handle).
+/// Typed asynchronous host capability request identifier (`NV_HOST_PENDING` correlation handle).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
-#[nve_abi(name = "NveHostRequestId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
+#[nativeview_abi(name = "NvHostRequestId")]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct HostRequestId(pub u64);
@@ -58,49 +58,49 @@ mod tests;
 
 pub use batch::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,
-    single_record_batch_len, NveHostBatchError, NveHostEventBatchBuilder, NveHostEventBatchHeader,
-    NveHostEventBatchIter, NveHostEventBatchRef, NveHostEventKind, NveHostEventRecord,
-    NveHostEventRecordHeader, NVE_HOST_BATCH_ALIGN, NVE_HOST_BATCH_HEADER_LEN,
-    NVE_HOST_BATCH_MAGIC, NVE_HOST_BATCH_MAX_BYTES, NVE_HOST_BATCH_MAX_PAYLOAD,
-    NVE_HOST_BATCH_VERSION, NVE_HOST_RECORD_FLAG_RETAIN, NVE_HOST_RECORD_HEADER_LEN,
+    single_record_batch_len, NvHostBatchError, NvHostEventBatchBuilder, NvHostEventBatchHeader,
+    NvHostEventBatchIter, NvHostEventBatchRef, NvHostEventKind, NvHostEventRecord,
+    NvHostEventRecordHeader, NV_HOST_BATCH_ALIGN, NV_HOST_BATCH_HEADER_LEN,
+    NV_HOST_BATCH_MAGIC, NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD,
+    NV_HOST_BATCH_VERSION, NV_HOST_RECORD_FLAG_RETAIN, NV_HOST_RECORD_HEADER_LEN,
 };
 
-/// Modular interface ID for the optional host-capability & channel-bus interface (`const NveHostApi*`).
-pub const NVE_IFACE_HOST: InterfaceId = InterfaceId(5);
+/// Modular interface ID for the optional host-capability & channel-bus interface (`const NvHostApi*`).
+pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const HOST_ABI_CONSTS;
 
-    /// Flag bit on `channel_publish` / `ChannelMessage` indicating retained state on `NveChannelBus`.
-    pub const NVE_CHANNEL_FLAG_RETAIN: u32 = 1 << 0;
+    /// Flag bit on `channel_publish` / `ChannelMessage` indicating retained state on `NvChannelBus`.
+    pub const NV_CHANNEL_FLAG_RETAIN: u32 = 1 << 0;
     /// Built-in host service ID for window geometry, keyboard/safe-area insets, and frame requests.
-    #[nve_abi(hex)]
-    pub const NVE_SERVICE_WINDOW: u32 = 0x0002;
-    /// `NVE_SERVICE_WINDOW` push event carrying an 8-byte little-endian `KeyboardInsets` payload
+    #[nativeview_abi(hex)]
+    pub const NV_SERVICE_WINDOW: u32 = 0x0002;
+    /// `NV_SERVICE_WINDOW` push event carrying an 8-byte little-endian `KeyboardInsets` payload
     /// (`height: f32`, `animation_duration_ms: u16`, `flags: u16`).
-    pub const NVE_EVENT_WINDOW_KEYBOARD_INSETS: u32 = 1;
-    /// `NVE_SERVICE_WINDOW` push event carrying a 16-byte little-endian `SafeAreaInsets` payload
+    pub const NV_EVENT_WINDOW_KEYBOARD_INSETS: u32 = 1;
+    /// `NV_SERVICE_WINDOW` push event carrying a 16-byte little-endian `SafeAreaInsets` payload
     /// (`top: f32`, `right: f32`, `bottom: f32`, `left: f32`).
-    pub const NVE_EVENT_WINDOW_SAFE_AREA_INSETS: u32 = 2;
-    /// Exact byte length of an `NVE_EVENT_WINDOW_KEYBOARD_INSETS` payload (`f32 + u16 + u16`).
-    pub const NVE_WINDOW_KEYBOARD_INSETS_BYTES: u32 = 8;
-    /// Exact byte length of an `NVE_EVENT_WINDOW_SAFE_AREA_INSETS` payload (`4 × f32`).
-    pub const NVE_WINDOW_SAFE_AREA_INSETS_BYTES: u32 = 16;
+    pub const NV_EVENT_WINDOW_SAFE_AREA_INSETS: u32 = 2;
+    /// Exact byte length of an `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload (`f32 + u16 + u16`).
+    pub const NV_WINDOW_KEYBOARD_INSETS_BYTES: u32 = 8;
+    /// Exact byte length of an `NV_EVENT_WINDOW_SAFE_AREA_INSETS` payload (`4 × f32`).
+    pub const NV_WINDOW_SAFE_AREA_INSETS_BYTES: u32 = 16;
     /// `KeyboardInsets` flag: soft keyboard is currently visible or interactively presenting.
-    pub const NVE_KEYBOARD_INSET_FLAG_VISIBLE: u32 = 1 << 0;
+    pub const NV_KEYBOARD_INSET_FLAG_VISIBLE: u32 = 1 << 0;
     /// `KeyboardInsets` flag: host supports interactive drag-to-dismiss tracking (e.g. iOS scroll).
-    pub const NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS: u32 = 1 << 1;
+    pub const NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS: u32 = 1 << 1;
     /// `KeyboardInsets` flag: OS already shrinks the window above the keyboard (`adjustResize`).
-    pub const NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
+    pub const NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
 }
 
-/// Core runtime control service IDs on `NVE_IFACE_HOST = 5` (`0x0001..=0x000F`).
+/// Core runtime control service IDs on `NV_IFACE_HOST = 5` (`0x0001..=0x000F`).
 /// Built-in OS capability interface IDs (`0x0010..=0x00FF`) are owned exclusively by Direct-First
-/// `src/spec.rs` specs (`NVE_IFACE_DIRECT_HOST = 6`) and never routed through `NVE_IFACE_HOST = 5`.
+/// `src/spec.rs` specs (`NV_IFACE_DIRECT_HOST = 6`) and never routed through `NV_IFACE_HOST = 5`.
 pub const SERVICE_CHANNEL: u32 = 0x0001;
-pub const SERVICE_WINDOW: u32 = NVE_SERVICE_WINDOW;
+pub const SERVICE_WINDOW: u32 = NV_SERVICE_WINDOW;
 /// `SERVICE_WINDOW` method requesting an asynchronous frame redraw from a background task or
-/// `cdylib` app without mutating the 24-byte `NveHostCallbacks` C ABI struct.
+/// `cdylib` app without mutating the 24-byte `NvHostCallbacks` C ABI struct.
 pub const METHOD_WINDOW_REQUEST_FRAME: u32 = 1;
 /// `SERVICE_WINDOW` method configuring or toggling the live Visual Layout Inspector overlay.
 ///
@@ -108,12 +108,12 @@ pub const METHOD_WINDOW_REQUEST_FRAME: u32 = 1;
 /// `InspectorFlags` bitmask.
 pub const METHOD_WINDOW_SET_INSPECTOR: u32 = 2;
 
-/// Signed status codes returned by `NveHostCallbacks::invoke` and `channel_publish`.
+/// Signed status codes returned by `NvHostCallbacks::invoke` and `channel_publish`.
 #[repr(i32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveAbi, ReprEnum)]
-#[nve_abi(c_prefix = "NVE_HOST_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi, ReprEnum)]
+#[nativeview_abi(c_prefix = "NV_HOST_")]
 #[repr_enum(fallback = InternalError)]
-pub enum NveHostStatus {
+pub enum NvHostStatus {
     Ok = 0,
     Pending = 1,
     BufferTooSmall = -1,
@@ -126,7 +126,7 @@ pub enum NveHostStatus {
     InternalError = -8,
 }
 
-impl NveHostStatus {
+impl NvHostStatus {
     pub const fn is_ok(self) -> bool {
         matches!(self, Self::Ok)
     }
@@ -136,7 +136,7 @@ impl NveHostStatus {
     }
 }
 
-impl fmt::Display for NveHostStatus {
+impl fmt::Display for NvHostStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let label = match self {
             Self::Ok => "ok",
@@ -154,53 +154,53 @@ impl fmt::Display for NveHostStatus {
     }
 }
 
-impl std::error::Error for NveHostStatus {}
+impl std::error::Error for NvHostStatus {}
 
-nve_abi_macros::abi_callbacks! {
+nativeview_abi_macros::abi_callbacks! {
     pub(crate) const HOST_ABI_CALLBACKS;
 
-    /// Synchronous or asynchronous host capability invocation callback (`NveHostCallbacks::invoke`).
-    pub type NveHostInvokeFn = unsafe extern "C" fn(
+    /// Synchronous or asynchronous host capability invocation callback (`NvHostCallbacks::invoke`).
+    pub type NvHostInvokeFn = unsafe extern "C" fn(
         host_ctx: *mut c_void,
         service_id: u32,
         method_id: u32,
         request_id: u64,
-        request: NveBufferSlice,
+        request: NvBufferSlice,
         out_buf: *mut u8,
         out_cap: usize,
         out_len: *mut usize,
     ) -> i32;
 
-    /// Publishes a binary message onto the host's `NveChannelBus` (`NveHostCallbacks::channel_publish`).
-    pub type NveHostChannelPublishFn = unsafe extern "C" fn(
+    /// Publishes a binary message onto the host's `NvChannelBus` (`NvHostCallbacks::channel_publish`).
+    pub type NvHostChannelPublishFn = unsafe extern "C" fn(
         host_ctx: *mut c_void,
         channel_id: u32,
         flags: u32,
-        payload: NveBufferSlice,
+        payload: NvBufferSlice,
     ) -> i32;
 }
 
-/// Host-provided binary callback table bound via `NveHostApi::bind_host`.
+/// Host-provided binary callback table bound via `NvHostApi::bind_host`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 24)]
-pub struct NveHostCallbacks {
-    #[nve_abi(offset64 = 0)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 24)]
+pub struct NvHostCallbacks {
+    #[nativeview_abi(offset64 = 0)]
     pub host_ctx: *mut c_void,
-    #[nve_abi(offset64 = 8)]
-    pub invoke: Option<NveHostInvokeFn>,
-    #[nve_abi(offset64 = 16)]
-    pub channel_publish: Option<NveHostChannelPublishFn>,
+    #[nativeview_abi(offset64 = 8)]
+    pub invoke: Option<NvHostInvokeFn>,
+    #[nativeview_abi(offset64 = 16)]
+    pub channel_publish: Option<NvHostChannelPublishFn>,
 }
 
-// SAFETY: `NveHostCallbacks` is a plain C function-pointer + opaque host context table;
+// SAFETY: `NvHostCallbacks` is a plain C function-pointer + opaque host context table;
 // the host guarantees thread-safe invocation or single-threaded host-loop confinement.
-unsafe impl Send for NveHostCallbacks {}
-// SAFETY: `NveHostCallbacks` is a plain C function-pointer + opaque host context table;
+unsafe impl Send for NvHostCallbacks {}
+// SAFETY: `NvHostCallbacks` is a plain C function-pointer + opaque host context table;
 // the host guarantees synchronized shared invocation across threads.
-unsafe impl Sync for NveHostCallbacks {}
+unsafe impl Sync for NvHostCallbacks {}
 
-impl NveHostCallbacks {
+impl NvHostCallbacks {
     pub const EMPTY: Self = Self {
         host_ctx: std::ptr::null_mut(),
         invoke: None,
@@ -208,13 +208,13 @@ impl NveHostCallbacks {
     };
 }
 
-/// Optional binary host-capability & channel-bus interface (`NVE_IFACE_HOST = 5`).
+/// Optional binary host-capability & channel-bus interface (`NV_IFACE_HOST = 5`).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(interface = NVE_IFACE_HOST)]
-pub struct NveHostApi {
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_HOST)]
+pub struct NvHostApi {
     pub bind_host:
-        unsafe extern "C" fn(handle: NveAppHandle, callbacks: *const NveHostCallbacks),
+        unsafe extern "C" fn(handle: NvAppHandle, callbacks: *const NvHostCallbacks),
     pub dispatch_host_events:
-        unsafe extern "C" fn(handle: NveAppHandle, batch: NveBufferSlice) -> u32,
+        unsafe extern "C" fn(handle: NvAppHandle, batch: NvBufferSlice) -> u32,
 }

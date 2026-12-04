@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_canvas_apple LANGUAGES C CXX OBJC OBJCXX)
+project(nv_canvas_apple LANGUAGES C CXX OBJC OBJCXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_apple_view_module(
+nv_define_apple_view_module(
   NAME canvas
   SOURCES
-    Sources/NveCanvasAppleCore/nve_canvas_apple_core.m
-    NveAppleCanvasPlugin.mm
+    Sources/NativeViewCanvasAppleCore/nv_canvas_apple_core.m
+    NvAppleCanvasPlugin.mm
   PUBLIC_INCLUDES
-    Sources/NveCanvasAppleCore/include
+    Sources/NativeViewCanvasAppleCore/include
   FRAMEWORKS CoreGraphics QuartzCore
 )

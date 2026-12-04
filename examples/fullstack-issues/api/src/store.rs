@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use nve_rpc::FieldErrors;
+use nativeview_rpc::FieldErrors;
 
 use crate::{
     AddCommentInput, ApiError, CloseIssueInput, Comment, CommentId, CreateIssueInput, Issue,
@@ -53,7 +53,7 @@ impl CoreIssueStore {
                 id: CommentId(1),
                 issue_id: IssueId(1),
                 author: "alice".into(),
-                body: "Zero-envelope HTTP + Nve-Invalidate header is live.".into(),
+                body: "Zero-envelope HTTP + Nv-Invalidate header is live.".into(),
             }],
         );
 

@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nve-sync-web`:
+//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nativeview-sync-web`:
 //! - `WebSyncDriver::poll_presence_wire_into` & `poll_presence_wire` (outbound presence datagrams)
 //! - `WebSyncDriver::on_datagram_bytes` & `on_reliable_bytes` (inbound `PresenceFrame` dispatch)
 //! - `WebSyncDriver::tick` steady-state (presence sweep + throttled presence emit + outbound sync)
@@ -9,21 +9,21 @@
 
 use std::hint::black_box;
 
-use nve_sync::{
+use nativeview_sync::{
     encode_single_presence_into, AuthorityMode, PeerId, PresenceEntryRef, PresenceOp, RoomId,
     RoomStatus, SyncBody, SyncClient, SyncFrame, VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_sync_web::{
+use nativeview_sync_web::{
     ActiveTransportKind, BrowserCapabilities, DriverAction, DriverIngestResult, ReconnectBackoff,
     WebSyncConfig, WebSyncDriver, WireStreamDeframer, PRESENCE_WIRE_BUF_LEN,
 };
-use nve_wire_core::{
-    encode_wire_frame_into_slice, NveWireChannel, NveWireFrame, NveWireHeader, NveWireHelloAck,
-    NveWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_FLAG_DATAGRAM,
+use nativeview_wire_core::{
+    encode_wire_frame_into_slice, NvWireChannel, NvWireFrame, NvWireHeader, NvWireHelloAck,
+    NvWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_FLAG_DATAGRAM,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe() {
@@ -34,8 +34,8 @@ fn counting_alloc_positive_probe() {
 #[test]
 fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc() {
     let room_id = RoomId::of("zero_alloc.web.presence");
-    let cfg = WebSyncConfig::new("wss://example.invalid/nve-wire")
-        .with_webtransport_url("https://example.invalid:4433/nve-wire")
+    let cfg = WebSyncConfig::new("wss://example.invalid/nativeview-wire")
+        .with_webtransport_url("https://example.invalid:4433/nativeview-wire")
         .with_bearer_token("tok");
     let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::webtransport_and_websocket());
     let mut client = SyncClient::new(room_id, PeerId::new(1));
@@ -44,13 +44,13 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
     let tr = driver.begin_connect().expect("begin");
     assert_eq!(tr, ActiveTransportKind::WebTransport);
     let _hello = driver.on_transport_open(tr, 1_000).expect("hello");
-    let ack = NveWireFrame::new(
-        NveWireKind::HelloAck,
+    let ack = NvWireFrame::new(
+        NvWireKind::HelloAck,
         1,
-        NveWireHelloAck {
+        NvWireHelloAck {
             session_id: 7,
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
-            server_capabilities: NVE_WIRE_CAP_DATAGRAMS,
+            server_capabilities: NV_WIRE_CAP_DATAGRAMS,
         }
         .encode()
         .to_vec(),
@@ -98,10 +98,10 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         encode_single_presence_into(room_id, PresenceOp::Update, 1_010, seed, &mut p_payload)
             .expect("encode seed");
     let seed_wlen = encode_wire_frame_into_slice(
-        NveWireHeader {
-            channel: NveWireChannel::Presence,
-            kind: NveWireKind::Presence,
-            flags: NVE_WIRE_FLAG_DATAGRAM,
+        NvWireHeader {
+            channel: NvWireChannel::Presence,
+            kind: NvWireKind::Presence,
+            flags: NV_WIRE_FLAG_DATAGRAM,
             sequence: 1,
             payload_len: seed_plen as u32,
         },
@@ -182,10 +182,10 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
             )
             .expect("encode presence");
             let wlen = encode_wire_frame_into_slice(
-                NveWireHeader {
-                    channel: NveWireChannel::Presence,
-                    kind: NveWireKind::Presence,
-                    flags: NVE_WIRE_FLAG_DATAGRAM,
+                NvWireHeader {
+                    channel: NvWireChannel::Presence,
+                    kind: NvWireKind::Presence,
+                    flags: NV_WIRE_FLAG_DATAGRAM,
                     sequence: step,
                     payload_len: plen as u32,
                 },

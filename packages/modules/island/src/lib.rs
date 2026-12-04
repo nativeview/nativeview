@@ -1,23 +1,23 @@
-//! Island capability module (`packages/modules/island`): one table, [`Island`] (`nve.island`),
+//! Island capability module (`packages/modules/island`): one table, [`Island`] (`nv.island`),
 //! describing an independently built, lazily loaded app mounted into a host surface's node, plus
 //! the shared island trigger, config codec, storage key, and lifecycle state machine.
 //!
 //! An island is any ES module that exports a default `init()` (wasm-bindgen style) and
 //! `mount_island(app, mountId, config)` returning a controller with `suspend()`, `resume()`,
-//! `reset()` and `unmount()`: NVE web-shell bundles and foreign-framework (`FrameworkKind`)
+//! `reset()` and `unmount()`: NV web-shell bundles and foreign-framework (`FrameworkKind`)
 //! bundles alike. The host never links the island's code; it only knows the module URL.
 //! Coordination (stylesheets, keys, focus, theme channel) runs through the per-document host of
-//! `nve-backend-web` (`document_host`).
+//! `nativeview-backend-web` (`document_host`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod scheduler;
 pub use scheduler::{CapturedInteraction, IslandHydrationScheduler, IslandSpec};
 
-use nve_store::{NodeId, NveTable, Str, Transaction, WordEnum};
+use nativeview_store::{NodeId, NvTable, Str, Transaction, WordEnum};
 
 /// When the host loads and mounts (or hydrates) an island (Astro-style client directives).
-/// Single canonical trigger enum shared by `nve-island`, `nve-mdx`, `nve-docs`, and `nve-web-shell`.
+/// Single canonical trigger enum shared by `nativeview-island`, `nativeview-mdx`, `nativeview-docs`, and `nativeview-web-shell`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum IslandTrigger {
@@ -34,7 +34,7 @@ pub enum IslandTrigger {
 }
 
 impl IslandTrigger {
-    /// Stable attribute value (`data-nve-trigger` / `data-nve-hydrate`).
+    /// Stable attribute value (`data-nv-trigger` / `data-nv-hydrate`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Load => "load",
@@ -95,7 +95,7 @@ pub fn percent_decode(raw: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (nve_abi::hex_nibble(bytes[i + 1]), nve_abi::hex_nibble(bytes[i + 2]))
+            && let (Some(hi), Some(lo)) = (nativeview_abi::hex_nibble(bytes[i + 1]), nativeview_abi::hex_nibble(bytes[i + 2]))
         {
             out.push((hi << 4) | lo);
             i += 3;
@@ -238,12 +238,12 @@ impl IslandState {
     }
 }
 
-/// An island mounted into this node (`nve.island`). The node must have no store children: the
+/// An island mounted into this node (`nv.island`). The node must have no store children: the
 /// island module owns everything below its mount root.
-#[derive(NveTable)]
-#[nve_table(name = "nve.island", storage = "sparse", flags = "publish", priority = 110)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.island", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Island {
-    /// App slug (persistence namespace, `data-nve-app`).
+    /// App slug (persistence namespace, `data-nv-app`).
     #[effect(realize)]
     pub app: Str,
     /// URL of the island's ES module (baked at build time; no runtime manifest).
@@ -265,7 +265,7 @@ pub struct Island {
     pub suspended: bool,
 }
 
-/// Island attachment, written with [`IslandProps::write_to`] (e.g. from an `nve_table` writer).
+/// Island attachment, written with [`IslandProps::write_to`] (e.g. from an `nv_table` writer).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IslandProps {
     pub app: String,
@@ -297,14 +297,14 @@ impl IslandProps {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeStore};
 
     #[test]
     fn props_round_trip_through_the_table() {
         let mut store = NodeStore::new();
         let props = IslandProps {
             app: "kitchen-sink".into(),
-            src: "/examples/_islands/kitchen-sink/abc/nve_web_shell.js".into(),
+            src: "/examples/_islands/kitchen-sink/abc/nativeview_web_shell.js".into(),
             instance: "island-kitchen-sink".into(),
             config: "sync=wss://example.test".into(),
             trigger: IslandTrigger::Visible,

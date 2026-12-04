@@ -1,4 +1,4 @@
-//! Code emission for `#[derive(NveTable)]`.
+//! Code emission for `#[derive(NvTable)]`.
 
 use crate::emit::quote_str;
 use crate::tok::render_expr_tokens;
@@ -47,7 +47,7 @@ fn narrow_opt_default_expr(inner_short: &str, inner_full: &str, opt_ident: &str)
     }
 }
 
-/// Emits a single-evaluated, concretely typed `const __NVE_DEF_{idx}_{FIELD}: {ty} = ...;` binding
+/// Emits a single-evaluated, concretely typed `const __NV_DEF_{idx}_{FIELD}: {ty} = ...;` binding
 /// (plus a compile-time narrowed `#[bits(N)]` range assertion naming the field) and returns
 /// `(default_lo, default_hi, default_present)`.
 fn emit_field_default(idx: usize, f: &Field, def_consts: &mut String) -> (String, String, String) {
@@ -57,7 +57,7 @@ fn emit_field_default(idx: usize, f: &Field, def_consts: &mut String) -> (String
     let expr = render_expr_tokens(toks);
     let ty = &f.ty;
     let fname = &f.name;
-    let ident = format!("__NVE_DEF_{idx}_{}", upper(fname));
+    let ident = format!("__NV_DEF_{idx}_{}", upper(fname));
     def_consts.push_str(&format!("const {ident}: {ty} = ({expr});\n"));
 
     if let Some(n) = f.bits {
@@ -80,9 +80,9 @@ fn emit_field_default(idx: usize, f: &Field, def_consts: &mut String) -> (String
         (f.inner_opt_short.as_deref(), f.inner_opt_full.as_deref())
     {
         if is_wide_opt_inner(inner_short) {
-            let (some_lo, _) = encode_typed_scalar(inner_short, "__nve_v");
+            let (some_lo, _) = encode_typed_scalar(inner_short, "__nv_v");
             let lo = format!(
-                "match {ident} {{ ::core::option::Option::Some(__nve_v) => {some_lo}, ::core::option::Option::None => 0u32 }}"
+                "match {ident} {{ ::core::option::Option::Some(__nv_v) => {some_lo}, ::core::option::Option::None => 0u32 }}"
             );
             let present = format!("::core::option::Option::is_some(&{ident})");
             return (lo, "0u32".into(), present);
@@ -160,27 +160,27 @@ pub(super) fn emit(t: &Table) -> String {
         getters.push_str(&format!(
             "#[doc = \"Subscribed `{ev_ty}` event listeners on this row.\"] \
             #[inline(always)] pub fn listeners(&self) -> {S}::EventSet<{ev_ty}> {{ \
-                const __W: usize = <{id} as {S}::NveTable>::DESC.events_word as usize; \
+                const __W: usize = <{id} as {S}::NvTable>::DESC.events_word as usize; \
                 {S}::EventSet::from_raw(self.0.word(__W)) \
             }}"
         ));
         setters.push_str(&format!(
             "#[doc = \"Replaces the subscribed `{ev_ty}` listener bitset on this row.\"] \
             #[inline(always)] pub fn listeners(mut self, v: {S}::EventSet<{ev_ty}>) -> Self {{ \
-                const __W: usize = <{id} as {S}::NveTable>::DESC.events_word as usize; \
+                const __W: usize = <{id} as {S}::NvTable>::DESC.events_word as usize; \
                 self.0.put(__W, 0, u32::MAX, v.raw()); \
                 self \
             }} \
             #[doc = \"Adds one `{ev_ty}` listener bit to this row.\"] \
             #[inline(always)] pub fn listen(mut self, ev: {ev_ty}) -> Self {{ \
-                const __W: usize = <{id} as {S}::NveTable>::DESC.events_word as usize; \
+                const __W: usize = <{id} as {S}::NvTable>::DESC.events_word as usize; \
                 let __cur = self.0.as_row_ref().word(__W); \
                 self.0.put(__W, 0, u32::MAX, __cur | <{ev_ty} as {S}::EventEnum>::bit(ev)); \
                 self \
             }} \
             #[doc = \"Removes one `{ev_ty}` listener bit from this row.\"] \
             #[inline(always)] pub fn unlisten(mut self, ev: {ev_ty}) -> Self {{ \
-                const __W: usize = <{id} as {S}::NveTable>::DESC.events_word as usize; \
+                const __W: usize = <{id} as {S}::NvTable>::DESC.events_word as usize; \
                 let __cur = self.0.as_row_ref().word(__W); \
                 self.0.put(__W, 0, u32::MAX, __cur & !<{ev_ty} as {S}::EventEnum>::bit(ev)); \
                 self \
@@ -243,7 +243,7 @@ pub(super) fn emit(t: &Table) -> String {
                 has_no_inherit = true;
                 resolve_stmts.push_str(&format!(
                     "{{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         const __W: usize = __F.word as usize; \
                         const __W1: usize = if __F.bits == 64 {{ __F.word as usize + 1 }} else {{ 0 }}; \
                         const __VW: usize = if __F.val_word == {S}::__private::NO_VAL_WORD {{ 0 }} else {{ __F.val_word as usize }}; \
@@ -263,21 +263,21 @@ pub(super) fn emit(t: &Table) -> String {
                 ));
                 inherit_only_stmts.push_str(&format!(
                     "{{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         const __W: usize = __F.word as usize; \
                         const __W1: usize = if __F.bits == 64 {{ __F.word as usize + 1 }} else {{ 0 }}; \
                         const __VW: usize = if __F.val_word == {S}::__private::NO_VAL_WORD {{ 0 }} else {{ __F.val_word as usize }}; \
                         const __MASK: u32 = if __F.bits >= 32 {{ u32::MAX }} else {{ ((1u32 << __F.bits) - 1) << __F.shift }}; \
                         if __F.val_word != {S}::__private::NO_VAL_WORD {{ \
-                            out[__W] = (out[__W] & !__MASK) | (__NVE_DEFAULTS_ARR[__W] & __MASK); \
-                            out[__VW] = __NVE_DEFAULTS_ARR[__VW]; \
+                            out[__W] = (out[__W] & !__MASK) | (__NV_DEFAULTS_ARR[__W] & __MASK); \
+                            out[__VW] = __NV_DEFAULTS_ARR[__VW]; \
                         }} else if __F.bits == 64 {{ \
-                            out[__W] = __NVE_DEFAULTS_ARR[__W]; \
-                            out[__W1] = __NVE_DEFAULTS_ARR[__W1]; \
+                            out[__W] = __NV_DEFAULTS_ARR[__W]; \
+                            out[__W1] = __NV_DEFAULTS_ARR[__W1]; \
                         }} else if __F.bits == 32 {{ \
-                            out[__W] = __NVE_DEFAULTS_ARR[__W]; \
+                            out[__W] = __NV_DEFAULTS_ARR[__W]; \
                         }} else {{ \
-                            out[__W] = (out[__W] & !__MASK) | (__NVE_DEFAULTS_ARR[__W] & __MASK); \
+                            out[__W] = (out[__W] & !__MASK) | (__NV_DEFAULTS_ARR[__W] & __MASK); \
                         }} \
                     }}"
                 ));
@@ -290,7 +290,7 @@ pub(super) fn emit(t: &Table) -> String {
                 };
                 resolve_stmts.push_str(&format!(
                     "{{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         const __W: usize = __F.word as usize; \
                         const __W1: usize = if __F.bits == 64 {{ __F.word as usize + 1 }} else {{ 0 }}; \
                         const __VW: usize = if __F.val_word == {S}::__private::NO_VAL_WORD {{ 0 }} else {{ __F.val_word as usize }}; \
@@ -318,20 +318,20 @@ pub(super) fn emit(t: &Table) -> String {
             Class::Scalar => {
                 props.push_str(&format!(
                     "{d} pub const {cname}: {S}::Prop<{id}, {ty}> = {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         unsafe {{ {S}::Prop::new_wide(__F.word, __F.shift, __F.bits, __F.val_word){prop_explicit_suffix} }} \
                     }};"
                 ));
                 getters.push_str(&format!(
                     "{d} #[inline(always)] pub fn {fname}(&self) -> {ty} {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         const __MASK: u32 = if __F.bits >= 32 {{ u32::MAX }} else {{ ((1u32 << __F.bits) - 1) << __F.shift }}; \
                         <{ty} as {S}::ScalarField>::read_ref(self.0, __F.word as usize, __F.shift as u32, __MASK, __F.val_word as usize) \
                     }}"
                 ));
                 setters.push_str(&format!(
                     "{d} #[inline(always)] pub fn {fname}(mut self, v: {ty}) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         const __MASK: u32 = if __F.bits >= 32 {{ u32::MAX }} else {{ ((1u32 << __F.bits) - 1) << __F.shift }}; \
                         <{ty} as {S}::ScalarField>::write_row(v, &mut self.0, __F.word as usize, __F.shift as u32, __MASK, __F.val_word as usize); \
                         {set_explicit_stmt} \
@@ -342,10 +342,10 @@ pub(super) fn emit(t: &Table) -> String {
                     setters.push_str(&format!(
                         "#[doc = \"Clears explicit `{fname}`, resetting it to default so it inherits from its parent.\"] \
                         #[inline(always)] pub fn clear_{fname}(mut self) -> Self {{ \
-                            const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                            const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                             const __MASK: u32 = if __F.bits >= 32 {{ u32::MAX }} else {{ ((1u32 << __F.bits) - 1) << __F.shift }}; \
                             let __def = <{ty} as {S}::ScalarField>::read_row( \
-                                <{id} as {S}::NveTable>::DESC.defaults, \
+                                <{id} as {S}::NvTable>::DESC.defaults, \
                                 __F.word as usize, \
                                 __F.shift as u32, \
                                 __MASK, \
@@ -361,24 +361,24 @@ pub(super) fn emit(t: &Table) -> String {
             Class::Str => {
                 props.push_str(&format!(
                     "{d} pub const {cname}: {S}::StrProp<{id}> = {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         unsafe {{ {S}::StrProp::new(__F.word){prop_explicit_suffix} }} \
                     }};"
                 ));
                 getters.push_str(&format!(
                     "{d} #[inline(always)] pub fn {fname}(&self) -> &'a str {{ \
-                        const __W: usize = <{id} as {S}::NveTable>::DESC.fields[{idx}].word as usize; \
+                        const __W: usize = <{id} as {S}::NvTable>::DESC.fields[{idx}].word as usize; \
                         self.0.str_at(__W) \
                     }} \
                     #[doc = \"Raw `(off, len)` span into the store text slab.\"] \
                     #[inline(always)] pub fn {fname}_span(&self) -> {S}::StrSpan {{ \
-                        const __W: usize = <{id} as {S}::NveTable>::DESC.fields[{idx}].word as usize; \
+                        const __W: usize = <{id} as {S}::NvTable>::DESC.fields[{idx}].word as usize; \
                         self.0.str_span_at(__W) \
                     }}"
                 ));
                 setters.push_str(&format!(
                     "{d} #[inline] pub fn {fname}(mut self, v: &str) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         self.0.put_str(__F.word as usize, v); \
                         {set_explicit_stmt} \
                         self \
@@ -388,7 +388,7 @@ pub(super) fn emit(t: &Table) -> String {
                     setters.push_str(&format!(
                         "#[doc = \"Clears explicit `{fname}`, resetting it to empty so it inherits from its parent.\"] \
                         #[inline] pub fn clear_{fname}(mut self) -> Self {{ \
-                            const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                            const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                             self.0.put_str(__F.word as usize, \"\"); \
                             self.0.clear_explicit_bit({idx}u32, __F.effects); \
                             self \
@@ -398,30 +398,30 @@ pub(super) fn emit(t: &Table) -> String {
             }
             Class::Res(r) => {
                 res_kinds.push_str(&format!(
-                    "(__NVE_LAYOUT.fields[{idx}].word, <{r} as {S}::FlatResource>::KIND),"
+                    "(__NV_LAYOUT.fields[{idx}].word, <{r} as {S}::FlatResource>::KIND),"
                 ));
                 props.push_str(&format!(
                     "{d} pub const {cname}: {S}::ResProp<{id}, {r}> = {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         unsafe {{ {S}::ResProp::new(__F.word){prop_explicit_suffix} }} \
                     }};"
                 ));
                 getters.push_str(&format!(
                     "{d} #[inline(always)] pub fn {fname}(&self) -> {S}::ResourceId {{ \
-                        const __W: usize = <{id} as {S}::NveTable>::DESC.fields[{idx}].word as usize; \
+                        const __W: usize = <{id} as {S}::NvTable>::DESC.fields[{idx}].word as usize; \
                         {S}::ResourceId(self.0.word(__W)) \
                     }}"
                 ));
                 setters.push_str(&format!(
                     "{d} #[inline] pub fn {fname}(mut self, v: ::core::option::Option<{r}>) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         self.0.put_resource(__F.word as usize, v.as_ref()); \
                         {set_explicit_stmt} \
                         self \
                     }} \
                     #[doc = \"Assigns an already-interned `{r}` `ResourceId` (or `ResourceId::NONE` to clear). Ignores stale/dead or wrong-kind ids.\"] \
                     #[inline] pub fn {fname}_id(mut self, rid: {S}::ResourceId) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         if self.0.put_resource_id::<{r}>(__F.word as usize, rid) {{ \
                             {set_explicit_stmt} \
                         }} \
@@ -429,21 +429,21 @@ pub(super) fn emit(t: &Table) -> String {
                     }} \
                     #[doc = \"Zero-alloc scratch writer for `{fname}` (`FlatResource` words written directly into `ResourceStore`).\"] \
                     #[inline] pub fn {fname}_with(mut self, f: impl ::core::ops::FnOnce(&mut ::std::vec::Vec<u32>) -> bool) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         self.0.put_resource_with::<{r}>(__F.word as usize, f); \
                         {set_explicit_stmt} \
                         self \
                     }} \
                     #[doc = \"Ephemeral (in-place, non-deduplicated) write; for per-frame blobs.\"] \
                     #[inline] pub fn {fname}_ephemeral(mut self, v: {r}) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         self.0.put_resource_ephemeral(__F.word as usize, &v); \
                         {set_explicit_stmt} \
                         self \
                     }} \
                     #[doc = \"Zero-alloc ephemeral (in-place, non-deduplicated) scratch writer.\"] \
                     #[inline] pub fn {fname}_ephemeral_with(mut self, f: impl ::core::ops::FnOnce(&mut ::std::vec::Vec<u32>) -> bool) -> Self {{ \
-                        const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                        const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                         self.0.put_resource_ephemeral_with::<{r}>(__F.word as usize, f); \
                         {set_explicit_stmt} \
                         self \
@@ -453,7 +453,7 @@ pub(super) fn emit(t: &Table) -> String {
                     setters.push_str(&format!(
                         "#[doc = \"Clears explicit `{fname}`, releasing the resource so it inherits from its parent.\"] \
                         #[inline] pub fn clear_{fname}(mut self) -> Self {{ \
-                            const __F: {S}::FieldDesc = <{id} as {S}::NveTable>::DESC.fields[{idx}]; \
+                            const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
                             let _ = self.0.put_resource_id::<{r}>(__F.word as usize, {S}::ResourceId::NONE); \
                             self.0.clear_explicit_bit({idx}u32, __F.effects); \
                             self \
@@ -478,12 +478,12 @@ pub(super) fn emit(t: &Table) -> String {
         format!(
             r#"
     unsafe impl {S}::InheritedTable for {id} {{
-        type Words = [{S}::Word; __NVE_WORD_COUNT];
+        type Words = [{S}::Word; __NV_WORD_COUNT];
         const INHERITED_FIELD_MASK: u32 = {inherited_field_mask:#010x}u32;
 
         #[inline(always)]
         fn default_words() -> Self::Words {{
-            __NVE_DEFAULTS_ARR
+            __NV_DEFAULTS_ARR
         }}
 
         #[inline(always)]
@@ -502,7 +502,7 @@ pub(super) fn emit(t: &Table) -> String {
 
         #[inline]
         fn resolve_inherited_words(own: &[{S}::Word], parent: &Self::Words) -> ::core::option::Option<Self::Words> {{
-            let __own = own.get(..__NVE_WORD_COUNT).and_then(|s| <&[{S}::Word; __NVE_WORD_COUNT]>::try_from(s).ok())?;
+            let __own = own.get(..__NV_WORD_COUNT).and_then(|s| <&[{S}::Word; __NV_WORD_COUNT]>::try_from(s).ok())?;
             ::core::option::Option::Some(Self::resolve_inherited_arrays(__own, parent))
         }}
     }}
@@ -526,7 +526,7 @@ pub(super) fn emit(t: &Table) -> String {
         type Event = {ev_ty};
         const LISTENERS: {S}::Prop<Self, {S}::EventSet<{ev_ty}>> = unsafe {{
             {S}::Prop::new_wide(
-                <Self as {S}::NveTable>::DESC.events_word,
+                <Self as {S}::NvTable>::DESC.events_word,
                 0,
                 32,
                 {S}::__private::NO_VAL_WORD,
@@ -542,7 +542,7 @@ pub(super) fn emit(t: &Table) -> String {
     format!(
         r#"
 const _: () = {{
-    const __NVE_LAYOUT: {S}::__private::PackLayout<{field_count}> = {{
+    const __NV_LAYOUT: {S}::__private::PackLayout<{field_count}> = {{
         {def_consts}
         {S}::__private::pack_table(
             [{pack_inputs}],
@@ -550,43 +550,43 @@ const _: () = {{
             {has_events},
         )
     }};
-    const __NVE_WORD_COUNT: usize = __NVE_LAYOUT.word_count;
-    const __NVE_DEFAULTS_ARR: [{S}::Word; __NVE_WORD_COUNT] = {S}::__private::trim_words::<__NVE_WORD_COUNT>(&__NVE_LAYOUT.defaults);
-    const __NVE_EFFECTS_ARR: [u8; __NVE_WORD_COUNT] = {S}::__private::trim_bytes::<__NVE_WORD_COUNT>(&__NVE_LAYOUT.word_effects);
-    const __NVE_FINAL_FLAGS: u16 = {S}::__private::finalize_table_flags({base_flags}, &__NVE_EFFECTS_ARR);
-    const __NVE_FIELDS_ARR: [{S}::FieldDesc; {field_count}] = __NVE_LAYOUT.fields;
-    const __NVE_RESOURCE_KINDS: &[(u8, {S}::__private::Key64)] = &[{res_kinds}];
+    const __NV_WORD_COUNT: usize = __NV_LAYOUT.word_count;
+    const __NV_DEFAULTS_ARR: [{S}::Word; __NV_WORD_COUNT] = {S}::__private::trim_words::<__NV_WORD_COUNT>(&__NV_LAYOUT.defaults);
+    const __NV_EFFECTS_ARR: [u8; __NV_WORD_COUNT] = {S}::__private::trim_bytes::<__NV_WORD_COUNT>(&__NV_LAYOUT.word_effects);
+    const __NV_FINAL_FLAGS: u16 = {S}::__private::finalize_table_flags({base_flags}, &__NV_EFFECTS_ARR);
+    const __NV_FIELDS_ARR: [{S}::FieldDesc; {field_count}] = __NV_LAYOUT.fields;
+    const __NV_RESOURCE_KINDS: &[(u8, {S}::__private::Key64)] = &[{res_kinds}];
 
-    unsafe impl {S}::NveTable for {id} {{
+    unsafe impl {S}::NvTable for {id} {{
         const DESC: {S}::TableDesc = {S}::TableDesc {{
             key: {S}::__private::Key64::of({name}),
             name: {name},
             schema_hash: {S}::__private::compute_table_schema_hash(
                 {name},
                 {S}::Storage::{storage},
-                __NVE_FINAL_FLAGS,
+                __NV_FINAL_FLAGS,
                 {priority},
-                &__NVE_DEFAULTS_ARR,
-                &__NVE_EFFECTS_ARR,
-                __NVE_LAYOUT.str_words,
-                __NVE_LAYOUT.resource_words,
-                __NVE_LAYOUT.events_word,
+                &__NV_DEFAULTS_ARR,
+                &__NV_EFFECTS_ARR,
+                __NV_LAYOUT.str_words,
+                __NV_LAYOUT.resource_words,
+                __NV_LAYOUT.events_word,
                 {inherited},
-                &__NVE_FIELDS_ARR,
-                __NVE_RESOURCE_KINDS,
+                &__NV_FIELDS_ARR,
+                __NV_RESOURCE_KINDS,
             ),
             storage: {S}::Storage::{storage},
-            flags: __NVE_FINAL_FLAGS,
+            flags: __NV_FINAL_FLAGS,
             realization_priority: {priority},
-            defaults: &__NVE_DEFAULTS_ARR,
-            word_effects: &__NVE_EFFECTS_ARR,
-            str_words: __NVE_LAYOUT.str_words,
-            resource_words: __NVE_LAYOUT.resource_words,
-            events_word: __NVE_LAYOUT.events_word,
+            defaults: &__NV_DEFAULTS_ARR,
+            word_effects: &__NV_EFFECTS_ARR,
+            str_words: __NV_LAYOUT.str_words,
+            resource_words: __NV_LAYOUT.resource_words,
+            events_word: __NV_LAYOUT.events_word,
             events: {events_set},
             inherited: {inherited},
-            fields: &__NVE_FIELDS_ARR,
-            resource_kinds: __NVE_RESOURCE_KINDS,
+            fields: &__NV_FIELDS_ARR,
+            resource_kinds: __NV_RESOURCE_KINDS,
         }};
         type Ref<'a> = {id}Ref<'a>;
         type Mut<'a> = {id}Mut<'a>;
@@ -597,7 +597,7 @@ const _: () = {{
         #[inline(always)]
         fn slot() -> {S}::TableSlot {{
             static CELL: ::core::sync::atomic::AtomicU8 = ::core::sync::atomic::AtomicU8::new(u8::MAX);
-            static DESC: {S}::TableDesc = <{id} as {S}::NveTable>::DESC;
+            static DESC: {S}::TableDesc = <{id} as {S}::NvTable>::DESC;
             let s = CELL.load(::core::sync::atomic::Ordering::Acquire);
             if s != u8::MAX {{ {S}::TableSlot(s) }} else {{
                 {S}::__private::register_static(&DESC, &CELL)
@@ -608,12 +608,12 @@ const _: () = {{
     {has_events_impl}
 
     // Force eager const evaluation of `pack_table` & `DESC` at every derive site.
-    let _ = <{id} as {S}::NveTable>::DESC;
+    let _ = <{id} as {S}::NvTable>::DESC;
 }};
 
 impl {id} {{
     /// Stable table key (`xxh64` of the table name).
-    pub const KEY: {S}::TableKey = <{id} as {S}::NveTable>::DESC.key;
+    pub const KEY: {S}::TableKey = <{id} as {S}::NvTable>::DESC.key;
     {props}
 }}
 

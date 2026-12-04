@@ -1,5 +1,5 @@
 {
-  "name": "nve-nitro-ui-kit-example",
+  "name": "nativeview-nitro-ui-kit-example",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@nativeview/embed-card": "file:../../../target/embed-card-nitro-ui-pkg",
-    "@nve/nitro-ui": "file:..",
+    "@nativeview/nitro-ui": "file:..",
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
     "nitro-ui-cli": "0.3.0",
     "nitro-ui-core": "0.3.0",

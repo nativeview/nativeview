@@ -1,4 +1,4 @@
-//! Tier-2 `cdylib` hot-reload host-services re-binding tests verifying `NVE_IFACE_HOST = 5`
+//! Tier-2 `cdylib` hot-reload host-services re-binding tests verifying `NV_IFACE_HOST = 5`
 //! callbacks and direct `#[repr(C)]` `ThemeSnapshot` delivery stay non-dangling across reloads.
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{FrameId, NodeId, SurfaceId};
+use nativeview_abi::{FrameId, NodeId, SurfaceId};
 use winit::window::Theme as WinitTheme;
 
 use super::host_services_tests::{make_memory_services, DIRECT_REGISTRY_TEST_LOCK};
@@ -20,7 +20,7 @@ impl TempDirGuard {
     fn new(prefix: &str) -> Self {
         let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "nve_skia_host_reload_{prefix}_{}_{seq}",
+            "nv_skia_host_reload_{prefix}_{}_{seq}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create temp test dir");
@@ -67,8 +67,8 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let dir = TempDirGuard::new("skia-host-reload");
-    let sys_env_svc = nve_system_env::NVE_MOD_SYSTEM_ENV_SERVICE_ID.raw();
-    let sys_env_hash = nve_system_env::NVE_MOD_SYSTEM_ENV_SCHEMA_HASH;
+    let sys_env_svc = nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID.raw();
+    let sys_env_hash = nativeview_system_env::NV_MOD_SYSTEM_ENV_SCHEMA_HASH;
     let cdylib_src = format!(
         r#"
         use std::ffi::c_void;
@@ -78,7 +78,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveBufferSlice {{ pub ptr: *const u8, pub len: usize }}
+        pub struct NvBufferSlice {{ pub ptr: *const u8, pub len: usize }}
 
         #[repr(C)]
         #[derive(Clone, Copy)]
@@ -86,15 +86,15 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveHostCallbacks {{
+        pub struct NvHostCallbacks {{
             pub host_ctx: *mut c_void,
-            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NveBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NveBufferSlice) -> i32>,
+            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
+            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
         }}
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveDirectHostEnv {{
+        pub struct NvDirectHostEnv {{
             pub abi_version: u32,
             pub struct_size: u32,
             pub surface: SurfaceToken,
@@ -107,7 +107,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         }}
 
         #[repr(C)]
-        pub struct NveModSystemEnvHostOps {{
+        pub struct NvModSystemEnvHostOps {{
             pub abi_version: u32,
             pub struct_size: u32,
             pub interface_id: u32,
@@ -120,7 +120,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveEventBatch {{
+        pub struct NvEventBatch {{
             pub events: *const c_void,
             pub bytes: *const u8,
             pub event_count: u32,
@@ -128,36 +128,36 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         }}
 
         #[repr(C)]
-        pub struct NveSurfaceApi {{
+        pub struct NvSurfaceApi {{
             pub create: unsafe extern "C" fn(u32) -> *mut c_void,
             pub destroy: unsafe extern "C" fn(*mut c_void),
-            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NveBufferSlice,
-            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NveEventBatch) -> u32,
+            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
+            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
         }}
 
         #[repr(C)]
-        pub struct NveDevApi {{
-            pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
-            pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NveBufferSlice,
-            pub restore_state: unsafe extern "C" fn(*mut c_void, NveBufferSlice),
+        pub struct NvDevApi {{
+            pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
+            pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NvBufferSlice,
+            pub restore_state: unsafe extern "C" fn(*mut c_void, NvBufferSlice),
         }}
 
         #[repr(C)]
-        pub struct NveHostApi {{
-            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NveHostCallbacks),
-            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
+        pub struct NvHostApi {{
+            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
+            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
         }}
 
         #[repr(C)]
-        pub struct NveDirectHostApi {{
-            pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NveDirectHostEnv),
+        pub struct NvDirectHostApi {{
+            pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NvDirectHostEnv),
             pub dispatch_direct_completion: unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize) -> u32,
             pub dispatch_direct_event: unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u8, usize) -> u32,
         }}
 
         struct LiveHostCdylib {{
-            cb: Option<NveHostCallbacks>,
-            direct: Option<NveDirectHostEnv>,
+            cb: Option<NvHostCallbacks>,
+            direct: Option<NvDirectHostEnv>,
             theme_updates: u32,
             reloads_preserved: u32,
             last_theme_scheme: u8,
@@ -183,9 +183,9 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
             }}
         }}
 
-        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NveBufferSlice {{
+        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NvBufferSlice {{
             let app = unsafe {{ &mut *(h as *mut LiveHostCdylib) }};
-            // Invoke NveModSystemEnvHostOps::get_theme directly through NveDirectHostEnv on every
+            // Invoke NvModSystemEnvHostOps::get_theme directly through NvDirectHostEnv on every
             // render to prove DirectEnvState & host-ops leases stay non-dangling across reloads!
             let mut scheme = 0u8;
             if let Some(env) = app.direct
@@ -196,11 +196,11 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
                         env.env_ctx,
                         SYS_ENV_SVC,
                         SYS_ENV_HASH,
-                        std::mem::size_of::<NveModSystemEnvHostOps>(),
+                        std::mem::size_of::<NvModSystemEnvHostOps>(),
                     )
                 }};
                 if !ptr.is_null() {{
-                    let ops = unsafe {{ &*(ptr as *const NveModSystemEnvHostOps) }};
+                    let ops = unsafe {{ &*(ptr as *const NvModSystemEnvHostOps) }};
                     if let Some(get_theme) = ops.get_theme {{
                         let mut raw = [0u8; 12];
                         let st = unsafe {{ get_theme(ops.host_ctx, env.surface, &mut raw) }};
@@ -219,10 +219,10 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
                 app.last_theme_scheme,
             )
             .into_bytes();
-            NveBufferSlice {{ ptr: app.frame_buf.as_ptr(), len: app.frame_buf.len() }}
+            NvBufferSlice {{ ptr: app.frame_buf.as_ptr(), len: app.frame_buf.len() }}
         }}
 
-        unsafe extern "C" fn dispatch_events(h: *mut c_void, ev: NveEventBatch) -> u32 {{
+        unsafe extern "C" fn dispatch_events(h: *mut c_void, ev: NvEventBatch) -> u32 {{
             let app = unsafe {{ &mut *(h as *mut LiveHostCdylib) }};
             if ev.event_count > 0 {{
                 app.reloads_preserved += 1;
@@ -231,15 +231,15 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
             0
         }}
 
-        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NveBufferSlice) -> u32 {{ 0 }}
+        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
 
-        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NveBufferSlice {{
+        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {{
             let app = unsafe {{ &mut *(h as *mut LiveHostCdylib) }};
             app.state_buf = app.reloads_preserved.to_le_bytes().to_vec();
-            NveBufferSlice {{ ptr: app.state_buf.as_ptr(), len: app.state_buf.len() }}
+            NvBufferSlice {{ ptr: app.state_buf.as_ptr(), len: app.state_buf.len() }}
         }}
 
-        unsafe extern "C" fn restore_state(h: *mut c_void, s: NveBufferSlice) {{
+        unsafe extern "C" fn restore_state(h: *mut c_void, s: NvBufferSlice) {{
             let app = unsafe {{ &mut *(h as *mut LiveHostCdylib) }};
             if s.len == 4 && !s.ptr.is_null() {{
                 let bytes = unsafe {{ std::slice::from_raw_parts(s.ptr, 4) }};
@@ -247,14 +247,14 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
             }}
         }}
 
-        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {{
+        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NvHostCallbacks) {{
             let app = unsafe {{ &mut *(h as *mut LiveHostCdylib) }};
             app.cb = if cb.is_null() {{ None }} else {{ Some(unsafe {{ *cb }}) }};
         }}
 
-        unsafe extern "C" fn dispatch_host_events(_: *mut c_void, _: NveBufferSlice) -> u32 {{ 0 }}
+        unsafe extern "C" fn dispatch_host_events(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
 
-        unsafe extern "C" fn bind_direct_host(h: *mut c_void, env: *const NveDirectHostEnv) {{
+        unsafe extern "C" fn bind_direct_host(h: *mut c_void, env: *const NvDirectHostEnv) {{
             let app = unsafe {{ &mut *(h as *mut LiveHostCdylib) }};
             app.direct = if env.is_null() {{ None }} else {{ Some(unsafe {{ *env }}) }};
         }}
@@ -277,22 +277,22 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
             0
         }}
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi {{
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{
             create, destroy, render, dispatch_events,
         }};
-        static DEV_API: NveDevApi = NveDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
-        static HOST_API: NveHostApi = NveHostApi {{ bind_host, dispatch_host_events }};
-        static DIRECT_API: NveDirectHostApi = NveDirectHostApi {{
+        static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
+        static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
+        static DIRECT_API: NvDirectHostApi = NvDirectHostApi {{
             bind_direct_host, dispatch_direct_completion, dispatch_direct_event,
         }};
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {{
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                1 => &SURFACE_API as *const NveSurfaceApi as *const c_void,
-                4 => &DEV_API as *const NveDevApi as *const c_void,
-                5 => &HOST_API as *const NveHostApi as *const c_void,
-                6 => &DIRECT_API as *const NveDirectHostApi as *const c_void,
+                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                4 => &DEV_API as *const NvDevApi as *const c_void,
+                5 => &HOST_API as *const NvHostApi as *const c_void,
+                6 => &DIRECT_API as *const NvDirectHostApi as *const c_void,
                 _ => std::ptr::null(),
             }}
         }}
@@ -309,8 +309,8 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
 
     // Gen 1 received seeded retained theme_changed via DirectEventHub and invokes Direct get_theme live.
     assert_eq!(slot.render(FrameId(1)), b"f=1;bound=1;themes=1;state=1;scheme=1");
-    let mut tick = nve_abi::EventBatchBuf::new();
-    tick.push_press(SurfaceId::ROOT, NodeId::new(2, 0), nve_abi::TimestampUs(1), 0.0, 0.0);
+    let mut tick = nativeview_abi::EventBatchBuf::new();
+    tick.push_press(SurfaceId::ROOT, NodeId::new(2, 0), nativeview_abi::TimestampUs(1), 0.0, 0.0);
     assert!(slot.dispatch_events(tick.as_validated()));
 
     // Update theme to Dark -> DirectEventHub queues theme_changed -> drain delivers it live!
@@ -337,7 +337,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
 
 #[test]
 fn skia_host_services_distinct_request_ids_take_async_panic_guard_and_rebind_cancel() {
-    use nve_host_services::{
+    use nativeview_host_services::{
         CompletionSink, FfiHostServices, HandlerReply, HostServiceHandler, HostServiceProvider,
         HostServiceRegistry, InvokeResult, ServiceError,
     };
@@ -414,9 +414,9 @@ fn skia_host_services_distinct_request_ids_take_async_panic_guard_and_rebind_can
 fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_isolation() {
     use std::sync::atomic::AtomicUsize;
 
-    use nve_abi::{ColorRgba, NveHostEventBatchBuilder};
-    use nve_engine::Viewport;
-    use nve_host_services::{
+    use nativeview_abi::{ColorRgba, NvHostEventBatchBuilder};
+    use nativeview_engine::Viewport;
+    use nativeview_host_services::{
         CompletionSink, HandlerReply, HostServiceHandler, HostServiceProvider, HostServiceRegistry,
         ServiceError,
     };
@@ -434,19 +434,19 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveBufferSlice { pub ptr: *const u8, pub len: usize }
+        pub struct NvBufferSlice { pub ptr: *const u8, pub len: usize }
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveHostCallbacks {
+        pub struct NvHostCallbacks {
             pub host_ctx: *mut c_void,
-            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NveBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NveBufferSlice) -> i32>,
+            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
+            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
         }
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveEventBatch {
+        pub struct NvEventBatch {
             pub events: *const c_void,
             pub bytes: *const u8,
             pub event_count: u32,
@@ -454,17 +454,17 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
         }
 
         #[repr(C)]
-        pub struct NveSurfaceApi {
+        pub struct NvSurfaceApi {
             pub create: unsafe extern "C" fn(u32) -> *mut c_void,
             pub destroy: unsafe extern "C" fn(*mut c_void),
-            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NveBufferSlice,
-            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NveEventBatch) -> u32,
+            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
+            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
         }
 
         #[repr(C)]
-        pub struct NveHostApi {
-            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NveHostCallbacks),
-            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
+        pub struct NvHostApi {
+            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
+            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
         }
 
         struct AsyncCdylib {
@@ -491,19 +491,19 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
             }
         }
 
-        unsafe extern "C" fn render(h: *mut c_void, _: u64) -> NveBufferSlice {
+        unsafe extern "C" fn render(h: *mut c_void, _: u64) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut AsyncCdylib) };
             app.frame_buf = format!(
                 "binds={};resps={};cancels={};last={}",
                 app.bind_calls, app.resp_count, app.cancelled_count, app.last_payload
             )
             .into_bytes();
-            NveBufferSlice { ptr: app.frame_buf.as_ptr(), len: app.frame_buf.len() }
+            NvBufferSlice { ptr: app.frame_buf.as_ptr(), len: app.frame_buf.len() }
         }
 
-        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
+        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
 
-        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
+        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NvHostCallbacks) {
             let app = unsafe { &mut *(h as *mut AsyncCdylib) };
             if cb.is_null() {
                 return;
@@ -519,7 +519,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
                         0x1002,
                         1,
                         1,
-                        NveBufferSlice { ptr: std::ptr::null(), len: 0 },
+                        NvBufferSlice { ptr: std::ptr::null(), len: 0 },
                         std::ptr::null_mut(),
                         0,
                         &mut out_len,
@@ -528,7 +528,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
             }
         }
 
-        unsafe extern "C" fn dispatch_host_events(h: *mut c_void, payload: NveBufferSlice) -> u32 {
+        unsafe extern "C" fn dispatch_host_events(h: *mut c_void, payload: NvBufferSlice) -> u32 {
             let app = unsafe { &mut *(h as *mut AsyncCdylib) };
             if payload.len < 8 || payload.ptr.is_null() {
                 return 0;
@@ -562,14 +562,14 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
             handled
         }
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-        static HOST_API: NveHostApi = NveHostApi { bind_host, dispatch_host_events };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static HOST_API: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NveSurfaceApi as *const c_void,
-                5 => &HOST_API as *const NveHostApi as *const c_void,
+                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                5 => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
@@ -643,7 +643,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     let mut host = DesktopWindowHost::from_primary_session_with_bridge(
         DesktopPreviewOptions::default(),
         session,
-        Arc::clone(&svc) as Arc<dyn nve_backend_skia_desktop::DesktopHostBridge>,
+        Arc::clone(&svc) as Arc<dyn nativeview_backend_skia_desktop::DesktopHostBridge>,
     );
     assert!(host.drain_host_service_batches());
     assert_eq!(
@@ -667,7 +667,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     let gen2_host_id = *handler.ids.lock().unwrap().last().unwrap();
     assert_ne!(gen2_host_id, gen1_rebound_id);
     assert!(reg.completion_sink().complete_ok(gen2_host_id, b"gen2-clean".to_vec()));
-    let mut b = NveHostEventBatchBuilder::new();
+    let mut b = NvHostEventBatchBuilder::new();
     let owner = host.session().host_owner_tag();
     assert_eq!(svc.drain_batch_for_owner_into(owner, &mut b), 1);
     assert!(host.session_mut().dispatch_host_batch(b.as_bytes()));
@@ -682,10 +682,10 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
     let _lock = DIRECT_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    use nve_abi::{
-        NveHostEventBatchBuilder, NveHostEventBatchRef, NveHostEventKind, SERVICE_WINDOW,
+    use nativeview_abi::{
+        NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind, SERVICE_WINDOW,
     };
-    use nve_host_services::{
+    use nativeview_host_services::{
         CompletionSink, HandlerReply, HostServiceHandler, HostServiceProvider, HostServiceRegistry,
         ServiceError,
     };
@@ -712,19 +712,19 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveBufferSlice {{ pub ptr: *const u8, pub len: usize }}
+        pub struct NvBufferSlice {{ pub ptr: *const u8, pub len: usize }}
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveHostCallbacks {{
+        pub struct NvHostCallbacks {{
             pub host_ctx: *mut c_void,
-            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NveBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NveBufferSlice) -> i32>,
+            pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
+            pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
         }}
 
         #[repr(C)]
         #[derive(Clone, Copy)]
-        pub struct NveEventBatch {{
+        pub struct NvEventBatch {{
             pub events: *const c_void,
             pub bytes: *const u8,
             pub event_count: u32,
@@ -732,28 +732,28 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
         }}
 
         #[repr(C)]
-        pub struct NveSurfaceApi {{
+        pub struct NvSurfaceApi {{
             pub create: unsafe extern "C" fn(u32) -> *mut c_void,
             pub destroy: unsafe extern "C" fn(*mut c_void),
-            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NveBufferSlice,
-            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NveEventBatch) -> u32,
+            pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
+            pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
         }}
 
         #[repr(C)]
-        pub struct NveDevApi {{
-            pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
-            pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NveBufferSlice,
-            pub restore_state: unsafe extern "C" fn(*mut c_void, NveBufferSlice),
+        pub struct NvDevApi {{
+            pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
+            pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NvBufferSlice,
+            pub restore_state: unsafe extern "C" fn(*mut c_void, NvBufferSlice),
         }}
 
         #[repr(C)]
-        pub struct NveHostApi {{
-            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NveHostCallbacks),
-            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
+        pub struct NvHostApi {{
+            pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
+            pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
         }}
 
         struct ProbeCdylib {{
-            cb: Option<NveHostCallbacks>,
+            cb: Option<NvHostCallbacks>,
             state_buf: Vec<u8>,
         }}
 
@@ -768,33 +768,33 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
             }}
         }}
 
-        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NveBufferSlice {{
-            NveBufferSlice {{ ptr: std::ptr::null(), len: 0 }}
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {{
+            NvBufferSlice {{ ptr: std::ptr::null(), len: 0 }}
         }}
-        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 {{ 0 }}
-        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NveBufferSlice) -> u32 {{ 0 }}
-        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NveBufferSlice {{
+        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 {{ 0 }}
+        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
+        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {{
             let app = unsafe {{ &mut *(h as *mut ProbeCdylib) }};
             append_log("snapshot_state");
-            NveBufferSlice {{ ptr: app.state_buf.as_ptr(), len: app.state_buf.len() }}
+            NvBufferSlice {{ ptr: app.state_buf.as_ptr(), len: app.state_buf.len() }}
         }}
-        unsafe extern "C" fn restore_state(_: *mut c_void, _: NveBufferSlice) {{}}
-        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {{
+        unsafe extern "C" fn restore_state(_: *mut c_void, _: NvBufferSlice) {{}}
+        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NvHostCallbacks) {{
             let app = unsafe {{ &mut *(h as *mut ProbeCdylib) }};
             app.cb = if cb.is_null() {{ None }} else {{ Some(unsafe {{ *cb }}) }};
         }}
-        unsafe extern "C" fn dispatch_host_events(_: *mut c_void, _: NveBufferSlice) -> u32 {{ 0 }}
+        unsafe extern "C" fn dispatch_host_events(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi {{ create, destroy, render, dispatch_events }};
-        static DEV_API: NveDevApi = NveDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
-        static HOST_API: NveHostApi = NveHostApi {{ bind_host, dispatch_host_events }};
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{ create, destroy, render, dispatch_events }};
+        static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
+        static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {{
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                1 => &SURFACE_API as *const NveSurfaceApi as *const c_void,
-                4 => &DEV_API as *const NveDevApi as *const c_void,
-                5 => &HOST_API as *const NveHostApi as *const c_void,
+                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                4 => &DEV_API as *const NvDevApi as *const c_void,
+                5 => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }}
         }}
@@ -857,19 +857,19 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
     assert!(sink.complete_ok(h1, b"w1".to_vec()));
     assert!(sink.complete_ok(h2, b"w2".to_vec()));
 
-    let mut bcast = NveHostEventBatchBuilder::new();
+    let mut bcast = NvHostEventBatchBuilder::new();
     assert_eq!(svc.drain_broadcasts_into(&mut bcast), 2);
-    let bc_recs: Vec<_> = NveHostEventBatchRef::parse(bcast.as_bytes()).unwrap().iter().collect();
-    assert_eq!(bc_recs[0].kind, NveHostEventKind::Push);
-    assert_eq!(bc_recs[1].kind, NveHostEventKind::Channel);
+    let bc_recs: Vec<_> = NvHostEventBatchRef::parse(bcast.as_bytes()).unwrap().iter().collect();
+    assert_eq!(bc_recs[0].kind, NvHostEventKind::Push);
+    assert_eq!(bc_recs[1].kind, NvHostEventKind::Channel);
 
-    let mut w0_b = NveHostEventBatchBuilder::new();
-    let mut w1_b = NveHostEventBatchBuilder::new();
-    let mut w2_b = NveHostEventBatchBuilder::new();
+    let mut w0_b = NvHostEventBatchBuilder::new();
+    let mut w1_b = NvHostEventBatchBuilder::new();
+    let mut w2_b = NvHostEventBatchBuilder::new();
     assert_eq!(svc.drain_batch_for_owner_into(0, &mut w0_b), 1);
     assert_eq!(svc.drain_batch_for_owner_into(10, &mut w1_b), 1);
     assert_eq!(svc.drain_batch_for_owner_into(20, &mut w2_b), 1);
-    assert_eq!(NveHostEventBatchRef::parse(w0_b.as_bytes()).unwrap().iter().next().unwrap().payload, b"w0");
-    assert_eq!(NveHostEventBatchRef::parse(w1_b.as_bytes()).unwrap().iter().next().unwrap().payload, b"w1");
-    assert_eq!(NveHostEventBatchRef::parse(w2_b.as_bytes()).unwrap().iter().next().unwrap().payload, b"w2");
+    assert_eq!(NvHostEventBatchRef::parse(w0_b.as_bytes()).unwrap().iter().next().unwrap().payload, b"w0");
+    assert_eq!(NvHostEventBatchRef::parse(w1_b.as_bytes()).unwrap().iter().next().unwrap().payload, b"w1");
+    assert_eq!(NvHostEventBatchRef::parse(w2_b.as_bytes()).unwrap().iter().next().unwrap().payload, b"w2");
 }

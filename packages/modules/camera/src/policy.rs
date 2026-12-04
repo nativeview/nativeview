@@ -1,16 +1,16 @@
 //! Single-source pure-Rust camera policy constants (`CAMERA_POLICY`) rendered for native hosts.
 //!
-//! Shared across [`crate::lifecycle`], `nve-camera-web`, and Apple ObjC (`nve_camera_policy.generated.h`)
-//! via [`nve_abi::nve_policy!`] (`[INV:host-policy-single-source]`).
+//! Shared across [`crate::lifecycle`], `nativeview-camera-web`, and Apple ObjC (`nv_camera_policy.generated.h`)
+//! via [`nativeview_abi::nv_policy!`] (`[INV:host-policy-single-source]`).
 
-use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
-nve_abi::nve_policy! {
-    /// Camera recording disk-space thresholds and manual-control bounds (`nve_camera::policy`).
+nativeview_abi::nv_policy! {
+    /// Camera recording disk-space thresholds and manual-control bounds (`nativeview_camera::policy`).
     pub policy CAMERA_POLICY = "camera" in PolicyHome::Module("camera"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
-            path: "packages/modules/camera/apple/Sources/NveCameraAppleCore/",
+            path: "packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/",
         },
         PolicyConsumer {
             lang: PolicyLang::C,

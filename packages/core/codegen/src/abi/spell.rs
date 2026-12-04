@@ -1,24 +1,24 @@
 //! Per-language spellings of ABI types, names, and values, called from the Askama templates.
 //!
-//! Every function takes the borrowed `nve-abi` descriptors directly. [`super::layout`] and
+//! Every function takes the borrowed `nativeview-abi` descriptors directly. [`super::layout`] and
 //! [`super::validate`] reject every type spelling a template cannot express before rendering
 //! starts, so the `/* unsupported */` fallback below is unreachable (and would fail the host
 //! compile if it were not).
 
-use nve_abi::schema::{AbiAliasDescriptor, AbiParamDescriptor};
+use nativeview_abi::schema::{AbiAliasDescriptor, AbiParamDescriptor};
 
 use super::layout::{FieldLayout, Scalar, Ty, Width};
 use super::model::{HexLiteral, U64Split};
 use crate::naming::{screaming_snake_to_camel_case, to_camel_case, to_pascal_case, to_snake_case};
 
-/// `SCREAMING_SNAKE` of a Rust identifier (`NveValueTag` -> `NVE_VALUE_TAG`, `hit_test` -> `HIT_TEST`).
+/// `SCREAMING_SNAKE` of a Rust identifier (`NvValueTag` -> `NV_VALUE_TAG`, `hit_test` -> `HIT_TEST`).
 pub fn screaming(name: &str) -> String {
     let mut s = to_snake_case(name);
     s.make_ascii_uppercase();
     s
 }
 
-/// `lowerCamel` of a snake / SCREAMING identifier (`NVE_ABI_MAGIC` -> `nveAbiMagic`). A leading `_`
+/// `lowerCamel` of a snake / SCREAMING identifier (`NV_ABI_MAGIC` -> `nvAbiMagic`). A leading `_`
 /// is dropped: Dart would make the name library-private.
 pub fn camel(name: &str) -> String {
     let name = name.trim_start_matches('_');
@@ -34,7 +34,7 @@ pub fn snake(name: &str) -> String {
     to_snake_case(name)
 }
 
-/// `UpperCamel` of a snake / dotted identifier (`nve.text_input` -> `NveTextInput`).
+/// `UpperCamel` of a snake / dotted identifier (`nv.text_input` -> `NvTextInput`).
 pub fn pascal(name: &str) -> String {
     to_pascal_case(&name.replace('.', "_"))
 }
@@ -81,24 +81,24 @@ pub fn java_int(value: &u64, hex: &bool) -> String {
     uint(value, &(*hex || *value > 0x7FFF_FFFF))
 }
 
-/// `NveNodeRow` -> `NODE_ROW` (Java / TS constant prefix of a record).
+/// `NvNodeRow` -> `NODE_ROW` (Java / TS constant prefix of a record).
 pub fn record_prefix(name: &str) -> String {
-    screaming(name.strip_prefix("Nve").unwrap_or(name))
+    screaming(name.strip_prefix("Nv").unwrap_or(name))
 }
 
-/// Constant prefix of one runtime ABI enum's values: its name without the `NveRuntime` / `Nve`
-/// namespace, `SCREAMING` (`NveRuntimeStatus` -> `STATUS`), so each enum owns its own prefix.
+/// Constant prefix of one runtime ABI enum's values: its name without the `NvRuntime` / `Nv`
+/// namespace, `SCREAMING` (`NvRuntimeStatus` -> `STATUS`), so each enum owns its own prefix.
 pub fn enum_prefix(name: &str) -> String {
     screaming(
-        name.strip_prefix("NveRuntime")
-            .or_else(|| name.strip_prefix("Nve"))
+        name.strip_prefix("NvRuntime")
+            .or_else(|| name.strip_prefix("Nv"))
             .unwrap_or(name),
     )
 }
 
-/// Constant name without the `NVE_` namespace (`NVE_ABI_MAGIC` -> `ABI_MAGIC`).
+/// Constant name without the `NV_` namespace (`NV_ABI_MAGIC` -> `ABI_MAGIC`).
 pub fn bare(name: &str) -> &str {
-    name.strip_prefix("NVE_").unwrap_or(name)
+    name.strip_prefix("NV_").unwrap_or(name)
 }
 
 /// Java `int` constants for a layout value: one constant when every data model agrees, else
@@ -200,7 +200,7 @@ pub mod c {
     }
 
     /// `16u`, `(sizeof(void*) == 8u ? 16u : 8u)`, or, when i386 System V differs from other 32-bit
-    /// targets, `(sizeof(void*) == 8u ? 24u : (NVE_ABI_U64_FIELD_ALIGN == 8u ? 16u : 12u))`.
+    /// targets, `(sizeof(void*) == 8u ? 24u : (NV_ABI_U64_FIELD_ALIGN == 8u ? 16u : 12u))`.
     pub fn width(w: &Width) -> String {
         if let Some(n) = w.fixed() {
             return format!("{n}u");
@@ -209,7 +209,7 @@ pub mod c {
             format!("{}u", w.p32())
         } else {
             format!(
-                "(NVE_ABI_U64_FIELD_ALIGN == 8u ? {}u : {}u)",
+                "(NV_ABI_U64_FIELD_ALIGN == 8u ? {}u : {}u)",
                 w.p32(),
                 w.i386()
             )
@@ -228,9 +228,9 @@ pub mod c {
 pub mod dart {
     use super::*;
 
-    /// Follows value-alias chains (`NodeId`/`NveNodeId` -> `u32`, `NveAppHandle` -> `*mut c_void`)
+    /// Follows value-alias chains (`NodeId`/`NvNodeId` -> `u32`, `NvAppHandle` -> `*mut c_void`)
     /// to their underlying ABI type, stopping at callbacks and aliases emitted as Dart typedefs
-    /// (`keep_aliases`, e.g. `NveRuntimeHandle`). Scalar aliases (`NveOverlayFlags` -> `u16`) are
+    /// (`keep_aliases`, e.g. `NvRuntimeHandle`). Scalar aliases (`NvOverlayFlags` -> `u16`) are
     /// never kept: `ffi.Struct` fields need annotated `int`s, and a Dart typedef of the same name
     /// would collide with the table enum class it mirrors.
     fn resolve_alias<'a>(
@@ -263,8 +263,8 @@ pub mod dart {
         !matches!(Ty::parse(alias.target), Ok(Ty::Scalar(_)))
     }
 
-    /// `dart:ffi` native type (`ffi.Uint32`, `ffi.Pointer<NveValue>`, `NveStrSlice`,
-    /// `ffi.Pointer<ffi.NativeFunction<NveRuntimeWakeNative>>`).
+    /// `dart:ffi` native type (`ffi.Uint32`, `ffi.Pointer<NvValue>`, `NvStrSlice`,
+    /// `ffi.Pointer<ffi.NativeFunction<NvRuntimeWakeNative>>`).
     pub fn native(
         aliases: &[AbiAliasDescriptor],
         keep_aliases: &[AbiAliasDescriptor],
@@ -389,7 +389,7 @@ pub mod dart {
         }
     }
 
-    /// Dart typedef stem of a C callback typedef (`NveRuntimeWakeFn` -> `NveRuntimeWake`).
+    /// Dart typedef stem of a C callback typedef (`NvRuntimeWakeFn` -> `NvRuntimeWake`).
     pub fn callback_stem(name: &str) -> &str {
         name.strip_suffix("Fn").unwrap_or(name)
     }

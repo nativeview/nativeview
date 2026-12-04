@@ -73,8 +73,8 @@ pub fn scan_web_backend_ast(
     const BANNED: &[&str] = &[
         "register_module",
         "register_extension",
-        "nve_camera",
-        "nve_motion",
+        "nativeview_camera",
+        "nativeview_motion",
         "CameraPreview",
         "MotionDriver",
     ];

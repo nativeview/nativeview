@@ -1,5 +1,5 @@
 use super::*;
-use crate::NVE_PRIMARY_SLOT_NONE;
+use crate::NV_PRIMARY_SLOT_NONE;
 
 #[test]
 fn node_and_surface_id_try_new_and_from_raw_reject_null_and_overflow() {
@@ -22,12 +22,12 @@ fn node_and_surface_id_try_new_and_from_raw_reject_null_and_overflow() {
     assert_eq!(NodeId::from_raw_or_null(max_node.raw()), max_node);
 
     // Validated FFI event view canonicalizes non-canonical index-0 bit patterns (e.g. from C PODs).
-    let corrupt_ev = [crate::NveEvent {
+    let corrupt_ev = [crate::NvEvent {
         // SAFETY: `SurfaceId` is `#[repr(transparent)]` over `u32`; simulating raw C POD bits.
         surface: unsafe { core::mem::transmute::<u32, SurfaceId>(0x0500_0000) },
         // SAFETY: `NodeId` is `#[repr(transparent)]` over `u32`; simulating raw C POD bits.
         node: unsafe { core::mem::transmute::<u32, NodeId>(0x0700_0000) },
-        ..crate::NveEvent::default()
+        ..crate::NvEvent::default()
     }];
     let batch = crate::ValidatedEvents::validate(&corrupt_ev, &[]).expect("valid empty-span event");
     let ev_ref = batch.get(0).unwrap();
@@ -91,7 +91,7 @@ fn index_zero_with_nonzero_generation_canonicalizes_to_null_at_all_ingresses() {
     assert_eq!(bad_surface.to_string(), "surface(null)");
     assert_eq!(SurfaceId::new(0, 255), SurfaceId::NULL);
 
-    // NveCodec ingress seals `0x0100_0000` -> canonical `NULL` and preserves live handles.
+    // NvCodec ingress seals `0x0100_0000` -> canonical `NULL` and preserves live handles.
     let bad_bytes = 0x0100_0000u32.to_le_bytes();
     assert_eq!(NodeId::decode_exact(&bad_bytes).unwrap(), NodeId::NULL);
     assert_eq!(SurfaceId::decode_exact(&bad_bytes).unwrap(), SurfaceId::NULL);
@@ -148,7 +148,7 @@ fn frame_id_next_skips_zero_on_wraparound() {
 
 #[test]
 fn primary_slot_none_matches_scene_abi_constant() {
-    assert_eq!(PrimarySlot::NONE.raw(), NVE_PRIMARY_SLOT_NONE);
+    assert_eq!(PrimarySlot::NONE.raw(), NV_PRIMARY_SLOT_NONE);
     assert!(PrimarySlot::NONE.is_none());
     assert_eq!(PrimarySlot::NONE.slot(), None);
     assert_eq!(PrimarySlot(3).slot(), Some(3));

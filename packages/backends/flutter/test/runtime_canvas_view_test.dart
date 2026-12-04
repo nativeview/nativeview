@@ -1,4 +1,4 @@
-// Live `libnve_runtime` + kitchen-sink app through NveCanvasController / NveCanvasView: layout at
+// Live `libnv_runtime` + kitchen-sink app through NvCanvasController / NvCanvasView: layout at
 // the widget size, painting, semantics, taps, wheel and drag scrolling, and teardown.
 // Libraries: see `src/live_runtime.dart`.
 import 'dart:ffi' as ffi;
@@ -9,12 +9,12 @@ import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
 /// Every text of the published scene in slot order.
-String _texts(NveSceneTree t) {
+String _texts(NvSceneTree t) {
   final table = t.s.findTable(TextTable.key);
   return [
     for (var i = 1; i < t.s.nodeCapacity; i++)
@@ -23,7 +23,7 @@ String _texts(NveSceneTree t) {
 }
 
 void main() {
-  late NveCanvasController c;
+  late NvCanvasController c;
 
   setUp(() => c = openKitchenSink());
 
@@ -69,7 +69,7 @@ void main() {
       });
     }
 
-    walk(tester.getSemantics(find.byType(NveCanvasView)));
+    walk(tester.getSemantics(find.byType(NvCanvasView)));
     expect(labels.where((l) => l.isNotEmpty).length, greaterThan(3));
     expect(labels.any((l) => l.contains(firstText!)), isTrue, reason: '"$firstText" in $labels');
     semantics.dispose();
@@ -83,7 +83,7 @@ void main() {
 
     final targets = c.withTree((t) => [
           for (var i = 1; i < t.s.nodeCapacity; i++)
-            if (t.s.isLive(i) && t.eventMask(i) & NveInteractionEventSet.press != 0)
+            if (t.s.isLive(i) && t.eventMask(i) & NvInteractionEventSet.press != 0)
               if (t.visualRect(i).center case final center
                   when (Offset.zero & liveSurface).contains(center) && t.deepestAt(center, (j) => j == i) == i)
                 center,
@@ -98,7 +98,7 @@ void main() {
     for (final target in targets.take(30)) {
       await tester.tapAt(target);
       await tester.pump(const Duration(milliseconds: 16));
-      expect(c.lastFrameDelta, lessThanOrEqualTo(NveCanvasController.maxFrameDelta));
+      expect(c.lastFrameDelta, lessThanOrEqualTo(NvCanvasController.maxFrameDelta));
       await settle(tester, c);
       if (c.withTree(_texts) != before) {
         changed = true;
@@ -108,9 +108,9 @@ void main() {
     expect(
       seen.map((e) => e.interaction),
       containsAllInOrder([
-        NveInteractionEvent.pointerDown,
-        NveInteractionEvent.pointerUp,
-        NveInteractionEvent.press,
+        NvInteractionEvent.pointerDown,
+        NvInteractionEvent.pointerUp,
+        NvInteractionEvent.press,
       ]),
     );
     expect(changed, isTrue, reason: 'a tap reaches the app and changes the painted text');
@@ -139,7 +139,7 @@ void main() {
     await settle(tester, c);
     final afterWheel = shiftY();
     expect(afterWheel, greaterThan(0), reason: 'wheel scroll published as a visual shift');
-    expect(seen.map((e) => e.scrollEvent), contains(NveScrollEvent.scroll));
+    expect(seen.map((e) => e.scrollEvent), contains(NvScrollEvent.scroll));
 
     seen.clear();
     final drag = await tester.startGesture(at);
@@ -148,7 +148,7 @@ void main() {
     await drag.up();
     await settle(tester, c);
     expect(shiftY(), greaterThan(afterWheel), reason: 'drag past slop scrolls content up');
-    expect(seen.map((e) => e.interaction), isNot(contains(NveInteractionEvent.press)), reason: 'a drag is no tap');
+    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.press)), reason: 'a drag is no tap');
 
     await tester.sendEventToBinding(pointer.scroll(const Offset(0, -1e6)));
     await settle(tester, c);
@@ -171,8 +171,8 @@ void main() {
 
     // Every interaction `state_rules` resource the kitchen sink publishes resolves through
     // `resources` while the scene is held, and rejects mismatched expected kinds.
-    final stateRulesKind = constId('nve.res.state_rules');
-    final otherKind = constId('nve.res.other_kind');
+    final stateRulesKind = constId('nv.res.state_rules');
+    final otherKind = constId('nv.res.other_kind');
     final payloads = c.withTree((t) {
       final table = t.s.findTable(InteractionTable.key);
       final sizes = <int>[];
@@ -210,15 +210,15 @@ void main() {
     c.restoreState(snapshot);
     await settle(tester, c);
     expect(c.frameCount, greaterThan(frames), reason: 'restore schedules the re-render tick');
-    expect(() => c.applyHotPatch(Uint8List(4)), throwsA(isA<RuntimeException>()), reason: 'malformed NVE_HOT_PATCH');
+    expect(() => c.applyHotPatch(Uint8List(4)), throwsA(isA<RuntimeException>()), reason: 'malformed NV_HOT_PATCH');
   });
 
   testWidgets('a painter swap disposes only an owned painter', (tester) async {
-    final custom = NveScenePainter();
-    Widget host(NveScenePainter? p) => Directionality(
-        textDirection: TextDirection.ltr, child: NveCanvasView(controller: c, painter: p));
+    final custom = NvScenePainter();
+    Widget host(NvScenePainter? p) => Directionality(
+        textDirection: TextDirection.ltr, child: NvCanvasView(controller: c, painter: p));
     await tester.pumpWidget(host(null));
-    final render = tester.renderObject<RenderNveCanvas>(find.byType(NveCanvasView));
+    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
     final owned = render.painter;
     expect(owned.isDisposed, isFalse);
     await tester.pumpWidget(host(custom));
@@ -235,27 +235,27 @@ void main() {
     custom.dispose();
   });
 
-  testWidgets('NveCanvasView updates tablePainters/layerPainters in place and disposes owned painter on unmount', (tester) async {
+  testWidgets('NvCanvasView updates tablePainters/layerPainters in place and disposes owned painter on unmount', (tester) async {
     final pA = _StubTablePainter('a');
     final tableRepaint = ChangeNotifier();
     final pB = _StubTablePainter('b', repaint: tableRepaint);
     final repaint = ChangeNotifier();
     final lA = _StubLayerPainter('la', repaint: repaint);
 
-    Widget host({List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) =>
+    Widget host({List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters}) =>
         Directionality(
           textDirection: TextDirection.ltr,
-          child: NveCanvasView(controller: c, tablePainters: tablePainters, layerPainters: layerPainters),
+          child: NvCanvasView(controller: c, tablePainters: tablePainters, layerPainters: layerPainters),
         );
 
     await tester.pumpWidget(host(tablePainters: [pA]));
-    final render = tester.renderObject<RenderNveCanvas>(find.byType(NveCanvasView));
+    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, isEmpty);
     expect(render.alwaysNeedsCompositing, isFalse);
 
-    // Updating tablePainters/layerPainters keeps the owned NveScenePainter instance (preserving caches)
+    // Updating tablePainters/layerPainters keeps the owned NvScenePainter instance (preserving caches)
     // and binds both table and layer repaint listenables.
     await tester.pumpWidget(host(tablePainters: [pA, pB], layerPainters: [lA]));
     expect(render.painter, same(owned), reason: 'owned painter updated in place without cache thrashing');
@@ -265,7 +265,7 @@ void main() {
     expect(owned.isDisposed, isFalse);
     expect(render.debugNeedsPaint, isFalse);
     tableRepaint.notifyListeners();
-    expect(render.debugNeedsPaint, isTrue, reason: 'NveTablePainter.repaint schedules RenderNveCanvas paint');
+    expect(render.debugNeedsPaint, isTrue, reason: 'NvTablePainter.repaint schedules RenderNvCanvas paint');
     await tester.pump();
     expect(render.debugNeedsPaint, isFalse);
 
@@ -276,20 +276,20 @@ void main() {
     repaint.dispose();
   });
 
-  testWidgets('NvePairedSurface forwards tablePainters, layerPainters, and explicit painter cleanly', (tester) async {
+  testWidgets('NvPairedSurface forwards tablePainters, layerPainters, and explicit painter cleanly', (tester) async {
     final pA = _StubTablePainter('pairA');
     final lA = _StubLayerPainter('pairLayer');
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: NvePairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
+      home: Scaffold(body: NvPairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
     ));
-    final render = tester.renderObject<RenderNveCanvas>(find.byType(NveCanvasView));
+    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, [lA]);
 
-    final explicit = NveScenePainter(tablePainters: [pA]);
+    final explicit = NvScenePainter(tablePainters: [pA]);
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: NvePairedSurface(controller: c, painter: explicit)),
+      home: Scaffold(body: NvPairedSurface(controller: c, painter: explicit)),
     ));
     expect(owned.isDisposed, isTrue, reason: 'previous owned painter disposed on swap to explicit painter');
     expect(render.painter, same(explicit));
@@ -300,9 +300,9 @@ void main() {
   });
 
   testWidgets('app-emitted events reach onAppEvent; a disposing listener stops delivery', (tester) async {
-    final f = NveCanvasController.open(
-      runtimeLibrary: runtimeLib('NVE_RUNTIME_LIB', 'nve_runtime'),
-      app: ffi.DynamicLibrary.open(runtimeLib('NVE_HOST_FIXTURE_APP_LIB', 'nve_host_fixture_app')),
+    final f = NvCanvasController.open(
+      runtimeLibrary: runtimeLib('NV_RUNTIME_LIB', 'nv_runtime'),
+      app: ffi.DynamicLibrary.open(runtimeLib('NV_HOST_FIXTURE_APP_LIB', 'nativeview_host_fixture_app')),
     );
     final seen = <RuntimeEvent>[];
     f.onAppEvent = seen.add;
@@ -315,7 +315,7 @@ void main() {
     f.tick();
     expect(seen.map((e) => e.name).toList(), ['malformed', 'props']);
     expect(seen[0].isCustom, isTrue);
-    expect(seen[0].value, isNull, reason: 'invalid NveBinValue payload decodes to null');
+    expect(seen[0].value, isNull, reason: 'invalid NvBinValue payload decodes to null');
     expect(seen[0].data, [0xFF], reason: 'raw malformed payload bytes are preserved');
     expect(seen[1].value, {'count': 1, 'keys': ['malformed'], 'ok': true, 'ratio': 0.5});
 
@@ -333,9 +333,9 @@ void main() {
   });
 
   testWidgets('a throwing onAppEvent listener never hides the published frame', (tester) async {
-    final f = NveCanvasController.open(
-      runtimeLibrary: runtimeLib('NVE_RUNTIME_LIB', 'nve_runtime'),
-      app: ffi.DynamicLibrary.open(runtimeLib('NVE_HOST_FIXTURE_APP_LIB', 'nve_host_fixture_app')),
+    final f = NvCanvasController.open(
+      runtimeLibrary: runtimeLib('NV_RUNTIME_LIB', 'nv_runtime'),
+      app: ffi.DynamicLibrary.open(runtimeLib('NV_HOST_FIXTURE_APP_LIB', 'nativeview_host_fixture_app')),
     );
     var notified = 0;
     f
@@ -356,7 +356,7 @@ void main() {
   testWidgets('controller swap and disposal tear down cleanly', (tester) async {
     await tester.pumpWidget(liveHost(c));
     await settle(tester, c);
-    final other = NveCanvasController.open(runtimeLibrary: runtimeLib('NVE_RUNTIME_LIB', 'nve_runtime'));
+    final other = NvCanvasController.open(runtimeLibrary: runtimeLib('NV_RUNTIME_LIB', 'nv_runtime'));
     await tester.pumpWidget(liveHost(other));
     await settle(tester, other);
     expect(other.withTree((t) => t.root), -1, reason: 'no app attached: empty frame');
@@ -371,7 +371,7 @@ void main() {
   });
 }
 
-final class _StubTablePainter extends NveTablePainter {
+final class _StubTablePainter extends NvTablePainter {
   _StubTablePainter(String name, {this.repaint}) : tableKey = constId('test.stub.$name');
 
   @override
@@ -381,10 +381,10 @@ final class _StubTablePainter extends NveTablePainter {
   final Listenable? repaint;
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}
 }
 
-final class _StubLayerPainter implements NveTableLayerPainter {
+final class _StubLayerPainter implements NvTableLayerPainter {
   _StubLayerPainter(String name, {this.repaint}) : tableKey = constId('test.stub.layer.$name');
 
   @override
@@ -394,5 +394,5 @@ final class _StubLayerPainter implements NveTableLayerPainter {
   final Listenable? repaint;
 
   @override
-  void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}
+  void paintLayer(PaintingContext context, NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}
 }

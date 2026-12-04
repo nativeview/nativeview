@@ -1,9 +1,9 @@
-//! Zero-allocation `CountingAlloc` guard + soundness/edge-case tests for `nve_abi::sink`
-//! (`SurfaceToken`, `NveBytesSink`, `with_bytes_sink`, `try_with_bytes_sink`,
+//! Zero-allocation `CountingAlloc` guard + soundness/edge-case tests for `nativeview_abi::sink`
+//! (`SurfaceToken`, `NvBytesSink`, `with_bytes_sink`, `try_with_bytes_sink`,
 //! `with_bytes_sink_once`, `AsyncBytesDoneGuard`, `into_async_bytes_done`).
 //!
 //! Intentionally compiled WITHOUT `#[cfg(feature = "wire")]` so every test also passes under
-//! `cargo test -p nve-abi --no-default-features`.
+//! `cargo test -p nativeview-abi --no-default-features`.
 
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
@@ -11,15 +11,15 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::id::SurfaceId;
-use nve_abi::sink::{
+use nativeview_abi::id::SurfaceId;
+use nativeview_abi::sink::{
     into_async_bytes_done, invoke_async_bytes_done, invoke_bytes_sink, sink_bytes,
     try_with_bytes_sink, try_with_bytes_sink_once, with_bytes_sink, with_bytes_sink_once,
-    AsyncBytesDoneGuard, BytesSinkError, NveBytesSink, SurfaceToken,
+    AsyncBytesDoneGuard, BytesSinkError, NvBytesSink, SurfaceToken,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn with_bytes_sink_zero_alloc_guard_with_positive_probe() {
@@ -200,7 +200,7 @@ fn with_bytes_sink_surfaces_corrupt_slices_reentrancy_duplicates_and_panics() {
     assert_eq!(res_huge, Err(BytesSinkError::CorruptSlice { len: huge_len }));
 
     // 4. Re-entrant invocation MUST NOT cause &mut aliasing UB and MUST return Err(Reentrant).
-    let reentrant_sink: Cell<Option<(NveBytesSink, *mut c_void)>> = Cell::new(None);
+    let reentrant_sink: Cell<Option<(NvBytesSink, *mut c_void)>> = Cell::new(None);
     let mut depth_seen = 0usize;
     let res_reentrant = with_bytes_sink(
         |slice| {

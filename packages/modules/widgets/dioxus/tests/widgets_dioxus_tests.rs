@@ -1,28 +1,28 @@
-//! End-to-end tests for `nve-widgets-dioxus`:
+//! End-to-end tests for `nativeview-widgets-dioxus`:
 //! 1. 24-entry `DioxusWidgetProducer` -> `WidgetScenePublisher` -> Rust `SceneReader::open()`.
 //! 2. `CountingAlloc` steady-state batch reuse verification.
-//! 3. `#[widget_action]` / `#[widget_rpc]` wired onto real `nve-ui::Button` & `nve-ui::Switch`,
-//!    plus zero-wrapper `Card { nve_table: widget_style().accentable().into(), ... }`.
+//! 3. `#[widget_action]` / `#[widget_rpc]` wired onto real `nativeview-ui::Button` & `nativeview-ui::Switch`,
+//!    plus zero-wrapper `Card { nv_table: widget_style().accentable().into(), ... }`.
 
 mod common;
 
 use dioxus_core_macro::{component, rsx};
 use dioxus_signals::{ReadableExt, Signal};
-use nve_abi::{EventBatchBuf, FrameId, NodeId as AbiNodeId, SceneFact, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_store::{FlatResource, NveTable};
-use nve_tables::tables::Visual;
-use nve_test_support::measure_allocs;
-use nve_toggle::Toggle;
-use nve_ui::{Button, Card, Switch};
-use nve_widgets::{
-    ImageAccentMode, NveWidgetBatch, WidgetAction, WidgetActionPayload, WidgetActionRequest,
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId as AbiNodeId, SceneFact, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_store::{FlatResource, NvTable};
+use nativeview_tables::tables::Visual;
+use nativeview_test_support::measure_allocs;
+use nativeview_toggle::Toggle;
+use nativeview_ui::{Button, Card, Switch};
+use nativeview_widgets::{
+    ImageAccentMode, NvWidgetBatch, WidgetAction, WidgetActionPayload, WidgetActionRequest,
     WidgetActionResult, WidgetActionRouter, WidgetEntryInput, WidgetFamily, WidgetProducer,
-    WidgetScenePublisher, WidgetStyle, WidgetTimelineMeta, WIDGET_ACTION_CODEC_NVE_CODEC,
+    WidgetScenePublisher, WidgetStyle, WidgetTimelineMeta, WIDGET_ACTION_CODEC_NV_CODEC,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
-use nve_widgets_dioxus::{
+use nativeview_widgets_dioxus::{
     press_action_for_domain, provide_widget_domain, rpc_press_action, toggle_action_for_domain,
     use_widget_entry, widget_style, DioxusWidgetProducer,
 };
@@ -32,7 +32,7 @@ use common::{
     RustSceneReader, TodoOp, TodoState,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[component]
 fn LightweightTimelineWidget() -> Element {
@@ -47,7 +47,7 @@ fn LightweightTimelineWidget() -> Element {
 
     rsx! {
         view {
-            nve_table: widget_style().container_relative_shape().accentable(),
+            nv_table: widget_style().container_relative_shape().accentable(),
             text { "{label}" }
         }
     }
@@ -67,7 +67,7 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
     assert_eq!(opts.len(), 1);
     assert_eq!(opts[0].id, "inbox");
 
-    let mut batch = NveWidgetBatch::begin_with(&producer, "todos", WidgetFamily::SystemMedium, &[])
+    let mut batch = NvWidgetBatch::begin_with(&producer, "todos", WidgetFamily::SystemMedium, &[])
         .expect("begin batch");
 
     let mut toggle_action_res_id = 0u32;
@@ -89,10 +89,10 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
             "entry {idx} missing `{expected_title}` in {texts:?}"
         );
 
-        // Verify `nve.widget.style` was attached directly onto `Card` (zero wrapper views).
+        // Verify `nv.widget.style` was attached directly onto `Card` (zero wrapper views).
         let style_tbl = reader
             .find_table(WidgetStyle::DESC.key)
-            .expect("nve.widget.style published");
+            .expect("nv.widget.style published");
         assert_eq!(style_tbl.row_count, 1);
         let mut saw_card_style = false;
         for n in 1..reader.rows.len() {
@@ -113,16 +113,16 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
         }
         assert!(saw_card_style);
 
-        // Verify `nve.toggle` on `Switch`.
+        // Verify `nv.toggle` on `Switch`.
         let toggle_tbl = reader
             .find_table(Toggle::DESC.key)
-            .expect("nve.toggle published");
+            .expect("nv.toggle published");
         assert_eq!(toggle_tbl.row_count, 1);
 
-        // Verify both `nve.widget.action` rows (Switch local action + Button RPC action).
+        // Verify both `nv.widget.action` rows (Switch local action + Button RPC action).
         let action_tbl = reader
             .find_table(WidgetAction::DESC.key)
-            .expect("nve.widget.action published");
+            .expect("nv.widget.action published");
         assert_eq!(action_tbl.row_count, 2);
 
         let mut saw_toggle_action = false;
@@ -137,13 +137,13 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
                 if action_id == set_todo_done::ACTION_ID {
                     assert_eq!(schema_hash, set_todo_done::SCHEMA_HASH);
                     assert_eq!(flags, WIDGET_ACTION_TAKES_TOGGLE_BOOL);
-                    assert_eq!(codec, WIDGET_ACTION_CODEC_NVE_CODEC);
+                    assert_eq!(codec, WIDGET_ACTION_CODEC_NV_CODEC);
                     toggle_action_res_id = payload_res_id;
                     saw_toggle_action = true;
                 } else if action_id == complete_task_rpc::ACTION_ID {
                     assert_eq!(schema_hash, complete_task_rpc::SCHEMA_HASH);
                     assert_eq!(flags, 0);
-                    assert_eq!(codec, WIDGET_ACTION_CODEC_NVE_CODEC);
+                    assert_eq!(codec, WIDGET_ACTION_CODEC_NV_CODEC);
                     rpc_action_res_id = payload_res_id;
                     saw_rpc_action = true;
                 }
@@ -152,7 +152,7 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
         assert!(saw_toggle_action && saw_rpc_action);
     }
 
-    // Verify canonical `WidgetActionPayload` resource round-trip through `NveWidgetBatch` and
+    // Verify canonical `WidgetActionPayload` resource round-trip through `NvWidgetBatch` and
     // `WidgetActionRouter`.
     let (kind, raw_payload) = batch
         .resource_payload(toggle_action_res_id)
@@ -175,7 +175,7 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
         .rpc(complete_task_rpc::descriptor())
         .build()
         .expect("build router");
-    let tmp = std::env::temp_dir().join(format!("nve_wd_router_{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv_wd_router_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let rpc_res = router
         .dispatch(
@@ -279,7 +279,7 @@ fn AppModeTodoScreen() -> Element {
 
     rsx! {
         Card {
-            nve_table: widget_style().accentable().to_table_attr(),
+            nv_table: widget_style().accentable().to_table_attr(),
             text { "{summary}" }
             Switch {
                 test_id: Some("todo-switch".to_owned()),

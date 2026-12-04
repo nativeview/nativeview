@@ -8,7 +8,7 @@ use crate::{Cli, Commands};
 
 #[test]
 fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
-    match Cli::try_parse_from(["nve", "codegen", "abi", "--check", "--out", "/tmp/abi"])
+    match Cli::try_parse_from(["nv", "codegen", "abi", "--check", "--out", "/tmp/abi"])
         .unwrap()
         .command
     {
@@ -21,7 +21,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         _ => panic!("expected Codegen Abi --check"),
     }
 
-    match Cli::try_parse_from(["nve", "codegen", "hybrid", "specs/crypto.rs"])
+    match Cli::try_parse_from(["nv", "codegen", "hybrid", "specs/crypto.rs"])
         .unwrap()
         .command
     {
@@ -36,7 +36,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "docs",
         "build",
         "--content",
@@ -69,13 +69,13 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
     }
 
     assert!(matches!(
-        Cli::try_parse_from(["nve", "docs", "check"]).unwrap().command,
+        Cli::try_parse_from(["nv", "docs", "check"]).unwrap().command,
         Commands::Docs {
             action: DocsAction::Check { .. }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nve", "docs", "check", "--generic"])
+        Cli::try_parse_from(["nv", "docs", "check", "--generic"])
             .unwrap()
             .command,
         Commands::Docs {
@@ -83,7 +83,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nve", "docs", "dev", "--port", "4173"])
+        Cli::try_parse_from(["nv", "docs", "dev", "--port", "4173"])
             .unwrap()
             .command,
         Commands::Docs {
@@ -93,12 +93,12 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
 
     // Prerender via --dylib
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "prerender",
         "--dylib",
         "/tmp/libmy_app.dylib",
         "--out",
-        "/tmp/frame0.nve2",
+        "/tmp/frame0.nv02",
         "--width",
         "1280",
         "--height",
@@ -127,7 +127,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
             assert!(package.is_none());
             assert!(manifest_path.is_none());
             assert!(!release);
-            assert_eq!(out, PathBuf::from("/tmp/frame0.nve2"));
+            assert_eq!(out, PathBuf::from("/tmp/frame0.nv02"));
             assert_eq!(width, 1280.0);
             assert_eq!(height, 800.0);
             assert_eq!(scale, 1.0);
@@ -139,7 +139,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
 
     // Prerender via --manifest-path + --package + --release
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "prerender",
         "--manifest-path",
         "/ext/Cargo.toml",
@@ -147,7 +147,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         "ext-app",
         "--release",
         "--out",
-        "/tmp/ext.nve2",
+        "/tmp/ext.nv02",
     ])
     .unwrap()
     .command
@@ -164,14 +164,14 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
             assert_eq!(package.as_deref(), Some("ext-app"));
             assert_eq!(manifest_path, Some(PathBuf::from("/ext/Cargo.toml")));
             assert!(release);
-            assert_eq!(out, PathBuf::from("/tmp/ext.nve2"));
+            assert_eq!(out, PathBuf::from("/tmp/ext.nv02"));
         }
         _ => panic!("expected Prerender --manifest-path"),
     }
 
-    // `nve build` and `nve run`
+    // `nv build` and `nv run`
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "build",
         "packages/modules/camera/example",
         "-t",
@@ -182,7 +182,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         "--out",
         "/tmp/cam-out",
         "--sdk-root",
-        "/opt/nve",
+        "/opt/nv",
         "--dry-run",
     ])
     .unwrap()
@@ -208,14 +208,14 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
             assert!(platforms.is_none());
             assert!(release);
             assert_eq!(out, Some(PathBuf::from("/tmp/cam-out")));
-            assert_eq!(sdk_root, Some(PathBuf::from("/opt/nve")));
+            assert_eq!(sdk_root, Some(PathBuf::from("/opt/nv")));
             assert!(dry_run);
         }
         _ => panic!("expected Build"),
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "build",
         "examples/embed-card",
         "--target",
@@ -243,7 +243,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "run",
         "packages/modules/app-scene/example",
         "--target",
@@ -252,7 +252,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         "iPhone 16 Pro",
         "--headless",
         "--pair-uri",
-        "nve://pair?host=127.0.0.1:9000",
+        "nv://pair?host=127.0.0.1:9000",
         "--dry-run",
     ])
     .unwrap()
@@ -269,14 +269,14 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
             assert_eq!(target.as_deref(), Some("ios-sim"));
             assert_eq!(device.as_deref(), Some("iPhone 16 Pro"));
             assert!(headless);
-            assert_eq!(pair_uri.as_deref(), Some("nve://pair?host=127.0.0.1:9000"));
+            assert_eq!(pair_uri.as_deref(), Some("nv://pair?host=127.0.0.1:9000"));
             assert!(dry_run);
         }
         _ => panic!("expected Run"),
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "run",
         "packages/modules/app-scene/example",
         "--target",
@@ -315,22 +315,22 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         _ => panic!("expected Run"),
     }
 
-    // `nve progress` subcommands
+    // `nv progress` subcommands
     assert!(matches!(
-        Cli::try_parse_from(["nve", "progress", "status"]).unwrap().command,
+        Cli::try_parse_from(["nv", "progress", "status"]).unwrap().command,
         Commands::Progress {
             action: crate::progress::ProgressAction::Status { .. }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nve", "progress", "check"]).unwrap().command,
+        Cli::try_parse_from(["nv", "progress", "check"]).unwrap().command,
         Commands::Progress {
             action: crate::progress::ProgressAction::Check { .. }
         }
     ));
     assert!(matches!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "progress",
             "set",
             "modules/camera",
@@ -347,7 +347,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
     ));
     assert!(matches!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "progress",
             "set",
             "--ui",
@@ -362,7 +362,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nve", "progress", "snapshot", "--label", "Slice 2"])
+        Cli::try_parse_from(["nv", "progress", "snapshot", "--label", "Slice 2"])
             .unwrap()
             .command,
         Commands::Progress {
@@ -371,36 +371,36 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
     ));
 
     // Invalid invocations must be rejected cleanly.
-    assert!(Cli::try_parse_from(["nve"]).is_err());
-    assert!(Cli::try_parse_from(["nve", "unknown"]).is_err());
-    assert!(Cli::try_parse_from(["nve", "bench", "--rows", "not_a_num"]).is_err());
-    assert!(Cli::try_parse_from(["nve", "dev", "--port", "99999"]).is_err());
-    assert!(Cli::try_parse_from(["nve", "pair", "--udp-port", "99999"]).is_err());
-    assert!(Cli::try_parse_from(["nve", "codegen", "import-rn"]).is_err());
-    assert!(Cli::try_parse_from(["nve", "codegen", "hybrid"]).is_err());
+    assert!(Cli::try_parse_from(["nv"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "unknown"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "bench", "--rows", "not_a_num"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "dev", "--port", "99999"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "pair", "--udp-port", "99999"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "codegen", "import-rn"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "codegen", "hybrid"]).is_err());
     // Prerender requires at least one of --dylib / --package / --manifest-path and forbids conflicts.
-    assert!(Cli::try_parse_from(["nve", "prerender", "--out", "/tmp/a.nve2"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "prerender", "--out", "/tmp/a.nv02"]).is_err());
     assert!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "docs",
             "check",
             "--generic",
             "--site-package",
-            "nve-docs-site",
+            "nativeview-docs-site",
         ])
         .is_err()
     );
     assert!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "prerender",
             "--dylib",
             "/tmp/a.dylib",
             "--package",
             "foo",
             "--out",
-            "/tmp/a.nve2",
+            "/tmp/a.nv02",
         ])
         .is_err()
     );

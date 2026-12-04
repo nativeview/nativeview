@@ -1,4 +1,4 @@
-//! Tier-2 little-endian binary serialization traits ([`NveEncode`], [`NveDecode`]) and standard
+//! Tier-2 little-endian binary serialization traits ([`NvEncode`], [`NvDecode`]) and standard
 //! implementations across primitives, slices, arrays, strings, options, and vectors.
 
 use crate::{
@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Trait for Tier-2 little-endian binary serialization into any [`ByteSink`].
-pub trait NveEncode {
+pub trait NvEncode {
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError>;
 
     #[doc(hidden)]
@@ -46,7 +46,7 @@ pub trait NveEncode {
 }
 
 /// Trait for Tier-2 little-endian binary deserialization from a [`ByteReader`].
-pub trait NveDecode: Sized {
+pub trait NvDecode: Sized {
     /// Conservative minimum encoded byte size used to bound vector pre-allocation.
     const MIN_ENCODED_BYTES: usize;
 
@@ -90,21 +90,21 @@ pub trait NveDecode: Sized {
     }
 }
 
-impl<T: NveEncode + ?Sized> NveEncode for &T {
+impl<T: NvEncode + ?Sized> NvEncode for &T {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         (**self).encode(w)
     }
 }
 
-impl NveEncode for () {
+impl NvEncode for () {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, _w: &mut W) -> Result<(), CodecError> {
         Ok(())
     }
 }
 
-impl NveDecode for () {
+impl NvDecode for () {
     const MIN_ENCODED_BYTES: usize = 0;
 
     #[inline]
@@ -118,14 +118,14 @@ impl NveDecode for () {
     }
 }
 
-impl NveEncode for bool {
+impl NvEncode for bool {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_bool(*self)
     }
 }
 
-impl NveDecode for bool {
+impl NvDecode for bool {
     const MIN_ENCODED_BYTES: usize = 1;
 
     #[inline]
@@ -144,7 +144,7 @@ impl NveDecode for bool {
     }
 }
 
-impl NveEncode for u8 {
+impl NvEncode for u8 {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_u8(*self)
@@ -164,7 +164,7 @@ impl NveEncode for u8 {
     }
 }
 
-impl NveDecode for u8 {
+impl NvDecode for u8 {
     const MIN_ENCODED_BYTES: usize = 1;
 
     #[inline]
@@ -186,14 +186,14 @@ impl NveDecode for u8 {
 macro_rules! impl_prim_codec {
     ($($ty:ty => ($read:ident, $put:ident, $size:expr, $zero:expr)),+ $(,)?) => {
         $(
-            impl NveEncode for $ty {
+            impl NvEncode for $ty {
                 #[inline]
                 fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
                     w.$put(*self)
                 }
             }
 
-            impl NveDecode for $ty {
+            impl NvDecode for $ty {
                 const MIN_ENCODED_BYTES: usize = $size;
 
                 #[inline]
@@ -229,14 +229,14 @@ impl_prim_codec!(
     f64 => (read_f64, put_f64, 8, 0.0),
 );
 
-impl NveEncode for usize {
+impl NvEncode for usize {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_u64(*self as u64)
     }
 }
 
-impl NveDecode for usize {
+impl NvDecode for usize {
     const MIN_ENCODED_BYTES: usize = 8;
 
     #[inline]
@@ -258,14 +258,14 @@ impl NveDecode for usize {
     }
 }
 
-impl<T: NveEncode, const N: usize> NveEncode for [T; N] {
+impl<T: NvEncode, const N: usize> NvEncode for [T; N] {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         T::encode_array(self, w)
     }
 }
 
-impl<T: NveDecode, const N: usize> NveDecode for [T; N] {
+impl<T: NvDecode, const N: usize> NvDecode for [T; N] {
     const MIN_ENCODED_BYTES: usize = N.saturating_mul(T::MIN_ENCODED_BYTES);
 
     #[inline]
@@ -274,14 +274,14 @@ impl<T: NveDecode, const N: usize> NveDecode for [T; N] {
     }
 }
 
-impl NveEncode for ByteBuf {
+impl NvEncode for ByteBuf {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_bytes_max(&self.0, DEFAULT_MAX_BYTES)
     }
 }
 
-impl NveDecode for ByteBuf {
+impl NvDecode for ByteBuf {
     const MIN_ENCODED_BYTES: usize = 4;
 
     #[inline]
@@ -290,21 +290,21 @@ impl NveDecode for ByteBuf {
     }
 }
 
-impl NveEncode for str {
+impl NvEncode for str {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_str_max(self, DEFAULT_MAX_BYTES)
     }
 }
 
-impl NveEncode for String {
+impl NvEncode for String {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_str_max(self, DEFAULT_MAX_BYTES)
     }
 }
 
-impl NveDecode for String {
+impl NvDecode for String {
     const MIN_ENCODED_BYTES: usize = 4;
 
     #[inline]
@@ -313,7 +313,7 @@ impl NveDecode for String {
     }
 }
 
-impl<T: NveEncode> NveEncode for Option<T> {
+impl<T: NvEncode> NvEncode for Option<T> {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         match self {
@@ -326,7 +326,7 @@ impl<T: NveEncode> NveEncode for Option<T> {
     }
 }
 
-impl<T: NveDecode> NveDecode for Option<T> {
+impl<T: NvDecode> NvDecode for Option<T> {
     const MIN_ENCODED_BYTES: usize = 1;
 
     #[inline]
@@ -335,21 +335,21 @@ impl<T: NveDecode> NveDecode for Option<T> {
     }
 }
 
-impl<T: NveEncode> NveEncode for [T] {
+impl<T: NvEncode> NvEncode for [T] {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         T::encode_slice(self, w)
     }
 }
 
-impl<T: NveEncode> NveEncode for Vec<T> {
+impl<T: NvEncode> NvEncode for Vec<T> {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         self.as_slice().encode(w)
     }
 }
 
-impl<T: NveDecode> NveDecode for Vec<T> {
+impl<T: NvDecode> NvDecode for Vec<T> {
     const MIN_ENCODED_BYTES: usize = 4;
 
     #[inline]
@@ -358,7 +358,7 @@ impl<T: NveDecode> NveDecode for Vec<T> {
     }
 }
 
-impl<A: NveEncode, B: NveEncode> NveEncode for (A, B) {
+impl<A: NvEncode, B: NvEncode> NvEncode for (A, B) {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         self.0.encode(w)?;
@@ -366,7 +366,7 @@ impl<A: NveEncode, B: NveEncode> NveEncode for (A, B) {
     }
 }
 
-impl<A: NveDecode, B: NveDecode> NveDecode for (A, B) {
+impl<A: NvDecode, B: NvDecode> NvDecode for (A, B) {
     const MIN_ENCODED_BYTES: usize = A::MIN_ENCODED_BYTES + B::MIN_ENCODED_BYTES;
 
     #[inline]

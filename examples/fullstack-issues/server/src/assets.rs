@@ -6,9 +6,9 @@ use std::path::{Component, Path, PathBuf};
 use bytes::Bytes;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use http::{Response, StatusCode};
-use nve_http_hyper::HttpBody;
-use nve_rpc::RpcStatus;
-use nve_server::protocol_error_response;
+use nativeview_http_hyper::HttpBody;
+use nativeview_rpc::RpcStatus;
+use nativeview_server::protocol_error_response;
 
 /// Request path of the external WASM boot module (served by the Rust server itself, so
 /// `hosts/web-shell/build.sh` wiping `pkg/issues` never deletes it).
@@ -21,8 +21,8 @@ const m = await (await fetch('/pkg/issues/manifest.json', { cache: 'no-cache' })
 const wasmRes = fetch('/pkg/issues/' + m.wasm);
 const mod = await import('/pkg/issues/' + m.js);
 await mod.default({ module_or_path: wasmRes });
-window.__nveIssuesMod = mod;
-window.__nveIssuesController = mod.start_issues_app('app', '');
+window.__nvIssuesMod = mod;
+window.__nvIssuesController = mod.start_issues_app('app', '');
 ";
 
 /// Mutable entry points (`boot.js`, `manifest.json`, test routes): always revalidated, so a
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn only_content_hash_directory_assets_are_immutable() {
-        let hashed = "78862642eae79244/nve_web_shell_bg.wasm";
+        let hashed = "78862642eae79244/nativeview_web_shell_bg.wasm";
         assert_eq!(asset_cache_control(hashed), CACHE_IMMUTABLE);
         assert_eq!(asset_cache_control("78862642eae79244/snippets/a/b.js"), CACHE_IMMUTABLE);
         for mutable in [
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn resolve_safe_subpath_rejects_parent_dir_even_inside_root() {
         let tmp = std::env::temp_dir().join(format!(
-            "nve-issues-subpath-unit-{}",
+            "nv-issues-subpath-unit-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&tmp);

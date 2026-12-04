@@ -1,10 +1,10 @@
 //! Zero-allocation pure-Rust anchored overlay collision-flipping, viewport clamping,
 //! auto-sizing, arrow center tracking, and submenu safe-polygon hover corridor solver.
 //!
-//! Shared across `nve-layout` (Skia / native top-layer reconciliation), `nve-backend-web`
-//! (CSS Anchor Positioning fallback), and `nve-ui` (`nve_ui::positioning`).
+//! Shared across `nativeview-layout` (Skia / native top-layer reconciliation), `nativeview-backend-web`
+//! (CSS Anchor Positioning fallback), and `nativeview-ui` (`nativeview_ui::positioning`).
 
-pub use nve_tables::tables::{Alignment, OverlayPlacement as Placement, Side};
+pub use nativeview_tables::tables::{Alignment, OverlayPlacement as Placement, Side};
 
 const EPS: f32 = 1e-4;
 

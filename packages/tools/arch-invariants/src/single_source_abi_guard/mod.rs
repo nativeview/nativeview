@@ -7,11 +7,11 @@
 //! baseline entries (all three allowlists in [`baseline`] are ratcheted shrink-only in
 //! `crate::placement::growth::RATCHET_TABLES`):
 //! - **Rule A**: Non-generated production C/C++/ObjC files under `packages/` or `hosts/` MUST NOT
-//!   contain static `offsetof` / `NVE_OFFSETOF` / `__builtin_offsetof` assertions (`static_assert`,
-//!   `_Static_assert`, `NVE_STATIC_ASSERT`, `C_ASSERT`).
+//!   contain static `offsetof` / `NV_OFFSETOF` / `__builtin_offsetof` assertions (`static_assert`,
+//!   `_Static_assert`, `NV_STATIC_ASSERT`, `C_ASSERT`).
 //! - **Rule B**: Non-generated production C/C++ headers MUST NOT define `struct`/`enum`/`union`/
-//!   `class` types named `Nve<Name>` duplicating a Rust `#[repr(C|transparent|<int>)]` item (or
-//!   `#[nve_abi(name = "Nve...")]`) under `packages/` or `hosts/`.
+//!   `class` types named `Nv<Name>` duplicating a Rust `#[repr(C|transparent|<int>)]` item (or
+//!   `#[nativeview_abi(name = "Nv...")]`) under `packages/` or `hosts/`.
 //! - **Rule C**: Production Rust files under `packages/` or `hosts/` outside `packages/core/abi/`
 //!   MUST NOT hand-lock `offset_of!` on structs unless explicitly listed in [`RULE_C_ALLOWED_OFFSET_OF`].
 
@@ -26,8 +26,8 @@ use crate::source_files::is_production_source;
 use crate::{is_self_invariant_file, line_at, RepoIndex, Violation};
 
 pub use baseline::{RULE_A_LEGACY_FILES, RULE_B_LEGACY_MIRRORS, RULE_C_ALLOWED_OFFSET_OF};
-pub use c_rules::{extract_header_nve_definitions, scan_c_offsetof_asserts};
-pub use rust_rules::{collect_rust_repr_nve_types, extract_rust_offset_of_targets};
+pub use c_rules::{extract_header_nv_definitions, scan_c_offsetof_asserts};
+pub use rust_rules::{collect_rust_repr_nv_types, extract_rust_offset_of_targets};
 
 const HEADER_EXTS: &[&str] = &[".h", ".hpp", ".hh", ".hxx", ".inl"];
 const C_FAMILY_EXTS: &[&str] = &[
@@ -70,9 +70,9 @@ pub fn is_rule_c_excluded_rust_path(rel: &str) -> bool {
         || is_self_invariant_file(rel)
 }
 
-pub(crate) fn is_nve_type_name(s: &str) -> bool {
-    s.starts_with("Nve")
-        && s.as_bytes().get(3).is_some_and(u8::is_ascii_uppercase)
+pub(crate) fn is_nv_type_name(s: &str) -> bool {
+    s.starts_with("Nv")
+        && s.as_bytes().get(2).is_some_and(u8::is_ascii_uppercase)
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
@@ -86,7 +86,7 @@ pub fn evaluate_single_source_abi(
     rule_c_allow: &[(&str, &str)],
 ) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let mut rust_nve_types: BTreeMap<String, String> = BTreeMap::new();
+    let mut rust_nv_types: BTreeMap<String, String> = BTreeMap::new();
     let mut rule_c_seen: BTreeSet<(String, String)> = BTreeSet::new();
 
     for (rel, raw) in rust_files {
@@ -99,7 +99,7 @@ pub fn evaluate_single_source_abi(
             continue;
         };
         if has_repr {
-            collect_rust_repr_nve_types(rel, &ast, &mut rust_nve_types);
+            collect_rust_repr_nv_types(rel, &ast, &mut rust_nv_types);
         }
         if has_offset_of && !is_rule_c_excluded_rust_path(rel) {
             let mut reported_types = BTreeSet::new();
@@ -112,7 +112,7 @@ pub fn evaluate_single_source_abi(
                         line,
                         line_at(raw, line),
                         format!(
-                            "Hand-locked `offset_of!({ty}, ...)` outside `packages/core/abi` ([INV:single-source-generated-abi]); move FFI structs to `packages/core/abi` with `#[derive(NveAbi)]` or `packages/modules/<cap>/src/spec.rs`"
+                            "Hand-locked `offset_of!({ty}, ...)` outside `packages/core/abi` ([INV:single-source-generated-abi]); move FFI structs to `packages/core/abi` with `#[derive(NvAbi)]` or `packages/modules/<cap>/src/spec.rs`"
                         ),
                     ));
                 }
@@ -138,8 +138,8 @@ pub fn evaluate_single_source_abi(
 
         // Rule B (headers only).
         if *is_header {
-            for (name, line) in c_rules::extract_header_nve_definitions_tokens(text, &tokens) {
-                if let Some(rust_rel) = rust_nve_types.get(&name) {
+            for (name, line) in c_rules::extract_header_nv_definitions_tokens(text, &tokens) {
+                if let Some(rust_rel) = rust_nv_types.get(&name) {
                     let is_legacy = rule_b_allow.iter().any(|&(h, t)| h == rel && t == name);
                     if is_legacy {
                         rule_b_seen_legacy.insert((rel.clone(), name));
@@ -149,7 +149,7 @@ pub fn evaluate_single_source_abi(
                             line,
                             line_at(text, line),
                             format!(
-                                "Hand-written C/C++ definition `{name}` duplicates Rust ABI type in `{rust_rel}` ([INV:single-source-generated-abi]); use `#[derive(NveAbi)]` in `packages/core/abi` or `spec/*.nve.rs` and `nve codegen abi`"
+                                "Hand-written C/C++ definition `{name}` duplicates Rust ABI type in `{rust_rel}` ([INV:single-source-generated-abi]); use `#[derive(NvAbi)]` in `packages/core/abi` or `spec/*.nv.rs` and `nv codegen abi`"
                             ),
                         ));
                     }

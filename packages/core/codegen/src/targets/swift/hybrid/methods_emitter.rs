@@ -1,5 +1,5 @@
-//! Swift hybrid client methods: argument marshalling into C slices / `NveValue` trees, the vtable
-//! call, `Result` status handling, and return decoding. Locals carry an `_nve` prefix and members
+//! Swift hybrid client methods: argument marshalling into C slices / `NvValue` trees, the vtable
+//! call, `Result` status handling, and return decoding. Locals carry an `_nv` prefix and members
 //! are reached through `self.`, so no user parameter name can shadow them.
 
 use crate::writer::CodeWriter;
@@ -26,7 +26,7 @@ pub(super) fn emit_swift_client_method(
     writeln!(out, "    public {} {{", swift_method_sig(method));
     writeln!(
         out,
-        "        guard let _nveFn = self.vtable.pointee.{entry} else {{ throw HybridError.nullFunction(\"{cname}\") }}"
+        "        guard let _nvFn = self.vtable.pointee.{entry} else {{ throw HybridError.nullFunction(\"{cname}\") }}"
     );
 
     let mut scopes: Vec<Scope> = Vec::new();
@@ -35,8 +35,8 @@ pub(super) fn emit_swift_client_method(
 
     for (idx, p) in method.params.iter().enumerate() {
         let pname = swift_ident(&p.name);
-        let arg = format!("_nveArg{idx}");
-        let pin = format!("_nvePin{idx}");
+        let arg = format!("_nvArg{idx}");
+        let pin = format!("_nvPin{idx}");
         if let (HybridType::Optional(inner), Some(suffix)) = (&p.ty, p.ty.optional_pod_suffix(spec))
         {
             let zero = if matches!(inner.as_ref(), HybridType::Bool) {
@@ -45,20 +45,20 @@ pub(super) fn emit_swift_client_method(
                 swift_c_zero_value(inner, spec)
             };
             let (try_, value) = match inner.as_ref() {
-                HybridType::Bool => ("", "(_nveSome ? UInt8(1) : UInt8(0))"),
-                HybridType::Enum(_) => ("", "_nveSome.rawValue"),
-                HybridType::Struct(_) => ("try ", "try _nveSome.toAbi()"),
-                _ => ("", "_nveSome"),
+                HybridType::Bool => ("", "(_nvSome ? UInt8(1) : UInt8(0))"),
+                HybridType::Enum(_) => ("", "_nvSome.rawValue"),
+                HybridType::Struct(_) => ("try ", "try _nvSome.toAbi()"),
+                _ => ("", "_nvSome"),
             };
             writeln!(
                 out,
-                "        let {arg} = {try_}{pname}.map {{ _nveSome in NveHybridOpt{suffix}(is_some: 1, value: {value}) }} ?? NveHybridOpt{suffix}(is_some: 0, value: {zero})"
+                "        let {arg} = {try_}{pname}.map {{ _nvSome in NvHybridOpt{suffix}(is_some: 1, value: {value}) }} ?? NvHybridOpt{suffix}(is_some: 0, value: {zero})"
             );
             call_args.push(arg);
             continue;
         }
         let buffer_slice = Some(format!(
-            "let {arg} = NveBufferSlice(ptr: {pin}.baseAddress, len: {pin}.count)"
+            "let {arg} = NvBufferSlice(ptr: {pin}.baseAddress, len: {pin}.count)"
         ));
         match &p.ty {
             HybridType::Bool
@@ -85,11 +85,11 @@ pub(super) fn emit_swift_client_method(
             }
             HybridType::String => {
                 // Native strings are contiguous UTF-8, so `withUTF8` pins them without a copy.
-                writeln!(out, "        var _nveStr{idx} = {pname}");
+                writeln!(out, "        var _nvStr{idx} = {pname}");
                 scopes.push(Scope {
-                    open: format!("_nveStr{idx}.withUTF8 {{ {pin} in"),
+                    open: format!("_nvStr{idx}.withUTF8 {{ {pin} in"),
                     slice: Some(format!(
-                        "let {arg} = NveStrSlice(ptr: {pin}.baseAddress, len: {pin}.count)"
+                        "let {arg} = NvStrSlice(ptr: {pin}.baseAddress, len: {pin}.count)"
                     )),
                 });
             }
@@ -100,16 +100,16 @@ pub(super) fn emit_swift_client_method(
             HybridType::Value => {
                 if !has_tree {
                     has_tree = true;
-                    writeln!(out, "        let _nveTree = NveValueTree()");
+                    writeln!(out, "        let _nvTree = NvValueTree()");
                     scopes.push(Scope {
-                        open: "withExtendedLifetime(_nveTree) {".to_string(),
+                        open: "withExtendedLifetime(_nvTree) {".to_string(),
                         slice: None,
                     });
                 }
-                writeln!(out, "        let {arg} = try _nveTree.value({pname})");
+                writeln!(out, "        let {arg} = try _nvTree.value({pname})");
             }
             other => {
-                let w = format!("_nveW{idx}");
+                let w = format!("_nvW{idx}");
                 writeln!(out, "        var {w} = BinWriter()");
                 emit_swift_bin_write(out, "        ", &w, &pname, other, 0);
                 scopes.push(Scope {
@@ -137,31 +137,31 @@ pub(super) fn emit_swift_client_method(
     }
 
     match &method.return_type {
-        HybridType::Void => writeln!(out, "{indent}_nveFn({})", call_args.join(", ")),
+        HybridType::Void => writeln!(out, "{indent}_nvFn({})", call_args.join(", ")),
         HybridType::Result { ok, .. } => {
             let has_ok = !matches!(ok.as_ref(), HybridType::Void);
             if has_ok {
-                writeln!(out, "{indent}var _nveRawOk = {}", swift_c_return_zero_value(ok, spec));
-                call_args.push("&_nveRawOk".to_string());
+                writeln!(out, "{indent}var _nvRawOk = {}", swift_c_return_zero_value(ok, spec));
+                call_args.push("&_nvRawOk".to_string());
             }
-            writeln!(out, "{indent}var _nveRawErr = NveHybridOwnedBytes(ptr: nil, len: 0, cap: 0)");
-            call_args.push("&_nveRawErr".to_string());
-            writeln!(out, "{indent}let _nveStatus = _nveFn({})", call_args.join(", "));
-            writeln!(out, "{indent}if _nveStatus != HybridStatus.ok.rawValue {{");
-            writeln!(out, "{indent}    let _nveMessage = self.takeString(_nveRawErr)");
+            writeln!(out, "{indent}var _nvRawErr = NvHybridOwnedBytes(ptr: nil, len: 0, cap: 0)");
+            call_args.push("&_nvRawErr".to_string());
+            writeln!(out, "{indent}let _nvStatus = _nvFn({})", call_args.join(", "));
+            writeln!(out, "{indent}if _nvStatus != HybridStatus.ok.rawValue {{");
+            writeln!(out, "{indent}    let _nvMessage = self.takeString(_nvRawErr)");
             writeln!(
                 out,
-                "{indent}    if !_nveMessage.isEmpty {{ throw HybridError.remote(_nveMessage) }}"
+                "{indent}    if !_nvMessage.isEmpty {{ throw HybridError.remote(_nvMessage) }}"
             );
-            writeln!(out, "{indent}    try HybridStatus.check(_nveStatus)");
+            writeln!(out, "{indent}    try HybridStatus.check(_nvStatus)");
             writeln!(out, "{indent}}}");
             if has_ok {
-                emit_swift_return_decode(out, &indent, "_nveRawOk", ok, spec);
+                emit_swift_return_decode(out, &indent, "_nvRawOk", ok, spec);
             }
         }
         other => {
-            writeln!(out, "{indent}let _nveRet = _nveFn({})", call_args.join(", "));
-            emit_swift_return_decode(out, &indent, "_nveRet", other, spec);
+            writeln!(out, "{indent}let _nvRet = _nvFn({})", call_args.join(", "));
+            emit_swift_return_decode(out, &indent, "_nvRet", other, spec);
         }
     }
 
@@ -238,12 +238,12 @@ fn emit_swift_return_decode(
         other => {
             // Validated up front (container bounds, depth, UTF-8, exactly one value; allocation-free),
             // so the typed decode below only reads a well-formed reply.
-            writeln!(out, "{indent}let _nveBytes = self.takeBytes({var})");
-            writeln!(out, "{indent}try BinReader.validate(_nveBytes)");
-            writeln!(out, "{indent}var _nveR = BinReader(_nveBytes)");
-            writeln!(out, "{indent}let _nveOut: {}", swift_type(other));
-            emit_swift_bin_read(out, indent, "_nveR", "_nveOut", other, 0);
-            writeln!(out, "{indent}return _nveOut");
+            writeln!(out, "{indent}let _nvBytes = self.takeBytes({var})");
+            writeln!(out, "{indent}try BinReader.validate(_nvBytes)");
+            writeln!(out, "{indent}var _nvR = BinReader(_nvBytes)");
+            writeln!(out, "{indent}let _nvOut: {}", swift_type(other));
+            emit_swift_bin_read(out, indent, "_nvR", "_nvOut", other, 0);
+            writeln!(out, "{indent}return _nvOut");
         }
     }
 }

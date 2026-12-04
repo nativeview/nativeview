@@ -4,10 +4,10 @@
 //! - 2x HiDPI fractional blur (`0.4`, `0.6`, `0.8`) parity for BOTH outer & inset shadows
 //! - Group `opacity < 1.0`, nested rounded clips, and `border_radius > half_extent` (pill/circle)
 
-use nve_abi::SurfaceId;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{BoxShadow, BoxShadows, Layout, Overflow, Position, Transform, Visual};
+use nativeview_abi::SurfaceId;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{BoxShadow, BoxShadows, Layout, Overflow, Position, Transform, Visual};
 
 use super::{assert_renders_ink, build_single_box, luma, render_skia, BoxSpec, BG_CLEAR};
 use crate::retained::oracle_tests::assert_scene_matches_fresh_display_list;

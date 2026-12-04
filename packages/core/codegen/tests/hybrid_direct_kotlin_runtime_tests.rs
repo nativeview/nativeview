@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
@@ -29,7 +29,7 @@ fn workspace_root() -> PathBuf {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_kotlin_runtime_{tag}_{}",
+        "nv_direct_kotlin_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -87,9 +87,9 @@ fn find_jdk_include_dirs() -> Option<(PathBuf, PathBuf)> {
 }
 
 const KOTLIN_DIRECT_MAIN_KT: &str = r#"
-package dev.nve.hybrid
+package io.github.nativeview.hybrid
 
-import dev.nve.host.WireCodec
+import io.github.nativeview.host.WireCodec
 
 fun check(cond: Boolean, msg: String) {
     if (!cond) throw AssertionError("FAILED: $msg")
@@ -141,7 +141,7 @@ fun main(args: Array<String>) {
     var surrogateCaught = false
     try {
         WireCodec.utf8BytesStrict("\uD800")
-    } catch (_: dev.nve.host.BinCodecException) {
+    } catch (_: io.github.nativeview.host.BinCodecException) {
         surrogateCaught = true
     }
     check(surrogateCaught, "utf8BytesStrict must reject lone UTF-16 surrogates")
@@ -165,15 +165,15 @@ fun main(args: Array<String>) {
         override fun clear(surfaceToken: Long) { clipText = null }
     }
     val clipReg = ClipboardHostRegistration(clipImpl)
-    val rNone = WireCodec.Reader(clipReg._nveDispatchReadText(1L))
+    val rNone = WireCodec.Reader(clipReg._nvDispatchReadText(1L))
     check(rNone.readI32() == WireCodec.ModStatus.OK_NONE.code, "dispatch OkNone")
     rNone.requireEnd()
 
-    val rWrite = WireCodec.Reader(clipReg._nveDispatchWriteText(1L, "kotlin 🚀"))
+    val rWrite = WireCodec.Reader(clipReg._nvDispatchWriteText(1L, "kotlin 🚀"))
     check(rWrite.readI32() == WireCodec.ModStatus.OK.code, "dispatch writeText Ok")
     rWrite.requireEnd()
 
-    val rawRead = clipReg._nveDispatchReadText(1L)
+    val rawRead = clipReg._nvDispatchReadText(1L)
     val rRead = WireCodec.Reader(rawRead)
     check(rRead.readI32() == WireCodec.ModStatus.OK.code, "dispatch readText Ok")
     check(String(rawRead, 4, rawRead.size - 4, Charsets.UTF_8) == "kotlin 🚀", "dispatch readText utf8")
@@ -213,8 +213,8 @@ fun main(args: Array<String>) {
         FileDialogHostBridge.create(object : HybridFileDialogHost {
             override fun openFiles(surfaceToken: Long, requestId: Long, options: FilePickerOptions, onDone: (Int, List<PickedFile>?) -> Unit) {}
             override fun pickFolder(surfaceToken: Long, requestId: Long, title: String?, onDone: (Int, String?) -> Unit) {
-                // P2-3: Returning a lone UTF-16 surrogate triggers BinCodecException inside `_nveCb`;
-                // `_nveCb` must catch it and invoke `_completeAsync(..., CODEC, null)` so Rust never hangs.
+                // P2-3: Returning a lone UTF-16 surrogate triggers BinCodecException inside `_nvCb`;
+                // `_nvCb` must catch it and invoke `_completeAsync(..., CODEC, null)` so Rust never hangs.
                 onDone(WireCodec.ModStatus.OK.code, "\uD800")
             }
         }).use { reg ->
@@ -230,15 +230,15 @@ fun main(args: Array<String>) {
 "#;
 
 const FIXED_ARRAY_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "fixed_kotlin")]
+#[nativeview_hybrid_spec(namespace = "fixed_kotlin")]
 pub mod ffi {
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     #[repr(C)]
     pub struct FixedVec4 {
         pub values: [i32; 4],
     }
 
-    #[nve_hybrid_module(name = "FixedEcho", binding = "direct", impl = "rust", stateless = true)]
+    #[nv_hybrid_module(name = "FixedEcho", binding = "direct", impl = "rust", stateless = true)]
     pub trait FixedEchoSpec {
         fn sum(v: FixedVec4) -> i32;
     }
@@ -251,21 +251,21 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use direct_services::{
     DirectCounterHybrid, DirectMathHybrid, ThemeSnapshot, decode_clipboard_on_text_changed,
 };
-use nve_abi::NveModStatus;
+use nativeview_abi::NvModStatus;
 
 struct MathImpl;
 impl DirectMathHybrid for MathImpl {
     fn add(a: i64, b: i64) -> i64 { a + b }
     fn format_label(prefix: &str, value: i32) -> String { format!("{prefix}:{value}") }
     fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> { data.iter().map(|b| b ^ key).collect() }
-    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
-        if b == 0 { Err(NveModStatus::InvalidArg) } else { Ok(a / b) }
+    fn checked_div(a: i64, b: i64) -> Result<i64, NvModStatus> {
+        if b == 0 { Err(NvModStatus::InvalidArg) } else { Ok(a / b) }
     }
     fn parse_non_empty(raw: Option<String>) -> Result<Option<String>, String> {
         match raw { None => Ok(None), Some(s) => Ok(Some(s)) }
     }
     fn echo_theme(snapshot: ThemeSnapshot) -> ThemeSnapshot { snapshot }
-    fn compute_async(_id: u64, seed: u64, done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static) {
+    fn compute_async(_id: u64, seed: u64, done: impl FnOnce(Result<String, NvModStatus>) + Send + 'static) {
         if seed == 999_001 {
             let _keep = done;
             panic!("jni panic before done");
@@ -291,8 +291,8 @@ impl Default for CounterImpl {
 }
 impl DirectCounterHybrid for CounterImpl {
     fn increment(&mut self, delta: i32) -> i32 { self.count.fetch_add(delta, Ordering::SeqCst) + delta }
-    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> { Ok(self.tag.lock().unwrap().clone()) }
-    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> { *self.tag.lock().unwrap() = tag; Ok(()) }
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NvModStatus> { Ok(self.tag.lock().unwrap().clone()) }
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NvModStatus> { *self.tag.lock().unwrap() = tag; Ok(()) }
     fn set_theme(&mut self, theme: Option<ThemeSnapshot>) -> Option<ThemeSnapshot> {
         let mut g = self.theme.lock().unwrap();
         let p = *g; *g = theme; p
@@ -301,7 +301,7 @@ impl DirectCounterHybrid for CounterImpl {
 direct_services::export_direct_counter_direct!(CounterImpl);
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_decode_opt_text_event(ptr: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn nv_test_decode_opt_text_event(ptr: *const u8, len: usize) -> i32 {
     let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
     match decode_clipboard_on_text_changed(bytes) {
         Ok(ev) => match ev.text.as_deref() {
@@ -325,7 +325,7 @@ const JNI_DIRECT_HARNESS_CPP: &str = r#"
 
 #include "DirectServicesHybridJni.generated.cpp"
 
-extern "C" int32_t nve_test_decode_opt_text_event(const uint8_t* ptr, size_t len);
+extern "C" int32_t nv_test_decode_opt_text_event(const uint8_t* ptr, size_t len);
 
 static std::string g_clip_text;
 static uint64_t g_last_async_req = 0;
@@ -337,49 +337,49 @@ static int g_wire_reg_calls = 0;
 
 static int32_t mock_reg_ops(uint32_t, uint64_t, const void*, size_t) {
   ++g_reg_calls;
-  return NVE_MOD_OK;
+  return NV_MOD_OK;
 }
 static uint32_t mock_unreg_ops(uint32_t, uint64_t, const void*) {
   ++g_unreg_calls;
   return 1u;
 }
-static int32_t mock_reg_wire_bridge(uint32_t, uint64_t, NveDirectWireBridgeFn fn) {
+static int32_t mock_reg_wire_bridge(uint32_t, uint64_t, NvDirectWireBridgeFn fn) {
   assert(fn != nullptr);
   ++g_wire_reg_calls;
-  return NVE_MOD_OK;
+  return NV_MOD_OK;
 }
-static int32_t mock_event_sink(void*, NveSurfaceToken, uint32_t, uint32_t, uint32_t, const uint8_t* ptr, size_t len) {
-  return nve_test_decode_opt_text_event(ptr, len);
+static int32_t mock_event_sink(void*, NvSurfaceToken, uint32_t, uint32_t, uint32_t, const uint8_t* ptr, size_t len) {
+  return nv_test_decode_opt_text_event(ptr, len);
 }
 
 static jbyteArray fake_call_object(JNIEnv* env, jobject, jmethodID mid, va_list args) {
   (void)va_arg(args, jlong);  // surfaceToken
-  if (mid->name == "_nveDispatchCurrent") {
-    nve::host::WireWriter w;
-    w.put_i32(NVE_MOD_OK);
+  if (mid->name == "_nvDispatchCurrent") {
+    nv::host::WireWriter w;
+    w.put_i32(NV_MOD_OK);
     ThemeSnapshot snap{ColorScheme::Dark, true, MotionPreference::Reduced, 0u, 0x11223344u, 1.5f};
     snap.encode_wire(w);
     return to_jbyte_array(env, w.bytes());
   }
-  if (mid->name == "_nveDispatchWriteText") {
+  if (mid->name == "_nvDispatchWriteText") {
     jstring jtxt = va_arg(args, jstring);
     g_clip_text = utf8_of(env, jtxt);
-    nve::host::WireWriter w;
-    w.put_i32(NVE_MOD_OK);
+    nv::host::WireWriter w;
+    w.put_i32(NV_MOD_OK);
     return to_jbyte_array(env, w.bytes());
   }
-  if (mid->name == "_nveDispatchReadText") {
+  if (mid->name == "_nvDispatchReadText") {
     if (g_throw_in_read_text) {
       jclass cls = env->FindClass("java/lang/IllegalStateException");
       env->ThrowNew(cls, "host callback boom");
       env->DeleteLocalRef(cls);
       return nullptr;
     }
-    nve::host::WireWriter w;
+    nv::host::WireWriter w;
     if (g_clip_text.empty()) {
-      w.put_i32(NVE_MOD_OK_NONE);
+      w.put_i32(NV_MOD_OK_NONE);
     } else {
-      w.put_i32(NVE_MOD_OK);
+      w.put_i32(NV_MOD_OK);
       w.put_raw({reinterpret_cast<const uint8_t*>(g_clip_text.data()), g_clip_text.size()});
     }
     return to_jbyte_array(env, w.bytes());
@@ -390,11 +390,11 @@ static jbyteArray fake_call_object(JNIEnv* env, jobject, jmethodID mid, va_list 
 static jint fake_call_int(JNIEnv*, jobject, jmethodID mid, va_list args) {
   (void)va_arg(args, jlong);  // surfaceToken
   const jlong req_id = va_arg(args, jlong);
-  if (mid->name == "_nveDispatchPickFolder") {
+  if (mid->name == "_nvDispatchPickFolder") {
     g_last_async_req = static_cast<uint64_t>(req_id);
-    return NVE_MOD_OK;
+    return NV_MOD_OK;
   }
-  return NVE_MOD_UNSUPPORTED;
+  return NV_MOD_UNSUPPORTED;
 }
 
 int main() {
@@ -406,68 +406,68 @@ int main() {
   env.on_call_int = &fake_call_int;
 
   // 1. DirectMathDirectClient & DirectCounterDirectClient JNI -> Rust staticlib.
-  const jlong math_h = Java_dev_nve_hybrid_DirectMathDirectClient_nativeCreate(&env, nullptr);
+  const jlong math_h = Java_io_github_nativeview_hybrid_DirectMathDirectClient_nativeCreate(&env, nullptr);
   assert(math_h != 0 && !env.ExceptionCheck());
-  assert(Java_dev_nve_hybrid_DirectMathDirectClient_nativeAdd(&env, nullptr, math_h, 19, 23) == 42);
+  assert(Java_io_github_nativeview_hybrid_DirectMathDirectClient_nativeAdd(&env, nullptr, math_h, 19, 23) == 42);
   jstring pfx = java_string(&env, "jni");
-  jstring lbl = Java_dev_nve_hybrid_DirectMathDirectClient_nativeFormatLabel(&env, nullptr, math_h, pfx, 7);
+  jstring lbl = Java_io_github_nativeview_hybrid_DirectMathDirectClient_nativeFormatLabel(&env, nullptr, math_h, pfx, 7);
   assert(utf8_of(&env, lbl) == "jni:7");
   env.DeleteLocalRef(pfx);
   env.DeleteLocalRef(lbl);
 
   // Panic-in-async before and after `done`: zero CheckJNI errors, zero local ref leaks.
-  jstring p_before = Java_dev_nve_hybrid_DirectMathDirectClient_nativeComputeAsync(&env, nullptr, math_h, 999001);
+  jstring p_before = Java_io_github_nativeview_hybrid_DirectMathDirectClient_nativeComputeAsync(&env, nullptr, math_h, 999001);
   assert(p_before == nullptr && env.ExceptionCheck());
   env.ExceptionClear();
-  jstring p_after = Java_dev_nve_hybrid_DirectMathDirectClient_nativeComputeAsync(&env, nullptr, math_h, 999002);
+  jstring p_after = Java_io_github_nativeview_hybrid_DirectMathDirectClient_nativeComputeAsync(&env, nullptr, math_h, 999002);
   assert(p_after != nullptr && !env.ExceptionCheck() && utf8_of(&env, p_after) == "jni-before-panic");
   env.DeleteLocalRef(p_after);
-  Java_dev_nve_hybrid_DirectMathDirectClient_nativeDestroy(&env, nullptr, math_h);
+  Java_io_github_nativeview_hybrid_DirectMathDirectClient_nativeDestroy(&env, nullptr, math_h);
   assert(!env.checkjni_error && env.live_local_refs == 0);
 
-  const jlong ctr_h = Java_dev_nve_hybrid_DirectCounterDirectClient_nativeCreate(&env, nullptr);
+  const jlong ctr_h = Java_io_github_nativeview_hybrid_DirectCounterDirectClient_nativeCreate(&env, nullptr);
   assert(ctr_h != 0);
-  assert(Java_dev_nve_hybrid_DirectCounterDirectClient_nativeIncrement(&env, nullptr, ctr_h, 10) == 10);
-  Java_dev_nve_hybrid_DirectCounterDirectClient_nativeDestroy(&env, nullptr, ctr_h);
+  assert(Java_io_github_nativeview_hybrid_DirectCounterDirectClient_nativeIncrement(&env, nullptr, ctr_h, 10) == 10);
+  Java_io_github_nativeview_hybrid_DirectCounterDirectClient_nativeDestroy(&env, nullptr, ctr_h);
   assert(!env.checkjni_error && env.live_local_refs == 0);
 
   // 2. SystemThemeHostBridge & ClipboardHostBridge with detached-thread JniEnvGuard attach/detach.
   _jobject dummy_reg;
-  const jlong theme_b = Java_dev_nve_hybrid_SystemThemeHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
+  const jlong theme_b = Java_io_github_nativeview_hybrid_SystemThemeHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
   assert(theme_b != 0 && env.live_global_refs == 1 && env.live_local_refs == 0);
-  const auto* theme_ops = reinterpret_cast<const NveModSystemThemeHostOps*>(
-      Java_dev_nve_hybrid_SystemThemeHostBridge_nativeOpsPtr(&env, nullptr, theme_b));
-  assert(theme_ops && theme_ops->abi_version == NVE_DIRECT_ABI_VERSION);
+  const auto* theme_ops = reinterpret_cast<const NvModSystemThemeHostOps*>(
+      Java_io_github_nativeview_hybrid_SystemThemeHostBridge_nativeOpsPtr(&env, nullptr, theme_b));
+  assert(theme_ops && theme_ops->abi_version == NV_DIRECT_ABI_VERSION);
 
   vm.initially_detached = true;
-  NveHybridThemeSnapshot out_snap{};
-  const int32_t st = theme_ops->current(theme_ops->host_ctx, NveSurfaceToken{1u, 1u}, &out_snap);
-  assert(st == NVE_MOD_OK && out_snap.scheme == NVE_HYBRID_COLOR_SCHEME_DARK && out_snap.accent_rgba == 0x11223344u);
+  NvHybridThemeSnapshot out_snap{};
+  const int32_t st = theme_ops->current(theme_ops->host_ctx, NvSurfaceToken{1u, 1u}, &out_snap);
+  assert(st == NV_MOD_OK && out_snap.scheme == NV_HYBRID_COLOR_SCHEME_DARK && out_snap.accent_rgba == 0x11223344u);
   assert(vm.attach_count == 1 && vm.detach_count == 1 && env.live_local_refs == 0 && !env.checkjni_error);
 
-  const jlong clip_b = Java_dev_nve_hybrid_ClipboardHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
-  assert(Java_dev_nve_hybrid_ClipboardHostBridge_nativeRegisterHost(
+  const jlong clip_b = Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
+  assert(Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeRegisterHost(
              &env, nullptr,
              reinterpret_cast<jlong>(&mock_reg_ops),
              reinterpret_cast<jlong>(&mock_unreg_ops),
              reinterpret_cast<jlong>(&mock_reg_wire_bridge),
-             clip_b) == NVE_MOD_OK);
+             clip_b) == NV_MOD_OK);
   assert(g_reg_calls == 1 && g_wire_reg_calls == 1);
-  const auto* clip_ops = reinterpret_cast<const NveModClipboardHostOps*>(
-      Java_dev_nve_hybrid_ClipboardHostBridge_nativeOpsPtr(&env, nullptr, clip_b));
+  const auto* clip_ops = reinterpret_cast<const NvModClipboardHostOps*>(
+      Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeOpsPtr(&env, nullptr, clip_b));
   const char* msg = "hello jni host";
-  assert(clip_ops->write_text(clip_ops->host_ctx, NveSurfaceToken{1u, 1u},
-                              reinterpret_cast<const uint8_t*>(msg), std::strlen(msg)) == NVE_MOD_OK);
-  nve::host::BytesSinkCollector sink;
-  assert(clip_ops->read_text(clip_ops->host_ctx, NveSurfaceToken{1u, 1u},
-                             &nve::host::BytesSinkCollector::callback, &sink) == NVE_MOD_OK);
+  assert(clip_ops->write_text(clip_ops->host_ctx, NvSurfaceToken{1u, 1u},
+                              reinterpret_cast<const uint8_t*>(msg), std::strlen(msg)) == NV_MOD_OK);
+  nv::host::BytesSinkCollector sink;
+  assert(clip_ops->read_text(clip_ops->host_ctx, NvSurfaceToken{1u, 1u},
+                             &nv::host::BytesSinkCollector::callback, &sink) == NV_MOD_OK);
   assert(sink.called() && !sink.violated() && sink.take_string() == "hello jni host");
   assert(env.live_local_refs == 0 && !env.checkjni_error);
 
   // 2b. CheckJNI OOM injection (`fail_new_string` & `fail_new_byte_array`) + Java exception cleanup!
   env.fail_new_string = true;
   env.new_string_raises_oom = true;
-  assert(clip_ops->write_text(clip_ops->host_ctx, NveSurfaceToken{1u, 1u},
+  assert(clip_ops->write_text(clip_ops->host_ctx, NvSurfaceToken{1u, 1u},
                               reinterpret_cast<const uint8_t*>(msg), std::strlen(msg)) < 0);
   assert(!env.checkjni_error && !env.ExceptionCheck() && env.live_local_refs == 0);
   env.fail_new_string = false;
@@ -475,17 +475,17 @@ int main() {
 
   env.fail_new_byte_array = true;
   env.new_byte_array_raises_oom = true;
-  nve::host::BytesSinkCollector oom_sink;
-  assert(clip_ops->read_text(clip_ops->host_ctx, NveSurfaceToken{1u, 1u},
-                             &nve::host::BytesSinkCollector::callback, &oom_sink) < 0);
+  nv::host::BytesSinkCollector oom_sink;
+  assert(clip_ops->read_text(clip_ops->host_ctx, NvSurfaceToken{1u, 1u},
+                             &nv::host::BytesSinkCollector::callback, &oom_sink) < 0);
   assert(!env.checkjni_error && !env.ExceptionCheck() && env.live_local_refs == 0);
   env.fail_new_byte_array = false;
   env.new_byte_array_raises_oom = false;
 
   g_throw_in_read_text = true;
-  nve::host::BytesSinkCollector exc_sink;
-  assert(clip_ops->read_text(clip_ops->host_ctx, NveSurfaceToken{1u, 1u},
-                             &nve::host::BytesSinkCollector::callback, &exc_sink) < 0);
+  nv::host::BytesSinkCollector exc_sink;
+  assert(clip_ops->read_text(clip_ops->host_ctx, NvSurfaceToken{1u, 1u},
+                             &nv::host::BytesSinkCollector::callback, &exc_sink) < 0);
   assert(!env.checkjni_error && !env.ExceptionCheck() && env.live_local_refs == 0);
   g_throw_in_read_text = false;
 
@@ -496,11 +496,11 @@ int main() {
   jbyteArray j_none = to_jbyte_array(&env, ev_none);
   jbyteArray j_empty = to_jbyte_array(&env, ev_empty);
   jbyteArray j_str = to_jbyte_array(&env, ev_str);
-  assert(Java_dev_nve_hybrid_ClipboardHostBridge_nativeEmitEvent(
+  assert(Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeEmitEvent(
              &env, nullptr, reinterpret_cast<jlong>(&mock_event_sink), 0, 1, 2, 0, j_none) == 10);
-  assert(Java_dev_nve_hybrid_ClipboardHostBridge_nativeEmitEvent(
+  assert(Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeEmitEvent(
              &env, nullptr, reinterpret_cast<jlong>(&mock_event_sink), 0, 1, 2, 0, j_empty) == 11);
-  assert(Java_dev_nve_hybrid_ClipboardHostBridge_nativeEmitEvent(
+  assert(Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeEmitEvent(
              &env, nullptr, reinterpret_cast<jlong>(&mock_event_sink), 0, 1, 2, 0, j_str) == 12);
   env.DeleteLocalRef(j_none);
   env.DeleteLocalRef(j_empty);
@@ -508,28 +508,28 @@ int main() {
   assert(!env.checkjni_error && env.live_local_refs == 0);
 
   // 3. FileDialogHostBridge async completion via nativeCompleteAsync + safe late call after destroy!
-  g_dialog_bridge_ptr = Java_dev_nve_hybrid_FileDialogHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
-  const auto* dialog_ops = reinterpret_cast<const NveModFileDialogHostOps*>(
-      Java_dev_nve_hybrid_FileDialogHostBridge_nativeOpsPtr(&env, nullptr, g_dialog_bridge_ptr));
+  g_dialog_bridge_ptr = Java_io_github_nativeview_hybrid_FileDialogHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
+  const auto* dialog_ops = reinterpret_cast<const NvModFileDialogHostOps*>(
+      Java_io_github_nativeview_hybrid_FileDialogHostBridge_nativeOpsPtr(&env, nullptr, g_dialog_bridge_ptr));
   std::string got_folder;
   auto on_done = [](void* ctx, uint64_t req, int32_t code, const uint8_t* p, size_t n) noexcept {
-    assert(req == 55u && code == NVE_MOD_OK);
+    assert(req == 55u && code == NV_MOD_OK);
     *static_cast<std::string*>(ctx) = std::string(reinterpret_cast<const char*>(p), n);
   };
-  assert(dialog_ops->pick_folder(dialog_ops->host_ctx, NveSurfaceToken{1u, 1u}, 55u, 0u, nullptr, 0u, +on_done, &got_folder) == NVE_MOD_OK);
+  assert(dialog_ops->pick_folder(dialog_ops->host_ctx, NvSurfaceToken{1u, 1u}, 55u, 0u, nullptr, 0u, +on_done, &got_folder) == NV_MOD_OK);
   assert(g_last_async_req == 55u);
   const char* folder = "/data/docs";
   jbyteArray jpay = to_jbyte_array(&env, {reinterpret_cast<const uint8_t*>(folder), std::strlen(folder)});
-  Java_dev_nve_hybrid_FileDialogHostBridge_nativeCompleteAsync(&env, nullptr, g_dialog_bridge_ptr, 55, NVE_MOD_OK, jpay);
+  Java_io_github_nativeview_hybrid_FileDialogHostBridge_nativeCompleteAsync(&env, nullptr, g_dialog_bridge_ptr, 55, NV_MOD_OK, jpay);
   assert(got_folder == "/data/docs");
   env.DeleteLocalRef(jpay);
 
   // 4. Destroy frees all GlobalRefs, invokes unregister callback, and renders late nativeCompleteAsync a safe no-op!
-  Java_dev_nve_hybrid_SystemThemeHostBridge_nativeDestroyHost(&env, nullptr, theme_b);
-  Java_dev_nve_hybrid_ClipboardHostBridge_nativeDestroyHost(&env, nullptr, clip_b);
+  Java_io_github_nativeview_hybrid_SystemThemeHostBridge_nativeDestroyHost(&env, nullptr, theme_b);
+  Java_io_github_nativeview_hybrid_ClipboardHostBridge_nativeDestroyHost(&env, nullptr, clip_b);
   assert(g_unreg_calls == 1);
-  Java_dev_nve_hybrid_FileDialogHostBridge_nativeDestroyHost(&env, nullptr, g_dialog_bridge_ptr);
-  Java_dev_nve_hybrid_FileDialogHostBridge_nativeCompleteAsync(&env, nullptr, g_dialog_bridge_ptr, 55, NVE_MOD_OK, nullptr);
+  Java_io_github_nativeview_hybrid_FileDialogHostBridge_nativeDestroyHost(&env, nullptr, g_dialog_bridge_ptr);
+  Java_io_github_nativeview_hybrid_FileDialogHostBridge_nativeCompleteAsync(&env, nullptr, g_dialog_bridge_ptr, 55, NV_MOD_OK, nullptr);
   assert(env.live_global_refs == 0 && env.live_local_refs == 0 && !env.checkjni_error);
 
   std::puts("DIRECT_KOTLIN_JNI_OK");
@@ -576,7 +576,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
         // Compile a REAL JNI shared library against the JDK's `jni.h` when available!
         if let Some((jdk_inc, jdk_plat_inc)) = find_jdk_include_dirs() {
             let dylib_name = format!(
-                "{}nve_direct_jni_live.{}",
+                "{}nv_direct_jni_live.{}",
                 std::env::consts::DLL_PREFIX,
                 std::env::consts::DLL_EXTENSION
             );
@@ -586,15 +586,15 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
                 &test_jni_cpp,
                 "#include <jni.h>\n\
                  #include \"DirectServicesHybridAbi.generated.h\"\n\
-                 extern \"C\" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_DirectKotlinMainKt_nativeCallDialogPickFolder(\n\
+                 extern \"C\" JNIEXPORT jint JNICALL Java_io_github_nativeview_hybrid_DirectKotlinMainKt_nativeCallDialogPickFolder(\n\
                      JNIEnv*, jclass, jlong ops_ptr) {\n\
-                   const auto* ops = reinterpret_cast<const NveModFileDialogHostOps*>(static_cast<uintptr_t>(ops_ptr));\n\
+                   const auto* ops = reinterpret_cast<const NvModFileDialogHostOps*>(static_cast<uintptr_t>(ops_ptr));\n\
                    int32_t got_status = 9999;\n\
                    auto done = [](void* ctx, uint64_t, int32_t st, const uint8_t*, size_t) noexcept {\n\
                      *static_cast<int32_t*>(ctx) = st;\n\
                    };\n\
                    const int32_t start_rc = ops->pick_folder(\n\
-                       ops->host_ctx, NveSurfaceToken{1u, 1u}, 77u, 0u, nullptr, 0u, +done, &got_status);\n\
+                       ops->host_ctx, NvSurfaceToken{1u, 1u}, 77u, 0u, nullptr, 0u, +done, &got_status);\n\
                    return start_rc == 0 ? got_status : start_rc;\n\
                  }\n",
             )
@@ -668,7 +668,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
             host_classes.display()
         );
         let mut java_cmd = Command::new("java");
-        java_cmd.args(["-Xcheck:jni", "-cp", &cp, "dev.nve.hybrid.DirectKotlinMainKt"]);
+        java_cmd.args(["-Xcheck:jni", "-cp", &cp, "io.github.nativeview.hybrid.DirectKotlinMainKt"]);
         if let Some(ref dylib) = real_jni_dylib {
             java_cmd.arg(dylib);
         }

@@ -6,13 +6,13 @@
 //! - P1-2: Control-lane protection under `outbox_cap = 1` & bounded `unjoined_outbox` ring
 //! - P1-3: Atomic `SlotKindMismatch` validation & `handle_presence_bytes` pre-validation
 //! - P1-4: Ghost cursor cleanup, stale post-`PeerLeft` filtering, `assigned_peer_id`, meta cap
-//! - P1-6: `impl_sync_value_cbor!` hygiene without `nve_interop` import & with shadowed `Result`
+//! - P1-6: `impl_sync_value_cbor!` hygiene without `nativeview_interop` import & with shadowed `Result`
 //! - P2: Throttler leaving/short-buf guards, `room_epoch`, UTF-8 reject detail truncation,
 //!   `rga_insert_after`, `gcounter_increment`, `PresenceFrame::to_wire_frame`, CBOR edge cases
 
-use nve_sync::{
+use nativeview_sync::{
     encode_single_presence_into, validate_cbor_slice, AuthorityMode, CrdtRecord, CrdtValue,
-    HlcTimestamp, MemorySyncHub, NveCrdtDelta, OpId, OutboundChannel, PeerId, PeerPrincipal,
+    HlcTimestamp, MemorySyncHub, NvCrdtDelta, OpId, OutboundChannel, PeerId, PeerPrincipal,
     PeerRole, PresenceEntryHeader, PresenceEntryRef, PresenceFrame, PresenceFrameHeader,
     PresenceIngestOutcome, PresenceOp, PresenceTable, PresenceThrottler, Room, RoomConfig, RoomId,
     RoomPolicy, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncDoc, SyncError,
@@ -34,7 +34,7 @@ mod macro_hygiene_shadowed {
         pub label: String,
     }
 
-    nve_sync::impl_sync_value_cbor!(HygienicBlock);
+    nativeview_sync::impl_sync_value_cbor!(HygienicBlock);
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(p1, VersionVector::new(), gap_records),
+                delta: NvCrdtDelta::new(p1, VersionVector::new(), gap_records),
             },
         ),
         1_050,
@@ -280,7 +280,7 @@ fn p0_2_dos_caps_out_of_order_gaps_and_max_slots_fail_closed() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(p1, cdoc.version_vector().clone(), recs),
+                delta: NvCrdtDelta::new(p1, cdoc.version_vector().clone(), recs),
             },
         ),
         1_110,
@@ -445,7 +445,7 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
                 room_id,
                 SyncBody::SyncDelta {
                     room_epoch: 1,
-                    delta: NveCrdtDelta::new(
+                    delta: NvCrdtDelta::new(
                         PeerId::new(1),
                         fast_doc.version_vector().clone(),
                         vec![rec],
@@ -493,7 +493,7 @@ fn p1_2_outbox_cap_1_preserves_control_frames_and_bounds_unjoined_ring() {
                 }
             }
             OutboundChannel::ReliablePresence => {
-                let v = nve_sync::PresenceFrameView::decode(&pkt.payload).unwrap();
+                let v = nativeview_sync::PresenceFrameView::decode(&pkt.payload).unwrap();
                 if v.header.op == PresenceOp::PeerLeft {
                     saw_peer_left = true;
                 }
@@ -609,7 +609,7 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(p1, VersionVector::new(), batch),
+                delta: NvCrdtDelta::new(p1, VersionVector::new(), batch),
             },
         ),
         1_030,
@@ -652,7 +652,7 @@ fn p1_3_atomic_slot_kind_mismatch_and_presence_prevalidation() {
     let e_ok = PresenceEntryRef::new(p1, 1, Some((1.0, 2.0)), false, b"ok").unwrap();
     let e_big = PresenceEntryRef::new(p1, 2, Some((3.0, 4.0)), false, b"too-long-meta-123").unwrap();
     let hdr = PresenceFrameHeader::new(PresenceOp::Update, 2, room_id, 1_050);
-    let mn = nve_sync::encode_presence_frame_into(hdr, &[e_ok, e_big], &mut mbuf).unwrap();
+    let mn = nativeview_sync::encode_presence_frame_into(hdr, &[e_ok, e_big], &mut mbuf).unwrap();
     assert!(matches!(
         room.handle_presence_bytes(s1, &mbuf[..mn], 1_050),
         Err(SyncError::PayloadTooLarge {
@@ -756,13 +756,13 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     assert!(th.poll_flush_into(room_id, p1, 1_000, &mut tiny).is_err());
     let mut full = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
     let n = th.poll_flush_into(room_id, p1, 1_000, &mut full).unwrap().unwrap();
-    let v = nve_sync::PresenceFrameView::decode(&full[..n]).unwrap();
+    let v = nativeview_sync::PresenceFrameView::decode(&full[..n]).unwrap();
     assert_eq!(v.entries().next().unwrap().header.seq, 1, "failed encode must not burn seq");
 
     th.mark_leaving();
     let n_leave = th.poll_flush_into(room_id, p1, 1_010, &mut full).unwrap().unwrap();
     assert_eq!(
-        nve_sync::PresenceFrameView::decode(&full[..n_leave]).unwrap().header.op,
+        nativeview_sync::PresenceFrameView::decode(&full[..n_leave]).unwrap().header.op,
         PresenceOp::PeerLeft
     );
     assert!(
@@ -823,7 +823,7 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(p1, doc.version_vector().clone(), vec![rec]),
+                delta: NvCrdtDelta::new(p1, doc.version_vector().clone(), vec![rec]),
             },
         ),
         1_010,
@@ -843,33 +843,33 @@ fn p2_edge_cases_throttler_epoch_utf8_detail_cbor_and_presence_wire_envelope() {
     // P2-6: PresenceFrame::to_wire_frame envelope round-trip (datagram for Update, reliable for PeerLeft).
     let pf = PresenceFrame {
         header: PresenceFrameHeader::new(PresenceOp::Update, 1, room_id, 500),
-        entries: vec![nve_sync::PresenceEntry {
+        entries: vec![nativeview_sync::PresenceEntry {
             header: PresenceEntryHeader::new(p1, 9, Some((3.5, 4.5)), false, 3),
             meta: b"abc".to_vec(),
         }],
     };
     let wf = pf.to_wire_frame(7).unwrap();
     let wf_bytes = wf.encode().unwrap();
-    let wf_ref = nve_wire_core::NveWireFrameRef::decode(&wf_bytes, 4096).unwrap();
-    assert_eq!(wf_ref.header.channel, nve_wire_core::NveWireChannel::Presence);
-    assert_eq!(wf_ref.header.kind, nve_wire_core::NveWireKind::Presence);
+    let wf_ref = nativeview_wire_core::NvWireFrameRef::decode(&wf_bytes, 4096).unwrap();
+    assert_eq!(wf_ref.header.channel, nativeview_wire_core::NvWireChannel::Presence);
+    assert_eq!(wf_ref.header.kind, nativeview_wire_core::NvWireKind::Presence);
     assert!(wf_ref.header.is_datagram());
-    let pf_view = nve_sync::PresenceFrameView::decode(wf_ref.payload).unwrap();
+    let pf_view = nativeview_sync::PresenceFrameView::decode(wf_ref.payload).unwrap();
     assert_eq!(pf_view.header.room_id, room_id);
     assert_eq!(pf_view.entries().next().unwrap().meta, b"abc");
 
     let pf_left = PresenceFrame {
         header: PresenceFrameHeader::new(PresenceOp::PeerLeft, 1, room_id, 501),
-        entries: vec![nve_sync::PresenceEntry {
+        entries: vec![nativeview_sync::PresenceEntry {
             header: PresenceEntryHeader::new(p1, 10, None, true, 0),
             meta: Vec::new(),
         }],
     };
     let wf_left = pf_left.to_wire_frame(8).unwrap();
     let wf_left_bytes = wf_left.encode().unwrap();
-    let wf_left_ref = nve_wire_core::NveWireFrameRef::decode(&wf_left_bytes, 4096).unwrap();
+    let wf_left_ref = nativeview_wire_core::NvWireFrameRef::decode(&wf_left_bytes, 4096).unwrap();
     assert!(!wf_left_ref.header.is_datagram());
-    let pf_left_view = nve_sync::PresenceFrameView::decode(wf_left_ref.payload).unwrap();
+    let pf_left_view = nativeview_sync::PresenceFrameView::decode(wf_left_ref.payload).unwrap();
     assert_eq!(pf_left_view.header.op, PresenceOp::PeerLeft);
 
     // P2-6: validate_cbor_slice comprehensive RFC 8949 edge cases.
@@ -1042,7 +1042,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(p1, VersionVector::new(), reverse_records),
+                delta: NvCrdtDelta::new(p1, VersionVector::new(), reverse_records),
             },
         ),
         1_050,
@@ -1075,7 +1075,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
     let mut atomic_doc = SyncDoc::with_limits(p2, 2, 4);
     let k_lww = StateKey::of("atomic.lww");
     let k_rga = StateKey::of("atomic.rga");
-    let conflict_delta = NveCrdtDelta::new(
+    let conflict_delta = NvCrdtDelta::new(
         p1,
         VersionVector::new(),
         vec![
@@ -1110,7 +1110,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
     assert_eq!(atomic_doc.slot_count(), 0, "mid-delta SlotKindMismatch must be atomic");
     assert_eq!(atomic_doc.version_vector().get(p1), 0);
 
-    let cap_delta = NveCrdtDelta::new(
+    let cap_delta = NvCrdtDelta::new(
         p1,
         VersionVector::new(),
         vec![
@@ -1153,7 +1153,7 @@ fn r2_p0_1_p1_1_reverse_ordered_rga_batch_atomic_and_batched() {
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 0,
-            delta: NveCrdtDelta::new(
+            delta: NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
                 vec![
@@ -1269,7 +1269,7 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(admin, admin_doc.version_vector().clone(), vec![r1, r2]),
+                delta: NvCrdtDelta::new(admin, admin_doc.version_vector().clone(), vec![r1, r2]),
             },
         ),
         1_020,
@@ -1330,7 +1330,7 @@ fn r2_p0_2_server_validated_reject_rga_orset_wrong_slot_and_full_room() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(user, VersionVector::new(), mixed),
+                delta: NvCrdtDelta::new(user, VersionVector::new(), mixed),
             },
         ),
         1_110,
@@ -1529,7 +1529,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(
+                delta: NvCrdtDelta::new(
                     admin,
                     admin_doc.version_vector().clone(),
                     vec![seed_lww, seed_rga, seed_orset],
@@ -1569,7 +1569,7 @@ fn r3_p0_1_server_validated_compensating_ops_advance_server_vv_and_doc_mut() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: NveCrdtDelta::new(user, VersionVector::new(), rejected_batch),
+                delta: NvCrdtDelta::new(user, VersionVector::new(), rejected_batch),
             },
         ),
         1_110,
@@ -1634,7 +1634,7 @@ fn r3_p2_1_observe_ops_batch_two_pass_drain_before_insert_at_tracked_peer_cap() 
 
     // One delta pairing lower `PeerId(1)` (new gap seq=2) with higher `PeerId(4097)` (fills gap
     // seq=1 and drains its slot) must succeed AND preserve `PeerId(1)`'s `{2}` gap!
-    let paired_delta = NveCrdtDelta::new(
+    let paired_delta = NvCrdtDelta::new(
         low_peer,
         VersionVector::new(),
         vec![

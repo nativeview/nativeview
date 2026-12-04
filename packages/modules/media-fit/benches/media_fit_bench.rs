@@ -1,11 +1,11 @@
-//! Criterion micro-benchmarks for `nve-media-fit`: pure media placement (`compute_placement`,
+//! Criterion micro-benchmarks for `nativeview-media-fit`: pure media placement (`compute_placement`,
 //! `compute_placement_scaled`) and transform-matrix sampling classification
 //! (`compute_matrix_sampling_flags`).
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_media_fit::{
+use nativeview_media_fit::{
     compute_matrix_sampling_flags, compute_placement, compute_placement_scaled, ImageFit,
 };
 

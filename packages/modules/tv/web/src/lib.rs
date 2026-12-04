@@ -1,8 +1,8 @@
-//! Web TV D-Pad / remote / gamepad controller for `nve-backend-web` (`nve-tv-web`).
+//! Web TV D-Pad / remote / gamepad controller for `nativeview-backend-web` (`nativeview-tv-web`).
 //!
 //! [`WebTvController::install`] registers the controller on a [`WebBackend`] as a key
-//! interceptor and a key default action (`nve_engine::ext::input`). Each TV key is normalized
-//! by [`nve_tv::map_web_tv_key`]; directional keys collect `[data-nve-id]` focusable rects just
+//! interceptor and a key default action (`nativeview_engine::ext::input`). Each TV key is normalized
+//! by [`nativeview_tv::map_web_tv_key`]; directional keys collect `[data-nv-id]` focusable rects just
 //! in time (no per-frame DOM polling), move spatial focus, focus + scroll the target into view,
 //! and `preventDefault()`. Other actions go to the app's [`TvActionHandler`]; an unhandled
 //! Select activates the focused element. Back runs after the app's `KeyDown` and only when the
@@ -13,13 +13,13 @@
 //! ([`WebTvController::press_back_button`]).
 //!
 //! DOM attributes understood on `wasm32`:
-//! - `data-nve-focus-group="<name>"` on a container: per-group focus memory (shelves, rails).
-//! - `data-nve-next-{up,down,left,right}="<element id>"` on a focusable: explicit neighbor.
-//! - Open modal `<dialog>` (anywhere in the document) or `[data-nve-focus-trap]`: navigation is
+//! - `data-nv-focus-group="<name>"` on a container: per-group focus memory (shelves, rails).
+//! - `data-nv-next-{up,down,left,right}="<element id>"` on a focusable: explicit neighbor.
+//! - Open modal `<dialog>` (anywhere in the document) or `[data-nv-focus-trap]`: navigation is
 //!   confined to it.
-//! - `data-nve-spatial-nav="off"` and arrow-owning ARIA widgets (`tablist`, `slider`, `listbox`,
+//! - `data-nv-spatial-nav="off"` and arrow-owning ARIA widgets (`tablist`, `slider`, `listbox`,
 //!   `grid`, native `<select>`, ...): their arrows reach the widget
-//!   ([`nve_backend_web::ArrowAxes`]).
+//!   ([`nativeview_backend_web::ArrowAxes`]).
 //!
 //! Re-entrancy: no `RefCell` borrow is held while DOM focus / scroll / click run or while app
 //! code (the action handler) runs, so `focusin` listeners and handlers may use the controller.
@@ -42,10 +42,10 @@ pub mod rules;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nve_abi::ValidatedEvent;
-use nve_backend_web::{WebBackend, WebKeyContext, WebKeyDispatcher, WebKeyDown};
-use nve_engine::ext::input::{DefaultAction, Disposition, InputHookId, InputInterceptor};
-use nve_tv::{
+use nativeview_abi::ValidatedEvent;
+use nativeview_backend_web::{WebBackend, WebKeyContext, WebKeyDispatcher, WebKeyDown};
+use nativeview_engine::ext::input::{DefaultAction, Disposition, InputHookId, InputInterceptor};
+use nativeview_tv::{
     DEFAULT_REPEAT_INTERVAL_US, FocusOutcome, NodeId, RemoteAction, RemoteInput,
     SpatialFocusEngine, TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
@@ -368,7 +368,7 @@ impl Inner {
                 is_multiline_input: text_input == TextInputContext::MultiLine,
                 ..WebKeyContext::default()
             },
-            ..WebKeyDown::new(nve_abi::CLOSE_KEY_GO_BACK, "", 0)
+            ..WebKeyDown::new(nativeview_abi::CLOSE_KEY_GO_BACK, "", 0)
         })
     }
 
@@ -389,7 +389,7 @@ impl Inner {
             };
         }
         if action.direction().is_some() {
-            // `data-nve-next-*` are read for the node focus actually leaves (DOM focus first).
+            // `data-nv-next-*` are read for the node focus actually leaves (DOM focus first).
             #[cfg(target_arch = "wasm32")]
             {
                 let leaving = hint.or(st.engine.focused());

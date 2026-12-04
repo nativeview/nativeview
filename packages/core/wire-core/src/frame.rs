@@ -1,28 +1,28 @@
-//! `NveWireFrame` v2 binary framing: 16-byte fixed little-endian header + payload + optional 8-byte
-//! `XXH64` integrity trailer (`nve_abi::xxh64`).
+//! `NvWireFrame` v2 binary framing: 16-byte fixed little-endian header + payload + optional 8-byte
+//! `XXH64` integrity trailer (`nativeview_abi::xxh64`).
 //!
 //! Zero custom ARQ, zero SACK bitmaps, zero hand-rolled UDP fragmentation — QUIC / WebTransport /
 //! TLS WebSocket provides transport encryption, congestion control, multiplexing, and framing.
 
 use std::fmt;
 
-use nve_abi::xxh64;
-use nve_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NveCodec, SliceWriter};
+use nativeview_abi::xxh64;
+use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NvCodec, SliceWriter};
 
-/// 2-byte ASCII magic identifying `NveWireFrame` v2 packets (`"NW"`).
-pub const NVE_WIRE_MAGIC: [u8; 2] = *b"NW";
+/// 2-byte ASCII magic identifying `NvWireFrame` v2 packets (`"NW"`).
+pub const NV_WIRE_MAGIC: [u8; 2] = *b"NW";
 
-/// Current `NveWireFrame` protocol version (`2`).
-pub const NVE_WIRE_VERSION: u8 = 2;
+/// Current `NvWireFrame` protocol version (`2`).
+pub const NV_WIRE_VERSION: u8 = 2;
 
 /// Fixed 16-byte little-endian header size (8-byte aligned).
-pub const NVE_WIRE_HEADER_SIZE: usize = 16;
+pub const NV_WIRE_HEADER_SIZE: usize = 16;
 
 /// Optional trailing `XXH64` checksum length in bytes.
-pub const NVE_WIRE_TRAILER_SIZE: usize = 8;
+pub const NV_WIRE_TRAILER_SIZE: usize = 8;
 
-/// Domain-separated `XXH64` seed for `NveWireFrame` v2 trailers.
-pub const NVE_WIRE_XXH64_SEED: u64 = 0x4E56_4557_4952_4532; // "NVEWIRE2"
+/// Domain-separated `XXH64` seed for `NvWireFrame` v2 trailers.
+pub const NV_WIRE_XXH64_SEED: u64 = 0x4E56_4557_4952_4532; // "NV_WIRE2"
 
 /// Default per-frame payload allocation guard (`16 MiB`).
 pub const DEFAULT_MAX_WIRE_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -31,15 +31,15 @@ pub const DEFAULT_MAX_WIRE_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_WIRE_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Header flag: an 8-byte little-endian `XXH64` checksum trailer follows the payload.
-pub const NVE_WIRE_FLAG_XXH64: u8 = 1 << 0;
+pub const NV_WIRE_FLAG_XXH64: u8 = 1 << 0;
 
 /// Header flag: frame is intended for RFC 9221 unreliable QUIC/WebTransport datagrams.
-pub const NVE_WIRE_FLAG_DATAGRAM: u8 = 1 << 1;
+pub const NV_WIRE_FLAG_DATAGRAM: u8 = 1 << 1;
 
-/// Logical multiplexed channel identifier for `NveWireFrame`.
+/// Logical multiplexed channel identifier for `NvWireFrame`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
-pub enum NveWireChannel {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
+pub enum NvWireChannel {
     Control = 0,
     UiScene = 1,
     InputEvents = 3,
@@ -51,20 +51,20 @@ pub enum NveWireChannel {
     Push = 7,
 }
 
-/// Frame message kind discriminator for `NveWireFrame` v2.
+/// Frame message kind discriminator for `NvWireFrame` v2.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
-pub enum NveWireKind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
+pub enum NvWireKind {
     Hello = 1,
     HelloAck = 2,
     Reject = 3,
-    /// Complete `NVE2` full scene keyframe (protected by the trailing `XXH64` checksum).
+    /// Complete `NV02` full scene keyframe (protected by the trailing `XXH64` checksum).
     SceneKeyframe = 4,
-    /// Direct incremental `NVE2` frame batch (zero reverse-parsing).
+    /// Direct incremental `NV02` frame batch (zero reverse-parsing).
     CommandDelta = 5,
-    /// Raw binary `EventRing` (`NveEventBatch`) sent upstream from client to host.
+    /// Raw binary `EventRing` (`NvEventBatch`) sent upstream from client to host.
     EventBatch = 8,
-    /// `NveCrdtDelta` binary state synchronization delta.
+    /// `NvCrdtDelta` binary state synchronization delta.
     CrdtDelta = 9,
     /// Low-latency ephemeral presence / cursor payload (RFC 9221 datagram friendly).
     Presence = 10,
@@ -82,42 +82,42 @@ pub enum NveWireKind {
     FrameAck = 18,
 }
 
-/// Fixed payload length of [`NveWireKind::FrameAck`] (`u32 LE acked_sequence` + `u8 status`).
+/// Fixed payload length of [`NvWireKind::FrameAck`] (`u32 LE acked_sequence` + `u8 status`).
 pub const FRAME_ACK_PAYLOAD_LEN: usize = 5;
 
-/// Total wire frame length of an XXH64-checksummed [`NveWireKind::FrameAck`] frame (`16 + 5 + 8`).
+/// Total wire frame length of an XXH64-checksummed [`NvWireKind::FrameAck`] frame (`16 + 5 + 8`).
 pub const FRAME_ACK_WIRE_LEN: usize =
-    NVE_WIRE_HEADER_SIZE + FRAME_ACK_PAYLOAD_LEN + NVE_WIRE_TRAILER_SIZE;
+    NV_WIRE_HEADER_SIZE + FRAME_ACK_PAYLOAD_LEN + NV_WIRE_TRAILER_SIZE;
 
-/// [`NveWireKind::FrameAck`] status: remote frame decoded, laid out, and reconciled by host.
+/// [`NvWireKind::FrameAck`] status: remote frame decoded, laid out, and reconciled by host.
 pub const FRAME_ACK_STATUS_APPLIED: u8 = 0;
 
-/// [`NveWireKind::FrameAck`] status: remote frame failed decode and triggered keyframe resync.
+/// [`NvWireKind::FrameAck`] status: remote frame failed decode and triggered keyframe resync.
 pub const FRAME_ACK_STATUS_DECODE_ERROR: u8 = 1;
 
-/// Encodes a [`NveWireKind::FrameAck`] payload into a fixed 5-byte array (zero heap allocs).
+/// Encodes a [`NvWireKind::FrameAck`] payload into a fixed 5-byte array (zero heap allocs).
 #[inline]
 pub const fn encode_frame_ack_payload(acked_sequence: u32, status: u8) -> [u8; FRAME_ACK_PAYLOAD_LEN] {
     let seq = acked_sequence.to_le_bytes();
     [seq[0], seq[1], seq[2], seq[3], status]
 }
 
-/// Encodes a complete XXH64-checksummed [`NveWireKind::FrameAck`] wire frame onto the stack
+/// Encodes a complete XXH64-checksummed [`NvWireKind::FrameAck`] wire frame onto the stack
 /// (`FRAME_ACK_WIRE_LEN` bytes, zero heap allocations).
 #[inline]
 pub fn encode_frame_ack_frame(
     sequence: u32,
     acked_sequence: u32,
     status: u8,
-) -> Result<[u8; FRAME_ACK_WIRE_LEN], NveWireError> {
+) -> Result<[u8; FRAME_ACK_WIRE_LEN], NvWireError> {
     if status > FRAME_ACK_STATUS_DECODE_ERROR {
-        return Err(NveWireError::InvalidPayload("invalid FrameAck status"));
+        return Err(NvWireError::InvalidPayload("invalid FrameAck status"));
     }
     let payload = encode_frame_ack_payload(acked_sequence, status);
-    let header = NveWireHeader {
-        channel: NveWireChannel::Control,
-        kind: NveWireKind::FrameAck,
-        flags: NVE_WIRE_FLAG_XXH64,
+    let header = NvWireHeader {
+        channel: NvWireChannel::Control,
+        kind: NvWireKind::FrameAck,
+        flags: NV_WIRE_FLAG_XXH64,
         sequence,
         payload_len: FRAME_ACK_PAYLOAD_LEN as u32,
     };
@@ -126,26 +126,26 @@ pub fn encode_frame_ack_frame(
     Ok(buf)
 }
 
-/// Decodes a [`NveWireKind::FrameAck`] payload into `(acked_sequence, status)`.
+/// Decodes a [`NvWireKind::FrameAck`] payload into `(acked_sequence, status)`.
 #[inline]
-pub fn decode_frame_ack_payload(payload: &[u8]) -> Result<(u32, u8), NveWireError> {
+pub fn decode_frame_ack_payload(payload: &[u8]) -> Result<(u32, u8), NvWireError> {
     if payload.len() != FRAME_ACK_PAYLOAD_LEN {
-        return Err(NveWireError::InvalidPayload(
+        return Err(NvWireError::InvalidPayload(
             "FrameAck payload must be exactly 5 bytes",
         ));
     }
     let status = payload[4];
     if status > FRAME_ACK_STATUS_DECODE_ERROR {
-        return Err(NveWireError::InvalidPayload("invalid FrameAck status"));
+        return Err(NvWireError::InvalidPayload("invalid FrameAck status"));
     }
     let seq = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
     Ok((seq, status))
 }
 
-impl NveWireKind {
+impl NvWireKind {
     /// Default logical channel associated with this frame kind.
     #[inline]
-    pub const fn default_channel(self) -> NveWireChannel {
+    pub const fn default_channel(self) -> NvWireChannel {
         match self {
             Self::Hello
             | Self::HelloAck
@@ -155,18 +155,18 @@ impl NveWireKind {
             | Self::KeyframeRequest
             | Self::Bye
             | Self::HotPatch
-            | Self::FrameAck => NveWireChannel::Control,
-            Self::SceneKeyframe | Self::CommandDelta => NveWireChannel::UiScene,
-            Self::EventBatch => NveWireChannel::InputEvents,
-            Self::CrdtDelta => NveWireChannel::StateSync,
-            Self::Presence => NveWireChannel::Presence,
-            Self::Rpc => NveWireChannel::Rpc,
-            Self::Push => NveWireChannel::Push,
+            | Self::FrameAck => NvWireChannel::Control,
+            Self::SceneKeyframe | Self::CommandDelta => NvWireChannel::UiScene,
+            Self::EventBatch => NvWireChannel::InputEvents,
+            Self::CrdtDelta => NvWireChannel::StateSync,
+            Self::Presence => NvWireChannel::Presence,
+            Self::Rpc => NvWireChannel::Rpc,
+            Self::Push => NvWireChannel::Push,
         }
     }
 }
 
-impl NveWireChannel {
+impl NvWireChannel {
     /// `true` for the lossless `Rpc | Push` lanes that must never share the lossy UI queue.
     #[inline]
     pub const fn is_rpc_lane(self) -> bool {
@@ -174,9 +174,9 @@ impl NveWireChannel {
     }
 }
 
-/// Errors produced while decoding, validating, or building `NveWireFrame` v2 messages.
+/// Errors produced while decoding, validating, or building `NvWireFrame` v2 messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NveWireError {
+pub enum NvWireError {
     Truncated { expected: usize, actual: usize },
     InvalidMagic([u8; 2]),
     UnsupportedVersion(u8),
@@ -190,7 +190,7 @@ pub enum NveWireError {
     InvalidPayload(&'static str),
 }
 
-impl From<CodecError> for NveWireError {
+impl From<CodecError> for NvWireError {
     #[inline]
     fn from(err: CodecError) -> Self {
         match err {
@@ -211,61 +211,61 @@ impl From<CodecError> for NveWireError {
     }
 }
 
-impl fmt::Display for NveWireError {
+impl fmt::Display for NvWireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Truncated { expected, actual } => {
-                write!(f, "NveWireFrame truncated: expected at least {expected}B, got {actual}B")
+                write!(f, "NvWireFrame truncated: expected at least {expected}B, got {actual}B")
             }
-            Self::InvalidMagic(m) => write!(f, "NveWireFrame invalid magic: {m:02x?}"),
-            Self::UnsupportedVersion(v) => write!(f, "NveWireFrame unsupported version: {v}"),
-            Self::UnknownChannel(c) => write!(f, "NveWireFrame unknown channel: {c}"),
-            Self::UnknownKind(k) => write!(f, "NveWireFrame unknown kind: {k}"),
-            Self::NonZeroReserved(r) => write!(f, "NveWireFrame reserved field must be 0, got {r}"),
+            Self::InvalidMagic(m) => write!(f, "NvWireFrame invalid magic: {m:02x?}"),
+            Self::UnsupportedVersion(v) => write!(f, "NvWireFrame unsupported version: {v}"),
+            Self::UnknownChannel(c) => write!(f, "NvWireFrame unknown channel: {c}"),
+            Self::UnknownKind(k) => write!(f, "NvWireFrame unknown kind: {k}"),
+            Self::NonZeroReserved(r) => write!(f, "NvWireFrame reserved field must be 0, got {r}"),
             Self::FrameTooLarge { len, max } => {
-                write!(f, "NveWireFrame payload {len}B exceeds max_frame_bytes ({max}B)")
+                write!(f, "NvWireFrame payload {len}B exceeds max_frame_bytes ({max}B)")
             }
             Self::ChecksumMismatch { expected, actual } => write!(
                 f,
-                "NveWireFrame XXH64 checksum mismatch: expected 0x{expected:016x}, got 0x{actual:016x}"
+                "NvWireFrame XXH64 checksum mismatch: expected 0x{expected:016x}, got 0x{actual:016x}"
             ),
-            Self::TrailingBytes(n) => write!(f, "NveWireFrame has {n} unexpected trailing bytes"),
-            Self::InvalidUtf8 => write!(f, "NveWireFrame payload contains invalid UTF-8"),
-            Self::InvalidPayload(msg) => write!(f, "NveWireFrame invalid payload: {msg}"),
+            Self::TrailingBytes(n) => write!(f, "NvWireFrame has {n} unexpected trailing bytes"),
+            Self::InvalidUtf8 => write!(f, "NvWireFrame payload contains invalid UTF-8"),
+            Self::InvalidPayload(msg) => write!(f, "NvWireFrame invalid payload: {msg}"),
         }
     }
 }
 
-impl std::error::Error for NveWireError {}
+impl std::error::Error for NvWireError {}
 
-/// Decoded 16-byte fixed little-endian `NveWireFrame` header.
+/// Decoded 16-byte fixed little-endian `NvWireFrame` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NveWireHeader {
-    pub channel: NveWireChannel,
-    pub kind: NveWireKind,
+pub struct NvWireHeader {
+    pub channel: NvWireChannel,
+    pub kind: NvWireKind,
     pub flags: u8,
     pub sequence: u32,
     pub payload_len: u32,
 }
 
-impl NveWireHeader {
+impl NvWireHeader {
     #[inline]
     pub const fn has_xxh64(&self) -> bool {
-        (self.flags & NVE_WIRE_FLAG_XXH64) != 0
+        (self.flags & NV_WIRE_FLAG_XXH64) != 0
     }
 
     #[inline]
     pub const fn is_datagram(&self) -> bool {
-        (self.flags & NVE_WIRE_FLAG_DATAGRAM) != 0
+        (self.flags & NV_WIRE_FLAG_DATAGRAM) != 0
     }
 
     /// Total wire byte length (header + payload + optional 8-byte `XXH64` trailer).
     #[inline]
     pub const fn total_wire_len(&self) -> usize {
-        NVE_WIRE_HEADER_SIZE
+        NV_WIRE_HEADER_SIZE
             + self.payload_len as usize
             + if self.has_xxh64() {
-                NVE_WIRE_TRAILER_SIZE
+                NV_WIRE_TRAILER_SIZE
             } else {
                 0
             }
@@ -273,8 +273,8 @@ impl NveWireHeader {
 
     #[inline]
     fn write_to_sink<S: ByteSink>(&self, w: &mut S) -> Result<(), CodecError> {
-        w.put_raw(&NVE_WIRE_MAGIC)?;
-        w.put_u8(NVE_WIRE_VERSION)?;
+        w.put_raw(&NV_WIRE_MAGIC)?;
+        w.put_u8(NV_WIRE_VERSION)?;
         w.put_u8(self.channel as u8)?;
         w.put_u8(self.kind as u8)?;
         w.put_u8(self.flags)?;
@@ -285,42 +285,42 @@ impl NveWireHeader {
 
     /// Serializes the 16-byte little-endian header with zero heap allocation.
     #[inline]
-    pub fn to_bytes(&self) -> [u8; NVE_WIRE_HEADER_SIZE] {
-        write_fixed::<NVE_WIRE_HEADER_SIZE>(|w| self.write_to_sink(w))
+    pub fn to_bytes(&self) -> [u8; NV_WIRE_HEADER_SIZE] {
+        write_fixed::<NV_WIRE_HEADER_SIZE>(|w| self.write_to_sink(w))
     }
 
     /// Parses and validates a 16-byte header BEFORE any payload allocation.
-    pub fn decode(bytes: &[u8], max_frame_bytes: usize) -> Result<Self, NveWireError> {
-        if bytes.len() < NVE_WIRE_HEADER_SIZE {
-            return Err(NveWireError::Truncated {
-                expected: NVE_WIRE_HEADER_SIZE,
+    pub fn decode(bytes: &[u8], max_frame_bytes: usize) -> Result<Self, NvWireError> {
+        if bytes.len() < NV_WIRE_HEADER_SIZE {
+            return Err(NvWireError::Truncated {
+                expected: NV_WIRE_HEADER_SIZE,
                 actual: bytes.len(),
             });
         }
         let mut r = ByteReader::new(bytes);
         let magic = r.read_array::<2>()?;
-        if magic != NVE_WIRE_MAGIC {
-            return Err(NveWireError::InvalidMagic(magic));
+        if magic != NV_WIRE_MAGIC {
+            return Err(NvWireError::InvalidMagic(magic));
         }
         let version = r.read_u8()?;
-        if version != NVE_WIRE_VERSION {
-            return Err(NveWireError::UnsupportedVersion(version));
+        if version != NV_WIRE_VERSION {
+            return Err(NvWireError::UnsupportedVersion(version));
         }
         let raw_channel = r.read_u8()?;
         let channel =
-            NveWireChannel::from_repr(raw_channel).ok_or(NveWireError::UnknownChannel(raw_channel))?;
+            NvWireChannel::from_repr(raw_channel).ok_or(NvWireError::UnknownChannel(raw_channel))?;
         let raw_kind = r.read_u8()?;
-        let kind = NveWireKind::from_repr(raw_kind).ok_or(NveWireError::UnknownKind(raw_kind))?;
+        let kind = NvWireKind::from_repr(raw_kind).ok_or(NvWireError::UnknownKind(raw_kind))?;
         let flags = r.read_u8()?;
         let reserved = r.read_u16()?;
         if reserved != 0 {
-            return Err(NveWireError::NonZeroReserved(reserved));
+            return Err(NvWireError::NonZeroReserved(reserved));
         }
         let sequence = r.read_u32()?;
         let payload_len = r.read_u32()?;
         let effective_max = max_frame_bytes.min(MAX_WIRE_FRAME_BYTES);
         if (payload_len as usize) > effective_max {
-            return Err(NveWireError::FrameTooLarge {
+            return Err(NvWireError::FrameTooLarge {
                 len: payload_len as usize,
                 max: effective_max,
             });
@@ -335,43 +335,43 @@ impl NveWireHeader {
     }
 }
 
-/// Zero-copy borrowed view of one validated `NveWireFrame`.
+/// Zero-copy borrowed view of one validated `NvWireFrame`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NveWireFrameRef<'a> {
-    pub header: NveWireHeader,
+pub struct NvWireFrameRef<'a> {
+    pub header: NvWireHeader,
     pub payload: &'a [u8],
 }
 
-impl<'a> NveWireFrameRef<'a> {
+impl<'a> NvWireFrameRef<'a> {
     /// Decodes and validates a single complete wire frame from `bytes`.
-    pub fn decode(bytes: &'a [u8], max_frame_bytes: usize) -> Result<Self, NveWireError> {
-        let header = NveWireHeader::decode(bytes, max_frame_bytes)?;
+    pub fn decode(bytes: &'a [u8], max_frame_bytes: usize) -> Result<Self, NvWireError> {
+        let header = NvWireHeader::decode(bytes, max_frame_bytes)?;
         let expected_total = header.total_wire_len();
         if bytes.len() < expected_total {
-            return Err(NveWireError::Truncated {
+            return Err(NvWireError::Truncated {
                 expected: expected_total,
                 actual: bytes.len(),
             });
         }
         if bytes.len() > expected_total {
-            return Err(NveWireError::TrailingBytes(bytes.len() - expected_total));
+            return Err(NvWireError::TrailingBytes(bytes.len() - expected_total));
         }
-        let payload_end = NVE_WIRE_HEADER_SIZE + header.payload_len as usize;
+        let payload_end = NV_WIRE_HEADER_SIZE + header.payload_len as usize;
         if header.has_xxh64() {
             let expected = ByteReader::new(&bytes[payload_end..]).read_u64()?;
-            let actual = xxh64(&bytes[..payload_end], NVE_WIRE_XXH64_SEED);
+            let actual = xxh64(&bytes[..payload_end], NV_WIRE_XXH64_SEED);
             if actual != expected {
-                return Err(NveWireError::ChecksumMismatch { expected, actual });
+                return Err(NvWireError::ChecksumMismatch { expected, actual });
             }
         }
         Ok(Self {
             header,
-            payload: &bytes[NVE_WIRE_HEADER_SIZE..payload_end],
+            payload: &bytes[NV_WIRE_HEADER_SIZE..payload_end],
         })
     }
 
-    pub fn to_owned(&self) -> NveWireFrame {
-        NveWireFrame {
+    pub fn to_owned(&self) -> NvWireFrame {
+        NvWireFrame {
             channel: self.header.channel,
             kind: self.header.kind,
             flags: self.header.flags,
@@ -381,66 +381,66 @@ impl<'a> NveWireFrameRef<'a> {
     }
 }
 
-/// Owned `NveWireFrame` v2 packet ready to encode onto QUIC streams, WebTransport, or WSS.
+/// Owned `NvWireFrame` v2 packet ready to encode onto QUIC streams, WebTransport, or WSS.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NveWireFrame {
-    pub channel: NveWireChannel,
-    pub kind: NveWireKind,
+pub struct NvWireFrame {
+    pub channel: NvWireChannel,
+    pub kind: NvWireKind,
     pub flags: u8,
     pub sequence: u32,
     pub payload: Vec<u8>,
 }
 
-impl NveWireFrame {
+impl NvWireFrame {
     /// Creates a new frame on `kind.default_channel()` with `XXH64` enabled by default
-    /// (including `SceneKeyframe` `NVE2` keyframes).
-    pub fn new(kind: NveWireKind, sequence: u32, payload: Vec<u8>) -> Self {
+    /// (including `SceneKeyframe` `NV02` keyframes).
+    pub fn new(kind: NvWireKind, sequence: u32, payload: Vec<u8>) -> Self {
         Self {
             channel: kind.default_channel(),
             kind,
-            flags: NVE_WIRE_FLAG_XXH64,
+            flags: NV_WIRE_FLAG_XXH64,
             sequence,
             payload,
         }
     }
 
-    pub fn with_channel(mut self, channel: NveWireChannel) -> Self {
+    pub fn with_channel(mut self, channel: NvWireChannel) -> Self {
         self.channel = channel;
         self
     }
 
     pub fn with_xxh64(mut self, enabled: bool) -> Self {
         if enabled {
-            self.flags |= NVE_WIRE_FLAG_XXH64;
+            self.flags |= NV_WIRE_FLAG_XXH64;
         } else {
-            self.flags &= !NVE_WIRE_FLAG_XXH64;
+            self.flags &= !NV_WIRE_FLAG_XXH64;
         }
         self
     }
 
     pub fn with_datagram(mut self, enabled: bool) -> Self {
         if enabled {
-            self.flags |= NVE_WIRE_FLAG_DATAGRAM;
+            self.flags |= NV_WIRE_FLAG_DATAGRAM;
         } else {
-            self.flags &= !NVE_WIRE_FLAG_DATAGRAM;
+            self.flags &= !NV_WIRE_FLAG_DATAGRAM;
         }
         self
     }
 
-    pub fn header(&self) -> Result<NveWireHeader, NveWireError> {
+    pub fn header(&self) -> Result<NvWireHeader, NvWireError> {
         let payload_len = u32::try_from(self.payload.len()).map_err(|_| {
-            NveWireError::FrameTooLarge {
+            NvWireError::FrameTooLarge {
                 len: self.payload.len(),
                 max: MAX_WIRE_FRAME_BYTES,
             }
         })?;
         if self.payload.len() > MAX_WIRE_FRAME_BYTES {
-            return Err(NveWireError::FrameTooLarge {
+            return Err(NvWireError::FrameTooLarge {
                 len: self.payload.len(),
                 max: MAX_WIRE_FRAME_BYTES,
             });
         }
-        Ok(NveWireHeader {
+        Ok(NvWireHeader {
             channel: self.channel,
             kind: self.kind,
             flags: self.flags,
@@ -450,7 +450,7 @@ impl NveWireFrame {
     }
 
     /// Encodes the complete frame into a new byte vector.
-    pub fn encode(&self) -> Result<Vec<u8>, NveWireError> {
+    pub fn encode(&self) -> Result<Vec<u8>, NvWireError> {
         let header = self.header()?;
         let mut out = Vec::with_capacity(header.total_wire_len());
         self.encode_into(&mut out)?;
@@ -458,44 +458,44 @@ impl NveWireFrame {
     }
 
     /// Encodes the complete frame into `out` (clearing `out` first).
-    pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), NveWireError> {
+    pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), NvWireError> {
         let header = self.header()?;
         let _ = encode_wire_frame_into_vec(header, &self.payload, out)?;
         Ok(())
     }
 
-    /// Decodes a complete wire frame into an owned `NveWireFrame`.
-    pub fn decode(bytes: &[u8], max_frame_bytes: usize) -> Result<Self, NveWireError> {
-        Ok(NveWireFrameRef::decode(bytes, max_frame_bytes)?.to_owned())
+    /// Decodes a complete wire frame into an owned `NvWireFrame`.
+    pub fn decode(bytes: &[u8], max_frame_bytes: usize) -> Result<Self, NvWireError> {
+        Ok(NvWireFrameRef::decode(bytes, max_frame_bytes)?.to_owned())
     }
 }
 
-/// Encodes one `NveWireFrame` v2 header + `payload` (+ optional `XXH64` trailer) directly into
+/// Encodes one `NvWireFrame` v2 header + `payload` (+ optional `XXH64` trailer) directly into
 /// caller-owned `dst` with **0 heap allocations**. Returns the total wire length written.
 pub fn encode_wire_frame_into_slice(
-    header: NveWireHeader,
+    header: NvWireHeader,
     payload: &[u8],
     dst: &mut [u8],
-) -> Result<usize, NveWireError> {
+) -> Result<usize, NvWireError> {
     if payload.len() != header.payload_len as usize {
-        return Err(NveWireError::InvalidPayload(
+        return Err(NvWireError::InvalidPayload(
             "wire header payload_len mismatch",
         ));
     }
     if payload.len() > MAX_WIRE_FRAME_BYTES {
-        return Err(NveWireError::FrameTooLarge {
+        return Err(NvWireError::FrameTooLarge {
             len: payload.len(),
             max: MAX_WIRE_FRAME_BYTES,
         });
     }
     let total = header.total_wire_len();
     if dst.len() < total {
-        return Err(NveWireError::Truncated {
+        return Err(NvWireError::Truncated {
             expected: total,
             actual: dst.len(),
         });
     }
-    let payload_end = NVE_WIRE_HEADER_SIZE + payload.len();
+    let payload_end = NV_WIRE_HEADER_SIZE + payload.len();
     {
         let mut w = SliceWriter::new(&mut dst[..payload_end]);
         header.write_to_sink(&mut w)?;
@@ -503,26 +503,26 @@ pub fn encode_wire_frame_into_slice(
         w.finish()?;
     }
     if header.has_xxh64() {
-        let digest = xxh64(&dst[..payload_end], NVE_WIRE_XXH64_SEED);
+        let digest = xxh64(&dst[..payload_end], NV_WIRE_XXH64_SEED);
         dst[payload_end..total].copy_from_slice(&digest.to_le_bytes());
     }
     Ok(total)
 }
 
-/// Encodes one `NveWireFrame` v2 header + `payload` (+ optional `XXH64` trailer) into `out`
+/// Encodes one `NvWireFrame` v2 header + `payload` (+ optional `XXH64` trailer) into `out`
 /// (clearing `out` first; **0 heap allocations** when `out` already has sufficient capacity).
 pub fn encode_wire_frame_into_vec(
-    header: NveWireHeader,
+    header: NvWireHeader,
     payload: &[u8],
     out: &mut Vec<u8>,
-) -> Result<usize, NveWireError> {
+) -> Result<usize, NvWireError> {
     if payload.len() != header.payload_len as usize {
-        return Err(NveWireError::InvalidPayload(
+        return Err(NvWireError::InvalidPayload(
             "wire header payload_len mismatch",
         ));
     }
     if payload.len() > MAX_WIRE_FRAME_BYTES {
-        return Err(NveWireError::FrameTooLarge {
+        return Err(NvWireError::FrameTooLarge {
             len: payload.len(),
             max: MAX_WIRE_FRAME_BYTES,
         });
@@ -534,7 +534,7 @@ pub fn encode_wire_frame_into_vec(
         header.write_to_sink(w)?;
         w.write_raw(payload);
         if header.has_xxh64() {
-            let digest = xxh64(w.as_slice(), NVE_WIRE_XXH64_SEED);
+            let digest = xxh64(w.as_slice(), NV_WIRE_XXH64_SEED);
             w.write_u64(digest);
         }
         Ok(())

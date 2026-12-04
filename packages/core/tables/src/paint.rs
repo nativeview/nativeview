@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, Xxh64Hasher};
+use nativeview_abi::{ColorRgba, Xxh64Hasher};
 
 /// One color stop along a linear or radial gradient (`offset` in `0.0..=1.0`).
 #[repr(C)]

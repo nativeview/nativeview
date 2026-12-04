@@ -1,13 +1,13 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_backend_skia::{CpuSkiaSurface, PluginCanvas, SkiaTableSystem};
-use nve_charts::{
+use nativeview_backend_skia::{CpuSkiaSurface, PluginCanvas, SkiaTableSystem};
+use nativeview_charts::{
     AxisFormat, ChartColorSlot, ChartPalette, ChartRow, ChartSeries, ChartSpec,
     ChartTreemapGroup, ChartTreemapItem,
 };
-use nve_charts_skia::ChartSkiaSystem;
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_charts_skia::ChartSkiaSystem;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
 fn bench_charts_skia(c: &mut Criterion) {
     let mut store = NodeStore::new();

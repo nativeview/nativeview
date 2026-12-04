@@ -1,9 +1,9 @@
 //! Repo-wide zero-tolerance ban on author-facing inline CSS `style:` RSX attributes and
 //! string-typed `style` component props (zero runtime CSS string parser).
 //!
-//! All styling in NVE flows through typed [`TypedStyle`] (`nve_style: TypedStyle::new()...`),
+//! All styling in NV flows through typed [`TypedStyle`] (`nv_style: TypedStyle::new()...`),
 //! numeric standalone attributes (`width`, `padding`, `opacity`, `z_index`, ...), or typed
-//! `TableAttr` writers (`nve_table`).
+//! `TableAttr` writers (`nv_table`).
 
 mod rsx_walk;
 
@@ -80,7 +80,7 @@ impl<'ast> Visit<'ast> for InlineStyleBanVisitor<'_> {
                         self.rel,
                         line,
                         line_at(self.raw, line),
-                        "#[component] string-typed `style` prop is banned; use `#[props(default)] nve_style: Option<TypedStyle>`",
+                        "#[component] string-typed `style` prop is banned; use `#[props(default)] nv_style: Option<TypedStyle>`",
                     ));
                 }
             }
@@ -102,7 +102,7 @@ impl<'ast> Visit<'ast> for InlineStyleBanVisitor<'_> {
                         self.rel,
                         line,
                         line_at(self.raw, line),
-                        "#[derive(Props)] string-typed `style` field is banned; use `nve_style: Option<TypedStyle>`",
+                        "#[derive(Props)] string-typed `style` field is banned; use `nv_style: Option<TypedStyle>`",
                     ));
                 }
             }
@@ -118,7 +118,7 @@ impl<'ast> Visit<'ast> for InlineStyleBanVisitor<'_> {
                 self.rel,
                 line,
                 line_at(self.raw, line),
-                "embedded RSX snippet uses banned `style:` attribute; migrate example to `nve_style: TypedStyle::new()...`",
+                "embedded RSX snippet uses banned `style:` attribute; migrate example to `nv_style: TypedStyle::new()...`",
             ));
         }
     }
@@ -193,7 +193,7 @@ fn type_is_string_like(ty: &Type) -> bool {
 }
 
 /// Detects `style:` / `"style":` / `r#style:` followed by a string literal or `format!` inside
-/// embedded `rsx!` code snippets, ignoring `nve_style:` and non-string props like `style: ImpactStyle::Medium`.
+/// embedded `rsx!` code snippets, ignoring `nv_style:` and non-string props like `style: ImpactStyle::Medium`.
 fn contains_banned_style_attr_snippet(val: &str) -> bool {
     let bytes = val.as_bytes();
     let mut i = 0;
@@ -328,18 +328,18 @@ struct RawStructProps {
     }
 
     #[test]
-    fn permits_typed_nve_style_component_enum_props_and_struct_literals_in_closures() {
+    fn permits_typed_nv_style_component_enum_props_and_struct_literals_in_closures() {
         let ok = r##"
 #[component]
-pub fn Card(#[props(default)] nve_style: Option<TypedStyle>, style: ImpactStyle) -> Element {
+pub fn Card(#[props(default)] nv_style: Option<TypedStyle>, style: ImpactStyle) -> Element {
     let js = r#"new Intl.NumberFormat(locale, { style: "currency", currency })"#;
-    let doc_ok = r#"rsx! { Card { style: ImpactStyle::Medium, nve_style: TypedStyle::new().padding(8.0) } }"#;
+    let doc_ok = r#"rsx! { Card { style: ImpactStyle::Medium, nv_style: TypedStyle::new().padding(8.0) } }"#;
     let _ = (js, doc_ok);
     rsx! {
         Card {
             style,
             view {
-                nve_style: TypedStyle::new().width_pct(100.0).merge_opt(nve_style.as_ref()),
+                nv_style: TypedStyle::new().width_pct(100.0).merge_opt(nv_style.as_ref()),
                 onclick: move |_| {
                     let opts = Opts { style: ImpactStyle::Heavy };
                     let _ = opts;

@@ -7,8 +7,8 @@
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_emoji_mmap_typeface_keeps_rss_delta_under_10mb() {
-    use nve_backend_skia::text::TextAlign;
-    use nve_backend_skia::SkiaCanvasRenderer;
+    use nativeview_backend_skia::text::TextAlign;
+    use nativeview_backend_skia::SkiaCanvasRenderer;
 
     let read_rss_bytes = || -> Option<u64> {
         let out = std::process::Command::new("ps")

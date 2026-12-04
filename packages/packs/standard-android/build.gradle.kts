@@ -4,11 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.standard"
+    namespace = "io.github.nativeview.standard"
     compileSdk = 36
 
     defaultConfig {
@@ -45,35 +45,35 @@ android {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
-    api("dev.nve:nve-backend-android")
-    api("dev.nve:nve-backend-compose")
-    api("dev.nve:nve-app-scene-android")
-    api("dev.nve:nve-canvas-android")
-    api("dev.nve:nve-canvas-compose")
-    api("dev.nve:nve-charts-android")
-    api("dev.nve:nve-charts-compose")
-    api("dev.nve:nve-clipboard-android")
-    api("dev.nve:nve-date-text-android")
-    api("dev.nve:nve-date-text-compose")
-    api("dev.nve:nve-filesystem-android")
-    api("dev.nve:nve-gauge-android")
-    api("dev.nve:nve-gauge-compose")
-    api("dev.nve:nve-haptics-android")
-    api("dev.nve:nve-image-android")
-    api("dev.nve:nve-image-compose")
-    api("dev.nve:nve-linking-android")
-    api("dev.nve:nve-media-fit-android")
-    api("dev.nve:nve-progress-android")
-    api("dev.nve:nve-progress-compose")
-    api("dev.nve:nve-secure-store-android")
-    api("dev.nve:nve-svg-android")
-    api("dev.nve:nve-svg-compose")
-    api("dev.nve:nve-system-env-android")
-    api("dev.nve:nve-text-input-android")
-    api("dev.nve:nve-text-input-compose")
-    api("dev.nve:nve-toggle-android")
-    api("dev.nve:nve-toggle-compose")
+    api("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-backend-android")
+    api("io.github.nativeview:nativeview-backend-compose")
+    api("io.github.nativeview:nativeview-app-scene-android")
+    api("io.github.nativeview:nativeview-canvas-android")
+    api("io.github.nativeview:nativeview-canvas-compose")
+    api("io.github.nativeview:nativeview-charts-android")
+    api("io.github.nativeview:nativeview-charts-compose")
+    api("io.github.nativeview:nativeview-clipboard-android")
+    api("io.github.nativeview:nativeview-date-text-android")
+    api("io.github.nativeview:nativeview-date-text-compose")
+    api("io.github.nativeview:nativeview-filesystem-android")
+    api("io.github.nativeview:nativeview-gauge-android")
+    api("io.github.nativeview:nativeview-gauge-compose")
+    api("io.github.nativeview:nativeview-haptics-android")
+    api("io.github.nativeview:nativeview-image-android")
+    api("io.github.nativeview:nativeview-image-compose")
+    api("io.github.nativeview:nativeview-linking-android")
+    api("io.github.nativeview:nativeview-media-fit-android")
+    api("io.github.nativeview:nativeview-progress-android")
+    api("io.github.nativeview:nativeview-progress-compose")
+    api("io.github.nativeview:nativeview-secure-store-android")
+    api("io.github.nativeview:nativeview-svg-android")
+    api("io.github.nativeview:nativeview-svg-compose")
+    api("io.github.nativeview:nativeview-system-env-android")
+    api("io.github.nativeview:nativeview-text-input-android")
+    api("io.github.nativeview:nativeview-text-input-compose")
+    api("io.github.nativeview:nativeview-toggle-android")
+    api("io.github.nativeview:nativeview-toggle-compose")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
@@ -82,11 +82,11 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.10.0")
 
-    testImplementation(testFixtures("dev.nve:nve-host-java"))
-    testImplementation(testFixtures("dev.nve:nve-backend-android"))
-    testImplementation(testFixtures("dev.nve:nve-charts-android"))
-    testImplementation(testFixtures("dev.nve:nve-image-android"))
-    testImplementation(testFixtures("dev.nve:nve-svg-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-charts-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-image-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-svg-android"))
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")

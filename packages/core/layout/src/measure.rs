@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use nve_abi::{NveTextParagraphView, xxh64};
-use nve_store::{Length, NodeId, NodeStore, Rgba, StrSpan};
-use nve_tables::tables::{
+use nativeview_abi::{NvTextParagraphView, xxh64};
+use nativeview_store::{Length, NodeId, NodeStore, Rgba, StrSpan};
+use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, TextDecoration, Typography, VerticalAlign, WhiteSpace,
     WordBreak,
 };
@@ -254,10 +254,10 @@ pub trait TextMeasurer: Send + Sync {
     /// points.
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32);
 
-    /// Measures a compiled multi-run paragraph (`NveTextParagraphView`) under optional `max_width`.
+    /// Measures a compiled multi-run paragraph (`NvTextParagraphView`) under optional `max_width`.
     fn measure_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         default_measure_paragraph(self, paragraph, max_width)
@@ -267,7 +267,7 @@ pub trait TextMeasurer: Send + Sync {
     /// `box_width`, returning the hit run's owning `NodeId` (`None` on trailing whitespace/miss).
     fn hit_test_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
@@ -276,7 +276,7 @@ pub trait TextMeasurer: Send + Sync {
     }
 }
 
-/// Default deterministic text measurer matching NVE's cross-platform heuristic
+/// Default deterministic text measurer matching NV's cross-platform heuristic
 /// (`font_size * 0.58 + letter_spacing` per character, `font_size * 1.35` `normal` line height),
 /// with explicit `\n` line breaks, `max_width` wrapping (none for `nowrap` / `pre`), explicit
 /// line heights, and `max_lines`.
@@ -341,7 +341,7 @@ impl TextMeasurer for HeuristicTextMeasurer {
 
     fn measure_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         heuristic_measure_paragraph(paragraph, max_width)
@@ -349,7 +349,7 @@ impl TextMeasurer for HeuristicTextMeasurer {
 
     fn hit_test_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
@@ -374,7 +374,7 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
 
     fn measure_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         (**self).measure_paragraph(paragraph, max_width)
@@ -382,7 +382,7 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
 
     fn hit_test_paragraph(
         &self,
-        paragraph: &NveTextParagraphView,
+        paragraph: &NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
@@ -480,7 +480,7 @@ mod tests {
             .line_height(Length(f32::NAN.to_bits() & !0b11));
         tx.edit::<Typography>(negative).line_height(Length::points(-4.0));
         tx.edit::<Typography>(family).font_family("Arial");
-        tx.commit_into(&mut nve_store::ChangeSet::default());
+        tx.commit_into(&mut nativeview_store::ChangeSet::default());
         let p = resolve_inherited_text(&store, parent, ResolvedTextStyle::default());
         for child in [nan, negative] {
             let r = resolve_inherited_text(&store, child, p);

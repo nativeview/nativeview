@@ -1,4 +1,4 @@
-//! Shared, ref-counted app module handle ([`NveAppModule`]) for multi-surface execution.
+//! Shared, ref-counted app module handle ([`NvAppModule`]) for multi-surface execution.
 //!
 //! Opening N surfaces for the same app `cdylib` stages and `dlopen`s the library **once per reload
 //! generation** (`staged_loads == 1`) so every surface shares the exact same Rust `static`s,
@@ -9,7 +9,7 @@ use std::path::Path;
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 use std::sync::Arc;
 
-use nve_abi::NveGetInterfaceFn;
+use nativeview_abi::NvGetInterfaceFn;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 use crate::loader::{LoaderError, StagedDylib};
@@ -18,23 +18,23 @@ use crate::loader::{LoaderError, StagedDylib};
 enum ModuleBacking {
     #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     Dylib(Arc<StagedDylib>),
-    Static(NveGetInterfaceFn),
+    Static(NvGetInterfaceFn),
 }
 
 /// Ref-counted handle to one loaded app module generation (`Arc<StagedDylib>` or static
-/// `NveGetInterfaceFn`).
+/// `NvGetInterfaceFn`).
 ///
 /// Cloning is an O(1) atomic refcount bump that shares the single mapped `cdylib` across all
 /// surfaces attached to the same generation (`[INV:multi-surface-shared-dylib]`).
 #[derive(Clone)]
-pub struct NveAppModule {
+pub struct NvAppModule {
     backing: ModuleBacking,
     generation: u64,
     staged_loads: u64,
 }
 
-impl NveAppModule {
-    /// Stages and `dlopen`s `dylib_path` **once** (generation 1) into a shared [`NveAppModule`].
+impl NvAppModule {
+    /// Stages and `dlopen`s `dylib_path` **once** (generation 1) into a shared [`NvAppModule`].
     #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
         let staged = StagedDylib::load(dylib_path, subdir, label)?;
@@ -42,7 +42,7 @@ impl NveAppModule {
     }
 
     /// Stages and `dlopen`s `dylib_path` **once** for reload `generation` into a shared
-    /// [`NveAppModule`].
+    /// [`NvAppModule`].
     #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     pub fn load_generation(
         dylib_path: &Path,
@@ -63,17 +63,17 @@ impl NveAppModule {
         }
     }
 
-    /// Wraps a statically linked or in-process `nve_get_interface` entry point (zero dylib
+    /// Wraps a statically linked or in-process `nv_get_interface` entry point (zero dylib
     /// staging; works on every target including `wasm32`).
     #[inline]
-    pub fn from_get_interface(get_interface: NveGetInterfaceFn) -> Self {
+    pub fn from_get_interface(get_interface: NvGetInterfaceFn) -> Self {
         Self::from_get_interface_generation(get_interface, 1)
     }
 
-    /// Wraps a statically linked `nve_get_interface` entry point tagged with `generation`.
+    /// Wraps a statically linked `nv_get_interface` entry point tagged with `generation`.
     #[inline]
     pub fn from_get_interface_generation(
-        get_interface: NveGetInterfaceFn,
+        get_interface: NvGetInterfaceFn,
         generation: u64,
     ) -> Self {
         Self {
@@ -83,9 +83,9 @@ impl NveAppModule {
         }
     }
 
-    /// Returns the resolved `nve_get_interface` entry point backed by this module.
+    /// Returns the resolved `nv_get_interface` entry point backed by this module.
     #[inline]
-    pub fn get_interface(&self) -> NveGetInterfaceFn {
+    pub fn get_interface(&self) -> NvGetInterfaceFn {
         match &self.backing {
             #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
             ModuleBacking::Dylib(staged) => staged.get_interface(),
@@ -100,7 +100,7 @@ impl NveAppModule {
     }
 
     /// Number of staged `cdylib` loads performed to produce this generation (`1` for dylib loads,
-    /// `0` for statically linked `nve_get_interface`).
+    /// `0` for statically linked `nv_get_interface`).
     #[inline]
     pub fn staged_loads(&self) -> u64 {
         self.staged_loads
@@ -127,7 +127,7 @@ impl NveAppModule {
     }
 
     /// Returns `true` when both handles share the exact same underlying mapped `StagedDylib`
-    /// allocation (or identical static `nve_get_interface` function pointer).
+    /// allocation (or identical static `nv_get_interface` function pointer).
     #[inline]
     pub fn same_backing(&self, other: &Self) -> bool {
         match (&self.backing, &other.backing) {
@@ -142,9 +142,9 @@ impl NveAppModule {
     }
 }
 
-impl std::fmt::Debug for NveAppModule {
+impl std::fmt::Debug for NvAppModule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut s = f.debug_struct("NveAppModule");
+        let mut s = f.debug_struct("NvAppModule");
         s.field("generation", &self.generation)
             .field("staged_loads", &self.staged_loads)
             .field("strong_count", &self.strong_count());

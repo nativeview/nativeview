@@ -3,8 +3,8 @@
 
 use std::sync::OnceLock;
 
-use nve_abi::Key64;
-use nve_hash::xxh64;
+use nativeview_abi::Key64;
+use nativeview_hash::xxh64;
 
 use crate::id::ResourceId;
 use crate::span_pool::{Span, MAX_SPAN_LEN};
@@ -119,7 +119,7 @@ impl ResourceStore {
             .unwrap_or(false)
     }
 
-    /// Mirrors a resource defined by an `NVE2` wire frame at exactly `id` (replica stores).
+    /// Mirrors a resource defined by an `NV02` wire frame at exactly `id` (replica stores).
     ///
     /// Rejects `index == 0`, non-4-byte-aligned payloads, length overflow, null/missing child ids,
     /// live generation mismatches, and cyclic (or cycle-budget-exceeding) child graphs with

@@ -2,22 +2,22 @@
 //!
 //! Stores typed signal slots keyed by deterministic 64-bit XXH64 hashes of
 //! `(component_path, signal_name)` so `DioxusSurface` apps can snapshot state into
-//! [`nve_engine::StateFile`], stream incremental dirty-slot deltas,
+//! [`nativeview_engine::StateFile`], stream incremental dirty-slot deltas,
 //! and hydrate safely across app upgrades (tolerating added, removed,
 //! or re-typed signal slots without crashing).
 //!
 //! # Binary Layouts (little-endian, XXH64 checksummed)
 //!
-//! ## Full Snapshot (`NVE_SIG1`, 28-byte header)
-//! - `0..8`:   `magic = *b"NVE_SIG1"`
+//! ## Full Snapshot (`NV_SIG1`, 28-byte header)
+//! - `0..8`:   `magic = *b"NV_SIG01"`
 //! - `8..12`:  `format_version: u32 = 1`
 //! - `12..16`: `schema_version: u32`
 //! - `16..20`: `slot_count: u32`
 //! - `20..28`: `checksum_xxh64: u64` (over `0..20` + `28..len`)
 //! - Followed by `slot_count` strictly sorted entries: `slot_id: u64`, `tag: u8`, value payload.
 //!
-//! ## Incremental Delta (`NVE_SGD1`, 28-byte header)
-//! - `0..8`:   `magic = *b"NVE_SGD1"`
+//! ## Incremental Delta (`NV_SGD1`, 28-byte header)
+//! - `0..8`:   `magic = *b"NV_SGD01"`
 //! - `8..12`:  `format_version: u32 = 1`
 //! - `12..16`: `schema_version: u32`
 //! - `16..20`: `op_count: u32`
@@ -43,12 +43,12 @@ pub use signal_codec::{BinValueSlot, SignalCodec};
 
 use std::fmt;
 
-use nve_abi::{encode_bin_value_to_vec, BinValueView, DecodeError, NveValueRef};
-use nve_interop::reconcile::{
+use nativeview_abi::{encode_bin_value_to_vec, BinValueView, DecodeError, NvValueRef};
+use nativeview_interop::reconcile::{
     reconcile_three_way, ConflictPolicy, ReconcileDecision, ThreeWayEntry,
 };
-use nve_abi::Xxh64Hasher;
-use nve_engine::PersistenceError;
+use nativeview_abi::Xxh64Hasher;
+use nativeview_engine::PersistenceError;
 
 /// Reconciles one signal slot during hot-reload using 3-way merge (`ConflictPolicy::PreferLocal`).
 ///
@@ -77,13 +77,13 @@ pub fn reconcile_signal_entry<V: PartialEq + Clone>(
 }
 
 /// 8-byte magic identifying a full binary signal table archive.
-pub const NVE_SIGNAL_ARCHIVE_MAGIC: [u8; 8] = *b"NVE_SIG1";
+pub const NV_SIGNAL_ARCHIVE_MAGIC: [u8; 8] = *b"NV_SIG01";
 
 /// 8-byte magic identifying an incremental dirty-slot signal delta.
-pub const NVE_SIGNAL_DELTA_MAGIC: [u8; 8] = *b"NVE_SGD1";
+pub const NV_SIGNAL_DELTA_MAGIC: [u8; 8] = *b"NV_SGD01";
 
-/// Format version for both `NVE_SIG1` and `NVE_SGD1` containers.
-pub const NVE_SIGNAL_ARCHIVE_VERSION: u32 = 1;
+/// Format version for both `NV_SIG1` and `NV_SGD1` containers.
+pub const NV_SIGNAL_ARCHIVE_VERSION: u32 = 1;
 
 /// Computes the stable 64-bit XXH64 slot identifier for `(component_path, signal_name)`.
 ///
@@ -100,7 +100,7 @@ pub fn signal_slot_id(component_path: &str, signal_name: &str) -> u64 {
 
 /// Discriminant tag for archived signal values.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_codec::NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::NvCodec)]
 pub enum SignalValueTag {
     Null = 0,
     Bool = 1,
@@ -123,7 +123,7 @@ pub enum SignalValue {
     F64(f64),
     Str(String),
     Bytes(Vec<u8>),
-    /// Compact binary `NveBinValue` payload validated by [`nve_abi::BinValueView::parse`].
+    /// Compact binary `NvBinValue` payload validated by [`nativeview_abi::BinValueView::parse`].
     BinValue(Vec<u8>),
 }
 
@@ -161,13 +161,13 @@ impl SignalValue {
         }
     }
 
-    /// Encodes a zero-copy `nve_abi::NveValueRef` into [`SignalValue::BinValue`].
-    pub fn from_nve_value(value: NveValueRef<'_>) -> Result<Self, SignalArchiveError> {
+    /// Encodes a zero-copy `nativeview_abi::NvValueRef` into [`SignalValue::BinValue`].
+    pub fn from_nv_value(value: NvValueRef<'_>) -> Result<Self, SignalArchiveError> {
         let encoded = encode_bin_value_to_vec(value)?;
         Ok(Self::BinValue(encoded))
     }
 
-    /// Wraps raw binary `NveBinValue` bytes after validating structure via [`BinValueView::parse`].
+    /// Wraps raw binary `NvBinValue` bytes after validating structure via [`BinValueView::parse`].
     pub fn from_bin_bytes(bytes: Vec<u8>) -> Result<Self, SignalArchiveError> {
         let _ = BinValueView::parse(&bytes)?;
         Ok(Self::BinValue(bytes))
@@ -203,7 +203,7 @@ pub enum SignalArchiveError {
     UnsortedOrDuplicateSlot(u64),
     TrailingBytes(usize),
     PayloadTooLarge(usize),
-    Codec(nve_codec::CodecError),
+    Codec(nativeview_codec::CodecError),
     Persistence(PersistenceError),
 }
 
@@ -240,7 +240,7 @@ impl fmt::Display for SignalArchiveError {
             Self::InvalidBool(b) => write!(f, "invalid signal bool byte: {b}"),
             Self::InvalidDeltaOp(op) => write!(f, "invalid signal delta op: {op}"),
             Self::InvalidUtf8 => write!(f, "invalid UTF-8 string in signal archive"),
-            Self::InvalidBinValue(e) => write!(f, "invalid NveBinValue in signal archive: {e:?}"),
+            Self::InvalidBinValue(e) => write!(f, "invalid NvBinValue in signal archive: {e:?}"),
             Self::UnsortedOrDuplicateSlot(id) => {
                 write!(f, "unsorted or duplicate signal slot_id {id:#018x}")
             }

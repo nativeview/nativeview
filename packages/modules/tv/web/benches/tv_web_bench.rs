@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-tv-web`: DOM rule evaluation and `WebTvController` spatial
+//! Criterion micro-benchmarks for `nativeview-tv-web`: DOM rule evaluation and `WebTvController` spatial
 //! D-Pad key interception.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::{WebBackend, WebKeyDown};
-    use nve_tv::{NodeId, SpatialFocusNode, SpatialRect, WebTvPlatform};
-    use nve_tv_web::rules::{absent_pad_slots, ActivationFacts, FocusableFacts, TrapFacts};
-    use nve_tv_web::{SelectActivation, WebTvConfig, WebTvController};
+    use nativeview_backend_web::{WebBackend, WebKeyDown};
+    use nativeview_tv::{NodeId, SpatialFocusNode, SpatialRect, WebTvPlatform};
+    use nativeview_tv_web::rules::{absent_pad_slots, ActivationFacts, FocusableFacts, TrapFacts};
+    use nativeview_tv_web::{SelectActivation, WebTvConfig, WebTvController};
 
     fn bench_dom_decision_rules(c: &mut Criterion) {
         let focus_samples: [FocusableFacts<'_>; 4] = [
@@ -136,7 +136,7 @@ mod native {
                 let mut consumed = 0usize;
                 for info in &tizen_keys {
                     if tizen_backend.run_key_down(black_box(info), || Some(true))
-                        == nve_engine::ext::input::Disposition::ConsumedPreventDefault
+                        == nativeview_engine::ext::input::Disposition::ConsumedPreventDefault
                     {
                         consumed += 1;
                     }

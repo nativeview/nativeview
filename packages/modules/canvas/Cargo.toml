@@ -1,14 +1,14 @@
 [package]
-name = "nve-canvas"
+name = "nativeview-canvas"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -18,45 +18,45 @@ name = "canvas_dispatch_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveCanvasApple"
-java_package = "dev.nve.modules.canvas"
+[package.metadata.nativeview]
+swift_target = "NativeViewCanvasApple"
+java_package = "io.github.nativeview.modules.canvas"
 tables = ["Canvas"]
 codecs = ["DRAW_LIST_CODEC_DESC"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "canvas/apple"
-target = "nve::canvas_apple"
-raw_targets = ["nve_canvas_apple"]
-header = "\"NveAppleCanvasPlugin.h\""
+target = "nv::canvas_apple"
+raw_targets = ["nv_canvas_apple"]
+header = "\"NvAppleCanvasPlugin.h\""
 objc = true
-factory = "nve::canvas::apple::make_canvas_paint_component"
+factory = "nv::canvas::apple::make_canvas_paint_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "canvas/gtk"
-target = "nve::canvas_gtk"
-raw_targets = ["nve_canvas_gtk"]
-header = "<nve/canvas/gtk/canvas_paint_component.hpp>"
-factory = "nve::canvas_gtk::make_canvas_paint_component"
+target = "nv::canvas_gtk"
+raw_targets = ["nv_canvas_gtk"]
+header = "<nv/canvas/gtk/canvas_paint_component.hpp>"
+factory = "nv::canvas_gtk::make_canvas_paint_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "canvas/qt"
-target = "nve::canvas_qt"
-raw_targets = ["nve_canvas_qt"]
-header = "<nve/canvas/qt/canvas_paint_component.hpp>"
-factory = "nve::canvas_qt::make_canvas_paint_component"
+target = "nv::canvas_qt"
+raw_targets = ["nv_canvas_qt"]
+header = "<nv/canvas/qt/canvas_paint_component.hpp>"
+factory = "nv::canvas_qt::make_canvas_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "canvas/windows"
-target = "nve::canvas_windows"
-raw_targets = ["nve_canvas_windows"]
-header = "<nve/canvas/windows/canvas_paint_component.hpp>"
-factory = "nve::canvas_windows::make_canvas_paint_component"
+target = "nv::canvas_windows"
+raw_targets = ["nv_canvas_windows"]
+header = "<nv/canvas/windows/canvas_paint_component.hpp>"
+factory = "nv::canvas_windows::make_canvas_paint_component"

@@ -1,4 +1,4 @@
-//! Shared `nve-sync` collaborative room schema, typed CBOR presence metadata, runtime transport
+//! Shared `nativeview-sync` collaborative room schema, typed CBOR presence metadata, runtime transport
 //! configuration (`?sync=<ws-or-wt-url>` on browser WASM with local `InProcessRoom` fallback),
 //! and [`StudioSyncController`] for Aether Studio across all 3 tiers.
 
@@ -6,13 +6,13 @@ use core::cell::RefCell;
 
 use dioxus_core::try_consume_context;
 use dioxus_signals::{CopyValue, ReadableExt, WritableExt};
-use nve_abi::xxh64;
-use nve_sync::{
+use nativeview_abi::xxh64;
+use nativeview_sync::{
     DEFAULT_PRESENCE_TTL_MS, PeerId, PresenceTable, RoomId, RoomStatus, SyncCounterKey, SyncDoc,
     SyncKey, SyncListKey,
 };
-use nve_sync_dioxus::RoomHandle;
-use nve_ui::{Theme, Tone};
+use nativeview_sync_dioxus::RoomHandle;
+use nativeview_ui::{Theme, Tone};
 
 /// Default multiplayer room name shared across browser WASM, native QUIC, and 0-JS HTTP/2 DSD.
 pub const DEFAULT_STUDIO_ROOM_NAME: &str = "aether-studio-workspace";
@@ -23,7 +23,7 @@ pub const STUDIO_ROOM_ID: RoomId = RoomId::of(DEFAULT_STUDIO_ROOM_NAME);
 /// Default collaborative headline displayed before any peer writes [`WORKSPACE_TITLE_KEY`].
 pub const DEFAULT_WORKSPACE_TITLE: &str = "Aether Studio Live Workspace";
 
-/// Synced LWW workspace headline shared by Studio WASM, Native CRDT/NVE2, and 0-JS HTML DSD.
+/// Synced LWW workspace headline shared by Studio WASM, Native CRDT/NV02, and 0-JS HTML DSD.
 pub const WORKSPACE_TITLE_KEY: SyncKey<String> = SyncKey::of("studio.workspace.title");
 
 /// Synced RGA list of collaborative workspace notes.
@@ -50,7 +50,7 @@ pub struct StudioPeerMeta {
     pub active_view: String,
 }
 
-nve_sync::impl_sync_value_cbor!(StudioPeerMeta);
+nativeview_sync::impl_sync_value_cbor!(StudioPeerMeta);
 
 impl StudioPeerMeta {
     pub fn new(name: impl Into<String>, active_view: impl Into<String>) -> Self {
@@ -70,7 +70,7 @@ pub fn color_index_for_label(label: &str) -> u8 {
     (xxh64(label.as_bytes(), 0x57AD_10C0) % 5) as u8
 }
 
-/// Maps a peer `color_idx` strictly onto unified OKLCH `nve_ui::Theme` status tones (zero raw RGB).
+/// Maps a peer `color_idx` strictly onto unified OKLCH `nativeview_ui::Theme` status tones (zero raw RGB).
 #[inline]
 pub const fn peer_tone(theme: &Theme, color_idx: u8) -> Tone {
     match color_idx % 5 {
@@ -129,10 +129,10 @@ impl StudioSyncConfig {
             let Some((raw_k, raw_v)) = pair.split_once('=') else {
                 continue;
             };
-            let key = nve_router::percent_decode(raw_k)
+            let key = nativeview_router::percent_decode(raw_k)
                 .map(|c| c.into_owned())
                 .unwrap_or_else(|_| raw_k.to_owned());
-            let val = nve_router::percent_decode(raw_v)
+            let val = nativeview_router::percent_decode(raw_v)
                 .map(|c| c.into_owned())
                 .unwrap_or_else(|_| raw_v.to_owned());
             let v = val.trim();
@@ -224,8 +224,8 @@ pub fn parse_sha256_hex(raw: &str) -> Option<[u8; 32]> {
     let bytes = s.as_bytes();
     let mut out = [0u8; 32];
     for i in 0..32 {
-        let hi = nve_abi::hex_nibble(bytes[i * 2])?;
-        let lo = nve_abi::hex_nibble(bytes[i * 2 + 1])?;
+        let hi = nativeview_abi::hex_nibble(bytes[i * 2])?;
+        let lo = nativeview_abi::hex_nibble(bytes[i * 2 + 1])?;
         out[i] = (hi << 4) | lo;
     }
     Some(out)
@@ -282,9 +282,9 @@ fn generate_browser_peer_id() -> u64 {
     {
         return (u64::from_le_bytes(bytes) & 0x7FFF_FFFF_FFFF_FFFF).max(2);
     }
-    let clock = nve_sync_web::BrowserSyncClock::new();
+    let clock = nativeview_sync_web::BrowserSyncClock::new();
     let seed =
-        nve_sync_dioxus::SyncClock::now_ms(&clock) ^ clock.monotonic_now_ms().rotate_left(17);
+        nativeview_sync_dioxus::SyncClock::now_ms(&clock) ^ clock.monotonic_now_ms().rotate_left(17);
     (xxh64(&seed.to_le_bytes(), 0x57AD_1001) & 0x7FFF_FFFF_FFFF_FFFF).max(2)
 }
 
@@ -298,7 +298,7 @@ struct SyncControllerInner {
     /// `WorkspaceState`, `WorkspaceSnapshot`, `StateFile`, `Frame0File`, `NodeStore`, or logs.
     auth_token: Option<String>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    web_client: Option<nve_sync_web::BrowserSyncClient>,
+    web_client: Option<nativeview_sync_web::BrowserSyncClient>,
 }
 
 impl Drop for SyncControllerInner {
@@ -330,7 +330,7 @@ fn scrub_opt_string(slot: &mut Option<String>) {
 }
 
 /// `Copy` context controller bridging Studio UI actions (`Go Offline` / `Reconnect` / `Sync Digest`)
-/// to either a live `nve-sync-web` [`nve_sync_web::BrowserSyncClient`] or the local fallback room.
+/// to either a live `nativeview-sync-web` [`nativeview_sync_web::BrowserSyncClient`] or the local fallback room.
 #[derive(Clone, Copy)]
 pub struct StudioSyncController {
     inner: CopyValue<SyncControllerInner>,
@@ -380,7 +380,7 @@ impl StudioSyncController {
             let peer_raw = cfg.peer_id.unwrap_or_else(generate_browser_peer_id);
             let room = RoomHandle::local_client(room_id, PeerId::new(peer_raw));
             let ws_url = cfg.ws_url.clone().unwrap_or_default();
-            let mut web_cfg = nve_sync_web::WebSyncConfig::new(ws_url)
+            let mut web_cfg = nativeview_sync_web::WebSyncConfig::new(ws_url)
                 .with_bearer_token(cfg.bearer_token.clone())
                 .with_client_name(format!("studio:{}", cfg.peer_name))
                 .with_reconnect_backoff(150, 2_000);
@@ -395,7 +395,7 @@ impl StudioSyncController {
             } else {
                 "Live WSS"
             };
-            return match nve_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()) {
+            return match nativeview_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()) {
                 Ok(web_client) => Self {
                     inner: CopyValue::new(SyncControllerInner {
                         room,
@@ -465,8 +465,8 @@ impl StudioSyncController {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if let Some(client) = guard.web_client.as_ref() {
             return match client.active_transport() {
-                Some(nve_sync_web::ActiveTransportKind::WebTransport) => "Live WT",
-                Some(nve_sync_web::ActiveTransportKind::WebSocket) => "Live WSS",
+                Some(nativeview_sync_web::ActiveTransportKind::WebTransport) => "Live WT",
+                Some(nativeview_sync_web::ActiveTransportKind::WebSocket) => "Live WSS",
                 None if client.is_offline() => "Offline",
                 None => guard.mode_label,
             };
@@ -494,16 +494,16 @@ impl StudioSyncController {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if let Some(client) = guard.web_client.as_ref() {
             match client.phase() {
-                nve_sync_web::DriverPhase::Ready { .. } => {}
-                nve_sync_web::DriverPhase::Connecting { .. }
-                | nve_sync_web::DriverPhase::Handshaking { .. } => {
+                nativeview_sync_web::DriverPhase::Ready { .. } => {}
+                nativeview_sync_web::DriverPhase::Connecting { .. }
+                | nativeview_sync_web::DriverPhase::Handshaking { .. } => {
                     return SyncConnectionAction::Connecting;
                 }
-                nve_sync_web::DriverPhase::Disconnected
-                | nve_sync_web::DriverPhase::Reconnecting { .. } => {
+                nativeview_sync_web::DriverPhase::Disconnected
+                | nativeview_sync_web::DriverPhase::Reconnecting { .. } => {
                     return SyncConnectionAction::Reconnect;
                 }
-                nve_sync_web::DriverPhase::Closed => return SyncConnectionAction::Unavailable,
+                nativeview_sync_web::DriverPhase::Closed => return SyncConnectionAction::Unavailable,
             }
         }
         match room_status {

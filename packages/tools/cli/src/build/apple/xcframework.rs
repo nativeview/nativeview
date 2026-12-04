@@ -1,4 +1,4 @@
-//! `nve xcframework` subcommand — Apple Tier-3 staticlib & `.xcframework` build recipes.
+//! `nv xcframework` subcommand — Apple Tier-3 staticlib & `.xcframework` build recipes.
 
 use std::collections::HashSet;
 use std::env;
@@ -44,7 +44,7 @@ pub(crate) fn format_xcframework_plan(
         plan.package, plan.toolchain
     ));
     out.push_str(
-        "Linkage: staticlib (zero dlopen) -> register nve_get_interface via NveStaticInterfaceTable (NveInterfaceResolver.swift)\n\n",
+        "Linkage: staticlib (zero dlopen) -> register nv_get_interface via NvStaticInterfaceTable (NvInterfaceResolver.swift)\n\n",
     );
 
     for (idx, step) in plan.cargo_steps.iter().enumerate() {

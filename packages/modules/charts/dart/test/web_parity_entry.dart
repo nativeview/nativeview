@@ -5,7 +5,7 @@ void main(List<String> args) {
   final c = ChartsCheck();
   runChartsSuite(c);
   final web = identical(0, 0.0);
-  print('nve_charts_dart (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
+  print('nativeview_charts_dart (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
   if (!args.contains('--vm') && !web) {
     throw StateError('web_parity_entry must run compiled to JavaScript (or pass --vm)');
   }

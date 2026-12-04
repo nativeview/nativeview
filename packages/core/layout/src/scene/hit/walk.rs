@@ -3,11 +3,11 @@
 //! scroll shifts, sticky clamping, inverse transforms, `pointer-events`, hidden scopes and
 //! paragraph runs. Zero allocations.
 
-use nve_abi::NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Interaction, PointerEvents};
-use nve_tables::transform::Transform2D;
+use nativeview_abi::NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Interaction, PointerEvents};
+use nativeview_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -215,7 +215,7 @@ impl<
         let Some(para) = paras.paragraph_view(self.store, id) else {
             return id;
         };
-        if (para.flags & NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS) == 0 {
+        if (para.flags & NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS) == 0 {
             return id;
         }
         let Some((rect, delta)) = self.box_rect_and_delta(id, is_top_layer, is_sticky) else {

@@ -1,0 +1,17 @@
+// Linux Direct-FFI `{{cap}}` host leaf delegating to `nv_{{snake}}_linux_core` (zero GTK/Qt dep).
+#pragma once
+
+#include <nv/{{snake}}/{{pascal}}HybridSpec.generated.hpp>
+
+namespace nv::{{snake}}_linux {
+
+/// Linux `Hybrid{{pascal}}Host` delegating to `nv_{{snake}}_linux_core.c`.
+class Linux{{pascal}}Host final : public nv::hybrid::Hybrid{{pascal}}Host {
+ public:
+  Linux{{pascal}}Host() = default;
+  ~Linux{{pascal}}Host() override = default;
+
+  bool isSupported(NvSurfaceToken surface) override;
+};
+
+}  // namespace nv::{{snake}}_linux

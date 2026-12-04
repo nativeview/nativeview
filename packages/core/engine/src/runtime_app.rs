@@ -1,16 +1,16 @@
 //! Framework-agnostic host-runtime application and per-frame tick hook contracts.
 //!
-//! Defined in `nve-engine` so frontend adapters (such as `nve-dioxus::DioxusRuntimeApp`) implement
-//! [`RuntimeApp`] without depending on the native host runtime (`nve-runtime`, layout engines, or
-//! network wire transports). Re-exported identically from `nve-runtime`.
+//! Defined in `nativeview-engine` so frontend adapters (such as `nativeview-dioxus::DioxusRuntimeApp`) implement
+//! [`RuntimeApp`] without depending on the native host runtime (`nativeview-runtime`, layout engines, or
+//! network wire transports). Re-exported identically from `nativeview-runtime`.
 
 use std::sync::Arc;
 
-use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, NvePropsRef, NveSizeConstraints,
-    NveSurfaceMeasure, ValidatedEvents,
+use nativeview_abi::{
+    FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, NvPropsRef, NvSizeConstraints,
+    NvSurfaceMeasure, ValidatedEvents,
 };
-use nve_store::{ChangeSet, NodeStore, Transaction};
+use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
 use crate::HotPatchMsg;
 use crate::wake::WakeBridge;
@@ -21,7 +21,7 @@ pub enum AppFrame<'a> {
     Clean,
     /// In-process zero-serialization `ChangeSet` against [`RuntimeApp::direct_store`] (e.g. `DioxusRuntimeApp`).
     Direct { changes: &'a ChangeSet },
-    /// Cross-boundary binary `NVE2` delta/keyframe slice (e.g. `NveApp`, `cdylib`, or remote wire).
+    /// Cross-boundary binary `NV02` delta/keyframe slice (e.g. `NvApp`, `cdylib`, or remote wire).
     Wire(&'a [u8]),
 }
 
@@ -30,10 +30,10 @@ pub enum AppFrame<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapabilityUnsupported;
 
-/// Framework-agnostic application contract hosted by `nve_runtime::SurfaceRuntime`.
+/// Framework-agnostic application contract hosted by `nv_runtime::SurfaceRuntime`.
 ///
 /// Implementations may either own a `NodeStore` directly (zero wire encode/decode via
-/// [`AppFrame::Direct`]) or emit binary `NVE2` frames ([`AppFrame::Wire`]).
+/// [`AppFrame::Direct`]) or emit binary `NV02` frames ([`AppFrame::Wire`]).
 pub trait RuntimeApp {
     /// Produces the next frame's changes (`Direct`, `Wire`, or `Clean`).
     fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_>;
@@ -43,7 +43,7 @@ pub trait RuntimeApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
 
     /// Takes the close request of the last [`Self::dispatch_events`]: an `Escape` / `GoBack` key
-    /// down no listener consumed. `nve_runtime::SurfaceRuntime` routes it to
+    /// down no listener consumed. `nv_runtime::SurfaceRuntime` routes it to
     /// `LaidOutScene::close_request_target` ([INV:close-request-single-path]).
     fn take_close_request(&mut self) -> bool {
         false
@@ -82,7 +82,7 @@ pub trait RuntimeApp {
 
     /// Applies embedding-host props (RN / SwiftUI / Compose / Flutter widget props). `Ok(true)`
     /// when the app needs a re-render.
-    fn set_props(&mut self, _props: NvePropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
+    fn set_props(&mut self, _props: NvPropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
         Err(CapabilityUnsupported)
     }
 
@@ -107,21 +107,21 @@ pub trait RuntimeApp {
         Err(CapabilityUnsupported)
     }
 
-    /// Measures the surface under `constraints` and `NVE_MEASURE_FLAG_*` bits.
+    /// Measures the surface under `constraints` and `NV_MEASURE_FLAG_*` bits.
     ///
-    /// Returning `Some(measure)` delegates sizing to the app (e.g. `NVE_IFACE_LAYOUT = 2`);
+    /// Returning `Some(measure)` delegates sizing to the app (e.g. `NV_IFACE_LAYOUT = 2`);
     /// returning `None` falls back to the runtime's `StoreLayoutEngine::measure_root`.
     fn measure_surface(
         &mut self,
-        _constraints: NveSizeConstraints,
+        _constraints: NvSizeConstraints,
         _flags: u32,
-    ) -> Option<NveSurfaceMeasure> {
+    ) -> Option<NvSurfaceMeasure> {
         None
     }
 
-    /// Binds or unbinds the runtime's `NVE_IFACE_HOST = 5` callbacks. Called automatically on
+    /// Binds or unbinds the runtime's `NV_IFACE_HOST = 5` callbacks. Called automatically on
     /// attach (`Some(callbacks)`) and before reload, detach, or drop (`None`).
-    fn bind_host(&mut self, _callbacks: Option<NveHostCallbacks>) {}
+    fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) {}
 
     /// Delivers one canonical `NVHB` v1 host event batch drained from `RuntimeHostRouter`.
     /// Returns `true` when the app dirtied state and needs a re-render.
@@ -129,11 +129,11 @@ pub trait RuntimeApp {
         false
     }
 
-    /// Binds or unbinds the runtime's `NVE_IFACE_DIRECT_HOST = 6` environment (`NveDirectHostEnv`).
+    /// Binds or unbinds the runtime's `NV_IFACE_DIRECT_HOST = 6` environment (`NvDirectHostEnv`).
     /// Called on attach (`Some(env)`) and before reload, detach, or drop (`None`).
-    fn bind_direct_host(&mut self, _env: Option<NveDirectHostEnv>) {}
+    fn bind_direct_host(&mut self, _env: Option<NvDirectHostEnv>) {}
 
-    /// Delivers one completed direct-FFI async response on the owner thread (`NVE_IFACE_DIRECT_HOST = 6`).
+    /// Delivers one completed direct-FFI async response on the owner thread (`NV_IFACE_DIRECT_HOST = 6`).
     /// Returns `true` when the app dirtied state and needs a re-render.
     fn dispatch_direct_completion(
         &mut self,
@@ -144,7 +144,7 @@ pub trait RuntimeApp {
         false
     }
 
-    /// Delivers one direct-FFI push event on the owner thread (`NVE_IFACE_DIRECT_HOST = 6`).
+    /// Delivers one direct-FFI push event on the owner thread (`NV_IFACE_DIRECT_HOST = 6`).
     /// Returns `true` when the app dirtied state and needs a re-render.
     fn dispatch_direct_event(
         &mut self,
@@ -157,13 +157,13 @@ pub trait RuntimeApp {
     }
 }
 
-/// Generic per-frame mutation hook run inside `nve_runtime::SurfaceRuntime::tick`.
+/// Generic per-frame mutation hook run inside `nv_runtime::SurfaceRuntime::tick`.
 ///
 /// Optional subsystems (such as `packages/modules/motion` or physics/scroll springs) plug into
-/// `nve-runtime` via this trait so core stays strictly decoupled from every module. All mutations
+/// `nativeview-runtime` via this trait so core stays strictly decoupled from every module. All mutations
 /// go through the runtime-owned `Transaction` so every table/layout/visual change is committed
 /// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
-/// `dirty_indices`, `NveTableView::{dirty_owners, detached_owners}`, and `frame_id`.
+/// `dirty_indices`, `NvTableView::{dirty_owners, detached_owners}`, and `frame_id`.
 pub trait FrameTickHook: Send {
     /// Returns `true` while this hook has pending work.
     ///

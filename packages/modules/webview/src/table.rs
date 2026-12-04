@@ -1,15 +1,15 @@
-//! Slim SSR-bootstrap presentation table (`nve.web_view`, 0 commands, 0 table events).
+//! Slim SSR-bootstrap presentation table (`nv.web_view`, 0 commands, 0 table events).
 
-use nve_store::{NveTable, Str};
+use nativeview_store::{NvTable, Str};
 
-/// Embedded WebView presentation table (`nve.web_view`).
+/// Embedded WebView presentation table (`nv.web_view`).
 ///
 /// All imperative control-plane operations (session lifecycle, navigation, script evaluation,
 /// messaging, and events) live on the Direct-FFI service (`0x001B`, `SLOT_WEBVIEW`).
 /// `initial_url` is strictly an SSR / `session_id == 0` bootstrap attribute.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.web_view",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.web_view",
     storage = "sparse",
     flags = "publish",
     priority = 120

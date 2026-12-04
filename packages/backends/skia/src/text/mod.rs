@@ -12,10 +12,10 @@ mod tests;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cosmic_text::{Attrs, Family, FontSystem, Weight};
-use nve_layout::{TextMeasurer, TextStyle};
+use nativeview_layout::{TextMeasurer, TextStyle};
 
 use crate::font::BitmapFontTextMeasurer;
-use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
+use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 use crate::text_cache::{
     canonical_f32, hash_measure_key, layout_text, line_height_for, sanitize_font_size,
     sanitize_font_weight,
@@ -261,7 +261,7 @@ impl TextMeasurer for CosmicTextEngine {
 
     fn measure_paragraph(
         &self,
-        view: &nve_abi::NveTextParagraphView,
+        view: &nativeview_abi::NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         self.measure_paragraph_view(view, max_width)
@@ -269,18 +269,18 @@ impl TextMeasurer for CosmicTextEngine {
 
     fn hit_test_paragraph(
         &self,
-        view: &nve_abi::NveTextParagraphView,
+        view: &nativeview_abi::NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
-    ) -> Option<nve_abi::NodeId> {
+    ) -> Option<nativeview_abi::NodeId> {
         self.hit_test_paragraph_view(view, box_width, local_x, local_y)
     }
 }
 
 use cosmic_text::{Buffer, Metrics, Shaping, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
-use nve_engine::editing::{
+use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, ShapedLineLayout, VisualGraphemeCluster,
 };
 impl CosmicTextEngine {

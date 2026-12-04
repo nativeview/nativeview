@@ -1,10 +1,10 @@
 //! Declarative transitions: [`TransitionProperty`], [`TransitionSpec`], the flat
-//! [`Transitions`] resource (7 words/spec) and the [`Motion`] (`nve.motion`) word table.
+//! [`Transitions`] resource (7 words/spec) and the [`Motion`] (`nv.motion`) word table.
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_store::{FlatResource, NodeId, NveTable, Res, TxCore, ValidatedWords, WordEnum};
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, NodeId, NvTable, Res, TxCore, ValidatedWords, WordEnum};
 
 use crate::easing::EasingCurve;
 use crate::spring::SpringSpec;
@@ -118,7 +118,7 @@ pub fn resolve_transition_for(
 }
 
 /// Attaches `specs` as `node`'s [`Motion`] transitions, or detaches [`Motion`] when empty
-/// (e.g. from Dioxus: `nve_table: table_attr::<Motion, _>(specs, |tx, n, s| write_transitions(tx, n, s))`).
+/// (e.g. from Dioxus: `nv_table: table_attr::<Motion, _>(specs, |tx, n, s| write_transitions(tx, n, s))`).
 pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionSpec]) {
     if specs.is_empty() {
         tx.detach::<Motion>(node);
@@ -129,8 +129,8 @@ pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionS
 }
 
 /// Declarative transitions attached to a node.
-#[derive(NveTable)]
-#[nve_table(name = "nve.motion", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.motion", storage = "sparse", flags = "publish")]
 pub struct Motion {
     #[effect(composite, paint)]
     pub transitions: Res<Transitions>,
@@ -148,7 +148,7 @@ const PRESET_EASINGS: [EasingCurve; 5] = [
     EasingCurve::EaseInOut,
 ];
 
-/// Owned transition list (`nve.res.transitions`).
+/// Owned transition list (`nv.res.transitions`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transitions(pub Arc<[TransitionSpec]>);
 
@@ -211,7 +211,7 @@ impl<'a> TransitionsView<'a> {
 }
 
 impl FlatResource for Transitions {
-    const KIND: Key64 = Key64::of("nve.res.transitions");
+    const KIND: Key64 = Key64::of("nv.res.transitions");
     type View<'a> = TransitionsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

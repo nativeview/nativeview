@@ -1,8 +1,8 @@
-//! Reusable Fumadocs × Linear documentation framework (`nve-docs`) built 100% on
-//! `nve-ui`, `nve-router`, `nve-host-services`, `nve-clipboard`, `nve-system-env`, and `nve-mdx`.
+//! Reusable Fumadocs × Linear documentation framework (`nativeview-docs`) built 100% on
+//! `nativeview-ui`, `nativeview-router`, `nativeview-host-services`, `nativeview-clipboard`, `nativeview-system-env`, and `nativeview-mdx`.
 //!
 //! The exact same compiled docs application renders cleanly for Web SSR + Progressive Hydration
-//! as well as Native Desktop/Mobile hosts (`nve-skia-shell`, macOS, Windows, iOS, Android).
+//! as well as Native Desktop/Mobile hosts (`nativeview-skia-shell`, macOS, Windows, iOS, Android).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -20,11 +20,11 @@ pub mod theme;
 use std::sync::Arc;
 
 use dioxus_core::{consume_context, provide_context, use_drop, use_hook};
-use nve_abi::SurfaceId;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_mdx::CompiledSite;
-use nve_router::{RouteRenderer, RouterProvider};
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::CompiledSite;
+use nativeview_router::{RouteRenderer, RouterProvider};
 
 pub use config::{DocsNavSection, DocsSiteConfig};
 pub use registry::{
@@ -46,11 +46,11 @@ pub use theme::{
     snapshot_appearance, syntax_color, system_appearance,
 };
 
-/// Root Dioxus component for a mounted `nve-docs` documentation application.
+/// Root Dioxus component for a mounted `nativeview-docs` documentation application.
 ///
 /// Consumes its initial [`DocsAppState`] injected via [`DioxusSurface::new_with_context`]
 /// by [`create_docs_surface`] / [`create_docs_surface_at_route`] / [`create_docs_surface_with_viewport`],
-/// wraps the shell in `nve_router::RouterProvider<DocsRoute>`, and provides reactive
+/// wraps the shell in `nativeview_router::RouterProvider<DocsRoute>`, and provides reactive
 /// [`DocsState`] context to all shell and MDX AST renderer components, following live OS
 /// appearance changes.
 #[component]
@@ -59,8 +59,8 @@ pub fn DocsApp() -> Element {
     let initial_route = initial.active_route.clone();
     let state_handle = initial.config.state_handle.clone();
     let state_sig = use_hook(move || {
-        if let Some(linking) = initial.host_services.slots().get_arc::<dyn nve_ui::LinkingBackend>() {
-            nve_ui::provide_linking_backend(linking);
+        if let Some(linking) = initial.host_services.slots().get_arc::<dyn nativeview_ui::LinkingBackend>() {
+            nativeview_ui::provide_linking_backend(linking);
         }
         let sig = provide_context(DocsState::new_maybe_sync(initial));
         state_handle.bind(sig);

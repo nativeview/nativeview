@@ -1,25 +1,25 @@
-/// Pure-Dart `nve.text_input` hint resolution and controlled-text sync helpers consuming generated
-/// `TextInputTable`, `NveInputKind`, `NveInputMode`, and `NveAutofillHint` constants.
+/// Pure-Dart `nv.text_input` hint resolution and controlled-text sync helpers consuming generated
+/// `TextInputTable`, `NvInputKind`, `NvInputMode`, and `NvAutofillHint` constants.
 library;
 
-import 'nve_text_input_tables.generated.dart';
-import 'nve_text_input_values.generated.dart';
+import 'nv_text_input_tables.generated.dart';
+import 'nv_text_input_values.generated.dart';
 
-/// Resolves effective `NveInputMode` (`mode` wins when non-`text`, else falls back to `kind`).
+/// Resolves effective `NvInputMode` (`mode` wins when non-`text`, else falls back to `kind`).
 int effectiveInputMode(int mode, int kind) {
-  if (mode != NveInputMode.text) return mode;
+  if (mode != NvInputMode.text) return mode;
   return switch (kind) {
-    NveInputKind.email => NveInputMode.email,
-    NveInputKind.tel => NveInputMode.tel,
-    NveInputKind.url => NveInputMode.url,
-    NveInputKind.number => NveInputMode.decimal,
-    NveInputKind.search => NveInputMode.search,
-    _ => NveInputMode.text,
+    NvInputKind.email => NvInputMode.email,
+    NvInputKind.tel => NvInputMode.tel,
+    NvInputKind.url => NvInputMode.url,
+    NvInputKind.number => NvInputMode.decimal,
+    NvInputKind.search => NvInputMode.search,
+    _ => NvInputMode.text,
   };
 }
 
-/// Returns `true` when input masking is active (`secure` flag set or `kind == NveInputKind.password`).
-bool isSecureInput(bool secure, int kind) => secure || kind == NveInputKind.password;
+/// Returns `true` when input masking is active (`secure` flag set or `kind == NvInputKind.password`).
+bool isSecureInput(bool secure, int kind) => secure || kind == NvInputKind.password;
 
 /// Single-bit `TextInputTable.listener*` mask for `eventId`, or `0` when unknown.
 int textInputEventBit(int eventId) => switch (eventId) {
@@ -31,9 +31,9 @@ int textInputEventBit(int eventId) => switch (eventId) {
   _ => 0,
 };
 
-/// Pure-Dart controlled-text state machine matching C++ `nve::text_input::ControlledText` and
-/// Swift `NveControlledTextState` (web-safe, zero platform dependencies).
-final class NveControlledText {
+/// Pure-Dart controlled-text state machine matching C++ `nv::text_input::ControlledText` and
+/// Swift `NvControlledTextState` (web-safe, zero platform dependencies).
+final class NvControlledText {
   static const int maxInFlight = 32;
 
   String _appValue = '';

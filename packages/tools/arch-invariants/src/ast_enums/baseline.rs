@@ -1,9 +1,9 @@
 //! Shrink-only monotonic ratchet allowlist for pre-existing duplicate enum match/assignment tables.
 //!
-//! - Any **new** duplicate enum match/assignment anywhere in the workspace fails `cargo test -p nve-arch-invariants` immediately.
+//! - Any **new** duplicate enum match/assignment anywhere in the workspace fails `cargo test -p nativeview-arch-invariants` immediately.
 //! - Any **stale** entry in `ALLOWLISTED_DUPLICATES` whose actual hit count drops below `expected_count` fails immediately,
 //!   forcing the author who deduplicated it to shrink or delete the entry.
-//! - Under `NVE_STRICT_INVARIANTS=1b1d`, `allowlisted_violations` are also reported and enforced.
+//! - Under `NV_STRICT_INVARIANTS=1b1d`, `allowlisted_violations` are also reported and enforced.
 
 use std::collections::BTreeMap;
 

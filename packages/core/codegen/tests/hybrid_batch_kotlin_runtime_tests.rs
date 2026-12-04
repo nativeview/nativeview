@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
@@ -22,7 +22,7 @@ fn workspace_root() -> PathBuf {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_batch_kotlin_runtime_{tag}_{}",
+        "nv_batch_kotlin_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -79,7 +79,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use batch_services::{BatchKvHybrid, BatchRecord};
-use nve_abi::NveModStatus;
+use nativeview_abi::NvModStatus;
 
 #[derive(Default)]
 struct KvImpl {
@@ -88,15 +88,15 @@ struct KvImpl {
 }
 
 impl BatchKvHybrid for KvImpl {
-    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         if key == "FAIL_NOT_FOUND" {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         self.map.lock().unwrap().insert(key.to_owned(), value.to_vec());
         Ok(())
     }
 
-    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         Ok(self.map.lock().unwrap().get(key).cloned())
     }
 
@@ -112,9 +112,9 @@ impl BatchKvHybrid for KvImpl {
         a + b
     }
 
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         if rec.label == "BAD_REC" {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         Ok(rec)
     }
@@ -135,27 +135,27 @@ const TEST_JNI_HELPER_CPP: &str = r#"
 #include "BatchServicesHybridAbi.generated.h"
 #include "BatchServicesHybridSpec.generated.hpp"
 
-extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRunMenuHostSuite(
+extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_hybrid_BatchKotlinMainKt_nativeRunMenuHostSuite(
     JNIEnv*, jclass, jlong ops_ptr) {
-  const auto* ops = reinterpret_cast<const NveModDesktopMenuHostOps*>(static_cast<uintptr_t>(ops_ptr));
+  const auto* ops = reinterpret_cast<const NvModDesktopMenuHostOps*>(static_cast<uintptr_t>(ops_ptr));
   if (!ops || !ops->submit_batch) return -1;
-  const NveSurfaceToken surface{1u, 1u};
+  const NvSurfaceToken surface{1u, 1u};
 
   // 1. Valid POD-ID chain via C++20 DesktopMenuBatch -> Kotlin thunk_submit_batch!
-  nve::hybrid::DesktopMenuBatch b;
+  nv::hybrid::DesktopMenuBatch b;
   b.createSubmenu(0u, 10u, "File")
-   .addItem(10u, 11u, nve::hybrid::MenuItemKind::Checkable, "Save ✓")
+   .addItem(10u, 11u, nv::hybrid::MenuItemKind::Checkable, "Save ✓")
    .setItemChecked(11u, true)
-   .setRect(10u, nve::hybrid::MenuRect{{1.0f, 2.5f, 100.0f, 200.0f}, 7u});
+   .setRect(10u, nv::hybrid::MenuRect{{1.0f, 2.5f, 100.0f, 200.0f}, 7u});
   auto bytes = b.batchBytes();
   uint32_t fop = 99u;
   int32_t rc = ops->submit_batch(ops->host_ctx, surface, bytes.data(), bytes.size(), &fop);
-  if (rc != NVE_MOD_OK || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) return -2;
+  if (rc != NV_MOD_OK || fop != NV_DIRECT_BATCH_NO_OP_INDEX) return -2;
 
   // 2. Empty batch short-circuits cleanly without JNI crossing.
   fop = 99u;
   rc = ops->submit_batch(ops->host_ctx, surface, nullptr, 0u, &fop);
-  if (rc != NVE_MOD_OK || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) return -3;
+  if (rc != NV_MOD_OK || fop != NV_DIRECT_BATCH_NO_OP_INDEX) return -3;
 
   // 3. Mid-batch custom negative MenuError::DuplicateId at op index 1.
   b.resetBatch();
@@ -164,61 +164,61 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
   bytes = b.batchBytes();
   fop = 99u;
   rc = ops->submit_batch(ops->host_ctx, surface, bytes.data(), bytes.size(), &fop);
-  if (rc != static_cast<int32_t>(nve::hybrid::MenuError::DuplicateId) || fop != 1u) return -4;
+  if (rc != static_cast<int32_t>(nv::hybrid::MenuError::DuplicateId) || fop != 1u) return -4;
 
   // 4. Adversarial probes: truncation, wrong schema_hash, trailing bytes, unknown opcode, unaligned out_failed_op.
   b.resetBatch();
-  b.setRect(10u, nve::hybrid::MenuRect{{0.0f, 0.0f, 50.0f, 50.0f}, 1u});
+  b.setRect(10u, nv::hybrid::MenuRect{{0.0f, 0.0f, 50.0f, 50.0f}, 1u});
   bytes = b.batchBytes();
   for (size_t len = 1; len < 16u; ++len) {
     fop = 77u;
-    if (ops->submit_batch(ops->host_ctx, surface, bytes.data(), len, &fop) != NVE_MOD_CODEC || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) return -5;
+    if (ops->submit_batch(ops->host_ctx, surface, bytes.data(), len, &fop) != NV_MOD_CODEC || fop != NV_DIRECT_BATCH_NO_OP_INDEX) return -5;
   }
   std::vector<uint8_t> bad_hash(bytes.begin(), bytes.end());
   bad_hash[8] ^= 0xFFu;
-  if (ops->submit_batch(ops->host_ctx, surface, bad_hash.data(), bad_hash.size(), &fop) != NVE_MOD_SCHEMA_MISMATCH) return -6;
+  if (ops->submit_batch(ops->host_ctx, surface, bad_hash.data(), bad_hash.size(), &fop) != NV_MOD_SCHEMA_MISMATCH) return -6;
   std::vector<uint8_t> trailing(bytes.begin(), bytes.end());
   trailing.push_back(0xAAu);
-  if (ops->submit_batch(ops->host_ctx, surface, trailing.data(), trailing.size(), &fop) != NVE_MOD_CODEC) return -7;
+  if (ops->submit_batch(ops->host_ctx, surface, trailing.data(), trailing.size(), &fop) != NV_MOD_CODEC) return -7;
 
   std::vector<uint8_t> bad_op(bytes.begin(), bytes.begin() + 16);
   bad_op[4] = 1u; bad_op[5] = 0u; bad_op[6] = 0u; bad_op[7] = 0u;
   bad_op.push_back(0xE7u); bad_op.push_back(0x03u); // opcode 999
   fop = 99u;
-  if (ops->submit_batch(ops->host_ctx, surface, bad_op.data(), bad_op.size(), &fop) != NVE_MOD_CODEC || fop != 0u) return -8;
+  if (ops->submit_batch(ops->host_ctx, surface, bad_op.data(), bad_op.size(), &fop) != NV_MOD_CODEC || fop != 0u) return -8;
 
   alignas(4) uint8_t unaligned[8] = {};
   auto* bad_ptr = reinterpret_cast<uint32_t*>(unaligned + 1);
-  if (ops->submit_batch(ops->host_ctx, surface, nullptr, 0u, bad_ptr) != NVE_MOD_INVALID_ARG) return -9;
+  if (ops->submit_batch(ops->host_ctx, surface, nullptr, 0u, bad_ptr) != NV_MOD_INVALID_ARG) return -9;
 
   return 0;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRunVaultHostSuite(
+extern "C" JNIEXPORT jint JNICALL Java_io_github_nativeview_hybrid_BatchKotlinMainKt_nativeRunVaultHostSuite(
     JNIEnv*, jclass, jlong ops_ptr) {
-  const auto* ops = reinterpret_cast<const NveModNoteVaultHostOps*>(static_cast<uintptr_t>(ops_ptr));
+  const auto* ops = reinterpret_cast<const NvModNoteVaultHostOps*>(static_cast<uintptr_t>(ops_ptr));
   if (!ops || !ops->submit_batch) return -20;
-  const NveSurfaceToken surface{1u, 1u};
+  const NvSurfaceToken surface{1u, 1u};
 
-  nve::hybrid::NoteVaultBatch b;
+  nv::hybrid::NoteVaultBatch b;
   b.putNote("k1", "hello 🌍");
   auto t_get = b.getNote("k1");
   auto t_del = b.deleteNote("k1");
-  nve::hybrid::BatchRecord rec{"kt-rec", {7u, 8u}, std::string("note"), {1u, 2u, 3u, 4u}};
+  nv::hybrid::BatchRecord rec{"kt-rec", {7u, 8u}, std::string("note"), {1u, 2u, 3u, 4u}};
   auto t_rec = b.echoRecord(rec);
   auto bytes = b.batchBytes();
 
-  nve::host::BytesSinkCollector ok_sink;
-  nve::host::BytesSinkCollector err_sink;
+  nv::host::BytesSinkCollector ok_sink;
+  nv::host::BytesSinkCollector err_sink;
   uint32_t fop = 99u;
   int32_t rc = ops->submit_batch(
       ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
-      &nve::host::BytesSinkCollector::callback, &ok_sink,
-      &nve::host::BytesSinkCollector::callback, &err_sink);
-  if (rc != NVE_MOD_OK || !ok_sink.called() || err_sink.called()) return -21;
+      &nv::host::BytesSinkCollector::callback, &ok_sink,
+      &nv::host::BytesSinkCollector::callback, &err_sink);
+  if (rc != NV_MOD_OK || !ok_sink.called() || err_sink.called()) return -21;
 
   try {
-    const auto tbl = nve::host::BatchReplyTable::parse(ok_sink.bytes(), b.batchGen(), b.expectedReplies());
+    const auto tbl = nv::host::BatchReplyTable::parse(ok_sink.bytes(), b.batchGen(), b.expectedReplies());
     if (tbl.read(t_get) != std::optional<std::string>("hello 🌍")) return -23;
     if (!tbl.read(t_del)) return -24;
     if (tbl.read(t_rec).label != "kt-rec") return -25;
@@ -232,14 +232,14 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
   b.putNote("ERR", "boom");
   (void)b.getNote("ok");
   bytes = b.batchBytes();
-  nve::host::BytesSinkCollector ok2;
-  nve::host::BytesSinkCollector err2;
+  nv::host::BytesSinkCollector ok2;
+  nv::host::BytesSinkCollector err2;
   fop = 99u;
   rc = ops->submit_batch(
       ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
-      &nve::host::BytesSinkCollector::callback, &ok2,
-      &nve::host::BytesSinkCollector::callback, &err2);
-  if (rc != NVE_MOD_ERR_MESSAGE || fop != 1u || ok2.called() || !err2.called() || err2.take_string() != "rejected:boom") {
+      &nv::host::BytesSinkCollector::callback, &ok2,
+      &nv::host::BytesSinkCollector::callback, &err2);
+  if (rc != NV_MOD_ERR_MESSAGE || fop != 1u || ok2.called() || !err2.called() || err2.take_string() != "rejected:boom") {
     return -26;
   }
 
@@ -248,42 +248,42 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
   b.putNote("COMMIT_FAIL", "x");
   (void)b.getNote("COMMIT_FAIL");
   bytes = b.batchBytes();
-  nve::host::BytesSinkCollector ok3;
-  nve::host::BytesSinkCollector err3;
+  nv::host::BytesSinkCollector ok3;
+  nv::host::BytesSinkCollector err3;
   fop = 99u;
   rc = ops->submit_batch(
       ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
-      &nve::host::BytesSinkCollector::callback, &ok3,
-      &nve::host::BytesSinkCollector::callback, &err3);
-  if (rc >= 0 || ok3.called() || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) return -27;
+      &nv::host::BytesSinkCollector::callback, &ok3,
+      &nv::host::BytesSinkCollector::callback, &err3);
+  if (rc >= 0 || ok3.called() || fop != NV_DIRECT_BATCH_NO_OP_INDEX) return -27;
 
   // P1-6: Empty String error Err("") preserved across Kotlin host -> C++20/Rust (on_err called with len=0)!
   b.resetBatch();
   b.putNote("EMPTY_ERR", "");
   bytes = b.batchBytes();
-  nve::host::BytesSinkCollector ok4;
-  nve::host::BytesSinkCollector err4;
+  nv::host::BytesSinkCollector ok4;
+  nv::host::BytesSinkCollector err4;
   fop = 99u;
   rc = ops->submit_batch(
       ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
-      &nve::host::BytesSinkCollector::callback, &ok4,
-      &nve::host::BytesSinkCollector::callback, &err4);
-  if (rc != NVE_MOD_ERR_MESSAGE || fop != 0u || ok4.called() || !err4.called() || !err4.take_string().empty()) {
+      &nv::host::BytesSinkCollector::callback, &ok4,
+      &nv::host::BytesSinkCollector::callback, &err4);
+  if (rc != NV_MOD_ERR_MESSAGE || fop != 0u || ok4.called() || !err4.called() || !err4.take_string().empty()) {
     return -28;
   }
 
-  // P1-3a: Oversized host reply (> NVE_DIRECT_BATCH_MAX_BYTES + 1) rejected with NVE_MOD_CODEC before native resize!
+  // P1-3a: Oversized host reply (> NV_DIRECT_BATCH_MAX_BYTES + 1) rejected with NV_MOD_CODEC before native resize!
   b.resetBatch();
   b.putNote("OVERSIZE_REPLY", "1");
   bytes = b.batchBytes();
-  nve::host::BytesSinkCollector ok5;
-  nve::host::BytesSinkCollector err5;
+  nv::host::BytesSinkCollector ok5;
+  nv::host::BytesSinkCollector err5;
   fop = 99u;
   rc = ops->submit_batch(
       ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
-      &nve::host::BytesSinkCollector::callback, &ok5,
-      &nve::host::BytesSinkCollector::callback, &err5);
-  if (rc != NVE_MOD_CODEC || ok5.called() || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) {
+      &nv::host::BytesSinkCollector::callback, &ok5,
+      &nv::host::BytesSinkCollector::callback, &err5);
+  if (rc != NV_MOD_CODEC || ok5.called() || fop != NV_DIRECT_BATCH_NO_OP_INDEX) {
     return -29;
   }
 
@@ -292,10 +292,10 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
 "#;
 
 const KOTLIN_BATCH_MAIN_KT: &str = r#"
-package dev.nve.hybrid
+package io.github.nativeview.hybrid
 
-import dev.nve.host.BatchRuntime
-import dev.nve.host.WireCodec
+import io.github.nativeview.host.BatchRuntime
+import io.github.nativeview.host.WireCodec
 
 fun check(cond: Boolean, msg: String) {
     if (!cond) throw AssertionError("FAILED: $msg")
@@ -485,22 +485,22 @@ int main() {
   env.vm = &vm;
 
   // 1. BatchKvDirectClient nativeCreate + nativeSubmitBatch (stack path + heap >512B + OOM)
-  const jlong h = Java_dev_nve_hybrid_BatchKvDirectClient_nativeCreate(&env, nullptr);
+  const jlong h = Java_io_github_nativeview_hybrid_BatchKvDirectClient_nativeCreate(&env, nullptr);
   check(h != 0, "nativeCreate");
 
-  nve::hybrid::BatchKvBatch b;
+  nv::hybrid::BatchKvBatch b;
   b.put("k", std::vector<uint8_t>{1u, 2u, 3u});
   auto t_cnt = b.incCounter(11u);
   auto bytes = b.batchBytes();
   jbyteArray jcmds = env.NewByteArray(static_cast<jsize>(bytes.size()));
   env.SetByteArrayRegion(jcmds, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
-  jbyteArray jresp = Java_dev_nve_hybrid_BatchKvDirectClient_nativeSubmitBatch(&env, nullptr, h, jcmds, static_cast<jint>(bytes.size()));
+  jbyteArray jresp = Java_io_github_nativeview_hybrid_BatchKvDirectClient_nativeSubmitBatch(&env, nullptr, h, jcmds, static_cast<jint>(bytes.size()));
   check(jresp != nullptr, "nativeSubmitBatch ok");
   check(env.GetArrayLength(jresp) > 1, "framed ok reply");
   std::vector<uint8_t> framed(static_cast<size_t>(env.GetArrayLength(jresp)));
   env.GetByteArrayRegion(jresp, 0, static_cast<jsize>(framed.size()), reinterpret_cast<jbyte*>(framed.data()));
   check(framed[0] == 0u, "tag 0");
-  const auto tbl = nve::host::BatchReplyTable::parse({framed.data() + 1, framed.size() - 1}, b.batchGen(), b.expectedReplies());
+  const auto tbl = nv::host::BatchReplyTable::parse({framed.data() + 1, framed.size() - 1}, b.batchGen(), b.expectedReplies());
   check(tbl.read(t_cnt) == 11u, "counter == 11");
   env.DeleteLocalRef(jcmds);
   env.DeleteLocalRef(jresp);
@@ -512,33 +512,33 @@ int main() {
   bytes = b.batchBytes();
   jbyteArray jbig = env.NewByteArray(static_cast<jsize>(bytes.size()));
   env.SetByteArrayRegion(jbig, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
-  jbyteArray jbig_resp = Java_dev_nve_hybrid_BatchKvDirectClient_nativeSubmitBatch(&env, nullptr, h, jbig, static_cast<jint>(bytes.size()));
+  jbyteArray jbig_resp = Java_io_github_nativeview_hybrid_BatchKvDirectClient_nativeSubmitBatch(&env, nullptr, h, jbig, static_cast<jint>(bytes.size()));
   check(jbig_resp != nullptr, "heap spill submitBatch");
   env.DeleteLocalRef(jbig);
   env.DeleteLocalRef(jbig_resp);
 
   // OOM on NewByteArray inside nativeSubmitBatch returns nullptr cleanly with zero CheckJNI errors.
   env.fail_new_byte_array = true;
-  jbyteArray joom = Java_dev_nve_hybrid_BatchKvDirectClient_nativeSubmitBatch(&env, nullptr, 0, nullptr, 0);
+  jbyteArray joom = Java_io_github_nativeview_hybrid_BatchKvDirectClient_nativeSubmitBatch(&env, nullptr, 0, nullptr, 0);
   check(joom == nullptr, "OOM returns null");
   env.fail_new_byte_array = false;
   if (env.ExceptionCheck()) env.ExceptionClear();
 
-  Java_dev_nve_hybrid_BatchKvDirectClient_nativeDestroy(&env, nullptr, h);
+  Java_io_github_nativeview_hybrid_BatchKvDirectClient_nativeDestroy(&env, nullptr, h);
 
   // 2. Host bridge thunk_submit_batch short-circuit checks (empty & bad schema hash -> ZERO JNI attach!)
   _jobject dummy_reg;
-  const jlong bridge_h = Java_dev_nve_hybrid_DesktopMenuHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
+  const jlong bridge_h = Java_io_github_nativeview_hybrid_DesktopMenuHostBridge_nativeCreateHost(&env, nullptr, &dummy_reg);
   check(bridge_h != 0, "nativeCreateHost");
-  const jlong ops_h = Java_dev_nve_hybrid_DesktopMenuHostBridge_nativeOpsPtr(&env, nullptr, bridge_h);
-  const auto* ops = reinterpret_cast<const NveModDesktopMenuHostOps*>(static_cast<uintptr_t>(ops_h));
+  const jlong ops_h = Java_io_github_nativeview_hybrid_DesktopMenuHostBridge_nativeOpsPtr(&env, nullptr, bridge_h);
+  const auto* ops = reinterpret_cast<const NvModDesktopMenuHostOps*>(static_cast<uintptr_t>(ops_h));
   vm.initially_detached = true;
   uint32_t fop = 99u;
-  check(ops->submit_batch(ops->host_ctx, NveSurfaceToken{1u, 1u}, nullptr, 0u, &fop) == NVE_MOD_OK, "empty host batch");
+  check(ops->submit_batch(ops->host_ctx, NvSurfaceToken{1u, 1u}, nullptr, 0u, &fop) == NV_MOD_OK, "empty host batch");
   uint8_t bad[16] = {1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
-  check(ops->submit_batch(ops->host_ctx, NveSurfaceToken{1u, 1u}, bad, 16u, &fop) == NVE_MOD_SCHEMA_MISMATCH, "schema mismatch host batch");
+  check(ops->submit_batch(ops->host_ctx, NvSurfaceToken{1u, 1u}, bad, 16u, &fop) == NV_MOD_SCHEMA_MISMATCH, "schema mismatch host batch");
   check(vm.attach_count == 0, "short-circuit avoided JNI attach");
-  Java_dev_nve_hybrid_DesktopMenuHostBridge_nativeDestroyHost(&env, nullptr, bridge_h);
+  Java_io_github_nativeview_hybrid_DesktopMenuHostBridge_nativeDestroyHost(&env, nullptr, bridge_h);
 
   check(env.live_local_refs == 0, "live_local_refs == 0");
   check(env.live_global_refs == 0, "live_global_refs == 0");
@@ -581,7 +581,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
 
         if let Some((jdk_inc, jdk_plat_inc)) = find_jdk_include_dirs() {
             let dylib = dir.join(format!(
-                "{}nve_batch_jni_live.{}",
+                "{}nv_batch_jni_live.{}",
                 std::env::consts::DLL_PREFIX,
                 std::env::consts::DLL_EXTENSION
             ));
@@ -657,7 +657,7 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
             host_classes.display()
         );
         let mut java_cmd = Command::new("java");
-        java_cmd.args(["-Xcheck:jni", "-cp", &cp, "dev.nve.hybrid.BatchKotlinMainKt"]);
+        java_cmd.args(["-Xcheck:jni", "-cp", &cp, "io.github.nativeview.hybrid.BatchKotlinMainKt"]);
         if let Some(ref dylib) = real_jni_dylib {
             java_cmd.arg(dylib);
         }
@@ -733,9 +733,9 @@ fn kotlin_jni_signed_opindex_bad_utf8_and_empty_err_regression() {
         return;
     };
     const HOSTILE_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "hostile_kv")]
+#[nativeview_hybrid_spec(namespace = "hostile_kv")]
 pub mod ffi {
-    #[nve_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust", interface_id = 0x7713)]
+    #[nv_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust", interface_id = 0x7713)]
     #[batchable]
     pub trait HostileKv {
         fn op(&mut self, mode: u32) -> Result<(), String>;
@@ -760,14 +760,14 @@ pub mod ffi {
 #include "HostileKvHybridAbi.generated.h"
 static int g_dummy = 1;
 extern "C" {
-uint32_t nve_mod_hostile_kv_abi_version(void) { return NVE_DIRECT_ABI_VERSION; }
-uint64_t nve_mod_hostile_kv_schema_hash(void) { return NVE_MOD_HOSTILE_KV_SCHEMA_HASH; }
-NveAppHandle nve_mod_hostile_kv_create(void) { return &g_dummy; }
-void nve_mod_hostile_kv_destroy(NveAppHandle) {}
-int32_t nve_mod_hostile_kv_op(NveAppHandle, uint32_t, NveBytesSink, void*) { return 0; }
-int32_t nve_mod_hostile_kv_submit_batch(
-    NveAppHandle, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
-    NveBytesSink on_err, void* err_ctx
+uint32_t nv_mod_hostile_kv_abi_version(void) { return NV_DIRECT_ABI_VERSION; }
+uint64_t nv_mod_hostile_kv_schema_hash(void) { return NV_MOD_HOSTILE_KV_SCHEMA_HASH; }
+NvAppHandle nv_mod_hostile_kv_create(void) { return &g_dummy; }
+void nv_mod_hostile_kv_destroy(NvAppHandle) {}
+int32_t nv_mod_hostile_kv_op(NvAppHandle, uint32_t, NvBytesSink, void*) { return 0; }
+int32_t nv_mod_hostile_kv_submit_batch(
+    NvAppHandle, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
+    NvBytesSink on_err, void* err_ctx
 ) {
   // Read mode (u32 at byte offset 18: 16B header + 2B opcode).
   uint32_t mode = 0;
@@ -781,29 +781,29 @@ int32_t nve_mod_hostile_kv_submit_batch(
     // P1-2: signed-negative failedOp (0x8000_0000) must be rejected as CODEC!
     if (out_failed_op) *out_failed_op = 0x80000000u;
     if (on_err) on_err(err_ctx, reinterpret_cast<const uint8_t*>("neg"), 3u);
-    return NVE_MOD_ERR_MESSAGE;
+    return NV_MOD_ERR_MESSAGE;
   }
   if (mode == 2u) {
-    // P1-3b: invalid UTF-8 in on_err must map to NVE_MOD_CODEC (not INTERNAL_ERROR)!
+    // P1-3b: invalid UTF-8 in on_err must map to NV_MOD_CODEC (not INTERNAL_ERROR)!
     if (out_failed_op) *out_failed_op = 0u;
     const uint8_t bad[2] = {0xFFu, 0xFEu};
     if (on_err) on_err(err_ctx, bad, 2u);
-    return NVE_MOD_ERR_MESSAGE;
+    return NV_MOD_ERR_MESSAGE;
   }
   if (mode == 3u) {
     // P1-6: empty String error Err("") via on_err(nullptr, 0) must preserve ""!
     if (out_failed_op) *out_failed_op = 0u;
     if (on_err) on_err(err_ctx, nullptr, 0u);
-    return NVE_MOD_ERR_MESSAGE;
+    return NV_MOD_ERR_MESSAGE;
   }
   if (mode == 4u) {
-    // P1-3c: >16 MiB error message hits !ew.ok() in make_err -> NVE_MOD_CODEC!
+    // P1-3c: >16 MiB error message hits !ew.ok() in make_err -> NV_MOD_CODEC!
     if (out_failed_op) *out_failed_op = 0u;
     std::vector<uint8_t> huge(16u * 1024u * 1024u + 16u, static_cast<uint8_t>('a'));
     if (on_err) on_err(err_ctx, huge.data(), huge.size());
-    return NVE_MOD_ERR_MESSAGE;
+    return NV_MOD_ERR_MESSAGE;
   }
-  return NVE_MOD_OK;
+  return NV_MOD_OK;
 }
 }
 "#,
@@ -843,9 +843,9 @@ int32_t nve_mod_hostile_kv_submit_batch(
     std::fs::write(
         &main_kt,
         r#"
-package dev.nve.hybrid
-import dev.nve.host.BatchRuntime
-import dev.nve.host.WireCodec
+package io.github.nativeview.hybrid
+import io.github.nativeview.host.BatchRuntime
+import io.github.nativeview.host.WireCodec
 
 fun check(c: Boolean, m: String) { if (!c) throw AssertionError("FAIL: $m") }
 
@@ -911,7 +911,7 @@ fun main(args: Array<String>) {
         host_classes.display()
     );
     let run = Command::new("java")
-        .args(["-Xcheck:jni", "-cp", &cp, "dev.nve.hybrid.HostileMainKt"])
+        .args(["-Xcheck:jni", "-cp", &cp, "io.github.nativeview.hybrid.HostileMainKt"])
         .arg(&dylib)
         .output()
         .expect("java hostile");

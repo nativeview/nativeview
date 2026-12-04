@@ -1,6 +1,6 @@
-//! The published `box_kinds` scene fact (`NVE_BOX_KIND_*` per node slot) is each node's own
+//! The published `box_kinds` scene fact (`NV_BOX_KIND_*` per node slot) is each node's own
 //! effective `display` under the full cascade, which hosts read instead of the raw
-//! `nve.layout.display` base row:
+//! `nv.layout.display` base row:
 //! - a failing `show_on` gate hides a node whose base row says `flex` (the kitchen sink's mobile
 //!   nav at desktop width, which GTK / Qt used to keep visible as a 0x0 subtree);
 //! - viewport resizes flip it, and the flipping node joins `dirty_indices` (hosts re-read its
@@ -11,17 +11,17 @@
 //! - only the cascade's changed inputs re-resolve: a responsive epoch alone flips a kind whose
 //!   rect did not move, a `StateRules` pseudo-state flips it, and freed / reused slots reset.
 
-use nve_abi::{
-    InteractionEvent, NveLayoutRect, SceneFact, NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE,
+use nativeview_abi::{
+    InteractionEvent, NvLayoutRect, SceneFact, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE,
 };
-use nve_engine::Viewport;
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::StylePatchExt;
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     Display, Interaction, Layout, Overlay, OverlayFlags, Responsive, ResponsiveRules, StateRules,
 };
 
@@ -74,7 +74,7 @@ impl Session {
         };
         self.buf.clear();
         self.enc.encode(&self.store, &self.changes, &mut self.buf);
-        self.rt.submit_nve2(&self.buf).expect("submit");
+        self.rt.submit_nv02(&self.buf).expect("submit");
         r
     }
 
@@ -84,7 +84,7 @@ impl Session {
     }
 
     /// `id`'s published absolute rect.
-    fn rect(&self, id: NodeId) -> NveLayoutRect {
+    fn rect(&self, id: NodeId) -> NvLayoutRect {
         let guard = self.rt.acquire_scene().expect("acquire");
         let v = guard.view();
         assert!(id.index() < v.node_capacity as usize);
@@ -120,28 +120,28 @@ fn box_kinds_follow_the_effective_cascade_per_node() {
 
     let (kinds, _) = read(&s.rt);
     let kind = |id: NodeId| kinds[id.index()];
-    assert_eq!(kind(NodeId::ROOT), NVE_BOX_KIND_BOX);
-    assert_eq!(kind(mobile_nav), NVE_BOX_KIND_NONE, "show_on max-width 899 fails at 1280 although the row says flex");
-    assert_eq!(kind(plain), NVE_BOX_KIND_BOX);
-    assert_eq!(kind(raw_none), NVE_BOX_KIND_NONE);
-    assert_eq!(kind(contents), NVE_BOX_KIND_CONTENTS);
-    assert_eq!(kind(closed), NVE_BOX_KIND_NONE, "a closed overlay generates no box");
-    assert_eq!(kind(hidden_input), NVE_BOX_KIND_NONE, "a hidden text input generates no box");
+    assert_eq!(kind(NodeId::ROOT), NV_BOX_KIND_BOX);
+    assert_eq!(kind(mobile_nav), NV_BOX_KIND_NONE, "show_on max-width 899 fails at 1280 although the row says flex");
+    assert_eq!(kind(plain), NV_BOX_KIND_BOX);
+    assert_eq!(kind(raw_none), NV_BOX_KIND_NONE);
+    assert_eq!(kind(contents), NV_BOX_KIND_CONTENTS);
+    assert_eq!(kind(closed), NV_BOX_KIND_NONE, "a closed overlay generates no box");
+    assert_eq!(kind(hidden_input), NV_BOX_KIND_NONE, "a hidden text input generates no box");
     for child in [nav_label, raw_none_child, closed_child] {
-        assert_eq!(kind(child), NVE_BOX_KIND_BOX, "per node: the hidden root's view hides {child:?}");
+        assert_eq!(kind(child), NV_BOX_KIND_BOX, "per node: the hidden root's view hides {child:?}");
     }
 
     // Narrow viewport: the gate passes, the strip is a box again and is re-listed for hosts.
     s.resize(600.0);
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[mobile_nav.index()], NVE_BOX_KIND_BOX);
+    assert_eq!(kinds[mobile_nav.index()], NV_BOX_KIND_BOX);
     assert!(dirty.contains(&(mobile_nav.index() as u32)), "a kind flip dirties the node: {dirty:?}");
     assert!(!dirty.contains(&(plain.index() as u32)), "an unchanged kind is not re-listed: {dirty:?}");
 
     // Wide again: hidden again, and dirty again.
     s.resize(1280.0);
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[mobile_nav.index()], NVE_BOX_KIND_NONE);
+    assert_eq!(kinds[mobile_nav.index()], NV_BOX_KIND_NONE);
     assert!(dirty.contains(&(mobile_nav.index() as u32)), "{dirty:?}");
 
     // Opening the overlay makes it a box.
@@ -149,8 +149,8 @@ fn box_kinds_follow_the_effective_cascade_per_node() {
         tx.edit::<Overlay>(closed).options(OverlayFlags::OPEN);
     });
     let (kinds, _) = read(&s.rt);
-    assert_eq!(kinds[closed.index()], NVE_BOX_KIND_BOX);
-    assert_eq!(kinds[closed_child.index()], NVE_BOX_KIND_BOX);
+    assert_eq!(kinds[closed.index()], NV_BOX_KIND_BOX);
+    assert_eq!(kinds[closed_child.index()], NV_BOX_KIND_BOX);
 
     // A removed hidden node frees its slot as `BOX`; a node reusing the slot resolves its own kind.
     s.commit(|tx| {
@@ -158,7 +158,7 @@ fn box_kinds_follow_the_effective_cascade_per_node() {
         tx.remove(raw_none);
     });
     let (kinds, _) = read(&s.rt);
-    assert_eq!(kinds[raw_none.index()], NVE_BOX_KIND_BOX, "a dead slot publishes BOX");
+    assert_eq!(kinds[raw_none.index()], NV_BOX_KIND_BOX, "a dead slot publishes BOX");
     let reused = s.commit(|tx| {
         let id = tx.create();
         tx.edit::<Layout>(id).display(Display::Contents);
@@ -166,7 +166,7 @@ fn box_kinds_follow_the_effective_cascade_per_node() {
         id
     });
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[reused.index()], NVE_BOX_KIND_CONTENTS);
+    assert_eq!(kinds[reused.index()], NV_BOX_KIND_CONTENTS);
     assert!(dirty.contains(&(reused.index() as u32)), "{dirty:?}");
 }
 
@@ -189,12 +189,12 @@ fn a_kind_flip_without_a_rect_change_or_commit_is_dirty() {
         (flip, plain)
     });
     let (kinds, _) = read(&s.rt);
-    assert_eq!(kinds[flip.index()], NVE_BOX_KIND_NONE);
+    assert_eq!(kinds[flip.index()], NV_BOX_KIND_NONE);
     let wide_rect = s.rect(flip);
 
     s.resize(600.0);
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[flip.index()], NVE_BOX_KIND_CONTENTS);
+    assert_eq!(kinds[flip.index()], NV_BOX_KIND_CONTENTS);
     assert_eq!(s.rect(flip), wide_rect, "the flip moves no rect");
     assert!(dirty.contains(&(flip.index() as u32)), "the kind flip alone dirties it: {dirty:?}");
     assert!(!dirty.contains(&(plain.index() as u32)), "{dirty:?}");
@@ -202,12 +202,12 @@ fn a_kind_flip_without_a_rect_change_or_commit_is_dirty() {
     // A resize that crosses no breakpoint keeps every kind and lists nothing for it.
     s.resize(610.0);
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[flip.index()], NVE_BOX_KIND_CONTENTS);
+    assert_eq!(kinds[flip.index()], NV_BOX_KIND_CONTENTS);
     assert!(!dirty.contains(&(flip.index() as u32)), "{dirty:?}");
 
     s.resize(1280.0);
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[flip.index()], NVE_BOX_KIND_NONE);
+    assert_eq!(kinds[flip.index()], NV_BOX_KIND_NONE);
     assert!(dirty.contains(&(flip.index() as u32)), "{dirty:?}");
 }
 
@@ -234,21 +234,21 @@ fn a_state_rule_display_change_flips_the_kind() {
         (guarded, sibling)
     });
     let (kinds, _) = read(&s.rt);
-    assert_eq!(kinds[guarded.index()], NVE_BOX_KIND_BOX, "the rule is inactive");
+    assert_eq!(kinds[guarded.index()], NV_BOX_KIND_BOX, "the rule is inactive");
 
     s.commit(|tx| {
         tx.edit::<Interaction>(guarded).disabled(true);
     });
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[guarded.index()], NVE_BOX_KIND_NONE, ":disabled patches display: none");
-    assert_eq!(kinds[sibling.index()], NVE_BOX_KIND_BOX);
+    assert_eq!(kinds[guarded.index()], NV_BOX_KIND_NONE, ":disabled patches display: none");
+    assert_eq!(kinds[sibling.index()], NV_BOX_KIND_BOX);
     assert!(dirty.contains(&(guarded.index() as u32)), "{dirty:?}");
 
     s.commit(|tx| {
         tx.edit::<Interaction>(guarded).disabled(false);
     });
     let (kinds, _) = read(&s.rt);
-    assert_eq!(kinds[guarded.index()], NVE_BOX_KIND_BOX);
+    assert_eq!(kinds[guarded.index()], NV_BOX_KIND_BOX);
 }
 
 /// A node entering or leaving the top layer moves between `overlays` and its DOM parent's native
@@ -282,7 +282,7 @@ fn top_layer_transitions_dirty_the_node_and_its_parent() {
         tx.edit::<Layout>(card).display(Display::None);
     });
     let (kinds, dirty) = read(&s.rt);
-    assert_eq!(kinds[card.index()], NVE_BOX_KIND_NONE);
+    assert_eq!(kinds[card.index()], NV_BOX_KIND_NONE);
     assert!(listed(&dirty, dialog) && listed(&dirty, parent), "un-hoisted by an ancestor: {dirty:?}");
     assert!(!listed(&dirty, sibling), "{dirty:?}");
 

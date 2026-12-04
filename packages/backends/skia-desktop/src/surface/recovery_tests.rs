@@ -6,12 +6,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nve_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
-use nve_backend_skia::gpu::{GpuBackendKind, GpuContextLossReason, MemoryPressureLevel};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{register_core_tables, Layout, Visual};
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia::gpu::{GpuBackendKind, GpuContextLossReason, MemoryPressureLevel};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{register_core_tables, Layout, Visual};
 
 use crate::macos_observers::{
     dispatch_memory_pressure_mask_to_level, DISPATCH_MEMORYPRESSURE_CRITICAL,
@@ -189,7 +189,7 @@ fn recovery_state_rebuild_failed_backoff_expiry_and_suspend_mid_backoff() {
 
 #[test]
 fn frame0_prewarm_followed_by_ingest_frame_writes_live_frame1_screenshot() {
-    use nve_backend_skia::PixelBuffer;
+    use nativeview_backend_skia::PixelBuffer;
     use crate::session::new_shell_skia_replica_with_layout;
     use crate::LayoutEngineChoice;
 
@@ -223,7 +223,7 @@ fn frame0_prewarm_followed_by_ingest_frame_writes_live_frame1_screenshot() {
 
     // `write_screenshot()` must detect `pixel_buffer_dirty` and export live Frame-1 green pixels!
     let tmp = std::env::temp_dir().join(format!(
-        "nve-slice1a-frame0-dirty-{}.ppm",
+        "nv-slice1a-frame0-dirty-{}.ppm",
         std::process::id()
     ));
     session.write_screenshot(&tmp).expect("write live screenshot");
@@ -313,7 +313,7 @@ fn hardware_window_session_skips_offscreen_gpu_surface_and_pixel_buffer_but_supp
 
     // On-demand screenshot still succeeds cleanly without retaining persistent CPU/GPU buffers.
     let tmp = std::env::temp_dir().join(format!(
-        "nve-slice1a-hw-shot-{}.png",
+        "nv-slice1a-hw-shot-{}.png",
         std::process::id()
     ));
     session.write_screenshot(&tmp).expect("on-demand screenshot");
@@ -332,7 +332,7 @@ fn hardware_window_session_skips_offscreen_gpu_surface_and_pixel_buffer_but_supp
     assert_eq!(session.pixel_buffer().height(), 0);
     assert!(!session.has_offscreen_gpu_surface());
     assert!(!session.active_backend().is_hardware());
-    let renderer = nve_backend_skia::SkiaCanvasRenderer::new();
+    let renderer = nativeview_backend_skia::SkiaCanvasRenderer::new();
     let mut softbuf = vec![0u32; 160 * 120];
     let tel = session
         .present_to_softbuffer_pixels(&renderer, &mut softbuf, 160, 120, Some("test fallback"))

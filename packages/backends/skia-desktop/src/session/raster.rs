@@ -4,13 +4,13 @@
 use std::path::Path;
 use std::time::Instant;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::gpu::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig, GpuSurfaceError,
     GpuSwapchain, SkiaCanvasRenderer,
 };
-use nve_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer};
-use nve_engine::{Frame0File, Frame0Footer, Frame0Meta, StoreWireReplica, Viewport};
+use nativeview_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer};
+use nativeview_engine::{Frame0File, Frame0Footer, Frame0Meta, StoreWireReplica, Viewport};
 
 use crate::host_bridge::DesktopHostBridge;
 use crate::session::{
@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Pre-warms a cold [`StoreWireReplica<ShellSkiaBackend>`] and [`PixelBuffer`] from a Frame-0
-/// `frame0.nve2` file on disk, running live `layout_choice` layout against `viewport`.
+/// `frame0.nv02` file on disk, running live `layout_choice` layout against `viewport`.
 pub fn prewarm_frame0_into_replica(
     path: &Path,
     expected: Frame0Meta,
@@ -44,7 +44,7 @@ pub fn prewarm_frame0_into_replica(
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
-    /// Atomically persists the current `NodeStore` as a Frame-0 `frame0.nve2` keyframe on disk.
+    /// Atomically persists the current `NodeStore` as a Frame-0 `frame0.nv02` keyframe on disk.
     pub fn save_frame0(
         &self,
         path: &Path,
@@ -84,8 +84,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             if storage.row_count == 0 {
                 return false;
             }
-            let probe = nve_engine::LayoutRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
-            let active = |id| s.external_texture(store, id, probe, &mut nve_backend_skia::ExternalTextureQuery::fixed_size(1, 1)).is_some();
+            let probe = nativeview_engine::LayoutRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+            let active = |id| s.external_texture(store, id, probe, &mut nativeview_backend_skia::ExternalTextureQuery::fixed_size(1, 1)).is_some();
             if !storage.owners.is_empty() {
                 storage.owners.iter().any(|&id| store.is_live(id) && active(id))
             } else {
@@ -138,7 +138,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// and assembled [`FramePaintLayers`].
     pub(crate) fn with_frame_paint_layers<R>(
         &mut self,
-        f: impl FnOnce(&nve_store::NodeStore, &ShellSkiaBackend, FramePaintLayers<'_>) -> R,
+        f: impl FnOnce(&nativeview_store::NodeStore, &ShellSkiaBackend, FramePaintLayers<'_>) -> R,
     ) -> R {
         self.prepare_debug_overlays();
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
@@ -301,7 +301,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut surface = match surface {
             Ok(surface) => surface,
             Err(err) => {
-                eprintln!("[nve-backend-skia-desktop] offscreen Skia surface unavailable: {err}");
+                eprintln!("[nativeview-backend-skia-desktop] offscreen Skia surface unavailable: {err}");
                 return;
             }
         };
@@ -313,11 +313,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         match rendered {
             // A lost GPU context drops the surface; the next frame re-runs the selection ladder.
             Err(err) if surface.is_context_lost() => {
-                eprintln!("[nve-backend-skia-desktop] offscreen GPU context lost: {err}");
+                eprintln!("[nativeview-backend-skia-desktop] offscreen GPU context lost: {err}");
                 return;
             }
             Err(err) => {
-                eprintln!("[nve-backend-skia-desktop] offscreen Skia render failed: {err}");
+                eprintln!("[nativeview-backend-skia-desktop] offscreen Skia render failed: {err}");
                 self.gpu_surface = Some(surface);
                 return;
             }

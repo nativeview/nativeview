@@ -1,9 +1,9 @@
-use nve_abi::EventFlags;
-use nve_backend_web::events::{
+use nativeview_abi::EventFlags;
+use nativeview_backend_web::events::{
     is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
     should_intercept_anchor_click,
 };
-use nve_backend_web::key_events::{
+use nativeview_backend_web::key_events::{
     should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes,
 };
 

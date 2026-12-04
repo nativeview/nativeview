@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-progress-android"
+rootProject.name = "nativeview-progress-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

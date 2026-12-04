@@ -1,5 +1,5 @@
 [package]
-name = "nve-embed-card"
+name = "nativeview-embed-card"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,33 +13,33 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 default = ["cdylib-export"]
 cdylib-export = []
 web = [
-    "dep:nve-backend-web",
-    "dep:nve-svg-web",
+    "dep:nativeview-backend-web",
+    "dep:nativeview-svg-web",
     "dep:wasm-bindgen",
     "dep:js-sys",
     "dep:web-sys",
 ]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-svg = { workspace = true }
-nve-tables = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-tables = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 
-nve-backend-web = { workspace = true, optional = true }
-nve-svg-web = { workspace = true, optional = true }
+nativeview-backend-web = { workspace = true, optional = true }
+nativeview-svg-web = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["DomRect", "Element", "ResizeObserver", "Window"] }
 
 [dev-dependencies]
-nve-backend-headless = { workspace = true }
-nve-store = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-store = { workspace = true }
 
 [lints]
 workspace = true

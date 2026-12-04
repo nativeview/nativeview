@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-abi` (fixed-point number codec and
+//! Criterion micro-benchmarks for `nativeview-abi` (fixed-point number codec and
 //! `EventBatchBuf` / `ValidatedEvents` batching).
 
 #[cfg(target_arch = "wasm32")]
@@ -9,9 +9,9 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::num::{parse_f32, write_f32};
-    use nve_abi::codec::ByteWriter;
-    use nve_abi::{
+    use nativeview_abi::num::{parse_f32, write_f32};
+    use nativeview_abi::codec::ByteWriter;
+    use nativeview_abi::{
         DragFileEntry, DragFileHandle, DragPayload, EventBatchBuf, NodeId, SurfaceId, TimestampUs,
         ValidatedEvents,
     };
@@ -83,7 +83,7 @@ mod native {
         let mut files = Vec::with_capacity(file_count);
         let mut uris = Vec::with_capacity(file_count);
         for i in 0..file_count {
-            let path = format!("/var/tmp/nve-bench/assets/doc_{i:03}.png");
+            let path = format!("/var/tmp/nativeview-bench/assets/doc_{i:03}.png");
             uris.push(format!("file://{path}"));
             files.push(DragFileEntry {
                 handle_id: DragFileHandle(i as u64 + 1),

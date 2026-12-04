@@ -1,8 +1,8 @@
 //! `wasm32` Declarative Shadow DOM atomic stream-host promotion, SSR stylesheet hash seeding,
 //! `WebBackend::hydrate_into`, and live-DOM positional pairing (`crate::hydrate::pair_ssr_dom`).
 
-use nve_abi::NodeId;
-use nve_store::NodeStore;
+use nativeview_abi::NodeId;
+use nativeview_store::NodeStore;
 use wasm_bindgen::JsCast;
 
 use crate::hydrate::{
@@ -12,8 +12,8 @@ use crate::hydrate::{
 use crate::{StyleSheetCache, WebBackend};
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
-export function nve_promote_dsd_stream_host(container) {
-  const host = container && container.querySelector('[data-nve-dsd-host]');
+export function nv_promote_dsd_stream_host(container) {
+  const host = container && container.querySelector('[data-nv-dsd-host]');
   if (!host) return false;
   const doc = container.ownerDocument || document;
   // Browsers without Declarative Shadow DOM keep `<template shadowrootmode>` as an inert template.
@@ -41,7 +41,7 @@ export function nve_promote_dsd_stream_host(container) {
   const scrolls = [];
   const collectScrolls = (root) => {
     if (!root || !root.querySelectorAll) return;
-    const list = root.querySelectorAll('.nve-s');
+    const list = root.querySelectorAll('.nv-s');
     for (let i = 0; i < list.length; i++) {
       const el = list[i];
       if (el.scrollTop || el.scrollLeft) scrolls.push([el, el.scrollTop, el.scrollLeft]);
@@ -52,7 +52,7 @@ export function nve_promote_dsd_stream_host(container) {
 
   const head = doc.head || doc.documentElement;
   if (head) {
-    const chunkStyles = host.querySelectorAll(':scope > style[data-nve-ssr-chunk]');
+    const chunkStyles = host.querySelectorAll(':scope > style[data-nv-ssr-chunk]');
     for (let i = 0; i < chunkStyles.length; i++) {
       if (isChunkStyleComplete(chunkStyles[i])) head.appendChild(chunkStyles[i]);
     }
@@ -67,28 +67,28 @@ export function nve_promote_dsd_stream_host(container) {
   };
 
   if (shadow) {
-    const slots = Array.from(shadow.querySelectorAll('slot[name^=\"nve-slot-\"]'));
+    const slots = Array.from(shadow.querySelectorAll('slot[name^=\"nv-slot-\"]'));
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
       const parent = slot.parentNode;
       if (!parent) continue;
-      const slotId = (slot.getAttribute('name') || '').slice('nve-slot-'.length);
-      // Only a chunk directly followed by its `data-nve-slot-ack` may win (never a closed-but-
+      const slotId = (slot.getAttribute('name') || '').slice('nv-slot-'.length);
+      // Only a chunk directly followed by its `data-nv-slot-ack` may win (never a closed-but-
       // unacked or truncated `<div>`); an unacked chunk stays in the hidden host for the drain.
       let winner = null;
       for (let c = host.firstElementChild; c; c = c.nextElementSibling) {
         const ack = c.nextElementSibling;
-        if (c.getAttribute('data-nve-slot') === slotId && ack
-            && ack.getAttribute('data-nve-slot-ack') === slotId) winner = c;
+        if (c.getAttribute('data-nv-slot') === slotId && ack
+            && ack.getAttribute('data-nv-slot-ack') === slotId) winner = c;
       }
       if (winner) {
         while (winner.firstChild) moveNode(parent, winner.firstChild, slot);
         const done = [];
         for (let c = host.firstElementChild; c; c = c.nextElementSibling) {
-          if ((c.getAttribute('data-nve-slot-ack') === slotId
-              || c.getAttribute('data-nve-slot') === slotId) && isComplete(c)) done.push(c);
+          if ((c.getAttribute('data-nv-slot-ack') === slotId
+              || c.getAttribute('data-nv-slot') === slotId) && isComplete(c)) done.push(c);
           // The adopted markup's slot-bound query payload is now safe to ingest.
-          if (c.getAttribute('data-nve-slot-for') === slotId) c.removeAttribute('data-nve-slot-for');
+          if (c.getAttribute('data-nv-slot-for') === slotId) c.removeAttribute('data-nv-slot-for');
         }
         for (let j = 0; j < done.length; j++) done[j].remove();
       } else {
@@ -97,7 +97,7 @@ export function nve_promote_dsd_stream_host(container) {
       slot.remove();
     }
 
-    const rootEl = shadow.querySelector('[data-nve-id=\"1\"]');
+    const rootEl = shadow.querySelector('[data-nv-id=\"1\"]');
     if (rootEl && rootEl.parentNode === shadow) {
       moveNode(container, rootEl, host);
     } else {
@@ -114,10 +114,10 @@ export function nve_promote_dsd_stream_host(container) {
 
   // Keep the (hidden) host while the stream is open or it still holds unconsumed payloads,
   // unhoisted chunk styles, or unfinished elements for the mid-stream drain.
-  let pending = !host.querySelector(':scope > template[data-nve-stream-end]');
+  let pending = !host.querySelector(':scope > template[data-nv-stream-end]');
   for (let c = host.firstElementChild; c && !pending; c = c.nextElementSibling) {
     pending = !isComplete(c)
-      || c.matches('script[type=\"application/x-nve-query\"],style[data-nve-ssr-chunk],[data-nve-slot]');
+      || c.matches('script[type=\"application/x-nv-query\"],style[data-nv-ssr-chunk],[data-nv-slot]');
   }
   if (pending) host.setAttribute('hidden', '');
   else host.remove();
@@ -136,23 +136,23 @@ export function nve_promote_dsd_stream_host(container) {
 }
 ")]
 extern "C" {
-    fn nve_promote_dsd_stream_host(container: &web_sys::Element) -> bool;
+    fn nv_promote_dsd_stream_host(container: &web_sys::Element) -> bool;
 }
 
-/// Whether an SSR `<style>`'s rules are whole. A `data-nve-ssr-chunk` style still inside the
-/// `[data-nve-dsd-host]` is whole only once its `<div slot>` follows it (the server always emits
+/// Whether an SSR `<style>`'s rules are whole. A `data-nv-ssr-chunk` style still inside the
+/// `[data-nv-dsd-host]` is whole only once its `<div slot>` follows it (the server always emits
 /// the chunk `<style>` strictly before the slot markup); a truncated one is never seeded, so the
 /// client re-inserts those rules itself.
 fn is_ssr_style_complete(el: &web_sys::Element) -> bool {
-    !el.has_attribute("data-nve-ssr-chunk")
+    !el.has_attribute("data-nv-ssr-chunk")
         || el.next_sibling().is_some()
         || !el
             .parent_element()
-            .is_some_and(|p| p.has_attribute("data-nve-dsd-host"))
+            .is_some_and(|p| p.has_attribute("data-nv-dsd-host"))
 }
 
 fn seed_all_ssr_styles(container: &web_sys::Element, stylesheet: &mut StyleSheetCache) -> usize {
-    const SEL: &str = "style[data-nve-ssr],style[data-nve-ssr-chunk]";
+    const SEL: &str = "style[data-nv-ssr],style[data-nv-ssr-chunk]";
     let before = stylesheet.rule_count();
     let mut seed_list = |list: web_sys::NodeList| {
         for i in 0..list.length() {
@@ -160,7 +160,7 @@ fn seed_all_ssr_styles(container: &web_sys::Element, stylesheet: &mut StyleSheet
                 .item(i)
                 .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
                 && is_ssr_style_complete(&el)
-                && let Some(hashes) = el.get_attribute("data-nve-hashes")
+                && let Some(hashes) = el.get_attribute("data-nv-hashes")
             {
                 stylesheet.seed_ssr_hashes(hashes.split(','));
             }
@@ -176,7 +176,7 @@ fn seed_all_ssr_styles(container: &web_sys::Element, stylesheet: &mut StyleSheet
         seed_list(list);
     }
     if let Some(Ok(list)) = container
-        .query_selector("[data-nve-dsd-host]")
+        .query_selector("[data-nv-dsd-host]")
         .ok()
         .flatten()
         .and_then(|host| host.shadow_root())
@@ -193,17 +193,17 @@ fn is_ignored_dom_element(el: &web_sys::Element) -> bool {
     tag.eq_ignore_ascii_case("style")
         || tag.eq_ignore_ascii_case("script")
         || tag.eq_ignore_ascii_case("template")
-        || el.has_attribute("data-nve-dsd-host")
+        || el.has_attribute("data-nv-dsd-host")
 }
 
 fn parse_ssr_id(el: &web_sys::Element) -> Option<NodeId> {
-    crate::key_events::parse_dom_node_id(&el.get_attribute("data-nve-id")?)
+    crate::key_events::parse_dom_node_id(&el.get_attribute("data-nv-id")?)
 }
 
 /// The promoted SSR root element: `container` itself or its UI child carrying the root
-/// `data-nve-id`, else its first UI child carrying any `data-nve-id`.
+/// `data-nv-id`, else its first UI child carrying any `data-nv-id`.
 fn find_hydrate_root(container: &web_sys::Element) -> Option<web_sys::Element> {
-    // Mounts whose container IS the SSR root (`<div id="app" data-nve-id="1">`).
+    // Mounts whose container IS the SSR root (`<div id="app" data-nv-id="1">`).
     if parse_ssr_id(container) == Some(NodeId::ROOT) {
         return Some(container.clone());
     }
@@ -293,7 +293,7 @@ fn demote_mount_root(mount: &web_sys::Element) {
             let _ = mount.remove_child(&node);
         }
     }
-    for attr in ["data-nve-id", "data-nve-ssr-hash", "class", "style"] {
+    for attr in ["data-nv-id", "data-nv-ssr-hash", "class", "style"] {
         let _ = mount.remove_attribute(attr);
     }
 }
@@ -338,17 +338,17 @@ impl SsrDomTree for LiveDom {
 }
 
 impl WebBackend {
-    /// Zero-flicker browser DOM hydration: seeds `StyleSheetCache` from every `data-nve-ssr` and
-    /// `data-nve-ssr-chunk` stylesheet, atomically promotes any ephemeral `[data-nve-dsd-host]`
+    /// Zero-flicker browser DOM hydration: seeds `StyleSheetCache` from every `data-nv-ssr` and
+    /// `data-nv-ssr-chunk` stylesheet, atomically promotes any ephemeral `[data-nv-dsd-host]`
     /// shadow root into `container`, stages the SSR root for positional pairing on the first
     /// `commit()`, attaches the root event delegator, and drains the mount's pre-hydration replay
-    /// queue (`document.__nveHost.replay[container.id]`).
+    /// queue (`document.__nvHost.replay[container.id]`).
     pub fn hydrate_into(container: web_sys::Element) -> Self {
         let mut backend = Self::attach_into(container.clone(), false);
         let seeded = seed_all_ssr_styles(&container, &mut backend.stylesheet);
-        let _ = nve_promote_dsd_stream_host(&container);
+        let _ = nv_promote_dsd_stream_host(&container);
         let root = find_hydrate_root(&container);
-        let root_hash = root.as_ref().and_then(|r| r.get_attribute("data-nve-ssr-hash"));
+        let root_hash = root.as_ref().and_then(|r| r.get_attribute("data-nv-ssr-hash"));
         backend.hydration_report = HydrationReport::begin(seeded, root_hash.as_deref());
         backend.hydrate_root = root;
         backend
@@ -378,7 +378,7 @@ impl WebBackend {
         }
         for (node, el) in pairing.adopted {
             if parse_ssr_id(&el) != Some(node) {
-                let _ = el.set_attribute("data-nve-id", &node.raw().to_string());
+                let _ = el.set_attribute("data-nv-id", &node.raw().to_string());
             }
             self.live_elements.insert(node, el);
         }

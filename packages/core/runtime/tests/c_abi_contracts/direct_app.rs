@@ -3,13 +3,13 @@
 
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventBatchBuf, FrameId, NveRuntimeStatus, SurfaceId, TimestampUs, ValidatedEvents,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, NvRuntimeStatus, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_engine::Viewport;
-use nve_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Transaction};
-use nve_tables::tables::{Layout, Scroll, Visual};
+use nativeview_engine::Viewport;
+use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Transaction};
+use nativeview_tables::tables::{Layout, Scroll, Visual};
 
 use super::get_api;
 
@@ -419,7 +419,7 @@ fn rt_last_error_handles_null_cap1_utf8_truncation_and_clears_on_ok() {
     let mut changed = 0u32;
     // SAFETY: Valid handle on owner thread; triggers caught panic with multi-byte UTF-8 payload.
     let tick_rc = unsafe { (api.tick)(h, 0.016, &mut changed) };
-    assert_eq!(tick_rc, NveRuntimeStatus::Panic.as_i32());
+    assert_eq!(tick_rc, NvRuntimeStatus::Panic.as_i32());
 
     // 1. `(NULL, 0)` returns full byte length without writing.
     // SAFETY: Null pointer with cap=0 is explicitly supported for length queries.
@@ -454,7 +454,7 @@ fn rt_last_error_handles_null_cap1_utf8_truncation_and_clears_on_ok() {
     // 4. Subsequent `Ok` C ABI call clears `last_error` back to 0 bytes.
     // SAFETY: Valid handle; `set_wake_callback(NULL)` succeeds even on poisoned handle.
     let clear_rc = unsafe { (api.set_wake_callback)(h, None, std::ptr::null_mut()) };
-    assert_eq!(clear_rc, NveRuntimeStatus::Ok.as_i32());
+    assert_eq!(clear_rc, NvRuntimeStatus::Ok.as_i32());
     // SAFETY: Length query with null/0.
     let cleared_len = unsafe { (api.last_error)(std::ptr::null_mut(), 0) };
     assert_eq!(cleared_len, 0);

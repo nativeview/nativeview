@@ -1,5 +1,5 @@
 [package]
-name = "nve-backend-web-runtime"
+name = "nativeview-backend-web-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,24 +7,24 @@ description = "Module-free browser & mirror-DOM web session, multi-window, pairi
 
 [features]
 default = []
-# Dev hot-reload WebSocket (`HotPatchMsg`) and `NveWireFrame` pairing client.
+# Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.
 dev = []
-# Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
+# Popup windows + `BroadcastChannel` window sync (`nativeview-interop` WindowManager).
 multi-window = []
 # Opt-in `#[wasm_bindgen]` JS exports (`SsrRenderResult`, `WebPopupController`, popup helpers);
-# enabled by runnable shells such as `nve-web-shell` and off by default for library embedders.
+# enabled by runnable shells such as `nativeview-web-shell` and off by default for library embedders.
 wasm-bindgen-exports = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
-nve-host-services = { workspace = true }
-nve-interop = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-wire-core = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-wire-core = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -33,7 +33,7 @@ web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "Clo
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [[bench]]
 name = "web_runtime_bench"

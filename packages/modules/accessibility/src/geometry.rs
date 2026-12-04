@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 
 use accesskit::Affine;
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{is_display_contents, is_node_display_none, Accessibility, Transform};
-use nve_tables::transform::Transform2D;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{is_display_contents, is_node_display_none, Accessibility, Transform};
+use nativeview_tables::transform::Transform2D;
 
 /// Converts a 2D node [`Transform2D`] anchored at `rect` into an AccessKit [`Affine`] matrix in
 /// logical surface coordinates.
@@ -46,7 +46,7 @@ impl A11yNodeHash {
 /// Geometry, scroll, focus, and live `TextInput` state queried by [`crate::AccessKitTreeBridge`].
 ///
 /// Implemented by desktop/native hosts (`hosts/skia-shell` over `(&NodeStore, &SkiaBackend)`,
-/// `hosts/windows-shell`, headless tests) without coupling `nve-accessibility` to any renderer.
+/// `hosts/windows-shell`, headless tests) without coupling `nativeview-accessibility` to any renderer.
 pub trait A11yGeometryProvider {
     /// Device pixel scale factor applied on the root node's [`accesskit::Affine`] transform.
     fn scale_factor(&self) -> f32 {
@@ -160,7 +160,7 @@ pub trait A11yGeometryProvider {
 
     /// The topmost (last painted) resolved modal. The definition is "the last modal in the
     /// published / resolved overlay list" (`OverlayState`), so this default — applied to the
-    /// paint-ordered list hosts publish (`NveSceneView` overlays on Windows) — and
+    /// paint-ordered list hosts publish (`NvSceneView` overlays on Windows) — and
     /// `LaidOutScene::topmost_modal` (Skia-shell) agree with hit-testing and scroll latching by
     /// construction.
     fn topmost_modal(&self) -> Option<NodeId> {
@@ -200,8 +200,8 @@ pub(crate) fn is_node_excluded(
         return true;
     }
     if store
-        .try_row::<nve_text_input::TextInput>(id)
-        .is_some_and(|ti| ti.input_kind() == nve_text_input::InputKind::Hidden)
+        .try_row::<nativeview_text_input::TextInput>(id)
+        .is_some_and(|ti| ti.input_kind() == nativeview_text_input::InputKind::Hidden)
     {
         return true;
     }

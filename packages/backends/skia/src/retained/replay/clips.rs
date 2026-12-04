@@ -1,7 +1,7 @@
 //! Inline zero-allocation LCA clip/scroll stack used by [`super::replay`].
 
-use nve_engine::LayoutRect;
-use nve_layout::ClipScrollIdx;
+use nativeview_engine::LayoutRect;
+use nativeview_layout::ClipScrollIdx;
 
 use super::{ReplaySink, INLINE_DEPTH};
 use crate::retained::CompositorScene;

@@ -1,30 +1,30 @@
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{HostPushEvent, ServiceError, ServiceSlotsBuilder};
-use nve_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
-use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
-use nve_linking::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::{HostPushEvent, ServiceError, ServiceSlotsBuilder};
+use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
+use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+use nativeview_linking::{
     box_linking_backend_host_ops, decode_linking_event, validate_linking_url, DirectLinkingClient,
     LinkingBackend, LinkingEvent, MemoryLinking, NativeLinking, EVENT_URL_RECEIVED,
     MAX_PENDING_URLS, METHOD_CAN_OPEN_URL, METHOD_OPEN_URL, METHOD_TAKE_PENDING_URL,
-    NVE_MOD_LINKING_SERVICE_ID,
+    NV_MOD_LINKING_SERVICE_ID,
 };
 
 struct GenAdapter(Arc<MemoryLinking>);
 
 impl GeneratedLinkingBackend for GenAdapter {
-    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
-        let url = validate_linking_url(url).map_err(NveModStatus::from)?;
-        self.0.open_url(url).map_err(NveModStatus::from)
+    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
+        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
+        self.0.open_url(url).map_err(NvModStatus::from)
     }
-    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
-        let url = validate_linking_url(url).map_err(NveModStatus::from)?;
-        self.0.can_open_url(url).map_err(NveModStatus::from)
+    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
+        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
+        self.0.can_open_url(url).map_err(NvModStatus::from)
     }
-    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.take_pending_url().map_err(NveModStatus::from)
+    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
+        self.0.take_pending_url().map_err(NvModStatus::from)
     }
 }
 
@@ -38,7 +38,7 @@ impl ByteTransport for DirectWireLoopback {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
+        if service_id != NV_MOD_LINKING_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
         dispatch_linking_wire(&self.0, method_id, req, on_reply)
@@ -64,10 +64,10 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
         .set::<dyn LinkingBackend>(link_mem.clone())
         .build();
     let handle = slots.get::<dyn LinkingBackend>().expect("linking slot");
-    assert!(handle.can_open_url("https://nve.dev").unwrap());
+    assert!(handle.can_open_url("https://nv.dev").unwrap());
     assert!(!handle.can_open_url("customscheme://x").unwrap());
-    handle.open_url("  https://nve.dev/docs\n").unwrap();
-    assert_eq!(link_mem.opened_urls(), vec!["https://nve.dev/docs".to_string()]);
+    handle.open_url("  https://nv.dev/docs\n").unwrap();
+    assert_eq!(link_mem.opened_urls(), vec!["https://nv.dev/docs".to_string()]);
     assert!(matches!(handle.open_url("not a valid url"), Err(ServiceError::InvalidArg(_))));
 
     // Payload-free `url_received` wake-up decoding.
@@ -77,10 +77,10 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
         payload,
     };
     assert_eq!(
-        decode_linking_event(&push(NVE_MOD_LINKING_SERVICE_ID.0, Vec::new())).unwrap(),
+        decode_linking_event(&push(NV_MOD_LINKING_SERVICE_ID.0, Vec::new())).unwrap(),
         Some(LinkingEvent::UrlReceived)
     );
-    assert!(decode_linking_event(&push(NVE_MOD_LINKING_SERVICE_ID.0, b"nve://x".to_vec())).is_err());
+    assert!(decode_linking_event(&push(NV_MOD_LINKING_SERVICE_ID.0, b"nv://x".to_vec())).is_err());
     assert_eq!(decode_linking_event(&push(0xDEAD_BEEF, Vec::new())).unwrap(), None);
 
     // Direct C-ABI host ops and the wire ByteTransport drain the same queue, each entry once.
@@ -88,32 +88,32 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     let wire = WireLinkingClient::new(DirectWireLoopback(GenAdapter(link_mem.clone())));
-    assert!(direct.can_open_url("https://nve.dev").unwrap());
-    assert_eq!(direct.open_url("bad url"), Err(NveModStatus::InvalidArg));
-    assert!(wire.can_open_url("https://nve.dev").unwrap());
+    assert!(direct.can_open_url("https://nv.dev").unwrap());
+    assert_eq!(direct.open_url("bad url"), Err(NvModStatus::InvalidArg));
+    assert!(wire.can_open_url("https://nv.dev").unwrap());
     assert_eq!(direct.take_pending_url(), Ok(None));
-    link_mem.enqueue_launch_url(" nve://launch ").unwrap();
-    link_mem.enqueue_launch_url("nve://launch").unwrap();
+    link_mem.enqueue_launch_url(" nv://launch ").unwrap();
+    link_mem.enqueue_launch_url("nv://launch").unwrap();
     for i in 0..3 {
-        link_mem.enqueue_url(&format!("nve://doc/{i}")).unwrap();
+        link_mem.enqueue_url(&format!("nv://doc/{i}")).unwrap();
     }
-    assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nve://launch"));
-    assert_eq!(wire.take_pending_url().unwrap().as_deref(), Some("nve://doc/0"));
-    assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nve://doc/1"));
-    assert_eq!(handle.take_pending_url().unwrap().as_deref(), Some("nve://doc/2"));
+    assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nv://launch"));
+    assert_eq!(wire.take_pending_url().unwrap().as_deref(), Some("nv://doc/0"));
+    assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nv://doc/1"));
+    assert_eq!(handle.take_pending_url().unwrap().as_deref(), Some("nv://doc/2"));
     assert_eq!(wire.take_pending_url(), Ok(None));
     assert!(matches!(link_mem.enqueue_url("not a url"), Err(ServiceError::InvalidArg(_))));
 
     // A full queue evicts the oldest entry; one bounded drain empties it.
     let total = MAX_PENDING_URLS + 3;
     for i in 0..total {
-        link_mem.enqueue_url(&format!("nve://burst/{i}")).unwrap();
+        link_mem.enqueue_url(&format!("nv://burst/{i}")).unwrap();
     }
     let drained: Vec<String> = std::iter::from_fn(|| direct.take_pending_url().unwrap())
         .take(MAX_PENDING_URLS + 1)
         .collect();
     let expected: Vec<String> =
-        (total - MAX_PENDING_URLS..total).map(|i| format!("nve://burst/{i}")).collect();
+        (total - MAX_PENDING_URLS..total).map(|i| format!("nv://burst/{i}")).collect();
     assert_eq!(drained, expected);
 
     let adapter = GenAdapter(link_mem);
@@ -168,12 +168,12 @@ fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
         );
         assert_eq!(
             direct.open_url(invalid),
-            Err(NveModStatus::InvalidArg),
+            Err(NvModStatus::InvalidArg),
             "DirectLinkingClient::open_url must reject {invalid:?}"
         );
         assert_eq!(
             direct.can_open_url(invalid),
-            Err(NveModStatus::InvalidArg),
+            Err(NvModStatus::InvalidArg),
             "DirectLinkingClient::can_open_url must reject {invalid:?}"
         );
     }
@@ -197,31 +197,31 @@ fn native_linking_inbound_queue_sink_and_macos_hook_guard() {
     assert!(native.deliver_incoming_url("not a url").is_err());
     assert_eq!(wake_hits.load(Ordering::Relaxed), 0);
 
-    native.deliver_launch_url("  nve://skia/launch \n").unwrap();
-    native.deliver_launch_url("nve://skia/launch").unwrap();
-    native.deliver_incoming_url("nve://skia/route?id=7").unwrap();
+    native.deliver_launch_url("  nv://skia/launch \n").unwrap();
+    native.deliver_launch_url("nv://skia/launch").unwrap();
+    native.deliver_incoming_url("nv://skia/route?id=7").unwrap();
     assert_eq!(wake_hits.load(Ordering::Relaxed), 3);
 
     assert_eq!(
         native.take_pending_url().unwrap().as_deref(),
-        Some("nve://skia/launch")
+        Some("nv://skia/launch")
     );
     assert_eq!(
         native.take_pending_url().unwrap().as_deref(),
-        Some("nve://skia/route?id=7")
+        Some("nv://skia/route?id=7")
     );
     assert_eq!(native.take_pending_url().unwrap(), None);
 
     #[cfg(target_os = "macos")]
     {
         assert!(native.can_open_url("https://example.com").unwrap());
-        assert!(!native.can_open_url("nve-bogus-scheme-rs-xyz://open").unwrap());
+        assert!(!native.can_open_url("nv-bogus-scheme-rs-xyz://open").unwrap());
     }
 }
 
 #[test]
 fn linking_is_not_surface_scoped_and_preserves_pending_urls_across_teardown() {
-    use nve_abi::SurfaceId;
+    use nativeview_abi::SurfaceId;
 
     let mem = Arc::new(MemoryLinking::new());
     let owned_ops = box_linking_backend_host_ops(Arc::clone(&mem));
@@ -231,7 +231,7 @@ fn linking_is_not_surface_scoped_and_preserves_pending_urls_across_teardown() {
         "linking must not opt into surface_scoped teardown so hot reload preserves deep links"
     );
     let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(5), 1);
-    mem.enqueue_url("nve://preserved-across-reload").unwrap();
+    mem.enqueue_url("nv://preserved-across-reload").unwrap();
 
     // Generic surface teardown is a no-op for linking; undrained deep links remain intact.
     owned_ops.notify_surface_teardown(surf_a);
@@ -239,7 +239,7 @@ fn linking_is_not_surface_scoped_and_preserves_pending_urls_across_teardown() {
     let client = DirectLinkingClient::from_owned_ops(&owned_ops, surf_a).expect("client");
     assert_eq!(
         client.take_pending_url().unwrap().as_deref(),
-        Some("nve://preserved-across-reload")
+        Some("nv://preserved-across-reload")
     );
     assert_eq!(client.take_pending_url().unwrap(), None);
 }

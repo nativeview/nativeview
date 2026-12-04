@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{Overflow, Scroll, ScrollAxes, Visual};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{Overflow, Scroll, ScrollAxes, Visual};
 
 use crate::StoreLayoutEngine;
 
@@ -191,7 +191,7 @@ impl ScrollOffsets {
 
     /// Clamped visual child shift for `id`, subtracting any virtualized `Scroll::virtual_top_spacer`.
     /// Pure clamped (zero synthetic overscroll) so OS-native scroll hosts never receive rubber-band
-    /// offsets through `NveScrollOffset`.
+    /// offsets through `NvScrollOffset`.
     #[inline]
     pub fn visual_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
         let (sx, sy) = self.get(id);
@@ -510,7 +510,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             });
         }
 
-        let Some(nve_store::TableStorage {
+        let Some(nativeview_store::TableStorage {
             owners, row_count, ..
         }) = store.table_storage(Scroll::slot())
         else {

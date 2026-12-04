@@ -2,7 +2,7 @@
 //!
 //! Buffers are reused across frames (`Transaction::commit_into` refills in place).
 
-use nve_abi::table::effect;
+use nativeview_abi::table::effect;
 
 use crate::id::{NodeId, ResourceId};
 use crate::table::TableSlot;
@@ -103,7 +103,7 @@ impl ChangeSet {
             && self.resources_released.is_empty()
     }
 
-    /// Fallibly pre-sizes top-level vectors ahead of a bulk `NVE2` keyframe commit (`Frame0File`
+    /// Fallibly pre-sizes top-level vectors ahead of a bulk `NV02` keyframe commit (`Frame0File`
     /// boot), bounded by `payload_bytes / 4` and [`NodeId::MAX_INDEX`].
     pub fn reserve_for_frame0(
         &mut self,

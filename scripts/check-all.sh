@@ -15,7 +15,7 @@ Options:
   -h, --help         Show this help message
 
 Environment:
-  NVE_CHROME_BIN       Optional Chrome/Chromium binary path for Web WASM E2E (CDP)
+  NV_CHROME_BIN       Optional Chrome/Chromium binary path for Web WASM E2E (CDP)
 EOF
 }
 
@@ -42,7 +42,7 @@ done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OS_NAME="$(uname -s)"
-BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nve-check-all.XXXXXX")"
+BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nv-check-all.XXXXXX")"
 FLUTTER_BUILD_DIRS=("$REPO_ROOT/packages/backends/flutter/build")
 for _pkg_dir in "$REPO_ROOT"/packages/packs/* "$REPO_ROOT"/packages/modules/*/flutter; do
   if [ -f "$_pkg_dir/pubspec.yaml" ]; then
@@ -78,16 +78,16 @@ trap cleanup EXIT
 CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 case "$OS_NAME" in
   Darwin)
-    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_example_kitchen_sink.dylib"
-    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_studio_workspace.dylib"
+    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnativeview_example_kitchen_sink.dylib"
+    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnativeview_studio_workspace.dylib"
     ;;
   MINGW*|MSYS*|CYGWIN*)
-    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/nve_example_kitchen_sink.dll"
-    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/nve_studio_workspace.dll"
+    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/nativeview_example_kitchen_sink.dll"
+    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/nativeview_studio_workspace.dll"
     ;;
   *)
-    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_example_kitchen_sink.so"
-    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_studio_workspace.so"
+    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnativeview_example_kitchen_sink.so"
+    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnativeview_studio_workspace.so"
     ;;
 esac
 
@@ -162,7 +162,7 @@ source "$REPO_ROOT/scripts/check-suites.sh"
 
 # --- Execution --------------------------------------------------------------
 
-printf 'NVE Unified Verification Runner\n'
+printf 'NV Unified Verification Runner\n'
 printf '  Repo root  : %s\n' "$REPO_ROOT"
 printf '  Build root : %s\n' "$BUILD_ROOT"
 printf '  OS         : %s\n' "$OS_NAME"
@@ -170,7 +170,7 @@ printf '  Quick mode : %s\n' "$([ "$QUICK_MODE" -eq 1 ] && printf 'yes (--quick)
 
 # 0. Mechanical architectural invariants (runs in both --quick and full modes)
 if command -v cargo >/dev/null 2>&1; then
-  run_suite "Arch invariants" suite_arch_invariants "cargo test --locked -p nve-arch-invariants"
+  run_suite "Arch invariants" suite_arch_invariants "cargo test --locked -p nativeview-arch-invariants"
 else
   skip_suite "Arch invariants" "cargo not found"
 fi
@@ -186,12 +186,12 @@ fi
 # the generated (gitignored) host ABI / table / XXH64 vector files.
 if command -v cargo >/dev/null 2>&1; then
   run_suite "ABI codegen parity" suite_abi_codegen_parity "codegen abi + --check (29 host files)"
-  run_suite "ABI release clamp" suite_rust_abi_release "nve-abi --release id::tests"
+  run_suite "ABI release clamp" suite_rust_abi_release "nativeview-abi --release id::tests"
   if rustup target list --installed 2>/dev/null | grep -qx "i686-linux-android" \
     && rustup target list --installed 2>/dev/null | grep -qx "armv7-linux-androideabi"; then
     run_suite "ABI 32-bit targets" suite_rust_abi_32bit "i686-linux-android + armv7-linux-androideabi"
-  elif [ -n "${CI:-}" ] || [ "${NVE_REQUIRE_32BIT_TARGETS:-0}" = "1" ]; then
-    run_suite "ABI 32-bit targets" suite_rust_abi_32bit "required in CI / NVE_REQUIRE_32BIT_TARGETS=1"
+  elif [ -n "${CI:-}" ] || [ "${NV_REQUIRE_32BIT_TARGETS:-0}" = "1" ]; then
+    run_suite "ABI 32-bit targets" suite_rust_abi_32bit "required in CI / NV_REQUIRE_32BIT_TARGETS=1"
   else
     skip_suite "ABI 32-bit targets" "i686-linux-android or armv7-linux-androideabi target not installed"
   fi
@@ -211,11 +211,11 @@ for host_rt in "${host_runtime_suites[@]}"; do
     run_suite "Host runtime $host_rt" "suite_host_$host_rt" "packages/core/host-$host_rt"
   else
     host_rt_missing="$(host_runtime_missing_tool "$host_rt")"
-    if [ "${NVE_HOST_RUNTIMES_OPTIONAL:-0}" = "1" ]; then
-      skip_suite "Host runtime $host_rt" "$host_rt_missing not found (NVE_HOST_RUNTIMES_OPTIONAL=1)"
+    if [ "${NV_HOST_RUNTIMES_OPTIONAL:-0}" = "1" ]; then
+      skip_suite "Host runtime $host_rt" "$host_rt_missing not found (NV_HOST_RUNTIMES_OPTIONAL=1)"
     else
       banner "Host runtime $host_rt [MISSING TOOLCHAIN]"
-      printf 'error: %s not found; install it or set NVE_HOST_RUNTIMES_OPTIONAL=1\n' "$host_rt_missing" >&2
+      printf 'error: %s not found; install it or set NV_HOST_RUNTIMES_OPTIONAL=1\n' "$host_rt_missing" >&2
       record_result "Host runtime $host_rt" "FAIL" "-" "$host_rt_missing not found"
     fi
   fi
@@ -248,7 +248,7 @@ fi
 
 # 1a. Skia desktop shell
 if command -v cargo >/dev/null 2>&1; then
-  run_suite "Skia desktop shell" suite_skia_desktop_shell "nve-backend-skia + nve-skia-shell + --help"
+  run_suite "Skia desktop shell" suite_skia_desktop_shell "nativeview-backend-skia + nativeview-skia-shell + --help"
 else
   skip_suite "Skia desktop shell" "cargo not found"
 fi
@@ -270,7 +270,7 @@ fi
 
 # 1b2. Rust RPC/Hyper feature matrix & rustdoc check (native, independent of WASM target)
 if command -v cargo >/dev/null 2>&1; then
-  run_suite "Rust RPC/Hyper feature matrix & docs" suite_rust_rpc_hyper_matrix "nve-http-hyper + nve-backend-web feature matrices + rustdoc -D warnings"
+  run_suite "Rust RPC/Hyper feature matrix & docs" suite_rust_rpc_hyper_matrix "nativeview-http-hyper + nativeview-backend-web feature matrices + rustdoc -D warnings"
 else
   skip_suite "Rust RPC/Hyper feature matrix & docs" "cargo not found"
 fi
@@ -284,7 +284,7 @@ fi
 
 # 1c2. Rust WASI P2 check
 if command -v cargo >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -q '^wasm32-wasip2$'; then
-  run_suite "Rust WASI P2 check" suite_rust_wasip2 "wasm32-wasip2 (nve-http-wasip2 + component fixture + wasm-tools)"
+  run_suite "Rust WASI P2 check" suite_rust_wasip2 "wasm32-wasip2 (nativeview-http-wasip2 + component fixture + wasm-tools)"
 else
   skip_suite "Rust WASI P2 check" "wasm32-wasip2 target not installed"
 fi
@@ -320,7 +320,7 @@ else
   skip_suite "Python script tests" "scripts/tests directory not found"
 fi
 
-# Native hosts: every one is on `host-cxx` / `packages/core/host-*` + `libnve_runtime`.
+# Native hosts: every one is on `host-cxx` / `packages/core/host-*` + `libnv_runtime`.
 # Windows: the retained model / controller / window-manager suite runs everywhere; on Windows
 # (MINGW / MSYS / Git Bash) it adds the Direct2D, DirectWrite, WIC and live-window suite.
 if has_cmake; then
@@ -355,7 +355,7 @@ fi
 
 if has_cmake; then
   run_suite "Native modules C++" suite_native_modules "camera CTest (ASan + UBSan)"
-  run_suite "OS modules C API" suite_os_modules "libnve_os_modules + C API CTest"
+  run_suite "OS modules C API" suite_os_modules "libnv_os_modules + C API CTest"
 else
   skip_suite "Native modules C++" "cmake not found"
   skip_suite "OS modules C API" "cmake not found"
@@ -385,7 +385,7 @@ fi
 # 6. Android JNI host
 DETECTED_JAVA_HOME=""
 if has_cmake && DETECTED_JAVA_HOME="$(detect_java_home)"; then
-  run_suite "Android JNI host" suite_android_jni_host "android_{scene,events,pair}_jni_test (desktop JVM + libnve_runtime)"
+  run_suite "Android JNI host" suite_android_jni_host "android_{scene,events,pair}_jni_test (desktop JVM + libnv_runtime)"
 elif ! has_cmake; then
   skip_suite "Android JNI host" "cmake not found"
 else

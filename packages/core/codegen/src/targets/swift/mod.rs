@@ -1,4 +1,4 @@
-//! Swift target emitters (SwiftUI `#[nve_hybrid_view]` export and Hybrid FFI C-interop).
+//! Swift target emitters (SwiftUI `#[nv_hybrid_view]` export and Hybrid FFI C-interop).
 
 pub mod hybrid;
 pub mod swiftui;

@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use nve_abi::{NveSizeConstraints, SurfaceId};
-use nve_engine::Viewport;
-use nve_interop::{DismissPolicy, FlyoutSizing, SurfacePresentation, WindowRect, WindowState};
+use nativeview_abi::{NvSizeConstraints, SurfaceId};
+use nativeview_engine::Viewport;
+use nativeview_interop::{DismissPolicy, FlyoutSizing, SurfacePresentation, WindowRect, WindowState};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
@@ -57,7 +57,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             force = false;
             if let Err(err) = sw.session.render_and_rasterize() {
-                eprintln!("[nve-backend-skia-desktop] async frame error: {err}");
+                eprintln!("[nativeview-backend-skia-desktop] async frame error: {err}");
             }
             rendered = true;
         }
@@ -112,7 +112,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .map(|(_, h)| h)
             .filter(|h| h.is_finite() && *h > 0.0)
             .unwrap_or(spec.initial_bounds.height);
-        let measured = session.app_mut().measure_surface(NveSizeConstraints {
+        let measured = session.app_mut().measure_surface(NvSizeConstraints {
             min_w: spec.min_size.map_or(0.0, |(w, _)| w),
             min_h: spec.min_size.map_or(0.0, |(_, h)| h),
             max_w,
@@ -147,13 +147,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 mut computed_bounds,
             } => {
                 let Some(factory) = self.secondary_app_factory.as_mut() else {
-                    eprintln!("[nve-backend-skia-desktop] cannot open surface {surface_id}: no app factory");
+                    eprintln!("[nativeview-backend-skia-desktop] cannot open surface {surface_id}: no app factory");
                     return;
                 };
                 let mut app = match factory(surface_id, &spec.surface_key, &spec.initial_props) {
                     Ok(a) => a,
                     Err(err) => {
-                        eprintln!("[nve-backend-skia-desktop] surface app creation failed: {err}");
+                        eprintln!("[nativeview-backend-skia-desktop] surface app creation failed: {err}");
                         return;
                     }
                 };
@@ -183,7 +183,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 ) {
                     Ok(s) => s,
                     Err(err) => {
-                        eprintln!("[nve-backend-skia-desktop] surface layout engine failed: {err}");
+                        eprintln!("[nativeview-backend-skia-desktop] surface layout engine failed: {err}");
                         return;
                     }
                 };
@@ -222,7 +222,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             self.flyout_specs.insert(surface_id, spec);
                         }
                     }
-                    Err(err) => eprintln!("[nve-backend-skia-desktop] failed to open surface {surface_id}: {err}"),
+                    Err(err) => eprintln!("[nativeview-backend-skia-desktop] failed to open surface {surface_id}: {err}"),
                 }
             }
             DesktopSceneCommand::ShowSurface {
@@ -342,7 +342,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     sw.request_redraw();
                 }
                 Ok(false) => sw.sync_cursor_state(),
-                Err(err) => eprintln!("[nve-backend-skia-desktop] OS file drop error: {err}"),
+                Err(err) => eprintln!("[nativeview-backend-skia-desktop] OS file drop error: {err}"),
             }
         }
         if reschedule {

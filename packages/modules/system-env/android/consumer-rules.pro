@@ -1,4 +1,4 @@
-# Keep NVE system-env Android adapters and JNI Direct-FFI bridge intact under R8/ProGuard.
--keep class dev.nve.systemenv.** { *; }
--keep class dev.nve.hybrid.SystemEnvHostBridge { native <methods>; }
--keep class dev.nve.hybrid.SystemEnvHostRegistration { *; }
+# Keep NV system-env Android adapters and JNI Direct-FFI bridge intact under R8/ProGuard.
+-keep class io.github.nativeview.systemenv.** { *; }
+-keep class io.github.nativeview.hybrid.SystemEnvHostBridge { native <methods>; }
+-keep class io.github.nativeview.hybrid.SystemEnvHostRegistration { *; }

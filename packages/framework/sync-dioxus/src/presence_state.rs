@@ -4,7 +4,7 @@
 
 use core::any::{Any, TypeId};
 
-use nve_sync::{
+use nativeview_sync::{
     decode_presence_meta, MaybeSend, MaybeSync, PeerId, PresenceTable, Shared, SyncError,
     SyncValue, MAX_PRESENCE_PAYLOAD_BYTES,
 };

@@ -1,18 +1,18 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_camera/nve_camera.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_camera/nativeview_camera.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 import 'package:test/test.dart';
 
-typedef _CapsDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, ffi.Pointer<NveHybridCameraCapabilities>);
-typedef _SetZoomDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, double);
-typedef _RampZoomDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, double, double);
-typedef _CancelZoomRampDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int);
-typedef _SetManualExpDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, double, int);
-typedef _SetWbDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, int, double, double);
-typedef _Set3aLockDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, int, int, int);
+typedef _CapsDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, ffi.Pointer<NvHybridCameraCapabilities>);
+typedef _SetZoomDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int, double);
+typedef _RampZoomDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int, double, double);
+typedef _CancelZoomRampDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
+typedef _SetManualExpDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int, double, int);
+typedef _SetWbDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int, int, double, double);
+typedef _Set3aLockDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int, int, int, int);
 
 CameraSessionConfig _defaultConfig({
   String deviceId = 'mem-back-wide',
@@ -42,9 +42,9 @@ CameraSessionConfig _defaultConfig({
     );
 
 void main() {
-  test('single-source NveCameraPolicy and CameraErrorCode values match Rust', () {
-    expect(NveCameraPolicy.cameraMinStartDiskBytes, 100 * 1024 * 1024);
-    expect(NveCameraPolicy.cameraMinStopDiskBytes, 50 * 1024 * 1024);
+  test('single-source NvCameraPolicy and CameraErrorCode values match Rust', () {
+    expect(NvCameraPolicy.cameraMinStartDiskBytes, 100 * 1024 * 1024);
+    expect(NvCameraPolicy.cameraMinStopDiskBytes, 50 * 1024 * 1024);
     expect(CameraPolicyHelpers.minZoomRampRate, closeTo(0.1, 1e-6));
     expect(CameraPolicyHelpers.maxZoomRampRate, closeTo(100.0, 1e-6));
     expect(CameraPolicyHelpers.minWbTemperatureK, 2000.0);
@@ -56,7 +56,7 @@ void main() {
 
   test('UnsupportedCameraAdapter reports honest defaults and unsupported status', () async {
     final host = DartCameraHost();
-    final surf = nveSurfaceToken(surfaceId: 1);
+    final surf = nvSurfaceToken(surfaceId: 1);
     final caps = host.capabilities(surf);
     expect(caps.hasCamera, isFalse);
     expect(caps.maxConcurrentSessions, 0);
@@ -77,8 +77,8 @@ void main() {
       eventTap: (name, surfaceId, fields) => events.add((name, surfaceId, fields)),
     );
 
-    final s1 = nveSurfaceToken(surfaceId: 10, reloadGen: 1);
-    final s2 = nveSurfaceToken(surfaceId: 20, reloadGen: 1);
+    final s1 = nvSurfaceToken(surfaceId: 10, reloadGen: 1);
+    final s2 = nvSurfaceToken(surfaceId: 20, reloadGen: 1);
     final sid1 = await host.openSession(s1, _defaultConfig());
     final sid2 = await host.openSession(s2, _defaultConfig(deviceId: 'mem-front-truedepth'));
     expect(adapter.sessionCount, 2);
@@ -158,7 +158,7 @@ void main() {
     );
 
     // Instant preview-frame snapshot (`takeSnapshot`): zero EXIF, active dimensions, RAW rejected
-    expect(CameraPolicyHelpers.normalizeSnapshotQuality(0), NveCameraPolicy.cameraDefaultSnapshotQuality);
+    expect(CameraPolicyHelpers.normalizeSnapshotQuality(0), NvCameraPolicy.cameraDefaultSnapshotQuality);
     expect(CameraPolicyHelpers.normalizeSnapshotQuality(200), 100);
     final snap = await host.takeSnapshot(
       s1,
@@ -179,7 +179,7 @@ void main() {
     );
 
     // Disk-full preflight + runtime auto-stop
-    adapter.availableDiskBytes = NveCameraPolicy.cameraMinStartDiskBytes - 1;
+    adapter.availableDiskBytes = NvCameraPolicy.cameraMinStartDiskBytes - 1;
     await expectLater(
       host.startRecording(
         s1,
@@ -199,7 +199,7 @@ void main() {
       isTrue,
     );
 
-    adapter.availableDiskBytes = NveCameraPolicy.cameraMinStartDiskBytes * 4;
+    adapter.availableDiskBytes = NvCameraPolicy.cameraMinStartDiskBytes * 4;
     await host.startRecording(
       s1,
       sid1,
@@ -242,7 +242,7 @@ void main() {
       audioPermission: CameraPermissionState.denied,
     );
     final host = DartCameraHost(adapter: adapter);
-    final surf = nveSurfaceToken(surfaceId: 55, reloadGen: 1);
+    final surf = nvSurfaceToken(surfaceId: 55, reloadGen: 1);
 
     await expectLater(
       host.openSession(
@@ -354,12 +354,12 @@ void main() {
     try {
       final ops = reg.opsPointer.ref;
       expect(ops.header.interfaceId, CameraHostRegistration.serviceId);
-      expect(ops.header.reserved & nveDirectOpsFlagSurfaceScoped, nveDirectOpsFlagSurfaceScoped);
+      expect(ops.header.reserved & nvDirectOpsFlagSurfaceScoped, nvDirectOpsFlagSurfaceScoped);
 
-      final surf = nveSurfaceToken(surfaceId: 7, reloadGen: 1);
+      final surf = nvSurfaceToken(surfaceId: 7, reloadGen: 1);
       final sid = await host.openSession(surf, _defaultConfig());
 
-      final capsPtr = NativeHeap.zeroed<NveHybridCameraCapabilities>(ffi.sizeOf<NveHybridCameraCapabilities>());
+      final capsPtr = NativeHeap.zeroed<NvHybridCameraCapabilities>(ffi.sizeOf<NvHybridCameraCapabilities>());
       try {
         final capsFn = ops.capabilities.asFunction<_CapsDart>();
         expect(capsFn(ops.hostCtx, surf, capsPtr), ModStatus.ok.code);
@@ -396,10 +396,10 @@ void main() {
   });
 
   test('CameraPreviewNode metadata constants match generated CameraPreviewTable', () {
-    expect(CameraPreviewTable.key, Key64.of('nve.camera.preview'));
+    expect(CameraPreviewTable.key, Key64.of('nv.camera.preview'));
     expect(CameraPreviewTable.words, 3);
     expect(CameraPreviewTable.eventsWord, 0);
-    for (final f in nveCameraTables.single.fields) {
+    for (final f in nvCameraTables.single.fields) {
       expect(f.fits(CameraPreviewTable.words), isTrue);
     }
 
@@ -417,27 +417,27 @@ void main() {
       rows: camRows,
     );
     expect(camReader.u32(0, CameraPreviewTable.sessionId), 42);
-    expect(camReader.u32(0, CameraPreviewTable.fit), NveCameraResizeMode.cover);
-    expect(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.auto);
-    expect(camReader.u32(0, CameraPreviewTable.orientationLock), NveCameraOrientationLock.auto);
+    expect(camReader.u32(0, CameraPreviewTable.fit), NvCameraResizeMode.cover);
+    expect(camReader.u32(0, CameraPreviewTable.mirror), NvCameraMirrorMode.auto);
+    expect(camReader.u32(0, CameraPreviewTable.orientationLock), NvCameraOrientationLock.auto);
 
-    final packed = (NveCameraResizeMode.contain << CameraPreviewTable.fit.shift) |
-        (NveCameraMirrorMode.always << CameraPreviewTable.mirror.shift) |
-        (NveCameraOrientationLock.landscapeRight << CameraPreviewTable.orientationLock.shift);
+    final packed = (NvCameraResizeMode.contain << CameraPreviewTable.fit.shift) |
+        (NvCameraMirrorMode.always << CameraPreviewTable.mirror.shift) |
+        (NvCameraOrientationLock.landscapeRight << CameraPreviewTable.orientationLock.shift);
     camRows.setUint32(CameraPreviewTable.fit.word * 4, packed, Endian.little);
-    expect(camReader.u32(0, CameraPreviewTable.fit), NveCameraResizeMode.contain);
-    expect(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.always);
-    expect(camReader.u32(0, CameraPreviewTable.orientationLock), NveCameraOrientationLock.landscapeRight);
+    expect(camReader.u32(0, CameraPreviewTable.fit), NvCameraResizeMode.contain);
+    expect(camReader.u32(0, CameraPreviewTable.mirror), NvCameraMirrorMode.always);
+    expect(camReader.u32(0, CameraPreviewTable.orientationLock), NvCameraOrientationLock.landscapeRight);
 
     const node = CameraPreviewNode(
       nodeIndex: 5,
       sessionId: 42,
-      fit: NveCameraResizeMode.contain,
-      mirror: NveCameraMirrorMode.always,
-      orientationLock: NveCameraOrientationLock.landscapeLeft,
+      fit: NvCameraResizeMode.contain,
+      mirror: NvCameraMirrorMode.always,
+      orientationLock: NvCameraOrientationLock.landscapeLeft,
     );
     expect(node.isBound, isTrue);
     expect(node.sessionId, 42);
-    expect(node.fit, NveCameraResizeMode.contain);
+    expect(node.fit, NvCameraResizeMode.contain);
   });
 }

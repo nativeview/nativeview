@@ -1,4 +1,4 @@
-//! End-to-end headless Dynamic Type 150%–300% & adaptive reflow verification across all `nve-ui`
+//! End-to-end headless Dynamic Type 150%–300% & adaptive reflow verification across all `nativeview-ui`
 //! controls at Desktop (`1280×840`) and Mobile (`390×844`) viewports.
 //!
 //! Verifies:
@@ -13,17 +13,17 @@
 
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use common::UiHarness;
-use nve_abi::{FrameId, NodeId, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_dioxus::elements::backend::{LayoutRect, StoreBackend, Viewport};
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
-use nve_dioxus::DioxusSurface;
-use nve_i18n::{CalendarDate, LocaleId};
-use nve_tables::tables::{Layout, Typography as TypographyTable};
-use nve_ui::prelude::*;
+use nativeview_abi::{FrameId, NodeId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_dioxus::elements::backend::{LayoutRect, StoreBackend, Viewport};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_i18n::{CalendarDate, LocaleId};
+use nativeview_tables::tables::{Layout, Typography as TypographyTable};
+use nativeview_ui::prelude::*;
 
 #[component]
 fn AllControlsReflowApp() -> Element {
@@ -43,7 +43,7 @@ fn AllControlsReflowApp() -> Element {
                 render_viewport: false,
                 view {
                     test_id: "dt-root",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .padding(12.0)
@@ -56,7 +56,7 @@ fn AllControlsReflowApp() -> Element {
                             test_id: Some("dt-scaled-row".to_owned()),
                             text {
                                 test_id: "dt-scaled-label",
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .font_size(theme.typography.body.size)
                                     .line_height_ratio(theme.typography.body.line_height)
                                     .color(theme.text.primary),
@@ -73,7 +73,7 @@ fn AllControlsReflowApp() -> Element {
                     // Actions row (wrapping)
                     view {
                         test_id: "dt-actions-row",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .flex_row()
                             .flex_wrap(FlexWrap::Wrap)
@@ -137,7 +137,7 @@ fn AllControlsReflowApp() -> Element {
                             test_id: Some("dt-tabpanel".to_owned()),
                             text {
                                 test_id: "dt-body-sample",
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .font_size(theme.typography.body.size)
                                     .line_height_ratio(theme.typography.body.line_height)
                                     .color(theme.text.primary),
@@ -164,7 +164,7 @@ fn AllControlsReflowApp() -> Element {
                         summary: "Advanced typography diagnostics".to_owned(),
                         default_open: true,
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.ui.size)
                                 .line_height_ratio(theme.typography.ui.line_height)
                                 .color(theme.text.secondary),
@@ -189,7 +189,7 @@ fn AllControlsReflowApp() -> Element {
     }
 }
 
-fn find_first_text_descendant(store: &nve_store::NodeStore, id: NodeId) -> Option<NodeId> {
+fn find_first_text_descendant(store: &nativeview_store::NodeStore, id: NodeId) -> Option<NodeId> {
     for &child in store.children(id) {
         if store.try_row::<TypographyTable>(child).is_some() {
             return Some(child);
@@ -360,7 +360,7 @@ fn trait_scope_text_scale_override_and_surface_inheritance() {
                     test_id: "root-box",
                     text {
                         test_id: "root-text",
-                        nve_style: TypedStyle::new().font_size(root_theme.typography.body.size),
+                        nv_style: TypedStyle::new().font_size(root_theme.typography.body.size),
                         "Root"
                     }
                     TraitScope {
@@ -378,7 +378,7 @@ fn trait_scope_text_scale_override_and_surface_inheritance() {
         rsx! {
             text {
                 test_id: "scoped-text",
-                nve_style: TypedStyle::new().font_size(theme.typography.body.size),
+                nv_style: TypedStyle::new().font_size(theme.typography.body.size),
                 "Scoped"
             }
         }
@@ -432,7 +432,7 @@ fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes()
         rsx! {
             text {
                 test_id: "{tid}",
-                nve_style: TypedStyle::new().font_size(theme.typography.body.size),
+                nv_style: TypedStyle::new().font_size(theme.typography.body.size),
                 "Scaled"
             }
         }
@@ -457,7 +457,7 @@ fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes()
             ThemeProvider {
                 theme: Theme::DARK.with_text_scale(2.0),
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_col(),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_col(),
                     ScopedOverrideChild { tid: "explicit-base".to_owned() }
                     TraitScope {
                         overrides: TraitOverrides::single::<TextScale>(1.5),
@@ -546,7 +546,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
 
     #[component]
     fn ThrowingReflowProbe() -> Element {
-        Err(nve_ui::ui_error("synthetic error boundary reflow probe").into())
+        Err(nativeview_ui::ui_error("synthetic error boundary reflow probe").into())
     }
 
     #[component]
@@ -569,7 +569,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
         rsx! {
             view {
                 test_id: "ov-root",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_col()
                     .padding(12.0)
@@ -583,7 +583,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
                     description: Some("All accessibility and reflow invariants are verified across 150%-300% Dynamic Type.".to_owned()),
                     close_label: Some("Dismiss Dialog".to_owned()),
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.body.size)
                             .line_height_ratio(theme.typography.body.line_height)
                             .color(theme.text.primary),
@@ -615,7 +615,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
                     test_id: Some("ov-bottom-sheet".to_owned()),
                     title: Some("Inspector Detent Sheet".to_owned()),
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.body.size)
                             .line_height_ratio(theme.typography.body.line_height)
                             .color(theme.text.primary),
@@ -667,7 +667,7 @@ fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
                 }
 
                 // Active ErrorBoundary fallback
-                nve_ui::ErrorBoundary {
+                nativeview_ui::ErrorBoundary {
                     test_id: Some("ov-error-boundary".to_owned()),
                     title: Some("Preview Error Recovery".to_owned()),
                     ThrowingReflowProbe {}

@@ -6,17 +6,17 @@ mod focus;
 mod paint;
 
 use cosmic_text::{Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
-use nve_abi::{
-    ColorRgba, NodeId, NveTextParagraphView, NveTextRun, TextRunFlags, Xxh64Hasher,
-    NVE_BASE_DIR_LTR, NVE_BASE_DIR_RTL, NVE_LINE_HEIGHT_AUTO,
+use nativeview_abi::{
+    ColorRgba, NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, Xxh64Hasher,
+    NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
 };
-use nve_engine::LayoutRect;
-use nve_layout::{
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{
     heuristic_hit_test_paragraph, heuristic_measure_paragraph, paragraph_runs, paragraph_text_str,
     paragraph_wraps, run_font_family, run_line_height_points, run_text_slice,
 };
-use nve_store::NodeStore;
-use nve_tables::tables::{FontStyle, OverflowWrap, TextAlign, VerticalAlign, WordBreak};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, VerticalAlign, WordBreak};
 
 use crate::retained::paragraph_arena::is_same_or_inline_descendant;
 use crate::text::CosmicTextEngine;
@@ -53,7 +53,7 @@ pub(crate) struct CachedParagraphHitLayout {
 
 impl CachedParagraphHitLayout {
     #[inline]
-    fn hit_test(&self, runs: &[NveTextRun], local_x: f32, local_y: f32) -> Option<NodeId> {
+    fn hit_test(&self, runs: &[NvTextRun], local_x: f32, local_y: f32) -> Option<NodeId> {
         for line in &self.lines {
             if local_y < line.line_top || local_y >= line.line_top + line.line_height {
                 continue;
@@ -77,7 +77,7 @@ impl CachedParagraphHitLayout {
     }
 }
 
-fn hash_paragraph_hit_layout(view: &NveTextParagraphView, width_bits: u32) -> (u64, u64) {
+fn hash_paragraph_hit_layout(view: &NvTextParagraphView, width_bits: u32) -> (u64, u64) {
     let text = paragraph_text_str(view);
     let runs = paragraph_runs(view);
     let mut h = Xxh64Hasher::new(0x4849_5450);
@@ -182,7 +182,7 @@ fn map_font_style(raw: u8) -> Style {
 #[inline]
 pub(crate) fn effective_paragraph_align(text_align: u8, base_direction: u8) -> TextAlign {
     let raw = TextAlign::from_word(u32::from(text_align));
-    let rtl = base_direction == NVE_BASE_DIR_RTL;
+    let rtl = base_direction == NV_BASE_DIR_RTL;
     match raw {
         TextAlign::Start => {
             if rtl {
@@ -212,7 +212,7 @@ pub(super) fn vertical_align_shift(vertical_align: u8, font_size: f32) -> f32 {
 }
 
 #[inline]
-fn run_attrs<'a>(view: &'a NveTextParagraphView, run: &NveTextRun, run_idx: usize) -> Attrs<'a> {
+fn run_attrs<'a>(view: &'a NvTextParagraphView, run: &NvTextRun, run_idx: usize) -> Attrs<'a> {
     let fs = sanitize_font_size(run.font_size);
     let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
     let mut attrs = Attrs::new()
@@ -229,7 +229,7 @@ fn run_attrs<'a>(view: &'a NveTextParagraphView, run: &NveTextRun, run_idx: usiz
 
 pub(super) fn build_paragraph_buffer(
     font_system: &mut FontSystem,
-    view: &NveTextParagraphView,
+    view: &NvTextParagraphView,
     wrap_width: Option<f32>,
 ) -> Option<Buffer> {
     let full_text = paragraph_text_str(view);
@@ -267,8 +267,8 @@ pub(super) fn build_paragraph_buffer(
     // explicitly RTL or LTR. Passing `Some(Align::Left)` normalizes `glyph.x` to `[0, line_w]` in
     // both LTR and RTL so `line_align_offset_logical` applies the exact single alignment shift.
     let dir_mark = match view.base_direction {
-        NVE_BASE_DIR_RTL => Some("\u{200F}"),
-        NVE_BASE_DIR_LTR => Some("\u{200E}"),
+        NV_BASE_DIR_RTL => Some("\u{200F}"),
+        NV_BASE_DIR_LTR => Some("\u{200E}"),
         _ => None,
     };
     if let Some(mark) = dir_mark {
@@ -305,7 +305,7 @@ pub(super) fn build_paragraph_buffer(
 }
 
 #[inline]
-fn is_fast_single_run_measure(view: &NveTextParagraphView) -> bool {
+fn is_fast_single_run_measure(view: &NvTextParagraphView) -> bool {
     if view.run_count != 1 || view.max_lines != 0 {
         return false;
     }
@@ -315,15 +315,15 @@ fn is_fast_single_run_measure(view: &NveTextParagraphView) -> bool {
     run.font_family_len.raw() == 0
         && FontStyle::from_word(u32::from(run.font_style)) == FontStyle::Normal
         && run.letter_spacing == 0.0
-        && run.line_height_unit == NVE_LINE_HEIGHT_AUTO
+        && run.line_height_unit == NV_LINE_HEIGHT_AUTO
         && WordBreak::from_word(u32::from(view.word_break)) == WordBreak::Normal
 }
 
 impl CosmicTextEngine {
-    /// Measures a multi-run [`NveTextParagraphView`] under an optional `max_width` wrapping bound.
+    /// Measures a multi-run [`NvTextParagraphView`] under an optional `max_width` wrapping bound.
     pub fn measure_paragraph_view(
         &self,
-        view: &NveTextParagraphView,
+        view: &NvTextParagraphView,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         let text = paragraph_text_str(view);
@@ -400,7 +400,7 @@ impl CosmicTextEngine {
     /// (`[INV:bidi-hit-test-no-clamp]`).
     pub fn hit_test_paragraph_view(
         &self,
-        view: &NveTextParagraphView,
+        view: &NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
@@ -484,7 +484,7 @@ impl CosmicTextEngine {
     /// belonging to inline `target` (or its inline descendants) inside `view`.
     pub fn inline_node_bounds(
         &self,
-        view: &NveTextParagraphView,
+        view: &NvTextParagraphView,
         box_width: f32,
         target: NodeId,
         store: &NodeStore,

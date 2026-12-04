@@ -1,8 +1,8 @@
-//! Discovery and emission of `cxx/cmake/NveModuleCatalog.generated.cmake` from
-//! `packages/modules/*/Cargo.toml` (`[package.metadata.nve.direct_host]` and
-//! `[package.metadata.nve.component]`).
+//! Discovery and emission of `cxx/cmake/NvModuleCatalog.generated.cmake` from
+//! `packages/modules/*/Cargo.toml` (`[package.metadata.nativeview.direct_host]` and
+//! `[package.metadata.nativeview.component]`).
 //!
-//! Two-part catalog consumed by `cxx/cmake/NveOsModules.cmake`:
+//! Two-part catalog consumed by `cxx/cmake/NvOsModules.cmake`:
 //!   1. `direct_host`: OS-module spec subdirectories, OS-first leaf routing categories, default
 //!      OS-linked leaves, Apple OS target lists, and optional per-OS Direct-FFI host bindings
 //!      (target, include, sinks, registration, core accessor).
@@ -18,7 +18,7 @@ use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
 /// Output path relative to the workspace root.
-pub const CMAKE_CATALOG_PATH: &str = "cxx/cmake/NveModuleCatalog.generated.cmake";
+pub const CMAKE_CATALOG_PATH: &str = "cxx/cmake/NvModuleCatalog.generated.cmake";
 
 const OS_KEYS: &[&str] = &["apple", "linux", "windows"];
 const BACKEND_KEYS: &[&str] = &["apple", "gtk", "qt", "windows"];
@@ -300,21 +300,21 @@ fn parse_module_manifest(
     let text = std::fs::read_to_string(manifest).map_err(|e| io(manifest, e))?;
     let root: toml::Table = text.parse().map_err(|e| io(manifest, e))?;
     let ctx_base = format!("{MODULES_DIR}/{cap_dir}/Cargo.toml");
-    let Some(nve_val) = root
+    let Some(nv_val) = root
         .get("package")
         .and_then(|p| p.get("metadata"))
-        .and_then(|m| m.get("nve"))
+        .and_then(|m| m.get("nativeview"))
     else {
         return Ok((None, None));
     };
-    let nve = nve_val
+    let nv = nv_val
         .as_table()
-        .ok_or_else(|| CodegenError::validation(format!("{ctx_base}: `[package.metadata.nve]` must be a table")))?;
+        .ok_or_else(|| CodegenError::validation(format!("{ctx_base}: `[package.metadata.nativeview]` must be a table")))?;
 
     let default_snake = cap_dir.replace('-', "_");
 
-    let direct_host = if let Some(dh) = opt_table(nve, "direct_host", &ctx_base)? {
-        let dh_ctx = format!("{ctx_base} [package.metadata.nve.direct_host]");
+    let direct_host = if let Some(dh) = opt_table(nv, "direct_host", &ctx_base)? {
+        let dh_ctx = format!("{ctx_base} [package.metadata.nativeview.direct_host]");
         validate_cap_dir(cap_dir, &dh_ctx)?;
         reject_unknown_keys(dh, DIRECT_HOST_KEYS, &dh_ctx)?;
         let snake = opt_str(dh, "snake", &dh_ctx)?.unwrap_or_else(|| default_snake.clone());
@@ -340,7 +340,7 @@ fn parse_module_manifest(
         let mut os_bindings = BTreeMap::new();
         for &os in OS_KEYS {
             if let Some(sub) = opt_table(dh, os, &dh_ctx)? {
-                let ctx = format!("{ctx_base} [package.metadata.nve.direct_host.{os}]");
+                let ctx = format!("{ctx_base} [package.metadata.nativeview.direct_host.{os}]");
                 os_bindings.insert(os.to_owned(), parse_direct_host_os(sub, &ctx)?);
             }
         }
@@ -367,8 +367,8 @@ fn parse_module_manifest(
         None
     };
 
-    let component = if let Some(comp) = opt_table(nve, "component", &ctx_base)? {
-        let comp_ctx = format!("{ctx_base} [package.metadata.nve.component]");
+    let component = if let Some(comp) = opt_table(nv, "component", &ctx_base)? {
+        let comp_ctx = format!("{ctx_base} [package.metadata.nativeview.component]");
         validate_cap_dir(cap_dir, &comp_ctx)?;
         reject_unknown_keys(comp, COMPONENT_KEYS, &comp_ctx)?;
         let snake = opt_str(comp, "snake", &comp_ctx)?.unwrap_or_else(|| default_snake.clone());
@@ -376,13 +376,13 @@ fn parse_module_manifest(
         let optional = opt_bool(comp, "optional", true, &comp_ctx)?;
         if !optional {
             return Err(CodegenError::validation(format!(
-                "{comp_ctx}: `optional = false` is unsupported (component plugins must set `optional = true` so hosts link them via `-DNVE_MODULES=...`)"
+                "{comp_ctx}: `optional = false` is unsupported (component plugins must set `optional = true` so hosts link them via `-DNV_MODULES=...`)"
             )));
         }
         let mut backends = BTreeMap::new();
         for &backend in BACKEND_KEYS {
             if let Some(sub) = opt_table(comp, backend, &comp_ctx)? {
-                let ctx = format!("{ctx_base} [package.metadata.nve.component.{backend}]");
+                let ctx = format!("{ctx_base} [package.metadata.nativeview.component.{backend}]");
                 backends.insert(backend.to_owned(), parse_component_backend(sub, &ctx)?);
             }
         }
@@ -465,11 +465,11 @@ fn push_set_list(out: &mut String, var: &str, items: &[String]) -> Result<(), Co
     Ok(())
 }
 
-/// Renders the two-part `cxx/cmake/NveModuleCatalog.generated.cmake` from `catalog`.
+/// Renders the two-part `cxx/cmake/NvModuleCatalog.generated.cmake` from `catalog`.
 pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<GeneratedFile, CodegenError> {
     let mut out = String::with_capacity(8192);
-    out.push_str("# @generated by nve-codegen (module_catalog.rs) from packages/modules/*/Cargo.toml. DO NOT EDIT.\n");
-    out.push_str("# Two-part CMake catalog consumed by cxx/cmake/NveOsModules.cmake:\n");
+    out.push_str("# @generated by nativeview-codegen (module_catalog.rs) from packages/modules/*/Cargo.toml. DO NOT EDIT.\n");
+    out.push_str("# Two-part CMake catalog consumed by cxx/cmake/NvOsModules.cmake:\n");
     out.push_str("#   1. direct_host      — OS spec modules, OS-first leaf routing, and optional per-OS Direct-FFI hosts.\n");
     out.push_str("#   2. component_plugin — Per-backend native component plugins (header, target, factory, direct_host arg).\n\n");
     out.push_str("include_guard(GLOBAL)\n\n");
@@ -486,13 +486,13 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         .direct_hosts
         .iter()
         .filter(|d| d.apple_os_target && d.apple_ios)
-        .map(|d| format!("nve::{}_apple", d.snake))
+        .map(|d| format!("nv::{}_apple", d.snake))
         .collect();
     let apple_os_macos_only: Vec<String> = catalog
         .direct_hosts
         .iter()
         .filter(|d| d.apple_os_target && !d.apple_ios)
-        .map(|d| format!("nve::{}_apple", d.snake))
+        .map(|d| format!("nv::{}_apple", d.snake))
         .collect();
     let apple_extra_caps: Vec<String> = catalog
         .direct_hosts
@@ -504,22 +504,22 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         .direct_hosts
         .iter()
         .filter(|d| d.apple_extra_subdir)
-        .map(|d| d.apple_extra_guard.clone().unwrap_or_else(|| format!("nve_{}_cxx", d.snake)))
+        .map(|d| d.apple_extra_guard.clone().unwrap_or_else(|| format!("nv_{}_cxx", d.snake)))
         .collect();
 
-    push_set_list(&mut out, "NVE_CATALOG_OS_SPEC_CAPS", &os_spec_caps)?;
-    push_set_list(&mut out, "NVE_CATALOG_OS_SPEC_SNAKES", &os_spec_snakes)?;
-    push_set_list(&mut out, "NVE_CATALOG_DEFAULT_OS_LINK_SNAKES", &default_os_links)?;
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_OS_TARGETS", &apple_os_always)?;
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_MACOS_ONLY_OS_TARGETS", &apple_os_macos_only)?;
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_EXTRA_SPEC_CAPS", &apple_extra_caps)?;
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_EXTRA_SPEC_GUARDS", &apple_extra_guards)?;
+    push_set_list(&mut out, "NV_CATALOG_OS_SPEC_CAPS", &os_spec_caps)?;
+    push_set_list(&mut out, "NV_CATALOG_OS_SPEC_SNAKES", &os_spec_snakes)?;
+    push_set_list(&mut out, "NV_CATALOG_DEFAULT_OS_LINK_SNAKES", &default_os_links)?;
+    push_set_list(&mut out, "NV_CATALOG_APPLE_OS_TARGETS", &apple_os_always)?;
+    push_set_list(&mut out, "NV_CATALOG_APPLE_MACOS_ONLY_OS_TARGETS", &apple_os_macos_only)?;
+    push_set_list(&mut out, "NV_CATALOG_APPLE_EXTRA_SPEC_CAPS", &apple_extra_caps)?;
+    push_set_list(&mut out, "NV_CATALOG_APPLE_EXTRA_SPEC_GUARDS", &apple_extra_guards)?;
 
     for &(routing_kind, var) in &[
-        ("pure_os", "NVE_CATALOG_ROUTING_PURE_OS"),
-        ("header_fallback_non_apple", "NVE_CATALOG_ROUTING_HEADER_FALLBACK_NON_APPLE"),
-        ("linux_toolkit_exception", "NVE_CATALOG_ROUTING_LINUX_TOOLKIT_EXCEPTIONS"),
-        ("window_toolkit_exception", "NVE_CATALOG_ROUTING_WINDOW_TOOLKIT_EXCEPTIONS"),
+        ("pure_os", "NV_CATALOG_ROUTING_PURE_OS"),
+        ("header_fallback_non_apple", "NV_CATALOG_ROUTING_HEADER_FALLBACK_NON_APPLE"),
+        ("linux_toolkit_exception", "NV_CATALOG_ROUTING_LINUX_TOOLKIT_EXCEPTIONS"),
+        ("window_toolkit_exception", "NV_CATALOG_ROUTING_WINDOW_TOOLKIT_EXCEPTIONS"),
     ] {
         let mods: Vec<String> = catalog
             .direct_hosts
@@ -536,14 +536,14 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         .filter(|d| d.optional && !d.os_bindings.is_empty())
         .map(|d| d.snake.clone())
         .collect();
-    push_set_list(&mut out, "NVE_CATALOG_OPTIONAL_DIRECT_HOSTS", &opt_direct)?;
+    push_set_list(&mut out, "NV_CATALOG_OPTIONAL_DIRECT_HOSTS", &opt_direct)?;
 
     let core_accessors: Vec<String> = catalog
         .direct_hosts
         .iter()
         .filter_map(|d| d.core_accessor_name.clone())
         .collect();
-    push_set_list(&mut out, "NVE_CATALOG_CORE_ACCESSORS", &core_accessors)?;
+    push_set_list(&mut out, "NV_CATALOG_CORE_ACCESSORS", &core_accessors)?;
 
     for dh in catalog.direct_hosts.iter().filter(|d| d.optional && !d.os_bindings.is_empty()) {
         validate_ident(&dh.snake, "snake", CMAKE_CATALOG_PATH)?;
@@ -552,13 +552,13 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         let _ = writeln!(out, "# direct_host: {} ({})", dh.snake, dh.cap_dir);
         if let Some(ref acc) = dh.core_accessor_name {
             validate_ident(acc, "core_accessor_name", CMAKE_CATALOG_PATH)?;
-            let _ = writeln!(out, "set(NVE_CATALOG_DIRECT_HOST_{up}_CORE_ACCESSOR \"{acc}\")");
+            let _ = writeln!(out, "set(NV_CATALOG_DIRECT_HOST_{up}_CORE_ACCESSOR \"{acc}\")");
         }
         let os_list: Vec<String> = dh.os_bindings.keys().cloned().collect();
-        push_set_list(&mut out, &format!("NVE_CATALOG_DIRECT_HOST_{up}_OS_LIST"), &os_list)?;
+        push_set_list(&mut out, &format!("NV_CATALOG_DIRECT_HOST_{up}_OS_LIST"), &os_list)?;
         for (os, b) in &dh.os_bindings {
             let os_up = os.to_ascii_uppercase();
-            let p = format!("NVE_CATALOG_DIRECT_HOST_{up}_{os_up}");
+            let p = format!("NV_CATALOG_DIRECT_HOST_{up}_{os_up}");
             let _ = writeln!(out, "set({p}_SUBDIR \"{}\")", cmake_escape(&b.subdir));
             let _ = writeln!(out, "set({p}_GUARD_TARGET \"{}\")", cmake_escape(&b.guard_target));
             let _ = writeln!(out, "set({p}_TARGET \"{}\")", cmake_escape(&b.target));
@@ -581,7 +581,7 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
     out.push_str("# =============================================================================\n\n");
 
     let comp_mods: Vec<String> = catalog.component_plugins.iter().map(|c| c.snake.clone()).collect();
-    push_set_list(&mut out, "NVE_CATALOG_COMPONENT_PLUGINS", &comp_mods)?;
+    push_set_list(&mut out, "NV_CATALOG_COMPONENT_PLUGINS", &comp_mods)?;
 
     let mut all_optional: Vec<String> = Vec::new();
     for m in opt_direct.iter().chain(
@@ -596,7 +596,7 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         }
     }
     all_optional.sort();
-    push_set_list(&mut out, "NVE_CATALOG_OPTIONAL_MODULES", &all_optional)?;
+    push_set_list(&mut out, "NV_CATALOG_OPTIONAL_MODULES", &all_optional)?;
 
     for comp in &catalog.component_plugins {
         validate_ident(&comp.snake, "snake", CMAKE_CATALOG_PATH)?;
@@ -604,10 +604,10 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         out.push('\n');
         let _ = writeln!(out, "# component_plugin: {} ({})", comp.snake, comp.cap_dir);
         let backend_list: Vec<String> = comp.backends.keys().cloned().collect();
-        push_set_list(&mut out, &format!("NVE_CATALOG_COMPONENT_{up}_BACKENDS"), &backend_list)?;
+        push_set_list(&mut out, &format!("NV_CATALOG_COMPONENT_{up}_BACKENDS"), &backend_list)?;
         for (backend, b) in &comp.backends {
             let b_up = backend.to_ascii_uppercase();
-            let p = format!("NVE_CATALOG_COMPONENT_{up}_{b_up}");
+            let p = format!("NV_CATALOG_COMPONENT_{up}_{b_up}");
             let _ = writeln!(out, "set({p}_SUBDIR \"{}\")", cmake_escape(&b.subdir));
             let _ = writeln!(out, "set({p}_TARGET \"{}\")", cmake_escape(&b.target));
             push_set_list(&mut out, &format!("{p}_RAW_TARGETS"), &b.raw_targets)?;

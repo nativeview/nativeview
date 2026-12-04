@@ -1,18 +1,18 @@
-// Sticky-error writer for the compact binary `NveBinValue` wire format (layout in `bin_codec.rs`).
+// Sticky-error writer for the compact binary `NvBinValue` wire format (layout in `bin_codec.rs`).
 
 use crate::DecodeError;
 
-use super::super::NVE_BIN_VALUE_MAX_DEPTH;
+use super::super::NV_BIN_VALUE_MAX_DEPTH;
 use super::view::BinValueView;
-use super::super::ffi_types::NveValueTag;
+use super::super::ffi_types::NvValueTag;
 
 /// Byte length of a container header after its tag: `payload_byte_len: u32` + `count: u32`.
 const CONTAINER_HEADER_LEN: usize = 8;
 
-/// Appends `NveBinValue` values to an owned buffer.
+/// Appends `NvBinValue` values to an owned buffer.
 ///
 /// Errors are sticky: the first one (a run or container above `u32::MAX`, nesting deeper than
-/// `NVE_BIN_VALUE_MAX_DEPTH`) is recorded, the offending value is skipped, and [`finish`] returns
+/// `NV_BIN_VALUE_MAX_DEPTH`) is recorded, the offending value is skipped, and [`finish`] returns
 /// it, so a partial encoding never escapes. Containers patch their element count and payload
 /// length when their closure returns, so a count can never disagree with the elements written.
 ///
@@ -81,42 +81,42 @@ impl BinWriter {
 
     #[inline]
     pub fn null(&mut self) {
-        self.scalar(&[NveValueTag::Null as u8]);
+        self.scalar(&[NvValueTag::Null as u8]);
     }
 
     #[inline]
     pub fn bool(&mut self, v: bool) {
-        self.scalar(&[NveValueTag::Bool as u8, u8::from(v)]);
+        self.scalar(&[NvValueTag::Bool as u8, u8::from(v)]);
     }
 
     #[inline]
     pub fn i64(&mut self, v: i64) {
-        self.tagged_word(NveValueTag::I64, v.to_le_bytes());
+        self.tagged_word(NvValueTag::I64, v.to_le_bytes());
     }
 
     #[inline]
     pub fn f64(&mut self, v: f64) {
-        self.tagged_word(NveValueTag::F64, v.to_le_bytes());
+        self.tagged_word(NvValueTag::F64, v.to_le_bytes());
     }
 
     #[inline]
     pub fn str(&mut self, s: &str) {
-        self.tagged_run(Some(NveValueTag::Str), s.as_bytes());
+        self.tagged_run(Some(NvValueTag::Str), s.as_bytes());
     }
 
     #[inline]
     pub fn bytes(&mut self, b: &[u8]) {
-        self.tagged_run(Some(NveValueTag::Bytes), b);
+        self.tagged_run(Some(NvValueTag::Bytes), b);
     }
 
     /// Copies an already validated value. Records `MaxDepthExceeded` (writing nothing) when its
-    /// containers would nest deeper than `NVE_BIN_VALUE_MAX_DEPTH` at the current depth.
+    /// containers would nest deeper than `NV_BIN_VALUE_MAX_DEPTH` at the current depth.
     pub fn value(&mut self, view: BinValueView<'_>) {
         if self.error.is_some() {
             return;
         }
-        // A validated view nests at most `NVE_BIN_VALUE_MAX_DEPTH` deep, so only a nested copy is walked.
-        if self.depth > 0 && self.depth + container_depth(view) > NVE_BIN_VALUE_MAX_DEPTH {
+        // A validated view nests at most `NV_BIN_VALUE_MAX_DEPTH` deep, so only a nested copy is walked.
+        if self.depth > 0 && self.depth + container_depth(view) > NV_BIN_VALUE_MAX_DEPTH {
             return self.fail(DecodeError::MaxDepthExceeded);
         }
         self.scalar(view.as_raw_bytes());
@@ -124,7 +124,7 @@ impl BinWriter {
 
     /// Writes an `Array` whose elements `fill` writes, one per [`BinArrayWriter::item`].
     pub fn array(&mut self, fill: impl FnOnce(&mut BinArrayWriter<'_>)) {
-        let Some(header) = self.open(NveValueTag::Array) else {
+        let Some(header) = self.open(NvValueTag::Array) else {
             return;
         };
         let mut items = BinArrayWriter { w: self, count: 0 };
@@ -135,7 +135,7 @@ impl BinWriter {
 
     /// Writes a `Map` whose entries `fill` writes, one per [`BinMapWriter::key`].
     pub fn map(&mut self, fill: impl FnOnce(&mut BinMapWriter<'_>)) {
-        let Some(header) = self.open(NveValueTag::Map) else {
+        let Some(header) = self.open(NvValueTag::Map) else {
             return;
         };
         let mut entries = BinMapWriter { w: self, count: 0 };
@@ -153,7 +153,7 @@ impl BinWriter {
     }
 
     #[inline]
-    fn tagged_word(&mut self, tag: NveValueTag, word: [u8; 8]) {
+    fn tagged_word(&mut self, tag: NvValueTag, word: [u8; 8]) {
         if self.error.is_none() {
             self.buf.push(tag as u8);
             self.buf.extend_from_slice(&word);
@@ -165,7 +165,7 @@ impl BinWriter {
         self.tagged_run(None, run);
     }
 
-    fn tagged_run(&mut self, tag: Option<NveValueTag>, run: &[u8]) {
+    fn tagged_run(&mut self, tag: Option<NvValueTag>, run: &[u8]) {
         let Ok(len) = u32::try_from(run.len()) else {
             return self.fail(DecodeError::TooLarge);
         };
@@ -181,8 +181,8 @@ impl BinWriter {
 
     /// Writes the container tag and a zeroed header; returns the header offset.
     /// Returns `None` (and skips `fill`) once an error is recorded or past the depth limit.
-    fn open(&mut self, tag: NveValueTag) -> Option<usize> {
-        if self.depth >= NVE_BIN_VALUE_MAX_DEPTH {
+    fn open(&mut self, tag: NvValueTag) -> Option<usize> {
+        if self.depth >= NV_BIN_VALUE_MAX_DEPTH {
             self.fail(DecodeError::MaxDepthExceeded);
             return None;
         }

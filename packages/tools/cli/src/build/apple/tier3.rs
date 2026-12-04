@@ -1,6 +1,6 @@
 //! First-class Apple Tier-3 build recipes (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`,
 //! `watchos`, `watchos-sim`) using `-Z build-std=std,panic_abort`, staticlib archives,
-//! `NveInterfaceResolver` static C linkage (zero `dlopen`), and `xcodebuild -create-xcframework`.
+//! `NvInterfaceResolver` static C linkage (zero `dlopen`), and `xcodebuild -create-xcframework`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -9,12 +9,12 @@ use std::path::PathBuf;
 use crate::build::probe::{EnvironmentProbe, PrerequisiteIssue};
 
 /// The generated C ABI header, relative to [`DEFAULT_HEADERS_REL_PATH`] (it includes `../host/api.h`).
-pub const NVE_ABI_HEADER_FILE: &str = "nve/generated/nve_abi.generated.h";
-/// The generated table header the module map also exports (`nve codegen abi` writes both).
-pub const NVE_TABLES_HEADER_FILE: &str = "nve/generated/nve_tables.generated.h";
-/// The Clang module map Swift imports an `.xcframework`'s headers through (`CNveAbi`).
-pub const NVE_MODULE_MAP_FILE: &str = "module.modulemap";
-pub const NVE_INTERFACE_SYMBOL: &str = "nve_get_interface";
+pub const NV_ABI_HEADER_FILE: &str = "nv/generated/nv_abi.generated.h";
+/// The generated table header the module map also exports (`nv codegen abi` writes both).
+pub const NV_TABLES_HEADER_FILE: &str = "nv/generated/nv_tables.generated.h";
+/// The Clang module map Swift imports an `.xcframework`'s headers through (`CNvAbi`).
+pub const NV_MODULE_MAP_FILE: &str = "module.modulemap";
+pub const NV_INTERFACE_SYMBOL: &str = "nv_get_interface";
 pub const DEFAULT_HEADERS_REL_PATH: &str = "packages/core/host-cxx/include";
 
 /// Apple Tier-3 platform family (tvOS, visionOS, watchOS).
@@ -89,7 +89,7 @@ impl AppleTargetSpec {
     }
 }
 
-/// Staticlib linkage contract for `packages/backends/swiftui/Sources/NveSwiftUI/NveInterfaceResolver.swift`.
+/// Staticlib linkage contract for `packages/backends/swiftui/Sources/NativeViewSwiftUI/NvInterfaceResolver.swift`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticLinkageSpec {
     pub crate_type: &'static str,
@@ -104,9 +104,9 @@ impl StaticLinkageSpec {
         Self {
             crate_type: "staticlib",
             panic_strategy: "abort",
-            interface_symbol: NVE_INTERFACE_SYMBOL,
+            interface_symbol: NV_INTERFACE_SYMBOL,
             dlopen_allowed: false,
-            swift_registration: "NveStaticInterfaceTable.shared.register(symbol: \"nve_get_interface\", cFunction: nve_get_interface)",
+            swift_registration: "NvStaticInterfaceTable.shared.register(symbol: \"nv_get_interface\", cFunction: nv_get_interface)",
         }
     }
 }
@@ -288,7 +288,7 @@ pub fn parse_targets(raw: &[String]) -> Result<Vec<AppleTier3Target>, Tier3Error
     Ok(out)
 }
 
-/// Plans `xcodebuild -create-xcframework` for a unique set of `.a` slices + `nve_abi.generated.h`.
+/// Plans `xcodebuild -create-xcframework` for a unique set of `.a` slices + `nv_abi.generated.h`.
 pub fn plan_xcframework(
     slices: Vec<XcframeworkSlice>,
     headers_dir: PathBuf,

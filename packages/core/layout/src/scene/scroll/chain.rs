@@ -1,8 +1,8 @@
 //! Nested scroll chaining (`OverscrollBehavior::{Auto, Contain, None}`), per-axis `Scroll::axes`
 //! enforcement, gesture latching, and zero-allocation physics stepping on [`LaidOutScene`].
 
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{OverscrollBehavior, Scroll};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{OverscrollBehavior, Scroll};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 

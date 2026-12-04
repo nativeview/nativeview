@@ -1,4 +1,4 @@
-// Live `libnve_runtime` tests of `RetainedTree`'s `display: contents` contract: a contents node
+// Live `libnv_runtime` tests of `RetainedTree`'s `display: contents` contract: a contents node
 // gets no view; its children join the nearest box-generating ancestor in document order (nested
 // chains flattened, siblings before / after interleaved) positioned relative to that ancestor;
 // toggling contents <-> box creates / destroys the view and reparents and re-places the children;
@@ -8,38 +8,38 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 using testing::MovingRecorder;
 using Harness = testing::TreeHarness<MovingRecorder>;
 using Ids = std::vector<uint32_t>;
 
-void set_height(Nve2Writer& w, uint32_t id, float h) {
-  w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(h));
+void set_height(Nv02Writer& w, uint32_t id, float h) {
+  w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(h));
 }
-void set_display(Nve2Writer& w, uint32_t id, uint32_t display) {
-  CHECK(w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, display));
+void set_display(Nv02Writer& w, uint32_t id, uint32_t display) {
+  CHECK(w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, display));
 }
 
 /// ROOT(1) -> spacer(9) h=5, box(2) (padding 10) [a(3) h=10, c1(4) contents [b(5) h=20,
 /// c2(6) contents [d(7) h=30]], e(8) h=40]. Column flow inside `box`: a y=10, b 20, d 40, e 70.
 void mount(Harness& h) {
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 9u; ++id) w.create(id);
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(100.0f));
-  for (const NveFieldSpec f : {NVE_TABLE_LAYOUT_PADDING_LEFT, NVE_TABLE_LAYOUT_PADDING_TOP}) {
-    w.set(2u, NVE_TABLE_LAYOUT_DESC, f, length_points(10.0f));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  for (const NvFieldSpec f : {NV_TABLE_LAYOUT_PADDING_LEFT, NV_TABLE_LAYOUT_PADDING_TOP}) {
+    w.set(2u, NV_TABLE_LAYOUT_DESC, f, length_points(10.0f));
   }
   set_height(w, 9u, 5.0f);
   set_height(w, 3u, 10.0f);
   set_height(w, 5u, 20.0f);
   set_height(w, 7u, 30.0f);
   set_height(w, 8u, 40.0f);
-  set_display(w, 4u, NVE_DISPLAY_CONTENTS);
-  set_display(w, 6u, NVE_DISPLAY_CONTENTS);
+  set_display(w, 4u, NV_DISPLAY_CONTENTS);
+  set_display(w, 6u, NV_DISPLAY_CONTENTS);
   w.set_children(6u, Ids{7u});
   w.set_children(4u, Ids{5u, 6u});
   w.set_children(2u, Ids{3u, 4u, 8u});
@@ -78,9 +78,9 @@ void test_contents_nodes_get_no_view_and_flatten_in_document_order() {
   CHECK(guard.has_value());
   if (!guard) return;
   const SceneReader& scene = guard->reader();
-  const NveLayoutRect box = *scene.rect(2u);
+  const NvLayoutRect box = *scene.rect(2u);
   for (const uint32_t c : {4u, 6u}) {
-    const NveLayoutRect r = *scene.rect(c);
+    const NvLayoutRect r = *scene.rect(c);
     CHECK(r.x == box.x && r.y == box.y && r.width == 0.0f && r.height == 0.0f);
   }
   SceneTables tables;
@@ -112,7 +112,7 @@ void test_toggling_contents_and_box_reparents_and_replaces_children() {
   auto& v = h.rec.views;
   // contents -> box: c1 gets a view at b's old spot (y=20); b keeps its absolute rect but now sits
   // at c1's origin, and the still-contents c2's child d follows into c1.
-  set_display(h.w, 4u, NVE_DISPLAY_FLEX);
+  set_display(h.w, 4u, NV_DISPLAY_FLEX);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v.count(4u) == 1u && v[4u].attached_to == 2u && v[4u].local.x == 10.0f && v[4u].local.y == 20.0f);
@@ -123,7 +123,7 @@ void test_toggling_contents_and_box_reparents_and_replaces_children() {
   CHECK(v[8u].local.y == 70.0f);
 
   // The nested contents node gains its box too: d moves under it.
-  set_display(h.w, 6u, NVE_DISPLAY_FLEX);
+  set_display(h.w, 6u, NV_DISPLAY_FLEX);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v.count(6u) == 1u && v[6u].attached_to == 4u && v[6u].local.y == 20.0f);
@@ -131,7 +131,7 @@ void test_toggling_contents_and_box_reparents_and_replaces_children() {
   CHECK(v[7u].attached_to == 6u && v[7u].local.y == 0.0f);
 
   // box -> contents for the outer node only: b and c2 return to `box`.
-  set_display(h.w, 4u, NVE_DISPLAY_CONTENTS);
+  set_display(h.w, 4u, NV_DISPLAY_CONTENTS);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v.count(4u) == 0u && h.tree.find(4u) == nullptr);
@@ -140,7 +140,7 @@ void test_toggling_contents_and_box_reparents_and_replaces_children() {
   CHECK(v[7u].attached_to == 6u && v[7u].local.y == 0.0f);
 
   // Both back to contents: the original flattened tree, no stale views.
-  set_display(h.w, 6u, NVE_DISPLAY_CONTENTS);
+  set_display(h.w, 6u, NV_DISPLAY_CONTENTS);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v.count(6u) == 0u && h.tree.size() == 6u);
@@ -187,11 +187,11 @@ void test_typography_inherits_through_contents() {
   if (!h.host) return;
   mount(h);
   auto& v = h.rec.views;
-  h.w.set_f32(4u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 22.0f);
+  h.w.set_f32(4u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 22.0f);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v[5u].style.font_size == 22.0f && v[7u].style.font_size == 22.0f && v[3u].style.font_size == 16.0f);
-  h.w.set_f32(6u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 30.0f);
+  h.w.set_f32(6u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 30.0f);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v[5u].style.font_size == 22.0f && v[7u].style.font_size == 30.0f);
@@ -204,13 +204,13 @@ void test_root_and_display_none_are_never_contents() {
   mount(h);
   auto& v = h.rec.views;
   // The root always generates the viewport box: its children stay attached to it.
-  set_display(h.w, 1u, NVE_DISPLAY_CONTENTS);
+  set_display(h.w, 1u, NV_DISPLAY_CONTENTS);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.root_children == (Ids{9u, 2u}) && v[2u].attached_to == 1u);
   // A closed overlay with `display: contents` is `display: none`: it keeps a (hidden) view
   // that hides its subtree natively.
-  CHECK(h.w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u));
+  CHECK(h.w.set(4u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v.count(4u) == 1u && v[2u].children == (Ids{3u, 4u, 8u}) && v[4u].hidden);
@@ -225,14 +225,14 @@ void test_overlay_content_inside_contents_opens_and_closes_cleanly() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;  // ROOT(1) -> card(2) -> overlay(3) -> wrapper(4, contents) -> [x(5), y(6)]
+  Nv02Writer& w = h.w;  // ROOT(1) -> card(2) -> overlay(3) -> wrapper(4, contents) -> [x(5), y(6)]
   for (uint32_t id = 1u; id <= 6u; ++id) w.create(id);
-  w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
+  w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(200.0f));
   set_height(w, 3u, 100.0f);
   set_height(w, 5u, 10.0f);
   set_height(w, 6u, 20.0f);
-  set_display(w, 4u, NVE_DISPLAY_CONTENTS);
-  w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+  set_display(w, 4u, NV_DISPLAY_CONTENTS);
+  w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u);
   w.set_children(4u, Ids{5u, 6u});
   w.set_children(3u, Ids{4u});
   w.set_children(2u, Ids{3u});
@@ -244,13 +244,13 @@ void test_overlay_content_inside_contents_opens_and_closes_cleanly() {
   CHECK(v[2u].children == (Ids{3u}) && v[3u].hidden && h.tree.size() == 4u);
   const int creates = h.rec.creates;
   for (int round = 0; round < 2; ++round) {
-    w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN);
+    w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN);
     CHECK(h.submit());
     (void)h.sync();
     CHECK(v.count(3u) == 1u && v.count(4u) == 0u && v[3u].children == (Ids{5u, 6u}));
     CHECK(v[5u].attached_to == 3u && v[6u].attached_to == 3u && v[6u].local.y == 10.0f);
     CHECK(v[2u].children.empty());  // hoisted into the top layer
-    w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+    w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u);
     CHECK(h.submit());
     (void)h.sync();
     CHECK(v.count(3u) == 1u && v[3u].children == (Ids{5u, 6u}) && v[2u].children == (Ids{3u}) && v[3u].hidden);
@@ -269,9 +269,9 @@ int main() {
   test_root_and_display_none_are_never_contents();
   test_overlay_content_inside_contents_opens_and_closes_cleanly();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_retained_tree_contents_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_retained_tree_contents_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_retained_tree_contents_test: ok\n");
+  printf("nv_host_retained_tree_contents_test: ok\n");
   return 0;
 }

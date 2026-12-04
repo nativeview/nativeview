@@ -39,14 +39,14 @@ pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spe
     writeln!(out, ") {{");
     // Fields are read through `this.`, so a field named like the writer (`w`) never resolves to it.
     writeln!(out, "    fun encodeBin(w: BinWriter) {{");
-    writeln!(out, "        val _nveM = w.beginMap({})", s.fields.len());
+    writeln!(out, "        val _nvM = w.beginMap({})", s.fields.len());
     for f in &s.fields {
         let fname = kotlin_ident(&f.name);
         let key_lit = escape_kotlin_string(&f.name);
         writeln!(out, "        w.writeMapKey(\"{key_lit}\")");
         emit_kotlin_bin_write(out, "        ", "w", &format!("this.{fname}"), &f.ty, 0);
     }
-    writeln!(out, "        w.end(_nveM)");
+    writeln!(out, "        w.end(_nvM)");
     writeln!(out, "    }}");
     if spec_has_direct_modules(spec) {
         writeln!(out);
@@ -60,14 +60,14 @@ pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spe
     writeln!(out);
     writeln!(out, "    companion object {{");
     writeln!(out, "        fun decodeBin(r: BinReader): {} {{", s.name);
-    // `_f_<field>` never collides with the codec's `_nve*` locals; it uses the unescaped name
+    // `_f_<field>` never collides with the codec's `_nv*` locals; it uses the unescaped name
     // (`_f_object`, never `` _f_`object` ``).
     for f in &s.fields {
         let def = kotlin_default_value(&f.ty, None, spec);
         writeln!(out, "            var {}: {} = {def}", field_local(&f.name), kotlin_type(&f.ty));
     }
-    writeln!(out, "            val _nveM = r.beginMap()");
-    writeln!(out, "            repeat(_nveM.count) {{");
+    writeln!(out, "            val _nvM = r.beginMap()");
+    writeln!(out, "            repeat(_nvM.count) {{");
     writeln!(out, "                when (r.readMapKey()) {{");
     for f in &s.fields {
         let key_lit = escape_kotlin_string(&f.name);
@@ -78,7 +78,7 @@ pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spe
     writeln!(out, "                    else -> r.skipValue()");
     writeln!(out, "                }}");
     writeln!(out, "            }}");
-    writeln!(out, "            r.end(_nveM)");
+    writeln!(out, "            r.end(_nvM)");
     write!(out, "            return {}(", s.name);
     for (idx, f) in s.fields.iter().enumerate() {
         if idx > 0 {
@@ -188,17 +188,17 @@ pub(super) fn emit_kotlin_client(
     writeln!(out);
     writeln!(out, "        fun create(): {pascal}HybridClient = {pascal}HybridClient(nativeCreate())");
     writeln!(out, "        @JvmStatic private external fun nativeCreate(): Long");
-    // `_nveHandle`: a user parameter named `handle` must not redeclare it.
-    writeln!(out, "        @JvmStatic private external fun nativeDestroy(_nveHandle: Long)");
+    // `_nvHandle`: a user parameter named `handle` must not redeclare it.
+    writeln!(out, "        @JvmStatic private external fun nativeDestroy(_nvHandle: Long)");
     if view.is_some() {
         writeln!(
             out,
-            "        @JvmStatic private external fun nativeSetProps(_nveHandle: Long, _nveProps: ByteBuffer)"
+            "        @JvmStatic private external fun nativeSetProps(_nvHandle: Long, _nvProps: ByteBuffer)"
         );
     }
     for m in methods {
         let jni_name = format!("native{}", to_pascal_case(&m.name));
-        let mut params = vec!["_nveHandle: Long".to_string()];
+        let mut params = vec!["_nvHandle: Long".to_string()];
         for p in &m.params {
             let pname = kotlin_ident(&p.name);
             params.push(format!("{pname}: {}", kotlin_jni_param_type(&p.ty)));
@@ -220,24 +220,24 @@ pub(super) fn emit_kotlin_client(
 
     // Clear the handle before destroying it, so no path can use or free it twice.
     writeln!(out, "    override fun close() {{");
-    writeln!(out, "        val _nveH = this.handle");
+    writeln!(out, "        val _nvH = this.handle");
     writeln!(out, "        this.handle = 0L");
-    writeln!(out, "        if (_nveH != 0L) nativeDestroy(_nveH)");
+    writeln!(out, "        if (_nvH != 0L) nativeDestroy(_nvH)");
     writeln!(out, "    }}");
     writeln!(out);
 
     if let Some(v) = view {
         writeln!(out, "    override fun setProps(props: {pascal}Props) {{");
-        writeln!(out, "        val _nveW = BinWriter()");
-        writeln!(out, "        val _nveM = _nveW.beginMap({})", v.props.len());
+        writeln!(out, "        val _nvW = BinWriter()");
+        writeln!(out, "        val _nvM = _nvW.beginMap({})", v.props.len());
         for p in &v.props {
             let pname = kotlin_ident(&p.name);
             let key_lit = escape_kotlin_string(&p.name);
-            writeln!(out, "        _nveW.writeMapKey(\"{key_lit}\")");
-            emit_kotlin_bin_write(out, "        ", "_nveW", &format!("props.{pname}"), &p.ty, 0);
+            writeln!(out, "        _nvW.writeMapKey(\"{key_lit}\")");
+            emit_kotlin_bin_write(out, "        ", "_nvW", &format!("props.{pname}"), &p.ty, 0);
         }
-        writeln!(out, "        _nveW.end(_nveM)");
-        writeln!(out, "        nativeSetProps(this.handle, _nveW.toDirectBuffer())");
+        writeln!(out, "        _nvW.end(_nvM)");
+        writeln!(out, "        nativeSetProps(this.handle, _nvW.toDirectBuffer())");
         writeln!(out, "    }}");
         writeln!(out);
     }
@@ -246,7 +246,7 @@ pub(super) fn emit_kotlin_client(
         let jni_name = format!("native{}", to_pascal_case(&m.name));
         writeln!(out, "    override {} {{", kotlin_method_sig(m));
         // `this.handle`: a parameter named `handle` never shadows the native handle. Generated
-        // locals are `_nve*`, so no user parameter name collides with them.
+        // locals are `_nv*`, so no user parameter name collides with them.
         let mut args = vec!["this.handle".to_string()];
         for (idx, p) in m.params.iter().enumerate() {
             let pname = kotlin_ident(&p.name);
@@ -266,9 +266,9 @@ pub(super) fn emit_kotlin_client(
                 HybridType::Bytes => args.push(format!("HybridRuntime.directBuffer({pname})")),
                 HybridType::Value => args.push(format!("{pname}.toDirectBuffer()")),
                 other => {
-                    writeln!(out, "        val _nveW{idx} = BinWriter()");
-                    emit_kotlin_bin_write(out, "        ", &format!("_nveW{idx}"), &pname, other, 0);
-                    args.push(format!("_nveW{idx}.toDirectBuffer()"));
+                    writeln!(out, "        val _nvBuf{idx} = BinWriter()");
+                    emit_kotlin_bin_write(out, "        ", &format!("_nvBuf{idx}"), &pname, other, 0);
+                    args.push(format!("_nvBuf{idx}.toDirectBuffer()"));
                 }
             }
         }
@@ -294,11 +294,11 @@ pub(super) fn emit_kotlin_client(
             HybridType::Enum(e) => writeln!(out, "        return {e}.fromRaw({call})"),
             // Exactly one encoded value (a `DynamicValue` too): trailing bytes are an error.
             other => {
-                writeln!(out, "        val _nveR = BinReader({call})");
-                writeln!(out, "        val _nveOut: {}", kotlin_type(other));
-                emit_kotlin_bin_read(out, "        ", "_nveR", "_nveOut", other, 0);
-                writeln!(out, "        _nveR.expectEnd()");
-                writeln!(out, "        return _nveOut");
+                writeln!(out, "        val _nvR = BinReader({call})");
+                writeln!(out, "        val _nvOut: {}", kotlin_type(other));
+                emit_kotlin_bin_read(out, "        ", "_nvR", "_nvOut", other, 0);
+                writeln!(out, "        _nvR.expectEnd()");
+                writeln!(out, "        return _nvOut");
             }
         }
         writeln!(out, "    }}");

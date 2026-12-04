@@ -1,10 +1,10 @@
 //! Shared listbox option model, keyboard index stepping, and popover styling reused by
 //! [`super::select::Select`] and [`super::combobox::Combobox`].
 
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
 #[cfg(feature = "overlays")]
-use nve_tables::tables::OverlayLayer;
+use nativeview_tables::tables::OverlayLayer;
 
 #[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
@@ -172,7 +172,7 @@ pub fn listbox_option_text_style(
 /// options carry `keep_focus_on_press`, so focus never leaves the combobox and closing needs no
 /// return-focus target (a light-dismiss press elsewhere keeps the natively moved focus).
 #[cfg(feature = "overlays")]
-pub fn listbox_popover_table(anchor_id: String, open: bool) -> nve_dioxus::TableAttr {
+pub fn listbox_popover_table(anchor_id: String, open: bool) -> nativeview_dioxus::TableAttr {
     crate::components::html_tables::html_popover_table(
         open,
         OverlaySpec::anchored(

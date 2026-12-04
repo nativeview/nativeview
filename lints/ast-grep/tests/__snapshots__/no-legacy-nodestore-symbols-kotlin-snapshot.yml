@@ -12,9 +12,9 @@ snapshots:
       style: primary
       start: 10
       end: 20
-  "val cls = NVE_HOST_CLASS_VIEW\n":
+  "val cls = NV_HOST_CLASS_VIEW\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 10
       end: 29

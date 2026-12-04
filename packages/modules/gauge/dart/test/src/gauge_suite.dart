@@ -1,5 +1,5 @@
-import 'package:nve_gauge_dart/nve_gauge_dart.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_gauge_dart/nativeview_gauge_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 /// Minimal zero-dependency assertion recorder (runs on both Dart VM and `dart2js`).
 final class GaugeCheck {
@@ -21,16 +21,16 @@ final class GaugeCheck {
 }
 
 void runGaugeSuite(GaugeCheck c) {
-  c.eq(NveGaugeTables.all.length, 1, 'NveGaugeTables.all length');
-  c.eq(GaugeTable.key, constId('nve.gauge'), 'GaugeTable.key');
-  c.eq(NveGaugeStyle.circular, 0, 'circular discriminant');
-  c.eq(NveGaugeStyle.circularCapacity, 1, 'circularCapacity discriminant');
-  c.eq(NveGaugeStyle.linear, 2, 'linear discriminant');
-  c.eq(NveGaugeStyle.linearCapacity, 3, 'linearCapacity discriminant');
-  c.that(isCircularGaugeStyle(NveGaugeStyle.circular), 'circular is circular');
-  c.that(isCircularGaugeStyle(NveGaugeStyle.circularCapacity), 'circularCapacity is circular');
-  c.that(!isCircularGaugeStyle(NveGaugeStyle.linear), 'linear not circular');
-  c.that(isCapacityGaugeStyle(NveGaugeStyle.linearCapacity), 'linearCapacity is capacity');
+  c.eq(NvGaugeTables.all.length, 1, 'NvGaugeTables.all length');
+  c.eq(GaugeTable.key, constId('nv.gauge'), 'GaugeTable.key');
+  c.eq(NvGaugeStyle.circular, 0, 'circular discriminant');
+  c.eq(NvGaugeStyle.circularCapacity, 1, 'circularCapacity discriminant');
+  c.eq(NvGaugeStyle.linear, 2, 'linear discriminant');
+  c.eq(NvGaugeStyle.linearCapacity, 3, 'linearCapacity discriminant');
+  c.that(isCircularGaugeStyle(NvGaugeStyle.circular), 'circular is circular');
+  c.that(isCircularGaugeStyle(NvGaugeStyle.circularCapacity), 'circularCapacity is circular');
+  c.that(!isCircularGaugeStyle(NvGaugeStyle.linear), 'linear not circular');
+  c.that(isCapacityGaugeStyle(NvGaugeStyle.linearCapacity), 'linearCapacity is capacity');
 
   c.eq(normalizeGaugeFraction(50.0, 0.0, 100.0), 0.5, 'mid fraction');
   c.eq(normalizeGaugeFraction(-10.0, 0.0, 100.0), 0.0, 'below min clamps to 0');

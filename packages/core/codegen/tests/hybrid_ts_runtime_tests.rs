@@ -6,7 +6,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use nve_codegen::{
+use nativeview_codegen::{
     export_nitro_ui, export_rn, export_web_component, generate_hybrid_target,
     parse_hybrid_rust_spec, HybridTarget,
 };
@@ -16,7 +16,7 @@ const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs")
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_hybrid_ts_runtime_test_{}_{}",
+        "nv_hybrid_ts_runtime_test_{}_{}",
         tag,
         std::process::id()
     ));
@@ -34,19 +34,19 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
     assert_eq!(ts_out.files.len(), 1);
     let src = &ts_out.files[0].content;
 
-    assert!(src.contains("import * as _nve from '@nativeview/host';"));
-    assert!(src.contains("new _nve.Key64("));
+    assert!(src.contains("import * as _nv from '@nativeview/host';"));
+    assert!(src.contains("new _nv.Key64("));
     assert!(src.contains("DynamicValue"));
-    assert!(src.contains("_nve.wasmCallBin("));
-    assert!(src.contains("_nve.wasmSetPropsBin("));
-    assert!(src.contains("_nve.wasmCreateHandle("));
+    assert!(src.contains("_nv.wasmCallBin("));
+    assert!(src.contains("_nv.wasmSetPropsBin("));
+    assert!(src.contains("_nv.wasmCreateHandle("));
 
     // Must never duplicate static runtime codecs or emit non-erasable TypeScript syntax.
     for banned in [
-        "class NveBinWriter",
-        "class NveBinReader",
-        "interface NveHybridDynamicValue",
-        "interface NveHybridWasmBaseExports",
+        "class NvBinWriter",
+        "class NvBinReader",
+        "interface NvHybridDynamicValue",
+        "interface NvHybridWasmBaseExports",
         "export enum ",
         "constructor(private ",
         "JSON.parse",
@@ -60,9 +60,9 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
         );
     }
 
-    // `HybridType::Value` must write raw NveBinValue tags via `.writeTo(...)`, never `writeBytes(...)`.
-    assert!(src.contains("props.metadata.writeTo(_nve_w);"));
-    assert!(src.contains("meta.writeTo(_nve_w);"));
+    // `HybridType::Value` must write raw NvBinValue tags via `.writeTo(...)`, never `writeBytes(...)`.
+    assert!(src.contains("props.metadata.writeTo(_nv_w);"));
+    assert!(src.contains("meta.writeTo(_nv_w);"));
     assert!(!src.contains("writeBytes(props.metadata"));
     assert!(!src.contains("writeBytes(meta"));
 }
@@ -71,9 +71,9 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
 fn generated_web_component_reuses_host_ts_and_emits_typed_defaults() {
     let file = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ledger_defaults {
-    #[nve_hybrid_view(name = "LedgerDefaults")]
+    #[nv_hybrid_view(name = "LedgerDefaults")]
     pub trait LedgerDefaultsSpec {
         #[prop(default = 1)]
         fn scale(&self) -> f64;
@@ -91,7 +91,7 @@ pub mod ledger_defaults {
 
     assert!(js.contains("BinWriter"));
     assert!(js.contains("BinReader"));
-    assert!(js.contains("from '@nve/web';"));
+    assert!(js.contains("from '@nativeview/web';"));
     assert!(!js.contains("attachShadow"), "must mount in Light DOM");
     // `f64` with integer default emits a JS float number literal, never a BigInt `...n`.
     assert!(js.contains("'scale': 1.0,"));
@@ -100,9 +100,9 @@ pub mod ledger_defaults {
     assert!(js.contains("'huge_min': -9223372036854775808n,"));
 
     for banned in [
-        "function _encodeNveBinValue",
-        "function encodeNveBinValue",
-        "function decodeNveBinValue",
+        "function _encodeNvBinValue",
+        "function encodeNvBinValue",
+        "function decodeNvBinValue",
         "getBigInt64",
         "Number(dv.getBigInt64",
     ] {
@@ -133,23 +133,23 @@ fn real_tsc_and_node_verify_generated_ts_hybrid_runtime_end_to_end() {
 
     let edge_specs = [
         r#"
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 #[repr(u32)]
 pub enum OnlyEnum { Alpha = 0, Beta = 7 }
 "#,
         r#"
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct OnlyStruct {
     pub flag: bool,
     pub tiny: u8,
     pub small: u16,
     pub big_u: u64,
     pub big_i: i64,
-    pub payload: nve_abi::NveValue,
+    pub payload: nativeview_abi::NvValue,
 }
 "#,
         r#"
-#[nve_hybrid_view(name = "EmptyView")]
+#[nv_hybrid_view(name = "EmptyView")]
 pub trait EmptyViewSpec {
     #[method]
     fn ping(
@@ -165,7 +165,7 @@ pub trait EmptyViewSpec {
 }
 "#,
         r#"
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct SiblingArrays {
     pub nums: Vec<i32>,
     pub tags: Vec<String>,
@@ -173,7 +173,7 @@ pub struct SiblingArrays {
     pub flags: [bool; 2],
 }
 
-#[nve_hybrid_module(name = "Batcher", binding = "vtable")]
+#[nv_hybrid_module(name = "Batcher", binding = "vtable")]
 pub trait BatcherSpec {
     fn combine(
         &self,
@@ -186,7 +186,7 @@ pub trait BatcherSpec {
 "#,
     ];
     for src in edge_specs {
-        let wrapped = format!("#[nve_hybrid_spec]\npub mod ffi {{\n{src}\n}}\n");
+        let wrapped = format!("#[nativeview_hybrid_spec]\npub mod ffi {{\n{src}\n}}\n");
         let parsed = parse_hybrid_rust_spec(&wrapped).expect("parse edge spec");
         generate_hybrid_target(&parsed, HybridTarget::TypeScript)
             .expect("generate edge TS")
@@ -322,7 +322,7 @@ import {
       inspect.skipValue();
     }
   });
-  assert.equal(sawPayloadTag, BinTag.Map, 'HybridType::Value struct field must preserve true NveValue tag');
+  assert.equal(sawPayloadTag, BinTag.Map, 'HybridType::Value struct field must preserve true NvValue tag');
 
   const decoded = decodeOnlyStruct(new BinReader(w.bytes));
   assert.equal(decoded.bigU, 0xffff_ffff_ffff_ffffn);
@@ -398,15 +398,15 @@ function writeWasmResp(outLenPtr: number, bytes: Uint8Array, growFirst = false):
 let cryptoDestroyCalls = 0;
 const cryptoWasm: CryptoWasmExports = {
   memory,
-  nve_hybrid_alloc: wasmAlloc,
-  nve_hybrid_free: wasmFree,
-  nve_hybrid_crypto_schema_hash: () => CryptoHybridClient.SCHEMA_HASH.toSignedBigInt(),
-  nve_hybrid_crypto_create: () => 11,
-  nve_hybrid_crypto_destroy: (h) => {
+  nv_hybrid_alloc: wasmAlloc,
+  nv_hybrid_free: wasmFree,
+  nv_hybrid_crypto_schema_hash: () => CryptoHybridClient.SCHEMA_HASH.toSignedBigInt(),
+  nv_hybrid_crypto_create: () => 11,
+  nv_hybrid_crypto_destroy: (h) => {
     assert.equal(h, 11);
     cryptoDestroyCalls += 1;
   },
-  nve_hybrid_crypto_version_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_version_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     r.readArray((n) => assert.equal(n, 0));
     r.requireEnd();
@@ -414,7 +414,7 @@ const cryptoWasm: CryptoWasmExports = {
     w.writeStr('1.0.0-ts');
     return writeWasmResp(outLenPtr, w.bytes, true);
   },
-  nve_hybrid_crypto_add_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_add_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const sum = r.readArray((n) => {
       assert.equal(n, 2);
@@ -425,14 +425,14 @@ const cryptoWasm: CryptoWasmExports = {
     w.writeI64(sum);
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_blake3_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_blake3_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const data = r.readArray(() => r.readBytes().slice());
     const w = new BinWriter();
     w.writeBytes(data.map((b) => b ^ 0x5a));
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_hash_with_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_hash_with_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const [algo, data] = r.readArray(() => [decodeHashAlgorithm(r), r.readBytes().slice()] as const);
     r.requireEnd();
@@ -449,7 +449,7 @@ const cryptoWasm: CryptoWasmExports = {
     w.end(m);
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_verify_payload_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_verify_payload_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const payload = r.readArray(() => decodeSignedPayload(r));
     const w = new BinWriter();
@@ -462,7 +462,7 @@ const cryptoWasm: CryptoWasmExports = {
     }
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_find_nonce_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_find_nonce_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const [label, hint] = r.readArray(() => {
       const l = r.readStr();
@@ -474,7 +474,7 @@ const cryptoWasm: CryptoWasmExports = {
     else w.writeI64(hint + BigInt(label.length));
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_lookup_payload_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_lookup_payload_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const id = r.readArray(() => Number(r.readI64()));
     const w = new BinWriter();
@@ -491,7 +491,7 @@ const cryptoWasm: CryptoWasmExports = {
     }
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_batch_sign_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_batch_sign_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const [inputs, algo] = r.readArray(() => {
       const arr = r.readArray((n) => {
@@ -516,7 +516,7 @@ const cryptoWasm: CryptoWasmExports = {
     w.end(am);
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_inspect_dynamic_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_inspect_dynamic_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const raw = r.readArray((n) => {
       assert.equal(n, 1);
@@ -526,7 +526,7 @@ const cryptoWasm: CryptoWasmExports = {
     r.requireEnd();
     return writeWasmResp(outLenPtr, raw);
   },
-  nve_hybrid_crypto_transpose_bin: (_h, reqPtr, reqLen, outLenPtr) => {
+  nv_hybrid_crypto_transpose_bin: (_h, reqPtr, reqLen, outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const c = r.readArray(() => decodeCursor(r));
     const cols = c.grid[0]?.length ?? 0;
@@ -542,7 +542,7 @@ const cryptoWasm: CryptoWasmExports = {
     });
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_crypto_reset_cache_bin: (_h, _reqPtr, _reqLen, outLenPtr) => {
+  nv_hybrid_crypto_reset_cache_bin: (_h, _reqPtr, _reqLen, outLenPtr) => {
     const w = new BinWriter();
     w.writeBool(true);
     return writeWasmResp(outLenPtr, w.bytes);
@@ -622,12 +622,12 @@ let lastPropTags = new Map<string, BinTag>();
 let lastFocusPoint: { x: number; y: number } | null | undefined;
 const videoWasm: VideoSurfaceWasmExports = {
   memory,
-  nve_hybrid_alloc: wasmAlloc,
-  nve_hybrid_free: wasmFree,
-  nve_hybrid_video_surface_schema_hash: () => VideoSurfaceHybridClient.SCHEMA_HASH.toSignedBigInt(),
-  nve_hybrid_video_surface_create: () => 22,
-  nve_hybrid_video_surface_destroy: (h) => assert.equal(h, 22),
-  nve_hybrid_video_surface_set_props_bin: (_h, ptr, len) => {
+  nv_hybrid_alloc: wasmAlloc,
+  nv_hybrid_free: wasmFree,
+  nv_hybrid_video_surface_schema_hash: () => VideoSurfaceHybridClient.SCHEMA_HASH.toSignedBigInt(),
+  nv_hybrid_video_surface_create: () => 22,
+  nv_hybrid_video_surface_destroy: (h) => assert.equal(h, 22),
+  nv_hybrid_video_surface_set_props_bin: (_h, ptr, len) => {
     const r = new BinReader(readWasmReq(ptr, len));
     lastPropTags = new Map<string, BinTag>();
     lastFocusPoint = undefined;
@@ -647,25 +647,25 @@ const videoWasm: VideoSurfaceWasmExports = {
     r.requireEnd();
     return HybridStatus.Ok;
   },
-  nve_hybrid_video_surface_seek_bin: (_h, reqPtr, reqLen, _outLenPtr) => {
+  nv_hybrid_video_surface_seek_bin: (_h, reqPtr, reqLen, _outLenPtr) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     assert.equal(r.readArray(() => r.readI64Bits().toBigInt()), 9876n);
     return 0;
   },
-  nve_hybrid_video_surface_capture_frame_bin: (_h, _reqPtr, _reqLen, outLenPtr) => {
+  nv_hybrid_video_surface_capture_frame_bin: (_h, _reqPtr, _reqLen, outLenPtr) => {
     const w = new BinWriter();
     w.writeBool(true);
     w.writeBytes(Uint8Array.of(0xca, 0xfe));
     return writeWasmResp(outLenPtr, w.bytes);
   },
-  nve_hybrid_video_surface_current_metadata_bin: (_h, _reqPtr, _reqLen, outLenPtr) => {
+  nv_hybrid_video_surface_current_metadata_bin: (_h, _reqPtr, _reqLen, outLenPtr) => {
     return writeWasmResp(outLenPtr, storedMeta.bytes);
   },
 };
 
 const video = new VideoSurfaceHybridClient(videoWasm);
 video.setProps({
-  sourceUrl: 'https://nve.dev/v.mp4',
+  sourceUrl: 'https://nv.dev/v.mp4',
   muted: true,
   quality: VideoQuality.Uhd4k,
   posterUrl: null,
@@ -674,7 +674,7 @@ video.setProps({
   chapters: [10, 20],
   metadata: meta,
 });
-assert.equal(lastPropTags.get('metadata'), BinTag.Map, 'setProps metadata must preserve true NveValue Map tag');
+assert.equal(lastPropTags.get('metadata'), BinTag.Map, 'setProps metadata must preserve true NvValue Map tag');
 assert.equal(lastPropTags.get('poster_url'), BinTag.Null, 'explicit null optional prop must emit Null');
 assert.equal(lastPropTags.get('focus_point'), BinTag.Map, 'Some(FramePoint) prop encodes as Map');
 assert.deepEqual(lastFocusPoint, { x: 7.5, y: -3.25 });
@@ -683,7 +683,7 @@ assert.ok(video.currentMetadata().equals(meta));
 
 // Explicit null clears Option<FramePoint>; omitting it skips the map key
 video.setProps({
-  sourceUrl: 'https://nve.dev/v.mp4',
+  sourceUrl: 'https://nv.dev/v.mp4',
   focusPoint: null,
   drmKey: new Uint8Array(0),
   chapters: [],
@@ -698,7 +698,7 @@ for (const [sample, expectedTag] of [
   [DynamicValue.NULL, BinTag.Null],
 ] as const) {
   video.setProps({
-    sourceUrl: 'https://nve.dev/v.mp4',
+    sourceUrl: 'https://nv.dev/v.mp4',
     drmKey: new Uint8Array(0),
     chapters: [],
     metadata: sample,
@@ -716,13 +716,13 @@ assert.equal(live.size, 0, 'zero WASM memory leaks after VideoSurface calls');
 // --- EmptyView with strict-mode reserved (`arguments`, `eval`) & helper-shadowing params ---
 const emptyClient = new EmptyViewHybridClient({
   memory,
-  nve_hybrid_alloc: wasmAlloc,
-  nve_hybrid_free: wasmFree,
-  nve_hybrid_empty_view_schema_hash: () => EmptyViewHybridClient.SCHEMA_HASH.toSignedBigInt(),
-  nve_hybrid_empty_view_create: () => 33,
-  nve_hybrid_empty_view_destroy: () => {},
-  nve_hybrid_empty_view_set_props_bin: () => HybridStatus.Ok,
-  nve_hybrid_empty_view_ping_bin: (_h, reqPtr, reqLen, olp) => {
+  nv_hybrid_alloc: wasmAlloc,
+  nv_hybrid_free: wasmFree,
+  nv_hybrid_empty_view_schema_hash: () => EmptyViewHybridClient.SCHEMA_HASH.toSignedBigInt(),
+  nv_hybrid_empty_view_create: () => 33,
+  nv_hybrid_empty_view_destroy: () => {},
+  nv_hybrid_empty_view_set_props_bin: () => HybridStatus.Ok,
+  nv_hybrid_empty_view_ping_bin: (_h, reqPtr, reqLen, olp) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const sum = r.readArray((n) => {
       assert.equal(n, 7);
@@ -750,12 +750,12 @@ emptyClient.dispose();
 // --- Batcher module with sibling Vec + FixedArray parameters ---
 const batcher = new BatcherHybridClient({
   memory,
-  nve_hybrid_alloc: wasmAlloc,
-  nve_hybrid_free: wasmFree,
-  nve_hybrid_batcher_schema_hash: () => BatcherHybridClient.SCHEMA_HASH.toSignedBigInt(),
-  nve_hybrid_batcher_create: () => 44,
-  nve_hybrid_batcher_destroy: () => {},
-  nve_hybrid_batcher_combine_bin: (_h, reqPtr, reqLen, olp) => {
+  nv_hybrid_alloc: wasmAlloc,
+  nv_hybrid_free: wasmFree,
+  nv_hybrid_batcher_schema_hash: () => BatcherHybridClient.SCHEMA_HASH.toSignedBigInt(),
+  nv_hybrid_batcher_create: () => 44,
+  nv_hybrid_batcher_destroy: () => {},
+  nv_hybrid_batcher_combine_bin: (_h, reqPtr, reqLen, olp) => {
     const r = new BinReader(readWasmReq(reqPtr, reqLen));
     const out = r.readArray((n) => {
       assert.equal(n, 4);
@@ -825,22 +825,22 @@ fn real_node_and_tsc_verify_web_component_53_bit_safe_codec() {
 
     let file = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ledger {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum LedgerMode {
         Live = 0,
         Replay = 1,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct LedgerMeta {
         pub tag: Option<String>,
         pub color_rgba: u32,
     }
 
-    #[nve_hybrid_view(name = "LedgerWidget")]
+    #[nv_hybrid_view(name = "LedgerWidget")]
     pub trait LedgerWidgetSpec {
         #[prop(default = "Ledger")]
         fn title(&self) -> String;
@@ -918,7 +918,7 @@ import type {
   LedgerWidgetElement,
   LedgerWidgetEventMap,
   LedgerWidgetProps,
-} from './nve-ledger-widget.generated.d.ts';
+} from './nv-ledger-widget.generated.d.ts';
 
 export type TickDetail = LedgerWidgetEventMap['ledger-tick'];
 export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
@@ -966,7 +966,7 @@ export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
   "include": [
     "./react_ambient.d.ts",
     "./check_dts.ts",
-    "./nve-ledger-widget.generated.d.ts",
+    "./nv-ledger-widget.generated.d.ts",
     "./LedgerWidget.generated.tsx"
   ]
 }"#,
@@ -1029,8 +1029,8 @@ globalThis.customElements = {
   define: (name, cls) => registry.set(name, cls),
 };
 
-const { LedgerWidgetElement } = await import('./nve-ledger-widget.generated.js');
-assert.equal(registry.get('nve-ledger-widget'), LedgerWidgetElement);
+const { LedgerWidgetElement } = await import('./nv-ledger-widget.generated.js');
+assert.equal(registry.get('nv-ledger-widget'), LedgerWidgetElement);
 
 const el = new LedgerWidgetElement();
 el.meta = { tag: 'live', colorRgba: 0xFF112233 };
@@ -1144,22 +1144,22 @@ fn real_tsc_verifies_rn_and_nitro_ui_generated_typescript() {
     let dir = temp_test_dir("rn_nitro_tsc");
     let file = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "dev.nve.demo")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.demo")]
 pub mod counter_demo {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(i32)]
     pub enum CounterTheme {
         Light = 0,
         Dark = 1,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct CounterBadge {
         pub label: String,
         pub priority: Option<i32>,
     }
 
-    #[nve_hybrid_view(name = "CounterCard")]
+    #[nv_hybrid_view(name = "CounterCard")]
     pub trait CounterCardSpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;

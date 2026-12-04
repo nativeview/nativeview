@@ -1,9 +1,9 @@
-/// Native `NveValue` FFI tree builder and direct hybrid view props encoder backed by [HybridArena].
+/// Native `NvValue` FFI tree builder and direct hybrid view props encoder backed by [HybridArena].
 ///
-/// Matches `nve::host::NveValueTree` in `packages/core/host-cxx`: materializes `DynamicValue` and
-/// Dart object graphs into true C-ABI `NveValue` trees (`NULL`/`BOOL`/`I64`/`F64`/`STR`/`BYTES`/
+/// Matches `nv::host::NvValueTree` in `packages/core/host-cxx`: materializes `DynamicValue` and
+/// Dart object graphs into true C-ABI `NvValue` trees (`NULL`/`BOOL`/`I64`/`F64`/`STR`/`BYTES`/
 /// `ARRAY`/`MAP`) inside a single scoped [HybridArena] so `HybridType::Value` props and parameters
-/// cross FFI losslessly without ever double-wrapping in `NVE_VAL_BYTES`.
+/// cross FFI losslessly without ever double-wrapping in `NV_VAL_BYTES`.
 library;
 
 import 'dart:convert' show utf8;
@@ -11,75 +11,75 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'bin_codec.dart';
-import 'generated/nve_abi_const.generated.dart';
-import 'generated/nve_abi_ffi.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
+import 'generated/nv_abi_ffi.generated.dart';
 import 'hybrid_ffi.dart';
 import 'hybrid_runtime.dart';
 import 'utf8.dart';
 
-/// Native `NveValue` tree allocated inside a caller-owned [HybridArena].
+/// Native `NvValue` tree allocated inside a caller-owned [HybridArena].
 ///
-/// Strings, bytes, map keys, and nested container arrays (`NveValue[]` / `NveMapEntry[]`) all
+/// Strings, bytes, map keys, and nested container arrays (`NvValue[]` / `NvMapEntry[]`) all
 /// borrow the arena's slabs and are freed deterministically when `HybridArena.using` finishes.
-final class NveValueTree {
-  NveValueTree._(this.rootPtr);
+final class NvValueTree {
+  NvValueTree._(this.rootPtr);
 
-  /// Materializes a validated [DynamicValue] into [arena] with its true `NveValue` tags.
-  factory NveValueTree.fromDynamic(HybridArena arena, DynamicValue value) {
-    final slot = arena.allocStruct<NveValue>(ffi.sizeOf<NveValue>());
+  /// Materializes a validated [DynamicValue] into [arena] with its true `NvValue` tags.
+  factory NvValueTree.fromDynamic(HybridArena arena, DynamicValue value) {
+    final slot = arena.allocStruct<NvValue>(ffi.sizeOf<NvValue>());
     writeDynamic(arena, slot.ref, value);
-    return NveValueTree._(slot);
+    return NvValueTree._(slot);
   }
 
-  /// Validates and materializes the next `NveBinValue` from [reader] into [arena].
-  factory NveValueTree.fromReader(HybridArena arena, BinReader reader) {
-    final slot = arena.allocStruct<NveValue>(ffi.sizeOf<NveValue>());
+  /// Validates and materializes the next `NvBinValue` from [reader] into [arena].
+  factory NvValueTree.fromReader(HybridArena arena, BinReader reader) {
+    final slot = arena.allocStruct<NvValue>(ffi.sizeOf<NvValue>());
     writeFromReader(arena, slot.ref, reader);
-    return NveValueTree._(slot);
+    return NvValueTree._(slot);
   }
 
   /// Materializes a Dart value graph (`null`, `bool`, `int`, `double`, `String`, `Uint8List`,
   /// [DynamicValue], `List<Object?>`, `Map<String, Object?>`) directly into [arena].
-  factory NveValueTree.fromObject(HybridArena arena, Object? value) {
-    final slot = arena.allocStruct<NveValue>(ffi.sizeOf<NveValue>());
+  factory NvValueTree.fromObject(HybridArena arena, Object? value) {
+    final slot = arena.allocStruct<NvValue>(ffi.sizeOf<NvValue>());
     writeObject(arena, slot.ref, value);
-    return NveValueTree._(slot);
+    return NvValueTree._(slot);
   }
 
-  /// Pointer to the root `NveValue` inside the backing [HybridArena].
-  final ffi.Pointer<NveValue> rootPtr;
+  /// Pointer to the root `NvValue` inside the backing [HybridArena].
+  final ffi.Pointer<NvValue> rootPtr;
 
-  /// Root `NveValue` struct by value (for C ABI signatures taking `NveValue`).
-  NveValue get root => rootPtr.ref;
+  /// Root `NvValue` struct by value (for C ABI signatures taking `NvValue`).
+  NvValue get root => rootPtr.ref;
 
   /// Writes a validated [DynamicValue] directly into [target] using [arena] for nested storage.
-  static void writeDynamic(HybridArena arena, NveValue target, DynamicValue value) {
+  static void writeDynamic(HybridArena arena, NvValue target, DynamicValue value) {
     _writeValidated(arena, target, value.reader, 0);
   }
 
-  /// Validates the next `NveBinValue` from [reader] and writes it directly into [target].
-  static void writeFromReader(HybridArena arena, NveValue target, BinReader reader) {
+  /// Validates the next `NvBinValue` from [reader] and writes it directly into [target].
+  static void writeFromReader(HybridArena arena, NvValue target, BinReader reader) {
     final raw = reader.readCheckedValue();
     _writeValidated(arena, target, BinReader(raw), 0);
   }
 
   /// Materializes a Dart value graph directly into [target] using [arena] for nested storage.
-  static void writeObject(HybridArena arena, NveValue target, Object? value) {
+  static void writeObject(HybridArena arena, NvValue target, Object? value) {
     _writeObject(arena, target, value, 0);
   }
 
-  /// Encodes a native [NveValue] tree back into a validated [DynamicValue] (`NveBinValue` bytes).
+  /// Encodes a native [NvValue] tree back into a validated [DynamicValue] (`NvBinValue` bytes).
   ///
   /// Invalid UTF-8 in a string or map key throws, unless [lossyUtf8] replaces it with U+FFFD
   /// (for app-emitted values, where one malformed string must not drop the whole event batch).
-  static DynamicValue toDynamicValue(NveValue value, {bool lossyUtf8 = false}) {
+  static DynamicValue toDynamicValue(NvValue value, {bool lossyUtf8 = false}) {
     final writer = BinWriter();
     _encodeNativeValue(writer, value, 0, lossyUtf8);
     return DynamicValue(writer.bytes);
   }
 
   /// UTF-8 bytes of a native string slice, validated, or repaired to U+FFFD when [lossy].
-  static Uint8List _utf8Of(NveStrSlice s, bool lossy, String what) {
+  static Uint8List _utf8Of(NvStrSlice s, bool lossy, String what) {
     final bytes = checkedNativeBytes(s.ptr, s.len);
     if (isValidUtf8(bytes)) {
       return bytes;
@@ -90,34 +90,34 @@ final class NveValueTree {
     throw BinCodecException(BinErrorKind.invalidUtf8, 'invalid UTF-8 in $what');
   }
 
-  static void _writeObject(HybridArena arena, NveValue target, Object? value, int depth) {
+  static void _writeObject(HybridArena arena, NvValue target, Object? value, int depth) {
     if (value == null) {
-      target.tag = NveValueTag.nullValue.code;
+      target.tag = NvValueTag.nullValue.code;
       target.data.i64Val = 0;
       return;
     }
     if (value is bool) {
-      target.tag = NveValueTag.boolValue.code;
+      target.tag = NvValueTag.boolValue.code;
       target.data.boolVal = value ? 1 : 0;
       return;
     }
     if (value is int) {
-      target.tag = NveValueTag.i64.code;
+      target.tag = NvValueTag.i64.code;
       target.data.i64Val = value;
       return;
     }
     if (value is double) {
-      target.tag = NveValueTag.f64.code;
+      target.tag = NvValueTag.f64.code;
       target.data.f64Val = value;
       return;
     }
     if (value is String) {
-      target.tag = NveValueTag.str.code;
+      target.tag = NvValueTag.str.code;
       arena.writeStrSlice(target.data.strVal, value);
       return;
     }
     if (value is Uint8List) {
-      target.tag = NveValueTag.bytes.code;
+      target.tag = NvValueTag.bytes.code;
       arena.writeBytesSlice(target.data.bytesVal, value);
       return;
     }
@@ -129,14 +129,14 @@ final class NveValueTree {
       if (depth >= binValueMaxDepth) {
         throw BinCodecException(BinErrorKind.maxDepth, 'depth $depth');
       }
-      target.tag = NveValueTag.array.code;
+      target.tag = NvValueTag.array.code;
       if (value.isEmpty) {
         target.data.arrayVal
           ..ptr = ffi.nullptr
           ..len = 0;
         return;
       }
-      final itemsPtr = arena.allocStructArray<NveValue>(ffi.sizeOf<NveValue>(), value.length);
+      final itemsPtr = arena.allocStructArray<NvValue>(ffi.sizeOf<NvValue>(), value.length);
       for (var i = 0; i < value.length; i++) {
         _writeObject(arena, itemsPtr[i], value[i], depth + 1);
       }
@@ -149,19 +149,19 @@ final class NveValueTree {
       if (depth >= binValueMaxDepth) {
         throw BinCodecException(BinErrorKind.maxDepth, 'depth $depth');
       }
-      target.tag = NveValueTag.map.code;
+      target.tag = NvValueTag.map.code;
       if (value.isEmpty) {
         target.data.mapVal
           ..ptr = ffi.nullptr
           ..len = 0;
         return;
       }
-      final entriesPtr = arena.allocStructArray<NveMapEntry>(ffi.sizeOf<NveMapEntry>(), value.length);
+      final entriesPtr = arena.allocStructArray<NvMapEntry>(ffi.sizeOf<NvMapEntry>(), value.length);
       var idx = 0;
       for (final entry in value.entries) {
         final key = entry.key;
         if (key is! String) {
-          throw ArgumentError('NveMapEntry key must be a String, got ${key.runtimeType}');
+          throw ArgumentError('NvMapEntry key must be a String, got ${key.runtimeType}');
         }
         arena.writeStrSlice(entriesPtr[idx].key, key);
         _writeObject(arena, entriesPtr[idx].value, entry.value, depth + 1);
@@ -172,35 +172,35 @@ final class NveValueTree {
         ..len = idx;
       return;
     }
-    throw ArgumentError('Unsupported NveValue type: ${value.runtimeType}');
+    throw ArgumentError('Unsupported NvValue type: ${value.runtimeType}');
   }
 
-  static void _writeValidated(HybridArena arena, NveValue target, BinReader r, int depth) {
+  static void _writeValidated(HybridArena arena, NvValue target, BinReader r, int depth) {
     switch (r.peekTag()) {
       case BinTag.nullValue:
         r.readNull();
-        target.tag = NveValueTag.nullValue.code;
+        target.tag = NvValueTag.nullValue.code;
         target.data.i64Val = 0;
       case BinTag.boolValue:
-        target.tag = NveValueTag.boolValue.code;
+        target.tag = NvValueTag.boolValue.code;
         target.data.boolVal = r.readBool() ? 1 : 0;
       case BinTag.i64:
-        target.tag = NveValueTag.i64.code;
+        target.tag = NvValueTag.i64.code;
         target.data.i64Val = r.readI64();
       case BinTag.f64:
-        target.tag = NveValueTag.f64.code;
+        target.tag = NvValueTag.f64.code;
         target.data.f64Val = r.readF64();
       case BinTag.str:
-        target.tag = NveValueTag.str.code;
+        target.tag = NvValueTag.str.code;
         arena.writeUtf8BytesSlice(target.data.strVal, r.readStrUtf8());
       case BinTag.bytes:
-        target.tag = NveValueTag.bytes.code;
+        target.tag = NvValueTag.bytes.code;
         arena.writeBytesSlice(target.data.bytesVal, r.readBytes());
       case BinTag.array:
         if (depth >= binValueMaxDepth) {
           throw BinCodecException(BinErrorKind.maxDepth, 'depth $depth');
         }
-        target.tag = NveValueTag.array.code;
+        target.tag = NvValueTag.array.code;
         r.readArrayScope<void>((count) {
           if (count == 0) {
             target.data.arrayVal
@@ -208,7 +208,7 @@ final class NveValueTree {
               ..len = 0;
             return;
           }
-          final itemsPtr = arena.allocStructArray<NveValue>(ffi.sizeOf<NveValue>(), count);
+          final itemsPtr = arena.allocStructArray<NvValue>(ffi.sizeOf<NvValue>(), count);
           for (var i = 0; i < count; i++) {
             _writeValidated(arena, itemsPtr[i], r, depth + 1);
           }
@@ -220,7 +220,7 @@ final class NveValueTree {
         if (depth >= binValueMaxDepth) {
           throw BinCodecException(BinErrorKind.maxDepth, 'depth $depth');
         }
-        target.tag = NveValueTag.map.code;
+        target.tag = NvValueTag.map.code;
         r.readMapScope<void>((count) {
           if (count == 0) {
             target.data.mapVal
@@ -228,7 +228,7 @@ final class NveValueTree {
               ..len = 0;
             return;
           }
-          final entriesPtr = arena.allocStructArray<NveMapEntry>(ffi.sizeOf<NveMapEntry>(), count);
+          final entriesPtr = arena.allocStructArray<NvMapEntry>(ffi.sizeOf<NvMapEntry>(), count);
           for (var i = 0; i < count; i++) {
             arena.writeUtf8BytesSlice(entriesPtr[i].key, r.readMapKeyUtf8());
             _writeValidated(arena, entriesPtr[i].value, r, depth + 1);
@@ -240,47 +240,47 @@ final class NveValueTree {
     }
   }
 
-  static void _encodeNativeValue(BinWriter writer, NveValue v, int depth, bool lossy) {
-    final tag = NveValueTag.fromCode(v.tag);
+  static void _encodeNativeValue(BinWriter writer, NvValue v, int depth, bool lossy) {
+    final tag = NvValueTag.fromCode(v.tag);
     if (tag == null) {
       throw BinCodecException(BinErrorKind.invalidTag, 'tag ${v.tag}');
     }
     switch (tag) {
-      case NveValueTag.nullValue:
+      case NvValueTag.nullValue:
         writer.writeNull();
-      case NveValueTag.boolValue:
+      case NvValueTag.boolValue:
         if (v.data.boolVal > 1) {
           throw BinCodecException(BinErrorKind.invalidBool, 'byte ${v.data.boolVal}');
         }
         writer.writeBool(v.data.boolVal == 1);
-      case NveValueTag.i64:
+      case NvValueTag.i64:
         writer.writeI64(v.data.i64Val);
-      case NveValueTag.f64:
+      case NvValueTag.f64:
         writer.writeF64(v.data.f64Val);
-      case NveValueTag.str:
-        final utf8Bytes = _utf8Of(v.data.strVal, lossy, 'NveStrSlice');
+      case NvValueTag.str:
+        final utf8Bytes = _utf8Of(v.data.strVal, lossy, 'NvStrSlice');
         writer
           ..u8(BinTag.str.index)
           ..u32(utf8Bytes.length)
           ..raw(utf8Bytes);
-      case NveValueTag.bytes:
+      case NvValueTag.bytes:
         final b = v.data.bytesVal;
         writer.writeBytes(checkedNativeBytes(b.ptr, b.len));
-      case NveValueTag.array:
+      case NvValueTag.array:
         final arr = v.data.arrayVal;
-        _validateNativeContainer(arr.ptr, arr.len, depth, 'NveValueArray');
+        _validateNativeContainer(arr.ptr, arr.len, depth, 'NvValueArray');
         final mark = writer.beginArray(arr.len);
         for (var i = 0; i < arr.len; i++) {
           _encodeNativeValue(writer, arr.ptr[i], depth + 1, lossy);
         }
         writer.end(mark);
-      case NveValueTag.map:
+      case NvValueTag.map:
         final map = v.data.mapVal;
-        _validateNativeContainer(map.ptr, map.len, depth, 'NveValueMap');
+        _validateNativeContainer(map.ptr, map.len, depth, 'NvValueMap');
         final mark = writer.beginMap(map.len);
         for (var i = 0; i < map.len; i++) {
           final entry = map.ptr[i];
-          final keyUtf8 = _utf8Of(entry.key, lossy, 'NveMapEntry key');
+          final keyUtf8 = _utf8Of(entry.key, lossy, 'NvMapEntry key');
           writer
             ..u32(keyUtf8.length)
             ..raw(keyUtf8);
@@ -323,19 +323,19 @@ abstract interface class HybridPropsEncodable {
   void encodeDirect(HybridPropsBuilder builder);
 }
 
-/// Arena-backed builder populating contiguous `NveMapEntry` slots for `set_props_direct`.
+/// Arena-backed builder populating contiguous `NvMapEntry` slots for `set_props_direct`.
 final class HybridPropsBuilder {
   HybridPropsBuilder._(this.arena, this._entries, this._capacity);
 
   final HybridArena arena;
-  final ffi.Pointer<NveMapEntry> _entries;
+  final ffi.Pointer<NvMapEntry> _entries;
   final int _capacity;
   int _count = 0;
 
   int get count => _count;
-  ffi.Pointer<NveMapEntry> get entriesPtr => _entries;
+  ffi.Pointer<NvMapEntry> get entriesPtr => _entries;
 
-  NveMapEntry _next(String key) {
+  NvMapEntry _next(String key) {
     if (_count >= _capacity) {
       throw StateError('HybridPropsBuilder exceeded declared directPropCount ($_capacity)');
     }
@@ -346,7 +346,7 @@ final class HybridPropsBuilder {
 
   void writeNull(String key) {
     final entry = _next(key);
-    entry.value.tag = NveValueTag.nullValue.code;
+    entry.value.tag = NvValueTag.nullValue.code;
     entry.value.data.i64Val = 0;
   }
 
@@ -356,7 +356,7 @@ final class HybridPropsBuilder {
       return;
     }
     final entry = _next(key);
-    entry.value.tag = NveValueTag.boolValue.code;
+    entry.value.tag = NvValueTag.boolValue.code;
     entry.value.data.boolVal = value ? 1 : 0;
   }
 
@@ -366,7 +366,7 @@ final class HybridPropsBuilder {
       return;
     }
     final entry = _next(key);
-    entry.value.tag = NveValueTag.i64.code;
+    entry.value.tag = NvValueTag.i64.code;
     entry.value.data.i64Val = value;
   }
 
@@ -376,7 +376,7 @@ final class HybridPropsBuilder {
       return;
     }
     final entry = _next(key);
-    entry.value.tag = NveValueTag.f64.code;
+    entry.value.tag = NvValueTag.f64.code;
     entry.value.data.f64Val = value;
   }
 
@@ -386,7 +386,7 @@ final class HybridPropsBuilder {
       return;
     }
     final entry = _next(key);
-    entry.value.tag = NveValueTag.str.code;
+    entry.value.tag = NvValueTag.str.code;
     arena.writeStrSlice(entry.value.data.strVal, value);
   }
 
@@ -396,37 +396,37 @@ final class HybridPropsBuilder {
       return;
     }
     final entry = _next(key);
-    entry.value.tag = NveValueTag.bytes.code;
+    entry.value.tag = NvValueTag.bytes.code;
     arena.writeBytesSlice(entry.value.data.bytesVal, value);
   }
 
-  /// Materializes a [DynamicValue] losslessly into `entry.value` with its true `NveValue` tags
-  /// (never double-wrapped in `NVE_VAL_BYTES`).
+  /// Materializes a [DynamicValue] losslessly into `entry.value` with its true `NvValue` tags
+  /// (never double-wrapped in `NV_VAL_BYTES`).
   ///
-  /// Passing `null` encodes `NVE_VAL_NULL` (indistinguishable on the wire from
-  /// `DynamicValue.nullValue`; hybrid schema validation rejects `Option<NveValue>` for this reason).
+  /// Passing `null` encodes `NV_VAL_NULL` (indistinguishable on the wire from
+  /// `DynamicValue.nullValue`; hybrid schema validation rejects `Option<NvValue>` for this reason).
   void writeDynamicValue(String key, DynamicValue? value) {
     if (value == null) {
       writeNull(key);
       return;
     }
     final entry = _next(key);
-    NveValueTree.writeDynamic(arena, entry.value, value);
+    NvValueTree.writeDynamic(arena, entry.value, value);
   }
 }
 
-/// Scoped runner allocating `NveMapEntry[]` and nested `NveValue` trees in a single [HybridArena].
+/// Scoped runner allocating `NvMapEntry[]` and nested `NvValue` trees in a single [HybridArena].
 abstract final class HybridPropsWriter {
   static T withEncodedProps<T>(
     HybridPropsEncodable props,
-    T Function(ffi.Pointer<NveMapEntry> entries, int count) body,
+    T Function(ffi.Pointer<NvMapEntry> entries, int count) body,
   ) {
     final capacity = props.directPropCount;
     if (capacity <= 0) {
       return body(ffi.nullptr, 0);
     }
     return HybridArena.using<T>((arena) {
-      final entriesPtr = arena.allocStructArray<NveMapEntry>(ffi.sizeOf<NveMapEntry>(), capacity);
+      final entriesPtr = arena.allocStructArray<NvMapEntry>(ffi.sizeOf<NvMapEntry>(), capacity);
       final builder = HybridPropsBuilder._(arena, entriesPtr, capacity);
       props.encodeDirect(builder);
       return body(builder.entriesPtr, builder.count);

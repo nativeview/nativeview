@@ -1,4 +1,4 @@
-//! Runtime-owned lean `NVE_IFACE_HOST = 5` router (`RuntimeHostRouter`).
+//! Runtime-owned lean `NV_IFACE_HOST = 5` router (`RuntimeHostRouter`).
 //!
 //! Owns one [`CompletionSink`], monotonic per-attach `owner_tag` generation isolation across
 //! Tier-2 `cdylib` reloads, central handling of `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME ->
@@ -13,11 +13,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use nve_abi::{
-    HostRequestId, HostServiceId, NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder,
-    NveHostStatus, METHOD_WINDOW_REQUEST_FRAME, NVE_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
+use nativeview_abi::{
+    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostEventBatchBuilder,
+    NvHostStatus, METHOD_WINDOW_REQUEST_FRAME, NV_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
 };
-use nve_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
+use nativeview_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
 
 use crate::app::RuntimeApp;
 use crate::wake::WakeBridge;
@@ -138,7 +138,7 @@ impl HostRouterShared {
     }
 }
 
-/// Runtime-owned `NVE_IFACE_HOST = 5` router attached to one [`crate::SurfaceRuntime`].
+/// Runtime-owned `NV_IFACE_HOST = 5` router attached to one [`crate::SurfaceRuntime`].
 pub struct RuntimeHostRouter {
     shared: Arc<HostRouterShared>,
 }
@@ -155,10 +155,10 @@ impl RuntimeHostRouter {
         OwnerBindingHandle::register(self.shared.alloc_owner_tag(), Arc::clone(&self.shared))
     }
 
-    /// Installs or clears the host's raw C-ABI [`NveHostCallbacks`] table, synchronously draining
+    /// Installs or clears the host's raw C-ABI [`NvHostCallbacks`] table, synchronously draining
     /// any other threads' in-flight host calls before returning without deadlocking on same-thread
     /// re-entrancy.
-    pub fn set_callbacks(&self, callbacks: Option<NveHostCallbacks>) {
+    pub fn set_callbacks(&self, callbacks: Option<NvHostCallbacks>) {
         let next = match callbacks {
             Some(cb) => HostBackend::Callbacks(CallbacksSlot::new(cb)),
             None => HostBackend::None,
@@ -214,7 +214,7 @@ impl RuntimeHostRouter {
     pub fn complete_request(
         &self,
         request_id: HostRequestId,
-        status: NveHostStatus,
+        status: NvHostStatus,
         payload: &[u8],
     ) -> bool {
         self.shared
@@ -224,8 +224,8 @@ impl RuntimeHostRouter {
 
     /// Enqueues an unsolicited host push event from ANY thread and triggers [`WakeBridge`].
     ///
-    /// Canonical `SERVICE_WINDOW` inset updates (`NVE_EVENT_WINDOW_KEYBOARD_INSETS`,
-    /// `NVE_EVENT_WINDOW_SAFE_AREA_INSETS`) are intercepted before `CompletionSink` into an inline
+    /// Canonical `SERVICE_WINDOW` inset updates (`NV_EVENT_WINDOW_KEYBOARD_INSETS`,
+    /// `NV_EVENT_WINDOW_SAFE_AREA_INSETS`) are intercepted before `CompletionSink` into an inline
     /// coalescing latch with zero heap allocations and bit-identical deduplication.
     pub fn push_event(&self, service_id: HostServiceId, event_id: u32, payload: &[u8]) {
         match self
@@ -248,7 +248,7 @@ impl RuntimeHostRouter {
 
     /// Enqueues an inbound host channel message from ANY thread and triggers [`WakeBridge`].
     pub fn publish_channel(&self, channel_id: u32, flags: u32, payload: &[u8]) {
-        let retain = (flags & NVE_CHANNEL_FLAG_RETAIN) != 0;
+        let retain = (flags & NV_CHANNEL_FLAG_RETAIN) != 0;
         self.shared
             .sink
             .push_channel(channel_id, retain, payload.to_vec());
@@ -264,7 +264,7 @@ impl RuntimeHostRouter {
     pub(crate) fn drain_into_app(
         &self,
         owner_tag: u64,
-        builder: &mut NveHostEventBatchBuilder,
+        builder: &mut NvHostEventBatchBuilder,
         app: &mut dyn RuntimeApp,
     ) -> (bool, bool) {
         if !self.shared.has_queued.load(Ordering::Acquire) {
@@ -324,21 +324,21 @@ pub(super) unsafe extern "C" fn router_invoke(
     service_id: u32,
     method_id: u32,
     caller_request_id: u64,
-    request: NveBufferSlice,
+    request: NvBufferSlice,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
     if host_ctx.is_null() {
-        return NveHostStatus::InvalidArg.as_i32();
+        return NvHostStatus::InvalidArg.as_i32();
     }
     let res = catch_unwind(AssertUnwindSafe(|| {
         let Some(binding) = lookup_owner_binding(host_ctx) else {
-            return NveHostStatus::Cancelled.as_i32();
+            return NvHostStatus::Cancelled.as_i32();
         };
         // SAFETY: Caller guarantees `request` is readable for `request.len` bytes when valid.
         let Some(req_bytes) = (unsafe { request.try_as_slice() }) else {
-            return NveHostStatus::InvalidArg.as_i32();
+            return NvHostStatus::InvalidArg.as_i32();
         };
 
         // Handle `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` centrally with 0 allocs.
@@ -351,21 +351,21 @@ pub(super) unsafe extern "C" fn router_invoke(
                 binding.frame_requested.store(true, Ordering::Release);
                 binding.shared.wake.trigger();
             }
-            return NveHostStatus::Ok.as_i32();
+            return NvHostStatus::Ok.as_i32();
         }
 
         if !binding.active.load(Ordering::Acquire) {
-            return NveHostStatus::Cancelled.as_i32();
+            return NvHostStatus::Cancelled.as_i32();
         }
 
         // Acquire backend and immediately release `backend.read()` BEFORE running host callbacks so
         // re-entrant `set_callbacks`/`set_provider` calls never deadlock.
         match binding.shared.acquire_backend() {
-            AcquiredBackend::None => NveHostStatus::Unsupported.as_i32(),
+            AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
             AcquiredBackend::Callbacks(slot_guard) => {
                 let cb = slot_guard.callbacks();
                 let Some(invoke_fn) = cb.invoke else {
-                    return NveHostStatus::Unsupported.as_i32();
+                    return NvHostStatus::Unsupported.as_i32();
                 };
                 let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner(
                     binding.owner_tag,
@@ -373,11 +373,11 @@ pub(super) unsafe extern "C" fn router_invoke(
                     service_id,
                     method_id,
                 ) else {
-                    return NveHostStatus::InvalidArg.as_i32();
+                    return NvHostStatus::InvalidArg.as_i32();
                 };
                 let mut in_flight = InFlightGuard::new(&binding.shared.sink, host_req_id);
                 if !binding.active.load(Ordering::Acquire) {
-                    return NveHostStatus::Cancelled.as_i32();
+                    return NvHostStatus::Cancelled.as_i32();
                 }
                 // SAFETY: `slot_guard` drains cross-thread `set_callbacks(None)` until this call
                 // returns; `request`, `out_buf`, `out_len` satisfy the C ABI contract.
@@ -393,7 +393,7 @@ pub(super) unsafe extern "C" fn router_invoke(
                         out_len,
                     )
                 };
-                if NveHostStatus::from_i32(rc) == NveHostStatus::Pending {
+                if NvHostStatus::from_i32(rc) == NvHostStatus::Pending {
                     in_flight.disarm();
                 }
                 rc
@@ -405,11 +405,11 @@ pub(super) unsafe extern "C" fn router_invoke(
                     service_id,
                     method_id,
                 ) else {
-                    return NveHostStatus::InvalidArg.as_i32();
+                    return NvHostStatus::InvalidArg.as_i32();
                 };
                 let mut in_flight = InFlightGuard::new(&binding.shared.sink, host_req_id);
                 if !binding.active.load(Ordering::Acquire) {
-                    return NveHostStatus::Cancelled.as_i32();
+                    return NvHostStatus::Cancelled.as_i32();
                 }
                 match provider.invoke_raw_with_id(service_id, method_id, host_req_id, req_bytes) {
                     Ok(InvokeResult::Ready(bytes)) => {
@@ -419,18 +419,18 @@ pub(super) unsafe extern "C" fn router_invoke(
                             unsafe { *out_len = bytes.len() };
                         }
                         if bytes.len() > out_cap {
-                            return NveHostStatus::BufferTooSmall.as_i32();
+                            return NvHostStatus::BufferTooSmall.as_i32();
                         }
                         if !bytes.is_empty() {
                             if out_buf.is_null() {
-                                return NveHostStatus::InvalidArg.as_i32();
+                                return NvHostStatus::InvalidArg.as_i32();
                             }
                             // SAFETY: `out_buf` is non-null with capacity `out_cap >= bytes.len()`.
                             unsafe {
                                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
                             }
                         }
-                        NveHostStatus::Ok.as_i32()
+                        NvHostStatus::Ok.as_i32()
                     }
                     Ok(InvokeResult::Pending { .. }) => {
                         in_flight.disarm();
@@ -438,7 +438,7 @@ pub(super) unsafe extern "C" fn router_invoke(
                             // SAFETY: Caller supplied a writable `out_len` pointer.
                             unsafe { *out_len = 0 };
                         }
-                        NveHostStatus::Pending.as_i32()
+                        NvHostStatus::Pending.as_i32()
                     }
                     Err(err) => err.to_status().as_i32(),
                 }
@@ -452,7 +452,7 @@ pub(super) unsafe extern "C" fn router_invoke(
                 // SAFETY: Caller supplied a writable `out_len` pointer.
                 unsafe { *out_len = 0 };
             }
-            NveHostStatus::InternalError.as_i32()
+            NvHostStatus::InternalError.as_i32()
         }
     }
 }
@@ -461,40 +461,40 @@ pub(super) unsafe extern "C" fn router_channel_publish(
     host_ctx: *mut c_void,
     channel_id: u32,
     flags: u32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
     if host_ctx.is_null() {
-        return NveHostStatus::InvalidArg.as_i32();
+        return NvHostStatus::InvalidArg.as_i32();
     }
     let res = catch_unwind(AssertUnwindSafe(|| {
         let Some(binding) = lookup_owner_binding(host_ctx) else {
-            return NveHostStatus::Cancelled.as_i32();
+            return NvHostStatus::Cancelled.as_i32();
         };
         // SAFETY: Caller guarantees `payload` is readable for `payload.len` bytes when valid.
         let Some(bytes) = (unsafe { payload.try_as_slice() }) else {
-            return NveHostStatus::InvalidArg.as_i32();
+            return NvHostStatus::InvalidArg.as_i32();
         };
         if !binding.active.load(Ordering::Acquire) {
-            return NveHostStatus::Cancelled.as_i32();
+            return NvHostStatus::Cancelled.as_i32();
         }
         match binding.shared.acquire_backend() {
-            AcquiredBackend::None => NveHostStatus::Unsupported.as_i32(),
+            AcquiredBackend::None => NvHostStatus::Unsupported.as_i32(),
             AcquiredBackend::Callbacks(slot_guard) => {
                 let cb = slot_guard.callbacks();
                 let Some(pub_fn) = cb.channel_publish else {
-                    return NveHostStatus::Unsupported.as_i32();
+                    return NvHostStatus::Unsupported.as_i32();
                 };
                 // SAFETY: `slot_guard` drains cross-thread `set_callbacks(None)`; `payload` validated.
                 unsafe { pub_fn(cb.host_ctx, channel_id, flags, payload) }
             }
             AcquiredBackend::Provider(provider) => {
-                let retain = (flags & NVE_CHANNEL_FLAG_RETAIN) != 0;
+                let retain = (flags & NV_CHANNEL_FLAG_RETAIN) != 0;
                 match provider.channel_publish(channel_id, retain, bytes) {
-                    Ok(()) => NveHostStatus::Ok.as_i32(),
+                    Ok(()) => NvHostStatus::Ok.as_i32(),
                     Err(err) => err.to_status().as_i32(),
                 }
             }
         }
     }));
-    res.unwrap_or_else(|_| NveHostStatus::InternalError.as_i32())
+    res.unwrap_or_else(|_| NvHostStatus::InternalError.as_i32())
 }

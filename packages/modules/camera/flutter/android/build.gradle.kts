@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.nve.camera.flutter"
+    namespace = "io.github.nativeview.camera.flutter"
     compileSdk = 36
 
     defaultConfig {

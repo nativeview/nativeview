@@ -18,9 +18,9 @@ snapshots:
       style: primary
       start: 13
       end: 25
-  "val tag = NveEventPayloadTag.POINT\n":
+  "val tag = NvEventPayloadTag.POINT\n":
     labels:
-    - source: NveEventPayloadTag
+    - source: NvEventPayloadTag
       style: primary
       start: 10
       end: 28

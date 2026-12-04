@@ -1,21 +1,21 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Web adapter for `nve-shortcuts`: syncs committed `nve.shortcuts` rows via [`WebTableSystem`]
+//! Web adapter for `nativeview-shortcuts`: syncs committed `nv.shortcuts` rows via [`WebTableSystem`]
 //! and sets [`WebKeyContext::prevent_default`] via an [`InputInterceptor`] so matching shortcuts
 //! suppress browser defaults synchronously while still dispatching `KeyDown` to the app.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NodeId, ValidatedEvent};
-use nve_backend_web::{
+use nativeview_abi::{NodeId, ValidatedEvent};
+use nativeview_backend_web::{
     WebBackend, WebKeyContext, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
-use nve_engine::ext::input::{Disposition, InputHookId, InputInterceptor};
-use nve_shortcuts::{
+use nativeview_engine::ext::input::{Disposition, InputHookId, InputInterceptor};
+use nativeview_shortcuts::{
     ActiveShortcuts, PackedShortcutRule, PlatformKeyStyle, ShortcutBindings, ShortcutInput,
     Shortcuts,
 };
-use nve_store::{NodeStore, NveTable, TableSlot};
+use nativeview_store::{NodeStore, NvTable, TableSlot};
 
 #[derive(Debug)]
 struct ShortcutsShared {
@@ -79,7 +79,7 @@ impl ShortcutsShared {
     }
 }
 
-/// `WebTableSystem` syncing `nve.shortcuts` rows into the shared rule cache.
+/// `WebTableSystem` syncing `nv.shortcuts` rows into the shared rule cache.
 #[derive(Debug, Clone)]
 pub struct ShortcutsWebSystem {
     shared: Arc<Mutex<ShortcutsShared>>,
@@ -213,23 +213,23 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
-    use nve_abi::EventFlags;
-    use nve_backend_web::{WebBackend, WebKeyDown};
-    use nve_engine::ext::input::InputInterceptor;
-    use nve_engine::StoreBackend;
-    use nve_shortcuts::{
+    use nativeview_abi::EventFlags;
+    use nativeview_backend_web::{WebBackend, WebKeyDown};
+    use nativeview_engine::ext::input::InputInterceptor;
+    use nativeview_engine::StoreBackend;
+    use nativeview_shortcuts::{
         ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings, ShortcutRegistry,
         ShortcutSpec, Shortcuts,
     };
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_test_support::count_allocs;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_test_support::count_allocs;
 
     use super::{
         install_shortcuts_web_with_platform, ShortcutsKeyInterceptor, ShortcutsShared,
         ShortcutsWebSystem,
     };
 
-    nve_test_support::install_counting_allocator!();
+    nativeview_test_support::install_counting_allocator!();
 
     #[test]
     fn shortcuts_web_syncs_bindings_and_sets_prevent_default_synchronously() {

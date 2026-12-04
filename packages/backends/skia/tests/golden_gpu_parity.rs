@@ -1,10 +1,10 @@
 //! Native `CpuSkiaSurface` and real macOS Metal GPU (`--features skia-metal`)
 //! RGBA alpha readback & deterministic golden diff parity tests.
 
-use nve_abi::ColorRgba;
-use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp, PixelBuffer};
-use nve_engine::LayoutRect;
-use nve_golden::{decode_png, encode_png};
+use nativeview_abi::ColorRgba;
+use nativeview_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp, PixelBuffer};
+use nativeview_engine::LayoutRect;
+use nativeview_golden::{decode_png, encode_png};
 
 #[path = "support/golden.rs"]
 mod golden_support;
@@ -41,7 +41,7 @@ fn build_alpha_preservation_display_list() -> DisplayList {
 
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 fn build_rich_overlap_display_list() -> DisplayList {
-    use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+    use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
 
     DisplayList {
         ops: vec![
@@ -143,8 +143,8 @@ fn cpu_skia_surface_preserves_rgba_alpha_and_golden_png_roundtrip() {
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 #[test]
 fn metal_gpu_preserves_rgba_alpha_and_matches_cpu_skia_golden_parity() {
-    use nve_backend_skia::gpu::{GpuBackendKind, GpuSurface, GpuSurfaceConfig};
-    use nve_golden::{GoldenDiffConfig, diff_rgba};
+    use nativeview_backend_skia::gpu::{GpuBackendKind, GpuSurface, GpuSurfaceConfig};
+    use nativeview_golden::{GoldenDiffConfig, diff_rgba};
 
     let make_metal = |w: u32, h: u32| {
         let surface = GpuSurface::new(GpuSurfaceConfig {

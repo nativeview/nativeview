@@ -1,12 +1,12 @@
 //! Web leaf of the island module: [`IslandWebSystem`] renders an [`Island`] node as a host `<div>`
-//! wrapping the island's own mount root (`<div data-nve-root id=instance data-nve-scope=instance>`)
-//! and, in the browser, loads the island's ES module per [`nve_island::IslandTrigger`] and drives
+//! wrapping the island's own mount root (`<div data-nv-root id=instance data-nv-scope=instance>`)
+//! and, in the browser, loads the island's ES module per [`nativeview_island::IslandTrigger`] and drives
 //! its lifecycle (mount, suspend/resume, reset in place on a generation bump, unmount on removal).
 //!
 //! The host renderer never pairs, reconciles or removes anything below the node
 //! ([`WebTableSystem::owns_children`]); the island module hydrates its server-rendered Frame-0
 //! inside the mount root and coordinates with the host through the document host
-//! (`nve_backend_web::document_host`): shared cascade, child-first keys, channels.
+//! (`nativeview_backend_web::document_host`): shared cascade, child-first keys, channels.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -14,10 +14,10 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
-use nve_island::Island;
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
+use nativeview_island::Island;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 #[cfg(target_arch = "wasm32")]
 mod controller;
@@ -34,13 +34,13 @@ pub use progressive::ProgressiveIslandHost;
 static NEXT_OWNER_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Server-side Frame-0 renderer: `(app, instance) -> HTML` placed inside the mount root (the
-/// island's SSR markup, its `<style data-nve-ssr>` and replay script). Only native SSG/SSR hosts
+/// island's SSR markup, its `<style data-nv-ssr>` and replay script). Only native SSG/SSR hosts
 /// link one; the browser keeps whatever the server rendered.
 pub type IslandFrame0 = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
-/// `WebTableSystem` plugin for [`Island`] (`nve.island`).
+/// `WebTableSystem` plugin for [`Island`] (`nv.island`).
 ///
-/// Browser instance state lives solely in `document.__nveHost.islands` (keyed by `instance` and
+/// Browser instance state lives solely in `document.__nvHost.islands` (keyed by `instance` and
 /// tagged with this host's `owner_id` so `reset()` only tears down this host's islands).
 #[derive(Clone)]
 pub struct IslandWebSystem {
@@ -109,8 +109,8 @@ impl WebTableSystem for IslandWebSystem {
         let Some(row) = store.try_row::<Island>(node) else {
             return;
         };
-        write_attr("data-nve-island-host", row.app(), out);
-        write_attr("data-nve-trigger", row.trigger().as_str(), out);
+        write_attr("data-nv-island-host", row.app(), out);
+        write_attr("data-nv-trigger", row.trigger().as_str(), out);
     }
 
     fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
@@ -166,22 +166,22 @@ impl WebTableSystem for IslandWebSystem {
     }
 }
 
-/// Opens the island's mount root: `<div data-nve-root id=… data-nve-scope=… data-nve-app=…>`
-/// (no `data-nve-id`, so the host's hydration never adopts it).
+/// Opens the island's mount root: `<div data-nv-root id=… data-nv-scope=… data-nv-app=…>`
+/// (no `data-nv-id`, so the host's hydration never adopts it).
 pub fn write_mount_root(app: &str, instance: &str, out: &mut String) {
-    out.push_str("<div data-nve-root");
+    out.push_str("<div data-nv-root");
     write_attr("id", instance, out);
-    write_attr(nve_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR, instance, out);
-    write_attr("data-nve-app", app, out);
+    write_attr(nativeview_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR, instance, out);
+    write_attr("data-nv-app", app, out);
     out.push('>');
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_island::{IslandProps, IslandTrigger};
-    use nve_store::ChangeSet;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_island::{IslandProps, IslandTrigger};
+    use nativeview_store::ChangeSet;
 
     fn island_store(props: &IslandProps) -> NodeStore {
         let mut store = NodeStore::new();
@@ -205,17 +205,17 @@ mod tests {
         let store = island_store(&props);
         let mut web = WebBackend::new();
         let system = IslandWebSystem::new().with_frame0(Arc::new(|app, instance| {
-            Some(format!("<p data-nve-id=\"1\">{app}@{instance}</p>"))
+            Some(format!("<p data-nv-id=\"1\">{app}@{instance}</p>"))
         }));
         register_island_systems(web.renderer_mut().registry_mut(), system);
         let html = web.render_ssr(&store).html;
         assert!(
-            html.contains("data-nve-island-host=\"kitchen-sink\" data-nve-trigger=\"visible\""),
+            html.contains("data-nv-island-host=\"kitchen-sink\" data-nv-trigger=\"visible\""),
             "{html}"
         );
         assert!(
             html.contains(
-                "<div data-nve-root id=\"island-&quot;ks\" data-nve-scope=\"island-&quot;ks\" data-nve-app=\"kitchen-sink\"><p data-nve-id=\"1\">kitchen-sink@island-\"ks</p></div>"
+                "<div data-nv-root id=\"island-&quot;ks\" data-nv-scope=\"island-&quot;ks\" data-nv-app=\"kitchen-sink\"><p data-nv-id=\"1\">kitchen-sink@island-\"ks</p></div>"
             ),
             "{html}"
         );

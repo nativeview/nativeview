@@ -1,16 +1,16 @@
-//! Safe, DRY Rust application trait (`NveApp`) and `export_nve_app!` macro.
+//! Safe, DRY Rust application trait (`NvApp`) and `export_nv_app!` macro.
 //!
-//! Apps implement `NveApp` once with zero `unsafe`. Rust-native hosts (Web WASM, Headless tests,
-//! static release builds) invoke `NveApp` directly with zero FFI overhead (monomorphized/inlined),
-//! while `export_nve_app!(MyApp)` generates the modular `nve_get_interface(uint32_t)` C ABI for
+//! Apps implement `NvApp` once with zero `unsafe`. Rust-native hosts (Web WASM, Headless tests,
+//! static release builds) invoke `NvApp` directly with zero FFI overhead (monomorphized/inlined),
+//! while `export_nv_app!(MyApp)` generates the modular `nv_get_interface(uint32_t)` C ABI for
 //! C++ Fabric, iOS/macOS, Android/JNI, Flutter `dart:ffi`, SwiftUI, and Tier-2 `cdylib` hot-swap.
 
 use std::any::Any;
 use std::cell::RefCell;
 
-use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
-    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
+use nativeview_abi::{
+    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
+    NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
 
 thread_local! {
@@ -85,9 +85,9 @@ where
     }
 }
 
-/// Default intrinsic size calculation shared by [`NveApp::measure`] and framework adapters.
+/// Default intrinsic size calculation shared by [`NvApp::measure`] and framework adapters.
 #[inline]
-pub fn default_measure_constraints(constraints: NveSizeConstraints) -> NveIntrinsicSize {
+pub fn default_measure_constraints(constraints: NvSizeConstraints) -> NvIntrinsicSize {
     let w = if constraints.max_w.is_finite() {
         constraints.max_w.max(constraints.min_w)
     } else {
@@ -98,16 +98,16 @@ pub fn default_measure_constraints(constraints: NveSizeConstraints) -> NveIntrin
     } else {
         constraints.min_h
     };
-    NveIntrinsicSize {
+    NvIntrinsicSize {
         width: w,
         height: h,
     }
 }
 
-pub trait NveApp: Sized + 'static {
+pub trait NvApp: Sized + 'static {
     fn create(surface_id: SurfaceId) -> Self;
 
-    /// Renders pending mutations into a binary `nve_abi::CommandBuffer` slice valid until the next call.
+    /// Renders pending mutations into a binary `nativeview_abi::CommandBuffer` slice valid until the next call.
     fn render(&mut self, frame_id: FrameId) -> &[u8];
 
     /// Processes an ingress-validated event batch (`ValidatedEvents`); returns `true` if re-render is needed.
@@ -127,17 +127,17 @@ pub trait NveApp: Sized + 'static {
     }
 
     /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
-    fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         default_measure_constraints(constraints)
     }
 
     /// Synchronous hit-test / gesture disposition query across framework boundaries.
-    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NveGestureDisposition {
-        NveGestureDisposition::PassThrough
+    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
+        NvGestureDisposition::PassThrough
     }
 
-    /// Applies host-supplied direct typed props (`NvePropsRef`); returns `true` if re-render is needed.
-    fn set_props(&mut self, _props: NvePropsRef<'_>) -> bool {
+    /// Applies host-supplied direct typed props (`NvPropsRef`); returns `true` if re-render is needed.
+    fn set_props(&mut self, _props: NvPropsRef<'_>) -> bool {
         false
     }
 
@@ -146,8 +146,8 @@ pub trait NveApp: Sized + 'static {
         ValidatedEvents::EMPTY
     }
 
-    /// Applies a Tier-1 hot-reload patch, decoded from the `NVE_HOT_PATCH` bytes the host passed to
-    /// `NveDevApi::apply_hot_patch`.
+    /// Applies a Tier-1 hot-reload patch, decoded from the `NV_HOT_PATCH` bytes the host passed to
+    /// `NvDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, _patch: &crate::HotPatchMsg) -> bool {
         false
     }
@@ -160,18 +160,18 @@ pub trait NveApp: Sized + 'static {
     /// Restores previously snapshotted state after a Tier-2 `cdylib` hot-swap.
     fn restore_state(&mut self, _state: &[u8]) {}
 
-    /// Binds host-provided binary capability callbacks (`NVE_IFACE_HOST = 5`).
+    /// Binds host-provided binary capability callbacks (`NV_IFACE_HOST = 5`).
     /// Passing `None` unbinds any previously attached host callbacks.
-    fn bind_host(&mut self, _callbacks: Option<NveHostCallbacks>) {}
+    fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) {}
 
-    /// Dispatches a host-event payload buffer across `NVE_IFACE_HOST = 5`.
+    /// Dispatches a host-event payload buffer across `NV_IFACE_HOST = 5`.
     /// Returns `true` if the surface should re-render.
     fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool {
         false
     }
 
-    /// Binds or unbinds the non-reloaded `NVE_IFACE_DIRECT_HOST = 6` direct host environment.
-    fn bind_direct_host(&mut self, _env: Option<NveDirectHostEnv>) {}
+    /// Binds or unbinds the non-reloaded `NV_IFACE_DIRECT_HOST = 6` direct host environment.
+    fn bind_direct_host(&mut self, _env: Option<NvDirectHostEnv>) {}
 
     /// Dispatches one completed direct-FFI async reply on the owner thread.
     fn dispatch_direct_completion(
@@ -195,79 +195,79 @@ pub trait NveApp: Sized + 'static {
     }
 }
 
-/// Generates the modular `nve_get_interface` C ABI (and optional custom symbol alias) from any
-/// safe `NveApp` implementation with zero boilerplate `unsafe` in app code.
+/// Generates the modular `nv_get_interface` C ABI (and optional custom symbol alias) from any
+/// safe `NvApp` implementation with zero boilerplate `unsafe` in app code.
 #[macro_export]
-macro_rules! export_nve_app {
+macro_rules! export_nv_app {
     ($app_ty:ty) => {
-        $crate::export_nve_app!($app_ty, symbol = nve_get_interface);
+        $crate::export_nv_app!($app_ty, symbol = nv_get_interface);
     };
     ($app_ty:ty, symbol = $symbol:ident) => {
         #[allow(unsafe_code)]
         const _: () = {
             use ::std::ffi::c_void;
             use $crate::abi::{
-                DispatchResult, FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice,
-                NveComponentApi,
-                NveDevApi, NveDirectHostApi, NveDirectHostEnv, NveEventBatch,
-                NveGestureDisposition, NveHostApi, NveHostCallbacks, NveIntrinsicSize,
-                NveLayoutApi, NveMapEntry, NvePropsRef, NveSizeConstraints, NveSurfaceApi,
-                SurfaceId, ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV,
-                NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+                DispatchResult, FrameId, HostServiceId, InterfaceId, NvAppHandle, NvBufferSlice,
+                NvComponentApi,
+                NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvEventBatch,
+                NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize,
+                NvLayoutApi, NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi,
+                SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV,
+                NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
             };
-            use $crate::NveApp;
+            use $crate::NvApp;
 
-            unsafe extern "C" fn __nve_create(surface_id: SurfaceId) -> NveAppHandle {
+            unsafe extern "C" fn __nv_create(surface_id: SurfaceId) -> NvAppHandle {
                 $crate::app::ffi_catch_unwind(
-                    "NveSurfaceApi::create",
+                    "NvSurfaceApi::create",
                     ::std::ptr::null_mut(),
                     || {
                         let canonical = SurfaceId::from_raw_or_null(surface_id.raw());
-                        let boxed = Box::new(<$app_ty as NveApp>::create(canonical));
-                        Box::into_raw(boxed) as NveAppHandle
+                        let boxed = Box::new(<$app_ty as NvApp>::create(canonical));
+                        Box::into_raw(boxed) as NvAppHandle
                     },
                 )
             }
 
-            unsafe extern "C" fn __nve_destroy(handle: NveAppHandle) {
+            unsafe extern "C" fn __nv_destroy(handle: NvAppHandle) {
                 if handle.is_null() {
                     return;
                 }
-                $crate::app::ffi_catch_unwind("NveSurfaceApi::destroy", (), || {
-                    // SAFETY: `handle` was allocated by `__nve_create` via `Box::into_raw` and is destroyed at most once.
+                $crate::app::ffi_catch_unwind("NvSurfaceApi::destroy", (), || {
+                    // SAFETY: `handle` was allocated by `__nv_create` via `Box::into_raw` and is destroyed at most once.
                     unsafe { drop(Box::from_raw(handle as *mut $app_ty)) };
                 });
             }
 
-            unsafe extern "C" fn __nve_render(
-                handle: NveAppHandle,
+            unsafe extern "C" fn __nv_render(
+                handle: NvAppHandle,
                 frame_id: FrameId,
-            ) -> NveBufferSlice {
+            ) -> NvBufferSlice {
                 if handle.is_null() {
-                    return NveBufferSlice::EMPTY;
+                    return NvBufferSlice::EMPTY;
                 }
                 $crate::app::ffi_catch_unwind(
-                    "NveSurfaceApi::render",
-                    NveBufferSlice::EMPTY,
+                    "NvSurfaceApi::render",
+                    NvBufferSlice::EMPTY,
                     || {
-                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                         let app = unsafe { &mut *(handle as *mut $app_ty) };
-                        NveBufferSlice::from_slice(app.render(frame_id))
+                        NvBufferSlice::from_slice(app.render(frame_id))
                     },
                 )
             }
 
-            unsafe extern "C" fn __nve_dispatch_events(
-                handle: NveAppHandle,
-                batch: NveEventBatch,
+            unsafe extern "C" fn __nv_dispatch_events(
+                handle: NvAppHandle,
+                batch: NvEventBatch,
             ) -> u32 {
                 if handle.is_null() {
                     return 0;
                 }
-                $crate::app::ffi_catch_unwind("NveSurfaceApi::dispatch_events", 0, || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvSurfaceApi::dispatch_events", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
-                    // SAFETY: Host guarantees `batch` points to readable `NveEvent` and byte arena slices for this call.
+                    // SAFETY: Host guarantees `batch` points to readable `NvEvent` and byte arena slices for this call.
                     let Ok(events) = (unsafe { ValidatedEvents::try_from_raw(batch) }) else {
                         return 0;
                     };
@@ -276,93 +276,93 @@ macro_rules! export_nve_app {
                 })
             }
 
-            unsafe extern "C" fn __nve_measure(
-                handle: NveAppHandle,
-                constraints: NveSizeConstraints,
-            ) -> NveIntrinsicSize {
+            unsafe extern "C" fn __nv_measure(
+                handle: NvAppHandle,
+                constraints: NvSizeConstraints,
+            ) -> NvIntrinsicSize {
                 if handle.is_null() {
-                    return NveIntrinsicSize {
+                    return NvIntrinsicSize {
                         width: 0.0,
                         height: 0.0,
                     };
                 }
                 $crate::app::ffi_catch_unwind(
-                    "NveLayoutApi::measure",
-                    NveIntrinsicSize {
+                    "NvLayoutApi::measure",
+                    NvIntrinsicSize {
                         width: 0.0,
                         height: 0.0,
                     },
                     || {
-                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                         let app = unsafe { &mut *(handle as *mut $app_ty) };
                         app.measure(constraints)
                     },
                 )
             }
 
-            unsafe extern "C" fn __nve_hit_test(
-                handle: NveAppHandle,
+            unsafe extern "C" fn __nv_hit_test(
+                handle: NvAppHandle,
                 x: f32,
                 y: f32,
                 pointer_phase: u8,
             ) -> u8 {
                 if handle.is_null() {
-                    return NveGestureDisposition::PassThrough as u8;
+                    return NvGestureDisposition::PassThrough as u8;
                 }
                 $crate::app::ffi_catch_unwind(
-                    "NveLayoutApi::hit_test",
-                    NveGestureDisposition::PassThrough as u8,
+                    "NvLayoutApi::hit_test",
+                    NvGestureDisposition::PassThrough as u8,
                     || {
-                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                         let app = unsafe { &mut *(handle as *mut $app_ty) };
                         app.hit_test(x, y, pointer_phase) as u8
                     },
                 )
             }
 
-            unsafe extern "C" fn __nve_set_props(
-                handle: NveAppHandle,
-                entries: *const NveMapEntry,
+            unsafe extern "C" fn __nv_set_props(
+                handle: NvAppHandle,
+                entries: *const NvMapEntry,
                 count: u32,
             ) -> u32 {
                 if handle.is_null() {
                     return 0;
                 }
-                $crate::app::ffi_catch_unwind("NveComponentApi::set_props", 0, || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvComponentApi::set_props", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     // SAFETY: Host guarantees `entries..entries+count` is readable for this call.
-                    let props = unsafe { NvePropsRef::from_raw_parts(entries, count) };
+                    let props = unsafe { NvPropsRef::from_raw_parts(entries, count) };
                     u32::from(app.set_props(props))
                 })
             }
 
-            unsafe extern "C" fn __nve_drain_emitted_events(
-                handle: NveAppHandle,
-            ) -> NveEventBatch {
+            unsafe extern "C" fn __nv_drain_emitted_events(
+                handle: NvAppHandle,
+            ) -> NvEventBatch {
                 if handle.is_null() {
-                    return NveEventBatch::EMPTY;
+                    return NvEventBatch::EMPTY;
                 }
                 $crate::app::ffi_catch_unwind(
-                    "NveComponentApi::drain_emitted_events",
-                    NveEventBatch::EMPTY,
+                    "NvComponentApi::drain_emitted_events",
+                    NvEventBatch::EMPTY,
                     || {
-                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                         let app = unsafe { &mut *(handle as *mut $app_ty) };
                         app.drain_emitted_events().as_raw_batch()
                     },
                 )
             }
 
-            unsafe extern "C" fn __nve_apply_hot_patch(
-                handle: NveAppHandle,
-                patch: NveBufferSlice,
+            unsafe extern "C" fn __nv_apply_hot_patch(
+                handle: NvAppHandle,
+                patch: NvBufferSlice,
             ) -> u32 {
                 if handle.is_null() {
                     return 0;
                 }
-                $crate::app::ffi_catch_unwind("NveDevApi::apply_hot_patch", 0, || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvDevApi::apply_hot_patch", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     // SAFETY: Host guarantees `patch` is readable for the duration of this call.
                     let raw = unsafe { patch.as_slice() };
@@ -374,30 +374,30 @@ macro_rules! export_nve_app {
                 })
             }
 
-            unsafe extern "C" fn __nve_snapshot_state(handle: NveAppHandle) -> NveBufferSlice {
+            unsafe extern "C" fn __nv_snapshot_state(handle: NvAppHandle) -> NvBufferSlice {
                 if handle.is_null() {
-                    return NveBufferSlice::EMPTY;
+                    return NvBufferSlice::EMPTY;
                 }
                 $crate::app::ffi_catch_unwind(
-                    "NveDevApi::snapshot_state",
-                    NveBufferSlice::EMPTY,
+                    "NvDevApi::snapshot_state",
+                    NvBufferSlice::EMPTY,
                     || {
-                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                         let app = unsafe { &mut *(handle as *mut $app_ty) };
-                        NveBufferSlice::from_slice(app.snapshot_state())
+                        NvBufferSlice::from_slice(app.snapshot_state())
                     },
                 )
             }
 
-            unsafe extern "C" fn __nve_restore_state(
-                handle: NveAppHandle,
-                state: NveBufferSlice,
+            unsafe extern "C" fn __nv_restore_state(
+                handle: NvAppHandle,
+                state: NvBufferSlice,
             ) {
                 if handle.is_null() {
                     return;
                 }
-                $crate::app::ffi_catch_unwind("NveDevApi::restore_state", (), || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvDevApi::restore_state", (), || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     // SAFETY: Host guarantees `state` is readable for the duration of this call.
                     let bytes = unsafe { state.as_slice() };
@@ -405,35 +405,35 @@ macro_rules! export_nve_app {
                 });
             }
 
-            unsafe extern "C" fn __nve_bind_host(
-                handle: NveAppHandle,
-                callbacks: *const NveHostCallbacks,
+            unsafe extern "C" fn __nv_bind_host(
+                handle: NvAppHandle,
+                callbacks: *const NvHostCallbacks,
             ) {
                 if handle.is_null() {
                     return;
                 }
-                $crate::app::ffi_catch_unwind("NveHostApi::bind_host", (), || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvHostApi::bind_host", (), || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     let bound = if callbacks.is_null() {
                         None
                     } else {
-                        // SAFETY: Non-null `callbacks` points to a valid `NveHostCallbacks` struct.
+                        // SAFETY: Non-null `callbacks` points to a valid `NvHostCallbacks` struct.
                         Some(unsafe { *callbacks })
                     };
                     app.bind_host(bound);
                 });
             }
 
-            unsafe extern "C" fn __nve_dispatch_host_events(
-                handle: NveAppHandle,
-                batch: NveBufferSlice,
+            unsafe extern "C" fn __nv_dispatch_host_events(
+                handle: NvAppHandle,
+                batch: NvBufferSlice,
             ) -> u32 {
                 if handle.is_null() {
                     return 0;
                 }
-                $crate::app::ffi_catch_unwind("NveHostApi::dispatch_host_events", 0, || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvHostApi::dispatch_host_events", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     // SAFETY: Host guarantees `batch` is readable for the duration of this call.
                     let bytes = unsafe { batch.as_slice() };
@@ -441,25 +441,25 @@ macro_rules! export_nve_app {
                 })
             }
 
-            unsafe extern "C" fn __nve_bind_direct_host(
-                handle: NveAppHandle,
-                env: *const NveDirectHostEnv,
+            unsafe extern "C" fn __nv_bind_direct_host(
+                handle: NvAppHandle,
+                env: *const NvDirectHostEnv,
             ) {
                 if handle.is_null() {
                     return;
                 }
-                $crate::app::ffi_catch_unwind("NveDirectHostApi::bind_direct_host", (), || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvDirectHostApi::bind_direct_host", (), || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     // SAFETY: `from_raw_checked` validates non-null, alignment, `abi_version`, and
-                    // `struct_size >= size_of::<NveDirectHostEnv>()` before reading the full struct.
-                    let bound = unsafe { NveDirectHostEnv::from_raw_checked(env) };
+                    // `struct_size >= size_of::<NvDirectHostEnv>()` before reading the full struct.
+                    let bound = unsafe { NvDirectHostEnv::from_raw_checked(env) };
                     app.bind_direct_host(bound);
                 });
             }
 
-            unsafe extern "C" fn __nve_dispatch_direct_completion(
-                handle: NveAppHandle,
+            unsafe extern "C" fn __nv_dispatch_direct_completion(
+                handle: NvAppHandle,
                 local_req_id: u64,
                 status: i32,
                 ptr: *const u8,
@@ -469,16 +469,16 @@ macro_rules! export_nve_app {
                     return 0;
                 }
                 $crate::app::ffi_catch_unwind(
-                    "NveDirectHostApi::dispatch_direct_completion",
+                    "NvDirectHostApi::dispatch_direct_completion",
                     0,
                     || {
-                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                         let app = unsafe { &mut *(handle as *mut $app_ty) };
                         // SAFETY: Host guarantees `(ptr, len)` is readable for this synchronous call.
                         let Some(bytes) = (unsafe { $crate::abi::sink_bytes(ptr, len) }) else {
                             return u32::from(app.dispatch_direct_completion(
                                 local_req_id,
-                                $crate::abi::NveModStatus::Codec.as_i32(),
+                                $crate::abi::NvModStatus::Codec.as_i32(),
                                 &[],
                             ));
                         };
@@ -487,8 +487,8 @@ macro_rules! export_nve_app {
                 )
             }
 
-            unsafe extern "C" fn __nve_dispatch_direct_event(
-                handle: NveAppHandle,
+            unsafe extern "C" fn __nv_dispatch_direct_event(
+                handle: NvAppHandle,
                 service_id: HostServiceId,
                 event_id: u32,
                 flags: u32,
@@ -498,8 +498,8 @@ macro_rules! export_nve_app {
                 if handle.is_null() {
                     return 0;
                 }
-                $crate::app::ffi_catch_unwind("NveDirectHostApi::dispatch_direct_event", 0, || {
-                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                $crate::app::ffi_catch_unwind("NvDirectHostApi::dispatch_direct_event", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
                     // SAFETY: Host guarantees `(ptr, len)` is readable for this synchronous call.
                     let Some(bytes) = (unsafe { $crate::abi::sink_bytes(ptr, len) }) else {
@@ -509,52 +509,52 @@ macro_rules! export_nve_app {
                 })
             }
 
-            static __NVE_SURFACE_API: NveSurfaceApi = NveSurfaceApi {
-                create: __nve_create,
-                destroy: __nve_destroy,
-                render: __nve_render,
-                dispatch_events: __nve_dispatch_events,
+            static __NV_SURFACE_API: NvSurfaceApi = NvSurfaceApi {
+                create: __nv_create,
+                destroy: __nv_destroy,
+                render: __nv_render,
+                dispatch_events: __nv_dispatch_events,
             };
 
-            static __NVE_LAYOUT_API: NveLayoutApi = NveLayoutApi {
-                measure: __nve_measure,
-                hit_test: __nve_hit_test,
+            static __NV_LAYOUT_API: NvLayoutApi = NvLayoutApi {
+                measure: __nv_measure,
+                hit_test: __nv_hit_test,
             };
 
-            static __NVE_COMPONENT_API: NveComponentApi = NveComponentApi {
-                set_props: __nve_set_props,
-                drain_emitted_events: __nve_drain_emitted_events,
+            static __NV_COMPONENT_API: NvComponentApi = NvComponentApi {
+                set_props: __nv_set_props,
+                drain_emitted_events: __nv_drain_emitted_events,
             };
 
-            static __NVE_DEV_API: NveDevApi = NveDevApi {
-                apply_hot_patch: __nve_apply_hot_patch,
-                snapshot_state: __nve_snapshot_state,
-                restore_state: __nve_restore_state,
+            static __NV_DEV_API: NvDevApi = NvDevApi {
+                apply_hot_patch: __nv_apply_hot_patch,
+                snapshot_state: __nv_snapshot_state,
+                restore_state: __nv_restore_state,
             };
 
-            static __NVE_HOST_API: NveHostApi = NveHostApi {
-                bind_host: __nve_bind_host,
-                dispatch_host_events: __nve_dispatch_host_events,
+            static __NV_HOST_API: NvHostApi = NvHostApi {
+                bind_host: __nv_bind_host,
+                dispatch_host_events: __nv_dispatch_host_events,
             };
 
-            static __NVE_DIRECT_HOST_API: NveDirectHostApi = NveDirectHostApi {
-                bind_direct_host: __nve_bind_direct_host,
-                dispatch_direct_completion: __nve_dispatch_direct_completion,
-                dispatch_direct_event: __nve_dispatch_direct_event,
+            static __NV_DIRECT_HOST_API: NvDirectHostApi = NvDirectHostApi {
+                bind_direct_host: __nv_bind_direct_host,
+                dispatch_direct_completion: __nv_dispatch_direct_completion,
+                dispatch_direct_event: __nv_dispatch_direct_event,
             };
 
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $symbol(interface_id: InterfaceId) -> *const c_void {
                 match interface_id {
-                    NVE_IFACE_SURFACE => &__NVE_SURFACE_API as *const NveSurfaceApi as *const c_void,
-                    NVE_IFACE_LAYOUT => &__NVE_LAYOUT_API as *const NveLayoutApi as *const c_void,
-                    NVE_IFACE_COMPONENT => {
-                        &__NVE_COMPONENT_API as *const NveComponentApi as *const c_void
+                    NV_IFACE_SURFACE => &__NV_SURFACE_API as *const NvSurfaceApi as *const c_void,
+                    NV_IFACE_LAYOUT => &__NV_LAYOUT_API as *const NvLayoutApi as *const c_void,
+                    NV_IFACE_COMPONENT => {
+                        &__NV_COMPONENT_API as *const NvComponentApi as *const c_void
                     }
-                    NVE_IFACE_DEV => &__NVE_DEV_API as *const NveDevApi as *const c_void,
-                    NVE_IFACE_HOST => &__NVE_HOST_API as *const NveHostApi as *const c_void,
-                    NVE_IFACE_DIRECT_HOST => {
-                        &__NVE_DIRECT_HOST_API as *const NveDirectHostApi as *const c_void
+                    NV_IFACE_DEV => &__NV_DEV_API as *const NvDevApi as *const c_void,
+                    NV_IFACE_HOST => &__NV_HOST_API as *const NvHostApi as *const c_void,
+                    NV_IFACE_DIRECT_HOST => {
+                        &__NV_DIRECT_HOST_API as *const NvDirectHostApi as *const c_void
                     }
                     _ => ::std::ptr::null(),
                 }

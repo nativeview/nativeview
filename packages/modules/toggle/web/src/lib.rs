@@ -1,18 +1,18 @@
-//! Web DOM & SSR adapter for `nve-toggle` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-toggle` (`WebTableSystem`).
 //!
 //! Syncs `role="switch"`, `aria-checked`, `aria-disabled`, `aria-label`, and
-//! `data-nve-toggle-checked` without overriding the element tag or touching child nodes, so
-//! attaching `nve.toggle` onto `nve-ui::Switch` preserves its interactive fallback children.
+//! `data-nv-toggle-checked` without overriding the element tag or touching child nodes, so
+//! attaching `nv.toggle` onto `nativeview-ui::Switch` preserves its interactive fallback children.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use core::fmt::Write as _;
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSet, TableSlot};
-use nve_tables::tables::{Accessibility, Interaction};
-use nve_toggle::Toggle;
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::{Accessibility, Interaction};
+use nativeview_toggle::Toggle;
 
 /// Core `Accessibility` / `Interaction` ownership flags shared identically by SSR and live DOM.
 struct CoreToggleAttrs {
@@ -38,7 +38,7 @@ impl CoreToggleAttrs {
     }
 }
 
-/// `WebTableSystem` plugin for [`Toggle`] (`nve.toggle`).
+/// `WebTableSystem` plugin for [`Toggle`] (`nv.toggle`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToggleWebSystem;
 
@@ -46,7 +46,7 @@ impl ToggleWebSystem {
     fn write_tint_var(tint: Option<Rgba>, out: &mut String) {
         if let Some(c) = tint {
             let a = f32::from(c.a()) / 255.0;
-            let _ = write!(out, "--nve-toggle-tint:rgba({},{},{},{a:.3});", c.r(), c.g(), c.b());
+            let _ = write!(out, "--nv-toggle-tint:rgba({},{},{},{a:.3});", c.r(), c.g(), c.b());
         }
     }
 }
@@ -88,9 +88,9 @@ impl WebTableSystem for ToggleWebSystem {
         if !core.label && !label.is_empty() {
             write_attr("aria-label", label, out);
         }
-        write_attr("data-nve-toggle-checked", checked_str, out);
+        write_attr("data-nv-toggle-checked", checked_str, out);
         if row.disabled() {
-            write_attr("data-nve-toggle-disabled", "true", out);
+            write_attr("data-nv-toggle-disabled", "true", out);
         }
     }
 
@@ -129,11 +129,11 @@ impl WebTableSystem for ToggleWebSystem {
             (!label.is_empty()).then_some(label),
         );
 
-        ctx.set_attr(node, "data-nve-toggle-checked", checked_str);
+        ctx.set_attr(node, "data-nv-toggle-checked", checked_str);
         if row.disabled() {
-            ctx.set_attr(node, "data-nve-toggle-disabled", "true");
+            ctx.set_attr(node, "data-nv-toggle-disabled", "true");
         } else {
-            ctx.remove_attr(node, "data-nve-toggle-disabled");
+            ctx.remove_attr(node, "data-nv-toggle-disabled");
         }
 
         let mut css = String::new();
@@ -145,10 +145,10 @@ impl WebTableSystem for ToggleWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_engine::StoreBackend;
-    use nve_store::ChangeSet;
-    use nve_tables::tables::{AriaRole, AriaTriState, TextContent};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::ChangeSet;
+    use nativeview_tables::tables::{AriaRole, AriaTriState, TextContent};
 
     #[test]
     fn toggle_web_syncs_attrs_and_preserves_switch_children_without_duplicate_aria() {
@@ -164,7 +164,7 @@ mod tests {
             .label("Wi-Fi")
             .tint(Some(Rgba::rgb(52, 199, 89)));
 
-        // Emulate `nve-ui::Switch` attaching `Accessibility` + visual child + `Toggle`.
+        // Emulate `nativeview-ui::Switch` attaching `Accessibility` + visual child + `Toggle`.
         tx.edit::<Accessibility>(switch_node)
             .role(Some(AriaRole::Switch))
             .checked(Some(AriaTriState::False))
@@ -186,7 +186,7 @@ mod tests {
         assert!(html.contains("aria-checked=\"true\""), "{html}");
         assert!(html.contains("aria-disabled=\"true\""), "{html}");
         assert!(html.contains("aria-label=\"Wi-Fi\""), "{html}");
-        assert!(html.contains("data-nve-toggle-checked=\"true\""), "{html}");
+        assert!(html.contains("data-nv-toggle-checked=\"true\""), "{html}");
         assert!(html.contains(">thumb<"), "must preserve Switch fallback children: {html}");
         assert_eq!(
             html.matches("aria-label=\"Dark mode\"").count(),
@@ -203,7 +203,7 @@ mod tests {
         web.commit(&store, &changes2).expect("commit toggle update");
         let attrs = web.renderer().plugin_attrs(standalone);
         assert!(attrs.iter().any(|(k, v)| k == "aria-checked" && v == "false"));
-        assert!(attrs.iter().any(|(k, v)| k == "data-nve-toggle-checked" && v == "false"));
+        assert!(attrs.iter().any(|(k, v)| k == "data-nv-toggle-checked" && v == "false"));
         assert!(!attrs.iter().any(|(k, _)| k == "aria-disabled"));
 
         // Core `Accessibility` on `switch_node` owns role/aria-checked/aria-label (not in plugin_attrs).

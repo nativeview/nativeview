@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-const nveWebEntry = decodeURIComponent(
+const nvWebEntry = decodeURIComponent(
   new URL('../src/index.ts', import.meta.url).pathname,
 ).replace(/^\/([A-Za-z]:)/, '$1');
 
@@ -10,7 +10,7 @@ export default defineConfig({
   resolve: {
     preserveSymlinks: true,
     alias: {
-      '@nve/web': nveWebEntry,
+      '@nativeview/web': nvWebEntry,
     },
   },
   optimizeDeps: {

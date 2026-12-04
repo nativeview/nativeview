@@ -1,15 +1,15 @@
-//! Skia adapter for `nve-toggle` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-toggle` (`SkiaTableSystem`).
 //!
 //! Paints a clean rounded capsule track + circular thumb when a [`Toggle`] node has no fallback
-//! visual children, and defers immediately (`return false`) when children exist so `nve-ui::Switch`
+//! visual children, and defers immediately (`return false`) when children exist so `nativeview-ui::Switch`
 //! renders its own track/thumb children seamlessly.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{Display, Layout};
-use nve_toggle::Toggle;
+use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::tables::{Display, Layout};
+use nativeview_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 
 #[inline]
@@ -19,7 +19,7 @@ fn is_non_visual_child(store: &NodeStore, child: NodeId) -> bool {
         .is_some_and(|l| l.display() == Display::None)
 }
 
-/// `SkiaTableSystem` plugin painting standalone [`Toggle`] (`nve.toggle`) nodes natively via Skia.
+/// `SkiaTableSystem` plugin painting standalone [`Toggle`] (`nv.toggle`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToggleSkiaSystem;
 
@@ -37,7 +37,7 @@ impl SkiaTableSystem for ToggleSkiaSystem {
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
-        // Defer to visual fallback children (e.g. `nve-ui::Switch` track/thumb), but ignore
+        // Defer to visual fallback children (e.g. `nativeview-ui::Switch` track/thumb), but ignore
         // non-visual form/hidden children (`HiddenInput` or `display: none`).
         if store
             .children(node)

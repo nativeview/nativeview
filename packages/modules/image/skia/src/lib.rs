@@ -1,6 +1,6 @@
-//! Skia direct-paint leaf adapter for `nve.image` (`ImageSkiaSystem`).
+//! Skia direct-paint leaf adapter for `nv.image` (`ImageSkiaSystem`).
 //!
-//! Connects [`nve_image::Image`] and [`nve_image::ImageCache`] to `nve-backend-skia` through the
+//! Connects [`nativeview_image::Image`] and [`nativeview_image::ImageCache`] to `nativeview-backend-skia` through the
 //! generic `SkiaTableSystem::draw_direct` + `DirectPluginCache` extension point.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -10,17 +10,17 @@ mod codec;
 
 use std::sync::Arc;
 
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     rect_is_valid, DirectPaintCtx, MemoryPressureLevel, PluginCanvas, SkiaPaintPhase,
     SkiaTableRegistry, SkiaTableSystem,
 };
-use nve_engine::LayoutRect;
-use nve_image::{
+use nativeview_engine::LayoutRect;
+use nativeview_image::{
     compute_decode_bucket, compute_matrix_sampling_flags, compute_placement_scaled,
     format_encoded_bytes_key, read_image_src, resolve_sampling_mode, Image, ImageCache, ImageFit,
     ImageLookup, ImageSampling, ImageSlotHandle, ImageSrcView, ResolvedSampling,
 };
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
 use skia_safe::canvas::SrcRectConstraint;
 use skia_safe::{
     color_filters, BlendMode, Canvas, Color, CubicResampler, FilterMode, MipmapMode, Paint, Rect,
@@ -30,7 +30,7 @@ use skia_safe::{
 pub use cache::{ImageCacheStats, ImagePresenterCache, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES};
 pub use codec::register_skia_image_decoder;
 
-/// Direct-paint [`SkiaTableSystem`] for [`Image`] (`nve.image`).
+/// Direct-paint [`SkiaTableSystem`] for [`Image`] (`nv.image`).
 ///
 /// Paints in [`SkiaPaintPhase::BeforeBorders`] (after background fill, strictly before inset
 /// shadows, borders, text, and children) with a lock-free, zero-allocation warm fast path.
@@ -47,7 +47,7 @@ impl Default for ImageSkiaSystem {
 
 impl ImageSkiaSystem {
     /// Creates an [`ImageSkiaSystem`] backed by [`ImageCache::shared()`] and registers Skia's
-    /// native `Codec` decoder with `nve-image`.
+    /// native `Codec` decoder with `nativeview-image`.
     ///
     /// **Single-host note:** [`ImageCache::shared()`] holds a single process-wide wake sink, so
     /// this constructor assumes one live desktop host per process. Multi-host or isolated

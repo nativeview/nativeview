@@ -9,11 +9,11 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use js_sys::{Array, Function, Reflect, Uint8Array};
-use nve_rpc::{classify_http_reply, RawReply, TransportError};
+use nativeview_rpc::{classify_http_reply, RawReply, TransportError};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
-export function nveStartFetch(url, body, ct, creds, auth, timeoutMs, maxBytes, onDone) {
+export function nvStartFetch(url, body, ct, creds, auth, timeoutMs, maxBytes, onDone) {
   const reqBody = body.slice();
   const ac = new AbortController();
   let timedOut = false;
@@ -67,8 +67,8 @@ export function nveStartFetch(url, body, ct, creds, auth, timeoutMs, maxBytes, o
       }
       return [
         res.status,
-        res.headers.get("nve-error-kind") || "",
-        res.headers.get("nve-invalidate") || "",
+        res.headers.get("nv-error-kind") || "",
+        res.headers.get("nv-invalidate") || "",
         out
       ];
     } catch (e) {
@@ -93,18 +93,18 @@ export function nveStartFetch(url, body, ct, creds, auth, timeoutMs, maxBytes, o
   };
 }
 
-export function nvePerfNowMs() {
+export function nvPerfNowMs() {
   return (globalThis.performance && typeof globalThis.performance.now === "function")
     ? globalThis.performance.now()
     : Date.now();
 }
 
-export function nveAttachLifecycle(onFocus, onOnline) {
+export function nvAttachLifecycle(onFocus, onOnline) {
   const doc = globalThis.document;
   const win = globalThis.window;
   let lastFocus = -1000;
   const fireFocus = () => {
-    const now = nvePerfNowMs();
+    const now = nvPerfNowMs();
     if (now - lastFocus < 100) return;
     lastFocus = now;
     onFocus();
@@ -125,8 +125,8 @@ export function nveAttachLifecycle(onFocus, onOnline) {
 }
 "#)]
 extern "C" {
-    #[wasm_bindgen(js_name = nveStartFetch)]
-    fn nve_start_fetch(
+    #[wasm_bindgen(js_name = nvStartFetch)]
+    fn nv_start_fetch(
         url: &str,
         body: &[u8],
         ct: &str,
@@ -137,11 +137,11 @@ extern "C" {
         on_done: &JsValue,
     ) -> Function;
 
-    #[wasm_bindgen(js_name = nvePerfNowMs)]
-    fn nve_perf_now_ms() -> f64;
+    #[wasm_bindgen(js_name = nvPerfNowMs)]
+    fn nv_perf_now_ms() -> f64;
 
-    #[wasm_bindgen(js_name = nveAttachLifecycle)]
-    fn nve_attach_lifecycle(on_focus: &JsValue, on_online: &JsValue) -> Function;
+    #[wasm_bindgen(js_name = nvAttachLifecycle)]
+    fn nv_attach_lifecycle(on_focus: &JsValue, on_online: &JsValue) -> Function;
 }
 
 struct PromiseState {
@@ -204,7 +204,7 @@ pub(crate) async fn execute_js_fetch(
         }
     });
 
-    let abort_fn = nve_start_fetch(
+    let abort_fn = nv_start_fetch(
         url,
         body,
         content_type,
@@ -275,7 +275,7 @@ fn map_js_error(err: &JsValue) -> TransportError {
 
 #[inline]
 pub(crate) fn perf_now_ms() -> u64 {
-    let raw = nve_perf_now_ms();
+    let raw = nv_perf_now_ms();
     if raw.is_finite() && raw >= 0.0 {
         raw as u64
     } else {
@@ -301,7 +301,7 @@ pub(crate) fn attach_js_lifecycle(
 ) -> JsLifecycleInner {
     let focus_cb = Closure::wrap(on_focus);
     let online_cb = Closure::wrap(on_online);
-    let detach = nve_attach_lifecycle(focus_cb.as_ref(), online_cb.as_ref());
+    let detach = nv_attach_lifecycle(focus_cb.as_ref(), online_cb.as_ref());
     JsLifecycleInner {
         detach,
         _on_focus: focus_cb,

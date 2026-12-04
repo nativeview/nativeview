@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use nve_abi::ValidatedEvent;
+use nativeview_abi::ValidatedEvent;
 
 use super::{Disposition, InputKinds};
 
@@ -137,7 +137,7 @@ impl<T: ?Sized> InputChain<T> {
     fn take_next(
         &mut self,
         after: Option<InputHookId>,
-        kind: nve_abi::InteractionEvent,
+        kind: nativeview_abi::InteractionEvent,
     ) -> Option<(InputHookId, Box<T>)> {
         let start = after.map_or(0, |a| self.slots.partition_point(|s| s.id <= a));
         self.slots[start..].iter_mut().find_map(|s| {

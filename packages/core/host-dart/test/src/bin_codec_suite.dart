@@ -2,7 +2,7 @@ import 'dart:collection' show ListMixin;
 import 'dart:convert' show utf8;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 

@@ -3,14 +3,14 @@
 //! `topmost_open_modal`, the index applies the shared predicate) plus a behavioral cross-check
 //! that the shared predicate, the layout scene and focus recovery agree.
 
-use nve_abi::InteractionEvent;
-use nve_arch_invariants::repo_index;
-use nve_engine::Viewport;
-use nve_layout::{LaidOutScene, TaffyStoreLayout};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::semantics::topmost_open_modal;
-use nve_tables::tables::{
+use nativeview_abi::InteractionEvent;
+use nativeview_arch_invariants::repo_index;
+use nativeview_engine::Viewport;
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::semantics::topmost_open_modal;
+use nativeview_tables::tables::{
     Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
 };
 
@@ -39,7 +39,7 @@ fn effective_display_and_top_layer_have_one_definition() {
         for (i, line) in text.lines().enumerate() {
             let resolves = line.contains("if let Some(")
                 && (line.contains("get_prop(Layout::DISPLAY)")
-                    || line.contains("get_prop(NveLayout::DISPLAY)"));
+                    || line.contains("get_prop(NvLayout::DISPLAY)"));
             if resolves && path != "packages/core/layout/src/scene/style_cascade.rs" {
                 display_resolvers.push(format!("{path}:{}", i + 1));
             }
@@ -62,7 +62,7 @@ fn effective_display_and_top_layer_have_one_definition() {
         .expect("top_layer.rs");
     assert!(
         index_src.contains("walk_top_layer_chain("),
-        "[INV:top-layer-single-definition] TopLayerIndex must apply the shared nve-tables predicate"
+        "[INV:top-layer-single-definition] TopLayerIndex must apply the shared nativeview-tables predicate"
     );
 }
 

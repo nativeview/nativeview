@@ -1,4 +1,4 @@
-# Keep NVE clipboard Android adapters and JNI Direct-FFI bridge intact under R8/ProGuard.
--keep class dev.nve.clipboard.** { *; }
--keep class dev.nve.hybrid.ClipboardHostBridge { native <methods>; }
--keep class dev.nve.hybrid.ClipboardHostRegistration { *; }
+# Keep NV clipboard Android adapters and JNI Direct-FFI bridge intact under R8/ProGuard.
+-keep class io.github.nativeview.clipboard.** { *; }
+-keep class io.github.nativeview.hybrid.ClipboardHostBridge { native <methods>; }
+-keep class io.github.nativeview.hybrid.ClipboardHostRegistration { *; }

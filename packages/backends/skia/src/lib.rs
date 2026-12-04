@@ -4,7 +4,7 @@
 //! [`StoreLayoutEngine`] (defaulting to [`TaffyStoreLayout`]), maintains a local-space retained
 //! [`CompositorScene`] with flat `Copy` property trees, draws exclusively through the Skia API
 //! (CPU raster surface, plus optional GPU `skia-metal` / `skia-vulkan` / `skia-d3d`), and
-//! dispatches optional capability modules (`nve-svg-skia`, `nve-canvas-skia`, 3P plugins) through
+//! dispatches optional capability modules (`nativeview-svg-skia`, `nativeview-canvas-skia`, 3P plugins) through
 //! [`SkiaTableRegistry`] with zero compile-time module dependencies.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -34,19 +34,19 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nve_abi::{ColorRgba, EventBatchBuf, NodeId, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
-use nve_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
+use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
+use nativeview_store::{ChangeSet, NodeStore};
 
-pub use nve_engine::InteractionTracker;
+pub use nativeview_engine::InteractionTracker;
 
 static NEXT_PLUGIN_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub(crate) fn next_plugin_epoch() -> u64 {
-    nve_resources::next_nonzero_u64(&NEXT_PLUGIN_EPOCH)
+    nativeview_resources::next_nonzero_u64(&NEXT_PLUGIN_EPOCH)
 }
 
 
@@ -72,20 +72,20 @@ pub use gpu::{
 };
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
-pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
-pub use nve_tables::layout_ext::{
+pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+pub use nativeview_tables::layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
     PositionInsets, PositionMode,
 };
-pub use nve_tables::paint::{
+pub use nativeview_tables::paint::{
     lerp_color_premul, sample_gradient_stops, BackgroundFill, GradientStop, LinearGradient,
     RadialGradient,
 };
-pub use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
-pub use nve_tables::tables::{BoxShadow, Display};
-pub use nve_tables::transform::Transform2D;
-pub use nve_tables::{RowPatch, StylePatchExt};
+pub use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+pub use nativeview_tables::tables::{BoxShadow, Display};
+pub use nativeview_tables::transform::Transform2D;
+pub use nativeview_tables::{RowPatch, StylePatchExt};
 pub use paint_op::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
@@ -97,7 +97,7 @@ pub use table_system::{
     SkiaTableSystem, TextureFilter, TextureRects,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
-pub use nve_engine::editing::{
+pub use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
     word_bounds_at, ShapedLineLayout, VisualGraphemeCluster,
@@ -186,8 +186,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline] pub fn set_plugin_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) { self.table_registry.set_wake_sink(sink); }
     #[inline] pub fn clear_plugin_wake_pending(&self) { self.table_registry.clear_wake_pending(); }
     #[inline] pub fn on_gpu_context_lost(&self) { self.table_registry.on_gpu_context_lost(); }
-    #[inline] pub fn external_frames(&self) -> &Arc<nve_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
-    #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nve_resources::external_frame::ExternalFrameSource>) -> nve_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
+    #[inline] pub fn external_frames(&self) -> &Arc<nativeview_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
+    #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nativeview_resources::external_frame::ExternalFrameSource>) -> nativeview_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
     #[inline] pub fn table_events(&self) -> &EventBatchBuf { &self.table_events }
     #[inline] pub fn table_events_mut(&mut self) -> &mut EventBatchBuf { &mut self.table_events }
     pub fn text_engine(&self) -> &Arc<CosmicTextEngine> { &self.text_engine }
@@ -247,7 +247,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Sets the `@media` environment; a change re-lays out and fully repaints on the next commit.
-    pub fn set_media_env(&mut self, env: nve_tables::media::MediaEnv) -> bool {
+    pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> bool {
         let changed = self.layout_tree.set_media_env(env);
         self.viewport_dirty |= changed;
         changed
@@ -292,7 +292,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     pub fn overlay_contains_point(
         &self,
         store: &NodeStore,
-        ro: nve_layout::ResolvedOverlay,
+        ro: nativeview_layout::ResolvedOverlay,
         x: f32,
         y: f32,
     ) -> bool {

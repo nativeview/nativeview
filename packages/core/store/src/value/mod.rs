@@ -5,8 +5,8 @@ mod grid_line;
 mod length;
 mod opt;
 
-use nve_abi::table::{FieldKind, OptEncoding, ValueSetDesc};
-use nve_abi::SurfaceId;
+use nativeview_abi::table::{FieldKind, OptEncoding, ValueSetDesc};
+use nativeview_abi::SurfaceId;
 
 pub use grid_line::GridLine;
 pub use length::Length;
@@ -26,7 +26,7 @@ pub trait WordValue: Copy {
     /// Optionality & bit-encoding discriminator hashed into `TableDesc::schema_hash`.
     const OPT_ENCODING: OptEncoding = OptEncoding::Required;
     /// Named values (`WordEnum` variants, `word_flags!` bits), mirrored to hosts as
-    /// `NVE_<TYPE>_<VALUE>` by codegen so foreign code never hand-copies them.
+    /// `NV_<TYPE>_<VALUE>` by codegen so foreign code never hand-copies them.
     const VALUES: Option<&'static ValueSetDesc> = None;
     fn to_bits(self) -> u32;
     fn from_bits(bits: u32) -> Self;
@@ -300,9 +300,9 @@ macro_rules! impl_abi_word_enum {
     };
 }
 
-impl_abi_word_enum!(nve_abi::FlexDirection, opt_bits = 3);
+impl_abi_word_enum!(nativeview_abi::FlexDirection, opt_bits = 3);
 
-impl<E: nve_abi::EventEnum> WordValue for nve_abi::EventSet<E> {
+impl<E: nativeview_abi::EventEnum> WordValue for nativeview_abi::EventSet<E> {
     const BITS: u8 = 32;
     const KIND: FieldKind = FieldKind::U32;
     #[inline(always)]
@@ -360,14 +360,14 @@ impl Rgba {
 }
 
 /// Both pack `r | g << 8 | b << 16 | a << 24`: theme / style colors become table words for free.
-impl From<nve_abi::ColorRgba> for Rgba {
+impl From<nativeview_abi::ColorRgba> for Rgba {
     #[inline(always)]
-    fn from(c: nve_abi::ColorRgba) -> Self {
+    fn from(c: nativeview_abi::ColorRgba) -> Self {
         Self(c.to_u32())
     }
 }
 
-impl From<Rgba> for nve_abi::ColorRgba {
+impl From<Rgba> for nativeview_abi::ColorRgba {
     #[inline(always)]
     fn from(c: Rgba) -> Self {
         Self::from_u32(c.0)
@@ -398,7 +398,7 @@ pub const fn bitflags_width(all_mask: u32) -> u8 {
 }
 
 /// Declares a packed `#[repr(transparent)]` bitflags type backed by `u8` / `u16` / `u32` that
-/// wraps `nve_abi::define_bitflags!` and automatically implements `Default`, [`WordValue`], and
+/// wraps `nativeview_abi::define_bitflags!` and automatically implements `Default`, [`WordValue`], and
 /// (for `u8`/`u16`) [`OptWord`] with exact compile-time bit widths.
 #[macro_export]
 macro_rules! word_flags {
@@ -475,7 +475,7 @@ macro_rules! word_flags {
 macro_rules! __word_flags_values {
     ($name:ident; $($flag:ident),*) => {
         impl $name {
-            /// Named flag bits mirrored to hosts as `NVE_<TYPE>_<FLAG>` masks.
+            /// Named flag bits mirrored to hosts as `NV_<TYPE>_<FLAG>` masks.
             pub const VALUE_SET: $crate::__private::ValueSetDesc = $crate::__private::ValueSetDesc {
                 name: stringify!($name),
                 flags: true,

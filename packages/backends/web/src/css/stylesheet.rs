@@ -4,11 +4,11 @@
 
 use std::rc::Rc;
 
-use nve_abi::hash::HashSet;
-use nve_tables::tables::{
+use nativeview_abi::hash::HashSet;
+use nativeview_tables::tables::{
     Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
 };
-use nve_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::{
     format_content_class_with, format_plugin_class, write_store_node_css_scoped, CssClassNaming,
@@ -17,8 +17,8 @@ use crate::media_css::{
     compile_node_container_rules_view_with, compile_node_media_rules_view_with,
     CompiledConditionalRule, ConditionalTier, ConditionalTierCss,
 };
-use nve_tables::container::ContainerRules;
-use nve_tables::media::container_display_allowed;
+use nativeview_tables::container::ContainerRules;
+use nativeview_tables::media::container_display_allowed;
 use crate::state_css::{
     compile_node_state_rules_view_with, format_cursor_rule_with, CompiledStateRule,
 };
@@ -135,7 +135,7 @@ impl ResolvedNodeStyle {
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
 #[derive(Default)]
 pub struct StyleSheetCache {
-    /// Optional per-surface ID/anchor scope (`data-nve-scope` on non-root island mounts).
+    /// Optional per-surface ID/anchor scope (`data-nv-scope` on non-root island mounts).
     pub(crate) id_scope: Option<String>,
     pub(crate) class_naming: CssClassNaming,
     pub(crate) naming_explicit: bool,
@@ -209,7 +209,7 @@ impl StyleSheetCache {
     }
 
     /// Pre-seeds known SSR class hashes so live hydration never re-inserts rules already in
-    /// `<style data-nve-ssr>`. When [`Self::set_class_naming`] has not been called and no live
+    /// `<style data-nv-ssr>`. When [`Self::set_class_naming`] has not been called and no live
     /// rules have been emitted yet, infers `Readable` vs `Compact` from the seeded SSR tokens so
     /// mixed debug/release SSR + WASM builds stay in lockstep.
     pub fn seed_ssr_hashes<'a>(&mut self, hashes: impl IntoIterator<Item = &'a str>) {
@@ -308,7 +308,7 @@ impl StyleSheetCache {
             if self.state_seen.insert(sr.class_name.clone()) {
                 let tier = sr.state.cascade_tier().unwrap_or(0).min(STATE_TIER_COUNT - 1);
                 #[cfg(target_arch = "wasm32")]
-                self.pending_state[tier].push(format!("@layer nve-st{tier}{{{}}}", sr.to_css_rule()));
+                self.pending_state[tier].push(format!("@layer nv-st{tier}{{{}}}", sr.to_css_rule()));
                 self.state[tier].push(sr);
             }
         }
@@ -327,7 +327,7 @@ impl StyleSheetCache {
             return;
         }
         #[cfg(target_arch = "wasm32")]
-        self.pending_structural.push(format!("@layer nve-s{{.{cls}{{{decls}}}}}"));
+        self.pending_structural.push(format!("@layer nv-s{{.{cls}{{{decls}}}}}"));
         self.structural.push((cls, decls));
     }
 
@@ -341,8 +341,8 @@ impl StyleSheetCache {
     }
 
     /// Serializes all accumulated rules (structural, then `@media`, then ordered state tiers)
-    /// into CSS Cascade Layers so SSR `<style data-nve-ssr>` and live `adoptedStyleSheets`
-    /// maintain identical tier ordering (`nve-base < nve-s < nve-m < nve-cq < nve-st0..4`).
+    /// into CSS Cascade Layers so SSR `<style data-nv-ssr>` and live `adoptedStyleSheets`
+    /// maintain identical tier ordering (`nv-base < nv-s < nv-m < nv-cq < nv-st0..4`).
     pub fn serialize_css(&self) -> (String, Vec<String>) {
         self.serialize_css_since(CssWatermark::default())
     }
@@ -355,7 +355,7 @@ impl StyleSheetCache {
         let mut hashes = Vec::new();
         let structural = self.structural.get(mark.structural..).unwrap_or_default();
         if !structural.is_empty() {
-            css.push_str("@layer nve-s{");
+            css.push_str("@layer nv-s{");
             for (cls, decls) in structural {
                 css.push('.');
                 css.push_str(cls);
@@ -384,7 +384,7 @@ impl StyleSheetCache {
             if tier.is_empty() {
                 continue;
             }
-            let _ = write!(css, "@layer nve-st{tier_idx}{{");
+            let _ = write!(css, "@layer nv-st{tier_idx}{{");
             for sr in tier {
                 sr.write_css_rule_into(&mut css);
                 hashes.push(sr.class_name.clone());
@@ -469,17 +469,17 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         ..ResolvedNodeStyle::default()
     };
     if id == NodeId::ROOT {
-        out.classes.push_str("nve nve-r");
+        out.classes.push_str("nv nv-r");
     } else {
-        out.classes.push_str("nve");
+        out.classes.push_str("nv");
         if store.is_inline(id) {
-            out.classes.push_str(" nve-i");
+            out.classes.push_str(" nv-i");
         } else if store.is_inline_context_root(id) && !store.children(id).is_empty() {
-            out.classes.push_str(" nve-p");
+            out.classes.push_str(" nv-p");
         }
     }
     // Scroll-container marker: snapshot restore, hydration DSD promotion, and `wasm_snapshot`
-    // locate scroll offsets via `.nve-s` in DOM order. `nve-sy` / `nve-sx` name the scrolling
+    // locate scroll offsets via `.nv-s` in DOM order. `nv-sy` / `nv-sx` name the scrolling
     // axes so the base layer can keep scroll content at its natural size on those axes.
     let mut has_sy = false;
     let mut has_sx = false;
@@ -488,28 +488,28 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         has_sy = matches!(axes, ScrollAxes::Vertical | ScrollAxes::Both);
         has_sx = matches!(axes, ScrollAxes::Horizontal | ScrollAxes::Both);
         out.classes.push_str(match axes {
-            ScrollAxes::Vertical => " nve-s nve-sy",
-            ScrollAxes::Horizontal => " nve-s nve-sx",
-            ScrollAxes::Both => " nve-s nve-sy nve-sx",
-            ScrollAxes::None => " nve-s",
+            ScrollAxes::Vertical => " nv-s nv-sy",
+            ScrollAxes::Horizontal => " nv-s nv-sx",
+            ScrollAxes::Both => " nv-s nv-sy nv-sx",
+            ScrollAxes::None => " nv-s",
         });
     }
-    if let Some(vis) = store.try_row::<nve_tables::tables::Visual>(id) {
+    if let Some(vis) = store.try_row::<nativeview_tables::tables::Visual>(id) {
         if !has_sy
             && matches!(
                 vis.overflow_y(),
-                nve_tables::tables::Overflow::Auto | nve_tables::tables::Overflow::Scroll
+                nativeview_tables::tables::Overflow::Auto | nativeview_tables::tables::Overflow::Scroll
             )
         {
-            out.classes.push_str(" nve-sy");
+            out.classes.push_str(" nv-sy");
         }
         if !has_sx
             && matches!(
                 vis.overflow_x(),
-                nve_tables::tables::Overflow::Auto | nve_tables::tables::Overflow::Scroll
+                nativeview_tables::tables::Overflow::Auto | nativeview_tables::tables::Overflow::Scroll
             )
         {
-            out.classes.push_str(" nve-sx");
+            out.classes.push_str(" nv-sx");
         }
     }
 

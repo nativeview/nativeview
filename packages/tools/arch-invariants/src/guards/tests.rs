@@ -148,7 +148,7 @@ fn every_repo_guard_is_registered() {
 /// same-named guard in another module is a different path.
 #[test]
 fn guard_scan_mutations() {
-    let dir = std::env::temp_dir().join(format!("nve-guard-scan-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv-guard-scan-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("a")).expect("dir");
     let write = |rel: &str, text: &str| std::fs::write(dir.join(rel), text).expect("write");
     write("lib.rs", "pub mod a; pub mod b;");

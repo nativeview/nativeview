@@ -369,7 +369,7 @@ fn check_from_trait_impl(
             ln,
             line_at(raw, ln),
             format!(
-                "Manual `impl {}<{int_ty}> for {target_enum}` for `#[repr({})]` unit enum; derive `#[derive(ReprEnum)]` (or `WordEnum` / `NveCodec`) instead [INV:no-manual-repr-enum-converters]",
+                "Manual `impl {}<{int_ty}> for {target_enum}` for `#[repr({})]` unit enum; derive `#[derive(ReprEnum)]` (or `WordEnum` / `NvCodec`) instead [INV:no-manual-repr-enum-converters]",
                 seg.ident, info.repr
             ),
         ));
@@ -424,7 +424,7 @@ fn check_fn(
             ln,
             line_at(raw, ln),
             format!(
-                "Manual integer-to-enum converter `fn {fn_name}` for `#[repr({})]` unit enum `{target_enum}`; derive `#[derive(ReprEnum)]` (or `WordEnum` / `NveCodec`) instead [INV:no-manual-repr-enum-converters]",
+                "Manual integer-to-enum converter `fn {fn_name}` for `#[repr({})]` unit enum `{target_enum}`; derive `#[derive(ReprEnum)]` (or `WordEnum` / `NvCodec`) instead [INV:no-manual-repr-enum-converters]",
                 info.repr
             ),
         ));

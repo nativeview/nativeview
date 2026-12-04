@@ -110,11 +110,11 @@ fn emit_swift_module_event(
     if ev.params.is_empty() {
         writeln!(out, "        {ev_name}()");
     } else {
-        writeln!(out, "        var _nveOut = {ev_name}()");
+        writeln!(out, "        var _nvOut = {ev_name}()");
         for p in &ev.params {
-            emit_swift_wire_read(out, "        ", "r", &format!("_nveOut.{}", swift_ident(&p.name)), &p.ty, spec, 0);
+            emit_swift_wire_read(out, "        ", "r", &format!("_nvOut.{}", swift_ident(&p.name)), &p.ty, spec, 0);
         }
-        writeln!(out, "        return _nveOut");
+        writeln!(out, "        return _nvOut");
     }
     writeln!(out, "    }}");
     writeln!(out, "}}");
@@ -125,7 +125,7 @@ pub(crate) fn swift_direct_sync_sig(method: &HybridMethodSpec, with_surface: boo
     let mname = swift_ident(&to_camel_case(&method.name));
     let mut params = Vec::new();
     if with_surface {
-        params.push("surface: NveSurfaceToken".to_owned());
+        params.push("surface: NvSurfaceToken".to_owned());
     }
     for p in &method.params {
         params.push(format!("{}: {}", swift_ident(&p.name), swift_type(&p.ty)));
@@ -143,7 +143,7 @@ pub(crate) fn swift_direct_async_sig(method: &HybridMethodSpec, with_surface: bo
     let mname = swift_ident(&to_camel_case(&method.name));
     let mut params = Vec::new();
     if with_surface {
-        params.push("surface: NveSurfaceToken".to_owned());
+        params.push("surface: NvSurfaceToken".to_owned());
     }
     params.push("requestId: UInt64".to_owned());
     for p in &method.params {
@@ -159,14 +159,14 @@ pub(crate) fn swift_c_scalar_type(ty: &HybridType, spec: &HybridFileSpec) -> Str
         HybridType::Bool => "UInt8".to_owned(),
         HybridType::ModStatus => "Int32".to_owned(),
         HybridType::Enum(e) => enum_repr_swift_type(enum_repr(spec, e)).to_owned(),
-        HybridType::Struct(s) => format!("NveHybrid{s}"),
+        HybridType::Struct(s) => format!("NvHybrid{s}"),
         other => swift_type(other),
     }
 }
 
 pub(crate) fn swift_c_zero(ty: &HybridType) -> String {
     match ty {
-        HybridType::Struct(s) => format!("NveHybrid{s}()"),
+        HybridType::Struct(s) => format!("NvHybrid{s}()"),
         HybridType::F32 | HybridType::F64 => "0.0".to_owned(),
         _ => "0".to_owned(),
     }
@@ -220,12 +220,12 @@ fn emit_swift_direct_rust_client(
         "public final class {pascal}DirectClient: Hybrid{pascal}Spec, @unchecked Sendable {{"
     );
     if !m.stateless {
-        writeln!(out, "    private var handle: NveAppHandle?");
+        writeln!(out, "    private var handle: NvAppHandle?");
     }
     writeln!(out, "    public init() throws {{");
     writeln!(
         out,
-        "        guard {}() == UInt32(NVE_DIRECT_ABI_VERSION), {}() == {pascal}DirectConstants.schemaHash else {{ throw DirectError.status(ModStatus.schemaMismatch.rawValue) }}",
+        "        guard {}() == UInt32(NV_DIRECT_ABI_VERSION), {}() == {pascal}DirectConstants.schemaHash else {{ throw DirectError.status(ModStatus.schemaMismatch.rawValue) }}",
         mod_c_fn_name(&m.name, "abi_version"),
         mod_c_fn_name(&m.name, "schema_hash")
     );
@@ -505,7 +505,7 @@ fn emit_swift_direct_invoke(
                 args.push(swift_to_c_scalar(&pn, &p.ty));
             }
             DirectParamKind::OptPod { suffix, inner } => {
-                writeln!(out, "{cur_indent}var _opt{idx} = NveHybridOpt{suffix}()");
+                writeln!(out, "{cur_indent}var _opt{idx} = NvHybridOpt{suffix}()");
                 writeln!(out, "{cur_indent}if let _v{idx} = {pn} {{ _opt{idx}.is_some = 1; _opt{idx}.value = {} }}", swift_to_c_scalar(&format!("_v{idx}"), &inner));
                 args.push(format!("_opt{idx}"));
             }

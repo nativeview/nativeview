@@ -1,8 +1,8 @@
 //! Canonical Windows Media Foundation (`IMFCaptureEngine` + D3D11 shared-texture ring) C11 camera
 //! core FFI wrapper.
 //!
-//! Binds directly to the codegen'd [`NveModCameraHostOps`] vtable exported by
-//! `nve_camera_win_core` (compiled via `build.rs` with `NVE_CAMERA_WIN_RUST_BUILD=1`; zero
+//! Binds directly to the codegen'd [`NvModCameraHostOps`] vtable exported by
+//! `nv_camera_win_core` (compiled via `build.rs` with `NV_CAMERA_WIN_RUST_BUILD=1`; zero
 //! `#[link(name = ...)]` attributes in Rust sources per `[INV:os-module-single-source]`).
 
 use std::ffi::c_void;
@@ -10,36 +10,36 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, RwLock};
 
-use nve_abi::{NveDirectEventSink, NveModStatus, OwnedHostOps, SurfaceToken};
-use nve_resources::external_frame::{ExternalFrameLease, NveVideoFrame};
+use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
+use nativeview_resources::external_frame::{ExternalFrameLease, NvVideoFrame};
 
 use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
 use crate::{
-    CameraMirrorMode, CameraOrientationLock, CameraResizeMode, NveModCameraHostOps,
-    NVE_MOD_CAMERA_SCHEMA_HASH,
+    CameraMirrorMode, CameraOrientationLock, CameraResizeMode, NvModCameraHostOps,
+    NV_MOD_CAMERA_SCHEMA_HASH,
 };
 
 type RawWinCore = c_void;
 type WinFrameFn =
-    unsafe extern "C" fn(ctx: *mut c_void, session_id: u32, frame: *const NveVideoFrame);
+    unsafe extern "C" fn(ctx: *mut c_void, session_id: u32, frame: *const NvVideoFrame);
 type WinSessionClosedFn = unsafe extern "C" fn(ctx: *mut c_void, session_id: u32);
 
 unsafe extern "C" {
-    fn nve_camera_win_rs_core_create() -> *mut RawWinCore;
-    fn nve_camera_win_rs_core_destroy(core: *mut RawWinCore);
-    fn nve_camera_win_rs_core_get_ops(core: *const RawWinCore) -> *const NveModCameraHostOps;
-    fn nve_camera_win_rs_core_set_event_sink(core: *mut RawWinCore, sink: NveDirectEventSink);
-    fn nve_camera_win_rs_core_set_frame_callback(
+    fn nv_camera_win_rs_core_create() -> *mut RawWinCore;
+    fn nv_camera_win_rs_core_destroy(core: *mut RawWinCore);
+    fn nv_camera_win_rs_core_get_ops(core: *const RawWinCore) -> *const NvModCameraHostOps;
+    fn nv_camera_win_rs_core_set_event_sink(core: *mut RawWinCore, sink: NvDirectEventSink);
+    fn nv_camera_win_rs_core_set_frame_callback(
         core: *mut RawWinCore,
         cb: Option<WinFrameFn>,
         ctx: *mut c_void,
     );
-    fn nve_camera_win_rs_core_set_session_closed_callback(
+    fn nv_camera_win_rs_core_set_session_closed_callback(
         core: *mut RawWinCore,
         cb: Option<WinSessionClosedFn>,
         ctx: *mut c_void,
     );
-    fn nve_camera_win_rs_core_attach_preview(
+    fn nv_camera_win_rs_core_attach_preview(
         core: *mut RawWinCore,
         session_id: u32,
         hwnd: *mut c_void,
@@ -47,15 +47,15 @@ unsafe extern "C" {
         mirror_mode: u8,
         orientation_lock: u8,
     ) -> i32;
-    fn nve_camera_win_rs_core_detach_preview(core: *mut RawWinCore, hwnd: *mut c_void);
-    fn nve_camera_win_rs_core_update_preview_layout(
+    fn nv_camera_win_rs_core_detach_preview(core: *mut RawWinCore, hwnd: *mut c_void);
+    fn nv_camera_win_rs_core_update_preview_layout(
         core: *mut RawWinCore,
         hwnd: *mut c_void,
         resize_mode: u8,
         mirror_mode: u8,
         orientation_lock: u8,
     );
-    fn nve_camera_win_rs_core_insert_headless_session(
+    fn nv_camera_win_rs_core_insert_headless_session(
         core: *mut RawWinCore,
         surface: SurfaceToken,
     ) -> u32;
@@ -67,23 +67,23 @@ struct WinCameraCoreState {
     closed_cb: RwLock<Option<CameraSessionClosedHandler>>,
 }
 
-// SAFETY: `NveCameraWinCore` synchronizes all internal state with SRWLOCK/CRITICAL_SECTION.
+// SAFETY: `NvCameraWinCore` synchronizes all internal state with SRWLOCK/CRITICAL_SECTION.
 unsafe impl Send for WinCameraCoreState {}
-// SAFETY: Every C11 entrypoint on `NveCameraWinCore` is thread-safe.
+// SAFETY: Every C11 entrypoint on `NvCameraWinCore` is thread-safe.
 unsafe impl Sync for WinCameraCoreState {}
 
 impl Drop for WinCameraCoreState {
     fn drop(&mut self) {
         // SAFETY: Clear callbacks and synchronously close all active sessions before freeing `self`.
         unsafe {
-            nve_camera_win_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
-            nve_camera_win_rs_core_set_session_closed_callback(
+            nv_camera_win_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
+            nv_camera_win_rs_core_set_session_closed_callback(
                 self.raw.as_ptr(),
                 None,
                 ptr::null_mut(),
             );
-            nve_camera_win_rs_core_set_event_sink(self.raw.as_ptr(), NveDirectEventSink::EMPTY);
-            nve_camera_win_rs_core_destroy(self.raw.as_ptr());
+            nv_camera_win_rs_core_set_event_sink(self.raw.as_ptr(), NvDirectEventSink::EMPTY);
+            nv_camera_win_rs_core_destroy(self.raw.as_ptr());
         }
     }
 }
@@ -91,12 +91,12 @@ impl Drop for WinCameraCoreState {
 unsafe extern "C" fn win_frame_trampoline(
     ctx: *mut c_void,
     session_id: u32,
-    raw_frame: *const NveVideoFrame,
+    raw_frame: *const NvVideoFrame,
 ) {
     if ctx.is_null() || raw_frame.is_null() {
         return;
     }
-    // SAFETY: `raw_frame` points to a valid `NveVideoFrame` whose lease ownership transfers to us.
+    // SAFETY: `raw_frame` points to a valid `NvVideoFrame` whose lease ownership transfers to us.
     let Ok(lease) = (unsafe { ExternalFrameLease::from_raw_owned(ptr::read(raw_frame)) }) else {
         return;
     };
@@ -135,7 +135,7 @@ unsafe fn release_win_core_arc(ctx: *mut c_void) {
     }
 }
 
-/// Thread-safe handle to the canonical Windows Media Foundation `NveCameraWinCore`.
+/// Thread-safe handle to the canonical Windows Media Foundation `NvCameraWinCore`.
 #[derive(Clone)]
 pub struct WinCameraCore {
     state: Arc<WinCameraCoreState>,
@@ -157,8 +157,8 @@ impl WinCameraCore {
     #[must_use]
     pub fn new() -> Self {
         // SAFETY: Allocates the opaque C11 Windows camera core.
-        let raw = NonNull::new(unsafe { nve_camera_win_rs_core_create() })
-            .expect("nve_camera_win_rs_core_create returned null");
+        let raw = NonNull::new(unsafe { nv_camera_win_rs_core_create() })
+            .expect("nv_camera_win_rs_core_create returned null");
         Self {
             state: Arc::new(WinCameraCoreState {
                 raw,
@@ -169,18 +169,18 @@ impl WinCameraCore {
     }
 
     #[must_use]
-    pub fn with_event_sink(sink: NveDirectEventSink) -> Self {
+    pub fn with_event_sink(sink: NvDirectEventSink) -> Self {
         let core = Self::new();
         core.set_event_sink(Some(sink));
         core
     }
 
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         // SAFETY: `self.state.raw` is live for `&self`.
         unsafe {
-            nve_camera_win_rs_core_set_event_sink(
+            nv_camera_win_rs_core_set_event_sink(
                 self.state.raw.as_ptr(),
-                sink.unwrap_or(NveDirectEventSink::EMPTY),
+                sink.unwrap_or(NvDirectEventSink::EMPTY),
             );
         }
     }
@@ -190,7 +190,7 @@ impl WinCameraCore {
             // Drain all in-flight C frame callbacks BEFORE dropping the Rust closure.
             // SAFETY: `self.state.raw` is live for `&self` and drains `inflight_frame_cb`.
             unsafe {
-                nve_camera_win_rs_core_set_frame_callback(
+                nv_camera_win_rs_core_set_frame_callback(
                     self.state.raw.as_ptr(),
                     None,
                     ptr::null_mut(),
@@ -203,7 +203,7 @@ impl WinCameraCore {
         let ctx_ptr = Arc::as_ptr(&self.state) as *mut c_void;
         // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears and drains callbacks.
         unsafe {
-            nve_camera_win_rs_core_set_frame_callback(
+            nv_camera_win_rs_core_set_frame_callback(
                 self.state.raw.as_ptr(),
                 Some(win_frame_trampoline),
                 ctx_ptr,
@@ -216,7 +216,7 @@ impl WinCameraCore {
             // Drain all in-flight C session-closed callbacks BEFORE dropping the Rust closure.
             // SAFETY: `self.state.raw` is live for `&self` and drains `inflight_closed_cb`.
             unsafe {
-                nve_camera_win_rs_core_set_session_closed_callback(
+                nv_camera_win_rs_core_set_session_closed_callback(
                     self.state.raw.as_ptr(),
                     None,
                     ptr::null_mut(),
@@ -229,7 +229,7 @@ impl WinCameraCore {
         let ctx_ptr = Arc::as_ptr(&self.state) as *mut c_void;
         // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears and drains callbacks.
         unsafe {
-            nve_camera_win_rs_core_set_session_closed_callback(
+            nv_camera_win_rs_core_set_session_closed_callback(
                 self.state.raw.as_ptr(),
                 Some(win_session_closed_trampoline),
                 ctx_ptr,
@@ -237,13 +237,13 @@ impl WinCameraCore {
         }
     }
 
-    /// Returns a lifetime-safe [`OwnedHostOps<NveModCameraHostOps>`] pointing directly at
-    /// `NveCameraWinCore`'s codegen'd C ops table (zero Rust per-method thunks).
+    /// Returns a lifetime-safe [`OwnedHostOps<NvModCameraHostOps>`] pointing directly at
+    /// `NvCameraWinCore`'s codegen'd C ops table (zero Rust per-method thunks).
     #[must_use]
-    pub fn to_owned_host_ops(&self) -> OwnedHostOps<NveModCameraHostOps> {
-        // SAFETY: `nve_camera_win_rs_core_get_ops` returns a valid immutable `NveModCameraHostOps`.
-        let ops_ptr = unsafe { nve_camera_win_rs_core_get_ops(self.state.raw.as_ptr()) };
-        assert!(!ops_ptr.is_null(), "nve_camera_win_rs_core_get_ops returned null");
+    pub fn to_owned_host_ops(&self) -> OwnedHostOps<NvModCameraHostOps> {
+        // SAFETY: `nv_camera_win_rs_core_get_ops` returns a valid immutable `NvModCameraHostOps`.
+        let ops_ptr = unsafe { nv_camera_win_rs_core_get_ops(self.state.raw.as_ptr()) };
+        assert!(!ops_ptr.is_null(), "nv_camera_win_rs_core_get_ops returned null");
         // SAFETY: `ops_ptr` is non-null, aligned, and points to an initialized `#[repr(C)]` table.
         let ops = unsafe { ptr::read(ops_ptr) };
         let keep_alive = Arc::into_raw(Arc::clone(&self.state)) as *mut c_void;
@@ -252,7 +252,7 @@ impl WinCameraCore {
             OwnedHostOps::new(
                 ops,
                 ops.interface_id,
-                NVE_MOD_CAMERA_SCHEMA_HASH,
+                NV_MOD_CAMERA_SCHEMA_HASH,
                 keep_alive,
                 release_win_core_arc,
             )
@@ -270,10 +270,10 @@ impl WinCameraCore {
         resize_mode: CameraResizeMode,
         mirror_mode: CameraMirrorMode,
         orientation_lock: CameraOrientationLock,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         // SAFETY: Caller guarantees `hwnd` is a valid Win32 HWND.
         let rc = unsafe {
-            nve_camera_win_rs_core_attach_preview(
+            nv_camera_win_rs_core_attach_preview(
                 self.state.raw.as_ptr(),
                 session_id,
                 hwnd,
@@ -282,7 +282,7 @@ impl WinCameraCore {
                 orientation_lock as u8,
             )
         };
-        NveModStatus::from_i32(rc)
+        NvModStatus::from_i32(rc)
     }
 
     /// Detaches preview rendering from `hwnd`.
@@ -291,7 +291,7 @@ impl WinCameraCore {
     /// `hwnd` must be a valid Win32 window handle previously passed to [`Self::attach_preview`].
     pub unsafe fn detach_preview(&self, hwnd: *mut c_void) {
         // SAFETY: Caller guarantees `hwnd` is valid.
-        unsafe { nve_camera_win_rs_core_detach_preview(self.state.raw.as_ptr(), hwnd) };
+        unsafe { nv_camera_win_rs_core_detach_preview(self.state.raw.as_ptr(), hwnd) };
     }
 
     /// Updates preview layout/mirror/orientation on an attached `hwnd`.
@@ -307,7 +307,7 @@ impl WinCameraCore {
     ) {
         // SAFETY: Caller guarantees `hwnd` is valid.
         unsafe {
-            nve_camera_win_rs_core_update_preview_layout(
+            nv_camera_win_rs_core_update_preview_layout(
                 self.state.raw.as_ptr(),
                 hwnd,
                 resize_mode as u8,
@@ -321,6 +321,6 @@ impl WinCameraCore {
     #[doc(hidden)]
     pub fn insert_headless_session(&self, surface: SurfaceToken) -> u32 {
         // SAFETY: `self.state.raw` is live for `&self`.
-        unsafe { nve_camera_win_rs_core_insert_headless_session(self.state.raw.as_ptr(), surface) }
+        unsafe { nv_camera_win_rs_core_insert_headless_session(self.state.raw.as_ptr(), surface) }
     }
 }

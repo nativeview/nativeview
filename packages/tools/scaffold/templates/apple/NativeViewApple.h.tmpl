@@ -1,0 +1,16 @@
+#pragma once
+
+#include <nv/{{snake}}/{{pascal}}HybridSpec.generated.hpp>
+
+namespace nv::{{snake}}::apple {
+
+/// Shared Apple Direct-FFI `{{cap}}` host leaf delegating to `nv_{{snake}}_apple_core`.
+class Apple{{pascal}}Host final : public nv::hybrid::Hybrid{{pascal}}Host {
+ public:
+  Apple{{pascal}}Host() = default;
+  ~Apple{{pascal}}Host() override = default;
+
+  bool isSupported(NvSurfaceToken surface) override;
+};
+
+}  // namespace nv::{{snake}}::apple

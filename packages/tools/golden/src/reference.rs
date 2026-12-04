@@ -1,5 +1,5 @@
 //! Checked-in golden reference PNGs: compare a render against `tests/goldens/<name>.png`, or bless
-//! (re)write the reference with `NVE_UPDATE_GOLDENS=1`.
+//! (re)write the reference with `NV_UPDATE_GOLDENS=1`.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -12,7 +12,7 @@ use crate::image::RgbaView;
 use crate::png_codec::{decode_png, encode_png};
 
 /// Environment variable that switches [`assert_golden_file`] into bless mode when set to `1`.
-pub const UPDATE_GOLDENS_ENV: &str = "NVE_UPDATE_GOLDENS";
+pub const UPDATE_GOLDENS_ENV: &str = "NV_UPDATE_GOLDENS";
 
 /// Whether [`check_golden_file`] compares against the reference or (re)writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum GoldenFileMode {
 }
 
 impl GoldenFileMode {
-    /// [`Self::Bless`] when `NVE_UPDATE_GOLDENS=1`, otherwise [`Self::Compare`]; blessing is
+    /// [`Self::Bless`] when `NV_UPDATE_GOLDENS=1`, otherwise [`Self::Compare`]; blessing is
     /// refused under CI (see [`Self::from_vars`]).
     pub fn from_env() -> Result<Self, GoldenDiffError> {
         Self::from_vars(
@@ -31,7 +31,7 @@ impl GoldenFileMode {
         )
     }
 
-    /// Mode from the raw `NVE_UPDATE_GOLDENS` and `CI` values. Blessing while `CI` is set (to
+    /// Mode from the raw `NV_UPDATE_GOLDENS` and `CI` values. Blessing while `CI` is set (to
     /// anything but empty, `0` or `false`) is an error, so a misconfigured pipeline can never
     /// silently accept new renders (like `insta`'s CI behaviour).
     pub fn from_vars(update: Option<&OsStr>, ci: Option<&OsStr>) -> Result<Self, GoldenDiffError> {

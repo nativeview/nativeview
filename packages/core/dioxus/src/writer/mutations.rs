@@ -1,7 +1,7 @@
 //! `dioxus_core::WriteMutations` implementation over [`StoreMutationTx`].
 
 use dioxus_core::{AttributeValue, ElementId, Template, WriteMutations};
-use nve_tables::tables::{Display, Layout, TextContent};
+use nativeview_tables::tables::{Display, Layout, TextContent};
 
 use super::StoreMutationTx;
 

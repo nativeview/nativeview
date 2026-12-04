@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
-use nve_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
-use nve_engine::{HotPatchMsg, Viewport};
-use nve_host_services::HostServiceProvider;
+use nativeview_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_engine::{HotPatchMsg, Viewport};
+use nativeview_host_services::HostServiceProvider;
 
-use nve_backend_skia_desktop::DesktopHostBridge;
+use nativeview_backend_skia_desktop::DesktopHostBridge;
 use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
 use super::{
     DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
@@ -154,7 +154,7 @@ fn dioxus_desktop_app_wakes_on_background_thread_completion_and_renders_update()
 }
 
 #[test]
-fn dioxus_desktop_app_reload_returns_err_and_preserves_replica_and_nve2_sync() {
+fn dioxus_desktop_app_reload_returns_err_and_preserves_replica_and_nv02_sync() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -215,7 +215,7 @@ fn dioxus_desktop_app_reload_returns_err_and_preserves_replica_and_nve2_sync() {
         "failed reload must preserve last_frame_bytes"
     );
 
-    // Subsequent incremental NVE2 delta must still apply cleanly onto the preserved replica.
+    // Subsequent incremental NV02 delta must still apply cleanly onto the preserved replica.
     let mut sig = sig_slot.borrow().expect("root signal installed");
     session
         .app_mut()
@@ -224,6 +224,6 @@ fn dioxus_desktop_app_reload_returns_err_and_preserves_replica_and_nve2_sync() {
         .in_root_scope(|| sig.set(2));
     session
         .render_and_rasterize()
-        .expect("incremental NVE2 frame after rejected reload must remain synchronized");
+        .expect("incremental NV02 frame after rejected reload must remain synchronized");
     assert_eq!(session.replica().store().live_nodes().count(), live_before);
 }

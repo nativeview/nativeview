@@ -1,11 +1,11 @@
 //! Inherited typography stop-pruning, chunk arena compaction memory/pixel parity, and
 //! `scroll_into_view` (including `display: none` and virtualized `virtual_top_spacer`) tests.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::paint::{BackgroundFill, GradientStop};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::tables::{
     BackgroundFillRes, Display, FlexDirection, Layout, Overflow, Position, Scroll, TextContent,
     Transform, Typography, Visual,
 };

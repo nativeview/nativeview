@@ -7,7 +7,7 @@ import {
   BatchReplyWriter,
   Key64,
   ModStatus,
-  NVE_DIRECT_BATCH_HEADER_SIZE,
+  NV_DIRECT_BATCH_HEADER_SIZE,
   WIRE_DEFAULT_MAX_BYTES,
   WIRE_DEFAULT_MAX_DEPTH,
   WireCodecError,
@@ -68,7 +68,7 @@ test('Batch header validation, reply table, wrongBatch, and error framing', () =
   assert.equal(hdr.reader.remaining, 4);
 
   assert.equal(readBatchHeader(new Uint8Array(0), hash).opCount, 0);
-  for (let len = 1; len < NVE_DIRECT_BATCH_HEADER_SIZE; len += 1) {
+  for (let len = 1; len < NV_DIRECT_BATCH_HEADER_SIZE; len += 1) {
     assert.throws(() => readBatchHeader(framed.subarray(0, len), hash), BatchError);
   }
   assert.throws(

@@ -3,7 +3,7 @@
 use core::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nve_abi::SurfaceToken;
+use nativeview_abi::SurfaceToken;
 
 use super::{
     next_global_reload_gen, unbind_and_drop_app_with_direct, AttachAppGuard, DirectSurfaceBinding,

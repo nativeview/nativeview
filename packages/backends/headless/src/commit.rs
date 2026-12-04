@@ -2,16 +2,16 @@
 
 use std::time::Instant;
 
-use nve_abi::table::effect;
-use nve_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
-use nve_layout::{CommitHooks, CommitOutcome, NoCommitHooks, StoreLayoutEngine};
-use nve_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, SurfaceId};
-use nve_tables::tables::TextContent;
+use nativeview_abi::table::effect;
+use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
+use nativeview_layout::{CommitHooks, CommitOutcome, NoCommitHooks, StoreLayoutEngine};
+use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, SurfaceId};
+use nativeview_tables::tables::TextContent;
 
 use crate::{HeadlessBackend, HeadlessMutation, MAX_TREE_DEPTH};
 
 impl<L: StoreLayoutEngine> HeadlessBackend<L> {
-    /// Commits through [`nve_layout::LaidOutScene::commit_frame_with`] (the one commit pipeline)
+    /// Commits through [`nativeview_layout::LaidOutScene::commit_frame_with`] (the one commit pipeline)
     /// with backend `hooks`, then diffs rects for mutation tracking.
     pub fn commit_with<H: CommitHooks<L>>(
         &mut self,

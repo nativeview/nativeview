@@ -5,17 +5,17 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_backend_skia::gpu::d3d12::{
+use nativeview_backend_skia::gpu::d3d12::{
     classify_d3d12_hresult_code, DXGI_ERROR_DEVICE_HUNG_RAW, DXGI_ERROR_DEVICE_REMOVED_RAW,
 };
-use nve_backend_skia::gpu::metal::classify_metal_cmd_error_code;
-use nve_backend_skia::gpu::vulkan::classify_vk_raw_error;
-use nve_backend_skia::gpu::{
+use nativeview_backend_skia::gpu::metal::classify_metal_cmd_error_code;
+use nativeview_backend_skia::gpu::vulkan::classify_vk_raw_error;
+use nativeview_backend_skia::gpu::{
     GpuBackendKind, GpuContextLossReason, GpuSurfaceError, MemoryPressureLevel,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
@@ -54,13 +54,13 @@ fn context_loss_classifiers_and_error_contract() {
 mod skia_recovery_tests {
     use std::sync::{Arc, Mutex};
 
-    use nve_abi::ColorRgba;
-    use nve_backend_skia::gpu::{GpuBackendKind, GpuContextLossReason, GpuSurfaceError};
-    use nve_backend_skia::PixelBuffer;
-    use nve_backend_skia::text::TextAlign;
-    use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp};
-    use nve_engine::LayoutRect;
-    use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::gpu::{GpuBackendKind, GpuContextLossReason, GpuSurfaceError};
+    use nativeview_backend_skia::PixelBuffer;
+    use nativeview_backend_skia::text::TextAlign;
+    use nativeview_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp};
+    use nativeview_engine::LayoutRect;
+    use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
 
     use super::{count_allocs, SERIAL_TEST};
 
@@ -260,7 +260,7 @@ mod skia_recovery_tests {
     #[test]
     fn metal_offscreen_multi_round_loss_recovery_parity_and_post_recovery_zero_alloc() {
         let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        use nve_backend_skia::gpu::{
+        use nativeview_backend_skia::gpu::{
             GpuFramePresenter, GpuSurfaceConfig, GpuSwapchain, MemoryPressureLevel,
         };
 

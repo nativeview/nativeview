@@ -1,6 +1,6 @@
 //! Transport-generic frame I/O seams shared by every client and server peer task:
 //! [`FrameWriter`] / [`FrameReader`] over QUIC/WebTransport byte streams and WebSocket messages,
-//! [`QuicConn`] over raw QUIC (`nve-wire-2`) connections and HTTP/3 WebTransport sessions, and the
+//! [`QuicConn`] over raw QUIC (`nv-wire-2`) connections and HTTP/3 WebTransport sessions, and the
 //! biased `Rpc | Push`-first outbound merge used when no dedicated stream 1 was negotiated.
 
 use std::future::Future;
@@ -15,10 +15,10 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-use nve_wire_core::{NveWireChannel, NveWireFrame, NveWireKind};
+use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireKind};
 
 use crate::framing::{read_stream_frame, write_stream_raw};
-use crate::NveWireTransportError;
+use crate::NvWireTransportError;
 
 /// Upper bound for the dedicated stream-1 accept + bind handshake after `HelloAck`.
 #[cfg(feature = "server")]
@@ -31,34 +31,34 @@ pub(crate) const REJECT_LINGER: Duration = Duration::from_millis(250);
 /// First frame a client writes on dedicated stream 1: an empty `Ping` on the `Rpc` channel (QUIC
 /// only surfaces a peer-opened stream to `accept_bi` once bytes arrive on it).
 #[cfg(feature = "client")]
-pub(crate) fn rpc_stream_bind_frame() -> Result<Vec<u8>, NveWireTransportError> {
-    Ok(NveWireFrame::new(NveWireKind::Ping, 0, Vec::new())
-        .with_channel(NveWireChannel::Rpc)
+pub(crate) fn rpc_stream_bind_frame() -> Result<Vec<u8>, NvWireTransportError> {
+    Ok(NvWireFrame::new(NvWireKind::Ping, 0, Vec::new())
+        .with_channel(NvWireChannel::Rpc)
         .encode()?)
 }
 
 #[cfg(feature = "server")]
 #[inline]
-pub(crate) fn is_rpc_stream_bind(frame: &NveWireFrame) -> bool {
-    frame.kind == NveWireKind::Ping && frame.channel == NveWireChannel::Rpc
+pub(crate) fn is_rpc_stream_bind(frame: &NvWireFrame) -> bool {
+    frame.kind == NvWireKind::Ping && frame.channel == NvWireChannel::Rpc
 }
 
-/// Writes pre-encoded `NveWireFrame` bytes onto one ordered transport lane.
+/// Writes pre-encoded `NvWireFrame` bytes onto one ordered transport lane.
 pub(crate) trait FrameWriter: Send + 'static {
     fn write_frame(
         &mut self,
         bytes: Bytes,
-    ) -> impl Future<Output = Result<(), NveWireTransportError>> + Send;
+    ) -> impl Future<Output = Result<(), NvWireTransportError>> + Send;
     /// Gracefully finishes the lane (QUIC `FIN` / WebSocket close).
     fn finish(&mut self) -> impl Future<Output = ()> + Send;
 }
 
-/// Reads validated `NveWireFrame`s from one ordered transport lane (`Ok(None)` on clean EOF).
+/// Reads validated `NvWireFrame`s from one ordered transport lane (`Ok(None)` on clean EOF).
 pub(crate) trait FrameReader: Send + 'static {
     fn read_frame(
         &mut self,
         max_frame_bytes: usize,
-    ) -> impl Future<Output = Result<Option<NveWireFrame>, NveWireTransportError>> + Send;
+    ) -> impl Future<Output = Result<Option<NvWireFrame>, NvWireTransportError>> + Send;
 }
 
 /// QUIC / WebTransport byte-stream writer.
@@ -67,7 +67,7 @@ pub(crate) struct StreamWriter<W>(pub(crate) W);
 pub(crate) struct StreamReader<R>(pub(crate) R);
 
 impl<W: AsyncWrite + Unpin + Send + 'static> FrameWriter for StreamWriter<W> {
-    async fn write_frame(&mut self, bytes: Bytes) -> Result<(), NveWireTransportError> {
+    async fn write_frame(&mut self, bytes: Bytes) -> Result<(), NvWireTransportError> {
         write_stream_raw(&mut self.0, &bytes).await
     }
 
@@ -80,7 +80,7 @@ impl<R: AsyncRead + Unpin + Send + 'static> FrameReader for StreamReader<R> {
     async fn read_frame(
         &mut self,
         max_frame_bytes: usize,
-    ) -> Result<Option<NveWireFrame>, NveWireTransportError> {
+    ) -> Result<Option<NvWireFrame>, NvWireTransportError> {
         read_stream_frame(&mut self.0, max_frame_bytes).await
     }
 }
@@ -94,11 +94,11 @@ impl<S> FrameWriter for WsWriter<S>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    async fn write_frame(&mut self, bytes: Bytes) -> Result<(), NveWireTransportError> {
+    async fn write_frame(&mut self, bytes: Bytes) -> Result<(), NvWireTransportError> {
         self.0
             .send(Message::Binary(bytes))
             .await
-            .map_err(|e| NveWireTransportError::Io(e.to_string()))
+            .map_err(|e| NvWireTransportError::Io(e.to_string()))
     }
 
     async fn finish(&mut self) {
@@ -113,15 +113,15 @@ where
     async fn read_frame(
         &mut self,
         max_frame_bytes: usize,
-    ) -> Result<Option<NveWireFrame>, NveWireTransportError> {
+    ) -> Result<Option<NvWireFrame>, NvWireTransportError> {
         loop {
             match self.0.next().await {
                 Some(Ok(Message::Binary(raw))) => {
-                    return Ok(Some(NveWireFrame::decode(&raw, max_frame_bytes)?));
+                    return Ok(Some(NvWireFrame::decode(&raw, max_frame_bytes)?));
                 }
                 Some(Ok(Message::Close(_))) | None => return Ok(None),
                 Some(Ok(_)) => {}
-                Some(Err(e)) => return Err(NveWireTransportError::Io(e.to_string())),
+                Some(Err(e)) => return Err(NvWireTransportError::Io(e.to_string())),
             }
         }
     }
@@ -136,11 +136,11 @@ pub(crate) trait QuicConn: Clone + Send + Sync + 'static {
     #[cfg(feature = "client")]
     fn open_bi(
         &self,
-    ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NveWireTransportError>> + Send;
+    ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NvWireTransportError>> + Send;
     #[cfg(feature = "server")]
     fn accept_bi(
         &self,
-    ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NveWireTransportError>> + Send;
+    ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NvWireTransportError>> + Send;
     #[cfg(feature = "client")]
     fn send_datagram(&self, bytes: Bytes);
     fn read_datagram(&self) -> impl Future<Output = Option<Bytes>> + Send;
@@ -153,17 +153,17 @@ impl QuicConn for quinn::Connection {
     type Recv = quinn::RecvStream;
 
     #[cfg(feature = "client")]
-    async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
+    async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), NvWireTransportError> {
         quinn::Connection::open_bi(self)
             .await
-            .map_err(|e| NveWireTransportError::Connect(e.to_string()))
+            .map_err(|e| NvWireTransportError::Connect(e.to_string()))
     }
 
     #[cfg(feature = "server")]
-    async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
+    async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), NvWireTransportError> {
         quinn::Connection::accept_bi(self)
             .await
-            .map_err(|e| NveWireTransportError::Connect(e.to_string()))
+            .map_err(|e| NvWireTransportError::Connect(e.to_string()))
     }
 
     #[cfg(feature = "client")]
@@ -189,17 +189,17 @@ impl QuicConn for web_transport_quinn::Session {
     type Recv = web_transport_quinn::RecvStream;
 
     #[cfg(feature = "client")]
-    async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
+    async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), NvWireTransportError> {
         web_transport_quinn::Session::open_bi(self)
             .await
-            .map_err(|e| NveWireTransportError::Connect(e.to_string()))
+            .map_err(|e| NvWireTransportError::Connect(e.to_string()))
     }
 
     #[cfg(feature = "server")]
-    async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
+    async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), NvWireTransportError> {
         web_transport_quinn::Session::accept_bi(self)
             .await
-            .map_err(|e| NveWireTransportError::Connect(e.to_string()))
+            .map_err(|e| NvWireTransportError::Connect(e.to_string()))
     }
 
     #[cfg(feature = "client")]

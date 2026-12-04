@@ -1,29 +1,29 @@
-//! Focused unit tests for `NveMutationWriter` canonical `TypedStyle` + numeric standalone
+//! Focused unit tests for `NvMutationWriter` canonical `TypedStyle` + numeric standalone
 //! precedence, shorthand/longhand ranking, composite fast lane, and clamping.
 
 use dioxus_core::{AttributeValue, ElementId, WriteMutations};
-use nve_abi::SurfaceId;
-use nve_store::{Length, NveTable};
-use nve_tables::tables::{Layout, Typography, Visual};
+use nativeview_abi::SurfaceId;
+use nativeview_store::{Length, NvTable};
+use nativeview_tables::tables::{Layout, Typography, Visual};
 
-use super::NveMutationWriter;
+use super::NvMutationWriter;
 
 #[test]
 fn canonical_typed_and_numeric_precedence_and_composite_fast_lane() {
     use std::rc::Rc;
 
-    use crate::typed_style::{TypedStyle, NVE_TYPED_STYLE_ATTR};
-    use nve_abi::table::effect;
-    use nve_abi::ColorRgba;
+    use crate::typed_style::{TypedStyle, NV_TYPED_STYLE_ATTR};
+    use nativeview_abi::table::effect;
+    use nativeview_abi::ColorRgba;
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
 
     // 1. Standalone numeric `width` beats `TypedStyle` width regardless of set order, and
     //    clearing standalone `width` restores `TypedStyle` width.
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().width_px(80.0).bg(ColorRgba::rgb(10, 20, 30)))),
             ElementId(1),
@@ -60,7 +60,7 @@ fn canonical_typed_and_numeric_precedence_and_composite_fast_lane() {
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(3));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(
                 TypedStyle::new()
@@ -103,7 +103,7 @@ fn canonical_typed_and_numeric_precedence_and_composite_fast_lane() {
 
 #[test]
 fn numeric_shorthand_vs_longhand_ranking_survives_updates_and_clears() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
 
     // 1. `padding` < `paddingHorizontal` on in-place update and after clear+re-set.
     writer.with_transaction(|mtx| {
@@ -159,8 +159,8 @@ fn numeric_shorthand_vs_longhand_ranking_survives_updates_and_clears() {
 #[test]
 fn typed_style_clamps_extreme_scalars_to_the_style_scalar_range() {
     use crate::typed_style::TypedStyle;
-    use nve_abi::num::MAX_STYLE_SCALAR;
-    use nve_abi::Dimension;
+    use nativeview_abi::num::MAX_STYLE_SCALAR;
+    use nativeview_abi::Dimension;
 
     let clamped = TypedStyle::new()
         .width(Dimension::Points(1e8))

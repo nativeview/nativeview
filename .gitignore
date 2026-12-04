@@ -48,12 +48,12 @@ packages/modules/*/compose/local.properties
 *.swp
 
 # Prebuilt caches, local traces & harness session logs
-/.nve-cache
+/.nv-cache
 *.perfetto.json
 *.trace.json
 .agents/improvements.md
 
-# Generated host ABI / table / XXH64-vector files (regenerated via `cargo run --locked -p nve-cli -- codegen abi`)
+# Generated host ABI / table / XXH64-vector files (regenerated via `cargo run --locked -p nativeview-cli -- codegen abi`)
 *.generated.*
 **/generated/*.java
 

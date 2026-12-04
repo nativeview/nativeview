@@ -1,5 +1,5 @@
 //! Real-`rustc` compile-and-run tests of Direct-First Hybrid FFI Rust bindings (`binding = "direct"`):
-//! - Wire-free (`nve-abi --no-default-features`, zero `wire`/`serde`) compilation proof
+//! - Wire-free (`nativeview-abi --no-default-features`, zero `wire`/`serde`) compilation proof
 //! - `impl = "rust"` stateless (`DirectMath`) & stateful (`DirectCounter`) C exports + `catch_unwind`
 //! - `impl = "host"` (`SystemTheme`, `Clipboard`, `FileDialog`): `Direct*Client`, `box_*_host_ops`,
 //!   `#[optional]` null slots, `#[event]` & `#[event(retained)]`
@@ -12,13 +12,13 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_rust_runtime_{tag}_{}",
+        "nv_direct_rust_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -34,8 +34,8 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
     let src = &out.files[0].content;
 
     assert!(
-        !src.contains("nve_abi::hybrid"),
-        "direct-only generated Rust must never reference `nve_abi::hybrid`"
+        !src.contains("nativeview_abi::hybrid"),
+        "direct-only generated Rust must never reference `nativeview_abi::hybrid`"
     );
     assert!(
         !src.lines().any(|l| l.starts_with("use ")),
@@ -45,14 +45,14 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
         !src.contains("unwrap()") && !src.contains(".expect(") && !src.contains("panic!"),
         "generated Rust must not panic"
     );
-    assert!(src.contains("pub const NVE_MOD_DIRECT_MATH_SERVICE_ID"));
+    assert!(src.contains("pub const NV_MOD_DIRECT_MATH_SERVICE_ID"));
     assert!(src.contains("macro_rules! export_direct_math_direct"));
-    assert!(src.contains("pub struct NveModSystemThemeHostOps"));
+    assert!(src.contains("pub struct NvModSystemThemeHostOps"));
     assert!(src.contains("pub fn box_clipboard_host_ops"));
     assert!(src.contains("pub mod wire {"));
 
     // Prove the generated file compiles cleanly against a wire-free (`--no-default-features`)
-    // `nve-abi` rlib (zero `wire`, zero `serde`).
+    // `nativeview-abi` rlib (zero `wire`, zero `serde`).
     let dir = temp_test_dir("wire_free");
     out.write_to_dir(&dir).expect("write generated rust");
     let generated = dir.join(&out.files[0].relative_path);
@@ -66,15 +66,15 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
     let status = Command::new("cargo")
         .current_dir(workspace_root)
         .env("CARGO_TARGET_DIR", &wire_free_target)
-        .args(["build", "--locked", "-p", "nve-abi", "--no-default-features"])
+        .args(["build", "--locked", "-p", "nativeview-abi", "--no-default-features"])
         .status()
-        .expect("cargo build wire-free nve-abi");
-    assert!(status.success(), "cargo build nve-abi --no-default-features failed");
+        .expect("cargo build wire-free nativeview-abi");
+    assert!(status.success(), "cargo build nativeview-abi --no-default-features failed");
 
-    let mut nve_abi_rlib = None;
+    let mut nv_abi_rlib = None;
     let mut dep_dirs = Vec::new();
-    collect_rlibs(&wire_free_target.join("debug"), &mut nve_abi_rlib, &mut dep_dirs);
-    let nve_abi_rlib = nve_abi_rlib.expect("found wire-free libnve_abi.rlib");
+    collect_rlibs(&wire_free_target.join("debug"), &mut nv_abi_rlib, &mut dep_dirs);
+    let nv_abi_rlib = nv_abi_rlib.expect("found wire-free libnativeview_abi.rlib");
 
     let mut cmd = Command::new("rustc");
     cmd.args([
@@ -88,7 +88,7 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
         cmd.arg("-L").arg(format!("dependency={}", d.display()));
     }
     cmd.arg("--extern")
-        .arg(format!("nve_abi={}", nve_abi_rlib.display()))
+        .arg(format!("nativeview_abi={}", nv_abi_rlib.display()))
         .arg(&generated)
         .arg("-o")
         .arg(dir.join("libdirect_services_wire_free.rlib"));
@@ -100,23 +100,23 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // Also prove a spec with `#[nve_hybrid_struct(default = false)]`, an enclosing struct,
+    // Also prove a spec with `#[nv_hybrid_struct(default = false)]`, an enclosing struct,
     // `Option<NoDefault>`/`Vec<NoDefault>`, and `#[event]` payloads compiles standalone with
     // zero manual `Default` impls.
     let no_def_spec = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_spec]
+        #[nativeview_hybrid_spec]
         pub mod ffi {
-            #[nve_hybrid_struct(default = false)]
+            #[nv_hybrid_struct(default = false)]
             pub struct CustomLocale { pub tag: String }
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct WrappedLocale { pub inner: CustomLocale, pub seq: u32 }
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct OptionalLocale { pub maybe: Option<CustomLocale>, pub list: Vec<CustomLocale> }
-            #[nve_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host", interface_id = 0x0088)]
+            #[nv_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host", interface_id = 0x0088)]
             pub trait NoDefCheckSpec {
-                fn current(&self) -> Result<WrappedLocale, NveModStatus>;
-                fn optional(&self) -> Result<OptionalLocale, NveModStatus>;
+                fn current(&self) -> Result<WrappedLocale, NvModStatus>;
+                fn optional(&self) -> Result<OptionalLocale, NvModStatus>;
                 #[event(retained)]
                 fn changed(locale: CustomLocale);
                 #[event]
@@ -143,7 +143,7 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
     }
     no_def_cmd
         .arg("--extern")
-        .arg(format!("nve_abi={}", nve_abi_rlib.display()))
+        .arg(format!("nativeview_abi={}", nv_abi_rlib.display()))
         .arg(&no_def_rs)
         .arg("-o")
         .arg(dir.join("libno_def_check.rlib"));
@@ -170,7 +170,7 @@ fn collect_rlibs(dir: &Path, found_abi: &mut Option<PathBuf>, dep_dirs: &mut Vec
             if name.ends_with(".rlib") || name.ends_with(".dylib") || name.ends_with(".so") || name.ends_with(".dll") {
                 has_lib = true;
             }
-            if name.starts_with("libnve_abi") && name.ends_with(".rlib") {
+            if name.starts_with("libnativeview_abi") && name.ends_with(".rlib") {
                 *found_abi = Some(path);
             }
         }
@@ -211,11 +211,11 @@ use direct_services::{
         dispatch_system_theme_wire,
     },
 };
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{
-    HostServiceId, NveAsyncBytesDone, NveBytesSink, NveDirectEventSink,
-    NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{
+    HostServiceId, NvAsyncBytesDone, NvBytesSink, NvDirectEventSink,
+    NvModStatus, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 struct MathImpl;
@@ -230,8 +230,8 @@ impl DirectMathHybrid for MathImpl {
     fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> {
         data.iter().map(|b| b ^ key).collect()
     }
-    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
-        if b == 0 { Err(NveModStatus::InvalidArg) } else { Ok(a / b) }
+    fn checked_div(a: i64, b: i64) -> Result<i64, NvModStatus> {
+        if b == 0 { Err(NvModStatus::InvalidArg) } else { Ok(a / b) }
     }
     fn parse_non_empty(raw: Option<String>) -> Result<Option<String>, String> {
         match raw {
@@ -241,9 +241,9 @@ impl DirectMathHybrid for MathImpl {
         }
     }
     fn echo_theme(snapshot: ThemeSnapshot) -> ThemeSnapshot { snapshot }
-    fn compute_async(_req_id: u64, seed: u64, on_done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static) {
+    fn compute_async(_req_id: u64, seed: u64, on_done: impl FnOnce(Result<String, NvModStatus>) + Send + 'static) {
         if seed == 0 {
-            // Drop without calling -> Auto-cancelled by _NveAsyncSender::drop!
+            // Drop without calling -> Auto-cancelled by _NvAsyncSender::drop!
             drop(on_done);
             return;
         }
@@ -271,10 +271,10 @@ impl DirectCounterHybrid for CounterImpl {
         self.count += delta;
         self.count
     }
-    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> {
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NvModStatus> {
         Ok(self.tag.clone())
     }
-    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> {
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NvModStatus> {
         self.tag = tag;
         Ok(())
     }
@@ -290,7 +290,7 @@ struct MemTheme {
     scheme: Mutex<ColorScheme>,
 }
 impl SystemThemeBackend for MemTheme {
-    fn current(&self) -> Result<ThemeSnapshot, NveModStatus> {
+    fn current(&self) -> Result<ThemeSnapshot, NvModStatus> {
         Ok(ThemeSnapshot {
             scheme: *self.scheme.lock().unwrap(),
             high_contrast: true,
@@ -300,7 +300,7 @@ impl SystemThemeBackend for MemTheme {
             font_scale: 1.25,
         })
     }
-    fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NveModStatus> {
+    fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NvModStatus> {
         *self.scheme.lock().unwrap() = scheme;
         Ok(())
     }
@@ -311,25 +311,25 @@ struct MemClipboard {
     blob: Mutex<Option<Vec<u8>>>,
 }
 impl ClipboardBackend for MemClipboard {
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         Ok(self.text.lock().unwrap().clone())
     }
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
         *self.text.lock().unwrap() = Some(text.to_owned());
         Ok(())
     }
-    fn read_bytes(&self, mime: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn read_bytes(&self, mime: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         if mime == "application/octet-stream" {
             Ok(self.blob.lock().unwrap().clone())
         } else {
             Ok(None)
         }
     }
-    fn write_bytes(&self, _mime: &str, data: &[u8]) -> Result<(), NveModStatus> {
+    fn write_bytes(&self, _mime: &str, data: &[u8]) -> Result<(), NvModStatus> {
         *self.blob.lock().unwrap() = Some(data.to_vec());
         Ok(())
     }
-    fn clear(&self) -> Result<(), NveModStatus> {
+    fn clear(&self) -> Result<(), NvModStatus> {
         *self.text.lock().unwrap() = None;
         *self.blob.lock().unwrap() = None;
         Ok(())
@@ -338,7 +338,7 @@ impl ClipboardBackend for MemClipboard {
 
 struct MemFileDialog {
     cancelled: Mutex<Vec<u64>>,
-    held: Mutex<Option<Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>>>,
+    held: Mutex<Option<Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>>>,
     start_barrier: Mutex<Option<(Arc<std::sync::Barrier>, Arc<std::sync::Barrier>)>>,
 }
 impl MemFileDialog {
@@ -374,7 +374,7 @@ impl FileDialogAsyncBackend for MemFileDialog {
     fn pick_folder(
         &self,
         title: Option<String>,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
         if title.as_deref() == Some("drop-sync") {
             drop(on_done);
@@ -421,18 +421,18 @@ impl ByteTransport for LoopbackTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id == ds::NVE_MOD_DIRECT_MATH_SERVICE_ID.0 {
+        if service_id == ds::NV_MOD_DIRECT_MATH_SERVICE_ID.0 {
             dispatch_direct_math_wire::<MathImpl>(method_id, req, |b| on_reply(b))
-        } else if service_id == ds::NVE_MOD_SYSTEM_THEME_SERVICE_ID.0 {
+        } else if service_id == ds::NV_MOD_SYSTEM_THEME_SERVICE_ID.0 {
             dispatch_system_theme_wire(self.theme.as_ref(), method_id, req, |b| on_reply(b))
-        } else if service_id == ds::NVE_MOD_CLIPBOARD_SERVICE_ID.0 {
+        } else if service_id == ds::NV_MOD_CLIPBOARD_SERVICE_ID.0 {
             dispatch_clipboard_wire(self.clip.as_ref(), method_id, req, |b| on_reply(b))
         } else {
             Err(TransportError::Unsupported)
         }
     }
     fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-        if service_id == ds::NVE_MOD_FILE_DIALOG_SERVICE_ID.0 {
+        if service_id == ds::NV_MOD_FILE_DIALOG_SERVICE_ID.0 {
             dispatch_file_dialog_wire_async(self.dialog.as_ref(), method_id, req, on_done);
         } else {
             on_done(Err(TransportError::Unsupported));
@@ -460,56 +460,56 @@ impl ByteTransport for DuplicateReplyTransport {
 
 fn main() {
     // 1. Direct impl = "rust" stateless (`DirectMath`)
-    assert_eq!(nve_mod_direct_math_abi_version(), NVE_DIRECT_ABI_VERSION);
-    assert_eq!(nve_mod_direct_math_schema_hash(), ds::NVE_MOD_DIRECT_MATH_SCHEMA_HASH);
-    assert_eq!(unsafe { nve_mod_direct_math_add(20, 22) }, 42);
+    assert_eq!(nv_mod_direct_math_abi_version(), NV_DIRECT_ABI_VERSION);
+    assert_eq!(nv_mod_direct_math_schema_hash(), ds::NV_MOD_DIRECT_MATH_SCHEMA_HASH);
+    assert_eq!(unsafe { nv_mod_direct_math_add(20, 22) }, 42);
     // Panic inside extern "C" is caught safely!
-    assert_eq!(unsafe { nve_mod_direct_math_add(999_999, 1) }, 0);
+    assert_eq!(unsafe { nv_mod_direct_math_add(999_999, 1) }, 0);
 
     let mut out_div = 0i64;
-    assert_eq!(unsafe { nve_mod_direct_math_checked_div(100, 4, &mut out_div) }, 0);
+    assert_eq!(unsafe { nv_mod_direct_math_checked_div(100, 4, &mut out_div) }, 0);
     assert_eq!(out_div, 25);
     assert_eq!(
-        unsafe { nve_mod_direct_math_checked_div(100, 0, &mut out_div) },
-        NveModStatus::InvalidArg.as_i32()
+        unsafe { nv_mod_direct_math_checked_div(100, 0, &mut out_div) },
+        NvModStatus::InvalidArg.as_i32()
     );
 
     // Sink string return + invalid UTF-8 input rejection
     let mut got_label = String::new();
-    let st = nve_abi::with_bytes_sink_once(
+    let st = nativeview_abi::with_bytes_sink_once(
         |b| got_label = String::from_utf8(b.to_vec()).unwrap(),
         |cb, ctx| unsafe {
             let p = b"val";
-            nve_mod_direct_math_format_label(p.as_ptr(), p.len(), 7, Some(cb), ctx)
+            nv_mod_direct_math_format_label(p.as_ptr(), p.len(), 7, Some(cb), ctx)
         },
     ).unwrap();
     assert_eq!(st, 0);
     assert_eq!(got_label, "val:7");
     let bad_utf8 = [0xFFu8, 0xFE];
     assert_eq!(
-        unsafe { nve_mod_direct_math_format_label(bad_utf8.as_ptr(), bad_utf8.len(), 1, None, std::ptr::null_mut()) },
-        NveModStatus::InvalidArg.as_i32()
+        unsafe { nv_mod_direct_math_format_label(bad_utf8.as_ptr(), bad_utf8.len(), 1, None, std::ptr::null_mut()) },
+        NvModStatus::InvalidArg.as_i32()
     );
 
     // parse_non_empty: Ok(None) vs Ok(Some("")) vs Err(String)
-    let r_none = nve_abi::direct_call_opt_string_err_bytes_sink(
+    let r_none = nativeview_abi::direct_call_opt_string_err_bytes_sink(
         |ok_cb, ok_ctx, err_cb, err_ctx| unsafe {
-            nve_mod_direct_math_parse_non_empty(0, std::ptr::null(), 0, Some(ok_cb), ok_ctx, Some(err_cb), err_ctx)
+            nv_mod_direct_math_parse_non_empty(0, std::ptr::null(), 0, Some(ok_cb), ok_ctx, Some(err_cb), err_ctx)
         },
         |b| Ok(String::from_utf8(b.to_vec()).unwrap()),
     );
     assert_eq!(r_none, Ok(None));
-    let r_empty = nve_abi::direct_call_opt_string_err_bytes_sink(
+    let r_empty = nativeview_abi::direct_call_opt_string_err_bytes_sink(
         |ok_cb, ok_ctx, err_cb, err_ctx| unsafe {
-            nve_mod_direct_math_parse_non_empty(1, std::ptr::null(), 0, Some(ok_cb), ok_ctx, Some(err_cb), err_ctx)
+            nv_mod_direct_math_parse_non_empty(1, std::ptr::null(), 0, Some(ok_cb), ok_ctx, Some(err_cb), err_ctx)
         },
         |b| Ok(String::from_utf8(b.to_vec()).unwrap()),
     );
     assert_eq!(r_empty, Ok(Some(String::new())));
-    let r_err = nve_abi::direct_call_opt_string_err_bytes_sink(
+    let r_err = nativeview_abi::direct_call_opt_string_err_bytes_sink(
         |ok_cb, ok_ctx, err_cb, err_ctx| unsafe {
             let b = b"boom";
-            nve_mod_direct_math_parse_non_empty(1, b.as_ptr(), b.len(), Some(ok_cb), ok_ctx, Some(err_cb), err_ctx)
+            nv_mod_direct_math_parse_non_empty(1, b.as_ptr(), b.len(), Some(ok_cb), ok_ctx, Some(err_cb), err_ctx)
         },
         |b| Ok(String::from_utf8(b.to_vec()).unwrap()),
     );
@@ -518,42 +518,42 @@ fn main() {
     // Async direct impl = "rust": success + auto-cancel on dropped closure
     let async_out = Arc::new(Mutex::new(None::<(u64, i32, Vec<u8>)>));
     let ao1 = Arc::clone(&async_out);
-    let g1 = nve_abi::into_async_bytes_done(move |req, status, payload| {
+    let g1 = nativeview_abi::into_async_bytes_done(move |req, status, payload| {
         *ao1.lock().unwrap() = Some((req, status, payload.unwrap().to_vec()));
     });
     let (cb1, ctx1) = g1.as_raw();
-    assert_eq!(unsafe { nve_mod_direct_math_compute_async(11, 77, Some(cb1), ctx1) }, 0);
+    assert_eq!(unsafe { nv_mod_direct_math_compute_async(11, 77, Some(cb1), ctx1) }, 0);
     assert_eq!(async_out.lock().unwrap().take(), Some((11, 0, b"seed=77".to_vec())));
 
     let ao2 = Arc::clone(&async_out);
-    let g2 = nve_abi::into_async_bytes_done(move |req, status, payload| {
+    let g2 = nativeview_abi::into_async_bytes_done(move |req, status, payload| {
         *ao2.lock().unwrap() = Some((req, status, payload.unwrap().to_vec()));
     });
     let (cb2, ctx2) = g2.as_raw();
-    assert_eq!(unsafe { nve_mod_direct_math_compute_async(12, 0, Some(cb2), ctx2) }, 0);
-    assert_eq!(async_out.lock().unwrap().take(), Some((12, NveModStatus::Cancelled.as_i32(), vec![])));
+    assert_eq!(unsafe { nv_mod_direct_math_compute_async(12, 0, Some(cb2), ctx2) }, 0);
+    assert_eq!(async_out.lock().unwrap().take(), Some((12, NvModStatus::Cancelled.as_i32(), vec![])));
 
     // 2. Direct impl = "rust" stateful (`DirectCounter`)
     assert_eq!(
-        unsafe { nve_mod_direct_counter_set_tag(std::ptr::null_mut(), 0, std::ptr::null(), 0) },
-        NveModStatus::NullHandle.as_i32()
+        unsafe { nv_mod_direct_counter_set_tag(std::ptr::null_mut(), 0, std::ptr::null(), 0) },
+        NvModStatus::NullHandle.as_i32()
     );
-    let handle = unsafe { nve_mod_direct_counter_create() };
+    let handle = unsafe { nv_mod_direct_counter_create() };
     assert!(!handle.is_null());
-    assert_eq!(unsafe { nve_mod_direct_counter_increment(handle, 5) }, 5);
-    assert_eq!(unsafe { nve_mod_direct_counter_increment(handle, 3) }, 8);
+    assert_eq!(unsafe { nv_mod_direct_counter_increment(handle, 5) }, 5);
+    assert_eq!(unsafe { nv_mod_direct_counter_increment(handle, 3) }, 8);
     assert_eq!(
-        unsafe { nve_mod_direct_counter_set_tag(handle, 1, b"".as_ptr(), 0) },
+        unsafe { nv_mod_direct_counter_set_tag(handle, 1, b"".as_ptr(), 0) },
         0
     );
-    let tag_res = nve_abi::direct_call_opt_bytes_sink(
-        |cb, ctx| unsafe { nve_mod_direct_counter_get_optional_tag(handle, Some(cb), ctx) },
+    let tag_res = nativeview_abi::direct_call_opt_bytes_sink(
+        |cb, ctx| unsafe { nv_mod_direct_counter_get_optional_tag(handle, Some(cb), ctx) },
         |b| Ok(String::from_utf8(b.to_vec()).unwrap()),
-        |c| NveModStatus::from_i32(c).or_codec_err(),
-        || NveModStatus::Codec,
+        |c| NvModStatus::from_i32(c).or_codec_err(),
+        || NvModStatus::Codec,
     );
     assert_eq!(tag_res, Ok(Some(String::new())));
-    unsafe { nve_mod_direct_counter_destroy(handle) };
+    unsafe { nv_mod_direct_counter_destroy(handle) };
 
     // 3. Direct impl = "host" via box_*_host_ops + Direct*Client
     let theme = Arc::new(MemTheme { scheme: Mutex::new(ColorScheme::Dark) });
@@ -562,9 +562,9 @@ fn main() {
     let theme_ops = box_system_theme_host_ops(Arc::clone(&theme));
     let clip_ops = box_clipboard_host_ops(Arc::clone(&clip));
     let dialog_ops = box_file_dialog_host_ops(Arc::clone(&dialog));
-    assert_eq!(theme_ops.register_global(), NveModStatus::Ok);
-    assert_eq!(clip_ops.register_global(), NveModStatus::Ok);
-    assert_eq!(dialog_ops.register_global(), NveModStatus::Ok);
+    assert_eq!(theme_ops.register_global(), NvModStatus::Ok);
+    assert_eq!(clip_ops.register_global(), NvModStatus::Ok);
+    assert_eq!(dialog_ops.register_global(), NvModStatus::Ok);
 
     // Delta 1: Forged non-canonical SurfaceToken { surface_id: NULL, reload_gen: 7 }
     let forged = SurfaceToken { surface_id: SurfaceId::NULL, reload_gen: 7 };
@@ -590,7 +590,7 @@ fn main() {
     let mut partial_ops = *clip_ops.ops();
     partial_ops.clear = None;
     let partial_client = unsafe { DirectClipboardClient::from_static_ops(&partial_ops, SurfaceToken::NULL) }.unwrap();
-    assert_eq!(partial_client.clear(), Err(NveModStatus::Unsupported));
+    assert_eq!(partial_client.clear(), Err(NvModStatus::Unsupported));
 
     // Async host ops: Ok(Some), Ok(None), Err(DialogError::InvalidFilter)
     let files_out = Arc::new(Mutex::new(None));
@@ -625,7 +625,7 @@ fn main() {
         let req_sync = dialog_client
             .pick_folder(Some("drop-sync".to_owned()), Box::new(move |r| *dsc.lock().unwrap() = Some(r)))
             .unwrap();
-        assert_eq!(drop_sync_res.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(drop_sync_res.lock().unwrap().take(), Some(Err(NvModStatus::Cancelled)));
         unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_sync) };
         assert_eq!(
             dialog.cancelled.lock().unwrap().pop(),
@@ -642,7 +642,7 @@ fn main() {
             if drop_bg_res.lock().unwrap().is_some() { break; }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(drop_bg_res.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(drop_bg_res.lock().unwrap().take(), Some(Err(NvModStatus::Cancelled)));
         unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_bg) };
         assert_eq!(
             dialog.cancelled.lock().unwrap().pop(),
@@ -675,9 +675,9 @@ fn main() {
         let release = Arc::new(std::sync::Barrier::new(2));
         *dialog.start_barrier.lock().unwrap() = Some((Arc::clone(&entered), Arc::clone(&release)));
         let race_req_id = 987_654_321u64;
-        let ops_addr = raw_ops as *const ds::NveModFileDialogHostOps as usize;
+        let ops_addr = raw_ops as *const ds::NvModFileDialogHostOps as usize;
         let start_thread = std::thread::spawn(move || {
-            let ops_ref = unsafe { &*(ops_addr as *const ds::NveModFileDialogHostOps) };
+            let ops_ref = unsafe { &*(ops_addr as *const ds::NvModFileDialogHostOps) };
             let title = b"race-start-cancel";
             unsafe extern "C" fn dummy_done(_: *mut c_void, _: u64, _: i32, _: *const u8, _: usize) {}
             unsafe {
@@ -711,16 +711,16 @@ fn main() {
     }
 
     // 4. Delta 2.1 ALL negative sink protocol tests!
-    unsafe extern "C" fn hostile_null_len(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NveBytesSink>, ok_ctx: *mut c_void) -> i32 {
+    unsafe extern "C" fn hostile_null_len(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NvBytesSink>, ok_ctx: *mut c_void) -> i32 {
         unsafe { on_ok.unwrap()(ok_ctx, std::ptr::null(), 16); }
         0
     }
-    unsafe extern "C" fn hostile_huge_len(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NveBytesSink>, ok_ctx: *mut c_void) -> i32 {
+    unsafe extern "C" fn hostile_huge_len(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NvBytesSink>, ok_ctx: *mut c_void) -> i32 {
         let b = 0u8;
         unsafe { on_ok.unwrap()(ok_ctx, &b, (isize::MAX as usize) + 1); }
         0
     }
-    unsafe extern "C" fn hostile_dup_sink(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NveBytesSink>, ok_ctx: *mut c_void) -> i32 {
+    unsafe extern "C" fn hostile_dup_sink(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NvBytesSink>, ok_ctx: *mut c_void) -> i32 {
         let b = b"a";
         unsafe {
             on_ok.unwrap()(ok_ctx, b.as_ptr(), 1);
@@ -728,20 +728,20 @@ fn main() {
         }
         0
     }
-    unsafe extern "C" fn hostile_ok_zero_calls(_ctx: *mut c_void, _s: SurfaceToken, _on_ok: Option<NveBytesSink>, _ok_ctx: *mut c_void) -> i32 {
+    unsafe extern "C" fn hostile_ok_zero_calls(_ctx: *mut c_void, _s: SurfaceToken, _on_ok: Option<NvBytesSink>, _ok_ctx: *mut c_void) -> i32 {
         0
     }
-    unsafe extern "C" fn hostile_ok_none_with_call(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NveBytesSink>, ok_ctx: *mut c_void) -> i32 {
+    unsafe extern "C" fn hostile_ok_none_with_call(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NvBytesSink>, ok_ctx: *mut c_void) -> i32 {
         let b = b"a";
         unsafe { on_ok.unwrap()(ok_ctx, b.as_ptr(), 1); }
-        NveModStatus::OkNone.as_i32()
+        NvModStatus::OkNone.as_i32()
     }
-    unsafe extern "C" fn hostile_ok_none_on_non_opt(_ctx: *mut c_void, _s: SurfaceToken, _out: *mut ds::NveHybridRawThemeSnapshot) -> i32 {
-        NveModStatus::OkNone.as_i32()
+    unsafe extern "C" fn hostile_ok_none_on_non_opt(_ctx: *mut c_void, _s: SurfaceToken, _out: *mut ds::NvHybridRawThemeSnapshot) -> i32 {
+        NvModStatus::OkNone.as_i32()
     }
 
     for hostile_fn in [
-        hostile_null_len as unsafe extern "C" fn(*mut c_void, SurfaceToken, Option<NveBytesSink>, *mut c_void) -> i32,
+        hostile_null_len as unsafe extern "C" fn(*mut c_void, SurfaceToken, Option<NvBytesSink>, *mut c_void) -> i32,
         hostile_huge_len,
         hostile_dup_sink,
         hostile_ok_zero_calls,
@@ -750,19 +750,19 @@ fn main() {
         let mut bad_ops = *clip_ops.ops();
         bad_ops.read_text = Some(hostile_fn);
         let c = unsafe { DirectClipboardClient::from_static_ops(&bad_ops, SurfaceToken::NULL) }.unwrap();
-        assert_eq!(c.read_text(), Err(NveModStatus::Codec));
+        assert_eq!(c.read_text(), Err(NvModStatus::Codec));
     }
     let mut bad_theme = *theme_ops.ops();
     bad_theme.current = Some(hostile_ok_none_on_non_opt);
     let bad_tc = unsafe { DirectSystemThemeClient::from_static_ops(&bad_theme, SurfaceToken::NULL) }.unwrap();
-    assert_eq!(bad_tc.current(), Err(NveModStatus::Codec));
+    assert_eq!(bad_tc.current(), Err(NvModStatus::Codec));
 
     // Real re-entrancy test: invoking the same `with_bytes_sink_once` callback nested inside the
     // consumer closure MUST be rejected with `BytesSinkError::Reentrant`.
     {
         use core::cell::Cell;
         let seen = Cell::new(0u32);
-        let res = nve_abi::with_bytes_sink_once(
+        let res = nativeview_abi::with_bytes_sink_once(
             |bytes| {
                 assert_eq!(bytes, b"outer");
                 seen.set(seen.get() + 1);
@@ -777,12 +777,12 @@ fn main() {
             },
         );
         assert_eq!(seen.get(), 1);
-        assert!(matches!(res, Err(nve_abi::BytesSinkError::DuplicateCall)));
+        assert!(matches!(res, Err(nativeview_abi::BytesSinkError::DuplicateCall)));
 
         // True nested re-entrancy: trampoline invokes consumer which re-enters the active trampoline.
         let reenter_err = Cell::new(None);
-        let nested_pair: Cell<Option<(NveBytesSink, *mut c_void)>> = Cell::new(None);
-        let nested_res = nve_abi::with_bytes_sink_once(
+        let nested_pair: Cell<Option<(NvBytesSink, *mut c_void)>> = Cell::new(None);
+        let nested_res = nativeview_abi::with_bytes_sink_once(
             |_bytes| {
                 if let Some((sink, ctx)) = nested_pair.take() {
                     let inner = b"reenter";
@@ -798,7 +798,7 @@ fn main() {
             },
         );
         assert_eq!(reenter_err.get(), Some(true));
-        assert!(matches!(nested_res, Err(nve_abi::BytesSinkError::Reentrant)));
+        assert!(matches!(nested_res, Err(nativeview_abi::BytesSinkError::Reentrant)));
     }
 
     // Panic-in-async contract: panic BEFORE done -> InternalError (< 0) & 0 callbacks;
@@ -821,25 +821,25 @@ fn main() {
         }
         let log = Mutex::new(Vec::<(i32, String)>::new());
         let rc_before = unsafe {
-            nve_mod_direct_math_compute_async(
+            nv_mod_direct_math_compute_async(
                 10,
                 999_001,
                 Some(count_done),
                 (&log as *const Mutex<Vec<(i32, String)>>).cast_mut().cast(),
             )
         };
-        assert_eq!(rc_before, NveModStatus::InternalError.as_i32());
+        assert_eq!(rc_before, NvModStatus::InternalError.as_i32());
         assert_eq!(log.lock().unwrap().len(), 0, "panic before done must fire 0 callbacks");
 
         let rc_after = unsafe {
-            nve_mod_direct_math_compute_async(
+            nv_mod_direct_math_compute_async(
                 11,
                 999_002,
                 Some(count_done),
                 (&log as *const Mutex<Vec<(i32, String)>>).cast_mut().cast(),
             )
         };
-        assert_eq!(rc_after, NveModStatus::Ok.as_i32());
+        assert_eq!(rc_after, NvModStatus::Ok.as_i32());
         let entries = log.lock().unwrap();
         assert_eq!(entries.len(), 1, "panic after done must fire exactly 1 callback");
         assert_eq!(entries[0], (0, "delivered-before-panic".to_owned()));
@@ -853,7 +853,7 @@ fn main() {
         _is_some: u8,
         _ptr: *const u8,
         _len: usize,
-        on_done: Option<NveAsyncBytesDone>,
+        on_done: Option<NvAsyncBytesDone>,
         done_ctx: *mut c_void,
     ) -> i32 {
         let f = on_done.unwrap();
@@ -876,7 +876,7 @@ fn main() {
         *ar.lock().unwrap() = Some(r);
     }));
     assert_eq!(async_calls.load(Ordering::SeqCst), 1, "duplicate async done must fire at most once");
-    assert_eq!(async_res.lock().unwrap().take(), Some(Err(NveModStatus::Codec)));
+    assert_eq!(async_res.lock().unwrap().take(), Some(Err(NvModStatus::Codec)));
 
     // 5. Module #[event(retained)] and #[event] direct emit & decode
     let captured = Arc::new(Mutex::new(Vec::<(SurfaceToken, HostServiceId, u32, u32, Vec<u8>)>::new()));
@@ -894,20 +894,20 @@ fn main() {
         log.lock().unwrap().push((target, service_id, event_id, flags, bytes));
         0
     }
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: Arc::as_ptr(&captured) as *mut c_void,
         emit_fn: Some(capture_ev),
     };
     let snap = theme_client.current().unwrap();
-    assert_eq!(emit_system_theme_on_theme_changed(sink, forged, snap), NveModStatus::Ok);
-    assert_eq!(emit_clipboard_on_changed(sink, forged, 12345), NveModStatus::Ok);
-    assert_eq!(emit_clipboard_on_text_changed(sink, forged, None), NveModStatus::Ok);
-    assert_eq!(emit_clipboard_on_text_changed(sink, forged, Some(String::new())), NveModStatus::Ok);
-    assert_eq!(emit_clipboard_on_text_changed(sink, forged, Some("hi".to_owned())), NveModStatus::Ok);
+    assert_eq!(emit_system_theme_on_theme_changed(sink, forged, snap), NvModStatus::Ok);
+    assert_eq!(emit_clipboard_on_changed(sink, forged, 12345), NvModStatus::Ok);
+    assert_eq!(emit_clipboard_on_text_changed(sink, forged, None), NvModStatus::Ok);
+    assert_eq!(emit_clipboard_on_text_changed(sink, forged, Some(String::new())), NvModStatus::Ok);
+    assert_eq!(emit_clipboard_on_text_changed(sink, forged, Some("hi".to_owned())), NvModStatus::Ok);
     let evs = captured.lock().unwrap();
     assert_eq!(evs.len(), 5);
     assert_eq!(evs[0].0, SurfaceToken::NULL, "forged SurfaceToken must canonicalize to NULL");
-    assert_eq!(evs[0].3, NVE_DIRECT_EVENT_FLAG_RETAINED);
+    assert_eq!(evs[0].3, NV_DIRECT_EVENT_FLAG_RETAINED);
     assert_eq!(evs[0].4.len(), 12);
     assert_eq!(decode_system_theme_on_theme_changed(&evs[0].4).unwrap().snapshot, snap);
     assert!(decode_system_theme_on_theme_changed(&[1, 2, 3]).is_err());
@@ -928,9 +928,9 @@ fn main() {
     });
     let w_math = WireDirectMathClient::new(Arc::clone(&transport));
     assert_eq!(w_math.add(10, 32).unwrap(), 42);
-    assert_eq!(w_math.format_label("nve", 9).unwrap(), "nve:9");
+    assert_eq!(w_math.format_label("nv", 9).unwrap(), "nv:9");
     assert_eq!(w_math.xor_bytes(&[0xAA, 0x55], 0xFF).unwrap(), vec![0x55, 0xAA]);
-    assert_eq!(w_math.checked_div(20, 0), Err(NveModStatus::InvalidArg));
+    assert_eq!(w_math.checked_div(20, 0), Err(NvModStatus::InvalidArg));
     assert_eq!(w_math.parse_non_empty(None), Ok(None));
     assert_eq!(w_math.parse_non_empty(Some(String::new())), Ok(Some(String::new())));
     assert_eq!(w_math.parse_non_empty(Some("ok".to_owned())), Ok(Some("ok".to_owned())));
@@ -957,10 +957,10 @@ fn main() {
 
     // Delta 4: Duplicate on_reply rejected cleanly via call_sync_decode!
     let dup_clip = WireClipboardClient::new(DuplicateReplyTransport);
-    assert_eq!(dup_clip.read_text(), Err(NveModStatus::InternalError));
+    assert_eq!(dup_clip.read_text(), Err(NvModStatus::InternalError));
 
     // Corrupt/trailing wire dispatch inputs rejected!
-    assert!(dispatch_clipboard_wire(clip.as_ref(), ds::NVE_MOD_CLIPBOARD_METHOD_CLEAR, &[1u8], |_| {}).is_err());
+    assert!(dispatch_clipboard_wire(clip.as_ref(), ds::NV_MOD_CLIPBOARD_METHOD_CLEAR, &[1u8], |_| {}).is_err());
     assert!(dispatch_clipboard_wire(clip.as_ref(), 999, &[], |_| {}).is_err());
 
     println!("direct rust e2e ok");
@@ -986,39 +986,39 @@ fn main() {
 #[test]
 fn direct_codegen_preserves_substring_overlapping_type_names_across_all_targets() {
     let spec_src = r#"
-#[nve_hybrid_spec(namespace = "mode_collision")]
+#[nativeview_hybrid_spec(namespace = "mode_collision")]
 pub mod ffi {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u8)]
     pub enum Mode {
         Auto = 1,
         Manual = 2,
     }
 
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u8)]
     pub enum ColorMode {
         Light = 1,
         Dark = 2,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     #[repr(C)]
     pub struct ModePair {
         pub mode: Mode,
         pub color_mode: ColorMode,
     }
 
-    #[nve_hybrid_module(name = "ModeRust", binding = "direct", impl = "rust", stateless = true)]
+    #[nv_hybrid_module(name = "ModeRust", binding = "direct", impl = "rust", stateless = true)]
     pub trait ModeRustSpec {
-        fn flip(pair: ModePair, extra: Option<ColorMode>) -> Result<ModePair, NveModStatus>;
-        async fn resolve_mode(mode: Mode, color: ColorMode) -> Result<ColorMode, NveModStatus>;
+        fn flip(pair: ModePair, extra: Option<ColorMode>) -> Result<ModePair, NvModStatus>;
+        async fn resolve_mode(mode: Mode, color: ColorMode) -> Result<ColorMode, NvModStatus>;
     }
 
-    #[nve_hybrid_module(name = "ModeHost", binding = "direct", impl = "host")]
+    #[nv_hybrid_module(name = "ModeHost", binding = "direct", impl = "host")]
     pub trait ModeHostSpec {
-        fn query(&self, mode: Mode) -> Result<ColorMode, NveModStatus>;
-        async fn watch(&self, pair: ModePair) -> Result<Option<ModePair>, NveModStatus>;
+        fn query(&self, mode: Mode) -> Result<ColorMode, NvModStatus>;
+        async fn watch(&self, pair: ModePair) -> Result<Option<ModePair>, NvModStatus>;
         #[event]
         fn on_mode(&self, pair: ModePair);
     }

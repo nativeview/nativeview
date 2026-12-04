@@ -1,32 +1,32 @@
 [package]
-name = "nve-query-dioxus"
+name = "nativeview-query-dioxus"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Dioxus 0.7 reactive query/action hooks, dense recycled slot-signal bridge, and progressive <ActionForm<P>> for nve-query."
+description = "Dioxus 0.7 reactive query/action hooks, dense recycled slot-signal bridge, and progressive <ActionForm<P>> for nativeview-query."
 
 [dependencies]
-nve-rpc = { workspace = true }
-nve-query = { workspace = true }
-nve-timer = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-ui = { workspace = true }
-nve-web-html = { workspace = true, features = ["dioxus"] }
+nativeview-rpc = { workspace = true }
+nativeview-query = { workspace = true }
+nativeview-timer = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-ui = { workspace = true }
+nativeview-web-html = { workspace = true, features = ["dioxus"] }
 bytes = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 minicbor = { workspace = true }
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-tables = { workspace = true }
-nve-text-input = { workspace = true }
-nve-text-input-web = { workspace = true }
-nve-store = { workspace = true }
-nve-web-html-web = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-text-input-web = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -1,7 +1,7 @@
 //! Portable `FetchConfig` and `CredentialsMode` configuration (compiles and tests on both native
 //! and `wasm32`).
 
-use nve_rpc::{
+use nativeview_rpc::{
     format_rpc_path_into, validate_bearer_token, CborLimits, TransportError, DEFAULT_RPC_PREFIX,
 };
 

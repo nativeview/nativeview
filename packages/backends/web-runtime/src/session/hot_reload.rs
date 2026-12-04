@@ -1,10 +1,10 @@
 //! Dev-only v2 binary hot-reload action types and `WebAppSession::handle_hot_patch*` methods.
 
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 
 use crate::session::WebAppSession;
 
-/// Outcome of handling one `nve dev` WebSocket `HotPatchMsg`.
+/// Outcome of handling one `nv dev` WebSocket `HotPatchMsg`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotReloadAction {
     /// Tier-1 binary `RowPatch` / text patch applied live without reloading the page.
@@ -19,19 +19,19 @@ pub enum HotReloadAction {
         dylib_path: String,
         build_ms: u64,
     },
-    /// Status heartbeat from `nve dev`.
+    /// Status heartbeat from `nv dev`.
     DevStatus { message: String, latency_ms: u64 },
 }
 
 impl WebAppSession {
-    /// Decodes and applies one binary v2 hot-patch frame from `nve dev`.
+    /// Decodes and applies one binary v2 hot-patch frame from `nv dev`.
     pub fn handle_hot_patch_frame(&mut self, raw: &[u8]) -> Result<HotReloadAction, String> {
         let msg = HotPatchMsg::from_bytes(raw)
-            .map_err(|e| format!("invalid NVE_HOT_PATCH frame: {e}"))?;
+            .map_err(|e| format!("invalid NV_HOT_PATCH frame: {e}"))?;
         self.handle_hot_patch(msg)
     }
 
-    /// Applies one decoded `HotPatchMsg` from `nve dev` through the unified `app.apply_hot_patch`
+    /// Applies one decoded `HotPatchMsg` from `nv dev` through the unified `app.apply_hot_patch`
     /// -> `render_and_submit()` path (identical to desktop Skia and native hosts).
     pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<HotReloadAction, String> {
         match msg {

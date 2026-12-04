@@ -1,8 +1,8 @@
 // Applied directly onto Nitro UI's `:runtime` library by `nitro-ui-runtime/android/build.gradle.kts`.
-// Registers shared NVE pure-Android Java sources and `libnve_android_shell.so` ONCE (zero RN, zero Compose).
-def nveKitAndroidDir = buildscript.sourceFile.parentFile.canonicalFile
-def stagedJavaDir = new File(nveKitAndroidDir, "nve-host/java")
-def nveRepoRoot = new File(nveKitAndroidDir, "../../..").canonicalFile
+// Registers shared NV pure-Android Java sources and `libnv_android_shell.so` ONCE (zero RN, zero Compose).
+def nvKitAndroidDir = buildscript.sourceFile.parentFile.canonicalFile
+def stagedJavaDir = new File(nvKitAndroidDir, "nv-host/java")
+def nvRepoRoot = new File(nvKitAndroidDir, "../../..").canonicalFile
 
 android {
   sourceSets {
@@ -10,10 +10,10 @@ android {
       if (stagedJavaDir.isDirectory()) {
         java.srcDir(stagedJavaDir)
       } else {
-        java.srcDir(new File(nveRepoRoot, "packages/core/host-java/src/main/java"))
-        java.srcDir(new File(nveRepoRoot, "packages/backends/android/src/main/java"))
+        java.srcDir(new File(nvRepoRoot, "packages/core/host-java/src/main/java"))
+        java.srcDir(new File(nvRepoRoot, "packages/backends/android/src/main/java"))
       }
-      jniLibs.srcDir(new File(nveKitAndroidDir, "src/main/jniLibs"))
+      jniLibs.srcDir(new File(nvKitAndroidDir, "src/main/jniLibs"))
     }
   }
 }

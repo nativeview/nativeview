@@ -1,4 +1,4 @@
-//! Once-only, panic-catching Rust receiver guard for [`NveAsyncBytesDone`] completions.
+//! Once-only, panic-catching Rust receiver guard for [`NvAsyncBytesDone`] completions.
 
 use core::any::Any;
 use core::cell::UnsafeCell;
@@ -7,7 +7,7 @@ use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU8, Ordering};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::{sink_bytes, BytesSinkError, NveAsyncBytesDone};
+use super::{sink_bytes, BytesSinkError, NvAsyncBytesDone};
 
 /// Low 3 bits encode the lifecycle phase; bit 3 encodes whether [`AsyncBytesDoneGuard`] has
 /// already been dropped (handing off deallocation responsibility to an in-flight trampoline).
@@ -120,7 +120,7 @@ unsafe extern "C" fn async_bytes_done_trampoline<F>(
     }
 }
 
-/// Reusable, once-only, panic-catching Rust receiver guard for [`NveAsyncBytesDone`].
+/// Reusable, once-only, panic-catching Rust receiver guard for [`NvAsyncBytesDone`].
 ///
 /// - **Exactly-once delivery**: concurrent or duplicate foreign invocations are ignored cleanly
 ///   with zero use-after-free while the guard stays alive.
@@ -179,21 +179,21 @@ where
         unsafe { self.raw.as_ref() }
     }
 
-    /// Returns the C-ABI `(NveAsyncBytesDone, *mut c_void)` pair for a foreign async call.
+    /// Returns the C-ABI `(NvAsyncBytesDone, *mut c_void)` pair for a foreign async call.
     ///
     /// The caller must ensure no foreign code starts invoking the returned pair *after* this
     /// guard has been dropped (dropping the guard while an invocation is already running is safe
     /// and hands deallocation off to the in-flight trampoline).
     #[must_use]
     #[inline]
-    pub fn as_raw(&self) -> (NveAsyncBytesDone, *mut c_void) {
+    pub fn as_raw(&self) -> (NvAsyncBytesDone, *mut c_void) {
         (self.callback(), self.user_ctx())
     }
 
     /// Returns the panic-catching C trampoline function pointer.
     #[must_use]
     #[inline]
-    pub fn callback(&self) -> NveAsyncBytesDone {
+    pub fn callback(&self) -> NvAsyncBytesDone {
         async_bytes_done_trampoline::<F>
     }
 
@@ -318,7 +318,7 @@ where
 }
 
 /// Convenience constructor returning a once-only, panic-catching [`AsyncBytesDoneGuard`] for
-/// [`NveAsyncBytesDone`].
+/// [`NvAsyncBytesDone`].
 #[must_use]
 #[inline]
 pub fn into_async_bytes_done<F>(on_done: F) -> AsyncBytesDoneGuard<F>
@@ -329,15 +329,15 @@ where
 }
 
 /// Delivers an asynchronous completion `(request_id, status, bytes)` to a foreign
-/// [`NveAsyncBytesDone`] callback, normalizing empty slices to `(NULL, 0)`. Returns `false` if
+/// [`NvAsyncBytesDone`] callback, normalizing empty slices to `(NULL, 0)`. Returns `false` if
 /// `done` is `None`.
 ///
 /// # Safety
-/// When `done` is `Some(f)`, `f` and `user_ctx` must satisfy the [`NveAsyncBytesDone`] C ABI
+/// When `done` is `Some(f)`, `f` and `user_ctx` must satisfy the [`NvAsyncBytesDone`] C ABI
 /// contract.
 #[inline]
 pub unsafe fn invoke_async_bytes_done(
-    done: Option<NveAsyncBytesDone>,
+    done: Option<NvAsyncBytesDone>,
     user_ctx: *mut c_void,
     request_id: u64,
     status: i32,

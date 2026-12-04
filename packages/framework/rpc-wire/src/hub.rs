@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use nve_hash::xxh64;
-use nve_rpc::Tag64;
-use nve_wire::{NveWireRpcHandle, NveWireTransportError};
+use nativeview_hash::xxh64;
+use nativeview_rpc::Tag64;
+use nativeview_wire::{NvWireRpcHandle, NvWireTransportError};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
@@ -23,7 +23,7 @@ pub const CATCHUP_RING_LEN: usize = 1024;
 /// Default hard cap on subscribed tags retained per peer session.
 pub const DEFAULT_MAX_SUBSCRIBED_TAGS_PER_PEER: usize = MAX_PUSH_SYNC_TAGS;
 
-const EPOCH_SEED: u64 = 0x4E56_455F_5055_5348; // "NVE_PUSH"
+const EPOCH_SEED: u64 = 0x4E56_455F_5055_5348; // "NV_PUSH"
 static NEXT_EPOCH_SALT: AtomicU64 = AtomicU64::new(1);
 
 /// Optional per-peer authorization hook restricting which [`Tag64`] keys a peer may subscribe to.
@@ -150,9 +150,9 @@ impl TagInvalidationHub {
             .current_seq
     }
 
-    /// Binds an [`NveWireRpcHandle`] so `publish` and `sync_peer` push frames to connected peers
+    /// Binds an [`NvWireRpcHandle`] so `publish` and `sync_peer` push frames to connected peers
     /// and starts the passive-peer backpressure flusher (parked at zero cost when idle).
-    pub fn attach_wire(&self, handle: NveWireRpcHandle) -> bool {
+    pub fn attach_wire(&self, handle: NvWireRpcHandle) -> bool {
         let rt = handle.runtime().clone();
         if self.shared.wire.set(handle).is_err() {
             return false;
@@ -171,9 +171,9 @@ impl TagInvalidationHub {
         true
     }
 
-    /// Builds an [`nve_server::InvalidationHook`] that broadcasts committed HTTP / Form /
+    /// Builds an [`nativeview_server::InvalidationHook`] that broadcasts committed HTTP / Form /
     /// `DirectTransport` action invalidations to all subscribed wire peers (`exclude_session = None`).
-    pub fn invalidation_hook(self: &Arc<Self>) -> nve_server::InvalidationHook {
+    pub fn invalidation_hook(self: &Arc<Self>) -> nativeview_server::InvalidationHook {
         let hub = Arc::clone(self);
         Arc::new(move |tags: &[Tag64], invalidate_all: bool| {
             let _ = hub.publish(tags, invalidate_all, None);
@@ -313,7 +313,7 @@ impl TagInvalidationHub {
                                     .store(!st.backpressured_peers.is_empty(), Ordering::Release);
                             }
                         }
-                        Err(NveWireTransportError::Backpressure(_)) => {
+                        Err(NvWireTransportError::Backpressure(_)) => {
                             wake_flusher = st.mark_backpressured(session_id, seq);
                             self.shared.has_backpressured.store(true, Ordering::Release);
                         }
@@ -474,7 +474,7 @@ impl TagInvalidationHub {
                             st.clear_backpressured(sid, seq);
                         }
                     }
-                    Err(NveWireTransportError::Backpressure(_)) => {
+                    Err(NvWireTransportError::Backpressure(_)) => {
                         backpressured += 1;
                         if st.mark_backpressured(sid, seq) {
                             wake_flusher = true;

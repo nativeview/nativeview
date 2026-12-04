@@ -1,4 +1,4 @@
-//! Complete `nve-mdx` AST → NVE/Dioxus renderer (`DocsArticle`, blocks, inlines, code blocks, directives).
+//! Complete `nativeview-mdx` AST → NV/Dioxus renderer (`DocsArticle`, blocks, inlines, code blocks, directives).
 
 pub mod blocks;
 pub mod code_block;
@@ -15,10 +15,10 @@ pub use inlines::InlinesView;
 pub use live_demo::LiveDemoView;
 
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_mdx::{Block, CompiledPage};
-use nve_ui::Separator;
-use nve_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::{Block, CompiledPage};
+use nativeview_ui::Separator;
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
 
 use crate::shell::Breadcrumbs;
 use crate::state::use_docs_state;
@@ -42,12 +42,12 @@ pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
     })
 }
 
-/// Emits `data-nve-hard-nav="true"` when `hard_nav` is `true` so external/non-SPA links retain
+/// Emits `data-nv-hard-nav="true"` when `hard_nav` is `true` so external/non-SPA links retain
 /// native browser navigation without being swallowed by hydrated `Press` click interception.
 #[inline]
 pub(crate) fn html_hard_nav_attr(hard_nav: bool) -> TableAttr {
     if hard_nav {
-        html_data_attrs(vec![("nve-hard-nav".to_owned(), "true".to_owned())])
+        html_data_attrs(vec![("nv-hard-nav".to_owned(), "true".to_owned())])
     } else {
         html_data_attrs(Vec::new())
     }
@@ -57,7 +57,7 @@ pub(crate) fn html_hard_nav_attr(hard_nav: bool) -> TableAttr {
 #[component]
 pub fn DocsArticle(page: CompiledPage) -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let public_route = snap.config.docs_route_for_content(&page.route);
     drop(snap);
@@ -93,13 +93,13 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
             test_id: "docs-article",
             accessibility_role: "article",
             accessibility_label: "{page.title}",
-            nve_table: html_data_attrs(vec![("route".to_owned(), public_route.to_string())]),
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(18.0),
+            nv_table: html_data_attrs(vec![("route".to_owned(), public_route.to_string())]),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(18.0),
 
             // Clean borderless article header: breadcrumb + badge + H1 + lead + Separator
             view {
                 test_id: "docs-article-header",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_col()
                     .gap(10.0),
@@ -108,15 +108,15 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
 
                 if let Some(badge_txt) = page_badge {
                     view {
-                        nve_style: TypedStyle::new().flex_row(),
+                        nv_style: TypedStyle::new().flex_row(),
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .padding_xy(8.0, 2.0)
                                 .radius(999.0)
                                 .bg(theme.status.accent.subtle)
                                 .border(1.0, theme.status.accent.border),
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.link),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.link),
                                 "{badge_txt}"
                             }
                         }
@@ -128,7 +128,7 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                     accessibility_role: "heading",
                     "aria-level": "1",
                     text {
-                        nve_style: h1_style,
+                        nv_style: h1_style,
                         "{page.title}"
                     }
                 }
@@ -136,24 +136,24 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                 if !page.description.is_empty() {
                     text {
                         test_id: "docs-page-description",
-                        nve_style: lead_style,
+                        nv_style: lead_style,
                         "{page.description}"
                     }
                 }
 
                 if !page_tags.is_empty() {
                     view {
-                        nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0).padding_y(2.0),
+                        nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0).padding_y(2.0),
                         for tag in page_tags {
                             view {
                                 key: "tag-{tag}",
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .padding_xy(8.0, 2.0)
                                     .radius(999.0)
                                     .bg(theme.surface.subtle)
                                     .border(1.0, theme.border.default),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                                     "#{tag}"
                                 }
                             }

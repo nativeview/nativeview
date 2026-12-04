@@ -8,12 +8,12 @@
 //! 3. Visible stacking-context chip (`SC z=2`), box-model tooltip, and top-right HUD pill pixels.
 //! 4. Non-finite (`NaN`/`Inf`) overlay geometry rejection safety.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer, SkiaBackend};
-use nve_inspector_skia::{InspectorFlags, InspectorOverlayList, InspectorRect, SkiaInspector};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{DebugId, FlexDirection, Layout, Position, Visual};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer, SkiaBackend};
+use nativeview_inspector_skia::{InspectorFlags, InspectorOverlayList, InspectorRect, SkiaInspector};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{DebugId, FlexDirection, Layout, Position, Visual};
 
 fn rgb_l1(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
     (a.0 as i32 - b.0 as i32).abs()
@@ -112,7 +112,7 @@ fn assert_inspector_parity_at_scale(scale: f32) {
     assert_eq!(snap.edges.border, [6.0, 6.0, 6.0, 6.0]);
     assert_eq!(snap.edges.padding, [16.0, 16.0, 16.0, 16.0]);
     assert!(snap.is_real_sc);
-    assert_eq!(snap.z_index, Some(nve_layout::ZOrder(2)));
+    assert_eq!(snap.z_index, Some(nativeview_layout::ZOrder(2)));
 
     let overlays = inspector
         .build_overlays(&backend, &store, 350)

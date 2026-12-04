@@ -1,6 +1,6 @@
 //! Optional in-process [`DirectCanvasRegistry`] and unified [`write_canvas`] helper.
 //!
-//! Keeps [`crate::Canvas`] (`nve.canvas`) strictly 2 words (`draw_list: Res<DrawList>`,
+//! Keeps [`crate::Canvas`] (`nv.canvas`) strictly 2 words (`draw_list: Res<DrawList>`,
 //! `generation: u32`) with zero cross-language ABI drift while letting in-process Skia and Web
 //! hosts execute direct [`CanvasPainter`] callbacks with zero `DrawList` allocations/encode/decode.
 
@@ -8,7 +8,7 @@ use core::fmt;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use nve_store::{NodeId, NveTable, TxCore};
+use nativeview_store::{NodeId, NvTable, TxCore};
 
 use crate::{Canvas, CanvasPaintSize, CanvasPainter, DrawList};
 
@@ -266,7 +266,7 @@ impl DirectCanvasRegistry {
 }
 
 /// Unified consumer helper: binds `draw` directly into `direct` when running in-process, or
-/// records a flat [`DrawList`] at `fallback_size` when `direct` is `None` (SSR, C ABI, `NVE2`,
+/// records a flat [`DrawList`] at `fallback_size` when `direct` is `None` (SSR, C ABI, `NV02`,
 /// `Frame0File`, or out-of-process hosts).
 pub fn write_canvas<F>(
     tx: &mut TxCore<'_>,

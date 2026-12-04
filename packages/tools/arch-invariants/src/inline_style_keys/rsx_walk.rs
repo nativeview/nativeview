@@ -135,7 +135,7 @@ fn scan_rsx_element_body(
                     rel,
                     line,
                     line_at(raw, line),
-                    "RSX `style:` attribute is banned (zero runtime CSS parser); use `nve_style: TypedStyle::new()...`",
+                    "RSX `style:` attribute is banned (zero runtime CSS parser); use `nv_style: TypedStyle::new()...`",
                 ));
             }
             scan_macro_for_nested_rsx(rel, raw, &tokens[val_start..val_end], out);
@@ -154,7 +154,7 @@ fn scan_rsx_element_body(
                         rel,
                         line,
                         line_at(raw, line),
-                        "RSX `style` shorthand attribute is banned (zero runtime CSS parser); use `nve_style: TypedStyle::new()...`",
+                        "RSX `style` shorthand attribute is banned (zero runtime CSS parser); use `nv_style: TypedStyle::new()...`",
                     ));
                 }
                 pos += 2;

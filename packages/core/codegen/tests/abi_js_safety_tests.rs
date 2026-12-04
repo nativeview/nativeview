@@ -1,16 +1,16 @@
 //! 53-bit JavaScript numeric-literal safety of generated Dart and TypeScript ABI / table /
 //! hash-vector files.
 
-use nve_codec::{
+use nativeview_codec::{
     FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
     FloatConstraint,
 };
-use nve_codegen::{GeneratedFile, generate_all_abi_files, generate_flat_op_codec_files};
-use nve_tables::tables::CORE_TABLE_DESCS;
+use nativeview_codegen::{GeneratedFile, generate_all_abi_files, generate_flat_op_codec_files};
+use nativeview_tables::tables::CORE_TABLE_DESCS;
 
 const SAMPLE_FLAT_OP_STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "SampleStream",
-    kind_name: "nve.res.sample_stream",
+    kind_name: "nv.res.sample_stream",
     max_ops_const_name: "MAX_SAMPLE_OPS",
     max_ops: 65_536,
     header: &[FlatOpFieldDesc {

@@ -1,14 +1,14 @@
-//! Streaming SSR shell rendering (`WebTableSystem::ssr_stream_slot` -> `<slot name="nve-slot-{id}">`),
+//! Streaming SSR shell rendering (`WebTableSystem::ssr_stream_slot` -> `<slot name="nv-slot-{id}">`),
 //! Declarative Shadow DOM parser hygiene validation, and stateful delta subtree extraction
 //! ([`SsrStyleTracker`], [`StreamingShellOutput`], [`SsrDeltaChunk`]) over `NodeStore`.
 
-use nve_abi::hash::HashSet;
-use nve_store::{NodeId, NodeStore};
+use nativeview_abi::hash::HashSet;
+use nativeview_store::{NodeId, NodeStore};
 
-use crate::css::{CssClassNaming, NVE_BASE_RESET_CSS};
+use crate::css::{CssClassNaming, NV_BASE_RESET_CSS};
 use crate::html::FOSTER_PARENT_TRAP_TAGS;
 use crate::ssr::SsrOutput;
-use crate::streaming::{sanitize_stream_slot_id, StreamingError, NVE_STREAM_SLOT_PREFIX};
+use crate::streaming::{sanitize_stream_slot_id, StreamingError, NV_STREAM_SLOT_PREFIX};
 use crate::stylesheet::{CssWatermark, StyleSheetCache};
 use crate::table_system::WebTableRegistry;
 use crate::WebBackend;
@@ -88,8 +88,8 @@ impl core::fmt::Debug for SsrStyleTracker {
     }
 }
 
-/// One pending `<slot name="nve-slot-{slot_id}">` discovered during
-/// [`WebBackend::render_ssr_streaming_shell`], paired with its `data-nve-suspense` parent.
+/// One pending `<slot name="nv-slot-{slot_id}">` discovered during
+/// [`WebBackend::render_ssr_streaming_shell`], paired with its `data-nv-suspense` parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingStreamSlot {
     pub slot_id: String,
@@ -167,7 +167,7 @@ pub(crate) struct StreamShellState<'s> {
 }
 
 impl StreamShellState<'_> {
-    /// Validates and opens `<slot name="nve-slot-{id}">` when `id` carries a non-empty
+    /// Validates and opens `<slot name="nv-slot-{id}">` when `id` carries a non-empty
     /// `WebTableSystem::ssr_stream_slot`. Returns whether a slot was opened.
     pub(crate) fn open_slot(
         &mut self,
@@ -194,7 +194,7 @@ impl StreamShellState<'_> {
         };
         if self.slot_depth > 0 {
             return placement(format!(
-                "nested streaming slot {clean_id:?} inside another data-nve-stream-slot is invalid"
+                "nested streaming slot {clean_id:?} inside another data-nv-stream-slot is invalid"
             ));
         }
         check_slot_placement(&clean_id, &self.ancestor_tags)?;
@@ -202,7 +202,7 @@ impl StreamShellState<'_> {
             return placement(format!("duplicate streaming slot id {clean_id:?} in shell"));
         }
         out.push_str("<slot name=\"");
-        out.push_str(NVE_STREAM_SLOT_PREFIX);
+        out.push_str(NV_STREAM_SLOT_PREFIX);
         out.push_str(&clean_id);
         out.push_str("\">");
         self.pending_slots.push(PendingStreamSlot {
@@ -221,17 +221,17 @@ impl StreamShellState<'_> {
 
 impl WebBackend {
     /// Emits the Stage-1 Declarative Shadow DOM streaming shell for `store`, wrapping every pending
-    /// `data-nve-stream-slot="{id}"` node in `<slot name="nve-slot-{id}">...</slot>` while keeping
+    /// `data-nv-stream-slot="{id}"` node in `<slot name="nv-slot-{id}">...</slot>` while keeping
     /// the slot node itself inside `<slot>` so mid-stream hydration sees the exact same tree depth
     /// as Client Frame 0.
     ///
     /// Enforces DSD parser hygiene and returns [`StreamingError::InvalidSlotPlacement`] when:
-    /// 1. Any ancestor of `data-nve-stream-slot` is `<form>` (Shadow DOM breaks form association)
+    /// 1. Any ancestor of `data-nv-stream-slot` is `<form>` (Shadow DOM breaks form association)
     ///    or `<select>` (the parser drops non-option content, also below `<optgroup>`).
     /// 2. The nearest non-`<QuerySuspense>`-wrapper ancestor is `table`/`tbody`/`thead`/`tfoot`/`tr`
     ///    (HTML5 foster-parenting trap).
-    /// 3. A `data-nve-stream-slot` is nested inside another `data-nve-stream-slot`.
-    /// 4. `data-nve-stream-slot` is placed on the root node or duplicates an existing slot ID.
+    /// 3. A `data-nv-stream-slot` is nested inside another `data-nv-stream-slot`.
+    /// 4. `data-nv-stream-slot` is placed on the root node or duplicates an existing slot ID.
     pub fn render_ssr_streaming_shell(
         &self,
         store: &NodeStore,
@@ -253,7 +253,7 @@ impl WebBackend {
         let (style_css, rule_hashes) = style_tracker.take_unsent_css();
         Ok(StreamingShellOutput {
             ssr: SsrOutput {
-                base_css: NVE_BASE_RESET_CSS,
+                base_css: NV_BASE_RESET_CSS,
                 style_css,
                 rule_hashes,
                 html,

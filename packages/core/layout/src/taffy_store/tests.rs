@@ -1,14 +1,14 @@
 use super::*;
 use crate::TextStyle;
-use nve_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
-use nve_tables::tables::{
-    AlignItems as NveAlignItems, BoxSizing as NveBoxSizing, Direction as NveDirection,
-    Display as NveDisplay, FlexDirection as NveFlexDirection, GridItem, GridLayout,
-    GridLine as NveGridLine, GridTracks, JustifyContent as NveJustifyContent, Layout as NveLayout,
-    Position as NvePosition, TextContent, Typography, Visual,
+use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
+use nativeview_tables::tables::{
+    AlignItems as NvAlignItems, BoxSizing as NvBoxSizing, Direction as NvDirection,
+    Display as NvDisplay, FlexDirection as NvFlexDirection, GridItem, GridLayout,
+    GridLine as NvGridLine, GridTracks, JustifyContent as NvJustifyContent, Layout as NvLayout,
+    Position as NvPosition, TextContent, Typography, Visual,
 };
-use nve_engine::Viewport;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_engine::Viewport;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
 #[test]
 fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
@@ -32,31 +32,31 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
     tx.set_children(grid, &[c1, c2]);
     tx.set_children(rtl_box, &[rtl_child]);
 
-    tx.edit::<NveLayout>(NodeId::ROOT)
+    tx.edit::<NvLayout>(NodeId::ROOT)
         .padding_top(Length::points(10.0))
         .padding_right(Length::points(10.0))
         .padding_bottom(Length::points(10.0))
         .padding_left(Length::points(10.0));
-    tx.edit::<NveLayout>(row)
-        .position(NvePosition::Relative)
-        .flex_direction(NveFlexDirection::Row)
+    tx.edit::<NvLayout>(row)
+        .position(NvPosition::Relative)
+        .flex_direction(NvFlexDirection::Row)
         .height(Length::points(100.0))
-        .align_items(NveAlignItems::Center);
-    tx.edit::<TextContent>(text).text("Hello NVE2");
+        .align_items(NvAlignItems::Center);
+    tx.edit::<TextContent>(text).text("Hello NV02");
     tx.edit::<Typography>(text).font_size(20.0);
-    tx.edit::<NveLayout>(abs)
-        .position(NvePosition::Absolute)
+    tx.edit::<NvLayout>(abs)
+        .position(NvPosition::Absolute)
         .inset_right(Length::points(8.0))
         .inset_bottom(Length::points(6.0))
         .width(Length::points(40.0))
         .height(Length::points(24.0));
-    tx.edit::<NveLayout>(hidden)
-        .display(NveDisplay::None)
+    tx.edit::<NvLayout>(hidden)
+        .display(NvDisplay::None)
         .width(Length::points(500.0))
         .height(Length::points(500.0));
 
-    tx.edit::<NveLayout>(grid)
-        .display(NveDisplay::Grid)
+    tx.edit::<NvLayout>(grid)
+        .display(NvDisplay::Grid)
         .height(Length::points(80.0))
         .column_gap(Length::points(10.0));
     tx.edit::<GridLayout>(grid)
@@ -69,20 +69,20 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
             ),
         ])));
     tx.edit::<GridItem>(c1)
-        .column_start(NveGridLine::Line(1))
-        .column_end(NveGridLine::Span(1));
+        .column_start(NvGridLine::Line(1))
+        .column_end(NvGridLine::Span(1));
     tx.edit::<GridItem>(c2)
-        .column_start(NveGridLine::Line(2))
-        .column_end(NveGridLine::Span(2));
+        .column_start(NvGridLine::Line(2))
+        .column_end(NvGridLine::Span(2));
 
-    tx.edit::<NveLayout>(rtl_box)
-        .direction(NveDirection::Rtl)
-        .flex_direction(NveFlexDirection::Row)
-        .justify_content(NveJustifyContent::FlexStart)
+    tx.edit::<NvLayout>(rtl_box)
+        .direction(NvDirection::Rtl)
+        .flex_direction(NvFlexDirection::Row)
+        .justify_content(NvJustifyContent::FlexStart)
         .height(Length::points(50.0))
         .padding_left(Length::points(24.0)) // inline-start -> physical right in RTL!
         .padding_inline_logical(true);
-    tx.edit::<NveLayout>(rtl_child)
+    tx.edit::<NvLayout>(rtl_child)
         .width(Length::points(80.0))
         .height(Length::points(30.0));
 
@@ -148,7 +148,7 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
 
     // Incremental update: resize row height -> shifts grid & rtl_box downward.
     let mut tx = store.tx();
-    tx.edit::<NveLayout>(row).height(Length::points(150.0));
+    tx.edit::<NvLayout>(row).height(Length::points(150.0));
     tx.commit_into(&mut changes);
     layout.sync_changes(&store, &changes);
     layout.compute_layout(&store, NodeId::ROOT, vp);
@@ -177,18 +177,18 @@ fn taffy_clears_stale_hoisted_children_and_propagates_rtl_detach() {
         tx.set_children(rtl_parent, &[child]);
         tx.set_children(host, &[abs_child]);
 
-        tx.edit::<NveLayout>(rtl_parent)
-            .direction(NveDirection::Rtl)
+        tx.edit::<NvLayout>(rtl_parent)
+            .direction(NvDirection::Rtl)
             .height(Length::points(40.0));
-        tx.edit::<NveLayout>(child)
+        tx.edit::<NvLayout>(child)
             .width(Length::points(50.0))
             .height(Length::points(20.0));
-        tx.edit::<NveLayout>(host)
-            .position(NvePosition::Relative)
+        tx.edit::<NvLayout>(host)
+            .position(NvPosition::Relative)
             .width(Length::points(200.0))
             .height(Length::points(100.0));
-        tx.edit::<NveLayout>(abs_child)
-            .position(NvePosition::Absolute)
+        tx.edit::<NvLayout>(abs_child)
+            .position(NvPosition::Absolute)
             .inset_left(Length::points(12.0))
             .inset_top(Length::points(14.0))
             .width(Length::points(30.0))
@@ -208,7 +208,7 @@ fn taffy_clears_stale_hoisted_children_and_propagates_rtl_detach() {
     //    so `abs_child` is not rounded twice under `host`'s stale origin.
     {
         let mut tx = store.tx();
-        tx.detach::<NveLayout>(rtl_parent);
+        tx.detach::<NvLayout>(rtl_parent);
         tx.set_children(host, &[]);
         tx.set_children(NodeId::ROOT, &[rtl_parent, host, abs_child]);
         tx.commit_into(&mut changes);
@@ -234,28 +234,28 @@ word word word word word word word word word word word word word word word word"
 #[test]
 fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis() {
     // (container direction, container + child edits, expected child border-box (width, height))
-    type Edit = fn(&mut nve_store::Transaction<'_>, NodeId, NodeId);
-    let cases: Vec<(NveFlexDirection, Edit, (f32, f32))> = vec![
+    type Edit = fn(&mut nativeview_store::Transaction<'_>, NodeId, NodeId);
+    let cases: Vec<(NvFlexDirection, Edit, (f32, f32))> = vec![
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0));
             },
             (100.0, 50.0),
         ),
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c).flex_grow(1.0).aspect_ratio(Some(4.0));
+                tx.edit::<NvLayout>(c).flex_grow(1.0).aspect_ratio(Some(4.0));
             },
             (400.0, 100.0),
         ),
         (
-            NveFlexDirection::Column,
+            NvFlexDirection::Column,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(80.0))
                     .aspect_ratio(Some(2.0));
             },
@@ -263,9 +263,9 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // Padding + border: the ratio applies to the border box (Taffy's default `box-sizing`).
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0))
                     .padding_left(Length::points(10.0))
@@ -276,9 +276,9 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
             (100.0, 50.0),
         ),
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_grow(1.0)
                     .aspect_ratio(Some(8.0))
                     .padding_top(Length::points(6.0));
@@ -288,9 +288,9 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // Padding + border larger than the ratio's height: the box never shrinks below them.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(40.0))
                     .aspect_ratio(Some(4.0))
                     .padding_top(Length::points(20.0));
@@ -300,10 +300,10 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         // `box-sizing: content-box`: the ratio relates the content box (Taffy `leaf.rs`
         // InherentSize semantics); flex-basis 100 content + 20 padding = 120 border box.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
-                    .box_sizing(NveBoxSizing::ContentBox)
+                tx.edit::<NvLayout>(c)
+                    .box_sizing(NvBoxSizing::ContentBox)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0))
                     .padding_left(Length::points(10.0))
@@ -315,10 +315,10 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // `%` padding resolves against the container width (5% of 400 = 20).
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
-                    .box_sizing(NveBoxSizing::ContentBox)
+                tx.edit::<NvLayout>(c)
+                    .box_sizing(NvBoxSizing::ContentBox)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0))
                     .padding_left(Length::percent(5.0));
@@ -327,20 +327,20 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // Column `flex-grow`: the grown main (height) axis transfers to the cross (width) axis.
         (
-            NveFlexDirection::Column,
+            NvFlexDirection::Column,
             |tx, container, c| {
-                tx.edit::<NveLayout>(container)
+                tx.edit::<NvLayout>(container)
                     .height(Length::points(300.0));
-                tx.edit::<NveLayout>(c).flex_grow(1.0).aspect_ratio(Some(0.5));
+                tx.edit::<NvLayout>(c).flex_grow(1.0).aspect_ratio(Some(0.5));
             },
             (150.0, 300.0),
         ),
         // `max-height` clamps the transferred cross size and, transferred back through the
         // ratio (CSS Sizing 4 transferred max size), the main size too.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(1.0))
                     .max_height(Length::points(40.0));
@@ -349,9 +349,9 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // A transfer overflowing `f32` falls back to 0 instead of feeding Taffy `inf`.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(f32::MIN_POSITIVE));
             },
@@ -359,27 +359,27 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // Invalid ratios are no ratio at all.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(f32::NAN));
             },
             (100.0, 0.0),
         ),
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(-1.0));
             },
             (100.0, 0.0),
         ),
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(f32::INFINITY));
             },
@@ -387,10 +387,10 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // Short text: the ratio's transferred height is a floor (20 px text, 50 px ratio).
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
                 tx.edit::<TextContent>(c).text("hi");
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0));
             },
@@ -398,10 +398,10 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // Wrapped text taller than the ratio's height keeps its own (measured) height.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
                 tx.edit::<TextContent>(c).text(WRAPPED);
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(8.0));
             },
@@ -410,10 +410,10 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         // Column: the height is known, so the width transferred through the ratio (200) bounds
         // the lines instead of the 400 px container.
         (
-            NveFlexDirection::Column,
+            NvFlexDirection::Column,
             |tx, _, c| {
                 tx.edit::<TextContent>(c).text(WRAPPED);
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0));
             },
@@ -421,10 +421,10 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         ),
         // An empty text leaf sizes like any empty leaf.
         (
-            NveFlexDirection::Row,
+            NvFlexDirection::Row,
             |tx, _, c| {
                 tx.edit::<TextContent>(c).text("");
-                tx.edit::<NveLayout>(c)
+                tx.edit::<NvLayout>(c)
                     .flex_basis(Length::points(100.0))
                     .aspect_ratio(Some(2.0));
             },
@@ -440,9 +440,9 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
         let leaf = tx.create();
         tx.set_children(NodeId::ROOT, &[container]);
         tx.set_children(container, &[leaf]);
-        tx.edit::<NveLayout>(container)
+        tx.edit::<NvLayout>(container)
             .flex_direction(direction)
-            .align_items(NveAlignItems::FlexStart)
+            .align_items(NvAlignItems::FlexStart)
             .width(Length::points(400.0));
         edit(&mut tx, container, leaf);
         tx.commit_into(&mut changes);
@@ -470,7 +470,7 @@ fn empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis
             assert_eq!((r.width, r.height), expected, "case {i}");
         }
         let c = layout.layout_of(container).expect("container laid out");
-        let (cross, leaf_cross) = if direction == NveFlexDirection::Row {
+        let (cross, leaf_cross) = if direction == NvFlexDirection::Row {
             (c.height, r.height)
         } else {
             (c.width, r.width)
@@ -495,14 +495,14 @@ fn text_wraps_inside_a_ratio_box_whose_padding_consumes_the_transferred_width() 
     let leaf = tx.create();
     tx.set_children(NodeId::ROOT, &[container]);
     tx.set_children(container, &[leaf]);
-    tx.edit::<NveLayout>(container)
-        .flex_direction(NveFlexDirection::Column)
-        .align_items(NveAlignItems::FlexStart)
+    tx.edit::<NvLayout>(container)
+        .flex_direction(NvFlexDirection::Column)
+        .align_items(NvAlignItems::FlexStart)
         .width(Length::points(400.0));
     tx.edit::<TextContent>(leaf).text(WRAPPED);
     // Border-box height 25 → width 50 through the ratio, all of it padding (`min-height: 0`
     // keeps the automatic minimum size from growing the item back to its content).
-    tx.edit::<NveLayout>(leaf)
+    tx.edit::<NvLayout>(leaf)
         .flex_basis(Length::points(25.0))
         .min_height(Length::points(0.0))
         .aspect_ratio(Some(2.0))
@@ -539,12 +539,12 @@ fn an_overflowing_ratio_transfer_does_not_collapse_text_to_zero_width() {
     let leaf = tx.create();
     tx.set_children(NodeId::ROOT, &[container]);
     tx.set_children(container, &[leaf]);
-    tx.edit::<NveLayout>(container)
-        .flex_direction(NveFlexDirection::Column)
-        .align_items(NveAlignItems::FlexStart)
+    tx.edit::<NvLayout>(container)
+        .flex_direction(NvFlexDirection::Column)
+        .align_items(NvAlignItems::FlexStart)
         .width(Length::points(400.0));
     tx.edit::<TextContent>(leaf).text(WRAPPED);
-    tx.edit::<NveLayout>(leaf)
+    tx.edit::<NvLayout>(leaf)
         .flex_basis(Length::points(100.0))
         .min_height(Length::points(0.0))
         .aspect_ratio(Some(1e38));

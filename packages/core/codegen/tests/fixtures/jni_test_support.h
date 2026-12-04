@@ -40,26 +40,26 @@ struct DirectBuffer {
 // A copy of the live Rust vtable whose `set_props_direct` first hands the entries the JNI glue
 // built to `g_inspect` (while every borrowed pointer is still alive), then forwards to Rust.
 
-int32_t (*g_rust_set_props)(NveAppHandle, const NveMapEntry*, uint32_t) = nullptr;
-std::function<void(std::span<const NveMapEntry>)> g_inspect;
+int32_t (*g_rust_set_props)(NvAppHandle, const NvMapEntry*, uint32_t) = nullptr;
+std::function<void(std::span<const NvMapEntry>)> g_inspect;
 
-int32_t recording_set_props(NveAppHandle handle, const NveMapEntry* entries, uint32_t count) {
-  if (g_inspect) g_inspect(std::span<const NveMapEntry>(entries, count));
+int32_t recording_set_props(NvAppHandle handle, const NvMapEntry* entries, uint32_t count) {
+  if (g_inspect) g_inspect(std::span<const NvMapEntry>(entries, count));
   return g_rust_set_props(handle, entries, count);
 }
 
-std::string_view key_of(const NveMapEntry& e) {
+std::string_view key_of(const NvMapEntry& e) {
   return {reinterpret_cast<const char*>(e.key.ptr), e.key.len};
 }
 
-std::string_view str_of(const NveValue& v) {
+std::string_view str_of(const NvValue& v) {
   return {reinterpret_cast<const char*>(v.data.str_val.ptr), v.data.str_val.len};
 }
 
 /// The entry named `key` (exactly one), or `nullptr` (a failure).
-const NveValue* find_prop(std::span<const NveMapEntry> entries, std::string_view key) {
-  const NveValue* found = nullptr;
-  for (const NveMapEntry& e : entries) {
+const NvValue* find_prop(std::span<const NvMapEntry> entries, std::string_view key) {
+  const NvValue* found = nullptr;
+  for (const NvMapEntry& e : entries) {
     if (key_of(e) == key) {
       CHECK(found == nullptr);
       found = &e.value;
@@ -69,9 +69,9 @@ const NveValue* find_prop(std::span<const NveMapEntry> entries, std::string_view
   return found;
 }
 
-/// `NVE_VAL_BYTES` borrowing `buffer` in place (zero-copy) and holding exactly `expected`.
-bool is_borrowed_bytes(const NveValue* v, std::span<const uint8_t> buffer, std::span<const uint8_t> expected) {
-  if (v == nullptr || v->tag != NVE_VAL_BYTES) return false;
+/// `NV_VAL_BYTES` borrowing `buffer` in place (zero-copy) and holding exactly `expected`.
+bool is_borrowed_bytes(const NvValue* v, std::span<const uint8_t> buffer, std::span<const uint8_t> expected) {
+  if (v == nullptr || v->tag != NV_VAL_BYTES) return false;
   const uint8_t* p = v->data.bytes_val.ptr;
   const size_t n = v->data.bytes_val.len;
   const bool inside = n == 0 || (p >= buffer.data() && p + n <= buffer.data() + buffer.size());
@@ -94,17 +94,17 @@ void expect_thrown(JNIEnv& env, const char* what) {
 }
 
 /// The bytes `encode` writes.
-std::vector<uint8_t> encoded(const std::function<void(nve::host::BinWriter&)>& encode) {
-  nve::host::BinWriter w;
+std::vector<uint8_t> encoded(const std::function<void(nv::host::BinWriter&)>& encode) {
+  nv::host::BinWriter w;
   encode(w);
-  const auto bytes = nve::hybrid::checked_bytes(w);
+  const auto bytes = nv::hybrid::checked_bytes(w);
   return {bytes.begin(), bytes.end()};
 }
 
 /// A static copy of the live Rust `VTable` whose `set_props_direct` is recorded (`g_inspect`).
 template <class VTable>
 const VTable* recording_vtable(uint32_t interface_id) {
-  const auto* rust = static_cast<const VTable*>(nve_get_interface(interface_id));
+  const auto* rust = static_cast<const VTable*>(nv_get_interface(interface_id));
   if (rust == nullptr) return nullptr;
   static VTable recording = *rust;
   g_rust_set_props = rust->set_props_direct;

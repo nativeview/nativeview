@@ -3,7 +3,7 @@
 //! Combines:
 //! - Deterministic zero-allocation 100,000-row dataset synthesis (Linear-style issues & stream
 //!   events generated on demand for only the visible window).
-//! - Unified `nve_ui::{RowHeights, VirtualSlice}` geometry engine providing O(1) uniform-height
+//! - Unified `nativeview_ui::{RowHeights, VirtualSlice}` geometry engine providing O(1) uniform-height
 //!   slicing, 2-bit-lift O(log N) variable-height slicing, O(log N) in-place row-height updates
 //!   with one-time uniform→variable promotion on expansion, and automatic demotion back to
 //!   uniform mode when all expanded rows collapse.
@@ -14,7 +14,7 @@ pub use dataset::{
     deterministic_row_height, expanded_row_height, synthesize_stream_row, StreamVirtualEngine,
     VirtualRowMeta,
 };
-pub use nve_ui::{RowHeights, VirtualSlice};
+pub use nativeview_ui::{RowHeights, VirtualSlice};
 
 use crate::state::DensityMode;
 

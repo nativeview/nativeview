@@ -1,18 +1,18 @@
 [package]
-name = "nve-widgets-web"
+name = "nativeview-widgets-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Web DOM & SSR Studio preview adapter for nve-widgets (WidgetWebSystem, WidgetPreviewSurface, WidgetPreviewConfig)"
+description = "Web DOM & SSR Studio preview adapter for nativeview-widgets (WidgetWebSystem, WidgetPreviewSurface, WidgetPreviewConfig)"
 
 [dependencies]
-nve-backend-web = { workspace = true }
-nve-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
-nve-store = { workspace = true }
-nve-widgets = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
+nativeview-store = { workspace = true }
+nativeview-widgets = { workspace = true }
 
 [dev-dependencies]
-nve-tables = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

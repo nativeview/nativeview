@@ -1,16 +1,16 @@
-//! Contract tests for paired `NveWireKind::FrameAck` emission across visible (`acquire_scene` ->
+//! Contract tests for paired `NvWireKind::FrameAck` emission across visible (`acquire_scene` ->
 //! `release`), headless (immediate on `tick`), and decode-error resync paths.
 
 use super::*;
-use nve_wire::{
+use nativeview_wire::{
     decode_frame_ack_payload, FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
 };
 
-fn next_frame_ack(server: &NveWireServer, timeout: Duration) -> Option<(u32, u8)> {
+fn next_frame_ack(server: &NvWireServer, timeout: Duration) -> Option<(u32, u8)> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         while let Some(msg) = server.try_recv_inbound() {
-            if msg.frame.kind == NveWireKind::FrameAck {
+            if msg.frame.kind == NvWireKind::FrameAck {
                 return decode_frame_ack_payload(&msg.frame.payload).ok();
             }
         }
@@ -21,12 +21,12 @@ fn next_frame_ack(server: &NveWireServer, timeout: Duration) -> Option<(u32, u8)
 
 #[test]
 fn visible_paired_surface_acks_strictly_on_scene_release() {
-    let cfg = NveWireServerConfig::new(
+    let cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
         "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
         "ack-token-visible",
     );
-    let server = NveWireServer::bind_sync(cfg).expect("bind server");
+    let server = NvWireServer::bind_sync(cfg).expect("bind server");
     let ws_addr = server.wss_addr();
 
     let mut rt = RuntimeBuilder::new()
@@ -36,7 +36,7 @@ fn visible_paired_surface_acks_strictly_on_scene_release() {
             scale_factor: 2.0,
         })
         .build();
-    rt.pair_connect(&format!("ws://{ws_addr}/nve-wire"), "ack-token-visible")
+    rt.pair_connect(&format!("ws://{ws_addr}/nativeview-wire"), "ack-token-visible")
         .expect("pair_connect");
 
     assert!(
@@ -96,16 +96,16 @@ fn visible_paired_surface_acks_strictly_on_scene_release() {
 
 #[test]
 fn headless_paired_surface_acks_immediately_in_tick() {
-    let cfg = NveWireServerConfig::new(
+    let cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
         "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
         "ack-token-headless",
     );
-    let server = NveWireServer::bind_sync(cfg).expect("bind server");
+    let server = NvWireServer::bind_sync(cfg).expect("bind server");
     let ws_addr = server.wss_addr();
 
     let mut rt = RuntimeBuilder::new().headless(true).build();
-    rt.pair_connect(&format!("ws://{ws_addr}/nve-wire"), "ack-token-headless")
+    rt.pair_connect(&format!("ws://{ws_addr}/nativeview-wire"), "ack-token-headless")
         .expect("pair_connect");
     assert!(wait_until(Duration::from_secs(3), || rt.pair_is_connected()));
 
@@ -121,13 +121,13 @@ fn headless_paired_surface_acks_immediately_in_tick() {
 
     // Corrupt delta triggers decode-error ack + KeyframeRequest, then resync keyframe acks >= 12.
     server
-        .broadcast_command_delta(12, b"CORRUPT_NVE2_PAYLOAD")
+        .broadcast_command_delta(12, b"CORRUPT_NV02_PAYLOAD")
         .unwrap();
     assert!(
         wait_until(Duration::from_secs(2), || {
             let _ = rt.tick(0.016);
             while let Some(m) = server.try_recv_inbound() {
-                if m.frame.kind == NveWireKind::FrameAck
+                if m.frame.kind == NvWireKind::FrameAck
                     && decode_frame_ack_payload(&m.frame.payload)
                         .is_ok_and(|(s, st)| s == 12 && st == FRAME_ACK_STATUS_DECODE_ERROR)
                 {

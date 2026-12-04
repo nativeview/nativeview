@@ -11,10 +11,10 @@ mod direct_services;
 
 use direct_services::*;
 
-nve_engine::export_nve_app!(StudioWorkspaceModule, symbol = nve_studio_cabi_direct_test_iface);
+nativeview_engine::export_nv_app!(StudioWorkspaceModule, symbol = nv_studio_cabi_direct_test_iface);
 
 unsafe extern "C" {
-    fn nve_studio_cabi_direct_test_iface(id: InterfaceId) -> *const c_void;
+    fn nv_studio_cabi_direct_test_iface(id: InterfaceId) -> *const c_void;
 }
 
 #[test]
@@ -23,12 +23,12 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     let (light_theme, de_locale) = sample_light_de_theme_locale();
     let host = FullMockDirectEnv::new(light_theme, de_locale);
     host.linking
-        .enqueue_launch_url("nve-studio://doc/2")
+        .enqueue_launch_url("nv-studio://doc/2")
         .expect("launch url");
 
-    // SAFETY: `nve_studio_cabi_direct_test_iface` is statically linked by `export_nve_app!`.
+    // SAFETY: `nv_studio_cabi_direct_test_iface` is statically linked by `export_nv_app!`.
     let mut app = unsafe {
-        CAbiAppAdapter::from_get_interface(nve_studio_cabi_direct_test_iface, SurfaceId::ROOT)
+        CAbiAppAdapter::from_get_interface(nv_studio_cabi_direct_test_iface, SurfaceId::ROOT)
     }
     .expect("CAbiAppAdapter must bind exported StudioWorkspaceModule");
 
@@ -38,9 +38,9 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
 
     let mut rep = make_replica(1280.0, 800.0);
     let AppFrame::Wire(f1) = app.render_frame(FrameId(1)) else {
-        panic!("expected NVE2 wire frame");
+        panic!("expected NV02 wire frame");
     };
-    rep.submit_nve2_frame(f1).expect("frame 1");
+    rep.submit_nv02_frame(f1).expect("frame 1");
     let tree1 = rep.backend().render_ascii_tree(rep.store());
     assert!(
         tree1.contains("Light | de-DE"),
@@ -48,19 +48,19 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     );
     assert!(
         tree1.contains("Release Checklist: v1.0"),
-        "Frame 1 must route to launch URL nve-studio://doc/2:\n{tree1}"
+        "Frame 1 must route to launch URL nv-studio://doc/2:\n{tree1}"
     );
     assert!(
         !host.menu.app_menu().is_empty(),
         "binding Direct-FFI desktop-menu host must install Studio app menu"
     );
 
-    // Live theme + locale push events over C ABI (`NVE_IFACE_DIRECT_HOST = 6`).
+    // Live theme + locale push events over C ABI (`NV_IFACE_DIRECT_HOST = 6`).
     let (dark_theme, _) = sample_dark_en_theme_locale();
     assert!(app.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &dark_theme.to_repr_c_bytes(),
     ));
     let fr_bytes = encode_locale_changed_event(&LocaleSnapshot {
@@ -73,22 +73,22 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     })
     .expect("encode fr locale");
     assert!(app.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_LOCALE_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &fr_bytes,
     ));
 
     // Menu action + unknown menu ID rejection over C ABI.
     assert!(app.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_VIEW_WORKBENCH),
     ));
     assert!(
         !app.dispatch_direct_event(
-            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            NV_MOD_DESKTOP_MENU_SERVICE_ID,
             EVENT_MENU_ACTION,
             0,
             &encode_menu_action(99_999),
@@ -98,16 +98,16 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
 
     // Live deep-link event + duplicate no-op + unmatched URL rejection over C ABI. Hosts enqueue
     // every URL before emitting `url_received`, which only wakes the drain.
-    host.linking.enqueue_url("nve-studio://channel/design").expect("enqueue");
+    host.linking.enqueue_url("nv-studio://channel/design").expect("enqueue");
     assert!(app.dispatch_direct_event(
-        NVE_MOD_LINKING_SERVICE_ID,
+        NV_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
         &[],
     ));
     assert!(
         !app.dispatch_direct_event(
-            NVE_MOD_LINKING_SERVICE_ID,
+            NV_MOD_LINKING_SERVICE_ID,
             EVENT_URL_RECEIVED,
             0,
             &[],
@@ -117,7 +117,7 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     host.linking.enqueue_url("https://example.com/nope").expect("enqueue");
     assert!(
         !app.dispatch_direct_event(
-            NVE_MOD_LINKING_SERVICE_ID,
+            NV_MOD_LINKING_SERVICE_ID,
             EVENT_URL_RECEIVED,
             0,
             &[],
@@ -132,7 +132,7 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     std::fs::write(&md_path, "# C-ABI Imported Spec\n\n- [x] Verified across FFI\n")
         .expect("write md");
     let _ = app.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
@@ -145,9 +145,9 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     assert!(app.dispatch_direct_completion(*local_id, *st, payload));
 
     let AppFrame::Wire(f2) = app.render_frame(FrameId(2)) else {
-        panic!("expected NVE2 wire frame 2");
+        panic!("expected NV02 wire frame 2");
     };
-    rep.submit_nve2_frame(f2).expect("frame 2");
+    rep.submit_nv02_frame(f2).expect("frame 2");
     let tree2 = rep.backend().render_ascii_tree(rep.store());
     assert!(tree2.contains("Dark | fr-FR"), "expected updated Dark | fr-FR:\n{tree2}");
     assert!(
@@ -266,7 +266,7 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
     let (theme, locale) = sample_dark_en_theme_locale();
     let host = FullMockDirectEnv::new(theme, locale);
     host.linking
-        .enqueue_launch_url("nve-studio://doc/2")
+        .enqueue_launch_url("nv-studio://doc/2")
         .expect("launch url");
     let mut module = headless_module(SurfaceId::ROOT);
     let _ = module.bind_direct_host_sync(Some(host.direct_env()));
@@ -280,14 +280,14 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
     press_test_id(&mut module, &mut rep, "nav-board", &mut frame_no);
     assert_eq!(module.state_snapshot().current.active_view, ActiveView::Board);
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
     );
     assert_eq!(module.surface().direct_host().local_async().len(), 1);
 
-    // Idempotent re-bind with the exact same NveDirectHostEnv MUST NOT cancel in-flight ops,
+    // Idempotent re-bind with the exact same NvDirectHostEnv MUST NOT cancel in-flight ops,
     // MUST NOT hijack navigation back to the launch URL, and MUST return false!
     assert!(
         !module.bind_direct_host_sync(Some(host.direct_env())),

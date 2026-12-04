@@ -1,4 +1,4 @@
-//! Typed binary `NveBinValue` helpers for `import_rn` Rust emitter.
+//! Typed binary `NvBinValue` helpers for `import_rn` Rust emitter.
 
 use crate::writer::CodeWriter;
 
@@ -13,44 +13,44 @@ pub(super) fn emit_rust_bin_map_payload(
     indent: &str,
     respect_optional: bool,
 ) {
-    writeln!(out, "{indent}let mut entries: Vec<NveMapEntry> = Vec::with_capacity({});", params.len());
+    writeln!(out, "{indent}let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});", params.len());
     for p in params {
         let pname = rust_ident(&p.name);
         let key = escape_c_like_string(&p.name);
         if respect_optional && p.optional {
-            let val_expr = rust_nve_value_expr("v", &p.param_type, true);
+            let val_expr = rust_nv_value_expr("v", &p.param_type, true);
             writeln!(out, "{indent}if let Some(ref v) = {pname} {{");
-            writeln!(out, "{indent}    entries.push(NveMapEntry::new(\"{key}\", {val_expr}));");
+            writeln!(out, "{indent}    entries.push(NvMapEntry::new(\"{key}\", {val_expr}));");
             writeln!(out, "{indent}}}");
         } else {
-            let val_expr = rust_nve_value_expr(&pname, &p.param_type, false);
-            writeln!(out, "{indent}entries.push(NveMapEntry::new(\"{key}\", {val_expr}));");
+            let val_expr = rust_nv_value_expr(&pname, &p.param_type, false);
+            writeln!(out, "{indent}entries.push(NvMapEntry::new(\"{key}\", {val_expr}));");
         }
     }
-    writeln!(out, "{indent}let map_val = NveValue::map(&entries);");
+    writeln!(out, "{indent}let map_val = NvValue::map(&entries);");
     writeln!(
         out,
-        "{indent}let payload = encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&map_val) }})?;"
+        "{indent}let payload = encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&map_val) }})?;"
     );
 }
 
-pub(super) fn rust_nve_value_expr(var: &str, ty: &PropType, is_ref: bool) -> String {
+pub(super) fn rust_nv_value_expr(var: &str, ty: &PropType, is_ref: bool) -> String {
     let deref = if is_ref { format!("*{var}") } else { var.to_owned() };
     let as_str = format!("{var}.as_str()");
     match ty {
-        PropType::Bool => format!("NveValue::bool({deref})"),
-        PropType::Int32 | PropType::IntEnum { .. } => format!("NveValue::i64({deref} as i64)"),
-        PropType::Float => format!("NveValue::f64({deref} as f64)"),
-        PropType::Double => format!("NveValue::f64({deref})"),
-        PropType::Color => format!("NveValue::i64({deref}.to_u32() as i64)"),
+        PropType::Bool => format!("NvValue::bool({deref})"),
+        PropType::Int32 | PropType::IntEnum { .. } => format!("NvValue::i64({deref} as i64)"),
+        PropType::Float => format!("NvValue::f64({deref} as f64)"),
+        PropType::Double => format!("NvValue::f64({deref})"),
+        PropType::Color => format!("NvValue::i64({deref}.to_u32() as i64)"),
         PropType::String
         | PropType::ImageSource
         | PropType::Dimension
         | PropType::StringEnum { .. }
         | PropType::Mixed
-        | PropType::Callback { .. } => format!("NveValue::from_str({as_str})"),
-        PropType::Object { .. } => format!("NveValue::from_bytes({var}.as_slice())"),
-        _ => "NveValue::null()".to_owned(),
+        | PropType::Callback { .. } => format!("NvValue::from_str({as_str})"),
+        PropType::Object { .. } => format!("NvValue::from_bytes({var}.as_slice())"),
+        _ => "NvValue::null()".to_owned(),
     }
 }
 
@@ -96,10 +96,10 @@ pub(super) fn emit_rust_aux_types(
                 writeln!(out, "    }}");
                 writeln!(out);
             }
-            writeln!(out, "    impl From<{enum_name}> for NveValue {{");
+            writeln!(out, "    impl From<{enum_name}> for NvValue {{");
             writeln!(
                 out,
-                "        fn from(v: {enum_name}) -> Self {{ NveValue::from_str(v.as_str()) }}"
+                "        fn from(v: {enum_name}) -> Self {{ NvValue::from_str(v.as_str()) }}"
             );
             writeln!(out, "    }}");
             writeln!(out);
@@ -125,10 +125,10 @@ pub(super) fn emit_rust_aux_types(
                 writeln!(out, "    }}");
                 writeln!(out);
             }
-            writeln!(out, "    impl From<{enum_name}> for NveValue {{");
+            writeln!(out, "    impl From<{enum_name}> for NvValue {{");
             writeln!(
                 out,
-                "        fn from(v: {enum_name}) -> Self {{ NveValue::i64(v as i64) }}"
+                "        fn from(v: {enum_name}) -> Self {{ NvValue::i64(v as i64) }}"
             );
             writeln!(out, "    }}");
             writeln!(out);
@@ -178,32 +178,32 @@ pub(super) fn emit_rust_object_struct(out: &mut CodeWriter, struct_name: &str, f
     writeln!(out, "        pub fn to_bin_bytes(&self) -> Result<Vec<u8>, DecodeError> {{");
     writeln!(
         out,
-        "            let mut entries: Vec<NveMapEntry> = Vec::with_capacity({});",
+        "            let mut entries: Vec<NvMapEntry> = Vec::with_capacity({});",
         fields.len()
     );
     for f in fields {
         let fname = rust_ident(&f.name);
         let key = escape_c_like_string(&f.name);
         if f.optional || f.nullable {
-            let val_expr = rust_nve_value_expr("v", &f.field_type, true);
+            let val_expr = rust_nv_value_expr("v", &f.field_type, true);
             writeln!(out, "            if let Some(ref v) = self.{fname} {{");
             writeln!(
                 out,
-                "                entries.push(NveMapEntry::new(\"{key}\", {val_expr}));"
+                "                entries.push(NvMapEntry::new(\"{key}\", {val_expr}));"
             );
             writeln!(out, "            }}");
         } else {
-            let val_expr = rust_nve_value_expr(&format!("self.{fname}"), &f.field_type, false);
+            let val_expr = rust_nv_value_expr(&format!("self.{fname}"), &f.field_type, false);
             writeln!(
                 out,
-                "            entries.push(NveMapEntry::new(\"{key}\", {val_expr}));"
+                "            entries.push(NvMapEntry::new(\"{key}\", {val_expr}));"
             );
         }
     }
-    writeln!(out, "            let map_val = NveValue::map(&entries);");
+    writeln!(out, "            let map_val = NvValue::map(&entries);");
     writeln!(
         out,
-        "            encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&map_val) }})"
+        "            encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&map_val) }})"
     );
     writeln!(out, "        }}");
     writeln!(out);
@@ -299,26 +299,26 @@ pub(super) fn rust_prop_preencode_stmt(
     }
     let encode_var = |var: &str| match ty {
         PropType::Point => format!(
-            "{{ let arr = [NveValue::f64({var}.0 as f64), NveValue::f64({var}.1 as f64)]; let v = NveValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }})? }}"
+            "{{ let arr = [NvValue::f64({var}.0 as f64), NvValue::f64({var}.1 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
         ),
         PropType::EdgeInsets => format!(
-            "{{ let arr = [NveValue::f64({var}.0 as f64), NveValue::f64({var}.1 as f64), NveValue::f64({var}.2 as f64), NveValue::f64({var}.3 as f64)]; let v = NveValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }})? }}"
+            "{{ let arr = [NvValue::f64({var}.0 as f64), NvValue::f64({var}.1 as f64), NvValue::f64({var}.2 as f64), NvValue::f64({var}.3 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
         ),
         PropType::Object { .. } => format!("{var}.to_bin_bytes()?"),
         PropType::Array { item } => match item.as_ref() {
             PropType::Object { .. } => format!(
-                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| item.to_bin_bytes()).collect::<Result<Vec<_>, _>>()?; let items: Vec<NveValue> = encoded_items.iter().map(|b| NveValue::from_bytes(b.as_slice())).collect(); let v = NveValue::array(&items); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }})? }}"
+                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| item.to_bin_bytes()).collect::<Result<Vec<_>, _>>()?; let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
             ),
             PropType::Point => format!(
-                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{ let arr = [NveValue::f64(item.0 as f64), NveValue::f64(item.1 as f64)]; let v = NveValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }}) }}).collect::<Result<Vec<_>, _>>()?; let items: Vec<NveValue> = encoded_items.iter().map(|b| NveValue::from_bytes(b.as_slice())).collect(); let v = NveValue::array(&items); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }})? }}"
+                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{ let arr = [NvValue::f64(item.0 as f64), NvValue::f64(item.1 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }}) }}).collect::<Result<Vec<_>, _>>()?; let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
             ),
             PropType::EdgeInsets => format!(
-                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{ let arr = [NveValue::f64(item.0 as f64), NveValue::f64(item.1 as f64), NveValue::f64(item.2 as f64), NveValue::f64(item.3 as f64)]; let v = NveValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }}) }}).collect::<Result<Vec<_>, _>>()?; let items: Vec<NveValue> = encoded_items.iter().map(|b| NveValue::from_bytes(b.as_slice())).collect(); let v = NveValue::array(&items); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }})? }}"
+                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{ let arr = [NvValue::f64(item.0 as f64), NvValue::f64(item.1 as f64), NvValue::f64(item.2 as f64), NvValue::f64(item.3 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }}) }}).collect::<Result<Vec<_>, _>>()?; let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
             ),
             _ => {
-                let elem_expr = rust_nve_value_expr("item", item, true);
+                let elem_expr = rust_nv_value_expr("item", item, true);
                 format!(
-                    "{{ let items: Vec<NveValue> = {var}.iter().map(|item| {elem_expr}).collect(); let v = NveValue::array(&items); encode_bin_value_to_vec(unsafe {{ NveValueRef::from_raw(&v) }})? }}"
+                    "{{ let items: Vec<NvValue> = {var}.iter().map(|item| {elem_expr}).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
                 )
             }
         },
@@ -335,7 +335,7 @@ pub(super) fn rust_prop_preencode_stmt(
     }
 }
 
-pub(super) fn rust_prop_to_nve_value_expr(
+pub(super) fn rust_prop_to_nv_value_expr(
     var: &str,
     _field: &str,
     ty: &PropType,
@@ -343,19 +343,19 @@ pub(super) fn rust_prop_to_nve_value_expr(
 ) -> String {
     let deref = if is_ref { format!("*{var}") } else { var.to_owned() };
     match ty {
-        PropType::Bool => format!("NveValue::bool({deref})"),
-        PropType::Int32 => format!("NveValue::i64({deref} as i64)"),
-        PropType::Float => format!("NveValue::f64({deref} as f64)"),
-        PropType::Double => format!("NveValue::f64({deref})"),
+        PropType::Bool => format!("NvValue::bool({deref})"),
+        PropType::Int32 => format!("NvValue::i64({deref} as i64)"),
+        PropType::Float => format!("NvValue::f64({deref} as f64)"),
+        PropType::Double => format!("NvValue::f64({deref})"),
         PropType::String | PropType::ImageSource | PropType::Dimension | PropType::Mixed => {
-            format!("NveValue::from_str({var}.as_str())")
+            format!("NvValue::from_str({var}.as_str())")
         }
-        PropType::Color => format!("NveValue::i64({deref}.to_u32() as i64)"),
+        PropType::Color => format!("NvValue::i64({deref}.to_u32() as i64)"),
         PropType::StringEnum { .. } | PropType::IntEnum { .. } => {
-            format!("NveValue::from({deref})")
+            format!("NvValue::from({deref})")
         }
         PropType::Void | PropType::Promise { .. } | PropType::Callback { .. } => {
-            "NveValue::null()".to_owned()
+            "NvValue::null()".to_owned()
         }
         PropType::Point | PropType::EdgeInsets | PropType::Object { .. } | PropType::Array { .. } => {
             unreachable!("handled via rust_prop_preencode_stmt")

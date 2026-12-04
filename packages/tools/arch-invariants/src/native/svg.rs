@@ -1,7 +1,7 @@
 //! Guard for `[INV:svg-native-every-host]`: every native platform host and extracted native backend
-//! draws `nve.svg` with its platform's own vector path API (never a hand-written rasterizer),
-//! replaying the codegen-generated `nve.res.svg_picture` reader, and really calls it: the
-//! reconciler binds the `nve.svg` table and the paint pass calls the renderer. Tokens are matched
+//! draws `nv.svg` with its platform's own vector path API (never a hand-written rasterizer),
+//! replaying the codegen-generated `nv.res.svg_picture` reader, and really calls it: the
+//! reconciler binds the `nv.svg` table and the paint pass calls the renderer. Tokens are matched
 //! on comment-free code, and every `hosts/*` and `packages/backends/*` directory is either covered
 //! or exempt with a reason.
 
@@ -19,45 +19,45 @@ pub struct Required {
 /// Native renderers: platform path API, fill rule, and generated-reader tokens.
 pub const RENDERERS: &[Required] = &[
     Required {
-        file: "packages/modules/svg/apple/Sources/NveSvgAppleCore/nve_svg_apple_core.m",
+        file: "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/nv_svg_apple_core.m",
         tokens: &[
             "CGContextAddQuadCurveToPoint",
             "CGContextAddCurveToPoint",
             "kCGPathEOFill",
             "CGContextDrawPath",
-            "nve_apple_cg_svg_render_bytes",
+            "nv_apple_cg_svg_render_bytes",
         ],
     },
     Required {
-        file: "packages/modules/svg/apple/NveAppleSvgPlugin.mm",
-        tokens: &["svg::validated_header", "nve_apple_cg_svg_render_bytes"],
+        file: "packages/modules/svg/apple/NvAppleSvgPlugin.mm",
+        tokens: &["svg::validated_header", "nv_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/modules/svg/swiftui/Sources/NveSvgSwiftUI/NveSvgPictureRenderer.swift",
-        tokens: &["NveSvgPicture.validate", "withCGContext", "nve_apple_cg_svg_render_bytes"],
+        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/NvSvgPictureRenderer.swift",
+        tokens: &["NvSvgPicture.validate", "withCGContext", "nv_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/modules/svg/android/src/main/java/dev/nve/modules/svg/NveSvgAndroidComponent.java",
-        tokens: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw", "NveSvgTables.Svg.KEY"],
+        file: "packages/modules/svg/android/src/main/java/io/github/nativeview/modules/svg/NvSvgAndroidComponent.java",
+        tokens: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw", "NvSvgTables.Svg.KEY"],
     },
     Required {
-        file: "packages/modules/svg/compose/src/main/kotlin/dev/nve/modules/svg/compose/NveSvgPainter.kt",
+        file: "packages/modules/svg/compose/src/main/kotlin/io/github/nativeview/modules/svg/compose/NvSvgPainter.kt",
         tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
     Required {
         file: "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart",
-        tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
+        tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NvSvgPicture.streamValidated"],
     },
     Required {
-        file: "packages/modules/svg/gtk/NveGtkSvg.cpp",
+        file: "packages/modules/svg/gtk/NvGtkSvg.cpp",
         tokens: &["cairo_curve_to", "CAIRO_FILL_RULE_EVEN_ODD", "svg::draw_picture"],
     },
     Required {
-        file: "packages/modules/svg/qt/NveQtSvg.cpp",
+        file: "packages/modules/svg/qt/NvQtSvg.cpp",
         tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
     Required {
-        file: "packages/modules/svg/windows/NveWinD2DSvg.cpp",
+        file: "packages/modules/svg/windows/NvWinD2DSvg.cpp",
         tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
 ];
@@ -65,95 +65,95 @@ pub const RENDERERS: &[Required] = &[
 /// Shared drivers: each language replays the generated reader instead of parsing the layout.
 pub const DRIVERS: &[Required] = &[
     Required {
-        file: "packages/modules/svg/cxx/include/nve/svg/svg.hpp",
-        tokens: &["nve/generated/nve_svg_picture.generated.hpp", "stream_validated"],
+        file: "packages/modules/svg/cxx/include/nv/svg/svg.hpp",
+        tokens: &["nv/generated/nv_svg_picture.generated.hpp", "stream_validated"],
     },
     Required {
-        file: "packages/modules/svg/cxx/include/nve/svg/paint_state.hpp",
-        tokens: &["NVE_TABLE_SVG_PICTURE", "NVE_TABLE_SVG_TINT"],
+        file: "packages/modules/svg/cxx/include/nv/svg/paint_state.hpp",
+        tokens: &["NV_TABLE_SVG_PICTURE", "NV_TABLE_SVG_TINT"],
     },
     Required {
-        file: "packages/modules/svg/android/src/main/java/dev/nve/modules/svg/SvgPicture.java",
-        tokens: &["dev.nve.modules.svg.generated.NveSvgPicture", "NveSvgPicture.streamValidated"],
+        file: "packages/modules/svg/android/src/main/java/io/github/nativeview/modules/svg/SvgPicture.java",
+        tokens: &["io.github.nativeview.modules.svg.generated.NvSvgPicture", "NvSvgPicture.streamValidated"],
     },
 ];
 
-/// Real call sites: the reconciler binds / dispatches `nve.svg` rows and the paint pass calls the
+/// Real call sites: the reconciler binds / dispatches `nv.svg` rows and the paint pass calls the
 /// renderer.
 pub const CALL_SITES: &[Required] = &[
-    Required { file: "packages/backends/apple/NveAppleSceneReconciler.mm", tokens: &["NveApplePaintHostView"] },
-    Required { file: "packages/modules/svg/apple/NveAppleSvgPlugin.mm", tokens: &["svg_.bind("] },
-    Required { file: "hosts/ios-shell/RCTNveComponentView.h", tokens: &["NveUiKitSurfaceView"] },
+    Required { file: "packages/backends/apple/NvAppleSceneReconciler.mm", tokens: &["NvApplePaintHostView"] },
+    Required { file: "packages/modules/svg/apple/NvAppleSvgPlugin.mm", tokens: &["svg_.bind("] },
+    Required { file: "hosts/ios-shell/RCTNvComponentView.h", tokens: &["NvUiKitSurfaceView"] },
     Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
-    Required { file: "hosts/macos-shell/RCTNveMacComponentView.h", tokens: &["NveAppKitSurfaceView"] },
+    Required { file: "hosts/macos-shell/RCTNvMacComponentView.h", tokens: &["NvAppKitSurfaceView"] },
     Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
-        file: "packages/backends/swiftui/Sources/NveSwiftUI/NveSceneCanvasView.swift",
+        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSceneCanvasView.swift",
         tokens: &["comp.component.paint("],
     },
     Required {
-        file: "packages/modules/svg/swiftui/Sources/NveSvgSwiftUI/NveSvgPaintComponent.swift",
-        tokens: &["NveSvgPictureRenderer.draw("],
+        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/NvSvgPaintComponent.swift",
+        tokens: &["NvSvgPictureRenderer.draw("],
     },
     Required {
-        file: "packages/packs/standard-swift/Sources/NveStandardSwift/NveStandardComponents.swift",
-        tokens: &["NveSvgPaintComponent()"],
+        file: "packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift",
+        tokens: &["NvSvgPaintComponent()"],
     },
-    Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["preparePaintBatches("] },
-    Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveComponentSync.java", tokens: &["NveAndroidPaintComponent", "NveAndroidPaintView"] },
-    Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveMainActivity.java", tokens: &["NveAndroidViewSurface", "new NveSvgAndroidComponent()"] },
-    Required { file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveComposePaintComponent", "nvePaintBox("] },
-    Required { file: "packages/modules/svg/compose/src/main/kotlin/dev/nve/modules/svg/compose/NveSvgComposeComponent.kt", tokens: &["NveSvgTables.Svg.KEY", "NveSvgPainter()"] },
-    Required { file: "packages/packs/standard-android/src/main/kotlin/dev/nve/compose/NveStandardAndroidComponents.kt", tokens: &["NveSvgComposeComponent()", "NveSvgAndroidComponent()"] },
+    Required { file: "packages/backends/android/src/main/java/io/github/nativeview/android/NvSceneRenderer.java", tokens: &["preparePaintBatches("] },
+    Required { file: "packages/backends/android/src/main/java/io/github/nativeview/android/NvComponentSync.java", tokens: &["NvAndroidPaintComponent", "NvAndroidPaintView"] },
+    Required { file: "hosts/android-shell/android-app/src/io/github/nativeview/android/NvMainActivity.java", tokens: &["NvAndroidViewSurface", "new NvSvgAndroidComponent()"] },
+    Required { file: "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvSurface.kt", tokens: &["NvComposePaintComponent", "nvPaintBox("] },
+    Required { file: "packages/modules/svg/compose/src/main/kotlin/io/github/nativeview/modules/svg/compose/NvSvgComposeComponent.kt", tokens: &["NvSvgTables.Svg.KEY", "NvSvgPainter()"] },
+    Required { file: "packages/packs/standard-android/src/main/kotlin/io/github/nativeview/compose/NvStandardAndroidComponents.kt", tokens: &["NvSvgComposeComponent()", "NvSvgAndroidComponent()"] },
     Required {
         file: "packages/modules/svg/flutter/lib/src/svg_table_painter.dart",
         tokens: &["SvgTable.key", "SvgTable.picture", "SvgTable.tint", "_painter.paint("],
     },
     Required {
         file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
-        tokens: &["NveSvgTablePainter("],
+        tokens: &["NvSvgTablePainter("],
     },
     Required {
-        file: "packages/modules/svg/gtk/NveGtkSvg.cpp",
-        tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_cairo("],
+        file: "packages/modules/svg/gtk/NvGtkSvg.cpp",
+        tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_cairo("],
     },
-    Required { file: "packages/backends/gtk/NveGtkReconciler.cpp", tokens: &["paint_node("] },
-    Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NveGtkWindowManager", "register_component_plugins("] },
+    Required { file: "packages/backends/gtk/NvGtkReconciler.cpp", tokens: &["paint_node("] },
+    Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NvGtkWindowManager", "register_component_plugins("] },
     Required {
-        file: "packages/modules/svg/qt/NveQtSvg.cpp",
-        tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "paint_svg("],
+        file: "packages/modules/svg/qt/NvQtSvg.cpp",
+        tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "paint_svg("],
     },
-    Required { file: "packages/core/host-cxx/include/nve/host/component_registry.hpp", tokens: &["pr.bind(scene, full_sync_)"] },
-    Required { file: "packages/backends/qt/NveQtComponent.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
-    Required { file: "packages/backends/qt/NveQtWidget.cpp", tokens: &["sync_tree("] },
-    Required { file: "packages/backends/qt/NveQtQuickItem.cpp", tokens: &["sync_tree("] },
-    Required { file: "packages/backends/qt/NveQtPaint.cpp", tokens: &["paint_node("] },
-    Required { file: "hosts/qt-shell/main.cpp", tokens: &["NveQtWindowManager", "register_component_plugins("] },
+    Required { file: "packages/core/host-cxx/include/nv/host/component_registry.hpp", tokens: &["pr.bind(scene, full_sync_)"] },
+    Required { file: "packages/backends/qt/NvQtComponent.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
+    Required { file: "packages/backends/qt/NvQtWidget.cpp", tokens: &["sync_tree("] },
+    Required { file: "packages/backends/qt/NvQtQuickItem.cpp", tokens: &["sync_tree("] },
+    Required { file: "packages/backends/qt/NvQtPaint.cpp", tokens: &["paint_node("] },
+    Required { file: "hosts/qt-shell/main.cpp", tokens: &["NvQtWindowManager", "register_component_plugins("] },
     Required {
-        file: "packages/modules/svg/windows/NveWinD2DSvg.cpp",
-        tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
+        file: "packages/modules/svg/windows/NvWinD2DSvg.cpp",
+        tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
     },
-    Required { file: "packages/backends/windows/NveWinVisualTree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
-    Required { file: "packages/backends/windows/NveWinD2DRenderer.cpp", tokens: &["paint_node("] },
-    Required { file: "hosts/windows-shell/main.cpp", tokens: &["NveWinWindowManager", "register_component_plugins("] },
+    Required { file: "packages/backends/windows/NvWinVisualTree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
+    Required { file: "packages/backends/windows/NvWinD2DRenderer.cpp", tokens: &["paint_node("] },
+    Required { file: "hosts/windows-shell/main.cpp", tokens: &["NvWinWindowManager", "register_component_plugins("] },
 ];
 
 /// `hosts/*` directories with no native svg renderer of their own, and why.
 pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
     ("nitro-ui-kit", "thin NitroUI autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
     ("rn-kit", "thin React Native Fabric autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
-    ("skia-shell", "Rust Skia backend: `nve-svg-skia`'s table system paints, no platform path API"),
+    ("skia-shell", "Rust Skia backend: `nativeview-svg-skia`'s table system paints, no platform path API"),
     ("web-kit", "thin Web `@nativeview/web` re-export kit (`host-ts/src/codecs.ts`): browser renders inline DOM `<svg>`"),
-    ("web-shell", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
+    ("web-shell", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
 ];
 
 /// `packages/backends/*` directories with no native svg renderer of their own, and why.
 pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
     ("headless", "headless store backend: no raster or platform vector painter"),
-    ("skia", "Rust Skia backend: `nve-svg-skia`'s table system paints, no platform path API"),
-    ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nve-svg-skia`), no platform path API"),
-    ("web", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
-    ("web-runtime", "Rust WASM browser runtime: delegates rendering to `packages/backends/web` (`nve-svg-web`), the browser renders it"),
+    ("skia", "Rust Skia backend: `nativeview-svg-skia`'s table system paints, no platform path API"),
+    ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nativeview-svg-skia`), no platform path API"),
+    ("web", "web backend: `nativeview-svg-web` emits inline DOM `<svg>`, the browser renders it"),
+    ("web-runtime", "Rust WASM browser runtime: delegates rendering to `packages/backends/web` (`nativeview-svg-web`), the browser renders it"),
 ];
 
 /// Hand-written rasterization vocabulary that must never appear in a native svg renderer.
@@ -206,13 +206,13 @@ fn check_unit_coverage(
                 &file,
                 0,
                 "",
-                format!("{kind} neither renders nve.svg natively nor is in {exempt_name}"),
+                format!("{kind} neither renders nv.svg natively nor is in {exempt_name}"),
             )),
             (true, true) => out.push(Violation::new(
                 &file,
                 0,
                 "",
-                format!("{kind} renders nve.svg yet is in {exempt_name}"),
+                format!("{kind} renders nv.svg yet is in {exempt_name}"),
             )),
             _ => {}
         }
@@ -267,8 +267,8 @@ pub fn check_sources_with_tables(
     for (r, what) in renderers
         .iter()
         .chain(drivers)
-        .map(|r| (r, "native nve.svg renderer / driver"))
-        .chain(call_sites.iter().map(|r| (r, "nve.svg call site")))
+        .map(|r| (r, "native nv.svg renderer / driver"))
+        .chain(call_sites.iter().map(|r| (r, "nv.svg call site")))
     {
         let Some(src) = read(r.file) else {
             out.push(Violation::new(r.file, 0, "", format!("missing {what}")));

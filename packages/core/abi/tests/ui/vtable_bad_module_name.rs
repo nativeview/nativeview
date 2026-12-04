@@ -1,8 +1,8 @@
-use nve_abi::NveAbi;
+use nativeview_abi::NvAbi;
 
 #[repr(C)]
-#[derive(NveAbi)]
-#[nve_abi(interface = nve_abi::NVE_IFACE_SURFACE)]
+#[derive(NvAbi)]
+#[nativeview_abi(interface = nativeview_abi::NV_IFACE_SURFACE)]
 struct Foo {
     pub ping: extern "C" fn(x: u32),
 }

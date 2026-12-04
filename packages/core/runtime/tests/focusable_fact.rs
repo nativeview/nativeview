@@ -1,16 +1,16 @@
-//! The `focusable` scene fact (`SceneFact::Focusable`) is `nve_engine::is_focusable_node` per
+//! The `focusable` scene fact (`SceneFact::Focusable`) is `nativeview_engine::is_focusable_node` per
 //! slot (the rule engine focus moves read too): a node stops being focusable when it is hidden by
 //! a `display: none` ancestor, disabled through an ancestor, inside a closed overlay, inert under
 //! the topmost modal, `visibility: hidden` (CSS-inherited, an explicit `visible` overrides it),
 //! removed, or loses its focus affordance; hosts that own focus read only this fact. A frame that
 //! commits nothing republishes the same answers.
 
-use nve_abi::{SceneFact, SceneFactShape};
-use nve_engine::Viewport;
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual};
+use nativeview_abi::{SceneFact, SceneFactShape};
+use nativeview_engine::Viewport;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual};
 
 fn focusable_fact(rt: &SurfaceRuntime) -> Vec<u8> {
     let guard = rt.acquire_scene().expect("acquire");
@@ -37,7 +37,7 @@ impl Harness {
     fn submit(&mut self) {
         self.buf.clear();
         self.enc.encode(&self.store, &self.changes, &mut self.buf);
-        self.rt.submit_nve2(&self.buf).expect("submit");
+        self.rt.submit_nv02(&self.buf).expect("submit");
     }
 }
 

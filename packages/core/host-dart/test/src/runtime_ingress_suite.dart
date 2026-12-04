@@ -1,13 +1,13 @@
 /// `dart:ffi` layout locks of the runtime scene ABI (sizes and field offsets mirror the Rust
-/// `offset_of!` asserts) and untrusted `NveSceneView` ingress: every malformed view a
+/// `offset_of!` asserts) and untrusted `NvSceneView` ingress: every malformed view a
 /// runtime could publish is rejected with a [SceneException] before any slab is viewed.
 library;
 
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'check.dart';
 
@@ -28,44 +28,44 @@ int _offsetOf<T extends ffi.Struct>(int size, void Function(ffi.Pointer<T> p) wr
 
 void runRuntimeIngress(Check c) {
   // ---- layout locks ---------------------------------------------------------------------------
-  c.eq(ffi.sizeOf<NveNodeRow>(), nveNodeRowSize, 'NveNodeRow size');
-  c.eq(nveNodeRowSize, nodeRowWords * 4, 'node row words');
-  c.eq(ffi.sizeOf<NveLayoutRect>(), nveLayoutRectSize, 'NveLayoutRect size');
-  c.eq(nveLayoutRectSize, layoutRectFloats * 4, 'layout rect floats');
-  c.eq(nveLayoutRectSize, 16, 'NveLayoutRect is 16 bytes');
-  c.eq(nveNodeRowSize, 32, 'NveNodeRow is 32 bytes');
-  c.eq(scrollOffsetWords * 4, 12, 'NveScrollOffset is 12 bytes');
-  c.eq(ffi.sizeOf<NveScrollOffset>(), scrollOffsetWords * 4, 'NveScrollOffset size');
-  c.eq(ffi.sizeOf<NveTableView>(), 40 + 6 * _ptr, 'NveTableView size (88 on 64-bit, 64 on 32-bit)');
+  c.eq(ffi.sizeOf<NvNodeRow>(), nvNodeRowSize, 'NvNodeRow size');
+  c.eq(nvNodeRowSize, nodeRowWords * 4, 'node row words');
+  c.eq(ffi.sizeOf<NvLayoutRect>(), nvLayoutRectSize, 'NvLayoutRect size');
+  c.eq(nvLayoutRectSize, layoutRectFloats * 4, 'layout rect floats');
+  c.eq(nvLayoutRectSize, 16, 'NvLayoutRect is 16 bytes');
+  c.eq(nvNodeRowSize, 32, 'NvNodeRow is 32 bytes');
+  c.eq(scrollOffsetWords * 4, 12, 'NvScrollOffset is 12 bytes');
+  c.eq(ffi.sizeOf<NvScrollOffset>(), scrollOffsetWords * 4, 'NvScrollOffset size');
+  c.eq(ffi.sizeOf<NvTableView>(), 40 + 6 * _ptr, 'NvTableView size (88 on 64-bit, 64 on 32-bit)');
   c.eq(ffi.sizeOf<RawEventBytes>(), 8, 'RawEventBytes size');
-  c.eq(ffi.sizeOf<NveEvent>(), nveEventSize, 'NveEvent size (64 bytes)');
-  c.eq(ffi.sizeOf<NveEventBatch>(), 2 * _ptr + 8, 'NveEventBatch size (24 on 64-bit, 16 on 32-bit)');
-  int evOffset(void Function(NveEvent e) write, [int width = 4]) =>
-      _offsetOf<NveEvent>(nveEventSize, (p) => write(p.ref), width);
-  c.eq(evOffset((e) => e.timestamp = 1, 8), NveEventLayout.timestamp, 'NveEvent.timestamp @0');
-  c.eq(evOffset((e) => e.table = 1, 8), NveEventLayout.table, 'NveEvent.table @8');
-  c.eq(evOffset((e) => e.surface = 1), NveEventLayout.surface, 'NveEvent.surface @16');
-  c.eq(evOffset((e) => e.node = 1), NveEventLayout.node, 'NveEvent.node @20');
-  c.eq(evOffset((e) => e.event = 1), NveEventLayout.event, 'NveEvent.event @24');
-  c.eq(evOffset((e) => e.flags = 1), NveEventLayout.flags, 'NveEvent.flags @28');
-  c.eq(evOffset((e) => e.payload[0] = 1), NveEventLayout.payload, 'NveEvent.payload @32');
-  c.eq(evOffset((e) => e.bytes.offset = 1), NveEventLayout.bytes, 'NveEvent.bytes @56');
-  final batchSize = ffi.sizeOf<NveEventBatch>();
-  int batchOffset(void Function(NveEventBatch b) write, [int width = 4]) =>
-      _offsetOf<NveEventBatch>(batchSize, (p) => write(p.ref), width);
-  c.eq(batchOffset((b) => b.events = ffi.Pointer.fromAddress(0x10), _ptr), 0, 'NveEventBatch.events @0');
-  c.eq(batchOffset((b) => b.bytes = ffi.Pointer.fromAddress(0x10), _ptr), _ptr, 'NveEventBatch.bytes');
-  c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NveEventBatch.eventCount');
-  c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NveEventBatch.bytesLen');
-  final viewSize = ffi.sizeOf<NveSceneView>();
+  c.eq(ffi.sizeOf<NvEvent>(), nvEventSize, 'NvEvent size (64 bytes)');
+  c.eq(ffi.sizeOf<NvEventBatch>(), 2 * _ptr + 8, 'NvEventBatch size (24 on 64-bit, 16 on 32-bit)');
+  int evOffset(void Function(NvEvent e) write, [int width = 4]) =>
+      _offsetOf<NvEvent>(nvEventSize, (p) => write(p.ref), width);
+  c.eq(evOffset((e) => e.timestamp = 1, 8), NvEventLayout.timestamp, 'NvEvent.timestamp @0');
+  c.eq(evOffset((e) => e.table = 1, 8), NvEventLayout.table, 'NvEvent.table @8');
+  c.eq(evOffset((e) => e.surface = 1), NvEventLayout.surface, 'NvEvent.surface @16');
+  c.eq(evOffset((e) => e.node = 1), NvEventLayout.node, 'NvEvent.node @20');
+  c.eq(evOffset((e) => e.event = 1), NvEventLayout.event, 'NvEvent.event @24');
+  c.eq(evOffset((e) => e.flags = 1), NvEventLayout.flags, 'NvEvent.flags @28');
+  c.eq(evOffset((e) => e.payload[0] = 1), NvEventLayout.payload, 'NvEvent.payload @32');
+  c.eq(evOffset((e) => e.bytes.offset = 1), NvEventLayout.bytes, 'NvEvent.bytes @56');
+  final batchSize = ffi.sizeOf<NvEventBatch>();
+  int batchOffset(void Function(NvEventBatch b) write, [int width = 4]) =>
+      _offsetOf<NvEventBatch>(batchSize, (p) => write(p.ref), width);
+  c.eq(batchOffset((b) => b.events = ffi.Pointer.fromAddress(0x10), _ptr), 0, 'NvEventBatch.events @0');
+  c.eq(batchOffset((b) => b.bytes = ffi.Pointer.fromAddress(0x10), _ptr), _ptr, 'NvEventBatch.bytes');
+  c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NvEventBatch.eventCount');
+  c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NvEventBatch.bytesLen');
+  final viewSize = ffi.sizeOf<NvSceneView>();
   // 72 B of scalars + 16 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
-  c.eq(viewSize, 72 + 16 * _ptr + 8, 'NveSceneView size (208 on 64-bit, 144 on 32-bit)');
-  c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (32 B)');
-  c.eq(ffi.sizeOf<NveTextRun>(), nveTextRunSize, 'NveTextRun size (48 B)');
-  c.eq(ffi.sizeOf<NveParagraphSpan>(), nveParagraphSpanSize, 'NveParagraphSpan size (32 B)');
-  c.eq(ffi.sizeOf<NveTextParagraphView>(), 16 + 2 * ffi.sizeOf<NveStrSlice>() + _ptr, 'NveTextParagraphView size');
-  int viewOffset(void Function(NveSceneView v) write, [int width = 4]) =>
-      _offsetOf<NveSceneView>(viewSize, (p) => write(p.ref), width);
+  c.eq(viewSize, 72 + 16 * _ptr + 8, 'NvSceneView size (208 on 64-bit, 144 on 32-bit)');
+  c.eq(ffi.sizeOf<NvOverlayItem>(), nvOverlayItemSize, 'NvOverlayItem size (32 B)');
+  c.eq(ffi.sizeOf<NvTextRun>(), nvTextRunSize, 'NvTextRun size (48 B)');
+  c.eq(ffi.sizeOf<NvParagraphSpan>(), nvParagraphSpanSize, 'NvParagraphSpan size (32 B)');
+  c.eq(ffi.sizeOf<NvTextParagraphView>(), 16 + 2 * ffi.sizeOf<NvStrSlice>() + _ptr, 'NvTextParagraphView size');
+  int viewOffset(void Function(NvSceneView v) write, [int width = 4]) =>
+      _offsetOf<NvSceneView>(viewSize, (p) => write(p.ref), width);
   c.eq(viewOffset((v) => v.schemaHash = 1, 8), 0, 'schema_hash @0');
   c.eq(viewOffset((v) => v.frameId = 1, 8), 8, 'frame_id @8');
   c.eq(viewOffset((v) => v.nodeCapacity = 1), 16, 'node_capacity @16');
@@ -91,28 +91,28 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 72 + 14 * _ptr, 'overlays');
   c.eq(viewOffset((v) => v.facts = p.cast(), _ptr), 72 + 15 * _ptr, 'facts');
   c.eq(viewOffset((v) => v.factCount = 1, 4), 72 + 16 * _ptr, 'fact_count is last');
-  c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
-  int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
-      _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);
-  c.eq(tableOffset((t) => t.detachedCount = 1), 24, 'NveTableView.detached_count @24');
-  c.eq(tableOffset((t) => t.rowIndexDirLen = 1), 28, 'NveTableView.row_index_dir_len @28');
-  c.eq(tableOffset((t) => t.rowIndexPageCount = 1), 32, 'NveTableView.row_index_page_count @32');
-  c.eq(tableOffset((t) => t.rows = p, _ptr), 40, 'NveTableView.rows @40');
-  c.eq(tableOffset((t) => t.detachedOwners = p, _ptr), 40 + 3 * _ptr, 'NveTableView.detached_owners');
-  c.eq(tableOffset((t) => t.rowIndexDir = p, _ptr), 40 + 4 * _ptr, 'NveTableView.row_index_dir');
-  c.eq(tableOffset((t) => t.rowIndexPages = p, _ptr), 40 + 5 * _ptr, 'NveTableView.row_index_pages is last');
+  c.eq(_offsetOf<NvScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NvScrollOffset.y @8');
+  int tableOffset(void Function(NvTableView t) write, [int width = 4]) =>
+      _offsetOf<NvTableView>(ffi.sizeOf<NvTableView>(), (t) => write(t.ref), width);
+  c.eq(tableOffset((t) => t.detachedCount = 1), 24, 'NvTableView.detached_count @24');
+  c.eq(tableOffset((t) => t.rowIndexDirLen = 1), 28, 'NvTableView.row_index_dir_len @28');
+  c.eq(tableOffset((t) => t.rowIndexPageCount = 1), 32, 'NvTableView.row_index_page_count @32');
+  c.eq(tableOffset((t) => t.rows = p, _ptr), 40, 'NvTableView.rows @40');
+  c.eq(tableOffset((t) => t.detachedOwners = p, _ptr), 40 + 3 * _ptr, 'NvTableView.detached_owners');
+  c.eq(tableOffset((t) => t.rowIndexDir = p, _ptr), 40 + 4 * _ptr, 'NvTableView.row_index_dir');
+  c.eq(tableOffset((t) => t.rowIndexPages = p, _ptr), 40 + 5 * _ptr, 'NvTableView.row_index_pages is last');
 
-  // NveRuntimeConfig / NveRuntimeMetrics (Rust `layout_asserts.rs`) and the NveRuntimeApi vtable.
-  c.eq(ffi.sizeOf<NveRuntimeConfig>(), 24, 'NveRuntimeConfig size');
-  int configOffset(void Function(NveRuntimeConfig c) write) => _offsetOf<NveRuntimeConfig>(24, (p) => write(p.ref), 4);
+  // NvRuntimeConfig / NvRuntimeMetrics (Rust `layout_asserts.rs`) and the NvRuntimeApi vtable.
+  c.eq(ffi.sizeOf<NvRuntimeConfig>(), 24, 'NvRuntimeConfig size');
+  int configOffset(void Function(NvRuntimeConfig c) write) => _offsetOf<NvRuntimeConfig>(24, (p) => write(p.ref), 4);
   c.eq(configOffset((v) => v.surfaceId = 1), 0, 'config.surface_id @0');
   c.eq(configOffset((v) => v.width = 1), 4, 'config.width @4');
   c.eq(configOffset((v) => v.height = 1), 8, 'config.height @8');
   c.eq(configOffset((v) => v.scaleFactor = 1), 12, 'config.scale_factor @12');
   c.eq(configOffset((v) => v.flags = 1), 16, 'config.flags @16');
-  c.eq(ffi.sizeOf<NveRuntimeMetrics>(), 64, 'NveRuntimeMetrics size');
-  int metricsOffset(void Function(NveRuntimeMetrics m) write, [int width = 8]) =>
-      _offsetOf<NveRuntimeMetrics>(64, (p) => write(p.ref), width);
+  c.eq(ffi.sizeOf<NvRuntimeMetrics>(), 64, 'NvRuntimeMetrics size');
+  int metricsOffset(void Function(NvRuntimeMetrics m) write, [int width = 8]) =>
+      _offsetOf<NvRuntimeMetrics>(64, (p) => write(p.ref), width);
   c.eq(metricsOffset((m) => m.frameId = 1), 0, 'metrics.frame_id @0');
   c.eq(metricsOffset((m) => m.reconcileUs = 1), 8, 'metrics.reconcile_us @8');
   c.eq(metricsOffset((m) => m.layoutUs = 1), 16, 'metrics.layout_us @16');
@@ -122,21 +122,21 @@ void runRuntimeIngress(Check c) {
   c.eq(metricsOffset((m) => m.liveNodes = 1, 4), 48, 'metrics.live_nodes @48');
   c.eq(metricsOffset((m) => m.dirtyNodes = 1, 4), 52, 'metrics.dirty_nodes @52');
   c.eq(metricsOffset((m) => m.pairConnected = 1, 4), 56, 'metrics.pair_connected @56');
-  final apiSize = ffi.sizeOf<NveRuntimeApi>();
-  final rawApiSize = 16 + nveRuntimeApiSlotCount * _ptr;
+  final apiSize = ffi.sizeOf<NvRuntimeApi>();
+  final rawApiSize = 16 + nvRuntimeApiSlotCount * _ptr;
   final alignedApiSize = (rawApiSize + 7) & ~7;
   c.eq(
     apiSize == rawApiSize || (_ptr == 4 && apiSize == alignedApiSize),
     true,
-    'NveRuntimeApi size ($apiSize): header + $nveRuntimeApiSlotCount slots (raw $rawApiSize, aligned $alignedApiSize)',
+    'NvRuntimeApi size ($apiSize): header + $nvRuntimeApiSlotCount slots (raw $rawApiSize, aligned $alignedApiSize)',
   );
-  int apiOffset(void Function(NveRuntimeApi a) write, [int? width]) =>
-      _offsetOf<NveRuntimeApi>(apiSize, (p) => write(p.ref), width ?? _ptr);
+  int apiOffset(void Function(NvRuntimeApi a) write, [int? width]) =>
+      _offsetOf<NvRuntimeApi>(apiSize, (p) => write(p.ref), width ?? _ptr);
   c.eq(apiOffset((a) => a.abiVersion = 1, 4), 0, 'api.abi_version @0');
   c.eq(apiOffset((a) => a.structSize = 1, 4), 4, 'api.struct_size @4');
   c.eq(apiOffset((a) => a.schemaHash = 1, 8), 8, 'api.schema_hash @8');
-  c.eq(ffi.sizeOf<NveSurfaceMeasure>(), 16, 'NveSurfaceMeasure size');
-  int measureOffset(void Function(NveSurfaceMeasure m) write) => _offsetOf<NveSurfaceMeasure>(16, (p) => write(p.ref), 4);
+  c.eq(ffi.sizeOf<NvSurfaceMeasure>(), 16, 'NvSurfaceMeasure size');
+  int measureOffset(void Function(NvSurfaceMeasure m) write) => _offsetOf<NvSurfaceMeasure>(16, (p) => write(p.ref), 4);
   c.eq(measureOffset((m) => m.width = 1), 0, 'measure.width @0');
   c.eq(measureOffset((m) => m.height = 1), 4, 'measure.height @4');
   c.eq(measureOffset((m) => m.firstBaseline = 1), 8, 'measure.first_baseline @8');
@@ -147,11 +147,11 @@ void runRuntimeIngress(Check c) {
   c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 28 * _ptr, 'api.measure_surface is slot 28');
   c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + 36 * _ptr, 'api.publish_host_channel is slot 36');
   c.eq(apiOffset((a) => a.registerHostOps = p.cast()), 16 + 37 * _ptr, 'api.register_host_ops is slot 37');
-  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nveRuntimeApiSlotCount - 8) * _ptr, 'api.direct_surface_token');
-  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nveRuntimeApiSlotCount - 7) * _ptr, 'api.hit_test_painted');
-  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nveRuntimeApiSlotCount - 2) * _ptr, 'api.module_reload');
-  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nveRuntimeApiSlotCount - 1) * _ptr, 'api.load_app_module_symbol is last');
-  final api = NativeHeap.zeroed<NveRuntimeApi>(apiSize);
+  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 8) * _ptr, 'api.direct_surface_token');
+  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 7) * _ptr, 'api.hit_test_painted');
+  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.module_reload');
+  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.load_app_module_symbol is last');
+  final api = NativeHeap.zeroed<NvRuntimeApi>(apiSize);
   try {
     c.eq(runtimeApiSlotsComplete(ffi.nullptr), false, 'NULL vtable is incomplete');
     c.eq(runtimeApiSlotsComplete(api), false, 'zeroed vtable is incomplete');
@@ -164,14 +164,14 @@ void runRuntimeIngress(Check c) {
   }
 
   // ---- untrusted ingress ----------------------------------------------------------------------
-  final view = NativeHeap.zeroed<NveSceneView>(viewSize);
-  final table = NativeHeap.zeroed<NveTableView>(ffi.sizeOf<NveTableView>());
+  final view = NativeHeap.zeroed<NvSceneView>(viewSize);
+  final table = NativeHeap.zeroed<NvTableView>(ffi.sizeOf<NvTableView>());
   final words = NativeHeap.zeroed<ffi.Uint32>(64 * 4);
   // Native scene facts: every per-node fact reads `factStates` (all NONE), each scalar its own
   // zeroed `u32`.
   final factStates = NativeHeap.zeroed<ffi.Uint8>(64);
-  final factScalars = NativeHeap.zeroed<ffi.Uint32>(nveSceneFactMax * 4);
-  final factTable = NativeHeap.zeroed<NveSceneFact>(nveSceneFactMax * ffi.sizeOf<NveSceneFact>());
+  final factScalars = NativeHeap.zeroed<ffi.Uint32>(nvSceneFactMax * 4);
+  final factTable = NativeHeap.zeroed<NvSceneFact>(nvSceneFactMax * ffi.sizeOf<NvSceneFact>());
   try {
     void bindFacts(int cap) {
       final entries = sceneFactEntries(topLayerStates: Uint8List(cap), boxKinds: Uint8List(cap));
@@ -190,12 +190,12 @@ void runRuntimeIngress(Check c) {
 
     void reset() {
       view.cast<ffi.Uint8>().asTypedList(viewSize).fillRange(0, viewSize, 0);
-      table.cast<ffi.Uint8>().asTypedList(ffi.sizeOf<NveTableView>()).fillRange(0, ffi.sizeOf<NveTableView>(), 0);
-      view.ref.schemaHash = nveRuntimeSchemaHash.toBits();
+      table.cast<ffi.Uint8>().asTypedList(ffi.sizeOf<NvTableView>()).fillRange(0, ffi.sizeOf<NvTableView>(), 0);
+      view.ref.schemaHash = nvRuntimeSchemaHash.toBits();
       bindFacts(0);
     }
 
-    void rejects(SceneErrorKind kind, String what, void Function(NveSceneView v) corrupt) {
+    void rejects(SceneErrorKind kind, String what, void Function(NvSceneView v) corrupt) {
       reset();
       corrupt(view.ref);
       final e = c.throwsA<SceneException>(() => readScene(view.ref), what);
@@ -208,7 +208,7 @@ void runRuntimeIngress(Check c) {
     c.eq(readScene(view.ref).nodeCapacity, 0, 'empty view (before the first frame) reads empty');
     c.eq(readScene(view.ref).facts.closeTarget, 0, 'empty view has no close target');
     rejects(SceneErrorKind.invalidSceneFact, 'view without facts', (v) => v.factCount = 0);
-    rejects(SceneErrorKind.invalidSceneFact, 'fact table past NVE_SCENE_FACT_MAX', (v) => v.factCount = nveSceneFactMax + 1);
+    rejects(SceneErrorKind.invalidSceneFact, 'fact table past NV_SCENE_FACT_MAX', (v) => v.factCount = nvSceneFactMax + 1);
     rejects(SceneErrorKind.missingSlab, 'NULL fact table with count', (v) => v.facts = ffi.nullptr);
     rejects(SceneErrorKind.invalidSceneFact, 'stale close target', (v) {
       factScalars[1] = 1 | (3 << 24);
@@ -266,7 +266,7 @@ void runRuntimeIngress(Check c) {
         ..scrollCount = 1
         ..scrollOffsets = words.cast();
     });
-    void withTable(NveSceneView v, void Function(NveTableView t) set) {
+    void withTable(NvSceneView v, void Function(NvTableView t) set) {
       v
         ..tableCount = 1
         ..tables = table;
@@ -305,8 +305,8 @@ void runRuntimeIngress(Check c) {
     reset();
     view.ref
       ..nodeCapacity = 2
-      ..rows = NativeHeap.zeroed<NveNodeRow>(2 * ffi.sizeOf<NveNodeRow>())
-      ..rects = NativeHeap.zeroed<NveLayoutRect>(2 * ffi.sizeOf<NveLayoutRect>())
+      ..rows = NativeHeap.zeroed<NvNodeRow>(2 * ffi.sizeOf<NvNodeRow>())
+      ..rects = NativeHeap.zeroed<NvLayoutRect>(2 * ffi.sizeOf<NvLayoutRect>())
       ..movedCount = 1
       ..movedIndices = words;
     bindFacts(2);
@@ -322,10 +322,10 @@ void runRuntimeIngress(Check c) {
 
     // A sparse table resolves rows through the published row index in O(1): node index 300 lives
     // in directory slot 1 -> page 0, entry 300 & 255 = 44 holds `row + 1`.
-    final index = NativeHeap.zeroed<ffi.Uint32>(4 * (2 + nveRowIndexPageLen));
+    final index = NativeHeap.zeroed<ffi.Uint32>(4 * (2 + nvRowIndexPageLen));
     try {
-      final ix = index.asTypedList(2 + nveRowIndexPageLen);
-      ix[0] = nveRowIndexNoPage;
+      final ix = index.asTypedList(2 + nvRowIndexPageLen);
+      ix[0] = nvRowIndexNoPage;
       ix[1] = 0;
       ix[2 + 44] = 2;
       words.asTypedList(4).setAll(0, [11, 22, 0xAB000005, 300 | (3 << 24)]);

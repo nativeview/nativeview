@@ -1,8 +1,8 @@
 //! Skia `TextBlob` shaping for multi-run [`SceneParagraph`]s.
 
-use nve_abi::{ColorRgba, TextRunFlags};
-use nve_engine::LayoutRect;
-use nve_tables::tables::TextDecoration;
+use nativeview_abi::{ColorRgba, TextRunFlags};
+use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::TextDecoration;
 
 use super::{
     build_paragraph_buffer, effective_paragraph_align, vertical_align_shift, SkiaParagraphGlyph,

@@ -7,27 +7,27 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use accesskit::NodeId as A11yNodeId;
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, ContrastLevel, FrameId, InteractionEvent, NodeId, SurfaceId, SurfaceToken,
     ValidatedEvents,
 };
-use nve_accessibility::AccessKitTreeBridge;
-use nve_engine::{Viewport, WakeBridge};
-use nve_host_services::{MemoryHostServices, ServiceSlots};
-use nve_interop::{SurfacePresentation, WindowDescriptor};
-use nve_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
-use nve_canvas::{Canvas, DrawList};
-use nve_runtime::direct::DirectDrainScratch;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_system_env::{
+use nativeview_accessibility::AccessKitTreeBridge;
+use nativeview_engine::{Viewport, WakeBridge};
+use nativeview_host_services::{MemoryHostServices, ServiceSlots};
+use nativeview_interop::{SurfacePresentation, WindowDescriptor};
+use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
+use nativeview_canvas::{Canvas, DrawList};
+use nv_runtime::direct::DirectDrainScratch;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_system_env::{
     ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, TextDirection, ThemeSnapshot,
-    EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     register_core_tables, Accessibility, AriaRole, FlexDirection, Interaction, Layout,
 };
-use nve_text_input::{TextInput, TextInputEvent};
+use nativeview_text_input::{TextInput, TextInputEvent};
 use winit::window::Theme as WinitTheme;
 
 use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
@@ -149,7 +149,7 @@ impl HiDpiTestApp {
             &mut out,
             |_, _, _, _| false,
             |out, svc, ev_id, _flags, payload| {
-                if svc == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+                if svc == NV_MOD_SYSTEM_ENV_SERVICE_ID
                     && ev_id == EVENT_THEME_CHANGED
                     && let Ok(snap) = ThemeSnapshot::from_repr_c_bytes(payload)
                 {
@@ -208,8 +208,8 @@ impl DesktopApp for HiDpiTestApp {
             payload,
             ..
         } = event
-            && *service_id == nve_system_env::NVE_MOD_SYSTEM_ENV_SERVICE_ID
-            && *event_id == nve_system_env::EVENT_THEME_CHANGED
+            && *service_id == nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID
+            && *event_id == nativeview_system_env::EVENT_THEME_CHANGED
             && let Ok(theme) = ThemeSnapshot::from_repr_c_bytes(payload)
         {
             self.received_themes

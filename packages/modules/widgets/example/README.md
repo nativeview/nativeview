@@ -1,6 +1,6 @@
-# NVE Widgets Example App (`packages/modules/widgets/example`)
+# NV Widgets Example App (`packages/modules/widgets/example`)
 
-Cross-platform end-to-end reference app colocated inside `packages/modules/widgets` exercising `nve-widgets`, `nve-widgets-dioxus`, and all 5 widget primitives (`nve-toggle`, `nve-progress`, `nve-date-text`, `nve-gauge`, `nve-svg`) from one shared Rust Dioxus provider crate across iOS Simulator (`.app` + WidgetKit `.appex`), Android Emulator (zero-AndroidX APK with `arm64-v8a` JNI + `NveAppWidgetProvider`), and Windows 11 (Adaptive Cards 1.5 + MSIX COM `IWidgetProvider`).
+Cross-platform end-to-end reference app colocated inside `packages/modules/widgets` exercising `nativeview-widgets`, `nativeview-widgets-dioxus`, and all 5 widget primitives (`nativeview-toggle`, `nativeview-progress`, `nativeview-date-text`, `nativeview-gauge`, `nativeview-svg`) from one shared Rust Dioxus provider crate across iOS Simulator (`.app` + WidgetKit `.appex`), Android Emulator (zero-AndroidX APK with `arm64-v8a` JNI + `NvAppWidgetProvider`), and Windows 11 (Adaptive Cards 1.5 + MSIX COM `IWidgetProvider`).
 
 ## Widgets Included
 

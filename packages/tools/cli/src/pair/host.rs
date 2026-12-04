@@ -1,6 +1,6 @@
 //! Dev-machine [`ByteTransport`] (`PairByteTransport`) and RAII 8-module [`DirectHostRegistry`]
-//! bridge (`PairHostRegistration`) forwarding host capability calls from `nve pair` apps to the
-//! connected remote device over lossless `NveWireKind::Rpc` / `Push` frames.
+//! bridge (`PairHostRegistration`) forwarding host capability calls from `nv pair` apps to the
+//! connected remote device over lossless `NvWireKind::Rpc` / `Push` frames.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,12 +8,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{HostServiceId, NveModStatus, SurfaceToken};
-use nve_runtime::DirectEventHub;
-use nve_wire::{
-    decode_host_rpc_msg, encode_host_rpc_frame, HostRpcMsg, NveWireKind, NveWirePeerEvent,
-    NveWireServer, MAX_HOST_RPC_PAYLOAD_BYTES,
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{HostServiceId, NvModStatus, SurfaceToken};
+use nv_runtime::DirectEventHub;
+use nativeview_wire::{
+    decode_host_rpc_msg, encode_host_rpc_frame, HostRpcMsg, NvWireKind, NvWirePeerEvent,
+    NvWireServer, MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 
 pub use crate::pair_host_reg::PairHostRegistration;
@@ -228,8 +228,8 @@ impl PairTransportInner {
     }
 }
 
-/// Lossless [`ByteTransport`] forwarding capability calls from a dev-machine `nve pair` server
-/// to the connected remote device over `NveWireKind::Rpc` and delivering inbound `EventPush`
+/// Lossless [`ByteTransport`] forwarding capability calls from a dev-machine `nv pair` server
+/// to the connected remote device over `NvWireKind::Rpc` and delivering inbound `EventPush`
 /// frames into [`DirectEventHub`].
 #[derive(Clone)]
 pub struct PairByteTransport {
@@ -240,14 +240,14 @@ impl PairByteTransport {
     /// Installs the `Rpc | Push` peer-event driver on `server`, forwarding inbound `EventPush`
     /// frames into [`DirectEventHub::global`]. Returns `None` if `server.take_peer_events()` was
     /// already claimed.
-    pub fn attach(server: &NveWireServer) -> Option<Self> {
+    pub fn attach(server: &NvWireServer) -> Option<Self> {
         Self::attach_inner(server, EventHubTarget::Global, DEFAULT_SYNC_CALL_TIMEOUT)
     }
 
     /// Same as [`Self::attach`], routing inbound `EventPush` frames into an explicit
     /// [`DirectEventHub`] (ideal for isolated same-process loopback E2E tests).
     pub fn attach_with_event_hub(
-        server: &NveWireServer,
+        server: &NvWireServer,
         event_hub: Arc<DirectEventHub>,
         sync_timeout: Duration,
     ) -> Option<Self> {
@@ -255,7 +255,7 @@ impl PairByteTransport {
     }
 
     fn attach_inner(
-        server: &NveWireServer,
+        server: &NvWireServer,
         event_hub: EventHubTarget,
         sync_timeout: Duration,
     ) -> Option<Self> {
@@ -308,13 +308,13 @@ impl PairByteTransport {
                     break;
                 }
                 match ev {
-                    NveWirePeerEvent::PeerConnected { session_id, .. } => {
+                    NvWirePeerEvent::PeerConnected { session_id, .. } => {
                         let mut peers = state.peers.lock().unwrap_or_else(|e| e.into_inner());
                         if !peers.contains(&session_id) {
                             peers.push_back(session_id);
                         }
                     }
-                    NveWirePeerEvent::PeerDisconnected { session_id } => {
+                    NvWirePeerEvent::PeerDisconnected { session_id } => {
                         {
                             let mut peers = state.peers.lock().unwrap_or_else(|e| e.into_inner());
                             peers.retain(|&id| id != session_id);
@@ -322,7 +322,7 @@ impl PairByteTransport {
                         state.drop_outbound_for_peer(session_id);
                         state.fail_calls_for_peer(session_id);
                     }
-                    NveWirePeerEvent::Frame { session_id, frame } => {
+                    NvWirePeerEvent::Frame { session_id, frame } => {
                         let Ok(msg) =
                             decode_host_rpc_msg(&frame.payload, MAX_HOST_RPC_PAYLOAD_BYTES)
                         else {
@@ -330,7 +330,7 @@ impl PairByteTransport {
                         };
                         match (frame.kind, msg) {
                             (
-                                NveWireKind::Rpc,
+                                NvWireKind::Rpc,
                                 HostRpcMsg::CallResp {
                                     call_id,
                                     status,
@@ -350,7 +350,7 @@ impl PairByteTransport {
                                     }
                                 };
                                 if let Some(call) = pending {
-                                    let st = NveModStatus::from_i32(status);
+                                    let st = NvModStatus::from_i32(status);
                                     let outcome = if st.is_ok() {
                                         Ok(payload)
                                     } else {
@@ -360,7 +360,7 @@ impl PairByteTransport {
                                 }
                             }
                             (
-                                NveWireKind::Push,
+                                NvWireKind::Push,
                                 HostRpcMsg::EventPush {
                                     service_id,
                                     event_id,

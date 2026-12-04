@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-blur-web`: `BlurWebSystem` SSR backdrop-filter emission.
+//! Criterion micro-benchmarks for `nativeview-blur-web`: `BlurWebSystem` SSR backdrop-filter emission.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_blur::{BlurMaterial, BlurSurface};
-    use nve_blur_web::BlurWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_blur::{BlurMaterial, BlurSurface};
+    use nativeview_blur_web::BlurWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_blur_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

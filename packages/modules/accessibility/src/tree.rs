@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 
 use accesskit::{ActionRequest, Node, NodeId as AccessKitNodeId, TreeId, TreeInfo, TreeUpdate};
-use nve_abi::table::effect;
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{DebugId, Layout, Position, Scroll};
+use nativeview_abi::table::effect;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{DebugId, Layout, Position, Scroll};
 
 use crate::action::{
     translate_action_request, ResolvedA11yAction, DEFAULT_SCROLL_STEP_ITEM,

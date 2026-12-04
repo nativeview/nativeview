@@ -202,7 +202,7 @@ impl WakeBridge {
 
 /// An app's async-task waker: a [`WakeBridge::detachable_waker`] plus its bridge, re-targetable
 /// to the runtime's single bridge via [`Self::install`]. Every in-process app frontend
-/// (`DioxusRuntimeApp`, `NveAppAdapter`) polls its tasks with [`Self::waker`], so a task woken
+/// (`DioxusRuntimeApp`, `NvAppAdapter`) polls its tasks with [`Self::waker`], so a task woken
 /// off-dispatch (a timer, a fetch) triggers the host's frame request.
 pub struct AppWake {
     // Declared FIRST so dropping an `AppWake` silences zombie wakers before anything else drops.

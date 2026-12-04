@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-date-text-compose"
+rootProject.name = "nativeview-date-text-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-date-text-android" }
+    includeBuild("../android") { name = "nativeview-date-text-android" }
 }

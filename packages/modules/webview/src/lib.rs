@@ -1,11 +1,11 @@
 //! Standalone embedded WebView capability (`packages/modules/webview`,
-//! `NVE_MOD_WEB_VIEW_SERVICE_ID = 0x001B`, `SLOT_WEBVIEW`).
+//! `NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`, `SLOT_WEBVIEW`).
 //!
 //! Splits the WebView into:
 //! - **Control plane** (`src/spec.rs`, `0x001B`, `surface_scoped = true`): Synchronous-Handle
-//!   Direct-FFI OS service (`DirectWebViewClient`, `NveModWebViewHostOps`, [`WebViewBackend`],
+//!   Direct-FFI OS service (`DirectWebViewClient`, `NvModWebViewHostOps`, [`WebViewBackend`],
 //!   [`WebViewAsyncBackend`], [`MemoryWebView`]).
-//! - **Presentation / SSR-bootstrap table** ([`WebView`], `"nve.web_view"`, 0 commands, 0 table
+//! - **Presentation / SSR-bootstrap table** ([`WebView`], `"nv.web_view"`, 0 commands, 0 table
 //!   events): `session_id`, `scrollable`, and SSR-only `initial_url`.
 //! - **Single-source pure-Rust policy** ([`policy`]): URL allowlist (`https://`, `http://`,
 //!   exact `about:blank`) and script-message byte bounds.
@@ -20,18 +20,18 @@ pub mod table;
 
 use core::mem::{align_of, size_of};
 
-use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_WEBVIEW};
+use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_WEBVIEW};
 
 pub use spec::{
     box_web_view_host_ops, decode_web_view_error, decode_web_view_load_end,
     decode_web_view_load_start, decode_web_view_message, emit_web_view_error,
     emit_web_view_load_end, emit_web_view_load_start, emit_web_view_message,
-    register_web_view_wire_bridge, DirectWebViewClient, NveModWebViewHostOps,
+    register_web_view_wire_bridge, DirectWebViewClient, NvModWebViewHostOps,
     WebViewAsyncBackend, WebViewBackend, WebViewCapabilities, WebViewConfig, WebViewErrorEvent,
     WebViewLoadEndEvent, WebViewLoadStartEvent, WebViewMessageEvent, WebViewNavigationState,
-    NVE_MOD_WEB_VIEW_EVENT_ERROR, NVE_MOD_WEB_VIEW_EVENT_LOAD_END,
-    NVE_MOD_WEB_VIEW_EVENT_LOAD_START, NVE_MOD_WEB_VIEW_EVENT_MESSAGE,
-    NVE_MOD_WEB_VIEW_SCHEMA_HASH, NVE_MOD_WEB_VIEW_SERVICE_ID,
+    NV_MOD_WEB_VIEW_EVENT_ERROR, NV_MOD_WEB_VIEW_EVENT_LOAD_END,
+    NV_MOD_WEB_VIEW_EVENT_LOAD_START, NV_MOD_WEB_VIEW_EVENT_MESSAGE,
+    NV_MOD_WEB_VIEW_SCHEMA_HASH, NV_MOD_WEB_VIEW_SERVICE_ID,
 };
 pub use memory::{MemoryScriptEvaluator, MemoryWebView, MemoryWebViewSessionSnapshot};
 pub use policy::{
@@ -40,10 +40,10 @@ pub use policy::{
 };
 pub use table::WebView;
 
-pub const EVENT_LOAD_START: u32 = NVE_MOD_WEB_VIEW_EVENT_LOAD_START;
-pub const EVENT_LOAD_END: u32 = NVE_MOD_WEB_VIEW_EVENT_LOAD_END;
-pub const EVENT_ERROR: u32 = NVE_MOD_WEB_VIEW_EVENT_ERROR;
-pub const EVENT_MESSAGE: u32 = NVE_MOD_WEB_VIEW_EVENT_MESSAGE;
+pub const EVENT_LOAD_START: u32 = NV_MOD_WEB_VIEW_EVENT_LOAD_START;
+pub const EVENT_LOAD_END: u32 = NV_MOD_WEB_VIEW_EVENT_LOAD_END;
+pub const EVENT_ERROR: u32 = NV_MOD_WEB_VIEW_EVENT_ERROR;
+pub const EVENT_MESSAGE: u32 = NV_MOD_WEB_VIEW_EVENT_MESSAGE;
 
 /// Exact C-ABI POD size in bytes of [`WebViewCapabilities`].
 pub const WEBVIEW_CAPABILITIES_REPR_C_LEN: usize = 8;
@@ -82,9 +82,9 @@ mod layout_locks {
     };
 }
 
-/// Typed discriminant for `NVE_MOD_WEB_VIEW_SERVICE_ID` Direct-FFI push events.
+/// Typed discriminant for `NV_MOD_WEB_VIEW_SERVICE_ID` Direct-FFI push events.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum WebViewEventKind {
     LoadStart = 1,
     LoadEnd = 2,
@@ -99,7 +99,7 @@ const _: () = {
     assert!(WebViewEventKind::Message as u32 == EVENT_MESSAGE);
 };
 
-/// Decoded Direct-FFI push event from `NVE_MOD_WEB_VIEW_SERVICE_ID`.
+/// Decoded Direct-FFI push event from `NV_MOD_WEB_VIEW_SERVICE_ID`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebViewDirectEvent {
     LoadStart {
@@ -124,7 +124,7 @@ pub enum WebViewDirectEvent {
 }
 
 impl WebViewDirectEvent {
-    /// Decodes a `NVE_MOD_WEB_VIEW_SERVICE_ID` Direct-FFI push event payload.
+    /// Decodes a `NV_MOD_WEB_VIEW_SERVICE_ID` Direct-FFI push event payload.
     #[inline]
     pub fn read_direct(event_id: u32, payload: &[u8]) -> Option<Self> {
         match WebViewEventKind::try_from_u32(event_id)? {

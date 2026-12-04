@@ -7,7 +7,7 @@
 //! one with a production (non-test, non-bench) `impl <Trait> for ..` whose trait path resolves
 //! to the declaring crate (through the file's `use` imports, renames and globs, or a full
 //! path); a same-named trait of another crate never counts, and two impls in one crate count
-//! once. Registered hooks and statically ordered built-ins (`nve_layout::CloseRequestAction`,
+//! once. Registered hooks and statically ordered built-ins (`nativeview_layout::CloseRequestAction`,
 //! `DefaultAction` #0, which every scene host's dispatch funnel calls directly) count alike: the
 //! rule is a production implementation, not a registration call.
 
@@ -35,7 +35,7 @@ pub const MIN_CONSUMERS: usize = 2;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtensionPoint {
     pub name: String,
-    /// Rust name of the declaring crate (`nve_engine`).
+    /// Rust name of the declaring crate (`nativeview_engine`).
     pub krate: String,
     pub file: String,
     pub line: usize,

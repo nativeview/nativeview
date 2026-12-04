@@ -1,11 +1,11 @@
-//! Interactive playground registry and built-in `nve-mdx` component schema registry.
+//! Interactive playground registry and built-in `nativeview-mdx` component schema registry.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use dioxus_core::Element;
-use nve_mdx::{ComponentRegistry, ComponentSchema, PropSchema, PropType, normalize_route};
+use nativeview_mdx::{ComponentRegistry, ComponentSchema, PropSchema, PropType, normalize_route};
 
 /// Metadata describing an interactive live Dioxus playground embedded inside docs pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +77,7 @@ impl fmt::Debug for PlaygroundEntry {
 
 /// Registry mapping `demo_id` strings to live interactive Dioxus playgrounds.
 ///
-/// Applications such as `examples/nve-docs-site` register interactive demos once and share
+/// Applications such as `examples/nativeview-docs-site` register interactive demos once and share
 /// the `Arc<PlaygroundRegistry>` across Web SSR/hydration and native Skia/AppKit/UIKit hosts.
 #[derive(Default, Clone)]
 pub struct PlaygroundRegistry {
@@ -206,7 +206,7 @@ impl CustomPageRegistry {
     }
 }
 
-/// Build the strict [`nve_mdx::ComponentRegistry`] covering all built-in `nve-docs` MDX components.
+/// Build the strict [`nativeview_mdx::ComponentRegistry`] covering all built-in `nativeview-docs` MDX components.
 ///
 /// Registered components:
 /// `Callout`, `Tabs`, `Tab`, `Steps`, `Step`, `Cards`, `Card`, `LiveDemo` (plus `Demo` alias),

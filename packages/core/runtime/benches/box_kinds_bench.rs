@@ -6,7 +6,7 @@
 //!
 //! `focusable_publish_10k`: the same tree with every leaf focusable. `relayout` frames change no
 //! focusability input (the `focusable` column is republished untouched); `commit` frames touch one
-//! leaf, which re-resolves every slot (`nve_engine::is_focusable_node` per slot).
+//! leaf, which re-resolves every slot (`nativeview_engine::is_focusable_node` per slot).
 
 use std::hint::black_box;
 use std::time::Duration;
@@ -16,10 +16,10 @@ use criterion::{criterion_group, criterion_main, Criterion};
 #[path = "../tests/box_kinds_tree/mod.rs"]
 mod box_kinds_tree;
 use box_kinds_tree::{Gate, NARROW, WIDE, fill, relayout, viewport};
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeStore};
-use nve_tables::tables::Interaction;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_tables::tables::Interaction;
 
 fn publish_us(rt: &SurfaceRuntime) -> Duration {
     Duration::from_micros(rt.metrics().expect("metrics").publish_us)
@@ -35,14 +35,14 @@ fn bench_focusable(c: &mut Criterion) {
     let mut submit = |store: &NodeStore, changes: &ChangeSet, rt: &mut SurfaceRuntime| {
         buf.clear();
         enc.encode(store, changes, &mut buf);
-        rt.submit_nve2(&buf).expect("submit");
+        rt.submit_nv02(&buf).expect("submit");
     };
     let mut tx = store.tx();
     fill(&mut tx, 100, 99, Gate::None);
     tx.commit_into(&mut changes);
     submit(&store, &changes, &mut rt);
     let leaves: Vec<_> = store
-        .children(nve_store::NodeId::ROOT)
+        .children(nativeview_store::NodeId::ROOT)
         .iter()
         .flat_map(|&col| store.children(col).to_vec())
         .collect();

@@ -1,4 +1,4 @@
-//! Integration tests for Slice 1A foundations in `nve-dioxus`:
+//! Integration tests for Slice 1A foundations in `nativeview-dioxus`:
 //! - Leaf-diffing `TableAttr` (`Single` / `Many`, `chain`, `chain_opt`, no-leak & no-churn)
 //! - Decoupled `PressAction` / `ToggleAction` (`Clone`, `PartialEq`, `Debug`, Dioxus `#[component]`)
 
@@ -6,14 +6,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue, WriteMutations};
-use nve_abi::SurfaceId;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{NveMutationWriter, TableAttr, TableWriter, NVE_TABLE_ATTR};
-use nve_store::{NodeId, NveTable, Str, Transaction};
-use nve_tables::tables::{DebugId, Transform, Visual};
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{NvMutationWriter, TableAttr, TableWriter, NV_TABLE_ATTR};
+use nativeview_store::{NodeId, NvTable, Str, Transaction};
+use nativeview_tables::tables::{DebugId, Transform, Visual};
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.leaf_b", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.leaf_b", storage = "sparse")]
 #[allow(dead_code)]
 struct DummyLeafBTable {
     #[effect(semantics)]
@@ -109,10 +109,10 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
     assert_eq!(TableAttr::chain_opt(Some(single_a.clone()), None), Some(single_a.clone()));
     assert_eq!(TableAttr::chain_opt(None, Some(single_a.clone())), Some(single_a.clone()));
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|tx| {
         tx.create_placeholder(ElementId(1));
-        tx.set_attribute(NVE_TABLE_ATTR, None, &single_a.clone().into_value(), ElementId(1));
+        tx.set_attribute(NV_TABLE_ATTR, None, &single_a.clone().into_value(), ElementId(1));
         tx.append_children(ElementId(0), 1);
     });
     let node = writer.resolve_el(ElementId(1)).unwrap();
@@ -125,7 +125,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
         TableAttr::new(LeafB { label: "v1", c: cb.clone() }),
     );
     writer.with_transaction(|tx| {
-        tx.set_attribute(NVE_TABLE_ATTR, None, &ab1.clone().into_value(), ElementId(1));
+        tx.set_attribute(NV_TABLE_ATTR, None, &ab1.clone().into_value(), ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0), "unchanged leaf A must not rewrite or detach");
     assert_eq!((cb.writes.get(), cb.clears.get()), (1, 0));
@@ -137,7 +137,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
         TableAttr::new(LeafB { label: "v1", c: cb.clone() }),
     );
     writer.with_transaction(|tx| {
-        tx.set_attribute(NVE_TABLE_ATTR, None, &ab1_copy.into_value(), ElementId(1));
+        tx.set_attribute(NV_TABLE_ATTR, None, &ab1_copy.into_value(), ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0));
     assert_eq!((cb.writes.get(), cb.clears.get()), (1, 0));
@@ -148,7 +148,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
         TableAttr::new(LeafB { label: "v2", c: cb.clone() }),
     );
     writer.with_transaction(|tx| {
-        tx.set_attribute(NVE_TABLE_ATTR, None, &ab2.into_value(), ElementId(1));
+        tx.set_attribute(NV_TABLE_ATTR, None, &ab2.into_value(), ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0));
     assert_eq!((cb.writes.get(), cb.clears.get()), (2, 0), "in-place leaf update must not detach");
@@ -165,7 +165,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
         }),
     );
     writer.with_transaction(|tx| {
-        tx.set_attribute(NVE_TABLE_ATTR, None, &ac.into_value(), ElementId(1));
+        tx.set_attribute(NV_TABLE_ATTR, None, &ac.into_value(), ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0));
     assert_eq!((cb.writes.get(), cb.clears.get()), (2, 1), "dropped leaf B must call clear_from");
@@ -180,7 +180,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
     // Shrink back to Single(A(1)): C and DebugId must clear cleanly, A untouched!
     writer.with_transaction(|tx| {
         tx.set_attribute(
-            NVE_TABLE_ATTR,
+            NV_TABLE_ATTR,
             None,
             &TableAttr::new(LeafA { z: 1, c: ca.clone() }).into_value(),
             ElementId(1),
@@ -194,7 +194,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
 
     // Removing the entire attribute clears A cleanly.
     writer.with_transaction(|tx| {
-        tx.set_attribute(NVE_TABLE_ATTR, None, &AttributeValue::None, ElementId(1));
+        tx.set_attribute(NV_TABLE_ATTR, None, &AttributeValue::None, ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 1));
     assert!(!writer.store().has::<Visual>(node));
@@ -247,7 +247,7 @@ fn press_and_toggle_actions_work_as_dioxus_component_props() {
             toggle.as_ref().map(|t| t.table_attr.clone()),
         );
         rsx! {
-            view { nve_table: composed }
+            view { nv_table: composed }
         }
     }
 
@@ -258,7 +258,7 @@ fn press_and_toggle_actions_work_as_dioxus_component_props() {
             toggle: Some(toggle),
         },
     );
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|tx| vdom.rebuild(tx));
     let root_children = writer.store().children(NodeId::ROOT);
     assert_eq!(root_children.len(), 1);

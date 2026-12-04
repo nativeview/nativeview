@@ -1,10 +1,10 @@
 //! Interactive Dioxus UI for `EmbedCard`: `TypedStyle` + `:hover`/`:active` state rules,
-//! inline `nve-svg` vector icon, structured `CardBadge`, tag chips, and binary event emission.
+//! inline `nativeview-svg` vector icon, structured `CardBadge`, tag chips, and binary event emission.
 
-use nve_abi::{NodeId, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{HostEventEmitter, HostProps};
-use nve_svg::{FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape, parse_svg_path_data};
+use nativeview_abi::{NodeId, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{HostEventEmitter, HostProps};
+use nativeview_svg::{FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape, parse_svg_path_data};
 
 use crate::EmbedCardState;
 use crate::spec::{
@@ -160,31 +160,31 @@ pub fn EmbedCardView() -> Element {
     rsx! {
         view {
             test_id: "embed-card-root",
-            nve_style: card_style,
+            nv_style: card_style,
             view {
-                nve_style: header_style,
+                nv_style: header_style,
                 view {
-                    nve_style: title_row_style,
+                    nv_style: title_row_style,
                     view {
                         test_id: "embed-card-icon",
-                        nve_style: icon_style,
-                        nve_table: table_attr::<Svg, _>(svg_row, SvgRow::write),
+                        nv_style: icon_style,
+                        nv_table: table_attr::<Svg, _>(svg_row, SvgRow::write),
                     }
                     text {
                         test_id: "embed-card-title",
-                        nve_style: title_style,
+                        nv_style: title_style,
                         "{props.title}"
                     }
                 }
                 if let Some(badge) = props.badge.as_ref() {
                     view {
                         test_id: "embed-card-badge",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .padding_xy(8.0, 4.0)
                             .bg(if badge.highlighted { pal.accent } else { pal.chip_bg })
                             .border_radius(999.0),
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .text_color(if badge.highlighted { ColorRgba::rgb(15, 23, 42) } else { pal.text_primary })
                                 .font_size(11.0)
                                 .font_weight(600),
@@ -194,23 +194,23 @@ pub fn EmbedCardView() -> Element {
                 }
             }
             view {
-                nve_style: counter_row_style,
+                nv_style: counter_row_style,
                 view {
-                    nve_style: TypedStyle::new().flex_col().gap(2.0),
+                    nv_style: TypedStyle::new().flex_col().gap(2.0),
                     text {
                         test_id: "embed-card-count",
-                        nve_style: counter_label_style,
+                        nv_style: counter_label_style,
                         "Count: {current_count}"
                     }
                     text {
                         test_id: "embed-card-status",
-                        nve_style: subtitle_style,
+                        nv_style: subtitle_style,
                         "{active_tag_text}"
                     }
                 }
                 view {
                     test_id: "embed-card-increment",
-                    nve_style: button_style,
+                    nv_style: button_style,
                     onpress: move |_| {
                         let next = *count.read() + 1;
                         count.set(next);
@@ -228,7 +228,7 @@ pub fn EmbedCardView() -> Element {
                         }
                     },
                     text {
-                        nve_style: button_text_style,
+                        nv_style: button_text_style,
                         "+1 Increment"
                     }
                 }
@@ -236,7 +236,7 @@ pub fn EmbedCardView() -> Element {
             if !props.tags.is_empty() {
                 view {
                     test_id: "embed-card-tags",
-                    nve_style: tags_row_style,
+                    nv_style: tags_row_style,
                     for (idx, tag) in props.tags.iter().enumerate() {
                         {
                             let tag_val = tag.clone();
@@ -257,7 +257,7 @@ pub fn EmbedCardView() -> Element {
                                 view {
                                     key: "{idx}-{tag_label}",
                                     test_id: "embed-card-tag-{idx}",
-                                    nve_style: chip_style,
+                                    nv_style: chip_style,
                                     onpress: move |_| {
                                         selected_tag.set(Some(tag_val.clone()));
                                         if let Some(em) = &em_tag {
@@ -274,7 +274,7 @@ pub fn EmbedCardView() -> Element {
                                         }
                                     },
                                     text {
-                                        nve_style: chip_text_style,
+                                        nv_style: chip_text_style,
                                         "#{tag_label}"
                                     }
                                 }

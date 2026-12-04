@@ -1,8 +1,8 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_app_scene::{AppSceneBackend, Size2f};
-use nve_app_scene_web::{
+use nativeview_app_scene::{AppSceneBackend, Size2f};
+use nativeview_app_scene_web::{
     clamp_extension_popup_size, display_info_from_web_metrics, WebAppScene, WebEnvironmentCaps,
     WEB_CAP_BROWSER, WEB_CAP_DOCUMENT_PIP, WEB_CAP_EXTENSION_ACTION, WEB_CAP_EXTENSION_POPUP,
 };

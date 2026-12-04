@@ -1,17 +1,17 @@
 //! Adversarial round-trip, bounds, rollback, and `ValidatedEvents` ingress tests for
-//! `DragPayload`, `DragFileEntry`, and `NVE_TABLE_DRAG_DROP` events.
+//! `DragPayload`, `DragFileEntry`, and `NV_TABLE_DRAG_DROP` events.
 
-use nve_abi::{
+use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
     DragSessionId, DragSourceKind, EventBatchBuf, EventFlags, EventValidationError, NodeId,
-    NveEvent, RawEventBytes, SurfaceId, TimestampUs, ValidatedEvents, MAX_DRAG_FILES,
-    MAX_DRAG_PAYLOAD_BYTES, NVE_TABLE_DRAG_DROP,
+    NvEvent, RawEventBytes, SurfaceId, TimestampUs, ValidatedEvents, MAX_DRAG_FILES,
+    MAX_DRAG_PAYLOAD_BYTES, NV_TABLE_DRAG_DROP,
 };
-use nve_codec::{ByteWriter, CodecError};
+use nativeview_codec::{ByteWriter, CodecError};
 
 fn sample_payload() -> DragPayload {
     DragPayload {
-        mime: "application/x-nve-card".to_owned(),
+        mime: "application/x-nv-card".to_owned(),
         text: Some("hello world".to_owned()),
         uris: vec!["file:///tmp/a.txt".to_owned(), "https://example.com".to_owned()],
         custom: vec![1, 2, 3, 4],
@@ -183,16 +183,16 @@ fn validated_events_enforces_drag_payload_bounds_and_hot_event_zero_bytes() {
             Err(EventValidationError::UnexpectedDragPayload { .. })
         ));
 
-        let mut raw = NveEvent::new(
-            NVE_TABLE_DRAG_DROP,
+        let mut raw = NvEvent::new(
+            NV_TABLE_DRAG_DROP,
             SurfaceId::ROOT,
             NodeId::from_raw_or_null(5),
             TimestampUs(11),
             hot_kind.event_id(),
         );
         raw.bytes = RawEventBytes {
-            offset: nve_abi::ArenaOffset(0),
-            len: nve_abi::ByteLen(payload_bytes.len() as u32),
+            offset: nativeview_abi::ArenaOffset(0),
+            len: nativeview_abi::ByteLen(payload_bytes.len() as u32),
         };
         assert!(matches!(
             ValidatedEvents::validate(&[raw], &payload_bytes),
@@ -202,16 +202,16 @@ fn validated_events_enforces_drag_payload_bounds_and_hot_event_zero_bytes() {
 
     // Oversized Drop payload is rejected by ValidatedEvents with DragPayloadTooLarge.
     let big_arena = vec![0u8; MAX_DRAG_PAYLOAD_BYTES + 1];
-    let mut big_ev = NveEvent::new(
-        NVE_TABLE_DRAG_DROP,
+    let mut big_ev = NvEvent::new(
+        NV_TABLE_DRAG_DROP,
         SurfaceId::ROOT,
         NodeId::from_raw_or_null(5),
         TimestampUs(12),
         DragDropEvent::Drop.event_id(),
     );
     big_ev.bytes = RawEventBytes {
-        offset: nve_abi::ArenaOffset(0),
-        len: nve_abi::ByteLen(big_arena.len() as u32),
+        offset: nativeview_abi::ArenaOffset(0),
+        len: nativeview_abi::ByteLen(big_arena.len() as u32),
     };
     assert!(matches!(
         ValidatedEvents::validate(&[big_ev], &big_arena),

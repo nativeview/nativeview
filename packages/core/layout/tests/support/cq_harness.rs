@@ -2,16 +2,16 @@
 
 #![allow(dead_code)]
 
-use nve_engine::{LayoutRect, Viewport};
-use nve_layout::TaffyStoreLayout;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_layout::TaffyStoreLayout;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     ContainerType, FlexDirection, Layout, Responsive, ResponsiveRules, TextContent, Typography,
 };
-use nve_tables::tables::core_realization_order;
-use nve_tables::StylePatchExt;
+use nativeview_tables::tables::core_realization_order;
+use nativeview_tables::StylePatchExt;
 
 pub const VIEWPORT: Viewport = Viewport {
     width: 1000.0,

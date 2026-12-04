@@ -25,7 +25,7 @@ pub(crate) fn emit_dart_host_thunk(
     let mname = dart_ident(&to_camel_case(&method.name));
     let mut params = vec![
         "ffi.Pointer<ffi.Void> _ctx".to_owned(),
-        "NveSurfaceToken _surf".to_owned(),
+        "NvSurfaceToken _surf".to_owned(),
     ];
     if method.is_async {
         params.push("int _reqId".to_owned());
@@ -36,7 +36,7 @@ pub(crate) fn emit_dart_host_thunk(
                 params.push(format!("{} _p{pidx}", dart_direct_c_scalar_dart(&p.ty, spec)));
             }
             DirectParamKind::OptPod { suffix, .. } => {
-                params.push(format!("_NveHybridOpt{suffix} _p{pidx}"));
+                params.push(format!("_NvHybridOpt{suffix} _p{pidx}"));
             }
             DirectParamKind::Str | DirectParamKind::Bytes | DirectParamKind::WireEncoded => {
                 params.push(format!("ffi.Pointer<ffi.Uint8> _p{pidx}Ptr"));
@@ -50,7 +50,7 @@ pub(crate) fn emit_dart_host_thunk(
         }
     }
     if method.is_async {
-        params.push("ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> _onDone".to_owned());
+        params.push("ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>> _onDone".to_owned());
         params.push("ffi.Pointer<ffi.Void> _doneCtx".to_owned());
     } else {
         if let Some(pod) = ret.sync_out_pod() {
@@ -60,11 +60,11 @@ pub(crate) fn emit_dart_host_thunk(
             ));
         }
         if ret.uses_sync_ok_sink() {
-            params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> _onOk".to_owned());
+            params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>> _onOk".to_owned());
             params.push("ffi.Pointer<ffi.Void> _okCtx".to_owned());
         }
         if ret.uses_sync_err_sink() {
-            params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> _onErr".to_owned());
+            params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>> _onErr".to_owned());
             params.push("ffi.Pointer<ffi.Void> _errCtx".to_owned());
         }
     }
@@ -157,7 +157,7 @@ pub(crate) fn emit_dart_host_thunk(
         writeln!(out, "        try {{");
         writeln!(out, "          HybridArena.using<void>((_a) {{");
         writeln!(out, "            final _s = _a.strSlice(e.message);");
-        writeln!(out, "            _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len);");
+        writeln!(out, "            _onErr.asFunction<NvBytesSinkDart>()(_errCtx, _s.ptr, _s.len);");
         writeln!(out, "          }});");
         writeln!(out, "        }} on Object catch (_) {{}}");
         writeln!(out, "      }}");
@@ -205,7 +205,7 @@ fn emit_dart_host_sync_body(
             writeln!(out, "      final _res = {call};");
             writeln!(out, "      HybridArena.using<void>((_a) {{");
             writeln!(out, "        final _s = _a.strSlice(_res);");
-            writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _s.ptr, _s.len);");
+            writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _s.ptr, _s.len);");
             writeln!(out, "      }});");
             writeln!(out, "      return ModStatus.ok.code;");
         }
@@ -214,7 +214,7 @@ fn emit_dart_host_sync_body(
             writeln!(out, "      final _res = {call};");
             writeln!(out, "      HybridArena.using<void>((_a) {{");
             writeln!(out, "        final _b = _a.bufferSlice(_res);");
-            writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
+            writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
             writeln!(out, "      }});");
             writeln!(out, "      return ModStatus.ok.code;");
         }
@@ -224,7 +224,7 @@ fn emit_dart_host_sync_body(
             writeln!(out, "      if (_res == null) return ModStatus.okNone.code;");
             writeln!(out, "      HybridArena.using<void>((_a) {{");
             writeln!(out, "        final _s = _a.strSlice(_res);");
-            writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _s.ptr, _s.len);");
+            writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _s.ptr, _s.len);");
             writeln!(out, "      }});");
             writeln!(out, "      return ModStatus.ok.code;");
         }
@@ -234,7 +234,7 @@ fn emit_dart_host_sync_body(
             writeln!(out, "      if (_res == null) return ModStatus.okNone.code;");
             writeln!(out, "      HybridArena.using<void>((_a) {{");
             writeln!(out, "        final _b = _a.bufferSlice(_res);");
-            writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
+            writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
             writeln!(out, "      }});");
             writeln!(out, "      return ModStatus.ok.code;");
         }
@@ -245,7 +245,7 @@ fn emit_dart_host_sync_body(
             emit_dart_wire_write(out, "      ", "_w", "_res", ty, spec);
             writeln!(out, "      HybridArena.using<void>((_a) {{");
             writeln!(out, "        final _b = _a.bufferSlice(_w.toBytes());");
-            writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
+            writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
             writeln!(out, "      }});");
             writeln!(out, "      return ModStatus.ok.code;");
         }
@@ -257,7 +257,7 @@ fn emit_dart_host_sync_body(
             emit_dart_wire_write(out, "      ", "_w", "_res", ty, spec);
             writeln!(out, "      HybridArena.using<void>((_a) {{");
             writeln!(out, "        final _b = _a.bufferSlice(_w.toBytes());");
-            writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
+            writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _b.ptr, _b.len);");
             writeln!(out, "      }});");
             writeln!(out, "      return ModStatus.ok.code;");
         }
@@ -276,7 +276,7 @@ fn emit_dart_host_async_body(
     let mut all_args = call_args.to_vec();
     all_args.push(format!("{req_param}: _reqId"));
     let call = format!("_impl.{mname}({})", all_args.join(", "));
-    writeln!(out, "      final _doneFn = _onDone.asFunction<NveAsyncBytesDoneDart>();");
+    writeln!(out, "      final _doneFn = _onDone.asFunction<NvAsyncBytesDoneDart>();");
     writeln!(out, "      var _settled = false;");
     writeln!(out, "      _inFlight[_reqId] = (bool _notifyNative) {{");
     writeln!(out, "        if (_settled) return;");

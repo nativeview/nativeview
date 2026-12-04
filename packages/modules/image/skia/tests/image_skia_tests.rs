@@ -4,24 +4,24 @@
 //! - In-place URI swap without pinning old decoded images
 //! - Same-URI swap in-place slot overwrite (zero `Arc<DecodedImage>` pinning, constant bytes)
 //! - Multi-image fast path surviving sibling inserts & `ImageCache::clear()` self-healing
-//! - Skia native `Codec` non-PNG (JPEG/WebP) decode via `nve_image::register_image_decoder`
+//! - Skia native `Codec` non-PNG (JPEG/WebP) decode via `nativeview_image::register_image_decoder`
 //! - macOS Metal GPU upload, GPU↔CPU parity, and multi-round context-loss recovery + eviction
 
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_image::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_image::{
     decode_encoded_bytes_scaled, DecodeMode, Image, ImageCache, ImageFit, ImageSampling, ImageSrc,
 };
-use nve_image_skia::{register_skia_image_decoder, ImagePresenterCache, ImageSkiaSystem};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba};
-use nve_tables::tables::{Layout, Visual};
-use nve_test_support::count_allocs;
+use nativeview_image_skia::{register_skia_image_decoder, ImagePresenterCache, ImageSkiaSystem};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba};
+use nativeview_tables::tables::{Layout, Visual};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -37,7 +37,7 @@ fn commit_single_image(
     cache: Arc<ImageCache>,
     vp: (f32, f32),
     img_size: (f32, f32),
-    configure: impl FnOnce(&mut nve_store::Transaction<'_>, NodeId),
+    configure: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId),
 ) -> (NodeStore, SkiaBackend) {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -110,14 +110,14 @@ fn warm_image_skia_system_frame_is_zero_alloc_and_paints_before_borders() {
 
     let cache = Arc::new(ImageCache::new(32, 8 * 1024 * 1024));
     cache.set_decode_mode(DecodeMode::Sync);
-    insert_solid(&cache, "nve-test://red-fill", [235, 30, 30, 255]);
+    insert_solid(&cache, "nv-test://red-fill", [235, 30, 30, 255]);
 
     let (store, backend) = commit_single_image(Arc::clone(&cache), (64.0, 64.0), (64.0, 64.0), |tx, n| {
         tx.edit::<Visual>(n)
             .border_width(6.0)
             .border_color(Rgba::rgb(20, 220, 60));
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url("nve-test://red-fill".to_owned())))
+            .src(Some(ImageSrc::Url("nv-test://red-fill".to_owned())))
             .fit(ImageFit::Fill)
             .sampling(ImageSampling::Auto);
     });
@@ -171,12 +171,12 @@ fn image_tint_blends_src_in_preserving_transparency() {
         }
     }
     cache
-        .insert_raw_rgba("nve-test://half-alpha", 16, 16, rgba)
+        .insert_raw_rgba("nv-test://half-alpha", 16, 16, rgba)
         .expect("insert half-alpha");
 
     let (store, backend) = commit_single_image(cache, (32.0, 32.0), (32.0, 32.0), |tx, n| {
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url("nve-test://half-alpha".to_owned())))
+            .src(Some(ImageSrc::Url("nv-test://half-alpha".to_owned())))
             .fit(ImageFit::Fill)
             .sampling(ImageSampling::Nearest)
             .tint(Some(Rgba::rgb(40, 200, 120)));
@@ -205,7 +205,7 @@ fn image_tint_blends_src_in_preserving_transparency() {
 fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear() {
     let cache = Arc::new(ImageCache::new(32, 8 * 1024 * 1024));
     cache.set_decode_mode(DecodeMode::Sync);
-    let key = "nve-test://swap-in-place";
+    let key = "nv-test://swap-in-place";
     insert_solid(&cache, key, [240, 20, 20, 255]);
     let old_arc = cache.get_or_decode(key).expect("old decoded");
     let old_weak = Arc::downgrade(&old_arc);
@@ -248,7 +248,7 @@ fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear(
     }
 
     // Sibling insert must not invalidate fast path; cache.clear() must self-heal cleanly.
-    insert_solid(&cache, "nve-test://sibling", [10, 20, 30, 255]);
+    insert_solid(&cache, "nv-test://sibling", [10, 20, 30, 255]);
     surface
         .renderer()
         .inspect_direct_cache_mut::<ImagePresenterCache, _>(Image::slot(), |c| c.reset_stats());
@@ -381,10 +381,10 @@ fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear(
 }
 
 #[test]
-fn skia_codec_decodes_jpeg_through_nve_image_registry() {
+fn skia_codec_decodes_jpeg_through_nv_image_registry() {
     register_skia_image_decoder();
 
-    // Encode a solid green 8x8 JPEG using Skia itself, then decode it through `nve_image`!
+    // Encode a solid green 8x8 JPEG using Skia itself, then decode it through `nativeview_image`!
     let mut rgba = Vec::with_capacity(8 * 8 * 4);
     for _ in 0..64 {
         rgba.extend_from_slice(&[20, 220, 40, 255]);
@@ -402,7 +402,7 @@ fn skia_codec_decodes_jpeg_through_nve_image_registry() {
         .expect("encode JPEG");
 
     let decoded =
-        decode_encoded_bytes_scaled(jpeg.as_bytes(), None).expect("nve_image must decode JPEG via registered Skia codec");
+        decode_encoded_bytes_scaled(jpeg.as_bytes(), None).expect("nativeview_image must decode JPEG via registered Skia codec");
     assert_eq!((decoded.width(), decoded.height()), (8, 8));
     let px = &decoded.rgba()[0..4];
     assert!(px[1] > 180 && px[0] < 60 && px[2] < 80, "expected green JPEG pixel, got {px:?}");
@@ -411,19 +411,19 @@ fn skia_codec_decodes_jpeg_through_nve_image_registry() {
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
 fn metal_gpu_image_upload_parity_and_context_loss_eviction() {
-    use nve_backend_skia::gpu::{
+    use nativeview_backend_skia::gpu::{
         GpuBackendKind, GpuContextLossReason, GpuFramePresenter, GpuSurfaceConfig, GpuSwapchain,
     };
 
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cache = Arc::new(ImageCache::new(32, 8 * 1024 * 1024));
     cache.set_decode_mode(DecodeMode::Sync);
-    insert_solid(&cache, "nve-test://metal-img", [50, 140, 245, 255]);
+    insert_solid(&cache, "nv-test://metal-img", [50, 140, 245, 255]);
 
     let (store, backend) = commit_single_image(Arc::clone(&cache), (64.0, 64.0), (48.0, 48.0), |tx, n| {
         tx.edit::<Visual>(n).border_radius(8.0);
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url("nve-test://metal-img".to_owned())))
+            .src(Some(ImageSrc::Url("nv-test://metal-img".to_owned())))
             .fit(ImageFit::Cover);
     });
 
@@ -559,7 +559,7 @@ fn metal_gpu_image_upload_parity_and_context_loss_eviction() {
 
     // `sync_gpu_context(None)` switch on the SAME renderer: GPU-tagged images are evicted while
     // CPU-backed (`context_tag == 0`) images remain cached!
-    insert_solid(&cache, "nve-test://cpu-retained-img", [230, 190, 30, 255]);
+    insert_solid(&cache, "nv-test://cpu-retained-img", [230, 190, 30, 255]);
     let mut cpu_store = NodeStore::new();
     let mut cpu_cs = ChangeSet::default();
     {
@@ -573,7 +573,7 @@ fn metal_gpu_image_upload_parity_and_context_loss_eviction() {
             .width(Length::points(32.0))
             .height(Length::points(32.0));
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url("nve-test://cpu-retained-img".to_owned())))
+            .src(Some(ImageSrc::Url("nv-test://cpu-retained-img".to_owned())))
             .fit(ImageFit::Fill);
         tx.set_children(NodeId::ROOT, &[n]);
         tx.commit_into(&mut cpu_cs);
@@ -598,7 +598,7 @@ fn metal_gpu_image_upload_parity_and_context_loss_eviction() {
             cpu_scene,
             1.0,
             ColorRgba::BLACK,
-            nve_backend_skia::FramePaintLayers::default(),
+            nativeview_backend_skia::FramePaintLayers::default(),
             Some((&cpu_store, cpu_reg)),
         )
         .expect("CPU draw on sw3 renderer");
@@ -629,7 +629,7 @@ fn metal_gpu_image_upload_parity_and_context_loss_eviction() {
             cpu_scene,
             1.0,
             ColorRgba::BLACK,
-            nve_backend_skia::FramePaintLayers::default(),
+            nativeview_backend_skia::FramePaintLayers::default(),
             Some((&cpu_store, cpu_reg)),
         )
         .expect("GPU->CPU switch on sw3 renderer");

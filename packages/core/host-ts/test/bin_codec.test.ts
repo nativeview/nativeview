@@ -30,7 +30,7 @@ function nested(depth: number): Uint8Array {
   return w.toBytes();
 }
 
-test('golden NveBinValue encodes byte-identically and decodes', () => {
+test('golden NvBinValue encodes byte-identically and decodes', () => {
   const w = new BinWriter(4); // forces growth
   const map = w.beginMap(1);
   w.writeMapKey('k');

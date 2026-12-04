@@ -1,9 +1,9 @@
 //! Tier-1 Unmount Focus Recovery & Declarative Shortcut Registry interactive demo card
 //! rendered inside Kitchen Sink's Overview section and exercised by Chrome CDP E2E.
 
-use nve_abi::FlexAlign;
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_abi::FlexAlign;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_shortcut, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, Dialog, Input, ModFlags, PhysicalKeyCode, ShortcutHint, ShortcutSpec,
 };
@@ -54,11 +54,11 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
     rsx! {
         view {
             test_id: "ks-tier1-focus-shortcuts",
-            nve_style: responsive_two_col(text_scale),
+            nv_style: responsive_two_col(text_scale),
 
             // Left: Unmount Focus Recovery list
             view {
-                nve_style: responsive_two_col_cell(text_scale),
+                nv_style: responsive_two_col_cell(text_scale),
                 Card {
                     test_id: Some("ks-focus-recovery-card".to_owned()),
                     variant: CardVariant::Outlined,
@@ -66,7 +66,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                     gap: Some(12.0),
 
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .flex_row()
                             .flex_wrap(FlexWrap::Wrap)
@@ -74,7 +74,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                             .align_items(FlexAlign::Center)
                             .gap(8.0),
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(body_size)
                                 .font_weight(700)
                                 .color(text_primary),
@@ -87,18 +87,18 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                     }
 
                     text {
-                        nve_style: TypedStyle::new().font_size(meta_size).color(text_muted),
+                        nv_style: TypedStyle::new().font_size(meta_size).color(text_muted),
                         "{recovery_desc}"
                     }
 
                     view {
                         test_id: "ks-recovery-list",
-                        nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0),
+                        nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0),
                         for (row_id, row_label) in current_rows {
                             view {
                                 key: "ks-rec-{row_id}",
                                 test_id: format!("ks-recovery-row-{row_id}"),
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .width_pct(100.0)
                                     .flex_row()
                                     .flex_wrap(FlexWrap::Wrap)
@@ -110,7 +110,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                                     .bg(surface_subtle)
                                     .border(1.0, border),
                                 text {
-                                    nve_style: TypedStyle::new()
+                                    nv_style: TypedStyle::new()
                                         .font_size(body_size)
                                         .font_weight(600)
                                         .color(text_primary),
@@ -131,7 +131,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                     }
 
                     view {
-                        nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                        nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                         Button {
                             id: Some("ks-recovery-reset".to_owned()),
                             test_id: Some("ks-recovery-reset".to_owned()),
@@ -146,7 +146,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
 
             // Right: Store-backed Declarative Shortcut Registry + Scoped Modal
             view {
-                nve_style: responsive_two_col_cell(text_scale),
+                nv_style: responsive_two_col_cell(text_scale),
                 Card {
                     test_id: Some("ks-shortcuts-card".to_owned()),
                     variant: CardVariant::Outlined,
@@ -154,7 +154,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                     gap: Some(12.0),
 
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .flex_row()
                             .flex_wrap(FlexWrap::Wrap)
@@ -162,14 +162,14 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                             .align_items(FlexAlign::Center)
                             .gap(8.0),
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(body_size)
                                 .font_weight(700)
                                 .color(text_primary),
                             "{copy(\"Declarative Shortcuts\", pseudo)}"
                         }
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
@@ -187,7 +187,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
 
                     text {
                         test_id: "ks-shortcut-status",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(body_size)
                             .font_weight(600)
                             .color(text_primary),
@@ -204,7 +204,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                     }
 
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .flex_row()
                             .flex_wrap(FlexWrap::Wrap)
                             .gap(8.0),
@@ -231,7 +231,7 @@ pub fn FocusAndShortcutsCard(pseudo: bool) -> Element {
                         close_on_backdrop: true,
                         on_open_change: move |next| modal_open.set(next),
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_row()
                                 .justify_content(FlexJustify::FlexEnd)

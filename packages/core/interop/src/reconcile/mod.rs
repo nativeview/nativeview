@@ -10,7 +10,7 @@
 
 use std::hash::Hash;
 
-use nve_abi::hash::HashMap;
+use nativeview_abi::hash::HashMap;
 
 /// Lamport logical clock with deterministic peer tie-breaker.
 ///

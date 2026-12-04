@@ -14,9 +14,9 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-module-camera-android"
+rootProject.name = "nativeview-module-camera-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
-    includeBuild("../../media-fit/android") { name = "nve-media-fit-android" }
+    includeBuild("../../media-fit/android") { name = "nativeview-media-fit-android" }
 }

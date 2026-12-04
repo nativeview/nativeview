@@ -2,13 +2,13 @@
 //! are validated at model construction through the unified `Ty::parse` + `validate::abi` pipeline,
 //! ensuring every C and Dart binding resolves cleanly.
 
-use nve_abi::schema::{
+use nativeview_abi::schema::{
     AbiAliasDescriptor, AbiFieldDescriptor, AbiFileDescriptor, AbiMethodDescriptor,
     AbiParamDescriptor, AbiVtableDescriptor, runtime_abi_descriptor,
 };
-use nve_codegen::CodegenError;
-use nve_codegen::abi::model::RuntimeAbiModel;
-use nve_codegen::abi::spell::{c, dart};
+use nativeview_codegen::CodegenError;
+use nativeview_codegen::abi::model::RuntimeAbiModel;
+use nativeview_codegen::abi::spell::{c, dart};
 
 const fn method(
     name: &'static str,
@@ -31,7 +31,7 @@ const fn param(name: &'static str, ty: &'static str) -> AbiParamDescriptor {
 fn with_methods(
     methods: &'static [AbiMethodDescriptor],
 ) -> Result<RuntimeAbiModel<'static>, CodegenError> {
-    let base = nve_codegen::abi::abi_model().expect("ABI model");
+    let base = nativeview_codegen::abi::abi_model().expect("ABI model");
     let rt = runtime_abi_descriptor();
     let align = rt.vtables[0].align;
     let raw_size = rt.vtables[0].slots_offset + methods.len() * std::mem::size_of::<*const ()>();
@@ -56,8 +56,8 @@ fn every_supported_abi_spelling_maps_to_dart_ffi() {
             &[
                 param("b", "u8"),
                 param("s", "u16"),
-                param("h", "NveRuntimeHandle"),
-                param("e", "*const NveMapEntry"),
+                param("h", "NvRuntimeHandle"),
+                param("e", "*const NvMapEntry"),
                 param("node", "NodeId"),
                 param("req", "HostRequestId"),
             ],
@@ -67,8 +67,8 @@ fn every_supported_abi_spelling_maps_to_dart_ffi() {
         method(
             "callback",
             &[
-                param("cb", "Option<NveRuntimeWakeFn>"),
-                param("get", "Option<NveGetInterfaceFn>"),
+                param("cb", "Option<NvRuntimeWakeFn>"),
+                param("get", "Option<NvGetInterfaceFn>"),
                 param("out", "*mut f64"),
             ],
             "i32",
@@ -84,7 +84,7 @@ fn every_supported_abi_spelling_maps_to_dart_ffi() {
             m.slots()[0].return_type,
             false,
         ),
-        "ffi.Bool Function(ffi.Uint8 b, ffi.Uint16 s, NveRuntimeHandle h, ffi.Pointer<NveMapEntry> e, ffi.Uint32 node, ffi.Uint64 req)"
+        "ffi.Bool Function(ffi.Uint8 b, ffi.Uint16 s, NvRuntimeHandle h, ffi.Pointer<NvMapEntry> e, ffi.Uint32 node, ffi.Uint64 req)"
     );
     assert_eq!(
         dart::fn_sig(
@@ -95,7 +95,7 @@ fn every_supported_abi_spelling_maps_to_dart_ffi() {
             m.slots()[0].return_type,
             true,
         ),
-        "bool Function(int b, int s, NveRuntimeHandle h, ffi.Pointer<NveMapEntry> e, int node, int req)"
+        "bool Function(int b, int s, NvRuntimeHandle h, ffi.Pointer<NvMapEntry> e, int node, int req)"
     );
     assert_eq!(
         dart::fn_sig(
@@ -128,7 +128,7 @@ fn every_supported_abi_spelling_maps_to_dart_ffi() {
             m.slots()[2].return_type,
             true,
         ),
-        "int Function(ffi.Pointer<ffi.NativeFunction<NveRuntimeWakeNative>> cb, ffi.Pointer<ffi.NativeFunction<NveGetInterfaceNative>> get, ffi.Pointer<ffi.Double> out)"
+        "int Function(ffi.Pointer<ffi.NativeFunction<NvRuntimeWakeNative>> cb, ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> get, ffi.Pointer<ffi.Double> out)"
     );
 }
 
@@ -137,7 +137,7 @@ fn unknown_or_malformed_signatures_are_refused() {
     static UNKNOWN_PARAM: [AbiMethodDescriptor; 1] = [method("a", &[param("m", "Mystery")], "i32")];
     static UNKNOWN_RET: [AbiMethodDescriptor; 1] = [method("b", &[], "Mystery")];
     static UNKNOWN_CALLBACK: [AbiMethodDescriptor; 1] =
-        [method("c", &[param("f", "Option<NveUnknownFn>")], "()")];
+        [method("c", &[param("f", "Option<NvUnknownFn>")], "()")];
     static OPT_SCALAR: [AbiMethodDescriptor; 1] =
         [method("d", &[param("x", "Option<u32>")], "()")];
     static UNIT_PARAM: [AbiMethodDescriptor; 1] = [method("e", &[param("x", "()")], "()")];
@@ -174,10 +174,10 @@ fn unknown_or_malformed_signatures_are_refused() {
 
 #[test]
 fn dart_runtime_bindings_check_every_slot() {
-    let files = nve_codegen::generate_abi_files().expect("ABI files");
+    let files = nativeview_codegen::generate_abi_files().expect("ABI files");
     let dart = &files
         .iter()
-        .find(|f| f.relative_path.ends_with("nve_runtime_abi.generated.dart"))
+        .find(|f| f.relative_path.ends_with("nv_runtime_abi.generated.dart"))
         .expect("Dart runtime ABI")
         .content;
     let check = dart
@@ -187,14 +187,14 @@ fn dart_runtime_bindings_check_every_slot() {
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.vtables[0].methods.len(), 50);
     for s in rt.vtables[0].methods {
-        let field = nve_codegen::abi::spell::camel(s.name);
+        let field = nativeview_codegen::abi::spell::camel(s.name);
         assert!(check.contains(&format!("a.{field} != ffi.nullptr")), "{field}");
     }
 }
 
 #[test]
 fn c_spelling_handles_multilevel_const_pointers() {
-    let base = nve_codegen::abi::abi_model().expect("ABI model");
+    let base = nativeview_codegen::abi::abi_model().expect("ABI model");
     let aliases = base.all_aliases();
     assert_eq!(c::ty(aliases, "*const u8"), "const uint8_t*");
     assert_eq!(c::ty(aliases, "*mut u8"), "uint8_t*");
@@ -222,16 +222,16 @@ fn optional_vtable_slot_is_omitted_from_required_slots() {
     let required: Vec<&str> = m.required_slots().into_iter().map(|s| s.name).collect();
     assert_eq!(required, vec!["req"]);
 
-    let c_src = nve_codegen::abi::render_c_runtime_abi(&m).expect("render C mixed");
+    let c_src = nativeview_codegen::abi::render_c_runtime_abi(&m).expect("render C mixed");
     let c_fn = c_src
-        .split("nve_runtime_api_slots_complete(")
+        .split("nv_runtime_api_slots_complete(")
         .nth(1)
         .expect("C slots helper");
     assert!(c_src.contains("every required slot is set"));
     assert!(c_fn.contains("api->req != NULL"));
     assert!(!c_fn.contains("api->opt != NULL"));
 
-    let dart_src = nve_codegen::abi::render_dart_runtime_abi(&m).expect("render Dart mixed");
+    let dart_src = nativeview_codegen::abi::render_dart_runtime_abi(&m).expect("render Dart mixed");
     let dart_fn = dart_src
         .split("bool runtimeApiSlotsComplete(")
         .nth(1)
@@ -256,29 +256,29 @@ fn all_optional_vtable_renders_valid_c_and_dart_slots_complete() {
     let m = with_methods(&ALL_OPT).expect("valid all-optional vtable");
     assert!(m.required_slots().is_empty());
 
-    let c_src = nve_codegen::abi::render_c_runtime_abi(&m).expect("render C all-optional");
+    let c_src = nativeview_codegen::abi::render_c_runtime_abi(&m).expect("render C all-optional");
     let c_vtable_asserts = c_src
-        .split("struct NveRuntimeApi {")
+        .split("struct NvRuntimeApi {")
         .nth(1)
         .expect("C vtable section");
     assert!(
-        c_vtable_asserts.contains("#define NVE_ABI_U64_FIELD_ALIGN offsetof(NveDetailU64AlignProbe, value)")
-            && c_vtable_asserts.contains("#undef NVE_ABI_U64_FIELD_ALIGN"),
-        "vtable asserts must wrap NVE_ABI_U64_FIELD_ALIGN"
+        c_vtable_asserts.contains("#define NV_ABI_U64_FIELD_ALIGN offsetof(NvDetailU64AlignProbe, value)")
+            && c_vtable_asserts.contains("#undef NV_ABI_U64_FIELD_ALIGN"),
+        "vtable asserts must wrap NV_ABI_U64_FIELD_ALIGN"
     );
     assert!(
-        c_vtable_asserts.contains("offsetof(NveRuntimeApi, abi_version)")
-            && c_vtable_asserts.contains("offsetof(NveRuntimeApi, schema_hash)"),
+        c_vtable_asserts.contains("offsetof(NvRuntimeApi, abi_version)")
+            && c_vtable_asserts.contains("offsetof(NvRuntimeApi, schema_hash)"),
         "every vtable header field must emit an offset assert"
     );
     let c_fn = c_src
-        .split("nve_runtime_api_slots_complete(")
+        .split("nv_runtime_api_slots_complete(")
         .nth(1)
         .expect("C slots helper");
     assert!(c_fn.contains("return api != NULL;"), "C helper: {c_fn}");
     assert!(!c_fn.contains("api->opt_a"));
 
-    let dart_src = nve_codegen::abi::render_dart_runtime_abi(&m).expect("render Dart all-optional");
+    let dart_src = nativeview_codegen::abi::render_dart_runtime_abi(&m).expect("render Dart all-optional");
     let dart_fn = dart_src
         .split("bool runtimeApiSlotsComplete(")
         .nth(1)
@@ -292,10 +292,10 @@ fn all_optional_vtable_renders_valid_c_and_dart_slots_complete() {
 
 #[test]
 fn vtable_header_field_rejects_callback_typedef_array_and_alias() {
-    let base = nve_codegen::abi::abi_model().expect("ABI model");
+    let base = nativeview_codegen::abi::abi_model().expect("ABI model");
     let rt = runtime_abi_descriptor();
 
-    for ty in ["NveRuntimeWakeFn", "[NveRuntimeWakeFn; 2]"] {
+    for ty in ["NvRuntimeWakeFn", "[NvRuntimeWakeFn; 2]"] {
         let header_fields: &'static [AbiFieldDescriptor] =
             Box::leak(Box::new([AbiFieldDescriptor {
                 ty,
@@ -313,7 +313,7 @@ fn vtable_header_field_rejects_callback_typedef_array_and_alias() {
         match RuntimeAbiModel::new(file, &base) {
             Err(CodegenError::Validation(msg)) => {
                 assert!(
-                    msg.contains("callback typedef `NveRuntimeWakeFn`"),
+                    msg.contains("callback typedef `NvRuntimeWakeFn`"),
                     "for `{ty}`, unexpected message: {msg}"
                 );
             }
@@ -326,7 +326,7 @@ fn vtable_header_field_rejects_callback_typedef_array_and_alias() {
     aliases.push(AbiAliasDescriptor {
         name: "WakeAlias",
         rust_name: None,
-        target: "NveRuntimeWakeFn",
+        target: "NvRuntimeWakeFn",
         doc: None,
     });
     aliases.push(AbiAliasDescriptor {
@@ -353,7 +353,7 @@ fn vtable_header_field_rejects_callback_typedef_array_and_alias() {
     match RuntimeAbiModel::new(file, &base) {
         Err(CodegenError::Validation(msg)) => {
             assert!(
-                msg.contains("callback typedef `NveRuntimeWakeFn`"),
+                msg.contains("callback typedef `NvRuntimeWakeFn`"),
                 "for alias chain, unexpected message: {msg}"
             );
         }

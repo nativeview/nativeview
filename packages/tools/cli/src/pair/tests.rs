@@ -1,11 +1,11 @@
-use nve_abi::{EventBatchBuf, InteractionEvent, TimestampUs, ValidatedEvents};
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::{core_realization_order, register_core_tables, TextContent};
-use nve_engine::{StoreBackend, StoreWireReplica, Viewport};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_wire::{
-    format_cert_hash_hex, parse_wire_uri, NveWireClient, NveWireClientConfig, NveWireTransportKind,
+use nativeview_abi::{EventBatchBuf, InteractionEvent, TimestampUs, ValidatedEvents};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::tables::{core_realization_order, register_core_tables, TextContent};
+use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_wire::{
+    format_cert_hash_hex, parse_wire_uri, NvWireClient, NvWireClientConfig, NvWireTransportKind,
 };
 
 use super::*;
@@ -14,20 +14,20 @@ use crate::doctor::InspectDemo;
 #[test]
 fn pair_token_generation_and_uri_formatting() {
     let (t1, t2) = (generate_pairing_token(), generate_pairing_token());
-    assert!(t1.starts_with("nve_") && t1 != t2);
+    assert!(t1.starts_with("nv_") && t1 != t2);
     assert_eq!(
         resolve_or_generate_token(Some("  custom-tok  ".into())),
         "custom-tok"
     );
-    assert!(resolve_or_generate_token(Some("   ".into())).starts_with("nve_"));
-    assert!(resolve_or_generate_token(None).starts_with("nve_"));
+    assert!(resolve_or_generate_token(Some("   ".into())).starts_with("nv_"));
+    assert!(resolve_or_generate_token(None).starts_with("nv_"));
 
     let fake_hash = [0xABu8; 32];
     let fake_hex = format_cert_hash_hex(&fake_hash);
     let uri = format_pairing_uri("0.0.0.0", 8091, 8092, "tok123", Some(&fake_hash), 393.0, 852.0);
     assert_eq!(
         uri,
-        format!("nve://pair?host=127.0.0.1&quic=8091&wss=8092&token=tok123&w=393&h=852&cert_hash={fake_hex}")
+        format!("nv://pair?host=127.0.0.1&quic=8091&wss=8092&token=tok123&w=393&h=852&cert_hash={fake_hex}")
     );
     assert_eq!(
         format_browser_pair_query("0.0.0.0", 8092, "tok123", Some(&fake_hex)),
@@ -41,10 +41,10 @@ fn pair_token_generation_and_uri_formatting() {
     let ready = format_pair_ready_line("0.0.0.0", quic_addr, wss_addr, "tok123", &fake_hex);
     assert_eq!(
         ready,
-        format!("NVE_PAIR_READY ws=ws://127.0.0.1:41002 token=tok123 udp=127.0.0.1:41001 tcp=127.0.0.1:41002 cert_hash={fake_hex}")
+        format!("NV_PAIR_READY ws=ws://127.0.0.1:41002 token=tok123 udp=127.0.0.1:41001 tcp=127.0.0.1:41002 cert_hash={fake_hex}")
     );
     let banner = format_pair_banner(
-        Path::new("target/debug/libnve_example_kitchen_sink.dylib"),
+        Path::new("target/debug/libnativeview_example_kitchen_sink.dylib"),
         "0.0.0.0",
         quic_addr,
         wss_addr,
@@ -54,10 +54,10 @@ fn pair_token_generation_and_uri_formatting() {
         393.0,
         852.0,
     );
-    assert!(banner.contains("nve://pair?host=127.0.0.1&quic=41001&wss=41002&token=tok123"));
+    assert!(banner.contains("nv://pair?host=127.0.0.1&quic=41001&wss=41002&token=tok123"));
     assert!(banner.contains(&fake_hex));
     let v6_banner = format_pair_banner(
-        Path::new("target/debug/libnve_example_kitchen_sink.dylib"),
+        Path::new("target/debug/libnativeview_example_kitchen_sink.dylib"),
         "::1",
         "[::1]:41001".parse().unwrap(),
         "[::1]:41002".parse().unwrap(),
@@ -67,8 +67,8 @@ fn pair_token_generation_and_uri_formatting() {
         393.0,
         852.0,
     );
-    assert!(v6_banner.contains("https://[::1]:41001/nve-wire"));
-    assert!(v6_banner.contains("wss://[::1]:41002/nve-wire"));
+    assert!(v6_banner.contains("https://[::1]:41001/nativeview-wire"));
+    assert!(v6_banner.contains("wss://[::1]:41002/nativeview-wire"));
 }
 
 #[test]
@@ -99,18 +99,18 @@ fn pair_session_dispatches_remote_events_over_quic_webtransport_and_wss() {
     });
 
     let (quic_addr, wss_addr, cert_hash, token) = ready_rx.recv().unwrap();
-    let cfg = NveWireClientConfig::new(token.clone(), "cli-test").with_cert_sha256(cert_hash);
+    let cfg = NvWireClientConfig::new(token.clone(), "cli-test").with_cert_sha256(cert_hash);
 
     let quic_uri = parse_wire_uri(&format!("quic://{quic_addr}")).unwrap();
-    let wt_uri = parse_wire_uri(&format!("https://{quic_addr}/nve-wire")).unwrap();
-    let wss_uri = parse_wire_uri(&format!("wss://{wss_addr}/nve-wire")).unwrap();
+    let wt_uri = parse_wire_uri(&format!("https://{quic_addr}/nativeview-wire")).unwrap();
+    let wss_uri = parse_wire_uri(&format!("wss://{wss_addr}/nativeview-wire")).unwrap();
 
-    let quic = NveWireClient::connect_uri_sync(&quic_uri, &cfg).expect("QUIC connect");
-    let wt = NveWireClient::connect_uri_sync(&wt_uri, &cfg).expect("WebTransport connect");
-    let wss = NveWireClient::connect_uri_sync(&wss_uri, &cfg).expect("WSS connect");
-    assert_eq!(quic.transport_kind(), NveWireTransportKind::Quic);
-    assert_eq!(wt.transport_kind(), NveWireTransportKind::WebTransport);
-    assert_eq!(wss.transport_kind(), NveWireTransportKind::Wss);
+    let quic = NvWireClient::connect_uri_sync(&quic_uri, &cfg).expect("QUIC connect");
+    let wt = NvWireClient::connect_uri_sync(&wt_uri, &cfg).expect("WebTransport connect");
+    let wss = NvWireClient::connect_uri_sync(&wss_uri, &cfg).expect("WSS connect");
+    assert_eq!(quic.transport_kind(), NvWireTransportKind::Quic);
+    assert_eq!(wt.transport_kind(), NvWireTransportKind::WebTransport);
+    assert_eq!(wss.transport_kind(), NvWireTransportKind::Wss);
 
     let timeout = Duration::from_secs(2);
     let f0 = quic.recv_frame_timeout(timeout).unwrap().payload;
@@ -128,7 +128,7 @@ fn pair_session_dispatches_remote_events_over_quic_webtransport_and_wss() {
         },
     );
     let mut replica = StoreWireReplica::new(headless, core_realization_order());
-    replica.submit_nve2_frame(&f0).unwrap();
+    replica.submit_nv02_frame(&f0).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -149,7 +149,7 @@ fn pair_session_dispatches_remote_events_over_quic_webtransport_and_wss() {
     let f1 = quic.recv_frame_timeout(timeout).unwrap().payload;
     assert_eq!(f1, wt.recv_frame_timeout(timeout).unwrap().payload);
     assert_eq!(f1, wss.recv_frame_timeout(timeout).unwrap().payload);
-    replica.submit_nve2_frame(&f1).unwrap();
+    replica.submit_nv02_frame(&f1).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -160,7 +160,7 @@ fn pair_session_dispatches_remote_events_over_quic_webtransport_and_wss() {
     let f2 = wt.recv_frame_timeout(timeout).unwrap().payload;
     assert_eq!(f2, quic.recv_frame_timeout(timeout).unwrap().payload);
     assert_eq!(f2, wss.recv_frame_timeout(timeout).unwrap().payload);
-    replica.submit_nve2_frame(&f2).unwrap();
+    replica.submit_nv02_frame(&f2).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -171,7 +171,7 @@ fn pair_session_dispatches_remote_events_over_quic_webtransport_and_wss() {
     let f3 = wss.recv_frame_timeout(timeout).unwrap().payload;
     assert_eq!(f3, quic.recv_frame_timeout(timeout).unwrap().payload);
     assert_eq!(f3, wt.recv_frame_timeout(timeout).unwrap().payload);
-    replica.submit_nve2_frame(&f3).unwrap();
+    replica.submit_nv02_frame(&f3).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -199,7 +199,7 @@ fn pair_session_pushes_live_sync_telemetry_props_on_peer_connect_and_traffic() {
     }
 
     impl PairedApp for TelemetryMockApp {
-        fn render(&mut self, _frame_id: nve_abi::FrameId) -> Cow<'_, [u8]> {
+        fn render(&mut self, _frame_id: nativeview_abi::FrameId) -> Cow<'_, [u8]> {
             register_core_tables();
             let mut store = NodeStore::new();
             let mut changes = ChangeSet::default();
@@ -227,7 +227,7 @@ fn pair_session_pushes_live_sync_telemetry_props_on_peer_connect_and_traffic() {
             DispatchResult::empty()
         }
 
-        fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
+        fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
             let mut transport = String::new();
             let mut peers = -1i64;
             for entry in entries {
@@ -273,10 +273,10 @@ fn pair_session_pushes_live_sync_telemetry_props_on_peer_connect_and_traffic() {
     assert_eq!(session.app.updates.first().unwrap().transport, "offline");
     assert_eq!(session.app.updates.first().unwrap().peers, 0);
 
-    let cfg = NveWireClientConfig::new("telemetry-test-token", "tel-quic")
+    let cfg = NvWireClientConfig::new("telemetry-test-token", "tel-quic")
         .with_cert_sha256(session.cert_sha256());
     let uri = parse_wire_uri(&format!("quic://{}", session.udp_addr())).unwrap();
-    let client = NveWireClient::connect_uri_sync(&uri, &cfg).expect("connect QUIC peer");
+    let client = NvWireClient::connect_uri_sync(&uri, &cfg).expect("connect QUIC peer");
 
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
@@ -322,13 +322,13 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
     });
 
     let (ws_addr, token) = ready_rx.recv().unwrap();
-    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nve-wire")).unwrap();
-    let cfg_a = NveWireClientConfig::new(token.clone(), "peer-a");
-    let peer_a = NveWireClient::connect_uri_sync(&uri, &cfg_a).expect("connect peer A");
+    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).unwrap();
+    let cfg_a = NvWireClientConfig::new(token.clone(), "peer-a");
+    let peer_a = NvWireClient::connect_uri_sync(&uri, &cfg_a).expect("connect peer A");
 
     let timeout = Duration::from_secs(2);
     let f0 = peer_a.recv_frame_timeout(timeout).expect("peer A initial frame");
-    assert_eq!(f0.kind, nve_wire::NveWireKind::SceneKeyframe);
+    assert_eq!(f0.kind, nativeview_wire::NvWireKind::SceneKeyframe);
 
     register_core_tables();
     let make_replica = || {
@@ -345,7 +345,7 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
     };
 
     let mut rep_a = make_replica();
-    rep_a.submit_nve2_keyframe(&f0.payload).unwrap();
+    rep_a.submit_nv02_keyframe(&f0.payload).unwrap();
     assert!(rep_a
         .backend()
         .render_ascii_tree(rep_a.store())
@@ -364,8 +364,8 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
     // Advance scene via incremental CommandDelta -> invalidates server's stale Frame-1 keyframe!
     peer_a.send_events(tap(1000)).unwrap();
     let f1 = peer_a.recv_frame_timeout(timeout).expect("peer A delta 1");
-    assert_eq!(f1.kind, nve_wire::NveWireKind::CommandDelta);
-    rep_a.submit_nve2_frame(&f1.payload).unwrap();
+    assert_eq!(f1.kind, nativeview_wire::NvWireKind::CommandDelta);
+    rep_a.submit_nv02_frame(&f1.payload).unwrap();
     assert!(rep_a
         .backend()
         .render_ascii_tree(rep_a.store())
@@ -373,15 +373,15 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
 
     // Late-joining Peer B connects AFTER the delta: server emits synthetic KeyframeRequest and
     // PairSession answers ONLY Peer B with a fresh full snapshot containing Counter: 1!
-    let cfg_b = NveWireClientConfig::new(token, "peer-b");
-    let peer_b = NveWireClient::connect_uri_sync(&uri, &cfg_b).expect("connect peer B");
+    let cfg_b = NvWireClientConfig::new(token, "peer-b");
+    let peer_b = NvWireClient::connect_uri_sync(&uri, &cfg_b).expect("connect peer B");
     let kf_b = peer_b
         .recv_frame_timeout(timeout)
         .expect("peer B receives fresh full SceneKeyframe");
-    assert_eq!(kf_b.kind, nve_wire::NveWireKind::SceneKeyframe);
+    assert_eq!(kf_b.kind, nativeview_wire::NvWireKind::SceneKeyframe);
 
     let mut rep_b = make_replica();
-    rep_b.submit_nve2_keyframe(&kf_b.payload).unwrap();
+    rep_b.submit_nv02_keyframe(&kf_b.payload).unwrap();
     let tree_b = rep_b.backend().render_ascii_tree(rep_b.store());
     assert!(
         tree_b.contains("Counter: 1") && !tree_b.contains("Counter: 0"),
@@ -398,10 +398,10 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
     peer_b.send_events(tap(2000)).unwrap();
     let d_a = peer_a.recv_frame_timeout(timeout).expect("peer A delta 2");
     let d_b = peer_b.recv_frame_timeout(timeout).expect("peer B delta 2");
-    assert_eq!(d_a.kind, nve_wire::NveWireKind::CommandDelta);
-    assert_eq!(d_b.kind, nve_wire::NveWireKind::CommandDelta);
-    rep_a.submit_nve2_frame(&d_a.payload).unwrap();
-    rep_b.submit_nve2_frame(&d_b.payload).unwrap();
+    assert_eq!(d_a.kind, nativeview_wire::NvWireKind::CommandDelta);
+    assert_eq!(d_b.kind, nativeview_wire::NvWireKind::CommandDelta);
+    rep_a.submit_nv02_frame(&d_a.payload).unwrap();
+    rep_b.submit_nv02_frame(&d_b.payload).unwrap();
     assert!(rep_a
         .backend()
         .render_ascii_tree(rep_a.store())
@@ -419,9 +419,9 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
 
 #[test]
 fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
-    use nve_abi::Key64;
+    use nativeview_abi::Key64;
 
-    /// Builds raw `NVE2` frames with TWO dynamic sparse tables at mismatched wire slots `77`
+    /// Builds raw `NV02` frames with TWO dynamic sparse tables at mismatched wire slots `77`
     /// (`"cli.test.badge"`) and `78` (`"cli.test.ephemeral"`):
     /// - Frame 1: DeclareTables(77, 78) + CreateNodes(1, 2) + Patch(77: 10) + Patch(78: 50) + SetChildren(1 -> [2])
     /// - Frame 2: Patch(77: 42) + Detach(78, node 2) — leaves table 78 with ZERO attached rows!
@@ -436,8 +436,8 @@ fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
             let mut ops = 0u32;
             ops_builder(&mut out, &mut ops);
             let total_words = (out.len() / 4) as u32;
-            out[0..4].copy_from_slice(&0x3245_564Eu32.to_le_bytes());
-            out[4..8].copy_from_slice(&u32::from(nve_store::wire::VERSION).to_le_bytes());
+            out[0..4].copy_from_slice(&0x3230_564Eu32.to_le_bytes());
+            out[4..8].copy_from_slice(&u32::from(nativeview_store::wire::VERSION).to_le_bytes());
             out[8..12].copy_from_slice(&frame_num.to_le_bytes());
             out[12..16].copy_from_slice(&0u32.to_le_bytes());
             out[16..20].copy_from_slice(&ops.to_le_bytes());
@@ -569,10 +569,10 @@ fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
     });
 
     let (ws_addr, token) = ready_rx.recv().unwrap();
-    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nve-wire")).unwrap();
-    let peer_a = NveWireClient::connect_uri_sync(
+    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).unwrap();
+    let peer_a = NvWireClient::connect_uri_sync(
         &uri,
-        &NveWireClientConfig::new(token.clone(), "dyn-peer-a"),
+        &NvWireClientConfig::new(token.clone(), "dyn-peer-a"),
     )
     .expect("connect peer A");
     let timeout = Duration::from_secs(2);
@@ -587,18 +587,18 @@ fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
     // Trigger Frame 2 delta: badge=42, ephemeral DETACHED (0 live rows in mirror_store!).
     peer_a.send_events(tap(1000)).unwrap();
     let f2_a = peer_a.recv_frame_timeout(timeout).expect("peer A frame 2");
-    assert_eq!(f2_a.kind, nve_wire::NveWireKind::CommandDelta);
+    assert_eq!(f2_a.kind, nativeview_wire::NvWireKind::CommandDelta);
 
     // Late-join Peer B -> receives targeted SceneKeyframe synthesized with `encode_full_with_labels`.
-    let peer_b = NveWireClient::connect_uri_sync(
+    let peer_b = NvWireClient::connect_uri_sync(
         &uri,
-        &NveWireClientConfig::new(token, "dyn-peer-b"),
+        &NvWireClientConfig::new(token, "dyn-peer-b"),
     )
     .expect("connect peer B");
     let kf_b = peer_b
         .recv_frame_timeout(timeout)
         .expect("peer B targeted keyframe");
-    assert_eq!(kf_b.kind, nve_wire::NveWireKind::SceneKeyframe);
+    assert_eq!(kf_b.kind, nativeview_wire::NvWireKind::SceneKeyframe);
 
     let mut store_b = NodeStore::replica();
     let mut dec_b = WireDecoder::default();
@@ -628,7 +628,7 @@ fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
     let f3_b = peer_b
         .recv_frame_timeout(timeout)
         .expect("peer B frame 3 delta");
-    assert_eq!(f3_b.kind, nve_wire::NveWireKind::CommandDelta);
+    assert_eq!(f3_b.kind, nativeview_wire::NvWireKind::CommandDelta);
     {
         let mut tx = store_b.tx();
         dec_b

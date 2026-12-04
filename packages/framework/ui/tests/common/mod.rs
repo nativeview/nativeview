@@ -1,26 +1,26 @@
 //! Shared headless integration test harness driving real `DioxusSurface` + `HeadlessBackend`
 //! directly over `NodeStore` word tables.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::collections::HashMap;
 
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EdgeInsets, EventBatchBuf, EventFlags, FrameId, InteractionEvent, NodeId,
-    SurfaceId, TimestampUs, NVE_POINTER_TYPE_MOUSE,
+    SurfaceId, TimestampUs, NV_POINTER_TYPE_MOUSE,
 };
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::interaction::{CursorKind, InteractionState};
-use nve_tables::tables::{
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaTriState,
     BoxShadows, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
     PointerCaptureMode, Scroll, StateRules, TextContent, Visual,
 };
-use nve_text_input::TextInput;
-use nve_dioxus::elements::backend::{StoreBackend, Viewport};
-use nve_dioxus::prelude::Element;
-use nve_dioxus::DioxusSurface;
+use nativeview_text_input::TextInput;
+use nativeview_dioxus::elements::backend::{StoreBackend, Viewport};
+use nativeview_dioxus::prelude::Element;
+use nativeview_dioxus::DioxusSurface;
 #[cfg(feature = "web-html")]
-use nve_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics};
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics};
 
 pub struct UiHarness {
     pub surface: DioxusSurface,
@@ -58,7 +58,7 @@ impl UiHarness {
         h
     }
 
-    /// Runs spawned tasks (e.g. `nve_timer` delays) against the real clock for `ms`, committing
+    /// Runs spawned tasks (e.g. `nativeview_timer` delays) against the real clock for `ms`, committing
     /// after every batch of ready work.
     pub fn advance_real_time(&mut self, ms: u64) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
@@ -260,7 +260,7 @@ impl UiHarness {
             "ariaHasPopup" => store
                 .try_row::<Accessibility>(nid)?
                 .has_popup()
-                .map(nve_backend_web::aria::aria_haspopup_str),
+                .map(nativeview_backend_web::aria::aria_haspopup_str),
             "ariaControls" | "ariaLabelledBy" | "ariaDescribedBy" | "ariaActiveDescendant" => {
                 let res = store.try_row::<Accessibility>(nid)?.relations();
                 if res.is_none() {
@@ -398,14 +398,14 @@ impl UiHarness {
     /// The production dispatch step every host runs: `DioxusSurface::dispatch_events`, then the
     /// surface's close request routed through `LaidOutScene::dispatch_routing_close_request`
     /// ([INV:close-request-single-path]). Returns whether either dispatch was handled.
-    pub fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+    pub fn dispatch_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {
         let (surface, last_close_request) = (&mut self.surface, &mut self.last_close_request);
         let mut first = true;
         self.backend
             .scene()
             .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
                 let result =
-                    nve_abi::DispatchResult::new(surface.dispatch_events(ev), surface.take_close_request());
+                    nativeview_abi::DispatchResult::new(surface.dispatch_events(ev), surface.take_close_request());
                 if std::mem::take(&mut first) {
                     *last_close_request = result.is_close_request();
                 }
@@ -444,7 +444,7 @@ impl UiHarness {
     pub fn change_text(&mut self, tid: &str, value: &str) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
-        use nve_text_input::TextInputEventBufExt;
+        use nativeview_text_input::TextInputEventBufExt;
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(SurfaceId::ROOT, id, ts, value);
         assert!(self.dispatch_events(batch.as_validated()));
@@ -452,7 +452,7 @@ impl UiHarness {
     }
 
     pub fn submit(&mut self, tid: &str, value: &str) {
-        use nve_text_input::TextInputEventBufExt;
+        use nativeview_text_input::TextInputEventBufExt;
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
@@ -477,7 +477,7 @@ impl UiHarness {
             .map(|i| i.cursor())
     }
 
-    pub fn pointer_events(&self, id: NodeId) -> Option<nve_tables::tables::PointerEvents> {
+    pub fn pointer_events(&self, id: NodeId) -> Option<nativeview_tables::tables::PointerEvents> {
         self.surface
             .store()
             .try_row::<Interaction>(id)
@@ -560,7 +560,7 @@ impl UiHarness {
             y,
             1,
             buttons,
-            NVE_POINTER_TYPE_MOUSE,
+            NV_POINTER_TYPE_MOUSE,
             flags,
         );
         assert!(self.dispatch_events(batch.as_validated()));
@@ -599,7 +599,7 @@ impl UiHarness {
             y,
             1,
             buttons,
-            NVE_POINTER_TYPE_MOUSE,
+            NV_POINTER_TYPE_MOUSE,
             flags,
             Some((norm_x, norm_y)),
         );

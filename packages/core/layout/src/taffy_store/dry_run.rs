@@ -7,10 +7,10 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use nve_engine::ext::slot_registry::SlotRegistry;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::media::MediaEnv;
-use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Responsive};
+use nativeview_engine::ext::slot_registry::SlotRegistry;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::media::MediaEnv;
+use nativeview_tables::tables::{Direction as NvDirection, Layout as NvLayout, Responsive};
 use taffy::LayoutPartialTree;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
@@ -23,7 +23,7 @@ use crate::{
 
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
-use super::layout_view::{LayoutView, tid_from_nve};
+use super::layout_view::{LayoutView, tid_from_nv};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
 use super::responsive::sync::NodeStyleFlags;
 use super::responsive::text::{
@@ -202,11 +202,11 @@ impl DryRunScratch {
             self.responsive_node_count += u32::from(flags.contains(NodeStyleFlags::RESPONSIVE));
             self.container_node_count += u32::from(flags.contains(NodeStyleFlags::CONTAINER));
             self.resp_order.push(id);
-            let rtl = if let Some(l) = store.try_row::<NveLayout>(id) {
+            let rtl = if let Some(l) = store.try_row::<NvLayout>(id) {
                 match l.direction() {
-                    NveDirection::Inherit => parent_rtl,
-                    NveDirection::Ltr => false,
-                    NveDirection::Rtl => true,
+                    NvDirection::Inherit => parent_rtl,
+                    NvDirection::Ltr => false,
+                    NvDirection::Rtl => true,
                 }
             } else {
                 parent_rtl
@@ -497,7 +497,7 @@ fn measure_root_dry_run(
     };
 
     let mut out = view.compute_child_layout(
-        tid_from_nve(root),
+        tid_from_nv(root),
         make_input(known_dimensions, available_space, parent_size),
     );
     if !ideal {
@@ -519,7 +519,7 @@ fn measure_root_dry_run(
                 width: Some(clamped_w),
                 height: parent_size.height,
             };
-            out = view.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
+            out = view.compute_child_layout(tid_from_nv(root), make_input(kd, avail, ps));
             (
                 Some(clamped_w),
                 AvailableSpace::Definite(clamped_w),
@@ -550,7 +550,7 @@ fn measure_root_dry_run(
                 width: cur_pw,
                 height: Some(clamped_h),
             };
-            out = view.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
+            out = view.compute_child_layout(tid_from_nv(root), make_input(kd, avail, ps));
         }
     }
 

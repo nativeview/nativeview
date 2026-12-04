@@ -1,4 +1,4 @@
-// Fast iteration: `NVE_E2E_ONLY=<name>` builds only the suite's `bundle` and runs only that suite
+// Fast iteration: `NV_E2E_ONLY=<name>` builds only the suite's `bundle` and runs only that suite
 // on `url` (about a minute instead of the full multi-app run). `ready` is evaluated in the page;
 // `run(ctx)` gets the runner's `{ cdp, evalJs, waitForCondition, clickElement, pressKey,
 // capturePng, qaDir }` context.
@@ -12,9 +12,9 @@ import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runVectorSectionSuite } from "./vector_section_e2e.mjs";
 
-const KITCHEN_SINK_READY = () => window.__nveController?.app_name === "KitchenSinkApp";
+const KITCHEN_SINK_READY = () => window.__nvController?.app_name === "KitchenSinkApp";
 const STUDIO_DEV_READY = () =>
-  window.__nveBundle === "dev" && window.__nveController?.app_name === "StudioWorkspaceApp";
+  window.__nvBundle === "dev" && window.__nvController?.app_name === "StudioWorkspaceApp";
 
 const KITCHEN_SINK = { bundle: "kitchen-sink", url: "?app=kitchen-sink&ws=off&reset=1", ready: KITCHEN_SINK_READY };
 
@@ -71,13 +71,13 @@ const ONLY_SUITES = {
   },
 };
 
-/** The suite selected by `NVE_E2E_ONLY` (with its `name`), `null` when unset; throws on an unknown name. */
+/** The suite selected by `NV_E2E_ONLY` (with its `name`), `null` when unset; throws on an unknown name. */
 export function onlySuite() {
-  const name = process.env.NVE_E2E_ONLY;
+  const name = process.env.NV_E2E_ONLY;
   if (!name) return null;
   const suite = ONLY_SUITES[name];
   if (!suite) {
-    throw new Error(`Unknown NVE_E2E_ONLY=${name}; expected one of: ${Object.keys(ONLY_SUITES).join(", ")}`);
+    throw new Error(`Unknown NV_E2E_ONLY=${name}; expected one of: ${Object.keys(ONLY_SUITES).join(", ")}`);
   }
   return { name, ...suite };
 }

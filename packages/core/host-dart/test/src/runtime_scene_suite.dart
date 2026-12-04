@@ -1,14 +1,14 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 import 'table_scene_suite.dart' show expectScene;
 
 const Key64 _schema = Key64(0x54181C0E, 0x9CA6E2D1);
 
-/// Slot of the dense `nve.visual` and sparse `nve.text` tables in the synthetic frame.
+/// Slot of the dense `nv.visual` and sparse `nv.text` tables in the synthetic frame.
 const int _visualSlot = 3;
 const int _textSlot = 37; // second table_set word: proves the 128-bit bitset indexing
 
@@ -102,7 +102,7 @@ final class _Frame {
       );
 }
 
-/// `NveScrollOffset[]` words for `(nodeId, x, y)` entries.
+/// `NvScrollOffset[]` words for `(nodeId, x, y)` entries.
 Uint32List _scrollSlab(List<(int, double, double)> entries) {
   final words = Uint32List(entries.length * scrollOffsetWords);
   final floats = Float32List.sublistView(words);
@@ -337,12 +337,12 @@ void runRuntimeScene(Check c) {
   c.eq(VisualTable.defaults.length, VisualTable.words, 'defaults cover every word');
   c.that(TypographyTable.inherited && TypographyTable.fontSize.fits(TypographyTable.words), 'typography inherited');
   c.eq(f32FromBits(TypographyTable.defaults[TypographyTable.fontSize.word]), 16.0, 'typography default font size');
-  c.eq(NveOverflow.hidden, 1, 'word enum value');
-  c.eq(NveAriaTriState.trueValue, 1, 'reserved-word variant renamed');
+  c.eq(NvOverflow.hidden, 1, 'word enum value');
+  c.eq(NvAriaTriState.trueValue, 1, 'reserved-word variant renamed');
   c.eq((TypographyTable.fontStyle.explicitBit, TypographyTable.fontStyle.inherits), (7, true), 'typography explicitBit');
   c.eq(InteractionTable.eventsWord, 0, 'interaction eventsWord');
-  c.eq(NveInteractionEventSet.press, 1, 'interaction event set bit');
-  c.eq(NveTextDecoration.lineThrough, 4, 'text decoration bit');
+  c.eq(NvInteractionEventSet.press, 1, 'interaction event set bit');
+  c.eq(NvTextDecoration.lineThrough, 4, 'text decoration bit');
 
   // ---- inheritedRowOf (explicit mask + ancestor walk + cycle termination) -------------------
   const typoSlot = 12;
@@ -388,12 +388,12 @@ void runRuntimeScene(Check c) {
 
   final live2 = 2 | (5 << 24);
   // Slot 2 hoisted (the open overlay), slot 3 hidden (a closed overlay root).
-  final states = Uint8List.fromList([nveTopLayerStateNone, nveTopLayerStateNone, nveTopLayerStateHoisted, nveTopLayerStateHidden]);
+  final states = Uint8List.fromList([nvTopLayerStateNone, nvTopLayerStateNone, nvTopLayerStateHoisted, nvTopLayerStateHidden]);
   SceneReader openOv(Uint32List ov, [Uint8List? tl, int closeTarget = 0, int topmostModal = 0]) => f.open(
       overlays: ov,
       facts: sceneFactEntries(topLayerStates: tl ?? states, boxKinds: Uint8List(states.length), closeTarget: closeTarget, topmostModal: topmostModal));
   final ovScene = openOv(mkOv(live2, 40, 50, 200, 120,
-      nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagCloseOnEscape, 2, 0, 0xC8030201));
+      nvOverlayFlagModal | nvOverlayFlagBackdropScrim | nvOverlayFlagCloseOnEscape, 2, 0, 0xC8030201));
   final ov = ovScene.overlays;
   c.eq(ov.count, 1, 'overlay count');
   c.eq(ov.nodeId(0), live2, 'overlay nodeId');
@@ -402,7 +402,7 @@ void runRuntimeScene(Check c) {
   c.eq(ov.width(0), 200.0, 'overlay width');
   c.eq(ov.height(0), 120.0, 'overlay height');
   c.eq(ov.layer(0), 2, 'overlay layer');
-  c.that(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && ov.flags(0) & nveOverlayFlagCloseOnEscape != 0, 'overlay flags');
+  c.that(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && ov.flags(0) & nvOverlayFlagCloseOnEscape != 0, 'overlay flags');
   c.eq(ov.backdropColor(0), 0xC8030201, 'overlay backdrop color roundtrip');
   c.eq(ov.anchorNodeId(0), 0, 'unanchored overlay');
   c.throwsA<RangeError>(() => ov.nodeId(1), 'overlay index out of range');
@@ -414,15 +414,15 @@ void runRuntimeScene(Check c) {
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, 99)), 'anchor out of range');
   c.eq(ov.find(live2), 0, 'find hit');
   c.eq(ov.find(0xDEAD), -1, 'find miss');
-  c.eq(ov.topLayerState(live2), nveTopLayerStateHoisted, 'hoisted overlay root');
-  c.eq(ov.topLayerState(3 | (ovScene.generation(3) << 24)), nveTopLayerStateNone, 'a dead slot reads NONE');
-  c.eq(ov.topLayerState(2 | (9 << 24)), nveTopLayerStateNone, 'stale generation');
-  c.eq(ov.topLayerState(99), nveTopLayerStateNone, 'out of range');
+  c.eq(ov.topLayerState(live2), nvTopLayerStateHoisted, 'hoisted overlay root');
+  c.eq(ov.topLayerState(3 | (ovScene.generation(3) << 24)), nvTopLayerStateNone, 'a dead slot reads NONE');
+  c.eq(ov.topLayerState(2 | (9 << 24)), nvTopLayerStateNone, 'stale generation');
+  c.eq(ov.topLayerState(99), nvTopLayerStateNone, 'out of range');
   expectScene(c, SceneErrorKind.invalidOverlay,
       () => openOv(Uint32List.fromList([...mkOv(live2, 0, 0, 1, 1, 0, 1), ...mkOv(live2, 0, 0, 1, 1, 0, 1)])),
       'duplicate overlay node');
   // Scene facts: read back, then every table / element / cross-fact violation.
-  final open = mkOv(live2, 0, 0, 10, 10, nveOverlayFlagModal, 1);
+  final open = mkOv(live2, 0, 0, 10, 10, nvOverlayFlagModal, 1);
   final owned = openOv(open, null, live2, live2);
   c.eq((owned.facts.closeTarget, owned.facts.topmostModal), (live2, live2), 'close target / topmost modal facts');
   c.eq(ovScene.facts.closeTarget, 0, 'no close target by default');
@@ -430,7 +430,7 @@ void runRuntimeScene(Check c) {
   c.that(isCloseRequestKey(closeKeyGoBack) && !isCloseRequestKey('Esc') && !isCloseRequestKey('escape'), 'no legacy Esc, exact');
   expectScene(c, SceneErrorKind.invalidSceneFact, () => openOv(Uint32List(0), Uint8List(3)), 'short topLayerStates');
   expectScene(c, SceneErrorKind.invalidSceneFact,
-      () => openOv(Uint32List(0), Uint8List.fromList([0, nveTopLayerStateHidden + 1, 0, 0])), 'state out of range');
+      () => openOv(Uint32List(0), Uint8List.fromList([0, nvTopLayerStateHidden + 1, 0, 0])), 'state out of range');
   expectScene(c, SceneErrorKind.invalidSceneFact, () => openOv(open, null, 2 | (9 << 24)), 'stale close target');
   expectScene(c, SceneErrorKind.invalidSceneFact, () => openOv(open, null, 0, 99), 'modal out of range');
   expectScene(c, SceneErrorKind.invalidSceneFact,
@@ -446,15 +446,15 @@ void runRuntimeScene(Check c) {
       () => openFacts([...good, SceneFactEntry(g1.idLo ^ 1, g1.idHi, g1.stride, g1.count, g1.data)]), 'unknown fact');
   expectScene(c, SceneErrorKind.invalidSceneFact,
       () => openFacts([good[0], SceneFactEntry(g1.idLo, g1.idHi, 2, g1.count, g1.data), good[2], good[3]]), 'scalar stride');
-  expectScene(c, SceneErrorKind.invalidSceneFact, () => openFacts([...good.sublist(0, 3), SceneFactEntry(good[3].idLo, good[3].idHi, 1, 4, Uint8List.fromList([0, nveBoxKindNone + 1, 0, 0]))]), 'box kind out of range');
+  expectScene(c, SceneErrorKind.invalidSceneFact, () => openFacts([...good.sublist(0, 3), SceneFactEntry(good[3].idLo, good[3].idHi, 1, 4, Uint8List.fromList([0, nvBoxKindNone + 1, 0, 0]))]), 'box kind out of range');
   expectScene(c, SceneErrorKind.invalidTopLayerState,
-      () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1), Uint8List.fromList([0, 0, nveTopLayerStateHidden, 0])), 'overlay not hoisted');
+      () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1), Uint8List.fromList([0, 0, nvTopLayerStateHidden, 0])), 'overlay not hoisted');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(3 | (1 << 24), 0, 0, 10, 10, 0, 1)), 'dead overlay node');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(2 | (9 << 24), 0, 0, 10, 10, 0, 1)), 'stale overlay gen');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, double.nan, 0, 10, 10, 0, 1)), 'NaN overlay x');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, -1, 10, 0, 1)), 'neg overlay width');
-  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, nveOverlayLayerMax + 1)), 'bad overlay layer');
+  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, nvOverlayLayerMax + 1)), 'bad overlay layer');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0x80, 1)), 'bad overlay flags');
-  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, nveOverlayFlagMask + 1, 1)), 'unknown overlay flag');
+  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, nvOverlayFlagMask + 1, 1)), 'unknown overlay flag');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 1)), 'non-zero overlay pad');
 }

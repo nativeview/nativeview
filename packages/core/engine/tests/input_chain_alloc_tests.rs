@@ -2,15 +2,15 @@
 //! interceptor / default-action dispatch (empty, mask-skipped, matching, shared) allocates 0
 //! bytes.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::cell::RefCell;
 
-use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
-use nve_engine::ext::input::{
+use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
+use nativeview_engine::ext::input::{
     DefaultAction, DefaultActionChain, Disposition, InputInterceptor, InputKinds, InterceptorChain,
 };
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
 struct Count;
 
@@ -33,7 +33,7 @@ fn warm_input_chain_dispatch_allocates_nothing() {
     let mut buf = EventBatchBuf::new();
     buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "Escape", "Escape", EventFlags::EMPTY, 27);
     let ev = buf.as_validated().get(0).expect("event");
-    let keys = nve_engine::ext::input::KEY_DOWN;
+    let keys = nativeview_engine::ext::input::KEY_DOWN;
     let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
 
     let mut empty = InterceptorChain::<u64>::new();

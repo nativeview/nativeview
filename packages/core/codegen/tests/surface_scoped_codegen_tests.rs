@@ -1,36 +1,36 @@
 //! Tests for opt-in `surface_scoped = true` Direct-FFI codegen across all targets.
 
-use nve_codegen::{generate_hybrid_all, parse_hybrid_rust_spec, HybridTarget};
+use nativeview_codegen::{generate_hybrid_all, parse_hybrid_rust_spec, HybridTarget};
 
 const SPEC_PLAIN: &str = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
-    #[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501)]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501)]
     pub trait Probe {
-        fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
-        async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+        fn ping(&self, x: u32) -> Result<u32, NvModStatus>;
+        async fn fetch(&self, key: &str) -> Result<String, NvModStatus>;
     }
 }
 "#;
 
 const SPEC_EXPLICIT_FALSE: &str = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
-    #[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = false)]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = false)]
     pub trait Probe {
-        fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
-        async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+        fn ping(&self, x: u32) -> Result<u32, NvModStatus>;
+        async fn fetch(&self, key: &str) -> Result<String, NvModStatus>;
     }
 }
 "#;
 
 const SPEC_SURFACE_SCOPED: &str = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
-    #[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = true)]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = true)]
     pub trait Probe {
-        fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
-        async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+        fn ping(&self, x: u32) -> Result<u32, NvModStatus>;
+        async fn fetch(&self, key: &str) -> Result<String, NvModStatus>;
     }
 }
 "#;
@@ -67,7 +67,7 @@ fn surface_scoped_false_has_zero_overhead_and_matches_default() {
             a.relative_path
         );
         assert!(
-            !a.content.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"),
+            !a.content.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"),
             "non-surface_scoped target {} must not set surface-scoped flag",
             a.relative_path
         );
@@ -97,42 +97,42 @@ fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
     };
 
     let rust = find(".generated.rs");
-    assert!(rust.contains("fn ping(&self, surface: nve_abi::SurfaceToken, x: u32)"));
-    assert!(rust.contains("fn fetch(&self, surface: nve_abi::SurfaceToken, key: &str,"));
-    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {}"));
+    assert!(rust.contains("fn ping(&self, surface: nativeview_abi::SurfaceToken, x: u32)"));
+    assert!(rust.contains("fn fetch(&self, surface: nativeview_abi::SurfaceToken, key: &str,"));
+    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));
     assert!(rust.contains(
-        "pub on_surface_teardown: ::core::option::Option<nve_abi::NveDirectSurfaceTeardownFn>"
+        "pub on_surface_teardown: ::core::option::Option<nativeview_abi::NvDirectSurfaceTeardownFn>"
     ));
-    assert!(rust.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(rust.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
     assert!(rust.contains("impl DirectProbeClient"));
-    assert!(rust.contains("let _nve_s = surface.canonicalize();\n        if _nve_s.is_null() { return; }"));
-    assert!(rust.contains("_nve_alloc(env.env_ctx, surface.canonicalize(), _nve_local_id"));
-    assert!(rust.contains("pub fn dispatch_probe_wire<B: super::ProbeBackend + ?Sized>(\n        backend: &B,\n        surface: nve_abi::SurfaceToken,"));
+    assert!(rust.contains("let _nv_s = surface.canonicalize();\n        if _nv_s.is_null() { return; }"));
+    assert!(rust.contains("_nv_alloc(env.env_ctx, surface.canonicalize(), _nv_local_id"));
+    assert!(rust.contains("pub fn dispatch_probe_wire<B: super::ProbeBackend + ?Sized>(\n        backend: &B,\n        surface: nativeview_abi::SurfaceToken,"));
 
     let c_hdr = find("HybridAbi.generated.h");
-    assert!(c_hdr.contains("NveDirectSurfaceTeardownFn on_surface_teardown;"));
-    assert!(c_hdr.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(c_hdr.contains("NvDirectSurfaceTeardownFn on_surface_teardown;"));
+    assert!(c_hdr.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
     let c_wire = find("HybridWire.generated.h");
-    assert!(c_wire.contains("_nve_ops->reserved = NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED;"));
+    assert!(c_wire.contains("_nv_ops->reserved = NV_DIRECT_OPS_FLAG_SURFACE_SCOPED;"));
 
     let cpp_hdr = find(".generated.hpp");
-    assert!(cpp_hdr.contains("virtual void onSurfaceTeardown(NveSurfaceToken /*surface*/) noexcept {}"));
+    assert!(cpp_hdr.contains("virtual void onSurfaceTeardown(NvSurfaceToken /*surface*/) noexcept {}"));
     assert!(cpp_hdr.contains("ops_.on_surface_teardown = &thunk_on_surface_teardown;"));
 
     let swift = find(".generated.swift");
-    assert!(swift.contains("func onSurfaceTeardown(surface: NveSurfaceToken)"));
-    assert!(swift.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(swift.contains("func onSurfaceTeardown(surface: NvSurfaceToken)"));
+    assert!(swift.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
 
     let kt = find(".generated.kt");
     assert!(kt.contains("fun onSurfaceTeardown(surfaceToken: Long) {}"));
 
     let jni = find(".generated.cpp");
     assert!(jni.contains("thunk_on_surface_teardown"));
-    assert!(jni.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(jni.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
 
     let dart = find(".generated.dart");
-    assert!(dart.contains("void onSurfaceTeardown(NveSurfaceToken surface) {}"));
-    assert!(dart.contains("nveDirectOpsFlagSurfaceScoped"));
+    assert!(dart.contains("void onSurfaceTeardown(NvSurfaceToken surface) {}"));
+    assert!(dart.contains("nvDirectOpsFlagSurfaceScoped"));
     assert!(dart.contains("if (_closed || surface.surfaceId == 0) return;"));
     assert!(dart.contains("NativeCallable.listener"));
 
@@ -143,9 +143,9 @@ fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
 #[test]
 fn surface_scoped_true_rejected_on_rust_impl_or_vtable_binding() {
     let rust_impl = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod bad_rust {
-    #[nve_hybrid_module(name = "BadRust", binding = "direct", impl = "rust", surface_scoped = true)]
+    #[nv_hybrid_module(name = "BadRust", binding = "direct", impl = "rust", surface_scoped = true)]
     pub trait BadRust {
         fn ping(&self) -> u32;
     }
@@ -157,9 +157,9 @@ pub mod bad_rust {
     );
 
     let vtable_binding = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod bad_vtable {
-    #[nve_hybrid_module(name = "BadVtable", binding = "vtable", impl = "host", surface_scoped = true)]
+    #[nv_hybrid_module(name = "BadVtable", binding = "vtable", impl = "host", surface_scoped = true)]
     pub trait BadVtable {
         fn ping(&self) -> u32;
     }
@@ -174,13 +174,13 @@ pub mod bad_vtable {
 #[test]
 fn surface_scoped_true_supports_batchable_modules_across_all_targets() {
     let spec_src = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod batch_scoped {
-    #[nve_hybrid_module(name = "BatchScoped", binding = "direct", impl = "host", interface_id = 0x5502, surface_scoped = true)]
+    #[nv_hybrid_module(name = "BatchScoped", binding = "direct", impl = "host", interface_id = 0x5502, surface_scoped = true)]
     #[batchable]
     pub trait BatchScoped {
-        fn set_flag(&self, id: u32, on: bool) -> Result<(), NveModStatus>;
-        fn get_flag(&self, id: u32) -> Result<bool, NveModStatus>;
+        fn set_flag(&self, id: u32, on: bool) -> Result<(), NvModStatus>;
+        fn get_flag(&self, id: u32) -> Result<bool, NvModStatus>;
     }
 }
 "#;
@@ -200,24 +200,24 @@ pub mod batch_scoped {
     };
 
     let rust = find(".generated.rs");
-    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {}"));
-    assert!(rust.contains("fn execute_batch(&self, surface: nve_abi::SurfaceToken, cmds: &[u8]"));
+    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));
+    assert!(rust.contains("fn execute_batch(&self, surface: nativeview_abi::SurfaceToken, cmds: &[u8]"));
     assert!(rust.contains("default_execute_batch_scoped_batch(self, surface, cmds"));
     assert!(rust.contains(
-        "offset_of!(NveModBatchScopedHostOps, on_surface_teardown) == 24 + ::core::mem::size_of::<*const ::core::ffi::c_void>()"
+        "offset_of!(NvModBatchScopedHostOps, on_surface_teardown) == 24 + ::core::mem::size_of::<*const ::core::ffi::c_void>()"
     ));
     // host_ctx (1) + on_surface_teardown (1) + 2 methods = slot index 4 for submit_batch.
     assert!(rust.contains(
-        "offset_of!(NveModBatchScopedHostOps, submit_batch) == 24 + 4 * ::core::mem::size_of::<*const ::core::ffi::c_void>()"
+        "offset_of!(NvModBatchScopedHostOps, submit_batch) == 24 + 4 * ::core::mem::size_of::<*const ::core::ffi::c_void>()"
     ));
-    assert!(rust.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(rust.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
 
     let c_hdr = find("HybridAbi.generated.h");
-    assert!(c_hdr.contains("NveDirectSurfaceTeardownFn on_surface_teardown;"));
+    assert!(c_hdr.contains("NvDirectSurfaceTeardownFn on_surface_teardown;"));
     assert!(c_hdr.contains("submit_batch"));
 
     let cpp_hdr = find(".generated.hpp");
-    assert!(cpp_hdr.contains("virtual void onSurfaceTeardown(NveSurfaceToken /*surface*/) noexcept {}"));
+    assert!(cpp_hdr.contains("virtual void onSurfaceTeardown(NvSurfaceToken /*surface*/) noexcept {}"));
     assert!(cpp_hdr.contains("ops_.on_surface_teardown = &thunk_on_surface_teardown;"));
     assert!(cpp_hdr.contains("ops_.submit_batch = &thunk_submit_batch;"));
 }
@@ -225,11 +225,11 @@ pub mod batch_scoped {
 #[test]
 fn surface_scoped_true_supports_async_only_modules_across_all_targets() {
     let spec_src = r#"
-#[nve_hybrid_macros::nve_hybrid_spec]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod async_scoped {
-    #[nve_hybrid_module(name = "AsyncScoped", binding = "direct", impl = "host", interface_id = 0x5503, surface_scoped = true)]
+    #[nv_hybrid_module(name = "AsyncScoped", binding = "direct", impl = "host", interface_id = 0x5503, surface_scoped = true)]
     pub trait AsyncScoped {
-        async fn open(&self, name: &str) -> Result<u32, NveModStatus>;
+        async fn open(&self, name: &str) -> Result<u32, NvModStatus>;
     }
 }
 "#;
@@ -250,13 +250,13 @@ pub mod async_scoped {
     let rust = find(".generated.rs");
     assert!(!rust.contains("pub trait AsyncScopedBackend"));
     assert!(rust.contains("pub trait AsyncScopedAsyncBackend"));
-    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {}"));
+    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));
     assert!(rust.contains("<B as AsyncScopedAsyncBackend>::on_surface_teardown("));
-    assert!(rust.contains("let _nve_s = surface.canonicalize();\n        if _nve_s.is_null() { return; }"));
-    assert!(rust.contains("_nve_alloc(env.env_ctx, surface.canonicalize(), _nve_local_id"));
-    assert!(rust.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(rust.contains("let _nv_s = surface.canonicalize();\n        if _nv_s.is_null() { return; }"));
+    assert!(rust.contains("_nv_alloc(env.env_ctx, surface.canonicalize(), _nv_local_id"));
+    assert!(rust.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
 
     let dart = find(".generated.dart");
-    assert!(dart.contains("void onSurfaceTeardown(NveSurfaceToken surface) {}"));
+    assert!(dart.contains("void onSurfaceTeardown(NvSurfaceToken surface) {}"));
     assert!(dart.contains("if (_closed || surface.surfaceId == 0) return;"));
 }

@@ -5,7 +5,7 @@ use core::any::Any;
 use core::hash::{BuildHasher, Hasher};
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nve_rpc::{MaybeSend, MaybeSync, RpcError};
+use nativeview_rpc::{MaybeSend, MaybeSync, RpcError};
 
 use crate::slab::QuerySlotId;
 
@@ -337,7 +337,7 @@ impl Hasher for IdentityHasher {
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        self.0 = nve_hash::xxh64(bytes, 0);
+        self.0 = nativeview_hash::xxh64(bytes, 0);
     }
 
     #[inline]

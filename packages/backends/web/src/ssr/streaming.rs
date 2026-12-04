@@ -1,23 +1,23 @@
 //! 2-Stage Zero-JS Declarative Shadow DOM `<slot>` Streaming & Zero-Reload Live Updates:
 //!
 //! - **Stage 1 ([`StreamingSsrSession`])**: Out-of-order async SSR streaming using an inner
-//!   ephemeral `<div data-nve-dsd-host>` carrying `<template shadowrootmode="open">` +
-//!   `<slot name="nve-slot-{id}">{fallback}</slot>` inside `<div id="app">`.
-//!   Resolved Light DOM `<div slot="nve-slot-{id}" data-nve-slot="{id}" class="nve-slot">...</div>`
+//!   ephemeral `<div data-nv-dsd-host>` carrying `<template shadowrootmode="open">` +
+//!   `<slot name="nv-slot-{id}">{fallback}</slot>` inside `<div id="app">`.
+//!   Resolved Light DOM `<div slot="nv-slot-{id}" data-nv-slot="{id}" class="nv-slot">...</div>`
 //!   chunks stream in any completion order, optionally interleaved with Option B mid-stream query
-//!   payloads (`<script type="application/x-nve-query">`) and async module boot scripts, then the
-//!   document closes cleanly (`<template data-nve-stream-end></template></div></div></body></html>`).
-//! - **Stage 2 (`nve-sync-server::HtmlDsdProjection`)**: Opt-in zero-JS interactive live mode
-//!   over HTTP/2+ chunked DSD using a hidden `<iframe name="nve-sink">` (`204 No Content` form
+//!   payloads (`<script type="application/x-nv-query">`) and async module boot scripts, then the
+//!   document closes cleanly (`<template data-nv-stream-end></template></div></div></body></html>`).
+//! - **Stage 2 (`nativeview-sync-server::HtmlDsdProjection`)**: Opt-in zero-JS interactive live mode
+//!   over HTTP/2+ chunked DSD using a hidden `<iframe name="nv-sink">` (`204 No Content` form
 //!   actions), strictly per-slot scoped
-//!   `[data-nve-slot="X"]:has(~ [data-nve-slot="X"]){display:none!important}`, enforced
+//!   `[data-nv-slot="X"]:has(~ [data-nv-slot="X"]){display:none!important}`, enforced
 //!   input/output slot separation, hard compaction cap (`DEFAULT_MAX_LIVE_UPDATES = 150`), and
 //!   automatic HTTP/1.1 degradation to Stage-1 SSR + PRG `303 See Other`.
 
 use core::fmt::{self, Write as _};
 use std::collections::BTreeSet;
 
-use crate::css::NVE_BASE_RESET_CSS;
+use crate::css::NV_BASE_RESET_CSS;
 use crate::html::{
     push_async_boot_script, push_attr_escaped, push_query_payload_tag, push_style_css_escaped,
     push_stylesheet_links, push_text_escaped, write_style_nonce_attr,
@@ -27,32 +27,32 @@ use crate::ssr_stream::{SsrDeltaChunk, StreamingShellOutput};
 use crate::WebBackend;
 
 /// Closing trailer ending an open Declarative Shadow DOM host and HTML document cleanly.
-pub const NVE_STREAM_END_TRAILER: &str =
-    "<template data-nve-stream-end></template></div></div>\n</body>\n</html>\n";
+pub const NV_STREAM_END_TRAILER: &str =
+    "<template data-nv-stream-end></template></div></div>\n</body>\n</html>\n";
 
 /// HTTP response action a server should send for a zero-JS form POST.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormActionResponse {
-    /// Live stream is active below compaction cap: respond `204 No Content` to `target="nve-sink"`.
+    /// Live stream is active below compaction cap: respond `204 No Content` to `target="nv-sink"`.
     NoContent204,
     /// HTTP/1.1 fallback or compaction cap reached: respond `303 See Other` PRG reload.
     SeeOther303 { location: String },
 }
 
-/// Prefix applied to Declarative Shadow DOM `<slot name="nve-slot-{id}">` markers.
-pub const NVE_STREAM_SLOT_PREFIX: &str = "nve-slot-";
+/// Prefix applied to Declarative Shadow DOM `<slot name="nv-slot-{id}">` markers.
+pub const NV_STREAM_SLOT_PREFIX: &str = "nv-slot-";
 
 /// Target browsing context name for Stage-2 zero-JS `204 No Content` form submissions.
-pub const NVE_LIVE_SINK_IFRAME_NAME: &str = "nve-sink";
+pub const NV_LIVE_SINK_IFRAME_NAME: &str = "nv-sink";
 
 /// Hidden zero-size iframe capturing Stage-2 zero-JS form action responses (`204 No Content`).
-pub const NVE_LIVE_SINK_IFRAME_HTML: &str = "<iframe name=\"nve-sink\" hidden style=\"display:none;width:0;height:0;border:0\" aria-hidden=\"true\" tabindex=\"-1\"></iframe>";
+pub const NV_LIVE_SINK_IFRAME_HTML: &str = "<iframe name=\"nv-sink\" hidden style=\"display:none;width:0;height:0;border:0\" aria-hidden=\"true\" tabindex=\"-1\"></iframe>";
 
 /// Lightweight HTML comment flushed periodically to keep reverse proxies and CDNs alive.
-pub const NVE_STREAM_KEEPALIVE_COMMENT: &str = "<!-- nve-keepalive -->\n";
+pub const NV_STREAM_KEEPALIVE_COMMENT: &str = "<!-- nv-keepalive -->\n";
 
 /// Default hard cap on live slot updates before cleanly closing the stream and flipping form
-/// targets off `nve-sink` for a single PRG `303 See Other` DOM compaction reload.
+/// targets off `nv-sink` for a single PRG `303 See Other` DOM compaction reload.
 pub const DEFAULT_MAX_LIVE_UPDATES: usize = 150;
 
 /// Negotiated streaming delivery strategy for an incoming HTTP request.
@@ -62,7 +62,7 @@ pub enum StreamingMode {
     /// standard PRG `303 See Other` form submissions when JS/WASM is absent.
     AsyncSsrWithPrgFallback,
     /// Stage 2: Opt-in HTTP/2+ zero-JS live mode keeping the DSD host open with hidden
-    /// `<iframe name="nve-sink">` `204 No Content` form actions and bounded compaction cap.
+    /// `<iframe name="nv-sink">` `204 No Content` form actions and bounded compaction cap.
     ZeroJsLiveStream,
 }
 
@@ -135,12 +135,12 @@ pub fn sanitize_stream_slot_id(raw: &str) -> Option<String> {
     if clean.is_empty() { None } else { Some(clean) }
 }
 
-/// Formats the canonical Shadow DOM slot name (`nve-slot-{id}`).
+/// Formats the canonical Shadow DOM slot name (`nv-slot-{id}`).
 pub fn stream_slot_name(slot_id: &str) -> Option<String> {
-    sanitize_stream_slot_id(slot_id).map(|clean| format!("{NVE_STREAM_SLOT_PREFIX}{clean}"))
+    sanitize_stream_slot_id(slot_id).map(|clean| format!("{NV_STREAM_SLOT_PREFIX}{clean}"))
 }
 
-/// Emits a Declarative Shadow DOM `<slot name="nve-slot-{id}">{fallback_html}</slot>` placeholder.
+/// Emits a Declarative Shadow DOM `<slot name="nv-slot-{id}">{fallback_html}</slot>` placeholder.
 pub fn slot_placeholder_html(slot_id: &str, fallback_html: &str) -> Result<String, StreamingError> {
     let slot_name = stream_slot_name(slot_id)
         .ok_or_else(|| StreamingError::InvalidSlotId(slot_id.to_owned()))?;
@@ -149,7 +149,7 @@ pub fn slot_placeholder_html(slot_id: &str, fallback_html: &str) -> Result<Strin
 
 /// Emits strictly per-slot scoped CSS hiding earlier updates of each slot ID WITHOUT affecting
 /// sibling slots or the latest update of any slot:
-/// `[data-nve-slot="X"]:has(~ [data-nve-slot="X"]){display:none!important}`.
+/// `[data-nv-slot="X"]:has(~ [data-nv-slot="X"]){display:none!important}`.
 pub fn scoped_slot_hiding_css<'a>(slot_ids: impl IntoIterator<Item = &'a str>) -> String {
     let mut seen = BTreeSet::new();
     let mut css = String::new();
@@ -159,7 +159,7 @@ pub fn scoped_slot_hiding_css<'a>(slot_ids: impl IntoIterator<Item = &'a str>) -
         {
             let _ = write!(
                 &mut css,
-                "[data-nve-slot=\"{clean}\"]:has(~ [data-nve-slot=\"{clean}\"]){{display:none!important}}"
+                "[data-nv-slot=\"{clean}\"]:has(~ [data-nv-slot=\"{clean}\"]){{display:none!important}}"
             );
         }
     }
@@ -188,7 +188,7 @@ impl Default for StreamingDocumentOptions {
             title: String::new(),
             lang: None,
             description: None,
-            base_css: NVE_BASE_RESET_CSS,
+            base_css: NV_BASE_RESET_CSS,
             style_css: String::new(),
             rule_hashes: Vec::new(),
             stylesheet_links: Vec::new(),
@@ -204,7 +204,7 @@ impl StreamingDocumentOptions {
     pub fn from_backend(
         title: impl Into<String>,
         backend: &WebBackend,
-        store: &nve_store::NodeStore,
+        store: &nativeview_store::NodeStore,
     ) -> Self {
         let ssr = backend.render_ssr(store);
         Self {
@@ -244,13 +244,13 @@ impl StreamingDocumentOptions {
 
 pub fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut String) {
     let nonce = opts.style_nonce.as_deref();
-    out.push_str("<style data-nve-base");
+    out.push_str("<style data-nv-base");
     write_style_nonce_attr(nonce, out);
     out.push('>');
     push_style_css_escaped(opts.base_css, out);
-    out.push_str("</style>\n<style data-nve-ssr");
+    out.push_str("</style>\n<style data-nv-ssr");
     write_style_nonce_attr(nonce, out);
-    out.push_str(" data-nve-hashes=\"");
+    out.push_str(" data-nv-hashes=\"");
     push_hashes_csv(&opts.rule_hashes, out);
     out.push_str("\">");
     push_style_css_escaped(&opts.style_css, out);
@@ -282,7 +282,7 @@ pub fn write_document_head(
     }
     write_shared_styles(opts, out);
     if !live_slot_css.is_empty() {
-        out.push_str("<style data-nve-live-slots");
+        out.push_str("<style data-nv-live-slots");
         write_style_nonce_attr(nonce, out);
         out.push('>');
         push_style_css_escaped(live_slot_css, out);
@@ -313,31 +313,31 @@ pub fn format_light_dom_slot_chunk(
 ) -> String {
     let mut out = String::with_capacity(resolved_html.len() + 160);
     if extra_live_rule {
-        out.push_str("<style data-nve-live-slot=\"");
+        out.push_str("<style data-nv-live-slot=\"");
         out.push_str(clean_id);
         out.push('"');
         write_style_nonce_attr(style_nonce, &mut out);
         let _ = write!(
             &mut out,
-            ">[data-nve-slot=\"{clean_id}\"]:has(~ [data-nve-slot=\"{clean_id}\"]){{display:none!important}}</style>"
+            ">[data-nv-slot=\"{clean_id}\"]:has(~ [data-nv-slot=\"{clean_id}\"]){{display:none!important}}</style>"
         );
     }
     if let Some(css) = extra_style_css.filter(|s| !s.trim().is_empty()) {
-        out.push_str("<style data-nve-ssr-chunk=\"");
+        out.push_str("<style data-nv-ssr-chunk=\"");
         out.push_str(clean_id);
         out.push('"');
         write_style_nonce_attr(style_nonce, &mut out);
-        out.push_str(" data-nve-hashes=\"");
+        out.push_str(" data-nv-hashes=\"");
         push_hashes_csv(rule_hashes, &mut out);
         out.push_str("\">");
         push_style_css_escaped(css, &mut out);
         out.push_str("</style>");
     }
-    // The trailing `data-nve-slot-ack` sibling marks the slot `<div>` as parser-complete, so a
+    // The trailing `data-nv-slot-ack` sibling marks the slot `<div>` as parser-complete, so a
     // TCP split right after `</div>` can never make an unfinished slot look complete.
     let _ = writeln!(
         &mut out,
-        "<div slot=\"{NVE_STREAM_SLOT_PREFIX}{clean_id}\" data-nve-slot=\"{clean_id}\" class=\"nve-slot\">{resolved_html}</div><template data-nve-slot-ack=\"{clean_id}\"></template>"
+        "<div slot=\"{NV_STREAM_SLOT_PREFIX}{clean_id}\" data-nv-slot=\"{clean_id}\" class=\"nv-slot\">{resolved_html}</div><template data-nv-slot-ack=\"{clean_id}\"></template>"
     );
     out
 }
@@ -381,14 +381,14 @@ impl StreamingSsrSession {
         Ok(())
     }
 
-    /// Emits the immediate TTFB HTML shell with an ephemeral `<div data-nve-dsd-host>` inside
+    /// Emits the immediate TTFB HTML shell with an ephemeral `<div data-nv-dsd-host>` inside
     /// Light-DOM `<div id="app">`, keeping `#app` permanently Light DOM.
     pub fn begin_shell(&mut self, shadow_shell_html: &str) -> Result<String, StreamingError> {
         self.begin_shell_with_head_scripts(shadow_shell_html, "")
     }
 
     /// Emits the immediate TTFB HTML shell with additional `<head>` tags (`<link rel="modulepreload">`,
-    /// etc.) right before `</head>`, and opens `<div id="app"><div data-nve-dsd-host><template shadowrootmode="open">`.
+    /// etc.) right before `</head>`, and opens `<div id="app"><div data-nv-dsd-host><template shadowrootmode="open">`.
     pub fn begin_shell_with_head_scripts(
         &mut self,
         shadow_shell_html: &str,
@@ -403,7 +403,7 @@ impl StreamingSsrSession {
         );
         write_document_head(&self.opts, "", Some(head_scripts), &mut out);
         out.push_str(
-            "<div id=\"app\" data-nve-stream-host=\"ssr\">\n<div data-nve-dsd-host>\n<template shadowrootmode=\"open\">\n",
+            "<div id=\"app\" data-nv-stream-host=\"ssr\">\n<div data-nv-dsd-host>\n<template shadowrootmode=\"open\">\n",
         );
         write_shared_styles(&self.opts, &mut out);
         out.push_str(shadow_shell_html);
@@ -446,8 +446,8 @@ impl StreamingSsrSession {
     }
 
     /// Flushes a resolved [`SsrDeltaChunk`] produced by [`WebBackend::render_ssr_subtree_delta`]
-    /// as one atomic chunk: the optional `(seq, base64 NVEQ)` payload (bound to this slot via
-    /// `data-nve-slot-for`) strictly before the chunk CSS, `<div slot>`, and `data-nve-slot-ack`.
+    /// as one atomic chunk: the optional `(seq, base64 NV0Q)` payload (bound to this slot via
+    /// `data-nv-slot-for`) strictly before the chunk CSS, `<div slot>`, and `data-nv-slot-ack`.
     pub fn resolve_slot_delta(
         &mut self,
         slot_id: &str,
@@ -471,23 +471,23 @@ impl StreamingSsrSession {
         &mut self,
         slot_id: &str,
         backend: &WebBackend,
-        store: &nve_store::NodeStore,
+        store: &nativeview_store::NodeStore,
     ) -> Result<String, StreamingError> {
         let ssr = backend.render_ssr(store);
         let css = (!ssr.style_css.is_empty()).then_some(ssr.style_css.as_str());
         self.resolve_slot_with_hashes(slot_id, &ssr.html, css, &ssr.rule_hashes)
     }
 
-    /// Emits an Option B mid-stream inert query payload chunk (`<script type="application/x-nve-query"
-    /// data-nve-seq="{seq}">{b64}</script><template data-nve-q-ack="{seq}"></template>\n`).
+    /// Emits an Option B mid-stream inert query payload chunk (`<script type="application/x-nv-query"
+    /// data-nv-seq="{seq}">{b64}</script><template data-nv-q-ack="{seq}"></template>\n`).
     pub fn emit_query_payload(
         &mut self,
         seq: u64,
-        base64_nveq: &str,
+        base64_nv0q: &str,
     ) -> Result<String, StreamingError> {
         self.ensure_open()?;
-        let mut out = String::with_capacity(base64_nveq.len() + 112);
-        push_query_payload_tag(seq, None, base64_nveq, &mut out);
+        let mut out = String::with_capacity(base64_nv0q.len() + 112);
+        push_query_payload_tag(seq, None, base64_nv0q, &mut out);
         Ok(out)
     }
 
@@ -502,7 +502,7 @@ impl StreamingSsrSession {
 
     #[inline]
     pub fn keepalive_comment(&self) -> &'static str {
-        NVE_STREAM_KEEPALIVE_COMMENT
+        NV_STREAM_KEEPALIVE_COMMENT
     }
 
     #[inline]
@@ -526,13 +526,13 @@ impl StreamingSsrSession {
     }
 
     /// Closes the ephemeral DSD host, `#app` container, and HTML document cleanly
-    /// (`<template data-nve-stream-end></template></div></div>\n</body>\n</html>\n`) so
+    /// (`<template data-nv-stream-end></template></div></div>\n</body>\n</html>\n`) so
     /// `DOMContentLoaded` fires with zero infinite spinner and WASM detects stream completion.
     pub fn finish(&mut self) -> Result<String, StreamingError> {
         self.ensure_open()?;
         self.closed = true;
         let mut out = String::with_capacity(96);
-        out.push_str("<template data-nve-stream-end></template></div></div>\n");
+        out.push_str("<template data-nv-stream-end></template></div></div>\n");
         if let Some(scripts) = self.opts.body_scripts.as_deref().filter(|s| !s.is_empty()) {
             out.push_str(scripts);
             if !scripts.ends_with('\n') {

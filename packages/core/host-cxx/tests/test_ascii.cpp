@@ -5,11 +5,11 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/ascii.hpp"
+#include "nv/host/ascii.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 
 // Compile-time checks for constexpr helpers.
 static_assert(ascii_alpha('a') && ascii_alpha('z') && ascii_alpha('A') && ascii_alpha('Z'));
@@ -75,9 +75,9 @@ int main() {
   test_case_folding_and_splitting();
   test_locale_independence();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_ascii_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_ascii_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_ascii_test: ok\n");
+  printf("nv_host_ascii_test: ok\n");
   return 0;
 }

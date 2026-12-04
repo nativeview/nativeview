@@ -2,8 +2,8 @@
 //! deduplicated fetch lifecycle, stale-response generation guards, and prefetching.
 
 use bytes::Bytes;
-use nve_hash::xxh64;
-use nve_rpc::{
+use nativeview_hash::xxh64;
+use nativeview_rpc::{
     encode_args, CborCodec, CodecError, MaybeSend, MaybeSync, ProcId, Procedure, Query, RpcCodec,
     RpcError, RpcStatus, TagSink, Transport,
 };
@@ -100,7 +100,7 @@ impl<T, C> Eq for QueryClient<T, C> {}
 impl<T: Transport> QueryClient<T, CborCodec> {
     /// Creates a client in interactive [`QueryMode::Client`] using [`CborCodec::default`] and
     /// [`SystemClock::new`]. On `wasm32`, construct with [`Self::with_clock`] passing a real
-    /// browser clock (e.g. `nve_http_web::BrowserClock`).
+    /// browser clock (e.g. `nativeview_http_web::BrowserClock`).
     pub fn new(transport: T) -> Self {
         Self::with_clock(
             transport,

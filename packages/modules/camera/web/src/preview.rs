@@ -1,11 +1,11 @@
-//! `WebTableSystem` DOM & SSR presentation adapter for [`CameraPreviewTable`] (`nve.camera.preview`).
+//! `WebTableSystem` DOM & SSR presentation adapter for [`CameraPreviewTable`] (`nv.camera.preview`).
 
 use core::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode, ImageSampling};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode, ImageSampling};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -36,7 +36,7 @@ fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
 }
 
 /// Zero-allocation static CSS lookup for `object-fit` + independent `scale:-1 1;` mirroring
-/// (avoids clobbering `el.style.transform` owned by NVE `Transform` tables) + pixelated sampling.
+/// (avoids clobbering `el.style.transform` owned by NV `Transform` tables) + pixelated sampling.
 #[inline]
 const fn preview_inline_css(
     fit: CameraResizeMode,
@@ -60,7 +60,7 @@ const fn preview_inline_css(
     TABLE[fit as usize][mirrored as usize][matches!(sampling, ImageSampling::Nearest) as usize]
 }
 
-/// `WebTableSystem` plugin for [`CameraPreviewTable`] (`nve.camera.preview`).
+/// `WebTableSystem` plugin for [`CameraPreviewTable`] (`nv.camera.preview`).
 ///
 /// Renders `<video autoplay playsinline muted>` with declarative `object-fit` and horizontal
 /// mirror `scale:-1 1` styling, binding `HTMLVideoElement.srcObject` in Step 6
@@ -163,7 +163,7 @@ impl WebTableSystem for CameraWebSystem {
         };
         let _ = write!(
             out,
-            " autoplay playsinline muted data-nve-camera=\"1\" data-nve-camera-session=\"{}\" data-nve-camera-fit=\"{}\" data-nve-camera-mirror=\"{}\" data-nve-camera-orientation=\"{}\"",
+            " autoplay playsinline muted data-nv-camera=\"1\" data-nv-camera-session=\"{}\" data-nv-camera-fit=\"{}\" data-nv-camera-mirror=\"{}\" data-nv-camera-orientation=\"{}\"",
             row.session_id(),
             row.fit().as_str(),
             row.mirror().as_str(),
@@ -198,19 +198,19 @@ impl WebTableSystem for CameraWebSystem {
             ctx.set_attr(node, "autoplay", "");
             ctx.set_attr(node, "playsinline", "");
             ctx.set_attr(node, "muted", "");
-            ctx.set_attr(node, "data-nve-camera", "1");
+            ctx.set_attr(node, "data-nv-camera", "1");
         }
         if session_dirty {
             let mut session_buf = [0u8; 10];
             let session_str = format_u32_ascii(row.session_id(), &mut session_buf);
-            ctx.set_attr(node, "data-nve-camera-session", session_str);
+            ctx.set_attr(node, "data-nv-camera-session", session_str);
         }
         if style_dirty {
-            ctx.set_attr(node, "data-nve-camera-fit", row.fit().as_str());
-            ctx.set_attr(node, "data-nve-camera-mirror", row.mirror().as_str());
+            ctx.set_attr(node, "data-nv-camera-fit", row.fit().as_str());
+            ctx.set_attr(node, "data-nv-camera-mirror", row.mirror().as_str());
             ctx.set_attr(
                 node,
-                "data-nve-camera-orientation",
+                "data-nv-camera-orientation",
                 row.orientation_lock().as_str(),
             );
         }

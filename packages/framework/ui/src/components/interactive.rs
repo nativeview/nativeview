@@ -1,8 +1,8 @@
 //! Shared interactive pseudo-state rule builders (`:hover`, `:active`, `:focus-visible`,
 //! `:disabled`, typed [`CursorKind`]) and cross-platform monotonic millisecond clock.
 
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::{CursorKind, StylePatchExt, TypedStyle};
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::{CursorKind, StylePatchExt, TypedStyle};
 
 use crate::components::roles::error_indicator;
 use crate::theme::{composite, Theme};

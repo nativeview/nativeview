@@ -1,6 +1,6 @@
-//! Standalone NVE image capability module: `nve.image` table, `nve.res.image_src` flat resource,
+//! Standalone NV image capability module: `nv.image` table, `nv.res.image_src` flat resource,
 //! `IMAGE_CACHE_POLICY`, pure-Rust bounded LRU image cache + PNG/data-URI decoders, pluggable
-//! [`ImageDecodeHook`], and `nve_image_cache_*` C ABI.
+//! [`ImageDecodeHook`], and `nv_image_cache_*` C ABI.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -21,12 +21,12 @@ pub use cache::{
     MAX_IMAGE_DIMENSION,
 };
 pub use loader::{register_image_decoder, ImageDecodeHook};
-pub use nve_media_fit::{
+pub use nativeview_media_fit::{
     compute_matrix_sampling_flags, compute_placement, compute_placement_scaled,
     compute_scaled_dimensions, resolve_sampling_mode, unclipped_image_dest_rect, ImageFit,
     ImagePlacement, ImageSampling, ResolvedSampling,
 };
-pub use nve_abi::MemoryPressureLevel;
+pub use nativeview_abi::MemoryPressureLevel;
 pub use policy::{
     bucket_bit_index, bucket_from_bit_index, clamp_decode_bucket_to_budget, compute_decode_bucket,
     quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_CACHE_POLICY, IMAGE_DECODE_BUCKETS,

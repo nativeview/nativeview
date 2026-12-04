@@ -3,10 +3,10 @@
 
 use core::ops::ControlFlow;
 
-use nve_engine::HotPatchMsg;
-use nve_store::{NodeId, RowPatchView};
-use nve_tables::test_id::visit_by_test_id;
-use nve_tables::tables::TextContent;
+use nativeview_engine::HotPatchMsg;
+use nativeview_store::{NodeId, RowPatchView};
+use nativeview_tables::test_id::visit_by_test_id;
+use nativeview_tables::tables::TextContent;
 
 use crate::writer::StoreMutationTx;
 

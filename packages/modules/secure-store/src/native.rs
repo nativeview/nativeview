@@ -1,10 +1,10 @@
 //! Native OS secure credential backends delegating to canonical per-OS C-ABI cores:
-//! - Apple (macOS/iOS Keychain): `apple/Sources/NveSecureStoreAppleCore/nve_secure_store_apple_core.m`
-//! - Windows (Credential Manager): `windows/nve_secure_store_win_core.c`
-//! - Linux (Freedesktop Secret Service via GIO GDBus): `linux/nve_secure_store_linux_core.c`
+//! - Apple (macOS/iOS Keychain): `apple/Sources/NativeViewSecureStoreAppleCore/nv_secure_store_apple_core.m`
+//! - Windows (Credential Manager): `windows/nv_secure_store_win_core.c`
+//! - Linux (Freedesktop Secret Service via GIO GDBus): `linux/nv_secure_store_linux_core.c`
 //! - Other targets / headless Linux without GIO: honest [`ServiceError::Unsupported`].
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use crate::{validate_key, SecureStoreBackend};
 
@@ -39,20 +39,20 @@ impl SecureStoreBackend for NativeSecureStore {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 ))]
 mod c_core_helpers {
     use core::ffi::c_void;
 
-    use nve_abi::NveModStatus;
-    use nve_host_services::ServiceError;
+    use nativeview_abi::NvModStatus;
+    use nativeview_host_services::ServiceError;
 
     pub const STATUS_OK: i32 = 0;
     pub const STATUS_OK_NONE: i32 = 1;
 
     const _: () = {
-        assert!(STATUS_OK == NveModStatus::Ok.as_i32());
-        assert!(STATUS_OK_NONE == NveModStatus::OkNone.as_i32());
+        assert!(STATUS_OK == NvModStatus::Ok.as_i32());
+        assert!(STATUS_OK_NONE == NvModStatus::OkNone.as_i32());
     };
 
     pub type BytesCb = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
@@ -73,19 +73,19 @@ mod c_core_helpers {
     }
 
     pub fn map_core_status(rc: i32, op: &str, detail_code: i64) -> ServiceError {
-        if rc == NveModStatus::Unsupported.as_i32() {
+        if rc == NvModStatus::Unsupported.as_i32() {
             return ServiceError::Unsupported;
         }
-        if rc == NveModStatus::PermissionDenied.as_i32() {
+        if rc == NvModStatus::PermissionDenied.as_i32() {
             return ServiceError::PermissionDenied;
         }
-        if rc == NveModStatus::InvalidArg.as_i32() {
+        if rc == NvModStatus::InvalidArg.as_i32() {
             return ServiceError::InvalidArg(format!("{op}: invalid secure store argument"));
         }
-        if rc == NveModStatus::NotFound.as_i32() {
+        if rc == NvModStatus::NotFound.as_i32() {
             return ServiceError::NotFound;
         }
-        if rc == NveModStatus::Cancelled.as_i32() {
+        if rc == NvModStatus::Cancelled.as_i32() {
             return ServiceError::Cancelled;
         }
         if detail_code != 0 {
@@ -100,14 +100,14 @@ mod c_core_helpers {
 mod platform {
     use core::ffi::c_void;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::c_core_helpers::{
         collect_secret_cb, map_core_status, BytesCb, STATUS_OK, STATUS_OK_NONE,
     };
 
     unsafe extern "C" {
-        fn nve_secure_store_apple_rs_get(
+        fn nv_secure_store_apple_rs_get(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -116,7 +116,7 @@ mod platform {
             ctx: *mut c_void,
             out_os_status: *mut i32,
         ) -> i32;
-        fn nve_secure_store_apple_rs_set(
+        fn nv_secure_store_apple_rs_set(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -125,7 +125,7 @@ mod platform {
             secret_len: usize,
             out_os_status: *mut i32,
         ) -> i32;
-        fn nve_secure_store_apple_rs_delete(
+        fn nv_secure_store_apple_rs_delete(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -140,7 +140,7 @@ mod platform {
         let mut os_status: i32 = 0;
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_apple_rs_get(
+            nv_secure_store_apple_rs_get(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -166,7 +166,7 @@ mod platform {
         };
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_apple_rs_set(
+            nv_secure_store_apple_rs_set(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -188,7 +188,7 @@ mod platform {
         let mut os_status: i32 = 0;
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_apple_rs_delete(
+            nv_secure_store_apple_rs_delete(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -209,14 +209,14 @@ mod platform {
 mod platform {
     use core::ffi::c_void;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::c_core_helpers::{
         collect_secret_cb, map_core_status, BytesCb, STATUS_OK, STATUS_OK_NONE,
     };
 
     unsafe extern "C" {
-        fn nve_secure_store_win_rs_get(
+        fn nv_secure_store_win_rs_get(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -225,7 +225,7 @@ mod platform {
             ctx: *mut c_void,
             out_win_err: *mut u32,
         ) -> i32;
-        fn nve_secure_store_win_rs_set(
+        fn nv_secure_store_win_rs_set(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -234,7 +234,7 @@ mod platform {
             secret_len: usize,
             out_win_err: *mut u32,
         ) -> i32;
-        fn nve_secure_store_win_rs_delete(
+        fn nv_secure_store_win_rs_delete(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -249,7 +249,7 @@ mod platform {
         let mut win_err: u32 = 0;
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_win_rs_get(
+            nv_secure_store_win_rs_get(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -275,7 +275,7 @@ mod platform {
         };
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_win_rs_set(
+            nv_secure_store_win_rs_set(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -297,7 +297,7 @@ mod platform {
         let mut win_err: u32 = 0;
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_win_rs_delete(
+            nv_secure_store_win_rs_delete(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -314,18 +314,18 @@ mod platform {
     }
 }
 
-#[cfg(all(target_os = "linux", nve_linux_gio))]
+#[cfg(all(target_os = "linux", nv_linux_gio))]
 mod platform {
     use core::ffi::c_void;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::c_core_helpers::{
         collect_secret_cb, map_core_status, BytesCb, STATUS_OK, STATUS_OK_NONE,
     };
 
     unsafe extern "C" {
-        fn nve_secure_store_linux_rs_get(
+        fn nv_secure_store_linux_rs_get(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -333,7 +333,7 @@ mod platform {
             on_bytes: BytesCb,
             ctx: *mut c_void,
         ) -> i32;
-        fn nve_secure_store_linux_rs_set(
+        fn nv_secure_store_linux_rs_set(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -341,7 +341,7 @@ mod platform {
             secret: *const u8,
             secret_len: usize,
         ) -> i32;
-        fn nve_secure_store_linux_rs_delete(
+        fn nv_secure_store_linux_rs_delete(
             service: *const u8,
             service_len: usize,
             account: *const u8,
@@ -354,7 +354,7 @@ mod platform {
         let mut out: Option<Vec<u8>> = None;
         // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_linux_rs_get(
+            nv_secure_store_linux_rs_get(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -378,7 +378,7 @@ mod platform {
         };
         // SAFETY: All slices stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_linux_rs_set(
+            nv_secure_store_linux_rs_set(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -398,7 +398,7 @@ mod platform {
         let mut deleted = 0u8;
         // SAFETY: All slices and stack local stay valid for the synchronous FFI call.
         let rc = unsafe {
-            nve_secure_store_linux_rs_delete(
+            nv_secure_store_linux_rs_delete(
                 service.as_ptr(),
                 service.len(),
                 account.as_ptr(),
@@ -418,10 +418,10 @@ mod platform {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 )))]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     pub fn get(_service: &str, _account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
         Err(ServiceError::Unsupported)
@@ -439,7 +439,7 @@ mod platform {
 #[cfg(all(test, target_os = "macos"))]
 mod apple_core_tests {
     use crate::{NativeSecureStore, SecureStoreBackend};
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     struct CleanupGuard {
         svc: String,
@@ -455,7 +455,7 @@ mod apple_core_tests {
     #[test]
     fn rust_apple_keychain_core_roundtrip_update_and_delete() {
         let store = NativeSecureStore::new();
-        let svc = format!("dev.nve.rs.secure_store.test.{}", std::process::id());
+        let svc = format!("io.github.nativeview.rs.secure_store.test.{}", std::process::id());
         let acct = "probe".to_string();
         let _cleanup = CleanupGuard {
             svc: svc.clone(),

@@ -12,13 +12,13 @@ use std::process::Command;
 
 use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_swift_runtime_{tag}_{}",
+        "nv_direct_swift_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -34,13 +34,13 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use direct_services::{
     ClipboardBackend, ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
     DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
-    FileFilter, FilePickerOptions, MotionPreference, NveModClipboardHostOps,
-    NveModFileDialogHostOps, NveModSystemThemeHostOps, PickedFile, SystemThemeBackend,
+    FileFilter, FilePickerOptions, MotionPreference, NvModClipboardHostOps,
+    NvModFileDialogHostOps, NvModSystemThemeHostOps, PickedFile, SystemThemeBackend,
     ThemeSnapshot, decode_clipboard_on_changed, decode_system_theme_on_theme_changed,
 };
-use nve_abi::{
-    HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 struct MathImpl;
@@ -48,8 +48,8 @@ impl DirectMathHybrid for MathImpl {
     fn add(a: i64, b: i64) -> i64 { a + b }
     fn format_label(prefix: &str, value: i32) -> String { format!("{prefix}:{value}") }
     fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> { data.iter().map(|b| b ^ key).collect() }
-    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
-        if b == 0 { Err(NveModStatus::InvalidArg) } else { Ok(a / b) }
+    fn checked_div(a: i64, b: i64) -> Result<i64, NvModStatus> {
+        if b == 0 { Err(NvModStatus::InvalidArg) } else { Ok(a / b) }
     }
     fn parse_non_empty(raw: Option<String>) -> Result<Option<String>, String> {
         match raw {
@@ -62,7 +62,7 @@ impl DirectMathHybrid for MathImpl {
     fn compute_async(
         _request_id: u64,
         seed: u64,
-        done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static,
+        done: impl FnOnce(Result<String, NvModStatus>) + Send + 'static,
     ) {
         if seed == 999_001 {
             let _keep = done;
@@ -91,10 +91,10 @@ impl DirectCounterHybrid for CounterImpl {
     fn increment(&mut self, delta: i32) -> i32 {
         self.count.fetch_add(delta, Ordering::SeqCst) + delta
     }
-    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> {
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NvModStatus> {
         Ok(self.tag.lock().unwrap().clone())
     }
-    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> {
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NvModStatus> {
         *self.tag.lock().unwrap() = tag;
         Ok(())
     }
@@ -126,42 +126,42 @@ unsafe extern "C" fn capture_event_sink(
     let cap = unsafe { &mut *ctx.cast::<Mutex<EventCapture>>() };
     let bytes = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
     let mut g = cap.lock().unwrap();
-    if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
+    if service_id == direct_services::NV_MOD_SYSTEM_THEME_SERVICE_ID
+        && event_id == direct_services::NV_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
     {
         if let Ok(ev) = decode_system_theme_on_theme_changed(bytes) {
-            g.theme_events.push((target, ev.snapshot, (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0));
+            g.theme_events.push((target, ev.snapshot, (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0));
             return 0;
         }
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     }
-    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_CHANGED
+    if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NV_MOD_CLIPBOARD_EVENT_ON_CHANGED
     {
         if let Ok(ev) = decode_clipboard_on_changed(bytes) {
             g.clip_events.push((target, ev.sequence));
             return 0;
         }
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     }
-    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
-        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
+    if service_id == direct_services::NV_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NV_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
     {
         if let Ok(ev) = direct_services::decode_clipboard_on_text_changed(bytes) {
             g.clip_text_events.push(ev.text);
             return 0;
         }
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     }
-    NveModStatus::Unsupported.as_i32()
+    NvModStatus::Unsupported.as_i32()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_rust_calls_swift_hosts(
-    theme_ops: *const NveModSystemThemeHostOps,
-    clip_ops: *const NveModClipboardHostOps,
-    dialog_ops: *const NveModFileDialogHostOps,
-    push_events_cb: extern "C" fn(NveDirectEventSink),
+pub unsafe extern "C" fn nv_test_rust_calls_swift_hosts(
+    theme_ops: *const NvModSystemThemeHostOps,
+    clip_ops: *const NvModClipboardHostOps,
+    dialog_ops: *const NvModFileDialogHostOps,
+    push_events_cb: extern "C" fn(NvDirectEventSink),
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(4, 1), 3);
     let theme = unsafe { DirectSystemThemeClient::from_static_ops(theme_ops, surface) }
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn nve_test_rust_calls_swift_hosts(
     assert_eq!(done_err.lock().unwrap().take(), Some(Err(DialogError::Cancelled)));
 
     let cap = Box::new(Mutex::new(EventCapture::default()));
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*cap as *const Mutex<EventCapture>).cast_mut().cast(),
         emit_fn: Some(capture_event_sink),
     };
@@ -246,11 +246,11 @@ pub unsafe extern "C" fn nve_test_rust_calls_swift_hosts(
 "#;
 
 const SWIFT_MAIN_SRC: &str = r#"
-import CNveAbi
+import CNvAbi
 import Dispatch
 import Foundation
-import NveHost
-import NveHostAbi
+import NativeViewHost
+import NativeViewHostAbi
 
 func check(_ cond: Bool, _ msg: String) {
     if !cond {
@@ -264,14 +264,14 @@ final class MockThemeHost: HybridSystemThemeHost, @unchecked Sendable {
     private var snap = ThemeSnapshot(
         scheme: .dark, highContrast: true, motion: .reduced, pad: 0, accentRgba: 0x11223344, fontScale: 1.25
     )
-    func current(surface: NveSurfaceToken) throws -> ThemeSnapshot {
+    func current(surface: NvSurfaceToken) throws -> ThemeSnapshot {
         if surface.surface_id == 0 {
             check(surface.reload_gen == 0, "forged surface token must be canonicalized")
         }
         lock.lock(); defer { lock.unlock() }
         return snap
     }
-    func setPreferredScheme(surface: NveSurfaceToken, scheme: ColorScheme) throws {
+    func setPreferredScheme(surface: NvSurfaceToken, scheme: ColorScheme) throws {
         lock.lock(); defer { lock.unlock() }
         snap.scheme = scheme
     }
@@ -281,23 +281,23 @@ final class MockClipboardHost: HybridClipboardHost, @unchecked Sendable {
     private let lock = NSLock()
     private var text: String? = nil
     private var blobs: [String: [UInt8]] = [:]
-    func readText(surface: NveSurfaceToken) throws -> String? {
+    func readText(surface: NvSurfaceToken) throws -> String? {
         lock.lock(); defer { lock.unlock() }
         return text
     }
-    func writeText(surface: NveSurfaceToken, text: String) throws {
+    func writeText(surface: NvSurfaceToken, text: String) throws {
         lock.lock(); defer { lock.unlock() }
         self.text = text
     }
-    func readBytes(surface: NveSurfaceToken, mime: String) throws -> [UInt8]? {
+    func readBytes(surface: NvSurfaceToken, mime: String) throws -> [UInt8]? {
         lock.lock(); defer { lock.unlock() }
         return blobs[mime]
     }
-    func writeBytes(surface: NveSurfaceToken, mime: String, data: [UInt8]) throws {
+    func writeBytes(surface: NvSurfaceToken, mime: String, data: [UInt8]) throws {
         lock.lock(); defer { lock.unlock() }
         blobs[mime] = data
     }
-    func clear(surface: NveSurfaceToken) throws {
+    func clear(surface: NvSurfaceToken) throws {
         lock.lock(); defer { lock.unlock() }
         text = nil
         blobs.removeAll()
@@ -306,7 +306,7 @@ final class MockClipboardHost: HybridClipboardHost, @unchecked Sendable {
 
 final class MockFileDialogHost: HybridFileDialogHost, @unchecked Sendable {
     func openFiles(
-        surface: NveSurfaceToken,
+        surface: NvSurfaceToken,
         requestId: UInt64,
         options: FilePickerOptions,
         completion: @escaping @Sendable (Result<[PickedFile]?, DirectError>) -> Void
@@ -321,7 +321,7 @@ final class MockFileDialogHost: HybridFileDialogHost, @unchecked Sendable {
         }
     }
     func pickFolder(
-        surface: NveSurfaceToken,
+        surface: NvSurfaceToken,
         requestId: UInt64,
         title: String?,
         completion: @escaping @Sendable (Result<String?, DirectError>) -> Void
@@ -332,8 +332,8 @@ final class MockFileDialogHost: HybridFileDialogHost, @unchecked Sendable {
     }
 }
 
-let pushEventsFromSwift: @convention(c) (NveDirectEventSink) -> Void = { sink in
-    let target = NveSurfaceToken(surface_id: 4, reload_gen: 3)
+let pushEventsFromSwift: @convention(c) (NvDirectEventSink) -> Void = { sink in
+    let target = NvSurfaceToken(surface_id: 4, reload_gen: 3)
     let snap = ThemeSnapshot(
         scheme: .system, highContrast: false, motion: .full, pad: 0, accentRgba: 0xAABBCCDD, fontScale: 1.0
     )
@@ -456,7 +456,7 @@ check(try counter.setTheme(theme: nil) == snapIn, "setTheme second")
 let themeReg = SystemThemeHostRegistration(MockThemeHost())
 let clipReg = ClipboardHostRegistration(MockClipboardHost())
 let dialogReg = FileDialogHostRegistration(MockFileDialogHost())
-let rc = nve_test_rust_calls_swift_hosts(themeReg.opsPointer, clipReg.opsPointer, dialogReg.opsPointer, pushEventsFromSwift)
+let rc = nv_test_rust_calls_swift_hosts(themeReg.opsPointer, clipReg.opsPointer, dialogReg.opsPointer, pushEventsFromSwift)
 check(rc == 0, "rust calls swift hosts")
 
 print("DIRECT_SWIFT_E2E_OK")
@@ -501,11 +501,11 @@ fn swift6_direct_ffi_compiles_strict_concurrency_and_runs_bidirectional_e2e() {
     std::fs::write(
         &bridge_h,
         "#include \"DirectServicesHybridAbi.generated.h\"\n\
-         int32_t nve_test_rust_calls_swift_hosts(\n\
-             const NveModSystemThemeHostOps* theme_ops,\n\
-             const NveModClipboardHostOps* clip_ops,\n\
-             const NveModFileDialogHostOps* dialog_ops,\n\
-             void (*push_events_cb)(NveDirectEventSink));\n",
+         int32_t nv_test_rust_calls_swift_hosts(\n\
+             const NvModSystemThemeHostOps* theme_ops,\n\
+             const NvModClipboardHostOps* clip_ops,\n\
+             const NvModFileDialogHostOps* dialog_ops,\n\
+             void (*push_events_cb)(NvDirectEventSink));\n",
     )
     .unwrap();
     let main_swift = dir.join("main.swift");
@@ -550,13 +550,13 @@ fn swift6_fallible_bool_and_opt_bool_reject_non_canonical_abi_bytes() {
         return;
     }
     const BOOL_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "bool_edge")]
+#[nativeview_hybrid_spec(namespace = "bool_edge")]
 pub mod ffi {
-    #[nve_hybrid_module(name = "BoolEdge", binding = "direct", impl = "rust", stateless = true)]
+    #[nv_hybrid_module(name = "BoolEdge", binding = "direct", impl = "rust", stateless = true)]
     pub trait BoolEdgeSpec {
         fn raw_bool(v: bool) -> bool;
-        fn fallible_bool(v: bool) -> Result<bool, NveModStatus>;
-        fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+        fn fallible_bool(v: bool) -> Result<bool, NvModStatus>;
+        fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NvModStatus>;
     }
 }
 "#;
@@ -578,17 +578,17 @@ pub mod ffi {
     // Hostile C provider: returns valid 1u8 when v==true, hostile 2u8 when v==false, OkNone when None.
     let c_src = format!(
         "#include \"BoolEdgeHybridAbi.generated.h\"\n\
-         uint32_t nve_mod_bool_edge_abi_version(void) {{ return NVE_DIRECT_ABI_VERSION; }}\n\
-         uint64_t nve_mod_bool_edge_schema_hash(void) {{ return 0x{schema_hash:016X}ULL; }}\n\
-         uint8_t nve_mod_bool_edge_raw_bool(uint8_t v) {{ return v ? 1u : 2u; }}\n\
-         int32_t nve_mod_bool_edge_fallible_bool(uint8_t v, uint8_t* out_ok) {{\n\
+         uint32_t nv_mod_bool_edge_abi_version(void) {{ return NV_DIRECT_ABI_VERSION; }}\n\
+         uint64_t nv_mod_bool_edge_schema_hash(void) {{ return 0x{schema_hash:016X}ULL; }}\n\
+         uint8_t nv_mod_bool_edge_raw_bool(uint8_t v) {{ return v ? 1u : 2u; }}\n\
+         int32_t nv_mod_bool_edge_fallible_bool(uint8_t v, uint8_t* out_ok) {{\n\
            *out_ok = v ? 1u : 2u;\n\
-           return NVE_MOD_OK;\n\
+           return NV_MOD_OK;\n\
          }}\n\
-         int32_t nve_mod_bool_edge_fallible_opt_bool(NveHybridOptBool v, uint8_t* out_ok) {{\n\
-           if (v.is_some == 0u) return NVE_MOD_OK_NONE;\n\
+         int32_t nv_mod_bool_edge_fallible_opt_bool(NvHybridOptBool v, uint8_t* out_ok) {{\n\
+           if (v.is_some == 0u) return NV_MOD_OK_NONE;\n\
            *out_ok = v.value ? 1u : 2u;\n\
-           return NVE_MOD_OK;\n\
+           return NV_MOD_OK;\n\
          }}\n"
     );
     let c_file = dir.join("hostile_bool.c");
@@ -609,7 +609,7 @@ pub mod ffi {
 
     const MAIN_SWIFT: &str = r#"
 import Foundation
-import NveHost
+import NativeViewHost
 
 func check(_ cond: Bool, _ msg: String) {
     if !cond { fputs("FAILED: \(msg)\n", stderr); exit(1) }

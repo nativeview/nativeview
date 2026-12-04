@@ -5,12 +5,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_abi::{ColorRgba, SurfaceId, ValidatedEvent};
-use nve_inspector_skia::InspectorFlags;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
-use nve_engine::ext::input::{Disposition, InputInterceptor, KEY_DOWN};
-use nve_engine::Viewport;
+use nativeview_abi::{ColorRgba, SurfaceId, ValidatedEvent};
+use nativeview_inspector_skia::InspectorFlags;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_engine::ext::input::{Disposition, InputInterceptor, KEY_DOWN};
+use nativeview_engine::Viewport;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{DesktopApp, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};

@@ -1,19 +1,19 @@
 //! Browser island loader. Islands of every module on the page share one record,
-//! `document.__nveHost.islands[instance]`; each entry tracks its `id`, module URL, the controller
+//! `document.__nvHost.islands[instance]`; each entry tracks its `id`, module URL, the controller
 //! returned by `mount_island(app, mountId, config)` and its lifecycle state (`LifecycleState`:
 //! `pending -> loading -> mounted <-> paused/resumed -> destroyed`, `failed` on a load or control
-//! error), mirrored on the mount root as `data-nve-island-state`. Wasm-bindgen module inits are
+//! error), mirrored on the mount root as `data-nv-island-state`. Wasm-bindgen module inits are
 //! memoized per URL, so two islands of the same bundle share one wasm instance.
 
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
-const host = () => (document.__nveHost ??= {});
+const host = () => (document.__nvHost ??= {});
 const islands = () => (host().islands ??= {});
 const isCurrent = (s) => islands()[s.id] === s;
 const mark = (s, state) => {
   s.state = state;
-  if (isCurrent(s)) s.root.dataset.nveIslandState = state;
+  if (isCurrent(s)) s.root.dataset.nvIslandState = state;
 };
 function drainReplay(id) {
   const replay = host().replay;
@@ -83,7 +83,7 @@ async function load(s) {
     }
   } catch (e) {
     if (isCurrent(s)) mark(s, 'failed');
-    console.error('[nve] island ' + s.id + ' failed to load', e);
+    console.error('[nv] island ' + s.id + ' failed to load', e);
   }
 }
 function drop(s) {
@@ -97,15 +97,15 @@ function drop(s) {
   }
   drainReplay(s.id);
   s.root.textContent = '';
-  s.root.removeAttribute('data-nve-live');
-  if (isCurrent(s)) s.root.dataset.nveIslandState = 'destroyed';
+  s.root.removeAttribute('data-nv-live');
+  if (isCurrent(s)) s.root.dataset.nvIslandState = 'destroyed';
   s.state = 'destroyed';
 }
-export function nve_island_sync(owner, el, app, src, id, config, trigger, generation, suspended) {
-  let root = el.querySelector(':scope > [data-nve-root]');
+export function nv_island_sync(owner, el, app, src, id, config, trigger, generation, suspended) {
+  let root = el.querySelector(':scope > [data-nv-root]');
   if (!root) {
     root = document.createElement('div');
-    root.setAttribute('data-nve-root', '');
+    root.setAttribute('data-nv-root', '');
     el.appendChild(root);
   }
   const all = islands();
@@ -115,8 +115,8 @@ export function nve_island_sync(owner, el, app, src, id, config, trigger, genera
     delete all[oldId];
   }
   root.id = id;
-  root.setAttribute('data-nve-scope', id);
-  root.dataset.nveApp = app;
+  root.setAttribute('data-nv-scope', id);
+  root.dataset.nvApp = app;
   let s = all[id];
   if (s && (s.owner !== owner || s.app !== app || s.src !== src || s.config !== config || s.root !== root)) {
     drop(s);
@@ -146,7 +146,7 @@ export function nve_island_sync(owner, el, app, src, id, config, trigger, genera
         mark(s, s.suspended ? 'paused' : 'mounted');
       } catch (e) {
         mark(s, 'failed');
-        console.error('[nve] island ' + s.id + ' reset failed', e);
+        console.error('[nv] island ' + s.id + ' reset failed', e);
       }
     } else {
       s.pendingReset = true;
@@ -160,7 +160,7 @@ export function nve_island_sync(owner, el, app, src, id, config, trigger, genera
         mark(s, suspended ? 'paused' : 'resumed');
       } catch (e) {
         mark(s, 'failed');
-        console.error('[nve] island ' + s.id + ' suspend/resume failed', e);
+        console.error('[nv] island ' + s.id + ' suspend/resume failed', e);
       }
     } else if (suspended) {
       s.cancel?.();
@@ -172,8 +172,8 @@ export function nve_island_sync(owner, el, app, src, id, config, trigger, genera
     }
   }
 }
-export function nve_island_unmount_el(el) {
-  const root = el && el.querySelector(':scope > [data-nve-root]');
+export function nv_island_unmount_el(el) {
+  const root = el && el.querySelector(':scope > [data-nv-root]');
   const id = root && root.id;
   if (!id) return;
   const all = islands();
@@ -185,7 +185,7 @@ export function nve_island_unmount_el(el) {
   drop(s);
   delete all[id];
 }
-export function nve_island_reset_owner(owner) {
+export function nv_island_reset_owner(owner) {
   const all = islands();
   for (const id of Object.keys(all)) {
     if (all[id]?.owner === owner) {
@@ -197,7 +197,7 @@ export function nve_island_reset_owner(owner) {
 "#)]
 extern "C" {
     #[allow(clippy::too_many_arguments)]
-    #[wasm_bindgen(js_name = nve_island_sync)]
+    #[wasm_bindgen(js_name = nv_island_sync)]
     pub(crate) fn sync(
         owner: u32,
         el: &web_sys::Element,
@@ -209,8 +209,8 @@ extern "C" {
         generation: u32,
         suspended: bool,
     );
-    #[wasm_bindgen(js_name = nve_island_unmount_el)]
+    #[wasm_bindgen(js_name = nv_island_unmount_el)]
     pub(crate) fn unmount_el(el: &web_sys::Element);
-    #[wasm_bindgen(js_name = nve_island_reset_owner)]
+    #[wasm_bindgen(js_name = nv_island_reset_owner)]
     pub(crate) fn reset_owner(owner: u32);
 }

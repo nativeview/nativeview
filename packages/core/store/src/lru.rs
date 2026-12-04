@@ -7,7 +7,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 
-use nve_abi::Xxh64Hasher;
+use nativeview_abi::Xxh64Hasher;
 
 const NONE: u32 = u32::MAX;
 const MAX_VALID_ENTRIES: usize = (NONE - 1) as usize;
@@ -32,7 +32,7 @@ impl Hasher for IdentityU64Hasher {
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        self.hash = nve_abi::xxh64(bytes, self.hash);
+        self.hash = nativeview_abi::xxh64(bytes, self.hash);
         #[cfg(debug_assertions)]
         {
             self.written = true;
@@ -79,7 +79,7 @@ impl BuildHasher for IdentityU64BuildHasher {
     }
 }
 
-/// Fast non-cryptographic `Hasher` backed by `nve_abi::Xxh64Hasher` (zero SipHash/FNV overhead
+/// Fast non-cryptographic `Hasher` backed by `nativeview_abi::Xxh64Hasher` (zero SipHash/FNV overhead
 /// for small struct cache keys).
 #[derive(Debug, Clone)]
 pub struct FastKeyHasher(Xxh64Hasher);

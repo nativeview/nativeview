@@ -1,11 +1,11 @@
 //! Edge cases: structural `test_id` lookups, duplicate DOM ids, `aria-hidden` modals, Unicode
 //! case-insensitive matching, and AccName name-from-content recursion.
 
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::TestIdExt;
-use nve_tables::semantics::{StaticSemanticOracle, topmost_open_modal};
-use nve_tables::semantics_query::{SemanticQueryError, SemanticTree, TextMatch};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::TestIdExt;
+use nativeview_tables::semantics::{StaticSemanticOracle, topmost_open_modal};
+use nativeview_tables::semantics_query::{SemanticQueryError, SemanticTree, TextMatch};
+use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, Overlay, OverlayFlags,
     OverlayLayer, TextContent, Visibility, Visual, register_core_tables,
 };

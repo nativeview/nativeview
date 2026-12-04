@@ -1,17 +1,17 @@
-//! Bound `NveTableView` lookups and zero-boilerplate scalar/string/resource table sync into a
-//! replica [`nve_store::NodeStore`].
+//! Bound `NvTableView` lookups and zero-boilerplate scalar/string/resource table sync into a
+//! replica [`nativeview_store::NodeStore`].
 
-use nve_abi::table::{
-    NveTableView, NVE_ROW_INDEX_NO_PAGE, NVE_ROW_INDEX_PAGE_BITS, NVE_ROW_INDEX_PAGE_LEN,
+use nativeview_abi::table::{
+    NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
-use nve_abi::NveNodeRow;
-use nve_codec::ByteReader;
-use nve_store::{FlatResource, NodeId, NveTable, RowPatch, StrProp, TxCore, ValidatedWords};
-use nve_tables::tables::{
+use nativeview_abi::NvNodeRow;
+use nativeview_codec::ByteReader;
+use nativeview_store::{FlatResource, NodeId, NvTable, RowPatch, StrProp, TxCore, ValidatedWords};
+use nativeview_tables::tables::{
     Accessibility, AriaRelations, DebugId, Interaction, Layout, Overlay, Scroll, TextContent,
     Transform, Visual,
 };
-use nve_text_input::TextInput;
+use nativeview_text_input::TextInput;
 
 use crate::bridge::ResourceReader;
 
@@ -26,13 +26,13 @@ pub(crate) unsafe fn raw_slice<'a, T>(ptr: *const T, len: u32) -> &'a [T] {
     if len == 0 || ptr.is_null() {
         &[]
     } else {
-        // SAFETY: guaranteed by caller's `NveSceneView` validity contract.
+        // SAFETY: guaranteed by caller's `NvSceneView` validity contract.
         unsafe { core::slice::from_raw_parts(ptr, len as usize) }
     }
 }
 
 #[inline]
-fn has_scene_slot(row: &NveNodeRow, slot: u32) -> bool {
+fn has_scene_slot(row: &NvNodeRow, slot: u32) -> bool {
     slot < 128 && (row.table_set[(slot >> 5) as usize] & (1u32 << (slot & 31))) != 0
 }
 
@@ -68,14 +68,14 @@ pub(crate) struct TableBinding<'a> {
 }
 
 impl<'a> TableBinding<'a> {
-    /// Binds the `NveTableView` matching `T::DESC` from `tables`, returning `None` if absent or
+    /// Binds the `NvTableView` matching `T::DESC` from `tables`, returning `None` if absent or
     /// schema-mismatched.
     ///
     /// # Safety
     ///
-    /// Every pointer inside each `NveTableView` in `tables` must satisfy the `NveSceneView` ABI
+    /// Every pointer inside each `NvTableView` in `tables` must satisfy the `NvSceneView` ABI
     /// contract for lifetime `'a`.
-    unsafe fn bind<T: NveTable>(tables: &'a [NveTableView]) -> Option<Self> {
+    unsafe fn bind<T: NvTable>(tables: &'a [NvTableView]) -> Option<Self> {
         let want_key = T::DESC.key.0;
         let want_words = T::DESC.words();
         for tv in tables {
@@ -98,7 +98,7 @@ impl<'a> TableBinding<'a> {
             };
             // SAFETY: sparse tables expose `row_index_dir_len` entries; dense tables have 0.
             let dir = unsafe { raw_slice(tv.row_index_dir, tv.row_index_dir_len) };
-            let page_entries = tv.row_index_page_count.checked_mul(NVE_ROW_INDEX_PAGE_LEN)?;
+            let page_entries = tv.row_index_page_count.checked_mul(NV_ROW_INDEX_PAGE_LEN)?;
             // SAFETY: sparse tables expose `row_index_page_count * PAGE_LEN` entries.
             let pages = unsafe { raw_slice(tv.row_index_pages, page_entries) };
             return Some(Self {
@@ -124,15 +124,15 @@ impl<'a> TableBinding<'a> {
                 return None;
             }
         } else {
-            let page_idx = node_idx >> NVE_ROW_INDEX_PAGE_BITS;
+            let page_idx = node_idx >> NV_ROW_INDEX_PAGE_BITS;
             let page = *self.dir.get(page_idx)?;
-            if page == NVE_ROW_INDEX_NO_PAGE || page >= self.page_count {
+            if page == NV_ROW_INDEX_NO_PAGE || page >= self.page_count {
                 return None;
             }
-            let lane = node_idx & ((NVE_ROW_INDEX_PAGE_LEN - 1) as usize);
+            let lane = node_idx & ((NV_ROW_INDEX_PAGE_LEN - 1) as usize);
             let entry = *self
                 .pages
-                .get((page as usize) * (NVE_ROW_INDEX_PAGE_LEN as usize) + lane)?;
+                .get((page as usize) * (NV_ROW_INDEX_PAGE_LEN as usize) + lane)?;
             if entry == 0 {
                 return None;
             }
@@ -164,9 +164,9 @@ pub(crate) struct BoundA11yTables<'a> {
 impl<'a> BoundA11yTables<'a> {
     /// # Safety
     ///
-    /// `tables` must come from a valid `NveSceneView` for lifetime `'a`.
-    pub(crate) unsafe fn bind(tables: &'a [NveTableView]) -> Self {
-        // SAFETY: delegated to caller's `NveSceneView` contract.
+    /// `tables` must come from a valid `NvSceneView` for lifetime `'a`.
+    pub(crate) unsafe fn bind(tables: &'a [NvTableView]) -> Self {
+        // SAFETY: delegated to caller's `NvSceneView` contract.
         unsafe {
             Self {
                 layout: TableBinding::bind::<Layout>(tables),
@@ -187,7 +187,7 @@ impl<'a> BoundA11yTables<'a> {
 pub(crate) fn sync_children(
     tx: &mut TxCore<'_>,
     id: NodeId,
-    row: &NveNodeRow,
+    row: &NvNodeRow,
     children_slab: &[u32],
     scratch: &mut Vec<NodeId>,
 ) {
@@ -208,11 +208,11 @@ pub(crate) fn sync_children(
     let _ = tx.try_set_children(id, scratch.as_slice());
 }
 
-fn sync_table_scalars<'a, T: NveTable>(
+fn sync_table_scalars<'a, T: NvTable>(
     tx: &mut TxCore<'_>,
     id: NodeId,
     node_idx: usize,
-    node_row: &NveNodeRow,
+    node_row: &NvNodeRow,
     binding: Option<TableBinding<'a>>,
     patch_words: &mut Vec<u32>,
 ) -> Option<&'a [u32]> {
@@ -262,7 +262,7 @@ fn sync_table_scalars<'a, T: NveTable>(
 }
 
 #[inline]
-fn sync_str_prop<T: NveTable>(
+fn sync_str_prop<T: NvTable>(
     tx: &mut TxCore<'_>,
     id: NodeId,
     text_slab: &[u8],
@@ -316,7 +316,7 @@ pub(crate) fn sync_all_tables(
     tx: &mut TxCore<'_>,
     id: NodeId,
     node_idx: usize,
-    row: &NveNodeRow,
+    row: &NvNodeRow,
     text_slab: &[u8],
     bound: &BoundA11yTables<'_>,
     resources: &dyn ResourceReader,

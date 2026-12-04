@@ -13,8 +13,8 @@ pub use state::{ScrollAlign, VirtualListState, VirtualSlice};
 use dioxus_core::{Callback, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::{CopyValue, ReadSignal};
-use nve_abi::{ColorRgba, FlexAlign};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_dioxus::prelude::*;
 
 use crate::components::interactive::with_pressable_states;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
@@ -74,7 +74,7 @@ pub fn VirtualList(
     #[props(default)] on_select: Option<EventHandler<usize>>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let sanitized_vp = sanitize_extent(f64::from(viewport_height));
@@ -112,7 +112,7 @@ pub fn VirtualList(
         })
     });
 
-    let base_id = test_id.as_deref().unwrap_or("nve-virtual-list");
+    let base_id = test_id.as_deref().unwrap_or("nv-virtual-list");
     let top_spacer_id = format!("{base_id}-top-spacer");
     let bottom_spacer_id = format!("{base_id}-bottom-spacer");
 
@@ -244,7 +244,7 @@ pub fn VirtualList(
                     accessibility_role: "listitem",
                     aria_selected: "{aria_selected}",
                     tab_index: if is_selected { 0 } else { -1 },
-                    nve_style: row_style,
+                    nv_style: row_style,
                     onpress: move |_| {
                         if view_state.peek().selected_index != Some(idx) {
                             view_state.write().selected_index = Some(idx);
@@ -273,7 +273,7 @@ pub fn VirtualList(
             opacity: 1.0,
             box_shadow: None,
         })
-        .merge_opt(nve_style.as_ref())
+        .merge_opt(nv_style.as_ref())
         // Layer 2 (`prepend_anchor` / spacer math) is the single scroll-anchoring authority;
         // disable browser/Layer-1 CSS scroll anchoring to prevent double-compensation.
         .overflow_anchor(OverflowAnchor::None);
@@ -296,7 +296,7 @@ pub fn VirtualList(
             tab_index: 0,
             requested_scroll_y: req_y,
             requested_scroll_seq: req_seq,
-            nve_style: scroll_style,
+            nv_style: scroll_style,
             onscroll: move |ev: ScrollEvent| {
                 let y = f64::from(ev.data().y);
                 let next = {
@@ -336,12 +336,12 @@ pub fn VirtualList(
             },
             view {
                 test_id: "{top_spacer_id}",
-                nve_style: top_style,
+                nv_style: top_style,
             }
             {rows.into_iter()}
             view {
                 test_id: "{bottom_spacer_id}",
-                nve_style: bottom_style,
+                nv_style: bottom_style,
             }
         }
     }

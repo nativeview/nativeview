@@ -5,21 +5,21 @@ use crate::naming::to_snake_case;
 
 /// Prefix of the names generated code binds itself (locals, parameters, type parameters) in every
 /// target language, so a spec identifier can never shadow or collide with one.
-pub(super) const RESERVED_BINDING_PREFIX: &str = "_nve_";
+pub(super) const RESERVED_BINDING_PREFIX: &str = "_nv_";
 
 /// Snake-case prefix of generated top-level items in every spelling: types
-/// (`NveHybrid<Name>VTable`, `NveHybridOpt<T>`, `NveHybridRaw<T>`), constants
-/// (`NVE_HYBRID_ABI_VERSION`, `NVE_HYBRID_<NAME>_INTERFACE_ID`), and C functions
-/// (`nve_hybrid_alloc_bytes`).
-const RESERVED_ITEM_PREFIX: &str = "nve_hybrid";
+/// (`NvHybrid<Name>VTable`, `NvHybridOpt<T>`, `NvHybridRaw<T>`), constants
+/// (`NV_HYBRID_ABI_VERSION`, `NV_HYBRID_<NAME>_INTERFACE_ID`), and C functions
+/// (`nv_hybrid_alloc_bytes`).
+const RESERVED_ITEM_PREFIX: &str = "nv_hybrid";
 
 /// Top-level symbols the generated bindings import from the hybrid runtimes: C++
-/// `nve::hybrid` / `nve::host` and Rust `nve_abi` / `nve_abi::hybrid`.
+/// `nv::hybrid` / `nv::host` and Rust `nativeview_abi` / `nativeview_abi::hybrid`.
 const RESERVED_RUNTIME_NAMES: &[&str] = &[
     "BinReader",
     "BinWriter",
     "DynamicValue",
-    "NveValueTree",
+    "NvValueTree",
     "OwnedBytes",
     "checked_bytes",
     "to_slice",
@@ -32,15 +32,15 @@ const RESERVED_RUNTIME_NAMES: &[&str] = &[
     "HybridElem",
     "HybridFields",
     "HybridStruct",
-    "NveAppHandle",
-    "NveBufferSlice",
-    "NveEvent",
-    "NveEventBatch",
-    "NveMapEntry",
-    "NveMapRef",
-    "NveStrSlice",
-    "NveValue",
-    "NveValueRef",
+    "NvAppHandle",
+    "NvBufferSlice",
+    "NvEvent",
+    "NvEventBatch",
+    "NvMapEntry",
+    "NvMapRef",
+    "NvStrSlice",
+    "NvValue",
+    "NvValueRef",
     "RawEventBytes",
 ];
 
@@ -60,7 +60,7 @@ const RESERVED_VTABLE_MEMBERS: &[&str] = &[
 const RESERVED_VIEW_MEMBERS: &[&str] = &["set_props_direct", "apply_props"];
 
 /// The key two names of one scope must differ in: generated code spells identifiers in snake
-/// case too (`_nve_call_<snake>`, `emit_<view>_<snake>`, `NVE_HYBRID_<SNAKE>_*`), so `getValue`,
+/// case too (`_nv_call_<snake>`, `emit_<view>_<snake>`, `NV_HYBRID_<SNAKE>_*`), so `getValue`,
 /// `get_value`, and `_get_value` are the same name.
 pub(super) fn ident_key(name: &str) -> String {
     to_snake_case(name)

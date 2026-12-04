@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
 
@@ -264,7 +264,7 @@ impl Iterator for GridTracksIter<'_> {
 impl ExactSizeIterator for GridTracksIter<'_> {}
 
 impl FlatResource for GridTracks {
-    const KIND: Key64 = Key64::of("nve.res.grid_tracks");
+    const KIND: Key64 = Key64::of("nv.res.grid_tracks");
     type View<'a> = GridTracksView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

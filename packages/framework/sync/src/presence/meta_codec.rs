@@ -1,8 +1,8 @@
 //! Wire-compatible `SyncValue` codec for bounded (`<= 256 B`) presence metadata using
-//! `nve_codec::ByteReader` and `SliceWriter` (zero direct `from_le_bytes` calls).
+//! `nativeview_codec::ByteReader` and `SliceWriter` (zero direct `from_le_bytes` calls).
 
-use nve_codec::{ByteReader, ByteSink, SliceWriter};
-use nve_interop::crdt::CrdtValue;
+use nativeview_codec::{ByteReader, ByteSink, SliceWriter};
+use nativeview_interop::crdt::CrdtValue;
 
 use crate::error::SyncError;
 use crate::value::SyncValue;
@@ -69,7 +69,7 @@ pub fn encode_presence_meta_into<P: SyncValue>(
 }
 
 /// Decodes a bounded presence metadata slice into `Option<P>`, matching CBOR structs directly and
-/// falling back cleanly to primitive `SyncValue` representations via `nve_codec::ByteReader`.
+/// falling back cleanly to primitive `SyncValue` representations via `nativeview_codec::ByteReader`.
 pub fn decode_presence_meta<P: SyncValue>(bytes: &[u8]) -> Option<P> {
     if bytes.is_empty() {
         return P::from_crdt_value(&CrdtValue::Unit)

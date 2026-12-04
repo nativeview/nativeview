@@ -1,9 +1,9 @@
 //! Query filter & diagnostic error types (`TextMatch`, `RoleQuery`, `SemanticQueryError`) for
-//! `nve-tables::semantics_query`.
+//! `nativeview-tables::semantics_query`.
 
 use core::fmt;
 
-use nve_abi::NodeId;
+use nativeview_abi::NodeId;
 
 use crate::tables::{AriaRole, AriaTriState};
 

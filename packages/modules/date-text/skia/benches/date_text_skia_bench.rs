@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-date-text-skia`: zero-alloc countdown formatting and Skia
+//! Criterion micro-benchmarks for `nativeview-date-text-skia`: zero-alloc countdown formatting and Skia
 //! bitmap-glyph painting.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-    use nve_date_text::{DateText, DateTextMode};
-    use nve_date_text_skia::DateTextSkiaSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+    use nativeview_date_text::{DateText, DateTextMode};
+    use nativeview_date_text_skia::DateTextSkiaSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
     use skia_safe::surfaces;
 
     fn bench_date_text_skia_paint(c: &mut Criterion) {

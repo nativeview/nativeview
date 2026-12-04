@@ -1,25 +1,25 @@
 [package]
-name = "nve-web-html"
+name = "nativeview-web-html"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [features]
 default = []
-# Enables `NveStreamSlot` / `SuspenseSlot` / `suspense_boundary_attr` Dioxus helpers.
-dioxus = ["dep:nve-dioxus", "dep:dioxus-core", "dep:dioxus-core-macro", "dep:dioxus-signals"]
+# Enables `NvStreamSlot` / `SuspenseSlot` / `suspense_boundary_attr` Dioxus helpers.
+dioxus = ["dep:nativeview-dioxus", "dep:dioxus-core", "dep:dioxus-core-macro", "dep:dioxus-signals"]
 
 [dependencies]
 dioxus-core = { workspace = true, optional = true }
 dioxus-core-macro = { workspace = true, optional = true }
 dioxus-signals = { workspace = true, optional = true }
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-tables = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

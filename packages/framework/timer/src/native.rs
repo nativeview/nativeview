@@ -74,12 +74,12 @@ fn wheel() -> Option<&'static Arc<Wheel>> {
             });
             let bg = Arc::clone(&wheel);
             match std::thread::Builder::new()
-                .name("nve-timer".into())
+                .name("nativeview-timer".into())
                 .spawn(move || bg.run())
             {
                 Ok(_) => Some(wheel),
                 Err(err) => {
-                    eprintln!("[nve-timer] failed to spawn the timer thread ({err}); sleeps complete immediately");
+                    eprintln!("[nativeview-timer] failed to spawn the timer thread ({err}); sleeps complete immediately");
                     None
                 }
             }

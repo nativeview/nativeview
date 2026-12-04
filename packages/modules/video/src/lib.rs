@@ -1,14 +1,14 @@
 //! Standalone cross-platform opt-in hardware-accelerated video player capability
-//! (`packages/modules/video`, `NVE_MOD_VIDEO_SERVICE_ID = 0x001C`, `SLOT_VIDEO = 11`).
+//! (`packages/modules/video`, `NV_MOD_VIDEO_SERVICE_ID = 0x001C`, `SLOT_VIDEO = 11`).
 //!
 //! Splits video playback into:
 //! - **Control plane** (`src/spec.rs`, `0x001C`, `surface_scoped = true`): synchronous
-//!   Direct-FFI OS service (`DirectVideoClient`, `NveModVideoHostOps`, [`VideoBackend`],
+//!   Direct-FFI OS service (`DirectVideoClient`, `NvModVideoHostOps`, [`VideoBackend`],
 //!   [`MemoryVideo`]).
-//! - **Presentation & SSR-bootstrap plane** ([`VideoPlayer`], `"nve.video_player"`, 0 commands,
+//! - **Presentation & SSR-bootstrap plane** ([`VideoPlayer`], `"nv.video_player"`, 0 commands,
 //!   0 table events): binds a `session_id` + `fit` + `controls` + `poster_uri` + `initial_src`.
 //! - **Single-source pure-Rust policy** ([`policy`]): media URI validation and parameter clamping
-//!   via `nve_abi::nve_policy!`.
+//!   via `nativeview_abi::nv_policy!`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -20,16 +20,16 @@ pub mod table;
 
 use std::mem::size_of;
 
-use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_VIDEO};
+use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_VIDEO};
 
 pub use spec::{
     box_video_host_ops, decode_video_ended, decode_video_error, decode_video_progress,
     decode_video_ready, decode_video_state_changed, emit_video_ended, emit_video_error,
     emit_video_progress, emit_video_ready, emit_video_state_changed, register_video_wire_bridge,
-    DirectVideoClient, NveModVideoHostOps, VideoBackend, VideoCapabilities, VideoEndedEvent,
+    DirectVideoClient, NvModVideoHostOps, VideoBackend, VideoCapabilities, VideoEndedEvent,
     VideoErrorEvent, VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
-    VideoProgressEvent, VideoReadyEvent, VideoStateChangedEvent, NVE_MOD_VIDEO_SCHEMA_HASH,
-    NVE_MOD_VIDEO_SERVICE_ID,
+    VideoProgressEvent, VideoReadyEvent, VideoStateChangedEvent, NV_MOD_VIDEO_SCHEMA_HASH,
+    NV_MOD_VIDEO_SERVICE_ID,
 };
 pub use memory::{MemoryVideo, MemoryVideoSession};
 pub use policy::{
@@ -38,11 +38,11 @@ pub use policy::{
 };
 pub use table::{ImageSampling, VideoPlayer, VideoResizeMode};
 
-pub const EVENT_READY: u32 = spec::NVE_MOD_VIDEO_EVENT_READY;
-pub const EVENT_STATE_CHANGED: u32 = spec::NVE_MOD_VIDEO_EVENT_STATE_CHANGED;
-pub const EVENT_PROGRESS: u32 = spec::NVE_MOD_VIDEO_EVENT_PROGRESS;
-pub const EVENT_ENDED: u32 = spec::NVE_MOD_VIDEO_EVENT_ENDED;
-pub const EVENT_ERROR: u32 = spec::NVE_MOD_VIDEO_EVENT_ERROR;
+pub const EVENT_READY: u32 = spec::NV_MOD_VIDEO_EVENT_READY;
+pub const EVENT_STATE_CHANGED: u32 = spec::NV_MOD_VIDEO_EVENT_STATE_CHANGED;
+pub const EVENT_PROGRESS: u32 = spec::NV_MOD_VIDEO_EVENT_PROGRESS;
+pub const EVENT_ENDED: u32 = spec::NV_MOD_VIDEO_EVENT_ENDED;
+pub const EVENT_ERROR: u32 = spec::NV_MOD_VIDEO_EVENT_ERROR;
 
 /// Exact C-ABI POD size in bytes of [`VideoCapabilities`].
 pub const VIDEO_CAPABILITIES_REPR_C_LEN: usize = 8;
@@ -54,9 +54,9 @@ const _: () = {
     assert!(size_of::<VideoPlaybackSnapshot>() == VIDEO_PLAYBACK_SNAPSHOT_REPR_C_LEN);
 };
 
-/// Typed discriminant for `NVE_MOD_VIDEO_SERVICE_ID` push events.
+/// Typed discriminant for `NV_MOD_VIDEO_SERVICE_ID` push events.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum VideoEventKind {
     Ready = 1,
     StateChanged = 2,
@@ -103,7 +103,7 @@ pub enum VideoEvent {
 }
 
 impl VideoEvent {
-    /// Parses a `NVE_MOD_VIDEO_SERVICE_ID` Direct-FFI push event into [`VideoEvent`].
+    /// Parses a `NV_MOD_VIDEO_SERVICE_ID` Direct-FFI push event into [`VideoEvent`].
     #[inline]
     pub fn read_direct(event_id: u32, payload: &[u8]) -> Option<Self> {
         match VideoEventKind::try_from_u32(event_id)? {
@@ -154,9 +154,9 @@ mod tests {
     use std::mem::offset_of;
     use std::sync::{Arc, Mutex};
 
-    use nve_abi::{
-        DirectHostRegistry, HostServiceId, InterfaceId, LocalAsyncTable, NveDirectEventSink,
-        NveDirectHostEnv, NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    use nativeview_abi::{
+        DirectHostRegistry, HostServiceId, InterfaceId, LocalAsyncTable, NvDirectEventSink,
+        NvDirectHostEnv, NvModStatus, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
     };
 
     const _: () = {
@@ -198,10 +198,10 @@ mod tests {
         reg.get_raw(interface_id, schema_hash, expected_size)
     }
 
-    fn test_env(reg: &DirectHostRegistry, surface: SurfaceToken) -> NveDirectHostEnv {
-        NveDirectHostEnv {
-            abi_version: NVE_DIRECT_ABI_VERSION,
-            struct_size: size_of::<NveDirectHostEnv>() as u32,
+    fn test_env(reg: &DirectHostRegistry, surface: SurfaceToken) -> NvDirectHostEnv {
+        NvDirectHostEnv {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: size_of::<NvDirectHostEnv>() as u32,
             surface,
             env_ctx: (reg as *const DirectHostRegistry).cast_mut().cast::<c_void>(),
             get_host_ops: Some(test_get_ops),
@@ -227,7 +227,7 @@ mod tests {
             ptr: *const u8,
             len: usize,
         ) -> i32 {
-            assert_eq!(service_id, NVE_MOD_VIDEO_SERVICE_ID);
+            assert_eq!(service_id, NV_MOD_VIDEO_SERVICE_ID);
             let slice = if len == 0 {
                 &[]
             } else {
@@ -238,17 +238,17 @@ mod tests {
             // SAFETY: `sink_ctx` was created with `Arc::into_raw` and remains live until sink teardown.
             let list = unsafe { &*(sink_ctx as *const Mutex<Vec<(SurfaceToken, VideoEvent)>>) };
             list.lock().unwrap().push((target, ev));
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         }
 
-        backend.set_event_sink(Some(NveDirectEventSink {
+        backend.set_event_sink(Some(NvDirectEventSink {
             sink_ctx: recv_ctx,
             emit_fn: Some(capture_event),
         }));
 
         let owned = box_video_host_ops(Arc::clone(&backend));
         let registry = DirectHostRegistry::new();
-        assert_eq!(registry.register_owned(&owned), NveModStatus::Ok);
+        assert_eq!(registry.register_owned(&owned), NvModStatus::Ok);
 
         let local_async = Arc::new(LocalAsyncTable::new());
         let s1 = surface(1, 1);
@@ -271,7 +271,7 @@ mod tests {
 
         let sid1 = c1
             .create_session(VideoPlayerConfig {
-                source_uri: "https://cdn.nve.dev/a.mp4".to_owned(),
+                source_uri: "https://cdn.nv.dev/a.mp4".to_owned(),
                 autoplay: false,
                 muted: true,
                 looping: false,
@@ -283,7 +283,7 @@ mod tests {
             .expect("sid1");
         let sid2 = c2
             .create_session(VideoPlayerConfig {
-                source_uri: "https://cdn.nve.dev/b.mp4".to_owned(),
+                source_uri: "https://cdn.nv.dev/b.mp4".to_owned(),
                 autoplay: true,
                 muted: false,
                 looping: true,
@@ -297,7 +297,7 @@ mod tests {
         // Null-owner session must never broadcast SurfaceToken::NULL to the event sink.
         let null_sid = c_null
             .create_session(VideoPlayerConfig {
-                source_uri: "https://cdn.nve.dev/null.mp4".to_owned(),
+                source_uri: "https://cdn.nv.dev/null.mp4".to_owned(),
                 autoplay: true,
                 muted: false,
                 looping: false,
@@ -322,29 +322,29 @@ mod tests {
 
         // Cross-surface authorization oracle on all 12 session-scoped methods:
         // c2 probing sid1 MUST return NotFound even with invalid arguments (zero validation oracle).
-        assert_eq!(c2.set_source(sid1, "javascript:alert(1)"), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_source(sid1, "https://cdn.nve.dev/hijack.mp4"), Err(NveModStatus::NotFound));
-        assert_eq!(c2.play(sid1), Err(NveModStatus::NotFound));
-        assert_eq!(c2.pause(sid1), Err(NveModStatus::NotFound));
-        assert_eq!(c2.seek_ms(sid1, 100), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_volume(sid1, f32::NAN), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_volume(sid1, 0.2), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_muted(sid1, false), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_looping(sid1, true), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_playback_rate(sid1, 0.0), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_playback_rate(sid1, 2.0), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_allow_background_audio(sid1, true), Err(NveModStatus::NotFound));
-        assert_eq!(c2.set_progress_interval_ms(sid1, 100), Err(NveModStatus::NotFound));
-        assert_eq!(c2.playback_state(sid1), Err(NveModStatus::NotFound));
-        assert_eq!(c2.close_session(sid1), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_source(sid1, "javascript:alert(1)"), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_source(sid1, "https://cdn.nv.dev/hijack.mp4"), Err(NvModStatus::NotFound));
+        assert_eq!(c2.play(sid1), Err(NvModStatus::NotFound));
+        assert_eq!(c2.pause(sid1), Err(NvModStatus::NotFound));
+        assert_eq!(c2.seek_ms(sid1, 100), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_volume(sid1, f32::NAN), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_volume(sid1, 0.2), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_muted(sid1, false), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_looping(sid1, true), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_playback_rate(sid1, 0.0), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_playback_rate(sid1, 2.0), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_allow_background_audio(sid1, true), Err(NvModStatus::NotFound));
+        assert_eq!(c2.set_progress_interval_ms(sid1, 100), Err(NvModStatus::NotFound));
+        assert_eq!(c2.playback_state(sid1), Err(NvModStatus::NotFound));
+        assert_eq!(c2.close_session(sid1), Err(NvModStatus::NotFound));
 
         // Progress simulation returns false when progress_interval_ms == 0.
         assert!(!backend.simulate_progress(sid1, 1_000, 2_000).unwrap());
 
         // Owner receives InvalidArg for bad inputs.
-        assert_eq!(c1.set_source(sid1, "javascript:alert(1)"), Err(NveModStatus::InvalidArg));
-        assert_eq!(c1.set_volume(sid1, f32::NAN), Err(NveModStatus::InvalidArg));
-        assert_eq!(c1.set_playback_rate(sid1, 0.0), Err(NveModStatus::InvalidArg));
+        assert_eq!(c1.set_source(sid1, "javascript:alert(1)"), Err(NvModStatus::InvalidArg));
+        assert_eq!(c1.set_volume(sid1, f32::NAN), Err(NvModStatus::InvalidArg));
+        assert_eq!(c1.set_playback_rate(sid1, 0.0), Err(NvModStatus::InvalidArg));
 
         c1.play(sid1).expect("play");
         c1.seek_ms(sid1, 12_500).expect("seek");
@@ -371,7 +371,7 @@ mod tests {
 
         // Teardown s1 closes only sid1, preserving sid2.
         registry.notify_surface_teardown(s1);
-        assert_eq!(c1.playback_state(sid1), Err(NveModStatus::NotFound));
+        assert_eq!(c1.playback_state(sid1), Err(NvModStatus::NotFound));
         assert!(c2.playback_state(sid2).is_ok());
 
         let events = received.lock().unwrap();

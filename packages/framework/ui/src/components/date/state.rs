@@ -2,7 +2,7 @@
 //! [`DateRangePickerState`], [`CalendarMonthGrid`], [`DateConstraints`], [`DateRange`],
 //! [`DateSegmentInput`], and [`TimeOfDay`] for ergonomic single-module imports.
 
-use nve_i18n::{format_date, ordered_weekdays, CalendarDate, DateStyle, LocaleId};
+use nativeview_i18n::{format_date, ordered_weekdays, CalendarDate, DateStyle, LocaleId};
 
 use crate::components::date_picker_grid::navigate_grid_date;
 pub use crate::components::date_picker_grid::{
@@ -280,7 +280,7 @@ impl DatePickerState {
         )
     }
 
-    /// Formats the selected date via `nve-i18n` (`DateStyle`), if any.
+    /// Formats the selected date via `nativeview-i18n` (`DateStyle`), if any.
     pub fn formatted_selected(&self, style: DateStyle) -> Option<String> {
         self.selected.map(|d| format_date(&self.locale, d, style))
     }

@@ -1,10 +1,10 @@
 #pragma once
 
-#include "NveQtHost.hpp"
+#include "NvQtHost.hpp"
 
-#include <nve/host/testing/scripted_app.hpp>
-#if __has_include(<nve/text_input/text_input_hints.hpp>)
-#include <nve/text_input/text_input_hints.hpp>
+#include <nv/host/testing/scripted_app.hpp>
+#if __has_include(<nv/text_input/text_input_hints.hpp>)
+#include <nv/text_input/text_input_hints.hpp>
 #endif
 
 #include <QApplication>
@@ -24,15 +24,15 @@
 #include <string_view>
 #include <vector>
 
-#define NVE_CHECK(expr)                                                                         \
+#define NV_CHECK(expr)                                                                         \
   do {                                                                                          \
     if (!(expr)) {                                                                              \
-      std::cerr << "NVE_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
+      std::cerr << "NV_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
       std::abort();                                                                             \
     }                                                                                           \
   } while (0)
 
-namespace nve::qt::test {
+namespace nv::qt::test {
 
 using host::testing::RecordedEvent;
 using host::testing::ScriptedApp;
@@ -53,34 +53,34 @@ inline void flush(QtHost& host) {
   (void)host.pump();
 }
 
-inline void text_node(host::Nve2Writer& w, uint32_t id, std::string_view text) {
+inline void text_node(host::Nv02Writer& w, uint32_t id, std::string_view text) {
   w.create(id);
-  (void)w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, text);
+  (void)w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, text);
 }
 
-inline void size_node(host::Nve2Writer& w, uint32_t id, float width, float height) {
-  w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, host::length_points(width));
-  w.set(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, host::length_points(height));
-  w.set_f32(id, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
+inline void size_node(host::Nv02Writer& w, uint32_t id, float width, float height) {
+  w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, host::length_points(width));
+  w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, host::length_points(height));
+  w.set_f32(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
 }
 
-inline void subscribe(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveInteractionEvent> kinds) {
+inline void subscribe(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvInteractionEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveInteractionEvent k : kinds) mask |= host::event_set_bit(k);
-  w.set_events(id, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, mask);
+  for (const NvInteractionEvent k : kinds) mask |= host::event_set_bit(k);
+  w.set_events(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD, mask);
 }
 
-inline void subscribe(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveScrollEvent> kinds) {
+inline void subscribe(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvScrollEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveScrollEvent k : kinds) mask |= host::event_set_bit(k);
-  w.set_events(id, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_EVENTS_WORD, mask);
+  for (const NvScrollEvent k : kinds) mask |= host::event_set_bit(k);
+  w.set_events(id, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, mask);
 }
 
-#if __has_include(<nve/text_input/text_input_hints.hpp>)
-inline void subscribe(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveTextInputEvent> kinds) {
+#if __has_include(<nv/text_input/text_input_hints.hpp>)
+inline void subscribe(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvTextInputEvent> kinds) {
   uint32_t mask = 0u;
-  for (const NveTextInputEvent k : kinds) mask |= nve::text_input::event_set_bit(k);
-  w.set_events(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_EVENTS_WORD, mask);
+  for (const NvTextInputEvent k : kinds) mask |= nv::text_input::event_set_bit(k);
+  w.set_events(id, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_EVENTS_WORD, mask);
 }
 #endif
 
@@ -123,4 +123,4 @@ inline std::string data_url(const std::vector<uint8_t>& bytes) {
   return "data:image/png;base64," + raw.toBase64().toStdString();
 }
 
-}  // namespace nve::qt::test
+}  // namespace nv::qt::test

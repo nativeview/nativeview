@@ -3,18 +3,18 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
-use nve_store::{Length, RowPatch};
-use nve_tables::interaction::{CursorKind, InteractionState};
-use nve_tables::layout_ext::GridTrack;
-use nve_tables::container::ContainerQuery;
-use nve_tables::media::MediaQuery;
-use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_store::{Length, RowPatch};
+use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::tables::{
     BoxShadow, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
-use nve_tables::StylePatchExt;
+use nativeview_tables::StylePatchExt;
 
 use super::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use super::merge::{
@@ -27,7 +27,7 @@ use super::TypedStyle;
 ///
 /// Wraps a table-generic [`RowPatch`] (forwarding every [`StylePatchExt`] fluent builder directly)
 /// plus optional uninterned child resources (`BackgroundFill`, `GridTrack` lists) that are interned
-/// via [`nve_store::TempResources`] during [`TypedStyle::apply_to_tx`].
+/// via [`nativeview_store::TempResources`] during [`TypedStyle::apply_to_tx`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PendingStylePatch {
     pub patch: RowPatch,

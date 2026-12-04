@@ -10,20 +10,20 @@ use std::sync::{Arc, Mutex};
 use accesskit::{
     Action, ActionData, ActionRequest, Affine, Point, Role, TextPosition, TextSelection, TreeId,
 };
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, FrameId, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents,
 };
-use nve_accessibility::{encode_text_run_id, AccessKitTreeBridge};
-use nve_backend_skia::SkiaFrameHook;
-use nve_engine::{HotPatchMsg, Viewport};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{
+use nativeview_accessibility::{encode_text_run_id, AccessKitTreeBridge};
+use nativeview_backend_skia::SkiaFrameHook;
+use nativeview_engine::{HotPatchMsg, Viewport};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{
     register_core_tables, Accessibility, AriaRole, Display, FlexDirection, Interaction, Layout,
     Overflow, Position, Scroll, ScrollAxes, TextContent, Visual,
 };
-use nve_text_input::{text_input_event, InputKind, TextInput, TextInputEvent};
-use nve_tables::transform::Transform2D;
+use nativeview_text_input::{text_input_event, InputKind, TextInput, TextInputEvent};
+use nativeview_tables::transform::Transform2D;
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState};
 
@@ -273,11 +273,11 @@ fn desktop_session_accesskit_full_sync_actions_scroll_and_reload_epoch_invalidat
             action: Action::ReplaceSelectedText,
             target_tree: TreeId::ROOT,
             target_node: bridge.encode_store_node_id(input_id),
-            data: Some(ActionData::Value("NVE".into())),
+            data: Some(ActionData::Value("NV".into())),
         })
         .expect("replace");
     assert!(session.dispatch_mod_a11y_action(replace_sel).expect("dispatch replace"));
-    assert_eq!(last_text.lock().expect("last_text lock").as_str(), "hello NVE");
+    assert_eq!(last_text.lock().expect("last_text lock").as_str(), "hello NV");
 
     // 3. Blur clears focus cleanly.
     let blur = bridge
@@ -561,10 +561,10 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
             &mut self,
             _: &NodeStore,
             _: &ChangeSet,
-            _: nve_backend_skia::TargetsOf<'_>,
+            _: nativeview_backend_skia::TargetsOf<'_>,
         ) {
         }
-        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: nve_backend_skia::TargetsOf<'_>) {}
+        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: nativeview_backend_skia::TargetsOf<'_>) {}
         fn advance(&mut self, _: f32) -> bool {
             let Some(&(next_tx, next_opacity)) = self.steps.get(self.cursor) else {
                 return false;
@@ -593,7 +593,7 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
         fn set_reduce_animations(&mut self, _: bool) -> bool {
             false
         }
-        fn apply_visual(&self, node: NodeId, style: &mut nve_tables::snapshots::VisualSnapshot) {
+        fn apply_visual(&self, node: NodeId, style: &mut nativeview_tables::snapshots::VisualSnapshot) {
             if node == self.target {
                 style.opacity = self.opacity;
             }
@@ -1018,8 +1018,8 @@ fn inactive_bridge_keeps_a11y_dirty_nodes_bounded_and_cleared_across_120_plus_fr
     }
     impl SkiaFrameHook for ContinuousTransformHook {
         fn register_tables(&self) {}
-        fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: nve_backend_skia::TargetsOf<'_>) {}
-        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: nve_backend_skia::TargetsOf<'_>) {}
+        fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: nativeview_backend_skia::TargetsOf<'_>) {}
+        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: nativeview_backend_skia::TargetsOf<'_>) {}
         fn advance(&mut self, _: f32) -> bool {
             self.tick = self.tick.wrapping_add(1);
             true
@@ -1312,7 +1312,7 @@ fn hover_wire_frame_during_cursor_moved_and_leave_syncs_accesskit() {
 
 #[test]
 fn a11y_click_and_scroll_into_view_on_inline_link_dispatch_inline_glyph_center() {
-    use nve_tables::tables::{Accessibility, AriaRole, Typography};
+    use nativeview_tables::tables::{Accessibility, AriaRole, Typography};
 
     struct InlineLinkApp {
         frame_buf: Vec<u8>,

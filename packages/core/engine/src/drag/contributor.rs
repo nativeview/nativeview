@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::{DragPayload, NodeId};
-use nve_store::{NodeStore, TableSet, TableSlot};
+use nativeview_abi::{DragPayload, NodeId};
+use nativeview_store::{NodeStore, TableSet, TableSlot};
 
 use crate::ext::slot_registry::SlotRegistry;
 

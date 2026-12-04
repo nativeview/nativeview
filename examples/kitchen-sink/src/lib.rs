@@ -1,10 +1,10 @@
-//! Flagship NVE Kitchen Sink Component Gallery authored in Dioxus `rsx!` + `nve-ui`.
+//! Flagship NV Kitchen Sink Component Gallery authored in Dioxus `rsx!` + `nativeview-ui`.
 //!
-//! Showcases every `nve-ui` component and NVE engine primitive interactively with live Dark/Light
-//! theming, `Compact`/`Comfortable`/`Spacious` `UiDensity`, live `nve-i18n` locale & RTL
+//! Showcases every `nativeview-ui` component and NV engine primitive interactively with live Dark/Light
+//! theming, `Compact`/`Comfortable`/`Spacious` `UiDensity`, live `nativeview-i18n` locale & RTL
 //! switching (`en-US`, `de-DE`, `ar-EG`, `ja-JP`, `PseudoLocalizer`), `ReducedMotion`,
 //! Canvas draw-list rendering, subtree `UiErrorBoundary` recovery, and versioned
-//! `NVE_KITCHEN_SINK` binary state snapshots for 0ms web restore and Tier-2 hot-swapping.
+//! `NV_KITCHEN_SINK` binary state snapshots for 0ms web restore and Tier-2 hot-swapping.
 
 mod i18n_copy;
 mod sections;
@@ -14,41 +14,41 @@ pub mod state;
 #[cfg(all(target_arch = "wasm32", feature = "tv-web"))]
 pub mod tv_web;
 
-/// The Kitchen Sink's web table plugins (`nve-web-html`, canvas, svg), shared by every web host
+/// The Kitchen Sink's web table plugins (`nativeview-web-html`, canvas, svg), shared by every web host
 /// and prerenderer.
 #[cfg(feature = "web")]
-pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
-    nve_web_html_web::register_web_html_systems(registry);
-    nve_accessibility_web::register_accessibility_web_tables(registry);
-    nve_linking_web::register_linking_web_tables(registry);
-    registry.register(nve_image_web::ImageWebSystem);
-    registry.register(nve_camera_web::CameraWebSystem::new());
-    registry.register(nve_canvas_web::CanvasWebSystem::new());
-    registry.register(nve_svg_web::SvgWebSystem);
-    registry.register(nve_text_input_web::TextInputWebSystem::new());
+pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    nativeview_web_html_web::register_web_html_systems(registry);
+    nativeview_accessibility_web::register_accessibility_web_tables(registry);
+    nativeview_linking_web::register_linking_web_tables(registry);
+    registry.register(nativeview_image_web::ImageWebSystem);
+    registry.register(nativeview_camera_web::CameraWebSystem::new());
+    registry.register(nativeview_canvas_web::CanvasWebSystem::new());
+    registry.register(nativeview_svg_web::SvgWebSystem);
+    registry.register(nativeview_text_input_web::TextInputWebSystem::new());
 }
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    ColorScheme, FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
-    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
+use nativeview_abi::{
+    ColorScheme, FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
+    NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
-use nve_desktop_menu::{
+use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
+use nativeview_desktop_menu::{
     DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient,
-    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nve_dioxus::prelude::{Signal, WritableExt};
-use nve_dioxus::DioxusSurface;
-use nve_engine::{HotPatchMsg, NveApp};
-use nve_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
-use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
-use nve_system_env::{
+use nativeview_dioxus::prelude::{Signal, WritableExt};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{HotPatchMsg, NvApp};
+use nativeview_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
+use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
-    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-use nve_ui::Appearance;
+use nativeview_ui::Appearance;
 
 pub use sections::desktop_menu_card::{KS_MENU_INCREMENT, KS_MENU_RESET};
 pub use shell::KitchenSinkApp;
@@ -74,7 +74,7 @@ pub fn create_surface_with_store(
     surface
 }
 
-/// Host-agnostic `NveApp` implementation for `nve-example-kitchen-sink`.
+/// Host-agnostic `NvApp` implementation for `nativeview-example-kitchen-sink`.
 pub struct KitchenSinkModule {
     surface_id: SurfaceId,
     store: SharedKitchenSinkStore,
@@ -102,23 +102,23 @@ impl KitchenSinkModule {
         &mut self.surface
     }
 
-    /// Reconciles and commits directly into `backend` via [`nve_engine::StoreBackend`]
+    /// Reconciles and commits directly into `backend` via [`nativeview_engine::StoreBackend`]
     /// with zero wire encode/decode overhead.
-    pub fn commit_to<B: nve_engine::StoreBackend>(
+    pub fn commit_to<B: nativeview_engine::StoreBackend>(
         &mut self,
         frame_id: FrameId,
         backend: &mut B,
-    ) -> Result<nve_engine::BackendApplyStats, nve_engine::BackendError> {
+    ) -> Result<nativeview_engine::BackendApplyStats, nativeview_engine::BackendError> {
         let (_, stats) = self.commit_to_timed(frame_id, backend)?;
         Ok(stats)
     }
 
     /// Timed variant of [`Self::commit_to`] returning `(reconcile_us, stats)`.
-    pub fn commit_to_timed<B: nve_engine::StoreBackend>(
+    pub fn commit_to_timed<B: nativeview_engine::StoreBackend>(
         &mut self,
         frame_id: FrameId,
         backend: &mut B,
-    ) -> Result<(u64, nve_engine::BackendApplyStats), nve_engine::BackendError> {
+    ) -> Result<(u64, nativeview_engine::BackendApplyStats), nativeview_engine::BackendError> {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
@@ -132,7 +132,7 @@ impl KitchenSinkModule {
         }
     }
 
-    /// Returns the `NVE_IFACE_HOST = 5` FFI host services facade bound to this module.
+    /// Returns the `NV_IFACE_HOST = 5` FFI host services facade bound to this module.
     #[inline]
     pub fn host_services(&self) -> &FfiHostServices {
         self.host_services.as_ref()
@@ -212,9 +212,9 @@ impl KitchenSinkModule {
         appearance_changed || scale_changed
     }
 
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, Dynamic Type
+    /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, Dynamic Type
     /// scale, and desktop-menu capabilities, returning `true` when visible Kitchen Sink state changed.
-    pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+    pub fn bind_direct_host_sync(&mut self, env: Option<NvDirectHostEnv>) -> bool {
         self.surface.bind_direct_host(env);
         let local_async = Arc::clone(self.surface.direct_host().local_async());
         let mut changed = false;
@@ -245,7 +245,7 @@ impl KitchenSinkModule {
     }
 }
 
-impl NveApp for KitchenSinkModule {
+impl NvApp for KitchenSinkModule {
     fn create(surface_id: SurfaceId) -> Self {
         let initial = KitchenSinkState::default();
         let last_state_buf = encode_kitchen_sink_state(&initial);
@@ -264,12 +264,12 @@ impl NveApp for KitchenSinkModule {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
             self.mounted = true;
-            let slice = self.surface.render_nve2_slice(frame_id);
+            let slice = self.surface.render_nv02_slice(frame_id);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
             slice
         } else {
-            self.surface.render_nve2_slice(frame_id)
+            self.surface.render_nv02_slice(frame_id)
         }
     }
 
@@ -285,7 +285,7 @@ impl NveApp for KitchenSinkModule {
         self.surface.poll_work(waker)
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.host_services.bind(callbacks);
     }
 
@@ -297,7 +297,7 @@ impl NveApp for KitchenSinkModule {
         let Ok(stats) = self.host_services.ingest_batch(batch) else {
             return insets_changed;
         };
-        // Drain lean `NVE_IFACE_HOST = 5` push/channel records so repeated broadcasts never
+        // Drain lean `NV_IFACE_HOST = 5` push/channel records so repeated broadcasts never
         // accumulate unboundedly.
         let _ = self
             .host_services
@@ -310,7 +310,7 @@ impl NveApp for KitchenSinkModule {
         insets_changed || stats.non_cancelled_responses() > 0
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         let _ = self.bind_direct_host_sync(env);
     }
 
@@ -334,14 +334,14 @@ impl NveApp for KitchenSinkModule {
         let surface_handled =
             self.surface
                 .dispatch_direct_event(service_id, event_id, flags, payload);
-        if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+        if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
             let theme_updated = self.apply_os_theme(ThemeSnapshot::from(ev.snapshot));
             return surface_handled || theme_updated;
         }
-        if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID
+        if service_id == NV_MOD_DESKTOP_MENU_SERVICE_ID
             && let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload)
         {
             let updated = self.update_state(|st| {
@@ -373,22 +373,22 @@ impl NveApp for KitchenSinkModule {
         surface_handled
     }
 
-    fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let w = constraints.max_w.clamp(constraints.min_w.max(360.0), 1280.0);
         let h = constraints.max_h.clamp(constraints.min_h.max(480.0), 900.0);
-        NveIntrinsicSize {
+        NvIntrinsicSize {
             width: w,
             height: h,
         }
     }
 
-    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NveGestureDisposition {
-        NveGestureDisposition::Claim
+    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
+        NvGestureDisposition::Claim
     }
 
     /// Props: `section` (a [`GallerySection::id`], deep-links the gallery in place) and
     /// `initialCount` (reseeds the Overview counter and remounts).
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         let section_changed = props
             .get("section")
             .and_then(|v| v.as_str())
@@ -431,11 +431,11 @@ impl NveApp for KitchenSinkModule {
     }
 }
 
-// Keep the C ABI export in its own private module so `rustc` places `nve_get_interface` in a
+// Keep the C ABI export in its own private module so `rustc` places `nv_get_interface` in a
 // dedicated CGU. That prevents MSVC `link.exe` LNK2005 duplicate-symbol clashes when workspace
-// crates (such as `nve-web-shell` tests under `cargo test --workspace`) link multiple example
-// `rlib`s simultaneously while `cdylib` builds still export `nve_get_interface`.
+// crates (such as `nativeview-web-shell` tests under `cargo test --workspace`) link multiple example
+// `rlib`s simultaneously while `cdylib` builds still export `nv_get_interface`.
 #[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
 mod cdylib_export {
-    nve_engine::export_nve_app!(super::KitchenSinkModule);
+    nativeview_engine::export_nv_app!(super::KitchenSinkModule);
 }

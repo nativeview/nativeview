@@ -36,16 +36,16 @@ pub fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Recreates the `packages/core/host-cxx/include` tree under `dir`: the static `nve/host/*.h`
-/// headers plus freshly generated `nve/generated/nve_{abi,tables}.generated.h` (17 core tables)
+/// Recreates the `packages/core/host-cxx/include` tree under `dir`: the static `nv/host/*.h`
+/// headers plus freshly generated `nv/generated/nv_{abi,tables}.generated.h` (17 core tables)
 /// and `hash_vectors.generated.h`, so compiler tests (`-I dir`) never depend on generated files
 /// existing in the repo.
 pub fn write_generated_c_abi_headers(dir: &Path) {
     copy_tree(
-        &workspace_root().join("packages/core/host-cxx/include/nve/host"),
-        &dir.join("nve/host"),
+        &workspace_root().join("packages/core/host-cxx/include/nv/host"),
+        &dir.join("nv/host"),
     );
-    let files = nve_codegen::generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
+    let files = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host ABI files");
     for file in files {
         let rel = file.relative_path.as_str();
@@ -61,15 +61,15 @@ pub fn write_generated_c_abi_headers(dir: &Path) {
     }
 }
 
-/// Materializes the `nve_host` Dart package (static `lib/` plus freshly generated Dart) under
-/// `temp_dir/nve_host_pkg`, returning its root.
-pub fn prepare_offline_nve_host_pkg(temp_dir: &Path) -> PathBuf {
-    let pkg_root = temp_dir.join("nve_host_pkg");
+/// Materializes the `nativeview_host` Dart package (static `lib/` plus freshly generated Dart) under
+/// `temp_dir/nv_host_pkg`, returning its root.
+pub fn prepare_offline_nv_host_pkg(temp_dir: &Path) -> PathBuf {
+    let pkg_root = temp_dir.join("nv_host_pkg");
     let src = workspace_root().join("packages/core/host-dart");
     copy_tree(&src.join("lib"), &pkg_root.join("lib"));
     std::fs::copy(src.join("pubspec.yaml"), pkg_root.join("pubspec.yaml"))
-        .expect("copy nve_host pubspec");
-    let files = nve_codegen::generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
+        .expect("copy nativeview_host pubspec");
+    let files = nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host ABI files");
     for file in files {
         if let Some(rel) = file
@@ -88,7 +88,7 @@ pub fn prepare_offline_nve_host_pkg(temp_dir: &Path) -> PathBuf {
 /// Validates generated-file naming invariants (`.generated.` for non-Java, `generated/` package
 /// for Java) and checks byte-for-byte parity for any generated file currently materialized on disk.
 pub fn assert_generated_file_naming_and_optional_disk_parity(
-    files: &[nve_codegen::GeneratedFile],
+    files: &[nativeview_codegen::GeneratedFile],
     repo_root: &Path,
     update_mode: bool,
 ) {
@@ -104,8 +104,8 @@ pub fn assert_generated_file_naming_and_optional_disk_parity(
                 file.relative_path
             );
             assert!(
-                file.content.contains("package dev.nve.host.generated;"),
-                "generated Java file must declare `package dev.nve.host.generated;`: {}",
+                file.content.contains("package io.github.nativeview.host.generated;"),
+                "generated Java file must declare `package io.github.nativeview.host.generated;`: {}",
                 file.relative_path
             );
         } else {
@@ -129,7 +129,7 @@ pub fn assert_generated_file_naming_and_optional_disk_parity(
                 .replace("\r\n", "\n");
             assert_eq!(
                 on_disk, file.content,
-                "ABI schema drift detected in {}! Re-run `cargo run --locked -p nve-cli -- codegen abi` to regenerate.",
+                "ABI schema drift detected in {}! Re-run `cargo run --locked -p nativeview-cli -- codegen abi` to regenerate.",
                 file.relative_path
             );
         }
@@ -137,18 +137,18 @@ pub fn assert_generated_file_naming_and_optional_disk_parity(
 }
 
 /// Whether `tool` runs. A missing tool returns `false` (the caller skips), unless the test run
-/// requires it: `NVE_REQUIRE_<TOOL>` (`swiftc` -> `NVE_REQUIRE_SWIFTC`), and for `clang` /
-/// `clang++` also `NVE_REQUIRE_CLANG` or `CI` (every CI image has clang). Then the test fails.
+/// requires it: `NV_REQUIRE_<TOOL>` (`swiftc` -> `NV_REQUIRE_SWIFTC`), and for `clang` /
+/// `clang++` also `NV_REQUIRE_CLANG` or `CI` (every CI image has clang). Then the test fails.
 pub fn require_tool(tool: &str) -> bool {
     if tool_available(tool) {
         return true;
     }
     let var = format!(
-        "NVE_REQUIRE_{}",
+        "NV_REQUIRE_{}",
         tool.to_uppercase().replace('+', "X").replace('-', "_")
     );
     let clang = tool.starts_with("clang")
-        && (std::env::var_os("NVE_REQUIRE_CLANG").is_some() || std::env::var_os("CI").is_some());
+        && (std::env::var_os("NV_REQUIRE_CLANG").is_some() || std::env::var_os("CI").is_some());
     assert!(
         std::env::var_os(&var).is_none() && !clang,
         "`{tool}` is required ({var} / CI) but was not found"

@@ -1,16 +1,16 @@
 //! Standalone progress indicator capability (`packages/modules/progress`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nve-ui` dependencies: defines [`Progress`]
-//! (`#[derive(NveTable)]`, `nve.progress`), [`ProgressRow`], and deterministic `fraction_at`
+//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`Progress`]
+//! (`#[derive(NvTable)]`, `nv.progress`), [`ProgressRow`], and deterministic `fraction_at`
 //! evaluation for determinate, indeterminate, and timer-interval progress.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_store::{NodeId, NveTable, Rgba, Transaction};
+use nativeview_store::{NodeId, NvTable, Rgba, Transaction};
 
-/// Progress indicator node table (`nve.progress`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.progress", storage = "sparse", flags = "publish", priority = 85)]
+/// Progress indicator node table (`nv.progress`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.progress", storage = "sparse", flags = "publish", priority = 85)]
 pub struct Progress {
     #[effect(paint)]
     pub value: f32,
@@ -177,7 +177,7 @@ impl ProgressRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeStore};
 
     #[test]
     fn fraction_at_handles_determinate_timer_counts_down_and_indeterminate() {
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn progress_table_defaults_and_row_roundtrip() {
         // `counts_down` packs into the existing bool word (no extra words beyond the 8 base words).
-        assert_eq!(<Progress as NveTable>::DESC.defaults.len(), 8);
+        assert_eq!(<Progress as NvTable>::DESC.defaults.len(), 8);
 
         let mut store = NodeStore::new();
         let mut tx = store.tx();

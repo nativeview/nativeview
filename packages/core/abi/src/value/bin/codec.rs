@@ -1,4 +1,4 @@
-// Compact Binary `NveBinValue` Wire Encoder & Validator
+// Compact Binary `NvBinValue` Wire Encoder & Validator
 //
 // Wire layout (all integers little-endian):
 //   tag: u8 (0=Null, 1=Bool, 2=I64, 3=F64, 4=Str, 5=Bytes, 6=Array, 7=Map)
@@ -17,39 +17,39 @@
 use crate::DecodeError;
 
 use super::writer::BinWriter;
-use super::super::ffi_types::NveValueTag;
-use super::super::ffi_views::NveValueRef;
-use super::super::NVE_BIN_VALUE_MAX_DEPTH;
+use super::super::ffi_types::NvValueTag;
+use super::super::ffi_views::NvValueRef;
+use super::super::NV_BIN_VALUE_MAX_DEPTH;
 
-/// Encodes an `NveValueRef` into `w` (errors are recorded in `w`, see [`BinWriter::finish`]).
-pub fn encode_bin_value(value: NveValueRef<'_>, w: &mut BinWriter) {
+/// Encodes an `NvValueRef` into `w` (errors are recorded in `w`, see [`BinWriter::finish`]).
+pub fn encode_bin_value(value: NvValueRef<'_>, w: &mut BinWriter) {
     let Some(tag) = value.tag() else {
-        return w.fail(DecodeError::InvalidEnum("NveValueTag", value.raw.tag));
+        return w.fail(DecodeError::InvalidEnum("NvValueTag", value.raw.tag));
     };
     match tag {
-        NveValueTag::Null => w.null(),
-        NveValueTag::Bool => w.bool(value.as_bool().unwrap_or_default()),
-        NveValueTag::I64 => w.i64(value.as_i64().unwrap_or_default()),
-        NveValueTag::F64 => w.f64(value.as_f64().unwrap_or_default()),
-        // SAFETY: `tag` is `Str` and `NveValueRef` guarantees valid nested pointers.
-        NveValueTag::Str => match unsafe { value.raw.data.str_val.as_str() } {
+        NvValueTag::Null => w.null(),
+        NvValueTag::Bool => w.bool(value.as_bool().unwrap_or_default()),
+        NvValueTag::I64 => w.i64(value.as_i64().unwrap_or_default()),
+        NvValueTag::F64 => w.f64(value.as_f64().unwrap_or_default()),
+        // SAFETY: `tag` is `Str` and `NvValueRef` guarantees valid nested pointers.
+        NvValueTag::Str => match unsafe { value.raw.data.str_val.as_str() } {
             Ok(s) => w.str(s),
             Err(e) => w.fail(e),
         },
-        NveValueTag::Bytes => match value.as_bytes() {
+        NvValueTag::Bytes => match value.as_bytes() {
             Some(b) => w.bytes(b),
             None => w.fail(DecodeError::Truncated),
         },
-        NveValueTag::Array => match value.as_array() {
+        NvValueTag::Array => match value.as_array() {
             Some(items) => w.array(|a| items.iter().for_each(|item| encode_bin_value(item, a.item()))),
             None => w.fail(DecodeError::Truncated),
         },
-        NveValueTag::Map => match value.as_map() {
+        NvValueTag::Map => match value.as_map() {
             Some(map) => w.map(|m| {
                 for entry in map.entries {
-                    // SAFETY: `NveMapRef` guarantees valid immutable entry key pointers for its lifetime.
+                    // SAFETY: `NvMapRef` guarantees valid immutable entry key pointers for its lifetime.
                     match unsafe { entry.key.as_str() } {
-                        Ok(key) => encode_bin_value(NveValueRef { raw: &entry.value }, m.key(key)),
+                        Ok(key) => encode_bin_value(NvValueRef { raw: &entry.value }, m.key(key)),
                         Err(e) => m.key("").fail(e),
                     }
                 }
@@ -59,8 +59,8 @@ pub fn encode_bin_value(value: NveValueRef<'_>, w: &mut BinWriter) {
     }
 }
 
-/// Encodes `value` into a new binary `NveBinValue` buffer.
-pub fn encode_bin_value_to_vec(value: NveValueRef<'_>) -> Result<Vec<u8>, DecodeError> {
+/// Encodes `value` into a new binary `NvBinValue` buffer.
+pub fn encode_bin_value_to_vec(value: NvValueRef<'_>) -> Result<Vec<u8>, DecodeError> {
     let mut w = BinWriter::with_capacity(64);
     encode_bin_value(value, &mut w);
     w.finish()
@@ -74,33 +74,33 @@ pub(super) fn read_u32_le(bytes: &[u8], pos: usize) -> Result<u32, DecodeError> 
 }
 
 /// Returns the byte length of one encoded value starting at `bytes[start..]`, validating structure,
-/// UTF-8, bool range, bounds, and nesting depth (`<= NVE_BIN_VALUE_MAX_DEPTH`).
+/// UTF-8, bool range, bounds, and nesting depth (`<= NV_BIN_VALUE_MAX_DEPTH`).
 pub(super) fn validate_value_at(
     bytes: &[u8],
     start: usize,
     depth: usize,
-) -> Result<(NveValueTag, usize), DecodeError> {
+) -> Result<(NvValueTag, usize), DecodeError> {
     let raw_tag = *bytes.get(start).ok_or(DecodeError::Truncated)?;
-    let tag = NveValueTag::try_from_u32(u32::from(raw_tag))
-        .ok_or(DecodeError::InvalidEnum("NveValueTag", u32::from(raw_tag)))?;
+    let tag = NvValueTag::try_from_u32(u32::from(raw_tag))
+        .ok_or(DecodeError::InvalidEnum("NvValueTag", u32::from(raw_tag)))?;
     let mut pos = start + 1;
     match tag {
-        NveValueTag::Null => Ok((tag, pos)),
-        NveValueTag::Bool => {
+        NvValueTag::Null => Ok((tag, pos)),
+        NvValueTag::Bool => {
             let b = *bytes.get(pos).ok_or(DecodeError::Truncated)?;
             if b > 1 {
-                return Err(DecodeError::InvalidEnum("NveBinBool", b as u32));
+                return Err(DecodeError::InvalidEnum("NvBinBool", b as u32));
             }
             Ok((tag, pos + 1))
         }
-        NveValueTag::I64 | NveValueTag::F64 => {
+        NvValueTag::I64 | NvValueTag::F64 => {
             let end = pos.checked_add(8).ok_or(DecodeError::Truncated)?;
             if end > bytes.len() {
                 return Err(DecodeError::Truncated);
             }
             Ok((tag, end))
         }
-        NveValueTag::Str => {
+        NvValueTag::Str => {
             let len = read_u32_le(bytes, pos)? as usize;
             pos += 4;
             let end = pos.checked_add(len).ok_or(DecodeError::Truncated)?;
@@ -108,7 +108,7 @@ pub(super) fn validate_value_at(
             std::str::from_utf8(slice).map_err(|_| DecodeError::InvalidUtf8)?;
             Ok((tag, end))
         }
-        NveValueTag::Bytes => {
+        NvValueTag::Bytes => {
             let len = read_u32_le(bytes, pos)? as usize;
             pos += 4;
             let end = pos.checked_add(len).ok_or(DecodeError::Truncated)?;
@@ -117,8 +117,8 @@ pub(super) fn validate_value_at(
             }
             Ok((tag, end))
         }
-        NveValueTag::Array => {
-            if depth >= NVE_BIN_VALUE_MAX_DEPTH {
+        NvValueTag::Array => {
+            if depth >= NV_BIN_VALUE_MAX_DEPTH {
                 return Err(DecodeError::MaxDepthExceeded);
             }
             let payload_len = read_u32_le(bytes, pos)? as usize;
@@ -143,8 +143,8 @@ pub(super) fn validate_value_at(
             }
             Ok((tag, container_end))
         }
-        NveValueTag::Map => {
-            if depth >= NVE_BIN_VALUE_MAX_DEPTH {
+        NvValueTag::Map => {
+            if depth >= NV_BIN_VALUE_MAX_DEPTH {
                 return Err(DecodeError::MaxDepthExceeded);
             }
             let payload_len = read_u32_le(bytes, pos)? as usize;
@@ -180,14 +180,14 @@ pub(super) fn validate_value_at(
 
 /// Fast O(1) skip over one already-validated value starting at `bytes[start..]`.
 #[inline]
-pub(super) fn skip_validated_value(bytes: &[u8], start: usize) -> Option<(NveValueTag, usize)> {
-    let tag = NveValueTag::try_from_u32(u32::from(*bytes.get(start)?))?;
+pub(super) fn skip_validated_value(bytes: &[u8], start: usize) -> Option<(NvValueTag, usize)> {
+    let tag = NvValueTag::try_from_u32(u32::from(*bytes.get(start)?))?;
     let pos = start + 1;
     let end = match tag {
-        NveValueTag::Null => pos,
-        NveValueTag::Bool => pos + 1,
-        NveValueTag::I64 | NveValueTag::F64 => pos + 8,
-        NveValueTag::Str | NveValueTag::Bytes | NveValueTag::Array | NveValueTag::Map => {
+        NvValueTag::Null => pos,
+        NvValueTag::Bool => pos + 1,
+        NvValueTag::I64 | NvValueTag::F64 => pos + 8,
+        NvValueTag::Str | NvValueTag::Bytes | NvValueTag::Array | NvValueTag::Map => {
             let len = read_u32_le(bytes, pos).ok()? as usize;
             pos.checked_add(4)?.checked_add(len)?
         }

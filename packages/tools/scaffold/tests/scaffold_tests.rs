@@ -1,10 +1,10 @@
-//! `nve-scaffold` request validation, file sets and shared-file edits against the real repository
+//! `nativeview-scaffold` request validation, file sets and shared-file edits against the real repository
 //! (read-only; writes go to Cargo's per-target scratch directory).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_scaffold::{plan_module, CapName, Leaf, ModulePlan, ModuleRequest};
+use nativeview_scaffold::{plan_module, CapName, Leaf, ModulePlan, ModuleRequest};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -22,7 +22,7 @@ fn rels(plan: &ModulePlan) -> Vec<&str> {
 fn names_are_kebab_case_and_spelled_consistently() {
     let n = CapName::parse("ambient-light2").expect("valid");
     assert_eq!((n.snake.as_str(), n.pascal.as_str(), n.upper.as_str(), n.flat.as_str()), ("ambient_light2", "AmbientLight2", "AMBIENT_LIGHT2", "ambientlight2"));
-    for bad in ["", "Ambient", "ambient_light", "-ambient", "ambient-", "ambient--light", "2d", "web", "skia", "core", "nve-thing", &"a".repeat(33)] {
+    for bad in ["", "Ambient", "ambient_light", "-ambient", "ambient-", "ambient--light", "2d", "web", "skia", "core", "nv-thing", &"a".repeat(33)] {
         assert!(CapName::parse(bad).is_err(), "{bad:?} must be rejected");
     }
 }
@@ -45,7 +45,7 @@ fn requests_that_cannot_work_are_rejected_before_rendering() {
 fn file_sets_follow_the_leaves_and_spec() {
     let table = plan("probe-cap", &[Leaf::Skia, Leaf::Web, Leaf::Web], false).expect("plan");
     assert_eq!(table.request.leaves, [Leaf::Web, Leaf::Skia]);
-    assert_eq!(table.crate_names(), ["nve-probe-cap", "nve-probe-cap-web", "nve-probe-cap-skia"]);
+    assert_eq!(table.crate_names(), ["nativeview-probe-cap", "nativeview-probe-cap-web", "nativeview-probe-cap-skia"]);
     let files = rels(&table);
     assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/probe_cap_skia_bench.rs"));
     assert!(!files.iter().any(|f| f.ends_with("/src/spec.rs") || f.ends_with("build.rs") || f.contains("/cxx/")));
@@ -60,19 +60,19 @@ fn file_sets_follow_the_leaves_and_spec() {
         "packages/modules/probe-cap/build.rs",
         "packages/modules/probe-cap/Package.swift",
         "packages/modules/probe-cap/cxx/include/module.modulemap",
-        "packages/modules/probe-cap/apple/Sources/NveProbeCapAppleCore/include/nve_probe_cap_apple_core.h",
-        "packages/modules/probe-cap/apple/Sources/NveProbeCapAppleCore/nve_probe_cap_apple_core.m",
-        "packages/modules/probe-cap/apple/NveProbeCapApple.h",
-        "packages/modules/probe-cap/apple/NveProbeCapApple.mm",
-        "packages/modules/probe-cap/windows/nve_probe_cap_win_core.h",
-        "packages/modules/probe-cap/windows/nve_probe_cap_win_core.c",
-        "packages/modules/probe-cap/windows/NveProbeCapWin.hpp",
-        "packages/modules/probe-cap/windows/NveProbeCapWin.cpp",
-        "packages/modules/probe-cap/linux/nve_probe_cap_linux_core.h",
-        "packages/modules/probe-cap/linux/nve_probe_cap_linux_core.c",
-        "packages/modules/probe-cap/linux/NveProbeCapLinux.hpp",
-        "packages/modules/probe-cap/linux/NveProbeCapLinux.cpp",
-        "packages/modules/probe-cap/android/src/main/kotlin/dev/nve/probecap/AndroidProbeCapHost.kt",
+        "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/include/nv_probe_cap_apple_core.h",
+        "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/nv_probe_cap_apple_core.m",
+        "packages/modules/probe-cap/apple/NativeViewProbeCapApple.h",
+        "packages/modules/probe-cap/apple/NativeViewProbeCapApple.mm",
+        "packages/modules/probe-cap/windows/nv_probe_cap_win_core.h",
+        "packages/modules/probe-cap/windows/nv_probe_cap_win_core.c",
+        "packages/modules/probe-cap/windows/NvProbeCapWin.hpp",
+        "packages/modules/probe-cap/windows/NvProbeCapWin.cpp",
+        "packages/modules/probe-cap/linux/nv_probe_cap_linux_core.h",
+        "packages/modules/probe-cap/linux/nv_probe_cap_linux_core.c",
+        "packages/modules/probe-cap/linux/NvProbeCapLinux.hpp",
+        "packages/modules/probe-cap/linux/NvProbeCapLinux.cpp",
+        "packages/modules/probe-cap/android/src/main/kotlin/io/github/nativeview/probecap/AndroidProbeCapHost.kt",
         "packages/modules/probe-cap/dart/lib/src/dart_probe_cap_host.dart",
     ] {
         assert!(files.contains(&f), "missing {f}");
@@ -81,17 +81,17 @@ fn file_sets_follow_the_leaves_and_spec() {
         "OS-first scaffold must emit root CMakeLists.txt and zero gtk/qt boilerplate: {files:?}");
     assert_eq!(files.iter().filter(|f| f.ends_with("module.modulemap")).count(), 2, "one shared cxx module map + the apple extern map");
     let cmake = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/CMakeLists.txt").expect("cmake").content;
-    assert!(cmake.contains("nve_define_os_module(") && cmake.contains("APPLE_PRIVATE_INCLUDES apple/Sources/NveProbeCapAppleCore/include"));
+    assert!(cmake.contains("nv_define_os_module(") && cmake.contains("APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewProbeCapAppleCore/include"));
     let pkg = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Package.swift").expect("pkg").content;
-    assert!(pkg.contains("NveProbeCapAppleCore") && !pkg.contains("unsafeFlags"));
+    assert!(pkg.contains("NativeViewProbeCapAppleCore") && !pkg.contains("unsafeFlags"));
     let manifest = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Cargo.toml").expect("manifest").content;
-    assert!(manifest.contains("[package.metadata.nve]\nswift_target = \"NveProbeCapApple\""));
-    assert!(manifest.contains("nve-hybrid-macros = { workspace = true }"));
-    assert!(manifest.contains("nve-module-build = { workspace = true }"));
-    assert!(!manifest.contains("nve-codegen"));
+    assert!(manifest.contains("[package.metadata.nativeview]\nswift_target = \"NativeViewProbeCapApple\""));
+    assert!(manifest.contains("nativeview-hybrid-macros = { workspace = true }"));
+    assert!(manifest.contains("nativeview-module-build = { workspace = true }"));
+    assert!(!manifest.contains("nativeview-codegen"));
 
     let spec_only = plan("probe-cap", &[], true).expect("plan");
-    assert_eq!(spec_only.crate_names(), ["nve-probe-cap"]);
+    assert_eq!(spec_only.crate_names(), ["nativeview-probe-cap"]);
     let spec_only_files = rels(&spec_only);
     assert!(spec_only_files.contains(&"packages/modules/probe-cap/src/spec.rs"));
     assert!(!spec_only_files.iter().any(|f| f.contains("/web/") || f.contains("/apple/") || f.ends_with("build.rs")));
@@ -118,18 +118,18 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     let manifest = &p.files.iter().find(|f| f.rel == "Cargo.toml").expect("manifest edit").content;
     let modules: Vec<&str> = manifest.lines().filter(|l| l.starts_with("    \"packages/modules/")).collect();
     assert!(modules.windows(2).all(|w| w[0] < w[1]) && modules.contains(&"    \"packages/modules/probe-cap/web\","));
-    assert!(manifest.contains("nve-probe-cap-web = { version = \"0.1.0\", path = \"packages/modules/probe-cap/web\" }"));
+    assert!(manifest.contains("nativeview-probe-cap-web = { version = \"0.1.0\", path = \"packages/modules/probe-cap/web\" }"));
     let progress_raw = &p.files.iter().find(|f| f.rel == "docs/progress.json").expect("progress.json edit").content;
-    let progress = nve_progress_schema::parse_progress_json(progress_raw).expect("valid progress.json");
+    let progress = nativeview_progress_schema::parse_progress_json(progress_raw).expect("valid progress.json");
     assert!(progress.areas.modules.windows(2).all(|w| w[0].id < w[1].id));
     let entry = progress.areas.modules.iter().find(|m| m.id == "probe-cap").expect("probe-cap entry");
-    assert_eq!(entry.level, nve_progress_schema::Level::L0);
+    assert_eq!(entry.level, nativeview_progress_schema::Level::L0);
     assert!(!entry.direct_spec && entry.interface_id.is_none());
     assert_eq!(entry.leaves.keys().map(String::as_str).collect::<Vec<_>>(), ["web"]);
-    assert!(entry.summary.starts_with("Probe capability. Scaffolded by `nve new module`"));
+    assert!(entry.summary.starts_with("Probe capability. Scaffolded by `nv new module`"));
 
     let direct = plan("probe-direct", &Leaf::ALL, true).expect("direct plan");
-    let direct_progress = nve_progress_schema::parse_progress_json(
+    let direct_progress = nativeview_progress_schema::parse_progress_json(
         &direct.files.iter().find(|f| f.rel == "docs/progress.json").expect("direct progress edit").content,
     )
     .expect("valid direct progress.json");

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.nve.android"
+    package="io.github.nativeview.android"
     android:versionCode="1"
     android:versionName="0.1.0">
 
@@ -25,14 +25,14 @@
     </queries>
 
     <application
-        android:label="NVE Android"
+        android:label="NV Android"
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
-            android:name=".NveMainActivity"
+            android:name=".NvMainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustNothing|stateHidden"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density">

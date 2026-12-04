@@ -1,19 +1,19 @@
-# `nve-accessibility-windows`
+# `nativeview-accessibility-windows`
 
 Windows UI Automation (UIA) bridge for `hosts/windows-shell` built on `accesskit_windows` and
-`nve-accessibility`.
+`nativeview-accessibility`.
 
-Mirrors flat C-ABI `NveSceneView` snapshots into a replica `NodeStore` and projects them through
-`nve_accessibility::AccessKitTreeBridge`, eliminating duplicate ARIA role, relation, selection, or
+Mirrors flat C-ABI `NvSceneView` snapshots into a replica `NodeStore` and projects them through
+`nativeview_accessibility::AccessKitTreeBridge`, eliminating duplicate ARIA role, relation, selection, or
 diff logic. Inactive frames and unchanged frames perform zero heap allocations; on Windows the C
 ABI wires directly into `accesskit_windows::Adapter` (`WM_GETOBJECT`, `WM_SETFOCUS`/`WM_KILLFOCUS`,
 and thread-safe `ActionHandler` callbacks).
 
 ```rust
-use nve_accessibility_windows::{NoopResources, WinA11yBridge};
-use nve_abi::NveSceneView;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{core_realization_order, Accessibility, AriaRole};
+use nativeview_accessibility_windows::{NoopResources, WinA11yBridge};
+use nativeview_abi::NvSceneView;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{core_realization_order, Accessibility, AriaRole};
 
 let mut store = NodeStore::new();
 store.set_realization_order(core_realization_order());
@@ -31,8 +31,8 @@ let mut tables = Vec::new();
 let mut dirty_buf = Vec::new();
 store.publish_table_views(&changes, &mut tables, &mut dirty_buf);
 let rows = store.node_rows();
-let rects = vec![nve_abi::NveLayoutRect { x: 0.0, y: 0.0, width: 120.0, height: 32.0 }; rows.len()];
-let scene = NveSceneView {
+let rects = vec![nativeview_abi::NvLayoutRect { x: 0.0, y: 0.0, width: 120.0, height: 32.0 }; rows.len()];
+let scene = NvSceneView {
     frame_id: 1,
     scene_epoch: 1,
     node_capacity: rows.len() as u32,
@@ -44,7 +44,7 @@ let scene = NveSceneView {
     children_slab_len: store.children_slab().len() as u32,
     tables: tables.as_ptr(),
     table_count: tables.len() as u32,
-    ..NveSceneView::default()
+    ..NvSceneView::default()
 };
 
 let mut bridge = WinA11yBridge::new();

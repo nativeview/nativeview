@@ -1,7 +1,7 @@
 //! Ergonomic [`MenuTree`] and [`MenuBuilder`] helpers producing validated flat parent-indexed
 //! `Vec<MenuItemSpec>` tables without manual `parent_id` bookkeeping.
 
-use nve_abi::NveModStatus;
+use nativeview_abi::NvModStatus;
 
 use crate::validate::validate_menu_items;
 use crate::{MenuItemKind, MenuItemSpec, PredefinedMenuRole};
@@ -21,7 +21,7 @@ impl MenuTree {
     }
 
     /// Validates an existing flat `Vec<MenuItemSpec>` and wraps it in a [`MenuTree`].
-    pub fn try_from_items(items: Vec<MenuItemSpec>) -> Result<Self, NveModStatus> {
+    pub fn try_from_items(items: Vec<MenuItemSpec>) -> Result<Self, NvModStatus> {
         validate_menu_items(&items)?;
         Ok(Self { items })
     }
@@ -216,12 +216,12 @@ impl MenuBuilder {
     }
 
     /// Validates the accumulated items and builds an immutable [`MenuTree`].
-    pub fn build(self) -> Result<MenuTree, NveModStatus> {
+    pub fn build(self) -> Result<MenuTree, NvModStatus> {
         MenuTree::try_from_items(self.items)
     }
 
     /// Validates and returns the raw flat `Vec<MenuItemSpec>`.
-    pub fn build_items(self) -> Result<Vec<MenuItemSpec>, NveModStatus> {
+    pub fn build_items(self) -> Result<Vec<MenuItemSpec>, NvModStatus> {
         self.build().map(MenuTree::into_items)
     }
 

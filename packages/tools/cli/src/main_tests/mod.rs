@@ -9,15 +9,15 @@ use crate::{Cli, Commands};
 #[test]
 fn cli_parses_all_subcommands_defaults_and_flags() {
     assert!(matches!(
-        Cli::try_parse_from(["nve", "doctor"]).unwrap().command,
+        Cli::try_parse_from(["nv", "doctor"]).unwrap().command,
         Commands::Doctor
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nve", "inspect"]).unwrap().command,
+        Cli::try_parse_from(["nv", "inspect"]).unwrap().command,
         Commands::Inspect
     ));
 
-    match Cli::try_parse_from(["nve", "bench"]).unwrap().command {
+    match Cli::try_parse_from(["nv", "bench"]).unwrap().command {
         Commands::Bench {
             action,
             rows,
@@ -33,7 +33,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "bench",
         "--rows",
         "250",
@@ -60,7 +60,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     assert!(matches!(
-        Cli::try_parse_from(["nve", "bench", "check"]).unwrap().command,
+        Cli::try_parse_from(["nv", "bench", "check"]).unwrap().command,
         Commands::Bench {
             action: Some(crate::bench::BenchAction::Check { .. }),
             ..
@@ -68,7 +68,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     ));
     assert!(matches!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "bench",
             "capture",
             "--kind",
@@ -85,7 +85,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     ));
     assert!(matches!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "bench",
             "compare",
             "--baseline",
@@ -105,7 +105,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     ));
     assert!(matches!(
         Cli::try_parse_from([
-            "nve",
+            "nv",
             "bench",
             "record",
             "--kind",
@@ -122,7 +122,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     ));
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "dev",
         "--package",
         "my-app",
@@ -181,13 +181,13 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "dev",
         "packages/modules/camera/example",
         "-p",
-        "nve-example-camera-demo",
+        "nativeview-example-camera-demo",
         "--sdk-root",
-        "/opt/nve",
+        "/opt/nv",
         "--skia",
         "--auto-ports",
     ])
@@ -208,8 +208,8 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
                 app_path,
                 Some(PathBuf::from("packages/modules/camera/example"))
             );
-            assert_eq!(package.as_deref(), Some("nve-example-camera-demo"));
-            assert_eq!(sdk_root, Some(PathBuf::from("/opt/nve")));
+            assert_eq!(package.as_deref(), Some("nativeview-example-camera-demo"));
+            assert_eq!(sdk_root, Some(PathBuf::from("/opt/nv")));
             assert!(skia);
             assert!(auto_ports);
         }
@@ -217,12 +217,12 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "dev",
         "wait",
         "packages/modules/camera/example/src/lib.rs",
         "-p",
-        "nve-example-camera-demo",
+        "nativeview-example-camera-demo",
         "--json",
     ])
     .unwrap()
@@ -238,14 +238,14 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
                 paths,
                 vec![PathBuf::from("packages/modules/camera/example/src/lib.rs")]
             );
-            assert_eq!(package.as_deref(), Some("nve-example-camera-demo"));
+            assert_eq!(package.as_deref(), Some("nativeview-example-camera-demo"));
             assert!(json);
         }
         _ => panic!("expected Dev::Wait with -p"),
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "dev",
         "wait",
         "examples/studio-workspace/src/lib.rs",
@@ -281,7 +281,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         _ => panic!("expected Dev::Wait"),
     }
 
-    match Cli::try_parse_from(["nve", "dev", "status", "--json"]).unwrap().command {
+    match Cli::try_parse_from(["nv", "dev", "status", "--json"]).unwrap().command {
         Commands::Dev {
             action: Some(crate::DevAction::Status { package, json }),
             ..
@@ -292,7 +292,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         _ => panic!("expected Dev::Status"),
     }
 
-    match Cli::try_parse_from(["nve", "pair"]).unwrap().command {
+    match Cli::try_parse_from(["nv", "pair"]).unwrap().command {
         Commands::Pair {
             dylib,
             package,
@@ -318,10 +318,10 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     }
 
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "pair",
         "--dylib",
-        "target/debug/libnve_example_kitchen_sink.dylib",
+        "target/debug/libnativeview_example_kitchen_sink.dylib",
         "--host",
         "127.0.0.1",
         "--udp-port",
@@ -354,7 +354,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             assert_eq!(
                 dylib,
                 Some(PathBuf::from(
-                    "target/debug/libnve_example_kitchen_sink.dylib"
+                    "target/debug/libnativeview_example_kitchen_sink.dylib"
                 ))
             );
             assert!(package.is_none());

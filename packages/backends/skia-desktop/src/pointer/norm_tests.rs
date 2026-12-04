@@ -1,15 +1,15 @@
-//! P1.7: the shared `nve_engine::annotate_pointer_norms` gives every Skia pointer event a
+//! P1.7: the shared `nativeview_engine::annotate_pointer_norms` gives every Skia pointer event a
 //! capture-owner `TARGET_LOCAL_NORM` against the *visual* box: a track scrolled inside a scroll
 //! container, a press on a listener-less thumb child (owner = capturing track), a captured drag
 //! far outside the track, and a scaled + translated track.
 
 use std::path::Path;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, Overflow, PointerCaptureMode, Scroll,
     Transform, Visual,
 };

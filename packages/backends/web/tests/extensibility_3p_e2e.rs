@@ -1,21 +1,21 @@
 //! Out-of-tree 3P extensibility E2E test (`MockMapTable` + `MockMapWebSystem`).
 //!
-//! Proves that an external crate can define a custom `#[derive(NveTable)]` capability with:
+//! Proves that an external crate can define a custom `#[derive(NvTable)]` capability with:
 //! - typed word-table state patches
-//! - uniform pointer-free 64-byte `NveEvent` (`EventBatchBuf` + `NVEV` v2 wire codec) across in-process and FFI boundaries
-//! - `NVE2` binary wire round-trip into a replica `NodeStore`
-//! - zero-decode `NveTableView` publish inside `NveSceneView`
+//! - uniform pointer-free 64-byte `NvEvent` (`EventBatchBuf` + `NV0V` v2 wire codec) across in-process and FFI boundaries
+//! - `NV02` binary wire round-trip into a replica `NodeStore`
+//! - zero-decode `NvTableView` publish inside `NvSceneView`
 //! - uniform `WebTableSystem` live DOM + SSR plugin integration
 //! - deferred DOM creation & `COMPOSITE`-only fast lane on `WebStoreRenderer`
 //!
-//! Zero edits to `nve-abi`, `nve-store`, `nve-tables`, `nve-engine`, or `nve-backend-web`.
+//! Zero edits to `nativeview-abi`, `nativeview-store`, `nativeview-tables`, `nativeview-engine`, or `nativeview-backend-web`.
 
-use nve_abi::{EventBatchBuf, EventEnum, EventFlags, SurfaceId, TimestampUs, ValidatedEvents};
-use nve_backend_web::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
-use nve_tables::tables::{Layout, Transform, Visual};
-use nve_engine::StoreBackend;
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Str, TableSlot};
+use nativeview_abi::{EventBatchBuf, EventEnum, EventFlags, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_backend_web::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
+use nativeview_tables::tables::{Layout, Transform, Visual};
+use nativeview_engine::StoreBackend;
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Str, TableSlot};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EventEnum)]
@@ -25,8 +25,8 @@ enum MapEvent {
 
 /// Third-party map widget table defined completely outside core crates.
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
+#[derive(NvTable)]
+#[nv_table(
     name = "acme.map_view",
     storage = "sparse",
     flags = "publish",
@@ -142,7 +142,7 @@ impl WebTableSystem for MockMapWebSystem {
 }
 
 #[test]
-fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
+fn third_party_mock_map_e2e_nv02_scene_view_events_and_web_fast_lane() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
 
@@ -164,7 +164,7 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
         tx.commit_into(&mut changes);
     }
 
-    // 1. NveTableView zero-decode publish exposes MockMapTable words directly.
+    // 1. NvTableView zero-decode publish exposes MockMapTable words directly.
     let mut views = Vec::new();
     let mut dirty_scratch = Vec::new();
     store.publish_table_views(&changes, &mut views, &mut dirty_scratch);
@@ -196,7 +196,7 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
     assert!(ssr.contains("data-lat=\"37.7749\""));
     assert!(ssr.contains("data-marker=\"SF\""));
 
-    // 3. NVE2 wire encode -> decode into a replica NodeStore preserves MockMapTable state.
+    // 3. NV02 wire encode -> decode into a replica NodeStore preserves MockMapTable state.
     let mut wire_enc = WireEncoder::default();
     let mut frame1_bytes = Vec::new();
     wire_enc.encode(&store, &changes, &mut frame1_bytes);
@@ -233,7 +233,7 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
     wire_enc.encode(&store, &changes, &mut frame3_bytes);
     renderer.commit(&store, &changes).unwrap();
 
-    // 4. Uniform 64 B NveEvent in-process batch + cross-ABI NveEventBatch + NVEV v2 wire roundtrip.
+    // 4. Uniform 64 B NvEvent in-process batch + cross-ABI NvEventBatch + NV0V v2 wire roundtrip.
     let expected = MapRegionChanged {
         lat: 48.8566,
         lng: 2.3522,
@@ -254,14 +254,14 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
     assert_eq!(dec_ev.as_event::<MapEvent>(MockMapTable::KEY), Some(MapEvent::RegionChanged));
     assert_eq!(MapRegionChanged::decode(dec_ev.bytes()), Some(expected.clone()));
 
-    // Zero-copy FFI NveEventBatch ingress validation round-trip.
+    // Zero-copy FFI NvEventBatch ingress validation round-trip.
     // SAFETY: `renderer.events` outlives `ffi_view`.
     let ffi_view = unsafe { ValidatedEvents::try_from_raw(renderer.events.as_raw_batch()) }.unwrap();
     assert_eq!(ffi_view.len(), 1);
     assert_eq!(ffi_view.get(0).unwrap().timestamp(), TimestampUs(1234));
     renderer.events.clear();
 
-    // 5. Verify NVE2 replica store receives all frames identically (including MockMapTable updates).
+    // 5. Verify NV02 replica store receives all frames identically (including MockMapTable updates).
     let mut replica = NodeStore::replica();
     let mut replica_changes = ChangeSet::default();
     let mut dec = WireDecoder::default();

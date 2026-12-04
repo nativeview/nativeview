@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NVE Camera Studio · Web</title>
+    <title>NV Camera Studio · Web</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -46,17 +46,17 @@
   </head>
   <body>
     <header class="bar">
-      <strong>NVE Camera Studio · Web (getUserMedia + CameraWebSystem)</strong>
+      <strong>NV Camera Studio · Web (getUserMedia + CameraWebSystem)</strong>
       <span id="status">Booting WASM…</span>
     </header>
-    <main id="app">Loading NVE Camera Studio…</main>
+    <main id="app">Loading NV Camera Studio…</main>
     <script type="module">
-      import init, { start_camera_demo } from "./pkg/nve_camera_demo.js";
+      import init, { start_camera_demo } from "./pkg/nativeview_camera_demo.js";
       async function boot() {
         const status = document.getElementById("status");
         try {
           await init();
-          window.__nveCameraDemo = start_camera_demo("app");
+          window.__nvCameraDemo = start_camera_demo("app");
           status.textContent = "Mounted";
         } catch (err) {
           status.textContent = "Boot error";

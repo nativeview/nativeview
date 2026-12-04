@@ -1,28 +1,28 @@
 /**
- * Validated zero-copy reader over one published `NveSceneView` — the one scene ABI every host
- * reads, published by `libnve_runtime` straight from `NodeStore` slabs (32-byte `NveNodeRow`s,
- * 16-byte `NveLayoutRect`s, text / children slabs, change sets, `NveTableView`s, scroll offsets).
+ * Validated zero-copy reader over one published `NvSceneView` — the one scene ABI every host
+ * reads, published by `libnv_runtime` straight from `NodeStore` slabs (32-byte `NvNodeRow`s,
+ * 16-byte `NvLayoutRect`s, text / children slabs, change sets, `NvTableView`s, scroll offsets).
  *
- * Mirrors the C++ `nve::host::SceneReader` and the Dart `SceneReader`: construction validates the
+ * Mirrors the C++ `nv::host::SceneReader` and the Dart `SceneReader`: construction validates the
  * schema hash, every slab against its count, the text slab's UTF-8, every live node's child range,
  * every dirty / moved index, every table slot, and the scroll-offset order once; later reads are
  * O(1) bounds checks (out of range throws `RangeError`). The slabs come from the caller or from
  * wasm32 linear memory (`fromLinearMemory`, decoded in `scene_slabs.ts`).
  */
 import {
-  NVE_LAYOUT_RECT_LAYOUT,
-  NVE_NODE_ROW_FLAG_INLINE,
-  NVE_NODE_ROW_FLAG_LIVE,
-  NVE_NODE_ROW_LAYOUT,
-  NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
-  NVE_PARAGRAPH_NONE,
-  NVE_PARAGRAPH_SPAN_LAYOUT,
-  NVE_PARAGRAPH_SPAN_SIZE,
-  NVE_SCROLL_OFFSET_LAYOUT,
-  NVE_TEXT_RUN_LAYOUT,
-  NVE_TEXT_RUN_SIZE,
-  NVE_TOP_LAYER_STATE_HOISTED,
-} from './generated/nve_abi.generated.ts';
+  NV_LAYOUT_RECT_LAYOUT,
+  NV_NODE_ROW_FLAG_INLINE,
+  NV_NODE_ROW_FLAG_LIVE,
+  NV_NODE_ROW_LAYOUT,
+  NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+  NV_PARAGRAPH_NONE,
+  NV_PARAGRAPH_SPAN_LAYOUT,
+  NV_PARAGRAPH_SPAN_SIZE,
+  NV_SCROLL_OFFSET_LAYOUT,
+  NV_TEXT_RUN_LAYOUT,
+  NV_TEXT_RUN_SIZE,
+  NV_TOP_LAYER_STATE_HOISTED,
+} from './generated/nv_abi.generated.ts';
 import { SceneFactError, resolveSceneFacts } from './generated/scene_facts.generated.ts';
 import type { SceneFacts } from './generated/scene_facts.generated.ts';
 import { Key64 } from './key64.ts';
@@ -51,12 +51,12 @@ export type { ParagraphSpan, TextRun };
 /** Highest table slot a 128-bit `table_set` can address. */
 export const MAX_TABLE_SLOTS = 128;
 
-// Record layouts come from the generated ABI (`nve codegen abi`), never hard-coded here.
-const ROW = NVE_NODE_ROW_LAYOUT;
-const RECT = NVE_LAYOUT_RECT_LAYOUT;
-const SCROLL = NVE_SCROLL_OFFSET_LAYOUT;
-const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
-const RUN = NVE_TEXT_RUN_LAYOUT;
+// Record layouts come from the generated ABI (`nv codegen abi`), never hard-coded here.
+const ROW = NV_NODE_ROW_LAYOUT;
+const RECT = NV_LAYOUT_RECT_LAYOUT;
+const SCROLL = NV_SCROLL_OFFSET_LAYOUT;
+const SPAN = NV_PARAGRAPH_SPAN_LAYOUT;
+const RUN = NV_TEXT_RUN_LAYOUT;
 
 export class SceneReader {
   /** Exact 64-bit frame counter. */
@@ -126,8 +126,8 @@ export class SceneReader {
     this.removedCount = recordCount(this.removed, 4, 'removedIds');
     this.dirtyResourceCount = recordCount(this.resources, 4, 'dirtyResources');
     this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
-    this.paragraphCount = recordCount(this.paras, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs');
-    this.paragraphRunCount = recordCount(this.paraRuns, NVE_TEXT_RUN_SIZE, 'paragraphRuns');
+    this.paragraphCount = recordCount(this.paras, NV_PARAGRAPH_SPAN_SIZE, 'paragraphs');
+    this.paragraphRunCount = recordCount(this.paraRuns, NV_TEXT_RUN_SIZE, 'paragraphRuns');
     try {
       this.facts = resolveSceneFacts(s.facts, cap, (id) => this.indexOf(id) >= 0);
     } catch (e) {
@@ -138,7 +138,7 @@ export class SceneReader {
       requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
       for (let i = 0; i < cap; i++) {
         const slot = this.nodeToPara.getUint32(i * 4, true);
-        if (slot !== NVE_PARAGRAPH_NONE && slot >= this.paragraphCount) {
+        if (slot !== NV_PARAGRAPH_NONE && slot >= this.paragraphCount) {
           throw new SceneError('invalidParagraph', `nodeToParagraph[${i}] = ${slot} >= ${this.paragraphCount}`);
         }
       }
@@ -150,7 +150,7 @@ export class SceneReader {
       const rOff = this.paras.getUint32(at + SPAN.runOff, true);
       const rLen = this.paras.getUint32(at + SPAN.runLen, true);
       const flags = this.paras.getUint8(at + SPAN.flags);
-      const slab = (flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0 ? this.textSlab : this.paragraphTextSlab;
+      const slab = (flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0 ? this.textSlab : this.paragraphTextSlab;
       if (tOff > slab.length || tLen > slab.length - tOff || !isBoundaryIn(slab, tOff) || !isBoundaryIn(slab, tOff + tLen)) {
         throw new SceneError('invalidParagraph', `paragraph ${p} text [${tOff}, +${tLen}) outside ${slab.length}`);
       }
@@ -207,12 +207,12 @@ export class SceneReader {
   }
 
   private requireHoisted(nodeId: number, what: string): void {
-    if (nodeId !== 0 && this.facts.topLayerStates[nodeId & NODE_INDEX_MASK] !== NVE_TOP_LAYER_STATE_HOISTED) {
+    if (nodeId !== 0 && this.facts.topLayerStates[nodeId & NODE_INDEX_MASK] !== NV_TOP_LAYER_STATE_HOISTED) {
       throw new SceneError('invalidTopLayerState', `${what} node ${nodeId} not hoisted`);
     }
   }
 
-  /** Reads the `NveSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
+  /** Reads the `NvSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
   static fromLinearMemory(
     memory: ArrayBuffer,
     viewPtr: number,
@@ -226,18 +226,18 @@ export class SceneReader {
   // ---- node rows -----------------------------------------------------------------------------
 
   isLive(index: number): boolean {
-    return isIntIn(index, 1, this.nodeCapacity - 1) && (this.rows.getUint8(index * ROW.size + ROW.flags) & NVE_NODE_ROW_FLAG_LIVE) !== 0;
+    return isIntIn(index, 1, this.nodeCapacity - 1) && (this.rows.getUint8(index * ROW.size + ROW.flags) & NV_NODE_ROW_FLAG_LIVE) !== 0;
   }
 
   isInline(index: number): boolean {
-    return this.isLive(index) && (this.rows.getUint8(index * ROW.size + ROW.flags) & NVE_NODE_ROW_FLAG_INLINE) !== 0;
+    return this.isLive(index) && (this.rows.getUint8(index * ROW.size + ROW.flags) & NV_NODE_ROW_FLAG_INLINE) !== 0;
   }
 
   /** Compact paragraph slot for live node `index`, or `-1` when dead, unmapped, or owner-mismatched. */
   paragraphSlot(index: number): number {
     if (this.paragraphCount === 0 || !this.isLive(index) || this.nodeToPara.byteLength < (index + 1) * 4) return -1;
     const slot = this.nodeToPara.getUint32(index * 4, true);
-    if (slot === NVE_PARAGRAPH_NONE || slot >= this.paragraphCount) return -1;
+    if (slot === NV_PARAGRAPH_NONE || slot >= this.paragraphCount) return -1;
     const owner = this.paras.getUint32(slot * SPAN.size + SPAN.ownerNodeId, true);
     return owner === this.nodeId(index) ? slot : -1;
   }
@@ -255,7 +255,7 @@ export class SceneReader {
     const off = this.paras.getUint32(at + SPAN.textOff, true);
     const len = this.paras.getUint32(at + SPAN.textLen, true);
     const flags = this.paras.getUint8(at + SPAN.flags);
-    if ((flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, len);
+    if ((flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, len);
     const size = this.paragraphTextSlab.length;
     if (!(isIntIn(off, 0, size) && isIntIn(len, 0, size - off))) {
       throw new RangeError(`paragraphText [${off}, +${len}) outside (${size})`);
@@ -273,7 +273,7 @@ export class SceneReader {
   runText(slot: number, run: TextRun): string {
     const sp = this.paragraphSpan(slot);
     const off = sp.textOff + run.textOff;
-    if ((sp.flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, run.textLen);
+    if ((sp.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, run.textLen);
     return UTF8_DECODER.decode(this.paragraphTextSlab.subarray(off, off + run.textLen));
   }
 
@@ -441,7 +441,7 @@ export class SceneReader {
 
   /**
    * Resolves the effective row of field `f` for live node `index`, walking up the parent chain for
-   * `#[nve_table(inherited)]` fields (`f.inherits === true`) until a row has `f.explicitBit` set.
+   * `#[nv_table(inherited)]` fields (`f.inherits === true`) until a row has `f.explicitBit` set.
    * Returns `-1` when no row sets `f` (caller falls back to the table's generated `defaults`).
    * Bounded by `nodeCapacity` hops so a cyclic parent chain never loops forever.
    */

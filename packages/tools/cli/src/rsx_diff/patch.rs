@@ -1,11 +1,11 @@
-//! Typed Tier-1 patch model ([`TypedRsxPatch`]) and direct binary `nve_store::RowPatch`
+//! Typed Tier-1 patch model ([`TypedRsxPatch`]) and direct binary `nativeview_store::RowPatch`
 //! word lowering (`HotPatchMsg::TemplatePatch`) with zero CSS string emission.
 
 use std::fmt;
 
-use nve_engine::{hot_patch_template_key, HotPatchMsg};
-use nve_store::{FlatResource, Length, NveTable, Prop, RowPatch, ScalarField, WordValue};
-use nve_tables::tables::{
+use nativeview_engine::{hot_patch_template_key, HotPatchMsg};
+use nativeview_store::{FlatResource, Length, NvTable, Prop, RowPatch, ScalarField, WordValue};
+use nativeview_tables::tables::{
     AlignItems, AlignSelf, CursorKind, Display, FlexDirection, FlexWrap, FontStyle, Interaction,
     JustifyContent, Layout, Overflow, OverflowWrap, Position, TextAlign, Typography, Visual,
     WhiteSpace,
@@ -176,7 +176,7 @@ impl fmt::Display for TextChange {
     }
 }
 
-/// Encodes one typed RSX attribute value directly into `patch` (`nve_store::RowPatch`).
+/// Encodes one typed RSX attribute value directly into `patch` (`nativeview_store::RowPatch`).
 /// Returns `Err(reason)` when the edit requires a Tier-2 rebuild (theme token, string/resource
 /// column, or out-of-domain scalar).
 pub fn encode_attr_into_row_patch(
@@ -378,7 +378,7 @@ fn set_length(
     Ok(())
 }
 
-fn set_kw<T: NveTable, E: WordValue + ScalarField>(
+fn set_kw<T: NvTable, E: WordValue + ScalarField>(
     patch: &mut RowPatch,
     prop: Prop<T, E>,
     spec: &AttrSpec,

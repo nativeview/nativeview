@@ -2,8 +2,8 @@
 
 use dioxus_core::EventHandler;
 use dioxus_signals::{ReadableExt, WritableExt};
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
     Separator, Tooltip, TooltipTrigger,
 };
@@ -170,7 +170,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
             gap: Some(12.0),
 
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.heading.size)
                     .line_height_ratio(theme.typography.heading.line_height)
                     .font_weight(700)
@@ -180,7 +180,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
 
             // Session lifecycle & device switcher
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-start".to_owned()),
                     variant: ButtonVariant::Primary,
@@ -213,7 +213,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
 
             // Session-level format, max photo dimensions & prioritization (availability-gated)
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 GatedActionButton {
                     test_id: "cam-btn-stream-format".to_owned(),
                     variant: if selected_fmt_id.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Outline },
@@ -295,7 +295,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
 
             // Still photo controls
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-photo".to_owned()),
                     variant: ButtonVariant::Primary,
@@ -356,7 +356,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
 
             text {
                 test_id: "cam-photo-readout",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.caption.size)
                     .line_height_ratio(theme.typography.caption.line_height)
                     .color(theme.text.secondary)
@@ -369,7 +369,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
 
             // Video recording controls
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-rec-start".to_owned()),
                     variant: if recording { ButtonVariant::Secondary } else { ButtonVariant::Primary },
@@ -449,7 +449,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
 
             text {
                 test_id: "cam-record-readout",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.caption.size)
                     .line_height_ratio(theme.typography.caption.line_height)
                     .color(theme.text.secondary)

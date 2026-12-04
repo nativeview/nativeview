@@ -1,4 +1,4 @@
-//! Skia adapter for `nve-canvas` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-canvas` (`SkiaTableSystem`).
 //!
 //! Direct in-process [`DirectCanvasRegistry`] closures and recorded [`DrawList`] streams both
 //! draw through one [`SkiaCanvasPainter`] (`GuardedPainter<SkiaCanvasSink>`) onto the
@@ -10,11 +10,11 @@ mod sink;
 
 pub use sink::{SkiaCanvasPainter, SkiaCanvasSink};
 
-use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
-/// `SkiaTableSystem` plugin painting [`Canvas`] (`nve.canvas`) nodes via direct in-process
+/// `SkiaTableSystem` plugin painting [`Canvas`] (`nv.canvas`) nodes via direct in-process
 /// [`DirectCanvasRegistry`] callbacks or recorded [`DrawList`] streams.
 #[derive(Debug, Default, Clone)]
 pub struct CanvasSkiaSystem {

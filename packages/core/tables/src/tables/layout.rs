@@ -1,9 +1,9 @@
 //! `Layout` (dense) and the CSS Grid tables.
 
-use nve_store::{Length, NveTable, Res, WordEnum};
+use nativeview_store::{Length, NvTable, Res, WordEnum};
 
-pub use nve_abi::FlexDirection;
-pub use nve_store::GridLine;
+pub use nativeview_abi::FlexDirection;
+pub use nativeview_store::GridLine;
 
 use super::resources::GridTracks;
 
@@ -123,12 +123,12 @@ pub enum ContainerType {
 
 /// Box geometry of every node (Flexbox / Grid item / absolute position). Dense: every node lays
 /// out, and keeping insets here keeps the layout loop free of presence branches.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.layout",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.layout",
     storage = "dense",
     flags = "publish",
-    events = nve_abi::LayoutEvent
+    events = nativeview_abi::LayoutEvent
 )]
 pub struct Layout {
     #[effect(layout)]
@@ -228,8 +228,8 @@ pub struct Layout {
 }
 
 /// CSS Grid container templates (gaps live in `Layout`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.grid", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.grid", storage = "sparse", flags = "publish")]
 pub struct GridLayout {
     #[effect(layout)]
     pub template_columns: Res<GridTracks>,
@@ -238,8 +238,8 @@ pub struct GridLayout {
 }
 
 /// CSS Grid item placement.
-#[derive(NveTable)]
-#[nve_table(name = "nve.grid_item", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.grid_item", storage = "sparse", flags = "publish")]
 pub struct GridItem {
     #[effect(layout)]
     pub column_start: GridLine,
@@ -252,7 +252,7 @@ pub struct GridItem {
 }
 
 /// Single source of truth for bidirectional conversions and compile-time discriminant parity
-/// between `nve_tables::tables` flex enums and their `nve_abi` counterparts.
+/// between `nativeview_tables::tables` flex enums and their `nativeview_abi` counterparts.
 macro_rules! abi_layout_enum_bridge {
     ($($table:ident <-> $abi:path { $($variant:ident),+ $(,)? })+) => {
         $(
@@ -282,10 +282,10 @@ macro_rules! abi_layout_enum_bridge {
 }
 
 abi_layout_enum_bridge! {
-    JustifyContent <-> nve_abi::FlexJustify {
+    JustifyContent <-> nativeview_abi::FlexJustify {
         FlexStart, Center, FlexEnd, SpaceBetween, SpaceAround, SpaceEvenly,
     }
-    AlignItems <-> nve_abi::FlexAlign {
+    AlignItems <-> nativeview_abi::FlexAlign {
         Stretch, FlexStart, Center, FlexEnd, Baseline,
     }
 }

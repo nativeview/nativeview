@@ -1,5 +1,5 @@
 /**
- * Plain JavaScript values carried as `NveBinValue` (web-component props and events, devtools).
+ * Plain JavaScript values carried as `NvBinValue` (web-component props and events, devtools).
  *
  * Integers stay exact: a safe integer (excluding `-0`, which keeps its sign as `f64`) or `bigint`
  * in `i64` range is written as `i64`, and an `i64` reads back as a `number` only when it is a safe
@@ -51,7 +51,7 @@ function writeAt(w: BinWriter, value: unknown, depth: number): void {
     case 'object':
       break;
     default:
-      throw new TypeError(`cannot encode a ${typeof value} as NveBinValue`);
+      throw new TypeError(`cannot encode a ${typeof value} as NvBinValue`);
   }
   if (value instanceof Uint8Array) return w.writeBytes(value);
   if (depth >= BIN_VALUE_MAX_DEPTH) throw new BinCodecError('maxDepth', `depth ${depth}`);
@@ -62,7 +62,7 @@ function writeAt(w: BinWriter, value: unknown, depth: number): void {
   }
   const proto: unknown = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
-    throw new TypeError('only plain objects encode as NveBinValue maps');
+    throw new TypeError('only plain objects encode as NvBinValue maps');
   }
   const entries = Object.entries(value).filter(([, v]) => v !== undefined);
   const mark = w.beginMap(entries.length);
@@ -119,14 +119,14 @@ export function readJsValue(r: BinReader): JsBinValue {
   }
 }
 
-/** `value` as one standalone `NveBinValue`. */
+/** `value` as one standalone `NvBinValue`. */
 export function encodeJsValue(value: unknown): Uint8Array {
   const w = new BinWriter();
   writeJsValue(w, value);
   return w.toBytes();
 }
 
-/** The single `NveBinValue` in `bytes`; throws `BinCodecError` on malformed or trailing bytes. */
+/** The single `NvBinValue` in `bytes`; throws `BinCodecError` on malformed or trailing bytes. */
 export function decodeJsValue(bytes: Uint8Array): JsBinValue {
   const r = new BinReader(bytes);
   const value = readJsValue(r);

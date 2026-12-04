@@ -1,4 +1,4 @@
-//! Enums, structs, their raw C-ABI carriers (`NveHybridRaw<Name>`), and POD `NveHybridOpt*`
+//! Enums, structs, their raw C-ABI carriers (`NvHybridRaw<Name>`), and POD `NvHybridOpt*`
 //! options.
 
 use crate::naming::{escape_c_like_string, rust_ident};
@@ -92,13 +92,13 @@ pub(super) fn emit_rust_enum(
     if has_direct {
         writeln!(
             out,
-            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum, nve_abi::NveCodec)]"
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum, nativeview_abi::NvCodec)]"
         );
-        writeln!(out, "#[nve_codec(crate_path = \"nve_abi::codec\")]");
+        writeln!(out, "#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]");
     } else {
         writeln!(
             out,
-            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]"
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]"
         );
     }
     writeln!(out, "pub enum {name} {{");
@@ -125,10 +125,10 @@ pub(super) fn emit_rust_enum(
         writeln!(out, "    pub const fn from_status_code(raw: i32) -> Self {{");
         writeln!(out, "        if let ::core::option::Option::Some(v) = Self::try_from_i32(raw) {{ return v; }}");
         if let Some(c) = cancelled {
-            writeln!(out, "        if raw == nve_abi::NveModStatus::Cancelled.as_i32() {{ return Self::{c}; }}");
+            writeln!(out, "        if raw == nativeview_abi::NvModStatus::Cancelled.as_i32() {{ return Self::{c}; }}");
         }
         if let Some(u) = unsupported {
-            writeln!(out, "        if raw == nve_abi::NveModStatus::Unsupported.as_i32() {{ return Self::{u}; }}");
+            writeln!(out, "        if raw == nativeview_abi::NvModStatus::Unsupported.as_i32() {{ return Self::{u}; }}");
         }
         writeln!(out, "        Self::{fallback}");
         writeln!(out, "    }}");
@@ -144,11 +144,11 @@ pub(super) fn emit_rust_enum(
     }
     if uses_legacy && !is_err {
         if repr == "u32" {
-            writeln!(out, "nve_abi::hybrid_enum_codec!({name});");
+            writeln!(out, "nativeview_abi::hybrid_enum_codec!({name});");
         } else {
             writeln!(
                 out,
-                "nve_abi::hybrid_enum_codec!({name}, {repr}, as_{repr}, try_from_{repr});"
+                "nativeview_abi::hybrid_enum_codec!({name}, {repr}, as_{repr}, try_from_{repr});"
             );
         }
         writeln!(out);
@@ -182,19 +182,19 @@ pub(super) fn emit_rust_struct(
     let is_pod = s.is_pod(spec);
     let eq_hash = s.supports_eq_and_hash(spec);
     let derives = match (is_pod, eq_hash, has_direct) {
-        (true, true, true) => "Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::NveCodec",
-        (true, false, true) => "Debug, Clone, Copy, PartialEq, nve_abi::NveCodec",
-        (false, true, true) => "Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec",
-        (false, false, true) => "Debug, Clone, PartialEq, nve_abi::NveCodec",
+        (true, true, true) => "Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::NvCodec",
+        (true, false, true) => "Debug, Clone, Copy, PartialEq, nativeview_abi::NvCodec",
+        (false, true, true) => "Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec",
+        (false, false, true) => "Debug, Clone, PartialEq, nativeview_abi::NvCodec",
         (true, true, false) => "Debug, Clone, Copy, PartialEq, Eq, Hash",
         (true, false, false) => "Debug, Clone, Copy, PartialEq",
         (false, true, false) => "Debug, Clone, PartialEq, Eq, Hash",
         (false, false, false) => "Debug, Clone, PartialEq",
     };
     let attrs: &[&str] = match (is_pod, has_direct) {
-        (true, true) => &["#[repr(C)]", "#[nve_codec(crate_path = \"nve_abi::codec\")]"],
+        (true, true) => &["#[repr(C)]", "#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]"],
         (true, false) => &["#[repr(C)]"],
-        (false, true) => &["#[nve_codec(crate_path = \"nve_abi::codec\")]"],
+        (false, true) => &["#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]"],
         (false, false) => &[],
     };
     emit_record_with_default(out, attrs, derives, name, &fields, s.supports_default(spec));
@@ -210,19 +210,19 @@ pub(super) fn emit_rust_struct(
 }
 
 /// `HybridStruct` + `HybridCodec` of a record whose fields are spelled `rust_ident(key)`: an
-/// `NveBinValue` map keyed by `keys`; the runtime derives the full codec from these two.
+/// `NvBinValue` map keyed by `keys`; the runtime derives the full codec from these two.
 pub(super) fn emit_struct_codec(out: &mut CodeWriter, name: &str, keys: &[&str]) {
     let m_arg = if keys.is_empty() { "_m" } else { "m" };
     let fields_arg = if keys.is_empty() { "_fields" } else { "fields" };
-    writeln!(out, "impl nve_abi::hybrid::HybridStruct for {name} {{");
+    writeln!(out, "impl nativeview_abi::hybrid::HybridStruct for {name} {{");
     writeln!(
         out,
-        "    fn encode_fields(&self, {m_arg}: &mut nve_abi::BinMapWriter<'_>) {{"
+        "    fn encode_fields(&self, {m_arg}: &mut nativeview_abi::BinMapWriter<'_>) {{"
     );
     for key in keys {
         writeln!(
             out,
-            "        nve_abi::hybrid::HybridCodec::encode_bin(&self.{}, m.key(\"{}\"));",
+            "        nativeview_abi::hybrid::HybridCodec::encode_bin(&self.{}, m.key(\"{}\"));",
             rust_ident(key),
             escape_c_like_string(key)
         );
@@ -231,7 +231,7 @@ pub(super) fn emit_struct_codec(out: &mut CodeWriter, name: &str, keys: &[&str])
     writeln!(out);
     writeln!(
         out,
-        "    fn decode_fields({fields_arg}: &impl nve_abi::hybrid::HybridFields) -> {RESULT}<Self, nve_abi::DecodeError> {{"
+        "    fn decode_fields({fields_arg}: &impl nativeview_abi::hybrid::HybridFields) -> {RESULT}<Self, nativeview_abi::DecodeError> {{"
     );
     writeln!(out, "        Ok(Self {{");
     for key in keys {
@@ -246,15 +246,15 @@ pub(super) fn emit_struct_codec(out: &mut CodeWriter, name: &str, keys: &[&str])
     writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);
-    writeln!(out, "nve_abi::hybrid_struct_codec!({name});");
+    writeln!(out, "nativeview_abi::hybrid_struct_codec!({name});");
     writeln!(out);
 }
 
-/// `NveHybridRaw<Name>`: the C layout of POD struct `Name` with `bool` as `u8` and enums as `u32`,
+/// `NvHybridRaw<Name>`: the C layout of POD struct `Name` with `bool` as `u8` and enums as `u32`,
 /// so any bits a C caller passes are valid on entry; `decode` checks them.
 fn emit_raw_carrier(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
     let name = &s.name;
-    let raw = format!("NveHybridRaw{name}");
+    let raw = format!("NvHybridRaw{name}");
     let fields: Vec<_> = s
         .fields
         .iter()
@@ -284,7 +284,7 @@ fn emit_raw_carrier(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFil
     writeln!(out, "impl {raw} {{");
     writeln!(
         out,
-        "    pub fn decode(self) -> {RESULT}<{name}, nve_abi::DecodeError> {{"
+        "    pub fn decode(self) -> {RESULT}<{name}, nativeview_abi::DecodeError> {{"
     );
     writeln!(out, "        Ok({name} {{");
     for f in &s.fields {
@@ -314,7 +314,7 @@ fn emit_raw_carrier(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFil
     writeln!(out);
 }
 
-/// `NveHybridOpt<T>`: `is_some` crosses as a `u8` and `value` as its raw carrier.
+/// `NvHybridOpt<T>`: `is_some` crosses as a `u8` and `value` as its raw carrier.
 pub(super) fn emit_pod_option_structs(out: &mut CodeWriter, spec: &HybridFileSpec) {
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
         let fields = [
@@ -331,7 +331,7 @@ pub(super) fn emit_pod_option_structs(out: &mut CodeWriter, spec: &HybridFileSpe
                 doc: None,
             },
         ];
-        let name = format!("NveHybridOpt{suffix}");
+        let name = format!("NvHybridOpt{suffix}");
         emit_record(out, &["#[repr(C)]"], "Debug, Clone, Copy", &name, &fields);
     }
 }

@@ -1,7 +1,7 @@
 //! Linux pure-GIO SNI D-Bus tray + portable unsupported fallback for [`crate::NativeDesktopMenu`].
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::{
     validate_context_menu_request, validate_menu_item_patch, validate_menu_items,
@@ -10,12 +10,12 @@ use crate::{
     TrayIconSpec,
 };
 
-#[cfg(all(target_os = "linux", nve_linux_gio))]
+#[cfg(all(target_os = "linux", nv_linux_gio))]
 mod gio_sni {
     use std::ffi::c_void;
 
-    use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-    use nve_host_services::ServiceError;
+    use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+    use nativeview_host_services::ServiceError;
 
     use crate::{MenuItemPatch, TrayAnchorRect, TrayIconPatch, TrayIconSpec};
 
@@ -52,24 +52,24 @@ mod gio_sni {
     }
 
     unsafe extern "C" {
-        fn nve_dm_linux_sni_rs_create(
+        fn nv_dm_linux_sni_rs_create(
             own_main_loop: u8,
             callbacks: RawLinuxSniCallbacks,
         ) -> *mut c_void;
-        fn nve_dm_linux_sni_rs_set_callbacks(sni: *mut c_void, callbacks: RawLinuxSniCallbacks);
-        fn nve_dm_linux_sni_rs_destroy(sni: *mut c_void);
-        fn nve_dm_linux_sni_rs_watcher_present(sni: *const c_void) -> u8;
-        fn nve_dm_linux_sni_rs_set_tray_icon(
+        fn nv_dm_linux_sni_rs_set_callbacks(sni: *mut c_void, callbacks: RawLinuxSniCallbacks);
+        fn nv_dm_linux_sni_rs_destroy(sni: *mut c_void);
+        fn nv_dm_linux_sni_rs_watcher_present(sni: *const c_void) -> u8;
+        fn nv_dm_linux_sni_rs_set_tray_icon(
             sni: *mut c_void,
             spec: *const RawLinuxSniTraySpec,
         ) -> i32;
-        fn nve_dm_linux_sni_rs_update_tray_icon(
+        fn nv_dm_linux_sni_rs_update_tray_icon(
             sni: *mut c_void,
             patch: *const RawTrayPatch,
         ) -> i32;
-        fn nve_dm_linux_sni_rs_update_menu_item(sni: *mut c_void, patch: *const RawPatch) -> i32;
-        fn nve_dm_linux_sni_rs_remove_tray_icon(sni: *mut c_void, tray_id: u32) -> i32;
-        fn nve_dm_linux_sni_rs_get_tray_anchor_rect(
+        fn nv_dm_linux_sni_rs_update_menu_item(sni: *mut c_void, patch: *const RawPatch) -> i32;
+        fn nv_dm_linux_sni_rs_remove_tray_icon(sni: *mut c_void, tray_id: u32) -> i32;
+        fn nv_dm_linux_sni_rs_get_tray_anchor_rect(
             sni: *const c_void,
             tray_id: u32,
             out_rect: *mut RawTrayAnchorRect,
@@ -112,9 +112,9 @@ mod gio_sni {
         sink_box: Box<SinkBox>,
     }
 
-    // SAFETY: `NveDmLinuxSni` marshals all GIO/GDBus work onto its private GMainLoop thread.
+    // SAFETY: `NvDmLinuxSni` marshals all GIO/GDBus work onto its private GMainLoop thread.
     unsafe impl Send for SniHandle {}
-    // SAFETY: All `nve_dm_linux_sni_rs_*` entrypoints are thread-safe.
+    // SAFETY: All `nv_dm_linux_sni_rs_*` entrypoints are thread-safe.
     unsafe impl Sync for SniHandle {}
 
     impl std::fmt::Debug for SniHandle {
@@ -128,35 +128,35 @@ mod gio_sni {
             clear_sink_box(&self.sink_box);
             if !self.sni.is_null() {
                 // SAFETY: `destroy` joins the GMainLoop thread before `sink_box` drops.
-                unsafe { nve_dm_linux_sni_rs_destroy(self.sni) };
+                unsafe { nv_dm_linux_sni_rs_destroy(self.sni) };
                 self.sni = core::ptr::null_mut();
             }
         }
     }
 
     impl SniHandle {
-        pub fn new(event_sink: NveDirectEventSink) -> Self {
+        pub fn new(event_sink: NvDirectEventSink) -> Self {
             let sink_box = new_sink_box(event_sink);
             let ctx = (&*sink_box as *const SinkBox).cast::<c_void>().cast_mut();
             // SAFETY: `ctx` points to heap-allocated `sink_box` kept alive until after `destroy`.
-            let sni = unsafe { nve_dm_linux_sni_rs_create(1, make_callbacks(ctx)) };
+            let sni = unsafe { nv_dm_linux_sni_rs_create(1, make_callbacks(ctx)) };
             Self { sni, sink_box }
         }
 
-        pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
+        pub fn set_event_sink(&self, event_sink: NvDirectEventSink) {
             update_sink_box(&self.sink_box, event_sink);
             if event_sink.emit_fn.is_some() && !self.sni.is_null() {
                 let ctx = (&*self.sink_box as *const SinkBox)
                     .cast::<c_void>()
                     .cast_mut();
                 // SAFETY: Re-applies callbacks so current watcher availability is retained-emitted.
-                unsafe { nve_dm_linux_sni_rs_set_callbacks(self.sni, make_callbacks(ctx)) };
+                unsafe { nv_dm_linux_sni_rs_set_callbacks(self.sni, make_callbacks(ctx)) };
             }
         }
 
         pub fn watcher_present(&self) -> bool {
             // SAFETY: Lock-free atomic read on `self.sni`.
-            unsafe { nve_dm_linux_sni_rs_watcher_present(self.sni) != 0 }
+            unsafe { nv_dm_linux_sni_rs_watcher_present(self.sni) != 0 }
         }
 
         pub fn set_tray_icon(&self, spec: &TrayIconSpec) -> Result<(), ServiceError> {
@@ -179,24 +179,24 @@ mod gio_sni {
                 menu_item_count: packed_items.len(),
             };
             // SAFETY: `raw` borrows `spec`, `packed_frames`, and `packed_items` for the call.
-            status_to_result(unsafe { nve_dm_linux_sni_rs_set_tray_icon(self.sni, &raw) })
+            status_to_result(unsafe { nv_dm_linux_sni_rs_set_tray_icon(self.sni, &raw) })
         }
 
         pub fn update_tray_icon(&self, patch: &TrayIconPatch) -> Result<(), ServiceError> {
             let raw = pack_tray_patch(patch);
             // SAFETY: `raw` borrows `patch` for the synchronous call.
-            status_to_result(unsafe { nve_dm_linux_sni_rs_update_tray_icon(self.sni, &raw) })
+            status_to_result(unsafe { nv_dm_linux_sni_rs_update_tray_icon(self.sni, &raw) })
         }
 
         pub fn update_menu_item(&self, patch: &MenuItemPatch) -> Result<(), ServiceError> {
             let raw = pack_patch(patch);
             // SAFETY: `raw` borrows `patch` for the synchronous call.
-            status_to_result(unsafe { nve_dm_linux_sni_rs_update_menu_item(self.sni, &raw) })
+            status_to_result(unsafe { nv_dm_linux_sni_rs_update_menu_item(self.sni, &raw) })
         }
 
         pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
             // SAFETY: `self.sni` is live.
-            status_to_result(unsafe { nve_dm_linux_sni_rs_remove_tray_icon(self.sni, tray_id) })
+            status_to_result(unsafe { nv_dm_linux_sni_rs_remove_tray_icon(self.sni, tray_id) })
         }
 
         pub fn get_tray_anchor_rect(
@@ -205,8 +205,8 @@ mod gio_sni {
         ) -> Result<Option<TrayAnchorRect>, ServiceError> {
             let mut raw = RawTrayAnchorRect::default();
             // SAFETY: `self.sni` is live and `raw` is stack-allocated.
-            let rc = unsafe { nve_dm_linux_sni_rs_get_tray_anchor_rect(self.sni, tray_id, &mut raw) };
-            if rc == NveModStatus::OkNone.as_i32() {
+            let rc = unsafe { nv_dm_linux_sni_rs_get_tray_anchor_rect(self.sni, tray_id, &mut raw) };
+            if rc == NvModStatus::OkNone.as_i32() {
                 return Ok(None);
             }
             status_to_result(rc)?;
@@ -217,36 +217,36 @@ mod gio_sni {
 
 #[derive(Debug)]
 pub struct PlatformDesktopMenu {
-    #[cfg(all(target_os = "linux", nve_linux_gio))]
+    #[cfg(all(target_os = "linux", nv_linux_gio))]
     sni: gio_sni::SniHandle,
 }
 
 impl PlatformDesktopMenu {
-    pub fn new(event_sink: NveDirectEventSink) -> Self {
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+    pub fn new(event_sink: NvDirectEventSink) -> Self {
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         {
             Self {
                 sni: gio_sni::SniHandle::new(event_sink),
             }
         }
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         {
             let _ = event_sink;
             Self {}
         }
     }
 
-    pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+    pub fn set_event_sink(&self, event_sink: NvDirectEventSink) {
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         self.sni.set_event_sink(event_sink);
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         let _ = event_sink;
     }
 
     pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         let has_system_tray = self.sni.watcher_present();
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         let has_system_tray = false;
         Ok(DesktopMenuCapabilities {
             has_app_menu_bar: false,
@@ -276,11 +276,11 @@ impl PlatformDesktopMenu {
 
     pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
         validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         {
             self.sni.update_menu_item(&patch)
         }
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         {
             Err(ServiceError::Unsupported)
         }
@@ -297,11 +297,11 @@ impl PlatformDesktopMenu {
 
     pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
         validate_tray_icon_spec(&spec).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         {
             self.sni.set_tray_icon(&spec)
         }
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         {
             Err(ServiceError::Unsupported)
         }
@@ -309,11 +309,11 @@ impl PlatformDesktopMenu {
 
     pub fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
         validate_tray_icon_patch(&patch).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         {
             self.sni.update_tray_icon(&patch)
         }
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         {
             Err(ServiceError::Unsupported)
         }
@@ -321,11 +321,11 @@ impl PlatformDesktopMenu {
 
     pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
         validate_tray_id(tray_id).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         {
             self.sni.remove_tray_icon(tray_id)
         }
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         {
             Err(ServiceError::Unsupported)
         }
@@ -333,11 +333,11 @@ impl PlatformDesktopMenu {
 
     pub fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
         validate_tray_id(tray_id).map_err(ServiceError::from)?;
-        #[cfg(all(target_os = "linux", nve_linux_gio))]
+        #[cfg(all(target_os = "linux", nv_linux_gio))]
         {
             self.sni.get_tray_anchor_rect(tray_id)
         }
-        #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
+        #[cfg(not(all(target_os = "linux", nv_linux_gio)))]
         {
             Err(ServiceError::Unsupported)
         }

@@ -7,12 +7,12 @@ use std::sync::Arc;
 use super::hoisted_tests::{VP, assert_matches_layout_of};
 use crate::TaffyStoreLayout;
 use crate::{TextMeasurer, TextStyle};
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     AlignSelf, Display, FlexDirection, FontStyle, Layout, Overflow, OverflowWrap, Position,
     TextContent, Typography, Visual, WhiteSpace, WordBreak,
 };
-use nve_engine::Viewport;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
+use nativeview_engine::Viewport;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
 
 /// Deterministic measurer whose box depends on every measure-affecting typography field (and
 /// never on paint-only `color`), so every text input changes the measured box.
@@ -69,7 +69,7 @@ impl Fixture {
             tx.edit::<TextContent>(label).text("Hello");
             tx.edit::<Layout>(label).align_self(AlignSelf::FlexStart);
             // Attaching a row is itself layout-relevant; paint-only frames edit existing rows.
-            tx.edit::<Typography>(label).color(nve_store::Rgba::BLACK);
+            tx.edit::<Typography>(label).color(nativeview_store::Rgba::BLACK);
             tx.edit::<Visual>(boxed).opacity(1.0);
             // `boxed` holds content wider than the 400pt row: its automatic minimum size keeps
             // it at content width until it becomes a scroll container.
@@ -155,7 +155,7 @@ fn clean_frames_skip_and_paint_only_edits_stay_skipped() {
     let (boxed, label) = (f.boxed, f.label);
     assert!(!f.commit(|tx| {
         tx.edit::<Visual>(boxed).opacity(0.5);
-        tx.edit::<Typography>(label).color(nve_store::Rgba::WHITE);
+        tx.edit::<Typography>(label).color(nativeview_store::Rgba::WHITE);
     }));
     assert_eq!(
         f.layout.layout_gen, pass,
@@ -253,7 +253,7 @@ fn every_inherited_measure_field_reopens_and_color_stays_skipped() {
 
     let pass = f.layout.layout_gen;
     assert!(!f.commit(|tx| {
-        tx.edit::<Typography>(parent).color(nve_store::Rgba::WHITE);
+        tx.edit::<Typography>(parent).color(nativeview_store::Rgba::WHITE);
     }));
     assert_eq!(f.layout.layout_gen, pass, "inherited color never relayouts");
     f.assert_matches_fresh();
@@ -363,7 +363,7 @@ fn a_fault_while_measuring_a_fixed_box_never_drops_fixed_subtrees() {
         let mut tx = f.store.tx();
         let [fixed, fixed_text] = [(); 2].map(|_| tx.create());
         tx.edit::<Layout>(fixed)
-            .position(nve_tables::tables::Position::Fixed)
+            .position(nativeview_tables::tables::Position::Fixed)
             .inset_right(Length::points(8.0))
             .inset_bottom(Length::points(6.0));
         tx.edit::<TextContent>(fixed_text).text("FIXED toast");
@@ -450,7 +450,7 @@ fn switching_the_layout_root_round_trips_to_fresh_layouts() {
         if round == 1 {
             assert!(f.commit(|tx| {
                 tx.edit::<Layout>(NodeId::ROOT)
-                    .direction(nve_tables::tables::Direction::Rtl);
+                    .direction(nativeview_tables::tables::Direction::Rtl);
             }));
             assert!(f.layout.resolved_rtl(label), "inherits the root's rtl");
         }
@@ -514,9 +514,9 @@ fn invalidating_everything_disarms_an_unwound_pass() {
 
 #[test]
 fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
-    use nve_store::RowPatch;
-    use nve_tables::interaction::{InteractionState, StateStyleRule};
-    use nve_tables::tables::{ContainerType, Display, Interaction, Position, StateRules, Visual};
+    use nativeview_store::RowPatch;
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{ContainerType, Display, Interaction, Position, StateRules, Visual};
 
     use super::responsive::sync::NodeStyleFlags;
     use super::style::StyleView;
@@ -528,7 +528,7 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
     );
 
     let mut store = NodeStore::new();
-    store.set_realization_order(nve_tables::tables::core_realization_order());
+    store.set_realization_order(nativeview_tables::tables::core_realization_order());
     let mut changes = ChangeSet::default();
     let (plain, paint_only, hover_disp, active_pos, focus_ct) = {
         let mut tx = store.tx();

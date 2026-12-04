@@ -1,24 +1,24 @@
-//! Binary CRDT delta wire format (`NveCrdtDelta`) with `XXH64` integrity verification.
+//! Binary CRDT delta wire format (`NvCrdtDelta`) with `XXH64` integrity verification.
 //!
-//! Layout (little-endian): `magic("NVE_CRDT")` | `version(u16=2)` | `sender(u64)` |
+//! Layout (little-endian): `magic("NV_CRDT")` | `version(u16=2)` | `sender(u64)` |
 //! `vv_len(u32)` + `(peer:u64, seq:u64)*` | `record_count(u32)` + `(rec_len:u32, tag:u8, body)*` |
 //! `checksum(u64 XXH64 over all preceding bytes)`.
 
 use std::fmt;
 
-use nve_abi::xxh64;
-use nve_codec::{ByteReader, ByteWriter, CodecError, NveDecode, NveEncode};
+use nativeview_abi::xxh64;
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode};
 
 use super::hlc::{HlcTimestamp, OpId, PeerId, VersionVector};
 
-/// 8-byte self-documenting ASCII magic identifying `NveCrdtDelta` binary frames.
-pub const NVE_CRDT_DELTA_MAGIC: [u8; 8] = *b"NVE_CRDT";
-/// Current `NveCrdtDelta` wire format version (`2`, with `XXH64` checksum).
-pub const NVE_CRDT_DELTA_VERSION: u16 = 2;
-/// Domain-separated `XXH64` seed for `NveCrdtDelta` integrity checksums.
-pub const NVE_CRDT_XXH64_SEED: u64 = 0x4E56_455F_4352_4454; // "NVE_CRDT"
+/// 8-byte self-documenting ASCII magic identifying `NvCrdtDelta` binary frames.
+pub const NV_CRDT_DELTA_MAGIC: [u8; 8] = *b"NV_CRDT\0";
+/// Current `NvCrdtDelta` wire format version (`2`, with `XXH64` checksum).
+pub const NV_CRDT_DELTA_VERSION: u16 = 2;
+/// Domain-separated `XXH64` seed for `NvCrdtDelta` integrity checksums.
+pub const NV_CRDT_XXH64_SEED: u64 = 0x4E56_455F_4352_4454; // "NV_CRDT"
 /// Minimum valid frame size: magic(8) + ver(2) + sender(8) + vv_len(4) + rec_count(4) + cksum(8).
-pub const NVE_CRDT_DELTA_MIN_LEN: usize = 34;
+pub const NV_CRDT_DELTA_MIN_LEN: usize = 34;
 pub const MAX_WIRE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_VV_ENTRIES: usize = 65_536;
 pub const MAX_RECORDS: usize = 1_000_000;
@@ -44,10 +44,10 @@ const VAL_BYTES: u8 = 6;
 /// Computes the canonical `XXH64` checksum over CRDT wire bytes.
 #[inline]
 pub fn crdt_xxh64(bytes: &[u8]) -> u64 {
-    xxh64(bytes, NVE_CRDT_XXH64_SEED)
+    xxh64(bytes, NV_CRDT_XXH64_SEED)
 }
 
-/// Typed decoding/encoding errors for `NveCrdtDelta` binary frames.
+/// Typed decoding/encoding errors for `NvCrdtDelta` binary frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrdtWireError {
     Truncated { expected: usize, actual: usize },
@@ -95,24 +95,24 @@ impl fmt::Display for CrdtWireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Truncated { expected, actual } => {
-                write!(f, "NveCrdtDelta truncated: need {expected}B, have {actual}B")
+                write!(f, "NvCrdtDelta truncated: need {expected}B, have {actual}B")
             }
-            Self::InvalidMagic(m) => write!(f, "NveCrdtDelta invalid magic: {m:02x?}"),
-            Self::UnsupportedVersion(v) => write!(f, "NveCrdtDelta unsupported version: {v}"),
+            Self::InvalidMagic(m) => write!(f, "NvCrdtDelta invalid magic: {m:02x?}"),
+            Self::UnsupportedVersion(v) => write!(f, "NvCrdtDelta unsupported version: {v}"),
             Self::ChecksumMismatch { expected, actual } => {
                 write!(
                     f,
-                    "NveCrdtDelta XXH64 checksum mismatch: expected {expected:#018x}, got {actual:#018x}"
+                    "NvCrdtDelta XXH64 checksum mismatch: expected {expected:#018x}, got {actual:#018x}"
                 )
             }
-            Self::UnknownOpTag(t) => write!(f, "NveCrdtDelta unknown op tag: {t}"),
-            Self::UnknownValueTag(t) => write!(f, "NveCrdtDelta unknown value tag: {t}"),
-            Self::InvalidUtf8 => write!(f, "NveCrdtDelta invalid UTF-8"),
+            Self::UnknownOpTag(t) => write!(f, "NvCrdtDelta unknown op tag: {t}"),
+            Self::UnknownValueTag(t) => write!(f, "NvCrdtDelta unknown value tag: {t}"),
+            Self::InvalidUtf8 => write!(f, "NvCrdtDelta invalid UTF-8"),
             Self::LimitExceeded { kind, count, max } => {
-                write!(f, "NveCrdtDelta limit exceeded ({kind}): {count} > {max}")
+                write!(f, "NvCrdtDelta limit exceeded ({kind}): {count} > {max}")
             }
-            Self::TrailingBytes(n) => write!(f, "NveCrdtDelta trailing bytes: {n}"),
-            Self::InvalidPayload(msg) => write!(f, "NveCrdtDelta invalid payload: {msg}"),
+            Self::TrailingBytes(n) => write!(f, "NvCrdtDelta trailing bytes: {n}"),
+            Self::InvalidPayload(msg) => write!(f, "NvCrdtDelta invalid payload: {msg}"),
         }
     }
 }
@@ -131,7 +131,7 @@ pub enum CrdtValue {
     Bytes(Vec<u8>),
 }
 
-/// Tagged CRDT delta operation record inside an [`NveCrdtDelta`] packet.
+/// Tagged CRDT delta operation record inside an [`NvCrdtDelta`] packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrdtRecord {
     LwwSet {
@@ -187,15 +187,15 @@ pub enum CrdtRecord {
     },
 }
 
-/// Self-contained binary CRDT delta packet (`NveCrdtDelta`, `XXH64`-verified).
+/// Self-contained binary CRDT delta packet (`NvCrdtDelta`, `XXH64`-verified).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NveCrdtDelta {
+pub struct NvCrdtDelta {
     pub sender: PeerId,
     pub version_vector: VersionVector,
     pub records: Vec<CrdtRecord>,
 }
 
-impl NveCrdtDelta {
+impl NvCrdtDelta {
     pub fn new(sender: PeerId, version_vector: VersionVector, records: Vec<CrdtRecord>) -> Self {
         Self {
             sender,
@@ -206,7 +206,7 @@ impl NveCrdtDelta {
 
     pub fn encode(&self) -> Result<Vec<u8>, CrdtWireError> {
         let mut out = Vec::with_capacity(
-            NVE_CRDT_DELTA_MIN_LEN + self.version_vector.len() * 16 + self.records.len() * 32,
+            NV_CRDT_DELTA_MIN_LEN + self.version_vector.len() * 16 + self.records.len() * 32,
         );
         self.encode_into(&mut out)?;
         Ok(out)
@@ -223,8 +223,8 @@ impl NveCrdtDelta {
         check_limit("records", self.records.len(), MAX_RECORDS)?;
 
         let start = w.len();
-        w.write_raw(&NVE_CRDT_DELTA_MAGIC);
-        w.write_u16(NVE_CRDT_DELTA_VERSION);
+        w.write_raw(&NV_CRDT_DELTA_MAGIC);
+        w.write_u16(NV_CRDT_DELTA_VERSION);
         self.sender.encode(w)?;
 
         w.write_u32(self.version_vector.len() as u32);
@@ -253,9 +253,9 @@ impl NveCrdtDelta {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, CrdtWireError> {
         check_limit("wire_bytes", bytes.len(), MAX_WIRE_BYTES)?;
-        if bytes.len() < NVE_CRDT_DELTA_MIN_LEN {
+        if bytes.len() < NV_CRDT_DELTA_MIN_LEN {
             return Err(CrdtWireError::Truncated {
-                expected: NVE_CRDT_DELTA_MIN_LEN,
+                expected: NV_CRDT_DELTA_MIN_LEN,
                 actual: bytes.len(),
             });
         }
@@ -263,11 +263,11 @@ impl NveCrdtDelta {
         let payload_end = bytes.len() - 8;
         let mut r = ByteReader::new(&bytes[..payload_end]);
         let magic = r.read_array::<8>()?;
-        if magic != NVE_CRDT_DELTA_MAGIC {
+        if magic != NV_CRDT_DELTA_MAGIC {
             return Err(CrdtWireError::InvalidMagic(magic));
         }
         let version = r.read_u16()?;
-        if version != NVE_CRDT_DELTA_VERSION {
+        if version != NV_CRDT_DELTA_VERSION {
             return Err(CrdtWireError::UnsupportedVersion(version));
         }
 

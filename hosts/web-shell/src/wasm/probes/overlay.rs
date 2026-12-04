@@ -1,4 +1,4 @@
-//! E2E-only (`issues-probes`) live probe of a real `nve-ui` [`Dialog`] mounted through Dioxus:
+//! E2E-only (`issues-probes`) live probe of a real `nativeview-ui` [`Dialog`] mounted through Dioxus:
 //! a TRUSTED backdrop click (CDP `Input.dispatchMouseEvent`, driven by `run_e2e.mjs`) closes the
 //! native modal `<dialog>`, the bridged `close` event drives `on_open_change(false)` into app
 //! state, and reopening re-enters `:modal`. The emulated `closedby="any"` light dismiss is proven
@@ -8,35 +8,35 @@
 
 use std::cell::RefCell;
 
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_engine::Viewport;
-use nve_ui::prelude::*;
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_engine::Viewport;
+use nativeview_ui::prelude::*;
 use wasm_bindgen::prelude::*;
 
 use crate::session::WebAppSession;
 use crate::wasm_dom_probe::{check, query, report};
 
 #[wasm_bindgen(inline_js = "
-export function nve_probe_overlay_click(el, x, y) {
+export function nv_probe_overlay_click(el, x, y) {
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
 }
-export function nve_probe_overlay_press(el, x, y) {
+export function nv_probe_overlay_press(el, x, y) {
   el.dispatchEvent(new PointerEvent('pointerdown', {
     bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
     button: 0, buttons: 1, isPrimary: true, pointerType: 'mouse',
   }));
 }
-export function nve_probe_supports_closedby() {
+export function nv_probe_supports_closedby() {
   return 'closedBy' in HTMLDialogElement.prototype;
 }
 ")]
 extern "C" {
-    fn nve_probe_overlay_click(el: &web_sys::Element, x: f64, y: f64);
-    fn nve_probe_overlay_press(el: &web_sys::Element, x: f64, y: f64);
-    fn nve_probe_supports_closedby() -> bool;
+    fn nv_probe_overlay_click(el: &web_sys::Element, x: f64, y: f64);
+    fn nv_probe_overlay_press(el: &web_sys::Element, x: f64, y: f64);
+    fn nv_probe_supports_closedby() -> bool;
 }
 
 struct MountedProbe {
@@ -94,7 +94,7 @@ fn dialog_state(host: &web_sys::Element) -> Result<(bool, String), String> {
 
 /// Mounts `ProbeDialogApp` (modal `Dialog` open) into a fresh `<div>` under `<body>`.
 #[wasm_bindgen]
-pub fn nve_probe_dialog_mount() -> String {
+pub fn nv_probe_dialog_mount() -> String {
     report(mount())
 }
 
@@ -135,7 +135,7 @@ fn mount() -> Result<String, String> {
 /// After the trusted backdrop click (and the queued `close` task) ran: the app state reads
 /// closed, then the in-app reopen button re-enters `:modal`.
 #[wasm_bindgen]
-pub fn nve_probe_dialog_after_backdrop_click() -> String {
+pub fn nv_probe_dialog_after_backdrop_click() -> String {
     report(with_probe(|probe| {
         probe
             .session
@@ -154,7 +154,7 @@ pub fn nve_probe_dialog_after_backdrop_click() -> String {
             &format!("app state must follow the native close, got {state:?}"),
         )?;
 
-        nve_probe_overlay_click(
+        nv_probe_overlay_click(
             &query(&probe.host, "[data-testid=\"probe-dialog-reopen\"]")?,
             0.0,
             0.0,
@@ -176,7 +176,7 @@ pub fn nve_probe_dialog_after_backdrop_click() -> String {
 /// closes it; a backdrop-corner press closes it through the emulated light dismiss exactly when
 /// native `closedBy` is unsupported (counter +1), else the emulation stays passive.
 #[wasm_bindgen]
-pub fn nve_probe_dialog_synthetic_backdrop() -> String {
+pub fn nv_probe_dialog_synthetic_backdrop() -> String {
     report(with_probe(|probe| {
         let dialog = query(&probe.host, "dialog")?;
         check(
@@ -187,22 +187,22 @@ pub fn nve_probe_dialog_synthetic_backdrop() -> String {
             dialog.get_attribute("closedby").as_deref() == Some("any"),
             "Dialog renders closedby=\"any\"",
         )?;
-        let native = nve_probe_supports_closedby();
-        let before = nve_web_html_web::emulated_light_dismiss_count();
+        let native = nv_probe_supports_closedby();
+        let before = nativeview_web_html_web::emulated_light_dismiss_count();
         let r = dialog.get_bounding_client_rect();
         let (cx, cy) = (r.left() + r.width() / 2.0, r.top() + r.height() / 2.0);
-        nve_probe_overlay_press(&dialog, cx, cy);
+        nv_probe_overlay_press(&dialog, cx, cy);
         check(
             dialog.has_attribute("open")
-                && nve_web_html_web::emulated_light_dismiss_count() == before,
+                && nativeview_web_html_web::emulated_light_dismiss_count() == before,
             "an in-box press must keep the dialog open",
         )?;
         check(
-            dialog.has_attribute("data-nve-light-dismiss") != native,
+            dialog.has_attribute("data-nv-light-dismiss") != native,
             "the dialog is marked for emulation exactly when native closedBy is missing",
         )?;
-        nve_probe_overlay_press(&dialog, 4.0, 4.0);
-        let closes = nve_web_html_web::emulated_light_dismiss_count() - before;
+        nv_probe_overlay_press(&dialog, 4.0, 4.0);
+        let closes = nativeview_web_html_web::emulated_light_dismiss_count() - before;
         if native {
             check(
                 dialog.has_attribute("open") && closes == 0,
@@ -222,7 +222,7 @@ pub fn nve_probe_dialog_synthetic_backdrop() -> String {
 
 /// Unmounts the probe app and removes its host element.
 #[wasm_bindgen]
-pub fn nve_probe_dialog_unmount() {
+pub fn nv_probe_dialog_unmount() {
     if let Some(probe) = PROBE.with(|p| p.borrow_mut().take()) {
         probe.host.remove();
     }

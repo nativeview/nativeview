@@ -1,39 +1,39 @@
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-use nve_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
-use nve_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
-use nve_secure_store::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
+use nativeview_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
+use nativeview_secure_store::{
     box_secure_store_backend_host_ops, validate_key, DirectSecureStoreClient, MemorySecureStore,
     NativeSecureStore, SecureStoreBackend, METHOD_DELETE, METHOD_GET, METHOD_SET,
-    NVE_MOD_SECURE_STORE_SERVICE_ID,
+    NV_MOD_SECURE_STORE_SERVICE_ID,
 };
 
 struct GenAdapter<B: SecureStoreBackend + ?Sized>(Arc<B>);
 
 impl<B: SecureStoreBackend + ?Sized> GeneratedSecureStoreBackend for GenAdapter<B> {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
-        validate_key(service, account).map_err(NveModStatus::from)?;
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
+        validate_key(service, account).map_err(NvModStatus::from)?;
         match self.0.get(service, account) {
             Ok(v) => Ok(v),
             Err(ServiceError::NotFound) => Ok(None),
-            Err(e) => Err(NveModStatus::from(e)),
+            Err(e) => Err(NvModStatus::from(e)),
         }
     }
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
-        validate_key(service, account).map_err(NveModStatus::from)?;
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
+        validate_key(service, account).map_err(NvModStatus::from)?;
         self.0
             .set(service, account, secret)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
-    fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
-        validate_key(service, account).map_err(NveModStatus::from)?;
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
+        validate_key(service, account).map_err(NvModStatus::from)?;
         match self.0.delete(service, account) {
             Ok(v) => Ok(v),
             Err(ServiceError::NotFound) => Ok(false),
-            Err(e) => Err(NveModStatus::from(e)),
+            Err(e) => Err(NvModStatus::from(e)),
         }
     }
 }
@@ -48,7 +48,7 @@ impl<B: SecureStoreBackend + ?Sized> ByteTransport for DirectWireLoopback<B> {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id != NVE_MOD_SECURE_STORE_SERVICE_ID.0 {
+        if service_id != NV_MOD_SECURE_STORE_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
         dispatch_secure_store_wire(&self.0, method_id, req, on_reply)
@@ -76,12 +76,12 @@ fn secure_store_memory_direct_c_abi_wire_and_fuzz() {
     let handle = slots
         .get::<dyn SecureStoreBackend>()
         .expect("secure_store slot");
-    assert_eq!(handle.get("app.nve", "token").unwrap(), None);
+    assert_eq!(handle.get("app.nv", "token").unwrap(), None);
     handle
-        .set("app.nve", "raw", &[0x00, 0xFF, 0x10, 0x20])
+        .set("app.nv", "raw", &[0x00, 0xFF, 0x10, 0x20])
         .unwrap();
     assert_eq!(
-        handle.get("app.nve", "raw").unwrap(),
+        handle.get("app.nv", "raw").unwrap(),
         Some(vec![0x00, 0xFF, 0x10, 0x20])
     );
     assert!(matches!(
@@ -89,7 +89,7 @@ fn secure_store_memory_direct_c_abi_wire_and_fuzz() {
         Err(ServiceError::InvalidArg(_))
     ));
     assert!(matches!(
-        handle.get("app.nve", ""),
+        handle.get("app.nv", ""),
         Err(ServiceError::InvalidArg(_))
     ));
 
@@ -102,7 +102,7 @@ fn secure_store_memory_direct_c_abi_wire_and_fuzz() {
         direct.get("slot.svc", "acct").unwrap(),
         Some(b"val".to_vec())
     );
-    assert_eq!(direct.get("", "acct"), Err(NveModStatus::InvalidArg));
+    assert_eq!(direct.get("", "acct"), Err(NvModStatus::InvalidArg));
     assert!(direct.delete("slot.svc", "acct").unwrap());
     assert!(!direct.delete("slot.svc", "acct").unwrap());
 
@@ -160,9 +160,9 @@ fn native_secure_store_validates_keys_and_adapters_normalize_not_found() {
             handle.delete(svc, acct),
             Err(ServiceError::InvalidArg(_))
         ));
-        assert_eq!(direct.get(svc, acct), Err(NveModStatus::InvalidArg));
-        assert_eq!(direct.set(svc, acct, b"v"), Err(NveModStatus::InvalidArg));
-        assert_eq!(direct.delete(svc, acct), Err(NveModStatus::InvalidArg));
+        assert_eq!(direct.get(svc, acct), Err(NvModStatus::InvalidArg));
+        assert_eq!(direct.set(svc, acct, b"v"), Err(NvModStatus::InvalidArg));
+        assert_eq!(direct.delete(svc, acct), Err(NvModStatus::InvalidArg));
     }
 
     struct AlwaysNotFoundBackend;
@@ -182,10 +182,10 @@ fn native_secure_store_validates_keys_and_adapters_normalize_not_found() {
     let nf_ops = box_secure_store_backend_host_ops(nf.clone());
     let nf_direct = DirectSecureStoreClient::from_owned_ops(&nf_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    assert_eq!(nf_direct.get("app.nve", "missing").unwrap(), None);
-    assert!(!nf_direct.delete("app.nve", "missing").unwrap());
+    assert_eq!(nf_direct.get("app.nv", "missing").unwrap(), None);
+    assert!(!nf_direct.delete("app.nv", "missing").unwrap());
 
     let nf_wire = WireSecureStoreClient::new(DirectWireLoopback(GenAdapter(nf)));
-    assert_eq!(nf_wire.get("app.nve", "missing").unwrap(), None);
-    assert!(!nf_wire.delete("app.nve", "missing").unwrap());
+    assert_eq!(nf_wire.get("app.nv", "missing").unwrap(), None);
+    assert!(!nf_wire.delete("app.nv", "missing").unwrap());
 }

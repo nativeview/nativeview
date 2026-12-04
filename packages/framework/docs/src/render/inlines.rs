@@ -1,12 +1,12 @@
-//! Inline `nve-mdx` AST renderer (text, emphasis, strong, strikethrough, inline code, links, images, components).
+//! Inline `nativeview-mdx` AST renderer (text, emphasis, strong, strikethrough, inline code, links, images, components).
 
 use dioxus_core_macro::Props;
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_mdx::Inline;
-use nve_ui::{with_subtle_nav_states, Image, ImageFit};
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::Inline;
+use nativeview_ui::{with_subtle_nav_states, Image, ImageFit};
 
-use nve_web_html::SemanticElement;
+use nativeview_web_html::SemanticElement;
 
 use crate::render::components::InlineComponentView;
 use crate::render::html_semantic;
@@ -42,7 +42,7 @@ pub fn InlinesView(
     #[props(default)] line_height: Option<f32>,
 ) -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let base_path = snap.config.base_path.clone();
     drop(snap);
@@ -60,7 +60,7 @@ pub fn InlinesView(
     rsx! {
         view {
             test_id: "docs-inlines",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .display(Display::Block)
                 .width_pct(100.0)
                 .min_width_px(0.0)
@@ -92,13 +92,13 @@ fn InlineNodeView(
     base_path: String,
 ) -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let fs = font_size as f32;
 
     match inline {
         Inline::Text(content) => rsx! {
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .display(Display::Inline)
                     .font_size(fs)
                     .font_weight(base_weight)
@@ -108,8 +108,8 @@ fn InlineNodeView(
         },
         Inline::Strong(children) => rsx! {
             text {
-                nve_table: html_semantic(SemanticElement::Strong),
-                nve_style: TypedStyle::new()
+                nv_table: html_semantic(SemanticElement::Strong),
+                nv_style: TypedStyle::new()
                     .display(Display::Inline)
                     .font_size(fs)
                     .font_weight(700)
@@ -128,8 +128,8 @@ fn InlineNodeView(
         },
         Inline::Emphasis(children) => rsx! {
             text {
-                nve_table: html_semantic(SemanticElement::Em),
-                nve_style: TypedStyle::new()
+                nv_table: html_semantic(SemanticElement::Em),
+                nv_style: TypedStyle::new()
                     .display(Display::Inline)
                     .font_size(fs)
                     .font_weight(base_weight)
@@ -149,8 +149,8 @@ fn InlineNodeView(
         },
         Inline::Strikethrough(children) => rsx! {
             text {
-                nve_table: html_semantic(SemanticElement::Strike),
-                nve_style: TypedStyle::new()
+                nv_table: html_semantic(SemanticElement::Strike),
+                nv_style: TypedStyle::new()
                     .display(Display::Inline)
                     .font_size(fs)
                     .font_weight(base_weight)
@@ -175,7 +175,7 @@ fn InlineNodeView(
                 text {
                     test_id: "docs-inline-code",
                     accessibility_role: "code",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .display(Display::Inline)
                         .font_size(code_size)
                         .font_family(code_font)
@@ -231,7 +231,7 @@ fn InlineNodeView(
             #[cfg(not(target_arch = "wasm32"))]
             let external_href = is_hard_nav.then(|| href.clone());
             let link_table = TableAttr::chain(
-                nve_ui::link_href_attr(href),
+                nativeview_ui::link_href_attr(href),
                 crate::render::html_hard_nav_attr(is_hard_nav),
             );
             rsx! {
@@ -239,15 +239,15 @@ fn InlineNodeView(
                     test_id: tid,
                     accessibility_role: "link",
                     accessibility_label: title.unwrap_or_else(|| display.clone()),
-                    nve_table: link_table,
-                    nve_style: link_style,
+                    nv_table: link_table,
+                    nv_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
                         } else {
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some(ref ext_url) = external_href {
-                                nve_ui::open_external_url(ext_url);
+                                nativeview_ui::open_external_url(ext_url);
                             }
                         }
                     },
@@ -264,7 +264,7 @@ fn InlineNodeView(
                         }
                     } else {
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .display(Display::Inline)
                                 .font_size(fs)
                                 .font_weight(500)
@@ -292,26 +292,26 @@ fn InlineNodeView(
             #[cfg(not(target_arch = "wasm32"))]
             let external_href = is_hard_nav.then(|| href.clone());
             let link_table = TableAttr::chain(
-                nve_ui::link_href_attr(href),
+                nativeview_ui::link_href_attr(href),
                 crate::render::html_hard_nav_attr(is_hard_nav),
             );
             rsx! {
                 pressable {
                     accessibility_role: "link",
-                    nve_table: link_table,
-                    nve_style: link_style,
+                    nv_table: link_table,
+                    nv_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
                         } else {
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some(ref ext_url) = external_href {
-                                nve_ui::open_external_url(ext_url);
+                                nativeview_ui::open_external_url(ext_url);
                             }
                         }
                     },
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .display(Display::Inline)
                             .font_size(fs)
                             .color(theme.text.link),
@@ -332,7 +332,7 @@ fn InlineNodeView(
                     alt: Some(alt),
                     fit: ImageFit::Contain,
                     accessibility_label: Some(label),
-                    nve_style: Some(
+                    nv_style: Some(
                         TypedStyle::new()
                             .max_width_pct(100.0)
                             .radius(8.0)
@@ -343,8 +343,8 @@ fn InlineNodeView(
         }
         Inline::HardBreak => rsx! {
             view {
-                nve_table: html_semantic(SemanticElement::Br),
-                nve_style: TypedStyle::new().width_pct(100.0).height_px(4.0),
+                nv_table: html_semantic(SemanticElement::Br),
+                nv_style: TypedStyle::new().width_pct(100.0).height_px(4.0),
             }
         },
         Inline::InlineComponent(comp) => rsx! {

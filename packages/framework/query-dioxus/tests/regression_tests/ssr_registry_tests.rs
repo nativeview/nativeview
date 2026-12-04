@@ -8,11 +8,11 @@ use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_query::{QueryHandle, QueryOptions};
-use nve_query_dioxus::prelude::*;
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_query::{QueryHandle, QueryOptions};
+use nativeview_query_dioxus::prelude::*;
 
 use crate::{new_web_backend, pump_settled, render_once, GetItem, NoopFlagWaker, RegTransport};
 
@@ -54,9 +54,9 @@ fn duplicate_explicit_ids_register_distinct_boundaries_without_merging_handles()
     assert!(reg.pending_handles().is_empty(), "unsuspended boundaries stream nothing");
 }
 
-/// `data-nve-suspense` values in document order.
+/// `data-nv-suspense` values in document order.
 fn suspense_ids(html: &str) -> Vec<String> {
-    html.split("data-nve-suspense=\"")
+    html.split("data-nv-suspense=\"")
         .skip(1)
         .map(|rest| rest[..rest.find('"').expect("test precondition holds")].to_owned())
         .collect()

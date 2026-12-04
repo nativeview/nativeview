@@ -1,15 +1,15 @@
 //! Generic Askama view-model and emitter for flat 4-byte-aligned (`u32`-word) operation-stream
-//! codecs (`nve_codec::FlatOpStreamDesc`).
+//! codecs (`nativeview_codec::FlatOpStreamDesc`).
 //!
 //! One generic template per host language (`c`, `swift`, `java`, `dart`, `ts`) renders any
 //! validated [`FlatOpStreamDesc`] into a zero-allocation streaming validator + decoder next to the
-//! static `packages/core/host-*` runtimes. `nve-codegen` stays module-free: callers (such as
-//! `nve-cli`) pass `&nve_canvas::DRAW_LIST_CODEC_DESC` or any other stream descriptor.
+//! static `packages/core/host-*` runtimes. `nativeview-codegen` stays module-free: callers (such as
+//! `nativeview-cli`) pass `&nativeview_canvas::DRAW_LIST_CODEC_DESC` or any other stream descriptor.
 
 mod model;
 
 use askama::Template;
-use nve_codec::{FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
+use nativeview_codec::{FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
 
 use super::model::U64Split;
 use super::{CXX, DART, JAVA, SWIFT, TS, render};
@@ -301,7 +301,7 @@ struct CxxFlatOpCodec<'a> {
 #[template(path = "swift/FlatOpCodec.swift", escape = "none")]
 struct SwiftFlatOpCodec<'a> {
     m: &'a FlatOpStreamModel<'a>,
-    import_nve_host: bool,
+    import_nv_host: bool,
 }
 
 #[derive(Template)]
@@ -332,18 +332,18 @@ pub fn generate_flat_op_codec_files(
     let m = FlatOpStreamModel::new(desc)?;
     generate_flat_op_codec_files_with_targets(
         &m,
-        (format!("{SWIFT}/Sources/NveHost/Nve{}.generated.swift", m.name), false),
+        (format!("{SWIFT}/Sources/NativeViewHost/Nv{}.generated.swift", m.name), false),
         Some((
-            "dev.nve.host.generated",
-            format!("{JAVA}/main/java/dev/nve/host/generated/Nve{}.java", m.name),
+            "io.github.nativeview.host.generated",
+            format!("{JAVA}/main/java/io/github/nativeview/host/generated/Nv{}.java", m.name),
         )),
-        format!("{DART}/lib/nve_{}.generated.dart", m.snake),
+        format!("{DART}/lib/nv_{}.generated.dart", m.snake),
     )
 }
 
 /// Generates flat word-op stream decoders for module `cap_dir`, placing:
-/// - Swift inside `packages/modules/<cap_dir>/apple/Sources/<swift_target>/` with `import NveHost`
-///   when `swift_target` is set (else `packages/core/host-swift/Sources/NveHost/`),
+/// - Swift inside `packages/modules/<cap_dir>/apple/Sources/<swift_target>/` with `import NativeViewHost`
+///   when `swift_target` is set (else `packages/core/host-swift/Sources/NativeViewHost/`),
 /// - Java inside `<java_package>.generated` under `packages/modules/<cap_dir>/android/` when
 ///   `java_package` is set,
 /// - Dart inside `packages/modules/<cap_dir>/dart/lib/src/`.
@@ -356,22 +356,22 @@ pub fn generate_flat_op_codec_files_for_module(
     let m = FlatOpStreamModel::new(desc)?;
     let swift_target_pair = match swift_target {
         Some(target) => (
-            format!("packages/modules/{cap_dir}/apple/Sources/{target}/Nve{}.generated.swift", m.name),
+            format!("packages/modules/{cap_dir}/apple/Sources/{target}/Nv{}.generated.swift", m.name),
             true,
         ),
-        None => (format!("{SWIFT}/Sources/NveHost/Nve{}.generated.swift", m.name), false),
+        None => (format!("{SWIFT}/Sources/NativeViewHost/Nv{}.generated.swift", m.name), false),
     };
     let java_target = java_package.map(|pkg| {
         let pkg_path = pkg.replace('.', "/");
         (
             format!("{pkg}.generated"),
             format!(
-                "packages/modules/{cap_dir}/android/src/main/java/{pkg_path}/generated/Nve{}.java",
+                "packages/modules/{cap_dir}/android/src/main/java/{pkg_path}/generated/Nv{}.java",
                 m.name
             ),
         )
     });
-    let dart_path = format!("packages/modules/{cap_dir}/dart/lib/src/nve_{}.generated.dart", m.snake);
+    let dart_path = format!("packages/modules/{cap_dir}/dart/lib/src/nv_{}.generated.dart", m.snake);
     generate_flat_op_codec_files_with_targets(
         &m,
         swift_target_pair,
@@ -382,23 +382,23 @@ pub fn generate_flat_op_codec_files_for_module(
 
 fn generate_flat_op_codec_files_with_targets(
     m: &FlatOpStreamModel<'_>,
-    (swift_path, import_nve_host): (String, bool),
+    (swift_path, import_nv_host): (String, bool),
     java_target: Option<(&str, String)>,
     dart_path: String,
 ) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut files = Vec::with_capacity(5);
     files.push(render(
         &CxxFlatOpCodec { m },
-        format!("{CXX}/include/nve/generated/nve_{}.generated.hpp", m.snake),
+        format!("{CXX}/include/nv/generated/nv_{}.generated.hpp", m.snake),
     )?);
-    files.push(render(&SwiftFlatOpCodec { m, import_nve_host }, swift_path)?);
+    files.push(render(&SwiftFlatOpCodec { m, import_nv_host }, swift_path)?);
     if let Some((package, path)) = java_target {
         files.push(render(&JavaFlatOpCodec { package, m }, path)?);
     }
     files.push(render(&DartFlatOpCodec { m }, dart_path)?);
     files.push(render(
         &TsFlatOpCodec { m },
-        format!("{TS}/src/generated/nve_{}.generated.ts", m.snake),
+        format!("{TS}/src/generated/nv_{}.generated.ts", m.snake),
     )?);
     Ok(files)
 }

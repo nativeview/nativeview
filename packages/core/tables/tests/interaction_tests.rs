@@ -1,15 +1,15 @@
-//! Deep unit & edge-case tests for `nve_tables::interaction` and table-generic `RowPatch`.
+//! Deep unit & edge-case tests for `nativeview_tables::interaction` and table-generic `RowPatch`.
 
 use std::mem::{align_of, size_of};
 
-use nve_abi::ColorRgba;
-use nve_tables::interaction::{
+use nativeview_abi::ColorRgba;
+use nativeview_tables::interaction::{
     visit_state_rules_in_cascade, CursorKind, InteractionState, StateStyleRule,
 };
-use nve_tables::tables::Interaction;
-use nve_tables::tables::{Display, Layout, StateRules, StateRulesView, Visual};
-use nve_tables::{RowPatch, StylePatchExt};
-use nve_store::{FlatResource, Length, Rgba, ValidatedWords};
+use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{Display, Layout, StateRules, StateRulesView, Visual};
+use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_store::{FlatResource, Length, Rgba, ValidatedWords};
 
 /// Every patch `visit_state_rules_in_cascade` yields for `state`, merged in visit order (later
 /// patches win), so assertions read the cascade's own output.

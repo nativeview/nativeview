@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-svg-android"
+rootProject.name = "nativeview-svg-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

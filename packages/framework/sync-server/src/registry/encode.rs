@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, PeerId, VersionVector};
-use nve_sync::{
+use nativeview_interop::crdt::{CrdtRecord, NvCrdtDelta, PeerId, VersionVector};
+use nativeview_sync::{
     encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
     PresenceOp, PresenceTable, PresenceTickScratch, RoomId, SessionId, SyncBody, SyncError,
     SyncFrame, MAX_PRESENCE_FRAME_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_wire_core::{NVE_WIRE_HEADER_SIZE, NVE_WIRE_TRAILER_SIZE};
+use nativeview_wire_core::{NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE};
 use tokio::sync::mpsc;
 
 /// Current wall-clock time in milliseconds since UNIX epoch (monotonic-safe fallback `1`).
@@ -60,7 +60,7 @@ impl SyncPresenceTickScratch {
         Self {
             presence: PresenceTickScratch::with_capacity(max_peers),
             wire_frame_buf: Vec::with_capacity(
-                NVE_WIRE_HEADER_SIZE + MAX_PRESENCE_FRAME_BYTES + NVE_WIRE_TRAILER_SIZE,
+                NV_WIRE_HEADER_SIZE + MAX_PRESENCE_FRAME_BYTES + NV_WIRE_TRAILER_SIZE,
             ),
             sessions: Vec::with_capacity(max_peers),
         }
@@ -103,7 +103,7 @@ pub(crate) fn encode_ui_delta_bytes(
     vv: VersionVector,
     records: Vec<CrdtRecord>,
 ) -> Result<Bytes, SyncError> {
-    let delta = NveCrdtDelta::new(sender, vv, records);
+    let delta = NvCrdtDelta::new(sender, vv, records);
     SyncFrame::new(room_id, SyncBody::SyncDelta { room_epoch, delta }).encode_bytes()
 }
 
@@ -112,8 +112,8 @@ pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u
         header: PresenceEntryHeader {
             peer_id,
             seq: 0,
-            cursor_x_bits: nve_codec::CANONICAL_F32_NAN_BITS,
-            cursor_y_bits: nve_codec::CANONICAL_F32_NAN_BITS,
+            cursor_x_bits: nativeview_codec::CANONICAL_F32_NAN_BITS,
+            cursor_y_bits: nativeview_codec::CANONICAL_F32_NAN_BITS,
             flags: PRESENCE_FLAG_LEAVING,
             meta_len: 0,
         },

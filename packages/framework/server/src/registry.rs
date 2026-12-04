@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use http::HeaderMap;
-use nve_rpc::{
+use nativeview_rpc::{
     assert_valid_procedure_name, Action, BoxFuture, CacheTag, CborCodec, CodecError, DomainStatus,
     Effect, EffectKind, FieldErrors, FormDecode, FormPairs, MaybeSend, MaybeSync, ProcId,
     Procedure, RpcCodec, RpcStatus, TagSink,
 };
 
-/// Dynamic invalidation collector carried inside [`Cx`] for [`nve_rpc::Action`] procedures.
+/// Dynamic invalidation collector carried inside [`Cx`] for [`nativeview_rpc::Action`] procedures.
 ///
 /// Queries receive [`TagCollector::noop`] (`None`, 0 heap allocations); actions receive a single
 /// `Arc<Mutex<TagSink>>` (1 heap allocation for up to 8 tags).
@@ -34,7 +34,7 @@ impl TagCollector {
         }
     }
 
-    /// Records a cache tag to be emitted in the response `Nve-Invalidate` header.
+    /// Records a cache tag to be emitted in the response `Nv-Invalidate` header.
     #[inline]
     pub(crate) fn invalidate(&self, tag: impl CacheTag) {
         if let Some(lock) = &self.inner {
@@ -99,19 +99,19 @@ impl<S, U> Cx<S, U> {
         }
     }
 
-    /// Marks `tag` as invalidated in this action's `Nve-Invalidate` response header.
+    /// Marks `tag` as invalidated in this action's `Nv-Invalidate` response header.
     #[inline]
     pub fn invalidate(&self, tag: impl CacheTag) {
         self.tags.invalidate(tag);
     }
 
-    /// Marks every tag in `tags` as invalidated in this action's `Nve-Invalidate` response header.
+    /// Marks every tag in `tags` as invalidated in this action's `Nv-Invalidate` response header.
     #[inline]
     pub fn invalidate_many<T: CacheTag>(&self, tags: impl IntoIterator<Item = T>) {
         self.tags.invalidate_many(tags);
     }
 
-    /// Emits wildcard `Nve-Invalidate: *`, instructing clients to invalidate all cached queries.
+    /// Emits wildcard `Nv-Invalidate: *`, instructing clients to invalidate all cached queries.
     #[inline]
     pub fn invalidate_all(&self) {
         self.tags.mark_all();

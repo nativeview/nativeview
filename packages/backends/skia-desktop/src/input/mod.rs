@@ -2,11 +2,11 @@
 //! (`PointerDown`/`Move`/`Up`/`Enter`/`Leave`/`Cancel`, declarative capture, and `Press`-on-release)
 //! lives in [`crate::pointer`].
 
-use nve_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs};
-use nve_backend_skia::{FocusModality, InteractionState};
-use nve_engine::ext::input::{annotate_pointer_norms, PointerGeometry};
-use nve_engine::LayoutRect;
-use nve_store::NodeStore;
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs};
+use nativeview_backend_skia::{FocusModality, InteractionState};
+use nativeview_engine::ext::input::{annotate_pointer_norms, PointerGeometry};
+use nativeview_engine::LayoutRect;
+use nativeview_store::NodeStore;
 
 use crate::session::{now_us, DesktopSession, ShellSkiaBackend};
 use crate::{DesktopApp, DesktopHostError};
@@ -47,17 +47,17 @@ impl PointerGeometry for SkiaPointerGeometry<'_> {
 
 #[inline]
 pub(crate) fn is_focusable(backend: &ShellSkiaBackend, store: &NodeStore, id: NodeId) -> bool {
-    nve_engine::is_focusable_node(store, &backend.layout_tree().scene().style_cascade(), id)
+    nativeview_engine::is_focusable_node(store, &backend.layout_tree().scene().style_cascade(), id)
 }
 
 /// Focus target of a primary press on press hit `hit` (the deepest painted node;
-/// [`nve_engine::press_focus_target`]).
+/// [`nativeview_engine::press_focus_target`]).
 pub(crate) fn press_focus_at(
     store: &NodeStore,
     backend: &ShellSkiaBackend,
     hit: Option<NodeId>,
 ) -> Option<NodeId> {
-    nve_engine::press_focus_target(
+    nativeview_engine::press_focus_target(
         store,
         &backend.layout_tree().scene().style_cascade(),
         hit,
@@ -174,7 +174,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             y,
             delta_x,
             delta_y,
-            nve_layout::ScrollInputKind::Instant,
+            nativeview_layout::ScrollInputKind::Instant,
         )
     }
 }

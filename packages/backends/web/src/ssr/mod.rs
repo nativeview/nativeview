@@ -9,11 +9,11 @@ pub mod variants;
 
 use core::fmt::Write as _;
 
-use nve_abi::Xxh64Hasher;
-use nve_tables::tables::TextContent;
-use nve_store::{NodeId, NodeStore};
+use nativeview_abi::Xxh64Hasher;
+use nativeview_tables::tables::TextContent;
+use nativeview_store::{NodeId, NodeStore};
 
-use crate::css::{write_compositor_css, NVE_BASE_RESET_CSS};
+use crate::css::{write_compositor_css, NV_BASE_RESET_CSS};
 use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::html::{
     close_html_element, is_void_html_tag, push_attr_escaped, push_style_css_escaped,
@@ -36,7 +36,7 @@ pub struct SsrOutput {
 }
 
 impl SsrOutput {
-    /// Serializes this output's `<style data-nve-ssr[ nonce] data-nve-hashes="...">...</style>`
+    /// Serializes this output's `<style data-nv-ssr[ nonce] data-nv-hashes="...">...</style>`
     /// tag with `</style` breakout escaping (reused by embedded island Frame-0 SSR).
     pub fn style_tag(&self, nonce: Option<&str>) -> String {
         let mut out = String::with_capacity(self.style_css.len() + 96);
@@ -69,7 +69,7 @@ impl SsrDocumentOptions {
     }
 }
 
-/// Appends `hashes` comma-joined and attribute-escaped (`data-nve-hashes="..."` payload).
+/// Appends `hashes` comma-joined and attribute-escaped (`data-nv-hashes="..."` payload).
 pub(crate) fn push_hashes_csv(hashes: &[String], out: &mut String) {
     for (i, h) in hashes.iter().enumerate() {
         if i > 0 {
@@ -79,21 +79,21 @@ pub(crate) fn push_hashes_csv(hashes: &[String], out: &mut String) {
     }
 }
 
-/// Appends `<style data-nve-base[ nonce]>` with breakout-escaped reset CSS.
+/// Appends `<style data-nv-base[ nonce]>` with breakout-escaped reset CSS.
 pub(crate) fn push_base_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut String) {
-    out.push_str("<style data-nve-base");
+    out.push_str("<style data-nv-base");
     write_style_nonce_attr(nonce, out);
     out.push('>');
     push_style_css_escaped(ssr.base_css, out);
     out.push_str("</style>");
 }
 
-/// Appends `<style data-nve-ssr[ nonce] data-nve-hashes="...">` with breakout-escaped structural
+/// Appends `<style data-nv-ssr[ nonce] data-nv-hashes="...">` with breakout-escaped structural
 /// CSS. Always emitted (even empty) so every SSR/SSG document exposes one stable hydration anchor.
 pub(crate) fn push_ssr_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut String) {
-    out.push_str("<style data-nve-ssr");
+    out.push_str("<style data-nv-ssr");
     write_style_nonce_attr(nonce, out);
-    out.push_str(" data-nve-hashes=\"");
+    out.push_str(" data-nv-hashes=\"");
     push_hashes_csv(&ssr.rule_hashes, out);
     out.push_str("\">");
     push_style_css_escaped(&ssr.style_css, out);
@@ -101,7 +101,7 @@ pub(crate) fn push_ssr_style_tag(ssr: &SsrOutput, nonce: Option<&str>, out: &mut
 }
 
 impl WebBackend {
-    /// Computes a deterministic XXH64 structural hash of `store` for `data-nve-ssr-hash`.
+    /// Computes a deterministic XXH64 structural hash of `store` for `data-nv-ssr-hash`.
     pub fn compute_ssr_tree_hash(&self, store: &NodeStore) -> u64 {
         let mut hash = Xxh64Hasher::new(0);
         let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, true)];
@@ -144,7 +144,7 @@ impl WebBackend {
         let _ = self.emit_ssr_node(store, NodeId::ROOT, root_hash, &mut sheet, &mut html, None);
         let (style_css, rule_hashes) = sheet.serialize_css();
         SsrOutput {
-            base_css: NVE_BASE_RESET_CSS,
+            base_css: NV_BASE_RESET_CSS,
             style_css,
             rule_hashes,
             html,
@@ -204,8 +204,8 @@ impl WebBackend {
         doc
     }
 
-    /// Emits `id`'s element subtree. With `stream`, every `data-nve-stream-slot` root is wrapped in
-    /// `<slot name="nve-slot-{id}">` after Declarative Shadow DOM placement validation.
+    /// Emits `id`'s element subtree. With `stream`, every `data-nv-stream-slot` root is wrapped in
+    /// `<slot name="nv-slot-{id}">` after Declarative Shadow DOM placement validation.
     pub(crate) fn emit_ssr_node<'s>(
         &self,
         store: &'s NodeStore,
@@ -229,9 +229,9 @@ impl WebBackend {
 
         out.push('<');
         out.push_str(tag);
-        let _ = write!(out, " data-nve-id=\"{}\"", id.raw());
+        let _ = write!(out, " data-nv-id=\"{}\"", id.raw());
         if id == NodeId::ROOT {
-            let _ = write!(out, " data-nve-ssr-hash=\"{root_hash:016x}\"");
+            let _ = write!(out, " data-nv-ssr-hash=\"{root_hash:016x}\"");
         }
         if !resolved.classes.is_empty() {
             write_attr("class", &resolved.classes, out);
@@ -268,7 +268,7 @@ impl WebBackend {
 
         // Core table attributes: DebugId, Accessibility, Interaction
         write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
-        // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nve-html-hash="<xxh64>"`.
+        // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nv-html-hash="<xxh64>"`.
         let void_tag = is_void_html_tag(tag);
         let mut plugin_inner = String::new();
         let mut suppressed_children = false;
@@ -280,7 +280,7 @@ impl WebBackend {
                 })
                 .is_some();
             if suppressed_children {
-                let hash = nve_abi::xxh64(plugin_inner.as_bytes(), 0);
+                let hash = nativeview_abi::xxh64(plugin_inner.as_bytes(), 0);
                 let _ = write!(out, " {}=\"{hash:016x}\"", crate::table_system::INNER_HTML_HASH_ATTR);
             }
         }

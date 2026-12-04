@@ -1,5 +1,5 @@
-//! Loopback `127.0.0.1:0` JSON-line control server and CLI handlers for `nve dev wait` and
-//! `nve dev status`.
+//! Loopback `127.0.0.1:0` JSON-line control server and CLI handlers for `nv dev wait` and
+//! `nv dev status`.
 
 use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -33,7 +33,7 @@ impl DevControlServer {
         let active = Arc::new(AtomicUsize::new(0));
 
         let _ = std::thread::Builder::new()
-            .name("nve-dev-control".to_owned())
+            .name("nv-dev-control".to_owned())
             .spawn(move || {
                 while !stop_ref.load(Ordering::Acquire) {
                     match listener.accept() {
@@ -48,7 +48,7 @@ impl DevControlServer {
                             let c = Arc::clone(&coord);
                             let active_ref = Arc::clone(&active);
                             if std::thread::Builder::new()
-                                .name("nve-dev-control-req".to_owned())
+                                .name("nv-dev-control-req".to_owned())
                                 .spawn(move || {
                                     handle_control_conn(stream, &c);
                                     active_ref.fetch_sub(1, Ordering::AcqRel);
@@ -116,7 +116,7 @@ fn handle_control_conn(stream: TcpStream, coord: &DevCoordinator) {
     }
 }
 
-/// Sends one [`ControlRequest`] to a live `nve dev` session over its loopback control socket.
+/// Sends one [`ControlRequest`] to a live `nv dev` session over its loopback control socket.
 pub(crate) fn send_control_request(
     session: &DevSessionInfo,
     req: &ControlRequest,
@@ -127,7 +127,7 @@ pub(crate) fn send_control_request(
         .parse()
         .map_err(|e| format!("invalid control_addr '{}': {e}", session.control_addr))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|e| format!("failed to connect to `nve dev` control socket {addr}: {e}"))?;
+        .map_err(|e| format!("failed to connect to `nv dev` control socket {addr}: {e}"))?;
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(read_timeout));
     let mut payload =
@@ -146,7 +146,7 @@ pub(crate) fn send_control_request(
     serde_json::from_str(line.trim()).map_err(|e| format!("decode control response: {e}"))
 }
 
-/// Executes `nve dev wait` and returns the exit code (`0` = ok, `1` = build/host error, `2` = timeout/unavailable).
+/// Executes `nv dev wait` and returns the exit code (`0` = ok, `1` = build/host error, `2` = timeout/unavailable).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_dev_wait(
     target_dir: &Path,
@@ -167,7 +167,7 @@ pub(crate) fn run_dev_wait(
                     serde_json::json!({ "ok": false, "status": "not_running", "error": err })
                 );
             } else {
-                eprintln!("nve dev wait: {err}");
+                eprintln!("nv dev wait: {err}");
             }
             return 2;
         }
@@ -216,14 +216,14 @@ pub(crate) fn run_dev_wait(
                     serde_json::json!({ "ok": false, "status": "control_error", "error": err })
                 );
             } else {
-                eprintln!("nve dev wait: {err}");
+                eprintln!("nv dev wait: {err}");
             }
             2
         }
     }
 }
 
-/// Executes `nve dev status` and returns the exit code (`0` = live, `2` = not running).
+/// Executes `nv dev status` and returns the exit code (`0` = live, `2` = not running).
 pub(crate) fn run_dev_status(
     target_dir: &Path,
     repo_root: &Path,
@@ -239,7 +239,7 @@ pub(crate) fn run_dev_status(
                     serde_json::json!({ "ok": false, "status": "not_running", "error": err })
                 );
             } else {
-                eprintln!("nve dev status: {err}");
+                eprintln!("nv dev status: {err}");
             }
             return 2;
         }
@@ -258,7 +258,7 @@ pub(crate) fn run_dev_status(
                     println!("{text}");
                 }
             } else {
-                println!("nve dev session '{}' (pid {}):", session.package, session.pid);
+                println!("nv dev session '{}' (pid {}):", session.package, session.pid);
                 println!("  ws:      {}", session.ws_url);
                 if let Some(ref web) = session.web_url {
                     println!("  web:     {web}");
@@ -286,7 +286,7 @@ pub(crate) fn run_dev_status(
                     })
                 );
             } else {
-                eprintln!("nve dev status: {err}");
+                eprintln!("nv dev status: {err}");
             }
             2
         }
@@ -327,7 +327,7 @@ fn print_human_wait_response(resp: &ControlResponse) {
     }
 }
 
-/// Rejects daemon-only `nve dev` flags when a client subcommand (`wait` / `status`) is invoked.
+/// Rejects daemon-only `nv dev` flags when a client subcommand (`wait` / `status`) is invoked.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_dev_subcommand_flags(
     action: &crate::DevAction,
@@ -346,8 +346,8 @@ pub(crate) fn validate_dev_subcommand_flags(
     auto_ports: bool,
 ) -> Result<(), String> {
     let sub = match action {
-        crate::DevAction::Wait { .. } => "nve dev wait",
-        crate::DevAction::Status { .. } => "nve dev status",
+        crate::DevAction::Wait { .. } => "nv dev wait",
+        crate::DevAction::Status { .. } => "nv dev status",
     };
     let rejected: &[(&str, bool)] = &[
         ("--sdk-root", sdk_root.is_some()),
@@ -384,7 +384,7 @@ fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
     path.ancestors().skip(1).find(|a| a.is_dir()).map(Path::to_path_buf)
 }
 
-/// Resolves `(session_root, target_dir)` for `nve dev wait` / `nve dev status`, checking
+/// Resolves `(session_root, target_dir)` for `nv dev wait` / `nv dev status`, checking
 /// `app_path` and the first `wait_paths` entry before falling back to `cwd`.
 pub(crate) fn resolve_dev_client_workspace_dirs_from(
     app_path: Option<&Path>,

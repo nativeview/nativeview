@@ -1,4 +1,4 @@
-//! `nve build`, `nve run`, and `nve xcframework` subcommands.
+//! `nv build`, `nv run`, and `nv xcframework` subcommands.
 
 pub(crate) mod android;
 pub(crate) mod apple;

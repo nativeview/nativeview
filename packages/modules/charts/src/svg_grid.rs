@@ -23,7 +23,7 @@ fn write_web_tile_open(
         && opts.selected == Some(ChartSelection::new(group_idx as u16, item_idx as u16));
     let _ = write!(
         out,
-        "<g class=\"nve-ch-tile\" tabindex=\"0\" data-nve-chart-group=\"{group_idx}\" data-nve-chart-item=\"{item_idx}\""
+        "<g class=\"nv-ch-tile\" tabindex=\"0\" data-nv-chart-group=\"{group_idx}\" data-nv-chart-item=\"{item_idx}\""
     );
     if opts.interactive {
         let pressed = if is_selected { "true" } else { "false" };
@@ -74,7 +74,7 @@ pub(crate) fn emit_treemap(
             let slot = ChartColorSlot::from_u8(s);
             let _ = write!(
                 out,
-                "<pattern id=\"nve-ch-{hash:016x}-h{s}\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"8\" stroke=\""
+                "<pattern id=\"nv-ch-{hash:016x}-h{s}\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"8\" stroke=\""
             );
             mode.write_color(slot, out);
             out.push_str("\" stroke-opacity=\"0.38\" stroke-width=\"2\"/></pattern>");
@@ -86,7 +86,7 @@ pub(crate) fn emit_treemap(
                 let clip_w = (hw - 6.0).max(1.0);
                 let _ = write!(
                     out,
-                    "<clipPath id=\"nve-ch-{hash:016x}-p{gi}\"><rect x=\"{:.1}\" y=\"{pill_y:.1}\" width=\"{clip_w:.1}\" height=\"{pill_h:.1}\"/></clipPath>",
+                    "<clipPath id=\"nv-ch-{hash:016x}-p{gi}\"><rect x=\"{:.1}\" y=\"{pill_y:.1}\" width=\"{clip_w:.1}\" height=\"{pill_h:.1}\"/></clipPath>",
                     hx + 4.0
                 );
             }
@@ -97,7 +97,7 @@ pub(crate) fn emit_treemap(
                 if tw >= 1.0 && th >= 1.0 {
                     let _ = write!(
                         out,
-                        "<clipPath id=\"nve-ch-{hash:016x}-t{ti}\"><rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\"/></clipPath>"
+                        "<clipPath id=\"nv-ch-{hash:016x}-t{ti}\"><rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\"/></clipPath>"
                     );
                 }
             }
@@ -134,7 +134,7 @@ pub(crate) fn emit_treemap(
             out.push_str("\" fill-opacity=\"0.20\"/>");
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-p{gi})\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"",
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nv-ch-{hash:016x}-p{gi})\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"",
                 hx + 11.0,
                 pill_y + pill_h * 0.72
             );
@@ -173,7 +173,7 @@ pub(crate) fn emit_treemap(
             let slot_id = tile.color_slot as u8;
             let _ = write!(
                 out,
-                "<rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\" fill=\"url(#nve-ch-{hash:016x}-h{slot_id})\"/>"
+                "<rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\" fill=\"url(#nv-ch-{hash:016x}-h{slot_id})\"/>"
             );
         }
 
@@ -188,7 +188,7 @@ pub(crate) fn emit_treemap(
             let short = truncate_label(&item.label, max_c);
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-t{ti})\" font-family=\"{SANS_FONT}\" font-size=\"{font_sz}\" font-weight=\"600\" fill=\"",
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nv-ch-{hash:016x}-t{ti})\" font-family=\"{SANS_FONT}\" font-size=\"{font_sz}\" font-weight=\"600\" fill=\"",
                 tx + pad_x,
                 ty + baseline_dy
             );
@@ -202,7 +202,7 @@ pub(crate) fn emit_treemap(
             let short = truncate_label(&item.detail, max_c);
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-t{ti})\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"",
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nv-ch-{hash:016x}-t{ti})\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"",
                 tx + 6.0,
                 ty + 29.0
             );

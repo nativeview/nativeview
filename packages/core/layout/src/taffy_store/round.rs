@@ -2,10 +2,10 @@
 //! committed `@container` env of every box (honoring containing-block hoisting for
 //! `position: absolute | fixed`, whose `@container` env still follows the flat-tree ancestor).
 
-use nve_engine::{InteractionTracker, LayoutRect};
-use nve_store::{NodeId, NodeStore};
-use nve_tables::container::ContainerEnv;
-use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayout};
+use nativeview_engine::{InteractionTracker, LayoutRect};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::container::ContainerEnv;
+use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Layout as NvLayout};
 
 use crate::ResolvedBoxEdges;
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
@@ -60,8 +60,8 @@ impl TaffyStoreLayout {
             interaction.is_some() && flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH);
         if !needs_resp && !needs_state {
             let mut effective =
-                EffectiveBox::from_layout(store, id, store.try_row::<NveLayout>(id), false);
-            if effective.display == NveDisplay::None {
+                EffectiveBox::from_layout(store, id, store.try_row::<NvLayout>(id), false);
+            if effective.display == NvDisplay::None {
                 effective.container_type = ContainerType::Normal;
             }
             return effective;

@@ -14,7 +14,7 @@
 //!
 //! Steady-state rewrites therefore perform zero heap allocations and zero per-node `Vec`s.
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 /// Holes below this many slots are never worth a compaction pass.
 const MIN_COMPACT_DEAD_SLOTS: usize = 64;

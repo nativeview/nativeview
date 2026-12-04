@@ -11,7 +11,7 @@ pub use store::CoreIssueStore;
 use minicbor::decode::Error as DecodeError;
 use minicbor::encode::{Error as EncodeError, Write as EncodeWrite};
 use minicbor::{Decode, Decoder, Encode, Encoder};
-use nve_rpc::{
+use nativeview_rpc::{
     procedures, CacheTag, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, Tag64,
 };
 
@@ -536,7 +536,7 @@ procedures! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_rpc::{CborCodec, RpcCodec};
+    use nativeview_rpc::{CborCodec, RpcCodec};
 
     #[test]
     fn workspace_stats_cbor_roundtrip_and_query_parsers() {

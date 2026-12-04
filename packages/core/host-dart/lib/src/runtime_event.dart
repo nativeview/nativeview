@@ -1,16 +1,16 @@
-/// Uniform pointer-free 64-byte `NveEvent` value representation (web- and FFI-safe).
+/// Uniform pointer-free 64-byte `NvEvent` value representation (web- and FFI-safe).
 library;
 
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
 import 'key64.dart';
 
 const int _modMask = 0x1F;
 const int _internalFramingMask =
-    nveEventFlagUtf8Bytes | nveEventFlagInlineKeyUtf8 | nveEventFlagCustomNamed | nveEventFlagKeySplitBytes;
+    nvEventFlagUtf8Bytes | nvEventFlagInlineKeyUtf8 | nvEventFlagCustomNamed | nvEventFlagKeySplitBytes;
 
-/// One uniform 64-byte `NveEvent` record with its decoded payload (web- and FFI-safe).
+/// One uniform 64-byte `NvEvent` record with its decoded payload (web- and FFI-safe).
 final class RuntimeEvent {
   const RuntimeEvent({
     required this.table,
@@ -41,11 +41,11 @@ final class RuntimeEvent {
         _hasUtf8Text = hasUtf8Text,
         _isRawTable = isRawTable;
 
-  /// App-defined named custom event (`nve.custom` + `CUSTOM_NAMED`).
+  /// App-defined named custom event (`nv.custom` + `CUSTOM_NAMED`).
   ///
   /// When dispatching, [data] (if provided) is sent verbatim; otherwise [value] (when non-null) is
-  /// encoded as `NveBinValue`. When drained, [data] holds the raw bytes and [value] holds the
-  /// decoded Dart object (or `null` when [data] is empty or not valid `NveBinValue`).
+  /// encoded as `NvBinValue`. When drained, [data] holds the raw bytes and [value] holds the
+  /// decoded Dart object (or `null` when [data] is empty or not valid `NvBinValue`).
   const RuntimeEvent.custom(
     int nodeId,
     String name, {
@@ -56,13 +56,13 @@ final class RuntimeEvent {
     int timestampUs = 0,
     Key64? timestamp,
   }) : this(
-          table: nveTableCustom,
+          table: nvTableCustom,
           event: 0,
           surfaceId: surfaceId,
           nodeId: nodeId,
           timestampUs: timestampUs,
           timestamp: timestamp,
-          flags: ((flags & ~_internalFramingMask) | nveEventFlagCustomNamed) & 0xFFFFFFFF,
+          flags: ((flags & ~_internalFramingMask) | nvEventFlagCustomNamed) & 0xFFFFFFFF,
           name: name,
           data: data,
           value: value,
@@ -70,8 +70,8 @@ final class RuntimeEvent {
 
   const RuntimeEvent.press(int nodeId, double x, double y, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
       : this(
-          table: nveTableInteraction,
-          event: 0, // NveInteractionEvent.press
+          table: nvTableInteraction,
+          event: 0, // NvInteractionEvent.press
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,
@@ -82,8 +82,8 @@ final class RuntimeEvent {
 
   const RuntimeEvent.longPress(int nodeId, double x, double y, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
       : this(
-          table: nveTableInteraction,
-          event: 1, // NveInteractionEvent.longPress
+          table: nvTableInteraction,
+          event: 1, // NvInteractionEvent.longPress
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,
@@ -94,8 +94,8 @@ final class RuntimeEvent {
 
   const RuntimeEvent.focus(int nodeId, {bool focused = true, int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
       : this(
-          table: nveTableInteraction,
-          event: focused ? 2 : 3, // NveInteractionEvent.focus / blur
+          table: nvTableInteraction,
+          event: focused ? 2 : 3, // NvInteractionEvent.focus / blur
           surfaceId: surfaceId,
           nodeId: nodeId,
           timestampUs: timestampUs,
@@ -106,7 +106,7 @@ final class RuntimeEvent {
   /// `flags`), [pointerButtons] is the pressed-button bitmask (`payload[3]` low 16 bits), and
   /// [pointerType] is `0 = mouse`, `1 = pen`, `2 = touch` (`payload[3]` bits 16..=23).
   RuntimeEvent.pointer(
-    NveInteractionEvent kind,
+    NvInteractionEvent kind,
     int nodeId,
     double x,
     double y, {
@@ -120,7 +120,7 @@ final class RuntimeEvent {
     int timestampUs = 0,
     Key64? timestamp,
   }) : this(
-          table: nveTableInteraction,
+          table: nvTableInteraction,
           event: kind.code,
           surfaceId: surfaceId,
           nodeId: nodeId,
@@ -130,8 +130,8 @@ final class RuntimeEvent {
           pointerButtons: pointerButtons & 0xFFFF,
           pointerType: pointerType & 0xFF,
           flags: (modifiers & _modMask) |
-              (((button & 7) << nveEventFlagButtonShift) & nveEventFlagButtonMask) |
-              (capture ? nveEventFlagCapture : 0),
+              (((button & 7) << nvEventFlagButtonShift) & nvEventFlagButtonMask) |
+              (capture ? nvEventFlagCapture : 0),
           timestampUs: timestampUs,
           timestamp: timestamp,
         );
@@ -145,8 +145,8 @@ final class RuntimeEvent {
     int timestampUs = 0,
     Key64? timestamp,
   }) : this(
-          table: nveTableInteraction,
-          event: 11, // NveInteractionEvent.wheel
+          table: nvTableInteraction,
+          event: 11, // NvInteractionEvent.wheel
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: dx,
@@ -159,7 +159,7 @@ final class RuntimeEvent {
   /// `keyDown` / `keyUp`: [key] is the W3C key value (`<= 16 B` UTF-8 packed inline in `payload[2..6]`,
   /// longer keys split in the byte arena), [code] is the physical key code.
   RuntimeEvent.key(
-    NveInteractionEvent kind,
+    NvInteractionEvent kind,
     int nodeId,
     String key,
     String code, {
@@ -170,14 +170,14 @@ final class RuntimeEvent {
     int timestampUs = 0,
     Key64? timestamp,
   }) : this(
-          table: nveTableInteraction,
+          table: nvTableInteraction,
           event: kind.code,
           surfaceId: surfaceId,
           nodeId: nodeId,
           key: key,
           code: code,
           keyCode: keyCode,
-          flags: (modifiers & _modMask) | (composing ? nveEventFlagComposing : 0),
+          flags: (modifiers & _modMask) | (composing ? nvEventFlagComposing : 0),
           timestampUs: timestampUs,
           timestamp: timestamp,
         );
@@ -193,8 +193,8 @@ final class RuntimeEvent {
     int timestampUs = 0,
     Key64? timestamp,
   }) : this(
-          table: nveTableScroll,
-          event: 0, // NveScrollEvent.scroll
+          table: nvTableScroll,
+          event: 0, // NvScrollEvent.scroll
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,
@@ -215,8 +215,8 @@ final class RuntimeEvent {
     int timestampUs = 0,
     Key64? timestamp,
   }) : this(
-          table: nveTableLayout,
-          event: 0, // NveLayoutEvent.layout
+          table: nvTableLayout,
+          event: 0, // NvLayoutEvent.layout
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,
@@ -268,7 +268,7 @@ final class RuntimeEvent {
           event: event,
           surfaceId: surfaceId,
           nodeId: nodeId,
-          flags: ((flags & ~_internalFramingMask) | nveEventFlagUtf8Bytes) & 0xFFFFFFFF,
+          flags: ((flags & ~_internalFramingMask) | nvEventFlagUtf8Bytes) & 0xFFFFFFFF,
           text: text,
           rawPayload: payload,
           timestampUs: timestampUs,
@@ -299,7 +299,7 @@ final class RuntimeEvent {
   final Object? value;
   final List<int>? rawPayload;
 
-  /// Whether this event carries validated UTF-8 text bytes (`NVE_EVENT_FLAG_UTF8_BYTES`).
+  /// Whether this event carries validated UTF-8 text bytes (`NV_EVENT_FLAG_UTF8_BYTES`).
   bool get hasUtf8Text => _hasUtf8Text;
 
   /// Whether this event was constructed via [RuntimeEvent.table] or [RuntimeEvent.tableText] and
@@ -309,14 +309,14 @@ final class RuntimeEvent {
   /// Exact 64-bit timestamp in microseconds (safe above 2^53 on Dart-web).
   Key64 get timestamp => _timestamp ?? Key64.fromInt(timestampUs);
 
-  NveInteractionEvent? get interaction => table == nveTableInteraction ? NveInteractionEvent.fromCode(event) : null;
-  NveScrollEvent? get scrollEvent => table == nveTableScroll ? NveScrollEvent.fromCode(event) : null;
-  NveLayoutEvent? get layoutEvent => table == nveTableLayout ? NveLayoutEvent.fromCode(event) : null;
-  bool get isCustom => table == nveTableCustom && (flags & nveEventFlagCustomNamed) != 0;
+  NvInteractionEvent? get interaction => table == nvTableInteraction ? NvInteractionEvent.fromCode(event) : null;
+  NvScrollEvent? get scrollEvent => table == nvTableScroll ? NvScrollEvent.fromCode(event) : null;
+  NvLayoutEvent? get layoutEvent => table == nvTableLayout ? NvLayoutEvent.fromCode(event) : null;
+  bool get isCustom => table == nvTableCustom && (flags & nvEventFlagCustomNamed) != 0;
 
   int get modifiers => flags & _modMask;
-  int get pointerButton => (flags & nveEventFlagButtonMask) >>> nveEventFlagButtonShift;
-  bool get isCapture => (flags & nveEventFlagCapture) != 0;
-  bool get isComposing => (flags & nveEventFlagComposing) != 0;
-  bool get bubbles => (flags & nveEventFlagNoBubble) == 0;
+  int get pointerButton => (flags & nvEventFlagButtonMask) >>> nvEventFlagButtonShift;
+  bool get isCapture => (flags & nvEventFlagCapture) != 0;
+  bool get isComposing => (flags & nvEventFlagComposing) != 0;
+  bool get bubbles => (flags & nvEventFlagNoBubble) == 0;
 }

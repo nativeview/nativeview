@@ -5,12 +5,12 @@
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::text::CosmicTextEngine;
-use nve_backend_skia::{PixelBuffer, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, Visual};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::text::CosmicTextEngine;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Visual};
 
 /// A `w x h` node at the origin with a white `width` border of `radius` over a black backdrop.
 struct Ring {
@@ -40,7 +40,7 @@ impl Ring {
             tx.commit_into(&mut changes);
         }
         let mut backend = SkiaBackend::with_layout_and_text_engine(
-            nve_layout::TaffyStoreLayout::new(),
+            nativeview_layout::TaffyStoreLayout::new(),
             Arc::new(CosmicTextEngine::new_without_system_fonts()),
         );
         let viewport = Viewport {

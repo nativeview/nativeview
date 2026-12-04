@@ -1,8 +1,8 @@
 //! Zero-allocation RPC call/reply/cancel views and reusable-buffer encoders backing
 //! [`crate::wire_codec`].
 
-use nve_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError};
-use nve_rpc::{ProcId, ReplyKind, Tag64};
+use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError};
+use nativeview_rpc::{ProcId, ReplyKind, Tag64};
 
 use crate::wire_codec::{
     RpcOp, TagIter, WireCodecError, MAX_RPC_CALL_HEADERS, MAX_RPC_HEADER_NAME_BYTES,
@@ -267,7 +267,7 @@ impl<'a> RpcReplyView<'a> {
     }
 }
 
-/// Zero-copy decoded message from `NveWireChannel::Rpc`.
+/// Zero-copy decoded message from `NvWireChannel::Rpc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RpcMessageView<'a> {
     Call(RpcCallView<'a>),

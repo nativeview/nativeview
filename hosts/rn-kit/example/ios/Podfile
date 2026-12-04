@@ -5,7 +5,7 @@ require Pod::Executable.execute_command('node', ['-p',
 platform :ios, '15.1'
 prepare_react_native_project!
 
-target 'NveRnKitExample' do
+target 'NvRnKitExample' do
   config = use_native_modules!
 
   use_react_native!(

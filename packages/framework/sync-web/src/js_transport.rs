@@ -14,23 +14,23 @@ use web_sys::{BinaryType, Event, MessageEvent, VisibilityState, WebSocket};
 use crate::config::{BrowserCapabilities, WebSyncError};
 
 #[wasm_bindgen(inline_js = r#"
-export function nveSyncCapabilities() {
+export function nvSyncCapabilities() {
   const hasWs = typeof globalThis.WebSocket === "function";
   const hasWt = typeof globalThis.WebTransport === "function";
   return (hasWs ? 1 : 0) | (hasWt ? 2 : 0);
 }
 
-export function nveSyncWallNowMs() {
+export function nvSyncWallNowMs() {
   return Date.now();
 }
 
-export function nveSyncMonoNowMs() {
+export function nvSyncMonoNowMs() {
   return (globalThis.performance && typeof globalThis.performance.now === "function")
     ? globalThis.performance.now()
     : Date.now();
 }
 
-export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDatagram, onClose) {
+export function nvStartWebTransport(url, certHash, onOpen, onStreamChunk, onDatagram, onClose) {
   let closed = false;
   let wt = null;
   let streamWriter = null;
@@ -114,19 +114,19 @@ export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDat
   };
 }
 
-export function nveWtSendReliable(handle, bytes) {
+export function nvWtSendReliable(handle, bytes) {
   return handle ? Boolean(handle.sendReliable(bytes)) : false;
 }
 
-export function nveWtSendDatagram(handle, bytes) {
+export function nvWtSendDatagram(handle, bytes) {
   return handle ? Boolean(handle.sendDatagram(bytes)) : false;
 }
 
-export function nveWtClose(handle) {
+export function nvWtClose(handle) {
   if (handle) handle.close();
 }
 
-export function nveStartPresenceLoop(intervalMs, onTick) {
+export function nvStartPresenceLoop(intervalMs, onTick) {
   let stopped = false;
   const ivId = setInterval(() => {
     if (stopped) return;
@@ -140,17 +140,17 @@ export function nveStartPresenceLoop(intervalMs, onTick) {
 }
 "#)]
 extern "C" {
-    #[wasm_bindgen(js_name = nveSyncCapabilities)]
-    fn nve_sync_capabilities() -> u32;
+    #[wasm_bindgen(js_name = nvSyncCapabilities)]
+    fn nv_sync_capabilities() -> u32;
 
-    #[wasm_bindgen(js_name = nveSyncWallNowMs)]
-    fn nve_sync_wall_now_ms() -> f64;
+    #[wasm_bindgen(js_name = nvSyncWallNowMs)]
+    fn nv_sync_wall_now_ms() -> f64;
 
-    #[wasm_bindgen(js_name = nveSyncMonoNowMs)]
-    fn nve_sync_mono_now_ms() -> f64;
+    #[wasm_bindgen(js_name = nvSyncMonoNowMs)]
+    fn nv_sync_mono_now_ms() -> f64;
 
-    #[wasm_bindgen(js_name = nveStartWebTransport)]
-    fn nve_start_webtransport(
+    #[wasm_bindgen(js_name = nvStartWebTransport)]
+    fn nv_start_webtransport(
         url: &str,
         cert_hash: Option<&[u8]>,
         on_open: &JsValue,
@@ -159,22 +159,22 @@ extern "C" {
         on_close: &JsValue,
     ) -> JsValue;
 
-    #[wasm_bindgen(js_name = nveWtSendReliable)]
-    fn nve_wt_send_reliable(handle: &JsValue, bytes: &[u8]) -> bool;
+    #[wasm_bindgen(js_name = nvWtSendReliable)]
+    fn nv_wt_send_reliable(handle: &JsValue, bytes: &[u8]) -> bool;
 
-    #[wasm_bindgen(js_name = nveWtSendDatagram)]
-    fn nve_wt_send_datagram(handle: &JsValue, bytes: &[u8]) -> bool;
+    #[wasm_bindgen(js_name = nvWtSendDatagram)]
+    fn nv_wt_send_datagram(handle: &JsValue, bytes: &[u8]) -> bool;
 
-    #[wasm_bindgen(js_name = nveWtClose)]
-    fn nve_wt_close(handle: &JsValue);
+    #[wasm_bindgen(js_name = nvWtClose)]
+    fn nv_wt_close(handle: &JsValue);
 
-    #[wasm_bindgen(js_name = nveStartPresenceLoop)]
-    fn nve_start_presence_loop(interval_ms: u32, on_tick: &JsValue) -> Function;
+    #[wasm_bindgen(js_name = nvStartPresenceLoop)]
+    fn nv_start_presence_loop(interval_ms: u32, on_tick: &JsValue) -> Function;
 }
 
 #[inline]
 pub(crate) fn detect_wasm_capabilities() -> BrowserCapabilities {
-    let bits = nve_sync_capabilities();
+    let bits = nv_sync_capabilities();
     let has_ws = (bits & 1) != 0;
     let has_wt = (bits & 2) != 0;
     BrowserCapabilities {
@@ -186,7 +186,7 @@ pub(crate) fn detect_wasm_capabilities() -> BrowserCapabilities {
 
 #[inline]
 pub(crate) fn wall_now_ms() -> u64 {
-    let raw = nve_sync_wall_now_ms();
+    let raw = nv_sync_wall_now_ms();
     if raw.is_finite() && raw >= 0.0 {
         raw as u64
     } else {
@@ -196,7 +196,7 @@ pub(crate) fn wall_now_ms() -> u64 {
 
 #[inline]
 pub(crate) fn mono_now_ms() -> u64 {
-    let raw = nve_sync_mono_now_ms();
+    let raw = nv_sync_mono_now_ms();
     if raw.is_finite() && raw >= 0.0 {
         raw as u64
     } else {
@@ -216,7 +216,7 @@ impl LiveBrowserTransport {
                 let _ = ws.socket.send_with_u8_array(bytes);
             }
             Self::Wt(wt) => {
-                let _ = nve_wt_send_reliable(&wt.handle, bytes);
+                let _ = nv_wt_send_reliable(&wt.handle, bytes);
             }
         }
     }
@@ -227,8 +227,8 @@ impl LiveBrowserTransport {
                 let _ = ws.socket.send_with_u8_array(bytes);
             }
             Self::Wt(wt) => {
-                if !nve_wt_send_datagram(&wt.handle, bytes) {
-                    let _ = nve_wt_send_reliable(&wt.handle, bytes);
+                if !nv_wt_send_datagram(&wt.handle, bytes) {
+                    let _ = nv_wt_send_reliable(&wt.handle, bytes);
                 }
             }
         }
@@ -237,7 +237,7 @@ impl LiveBrowserTransport {
     pub(crate) fn close(&self) {
         match self {
             Self::Ws(ws) => ws.close_quiet(),
-            Self::Wt(wt) => nve_wt_close(&wt.handle),
+            Self::Wt(wt) => nv_wt_close(&wt.handle),
         }
     }
 }
@@ -339,7 +339,7 @@ pub(crate) struct WtHandle {
 
 impl Drop for WtHandle {
     fn drop(&mut self) {
-        nve_wt_close(&self.handle);
+        nv_wt_close(&self.handle);
     }
 }
 
@@ -365,7 +365,7 @@ pub(crate) fn open_webtransport(
     }) as Box<dyn FnMut()>);
 
     let hash_slice = cert_hash.map(|h| h.as_slice());
-    let handle = nve_start_webtransport(
+    let handle = nv_start_webtransport(
         url,
         hash_slice,
         open_cb.as_ref(),
@@ -461,7 +461,7 @@ pub(crate) fn start_presence_loop(
     let tick_cb = Closure::wrap(Box::new(move || {
         on_tick();
     }) as Box<dyn FnMut()>);
-    let stop_fn = nve_start_presence_loop(interval_ms, tick_cb.as_ref());
+    let stop_fn = nv_start_presence_loop(interval_ms, tick_cb.as_ref());
     PresenceLoopGuard {
         stop_fn,
         _on_tick: tick_cb,

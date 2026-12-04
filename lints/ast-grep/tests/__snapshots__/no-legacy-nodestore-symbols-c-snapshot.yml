@@ -1,8 +1,8 @@
 id: no-legacy-nodestore-symbols-c
 snapshots:
-  "int c = NVE_HOST_CLASS_VIEW;\n":
+  "int c = NV_HOST_CLASS_VIEW;\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 8
       end: 27

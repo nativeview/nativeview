@@ -3,9 +3,9 @@
 //! live reaction triggers, and native System Video Effects UI launcher.
 
 use dioxus_signals::{ReadableExt, WritableExt};
-use nve_camera::{CameraReactionKind, CameraVideoEffectKind};
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_camera::{CameraReactionKind, CameraVideoEffectKind};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
     Separator,
 };
@@ -135,14 +135,14 @@ pub fn VideoEffectsCard(signals: CameraDemoSignals) -> Element {
             gap: Some(12.0),
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.heading.size)
                         .line_height_ratio(theme.typography.heading.line_height)
                         .font_weight(700)
@@ -150,7 +150,7 @@ pub fn VideoEffectsCard(signals: CameraDemoSignals) -> Element {
                     "OS Video Effects & Reactions"
                 }
                 view {
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                     if effects.center_stage_active {
                         Badge { label: "CS Active", variant: BadgeVariant::Accent }
                     }
@@ -182,7 +182,7 @@ pub fn VideoEffectsCard(signals: CameraDemoSignals) -> Element {
 
             // Effect toggles (Center Stage works publicly; Portrait/Studio/BG/Reactions via macOS Control Center protocol)
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-effect-center-stage".to_owned()),
                     variant: if effects.center_stage_enabled { ButtonVariant::Primary } else { ButtonVariant::Outline },
@@ -258,7 +258,7 @@ pub fn VideoEffectsCard(signals: CameraDemoSignals) -> Element {
 
             // Intensity & Background Preset controls
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-portrait-aperture".to_owned()),
                     variant: ButtonVariant::Outline,
@@ -327,7 +327,7 @@ pub fn VideoEffectsCard(signals: CameraDemoSignals) -> Element {
 
             // Manual Reaction triggers
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                 for (id, kind, label) in REACTION_BUTTONS {
                     {
                         let h = h_react.clone();

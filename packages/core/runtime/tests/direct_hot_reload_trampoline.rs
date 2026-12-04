@@ -1,12 +1,12 @@
 //! Tier-2 hot-reload mid-flight async & push-event torture test for Direct-First Hybrid FFI.
 //!
-//! Compiles two real `cdylib`s (`Gen1`, `Gen2`) exporting `NVE_IFACE_SURFACE`, `NVE_IFACE_DEV`,
-//! and `NVE_IFACE_DIRECT_HOST` (ID 6), attaches `Gen1` to `SurfaceRuntime`, launches 16 concurrent
+//! Compiles two real `cdylib`s (`Gen1`, `Gen2`) exporting `NV_IFACE_SURFACE`, `NV_IFACE_DEV`,
+//! and `NV_IFACE_DIRECT_HOST` (ID 6), attaches `Gen1` to `SurfaceRuntime`, launches 16 concurrent
 //! async host calls on background threads + continuous retained `ThemeSnapshot` push events, and
 //! triggers `load_app_module(Gen2)` mid-flight to prove:
 //! 1. All 16 `host_cancel(old_token, req_id)` callbacks fire strictly BEFORE `Gen1::destroy` and
 //!    `dlclose(Gen1)` (verified via monotonic sequence log).
-//! 2. Late `nve_runtime_direct_async_done` calls for `Gen1` fired AFTER `dlclose(Gen1)` return
+//! 2. Late `nv_runtime_direct_async_done` calls for `Gen1` fired AFTER `dlclose(Gen1)` return
 //!    safely with zero crash, zero UAF, and zero delivery to `Gen2`.
 //! 3. Retained `ThemeSnapshot` events replay onto `Gen2` automatically on attach.
 //! 4. Dropping `SurfaceRuntime` while background threads hammer late `async_done` & `event_emit`
@@ -23,18 +23,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use loader_common::{compile_test_cdylib, SHARED_ABI_DEFS};
-use nve_abi::{
-    DirectHostRegistry, DirectOpsHeader, HostServiceId, InterfaceId, NveAsyncBytesDone,
-    NveDirectCancelFn, NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    DirectHostRegistry, DirectOpsHeader, HostServiceId, InterfaceId, NvAsyncBytesDone,
+    NvDirectCancelFn, NvModStatus, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_engine::Viewport;
-use nve_runtime::{
-    nve_runtime_direct_async_done, nve_runtime_direct_event_emit, RuntimeBuilder,
+use nativeview_engine::Viewport;
+use nv_runtime::{
+    nv_runtime_direct_async_done, nv_runtime_direct_event_emit, RuntimeBuilder,
 };
 
 const TEST_SERVICE_ID: u32 = 0x10AB_CD01;
-const TEST_SCHEMA_HASH: u64 = nve_abi::xxh64(b"nve.test.direct_hot_reload_trampoline", 0);
+const TEST_SCHEMA_HASH: u64 = nativeview_abi::xxh64(b"nv.test.direct_hot_reload_trampoline", 0);
 const TEST_EVENT_THEME: u32 = 1;
 const IN_FLIGHT: usize = 16;
 
@@ -46,17 +46,17 @@ struct MockAsyncHostOps {
         *mut c_void,
         SurfaceToken,
         u64,
-        NveAsyncBytesDone,
+        NvAsyncBytesDone,
         *mut c_void,
     ) -> i32,
-    cancel: NveDirectCancelFn,
+    cancel: NvDirectCancelFn,
     report_destroyed: unsafe extern "C" fn(*mut c_void, u32),
     report_event_received: unsafe extern "C" fn(*mut c_void, u32, u32),
     report_completion_received: unsafe extern "C" fn(*mut c_void, u32, u64),
 }
 
 struct HostState {
-    started: Mutex<Vec<(SurfaceToken, u64, NveAsyncBytesDone, *mut c_void)>>,
+    started: Mutex<Vec<(SurfaceToken, u64, NvAsyncBytesDone, *mut c_void)>>,
     cancelled: Mutex<Vec<(SurfaceToken, u64)>>,
     timeline: Mutex<Vec<String>>,
     gen1_destroyed: AtomicBool,
@@ -75,7 +75,7 @@ unsafe extern "C" fn mock_start_async(
     ctx: *mut c_void,
     surface: SurfaceToken,
     req_id: u64,
-    on_done: NveAsyncBytesDone,
+    on_done: NvAsyncBytesDone,
     done_ctx: *mut c_void,
 ) -> i32 {
     // SAFETY: `ctx` points to the live `HostState` registered for this test.
@@ -84,7 +84,7 @@ unsafe extern "C" fn mock_start_async(
         .lock()
         .expect("started lock")
         .push((surface, req_id, on_done, done_ctx));
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 unsafe extern "C" fn mock_cancel(ctx: *mut c_void, surface: SurfaceToken, req_id: u64) {
@@ -151,15 +151,15 @@ pub struct DirectOpsHeader {
     pub schema_hash: u64,
 }
 
-type NveAsyncBytesDone = unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize);
-type NveDirectCancelFn = unsafe extern "C" fn(*mut c_void, SurfaceToken, u64);
+type NvAsyncBytesDone = unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize);
+type NvDirectCancelFn = unsafe extern "C" fn(*mut c_void, SurfaceToken, u64);
 
 #[repr(C)]
 struct MockAsyncHostOps {
     header: DirectOpsHeader,
     host_ctx: *mut c_void,
-    start_async: unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, NveAsyncBytesDone, *mut c_void) -> i32,
-    cancel: NveDirectCancelFn,
+    start_async: unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, NvAsyncBytesDone, *mut c_void) -> i32,
+    cancel: NvDirectCancelFn,
     report_destroyed: unsafe extern "C" fn(*mut c_void, u32),
     report_event_received: unsafe extern "C" fn(*mut c_void, u32, u32),
     report_completion_received: unsafe extern "C" fn(*mut c_void, u32, u64),
@@ -167,21 +167,21 @@ struct MockAsyncHostOps {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveDirectHostEnv {
+pub struct NvDirectHostEnv {
     pub abi_version: u32,
     pub struct_size: u32,
     pub surface: SurfaceToken,
     pub env_ctx: *mut c_void,
     pub get_host_ops: Option<unsafe extern "C" fn(*mut c_void, u32, u64, usize) -> *const c_void>,
-    pub alloc_async_slot: Option<unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, Option<NveDirectCancelFn>, *mut c_void) -> u64>,
+    pub alloc_async_slot: Option<unsafe extern "C" fn(*mut c_void, SurfaceToken, u64, Option<NvDirectCancelFn>, *mut c_void) -> u64>,
     pub cancel_async_slot: Option<unsafe extern "C" fn(*mut c_void, u64) -> i32>,
-    pub async_done: Option<NveAsyncBytesDone>,
+    pub async_done: Option<NvAsyncBytesDone>,
     pub wake: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
 #[repr(C)]
-pub struct NveDirectHostApi {
-    pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NveDirectHostEnv),
+pub struct NvDirectHostApi {
+    pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NvDirectHostEnv),
     pub dispatch_direct_completion:
         unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize) -> u32,
     pub dispatch_direct_event:
@@ -205,23 +205,23 @@ unsafe extern "C" fn destroy(h: *mut c_void) {
     drop(app);
 }
 
-unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NveBufferSlice {
-    NveBufferSlice { ptr: std::ptr::null(), len: 0 }
+unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {
+    NvBufferSlice { ptr: std::ptr::null(), len: 0 }
 }
 
-unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
+unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
 
-unsafe extern "C" fn bind_direct_host(h: *mut c_void, env_ptr: *const NveDirectHostEnv) {
+unsafe extern "C" fn bind_direct_host(h: *mut c_void, env_ptr: *const NvDirectHostEnv) {
     let app = unsafe { &mut *h.cast::<App>() };
     if env_ptr.is_null() {
         app.local_closures.clear();
         return;
     }
     let env = unsafe { *env_ptr };
-    assert_eq!(env.abi_version, 1, "NveDirectHostEnv abi_version mismatch");
+    assert_eq!(env.abi_version, 1, "NvDirectHostEnv abi_version mismatch");
     assert!(
-        (env.struct_size as usize) >= core::mem::size_of::<NveDirectHostEnv>(),
-        "NveDirectHostEnv struct_size too small"
+        (env.struct_size as usize) >= core::mem::size_of::<NvDirectHostEnv>(),
+        "NvDirectHostEnv struct_size too small"
     );
     let Some(get_ops) = env.get_host_ops else { return };
     let raw = unsafe {
@@ -309,15 +309,15 @@ unsafe extern "C" fn dispatch_direct_event(
     0
 }
 
-static SURFACE: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-static DIRECT: NveDirectHostApi = NveDirectHostApi {
+static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static DIRECT: NvDirectHostApi = NvDirectHostApi {
     bind_direct_host,
     dispatch_direct_completion,
     dispatch_direct_event,
 };
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
     match id {
         1 => (&raw const SURFACE).cast(),
         6 => (&raw const DIRECT).cast(),
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
 #[test]
 fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retained_events() {
     let dir = std::env::temp_dir().join(format!(
-        "nve_direct_hot_reload_{}",
+        "nv_direct_hot_reload_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -357,7 +357,7 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
 
     let ops = Box::new(MockAsyncHostOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<MockAsyncHostOps>() as u32,
             interface_id: InterfaceId(TEST_SERVICE_ID),
             reserved: 0,
@@ -380,23 +380,23 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
             size_of::<MockAsyncHostOps>(),
         )
     };
-    assert_eq!(reg_st, NveModStatus::Ok);
+    assert_eq!(reg_st, NvModStatus::Ok);
 
     // Emit a retained theme event before/during Gen1 so Gen2 receives it on reload.
     let theme_bytes = 0xCAFE_1234u32.to_le_bytes();
     // SAFETY: `theme_bytes` is a valid 4-byte slice for the duration of this call.
     let ev_rc = unsafe {
-        nve_runtime_direct_event_emit(
+        nv_runtime_direct_event_emit(
             core::ptr::null_mut(),
             SurfaceToken::NULL,
             HostServiceId(TEST_SERVICE_ID),
             TEST_EVENT_THEME,
-            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
             theme_bytes.as_ptr(),
             theme_bytes.len(),
         )
     };
-    assert_eq!(ev_rc, NveModStatus::Ok.as_i32());
+    assert_eq!(ev_rc, NvModStatus::Ok.as_i32());
 
     let mut rt = RuntimeBuilder::new()
         .surface_id(SurfaceId::new(11, 1))
@@ -418,12 +418,12 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
             let b = (0xCAFE_0000u32 | (seq & 0xFFFF)).to_le_bytes();
             // SAFETY: `b` is a valid 4-byte stack slice for the duration of this call.
             let _ = unsafe {
-                nve_runtime_direct_event_emit(
+                nv_runtime_direct_event_emit(
                     core::ptr::null_mut(),
                     SurfaceToken::NULL,
                     HostServiceId(TEST_SERVICE_ID),
                     TEST_EVENT_THEME,
-                    NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    NV_DIRECT_EVENT_FLAG_RETAINED,
                     b.as_ptr(),
                     b.len(),
                 )
@@ -456,19 +456,19 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
         "all 16 host_cancel calls must precede destroy:gen1"
     );
 
-    // Now fire late `nve_runtime_direct_async_done` from 16 background threads AFTER Gen1 is dlclosed!
+    // Now fire late `nv_runtime_direct_async_done` from 16 background threads AFTER Gen1 is dlclosed!
     let late_threads: Vec<_> = in_flight
         .iter()
         .map(|&(_tok, req_id, on_done, done_ctx)| {
             let raw_ctx = done_ctx as usize;
             thread::spawn(move || {
                 let payload = b"late-gen1-result";
-                // SAFETY: `on_done` is the non-reloaded `nve_runtime_direct_async_done` symbol.
+                // SAFETY: `on_done` is the non-reloaded `nv_runtime_direct_async_done` symbol.
                 unsafe {
                     on_done(
                         raw_ctx as *mut c_void,
                         req_id,
-                        NveModStatus::Ok.as_i32(),
+                        NvModStatus::Ok.as_i32(),
                         payload.as_ptr(),
                         payload.len(),
                     );
@@ -506,12 +506,12 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
         .copied()
         .expect("Gen2 must have started its own async op");
     let live_payload = b"gen2-live";
-    // SAFETY: `gen2_req.2` is the non-reloaded `nve_runtime_direct_async_done` symbol.
+    // SAFETY: `gen2_req.2` is the non-reloaded `nv_runtime_direct_async_done` symbol.
     unsafe {
         (gen2_req.2)(
             gen2_req.3,
             gen2_req.1,
-            NveModStatus::Ok.as_i32(),
+            NvModStatus::Ok.as_i32(),
             live_payload.as_ptr(),
             live_payload.len(),
         );
@@ -531,12 +531,12 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
         let start = Instant::now();
         while !hammer_stop_c.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
             for &id in &stale_ids {
-                // SAFETY: `nve_runtime_direct_async_done` is thread-safe and tolerates stale/dropped IDs.
+                // SAFETY: `nv_runtime_direct_async_done` is thread-safe and tolerates stale/dropped IDs.
                 unsafe {
-                    nve_runtime_direct_async_done(
+                    nv_runtime_direct_async_done(
                         core::ptr::null_mut(),
                         id,
-                        NveModStatus::Ok.as_i32(),
+                        NvModStatus::Ok.as_i32(),
                         b"x".as_ptr(),
                         1,
                     );

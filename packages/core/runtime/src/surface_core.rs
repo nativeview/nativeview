@@ -9,7 +9,7 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use crate::builder::RuntimeError;
 use crate::direct::unbind_and_drop_app_with_direct;

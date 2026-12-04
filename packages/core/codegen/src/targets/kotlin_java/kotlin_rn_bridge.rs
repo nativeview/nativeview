@@ -1,5 +1,5 @@
 //! React Native Android bridge (`ReadableArray` / `ReadableMap` / `WritableArray` /
-//! `WritableMap`) binary `NveBinValue` codec helpers for `export_rn_android.rs`.
+//! `WritableMap`) binary `NvBinValue` codec helpers for `export_rn_android.rs`.
 
 use crate::naming::{escape_kotlin_string, format_float_literal, to_camel_case};
 use crate::schema::hybrid::{

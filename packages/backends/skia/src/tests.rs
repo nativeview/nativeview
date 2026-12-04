@@ -1,12 +1,12 @@
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_tables::paint::{BackgroundFill, GradientStop};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, Layout, Scroll, TextContent, Typography, Visual,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
-use nve_tables::tables::BoxShadow;
+use nativeview_tables::tables::BoxShadow;
 
 use crate::{PaintOp, PixelBuffer, SkiaBackend};
 
@@ -55,7 +55,7 @@ fn skia_commit_display_list_gradients_shadows_scroll_and_rasterize() {
                 GradientStop::new(1.0, ColorRgba::rgb(124, 58, 237)),
             ],
         ))));
-    tx.edit::<TextContent>(label).text("Hello Skia NVE2");
+    tx.edit::<TextContent>(label).text("Hello Skia NV02");
     tx.edit::<Typography>(label)
         .color(Rgba::WHITE)
         .font_size(18.0)
@@ -64,7 +64,7 @@ fn skia_commit_display_list_gradients_shadows_scroll_and_rasterize() {
     tx.edit::<Layout>(scroller)
         .width(Length::points(280.0))
         .height(Length::points(90.0));
-    tx.edit::<Scroll>(scroller).axes(nve_tables::tables::ScrollAxes::Vertical);
+    tx.edit::<Scroll>(scroller).axes(nativeview_tables::tables::ScrollAxes::Vertical);
     tx.edit::<Layout>(tall)
         .flex_shrink(0.0)
         .height(Length::points(300.0));
@@ -95,8 +95,8 @@ fn skia_commit_display_list_gradients_shadows_scroll_and_rasterize() {
 
 #[test]
 fn skia_hit_test_recurses_into_visible_child_under_visibility_hidden_parent() {
-    use nve_abi::InteractionEvent;
-    use nve_tables::tables::{Interaction, ScrollAxes, Visibility};
+    use nativeview_abi::InteractionEvent;
+    use nativeview_tables::tables::{Interaction, ScrollAxes, Visibility};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -180,8 +180,8 @@ fn skia_hit_test_recurses_into_visible_child_under_visibility_hidden_parent() {
 #[test]
 fn skia_inherited_typography_and_explicit_default_resets() {
     use core::num::NonZeroU16;
-    use nve_tables::tables::VerticalAlign;
-    use nve_store::ResolvedRow;
+    use nativeview_tables::tables::VerticalAlign;
+    use nativeview_store::ResolvedRow;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

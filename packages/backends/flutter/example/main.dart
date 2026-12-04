@@ -2,17 +2,17 @@ import 'dart:ffi' as ffi;
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
-/// Runs a compiled NVE app (`nve_get_interface` cdylib) on `libnve_runtime`, rendered directly on
-/// Flutter's Canvas by [NveCanvasView] (zero PlatformViews).
+/// Runs a compiled NV app (`nv_get_interface` cdylib) on `libnv_runtime`, rendered directly on
+/// Flutter's Canvas by [NvCanvasView] (zero PlatformViews).
 ///
 /// Build both libraries first from the repo root:
 /// ```bash
-/// cargo build -p nve-runtime -p nve-example-kitchen-sink
+/// cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink
 /// ```
 void main() {
-  runApp(const NveCanvasExampleApp());
+  runApp(const NvCanvasExampleApp());
 }
 
 String _targetLibrary(String crate) {
@@ -21,28 +21,28 @@ String _targetLibrary(String crate) {
   return '../../../target/debug/lib$crate.so';
 }
 
-class NveCanvasExampleApp extends StatelessWidget {
-  const NveCanvasExampleApp({super.key});
+class NvCanvasExampleApp extends StatelessWidget {
+  const NvCanvasExampleApp({super.key});
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'NVE Canvas Host',
+        title: 'NV Canvas Host',
         theme: ThemeData.dark(useMaterial3: true),
-        home: const NveCanvasHostScreen(),
+        home: const NvCanvasHostScreen(),
       );
 }
 
-class NveCanvasHostScreen extends StatefulWidget {
-  const NveCanvasHostScreen({super.key});
+class NvCanvasHostScreen extends StatefulWidget {
+  const NvCanvasHostScreen({super.key});
 
   @override
-  State<NveCanvasHostScreen> createState() => _NveCanvasHostScreenState();
+  State<NvCanvasHostScreen> createState() => _NvCanvasHostScreenState();
 }
 
-class _NveCanvasHostScreenState extends State<NveCanvasHostScreen> {
-  final TextEditingController _runtimePath = TextEditingController(text: _targetLibrary('nve_runtime'));
-  final TextEditingController _appPath = TextEditingController(text: _targetLibrary('nve_example_kitchen_sink'));
-  NveCanvasController? _controller;
+class _NvCanvasHostScreenState extends State<NvCanvasHostScreen> {
+  final TextEditingController _runtimePath = TextEditingController(text: _targetLibrary('nv_runtime'));
+  final TextEditingController _appPath = TextEditingController(text: _targetLibrary('nativeview_example_kitchen_sink'));
+  NvCanvasController? _controller;
   String? _error;
 
   @override
@@ -68,7 +68,7 @@ class _NveCanvasHostScreenState extends State<NveCanvasHostScreen> {
   /// Opens the runtime once, then (re)attaches the app library.
   void _load() {
     try {
-      final ctrl = _controller ??= NveCanvasController.open(runtimeLibrary: _runtimePath.text.trim())
+      final ctrl = _controller ??= NvCanvasController.open(runtimeLibrary: _runtimePath.text.trim())
         ..addListener(_refresh);
       ctrl.attachApp(ffi.DynamicLibrary.open(_appPath.text.trim()));
       setState(() => _error = null);
@@ -83,7 +83,7 @@ class _NveCanvasHostScreenState extends State<NveCanvasHostScreen> {
     final metrics = ctrl == null || ctrl.isDisposed ? null : ctrl.session.metrics();
     return Scaffold(
       backgroundColor: const Color(0xFF020617),
-      appBar: AppBar(title: const Text('NVE Canvas Host'), backgroundColor: const Color(0xFF0F172A)),
+      appBar: AppBar(title: const Text('NV Canvas Host'), backgroundColor: const Color(0xFF0F172A)),
       body: Column(
         children: [
           Container(
@@ -91,9 +91,9 @@ class _NveCanvasHostScreenState extends State<NveCanvasHostScreen> {
             color: const Color(0xFF1E293B),
             child: Row(
               children: [
-                Expanded(child: _pathField(_runtimePath, 'libnve_runtime', enabled: ctrl == null)),
+                Expanded(child: _pathField(_runtimePath, 'libnv_runtime', enabled: ctrl == null)),
                 const SizedBox(width: 12),
-                Expanded(child: _pathField(_appPath, 'NVE app (.dylib / .so / .dll)')),
+                Expanded(child: _pathField(_appPath, 'NV app (.dylib / .so / .dll)')),
                 const SizedBox(width: 12),
                 FilledButton.icon(
                   onPressed: _load,
@@ -116,8 +116,8 @@ class _NveCanvasHostScreenState extends State<NveCanvasHostScreen> {
             ),
           Expanded(
             child: ctrl != null
-                ? NveCanvasView(controller: ctrl, backgroundColor: const Color(0xFF0F172A))
-                : const Center(child: Text('Build libnve_runtime and an NVE app, then press Load.')),
+                ? NvCanvasView(controller: ctrl, backgroundColor: const Color(0xFF0F172A))
+                : const Center(child: Text('Build libnv_runtime and an NV app, then press Load.')),
           ),
         ],
       ),

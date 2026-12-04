@@ -7,12 +7,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_abi::SurfaceId;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_query::{ManualClock, QueryClientConfig, QueryMode, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_rpc::{
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryMode, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::{
     BoxFuture, CborCodec, Procedure, RawCall, RawReply, ReplyKind, RpcCodec, Transport,
     TransportError,
 };
@@ -195,10 +195,10 @@ fn two_sibling_query_suspense_boundaries_sharing_one_key_both_resolve_with_one_r
             "both sibling boundaries must render fallback while deferred ({mode:?}): {html1}"
         );
         assert!(
-            html_pending.contains("data-nve-suspense=\"left\"")
-                && html_pending.contains("data-nve-stream-slot=\"left\"")
-                && html_pending.contains("data-nve-suspense=\"right\"")
-                && html_pending.contains("data-nve-stream-slot=\"right\""),
+            html_pending.contains("data-nv-suspense=\"left\"")
+                && html_pending.contains("data-nv-stream-slot=\"left\"")
+                && html_pending.contains("data-nv-suspense=\"right\"")
+                && html_pending.contains("data-nv-stream-slot=\"right\""),
             "DOM contract markers missing ({mode:?}): {html_pending}"
         );
         if mode == QueryMode::Ssr {
@@ -330,7 +330,7 @@ fn domain_and_protocol_errors_render_error_boundary_and_hydrate_with_zero_refetc
         "suspend_result must surface error inline without tripping ErrorBoundary: {ssr_html}"
     );
 
-    // Dehydrate all settled errors into NVEQ v2 and hydrate into a fresh Client!
+    // Dehydrate all settled errors into NV0Q v2 and hydrate into a fresh Client!
     let mut cursor = DehydrateCursor::new();
     let blob = ssr_client
         .dehydrate_handles_delta(
@@ -515,11 +515,11 @@ fn ssr_plain_use_query_never_fetches_while_suspend_attributes_handles_and_flatte
     let _ = pump_settled(&mut surface, &mut web, &waker, &mut frame);
 
     assert!(html1.contains("PLAIN_EMPTY"));
-    assert!(html1.contains("data-nve-stream-slot=\"outer\""));
-    assert!(html1.contains("data-nve-stream-slot=\"sibling\""));
+    assert!(html1.contains("data-nv-stream-slot=\"outer\""));
+    assert!(html1.contains("data-nv-stream-slot=\"sibling\""));
     assert!(
-        !html1.contains("data-nve-stream-slot=\"inner\""),
-        "nested SSR <QuerySuspense> must NEVER emit a nested NveStreamSlot: {html1}"
+        !html1.contains("data-nv-stream-slot=\"inner\""),
+        "nested SSR <QuerySuspense> must NEVER emit a nested NvStreamSlot: {html1}"
     );
     assert_eq!(registry.boundaries().len(), 2);
     // Outer owns BOTH item 1 and nested item 2; sibling owns ONLY item 3 (zero leakage!).
@@ -545,7 +545,7 @@ fn ssr_plain_use_query_never_fetches_while_suspend_attributes_handles_and_flatte
 
 #[test]
 fn stream_pending_suspends_without_rpc_then_resolves_via_chunk_or_finish_ssr_stream_fallback() {
-    // Prepare NVEQ v2 pending + settled chunks from an SSR client.
+    // Prepare NV0Q v2 pending + settled chunks from an SSR client.
     let ssr_transport = SuspenseTransport::new(false);
     let ssr_client = erased_ssr_query_client(ssr_transport);
     let h_streamed = ssr_client

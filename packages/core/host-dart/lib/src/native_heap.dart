@@ -1,4 +1,4 @@
-/// The one libc heap binding of `nve_host`: zero-filled blocks for out-parameters, borrowed
+/// The one libc heap binding of `nativeview_host`: zero-filled blocks for out-parameters, borrowed
 /// argument bytes, and hybrid arenas (no third-party FFI package).
 library;
 

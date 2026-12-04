@@ -1,4 +1,4 @@
-//! `wasm32` side of [`super`]: the `document.__nveHost` rendezvous record and its retained byte
+//! `wasm32` side of [`super`]: the `document.__nvHost` rendezvous record and its retained byte
 //! channels. The cascade (`super::cascade`) and the key dispatcher (`super::keys`) live on it.
 
 use std::cell::Cell;
@@ -11,8 +11,8 @@ use wasm_bindgen::JsCast;
 use super::DOCUMENT_HOST_PROTOCOL;
 
 #[wasm_bindgen(inline_js = "
-export function nve_document_host(doc, version) {
-  const h = (doc.__nveHost ??= {});
+export function nv_document_host(doc, version) {
+  const h = (doc.__nvHost ??= {});
   h.v ??= version;
   h.sheets ??= null;
   h.rules ??= new Set();
@@ -25,42 +25,42 @@ export function nve_document_host(doc, version) {
   h.channels ??= new Map();
   return h;
 }
-export function nve_remove(list, item) {
+export function nv_remove(list, item) {
   const i = list.indexOf(item);
   if (i >= 0) list.splice(i, 1);
 }
-function nve_channel(h, id) {
+function nv_channel(h, id) {
   let c = h.channels.get(id);
   if (!c) h.channels.set(id, (c = { last: undefined, subs: new Set() }));
   return c;
 }
-export function nve_publish(h, id, bytes) {
-  const c = nve_channel(h, id);
+export function nv_publish(h, id, bytes) {
+  const c = nv_channel(h, id);
   c.last = bytes;
   for (const f of [...c.subs]) {
     try { f(bytes.slice()); } catch (e) { console.error(e); }
   }
 }
-export function nve_subscribe(h, id, f) {
-  const c = nve_channel(h, id);
+export function nv_subscribe(h, id, f) {
+  const c = nv_channel(h, id);
   c.subs.add(f);
   if (c.last !== undefined) {
     try { f(c.last.slice()); } catch (e) { console.error(e); }
   }
 }
-export function nve_unsubscribe(h, id, f) {
-  nve_channel(h, id).subs.delete(f);
+export function nv_unsubscribe(h, id, f) {
+  nv_channel(h, id).subs.delete(f);
 }
 ")]
 extern "C" {
     #[derive(Clone)]
     pub(super) type DocumentHost;
 
-    fn nve_document_host(doc: &web_sys::Document, version: u32) -> DocumentHost;
-    pub(super) fn nve_remove(list: &Array, item: &JsValue);
-    fn nve_publish(host: &DocumentHost, id: u32, bytes: &js_sys::Uint8Array);
-    fn nve_subscribe(host: &DocumentHost, id: u32, f: &Function);
-    fn nve_unsubscribe(host: &DocumentHost, id: u32, f: &Function);
+    fn nv_document_host(doc: &web_sys::Document, version: u32) -> DocumentHost;
+    pub(super) fn nv_remove(list: &Array, item: &JsValue);
+    fn nv_publish(host: &DocumentHost, id: u32, bytes: &js_sys::Uint8Array);
+    fn nv_subscribe(host: &DocumentHost, id: u32, f: &Function);
+    fn nv_unsubscribe(host: &DocumentHost, id: u32, f: &Function);
 
     #[wasm_bindgen(method, getter)]
     fn v(this: &DocumentHost) -> u32;
@@ -99,10 +99,10 @@ thread_local! {
 
 /// The document's rendezvous record, created on first use by whichever module comes first.
 pub(super) fn document_host(doc: &web_sys::Document) -> DocumentHost {
-    let host = nve_document_host(doc, DOCUMENT_HOST_PROTOCOL);
+    let host = nv_document_host(doc, DOCUMENT_HOST_PROTOCOL);
     if host.v() != DOCUMENT_HOST_PROTOCOL && !PROTOCOL_MISMATCH_LOGGED.with(|l| l.replace(true)) {
         web_sys::console::error_1(&JsValue::from_str(&format!(
-            "[nve] document host protocol v{} already claimed by another module; this module speaks v{DOCUMENT_HOST_PROTOCOL}",
+            "[nv] document host protocol v{} already claimed by another module; this module speaks v{DOCUMENT_HOST_PROTOCOL}",
             host.v()
         )));
     }
@@ -122,10 +122,10 @@ pub fn discard_replay(doc: &web_sys::Document, mount_id: &str) {
     let _ = js_sys::Reflect::delete_property(&replay, &key);
 }
 
-/// Publishes `bytes` on the document channel `id` (ids follow `nve_interop::channel`): a copy is
+/// Publishes `bytes` on the document channel `id` (ids follow `nativeview_interop::channel`): a copy is
 /// retained as the channel's latest value and every subscriber, whichever module, gets its own.
 pub fn publish_channel(doc: &web_sys::Document, id: u32, bytes: &[u8]) {
-    nve_publish(&document_host(doc), id, &js_sys::Uint8Array::from(bytes));
+    nv_publish(&document_host(doc), id, &js_sys::Uint8Array::from(bytes));
 }
 
 /// Callback of a document channel subscription; receives a module-independent byte copy.
@@ -140,7 +140,7 @@ pub struct ChannelSubscription {
 
 impl Drop for ChannelSubscription {
     fn drop(&mut self) {
-        nve_unsubscribe(&self.host, self.id, self.handler.as_ref().unchecked_ref());
+        nv_unsubscribe(&self.host, self.id, self.handler.as_ref().unchecked_ref());
     }
 }
 
@@ -152,11 +152,11 @@ pub fn subscribe_channel(
     handler: Closure<ChannelHandler>,
 ) -> ChannelSubscription {
     let host = document_host(doc);
-    nve_subscribe(&host, id, handler.as_ref().unchecked_ref());
+    nv_subscribe(&host, id, handler.as_ref().unchecked_ref());
     ChannelSubscription { host, id, handler }
 }
 
-/// True when `el` is inside `root` and no nested `[data-nve-root]` sits between `el` and `root`.
+/// True when `el` is inside `root` and no nested `[data-nv-root]` sits between `el` and `root`.
 /// Every root listener checks ownership through this helper (or `collect_ancestors`) so a parent
 /// surface never handles events targeting a nested surface ([INV:web-surface-event-ownership]).
 pub fn owned_target(el: &web_sys::Element, root: &web_sys::Element) -> bool {
@@ -166,7 +166,7 @@ pub fn owned_target(el: &web_sys::Element, root: &web_sys::Element) -> bool {
         .is_some_and(|nearest| nearest.is_same_node(Some(root)))
 }
 
-/// Resolves DOM `id` strictly within `root`'s owned subtree, skipping nested `[data-nve-root]`
+/// Resolves DOM `id` strictly within `root`'s owned subtree, skipping nested `[data-nv-root]`
 /// surfaces ([INV:web-surface-event-ownership]). Uses O(1) `Document::get_element_by_id` first
 /// and falls back to a scoped `querySelectorAll` only when another surface shadows the same `id`.
 pub fn find_owned_by_id(root: &web_sys::Element, id: &str) -> Option<web_sys::Element> {

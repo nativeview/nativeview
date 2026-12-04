@@ -6,9 +6,9 @@ snapshots:
       style: primary
       start: 16
       end: 31
-  "func write(ev: NveDirectEvent) {}\n":
+  "func write(ev: NvDirectEvent) {}\n":
     labels:
-    - source: NveDirectEvent
+    - source: NvDirectEvent
       style: primary
       start: 15
       end: 29
@@ -18,9 +18,9 @@ snapshots:
       style: primary
       start: 13
       end: 25
-  "let tag = NveEventPayloadTag.point\n":
+  "let tag = NvEventPayloadTag.point\n":
     labels:
-    - source: NveEventPayloadTag
+    - source: NvEventPayloadTag
       style: primary
       start: 10
       end: 28

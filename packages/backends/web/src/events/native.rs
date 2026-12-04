@@ -1,6 +1,6 @@
 //! Plugin-declared native DOM event bridges (`wasm32`): capability plugins list DOM events (e.g.
 //! `<dialog>` `close`, `[popover]` `toggle`) whose occurrences must reach the app as
-//! named custom (`NVE_TABLE_CUSTOM`) events, without the backend knowing any element semantics.
+//! named custom (`NV_TABLE_CUSTOM`) events, without the backend knowing any element semantics.
 
 #[cfg(target_arch = "wasm32")]
 use std::{cell::RefCell, rc::Rc};

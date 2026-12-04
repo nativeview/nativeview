@@ -1,8 +1,8 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "filesystem")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "filesystem")]
 pub mod ffi {
     /// Well-known platform directory categories.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum StandardPathKind {
         Data = 1,
         Cache = 2,
@@ -13,14 +13,14 @@ pub mod ffi {
     }
 
     /// Extension filter displayed by native open/save file dialogs.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FileFilter {
         pub name: String,
         pub extensions: Vec<String>,
     }
 
     /// Options for `DirectFilesystemClient::pick_files`.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FilePickerOptions {
         pub title: Option<String>,
         pub initial_dir: Option<String>,
@@ -30,7 +30,7 @@ pub mod ffi {
     }
 
     /// Options for `DirectFilesystemClient::save_file`.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct SaveFileOptions {
         pub title: Option<String>,
         pub default_name: Option<String>,
@@ -39,7 +39,7 @@ pub mod ffi {
     }
 
     /// OS standard paths & file picker host capability (`interface_id = 0x0011`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "Filesystem",
         binding = "direct",
         impl = "host",
@@ -47,11 +47,11 @@ pub mod ffi {
     )]
     pub trait FilesystemSpec {
         /// Resolves a well-known platform directory path.
-        fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus>;
+        fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus>;
         /// Opens a native file or directory picker dialog asynchronously without blocking the UI loop.
-        async fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus>;
+        async fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NvModStatus>;
         /// Opens a native save-file dialog asynchronously (`Ok(None)` when cancelled).
-        async fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus>;
+        async fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NvModStatus>;
     }
 }
 pub use ffi::*;

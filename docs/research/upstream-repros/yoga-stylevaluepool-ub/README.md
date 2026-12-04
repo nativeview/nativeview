@@ -10,7 +10,7 @@
 
 ## Effect on our mitigation
 
-`kMaxLayoutScalar = 1e7f` in `cxx/nve-fabric-bridge/src/command_decoder.hpp` is a product clamp, not the UB threshold: values up to about 2.1e9 are safe. Keep the clamp until RN ships a Yoga that contains #2075. UPSTREAM.md should state the real threshold (2^31) and link the PR.
+`kMaxLayoutScalar = 1e7f` in `cxx/nv-fabric-bridge/src/command_decoder.hpp` is a product clamp, not the UB threshold: values up to about 2.1e9 are safe. Keep the clamp until RN ships a Yoga that contains #2075. UPSTREAM.md should state the real threshold (2^31) and link the PR.
 
 ## Sibling entry: "Detached `YGNodeRef` returns NaN layout metrics"
 

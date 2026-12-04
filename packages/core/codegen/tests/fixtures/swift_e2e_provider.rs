@@ -1,18 +1,18 @@
-//! Live Rust provider of `realistic_hybrid.nve.rs` and `swift_edge_hybrid.nve.rs` for the Swift <->
+//! Live Rust provider of `realistic_hybrid.nv.rs` and `swift_edge_hybrid.nv.rs` for the Swift <->
 //! Rust end-to-end harness (`hybrid_swift_runtime_tests`). The view vtable wraps `set_props_direct`
-//! to record the C `NveValue` tags each prop arrives with, so the client can prove they are not
+//! to record the C `NvValue` tags each prop arrives with, so the client can prove they are not
 //! double-wrapped; the edge vtable replaces entries with raw ones that send what no typed Rust
 //! value can (unknown enum values, bare error statuses, malformed replies).
 
 use std::ffi::c_void;
 use crypto_hybrid::*;
-use nve_abi::{NveAppHandle, NveMapEntry, NveValue, NveValueTag};
+use nativeview_abi::{NvAppHandle, NvMapEntry, NvValue, NvValueTag};
 
 #[derive(Default)]
 struct LiveCrypto;
 
 impl CryptoHybrid for LiveCrypto {
-    fn version(&mut self) -> String { "nve-hybrid-1.0".to_string() }
+    fn version(&mut self) -> String { "nv-hybrid-1.0".to_string() }
     fn add(&mut self, a: i64, b: i64) -> i64 { a + b }
     fn blake3(&mut self, data: &[u8]) -> Vec<u8> { data.iter().map(|b| b ^ 0x5A).collect() }
     fn hash_with(&mut self, algo: HashAlgorithm, data: &[u8]) -> DigestHeader {
@@ -64,7 +64,7 @@ impl CryptoHybrid for LiveCrypto {
             nonce: Some(1),
         }).collect())
     }
-    fn inspect_dynamic(&mut self, meta: NveHybridValue) -> NveHybridValue { meta }
+    fn inspect_dynamic(&mut self, meta: NvHybridValue) -> NvHybridValue { meta }
     fn transpose(&mut self, cursor: Cursor) -> Cursor {
         let cols = cursor.grid.first().map_or(0, Vec::len);
         let grid = (0..cols).map(|c| cursor.grid.iter().map(|row| row[c]).collect()).collect();
@@ -109,30 +109,30 @@ impl VideoSurfaceHybrid for LiveVideo {
         }
         Ok(frame)
     }
-    fn current_metadata(&mut self) -> NveHybridValue { self.props.metadata.clone() }
+    fn current_metadata(&mut self) -> NvHybridValue { self.props.metadata.clone() }
 }
 
-static CRYPTO_VTABLE: NveHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
-static LIVE_VIDEO_VTABLE: NveHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
-static VIDEO_VTABLE: NveHybridVideoSurfaceVTable = NveHybridVideoSurfaceVTable {
+static CRYPTO_VTABLE: NvHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
+static LIVE_VIDEO_VTABLE: NvHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
+static VIDEO_VTABLE: NvHybridVideoSurfaceVTable = NvHybridVideoSurfaceVTable {
     set_props_direct: probe_set_props,
     ..build_video_surface_vtable::<LiveVideo>()
 };
 
-/// Pre-order `NveValue` tags of every entry of the last `set_props_direct` call, one ASCII digit
+/// Pre-order `NvValue` tags of every entry of the last `set_props_direct` call, one ASCII digit
 /// per node (`"762403"` is a map holding an array of i64, str, null, f64).
 static PROP_SHAPES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-fn shape(value: &NveValue, out: &mut String) {
+fn shape(value: &NvValue, out: &mut String) {
     out.push(char::from(b'0' + value.tag as u8));
     // SAFETY: the union member read matches `tag`; the client keeps the tree alive for the call.
     unsafe {
-        if value.tag == NveValueTag::Array as u32 && value.data.array_val.len > 0 {
+        if value.tag == NvValueTag::Array as u32 && value.data.array_val.len > 0 {
             let a = value.data.array_val;
             for item in std::slice::from_raw_parts(a.ptr, a.len) {
                 shape(item, out);
             }
-        } else if value.tag == NveValueTag::Map as u32 && value.data.map_val.len > 0 {
+        } else if value.tag == NvValueTag::Map as u32 && value.data.map_val.len > 0 {
             let m = value.data.map_val;
             for entry in std::slice::from_raw_parts(m.ptr, m.len) {
                 shape(&entry.value, out);
@@ -141,8 +141,8 @@ fn shape(value: &NveValue, out: &mut String) {
     }
 }
 
-unsafe extern "C" fn probe_set_props(handle: NveAppHandle, entries: *const NveMapEntry, count: u32) -> i32 {
-    let slice: &[NveMapEntry] = if count == 0 {
+unsafe extern "C" fn probe_set_props(handle: NvAppHandle, entries: *const NvMapEntry, count: u32) -> i32 {
+    let slice: &[NvMapEntry] = if count == 0 {
         &[]
     } else {
         // SAFETY: the client passes `count` live entries.
@@ -164,7 +164,7 @@ unsafe extern "C" fn probe_set_props(handle: NveAppHandle, entries: *const NveMa
 /// Writes the shape of entry `index` of the last `set_props` into `out` (at most `cap` bytes) and
 /// returns its length, or `usize::MAX` when there is no such entry.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_prop_shape(index: u32, out: *mut u8, cap: usize) -> usize {
+pub unsafe extern "C" fn nv_test_prop_shape(index: u32, out: *mut u8, cap: usize) -> usize {
     let shapes = PROP_SHAPES.lock().expect("prop shapes lock");
     let Some(s) = shapes.get(index as usize) else { return usize::MAX };
     let n = s.len().min(cap);
@@ -175,13 +175,13 @@ pub unsafe extern "C" fn nve_test_prop_shape(index: u32, out: *mut u8, cap: usiz
 
 mod edge_provider {
     use edge_hybrid::*;
-    use nve_abi::NveAppHandle;
+    use nativeview_abi::NvAppHandle;
 
     #[derive(Default)]
     struct LiveEdge;
 
     impl EdgeHybrid for LiveEdge {
-        fn mix(&mut self, a: &str, b: &[u8], meta: NveHybridValue, extra: NveHybridValue) -> String {
+        fn mix(&mut self, a: &str, b: &[u8], meta: NvHybridValue, extra: NvHybridValue) -> String {
             format!("{a}|{b:?}|{:?}|{:?}", meta.as_bytes(), extra.as_bytes())
         }
         fn pair(&mut self, xs: Vec<i32>, ys: Vec<String>) -> Bundle {
@@ -205,24 +205,24 @@ mod edge_provider {
     }
 
     /// Echoes the wire value, so the client sees enum values no Rust `Level` can hold.
-    unsafe extern "C" fn level_raw(_: NveAppHandle, raw: u32) -> u32 { raw }
+    unsafe extern "C" fn level_raw(_: NvAppHandle, raw: u32) -> u32 { raw }
 
     /// Fails with status `code` and no message.
-    unsafe extern "C" fn fail_raw(_: NveAppHandle, code: i32, _: *mut NveHybridOwnedBytes) -> i32 { code }
+    unsafe extern "C" fn fail_raw(_: NvAppHandle, code: i32, _: *mut NvHybridOwnedBytes) -> i32 { code }
 
     /// A malformed `Bundle` reply per `kind`.
-    unsafe extern "C" fn junk_raw(_: NveAppHandle, kind: u32) -> NveHybridOwnedBytes {
+    unsafe extern "C" fn junk_raw(_: NvAppHandle, kind: u32) -> NvHybridOwnedBytes {
         let mut bytes = Vec::new();
         match kind {
             0 => {
-                bytes = nve_abi::hybrid::encode_to_vec(&Bundle::default()).expect("encode bundle");
+                bytes = nativeview_abi::hybrid::encode_to_vec(&Bundle::default()).expect("encode bundle");
                 bytes.push(0); // one trailing byte
             }
             1 => bytes.extend_from_slice(&[7, 4, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]), // count past payload
             2 => {
                 bytes.push(0);
                 for _ in 0..65 {
-                    // one level deeper than `NVE_BIN_VALUE_MAX_DEPTH` allows
+                    // one level deeper than `NV_BIN_VALUE_MAX_DEPTH` allows
                     let mut outer = vec![6];
                     outer.extend_from_slice(&(bytes.len() as u32 + 4).to_le_bytes());
                     outer.extend_from_slice(&1u32.to_le_bytes());
@@ -233,10 +233,10 @@ mod edge_provider {
             3 => bytes.push(0), // `null` where a map is expected
             _ => {}             // nothing at all
         }
-        NveHybridOwnedBytes::from_vec(bytes)
+        NvHybridOwnedBytes::from_vec(bytes)
     }
 
-    pub static EDGE_VTABLE: NveHybridEdgeVTable = NveHybridEdgeVTable {
+    pub static EDGE_VTABLE: NvHybridEdgeVTable = NvHybridEdgeVTable {
         level: level_raw,
         fail: fail_raw,
         junk: junk_raw,
@@ -245,12 +245,12 @@ mod edge_provider {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
+pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {
     match interface_id {
-        NVE_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NveHybridCryptoVTable).cast(),
-        NVE_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NveHybridVideoSurfaceVTable).cast(),
-        edge_hybrid::NVE_HYBRID_EDGE_INTERFACE_ID => {
-            (&edge_provider::EDGE_VTABLE as *const edge_hybrid::NveHybridEdgeVTable).cast()
+        NV_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NvHybridCryptoVTable).cast(),
+        NV_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NvHybridVideoSurfaceVTable).cast(),
+        edge_hybrid::NV_HYBRID_EDGE_INTERFACE_ID => {
+            (&edge_provider::EDGE_VTABLE as *const edge_hybrid::NvHybridEdgeVTable).cast()
         }
         _ => std::ptr::null(),
     }

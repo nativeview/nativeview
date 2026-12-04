@@ -1,12 +1,12 @@
-//! Declarative NVE Hybrid FFI `.rs` specifications, parsed with `syn` 2.
+//! Declarative NV Hybrid FFI `.rs` specifications, parsed with `syn` 2.
 //!
 //! Supports two entrypoints producing identical [`HybridFileSpec`] IRs:
 //! - [`parse_hybrid_mod`]: direct `proc_macro2::TokenStream` + `&syn::ItemMod` parsing for
-//!   `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` (zero worker-thread spawn,
+//!   `#[nativeview_hybrid_spec(namespace = "...")] pub mod <name> { ... }` (zero worker-thread spawn,
 //!   exact `proc_macro2::Span` diagnostics).
 //! - [`parse_hybrid_rust_spec`] / [`parse_hybrid_rust_spec_file`]: bounded-stack worker-thread
 //!   parsing for CLI / foreign-host codegen and fuzz inputs, accepting the single canonical
-//!   `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` format.
+//!   `#[nativeview_hybrid_spec(namespace = "...")] pub mod <name> { ... }` format.
 
 mod attrs;
 mod detect;
@@ -28,9 +28,9 @@ pub use detect::source_has_hybrid_spec_attr;
 use items::{TraitSpec, parse_enum, parse_record, parse_trait, reject_generics};
 use types::{convert_type, error_at, ident, is_hex, syn_error, unsigned};
 
-const SPEC_ATTR: &str = "nve_hybrid_spec";
+const SPEC_ATTR: &str = "nativeview_hybrid_spec";
 
-/// Parses an inline `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` item directly
+/// Parses an inline `#[nativeview_hybrid_spec(namespace = "...")] pub mod <name> { ... }` item directly
 /// from `proc_macro2::TokenStream` + `&syn::ItemMod` without spawning a worker thread, preserving
 /// exact `proc_macro2::Span`s on parse and validation errors.
 pub fn parse_hybrid_mod(
@@ -41,7 +41,7 @@ pub fn parse_hybrid_mod(
 }
 
 /// Parses a declarative Rust `.rs` hybrid specification source string into a validated
-/// [`HybridFileSpec`]. Requires a single `#[nve_hybrid_spec(...)] pub mod <name> { ... }` module.
+/// [`HybridFileSpec`]. Requires a single `#[nativeview_hybrid_spec(...)] pub mod <name> { ... }` module.
 pub fn parse_hybrid_rust_spec(source: &str) -> Result<HybridFileSpec, SpecError> {
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
     stack::parse_on_stack(body, |tokens| parse_tokens(tokens, body))
@@ -77,7 +77,7 @@ fn parse_hybrid_mod_inner(
             .map_or_else(|| item_mod.ident.span(), |s| s.span);
         return Err(error_at(
             span,
-            "out-of-line `mod foo;` is not supported by `#[nve_hybrid_spec]`; define the module inline as `mod foo { ... }`",
+            "out-of-line `mod foo;` is not supported by `#[nativeview_hybrid_spec]`; define the module inline as `mod foo { ... }`",
         ));
     };
 
@@ -98,7 +98,7 @@ fn parse_hybrid_mod_inner(
     Ok(file)
 }
 
-/// Validates attributes on a `#[nve_hybrid_spec] mod <name> { ... }` module.
+/// Validates attributes on a `#[nativeview_hybrid_spec] mod <name> { ... }` module.
 fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), SpecError> {
     let mut seen_spec = false;
     for a in attrs {
@@ -107,13 +107,13 @@ fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), 
             if matches!(a.style, syn::AttrStyle::Inner(_)) {
                 return Err(error_at(
                     a.span(),
-                    "`#![nve_hybrid_spec]` must be an outer attribute: `#[nve_hybrid_spec]`",
+                    "`#![nativeview_hybrid_spec]` must be an outer attribute: `#[nativeview_hybrid_spec]`",
                 ));
             }
             if !allow_spec_attr || seen_spec {
                 return Err(error_at(
                     a.span(),
-                    "duplicate `#[nve_hybrid_spec]` attribute on the same module",
+                    "duplicate `#[nativeview_hybrid_spec]` attribute on the same module",
                 ));
             }
             seen_spec = true;
@@ -137,7 +137,7 @@ fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), 
                     return Err(error_at(
                         a.span(),
                         format!(
-                            "expected a string literal in `#[{id} = ...]` on `#[nve_hybrid_spec]` module"
+                            "expected a string literal in `#[{id} = ...]` on `#[nativeview_hybrid_spec]` module"
                         ),
                     ));
                 }
@@ -148,7 +148,7 @@ fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), 
         return Err(error_at(
             a.span(),
             format!(
-                "unsupported attribute `#[{name}]` on `#[nve_hybrid_spec]` module (only `doc`, `allow`, `warn`, `deny`, `forbid`, `expect`, and `deprecated` are supported)"
+                "unsupported attribute `#[{name}]` on `#[nativeview_hybrid_spec]` module (only `doc`, `allow`, `warn`, `deny`, `forbid`, `expect`, and `deprecated` are supported)"
             ),
         ));
     }
@@ -171,7 +171,7 @@ fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecE
     attrs::check_markers(
         &ast.attrs,
         &[],
-        "the file (pass `namespace = \"...\"` to `#[nve_hybrid_spec]` instead)",
+        "the file (pass `namespace = \"...\"` to `#[nativeview_hybrid_spec]` instead)",
     )?;
 
     let Some(&spec_mod) = spec_mods.first() else {
@@ -185,14 +185,14 @@ fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecE
             .map_or_else(proc_macro2::Span::call_site, Spanned::span);
         return Err(error_at(
             span,
-            "expected a `#[nve_hybrid_spec]` module (e.g. `#[nve_hybrid_spec(namespace = \"...\")] pub mod ffi { ... }`)",
+            "expected a `#[nativeview_hybrid_spec]` module (e.g. `#[nativeview_hybrid_spec(namespace = \"...\")] pub mod ffi { ... }`)",
         ));
     };
 
     if let Some(&second) = spec_mods.get(1) {
         return Err(error_at(
             second.ident.span(),
-            "only one `#[nve_hybrid_spec]` module is allowed per spec file",
+            "only one `#[nativeview_hybrid_spec]` module is allowed per spec file",
         ));
     }
     for item in &ast.items {
@@ -205,7 +205,7 @@ fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecE
                 attrs::reject_cfg_attrs(all_item_attrs(other))?;
                 return Err(error_at(
                     other.span(),
-                    "unexpected item outside `#[nve_hybrid_spec]` module (only `use` / `pub use` re-exports are allowed alongside it)",
+                    "unexpected item outside `#[nativeview_hybrid_spec]` module (only `use` / `pub use` re-exports are allowed alongside it)",
                 ));
             }
         }
@@ -223,7 +223,7 @@ fn extract_spec_attr_tokens(item_mod: &ItemMod) -> Result<TokenStream, SpecError
         Meta::List(list) => Ok(list.tokens.clone()),
         Meta::NameValue(nv) => Err(error_at(
             nv.eq_token.span,
-            "use `#[nve_hybrid_spec(namespace = \"...\")]`, not `#[nve_hybrid_spec = ...]`",
+            "use `#[nativeview_hybrid_spec(namespace = \"...\")]`, not `#[nativeview_hybrid_spec = ...]`",
         )),
     }
 }
@@ -250,16 +250,16 @@ pub(super) fn all_item_attrs(item: &Item) -> &[Attribute] {
     }
 }
 
-/// The markers valid on each item kind inside a `#[nve_hybrid_spec]` module.
+/// The markers valid on each item kind inside a `#[nativeview_hybrid_spec]` module.
 fn markers_for(item: &Item) -> (&'static [&'static str], &'static str) {
     match item {
-        Item::Const(_) => (&["nve_hybrid_const"], "a const"),
-        Item::Type(_) => (&["nve_hybrid_alias"], "a type alias"),
-        Item::Enum(_) => (&["nve_hybrid_enum"], "an enum"),
-        Item::Struct(_) => (&["nve_hybrid_struct"], "a struct"),
-        Item::Union(_) => (&["nve_hybrid_union"], "a union"),
+        Item::Const(_) => (&["nv_hybrid_const"], "a const"),
+        Item::Type(_) => (&["nv_hybrid_alias"], "a type alias"),
+        Item::Enum(_) => (&["nv_hybrid_enum"], "an enum"),
+        Item::Struct(_) => (&["nv_hybrid_struct"], "a struct"),
+        Item::Union(_) => (&["nv_hybrid_union"], "a union"),
         Item::Trait(_) => (
-            &["nve_hybrid_module", "nve_hybrid_view", "batchable"],
+            &["nv_hybrid_module", "nv_hybrid_view", "batchable"],
             "a trait",
         ),
         _ => (&[], "this item"),
@@ -269,7 +269,7 @@ fn markers_for(item: &Item) -> (&'static [&'static str], &'static str) {
 fn unannotated_item_error(span: proc_macro2::Span) -> SpecError {
     error_at(
         span,
-        "unannotated item inside `#[nve_hybrid_spec]` would be discarded; annotate with `#[nve_hybrid_*]` or move outside the spec module",
+        "unannotated item inside `#[nativeview_hybrid_spec]` would be discarded; annotate with `#[nv_hybrid_*]` or move outside the spec module",
     )
 }
 
@@ -280,7 +280,7 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
     match item {
         Item::Use(_) => {}
         Item::Const(c) => {
-            let Some(marker) = attrs::find(&c.attrs, "nve_hybrid_const") else {
+            let Some(marker) = attrs::find(&c.attrs, "nv_hybrid_const") else {
                 return Err(unannotated_item_error(c.ident.span()));
             };
             Args::parse(marker, keys::NONE)?;
@@ -293,7 +293,7 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
             });
         }
         Item::Type(t) => {
-            let Some(marker) = attrs::find(&t.attrs, "nve_hybrid_alias") else {
+            let Some(marker) = attrs::find(&t.attrs, "nv_hybrid_alias") else {
                 return Err(unannotated_item_error(t.ident.span()));
             };
             Args::parse(marker, keys::NONE)?;
@@ -305,13 +305,13 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
             });
         }
         Item::Enum(e) => {
-            let Some(marker) = attrs::find(&e.attrs, "nve_hybrid_enum") else {
+            let Some(marker) = attrs::find(&e.attrs, "nv_hybrid_enum") else {
                 return Err(unannotated_item_error(e.ident.span()));
             };
             file.enums.push(parse_enum(e, marker)?);
         }
         Item::Struct(s) => {
-            let Some(marker) = attrs::find(&s.attrs, "nve_hybrid_struct") else {
+            let Some(marker) = attrs::find(&s.attrs, "nv_hybrid_struct") else {
                 return Err(unannotated_item_error(s.ident.span()));
             };
             reject_generics(&s.generics)?;
@@ -330,7 +330,7 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
             )?);
         }
         Item::Union(u) => {
-            let Some(marker) = attrs::find(&u.attrs, "nve_hybrid_union") else {
+            let Some(marker) = attrs::find(&u.attrs, "nv_hybrid_union") else {
                 return Err(unannotated_item_error(u.ident.span()));
             };
             reject_generics(&u.generics)?;
@@ -389,17 +389,17 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// One `#[nve_hybrid_c_fn]` declaration; any other body-less function is an error.
+/// One `#[nv_hybrid_c_fn]` declaration; any other body-less function is an error.
 fn foreign_fn(
     f: &ForeignItemFn,
     abi: Option<&syn::Abi>,
     file: &mut HybridFileSpec,
 ) -> Result<(), SpecError> {
-    attrs::check_markers(&f.attrs, &["nve_hybrid_c_fn"], "a function")?;
-    let Some(marker) = attrs::find(&f.attrs, "nve_hybrid_c_fn") else {
+    attrs::check_markers(&f.attrs, &["nv_hybrid_c_fn"], "a function")?;
+    let Some(marker) = attrs::find(&f.attrs, "nv_hybrid_c_fn") else {
         return Err(error_at(
             f.sig.ident.span(),
-            "body-less function without #[nve_hybrid_c_fn]",
+            "body-less function without #[nv_hybrid_c_fn]",
         ));
     };
     Args::parse(marker, keys::NONE)?;

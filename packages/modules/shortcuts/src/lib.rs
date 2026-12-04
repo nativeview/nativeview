@@ -1,8 +1,8 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Standalone declarative keyboard shortcuts capability module (`nve.shortcuts`).
+//! Standalone declarative keyboard shortcuts capability module (`nv.shortcuts`).
 //!
 //! Owns the sparse 1-word [`Shortcuts`] table, the flat-buffer [`ShortcutBindings`] resource
-//! (`nve.res.shortcut_bindings`), the zero-allocation priority-scoped [`ShortcutRegistry`], and
+//! (`nv.res.shortcut_bindings`), the zero-allocation priority-scoped [`ShortcutRegistry`], and
 //! the [`ActiveShortcuts`] store-synced `preventDefault()` cache.
 
 pub mod bindings;
@@ -20,13 +20,13 @@ pub use registry::{
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
 };
 
-use nve_store::{ChangeSet, NodeStore, NveTable, Res, TableStorage};
+use nativeview_store::{ChangeSet, NodeStore, NvTable, Res, TableStorage};
 
-/// Sparse 1-word declarative keyboard shortcut binding table (`nve.shortcuts`).
+/// Sparse 1-word declarative keyboard shortcut binding table (`nv.shortcuts`).
 ///
 /// Attached strictly on the root `ShortcutProvider` node (0 bytes on all other nodes).
-#[derive(NveTable)]
-#[nve_table(name = "nve.shortcuts", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.shortcuts", storage = "sparse", flags = "publish")]
 pub struct Shortcuts {
     #[effect(events)]
     pub bindings: Res<ShortcutBindings>,
@@ -36,7 +36,7 @@ const _: () = {
     assert!(Shortcuts::DESC.defaults.len() == 1);
 };
 
-/// Registers `nve.shortcuts` in the process-global table registry so wire replicas can decode
+/// Registers `nv.shortcuts` in the process-global table registry so wire replicas can decode
 /// [`Shortcuts`] explicitly without calling `install_shortcuts_web`.
 pub fn register_shortcuts_tables() {
     let _ = Shortcuts::slot();

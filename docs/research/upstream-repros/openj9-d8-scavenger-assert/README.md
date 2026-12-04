@@ -46,7 +46,7 @@ Temurin 21.0.11 (HotSpot) -Xverify:all -Xint / default:  OK: constructor finishe
 
 IBM Semeru 25.0.5.0 / **OpenJ9 0.63.0** (latest release, official build, `dcc7ee16aa`/OMR `c2a3a9ae0`): identical, with asserts at `ScavengerRootScanner.hpp:108`, `MarkingSchemeRootMarker.cpp:52` and `CopyForwardScheme.cpp:3826`, exit 255 in all 5 configurations.
 
-Original d8 trigger (Homebrew 0.59.0, `d8 --min-api 24 --lib android-36.1/android.jar` on this repo's 5 `NveMainActivity*.class` files): 6/25 failures by default, 12/30 with `-Xint`, 13/30 with `-Xnoaot`, 8/30 with `-Xshareclasses:none`. The failure is intermittent because a GC must land inside `n30.<init>`:
+Original d8 trigger (Homebrew 0.59.0, `d8 --min-api 24 --lib android-36.1/android.jar` on this repo's 5 `NvMainActivity*.class` files): 6/25 failures by default, 12/30 with `-Xint`, 13/30 with `-Xnoaot`, 8/30 with `-Xshareclasses:none`. The failure is intermittent because a GC must land inside `n30.<init>`:
 
 ```
 Misaligned object in thread ForkJoinPool-1-worker-3

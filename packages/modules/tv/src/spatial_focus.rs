@@ -13,7 +13,7 @@
 //! - Initial focus prefers nodes inside the viewport (no jump-scroll on scrolled pages).
 //! - Optional axis wrap-around and per-action auto-repeat throttling.
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use crate::action::{FocusDirection, RemoteAction};
 use crate::geometry::{

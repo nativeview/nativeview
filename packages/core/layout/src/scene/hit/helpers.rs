@@ -1,9 +1,9 @@
 //! Iterative hit-stack, DOM ancestor bubbling, and Step 7 foreground text hit-rect helpers for
 //! [`super::hit_test`].
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Layout as NveLayout, TextAlign, TextContent, Typography, Visual};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Layout as NvLayout, TextAlign, TextContent, Typography, Visual};
 
 use crate::{MAX_TREE_DEPTH, ResolvedTextStyle, TextMeasurer, resolve_inherited_text};
 
@@ -172,9 +172,9 @@ pub fn paragraph_content_insets(store: &NodeStore, id: NodeId, box_w: f32) -> (f
         if w.is_finite() && w > 0.0 { w } else { 0.0 }
     });
     let (pl, pt, pr, pb) = store
-        .try_row::<NveLayout>(id)
+        .try_row::<NvLayout>(id)
         .map_or((0.0, 0.0, 0.0, 0.0), |l| {
-            let res = |len: nve_store::Length| len.resolve(box_w).unwrap_or(0.0).max(0.0);
+            let res = |len: nativeview_store::Length| len.resolve(box_w).unwrap_or(0.0).max(0.0);
             (
                 res(l.padding_left()),
                 res(l.padding_top()),
@@ -187,11 +187,11 @@ pub fn paragraph_content_insets(store: &NodeStore, id: NodeId, box_w: f32) -> (f
 
 #[cfg(test)]
 mod tests {
-    use nve_abi::InteractionEvent;
-    use nve_engine::Viewport;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-    use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-    use nve_tables::tables::{EventSet, Interaction, Layout, Position, Scroll, StateRules, Visual};
+    use nativeview_abi::InteractionEvent;
+    use nativeview_engine::Viewport;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+    use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{EventSet, Interaction, Layout, Position, Scroll, StateRules, Visual};
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn pointer_events_none_passes_through_and_explicit_auto_child_opts_back_in() {
-        use nve_tables::tables::PointerEvents;
+        use nativeview_tables::tables::PointerEvents;
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

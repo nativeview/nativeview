@@ -1,4 +1,4 @@
-//! TypeScript `NveBinValue` encoders, decoders, and type helpers over `@nativeview/host`'s
+//! TypeScript `NvBinValue` encoders, decoders, and type helpers over `@nativeview/host`'s
 //! `BinWriter` / `BinReader` / `DynamicValue`.
 
 use crate::writer::CodeWriter;
@@ -76,12 +76,12 @@ pub(super) fn emit_ts_bin_write(
     let d = indent.len();
     match ty {
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({expr});"),
-        HybridType::U8 => writeln!(out, "{indent}_nve.writeIntInRange({w}, {expr}, 0, 255);"),
-        HybridType::U16 => writeln!(out, "{indent}_nve.writeIntInRange({w}, {expr}, 0, 65535);"),
+        HybridType::U8 => writeln!(out, "{indent}_nv.writeIntInRange({w}, {expr}, 0, 255);"),
+        HybridType::U16 => writeln!(out, "{indent}_nv.writeIntInRange({w}, {expr}, 0, 65535);"),
         HybridType::I32 | HybridType::ModStatus => {
             writeln!(
                 out,
-                "{indent}_nve.writeIntInRange({w}, {expr}, -2147483648, 2147483647);"
+                "{indent}_nv.writeIntInRange({w}, {expr}, -2147483648, 2147483647);"
             );
         }
         HybridType::U32
@@ -92,16 +92,16 @@ pub(super) fn emit_ts_bin_write(
         | HybridType::Handle(_) => {
             writeln!(
                 out,
-                "{indent}_nve.writeIntInRange({w}, {expr}, 0, 0xffff_ffff);"
+                "{indent}_nv.writeIntInRange({w}, {expr}, 0, 0xffff_ffff);"
             );
         }
-        HybridType::I64 => writeln!(out, "{indent}_nve.writeI64Checked({w}, {expr});"),
-        HybridType::U64 => writeln!(out, "{indent}_nve.writeU64Checked({w}, {expr});"),
+        HybridType::I64 => writeln!(out, "{indent}_nv.writeI64Checked({w}, {expr});"),
+        HybridType::U64 => writeln!(out, "{indent}_nv.writeU64Checked({w}, {expr});"),
         HybridType::F32 | HybridType::F64 => writeln!(out, "{indent}{w}.writeF64({expr});"),
         HybridType::String => writeln!(out, "{indent}{w}.writeStr({expr});"),
         HybridType::Bytes => writeln!(out, "{indent}{w}.writeBytes({expr});"),
         HybridType::Struct(s) => writeln!(out, "{indent}encode{s}({w}, {expr});"),
-        // Preserves the true `NveValue` tag directly (never double-wrapped in `Bytes`).
+        // Preserves the true `NvValue` tag directly (never double-wrapped in `Bytes`).
         HybridType::Value => writeln!(out, "{indent}{expr}.writeTo({w});"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if ({expr} !== null && {expr} !== void 0) {{");
@@ -161,12 +161,12 @@ pub(super) fn emit_ts_bin_read(
     let d = indent.len();
     match ty {
         HybridType::Bool => writeln!(out, "{indent}{dst} = {r}.readBool();"),
-        HybridType::U8 => writeln!(out, "{indent}{dst} = _nve.readIntInRange({r}, 0, 255);"),
-        HybridType::U16 => writeln!(out, "{indent}{dst} = _nve.readIntInRange({r}, 0, 65535);"),
+        HybridType::U8 => writeln!(out, "{indent}{dst} = _nv.readIntInRange({r}, 0, 255);"),
+        HybridType::U16 => writeln!(out, "{indent}{dst} = _nv.readIntInRange({r}, 0, 65535);"),
         HybridType::I32 | HybridType::ModStatus => {
             writeln!(
                 out,
-                "{indent}{dst} = _nve.readIntInRange({r}, -2147483648, 2147483647);"
+                "{indent}{dst} = _nv.readIntInRange({r}, -2147483648, 2147483647);"
             );
         }
         HybridType::U32
@@ -176,7 +176,7 @@ pub(super) fn emit_ts_bin_read(
         | HybridType::Handle(_) => {
             writeln!(
                 out,
-                "{indent}{dst} = _nve.readIntInRange({r}, 0, 0xffff_ffff);"
+                "{indent}{dst} = _nv.readIntInRange({r}, 0, 0xffff_ffff);"
             );
         }
         HybridType::I64 => writeln!(out, "{indent}{dst} = {r}.readI64();"),
@@ -186,8 +186,8 @@ pub(super) fn emit_ts_bin_read(
         HybridType::String => writeln!(out, "{indent}{dst} = {r}.readStr();"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = {r}.readBytes().slice();"),
         HybridType::Struct(s) => writeln!(out, "{indent}{dst} = decode{s}({r});"),
-        // Validates and preserves the true `NveValue` tag directly (never unwrapping `Bytes`).
-        HybridType::Value => writeln!(out, "{indent}{dst} = _nve.DynamicValue.read({r});"),
+        // Validates and preserves the true `NvValue` tag directly (never unwrapping `Bytes`).
+        HybridType::Value => writeln!(out, "{indent}{dst} = _nv.DynamicValue.read({r});"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if ({r}.readNull()) {{");
             writeln!(out, "{indent}  {dst} = null;");
@@ -228,7 +228,7 @@ pub(super) fn emit_ts_bin_read(
             writeln!(out, "{indent}{dst} = {r}.readArray((_n{d}) => {{");
             writeln!(
                 out,
-                "{indent}  if (_n{d} !== {len}) throw new _nve.BinCodecError(_n{d} < {len} ? 'truncated' : 'tooLarge', `expected fixed array of length {len}, got ${{_n{d}}}`);"
+                "{indent}  if (_n{d} !== {len}) throw new _nv.BinCodecError(_n{d} < {len} ? 'truncated' : 'tooLarge', `expected fixed array of length {len}, got ${{_n{d}}}`);"
             );
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
             writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");

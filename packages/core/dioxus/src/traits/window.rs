@@ -1,22 +1,22 @@
 //! Zero-allocation decoding and surgical [`ReactiveTraitStore`] dispatch for canonical
 //! `SERVICE_WINDOW` inset push events (`KeyboardInsets`, `SafeAreaInsets`).
 
-use nve_abi::codec::{ByteReader, NveDecode};
-use nve_abi::{
-    finite_non_neg_f32, NveHostEventBatchRef, NveHostEventKind, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
-    NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_WINDOW_KEYBOARD_INSETS_BYTES,
-    NVE_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+use nativeview_abi::codec::{ByteReader, NvDecode};
+use nativeview_abi::{
+    finite_non_neg_f32, NvHostEventBatchRef, NvHostEventKind, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
-use nve_interop::traits::SafeAreaInsets;
-use nve_tables::keyboard::KeyboardInsets;
+use nativeview_interop::traits::SafeAreaInsets;
+use nativeview_tables::keyboard::KeyboardInsets;
 
 use crate::traits::ReactiveTraitStore;
 
-/// Decodes an 8-byte little-endian `NVE_EVENT_WINDOW_KEYBOARD_INSETS` payload into a sanitized
+/// Decodes an 8-byte little-endian `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload into a sanitized
 /// [`KeyboardInsets`] value (`None` when `payload.len() != 8`).
 #[inline]
 pub fn decode_keyboard_insets_payload(payload: &[u8]) -> Option<KeyboardInsets> {
-    if payload.len() != NVE_WINDOW_KEYBOARD_INSETS_BYTES as usize {
+    if payload.len() != NV_WINDOW_KEYBOARD_INSETS_BYTES as usize {
         return None;
     }
     let mut reader = ByteReader::new(payload);
@@ -28,11 +28,11 @@ pub fn decode_keyboard_insets_payload(payload: &[u8]) -> Option<KeyboardInsets> 
     ))
 }
 
-/// Decodes a 16-byte little-endian `NVE_EVENT_WINDOW_SAFE_AREA_INSETS` payload into a sanitized
+/// Decodes a 16-byte little-endian `NV_EVENT_WINDOW_SAFE_AREA_INSETS` payload into a sanitized
 /// [`SafeAreaInsets`] value (`None` when `payload.len() != 16`).
 #[inline]
 pub fn decode_safe_area_insets_payload(payload: &[u8]) -> Option<SafeAreaInsets> {
-    if payload.len() != NVE_WINDOW_SAFE_AREA_INSETS_BYTES as usize {
+    if payload.len() != NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize {
         return None;
     }
     let mut reader = ByteReader::new(payload);
@@ -43,7 +43,7 @@ pub fn decode_safe_area_insets_payload(payload: &[u8]) -> Option<SafeAreaInsets>
     Some(SafeAreaInsets::new(top, right, bottom, left))
 }
 
-/// Summary of scanning one canonical `NveHostEventBatch` for window-inset trait records.
+/// Summary of scanning one canonical `NvHostEventBatch` for window-inset trait records.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct WindowTraitDispatch {
     /// `true` iff at least one window-inset trait value changed in `traits`.
@@ -58,18 +58,18 @@ pub(crate) fn apply_window_inset_records(
     batch: &[u8],
     traits: &ReactiveTraitStore,
 ) -> Option<WindowTraitDispatch> {
-    let parsed = NveHostEventBatchRef::parse(batch).ok()?;
+    let parsed = NvHostEventBatchRef::parse(batch).ok()?;
     let mut out = WindowTraitDispatch::default();
     for rec in parsed.iter() {
-        if rec.kind == NveHostEventKind::Push && rec.service_id.raw() == SERVICE_WINDOW {
+        if rec.kind == NvHostEventKind::Push && rec.service_id.raw() == SERVICE_WINDOW {
             match rec.method_or_event_or_channel {
-                NVE_EVENT_WINDOW_KEYBOARD_INSETS => {
+                NV_EVENT_WINDOW_KEYBOARD_INSETS => {
                     if let Some(kb) = decode_keyboard_insets_payload(rec.payload) {
                         out.any_trait_changed |= traits.set::<KeyboardInsets>(kb);
                     }
                     continue;
                 }
-                NVE_EVENT_WINDOW_SAFE_AREA_INSETS => {
+                NV_EVENT_WINDOW_SAFE_AREA_INSETS => {
                     if let Some(sa) = decode_safe_area_insets_payload(rec.payload) {
                         out.any_trait_changed |= traits.set::<SafeAreaInsets>(sa);
                     }

@@ -1,5 +1,5 @@
-//! `nve new module <cap>`: renders a capability module from embedded templates
-//! ([INV:module-scaffold-roundtrip]); `nve new scene-fact <name>`: declares a scene fact
+//! `nv new module <cap>`: renders a capability module from embedded templates
+//! ([INV:module-scaffold-roundtrip]); `nv new scene-fact <name>`: declares a scene fact
 //! ([INV:scene-facts-registered]).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -68,7 +68,7 @@ impl FromStr for Leaf {
     }
 }
 
-/// What `nve new module` was asked to create.
+/// What `nv new module` was asked to create.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleRequest {
     /// Kebab-case capability name: the `packages/modules/<cap>` directory.
@@ -80,7 +80,7 @@ pub struct ModuleRequest {
     /// `--spec direct`: a Direct-FFI host capability spec (`src/spec.rs`).
     pub direct_spec: bool,
     /// `--component`: a realizing native/Rust component module (`realization_priority = 100` +
-    /// `[package.metadata.nve.component]` catalog metadata).
+    /// `[package.metadata.nativeview.component]` catalog metadata).
     pub component: bool,
 }
 
@@ -124,7 +124,7 @@ pub struct PlannedFile {
     pub edits_existing: bool,
 }
 
-/// Everything `nve new module` writes, rendered in memory.
+/// Everything `nv new module` writes, rendered in memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModulePlan {
     pub name: CapName,
@@ -135,8 +135,8 @@ pub struct ModulePlan {
 impl ModulePlan {
     /// Cargo package names of the module's crates: the root crate, then each Rust leaf.
     pub fn crate_names(&self) -> Vec<String> {
-        let mut out = vec![format!("nve-{}", self.name.kebab)];
-        out.extend(self.request.leaves.iter().filter(|l| l.is_rust()).map(|l| format!("nve-{}-{l}", self.name.kebab)));
+        let mut out = vec![format!("nativeview-{}", self.name.kebab)];
+        out.extend(self.request.leaves.iter().filter(|l| l.is_rust()).map(|l| format!("nativeview-{}-{l}", self.name.kebab)));
         out
     }
 }

@@ -1,5 +1,5 @@
 /// Positional little-endian binary codec ([WireWriter] / [WireReader]) bit-identical to Rust
-/// `nve-codec` (`ByteWriter` / `ByteReader`). Pure Dart (VM + web, zero `dart:ffi` / `dart:io`).
+/// `nativeview-codec` (`ByteWriter` / `ByteReader`). Pure Dart (VM + web, zero `dart:ffi` / `dart:io`).
 library;
 
 import 'dart:typed_data';

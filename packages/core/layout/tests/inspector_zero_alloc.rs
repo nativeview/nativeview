@@ -1,4 +1,4 @@
-//! Strict `CountingAlloc` zero-allocation guards for `nve-layout`'s Visual Layout Inspector:
+//! Strict `CountingAlloc` zero-allocation guards for `nativeview-layout`'s Visual Layout Inspector:
 //!
 //! 1. **Disabled (default)**: `TaffyStoreLayout::box_edges_capacity() == 0`, `box_edges_of == None`,
 //!    and steady-state commits + `compute_layout` perform **0 heap allocations**.
@@ -10,17 +10,17 @@
 //!
 //! Run with `--test-threads=1`.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[allow(dead_code)]
 #[path = "support/hoisted_tree.rs"]
 mod hoisted_tree;
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 use hoisted_tree::{build_hoisted_tree, commit_paint_frame, VIEWPORT};
-use nve_engine::Viewport;
-use nve_layout::{InspectorHeatTracker, SceneDirtyKind, TaffyStoreLayout};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{core_realization_order, FlexDirection, Layout, Visual};
+use nativeview_engine::Viewport;
+use nativeview_layout::{InspectorHeatTracker, SceneDirtyKind, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{core_realization_order, FlexDirection, Layout, Visual};
 
 #[test]
 fn taffy_box_edges_disabled_zero_alloc_and_zero_capacity() {

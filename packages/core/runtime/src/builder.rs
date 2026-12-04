@@ -6,16 +6,16 @@ use std::fmt;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use nve_abi::{
-    EventBatchBuf, FrameId, NveHostEventBatchBuilder, NveRuntimeMetrics, NveRuntimeStatus,
-    NveSceneView,
-    SurfaceId, SurfaceToken, NVE_RUNTIME_SCHEMA_HASH,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, NvHostEventBatchBuilder, NvRuntimeMetrics, NvRuntimeStatus,
+    NvSceneView,
+    SurfaceId, SurfaceToken, NV_RUNTIME_SCHEMA_HASH,
 };
-use nve_tables::tables::{core_realization_order, register_core_tables};
-use nve_engine::Viewport;
-use nve_layout::{DynLayoutEngine, LaidOutScene, TaffyStoreLayout, TextMeasurer};
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_tables::tables::{core_realization_order, register_core_tables};
+use nativeview_engine::Viewport;
+use nativeview_layout::{DynLayoutEngine, LaidOutScene, TaffyStoreLayout, TextMeasurer};
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::delta::SceneDelta;
@@ -64,7 +64,7 @@ impl Timer {
 pub enum RuntimeError {
     /// A host still holds an active `scene_acquire` read lock or concurrent hit-test lock.
     SceneBusy,
-    /// Invalid binary `NVE2` wire frame payload.
+    /// Invalid binary `NV02` wire frame payload.
     WireDecode(String),
     /// Transport or runtime I/O failure (e.g. pairing client spawn/connect failure).
     Io(String),
@@ -79,14 +79,14 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
-    pub const fn status(&self) -> NveRuntimeStatus {
+    pub const fn status(&self) -> NvRuntimeStatus {
         match self {
-            Self::SceneBusy => NveRuntimeStatus::Busy,
-            Self::WireDecode(_) | Self::Io(_) => NveRuntimeStatus::Io,
-            Self::InvalidArg(_) => NveRuntimeStatus::InvalidArg,
-            Self::Unsupported(_) => NveRuntimeStatus::Unsupported,
-            Self::NotFound(_) => NveRuntimeStatus::NotFound,
-            Self::Poisoned => NveRuntimeStatus::Panic,
+            Self::SceneBusy => NvRuntimeStatus::Busy,
+            Self::WireDecode(_) | Self::Io(_) => NvRuntimeStatus::Io,
+            Self::InvalidArg(_) => NvRuntimeStatus::InvalidArg,
+            Self::Unsupported(_) => NvRuntimeStatus::Unsupported,
+            Self::NotFound(_) => NvRuntimeStatus::NotFound,
+            Self::Poisoned => NvRuntimeStatus::Panic,
         }
     }
 }
@@ -97,7 +97,7 @@ impl fmt::Display for RuntimeError {
             Self::SceneBusy => {
                 f.write_str("runtime scene is busy (held by an active reader or writer)")
             }
-            Self::WireDecode(msg) => write!(f, "NVE2 wire decode failed: {msg}"),
+            Self::WireDecode(msg) => write!(f, "NV02 wire decode failed: {msg}"),
             Self::Io(msg) => write!(f, "runtime I/O error: {msg}"),
             Self::InvalidArg(msg) => write!(f, "invalid runtime argument: {msg}"),
             Self::Unsupported(msg) => write!(f, "unsupported runtime operation: {msg}"),
@@ -266,7 +266,7 @@ impl RuntimeBuilder {
                 replica_store,
                 state: SurfaceState {
                     headless: self.headless,
-                    pointer_norm_scratch: nve_abi::EventBatchBuf::new(),
+                    pointer_norm_scratch: nativeview_abi::EventBatchBuf::new(),
                     frame_id: FrameId::ZERO,
                     scene_epoch: 0,
                     layout_engine_name,
@@ -278,7 +278,7 @@ impl RuntimeBuilder {
                     merged_changes: ChangeSet::default(),
                     empty_changes: ChangeSet::default(),
                     scene,
-                    tick_hooks: nve_engine::ext::frame::FrameTickRegistry::from_hooks(self.tick_hooks),
+                    tick_hooks: nativeview_engine::ext::frame::FrameTickRegistry::from_hooks(self.tick_hooks),
                     delta: SceneDelta::default(),
                     published_tables: Vec::new(),
                     published_dirty_buf: Vec::new(),
@@ -288,14 +288,14 @@ impl RuntimeBuilder {
                     published_facts,
                     published_resources: PublishedResources::None,
                     committed_store: 0,
-                    published_view: NveSceneView {
-                        schema_hash: NVE_RUNTIME_SCHEMA_HASH,
+                    published_view: NvSceneView {
+                        schema_hash: NV_RUNTIME_SCHEMA_HASH,
                         facts,
                         fact_count,
-                        ..NveSceneView::default()
+                        ..NvSceneView::default()
                     },
-                    metrics: NveRuntimeMetrics::default(),
-                    host_batch_builder: NveHostEventBatchBuilder::with_capacity(256),
+                    metrics: NvRuntimeMetrics::default(),
+                    host_batch_builder: NvHostEventBatchBuilder::with_capacity(256),
                     direct_drain_scratch: DirectDrainScratch::default(),
                     close_request_batch: EventBatchBuf::with_capacity(1, 8),
                     direct_reload_gen,

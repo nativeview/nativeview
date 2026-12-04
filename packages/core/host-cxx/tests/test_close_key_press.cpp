@@ -4,13 +4,13 @@
 #include <string>
 
 #include "check.h"
-#include "nve/host/close_key_press.hpp"
+#include "nv/host/close_key_press.hpp"
 
 namespace {
 
-using nve::host::CLOSE_KEY_ESCAPE;
-using nve::host::CLOSE_KEY_GO_BACK;
-using nve::host::CloseKeyPress;
+using nv::host::CLOSE_KEY_ESCAPE;
+using nv::host::CLOSE_KEY_GO_BACK;
+using nv::host::CloseKeyPress;
 using Up = CloseKeyPress::Up;
 
 constexpr Up kForward{true, false};
@@ -48,8 +48,8 @@ void test_never_keeps_the_callers_buffer() {
 
 static_assert([] {
   CloseKeyPress p;
-  return p.down(nve::host::CLOSE_KEY_ESCAPE, false, 1u) && p.up(nve::host::CLOSE_KEY_ESCAPE) == kConsumed &&
-         p.up(nve::host::CLOSE_KEY_ESCAPE) == kDropped;
+  return p.down(nv::host::CLOSE_KEY_ESCAPE, false, 1u) && p.up(nv::host::CLOSE_KEY_ESCAPE) == kConsumed &&
+         p.up(nv::host::CLOSE_KEY_ESCAPE) == kDropped;
 }());
 
 }  // namespace
@@ -58,9 +58,9 @@ int main() {
   test_decided_on_first_down_and_lone_ups_dropped();
   test_never_keeps_the_callers_buffer();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_close_key_press_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_close_key_press_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_close_key_press_test: ok\n");
+  printf("nv_host_close_key_press_test: ok\n");
   return 0;
 }

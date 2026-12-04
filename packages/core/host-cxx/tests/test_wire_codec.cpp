@@ -5,10 +5,10 @@
 #include <string>
 #include <vector>
 
-#include <nve/host/direct_hybrid.hpp>
-#include <nve/host/wire_codec.hpp>
+#include <nv/host/direct_hybrid.hpp>
+#include <nv/host/wire_codec.hpp>
 
-using namespace nve::host;
+using namespace nv::host;
 
 int main() {
   // WireWriter / WireReader round-trip including canonical floats & UTF-8
@@ -59,7 +59,7 @@ int main() {
 
   // BytesSinkCollector Delta 2.1 enforcement
   BytesSinkCollector ok_sink;
-  assert(invoke_str_sink(&BytesSinkCollector::callback, &ok_sink, "abc") == NVE_MOD_OK);
+  assert(invoke_str_sink(&BytesSinkCollector::callback, &ok_sink, "abc") == NV_MOD_OK);
   assert(ok_sink.called() && !ok_sink.violated());
   assert(ok_sink.take_string() == "abc");
 
@@ -73,13 +73,13 @@ int main() {
   assert(bad_sink.violated());
 
   // SurfaceToken canonicalization
-  const auto nul = canonicalize_surface_token(NveSurfaceToken{0u, 99u});
+  const auto nul = canonicalize_surface_token(NvSurfaceToken{0u, 99u});
   assert(nul.surface_id == 0u && nul.reload_gen == 0u);
-  const auto live = canonicalize_surface_token(NveSurfaceToken{5u, 2u});
+  const auto live = canonicalize_surface_token(NvSurfaceToken{5u, 2u});
   assert(live.surface_id == 5u && live.reload_gen == 2u);
 
   // WireOptionAsyncRegistry: explicit request_id round-trip (Some / None / negative err /
-  // unknown positive status -> NVE_MOD_CODEC / corrupt slice -> NVE_MOD_CODEC / cancel).
+  // unknown positive status -> NV_MOD_CODEC / corrupt slice -> NV_MOD_CODEC / cancel).
   struct Capture {
     int calls = 0;
     uint64_t req_id = 0;
@@ -101,8 +101,8 @@ int main() {
     const uint64_t id = 0x1122334455667788ULL;
     reg.insert(id, capture_done, &cap);
     const uint8_t hi[2] = {'h', 'i'};
-    WireOptionAsyncRegistry::trampoline(nullptr, id, NVE_MOD_OK, hi, 2u);
-    assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_OK);
+    WireOptionAsyncRegistry::trampoline(nullptr, id, NV_MOD_OK, hi, 2u);
+    assert(cap.calls == 1 && cap.req_id == id && cap.status == NV_MOD_OK);
     assert(cap.payload.size() == 3u && cap.payload[0] == 1u && cap.payload[1] == 'h' && cap.payload[2] == 'i');
   }
   // 2. OkNone -> [0x00] with exact request_id.
@@ -110,27 +110,27 @@ int main() {
     Capture cap{};
     const uint64_t id = 0x2233445566778899ULL;
     reg.insert(id, capture_done, &cap);
-    WireOptionAsyncRegistry::trampoline(nullptr, id, NVE_MOD_OK_NONE, nullptr, 0u);
-    assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_OK);
+    WireOptionAsyncRegistry::trampoline(nullptr, id, NV_MOD_OK_NONE, nullptr, 0u);
+    assert(cap.calls == 1 && cap.req_id == id && cap.status == NV_MOD_OK);
     assert(cap.payload.size() == 1u && cap.payload[0] == 0u);
   }
-  // 3. Unknown positive status (+42) must map to NVE_MOD_CODEC (never NVE_MOD_OK).
+  // 3. Unknown positive status (+42) must map to NV_MOD_CODEC (never NV_MOD_OK).
   {
     Capture cap{};
     const uint64_t id = 0x33445566778899AAULL;
     reg.insert(id, capture_done, &cap);
     const uint8_t bogus[2] = {0xAAu, 0xBBu};
     WireOptionAsyncRegistry::trampoline(nullptr, id, 42, bogus, 2u);
-    assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_CODEC);
+    assert(cap.calls == 1 && cap.req_id == id && cap.status == NV_MOD_CODEC);
     assert(cap.payload.empty());
   }
-  // 4. Corrupt (nullptr, len > 0) with NVE_MOD_OK maps to NVE_MOD_CODEC.
+  // 4. Corrupt (nullptr, len > 0) with NV_MOD_OK maps to NV_MOD_CODEC.
   {
     Capture cap{};
     const uint64_t id = 0x445566778899AABBULL;
     reg.insert(id, capture_done, &cap);
-    WireOptionAsyncRegistry::trampoline(nullptr, id, NVE_MOD_OK, nullptr, 8u);
-    assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_CODEC);
+    WireOptionAsyncRegistry::trampoline(nullptr, id, NV_MOD_OK, nullptr, 8u);
+    assert(cap.calls == 1 && cap.req_id == id && cap.status == NV_MOD_CODEC);
     assert(cap.payload.empty());
   }
   // 5. Negative error forwarded verbatim; cancel suppresses late delivery.
@@ -138,29 +138,29 @@ int main() {
     Capture cap{};
     const uint64_t id = 0x5566778899AABBCCULL;
     reg.insert(id, capture_done, &cap);
-    WireOptionAsyncRegistry::trampoline(nullptr, id, NVE_MOD_PERMISSION_DENIED, nullptr, 0u);
-    assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_PERMISSION_DENIED);
+    WireOptionAsyncRegistry::trampoline(nullptr, id, NV_MOD_PERMISSION_DENIED, nullptr, 0u);
+    assert(cap.calls == 1 && cap.req_id == id && cap.status == NV_MOD_PERMISSION_DENIED);
   }
   {
     Capture cap{};
     const uint64_t id = 0x66778899AABBCCDDULL;
     reg.insert(id, capture_done, &cap);
     reg.cancel(id);
-    WireOptionAsyncRegistry::trampoline(nullptr, id, NVE_MOD_OK, nullptr, 0u);
+    WireOptionAsyncRegistry::trampoline(nullptr, id, NV_MOD_OK, nullptr, 0u);
     assert(cap.calls == 0);
   }
-  // Verify NveDirectWireBridgeFn carries explicit uint64_t request_id parameter.
-  NveDirectWireBridgeFn bridge_sig_check =
-      +[](const void*, NveSurfaceToken, uint64_t req_id, uint32_t, const uint8_t*, size_t,
-          NveAsyncBytesDone done, void* ctx) -> int32_t {
-        invoke_async_done(done, ctx, req_id, NVE_MOD_OK, {});
-        return NVE_MOD_OK;
+  // Verify NvDirectWireBridgeFn carries explicit uint64_t request_id parameter.
+  NvDirectWireBridgeFn bridge_sig_check =
+      +[](const void*, NvSurfaceToken, uint64_t req_id, uint32_t, const uint8_t*, size_t,
+          NvAsyncBytesDone done, void* ctx) -> int32_t {
+        invoke_async_done(done, ctx, req_id, NV_MOD_OK, {});
+        return NV_MOD_OK;
       };
   {
     Capture cap{};
     const uint64_t id = 0xCAFEBABE12345678ULL;
-    assert(bridge_sig_check(nullptr, NveSurfaceToken{0u, 0u}, id, 1u, nullptr, 0u, capture_done, &cap) == NVE_MOD_OK);
-    assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_OK);
+    assert(bridge_sig_check(nullptr, NvSurfaceToken{0u, 0u}, id, 1u, nullptr, 0u, capture_done, &cap) == NV_MOD_OK);
+    assert(cap.calls == 1 && cap.req_id == id && cap.status == NV_MOD_OK);
   }
 
   // WireWriter::patch_u32 + 16 MiB cap + WireReader depth guard (64)
@@ -189,9 +189,9 @@ int main() {
   bh.put_u16(2u);
   uint32_t parsed_ops = 0u;
   WireReader br_hdr({});
-  assert(read_batch_header(bh.bytes(), 0xCAFEBABE11223344ULL, parsed_ops, br_hdr) == NVE_MOD_OK);
+  assert(read_batch_header(bh.bytes(), 0xCAFEBABE11223344ULL, parsed_ops, br_hdr) == NV_MOD_OK);
   assert(parsed_ops == 2u && br_hdr.read_u16() == 1u && br_hdr.read_u16() == 2u && br_hdr.require_end());
-  assert(read_batch_header(bh.bytes(), 0xCAFEBABE11223345ULL, parsed_ops, br_hdr) == NVE_MOD_SCHEMA_MISMATCH);
+  assert(read_batch_header(bh.bytes(), 0xCAFEBABE11223345ULL, parsed_ops, br_hdr) == NV_MOD_SCHEMA_MISMATCH);
 
   BatchReplyWriter brw;
   assert(brw.write_reply(1u, [](WireWriter& ww) { ww.put_u32(77u); }));
@@ -217,7 +217,7 @@ int main() {
   try {
     (void)BatchReplyTable::parse(brw.bytes(), gen1, 1u);
   } catch (const BatchError& e) {
-    caught_mismatch = (e.code() == NVE_MOD_CODEC);
+    caught_mismatch = (e.code() == NV_MOD_CODEC);
   }
   assert(caught_mismatch);
 

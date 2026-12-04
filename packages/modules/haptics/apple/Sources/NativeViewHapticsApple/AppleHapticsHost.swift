@@ -1,0 +1,29 @@
+import CNvAbi
+import NativeViewHapticsAppleCore
+import NativeViewHost
+
+/// Native Apple Direct-FFI haptics leaf delegating to the canonical `NativeViewHapticsAppleCore` C/ObjC core.
+public final class AppleHapticsHost: HybridHapticsHost, @unchecked Sendable {
+    public init() {}
+
+    public func impact(surface _: NvSurfaceToken, style: ImpactStyle) throws {
+        let rc = nv_haptics_apple_impact(style.rawValue)
+        if rc != NV_HAPTICS_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+    }
+
+    public func notification(surface _: NvSurfaceToken, kind: NotificationHaptic) throws {
+        let rc = nv_haptics_apple_notification(kind.rawValue)
+        if rc != NV_HAPTICS_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+    }
+
+    public func selection(surface _: NvSurfaceToken) throws {
+        let rc = nv_haptics_apple_selection()
+        if rc != NV_HAPTICS_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+    }
+}

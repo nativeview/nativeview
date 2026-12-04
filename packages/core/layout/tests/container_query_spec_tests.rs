@@ -5,12 +5,12 @@
 mod cq_harness;
 
 use cq_harness::{Harness, VIEWPORT, container, media_rules, querying_leaf};
-use nve_engine::Viewport;
-use nve_store::{Length, NodeId, RowPatch};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nativeview_store::{Length, NodeId, RowPatch};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Layout, Position, Responsive, TextContent,
 };
 
@@ -159,7 +159,7 @@ fn out_of_flow_typography_tracks_outer_container_through_fixed_inner_container()
 /// Container > plain wrapper > `leaf` (positioned `position`, optionally an open top-layer
 /// overlay). The wrapper is a fresh generation-0 node that must never read as a container.
 fn container_wrapper_leaf(h: &mut Harness, position: Position, overlay: bool) -> NodeId {
-    use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
     h.commit(|tx| {
         let c = container(tx, ContainerType::InlineSize, Length::points(300.0));
         let wrapper = tx.create();

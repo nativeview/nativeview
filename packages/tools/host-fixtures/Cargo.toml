@@ -1,33 +1,33 @@
 [package]
-name = "nve-host-fixtures"
+name = "nativeview-host-fixtures"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Host-suite fixtures: real NVE2 scene frames (standard tables, resources, canvas draw lists) and an echo app module, both driven through libnve_runtime"
+description = "Host-suite fixtures: real NV02 scene frames (standard tables, resources, canvas draw lists) and an echo app module, both driven through libnv_runtime"
 
 [lib]
-name = "nve_host_fixture_app"
+name = "nativeview_host_fixture_app"
 path = "src/echo_app.rs"
 crate-type = ["cdylib"]
 
 [[bin]]
-name = "nve-host-fixtures"
+name = "nativeview-host-fixtures"
 path = "src/main.rs"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-canvas = { workspace = true }
-nve-clipboard = { workspace = true }
-nve-engine = { workspace = true }
-nve-filesystem = { workspace = true }
-nve-haptics = { workspace = true }
-nve-image = { workspace = true }
-nve-linking = { workspace = true }
-nve-secure-store = { workspace = true }
-nve-store = { workspace = true }
-nve-system-env = { workspace = true }
-nve-tables = { workspace = true }
-nve-text-input = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-filesystem = { workspace = true }
+nativeview-haptics = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-secure-store = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-system-env = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
 
 [lints]
 workspace = true

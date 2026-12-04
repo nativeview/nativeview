@@ -2,14 +2,14 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::Arc;
 
-use nve_abi::{
-    DirectHostRegistry, InterfaceId, LocalAsyncTable, NveDirectHostEnv, NveModStatus, SurfaceId,
-    SurfaceToken, NVE_DIRECT_ABI_VERSION,
+use nativeview_abi::{
+    DirectHostRegistry, InterfaceId, LocalAsyncTable, NvDirectHostEnv, NvModStatus, SurfaceId,
+    SurfaceToken, NV_DIRECT_ABI_VERSION,
 };
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
-use nve_video::{box_video_host_ops, DirectVideoClient, MemoryVideo, VideoPlayerConfig};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_video::{box_video_host_ops, DirectVideoClient, MemoryVideo, VideoPlayerConfig};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 unsafe extern "C" fn test_get_ops(
     env_ctx: *mut c_void,
@@ -32,12 +32,12 @@ fn direct_video_pod_hot_paths_are_zero_alloc_with_positive_control() {
     let backend = Arc::new(MemoryVideo::new());
     let owned = box_video_host_ops(Arc::clone(&backend));
     let registry = DirectHostRegistry::new();
-    assert_eq!(registry.register_owned(&owned), NveModStatus::Ok);
+    assert_eq!(registry.register_owned(&owned), NvModStatus::Ok);
 
     let surface = SurfaceToken::new(SurfaceId::ROOT, 1);
-    let env = NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: size_of::<NveDirectHostEnv>() as u32,
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: size_of::<NvDirectHostEnv>() as u32,
         surface,
         env_ctx: (&registry as *const DirectHostRegistry)
             .cast_mut()
@@ -48,13 +48,13 @@ fn direct_video_pod_hot_paths_are_zero_alloc_with_positive_control() {
         async_done: None,
         wake: None,
     };
-    // SAFETY: `env` and the registered `NveModVideoHostOps` outlive `client`.
+    // SAFETY: `env` and the registered `NvModVideoHostOps` outlive `client`.
     let client = unsafe { DirectVideoClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
         .expect("video client");
 
     let sid = client
         .create_session(VideoPlayerConfig {
-            source_uri: "https://cdn.nve.dev/demo.mp4".to_owned(),
+            source_uri: "https://cdn.nv.dev/demo.mp4".to_owned(),
             autoplay: false,
             muted: false,
             looping: false,

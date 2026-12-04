@@ -4,13 +4,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextContent, Typography, WhiteSpace, WordBreak,
 };
-use nve_engine::Viewport;
-use nve_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer, TextStyle};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_engine::Viewport;
+use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer, TextStyle};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
 const VP: Viewport = Viewport {
     width: 400.0,

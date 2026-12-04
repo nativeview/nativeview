@@ -10,18 +10,18 @@ use std::sync::{
     Arc,
 };
 
-use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::{
     FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
     StateStyleRule, TargetsOf,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, RowPatch};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, RowPatch};
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
+#[derive(NvTable)]
+#[nv_table(
     name = "test.stacking_context_marker",
     storage = "sparse",
     flags = "stacking_context"
@@ -30,15 +30,15 @@ struct TestScMarker {
     #[effect(paint)]
     pub intensity: f32,
 }
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{
     DebugId, Display, FlexDirection, GridLayout, GridTracks, Interaction, Isolation, Layout,
     Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Position, Scroll, StateRules,
     TextContent, Transform, Typography, Visibility, Visual, core_realization_order,
     register_core_tables,
 };
-use nve_tables::GridTrack;
-use nve_tables::transform::Transform2D;
+use nativeview_tables::GridTrack;
+use nativeview_tables::transform::Transform2D;
 
 const VP: Viewport = Viewport {
     width: 240.0,
@@ -1538,7 +1538,7 @@ fn p2_2_hit_test_where_with_transform_detects_live_identity_flip_without_commit(
     headless.set_viewport(SurfaceId::ROOT, VP);
     headless.commit(&store, &changes).unwrap();
     let scene = headless.scene();
-    let accepts = |id| nve_layout::LaidOutScene::<nve_layout::TaffyStoreLayout>::is_event_target(&store, id);
+    let accepts = |id| nativeview_layout::LaidOutScene::<nativeview_layout::TaffyStoreLayout>::is_event_target(&store, id);
 
     // Warm cache with identity transforms.
     assert_eq!(scene.hit_test_where_with_transform(&store, 20.0, 20.0, |_, b| b, accepts), Some(mov_box));

@@ -1,5 +1,5 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Cancel-on-drop one-shot [`sleep_ms`] future shared by every NVE crate (UI delays, query retry
+//! Cancel-on-drop one-shot [`sleep_ms`] future shared by every NV crate (UI delays, query retry
 //! backoff): one lazily spawned timer thread for all pending sleeps on native targets (no async
 //! runtime dependency) and `setTimeout` / `clearTimeout` on `wasm32`. Executor-agnostic: it only
 //! wakes the `Waker` it was polled with.

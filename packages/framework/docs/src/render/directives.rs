@@ -1,9 +1,9 @@
 //! Fenced `:::` directives (`callout`, `tabs`, `steps`, `cards`, `demo`, and custom directives).
 
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_mdx::{Block, CalloutKind, CardItem, DirectiveBlock, StepItem, TabItem};
-use nve_ui::{with_pressable_states, TabList, TabPanel, TabTrigger, TabsRoot};
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::{Block, CalloutKind, CardItem, DirectiveBlock, StepItem, TabItem};
+use nativeview_ui::{with_pressable_states, TabList, TabPanel, TabTrigger, TabsRoot};
 
 use crate::render::blocks::BlocksView;
 use crate::render::live_demo::LiveDemoView;
@@ -67,10 +67,10 @@ pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> Eleme
             }
         },
         DirectiveBlock::Custom { name, blocks, .. } => {
-            let theme = nve_ui::use_theme();
+            let theme = nativeview_ui::use_theme();
             rsx! {
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .gap(8.0)
@@ -79,7 +79,7 @@ pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> Eleme
                         .border(1.0, theme.border.default)
                         .bg(theme.surface.base),
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.secondary),
+                        nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.secondary),
                         "{name}"
                     }
                     BlocksView {
@@ -100,7 +100,7 @@ pub fn CalloutView(
     blocks: Vec<Block>,
     scope_key: String,
 ) -> Element {
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let tone = callout_tone(&theme, kind);
     let heading = title.unwrap_or_else(|| tone.label.to_string());
 
@@ -108,11 +108,11 @@ pub fn CalloutView(
         view {
             test_id: "docs-callout-{scope_key}",
             accessibility_role: "note",
-            nve_table: crate::render::html_data_attrs(vec![(
+            nv_table: crate::render::html_data_attrs(vec![(
                 "callout-kind".to_owned(),
                 kind.as_str().to_owned(),
             )]),
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
                 .gap(12.0)
@@ -121,28 +121,28 @@ pub fn CalloutView(
                 .bg(tone.colors.subtle)
                 .border(1.0, tone.colors.border),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_px(3.0)
                     .flex_shrink(0.0)
                     .radius(2.0)
                     .bg(tone.colors.border),
             }
             view {
-                nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(8.0),
+                nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(8.0),
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
+                    nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .padding_xy(6.0, 1.0)
                             .radius(4.0)
                             .border(1.0, tone.colors.border),
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(700).color(tone.colors.text),
+                            nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(700).color(tone.colors.text),
                             "{tone.icon}"
                         }
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(700).color(tone.colors.text),
+                        nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(700).color(tone.colors.text),
                         "{heading}"
                     }
                 }
@@ -155,7 +155,7 @@ pub fn CalloutView(
     }
 }
 
-/// Interactive tabbed panel backed by `nve_ui::{TabsRoot, TabList, TabTrigger, TabPanel}`
+/// Interactive tabbed panel backed by `nativeview_ui::{TabsRoot, TabList, TabTrigger, TabPanel}`
 /// with full WAI-ARIA `ArrowLeft`/`ArrowRight`/`Home`/`End` roving focus.
 #[component]
 pub fn TabsDirectiveView(
@@ -189,7 +189,7 @@ pub fn TabsDirectiveView(
             },
             TabList {
                 accessibility_label: Some("Content tabs".to_owned()),
-                nve_style: Some(TypedStyle::new().width_pct(100.0).flex_wrap(FlexWrap::Wrap)),
+                nv_style: Some(TypedStyle::new().width_pct(100.0).flex_wrap(FlexWrap::Wrap)),
                 for (idx, item) in items.iter().enumerate() {
                     {
                         let label = item.label.clone();
@@ -230,26 +230,26 @@ pub fn TabsDirectiveView(
 /// Numbered vertical steps shared by `:::steps` and `<Steps>`.
 #[component]
 pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Element {
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
 
     rsx! {
         view {
             test_id: "docs-steps-{scope_key}",
-            nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(14.0),
+            nv_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().gap(14.0),
             for (idx, step) in items.into_iter().enumerate() {
                 {
                     let step_no = start + idx;
                     rsx! {
                         view {
                             key: "{scope_key}-step-{idx}",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .min_width_px(0.0)
                                 .flex_row()
                                 .align_items(FlexAlign::FlexStart)
                                 .gap(12.0),
                             view {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .min_width_px(theme.scaled_control_px(26.0))
                                     .min_height_px(theme.scaled_control_px(26.0))
                                     .padding_xy(theme.spacing.xs, 2.0)
@@ -260,19 +260,19 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Eleme
                                     .border(1.0, theme.status.accent.border)
                                     .flex_shrink(0.0),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.link),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.link),
                                     "{step_no}"
                                 }
                             }
                             view {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .flex_grow(1.0)
                                     .min_width_px(0.0)
                                     .flex_col()
                                     .gap(8.0)
                                     .padding_y(2.0),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                                     "{step.title}"
                                 }
                                 BlocksView {
@@ -292,7 +292,7 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Eleme
 #[component]
 pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let config = snap.config.clone();
     drop(snap);
@@ -307,7 +307,7 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
     rsx! {
         view {
             test_id: "docs-cards-{scope_key}",
-            nve_style: grid_style,
+            nv_style: grid_style,
             for (idx, card) in items.into_iter().enumerate() {
                 {
                     let target = card.href.as_deref().and_then(|h| {
@@ -341,7 +341,7 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
 
                     let is_hard_nav = has_href && target.is_none();
                     let card_table = TableAttr::chain_opt(
-                        resolved_href.map(nve_ui::link_href_attr),
+                        resolved_href.map(nativeview_ui::link_href_attr),
                         Some(crate::render::html_hard_nav_attr(is_hard_nav)),
                     );
                     rsx! {
@@ -349,29 +349,29 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
                             key: "{scope_key}-card-{idx}",
                             test_id: "docs-card-{scope_key}-{idx}",
                             accessibility_role: if has_href { "link" } else { "region" },
-                            nve_table: card_table,
-                            nve_style: card_style,
+                            nv_table: card_table,
+                            nv_style: card_style,
                             onpress: move |_| {
                                 if let Some((route, anchor)) = target.clone() {
                                     navigate_to_target(state, route, anchor);
                                 }
                             },
                             view {
-                                nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
+                                nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
                                 if let Some(ref icon_txt) = card.icon {
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).color(theme.text.link),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.body.size).color(theme.text.link),
                                         "{icon_txt}"
                                     }
                                 }
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                                     "{card.title}"
                                 }
                             }
                             if let Some(ref desc) = card.description {
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                                     "{desc}"
                                 }
                             }

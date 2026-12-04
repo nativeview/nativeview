@@ -5,10 +5,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEMO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$DEMO_DIR/../../../.." && pwd)"
 
-BUILD_DIR="${NVE_WIDGETS_IOS_BUILD_DIR:-$SCRIPT_DIR/build}"
+BUILD_DIR="${NV_WIDGETS_IOS_BUILD_DIR:-$SCRIPT_DIR/build}"
 DERIVED_DATA="$BUILD_DIR/DerivedData"
-APP_BUNDLE="$BUILD_DIR/NveWidgetsDemo.app"
-APPEX_BUNDLE="$APP_BUNDLE/PlugIns/NveWidgetsDemoExtension.appex"
+APP_BUNDLE="$BUILD_DIR/NvWidgetsDemo.app"
+APPEX_BUNDLE="$APP_BUNDLE/PlugIns/NvWidgetsDemoExtension.appex"
 RUST_TARGET="aarch64-apple-ios-sim"
 IOS_MIN="17.0"
 PROFILE="release"
@@ -22,7 +22,7 @@ for arg in "$@"; do
       ;;
     -h|--help)
       echo "Usage: $0 [--debug]"
-      echo "Builds NveWidgetsDemo.app + embedded WidgetKit NveWidgetsDemoExtension.appex for iOS Simulator."
+      echo "Builds NvWidgetsDemo.app + embedded WidgetKit NvWidgetsDemoExtension.appex for iOS Simulator."
       exit 0
       ;;
     *)
@@ -32,10 +32,10 @@ for arg in "$@"; do
   esac
 done
 
-echo "==> [1/6] Generating NVE ABI / Swift headers..."
-(cd "$REPO_ROOT" && cargo run --locked -q -p nve-cli -- codegen abi >/dev/null)
+echo "==> [1/6] Generating NV ABI / Swift headers..."
+(cd "$REPO_ROOT" && cargo run --locked -q -p nativeview-cli -- codegen abi >/dev/null)
 
-echo "==> [2/6] Cross-compiling nve-example-widgets-demo ($RUST_TARGET, $PROFILE)..."
+echo "==> [2/6] Cross-compiling nativeview-example-widgets-demo ($RUST_TARGET, $PROFILE)..."
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 export CARGO_TARGET_DIR
 cargo build \
@@ -44,18 +44,18 @@ cargo build \
   --target "$RUST_TARGET" \
   "${CARGO_FLAGS[@]}"
 
-RUST_STATICLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE/libnve_widgets_demo.a"
+RUST_STATICLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE/libnativeview_widgets_demo.a"
 if [[ ! -f "$RUST_STATICLIB" ]]; then
   echo "error: missing Rust staticlib at $RUST_STATICLIB" >&2
   exit 1
 fi
 
-echo "==> [3/6] Building NveWidgetsProviderApple & primitive Swift packages for iOS Simulator..."
+echo "==> [3/6] Building NativeViewWidgetsProviderApple & primitive Swift packages for iOS Simulator..."
 mkdir -p "$BUILD_DIR" "$APP_BUNDLE" "$APPEX_BUNDLE"
 (
   cd "$REPO_ROOT/packages/modules/widgets"
   xcodebuild build \
-    -scheme NveWidgetsProviderApple \
+    -scheme NativeViewWidgetsProviderApple \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGNING_ALLOWED=NO \
@@ -69,16 +69,16 @@ TARGET_TRIPLE="arm64-apple-ios${IOS_MIN}-simulator"
 
 SWIFT_OBJ_LIBS=()
 for obj in \
-  "$PRODUCTS_DIR/NveHost.o" \
-  "$PRODUCTS_DIR/NveMediaFit.o" \
-  "$PRODUCTS_DIR/NveImageApple.o" \
-  "$PRODUCTS_DIR/NveSvgApple.o" \
-  "$PRODUCTS_DIR/NveGaugeApple.o" \
-  "$PRODUCTS_DIR/NveProgressApple.o" \
-  "$PRODUCTS_DIR/NveDateTextApple.o" \
-  "$PRODUCTS_DIR/NveToggleApple.o" \
-  "$PRODUCTS_DIR/NveWidgetsHostApple.o" \
-  "$PRODUCTS_DIR/NveWidgetsProviderApple.o"; do
+  "$PRODUCTS_DIR/NativeViewHost.o" \
+  "$PRODUCTS_DIR/NativeViewMediaFit.o" \
+  "$PRODUCTS_DIR/NativeViewImageApple.o" \
+  "$PRODUCTS_DIR/NativeViewSvgApple.o" \
+  "$PRODUCTS_DIR/NativeViewGaugeApple.o" \
+  "$PRODUCTS_DIR/NativeViewProgressApple.o" \
+  "$PRODUCTS_DIR/NativeViewDateTextApple.o" \
+  "$PRODUCTS_DIR/NativeViewToggleApple.o" \
+  "$PRODUCTS_DIR/NativeViewWidgetsHostApple.o" \
+  "$PRODUCTS_DIR/NativeViewWidgetsProviderApple.o"; do
   if [[ -f "$obj" ]]; then
     SWIFT_OBJ_LIBS+=("$obj")
   fi
@@ -97,14 +97,14 @@ COMMON_SWIFTC_FLAGS=(
   -warnings-as-errors
   -I "$PRODUCTS_DIR"
   -I "$PRODUCTS_DIR/include"
-  -I "$REPO_ROOT/packages/core/host-swift/Sources/CNveAbi/include"
+  -I "$REPO_ROOT/packages/core/host-swift/Sources/CNvAbi/include"
   -I "$REPO_ROOT/packages/modules/widgets/include"
-  -I "$REPO_ROOT/packages/modules/widgets/apple/Sources/CNveWidgetsScene/include"
+  -I "$REPO_ROOT/packages/modules/widgets/apple/Sources/CNvWidgetsScene/include"
   -L "$PRODUCTS_DIR"
   -L "$PRODUCTS_DIR/PackageFrameworks"
 )
 
-echo "==> [4/6] Compiling & linking NveWidgetsDemo.app + NveWidgetsDemoExtension.appex..."
+echo "==> [4/6] Compiling & linking NvWidgetsDemo.app + NvWidgetsDemoExtension.appex..."
 TOOLCHAIN_DIR="$(cd "$(dirname "$(xcrun --find appintentsmetadataprocessor)")/../.." && pwd)"
 META_TMP="$BUILD_DIR/appintents-tmp"
 rm -rf "$META_TMP" "$APP_BUNDLE/Metadata.appintents" "$APPEX_BUNDLE/Metadata.appintents"
@@ -112,7 +112,7 @@ mkdir -p "$META_TMP/app" "$META_TMP/appex"
 
 # Resolve the flat JSON array of AppIntents protocols for `swiftc -const-gather-protocols-list`.
 PROTO_LIST="$META_TMP/const_extract_protocols.json"
-XCODE_PROTO_LIST="$DERIVED_DATA/Build/Intermediates.noindex/NveWidgetsApple.build/Debug-iphonesimulator/NveWidgetsProviderApple-t.build/Objects-normal/arm64/NveWidgetsProviderApple_const_extract_protocols.json"
+XCODE_PROTO_LIST="$DERIVED_DATA/Build/Intermediates.noindex/NativeViewWidgetsApple.build/Debug-iphonesimulator/NativeViewWidgetsProviderApple-t.build/Objects-normal/arm64/NvWidgetsProviderApple_const_extract_protocols.json"
 if [[ -f "$XCODE_PROTO_LIST" ]]; then
   cp "$XCODE_PROTO_LIST" "$PROTO_LIST"
 else
@@ -122,26 +122,26 @@ JSON
 fi
 
 # Emit supplementary Swift const-values alongside object compilation so `appintentsmetadataprocessor`
-# discovers `AppIntentsPackage.includedPackages` and merges `NveWidgetsProviderApple` intents.
+# discovers `AppIntentsPackage.includedPackages` and merges `NativeViewWidgetsProviderApple` intents.
 cat > "$META_TMP/appex/output-file-map.json" <<JSON
 {
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift": {
     "object": "$META_TMP/appex/DemoBridgeBootstrap.o",
     "const-values": "$META_TMP/appex/DemoBridgeBootstrap.swiftconstvalues"
   },
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoExtension.swift": {
-    "object": "$META_TMP/appex/NveWidgetsDemoExtension.o",
-    "const-values": "$META_TMP/appex/NveWidgetsDemoExtension.swiftconstvalues"
+  "$SCRIPT_DIR/Sources/NvWidgetsDemoExtension.swift": {
+    "object": "$META_TMP/appex/NvWidgetsDemoExtension.o",
+    "const-values": "$META_TMP/appex/NvWidgetsDemoExtension.swiftconstvalues"
   }
 }
 JSON
 
 xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
-  -module-name NveWidgetsDemo \
+  -module-name NvWidgetsDemo \
   -parse-as-library \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoApp.swift" \
+  "$SCRIPT_DIR/Sources/NvWidgetsDemoApp.swift" \
   "${SWIFT_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -framework SwiftUI \
@@ -151,11 +151,11 @@ xcrun --sdk iphonesimulator swiftc \
   -framework Foundation \
   -framework CoreGraphics \
   -framework ImageIO \
-  -o "$APP_BUNDLE/NveWidgetsDemo"
+  -o "$APP_BUNDLE/NvWidgetsDemo"
 
 xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
-  -module-name NveWidgetsDemoExtension \
+  -module-name NvWidgetsDemoExtension \
   -parse-as-library \
   -application-extension \
   -c \
@@ -163,13 +163,13 @@ xcrun --sdk iphonesimulator swiftc \
   -const-gather-protocols-list "$PROTO_LIST" \
   -output-file-map "$META_TMP/appex/output-file-map.json" \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoExtension.swift"
+  "$SCRIPT_DIR/Sources/NvWidgetsDemoExtension.swift"
 
 xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
   -application-extension \
   "$META_TMP/appex/DemoBridgeBootstrap.o" \
-  "$META_TMP/appex/NveWidgetsDemoExtension.o" \
+  "$META_TMP/appex/NvWidgetsDemoExtension.o" \
   "${SWIFT_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -Xlinker -e -Xlinker _NSExtensionMain \
@@ -179,12 +179,12 @@ xcrun --sdk iphonesimulator swiftc \
   -framework Foundation \
   -framework CoreGraphics \
   -framework ImageIO \
-  -o "$APPEX_BUNDLE/NveWidgetsDemoExtension"
+  -o "$APPEX_BUNDLE/NvWidgetsDemoExtension"
 
 echo "==> [5/6] Extracting AppIntents Metadata.appintents strictly for .appex..."
-PROVIDER_METADATA="$PRODUCTS_DIR/NveWidgetsProviderApple.appintents/Metadata.appintents/extract.actionsdata"
+PROVIDER_METADATA="$PRODUCTS_DIR/NativeViewWidgetsProviderApple.appintents/Metadata.appintents/extract.actionsdata"
 if [[ ! -f "$PROVIDER_METADATA" ]]; then
-  echo "error: missing NveWidgetsProviderApple AppIntents metadata at $PROVIDER_METADATA" >&2
+  echo "error: missing NativeViewWidgetsProviderApple AppIntents metadata at $PROVIDER_METADATA" >&2
   exit 1
 fi
 XCODE_BUILD_VER="$(xcodebuild -version | awk '/Build version/ {print $3}')"
@@ -222,36 +222,36 @@ extract_appintents_metadata() {
     --force
 }
 
-# Keep `NveWidgetActionIntent` strictly in `.appex` so iOS runs interactive widget taps
+# Keep `NvWidgetActionIntent` strictly in `.appex` so iOS runs interactive widget taps
 # in-process inside the extension instead of waking the main `.app` process.
 extract_appintents_metadata \
-  "NveWidgetsDemoExtension" \
-  "dev.nve.widgets-demo.widgets" \
+  "NvWidgetsDemoExtension" \
+  "io.github.nativeview.widgets-demo.widgets" \
   "$APPEX_BUNDLE" \
   "$META_TMP/appex" \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoExtension.swift"
+  "$SCRIPT_DIR/Sources/NvWidgetsDemoExtension.swift"
 
 APPEX_ACTIONSDATA="$APPEX_BUNDLE/Metadata.appintents/extract.actionsdata"
-if [[ ! -f "$APPEX_ACTIONSDATA" ]] || ! grep -q "NveWidgetActionIntent" "$APPEX_ACTIONSDATA"; then
-  echo "error: AppIntents metadata missing NveWidgetActionIntent in $APPEX_ACTIONSDATA" >&2
+if [[ ! -f "$APPEX_ACTIONSDATA" ]] || ! grep -q "NvWidgetActionIntent" "$APPEX_ACTIONSDATA"; then
+  echo "error: AppIntents metadata missing NvWidgetActionIntent in $APPEX_ACTIONSDATA" >&2
   exit 1
 fi
 if python3 - "$APPEX_ACTIONSDATA" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-act = d.get("actions", {}).get("NveWidgetActionIntent", {})
+act = d.get("actions", {}).get("NvWidgetActionIntent", {})
 protos = act.get("systemProtocols", [])
 if any("SessionStarting" in str(p) or "LiveActivity" in str(p) for p in protos):
     sys.exit(0)
 sys.exit(1)
 PY
 then
-  echo "error: NveWidgetActionIntent must not carry SessionStartingAction/LiveActivityIntent (forces main-app wake)" >&2
+  echo "error: NvWidgetActionIntent must not carry SessionStartingAction/LiveActivityIntent (forces main-app wake)" >&2
   exit 1
 fi
-if ! nm -gU "$APPEX_BUNDLE/NveWidgetsDemoExtension" | grep -q "nve_widget_provider_bootstrap"; then
-  echo "error: NveWidgetsDemoExtension binary missing exported nve_widget_provider_bootstrap symbol" >&2
+if ! nm -gU "$APPEX_BUNDLE/NvWidgetsDemoExtension" | grep -q "nv_widget_provider_bootstrap"; then
+  echo "error: NvWidgetsDemoExtension binary missing exported nv_widget_provider_bootstrap symbol" >&2
   exit 1
 fi
 
@@ -263,15 +263,15 @@ cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>NVE Widgets</string>
+  <string>NV Widgets</string>
   <key>CFBundleExecutable</key>
-  <string>NveWidgetsDemo</string>
+  <string>NvWidgetsDemo</string>
   <key>CFBundleIdentifier</key>
-  <string>dev.nve.widgets-demo</string>
+  <string>io.github.nativeview.widgets-demo</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>NveWidgetsDemo</string>
+  <string>NvWidgetsDemo</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -298,15 +298,15 @@ cat > "$APPEX_BUNDLE/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>NVE Widgets</string>
+  <string>NV Widgets</string>
   <key>CFBundleExecutable</key>
-  <string>NveWidgetsDemoExtension</string>
+  <string>NvWidgetsDemoExtension</string>
   <key>CFBundleIdentifier</key>
-  <string>dev.nve.widgets-demo.widgets</string>
+  <string>io.github.nativeview.widgets-demo.widgets</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>NveWidgetsDemoExtension</string>
+  <string>NvWidgetsDemoExtension</string>
   <key>CFBundlePackageType</key>
   <string>XPC!</string>
   <key>CFBundleShortVersionString</key>
@@ -325,7 +325,7 @@ cat > "$APPEX_BUNDLE/Info.plist" <<'PLIST'
 PLIST
 
 echo "==> [6/6] Ad-hoc signing .appex and .app (with Simulator App Group entitlement)..."
-ENTITLEMENTS_PLIST="$META_TMP/NveWidgetsDemo.entitlements"
+ENTITLEMENTS_PLIST="$META_TMP/NvWidgetsDemo.entitlements"
 cat > "$ENTITLEMENTS_PLIST" <<'ENTITLEMENTS'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -333,7 +333,7 @@ cat > "$ENTITLEMENTS_PLIST" <<'ENTITLEMENTS'
 <dict>
   <key>com.apple.security.application-groups</key>
   <array>
-    <string>group.dev.nve.widgets-demo</string>
+    <string>group.io.github.nativeview.widgets-demo</string>
   </array>
 </dict>
 </plist>

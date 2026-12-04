@@ -9,7 +9,7 @@ use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use tokio::sync::{mpsc, Notify};
 
-use nve_wire_core::{NveWireFrame, NveWireKind, NveWireMetrics};
+use nativeview_wire_core::{NvWireFrame, NvWireKind, NvWireMetrics};
 
 use crate::io::{recv_rpc_lane, FrameReader, FrameWriter};
 use crate::rpc_lane::{RpcLaneEvent, RPC_LANE_EVENTS_CAP, RPC_OUTBOUND_CAP};
@@ -28,7 +28,7 @@ pub(crate) enum ClientOut {
 }
 
 pub(crate) enum ClientInboundEvent {
-    Frame(NveWireFrame),
+    Frame(NvWireFrame),
     Overflowed,
 }
 
@@ -56,29 +56,29 @@ impl ClientStats {
         stats
     }
 
-    pub(crate) fn record_inbound(&self, frame: &NveWireFrame) {
+    pub(crate) fn record_inbound(&self, frame: &NvWireFrame) {
         self.wire_bytes_rx
             .fetch_add((frame.payload.len() + 16) as u64, Ordering::Relaxed);
         self.last_sequence.store(frame.sequence, Ordering::Relaxed);
         let counter = match frame.kind {
-            NveWireKind::SceneKeyframe => {
+            NvWireKind::SceneKeyframe => {
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 &self.keyframes_received
             }
-            NveWireKind::CommandDelta => {
+            NvWireKind::CommandDelta => {
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 &self.command_deltas_received
             }
-            NveWireKind::CrdtDelta => &self.crdt_deltas_received,
-            NveWireKind::Presence => &self.presence_received,
-            NveWireKind::Rpc | NveWireKind::Push => &self.rpc_frames_received,
+            NvWireKind::CrdtDelta => &self.crdt_deltas_received,
+            NvWireKind::Presence => &self.presence_received,
+            NvWireKind::Rpc | NvWireKind::Push => &self.rpc_frames_received,
             _ => return,
         };
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn snapshot(&self, session_id: u32) -> NveWireMetrics {
-        NveWireMetrics {
+    pub(crate) fn snapshot(&self, session_id: u32) -> NvWireMetrics {
+        NvWireMetrics {
             session_id,
             frames_received: self.frames_received.load(Ordering::Relaxed),
             keyframes_received: self.keyframes_received.load(Ordering::Relaxed),
@@ -97,9 +97,9 @@ impl ClientStats {
 /// Pushes an inbound frame into the bounded client queue; on overflow, drains stale deltas, sets
 /// `inbound_overflow` so the consumer triggers keyframe resync, and preserves `SceneKeyframe`.
 fn push_inbound(
-    tx: &Sender<NveWireFrame>,
-    drain_rx: &Receiver<NveWireFrame>,
-    frame: NveWireFrame,
+    tx: &Sender<NvWireFrame>,
+    drain_rx: &Receiver<NvWireFrame>,
+    frame: NvWireFrame,
     stats: &ClientStats,
 ) {
     match tx.try_send(frame) {
@@ -110,7 +110,7 @@ fn push_inbound(
                 dropped += 1;
             }
             stats.inbound_overflow.store(true, Ordering::Release);
-            if f.kind != NveWireKind::SceneKeyframe || tx.try_send(f).is_err() {
+            if f.kind != NvWireKind::SceneKeyframe || tx.try_send(f).is_err() {
                 dropped += 1;
             }
             stats.dropped_inbound.fetch_add(dropped, Ordering::Relaxed);
@@ -118,7 +118,7 @@ fn push_inbound(
     }
 }
 
-/// Lazily installed `Rpc | Push` receiver slot for one [`crate::NveWireClient`].
+/// Lazily installed `Rpc | Push` receiver slot for one [`crate::NvWireClient`].
 ///
 /// Until a caller invokes `take_rpc_lane()` / `take_rpc_events()`, `tx` stays `None` and any
 /// unsolicited `Rpc | Push` frames are dropped rather than stalling stream-0 UI reads.
@@ -133,8 +133,8 @@ pub(crate) struct ClientRpcLane {
 /// capacity once installed), everything else into the lossy bounded UI queue.
 #[derive(Clone)]
 pub(crate) struct InboundRouter {
-    ui_tx: Sender<NveWireFrame>,
-    ui_drain: Receiver<NveWireFrame>,
+    ui_tx: Sender<NvWireFrame>,
+    ui_drain: Receiver<NvWireFrame>,
     pub(crate) rpc_lane: Arc<Mutex<ClientRpcLane>>,
     pub(crate) stats: Arc<ClientStats>,
     pub(crate) notify: Arc<Notify>,
@@ -160,7 +160,7 @@ impl InboundRouter {
         Some((rx, STANDALONE_EPOCH))
     }
 
-    pub(crate) async fn route(&self, frame: NveWireFrame) {
+    pub(crate) async fn route(&self, frame: NvWireFrame) {
         self.stats.record_inbound(&frame);
         if frame.channel.is_rpc_lane() {
             let tx = self
@@ -192,7 +192,7 @@ impl InboundRouter {
         }
     }
 
-    /// Synchronous counterpart for `NveWireClient::{close, close_graceful}`: marks the connection
+    /// Synchronous counterpart for `NvWireClient::{close, close_graceful}`: marks the connection
     /// dead, emits `Disconnected` non-blockingly if room exists, and drops `rpc_lane.tx` so any
     /// attached `RpcLane` receiver wakes and fails in-flight calls immediately.
     pub(crate) fn on_disconnect_sync(&self) {
@@ -219,7 +219,7 @@ impl InboundRouter {
 /// Channels + counters of one client connection before its I/O tasks are spawned.
 pub(crate) struct ClientIo {
     pub(crate) router: InboundRouter,
-    pub(crate) inbound_rx: Receiver<NveWireFrame>,
+    pub(crate) inbound_rx: Receiver<NvWireFrame>,
     pub(crate) out_tx: mpsc::Sender<ClientOut>,
     pub(crate) out_rx: mpsc::Receiver<ClientOut>,
     pub(crate) rpc_out_tx: mpsc::Sender<Bytes>,
@@ -227,7 +227,7 @@ pub(crate) struct ClientIo {
     pub(crate) signals: WriterSignals,
 }
 
-/// Writer-exit signals observed by `NveWireClient::close_graceful` and inbound waiters.
+/// Writer-exit signals observed by `NvWireClient::close_graceful` and inbound waiters.
 #[derive(Clone)]
 pub(crate) struct WriterSignals {
     pub(crate) router: InboundRouter,

@@ -2,8 +2,8 @@
 
 use std::sync::PoisonError;
 
-use nve_abi::SurfaceId;
-use nve_interop::{compute_flyout_rect, snap_rect_to_scale, BarEdge, WindowRect};
+use nativeview_abi::SurfaceId;
+use nativeview_interop::{compute_flyout_rect, snap_rect_to_scale, BarEdge, WindowRect};
 
 use crate::convert::{edge_to_interop, rect_to_interop};
 use crate::spec::{DisplayInfo, FlyoutAnchorKind, ScreenRect, SurfaceOpenSpec, SurfaceRole};

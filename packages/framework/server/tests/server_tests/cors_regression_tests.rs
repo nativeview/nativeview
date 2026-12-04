@@ -1,9 +1,9 @@
-//! Targeted CORS/CSRF regression tests promoted from 4-lens dual review of `nve-server`.
+//! Targeted CORS/CSRF regression tests promoted from 4-lens dual review of `nativeview-server`.
 
 use bytes::Bytes;
 use http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, ORIGIN};
 use http::{Method, Request, StatusCode};
-use nve_server::{CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_server::{CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 
 use crate::{block_on, DemoAuth, Ping};
 

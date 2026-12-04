@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveAppleCore",
+    name: "NativeViewAppleCore",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
-    products: [.library(name: "NveAppleCore", targets: ["NveAppleCore"])],
+    products: [.library(name: "NativeViewAppleCore", targets: ["NativeViewAppleCore"])],
     targets: [
         .target(
-            name: "NveAppleCore", path: "Sources/NveAppleCore", publicHeadersPath: "include",
+            name: "NativeViewAppleCore", path: "Sources/NativeViewAppleCore", publicHeadersPath: "include",
             cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
@@ -18,9 +18,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "NveAppleCoreTests",
-            dependencies: ["NveAppleCore"],
-            path: "Tests/NveAppleCoreTests"
+            name: "NativeViewAppleCoreTests",
+            dependencies: ["NativeViewAppleCore"],
+            path: "Tests/NativeViewAppleCoreTests"
         ),
     ]
 )

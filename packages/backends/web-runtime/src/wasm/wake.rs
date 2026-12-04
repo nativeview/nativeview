@@ -5,19 +5,19 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Wake, Waker};
 
-use nve_abi::SurfaceId;
-use nve_engine::Viewport;
+use nativeview_abi::SurfaceId;
+use nativeview_engine::Viewport;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 pub use crate::wake_sched::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 
-#[wasm_bindgen(inline_js = "export function nve_queue_microtask(cb) { queueMicrotask(cb); }
-export function nve_schedule_macrotask(cb) { setTimeout(cb, 0); }")]
+#[wasm_bindgen(inline_js = "export function nv_queue_microtask(cb) { queueMicrotask(cb); }
+export function nv_schedule_macrotask(cb) { setTimeout(cb, 0); }")]
 extern "C" {
-    fn nve_queue_microtask(cb: &JsValue);
-    fn nve_schedule_macrotask(cb: &JsValue);
+    fn nv_queue_microtask(cb: &JsValue);
+    fn nv_schedule_macrotask(cb: &JsValue);
 }
 
 struct WebFrameWaker {
@@ -64,8 +64,8 @@ impl WebFrameWaker {
             waker_arc.dispatch(follow);
         });
         match kind {
-            ScheduleKind::Microtask => nve_queue_microtask(&cb),
-            ScheduleKind::Macrotask => nve_schedule_macrotask(&cb),
+            ScheduleKind::Microtask => nv_queue_microtask(&cb),
+            ScheduleKind::Macrotask => nv_schedule_macrotask(&cb),
         }
     }
 
@@ -168,7 +168,7 @@ impl AsyncWakeHandle {
             let ev = match guard.pump_events() {
                 Ok(f) => f.is_some(),
                 Err(err) => {
-                    web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web] {err}")));
+                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
                     return (PumpNext::Done, false);
                 }
             };
@@ -178,7 +178,7 @@ impl AsyncWakeHandle {
                     ev || out.timing.is_some(),
                 ),
                 Err(err) => {
-                    web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web] {err}")));
+                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
                     (PumpNext::Done, ev)
                 }
             }
@@ -188,7 +188,7 @@ impl AsyncWakeHandle {
             Err(DirectPumpBlocked::AlreadyPumping) => match guard.pump_events() {
                 Ok(f) => f.is_some(),
                 Err(err) => {
-                    web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web] {err}")));
+                    web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
                     false
                 }
             },

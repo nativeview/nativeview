@@ -1,4 +1,4 @@
-//! Web DOM & SSR tests for [`TableSemanticsWebSystem`] (`nve-accessibility-web`), covering
+//! Web DOM & SSR tests for [`TableSemanticsWebSystem`] (`nativeview-accessibility-web`), covering
 //! full 7-attribute SSR/DOM parity, dirty-word-gated mutations and clearing, node detach/remove,
 //! zero-plugin graceful degradation, and `CountingAlloc` zero-alloc guarantees.
 
@@ -6,17 +6,17 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_accessibility::{ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics};
-use nve_accessibility_web::{
+use nativeview_accessibility::{ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics};
+use nativeview_accessibility_web::{
     install_accessibility_web, register_accessibility_web_tables, TableSemanticsWebSystem,
 };
-use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{register_core_tables, Accessibility, AriaRole, TextContent};
-use nve_test_support::count_allocs;
+use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{register_core_tables, Accessibility, AriaRole, TextContent};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 static ALLOC_SERIAL: Mutex<()> = Mutex::new(());
 

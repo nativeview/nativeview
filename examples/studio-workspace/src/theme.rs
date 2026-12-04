@@ -1,4 +1,4 @@
-//! Studio bindings onto the unified [`nve_ui::Theme`]: [`AppBrand::Studio`] preset following the
+//! Studio bindings onto the unified [`nativeview_ui::Theme`]: [`AppBrand::Studio`] preset following the
 //! OS appearance, the per-workspace accent override, density/radius self-edits, layout metrics
 //! derived from theme spacing, and semantic tones for issue priority/status.
 
@@ -6,11 +6,11 @@
 //! Every OKLCH derivation happens at compile time: [`STUDIO_THEMES`], [`XRAY`], and the author
 //! badge tones are const tables, so render paths only index.
 
-use nve_abi::{ColorRgba, xxh64};
-use nve_ui::{Accent, AppBrand, Polarity, Radius, Spacing, Theme, Tone};
+use nativeview_abi::{ColorRgba, xxh64};
+use nativeview_ui::{Accent, AppBrand, Polarity, Radius, Spacing, Theme, Tone};
 
 /// The OS appearance [`studio_theme`] resolves against (re-exported for hosts).
-pub use nve_ui::Appearance;
+pub use nativeview_ui::Appearance;
 
 use crate::state::{AccentTheme, DensityMode, StudioConfig, TaskStatus};
 use crate::traits::studio_density_to_trait;

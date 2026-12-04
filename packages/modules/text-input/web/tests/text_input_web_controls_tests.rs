@@ -1,23 +1,23 @@
 //! Multi-control `WebTableCaps::VALUE_CONTROL` opt-in isolation and zero-plugin `WebBackend` tests.
 
-use nve_backend_web::{WebBackend, WebEventState, WebTableCaps, WebTableSystem};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::TextContent;
-use nve_text_input::TextInput;
-use nve_text_input_web::TextInputWebSystem;
+use nativeview_backend_web::{WebBackend, WebEventState, WebTableCaps, WebTableSystem};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::TextContent;
+use nativeview_text_input::TextInput;
+use nativeview_text_input_web::TextInputWebSystem;
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "test.web_select_ctrl", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "test.web_select_ctrl", storage = "sparse")]
 struct TestSelectControl {
     #[effect(paint)]
-    pub selected: nve_store::Str,
+    pub selected: nativeview_store::Str,
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "test.web_all_caps_non_ctrl", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "test.web_all_caps_non_ctrl", storage = "sparse")]
 struct TestAllCapsPlugin {
     #[effect(paint)]
     pub active: bool,

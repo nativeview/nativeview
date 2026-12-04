@@ -1,8 +1,8 @@
 //! Post-commit deterministic focus recovery and `:focus-visible` reconciliation on [`LaidOutScene`].
 
-use nve_engine::{FocusRecoveryResult, is_text_entry_node, resolve_focus_recovery};
-use nve_store::{NodeId, NodeStore};
-use nve_tables::interaction::FocusModality;
+use nativeview_engine::{FocusRecoveryResult, is_text_entry_node, resolve_focus_recovery};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::interaction::FocusModality;
 use crate::StoreLayoutEngine;
 
 use super::style_cascade::state_rules_touch_layout;
@@ -165,10 +165,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
 #[cfg(test)]
 mod tests {
-    use nve_engine::Viewport;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::interaction::FocusModality;
-    use nve_tables::tables::{Display, Interaction, Layout, register_core_tables};
+    use nativeview_engine::Viewport;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::interaction::FocusModality;
+    use nativeview_tables::tables::{Display, Interaction, Layout, register_core_tables};
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 

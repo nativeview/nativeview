@@ -1,6 +1,6 @@
 //! `Scroll` sparse table and its scroll enums.
 
-use nve_store::{NveTable, WordEnum};
+use nativeview_store::{NvTable, WordEnum};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -70,12 +70,12 @@ impl OverflowAnchor {
 
 /// Scroll container configuration and virtualization hints.
 /// Presence replaces `ComponentKind::ScrollView`.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.scroll",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.scroll",
     storage = "sparse",
     flags = "publish",
-    events = nve_abi::ScrollEvent
+    events = nativeview_abi::ScrollEvent
 )]
 pub struct Scroll {
     #[effect(realize, layout, composite)]

@@ -3,14 +3,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use nve_abi::TimestampUs;
-use nve_interop::crdt::{
-    NveCrdtDelta, CrdtRecord, CrdtValue, HlcClock, LwwRegister, OpId, OrSet, PeerId, PnCounter,
+use nativeview_abi::TimestampUs;
+use nativeview_interop::crdt::{
+    NvCrdtDelta, CrdtRecord, CrdtValue, HlcClock, LwwRegister, OpId, OrSet, PeerId, PnCounter,
     RgaList, VersionVector,
 };
-use nve_interop::{
+use nativeview_interop::{
     ChannelPayload, FrameworkKind, GestureCapabilities, InteropRuntime, IntrinsicSize,
-    LayoutProposal, MeasurableSurface, NveChannelBus, PayloadEncoding, PointerPhase, PointerSample,
+    LayoutProposal, MeasurableSurface, NvChannelBus, PayloadEncoding, PointerPhase, PointerSample,
     ScrollEdgeState, SizeConstraints, SurfaceEnvironment, SurfaceId,
 };
 
@@ -39,7 +39,7 @@ fn bench_channel_bus(c: &mut Criterion) {
     let payload = ChannelPayload::from_slice(&[0xAB; 64]);
 
     for &subs in &[1usize, 8, 64] {
-        let mut bus = NveChannelBus::new();
+        let mut bus = NvChannelBus::new();
         let ch_id = bus
             .ensure_channel("bench.telemetry")
             .expect("ensure bench channel");
@@ -80,7 +80,7 @@ fn bench_gesture_arbitration(c: &mut Criterion) {
         .register_root(FrameworkKind::Flutter, "OuterList", SurfaceEnvironment::default())
         .expect("register outer surface");
     let middle = runtime
-        .register_child(outer, FrameworkKind::Nve, "MiddleCarousel")
+        .register_child(outer, FrameworkKind::Nv, "MiddleCarousel")
         .expect("register middle surface");
     let inner = runtime
         .register_child(middle, FrameworkKind::ReactNativeFabric, "InnerFeed")
@@ -91,7 +91,7 @@ fn bench_gesture_arbitration(c: &mut Criterion) {
         .set_capabilities(outer, GestureCapabilities::vertical_scroll(FrameworkKind::Flutter));
     runtime
         .gestures
-        .set_capabilities(middle, GestureCapabilities::horizontal_scroll(FrameworkKind::Nve));
+        .set_capabilities(middle, GestureCapabilities::horizontal_scroll(FrameworkKind::Nv));
     runtime.gestures.set_capabilities(
         inner,
         GestureCapabilities::vertical_scroll(FrameworkKind::ReactNativeFabric),
@@ -176,7 +176,7 @@ fn bench_intrinsic_layout_negotiation(c: &mut Criterion) {
 
     let mut runtime = InteropRuntime::new();
     let surf = runtime
-        .register_root(FrameworkKind::Nve, "TextCard", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "TextCard", SurfaceEnvironment::default())
         .expect("register text card surface");
     let surface = BenchTextSurface {
         chars: 140,
@@ -220,7 +220,7 @@ fn bench_intrinsic_layout_negotiation(c: &mut Criterion) {
     group.finish();
 }
 
-fn build_crdt_bench_packet(record_count: usize) -> NveCrdtDelta {
+fn build_crdt_bench_packet(record_count: usize) -> NvCrdtDelta {
     let peer = PeerId(1);
     let mut clock = HlcClock::with_initial(peer, 1_700_000_000_000);
     let mut vv = VersionVector::new();
@@ -267,7 +267,7 @@ fn build_crdt_bench_packet(record_count: usize) -> NveCrdtDelta {
         }
     }
 
-    NveCrdtDelta::new(peer, vv, records)
+    NvCrdtDelta::new(peer, vv, records)
 }
 
 fn bench_crdt_delta_encode(c: &mut Criterion) {
@@ -299,7 +299,7 @@ fn bench_crdt_delta_merge(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("records", count), &count, |b, _| {
             b.iter(|| {
                 let decoded =
-                    NveCrdtDelta::decode(black_box(&wire_bytes)).expect("decode CRDT delta");
+                    NvCrdtDelta::decode(black_box(&wire_bytes)).expect("decode CRDT delta");
                 let mut set = OrSet::new();
                 let mut reg = LwwRegister::default();
                 let mut counter = PnCounter::new();

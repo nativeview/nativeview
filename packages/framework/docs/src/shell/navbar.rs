@@ -1,9 +1,9 @@
 //! Sticky top navbar (`accessibility_role: "banner"`) with brand, sections, `⌘K` search,
 //! roving-focus 3-state theme control, and compact `< 640px` mobile spacing.
 
-use nve_abi::EdgeInsets;
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_abi::EdgeInsets;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     accent_indicator, tab_colors, with_pressable_states, with_subtle_nav_states, FocusableEntry,
     ModFlags, Orientation, PhysicalKeyCode, RovingFocus, ShortcutHint, ShortcutSpec, ThemeMode,
 };
@@ -16,7 +16,7 @@ use crate::state::{navigate_to, use_docs_state};
 #[component]
 fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
     let mut state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let c = tab_colors(&theme, selected, false);
     let hint = match mode {
         ThemeMode::System => "Follow the system theme",
@@ -50,7 +50,7 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
             accessibility_label: "{hint}",
             aria_checked: if selected { "true" } else { "false" },
             tab_index: if selected { 0 } else { -1 },
-            nve_style: option_style,
+            nv_style: option_style,
             onpress: move |_| state.write().set_theme_mode(mode),
             onkeydown: move |ev: KeyEvent| {
                 let key_data = ev.data();
@@ -80,18 +80,18 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
             },
             if mode == ThemeMode::System {
                 text {
-                    nve_show_on: ShowOn(MediaQuery::min_width(640)),
-                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(c.fg),
+                    nv_show_on: ShowOn(MediaQuery::min_width(640)),
+                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(c.fg),
                     "{mode.label()}"
                 }
                 text {
-                    nve_show_on: ShowOn(MediaQuery::max_width(639)),
-                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(c.fg),
+                    nv_show_on: ShowOn(MediaQuery::max_width(639)),
+                    nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(c.fg),
                     "{compact_label}"
                 }
             } else {
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.label.size)
                         .font_weight(600)
                         .color(c.fg)
@@ -107,7 +107,7 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
 #[component]
 pub fn DocsNavbar() -> Element {
     let mut state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let theme_mode = snap.theme_mode();
     let drawer_open = snap.mobile_drawer_open;
@@ -236,26 +236,26 @@ pub fn DocsNavbar() -> Element {
             test_id: "docs-navbar",
             accessibility_role: "banner",
             accessibility_label: "{site_title} navigation",
-            nve_style: navbar_style,
+            nv_style: navbar_style,
 
             // Left cluster: mobile drawer toggle + brand mark + section tabs
             view {
-                nve_style: cluster_style,
+                nv_style: cluster_style,
 
                 pressable {
                     id: "docs-mobile-menu-toggle",
                     test_id: "docs-mobile-menu-toggle",
-                    nve_show_on: ShowOn(MediaQuery::max_width(959)),
+                    nv_show_on: ShowOn(MediaQuery::max_width(959)),
                     accessibility_role: "button",
                     accessibility_label: "Toggle navigation sidebar",
                     aria_expanded: "{menu_expanded}",
                     aria_controls: "docs-sidebar-drawer",
-                    nve_style: menu_btn_style,
+                    nv_style: menu_btn_style,
                     onpress: move |_| {
                         state.write().toggle_mobile_drawer();
                     },
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.ui.size)
                             .font_weight(600)
                             .color(theme.text.primary)
@@ -269,26 +269,26 @@ pub fn DocsNavbar() -> Element {
                     test_id: "docs-brand-link",
                     accessibility_role: "link",
                     accessibility_label: "{site_title} home",
-                    nve_table: nve_ui::link_href_attr(home_href),
-                    nve_style: brand_style,
+                    nv_table: nativeview_ui::link_href_attr(home_href),
+                    nv_style: brand_style,
                     onpress: move |_| {
                         navigate_to(state, DocsRoute::root());
                     },
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .padding_xy(7.0, 3.0)
                             .radius(6.0)
                             .bg(theme.status.accent.subtle)
                             .border(1.0, theme.status.accent.border),
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(700).color(theme.text.link),
+                            nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(700).color(theme.text.link),
                             "{brand_mark}"
                         }
                     }
                     text {
                         test_id: "docs-brand-title",
-                        nve_show_on: ShowOn(MediaQuery::min_width(960)),
-                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
+                        nv_show_on: ShowOn(MediaQuery::min_width(960)),
+                        nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                         "{site_title}"
                     }
                 }
@@ -297,10 +297,10 @@ pub fn DocsNavbar() -> Element {
                 if !sections.is_empty() {
                     view {
                         test_id: "docs-section-tabs",
-                        nve_show_on: ShowOn(MediaQuery::min_width(960)),
+                        nv_show_on: ShowOn(MediaQuery::min_width(960)),
                         accessibility_role: "navigation",
                         accessibility_label: "Documentation sections",
-                        nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0).margin(0.0),
+                        nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0).margin(0.0),
                         for (sec_id, sec_label, sec_route, sec_href, sec_badge, is_active) in sections {
                             {
                                 let bg = if is_active { theme.status.accent.subtle } else { ColorRgba::TRANSPARENT };
@@ -326,24 +326,24 @@ pub fn DocsNavbar() -> Element {
                                         key: "{sec_id}",
                                         test_id: "{tid}",
                                         accessibility_role: "link",
-                                        nve_table: nve_ui::link_href_attr(sec_href),
-                                        nve_style: sec_style,
+                                        nv_table: nativeview_ui::link_href_attr(sec_href),
+                                        nv_style: sec_style,
                                         onpress: move |_| {
                                             navigate_to(state, target_route.clone());
                                         },
                                         text {
-                                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(500).color(fg),
+                                            nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(500).color(fg),
                                             "{sec_label}"
                                         }
                                         if let Some(badge_txt) = sec_badge {
                                             view {
-                                                nve_style: TypedStyle::new()
+                                                nv_style: TypedStyle::new()
                                                     .padding_xy(5.0, 1.0)
                                                     .radius(999.0)
                                                     .bg(theme.surface.subtle)
                                                     .border(1.0, theme.border.default),
                                                 text {
-                                                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                                    nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                                     "{badge_txt}"
                                                 }
                                             }
@@ -358,36 +358,36 @@ pub fn DocsNavbar() -> Element {
 
             // Right cluster: ⌘K search trigger pill, System/Light/Dark radiogroup, GitHub link
             view {
-                nve_style: right_cluster_style,
+                nv_style: right_cluster_style,
 
                 pressable {
                     id: "docs-search-trigger",
                     test_id: "docs-search-trigger",
                     accessibility_role: "button",
                     accessibility_label: "Search documentation (Command K)",
-                    nve_style: search_trigger_style,
+                    nv_style: search_trigger_style,
                     onpress: move |_| {
                         state.write().open_search();
                     },
                     text {
-                        nve_show_on: ShowOn(MediaQuery::min_width(960)),
-                        nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
+                        nv_show_on: ShowOn(MediaQuery::min_width(960)),
+                        nv_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                         "Search docs..."
                     }
                     text {
-                        nve_show_on: ShowOn(MediaQuery::max_width(959)),
-                        nve_style: TypedStyle::new()
+                        nv_show_on: ShowOn(MediaQuery::max_width(959)),
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.ui.size)
                             .color(theme.text.secondary)
                             .at(MediaQuery::max_width(639), RowPatch::new().font_size(theme.typography.label.size)),
                         "Search"
                     }
                     view {
-                        nve_show_on: ShowOn(MediaQuery::min_width(640)),
+                        nv_show_on: ShowOn(MediaQuery::min_width(640)),
                         ShortcutHint {
                             spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
                             test_id: Some("docs-search-shortcut-kbd".to_owned()),
-                            nve_style: Some(
+                            nv_style: Some(
                                 TypedStyle::new()
                                     .padding_xy(6.0, 2.0)
                                     .radius(4.0)
@@ -403,7 +403,7 @@ pub fn DocsNavbar() -> Element {
                     test_id: "docs-theme-mode",
                     accessibility_role: "radiogroup",
                     accessibility_label: "Color theme",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .gap(2.0)
                         .padding(2.0)
@@ -417,18 +417,18 @@ pub fn DocsNavbar() -> Element {
 
                 if let Some(repo_url) = github_url {
                     {
-                        let ext_listeners = nve_ui::external_link_listeners(&repo_url);
+                        let ext_listeners = nativeview_ui::external_link_listeners(&repo_url);
                         rsx! {
                             pressable {
                                 test_id: "docs-github-link",
-                                nve_show_on: ShowOn(MediaQuery::min_width(960)),
+                                nv_show_on: ShowOn(MediaQuery::min_width(960)),
                                 accessibility_role: "link",
                                 accessibility_label: "GitHub repository",
-                                nve_table: nve_ui::link_href_attr(repo_url),
-                                nve_style: github_style,
+                                nv_table: nativeview_ui::link_href_attr(repo_url),
+                                nv_style: github_style,
                                 ..ext_listeners,
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
                                     "GitHub"
                                 }
                             }

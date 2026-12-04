@@ -1,14 +1,14 @@
-//! Word-table schema ABI shared by the Rust `NodeStore`, the `NVE2` wire and every foreign host.
+//! Word-table schema ABI shared by the Rust `NodeStore`, the `NV02` wire and every foreign host.
 //!
 //! A table is a fixed row of `<= 32` little-endian `u32` words per node. Every word belongs to
 //! exactly one effect class so a write marks precisely the pipeline stages it invalidates. Hosts
-//! bind a [`TableKey`] once and read rows zero-copy through [`NveTableView`] using generated
+//! bind a [`TableKey`] once and read rows zero-copy through [`NvTableView`] using generated
 //! word offsets.
 
 mod pack;
 
-use nve_abi_macros::NveAbi;
-use nve_hash::{Key64, Xxh64Hasher};
+use nativeview_abi_macros::NvAbi;
+use nativeview_hash::{Key64, Xxh64Hasher};
 
 pub use pack::{
     PackInput, PackKind, PackLayout, finalize_table_flags, pack_table, trim_bytes, trim_words,
@@ -23,28 +23,28 @@ pub const MAX_TABLE_WORDS: usize = 32;
 /// Maximum number of table slots per process (`NodeRow::tables` is a `u128`).
 pub const MAX_TABLE_SLOTS: usize = 128;
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const TABLE_ABI_CONSTS;
 
-    /// `NveNodeRow::primary_slot` sentinel: a plain container with no realizing table. Any value in
-    /// `0..MAX_TABLE_SLOTS` is a `TableSlot` index into `NveSceneView::tables`.
-    #[nve_abi(hex)]
-    pub const NVE_PRIMARY_SLOT_NONE: u8 = 0xFF;
+    /// `NvNodeRow::primary_slot` sentinel: a plain container with no realizing table. Any value in
+    /// `0..MAX_TABLE_SLOTS` is a `TableSlot` index into `NvSceneView::tables`.
+    #[nativeview_abi(hex)]
+    pub const NV_PRIMARY_SLOT_NONE: u8 = 0xFF;
 
-    /// `log2` of the node indices one [`NveTableView::row_index_pages`] page covers.
-    pub const NVE_ROW_INDEX_PAGE_BITS: u32 = 8;
-    /// Entries per [`NveTableView::row_index_pages`] page.
-    pub const NVE_ROW_INDEX_PAGE_LEN: u32 = 1 << NVE_ROW_INDEX_PAGE_BITS;
-    /// [`NveTableView::row_index_dir`] entry of a node-index range that has no page.
-    #[nve_abi(hex)]
-    pub const NVE_ROW_INDEX_NO_PAGE: u32 = u32::MAX;
+    /// `log2` of the node indices one [`NvTableView::row_index_pages`] page covers.
+    pub const NV_ROW_INDEX_PAGE_BITS: u32 = 8;
+    /// Entries per [`NvTableView::row_index_pages`] page.
+    pub const NV_ROW_INDEX_PAGE_LEN: u32 = 1 << NV_ROW_INDEX_PAGE_BITS;
+    /// [`NvTableView::row_index_dir`] entry of a node-index range that has no page.
+    #[nativeview_abi(hex)]
+    pub const NV_ROW_INDEX_NO_PAGE: u32 = u32::MAX;
 }
 
-nve_abi_macros::abi_aliases! {
+nativeview_abi_macros::abi_aliases! {
     pub(crate) const TABLE_ABI_ALIASES;
 
     /// Stable 64-bit identity of a table: `xxh64(name)` baked at compile time.
-    #[nve_abi(name = "NveTableKey", target = "u64")]
+    #[nativeview_abi(name = "NvTableKey", target = "u64")]
     pub type TableKey = Key64;
 }
 
@@ -81,25 +81,25 @@ pub enum Storage {
 pub mod table_flags {
     /// Table is owned by a host / out-of-tree module unknown to the core: pass through untouched.
     pub const HOST_SLOT: u16 = 1 << 0;
-    /// Publish rows through `NveSceneView::tables`.
+    /// Publish rows through `NvSceneView::tables`.
     pub const PUBLISH_TO_SCENE: u16 = 1 << 1;
     /// Any change to the table invalidates layout.
     pub const AFFECTS_LAYOUT: u16 = 1 << 2;
-    /// Word 0 is the hidden `__explicit: u32` bitmask (`#[nve_table(inherited)]`).
+    /// Word 0 is the hidden `__explicit: u32` bitmask (`#[nv_table(inherited)]`).
     pub const INHERITED: u16 = 1 << 3;
-    /// Word 0 is the `EventSet<E>` subscription bitmask (`#[nve_table(events = E)]`).
+    /// Word 0 is the `EventSet<E>` subscription bitmask (`#[nv_table(events = E)]`).
     pub const HAS_EVENTS: u16 = 1 << 4;
-    /// Presence of this table on a box establishes a CSS stacking context (e.g. `nve.blur_surface`).
+    /// Presence of this table on a box establishes a CSS stacking context (e.g. `nv.blur_surface`).
     pub const STACKING_CONTEXT: u16 = 1 << 5;
-    /// Table establishes an inline formatting context for its descendants (e.g. `nve.text`):
+    /// Table establishes an inline formatting context for its descendants (e.g. `nv.text`):
     /// children of a live node carrying this table (and no [`NO_INLINE_CONTEXT`] table) receive
-    /// `NVE_NODE_ROW_FLAG_INLINE`.
+    /// `NV_NODE_ROW_FLAG_INLINE`.
     pub const INLINE_CONTEXT: u16 = 1 << 6;
     /// Replaced/non-paragraph host table (e.g. replaced media or control tables): prevents the node
-    /// from establishing an inline formatting context even when `nve.text` is also attached.
+    /// from establishing an inline formatting context even when `nv.text` is also attached.
     pub const NO_INLINE_CONTEXT: u16 = 1 << 7;
-    /// Table renders text styled by ancestor `nve.typography` inheritance, so ancestor typography
-    /// changes dirty nodes carrying this table in `NveSceneView::dirty_indices`.
+    /// Table renders text styled by ancestor `nv.typography` inheritance, so ancestor typography
+    /// changes dirty nodes carrying this table in `NvSceneView::dirty_indices`.
     pub const INHERITS_TYPOGRAPHY: u16 = 1 << 8;
 }
 
@@ -118,7 +118,7 @@ pub enum FieldKind {
     Enum = 4,
     /// Packed `RGBA8888` (`r | g<<8 | b<<16 | a<<24`).
     Color = 5,
-    /// Tagged length (`Auto` / points / percent) — see `nve_store::Length`.
+    /// Tagged length (`Auto` / points / percent) — see `nativeview_store::Length`.
     Length = 6,
     /// Two words `{ offset, len }` into the text slab.
     Str = 7,
@@ -158,7 +158,7 @@ pub enum OptEncoding {
 }
 
 /// Named values a field holds: the variants of a `word_enum!` or the bits of a flag set. Host
-/// mirrors emit one `NVE_<NAME>_<VALUE>` constant each, so foreign code never hand-copies them.
+/// mirrors emit one `NV_<NAME>_<VALUE>` constant each, so foreign code never hand-copies them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueSetDesc {
     /// Rust type / set name (`AriaRole`, `TextDecoration`).
@@ -209,7 +209,7 @@ impl FieldDesc {
     };
 }
 
-/// Compile-time description of a table, emitted by `#[derive(NveTable)]`.
+/// Compile-time description of a table, emitted by `#[derive(NvTable)]`.
 #[derive(Debug, Clone, Copy)]
 pub struct TableDesc {
     pub key: TableKey,
@@ -233,7 +233,7 @@ pub struct TableDesc {
     /// Listener bits of that `EventSet<E>` (`EventEnum::EVENT_SET`: `<E>Set`, one
     /// `(variant, 1 << id)` flag per event), mirrored to hosts; `None` without `events`.
     pub events: Option<&'static ValueSetDesc>,
-    /// True when word 0 is the hidden `__explicit: u32` bitmask for `#[nve_table(inherited)]`.
+    /// True when word 0 is the hidden `__explicit: u32` bitmask for `#[nv_table(inherited)]`.
     pub inherited: bool,
     pub fields: &'static [FieldDesc],
     /// `(word_index, FlatResource::KIND)` pairs for every `Res<R>` field in this table.
@@ -291,7 +291,7 @@ pub const fn compute_table_schema_hash(
     resource_kinds: &[(u8, Key64)],
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0);
-    h.update(b"NVE_TABLE_V7;");
+    h.update(b"NV_TABLE_V7;");
     h.update(name.as_bytes());
     let [flags_lo, flags_hi] = flags.to_le_bytes();
     h.update(&[
@@ -349,48 +349,48 @@ pub const fn compute_table_schema_hash(
     h.digest()
 }
 
-/// Zero-copy view of one table published in `NveSceneView::tables`.
+/// Zero-copy view of one table published in `NvSceneView::tables`.
 ///
 /// Dense tables: `owners` is null and row `i` belongs to node index `i` (`rows` spans the store's
 /// node capacity). Sparse tables: `rows[r]` belongs to `owners[r]` (raw `NodeId`), and the store's
 /// own paged node-index → row index is published alongside, so a host resolves a node's row in
 /// O(1) without building an owner map: node index `n` lives in page
-/// `p = row_index_dir[n >> NVE_ROW_INDEX_PAGE_BITS]` (absent when `n`'s directory slot is out of
-/// range or `NVE_ROW_INDEX_NO_PAGE`), whose entry `row_index_pages[p * NVE_ROW_INDEX_PAGE_LEN +
-/// (n & (NVE_ROW_INDEX_PAGE_LEN - 1))]` is `row + 1` (`0` = no row).
+/// `p = row_index_dir[n >> NV_ROW_INDEX_PAGE_BITS]` (absent when `n`'s directory slot is out of
+/// range or `NV_ROW_INDEX_NO_PAGE`), whose entry `row_index_pages[p * NV_ROW_INDEX_PAGE_LEN +
+/// (n & (NV_ROW_INDEX_PAGE_LEN - 1))]` is `row + 1` (`0` = no row).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 88)]
-pub struct NveTableView {
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 88)]
+pub struct NvTableView {
     /// Low 32 bits of the `TableKey`.
-    #[nve_abi(offset = 0)]
+    #[nativeview_abi(offset = 0)]
     pub key_lo: u32,
     /// High 32 bits of the `TableKey`.
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub key_hi: u32,
     /// Process-local slot (bit index in `NodeRow::tables`).
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub slot: u32,
     /// Words per row.
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub words: u32,
     /// Number of rows reachable through `rows`.
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub row_count: u32,
     /// Number of entries in `dirty_owners`.
-    #[nve_abi(offset = 20)]
+    #[nativeview_abi(offset = 20)]
     pub dirty_count: u32,
     /// Number of entries in `detached_owners`.
-    #[nve_abi(offset = 24)]
+    #[nativeview_abi(offset = 24)]
     pub detached_count: u32,
     /// Entries in `row_index_dir` (sparse tables; `0` for dense tables).
-    #[nve_abi(offset = 28)]
+    #[nativeview_abi(offset = 28)]
     pub row_index_dir_len: u32,
-    /// Pages of `NVE_ROW_INDEX_PAGE_LEN` entries in `row_index_pages` (sparse tables).
-    #[nve_abi(offset = 32)]
+    /// Pages of `NV_ROW_INDEX_PAGE_LEN` entries in `row_index_pages` (sparse tables).
+    #[nativeview_abi(offset = 32)]
     pub row_index_page_count: u32,
     /// Explicit padding aligning pointer fields to 8 bytes on 64-bit targets (`0`).
-    #[nve_abi(offset = 36)]
+    #[nativeview_abi(offset = 36)]
     pub _pad0: u32,
     /// `row_count * words` row words.
     pub rows: *const u32,
@@ -402,13 +402,13 @@ pub struct NveTableView {
     /// Generation-checked live `NodeId` owners that detached this table this frame (and no longer
     /// carry it at frame end). Idempotent teardown signal: consumers must treat detaching an owner
     /// not currently mounted as a no-op (a same-frame attach+detach on an existing node may emit an
-    /// entry on a direct `NodeStore` or merged `ChangeSet`, while an `NVE2` replica that never saw
+    /// entry on a direct `NodeStore` or merged `ChangeSet`, while an `NV02` replica that never saw
     /// the transient attach suppresses it).
     pub detached_owners: *const crate::NodeId,
-    /// Sparse tables: page of each `NVE_ROW_INDEX_PAGE_LEN` node indices, or
-    /// `NVE_ROW_INDEX_NO_PAGE`. Null for dense tables (row = node index).
+    /// Sparse tables: page of each `NV_ROW_INDEX_PAGE_LEN` node indices, or
+    /// `NV_ROW_INDEX_NO_PAGE`. Null for dense tables (row = node index).
     pub row_index_dir: *const u32,
-    /// Sparse tables: `row_index_page_count * NVE_ROW_INDEX_PAGE_LEN` entries of `row + 1`
+    /// Sparse tables: `row_index_page_count * NV_ROW_INDEX_PAGE_LEN` entries of `row + 1`
     /// (`0` = no row), addressed through `row_index_dir`. Null for dense tables.
     pub row_index_pages: *const u32,
 }

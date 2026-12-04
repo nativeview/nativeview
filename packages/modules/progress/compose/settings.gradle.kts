@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-progress-compose"
+rootProject.name = "nativeview-progress-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-progress-android" }
+    includeBuild("../android") { name = "nativeview-progress-android" }
 }

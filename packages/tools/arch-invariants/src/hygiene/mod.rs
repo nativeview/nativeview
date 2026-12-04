@@ -81,7 +81,7 @@ pub fn check_backlog_open_only(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Askama template directories (`nve-codegen`): templates carry the `@generated`
+/// Askama template directories (`nativeview-codegen`): templates carry the `@generated`
 /// banner of the files they render; they are sources, not generated output.
 const ASKAMA_TEMPLATE_DIRS: &[&str] = &[
     "packages/core/codegen/templates/",
@@ -169,7 +169,7 @@ pub fn is_tracked_build_artifact_path(rel: &str) -> bool {
 }
 
 /// The `@generated` banner line (1-based) of a file that carries one but is not named as generated
-/// output: non-Java files need `.generated.` in the name, Java lives in `dev/nve/host/generated/`.
+/// output: non-Java files need `.generated.` in the name, Java lives in `io/github/nativeview/host/generated/`.
 /// Codegen templates carry the banner they emit; they are sources, not output.
 pub fn misnamed_generated_banner<'a>(rel: &str, content: &'a str) -> Option<(usize, &'a str)> {
     if ASKAMA_TEMPLATE_DIRS.iter().any(|dir| rel.starts_with(dir)) {
@@ -552,7 +552,7 @@ mod tests {
             "packages/modules/camera/flutter/build/app.dill",
             "packages/modules/linking/android/.gradle/caches/foo",
             "packages/core/host-java/build/classes/A.class",
-            "packages/core/host-swift/.build/debug/NveHost",
+            "packages/core/host-swift/.build/debug/NativeViewHost",
         ] {
             assert!(is_tracked_build_artifact_path(bad), "expected build artifact to be flagged: {bad}");
         }
@@ -560,7 +560,7 @@ mod tests {
             "packages/tools/cli/src/build/mod.rs",
             "packages/core/codegen/src/build/mod.rs",
             "packages/modules/camera/build.rs",
-            "packages/modules/camera/flutter/lib/nve_camera_flutter.dart",
+            "packages/modules/camera/flutter/lib/nativeview_camera_flutter.dart",
             "packages/packs/standard-android/build.gradle.kts",
         ] {
             assert!(!is_tracked_build_artifact_path(ok), "unexpected false positive for source path: {ok}");

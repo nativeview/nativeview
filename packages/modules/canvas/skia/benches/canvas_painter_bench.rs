@@ -1,14 +1,14 @@
-//! `nve-canvas-skia` painter benches: recording direct closures and recorded `DrawList`s into a
+//! `nativeview-canvas-skia` painter benches: recording direct closures and recorded `DrawList`s into a
 //! Skia picture (the plugin cache miss path) and replaying that picture (the warm path).
 
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use nve_abi::ColorRgba;
-use nve_backend_skia::{CpuSkiaSurface, PluginCanvas, SkiaTableSystem};
-use nve_canvas::{Canvas, CanvasPainter, DirectCanvasRegistry, DrawList, DrawListRecorder};
-use nve_canvas_skia::CanvasSkiaSystem;
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_abi::ColorRgba;
+use nativeview_backend_skia::{CpuSkiaSurface, PluginCanvas, SkiaTableSystem};
+use nativeview_canvas::{Canvas, CanvasPainter, DirectCanvasRegistry, DrawList, DrawListRecorder};
+use nativeview_canvas_skia::CanvasSkiaSystem;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use skia_safe::{PictureRecorder, Rect};
 
 const SIZE: f32 = 256.0;

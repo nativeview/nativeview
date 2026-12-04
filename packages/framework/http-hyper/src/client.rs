@@ -1,4 +1,4 @@
-//! Native plain HTTP/1.1 `HyperTransport` implementing `nve_rpc::Transport` for Skia, Desktop,
+//! Native plain HTTP/1.1 `HyperTransport` implementing `nativeview_rpc::Transport` for Skia, Desktop,
 //! Headless, and integration tests.
 
 use core::future::Future;
@@ -14,7 +14,7 @@ use http_body_util::Full;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
-use nve_rpc::{
+use nativeview_rpc::{
     classify_http_reply, format_rpc_path_into, validate_bearer_token, BoxFuture, CborLimits,
     RawCall, RawReply, Transport, TransportError, DEFAULT_RPC_PREFIX, HEADER_ERROR_KIND,
     HEADER_INVALIDATE,
@@ -96,11 +96,11 @@ impl<T> Future for AbortOnDropJoinHandle<T> {
     }
 }
 
-/// Native Hyper plain HTTP/1.1 (`http://`) client implementing [`nve_rpc::Transport`].
+/// Native Hyper plain HTTP/1.1 (`http://`) client implementing [`nativeview_rpc::Transport`].
 ///
 /// Configured with `TCP_NODELAY`, bounded idle pool timer, connect timeout, and per-call request
 /// timeout. For TLS/QUIC over the public internet, pair with an HTTPS reverse proxy or Slice 2's
-/// `nve-wire` transport.
+/// `nativeview-wire` transport.
 #[derive(Clone)]
 pub struct HyperTransport {
     client: Client<HttpConnector, Full<Bytes>>,
@@ -152,7 +152,7 @@ impl HyperTransport {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
-            .thread_name("nve-http-hyper")
+            .thread_name("nativeview-http-hyper")
             .build()
             .map_err(|err| TransportError::config(format!("failed to start Tokio runtime: {err}")))?;
         self.runtime = Some(HyperRuntime::Owned(Arc::new(BackgroundRuntime(Some(rt)))));
@@ -221,7 +221,7 @@ impl Transport for HyperTransport {
                 .is_some_and(|head| head.eq_ignore_ascii_case(b"https://"))
             {
                 return Err(TransportError::config(
-                    "HyperTransport uses plain http://; terminate TLS at a proxy or use a TLS/nve-wire transport",
+                    "HyperTransport uses plain http://; terminate TLS at a proxy or use a TLS/nativeview-wire transport",
                 ));
             }
 

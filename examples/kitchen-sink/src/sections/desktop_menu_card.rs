@@ -1,16 +1,16 @@
 //! Native Desktop Menu Bar, Context Menu & System Tray demo card for Kitchen Sink.
 //!
-//! Dogfoods `nve-desktop-menu` (`DirectDesktopMenuClient` over `NVE_IFACE_DIRECT_HOST = 6`)
+//! Dogfoods `nativeview-desktop-menu` (`DirectDesktopMenuClient` over `NV_IFACE_DIRECT_HOST = 6`)
 //! and degrades gracefully on Web / mobile hosts where `capabilities()` honestly reports all `false`.
 
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
-use nve_desktop_menu::{
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
+use nativeview_desktop_menu::{
     ContextMenuRequest, DirectDesktopMenuClient, MenuBuilder, PredefinedMenuRole, TrayIconFrame,
     TrayIconSpec,
 };
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_theme, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, ToastOptions, ToastVariant,
 };
@@ -22,7 +22,7 @@ pub const KS_MENU_INCREMENT: u32 = 1001;
 pub const KS_MENU_RESET: u32 = 1002;
 const KS_TRAY_ID: u32 = 1;
 
-fn build_demo_menu_items() -> Vec<nve_desktop_menu::MenuItemSpec> {
+fn build_demo_menu_items() -> Vec<nativeview_desktop_menu::MenuItemSpec> {
     MenuBuilder::new()
         .submenu(1, "Kitchen Sink", |m| {
             m.action(KS_MENU_INCREMENT, "Increment Counter", "CmdOrCtrl+I")
@@ -92,14 +92,14 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
             padding: Some(16.0),
             gap: Some(12.0),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.title.size)
                         .line_height_ratio(theme.typography.title.line_height)
                         .font_weight(700)
@@ -113,15 +113,15 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                 }
             }
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.ui.size)
                     .line_height_ratio(theme.typography.ui.line_height)
                     .color(text_muted),
-                "Direct-FFI `nve-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile."
+                "Direct-FFI `nativeview-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile."
             }
             view {
                 test_id: "ks-desktop-menu-caps",
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                 Badge {
                     label: format!("App Menu: {}", if caps.has_app_menu_bar { "On" } else { "Off" }),
                     variant: cap_variant(caps.has_app_menu_bar),
@@ -140,8 +140,8 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                 }
             }
             view {
-                nve_table: crate::sections::tv_focus_group("ks-desktop-menu-shelf"),
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_table: crate::sections::tv_focus_group("ks-desktop-menu-shelf"),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("ks-desktop-menu-install".to_owned()),
                     variant: ButtonVariant::Primary,
@@ -170,7 +170,7 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                             } else if live_caps.has_window_menu_bar {
                                 client.set_window_menu(1, items)
                             } else {
-                                Err(nve_abi::NveModStatus::Unsupported)
+                                Err(nativeview_abi::NvModStatus::Unsupported)
                             };
                             match res {
                                 Ok(()) => {
@@ -184,7 +184,7 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                                 Err(_) => {
                                     toast.push(
                                         ToastOptions::new("Native Menu Bar Unavailable")
-                                            .with_description("Host reported no OS menu bar; using in-window nve-ui controls.")
+                                            .with_description("Host reported no OS menu bar; using in-window nativeview-ui controls.")
                                             .with_variant(ToastVariant::Info),
                                     );
                                 }
@@ -237,7 +237,7 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                         }
                         toast.push(
                             ToastOptions::new("In-Window Context Fallback")
-                                .with_description("Host has no native context menu; use nve-ui DropdownMenu above.")
+                                .with_description("Host has no native context menu; use nativeview-ui DropdownMenu above.")
                                 .with_variant(ToastVariant::Info),
                         );
                     },
@@ -274,8 +274,8 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                                     .set_tray_icon(TrayIconSpec {
                                         tray_id: KS_TRAY_ID,
                                         title: String::new(),
-                                        tooltip: "NVE Kitchen Sink".to_owned(),
-                                        accessible_label: "NVE Kitchen Sink".to_owned(),
+                                        tooltip: "NV Kitchen Sink".to_owned(),
+                                        accessible_label: "NV Kitchen Sink".to_owned(),
                                         icon_frames: vec![TrayIconFrame {
                                             width: 16,
                                             height: 16,

@@ -1,8 +1,8 @@
 use super::*;
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
-use nve_store::ChangeSet;
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
+use nativeview_store::ChangeSet;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn toggle_skia_paints_leaf_and_defers_when_fallback_children_exist() {
@@ -29,13 +29,13 @@ fn toggle_skia_paints_leaf_and_defers_when_fallback_children_exist() {
 
     // Node with children defers cleanly (returns false, 0 allocs).
     let (drew_parent, parent_allocs) =
-        nve_test_support::count_allocs(|| ToggleSkiaSystem.paint(&store, with_children, &target));
+        nativeview_test_support::count_allocs(|| ToggleSkiaSystem.paint(&store, with_children, &target));
     assert!(!drew_parent, "must defer to fallback visual children");
     assert_eq!(parent_allocs, 0);
 
     // Checked leaf paints green track on left and white thumb on right with 0 allocs.
     let (drew_on, on_allocs) =
-        nve_test_support::count_allocs(|| ToggleSkiaSystem.paint(&store, on_leaf, &target));
+        nativeview_test_support::count_allocs(|| ToggleSkiaSystem.paint(&store, on_leaf, &target));
     assert!(drew_on);
     assert_eq!(on_allocs, 0, "toggle Skia paint must be 0-alloc");
     let mut buf = PixelBuffer::new(44, 24);
@@ -81,7 +81,7 @@ fn toggle_skia_paints_when_only_display_none_children_exist() {
     let mut surf = CpuSkiaSurface::new_with_scale(44, 24, 1.0).expect("cpu surface");
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 44.0, 24.0, Rgba::WHITE);
-    let (drew, allocs) = nve_test_support::count_allocs(|| {
+    let (drew, allocs) = nativeview_test_support::count_allocs(|| {
         ToggleSkiaSystem.paint(&store, with_hidden_input, &target)
     });
     assert!(drew, "standalone Toggle with HiddenInput/display:none children must still paint");

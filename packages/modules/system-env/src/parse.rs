@@ -1,5 +1,5 @@
 //! Pure-Rust POSIX/BCP-47 locale and Linux desktop text-scale parsers shared across `spec`,
-//! `native`, and `wasm32` (`nve-system-env-web`).
+//! `native`, and `wasm32` (`nativeview-system-env-web`).
 
 use crate::{clamp_font_scale_x1000, LocaleSnapshot, TextDirection, FONT_SCALE_DEFAULT_X1000};
 
@@ -12,17 +12,17 @@ pub(crate) fn parse_positive_scale_env(raw: Option<&str>) -> Option<u16> {
 /// Parses Linux desktop text scaling with zero subprocess spawning.
 ///
 /// Priority order:
-/// 1. `NVE_TEXT_SCALE` environment override (float multiplier, e.g. `"1.5"`).
+/// 1. `NV_TEXT_SCALE` environment override (float multiplier, e.g. `"1.5"`).
 /// 2. `GTK_TEXT_SCALE` environment hint (float multiplier, e.g. `"1.25"`).
 /// 3. `gtk-xft-dpi` inside `[Settings]` of GTK 3 `settings.ini` (`dpi / (1024 * 96)`, where `98304` = `1.0×`).
 /// 4. Default `1000` (`1.0×`).
 pub fn parse_linux_text_scale(
-    env_nve: Option<&str>,
+    env_nv: Option<&str>,
     env_gtk: Option<&str>,
     settings_ini: Option<&str>,
 ) -> u16 {
     if let Some(scale) =
-        parse_positive_scale_env(env_nve).or_else(|| parse_positive_scale_env(env_gtk))
+        parse_positive_scale_env(env_nv).or_else(|| parse_positive_scale_env(env_gtk))
     {
         return scale;
     }

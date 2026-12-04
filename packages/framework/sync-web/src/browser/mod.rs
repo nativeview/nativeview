@@ -1,15 +1,15 @@
 //! [`BrowserSyncClock`] and [`BrowserSyncClient`] bridging browser `WebSocket` / `WebTransport`,
 //! `pagehide` / `visibilitychange`, and rAF/`setInterval` presence ticks directly into
-//! `nve-sync-dioxus`'s [`RoomHandle`].
+//! `nativeview-sync-dioxus`'s [`RoomHandle`].
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm_impl;
 
-use nve_sync_dioxus::{RoomHandle, SyncClock};
+use nativeview_sync_dioxus::{RoomHandle, SyncClock};
 
 use crate::config::{BrowserCapabilities, WebSyncConfig, WebSyncError};
 
-/// Wall-clock millisecond source for `nve-sync` / `nve-sync-dioxus`: backed by `Date.now()` on
+/// Wall-clock millisecond source for `nativeview-sync` / `nativeview-sync-dioxus`: backed by `Date.now()` on
 /// `wasm32` (for HLC drift compatibility across peers) and `SystemSyncClock` on native.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BrowserSyncClock;
@@ -48,7 +48,7 @@ impl SyncClock for BrowserSyncClock {
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
-            nve_sync_dioxus::SystemSyncClock.now_ms()
+            nativeview_sync_dioxus::SystemSyncClock.now_ms()
         }
     }
 }

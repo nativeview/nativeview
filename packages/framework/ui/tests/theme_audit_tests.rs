@@ -1,4 +1,4 @@
-//! Rendered contract: a showcase of every stateful `nve-ui` component, mounted in each polarity,
+//! Rendered contract: a showcase of every stateful `nativeview-ui` component, mounted in each polarity,
 //! keeps every text run readable (WCAG 1.4.3) and every checked/selected indicator visible
 //! (WCAG 1.4.11). Complements the pure role-pairing matrix in `theme_contrast_tests.rs`.
 
@@ -7,11 +7,11 @@ mod common;
 use std::cell::Cell;
 
 use common::UiHarness;
-use nve_dioxus::prelude::*;
-use nve_i18n::{CalendarDate, LocaleId};
-use nve_ui::audit::{forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations};
-use nve_ui::prelude::*;
-use nve_ui::{AppBrand, Polarity};
+use nativeview_dioxus::prelude::*;
+use nativeview_i18n::{CalendarDate, LocaleId};
+use nativeview_ui::audit::{forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations};
+use nativeview_ui::prelude::*;
+use nativeview_ui::{AppBrand, Polarity};
 
 thread_local! {
     static POLARITY: Cell<Polarity> = const { Cell::new(Polarity::Light) };
@@ -38,7 +38,7 @@ fn Showcase() -> Element {
             Col {
                 padding: 12.0,
                 gap: 8.0,
-                nve_style: TypedStyle::new().bg(theme.surface.canvas).color(theme.text.primary),
+                nv_style: TypedStyle::new().bg(theme.surface.canvas).color(theme.text.primary),
                 Row {
                     for v in [ButtonVariant::Primary, ButtonVariant::Secondary, ButtonVariant::Ghost, ButtonVariant::Destructive, ButtonVariant::Outline] {
                         Button { variant: v, "{v:?}" }
@@ -52,7 +52,7 @@ fn Showcase() -> Element {
                 }
                 Row {
                     Checkbox { label: "Checked", checked: true }
-                    Checkbox { label: "Mixed", checked: nve_ui::CheckboxState::Indeterminate }
+                    Checkbox { label: "Mixed", checked: nativeview_ui::CheckboxState::Indeterminate }
                     Checkbox { label: "Off" }
                     Switch { label: "On", checked: true }
                     Switch { label: "Off" }
@@ -71,7 +71,7 @@ fn Showcase() -> Element {
                 Card {
                     variant: CardVariant::Elevated,
                     text { "Card body" }
-                    Separator { orientation: nve_ui::Orientation::Horizontal }
+                    Separator { orientation: nativeview_ui::Orientation::Horizontal }
                 }
                 Accordion { items: faq, default_open_id: Some("q1".into()) }
                 Disclosure { summary: "More", default_open: true, text { "Disclosed" } }
@@ -99,12 +99,12 @@ fn every_component_state_is_readable_and_visible_in_every_polarity() {
         let store = h.surface.store();
         let theme = Theme::preset(p, AppBrand::Default);
         let text_min = if theme.is_high_contrast() { 7.0 } else { 4.5 };
-        runs += store.live_nodes().filter(|&id| store.try_row::<nve_tables::tables::TextContent>(id).is_some()).count();
+        runs += store.live_nodes().filter(|&id| store.try_row::<nativeview_tables::tables::TextContent>(id).is_some()).count();
         indicators += store
             .live_nodes()
             .filter(|&id| {
-                store.try_row::<nve_tables::tables::Accessibility>(id).is_some_and(|a| {
-                    use nve_tables::tables::AriaTriState::{Mixed, True};
+                store.try_row::<nativeview_tables::tables::Accessibility>(id).is_some_and(|a| {
+                    use nativeview_tables::tables::AriaTriState::{Mixed, True};
                     matches!(a.checked(), Some(True | Mixed)) || a.selected() == Some(True)
                 })
             })

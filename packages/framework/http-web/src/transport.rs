@@ -1,8 +1,8 @@
 //! Browser [`FetchTransport`], [`BrowserClock`], and [`LifecycleGuard`] (`visibilitychange`,
 //! `focus`, `online`).
 
-use nve_query::Clock;
-use nve_rpc::{BoxFuture, RawCall, RawReply, Transport, TransportError};
+use nativeview_query::Clock;
+use nativeview_rpc::{BoxFuture, RawCall, RawReply, Transport, TransportError};
 
 use crate::config::FetchConfig;
 
@@ -77,7 +77,7 @@ impl Transport for FetchTransport {
 #[derive(Debug, Default)]
 pub struct BrowserClock {
     #[cfg(not(target_arch = "wasm32"))]
-    inner: nve_query::SystemClock,
+    inner: nativeview_query::SystemClock,
 }
 
 impl BrowserClock {
@@ -85,7 +85,7 @@ impl BrowserClock {
     pub fn new() -> Self {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
-            inner: nve_query::SystemClock::new(),
+            inner: nativeview_query::SystemClock::new(),
         }
     }
 }

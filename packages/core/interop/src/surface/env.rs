@@ -1,6 +1,6 @@
 //! Iterative environment, theme, safe-area, and display-scale cascading for [`SurfaceOrchestrator`].
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use super::orchestrator::SurfaceOrchestrator;
 use super::types::{
@@ -324,16 +324,16 @@ mod tests {
             ..Default::default()
         };
         let root = orch
-            .register_root(FrameworkKind::Nve, "root", root_env.clone())
+            .register_root(FrameworkKind::Nv, "root", root_env.clone())
             .unwrap();
         let mid = orch
             .register_surface(
-                SurfaceDescriptor::new(FrameworkKind::Nve, "mid").with_parent(root),
+                SurfaceDescriptor::new(FrameworkKind::Nv, "mid").with_parent(root),
             )
             .unwrap();
         let pinned_leaf = orch
             .register_surface(
-                SurfaceDescriptor::new(FrameworkKind::Nve, "leaf")
+                SurfaceDescriptor::new(FrameworkKind::Nv, "leaf")
                     .with_parent(mid)
                     .with_environment(SurfaceEnvironment {
                         scale_factor: 9.0,
@@ -370,7 +370,7 @@ mod tests {
 
             for step in 1..28usize {
                 let parent = ids[(rng.next() as usize) % ids.len()];
-                let mut desc = SurfaceDescriptor::new(FrameworkKind::Nve, format!("n{step}"))
+                let mut desc = SurfaceDescriptor::new(FrameworkKind::Nv, format!("n{step}"))
                     .with_parent(parent);
                 if rng.next().is_multiple_of(3) {
                     desc = desc.with_overrides(EnvironmentOverrides {
@@ -511,7 +511,7 @@ mod tests {
         // Registering a root with `.with_overrides(...)` applies initial values without freezing future updates.
         let root = orch
             .register_surface(
-                SurfaceDescriptor::new(FrameworkKind::Nve, "root_ov").with_overrides(
+                SurfaceDescriptor::new(FrameworkKind::Nv, "root_ov").with_overrides(
                     EnvironmentOverrides {
                         scale_factor: Some(2.0),
                         theme: Some(ThemeContext::dark()),
@@ -551,7 +551,7 @@ mod tests {
         ));
         assert!(matches!(
             orch.register_surface(
-                SurfaceDescriptor::new(FrameworkKind::Nve, "bad").with_overrides(
+                SurfaceDescriptor::new(FrameworkKind::Nv, "bad").with_overrides(
                     EnvironmentOverrides {
                         scale_factor: Some(f32::NAN),
                         ..Default::default()
@@ -564,7 +564,7 @@ mod tests {
         // Direct update_environment on an overridden child must replace stale pinned overrides.
         let child = orch
             .register_surface(
-                SurfaceDescriptor::new(FrameworkKind::Nve, "child")
+                SurfaceDescriptor::new(FrameworkKind::Nv, "child")
                     .with_parent(root)
                     .with_overrides(EnvironmentOverrides {
                         theme: Some(ThemeContext::dark()),

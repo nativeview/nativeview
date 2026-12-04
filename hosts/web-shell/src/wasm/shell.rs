@@ -1,21 +1,21 @@
 //! Browser `wasm32` `#[wasm_bindgen]` surface controller ([`WebAppController`]) and app
-//! boot/hydration/SSR entrypoints delegating lifecycle orchestration to [`nve_backend_web_runtime`].
+//! boot/hydration/SSR entrypoints delegating lifecycle orchestration to [`nativeview_backend_web_runtime`].
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_backend_web_runtime::{MountHook, MountMode, SsrRenderResult, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController, active_shell_count_raw, active_surface_ids_raw, start_surface_app_with_mode};
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_backend_web_runtime::{MountHook, MountMode, SsrRenderResult, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController, active_shell_count_raw, active_surface_ids_raw, start_surface_app_with_mode};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_backend_web_runtime::DEFAULT_SURFACE_ID;
-use nve_engine::Viewport;
+use nativeview_backend_web_runtime::DEFAULT_SURFACE_ID;
+use nativeview_engine::Viewport;
 #[cfg(feature = "app-kitchen-sink")]
-use nve_example_kitchen_sink::tv_web::{KitchenSinkTvHandle, KitchenSinkTvHost};
-use nve_inspector_web::{InspectorFlags, WebBackendInspectorExt};
+use nativeview_example_kitchen_sink::tv_web::{KitchenSinkTvHandle, KitchenSinkTvHost};
+use nativeview_inspector_web::{InspectorFlags, WebBackendInspectorExt};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_island_web::IslandMountHandle;
+use nativeview_island_web::IslandMountHandle;
 use wasm_bindgen::prelude::*;
 
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink", feature = "web-host-services"))]
@@ -27,30 +27,30 @@ use crate::wasm_appearance::{HostThemeOverride, dispatch_appearance, subscribe_h
 use crate::wasm_appearance::install_standalone_theme_watcher;
 
 pub(crate) fn set_inspector_flags_synced(session: &mut WebAppSession, flags: InspectorFlags) -> InspectorFlags {
-    let ptr: *const nve_store::NodeStore = session.store();
+    let ptr: *const nativeview_store::NodeStore = session.store();
     // SAFETY: `ptr` references `session.app`'s store while `backend_mut()` mutates disjoint `session.backend`.
     session.backend_mut().set_inspector_flags_with_store(unsafe { &*ptr }, flags);
     session.backend().inspector_flags()
 }
 
 pub(crate) fn toggle_inspector_synced(session: &mut WebAppSession) -> InspectorFlags {
-    let ptr: *const nve_store::NodeStore = session.store();
+    let ptr: *const nativeview_store::NodeStore = session.store();
     // SAFETY: `ptr` references `session.app`'s store while `backend_mut()` mutates disjoint `session.backend`.
     session.backend_mut().toggle_inspector_with_store(unsafe { &*ptr })
 }
 
-fn install_inspector_hooks(window: &web_sys::Window, mount_root: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>) -> Option<nve_inspector_web::InspectorShortcutGuard> {
+fn install_inspector_hooks(window: &web_sys::Window, mount_root: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>) -> Option<nativeview_inspector_web::InspectorShortcutGuard> {
     let (weak_close, owner_key) = (Rc::downgrade(session), Rc::as_ptr(session) as usize);
     session.borrow_mut().backend_mut().set_inspector_on_close(Some(Rc::new(move || {
         let weak = weak_close.clone();
-        nve_backend_web::microtask::enqueue_microtask(owner_key, move || {
+        nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
             if let Some(s) = weak.upgrade() && let Ok(mut g) = s.try_borrow_mut() && g.backend().inspector_flags().is_empty() {
                 set_inspector_flags_synced(&mut g, InspectorFlags::NONE);
             }
         });
     })));
     let weak_key = Rc::downgrade(session);
-    nve_inspector_web::install_inspector_shortcut(window, mount_root, suspended, move || {
+    nativeview_inspector_web::install_inspector_shortcut(window, mount_root, suspended, move || {
         weak_key.upgrade().is_some_and(|s| s.try_borrow_mut().is_ok_and(|mut g| { let _ = toggle_inspector_synced(&mut g); true }))
     })
 }
@@ -61,7 +61,7 @@ pub fn active_surface_ids() -> Vec<u32> { active_surface_ids_raw() }
 #[wasm_bindgen]
 pub fn active_shell_count() -> usize { active_shell_count_raw() }
 
-/// Browser `wasm_bindgen` controller handle for one mounted `nve-web-shell` surface.
+/// Browser `wasm_bindgen` controller handle for one mounted `nativeview-web-shell` surface.
 #[wasm_bindgen]
 pub struct WebAppController {
     inner: WebSurfaceController,
@@ -142,7 +142,7 @@ impl WebAppController {
 #[cfg(feature = "app-kitchen-sink")]
 struct SessionTvHost {
     session: std::rc::Weak<RefCell<WebAppSession>>,
-    trigger: Option<nve_backend_web_runtime::SnapshotTrigger>,
+    trigger: Option<nativeview_backend_web_runtime::SnapshotTrigger>,
 }
 
 #[cfg(feature = "app-kitchen-sink")]
@@ -153,13 +153,13 @@ impl KitchenSinkTvHost for SessionTvHost {
         f(g.backend_mut());
         true
     }
-    fn mutate_state(&self, f: &mut dyn FnMut(&mut nve_example_kitchen_sink::KitchenSinkState) -> bool) -> bool {
+    fn mutate_state(&self, f: &mut dyn FnMut(&mut nativeview_example_kitchen_sink::KitchenSinkState) -> bool) -> bool {
         let Some(s) = self.session.upgrade() else { return false };
         let Ok(mut g) = s.try_borrow_mut() else { return false };
         match g.update_kitchen_sink_state(f) {
             Ok(true) => { if let Some(t) = self.trigger.as_ref() { t.schedule_debounced(); } true }
             Ok(false) => false,
-            Err(err) => { web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web TV] {err}"))); false }
+            Err(err) => { web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web TV] {err}"))); false }
         }
     }
 }
@@ -180,11 +180,11 @@ where
 {
     let host_theme_override: HostThemeOverride = Rc::new(Cell::new(None));
     #[cfg(feature = "web-host-services")]
-    let web_host = WebHostServices::new_for_surface(nve_abi::SurfaceToken::new(surface_id, nve_backend_web_runtime::next_web_surface_gen()));
+    let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(surface_id, nativeview_backend_web_runtime::next_web_surface_gen()));
     #[cfg(feature = "web-host-services")]
     let system_env = std::sync::Arc::clone(web_host.system_env());
     #[cfg(not(feature = "web-host-services"))]
-    let system_env = std::sync::Arc::new(nve_system_env_web::WebSystemEnv::new());
+    let system_env = std::sync::Arc::new(nativeview_system_env_web::WebSystemEnv::new());
     #[cfg(feature = "web-host-services")]
     let host_guard_slot: Rc<RefCell<Option<SurfaceHostGuard>>> = Rc::default();
     #[cfg(feature = "app-kitchen-sink")]
@@ -224,7 +224,7 @@ where
 
     #[cfg(feature = "app-kitchen-sink")]
     let tv_slot_attach = Rc::clone(&tv_slot);
-    let on_attach_guards = Box::new(move |window: &web_sys::Window, container: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>, trigger: Option<nve_backend_web_runtime::SnapshotTrigger>| {
+    let on_attach_guards = Box::new(move |window: &web_sys::Window, container: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>, trigger: Option<nativeview_backend_web_runtime::SnapshotTrigger>| {
         let mut guards: Vec<Box<dyn Any>> = Vec::new();
         if let Some(g) = install_inspector_hooks(window, container, session, suspended) { guards.push(Box::new(g)); }
         if let Some(sub) = subscribe_host_theme_channel(window, Rc::downgrade(session), Rc::clone(&host_theme_override), std::sync::Arc::clone(&system_env)) {
@@ -292,7 +292,7 @@ pub fn render_studio_ssr_bundle() -> Result<SsrRenderResult, JsValue> {
 pub fn render_studio_ssr_document(title: &str) -> Result<String, JsValue> {
     let mut s = WebAppSession::new_studio_workspace(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
     s.render_initial().map_err(|e| JsValue::from_str(&format!("studio SSR document render failed: {e}")))?;
-    Ok(s.render_ssr_document(&nve_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))
+    Ok(s.render_ssr_document(&nativeview_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))
 }
 #[cfg(feature = "app-kitchen-sink")]
 #[wasm_bindgen]
@@ -322,19 +322,19 @@ pub fn render_kitchen_sink_ssr_bundle() -> Result<SsrRenderResult, JsValue> {
     Ok(SsrRenderResult::from_output(s.render_ssr()))
 }
 
-/// Live `NveWireFrame` binary WebSocket thin-client host with explicit shell table/system registrars.
+/// Live `NvWireFrame` binary WebSocket thin-client host with explicit shell table/system registrars.
 #[cfg(feature = "dev")]
 #[wasm_bindgen]
-pub struct NveWebHost(nve_backend_web_runtime::PairedWebHost);
+pub struct NvWebHost(nativeview_backend_web_runtime::PairedWebHost);
 
 #[cfg(feature = "dev")]
 #[wasm_bindgen]
-impl NveWebHost {
-    pub fn create_paired(mount_id: &str, token: &str) -> Result<NveWebHost, JsValue> {
-        nve_backend_web_runtime::PairedWebHost::create_paired(mount_id, token, crate::register_dev_web_systems, nve_web_html::register_web_html_tables).map(Self)
+impl NvWebHost {
+    pub fn create_paired(mount_id: &str, token: &str) -> Result<NvWebHost, JsValue> {
+        nativeview_backend_web_runtime::PairedWebHost::create_paired(mount_id, token, crate::register_dev_web_systems, nativeview_web_html::register_web_html_tables).map(Self)
     }
-    pub fn connect_pair_ws(mount_id: &str, url: &str, token: &str) -> Result<NveWebHost, JsValue> {
-        nve_backend_web_runtime::PairedWebHost::connect_pair_ws(mount_id, url, token, crate::register_dev_web_systems, nve_web_html::register_web_html_tables).map(Self)
+    pub fn connect_pair_ws(mount_id: &str, url: &str, token: &str) -> Result<NvWebHost, JsValue> {
+        nativeview_backend_web_runtime::PairedWebHost::connect_pair_ws(mount_id, url, token, crate::register_dev_web_systems, nativeview_web_html::register_web_html_tables).map(Self)
     }
     pub fn attach_pair_socket(&self, socket: web_sys::WebSocket) { self.0.attach_pair_socket(socket); }
     pub fn build_pair_hello(&self) -> Vec<u8> { self.0.build_pair_hello() }

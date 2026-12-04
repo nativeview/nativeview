@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use nve_abi::ColorRgba;
-use nve_media_fit::{compute_placement, ImageFit};
+use nativeview_abi::ColorRgba;
+use nativeview_media_fit::{compute_placement, ImageFit};
 
 use super::png::{decode_pass, PngHeader};
 use super::png::rows::{paeth_predictor, unfilter_scanline};
@@ -57,7 +57,7 @@ fn decodes_file_uri_and_raw_rgba_and_evicts_lru() {
     )
     .unwrap();
     let tmp_path = std::env::temp_dir().join(format!(
-        "nve_image_cache_test_{}.png",
+        "nv_image_cache_test_{}.png",
         std::process::id()
     ));
     std::fs::write(&tmp_path, &raw_png).unwrap();
@@ -288,14 +288,14 @@ fn next_nonzero_u64_skips_zero_sentinel_on_wrap_and_zero_init() {
     use std::sync::atomic::AtomicU64;
 
     let wrap = AtomicU64::new(u64::MAX - 1);
-    assert_eq!(nve_store::next_nonzero_u64(&wrap), u64::MAX - 1);
-    assert_eq!(nve_store::next_nonzero_u64(&wrap), u64::MAX);
-    assert_eq!(nve_store::next_nonzero_u64(&wrap), 1);
-    assert_eq!(nve_store::next_nonzero_u64(&wrap), 2);
+    assert_eq!(nativeview_store::next_nonzero_u64(&wrap), u64::MAX - 1);
+    assert_eq!(nativeview_store::next_nonzero_u64(&wrap), u64::MAX);
+    assert_eq!(nativeview_store::next_nonzero_u64(&wrap), 1);
+    assert_eq!(nativeview_store::next_nonzero_u64(&wrap), 2);
 
     let zero_init = AtomicU64::new(0);
-    assert_eq!(nve_store::next_nonzero_u64(&zero_init), 1);
-    assert_eq!(nve_store::next_nonzero_u64(&zero_init), 2);
+    assert_eq!(nativeview_store::next_nonzero_u64(&zero_init), 1);
+    assert_eq!(nativeview_store::next_nonzero_u64(&zero_init), 2);
 }
 
 #[test]

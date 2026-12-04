@@ -1,4 +1,4 @@
-//! End-to-end tests for `nve-desktop-menu` v2:
+//! End-to-end tests for `nativeview-desktop-menu` v2:
 //! - Strict adversarial DAG, cycle, depth, cardinality, multi-frame RGBA overflow, and NUL validation
 //! - Portable zero-dep accelerator parser, OS formatter, and key matcher
 //! - `MemoryDesktopMenu` CRUD, O(1) `update_item` & `update_tray_icon`, `get_tray_anchor_rect`,
@@ -7,11 +7,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
-use nve_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
-use nve_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
-use nve_desktop_menu::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
+use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
+use nativeview_desktop_menu::{
     box_desktop_menu_backend_host_ops, Accelerator, AcceleratorKey, AcceleratorPlatform, BarEdge,
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
     DirectDesktopMenuClient, MemoryDesktopMenu, MenuBuilder, MenuEventSource, MenuItemKind,
@@ -21,9 +21,9 @@ use nve_desktop_menu::{
     MAX_TRAY_ICON_DIM, MAX_TRAY_ICON_FRAMES, METHOD_CAPABILITIES, METHOD_GET_TRAY_ANCHOR_RECT,
     METHOD_REMOVE_TRAY_ICON, METHOD_SET_APP_MENU, METHOD_SET_TRAY_ICON, METHOD_SET_WINDOW_MENU,
     METHOD_SHOW_CONTEXT_MENU, METHOD_UPDATE_ITEM, METHOD_UPDATE_TRAY_ICON,
-    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
 fn sample_action(id: u32, parent_id: u32, label: &str) -> MenuItemSpec {
     MenuItemSpec {
@@ -492,36 +492,36 @@ fn accelerator_parse_format_and_match_across_platforms() {
 struct GenAdapter(Arc<MemoryDesktopMenu>);
 
 impl GeneratedDesktopMenuBackend for GenAdapter {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
-        self.0.capabilities().map_err(NveModStatus::from)
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus> {
+        self.0.capabilities().map_err(NvModStatus::from)
     }
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
-        self.0.set_app_menu(items).map_err(NveModStatus::from)
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
+        self.0.set_app_menu(items).map_err(NvModStatus::from)
     }
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
         self.0
             .set_window_menu(surface_id, items)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
-        self.0.update_item(patch).map_err(NveModStatus::from)
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus> {
+        self.0.update_item(patch).map_err(NvModStatus::from)
     }
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
-        self.0.show_context_menu(req).map_err(NveModStatus::from)
+    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus> {
+        self.0.show_context_menu(req).map_err(NvModStatus::from)
     }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
-        self.0.set_tray_icon(spec).map_err(NveModStatus::from)
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus> {
+        self.0.set_tray_icon(spec).map_err(NvModStatus::from)
     }
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NveModStatus> {
-        self.0.update_tray_icon(patch).map_err(NveModStatus::from)
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus> {
+        self.0.update_tray_icon(patch).map_err(NvModStatus::from)
     }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
-        self.0.remove_tray_icon(tray_id).map_err(NveModStatus::from)
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus> {
+        self.0.remove_tray_icon(tray_id).map_err(NvModStatus::from)
     }
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NveModStatus> {
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus> {
         self.0
             .get_tray_anchor_rect(tray_id)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
 }
 
@@ -535,7 +535,7 @@ impl ByteTransport for WireLoopback {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id != NVE_MOD_DESKTOP_MENU_SERVICE_ID.0 {
+        if service_id != NV_MOD_DESKTOP_MENU_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
         dispatch_desktop_menu_wire(&self.0, method_id, req, on_reply)
@@ -615,7 +615,7 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
             enabled: Some(true),
             checked: None,
         }),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
 
     direct
@@ -711,13 +711,13 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
             tooltip: None,
             visible: Some(true),
         }),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
-    assert_eq!(direct.get_tray_anchor_rect(99), Err(NveModStatus::NotFound));
+    assert_eq!(direct.get_tray_anchor_rect(99), Err(NvModStatus::NotFound));
 
     direct.remove_tray_icon(5).expect("remove_tray_icon");
     assert_eq!(mem.tray_count(), 0);
-    assert_eq!(direct.remove_tray_icon(5), Err(NveModStatus::NotFound));
+    assert_eq!(direct.remove_tray_icon(5), Err(NvModStatus::NotFound));
 
     // 3. Wire ByteTransport loopback.
     let wire = WireDesktopMenuClient::new(WireLoopback(GenAdapter(mem.clone())));
@@ -736,7 +736,7 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
         ptr: *const u8,
         len: usize,
     ) -> i32 {
-        assert_eq!(service_id, NVE_MOD_DESKTOP_MENU_SERVICE_ID);
+        assert_eq!(service_id, NV_MOD_DESKTOP_MENU_SERVICE_ID);
         // SAFETY: `ctx` is an `&Mutex<Vec<DesktopMenuEvent>>` kept alive for the test scope.
         let list = unsafe { &*(ctx as *const Mutex<Vec<DesktopMenuEvent>>) };
         let slice = if len == 0 {
@@ -747,19 +747,19 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
         };
         let decoded = DesktopMenuEvent::read_direct(event_id, slice).expect("valid event payload");
         list.lock().unwrap_or_else(|e| e.into_inner()).push(decoded);
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: Arc::as_ptr(&captured) as *mut core::ffi::c_void,
         emit_fn: Some(capture_event),
     };
     assert_eq!(
         mem.simulate_menu_action(sink, SurfaceToken::NULL, MenuEventSource::AppMenuBar, 42, 10),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     assert_eq!(
         mem.simulate_context_menu_closed(sink, SurfaceToken::NULL, 77),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     assert_eq!(
         mem.simulate_tray_activated(
@@ -769,11 +769,11 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
             TrayTrigger::MiddleClick,
             anchor,
         ),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     assert_eq!(
         mem.simulate_tray_availability_changed(sink, SurfaceToken::NULL, true),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     let got = captured.lock().unwrap_or_else(|e| e.into_inner()).clone();
     assert_eq!(

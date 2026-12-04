@@ -1,4 +1,4 @@
-import 'package:nve_media_fit/nve_media_fit.dart';
+import 'package:nativeview_media_fit/nativeview_media_fit.dart';
 
 final class MediaFitCheck {
   int passed = 0;
@@ -17,80 +17,80 @@ final class MediaFitCheck {
 
 void runMediaFitSuite(MediaFitCheck c) {
   // Generated ImageFit & ImageSampling constants match Rust ABI.
-  c.eq(NveImageFit.cover, 0, 'NveImageFit.cover');
-  c.eq(NveImageFit.contain, 1, 'NveImageFit.contain');
-  c.eq(NveImageFit.fill, 2, 'NveImageFit.fill');
-  c.eq(NveImageFit.none, 3, 'NveImageFit.none');
-  c.eq(NveImageFit.scaleDown, 4, 'NveImageFit.scaleDown');
+  c.eq(NvImageFit.cover, 0, 'NvImageFit.cover');
+  c.eq(NvImageFit.contain, 1, 'NvImageFit.contain');
+  c.eq(NvImageFit.fill, 2, 'NvImageFit.fill');
+  c.eq(NvImageFit.none, 3, 'NvImageFit.none');
+  c.eq(NvImageFit.scaleDown, 4, 'NvImageFit.scaleDown');
 
-  c.eq(NveImageSampling.auto, 0, 'NveImageSampling.auto');
-  c.eq(NveImageSampling.nearest, 1, 'NveImageSampling.nearest');
-  c.eq(NveImageSampling.linear, 2, 'NveImageSampling.linear');
-  c.eq(NveImageSampling.high, 3, 'NveImageSampling.high');
+  c.eq(NvImageSampling.auto, 0, 'NvImageSampling.auto');
+  c.eq(NvImageSampling.nearest, 1, 'NvImageSampling.nearest');
+  c.eq(NvImageSampling.linear, 2, 'NvImageSampling.linear');
+  c.eq(NvImageSampling.high, 3, 'NvImageSampling.high');
 
-  // NveImagePlacement.compute covers all 5 fit modes and overflow / NaN guards.
-  const box = NveMediaRect.fromLTWH(10, 20, 100, 100);
-  final cover = NveImagePlacement.compute(box, 200, 100, NveImageFit.cover)!;
-  c.eq(cover.srcRect, const NveMediaRect.fromLTWH(50, 0, 100, 100), 'cover.srcRect');
+  // NvImagePlacement.compute covers all 5 fit modes and overflow / NaN guards.
+  const box = NvMediaRect.fromLTWH(10, 20, 100, 100);
+  final cover = NvImagePlacement.compute(box, 200, 100, NvImageFit.cover)!;
+  c.eq(cover.srcRect, const NvMediaRect.fromLTWH(50, 0, 100, 100), 'cover.srcRect');
   c.eq(cover.dstRect, box, 'cover.dstRect');
 
-  final contain = NveImagePlacement.compute(box, 200, 100, NveImageFit.contain)!;
-  c.eq(contain.srcRect, const NveMediaRect.fromLTWH(0, 0, 200, 100), 'contain.srcRect');
-  c.eq(contain.dstRect, const NveMediaRect.fromLTWH(10, 45, 100, 50), 'contain.dstRect');
+  final contain = NvImagePlacement.compute(box, 200, 100, NvImageFit.contain)!;
+  c.eq(contain.srcRect, const NvMediaRect.fromLTWH(0, 0, 200, 100), 'contain.srcRect');
+  c.eq(contain.dstRect, const NvMediaRect.fromLTWH(10, 45, 100, 50), 'contain.dstRect');
 
-  final fill = NveImagePlacement.compute(
-    const NveMediaRect.fromLTWH(10, 20, 100, 60),
+  final fill = NvImagePlacement.compute(
+    const NvMediaRect.fromLTWH(10, 20, 100, 60),
     200,
     100,
-    NveImageFit.fill,
+    NvImageFit.fill,
   )!;
-  c.eq(fill.srcRect, const NveMediaRect.fromLTWH(0, 0, 200, 100), 'fill.srcRect');
-  c.eq(fill.dstRect, const NveMediaRect.fromLTWH(10, 20, 100, 60), 'fill.dstRect');
+  c.eq(fill.srcRect, const NvMediaRect.fromLTWH(0, 0, 200, 100), 'fill.srcRect');
+  c.eq(fill.dstRect, const NvMediaRect.fromLTWH(10, 20, 100, 60), 'fill.dstRect');
 
-  final noneClip = NveImagePlacement.compute(
-    const NveMediaRect.fromLTWH(0, 0, 100, 100),
+  final noneClip = NvImagePlacement.compute(
+    const NvMediaRect.fromLTWH(0, 0, 100, 100),
     300,
     200,
-    NveImageFit.none,
+    NvImageFit.none,
   )!;
-  c.eq(noneClip.srcRect, const NveMediaRect.fromLTWH(100, 50, 100, 100), 'noneClip.srcRect');
-  c.eq(noneClip.dstRect, const NveMediaRect.fromLTWH(0, 0, 100, 100), 'noneClip.dstRect');
+  c.eq(noneClip.srcRect, const NvMediaRect.fromLTWH(100, 50, 100, 100), 'noneClip.srcRect');
+  c.eq(noneClip.dstRect, const NvMediaRect.fromLTWH(0, 0, 100, 100), 'noneClip.dstRect');
 
-  final smallScaleDown = NveImagePlacement.compute(
-    const NveMediaRect.fromLTWH(0, 0, 100, 100),
+  final smallScaleDown = NvImagePlacement.compute(
+    const NvMediaRect.fromLTWH(0, 0, 100, 100),
     40,
     20,
-    NveImageFit.scaleDown,
+    NvImageFit.scaleDown,
   )!;
-  c.eq(smallScaleDown.dstRect, const NveMediaRect.fromLTWH(30, 40, 40, 20), 'scaleDown small');
+  c.eq(smallScaleDown.dstRect, const NvMediaRect.fromLTWH(30, 40, 40, 20), 'scaleDown small');
 
-  final largeScaleDown = NveImagePlacement.compute(
-    const NveMediaRect.fromLTWH(0, 0, 100, 100),
+  final largeScaleDown = NvImagePlacement.compute(
+    const NvMediaRect.fromLTWH(0, 0, 100, 100),
     200,
     100,
-    NveImageFit.scaleDown,
+    NvImageFit.scaleDown,
   )!;
-  c.eq(largeScaleDown.dstRect, const NveMediaRect.fromLTWH(0, 25, 100, 50), 'scaleDown large');
+  c.eq(largeScaleDown.dstRect, const NvMediaRect.fromLTWH(0, 25, 100, 50), 'scaleDown large');
 
-  c.eq(NveImagePlacement.compute(box, 0, 100, NveImageFit.cover), null, 'zero imgW');
-  c.eq(NveImagePlacement.compute(box, double.nan, 100, NveImageFit.cover), null, 'NaN imgW');
-  c.eq(NveImagePlacement.compute(box, double.infinity, 100, NveImageFit.cover), null, 'Inf imgW');
+  c.eq(NvImagePlacement.compute(box, 0, 100, NvImageFit.cover), null, 'zero imgW');
+  c.eq(NvImagePlacement.compute(box, double.nan, 100, NvImageFit.cover), null, 'NaN imgW');
+  c.eq(NvImagePlacement.compute(box, double.infinity, 100, NvImageFit.cover), null, 'Inf imgW');
   c.eq(
-    NveImagePlacement.compute(
-      const NveMediaRect.fromLTWH(double.maxFinite, 0, double.maxFinite, 100),
+    NvImagePlacement.compute(
+      const NvMediaRect.fromLTWH(double.maxFinite, 0, double.maxFinite, 100),
       100,
       100,
-      NveImageFit.none,
+      NvImageFit.none,
     ),
     null,
     'overflow none rejected',
   );
   c.eq(
-    NveImagePlacement.compute(
-      const NveMediaRect.fromLTWH(0, 0, double.maxFinite, 100),
+    NvImagePlacement.compute(
+      const NvMediaRect.fromLTWH(0, 0, double.maxFinite, 100),
       1e-30,
       50,
-      NveImageFit.cover,
+      NvImageFit.cover,
     ),
     null,
     'MAX/1e-30 cover overflow rejected',
@@ -98,17 +98,17 @@ void runMediaFitSuite(MediaFitCheck c) {
 
   // unclippedDestRect.
   c.eq(
-    NveImagePlacement.unclippedDestRect(100, 100, 200, 100, NveImageFit.cover),
-    const NveMediaRect.fromLTWH(-50, 0, 200, 100),
+    NvImagePlacement.unclippedDestRect(100, 100, 200, 100, NvImageFit.cover),
+    const NvMediaRect.fromLTWH(-50, 0, 200, 100),
     'unclipped cover',
   );
   c.eq(
-    NveImagePlacement.unclippedDestRect(100, 100, 40, 20, NveImageFit.scaleDown),
-    const NveMediaRect.fromLTWH(30, 40, 40, 20),
+    NvImagePlacement.unclippedDestRect(100, 100, 40, 20, NvImageFit.scaleDown),
+    const NvMediaRect.fromLTWH(30, 40, 40, 20),
     'unclipped scaleDown',
   );
   c.eq(
-    NveImagePlacement.unclippedDestRect(double.maxFinite, 100, 1e-30, 50, NveImageFit.cover),
+    NvImagePlacement.unclippedDestRect(double.maxFinite, 100, 1e-30, 50, NvImageFit.cover),
     null,
     'unclipped MAX/1e-30 overflow rejected',
   );
@@ -122,28 +122,28 @@ void runMediaFitSuite(MediaFitCheck c) {
 
   // resolveSamplingMode.
   c.eq(
-    resolveSamplingMode(NveImageSampling.nearest, isExact: false, isMinifying: true),
-    NveResolvedSampling.nearest,
+    resolveSamplingMode(NvImageSampling.nearest, isExact: false, isMinifying: true),
+    NvResolvedSampling.nearest,
     'sampling nearest',
   );
   c.eq(
-    resolveSamplingMode(NveImageSampling.auto, isExact: true, isMinifying: false),
-    NveResolvedSampling.nearest,
+    resolveSamplingMode(NvImageSampling.auto, isExact: true, isMinifying: false),
+    NvResolvedSampling.nearest,
     'sampling auto exact',
   );
   c.eq(
-    resolveSamplingMode(NveImageSampling.auto, isExact: false, isMinifying: true),
-    NveResolvedSampling.trilinear,
+    resolveSamplingMode(NvImageSampling.auto, isExact: false, isMinifying: true),
+    NvResolvedSampling.trilinear,
     'sampling auto minifying',
   );
   c.eq(
-    resolveSamplingMode(NveImageSampling.auto, isExact: false, isMinifying: false),
-    NveResolvedSampling.linear,
+    resolveSamplingMode(NvImageSampling.auto, isExact: false, isMinifying: false),
+    NvResolvedSampling.linear,
     'sampling auto magnifying',
   );
   c.eq(
-    resolveSamplingMode(NveImageSampling.high, isExact: false, isMinifying: false),
-    NveResolvedSampling.cubic,
+    resolveSamplingMode(NvImageSampling.high, isExact: false, isMinifying: false),
+    NvResolvedSampling.cubic,
     'sampling high magnifying',
   );
 }

@@ -1,10 +1,10 @@
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/src/key64.dart' show write32LE;
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/src/key64.dart' show write32LE;
 
 import 'check.dart';
 import 'hash_vectors.generated.dart';
 
-/// Golden vectors generated from Rust `nve_hash::xxh64` (`hash_vectors.generated.dart`):
+/// Golden vectors generated from Rust `nativeview_hash::xxh64` (`hash_vectors.generated.dart`):
 /// (label, bytes, seed, expected).
 final List<(String, List<int>, Key64, Key64)> vectors = [
   for (final v in hashVectors) (v.label, fromHex(v.hex), v.seed, v.expected),
@@ -32,9 +32,9 @@ void runXxh64(Check c) {
   c.eq(h.digest(), xxh64(<int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], const Key64(7, 0)), 'typed feeds');
 
   // Key64 surface.
-  final k = Key64.of('nve.visual');
-  c.eq(k, const Key64(0x985A4FD6, 0x33E73115), 'Key64.of');
-  c.eq(k.toHex(), '33e73115985a4fd6', 'toHex');
+  final k = Key64.of('nv.visual');
+  c.eq(k, const Key64(0x3F92116C, 0xB3745BAA), 'Key64.of');
+  c.eq(k.toHex(), 'b3745baa3f92116c', 'toHex');
   c.eq(constId('abc'), const Key64(0xAD770999, 0x44BC2CF5), 'constId');
   c.eq(constId('héllo wörld — 日本語 🚀'), const Key64(0xF213F592, 0x72AC442F), 'constId encodes pairs in place');
   for (final lone in const ['\uD800', 'x\uDC00', '\uD83D', '\uDE80\uD83D']) {
@@ -50,7 +50,7 @@ void runXxh64(Check c) {
   final le = List<int>.filled(9, 0);
   k.writeLE(le, 1);
   c.eq(Key64.readLE(le, 1), k, 'LE round trip at odd offset');
-  c.eq(le[1], 0xD6, 'LE low byte first');
+  c.eq(le[1], 0x6C, 'LE low byte first');
   // A key that only half fits throws before writing anything.
   final zeroed = List<int>.filled(9, 0);
   c.throwsA<RangeError>(() => k.writeLE(zeroed, 2), 'writeLE past the end');

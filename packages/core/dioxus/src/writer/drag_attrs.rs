@@ -2,8 +2,8 @@
 //! `dropEffect`, `dragMime`, `dragData`) on [`StoreMutationTx`].
 
 use dioxus_core::{AnyValue, AttributeValue, IntoAttributeValue};
-use nve_store::NodeId;
-use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
 use std::rc::Rc;
 
 use super::StoreMutationTx;

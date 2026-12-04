@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
-use nve_codec::hex_nibble;
+use nativeview_codec::hex_nibble;
 
 /// Error returned when RFC 3986 percent-decoding encounters malformed escapes or invalid UTF-8.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,6 @@
-# `nve-app-scene-web`
+# `nativeview-app-scene-web`
 
-Browser (`wasm32`) and SSR/headless leaf for `nve-app-scene` (`NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
+Browser (`wasm32`) and SSR/headless leaf for `nativeview-app-scene` (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
 
 ## Capability Detection
 

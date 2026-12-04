@@ -5,10 +5,10 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
+use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
@@ -52,19 +52,19 @@ fn slab_lru_warm_get_mut_allocates_zero_times() {
 #[test]
 fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    use nve_abi::ColorRgba;
-    use nve_backend_skia::text::TextAlign;
-    use nve_backend_skia::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::text::TextAlign;
+    use nativeview_backend_skia::{
         CpuSkiaSurface, DisplayList, PaintOp, PluginCanvas, SkiaCanvasRenderer, SkiaTableRegistry,
         SkiaTableSystem,
     };
     use skia_safe::{Color, Color4f, Paint, Rect};
-    use nve_engine::LayoutRect;
-    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-    use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+    use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
 
-    #[derive(NveTable)]
-    #[nve_table(name = "nve.test.cache_zero_alloc.plugin", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "nv.test.cache_zero_alloc.plugin", storage = "sparse")]
     #[allow(dead_code)]
     struct ZeroAllocPlugin {
         #[effect(paint)]
@@ -228,23 +228,23 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
 
 #[test]
 fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
-    use nve_abi::ColorRgba;
-    use nve_backend_skia::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::{
         CpuSkiaSurface, DisplayList, ExternalMirrorMode, ExternalTextureBinding,
         ExternalTextureQuery, PaintOp, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
         TextureFilter, TextureRects,
     };
-    use nve_engine::LayoutRect;
-    use nve_resources::external_frame::{
+    use nativeview_engine::LayoutRect;
+    use nativeview_resources::external_frame::{
         CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource,
         ExternalTextureId, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
-        NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+        NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
     };
-    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, TableSlot};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "nve.test.zero_alloc_ext", storage = "sparse", flags = "publish")]
+    #[derive(NvTable)]
+    #[nv_table(name = "nv.test.zero_alloc_ext", storage = "sparse", flags = "publish")]
     struct ZeroAllocExtTable {
         #[effect(realize, paint)]
         #[default(0u32)]
@@ -307,8 +307,8 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
     tx.commit_into(&mut cs);
 
     let hub = std::sync::Arc::new(ExternalFrameHub::new());
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
         offset: 0,
         stride_bytes: 32,
         pixel_stride: 4,

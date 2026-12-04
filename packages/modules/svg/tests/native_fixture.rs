@@ -1,13 +1,13 @@
-//! Shared cross-host `nve.svg` fixture: `tests/fixtures/native_paint.svgpic` holds the canonical
+//! Shared cross-host `nv.svg` fixture: `tests/fixtures/native_paint.svgpic` holds the canonical
 //! flat words of [`native_paint`] (little-endian `u32`s), and `native_paint.expect` lists the
 //! pixels every native host renderer must produce for it at 100x100, untinted and under the
 //! fixture tint. Host suites
 //! (C++/Apple/GTK/Qt/D2D, SwiftUI, Android/Compose, Flutter) load both files; this test keeps the
-//! bytes identical to what the runtime publishes. Re-bless with `NVE_UPDATE_GOLDENS=1` (refused
+//! bytes identical to what the runtime publishes. Re-bless with `NV_UPDATE_GOLDENS=1` (refused
 //! under `CI`).
 
-use nve_store::FlatResource;
-use nve_svg::{
+use nativeview_store::FlatResource;
+use nativeview_svg::{
     parse_svg_path_data, ColorRgba, FillRule, Paint, SvgPicture, SvgPictureView, VectorShape,
 };
 
@@ -117,15 +117,15 @@ fn native_paint_fixture_matches_runtime_encoding() {
     let mut words = Vec::new();
     assert!(native_paint().write_words(&mut words));
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    if std::env::var_os("NVE_UPDATE_GOLDENS").is_some() {
+    if std::env::var_os("NV_UPDATE_GOLDENS").is_some() {
         assert!(std::env::var_os("CI").is_none(), "fixtures are only blessed locally");
         std::fs::write(FIXTURE, &bytes).expect("write fixture");
     }
-    let on_disk = std::fs::read(FIXTURE).expect("fixture (bless with NVE_UPDATE_GOLDENS=1)");
+    let on_disk = std::fs::read(FIXTURE).expect("fixture (bless with NV_UPDATE_GOLDENS=1)");
     assert_eq!(on_disk, bytes, "{FIXTURE} drifted from the SvgPicture wire layout");
 
     // The fixture exercises every op and paint flavour hosts must handle.
-    let vw = nve_store::ValidatedWords::<SvgPicture>::try_new(&words).expect("valid");
+    let vw = nativeview_store::ValidatedWords::<SvgPicture>::try_new(&words).expect("valid");
     let view: SvgPictureView<'_> = SvgPicture::view(vw);
     let shapes: Vec<_> = view.shapes().collect();
     assert_eq!(shapes.len(), 8);

@@ -2,7 +2,7 @@
 //! actions from targeting recycled nodes across Tier-2 hot reloads or keyframe resets.
 
 use accesskit::NodeId as AccessKitNodeId;
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 /// Bit 63 marks synthetic `Role::TextRun` child nodes owned by a `TextInput` node.
 const TEXT_RUN_BIT: u64 = 1u64 << 63;
@@ -10,7 +10,7 @@ const TEXT_RUN_BIT: u64 = 1u64 << 63;
 const EPOCH_MASK: u64 = 0x7FFF_FFFF;
 const EPOCH_MAX: u32 = 0x7FFF_FFFF;
 
-/// Monotonic non-zero generation of the backing [`nve_store::NodeStore`].
+/// Monotonic non-zero generation of the backing [`nativeview_store::NodeStore`].
 ///
 /// Advances whenever the host replaces the store (e.g. Tier-2 `DylibReload` or `frame == 1`
 /// keyframe reset) so queued assistive-technology [`accesskit::ActionRequest`]s from an earlier

@@ -1,6 +1,6 @@
-# `nve-svg-web`
+# `nativeview-svg-web`
 
-Thin Web (`nve-backend-web`) leaf adapter rendering `nve-svg` `Svg` nodes as sanitized inline `<svg>` elements across SSR and WASM DOM.
+Thin Web (`nativeview-backend-web`) leaf adapter rendering `nativeview-svg` `Svg` nodes as sanitized inline `<svg>` elements across SSR and WASM DOM.
 
 ## Role & API
 
@@ -8,11 +8,11 @@ Thin Web (`nve-backend-web`) leaf adapter rendering `nve-svg` `Svg` nodes as san
 
 ## Invariants
 
-- Leaf backend adapter only; `nve-backend-web` has zero dependency on `nve-svg`.
+- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-svg`.
 - Strips unsafe script/event-handler SVG payloads before emitting markup.
 
 ## Verification
 
 ```bash
-cargo test -p nve-svg-web
+cargo test -p nativeview-svg-web
 ```

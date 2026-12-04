@@ -1,21 +1,21 @@
-//! Stage-1 out-of-order DSD `<slot>` streaming, `nve_rpc::FormPairs` decoding, `StreamingMode`
+//! Stage-1 out-of-order DSD `<slot>` streaming, `nativeview_rpc::FormPairs` decoding, `StreamingMode`
 //! protocol negotiation, and scoped live slot CSS formatting.
 //!
 //! Full Stage-2 zero-JS live session E2E tests (HTTP/2 streaming, immutable input slots,
-//! compaction cap -> PRG `303`, CSRF) live in `nve-sync-server` over `HtmlDsdProjection`.
+//! compaction cap -> PRG `303`, CSRF) live in `nativeview-sync-server` over `HtmlDsdProjection`.
 
 mod support;
 
-use nve_backend_web::{
+use nativeview_backend_web::{
     StreamingDocumentOptions, StreamingError, StreamingMode, StreamingSsrSession,
     scoped_slot_hiding_css, slot_placeholder_html, streaming_http_headers,
 };
-use nve_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore};
 use support::*;
 
 #[test]
-fn zero_js_form_bodies_decode_through_the_single_nve_rpc_decoder() {
-    let pairs = nve_rpc::decode_form_urlencoded_limited(
+fn zero_js_form_bodies_decode_through_the_single_nv_rpc_decoder() {
+    let pairs = nativeview_rpc::decode_form_urlencoded_limited(
         "name=Ada+Lovelace&note=Caf%C3%A9+%F0%9F%9A%80&tag=rust&tag=web&empty=&flag&bad=%ZZ%2",
         16,
     )
@@ -32,10 +32,10 @@ fn zero_js_form_bodies_decode_through_the_single_nve_rpc_decoder() {
             ("bad".into(), "%ZZ%2".into()),
         ]
     );
-    let form = nve_rpc::FormPairs::from_urlencoded_limited("a=1&b=hello+world&a=2", 16).unwrap();
+    let form = nativeview_rpc::FormPairs::from_urlencoded_limited("a=1&b=hello+world&a=2", 16).unwrap();
     assert_eq!(form.get("a"), Some("2"));
     assert_eq!(form.get("b"), Some("hello world"));
-    assert!(nve_rpc::decode_form_urlencoded_limited("a=1&b=2&c=3", 2).is_err());
+    assert!(nativeview_rpc::decode_form_urlencoded_limited("a=1&b=2&c=3", 2).is_err());
 }
 
 #[test]
@@ -52,9 +52,9 @@ fn stage1_dsd_slot_out_of_order_streaming_resolves_slot2_before_slot1_with_zero_
         .begin_shell(&format!("<main>{s1}{s2}</main>"))
         .unwrap();
     assert!(shell.contains("<template shadowrootmode=\"open\">"));
-    assert!(shell.contains("<slot name=\"nve-slot-slot-1\"><p>Loading slot 1...</p></slot>"));
-    assert!(shell.contains("<slot name=\"nve-slot-slot-2\"><p>Loading slot 2...</p></slot>"));
-    assert!(shell.contains("<style data-nve-base>"));
+    assert!(shell.contains("<slot name=\"nv-slot-slot-1\"><p>Loading slot 1...</p></slot>"));
+    assert!(shell.contains("<slot name=\"nv-slot-slot-2\"><p>Loading slot 2...</p></slot>"));
+    assert!(shell.contains("<style data-nv-base>"));
     assert!(!session.all_slots_resolved());
 
     // Resolve slot-2 BEFORE slot-1 (out-of-order async completion!).
@@ -71,7 +71,7 @@ fn stage1_dsd_slot_out_of_order_streaming_resolves_slot2_before_slot1_with_zero_
     let chunk1 = session
         .resolve_slot(
             "slot-1",
-            "<div data-nve-id=\"10\">Resolved Slot 1 Second</div>",
+            "<div data-nv-id=\"10\">Resolved Slot 1 Second</div>",
             None,
         )
         .unwrap();
@@ -87,8 +87,8 @@ fn stage1_dsd_slot_out_of_order_streaming_resolves_slot2_before_slot1_with_zero_
         !full_doc.contains("<script"),
         "Stage-1 DSD streaming must emit zero <script tags"
     );
-    let pos2 = full_doc.find("slot=\"nve-slot-slot-2\"").unwrap();
-    let pos1 = full_doc.find("slot=\"nve-slot-slot-1\"").unwrap();
+    let pos2 = full_doc.find("slot=\"nv-slot-slot-2\"").unwrap();
+    let pos1 = full_doc.find("slot=\"nv-slot-slot-1\"").unwrap();
     assert!(
         pos2 < pos1,
         "slot-2 must arrive before slot-1 in streamed wire output"
@@ -122,6 +122,6 @@ fn streaming_mode_negotiation_headers_and_scoped_slot_hiding_css() {
     let css = scoped_slot_hiding_css(["counter", "status", "counter"]);
     assert_eq!(
         css,
-        "[data-nve-slot=\"counter\"]:has(~ [data-nve-slot=\"counter\"]){display:none!important}[data-nve-slot=\"status\"]:has(~ [data-nve-slot=\"status\"]){display:none!important}"
+        "[data-nv-slot=\"counter\"]:has(~ [data-nv-slot=\"counter\"]){display:none!important}[data-nv-slot=\"status\"]:has(~ [data-nv-slot=\"status\"]){display:none!important}"
     );
 }

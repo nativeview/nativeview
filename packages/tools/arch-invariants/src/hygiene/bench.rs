@@ -1,5 +1,5 @@
 //! Per-crate benchmark (`[[bench]]`) and heap-allocation guard coverage: every guarded crate
-//! installs the one shared `nve_test_support::CountingAlloc`, and no other counting allocator
+//! installs the one shared `nativeview_test_support::CountingAlloc`, and no other counting allocator
 //! exists.
 
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ pub fn check_existing_benchmarks_not_stubs(idx: &RepoIndex) -> Vec<Violation> {
 pub const COUNTING_ALLOC_HOME: &str = "packages/tools/test-support/src/alloc.rs";
 
 /// `impl GlobalAlloc for ..` anywhere but [`COUNTING_ALLOC_HOME`], and `#[global_allocator]` in a
-/// test or bench file (which must use `nve_test_support::install_counting_allocator!()`).
+/// test or bench file (which must use `nativeview_test_support::install_counting_allocator!()`).
 /// Production allocators (e.g. the web shell's `talc`) stay allowed.
 /// Lines of `impl GlobalAlloc for ..` and of `#[global_allocator]` statics in `src`.
 pub fn allocator_items(src: &str) -> Option<(Vec<usize>, Vec<usize>)> {
@@ -124,7 +124,7 @@ pub fn allocator_items(src: &str) -> Option<(Vec<usize>, Vec<usize>)> {
 }
 
 /// `impl GlobalAlloc for ..` anywhere but [`COUNTING_ALLOC_HOME`], and `#[global_allocator]` in a
-/// test or bench file (which must use `nve_test_support::install_counting_allocator!()`).
+/// test or bench file (which must use `nativeview_test_support::install_counting_allocator!()`).
 /// Production allocators (e.g. the web shell's `talc`) stay allowed.
 pub fn check_single_counting_allocator(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -136,11 +136,11 @@ pub fn check_single_counting_allocator(idx: &RepoIndex) -> Vec<Violation> {
             continue;
         };
         for line in impls {
-            violations.push(Violation::new(&rel, line, "impl GlobalAlloc", "a second GlobalAlloc impl: use nve_test_support::install_counting_allocator!() and its measure_* helpers"));
+            violations.push(Violation::new(&rel, line, "impl GlobalAlloc", "a second GlobalAlloc impl: use nativeview_test_support::install_counting_allocator!() and its measure_* helpers"));
         }
         if idx.is_test_tooling(&rel) {
             for line in installs {
-                violations.push(Violation::new(&rel, line, "#[global_allocator]", "test and bench binaries install the shared allocator via nve_test_support::install_counting_allocator!()"));
+                violations.push(Violation::new(&rel, line, "#[global_allocator]", "test and bench binaries install the shared allocator via nativeview_test_support::install_counting_allocator!()"));
             }
         }
     }
@@ -219,7 +219,7 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
                     &manifest,
                     1,
                     &dir,
-                    "Crate under packages/{core,backends,framework}/* must ship an allocation guard (`nve_test_support::install_counting_allocator!()`)",
+                    "Crate under packages/{core,backends,framework}/* must ship an allocation guard (`nativeview_test_support::install_counting_allocator!()`)",
                 );
                 if matches!(
                     dir.as_str(),
@@ -245,7 +245,7 @@ mod single_allocator_tests {
     fn finds_impls_and_installs_but_not_mentions() {
         let src = "// impl GlobalAlloc for Fake\nconst S: &str = \"#[global_allocator]\";\nstruct A;\nmod m {\n    unsafe impl std::alloc::GlobalAlloc for super::A {}\n}\n#[global_allocator]\nstatic G: A = A;\n";
         assert_eq!(allocator_items(src), Some((vec![5], vec![8])));
-        assert_eq!(allocator_items("nve_test_support::install_counting_allocator!();"), Some((vec![], vec![])));
+        assert_eq!(allocator_items("nativeview_test_support::install_counting_allocator!();"), Some((vec![], vec![])));
         assert_eq!(allocator_items("fn ("), None);
     }
 }

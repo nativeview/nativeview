@@ -3,14 +3,14 @@
 //! Both panels run identically under SSR (`QueryMode::Ssr` out-of-order Declarative Shadow DOM),
 //! Web WASM (mid-stream and post-stream hydration), and Native Skia desktop hosts.
 
-use nve_dioxus::prelude::*;
-use nve_dioxus::{ErrorBoundaryReset, UiErrorReport};
-use nve_example_issues_api::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{ErrorBoundaryReset, UiErrorReport};
+use nativeview_example_issues_api::{
     GetWorkspaceStats, IssueId, ListComments, StatsRequest, WorkspaceStats,
 };
-use nve_query::QueryOptions;
-use nve_query_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_query::QueryOptions;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 /// Streaming workspace counters wrapped in `<QuerySuspense id="stats">`.
 #[component]
@@ -27,7 +27,7 @@ pub(crate) fn WorkspaceStatsSection() -> Element {
             fallback: rsx! {
                 view {
                     test_id: "stats-skeleton",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .padding_xy(16.0, 14.0)
                         .radius(10.0)
@@ -37,7 +37,7 @@ pub(crate) fn WorkspaceStatsSection() -> Element {
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween),
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).color(muted),
+                        nv_style: TypedStyle::new().font_size(13.0).color(muted),
                         "Loading workspace stats..."
                     }
                 }
@@ -47,7 +47,7 @@ pub(crate) fn WorkspaceStatsSection() -> Element {
                 rsx! {
                     view {
                         test_id: "stats-error-boundary",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .padding_xy(16.0, 14.0)
                             .radius(10.0)
@@ -59,7 +59,7 @@ pub(crate) fn WorkspaceStatsSection() -> Element {
                             .justify_content(FlexJustify::SpaceBetween)
                             .gap(12.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(danger),
+                            nv_style: TypedStyle::new().font_size(13.0).color(danger),
                             "Failed to load workspace stats: {msg}"
                         }
                         Button {
@@ -100,7 +100,7 @@ fn WorkspaceStatsContent() -> Element {
     rsx! {
         view {
             test_id: "stats-panel",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
@@ -144,7 +144,7 @@ fn WorkspaceStatsContent() -> Element {
             }
             view {
                 test_id: "stats-comments",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_grow(1.0)
                     .flex_shrink(1.0)
                     .flex_basis_px(130.0)
@@ -157,11 +157,11 @@ fn WorkspaceStatsContent() -> Element {
                     .justify_content(FlexJustify::Center)
                     .gap(4.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(muted),
+                    nv_style: TypedStyle::new().font_size(11.0).font_weight(600).color(muted),
                     "Discussion"
                 }
                 text {
-                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(fg),
+                    nv_style: TypedStyle::new().font_size(15.0).font_weight(700).color(fg),
                     "{comments_badge}"
                 }
             }
@@ -182,7 +182,7 @@ fn StatMetricTile(
     rsx! {
         view {
             test_id: "{test_id}",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .flex_grow(1.0)
                 .flex_shrink(1.0)
                 .flex_basis_px(110.0)
@@ -194,11 +194,11 @@ fn StatMetricTile(
                 .flex_col()
                 .gap(4.0),
             text {
-                nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(muted),
+                nv_style: TypedStyle::new().font_size(11.0).font_weight(600).color(muted),
                 "{label}"
             }
             text {
-                nve_style: TypedStyle::new().font_size(20.0).font_weight(700).color(fg),
+                nv_style: TypedStyle::new().font_size(20.0).font_weight(700).color(fg),
                 "{value}"
             }
         }
@@ -225,7 +225,7 @@ pub(crate) fn FeaturedCommentsSection(issue_id: IssueId) -> Element {
             fallback: rsx! {
                 view {
                     test_id: "comments-skeleton",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .padding(16.0)
                         .radius(10.0)
@@ -234,11 +234,11 @@ pub(crate) fn FeaturedCommentsSection(issue_id: IssueId) -> Element {
                         .flex_col()
                         .gap(6.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
+                        nv_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
                         "Featured Discussion · Issue #{id_num}"
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).color(muted),
+                        nv_style: TypedStyle::new().font_size(13.0).color(muted),
                         "Streaming comments..."
                     }
                 }
@@ -248,7 +248,7 @@ pub(crate) fn FeaturedCommentsSection(issue_id: IssueId) -> Element {
                 rsx! {
                     view {
                         test_id: "comments-error-boundary",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .padding(16.0)
                             .radius(10.0)
@@ -258,17 +258,17 @@ pub(crate) fn FeaturedCommentsSection(issue_id: IssueId) -> Element {
                             .gap(10.0),
                         Row {
                             justify: Some("space-between".to_owned()),
-                            nve_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap).gap(8.0)),
+                            nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap).gap(8.0)),
                             Col {
                                 gap: Some(4.0),
                                 align: Some("flex-start".to_owned()),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(danger),
+                                    nv_style: TypedStyle::new().font_size(13.0).font_weight(700).color(danger),
                                     "Could not load discussion for Issue #{id_num}"
                                 }
                                 text {
                                     test_id: "comments-error-message",
-                                    nve_style: TypedStyle::new().font_size(12.0).color(muted),
+                                    nv_style: TypedStyle::new().font_size(12.0).color(muted),
                                     "{msg}"
                                 }
                             }
@@ -307,7 +307,7 @@ fn FeaturedCommentsContent(issue_id: IssueId) -> Element {
     rsx! {
         view {
             test_id: "featured-comments-panel",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .padding(16.0)
                 .radius(10.0)
@@ -318,7 +318,7 @@ fn FeaturedCommentsContent(issue_id: IssueId) -> Element {
             Row {
                 justify: Some("space-between".to_owned()),
                 text {
-                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
+                    nv_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
                     "Featured Discussion · Issue #{id_num}"
                 }
                 Badge {
@@ -334,7 +334,7 @@ fn FeaturedCommentsContent(issue_id: IssueId) -> Element {
             if comments.is_empty() {
                 text {
                     test_id: "featured-comments-empty",
-                    nve_style: TypedStyle::new().font_size(13.0).color(muted),
+                    nv_style: TypedStyle::new().font_size(13.0).color(muted),
                     "No comments on this issue yet."
                 }
             } else {
@@ -342,7 +342,7 @@ fn FeaturedCommentsContent(issue_id: IssueId) -> Element {
                     view {
                         key: "{comment.id.0}",
                         test_id: "featured-comment-{comment.id.0}",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .padding_xy(12.0, 10.0)
                             .radius(8.0)
@@ -351,11 +351,11 @@ fn FeaturedCommentsContent(issue_id: IssueId) -> Element {
                             .flex_col()
                             .gap(4.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
+                            nv_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
                             "{comment.author}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(14.0).color(fg),
+                            nv_style: TypedStyle::new().font_size(14.0).color(fg),
                             "{comment.body}"
                         }
                     }

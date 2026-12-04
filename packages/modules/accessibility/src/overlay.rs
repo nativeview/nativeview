@@ -3,9 +3,9 @@
 //! scroll-anchored dirty propagation.
 
 use accesskit::{Affine, NodeId as AccessKitNodeId};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
-use nve_tables::tables::Accessibility;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
+use nativeview_tables::tables::Accessibility;
 
 use crate::geometry::{
     is_node_display_contents_transparent, is_node_excluded, A11yGeometryProvider,

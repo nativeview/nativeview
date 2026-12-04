@@ -1,5 +1,5 @@
-//! `WireRpcServer`: attaches an [`nve_server::Server`] and [`TagInvalidationHub`] to a live
-//! [`nve_wire::NveWireServer`], enforcing per-peer concurrency limits, `RpcOp::Cancel` +
+//! `WireRpcServer`: attaches an [`nativeview_server::Server`] and [`TagInvalidationHub`] to a live
+//! [`nativeview_wire::NvWireServer`], enforcing per-peer concurrency limits, `RpcOp::Cancel` +
 //! disconnect task abortion, per-peer default Bearer auth with per-call override, and zero
 //! self-echo invalidation broadcasts.
 
@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::header::{HeaderName, HeaderValue, AUTHORIZATION};
 use http::HeaderMap;
-use nve_rpc::{
+use nativeview_rpc::{
     encode_protocol_error_json, CodecFormat, MaybeSend, MaybeSync, ReplyKind, RpcStatus,
 };
-use nve_server::{make_bearer_header, AuthResolver, Server};
-use nve_wire::{NveWirePeerEvent, NveWireRpcHandle, NveWireServer};
-use nve_wire_core::{NveWireChannel, NveWireKind};
+use nativeview_server::{make_bearer_header, AuthResolver, Server};
+use nativeview_wire::{NvWirePeerEvent, NvWireRpcHandle, NvWireServer};
+use nativeview_wire_core::{NvWireChannel, NvWireKind};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
@@ -76,7 +76,7 @@ impl Drop for InFlightGuard {
     }
 }
 
-/// Multiplexed `nve-wire` RPC + real-time tag invalidation server attached to an [`NveWireServer`].
+/// Multiplexed `nativeview-wire` RPC + real-time tag invalidation server attached to an [`NvWireServer`].
 pub struct WireRpcServer {
     hub: Arc<TagInvalidationHub>,
     peers: Arc<Mutex<HashMap<u32, PeerRpcState>>>,
@@ -86,7 +86,7 @@ pub struct WireRpcServer {
 impl WireRpcServer {
     /// Attaches `server` to `wire` with a fresh internal [`TagInvalidationHub`].
     pub fn attach<S, U, A, C>(
-        wire: &NveWireServer,
+        wire: &NvWireServer,
         server: Server<S, U, A, C>,
         config: WireRpcServerConfig,
     ) -> Result<Self, WireRpcError>
@@ -108,7 +108,7 @@ impl WireRpcServer {
     /// `ServerConfig::with_invalidation_hook(hub.invalidation_hook())` for HTTP/Form/Direct pushes)
     /// to `wire`.
     pub fn attach_with_hub<S, U, A, C>(
-        wire: &NveWireServer,
+        wire: &NvWireServer,
         server: Server<S, U, A, C>,
         hub: Arc<TagInvalidationHub>,
         config: WireRpcServerConfig,
@@ -121,7 +121,7 @@ impl WireRpcServer {
     {
         let events = wire
             .take_peer_events()
-            .ok_or(WireRpcError::LaneAlreadyTaken("NveWireServer peer events"))?;
+            .ok_or(WireRpcError::LaneAlreadyTaken("NvWireServer peer events"))?;
         let rpc_handle = wire.rpc_handle();
         let _ = hub.attach_wire(rpc_handle.clone());
         let max_concurrent = config.max_concurrent_calls_per_peer.max(1);
@@ -192,8 +192,8 @@ fn abort_all_in_flight(in_flight: &Mutex<HashMap<u32, Option<AbortHandle>>>) {
 }
 
 async fn run_dispatch_loop<S, U, A, C>(
-    mut events: mpsc::Receiver<NveWirePeerEvent>,
-    rpc_handle: NveWireRpcHandle,
+    mut events: mpsc::Receiver<NvWirePeerEvent>,
+    rpc_handle: NvWireRpcHandle,
     server: Server<S, U, A, C>,
     hub: Arc<TagInvalidationHub>,
     peers: Arc<Mutex<HashMap<u32, PeerRpcState>>>,
@@ -208,7 +208,7 @@ async fn run_dispatch_loop<S, U, A, C>(
     let next_seq = Arc::new(AtomicU32::new(1));
     while let Some(event) = events.recv().await {
         match event {
-            NveWirePeerEvent::PeerConnected {
+            NvWirePeerEvent::PeerConnected {
                 session_id,
                 bearer_token,
                 ..
@@ -226,7 +226,7 @@ async fn run_dispatch_loop<S, U, A, C>(
                     abort_all_in_flight(&old.in_flight);
                 }
             }
-            NveWirePeerEvent::PeerDisconnected { session_id } => {
+            NvWirePeerEvent::PeerDisconnected { session_id } => {
                 if let Some(old) = peers
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -236,9 +236,9 @@ async fn run_dispatch_loop<S, U, A, C>(
                 }
                 hub.on_peer_disconnected(session_id);
             }
-            NveWirePeerEvent::Frame { session_id, frame } => {
+            NvWirePeerEvent::Frame { session_id, frame } => {
                 let _ = hub.flush_peer(session_id);
-                if frame.channel == NveWireChannel::Rpc || frame.kind == NveWireKind::Rpc {
+                if frame.channel == NvWireChannel::Rpc || frame.kind == NvWireKind::Rpc {
                     handle_rpc_frame(
                         session_id,
                         frame.payload,
@@ -250,7 +250,7 @@ async fn run_dispatch_loop<S, U, A, C>(
                         max_concurrent,
                         max_body_bytes,
                     );
-                } else if frame.channel == NveWireChannel::Push || frame.kind == NveWireKind::Push {
+                } else if frame.channel == NvWireChannel::Push || frame.kind == NvWireKind::Push {
                     handle_push_frame(session_id, &frame.payload, &hub);
                 }
             }
@@ -262,7 +262,7 @@ async fn run_dispatch_loop<S, U, A, C>(
 fn handle_rpc_frame<S, U, A, C>(
     session_id: u32,
     payload: Vec<u8>,
-    rpc_handle: &NveWireRpcHandle,
+    rpc_handle: &NvWireRpcHandle,
     server: &Server<S, U, A, C>,
     hub: &Arc<TagInvalidationHub>,
     peers: &Arc<Mutex<HashMap<u32, PeerRpcState>>>,
@@ -483,7 +483,7 @@ fn build_protocol_error_reply_frame(
 }
 
 fn send_protocol_error_reply(
-    rpc_handle: &NveWireRpcHandle,
+    rpc_handle: &NvWireRpcHandle,
     next_seq: &AtomicU32,
     session_id: u32,
     call_id: u32,

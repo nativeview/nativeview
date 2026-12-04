@@ -1,19 +1,19 @@
-//! `extern "C"` FFI entrypoints for [`NveImageCache`].
+//! `extern "C"` FFI entrypoints for [`NvImageCache`].
 //!
 //! `#[unsafe(no_mangle)]` is gated behind the opt-in `c-api` feature so app cdylibs do not
-//! inadvertently export `nve_image_cache_*` symbols; native hosts link `nve-image` built with
-//! `--features c-api --crate-type cdylib` (`NveImageCacheCAbi.cmake`).
+//! inadvertently export `nv_image_cache_*` symbols; native hosts link `nativeview-image` built with
+//! `--features c-api --crate-type cdylib` (`NvImageCacheCAbi.cmake`).
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use nve_abi::MemoryPressureLevel;
+use nativeview_abi::MemoryPressureLevel;
 
 use crate::cache::{DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES};
 
 use super::{
-    NveImageCache, NveImageEvictCb, NveImageLookupResult, NveImageRetainCb,
-    NVE_IMAGE_LOOKUP_INVALID,
+    NvImageCache, NvImageEvictCb, NvImageLookupResult, NvImageRetainCb,
+    NV_IMAGE_LOOKUP_INVALID,
 };
 
 #[inline]
@@ -25,20 +25,20 @@ unsafe fn url_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-pub use nve_abi::destroy_boxed_handle;
+pub use nativeview_abi::destroy_boxed_handle;
 
-/// Creates a new [`NveImageCache`]. `0` uses the default cache limits.
+/// Creates a new [`NvImageCache`]. `0` uses the default cache limits.
 ///
 /// # Safety
-/// If `evict_cb` is `Some`, `evict_ctx` must remain valid until [`nve_image_cache_destroy`]
+/// If `evict_cb` is `Some`, `evict_ctx` must remain valid until [`nv_image_cache_destroy`]
 /// returns and `evict_cb` must be safe to call from any thread without re-entering destroy.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_create(
+pub unsafe extern "C" fn nv_image_cache_create(
     max_entries: u32,
     max_bytes: usize,
-    evict_cb: Option<NveImageEvictCb>,
+    evict_cb: Option<NvImageEvictCb>,
     evict_ctx: *mut c_void,
-) -> *mut NveImageCache {
+) -> *mut NvImageCache {
     catch_unwind(AssertUnwindSafe(|| {
         let entries = if max_entries == 0 {
             DEFAULT_MAX_CACHE_ENTRIES
@@ -51,39 +51,39 @@ pub unsafe extern "C" fn nve_image_cache_create(
             max_bytes
         };
         // SAFETY: caller upholds `evict_cb` / `evict_ctx` safety contract.
-        Box::into_raw(Box::new(unsafe { NveImageCache::new(entries, bytes, evict_cb, evict_ctx) }))
+        Box::into_raw(Box::new(unsafe { NvImageCache::new(entries, bytes, evict_cb, evict_ctx) }))
     }))
     .unwrap_or(std::ptr::null_mut())
 }
 
-/// Destroys a cache created by [`nve_image_cache_create`], invoking `evict_cb` for every stored
+/// Destroys a cache created by [`nv_image_cache_create`], invoking `evict_cb` for every stored
 /// entry. Must not be called re-entrantly from inside `evict_cb`.
 ///
 /// # Safety
-/// `cache` must be null or a pointer returned by [`nve_image_cache_create`] not yet destroyed.
+/// `cache` must be null or a pointer returned by [`nv_image_cache_create`] not yet destroyed.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_destroy(cache: *mut NveImageCache) {
+pub unsafe extern "C" fn nv_image_cache_destroy(cache: *mut NvImageCache) {
     // SAFETY: forwarded to `destroy_boxed_handle` with identical ownership preconditions.
     unsafe { destroy_boxed_handle(cache) };
 }
 
 /// Looks up `(url, target_w, target_h)` in `cache`, writing the result into `out`.
-/// Returns [`NVE_IMAGE_LOOKUP_INVALID`] (and zeroes `*out`) on null/empty/invalid arguments.
+/// Returns [`NV_IMAGE_LOOKUP_INVALID`] (and zeroes `*out`) on null/empty/invalid arguments.
 ///
 /// # Safety
 /// `cache` and `out` must be valid, non-null pointers; `url_ptr` must be valid for `url_len` bytes.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_lookup(
-    cache: *mut NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_lookup(
+    cache: *mut NvImageCache,
     url_ptr: *const u8,
     url_len: usize,
     target_w: f32,
     target_h: f32,
     now_ms: u64,
-    out: *mut NveImageLookupResult,
+    out: *mut NvImageLookupResult,
 ) -> u8 {
-    let invalid = NveImageLookupResult {
-        status: NVE_IMAGE_LOOKUP_INVALID,
+    let invalid = NvImageLookupResult {
+        status: NV_IMAGE_LOOKUP_INVALID,
         ..Default::default()
     };
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn nve_image_cache_lookup(
         let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
             return invalid;
         };
-        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
         unsafe { &*cache }.lookup(url, target_w, target_h, now_ms)
     }))
     .unwrap_or(invalid);
@@ -113,8 +113,8 @@ pub unsafe extern "C" fn nve_image_cache_lookup(
 /// `cache` must be valid; `url_ptr` must be valid for `url_len` bytes.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn nve_image_cache_deliver(
-    cache: *mut NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_deliver(
+    cache: *mut NvImageCache,
     url_ptr: *const u8,
     url_len: usize,
     bucket: u16,
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn nve_image_cache_deliver(
         let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
             return 0;
         };
-        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
         u8::from(unsafe { &*cache }.deliver(
             url,
             bucket,
@@ -153,8 +153,8 @@ pub unsafe extern "C" fn nve_image_cache_deliver(
 /// # Safety
 /// `cache` must be valid; `url_ptr` must be valid for `url_len` bytes.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_fail(
-    cache: *mut NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_fail(
+    cache: *mut NvImageCache,
     url_ptr: *const u8,
     url_len: usize,
     bucket: u16,
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn nve_image_cache_fail(
         let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
             return;
         };
-        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
         unsafe { &*cache }.fail(url, bucket, generation, now_ms);
     }));
 }
@@ -179,8 +179,8 @@ pub unsafe extern "C" fn nve_image_cache_fail(
 /// # Safety
 /// `cache` must be valid; `url_ptr` must be valid for `url_len` bytes.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_cancel(
-    cache: *mut NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_cancel(
+    cache: *mut NvImageCache,
     url_ptr: *const u8,
     url_len: usize,
     bucket: u16,
@@ -194,7 +194,7 @@ pub unsafe extern "C" fn nve_image_cache_cancel(
         let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
             return;
         };
-        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
         unsafe { &*cache }.cancel(url, bucket, generation);
     }));
 }
@@ -207,19 +207,19 @@ pub unsafe extern "C" fn nve_image_cache_cancel(
 /// not re-enter `cache`.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn nve_image_cache_lookup_retained(
-    cache: *mut NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_lookup_retained(
+    cache: *mut NvImageCache,
     url_ptr: *const u8,
     url_len: usize,
     target_w: f32,
     target_h: f32,
     now_ms: u64,
-    retain_cb: Option<NveImageRetainCb>,
+    retain_cb: Option<NvImageRetainCb>,
     retain_ctx: *mut c_void,
-    out: *mut NveImageLookupResult,
+    out: *mut NvImageLookupResult,
 ) -> u8 {
-    let invalid = NveImageLookupResult {
-        status: NVE_IMAGE_LOOKUP_INVALID,
+    let invalid = NvImageLookupResult {
+        status: NV_IMAGE_LOOKUP_INVALID,
         ..Default::default()
     };
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn nve_image_cache_lookup_retained(
         let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
             return invalid;
         };
-        // SAFETY: `cache` is valid, `NveImageCache` is `Sync`, and caller upholds `retain_cb` contract.
+        // SAFETY: `cache` is valid, `NvImageCache` is `Sync`, and caller upholds `retain_cb` contract.
         unsafe { (&*cache).lookup_retained(url, target_w, target_h, now_ms, retain_cb, retain_ctx) }
     }))
     .unwrap_or(invalid);
@@ -249,18 +249,18 @@ pub unsafe extern "C" fn nve_image_cache_lookup_retained(
 /// not re-enter `cache`.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn nve_image_cache_peek_retained(
-    cache: *mut NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_peek_retained(
+    cache: *mut NvImageCache,
     url_ptr: *const u8,
     url_len: usize,
     target_w: f32,
     target_h: f32,
-    retain_cb: Option<NveImageRetainCb>,
+    retain_cb: Option<NvImageRetainCb>,
     retain_ctx: *mut c_void,
-    out: *mut NveImageLookupResult,
+    out: *mut NvImageLookupResult,
 ) -> u8 {
-    let invalid = NveImageLookupResult {
-        status: NVE_IMAGE_LOOKUP_INVALID,
+    let invalid = NvImageLookupResult {
+        status: NV_IMAGE_LOOKUP_INVALID,
         ..Default::default()
     };
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn nve_image_cache_peek_retained(
         let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
             return invalid;
         };
-        // SAFETY: `cache` is valid, `NveImageCache` is `Sync`, and caller upholds `retain_cb` contract.
+        // SAFETY: `cache` is valid, `NvImageCache` is `Sync`, and caller upholds `retain_cb` contract.
         unsafe { (&*cache).peek_retained(url, target_w, target_h, retain_cb, retain_ctx) }
     }))
     .unwrap_or(invalid);
@@ -287,8 +287,8 @@ pub unsafe extern "C" fn nve_image_cache_peek_retained(
 /// # Safety
 /// `cache` must be valid; non-null `out_entries` / `out_bytes` must be writable.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_stats(
-    cache: *const NveImageCache,
+pub unsafe extern "C" fn nv_image_cache_stats(
+    cache: *const NvImageCache,
     out_entries: *mut usize,
     out_bytes: *mut usize,
 ) -> u8 {
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn nve_image_cache_stats(
         if cache.is_null() {
             return 0;
         }
-        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
         let (entries, bytes) = unsafe { &*cache }.stats();
         if !out_entries.is_null() {
             // SAFETY: caller guarantees writable.
@@ -317,7 +317,7 @@ pub unsafe extern "C" fn nve_image_cache_stats(
 /// # Safety
 /// `cache` must be valid.
 #[cfg_attr(feature = "c-api", unsafe(no_mangle))]
-pub unsafe extern "C" fn nve_image_cache_trim(cache: *mut NveImageCache, level: u8) -> u8 {
+pub unsafe extern "C" fn nv_image_cache_trim(cache: *mut NvImageCache, level: u8) -> u8 {
     catch_unwind(AssertUnwindSafe(|| {
         if cache.is_null() {
             return 0;
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn nve_image_cache_trim(cache: *mut NveImageCache, level: 
         let Some(lvl) = MemoryPressureLevel::try_from_u8(level) else {
             return 0;
         };
-        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        // SAFETY: `cache` is valid and `NvImageCache` is `Sync`.
         unsafe { &*cache }.trim(lvl);
         1
     }))

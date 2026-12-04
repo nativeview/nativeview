@@ -3,9 +3,9 @@
 //! Specifically:
 //! - No crate under `packages/` may depend (directly or transitively, normal, build, or
 //!   dev-dependency, on ANY target `cfg(...)` triple) on any `examples/*` crate.
-//! - `packages/tools/cli` (`nve-cli`) additionally MUST have zero direct or transitive
+//! - `packages/tools/cli` (`nativeview-cli`) additionally MUST have zero direct or transitive
 //!   dependencies (including dev-dependencies and arbitrary `cfg(...)` target-gated edges) on
-//!   `nve-docs` or `nve-ui` so `nve prerender` stays generic and `codegen abi` stays fast.
+//!   `nativeview-docs` or `nativeview-ui` so `nv prerender` stays generic and `codegen abi` stays fast.
 //!
 //! Walks `PackageGraph` links target-agnostically (catching `ios`, `android`, `tvos`,
 //! `wasm32-wasip2`, renamed dependencies, and arbitrary `cfg(...)` edges) and asserts a
@@ -99,7 +99,7 @@ pub fn check_packages_zero_example_deps(graph: &PackageGraph) -> Vec<Violation> 
                         dep.name()
                     ),
                 ));
-            } else if is_cli && matches!(dep.name(), "nve-docs" | "nve-ui") {
+            } else if is_cli && matches!(dep.name(), "nativeview-docs" | "nativeview-ui") {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,

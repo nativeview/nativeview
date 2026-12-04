@@ -1,30 +1,30 @@
 ---
-title: "CLI Reference (cargo nve)"
-description: "Complete flag-by-flag reference for the nve developer CLI: doctor, inspect, bench, dev, pair, build, run, xcframework, codegen, docs, and prerender."
+title: "CLI Reference (cargo nv)"
+description: "Complete flag-by-flag reference for the nv developer CLI: doctor, inspect, bench, dev, pair, build, run, xcframework, codegen, docs, and prerender."
 order: 1
 ---
 
-# CLI Reference (`cargo nve`)
+# CLI Reference (`cargo nv`)
 
-`packages/tools/cli` provides the workspace developer CLI invoked via `cargo nve <subcommand>` (configured via `.cargo/config.toml` alias) or `cargo run -p nve-cli -- <subcommand>`.
+`packages/tools/cli` provides the workspace developer CLI invoked via `cargo nv <subcommand>` (configured via `.cargo/config.toml` alias) or `cargo run -p nativeview-cli -- <subcommand>`.
 
-## `cargo nve doctor`
+## `cargo nv doctor`
 
 Inspects your local workstation for Rust targets (`wasm32-unknown-unknown`, `aarch64-apple-ios-sim`, `aarch64-linux-android`), compiler caches (`kache`, `ccache`), CMake/Ninja, Xcode/Simulator SDKs, Android SDK/NDK, Flutter/Swift toolchains, Apple Tier-3 SDKs, and optional `RN_REACT_COMMON_DIR` React Native Fabric sources.
 
 ```bash title="Run environment diagnostics"
-cargo nve doctor
+cargo nv doctor
 ```
 
-## `cargo nve inspect`
+## `cargo nv inspect`
 
-Runs a Dioxus `rsx!` surface headlessly on `nve-backend-headless`, simulates native press events, and dumps the resolved ShadowTree and Flexbox layout rectangles in `< 300 ms` with zero GUI windows.
+Runs a Dioxus `rsx!` surface headlessly on `nativeview-backend-headless`, simulates native press events, and dumps the resolved ShadowTree and Flexbox layout rectangles in `< 300 ms` with zero GUI windows.
 
 ```bash title="Headless ShadowTree & layout dump"
-cargo nve inspect
+cargo nv inspect
 ```
 
-## `cargo nve bench`
+## `cargo nv bench`
 
 Runs multi-backend initial commit and incremental frame benchmarks across Headless (Taffy), Skia, and Web backends and optionally exports a Chrome / Perfetto JSON trace (`FrameTiming`: `reconcile_us`, `encode_us`, `decode_us`, `layout_us`, `diff_us`, `mount_us`).
 
@@ -35,181 +35,181 @@ Runs multi-backend initial commit and incremental frame benchmarks across Headle
 | `--trace <PATH>` | *(none)* | Write a Chrome / Perfetto trace JSON file (e.g. `bench.trace.json`) |
 
 ```bash title="Benchmark 1,000 rows for 50 frames and export a Perfetto trace"
-cargo nve bench --rows 1000 --frames 50 --trace /tmp/nve-bench.trace.json
+cargo nv bench --rows 1000 --frames 50 --trace /tmp/nativeview-bench.trace.json
 ```
 
-## `cargo nve dev`
+## `cargo nv dev`
 
-Starts the 2-tier hot-reload daemon (`NVE_HOT_PATCH` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`) for any workspace app or standalone `[workspace]` example (such as `packages/modules/camera/example` or `packages/modules/app-scene/example`), sharing `AppSelector`, `AppContext`, `NveSdkRoot`, and `nve.toml` with `nve build`/`nve run`. Supports `--skia` desktop preview (auto-packaging a signed macOS `.app` bundle when `nve.toml` declares TCC usage descriptions, entitlements, or non-standard `presence`), dual-mode `--web` rebuilds (`hosts/web-shell` for workspace apps or standalone `[features] web` PWA serving on `http://localhost:<web_port>/`), and live `NveWireFrame` device pairing.
+Starts the 2-tier hot-reload daemon (`NV_HOT_PATCH` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`) for any workspace app or standalone `[workspace]` example (such as `packages/modules/camera/example` or `packages/modules/app-scene/example`), sharing `AppSelector`, `AppContext`, `NvSdkRoot`, and `nativeview.toml` with `nv build`/`nv run`. Supports `--skia` desktop preview (auto-packaging a signed macOS `.app` bundle when `nativeview.toml` declares TCC usage descriptions, entitlements, or non-standard `presence`), dual-mode `--web` rebuilds (`hosts/web-shell` for workspace apps or standalone `[features] web` PWA serving on `http://localhost:<web_port>/`), and live `NvWireFrame` device pairing.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` (supports standalone `[workspace]` examples and external apps) |
-| `--package <NAME>` (`-p`) | *(cwd / `nve-studio-workspace`)* | Cargo package name of the `cdylib` app to watch and hot-rebuild |
-| `--sdk-root <DIR>` | `$NVE_SDK_ROOT` / auto | Override NVE SDK checkout root for resolving `nve-skia-shell` and `hosts/web-shell` |
+| `--package <NAME>` (`-p`) | *(cwd / `nativeview-studio-workspace`)* | Cargo package name of the `cdylib` app to watch and hot-rebuild |
+| `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root for resolving `nativeview-skia-shell` and `hosts/web-shell` |
 | `--watch <DIR>` | *(app + transitive path deps)* | Repeatable directory override(s) to watch for `.rs` edits |
 | `--host <ADDR>` | `0.0.0.0` | Bind address for the WebSocket server (`0.0.0.0` allows LAN/phone clients) |
 | `--port <PORT>` | `8089` | WebSocket port for Tier-1/Tier-2 hot-reload clients (`0` selects an ephemeral port) |
 | `--web` / `--no-web` | `false` | Enable or skip rebuilding and serving the Web WASM dev bundle (`hosts/web-shell` or standalone `[features] web` PWA) |
 | `--web-port <PORT>` | `8088` | HTTP port serving the Web dev bundle while rebuilt on save |
-| `--skia` | `false` | Launch live `nve-skia-shell` desktop window connected to the daemon (honoring `nve.toml` presence/size and macOS `.app` TCC wrapping) |
-| `--pair` | `false` | Enable live `NveWireFrame` delta pairing (QUIC/UDP + TCP/WS + remote `EventBatch`) |
-| `--pair-udp-port <PORT>` | `8091` | UDP/QUIC port for live `NveWireFrame` pairing when `--pair` is active |
-| `--pair-ws-port <PORT>` | `8092` | TCP/WebSocket port for live `NveWireFrame` pairing when `--pair` is active |
+| `--skia` | `false` | Launch live `nativeview-skia-shell` desktop window connected to the daemon (honoring `nativeview.toml` presence/size and macOS `.app` TCC wrapping) |
+| `--pair` | `false` | Enable live `NvWireFrame` delta pairing (QUIC/UDP + TCP/WS + remote `EventBatch`) |
+| `--pair-udp-port <PORT>` | `8091` | UDP/QUIC port for live `NvWireFrame` pairing when `--pair` is active |
+| `--pair-ws-port <PORT>` | `8092` | TCP/WebSocket port for live `NvWireFrame` pairing when `--pair` is active |
 | `--pair-token <SECRET>` | *(auto)* | Explicit pairing token (auto-generated when omitted) |
 | `--auto-ports` | `false` | Bind ephemeral `:0` ports across WS, HTTP, and Pair so parallel worktrees never collide |
 
-### `cargo nve dev wait` & `cargo nve dev status`
+### `cargo nv dev wait` & `cargo nv dev status`
 
-`nve dev` writes worktree-scoped metadata to `<target_dir>/nve-dev/<worktree_hash>-<package>/{session.json,events.jsonl}` and exposes a loopback control socket for deterministic, race-free verification:
+`nv dev` writes worktree-scoped metadata to `<target_dir>/nv-dev/<worktree_hash>-<package>/{session.json,events.jsonl}` and exposes a loopback control socket for deterministic, race-free verification:
 
 ```bash title="Agentic hot-reload wait & status"
 # Start with ephemeral ports and live pairing
-cargo nve dev --package nve-studio-workspace --pair --auto-ports
+cargo nv dev --package nativeview-studio-workspace --pair --auto-ports
 
 # Inspect live ports, pair URI, and connected hosts
-cargo nve dev status --json
+cargo nv dev status --json
 
 # Block until edited file(s) compile/patch AND connected hosts acknowledge the new frame
-cargo nve dev wait examples/studio-workspace/src/lib.rs --package nve-studio-workspace --wait-for auto --require-host --timeout-ms 30000 --json
+cargo nv dev wait examples/studio-workspace/src/lib.rs --package nativeview-studio-workspace --wait-for auto --require-host --timeout-ms 30000 --json
 ```
 
 `dev wait` flags: `--package <NAME>`, `--timeout-ms <MS>` (default `30000`), `--wait-for <auto|build|ack>` (default `auto`), `--require-host`, `--json`. `dev status` flags: `--package <NAME>`, `--json`.
 
-Exit codes for `nve dev wait`: `0` = `applied` / `built` / `noop`, `1` = compiler/host error (with structured `file:line:column` diagnostics), `2` = `not_running`, `timeout`, `--require-host` / `--wait-for ack` with 0 hosts (`no_hosts_connected`), or edited path outside watched roots (`outside_watch_roots`, Tier-3 host rebuild needed).
+Exit codes for `nv dev wait`: `0` = `applied` / `built` / `noop`, `1` = compiler/host error (with structured `file:line:column` diagnostics), `2` = `not_running`, `timeout`, `--require-host` / `--wait-for ack` with 0 hosts (`no_hosts_connected`), or edited path outside watched roots (`outside_watch_roots`, Tier-3 host rebuild needed).
 
 ```bash title="Start hot-reload daemon for workspace apps or standalone examples"
-cargo nve dev --package nve-studio-workspace --skia --pair --pair-token dev-secret
-cargo nve dev packages/modules/camera/example --skia
-cargo nve dev packages/modules/app-scene/example --web
+cargo nv dev --package nativeview-studio-workspace --skia --pair --pair-token dev-secret
+cargo nv dev packages/modules/camera/example --skia
+cargo nv dev packages/modules/app-scene/example --web
 ```
 
-## `cargo nve pair`
+## `cargo nv pair`
 
-Loads a compiled NVE `cdylib` (building it automatically if `--package` is given) and streams live `NveWireFrame` frame deltas over QUIC/WebTransport and TCP/WebSocket while ingesting remote `EventBatch` frames.
+Loads a compiled NV `cdylib` (building it automatically if `--package` is given) and streams live `NvWireFrame` frame deltas over QUIC/WebTransport and TCP/WebSocket while ingesting remote `EventBatch` frames.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--dylib <PATH>` | *(none)* | Direct path to an already-built `cdylib` exporting `nve_get_interface` |
+| `--dylib <PATH>` | *(none)* | Direct path to an already-built `cdylib` exporting `nv_get_interface` |
 | `--package <NAME>` | *(none)* | Workspace crate name to build/load |
 | `--host <ADDR>` | `0.0.0.0` | Bind address for UDP and TCP/WebSocket listeners |
-| `--udp-port <PORT>` | `8091` | UDP/QUIC port for `NveWireFrame` datagrams and streams |
+| `--udp-port <PORT>` | `8091` | UDP/QUIC port for `NvWireFrame` datagrams and streams |
 | `--ws-port <PORT>` | `8092` | TCP / RFC-6455 binary WebSocket port |
 | `--token <SECRET>` | *(auto)* | Pairing authentication token |
 | `--width <PX>` | `393.0` | Initial logical viewport width |
 | `--height <PX>` | `852.0` | Initial logical viewport height |
 | `--fps <HZ>` | `60` | Target frame and poll cadence |
 
-## `cargo nve build`
+## `cargo nv build`
 
-Builds any NVE app from `Cargo.toml` + optional `nve.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nve] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNVE_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nve-hosts/...`) with zero recursive Cargo invocations.
+Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
 | `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the `cdylib` app to build |
 | `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `android` |
-| `--shell <SHELL>` | *(from `nve.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
+| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
 | `--release` | `false` | Build with release profile (`--release` / `CMAKE_BUILD_TYPE=Release`) |
-| `--out <DIR>` | `<target_dir>/nve-apps/<lib>/<target[-shell]>/` | Override per-app output directory |
-| `--sdk-root <DIR>` | `$NVE_SDK_ROOT` / auto | Override NVE SDK checkout root |
+| `--out <DIR>` | `<target_dir>/nv-apps/<lib>/<target[-shell]>/` | Override per-app output directory |
+| `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root |
 | `--dry-run` | `false` | Print deterministic Cargo, CMake, Gradle, and packaging steps without executing |
 
 ```bash title="Build macOS .app bundles, iOS Simulator .app, Android APKs, and Web PWA + MV3 extension"
-cargo nve build packages/modules/camera/example --shell macos
-cargo nve build packages/modules/camera/example --shell skia
-cargo nve build packages/modules/camera/example -t ios-sim
-cargo nve build packages/modules/app-scene/example -t android --shell view
-cargo nve build packages/modules/app-scene/example -t android --shell compose
-cargo nve build packages/modules/app-scene/example -t web
+cargo nv build packages/modules/camera/example --shell macos
+cargo nv build packages/modules/camera/example --shell skia
+cargo nv build packages/modules/camera/example -t ios-sim
+cargo nv build packages/modules/app-scene/example -t android --shell view
+cargo nv build packages/modules/app-scene/example -t android --shell compose
+cargo nv build packages/modules/app-scene/example -t web
 ```
 
-## `cargo nve run`
+## `cargo nv run`
 
-Runs `cargo nve build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, `xcrun simctl install` + `launch` on `--target ios-sim`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.
+Runs `cargo nv build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, `xcrun simctl install` + `launch` on `--target ios-sim`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
 | `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the `cdylib` app to run |
 | `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `android` |
-| `--shell <SHELL>` | *(from `nve.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
+| `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
 | `--release` | `false` | Build and launch with release profile |
-| `--sdk-root <DIR>` | `$NVE_SDK_ROOT` / auto | Override NVE SDK checkout root |
+| `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root |
 | `--http-port <PORT>` | `8090` | Localhost HTTP port when running `--target web` |
 | `--direct` | `false` | Exec macOS `Contents/MacOS/<Executable>` directly (instead of `open -W -n`) for foreground stdio/exit-code forwarding (auto-enabled for `--screenshot` / `--help`) |
 | `--device <DEVICE>` | *(auto simulator / first `adb` device)* | Target iOS Simulator UDID/name (`--target ios-sim`) or Android `adb` serial (`--target android`) |
 | `--headless` | `false` | Skip opening Simulator / DeviceHub GUI app when launching `--target ios-sim` |
 | `--pair-only` | `false` | Build/launch `--target ios-sim` without embedding an iOS app `cdylib` (thin pairing client) |
-| `--pair-uri <URI>` | *(none)* | Connect `--target ios-sim` to a live `nve dev --pair` or `nve pair` URI (implies `--pair-only`) |
-| `--pair-dev` | `false` | Auto-discover the active worktree's `nve dev --pair` URI from `session.json` (implies `--pair-only`) |
+| `--pair-uri <URI>` | *(none)* | Connect `--target ios-sim` to a live `nv dev --pair` or `nv pair` URI (implies `--pair-only`) |
+| `--pair-dev` | `false` | Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (implies `--pair-only`) |
 | `--dry-run` | `false` | Print deterministic build + launch plan without executing |
 | `-- [SHELL_ARGS...]` | *(none)* | Extra flags passed through to the launched host shell |
 
 ```bash title="Build and run desktop, iOS Simulator, Android APK, or Web PWA apps"
-cargo nve run packages/modules/camera/example --shell macos
-cargo nve run packages/modules/camera/example -t ios-sim
-cargo nve run -t ios-sim --pair-dev
-cargo nve run packages/modules/camera/example -t android --device emulator-5554
-cargo nve run packages/modules/app-scene/example -t web --http-port 8091
+cargo nv run packages/modules/camera/example --shell macos
+cargo nv run packages/modules/camera/example -t ios-sim
+cargo nv run -t ios-sim --pair-dev
+cargo nv run packages/modules/camera/example -t android --device emulator-5554
+cargo nv run packages/modules/app-scene/example -t web --http-port 8091
 ```
 
-## `cargo nve xcframework`
+## `cargo nv xcframework`
 
 Builds Apple Tier-3 `staticlib` targets (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`) with `-Z build-std=std,panic_abort` and optionally bundles slices + generated C headers into an `.xcframework`.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--target <LIST>` (`-t`) | *(required)* | Repeatable or comma-separated targets: `tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim` |
-| `--package <NAME>` (`-p`) | `nve-studio-workspace` | Workspace crate name to compile as a staticlib |
+| `--package <NAME>` (`-p`) | `nativeview-studio-workspace` | Workspace crate name to compile as a staticlib |
 | `--lib-name <NAME>` | `<package>` (`-` → `_`) | Optional Rust library name override |
 | `--release` | `false` | Build with `--release` (`profile.release.panic="abort"`) |
 | `--toolchain <NAME>` | `nightly` | Rustup toolchain for Tier-3 `-Z build-std=std,panic_abort` builds |
 | `--xcframework [PATH]` | *(none)* | Bundle built `.a` slices + generated headers into an `.xcframework` |
-| `--headers <DIR>` | `packages/core/host-cxx/include` | Directory containing `nve_abi.generated.h` |
+| `--headers <DIR>` | `packages/core/host-cxx/include` | Directory containing `nv_abi.generated.h` |
 | `--target-dir <DIR>` | `$CARGO_TARGET_DIR` / `<repo>/target` | Override Cargo target directory |
 | `--dry-run` | `false` | Print deterministic Cargo + `xcodebuild` commands and prerequisite checks without executing |
 
 ```bash title="Inspect a tvOS + tvOS Simulator XCFramework build plan"
-cargo nve xcframework --target tvos,tvos-sim --release --xcframework --dry-run
+cargo nv xcframework --target tvos,tvos-sim --release --xcframework --dry-run
 ```
 
-## `cargo nve prerender`
+## `cargo nv prerender`
 
-Pre-bakes a Frame-0 `frame0.nve2` keyframe (`NVE2` keyframe + 40-byte `XXH64`-verified footer) for **any** native NVE `cdylib` app exporting `nve_get_interface` — workspace packages, already-built `.dylib`/`.so`/`.dll` binaries, or external user projects via `--manifest-path`. Dispatches the initial viewport layout event, renders Frame 0, validates the output via `Frame0File::read_and_validate_bytes` and a cold headless boot, and writes the file atomically.
+Pre-bakes a Frame-0 `frame0.nv02` keyframe (`NV02` keyframe + 40-byte `XXH64`-verified footer) for **any** native NV `cdylib` app exporting `nv_get_interface` — workspace packages, already-built `.dylib`/`.so`/`.dll` binaries, or external user projects via `--manifest-path`. Dispatches the initial viewport layout event, renders Frame 0, validates the output via `Frame0File::read_and_validate_bytes` and a cold headless boot, and writes the file atomically.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--dylib <PATH>` | *(none)* | Direct path to an already-built NVE app `cdylib` exporting `nve_get_interface` (conflicts with `--package`/`--manifest-path`/`--release`) |
+| `--dylib <PATH>` | *(none)* | Direct path to an already-built NV app `cdylib` exporting `nv_get_interface` (conflicts with `--package`/`--manifest-path`/`--release`) |
 | `--package <NAME>` (`-p`) | *(none)* | Cargo package name of a `cdylib` app to build (honoring `CARGO_TARGET_DIR`) and prerender |
 | `--manifest-path <PATH>` | *(none)* | Path to an external app's `Cargo.toml` (auto-selects its `cdylib` package, or pair with `--package`) |
 | `--release` | `false` | Build the `cdylib` with `--release` when using `--package` or `--manifest-path` |
-| `--out <PATH>` | *(required)* | Output file path for the pre-baked `frame0.nve2` binary |
+| `--out <PATH>` | *(required)* | Output file path for the pre-baked `frame0.nv02` binary |
 | `--width <PX>` | `1280.0` | Target logical viewport width in points |
 | `--height <PX>` | `800.0` | Target logical viewport height in points |
 | `--scale <FACTOR>` | `1.0` | Target HiDPI scale factor |
-| `--app-build-id <U64>` | `0` | Optional `app_build_id` tag stored in the `frame0.nve2` footer |
-| `--env-hash <U64>` | `0` | Optional `env_hash` tag stored in the `frame0.nve2` footer |
+| `--app-build-id <U64>` | `0` | Optional `app_build_id` tag stored in the `frame0.nv02` footer |
+| `--env-hash <U64>` | `0` | Optional `env_hash` tag stored in the `frame0.nv02` footer |
 
 ```bash title="Prerender a workspace package, external Cargo project, or prebuilt cdylib"
-cargo nve prerender --package nve-example-kitchen-sink --out /tmp/kitchen-sink.frame0.nve2
-cargo nve prerender --manifest-path /path/to/my-app/Cargo.toml --release --out /tmp/my-app.frame0.nve2
-cargo nve prerender --dylib /path/to/libmy_app.dylib --out /tmp/my-app.frame0.nve2 --width 393 --height 852
+cargo nv prerender --package nativeview-example-kitchen-sink --out /tmp/kitchen-sink.frame0.nv02
+cargo nv prerender --manifest-path /path/to/my-app/Cargo.toml --release --out /tmp/my-app.frame0.nv02
+cargo nv prerender --dylib /path/to/libmy_app.dylib --out /tmp/my-app.frame0.nv02 --width 393 --height 852
 ```
 
-## `cargo nve codegen`
+## `cargo nv codegen`
 
 Unified code generator with four subcommands (see [Bi-Directional Codegen](/interop/codegen)):
 
-- `cargo nve codegen abi [--check] [--out <DIR>]` — Generate or verify every host file in `packages/core/host-*` (`nve_abi.generated.h`, `nve_tables.generated.h`, `NveAbiConsts.generated.swift`, `NveTables.generated.swift`, `dev.nve.host.generated.{NveAbi,NveTables}`, `nve_abi_{const,ffi}.generated.dart`, `nve_abi.generated.ts`, and the golden XXH64 vectors).
-- `cargo nve codegen hybrid <SPEC> [--target rust,cpp,swift,kotlin,dart,ts|all] [--out generated/hybrid]` — Emit binary hybrid FFI bindings from a `#[nve_hybrid_spec]` Rust spec file (`src/spec.rs`).
-- `cargo nve codegen import-rn <SPEC> [--out generated/import-rn]` — Parse a React Native `*NativeComponent.{ts,js}` or `Native*.{ts,js}` spec into Rust + C++20 adapters.
-- `cargo nve codegen export <SPEC_RS> [--target rn,nitro-ui,flutter,swiftui,compose,web|all] [--out generated/export]` — Export `#[nve_hybrid_view]` traits from a Rust spec to 6 native host targets.
+- `cargo nv codegen abi [--check] [--out <DIR>]` — Generate or verify every host file in `packages/core/host-*` (`nv_abi.generated.h`, `nv_tables.generated.h`, `NvAbiConsts.generated.swift`, `NvTables.generated.swift`, `io.github.nativeview.host.generated.{NvAbi,NvTables}`, `nv_abi_{const,ffi}.generated.dart`, `nv_abi.generated.ts`, and the golden XXH64 vectors).
+- `cargo nv codegen hybrid <SPEC> [--target rust,cpp,swift,kotlin,dart,ts|all] [--out generated/hybrid]` — Emit binary hybrid FFI bindings from a `#[nativeview_hybrid_spec]` Rust spec file (`src/spec.rs`).
+- `cargo nv codegen import-rn <SPEC> [--out generated/import-rn]` — Parse a React Native `*NativeComponent.{ts,js}` or `Native*.{ts,js}` spec into Rust + C++20 adapters.
+- `cargo nv codegen export <SPEC_RS> [--target rn,nitro-ui,flutter,swiftui,compose,web|all] [--out generated/export]` — Export `#[nv_hybrid_view]` traits from a Rust spec to 6 native host targets.
 
-## `cargo nve docs`
+## `cargo nv docs`
 
-Validates, builds static SSR + WASM documentation sites, and serves them locally with live rebuilds. Standalone MDX validation runs directly via `nve-mdx` (`--generic`), while full site builds delegate cleanly to a site package binary (`--site-package`, auto-detecting `nve-docs-site` inside the workspace):
+Validates, builds static SSR + WASM documentation sites, and serves them locally with live rebuilds. Standalone MDX validation runs directly via `nativeview-mdx` (`--generic`), while full site builds delegate cleanly to a site package binary (`--site-package`, auto-detecting `nativeview-docs-site` inside the workspace):
 
-- `cargo nve docs check [--content docs/content] [--site-package <PKG>] [--generic]` — Compiles content with `nve-mdx`, validates frontmatter, internal links, heading anchors, `_meta.toml` manifests, and (when a site package is active) `<LiveDemo>` IDs.
-- `cargo nve docs build [--content docs/content] [--out dist/docs] [--base-path ""] [--site-url <URL>] [--skip-wasm] [--web-shell-dist <DIR>] [--with-examples] [--site-package <PKG>]` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nve-idx`, and the progressive-hydration WASM bundle.
-- `cargo nve docs dev [--content docs/content] [--port 4173] [--skip-wasm] [--site-package <PKG>]` — Builds once, serves over HTTP, watches content, and incrementally rebuilds on save.
+- `cargo nv docs check [--content docs/content] [--site-package <PKG>] [--generic]` — Compiles content with `nativeview-mdx`, validates frontmatter, internal links, heading anchors, `_meta.toml` manifests, and (when a site package is active) `<LiveDemo>` IDs.
+- `cargo nv docs build [--content docs/content] [--out dist/docs] [--base-path ""] [--site-url <URL>] [--skip-wasm] [--web-shell-dist <DIR>] [--with-examples] [--site-package <PKG>]` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nv-idx`, and the progressive-hydration WASM bundle.
+- `cargo nv docs dev [--content docs/content] [--port 4173] [--skip-wasm] [--site-package <PKG>]` — Builds once, serves over HTTP, watches content, and incrementally rebuilds on save.

@@ -6,10 +6,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' as services;
 import 'package:flutter/widgets.dart';
-import 'package:nve_system_env_dart/nve_system_env_dart.dart' as sys_env;
+import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as sys_env;
 
-/// Disambiguated alias for `nve_system_env_dart`'s `TextDirection` (avoids colliding with `dart:ui.TextDirection`).
-typedef NveSystemTextDirection = sys_env.TextDirection;
+/// Disambiguated alias for `nativeview_system_env_dart`'s `TextDirection` (avoids colliding with `dart:ui.TextDirection`).
+typedef NvSystemTextDirection = sys_env.TextDirection;
 
 /// Signature for observing asynchronous platform-channel errors without leaking unhandled zone exceptions.
 typedef DirectAdapterAsyncErrorHandler = void Function(Object error, StackTrace stackTrace);

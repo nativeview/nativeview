@@ -1,6 +1,6 @@
 // swift-tools-version: 6.4
-// Shared `@nve/nitro-ui` bare SwiftPM host kit (zero React Native Fabric).
-// Populated with staged `ios/nve-host/` + `ios/NveRuntime.xcframework` by `nve build --kit nitro-ui`.
+// Shared `@nativeview/nitro-ui` bare SwiftPM host kit (zero React Native Fabric).
+// Populated with staged `ios/nv-host/` + `ios/NvRuntime.xcframework` by `nv build --kit nitro-ui`.
 
 import Foundation
 import PackageDescription
@@ -12,7 +12,7 @@ let cxxSettings: [CXXSetting] = [
   .disableWarning("nullability-extension"),
 ]
 let hostHeaderPaths = [
-  ".", "nve-host/include", "nve-host/public-headers", "nve-host/apple", "nve-host/apple/Sources/NveAppleCore/include",
+  ".", "nv-host/include", "nv-host/public-headers", "nv-host/apple", "nv-host/apple/Sources/NativeViewAppleCore/include",
 ]
 let appleCSettings: [CSetting] = hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc"])]
 let appleCxxSettings: [CXXSetting] = cxxSettings + hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc"])]
@@ -21,13 +21,13 @@ let appleLinkerSettings: [LinkerSetting] = [
 ].map { .linkedFramework($0) } + [.linkedLibrary("iconv"), .linkedLibrary("c++"), .unsafeFlags(["-ObjC"])]
 
 var targets: [Target] = [
-  .binaryTarget(name: "NveRuntime", path: "ios/NveRuntime.xcframework"),
-  .target(name: "NveHost", path: "ios/nve-host/host-swift"),
+  .binaryTarget(name: "NvRuntime", path: "ios/NvRuntime.xcframework"),
+  .target(name: "NativeViewHost", path: "ios/nv-host/host-swift"),
   .target(
-    name: "NveAppleHost", dependencies: [.target(name: "NveRuntime")], path: "ios",
-    exclude: ["NveRuntime.xcframework", "nve-host/host-swift"],
-    sources: ["NveRuntimeAnchor.m", "nve-host/ios-shell/RCTNveComponentView.mm", "nve-host/apple"],
-    publicHeadersPath: "nve-host/public-headers",
+    name: "NativeViewAppleHost", dependencies: [.target(name: "NvRuntime")], path: "ios",
+    exclude: ["NvRuntime.xcframework", "nv-host/host-swift"],
+    sources: ["NvRuntimeAnchor.m", "nv-host/ios-shell/RCTNvComponentView.mm", "nv-host/apple"],
+    publicHeadersPath: "nv-host/public-headers",
     cSettings: appleCSettings, cxxSettings: appleCxxSettings, linkerSettings: appleLinkerSettings
   ),
 ]
@@ -36,25 +36,25 @@ if hasNitrogenApple {
   let nitroCore: [Target.Dependency] = [.product(name: "NitroModules", package: "nitro-core")]
   targets += [
     .target(
-      name: "NveHostCxx", dependencies: nitroCore, path: "nitrogen/generated/shared/c++",
+      name: "NativeViewHostCxx", dependencies: nitroCore, path: "nitrogen/generated/shared/c++",
       exclude: ["include"], publicHeadersPath: "include", cxxSettings: cxxSettings
     ),
     .target(
-      name: "NveHostAutolinking", dependencies: [.target(name: "NveHostCxx"), .target(name: "NveAppleHost")] + nitroCore,
+      name: "NativeViewHostAutolinking", dependencies: [.target(name: "NativeViewHostCxx"), .target(name: "NativeViewAppleHost")] + nitroCore,
       path: "nitrogen/generated/apple",
-      exclude: ["NveHost-Swift-Cxx-Bridge.cpp", "NveHostAppleCxx", "NveHostAutolinking.mm", "c++/include", "swift"],
-      sources: ["c++", "NveHostAutolinking.cpp"], publicHeadersPath: "c++/include",
+      exclude: ["NativeViewHost-Swift-Cxx-Bridge.cpp", "NvHostAppleCxx", "NativeViewHostAutolinking.mm", "c++/include", "swift"],
+      sources: ["c++", "NativeViewHostAutolinking.cpp"], publicHeadersPath: "c++/include",
       cxxSettings: cxxSettings + [.headerSearchPath("../../../cpp"), .headerSearchPath("../../../ios")]
     ),
   ]
 }
 
 let package = Package(
-  name: "NveHost",
+  name: "NativeViewHost",
   platforms: [.iOS(.v16)],
   products: [
-    .library(name: "NveHost", targets: hasNitrogenApple ? ["NveHostCxx", "NveHostAutolinking", "NveHost"] : ["NveHost"]),
-    .library(name: "NveAppleHost", targets: ["NveAppleHost"]),
+    .library(name: "NativeViewHost", targets: hasNitrogenApple ? ["NativeViewHostCxx", "NativeViewHostAutolinking", "NativeViewHost"] : ["NativeViewHost"]),
+    .library(name: "NativeViewAppleHost", targets: ["NativeViewAppleHost"]),
   ],
   dependencies: hasNitrogenApple ? [.package(path: "../nitro-core")] : [],
   targets: targets,

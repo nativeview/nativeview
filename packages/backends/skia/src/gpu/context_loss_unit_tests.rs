@@ -92,9 +92,9 @@ fn native_error_classifiers_map_fatal_and_non_fatal_codes() {
     all(feature = "skia-d3d", target_os = "windows")
 ))]
 fn sample_context_loss_scene() -> crate::DisplayList {
-    use nve_abi::ColorRgba;
-    use nve_engine::LayoutRect;
-    use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+    use nativeview_abi::ColorRgba;
+    use nativeview_engine::LayoutRect;
+    use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
 
     crate::DisplayList {
         ops: vec![
@@ -135,7 +135,7 @@ fn sample_context_loss_scene() -> crate::DisplayList {
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
 fn metal_live_direct_context_abandon_guards_all_entries_and_recovers_bit_identical() {
-    use nve_abi::ColorRgba;
+    use nativeview_abi::ColorRgba;
 
     use super::metal::MetalSwapchain;
     use super::{GpuFramePresenter, GpuSurfaceConfig};
@@ -226,7 +226,7 @@ fn metal_live_direct_context_abandon_guards_all_entries_and_recovers_bit_identic
 #[cfg(feature = "skia-vulkan")]
 #[test]
 fn vulkan_live_direct_context_abandon_guards_entries_and_recovers_bit_identical() {
-    use nve_abi::ColorRgba;
+    use nativeview_abi::ColorRgba;
 
     use super::vulkan::VulkanSwapchain;
     use super::{GpuFramePresenter, GpuSurfaceConfig};
@@ -243,8 +243,8 @@ fn vulkan_live_direct_context_abandon_guards_entries_and_recovers_bit_identical(
     let mut sw = match VulkanSwapchain::new_offscreen(cfg) {
         Ok(sw) => sw,
         Err(err) => {
-            if std::env::var_os("NVE_REQUIRE_VULKAN_PARITY").is_some() {
-                panic!("NVE_REQUIRE_VULKAN_PARITY set but Vulkan offscreen init failed: {err}");
+            if std::env::var_os("NV_REQUIRE_VULKAN_PARITY").is_some() {
+                panic!("NV_REQUIRE_VULKAN_PARITY set but Vulkan offscreen init failed: {err}");
             }
             return;
         }
@@ -284,7 +284,7 @@ fn vulkan_live_direct_context_abandon_guards_entries_and_recovers_bit_identical(
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 #[test]
 fn d3d12_live_direct_context_abandon_guards_entries_and_recovers_bit_identical() {
-    use nve_abi::ColorRgba;
+    use nativeview_abi::ColorRgba;
 
     use super::d3d12::D3D12Swapchain;
     use super::{GpuFramePresenter, GpuSurfaceConfig};

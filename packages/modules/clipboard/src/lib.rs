@@ -1,7 +1,7 @@
-//! Clipboard capability (`NVE_MOD_CLIPBOARD_SERVICE_ID`) backed by `src/spec.rs`.
+//! Clipboard capability (`NV_MOD_CLIPBOARD_SERVICE_ID`) backed by `src/spec.rs`.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
-//! (`SLOT_CLIPBOARD`), wire-free Direct-First C-ABI ops ([`NveModClipboardHostOps`] /
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
+//! (`SLOT_CLIPBOARD`), wire-free Direct-First C-ABI ops ([`NvModClipboardHostOps`] /
 //! [`DirectClipboardClient`]), and generated `ByteTransport` remote forwarding (`spec::wire`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -17,21 +17,21 @@ use std::sync::{Arc, Mutex};
 
 pub use contract::{has_non_empty_text, validate_clipboard_text};
 pub use spec::{
-    box_clipboard_host_ops, ClipboardAsyncBackend, DirectClipboardClient, NveModClipboardHostOps,
-    NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
+    box_clipboard_host_ops, ClipboardAsyncBackend, DirectClipboardClient, NvModClipboardHostOps,
+    NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
 };
-use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
+use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 
 #[cfg(feature = "native")]
 pub use native::{NativeClipboard, NativeDisplayGuard, NativeDisplayHandle};
 
-pub const METHOD_READ_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT;
-pub const METHOD_READ_TEXT_ASYNC: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC;
-pub const METHOD_WRITE_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT;
-pub const METHOD_WRITE_TEXT_ASYNC: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT_ASYNC;
-pub const METHOD_HAS_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_HAS_TEXT;
-pub const METHOD_CLEAR: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_CLEAR;
+pub const METHOD_READ_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_TEXT;
+pub const METHOD_READ_TEXT_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC;
+pub const METHOD_WRITE_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_TEXT;
+pub const METHOD_WRITE_TEXT_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_TEXT_ASYNC;
+pub const METHOD_HAS_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_HAS_TEXT;
+pub const METHOD_CLEAR: u32 = spec::NV_MOD_CLIPBOARD_METHOD_CLEAR;
 
 /// Direct zero-serialization in-process backend trait for clipboard operations.
 pub trait ClipboardBackend: Send + Sync {
@@ -114,23 +114,23 @@ struct OwnedBackendAdapter<B: ClipboardBackend + ?Sized>(Arc<B>);
 
 impl<B: ClipboardBackend + ?Sized> spec::ClipboardBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.read_text().map_err(NveModStatus::from)
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+        self.0.read_text().map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
-        self.0.write_text(text).map_err(NveModStatus::from)
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+        self.0.write_text(text).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn has_text(&self) -> Result<bool, NveModStatus> {
-        self.0.has_text().map_err(NveModStatus::from)
+    fn has_text(&self) -> Result<bool, NvModStatus> {
+        self.0.has_text().map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn clear(&self) -> Result<(), NveModStatus> {
-        self.0.clear().map_err(NveModStatus::from)
+    fn clear(&self) -> Result<(), NvModStatus> {
+        self.0.clear().map_err(NvModStatus::from)
     }
 }
 
@@ -138,9 +138,9 @@ impl<B: ClipboardBackend + ?Sized> spec::ClipboardAsyncBackend for OwnedBackendA
     #[inline]
     fn read_text_async(
         &self,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.read_text().map_err(NveModStatus::from));
+        on_done(self.0.read_text().map_err(NvModStatus::from));
         None
     }
 
@@ -148,19 +148,19 @@ impl<B: ClipboardBackend + ?Sized> spec::ClipboardAsyncBackend for OwnedBackendA
     fn write_text_async(
         &self,
         text: &str,
-        on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.write_text(text).map_err(NveModStatus::from));
+        on_done(self.0.write_text(text).map_err(NvModStatus::from));
         None
     }
 }
 
 /// Boxes any synchronous [`ClipboardBackend`] into a Direct-First C-ABI
-/// [`NveModClipboardHostOps`] table (`read_text_async` and `write_text_async` complete inline with
+/// [`NvModClipboardHostOps`] table (`read_text_async` and `write_text_async` complete inline with
 /// zero thread spawn).
 pub fn box_clipboard_backend_host_ops<B: ClipboardBackend + ?Sized + 'static>(
     backend: Arc<B>,
-) -> OwnedHostOps<NveModClipboardHostOps> {
+) -> OwnedHostOps<NvModClipboardHostOps> {
     box_clipboard_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 

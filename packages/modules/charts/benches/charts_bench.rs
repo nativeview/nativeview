@@ -1,12 +1,12 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_charts::{
+use nativeview_charts::{
     AxisFormat, ChartColorSlot, ChartPalette, ChartReferenceLine, ChartSeries, ChartSpec,
     ChartTreemapGroup, ChartTreemapItem, TreemapWeighting, render_standalone_svg,
     write_web_svg_inner,
 };
-use nve_store::FlatResource;
+use nativeview_store::FlatResource;
 
 fn sample_line_spec() -> ChartSpec {
     ChartSpec::line()

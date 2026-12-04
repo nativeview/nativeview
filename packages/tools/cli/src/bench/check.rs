@@ -1,11 +1,11 @@
-//! `nve bench check`: validates `benchmarks/baseline.json` and `benchmarks/history.jsonl`
+//! `nv bench check`: validates `benchmarks/baseline.json` and `benchmarks/history.jsonl`
 //! against v2 schema rules and live `packages/tools/bench/benches/*.rs` benchmark prefixes.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use nve_bench_schema::{
+use nativeview_bench_schema::{
     ValidationIssue, parse_snapshot_json, validate_history_jsonl, validate_snapshot,
 };
 
@@ -41,7 +41,7 @@ fn extract_bench_prefixes_from_source(src: &str, out: &mut BTreeSet<String>) {
         if trimmed.starts_with("//") {
             continue;
         }
-        // `c.benchmark_group("abi/nve2_wire_encode")` or `c.benchmark_group(format!("store_handoff/{label}"))`
+        // `c.benchmark_group("abi/nv02_wire_encode")` or `c.benchmark_group(format!("store_handoff/{label}"))`
         if let Some(pos) = trimmed.find("benchmark_group(") {
             let rest = &trimmed[pos + "benchmark_group(".len()..];
             if let Some(lit) = extract_first_quoted_string(rest) {
@@ -79,7 +79,7 @@ fn extract_first_quoted_string(s: &str) -> Option<&str> {
     Some(&after[..end])
 }
 
-/// Validates baseline and history files against v2 schema and live `nve-bench` prefixes.
+/// Validates baseline and history files against v2 schema and live `nativeview-bench` prefixes.
 pub(crate) fn run_check(
     repo_root: &Path,
     baseline_path: &Path,
@@ -118,7 +118,7 @@ pub(crate) fn run_check(
 
     let history_lines = history_raw.lines().filter(|l| !l.trim().is_empty()).count();
     Ok(format!(
-        "OK: {} ({} metrics, kind={}, machine={}) and {} ({} snapshots) pass v2 schema & live nve-bench prefix checks ({} live prefixes).",
+        "OK: {} ({} metrics, kind={}, machine={}) and {} ({} snapshots) pass v2 schema & live nativeview-bench prefix checks ({} live prefixes).",
         baseline_path.display(),
         baseline.metrics.len(),
         baseline.kind,
@@ -135,13 +135,13 @@ mod tests {
     use crate::bench::capture::{
         collect_wasm_bundle_metrics, parse_criterion_dir, parse_cxx_json,
     };
-    use nve_bench_schema::{DEFAULT_MICROBENCH_TOLERANCE_PCT, DEFAULT_THRESHOLD_PCT};
+    use nativeview_bench_schema::{DEFAULT_MICROBENCH_TOLERANCE_PCT, DEFAULT_THRESHOLD_PCT};
     use std::collections::BTreeMap;
 
     #[test]
     fn extract_bench_prefixes_handles_groups_format_macros_and_top_level_benches() {
         let sample = r#"
-            let mut g = c.benchmark_group("abi/nve2_wire_encode");
+            let mut g = c.benchmark_group("abi/nv02_wire_encode");
             let mut d = c.benchmark_group(format!("store_handoff/{label}"));
             c.bench_function("shortcut_resolve_hit_16_bindings", |b| {});
             bench_case(c, "skia_plugin/canvas_recorded", &id, fx);
@@ -149,7 +149,7 @@ mod tests {
         "#;
         let mut out = BTreeSet::new();
         extract_bench_prefixes_from_source(sample, &mut out);
-        assert!(out.contains("abi/nve2_wire_encode"));
+        assert!(out.contains("abi/nv02_wire_encode"));
         assert!(out.contains("store_handoff"));
         assert!(out.contains("shortcut_resolve_hit_16_bindings"));
         assert!(out.contains("skia_plugin/canvas_recorded"));
@@ -158,9 +158,9 @@ mod tests {
 
     #[test]
     fn parse_criterion_cxx_and_wasm_collectors_produce_valid_v2_metrics() {
-        let tmp = std::env::temp_dir().join(format!("nve-cli-bench-cap-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("nv-cli-bench-cap-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
-        let crit_new = tmp.join("criterion/abi/nve2_wire_encode/1000/new");
+        let crit_new = tmp.join("criterion/abi/nv02_wire_encode/1000/new");
         fs::create_dir_all(&crit_new).expect("mkdir criterion");
         fs::write(
             crit_new.join("estimates.json"),
@@ -169,7 +169,7 @@ mod tests {
         .expect("write estimates");
         fs::write(
             crit_new.join("benchmark.json"),
-            r#"{"full_id":"abi/nve2_wire_encode/1000"}"#,
+            r#"{"full_id":"abi/nv02_wire_encode/1000"}"#,
         )
         .expect("write benchmark.json");
 
@@ -182,13 +182,13 @@ mod tests {
         )
         .expect("parse criterion");
         let m = rust_metrics
-            .get("rust::abi/nve2_wire_encode/1000")
+            .get("rust::abi/nv02_wire_encode/1000")
             .expect("rust metric");
         assert_eq!(m.value, 21170.5);
         assert_eq!(m.std_dev, Some(120.25));
-        assert_eq!(m.group, "abi/nve2_wire_encode");
+        assert_eq!(m.group, "abi/nv02_wire_encode");
 
-        let cxx_raw = r#"{"suite":"nve_host_cxx_bench","benchmarks":[{"name":"scene_read_dirty_10_of_1000","p50_ns":15.8,"ops_per_sec":63151247.2}]}"#;
+        let cxx_raw = r#"{"suite":"nv_host_cxx_bench","benchmarks":[{"name":"scene_read_dirty_10_of_1000","p50_ns":15.8,"ops_per_sec":63151247.2}]}"#;
         let cxx_metrics = parse_cxx_json(
             cxx_raw,
             DEFAULT_THRESHOLD_PCT,
@@ -208,17 +208,17 @@ mod tests {
         fs::create_dir_all(&stale_hash).expect("mkdir stale studio");
         fs::write(
             studio_dir.join("manifest.json"),
-            r#"{"js":"abcdef0123456789/nve_web_shell.js","wasm":"abcdef0123456789/nve_web_shell_bg.wasm"}"#,
+            r#"{"js":"abcdef0123456789/nativeview_web_shell.js","wasm":"abcdef0123456789/nativeview_web_shell_bg.wasm"}"#,
         )
         .expect("write manifest");
-        fs::write(active_hash.join("nve_web_shell_bg.wasm"), vec![0u8; 400_000])
+        fs::write(active_hash.join("nativeview_web_shell_bg.wasm"), vec![0u8; 400_000])
             .expect("write wasm");
-        fs::write(active_hash.join("nve_web_shell_bg.wasm.br"), vec![0u8; 290_000])
+        fs::write(active_hash.join("nativeview_web_shell_bg.wasm.br"), vec![0u8; 290_000])
             .expect("write br");
         // Stale hash dir & dotfiles must NOT be double-counted.
-        fs::write(stale_hash.join("nve_web_shell_bg.wasm"), vec![0u8; 999_999])
+        fs::write(stale_hash.join("nativeview_web_shell_bg.wasm"), vec![0u8; 999_999])
             .expect("write stale wasm");
-        fs::write(stale_hash.join("nve_web_shell_bg.wasm.br"), vec![0u8; 999_999])
+        fs::write(stale_hash.join("nativeview_web_shell_bg.wasm.br"), vec![0u8; 999_999])
             .expect("write stale br");
         let stage_dir = active_hash.join(".stage-tmp");
         fs::create_dir_all(&stage_dir).expect("mkdir stage");

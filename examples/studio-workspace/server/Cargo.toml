@@ -1,5 +1,5 @@
 [package]
-name = "nve-studio-sync-server"
+name = "nativeview-studio-sync-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,15 +10,15 @@ name = "studio-sync-server"
 path = "src/main.rs"
 
 [dependencies]
-nve-studio-workspace = { version = "0.1.0", path = "..", features = ["web"] }
-nve-backend-web = { workspace = true, features = ["ssr"] }
-nve-sync = { workspace = true }
-nve-sync-dioxus = { workspace = true }
-nve-sync-server = { workspace = true }
-nve-wire = { workspace = true, features = ["client", "server"] }
-nve-http-hyper = { workspace = true }
-nve-server = { workspace = true }
-nve-rpc = { workspace = true }
+nativeview-studio-workspace = { version = "0.1.0", path = "..", features = ["web"] }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-sync = { workspace = true }
+nativeview-sync-dioxus = { workspace = true }
+nativeview-sync-server = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
+nativeview-http-hyper = { workspace = true }
+nativeview-server = { workspace = true }
+nativeview-rpc = { workspace = true }
 minicbor = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
 tokio-rustls = { workspace = true }

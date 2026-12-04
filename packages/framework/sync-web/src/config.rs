@@ -1,10 +1,10 @@
 //! Portable configuration, transport capability selection, typed errors, and deterministic
-//! exponential-jitter [`ReconnectBackoff`] for `nve-sync-web`.
+//! exponential-jitter [`ReconnectBackoff`] for `nativeview-sync-web`.
 
 use core::fmt;
 
-use nve_sync::{SyncError, DEFAULT_PRESENCE_TTL_MS};
-use nve_wire_core::{NveWireError, NveWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES};
+use nativeview_sync::{SyncError, DEFAULT_PRESENCE_TTL_MS};
+use nativeview_wire_core::{NvWireError, NvWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES};
 
 /// Default base reconnect backoff (`250 ms`).
 pub const DEFAULT_RECONNECT_BASE_MS: u64 = 250;
@@ -61,20 +61,20 @@ impl BrowserCapabilities {
 /// [`crate::BrowserSyncClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebSyncError {
-    Wire(NveWireError),
+    Wire(NvWireError),
     Sync(SyncError),
     InvalidConfig(&'static str),
     NoSupportedTransport,
     Rejected {
-        reason: NveWireRejectReason,
+        reason: NvWireRejectReason,
         detail: String,
     },
     Transport(String),
 }
 
-impl From<NveWireError> for WebSyncError {
+impl From<NvWireError> for WebSyncError {
     #[inline]
-    fn from(err: NveWireError) -> Self {
+    fn from(err: NvWireError) -> Self {
         Self::Wire(err)
     }
 }
@@ -134,7 +134,7 @@ impl WebSyncConfig {
             webtransport_url: None,
             cert_hash: None,
             bearer_token: String::new(),
-            client_name: "nve-sync-web".to_owned(),
+            client_name: "nativeview-sync-web".to_owned(),
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
             max_delta_bytes: 16 * 1024 * 1024,
             reconnect_base_ms: DEFAULT_RECONNECT_BASE_MS,

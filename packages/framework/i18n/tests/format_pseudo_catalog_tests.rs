@@ -6,7 +6,7 @@
 //! these tests never flake across OS ICU data updates; OS-native Apple
 //! `CoreFoundation` ICU coverage lives in `tests/native_backend_tests.rs`.
 
-use nve_i18n::{
+use nativeview_i18n::{
     BuiltinI18nBackend, CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, I18nError,
     LocaleId, MessageCatalog, NameWidth, NumberFormatOptions, NumberStyle, RelativeUnit,
     RoundingMode, TimeStyle, Translator, Weekday, format_currency_minor, format_message,

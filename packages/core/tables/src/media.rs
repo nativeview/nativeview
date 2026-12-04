@@ -5,8 +5,8 @@
 //! `Copy` struct directly shareable in memory across Rust, FFI, WASM, and native backends with
 //! 0% CSS injection surface.
 
-pub use nve_abi::ColorScheme;
-pub use nve_store::RowPatch;
+pub use nativeview_abi::ColorScheme;
+pub use nativeview_store::RowPatch;
 
 pub use crate::client_hints::{
     ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
@@ -27,7 +27,7 @@ pub const MEDIA_FLAG_REDUCED_MOTION_VAL: u8 = 1 << 3;
 
 /// Primary pointer precision predicate.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum MediaPointer {
     Fine = 1,
     Coarse = 2,
@@ -118,7 +118,7 @@ impl MediaQuery {
         }
     }
 
-    /// Compact width class (`< 600pt`, aligned with `nve_interop::traits::SizeClass::Compact`).
+    /// Compact width class (`< 600pt`, aligned with `nativeview_interop::traits::SizeClass::Compact`).
     #[inline] pub const fn compact() -> Self { Self::max_width(599) }
     /// Medium width class (`600..1024pt`, aligned with `SizeClass::Medium`).
     #[inline] pub const fn medium() -> Self { Self::width_range(600, 1023) }
@@ -295,7 +295,7 @@ pub enum ConditionalTier {
 /// `@media` rule may become, `display: contents`. Box children are built before the container
 /// sizes a query depends on exist, so such a switch could not be honored natively; Web drops the
 /// same declarations (one static rule, identical on every backend).
-pub fn container_display_allowed(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn container_display_allowed(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     use crate::tables::{Display, Layout, Responsive, ResponsiveRules};
     if store
         .try_row::<Layout>(id)
@@ -317,8 +317,8 @@ pub fn container_display_allowed(store: &nve_store::NodeStore, id: nve_store::No
 /// ignoring `@container` patches where [`container_display_allowed`] forbids them.
 #[inline]
 pub fn cascade_display(
-    store: &nve_store::NodeStore,
-    id: nve_store::NodeId,
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
     current: crate::tables::Display,
     tier: Option<ConditionalTier>,
     patched: crate::tables::Display,

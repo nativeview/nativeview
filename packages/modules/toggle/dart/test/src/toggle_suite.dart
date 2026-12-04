@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_toggle_dart/nve_toggle_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_toggle_dart/nativeview_toggle_dart.dart';
 
 /// Minimal zero-dependency assertion recorder (runs on both Dart VM and `dart2js`).
 final class ToggleCheck {
@@ -23,8 +23,8 @@ final class ToggleCheck {
 }
 
 void runToggleSuite(ToggleCheck c) {
-  c.eq(NveToggleTables.all.length, 1, 'NveToggleTables.all length');
-  c.eq(ToggleTable.key, constId('nve.toggle'), 'ToggleTable.key');
+  c.eq(NvToggleTables.all.length, 1, 'NvToggleTables.all length');
+  c.eq(ToggleTable.key, constId('nv.toggle'), 'ToggleTable.key');
   c.eq(ToggleTable.dense, false, 'ToggleTable is sparse');
 
   final words = Uint32List.fromList(<int>[

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use nve_widgets::{
+use nativeview_widgets::{
     WidgetBatchSession, WidgetEntryInput, WidgetError, WidgetFamily, WidgetProducer,
     WidgetScenePublisher, WidgetTimelineMeta,
 };
@@ -105,7 +105,7 @@ enum WorkerCmd {
 /// Tokio/async runtime).
 ///
 /// Designed for long-lived Android/Windows processes wanting warm `DioxusSurface`s across
-/// separate OS widget updates; iOS `.appex` extensions should use scoped `NveWidgetBatch` directly
+/// separate OS widget updates; iOS `.appex` extensions should use scoped `NvWidgetBatch` directly
 /// for 0 idle RSS.
 pub struct WidgetLocalWorker {
     tx: Mutex<Option<Sender<WorkerCmd>>>,
@@ -125,7 +125,7 @@ impl WidgetLocalWorker {
     ) -> Result<Self, WidgetError> {
         let (tx, rx) = mpsc::channel::<WorkerCmd>();
         let handle = thread::Builder::new()
-            .name("nve-widget-worker".to_owned())
+            .name("nv-widget-worker".to_owned())
             .spawn(move || worker_loop(producer, config, rx))
             .map_err(|e| WidgetError::Io(format!("failed to spawn widget worker thread: {e}")))?;
         Ok(Self {

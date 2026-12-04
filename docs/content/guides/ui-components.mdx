@@ -1,13 +1,13 @@
 ---
-title: "UI Components (nve-ui)"
+title: "UI Components (nativeview-ui)"
 description: "15 accessible, themeable, zero-external-CSS Dioxus UI components, OKLCH Theme tokens, zero-string-parse TypedStyle, FocusTrap/RovingFocus, and 100k-row Fenwick VirtualList."
 badge: "15"
 order: 2
 ---
 
-# UI Components (`nve-ui`)
+# UI Components (`nativeview-ui`)
 
-`packages/framework/ui` is a first-party, accessible, zero-external-CSS component library built directly on `nve-dioxus` primitives and `nve-interop` theme contexts. Every component compiles identically to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM with zero external stylesheet dependencies.
+`packages/framework/ui` is a first-party, accessible, zero-external-CSS component library built directly on `nativeview-dioxus` primitives and `nativeview-interop` theme contexts. Every component compiles identically to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM with zero external stylesheet dependencies.
 
 ## Component Catalog (15 Primitives & Controls)
 
@@ -21,13 +21,13 @@ order: 2
 
 ## Interactive Component Playground
 
-Explore live `nve-ui` buttons, badges, inputs, switches, tabs, cards, and theme tokens compiled straight into the interactive NVE runtime:
+Explore live `nativeview-ui` buttons, badges, inputs, switches, tabs, cards, and theme tokens compiled straight into the interactive NV runtime:
 
 <LiveDemo id="ui-playground" hydrate="visible" height={340} />
 
 ## Design Tokens: `Theme` & `ThemeProvider`
 
-`ThemeProvider` injects a reactive, `Copy` `nve_ui::Theme` into the Dioxus tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
+`ThemeProvider` injects a reactive, `Copy` `nativeview_ui::Theme` into the Dioxus tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
 
 - **Color roles** — `surface` (canvas → base → raised → overlay, sunken, subtle), `state` layers, `text` (primary, secondary, tertiary, link, on_accent), `border` (subtle, default, strong, focus), `status` tones (`accent`, `success`, `warning`, `danger`, `info`; each `solid` / `on_solid` / `subtle` / `border` / `text`), and `syntax`. Every pairing is contrast-tested (WCAG 2.1 + APCA).
 - **`Spacing` & `Radius`** — Numeric steps scaled by `UiDensity` (`Compact`, `Comfortable`, `Spacious`).
@@ -35,8 +35,8 @@ Explore live `nve-ui` buttons, badges, inputs, switches, tabs, cards, and theme 
 - **`Accent::from_srgb`** — Runtime accent overrides re-derive a contrast-safe tone in ~2 µs.
 
 ```rust title="Using ThemeProvider, Card, Button, and use_toast" highlight="6-9,13-22"
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[component]
 pub fn SettingsCard() -> Element {
@@ -72,7 +72,7 @@ pub fn SettingsCard() -> Element {
 
 ## Zero-String-Parse `TypedStyle`
 
-Formatting inline CSS strings on every render wastes CPU and heap allocations. Every `nve-ui` component writes directly into `NodeStore` word tables via `nve_style: TypedStyle` and `SurfaceStyleExt` (`packages/framework/ui/src/surface.rs`, `TypedSurfaceStyle` / `TypedTextStyle`) with field-granular `merge_opt` override composition — zero runtime CSS parsing and zero steady-state heap allocations.
+Formatting inline CSS strings on every render wastes CPU and heap allocations. Every `nativeview-ui` component writes directly into `NodeStore` word tables via `nv_style: TypedStyle` and `SurfaceStyleExt` (`packages/framework/ui/src/surface.rs`, `TypedSurfaceStyle` / `TypedTextStyle`) with field-granular `merge_opt` override composition — zero runtime CSS parsing and zero steady-state heap allocations.
 
 ## Keyboard Accessibility: `FocusTrap` & `RovingFocus`
 
@@ -84,7 +84,7 @@ Formatting inline CSS strings on every render wastes CPU and heap allocations. E
 
 ## 100,000-Row `VirtualList` (`FenwickHeightTree`)
 
-Rendering 100,000 rows directly would overwhelm any layout engine. `nve-ui::VirtualList` mounts **only the visible viewport window plus overscan** (~15–30 DOM/native nodes) backed by a Binary Indexed Tree (`FenwickHeightTree`):
+Rendering 100,000 rows directly would overwhelm any layout engine. `nativeview-ui::VirtualList` mounts **only the visible viewport window plus overscan** (~15–30 DOM/native nodes) backed by a Binary Indexed Tree (`FenwickHeightTree`):
 
 - **Variable row heights (`RowHeights`)** — Supports both O(1) fixed-height lists and variable-height rows with O(log N) prefix-sum offset queries and O(log N) binary-search viewport slicing (`VirtualSlice`).
 - **Imperative scrolling (`ScrollAlign`)** — Jump smoothly to any index with `Start`, `Center`, `End`, or `Nearest` alignment via `VirtualListState`.

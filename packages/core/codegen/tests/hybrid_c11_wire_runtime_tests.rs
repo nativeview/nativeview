@@ -1,19 +1,19 @@
-//! End-to-end pure-C11 hybrid wire codec (`nve_wire_c11.generated.h` + `<Stem>HybridWire.generated.h`)
+//! End-to-end pure-C11 hybrid wire codec (`nv_wire_c11.generated.h` + `<Stem>HybridWire.generated.h`)
 //! compiler checks across all discovered module specs and live bit-for-bit Rust <-> C11 round-trip
-//! + adversarial ASan/UBSan tests on `packages/modules/camera/spec/camera.nve.rs`.
+//! + adversarial ASan/UBSan tests on `packages/modules/camera/spec/camera.nv.rs`.
 
 mod common;
 
 use std::path::PathBuf;
 use std::process::Command;
 
-use nve_codegen::{
+use nativeview_codegen::{
     HybridTarget, discover_direct_specs, generate_hybrid_target, parse_hybrid_rust_spec_file,
 };
 
 fn scratch_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_c11_wire_{label}_{}",
+        "nv_c11_wire_{label}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -30,8 +30,8 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
     let inc = dir.join("include");
     common::write_generated_c_abi_headers(&inc);
     assert!(
-        inc.join("nve/generated/nve_wire_c11.generated.h").is_file(),
-        "generate_all_abi_files must emit nve_wire_c11.generated.h"
+        inc.join("nv/generated/nv_wire_c11.generated.h").is_file(),
+        "generate_all_abi_files must emit nv_wire_c11.generated.h"
     );
 
     let specs = discover_direct_specs(&common::workspace_root()).expect("discover module specs");
@@ -41,12 +41,12 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
         let parsed = parse_hybrid_rust_spec_file(&ds.path).expect("parse module spec");
         let out = generate_hybrid_target(&parsed, HybridTarget::Cpp).expect("generate C/C++");
         let mod_inc = dir.join("mods").join(&ds.stem);
-        let mod_hdr_dir = mod_inc.join("nve").join(&ds.stem);
+        let mod_hdr_dir = mod_inc.join("nv").join(&ds.stem);
         std::fs::create_dir_all(&mod_hdr_dir).expect("mkdir mod hdrs");
         out.write_to_dir(&mod_hdr_dir).expect("write module headers");
 
         let stem = parsed.stem_pascal();
-        let rel_wire = format!("nve/{}/{stem}HybridWire.generated.h", ds.stem);
+        let rel_wire = format!("nv/{}/{stem}HybridWire.generated.h", ds.stem);
         assert!(mod_inc.join(&rel_wire).is_file(), "missing {rel_wire}");
 
         let c_tu = dir.join(format!("{}_check.c", ds.stem));
@@ -127,7 +127,7 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
         // Also compile-check all real `packages/modules/*/cxx/include/module.modulemap` files with `-fmodules`.
         let ws = common::workspace_root();
         let host_cxx_inc = ws.join("packages/core/host-cxx/include");
-        let host_swift_inc = ws.join("packages/core/host-swift/Sources/CNveAbi/include");
+        let host_swift_inc = ws.join("packages/core/host-swift/Sources/CNvAbi/include");
         let mod_cache = dir.join("clang_mod_cache");
         std::fs::create_dir_all(&mod_cache).expect("mkdir clang_mod_cache");
 
@@ -140,7 +140,7 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
             let parsed = parse_hybrid_rust_spec_file(&ds.path).expect("parse module spec");
             let mod_name = format!("{}HybridAbi", parsed.stem_pascal());
             let tu = dir.join(format!("{}_fmodules.m", ds.stem));
-            std::fs::write(&tu, format!("@import CNveAbi;\n@import {mod_name};\n"))
+            std::fs::write(&tu, format!("@import CNvAbi;\n@import {mod_name};\n"))
                 .expect("write fmodules TU");
             let out = Command::new("clang")
                 .args([
@@ -280,7 +280,7 @@ fn camera_c11_rust_byte_identical_roundtrip_and_adversarial() {
 
 const RUST_BRIDGE_SRC: &str = r#"
 use camera_hybrid::*;
-use nve_abi::codec::{ByteReader, ByteSink, ByteWriter, NveDecode, NveEncode};
+use nativeview_abi::codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode};
 
 fn write_out(src: &[u8], out_ptr: *mut u8, cap: usize) -> usize {
     assert!(src.len() <= cap, "buffer too small: {} > {cap}", src.len());
@@ -460,8 +460,8 @@ pub extern "C" fn rust_encode_case(case_id: u32, out_ptr: *mut u8, cap: usize) -
             let mut captured = Vec::<u8>::new();
             unsafe extern "C" fn cap_fn(
                 ctx: *mut core::ffi::c_void,
-                _t: nve_abi::SurfaceToken,
-                _s: nve_abi::HostServiceId,
+                _t: nativeview_abi::SurfaceToken,
+                _s: nativeview_abi::HostServiceId,
                 _e: u32,
                 _f: u32,
                 ptr: *const u8,
@@ -473,11 +473,11 @@ pub extern "C" fn rust_encode_case(case_id: u32, out_ptr: *mut u8, cap: usize) -
                 }
                 0
             }
-            let sink = nve_abi::NveDirectEventSink {
+            let sink = nativeview_abi::NvDirectEventSink {
                 sink_ctx: (&mut captured as *mut Vec<u8>).cast(),
                 emit_fn: Some(cap_fn),
             };
-            let tok = nve_abi::SurfaceToken { surface_id: nve_abi::SurfaceId::from_raw_or_null(1), reload_gen: 1 };
+            let tok = nativeview_abi::SurfaceToken { surface_id: nativeview_abi::SurfaceId::from_raw_or_null(1), reload_gen: 1 };
             match case_id {
                 10 => { emit_camera_device_list_changed(sink, tok); }
                 11 => { emit_camera_session_state_changed(sink, tok, 9, CameraSessionState::Active); }
@@ -558,13 +558,13 @@ static void sink_cb(void* ctx, const uint8_t* ptr, size_t len) {
   if (len > 0u) memcpy(b->data, ptr, len);
 }
 
-static int32_t ev_cb(void* ctx, NveSurfaceToken t, NveHostServiceId s, uint32_t e, uint32_t f, const uint8_t* ptr, size_t len) {
+static int32_t ev_cb(void* ctx, NvSurfaceToken t, NvHostServiceId s, uint32_t e, uint32_t f, const uint8_t* ptr, size_t len) {
   (void)t; (void)s; (void)e; (void)f;
   Buf* b = (Buf*)ctx;
   CHECK(len <= sizeof(b->data));
   b->len = len;
   if (len > 0u) memcpy(b->data, ptr, len);
-  return NVE_MOD_OK;
+  return NV_MOD_OK;
 }
 
 static void assert_parity(uint32_t case_id, const uint8_t* c11_ptr, size_t c11_len) {
@@ -576,19 +576,19 @@ static void assert_parity(uint32_t case_id, const uint8_t* c11_ptr, size_t c11_l
 }
 
 int main(void) {
-  NveC11WireWriter w;
-  nve_c11_writer_init(&w);
+  NvC11WireWriter w;
+  nv_c11_writer_init(&w);
   Buf buf = {0};
 
   /* 0: CameraSessionConfig */
-  const NveHybridCameraConstraintView cs[2] = {
-      {NVE_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_RESOLUTION, 3840u, 2160u, 60.0f, true, NVE_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC},
-      {NVE_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_HDR, 0u, 0u, 30.0f, false, NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF},
+  const NvHybridCameraConstraintView cs[2] = {
+      {NV_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_RESOLUTION, 3840u, 2160u, 60.0f, true, NV_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC},
+      {NV_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_HDR, 0u, 0u, 30.0f, false, NV_HYBRID_CAMERA_STABILIZATION_MODE_OFF},
   };
-  NveHybridCameraSessionConfigEncodeView cfg = {0};
-  cfg.device_id = nve_c11_str_view("cam-wide-\xC3\xA9");
-  cfg.position = NVE_HYBRID_CAMERA_POSITION_BACK;
-  cfg.lens_kind = NVE_HYBRID_CAMERA_LENS_KIND_ULTRA_WIDE;
+  NvHybridCameraSessionConfigEncodeView cfg = {0};
+  cfg.device_id = nv_c11_str_view("cam-wide-\xC3\xA9");
+  cfg.position = NV_HYBRID_CAMERA_POSITION_BACK;
+  cfg.lens_kind = NV_HYBRID_CAMERA_LENS_KIND_ULTRA_WIDE;
   cfg.has_format_id = true;
   cfg.format_id = 77u;
   cfg.constraints_ptr = cs;
@@ -599,101 +599,101 @@ int main(void) {
   cfg.enable_frame_processor = true;
   cfg.target_fps = 60.0f;
   cfg.zoom = 1.75f;
-  cfg.torch = NVE_HYBRID_CAMERA_TORCH_MODE_AUTO;
-  cfg.stabilization = NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD;
+  cfg.torch = NV_HYBRID_CAMERA_TORCH_MODE_AUTO;
+  cfg.stabilization = NV_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD;
   cfg.active = true;
   cfg.enable_hdr = true;
   cfg.enable_multi_cam = true;
-  cfg.photo_quality_prioritization = NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY;
+  cfg.photo_quality_prioritization = NV_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY;
   cfg.has_max_photo_dimensions = true;
-  cfg.max_photo_dimensions = (NveHybridCameraDimensionsView){3024u, 2268u};
-  CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &cfg));
-  assert_parity(0u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
+  cfg.max_photo_dimensions = (NvHybridCameraDimensionsView){3024u, 2268u};
+  CHECK(nv_hybrid_camera_encode_camera_session_config(&w, &cfg));
+  assert_parity(0u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
   /* Also decode Rust bytes in C11 + iterate constraints */
-  NveHybridCameraSessionConfigDecodeView cfg_dec;
-  CHECK(nve_hybrid_camera_decode_camera_session_config_exact(nve_c11_writer_data(&w), nve_c11_writer_len(&w), &cfg_dec));
-  NveC11WireReader cr; uint32_t cc = 0u;
-  CHECK(nve_hybrid_camera_camera_session_config_constraints_iter_init(&cfg_dec, &cr, &cc) && cc == 2u);
+  NvHybridCameraSessionConfigDecodeView cfg_dec;
+  CHECK(nv_hybrid_camera_decode_camera_session_config_exact(nv_c11_writer_data(&w), nv_c11_writer_len(&w), &cfg_dec));
+  NvC11WireReader cr; uint32_t cc = 0u;
+  CHECK(nv_hybrid_camera_camera_session_config_constraints_iter_init(&cfg_dec, &cr, &cc) && cc == 2u);
 
   /* 1: Vec<CameraDeviceInfo> */
   const float switch_zooms[2] = {2.0f, 6.0f};
-  const NveHybridCameraDeviceInfoEncodeView dev = {
-      nve_c11_str_view("dev-back-0"), nve_c11_str_view("Back Wide \xF0\x9F\x93\xB7"),
-      NVE_HYBRID_CAMERA_POSITION_BACK, NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE,
+  const NvHybridCameraDeviceInfoEncodeView dev = {
+      nv_c11_str_view("dev-back-0"), nv_c11_str_view("Back Wide \xF0\x9F\x93\xB7"),
+      NV_HYBRID_CAMERA_POSITION_BACK, NV_HYBRID_CAMERA_LENS_KIND_TRIPLE,
       true, true, true, 0.5f, 15.0f, 1.0f, -2.5f, 2.5f, 90u,
       50.0f, 6400.0f, 100000ull, 500000000ull, true, true, true, switch_zooms, 2u};
-  CHECK(nve_mod_camera_list_devices_reply(&sink_cb, &buf, &dev, 1u) == NVE_MOD_OK);
+  CHECK(nv_mod_camera_list_devices_reply(&sink_cb, &buf, &dev, 1u) == NV_MOD_OK);
   assert_parity(1u, buf.data, buf.len);
 
   /* 2: Vec<CameraFormatInfo> */
-  const NveHybridCameraDimensionsView photo_dims[2] = {{1920u, 1080u}, {4032u, 3024u}};
-  const NveHybridCameraStabilizationMode stabs[3] = {
-      NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF,
-      NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD,
-      NVE_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC};
-  const NveHybridCameraFormatInfoEncodeView fmt = {
+  const NvHybridCameraDimensionsView photo_dims[2] = {{1920u, 1080u}, {4032u, 3024u}};
+  const NvHybridCameraStabilizationMode stabs[3] = {
+      NV_HYBRID_CAMERA_STABILIZATION_MODE_OFF,
+      NV_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD,
+      NV_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC};
+  const NvHybridCameraFormatInfoEncodeView fmt = {
       11u, 4032u, 3024u, 3840u, 2160u, 24.0f, 60.0f, true, true, false,
-      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, stabs, 3u, photo_dims, 2u};
-  CHECK(nve_mod_camera_list_formats_reply(&sink_cb, &buf, &fmt, 1u) == NVE_MOD_OK);
+      NV_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, stabs, 3u, photo_dims, 2u};
+  CHECK(nv_mod_camera_list_formats_reply(&sink_cb, &buf, &fmt, 1u) == NV_MOD_OK);
   assert_parity(2u, buf.data, buf.len);
 
   /* 3..6: PhotoCaptureOptions, CapturedPhoto, RecordingOptions, RecordedVideo */
-  nve_c11_writer_reset(&w);
-  NveHybridPhotoCaptureOptionsView popts = {
-      NVE_HYBRID_CAMERA_FLASH_MODE_AUTO, 95u, true, false, true, nve_c11_str_view("/tmp/capture.jpg"),
-      NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG, true};
-  CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
-  assert_parity(3u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
+  nv_c11_writer_reset(&w);
+  NvHybridPhotoCaptureOptionsView popts = {
+      NV_HYBRID_CAMERA_FLASH_MODE_AUTO, 95u, true, false, true, nv_c11_str_view("/tmp/capture.jpg"),
+      NV_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG, true};
+  CHECK(nv_hybrid_camera_encode_photo_capture_options(&w, &popts));
+  assert_parity(3u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
 
-  nve_c11_writer_reset(&w);
-  NveHybridCapturedPhotoView photo = {
-      nve_c11_str_view("/tmp/capture.jpg"), 4032u, 3024u, 90u, true, 9876543210ull,
-      true, nve_c11_str_view("/tmp/capture.dng"), 250.0f, 8333333ull, 1.78f, 24.0f};
-  CHECK(nve_hybrid_camera_encode_captured_photo(&w, &photo));
-  assert_parity(4u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
+  nv_c11_writer_reset(&w);
+  NvHybridCapturedPhotoView photo = {
+      nv_c11_str_view("/tmp/capture.jpg"), 4032u, 3024u, 90u, true, 9876543210ull,
+      true, nv_c11_str_view("/tmp/capture.dng"), 250.0f, 8333333ull, 1.78f, 24.0f};
+  CHECK(nv_hybrid_camera_encode_captured_photo(&w, &photo));
+  assert_parity(4u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
 
-  nve_c11_writer_reset(&w);
-  NveHybridRecordingOptionsView ropts = {
-      nve_c11_str_view("/tmp/video.mov"), true, 120000ull, 100000000ull, 16000000u};
-  CHECK(nve_hybrid_camera_encode_recording_options(&w, &ropts));
-  assert_parity(5u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
+  nv_c11_writer_reset(&w);
+  NvHybridRecordingOptionsView ropts = {
+      nv_c11_str_view("/tmp/video.mov"), true, 120000ull, 100000000ull, 16000000u};
+  CHECK(nv_hybrid_camera_encode_recording_options(&w, &ropts));
+  assert_parity(5u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
 
-  nve_c11_writer_reset(&w);
-  NveHybridRecordedVideoView vid = {
-      nve_c11_str_view("/tmp/video.mov"), 4250ull, 8388608ull, 3840u, 2160u, true};
-  CHECK(nve_hybrid_camera_encode_recorded_video(&w, &vid));
-  assert_parity(6u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
+  nv_c11_writer_reset(&w);
+  NvHybridRecordedVideoView vid = {
+      nv_c11_str_view("/tmp/video.mov"), 4250ull, 8388608ull, 3840u, 2160u, true};
+  CHECK(nv_hybrid_camera_encode_recorded_video(&w, &vid));
+  assert_parity(6u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
 
   /* 10..15: All 6 Camera events */
-  NveDirectEventSink sink = {&buf, &ev_cb};
-  NveSurfaceToken tok = {1u, 1u};
-  CHECK(nve_mod_camera_push_device_list_changed(sink, tok) == NVE_MOD_OK);
+  NvDirectEventSink sink = {&buf, &ev_cb};
+  NvSurfaceToken tok = {1u, 1u};
+  CHECK(nv_mod_camera_push_device_list_changed(sink, tok) == NV_MOD_OK);
   assert_parity(10u, buf.data, buf.len);
-  CHECK(nve_mod_camera_push_session_state_changed(sink, tok, 9u, NVE_HYBRID_CAMERA_SESSION_STATE_ACTIVE) == NVE_MOD_OK);
+  CHECK(nv_mod_camera_push_session_state_changed(sink, tok, 9u, NV_HYBRID_CAMERA_SESSION_STATE_ACTIVE) == NV_MOD_OK);
   assert_parity(11u, buf.data, buf.len);
-  CHECK(nve_mod_camera_push_interrupted(sink, tok, 9u, NVE_HYBRID_CAMERA_INTERRUPTION_REASON_DEVICE_DISCONNECTED) == NVE_MOD_OK);
+  CHECK(nv_mod_camera_push_interrupted(sink, tok, 9u, NV_HYBRID_CAMERA_INTERRUPTION_REASON_DEVICE_DISCONNECTED) == NV_MOD_OK);
   assert_parity(12u, buf.data, buf.len);
-  CHECK(nve_mod_camera_push_thermal_state_changed(sink, tok, NVE_HYBRID_CAMERA_THERMAL_STATE_CRITICAL) == NVE_MOD_OK);
+  CHECK(nv_mod_camera_push_thermal_state_changed(sink, tok, NV_HYBRID_CAMERA_THERMAL_STATE_CRITICAL) == NV_MOD_OK);
   assert_parity(13u, buf.data, buf.len);
-  CHECK(nve_mod_camera_push_recording_progress(sink, tok, 9u, 4444ull, 777777ull) == NVE_MOD_OK);
+  CHECK(nv_mod_camera_push_recording_progress(sink, tok, 9u, 4444ull, 777777ull) == NV_MOD_OK);
   assert_parity(14u, buf.data, buf.len);
-  CHECK(nve_mod_camera_push_error(sink, tok, 9u, 500u, nve_c11_str_view("pipeline stalled")) == NVE_MOD_OK);
+  CHECK(nv_mod_camera_push_error(sink, tok, 9u, 500u, nv_c11_str_view("pipeline stalled")) == NV_MOD_OK);
   assert_parity(15u, buf.data, buf.len);
 
   /* Adversarial checks + > 512 B heap spill */
-  NveHybridRecordedVideoView bad_vid_out;
-  CHECK(!nve_hybrid_camera_decode_recorded_video_exact(nve_c11_writer_data(&w), nve_c11_writer_len(&w) - 1u, &bad_vid_out));
+  NvHybridRecordedVideoView bad_vid_out;
+  CHECK(!nv_hybrid_camera_decode_recorded_video_exact(nv_c11_writer_data(&w), nv_c11_writer_len(&w) - 1u, &bad_vid_out));
   const uint8_t huge[4] = {0xFFu, 0xFFu, 0xFFu, 0xFFu};
-  CHECK(!nve_hybrid_camera_decode_recorded_video_exact(huge, sizeof(huge), &bad_vid_out));
-  nve_c11_writer_reset(&w);
+  CHECK(!nv_hybrid_camera_decode_recorded_video_exact(huge, sizeof(huge), &bad_vid_out));
+  nv_c11_writer_reset(&w);
   char big[1024];
   memset(big, 'A', sizeof(big));
-  NveHybridRecordedVideoView spill_vid = {{(const uint8_t*)big, sizeof(big)}, 1ull, 2ull, 3u, 4u, false};
-  CHECK(nve_hybrid_camera_encode_recorded_video(&w, &spill_vid));
-  CHECK(w.heap && nve_c11_writer_len(&w) > 512u);
-  CHECK(nve_hybrid_camera_decode_recorded_video_exact(nve_c11_writer_data(&w), nve_c11_writer_len(&w), &bad_vid_out));
+  NvHybridRecordedVideoView spill_vid = {{(const uint8_t*)big, sizeof(big)}, 1ull, 2ull, 3u, 4u, false};
+  CHECK(nv_hybrid_camera_encode_recorded_video(&w, &spill_vid));
+  CHECK(w.heap && nv_c11_writer_len(&w) > 512u);
+  CHECK(nv_hybrid_camera_decode_recorded_video_exact(nv_c11_writer_data(&w), nv_c11_writer_len(&w), &bad_vid_out));
   CHECK(bad_vid_out.file_path.len == sizeof(big));
-  nve_c11_writer_free(&w);
+  nv_c11_writer_free(&w);
   return 0;
 }
 "#;

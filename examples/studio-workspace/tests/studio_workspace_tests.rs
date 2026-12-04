@@ -1,28 +1,28 @@
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::path::PathBuf;
 
 use common::{
     MultiBackendHarness, live_node_ids, register_studio_tables, write_ppm,
 };
-use nve_abi::{
-    ColorRgba, EventBatchBuf, FrameId, NveGestureDisposition, NveMapEntry, NvePropsRef,
-    NveSizeConstraints, NveValue, SurfaceId, TimestampUs,
+use nativeview_abi::{
+    ColorRgba, EventBatchBuf, FrameId, NvGestureDisposition, NvMapEntry, NvPropsRef,
+    NvSizeConstraints, NvValue, SurfaceId, TimestampUs,
 };
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::Visual;
-use nve_engine::loader::HotAppInstance;
-use nve_engine::{HotPatchMsg, NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_studio_workspace::state::StudioConfig;
-use nve_studio_workspace::theme::{XRayPalette, studio_radius, studio_theme};
-use nve_studio_workspace::ui::store::{DomainMask, DomainValues};
-use nve_studio_workspace::{
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::tables::Visual;
+use nativeview_engine::loader::HotAppInstance;
+use nativeview_engine::{HotPatchMsg, NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_studio_workspace::state::StudioConfig;
+use nativeview_studio_workspace::theme::{XRayPalette, studio_radius, studio_theme};
+use nativeview_studio_workspace::ui::store::{DomainMask, DomainValues};
+use nativeview_studio_workspace::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, MAX_HISTORY,
     SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,
     WorkspaceState,
 };
-use nve_ui::{Appearance, ColorHex, Theme};
+use nativeview_ui::{Appearance, ColorHex, Theme};
 
 /// The Studio theme the harness renders (its `StudioSystemEnv` reports a dark, standard-contrast
 /// OS) for the default config after `edit`.
@@ -51,7 +51,7 @@ fn single_command_buffer_drives_all_backends_views_and_interactions() {
         "Issue Board",
         "AET-101",
         "AET-102",
-        "NVE STUDIO",
+        "NV STUDIO",
         "Snapshot 1 / 1",
     ] {
         assert!(tree.contains(expected), "headless missing '{expected}'");
@@ -329,7 +329,7 @@ fn store_updates_publish_only_the_domains_they_change() {
 }
 
 #[test]
-fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
+fn history_is_bounded_and_nv_app_snapshot_restore_roundtrips_cleanly() {
     let mut state = WorkspaceState::default();
     for i in 0..80 {
         if i % 2 == 0 {
@@ -352,33 +352,33 @@ fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
     assert_eq!(state.cursor, MAX_HISTORY - 1);
 
     let mut app = common::headless_module(SurfaceId::ROOT);
-    let measured = app.measure(NveSizeConstraints {
+    let measured = app.measure(NvSizeConstraints {
         min_w: 320.0,
         max_w: 960.0,
         min_h: 240.0,
         max_h: 640.0,
     });
     assert_eq!((measured.width, measured.height), (960.0, 640.0));
-    assert_eq!(app.hit_test(10.0, 10.0, 0), NveGestureDisposition::Claim);
+    assert_eq!(app.hit_test(10.0, 10.0, 0), NvGestureDisposition::Claim);
 
     let direct_entries = [
-        NveMapEntry::new("accent", NveValue::from_str("amber")),
-        NveMapEntry::new("view", NveValue::from_str("metrics")),
-        NveMapEntry::new("studioOpen", NveValue::bool(true)),
-        NveMapEntry::new("syncTransport", NveValue::from_str("usb-mux")),
-        NveMapEntry::new("syncPeers", NveValue::i64(3)),
-        NveMapEntry::new("syncKbps", NveValue::f64(4.6)),
-        NveMapEntry::new("syncCompression", NveValue::f64(7.2)),
-        NveMapEntry::new("syncRttMs", NveValue::f64(0.8)),
+        NvMapEntry::new("accent", NvValue::from_str("amber")),
+        NvMapEntry::new("view", NvValue::from_str("metrics")),
+        NvMapEntry::new("studioOpen", NvValue::bool(true)),
+        NvMapEntry::new("syncTransport", NvValue::from_str("usb-mux")),
+        NvMapEntry::new("syncPeers", NvValue::i64(3)),
+        NvMapEntry::new("syncKbps", NvValue::f64(4.6)),
+        NvMapEntry::new("syncCompression", NvValue::f64(7.2)),
+        NvMapEntry::new("syncRttMs", NvValue::f64(0.8)),
     ];
     // SAFETY: `direct_entries` outlives `direct_props`.
-    let direct_props = unsafe { NvePropsRef::from_slice(&direct_entries) };
+    let direct_props = unsafe { NvPropsRef::from_slice(&direct_entries) };
     assert!(app.set_props(direct_props));
     let _ = app.render(FrameId(1));
-    let mut rp = nve_store::RowPatch::new();
-    rp.set(nve_tables::tables::Visual::OPACITY, 0.95);
+    let mut rp = nativeview_store::RowPatch::new();
+    rp.set(nativeview_tables::tables::Visual::OPACITY, 0.95);
     let mut words = Vec::new();
-    assert!(nve_store::FlatResource::write_words(&rp, &mut words));
+    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
     let patch = HotPatchMsg::TemplatePatch {
         generation: 1,
         template_key: 0,
@@ -416,9 +416,9 @@ fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
     assert_eq!(snap.sync_telemetry.compression_tenths, 72);
     assert_eq!(snap.sync_telemetry.rtt_ms_tenths, 8);
 
-    let green_entries = [NveMapEntry::new("accent", NveValue::from_str("green"))];
+    let green_entries = [NvMapEntry::new("accent", NvValue::from_str("green"))];
     // SAFETY: `green_entries` outlives the synchronous `set_props` call.
-    assert!(restored_app.set_props(unsafe { NvePropsRef::from_slice(&green_entries) }));
+    assert!(restored_app.set_props(unsafe { NvPropsRef::from_slice(&green_entries) }));
     assert_eq!(
         restored_app.state_snapshot().current.studio.accent,
         AccentTheme::Green
@@ -435,8 +435,8 @@ fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
             scale_factor: 1.0,
         },
     );
-    let mut host = StoreWireReplica::new(backend, nve_tables::tables::core_realization_order());
-    host.submit_nve2_frame(frame).unwrap();
+    let mut host = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
+    host.submit_nv02_frame(frame).unwrap();
     let tree = host.backend().render_ascii_tree(host.store());
     assert!(tree.contains("Live Metrics"));
     assert!(tree.contains("LIVE SYNC"));
@@ -456,20 +456,20 @@ fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
 }
 
 #[test]
-fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
+fn tier2_cdylib_hotswap_loads_via_nv_get_interface_and_preserves_full_state() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
     let dylib_path = workspace_root.join(format!(
-        "target/debug/{}nve_studio_workspace.{}",
+        "target/debug/{}nativeview_studio_workspace.{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
     if !dylib_path.exists() {
         let status = std::process::Command::new("cargo")
-            .args(["build", "-p", "nve-studio-workspace"])
+            .args(["build", "-p", "nativeview-studio-workspace"])
             .current_dir(workspace_root)
             .status()
-            .expect("build nve-studio-workspace cdylib");
+            .expect("build nativeview-studio-workspace cdylib");
         assert!(status.success());
     }
 
@@ -481,12 +481,12 @@ fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
     register_studio_tables();
     let mut backend = HeadlessBackend::new();
     backend.set_viewport(SurfaceId::ROOT, vp);
-    let mut host = StoreWireReplica::new(backend, nve_tables::tables::core_realization_order());
+    let mut host = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
 
     let mut inst = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).expect("load gen 1");
     let f1 = inst.render(FrameId(1));
     assert!(!f1.is_empty());
-    host.submit_nve2_frame(f1).unwrap();
+    host.submit_nv02_frame(f1).unwrap();
     assert!(
         host.backend()
             .render_ascii_tree(host.store())
@@ -515,7 +515,7 @@ fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
         );
         assert!(inst.dispatch_events(ev.as_validated()));
         let frame = inst.render(FrameId(fid));
-        host.submit_nve2_frame(frame).unwrap();
+        host.submit_nv02_frame(frame).unwrap();
     };
 
     press_id(&mut host, &mut inst, "btn-new-task", 2);
@@ -544,9 +544,9 @@ fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
     let mut backend2 = HeadlessBackend::new();
     backend2.set_viewport(SurfaceId::ROOT, vp);
     let mut host2 =
-        StoreWireReplica::new(backend2, nve_tables::tables::core_realization_order());
+        StoreWireReplica::new(backend2, nativeview_tables::tables::core_realization_order());
     let f5 = inst.render(FrameId(5));
-    host2.submit_nve2_frame(f5).unwrap();
+    host2.submit_nv02_frame(f5).unwrap();
     let tree2 = host2.backend().render_ascii_tree(host2.store());
     assert!(
         tree2.contains("AET-105"),
@@ -564,7 +564,7 @@ fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
 
 #[test]
 fn layout_fits_cleanly_at_960x640_and_640x420_and_rasterizes_screenshots() {
-    let dump_dir = std::env::var("NVE_STUDIO_DUMP_DIR").ok().map(PathBuf::from);
+    let dump_dir = std::env::var("NV_STUDIO_DUMP_DIR").ok().map(PathBuf::from);
     if let Some(dir) = &dump_dir {
         std::fs::create_dir_all(dir).expect("create dump dir");
     }

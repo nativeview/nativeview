@@ -1,14 +1,14 @@
-//! Slim presentation-only `#[derive(NveTable)]` schema for [`CameraPreviewTable`]
-//! (`"nve.camera.preview"`, 0 commands).
+//! Slim presentation-only `#[derive(NvTable)]` schema for [`CameraPreviewTable`]
+//! (`"nv.camera.preview"`, 0 commands).
 //!
 //! All session configuration, device selection, zoom/torch/focus controls, photo capture, and
-//! video recording live on the Direct-FFI control plane (`spec/camera.nve.rs`, `0x0019`).
+//! video recording live on the Direct-FFI control plane (`spec/camera.nv.rs`, `0x0019`).
 //! This table carries only the 2 packed presentation words (`session_id` + `fit`/`mirror`/
 //! `orientation_lock`) plus the minimal presentation event mask (`Ready` / `Error`).
 
-use nve_abi::EventEnum;
-pub use nve_media_fit::ImageSampling;
-use nve_store::{NveTable, WordEnum};
+use nativeview_abi::EventEnum;
+pub use nativeview_media_fit::ImageSampling;
+use nativeview_store::{NvTable, WordEnum};
 
 /// Minimal presentation events emitted back from camera preview hosts.
 #[repr(u8)]
@@ -88,15 +88,15 @@ impl CameraOrientationLock {
     }
 }
 
-/// Lean presentation-only camera preview surface table (`"nve.camera.preview"`, 0 commands).
+/// Lean presentation-only camera preview surface table (`"nv.camera.preview"`, 0 commands).
 ///
 /// Word layout (3 `u32` words total = 12 bytes, 0 strings, 0 commands):
 /// - Word 0: `EventSet<CameraPreviewEvent>` listener mask (`Ready` / `Error`).
 /// - Word 1: `session_id: u32` (`0` = unbound).
 /// - Word 2: packed `fit` (2 b) | `mirror` (2 b) | `orientation_lock` (3 b) | `sampling` (2 b).
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.camera.preview",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.camera.preview",
     storage = "sparse",
     flags = "publish",
     priority = 120,
@@ -125,7 +125,7 @@ const _: () = assert!(CameraPreviewTable::DESC.words() == 3);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn camera_preview_table_is_slim_and_roundtrips() {
@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(CameraPreviewTable::DESC.str_words, 0);
         assert_ne!(
             CameraPreviewTable::DESC.events_word,
-            nve_abi::table::NO_VAL_WORD
+            nativeview_abi::table::NO_VAL_WORD
         );
 
         let mut store = NodeStore::new();

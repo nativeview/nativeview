@@ -1,8 +1,8 @@
 //! Sans-I/O fetch lifecycle (`begin_fetch`, `begin_fetch_for`, `complete_fetch`, cancellation)
 //! and outside-lock optimistic layer recomputation on [`QueryClient`].
 
-use nve_hash::xxh64;
-use nve_rpc::{CallReply, CodecFormat, ProcId, Procedure, Query, RawCall, RpcError};
+use nativeview_hash::xxh64;
+use nativeview_rpc::{CallReply, CodecFormat, ProcId, Procedure, Query, RawCall, RpcError};
 
 use crate::engine::{run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::optimistic::{
@@ -104,7 +104,7 @@ impl<T, C> QueryClient<T, C> {
             let call = RawCall {
                 proc_id: meta.proc_id,
                 name: payload.proc_name,
-                effect: nve_rpc::Effect::Query,
+                effect: nativeview_rpc::Effect::Query,
                 content_type: C::CONTENT_TYPE,
                 body: payload.encoded_args.clone(),
             };
@@ -208,7 +208,7 @@ impl<T, C> QueryClient<T, C> {
                     if matches!(
                         err.as_ref(),
                         RpcError::Transport(terr)
-                            if terr.kind == nve_rpc::TransportErrorKind::Cancelled
+                            if terr.kind == nativeview_rpc::TransportErrorKind::Cancelled
                     ) =>
                 {
                     let wake = s.mark_dirty(ticket.handle.slot);
@@ -302,7 +302,7 @@ impl<T, C> QueryClient<T, C> {
 
 #[cfg(test)]
 mod tests {
-    use nve_rpc::{procedures, BoxFuture, CborCodec, RawCall, RawReply, Transport, TransportError};
+    use nativeview_rpc::{procedures, BoxFuture, CborCodec, RawCall, RawReply, Transport, TransportError};
 
     use super::FetchStart;
     use crate::{QueryClient, QueryOptions};
@@ -337,7 +337,7 @@ mod tests {
         // 1. Cold slot starts atomically and marks slot in-flight.
         let ticket1 = match client.begin_fetch_or_wait_snapshot::<FetchA>(h) {
             FetchStart::Started(ticket, call) => {
-                assert_eq!(call.name, <FetchA as nve_rpc::Procedure>::NAME);
+                assert_eq!(call.name, <FetchA as nativeview_rpc::Procedure>::NAME);
                 ticket
             }
             _ => panic!("expected FetchStart::Started on cold slot"),
@@ -377,7 +377,7 @@ mod tests {
         let pre_snap = client.read::<FetchA>(h);
         assert_eq!(pre_snap.completed_seq, 0);
         assert_eq!(pre_snap.completed_invalidation_version, 0);
-        let reply = nve_rpc::CallReply {
+        let reply = nativeview_rpc::CallReply {
             value: 42u64,
             raw_body: bytes::Bytes::from_static(&[0x18, 0x2a]),
             invalidated_tags: Vec::new(),
@@ -417,7 +417,7 @@ mod tests {
         };
         assert!(client.complete_fetch::<FetchA>(
             ticket4,
-            Err(nve_rpc::RpcError::Transport(TransportError::cancelled("aborted")))
+            Err(nativeview_rpc::RpcError::Transport(TransportError::cancelled("aborted")))
         ));
         let after_cancelled_err = client.read::<FetchA>(h);
         assert_eq!(after_cancelled_err.completed_seq, 1);
@@ -431,7 +431,7 @@ mod tests {
         };
         assert!(client.complete_fetch::<FetchA>(
             ticket5,
-            Err(nve_rpc::RpcError::Transport(TransportError::network("boom")))
+            Err(nativeview_rpc::RpcError::Transport(TransportError::network("boom")))
         ));
         let after_err = client.read::<FetchA>(h);
         assert!(after_err.is_invalidated);

@@ -9,14 +9,14 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nve_abi::SurfaceId;
-use nve_backend_skia::gpu::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter, GpuSurfaceConfig,
     GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SkiaCanvasRenderer,
 };
-use nve_backend_skia::CursorKind;
-use nve_engine::LayoutRect;
-use nve_interop::{WindowDescriptor, WindowFlags, WindowState};
+use nativeview_backend_skia::CursorKind;
+use nativeview_engine::LayoutRect;
+use nativeview_interop::{WindowDescriptor, WindowFlags, WindowState};
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::keyboard::ModifiersState;
@@ -196,7 +196,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                                             lost_reason = Some(reason);
                                         } else {
                                             eprintln!(
-                                                "[nve-backend-skia-desktop] hardware swapchain post-resize present error: {err}"
+                                                "[nativeview-backend-skia-desktop] hardware swapchain post-resize present error: {err}"
                                             );
                                         }
                                     }
@@ -206,7 +206,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                                         lost_reason = Some(reason);
                                     } else {
                                         eprintln!(
-                                            "[nve-backend-skia-desktop] hardware swapchain resize error: {err}"
+                                            "[nativeview-backend-skia-desktop] hardware swapchain resize error: {err}"
                                         );
                                     }
                                 }
@@ -216,7 +216,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                             if let Some(reason) = err.context_loss_reason() {
                                 lost_reason = Some(reason);
                             } else {
-                                eprintln!("[nve-backend-skia-desktop] hardware swapchain present error: {err}");
+                                eprintln!("[nativeview-backend-skia-desktop] hardware swapchain present error: {err}");
                             }
                         }
                     }
@@ -247,10 +247,10 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                         presented = true;
                     }
                     Ok(Err(err)) => {
-                        eprintln!("[nve-backend-skia-desktop] IOSurface render error: {err}");
+                        eprintln!("[nativeview-backend-skia-desktop] IOSurface render error: {err}");
                     }
                     Err(err) => {
-                        eprintln!("[nve-backend-skia-desktop] IOSurface present error: {err}");
+                        eprintln!("[nativeview-backend-skia-desktop] IOSurface present error: {err}");
                     }
                 }
             }
@@ -272,7 +272,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     ) {
                         Ok(tel) => Some(tel),
                         Err(err) => {
-                            eprintln!("[nve-backend-skia-desktop] softbuffer render error: {err}");
+                            eprintln!("[nativeview-backend-skia-desktop] softbuffer render error: {err}");
                             None
                         }
                     };
@@ -412,7 +412,7 @@ pub(crate) fn create_cpu_presenter(
             }
             Err(err) => {
                 eprintln!(
-                    "[nve-backend-skia-desktop] warning: IOSurface CPU presenter unavailable ({err}); \
+                    "[nativeview-backend-skia-desktop] warning: IOSurface CPU presenter unavailable ({err}); \
                      falling back to softbuffer"
                 );
             }
@@ -431,7 +431,7 @@ pub(crate) fn create_presenter(
         Err(GpuSurfaceError::UnsupportedBackend(kind)) => {
             if preferred_backend.is_hardware() {
                 eprintln!(
-                    "[nve-backend-skia-desktop] warning: hardware GPU backend '{kind}' is not compiled in; \
+                    "[nativeview-backend-skia-desktop] warning: hardware GPU backend '{kind}' is not compiled in; \
                      falling back to CPU presenter (rebuild with `--features skia-metal|skia-vulkan|skia-d3d`)"
                 );
                 Some(format!("{kind} backend not compiled"))
@@ -441,7 +441,7 @@ pub(crate) fn create_presenter(
         }
         Err(err) => {
             eprintln!(
-                "[nve-backend-skia-desktop] warning: hardware GPU swapchain unavailable ({err}); \
+                "[nativeview-backend-skia-desktop] warning: hardware GPU swapchain unavailable ({err}); \
                  falling back to CPU presenter"
             );
             Some(err.to_string())

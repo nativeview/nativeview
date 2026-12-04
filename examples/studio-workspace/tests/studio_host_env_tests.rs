@@ -1,5 +1,5 @@
 //! Host environment integration of the Studio module: the pure-spec entry point starts with
-//! deterministic Studio defaults before a host binds, and a bound `NVE_IFACE_DIRECT_HOST = 6`
+//! deterministic Studio defaults before a host binds, and a bound `NV_IFACE_DIRECT_HOST = 6`
 //! host drives clipboard and theme/locale sync before Frame 1 and on live updates.
 
 use std::ffi::c_void;
@@ -8,28 +8,28 @@ use std::sync::{Arc, Mutex};
 mod common;
 
 use common::register_studio_tables;
-use nve_abi::{
-    FrameId, InterfaceId, NveDirectHostEnv, NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
-    NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    FrameId, InterfaceId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
+    NV_DIRECT_ABI_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_backend_headless::HeadlessBackend;
-use nve_clipboard::{
-    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NveModClipboardHostOps,
-    NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_clipboard::{
+    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NvModClipboardHostOps,
+    NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
 };
-use nve_engine::{NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
-use nve_studio_workspace::StudioWorkspaceModule;
-use nve_system_env::{
+use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
+use nativeview_studio_workspace::StudioWorkspaceModule;
+use nativeview_system_env::{
     box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
-    MemorySystemEnv, NveModSystemEnvHostOps, SystemEnvEvent, TextDirection, ThemeSnapshot,
-    EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SCHEMA_HASH,
-    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    MemorySystemEnv, NvModSystemEnvHostOps, SystemEnvEvent, TextDirection, ThemeSnapshot,
+    EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SCHEMA_HASH,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 
 struct LocalDirectEnv {
-    clip_ops: OwnedHostOps<NveModClipboardHostOps>,
-    env_ops: OwnedHostOps<NveModSystemEnvHostOps>,
+    clip_ops: OwnedHostOps<NvModClipboardHostOps>,
+    env_ops: OwnedHostOps<NvModSystemEnvHostOps>,
 }
 
 unsafe extern "C" fn local_get_host_ops(
@@ -43,25 +43,25 @@ unsafe extern "C" fn local_get_host_ops(
     }
     // SAFETY: `env_ctx` points to a pinned `Box<LocalDirectEnv>` outliving the binding.
     let ctx = unsafe { &*(env_ctx as *const LocalDirectEnv) };
-    if interface_id == InterfaceId(NVE_MOD_CLIPBOARD_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_CLIPBOARD_SCHEMA_HASH
-        && std::mem::size_of::<NveModClipboardHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_CLIPBOARD_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_CLIPBOARD_SCHEMA_HASH
+        && std::mem::size_of::<NvModClipboardHostOps>() >= expected_size
     {
         return ctx.clip_ops.as_ptr().cast();
     }
-    if interface_id == InterfaceId(NVE_MOD_SYSTEM_ENV_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_SYSTEM_ENV_SCHEMA_HASH
-        && std::mem::size_of::<NveModSystemEnvHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_SYSTEM_ENV_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_SYSTEM_ENV_SCHEMA_HASH
+        && std::mem::size_of::<NvModSystemEnvHostOps>() >= expected_size
     {
         return ctx.env_ops.as_ptr().cast();
     }
     std::ptr::null()
 }
 
-fn make_direct_env(ctx: &LocalDirectEnv) -> NveDirectHostEnv {
-    NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: std::mem::size_of::<NveDirectHostEnv>() as u32,
+fn make_direct_env(ctx: &LocalDirectEnv) -> NvDirectHostEnv {
+    NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<NvDirectHostEnv>() as u32,
         surface: SurfaceToken::new(SurfaceId::ROOT, 1),
         env_ctx: (ctx as *const LocalDirectEnv).cast_mut().cast(),
         get_host_ops: Some(local_get_host_ops),
@@ -108,13 +108,13 @@ fn pure_spec_entry_point_uses_defaults_pre_bind_and_syncs_host_env_on_frame_1() 
 }
 
 #[test]
-fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
+fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
     let first_frame = module.render(FrameId(1)).to_vec();
     assert!(!module.surface().direct_host().is_bound());
 
-    // Prepare a simulated native host behind `NveDirectHostEnv` (`NVE_IFACE_DIRECT_HOST = 6`).
+    // Prepare a simulated native host behind `NvDirectHostEnv` (`NV_IFACE_DIRECT_HOST = 6`).
     let host_clip = Arc::new(MemoryClipboard::new());
     let host_env = Arc::new(MemorySystemEnv::with_initial(
         ThemeSnapshot {
@@ -140,7 +140,7 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
         env_ops: box_system_env_backend_host_ops(Arc::clone(&host_env)),
     });
 
-    // Bind Direct-FFI host env across `NVE_IFACE_DIRECT_HOST = 6`.
+    // Bind Direct-FFI host env across `NV_IFACE_DIRECT_HOST = 6`.
     module.bind_direct_host(Some(make_direct_env(&direct_ctx)));
     assert!(module.surface().direct_host().is_bound());
 
@@ -164,9 +164,9 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
             scale_factor: 1.0,
         },
     );
-    let mut rep = StoreWireReplica::new(headless, nve_tables::tables::core_realization_order());
-    rep.submit_nve2_frame(&first_frame).expect("frame 1");
-    rep.submit_nve2_frame(&frame_bytes).expect("frame 2");
+    let mut rep = StoreWireReplica::new(headless, nativeview_tables::tables::core_realization_order());
+    rep.submit_nv02_frame(&first_frame).expect("frame 1");
+    rep.submit_nv02_frame(&frame_bytes).expect("frame 2");
     let tree = rep.backend().render_ascii_tree(rep.store());
     assert!(
         tree.contains("Light | de-DE"),
@@ -211,14 +211,14 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     assert_eq!(updated.color_scheme(), ColorScheme::Dark);
     assert_eq!(updated.locale().as_str(), "ar-EG");
     assert!(updated.locale().is_rtl());
-    rep.submit_nve2_frame(module.render(FrameId(3))).expect("frame 3");
+    rep.submit_nv02_frame(module.render(FrameId(3))).expect("frame 3");
     let tree = rep.backend().render_ascii_tree(rep.store());
     assert!(
         tree.contains("Dark | ar-EG"),
         "live theme/locale events must repaint in place:\n{tree}"
     );
 
-    // Direct-FFI push events (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`, `EVENT_THEME_CHANGED` / `EVENT_LOCALE_CHANGED`)
+    // Direct-FFI push events (`NV_MOD_SYSTEM_ENV_SERVICE_ID`, `EVENT_THEME_CHANGED` / `EVENT_LOCALE_CHANGED`)
     // update Studio cleanly while legacy `dispatch_host_events` ignores raw 12B slices.
     let light_push = ThemeSnapshot {
         color_scheme: Some(ColorScheme::Light),
@@ -237,9 +237,9 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     assert_eq!(module.state_snapshot().color_scheme(), ColorScheme::Dark);
 
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &raw_12,
     ));
     assert_eq!(module.state_snapshot().color_scheme(), ColorScheme::Light);
@@ -254,9 +254,9 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     };
     let fr_bytes = encode_locale_changed_event(&fr_locale).expect("encode locale event");
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_LOCALE_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &fr_bytes,
     ));
     assert_eq!(module.state_snapshot().locale().as_str(), "fr-FR");
@@ -271,10 +271,10 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
         .insert(Box::new(move |st, data| {
             *completed_c.lock().unwrap() = Some((st, data.to_vec()));
         }));
-    assert!(module.dispatch_direct_completion(req_ok, NveModStatus::Ok.as_i32(), b"direct-ok"));
+    assert!(module.dispatch_direct_completion(req_ok, NvModStatus::Ok.as_i32(), b"direct-ok"));
     assert_eq!(
         completed.lock().unwrap().take(),
-        Some((NveModStatus::Ok.as_i32(), b"direct-ok".to_vec()))
+        Some((NvModStatus::Ok.as_i32(), b"direct-ok".to_vec()))
     );
 
     let _req_pending = module
@@ -298,12 +298,12 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
 }
 #[test]
 fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_state() {
-    use nve_abi::{
-        encode_single_push_into, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
-        NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+    use nativeview_abi::{
+        encode_single_push_into, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
     };
-    use nve_interop::traits::{KeyboardInsets, SafeAreaInsets};
-    use nve_studio_workspace::ui::store::StudioStore;
+    use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets};
+    use nativeview_studio_workspace::ui::store::StudioStore;
 
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
@@ -317,7 +317,7 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
         (
             studio.traits(),
             studio.owns_traits(),
-            nve_dioxus::traits::use_trait_store().expect("root ReactiveTraitStore available"),
+            nativeview_dioxus::traits::use_trait_store().expect("root ReactiveTraitStore available"),
         )
     });
     assert!(!owns_traits, "StudioStore mounted inside DioxusSurface must reuse root trait store");
@@ -333,7 +333,7 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
     let sa_wire = encode_single_push_into(
         &mut sa_batch,
         SERVICE_WINDOW,
-        NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+        NV_EVENT_WINDOW_SAFE_AREA_INSETS,
         &sa_payload,
     )
     .expect("encode safe-area push");
@@ -342,12 +342,12 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
     let mut kb_payload = [0u8; 8];
     kb_payload[0..4].copy_from_slice(&312.0f32.to_le_bytes());
     kb_payload[4..6].copy_from_slice(&250u16.to_le_bytes());
-    kb_payload[6..8].copy_from_slice(&(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
     let mut kb_batch = [0u8; 64];
     let kb_wire = encode_single_push_into(
         &mut kb_batch,
         SERVICE_WINDOW,
-        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_KEYBOARD_INSETS,
         &kb_payload,
     )
     .expect("encode keyboard push");
@@ -395,7 +395,7 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
 #[test]
 fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_studio_env_apply() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use nve_interop::traits::TextScale;
+    use nativeview_interop::traits::TextScale;
 
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
@@ -406,7 +406,7 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_studio_env_ap
     let hits = Arc::new(AtomicUsize::new(0));
     let hits_cb = Arc::clone(&hits);
     let _sub = module.surface().direct_events().subscribe(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         move |_| {
             hits_cb.fetch_add(1, Ordering::AcqRel);
@@ -424,9 +424,9 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_studio_env_ap
     }
     .to_repr_c_bytes();
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &light_hc,
     ));
     assert_eq!(hits.load(Ordering::Acquire), 1);

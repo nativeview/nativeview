@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-app-scene-android"
+rootProject.name = "nativeview-app-scene-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

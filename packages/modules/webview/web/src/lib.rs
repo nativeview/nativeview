@@ -1,8 +1,8 @@
 //! Browser `wasm32` Direct-FFI provider ([`WebWebView`]) and zero-reload SSR/DOM adapter
-//! ([`WebViewWebSystem`]) for `nve-webview` (`NVE_MOD_WEB_VIEW_SERVICE_ID = 0x001B`).
+//! ([`WebViewWebSystem`]) for `nativeview-webview` (`NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`).
 //!
-//! Lives as a thin leaf crate in `packages/modules/webview/web/` so `nve-backend-web` has ZERO
-//! dependency on `nve-webview`. Each surface creates its own [`WebWebView`] and shares its
+//! Lives as a thin leaf crate in `packages/modules/webview/web/` so `nativeview-backend-web` has ZERO
+//! dependency on `nativeview-webview`. Each surface creates its own [`WebWebView`] and shares its
 //! [`WebWebViewRegistry`] with [`WebViewWebSystem`] (`[INV:web-multi-surface-isolation]`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -19,8 +19,8 @@ pub use system::{WebViewWebSystem, WEBVIEW_SANDBOX_ATTR};
 
 use std::sync::Arc;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_webview::{
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_webview::{
     emit_web_view_load_start, validate_message_body, validate_webview_url, WebViewAsyncBackend,
     WebViewBackend, WebViewCapabilities, WebViewConfig, WebViewNavigationState,
 };
@@ -63,7 +63,7 @@ impl WebWebView {
     }
 
     /// Binds or clears the Direct-FFI push-event sink (`load_start`, `load_end`, `error`, `message`).
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         self.registry.set_event_sink(sink);
     }
 
@@ -85,13 +85,13 @@ impl WebWebView {
         }
     }
 
-    fn navigate_history(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn navigate_history(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         self.registry.with_session(surface, session_id, |sess| {
             if sess.mounted_node.is_none() {
-                return Err(NveModStatus::NotFound);
+                return Err(NvModStatus::NotFound);
             }
             // Sandboxed iframes without `allow-same-origin` prohibit parent history traversal.
-            Err(NveModStatus::PermissionDenied)
+            Err(NvModStatus::PermissionDenied)
         })
     }
 }
@@ -106,7 +106,7 @@ impl Drop for WebWebView {
 }
 
 impl WebViewBackend for WebWebView {
-    fn capabilities(&self, _surface: SurfaceToken) -> Result<WebViewCapabilities, NveModStatus> {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<WebViewCapabilities, NvModStatus> {
         Ok(WebViewCapabilities {
             supported: true,
             // Default iframe sandbox (`allow-scripts allow-forms`, no `allow-same-origin`) blocks
@@ -125,14 +125,14 @@ impl WebViewBackend for WebWebView {
         &self,
         surface: SurfaceToken,
         config: WebViewConfig,
-    ) -> Result<u32, NveModStatus> {
+    ) -> Result<u32, NvModStatus> {
         let (sid, _rec) = self.registry.create_session(surface, config)?;
         #[cfg(target_arch = "wasm32")]
         wasm_impl::on_sessions_changed(&self.registry);
         Ok(sid)
     }
 
-    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         let _ = self.registry.close_session(surface, session_id)?;
         #[cfg(target_arch = "wasm32")]
         {
@@ -147,8 +147,8 @@ impl WebViewBackend for WebWebView {
         surface: SurfaceToken,
         session_id: u32,
         url: &str,
-    ) -> Result<(), NveModStatus> {
-        let valid = validate_webview_url(url).ok_or(NveModStatus::InvalidArg)?;
+    ) -> Result<(), NvModStatus> {
+        let valid = validate_webview_url(url).ok_or(NvModStatus::InvalidArg)?;
         let (owner, mounted) = self.registry.with_session_mut(surface, session_id, |sess| {
             sess.desired_url.clear();
             sess.desired_url.push_str(valid);
@@ -178,11 +178,11 @@ impl WebViewBackend for WebWebView {
         session_id: u32,
         html: &str,
         base_url: Option<String>,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         let effective_url = match base_url {
             Some(ref b) if !b.is_empty() => {
                 validate_webview_url(b)
-                    .ok_or(NveModStatus::InvalidArg)?
+                    .ok_or(NvModStatus::InvalidArg)?
                     .to_owned()
             }
             _ => "about:blank".to_owned(),
@@ -209,7 +209,7 @@ impl WebViewBackend for WebWebView {
         Ok(())
     }
 
-    fn reload(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn reload(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         let (owner, should_reload, url, srcdoc) =
             self.registry.with_session_mut(surface, session_id, |sess| {
                 let should_reload = sess.mounted_node.is_some()
@@ -245,18 +245,18 @@ impl WebViewBackend for WebWebView {
         Ok(())
     }
 
-    fn stop_loading(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn stop_loading(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         self.registry.with_session_mut(surface, session_id, |sess| {
             sess.is_loading = false;
             Ok(())
         })
     }
 
-    fn go_back(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn go_back(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         self.navigate_history(surface, session_id)
     }
 
-    fn go_forward(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn go_forward(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         self.navigate_history(surface, session_id)
     }
 
@@ -265,7 +265,7 @@ impl WebViewBackend for WebWebView {
         surface: SurfaceToken,
         session_id: u32,
         enabled: bool,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         self.registry.with_session_mut(surface, session_id, |sess| {
             sess.allows_back_forward = enabled;
             Ok(())
@@ -276,7 +276,7 @@ impl WebViewBackend for WebWebView {
         &self,
         surface: SurfaceToken,
         session_id: u32,
-    ) -> Result<WebViewNavigationState, NveModStatus> {
+    ) -> Result<WebViewNavigationState, NvModStatus> {
         self.registry
             .with_session(surface, session_id, |sess| Ok(sess.nav_state()))
     }
@@ -285,7 +285,7 @@ impl WebViewBackend for WebWebView {
         &self,
         surface: SurfaceToken,
         session_id: u32,
-    ) -> Result<String, NveModStatus> {
+    ) -> Result<String, NvModStatus> {
         self.registry
             .with_session(surface, session_id, |sess| Ok(sess.desired_url.clone()))
     }
@@ -295,13 +295,13 @@ impl WebViewBackend for WebWebView {
         surface: SurfaceToken,
         session_id: u32,
         message: &str,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         let msg = validate_message_body(message)?;
         let attached = self
             .registry
             .with_session(surface, session_id, |sess| Ok(sess.mounted_node.is_some()))?;
         if !attached {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -334,18 +334,18 @@ impl WebViewAsyncBackend for WebWebView {
         surface: SurfaceToken,
         session_id: u32,
         _script: &str,
-        on_done: Box<dyn FnOnce(Result<String, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
     ) -> Option<u64> {
         let status = match self.registry.with_session(surface, session_id, |sess| {
             if sess.mounted_node.is_none() {
-                Err(NveModStatus::NotFound)
+                Err(NvModStatus::NotFound)
             } else {
                 // Sandboxed iframes (`allow-scripts allow-forms`, no `allow-same-origin`) block
                 // cross-origin parent JavaScript evaluation.
-                Err(NveModStatus::PermissionDenied)
+                Err(NvModStatus::PermissionDenied)
             }
         }) {
-            Ok(()) => Err(NveModStatus::PermissionDenied),
+            Ok(()) => Err(NvModStatus::PermissionDenied),
             Err(st) => Err(st),
         };
         on_done(status);

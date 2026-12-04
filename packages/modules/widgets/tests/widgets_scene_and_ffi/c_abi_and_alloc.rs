@@ -1,5 +1,5 @@
 //! C ABI provider & batch entry-point coverage, error/panic containment, and `CountingAlloc`
-//! 0-allocation verification for `NveWidgetBatch::render_entry_view` + populated
+//! 0-allocation verification for `NvWidgetBatch::render_entry_view` + populated
 //! `WidgetActionRouter::lookup_spec`.
 
 use std::ffi::CString;
@@ -7,18 +7,18 @@ use std::fs;
 use std::sync::{Arc, OnceLock};
 
 use minicbor::{Decode, Encode};
-use nve_abi::{NveBufferSlice, NveRuntimeStatus, NveSceneView};
-use nve_codec::{ByteReader, NveCodec, NveDecode, NveEncode};
-use nve_rpc::{Action, DomainStatus, Procedure};
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore};
-use nve_tables::tables::TextContent;
-use nve_test_support::measure_allocs;
-use nve_widgets::{
-    nve_widget_batch_begin, nve_widget_batch_end, nve_widget_batch_render,
-    nve_widget_batch_resource_payload, nve_widget_complete_http_action,
-    nve_widget_configure_container, nve_widget_dispatch_action, nve_widget_free_buffer,
-    nve_widget_get_timeline, nve_widget_list_config_options, widget_action, widget_rpc,
-    HttpActionCompletion, HttpCompletionErrorKind, ImageAccentMode, NveWidgetBatch,
+use nativeview_abi::{NvBufferSlice, NvRuntimeStatus, NvSceneView};
+use nativeview_codec::{ByteReader, NvCodec, NvDecode, NvEncode};
+use nativeview_rpc::{Action, DomainStatus, Procedure};
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+use nativeview_tables::tables::TextContent;
+use nativeview_test_support::measure_allocs;
+use nativeview_widgets::{
+    nv_widget_batch_begin, nv_widget_batch_end, nv_widget_batch_render,
+    nv_widget_batch_resource_payload, nv_widget_complete_http_action,
+    nv_widget_configure_container, nv_widget_dispatch_action, nv_widget_free_buffer,
+    nv_widget_get_timeline, nv_widget_list_config_options, widget_action, widget_rpc,
+    HttpActionCompletion, HttpCompletionErrorKind, ImageAccentMode, NvWidgetBatch,
     RpcWidgetIntent, WidgetAction, WidgetActionBinding, WidgetActionCodec, WidgetActionPayload,
     WidgetActionRequest, WidgetActionResult, WidgetActionRow, WidgetActionRouter,
     WidgetBatchSession, WidgetConfigOption, WidgetDomain, WidgetEntryInput, WidgetError,
@@ -28,12 +28,12 @@ use nve_widgets::{
 
 use super::init_tables;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, NvCodec)]
 struct FfiDomain {
     clicks: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 enum FfiOp {
     Add(u64),
 }
@@ -106,7 +106,7 @@ impl DemoSession {
                 action_id: 0x1234,
                 schema_hash: 0x5678,
                 flags: 0,
-                codec: WidgetActionCodec::NveCodec,
+                codec: WidgetActionCodec::NvCodec,
                 route: String::new(),
                 payload,
             }
@@ -233,10 +233,10 @@ fn c_abi_batch_resource_payload_timeline_options_and_thread_guard() {
     let kind = CString::new("demo").unwrap();
 
     // 1. Timeline metadata round-trip + free_buffer.
-    let mut meta_buf = NveBufferSlice::EMPTY;
+    let mut meta_buf = NvBufferSlice::EMPTY;
     // SAFETY: valid C string and writable output slice.
     let rc = unsafe {
-        nve_widget_get_timeline(
+        nv_widget_get_timeline(
             kind.as_ptr(),
             WidgetFamily::SystemSmall as u8,
             core::ptr::null(),
@@ -244,34 +244,34 @@ fn c_abi_batch_resource_payload_timeline_options_and_thread_guard() {
             &mut meta_buf,
         )
     };
-    assert_eq!(rc, NveRuntimeStatus::Ok as i32);
-    // SAFETY: `meta_buf` returned by `nve_widget_get_timeline` is live until freed.
+    assert_eq!(rc, NvRuntimeStatus::Ok as i32);
+    // SAFETY: `meta_buf` returned by `nv_widget_get_timeline` is live until freed.
     let meta_slice = unsafe { meta_buf.try_as_slice() }.expect("non-empty meta");
     let meta = WidgetTimelineMeta::decode(&mut ByteReader::new(meta_slice)).expect("decode meta");
     assert_eq!(meta.entries.len(), 1);
     assert_eq!(meta.entries[0].state_bytes, vec![1, 2, 3]);
-    // SAFETY: freeing owned buffer returned by `nve_widget_get_timeline` once.
-    unsafe { nve_widget_free_buffer(meta_buf) };
+    // SAFETY: freeing owned buffer returned by `nv_widget_get_timeline` once.
+    unsafe { nv_widget_free_buffer(meta_buf) };
 
     // 2. Config options round-trip.
     let query = CString::new("work").unwrap();
-    let mut opt_buf = NveBufferSlice::EMPTY;
+    let mut opt_buf = NvBufferSlice::EMPTY;
     // SAFETY: valid C strings and writable output slice.
-    let rc = unsafe { nve_widget_list_config_options(kind.as_ptr(), query.as_ptr(), &mut opt_buf) };
-    assert_eq!(rc, NveRuntimeStatus::Ok as i32);
-    // SAFETY: `opt_buf` returned by `nve_widget_list_config_options` is live until freed.
+    let rc = unsafe { nv_widget_list_config_options(kind.as_ptr(), query.as_ptr(), &mut opt_buf) };
+    assert_eq!(rc, NvRuntimeStatus::Ok as i32);
+    // SAFETY: `opt_buf` returned by `nv_widget_list_config_options` is live until freed.
     let opt_slice = unsafe { opt_buf.try_as_slice() }.expect("options slice");
     let opts = Vec::<WidgetConfigOption>::decode(&mut ByteReader::new(opt_slice)).expect("decode");
     assert_eq!(opts.len(), 1);
     assert_eq!(opts[0].id, "work");
-    // SAFETY: freeing owned buffer returned by `nve_widget_list_config_options` once.
-    unsafe { nve_widget_free_buffer(opt_buf) };
+    // SAFETY: freeing owned buffer returned by `nv_widget_list_config_options` once.
+    unsafe { nv_widget_free_buffer(opt_buf) };
 
     // 3. Scoped batch render + borrowed resource payload + ThreadId guard.
     let mut status = -1;
     // SAFETY: valid C string and writable status out-pointer.
     let batch = unsafe {
-        nve_widget_batch_begin(
+        nv_widget_batch_begin(
             kind.as_ptr(),
             WidgetFamily::SystemSmall as u8,
             core::ptr::null(),
@@ -279,22 +279,22 @@ fn c_abi_batch_resource_payload_timeline_options_and_thread_guard() {
             &mut status,
         )
     };
-    assert_eq!(status, NveRuntimeStatus::Ok as i32);
+    assert_eq!(status, NvRuntimeStatus::Ok as i32);
     assert!(!batch.is_null());
 
-    // SAFETY: `batch` created on this thread via `nve_widget_batch_begin`.
-    let view_ptr = unsafe { nve_widget_batch_render(batch, 100, core::ptr::null(), 0, &mut status) };
-    assert_eq!(status, NveRuntimeStatus::Ok as i32);
+    // SAFETY: `batch` created on this thread via `nv_widget_batch_begin`.
+    let view_ptr = unsafe { nv_widget_batch_render(batch, 100, core::ptr::null(), 0, &mut status) };
+    assert_eq!(status, NvRuntimeStatus::Ok as i32);
     assert!(!view_ptr.is_null());
 
     let expected_res_id = DemoSession::new().action_res_id;
     let mut res_kind = 0u64;
-    let mut res_payload = NveBufferSlice::EMPTY;
+    let mut res_payload = NvBufferSlice::EMPTY;
     // SAFETY: `batch` is live on owner thread and output pointers are valid.
     let rc = unsafe {
-        nve_widget_batch_resource_payload(batch, expected_res_id, &mut res_kind, &mut res_payload)
+        nv_widget_batch_resource_payload(batch, expected_res_id, &mut res_kind, &mut res_payload)
     };
-    assert_eq!(rc, NveRuntimeStatus::Ok as i32);
+    assert_eq!(rc, NvRuntimeStatus::Ok as i32);
     assert_eq!(res_kind, WidgetActionPayload::KIND.0);
     // SAFETY: borrowed slice valid until next `batch_render` or `batch_end`.
     let raw_bytes = unsafe { res_payload.try_as_slice() }.expect("borrowed payload");
@@ -306,38 +306,38 @@ fn c_abi_batch_resource_payload_timeline_options_and_thread_guard() {
     // ThreadId guard: calling batch_render / resource_payload from another thread returns Busy.
     let batch_addr = batch as usize;
     let (other_render_status, other_res_status) = std::thread::spawn(move || {
-        let b = batch_addr as *mut NveWidgetBatch;
+        let b = batch_addr as *mut NvWidgetBatch;
         let mut st = 0i32;
         // SAFETY: testing cross-thread ThreadId guard while owner thread blocks on join.
-        let v = unsafe { nve_widget_batch_render(b, 200, core::ptr::null(), 0, &mut st) };
+        let v = unsafe { nv_widget_batch_render(b, 200, core::ptr::null(), 0, &mut st) };
         assert!(v.is_null());
         let mut k = 0u64;
-        let mut s = NveBufferSlice::EMPTY;
+        let mut s = NvBufferSlice::EMPTY;
         // SAFETY: testing cross-thread ThreadId guard while owner thread blocks on join.
-        let r = unsafe { nve_widget_batch_resource_payload(b, expected_res_id, &mut k, &mut s) };
+        let r = unsafe { nv_widget_batch_resource_payload(b, expected_res_id, &mut k, &mut s) };
         (st, r)
     })
     .join()
     .expect("join thread");
-    assert_eq!(other_render_status, NveRuntimeStatus::Busy as i32);
-    assert_eq!(other_res_status, NveRuntimeStatus::Busy as i32);
+    assert_eq!(other_render_status, NvRuntimeStatus::Busy as i32);
+    assert_eq!(other_res_status, NvRuntimeStatus::Busy as i32);
 
     // SAFETY: destroying `batch` on its owning thread.
-    unsafe { nve_widget_batch_end(batch) };
+    unsafe { nv_widget_batch_end(batch) };
 }
 
 #[test]
 fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
     ensure_runtime_installed();
-    let dir = std::env::temp_dir().join(format!("nve_widgets_ffi_dir_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_widgets_ffi_dir_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create container dir");
 
-    // `nve_widget_configure_container` + `WidgetRuntime::container_dir` / `set_container_dir`.
+    // `nv_widget_configure_container` + `WidgetRuntime::container_dir` / `set_container_dir`.
     let c_dir = CString::new(dir.to_str().unwrap()).unwrap();
     // SAFETY: valid NUL-terminated UTF-8 path.
-    let cfg_rc = unsafe { nve_widget_configure_container(c_dir.as_ptr()) };
-    assert_eq!(cfg_rc, NveRuntimeStatus::Ok as i32);
+    let cfg_rc = unsafe { nv_widget_configure_container(c_dir.as_ptr()) };
+    assert_eq!(cfg_rc, NvRuntimeStatus::Ok as i32);
     assert_eq!(WidgetRuntime::container_dir(), Some(dir.clone()));
     WidgetRuntime::set_container_dir(dir.clone());
     assert_eq!(WidgetRuntime::container_dir(), Some(dir.clone()));
@@ -353,12 +353,12 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
     }
     .encode_to_vec()
     .unwrap();
-    let mut out_res = NveBufferSlice::EMPTY;
+    let mut out_res = NvBufferSlice::EMPTY;
     // SAFETY: valid request bytes and writable output slice.
     let rc = unsafe {
-        nve_widget_dispatch_action(req_bytes.as_ptr(), req_bytes.len() as u32, &mut out_res)
+        nv_widget_dispatch_action(req_bytes.as_ptr(), req_bytes.len() as u32, &mut out_res)
     };
-    assert_eq!(rc, NveRuntimeStatus::Ok as i32);
+    assert_eq!(rc, NvRuntimeStatus::Ok as i32);
     // SAFETY: `out_res` is owned by this call until freed below.
     let decoded_res = WidgetActionResult::decode(&mut ByteReader::new(
         unsafe { out_res.try_as_slice() }.unwrap(),
@@ -371,9 +371,9 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
         }
     );
     // SAFETY: freeing owned buffer once.
-    unsafe { nve_widget_free_buffer(out_res) };
+    unsafe { nv_widget_free_buffer(out_res) };
 
-    // Dispatch `#[widget_rpc]` + settle via `nve_widget_complete_http_action` over C ABI.
+    // Dispatch `#[widget_rpc]` + settle via `nv_widget_complete_http_action` over C ABI.
     let ping = ffi_ping(5);
     let rpc_req_bytes = WidgetActionRequest {
         action_id: ping.spec().action_id,
@@ -384,16 +384,16 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
     }
     .encode_to_vec()
     .unwrap();
-    let mut rpc_out = NveBufferSlice::EMPTY;
+    let mut rpc_out = NvBufferSlice::EMPTY;
     // SAFETY: valid request bytes and writable output slice.
     let rc = unsafe {
-        nve_widget_dispatch_action(
+        nv_widget_dispatch_action(
             rpc_req_bytes.as_ptr(),
             rpc_req_bytes.len() as u32,
             &mut rpc_out,
         )
     };
-    assert_eq!(rc, NveRuntimeStatus::Ok as i32);
+    assert_eq!(rc, NvRuntimeStatus::Ok as i32);
     // SAFETY: `rpc_out` is live until freed below.
     let WidgetActionResult::PerformHttp { op_id, .. } = WidgetActionResult::decode(
         &mut ByteReader::new(unsafe { rpc_out.try_as_slice() }.unwrap()),
@@ -402,7 +402,7 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
         panic!("expected PerformHttp");
     };
     // SAFETY: freeing owned buffer once.
-    unsafe { nve_widget_free_buffer(rpc_out) };
+    unsafe { nv_widget_free_buffer(rpc_out) };
 
     let comp_bytes = HttpActionCompletion {
         op_id,
@@ -413,18 +413,18 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
     }
     .encode_to_vec()
     .unwrap();
-    let mut comp_out = NveBufferSlice::EMPTY;
+    let mut comp_out = NvBufferSlice::EMPTY;
     // SAFETY: valid completion bytes and writable output slice.
     let rc = unsafe {
-        nve_widget_complete_http_action(
+        nv_widget_complete_http_action(
             comp_bytes.as_ptr(),
             comp_bytes.len() as u32,
             &mut comp_out,
         )
     };
-    assert_eq!(rc, NveRuntimeStatus::Ok as i32);
+    assert_eq!(rc, NvRuntimeStatus::Ok as i32);
     // SAFETY: freeing owned buffer once.
-    unsafe { nve_widget_free_buffer(comp_out) };
+    unsafe { nv_widget_free_buffer(comp_out) };
 
     let folded = WidgetOutboxStore::new(&dir)
         .fold_state::<FfiDomain>(5_000)
@@ -436,68 +436,68 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
     let bad_utf8: [core::ffi::c_char; 2] = [-1, 0];
     let valid_kind = CString::new("demo").unwrap();
     let panic_kind = CString::new("panic_me").unwrap();
-    let mut out = NveBufferSlice::EMPTY;
+    let mut out = NvBufferSlice::EMPTY;
     let mut status = 0i32;
 
     // SAFETY: exercising FFI validation guards with null/invalid inputs.
     unsafe {
         assert_eq!(
-            nve_widget_configure_container(core::ptr::null()),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_configure_container(core::ptr::null()),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_configure_container(empty_c.as_ptr()),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_configure_container(empty_c.as_ptr()),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_configure_container(bad_utf8.as_ptr()),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_configure_container(bad_utf8.as_ptr()),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_get_timeline(valid_kind.as_ptr(), 0, core::ptr::null(), 0, core::ptr::null_mut()),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_get_timeline(valid_kind.as_ptr(), 0, core::ptr::null(), 0, core::ptr::null_mut()),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_get_timeline(bad_utf8.as_ptr(), 0, core::ptr::null(), 0, &mut out),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_get_timeline(bad_utf8.as_ptr(), 0, core::ptr::null(), 0, &mut out),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_get_timeline(valid_kind.as_ptr(), 99, core::ptr::null(), 0, &mut out),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_get_timeline(valid_kind.as_ptr(), 99, core::ptr::null(), 0, &mut out),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_get_timeline(valid_kind.as_ptr(), 0, core::ptr::null(), 4, &mut out),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_get_timeline(valid_kind.as_ptr(), 0, core::ptr::null(), 4, &mut out),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_get_timeline(panic_kind.as_ptr(), 0, core::ptr::null(), 0, &mut out),
-            NveRuntimeStatus::Panic as i32
+            nv_widget_get_timeline(panic_kind.as_ptr(), 0, core::ptr::null(), 0, &mut out),
+            NvRuntimeStatus::Panic as i32
         );
         assert_eq!(
-            nve_widget_list_config_options(panic_kind.as_ptr(), core::ptr::null(), &mut out),
-            NveRuntimeStatus::Panic as i32
+            nv_widget_list_config_options(panic_kind.as_ptr(), core::ptr::null(), &mut out),
+            NvRuntimeStatus::Panic as i32
         );
         assert_eq!(
-            nve_widget_dispatch_action(core::ptr::null(), 8, &mut out),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_dispatch_action(core::ptr::null(), 8, &mut out),
+            NvRuntimeStatus::InvalidArg as i32
         );
         assert_eq!(
-            nve_widget_complete_http_action(core::ptr::null(), 8, &mut out),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_complete_http_action(core::ptr::null(), 8, &mut out),
+            NvRuntimeStatus::InvalidArg as i32
         );
-        assert!(nve_widget_batch_begin(panic_kind.as_ptr(), 0, core::ptr::null(), 0, &mut status).is_null());
-        assert_eq!(status, NveRuntimeStatus::Panic as i32);
-        assert!(nve_widget_batch_begin(valid_kind.as_ptr(), 99, core::ptr::null(), 0, &mut status).is_null());
-        assert_eq!(status, NveRuntimeStatus::InvalidArg as i32);
-        assert!(nve_widget_batch_render(core::ptr::null_mut(), 0, core::ptr::null(), 0, &mut status).is_null());
-        assert_eq!(status, NveRuntimeStatus::InvalidArg as i32);
+        assert!(nv_widget_batch_begin(panic_kind.as_ptr(), 0, core::ptr::null(), 0, &mut status).is_null());
+        assert_eq!(status, NvRuntimeStatus::Panic as i32);
+        assert!(nv_widget_batch_begin(valid_kind.as_ptr(), 99, core::ptr::null(), 0, &mut status).is_null());
+        assert_eq!(status, NvRuntimeStatus::InvalidArg as i32);
+        assert!(nv_widget_batch_render(core::ptr::null_mut(), 0, core::ptr::null(), 0, &mut status).is_null());
+        assert_eq!(status, NvRuntimeStatus::InvalidArg as i32);
         let mut k = 0u64;
         assert_eq!(
-            nve_widget_batch_resource_payload(core::ptr::null(), 1, &mut k, &mut out),
-            NveRuntimeStatus::InvalidArg as i32
+            nv_widget_batch_resource_payload(core::ptr::null(), 1, &mut k, &mut out),
+            NvRuntimeStatus::InvalidArg as i32
         );
-        nve_widget_batch_end(core::ptr::null_mut());
-        nve_widget_free_buffer(NveBufferSlice::EMPTY);
+        nv_widget_batch_end(core::ptr::null_mut());
+        nv_widget_free_buffer(NvBufferSlice::EMPTY);
     }
 
     let _ = fs::remove_dir_all(&dir);
@@ -507,7 +507,7 @@ fn c_abi_container_dispatch_http_completion_validation_and_panic_containment() {
 fn counting_alloc_24_entry_batch_render_and_populated_router_lookup_are_zero_alloc() {
     init_tables();
     let producer = DemoProducer;
-    let mut batch = NveWidgetBatch::begin_with(
+    let mut batch = NvWidgetBatch::begin_with(
         &producer,
         "demo",
         WidgetFamily::SystemSmall,
@@ -531,7 +531,7 @@ fn counting_alloc_24_entry_batch_render_and_populated_router_lookup_are_zero_all
     assert_eq!(last_frame, 25);
     assert_eq!(
         stats.allocs, 0,
-        "24-entry NveWidgetBatch::render_entry_view steady-state loop must perform 0 heap allocs, got {stats:?}"
+        "24-entry NvWidgetBatch::render_entry_view steady-state loop must perform 0 heap allocs, got {stats:?}"
     );
 
     let router = WidgetActionRouter::builder()
@@ -553,5 +553,5 @@ fn counting_alloc_24_entry_batch_render_and_populated_router_lookup_are_zero_all
         "populated WidgetActionRouter::lookup_spec must perform 0 heap allocs, got {router_stats:?}"
     );
 
-    let _ = core::mem::size_of::<NveSceneView>();
+    let _ = core::mem::size_of::<NvSceneView>();
 }

@@ -1,14 +1,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameRegistry, ExternalFrameSource,
     ExternalTextureId, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
-    NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 fn make_bgra_lease(seq: u64, fill: [u8; 4]) -> ExternalFrameLease {
     let w = 8u32;
@@ -18,8 +18,8 @@ fn make_bgra_lease(seq: u64, fill: [u8; 4]) -> ExternalFrameLease {
     for _ in 0..(w * h) {
         bytes.extend_from_slice(&fill);
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane {
         offset: 0,
         stride_bytes: stride,
         pixel_stride: 4,

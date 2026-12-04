@@ -1,7 +1,7 @@
 //! Sparse, zero-allocation active scroll physics pool (`ScrollPhysicsPool`) owning only
 //! currently animating/stretched `Scroll` containers (`0 B` on idle containers).
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use super::physics::{ActiveScrollAxis, AxisPhase, ScrollPhysicsProfile};
 

@@ -1,4 +1,4 @@
-//! Positional `nve-codec` (`WireWriter` / `WireReader`) C++20 codegen shared by
+//! Positional `nativeview-codec` (`WireWriter` / `WireReader`) C++20 codegen shared by
 //! `client_emitter` (`encode_wire`/`decode_wire` on structs) and `direct_cpp_emitter`.
 
 use crate::naming::cpp_ident;
@@ -90,7 +90,7 @@ pub(crate) fn emit_cpp_wire_read(
             writeln!(out, "{indent}  const uint64_t _sz{d} = {r}.read_u64();");
             writeln!(
                 out,
-                "{indent}  if ({r}.ok() && _sz{d} > static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {{ {r}.fail(nve::host::WireError::LenOverflow); }} else {{ {dst} = static_cast<size_t>(_sz{d}); }}"
+                "{indent}  if ({r}.ok() && _sz{d} > static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {{ {r}.fail(nv::host::WireError::LenOverflow); }} else {{ {dst} = static_cast<size_t>(_sz{d}); }}"
             );
             writeln!(out, "{indent}}}");
         }
@@ -101,7 +101,7 @@ pub(crate) fn emit_cpp_wire_read(
             writeln!(out, "{indent}  const int32_t _ms{d} = {r}.read_i32();");
             writeln!(
                 out,
-                "{indent}  if ({r}.ok() && !nve::host::is_valid_mod_status(_ms{d})) {{ {r}.fail(nve::host::WireError::InvalidEnum); }} else {{ {dst} = static_cast<NveModStatus>(_ms{d}); }}"
+                "{indent}  if ({r}.ok() && !nv::host::is_valid_mod_status(_ms{d})) {{ {r}.fail(nv::host::WireError::InvalidEnum); }} else {{ {dst} = static_cast<NvModStatus>(_ms{d}); }}"
             );
             writeln!(out, "{indent}}}");
         }
@@ -129,7 +129,7 @@ pub(crate) fn emit_cpp_wire_read(
                     })
                     .collect();
                 writeln!(out, "{indent}  if ({r}.ok() && !({})) {{", conds.join(" || "));
-                writeln!(out, "{indent}    {r}.fail(nve::host::WireError::InvalidEnum);");
+                writeln!(out, "{indent}    {r}.fail(nv::host::WireError::InvalidEnum);");
                 writeln!(out, "{indent}  }} else {{");
                 writeln!(out, "{indent}    {dst} = static_cast<{name}>(_raw{d});");
                 writeln!(out, "{indent}  }}");
@@ -162,11 +162,11 @@ pub(crate) fn emit_cpp_wire_read(
             let min_elem = wire_min_bytes(inner, spec);
             writeln!(out, "{indent}if ({r}.enter_depth()) {{");
             writeln!(out, "{indent}  const uint32_t _cnt{d} = {r}.read_u32();");
-            writeln!(out, "{indent}  if (_cnt{d} > nve::host::kWireDefaultMaxItems) {{ {r}.fail(nve::host::WireError::LenOverflow); }}");
+            writeln!(out, "{indent}  if (_cnt{d} > nv::host::kWireDefaultMaxItems) {{ {r}.fail(nv::host::WireError::LenOverflow); }}");
             if min_elem > 0 {
                 writeln!(
                     out,
-                    "{indent}  else if ({r}.ok() && static_cast<size_t>(_cnt{d}) > {r}.remaining() / {min_elem}u) {{ {r}.fail(nve::host::WireError::Truncated); }}"
+                    "{indent}  else if ({r}.ok() && static_cast<size_t>(_cnt{d}) > {r}.remaining() / {min_elem}u) {{ {r}.fail(nv::host::WireError::Truncated); }}"
                 );
             }
             writeln!(out, "{indent}  {dst}.clear();");

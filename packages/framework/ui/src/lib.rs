@@ -1,5 +1,5 @@
-//! Accessible, themeable, zero-external-CSS Dioxus UI component library (`nve-ui`) built directly
-//! on `nve-dioxus` primitives and `nve-interop` theme contexts.
+//! Accessible, themeable, zero-external-CSS Dioxus UI component library (`nativeview-ui`) built directly
+//! on `nativeview-dioxus` primitives and `nativeview-interop` theme contexts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -16,8 +16,8 @@ pub mod positioning;
 pub mod shortcuts;
 #[cfg(feature = "spatial-focus")]
 pub mod spatial_focus {
-    //! Re-exports the canonical 2D geometric spatial focus engine from `nve-tv`.
-    pub use nve_tv::{
+    //! Re-exports the canonical 2D geometric spatial focus engine from `nativeview-tv`.
+    pub use nativeview_tv::{
         FocusDirection, FocusOutcome, RemoteAction, RemoteInput, ScrollAdjustment, ScrollRegion,
         SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
     };
@@ -68,7 +68,7 @@ pub use components::{
     TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputRow, TextInputTable,
     TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
-pub use nve_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
+pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
@@ -101,7 +101,7 @@ pub use shortcuts::{
 };
 #[cfg(feature = "spatial-focus")]
 pub use spatial_focus::*;
-pub use nve_dioxus::TypedStyle;
+pub use nativeview_dioxus::TypedStyle;
 pub use surface::{
     AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
     SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
@@ -113,7 +113,7 @@ pub use components::roles::{
     error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
     switch_colors, tab_colors, ControlColors,
 };
-pub use nve_interop::traits::UiDensity;
+pub use nativeview_interop::traits::UiDensity;
 pub use theme::{
     apca_contrast, composite, relative_luminance, use_theme, use_theme_signal, wcag_contrast,
     with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint, ChartPalette, ColorHex,
@@ -124,7 +124,7 @@ pub use theme::{
 
 pub mod prelude {
     pub use dioxus_core_macro::Props;
-    pub use nve_dioxus::TypedStyle;
+    pub use nativeview_dioxus::TypedStyle;
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
         FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
@@ -165,7 +165,7 @@ pub mod prelude {
         TextInputRow, TextInputTable, TooltipTrigger, TooltipTriggerContext, UiError,
         UiErrorReport, ZStack,
     };
-    pub use nve_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
+    pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
     pub use crate::components::{AutofillHint, InputKind, InputMode};
     pub use crate::focus::{

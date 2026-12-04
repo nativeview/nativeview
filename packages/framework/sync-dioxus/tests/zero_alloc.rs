@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nve-sync-dioxus`:
+//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nativeview-sync-dioxus`:
 //! - `DioxusSyncBridge::flush_dirty_slots` (1 dirty among 256 live slots) = 0 heap allocations
 //! - Throttled `presence.set_cursor(x, y)` hot path + `poll_presence_into` + remote cursor ingest
 //!   = 0 heap allocations
@@ -12,20 +12,20 @@ use std::rc::Rc;
 use dioxus_core::{consume_context, current_scope_id, use_hook, Element, VirtualDom};
 use dioxus_core_macro::component;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_dioxus::prelude::dioxus_elements;
-use nve_dioxus::rsx;
-use nve_sync::{
+use nativeview_dioxus::prelude::dioxus_elements;
+use nativeview_dioxus::rsx;
+use nativeview_sync::{
     encode_single_presence_into, PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey,
     SyncCounterKey, SyncKey, SyncSlotKind, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_sync_dioxus::{
+use nativeview_sync_dioxus::{
     use_presence, use_presence_reader, use_synced_counter, use_synced_state, DioxusSyncBridge,
     ManualSyncClock, RoomHandle, RoomProvider, Shared, UsePresence, UseSyncedCounter,
     UseSyncedState,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_observes_heap_alloc() {

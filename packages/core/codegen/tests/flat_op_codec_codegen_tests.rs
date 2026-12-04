@@ -5,17 +5,17 @@ mod common;
 
 use std::process::Command;
 
-use nve_codec::{
+use nativeview_codec::{
     FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
     FloatConstraint,
 };
-use nve_codegen::{CodegenError, generate_flat_op_codec_files};
+use nativeview_codegen::{CodegenError, generate_flat_op_codec_files};
 
 #[test]
 fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
     const STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
         name: "MiniDraw",
-        kind_name: "nve.res.mini_draw",
+        kind_name: "nv.res.mini_draw",
         max_ops_const_name: "MAX_MINI_OPS",
         max_ops: 1024,
         header: &[
@@ -188,7 +188,7 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
 
     // Compile generated C++20 header strictly when clang++ is available.
     if common::tool_available("clang++") {
-        let dir = std::env::temp_dir().join(format!("nve_flat_op_cxx_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nv_flat_op_cxx_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         std::fs::write(dir.join("mini.hpp"), &first[0].content).expect("write hpp");
@@ -197,15 +197,15 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
             &src,
             "#include \"mini.hpp\"\n\
              struct Sink {\n\
-               void on_header(const nve::generated::mini_draw::Header&) {}\n\
-               void on_dot(const nve::generated::mini_draw::DotOp&) {}\n\
-               void on_path(const nve::generated::mini_draw::PathOp&) {}\n\
-               void on_push(const nve::generated::mini_draw::PushOp&) {}\n\
-               void on_pop(const nve::generated::mini_draw::PopOp&) {}\n\
+               void on_header(const nv::generated::mini_draw::Header&) {}\n\
+               void on_dot(const nv::generated::mini_draw::DotOp&) {}\n\
+               void on_path(const nv::generated::mini_draw::PathOp&) {}\n\
+               void on_push(const nv::generated::mini_draw::PushOp&) {}\n\
+               void on_pop(const nv::generated::mini_draw::PopOp&) {}\n\
              };\n\
              int check(std::span<const uint8_t> bytes) {\n\
                Sink s{};\n\
-               return nve::generated::mini_draw::decode(bytes, s).ok() ? 0 : 1;\n\
+               return nv::generated::mini_draw::decode(bytes, s).ok() ? 0 : 1;\n\
              }\n",
         )
         .expect("write cpp");
@@ -240,7 +240,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
     // `Point2Slice`, (f) `coord_non_negative: true`, and inclusive `i32::MAX` opcode bound.
     const EDGE_STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
         name: "EdgeOps",
-        kind_name: "nve.res.edge_ops",
+        kind_name: "nv.res.edge_ops",
         max_ops_const_name: "MAX_EDGE_OPS",
         max_ops: 256,
         header: &[],
@@ -355,10 +355,10 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
     assert!(swift.content.contains("let _f_bytes ="));
     assert!(swift.content.contains("let _f_sink ="));
     assert!(swift.content.contains("let _f_slice ="));
-    assert!(swift.content.contains("onBarePoints(verts: NveEdgeOpsPointSlice)"));
+    assert!(swift.content.contains("onBarePoints(verts: NvEdgeOpsPointSlice)"));
     assert!(swift.content.contains("guard px >= 0, py >= 0 else { return .negativeFloat }"));
     assert!(swift.content.contains("public static func opCount(of bytes: UnsafeRawBufferPointer) -> UInt32"));
-    assert!(swift.content.contains("@inlinable\n    public static func streamValidated<S: NveEdgeOpsSink>"));
+    assert!(swift.content.contains("@inlinable\n    public static func streamValidated<S: NvEdgeOpsSink>"));
     assert!(!swift.content.contains("scopeDepth"));
 
     // Java: prefixed float locals, 0-scalar Point2Slice, coord >= 0, no scope finally.
@@ -370,7 +370,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
 
     // Dart: shared ByteData view helpers, 0-scalar Point2Slice, coord >= 0, no scope finally.
     assert!(dart.content.contains("validateView(ByteData data)"));
-    assert!(dart.content.contains("streamValidatedView(ByteData data, NveEdgeOpsSink sink)"));
+    assert!(dart.content.contains("streamValidatedView(ByteData data, NvEdgeOpsSink sink)"));
     assert!(dart.content.contains("void onBarePointsStart(int count);"));
     assert!(dart.content.contains("if (px < 0.0 || py < 0.0)"));
     assert!(!dart.content.contains("finally"));
@@ -427,7 +427,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
     ));
 
     // Compile the generated colliding-field / scope:None / 0-scalar Point2Slice codecs with real compilers.
-    let dir = std::env::temp_dir().join(format!("nve_flat_op_edge_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_flat_op_edge_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
@@ -438,11 +438,11 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
             &cpp,
             "#include \"edge.hpp\"\n\
              struct Sink {\n\
-               void on_span(const nve::generated::edge_ops::SpanOp&) {}\n\
-               void on_poly_with_locals(const nve::generated::edge_ops::PolyWithLocalsOp&) {}\n\
-               void on_bare_points(const nve::generated::edge_ops::BarePointsOp&) {}\n\
+               void on_span(const nv::generated::edge_ops::SpanOp&) {}\n\
+               void on_poly_with_locals(const nv::generated::edge_ops::PolyWithLocalsOp&) {}\n\
+               void on_bare_points(const nv::generated::edge_ops::BarePointsOp&) {}\n\
              };\n\
-             int check(std::span<const uint8_t> b) { Sink s{}; return nve::generated::edge_ops::decode(b, s).ok() ? 0 : 1; }\n",
+             int check(std::span<const uint8_t> b) { Sink s{}; return nv::generated::edge_ops::decode(b, s).ok() ? 0 : 1; }\n",
         )
         .expect("write cpp");
         let out = Command::new("clang++")
@@ -462,21 +462,21 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
 
     if common::tool_available("javac") {
         let jdir = dir.join("java");
-        let jgen = jdir.join("dev/nve/host/generated");
+        let jgen = jdir.join("io/github/nativeview/host/generated");
         let jout = jdir.join("out");
         std::fs::create_dir_all(&jgen).expect("java gen dir");
         std::fs::create_dir_all(&jout).expect("java out dir");
         std::fs::write(
-            jdir.join("dev/nve/host/Key64.java"),
-            "package dev.nve.host;\npublic final class Key64 { public static Key64 fromHalves(int lo, int hi) { return new Key64(); } }\n",
+            jdir.join("io/github/nativeview/host/Key64.java"),
+            "package io.github.nativeview.host;\npublic final class Key64 { public static Key64 fromHalves(int lo, int hi) { return new Key64(); } }\n",
         )
         .expect("write Key64 stub");
-        let jsrc = jgen.join("NveEdgeOps.java");
+        let jsrc = jgen.join("NvEdgeOps.java");
         std::fs::write(&jsrc, &java.content).expect("write java");
         let out = Command::new("javac")
             .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
             .arg(&jout)
-            .arg(jdir.join("dev/nve/host/Key64.java"))
+            .arg(jdir.join("io/github/nativeview/host/Key64.java"))
             .arg(&jsrc)
             .output()
             .expect("run javac");
@@ -491,7 +491,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
         let sdir = dir.join("swift");
         std::fs::create_dir_all(&sdir).expect("swift dir");
         let key_stub = sdir.join("Key64.swift");
-        let ssrc = sdir.join("NveEdgeOps.swift");
+        let ssrc = sdir.join("NvEdgeOps.swift");
         std::fs::write(
             &key_stub,
             "public struct Key64: Sendable { public init(lo: UInt32, hi: UInt32) {} }\n",
@@ -520,7 +520,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
             "export class Key64 { constructor(_lo: number, _hi: number) {} }\n",
         )
         .expect("write ts key64 stub");
-        std::fs::write(tgen.join("nve_edge_ops.generated.ts"), &ts.content).expect("write ts");
+        std::fs::write(tgen.join("nv_edge_ops.generated.ts"), &ts.content).expect("write ts");
         let tsconfig = tdir.join("tsconfig.json");
         std::fs::write(
             &tsconfig,

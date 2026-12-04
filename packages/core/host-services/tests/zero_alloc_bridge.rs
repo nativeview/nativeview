@@ -1,24 +1,24 @@
-//! `CountingAlloc` zero-allocation synchronous C-ABI bridge guard + canonical `NveHostEventBatch`
+//! `CountingAlloc` zero-allocation synchronous C-ABI bridge guard + canonical `NvHostEventBatch`
 //! ingestion, exactly-once `Pending` resolution across unbind/reload/drop, and drop-ordering tests.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    encode_single_push_into, NveHostEventBatchBuilder, NveHostEventBatchRef, NveHostStatus,
+use nativeview_abi::{
+    encode_single_push_into, NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostStatus,
 };
 
 const TEST_SVC_ECHO: u32 = 0x1001;
 const TEST_SVC_PUSH: u32 = 0x1002;
-use nve_host_services::{
+use nativeview_host_services::{
     CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostPushEvent,
     HostServiceHandler, HostServiceProvider, HostServiceRegistry, InvokeResult, ResponseBuf,
     ServiceError,
 };
-use nve_interop::NveChannelBus;
+use nativeview_interop::NvChannelBus;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 struct InlineSyncHandler;
 
@@ -98,7 +98,7 @@ fn sync_host_callback_bridge_and_stack_batch_encode_are_zero_alloc() {
         for _ in 0..32 {
             let encoded = encode_single_push_into(&mut stack, TEST_SVC_PUSH, 1, &theme)
                 .expect("stack encode");
-            let parsed = NveHostEventBatchRef::parse(encoded).expect("zero-alloc parse");
+            let parsed = NvHostEventBatchRef::parse(encoded).expect("zero-alloc parse");
             assert_eq!(parsed.count(), 1);
             let rec = parsed.iter().next().expect("record");
             assert_eq!(rec.payload, &theme);
@@ -118,7 +118,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     let bridge = HostCallbackBridge::new(Arc::clone(&reg));
     let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
 
-    let channel_bus = Arc::new(Mutex::new(NveChannelBus::new()));
+    let channel_bus = Arc::new(Mutex::new(NvChannelBus::new()));
     let chan_id = {
         let mut bus = channel_bus.lock().unwrap();
         bus.ensure_channel("host.test").unwrap()
@@ -170,9 +170,9 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     assert_eq!(ffi.pending_request_count(), 0);
 
     // Re-ingesting a forged duplicate Response for the same req_id MUST NOT double-fire.
-    let mut dup_builder = NveHostEventBatchBuilder::new();
+    let mut dup_builder = NvHostEventBatchBuilder::new();
     dup_builder
-        .push_response(TEST_SVC_ECHO, 1, req_id, NveHostStatus::Ok, b"forged")
+        .push_response(TEST_SVC_ECHO, 1, req_id, NvHostStatus::Ok, b"forged")
         .unwrap();
     let _ = ffi.ingest_batch(&dup_builder.into_bytes()).unwrap();
     assert_eq!(cb_fires.load(Ordering::SeqCst), 1);
@@ -184,7 +184,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     assert_eq!(pushes[0].service_id, TEST_SVC_PUSH);
     assert_eq!(pushes[0].event_id, 1);
 
-    // Channel message landed on NveChannelBus.
+    // Channel message landed on NvChannelBus.
     assert_eq!(
         received_chan.lock().unwrap().as_slice(),
         &[b"chan-bytes".to_vec()]
@@ -331,7 +331,7 @@ fn oversized_records_never_stall_queue_and_partial_drain_rearms_wake() {
         wakes_c.fetch_add(1, Ordering::SeqCst);
     })));
 
-    let oversized_len = nve_abi::NVE_HOST_BATCH_MAX_PAYLOAD + 1;
+    let oversized_len = nativeview_abi::NV_HOST_BATCH_MAX_PAYLOAD + 1;
     assert!(sink.register_in_flight(1, TEST_SVC_ECHO, 1));
     assert!(sink.register_in_flight(2, TEST_SVC_ECHO, 1));
     assert!(sink.register_in_flight(3, TEST_SVC_ECHO, 1));
@@ -347,16 +347,16 @@ fn oversized_records_never_stall_queue_and_partial_drain_rearms_wake() {
     let bytes = sink.drain_batch().expect("non-empty drained batch");
     assert_eq!(sink.queued_count(), 0, "queue must be completely empty after drain");
 
-    let parsed = NveHostEventBatchRef::parse(&bytes).expect("valid batch");
+    let parsed = NvHostEventBatchRef::parse(&bytes).expect("valid batch");
     let recs: Vec<_> = parsed.iter().collect();
     assert_eq!(recs.len(), 3);
-    assert_eq!((recs[0].request_id.raw(), recs[0].status, recs[0].payload), (1, NveHostStatus::Ok, b"good-1".as_slice()));
-    assert_eq!((recs[1].request_id.raw(), recs[1].status, recs[1].payload), (2, NveHostStatus::InternalError, b"".as_slice()));
-    assert_eq!((recs[2].request_id.raw(), recs[2].status, recs[2].payload), (3, NveHostStatus::Ok, b"good-3".as_slice()));
+    assert_eq!((recs[0].request_id.raw(), recs[0].status, recs[0].payload), (1, NvHostStatus::Ok, b"good-1".as_slice()));
+    assert_eq!((recs[1].request_id.raw(), recs[1].status, recs[1].payload), (2, NvHostStatus::InternalError, b"".as_slice()));
+    assert_eq!((recs[2].request_id.raw(), recs[2].status, recs[2].payload), (3, NvHostStatus::Ok, b"good-3".as_slice()));
 
     // Verify u16::MAX cap stops cleanly without dropping records and re-arms on_ready!
     let large_sink = CompletionSink::with_max_queued_records(usize::from(u16::MAX) + 4);
-    let mut prefilled = NveHostEventBatchBuilder::with_capacity(64);
+    let mut prefilled = NvHostEventBatchBuilder::with_capacity(64);
     for i in 0..(usize::from(u16::MAX) + 2) {
         large_sink.push_event(TEST_SVC_PUSH, i as u32, Vec::new());
     }
@@ -412,7 +412,7 @@ fn panicking_handler_across_c_abi_returns_internal_error_and_cleans_in_flight() 
 #[test]
 fn drain_batch_into_reused_builder_performs_zero_heap_allocs() {
     let sink = CompletionSink::new();
-    let mut builder = NveHostEventBatchBuilder::with_capacity(4096);
+    let mut builder = NvHostEventBatchBuilder::with_capacity(4096);
     // Warm up queue capacity & builder once.
     for i in 0..8u64 {
         assert!(sink.register_in_flight(i + 1, TEST_SVC_ECHO, 1));
@@ -528,7 +528,7 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
     assert_eq!(sink.queued_count(), 4);
     assert_eq!(sink.dropped_overflow_count(), 7);
     let batch = sink.drain_batch().expect("bounded batch");
-    let parsed = NveHostEventBatchRef::parse(&batch).unwrap();
+    let parsed = NvHostEventBatchRef::parse(&batch).unwrap();
     let recs: Vec<_> = parsed.iter().collect();
     assert_eq!(recs.len(), 4);
     assert_eq!(
@@ -546,7 +546,7 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
     sink2.set_on_ready(Some(Arc::new(move || {
         wakes_c.fetch_add(1, Ordering::SeqCst);
     })));
-    let mut b = NveHostEventBatchBuilder::with_capacity(512);
+    let mut b = NvHostEventBatchBuilder::with_capacity(512);
     // Budget 200B: first record is 336B (> budget), must still drain 1 record when written == 0!
     assert_eq!(sink2.drain_batch_into_with_budget(&mut b, 200).unwrap(), 1);
     assert_eq!(sink2.queued_count(), 2);
@@ -561,7 +561,7 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
     assert_eq!(sink2.queued_count(), 0);
 
     // 3. RequestTable duplicate rejection + interleaved bind(None) during sync invoke leaves 0 slots.
-    let mut tbl = nve_host_services::RequestTable::new();
+    let mut tbl = nativeview_host_services::RequestTable::new();
     assert!(tbl.register_pending(7));
     assert!(!tbl.register_pending(7));
     let cancelled = tbl.cancel_all_pending();
@@ -584,7 +584,7 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
         fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
             Ok(())
         }
-        fn poll_host_events(&self) -> Vec<nve_host_services::HostEvent> {
+        fn poll_host_events(&self) -> Vec<nativeview_host_services::HostEvent> {
             Vec::new()
         }
     }
@@ -659,12 +659,12 @@ fn finish_sync_matches_host_request_id_strictly_and_owner_zero_never_collides_wi
     assert!(sink.complete_ok(host_2, b"owner2-bogus".to_vec()));
     sink.finish_sync(host_2);
 
-    let mut b1 = NveHostEventBatchBuilder::new();
+    let mut b1 = NvHostEventBatchBuilder::new();
     assert_eq!(sink.drain_batch_for_owner_into(1, &mut b1).unwrap(), 1);
-    let rec1 = NveHostEventBatchRef::parse(b1.as_bytes()).unwrap().iter().next().unwrap();
+    let rec1 = NvHostEventBatchRef::parse(b1.as_bytes()).unwrap().iter().next().unwrap();
     assert_eq!(rec1.request_id.raw(), host_2);
     assert_eq!(rec1.payload, b"owner1-survivor");
-    let mut b2 = NveHostEventBatchBuilder::new();
+    let mut b2 = NvHostEventBatchBuilder::new();
     assert_eq!(sink.drain_batch_for_owner_into(2, &mut b2).unwrap(), 0);
 
     // Registry end-to-end: Ready, Err, and panicking misbehaving handler leave 0 bogus responses.
@@ -731,31 +731,31 @@ fn multi_window_broadcasts_owner_zero_isolation_and_zero_alloc_owner_drain() {
     assert!(sink.complete_ok(h2, b"resp-2".to_vec()));
 
     // owner_tag == 0 drain MUST NOT steal nonzero owners' Responses or Push/Channel broadcasts!
-    let mut b0 = NveHostEventBatchBuilder::with_capacity(1024);
+    let mut b0 = NvHostEventBatchBuilder::with_capacity(1024);
     assert_eq!(sink.drain_batch_for_owner_into(0, &mut b0).unwrap(), 1);
-    let r0: Vec<_> = NveHostEventBatchRef::parse(b0.as_bytes()).unwrap().iter().collect();
+    let r0: Vec<_> = NvHostEventBatchRef::parse(b0.as_bytes()).unwrap().iter().collect();
     assert_eq!(r0.len(), 1);
     assert_eq!(r0[0].payload, b"resp-0");
 
     // Broadcast drain takes ONLY Push + Channel and leaves owner 1 & 2 Responses intact!
-    let mut bcast = NveHostEventBatchBuilder::with_capacity(1024);
+    let mut bcast = NvHostEventBatchBuilder::with_capacity(1024);
     assert_eq!(sink.drain_broadcasts_into(&mut bcast).unwrap(), 2);
-    let bc: Vec<_> = NveHostEventBatchRef::parse(bcast.as_bytes()).unwrap().iter().collect();
+    let bc: Vec<_> = NvHostEventBatchRef::parse(bcast.as_bytes()).unwrap().iter().collect();
     assert_eq!(bc.len(), 2);
     assert_eq!(bc[0].payload, b"theme-dark");
     assert_eq!(bc[1].payload, b"chan-msg");
 
     // Owner 1 & Owner 2 still get their exact Responses.
-    let mut b1 = NveHostEventBatchBuilder::with_capacity(1024);
+    let mut b1 = NvHostEventBatchBuilder::with_capacity(1024);
     assert_eq!(sink.drain_batch_for_owner_into(1, &mut b1).unwrap(), 1);
     assert_eq!(
-        NveHostEventBatchRef::parse(b1.as_bytes()).unwrap().iter().next().unwrap().payload,
+        NvHostEventBatchRef::parse(b1.as_bytes()).unwrap().iter().next().unwrap().payload,
         b"resp-1"
     );
-    let mut b2 = NveHostEventBatchBuilder::with_capacity(1024);
+    let mut b2 = NvHostEventBatchBuilder::with_capacity(1024);
     assert_eq!(sink.drain_batch_for_owner_into(2, &mut b2).unwrap(), 1);
     assert_eq!(
-        NveHostEventBatchRef::parse(b2.as_bytes()).unwrap().iter().next().unwrap().payload,
+        NvHostEventBatchRef::parse(b2.as_bytes()).unwrap().iter().next().unwrap().payload,
         b"resp-2"
     );
     assert_eq!(sink.queued_count(), 0);
@@ -804,7 +804,7 @@ fn oversized_single_shot_reports_buffer_too_small_and_cancel_all_pending_clears_
         fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
             Ok(())
         }
-        fn poll_host_events(&self) -> Vec<nve_host_services::HostEvent> {
+        fn poll_host_events(&self) -> Vec<nativeview_host_services::HostEvent> {
             Vec::new()
         }
     }
@@ -813,22 +813,22 @@ fn oversized_single_shot_reports_buffer_too_small_and_cancel_all_pending_clears_
     let mut out_len = 0usize;
     // SAFETY: `provider`, `small_buf`, and `out_len` are valid stack objects for this sync FFI call.
     let status = unsafe {
-        nve_host_services::dispatch_ffi_invoke::<TooBigProvider>(
+        nativeview_host_services::dispatch_ffi_invoke::<TooBigProvider>(
             (&raw const provider).cast_mut().cast(),
             TEST_SVC_ECHO,
             1,
             42,
-            nve_abi::NveBufferSlice::from_slice(&[]),
+            nativeview_abi::NvBufferSlice::from_slice(&[]),
             small_buf.as_mut_ptr(),
             small_buf.len(),
             &raw mut out_len,
         )
     };
-    assert_eq!(status, NveHostStatus::BufferTooSmall.as_i32());
+    assert_eq!(status, NvHostStatus::BufferTooSmall.as_i32());
     assert_eq!(out_len, 8192);
 
     // RequestTable::cancel_all_pending clears uncollected Completed slots so inline slots free up.
-    let mut tbl = nve_host_services::RequestTable::new();
+    let mut tbl = nativeview_host_services::RequestTable::new();
     for id in 1..=10u64 {
         assert!(tbl.register_pending(id));
         tbl.resolve(id, Ok(vec![id as u8]));

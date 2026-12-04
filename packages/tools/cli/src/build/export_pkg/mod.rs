@@ -1,4 +1,4 @@
-//! Turnkey embeddable package builders (`nve build --target web-pkg | rn-pkg | nitro-ui-pkg`).
+//! Turnkey embeddable package builders (`nv build --target web-pkg | rn-pkg | nitro-ui-pkg`).
 
 pub(crate) mod kit_runtime;
 pub(crate) mod manifests;
@@ -12,14 +12,14 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_cli::manifest::NveManifest;
-use nve_codegen::{export_lib_stem, HybridFileSpec};
+use nativeview_cli::manifest::NvManifest;
+use nativeview_codegen::{export_lib_stem, HybridFileSpec};
 
 use super::pipeline::{BuildTarget, ResolvedBuildPlan};
-use crate::cargo_env::{AppContext, NveSdkRoot};
+use crate::cargo_env::{AppContext, NvSdkRoot};
 
-/// Optional native host modules bundled out of the box by shared mobile kits (`@nve/react-native`,
-/// `@nve/nitro-ui`) and accepted by component export targets (`rn-pkg`, `nitro-ui-pkg`).
+/// Optional native host modules bundled out of the box by shared mobile kits (`@nativeview/react-native`,
+/// `@nativeview/nitro-ui`) and accepted by component export targets (`rn-pkg`, `nitro-ui-pkg`).
 pub(super) const SUPPORTED_EXPORT_HOST_MODULES: &[&str] = &["canvas", "svg"];
 
 /// Supported Android NDK ABIs for `rn-pkg` and `nitro-ui-pkg` native `.so` packaging.
@@ -184,8 +184,8 @@ impl ExportPlatformSelection {
     }
 }
 
-/// Resolved export metadata derived from `Cargo.toml`, `nve.toml [export]`, and the parsed
-/// `#[nve_hybrid_spec]` file.
+/// Resolved export metadata derived from `Cargo.toml`, `nativeview.toml [export]`, and the parsed
+/// `#[nativeview_hybrid_spec]` file.
 #[derive(Debug, Clone)]
 pub(crate) struct ExportContext {
     pub spec_path: PathBuf,
@@ -201,20 +201,20 @@ pub(crate) struct ExportContext {
 impl ExportContext {
     /// Parses `[export].spec` and resolves all export metadata, applying `[export].android_package`
     /// onto `spec.namespace` so every downstream generator emits matching Android package names.
-    pub(crate) fn resolve(app: &AppContext, manifest: &NveManifest) -> Result<Self, String> {
+    pub(crate) fn resolve(app: &AppContext, manifest: &NvManifest) -> Result<Self, String> {
         let rel_spec = manifest.resolved_export_spec();
         let spec_path = app.manifest_dir.join(rel_spec);
         if !spec_path.is_file() {
             return Err(format!(
-                "export spec file not found at '{}' (configure `[export] spec = \"...\"` in nve.toml)",
+                "export spec file not found at '{}' (configure `[export] spec = \"...\"` in nativeview.toml)",
                 spec_path.display()
             ));
         }
-        let mut spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)
+        let mut spec = nativeview_codegen::parse_hybrid_rust_spec_file(&spec_path)
             .map_err(|e| format!("failed to parse export spec '{}': {e}", spec_path.display()))?;
         if spec.views.is_empty() {
             return Err(format!(
-                "export spec '{}' declares no #[nve_hybrid_view] traits",
+                "export spec '{}' declares no #[nv_hybrid_view] traits",
                 spec_path.display()
             ));
         }
@@ -314,7 +314,7 @@ fn normalize_for_safety(path: &Path) -> Result<PathBuf, String> {
 pub(crate) fn prepare_clean_out_dir(
     out_dir: &Path,
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
 ) -> Result<(), String> {
     let raw_str = out_dir.as_os_str();
     if raw_str.is_empty() || raw_str == "." || raw_str == ".." {
@@ -390,8 +390,8 @@ pub(crate) fn copy_tree_filtered(
 /// Formats a deterministic `--dry-run` plan for `web-pkg`, `rn-pkg`, or `nitro-ui-pkg`.
 pub(crate) fn format_export_plan(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     platforms_opt: Option<&str>,
 ) -> Result<String, String> {
@@ -412,8 +412,8 @@ pub(crate) fn format_export_plan(
 /// Executes a live turnkey export package build (`web-pkg`, `rn-pkg`, or `nitro-ui-pkg`).
 pub(crate) fn build_export_package(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     platforms_opt: Option<&str>,
 ) -> Result<BuiltExportPackage, String> {

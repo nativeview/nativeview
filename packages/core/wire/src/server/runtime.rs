@@ -1,4 +1,4 @@
-//! Unified dual-ALPN QUIC (`nve-wire-2`) + HTTP/3 WebTransport (`h3`) + TLS WebSocket (`wss://`)
+//! Unified dual-ALPN QUIC (`nv-wire-2`) + HTTP/3 WebTransport (`h3`) + TLS WebSocket (`wss://`)
 //! server running on ONE UDP socket + ONE TCP fallback socket with RFC 9221 datagrams, bounded
 //! per-peer backpressure, 1-slot coalesced WSS presence mailboxes, and CSWSH upgrade protection.
 
@@ -13,9 +13,9 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
 use tokio_rustls::TlsAcceptor;
 
-use nve_wire_core::{
-    NveWireChannel, NveWireFrame, NveWireKind, NveWireTransportKind, DEFAULT_WIRE_SCHEMA_VERSION,
-    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM,
+use nativeview_wire_core::{
+    NvWireChannel, NvWireFrame, NvWireKind, NvWireTransportKind, DEFAULT_WIRE_SCHEMA_VERSION,
+    MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM,
 };
 
 use super::peers::{handle_quic_or_wt_connection, handle_tcp_ws_connection};
@@ -23,39 +23,39 @@ use super::state::{
     CachedKeyframe, PeerSendStatus, PeerTable, SharedServerState, PEER_EVENTS_CAP,
     SERVER_EVENTS_CAP,
 };
-use crate::tls::{build_dual_alpn_quic_server_config, build_wss_server_config, NveDevCertificate};
+use crate::tls::{build_dual_alpn_quic_server_config, build_wss_server_config, NvDevCertificate};
 use crate::{
-    NveWireInboundMessage, NveWirePeerEvent, NveWireServerConfig, NveWireServerEvent,
-    NveWireServerMetrics, NveWireTransportError,
+    NvWireInboundMessage, NvWirePeerEvent, NvWireServerConfig, NvWireServerEvent,
+    NvWireServerMetrics, NvWireTransportError,
 };
 
-/// Smallest accepted `NveWireServerConfig::max_frame_bytes` (fits every handshake frame).
+/// Smallest accepted `NvWireServerConfig::max_frame_bytes` (fits every handshake frame).
 pub const MIN_WIRE_FRAME_BYTES: usize = 1024;
 
-pub use super::rpc::NveWireRpcHandle;
+pub use super::rpc::NvWireRpcHandle;
 
 /// Live dual-ALPN QUIC/WebTransport + TLS WebSocket (`wss://`) server.
-pub struct NveWireServer {
+pub struct NvWireServer {
     quic_addr: SocketAddr,
     wss_addr: SocketAddr,
-    cert: NveDevCertificate,
+    cert: NvDevCertificate,
     state: Arc<SharedServerState>,
-    inbound_rx: Receiver<NveWireInboundMessage>,
+    inbound_rx: Receiver<NvWireInboundMessage>,
     quic_endpoint: quinn::Endpoint,
     runtime_handle: tokio::runtime::Handle,
     runtime: Option<Arc<tokio::runtime::Runtime>>,
     _shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
-impl NveWireServer {
+impl NvWireServer {
     /// Starts a server using an internal multi-threaded Tokio runtime.
-    pub fn bind_sync(config: NveWireServerConfig) -> Result<Self, NveWireTransportError> {
+    pub fn bind_sync(config: NvWireServerConfig) -> Result<Self, NvWireTransportError> {
         let rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
                 .build()
-                .map_err(|e| NveWireTransportError::Io(e.to_string()))?,
+                .map_err(|e| NvWireTransportError::Io(e.to_string()))?,
         );
         let mut server = rt.block_on(Self::bind_async(config))?;
         server.runtime = Some(rt);
@@ -63,38 +63,38 @@ impl NveWireServer {
     }
 
     /// Starts the dual-ALPN QUIC + WSS server on the current Tokio runtime.
-    pub async fn bind_async(config: NveWireServerConfig) -> Result<Self, NveWireTransportError> {
+    pub async fn bind_async(config: NvWireServerConfig) -> Result<Self, NvWireTransportError> {
         if config.token_verifier.is_none()
             && config.ws_upgrade_policy.is_none()
             && config.bearer_token.trim().is_empty()
         {
-            return Err(NveWireTransportError::Auth(
+            return Err(NvWireTransportError::Auth(
                 "server bearer_token must not be empty".to_owned(),
             ));
         }
-        let cert = NveDevCertificate::generate(&config.cert_sans)?;
+        let cert = NvDevCertificate::generate(&config.cert_sans)?;
         let quic_server_cfg = build_dual_alpn_quic_server_config(&cert)?;
         let udp_socket = std::net::UdpSocket::bind(config.quic_bind_addr)
-            .map_err(|e| NveWireTransportError::Io(format!("UDP bind failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Io(format!("UDP bind failed: {e}")))?;
         let ep_cfg = web_transport_quinn::crypto::endpoint_config()
-            .map_err(|e| NveWireTransportError::Tls(format!("QUIC endpoint config failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Tls(format!("QUIC endpoint config failed: {e}")))?;
         let quic_endpoint = quinn::Endpoint::new(
             ep_cfg,
             Some(quic_server_cfg),
             udp_socket,
             Arc::new(quinn::TokioRuntime),
         )
-        .map_err(|e| NveWireTransportError::Io(format!("QUIC endpoint failed: {e}")))?;
+        .map_err(|e| NvWireTransportError::Io(format!("QUIC endpoint failed: {e}")))?;
         let quic_addr = quic_endpoint
             .local_addr()
-            .map_err(|e| NveWireTransportError::Io(e.to_string()))?;
+            .map_err(|e| NvWireTransportError::Io(e.to_string()))?;
 
         let tcp_listener = TcpListener::bind(config.wss_bind_addr)
             .await
-            .map_err(|e| NveWireTransportError::Io(format!("TCP/WSS bind failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Io(format!("TCP/WSS bind failed: {e}")))?;
         let wss_addr = tcp_listener
             .local_addr()
-            .map_err(|e| NveWireTransportError::Io(e.to_string()))?;
+            .map_err(|e| NvWireTransportError::Io(e.to_string()))?;
 
         let tls_acceptor = TlsAcceptor::from(build_wss_server_config(&cert)?);
         let (inbound_tx, inbound_rx) = unbounded();
@@ -205,21 +205,21 @@ impl NveWireServer {
     /// (`PeerConnected`, `Frame`, `PeerDisconnected`).
     ///
     /// Independent from [`Self::take_peer_events`] so `SyncWireServer` and `WireRpcServer` can
-    /// coexist cleanly on the same `NveWireServer`.
-    pub fn take_server_events(&self) -> Option<mpsc::Receiver<NveWireServerEvent>> {
+    /// coexist cleanly on the same `NvWireServer`.
+    pub fn take_server_events(&self) -> Option<mpsc::Receiver<NvWireServerEvent>> {
         let (tx, rx) = mpsc::channel(SERVER_EVENTS_CAP);
         self.state.server_events.set(tx).ok().map(|()| rx)
     }
 
     /// Installs (once) and returns the lossless peer lifecycle + `Rpc | Push` event lane.
-    pub fn take_peer_events(&self) -> Option<mpsc::Receiver<NveWirePeerEvent>> {
+    pub fn take_peer_events(&self) -> Option<mpsc::Receiver<NvWirePeerEvent>> {
         let (tx, rx) = mpsc::channel(PEER_EVENTS_CAP);
         self.state.peer_events.set(tx).ok().map(|()| rx)
     }
 
     /// Cloneable per-peer `Rpc | Push` sender.
-    pub fn rpc_handle(&self) -> NveWireRpcHandle {
-        NveWireRpcHandle::new(Arc::clone(&self.state), self.runtime_handle.clone())
+    pub fn rpc_handle(&self) -> NvWireRpcHandle {
+        NvWireRpcHandle::new(Arc::clone(&self.state), self.runtime_handle.clone())
     }
 
     pub fn quic_addr(&self) -> SocketAddr {
@@ -242,7 +242,7 @@ impl NveWireServer {
         self.cert.sha256_base64()
     }
 
-    pub fn dev_certificate(&self) -> &NveDevCertificate {
+    pub fn dev_certificate(&self) -> &NvDevCertificate {
         &self.cert
     }
 
@@ -265,7 +265,7 @@ impl NveWireServer {
             .any(|p| {
                 matches!(
                     p.transport,
-                    NveWireTransportKind::Quic | NveWireTransportKind::WebTransport
+                    NvWireTransportKind::Quic | NvWireTransportKind::WebTransport
                 )
             })
     }
@@ -281,8 +281,8 @@ impl NveWireServer {
         self.peer_count() >= min_peers
     }
 
-    pub fn metrics(&self) -> NveWireServerMetrics {
-        NveWireServerMetrics {
+    pub fn metrics(&self) -> NvWireServerMetrics {
+        NvWireServerMetrics {
             connected_peers: self.peer_count(),
             frames_sent: self.state.frames_sent.load(Ordering::Relaxed),
             datagrams_sent: self.state.datagrams_sent.load(Ordering::Relaxed),
@@ -342,15 +342,15 @@ impl NveWireServer {
         true
     }
 
-    /// Broadcasts one `NveWireFrame` to all connected peers (QUIC, WebTransport, and WSS/WS).
+    /// Broadcasts one `NvWireFrame` to all connected peers (QUIC, WebTransport, and WSS/WS).
     ///
     /// Bounded per-peer reliable channels never grow unboundedly: on `Full`, intermediate
     /// `CommandDelta`s set `needs_keyframe` and trigger a producer `KeyframeRequest`, `CrdtDelta`s
     /// set `needs_digest`, and peers stalled past `slow_peer_timeout` are evicted cleanly.
-    pub fn broadcast_frame(&self, frame: &NveWireFrame) -> Result<usize, NveWireTransportError> {
+    pub fn broadcast_frame(&self, frame: &NvWireFrame) -> Result<usize, NvWireTransportError> {
         let encoded = Bytes::from(frame.encode()?);
         let now = Instant::now();
-        let mut kf_requests: Vec<(u32, NveWireTransportKind)> = Vec::new();
+        let mut kf_requests: Vec<(u32, NvWireTransportKind)> = Vec::new();
         let mut delivered = 0usize;
         let mut dropped = 0u64;
         let mut evicted = 0u64;
@@ -362,7 +362,7 @@ impl NveWireServer {
                 .unwrap_or_else(|e| e.into_inner());
             let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
             match frame.kind {
-                NveWireKind::SceneKeyframe => {
+                NvWireKind::SceneKeyframe => {
                     let seq = self.state.next_kf_seq.fetch_add(1, Ordering::Relaxed);
                     *kf_guard = Some(CachedKeyframe {
                         seq,
@@ -370,7 +370,7 @@ impl NveWireServer {
                     });
                     self.state.had_scene_frame.store(true, Ordering::Release);
                 }
-                NveWireKind::CommandDelta => {
+                NvWireKind::CommandDelta => {
                     *kf_guard = None;
                     self.state.had_scene_frame.store(true, Ordering::Release);
                 }
@@ -407,7 +407,7 @@ impl NveWireServer {
             self.state.forward_inbound_sync(
                 sid,
                 transport,
-                NveWireFrame::new(NveWireKind::KeyframeRequest, 0, Vec::new()),
+                NvWireFrame::new(NvWireKind::KeyframeRequest, 0, Vec::new()),
             );
         }
         if delivered > 0 {
@@ -431,14 +431,14 @@ impl NveWireServer {
         Ok(delivered)
     }
 
-    /// Sends one pre-encoded reliable `NveWireFrame` (`Bytes`) directly to `session_id` without
+    /// Sends one pre-encoded reliable `NvWireFrame` (`Bytes`) directly to `session_id` without
     /// re-encoding or modifying `latest_keyframe`.
     pub fn send_raw_reliable_to_peer(
         &self,
         session_id: u32,
-        kind: NveWireKind,
+        kind: NvWireKind,
         encoded: Bytes,
-    ) -> Result<bool, NveWireTransportError> {
+    ) -> Result<bool, NvWireTransportError> {
         let len = encoded.len() as u64;
         let now = Instant::now();
         let (status, transport) = {
@@ -465,22 +465,22 @@ impl NveWireServer {
                     self.state.forward_inbound_sync(
                         session_id,
                         transport,
-                        NveWireFrame::new(NveWireKind::KeyframeRequest, 0, Vec::new()),
+                        NvWireFrame::new(NvWireKind::KeyframeRequest, 0, Vec::new()),
                     );
                 }
-                Err(NveWireTransportError::Backpressure(
+                Err(NvWireTransportError::Backpressure(
                     "peer reliable outbound queue full (needs keyframe)".to_owned(),
                 ))
             }
             PeerSendStatus::DroppedNeedsDigest => {
                 self.state.dropped_outbound.fetch_add(1, Ordering::Relaxed);
-                Err(NveWireTransportError::Backpressure(
+                Err(NvWireTransportError::Backpressure(
                     "peer reliable outbound queue full (needs digest)".to_owned(),
                 ))
             }
             PeerSendStatus::DroppedBackpressure => {
                 self.state.dropped_outbound.fetch_add(1, Ordering::Relaxed);
-                Err(NveWireTransportError::Backpressure(
+                Err(NvWireTransportError::Backpressure(
                     "peer reliable outbound queue full".to_owned(),
                 ))
             }
@@ -489,34 +489,34 @@ impl NveWireServer {
                 if newly_evicted {
                     self.state.slow_peers_evicted.fetch_add(1, Ordering::Relaxed);
                 }
-                Err(NveWireTransportError::Backpressure(
+                Err(NvWireTransportError::Backpressure(
                     "slow peer evicted past slow_peer_timeout".to_owned(),
                 ))
             }
         }
     }
 
-    /// Sends one `NveWireFrame` directly to a single connected peer identified by `session_id`
+    /// Sends one `NvWireFrame` directly to a single connected peer identified by `session_id`
     /// without broadcasting to other peers or modifying `latest_keyframe`.
     pub fn send_frame_to_peer(
         &self,
         session_id: u32,
-        frame: &NveWireFrame,
-    ) -> Result<bool, NveWireTransportError> {
+        frame: &NvWireFrame,
+    ) -> Result<bool, NvWireTransportError> {
         let encoded = Bytes::from(frame.encode()?);
         self.send_raw_reliable_to_peer(session_id, frame.kind, encoded)
     }
 
-    /// Sends a targeted [`NveWireKind::SceneKeyframe`] to a single peer (e.g. in response to a
+    /// Sends a targeted [`NvWireKind::SceneKeyframe`] to a single peer (e.g. in response to a
     /// `KeyframeRequest`) without resetting other healthy peers.
     pub fn send_scene_keyframe_to_peer(
         &self,
         session_id: u32,
         sequence: u32,
         scene_archive: &[u8],
-    ) -> Result<bool, NveWireTransportError> {
-        let frame = NveWireFrame::new(NveWireKind::SceneKeyframe, sequence, scene_archive.to_vec())
-            .with_channel(NveWireChannel::UiScene);
+    ) -> Result<bool, NvWireTransportError> {
+        let frame = NvWireFrame::new(NvWireKind::SceneKeyframe, sequence, scene_archive.to_vec())
+            .with_channel(NvWireChannel::UiScene);
         self.send_frame_to_peer(session_id, &frame)
     }
 
@@ -545,10 +545,10 @@ impl NveWireServer {
     pub fn send_datagram_to_peer(
         &self,
         session_id: u32,
-        frame: &NveWireFrame,
-    ) -> Result<bool, NveWireTransportError> {
+        frame: &NvWireFrame,
+    ) -> Result<bool, NvWireTransportError> {
         let mut dgram_frame = frame.clone();
-        dgram_frame.flags |= NVE_WIRE_FLAG_DATAGRAM;
+        dgram_frame.flags |= NV_WIRE_FLAG_DATAGRAM;
         let encoded = Bytes::from(dgram_frame.encode()?);
         Ok(self.send_raw_datagram_to_peer(session_id, encoded))
     }
@@ -585,9 +585,9 @@ impl NveWireServer {
     }
 
     /// Broadcasts an unreliable RFC 9221 datagram (direct on QUIC/WT, 1-slot coalesced on WSS/WS).
-    pub fn broadcast_datagram(&self, frame: &NveWireFrame) -> Result<usize, NveWireTransportError> {
+    pub fn broadcast_datagram(&self, frame: &NvWireFrame) -> Result<usize, NvWireTransportError> {
         let mut dgram_frame = frame.clone();
-        dgram_frame.flags |= NVE_WIRE_FLAG_DATAGRAM;
+        dgram_frame.flags |= NV_WIRE_FLAG_DATAGRAM;
         let encoded = Bytes::from(dgram_frame.encode()?);
         Ok(self.broadcast_raw_datagram(encoded))
     }
@@ -595,10 +595,10 @@ impl NveWireServer {
     pub fn broadcast_scene_keyframe(
         &self,
         sequence: u32,
-        nve2_keyframe: &[u8],
-    ) -> Result<usize, NveWireTransportError> {
-        let frame = NveWireFrame::new(NveWireKind::SceneKeyframe, sequence, nve2_keyframe.to_vec())
-            .with_channel(NveWireChannel::UiScene);
+        nv02_keyframe: &[u8],
+    ) -> Result<usize, NvWireTransportError> {
+        let frame = NvWireFrame::new(NvWireKind::SceneKeyframe, sequence, nv02_keyframe.to_vec())
+            .with_channel(NvWireChannel::UiScene);
         self.broadcast_frame(&frame)
     }
 
@@ -606,21 +606,21 @@ impl NveWireServer {
         &self,
         sequence: u32,
         command_bytes: &[u8],
-    ) -> Result<usize, NveWireTransportError> {
-        let frame = NveWireFrame::new(NveWireKind::CommandDelta, sequence, command_bytes.to_vec())
-            .with_channel(NveWireChannel::UiScene);
+    ) -> Result<usize, NvWireTransportError> {
+        let frame = NvWireFrame::new(NvWireKind::CommandDelta, sequence, command_bytes.to_vec())
+            .with_channel(NvWireChannel::UiScene);
         self.broadcast_frame(&frame)
     }
 
-    pub fn try_recv_inbound(&self) -> Option<NveWireInboundMessage> {
+    pub fn try_recv_inbound(&self) -> Option<NvWireInboundMessage> {
         self.inbound_rx.try_recv().ok()
     }
 
-    pub fn recv_inbound_timeout(&self, timeout: Duration) -> Option<NveWireInboundMessage> {
+    pub fn recv_inbound_timeout(&self, timeout: Duration) -> Option<NvWireInboundMessage> {
         self.inbound_rx.recv_timeout(timeout).ok()
     }
 
-    pub async fn recv_inbound_async(&self, timeout: Duration) -> Option<NveWireInboundMessage> {
+    pub async fn recv_inbound_async(&self, timeout: Duration) -> Option<NvWireInboundMessage> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let notified = self.state.inbound_notify.notified();
@@ -643,7 +643,7 @@ impl NveWireServer {
     }
 }
 
-impl Drop for NveWireServer {
+impl Drop for NvWireServer {
     fn drop(&mut self) {
         self.shutdown();
     }

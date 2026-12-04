@@ -1,12 +1,12 @@
 //! Typed scene-fact accessors ([INV:scene-facts-registered]) for all five host `SceneReader`s,
-//! rendered from `nve_abi::SceneFact::ALL`: per language, the fact ids, the table resolver
+//! rendered from `nativeview_abi::SceneFact::ALL`: per language, the fact ids, the table resolver
 //! (exactly one entry per registered fact, matching stride and count, validated elements) and one
 //! typed accessor per fact. A fact added to the registry reaches every reader by regeneration.
-//! The same files carry `nve_abi::CLOSE_REQUEST_KEYS` (named constants + `isCloseRequestKey`), the
+//! The same files carry `nativeview_abi::CLOSE_REQUEST_KEYS` (named constants + `isCloseRequestKey`), the
 //! one close-key list of every host ([INV:close-request-single-path]).
 
 use askama::Template;
-use nve_abi::{SceneFact, SceneFactElem, SceneFactShape, CLOSE_REQUEST_KEYS};
+use nativeview_abi::{SceneFact, SceneFactElem, SceneFactShape, CLOSE_REQUEST_KEYS};
 
 use super::model::U64Split;
 use super::{render, spell, CXX, DART, JAVA, SWIFT, TS};
@@ -46,7 +46,7 @@ impl FactView {
     }
 }
 
-/// One close-request key (`nve_abi::CLOSE_REQUEST_KEYS`), as the templates see it.
+/// One close-request key (`nativeview_abi::CLOSE_REQUEST_KEYS`), as the templates see it.
 #[derive(Debug)]
 pub struct CloseKeyView {
     /// The W3C `KeyboardEvent.key` value (`GoBack`).
@@ -137,9 +137,9 @@ macro_rules! fact_templates {
 }
 
 fact_templates! {
-    CxxFacts: "c/nve_scene_facts.hpp";
+    CxxFacts: "c/nv_scene_facts.hpp";
     SwiftFacts: "swift/SceneFacts.swift";
-    JavaFacts: "java/NveSceneFacts.java";
+    JavaFacts: "java/NvSceneFacts.java";
     DartFacts: "dart/scene_facts.dart";
     TsFacts: "ts/scene_facts.ts";
 }
@@ -148,9 +148,9 @@ fact_templates! {
 pub fn generate_scene_fact_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let m = SceneFactsModel::new();
     Ok(vec![
-        render(&CxxFacts { m: &m }, format!("{CXX}/include/nve/generated/nve_scene_facts.generated.hpp"))?,
-        render(&SwiftFacts { m: &m }, format!("{SWIFT}/Sources/NveHost/SceneFacts.generated.swift"))?,
-        render(&JavaFacts { m: &m }, format!("{JAVA}/main/java/dev/nve/host/generated/NveSceneFacts.java"))?,
+        render(&CxxFacts { m: &m }, format!("{CXX}/include/nv/generated/nv_scene_facts.generated.hpp"))?,
+        render(&SwiftFacts { m: &m }, format!("{SWIFT}/Sources/NativeViewHost/SceneFacts.generated.swift"))?,
+        render(&JavaFacts { m: &m }, format!("{JAVA}/main/java/io/github/nativeview/host/generated/NvSceneFacts.java"))?,
         render(&DartFacts { m: &m }, format!("{DART}/lib/src/generated/scene_facts.generated.dart"))?,
         render(&TsFacts { m: &m }, format!("{TS}/src/generated/scene_facts.generated.ts"))?,
     ])

@@ -1,5 +1,5 @@
-//! `nve bench` — Multi-backend frame profiler (`profile` / default) and v2 benchmark regression
-//! pipeline (`capture`, `compare`, `record`, `check`) backed by `nve-bench-schema`.
+//! `nv bench` — Multi-backend frame profiler (`profile` / default) and v2 benchmark regression
+//! pipeline (`capture`, `compare`, `record`, `check`) backed by `nativeview-bench-schema`.
 
 mod capture;
 mod check;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 
 use clap::Subcommand;
-use nve_bench_schema::{
+use nativeview_bench_schema::{
     BASELINE_JSON_PATH, CompareOptions, CompareVerdict, DEFAULT_IMPROVEMENT_PCT,
     DEFAULT_MICROBENCH_TOLERANCE_PCT, DEFAULT_THRESHOLD_PCT, HISTORY_JSONL_PATH, SnapshotKind,
     compare_snapshots_with_options, format_history_jsonl, parse_history_jsonl, parse_snapshot_json,
@@ -51,7 +51,7 @@ pub(crate) enum BenchAction {
         #[arg(long, default_value_t = false)]
         run_rust: bool,
         /// Cargo package to benchmark with `--run-rust`.
-        #[arg(long, default_value = "nve-bench")]
+        #[arg(long, default_value = "nativeview-bench")]
         package: String,
         /// Criterion `--sample-size` when `--run-rust` is enabled.
         #[arg(long, default_value_t = 20)]
@@ -65,22 +65,22 @@ pub(crate) enum BenchAction {
         /// Optional benchmark substring filter for Rust / C++ runs.
         #[arg(long)]
         filter: Option<String>,
-        /// Path to compiled `nve_host_cxx_bench` binary to execute with `--json`.
+        /// Path to compiled `nv_host_cxx_bench` binary to execute with `--json`.
         #[arg(long)]
         cxx_bin: Option<PathBuf>,
-        /// Path to pre-captured `nve_host_cxx_bench --json` output file.
+        /// Path to pre-captured `nv_host_cxx_bench --json` output file.
         #[arg(long)]
         cxx_json: Option<PathBuf>,
-        /// Optional `--iters` override passed to `nve_host_cxx_bench`.
+        /// Optional `--iters` override passed to `nv_host_cxx_bench`.
         #[arg(long)]
         cxx_iters: Option<u32>,
-        /// Optional `--warmup` override passed to `nve_host_cxx_bench`.
+        /// Optional `--warmup` override passed to `nv_host_cxx_bench`.
         #[arg(long)]
         cxx_warmup: Option<u32>,
         /// Web-shell `pkg/` directory containing `{studio,kitchen-sink,dev}` bundles.
         #[arg(long)]
         wasm_pkg_dir: Option<PathBuf>,
-        /// Include runtime NVE2 wire payload & native release artifact size metrics (`runtime::*`).
+        /// Include runtime NV02 wire payload & native release artifact size metrics (`runtime::*`).
         #[arg(long, default_value_t = false)]
         include_runtime: bool,
         /// Override `machine.machine_id` (defaults to detected host or `deterministic`).
@@ -134,7 +134,7 @@ pub(crate) enum BenchAction {
         /// Run Rust Criterion benchmarks when `--current run` is used.
         #[arg(long, default_value_t = false)]
         run_rust: bool,
-        /// Path to `nve_host_cxx_bench` binary when `--current run` is used.
+        /// Path to `nv_host_cxx_bench` binary when `--current run` is used.
         #[arg(long)]
         cxx_bin: Option<PathBuf>,
         /// Optional path to save the captured current snapshot when `--current run` is used.
@@ -164,7 +164,7 @@ pub(crate) enum BenchAction {
         /// Optional Criterion directory when capturing live wall-clock snapshots.
         #[arg(long)]
         criterion_dir: Option<PathBuf>,
-        /// Optional `nve_host_cxx_bench --json` file when capturing live wall-clock snapshots.
+        /// Optional `nv_host_cxx_bench --json` file when capturing live wall-clock snapshots.
         #[arg(long)]
         cxx_json: Option<PathBuf>,
         /// Optional web-shell `pkg/` directory for WASM bundle size capture.
@@ -180,7 +180,7 @@ pub(crate) enum BenchAction {
         #[arg(long)]
         machine_id: Option<String>,
     },
-    /// Validate `benchmarks/baseline.json` and `benchmarks/history.jsonl` against v2 schema & live `nve-bench` prefixes.
+    /// Validate `benchmarks/baseline.json` and `benchmarks/history.jsonl` against v2 schema & live `nativeview-bench` prefixes.
     Check {
         /// Repository root containing `packages/tools/bench/benches/`.
         #[arg(long, default_value = ".")]
@@ -334,7 +334,7 @@ pub(crate) fn cmd_bench(
         Ok(0) => {}
         Ok(code) => exit(code),
         Err(err) => {
-            eprintln!("nve bench: {err}");
+            eprintln!("nv bench: {err}");
             exit(1);
         }
     }
@@ -371,7 +371,7 @@ pub(crate) fn run_capture_cmd(out: Option<&Path>, opts: &CaptureOptions) -> Resu
     if let Some(out_path) = out {
         write_parent_and_file(out_path, &json)?;
         eprintln!(
-            "[nve bench] captured {} metrics (kind={}, machine={}) -> {}",
+            "[nv bench] captured {} metrics (kind={}, machine={}) -> {}",
             snapshot.metrics.len(),
             snapshot.kind,
             snapshot.machine.machine_id,
@@ -385,7 +385,7 @@ pub(crate) fn run_capture_cmd(out: Option<&Path>, opts: &CaptureOptions) -> Resu
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "maps CLI flags of `nve bench compare` cleanly in one place"
+    reason = "maps CLI flags of `nv bench compare` cleanly in one place"
 )]
 pub(crate) fn run_compare_cmd(
     baseline_path: &Path,
@@ -460,7 +460,7 @@ pub(crate) fn run_compare_cmd(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "maps CLI flags of `nve bench record` cleanly in one place"
+    reason = "maps CLI flags of `nv bench record` cleanly in one place"
 )]
 pub(crate) fn run_record_cmd(
     snapshot_path: Option<&Path>,

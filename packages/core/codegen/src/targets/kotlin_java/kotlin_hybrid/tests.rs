@@ -8,34 +8,34 @@ use crate::frontend::parse_hybrid_rust_spec;
 const POSITIONS: [(&str, &str); 6] = [
     (
         "struct field",
-        "#[nve_hybrid_struct]\npub struct S { pub a: T }",
+        "#[nv_hybrid_struct]\npub struct S { pub a: T }",
     ),
     (
         "module parameter",
-        "#[nve_hybrid_module(name = \"M\")]\npub trait MSpec { fn f(&self, a: T); }",
+        "#[nv_hybrid_module(name = \"M\")]\npub trait MSpec { fn f(&self, a: T); }",
     ),
     (
         "module return",
-        "#[nve_hybrid_module(name = \"M\")]\npub trait MSpec { fn f(&self) -> T; }",
+        "#[nv_hybrid_module(name = \"M\")]\npub trait MSpec { fn f(&self) -> T; }",
     ),
     (
         "view prop",
-        "#[nve_hybrid_view(name = \"V\")]\npub trait VSpec { #[prop] fn a(&self) -> T; }",
+        "#[nv_hybrid_view(name = \"V\")]\npub trait VSpec { #[prop] fn a(&self) -> T; }",
     ),
     (
         "view event",
-        "#[nve_hybrid_view(name = \"V\")]\npub trait VSpec { #[event] fn on_a(&self, a: T); }",
+        "#[nv_hybrid_view(name = \"V\")]\npub trait VSpec { #[event] fn on_a(&self, a: T); }",
     ),
     (
         "view method",
-        "#[nve_hybrid_view(name = \"V\")]\npub trait VSpec { #[method] fn f(&self, a: T) -> T; }",
+        "#[nv_hybrid_view(name = \"V\")]\npub trait VSpec { #[method] fn f(&self, a: T) -> T; }",
     ),
 ];
 
-const ALIAS: &str = "#[nve_hybrid_alias]\npub type Cam = u64;\n";
+const ALIAS: &str = "#[nv_hybrid_alias]\npub type Cam = u64;\n";
 
 fn kotlin(source: &str) -> Result<String, CodegenError> {
-    let wrapped = format!("#[nve_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n");
+    let wrapped = format!("#[nativeview_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n");
     let spec = parse_hybrid_rust_spec(&wrapped).expect("spec parses");
     spec.validate()
         .expect("the spec itself is valid: only the Kotlin target rejects it");
@@ -65,7 +65,7 @@ fn unsupported_types_are_rejected_in_every_position_and_nesting() {
             }
         }
         let source = format!(
-            "{ALIAS}#[nve_hybrid_module(name = \"M\")]\npub trait MSpec {{ fn f(&self) -> Result<{ty}, String>; }}"
+            "{ALIAS}#[nv_hybrid_module(name = \"M\")]\npub trait MSpec {{ fn f(&self) -> Result<{ty}, String>; }}"
         );
         assert_kotlin_rejects(&source, &format!("`Result<{ty}, String>` return"));
     }
@@ -88,7 +88,7 @@ fn the_same_positions_generate_for_a_supported_type() {
 #[test]
 fn boundary_integer_defaults_are_kotlin_constants() {
     let kt = kotlin(
-        "#[nve_hybrid_view(name = \"V\")]
+        "#[nv_hybrid_view(name = \"V\")]
 pub trait VSpec {
     #[prop(default = -9223372036854775808)]
     fn min_long(&self) -> i64;

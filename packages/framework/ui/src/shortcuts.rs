@@ -10,16 +10,16 @@ use dioxus_core_macro::{component, Props};
 #[cfg(feature = "overlays")]
 use dioxus_signals::CopyValue;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::hash::HashMap;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{TableAttr, TableWriter};
-pub use nve_shortcuts::{
+use nativeview_abi::hash::HashMap;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{TableAttr, TableWriter};
+pub use nativeview_shortcuts::{
     KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
     PlatformKeyStyle, ShortcutBindings, ShortcutId, ShortcutInput, ShortcutInputPolicy,
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec, Shortcuts,
 };
-use nve_store::{NodeId, Transaction};
-use nve_tables::tables::{Display, Interaction};
+use nativeview_store::{NodeId, Transaction};
+use nativeview_tables::tables::{Display, Interaction};
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
@@ -119,15 +119,15 @@ pub fn use_is_apple_platform() -> bool {
     use_platform_key_style() == PlatformKeyStyle::Apple
 }
 
-/// Root provider publishing active [`ShortcutBindings`] into the sparse 1-word `nve.shortcuts`
-/// table (so `nve-shortcuts-web`'s `InputInterceptor` calls synchronous `preventDefault()`) and
+/// Root provider publishing active [`ShortcutBindings`] into the sparse 1-word `nv.shortcuts`
+/// table (so `nativeview-shortcuts-web`'s `InputInterceptor` calls synchronous `preventDefault()`) and
 /// dispatching global keyboard shortcuts with zero allocations on the hot path.
 ///
 /// Defaults to `display: contents` so wrapping any shell adds zero layout boxes.
 #[component]
 pub fn ShortcutProvider(
     #[props(default)] platform: Option<PlatformKeyStyle>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let revision = use_signal(|| 0u64);
@@ -161,7 +161,7 @@ pub fn ShortcutProvider(
         rules: active_rules,
     });
 
-    let wrapper_style = match nve_style {
+    let wrapper_style = match nv_style {
         Some(custom) => custom,
         None => TypedStyle::new().display(Display::Contents),
     };
@@ -170,8 +170,8 @@ pub fn ShortcutProvider(
 
     rsx! {
         view {
-            nve_table: shortcuts_table,
-            nve_style: wrapper_style,
+            nv_table: shortcuts_table,
+            nv_style: wrapper_style,
             onkeydown: move |ev: KeyEvent| {
                 let data = ev.data();
                 let input = ShortcutInput {
@@ -355,7 +355,7 @@ impl ModalShortcutBarrier {
 pub fn ShortcutHint(
     spec: ShortcutSpec,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let platform = use_platform_key_style();
@@ -379,12 +379,12 @@ pub fn ShortcutHint(
             text_align: TextAlign::Center,
             opacity: 1.0,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     rsx! {
         text {
             test_id: test_id,
-            nve_style: badge_style,
+            nv_style: badge_style,
             "{label}"
         }
     }

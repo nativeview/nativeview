@@ -1,4 +1,4 @@
-//! Crash-safe append-only binary KV WAL persistence engine backed by `nve-codec` and `nve-hash`.
+//! Crash-safe append-only binary KV WAL persistence engine backed by `nativeview-codec` and `nativeview-hash`.
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -10,7 +10,7 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
-use nve_codec::ByteWriter;
+use nativeview_codec::ByteWriter;
 
 pub use crate::wal::{
     STORAGE_WAL_COMMIT_MARKER, STORAGE_WAL_FILE_EXT, STORAGE_WAL_HEADER_LEN, STORAGE_WAL_MAGIC,
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn append_frame_poisons_handle_when_rollback_fails_and_recovers_when_rollback_succeeds() {
         let dir = std::env::temp_dir().join(format!(
-            "nve_storage_engine_rollback_{}",
+            "nv_storage_engine_rollback_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

@@ -15,7 +15,7 @@ pub struct SsrRenderResult {
 }
 
 impl SsrRenderResult {
-    pub fn from_output(ssr: nve_backend_web::SsrOutput) -> Self {
+    pub fn from_output(ssr: nativeview_backend_web::SsrOutput) -> Self {
         let rule_count = ssr.rule_hashes.len();
         let rule_hashes_csv = ssr.rule_hashes.join(",");
         Self {

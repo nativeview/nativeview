@@ -1,20 +1,20 @@
-//! Declarative `[export]` section of `nve.toml` (`#[serde(deny_unknown_fields)]`) for turnkey
-//! embeddable component packaging (`nve build --target web-pkg | rn-pkg | nitro-ui-pkg`).
+//! Declarative `[export]` section of `nativeview.toml` (`#[serde(deny_unknown_fields)]`) for turnkey
+//! embeddable component packaging (`nv build --target web-pkg | rn-pkg | nitro-ui-pkg`).
 
 use serde::Deserialize;
 
 use super::{
     is_java_or_kotlin_keyword, to_pascal_case, validate_non_empty_label, validate_rel_asset_path,
-    ManifestAppInfo, ManifestError, NveManifest,
+    ManifestAppInfo, ManifestError, NvManifest,
 };
 
 pub const DEFAULT_EXPORT_SPEC_PATH: &str = "src/spec.rs";
 
-/// Validated `[export]` section of `nve.toml`.
+/// Validated `[export]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportSection {
-    /// Path (relative to the crate directory) to the Rust file carrying `#[nve_hybrid_spec]` +
-    /// `#[nve_hybrid_view]` (default: `"src/spec.rs"`).
+    /// Path (relative to the crate directory) to the Rust file carrying `#[nativeview_hybrid_spec]` +
+    /// `#[nv_hybrid_view]` (default: `"src/spec.rs"`).
     pub spec: String,
     /// Optional npm package name (defaults to sanitized lowercase kebab of the Cargo package name).
     pub package_name: Option<String>,
@@ -22,7 +22,7 @@ pub struct ExportSection {
     pub version: Option<String>,
     /// Optional Android Java/Kotlin package override (defaults to `HybridFileSpec::android_package()`).
     pub android_package: Option<String>,
-    /// Optional Swift / CocoaPods module name (defaults to `Nve<PrimaryView>` / PascalCase crate).
+    /// Optional Swift / CocoaPods module name (defaults to `Nv<PrimaryView>` / PascalCase crate).
     pub ios_module_name: Option<String>,
 }
 
@@ -122,7 +122,7 @@ fn validate_android_package(field: &'static str, value: &str) -> Result<String, 
         return Err(ManifestError::InvalidField {
             field,
             reason: format!(
-                "invalid Android package '{trimmed}' (expected dot-separated Java identifiers like `dev.nve.demo`)"
+                "invalid Android package '{trimmed}' (expected dot-separated Java identifiers like `io.github.nativeview.demo`)"
             ),
         });
     }
@@ -204,11 +204,11 @@ fn sanitize_default_npm_name(raw: &str) -> String {
     while out.ends_with('-') {
         out.pop();
     }
-    if out.is_empty() { "nve-component".to_owned() } else { out }
+    if out.is_empty() { "nv-component".to_owned() } else { out }
 }
 
-impl NveManifest {
-    /// Relative path to the `#[nve_hybrid_spec]` file for export packaging (default `"src/spec.rs"`).
+impl NvManifest {
+    /// Relative path to the `#[nativeview_hybrid_spec]` file for export packaging (default `"src/spec.rs"`).
     #[must_use]
     pub fn resolved_export_spec(&self) -> &str {
         self.export
@@ -257,11 +257,11 @@ impl NveManifest {
         let stem = primary_view.unwrap_or(&info.lib_name);
         let pascal = to_pascal_case(stem);
         if pascal.is_empty() {
-            "NveComponent".to_owned()
-        } else if pascal.starts_with("Nve") {
+            "NvComponent".to_owned()
+        } else if pascal.starts_with("Nv") {
             pascal
         } else {
-            format!("Nve{pascal}")
+            format!("Nv{pascal}")
         }
     }
 }

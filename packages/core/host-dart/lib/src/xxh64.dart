@@ -23,7 +23,7 @@ Key64 _round(Key64 acc, Key64 lane) => mul64(rotl64(add64(acc, mul64(lane, _p2))
 
 Key64 _mergeRound(Key64 acc, Key64 lane) => add64(mul64(xor64(acc, _round(Key64.zero, lane)), _p1), _p4);
 
-/// Streaming canonical XXH64 (bit-identical to Rust `nve_hash::xxh64` for any chunking).
+/// Streaming canonical XXH64 (bit-identical to Rust `nativeview_hash::xxh64` for any chunking).
 final class Xxh64Hasher {
   Xxh64Hasher([this._seed = Key64.zero])
       : _v1 = add64(add64(_seed, _p1), _p2),
@@ -124,9 +124,9 @@ final class Xxh64Hasher {
   }
 }
 
-/// One-shot canonical XXH64 (bit-identical to Rust `nve_hash::xxh64`).
+/// One-shot canonical XXH64 (bit-identical to Rust `nativeview_hash::xxh64`).
 Key64 xxh64(List<int> bytes, [Key64 seed = Key64.zero]) => (Xxh64Hasher(seed)..update(bytes)).digest();
 
-/// Identity of a UTF-8 name: `xxh64(name, 0)` (Rust `nve_hash::const_id`); throws
+/// Identity of a UTF-8 name: `xxh64(name, 0)` (Rust `nativeview_hash::const_id`); throws
 /// [BinCodecException] (`invalidUtf8`) for a name with a lone surrogate.
 Key64 constId(String name) => (Xxh64Hasher()..updateUtf8(name)).digest();

@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveSystemEnvApple",
+    name: "NativeViewSystemEnvApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveSystemEnvApple", targets: ["NveSystemEnvApple"]),
+        .library(name: "NativeViewSystemEnvApple", targets: ["NativeViewSystemEnvApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -14,13 +14,13 @@ let package = Package(
         .target(
             name: "SystemEnvHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/SystemEnvHybridAbi"
         ),
         .target(
-            name: "NveSystemEnvAppleCore",
-            path: "apple/Sources/NveSystemEnvAppleCore",
+            name: "NativeViewSystemEnvAppleCore",
+            path: "apple/Sources/NativeViewSystemEnvAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -29,24 +29,24 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveSystemEnvApple",
+            name: "NativeViewSystemEnvApple",
             dependencies: [
                 "SystemEnvHybridAbi",
-                "NveSystemEnvAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewSystemEnvAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveSystemEnvApple"
+            path: "apple/Sources/NativeViewSystemEnvApple"
         ),
         .testTarget(
-            name: "NveSystemEnvAppleTests",
+            name: "NativeViewSystemEnvAppleTests",
             dependencies: [
-                "NveSystemEnvApple",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewSystemEnvApple",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveSystemEnvAppleTests"
+            path: "apple/Tests/NativeViewSystemEnvAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

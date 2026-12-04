@@ -1,9 +1,9 @@
-//! Sparse `DragDrop` table (`nve.drag_drop`), [`DragAcceptMask`], and [`DropEffect`].
+//! Sparse `DragDrop` table (`nv.drag_drop`), [`DragAcceptMask`], and [`DropEffect`].
 //!
 //! Attached strictly on draggable sources and drop targets so non-drag nodes incur **0 bytes**
 //! of table storage overhead.
 
-use nve_store::{word_flags, NveTable, Str, WordEnum};
+use nativeview_store::{word_flags, NvTable, Str, WordEnum};
 
 word_flags! {
     /// Accepted drag payload categories packed into 5 bits.
@@ -82,16 +82,16 @@ impl DropEffect {
     }
 }
 
-/// Sparse drag-and-drop configuration & listener table (`nve.drag_drop`).
+/// Sparse drag-and-drop configuration & listener table (`nv.drag_drop`).
 ///
 /// Packs `draggable` (1 b) + `accept` (5 b) + `drop_effect` (2 b) into one 32-bit word alongside
 /// `drag_mime` (`Str`, 2 words), `drag_data` (`Str`, 2 words), and `events_word` (1 word) = 6 words.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.drag_drop",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.drag_drop",
     storage = "sparse",
     flags = "publish",
-    events = nve_abi::DragDropEvent
+    events = nativeview_abi::DragDropEvent
 )]
 pub struct DragDrop {
     #[effect(events, semantics)]

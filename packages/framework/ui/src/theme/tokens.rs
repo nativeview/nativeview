@@ -1,10 +1,10 @@
 //! Semantic token groups: color roles, typography, spacing, radius, elevation, motion, z-layers,
 //! and breakpoints. All groups are `Copy` so [`super::Theme`] lookups never allocate.
 
-use nve_abi::ColorRgba;
-use nve_interop::traits::{SizeClass, TextScale, UiDensity};
-use nve_store::Rgba;
-use nve_tables::tables::BoxShadow;
+use nativeview_abi::ColorRgba;
+use nativeview_interop::traits::{SizeClass, TextScale, UiDensity};
+use nativeview_store::Rgba;
+use nativeview_tables::tables::BoxShadow;
 
 use super::scale::Tone;
 

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-host-services`: `ByteWriter` / `ByteReader` binary framing.
+//! Criterion micro-benchmarks for `nativeview-host-services`: `ByteWriter` / `ByteReader` binary framing.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,7 +8,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_host_services::{ByteReader, ByteWriter, MAX_PAYLOAD_BYTES};
+    use nativeview_host_services::{ByteReader, ByteWriter, MAX_PAYLOAD_BYTES};
 
     fn bench_bin_codec(c: &mut Criterion) {
         c.bench_function("host_services_bin_roundtrip", |b| {
@@ -18,7 +18,7 @@ mod native {
                 w.write_u64(black_box(1_700_000_000));
                 w.write_bool(true);
                 w.write_f32(black_box(2.0));
-                w.write_str(black_box("nve://workspace/project/42"))
+                w.write_str(black_box("nv://workspace/project/42"))
                     .expect("valid bench string write");
                 let bytes = w.into_bytes();
 

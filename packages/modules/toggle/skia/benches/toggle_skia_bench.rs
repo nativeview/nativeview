@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-toggle-skia`: standalone switch painting and child-defer
+//! Criterion micro-benchmarks for `nativeview-toggle-skia`: standalone switch painting and child-defer
 //! fast path.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-    use nve_toggle::Toggle;
-    use nve_toggle_skia::ToggleSkiaSystem;
+    use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_toggle::Toggle;
+    use nativeview_toggle_skia::ToggleSkiaSystem;
     use skia_safe::surfaces;
 
     fn bench_toggle_skia_paint(c: &mut Criterion) {

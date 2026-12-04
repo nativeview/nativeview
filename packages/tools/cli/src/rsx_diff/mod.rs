@@ -29,7 +29,7 @@ pub(crate) mod fixture;
 #[cfg(test)]
 mod tests;
 
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 
 pub use cache::RsxWatchCache;
 use patch::TypedRsxPatch;

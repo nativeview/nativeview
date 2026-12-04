@@ -1,5 +1,5 @@
 [package]
-name = "nve-dioxus"
+name = "nativeview-dioxus"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,21 +9,21 @@ default = ["subsecond"]
 subsecond = ["dioxus-core/subsecond"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { version = "0.1.0", path = "../engine", default-features = false }
-nve-host-services = { workspace = true }
-nve-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["traits", "reconcile"] }
-nve-store = { workspace = true }
-nve-dioxus-macros = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-host-services = { workspace = true }
+nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["traits", "reconcile"] }
+nativeview-store = { workspace = true }
+nativeview-dioxus-macros = { workspace = true }
 dioxus-core = { version = "0.7.10", default-features = false }
 dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-nve-runtime = { workspace = true }
+nativeview-runtime = { workspace = true }
 
 [[bench]]
 name = "dioxus_bench"
@@ -38,7 +38,7 @@ name = "shared_atom_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

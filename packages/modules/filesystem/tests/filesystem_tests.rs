@@ -1,25 +1,25 @@
 use std::sync::{Arc, Mutex};
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_filesystem::spec::wire::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_filesystem::spec::wire::{
     dispatch_filesystem_wire, dispatch_filesystem_wire_async, WireFilesystemClient,
 };
-use nve_filesystem::spec::{
+use nativeview_filesystem::spec::{
     FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
 };
-use nve_filesystem::{
+use nativeview_filesystem::{
     box_filesystem_backend_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
     FilesystemBackend, MemoryFilesystem, NativeFilesystem, SaveFileOptions, StandardPathKind,
-    METHOD_PICK_FILES, METHOD_SAVE_FILE, METHOD_STANDARD_PATH, NVE_MOD_FILESYSTEM_SERVICE_ID,
+    METHOD_PICK_FILES, METHOD_SAVE_FILE, METHOD_STANDARD_PATH, NV_MOD_FILESYSTEM_SERVICE_ID,
 };
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
 struct GenAdapter(Arc<MemoryFilesystem>);
 
 impl GeneratedFilesystemBackend for GenAdapter {
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
-        self.0.standard_path(kind).map_err(NveModStatus::from)
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
+        self.0.standard_path(kind).map_err(NvModStatus::from)
     }
 }
 
@@ -27,18 +27,18 @@ impl FilesystemAsyncBackend for GenAdapter {
     fn pick_files(
         &self,
         opts: FilePickerOptions,
-        on_done: Box<dyn FnOnce(Result<Vec<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.pick_files(&opts).map_err(NveModStatus::from));
+        on_done(self.0.pick_files(&opts).map_err(NvModStatus::from));
         None
     }
 
     fn save_file(
         &self,
         opts: SaveFileOptions,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.save_file(&opts).map_err(NveModStatus::from));
+        on_done(self.0.save_file(&opts).map_err(NvModStatus::from));
         None
     }
 }
@@ -53,7 +53,7 @@ impl ByteTransport for DirectWireLoopback {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id != NVE_MOD_FILESYSTEM_SERVICE_ID.0 {
+        if service_id != NV_MOD_FILESYSTEM_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
         dispatch_filesystem_wire(&self.0, method_id, req, on_reply)
@@ -66,7 +66,7 @@ impl ByteTransport for DirectWireLoopback {
         req: &[u8],
         on_done: TransportDoneFn,
     ) {
-        if service_id != NVE_MOD_FILESYSTEM_SERVICE_ID.0 {
+        if service_id != NV_MOD_FILESYSTEM_SERVICE_ID.0 {
             on_done(Err(TransportError::Unsupported));
             return;
         }
@@ -77,7 +77,7 @@ impl ByteTransport for DirectWireLoopback {
 fn await_pick(
     backend: &impl FilesystemAsyncBackend,
     opts: FilePickerOptions,
-) -> Result<Vec<String>, NveModStatus> {
+) -> Result<Vec<String>, NvModStatus> {
     let slot = Arc::new(Mutex::new(None));
     let slot_c = Arc::clone(&slot);
     let _ = backend.pick_files(
@@ -95,7 +95,7 @@ fn await_pick(
 fn await_save(
     backend: &impl FilesystemAsyncBackend,
     opts: SaveFileOptions,
-) -> Result<Option<String>, NveModStatus> {
+) -> Result<Option<String>, NvModStatus> {
     let slot = Arc::new(Mutex::new(None));
     let slot_c = Arc::clone(&slot);
     let _ = backend.save_file(
@@ -139,9 +139,9 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     };
     let save_opts = SaveFileOptions {
         title: Some("Export Scene".into()),
-        default_name: Some("scene.nve".into()),
+        default_name: Some("scene.nv".into()),
         initial_dir: None,
-        filters: vec![FileFilter::new("NVE Binary", ["nve"])],
+        filters: vec![FileFilter::new("NV Binary", ["nv"])],
     };
 
     assert_eq!(
@@ -168,7 +168,7 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     fs_mem.set_pick_files_result(Err(ServiceError::Cancelled));
     assert_eq!(
         await_pick(&direct, pick_opts.clone()),
-        Err(NveModStatus::Cancelled)
+        Err(NvModStatus::Cancelled)
     );
     fs_mem.set_pick_files_result(Ok(vec!["/mem/documents/sample.txt".into()]));
     assert_eq!(
@@ -205,14 +205,14 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     }
 
     // Prefix truncation + PRNG fuzz on generated wire codecs and dispatchers.
-    let valid_picker = nve_abi::codec::with_stack_writer::<512, _>(
-        |w| nve_abi::codec::NveEncode::encode(&pick_opts, w),
+    let valid_picker = nativeview_abi::codec::with_stack_writer::<512, _>(
+        |w| nativeview_abi::codec::NvEncode::encode(&pick_opts, w),
         |b| b.to_vec(),
     )
     .unwrap();
     for len in 0..valid_picker.len() {
-        let mut r = nve_abi::codec::ByteReader::new(&valid_picker[..len]);
-        assert!(<FilePickerOptions as nve_abi::codec::NveDecode>::decode(&mut r).is_err());
+        let mut r = nativeview_abi::codec::ByteReader::new(&valid_picker[..len]);
+        assert!(<FilePickerOptions as nativeview_abi::codec::NvDecode>::decode(&mut r).is_err());
     }
     let adapter = GenAdapter(fs_mem);
     let mut seed: u64 = 0xF11E_5757_5EED_0002;

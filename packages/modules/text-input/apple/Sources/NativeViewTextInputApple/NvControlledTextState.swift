@@ -1,0 +1,336 @@
+import Foundation
+import NativeViewHost
+
+/// Outbound NV action emitted by ``NvControlledTextState``.
+public enum NvTextInputAction: Equatable, Sendable {
+    case focus
+    case blur
+    case compositionStart(String)
+    case compositionUpdate(String)
+    case compositionEnd(String)
+    case textChange(String)
+    case submit(String)
+
+    /// Generated `nv.text_input` event discriminant for text-input table events (`nil` for
+    /// interaction-table `.focus`/`.blur` actions).
+    public var textInputEvent: NvTextInputTables.TextInput.Event? {
+        switch self {
+        case .focus, .blur: return nil
+        case .textChange: return .change
+        case .submit: return .submit
+        case .compositionStart: return .compositionStart
+        case .compositionUpdate: return .compositionUpdate
+        case .compositionEnd: return .compositionEnd
+        }
+    }
+
+    /// Appends this action as a wire-ready event into `batch`, routing `nv.text_input` actions
+    /// through `EventBatchBuilder.pushTableEventText` with generated `NvTextInputTables` constants.
+    public func push(into batch: inout EventBatchBuilder, surface: UInt32, node: NodeId, timestamp: UInt64) {
+        switch self {
+        case .focus:
+            batch.pushFocus(surface: surface, node: node.raw, timestamp: timestamp)
+        case .blur:
+            batch.pushBlur(surface: surface, node: node.raw, timestamp: timestamp)
+        case let .textChange(text),
+             let .submit(text),
+             let .compositionStart(text),
+             let .compositionUpdate(text),
+             let .compositionEnd(text):
+            if let ev = textInputEvent {
+                batch.pushTableEventText(
+                    table: NvTextInputTables.TextInput.key,
+                    surface: surface,
+                    node: node.raw,
+                    timestamp: timestamp,
+                    event: ev.rawValue,
+                    text: text
+                )
+            }
+        }
+    }
+}
+
+/// Platform-agnostic controlled-text + IME composition state machine shared across AppKit, UIKit,
+/// and SwiftUI `nv.text_input` leaves:
+/// - Never clobbers active CJK / dead-key marked-text preedit during app re-renders.
+/// - Suppresses echoes of in-flight user edits (32-entry FIFO) so async / paired responses never
+///   fight the user's caret or newer typing.
+/// - Supports `nv.text_input.value_gen` generation bumps to force explicit app-side value resets
+///   even when the published string matches the prior `appValue`.
+/// - Emits balanced `CompositionStart` / `CompositionUpdate` / `CompositionEnd` transitions,
+///   suppresses `Change` and `Submit` during active composition, and closes active composition
+///   cleanly on blur.
+public final class NvControlledTextState {
+    public static let maxInFlight = 32
+
+    public private(set) var appValue: String = ""
+    public private(set) var dispatched: String = ""
+    public private(set) var lastValueGen: UInt32 = 0
+    public private(set) var isSynced = false
+    public private(set) var isWritingFromHost = false
+    public private(set) var isComposing = false
+    public private(set) var compositionText: String = ""
+    public private(set) var isFocused = false
+
+    private var inFlight: [String] = []
+    private var preCompositionText: String = ""
+    private var pendingAppValue: String?
+    private var pendingValueGen: UInt32?
+
+    public init() {}
+
+    /// Runs `body` while host programmatic text writes are ignored by user-edit callbacks.
+    public func withHostWrite<R>(_ body: () -> R) -> R {
+        let prev = isWritingFromHost
+        isWritingFromHost = true
+        defer { isWritingFromHost = prev }
+        return body()
+    }
+
+    /// Records `value` as pending until a deferred IME reconciliation runs.
+    public func deferAppValue(_ value: String, valueGen: UInt32? = nil) {
+        pendingAppValue = value
+        pendingValueGen = valueGen
+    }
+
+    /// Reconciles an IME composition that ended natively without firing a text-change callback.
+    public func reconcileEndedCompositionIfNeeded(
+        currentText: String,
+        hasMarkedText: Bool
+    ) -> [NvTextInputAction] {
+        guard !hasMarkedText && isComposing else { return [] }
+        return handleUserEdit(newText: currentText, hasMarkedText: false, markedText: nil)
+    }
+
+    /// Decides whether the native control should overwrite its displayed text with `value`.
+    public func shouldApplyAppValue(
+        _ value: String,
+        currentShownText: String,
+        hasMarkedText: Bool
+    ) -> Bool {
+        shouldApplyAppValue(value, valueGen: lastValueGen, currentShownText: currentShownText, hasMarkedText: hasMarkedText)
+    }
+
+    /// Generation-aware publish sync using an explicit app-reset counter (`valueGen`).
+    ///
+    /// IMPORTANT: `valueGen` is strictly an explicit app-reset counter — never feed a per-mutation
+    /// echo counter that bumps on ordinary user-edit echoes. As defense-in-depth, if `value`
+    /// differs from `appValue` and matches an in-flight user edit, that lagging echo is absorbed
+    /// without clobbering newer user typing.
+    public func shouldApplyAppValue(
+        _ value: String,
+        valueGen: UInt32,
+        currentShownText: String,
+        hasMarkedText: Bool
+    ) -> Bool {
+        if hasMarkedText {
+            pendingAppValue = value
+            pendingValueGen = valueGen
+            return false
+        }
+        if isComposing {
+            isComposing = false
+            compositionText = ""
+            preCompositionText = ""
+        }
+        pendingAppValue = nil
+        pendingValueGen = nil
+
+        if isSynced && valueGen != lastValueGen {
+            lastValueGen = valueGen
+            if value != appValue, let echoIndex = inFlight.firstIndex(of: value) {
+                inFlight.removeFirst(echoIndex + 1)
+                appValue = value
+                return false
+            }
+            dispatched = value
+            inFlight.removeAll(keepingCapacity: true)
+            appValue = value
+            return value != currentShownText
+        }
+        lastValueGen = valueGen
+
+        if isSynced && value == appValue {
+            return false
+        }
+        var shouldWrite = false
+        if let echoIndex = inFlight.firstIndex(of: value) {
+            inFlight.removeFirst(echoIndex + 1)
+        } else if !isSynced || value != currentShownText {
+            dispatched = value
+            inFlight.removeAll(keepingCapacity: true)
+            shouldWrite = true
+        }
+        appValue = value
+        isSynced = true
+        return shouldWrite
+    }
+
+    /// Processes a native text-change or marked-text update and returns ordered NV actions.
+    public func handleUserEdit(
+        newText: String,
+        hasMarkedText: Bool,
+        markedText: String?
+    ) -> [NvTextInputAction] {
+        guard !isWritingFromHost else { return [] }
+
+        if hasMarkedText {
+            let preedit = markedText ?? ""
+            if !isComposing {
+                isComposing = true
+                preCompositionText = dispatched
+                compositionText = preedit
+                return [.compositionStart(preedit)]
+            }
+            if preedit != compositionText {
+                compositionText = preedit
+                return [.compositionUpdate(preedit)]
+            }
+            return []
+        }
+
+        var actions: [NvTextInputAction] = []
+        if isComposing {
+            isComposing = false
+            let committed = committedSegment(from: preCompositionText, to: newText)
+            compositionText = ""
+            preCompositionText = ""
+            actions.append(.compositionEnd(committed))
+        }
+        if newText != dispatched {
+            dispatched = newText
+            pendingAppValue = nil
+            pendingValueGen = nil
+            if inFlight.count >= Self.maxInFlight { inFlight.removeFirst() }
+            inFlight.append(newText)
+            actions.append(.textChange(newText))
+        }
+        return actions
+    }
+
+    /// Shared edit-reconciliation path across AppKit / UIKit coordinators.
+    public func processNativeEdit(
+        currentText: String,
+        hasMarkedText: Bool,
+        markedText: String?,
+        maxLength: Int,
+        isSynchronous: Bool,
+        dispatch: ([NvTextInputAction]) -> Void,
+        readAppValue: () -> String?,
+        readValueGen: (() -> UInt32?)? = nil,
+        writeText: (String) -> Void
+    ) {
+        guard !isWritingFromHost else { return }
+        var current = currentText
+        if !hasMarkedText, maxLength > 0, current.count > maxLength {
+            current = String(current.prefix(maxLength))
+            withHostWrite { writeText(current) }
+        }
+        let actions = handleUserEdit(newText: current, hasMarkedText: hasMarkedText, markedText: markedText)
+        let emittedTextChange = actions.contains {
+            if case .textChange = $0 { return true }
+            return false
+        }
+        if !actions.isEmpty { dispatch(actions) }
+        if isSynchronous, emittedTextChange, !hasMarkedText,
+           let answer = readAppValue(),
+           let writeBack = reconcileSynchronousAnswer(
+               appValue: answer,
+               valueGen: readValueGen?(),
+               hasMarkedText: false
+           )
+        {
+            withHostWrite { writeText(writeBack) }
+            return
+        }
+        if !hasMarkedText, !emittedTextChange, let deferred = pendingAppValue {
+            let deferredGen = pendingValueGen ?? lastValueGen
+            pendingAppValue = nil
+            pendingValueGen = nil
+            if shouldApplyAppValue(deferred, valueGen: deferredGen, currentShownText: current, hasMarkedText: false) {
+                withHostWrite { writeText(deferred) }
+            }
+        }
+    }
+
+    /// Reconciles a synchronous app's post-dispatch value (and optional explicit reset `valueGen`):
+    /// returns the value to write back when the app transformed or rejected the edit, else `nil`.
+    public func reconcileSynchronousAnswer(
+        appValue answer: String,
+        valueGen: UInt32? = nil,
+        hasMarkedText: Bool
+    ) -> String? {
+        if hasMarkedText || isComposing {
+            pendingAppValue = answer
+            pendingValueGen = valueGen
+            return nil
+        }
+        pendingAppValue = nil
+        pendingValueGen = nil
+        if let valueGen {
+            lastValueGen = valueGen
+        }
+        isSynced = true
+        inFlight.removeAll(keepingCapacity: true)
+        appValue = answer
+        if answer != dispatched {
+            dispatched = answer
+            return answer
+        }
+        return nil
+    }
+
+    /// Emits `.submit` only when native IME has no marked text.
+    public func handleSubmit(currentText: String, hasMarkedText: Bool) -> NvTextInputAction? {
+        guard !hasMarkedText else { return nil }
+        if isComposing {
+            isComposing = false
+            compositionText = ""
+            preCompositionText = ""
+        }
+        return .submit(currentText)
+    }
+
+    /// Full action sequence for Return/Submit: reconciles any silently ended composition first.
+    public func handleSubmitActions(currentText: String, hasMarkedText: Bool) -> [NvTextInputAction] {
+        guard !hasMarkedText else { return [] }
+        var actions = reconcileEndedCompositionIfNeeded(currentText: currentText, hasMarkedText: false)
+        actions.append(.submit(currentText))
+        return actions
+    }
+
+    /// Emits `.focus` / `.blur` only on state transitions; closes active composition on blur.
+    public func handleFocusChange(_ focused: Bool) -> [NvTextInputAction] {
+        guard focused != isFocused else { return [] }
+        isFocused = focused
+        if focused {
+            return [.focus]
+        }
+        var actions: [NvTextInputAction] = []
+        if isComposing {
+            isComposing = false
+            compositionText = ""
+            preCompositionText = ""
+            actions.append(.compositionEnd(""))
+        }
+        actions.append(.blur)
+        return actions
+    }
+
+    private func committedSegment(from before: String, to after: String) -> String {
+        guard after != before else { return "" }
+        let a = Array(before)
+        let b = Array(after)
+        var prefix = 0
+        while prefix < a.count && prefix < b.count && a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < (a.count - prefix) && suffix < (b.count - prefix)
+            && a[a.count - 1 - suffix] == b[b.count - 1 - suffix]
+        {
+            suffix += 1
+        }
+        let end = b.count - suffix
+        return end > prefix ? String(b[prefix..<end]) : ""
+    }
+}

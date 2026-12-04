@@ -1,4 +1,4 @@
-//! Complete accessible component catalog built on `nve-dioxus`.
+//! Complete accessible component catalog built on `nativeview-dioxus`.
 
 pub(crate) mod control_chrome;
 #[cfg(feature = "overlays")]

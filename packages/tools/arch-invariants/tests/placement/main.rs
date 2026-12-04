@@ -8,28 +8,28 @@ mod lexer;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nve_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind, BACKEND_SUBMODULES};
-use nve_arch_invariants::placement::backend_tree::BackendTree;
-use nve_arch_invariants::placement::capability_names::{
+use nativeview_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind, BACKEND_SUBMODULES};
+use nativeview_arch_invariants::placement::backend_tree::BackendTree;
+use nativeview_arch_invariants::placement::capability_names::{
     capability_tokens, check_capability_names, file_hits, module_dirs, CAPABILITY_NAME_EXCEPTIONS,
 };
-use nve_arch_invariants::placement::host_policy::{
+use nativeview_arch_invariants::placement::host_policy::{
     check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE,
     POLICY_SCAN_ROOTS,
 };
-use nve_arch_invariants::placement::loc_ratchet::{
+use nativeview_arch_invariants::placement::loc_ratchet::{
     check_loc_ceilings, LOC_SLACK,
 };
-use nve_arch_invariants::placement::policy_constants::{
+use nativeview_arch_invariants::placement::policy_constants::{
     check_policy_constants, constant_hits, PolicyConstantException, POLICY_CONSTANT_EXCEPTIONS,
 };
-use nve_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
-use nve_cli::policy_registry::POLICIES;
-use nve_arch_invariants::placement::{identifier_words, live};
-use nve_arch_invariants::rust_modules::RustFileKinds;
-use nve_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
-use nve_arch_invariants::source_lexer::{strip_path, Strip};
-use nve_arch_invariants::{assert_no_violations, repo_index, Violation};
+use nativeview_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
+use nativeview_cli::policy_registry::POLICIES;
+use nativeview_arch_invariants::placement::{identifier_words, live};
+use nativeview_arch_invariants::rust_modules::RustFileKinds;
+use nativeview_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
+use nativeview_arch_invariants::source_lexer::{strip_path, Strip};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, Violation};
 
 fn live_tree() -> &'static BackendTree {
     static TREE: std::sync::OnceLock<BackendTree> = std::sync::OnceLock::new();
@@ -85,8 +85,8 @@ fn backend_allowlist_rejects_drift() {
     let mut table: Vec<BackendSubmodule> = BACKEND_SUBMODULES.to_vec();
     let ht = table.iter_mut().find(|e| e.krate == "skia" && e.path == "hit_test.rs").expect("skia hit_test.rs is allowlisted");
     ht.kind = SubmoduleKind::Pending {
-        slice: nve_arch_invariants::placement::Slice::S7,
-        target: "nve-layout",
+        slice: nativeview_arch_invariants::placement::Slice::S7,
+        target: "nativeview-layout",
         loc: 1,
     };
     table.push(BackendSubmodule { krate: "web", path: "probe.rs", kind: SubmoduleKind::PlatformGlue, why: "binds the image cache to the DOM" });
@@ -121,7 +121,7 @@ fn capability_names_reject_drift() {
         macro_rules! deep_link_probe { () => {} }
         impl Foo { fn haptics_tick(&self) {} const CANVAS_MAX: u8 = 0; }
         trait Bar { fn storage_key(&self); }
-        extern "C" { fn nve_clipboard_read(); }
+        extern "C" { fn nv_clipboard_read(); }
         #[cfg(test)] mod golden_probe { pub struct GoldenThing; }
         #[cfg(test)] fn golden_helper() {}
         pub struct RetainedTvLikeName;
@@ -134,7 +134,7 @@ fn capability_names_reject_drift() {
         names,
         BTreeSet::from([
             "HapticsEngine", "ImageCacheState", "PrivateGamepadHelper", "inspector_overlay", "nested_golden", "LRU_SLOTS",
-            "TV_REMOTE", "GoldenRows", "deep_link_probe", "haptics_tick", "CANVAS_MAX", "storage_key", "nve_clipboard_read",
+            "TV_REMOTE", "GoldenRows", "deep_link_probe", "haptics_tick", "CANVAS_MAX", "storage_key", "nv_clipboard_read",
             "RetainedTvLikeName", "image_cache2",
         ]),
         "every named item kind is checked; cfg(test) items are not"
@@ -193,10 +193,10 @@ fn loc_ratchet_rejects_drift() {
 fn production_loc_excludes_tests_comments_and_generated() {
     let rust = RustFileKinds::default();
     for rel in [
-        "hosts/qt-shell/NveQtHost.cpp",
-        "hosts/qt-shell/NveQtHost.cxx",
+        "hosts/qt-shell/NvQtHost.cpp",
+        "hosts/qt-shell/NvQtHost.cxx",
         "hosts/qt-shell/a.inl",
-        "hosts/swiftui-kit/Sources/NveSwiftUI/X.swift",
+        "hosts/swiftui-kit/Sources/NativeViewSwiftUI/X.swift",
         "packages/core/host-dart/lib/a.dart",
         "packages/core/host-ts/src/a.mts",
         "hosts/web-shell/src/a.cjs",
@@ -207,14 +207,14 @@ fn production_loc_excludes_tests_comments_and_generated() {
     }
     for rel in [
         "hosts/qt-shell/tests/a.cpp",
-        "hosts/swiftui-kit/Tests/NveSwiftUITests/A.swift",
+        "hosts/swiftui-kit/Tests/NativeViewSwiftUITests/A.swift",
         "hosts/web-shell/e2e/run_e2e.mjs",
         "packages/core/host-dart/test/a_test.dart",
         "hosts/compose-kit/src/test/kotlin/A.kt",
-        "hosts/compose-kit/src/test/resources/export-specs/nve_counter_card.rs",
+        "hosts/compose-kit/src/test/resources/export-specs/nv_counter_card.rs",
         "hosts/compose-kit/build.gradle.kts",
-        "packages/core/host-cxx/include/nve/x.generated.hpp",
-        "packages/core/host-java/src/main/java/dev/nve/host/generated/A.java",
+        "packages/core/host-cxx/include/nv/x.generated.hpp",
+        "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/A.java",
         "hosts/skia-shell/tests/input_tests.rs",
         "hosts/qt-shell/CMakeLists.txt",
     ] {
@@ -242,7 +242,7 @@ fn host_policy_constants_single_source() {
     assert_no_violations("[INV:host-policy-single-source] constants", &live::check_host_policy_constants(repo_index(), POLICIES));
 }
 
-/// [INV:host-policy-single-source] every listed consumer of an `nve_policy!` family mentions every
+/// [INV:host-policy-single-source] every listed consumer of an `nv_policy!` family mentions every
 /// generated symbol of it, outside the central counted gaps.
 #[test]
 fn host_policy_consumers_read_every_symbol() {
@@ -256,18 +256,18 @@ fn host_policy_consumers_read_every_symbol() {
 fn host_policy_reads_reject_unread_symbols() {
     let live = scan_policy_consumer_sources(repo_index(), POLICIES);
     assert!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &live).is_empty());
-    let swift = "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift";
+    let swift = "packages/modules/linking/apple/Sources/NativeViewLinkingApple/AppleLinkingHost.swift";
     let (_, text) = live.iter().find(|(r, _)| r == swift).expect("Swift linking leaf is a consumer source");
-    let local = text.replace("NveDeepLinkPolicy.maxUrlBytes", "maxUrlBytes");
+    let local = text.replace("NvDeepLinkPolicy.maxUrlBytes", "maxUrlBytes");
     assert_ne!(&local, text, "the leaf reads the generated cap");
     let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { local.clone() } else { t.clone() })).collect();
     let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated);
     assert!(
-        v.len() == 1 && v[0].snippet == "MAX_URL_BYTES" && v[0].reason.contains("NveDeepLinkPolicy.maxUrlBytes"),
+        v.len() == 1 && v[0].snippet == "MAX_URL_BYTES" && v[0].reason.contains("NvDeepLinkPolicy.maxUrlBytes"),
         "[INV:host-policy-single-source] an unread symbol must fail: {:?}",
         reasons(&v)
     );
-    let commented = strip_path(swift, &format!("{local}\n// NveDeepLinkPolicy.maxUrlBytes\nlet s = \"NveDeepLinkPolicy.maxUrlBytes\"\n"), Strip::CommentsAndStrings).expect("swift");
+    let commented = strip_path(swift, &format!("{local}\n// NvDeepLinkPolicy.maxUrlBytes\nlet s = \"NvDeepLinkPolicy.maxUrlBytes\"\n"), Strip::CommentsAndStrings).expect("swift");
     let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { commented.clone() } else { t.clone() })).collect();
     assert_eq!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated).len(), 1, "comments and strings are no read");
 
@@ -278,7 +278,7 @@ fn host_policy_reads_reject_unread_symbols() {
             (
                 r.clone(),
                 if r.starts_with(gap.consumer) {
-                    format!("{t}\nint x = NVE_{};\n", gap.name)
+                    format!("{t}\nint x = NV_{};\n", gap.name)
                 } else {
                     t.clone()
                 },
@@ -302,7 +302,7 @@ pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
 /// and generated reads do not.
 #[test]
 fn host_policy_rejects_copies() {
-    let class = stripped("hosts/gtk-shell/NveGtkQueue.hpp", "class PendingUrlQueue final {\n};\n");
+    let class = stripped("hosts/gtk-shell/NvGtkQueue.hpp", "class PendingUrlQueue final {\n};\n");
     let v = check_policy_families(POLICY_FAMILIES, &[], &class);
     assert!(
         v.iter().any(|v| v.reason.contains("`deep-link-queue`") && v.line == 1),
@@ -329,7 +329,7 @@ fn host_policy_rejects_copies() {
     assert_eq!(hits("let kMaxPendingUrls: Int = 16\n"), [("MAX_PENDING_URLS", 1)]);
     assert_eq!(hits("let failedDecodeRetryMs = 2000\n"), [("FAILED_DECODE_RETRY_MS", 1)]);
     assert_eq!(hits("let buckets = [96, 192, 384, 768]\n"), [("IMAGE_DECODE_BUCKETS", 1)]);
-    assert!(hits("let retry = NveImageCachePolicy.failedDecodeRetryMs / 1000\n").is_empty());
+    assert!(hits("let retry = NvImageCachePolicy.failedDecodeRetryMs / 1000\n").is_empty());
     assert!(hits("// maxUrlBytes = 8192\nlet s = \"maxUrlBytes = 8192\"\n").is_empty());
     assert!(hits("let kClipboardRetryDelayMs = 5\nlet pendingJobs = 0\nlet maxShadow = 4096\n").is_empty());
     assert!(hits("cache(64, 32 * 1024 * 1024)\n").is_empty(), "common values are no bucket table");

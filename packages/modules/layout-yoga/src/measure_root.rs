@@ -7,10 +7,10 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use nve_layout::{SizeConstraints, SurfaceMeasure};
-use nve_store::{NodeId, NodeStore};
+use nativeview_layout::{SizeConstraints, SurfaceMeasure};
+use nativeview_store::{NodeId, NodeStore};
 
-use crate::ffi::{nve_yg_config_set_point_scale_factor, nve_yg_node_measure_layout};
+use crate::ffi::{nv_yg_config_set_point_scale_factor, nv_yg_node_measure_layout};
 use crate::real::YogaLayoutEngine;
 
 #[inline]
@@ -50,12 +50,12 @@ pub(crate) fn measure_root_dry_run(
     // Hoisted roots stay out of every dry-run child list (`exclude_overlay_from_dom_parent`).
     let _ = scratch
         .top_layer
-        .refresh(store, root, &nve_layout::DisplayEnv::default());
+        .refresh(store, root, &nativeview_layout::DisplayEnv::default());
     let scale = engine.last_pass.map_or(1.0, |(_, _, _, s)| s);
     // SAFETY: `scratch.config` is a live owned `YGConfigRef`; initializes scale factor even when
     // `measure_root` runs before the first `compute_layout`.
     unsafe {
-        nve_yg_config_set_point_scale_factor(scratch.config, scale);
+        nv_yg_config_set_point_scale_factor(scratch.config, scale);
     }
     scratch.sync_subtree_if_unseen(store, root);
     scratch.typo_dirty = true;
@@ -72,9 +72,9 @@ pub(crate) fn measure_root_dry_run(
             &scratch.measurer_panicked,
         );
         // SAFETY: `root_yg` and all descendants live inside `scratch` for the duration of this
-        // call; `_scope` holds shared borrows until after `nve_yg_node_measure_layout` returns.
+        // call; `_scope` holds shared borrows until after `nv_yg_node_measure_layout` returns.
         unsafe {
-            nve_yg_node_measure_layout(
+            nv_yg_node_measure_layout(
                 root_yg,
                 constraints.min_w,
                 constraints.max_w,

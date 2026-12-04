@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use dioxus_core::{consume_context, provide_context, try_consume_context};
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 
 use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition, RouterState};
@@ -526,7 +526,7 @@ pub fn Link<R: Routable>(
     to: R,
     #[props(default)] replace: bool,
     #[props(default)] modal: bool,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] accessibility_hint: Option<String>,
@@ -546,7 +546,7 @@ pub fn Link<R: Routable>(
             accessibility_label: "{label}",
             accessibility_hint: "{hint}",
             test_id: test_id,
-            nve_style: nve_style,
+            nv_style: nv_style,
             onpress: move |_| {
                 if modal {
                     let _ = nav.open_modal(target.clone());

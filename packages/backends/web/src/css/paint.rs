@@ -1,15 +1,15 @@
 //! Visual, scroll, typography, and compositor CSS emission for `NodeStore` word tables.
 
 use crate::css::{Keyword, WriteCss};
-use nve_abi::num::{write_i64, write_u64};
-use nve_abi::ColorRgba;
-use nve_tables::tables::{
+use nativeview_abi::num::{write_i64, write_u64};
+use nativeview_abi::ColorRgba;
+use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Interaction, Isolation,
     Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, Scroll, ScrollAxes,
     Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography, UserSelect,
     Visibility, Visual, WhiteSpace, WordBreak,
 };
-use nve_store::{NodeId, NodeStore, Rgba};
+use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use super::write_compact_num;
 
@@ -234,7 +234,7 @@ pub(super) fn write_visual_and_typography_css(
 }
 
 #[inline]
-fn write_visual_compositor_decls(v: nve_tables::tables::VisualRef<'_>, out: &mut String) {
+fn write_visual_compositor_decls(v: nativeview_tables::tables::VisualRef<'_>, out: &mut String) {
     if is_translucent_opacity(v.opacity()) {
         out.push_str("opacity:");
         write_compact_num(v.opacity().clamp(0.0, 1.0), out);
@@ -272,8 +272,8 @@ pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
     out.push(';');
 }
 
-pub fn write_transform_css(tf: nve_tables::tables::TransformRef<'_>, out: &mut String) {
-    let tf = nve_tables::transform::Transform2D {
+pub fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out: &mut String) {
+    let tf = nativeview_tables::transform::Transform2D {
         translate_x: tf.translate_x(),
         translate_y: tf.translate_y(),
         scale_x: tf.scale_x(),

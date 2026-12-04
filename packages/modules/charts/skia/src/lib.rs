@@ -1,27 +1,27 @@
-//! Skia adapter for `nve-charts` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-charts` (`SkiaTableSystem`).
 //!
 //! Paints Bar/StackedBar, Line/Area/Sparkline, Squarified Treemap, and Heatmap charts natively
-//! onto [`PluginCanvas`] using `nve_charts::geometry` and `PluginCanvas::{measure_text, draw_text}`.
+//! onto [`PluginCanvas`] using `nativeview_charts::geometry` and `PluginCanvas::{measure_text, draw_text}`.
 //! Recorded once into `PluginPictureCache` so warm frames replay with zero heap allocations.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
-use nve_charts::axes::{AxisLayout, PlotRect, select_x_tick_indices, truncate_label};
-use nve_charts::geometry::{
+use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
+use nativeview_charts::axes::{AxisLayout, PlotRect, select_x_tick_indices, truncate_label};
+use nativeview_charts::geometry::{
     category_count, compute_bar_rects, compute_chart_frame, compute_heatmap_layout,
     compute_line_series, compute_treemap_for_spec, compute_value_axis, line_x_at,
 };
-use nve_charts::{
+use nativeview_charts::{
     AXIS_Y, Chart, ChartKind, ChartPalette, ChartSelection, ChartSpec, chart_selection_of,
     treemap_pill_vertical,
 };
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
 use skia_safe::{
     ClipOp, Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathEffect, RRect, Rect,
 };
 
-/// `SkiaTableSystem` plugin drawing [`Chart`] (`nve.chart`) nodes natively via Skia.
+/// `SkiaTableSystem` plugin drawing [`Chart`] (`nv.chart`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ChartSkiaSystem;
 

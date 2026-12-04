@@ -1,10 +1,10 @@
-//! Shared host runtime kit builder (`nve build --kit rn|nitro-ui`).
+//! Shared host runtime kit builder (`nv build --kit rn|nitro-ui`).
 //!
-//! Populates the gitignored native runtime artifacts inside `hosts/rn-kit` (`@nve/react-native`)
-//! or `hosts/nitro-ui-kit` (`@nve/nitro-ui`):
-//! - `ios/nve-host/` (staged shared Apple/C++/Swift host sources for CocoaPods/SwiftPM)
-//! - `ios/NveRuntime.xcframework` (dynamic `.framework` XCFramework from `nve-runtime` `cdylib`)
-//! - `android/src/main/jniLibs/<abi>/libnve_android_shell.so` (from `hosts/android-shell` + `nve-runtime`)
+//! Populates the gitignored native runtime artifacts inside `hosts/rn-kit` (`@nativeview/react-native`)
+//! or `hosts/nitro-ui-kit` (`@nativeview/nitro-ui`):
+//! - `ios/nv-host/` (staged shared Apple/C++/Swift host sources for CocoaPods/SwiftPM)
+//! - `ios/NvRuntime.xcframework` (dynamic `.framework` XCFramework from `nativeview-runtime` `cdylib`)
+//! - `android/src/main/jniLibs/<abi>/libnv_android_shell.so` (from `hosts/android-shell` + `nativeview-runtime`)
 
 use std::env;
 use std::fs;
@@ -20,11 +20,11 @@ use super::{
     copy_tree_filtered, write_text_file, ExportPlatformSelection, SUPPORTED_EXPORT_HOST_MODULES,
 };
 use crate::build::web_bundle::copy_file_ensuring_parent;
-use crate::cargo_env::{absolutize_path_from, find_workspace_root, NveSdkRoot};
+use crate::cargo_env::{absolutize_path_from, find_workspace_root, NvSdkRoot};
 
 const KIT_DEFAULT_ANDROID_MIN_SDK: u32 = 24;
-const KIT_RUNTIME_FRAMEWORK_NAME: &str = "NveRuntime";
-const KIT_RUNTIME_BUNDLE_ID: &str = "dev.nve.runtime";
+const KIT_RUNTIME_FRAMEWORK_NAME: &str = "NvRuntime";
+const KIT_RUNTIME_BUNDLE_ID: &str = "io.github.nativeview.runtime";
 const KIT_RUNTIME_VERSION: &str = "0.1.0";
 
 /// Supported shared mobile runtime kits under `hosts/`.
@@ -63,8 +63,8 @@ impl HostKit {
 
     pub(crate) const fn npm_name(self) -> &'static str {
         match self {
-            Self::Rn => "@nve/react-native",
-            Self::NitroUi => "@nve/nitro-ui",
+            Self::Rn => "@nativeview/react-native",
+            Self::NitroUi => "@nativeview/nitro-ui",
         }
     }
 
@@ -87,18 +87,18 @@ fn default_kit_modules() -> Vec<String> {
     SUPPORTED_EXPORT_HOST_MODULES.iter().map(|&m| m.to_owned()).collect()
 }
 
-fn resolve_sdk_root_for_kit(sdk_root_opt: Option<&Path>, cwd: &Path) -> Result<NveSdkRoot, String> {
+fn resolve_sdk_root_for_kit(sdk_root_opt: Option<&Path>, cwd: &Path) -> Result<NvSdkRoot, String> {
     let root = match sdk_root_opt {
         Some(p) => absolutize_path_from(p, cwd),
         None => find_workspace_root(),
     };
     if !root.join("packages/core/runtime/Cargo.toml").is_file() {
         return Err(format!(
-            "could not locate NVE SDK root at '{}' (expected packages/core/runtime/Cargo.toml)",
+            "could not locate NV SDK root at '{}' (expected packages/core/runtime/Cargo.toml)",
             root.display()
         ));
     }
-    Ok(NveSdkRoot(root))
+    Ok(NvSdkRoot(root))
 }
 
 fn resolve_target_dir(sdk_root: &Path) -> PathBuf {
@@ -108,7 +108,7 @@ fn resolve_target_dir(sdk_root: &Path) -> PathBuf {
         .unwrap_or_else(|| sdk_root.join("target"))
 }
 
-/// Executes or dry-runs `nve build --kit rn|nitro-ui`.
+/// Executes or dry-runs `nv build --kit rn|nitro-ui`.
 pub(crate) fn run_kit_runtime_build(
     kit_raw: &str,
     platforms_opt: Option<&str>,
@@ -148,16 +148,16 @@ pub(crate) fn run_kit_runtime_build(
 
     let mut notes = Vec::new();
     let min_ios = kit.min_ios();
-    run_ios_if_supported(&platforms, "iOS NveRuntime.xcframework", &mut notes, || {
+    run_ios_if_supported(&platforms, "iOS NvRuntime.xcframework", &mut notes, || {
         let xcf_target_dir = ios_xcf_target_dir(&target_dir, min_ios);
         let staging_root = ios_xcf_staging_dir(&target_dir, KIT_RUNTIME_FRAMEWORK_NAME, min_ios);
         let manifest_path = sdk_root.path().join("Cargo.toml");
         let krate = DynamicFrameworkCrate {
             manifest_path: &manifest_path,
             working_dir: sdk_root.path(),
-            package: "nve-runtime",
+            package: "nativeview-runtime",
             package_id: "",
-            artifact_name: "nve_runtime",
+            artifact_name: "nv_runtime",
             locked: sdk_root.path().join("Cargo.lock").is_file(),
             target_dir: &xcf_target_dir,
             workspace_root: sdk_root.path(),
@@ -179,7 +179,7 @@ pub(crate) fn run_kit_runtime_build(
     let modules = default_kit_modules();
     run_android_if_ndk(
         &platforms,
-        "android: skipped libnve_android_shell.so (Android NDK not detected)",
+        "android: skipped libnv_android_shell.so (Android NDK not detected)",
         &mut notes,
         |ndk, abi| {
             build_kit_android_shell_so(
@@ -209,7 +209,7 @@ pub(crate) fn run_kit_runtime_build(
 
 pub(crate) fn format_kit_runtime_plan(
     kit: HostKit,
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     kit_dir: &Path,
     release: bool,
@@ -229,25 +229,25 @@ pub(crate) fn format_kit_runtime_plan(
 
     out.push_str("[1/3] Stage shared Apple/C++/Swift/Java host sources\n");
     out.push_str(&format!(
-        "  ios {}/ios/nve-host (packages/backends/apple, hosts/ios-shell/RCTNveComponentView, host-cxx + canvas/svg headers{})\n",
+        "  ios {}/ios/nv-host (packages/backends/apple, hosts/ios-shell/RCTNvComponentView, host-cxx + canvas/svg headers{})\n",
         kit_dir.display(),
         if kit == HostKit::NitroUi { ", host-swift" } else { "" }
     ));
     out.push_str(&format!(
-        "  android {}/android/nve-host/java (packages/core/host-java, packages/backends/android)\n\n",
+        "  android {}/android/nv-host/java (packages/core/host-java, packages/backends/android)\n\n",
         kit_dir.display()
     ));
 
-    out.push_str("[2/3] iOS dynamic NveRuntime.xcframework (nve-runtime cdylib)\n");
+    out.push_str("[2/3] iOS dynamic NvRuntime.xcframework (nativeview-runtime cdylib)\n");
     let xcf_target_dir = ios_xcf_target_dir(target_dir, min_ios);
     let staging_root = ios_xcf_staging_dir(target_dir, KIT_RUNTIME_FRAMEWORK_NAME, min_ios);
     let manifest_path = sdk_root.path().join("Cargo.toml");
     let krate = DynamicFrameworkCrate {
         manifest_path: &manifest_path,
         working_dir: sdk_root.path(),
-        package: "nve-runtime",
+        package: "nativeview-runtime",
         package_id: "",
-        artifact_name: "nve_runtime",
+        artifact_name: "nv_runtime",
         locked: sdk_root.path().join("Cargo.lock").is_file(),
         target_dir: &xcf_target_dir,
         workspace_root: sdk_root.path(),
@@ -263,15 +263,15 @@ pub(crate) fn format_kit_runtime_plan(
         min_ios,
     );
 
-    out.push_str("[3/3] Android JNI runtime (libnve_android_shell.so + libnve_image.so)\n");
+    out.push_str("[3/3] Android JNI runtime (libnv_android_shell.so + libnativeview_image.so)\n");
     if platforms.android_abis.is_empty() {
         out.push_str("  skip (Android not selected in --platforms)\n");
     } else {
         let ndk = discover_android_ndk().unwrap_or_else(|| PathBuf::from("<ANDROID_NDK_HOME>"));
         for &abi in &platforms.android_abis {
             let build_dir = android_host_cache_dir(target_dir, abi, release, &modules);
-            let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnve_runtime.a");
-            let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnve_image.so");
+            let rt_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnv_runtime.a");
+            let img_lib = target_dir.join(abi.rust_triple()).join(profile).join("libnativeview_image.so");
             let cfg = android_cmake_configure_args(
                 &sdk_root.path().join("hosts/android-shell"),
                 &build_dir,
@@ -287,12 +287,12 @@ pub(crate) fn format_kit_runtime_plan(
             out.push_str(&format!("  abi  {} ({})\n", abi.jni_dir(), abi.rust_triple()));
             out.push_str(&format!("  cmd  cmake {}\n", cfg.join(" ")));
             out.push_str(&format!(
-                "  out  {}/android/src/main/jniLibs/{}/libnve_android_shell.so\n",
+                "  out  {}/android/src/main/jniLibs/{}/libnv_android_shell.so\n",
                 kit_dir.display(),
                 abi.jni_dir()
             ));
             out.push_str(&format!(
-                "  out  {}/android/src/main/jniLibs/{}/libnve_image.so\n",
+                "  out  {}/android/src/main/jniLibs/{}/libnativeview_image.so\n",
                 kit_dir.display(),
                 abi.jni_dir()
             ));
@@ -301,13 +301,13 @@ pub(crate) fn format_kit_runtime_plan(
     out
 }
 
-/// Stages shared Apple/C++/Swift host sources into `<kit_dir>/ios/nve-host/` (gitignored).
+/// Stages shared Apple/C++/Swift host sources into `<kit_dir>/ios/nv-host/` (gitignored).
 fn stage_kit_apple_host(
     sdk_root: &Path,
     kit_dir: &Path,
     nitro_swiftpm: bool,
 ) -> Result<(), String> {
-    let ios_host = kit_dir.join("ios/nve-host");
+    let ios_host = kit_dir.join("ios/nv-host");
     if ios_host.exists() {
         fs::remove_dir_all(&ios_host)
             .map_err(|e| format!("failed to clean '{}': {e}", ios_host.display()))?;
@@ -317,14 +317,14 @@ fn stage_kit_apple_host(
         if p.is_dir() {
             return !matches!(name, "Tests" | "tests" | ".build" | "build");
         }
-        if name.starts_with("NveAppKitSurfaceView")
-            || name.starts_with("NveMacInputField")
-            || name.starts_with("NveMacLabelField")
+        if name.starts_with("NvAppKitSurfaceView")
+            || name.starts_with("NvMacInputField")
+            || name.starts_with("NvMacLabelField")
         {
             return false;
         }
         if nitro_swiftpm
-            && matches!(name, "NveAppleComponentViewBase.h" | "NveUiKitSurfaceView.h")
+            && matches!(name, "NvAppleComponentViewBase.h" | "NvUiKitSurfaceView.h")
         {
             return false;
         }
@@ -334,25 +334,25 @@ fn stage_kit_apple_host(
     if nitro_swiftpm {
         let pub_headers = ios_host.join("public-headers");
         copy_file_ensuring_parent(
-            &sdk_root.join("hosts/ios-shell/RCTNveComponentView.h"),
-            &pub_headers.join("RCTNveComponentView.h"),
+            &sdk_root.join("hosts/ios-shell/RCTNvComponentView.h"),
+            &pub_headers.join("RCTNvComponentView.h"),
         )?;
         copy_file_ensuring_parent(
-            &sdk_root.join("packages/backends/apple/NveUiKitSurfaceView.h"),
-            &pub_headers.join("NveUiKitSurfaceView.h"),
+            &sdk_root.join("packages/backends/apple/NvUiKitSurfaceView.h"),
+            &pub_headers.join("NvUiKitSurfaceView.h"),
         )?;
         copy_file_ensuring_parent(
-            &sdk_root.join("packages/backends/apple/NveAppleComponentViewBase.h"),
-            &pub_headers.join("NveAppleComponentViewBase.h"),
+            &sdk_root.join("packages/backends/apple/NvAppleComponentViewBase.h"),
+            &pub_headers.join("NvAppleComponentViewBase.h"),
         )?;
         copy_file_ensuring_parent(
-            &sdk_root.join("hosts/ios-shell/RCTNveComponentView.mm"),
-            &ios_host.join("ios-shell/RCTNveComponentView.mm"),
+            &sdk_root.join("hosts/ios-shell/RCTNvComponentView.mm"),
+            &ios_host.join("ios-shell/RCTNvComponentView.mm"),
         )?;
         for rel_hdr in [
-            "nve/host/api.h",
-            "nve/generated/nve_abi.generated.h",
-            "nve/generated/nve_runtime_abi.generated.h",
+            "nv/host/api.h",
+            "nv/generated/nv_abi.generated.h",
+            "nv/generated/nv_runtime_abi.generated.h",
         ] {
             copy_file_ensuring_parent(
                 &sdk_root.join("packages/core/host-cxx/include").join(rel_hdr),
@@ -360,20 +360,20 @@ fn stage_kit_apple_host(
             )?;
         }
         write_text_file(
-            &pub_headers.join("NveAppleHost.h"),
-            "#pragma once\n\n#import \"RCTNveComponentView.h\"\n",
+            &pub_headers.join("NativeViewAppleHost.h"),
+            "#pragma once\n\n#import \"RCTNvComponentView.h\"\n",
         )?;
         write_text_file(
             &pub_headers.join("module.modulemap"),
-            "module NveAppleHost {\n  umbrella header \"NveAppleHost.h\"\n  export *\n}\n",
+            "module NativeViewAppleHost {\n  umbrella header \"NativeViewAppleHost.h\"\n  export *\n}\n",
         )?;
         copy_tree_filtered(
-            &sdk_root.join("packages/core/host-swift/Sources/NveHost"),
+            &sdk_root.join("packages/core/host-swift/Sources/NativeViewHost"),
             &ios_host.join("host-swift"),
             &|p| p.is_dir() || p.extension().and_then(|e| e.to_str()) == Some("swift"),
         )?;
     } else {
-        for f in ["RCTNveComponentView.h", "RCTNveComponentView.mm"] {
+        for f in ["RCTNvComponentView.h", "RCTNvComponentView.mm"] {
             copy_file_ensuring_parent(
                 &sdk_root.join("hosts/ios-shell").join(f),
                 &ios_host.join("ios-shell").join(f),
@@ -394,11 +394,11 @@ fn stage_kit_apple_host(
     Ok(())
 }
 
-/// Stages shared pure-Android Java host sources into `<kit_dir>/android/nve-host/java/`
-/// (gitignored) so both `@nve/react-native` and `@nve/nitro-ui` stay self-contained when copied
+/// Stages shared pure-Android Java host sources into `<kit_dir>/android/nv-host/java/`
+/// (gitignored) so both `@nativeview/react-native` and `@nativeview/nitro-ui` stay self-contained when copied
 /// into `node_modules/` without monorepo symlinks.
 fn stage_kit_android_host(sdk_root: &Path, kit_dir: &Path) -> Result<(), String> {
-    let java_dst = kit_dir.join("android/nve-host/java");
+    let java_dst = kit_dir.join("android/nv-host/java");
     if java_dst.exists() {
         fs::remove_dir_all(&java_dst)
             .map_err(|e| format!("failed to clean '{}': {e}", java_dst.display()))?;
@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn kit_android_jni_staging_copies_both_shell_and_image_so() {
-        let tmp = std::env::temp_dir().join(format!("nve-kit-jni-stage-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("nv-kit-jni-stage-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let fake_shell = tmp.join("src-shell.so");
@@ -436,9 +436,9 @@ mod tests {
         let jni_abi = tmp.join("kit/android/src/main/jniLibs/arm64-v8a");
         let staged_shell =
             stage_kit_android_jni_libs(&fake_shell, &fake_img, &jni_abi).expect("stage jni libs");
-        assert_eq!(staged_shell, jni_abi.join("libnve_android_shell.so"));
+        assert_eq!(staged_shell, jni_abi.join("libnv_android_shell.so"));
         assert_eq!(fs::read(&staged_shell).unwrap(), b"\x7fELFshell");
-        assert_eq!(fs::read(jni_abi.join("libnve_image.so")).unwrap(), b"\x7fELFimg");
+        assert_eq!(fs::read(jni_abi.join("libnativeview_image.so")).unwrap(), b"\x7fELFimg");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

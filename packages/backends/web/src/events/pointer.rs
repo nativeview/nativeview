@@ -1,17 +1,17 @@
 //! `wasm32` root-delegated `Pointer*` event handlers, synchronous declarative pointer capture
-//! (`data-nve-capture="primary"` -> `setPointerCapture`), and W3C `pointerover`/`pointerout` ->
+//! (`data-nv-capture="primary"` -> `setPointerCapture`), and W3C `pointerover`/`pointerout` ->
 //! non-bubbling `PointerLeave` (bottom-up) / `PointerEnter` (top-down) synthesis.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::{
-    EventFlags, InteractionEvent, NodeId, NVE_POINTER_TYPE_MOUSE, NVE_POINTER_TYPE_PEN,
-    NVE_POINTER_TYPE_TOUCH,
+use nativeview_abi::{
+    EventFlags, InteractionEvent, NodeId, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN,
+    NV_POINTER_TYPE_TOUCH,
 };
-use nve_engine::ext::input::{local_norm, PointerGeometry};
-use nve_engine::LayoutRect;
-use nve_tables::tables::Interaction;
+use nativeview_engine::ext::input::{local_norm, PointerGeometry};
+use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -114,11 +114,11 @@ fn emit_pointer_event(
 fn pointer_type_code(pe: &web_sys::PointerEvent) -> u8 {
     let kind = pe.pointer_type();
     if kind == "pen" {
-        NVE_POINTER_TYPE_PEN
+        NV_POINTER_TYPE_PEN
     } else if kind == "touch" {
-        NVE_POINTER_TYPE_TOUCH
+        NV_POINTER_TYPE_TOUCH
     } else {
-        NVE_POINTER_TYPE_MOUSE
+        NV_POINTER_TYPE_MOUSE
     }
 }
 
@@ -216,7 +216,7 @@ fn attach_pointerdown(
                         (
                             *id,
                             is_dom_disabled(node_el),
-                            node_el.get_attribute("data-nve-capture").as_deref() == Some("primary"),
+                            node_el.get_attribute("data-nv-capture").as_deref() == Some("primary"),
                         )
                     })
                     .collect();

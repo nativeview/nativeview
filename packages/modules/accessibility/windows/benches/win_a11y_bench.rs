@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-accessibility-windows` `NveSceneView` -> `AccessKitTreeBridge`
+//! Criterion benchmarks for `nativeview-accessibility-windows` `NvSceneView` -> `AccessKitTreeBridge`
 //! full, incremental-label, and scroll-offset-only mirroring (measuring only `sync_scene`).
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -6,20 +6,20 @@ mod native_bench {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::table::NveTableView;
-    use nve_abi::{InteractionEvent, NveLayoutRect, NveSceneView, NveScrollOffset};
-    use nve_accessibility_windows::{NoopResources, WinA11yBridge};
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::tables::{
+    use nativeview_abi::table::NvTableView;
+    use nativeview_abi::{InteractionEvent, NvLayoutRect, NvSceneView, NvScrollOffset};
+    use nativeview_accessibility_windows::{NoopResources, WinA11yBridge};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{
         core_realization_order, Accessibility, AriaRole, Interaction, Scroll, ScrollAxes,
     };
 
     struct FrozenSnapshot {
         store: NodeStore,
-        tables: Vec<NveTableView>,
+        tables: Vec<NvTableView>,
         _dirty_buf: Vec<NodeId>,
-        rects: Vec<NveLayoutRect>,
-        scrolls: Vec<NveScrollOffset>,
+        rects: Vec<NvLayoutRect>,
+        scrolls: Vec<NvScrollOffset>,
         dirty_idx: Vec<u32>,
         moved_idx: Vec<u32>,
     }
@@ -56,14 +56,14 @@ mod native_bench {
             let mut dirty_buf = Vec::new();
             store.publish_table_views(&changes, &mut tables, &mut dirty_buf);
             let rects = (0..store.node_rows().len())
-                .map(|i| NveLayoutRect {
+                .map(|i| NvLayoutRect {
                     x: 0.0,
                     y: (i as f32) * 24.0,
                     width: 240.0,
                     height: 24.0,
                 })
                 .collect();
-            let scrolls = vec![NveScrollOffset {
+            let scrolls = vec![NvScrollOffset {
                 node_id: scroller.raw(),
                 x: 0.0,
                 y: scroll_y,
@@ -82,9 +82,9 @@ mod native_bench {
             )
         }
 
-        fn view(&self, frame_id: u64, scene_epoch: u32, with_dirty: bool) -> NveSceneView {
+        fn view(&self, frame_id: u64, scene_epoch: u32, with_dirty: bool) -> NvSceneView {
             let rows = self.store.node_rows();
-            NveSceneView {
+            NvSceneView {
                 frame_id,
                 scene_epoch,
                 node_capacity: rows.len() as u32,
@@ -110,7 +110,7 @@ mod native_bench {
                 table_count: self.tables.len() as u32,
                 scroll_offsets: self.scrolls.as_ptr(),
                 scroll_count: self.scrolls.len() as u32,
-                ..NveSceneView::default()
+                ..NvSceneView::default()
             }
         }
     }

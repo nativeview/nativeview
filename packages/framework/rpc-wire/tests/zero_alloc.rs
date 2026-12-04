@@ -1,21 +1,21 @@
-//! `CountingAlloc` zero-allocation hot-path guards for `nve-rpc-wire`.
+//! `CountingAlloc` zero-allocation hot-path guards for `nativeview-rpc-wire`.
 //!
 //! Run with `--test-threads=1` for deterministic single-thread accounting:
-//! `cargo test --locked -p nve-rpc-wire --test zero_alloc -- --test-threads=1`
+//! `cargo test --locked -p nativeview-rpc-wire --test zero_alloc -- --test-threads=1`
 
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_rpc::{ProcId, ReplyKind, Tag64};
-use nve_rpc_wire::wire_codec::{
+use nativeview_rpc::{ProcId, ReplyKind, Tag64};
+use nativeview_rpc_wire::wire_codec::{
     encode_push_invalidate_into, encode_push_subscribe_into, encode_push_sync_into,
     encode_push_unsubscribe_into, encode_rpc_call_into, encode_rpc_cancel, encode_rpc_reply_into,
     frame_push_payload_into, frame_rpc_payload_into, PushInvalidateView, PushMessageView,
     RpcMessageView, RpcReplyView,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -196,7 +196,7 @@ fn push_subscribe_sync_invalidate_codec_is_zero_alloc_in_steady_state() {
 #[cfg(feature = "server")]
 #[test]
 fn hub_collect_targets_into_is_zero_alloc_in_steady_state() {
-    use nve_rpc_wire::{TagInvalidationHub, TagInvalidationHubConfig};
+    use nativeview_rpc_wire::{TagInvalidationHub, TagInvalidationHubConfig};
 
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 

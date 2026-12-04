@@ -1,6 +1,6 @@
-name: nve_canvas_dart
+name: nativeview_canvas_dart
 description: >-
-  Pure-Dart nve.canvas table mirror (CanvasTable), flat nve.res.draw_list decoder export,
+  Pure-Dart nv.canvas table mirror (CanvasTable), flat nv.res.draw_list decoder export,
   and DrawList validation/result types.
 version: 0.1.0
 publish_to: none
@@ -9,7 +9,7 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:

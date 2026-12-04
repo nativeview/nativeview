@@ -1,0 +1,98 @@
+package io.github.nativeview.android;
+
+import android.view.View;
+
+import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.SceneSemantics;
+import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.TableReader;
+
+/** Component-table reconciliation helpers extracted from {@link NvSceneRenderer}. */
+final class NvComponentSync {
+    private NvComponentSync() {}
+
+    static boolean upsertComponent(NvSceneRenderer r, SceneReader s, FrameHost surface, int i, int id, int compSlot, boolean full) {
+        final NvAndroidComponent comp = r.components().componentAtSlot(compSlot);
+        NvViewNode n = r.node(id);
+        final boolean created;
+        final boolean isNative = comp instanceof NvAndroidNativeViewComponent;
+        if (comp instanceof NvAndroidPaintComponent) {
+            created = n == null || n.component != comp || !(n.view instanceof NvAndroidPaintView);
+            if (created) {
+                if (n != null) r.drop(id);
+                final NvAndroidPaintView pv = new NvAndroidPaintView(r.context());
+                n = r.install(id, new NvViewNode(id, Kind.CONTAINER, pv, pv, 0, compSlot, 0, comp));
+            }
+            ((NvAndroidPaintView) n.view).bind(id, (NvAndroidPaintComponent) comp, r.density());
+        } else if (isNative) {
+            final NvAndroidNativeViewComponent nv = (NvAndroidNativeViewComponent) comp;
+            final TableReader tr = s.tableAtSlot(compSlot);
+            final int subtag = nv.subtag(s, tr, i);
+            created = n == null || n.component != comp || n.componentSubtag != subtag;
+            if (created) {
+                if (n != null) r.drop(id);
+                final View v = nv.mount(r.context(), id, subtag, s, tr, surface, r.density());
+                n = r.install(id, new NvViewNode(id, Kind.CONTAINER, v, nv.childContainer(v), 0, compSlot, subtag, comp));
+            }
+        } else {
+            return false;
+        }
+        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative);
+        final boolean pressable = SceneSemantics.pressable(s, r.tables(), i);
+        NvViewStyle.applyAccessibility(n.view, n.style, r.tables(), s, i, pressable, isNative);
+        r.bindPress(n, pressable, surface);
+        if (isNative) {
+            if (!created) ((NvAndroidNativeViewComponent) comp).sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
+            n.boundPass = r.pass();
+        }
+        return created;
+    }
+
+    /** Returns {@code true} when {@code typo} has dirty/detached rows or any dirty node carries it. */
+    static boolean typographyChanged(SceneReader s, TableReader typo) {
+        if (typo == null) return false;
+        if (typo.dirtyCount() > 0 || typo.detachedCount() > 0) return true;
+        for (int d = 0, ts = typo.slot(); d < s.dirtyCount(); d++) if (s.hasTable(s.dirtyIndex(d), ts)) return true;
+        return false;
+    }
+
+    /** Re-syncs active component nodes whose table or watched inherited typography changed. */
+    static void syncDirtyTableComponents(NvSceneRenderer r, SceneReader s, FrameHost surface) {
+        final NvAndroidComponentRegistry components = r.components();
+        final int pass = r.pass();
+        final boolean typoChanged = components.hasNativeTypoWatcher() && typographyChanged(s, r.tables().typography);
+        for (int k = 0; k < components.activeCount(); k++) {
+            final int slot = components.activeSlot(k);
+            final NvAndroidComponent comp = components.componentAtSlot(slot);
+            final TableReader tr = s.tableAtSlot(slot);
+            if (comp == null || tr == null) continue;
+            final boolean isNative = comp instanceof NvAndroidNativeViewComponent;
+            for (int d = 0; d < tr.dirtyCount(); d++) resyncIfNeeded(r, s, surface, comp, tr.dirtyOwner(d), isNative, pass);
+            for (int d = 0; d < tr.detachedCount(); d++) {
+                final int id = tr.detachedOwner(d), idx = s.resolve(id);
+                final NvViewNode n = idx > SceneSemantics.ROOT_INDEX && !s.isInline(idx) ? r.node(id) : null;
+                if (n != null && n.component == comp) r.resyncNode(s, surface, idx);
+            }
+            if (typoChanged && isNative && ((NvAndroidNativeViewComponent) comp).watchesTypography()) {
+                for (int row = 0; row < tr.rowCount(); row++) {
+                    final int id = tr.isSparse() ? tr.owner(row) : s.nodeId(row);
+                    if (id != 0) resyncIfNeeded(r, s, surface, comp, id, true, pass);
+                }
+            }
+        }
+    }
+
+    private static void resyncIfNeeded(NvSceneRenderer r, SceneReader s, FrameHost surface, NvAndroidComponent comp, int id, boolean isNative, int pass) {
+        final int idx = s.resolve(id);
+        if (idx <= SceneSemantics.ROOT_INDEX || s.isInline(idx)) return;
+        final NvViewNode n = r.node(id);
+        if (n == null || n.component != comp || (isNative && n.boundPass != pass)) r.resyncNode(s, surface, idx);
+    }
+
+    static void unmountIfNative(NvViewNode n) {
+        if (n.component instanceof NvAndroidNativeViewComponent) {
+            ((NvAndroidNativeViewComponent) n.component).unmount(n.view, n.id);
+        }
+    }
+}

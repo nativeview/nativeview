@@ -5,9 +5,9 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use nve_abi::{
-    HostRequestId, HostServiceId, NveBufferSlice, NveHostCallbacks, NveHostStatus,
-    NveRuntimeHandle, NveRuntimeIntrinsicSizeInvalidatedFn, NveSizeConstraints, NveSurfaceMeasure,
+use nativeview_abi::{
+    HostRequestId, HostServiceId, NvBufferSlice, NvHostCallbacks, NvHostStatus,
+    NvRuntimeHandle, NvRuntimeIntrinsicSizeInvalidatedFn, NvSizeConstraints, NvSurfaceMeasure,
     SurfaceToken,
 };
 
@@ -15,12 +15,12 @@ use super::{host_bytes, required, with_runtime, SendPtr};
 use crate::builder::RuntimeError;
 
 pub(super) unsafe extern "C" fn rt_measure_surface(
-    handle: NveRuntimeHandle,
-    constraints: *const NveSizeConstraints,
+    handle: NvRuntimeHandle,
+    constraints: *const NvSizeConstraints,
     flags: u32,
-    out_measure: *mut NveSurfaceMeasure,
+    out_measure: *mut NvSurfaceMeasure,
 ) -> i32 {
-    with_runtime("nve_runtime::measure_surface", handle, |rt| {
+    with_runtime("nv_runtime::measure_surface", handle, |rt| {
         if constraints.is_null() || !constraints.is_aligned() {
             return Err(RuntimeError::InvalidArg("null or misaligned constraints"));
         }
@@ -38,12 +38,12 @@ pub(super) unsafe extern "C" fn rt_measure_surface(
 }
 
 pub(super) unsafe extern "C" fn rt_set_intrinsic_size_invalidated_callback(
-    handle: NveRuntimeHandle,
-    cb: Option<NveRuntimeIntrinsicSizeInvalidatedFn>,
+    handle: NvRuntimeHandle,
+    cb: Option<NvRuntimeIntrinsicSizeInvalidatedFn>,
     ctx: *mut c_void,
 ) -> i32 {
     with_runtime(
-        "nve_runtime::set_intrinsic_size_invalidated_callback",
+        "nv_runtime::set_intrinsic_size_invalidated_callback",
         handle,
         |rt| {
             let callback = cb.map(|func| {
@@ -62,17 +62,17 @@ pub(super) unsafe extern "C" fn rt_set_intrinsic_size_invalidated_callback(
 }
 
 pub(super) unsafe extern "C" fn rt_set_host_callbacks(
-    handle: NveRuntimeHandle,
-    callbacks: *const NveHostCallbacks,
+    handle: NvRuntimeHandle,
+    callbacks: *const NvHostCallbacks,
 ) -> i32 {
-    with_runtime("nve_runtime::set_host_callbacks", handle, |rt| {
+    with_runtime("nv_runtime::set_host_callbacks", handle, |rt| {
         let cb = if callbacks.is_null() {
             None
         } else {
             if !callbacks.is_aligned() {
-                return Err(RuntimeError::InvalidArg("misaligned NveHostCallbacks"));
+                return Err(RuntimeError::InvalidArg("misaligned NvHostCallbacks"));
             }
-            // SAFETY: Non-null aligned `callbacks` points to a readable `NveHostCallbacks`.
+            // SAFETY: Non-null aligned `callbacks` points to a readable `NvHostCallbacks`.
             Some(unsafe { *callbacks })
         };
         rt.set_host_callbacks_shared(cb)
@@ -80,50 +80,50 @@ pub(super) unsafe extern "C" fn rt_set_host_callbacks(
 }
 
 pub(super) unsafe extern "C" fn rt_complete_host_request(
-    handle: NveRuntimeHandle,
+    handle: NvRuntimeHandle,
     request_id: HostRequestId,
     status: i32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
-    with_runtime("nve_runtime::complete_host_request", handle, |rt| {
+    with_runtime("nv_runtime::complete_host_request", handle, |rt| {
         // SAFETY: Caller guarantees `payload` is readable for `payload.len` bytes when valid.
-        let bytes = unsafe { host_bytes(payload, "invalid host completion payload NveBufferSlice") }?;
-        let _ = rt.complete_host_request(request_id, NveHostStatus::from_i32(status), bytes)?;
+        let bytes = unsafe { host_bytes(payload, "invalid host completion payload NvBufferSlice") }?;
+        let _ = rt.complete_host_request(request_id, NvHostStatus::from_i32(status), bytes)?;
         Ok(())
     })
 }
 
 pub(super) unsafe extern "C" fn rt_push_host_event(
-    handle: NveRuntimeHandle,
+    handle: NvRuntimeHandle,
     service_id: HostServiceId,
     event_id: u32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
-    with_runtime("nve_runtime::push_host_event", handle, |rt| {
+    with_runtime("nv_runtime::push_host_event", handle, |rt| {
         // SAFETY: Caller guarantees `payload` is readable for `payload.len` bytes when valid.
-        let bytes = unsafe { host_bytes(payload, "invalid host push payload NveBufferSlice") }?;
+        let bytes = unsafe { host_bytes(payload, "invalid host push payload NvBufferSlice") }?;
         rt.push_host_event(service_id, event_id, bytes)
     })
 }
 
 pub(super) unsafe extern "C" fn rt_publish_host_channel(
-    handle: NveRuntimeHandle,
+    handle: NvRuntimeHandle,
     channel_id: u32,
     flags: u32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
-    with_runtime("nve_runtime::publish_host_channel", handle, |rt| {
+    with_runtime("nv_runtime::publish_host_channel", handle, |rt| {
         // SAFETY: Caller guarantees `payload` is readable for `payload.len` bytes when valid.
-        let bytes = unsafe { host_bytes(payload, "invalid host channel payload NveBufferSlice") }?;
+        let bytes = unsafe { host_bytes(payload, "invalid host channel payload NvBufferSlice") }?;
         rt.publish_host_channel(channel_id, flags, bytes)
     })
 }
 
 pub(super) unsafe extern "C" fn rt_direct_surface_token(
-    handle: NveRuntimeHandle,
+    handle: NvRuntimeHandle,
     out_token: *mut SurfaceToken,
 ) -> i32 {
-    with_runtime("nve_runtime::direct_surface_token", handle, |rt| {
+    with_runtime("nv_runtime::direct_surface_token", handle, |rt| {
         if !out_token.is_aligned() {
             return Err(RuntimeError::InvalidArg("misaligned out_token"));
         }

@@ -1,9 +1,9 @@
-//! Browser `wasm32` leaf provider & DOM/SSR preview adapter for `nve-camera`
-//! (`NVE_MOD_CAMERA_SERVICE_ID = 0x0019`, `nve.camera.preview`).
+//! Browser `wasm32` leaf provider & DOM/SSR preview adapter for `nativeview-camera`
+//! (`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `nv.camera.preview`).
 //!
-//! Lives as a thin leaf crate in `packages/modules/camera/web/` so `nve-backend-web` has ZERO
-//! dependency on `nve-camera`. All `!Send` JS closures & `MediaStream` objects stay inside
-//! `thread_local!` [`nve_host_services::ReentrantSlotSlab`]s keyed by monotonic atomic IDs (zero
+//! Lives as a thin leaf crate in `packages/modules/camera/web/` so `nativeview-backend-web` has ZERO
+//! dependency on `nativeview-camera`. All `!Send` JS closures & `MediaStream` objects stay inside
+//! `thread_local!` [`nativeview_host_services::ReentrantSlotSlab`]s keyed by monotonic atomic IDs (zero
 //! `unsafe impl Send`, zero cross-surface ID collisions, zero closure or track leaks).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -30,9 +30,9 @@ pub use types::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_camera::spec::CameraBackend as GeneratedCameraBackend;
-use nve_camera::{
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_camera::spec::CameraBackend as GeneratedCameraBackend;
+use nativeview_camera::{
     emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
     CameraPermissionState, CameraSessionState, CameraTorchMode, CameraWhiteBalanceMode,
     MAX_ZOOM_RAMP_RATE, MIN_ZOOM_RAMP_RATE,
@@ -89,7 +89,7 @@ impl WebCamera {
 
     /// Binds or clears the Direct-FFI push-event sink (`DeviceListChanged`, `SessionStateChanged`,
     /// `Interrupted`, `RecordingProgress`, `Error`).
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         *self.shared.sink.lock().unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
@@ -221,9 +221,9 @@ impl WebCamera {
         v1: f64,
         v2: f64,
         v3: f64,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -232,7 +232,7 @@ impl WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (kind, v1, v2, v3);
-            Err(NveModStatus::Unsupported)
+            Err(NvModStatus::Unsupported)
         }
     }
 
@@ -259,7 +259,7 @@ impl Drop for WebCamera {
 }
 
 impl GeneratedCameraBackend for WebCamera {
-    fn capabilities(&self, _surface: SurfaceToken) -> Result<CameraCapabilities, NveModStatus> {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<CameraCapabilities, NvModStatus> {
         #[cfg(target_arch = "wasm32")]
         {
             Ok(wasm_impl::query_capabilities(self.instance_id, &self.shared))
@@ -272,7 +272,7 @@ impl GeneratedCameraBackend for WebCamera {
         &self,
         _surface: SurfaceToken,
         include_audio: bool,
-    ) -> Result<CameraPermissionState, NveModStatus> {
+    ) -> Result<CameraPermissionState, NvModStatus> {
         #[cfg(target_arch = "wasm32")]
         {
             Ok(wasm_impl::check_permission(include_audio))
@@ -284,7 +284,7 @@ impl GeneratedCameraBackend for WebCamera {
         }
     }
 
-    fn list_devices(&self, _surface: SurfaceToken) -> Result<Vec<CameraDeviceInfo>, NveModStatus> {
+    fn list_devices(&self, _surface: SurfaceToken) -> Result<Vec<CameraDeviceInfo>, NvModStatus> {
         Ok(self.shared.devices.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
@@ -292,7 +292,7 @@ impl GeneratedCameraBackend for WebCamera {
         &self,
         _surface: SurfaceToken,
         device_id: &str,
-    ) -> Result<Vec<CameraFormatInfo>, NveModStatus> {
+    ) -> Result<Vec<CameraFormatInfo>, NvModStatus> {
         let known_device = device_id.is_empty()
             || self
                 .shared
@@ -310,7 +310,7 @@ impl GeneratedCameraBackend for WebCamera {
             .find(|s| device_id.is_empty() || s.device_id == device_id)
             .cloned();
         if !known_device && active_meta.is_none() {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         Ok(default_browser_formats(active_meta.as_ref()))
     }
@@ -320,19 +320,19 @@ impl GeneratedCameraBackend for WebCamera {
         surface: SurfaceToken,
         session_id: u32,
         active: bool,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         #[cfg(target_arch = "wasm32")]
         if !wasm_impl::set_active(self.instance_id, session_id, active) {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         let next_state = if active { CameraSessionState::Active } else { CameraSessionState::Ready };
         let owner_surface = {
             let mut guard = self.shared.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(NveModStatus::NotFound);
+                return Err(NvModStatus::NotFound);
             };
             s.active = active;
             s.state = next_state;
@@ -346,9 +346,9 @@ impl GeneratedCameraBackend for WebCamera {
         Ok(())
     }
 
-    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         let Some(removed) = self.shared.remove_session_for_surface(surface, session_id) else {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         };
         #[cfg(target_arch = "wasm32")]
         let _ = wasm_impl::close_session(self.instance_id, session_id);
@@ -362,9 +362,9 @@ impl GeneratedCameraBackend for WebCamera {
         surface: SurfaceToken,
         session_id: u32,
         zoom: f32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !zoom.is_finite() || zoom <= 0.0 {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         self.apply_session_control(surface, session_id, 1, f64::from(zoom), 0.0, 0.0)
     }
@@ -375,9 +375,9 @@ impl GeneratedCameraBackend for WebCamera {
         session_id: u32,
         zoom: f32,
         rate: f32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !zoom.is_finite() || zoom <= 0.0 || !rate.is_finite() || rate <= 0.0 {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         let clamped_rate = rate.clamp(MIN_ZOOM_RAMP_RATE, MAX_ZOOM_RAMP_RATE);
         self.apply_session_control(surface, session_id, 5, f64::from(zoom), f64::from(clamped_rate), 0.0)
@@ -387,7 +387,7 @@ impl GeneratedCameraBackend for WebCamera {
         &self,
         surface: SurfaceToken,
         session_id: u32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         self.apply_session_control(surface, session_id, 6, 0.0, 0.0, 0.0)
     }
 
@@ -396,7 +396,7 @@ impl GeneratedCameraBackend for WebCamera {
         surface: SurfaceToken,
         session_id: u32,
         mode: CameraTorchMode,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         self.apply_session_control(surface, session_id, 2, f64::from(mode as u8), 0.0, 0.0)
     }
 
@@ -406,10 +406,10 @@ impl GeneratedCameraBackend for WebCamera {
         session_id: u32,
         x: f32,
         y: f32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y)
         {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         self.apply_session_control(surface, session_id, 3, f64::from(x), f64::from(y), 0.0)
     }
@@ -419,9 +419,9 @@ impl GeneratedCameraBackend for WebCamera {
         surface: SurfaceToken,
         session_id: u32,
         ev: f32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !ev.is_finite() {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         self.apply_session_control(surface, session_id, 4, f64::from(ev), 0.0, 0.0)
     }
@@ -432,9 +432,9 @@ impl GeneratedCameraBackend for WebCamera {
         session_id: u32,
         iso: f32,
         duration_ns: u64,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !iso.is_finite() || iso <= 0.0 || duration_ns == 0 {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         let exposure_time_100us = (duration_ns as f64) / 100_000.0;
         self.apply_session_control(surface, session_id, 7, f64::from(iso), exposure_time_100us, 0.0)
@@ -447,12 +447,12 @@ impl GeneratedCameraBackend for WebCamera {
         mode: CameraWhiteBalanceMode,
         temperature_k: f32,
         tint: f32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !temperature_k.is_finite()
             || !tint.is_finite()
             || (mode == CameraWhiteBalanceMode::Manual && temperature_k <= 0.0)
         {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         self.apply_session_control(
             surface,
@@ -471,68 +471,68 @@ impl GeneratedCameraBackend for WebCamera {
         lock_af: bool,
         lock_ae: bool,
         lock_awb: bool,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         let mask = u8::from(lock_af) | (u8::from(lock_ae) << 1) | (u8::from(lock_awb) << 2);
         self.apply_session_control(surface, session_id, 9, f64::from(mask), 0.0, 0.0)
     }
 
-    fn pause_recording(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+    fn pause_recording(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NvModStatus> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         #[cfg(target_arch = "wasm32")]
         {
             wasm_capture::pause_recording(self.instance_id, session_id)
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Err(NveModStatus::Unsupported)
+        Err(NvModStatus::Unsupported)
     }
 
     fn resume_recording(
         &self,
         surface: SurfaceToken,
         session_id: u32,
-    ) -> Result<(), NveModStatus> {
+    ) -> Result<(), NvModStatus> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         #[cfg(target_arch = "wasm32")]
         {
             wasm_capture::resume_recording(self.instance_id, session_id)
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Err(NveModStatus::Unsupported)
+        Err(NvModStatus::Unsupported)
     }
 
     fn get_video_effects(
         &self,
         surface: SurfaceToken,
         session_id: u32,
-    ) -> Result<nve_camera::CameraVideoEffectsState, NveModStatus> {
+    ) -> Result<nativeview_camera::CameraVideoEffectsState, NvModStatus> {
         if session_id != 0 && !self.shared.owns_session_for_surface(surface, session_id) {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
-        Ok(nve_camera::CameraVideoEffectsState::default())
+        Ok(nativeview_camera::CameraVideoEffectsState::default())
     }
 
     fn set_video_effect_enabled(
         &self,
         _surface: SurfaceToken,
         _session_id: u32,
-        _effect: nve_camera::CameraVideoEffectKind,
+        _effect: nativeview_camera::CameraVideoEffectKind,
         _enabled: bool,
-    ) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
     fn set_video_effect_intensity(
         &self,
         _surface: SurfaceToken,
         _session_id: u32,
-        _effect: nve_camera::CameraVideoEffectKind,
+        _effect: nativeview_camera::CameraVideoEffectKind,
         _value: f32,
-    ) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
     fn set_background_replacement_url(
@@ -540,21 +540,21 @@ impl GeneratedCameraBackend for WebCamera {
         _surface: SurfaceToken,
         _session_id: u32,
         _url: &str,
-    ) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
     fn perform_reaction(
         &self,
         _surface: SurfaceToken,
         _session_id: u32,
-        _reaction: nve_camera::CameraReactionKind,
-    ) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+        _reaction: nativeview_camera::CameraReactionKind,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
-    fn show_system_video_effects_ui(&self, _surface: SurfaceToken) -> Result<(), NveModStatus> {
-        Err(NveModStatus::Unsupported)
+    fn show_system_video_effects_ui(&self, _surface: SurfaceToken) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
 
     fn on_surface_teardown(&self, surface: SurfaceToken) {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   FieldKind,
   LengthUnit,
-  NVE_ROW_INDEX_PAGE_LEN,
+  NV_ROW_INDEX_PAGE_LEN,
   SceneReader,
   TableReader,
   decodeLength,
@@ -102,20 +102,20 @@ test('dense and sparse tables, bounds and invalid shapes', () => {
   assert.throws(
     () => new TableReader({
       key: VISUAL, slot: 0, words: 1, rowCount: 1, rows: words([5]), owners: words([7]),
-      rowIndexDir: words([0]), rowIndexPages: words(new Array<number>(NVE_ROW_INDEX_PAGE_LEN - 1).fill(0)),
+      rowIndexDir: words([0]), rowIndexPages: words(new Array<number>(NV_ROW_INDEX_PAGE_LEN - 1).fill(0)),
     }),
     RangeError,
     'a partial page alone is no row index',
   );
   // Hostile published indices: an entry past rowCount, a page id past the pages, a partial tail page.
-  const pageWords = new Array<number>(NVE_ROW_INDEX_PAGE_LEN + 3).fill(0);
+  const pageWords = new Array<number>(NV_ROW_INDEX_PAGE_LEN + 3).fill(0);
   pageWords[1] = 9;
   const hostile = new TableReader({
     key: VISUAL, slot: 0, words: 1, rowCount: 1, rows: words([5]), owners: words([1]),
     rowIndexDir: words([0, 1]), rowIndexPages: words(pageWords),
   });
   assert.equal(hostile.rowOfNode(1), null, 'row + 1 past rowCount');
-  assert.equal(hostile.rowOfNode(NVE_ROW_INDEX_PAGE_LEN), null, 'partial tail page is unreachable');
+  assert.equal(hostile.rowOfNode(NV_ROW_INDEX_PAGE_LEN), null, 'partial tail page is unreachable');
   for (const bad of [NaN, 0.5, -1, 2 ** 32]) assert.equal(hostile.rowOf(bad), null, `sparse rowOf ${bad}`);
   assert.ok(sp.isSparse);
   assert.equal(sp.rowOf(0x0200_0003), 1);

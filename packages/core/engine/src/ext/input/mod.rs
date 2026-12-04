@@ -2,10 +2,10 @@
 //! hosts keep only platform glue.
 //!
 //! - [`InputInterceptor`] (X1): pre-dispatch hooks; the first that consumes an event stops it
-//!   before the app sees it (web key registry and `nve-tv-web`, Skia shell key routing).
+//!   before the app sees it (web key registry and `nativeview-tv-web`, Skia shell key routing).
 //! - [`DefaultAction`] (X2): runs on an event the app did not consume, with the same shape. The
-//!   close request is the statically ordered built-in #0 (`nve_layout::CloseRequestAction`); a
-//!   registered chain follows it (`nve-tv-web` Back → overlay dismissal, HTML CloseWatcher order).
+//!   close request is the statically ordered built-in #0 (`nativeview_layout::CloseRequestAction`); a
+//!   registered chain follows it (`nativeview-tv-web` Back → overlay dismissal, HTML CloseWatcher order).
 //! - [`PointerGeometry`] (X3): the box a pointer norm is relative to (laid-out scene, Skia visual
 //!   rects, Web DOM rects); [`annotate_pointer_norms`] fills `TARGET_LOCAL_NORM` with it.
 //!
@@ -17,7 +17,7 @@ mod pointer;
 
 use std::cell::RefCell;
 
-use nve_abi::{EventSet, InteractionEvent, NodeId, ValidatedEvent};
+use nativeview_abi::{EventSet, InteractionEvent, NodeId, ValidatedEvent};
 
 use crate::LayoutRect;
 

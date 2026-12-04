@@ -1,23 +1,23 @@
 //! Shared-fetch sibling unmount (P1 #5), row-unmount optimistic survival & pre-poll provider
 //! unmount rollback (P1 #6), zero-alloc `flush_dirty_slots`, and clean wake-callback teardown.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use core::task::Waker;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_query_dioxus::DioxusQueryBridge;
-use nve_rpc::Tag64;
-use nve_test_support::count_allocs;
-use nve_ui::prelude::*;
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_query_dioxus::DioxusQueryBridge;
+use nativeview_rpc::Tag64;
+use nativeview_test_support::count_allocs;
+use nativeview_ui::prelude::*;
 
 use crate::{
     new_web_backend, pump_settled, render_once, GetItem, Item,
@@ -138,8 +138,8 @@ fn sibling_unmount_mid_fetch_never_strands_survivor_and_optimistic_survives_row_
     // Defer action, click RowAction (which applies optimistic patch AND unmounts itself!).
     transport.inner.lock().unwrap().defer_actions = true;
     let btn = surface.store().get_by_test_id("row-opt-btn").unwrap_or_else(|e| panic!("{e}"));
-    let mut batch = nve_abi::EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, btn, nativeview_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = render_once(&mut surface, &mut web, &mut frame);
     let _ = pump_settled(&mut surface, &mut web, &waker, &mut frame);
@@ -282,8 +282,8 @@ fn provider_unmount_before_first_poll_rolls_back_optimistic_and_flush_is_zero_al
     // Click KillProvider: applies optimistic patch, spawns task, and IMMEDIATELY unmounts provider
     // before the spawned future's first poll -> pre-spawn OptimisticDropGuard MUST roll back!
     let btn = surface.store().get_by_test_id("unmount-provider-btn").unwrap_or_else(|e| panic!("{e}"));
-    let mut batch = nve_abi::EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, btn, nativeview_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = render_once(&mut surface, &mut web, &mut frame);
     assert_eq!(bridge.live_signal_count(), 0);
@@ -374,8 +374,8 @@ fn use_action_run_and_action_form_survive_same_frame_unmount_without_panic() {
 
     // 1. Trigger UseAction::run() and immediately unmount RunRow before first task poll.
     let run_btn = surface.store().get_by_test_id("run-and-unmount-btn").unwrap_or_else(|e| panic!("{e}"));
-    let mut batch = nve_abi::EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, run_btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, run_btn, nativeview_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = render_once(&mut surface, &mut web, &mut frame);
     let _ = pump_settled(&mut surface, &mut web, &waker, &mut frame);
@@ -386,14 +386,14 @@ fn use_action_run_and_action_form_survive_same_frame_unmount_without_panic() {
     let form_id = surface.store().get_by_test_id("unmount-action-form").unwrap_or_else(|e| panic!("{e}"));
     let hide_btn = surface.store().get_by_test_id("hide-form-btn").unwrap_or_else(|e| panic!("{e}"));
     batch.clear();
-    nve_web_html::HtmlFormEventBufExt::push_form_submit(
+    nativeview_web_html::HtmlFormEventBufExt::push_form_submit(
         &mut batch,
         SurfaceId::ROOT,
         form_id,
-        nve_abi::TimestampUs::ZERO,
+        nativeview_abi::TimestampUs::ZERO,
         "",
     );
-    batch.push_press(SurfaceId::ROOT, hide_btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
+    batch.push_press(SurfaceId::ROOT, hide_btn, nativeview_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = render_once(&mut surface, &mut web, &mut frame);
     let _ = pump_settled(&mut surface, &mut web, &waker, &mut frame);

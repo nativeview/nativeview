@@ -1,6 +1,6 @@
 //! Reusable 0ms Web Instant Snapshot & State Restore primitive (`WebSnapshotPayload`,
-//! `WebSnapshotStore`, UTF-16 length-prefixed `NVE_WEB_SNAPSHOT` frame envelope, `NVE_WEB_STATE`
-//! binary state envelope, `< 900` byte synchronous `<script data-nve-snapshot-boot>`, and
+//! `WebSnapshotStore`, UTF-16 length-prefixed `NV_WEB_SNAPSHOT` frame envelope, `NV_WEB_STATE`
+//! binary state envelope, `< 900` byte synchronous `<script data-nv-snapshot-boot>`, and
 //! build-time cold SSR shell HTML injection).
 //!
 //! Works identically in native unit tests ([`MemorySnapshotStorage`]) and browser `wasm32`
@@ -12,21 +12,21 @@ use std::collections::BTreeMap;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 
-use crate::css::NVE_BASE_RESET_CSS;
+use crate::css::NV_BASE_RESET_CSS;
 use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::ssr::SsrOutput;
 
 /// ASCII header magic for serialized 0ms frame snapshots in `localStorage`.
-pub const SNAPSHOT_ENVELOPE_MAGIC: &str = "NVE_WEB_SNAPSHOT";
+pub const SNAPSHOT_ENVELOPE_MAGIC: &str = "NV_WEB_SNAPSHOT";
 
 /// ASCII header magic for base64-framed binary app-state blobs.
-pub const STATE_ENVELOPE_MAGIC: &str = "NVE_WEB_STATE";
+pub const STATE_ENVELOPE_MAGIC: &str = "NV_WEB_STATE";
 
-/// Storage key prefix for cached frame snapshots (`nve:snap:<slug>:v<ver>`).
-pub const SNAPSHOT_KEY_PREFIX: &str = "nve:snap:";
+/// Storage key prefix for cached frame snapshots (`nv:snap:<slug>:v<ver>`).
+pub const SNAPSHOT_KEY_PREFIX: &str = "nv:snap:";
 
-/// Storage key prefix for cached binary app state (`nve:state:<slug>:v<ver>`).
-pub const STATE_KEY_PREFIX: &str = "nve:state:";
+/// Storage key prefix for cached binary app state (`nv:state:<slug>:v<ver>`).
+pub const STATE_KEY_PREFIX: &str = "nv:state:";
 
 /// Default size guard (512 KiB) preventing `QuotaExceededError` crashes on frame snapshots.
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
@@ -34,7 +34,7 @@ pub const DEFAULT_MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
 /// Default size guard (512 KiB) preventing `QuotaExceededError` crashes on binary state blobs.
 pub const DEFAULT_MAX_STATE_BYTES: usize = 512 * 1024;
 
-/// Hard upper bound (in bytes) on the inline `<script data-nve-snapshot-boot>` tag.
+/// Hard upper bound (in bytes) on the inline `<script data-nv-snapshot-boot>` tag.
 pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
 
 /// Which persisted app a mount's snapshot boot script restores.
@@ -42,19 +42,19 @@ pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
 pub enum SnapshotApp<'a> {
     /// Known at build time.
     Static { slug: &'a str, schema_version: u32 },
-    /// Chosen by the host page at load time: read from the mount element's `data-nve-app` and
-    /// `data-nve-schema` attributes (set before this script runs). No attributes: no restore.
+    /// Chosen by the host page at load time: read from the mount element's `data-nv-app` and
+    /// `data-nv-schema` attributes (set before this script runs). No attributes: no restore.
     FromMountAttributes,
 }
 
-/// Generates a deterministic, `< 900` byte synchronous `<script data-nve-snapshot-boot>` tag for
-/// an NVE web app mounting into `mount_id`, emitted right after the mount element and BEFORE the
+/// Generates a deterministic, `< 900` byte synchronous `<script data-nv-snapshot-boot>` tag for
+/// an NV web app mounting into `mount_id`, emitted right after the mount element and BEFORE the
 /// module script fetches WASM:
 /// 1. `?reset=1` clears stored snapshot + state keys and skips cached paint.
-/// 2. Reads `nve:snap:<app>:v<ver>` synchronously from `localStorage` (only when matching
-///    `nve:state:<app>:v<ver>` exists and header/UTF-16 slice lengths validate exactly).
-/// 3. Injects `<style data-nve-base>` and `<style data-nve-ssr data-nve-hashes="...">`, sets the
-///    mount's `innerHTML`, marks `data-nve-restored="1"`, and restores `.nve-s` scroll offsets.
+/// 2. Reads `nv:snap:<app>:v<ver>` synchronously from `localStorage` (only when matching
+///    `nv:state:<app>:v<ver>` exists and header/UTF-16 slice lengths validate exactly).
+/// 3. Injects `<style data-nv-base>` and `<style data-nv-ssr data-nv-hashes="...">`, sets the
+///    mount's `innerHTML`, marks `data-nv-restored="1"`, and restores `.nv-s` scroll offsets.
 pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> String {
     let mount = sanitize_js_single_quoted(mount_id);
     let (slug, ver) = match app {
@@ -66,23 +66,23 @@ pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> St
             format!("'{schema_version}'"),
         ),
         SnapshotApp::FromMountAttributes => {
-            ("a.dataset.nveApp".to_owned(), "a.dataset.nveSchema".to_owned())
+            ("a.dataset.nvApp".to_owned(), "a.dataset.nvSchema".to_owned())
         }
     };
     format!(
         concat!(
-            "<script data-nve-snapshot-boot>",
+            "<script data-nv-snapshot-boot>",
             "(()=>{{try{{let L=localStorage,D=document,a=D.getElementById('{mount}');if(!a)return;",
             "let q=new URL(location).searchParams,g=x=>q.get(x),P={slug},V={ver},",
-            "Z=':'+P+':v'+V,k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;",
+            "Z=':'+P+':v'+V,k='nv:snap'+Z,s='nv:state'+Z,e,r,i,S;",
             "if(g('reset')==1)return delete L[k],delete L[s];",
             "if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
             "let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
             "if(f!='{magic}'||u!=V||n.length-4||!M||o!=r.length)return;",
-            "S=(t,c,h)=>{{t='data-nve-'+t;e=D.querySelector(`[${{t}}]`)||D.head.appendChild(D.createElement('style'));",
-            "e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c}};",
-            "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;",
-            "z&&(e=a.querySelectorAll('.nve-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
+            "S=(t,c,h)=>{{t='data-nv-'+t;e=D.querySelector(`[${{t}}]`)||D.head.appendChild(D.createElement('style'));",
+            "e.setAttribute(t,'');h&&(e.dataset.nvHashes=h);e.textContent=c}};",
+            "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nvRestored=1;",
+            "z&&(e=a.querySelectorAll('.nv-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
             "}}catch{{}}}})()",
             "</script>"
         ),
@@ -93,8 +93,8 @@ pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> St
     )
 }
 
-/// Emits both `<script data-nve-snapshot-boot>` and the page-scope `<script data-nve-replay>`
-/// bound to `mount_id`, so a page's root NVE app gets 0ms cached snapshot paint AND
+/// Emits both `<script data-nv-snapshot-boot>` and the page-scope `<script data-nv-replay>`
+/// bound to `mount_id`, so a page's root NV app gets 0ms cached snapshot paint AND
 /// pre-hydration event capture.
 pub fn snapshot_and_replay_script_tags(mount_id: &str, app: SnapshotApp<'_>) -> String {
     let boot = snapshot_bootstrap_script_tag(mount_id, app);
@@ -149,7 +149,7 @@ impl fmt::Display for SnapshotError {
 
 impl std::error::Error for SnapshotError {}
 
-/// Cached Frame-0 SSR HTML/CSS + optional `.nve-s` scroll offsets persisted for 0ms pre-WASM paint.
+/// Cached Frame-0 SSR HTML/CSS + optional `.nv-s` scroll offsets persisted for 0ms pre-WASM paint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSnapshotPayload {
     pub schema_version: u32,
@@ -158,7 +158,7 @@ pub struct WebSnapshotPayload {
     pub style_css: String,
     pub rule_hashes: Vec<String>,
     pub html: String,
-    /// Optional `(scroll_view_index, scroll_top_px)` pairs for `.nve-s` containers in DOM order.
+    /// Optional `(scroll_view_index, scroll_top_px)` pairs for `.nv-s` containers in DOM order.
     pub scroll_offsets: Vec<(u32, u32)>,
 }
 
@@ -183,7 +183,7 @@ impl WebSnapshotPayload {
     /// Converts this snapshot back into an [`SsrOutput`] for headless native hydration tests.
     pub fn to_ssr_output(&self) -> SsrOutput {
         SsrOutput {
-            base_css: NVE_BASE_RESET_CSS,
+            base_css: NV_BASE_RESET_CSS,
             style_css: self.style_css.clone(),
             rule_hashes: self.rule_hashes.clone(),
             html: self.html.clone(),
@@ -191,8 +191,8 @@ impl WebSnapshotPayload {
         }
     }
 
-    /// Encodes the payload into a compact, UTF-16 length-prefixed `NVE_WEB_SNAPSHOT` envelope:
-    /// `NVE_WEB_SNAPSHOT|<ver>|<hash16>|<scrolls>|<hashes_u16>|<base_u16>|<style_u16>|<html_u16>\n<payload>`.
+    /// Encodes the payload into a compact, UTF-16 length-prefixed `NV_WEB_SNAPSHOT` envelope:
+    /// `NV_WEB_SNAPSHOT|<ver>|<hash16>|<scrolls>|<hashes_u16>|<base_u16>|<style_u16>|<html_u16>\n<payload>`.
     pub fn encode_envelope(&self) -> String {
         let hashes_csv = self.rule_hashes.join(",");
         let mut scrolls = String::new();
@@ -231,7 +231,7 @@ impl WebSnapshotPayload {
         out
     }
 
-    /// Strictly decodes an `NVE_WEB_SNAPSHOT` envelope, rejecting schema mismatches, corruption, or truncation.
+    /// Strictly decodes an `NV_WEB_SNAPSHOT` envelope, rejecting schema mismatches, corruption, or truncation.
     pub fn decode_envelope(raw: &str, expected_schema_version: u32) -> Option<Self> {
         let rest = raw.strip_prefix(SNAPSHOT_ENVELOPE_MAGIC)?.strip_prefix('|')?;
         let nl = rest.find('\n')?;
@@ -316,7 +316,7 @@ fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
     None
 }
 
-/// Encodes binary application state bytes into a versioned `NVE_WEB_STATE`
+/// Encodes binary application state bytes into a versioned `NV_WEB_STATE`
 /// base64 envelope suitable for UTF-16 `localStorage`.
 pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
     let mut out = String::with_capacity(
@@ -327,7 +327,7 @@ pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
     out
 }
 
-/// Decodes and validates a versioned `NVE_WEB_STATE` binary state envelope.
+/// Decodes and validates a versioned `NV_WEB_STATE` binary state envelope.
 pub fn decode_state_envelope(raw: &str, expected_schema_version: u32) -> Option<Vec<u8>> {
     let rest = raw.strip_prefix(STATE_ENVELOPE_MAGIC)?.strip_prefix('|')?;
     let (ver_s, b64) = rest.split_once('|')?;
@@ -534,7 +534,7 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
         WebSnapshotPayload::decode_envelope(&raw, self.schema_version)
     }
 
-    /// Persists binary application state bytes wrapped in a versioned `NVE_WEB_STATE` base64 envelope.
+    /// Persists binary application state bytes wrapped in a versioned `NV_WEB_STATE` base64 envelope.
     pub fn save_state(&mut self, state_bytes: &[u8]) -> Result<usize, SnapshotError> {
         let encoded = encode_state_envelope(self.schema_version, state_bytes);
         if encoded.len() > self.max_state_bytes {

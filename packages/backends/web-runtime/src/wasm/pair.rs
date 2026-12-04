@@ -1,18 +1,18 @@
-//! Browser `wasm32` [`PairedWebHost`] live binary WebSocket pairing client (`NveWireFrame`).
+//! Browser `wasm32` [`PairedWebHost`] live binary WebSocket pairing client (`NvWireFrame`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_engine::Viewport;
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::Viewport;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::pairing::PairedWebSession;
 use crate::session::DEFAULT_SURFACE_ID;
-use crate::wasm_api::{nve_extract_binary_message, set_hud_status};
+use crate::wasm_api::{nv_extract_binary_message, set_hud_status};
 use crate::wasm_hotreload::close_socket_quiet;
 use crate::wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};
 
@@ -74,7 +74,7 @@ fn update_paired_hud(session: &PairedWebSession) {
     }
 }
 
-/// Pure-Rust live `NveWireFrame` binary WebSocket thin-client host for browser WASM, wrapped by
+/// Pure-Rust live `NvWireFrame` binary WebSocket thin-client host for browser WASM, wrapped by
 /// host `#[wasm_bindgen]` entrypoints that supply explicit table/system registrars.
 pub struct PairedWebHost {
     mount_id: String,
@@ -282,7 +282,7 @@ impl PairedWebHost {
                     Ok(None) => {}
                     Err(err) => {
                         web_sys::console::warn_1(&JsValue::from_str(&format!(
-                            "[NVE Pair] Failed to encode DOM InputEvents: {err}"
+                            "[NV Pair] Failed to encode DOM InputEvents: {err}"
                         )));
                     }
                 }
@@ -363,7 +363,7 @@ fn open_managed_pair_socket(
         let hello = guard.build_hello();
         send_binary_if_open(&ws_open, &hello);
         web_sys::console::log_1(&JsValue::from_str(&format!(
-            "[NVE Pair] Binary WebSocket opened ({url_open}); sent NveWireFrame Hello ({} bytes)",
+            "[NV Pair] Binary WebSocket opened ({url_open}); sent NvWireFrame Hello ({} bytes)",
             hello.len()
         )));
         set_hud_status("connecting", "Pair: authenticating…");
@@ -376,7 +376,7 @@ fn open_managed_pair_socket(
             let Some(session_msg) = session_msg.upgrade() else {
                 return;
             };
-            let bytes = nve_extract_binary_message(&ev.data());
+            let bytes = nv_extract_binary_message(&ev.data());
             if bytes.is_empty() {
                 return;
             }
@@ -391,7 +391,7 @@ fn open_managed_pair_socket(
                 }
                 Err(err) => {
                     web_sys::console::warn_1(&JsValue::from_str(&format!(
-                        "[NVE Pair] Binary message error: {err}"
+                        "[NV Pair] Binary message error: {err}"
                     )));
                     set_hud_status("offline", &format!("Pair error: {err}"));
                 }
@@ -402,13 +402,13 @@ fn open_managed_pair_socket(
     let url_err = ws_url.to_string();
     let on_error = Closure::<dyn FnMut(web_sys::ErrorEvent)>::new(move |_| {
         web_sys::console::warn_1(&JsValue::from_str(&format!(
-            "[NVE Pair] WebSocket error on {url_err}"
+            "[NV Pair] WebSocket error on {url_err}"
         )));
         set_hud_status("offline", "Pair: socket error");
     });
 
     let on_close = Closure::<dyn FnMut(web_sys::CloseEvent)>::new(move |_| {
-        web_sys::console::log_1(&JsValue::from_str("[NVE Pair] WebSocket closed"));
+        web_sys::console::log_1(&JsValue::from_str("[NV Pair] WebSocket closed"));
         set_hud_status("offline", "Pair: disconnected");
     });
 

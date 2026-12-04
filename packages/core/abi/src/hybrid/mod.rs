@@ -1,7 +1,7 @@
 //! Static runtime of generated Rust hybrid bindings (`<stem>_hybrid.generated.rs`).
 //!
 //! Generated files hold only what depends on a spec (types, traits, vtables, trampolines); the
-//! C-ABI buffer and status types, the `NveBinValue` codec of every hybrid type ([`HybridCodec`]),
+//! C-ABI buffer and status types, the `NvBinValue` codec of every hybrid type ([`HybridCodec`]),
 //! and the trampoline error plumbing live here once.
 
 mod args;
@@ -13,7 +13,7 @@ mod value;
 use core::mem::{align_of, offset_of, size_of};
 use std::mem::ManuallyDrop;
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 use crate::DecodeError;
 
@@ -26,17 +26,17 @@ pub use codec::{
 pub use crate::sink::{
     into_async_bytes_done, invoke_async_bytes_done, invoke_bytes_sink, sink_bytes,
     try_with_bytes_sink, try_with_bytes_sink_once, with_bytes_sink, with_bytes_sink_once,
-    AsyncBytesDoneGuard, BytesSinkError, NveAsyncBytesDone, NveBytesSink, SurfaceToken,
+    AsyncBytesDoneGuard, BytesSinkError, NvAsyncBytesDone, NvBytesSink, SurfaceToken,
 };
-pub use value::NveHybridValue;
+pub use value::NvHybridValue;
 
 /// Version of the hybrid vtable layout (`abi_version`, the first field of every vtable).
-pub const NVE_HYBRID_ABI_VERSION: u32 = 1;
+pub const NV_HYBRID_ABI_VERSION: u32 = 1;
 
-/// Status code returned by fallible hybrid trampolines (`NveHybridStatus` in the C header).
+/// Status code returned by fallible hybrid trampolines (`NvHybridStatus` in the C header).
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
-pub enum NveHybridStatus {
+pub enum NvHybridStatus {
     Ok = 0,
     Err = 1,
     InvalidArg = 2,
@@ -44,7 +44,7 @@ pub enum NveHybridStatus {
     NullHandle = 4,
 }
 
-impl NveHybridStatus {
+impl NvHybridStatus {
     /// The variant name host runtimes spell (in their own case convention).
     pub const fn name(self) -> &'static str {
         match self {
@@ -62,9 +62,9 @@ impl NveHybridStatus {
 /// Foreign callers must release a non-empty buffer exactly once through the vtable's
 /// `free_bytes`; it is deliberately neither `Clone` nor `Copy`.
 #[repr(C)]
-#[derive(Debug, NveAbi)]
-#[nve_abi(size_64 = 24)]
-pub struct NveHybridOwnedBytes {
+#[derive(Debug, NvAbi)]
+#[nativeview_abi(size_64 = 24)]
+pub struct NvHybridOwnedBytes {
     pub ptr: *mut u8,
     pub len: usize,
     pub cap: usize,
@@ -72,16 +72,16 @@ pub struct NveHybridOwnedBytes {
 
 const _: () = {
     let word = size_of::<usize>();
-    assert!(size_of::<NveHybridOwnedBytes>() == 3 * word);
-    assert!(align_of::<NveHybridOwnedBytes>() == align_of::<usize>());
-    assert!(offset_of!(NveHybridOwnedBytes, ptr) == 0);
-    assert!(offset_of!(NveHybridOwnedBytes, len) == word);
-    assert!(offset_of!(NveHybridOwnedBytes, cap) == 2 * word);
-    assert!(size_of::<NveHybridStatus>() == 4);
-    assert!(align_of::<NveHybridStatus>() == 4);
+    assert!(size_of::<NvHybridOwnedBytes>() == 3 * word);
+    assert!(align_of::<NvHybridOwnedBytes>() == align_of::<usize>());
+    assert!(offset_of!(NvHybridOwnedBytes, ptr) == 0);
+    assert!(offset_of!(NvHybridOwnedBytes, len) == word);
+    assert!(offset_of!(NvHybridOwnedBytes, cap) == 2 * word);
+    assert!(size_of::<NvHybridStatus>() == 4);
+    assert!(align_of::<NvHybridStatus>() == 4);
 };
 
-impl NveHybridOwnedBytes {
+impl NvHybridOwnedBytes {
     pub const EMPTY: Self = Self {
         ptr: std::ptr::null_mut(),
         len: 0,
@@ -107,14 +107,14 @@ impl NveHybridOwnedBytes {
         Self::from_vec(s.into_bytes())
     }
 
-    /// `value` encoded as one `NveBinValue`.
+    /// `value` encoded as one `NvBinValue`.
     #[inline]
     pub fn encode<T: HybridCodec>(value: &T) -> Result<Self, DecodeError> {
         encode_to_vec(value).map(Self::from_vec)
     }
 
     /// # Safety
-    /// `self` must be `EMPTY` or come unmodified from `from_vec` / `nve_hybrid_alloc_bytes`.
+    /// `self` must be `EMPTY` or come unmodified from `from_vec` / `nv_hybrid_alloc_bytes`.
     #[inline]
     pub unsafe fn as_slice(&self) -> &[u8] {
         if self.ptr.is_null() || self.len == 0 {
@@ -140,20 +140,20 @@ impl NveHybridOwnedBytes {
 
 /// `alloc_bytes` of every generated vtable: a zeroed buffer of `len` bytes, or `EMPTY` when `len`
 /// is 0 or cannot be allocated (never an abort across the C ABI).
-pub extern "C" fn nve_hybrid_alloc_bytes(len: usize) -> NveHybridOwnedBytes {
+pub extern "C" fn nv_hybrid_alloc_bytes(len: usize) -> NvHybridOwnedBytes {
     let mut v = Vec::new();
     if v.try_reserve_exact(len).is_err() {
-        return NveHybridOwnedBytes::EMPTY;
+        return NvHybridOwnedBytes::EMPTY;
     }
     v.resize(len, 0);
-    NveHybridOwnedBytes::from_vec(v)
+    NvHybridOwnedBytes::from_vec(v)
 }
 
 /// `free_bytes` of every generated vtable.
 ///
 /// # Safety
-/// See [`NveHybridOwnedBytes::into_vec`].
-pub unsafe extern "C" fn nve_hybrid_free_bytes(buf: NveHybridOwnedBytes) {
+/// See [`NvHybridOwnedBytes::into_vec`].
+pub unsafe extern "C" fn nv_hybrid_free_bytes(buf: NvHybridOwnedBytes) {
     // SAFETY: Forwarded caller contract.
     drop(unsafe { buf.into_vec() });
 }
@@ -177,7 +177,7 @@ pub unsafe fn store<T: Copy>(out: *mut T, value: T) {
 /// # Safety
 /// `out` must be null or valid for writes, and `bytes` must come from `from_vec` (or be `EMPTY`).
 #[inline]
-pub unsafe fn store_bytes(out: *mut NveHybridOwnedBytes, bytes: NveHybridOwnedBytes) {
+pub unsafe fn store_bytes(out: *mut NvHybridOwnedBytes, bytes: NvHybridOwnedBytes) {
     if out.is_null() {
         // SAFETY: Forwarded caller contract; nobody else can observe the buffer.
         drop(unsafe { bytes.into_vec() });
@@ -187,17 +187,17 @@ pub unsafe fn store_bytes(out: *mut NveHybridOwnedBytes, bytes: NveHybridOwnedBy
     }
 }
 
-/// Clears `*out_err` and returns `NveHybridStatus::Ok` as a trampoline result code.
+/// Clears `*out_err` and returns `NvHybridStatus::Ok` as a trampoline result code.
 ///
 /// # Safety
 /// `out_err` must be null or valid for writes.
 #[inline]
-pub unsafe fn succeed(out_err: *mut NveHybridOwnedBytes) -> i32 {
+pub unsafe fn succeed(out_err: *mut NvHybridOwnedBytes) -> i32 {
     if !out_err.is_null() {
         // SAFETY: Non-null checked; the caller guarantees `out_err` is valid for writes.
-        unsafe { out_err.write(NveHybridOwnedBytes::EMPTY) };
+        unsafe { out_err.write(NvHybridOwnedBytes::EMPTY) };
     }
-    NveHybridStatus::Ok as i32
+    NvHybridStatus::Ok as i32
 }
 
 /// Stores `message` in `*out_err` (a null pointer drops it) and returns `status` as a trampoline
@@ -207,13 +207,13 @@ pub unsafe fn succeed(out_err: *mut NveHybridOwnedBytes) -> i32 {
 /// `out_err` must be null or valid for writes.
 #[inline]
 pub unsafe fn fail(
-    out_err: *mut NveHybridOwnedBytes,
-    status: NveHybridStatus,
+    out_err: *mut NvHybridOwnedBytes,
+    status: NvHybridStatus,
     message: String,
 ) -> i32 {
     if !out_err.is_null() {
         // SAFETY: Non-null checked; the caller guarantees `out_err` is valid for writes.
-        unsafe { out_err.write(NveHybridOwnedBytes::from_string(message)) };
+        unsafe { out_err.write(NvHybridOwnedBytes::from_string(message)) };
     }
     status as i32
 }

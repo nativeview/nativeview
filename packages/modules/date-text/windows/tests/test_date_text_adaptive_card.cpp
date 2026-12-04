@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include <nve/date_text/windows/adaptive_card.hpp>
+#include <nv/date_text/windows/adaptive_card.hpp>
 
 namespace {
 
@@ -103,7 +103,7 @@ struct TestJsonWriter {
   }
 };
 
-static_assert(nve::date_text::windows::JsonSink<TestJsonWriter>);
+static_assert(nv::date_text::windows::JsonSink<TestJsonWriter>);
 
 // Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
@@ -241,7 +241,7 @@ void test_json_validator_hardening() {
 }
 
 void test_all_modes_and_resolve_view_borrowing() {
-  using namespace nve::date_text::windows;
+  using namespace nv::date_text::windows;
 
   CHECK(format_at(DateTextData{1000, 1095, DateTextMode::BoundedCountdown, "--"}, 900) == "1:35");
   CHECK(format_at(DateTextData{1000, 1095, DateTextMode::BoundedCountdown, "--"}, 1030) == "1:05");
@@ -298,7 +298,7 @@ void test_all_modes_and_resolve_view_borrowing() {
 }
 
 void test_negative_and_extreme_int64_epochs() {
-  using namespace nve::date_text::windows;
+  using namespace nv::date_text::windows;
   constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
   constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
 
@@ -328,7 +328,7 @@ void test_negative_and_extreme_int64_epochs() {
 }
 
 void test_typography_bucket_boundaries_and_scene_decode() {
-  using namespace nve::date_text::windows;
+  using namespace nv::date_text::windows;
   const float inf = std::numeric_limits<float>::infinity();
 
   CHECK(map_font_size_bucket(8.0f) == "small");
@@ -357,38 +357,38 @@ void test_typography_bucket_boundaries_and_scene_decode() {
 
   // Scene with 3 rows: node 1 = valid BoundedCountdown, node 2 = out-of-range wire mode 6, node 3 = mode 7.
   const std::string text_slab = "0:00";
-  std::array<NveNodeRow, 4> rows{};
+  std::array<NvNodeRow, 4> rows{};
   for (size_t idx : {1u, 2u, 3u}) {
-    rows[idx].flags = NVE_NODE_ROW_FLAG_LIVE;
+    rows[idx].flags = NV_NODE_ROW_FLAG_LIVE;
     rows[idx].table_set[0] = 1u;
   }
-  std::array<NveLayoutRect, 4> rects{};
+  std::array<NvLayoutRect, 4> rects{};
 
   const uint64_t start_s = 1700000000ULL;
   const uint64_t target_s = 1700000125ULL;
   std::array<uint32_t, 21> words{
       static_cast<uint32_t>(start_s & 0xFFFFFFFFULL), static_cast<uint32_t>(start_s >> 32u),
       static_cast<uint32_t>(target_s & 0xFFFFFFFFULL), static_cast<uint32_t>(target_s >> 32u),
-      NVE_DATE_TEXT_MODE_BOUNDED_COUNTDOWN, 0u, 4u,
+      NV_DATE_TEXT_MODE_BOUNDED_COUNTDOWN, 0u, 4u,
       0u, 0u, 0u, 0u, 6u, 0u, 0u,  // out-of-range wire DateTextMode = 6 -> Timer
       0u, 0u, 0u, 0u, 7u, 0u, 0u,  // out-of-range wire DateTextMode = 7 -> Timer
   };
   std::array<uint32_t, 3> owners{
-      nve::host::make_node_id(1u, 0u),
-      nve::host::make_node_id(2u, 0u),
-      nve::host::make_node_id(3u, 0u),
+      nv::host::make_node_id(1u, 0u),
+      nv::host::make_node_id(2u, 0u),
+      nv::host::make_node_id(3u, 0u),
   };
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
   page[2] = 2u;
   page[3] = 3u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_DATE_TEXT_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_DATE_TEXT_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_DATE_TEXT_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_DATE_TEXT_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_DATE_TEXT_WORDS;
+  tbl.words = NV_TABLE_DATE_TEXT_WORDS;
   tbl.row_count = 3u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -397,21 +397,21 @@ void test_typography_bucket_boundaries_and_scene_decode() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 4> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 4> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE,
-                                          NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 4> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX, NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 4> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE,
+                                          NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 4> focusable{};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 4u, top_layer_states.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 4u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 4u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 4u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 4u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 4u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 4u;
@@ -424,7 +424,7 @@ void test_typography_bucket_boundaries_and_scene_decode() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   if (!scene) return;
 
@@ -464,6 +464,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_date_text_windows: ok");
+  std::puts("nv_date_text_windows: ok");
   return 0;
 }

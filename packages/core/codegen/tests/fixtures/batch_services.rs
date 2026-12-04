@@ -1,10 +1,10 @@
 
 /// Custom negative error enum (`#[repr(i32)]`) for lossless `BatchError<MenuError>` verification.
 
-#[nve_hybrid_spec(namespace = "batch_services")]
+#[nativeview_hybrid_spec(namespace = "batch_services")]
 pub mod ffi {
     #[repr(i32)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum MenuError {
         DuplicateId = -100,
         NotFound = -101,
@@ -13,7 +13,7 @@ pub mod ffi {
 
     /// POD flags enum (`#[repr(u8)]`) for command-buffer encoding & invalid-discriminant fuzzing.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum MenuItemKind {
         Normal = 1,
         Checkable = 2,
@@ -22,14 +22,14 @@ pub mod ffi {
 
     /// Fixed-size POD rect struct containing a fixed array `[f32; 4]`.
     #[repr(C)]
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct MenuRect {
         pub bounds: [f32; 4],
         pub flags: u32,
     }
 
     /// Non-POD record exercising nested `String`, `Vec`, `Option`, and `[u8; 4]`.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct BatchRecord {
         pub label: String,
         pub tags: Vec<u32>,
@@ -38,7 +38,7 @@ pub mod ffi {
     }
 
     /// Void-only `impl = "host"` capability modeling desktop menu POD-ID construction chains.
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "DesktopMenu",
         binding = "direct",
         impl = "host",
@@ -56,7 +56,7 @@ pub mod ffi {
 
     /// Mixed void + value-returning `impl = "host"` capability with `String` error channel,
     /// non-batchable `#[optional]` sibling, and `async fn` sibling.
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "NoteVault",
         binding = "direct",
         impl = "host",
@@ -78,7 +78,7 @@ pub mod ffi {
 
     /// Stateful `impl = "rust"` capability mixing infallible and fallible `#[batchable]` methods
     /// alongside a non-batchable sync method.
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "BatchKv",
         binding = "direct",
         impl = "rust",
@@ -86,15 +86,15 @@ pub mod ffi {
     )]
     pub trait BatchKvSpec {
         #[batchable]
-        fn put(&self, key: String, value: Vec<u8>) -> Result<(), NveModStatus>;
+        fn put(&self, key: String, value: Vec<u8>) -> Result<(), NvModStatus>;
         #[batchable]
-        fn get(&self, key: String) -> Result<Option<Vec<u8>>, NveModStatus>;
+        fn get(&self, key: String) -> Result<Option<Vec<u8>>, NvModStatus>;
         #[batchable]
         fn inc_counter(&self, delta: u64) -> u64;
         #[batchable]
         fn sum_vec(&self, xs: Vec<u32>, fixed: [u16; 4]) -> u64;
         #[batchable]
-        fn echo_record(&self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus>;
+        fn echo_record(&self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus>;
         fn non_batch_ping(&self) -> u32;
     }
 }

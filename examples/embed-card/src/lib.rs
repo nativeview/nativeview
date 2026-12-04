@@ -1,7 +1,7 @@
-//! Shared embeddable NVE component crate demonstrating the full Option A contract:
-//! `#[nve_hybrid_spec]` + `#[nve_hybrid_view]`, `NveApp` + `export_nve_app!` for native hosts
+//! Shared embeddable NV component crate demonstrating the full Option A contract:
+//! `#[nativeview_hybrid_spec]` + `#[nv_hybrid_view]`, `NvApp` + `export_nv_app!` for native hosts
 //! (iOS RN Fabric / NitroUI, Android RN Fabric / NitroUI, macOS/Linux/Windows), and
-//! `wasm-bindgen` `mount_nve_component` for Web (`--features web`).
+//! `wasm-bindgen` `mount_nv_component` for Web (`--features web`).
 
 pub mod spec;
 mod ui;
@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use dioxus_core::ScopeId;
 use dioxus_signals::{Signal, WritableExt};
-use nve_abi::{NodeId, NveIntrinsicSize, NveSizeConstraints, SurfaceId, TimestampUs};
-use nve_dioxus::{DioxusAppSpec, DioxusSurface, DioxusSurfaceApp, HostEventEmitter, HostProps};
-use nve_engine::NveApp;
+use nativeview_abi::{NodeId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, TimestampUs};
+use nativeview_dioxus::{DioxusAppSpec, DioxusSurface, DioxusSurfaceApp, HostEventEmitter, HostProps};
+use nativeview_engine::NvApp;
 
 pub use spec::{
     CardBadge, EmbedCardOnIncrementEvent, EmbedCardOnTagSelectEvent, EmbedCardProps, ThemeTone,
@@ -93,30 +93,30 @@ impl DioxusAppSpec for EmbedCardAppSpec {
         true
     }
 
-    fn measure(surface: &mut DioxusSurface, constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(surface: &mut DioxusSurface, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let props = surface
             .in_root_scope(dioxus_core::try_consume_context::<HostProps>)
             .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
             .unwrap_or_default();
         let rows = if props.tags.is_empty() { 0.0 } else { 1.0 + ((props.tags.len() - 1) / 3) as f32 };
         let pref_h = BASE_CARD_HEIGHT + rows * TAGS_ROW_HEIGHT;
-        NveIntrinsicSize {
+        NvIntrinsicSize {
             width: clamp_axis(INTRINSIC_CARD_WIDTH, constraints.min_w, constraints.max_w),
             height: clamp_axis(pref_h, constraints.min_h, constraints.max_h),
         }
     }
 }
 
-/// Host-agnostic `NveApp` implementation exported by `libembed_card.{dylib,so,dll,a}`.
-pub type EmbedCardNveApp = DioxusSurfaceApp<EmbedCardAppSpec>;
+/// Host-agnostic `NvApp` implementation exported by `libembed_card.{dylib,so,dll,a}`.
+pub type EmbedCardNvApp = DioxusSurfaceApp<EmbedCardAppSpec>;
 
-/// Constructs a standalone [`EmbedCardNveApp`] for static hosts and headless integration tests.
+/// Constructs a standalone [`EmbedCardNvApp`] for static hosts and headless integration tests.
 #[must_use]
-pub fn create_embed_card_app(surface_id: SurfaceId) -> EmbedCardNveApp {
-    EmbedCardNveApp::create(surface_id)
+pub fn create_embed_card_app(surface_id: SurfaceId) -> EmbedCardNvApp {
+    EmbedCardNvApp::create(surface_id)
 }
 
 #[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
 mod cdylib_export {
-    nve_engine::export_nve_app!(super::EmbedCardNveApp);
+    nativeview_engine::export_nv_app!(super::EmbedCardNvApp);
 }

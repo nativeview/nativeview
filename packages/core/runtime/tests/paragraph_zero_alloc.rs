@@ -12,17 +12,17 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{
-    FrameId, NodeId, NveParagraphSpan, ValidatedEvents, NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+use nativeview_abi::{
+    FrameId, NodeId, NvParagraphSpan, ValidatedEvents, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
-use nve_engine::Viewport;
-use nve_layout::ParagraphStore;
-use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-use nve_tables::tables::{Layout, TextContent, Typography};
+use nativeview_engine::Viewport;
+use nativeview_layout::ParagraphStore;
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, TextContent, Typography};
 
-nve_test_support::install_counting_allocator!();
-use nve_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
 
 struct StackBuf<const N: usize> {
     buf: [u8; N],
@@ -263,7 +263,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
         tx.commit_into(&mut changes);
         (p, dyn_leaf)
     };
-    ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
+    ps.sync_changes(&store, &changes, nativeview_layout::InheritedText::default(), None, false);
     let mut buf = StackBuf::<32>::new();
     for i in 1000..1008u32 {
         buf.clear();
@@ -271,7 +271,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
         let mut tx = store.tx();
         tx.edit::<TextContent>(leaf_direct).text(buf.as_str());
         tx.commit_into(&mut changes);
-        ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
+        ps.sync_changes(&store, &changes, nativeview_layout::InheritedText::default(), None, false);
     }
     let (_, compile_allocs) = count_allocs(|| {
         for i in 2000..3000u32 {
@@ -280,7 +280,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
             let mut tx = store.tx();
             tx.edit::<TextContent>(leaf_direct).text(buf.as_str());
             tx.commit_into(&mut changes);
-            ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
+            ps.sync_changes(&store, &changes, nativeview_layout::InheritedText::default(), None, false);
             black_box(ps.spans().len());
         }
     });
@@ -293,7 +293,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
     // 2. Full `SurfaceRuntime::tick` + `acquire_scene`:
     //    (a) 1,000x inline paint-only edits -> strictly 0 heap allocations (no Taffy relayout).
     //    (b) 1,000x dynamic `{n}` text ticks -> exact constant Taffy-internal flex scratch per
-    //        relayout pass (0 NVE slab/store/delta/publish allocations across rounds).
+    //        relayout pass (0 NV slab/store/delta/publish allocations across rounds).
     let (app, para, armed, paint_only) = CounterApp::new();
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport {
@@ -362,7 +362,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
     let view = guard.view();
     assert_eq!(view.paragraph_count, 1);
     // SAFETY: `guard` holds the scene reader lock; `paragraphs` has `paragraph_count` entries.
-    let spans: &[NveParagraphSpan] =
+    let spans: &[NvParagraphSpan] =
         unsafe { core::slice::from_raw_parts(view.paragraphs, view.paragraph_count as usize) };
     assert_eq!(spans[0].owner_node_id, para);
     let off = spans[0].text_off.as_usize();
@@ -400,13 +400,13 @@ fn single_run_500_text_updates_copy_zero_bytes_to_paragraph_text_slab() {
         "500 single-run text updates must copy 0 bytes into `paragraph_text_slab`"
     );
     // SAFETY: `guard` holds the reader lock for `view.paragraphs`.
-    let spans: &[NveParagraphSpan] =
+    let spans: &[NvParagraphSpan] =
         unsafe { core::slice::from_raw_parts(view.paragraphs, view.paragraph_count as usize) };
     for span in spans {
         assert_ne!(
-            span.flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+            span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
             0,
-            "single-run paragraph {:?} must set NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB",
+            "single-run paragraph {:?} must set NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB",
             span.owner_node_id
         );
     }

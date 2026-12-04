@@ -125,9 +125,9 @@ invalid:
     }
   - |
     pub struct LayoutNode {
-        pub children: Vec<nve_store::NodeId>,
+        pub children: Vec<nativeview_store::NodeId>,
     }
   - |
     pub struct Node {
-        pub children: std::vec::Vec<nve_store::NodeId>,
+        pub children: std::vec::Vec<nativeview_store::NodeId>,
     }

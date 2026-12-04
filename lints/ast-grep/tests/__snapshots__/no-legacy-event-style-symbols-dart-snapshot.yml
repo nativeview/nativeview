@@ -6,9 +6,9 @@ snapshots:
       style: primary
       start: 6
       end: 16
-  "final tag = NveEventPayloadTag.point;\n":
+  "final tag = NvEventPayloadTag.point;\n":
     labels:
-    - source: NveEventPayloadTag
+    - source: NvEventPayloadTag
       style: primary
       start: 12
       end: 30

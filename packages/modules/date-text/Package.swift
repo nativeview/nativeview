@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveDateTextApple",
+    name: "NativeViewDateTextApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveDateTextApple", targets: ["NveDateTextApple"]),
-        .library(name: "NveDateTextSwiftUI", targets: ["NveDateTextSwiftUI"]),
+        .library(name: "NativeViewDateTextApple", targets: ["NativeViewDateTextApple"]),
+        .library(name: "NativeViewDateTextSwiftUI", targets: ["NativeViewDateTextSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,40 +15,40 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveDateTextApple",
+            name: "NativeViewDateTextApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveDateTextApple"
+            path: "apple/Sources/NativeViewDateTextApple"
         ),
         .target(
-            name: "NveDateTextSwiftUI",
+            name: "NativeViewDateTextSwiftUI",
             dependencies: [
-                "NveDateTextApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewDateTextApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveDateTextSwiftUI"
+            path: "swiftui/Sources/NativeViewDateTextSwiftUI"
         ),
         .testTarget(
-            name: "NveDateTextAppleTests",
+            name: "NativeViewDateTextAppleTests",
             dependencies: [
-                "NveDateTextApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewDateTextApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveDateTextAppleTests"
+            path: "apple/Tests/NativeViewDateTextAppleTests"
         ),
         .testTarget(
-            name: "NveDateTextSwiftUITests",
+            name: "NativeViewDateTextSwiftUITests",
             dependencies: [
-                "NveDateTextSwiftUI",
-                "NveDateTextApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewDateTextSwiftUI",
+                "NativeViewDateTextApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NveDateTextSwiftUITests"
+            path: "swiftui/Tests/NativeViewDateTextSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

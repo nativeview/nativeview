@@ -1,7 +1,7 @@
-//! Slice 1c `nve-ssr` integration scenarios:
+//! Slice 1c `nativeview-ssr` integration scenarios:
 //! 1. Adaptive 0-suspense Light-DOM fast path (`HttpBody::Full`, CSP nonce, headers, hydration).
 //! 2. Out-of-order streaming (`stats` fast, `comments` slow) with incremental chunks, strict
-//!    `NVEQ + ack` before `<div slot>`, zero duplicate CSS/NVEQ entries, and both mid-stream &
+//!    `NV0Q + ack` before `<div slot>`, zero duplicate CSS/NV0Q entries, and both mid-stream &
 //!    post-stream `WebBackend::hydrate_from_streaming_html` (`mismatches == 0`).
 
 mod support;
@@ -10,14 +10,14 @@ use core::time::Duration;
 
 use http::StatusCode;
 use hyper::body::Body as _;
-use nve_abi::{ColorRgba, FrameId, SurfaceId};
-use nve_backend_web::{WebBackend, streaming_http_headers};
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_http_hyper::HttpBody;
-use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan, generate_csp_nonce};
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_backend_web::{WebBackend, streaming_http_headers};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan, generate_csp_nonce};
 
 use support::*;
 
@@ -122,7 +122,7 @@ async fn scenario_1_adaptive_zero_suspense_fast_path() {
         "fast path must emit Light DOM: {html}"
     );
     assert!(
-        !html.contains("<div data-nve-dsd-host"),
+        !html.contains("<div data-nv-dsd-host"),
         "fast path must omit DSD host element: {html}"
     );
     assert!(
@@ -130,16 +130,16 @@ async fn scenario_1_adaptive_zero_suspense_fast_path() {
         "fast path must omit shadow slots: {html}"
     );
     assert!(
-        !html.contains("data-nve-replay"),
+        !html.contains("data-nv-replay"),
         "default CSP disables inline replay: {html}"
     );
     assert!(html.contains("HERO:Prefetched Hero"), "{html}");
     assert!(
-        html.contains(&format!("<style data-nve-base nonce=\"{nonce}\">")),
+        html.contains(&format!("<style data-nv-base nonce=\"{nonce}\">")),
         "{html}"
     );
     assert!(
-        html.contains(&format!("<style data-nve-ssr nonce=\"{nonce}\"")),
+        html.contains(&format!("<style data-nv-ssr nonce=\"{nonce}\"")),
         "{html}"
     );
     assert!(
@@ -152,13 +152,13 @@ async fn scenario_1_adaptive_zero_suspense_fast_path() {
     );
 
     let seq0_pos = html
-        .find("<script type=\"application/x-nve-query\" data-nve-seq=\"0\">")
+        .find("<script type=\"application/x-nv-query\" data-nv-seq=\"0\">")
         .expect("seq=0 query payload present");
     let ack0_pos = html
-        .find("<template data-nve-q-ack=\"0\"></template>")
+        .find("<template data-nv-q-ack=\"0\"></template>")
         .expect("ack=0 present");
     let end_pos = html
-        .find("<template data-nve-stream-end></template>")
+        .find("<template data-nv-stream-end></template>")
         .expect("stream-end present");
     let boot_pos = html
         .find("<script type=\"module\" async src=\"/assets/app.js\"></script>")
@@ -187,7 +187,7 @@ async fn scenario_1_adaptive_zero_suspense_fast_path() {
     assert_eq!(rep.replaced_nodes, 0);
     assert_eq!(cli_transport.call_count(), 0);
 
-    // Also verify 0-query static page omits `<script type="application/x-nve-query">` yet keeps `<template data-nve-stream-end>`.
+    // Also verify 0-query static page omits `<script type="application/x-nv-query">` yet keeps `<template data-nv-stream-end>`.
     #[component]
     fn StaticApp() -> Element {
         rsx! { view { text { "Static only" } } }
@@ -205,8 +205,8 @@ async fn scenario_1_adaptive_zero_suspense_fast_path() {
     assert_eq!(static_resp.status(), StatusCode::NOT_FOUND);
     assert!(matches!(static_resp.body(), HttpBody::Full(_)));
     let static_html = collect_all_html(static_resp.into_body()).await;
-    assert!(!static_html.contains("application/x-nve-query"));
-    assert!(static_html.contains("<template data-nve-stream-end></template>"));
+    assert!(!static_html.contains("application/x-nv-query"));
+    assert!(static_html.contains("<template data-nv-stream-end></template>"));
 }
 
 // ---------------------------------------------------------------------------
@@ -214,7 +214,7 @@ async fn scenario_1_adaptive_zero_suspense_fast_path() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydration() {
+async fn scenario_2_out_of_order_streaming_css_nv0q_dedup_and_mid_and_post_hydration() {
     let pool = SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(2))
         .expect("pool init");
 
@@ -252,7 +252,7 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         };
         rsx! {
             view {
-                nve_style: style_attr,
+                nv_style: style_attr,
                 text { "{data.key}:{data.body}" }
             }
         }
@@ -266,7 +266,7 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
             QueryClientProvider {
                 client: client,
                 view {
-                    text { nve_style: hdr_style, "Dashboard Shell" }
+                    text { nv_style: hdr_style, "Dashboard Shell" }
                     QuerySuspense {
                         id: Some("comments".into()),
                         fallback: rsx! { text { "Loading comments..." } },
@@ -319,7 +319,7 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         .expect("shell chunk present");
 
     assert!(
-        shell_chunk.contains("<div data-nve-dsd-host>"),
+        shell_chunk.contains("<div data-nv-dsd-host>"),
         "{shell_chunk}"
     );
     assert!(
@@ -327,11 +327,11 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         "{shell_chunk}"
     );
     assert!(
-        shell_chunk.contains("<slot name=\"nve-slot-comments\">"),
+        shell_chunk.contains("<slot name=\"nv-slot-comments\">"),
         "{shell_chunk}"
     );
     assert!(
-        shell_chunk.contains("<slot name=\"nve-slot-stats\">"),
+        shell_chunk.contains("<slot name=\"nv-slot-stats\">"),
         "{shell_chunk}"
     );
     assert!(
@@ -339,7 +339,7 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         "{shell_chunk}"
     );
     let ack0_pos = shell_chunk
-        .find("<template data-nve-q-ack=\"0\"></template>")
+        .find("<template data-nv-q-ack=\"0\"></template>")
         .expect("seq=0 ack in shell");
     let boot_pos = shell_chunk
         .find("<script type=\"module\" async src=\"/app.js\"></script>")
@@ -367,20 +367,20 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         "comments must still be pending"
     );
     let q1_pos = stats_chunk
-        .find("<script type=\"application/x-nve-query\" data-nve-seq=\"1\" data-nve-slot-for=\"stats\">")
-        .expect("seq=1 NVEQ bound to the stats slot");
+        .find("<script type=\"application/x-nv-query\" data-nv-seq=\"1\" data-nv-slot-for=\"stats\">")
+        .expect("seq=1 NV0Q bound to the stats slot");
     let ack1_pos = stats_chunk
-        .find("<template data-nve-q-ack=\"1\"></template>")
+        .find("<template data-nv-q-ack=\"1\"></template>")
         .expect("ack=1 in stats chunk");
     let slot1_pos = stats_chunk
-        .find("<div slot=\"nve-slot-stats\" data-nve-slot=\"stats\" class=\"nve-slot\">")
+        .find("<div slot=\"nv-slot-stats\" data-nv-slot=\"stats\" class=\"nv-slot\">")
         .expect("stats slot div in stats chunk");
     assert!(
         q1_pos < ack1_pos && ack1_pos < slot1_pos,
-        "NVEQ + ack must strictly precede <div slot> in same atomic chunk"
+        "NV0Q + ack must strictly precede <div slot> in same atomic chunk"
     );
     // New delta CSS rule emitted once for `delta_style` (#16a34a), NOT re-emitting `shell_style` (#0f172a)!
-    assert!(stats_chunk.contains("data-nve-ssr-chunk=\"stats\""));
+    assert!(stats_chunk.contains("data-nv-ssr-chunk=\"stats\""));
     assert!(stats_chunk.contains("#16a34a"), "{stats_chunk}");
     assert!(
         !stats_chunk.contains("#0f172a"),
@@ -424,7 +424,7 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         "mid-stream boot must fire 0 client RPCs while comments is StreamPending"
     );
 
-    // Release `comments` -> arrives second, reuses `delta_style` so emits ZERO `<style data-nve-ssr-chunk>`!
+    // Release `comments` -> arrives second, reuses `delta_style` so emits ZERO `<style data-nv-ssr-chunk>`!
     transport.release("comments");
     let comments_chunk = tokio::time::timeout(Duration::from_secs(2), read_next_chunk(&mut body))
         .await
@@ -436,17 +436,17 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         "{comments_chunk}"
     );
     let q2_pos = comments_chunk
-        .find("<script type=\"application/x-nve-query\" data-nve-seq=\"2\" data-nve-slot-for=\"comments\">")
-        .expect("seq=2 NVEQ bound to the comments slot");
+        .find("<script type=\"application/x-nv-query\" data-nv-seq=\"2\" data-nv-slot-for=\"comments\">")
+        .expect("seq=2 NV0Q bound to the comments slot");
     let ack2_pos = comments_chunk
-        .find("<template data-nve-q-ack=\"2\"></template>")
+        .find("<template data-nv-q-ack=\"2\"></template>")
         .expect("ack=2 in comments chunk");
     let slot2_pos = comments_chunk
-        .find("<div slot=\"nve-slot-comments\" data-nve-slot=\"comments\" class=\"nve-slot\">")
+        .find("<div slot=\"nv-slot-comments\" data-nv-slot=\"comments\" class=\"nv-slot\">")
         .expect("comments slot div");
     assert!(q2_pos < ack2_pos && ack2_pos < slot2_pos);
     assert!(
-        !comments_chunk.contains("data-nve-ssr-chunk"),
+        !comments_chunk.contains("data-nv-ssr-chunk"),
         "already-emitted delta_style must NOT duplicate in comments chunk: {comments_chunk}"
     );
 
@@ -457,7 +457,7 @@ async fn scenario_2_out_of_order_streaming_css_nveq_dedup_and_mid_and_post_hydra
         .expect("trailer chunk present");
     assert_eq!(
         trailer_chunk,
-        "<template data-nve-stream-end></template></div></div>\n</body>\n</html>\n"
+        "<template data-nv-stream-end></template></div></div>\n</body>\n</html>\n"
     );
     assert!(
         read_next_chunk(&mut body).await.is_none(),

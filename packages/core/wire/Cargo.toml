@@ -1,12 +1,12 @@
 [package]
-name = "nve-wire"
+name = "nativeview-wire"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Unified dual-ALPN QUIC / WebTransport + WSS Happy-Eyeballs wire transport for NVE"
+description = "Unified dual-ALPN QUIC / WebTransport + WSS Happy-Eyeballs wire transport for NV"
 
 [lib]
-name = "nve_wire"
+name = "nativeview_wire"
 crate-type = ["rlib"]
 
 [features]
@@ -15,7 +15,7 @@ client = ["dep:url"]
 server = ["dep:rcgen", "dep:base64", "dep:getrandom"]
 
 [dependencies]
-nve-wire-core = { workspace = true }
+nativeview-wire-core = { workspace = true }
 quinn = { workspace = true }
 web-transport-quinn = { workspace = true }
 rustls = { workspace = true }
@@ -32,10 +32,10 @@ getrandom = { workspace = true, optional = true }
 crossbeam-channel = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
-nve-abi = { workspace = true }
-nve-tables = { workspace = true }
-nve-store = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

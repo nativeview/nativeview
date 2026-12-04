@@ -1,17 +1,17 @@
-/// Opt-in [NveTablePainter] for `nve.gauge` ([GaugeTable]) painting circular ring and linear bar
-/// gauges on Flutter's [Canvas] matching `nve-gauge-skia`.
+/// Opt-in [NvTablePainter] for `nv.gauge` ([GaugeTable]) painting circular ring and linear bar
+/// gauges on Flutter's [Canvas] matching `nativeview-gauge-skia`.
 library;
 
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_gauge_dart/nve_gauge_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_gauge_dart/nativeview_gauge_dart.dart';
 
-/// `nve.gauge` (`packages/modules/gauge`): paints circular (`drawCircle` + `drawArc` + optional
+/// `nv.gauge` (`packages/modules/gauge`): paints circular (`drawCircle` + `drawArc` + optional
 /// centered `valueText`) and linear rounded bar gauges using generated [GaugeTable] specs.
-final class NveGaugeTablePainter extends NveTablePainter {
-  NveGaugeTablePainter();
+final class NvGaugeTablePainter extends NvTablePainter {
+  NvGaugeTablePainter();
 
   final Paint _fill = Paint()
     ..style = PaintingStyle.fill
@@ -43,11 +43,11 @@ final class NveGaugeTablePainter extends NveTablePainter {
   int _inheritedTextColor(SceneReader s, int index) {
     final typo = _typographyTable(s);
     final row = s.inheritedRowOf(typo, index, TypographyTable.color);
-    return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nveDefaultTextColor;
+    return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nvDefaultTextColor;
   }
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
@@ -61,7 +61,7 @@ final class NveGaugeTablePainter extends NveTablePainter {
     int inheritedColor() => cachedInherited ??= _inheritedTextColor(s, index);
 
     final fg = table.optColor(row, GaugeTable.tint) ?? Rgba(inheritedColor());
-    final fgColor = nveColor(fg.packed);
+    final fgColor = nvColor(fg.packed);
     final trackAlpha = math.max(24, (fg.a * 51 + 127) ~/ 255);
     final trackColor = Color.fromARGB(trackAlpha, fg.r, fg.g, fg.b);
     final style = table.enumValue(row, GaugeTable.style);
@@ -103,7 +103,7 @@ final class NveGaugeTablePainter extends NveTablePainter {
             text: TextSpan(
               text: vt,
               style: TextStyle(
-                color: nveColor(inheritedColor()),
+                color: nvColor(inheritedColor()),
                 fontSize: (diameter * 0.25).clamp(8.0, 28.0),
                 fontWeight: FontWeight.w600,
               ),

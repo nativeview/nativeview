@@ -1,7 +1,7 @@
 //! Frame close: drains per-frame tracking into a reusable [`ChangeSet`], derives host classes,
 //! and recycles removed node / resource slots at the frame boundary.
 
-use nve_abi::table::effect;
+use nativeview_abi::table::effect;
 
 use crate::changes::ChangeSet;
 use crate::id::{IndexVec, NodeId, NodeIndex, TableSet};
@@ -203,8 +203,8 @@ impl NodeStore {
         }
     }
 
-    /// Deterministically updates `NVE_NODE_ROW_FLAG_INLINE` for every node affected by `changes`
-    /// (O(dirty + flipped subtree), zero steady-state allocations, bit-identical across NVE2).
+    /// Deterministically updates `NV_NODE_ROW_FLAG_INLINE` for every node affected by `changes`
+    /// (O(dirty + flipped subtree), zero steady-state allocations, bit-identical across NV02).
     pub(crate) fn sync_inline_flags(&mut self, changes: &ChangeSet) {
         let inline_slots = self.inline_context_slots;
         let non_inline_slots = self.non_inline_context_slots;
@@ -335,7 +335,7 @@ fn dedup_sorted_node_ids(slice: &mut [NodeId]) -> usize {
 }
 
 impl crate::store::NodeStore {
-    /// Populates `out` with zero-copy [`nve_abi::table::NveTableView`] entries for every
+    /// Populates `out` with zero-copy [`nativeview_abi::table::NvTableView`] entries for every
     /// `PUBLISH_TO_SCENE` table currently allocated in this store — zero heap allocations when
     /// `out` and `owners_buf` have sufficient capacity.
     ///
@@ -346,24 +346,24 @@ impl crate::store::NodeStore {
     ///
     /// `detached_owners` is an idempotent teardown signal: consumers must treat detaching an owner
     /// that was never mounted as a no-op (e.g. a same-frame attach+detach on an existing live node
-    /// emits `detached_owners` on a direct store or merged `ChangeSet`, whereas an `NVE2` replica
+    /// emits `detached_owners` on a direct store or merged `ChangeSet`, whereas an `NV02` replica
     /// that never observed the transient attach emits none).
     pub fn publish_table_views(
         &self,
         changes: &ChangeSet,
-        out: &mut Vec<nve_abi::table::NveTableView>,
+        out: &mut Vec<nativeview_abi::table::NvTableView>,
         owners_buf: &mut Vec<NodeId>,
     ) {
         out.clear();
         owners_buf.clear();
         let mut ranges =
-            [(TableSlot(0), 0usize, 0usize, 0usize, 0usize); nve_abi::table::MAX_TABLE_SLOTS];
+            [(TableSlot(0), 0usize, 0usize, 0usize, 0usize); nativeview_abi::table::MAX_TABLE_SLOTS];
         let mut range_len = 0usize;
         for slot in self.table_slots() {
             let Some(col) = self.columns[slot.0 as usize].as_ref() else {
                 continue;
             };
-            if col.desc.flags() & nve_abi::table::table_flags::PUBLISH_TO_SCENE == 0 {
+            if col.desc.flags() & nativeview_abi::table::table_flags::PUBLISH_TO_SCENE == 0 {
                 continue;
             }
             let dirty_start = owners_buf.len();
@@ -416,7 +416,7 @@ impl crate::store::NodeStore {
             ) else {
                 continue;
             };
-            out.push(nve_abi::table::NveTableView {
+            out.push(nativeview_abi::table::NvTableView {
                 key_lo: col.desc.key().lo(),
                 key_hi: col.desc.key().hi(),
                 slot: slot.0 as u32,
@@ -426,17 +426,17 @@ impl crate::store::NodeStore {
                 detached_count: detached_count as u32,
                 row_index_dir_len: t.row_index_dir.len() as u32,
                 row_index_page_count: (t.row_index_pages.len()
-                    / nve_abi::table::NVE_ROW_INDEX_PAGE_LEN as usize)
+                    / nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN as usize)
                     as u32,
                 _pad0: 0,
-                rows: nve_abi::slab_ptr(t.rows),
-                owners: nve_abi::slab_ptr(t.owners),
-                dirty_owners: nve_abi::slab_ptr(&owners_buf[dirty_start..dirty_start + dirty_count]),
-                detached_owners: nve_abi::slab_ptr(
+                rows: nativeview_abi::slab_ptr(t.rows),
+                owners: nativeview_abi::slab_ptr(t.owners),
+                dirty_owners: nativeview_abi::slab_ptr(&owners_buf[dirty_start..dirty_start + dirty_count]),
+                detached_owners: nativeview_abi::slab_ptr(
                     &owners_buf[detached_start..detached_start + detached_count],
                 ),
-                row_index_dir: nve_abi::slab_ptr(t.row_index_dir),
-                row_index_pages: nve_abi::slab_ptr(t.row_index_pages),
+                row_index_dir: nativeview_abi::slab_ptr(t.row_index_dir),
+                row_index_pages: nativeview_abi::slab_ptr(t.row_index_pages),
             });
         }
     }

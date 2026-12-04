@@ -1,12 +1,12 @@
 ---
 title: "Quickstart"
-description: "Install prerequisites, run NVE Studio across Skia Desktop, Web WASM, macOS AppKit, and Windows Direct2D, and create your first NveApp cdylib."
+description: "Install prerequisites, run NV Studio across Skia Desktop, Web WASM, macOS AppKit, and Windows Direct2D, and create your first NvApp cdylib."
 order: 2
 ---
 
 # Quickstart
 
-This guide gets you from a fresh clone of `native-view-engine` to running the flagship **NVE Studio Workspace** on desktop and browser hosts, and authoring your first hot-swappable `NveApp`.
+This guide gets you from a fresh clone of `native-view-engine` to running the flagship **NV Studio Workspace** on desktop and browser hosts, and authoring your first hot-swappable `NvApp`.
 
 ## Prerequisites
 
@@ -17,27 +17,27 @@ This guide gets you from a fresh clone of `native-view-engine` to running the fl
 Verify your local machine in one command:
 
 ```bash title="Check local toolchains and caches"
-cargo nve doctor
+cargo nv doctor
 ```
 
-## Run NVE Studio Workspace
+## Run NV Studio Workspace
 
-Build the flagship `nve-studio-workspace` and `nve-example-kitchen-sink` dynamic libraries, then launch them on any host target.
+Build the flagship `nativeview-studio-workspace` and `nativeview-example-kitchen-sink` dynamic libraries, then launch them on any host target.
 
 :::tabs
 ::tab{label="Skia Desktop"}
 ```bash title="Build and run on Skia Desktop (macOS / Linux / Windows)"
 # Build the app cdylibs
-cargo build -p nve-studio-workspace -p nve-example-kitchen-sink
+cargo build -p nativeview-studio-workspace -p nativeview-example-kitchen-sink
 
-# Launch NVE Studio in a 1280x800 native winit window
-cargo run -p nve-skia-shell -- \
-  target/debug/libnve_studio_workspace.dylib \
+# Launch NV Studio in a 1280x800 native winit window
+cargo run -p nativeview-skia-shell -- \
+  target/debug/libnativeview_studio_workspace.dylib \
   --no-ws --width 1280 --height 800
 
 # Or capture a headless PNG screenshot without opening a window
-cargo run -p nve-skia-shell -- \
-  target/debug/libnve_studio_workspace.dylib \
+cargo run -p nativeview-skia-shell -- \
+  target/debug/libnativeview_studio_workspace.dylib \
   --no-ws --width 1280 --height 800 --screenshot studio.png
 ```
 ::tab{label="Web WASM"}
@@ -51,18 +51,18 @@ python3 -m http.server 8080 --directory hosts/web-shell
 ```
 ::tab{label="macOS AppKit"}
 ```bash title="Build and launch the native macOS AppKit host"
-cargo build -p nve-studio-workspace
+cargo build -p nativeview-studio-workspace
 
 cmake -S hosts/macos-shell -B hosts/macos-shell/build -G Ninja
 cmake --build hosts/macos-shell/build
 ctest --test-dir hosts/macos-shell/build --output-on-failure
 
-./hosts/macos-shell/build/nve_macos_shell \
-  --dylib target/debug/libnve_studio_workspace.dylib
+./hosts/macos-shell/build/nv_macos_shell \
+  --dylib target/debug/libnativeview_studio_workspace.dylib
 ```
 ::tab{label="Windows Direct2D"}
 ```bash title="Build and launch the native Windows 11 Direct2D host (PowerShell)"
-cargo build -p nve-studio-workspace
+cargo build -p nativeview-studio-workspace
 
 cmake -S hosts/windows-shell -B hosts/windows-shell/build -G Ninja
 cmake --build hosts/windows-shell/build
@@ -74,28 +74,28 @@ ctest --test-dir hosts/windows-shell/build --output-on-failure
 :::
 
 <Callout kind="info" title="Dynamic library extensions by OS">
-Cargo emits `lib<crate>.dylib` on macOS, `lib<crate>.so` on Linux/Android, and `<crate>.dll` on Windows. Crate hyphens (`nve-studio-workspace`) become underscores (`nve_studio_workspace`) in the library filename.
+Cargo emits `lib<crate>.dylib` on macOS, `lib<crate>.so` on Linux/Android, and `<crate>.dll` on Windows. Crate hyphens (`nativeview-studio-workspace`) become underscores (`nativeview_studio_workspace`) in the library filename.
 </Callout>
 
 ## Start the 2-Tier Hot-Reload Loop
 
-Run `cargo nve dev` to watch your crate's `src/` directory, apply `< 50 ms` Tier-1 RSX/style patches over WebSocket, and automatically hot-swap the compiled `cdylib` (Tier 2) on Rust logic changes:
+Run `cargo nv dev` to watch your crate's `src/` directory, apply `< 50 ms` Tier-1 RSX/style patches over WebSocket, and automatically hot-swap the compiled `cdylib` (Tier 2) on Rust logic changes:
 
-```bash title="Launch dev daemon with Skia preview and live NveWireFrame pairing"
-cargo nve dev --package nve-studio-workspace --skia --pair
+```bash title="Launch dev daemon with Skia preview and live NvWireFrame pairing"
+cargo nv dev --package nativeview-studio-workspace --skia --pair
 ```
 
-When `--pair` is enabled, `nve dev` simultaneously streams binary `NveWireFrame` frame deltas on QUIC/UDP port `8091` and WebSocket/TCP port `8092`. Any thin client (Skia, macOS, Windows, Qt 6, GTK4, iOS, Android, or Web `?pair=ws://...`) can connect without compiling or loading a local `.dylib`. See [Live Device Pairing](/interop/live-pairing) for full flags.
+When `--pair` is enabled, `nv dev` simultaneously streams binary `NvWireFrame` frame deltas on QUIC/UDP port `8091` and WebSocket/TCP port `8092`. Any thin client (Skia, macOS, Windows, Qt 6, GTK4, iOS, Android, or Web `?pair=ws://...`) can connect without compiling or loading a local `.dylib`. See [Live Device Pairing](/interop/live-pairing) for full flags.
 
-## Build Your First `NveApp`
+## Build Your First `NvApp`
 
-Every NVE application implements the safe `nve_engine::NveApp` trait (zero `unsafe`) and exports the modular `nve_get_interface` C ABI via `nve_engine::export_nve_app!`.
+Every NV application implements the safe `nativeview_engine::NvApp` trait (zero `unsafe`) and exports the modular `nv_get_interface` C ABI via `nativeview_engine::export_nv_app!`.
 
 :::steps
 ::step{title="Configure Cargo.toml as a dual rlib + cdylib crate"}
 ```toml title="examples/my-app/Cargo.toml"
 [package]
-name = "my-nve-app"
+name = "my-nv-app"
 version = "0.1.0"
 edition = "2024"
 
@@ -107,16 +107,16 @@ default = ["cdylib-export"]
 cdylib-export = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-engine = { workspace = true }
 ```
-::step{title="Author the Dioxus rsx! component and implement NveApp"}
+::step{title="Author the Dioxus rsx! component and implement NvApp"}
 ```rust title="examples/my-app/src/lib.rs" highlight="7-32,44-57"
-use nve_abi::{decode_events, FrameId, NveEventBatchRef, SurfaceId};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::NveApp;
+use nativeview_abi::{decode_events, FrameId, NvEventBatchRef, SurfaceId};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::NvApp;
 
 #[component]
 pub fn CounterApp() -> Element {
@@ -146,7 +146,7 @@ pub struct CounterModule {
     last_frame: Vec<u8>,
 }
 
-impl NveApp for CounterModule {
+impl NvApp for CounterModule {
     fn create(surface_id: SurfaceId) -> Self {
         Self {
             surface: DioxusSurface::new(surface_id, CounterApp),
@@ -160,24 +160,24 @@ impl NveApp for CounterModule {
         &self.last_frame
     }
 
-    fn dispatch_events(&mut self, events: NveEventBatchRef<'_>) -> bool {
+    fn dispatch_events(&mut self, events: NvEventBatchRef<'_>) -> bool {
         self.surface.dispatch_events_batch(events)
     }
 }
 ```
-::step{title="Export nve_get_interface in a dedicated module"}
-Wrap `export_nve_app!` inside a private `mod cdylib_export` behind the `cdylib-export` feature so MSVC and multi-app test binaries never suffer duplicate `nve_get_interface` symbol collisions under workspace feature unification:
+::step{title="Export nv_get_interface in a dedicated module"}
+Wrap `export_nv_app!` inside a private `mod cdylib_export` behind the `cdylib-export` feature so MSVC and multi-app test binaries never suffer duplicate `nv_get_interface` symbol collisions under workspace feature unification:
 
 ```rust title="examples/my-app/src/lib.rs"
 #[cfg(feature = "cdylib-export")]
 mod cdylib_export {
-    nve_engine::export_nve_app!(super::CounterModule);
+    nativeview_engine::export_nv_app!(super::CounterModule);
 }
 ```
 ::step{title="Build and launch"}
 ```bash title="Compile cdylib and preview immediately"
-cargo build -p my-nve-app
-cargo run -p nve-skia-shell -- target/debug/libmy_nve_app.dylib --no-ws
+cargo build -p my-nv-app
+cargo run -p nativeview-skia-shell -- target/debug/libmy_nv_app.dylib --no-ws
 ```
 :::
 
@@ -185,4 +185,4 @@ cargo run -p nve-skia-shell -- target/debug/libmy_nve_app.dylib --no-ws
 
 - Understand the crate dependency graph in [Workspace Architecture](/getting-started/workspace-architecture).
 - Dive into the binary wire format in [CommandBuffer & EventRing](/architecture/command-buffer-and-events).
-- Explore accessible building blocks in [UI Components (`nve-ui`)](/guides/ui-components).
+- Explore accessible building blocks in [UI Components (`nativeview-ui`)](/guides/ui-components).

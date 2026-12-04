@@ -2,17 +2,17 @@
 
 use std::fmt;
 
-use nve_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
-use nve_hash::xxh64;
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
+use nativeview_hash::xxh64;
 
 use crate::search::{Posting, SearchDoc, SearchIndex};
 
 /// 16-byte ASCII magic header identifying a binary [`SearchIndex`] artifact.
-pub const SEARCH_INDEX_MAGIC: &[u8; 16] = b"NVE_SEARCH_INDEX";
+pub const SEARCH_INDEX_MAGIC: &[u8; 16] = b"NV_SEARCH_INDEX\0";
 /// Current binary [`SearchIndex`] wire format version.
 pub const SEARCH_INDEX_VERSION: u16 = 1;
 /// Canonical static-site filename for the compiled binary search index.
-pub const SEARCH_INDEX_FILE_NAME: &str = "search.nve-idx";
+pub const SEARCH_INDEX_FILE_NAME: &str = "search.nv-idx";
 
 const HEADER_BYTES: usize = SEARCH_INDEX_MAGIC.len() + 2 + 2 + 4 + 4 + 4;
 const CHECKSUM_BYTES: usize = 8;

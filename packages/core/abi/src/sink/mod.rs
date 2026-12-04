@@ -1,4 +1,4 @@
-//! Direct-FFI callback-sink C-ABI types ([`SurfaceToken`], [`NveBytesSink`], [`NveAsyncBytesDone`])
+//! Direct-FFI callback-sink C-ABI types ([`SurfaceToken`], [`NvBytesSink`], [`NvAsyncBytesDone`])
 //! and panic-safe, re-entrancy-safe Rust trampoline helpers ([`with_bytes_sink`],
 //! [`try_with_bytes_sink`], [`with_bytes_sink_once`], [`try_with_bytes_sink_once`],
 //! [`AsyncBytesDoneGuard`], [`into_async_bytes_done`], [`invoke_bytes_sink`],
@@ -24,7 +24,7 @@ use core::fmt;
 use core::mem::{align_of, offset_of, size_of};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
-use nve_abi_macros::NveAbi;
+use nativeview_abi_macros::NvAbi;
 
 use crate::id::SurfaceId;
 
@@ -41,9 +41,9 @@ pub use bridges::{
 pub(crate) use batch::BATCH_ABI_CONSTS;
 pub use batch::{
     is_batch_op_status, is_batch_protocol_status, next_batch_gen, read_batch_header,
-    write_batch_header, BatchError, BatchReadError, BatchReplyToken, NVE_DIRECT_BATCH_HEADER_SIZE,
-    NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS, NVE_DIRECT_BATCH_NO_OP_INDEX,
-    NVE_DIRECT_BATCH_VERSION, NVE_DIRECT_METHOD_SUBMIT_BATCH,
+    write_batch_header, BatchError, BatchReadError, BatchReplyToken, NV_DIRECT_BATCH_HEADER_SIZE,
+    NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS, NV_DIRECT_BATCH_NO_OP_INDEX,
+    NV_DIRECT_BATCH_VERSION, NV_DIRECT_METHOD_SUBMIT_BATCH,
 };
 pub use batch::replies::{BatchReplyTable, BatchReplyWriter, OwnedBatchReplies};
 pub use batch::builder::{BatchOpDecode, DirectBatchBuf, DirectBatchIter};
@@ -66,12 +66,12 @@ pub use boxed_host::{
 };
 pub(crate) use direct::{SINK_ABI_CALLBACKS, SINK_ABI_CONSTS};
 pub use direct::{
-    DirectOpsHeader, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
-    NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
-    NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
-    NveDirectRegisterWireBridgeFn, NveDirectSurfaceTeardownFn, NveDirectUnregisterOpsFn,
-    NveDirectWakeFn, NveDirectWireBridgeFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_EVENT_FLAG_RETAINED, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED, NVE_IFACE_DIRECT_HOST,
+    DirectOpsHeader, NvAsyncBytesDone, NvBytesSink, NvDirectAllocAsyncFn,
+    NvDirectCancelAsyncFn, NvDirectCancelFn, NvDirectEventSink, NvDirectEventSinkFn,
+    NvDirectGetHostOpsFn, NvDirectHostApi, NvDirectHostEnv, NvDirectRegisterOpsFn,
+    NvDirectRegisterWireBridgeFn, NvDirectSurfaceTeardownFn, NvDirectUnregisterOpsFn,
+    NvDirectWakeFn, NvDirectWireBridgeFn, NvModStatus, NV_DIRECT_ABI_VERSION,
+    NV_DIRECT_EVENT_FLAG_RETAINED, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED, NV_IFACE_DIRECT_HOST,
 };
 pub use direct::async_call::{
     direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,
@@ -120,14 +120,14 @@ pub use wire::client::{
 /// Every Rust constructor and decoder enforces `surface_id.is_null() => reload_gen == 0`, so
 /// `token.is_null() <=> token == SurfaceToken::NULL`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NveAbi)]
-#[nve_abi(name = "NveSurfaceToken", size = 8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvAbi)]
+#[nativeview_abi(name = "NvSurfaceToken", size = 8)]
 pub struct SurfaceToken {
     /// Generational surface identifier (`SurfaceId::NULL` when unbound).
-    #[nve_abi(offset = 0, c_type = "NveSurfaceId")]
+    #[nativeview_abi(offset = 0, c_type = "NvSurfaceId")]
     pub surface_id: SurfaceId,
     /// Monotonic hot-reload / mount generation for `surface_id` (always `0` when null).
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub reload_gen: u32,
 }
 
@@ -234,14 +234,14 @@ impl SurfaceToken {
     }
 }
 
-/// Protocol violation observed while receiving bytes through [`NveBytesSink`] or
-/// [`NveAsyncBytesDone`].
+/// Protocol violation observed while receiving bytes through [`NvBytesSink`] or
+/// [`NvAsyncBytesDone`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BytesSinkError {
     /// Foreign callee delivered a corrupt `(ptr, len)` pair (`(NULL, len > 0)` or
     /// `len > isize::MAX`).
     CorruptSlice { len: usize },
-    /// Foreign callee invoked a synchronous [`NveBytesSink`] re-entrantly while an earlier
+    /// Foreign callee invoked a synchronous [`NvBytesSink`] re-entrantly while an earlier
     /// invocation of the same sink was still active on the stack.
     Reentrant,
     /// Foreign callee invoked a single-shot synchronous sink ([`with_bytes_sink_once`]) more than
@@ -256,10 +256,10 @@ impl fmt::Display for BytesSinkError {
                 write!(f, "corrupt C-ABI byte slice delivered to sink (len={len})")
             }
             Self::Reentrant => {
-                f.write_str("re-entrant invocation of synchronous NveBytesSink rejected")
+                f.write_str("re-entrant invocation of synchronous NvBytesSink rejected")
             }
             Self::DuplicateCall => {
-                f.write_str("duplicate invocation of single-shot NveBytesSink rejected")
+                f.write_str("duplicate invocation of single-shot NvBytesSink rejected")
             }
         }
     }
@@ -345,7 +345,7 @@ unsafe extern "C" fn bytes_sink_trampoline<F: FnMut(&[u8])>(
     state.calls.set(prev_calls.saturating_add(1));
 
     // SAFETY: `entered` transitioned `false -> true` above (reset by `_entered_guard`) and the
-    // `NveBytesSink` contract is strictly single-threaded, so `&mut *state.on_bytes.get()` is
+    // `NvBytesSink` contract is strictly single-threaded, so `&mut *state.on_bytes.get()` is
     // uniquely borrowed for this invocation.
     let on_bytes = unsafe { &mut *state.on_bytes.get() };
     if let Err(payload) = catch_unwind(AssertUnwindSafe(|| on_bytes(bytes))) {
@@ -358,7 +358,7 @@ unsafe extern "C" fn bytes_sink_trampoline<F: FnMut(&[u8])>(
 fn run_bytes_sink<F, R>(
     allow_multiple: bool,
     on_bytes: F,
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> R,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> R,
 ) -> Result<R, BytesSinkError>
 where
     F: FnMut(&[u8]),
@@ -386,7 +386,7 @@ where
 }
 
 /// Exposes a Rust `FnMut(&[u8])` closure as a synchronous, single-threaded, non-reentrant,
-/// call-scoped C-ABI `(NveBytesSink, *mut c_void)` pair for the duration of `call`.
+/// call-scoped C-ABI `(NvBytesSink, *mut c_void)` pair for the duration of `call`.
 ///
 /// - **Zero heap allocation** on the non-panicking fast path.
 /// - **Panic-safe across `extern "C"`**: any panic inside `on_bytes` is caught inside the C
@@ -397,7 +397,7 @@ where
 #[inline]
 pub fn with_bytes_sink<F, R>(
     on_bytes: F,
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> R,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> R,
 ) -> Result<R, BytesSinkError>
 where
     F: FnMut(&[u8]),
@@ -409,7 +409,7 @@ where
 #[inline]
 pub fn try_with_bytes_sink<F, R, E>(
     on_bytes: F,
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> Result<R, E>,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> Result<R, E>,
 ) -> Result<R, E>
 where
     F: FnMut(&[u8]),
@@ -426,7 +426,7 @@ where
 #[inline]
 pub fn with_bytes_sink_once<F, R>(
     on_bytes: F,
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> R,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> R,
 ) -> Result<R, BytesSinkError>
 where
     F: FnOnce(&[u8]),
@@ -448,7 +448,7 @@ where
 #[inline]
 pub fn try_with_bytes_sink_once<F, R, E>(
     on_bytes: F,
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> Result<R, E>,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> Result<R, E>,
 ) -> Result<R, E>
 where
     F: FnOnce(&[u8]),
@@ -460,15 +460,15 @@ where
     }
 }
 
-/// Delivers `bytes` to a foreign C-ABI [`NveBytesSink`] callback, normalizing empty slices to
+/// Delivers `bytes` to a foreign C-ABI [`NvBytesSink`] callback, normalizing empty slices to
 /// `(NULL, 0)` so no dangling non-null pointer ever crosses FFI. Returns `false` if `sink` is `None`.
 ///
 /// # Safety
-/// When `sink` is `Some(f)`, `f` and `user_ctx` must satisfy the [`NveBytesSink`] C ABI contract
+/// When `sink` is `Some(f)`, `f` and `user_ctx` must satisfy the [`NvBytesSink`] C ABI contract
 /// for this synchronous call.
 #[inline]
 pub unsafe fn invoke_bytes_sink(
-    sink: Option<NveBytesSink>,
+    sink: Option<NvBytesSink>,
     user_ctx: *mut c_void,
     bytes: &[u8],
 ) -> bool {

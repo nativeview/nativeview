@@ -44,7 +44,7 @@ pub(crate) fn cpp_owned_type(ty: &HybridType) -> String {
             name.clone()
         }
         HybridType::Value => "DynamicValue".to_string(),
-        HybridType::ModStatus => "NveModStatus".to_string(),
+        HybridType::ModStatus => "NvModStatus".to_string(),
         HybridType::ConstPtr(inner) => format!("const {}*", cpp_owned_type(inner)),
         HybridType::MutPtr(inner) => format!("{}*", cpp_owned_type(inner)),
         HybridType::FixedArray { elem, len } => {
@@ -84,8 +84,8 @@ pub(super) fn cpp_param_type(ty: &HybridType) -> String {
 pub(super) fn c_value_type(ty: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     match ty {
         HybridType::ModStatus => Some("int32_t".to_string()),
-        HybridType::Enum(name) => Some(format!("NveHybrid{name}")),
-        HybridType::Struct(name) if ty.is_pod(spec) => Some(format!("NveHybrid{name}")),
+        HybridType::Enum(name) => Some(format!("NvHybrid{name}")),
+        HybridType::Struct(name) if ty.is_pod(spec) => Some(format!("NvHybrid{name}")),
         scalar => c_scalar_type(scalar).map(str::to_owned),
     }
 }
@@ -109,7 +109,7 @@ pub(super) fn require_c_value_type(
 fn c_field_pointee_type(inner: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     match inner {
         HybridType::Void => Some("void".to_string()),
-        HybridType::Struct(name) if inner.is_pod(spec) => Some(format!("struct NveHybrid{name}")),
+        HybridType::Struct(name) if inner.is_pod(spec) => Some(format!("struct NvHybrid{name}")),
         other => c_value_type(other, spec),
     }
 }
@@ -134,7 +134,7 @@ pub(super) fn emit_cpp_abi_copy(
 ) {
     match (ty, dir) {
         (HybridType::Enum(e), AbiDirection::ToAbi) => {
-            writeln!(out, "{indent}{dst} = static_cast<NveHybrid{e}>({src});");
+            writeln!(out, "{indent}{dst} = static_cast<NvHybrid{e}>({src});");
         }
         (HybridType::Enum(e), AbiDirection::FromAbi) => {
             writeln!(out, "{indent}{dst} = decode_{e}({src});");
@@ -143,7 +143,7 @@ pub(super) fn emit_cpp_abi_copy(
             writeln!(out, "{indent}{dst} = static_cast<int32_t>({src});");
         }
         (HybridType::ModStatus, AbiDirection::FromAbi) => {
-            writeln!(out, "{indent}{dst} = nve::host::decode_mod_status_abi({src});");
+            writeln!(out, "{indent}{dst} = nv::host::decode_mod_status_abi({src});");
         }
         (HybridType::Struct(_), AbiDirection::ToAbi) => {
             writeln!(out, "{indent}{dst} = {src}.to_abi();");
@@ -152,7 +152,7 @@ pub(super) fn emit_cpp_abi_copy(
             writeln!(out, "{indent}{dst} = {s}::from_abi({src});");
         }
         (HybridType::FixedArray { elem, len }, _) => {
-            let i = format!("_nve_i{depth}");
+            let i = format!("_nv_i{depth}");
             writeln!(out, "{indent}for (size_t {i} = 0; {i} < {len}u; ++{i}) {{");
             let (dst, src) = (format!("{dst}[{i}]"), format!("{src}[{i}]"));
             emit_cpp_abi_copy(
@@ -208,7 +208,7 @@ pub(super) fn c_fn_type(ty: &HybridType, spec: &HybridFileSpec) -> Result<String
         let pointee = match inner {
             HybridType::Void => Some("void".to_string()),
             // Any struct: C functions also take opaque handles to non-POD ones.
-            HybridType::Struct(name) => Some(format!("NveHybrid{name}")),
+            HybridType::Struct(name) => Some(format!("NvHybrid{name}")),
             other => c_value_type(other, spec),
         };
         pointee
@@ -230,30 +230,30 @@ pub(super) fn c_fn_type(ty: &HybridType, spec: &HybridFileSpec) -> Result<String
 
 pub(super) fn c_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("NveHybridOpt{suffix}");
+        return format!("NvHybridOpt{suffix}");
     }
     if let Some(value) = c_value_type(ty, spec) {
         return value;
     }
     match ty {
-        HybridType::String => "NveStrSlice".to_string(),
-        HybridType::Bytes => "NveBufferSlice".to_string(),
-        HybridType::Value => "NveValue".to_string(),
-        _ => "NveBufferSlice".to_string(),
+        HybridType::String => "NvStrSlice".to_string(),
+        HybridType::Bytes => "NvBufferSlice".to_string(),
+        HybridType::Value => "NvValue".to_string(),
+        _ => "NvBufferSlice".to_string(),
     }
 }
 
 pub(super) fn c_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("NveHybridOpt{suffix}");
+        return format!("NvHybridOpt{suffix}");
     }
     match ty {
         HybridType::Void => "void".to_string(),
-        other => c_value_type(other, spec).unwrap_or_else(|| "NveHybridOwnedBytes".to_string()),
+        other => c_value_type(other, spec).unwrap_or_else(|| "NvHybridOwnedBytes".to_string()),
     }
 }
 
-pub(super) fn cpp_prop_is_direct_nve_value(ty: &HybridType) -> bool {
+pub(super) fn cpp_prop_is_direct_nv_value(ty: &HybridType) -> bool {
     match ty {
         HybridType::Bool
         | HybridType::U8
@@ -268,12 +268,12 @@ pub(super) fn cpp_prop_is_direct_nve_value(ty: &HybridType) -> bool {
         | HybridType::Enum(_)
         | HybridType::String
         | HybridType::Bytes => true,
-        HybridType::Optional(inner) => cpp_prop_is_direct_nve_value(inner),
+        HybridType::Optional(inner) => cpp_prop_is_direct_nv_value(inner),
         _ => false,
     }
 }
 
-pub(super) fn emit_cpp_fill_nve_value(
+pub(super) fn emit_cpp_fill_nv_value(
     out: &mut CodeWriter,
     indent: &str,
     dst: &str,
@@ -282,9 +282,9 @@ pub(super) fn emit_cpp_fill_nve_value(
     idx: usize,
 ) {
     match ty {
-        HybridType::Optional(inner) if cpp_prop_is_direct_nve_value(inner) => {
+        HybridType::Optional(inner) if cpp_prop_is_direct_nv_value(inner) => {
             writeln!(out, "{indent}if ({expr}.has_value()) {{");
-            emit_cpp_fill_nve_value(
+            emit_cpp_fill_nv_value(
                 out,
                 &format!("{indent}  "),
                 dst,
@@ -293,11 +293,11 @@ pub(super) fn emit_cpp_fill_nve_value(
                 idx,
             );
             writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  {dst}.tag = NVE_VAL_NULL;");
+            writeln!(out, "{indent}  {dst}.tag = NV_VAL_NULL;");
             writeln!(out, "{indent}}}");
         }
         HybridType::Bool => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_BOOL;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_BOOL;");
             writeln!(out, "{indent}{dst}.data.bool_val = {expr} ? 1u : 0u;");
         }
         HybridType::U8
@@ -307,38 +307,38 @@ pub(super) fn emit_cpp_fill_nve_value(
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64 => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_I64;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_I64;");
             writeln!(
                 out,
                 "{indent}{dst}.data.i64_val = static_cast<int64_t>({expr});"
             );
         }
         HybridType::Enum(_) => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_I64;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_I64;");
             writeln!(
                 out,
                 "{indent}{dst}.data.i64_val = static_cast<int64_t>(static_cast<uint32_t>({expr}));"
             );
         }
         HybridType::F32 | HybridType::F64 => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_F64;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_F64;");
             writeln!(
                 out,
                 "{indent}{dst}.data.f64_val = static_cast<double>({expr});"
             );
         }
         HybridType::String => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_STR;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_STR;");
             writeln!(
                 out,
-                "{indent}{dst}.data.str_val = NveStrSlice{{reinterpret_cast<const uint8_t*>({expr}.data()), {expr}.size()}};"
+                "{indent}{dst}.data.str_val = NvStrSlice{{reinterpret_cast<const uint8_t*>({expr}.data()), {expr}.size()}};"
             );
         }
         HybridType::Bytes => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_BYTES;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_BYTES;");
             writeln!(
                 out,
-                "{indent}{dst}.data.bytes_val = NveBufferSlice{{{expr}.data(), {expr}.size()}};"
+                "{indent}{dst}.data.bytes_val = NvBufferSlice{{{expr}.data(), {expr}.size()}};"
             );
         }
         HybridType::Value => {
@@ -347,20 +347,20 @@ pub(super) fn emit_cpp_fill_nve_value(
         // An absent non-direct option is `Null` itself, never an encoded null inside `Bytes`.
         HybridType::Optional(_) => {
             writeln!(out, "{indent}if ({expr}.has_value()) {{");
-            writeln!(out, "{indent}  {dst}.tag = NVE_VAL_BYTES;");
+            writeln!(out, "{indent}  {dst}.tag = NV_VAL_BYTES;");
             writeln!(
                 out,
-                "{indent}  {dst}.data.bytes_val = ::nve::hybrid::to_slice(_prop_bin_{idx});"
+                "{indent}  {dst}.data.bytes_val = ::nv::hybrid::to_slice(_prop_bin_{idx});"
             );
             writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  {dst}.tag = NVE_VAL_NULL;");
+            writeln!(out, "{indent}  {dst}.tag = NV_VAL_NULL;");
             writeln!(out, "{indent}}}");
         }
         _ => {
-            writeln!(out, "{indent}{dst}.tag = NVE_VAL_BYTES;");
+            writeln!(out, "{indent}{dst}.tag = NV_VAL_BYTES;");
             writeln!(
                 out,
-                "{indent}{dst}.data.bytes_val = ::nve::hybrid::to_slice(_prop_bin_{idx});"
+                "{indent}{dst}.data.bytes_val = ::nv::hybrid::to_slice(_prop_bin_{idx});"
             );
         }
     }

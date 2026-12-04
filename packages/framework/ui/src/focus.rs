@@ -4,8 +4,8 @@
 use dioxus_core::{provide_context, try_consume_context, use_hook, Element};
 use dioxus_core_macro::{component, Props};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_dioxus::rsx;
-use nve_tables::{FocusModality, LayoutDirection};
+use nativeview_dioxus::rsx;
+use nativeview_tables::{FocusModality, LayoutDirection};
 
 /// Axis orientation for roving keyboard navigation and layout primitives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

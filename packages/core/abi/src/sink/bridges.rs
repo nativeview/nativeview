@@ -1,5 +1,5 @@
 //! Cross-boundary direct-FFI bridges shared by `wasm32` hosts and `dart:ffi` async listeners:
-//! - On `wasm32`: imported `"nve_direct"` callback trampolines (`wasm_bytes_sink_trampoline`,
+//! - On `wasm32`: imported `"nv_direct"` callback trampolines (`wasm_bytes_sink_trampoline`,
 //!   `wasm_async_done_trampoline`) and 8-byte-aligned linear-memory allocator (`wasm_direct_alloc`,
 //!   `wasm_direct_free`, `export_wasm_direct_alloc!`).
 //! - On native targets: atomic single-shot owned-copy async bridge (`direct_async_copy_*`) that
@@ -11,10 +11,10 @@ mod wasm {
     use core::alloc::Layout;
     use core::ffi::c_void;
 
-    #[link(wasm_import_module = "nve_direct")]
+    #[link(wasm_import_module = "nv_direct")]
     unsafe extern "C" {
-        fn nve_wasm_bytes_sink(cb_id: u32, ptr: *const u8, len: usize);
-        fn nve_wasm_async_done(
+        fn nv_wasm_bytes_sink(cb_id: u32, ptr: *const u8, len: usize);
+        fn nv_wasm_async_done(
             cb_id: u32,
             request_id: u64,
             status: i32,
@@ -23,8 +23,8 @@ mod wasm {
         );
     }
 
-    /// `NveBytesSink` trampoline forwarding `(user_ctx as u32, ptr, len)` to the imported
-    /// `nve_direct::nve_wasm_bytes_sink` host function.
+    /// `NvBytesSink` trampoline forwarding `(user_ctx as u32, ptr, len)` to the imported
+    /// `nv_direct::nv_wasm_bytes_sink` host function.
     ///
     /// # Safety
     /// `ptr` must be valid for `len` bytes when `len > 0`; `user_ctx` must carry the integer
@@ -35,13 +35,13 @@ mod wasm {
         len: usize,
     ) {
         let cb_id = user_ctx as usize as u32;
-        // SAFETY: Host provides `nve_direct::nve_wasm_bytes_sink` and consumes `(ptr, len)`
+        // SAFETY: Host provides `nv_direct::nv_wasm_bytes_sink` and consumes `(ptr, len)`
         // strictly synchronously during this call.
-        unsafe { nve_wasm_bytes_sink(cb_id, ptr, len) };
+        unsafe { nv_wasm_bytes_sink(cb_id, ptr, len) };
     }
 
-    /// `NveAsyncBytesDone` trampoline forwarding `(user_ctx as u32, request_id, status, ptr, len)`
-    /// to the imported `nve_direct::nve_wasm_async_done` host function.
+    /// `NvAsyncBytesDone` trampoline forwarding `(user_ctx as u32, request_id, status, ptr, len)`
+    /// to the imported `nv_direct::nv_wasm_async_done` host function.
     ///
     /// # Safety
     /// `ptr` must be valid for `len` bytes when `len > 0`; `user_ctx` must carry the integer
@@ -54,9 +54,9 @@ mod wasm {
         len: usize,
     ) {
         let cb_id = user_ctx as usize as u32;
-        // SAFETY: Host provides `nve_direct::nve_wasm_async_done` and copies `(ptr, len)`
+        // SAFETY: Host provides `nv_direct::nv_wasm_async_done` and copies `(ptr, len)`
         // strictly synchronously during this call.
-        unsafe { nve_wasm_async_done(cb_id, request_id, status, ptr, len) };
+        unsafe { nv_wasm_async_done(cb_id, request_id, status, ptr, len) };
     }
 
     /// Allocates `len` 8-byte-aligned bytes in WASM linear memory (`null` on `len == 0` or OOM).
@@ -93,21 +93,21 @@ pub use wasm::{
     wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
 };
 
-/// Exports `nve_hybrid_alloc` and `nve_hybrid_free` on `wasm32` `cdylib` crates so JS/TS hosts
+/// Exports `nv_hybrid_alloc` and `nv_hybrid_free` on `wasm32` `cdylib` crates so JS/TS hosts
 /// (`DirectWasmClient`) can allocate and release linear-memory argument/out buffers.
 #[macro_export]
 macro_rules! export_wasm_direct_alloc {
     () => {
         #[cfg(target_arch = "wasm32")]
         #[unsafe(no_mangle)]
-        pub extern "C" fn nve_hybrid_alloc(len: usize) -> *mut u8 {
+        pub extern "C" fn nv_hybrid_alloc(len: usize) -> *mut u8 {
             $crate::wasm_direct_alloc(len)
         }
 
         #[cfg(target_arch = "wasm32")]
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_hybrid_free(ptr: *mut u8, len: usize) {
-            // SAFETY: Caller passes `(ptr, len)` allocated by `nve_hybrid_alloc`.
+        pub unsafe extern "C" fn nv_hybrid_free(ptr: *mut u8, len: usize) {
+            // SAFETY: Caller passes `(ptr, len)` allocated by `nv_hybrid_alloc`.
             unsafe { $crate::wasm_direct_free(ptr, len) };
         }
     };
@@ -119,7 +119,7 @@ mod async_copy {
     use core::ffi::c_void;
     use core::sync::atomic::{AtomicU8, Ordering};
 
-    use super::super::direct::{NveAsyncBytesDone, NveModStatus};
+    use super::super::direct::{NvAsyncBytesDone, NvModStatus};
 
     const BIT_CONSUMED: u8 = 1 << 0;
     const BIT_TRAMPOLINE_DONE: u8 = 1 << 1;
@@ -127,7 +127,7 @@ mod async_copy {
     const BIT_CLOSED: u8 = 1 << 3;
 
     struct AsyncCopyBridge {
-        listener: NveAsyncBytesDone,
+        listener: NvAsyncBytesDone,
         listener_ctx: *mut c_void,
         state: AtomicU8,
     }
@@ -141,7 +141,7 @@ mod async_copy {
     /// any thread until either the listener runs or [`direct_async_copy_after_start`] reports that
     /// cancellation prevented invocation.
     pub unsafe extern "C" fn direct_async_copy_create(
-        listener: Option<NveAsyncBytesDone>,
+        listener: Option<NvAsyncBytesDone>,
         listener_ctx: *mut c_void,
     ) -> *mut c_void {
         let Some(listener) = listener else {
@@ -155,7 +155,7 @@ mod async_copy {
         Box::into_raw(boxed).cast()
     }
 
-    /// `NveAsyncBytesDone` trampoline that copies `(ptr, len)` synchronously on the completing thread
+    /// `NvAsyncBytesDone` trampoline that copies `(ptr, len)` synchronously on the completing thread
     /// into an owned heap block (released by the listener via [`direct_async_copy_free_bytes`]) and
     /// forwards that owned pointer to the asynchronous listener.
     ///
@@ -181,21 +181,21 @@ mod async_copy {
         if (prev & BIT_CLOSED) == 0 {
             let (out_status, copy_ptr, copy_len) =
                 if len > isize::MAX as usize || (len > 0 && ptr.is_null()) {
-                    (NveModStatus::Codec.as_i32(), core::ptr::null(), 0usize)
+                    (NvModStatus::Codec.as_i32(), core::ptr::null(), 0usize)
                 } else if len == 0 {
                     (status, core::ptr::null(), 0usize)
                 } else if let Ok(layout) = Layout::from_size_align(len, 1) {
                     // SAFETY: `layout.size() > 0` and valid alignment 1.
                     let dst = unsafe { std::alloc::alloc(layout) };
                     if dst.is_null() {
-                        (NveModStatus::InternalError.as_i32(), core::ptr::null(), 0usize)
+                        (NvModStatus::InternalError.as_i32(), core::ptr::null(), 0usize)
                     } else {
                         // SAFETY: Caller guarantees `(ptr, len)` is readable for `len` bytes.
                         unsafe { core::ptr::copy_nonoverlapping(ptr, dst, len) };
                         (status, dst.cast_const(), len)
                     }
                 } else {
-                    (NveModStatus::Codec.as_i32(), core::ptr::null(), 0usize)
+                    (NvModStatus::Codec.as_i32(), core::ptr::null(), 0usize)
                 };
             let listener = bridge.listener;
             let listener_ctx = bridge.listener_ctx;

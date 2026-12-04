@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 
 mod children;
 
-use nve_abi::table::effect;
+use nativeview_abi::table::effect;
 
 use crate::id::{NodeId, NodeIndex, ResourceId};
 use crate::node::node_mut::{NodeMut, TempResources};
@@ -16,7 +16,7 @@ use crate::span_pool::StrSpan;
 use crate::store::{
     NodeRow, NodeStore, CREATED, DEAD_IN_FREE, DEAD_MASK, DEAD_PENDING_FREE, LIVE,
 };
-use crate::table::{NveTable, Prop, ResProp, ScalarField, StrProp, TableSlot};
+use crate::table::{NvTable, Prop, ResProp, ScalarField, StrProp, TableSlot};
 
 /// Non-committing mutation handle: every node, table, and resource edit of a frame. Reached through
 /// a [`Transaction`] (via `Deref`) or [`TempResources::tx`], which must not close the frame while
@@ -65,7 +65,7 @@ pub(crate) fn touch(node: &mut NodeRow, touched: &mut DirtyList, index: NodeInde
 
 /// Typed writer resolving `T::slot()` and ensuring its column once before mutating words.
 #[inline]
-pub(crate) fn writer_at_typed<T: NveTable>(
+pub(crate) fn writer_at_typed<T: NvTable>(
     store: &mut NodeStore,
     index: NodeIndex,
 ) -> RowWriter<'_> {
@@ -351,7 +351,7 @@ impl TxCore<'_> {
 
     /// Fluent typed writer for `T` on `id` (attaches `T` with defaults when absent).
     #[inline]
-    pub fn edit<T: NveTable>(&mut self, id: NodeId) -> T::Mut<'_> {
+    pub fn edit<T: NvTable>(&mut self, id: NodeId) -> T::Mut<'_> {
         assert!(
             self.store.is_live(id),
             "NodeStore: write to dead node {id:?}"
@@ -361,7 +361,7 @@ impl TxCore<'_> {
 
     /// Attaches `T` with its defaults (no-op if attached).
     #[inline]
-    pub fn attach<T: NveTable>(&mut self, id: NodeId) {
+    pub fn attach<T: NvTable>(&mut self, id: NodeId) {
         assert!(
             self.store.is_live(id),
             "NodeStore: write to dead node {id:?}"
@@ -371,7 +371,7 @@ impl TxCore<'_> {
 
     /// Sets one scalar or wide-optional property.
     #[inline(always)]
-    pub fn set<T: NveTable, V: ScalarField>(&mut self, id: NodeId, prop: Prop<T, V>, value: V) {
+    pub fn set<T: NvTable, V: ScalarField>(&mut self, id: NodeId, prop: Prop<T, V>, value: V) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let mut w = writer_at_typed::<T>(self.store, id.node_index());
         value.write_row(
@@ -388,7 +388,7 @@ impl TxCore<'_> {
 
     /// Sets one string property.
     #[inline]
-    pub fn set_str<T: NveTable>(&mut self, id: NodeId, prop: StrProp<T>, text: &str) {
+    pub fn set_str<T: NvTable>(&mut self, id: NodeId, prop: StrProp<T>, text: &str) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let mut w = writer_at_typed::<T>(self.store, id.node_index());
         w.put_str(prop.word as usize, text);
@@ -407,7 +407,7 @@ impl TxCore<'_> {
 
     /// Sets (interned) or clears one resource property.
     #[inline]
-    pub fn set_resource<T: NveTable, R: FlatResource>(
+    pub fn set_resource<T: NvTable, R: FlatResource>(
         &mut self,
         id: NodeId,
         prop: ResProp<T, R>,
@@ -424,7 +424,7 @@ impl TxCore<'_> {
     /// Points one resource property at a live [`ResourceId`] of type `R` (or `ResourceId::NONE`).
     /// Returns `false` without mutating if `rid` is stale, dead, or of a mismatched kind/type.
     #[inline]
-    pub fn set_resource_id<T: NveTable, R: FlatResource>(
+    pub fn set_resource_id<T: NvTable, R: FlatResource>(
         &mut self,
         id: NodeId,
         prop: ResProp<T, R>,
@@ -447,7 +447,7 @@ impl TxCore<'_> {
 
     /// Applies every valid table operation in `patch` onto live node `id`, attaching a touched
     /// table only when at least one non-metadata op passes word, liveness, and resource-kind
-    /// checks. On `#[nve_table(inherited)]` tables, explicit bits belonging to skipped ops or
+    /// checks. On `#[nv_table(inherited)]` tables, explicit bits belonging to skipped ops or
     /// forged/orphan word-0 set bits lacking all accompanying data-word ops are masked out before
     /// updating word 0 so rejected or unpatched fields never override inherited values.
     pub fn apply_row_patch(&mut self, id: NodeId, patch: RowPatchView<'_>) {
@@ -457,7 +457,7 @@ impl TxCore<'_> {
                 continue;
             };
             let desc = crate::table::desc(slot);
-            let words_len = desc.words().min(nve_abi::table::MAX_TABLE_WORDS);
+            let words_len = desc.words().min(nativeview_abi::table::MAX_TABLE_WORDS);
             let str_mask = desc.str_words | (desc.str_words << 1);
             let res_mask = desc.resource_words;
             let inherited = desc.inherited;
@@ -485,7 +485,7 @@ impl TxCore<'_> {
             let mut w = writer_at(self.store, id.node_index(), slot);
             let mut explicit_op: Option<WordOp> = None;
             let mut skipped_words_mask = 0u32;
-            let mut applied_masks = [0u32; nve_abi::table::MAX_TABLE_WORDS];
+            let mut applied_masks = [0u32; nativeview_abi::table::MAX_TABLE_WORDS];
             for op in table.ops() {
                 let wi = op.word() as usize;
                 let bit = 1u32 << (wi & 31);
@@ -532,7 +532,7 @@ impl TxCore<'_> {
 
     /// Detaches table `T` from `id`, releasing its strings and resources.
     #[inline]
-    pub fn detach<T: NveTable>(&mut self, id: NodeId) {
+    pub fn detach<T: NvTable>(&mut self, id: NodeId) {
         self.detach_slot(id, T::slot());
     }
 

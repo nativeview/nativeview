@@ -1,19 +1,19 @@
 //! Pure-spec widget domain, action metadata descriptors, and typed `#[widget_action]` /
 //! `#[widget_rpc]` call handles.
 
-use nve_codec::{NveDecode, NveEncode};
-use nve_rpc::Procedure;
-use nve_store::{NodeId, Transaction};
+use nativeview_codec::{NvDecode, NvEncode};
+use nativeview_rpc::Procedure;
+use nativeview_store::{NodeId, Transaction};
 
 use crate::router::DispatchError;
 use crate::tables::{WidgetActionCodec, WidgetActionRow};
 
-/// Pure domain state folded from `(widget-state.nve + outbox/*.nve-op)`.
+/// Pure domain state folded from `(widget-state.nv + outbox/*.nv-op)`.
 ///
 /// Implemented once by the application and shared verbatim between the main app and widget
 /// extensions.
-pub trait WidgetDomain: Clone + NveEncode + NveDecode + Default + 'static {
-    type Op: NveEncode + NveDecode + 'static;
+pub trait WidgetDomain: Clone + NvEncode + NvDecode + Default + 'static {
+    type Op: NvEncode + NvDecode + 'static;
 
     /// Applies one deterministic domain operation in-place.
     fn apply(&mut self, op: &Self::Op);
@@ -22,16 +22,16 @@ pub trait WidgetDomain: Clone + NveEncode + NveDecode + Default + 'static {
 /// Deterministic `u64` action identity (`xxh64(name, 0)`), identical to `Key64::of(name).0`.
 #[inline]
 pub const fn action_id(name: &str) -> u64 {
-    nve_hash::xxh64(name.as_bytes(), 0)
+    nativeview_hash::xxh64(name.as_bytes(), 0)
 }
 
 /// Compile-time schema fingerprint for `#[widget_rpc]` actions combining `Procedure::NAME` and
 /// canonical argument signature.
 pub const fn rpc_schema_hash(proc_name: &str, args_sig: &str) -> u64 {
-    let prefix = b"nve.widget.rpc.schema.v1\0";
-    let mut h = nve_hash::xxh64(prefix, 0);
-    h = nve_hash::xxh64(proc_name.as_bytes(), h);
-    nve_hash::xxh64(args_sig.as_bytes(), h)
+    let prefix = b"nv.widget.rpc.schema.v1\0";
+    let mut h = nativeview_hash::xxh64(prefix, 0);
+    h = nativeview_hash::xxh64(proc_name.as_bytes(), h);
+    nativeview_hash::xxh64(args_sig.as_bytes(), h)
 }
 
 /// Intent returned by a `#[widget_rpc]` constructor pairing RPC procedure arguments with an
@@ -70,7 +70,7 @@ impl<P: Procedure, Op> RpcWidgetIntent<P, Op> {
 /// aliases returned by `#[widget_rpc]` functions).
 pub trait IntoRpcIntent: Sized + 'static {
     type Proc: Procedure;
-    type Op: NveEncode + NveDecode + 'static;
+    type Op: NvEncode + NvDecode + 'static;
 
     fn into_rpc_intent(self) -> RpcWidgetIntent<Self::Proc, Self::Op>;
 }
@@ -78,7 +78,7 @@ pub trait IntoRpcIntent: Sized + 'static {
 impl<P, Op> IntoRpcIntent for RpcWidgetIntent<P, Op>
 where
     P: Procedure,
-    Op: NveEncode + NveDecode + 'static,
+    Op: NvEncode + NvDecode + 'static,
 {
     type Proc = P;
     type Op = Op;

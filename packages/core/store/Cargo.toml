@@ -1,15 +1,15 @@
 [package]
-name = "nve-store"
+name = "nativeview-store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Data-oriented word-table NodeStore, Transaction/ChangeSet, and the NVE2 table-major wire."
+description = "Data-oriented word-table NodeStore, Transaction/ChangeSet, and the NV02 table-major wire."
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-abi-macros = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-abi-macros = { workspace = true }
 rustc-hash = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -21,7 +21,7 @@ name = "store_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

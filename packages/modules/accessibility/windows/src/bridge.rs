@@ -1,22 +1,22 @@
-//! Incremental `NveSceneView` -> replica `NodeStore` mirror feeding `AccessKitTreeBridge`.
+//! Incremental `NvSceneView` -> replica `NodeStore` mirror feeding `AccessKitTreeBridge`.
 //!
-//! Keeps `nve-accessibility` as the single source of truth for ARIA roles, labels, states,
+//! Keeps `nativeview-accessibility` as the single source of truth for ARIA roles, labels, states,
 //! `AriaRelations`, `TextInput` `TextRun`s, scroll bounds, transforms, and epoch-checked actions.
 
 use accesskit::{ActionRequest, NodeId as AccessKitNodeId, TreeUpdate};
-use nve_abi::{
-    NveLayoutRect, NveNodeRow, NveSceneView, NVE_NODE_ROW_FLAG_LIVE, NVE_RUNTIME_SCHEMA_HASH,
+use nativeview_abi::{
+    NvLayoutRect, NvNodeRow, NvSceneView, NV_NODE_ROW_FLAG_LIVE, NV_RUNTIME_SCHEMA_HASH,
 };
-use nve_accessibility::{AccessKitTreeBridge, ResolvedA11yAction, StoreEpoch};
-use nve_store::{ChangeSet, NodeId, NodeIndex, NodeStore};
-use nve_tables::tables::core_realization_order;
+use nativeview_accessibility::{AccessKitTreeBridge, ResolvedA11yAction, StoreEpoch};
+use nativeview_store::{ChangeSet, NodeId, NodeIndex, NodeStore};
+use nativeview_tables::tables::core_realization_order;
 
 use crate::geo::SceneGeo;
 use crate::table_sync::{
     raw_slice, sync_all_tables, sync_aria_relations, sync_children, BoundA11yTables,
 };
 
-/// Borrows raw FlatResource bytes from the active `NveSceneView` owner while a sync call runs.
+/// Borrows raw FlatResource bytes from the active `NvSceneView` owner while a sync call runs.
 pub trait ResourceReader {
     fn read(&self, resource_id: u32, expected_kind: u64) -> Option<&[u8]>;
 }
@@ -32,10 +32,10 @@ impl ResourceReader for NoopResources {
     }
 }
 
-/// Platform-independent incremental mirror from flat C-ABI [`NveSceneView`] snapshots to
+/// Platform-independent incremental mirror from flat C-ABI [`NvSceneView`] snapshots to
 /// [`AccessKitTreeBridge`].
 ///
-/// Preconditions on [`NveSceneView`] (guaranteed by `nve-runtime`):
+/// Preconditions on [`NvSceneView`] (guaranteed by `nativeview-runtime`):
 /// - `scroll_offsets` is sorted ascending by `node_id`.
 /// - `dirty_resources` is sorted ascending by resource id.
 pub struct WinA11yBridge {
@@ -143,11 +143,11 @@ impl WinA11yBridge {
     ///
     /// # Safety
     ///
-    /// All non-null pointers and lengths in `scene` must satisfy the `NveSceneView` C ABI
+    /// All non-null pointers and lengths in `scene` must satisfy the `NvSceneView` C ABI
     /// contract for the duration of this call.
     pub unsafe fn sync_scene(
         &mut self,
-        scene: &NveSceneView,
+        scene: &NvSceneView,
         resources: &dyn ResourceReader,
         focused_node_id: u32,
         scale_factor: f32,
@@ -156,7 +156,7 @@ impl WinA11yBridge {
         if !self.bridge.is_active() {
             return None;
         }
-        // SAFETY: delegated to caller's `NveSceneView` contract.
+        // SAFETY: delegated to caller's `NvSceneView` contract.
         let mirrored = unsafe {
             self.mirror_scene_inner(
                 scene,
@@ -193,10 +193,10 @@ impl WinA11yBridge {
     ///
     /// # Safety
     ///
-    /// Same `NveSceneView` safety contract as [`Self::sync_scene`].
+    /// Same `NvSceneView` safety contract as [`Self::sync_scene`].
     pub unsafe fn mirror_only(
         &mut self,
-        scene: &NveSceneView,
+        scene: &NvSceneView,
         resources: &dyn ResourceReader,
         focused_node_id: u32,
         scale_factor: f32,
@@ -205,7 +205,7 @@ impl WinA11yBridge {
         if !self.bridge.is_active() {
             return false;
         }
-        // SAFETY: delegated to caller's `NveSceneView` contract.
+        // SAFETY: delegated to caller's `NvSceneView` contract.
         !matches!(
             unsafe {
                 self.mirror_scene_inner(
@@ -222,13 +222,13 @@ impl WinA11yBridge {
 
     unsafe fn mirror_scene_inner(
         &mut self,
-        scene: &NveSceneView,
+        scene: &NvSceneView,
         resources: &dyn ResourceReader,
         focused_node_id: u32,
         scale_factor: f32,
         window_title: &str,
     ) -> MirrorResult {
-        if scene.schema_hash != NVE_RUNTIME_SCHEMA_HASH {
+        if scene.schema_hash != NV_RUNTIME_SCHEMA_HASH {
             return MirrorResult::Unchanged;
         }
         let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
@@ -328,7 +328,7 @@ impl WinA11yBridge {
             dirty_res,
             resources,
         );
-        // `NveSceneView::moved_indices` (and dirtied containers whose origin shifted) omit
+        // `NvSceneView::moved_indices` (and dirtied containers whose origin shifted) omit
         // descendants whose parent-relative box did not change even though their absolute
         // `rects` shifted. Propagate both `geo.rects` and `extra_dirty` across those subtrees.
         if !moved.is_empty() || !self.shifted_indices.is_empty() {
@@ -362,7 +362,7 @@ impl WinA11yBridge {
         self.visit_gen
     }
 
-    fn sync_moved_subtrees(&mut self, rects: &[NveLayoutRect], moved: &[u32]) {
+    fn sync_moved_subtrees(&mut self, rects: &[NvLayoutRect], moved: &[u32]) {
         let mark = self.bump_visit_gen(rects.len());
         self.walk_stack.clear();
         for &raw_idx in moved.iter().chain(self.shifted_indices.iter()) {
@@ -407,7 +407,7 @@ impl WinA11yBridge {
 
     fn mirror_full_store(
         &mut self,
-        rows: &[NveNodeRow],
+        rows: &[NvNodeRow],
         text_slab: &[u8],
         children_slab: &[u32],
         bound: &BoundA11yTables<'_>,
@@ -416,13 +416,13 @@ impl WinA11yBridge {
         self.aria_rel_owners.clear();
         let mut tx = self.store.tx();
         for (idx, row) in rows.iter().enumerate().skip(1) {
-            if (row.flags & NVE_NODE_ROW_FLAG_LIVE) != 0 {
+            if (row.flags & NV_NODE_ROW_FLAG_LIVE) != 0 {
                 let id = NodeId::from_index(NodeIndex(idx as u32), row.generation);
                 let _ = tx.create_at(id);
             }
         }
         for (idx, row) in rows.iter().enumerate().skip(1) {
-            if (row.flags & NVE_NODE_ROW_FLAG_LIVE) == 0 {
+            if (row.flags & NV_NODE_ROW_FLAG_LIVE) == 0 {
                 continue;
             }
             let id = NodeId::from_index(NodeIndex(idx as u32), row.generation);
@@ -448,7 +448,7 @@ impl WinA11yBridge {
     #[allow(clippy::too_many_arguments)]
     fn mirror_incremental_store(
         &mut self,
-        rows: &[NveNodeRow],
+        rows: &[NvNodeRow],
         text_slab: &[u8],
         children_slab: &[u32],
         bound: &BoundA11yTables<'_>,
@@ -476,7 +476,7 @@ impl WinA11yBridge {
             if idx == 0 {
                 continue;
             }
-            if (row.flags & NVE_NODE_ROW_FLAG_LIVE) != 0 {
+            if (row.flags & NV_NODE_ROW_FLAG_LIVE) != 0 {
                 let new_id = NodeId::from_index(NodeIndex(idx as u32), row.generation);
                 if let Some(old_id) = tx.store().id_at(idx)
                     && old_id != new_id
@@ -498,7 +498,7 @@ impl WinA11yBridge {
             let Some(row) = rows.get(idx) else {
                 continue;
             };
-            if idx == 0 || (row.flags & NVE_NODE_ROW_FLAG_LIVE) == 0 {
+            if idx == 0 || (row.flags & NV_NODE_ROW_FLAG_LIVE) == 0 {
                 continue;
             }
             let id = NodeId::from_index(NodeIndex(idx as u32), row.generation);

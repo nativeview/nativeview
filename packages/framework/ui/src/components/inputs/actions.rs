@@ -2,9 +2,9 @@
 
 use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::dioxus_elements::events as nve_events;
-use nve_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::dioxus_elements::events as nv_events;
+use nativeview_dioxus::prelude::*;
 
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{badge_colors, button_colors, ControlColors};
@@ -77,7 +77,7 @@ fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) 
 }
 
 /// Accessible button supporting 5 variants, 3 sizes, loading/disabled guards, focus ring,
-/// declarative [`PressAction`] / `nve_table` composition, and `Enter`/`Space` keyboard activation.
+/// declarative [`PressAction`] / `nv_table` composition, and `Enter`/`Space` keyboard activation.
 #[component]
 pub fn Button(
     #[props(default)] variant: ButtonVariant,
@@ -100,8 +100,8 @@ pub fn Button(
     #[props(default)] popovertarget: Option<String>,
     #[props(default)] popovertargetaction: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
@@ -132,7 +132,7 @@ pub fn Button(
         bg,
         blocked,
     )
-    .merge_opt(nve_style.as_ref());
+    .merge_opt(nv_style.as_ref());
 
     let text_style = TypedStyle::new()
         .flex_shrink(1.0)
@@ -157,13 +157,13 @@ pub fn Button(
         popovertargetaction,
     );
     let action_table = action.as_ref().map(|a| a.table_attr.clone());
-    let merged_table = TableAttr::chain_all([html_attr, action_table, nve_table]);
+    let merged_table = TableAttr::chain_all([html_attr, action_table, nv_table]);
 
     rsx! {
         ButtonPressable {
             id: id,
             test_id: test_id,
-            nve_table: merged_table,
+            nv_table: merged_table,
             accessibility_label: accessibility_label,
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
@@ -171,17 +171,17 @@ pub fn Button(
             aria_describedby: aria_describedby,
             blocked: blocked,
             tab_index: tab_index,
-            nve_style: btn_style,
+            nv_style: btn_style,
             on_press: on_press,
             action: action,
             if loading {
                 text {
-                    nve_style: text_style.clone(),
+                    nv_style: text_style.clone(),
                     "..."
                 }
             }
             text {
-                nve_style: text_style,
+                nv_style: text_style,
                 {children}
             }
         }
@@ -217,7 +217,7 @@ fn is_button_activation_key(ev: &KeyEvent) -> bool {
 pub(crate) fn ButtonPressable(
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
@@ -225,14 +225,14 @@ pub(crate) fn ButtonPressable(
     #[props(default)] aria_describedby: Option<String>,
     #[props(default)] blocked: bool,
     tab_index: i32,
-    nve_style: TypedStyle,
+    nv_style: TypedStyle,
     #[props(default)] on_press: Option<EventHandler<()>>,
     #[props(default)] action: Option<PressAction>,
     children: Element,
 ) -> Element {
     let tip_ctx = use_tooltip_trigger();
     let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
-    let styled = apply_tooltip_disabled_pointer_events(nve_style, blocked, tip_ctx);
+    let styled = apply_tooltip_disabled_pointer_events(nv_style, blocked, tip_ctx);
     let has_handler = on_press.is_some() || action.as_ref().is_some_and(|a| a.invoke.is_some());
 
     let mut listeners: Vec<Attribute> = Vec::new();
@@ -240,18 +240,18 @@ pub(crate) fn ButtonPressable(
         // Push `onblur` first so `[onblur]`, `[onblur, onfocus]`, and `[onblur, onfocus, onpress,
         // onkeydown]` form strict prefixes — Dioxus diffs `..listeners` positionally, so keeping
         // `onblur` at index 0 prevents a trailing remove from clobbering it when `blocked` toggles.
-        listeners.push(nve_events::onblur(move |_| tip.on_blur.call(())));
+        listeners.push(nv_events::onblur(move |_| tip.on_blur.call(())));
         if !blocked {
-            listeners.push(nve_events::onfocus(move |_| tip.on_focus.call(())));
+            listeners.push(nv_events::onfocus(move |_| tip.on_focus.call(())));
         }
     }
     if has_handler && !blocked {
         let action_click = action.clone();
-        listeners.push(nve_events::onpress(move |_| fire_press(on_press, &action_click)));
+        listeners.push(nv_events::onpress(move |_| fire_press(on_press, &action_click)));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let action_key = action;
-            listeners.push(nve_events::onkeydown(move |ev: KeyEvent| {
+            listeners.push(nv_events::onkeydown(move |ev: KeyEvent| {
                 if is_button_activation_key(&ev) {
                     ev.stop_propagation();
                     fire_press(on_press, &action_key);
@@ -264,7 +264,7 @@ pub(crate) fn ButtonPressable(
         pressable {
             id: id,
             test_id: test_id,
-            nve_table: nve_table,
+            nv_table: nv_table,
             accessibility_role: "button",
             accessibility_label: accessibility_label,
             accessibility_hint: accessibility_hint,
@@ -273,7 +273,7 @@ pub(crate) fn ButtonPressable(
             aria_describedby: merged_desc,
             disabled: blocked,
             tab_index: tab_index,
-            nve_style: styled,
+            nv_style: styled,
             ..listeners,
             {children}
         }
@@ -304,8 +304,8 @@ pub fn IconButton(
     #[props(default)] popovertarget: Option<String>,
     #[props(default)] popovertargetaction: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] children: Option<Element>,
 ) -> Element {
     let theme = use_theme();
@@ -347,7 +347,7 @@ pub fn IconButton(
         bg,
         blocked,
     )
-    .merge_opt(nve_style.as_ref());
+    .merge_opt(nv_style.as_ref());
 
     let text_style = TypedStyle::new()
         .line_height_ratio(type_style.line_height)
@@ -370,13 +370,13 @@ pub fn IconButton(
         popovertargetaction,
     );
     let action_table = action.as_ref().map(|a| a.table_attr.clone());
-    let merged_table = TableAttr::chain_all([html_attr, action_table, nve_table]);
+    let merged_table = TableAttr::chain_all([html_attr, action_table, nv_table]);
 
     rsx! {
         ButtonPressable {
             id: id,
             test_id: test_id,
-            nve_table: merged_table,
+            nv_table: merged_table,
             accessibility_label: Some(accessibility_label),
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
@@ -384,15 +384,15 @@ pub fn IconButton(
             aria_describedby: aria_describedby,
             blocked: blocked,
             tab_index: tab_index,
-            nve_style: btn_style,
+            nv_style: btn_style,
             on_press: on_press,
             action: action,
             if loading {
-                text { nve_style: text_style, "..." }
+                text { nv_style: text_style, "..." }
             } else if let Some(child) = children {
                 {child}
             } else {
-                text { nve_style: text_style, "{icon}" }
+                text { nv_style: text_style, "{icon}" }
             }
         }
     }
@@ -405,8 +405,8 @@ pub fn Badge(
     #[props(default)] variant: BadgeVariant,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let ControlColors { bg, fg, border: border_color, .. } = badge_colors(&theme, variant);
@@ -426,7 +426,7 @@ pub fn Badge(
             opacity: 1.0,
             box_shadow: None,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let text_style = TypedStyle::new()
         .flex_shrink(1.0)
@@ -443,12 +443,12 @@ pub fn Badge(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
+            nv_table: nv_table,
             accessibility_role: "status",
             accessibility_label: accessibility_label,
-            nve_style: pill_style,
+            nv_style: pill_style,
             text {
-                nve_style: text_style,
+                nv_style: text_style,
                 "{label}"
             }
         }

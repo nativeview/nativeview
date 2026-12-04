@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::{
     emit_desktop_menu_context_menu_closed, emit_desktop_menu_menu_action,
@@ -155,44 +155,44 @@ impl MemoryDesktopMenu {
     /// Simulates a user clicking a menu item and emits `menu_action` onto `sink`.
     pub fn simulate_menu_action(
         &self,
-        sink: NveDirectEventSink,
+        sink: NvDirectEventSink,
         target: SurfaceToken,
         source: MenuEventSource,
         surface_id: u32,
         item_id: u32,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         emit_desktop_menu_menu_action(sink, target, source, surface_id, item_id)
     }
 
     /// Simulates a context menu closing and emits `context_menu_closed` onto `sink`.
     pub fn simulate_context_menu_closed(
         &self,
-        sink: NveDirectEventSink,
+        sink: NvDirectEventSink,
         target: SurfaceToken,
         request_id: u64,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         emit_desktop_menu_context_menu_closed(sink, target, request_id)
     }
 
     /// Simulates clicking a system tray icon and emits `tray_activated` onto `sink`.
     pub fn simulate_tray_activated(
         &self,
-        sink: NveDirectEventSink,
+        sink: NvDirectEventSink,
         target: SurfaceToken,
         tray_id: u32,
         trigger: TrayTrigger,
         anchor: TrayAnchorRect,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         emit_desktop_menu_tray_activated(sink, target, tray_id, trigger, anchor)
     }
 
     /// Simulates a retained `tray_availability_changed` event onto `sink`.
     pub fn simulate_tray_availability_changed(
         &self,
-        sink: NveDirectEventSink,
+        sink: NvDirectEventSink,
         target: SurfaceToken,
         available: bool,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         emit_desktop_menu_tray_availability_changed(sink, target, available)
     }
 }

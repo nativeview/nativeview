@@ -3,9 +3,9 @@
 //! an element arena and runs the shared positional pairing (`crate::hydrate::pair_ssr_dom`) against
 //! the first committed `NodeStore`, tracking simulated DOM identities and form control values.
 
-use nve_abi::hash::{HashMap, HashSet};
-use nve_abi::NodeId;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::hash::{HashMap, HashSet};
+use nativeview_abi::NodeId;
+use nativeview_store::{ChangeSet, NodeStore};
 
 use crate::hydrate::{pair_ssr_dom, HydratedControlState, HydrationPass, HydrationReport, SsrDomTree};
 use crate::hydrate_native_parse::{parse_ssr_html_tree, NativeSsrTree};
@@ -82,8 +82,8 @@ impl WebBackend {
 
     /// Headless native hydration simulator from a full or mid-stream partial DSD streaming HTML
     /// document: promotes Declarative Shadow DOM slots (last-wins complete Light-DOM chunks,
-    /// fallback unwrapping for still-pending slots), seeds ALL `<style data-nve-ssr>` and
-    /// `<style data-nve-ssr-chunk>` hashes, and runs positional hydration on the next `commit()`.
+    /// fallback unwrapping for still-pending slots), seeds ALL `<style data-nv-ssr>` and
+    /// `<style data-nv-ssr-chunk>` hashes, and runs positional hydration on the next `commit()`.
     pub fn hydrate_from_streaming_html(html: &str) -> Self {
         let tree = parse_ssr_html_tree(html);
         let hashes = tree.seeded_hashes.clone();
@@ -96,7 +96,7 @@ impl WebBackend {
     }
 
     /// Simulates a user editing an SSR form control before hydration (looked up by SSR
-    /// `data-nve-id` until the first hydrated commit, by client `NodeId` afterwards).
+    /// `data-nv-id` until the first hydrated commit, by client `NodeId` afterwards).
     pub fn set_hydrated_dom_control_value(&mut self, node_id: NodeId, value: impl Into<String>) {
         let value = value.into();
         let Some(dom) = self.native_dom.as_mut() else {
@@ -114,7 +114,7 @@ impl WebBackend {
         }
     }
 
-    /// Returns the simulated DOM control `.value` (SSR `data-nve-id` before hydration, client
+    /// Returns the simulated DOM control `.value` (SSR `data-nv-id` before hydration, client
     /// `NodeId` after).
     pub fn native_dom_control_value(&self, node_id: NodeId) -> Option<&str> {
         if let Some((tree, idx)) = self.native_pending_idx(node_id) {
@@ -128,7 +128,7 @@ impl WebBackend {
             .as_deref()
     }
 
-    /// Returns the simulated DOM object identity (SSR `data-nve-id` before hydration, client
+    /// Returns the simulated DOM object identity (SSR `data-nv-id` before hydration, client
     /// `NodeId` after) so tests can prove SSR elements were adopted rather than recreated.
     pub fn native_dom_instance_id(&self, node_id: NodeId) -> Option<u64> {
         if let Some((tree, idx)) = self.native_pending_idx(node_id) {

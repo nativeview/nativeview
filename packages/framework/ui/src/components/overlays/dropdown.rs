@@ -4,9 +4,9 @@
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_tables::tables::OverlayLayer;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::tables::OverlayLayer;
 
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states};
@@ -90,7 +90,7 @@ pub fn DropdownMenu(
     #[props(default)] viewport: Option<Viewport>,
     #[props(default)] position_options: Option<PositionOptions>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
 
@@ -115,7 +115,7 @@ pub fn DropdownMenu(
         }
     }
 
-    let base_id = use_instance_id("nve-dropdown", test_id.as_deref());
+    let base_id = use_instance_id("nv-dropdown", test_id.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let menu_id = format!("{base_id}-menu");
 
@@ -136,7 +136,7 @@ pub fn DropdownMenu(
     let wrap_style = TypedStyle::new()
         .flex_col()
         .gap(theme.spacing.xs)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
@@ -279,7 +279,7 @@ pub fn DropdownMenu(
                 accessibility_role: "menuitem",
                 disabled: item_disabled,
                 tab_index: item_tab_index,
-                nve_style: item_style,
+                nv_style: item_style,
                 onpress: move |_| {
                     if !item_disabled && latch.is_open() {
                         let _ = roving.write().set_active_index(idx);
@@ -293,7 +293,7 @@ pub fn DropdownMenu(
                     dispatch_menu_key(&ev, roving, latch, on_select, on_open_change);
                 },
                 text {
-                    nve_style: item_text_style,
+                    nv_style: item_text_style,
                     "{item_label}"
                 }
             }
@@ -341,17 +341,17 @@ pub fn DropdownMenu(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             pressable {
                 id: "{trigger_id}",
                 test_id: "{trigger_id}",
-                nve_table: menu_trigger_invoker,
+                nv_table: menu_trigger_invoker,
                 accessibility_role: "button",
                 aria_haspopup: "menu",
                 aria_expanded: "{aria_expanded}",
                 aria_controls: "{menu_id}",
                 tab_index: 0,
-                nve_style: trigger_style,
+                nv_style: trigger_style,
                 onpress: move |_| latch.toggle(on_open_change),
                 onkeydown: move |ev: KeyEvent| {
                     if !latch.is_open() {
@@ -366,7 +366,7 @@ pub fn DropdownMenu(
                     }
                 },
                 text {
-                    nve_style: trigger_text_style,
+                    nv_style: trigger_text_style,
                     "{trigger_label}"
                 }
             }
@@ -374,10 +374,10 @@ pub fn DropdownMenu(
                 view {
                     id: "{menu_id}",
                     test_id: "{menu_id}",
-                    nve_table: menu_popover_table,
+                    nv_table: menu_popover_table,
                     accessibility_role: "menu",
                     tab_index: -1,
-                    nve_style: menu_style,
+                    nv_style: menu_style,
                     // Native light dismiss / `Esc` (target-only `close`) syncs `open` and
                     // `aria-expanded`, exactly like `Popover`.
                     onclose: move |_: CustomEvent| {

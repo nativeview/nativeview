@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-blur`: `BlurSurface` sparse-table writes and reads.
+//! Criterion micro-benchmarks for `nativeview-blur`: `BlurSurface` sparse-table writes and reads.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,8 +8,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_blur::{BlurMaterial, BlurSurface};
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_blur::{BlurMaterial, BlurSurface};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     const MATERIALS: [BlurMaterial; 6] = [
         BlurMaterial::UltraThin,

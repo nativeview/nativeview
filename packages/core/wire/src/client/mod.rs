@@ -1,4 +1,4 @@
-//! Unified `NveWireClient` supporting raw QUIC (`nve-wire-2`), HTTP/3 WebTransport (`h3`),
+//! Unified `NvWireClient` supporting raw QUIC (`nv-wire-2`), HTTP/3 WebTransport (`h3`),
 //! TLS WebSocket (`wss://`), and Happy-Eyeballs racing (QUIC first, 250ms WSS fallback).
 //!
 //! Connection setup lives in `client_quic` (QUIC / WebTransport) and `client_ws` (WSS / WS /
@@ -13,10 +13,10 @@ use crossbeam_channel::Receiver;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
-use nve_wire_core::{
-    NveWireChannel, NveWireFrame, NveWireHello, NveWireHelloAck, NveWireKind, NveWireMetrics,
-    NveWireRejectReason, NveWireTransportKind, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
-    NVE_WIRE_FLAG_DATAGRAM,
+use nativeview_wire_core::{
+    NvWireChannel, NvWireFrame, NvWireHello, NvWireHelloAck, NvWireKind, NvWireMetrics,
+    NvWireRejectReason, NvWireTransportKind, NV_WIRE_CAP_DEDICATED_RPC_STREAM,
+    NV_WIRE_FLAG_DATAGRAM,
 };
 
 pub(crate) mod inbound;
@@ -27,15 +27,15 @@ use inbound::{
     ClientInboundEvent, ClientOut, ClientStats, InboundRouter, WriterSignals,
 };
 use crate::rpc_lane::{RpcLane, RpcLaneEvent, RpcLaneSender};
-use crate::{NveWireClientConfig, NveWireTransportError};
+use crate::{NvWireClientConfig, NvWireTransportError};
 
-/// Connected `nve-wire` client (QUIC, WebTransport, WSS, or Happy-Eyeballs).
-pub struct NveWireClient {
+/// Connected `nativeview-wire` client (QUIC, WebTransport, WSS, or Happy-Eyeballs).
+pub struct NvWireClient {
     session_id: u32,
-    transport_kind: NveWireTransportKind,
+    transport_kind: NvWireTransportKind,
     dedicated_rpc_stream: bool,
     outbound_tx: mpsc::Sender<ClientOut>,
-    inbound_rx: Receiver<NveWireFrame>,
+    inbound_rx: Receiver<NvWireFrame>,
     inbound_notify: Arc<tokio::sync::Notify>,
     writer_done: Arc<tokio::sync::Notify>,
     writer_exited: Arc<AtomicBool>,
@@ -52,16 +52,16 @@ pub struct NveWireClient {
 /// Remaining [`ClientIo`] parts once the transport tasks own their receivers.
 pub(crate) struct ClientParts {
     pub(crate) outbound_tx: mpsc::Sender<ClientOut>,
-    pub(crate) inbound_rx: Receiver<NveWireFrame>,
+    pub(crate) inbound_rx: Receiver<NvWireFrame>,
     pub(crate) rpc_out_tx: mpsc::Sender<Bytes>,
     pub(crate) router: InboundRouter,
     pub(crate) signals: WriterSignals,
 }
 
-impl NveWireClient {
+impl NvWireClient {
     pub(crate) fn from_parts(
         session_id: u32,
-        transport_kind: NveWireTransportKind,
+        transport_kind: NvWireTransportKind,
         dedicated_rpc_stream: bool,
         parts: ClientParts,
         task_aborts: Vec<AbortHandle>,
@@ -96,7 +96,7 @@ impl NveWireClient {
     }
 
     #[inline]
-    pub fn transport_kind(&self) -> NveWireTransportKind {
+    pub fn transport_kind(&self) -> NvWireTransportKind {
         self.transport_kind
     }
 
@@ -112,7 +112,7 @@ impl NveWireClient {
     }
 
     #[inline]
-    pub fn metrics(&self) -> NveWireMetrics {
+    pub fn metrics(&self) -> NvWireMetrics {
         self.stats.snapshot(self.session_id)
     }
 
@@ -138,12 +138,12 @@ impl NveWireClient {
     }
 
     /// Lossless send of one pre-encoded `Rpc | Push` frame (awaits lane capacity).
-    pub(crate) async fn send_rpc_frame(&self, frame: Bytes) -> Result<(), NveWireTransportError> {
+    pub(crate) async fn send_rpc_frame(&self, frame: Bytes) -> Result<(), NvWireTransportError> {
         let len = frame.len() as u64;
         self.rpc_out_tx
             .send(frame)
             .await
-            .map_err(|_| NveWireTransportError::Io("wire client RPC lane closed".to_owned()))?;
+            .map_err(|_| NvWireTransportError::Io("wire client RPC lane closed".to_owned()))?;
         self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
         Ok(())
     }
@@ -152,13 +152,13 @@ impl NveWireClient {
         self.next_sequence.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn send_outbound(&self, cmd: ClientOut, byte_len: u64) -> Result<(), NveWireTransportError> {
+    fn send_outbound(&self, cmd: ClientOut, byte_len: u64) -> Result<(), NvWireTransportError> {
         self.outbound_tx.try_send(cmd).map_err(|e| match e {
             mpsc::error::TrySendError::Full(_) => {
-                NveWireTransportError::Backpressure("wire client outbound queue full".to_owned())
+                NvWireTransportError::Backpressure("wire client outbound queue full".to_owned())
             }
             mpsc::error::TrySendError::Closed(_) => {
-                NveWireTransportError::Io("wire client outbound closed".to_owned())
+                NvWireTransportError::Io("wire client outbound closed".to_owned())
             }
         })?;
         self.stats
@@ -167,15 +167,15 @@ impl NveWireClient {
         Ok(())
     }
 
-    pub fn send_frame(&self, frame: &NveWireFrame) -> Result<(), NveWireTransportError> {
+    pub fn send_frame(&self, frame: &NvWireFrame) -> Result<(), NvWireTransportError> {
         let bytes = Bytes::from(frame.encode()?);
         let len = bytes.len() as u64;
         self.send_outbound(ClientOut::Stream(bytes), len)
     }
 
-    pub fn send_datagram(&self, frame: &NveWireFrame) -> Result<(), NveWireTransportError> {
+    pub fn send_datagram(&self, frame: &NvWireFrame) -> Result<(), NvWireTransportError> {
         let mut df = frame.clone();
-        df.flags |= NVE_WIRE_FLAG_DATAGRAM;
+        df.flags |= NV_WIRE_FLAG_DATAGRAM;
         let bytes = Bytes::from(df.encode()?);
         let len = bytes.len() as u64;
         self.send_outbound(ClientOut::Datagram(bytes), len)
@@ -184,26 +184,26 @@ impl NveWireClient {
     pub fn send_events(
         &self,
         event_ring_bytes: impl Into<Vec<u8>>,
-    ) -> Result<(), NveWireTransportError> {
-        let frame = NveWireFrame::new(
-            NveWireKind::EventBatch,
+    ) -> Result<(), NvWireTransportError> {
+        let frame = NvWireFrame::new(
+            NvWireKind::EventBatch,
             self.alloc_seq(),
             event_ring_bytes.into(),
         )
-        .with_channel(NveWireChannel::InputEvents);
+        .with_channel(NvWireChannel::InputEvents);
         self.send_frame(&frame)?;
         self.stats.events_sent.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    pub fn request_keyframe(&self) -> Result<(), NveWireTransportError> {
-        let frame = NveWireFrame::new(NveWireKind::KeyframeRequest, self.alloc_seq(), Vec::new());
+    pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> {
+        let frame = NvWireFrame::new(NvWireKind::KeyframeRequest, self.alloc_seq(), Vec::new());
         self.send_frame(&frame)
     }
 
-    pub(crate) fn request_keyframe_reconnect_init(&self) -> Result<(), NveWireTransportError> {
-        let frame = NveWireFrame::new(
-            NveWireKind::KeyframeRequest,
+    pub(crate) fn request_keyframe_reconnect_init(&self) -> Result<(), NvWireTransportError> {
+        let frame = NvWireFrame::new(
+            NvWireKind::KeyframeRequest,
             self.alloc_seq(),
             vec![crate::KEYFRAME_REQ_RECONNECT_INIT],
         );
@@ -213,19 +213,19 @@ impl NveWireClient {
     pub(crate) async fn send_keyframe_request_async(
         &self,
         reconnect_init: bool,
-    ) -> Result<(), NveWireTransportError> {
+    ) -> Result<(), NvWireTransportError> {
         let payload = if reconnect_init {
             vec![crate::KEYFRAME_REQ_RECONNECT_INIT]
         } else {
             Vec::new()
         };
-        let frame = NveWireFrame::new(NveWireKind::KeyframeRequest, self.alloc_seq(), payload);
+        let frame = NvWireFrame::new(NvWireKind::KeyframeRequest, self.alloc_seq(), payload);
         let bytes = Bytes::from(frame.encode()?);
         let len = bytes.len() as u64;
         self.outbound_tx
             .send(ClientOut::Stream(bytes))
             .await
-            .map_err(|_| NveWireTransportError::Io("wire client outbound closed".to_owned()))?;
+            .map_err(|_| NvWireTransportError::Io("wire client outbound closed".to_owned()))?;
         self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
         Ok(())
     }
@@ -236,23 +236,23 @@ impl NveWireClient {
         &self,
         acked_sequence: u32,
         status: u8,
-    ) -> Result<(), NveWireTransportError> {
-        let stack = nve_wire_core::encode_frame_ack_frame(self.alloc_seq(), acked_sequence, status)?;
+    ) -> Result<(), NvWireTransportError> {
+        let stack = nativeview_wire_core::encode_frame_ack_frame(self.alloc_seq(), acked_sequence, status)?;
         let bytes = Bytes::copy_from_slice(&stack);
         let len = bytes.len() as u64;
         self.outbound_tx
             .send(ClientOut::Stream(bytes))
             .await
-            .map_err(|_| NveWireTransportError::Io("wire client outbound closed".to_owned()))?;
+            .map_err(|_| NvWireTransportError::Io("wire client outbound closed".to_owned()))?;
         self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
         Ok(())
     }
 
-    pub fn try_recv_frame(&self) -> Option<NveWireFrame> {
+    pub fn try_recv_frame(&self) -> Option<NvWireFrame> {
         self.inbound_rx.try_recv().ok()
     }
 
-    pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NveWireFrame> {
+    pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NvWireFrame> {
         self.inbound_rx.recv_timeout(timeout).ok()
     }
 
@@ -277,7 +277,7 @@ impl NveWireClient {
         }
     }
 
-    pub async fn next_frame(&self) -> Option<NveWireFrame> {
+    pub async fn next_frame(&self) -> Option<NvWireFrame> {
         loop {
             match self.next_inbound_event().await? {
                 ClientInboundEvent::Frame(f) => return Some(f),
@@ -286,7 +286,7 @@ impl NveWireClient {
         }
     }
 
-    pub async fn recv_frame_async(&self, timeout: Duration) -> Option<NveWireFrame> {
+    pub async fn recv_frame_async(&self, timeout: Duration) -> Option<NvWireFrame> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let notified = self.inbound_notify.notified();
@@ -319,7 +319,7 @@ impl NveWireClient {
         tokio::pin!(done);
         done.as_mut().enable();
         let deadline = tokio::time::Instant::now() + flush_timeout;
-        let bye = NveWireFrame::new(NveWireKind::Bye, self.alloc_seq(), Vec::new());
+        let bye = NvWireFrame::new(NvWireKind::Bye, self.alloc_seq(), Vec::new());
         if let Ok(encoded) = bye.encode() {
             let _ = tokio::time::timeout_at(
                 deadline,
@@ -343,7 +343,7 @@ impl NveWireClient {
             return;
         }
         self.stats.connected.store(false, Ordering::Release);
-        let bye = NveWireFrame::new(NveWireKind::Bye, self.alloc_seq(), Vec::new());
+        let bye = NvWireFrame::new(NvWireKind::Bye, self.alloc_seq(), Vec::new());
         if let Ok(encoded) = bye.encode() {
             let _ = self
                 .outbound_tx
@@ -355,36 +355,36 @@ impl NveWireClient {
     }
 }
 
-impl Drop for NveWireClient {
+impl Drop for NvWireClient {
     fn drop(&mut self) {
         self.close();
     }
 }
 
 pub(crate) fn encode_hello(
-    config: &NveWireClientConfig,
+    config: &NvWireClientConfig,
     dedicated_rpc_stream: bool,
-) -> Result<Vec<u8>, NveWireTransportError> {
-    let mut hello = NveWireHello::new(config.bearer_token.clone(), config.client_name.clone());
+) -> Result<Vec<u8>, NvWireTransportError> {
+    let mut hello = NvWireHello::new(config.bearer_token.clone(), config.client_name.clone());
     if dedicated_rpc_stream {
-        hello.capabilities |= NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+        hello.capabilities |= NV_WIRE_CAP_DEDICATED_RPC_STREAM;
     }
     let payload = hello.encode()?;
-    Ok(NveWireFrame::new(NveWireKind::Hello, 1, payload).encode()?)
+    Ok(NvWireFrame::new(NvWireKind::Hello, 1, payload).encode()?)
 }
 
 pub(crate) fn decode_hello_response(
-    frame: NveWireFrame,
-) -> Result<NveWireHelloAck, NveWireTransportError> {
+    frame: NvWireFrame,
+) -> Result<NvWireHelloAck, NvWireTransportError> {
     match frame.kind {
-        NveWireKind::HelloAck => Ok(NveWireHelloAck::decode(&frame.payload)?),
-        NveWireKind::Reject => {
-            let (reason, detail) = NveWireRejectReason::decode(&frame.payload)?;
-            Err(NveWireTransportError::Auth(format!(
+        NvWireKind::HelloAck => Ok(NvWireHelloAck::decode(&frame.payload)?),
+        NvWireKind::Reject => {
+            let (reason, detail) = NvWireRejectReason::decode(&frame.payload)?;
+            Err(NvWireTransportError::Auth(format!(
                 "rejected ({reason:?}): {detail}"
             )))
         }
-        other => Err(NveWireTransportError::Connect(format!(
+        other => Err(NvWireTransportError::Connect(format!(
             "unexpected handshake reply kind: {other:?}"
         ))),
     }

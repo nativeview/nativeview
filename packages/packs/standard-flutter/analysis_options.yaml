@@ -1,4 +1,4 @@
-# Standalone Dart/Flutter static analysis configuration for `nve_standard_flutter`.
+# Standalone Dart/Flutter static analysis configuration for `nativeview_standard_flutter`.
 # Note: `pubspec.yaml` intentionally carries zero third-party lint package dependencies,
 # so rules are declared directly here.
 

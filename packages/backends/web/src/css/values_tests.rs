@@ -1,12 +1,12 @@
-//! Canonical CSS formatting of core value types (moved out of `nve-tables`).
+//! Canonical CSS formatting of core value types (moved out of `nativeview-tables`).
 
-use nve_abi::ColorRgba;
-use nve_tables::interaction::CursorKind;
-use nve_tables::layout_ext::{GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit};
-use nve_tables::paint::{BackgroundFill, GradientStop};
-use nve_tables::tables::BoxShadow;
-use nve_tables::transform::Transform2D;
-use nve_store::Rgba;
+use nativeview_abi::ColorRgba;
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::layout_ext::{GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::tables::BoxShadow;
+use nativeview_tables::transform::Transform2D;
+use nativeview_store::Rgba;
 
 use super::{write_box_shadows, write_grid_tracks, write_transform_decls, Keyword, WriteCss};
 
@@ -96,9 +96,9 @@ fn box_shadows_format_lists_and_none() {
 
 #[test]
 fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
-    use nve_engine::StoreBackend;
-    use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore};
-    use nve_tables::tables::{BoxShadows, Visual};
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+    use nativeview_tables::tables::{BoxShadows, Visual};
 
     let drop = BoxShadow::new(0.0, 4.0, 12.0, Rgba::new(0, 0, 0, 64));
     let inner = BoxShadow::new(0.0, 1.0, 2.0, Rgba::new(255, 255, 255, 255)).inset();

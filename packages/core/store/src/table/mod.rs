@@ -1,4 +1,4 @@
-//! `NveTable` trait (implemented by `#[derive(NveTable)]`), typed property handles, and the
+//! `NvTable` trait (implemented by `#[derive(NvTable)]`), typed property handles, and the
 //! process-global table slot registry.
 
 mod field;
@@ -10,7 +10,7 @@ mod wire_tests;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
-use nve_abi::table::{table_flags, Storage, TableDesc, TableKey, Word, MAX_TABLE_SLOTS};
+use nativeview_abi::table::{table_flags, Storage, TableDesc, TableKey, Word, MAX_TABLE_SLOTS};
 
 use crate::row::{RowRef, RowWriter};
 
@@ -27,12 +27,12 @@ pub const MAX_STATIC_TABLE_SLOTS: usize = 96;
 pub struct TableSlot(pub u8);
 
 impl TableSlot {
-    /// Sentinel slot meaning plain container with no realizing table (`NVE_PRIMARY_SLOT_NONE`).
-    pub const NONE: Self = Self(nve_abi::NVE_PRIMARY_SLOT_NONE);
+    /// Sentinel slot meaning plain container with no realizing table (`NV_PRIMARY_SLOT_NONE`).
+    pub const NONE: Self = Self(nativeview_abi::NV_PRIMARY_SLOT_NONE);
 
     #[inline(always)]
     pub const fn is_none(self) -> bool {
-        self.0 == nve_abi::NVE_PRIMARY_SLOT_NONE
+        self.0 == nativeview_abi::NV_PRIMARY_SLOT_NONE
     }
 
     #[inline(always)]
@@ -45,7 +45,7 @@ impl TableSlot {
     }
 }
 
-/// A word table. Implemented by `#[derive(NveTable)]`; the struct itself is the schema.
+/// A word table. Implemented by `#[derive(NvTable)]`; the struct itself is the schema.
 ///
 /// # Safety
 ///
@@ -56,7 +56,7 @@ impl TableSlot {
 ///   the declared field kinds in [`Self::DESC`].
 /// - [`Self::slot`] returns the static slot (`< MAX_STATIC_TABLE_SLOTS`) registered for
 ///   [`Self::DESC`] via [`register_static`].
-pub unsafe trait NveTable: 'static {
+pub unsafe trait NvTable: 'static {
     const DESC: TableDesc;
     /// Zero-copy typed row reader tied to the borrowing `NodeStore`'s lifetime.
     type Ref<'a>: Copy;
@@ -75,7 +75,7 @@ pub unsafe trait NveTable: 'static {
     fn slot() -> TableSlot;
 }
 
-/// Marker and typed listener-mask handle for tables declared with `#[nve_table(events = E)]`.
+/// Marker and typed listener-mask handle for tables declared with `#[nv_table(events = E)]`.
 ///
 /// # Safety
 ///
@@ -84,9 +84,9 @@ pub unsafe trait NveTable: 'static {
 /// - `Self::DESC.events_word == 0` and `(Self::DESC.str_words | Self::DESC.resource_words) & 1 == 0`,
 /// - `Self::DESC.defaults[0] == 0`, and
 /// - [`Self::LISTENERS`] addresses word `0` with full 32-bit mask `u32::MAX`.
-pub unsafe trait HasEvents: NveTable + Sized {
-    type Event: nve_abi::EventEnum;
-    const LISTENERS: Prop<Self, nve_abi::EventSet<Self::Event>>;
+pub unsafe trait HasEvents: NvTable + Sized {
+    type Event: nativeview_abi::EventEnum;
+    const LISTENERS: Prop<Self, nativeview_abi::EventSet<Self::Event>>;
 }
 
 /// Owned descriptor for a runtime/wire-declared dynamic table scoped to a single
@@ -117,7 +117,7 @@ pub(crate) struct TableDescSpec<'a> {
     pub(crate) resource_words: u32,
     /// Resource kind bindings for static descriptors (`None` on wire `DeclareTables`, which
     /// validates `resource_kinds` via `schema_hash`).
-    pub(crate) resource_kinds: Option<&'a [(u8, nve_abi::Key64)]>,
+    pub(crate) resource_kinds: Option<&'a [(u8, nativeview_abi::Key64)]>,
 }
 
 impl OwnedTableDesc {
@@ -233,7 +233,7 @@ impl TableMeta {
     }
 
     #[inline(always)]
-    pub(crate) fn resource_kind(&self, word: usize) -> Option<nve_abi::Key64> {
+    pub(crate) fn resource_kind(&self, word: usize) -> Option<nativeview_abi::Key64> {
         match self {
             Self::Static(d) => d.resource_kind(word),
             Self::Dynamic(_) => None,
@@ -264,7 +264,7 @@ impl TableMeta {
                 if (d.flags & table_flags::HAS_EVENTS) != 0 {
                     0
                 } else {
-                    nve_abi::table::NO_VAL_WORD
+                    nativeview_abi::table::NO_VAL_WORD
                 }
             }
         }
@@ -294,7 +294,7 @@ pub enum RegistryError {
     SchemaMismatch { name: &'static str, key: TableKey },
 }
 
-fn resource_kinds_match(a: &[(u8, nve_abi::Key64)], b: &[(u8, nve_abi::Key64)]) -> bool {
+fn resource_kinds_match(a: &[(u8, nativeview_abi::Key64)], b: &[(u8, nativeview_abi::Key64)]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -326,7 +326,7 @@ fn register_locked(desc: &'static TableDesc) -> Result<TableSlot, RegistryError>
     let events_word_ok = if has_events {
         desc.events_word == 0
     } else {
-        desc.events_word == nve_abi::table::NO_VAL_WORD
+        desc.events_word == nativeview_abi::table::NO_VAL_WORD
     };
     if desc.inherited != ((desc.flags & table_flags::INHERITED) != 0)
         || !events_word_ok
@@ -377,7 +377,7 @@ fn register_locked(desc: &'static TableDesc) -> Result<TableSlot, RegistryError>
 #[cold]
 pub fn register_static(desc: &'static TableDesc, cell: &AtomicU8) -> TableSlot {
     let slot = register_locked(desc)
-        .expect("NveTable static registration must succeed (unique key and <= 96 tables)");
+        .expect("NvTable static registration must succeed (unique key and <= 96 tables)");
     cell.store(slot.0, Ordering::Release);
     slot
 }
@@ -391,7 +391,7 @@ pub(crate) fn validate_desc_invariants(
     defaults: &[Word],
     word_effects: &[u8],
 ) -> bool {
-    if words == 0 || words > nve_abi::table::MAX_TABLE_WORDS {
+    if words == 0 || words > nativeview_abi::table::MAX_TABLE_WORDS {
         return false;
     }
     if defaults.len() != words || word_effects.len() != words {
@@ -486,7 +486,7 @@ pub(crate) fn hash_table_schema_pairs(pairs: impl IntoIterator<Item = (u64, u64)
     let mut pairs: Vec<(u64, u64)> = pairs.into_iter().collect();
     pairs.sort_unstable();
     pairs.dedup();
-    let mut hasher = nve_abi::Xxh64Hasher::new(0x4E56_4554_424C_5331); // "NVETBLS1"
+    let mut hasher = nativeview_abi::Xxh64Hasher::new(0x4E56_4554_424C_5331); // "NV_TBLS1"
     for (key, hash) in pairs {
         hasher.update(&key.to_le_bytes());
         hasher.update(&hash.to_le_bytes());

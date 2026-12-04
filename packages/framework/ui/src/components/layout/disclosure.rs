@@ -4,9 +4,9 @@
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_motion::{MotionPreference, SpringSpec, SpringState};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_motion::{MotionPreference, SpringSpec, SpringState};
 
 use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -92,7 +92,7 @@ pub fn Disclosure(
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
@@ -108,7 +108,7 @@ pub fn Disclosure(
     }
 
     let base_id = use_instance_id(
-        "nve-disclosure",
+        "nv-disclosure",
         id.as_deref()
             .filter(|s| !s.is_empty())
             .or(test_id.as_deref()),
@@ -134,7 +134,7 @@ pub fn Disclosure(
             opacity: if disabled { 0.55 } else { 1.0 },
             box_shadow: None,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let summary_style = with_pressable_states(
         TypedStyle::new()
@@ -184,17 +184,17 @@ pub fn Disclosure(
         view {
             id: "{details_id}",
             test_id: "{base_id}",
-            nve_table: details_table,
-            nve_style: container_style,
+            nv_table: details_table,
+            nv_style: container_style,
             view {
                 test_id: "{summary_id}",
-                nve_table: summary_table,
+                nv_table: summary_table,
                 accessibility_role: "button",
                 aria_expanded: "{aria_expanded}",
                 aria_controls: "{content_id}",
                 disabled: disabled,
                 tab_index: tab_index,
-                nve_style: summary_style,
+                nv_style: summary_style,
                 onpress: move |_| {
                     if !disabled {
                         let next = !is_open;
@@ -222,15 +222,15 @@ pub fn Disclosure(
                     }
                 },
                 text {
-                    nve_style: summary_text_style,
+                    nv_style: summary_text_style,
                     "{summary}"
                 }
             }
             view {
                 id: "{content_id}",
                 test_id: "{content_id}",
-                nve_table: crate::components::html_tables::html_data_attrs(vec![("nve-open".to_owned(), aria_expanded.to_owned())]),
-                nve_style: content_style,
+                nv_table: crate::components::html_tables::html_data_attrs(vec![("nv-open".to_owned(), aria_expanded.to_owned())]),
+                nv_style: content_style,
                 {children}
             }
         }
@@ -279,7 +279,7 @@ pub fn Accordion(
     #[props(default)] group_name: Option<String>,
     #[props(default)] on_toggle: Option<EventHandler<(String, bool)>>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let mut open_ids = use_signal(|| {
@@ -289,7 +289,7 @@ pub fn Accordion(
             .unwrap_or_default()
     });
 
-    let base_id = use_instance_id("nve-accordion", test_id.as_deref());
+    let base_id = use_instance_id("nv-accordion", test_id.as_deref());
     let resolved_group = if exclusive {
         Some(group_name.unwrap_or_else(|| format!("{base_id}-group")))
     } else {
@@ -300,7 +300,7 @@ pub fn Accordion(
         .flex_col()
         .gap(theme.spacing.xs)
         .width_pct(100.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let body_text_style = TypedStyle::new()
         .min_width_px(0.0)
@@ -349,7 +349,7 @@ pub fn Accordion(
                     }
                 },
                 text {
-                    nve_style: body_style,
+                    nv_style: body_style,
                     "{body}"
                 }
             }
@@ -360,7 +360,7 @@ pub fn Accordion(
         view {
             test_id: "{base_id}",
             accessibility_role: "region",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             {rendered.into_iter()}
         }
     }

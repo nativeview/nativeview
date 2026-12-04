@@ -1,11 +1,11 @@
 //! Browser `wasm32` `wasm-bindgen` glue & re-entrant-safe [`ReentrantSlotSlab`] for
-//! `nve-clipboard-web`, with automatic deferred reaping on callback unwind.
+//! `nativeview-clipboard-web`, with automatic deferred reaping on callback unwind.
 
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::NveModStatus;
-use nve_host_services::ReentrantSlotSlab;
+use nativeview_abi::NvModStatus;
+use nativeview_host_services::ReentrantSlotSlab;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
@@ -17,7 +17,7 @@ use crate::{
 const pendingOps = new Map();
 const clipListeners = new Map();
 
-export function nve_web_clip_write(text) {
+export function nv_web_clip_write(text) {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       const p = navigator.clipboard.writeText(text);
@@ -26,7 +26,7 @@ export function nve_web_clip_write(text) {
   } catch (_) {}
 }
 
-export function nve_web_clip_read(token, onOk, onErr) {
+export function nv_web_clip_read(token, onOk, onErr) {
   try {
     if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
       return false;
@@ -56,7 +56,7 @@ export function nve_web_clip_read(token, onOk, onErr) {
   }
 }
 
-export function nve_web_clip_write_async(token, text, onOk, onErr) {
+export function nv_web_clip_write_async(token, text, onOk, onErr) {
   try {
     if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
       return false;
@@ -86,11 +86,11 @@ export function nve_web_clip_write_async(token, text, onOk, onErr) {
   }
 }
 
-export function nve_web_clip_cancel(token) {
+export function nv_web_clip_cancel(token) {
   pendingOps.delete(token);
 }
 
-export function nve_web_clip_attach(instId, onText) {
+export function nv_web_clip_attach(instId, onText) {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
   const onCopyOrCut = (e) => {
     try {
@@ -117,7 +117,7 @@ export function nve_web_clip_attach(instId, onText) {
   clipListeners.set(instId, { onCopyOrCut, onPaste });
 }
 
-export function nve_web_clip_detach(instId) {
+export function nv_web_clip_detach(instId) {
   const entry = clipListeners.get(instId);
   if (!entry) return;
   clipListeners.delete(instId);
@@ -128,15 +128,15 @@ export function nve_web_clip_detach(instId) {
   }
 }
 
-export function nve_web_clip_pending_count() {
+export function nv_web_clip_pending_count() {
   return pendingOps.size;
 }
 
-export function nve_web_clip_listener_count() {
+export function nv_web_clip_listener_count() {
   return clipListeners.size;
 }
 
-export function nve_web_clip_schedule_reap(cb) {
+export function nv_web_clip_schedule_reap(cb) {
   const run = () => { try { cb(); } catch (_) {} };
   if (typeof queueMicrotask === 'function') {
     queueMicrotask(run);
@@ -146,20 +146,20 @@ export function nve_web_clip_schedule_reap(cb) {
 }
 ")]
 extern "C" {
-    fn nve_web_clip_write(text: &str);
-    fn nve_web_clip_read(token: f64, on_ok: &JsValue, on_err: &JsValue) -> bool;
-    fn nve_web_clip_write_async(
+    fn nv_web_clip_write(text: &str);
+    fn nv_web_clip_read(token: f64, on_ok: &JsValue, on_err: &JsValue) -> bool;
+    fn nv_web_clip_write_async(
         token: f64,
         text: &str,
         on_ok: &JsValue,
         on_err: &JsValue,
     ) -> bool;
-    fn nve_web_clip_cancel(token: f64);
-    fn nve_web_clip_attach(inst_id: f64, on_text: &JsValue);
-    fn nve_web_clip_detach(inst_id: f64);
-    fn nve_web_clip_pending_count() -> u32;
-    fn nve_web_clip_listener_count() -> u32;
-    fn nve_web_clip_schedule_reap(cb: &JsValue);
+    fn nv_web_clip_cancel(token: f64);
+    fn nv_web_clip_attach(inst_id: f64, on_text: &JsValue);
+    fn nv_web_clip_detach(inst_id: f64);
+    fn nv_web_clip_pending_count() -> u32;
+    fn nv_web_clip_listener_count() -> u32;
+    fn nv_web_clip_schedule_reap(cb: &JsValue);
 }
 
 type TextClosure = Closure<dyn FnMut(String)>;
@@ -187,7 +187,7 @@ fn schedule_deferred_reap() {
     if REAP_SCHEDULED.with(|f| f.replace(true)) {
         return;
     }
-    REAP_CLOSURE.with(|cb| nve_web_clip_schedule_reap(cb.as_ref()));
+    REAP_CLOSURE.with(|cb| nv_web_clip_schedule_reap(cb.as_ref()));
 }
 
 struct ActiveOpGuard(u64);
@@ -213,7 +213,7 @@ impl Drop for ActiveListenerGuard {
 }
 
 pub(crate) fn write_text(text: &str) {
-    nve_web_clip_write(text);
+    nv_web_clip_write(text);
 }
 
 pub(crate) fn attach_dom_listeners(instance_id: u64, shadow: Arc<Mutex<Option<String>>>) {
@@ -223,13 +223,13 @@ pub(crate) fn attach_dom_listeners(instance_id: u64, shadow: Arc<Mutex<Option<St
         let _guard = ActiveListenerGuard(instance_id);
         *shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt);
     });
-    nve_web_clip_attach(instance_id as f64, cb.as_ref());
+    nv_web_clip_attach(instance_id as f64, cb.as_ref());
     let evicted = DOM_LISTENERS.with(|slab| slab.borrow_mut().insert(instance_id, cb));
     drop(evicted);
 }
 
 pub(crate) fn detach_dom_listeners(instance_id: u64) {
-    nve_web_clip_detach(instance_id as f64);
+    nv_web_clip_detach(instance_id as f64);
     let evicted = DOM_LISTENERS.with(|slab| slab.borrow_mut().remove_or_defer(instance_id));
     drop(evicted);
 }
@@ -253,7 +253,7 @@ fn cancel_matching(mut pred: impl FnMut(u64, &PendingOpSlot) -> bool) {
     });
     let mut to_cancel: Vec<PendingCallback> = Vec::with_capacity(cancel_targets.len());
     for (token, on_done) in cancel_targets {
-        nve_web_clip_cancel(token as f64);
+        nv_web_clip_cancel(token as f64);
         let cb = on_done.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(cb) = cb {
             to_cancel.push(cb);
@@ -300,12 +300,12 @@ pub(crate) fn start_async_read(
         let outcome = if name.eq_ignore_ascii_case("NotAllowedError")
             || name.eq_ignore_ascii_case("SecurityError")
         {
-            Err(NveModStatus::PermissionDenied)
+            Err(NvModStatus::PermissionDenied)
         } else {
             let cached = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone();
             match cached {
                 Some(cached) => Ok(Some(cached)),
-                None => Err(NveModStatus::Unsupported),
+                None => Err(NvModStatus::Unsupported),
             }
         };
         let cb = done_err.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -314,7 +314,7 @@ pub(crate) fn start_async_read(
         }
     });
 
-    if nve_web_clip_read(token as f64, on_ok.as_ref(), on_err.as_ref()) {
+    if nv_web_clip_read(token as f64, on_ok.as_ref(), on_err.as_ref()) {
         let evicted = PENDING_OPS.with(|slab| {
             slab.borrow_mut().insert(
                 token,
@@ -368,7 +368,7 @@ pub(crate) fn start_async_write(
         }
     });
 
-    if nve_web_clip_write_async(token as f64, text, on_ok.as_ref(), on_err.as_ref()) {
+    if nv_web_clip_write_async(token as f64, text, on_ok.as_ref(), on_err.as_ref()) {
         let evicted = PENDING_OPS.with(|slab| {
             slab.borrow_mut().insert(
                 token,
@@ -394,7 +394,7 @@ pub(crate) fn debug_slab_counts() -> ClipboardSlabCounts {
     ClipboardSlabCounts {
         pending_reads: PENDING_OPS.with(|slab| slab.borrow().len()),
         dom_listeners: DOM_LISTENERS.with(|slab| slab.borrow().len()),
-        js_pending_reads: nve_web_clip_pending_count() as usize,
-        js_dom_listeners: nve_web_clip_listener_count() as usize,
+        js_pending_reads: nv_web_clip_pending_count() as usize,
+        js_dom_listeners: nv_web_clip_listener_count() as usize,
     }
 }

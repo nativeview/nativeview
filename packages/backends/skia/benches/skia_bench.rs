@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-backend-skia`: `SkiaBackend::commit` retained scene updates,
+//! Criterion benchmarks for `nativeview-backend-skia`: `SkiaBackend::commit` retained scene updates,
 //! `data:image/png;base64,...` decoding,
 //! `SlabLru` O(1) hit/miss/churn microbenchmarks, and cached Skia CPU warm frames.
 
@@ -10,12 +10,12 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{ColorRgba, SurfaceId};
-    use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
-    use nve_backend_skia::SkiaBackend;
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{DragAcceptMask, DragDrop, Layout, TextContent, Visual};
+    use nativeview_abi::{ColorRgba, SurfaceId};
+    use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
+    use nativeview_backend_skia::SkiaBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_tables::tables::{DragAcceptMask, DragDrop, Layout, TextContent, Visual};
 
     fn bench_skia_backend(c: &mut Criterion) {
         let mut store = NodeStore::new();
@@ -120,7 +120,7 @@ mod native {
         });
 
         {
-            use nve_backend_skia::CpuSkiaSurface;
+            use nativeview_backend_skia::CpuSkiaSurface;
 
             let mut cpu = CpuSkiaSurface::new(320, 240).expect("bench cpu skia surface");
             cpu.render_cached_with_plugins(&opaque_list, 1.0, ColorRgba::BLACK, None)
@@ -208,9 +208,9 @@ mod native {
     /// (`InteractionChange::relayout` -> `sync_full_scene`). The gap is the cost a subtree-scoped
     /// resync would remove (docs/BACKLOG.md).
     fn bench_hover_state_patch_500_nodes(c: &mut Criterion) {
-        use nve_backend_skia::{InteractionState, StateStyleRule};
-        use nve_store::RowPatch;
-        use nve_tables::tables::{Interaction, Position, StateRules};
+        use nativeview_backend_skia::{InteractionState, StateStyleRule};
+        use nativeview_store::RowPatch;
+        use nativeview_tables::tables::{Interaction, Position, StateRules};
 
         let mut paint = RowPatch::new();
         paint.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));

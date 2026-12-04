@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:nve_charts_dart/nve_charts_dart.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 /// Minimal zero-dependency assertion recorder (runs on both Dart VM and `dart2js`).
 final class ChartsCheck {
@@ -46,62 +46,62 @@ Uint8List _rehash(Uint8List raw) {
 
 void runChartsSuite(ChartsCheck c) {
   // Generated table + codec metadata.
-  c.eq(NveChartsTables.all.length, 1, 'NveChartsTables.all length');
-  c.eq(ChartTable.key, constId('nve.chart'), 'ChartTable.key');
-  c.eq(ChartTable.specResourceKind, NveChartSpec.kind, 'specResourceKind');
-  c.eq(ChartTable.paletteResourceKind, constId('nve.res.chart_palette'), 'paletteResourceKind');
+  c.eq(NvChartsTables.all.length, 1, 'NvChartsTables.all length');
+  c.eq(ChartTable.key, constId('nv.chart'), 'ChartTable.key');
+  c.eq(ChartTable.specResourceKind, NvChartSpec.kind, 'specResourceKind');
+  c.eq(ChartTable.paletteResourceKind, constId('nv.res.chart_palette'), 'paletteResourceKind');
   c.eq(ChartTable.selectedGroup.opt, OptEncoding.bit0Present, 'selectedGroup opt encoding');
   c.eq(ChartTable.selectedItem.opt, OptEncoding.bit0Present, 'selectedItem opt encoding');
   c.eq(ChartTable.eventSelect, 0, 'eventSelect wire id');
-  c.eq(NveChartEventSet.select, ChartTable.listenerSelect, 'NveChartEventSet.select');
+  c.eq(NvChartEventSet.select, ChartTable.listenerSelect, 'NvChartEventSet.select');
 
-  // NveChartSelection value equality, hashCode, and toString.
-  const selA = NveChartSelection(1, 2);
-  const selB = NveChartSelection(1, 2);
-  const selDiffGroup = NveChartSelection(0, 2);
-  const selDiffItem = NveChartSelection(1, 3);
+  // NvChartSelection value equality, hashCode, and toString.
+  const selA = NvChartSelection(1, 2);
+  const selB = NvChartSelection(1, 2);
+  const selDiffGroup = NvChartSelection(0, 2);
+  const selDiffItem = NvChartSelection(1, 3);
   c.eq(selA.groupIdx, 1, 'selection groupIdx');
   c.eq(selA.itemIdx, 2, 'selection itemIdx');
   c.that(selA == selB, 'equal selections compare equal');
   c.eq(selA.hashCode, selB.hashCode, 'equal selections have equal hashCode');
   c.that(selA != selDiffGroup, 'different groupIdx not equal');
   c.that(selA != selDiffItem, 'different itemIdx not equal');
-  c.that(<NveChartSelection>{selA}.contains(selB), 'selection usable in Set');
-  c.eq(selA.toString(), 'NveChartSelection(1, 2)', 'selection toString');
+  c.that(<NvChartSelection>{selA}.contains(selB), 'selection usable in Set');
+  c.eq(selA.toString(), 'NvChartSelection(1, 2)', 'selection toString');
 
   // Roundtrip & XXH64 tamper rejection.
-  const spec = NveChartSpecData(
-    kind: NveChartKind.bar,
+  const spec = NvChartSpecData(
+    kind: NvChartKind.bar,
     showGrid: true,
     showAxes: true,
     showLegend: true,
-    yFormat: NveChartAxisFormat.percent,
+    yFormat: NvChartAxisFormat.percent,
     xTitle: 'Quarter',
     yTitle: 'Share',
     xLabels: <String>['Q1', 'Q2'],
-    series: <NveChartSeries>[
-      NveChartSeries(
+    series: <NvChartSeries>[
+      NvChartSeries(
         name: 'Alpha',
-        colorSlot: NveChartColorSlot.series1,
-        points: <NveChartDataPoint>[
-          NveChartDataPoint(x: 0, y: 25),
-          NveChartDataPoint(x: 1, y: 75),
+        colorSlot: NvChartColorSlot.series1,
+        points: <NvChartDataPoint>[
+          NvChartDataPoint(x: 0, y: 25),
+          NvChartDataPoint(x: 1, y: 75),
         ],
       ),
     ],
-    referenceLines: <NveChartReferenceLine>[
-      NveChartReferenceLine(value: 50, dashed: true, label: 'Target'),
+    referenceLines: <NvChartReferenceLine>[
+      NvChartReferenceLine(value: 50, dashed: true, label: 'Target'),
     ],
   );
   final bytes = spec.encode();
-  c.eq(NveChartSpec.validate(bytes), null, 'encoded spec validates');
+  c.eq(NvChartSpec.validate(bytes), null, 'encoded spec validates');
 
-  final decoded = NveChartSpecData.decode(bytes);
+  final decoded = NvChartSpecData.decode(bytes);
   c.that(decoded != null, 'decode succeeds');
   if (decoded != null) {
-    c.eq(decoded.kind, NveChartKind.bar, 'kind');
+    c.eq(decoded.kind, NvChartKind.bar, 'kind');
     c.eq(decoded.showLegend, true, 'showLegend');
-    c.eq(decoded.yFormat, NveChartAxisFormat.percent, 'yFormat');
+    c.eq(decoded.yFormat, NvChartAxisFormat.percent, 'yFormat');
     c.eq(decoded.xTitle, 'Quarter', 'xTitle');
     c.eq(decoded.xLabels.length, 2, 'xLabels length');
     c.eq(decoded.series.single.name, 'Alpha', 'series name');
@@ -111,8 +111,8 @@ void runChartsSuite(ChartsCheck c) {
   }
 
   final tampered = Uint8List.fromList(bytes)..[12] ^= 1;
-  c.eq(NveChartSpecData.decode(tampered), null, 'tampered hash rejected');
-  c.eq(NveChartSpecData.decode(Uint8List(0)), null, 'empty buffer rejected');
+  c.eq(NvChartSpecData.decode(tampered), null, 'tampered hash rejected');
+  c.eq(NvChartSpecData.decode(Uint8List(0)), null, 'empty buffer rejected');
 
   // O(1) header scalar pre-validation rejects invalid kind/flags/yScale/yFormat/weighting
   // even when the XXH64 hash matches the corrupted header words.
@@ -125,141 +125,141 @@ void runChartsSuite(ChartsCheck c) {
   ]) {
     final bad = Uint8List.fromList(bytes);
     ByteData.sublistView(bad).setUint32(byteOff, badVal, Endian.little);
-    c.eq(NveChartSpecData.decode(_rehash(bad)), null, 'decode rejects $label');
+    c.eq(NvChartSpecData.decode(_rehash(bad)), null, 'decode rejects $label');
   }
 
   // encode() wire-spec validation matching Rust ChartSpec::write_words.
-  c.throwsArg(() => const NveChartSpecData(kind: NveChartKind.bar, yMin: double.nan).encode(), 'NaN yMin');
-  c.throwsArg(() => const NveChartSpecData(kind: NveChartKind.bar, yMax: double.infinity).encode(), 'Inf yMax');
-  c.throwsArg(() => const NveChartSpecData(kind: NveChartKind.bar, yMax: 1e40).encode(), 'f32 overflow yMax');
+  c.throwsArg(() => const NvChartSpecData(kind: NvChartKind.bar, yMin: double.nan).encode(), 'NaN yMin');
+  c.throwsArg(() => const NvChartSpecData(kind: NvChartKind.bar, yMax: double.infinity).encode(), 'Inf yMax');
+  c.throwsArg(() => const NvChartSpecData(kind: NvChartKind.bar, yMax: 1e40).encode(), 'f32 overflow yMax');
   c.throwsArg(
-    () => const NveChartSpecData(
-      kind: NveChartKind.line,
-      series: <NveChartSeries>[
-        NveChartSeries(points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: double.nan)]),
+    () => const NvChartSpecData(
+      kind: NvChartKind.line,
+      series: <NvChartSeries>[
+        NvChartSeries(points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: double.nan)]),
       ],
     ).encode(),
     'NaN point.y',
   );
   c.throwsArg(
-    () => const NveChartSpecData(
-      kind: NveChartKind.bar,
-      referenceLines: <NveChartReferenceLine>[NveChartReferenceLine(axis: 9, value: 10)],
+    () => const NvChartSpecData(
+      kind: NvChartKind.bar,
+      referenceLines: <NvChartReferenceLine>[NvChartReferenceLine(axis: 9, value: 10)],
     ).encode(),
     'invalid refLine axis',
   );
   c.throwsArg(
-    () => const NveChartSpecData(
-      kind: NveChartKind.bar,
-      referenceLines: <NveChartReferenceLine>[NveChartReferenceLine(value: double.negativeInfinity)],
+    () => const NvChartSpecData(
+      kind: NvChartKind.bar,
+      referenceLines: <NvChartReferenceLine>[NvChartReferenceLine(value: double.negativeInfinity)],
     ).encode(),
     'non-finite refLine value',
   );
   c.throwsArg(
-    () => const NveChartSpecData(
-      kind: NveChartKind.treemap,
-      treemapGroups: <NveChartTreemapGroup>[
-        NveChartTreemapGroup(items: <NveChartTreemapItem>[NveChartTreemapItem(label: 'x', weight: -1.0)]),
+    () => const NvChartSpecData(
+      kind: NvChartKind.treemap,
+      treemapGroups: <NvChartTreemapGroup>[
+        NvChartTreemapGroup(items: <NvChartTreemapItem>[NvChartTreemapItem(label: 'x', weight: -1.0)]),
       ],
     ).encode(),
     'negative treemap weight',
   );
   c.throwsArg(
-    () => const NveChartSpecData(
-      kind: NveChartKind.heatmap,
-      heatmapCells: <NveChartHeatmapCell>[NveChartHeatmapCell(row: maxHeatmapDim, col: 0, value: 1.0)],
+    () => const NvChartSpecData(
+      kind: NvChartKind.heatmap,
+      heatmapCells: <NvChartHeatmapCell>[NvChartHeatmapCell(row: maxHeatmapDim, col: 0, value: 1.0)],
     ).encode(),
     'heatmap row out of range',
   );
   c.throwsArg(
-    () => NveChartSpecData(kind: NveChartKind.bar, xTitle: 'a' * (maxChartLabelBytes + 1)).encode(),
+    () => NvChartSpecData(kind: NvChartKind.bar, xTitle: 'a' * (maxChartLabelBytes + 1)).encode(),
     'chart label > 256 bytes',
   );
   c.throwsArg(
-    () => NveChartSpecData(
-      kind: NveChartKind.heatmap,
-      heatmapCells: <NveChartHeatmapCell>[
-        NveChartHeatmapCell(row: 0, col: 0, value: 1.0, label: 'h' * (maxHeatmapLabelBytes + 1)),
+    () => NvChartSpecData(
+      kind: NvChartKind.heatmap,
+      heatmapCells: <NvChartHeatmapCell>[
+        NvChartHeatmapCell(row: 0, col: 0, value: 1.0, label: 'h' * (maxHeatmapLabelBytes + 1)),
       ],
     ).encode(),
     'heatmap label > 128 bytes',
   );
   c.throwsArg(
-    () => NveChartSpecData(
-      kind: NveChartKind.bar,
-      series: List<NveChartSeries>.filled(maxChartSeries + 1, const NveChartSeries()),
+    () => NvChartSpecData(
+      kind: NvChartKind.bar,
+      series: List<NvChartSeries>.filled(maxChartSeries + 1, const NvChartSeries()),
     ).encode(),
     'series count > maxChartSeries',
   );
 
   // Palette encode/decode roundtrip.
-  final encodedPal = NveChartPalette.defaultLight.encode();
-  final decodedPal = NveChartPalette.decode(encodedPal);
+  final encodedPal = NvChartPalette.defaultLight.encode();
+  final decodedPal = NvChartPalette.decode(encodedPal);
   c.that(decodedPal != null, 'palette decode');
   if (decodedPal != null) {
-    c.eq(decodedPal.bg, NveChartPalette.defaultLight.bg, 'palette bg');
+    c.eq(decodedPal.bg, NvChartPalette.defaultLight.bg, 'palette bg');
     c.eq(decodedPal.series.length, 6, 'palette 6 series');
-    c.eq(decodedPal.series[0], NveChartPalette.defaultLight.series[0], 'palette series0');
+    c.eq(decodedPal.series[0], NvChartPalette.defaultLight.series[0], 'palette series0');
   }
-  c.eq(NveChartPalette.decode(Uint8List(12)), null, 'short palette rejected');
+  c.eq(NvChartPalette.decode(Uint8List(12)), null, 'short palette rejected');
 
   // Axis regression checks (Finding 1): reversed bounds, equal bounds, huge 1e16 / 1e20 bounds
   // under both Dart VM and dart2js.
-  final reversedAxis = computeChartValueAxis(const NveChartSpecData(kind: NveChartKind.bar, yMin: 100, yMax: 20));
+  final reversedAxis = computeChartValueAxis(const NvChartSpecData(kind: NvChartKind.bar, yMin: 100, yMax: 20));
   c.that(reversedAxis.min < reversedAxis.max, 'reversed bounds produce min < max');
   c.eq(reversedAxis.min, 20.0, 'reversed bounds swap lo to 20');
   c.eq(reversedAxis.max, 100.0, 'reversed bounds swap hi to 100');
   c.that(reversedAxis.ticks.length >= 2, 'reversed bounds emit >= 2 ticks');
 
-  final equalAxis = computeChartValueAxis(const NveChartSpecData(kind: NveChartKind.bar, yMin: 50, yMax: 50));
+  final equalAxis = computeChartValueAxis(const NvChartSpecData(kind: NvChartKind.bar, yMin: 50, yMax: 50));
   c.that(equalAxis.min < equalAxis.max, 'equal bounds produce min < max');
   c.that(equalAxis.min < 50.0 && equalAxis.max > 50.0, 'equal bounds pad around 50');
   c.that(equalAxis.ticks.length >= 2, 'equal bounds emit >= 2 ticks');
 
-  final equalZeroAxis = computeChartValueAxis(const NveChartSpecData(kind: NveChartKind.bar, yMin: 0, yMax: 0));
+  final equalZeroAxis = computeChartValueAxis(const NvChartSpecData(kind: NvChartKind.bar, yMin: 0, yMax: 0));
   c.that(equalZeroAxis.min < equalZeroAxis.max, 'equal zero bounds produce min < max');
 
   final hugeAxis = computeChartValueAxis(
-    const NveChartSpecData(kind: NveChartKind.line, yMin: 1e16, yMax: 1e16 + 100.0),
+    const NvChartSpecData(kind: NvChartKind.line, yMin: 1e16, yMax: 1e16 + 100.0),
   );
   c.that(hugeAxis.min.isFinite && hugeAxis.max.isFinite, '1e16 bounds finite');
   c.that(hugeAxis.min < hugeAxis.max, '1e16 bounds min < max');
   c.that(hugeAxis.ticks.length >= 2 && hugeAxis.ticks.length <= 32, '1e16 bounds terminate cleanly');
 
   final beyond53Axis = computeChartValueAxis(
-    const NveChartSpecData(kind: NveChartKind.line, yMin: 1e20, yMax: 1e20 + 1e5),
+    const NvChartSpecData(kind: NvChartKind.line, yMin: 1e20, yMax: 1e20 + 1e5),
   );
   c.that(beyond53Axis.min.isFinite && beyond53Axis.max.isFinite, '>2^53 tick idx bounds finite');
   c.that(beyond53Axis.min < beyond53Axis.max, '>2^53 bounds min < max');
   c.that(beyond53Axis.ticks.length >= 2 && beyond53Axis.ticks.length <= 16, '>2^53 bounds do not stall');
 
   final logAxis = computeChartValueAxis(
-    const NveChartSpecData(
-      kind: NveChartKind.line,
-      yScale: NveChartAxisScale.log10,
-      series: <NveChartSeries>[
-        NveChartSeries(
-          points: <NveChartDataPoint>[
-            NveChartDataPoint(x: 0, y: 1),
-            NveChartDataPoint(x: 1, y: 1000),
+    const NvChartSpecData(
+      kind: NvChartKind.line,
+      yScale: NvChartAxisScale.log10,
+      series: <NvChartSeries>[
+        NvChartSeries(
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 1),
+            NvChartDataPoint(x: 1, y: 1000),
           ],
         ),
       ],
     ),
   );
-  c.eq(logAxis.scale, NveChartAxisScale.log10, 'log10 scale');
+  c.eq(logAxis.scale, NvChartAxisScale.log10, 'log10 scale');
   c.that(logAxis.min > 0 && logAxis.max >= 1000.0, 'log10 decades cover data');
 
   // Layout geometry checks: bars, treemap, heatmap, formatters.
-  const barSpec = NveChartSpecData(
-    kind: NveChartKind.bar,
+  const barSpec = NvChartSpecData(
+    kind: NvChartKind.bar,
     xLabels: <String>['A', 'B', 'C'],
-    series: <NveChartSeries>[
-      NveChartSeries(
-        points: <NveChartDataPoint>[
-          NveChartDataPoint(x: 0, y: 10),
-          NveChartDataPoint(x: 1, y: 40),
-          NveChartDataPoint(x: 2, y: 80),
+    series: <NvChartSeries>[
+      NvChartSeries(
+        points: <NvChartDataPoint>[
+          NvChartDataPoint(x: 0, y: 10),
+          NvChartDataPoint(x: 1, y: 40),
+          NvChartDataPoint(x: 2, y: 80),
         ],
       ),
     ],
@@ -272,24 +272,24 @@ void runChartsSuite(ChartsCheck c) {
   c.eq(bars.length, 3, 'bar count');
   c.that(bars[2].rect.h > bars[0].rect.h, 'taller bar for larger y');
 
-  c.eq(formatChartAxisValue(1500, NveChartAxisFormat.durationNs), '1.5µs', 'durationNs format');
-  c.eq(formatChartAxisValue(2048, NveChartAxisFormat.bytes), '2KB', 'bytes format');
+  c.eq(formatChartAxisValue(1500, NvChartAxisFormat.durationNs), '1.5µs', 'durationNs format');
+  c.eq(formatChartAxisValue(2048, NvChartAxisFormat.bytes), '2KB', 'bytes format');
   c.eq(truncateChartLabel('abcdef', 4), 'abc…', 'truncateChartLabel');
 
-  const tmSpec = NveChartSpecData(
-    kind: NveChartKind.treemap,
-    treemapGroups: <NveChartTreemapGroup>[
-      NveChartTreemapGroup(
+  const tmSpec = NvChartSpecData(
+    kind: NvChartKind.treemap,
+    treemapGroups: <NvChartTreemapGroup>[
+      NvChartTreemapGroup(
         label: 'Core',
-        items: <NveChartTreemapItem>[
-          NveChartTreemapItem(label: 'A', detail: '60%', weight: 60),
-          NveChartTreemapItem(label: 'B', detail: '40%', weight: 40, hatched: true),
+        items: <NvChartTreemapItem>[
+          NvChartTreemapItem(label: 'A', detail: '60%', weight: 60),
+          NvChartTreemapItem(label: 'B', detail: '40%', weight: 40, hatched: true),
         ],
       ),
-      NveChartTreemapGroup(
+      NvChartTreemapGroup(
         label: 'Mods',
-        items: <NveChartTreemapItem>[
-          NveChartTreemapItem(label: 'C', detail: '50%', weight: 50),
+        items: <NvChartTreemapItem>[
+          NvChartTreemapItem(label: 'C', detail: '50%', weight: 50),
         ],
       ),
     ],
@@ -307,7 +307,7 @@ void runChartsSuite(ChartsCheck c) {
     final th = tile.normRect.h * tmFrame.plot.h;
     c.eq(
       hitTestChart(tmSpec, 300, 200, tx + tw * 0.5, ty + th * 0.5),
-      NveChartSelection(tile.groupIdx, tile.itemIdx),
+      NvChartSelection(tile.groupIdx, tile.itemIdx),
       'treemap hitTest (${tile.groupIdx}, ${tile.itemIdx})',
     );
   }
@@ -321,18 +321,18 @@ void runChartsSuite(ChartsCheck c) {
   c.eq(hitTestChart(tmSpec, 300, 200, 50, 205), null, 'treemap hitTest y > height');
   c.eq(hitTestChart(tmSpec, 300, 200, 1, 1), null, 'treemap hitTest outer frame margin');
   c.eq(
-    hitTestChart(const NveChartSpecData(kind: NveChartKind.treemap), 300, 200, 150, 100),
+    hitTestChart(const NvChartSpecData(kind: NvChartKind.treemap), 300, 200, 150, 100),
     null,
     'treemap hitTest empty spec',
   );
 
-  const hmSpec = NveChartSpecData(
-    kind: NveChartKind.heatmap,
+  const hmSpec = NvChartSpecData(
+    kind: NvChartKind.heatmap,
     xLabels: <String>['C0', 'C1'],
     yLabels: <String>['R0', 'R1'],
-    heatmapCells: <NveChartHeatmapCell>[
-      NveChartHeatmapCell(row: 0, col: 0, value: 1, label: '1'),
-      NveChartHeatmapCell(row: 1, col: 1, value: 2, label: '2'),
+    heatmapCells: <NvChartHeatmapCell>[
+      NvChartHeatmapCell(row: 0, col: 0, value: 1, label: '1'),
+      NvChartHeatmapCell(row: 1, col: 1, value: 2, label: '2'),
     ],
   );
   final hmPlot = computeChartFrame(hmSpec, 200, 160).plot;
@@ -345,7 +345,7 @@ void runChartsSuite(ChartsCheck c) {
   for (final cell in hm.cells) {
     c.eq(
       hitTestChart(hmSpec, 200, 160, cell.rect.x + cell.rect.w * 0.5, cell.rect.y + cell.rect.h * 0.5),
-      NveChartSelection(cell.cell.row, cell.cell.col),
+      NvChartSelection(cell.cell.row, cell.cell.col),
       'heatmap hitTest (${cell.cell.row}, ${cell.cell.col})',
     );
   }
@@ -360,7 +360,7 @@ void runChartsSuite(ChartsCheck c) {
   c.eq(hitTestChart(hmSpec, 200, 160, 2, 2), null, 'heatmap hitTest label margin');
   c.eq(hitTestChart(hmSpec, 200, 160, 250, 80), null, 'heatmap hitTest x > width');
   c.eq(
-    hitTestChart(const NveChartSpecData(kind: NveChartKind.heatmap), 200, 160, 100, 80),
+    hitTestChart(const NvChartSpecData(kind: NvChartKind.heatmap), 200, 160, 100, 80),
     null,
     'heatmap hitTest empty spec',
   );
@@ -368,12 +368,12 @@ void runChartsSuite(ChartsCheck c) {
   // Non-selectable cartesian/sparkline chart kinds return null.
   c.eq(hitTestChart(barSpec, 300, 180, 150, 90), null, 'bar hitTest returns null');
   c.eq(
-    hitTestChart(const NveChartSpecData(kind: NveChartKind.line), 300, 180, 150, 90),
+    hitTestChart(const NvChartSpecData(kind: NvChartKind.line), 300, 180, 150, 90),
     null,
     'line hitTest returns null',
   );
   c.eq(
-    hitTestChart(const NveChartSpecData(kind: NveChartKind.sparkline), 300, 180, 150, 90),
+    hitTestChart(const NvChartSpecData(kind: NvChartKind.sparkline), 300, 180, 150, 90),
     null,
     'sparkline hitTest returns null',
   );

@@ -6,15 +6,15 @@
 
 use core::fmt::Write as _;
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebBackend, WebTableSystem};
-use nve_engine::{BackendApplyStats, BackendError, StoreBackend};
-use nve_store::{ChangeSet, NodeStore, Rgba};
-use nve_widgets::WidgetFamily;
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{WebBackend, WebTableSystem};
+use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
+use nativeview_store::{ChangeSet, NodeStore, Rgba};
+use nativeview_widgets::WidgetFamily;
 
 use crate::system::WidgetWebSystem;
 
-/// Appearance mode simulated by [`WidgetPreviewSurface`] in NVE Studio.
+/// Appearance mode simulated by [`WidgetPreviewSurface`] in NV Studio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum WidgetPreviewAppearance {
     #[default]
@@ -24,7 +24,7 @@ pub enum WidgetPreviewAppearance {
 }
 
 impl WidgetPreviewAppearance {
-    /// Canonical `data-nve-widget-appearance` attribute value.
+    /// Canonical `data-nv-widget-appearance` attribute value.
     #[inline]
     pub const fn as_attr_value(self) -> &'static str {
         match self {
@@ -106,7 +106,7 @@ pub const fn dimensions_for_family(family: WidgetFamily) -> WidgetPreviewDimensi
     }
 }
 
-/// Canonical `data-nve-widget-family` attribute slug for `family`.
+/// Canonical `data-nv-widget-family` attribute slug for `family`.
 #[inline]
 pub const fn family_attr_value(family: WidgetFamily) -> &'static str {
     match family {
@@ -180,25 +180,25 @@ impl WidgetPreviewConfig {
 /// Studio preview stylesheet styling Light/Dark/Tinted containers, accentable highlights,
 /// container-relative corner shapes, image accent modes, and Lock Screen privacy redaction.
 pub const WIDGET_PREVIEW_CSS: &str = "\
-[data-nve-widget-preview=\"true\"]{box-sizing:border-box;overflow:hidden;position:relative;\
-border-radius:var(--nve-widget-radius,22px);font-family:system-ui,-apple-system,sans-serif;}\
-[data-nve-widget-appearance=\"light\"]{--nve-widget-surface:#ffffff;--nve-widget-fg:#0f172a;\
---nve-widget-accent:#007aff;background:var(--nve-widget-surface);color:var(--nve-widget-fg);}\
-[data-nve-widget-appearance=\"dark\"]{--nve-widget-surface:#1c1c1e;--nve-widget-fg:#f8fafc;\
---nve-widget-accent:#0a84ff;background:var(--nve-widget-surface);color:var(--nve-widget-fg);}\
-[data-nve-widget-appearance=\"tinted\"]{--nve-widget-surface:rgba(28,28,30,0.72);\
---nve-widget-fg:#f8fafc;--nve-widget-accent:#60a5fa;background:var(--nve-widget-surface);\
-color:var(--nve-widget-fg);backdrop-filter:blur(20px);}\
-[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-accentable=\"true\"]{\
-color:var(--nve-widget-accent);border-color:var(--nve-widget-accent);}\
-[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-image-accent=\"desaturated\"]{\
+[data-nv-widget-preview=\"true\"]{box-sizing:border-box;overflow:hidden;position:relative;\
+border-radius:var(--nv-widget-radius,22px);font-family:system-ui,-apple-system,sans-serif;}\
+[data-nv-widget-appearance=\"light\"]{--nv-widget-surface:#ffffff;--nv-widget-fg:#0f172a;\
+--nv-widget-accent:#007aff;background:var(--nv-widget-surface);color:var(--nv-widget-fg);}\
+[data-nv-widget-appearance=\"dark\"]{--nv-widget-surface:#1c1c1e;--nv-widget-fg:#f8fafc;\
+--nv-widget-accent:#0a84ff;background:var(--nv-widget-surface);color:var(--nv-widget-fg);}\
+[data-nv-widget-appearance=\"tinted\"]{--nv-widget-surface:rgba(28,28,30,0.72);\
+--nv-widget-fg:#f8fafc;--nv-widget-accent:#60a5fa;background:var(--nv-widget-surface);\
+color:var(--nv-widget-fg);backdrop-filter:blur(20px);}\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-accentable=\"true\"]{\
+color:var(--nv-widget-accent);border-color:var(--nv-widget-accent);}\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"desaturated\"]{\
 filter:grayscale(1);}\
-[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-image-accent=\"accented\"]{\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"accented\"]{\
 filter:sepia(1) hue-rotate(180deg) saturate(2);}\
-[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-image-accent=\"accented-desaturated\"]{\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"accented-desaturated\"]{\
 filter:grayscale(1) contrast(1.1);}\
-[data-nve-widget-container-shape=\"true\"]{border-radius:calc(var(--nve-widget-radius,22px) - 4px);}\
-[data-nve-widget-privacy-redacted=\"true\"] [data-nve-widget-privacy-sensitive=\"true\"]{\
+[data-nv-widget-container-shape=\"true\"]{border-radius:calc(var(--nv-widget-radius,22px) - 4px);}\
+[data-nv-widget-privacy-redacted=\"true\"] [data-nv-widget-privacy-sensitive=\"true\"]{\
 filter:blur(8px);user-select:none;pointer-events:none;}\
 ";
 
@@ -226,8 +226,8 @@ impl Default for WidgetPreviewSurface {
 }
 
 impl WidgetPreviewSurface {
-    /// Creates a preview surface pre-registered with [`WidgetWebSystem`] (both `nve.widget.style`
-    /// and `nve.widget.action`).
+    /// Creates a preview surface pre-registered with [`WidgetWebSystem`] (both `nv.widget.style`
+    /// and `nv.widget.action`).
     pub fn new(config: WidgetPreviewConfig) -> Self {
         Self::from_backend(WebBackend::new(), config)
     }
@@ -257,7 +257,7 @@ impl WidgetPreviewSurface {
     }
 
     /// Formats the inline CSS `style` declaration for `self.config` (for syncing a mounted DOM
-    /// preview wrapper element alongside `data-nve-widget-*` attributes).
+    /// preview wrapper element alongside `data-nv-widget-*` attributes).
     pub fn wrapper_inline_style(&self) -> String {
         let mut out = String::with_capacity(96);
         write_preview_inline_style(self.config, &mut out);
@@ -359,14 +359,14 @@ fn write_preview_inline_style(config: WidgetPreviewConfig, out: &mut String) {
     let dims = config.dimensions();
     let _ = write!(
         out,
-        "width:{}px;height:{}px;--nve-widget-radius:{}px;",
+        "width:{}px;height:{}px;--nv-widget-radius:{}px;",
         dims.width_px, dims.height_px, dims.corner_radius_px
     );
     if let Some(c) = config.accent_color {
         let a = f32::from(c.a()) / 255.0;
         let _ = write!(
             out,
-            "--nve-widget-accent:rgba({},{},{},{a:.3});",
+            "--nv-widget-accent:rgba({},{},{},{a:.3});",
             c.r(),
             c.g(),
             c.b()
@@ -376,15 +376,15 @@ fn write_preview_inline_style(config: WidgetPreviewConfig, out: &mut String) {
 
 fn write_preview_open_tag(config: WidgetPreviewConfig, out: &mut String) {
     out.push_str("<div");
-    write_attr("data-nve-widget-preview", "true", out);
-    write_attr("data-nve-widget-family", family_attr_value(config.family), out);
+    write_attr("data-nv-widget-preview", "true", out);
+    write_attr("data-nv-widget-family", family_attr_value(config.family), out);
     write_attr(
-        "data-nve-widget-appearance",
+        "data-nv-widget-appearance",
         config.appearance.as_attr_value(),
         out,
     );
     if config.privacy_redacted {
-        write_attr("data-nve-widget-privacy-redacted", "true", out);
+        write_attr("data-nv-widget-privacy-redacted", "true", out);
     }
     out.push_str(" style=\"");
     write_preview_inline_style(config, out);

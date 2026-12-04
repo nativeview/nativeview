@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 use skia_safe::{AlphaType, Canvas, ColorType, ImageInfo, Surface};
 
 use super::skia_renderer::{to_skia_color, RendererCacheStats, SkiaCanvasRenderer};
@@ -139,7 +139,7 @@ impl CpuSkiaSurface {
 
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
         self.renderer.inspect_direct_cache(slot, f)
@@ -147,7 +147,7 @@ impl CpuSkiaSurface {
 
     pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Option<R> {
         self.renderer.inspect_direct_cache_mut(slot, f)

@@ -1,9 +1,9 @@
-// Live `libnve_runtime` tests of Slice M2 batch `RetainedTree`:
+// Live `libnv_runtime` tests of Slice M2 batch `RetainedTree`:
 //   - `tag = (primary_slot << 16) | subtag(scene, tables, index)` without invoking 13-table
 //     `read_node()` (`create`/`update`) for batch-handled plugin slots.
 //   - Table-major `unmount_batch` -> `mount_batch` bucketing on create, `(old_tag != new_tag)`
 //     transitions (plugin A <-> plugin B, plugin <-> core, subtag change), removal, and contents.
-//   - ABI v15 `NveTableView::{dirty_owners, detached_owners}` driving `prepare_batch` / `sync_batch`.
+//   - ABI v15 `NvTableView::{dirty_owners, detached_owners}` driving `prepare_batch` / `sync_batch`.
 //   - Generalized `ResourceUsers` overflow (>4 resources per node) routing `dirty_resources` hits
 //     to `prepare_batch`, `sync_batch`, and `invalidate_paint` (`bump_paint` / damage rects).
 //   - Both `TreeSyncMode::RetainedView` and `TreeSyncMode::SnapshotTree` (including optional
@@ -23,8 +23,8 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/core_resources.hpp"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/core_resources.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 namespace {
 std::atomic<size_t> g_allocs{0u};
@@ -40,22 +40,22 @@ void operator delete(void* p, size_t) noexcept { std::free(p); }
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 
 // Two synthetic realizing plugin tables (`realization_priority` 110 and 120) and one priority-0
-// modifier table, matching M0 ABI v15 / NVE2 v3 `NveTableDesc` semantics.
+// modifier table, matching M0 ABI v15 / NV02 v3 `NvTableDesc` semantics.
 constexpr uint32_t kPluginADefaults[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
 constexpr uint8_t kPluginAEffects[7] = {0x02u, 0x02u, 0x02u, 0x02u, 0x02u, 0x02u, 0x02u};  // Effect::PAINT
-constexpr char kPluginAName[] = "nve.test.plugin_a";
-constexpr uint8_t kPublishToSceneFlag = 1u << 1u;  // nve_abi::table::table_flags::PUBLISH_TO_SCENE
+constexpr char kPluginAName[] = "nv.test.plugin_a";
+constexpr uint8_t kPublishToSceneFlag = 1u << 1u;  // nativeview_abi::table::table_flags::PUBLISH_TO_SCENE
 
-constexpr NveTableDesc kPluginADesc = {
+constexpr NvTableDesc kPluginADesc = {
     xxh64(kPluginAName),
-    xxh64("schema:nve.test.plugin_a:v1"),
+    xxh64("schema:nv.test.plugin_a:v1"),
     kPluginAName,
     static_cast<uint32_t>(sizeof(kPluginAName) - 1u),
     1u,                   // sparse
-    kPublishToSceneFlag,  // publish in NveSceneView
+    kPublishToSceneFlag,  // publish in NvSceneView
     7u,                   // words: [0] = mode/subtag, [1..6] = 6 resource ids (>4 overflow!)
     110u,                 // realization_priority
     0u,
@@ -63,19 +63,19 @@ constexpr NveTableDesc kPluginADesc = {
     kPluginADefaults,
     kPluginAEffects,
 };
-constexpr FieldSpec kPluginAMode = field(0u, 0u, 32u, NVE_FIELD_U32);
+constexpr FieldSpec kPluginAMode = field(0u, 0u, 32u, NV_FIELD_U32);
 constexpr FieldSpec kPluginARes[6] = {
-    field(1u, 0u, 32u, NVE_FIELD_RESOURCE), field(2u, 0u, 32u, NVE_FIELD_RESOURCE),
-    field(3u, 0u, 32u, NVE_FIELD_RESOURCE), field(4u, 0u, 32u, NVE_FIELD_RESOURCE),
-    field(5u, 0u, 32u, NVE_FIELD_RESOURCE), field(6u, 0u, 32u, NVE_FIELD_RESOURCE),
+    field(1u, 0u, 32u, NV_FIELD_RESOURCE), field(2u, 0u, 32u, NV_FIELD_RESOURCE),
+    field(3u, 0u, 32u, NV_FIELD_RESOURCE), field(4u, 0u, 32u, NV_FIELD_RESOURCE),
+    field(5u, 0u, 32u, NV_FIELD_RESOURCE), field(6u, 0u, 32u, NV_FIELD_RESOURCE),
 };
 
 constexpr uint32_t kPluginBDefaults[1] = {0u};
 constexpr uint8_t kPluginBEffects[1] = {0x02u};
-constexpr char kPluginBName[] = "nve.test.plugin_b";
-constexpr NveTableDesc kPluginBDesc = {
+constexpr char kPluginBName[] = "nv.test.plugin_b";
+constexpr NvTableDesc kPluginBDesc = {
     xxh64(kPluginBName),
-    xxh64("schema:nve.test.plugin_b:v1"),
+    xxh64("schema:nv.test.plugin_b:v1"),
     kPluginBName,
     static_cast<uint32_t>(sizeof(kPluginBName) - 1u),
     1u,
@@ -87,14 +87,14 @@ constexpr NveTableDesc kPluginBDesc = {
     kPluginBDefaults,
     kPluginBEffects,
 };
-constexpr FieldSpec kPluginBVal = field(0u, 0u, 32u, NVE_FIELD_U32);
+constexpr FieldSpec kPluginBVal = field(0u, 0u, 32u, NV_FIELD_U32);
 
 constexpr uint32_t kModDefaults[2] = {0u, 0u};
 constexpr uint8_t kModEffects[2] = {0x02u, 0x02u};
-constexpr char kModName[] = "nve.test.mod_zero";
-constexpr NveTableDesc kModDesc = {
+constexpr char kModName[] = "nv.test.mod_zero";
+constexpr NvTableDesc kModDesc = {
     xxh64(kModName),
-    xxh64("schema:nve.test.mod_zero:v1"),
+    xxh64("schema:nv.test.mod_zero:v1"),
     kModName,
     static_cast<uint32_t>(sizeof(kModName) - 1u),
     1u,
@@ -106,10 +106,10 @@ constexpr NveTableDesc kModDesc = {
     kModDefaults,
     kModEffects,
 };
-constexpr FieldSpec kModVal = field(0u, 0u, 32u, NVE_FIELD_U32);
-constexpr FieldSpec kModRes = field(1u, 0u, 32u, NVE_FIELD_RESOURCE);
+constexpr FieldSpec kModVal = field(0u, 0u, 32u, NV_FIELD_U32);
+constexpr FieldSpec kModRes = field(1u, 0u, 32u, NV_FIELD_RESOURCE);
 
-constexpr Key64 kTestResKind = Key64::of("nve.test.res");
+constexpr Key64 kTestResKind = Key64::of("nv.test.res");
 
 struct BatchHandle {
   uint32_t id = 0u;
@@ -154,9 +154,9 @@ struct BatchAdapter {
   BoundTable plugin_a;
   BoundTable plugin_b;
   BoundTable mod_zero;
-  uint8_t slot_a = NVE_PRIMARY_SLOT_NONE;
-  uint8_t slot_b = NVE_PRIMARY_SLOT_NONE;
-  uint8_t slot_mod = NVE_PRIMARY_SLOT_NONE;
+  uint8_t slot_a = NV_PRIMARY_SLOT_NONE;
+  uint8_t slot_b = NV_PRIMARY_SLOT_NONE;
+  uint8_t slot_mod = NV_PRIMARY_SLOT_NONE;
   uint32_t next_serial = 1u;
   bool bind_overflow_6 = false;
   bool record_logs = true;
@@ -172,26 +172,26 @@ struct BatchAdapter {
     plugin_a.bind(scene, kPluginADesc);
     plugin_b.bind(scene, kPluginBDesc);
     mod_zero.bind(scene, kModDesc);
-    slot_a = plugin_a.slot() ? static_cast<uint8_t>(*plugin_a.slot()) : NVE_PRIMARY_SLOT_NONE;
-    slot_b = plugin_b.slot() ? static_cast<uint8_t>(*plugin_b.slot()) : NVE_PRIMARY_SLOT_NONE;
-    slot_mod = mod_zero.slot() ? static_cast<uint8_t>(*mod_zero.slot()) : NVE_PRIMARY_SLOT_NONE;
+    slot_a = plugin_a.slot() ? static_cast<uint8_t>(*plugin_a.slot()) : NV_PRIMARY_SLOT_NONE;
+    slot_b = plugin_b.slot() ? static_cast<uint8_t>(*plugin_b.slot()) : NV_PRIMARY_SLOT_NONE;
+    slot_mod = mod_zero.slot() ? static_cast<uint8_t>(*mod_zero.slot()) : NV_PRIMARY_SLOT_NONE;
   }
 
   void finish_sync() {}
 
   [[nodiscard]] uint16_t subtag(const SceneReader& scene, const SceneTables& tables, uint32_t index) const noexcept {
-    const NveNodeRow* row = scene.row(index);
+    const NvNodeRow* row = scene.row(index);
     if (row != nullptr && row->primary_slot == slot_a) {
       return static_cast<uint16_t>((plugin_a.at(index).bits(kPluginAMode) + extra_subtag_bump) & 0xFFFFu);
     }
-    if (row != nullptr && row->primary_slot == NVE_PRIMARY_SLOT_NONE) {
+    if (row != nullptr && row->primary_slot == NV_PRIMARY_SLOT_NONE) {
       return static_cast<uint16_t>(tables.kind_of(*row, index));
     }
     return 0u;
   }
 
   [[nodiscard]] bool handles_slot_batch(uint8_t primary_slot) const noexcept {
-    return primary_slot != NVE_PRIMARY_SLOT_NONE && (primary_slot == slot_a || primary_slot == slot_b);
+    return primary_slot != NV_PRIMARY_SLOT_NONE && (primary_slot == slot_a || primary_slot == slot_b);
   }
 
   [[nodiscard]] bool recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept {
@@ -536,10 +536,10 @@ void test_recreation_resyncs_unchanged_modifier_tables_and_removal_evicts() {
   CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_a, 2u));
   CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 2u));
 
-  // (iv) core -> core recreation (node 4: View -> Text via nve.text): unchanged mod_zero re-syncs!
+  // (iv) core -> core recreation (node 4: View -> Text via nv.text): unchanged mod_zero re-syncs!
   const uint32_t s4 = h.tree.find(4u)->serial;
   h.adapter.log.clear();
-  CHECK(h.w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+  CHECK(h.w.set_str(4u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "hello"));
   CHECK(h.submit());
   h.sync();
   CHECK(h.tree.find(4u)->serial != s4 && h.tree.find(4u)->core);
@@ -626,27 +626,27 @@ void test_typography_cascade_through_batch_container_plugin() {
   for (uint32_t id = 1u; id <= 4u; ++id) h.w.create(id);
   h.w.set_children(1u, std::vector<uint32_t>{2u, 4u});
   h.w.set_children(2u, std::vector<uint32_t>{3u});
-  h.w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF112233u);
+  h.w.set(1u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, 0xFF112233u);
   h.w.set(2u, kPluginADesc, kPluginAMode, 1u);
-  CHECK(h.w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "child"));
+  CHECK(h.w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "child"));
   h.w.set(4u, kPluginADesc, kPluginAMode, 2u);
   CHECK(h.submit());
   h.sync();
   CHECK(h.adapter.core_text_colors[3u] == 0xFF112233u);
 
-  // Ancestor changes color: must cascade through batch container plugin 2 even without nve.typography!
-  h.w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF445566u);
+  // Ancestor changes color: must cascade through batch container plugin 2 even without nv.typography!
+  h.w.set(1u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, 0xFF445566u);
   CHECK(h.submit());
   h.sync();
   CHECK(h.adapter.core_text_colors[3u] == 0xFF445566u);
 
-  // Container plugin 2 overrides typography color, then detaches nve.typography -> child must revert!
-  h.w.set(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF778899u);
+  // Container plugin 2 overrides typography color, then detaches nv.typography -> child must revert!
+  h.w.set(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, 0xFF778899u);
   CHECK(h.submit());
   h.sync();
   CHECK(h.adapter.core_text_colors[3u] == 0xFF778899u);
 
-  h.w.detach(2u, NVE_TABLE_TYPOGRAPHY_DESC);
+  h.w.detach(2u, NV_TABLE_TYPOGRAPHY_DESC);
   CHECK(h.submit());
   h.sync();
   CHECK(h.adapter.core_text_colors[3u] == 0xFF445566u);
@@ -658,10 +658,10 @@ void test_moved_indices_on_non_moving_batch_host() {
   // root(1) -> [spacer(2), plugin_node(3, plugin_a + mod_zero)]
   for (uint32_t id = 1u; id <= 3u; ++id) h.w.create(id);
   h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
-  h.w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
-  h.w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(200.0f));
-  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(20.0f));
-  h.w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
+  h.w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(200.0f));
+  h.w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(200.0f));
+  h.w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(20.0f));
+  h.w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
   h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
   h.w.set(3u, kModDesc, kModVal, 5u);
   CHECK(h.submit());
@@ -670,7 +670,7 @@ void test_moved_indices_on_non_moving_batch_host() {
   // Frame 2: grow spacer -> plugin_node(3) enters moved_indices() only (clean!).
   // Non-MovingAdapter batch host must receive sync_batch for node 3 on the same frame.
   h.adapter.log.clear();
-  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(60.0f));
+  h.w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(60.0f));
   CHECK(h.submit());
   {
     auto g = h.host->runtime().acquire_scene();
@@ -686,7 +686,7 @@ void test_moved_indices_on_non_moving_batch_host() {
   const uint32_t s3 = h.tree.find(3u)->serial;
   h.adapter.extra_subtag_bump = 1u;
   h.adapter.log.clear();
-  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(90.0f));
+  h.w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(90.0f));
   CHECK(h.submit());
   h.sync();
   CHECK(h.tree.find(3u)->serial != s3);
@@ -714,7 +714,7 @@ void test_clear_uses_unmount_batch_and_batch_chrome_resources() {
   for (uint32_t id = 1u; id <= 4u; ++id) h.w.create(id);
   h.w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u});
   h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
-  h.w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 900u);
+  h.w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BOX_SHADOWS, 900u);
   h.w.set(4u, kPluginBDesc, kPluginBVal, 9u);
   CHECK(h.submit());
   h.sync();
@@ -847,9 +847,9 @@ int main() {
   test_snapshot_tree_crosses_batch_boundary_without_tag_recreation_adapter();
   test_retained_view_mount_unmount_churn_zero_alloc();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_retained_tree_batch_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_retained_tree_batch_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_retained_tree_batch_test: ok\n");
+  printf("nv_host_retained_tree_batch_test: ok\n");
   return 0;
 }

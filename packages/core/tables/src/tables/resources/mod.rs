@@ -1,4 +1,4 @@
-//! Flat-buffer `nve_store::FlatResource` blobs referenced by core word tables.
+//! Flat-buffer `nativeview_store::FlatResource` blobs referenced by core word tables.
 //!
 //! Every resource lives directly in `ResourceStore`'s contiguous `SpanPool<u32>` slab with
 //! zero-copy `View<'a>` handles, zero `Arc<dyn Any>`, zero `downcast_ref`, and strict adversarial
@@ -19,8 +19,8 @@ pub use rules_res::{
     StateRulesView,
 };
 
-use nve_abi::Key64;
-use nve_store::{
+use nativeview_abi::Key64;
+use nativeview_store::{
     read_fixed_str_pack_unchecked, validate_fixed_str_pack, write_fixed_str_pack, FlatResource,
     ValidatedWords,
 };
@@ -94,7 +94,7 @@ impl<'a> AriaRelationsView<'a> {
 }
 
 impl FlatResource for AriaRelations {
-    const KIND: Key64 = Key64::of("nve.res.aria_relations");
+    const KIND: Key64 = Key64::of("nv.res.aria_relations");
     type View<'a> = AriaRelationsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

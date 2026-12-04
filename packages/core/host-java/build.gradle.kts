@@ -1,11 +1,11 @@
-// Zero-dependency NVE host runtime for the JVM and Android (`dev.nve.host`, Java 11 bytecode).
-// Consumers: `includeBuild("../../packages/core/host-java")` + `implementation("dev.nve:nve-host-java")`.
+// Zero-dependency NV host runtime for the JVM and Android (`io.github.nativeview.host`, Java 11 bytecode).
+// Consumers: `includeBuild("../../packages/core/host-java")` + `implementation("io.github.nativeview:nativeview-host-java")`.
 plugins {
     `java-library`
     `java-test-fixtures`
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 tasks.withType<JavaCompile>().configureEach {
@@ -18,7 +18,7 @@ val hostTests by tasks.registering(JavaExec::class) {
     description = "Runs the host-java golden-vector, codec, and table/scene suites."
     group = "verification"
     classpath = sourceSets["test"].runtimeClasspath
-    mainClass.set("dev.nve.host.HostTestMain")
+    mainClass.set("io.github.nativeview.host.HostTestMain")
 }
 
 // `gradle test` / `gradle check` run the suite; the framework-based `Test` task has nothing to run.

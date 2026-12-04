@@ -95,7 +95,7 @@ browsers were not diagnosable, and the profile is `panic = "abort"` anyway, so n
 What stays: the pinned nightly, `-Zbuild-std=std,panic_abort` and
 `-Zbuild-std-features=optimize_for_size` (std rebuilt for size, −4.2 KB), and `panic = "abort"`. The
 nightly is kept for `optimize_for_size` alone. A `#[wasm_bindgen(start)]` hook installed at
-instantiation in every bundle logs `[NVE Web Panic] panicked at <file>:<line>:<col>:\n<message>`
+instantiation in every bundle logs `[NV Web Panic] panicked at <file>:<line>:<col>:\n<message>`
 before the abort trap. The web-shell E2E proves it on release builds:
 
 - it triggers a real panic through a dev-bundle-only export (`panic_probe`) and checks the message
@@ -310,7 +310,7 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
 
 - `Cargo.toml` `[profile.wasm-release]`: `lto = "fat"` (explicit) and `strip = "debuginfo"` (was `"symbols"`).
 - `hosts/web-shell/build.sh`, release pipeline:
-  1. Pinned nightly `nightly-2026-10-20` (override with `NVE_WASM_TOOLCHAIN`), auto-installed with `rust-src`.
+  1. Pinned nightly `nightly-2026-10-20` (override with `NV_WASM_TOOLCHAIN`), auto-installed with `rust-src`.
      Build flags: `-Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size`. The wasm32-only
      rustflags `-Zunstable-options -Cpanic=immediate-abort -Zfmt-debug=shallow -Zlocation-detail=none` were
      later removed again (see "Decision: panic messages in production").
@@ -325,7 +325,7 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
 - `docs/research/wasm-size/toolchain/measure.sh` (harness) and `wat-reorder.py` (ordering experiment).
 - `docs/UPSTREAM.md`: new "WebAssembly size toolchain" section.
 - Verified: `./hosts/web-shell/build.sh` runs in about 50 s (warm deps), and `node hosts/web-shell/e2e/run_e2e.mjs`
-  passes all 6 suites: Studio desktop, mobile resize, Counter, Docs, Workbench, and live `nve pair` thin client.
+  passes all 6 suites: Studio desktop, mobile resize, Counter, Docs, Workbench, and live `nv pair` thin client.
 
 ## Upstream bugs and quirks found
 

@@ -1,5 +1,5 @@
-//! Re-entrant-safe browser microtask queue (`nve_backend_web::microtask`) backed by
-//! `nve_host_services::ReentrantSlotSlab`, keeping reusable scheduling machinery out of `hosts/`.
+//! Re-entrant-safe browser microtask queue (`nativeview_backend_web::microtask`) backed by
+//! `nativeview_host_services::ReentrantSlotSlab`, keeping reusable scheduling machinery out of `hosts/`.
 //!
 //! Automatically schedules a coalesced deferred reap microtask whenever a callback unwinds with
 //! settled or re-entrantly cancelled closures so the last mounted surface never permanently leaks
@@ -7,14 +7,14 @@
 
 use std::cell::{Cell, RefCell};
 
-use nve_host_services::ReentrantSlotSlab;
+use nativeview_host_services::ReentrantSlotSlab;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = "
 const pendingMicrotasks = new Map();
 const pendingMacrotasks = new Map();
-export function nve_web_queue_microtask(id, cb) {
+export function nv_web_queue_microtask(id, cb) {
   pendingMicrotasks.set(id, cb);
   const run = () => {
     const fn = pendingMicrotasks.get(id);
@@ -28,7 +28,7 @@ export function nve_web_queue_microtask(id, cb) {
     Promise.resolve().then(run);
   }
 }
-export function nve_web_queue_macrotask(id, cb) {
+export function nv_web_queue_macrotask(id, cb) {
   const timerId = setTimeout(() => {
     const entry = pendingMacrotasks.get(id);
     if (!entry) return;
@@ -37,7 +37,7 @@ export function nve_web_queue_macrotask(id, cb) {
   }, 0);
   pendingMacrotasks.set(id, { timerId, cb });
 }
-export function nve_web_cancel_microtask(id) {
+export function nv_web_cancel_microtask(id) {
   pendingMicrotasks.delete(id);
   const entry = pendingMacrotasks.get(id);
   if (entry) {
@@ -45,10 +45,10 @@ export function nve_web_cancel_microtask(id) {
     try { clearTimeout(entry.timerId); } catch (_) {}
   }
 }
-export function nve_web_pending_microtask_count() {
+export function nv_web_pending_microtask_count() {
   return pendingMicrotasks.size + pendingMacrotasks.size;
 }
-export function nve_web_schedule_reap(cb) {
+export function nv_web_schedule_reap(cb) {
   const run = () => { try { cb(); } catch (_) {} };
   if (typeof queueMicrotask === 'function') {
     queueMicrotask(run);
@@ -58,11 +58,11 @@ export function nve_web_schedule_reap(cb) {
 }
 ")]
 extern "C" {
-    fn nve_web_queue_microtask(id: f64, cb: &JsValue);
-    fn nve_web_queue_macrotask(id: f64, cb: &JsValue);
-    fn nve_web_cancel_microtask(id: f64);
-    fn nve_web_pending_microtask_count() -> u32;
-    fn nve_web_schedule_reap(cb: &JsValue);
+    fn nv_web_queue_microtask(id: f64, cb: &JsValue);
+    fn nv_web_queue_macrotask(id: f64, cb: &JsValue);
+    fn nv_web_cancel_microtask(id: f64);
+    fn nv_web_pending_microtask_count() -> u32;
+    fn nv_web_schedule_reap(cb: &JsValue);
 }
 
 struct MicrotaskEntry {
@@ -86,7 +86,7 @@ fn schedule_deferred_reap() {
     if already {
         return;
     }
-    REAP_CLOSURE.with(|cb| nve_web_schedule_reap(cb.as_ref()));
+    REAP_CLOSURE.with(|cb| nv_web_schedule_reap(cb.as_ref()));
 }
 
 struct ActiveTaskGuard(u64);
@@ -120,9 +120,9 @@ fn enqueue_task(owner_key: usize, macrotask: bool, f: impl FnOnce() + 'static) {
         f();
     });
     if macrotask {
-        nve_web_queue_macrotask(id as f64, cb.as_ref());
+        nv_web_queue_macrotask(id as f64, cb.as_ref());
     } else {
-        nve_web_queue_microtask(id as f64, cb.as_ref());
+        nv_web_queue_microtask(id as f64, cb.as_ref());
     }
     let evicted = PENDING_TASKS.with(|slab| {
         slab.borrow_mut().insert(
@@ -154,7 +154,7 @@ pub fn cancel_owner_microtasks(owner_key: usize) {
     let (_keys, evicted) = PENDING_TASKS.with(|slab| {
         slab.borrow_mut().remove_where(
             |_, entry| entry.owner_key == owner_key,
-            |id, _| nve_web_cancel_microtask(id as f64),
+            |id, _| nv_web_cancel_microtask(id as f64),
         )
     });
     drop(evicted);
@@ -165,6 +165,6 @@ pub fn cancel_owner_microtasks(owner_key: usize) {
 pub fn debug_microtask_counts() -> (usize, usize) {
     (
         PENDING_TASKS.with(|slab| slab.borrow().len()),
-        nve_web_pending_microtask_count() as usize,
+        nv_web_pending_microtask_count() as usize,
     )
 }

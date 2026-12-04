@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveGaugeApple",
+    name: "NativeViewGaugeApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveGaugeApple", targets: ["NveGaugeApple"]),
-        .library(name: "NveGaugeSwiftUI", targets: ["NveGaugeSwiftUI"]),
+        .library(name: "NativeViewGaugeApple", targets: ["NativeViewGaugeApple"]),
+        .library(name: "NativeViewGaugeSwiftUI", targets: ["NativeViewGaugeSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,40 +15,40 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveGaugeApple",
+            name: "NativeViewGaugeApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveGaugeApple"
+            path: "apple/Sources/NativeViewGaugeApple"
         ),
         .target(
-            name: "NveGaugeSwiftUI",
+            name: "NativeViewGaugeSwiftUI",
             dependencies: [
-                "NveGaugeApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewGaugeApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveGaugeSwiftUI"
+            path: "swiftui/Sources/NativeViewGaugeSwiftUI"
         ),
         .testTarget(
-            name: "NveGaugeAppleTests",
+            name: "NativeViewGaugeAppleTests",
             dependencies: [
-                "NveGaugeApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewGaugeApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveGaugeAppleTests"
+            path: "apple/Tests/NativeViewGaugeAppleTests"
         ),
         .testTarget(
-            name: "NveGaugeSwiftUITests",
+            name: "NativeViewGaugeSwiftUITests",
             dependencies: [
-                "NveGaugeSwiftUI",
-                "NveGaugeApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewGaugeSwiftUI",
+                "NativeViewGaugeApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NveGaugeSwiftUITests"
+            path: "swiftui/Tests/NativeViewGaugeSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

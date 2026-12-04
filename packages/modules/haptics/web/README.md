@@ -1,6 +1,6 @@
-# `nve-haptics-web`
+# `nativeview-haptics-web`
 
-Thin browser `wasm32` leaf provider for `nve-haptics` implementing `HapticsBackend`.
+Thin browser `wasm32` leaf provider for `nativeview-haptics` implementing `HapticsBackend`.
 
 ## Key Public API
 
@@ -9,11 +9,11 @@ Thin browser `wasm32` leaf provider for `nve-haptics` implementing `HapticsBacke
 
 ## Dependency Invariants
 
-- Depends only on `nve-abi`, `nve-haptics`, `nve-host-services`, and `wasm-bindgen` on `wasm32`.
+- Depends only on `nativeview-abi`, `nativeview-haptics`, `nativeview-host-services`, and `wasm-bindgen` on `wasm32`.
 - Never depended on by `packages/core/*` or `packages/backends/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-haptics-web
+cargo test -p nativeview-haptics-web
 ```

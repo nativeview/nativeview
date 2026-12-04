@@ -1,11 +1,11 @@
 [package]
-name = "nve-progress"
+name = "nativeview-progress"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-store = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -17,39 +17,39 @@ harness = false
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveProgressApple"
-java_package = "dev.nve.modules.progress"
+[package.metadata.nativeview]
+swift_target = "NativeViewProgressApple"
+java_package = "io.github.nativeview.modules.progress"
 tables = ["Progress"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "progress/apple"
-target = "nve::progress_apple"
-raw_targets = ["nve_progress_apple"]
-header = "\"NveAppleProgressPlugin.h\""
+target = "nv::progress_apple"
+raw_targets = ["nv_progress_apple"]
+header = "\"NvAppleProgressPlugin.h\""
 objc = true
-factory = "nve::progress::apple::make_progress_paint_component"
+factory = "nv::progress::apple::make_progress_paint_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "progress/gtk"
-target = "nve::progress_gtk"
-raw_targets = ["nve_progress_gtk"]
-header = "<nve/progress/gtk/progress_paint_component.hpp>"
-factory = "nve::progress_gtk::make_progress_paint_component"
+target = "nv::progress_gtk"
+raw_targets = ["nv_progress_gtk"]
+header = "<nv/progress/gtk/progress_paint_component.hpp>"
+factory = "nv::progress_gtk::make_progress_paint_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "progress/qt"
-target = "nve::progress_qt"
-raw_targets = ["nve_progress_qt"]
-header = "<nve/progress/qt/progress_paint_component.hpp>"
-factory = "nve::progress_qt::make_progress_paint_component"
+target = "nv::progress_qt"
+raw_targets = ["nv_progress_qt"]
+header = "<nv/progress/qt/progress_paint_component.hpp>"
+factory = "nv::progress_qt::make_progress_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "progress/windows"
-target = "nve::progress_windows"
-raw_targets = ["nve_progress_windows"]
-header = "<nve/progress/windows/progress_paint_component.hpp>"
-factory = "nve::progress_windows::make_progress_paint_component"
+target = "nv::progress_windows"
+raw_targets = ["nv_progress_windows"]
+header = "<nv/progress/windows/progress_paint_component.hpp>"
+factory = "nv::progress_windows::make_progress_paint_component"

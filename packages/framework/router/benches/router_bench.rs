@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-router`: typed route parsing/formatting, deep-link matching,
+//! Criterion benchmarks for `nativeview-router`: typed route parsing/formatting, deep-link matching,
 //! binary navigation packet codec, `split_uri`, `RawQueryIter`, and RFC 3986 percent encoding/decoding.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_router::prelude::*;
-    use nve_router::{
+    use nativeview_router::prelude::*;
+    use nativeview_router::{
         decode_nav_packet_ref, encode_nav_packet_into, percent_decode, percent_encode,
         percent_encode_into, split_uri, NavPacketRef, RawQueryIter,
     };
@@ -43,7 +43,7 @@ mod native {
         let docs_uri = "/docs/guides/getting%20started/v2";
         let issue_route = BenchRoute::parse_uri(issue_uri).expect("valid bench issue uri");
         let deep_link = DeepLinkConfig::new()
-            .with_scheme("nve")
+            .with_scheme("nv")
             .with_universal_host("app.example.com")
             .with_base_prefix("/app");
 

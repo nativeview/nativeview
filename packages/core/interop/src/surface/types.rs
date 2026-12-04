@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-pub use nve_abi::{ColorScheme, ContrastLevel};
-use nve_abi::SurfaceId;
+pub use nativeview_abi::{ColorScheme, ContrastLevel};
+use nativeview_abi::SurfaceId;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "layout")]
@@ -9,10 +9,10 @@ use crate::layout::IntrinsicSize;
 
 /// UI framework hosting or rendered within an orchestrated surface.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameworkKind {
-    Nve = 0,
+    Nv = 0,
     ReactNativeFabric = 1,
     Flutter = 2,
     SwiftUI = 3,
@@ -23,7 +23,7 @@ pub enum FrameworkKind {
 impl FrameworkKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Nve => "nve",
+            Self::Nv => "nv",
             Self::ReactNativeFabric => "react_native_fabric",
             Self::Flutter => "flutter",
             Self::SwiftUI => "swiftui",
@@ -37,7 +37,7 @@ impl FrameworkKind {
     #[inline]
     pub const fn default_host_toolkit(self) -> crate::traits::HostToolkit {
         match self {
-            Self::Nve => crate::traits::HostToolkit::Skia,
+            Self::Nv => crate::traits::HostToolkit::Skia,
             Self::ReactNativeFabric => crate::traits::HostToolkit::UiKit,
             Self::Flutter => crate::traits::HostToolkit::Flutter,
             Self::SwiftUI => crate::traits::HostToolkit::SwiftUi,
@@ -155,7 +155,7 @@ pub struct SafeAreaInsets {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<SafeAreaInsets>() == nve_abi::NVE_WINDOW_SAFE_AREA_INSETS_BYTES as usize);
+    assert!(core::mem::size_of::<SafeAreaInsets>() == nativeview_abi::NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize);
     assert!(core::mem::align_of::<SafeAreaInsets>() == 4);
     assert!(core::mem::offset_of!(SafeAreaInsets, top) == 0);
     assert!(core::mem::offset_of!(SafeAreaInsets, right) == 4);

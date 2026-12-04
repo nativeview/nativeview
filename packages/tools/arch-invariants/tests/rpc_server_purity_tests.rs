@@ -2,7 +2,7 @@
 //! and `rpc_dag::check_zero_fnv_crate_dep` using synthetic `guppy` `PackageGraph` fixtures.
 
 use guppy::graph::PackageGraph;
-use nve_arch_invariants::rpc_dag::{check_framework_rpc_server_purity, check_zero_fnv_crate_dep};
+use nativeview_arch_invariants::rpc_dag::{check_framework_rpc_server_purity, check_zero_fnv_crate_dep};
 
 fn lib_target(name: &str, dir: &str) -> String {
     format!(
@@ -40,17 +40,17 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/core/engine#0.1.0",
-                "name": "nve-engine", "version": "0.1.0",
+                "name": "nativeview-engine", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/engine/Cargo.toml",
                 "targets": {t_engine}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }},
+                    {{ "name": "nativeview-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }},
                     {{ "name": "fnv", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}},
                 "dependencies": [
@@ -61,7 +61,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}},
                 "dependencies": [
@@ -71,7 +71,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
-                "name": "nve-http-hyper", "version": "0.1.0",
+                "name": "nativeview-http-hyper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-hyper/Cargo.toml",
                 "targets": {t_hyper}, "features": {{}},
                 "dependencies": [
@@ -83,7 +83,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/ssr#0.1.0",
-                "name": "nve-ssr", "version": "0.1.0",
+                "name": "nativeview-ssr", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/ssr/Cargo.toml",
                 "targets": {t_ssr}, "features": {{}},
                 "dependencies": [
@@ -103,7 +103,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#fnv@1.0.7"
                     ],
                     "deps": [
-                        {{ "name": "nve_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nativeview_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "fnv", "pkg": "registry+https://github.com/rust-lang/crates.io-index#fnv@1.0.7", "dep_kinds": [{{ "kind": null, "target": null }}] }}
                     ]
                 }},
@@ -163,11 +163,11 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_engine = lib_target("nve_engine", "/repo/packages/core/engine"),
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_hyper = lib_target("nve_http_hyper", "/repo/packages/framework/http-hyper"),
-        t_ssr = lib_target("nve_ssr", "/repo/packages/framework/ssr"),
+        t_engine = lib_target("nativeview_engine", "/repo/packages/core/engine"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_hyper = lib_target("nativeview_http_hyper", "/repo/packages/framework/http-hyper"),
+        t_ssr = lib_target("nativeview_ssr", "/repo/packages/framework/ssr"),
         p_sj = ext_pkg("serde_json", "1.0.0"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
         p_websys = ext_pkg("web-sys", "0.3.0"),
@@ -194,55 +194,55 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
         violations
             .iter()
             .any(|v| v.path.contains("framework/rpc") && v.snippet.contains("serde_json")),
-        "must catch serde_json in nve-rpc: {violations:?}"
+        "must catch serde_json in nativeview-rpc: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/rpc") && v.snippet.contains("tokio")),
-        "must catch tokio in sans-I/O nve-rpc: {violations:?}"
+        "must catch tokio in sans-I/O nativeview-rpc: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/rpc") && v.snippet.contains("web-sys")),
-        "must catch web-sys in sans-I/O nve-rpc: {violations:?}"
+        "must catch web-sys in sans-I/O nativeview-rpc: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/server") && v.snippet.contains("hyper")),
-        "must catch hyper in sans-I/O nve-server: {violations:?}"
+        "must catch hyper in sans-I/O nativeview-server: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/server") && v.snippet.contains("dioxus-core")),
-        "must catch dioxus-core in sans-I/O nve-server: {violations:?}"
+        "must catch dioxus-core in sans-I/O nativeview-server: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/http-hyper") && v.snippet.contains("axum")),
-        "must catch runtime axum in nve-http-hyper: {violations:?}"
+        "must catch runtime axum in nativeview-http-hyper: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/http-hyper") && v.snippet.contains("serde_json")),
-        "must catch serde_json in nve-http-hyper: {violations:?}"
+        "must catch serde_json in nativeview-http-hyper: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/ssr") && v.snippet.contains("axum")),
-        "must catch runtime axum in nve-ssr: {violations:?}"
+        "must catch runtime axum in nativeview-ssr: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/ssr") && v.snippet.contains("serde_json")),
-        "must catch serde_json in nve-ssr: {violations:?}"
+        "must catch serde_json in nativeview-ssr: {violations:?}"
     );
 
     let fnv_violations = check_zero_fnv_crate_dep(&bad_graph);
@@ -266,7 +266,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}},
                 "dependencies": [
@@ -275,20 +275,20 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }}
+                    {{ "name": "nativeview-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }}
                 ]
             }},
             {{
                 "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
-                "name": "nve-http-hyper", "version": "0.1.0",
+                "name": "nativeview-http-hyper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-hyper/Cargo.toml",
                 "targets": {t_hyper}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-server", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/server" }},
+                    {{ "name": "nativeview-server", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/server" }},
                     {{ "name": "tokio", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "hyper", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "axum", "req": "^0.8", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": null }}
@@ -296,11 +296,11 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/ssr#0.1.0",
-                "name": "nve-ssr", "version": "0.1.0",
+                "name": "nativeview-ssr", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/ssr/Cargo.toml",
                 "targets": {t_ssr}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-http-hyper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/http-hyper" }},
+                    {{ "name": "nativeview-http-hyper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/http-hyper" }},
                     {{ "name": "tokio", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "axum", "req": "^0.8", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
@@ -317,7 +317,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
                 {{
                     "id": "path+file:///repo/packages/framework/server#0.1.0",
                     "dependencies": ["path+file:///repo/packages/framework/rpc#0.1.0"],
-                    "deps": [{{ "name": "nve_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
+                    "deps": [{{ "name": "nativeview_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
@@ -328,7 +328,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0"
                     ],
                     "deps": [
-                        {{ "name": "nve_server", "pkg": "path+file:///repo/packages/framework/server#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nativeview_server", "pkg": "path+file:///repo/packages/framework/server#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "tokio", "pkg": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "hyper", "pkg": "registry+https://github.com/rust-lang/crates.io-index#hyper@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": "dev", "target": null }}] }}
@@ -342,7 +342,7 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0"
                     ],
                     "deps": [
-                        {{ "name": "nve_http_hyper", "pkg": "path+file:///repo/packages/framework/http-hyper#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nativeview_http_hyper", "pkg": "path+file:///repo/packages/framework/http-hyper#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "tokio", "pkg": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": "dev", "target": null }}] }}
                     ]
@@ -351,10 +351,10 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_hyper = lib_target("nve_http_hyper", "/repo/packages/framework/http-hyper"),
-        t_ssr = lib_target("nve_ssr", "/repo/packages/framework/ssr"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_hyper = lib_target("nativeview_http_hyper", "/repo/packages/framework/http-hyper"),
+        t_ssr = lib_target("nativeview_ssr", "/repo/packages/framework/ssr"),
         p_sj = ext_pkg("serde_json", "1.0.0"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
         p_hyper = ext_pkg("hyper", "1.0.0"),
@@ -394,7 +394,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
         "packages": [
             {{
                 "id": "path+file:///repo/packages/core/engine#0.1.0",
-                "name": "nve-engine", "version": "0.1.0",
+                "name": "nativeview-engine", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/engine/Cargo.toml",
                 "targets": {t_engine}, "features": {{}},
                 "dependencies": [
@@ -403,7 +403,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
             }},
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}},
                 "dependencies": [
@@ -412,7 +412,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}},
                 "dependencies": [
@@ -421,7 +421,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
             }},
             {{
                 "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
-                "name": "nve-http-hyper", "version": "0.1.0",
+                "name": "nativeview-http-hyper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-hyper/Cargo.toml",
                 "targets": {t_hyper}, "features": {{}},
                 "dependencies": [
@@ -470,10 +470,10 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
             ]
         }}
     }}"#,
-        t_engine = lib_target("nve_engine", "/repo/packages/core/engine"),
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_hyper = lib_target("nve_http_hyper", "/repo/packages/framework/http-hyper"),
+        t_engine = lib_target("nativeview_engine", "/repo/packages/core/engine"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_hyper = lib_target("nativeview_http_hyper", "/repo/packages/framework/http-hyper"),
         t_helper = lib_target("build_helper", "/cargo/build-helper"),
         p_sj = ext_pkg("serde_json", "1.0.0"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
@@ -489,19 +489,19 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
         violations
             .iter()
             .any(|v| v.path.contains("framework/rpc") && v.snippet.contains("tokio")),
-        "must catch wasi-gated tokio in nve-rpc: {violations:?}"
+        "must catch wasi-gated tokio in nativeview-rpc: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/server") && v.snippet.contains("serde_json")),
-        "must catch freebsd-gated serde_json in nve-server: {violations:?}"
+        "must catch freebsd-gated serde_json in nativeview-server: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("framework/http-hyper") && v.snippet.contains("serde_json")),
-        "must catch android-gated serde_json in nve-http-hyper: {violations:?}"
+        "must catch android-gated serde_json in nativeview-http-hyper: {violations:?}"
     );
     let fnv_violations = check_zero_fnv_crate_dep(&graph);
     assert!(
@@ -563,13 +563,13 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/rpc-edge#0.1.0",
-                "name": "nve-rpc-edge", "version": "0.1.0",
+                "name": "nv-rpc-edge", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc-edge/Cargo.toml",
                 "targets": {t_rpc_edge}, "features": {{}},
                 "dependencies": [
@@ -579,13 +579,13 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/http-wasip2#0.1.0",
-                "name": "nve-http-wasip2", "version": "0.1.0",
+                "name": "nativeview-http-wasip2", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-wasip2/Cargo.toml",
                 "targets": {t_wasip2}, "features": {{}},
                 "dependencies": [{wasip2_decl}]
@@ -616,10 +616,10 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_rpc_edge = lib_target("nve_rpc_edge", "/repo/packages/framework/rpc-edge"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_wasip2 = lib_target("nve_http_wasip2", "/repo/packages/framework/http-wasip2"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_rpc_edge = lib_target("nv_rpc_edge", "/repo/packages/framework/rpc-edge"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_wasip2 = lib_target("nativeview_http_wasip2", "/repo/packages/framework/http-wasip2"),
         wasip2_decl = wasip2_deps_decl.join(","),
         wasip2_ids = wasip2_deps_ids.join(","),
         wasip2_entries = wasip2_deps_entries.join(","),
@@ -651,7 +651,7 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
         "must ban runtime `axum` in packages/framework/rpc-*: {violations:?}"
     );
 
-    // Clean negative case: http-wasip2 MAY depend on wasip2 + nve-server + dev-only criterion;
+    // Clean negative case: http-wasip2 MAY depend on wasip2 + nativeview-server + dev-only criterion;
     // rpc-* MAY have dev-only serde_json/axum.
     let clean_meta = format!(
         r#"{{
@@ -665,36 +665,36 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/rpc-edge#0.1.0",
-                "name": "nve-rpc-edge", "version": "0.1.0",
+                "name": "nv-rpc-edge", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc-edge/Cargo.toml",
                 "targets": {t_rpc_edge}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }},
+                    {{ "name": "nativeview-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }},
                     {{ "name": "serde_json", "req": "^1", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }}
+                    {{ "name": "nativeview-rpc", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/rpc" }}
                 ]
             }},
             {{
                 "id": "path+file:///repo/packages/framework/http-wasip2#0.1.0",
-                "name": "nve-http-wasip2", "version": "0.1.0",
+                "name": "nativeview-http-wasip2", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-wasip2/Cargo.toml",
                 "targets": {t_wasip2}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-server", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/server" }},
+                    {{ "name": "nativeview-server", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/server" }},
                     {{ "name": "wasip2", "req": "^2", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(all(target_arch = \"wasm32\", target_os = \"wasi\"))" }},
                     {{ "name": "criterion", "req": "^0.8", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
@@ -711,14 +711,14 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
                     ],
                     "deps": [
-                        {{ "name": "nve_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nativeview_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": "dev", "target": null }}] }}
                     ]
                 }},
                 {{
                     "id": "path+file:///repo/packages/framework/server#0.1.0",
                     "dependencies": ["path+file:///repo/packages/framework/rpc#0.1.0"],
-                    "deps": [{{ "name": "nve_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
+                    "deps": [{{ "name": "nativeview_rpc", "pkg": "path+file:///repo/packages/framework/rpc#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/framework/http-wasip2#0.1.0",
@@ -728,7 +728,7 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#criterion@0.8.2"
                     ],
                     "deps": [
-                        {{ "name": "nve_server", "pkg": "path+file:///repo/packages/framework/server#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nativeview_server", "pkg": "path+file:///repo/packages/framework/server#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "wasip2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#wasip2@2.0.1", "dep_kinds": [{{ "kind": null, "target": "cfg(all(target_arch = \"wasm32\", target_os = \"wasi\"))" }}] }},
                         {{ "name": "criterion", "pkg": "registry+https://github.com/rust-lang/crates.io-index#criterion@0.8.2", "dep_kinds": [{{ "kind": "dev", "target": null }}] }}
                     ]
@@ -737,10 +737,10 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_rpc_edge = lib_target("nve_rpc_edge", "/repo/packages/framework/rpc-edge"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_wasip2 = lib_target("nve_http_wasip2", "/repo/packages/framework/http-wasip2"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_rpc_edge = lib_target("nv_rpc_edge", "/repo/packages/framework/rpc-edge"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_wasip2 = lib_target("nativeview_http_wasip2", "/repo/packages/framework/http-wasip2"),
         p_wasip2 = ext_pkg("wasip2", "2.0.1"),
         p_crit = ext_pkg("criterion", "0.8.2"),
         p_sj = ext_pkg("serde_json", "1.0.0"),
@@ -774,19 +774,19 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/rpc-wire#0.1.0",
-                "name": "nve-rpc-wire", "version": "0.1.0",
+                "name": "nativeview-rpc-wire", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc-wire/Cargo.toml",
                 "targets": {t_rpc_wire}, "features": {{}},
                 "dependencies": [
@@ -848,9 +848,9 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_rpc_wire = lib_target("nve_rpc_wire", "/repo/packages/framework/rpc-wire"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_rpc_wire = lib_target("nativeview_rpc_wire", "/repo/packages/framework/rpc-wire"),
         t_crypto = lib_target("crypto_dep", "/cargo/crypto-dep"),
         t_hax = lib_target("hax_lib", "/cargo/hax-lib"),
         p_sj = ext_pkg("serde_json", "1.0.0"),
@@ -896,7 +896,7 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
 
 #[test]
 fn unit_sync_sans_io_purity_positive_and_negative() {
-    // 1. Negative (clean): pure sans-I/O `nve-sync` + `axum`-free `nve-sync-server` must pass with 0 violations.
+    // 1. Negative (clean): pure sans-I/O `nativeview-sync` + `axum`-free `nativeview-sync-server` must pass with 0 violations.
     let clean_meta = format!(
         r#"{{
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
@@ -909,19 +909,19 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync#0.1.0",
-                "name": "nve-sync", "version": "0.1.0",
+                "name": "nativeview-sync", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync/Cargo.toml",
                 "targets": {t_sync}, "features": {{}},
                 "dependencies": [
@@ -930,7 +930,7 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
-                "name": "nve-sync-server", "version": "0.1.0",
+                "name": "nativeview-sync-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-server/Cargo.toml",
                 "targets": {t_sync_srv}, "features": {{}},
                 "dependencies": [
@@ -957,20 +957,20 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_sync = lib_target("nve_sync", "/repo/packages/framework/sync"),
-        t_sync_srv = lib_target("nve_sync_server", "/repo/packages/framework/sync-server"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_sync = lib_target("nativeview_sync", "/repo/packages/framework/sync"),
+        t_sync_srv = lib_target("nativeview_sync_server", "/repo/packages/framework/sync-server"),
         p_bytes = ext_pkg("bytes", "1.0.0"),
         n_bytes = ext_node("bytes", "1.0.0"),
     );
     let clean_graph = PackageGraph::from_json(&clean_meta).expect("valid clean sync graph");
-    assert!(nve_arch_invariants::rpc_dag::workspace_has_sync_crate(&clean_graph));
+    assert!(nativeview_arch_invariants::rpc_dag::workspace_has_sync_crate(&clean_graph));
     let clean_violations = check_framework_rpc_server_purity(&clean_graph);
     assert!(clean_violations.is_empty(), "clean sync graph must pass: {clean_violations:?}");
 
     // 2. Positive: direct, optional feature-gated, and target-gated (`wasm32` / `wasi`) banned deps
-    //    on `nve-sync` + runtime `axum`/`serde_json` on `nve-sync-server` must ALL be caught.
+    //    on `nativeview-sync` + runtime `axum`/`serde_json` on `nativeview-sync-server` must ALL be caught.
     let bad_meta = format!(
         r#"{{
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
@@ -983,19 +983,19 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync#0.1.0",
-                "name": "nve-sync", "version": "0.1.0",
+                "name": "nativeview-sync", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync/Cargo.toml",
                 "targets": {t_sync},
                 "features": {{ "opt-ws": ["dep:tungstenite"] }},
@@ -1011,7 +1011,7 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
-                "name": "nve-sync-server", "version": "0.1.0",
+                "name": "nativeview-sync-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-server/Cargo.toml",
                 "targets": {t_sync_srv}, "features": {{}},
                 "dependencies": [
@@ -1061,10 +1061,10 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_sync = lib_target("nve_sync", "/repo/packages/framework/sync"),
-        t_sync_srv = lib_target("nve_sync_server", "/repo/packages/framework/sync-server"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_sync = lib_target("nativeview_sync", "/repo/packages/framework/sync"),
+        t_sync_srv = lib_target("nativeview_sync_server", "/repo/packages/framework/sync-server"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
         p_dioxus = ext_pkg("dioxus-core", "0.7.0"),
         p_websys = ext_pkg("web-sys", "0.3.0"),
@@ -1090,20 +1090,20 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
             violations
                 .iter()
                 .any(|v| v.path.contains("sync/Cargo.toml") && v.snippet.contains(banned)),
-            "expected nve-sync {banned} violation: {violations:?}"
+            "expected nativeview-sync {banned} violation: {violations:?}"
         );
     }
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("sync-server/Cargo.toml") && v.snippet.contains("axum")),
-        "expected nve-sync-server axum violation: {violations:?}"
+        "expected nativeview-sync-server axum violation: {violations:?}"
     );
     assert!(
         violations
             .iter()
             .any(|v| v.path.contains("sync-server/Cargo.toml") && v.snippet.contains("serde_json")),
-        "expected nve-sync-server serde_json violation: {violations:?}"
+        "expected nativeview-sync-server serde_json violation: {violations:?}"
     );
 }
 
@@ -1121,19 +1121,19 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-dioxus#0.1.0",
-                "name": "nve-sync-dioxus", "version": "0.1.0",
+                "name": "nativeview-sync-dioxus", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-dioxus/Cargo.toml",
                 "targets": {t_sd}, "features": {{}},
                 "dependencies": [
@@ -1142,7 +1142,7 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-web#0.1.0",
-                "name": "nve-sync-web", "version": "0.1.0",
+                "name": "nativeview-sync-web", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-web/Cargo.toml",
                 "targets": {t_sw}, "features": {{}},
                 "dependencies": [
@@ -1176,10 +1176,10 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_sd = lib_target("nve_sync_dioxus", "/repo/packages/framework/sync-dioxus"),
-        t_sw = lib_target("nve_sync_web", "/repo/packages/framework/sync-web"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_sd = lib_target("nativeview_sync_dioxus", "/repo/packages/framework/sync-dioxus"),
+        t_sw = lib_target("nativeview_sync_web", "/repo/packages/framework/sync-web"),
         p_dioxus = ext_pkg("dioxus-core", "0.7.0"),
         p_websys = ext_pkg("web-sys", "0.3.0"),
         p_wb = ext_pkg("wasm-bindgen", "0.2.0"),
@@ -1188,7 +1188,7 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
         n_wb = ext_node("wasm-bindgen", "0.2.0"),
     );
     let clean_graph = PackageGraph::from_json(&clean_meta).expect("valid clean sync-dioxus/web graph");
-    assert!(nve_arch_invariants::rpc_dag::workspace_has_sync_dioxus_and_web_crates(&clean_graph));
+    assert!(nativeview_arch_invariants::rpc_dag::workspace_has_sync_dioxus_and_web_crates(&clean_graph));
     let clean_v = check_framework_rpc_server_purity(&clean_graph);
     assert!(clean_v.is_empty(), "clean sync-dioxus + sync-web must pass: {clean_v:?}");
 
@@ -1204,19 +1204,19 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/rpc#0.1.0",
-                "name": "nve-rpc", "version": "0.1.0",
+                "name": "nativeview-rpc", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
                 "targets": {t_rpc}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/server#0.1.0",
-                "name": "nve-server", "version": "0.1.0",
+                "name": "nativeview-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}}, "dependencies": []
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-dioxus#0.1.0",
-                "name": "nve-sync-dioxus", "version": "0.1.0",
+                "name": "nativeview-sync-dioxus", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-dioxus/Cargo.toml",
                 "targets": {t_sd}, "features": {{}},
                 "dependencies": [
@@ -1231,7 +1231,7 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-web#0.1.0",
-                "name": "nve-sync-web", "version": "0.1.0",
+                "name": "nativeview-sync-web", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-web/Cargo.toml",
                 "targets": {t_sw}, "features": {{}},
                 "dependencies": [
@@ -1299,10 +1299,10 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
             ]
         }}
     }}"#,
-        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
-        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
-        t_sd = lib_target("nve_sync_dioxus", "/repo/packages/framework/sync-dioxus"),
-        t_sw = lib_target("nve_sync_web", "/repo/packages/framework/sync-web"),
+        t_rpc = lib_target("nativeview_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
+        t_sd = lib_target("nativeview_sync_dioxus", "/repo/packages/framework/sync-dioxus"),
+        t_sw = lib_target("nativeview_sync_web", "/repo/packages/framework/sync-web"),
         p_wstd = ext_pkg("wstd", "0.5.0"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
         p_hyper = ext_pkg("hyper", "1.0.0"),
@@ -1374,16 +1374,16 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
 
 #[test]
 fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
-    let t_core = lib_target("nve_engine", "/repo/packages/core/engine");
-    let t_sync = lib_target("nve_sync", "/repo/packages/framework/sync");
-    let t_hyper = lib_target("nve_http_hyper", "/repo/packages/framework/http-hyper");
-    let t_sync_srv = lib_target("nve_sync_server", "/repo/packages/framework/sync-server");
+    let t_core = lib_target("nativeview_engine", "/repo/packages/core/engine");
+    let t_sync = lib_target("nativeview_sync", "/repo/packages/framework/sync");
+    let t_hyper = lib_target("nativeview_http_hyper", "/repo/packages/framework/http-hyper");
+    let t_sync_srv = lib_target("nativeview_sync_server", "/repo/packages/framework/sync-server");
     let t_h2 = lib_target("h2", "/cargo/h2");
     let t_other = lib_target("other_crate", "/cargo/other-crate");
     let p_fnv = ext_pkg("fnv", "1.0.7");
     let n_fnv = ext_node("fnv", "1.0.7");
 
-    // 1. Clean: `nve-http-hyper` & `nve-sync-server` reaching `fnv` strictly via `h2 -> fnv` passes.
+    // 1. Clean: `nativeview-http-hyper` & `nativeview-sync-server` reaching `fnv` strictly via `h2 -> fnv` passes.
     let ok_meta = format!(
         r#"{{
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
@@ -1394,7 +1394,7 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
-                "name": "nve-http-hyper", "version": "0.1.0",
+                "name": "nativeview-http-hyper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-hyper/Cargo.toml",
                 "targets": {t_hyper}, "features": {{}},
                 "dependencies": [
@@ -1403,11 +1403,11 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
-                "name": "nve-sync-server", "version": "0.1.0",
+                "name": "nativeview-sync-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-server/Cargo.toml",
                 "targets": {t_sync_srv}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "nve-http-hyper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/http-hyper" }}
+                    {{ "name": "nativeview-http-hyper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/framework/http-hyper" }}
                 ]
             }},
             {{
@@ -1431,7 +1431,7 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
                 {{
                     "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
                     "dependencies": ["path+file:///repo/packages/framework/http-hyper#0.1.0"],
-                    "deps": [{{ "name": "nve_http_hyper", "pkg": "path+file:///repo/packages/framework/http-hyper#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
+                    "deps": [{{ "name": "nativeview_http_hyper", "pkg": "path+file:///repo/packages/framework/http-hyper#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
                 }},
                 {{
                     "id": "registry+https://github.com/rust-lang/crates.io-index#h2@0.4.21",
@@ -1464,7 +1464,7 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
         "packages": [
             {{
                 "id": "path+file:///repo/packages/core/engine#0.1.0",
-                "name": "nve-engine", "version": "0.1.0",
+                "name": "nativeview-engine", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/engine/Cargo.toml",
                 "targets": {t_core}, "features": {{}},
                 "dependencies": [
@@ -1473,7 +1473,7 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync#0.1.0",
-                "name": "nve-sync", "version": "0.1.0",
+                "name": "nativeview-sync", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync/Cargo.toml",
                 "targets": {t_sync}, "features": {{}},
                 "dependencies": [
@@ -1482,7 +1482,7 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
-                "name": "nve-http-hyper", "version": "0.1.0",
+                "name": "nativeview-http-hyper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/http-hyper/Cargo.toml",
                 "targets": {t_hyper}, "features": {{}},
                 "dependencies": [
@@ -1492,7 +1492,7 @@ fn unit_zero_fnv_allows_narrow_h2_edge_on_http2_server_crates_only() {
             }},
             {{
                 "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
-                "name": "nve-sync-server", "version": "0.1.0",
+                "name": "nativeview-sync-server", "version": "0.1.0",
                 "manifest_path": "/repo/packages/framework/sync-server/Cargo.toml",
                 "targets": {t_sync_srv}, "features": {{}},
                 "dependencies": [

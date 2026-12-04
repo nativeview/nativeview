@@ -4,18 +4,18 @@
 use std::sync::Arc;
 
 use cosmic_text::{Buffer, FontSystem, Metrics, Shaping, Wrap};
-use nve_abi::Xxh64Hasher;
+use nativeview_abi::Xxh64Hasher;
 
 /// Default logical font size used when an invalid (non-positive / non-finite) size is passed.
 pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 /// Default CSS font weight (`normal` / `400`).
 pub const DEFAULT_FONT_WEIGHT: u16 = 400;
-/// Line-height ratio matching NVE's cross-platform layout conventions.
+/// Line-height ratio matching NV's cross-platform layout conventions.
 pub const LINE_HEIGHT_MULTIPLIER: f32 = 1.35;
 /// Upper finite bound for text layout widths so `f32::MAX`/`INFINITY` never produce `inf` positions.
 const MAX_LAYOUT_WIDTH: f32 = 1_000_000.0;
 
-pub use nve_tables::tables::TextAlign;
+pub use nativeview_tables::tables::TextAlign;
 
 /// Collapses logical/justified [`TextAlign`] variants onto the three horizontal line-offset modes
 /// painted by Skia (`Left`, `Center`, `Right`) so equivalent alignments share cache keys.

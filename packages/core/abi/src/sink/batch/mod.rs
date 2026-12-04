@@ -6,31 +6,31 @@ use core::fmt;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use nve_codec::{ByteReader, ByteSink, CodecError};
+use nativeview_codec::{ByteReader, ByteSink, CodecError};
 
 pub(super) mod builder;
 pub(super) mod call;
 pub(super) mod replies;
 
-use super::direct::NveModStatus;
+use super::direct::NvModStatus;
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const BATCH_ABI_CONSTS;
 
     /// Command buffer wire format version for `#[batchable]` direct-FFI modules.
-    pub const NVE_DIRECT_BATCH_VERSION: u8 = 1;
+    pub const NV_DIRECT_BATCH_VERSION: u8 = 1;
     /// Fixed byte size of the `#[batchable]` command-buffer request header.
-    pub const NVE_DIRECT_BATCH_HEADER_SIZE: usize = 16;
+    pub const NV_DIRECT_BATCH_HEADER_SIZE: usize = 16;
     /// Hard DoS upper bound on operations in a single `#[batchable]` command buffer (`65_536`).
-    pub const NVE_DIRECT_BATCH_MAX_OPS: u32 = 65_536;
+    pub const NV_DIRECT_BATCH_MAX_OPS: u32 = 65_536;
     /// Hard DoS upper bound on command-buffer and reply-buffer byte lengths (`16 MiB`).
-    pub const NVE_DIRECT_BATCH_MAX_BYTES: usize = 16_777_216;
+    pub const NV_DIRECT_BATCH_MAX_BYTES: usize = 16_777_216;
     /// Sentinel `out_failed_op` value for header, trailing-byte, null-handle, or commit errors.
-    #[nve_abi(hex)]
-    pub const NVE_DIRECT_BATCH_NO_OP_INDEX: u32 = 0xFFFF_FFFF;
+    #[nativeview_abi(hex)]
+    pub const NV_DIRECT_BATCH_NO_OP_INDEX: u32 = 0xFFFF_FFFF;
     /// Reserved `ByteTransport` method ID for `#[batchable]` command-buffer RPC (`65_536`).
-    #[nve_abi(hex)]
-    pub const NVE_DIRECT_METHOD_SUBMIT_BATCH: u32 = 0x0001_0000;
+    #[nativeview_abi(hex)]
+    pub const NV_DIRECT_METHOD_SUBMIT_BATCH: u32 = 0x0001_0000;
 }
 
 static NEXT_BATCH_GEN: AtomicU32 = AtomicU32::new(1);
@@ -52,7 +52,7 @@ pub fn next_batch_gen() -> u32 {
 pub enum BatchReadError {
     /// Token was issued by a different or already-reset batch (`tok.batch_gen != table.batch_gen`).
     WrongBatch,
-    /// Reply slot was out of bounds, had an unexpected opcode, or failed `nve-codec` decoding.
+    /// Reply slot was out of bounds, had an unexpected opcode, or failed `nativeview-codec` decoding.
     Codec,
 }
 
@@ -73,7 +73,7 @@ pub enum BatchError<E> {
     /// Framing, header, schema mismatch, null handle, codec, panic, or sink protocol error.
     Protocol {
         op_index: Option<u32>,
-        status: NveModStatus,
+        status: NvModStatus,
     },
     /// Operation `index` failed with domain error `error`.
     Op { index: u32, error: E },
@@ -84,7 +84,7 @@ pub enum BatchError<E> {
 impl<E> BatchError<E> {
     #[must_use]
     #[inline]
-    pub const fn protocol(status: NveModStatus) -> Self {
+    pub const fn protocol(status: NvModStatus) -> Self {
         Self::Protocol {
             op_index: None,
             status,
@@ -93,7 +93,7 @@ impl<E> BatchError<E> {
 
     #[must_use]
     #[inline]
-    pub const fn protocol_at(op_index: u32, status: NveModStatus) -> Self {
+    pub const fn protocol_at(op_index: u32, status: NvModStatus) -> Self {
         Self::Protocol {
             op_index: Some(op_index),
             status,
@@ -134,7 +134,7 @@ impl<E> From<BatchReadError> for BatchError<E> {
     fn from(err: BatchReadError) -> Self {
         match err {
             BatchReadError::WrongBatch => Self::WrongBatch,
-            BatchReadError::Codec => Self::protocol(NveModStatus::Codec),
+            BatchReadError::Codec => Self::protocol(NvModStatus::Codec),
         }
     }
 }
@@ -167,16 +167,16 @@ impl<E: fmt::Debug + fmt::Display + std::error::Error + 'static> std::error::Err
     }
 }
 
-/// Returns `true` for protocol-level [`NveModStatus`] codes that map to [`BatchError::Protocol`].
+/// Returns `true` for protocol-level [`NvModStatus`] codes that map to [`BatchError::Protocol`].
 #[must_use]
 #[inline]
-pub const fn is_batch_protocol_status(status: NveModStatus) -> bool {
+pub const fn is_batch_protocol_status(status: NvModStatus) -> bool {
     matches!(
         status,
-        NveModStatus::Codec
-            | NveModStatus::SchemaMismatch
-            | NveModStatus::NullHandle
-            | NveModStatus::InternalError
+        NvModStatus::Codec
+            | NvModStatus::SchemaMismatch
+            | NvModStatus::NullHandle
+            | NvModStatus::InternalError
     )
 }
 
@@ -184,7 +184,7 @@ pub const fn is_batch_protocol_status(status: NveModStatus) -> bool {
 /// the protocol-level failure statuses classified by [`is_batch_protocol_status`]).
 #[must_use]
 #[inline]
-pub const fn is_batch_op_status(status: NveModStatus) -> bool {
+pub const fn is_batch_op_status(status: NvModStatus) -> bool {
     status.is_err() && !is_batch_protocol_status(status)
 }
 
@@ -267,8 +267,8 @@ pub fn write_batch_header(
     op_count: u32,
     schema_hash: u64,
 ) -> Result<(), CodecError> {
-    let mut hdr = [0u8; NVE_DIRECT_BATCH_HEADER_SIZE];
-    hdr[0] = NVE_DIRECT_BATCH_VERSION;
+    let mut hdr = [0u8; NV_DIRECT_BATCH_HEADER_SIZE];
+    hdr[0] = NV_DIRECT_BATCH_VERSION;
     hdr[4..8].copy_from_slice(&op_count.to_le_bytes());
     hdr[8..16].copy_from_slice(&schema_hash.to_le_bytes());
     w.put_raw(&hdr)
@@ -281,39 +281,39 @@ pub fn write_batch_header(
 pub fn read_batch_header<'a>(
     cmds: &'a [u8],
     expected_schema_hash: u64,
-) -> Result<(u32, ByteReader<'a>), NveModStatus> {
-    if cmds.len() > NVE_DIRECT_BATCH_MAX_BYTES {
-        return Err(NveModStatus::Codec);
+) -> Result<(u32, ByteReader<'a>), NvModStatus> {
+    if cmds.len() > NV_DIRECT_BATCH_MAX_BYTES {
+        return Err(NvModStatus::Codec);
     }
     if cmds.is_empty() {
         return Ok((0, ByteReader::new(&[])));
     }
-    if cmds.len() < NVE_DIRECT_BATCH_HEADER_SIZE {
-        return Err(NveModStatus::Codec);
+    if cmds.len() < NV_DIRECT_BATCH_HEADER_SIZE {
+        return Err(NvModStatus::Codec);
     }
     let mut r = ByteReader::new(cmds);
-    let hdr = r.read_array::<16>().map_err(|_| NveModStatus::Codec)?;
-    if hdr[0] != NVE_DIRECT_BATCH_VERSION || hdr[1] != 0 || hdr[2] != 0 || hdr[3] != 0 {
-        return Err(NveModStatus::Codec);
+    let hdr = r.read_array::<16>().map_err(|_| NvModStatus::Codec)?;
+    if hdr[0] != NV_DIRECT_BATCH_VERSION || hdr[1] != 0 || hdr[2] != 0 || hdr[3] != 0 {
+        return Err(NvModStatus::Codec);
     }
     let op_count = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
     let schema_hash = u64::from_le_bytes([
         hdr[8], hdr[9], hdr[10], hdr[11], hdr[12], hdr[13], hdr[14], hdr[15],
     ]);
     if schema_hash != expected_schema_hash {
-        return Err(NveModStatus::SchemaMismatch);
+        return Err(NvModStatus::SchemaMismatch);
     }
-    if op_count > NVE_DIRECT_BATCH_MAX_OPS {
-        return Err(NveModStatus::Codec);
+    if op_count > NV_DIRECT_BATCH_MAX_OPS {
+        return Err(NvModStatus::Codec);
     }
     let Some(min_bytes) = (op_count as usize).checked_mul(2) else {
-        return Err(NveModStatus::Codec);
+        return Err(NvModStatus::Codec);
     };
     if min_bytes > r.remaining() {
-        return Err(NveModStatus::Codec);
+        return Err(NvModStatus::Codec);
     }
     if op_count == 0 && r.remaining() != 0 {
-        return Err(NveModStatus::Codec);
+        return Err(NvModStatus::Codec);
     }
     Ok((op_count, r))
 }

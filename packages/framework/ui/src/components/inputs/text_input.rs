@@ -1,17 +1,17 @@
-//! Cross-platform text input primitive ([`TextInput`]) writing the standalone `nve.text_input`
-//! capability table (`nve-text-input`) via [`table_attr`] and routing typed [`TextInputEvent`]s
+//! Cross-platform text input primitive ([`TextInput`]) writing the standalone `nv.text_input`
+//! capability table (`nativeview-text-input`) via [`table_attr`] and routing typed [`TextInputEvent`]s
 //! through `ontableevent`.
 
 use std::any::Any;
 
 use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{EventSet, NodeId};
-use nve_dioxus::dioxus_elements::events as nve_events;
-use nve_dioxus::prelude::*;
-use nve_store::Transaction;
-use nve_tables::tables::{CursorKind, Display, Interaction};
-pub use nve_text_input::{
+use nativeview_abi::{EventSet, NodeId};
+use nativeview_dioxus::dioxus_elements::events as nv_events;
+use nativeview_dioxus::prelude::*;
+use nativeview_store::Transaction;
+use nativeview_tables::tables::{CursorKind, Display, Interaction};
+pub use nativeview_text_input::{
     AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputRow,
 };
 
@@ -38,7 +38,7 @@ impl TableWriter for TextInputInteraction {
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "type-erased Dioxus attribute diff: one downcast per changed `nve_table` attribute, after TypeIds matched"
+        reason = "type-erased Dioxus attribute diff: one downcast per changed `nv_table` attribute, after TypeIds matched"
     )]
     fn writes_same(&self, other: &dyn TableWriter) -> bool {
         (other as &dyn Any)
@@ -47,7 +47,7 @@ impl TableWriter for TextInputInteraction {
     }
 }
 
-/// Low-level cross-platform editable text input emitting `nve.text_input` (`nve-text-input`) with
+/// Low-level cross-platform editable text input emitting `nv.text_input` (`nativeview-text-input`) with
 /// zero extra wrapper nodes.
 ///
 /// Use [`crate::Input`] for a themed form field with label/helper/error chrome, or [`TextInput`]
@@ -84,8 +84,8 @@ pub fn TextInput(
     #[props(default)] aria_controls: Option<String>,
     #[props(default)] aria_autocomplete: Option<String>,
     #[props(default)] aria_activedescendant: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] on_change: Option<EventHandler<String>>,
     #[props(default)] on_submit: Option<EventHandler<String>>,
     #[props(default)] on_composition_start: Option<EventHandler<String>>,
@@ -151,17 +151,17 @@ pub fn TextInput(
         Some(text_input_table),
         listener_table,
         interaction_table,
-        nve_table,
+        nv_table,
     ]);
 
     let resolved_style = if is_hidden {
         TypedStyle::new()
-            .merge_opt(nve_style.as_ref())
+            .merge_opt(nv_style.as_ref())
             .display(Display::None)
     } else {
         TypedStyle::new()
             .cursor(CursorKind::Text)
-            .merge_opt(nve_style.as_ref())
+            .merge_opt(nv_style.as_ref())
     };
 
     let resolved_role = if is_hidden {
@@ -183,7 +183,7 @@ pub fn TextInput(
 
     let mut listeners: Vec<Attribute> = Vec::new();
     if ev_bits != 0 {
-        listeners.push(nve_events::ontableevent(move |ev: TableEvent| {
+        listeners.push(nv_events::ontableevent(move |ev: TableEvent| {
             let data = ev.data();
             if data.table_key != TextInputTable::KEY {
                 return;
@@ -222,32 +222,32 @@ pub fn TextInput(
         }));
     }
     if let Some(h) = on_focus {
-        listeners.push(nve_events::onfocus(move |ev: FocusEvent| h.call(ev)));
+        listeners.push(nv_events::onfocus(move |ev: FocusEvent| h.call(ev)));
     }
     if let Some(h) = on_blur {
-        listeners.push(nve_events::onblur(move |ev: FocusEvent| h.call(ev)));
+        listeners.push(nv_events::onblur(move |ev: FocusEvent| h.call(ev)));
     }
     if let Some(h) = on_key_down {
-        listeners.push(nve_events::onkeydown(move |ev: KeyEvent| h.call(ev)));
+        listeners.push(nv_events::onkeydown(move |ev: KeyEvent| h.call(ev)));
     }
     if let Some(h) = on_pointer_down {
-        listeners.push(nve_events::onpointerdown(move |ev: PointerEvent| h.call(ev)));
+        listeners.push(nv_events::onpointerdown(move |ev: PointerEvent| h.call(ev)));
     }
     if let Some(h) = on_pointer_up {
-        listeners.push(nve_events::onpointerup(move |ev: PointerEvent| h.call(ev)));
+        listeners.push(nv_events::onpointerup(move |ev: PointerEvent| h.call(ev)));
     }
     if let Some(h) = on_pointer_cancel {
-        listeners.push(nve_events::onpointercancel(move |ev: PointerEvent| h.call(ev)));
+        listeners.push(nv_events::onpointercancel(move |ev: PointerEvent| h.call(ev)));
     }
     if let Some(h) = on_press {
-        listeners.push(nve_events::onpress(move |ev: PressEvent| h.call(ev)));
+        listeners.push(nv_events::onpress(move |ev: PressEvent| h.call(ev)));
     }
 
     rsx! {
         view {
             id: id,
             test_id: test_id,
-            nve_table: merged_table,
+            nv_table: merged_table,
             disabled: disabled,
             autofocus: !is_hidden && autofocus,
             tab_index: resolved_tab_index,
@@ -261,7 +261,7 @@ pub fn TextInput(
             aria_controls: aria_controls,
             aria_autocomplete: aria_autocomplete,
             aria_activedescendant: aria_activedescendant,
-            nve_style: resolved_style,
+            nv_style: resolved_style,
             ..listeners,
         }
     }

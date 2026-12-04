@@ -1,14 +1,14 @@
 //! Comprehensive word-table packing & encoding suite: typed `#[default(...)]` (narrow `OptWord`,
 //! `WideOpt`, conditional const exprs, 64-bit), `schema_hash` discrimination & delimiter boundary,
 //! narrowed signed/unsigned `#[bits(N)]`, bit-exact `f32`/`f64` special values & 64-bit dirty
-//! masks, `WideOpt` transitions, hostile/corrupt `NVE2` frames, and `pack_table` boundary invariants.
+//! masks, `WideOpt` transitions, hostile/corrupt `NV02` frames, and `pack_table` boundary invariants.
 
 use core::num::{NonZero, NonZeroU16, NonZeroU32, NonZeroU8};
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use crate::{
-    word_flags, ChangeSet, GridLine, Length, NodeId, NodeStore, NveTable, Rgba, WordEnum,
+    word_flags, ChangeSet, GridLine, Length, NodeId, NodeStore, NvTable, Rgba, WordEnum,
 };
 
 fn commit_tx(tx: crate::Transaction<'_>) -> ChangeSet {
@@ -40,8 +40,8 @@ const CONST_OPT_TRI_SOME: Option<Tri> = Some(Tri::C);
 const CONST_FLAG: bool = true;
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.packing.defaults", storage = "sparse", flags = "publish")]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.packing.defaults", storage = "sparse", flags = "publish")]
 struct OptionDefaultsTable {
     #[effect(paint)]
     #[default(Some(true))]
@@ -176,15 +176,15 @@ fn schema_hash_discriminates_t_vs_option_t_and_table_field_name_boundaries() {
                 #[allow(unused_imports)]
                 use super::*;
                 #[allow(dead_code)]
-                #[derive(crate::NveTable)]
-                #[nve_table(name = "test.same_name", storage = "sparse")]
+                #[derive(crate::NvTable)]
+                #[nv_table(name = "test.same_name", storage = "sparse")]
                 pub struct Req {
                     #[effect(layout)]
                     pub x: $ty,
                 }
                 #[allow(dead_code)]
-                #[derive(crate::NveTable)]
-                #[nve_table(name = "test.same_name", storage = "sparse")]
+                #[derive(crate::NvTable)]
+                #[nv_table(name = "test.same_name", storage = "sparse")]
                 pub struct Opt {
                     #[effect(layout)]
                     pub x: Option<$ty>,
@@ -218,15 +218,15 @@ fn schema_hash_discriminates_t_vs_option_t_and_table_field_name_boundaries() {
 
     // 0xFF delimiter prevents table-name/field-name concatenation ambiguity (`"ab"|"c"` vs `"a"|"bc"`).
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "ab", storage = "sparse")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "ab", storage = "sparse")]
     struct BoundAb {
         #[effect(paint)]
         c: u32,
     }
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "a", storage = "sparse")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "a", storage = "sparse")]
     struct BoundA {
         #[effect(paint)]
         bc: u32,
@@ -241,7 +241,7 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
 
     struct ResKindA;
     impl FlatResource for ResKindA {
-        const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.schema.res_a");
+        const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.schema.res_a");
         type View<'a> = &'a [u32];
         fn write_words(&self, out: &mut Vec<u32>) -> bool {
             out.push(1);
@@ -257,7 +257,7 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
 
     struct ResKindB;
     impl FlatResource for ResKindB {
-        const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.schema.res_b");
+        const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.schema.res_b");
         type View<'a> = &'a [u32];
         fn write_words(&self, out: &mut Vec<u32>) -> bool {
             out.push(2);
@@ -272,16 +272,16 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
     }
 
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.schema.res_table", storage = "sparse")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.schema.res_table", storage = "sparse")]
     struct TableWithA {
         #[effect(paint)]
         res: Res<ResKindA>,
     }
 
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.schema.res_table", storage = "sparse")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.schema.res_table", storage = "sparse")]
     struct TableWithB {
         #[effect(paint)]
         res: Res<ResKindB>,
@@ -299,7 +299,7 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
     );
 
     // Order-independent deterministic hashing of `(word, kind)` pairs in `compute_table_schema_hash`.
-    let h_ab = nve_abi::table::compute_table_schema_hash(
+    let h_ab = nativeview_abi::table::compute_table_schema_hash(
         TableWithA::DESC.name,
         TableWithA::DESC.storage,
         TableWithA::DESC.flags,
@@ -313,7 +313,7 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
         TableWithA::DESC.fields,
         &[(0, ResKindA::KIND), (2, ResKindB::KIND)],
     );
-    let h_ba = nve_abi::table::compute_table_schema_hash(
+    let h_ba = nativeview_abi::table::compute_table_schema_hash(
         TableWithA::DESC.name,
         TableWithA::DESC.storage,
         TableWithA::DESC.flags,
@@ -355,54 +355,54 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
 
     // Order-independent `resource_kinds` matching in `static_desc_matches` for hand-built
     // descriptors (matching `compute_table_schema_hash`).
-    const TWO_RES_DEFAULTS: &[nve_abi::table::Word] = &[0, 0];
-    const TWO_RES_EFFECTS: &[u8] = &[nve_abi::table::effect::PAINT, nve_abi::table::effect::PAINT];
-    const TWO_RES_KINDS_AB: &[(u8, nve_abi::Key64)] = &[(0, ResKindA::KIND), (1, ResKindB::KIND)];
-    const TWO_RES_KINDS_BA: &[(u8, nve_abi::Key64)] = &[(1, ResKindB::KIND), (0, ResKindA::KIND)];
-    const TWO_RES_KINDS_SWAPPED: &[(u8, nve_abi::Key64)] =
+    const TWO_RES_DEFAULTS: &[nativeview_abi::table::Word] = &[0, 0];
+    const TWO_RES_EFFECTS: &[u8] = &[nativeview_abi::table::effect::PAINT, nativeview_abi::table::effect::PAINT];
+    const TWO_RES_KINDS_AB: &[(u8, nativeview_abi::Key64)] = &[(0, ResKindA::KIND), (1, ResKindB::KIND)];
+    const TWO_RES_KINDS_BA: &[(u8, nativeview_abi::Key64)] = &[(1, ResKindB::KIND), (0, ResKindA::KIND)];
+    const TWO_RES_KINDS_SWAPPED: &[(u8, nativeview_abi::Key64)] =
         &[(0, ResKindB::KIND), (1, ResKindA::KIND)];
-    const TWO_RES_KINDS_DUP: &[(u8, nve_abi::Key64)] = &[(0, ResKindA::KIND), (0, ResKindA::KIND)];
-    let hash_ab = nve_abi::table::compute_table_schema_hash(
+    const TWO_RES_KINDS_DUP: &[(u8, nativeview_abi::Key64)] = &[(0, ResKindA::KIND), (0, ResKindA::KIND)];
+    let hash_ab = nativeview_abi::table::compute_table_schema_hash(
         "test.schema.hand_two_res",
-        nve_abi::table::Storage::Sparse,
+        nativeview_abi::table::Storage::Sparse,
         0,
         0,
         TWO_RES_DEFAULTS,
         TWO_RES_EFFECTS,
         0,
         0b11,
-        nve_abi::table::NO_VAL_WORD,
+        nativeview_abi::table::NO_VAL_WORD,
         false,
         &[],
         TWO_RES_KINDS_AB,
     );
-    let hash_ba = nve_abi::table::compute_table_schema_hash(
+    let hash_ba = nativeview_abi::table::compute_table_schema_hash(
         "test.schema.hand_two_res",
-        nve_abi::table::Storage::Sparse,
+        nativeview_abi::table::Storage::Sparse,
         0,
         0,
         TWO_RES_DEFAULTS,
         TWO_RES_EFFECTS,
         0,
         0b11,
-        nve_abi::table::NO_VAL_WORD,
+        nativeview_abi::table::NO_VAL_WORD,
         false,
         &[],
         TWO_RES_KINDS_BA,
     );
     assert_eq!(hash_ab, hash_ba);
-    let hand_desc = nve_abi::table::TableDesc {
-        key: nve_abi::Key64::of("test.schema.hand_two_res"),
+    let hand_desc = nativeview_abi::table::TableDesc {
+        key: nativeview_abi::Key64::of("test.schema.hand_two_res"),
         name: "test.schema.hand_two_res",
         schema_hash: hash_ab,
-        storage: nve_abi::table::Storage::Sparse,
+        storage: nativeview_abi::table::Storage::Sparse,
         flags: 0,
         realization_priority: 0,
         defaults: TWO_RES_DEFAULTS,
         word_effects: TWO_RES_EFFECTS,
         str_words: 0,
         resource_words: 0b11,
-        events_word: nve_abi::table::NO_VAL_WORD,
+        events_word: nativeview_abi::table::NO_VAL_WORD,
         events: None,
         inherited: false,
         fields: &[],
@@ -444,8 +444,8 @@ fn schema_hash_and_static_desc_matches_discriminate_resource_kinds() {
 #[test]
 fn narrowed_signed_and_unsigned_bits_sign_extend_and_pack_cleanly() {
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.packing.narrow_bits", storage = "sparse")]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.packing.narrow_bits", storage = "sparse")]
     struct NarrowBits {
         #[effect(paint)]
         #[bits(4)]
@@ -559,8 +559,8 @@ fn macro_rules_default_expr_precedence_word_count_scope_and_nonzero_opt() {
     macro_rules! def_table {
         ($a:expr, $cond:expr, $t:ty, $p:path, $var:ident) => {
             #[allow(dead_code)]
-            #[derive(crate::NveTable)]
-            #[nve_table(name = "test.packing.macro_prec", storage = "sparse")]
+            #[derive(crate::NvTable)]
+            #[nv_table(name = "test.packing.macro_prec", storage = "sparse")]
             struct MacroPrecTable {
                 #[effect(paint)]
                 #[default($a * 2)]

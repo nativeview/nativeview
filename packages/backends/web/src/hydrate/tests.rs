@@ -1,19 +1,19 @@
 //! Crate-internal hydration invariants (echo-suppression baselines, replay filtering) that need
 //! `pub(crate)` backend state.
 
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::WebBackend;
-use nve_test_support::web_fixtures::SELECT_BASE_CASES;
+use nativeview_test_support::web_fixtures::SELECT_BASE_CASES;
 use crate::hydrate_native_parse::parse_ssr_html_tree;
 
 /// The headless parser derives every shared [`SELECT_BASE_CASES`] base value exactly as browsers
-/// do (the live Chrome `nve_probe_select_hydration` E2E runs the same table).
+/// do (the live Chrome `nv_probe_select_hydration` E2E runs the same table).
 #[test]
 fn headless_select_base_value_matches_the_shared_browser_parity_table() {
     for case in SELECT_BASE_CASES {
         let html = format!(
-            "<div data-nve-id=\"1\"><select data-nve-id=\"2\" {}>{}</select></div>",
+            "<div data-nv-id=\"1\"><select data-nv-id=\"2\" {}>{}</select></div>",
             case.attrs, case.options
         );
         let tree = parse_ssr_html_tree(&html);
@@ -37,8 +37,8 @@ fn headless_select_base_value_matches_the_shared_browser_parity_table() {
 
 #[test]
 fn ssr_plugin_inner_html_emits_xxh64_hash_and_skips_redundant_writes() {
-    use nve_store::{NveTable, TableSlot};
-    use nve_tables::tables::DebugId;
+    use nativeview_store::{NvTable, TableSlot};
+    use nativeview_tables::tables::DebugId;
 
     use crate::table_system::{should_write_inner_html, WebTableSystem};
 
@@ -70,8 +70,8 @@ fn ssr_plugin_inner_html_emits_xxh64_hash_and_skips_redundant_writes() {
     let mut web = WebBackend::new();
     web.register_table_system(RawHtmlPlugin);
     let ssr = web.render_ssr(&store);
-    let expected_hex = format!("{:016x}", nve_abi::xxh64(inner.as_bytes(), 0));
-    let expected_attr = format!("data-nve-html-hash=\"{expected_hex}\"");
+    let expected_hex = format!("{:016x}", nativeview_abi::xxh64(inner.as_bytes(), 0));
+    let expected_attr = format!("data-nv-html-hash=\"{expected_hex}\"");
     assert!(ssr.html.contains(&expected_attr), "missing {expected_attr} in {}", ssr.html);
     assert!(ssr.html.contains(inner), "{}", ssr.html);
 

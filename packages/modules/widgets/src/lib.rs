@@ -1,24 +1,24 @@
-//! Pure-spec, Dioxus-free core crate for NVE cross-platform widgets (`packages/modules/widgets`).
+//! Pure-spec, Dioxus-free core crate for NV cross-platform widgets (`packages/modules/widgets`).
 //!
 //! Exposes:
 //! - [`spec`]: App-side Direct-FFI `WidgetsHost` (`interface_id = 0x001D`) + Live Activity
 //!   `MAX_LIVE_ACTIVITY_STATE_BYTES = 2400` enforcement.
-//! - [`tables`]: `WidgetStyle` (`nve.widget.style`, 1 word), `WidgetAction` (`nve.widget.action`,
+//! - [`tables`]: `WidgetStyle` (`nv.widget.style`, 1 word), `WidgetAction` (`nv.widget.action`,
 //!   8 words), and canonical length-prefixed `WidgetActionPayload` (`FlatResource`).
 //! - [`producer`]: Framework-agnostic `WidgetProducer` (`Send + Sync`) and thread-confined
 //!   `WidgetBatchSession`.
 //! - [`publisher`]: Zero-Taffy exhaustive `WidgetScenePublisher` publishing standard
-//!   `NveSceneView` frames with non-destructive `nve.toggle` pruning and budget enforcement.
+//!   `NvSceneView` frames with non-destructive `nv.toggle` pruning and budget enforcement.
 //! - [`domain`], [`router`], [`store`]: `WidgetDomain`, sorted-slice `WidgetActionRouter`, and
 //!   crash-safe monotonic HLC outbox persistence.
-//! - [`ffi`]: 10 stateless provider & scoped `NveWidgetBatch` `extern "C"` functions matching
-//!   `include/nve_widgets_scene.h`.
+//! - [`ffi`]: 10 stateless provider & scoped `NvWidgetBatch` `extern "C"` functions matching
+//!   `include/nv_widgets_scene.h`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub use nve_codec as codec;
-pub use nve_rpc as rpc;
-pub use nve_widgets_macros::{widget_action, widget_rpc};
+pub use nativeview_codec as codec;
+pub use nativeview_rpc as rpc;
+pub use nativeview_widgets_macros::{widget_action, widget_rpc};
 
 pub mod domain;
 pub mod ffi;
@@ -35,10 +35,10 @@ pub use domain::{
     WidgetRpcDescriptor, WidgetToggleActionCall, WidgetToggleRpcCall,
 };
 pub use ffi::{
-    nve_widget_batch_begin, nve_widget_batch_end, nve_widget_batch_render,
-    nve_widget_batch_resource_payload, nve_widget_complete_http_action,
-    nve_widget_configure_container, nve_widget_dispatch_action, nve_widget_free_buffer,
-    nve_widget_get_timeline, nve_widget_list_config_options, NveWidgetBatch, WidgetRuntime,
+    nv_widget_batch_begin, nv_widget_batch_end, nv_widget_batch_render,
+    nv_widget_batch_resource_payload, nv_widget_complete_http_action,
+    nv_widget_configure_container, nv_widget_dispatch_action, nv_widget_free_buffer,
+    nv_widget_get_timeline, nv_widget_list_config_options, NvWidgetBatch, WidgetRuntime,
 };
 pub use producer::{
     BudgetKind, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetError,
@@ -63,9 +63,9 @@ pub const MAX_LIVE_ACTIVITY_STATE_BYTES: usize = 2_400;
 #[inline]
 pub const fn validate_live_activity_state_bytes(
     state_bytes: &[u8],
-) -> Result<(), nve_abi::NveModStatus> {
+) -> Result<(), nativeview_abi::NvModStatus> {
     if state_bytes.len() > MAX_LIVE_ACTIVITY_STATE_BYTES {
-        Err(nve_abi::NveModStatus::InvalidArg)
+        Err(nativeview_abi::NvModStatus::InvalidArg)
     } else {
         Ok(())
     }
@@ -74,7 +74,7 @@ pub const fn validate_live_activity_state_bytes(
 pub use spec::{
     ActiveWidgetInfo, DirectWidgetsHostClient, LiveActivityDismissalPolicy,
     LiveActivityEndRequest, LiveActivityStartRequest, LiveActivityUpdateRequest,
-    NveModWidgetsHostHostOps, NVE_MOD_WIDGETS_HOST_SCHEMA_HASH, NVE_MOD_WIDGETS_HOST_SERVICE_ID,
+    NvModWidgetsHostHostOps, NV_MOD_WIDGETS_HOST_SCHEMA_HASH, NV_MOD_WIDGETS_HOST_SERVICE_ID,
 };
 pub use store::{
     current_wall_ns, decode_op_envelope, encode_op_envelope, next_writer_nonce,
@@ -87,7 +87,7 @@ pub use store::{
 pub use tables::{
     register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionPayload,
     WidgetActionRow, WidgetStyle, WidgetStyleRow, MAX_ACTION_PAYLOAD_BYTES,
-    WIDGET_ACTION_CODEC_NVE_CODEC, WIDGET_ACTION_CODEC_RPC_CBOR, WIDGET_ACTION_OPENS_APP,
+    WIDGET_ACTION_CODEC_NV_CODEC, WIDGET_ACTION_CODEC_RPC_CBOR, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };

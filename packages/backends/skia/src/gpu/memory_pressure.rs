@@ -1,15 +1,15 @@
 //! GPU context-loss classification and OS memory-pressure severity levels.
 //!
-//! Defined locally in `nve-backend-skia` for Slice 1 (zero `nve-abi` schema churn); Slice 2 lifts
-//! [`MemoryPressureLevel`] into `nve-abi` and re-exports it here without duplicating discriminants.
+//! Defined locally in `nativeview-backend-skia` for Slice 1 (zero `nativeview-abi` schema churn); Slice 2 lifts
+//! [`MemoryPressureLevel`] into `nativeview-abi` and re-exports it here without duplicating discriminants.
 
 use std::fmt;
 
-pub use nve_resources::MemoryPressureLevel;
+pub use nativeview_resources::MemoryPressureLevel;
 
 /// Structured cause of a hardware GPU device, swapchain surface, or Ganesh `DirectContext` loss.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum GpuContextLossReason {
     /// Driver or GPU execution fault (`VK_ERROR_DEVICE_LOST`, `MTLCommandBufferErrorInternal`,
     /// `DXGI_ERROR_DRIVER_INTERNAL_ERROR`).

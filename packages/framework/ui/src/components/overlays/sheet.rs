@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use dioxus_core::{use_drop, use_hook, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
 
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states};
@@ -69,11 +69,11 @@ pub fn Sheet(
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
     #[props(default)] on_close: Option<EventHandler<()>>,
     #[props(default)] on_focus_change: Option<EventHandler<Option<String>>>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-sheet", test_id.as_deref());
+    let base_id = use_instance_id("nv-sheet", test_id.as_deref());
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(SheetTrapCleanup::default())));
     let mut trap = use_signal(|| FocusTrap::from_ids(focusable_ids.iter().cloned()));
@@ -200,7 +200,7 @@ pub fn Sheet(
         SheetSide::Left => sheet_style.inset_left_px(0.0),
         SheetSide::Right => sheet_style.inset_right_px(0.0),
     }
-    .merge_opt(nve_style.as_ref());
+    .merge_opt(nv_style.as_ref());
 
     let header_style = TypedStyle::new()
         .width_pct(100.0)
@@ -277,7 +277,7 @@ pub fn Sheet(
     if let Some(ref pf) = previous_focus
         && !pf.is_empty()
     {
-        sheet_data.push(("nve-return-focus".to_owned(), pf.clone()));
+        sheet_data.push(("nv-return-focus".to_owned(), pf.clone()));
     }
     let sheet_table = crate::components::html_tables::html_dialog_table(
         open,
@@ -291,14 +291,14 @@ pub fn Sheet(
             view {
             id: "{dialog_id}",
             test_id: "{base_id}",
-            nve_table: sheet_table,
+            nv_table: sheet_table,
             accessibility_role: "dialog",
             accessibility_label: accessibility_label,
             aria_modal: "true",
             aria_labelledby: title_id.clone(),
             aria_controls: active_focus,
             tab_index: -1,
-            nve_style: sheet_style,
+            nv_style: sheet_style,
             onpress: move |ev: PressEvent| ev.stop_propagation(),
             onclose: move |_: CustomEvent| {
                 let _ = dismiss();
@@ -322,12 +322,12 @@ pub fn Sheet(
             },
             if has_header {
                 view {
-                    nve_style: header_style,
+                    nv_style: header_style,
                     if let Some(ref heading) = title {
                         text {
                             id: title_id.clone(),
                             test_id: title_id.clone(),
-                            nve_style: title_style,
+                            nv_style: title_style,
                             "{heading}"
                         }
                     } else {
@@ -343,12 +343,12 @@ pub fn Sheet(
                                     test_id: Some(resolved_close_tid.clone()),
                                     accessibility_label: Some(close_a11y),
                                     tab_index: 0,
-                                    nve_style: close_style,
+                                    nv_style: close_style,
                                     on_press: move |_| {
                                         let _ = dismiss();
                                     },
                                     text {
-                                        nve_style: close_text_style,
+                                        nv_style: close_text_style,
                                         "{close_txt}"
                                     }
                                 }
@@ -360,7 +360,7 @@ pub fn Sheet(
             }
             scrollview {
                 test_id: "{scroll_id}",
-                nve_style: scroll_style,
+                nv_style: scroll_style,
                 {children}
             }
         }
@@ -369,18 +369,18 @@ pub fn Sheet(
 
 #[cfg(all(test, feature = "web-html"))]
 mod tests {
-    use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_backend_web::WebBackend;
-    use nve_dioxus::dioxus_elements::backend::StoreBackend;
-    use nve_dioxus::DioxusSurface;
-    use nve_dioxus::prelude::*;
-    use nve_store::Length;
-    use nve_tables::tables::{
+    use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_dioxus::dioxus_elements::backend::StoreBackend;
+    use nativeview_dioxus::DioxusSurface;
+    use nativeview_dioxus::prelude::*;
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{
         Accessibility, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
     };
-    use nve_tables::TestIdExt;
-    use nve_web_html_web::register_web_html_systems;
+    use nativeview_tables::TestIdExt;
+    use nativeview_web_html_web::register_web_html_systems;
 
     use super::{Sheet, SheetSide};
     use crate::theme::{AppBrand, Polarity, Theme, ThemeProvider};
@@ -460,7 +460,7 @@ mod tests {
             batch.as_validated(),
             &mut close,
             |ev| {
-                let r = nve_abi::DispatchResult::new(
+                let r = nativeview_abi::DispatchResult::new(
                     surface.dispatch_events(ev),
                     surface.take_close_request(),
                 );
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn dialog_keep_mounted_clearing_previous_focus_detaches_return_focus_attr() {
         use crate::components::overlays::Dialog;
-        use nve_web_html::HtmlDataAttrs;
+        use nativeview_web_html::HtmlDataAttrs;
 
         #[component]
         fn Harness() -> Element {

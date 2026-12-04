@@ -27,7 +27,7 @@ fn xml_escape_escapes_all_five_xml_entities() {
         xml_escape("a & b <c> \"d\" 'e'"),
         "a &amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos;"
     );
-    assert_eq!(xml_escape("NveEmbedCardCore"), "NveEmbedCardCore");
+    assert_eq!(xml_escape("NvEmbedCardCore"), "NvEmbedCardCore");
 }
 
 #[test]
@@ -44,22 +44,22 @@ fn swift_ios_platform_spec_clamps_bounds_12_to_16() {
 
 #[test]
 fn ios_framework_plist_sanitizes_bundle_id_and_short_version() {
-    assert_eq!(sanitize_ios_bundle_id("dev.nve.export.my_card_1"), "dev.nve.export.my-card-1");
+    assert_eq!(sanitize_ios_bundle_id("io.github.nativeview.export.my_card_1"), "io.github.nativeview.export.my-card-1");
     assert_eq!(sanitize_ios_short_version("0.1.0-alpha.1+build.42"), "0.1.0");
     assert_eq!(sanitize_ios_short_version("2.3.4+99"), "2.3.4");
     assert_eq!(sanitize_ios_short_version("-beta.1"), "0.1.0");
     assert_eq!(sanitize_ios_short_version("not-a-version"), "0.1.0");
 
     let plist = emit_ios_framework_info_plist(&IosFrameworkPlistMeta {
-        framework_name: "NveMyCardCore",
-        bundle_id: "dev.nve.export.Nve_My_Card",
+        framework_name: "NvMyCardCore",
+        bundle_id: "io.github.nativeview.export.Nv_My_Card",
         version: "1.4.2-rc.1+sha123",
         min_ios: "15.1",
         platform_name: "iPhoneSimulator",
     })
     .expect("emit Info.plist");
-    assert!(plist.contains("<string>NveMyCardCore</string>"));
-    assert!(plist.contains("<string>dev.nve.export.Nve-My-Card</string>"));
+    assert!(plist.contains("<string>NvMyCardCore</string>"));
+    assert!(plist.contains("<string>io.github.nativeview.export.Nv-My-Card</string>"));
     assert!(plist.contains("<string>1.4.2</string>"));
     assert!(!plist.contains("-rc.1"));
 }
@@ -68,19 +68,19 @@ fn ios_framework_plist_sanitizes_bundle_id_and_short_version() {
 fn multi_view_web_nitro_and_rn_index_ts_deduplicate_shared_enums_and_structs() {
     let spec = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "com.acme.widgets")]
+#[nativeview_hybrid_spec(namespace = "com.acme.widgets")]
 pub mod widgets {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum SharedTone { Cool = 0, Warm = 1 }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct SharedMetric {
         pub label: String,
         pub value: f64,
     }
 
-    #[nve_hybrid_view(name = "SparkChart")]
+    #[nv_hybrid_view(name = "SparkChart")]
     pub trait SparkChartSpec {
         #[prop(default = SharedTone::Cool)]
         fn tone(&self) -> SharedTone;
@@ -91,7 +91,7 @@ pub mod widgets {
         fn clear(&self);
     }
 
-    #[nve_hybrid_view(name = "MetricTile")]
+    #[nv_hybrid_view(name = "MetricTile")]
     pub trait MetricTileSpec {
         #[prop(default = SharedTone::Warm)]
         fn tone(&self) -> SharedTone;
@@ -138,9 +138,9 @@ pub mod widgets {
 fn two_components_resolve_distinct_core_frameworks_via_dlopen_without_symbol_collision() {
     let spec_a = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "com.acme.comp_a")]
+#[nativeview_hybrid_spec(namespace = "com.acme.comp_a")]
 pub mod comp_a {
-    #[nve_hybrid_view(name = "CompA")]
+    #[nv_hybrid_view(name = "CompA")]
     pub trait CompASpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;
@@ -151,9 +151,9 @@ pub mod comp_a {
     .expect("parse comp_a");
     let spec_b = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "com.acme.comp_b")]
+#[nativeview_hybrid_spec(namespace = "com.acme.comp_b")]
 pub mod comp_b {
-    #[nve_hybrid_view(name = "CompB")]
+    #[nv_hybrid_view(name = "CompB")]
     pub trait CompBSpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;
@@ -164,29 +164,29 @@ pub mod comp_b {
     .expect("parse comp_b");
 
     // NitroUI anchors load distinct `<Mod>Core.framework` binaries via RTLD_LOCAL dlopen + dlsym.
-    let anchor_a = emit_apple_export_anchor_m(&spec_a, "NveA").expect("anchor A");
-    let anchor_b = emit_apple_export_anchor_m(&spec_b, "NveB").expect("anchor B");
-    assert!(anchor_a.contains("dlopen(\"@rpath/NveACore.framework/NveACore\", RTLD_NOW | RTLD_LOCAL)"));
-    assert!(anchor_a.contains("dlsym(handle, \"nve_get_interface\")"));
+    let anchor_a = emit_apple_export_anchor_m(&spec_a, "NvA").expect("anchor A");
+    let anchor_b = emit_apple_export_anchor_m(&spec_b, "NvB").expect("anchor B");
+    assert!(anchor_a.contains("dlopen(\"@rpath/NvACore.framework/NvACore\", RTLD_NOW | RTLD_LOCAL)"));
+    assert!(anchor_a.contains("dlsym(handle, \"nv_get_interface\")"));
     assert!(!anchor_a.contains("extern const void"));
-    assert!(anchor_b.contains("dlopen(\"@rpath/NveBCore.framework/NveBCore\", RTLD_NOW | RTLD_LOCAL)"));
-    assert!(anchor_b.contains("dlsym(handle, \"nve_get_interface\")"));
+    assert!(anchor_b.contains("dlopen(\"@rpath/NvBCore.framework/NvBCore\", RTLD_NOW | RTLD_LOCAL)"));
+    assert!(anchor_b.contains("dlsym(handle, \"nv_get_interface\")"));
     assert!(!anchor_b.contains("extern const void"));
 
     // RN ComponentView `.mm` files load distinct `<Mod>Core.framework` binaries via RTLD_LOCAL dlopen + dlsym.
-    let rn_a = generate_export_rn_with_ios_module(&spec_a, &spec_a.views[0], Some("NveA")).expect("rn A");
-    let rn_b = generate_export_rn_with_ios_module(&spec_b, &spec_b.views[0], Some("NveB")).expect("rn B");
-    assert!(rn_a.ios_component_view_mm.content.contains("dlopen(\"@rpath/NveACore.framework/NveACore\", RTLD_NOW | RTLD_LOCAL)"));
-    assert!(rn_a.ios_component_view_mm.content.contains("dlsym(handle, \"nve_get_interface\")"));
-    assert!(!rn_a.ios_component_view_mm.content.contains("extern \"C\" const void* nve_get_interface"));
-    assert!(rn_b.ios_component_view_mm.content.contains("dlopen(\"@rpath/NveBCore.framework/NveBCore\", RTLD_NOW | RTLD_LOCAL)"));
-    assert!(rn_b.ios_component_view_mm.content.contains("dlsym(handle, \"nve_get_interface\")"));
-    assert!(!rn_b.ios_component_view_mm.content.contains("extern \"C\" const void* nve_get_interface"));
+    let rn_a = generate_export_rn_with_ios_module(&spec_a, &spec_a.views[0], Some("NvA")).expect("rn A");
+    let rn_b = generate_export_rn_with_ios_module(&spec_b, &spec_b.views[0], Some("NvB")).expect("rn B");
+    assert!(rn_a.ios_component_view_mm.content.contains("dlopen(\"@rpath/NvACore.framework/NvACore\", RTLD_NOW | RTLD_LOCAL)"));
+    assert!(rn_a.ios_component_view_mm.content.contains("dlsym(handle, \"nv_get_interface\")"));
+    assert!(!rn_a.ios_component_view_mm.content.contains("extern \"C\" const void* nv_get_interface"));
+    assert!(rn_b.ios_component_view_mm.content.contains("dlopen(\"@rpath/NvBCore.framework/NvBCore\", RTLD_NOW | RTLD_LOCAL)"));
+    assert!(rn_b.ios_component_view_mm.content.contains("dlsym(handle, \"nv_get_interface\")"));
+    assert!(!rn_b.ios_component_view_mm.content.contains("extern \"C\" const void* nv_get_interface"));
 
     // Podspec & Package.swift both point at `<Mod>Core.xcframework` (preventing CocoaPods `use_frameworks!` clash).
-    let pod_a = emit_rn_podspec("NveA", "15.1").expect("podspec A");
-    assert!(pod_a.contains("s.vendored_frameworks = \"ios/NveACore.xcframework\""));
-    let pkg_swift_a = emit_nitro_package_swift(&spec_a, "NveA", "16.0").expect("Package.swift A");
+    let pod_a = emit_rn_podspec("NvA", "15.1").expect("podspec A");
+    assert!(pod_a.contains("s.vendored_frameworks = \"ios/NvACore.xcframework\""));
+    let pkg_swift_a = emit_nitro_package_swift(&spec_a, "NvA", "16.0").expect("Package.swift A");
     assert!(pkg_swift_a.contains("path: \"ios/\\(name)Core.xcframework\""));
 
     // Direct `ios_module_name` override on `emit_nitro_json_with_module_name` (no post-hoc serde_json patch).

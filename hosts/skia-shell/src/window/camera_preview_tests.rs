@@ -1,21 +1,21 @@
-//! Regression tests proving `CameraPreviewTable` (`nve.camera.preview`) decodes into its
-//! static `NodeStore` slot across `NVE2` wire frames, renders live `CameraFrameHub` frames
+//! Regression tests proving `CameraPreviewTable` (`nv.camera.preview`) decodes into its
+//! static `NodeStore` slot across `NV02` wire frames, renders live `CameraFrameHub` frames
 //! whether the hub is bound before or after Frame 1, and survives hot-reload replica rebuilds.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
-use nve_camera::{
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
+use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode, CpuFrameDesc,
     ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
-    NveFramePlane,
+    NvFramePlane,
 };
-use nve_camera_skia::CameraFrameHub;
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, Position, Visual};
+use nativeview_camera_skia::CameraFrameHub;
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Position, Visual};
 
 use super::session::new_shell_skia_replica_with_layout;
 use super::{DesktopApp, DesktopHostError, DesktopSession, DesktopSessionTestExt, LayoutEngineChoice};
@@ -126,14 +126,14 @@ fn solid_rgba_lease(source_id: u32, frame_seq: u64, rgba: [u8; 4]) -> ExternalFr
             rotation_deg: 0,
             mirrored: false,
             planes: [
-                NveFramePlane {
+                NvFramePlane {
                     offset: 0,
                     stride_bytes: 16,
                     pixel_stride: 4,
                     _pad: 0,
                 },
-                NveFramePlane::default(),
-                NveFramePlane::default(),
+                NvFramePlane::default(),
+                NvFramePlane::default(),
             ],
         },
         pixels.into_boxed_slice(),

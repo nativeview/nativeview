@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-webview`: Direct-FFI POD control plane, URL validation,
+//! Criterion micro-benchmarks for `nativeview-webview`: Direct-FFI POD control plane, URL validation,
 //! and SSR-bootstrap `WebView` table reads.
 
 #[cfg(target_arch = "wasm32")]
@@ -10,9 +10,9 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::SurfaceToken;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_webview::{
+    use nativeview_abi::SurfaceToken;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_webview::{
         box_web_view_host_ops, validate_webview_url, DirectWebViewClient, MemoryWebView, WebView,
         WebViewBackend, WebViewConfig,
     };
@@ -23,7 +23,7 @@ mod native {
             .create_session(
                 SurfaceToken::NULL,
                 WebViewConfig {
-                    initial_url: "https://nve.dev/docs".into(),
+                    initial_url: "https://nv.dev/docs".into(),
                     allows_back_forward: true,
                     javascript_enabled: true,
                     user_agent: None,
@@ -47,7 +47,7 @@ mod native {
 
         c.bench_function("webview_validate_url_mixed", |b| {
             let samples = [
-                "https://nve.dev/docs/getting-started?tab=rust",
+                "https://nv.dev/docs/getting-started?tab=rust",
                 "  HTTP://example.com/path",
                 "about:blank",
                 "javascript:alert(1)",
@@ -72,7 +72,7 @@ mod native {
         tx.edit::<WebView>(target)
             .session_id(sid)
             .scrollable(true)
-            .initial_url("https://nve.dev/docs");
+            .initial_url("https://nv.dev/docs");
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 

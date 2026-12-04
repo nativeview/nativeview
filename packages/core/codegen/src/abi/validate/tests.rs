@@ -1,12 +1,12 @@
 //! ABI and table validation unit tests.
 
-use nve_abi::InterfaceId;
-use nve_abi::schema::{
+use nativeview_abi::InterfaceId;
+use nativeview_abi::schema::{
     AbiAliasDescriptor, AbiCallbackDescriptor, AbiConstDescriptor, AbiEnumDescriptor,
     AbiFieldDescriptor, AbiFileDescriptor, AbiMethodDescriptor, AbiParamDescriptor,
     AbiRecordDescriptor, AbiStructDescriptor, AbiVtableDescriptor,
 };
-use nve_abi::table::{FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Storage, TableDesc};
+use nativeview_abi::table::{FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Storage, TableDesc};
 
 use super::super::layout::layout_records;
 
@@ -291,8 +291,8 @@ fn enums_void_and_alignment_are_rejected_wherever_they_hide() {
     static OPT_STRUCT: AbiFileDescriptor = file(
         &[],
         &[],
-        &[record("NveStrSlice", &[field("ptr", "*const u8", 0), field("len", "usize", 8)], 16, None)],
-        &[module(&[function(&[param("Option<NveStrSlice>")], "()")])],
+        &[record("NvStrSlice", &[field("ptr", "*const u8", 0), field("len", "usize", 8)], 16, None)],
+        &[module(&[function(&[param("Option<NvStrSlice>")], "()")])],
     );
     rejects(&OPT_STRUCT, "only valid for declared callback typedefs");
     static OPT_FIELD_BAD: AbiFileDescriptor = file(
@@ -362,7 +362,7 @@ fn enums_void_and_alignment_are_rejected_wherever_they_hide() {
 
 const fn table(name: &'static str, fields: &'static [FieldDesc]) -> TableDesc {
     TableDesc {
-        key: nve_hash::Key64::of(name),
+        key: nativeview_hash::Key64::of(name),
         name,
         schema_hash: 0,
         storage: Storage::Sparse,
@@ -398,17 +398,17 @@ const fn u32_field(name: &'static str) -> FieldDesc {
 #[test]
 fn table_names_and_fields_are_valid_in_every_target() {
     static OK_FIELDS: [FieldDesc; 2] = [u32_field("set"), u32_field("get_value")];
-    assert!(super::table(&table("nve.ok_2", &OK_FIELDS)).is_ok());
+    assert!(super::table(&table("nv.ok_2", &OK_FIELDS)).is_ok());
     for bad in [
-        "nve.$x",
-        "nve.Text",
+        "nv.$x",
+        "nv.Text",
         "",
-        "1nve",
-        "nve.te'xt",
-        "nve.",
-        "nve.1x",
-        "nve..x",
-        ".nve",
+        "1nv",
+        "nv.te'xt",
+        "nv.",
+        "nv.1x",
+        "nv..x",
+        ".nv",
     ] {
         let t = table(bad, &[]);
         assert!(super::table(&t).is_err(), "{bad:?} must be rejected");
@@ -429,7 +429,7 @@ fn table_names_and_fields_are_valid_in_every_target() {
         ("schema__hash", "collides with a generated table member"),
     ] {
         let fields = Box::leak(Box::new([u32_field(field)]));
-        let message = super::table(&table("nve.t", fields))
+        let message = super::table(&table("nv.t", fields))
             .map_or_else(|e| e.to_string(), |()| String::new());
         assert!(message.contains(why), "{field}: {message}");
     }
@@ -437,7 +437,7 @@ fn table_names_and_fields_are_valid_in_every_target() {
     // Distinct field names whose target spellings collide.
     for (a, b, spelling) in [("foo_bar", "foo__bar", "fooBar"), ("foo_1", "foo1", "foo1")] {
         let fields = Box::leak(Box::new([u32_field(a), u32_field(b)]));
-        let message = super::table(&table("nve.t", fields))
+        let message = super::table(&table("nv.t", fields))
             .map_or_else(|e| e.to_string(), |()| String::new());
         assert!(
             message.contains(&format!(
@@ -447,10 +447,10 @@ fn table_names_and_fields_are_valid_in_every_target() {
         );
     }
     let segment =
-        super::table(&table("nve.1x", &[])).map_or_else(|e| e.to_string(), |()| String::new());
+        super::table(&table("nv.1x", &[])).map_or_else(|e| e.to_string(), |()| String::new());
     assert!(segment.contains("name segment `1x`"), "{segment}");
     let twice =
-        super::table(&table("nve.t", &TWICE)).map_or_else(|e| e.to_string(), |()| String::new());
+        super::table(&table("nv.t", &TWICE)).map_or_else(|e| e.to_string(), |()| String::new());
     assert!(twice.contains("declared twice"), "{twice}");
 
     // Constant `GENERATED_TABLE_MEMBERS` table and allocation-free `push_snake_camel` stay exact.

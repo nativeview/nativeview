@@ -7,15 +7,15 @@
 //! - Cross-backend Software (`push_mul`) vs CPU Skia (`save_layer_alpha_f`) group opacity semantics
 //! - `z_index` on containers with children + 0-churn in-place `CompositeOnly` reorder.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::wire::{Op, WireDecoder, MAGIC, VERSION};
-use nve_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba};
-use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::wire::{Op, WireDecoder, MAGIC, VERSION};
+use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba};
+use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     Display, FlexDirection, Interaction, Layout, Overflow, Position, StateRules, Transform, Visual,
 };
-use nve_tables::{RowPatch, StylePatchExt};
+use nativeview_tables::{RowPatch, StylePatchExt};
 
 use super::tests::assert_scene_matches_fresh_display_list;
 use crate::retained::SceneDirtyKind;

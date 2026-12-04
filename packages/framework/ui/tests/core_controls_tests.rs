@@ -8,12 +8,12 @@ use common::UiHarness;
 use dioxus_core::Element;
 use dioxus_core_macro::component;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{InteractionEvent, NodeId};
-use nve_dioxus::prelude::*;
-use nve_dioxus::rsx;
-use nve_text_input::TextInput;
-use nve_tables::LayoutDirection;
-use nve_ui::{
+use nativeview_abi::{InteractionEvent, NodeId};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::rsx;
+use nativeview_text_input::TextInput;
+use nativeview_tables::LayoutDirection;
+use nativeview_ui::{
     encode_form_draft, Button, Checkbox, CheckboxState, Form, FormController, FormDraftStorage,
     ListOption, MemoryFormDraftStorage, RadioGroup, RangeSlider, Slider, Theme, ThemeProvider,
 };

@@ -4,14 +4,14 @@
 //! sends one target-only `Custom { name: "close" }` to `LaidOutScene::close_request_target`.
 //! Both use reused scratch batches (zero steady-state allocations).
 
-use nve_abi::{DispatchResult, ValidatedEvents};
-use nve_engine::ext::input::{annotate_pointer_norms, needs_pointer_norms};
+use nativeview_abi::{DispatchResult, ValidatedEvents};
+use nativeview_engine::ext::input::{annotate_pointer_norms, needs_pointer_norms};
 
 use crate::state::RuntimeInner;
 
 impl RuntimeInner {
     /// Dispatches `events` into the attached app (pointer norms annotated once for every
-    /// NVE-layout host; a batch without un-normed pointer events is not copied), then routes its
+    /// NV-layout host; a batch without un-normed pointer events is not copied), then routes its
     /// close request, if any. Returns `true` when either dispatch dirtied app state.
     pub(crate) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         if self.app.is_none() || self.state.scene.is_none() || !needs_pointer_norms(events) {

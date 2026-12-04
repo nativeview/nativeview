@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::EventEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::EventEnum)]
 #[repr(u8)]
 enum TooManyEvents {
     E0, E1, E2, E3, E4, E5, E6, E7,

@@ -11,7 +11,7 @@ use core::fmt;
 
 use http::header::{AUTHORIZATION, COOKIE};
 use http::{HeaderMap, HeaderValue};
-use nve_rpc::{BoxFuture, MaybeSend, MaybeSync, RpcStatus, TransportError};
+use nativeview_rpc::{BoxFuture, MaybeSend, MaybeSync, RpcStatus, TransportError};
 
 /// Parsed authentication credential extracted from an incoming HTTP request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +122,7 @@ fn trim_ascii_ows(mut bytes: &[u8]) -> &[u8] {
 
 /// Builds a validated `Authorization: Bearer <token>` header value shared across transports.
 pub fn make_bearer_header(token: &str) -> Result<HeaderValue, TransportError> {
-    nve_rpc::validate_bearer_token(token)?;
+    nativeview_rpc::validate_bearer_token(token)?;
     let mut s = String::with_capacity(7 + token.len());
     s.push_str("Bearer ");
     s.push_str(token);

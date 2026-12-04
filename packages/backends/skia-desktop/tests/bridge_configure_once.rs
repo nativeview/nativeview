@@ -7,15 +7,15 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
-use nve_backend_skia_desktop::{
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopApp, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
     DesktopSession, DesktopWindowHost, LayoutEngineChoice, ShellSkiaBackend,
 };
-use nve_engine::{Frame0Meta, Viewport};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-use nve_tables::tables::{register_core_tables, Layout, Visual};
+use nativeview_engine::{Frame0Meta, Viewport};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_tables::tables::{register_core_tables, Layout, Visual};
 
 struct CountingBridge {
     core: Arc<CoreHostServices>,
@@ -99,7 +99,7 @@ impl TempDir {
     fn new(prefix: &str) -> Self {
         let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "nve_skia_desktop_{prefix}_{}_{seq}",
+            "nv_skia_desktop_{prefix}_{}_{seq}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create temp test dir");
@@ -120,11 +120,11 @@ use std::ffi::c_void;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveBufferSlice { pub ptr: *const u8, pub len: usize }
+pub struct NvBufferSlice { pub ptr: *const u8, pub len: usize }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveEventBatch {
+pub struct NvEventBatch {
     pub events: *const c_void,
     pub bytes: *const u8,
     pub event_count: u32,
@@ -132,27 +132,27 @@ pub struct NveEventBatch {
 }
 
 #[repr(C)]
-pub struct NveSurfaceApi {
+pub struct NvSurfaceApi {
     pub create: unsafe extern "C" fn(u32) -> *mut c_void,
     pub destroy: unsafe extern "C" fn(*mut c_void),
-    pub render: unsafe extern "C" fn(*mut c_void, u64) -> NveBufferSlice,
-    pub dispatch_events: unsafe extern "C" fn(*mut c_void, NveEventBatch) -> u32,
+    pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
+    pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
 }
 
 unsafe extern "C" fn create(_sid: u32) -> *mut c_void { Box::into_raw(Box::new(1u8)) as *mut c_void }
 unsafe extern "C" fn destroy(h: *mut c_void) {
     if !h.is_null() { let _ = unsafe { Box::from_raw(h as *mut u8) }; }
 }
-unsafe extern "C" fn render(_h: *mut c_void, _fid: u64) -> NveBufferSlice {
-    NveBufferSlice { ptr: std::ptr::null(), len: 0 }
+unsafe extern "C" fn render(_h: *mut c_void, _fid: u64) -> NvBufferSlice {
+    NvBufferSlice { ptr: std::ptr::null(), len: 0 }
 }
-unsafe extern "C" fn dispatch_events(_h: *mut c_void, _b: NveEventBatch) -> u32 { 0 }
+unsafe extern "C" fn dispatch_events(_h: *mut c_void, _b: NvEventBatch) -> u32 { 0 }
 
-static SURFACE_API: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
+static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
-    if id == 1 { &SURFACE_API as *const NveSurfaceApi as *const c_void } else { std::ptr::null() }
+pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
+    if id == 1 { &SURFACE_API as *const NvSurfaceApi as *const c_void } else { std::ptr::null() }
 }
 "#;
     std::fs::write(&src_path, src).expect("write stub cdylib source");
@@ -239,7 +239,7 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
     );
 
     // 2. Frame-0 prewarmed path.
-    let frame0_path = dir.0.join("frame0.nve2");
+    let frame0_path = dir.0.join("frame0.nv02");
     let mut seed = DesktopSession::new(
         StubApp::new(),
         SurfaceId::ROOT,
@@ -253,7 +253,7 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
     );
     seed.ingest_frame().expect("seed frame");
     seed.save_frame0(&frame0_path, Frame0Meta::default_core())
-        .expect("save frame0.nve2");
+        .expect("save frame0.nv02");
 
     let (warm_bridge, warm_count) = CountingBridge::new();
     let warm_opts = DesktopPreviewOptions {

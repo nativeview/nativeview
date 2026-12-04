@@ -2,14 +2,14 @@ plugins {
     id("com.android.application") version "8.8.2"
 }
 
-val extraJniLibsDir: String? = providers.gradleProperty("nveJniLibsDir").orNull
+val extraJniLibsDir: String? = providers.gradleProperty("nvJniLibsDir").orNull
 
 android {
-    namespace = "dev.nve.widgets.demo"
+    namespace = "io.github.nativeview.widgets.demo"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.nve.widgets.demo"
+        applicationId = "io.github.nativeview.widgets.demo"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
@@ -33,8 +33,8 @@ android {
 }
 
 dependencies {
-    implementation("dev.nve:nve-host-java")
-    implementation("dev.nve:nve-widgets-android")
+    implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-widgets-android")
 }
 
 tasks.withType<JavaCompile>().configureEach {

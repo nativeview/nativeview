@@ -1,17 +1,17 @@
-# `nve-accessibility`
+# `nativeview-accessibility`
 
 Platform-agnostic AccessKit accessibility tree builder, incremental `ChangeSet` diff engine, and
-assistive-technology action translator over [`nve_store::NodeStore`].
+assistive-technology action translator over [`nativeview_store::NodeStore`].
 
 Zero dependency on `winit`, `skia-safe`, or `dioxus-core`: desktop hosts (`hosts/skia-shell` via
 `accesskit_winit`, `hosts/windows-shell` via `accesskit_windows`, and headless test harnesses)
 share the same tree projection and epoch-guarded action routing.
 
 ```rust
-use nve_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
 
 struct StaticGeo;
 impl A11yGeometryProvider for StaticGeo {

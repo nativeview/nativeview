@@ -10,12 +10,12 @@
 
 pub(crate) mod direct;
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, Rgba};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore, Rgba};
 use skia_safe::{Canvas, ClipOp, Matrix, Paint, Picture, PictureRecorder, Rect};
 
 use super::renderer_cache::{MAX_SKIA_PLUGIN_BYTES, MAX_SKIA_PLUGINS};
-use nve_store::lru::{FastBuildHasher, SlabLru};
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use std::cell::RefCell;
 
 use crate::table_system::{

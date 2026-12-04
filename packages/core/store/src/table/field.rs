@@ -2,11 +2,11 @@
 
 use core::marker::PhantomData;
 
-use nve_abi::table::{FieldKind, OptEncoding, PackKind, ValueSetDesc, Word, NO_VAL_WORD};
+use nativeview_abi::table::{FieldKind, OptEncoding, PackKind, ValueSetDesc, Word, NO_VAL_WORD};
 
 use crate::resource::FlatResource;
 use crate::row::{RowRef, RowWriter};
-use crate::table::NveTable;
+use crate::table::NvTable;
 use crate::value::{Rgba, WordValue};
 
 /// Marker field type: a UTF-8 string stored as two words `{ offset, len }` in the text arena.
@@ -16,7 +16,7 @@ pub struct Str;
 /// Marker field type: a `ResourceId` word referencing a deduplicated flat-word blob of type `R`.
 pub struct Res<R: FlatResource>(PhantomData<fn() -> R>);
 
-/// Field type metadata consumed by `#[derive(NveTable)]` and compile-time `pack_table`.
+/// Field type metadata consumed by `#[derive(NvTable)]` and compile-time `pack_table`.
 pub trait TableField {
     const KIND: FieldKind;
     /// Optionality & bit-encoding discriminator hashed into `TableDesc::schema_hash`.
@@ -307,7 +307,7 @@ impl<T, V> Clone for Prop<T, V> {
 impl<T, V> Copy for Prop<T, V> {}
 
 impl<T, V> Prop<T, V> {
-    /// Bitmask in word `0` (`__explicit`) for an `#[nve_table(inherited)]` field, or `0` on
+    /// Bitmask in word `0` (`__explicit`) for an `#[nv_table(inherited)]` field, or `0` on
     /// non-inherited tables.
     #[inline(always)]
     pub const fn explicit_mask(self) -> u32 {
@@ -319,7 +319,7 @@ impl<T, V> Prop<T, V> {
     }
 }
 
-impl<T: NveTable, V: ScalarField> Prop<T, V> {
+impl<T: NvTable, V: ScalarField> Prop<T, V> {
     /// Constructs a scalar property handle for `T`.
     ///
     /// # Safety
@@ -358,7 +358,7 @@ impl<T: NveTable, V: ScalarField> Prop<T, V> {
         }
     }
 
-    /// Attaches inherited explicit-bit metadata for `#[nve_table(inherited)]` tables.
+    /// Attaches inherited explicit-bit metadata for `#[nv_table(inherited)]` tables.
     ///
     /// # Safety
     ///
@@ -420,7 +420,7 @@ impl<T> Clone for StrProp<T> {
 }
 impl<T> Copy for StrProp<T> {}
 
-impl<T: NveTable> StrProp<T> {
+impl<T: NvTable> StrProp<T> {
     /// Constructs a string property handle for `T`.
     ///
     /// # Safety
@@ -437,7 +437,7 @@ impl<T: NveTable> StrProp<T> {
         }
     }
 
-    /// Attaches inherited explicit-bit metadata for `#[nve_table(inherited)]` tables.
+    /// Attaches inherited explicit-bit metadata for `#[nv_table(inherited)]` tables.
     ///
     /// # Safety
     ///
@@ -473,7 +473,7 @@ impl<T, R> Clone for ResProp<T, R> {
 }
 impl<T, R> Copy for ResProp<T, R> {}
 
-impl<T: NveTable, R: FlatResource> ResProp<T, R> {
+impl<T: NvTable, R: FlatResource> ResProp<T, R> {
     /// Constructs a resource property handle for `T`.
     ///
     /// # Safety
@@ -490,7 +490,7 @@ impl<T: NveTable, R: FlatResource> ResProp<T, R> {
         }
     }
 
-    /// Attaches inherited explicit-bit metadata for `#[nve_table(inherited)]` tables.
+    /// Attaches inherited explicit-bit metadata for `#[nv_table(inherited)]` tables.
     ///
     /// # Safety
     ///

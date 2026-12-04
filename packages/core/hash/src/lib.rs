@@ -1,4 +1,4 @@
-//! Canonical zero-dependency, `no_std`, 100% safe **XXH64** for every NVE crate and host.
+//! Canonical zero-dependency, `no_std`, 100% safe **XXH64** for every NV crate and host.
 //!
 //! - [`xxh64`] is a `const fn`: table keys, schema hashes, interface ids and static string keys are
 //!   baked at compile time (`const KEY: Key64 = Key64::of("com.acme.map_view");`) and resolve to
@@ -7,7 +7,7 @@
 //!   persisted snapshots).
 //! - [`Key64`] splits into `(lo, hi)` `u32` halves so Dart-web / JavaScript hosts (53-bit safe
 //!   integers) compare keys without `BigInt`. The host ports live in the static
-//!   `packages/core/host-*` runtimes, checked against golden vectors `nve codegen abi` generates
+//!   `packages/core/host-*` runtimes, checked against golden vectors `nv codegen abi` generates
 //!   from this crate.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -143,7 +143,7 @@ pub const fn const_id(name: &str) -> u64 {
 pub struct Key64(pub u64);
 
 impl Key64 {
-    /// Key of a reverse-DNS or plain name, e.g. `Key64::of("nve.visual")`.
+    /// Key of a reverse-DNS or plain name, e.g. `Key64::of("nv.visual")`.
     #[inline]
     pub const fn of(name: &str) -> Self {
         Self(const_id(name))

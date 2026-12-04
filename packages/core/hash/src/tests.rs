@@ -8,7 +8,7 @@ const XXH64_PRIME1: u64 = PRIME1;
 
 // Compile-time evaluation is part of the contract: these must stay `const`.
 const EMPTY: u64 = xxh64(b"", 0);
-const KEY: Key64 = Key64::of("nve.visual");
+const KEY: Key64 = Key64::of("nv.visual");
 const STREAMED: u64 = {
     let mut h = Xxh64Hasher::new(7);
     h.update(b"0123456789abcdef0123456789");
@@ -42,7 +42,7 @@ fn update_f32_collapses_zero_signs_and_non_finite_values() {
 #[test]
 fn const_evaluation_matches_runtime() {
     assert_eq!(EMPTY, 0xEF46_DB37_51D8_E999);
-    assert_eq!(KEY.0, xxh64(std::hint::black_box(b"nve.visual"), 0));
+    assert_eq!(KEY.0, xxh64(std::hint::black_box(b"nv.visual"), 0));
     assert_eq!(Key64::from_halves(KEY.lo(), KEY.hi()), KEY);
     assert_eq!(const_id("abc"), 0x44BC_2CF5_AD77_0999);
     assert_eq!(

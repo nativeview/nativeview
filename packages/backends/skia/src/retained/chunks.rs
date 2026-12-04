@@ -4,11 +4,11 @@
 //! node's own `base_rect`, so scrolling ancestors, moving siblings, or animating transforms and
 //! opacity never re-emit any paint op.
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, Rgba};
-use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::{Display, Position};
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, Rgba};
+use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::tables::{Display, Position};
 
 use super::paragraph_arena::SceneParagraph;
 use super::property_tree::ChunkIdx;

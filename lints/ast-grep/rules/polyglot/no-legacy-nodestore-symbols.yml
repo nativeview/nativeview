@@ -1,6 +1,6 @@
 # [INV:no-legacy-nodestore-symbols]
-# Polyglot legacy NodeStore-era host/component symbol bans (synced with `nve-arch-invariants`):
-# `NVE_HOST_CLASS_*`, `ComponentKind`, `RenderSink`, `RawPropValue`, `RawStyleProps`,
+# Polyglot legacy NodeStore-era host/component symbol bans (synced with `nativeview-arch-invariants`):
+# `NV_HOST_CLASS_*`, `ComponentKind`, `RenderSink`, `RawPropValue`, `RawStyleProps`,
 # `NativeViewSpec`, `BatchSink`, `ExtensionUpdate`, `SetRawProp`, `ErasedExtension`.
 
 id: no-legacy-nodestore-symbols-rust
@@ -21,7 +21,7 @@ rule:
   any:
     - kind: identifier
     - kind: type_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
   not:
     matches: rust-in-test-code
 ---
@@ -41,7 +41,7 @@ rule:
     - kind: type_identifier
     - kind: field_identifier
     - kind: namespace_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-c
 language: c
@@ -58,7 +58,7 @@ rule:
     - kind: identifier
     - kind: type_identifier
     - kind: field_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-typescript
 language: typescript
@@ -75,7 +75,7 @@ rule:
     - kind: property_identifier
     - kind: shorthand_property_identifier
     - kind: shorthand_property_identifier_pattern
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-tsx
 language: tsx
@@ -92,7 +92,7 @@ rule:
     - kind: property_identifier
     - kind: shorthand_property_identifier
     - kind: shorthand_property_identifier_pattern
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-javascript
 language: javascript
@@ -108,7 +108,7 @@ rule:
     - kind: property_identifier
     - kind: shorthand_property_identifier
     - kind: shorthand_property_identifier_pattern
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-swift
 language: swift
@@ -122,7 +122,7 @@ rule:
   any:
     - kind: simple_identifier
     - kind: type_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-kotlin
 language: kotlin
@@ -137,7 +137,7 @@ rule:
   any:
     - kind: simple_identifier
     - kind: type_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-dart
 language: dart
@@ -151,7 +151,7 @@ rule:
   any:
     - kind: identifier
     - kind: type_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
 ---
 id: no-legacy-nodestore-symbols-java
 language: java
@@ -160,11 +160,11 @@ message: "Legacy NodeStore symbol is banned [stage: PostNodeStore]; migrate to t
 note: "[stage: PostNodeStore] Enforced as `error` immediately because `main` has 0 violations."
 ignores:
   - "**/*.generated.*"
-  - "**/dev/nve/host/generated/**"
+  - "**/io/github/nativeview/host/generated/**"
   - "**/src/test/**"
   - "**/src/androidTest/**"
 rule:
   any:
     - kind: identifier
     - kind: type_identifier
-  regex: '^(?:NVE_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'
+  regex: '^(?:NV_HOST_CLASS_.*|ComponentKind|RenderSink|RawPropValue|RawStyleProps|NativeViewSpec|BatchSink|ExtensionUpdate|SetRawProp|ErasedExtension)$'

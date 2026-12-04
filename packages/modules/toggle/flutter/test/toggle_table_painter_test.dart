@@ -1,12 +1,12 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_toggle_flutter/nve_toggle_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart';
 
 final _toggleShape = TableShape(ToggleTable.key, ToggleTable.words, !ToggleTable.dense, ToggleTable.defaults);
 
-NveSceneTree _toggleScene({
+NvSceneTree _toggleScene({
   bool checked = false,
   bool disabled = false,
   int? tint,
@@ -39,18 +39,18 @@ NveSceneTree _toggleScene({
   }
   if (withDisplayNoneChild) {
     final hiddenBox = b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: node);
-    b.boxKind(hiddenBox, nveBoxKindNone);
+    b.boxKind(hiddenBox, nvBoxKindNone);
   }
   if (withHiddenInputChild) {
     final hidden = b.node(Rect.zero, parent: node);
-    b.boxKind(hidden, nveBoxKindNone);
+    b.boxKind(hidden, nvBoxKindNone);
   }
   return b.tree();
 }
 
 void main() {
   test('checked vs unchecked, default tint, and disabled paint exact track color and thumb side', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveToggleTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvToggleTablePainter()]);
 
     final offPx = await rasterize(100, 50, (c) {
       final saves = c.getSaveCount();
@@ -82,7 +82,7 @@ void main() {
   });
 
   test('defers on visual or inline children, ignores display:none and hidden input children', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveToggleTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvToggleTablePainter()]);
 
     final deferredPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, withVisualChild: true), Offset.zero);
@@ -121,7 +121,7 @@ void main() {
     expect(pixelAt(emptyPx, 100, 50, 25).$4, 0);
 
     // Unregistered painter renders nothing.
-    final bare = NveScenePainter();
+    final bare = NvScenePainter();
     final barePx = await rasterize(100, 50, (c) => bare.paint(c, _toggleScene(checked: true), Offset.zero));
     expect(pixelAt(barePx, 100, 50, 25).$4, 0);
     bare.dispose();

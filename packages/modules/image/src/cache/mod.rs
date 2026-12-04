@@ -16,7 +16,7 @@ use std::fmt;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
-use nve_abi::{xxh64, ColorRgba, Xxh64Hasher};
+use nativeview_abi::{xxh64, ColorRgba, Xxh64Hasher};
 
 pub use data_uri::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
@@ -29,7 +29,7 @@ pub use crate::policy::{
     FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX,
     SYNC_INLINE_DECODE_MAX_BYTES,
 };
-pub use nve_media_fit::{
+pub use nativeview_media_fit::{
     compute_placement, compute_placement_scaled, compute_scaled_dimensions, ImagePlacement,
 };
 pub use png::{decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png, peek_png_dimensions};
@@ -52,7 +52,7 @@ static NEXT_DECODED_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub(crate) fn next_decoded_image_id() -> u64 {
-    nve_store::next_nonzero_u64(&NEXT_DECODED_IMAGE_ID)
+    nativeview_store::next_nonzero_u64(&NEXT_DECODED_IMAGE_ID)
 }
 
 /// Request-key bucket for a source whose natural dimensions are still unknown: every such request
@@ -73,7 +73,7 @@ pub struct DecodeGeneration(pub u64);
 
 /// Controls whether cold `draw_image_cached` misses decode off-thread or synchronously.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum DecodeMode {
     /// Off-thread async decode whenever a wake sink is installed; synchronous streaming-downscale
     /// decode for headless / 1-frame screenshot callers without a wake sink.
@@ -213,14 +213,14 @@ pub fn image_key_hash(src: &str, bucket_px: u16) -> ImageKeyHash {
 }
 
 /// Formats a zero-allocation deterministic content-addressed key for inline `ImageSrc::EncodedBytes`
-/// into caller-provided stack buffer `buf` (`"nve-res://enc/<16-hex>-<len>"`).
+/// into caller-provided stack buffer `buf` (`"nv-res://enc/<16-hex>-<len>"`).
 pub fn format_encoded_bytes_key<'a>(bytes: &[u8], buf: &'a mut [u8; 48]) -> &'a str {
     use std::io::Write;
     let hash = xxh64(bytes, 0);
     let mut cur = std::io::Cursor::new(&mut buf[..]);
-    let _ = write!(cur, "nve-res://enc/{hash:016x}-{}", bytes.len());
+    let _ = write!(cur, "nv-res://enc/{hash:016x}-{}", bytes.len());
     let len = cur.position() as usize;
-    std::str::from_utf8(&buf[..len]).unwrap_or("nve-res://enc/0")
+    std::str::from_utf8(&buf[..len]).unwrap_or("nv-res://enc/0")
 }
 
 static SHARED_IMAGE_CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

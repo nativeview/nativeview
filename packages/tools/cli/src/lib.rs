@@ -1,6 +1,6 @@
-//! Reusable library exports for `nve-cli`: remote `nve pair` host-capability [`pair_host`]
-//! forwarding for integration and E2E testing, and the [`policy_registry`] of `nve_policy!`
-//! families `nve codegen abi` renders (shared with `nve-arch-invariants`).
+//! Reusable library exports for `nativeview-cli`: remote `nv pair` host-capability [`pair_host`]
+//! forwarding for integration and E2E testing, and the [`policy_registry`] of `nv_policy!`
+//! families `nv codegen abi` renders (shared with `nativeview-arch-invariants`).
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod manifest;

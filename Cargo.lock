@@ -2732,6 +2732,2375 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-abi"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi-macros",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "rustc-hash",
+ "serde",
+ "trybuild",
+]
+
+[[package]]
+name = "nativeview-abi-macros"
+version = "0.1.0"
+
+[[package]]
+name = "nativeview-accessibility"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+]
+
+[[package]]
+name = "nativeview-accessibility-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-accessibility-windows"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "accesskit_windows",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+]
+
+[[package]]
+name = "nativeview-adaptive-paint"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "nativeview-abi",
+ "nativeview-dioxus",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-app-scene"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-app-scene",
+ "nativeview-codec",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-interop",
+ "nativeview-module-build",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-app-scene-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-app-scene",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-arch-invariants"
+version = "0.1.0"
+dependencies = [
+ "guppy",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-cli",
+ "nativeview-codegen",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-golden",
+ "nativeview-hash",
+ "nativeview-layout",
+ "nativeview-layout-yoga",
+ "nativeview-progress-schema",
+ "nativeview-scaffold",
+ "nativeview-shortcuts",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-ui",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 2.0.119",
+ "toml",
+]
+
+[[package]]
+name = "nativeview-backend-headless"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-backend-skia"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "base64",
+ "block2 0.6.2",
+ "cosmic-text",
+ "criterion",
+ "flate2",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-golden",
+ "nativeview-layout",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit 0.3.2",
+ "raw-window-handle",
+ "skia-safe",
+ "unicode-segmentation",
+ "windows",
+]
+
+[[package]]
+name = "nativeview-backend-skia-desktop"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "crossbeam-channel",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-wire",
+ "skia-safe",
+ "softbuffer",
+ "tungstenite",
+ "winit",
+]
+
+[[package]]
+name = "nativeview-backend-web"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-backend-web-runtime"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-wire-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-bench"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-canvas",
+ "nativeview-canvas-skia",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-layout-yoga",
+ "nativeview-motion",
+ "nativeview-runtime",
+ "nativeview-shortcuts",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-svg-skia",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nativeview-bench-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nativeview-blur"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-blur-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-web",
+ "nativeview-blur",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-camera"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-camera",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-media-fit",
+ "nativeview-module-build",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-test-support",
+ "serde",
+]
+
+[[package]]
+name = "nativeview-camera-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-camera",
+ "nativeview-engine",
+ "nativeview-media-fit",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-camera-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-camera",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-store",
+ "nativeview-test-support",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-canvas"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-canvas-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-canvas",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-canvas-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-canvas",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-store",
+ "nativeview-tables",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-charts"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-charts-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-charts",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-charts-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-charts",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-cli"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "criterion",
+ "crossbeam-channel",
+ "dioxus-core",
+ "nativeview-abi",
+ "nativeview-adaptive-paint",
+ "nativeview-app-scene",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-bench-schema",
+ "nativeview-blur",
+ "nativeview-camera",
+ "nativeview-canvas",
+ "nativeview-charts",
+ "nativeview-clipboard",
+ "nativeview-codegen",
+ "nativeview-date-text",
+ "nativeview-desktop-menu",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-filesystem",
+ "nativeview-gauge",
+ "nativeview-haptics",
+ "nativeview-image",
+ "nativeview-layout",
+ "nativeview-linking",
+ "nativeview-mdx",
+ "nativeview-media-fit",
+ "nativeview-progress",
+ "nativeview-progress-schema",
+ "nativeview-runtime",
+ "nativeview-scaffold",
+ "nativeview-secure-store",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-toggle",
+ "nativeview-video",
+ "nativeview-webview",
+ "nativeview-widgets",
+ "nativeview-wire",
+ "notify",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tungstenite",
+]
+
+[[package]]
+name = "nativeview-clipboard"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "libc",
+ "nativeview-abi",
+ "nativeview-clipboard",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-test-support",
+ "wayland-backend",
+ "wayland-client",
+ "x11rb",
+]
+
+[[package]]
+name = "nativeview-clipboard-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-clipboard",
+ "nativeview-host-services",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-codec"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi-macros",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-codegen"
+version = "0.1.0"
+dependencies = [
+ "askama",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-host-services",
+ "nativeview-hybrid-spec",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "serde",
+ "syn 2.0.119",
+ "toml",
+]
+
+[[package]]
+name = "nativeview-date-text"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-date-text-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-date-text",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-date-text-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-backend-web",
+ "nativeview-date-text",
+ "nativeview-engine",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-desktop-menu"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-desktop-menu",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-desktop-menu-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-desktop-menu",
+ "nativeview-host-services",
+]
+
+[[package]]
+name = "nativeview-dioxus"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-dioxus-macros",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-dioxus-macros"
+version = "0.1.0"
+
+[[package]]
+name = "nativeview-docs"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-accessibility-web",
+ "nativeview-backend-headless",
+ "nativeview-backend-web",
+ "nativeview-clipboard",
+ "nativeview-dioxus",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-linking",
+ "nativeview-linking-web",
+ "nativeview-mdx",
+ "nativeview-router",
+ "nativeview-store",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+]
+
+[[package]]
+name = "nativeview-docs-site"
+version = "0.1.0"
+dependencies = [
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-accessibility-web",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-bench-schema",
+ "nativeview-canvas",
+ "nativeview-canvas-skia",
+ "nativeview-canvas-web",
+ "nativeview-charts",
+ "nativeview-charts-web",
+ "nativeview-clipboard",
+ "nativeview-clipboard-web",
+ "nativeview-dioxus",
+ "nativeview-docs",
+ "nativeview-engine",
+ "nativeview-example-kitchen-sink",
+ "nativeview-gauge-web",
+ "nativeview-host-services",
+ "nativeview-image",
+ "nativeview-image-skia",
+ "nativeview-image-web",
+ "nativeview-interop",
+ "nativeview-island",
+ "nativeview-island-web",
+ "nativeview-linking",
+ "nativeview-linking-web",
+ "nativeview-mdx",
+ "nativeview-progress-schema",
+ "nativeview-progress-web",
+ "nativeview-router",
+ "nativeview-shortcuts-web",
+ "nativeview-store",
+ "nativeview-studio-workspace",
+ "nativeview-svg-web",
+ "nativeview-system-env",
+ "nativeview-system-env-web",
+ "nativeview-tables",
+ "nativeview-text-input",
+ "nativeview-text-input-skia",
+ "nativeview-text-input-web",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-embed-card"
+version = "0.1.0"
+dependencies = [
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-backend-web",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-hybrid-macros",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-svg-web",
+ "nativeview-tables",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-engine"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "libc",
+ "libloading 0.9.1",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "nativeview-example-issues-api"
+version = "0.1.0"
+dependencies = [
+ "minicbor",
+ "nativeview-rpc",
+]
+
+[[package]]
+name = "nativeview-example-issues-client"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-accessibility-web",
+ "nativeview-backend-web",
+ "nativeview-dioxus",
+ "nativeview-example-issues-api",
+ "nativeview-http-web",
+ "nativeview-image-web",
+ "nativeview-linking-web",
+ "nativeview-query",
+ "nativeview-query-dioxus",
+ "nativeview-rpc",
+ "nativeview-text-input-web",
+ "nativeview-ui",
+ "nativeview-web-html-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-example-issues-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-canvas",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-example-issues-api",
+ "nativeview-example-issues-client",
+ "nativeview-http-hyper",
+ "nativeview-query",
+ "nativeview-query-dioxus",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-ssr",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-shell",
+ "tokio",
+ "tower-service",
+]
+
+[[package]]
+name = "nativeview-example-issues-wasip2"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "minicbor",
+ "nativeview-example-issues-api",
+ "nativeview-http-wasip2",
+ "nativeview-rpc",
+ "nativeview-server",
+]
+
+[[package]]
+name = "nativeview-example-kitchen-sink"
+version = "0.1.0"
+dependencies = [
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-accessibility-web",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-camera",
+ "nativeview-camera-web",
+ "nativeview-canvas",
+ "nativeview-canvas-skia",
+ "nativeview-canvas-web",
+ "nativeview-desktop-menu",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-i18n",
+ "nativeview-image-skia",
+ "nativeview-image-web",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-layout-yoga",
+ "nativeview-linking-web",
+ "nativeview-motion",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-svg-macros",
+ "nativeview-svg-skia",
+ "nativeview-svg-web",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-text-input-skia",
+ "nativeview-text-input-web",
+ "nativeview-tv",
+ "nativeview-tv-web",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-filesystem"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-filesystem",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-gauge"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-gauge-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-gauge-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-store",
+ "nativeview-tables",
+]
+
+[[package]]
+name = "nativeview-golden"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-test-support",
+ "png",
+]
+
+[[package]]
+name = "nativeview-haptics"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-haptics",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-haptics-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-haptics",
+ "nativeview-host-services",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-hash"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-host-fixtures"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-canvas",
+ "nativeview-clipboard",
+ "nativeview-engine",
+ "nativeview-filesystem",
+ "nativeview-haptics",
+ "nativeview-image",
+ "nativeview-linking",
+ "nativeview-secure-store",
+ "nativeview-store",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-text-input",
+]
+
+[[package]]
+name = "nativeview-host-services"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-interop",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-http-hyper"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "criterion",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "minicbor",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-test-support",
+ "tokio",
+ "tower-service",
+]
+
+[[package]]
+name = "nativeview-http-wasip2"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "http",
+ "minicbor",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-test-support",
+ "wasip2",
+]
+
+[[package]]
+name = "nativeview-http-web"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "js-sys",
+ "nativeview-query",
+ "nativeview-rpc",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-hybrid-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-hybrid-spec",
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-hybrid-spec"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-i18n"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-image"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "criterion",
+ "flate2",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-media-fit",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-image-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "flate2",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-image",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-image-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-image",
+ "nativeview-store",
+ "nativeview-tables",
+]
+
+[[package]]
+name = "nativeview-inspector"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-layout",
+]
+
+[[package]]
+name = "nativeview-inspector-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-inspector",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-inspector-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-inspector",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-interop"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "serde",
+]
+
+[[package]]
+name = "nativeview-island"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-island-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-island",
+ "nativeview-store",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-layout"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "taffy",
+]
+
+[[package]]
+name = "nativeview-layout-yoga"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-linking"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-linking",
+ "nativeview-module-build",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-linking-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-linking",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-mdx"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-island",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-media-fit"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-store",
+ "serde",
+]
+
+[[package]]
+name = "nativeview-module-build"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "criterion",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-motion"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-motion-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-motion",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-motion-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-motion",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-progress"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-progress-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nativeview-progress-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-skia",
+ "nativeview-progress",
+ "nativeview-store",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-progress-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-progress",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-query"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "minicbor",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-rpc",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-query-dioxus"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-dioxus",
+ "nativeview-query",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-text-input-web",
+ "nativeview-timer",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+]
+
+[[package]]
+name = "nativeview-resources"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-router"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-codec",
+ "nativeview-dioxus",
+ "nativeview-interop",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-rpc"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "minicbor",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nativeview-rpc-wire"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "http",
+ "minicbor",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-http-hyper",
+ "nativeview-query",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-test-support",
+ "nativeview-wire",
+ "nativeview-wire-core",
+ "tokio",
+]
+
+[[package]]
+name = "nativeview-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-wire",
+ "tokio",
+]
+
+[[package]]
+name = "nativeview-scaffold"
+version = "0.1.0"
+dependencies = [
+ "nativeview-progress-schema",
+]
+
+[[package]]
+name = "nativeview-secure-store"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-secure-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "http",
+ "minicbor",
+ "nativeview-rpc",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-shortcuts"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-shortcuts-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-shortcuts",
+ "nativeview-store",
+ "nativeview-test-support",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-skia-shell"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "accesskit_winit",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-app-scene",
+ "nativeview-backend-skia",
+ "nativeview-backend-skia-desktop",
+ "nativeview-camera",
+ "nativeview-camera-skia",
+ "nativeview-canvas",
+ "nativeview-canvas-skia",
+ "nativeview-charts-skia",
+ "nativeview-clipboard",
+ "nativeview-desktop-menu",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-example-kitchen-sink",
+ "nativeview-filesystem",
+ "nativeview-gauge-skia",
+ "nativeview-haptics",
+ "nativeview-host-services",
+ "nativeview-image-skia",
+ "nativeview-inspector-skia",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-layout-yoga",
+ "nativeview-linking",
+ "nativeview-motion-skia",
+ "nativeview-progress-skia",
+ "nativeview-runtime",
+ "nativeview-secure-store",
+ "nativeview-store",
+ "nativeview-svg-skia",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-text-input",
+ "nativeview-text-input-skia",
+ "nativeview-wire",
+ "tungstenite",
+ "winit",
+]
+
+[[package]]
+name = "nativeview-ssr"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "getrandom 0.4.3",
+ "http",
+ "http-body-util",
+ "hyper",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-dioxus",
+ "nativeview-http-hyper",
+ "nativeview-query",
+ "nativeview-query-dioxus",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "tokio",
+]
+
+[[package]]
+name = "nativeview-storage"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-store"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-abi-macros",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "rustc-hash",
+ "trybuild",
+]
+
+[[package]]
+name = "nativeview-studio-sync-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "minicbor",
+ "nativeview-backend-web",
+ "nativeview-http-hyper",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-studio-workspace",
+ "nativeview-sync",
+ "nativeview-sync-dioxus",
+ "nativeview-sync-server",
+ "nativeview-wire",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "nativeview-studio-workspace"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-accessibility-web",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-canvas",
+ "nativeview-canvas-skia",
+ "nativeview-canvas-web",
+ "nativeview-clipboard",
+ "nativeview-desktop-menu",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-filesystem",
+ "nativeview-haptics",
+ "nativeview-host-services",
+ "nativeview-image",
+ "nativeview-image-skia",
+ "nativeview-image-web",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-layout-yoga",
+ "nativeview-linking",
+ "nativeview-linking-web",
+ "nativeview-router",
+ "nativeview-runtime",
+ "nativeview-secure-store",
+ "nativeview-store",
+ "nativeview-sync",
+ "nativeview-sync-dioxus",
+ "nativeview-sync-web",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-text-input-skia",
+ "nativeview-text-input-web",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "nativeview-wire",
+ "serde",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-svg"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-store",
+ "nativeview-svg",
+ "roxmltree",
+]
+
+[[package]]
+name = "nativeview-svg-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-store",
+ "nativeview-svg",
+]
+
+[[package]]
+name = "nativeview-svg-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-golden",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-tables",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-svg-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-web",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-tables",
+]
+
+[[package]]
+name = "nativeview-sync"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-hash",
+ "nativeview-interop",
+ "nativeview-test-support",
+ "nativeview-wire-core",
+]
+
+[[package]]
+name = "nativeview-sync-dioxus"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-dioxus",
+ "nativeview-store",
+ "nativeview-sync",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+]
+
+[[package]]
+name = "nativeview-sync-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-backend-web",
+ "nativeview-codec",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-http-hyper",
+ "nativeview-interop",
+ "nativeview-rpc",
+ "nativeview-server",
+ "nativeview-store",
+ "nativeview-sync",
+ "nativeview-sync-dioxus",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "nativeview-wire",
+ "nativeview-wire-core",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "nativeview-sync-web"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "js-sys",
+ "nativeview-sync",
+ "nativeview-sync-dioxus",
+ "nativeview-test-support",
+ "nativeview-wire-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-system-env"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-system-env",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-system-env-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-system-env",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-tables"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-store",
+ "nativeview-test-support",
+ "serde",
+]
+
+[[package]]
+name = "nativeview-test-support"
+version = "0.1.0"
+
+[[package]]
+name = "nativeview-text-input"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-text-input-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-backend-skia-desktop",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "skia-safe",
+ "winit",
+]
+
+[[package]]
+name = "nativeview-text-input-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-text-input",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-timer"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nativeview-toggle"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-toggle-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-skia",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-toggle-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-toggle",
+]
+
+[[package]]
+name = "nativeview-tv"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-tv-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "nativeview-tv",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-ui"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "base64",
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-accessibility-web",
+ "nativeview-adaptive-paint",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-charts",
+ "nativeview-codec",
+ "nativeview-date-text",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-i18n",
+ "nativeview-image",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-linking",
+ "nativeview-motion",
+ "nativeview-progress",
+ "nativeview-rpc",
+ "nativeview-shortcuts",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-text-input-web",
+ "nativeview-timer",
+ "nativeview-toggle",
+ "nativeview-tv",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-video"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-media-fit",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-video-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-media-fit",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-video",
+]
+
+[[package]]
+name = "nativeview-video-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-store",
+ "nativeview-test-support",
+ "nativeview-video",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-web-element"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-web-element-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-web",
+ "nativeview-store",
+ "nativeview-web-element",
+]
+
+[[package]]
+name = "nativeview-web-html"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-dioxus",
+ "nativeview-store",
+ "nativeview-tables",
+]
+
+[[package]]
+name = "nativeview-web-html-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-web-html",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-web-shell"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-accessibility-web",
+ "nativeview-app-scene",
+ "nativeview-app-scene-web",
+ "nativeview-backend-web",
+ "nativeview-backend-web-runtime",
+ "nativeview-blur-web",
+ "nativeview-camera",
+ "nativeview-camera-web",
+ "nativeview-canvas",
+ "nativeview-canvas-web",
+ "nativeview-clipboard",
+ "nativeview-clipboard-web",
+ "nativeview-date-text-web",
+ "nativeview-desktop-menu",
+ "nativeview-desktop-menu-web",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-example-issues-api",
+ "nativeview-example-issues-client",
+ "nativeview-example-kitchen-sink",
+ "nativeview-haptics",
+ "nativeview-haptics-web",
+ "nativeview-host-services",
+ "nativeview-http-web",
+ "nativeview-image",
+ "nativeview-image-web",
+ "nativeview-inspector-web",
+ "nativeview-interop",
+ "nativeview-island",
+ "nativeview-island-web",
+ "nativeview-linking",
+ "nativeview-linking-web",
+ "nativeview-motion-web",
+ "nativeview-rpc",
+ "nativeview-shortcuts-web",
+ "nativeview-store",
+ "nativeview-studio-workspace",
+ "nativeview-svg-web",
+ "nativeview-system-env",
+ "nativeview-system-env-web",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-text-input-web",
+ "nativeview-timer",
+ "nativeview-tv-web",
+ "nativeview-ui",
+ "nativeview-video",
+ "nativeview-video-web",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "nativeview-webview",
+ "nativeview-webview-web",
+ "nativeview-wire",
+ "talc",
+ "tungstenite",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-webview"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-store",
+ "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-webview-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-host-services",
+ "nativeview-store",
+ "nativeview-test-support",
+ "nativeview-webview",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-widgets"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-adaptive-paint",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-image",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
+ "nativeview-widgets-macros",
+]
+
+[[package]]
+name = "nativeview-widgets-dioxus"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-query",
+ "nativeview-query-dioxus",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
+ "nativeview-ui",
+ "nativeview-widgets",
+ "nativeview-widgets-macros",
+]
+
+[[package]]
+name = "nativeview-widgets-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-hash",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-widgets-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-widgets",
+]
+
+[[package]]
+name = "nativeview-wire"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "criterion",
+ "crossbeam-channel",
+ "futures-util",
+ "getrandom 0.4.3",
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-wire-core",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
+ "web-transport-quinn",
+]
+
+[[package]]
+name = "nativeview-wire-core"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-test-support",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2869,2375 +5238,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "nve-abi"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi-macros",
- "nve-codec",
- "nve-hash",
- "nve-test-support",
- "rustc-hash",
- "serde",
- "trybuild",
-]
-
-[[package]]
-name = "nve-abi-macros"
-version = "0.1.0"
-
-[[package]]
-name = "nve-accessibility"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "criterion",
- "nve-abi",
- "nve-engine",
- "nve-hash",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
-]
-
-[[package]]
-name = "nve-accessibility-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-accessibility",
- "nve-backend-web",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-accessibility-windows"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "accesskit_windows",
- "criterion",
- "nve-abi",
- "nve-accessibility",
- "nve-codec",
- "nve-engine",
- "nve-hash",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
-]
-
-[[package]]
-name = "nve-adaptive-paint"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "nve-abi",
- "nve-dioxus",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-app-scene"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-app-scene",
- "nve-codec",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-interop",
- "nve-module-build",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-app-scene-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-app-scene",
- "nve-host-services",
- "nve-interop",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-arch-invariants"
-version = "0.1.0"
-dependencies = [
- "guppy",
- "nve-abi",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-cli",
- "nve-codegen",
- "nve-dioxus",
- "nve-engine",
- "nve-golden",
- "nve-hash",
- "nve-layout",
- "nve-layout-yoga",
- "nve-progress-schema",
- "nve-scaffold",
- "nve-shortcuts",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-ui",
- "proc-macro2",
- "quote",
- "regex",
- "syn 2.0.119",
- "toml",
-]
-
-[[package]]
-name = "nve-backend-headless"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-engine",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-backend-skia"
-version = "0.1.0"
-dependencies = [
- "ash",
- "base64",
- "block2 0.6.2",
- "cosmic-text",
- "criterion",
- "flate2",
- "nve-abi",
- "nve-backend-headless",
- "nve-codec",
- "nve-engine",
- "nve-golden",
- "nve-layout",
- "nve-resources",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
- "objc2-ui-kit 0.3.2",
- "raw-window-handle",
- "skia-safe",
- "unicode-segmentation",
- "windows",
-]
-
-[[package]]
-name = "nve-backend-skia-desktop"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "crossbeam-channel",
- "nve-abi",
- "nve-backend-skia",
- "nve-dioxus",
- "nve-engine",
- "nve-host-services",
- "nve-interop",
- "nve-layout",
- "nve-runtime",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-wire",
- "skia-safe",
- "softbuffer",
- "tungstenite",
- "winit",
-]
-
-[[package]]
-name = "nve-backend-web"
-version = "0.1.0"
-dependencies = [
- "base64",
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-codec",
- "nve-engine",
- "nve-host-services",
- "nve-interop",
- "nve-layout",
- "nve-rpc",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-backend-web-runtime"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-dioxus",
- "nve-engine",
- "nve-host-services",
- "nve-interop",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-wire-core",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-bench"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-signals",
- "nve-abi",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-canvas",
- "nve-canvas-skia",
- "nve-dioxus",
- "nve-engine",
- "nve-hash",
- "nve-interop",
- "nve-layout",
- "nve-layout-yoga",
- "nve-motion",
- "nve-runtime",
- "nve-shortcuts",
- "nve-store",
- "nve-svg",
- "nve-svg-skia",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "nve-bench-schema"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "nve-blur"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-store",
-]
-
-[[package]]
-name = "nve-blur-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-web",
- "nve-blur",
- "nve-store",
-]
-
-[[package]]
-name = "nve-camera"
-version = "0.1.0"
-dependencies = [
- "cc",
- "criterion",
- "nve-abi",
- "nve-camera",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-media-fit",
- "nve-module-build",
- "nve-resources",
- "nve-store",
- "nve-test-support",
- "serde",
-]
-
-[[package]]
-name = "nve-camera-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-camera",
- "nve-engine",
- "nve-media-fit",
- "nve-resources",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-camera-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-camera",
- "nve-engine",
- "nve-host-services",
- "nve-store",
- "nve-test-support",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-canvas"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-hash",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-canvas-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-canvas",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-canvas-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-canvas",
- "nve-engine",
- "nve-host-services",
- "nve-store",
- "nve-tables",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-charts"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-charts-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-charts",
- "nve-engine",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-charts-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-charts",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-cli"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "clap",
- "criterion",
- "crossbeam-channel",
- "dioxus-core",
- "notify",
- "nve-abi",
- "nve-adaptive-paint",
- "nve-app-scene",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-bench-schema",
- "nve-blur",
- "nve-camera",
- "nve-canvas",
- "nve-charts",
- "nve-clipboard",
- "nve-codegen",
- "nve-date-text",
- "nve-desktop-menu",
- "nve-dioxus",
- "nve-engine",
- "nve-filesystem",
- "nve-gauge",
- "nve-haptics",
- "nve-image",
- "nve-layout",
- "nve-linking",
- "nve-mdx",
- "nve-media-fit",
- "nve-progress",
- "nve-progress-schema",
- "nve-runtime",
- "nve-scaffold",
- "nve-secure-store",
- "nve-store",
- "nve-svg",
- "nve-system-env",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "nve-toggle",
- "nve-video",
- "nve-webview",
- "nve-widgets",
- "nve-wire",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "tungstenite",
-]
-
-[[package]]
-name = "nve-clipboard"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "libc",
- "nve-abi",
- "nve-clipboard",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-module-build",
- "nve-test-support",
- "wayland-backend",
- "wayland-client",
- "x11rb",
-]
-
-[[package]]
-name = "nve-clipboard-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-clipboard",
- "nve-host-services",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-codec"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi-macros",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-codegen"
-version = "0.1.0"
-dependencies = [
- "askama",
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-hash",
- "nve-host-services",
- "nve-hybrid-spec",
- "nve-tables",
- "nve-test-support",
- "serde",
- "syn 2.0.119",
- "toml",
-]
-
-[[package]]
-name = "nve-date-text"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-date-text-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-date-text",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-date-text-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-backend-web",
- "nve-date-text",
- "nve-engine",
- "nve-store",
-]
-
-[[package]]
-name = "nve-desktop-menu"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-desktop-menu",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-module-build",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-desktop-menu-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-desktop-menu",
- "nve-host-services",
-]
-
-[[package]]
-name = "nve-dioxus"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-codec",
- "nve-dioxus-macros",
- "nve-engine",
- "nve-host-services",
- "nve-interop",
- "nve-runtime",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-dioxus-macros"
-version = "0.1.0"
-
-[[package]]
-name = "nve-docs"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-accessibility",
- "nve-accessibility-web",
- "nve-backend-headless",
- "nve-backend-web",
- "nve-clipboard",
- "nve-dioxus",
- "nve-host-services",
- "nve-interop",
- "nve-linking",
- "nve-linking-web",
- "nve-mdx",
- "nve-router",
- "nve-store",
- "nve-system-env",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "nve-ui",
- "nve-web-html",
- "nve-web-html-web",
-]
-
-[[package]]
-name = "nve-docs-site"
-version = "0.1.0"
-dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "js-sys",
- "nve-abi",
- "nve-accessibility",
- "nve-accessibility-web",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-bench-schema",
- "nve-canvas",
- "nve-canvas-skia",
- "nve-canvas-web",
- "nve-charts",
- "nve-charts-web",
- "nve-clipboard",
- "nve-clipboard-web",
- "nve-dioxus",
- "nve-docs",
- "nve-engine",
- "nve-example-kitchen-sink",
- "nve-gauge-web",
- "nve-host-services",
- "nve-image",
- "nve-image-skia",
- "nve-image-web",
- "nve-interop",
- "nve-island",
- "nve-island-web",
- "nve-linking",
- "nve-linking-web",
- "nve-mdx",
- "nve-progress-schema",
- "nve-progress-web",
- "nve-router",
- "nve-shortcuts-web",
- "nve-store",
- "nve-studio-workspace",
- "nve-svg-web",
- "nve-system-env",
- "nve-system-env-web",
- "nve-tables",
- "nve-text-input",
- "nve-text-input-skia",
- "nve-text-input-web",
- "nve-ui",
- "nve-web-html",
- "nve-web-html-web",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-embed-card"
-version = "0.1.0"
-dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "js-sys",
- "nve-abi",
- "nve-backend-headless",
- "nve-backend-web",
- "nve-dioxus",
- "nve-engine",
- "nve-hybrid-macros",
- "nve-store",
- "nve-svg",
- "nve-svg-web",
- "nve-tables",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-engine"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "libc",
- "libloading 0.9.1",
- "nve-abi",
- "nve-codec",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "serde",
- "serde_json",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "nve-example-issues-api"
-version = "0.1.0"
-dependencies = [
- "minicbor",
- "nve-rpc",
-]
-
-[[package]]
-name = "nve-example-issues-client"
-version = "0.1.0"
-dependencies = [
- "base64",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-accessibility-web",
- "nve-backend-web",
- "nve-dioxus",
- "nve-example-issues-api",
- "nve-http-web",
- "nve-image-web",
- "nve-linking-web",
- "nve-query",
- "nve-query-dioxus",
- "nve-rpc",
- "nve-text-input-web",
- "nve-ui",
- "nve-web-html-web",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-example-issues-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64",
- "bytes",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "minicbor",
- "nve-abi",
- "nve-backend-web",
- "nve-canvas",
- "nve-dioxus",
- "nve-engine",
- "nve-example-issues-api",
- "nve-example-issues-client",
- "nve-http-hyper",
- "nve-query",
- "nve-query-dioxus",
- "nve-rpc",
- "nve-server",
- "nve-ssr",
- "nve-store",
- "nve-tables",
- "nve-ui",
- "nve-web-html",
- "nve-web-shell",
- "tokio",
- "tower-service",
-]
-
-[[package]]
-name = "nve-example-issues-wasip2"
-version = "0.1.0"
-dependencies = [
- "http",
- "minicbor",
- "nve-example-issues-api",
- "nve-http-wasip2",
- "nve-rpc",
- "nve-server",
-]
-
-[[package]]
-name = "nve-example-kitchen-sink"
-version = "0.1.0"
-dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-accessibility-web",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-camera",
- "nve-camera-web",
- "nve-canvas",
- "nve-canvas-skia",
- "nve-canvas-web",
- "nve-desktop-menu",
- "nve-dioxus",
- "nve-engine",
- "nve-host-services",
- "nve-i18n",
- "nve-image-skia",
- "nve-image-web",
- "nve-interop",
- "nve-layout",
- "nve-layout-yoga",
- "nve-linking-web",
- "nve-motion",
- "nve-store",
- "nve-svg",
- "nve-svg-macros",
- "nve-svg-skia",
- "nve-svg-web",
- "nve-system-env",
- "nve-tables",
- "nve-text-input-skia",
- "nve-text-input-web",
- "nve-tv",
- "nve-tv-web",
- "nve-ui",
- "nve-web-html",
- "nve-web-html-web",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-filesystem"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-filesystem",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-module-build",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-gauge"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-store",
-]
-
-[[package]]
-name = "nve-gauge-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-engine",
- "nve-gauge",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-gauge-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-gauge",
- "nve-store",
- "nve-tables",
-]
-
-[[package]]
-name = "nve-golden"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-test-support",
- "png",
-]
-
-[[package]]
-name = "nve-haptics"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-haptics",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-module-build",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-haptics-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-haptics",
- "nve-host-services",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-hash"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-host-fixtures"
-version = "0.1.0"
-dependencies = [
- "nve-abi",
- "nve-canvas",
- "nve-clipboard",
- "nve-engine",
- "nve-filesystem",
- "nve-haptics",
- "nve-image",
- "nve-linking",
- "nve-secure-store",
- "nve-store",
- "nve-system-env",
- "nve-tables",
- "nve-text-input",
-]
-
-[[package]]
-name = "nve-host-services"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-interop",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-http-hyper"
-version = "0.1.0"
-dependencies = [
- "axum",
- "bytes",
- "criterion",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "minicbor",
- "nve-rpc",
- "nve-server",
- "nve-test-support",
- "tokio",
- "tower-service",
-]
-
-[[package]]
-name = "nve-http-wasip2"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "http",
- "minicbor",
- "nve-rpc",
- "nve-server",
- "nve-test-support",
- "wasip2",
-]
-
-[[package]]
-name = "nve-http-web"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "js-sys",
- "nve-query",
- "nve-rpc",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-hybrid-macros"
-version = "0.1.0"
-dependencies = [
- "nve-abi",
- "nve-hybrid-spec",
- "proc-macro2",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "nve-hybrid-spec"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-hash",
- "nve-test-support",
- "proc-macro2",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "nve-i18n"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-image"
-version = "0.1.0"
-dependencies = [
- "base64",
- "criterion",
- "flate2",
- "nve-abi",
- "nve-codec",
- "nve-media-fit",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-image-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "flate2",
- "nve-abi",
- "nve-backend-skia",
- "nve-engine",
- "nve-image",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-image-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-web",
- "nve-engine",
- "nve-image",
- "nve-store",
- "nve-tables",
-]
-
-[[package]]
-name = "nve-inspector"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-layout",
-]
-
-[[package]]
-name = "nve-inspector-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-engine",
- "nve-inspector",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-inspector-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-inspector",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-interop"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "serde",
-]
-
-[[package]]
-name = "nve-island"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-store",
-]
-
-[[package]]
-name = "nve-island-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-island",
- "nve-store",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-layout"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "taffy",
-]
-
-[[package]]
-name = "nve-layout-yoga"
-version = "0.1.0"
-dependencies = [
- "cc",
- "criterion",
- "nve-abi",
- "nve-backend-headless",
- "nve-engine",
- "nve-layout",
- "nve-runtime",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-linking"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-engine",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-linking",
- "nve-module-build",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-linking-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-host-services",
- "nve-linking",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-mdx"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-codec",
- "nve-hash",
- "nve-island",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-media-fit"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-store",
- "serde",
-]
-
-[[package]]
-name = "nve-module-build"
-version = "0.1.0"
-dependencies = [
- "cc",
- "criterion",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-motion"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-motion-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-engine",
- "nve-motion",
- "nve-store",
- "nve-tables",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-motion-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-motion",
- "nve-store",
-]
-
-[[package]]
-name = "nve-progress"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-store",
-]
-
-[[package]]
-name = "nve-progress-schema"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "nve-progress-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-skia",
- "nve-progress",
- "nve-store",
- "nve-test-support",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-progress-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-progress",
- "nve-store",
-]
-
-[[package]]
-name = "nve-query"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "minicbor",
- "nve-codec",
- "nve-hash",
- "nve-rpc",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-query-dioxus"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nve-abi",
- "nve-backend-web",
- "nve-dioxus",
- "nve-query",
- "nve-rpc",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "nve-text-input-web",
- "nve-timer",
- "nve-ui",
- "nve-web-html",
- "nve-web-html-web",
-]
-
-[[package]]
-name = "nve-resources"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-router"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-backend-headless",
- "nve-codec",
- "nve-dioxus",
- "nve-interop",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-rpc"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "minicbor",
- "nve-codec",
- "nve-hash",
- "nve-test-support",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "nve-rpc-wire"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "http",
- "minicbor",
- "nve-codec",
- "nve-hash",
- "nve-http-hyper",
- "nve-query",
- "nve-rpc",
- "nve-server",
- "nve-test-support",
- "nve-wire",
- "nve-wire-core",
- "tokio",
-]
-
-[[package]]
-name = "nve-runtime"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "nve-abi",
- "nve-engine",
- "nve-host-services",
- "nve-interop",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-wire",
- "tokio",
-]
-
-[[package]]
-name = "nve-scaffold"
-version = "0.1.0"
-dependencies = [
- "nve-progress-schema",
-]
-
-[[package]]
-name = "nve-secure-store"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-module-build",
- "nve-secure-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-server"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "http",
- "minicbor",
- "nve-rpc",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-shortcuts"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-shortcuts-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-shortcuts",
- "nve-store",
- "nve-test-support",
- "web-sys",
-]
-
-[[package]]
-name = "nve-skia-shell"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "accesskit_winit",
- "nve-abi",
- "nve-accessibility",
- "nve-app-scene",
- "nve-backend-skia",
- "nve-backend-skia-desktop",
- "nve-camera",
- "nve-camera-skia",
- "nve-canvas",
- "nve-canvas-skia",
- "nve-charts-skia",
- "nve-clipboard",
- "nve-desktop-menu",
- "nve-dioxus",
- "nve-engine",
- "nve-example-kitchen-sink",
- "nve-filesystem",
- "nve-gauge-skia",
- "nve-haptics",
- "nve-host-services",
- "nve-image-skia",
- "nve-inspector-skia",
- "nve-interop",
- "nve-layout",
- "nve-layout-yoga",
- "nve-linking",
- "nve-motion-skia",
- "nve-progress-skia",
- "nve-runtime",
- "nve-secure-store",
- "nve-store",
- "nve-svg-skia",
- "nve-system-env",
- "nve-tables",
- "nve-text-input",
- "nve-text-input-skia",
- "nve-wire",
- "tungstenite",
- "winit",
-]
-
-[[package]]
-name = "nve-ssr"
-version = "0.1.0"
-dependencies = [
- "base64",
- "bytes",
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "getrandom 0.4.3",
- "http",
- "http-body-util",
- "hyper",
- "minicbor",
- "nve-abi",
- "nve-backend-web",
- "nve-dioxus",
- "nve-http-hyper",
- "nve-query",
- "nve-query-dioxus",
- "nve-rpc",
- "nve-server",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-web-html",
- "nve-web-html-web",
- "tokio",
-]
-
-[[package]]
-name = "nve-storage"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-hash",
- "nve-hybrid-macros",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-store"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-abi-macros",
- "nve-codec",
- "nve-hash",
- "nve-test-support",
- "rustc-hash",
- "trybuild",
-]
-
-[[package]]
-name = "nve-studio-sync-server"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "minicbor",
- "nve-backend-web",
- "nve-http-hyper",
- "nve-rpc",
- "nve-server",
- "nve-studio-workspace",
- "nve-sync",
- "nve-sync-dioxus",
- "nve-sync-server",
- "nve-wire",
- "rustls",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
-name = "nve-studio-workspace"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nve-abi",
- "nve-accessibility-web",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-canvas",
- "nve-canvas-skia",
- "nve-canvas-web",
- "nve-clipboard",
- "nve-desktop-menu",
- "nve-dioxus",
- "nve-engine",
- "nve-filesystem",
- "nve-haptics",
- "nve-host-services",
- "nve-image",
- "nve-image-skia",
- "nve-image-web",
- "nve-interop",
- "nve-layout",
- "nve-layout-yoga",
- "nve-linking",
- "nve-linking-web",
- "nve-router",
- "nve-runtime",
- "nve-secure-store",
- "nve-store",
- "nve-sync",
- "nve-sync-dioxus",
- "nve-sync-web",
- "nve-system-env",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "nve-text-input-skia",
- "nve-text-input-web",
- "nve-ui",
- "nve-web-html",
- "nve-web-html-web",
- "nve-wire",
- "serde",
- "web-sys",
-]
-
-[[package]]
-name = "nve-svg"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-hash",
- "nve-store",
- "nve-svg",
- "roxmltree",
-]
-
-[[package]]
-name = "nve-svg-macros"
-version = "0.1.0"
-dependencies = [
- "nve-store",
- "nve-svg",
-]
-
-[[package]]
-name = "nve-svg-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-engine",
- "nve-golden",
- "nve-store",
- "nve-svg",
- "nve-tables",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-svg-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-web",
- "nve-store",
- "nve-svg",
- "nve-tables",
-]
-
-[[package]]
-name = "nve-sync"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "minicbor",
- "nve-abi",
- "nve-codec",
- "nve-hash",
- "nve-interop",
- "nve-test-support",
- "nve-wire-core",
-]
-
-[[package]]
-name = "nve-sync-dioxus"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nve-abi",
- "nve-backend-web",
- "nve-dioxus",
- "nve-store",
- "nve-sync",
- "nve-tables",
- "nve-test-support",
- "nve-web-html",
- "nve-web-html-web",
-]
-
-[[package]]
-name = "nve-sync-server"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "minicbor",
- "nve-abi",
- "nve-backend-headless",
- "nve-backend-web",
- "nve-codec",
- "nve-dioxus",
- "nve-engine",
- "nve-http-hyper",
- "nve-interop",
- "nve-rpc",
- "nve-server",
- "nve-store",
- "nve-sync",
- "nve-sync-dioxus",
- "nve-tables",
- "nve-test-support",
- "nve-web-html",
- "nve-web-html-web",
- "nve-wire",
- "nve-wire-core",
- "tokio",
- "tokio-tungstenite",
-]
-
-[[package]]
-name = "nve-sync-web"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "js-sys",
- "nve-sync",
- "nve-sync-dioxus",
- "nve-test-support",
- "nve-wire-core",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-system-env"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-module-build",
- "nve-system-env",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-system-env-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-host-services",
- "nve-system-env",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-tables"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-store",
- "nve-test-support",
- "serde",
-]
-
-[[package]]
-name = "nve-test-support"
-version = "0.1.0"
-
-[[package]]
-name = "nve-text-input"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-text-input-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-backend-skia-desktop",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "skia-safe",
- "winit",
-]
-
-[[package]]
-name = "nve-text-input-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-text-input",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-timer"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-test-support",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "nve-toggle"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-store",
-]
-
-[[package]]
-name = "nve-toggle-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-skia",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-toggle",
- "skia-safe",
-]
-
-[[package]]
-name = "nve-toggle-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-web",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-toggle",
-]
-
-[[package]]
-name = "nve-tv"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-tv-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-hash",
- "nve-test-support",
- "nve-tv",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-ui"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "base64",
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-accessibility",
- "nve-accessibility-web",
- "nve-adaptive-paint",
- "nve-backend-headless",
- "nve-backend-skia",
- "nve-backend-web",
- "nve-charts",
- "nve-codec",
- "nve-date-text",
- "nve-dioxus",
- "nve-engine",
- "nve-gauge",
- "nve-i18n",
- "nve-image",
- "nve-interop",
- "nve-layout",
- "nve-linking",
- "nve-motion",
- "nve-progress",
- "nve-rpc",
- "nve-shortcuts",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "nve-text-input-web",
- "nve-timer",
- "nve-toggle",
- "nve-tv",
- "nve-web-html",
- "nve-web-html-web",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-video"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-media-fit",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-video-skia"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-skia",
- "nve-engine",
- "nve-media-fit",
- "nve-resources",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-video",
-]
-
-[[package]]
-name = "nve-video-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-host-services",
- "nve-store",
- "nve-test-support",
- "nve-video",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-web-element"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-store",
-]
-
-[[package]]
-name = "nve-web-element-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-web",
- "nve-store",
- "nve-web-element",
-]
-
-[[package]]
-name = "nve-web-html"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-codec",
- "nve-dioxus",
- "nve-store",
- "nve-tables",
-]
-
-[[package]]
-name = "nve-web-html-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-layout",
- "nve-store",
- "nve-tables",
- "nve-web-html",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-web-shell"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "dioxus-core",
- "dioxus-core-macro",
- "js-sys",
- "nve-abi",
- "nve-accessibility-web",
- "nve-app-scene",
- "nve-app-scene-web",
- "nve-backend-web",
- "nve-backend-web-runtime",
- "nve-blur-web",
- "nve-camera",
- "nve-camera-web",
- "nve-canvas",
- "nve-canvas-web",
- "nve-clipboard",
- "nve-clipboard-web",
- "nve-date-text-web",
- "nve-desktop-menu",
- "nve-desktop-menu-web",
- "nve-dioxus",
- "nve-engine",
- "nve-example-issues-api",
- "nve-example-issues-client",
- "nve-example-kitchen-sink",
- "nve-haptics",
- "nve-haptics-web",
- "nve-host-services",
- "nve-http-web",
- "nve-image",
- "nve-image-web",
- "nve-inspector-web",
- "nve-interop",
- "nve-island",
- "nve-island-web",
- "nve-linking",
- "nve-linking-web",
- "nve-motion-web",
- "nve-rpc",
- "nve-shortcuts-web",
- "nve-store",
- "nve-studio-workspace",
- "nve-svg-web",
- "nve-system-env",
- "nve-system-env-web",
- "nve-tables",
- "nve-test-support",
- "nve-text-input",
- "nve-text-input-web",
- "nve-timer",
- "nve-tv-web",
- "nve-ui",
- "nve-video",
- "nve-video-web",
- "nve-web-html",
- "nve-web-html-web",
- "nve-webview",
- "nve-webview-web",
- "nve-wire",
- "talc",
- "tungstenite",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-webview"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-store",
- "nve-test-support",
-]
-
-[[package]]
-name = "nve-webview-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "js-sys",
- "nve-abi",
- "nve-backend-web",
- "nve-engine",
- "nve-host-services",
- "nve-store",
- "nve-test-support",
- "nve-webview",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "nve-widgets"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "minicbor",
- "nve-abi",
- "nve-adaptive-paint",
- "nve-codec",
- "nve-engine",
- "nve-hash",
- "nve-host-services",
- "nve-hybrid-macros",
- "nve-image",
- "nve-rpc",
- "nve-store",
- "nve-svg",
- "nve-tables",
- "nve-test-support",
- "nve-toggle",
- "nve-widgets-macros",
-]
-
-[[package]]
-name = "nve-widgets-dioxus"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nve-abi",
- "nve-codec",
- "nve-dioxus",
- "nve-engine",
- "nve-query",
- "nve-query-dioxus",
- "nve-rpc",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-toggle",
- "nve-ui",
- "nve-widgets",
- "nve-widgets-macros",
-]
-
-[[package]]
-name = "nve-widgets-macros"
-version = "0.1.0"
-dependencies = [
- "nve-hash",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "nve-widgets-web"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-backend-web",
- "nve-engine",
- "nve-store",
- "nve-tables",
- "nve-widgets",
-]
-
-[[package]]
-name = "nve-wire"
-version = "0.1.0"
-dependencies = [
- "base64",
- "bytes",
- "criterion",
- "crossbeam-channel",
- "futures-util",
- "getrandom 0.4.3",
- "nve-abi",
- "nve-store",
- "nve-tables",
- "nve-test-support",
- "nve-wire-core",
- "quinn",
- "rcgen",
- "rustls",
- "subtle",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "url",
- "web-transport-quinn",
-]
-
-[[package]]
-name = "nve-wire-core"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "nve-abi",
- "nve-codec",
- "nve-test-support",
 ]
 
 [[package]]

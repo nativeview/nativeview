@@ -1,13 +1,13 @@
-//! Zero-allocation heap-guard suite for `nve-hash` (`xxh64`, `const_id`, `Xxh64Hasher`, `Key64`).
+//! Zero-allocation heap-guard suite for `nativeview-hash` (`xxh64`, `const_id`, `Xxh64Hasher`, `Key64`).
 
 use core::hash::Hasher;
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_hash::{Key64, Xxh64Hasher, const_id, xxh64};
+use nativeview_hash::{Key64, Xxh64Hasher, const_id, xxh64};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -29,22 +29,22 @@ fn counting_alloc_positive_probe_and_thread_isolation() {
         "positive probe failed: zeroed Vec allocation must increment CountingAlloc (got {zeroed_allocs})"
     );
 
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]
 fn xxh64_const_id_and_key64_are_zero_alloc_across_input_sizes() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let short = b"nve.id";
+    let short = b"nv.id";
     let border = [0x3Cu8; 31];
     let exact_stripe = [0x7Eu8; 32];
     let medium = [0xA5u8; 256];
     let long = vec![0x5Au8; 8192];
 
-    let short_str = "nve.ui";
+    let short_str = "nv.ui";
     let medium_str = "dev.native_view_engine.components.layout.flex_container.v2";
-    let long_str = "nve.schema.field.".repeat(64);
+    let long_str = "nv.schema.field.".repeat(64);
 
     let ((h_empty, h_short, h_border, h_stripe, h_med, h_long, id_s, id_m, id_l, k_s, k_m, k_l), allocs) =
         count_allocs(|| {

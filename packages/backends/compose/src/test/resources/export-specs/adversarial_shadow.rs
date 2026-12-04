@@ -1,6 +1,6 @@
-#[nve_hybrid_spec(namespace = "dev.nve.components")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.components")]
 pub mod adversarial_shadow {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum ShadowMark {
         V0 = 0,
@@ -9,7 +9,7 @@ pub mod adversarial_shadow {
     }
 
     /// Adversarial spec exercising shadowing locals, nested arrays, nullable defaults, and $/quote escaping.
-    #[nve_hybrid_view(name = "AdversarialShadow")]
+    #[nv_hybrid_view(name = "AdversarialShadow")]
     pub trait AdversarialShadowSpec {
         #[prop(default = 3)]
         fn count(&self) -> Option<i32>;
@@ -36,7 +36,7 @@ pub mod adversarial_shadow {
         fn arr(&self) -> Option<Vec<String>>;
 
         #[prop]
-        fn m(&self) -> Option<Vec<NveValue>>;
+        fn m(&self) -> Option<Vec<NvValue>>;
 
         #[prop(default = 1.5)]
         fn i(&self) -> f32;
@@ -45,7 +45,7 @@ pub mod adversarial_shadow {
         fn j(&self) -> f64;
 
         #[prop]
-        fn obj(&self) -> NveValue;
+        fn obj(&self) -> NvValue;
 
         #[event]
         fn on_matrix(
@@ -58,7 +58,7 @@ pub mod adversarial_shadow {
             list: Vec<Vec<i32>>,
             view: Option<String>,
             arr: Vec<String>,
-            m: NveValue,
+            m: NvValue,
             i: f32,
             j: f64,
         );
@@ -70,7 +70,7 @@ pub mod adversarial_shadow {
             mark: Option<bool>,
             view: Option<String>,
             list: Option<Vec<Vec<i32>>>,
-            obj: NveValue,
+            obj: NvValue,
         );
     }
 }

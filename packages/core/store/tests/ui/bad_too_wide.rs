@@ -1,7 +1,7 @@
-use nve_store::NveTable;
+use nativeview_store::NvTable;
 
-#[derive(NveTable)]
-#[nve_table(name = "ui.bad_too_wide", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "ui.bad_too_wide", storage = "sparse")]
 struct BadTooWide {
     #[effect(paint)] w00: u64, #[effect(paint)] w01: u64, #[effect(paint)] w02: u64,
     #[effect(paint)] w03: u64, #[effect(paint)] w04: u64, #[effect(paint)] w05: u64,

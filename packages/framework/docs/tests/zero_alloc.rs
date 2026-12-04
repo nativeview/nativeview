@@ -1,25 +1,25 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! Zero-allocation heap-guard suite for `nve-docs` hot paths.
+//! Zero-allocation heap-guard suite for `nativeview-docs` hot paths.
 
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
 use dioxus_core::Element;
-use nve_dioxus::prelude::*;
-use nve_docs::{
+use nativeview_dioxus::prelude::*;
+use nativeview_docs::{
     active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
     search_match_segments, snapshot_appearance, syntax_color, DocsAppState, DocsHostServices,
     DocsRoute, DocsSiteConfig, DocsViewport, PlaygroundMeta, PlaygroundRegistry, ThemeModeCell,
 };
-use nve_interop::ContrastLevel;
-use nve_mdx::{
+use nativeview_interop::ContrastLevel;
+use nativeview_mdx::{
     compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SiteSource, TokenKind,
 };
-use nve_system_env::{ColorScheme, ThemeSnapshot};
-use nve_ui::{Appearance, ThemeMode};
+use nativeview_system_env::{ColorScheme, ThemeSnapshot};
+use nativeview_ui::{Appearance, ThemeMode};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -139,7 +139,7 @@ fn docs_state_viewport_search_cursor_and_registry_lookups_are_zero_alloc() {
     let playgrounds = Arc::new(playgrounds);
     let host_services = DocsHostServices::new();
     let mut state = DocsAppState::new(
-        DocsSiteConfig::new("NVE Docs"),
+        DocsSiteConfig::new("NV Docs"),
         site,
         Arc::clone(&playgrounds),
         host_services,
@@ -207,7 +207,7 @@ fn query_search_into_scroll_spy_and_match_segments_are_zero_alloc() {
     let site = Arc::new(site);
 
     let state = DocsAppState::new(
-        DocsSiteConfig::new("NVE Docs"),
+        DocsSiteConfig::new("NV Docs"),
         site,
         Arc::new(PlaygroundRegistry::new()),
         DocsHostServices::new(),

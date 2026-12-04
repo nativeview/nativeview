@@ -1,19 +1,19 @@
 //! Unit & zero-allocation guard tests for [`DragPayloadContributor`] and [`DragPayloadRegistry`].
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::sync::Arc;
 
-use nve_abi::{DragPayload, NodeId};
-use nve_engine::drag::{
+use nativeview_abi::{DragPayload, NodeId};
+use nativeview_engine::drag::{
     build_internal_drag_payload, DragPayloadContributor, DragPayloadRegistry,
 };
-use nve_store::{ChangeSet, NodeStore, NveTable, Str};
-use nve_tables::tables::{Accessibility, TextContent};
-use nve_test_support::count_allocs;
+use nativeview_store::{ChangeSet, NodeStore, NvTable, Str};
+use nativeview_tables::tables::{Accessibility, TextContent};
+use nativeview_test_support::count_allocs;
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.uri_item", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.uri_item", storage = "sparse")]
 #[allow(dead_code)]
 struct DummyUriItem {
     #[effect(semantics)]
@@ -55,7 +55,7 @@ fn empty_registry_is_compact_and_zero_alloc() {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     let node = tx.create();
-    tx.edit::<DummyUriItem>(node).uri("https://nve.dev");
+    tx.edit::<DummyUriItem>(node).uri("https://nv.dev");
     tx.commit_into(&mut changes);
 
     let reg = DragPayloadRegistry::new();

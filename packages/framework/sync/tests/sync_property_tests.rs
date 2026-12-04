@@ -1,7 +1,7 @@
 //! Comprehensive unit, security, backpressure, adversarial wire fuzzing, and randomized
-//! multi-peer convergence property tests for `nve-sync`.
+//! multi-peer convergence property tests for `nativeview-sync`.
 
-use nve_sync::{
+use nativeview_sync::{
     decode_cbor_bounded, encode_presence_frame_into, encode_single_presence_into,
     impl_sync_value_cbor, seq_is_newer, validate_cbor_slice, AuthorityMode, CborSync, CrdtRecord,
     CrdtValue, HlcTimestamp, MemorySyncHub, NetworkFaults, OpId, OutboundChannel, PeerId,
@@ -52,12 +52,12 @@ fn handles_and_sync_value_primitives_and_cbor_roundtrip() {
     assert_ne!(RoomId::of("alpha"), RoomId::of("beta"));
     assert_eq!(SessionId::new(0), None);
     let sid = SessionId::new(7).expect("non-zero session");
-    let sid_bytes = nve_codec::NveEncode::encode_to_vec(&sid).expect("encode sid");
+    let sid_bytes = nativeview_codec::NvEncode::encode_to_vec(&sid).expect("encode sid");
     assert_eq!(
-        <SessionId as nve_codec::NveDecode>::decode_exact(&sid_bytes).expect("decode sid"),
+        <SessionId as nativeview_codec::NvDecode>::decode_exact(&sid_bytes).expect("decode sid"),
         sid
     );
-    assert!(<SessionId as nve_codec::NveDecode>::decode_exact(&0u32.to_le_bytes()).is_err());
+    assert!(<SessionId as nativeview_codec::NvDecode>::decode_exact(&0u32.to_le_bytes()).is_err());
 
     let k = StateKey::of("doc.title");
     assert_eq!(StateKey::scoped(0, k.raw(), 0), k);
@@ -120,7 +120,7 @@ fn randomized_multi_peer_convergence_with_drop_reorder_duplicate_partition_heal(
     for round in 0..8u64 {
         let mut hub = MemorySyncHub::with_policy(
             RoomConfig::new(room_id),
-            nve_sync::AllowAllPolicy,
+            nativeview_sync::AllowAllPolicy,
             0x1234_5678_0000 + round,
         );
         let sids: Vec<SessionId> = (1..=5u64)
@@ -273,7 +273,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 1,
-                delta: nve_sync::NveCrdtDelta::new(
+                delta: nativeview_sync::NvCrdtDelta::new(
                     p1,
                     legit_doc.version_vector().clone(),
                     vec![legit_rec],
@@ -290,7 +290,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: nve_sync::NveCrdtDelta::new(
+            delta: nativeview_sync::NvCrdtDelta::new(
                 p2,
                 VersionVector::new(),
                 vec![CrdtRecord::LwwSet {
@@ -315,7 +315,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: nve_sync::NveCrdtDelta::new(
+            delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
                 vec![
@@ -350,7 +350,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: nve_sync::NveCrdtDelta::new(
+            delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
                 vec![CrdtRecord::LwwSet {
@@ -375,7 +375,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: nve_sync::NveCrdtDelta::new(
+            delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
                 vec![CrdtRecord::LwwSet {
@@ -399,7 +399,7 @@ fn security_peer_spoofing_and_hlc_clock_drift_rejected_atomically() {
         room_id,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: nve_sync::NveCrdtDelta::new(
+            delta: nativeview_sync::NvCrdtDelta::new(
                 p1,
                 VersionVector::new(),
                 vec![CrdtRecord::LwwSet {
@@ -681,7 +681,7 @@ fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
             .doc_mut()
             .set_lww(k_i, &i, 2_000 + i)
             .unwrap();
-        let delta = nve_sync::NveCrdtDelta::new(
+        let delta = nativeview_sync::NvCrdtDelta::new(
             PeerId::new(1),
             c_fast.doc().version_vector().clone(),
             vec![rec],
@@ -782,7 +782,7 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
             room_id,
             SyncBody::SyncDelta {
                 room_epoch: 2,
-                delta: nve_sync::NveCrdtDelta::new(PeerId::new(1), vv, vec![rec]),
+                delta: nativeview_sync::NvCrdtDelta::new(PeerId::new(1), vv, vec![rec]),
             },
         ),
         SyncFrame::new(
@@ -807,10 +807,10 @@ fn adversarial_sync_frame_and_presence_frame_wire_fuzzing() {
         let decoded = SyncFrame::decode(&encoded, 1024 * 1024).unwrap();
         assert_eq!(&decoded, frame);
 
-        // Wire envelope round-trip (`NveWireFrame`).
+        // Wire envelope round-trip (`NvWireFrame`).
         let wire = frame.to_wire_frame(1).unwrap();
         let wire_bytes = wire.encode().unwrap();
-        let wire_ref = nve_wire_core::NveWireFrameRef::decode(&wire_bytes, 1024 * 1024).unwrap();
+        let wire_ref = nativeview_wire_core::NvWireFrameRef::decode(&wire_bytes, 1024 * 1024).unwrap();
         assert_eq!(
             SyncFrame::from_wire_frame(wire_ref, 1024 * 1024).unwrap(),
             *frame

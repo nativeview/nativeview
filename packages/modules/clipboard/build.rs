@@ -1,4 +1,4 @@
-use nve_module_build::{
+use nativeview_module_build::{
     AppleCoreConfig, WinCoreConfig, compile_apple_core, compile_win_core, native_feature_enabled,
 };
 
@@ -7,24 +7,24 @@ fn main() {
         return;
     }
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NveClipboardAppleCore/nve_clipboard_apple_core.m",
-        header: "apple/Sources/NveClipboardAppleCore/include/nve_clipboard_apple_core.h",
-        include_dir: "apple/Sources/NveClipboardAppleCore/include",
+        source: "apple/Sources/NativeViewClipboardAppleCore/nv_clipboard_apple_core.m",
+        header: "apple/Sources/NativeViewClipboardAppleCore/include/nv_clipboard_apple_core.h",
+        include_dir: "apple/Sources/NativeViewClipboardAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
-        defines: &[("NVE_CLIP_APPLE_RUST_BUILD", "1")],
-        lib_name: "nve_clipboard_apple_core",
+        defines: &[("NV_CLIP_APPLE_RUST_BUILD", "1")],
+        lib_name: "nv_clipboard_apple_core",
         frameworks: &["Foundation"],
         macos_frameworks: &["AppKit"],
         ios_frameworks: &["UIKit"],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nve_clipboard_win_core.c",
-        header: "windows/nve_clipboard_win_core.h",
+        source: "windows/nv_clipboard_win_core.c",
+        header: "windows/nv_clipboard_win_core.h",
         include_dir: "windows",
         extra_includes: &[],
-        defines: &[("NVE_CLIP_WIN_RUST_BUILD", "1")],
-        lib_name: "nve_clipboard_win_core",
+        defines: &[("NV_CLIP_WIN_RUST_BUILD", "1")],
+        lib_name: "nv_clipboard_win_core",
         link_libs: &["user32", "kernel32"],
     });
 }

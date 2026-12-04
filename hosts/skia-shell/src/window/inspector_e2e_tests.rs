@@ -9,18 +9,18 @@
 //!    `F12` / `Cmd|Ctrl+Shift+I` toggles inspector ON/OFF.
 //! 4. `SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR` routes cleanly through `SkiaHostServices`.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
-use nve_inspector_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
-use nve_engine::Viewport;
-use nve_host_services::{HostServiceProvider, ServiceError};
-use nve_store::Length;
-use nve_tables::tables::Layout;
+use nativeview_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+use nativeview_inspector_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_engine::Viewport;
+use nativeview_host_services::{HostServiceProvider, ServiceError};
+use nativeview_store::Length;
+use nativeview_tables::tables::Layout;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::host_services::SkiaHostServices;
@@ -50,28 +50,28 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
             };
             rsx! {
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_px(400.0)
                         .height_px(300.0)
                         .flex_col()
                         .bg(ColorRgba::rgb(15, 23, 42)),
                     view {
                         test_id: "insp-card",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_px(200.0)
                             .height_px(120.0)
                             .margin_top(30.0)
                             .padding(16.0)
                             .border(6.0, ColorRgba::rgb(71, 85, 105))
                             .bg(card_bg),
-                        nve_table: nve_dioxus::table_attr::<Layout, _>((), |tx, node, _| {
+                        nv_table: nativeview_dioxus::table_attr::<Layout, _>((), |tx, node, _| {
                             tx.edit::<Layout>(node)
                                 .margin_left(Length::AUTO)
                                 .margin_right(Length::AUTO);
                         }),
                         view {
                             test_id: "insp-btn",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_px(120.0)
                                 .height_px(40.0)
                                 .bg(ColorRgba::rgb(37, 99, 235)),
@@ -230,14 +230,14 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
     let app_surface = DioxusSurface::new(SurfaceId::ROOT, || {
         rsx! {
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_px(300.0)
                     .height_px(200.0)
                     .flex_col()
                     .bg(ColorRgba::rgb(15, 23, 42)),
                 view {
                     test_id: "hidpi-card",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_px(160.0)
                         .height_px(100.0)
                         .margin_top(20.0)

@@ -1,8 +1,8 @@
-//! `ActiveView::Islands` view built on shared `nve-ui` components (`Card`, `Button`, `Badge`,
+//! `ActiveView::Islands` view built on shared `nativeview-ui` components (`Card`, `Button`, `Badge`,
 //! `Separator`), separated from `ui_islands.rs` runtime logic. Subscribes to the `islands` domain.
 
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
@@ -16,7 +16,7 @@ use super::islands::GestureSimMode;
 
 #[component]
 pub(crate) fn IslandsView() -> Element {
-    nve_dioxus::render_probe::record_render("IslandsView");
+    nativeview_dioxus::render_probe::record_render("IslandsView");
     let store = use_studio();
     let s = use_studio_style();
     let t = s.t;
@@ -47,19 +47,19 @@ pub(crate) fn IslandsView() -> Element {
             test_id: Some("islands-summary".into()),
             padding: Some(8.0),
             gap: Some(3.0),
-            nve_style: Some(s.card_surface(8, 3, t.surface.base, s.m.button_radius)),
-            text { nve_style: text_style(t.text.link, 10.0), "{summary_line}" }
-            text { nve_style: text_style(t.text.secondary, 10.0), "{islands.last_bus_summary}" }
+            nv_style: Some(s.card_surface(8, 3, t.surface.base, s.m.button_radius)),
+            text { nv_style: text_style(t.text.link, 10.0), "{summary_line}" }
+            text { nv_style: text_style(t.text.secondary, 10.0), "{islands.last_bus_summary}" }
             Separator {}
             text {
                 test_id: "islands-gesture-readout",
-                nve_style: text_style(t.text.tertiary, 10.0),
+                nv_style: text_style(t.text.tertiary, 10.0),
                 "{gesture_detail}"
             }
         }
 
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_row()
@@ -69,7 +69,7 @@ pub(crate) fn IslandsView() -> Element {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: Some("island-bus-theme".into()),
-                nve_style: Some(bus_btn.clone()),
+                nv_style: Some(bus_btn.clone()),
                 on_press: move |_| store.update(|st| st.broadcast_island_theme()),
                 "Bus: Theme"
             }
@@ -77,14 +77,14 @@ pub(crate) fn IslandsView() -> Element {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: Some("island-bus-sync".into()),
-                nve_style: Some(bus_btn),
+                nv_style: Some(bus_btn),
                 on_press: move |_| store.update(|st| st.broadcast_island_sync()),
                 "Bus: Sync Bin"
             }
         }
 
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_row()
@@ -100,7 +100,7 @@ pub(crate) fn IslandsView() -> Element {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some(tid.into()),
-                    nve_style: Some(s.compact_control(
+                    nv_style: Some(s.compact_control(
                         flex_dims(24.0),
                         2,
                         s.m.pill_radius,
@@ -114,7 +114,7 @@ pub(crate) fn IslandsView() -> Element {
 
         scrollview {
             test_id: "islands-list",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_1()
                 .flex_col()
@@ -142,38 +142,38 @@ pub(crate) fn IslandsView() -> Element {
                             test_id: Some(format!("island-card-{}", island.slug)),
                             padding: Some(s.m.card_pad as f32),
                             gap: Some(s.m.card_gap as f32),
-                            nve_style: Some(s.card_surface(
+                            nv_style: Some(s.card_surface(
                                 s.m.card_pad,
                                 s.m.card_gap,
                                 t.surface.raised,
                                 s.m.card_radius,
                             )),
                             view {
-                                nve_style: row_between(),
+                                nv_style: row_between(),
                                 view {
-                                    nve_style: row_center(6.0),
+                                    nv_style: row_center(6.0),
                                     Badge {
                                         label: island.host.label().to_string(),
                                         variant: BadgeVariant::Neutral,
-                                        nve_style: Some(s.compact_control(
+                                        nv_style: Some(s.compact_control(
                                             badge_dims(badge_min_w(island.host.label()) as f32, 20.0),
                                             4,
                                             s.m.pill_radius,
                                             None,
                                         )),
                                     }
-                                    text { nve_style: text_style(t.text.primary, 11.0), "{island.component_name}" }
+                                    text { nv_style: text_style(t.text.primary, 11.0), "{island.component_name}" }
                                 }
                                 Button {
                                     variant: ButtonVariant::Secondary,
                                     size: ButtonSize::Sm,
                                     test_id: Some(format!("island-toggle-{}", island.slug)),
-                                    nve_style: Some(toggle_style),
+                                    nv_style: Some(toggle_style),
                                     on_press: move |_| store.update(|st| st.toggle_island_lifecycle(&slug)),
                                     if is_resumed { "Pause" } else { "Resume" }
                                 }
                             }
-                            text { nve_style: text_style(t.text.tertiary, 10.0), "{meta_lbl}" }
+                            text { nv_style: text_style(t.text.tertiary, 10.0), "{meta_lbl}" }
                         }
                     }
                 }

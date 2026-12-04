@@ -4,7 +4,7 @@
 //! Emits genuine HTML5 `<table>`/`<caption>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/`<th>`/`<td>`
 //! with `HtmlTableCell` (`scope`, `colspan`, `rowspan`, `headers`, `abbr`) on Web while preserving
 //! native CSS table layout (`display: table / table-row / table-cell`, `width: auto`), and pairs
-//! every table/row/cell with sparse [`nve_accessibility::TableSemantics`] + WAI-ARIA roles for
+//! every table/row/cell with sparse [`nativeview_accessibility::TableSemantics`] + WAI-ARIA roles for
 //! full AccessKit and Skia/Taffy layout parity.
 
 mod cells;
@@ -13,10 +13,10 @@ mod styles;
 use dioxus_core::{provide_context, try_consume_context, use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_dioxus::TableAttr;
-use nve_tables::tables::TextAlign;
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::TableAttr;
+use nativeview_tables::tables::TextAlign;
 
 use crate::components::interactive::{active_bg, hover_bg};
 use crate::theme::{composite, use_theme};
@@ -59,8 +59,8 @@ pub fn Table(
     #[props(default)] row_count: Option<u32>,
     #[props(default)] col_count: Option<u32>,
     #[props(default)] aria_label: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] wrapper_test_id: Option<String>,
     children: Element,
@@ -81,7 +81,7 @@ pub fn Table(
         col_count: col_count.unwrap_or(0),
         ..Default::default()
     });
-    let combined_table = TableAttr::chain_all([tag_attr(TableTag::Table), table_meta, nve_table]);
+    let combined_table = TableAttr::chain_all([tag_attr(TableTag::Table), table_meta, nv_table]);
 
     // On Web with `web-html`, native `<caption>` names the `<table>` directly; avoid duplicating it
     // into `aria-label`. Without `web-html`, fall back to `caption` as `accessibility_label`.
@@ -93,13 +93,13 @@ pub fn Table(
     let wrap_style = table_wrapper_style(&theme, sticky_header);
     let table_style = TypedStyle::new()
         .width_pct(100.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
     let cap_pad_y = if dense { theme.spacing.xs } else { theme.spacing.sm };
     let table_children = if let Some(cap_text) = caption {
         rsx! {
             view {
-                nve_table: tag_attr(TableTag::Caption),
-                nve_style: TypedStyle::new()
+                nv_table: tag_attr(TableTag::Caption),
+                nv_style: TypedStyle::new()
                     .padding_xy(theme.spacing.md, cap_pad_y)
                     .bg(theme.surface.subtle)
                     .color(theme.text.secondary)
@@ -118,13 +118,13 @@ pub fn Table(
     rsx! {
         view {
             test_id: wrapper_test_id,
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             view {
                 test_id: test_id,
                 accessibility_role: "table",
                 accessibility_label: effective_label,
-                nve_table: combined_table,
-                nve_style: table_style,
+                nv_table: combined_table,
+                nv_style: table_style,
                 {table_children}
             }
         }
@@ -134,8 +134,8 @@ pub fn Table(
 /// Semantic table header section (`<thead>` on Web).
 #[component]
 pub fn TableHead(
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -150,8 +150,8 @@ pub fn TableHead(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: TableAttr::chain_opt(tag_attr(TableTag::Thead), nve_table),
-            nve_style: style.merge_opt(nve_style.as_ref()),
+            nv_table: TableAttr::chain_opt(tag_attr(TableTag::Thead), nv_table),
+            nv_style: style.merge_opt(nv_style.as_ref()),
             {children}
         }
     }
@@ -160,8 +160,8 @@ pub fn TableHead(
 /// Semantic table body section (`<tbody>` on Web).
 #[component]
 pub fn TableBody(
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -169,8 +169,8 @@ pub fn TableBody(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: TableAttr::chain_opt(tag_attr(TableTag::Tbody), nve_table),
-            nve_style: TypedStyle::new().merge_opt(nve_style.as_ref()),
+            nv_table: TableAttr::chain_opt(tag_attr(TableTag::Tbody), nv_table),
+            nv_style: TypedStyle::new().merge_opt(nv_style.as_ref()),
             {children}
         }
     }
@@ -179,8 +179,8 @@ pub fn TableBody(
 /// Semantic table footer section (`<tfoot>` on Web).
 #[component]
 pub fn TableFoot(
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -189,13 +189,13 @@ pub fn TableFoot(
     let style = TypedStyle::new()
         .bg(theme.surface.subtle)
         .font_weight(600)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     rsx! {
         view {
             test_id: test_id,
-            nve_table: TableAttr::chain_opt(tag_attr(TableTag::Tfoot), nve_table),
-            nve_style: style,
+            nv_table: TableAttr::chain_opt(tag_attr(TableTag::Tfoot), nv_table),
+            nv_style: style,
             {children}
         }
     }
@@ -208,8 +208,8 @@ pub fn TableRow(
     #[props(default)] even: Option<bool>,
     #[props(default)] selected: bool,
     #[props(default)] on_press: Option<EventHandler<()>>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -221,7 +221,7 @@ pub fn TableRow(
         row_index: row_index.unwrap_or(0),
         ..Default::default()
     });
-    let combined_table = TableAttr::chain_all([tag_attr(TableTag::Tr), row_meta, nve_table]);
+    let combined_table = TableAttr::chain_all([tag_attr(TableTag::Tr), row_meta, nv_table]);
 
     // Only `TableBody` rows are striped (never `TableHead` or `TableFoot`). Callers may pass
     // `even` explicitly (e.g. headerless tables); otherwise 1-based `row_index` stripes alternating
@@ -271,8 +271,8 @@ pub fn TableRow(
                         handler.call(());
                     }
                 },
-                nve_table: combined_table,
-                nve_style: style.merge_opt(nve_style.as_ref()),
+                nv_table: combined_table,
+                nv_style: style.merge_opt(nv_style.as_ref()),
                 {children}
             }
         }
@@ -282,8 +282,8 @@ pub fn TableRow(
                 test_id: test_id,
                 accessibility_role: "row",
                 "aria-selected": aria_selected,
-                nve_table: combined_table,
-                nve_style: style.merge_opt(nve_style.as_ref()),
+                nv_table: combined_table,
+                nv_style: style.merge_opt(nv_style.as_ref()),
                 {children}
             }
         }

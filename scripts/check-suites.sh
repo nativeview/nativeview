@@ -47,7 +47,7 @@ native_host_path() {
 detect_chrome_bin() {
   local candidate
   for candidate in \
-    "${NVE_CHROME_BIN:-}" \
+    "${NV_CHROME_BIN:-}" \
     "${CHROME_BIN:-}" \
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
     "/Applications/Chromium.app/Contents/MacOS/Chromium" \
@@ -203,10 +203,10 @@ detect_java_home() {
 
 suite_arch_invariants() {
   cd "$REPO_ROOT"
-  cargo test --locked -p nve-arch-invariants
-  # [INV:module-scaffold-roundtrip]: build, lint and test the `nve new module` output (~1.5 min warm).
+  cargo test --locked -p nativeview-arch-invariants
+  # [INV:module-scaffold-roundtrip]: build, lint and test the `nv new module` output (~1.5 min warm).
   if [ "${QUICK_MODE:-0}" -eq 0 ]; then
-    cargo test --locked -p nve-arch-invariants --test module_scaffold_roundtrip -- --ignored
+    cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
   fi
 }
 
@@ -223,24 +223,24 @@ suite_cargo_deny() {
 suite_rust_clippy() {
   cd "$REPO_ROOT"
   cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
+  cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
   if has_wasm_target; then
-    cargo clippy --locked -p nve-web-shell -p nve-docs-site --target wasm32-unknown-unknown -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --no-default-features --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features dev --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features multi-window --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --all-features --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-issues-client --features browser --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-kitchen-sink --features tv-web --lib -- -D warnings
+    cargo clippy --locked -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --no-default-features --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features dev --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features multi-window --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink --features tv-web --lib -- -D warnings
   fi
 }
 
 suite_rust_workspace() {
   cd "$REPO_ROOT"
-  cargo build -p nve-example-kitchen-sink -p nve-studio-workspace
-  cargo test --workspace --exclude nve-arch-invariants
-  cargo test --locked -p nve-backend-web-runtime --all-features
-  cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
+  cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+  cargo test --workspace --exclude nativeview-arch-invariants
+  cargo test --locked -p nativeview-backend-web-runtime --all-features
+  cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
   cargo bench --no-run
   if [ "$QUICK_MODE" -eq 0 ]; then
     cargo bench --workspace
@@ -249,79 +249,79 @@ suite_rust_workspace() {
 
 suite_skia_desktop_shell() {
   cd "$REPO_ROOT"
-  # Golden suites (nve-golden, nve-backend-skia, nve-skia-shell) run in the workspace suite's
-  # `cargo test --workspace --exclude nve-arch-invariants`.
-  cargo run -p nve-skia-shell -- --help >/dev/null
+  # Golden suites (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell) run in the workspace suite's
+  # `cargo test --workspace --exclude nativeview-arch-invariants`.
+  cargo run -p nativeview-skia-shell -- --help >/dev/null
 }
 
 suite_skia_gpu_check() {
   cd "$REPO_ROOT"
-  cargo clippy --locked -p nve-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
-  cargo clippy --locked -p nve-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
-  cargo clippy --locked -p nve-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
+  cargo clippy --locked -p nativeview-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
+  cargo clippy --locked -p nativeview-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
+  cargo clippy --locked -p nativeview-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
 }
 
 suite_abi_codegen_parity() {
   cd "$REPO_ROOT"
-  cargo run --locked -p nve-cli -- codegen abi
-  cargo run --locked -p nve-cli -- codegen abi --check
+  cargo run --locked -p nativeview-cli -- codegen abi
+  cargo run --locked -p nativeview-cli -- codegen abi --check
 }
 
 suite_rust_abi_release() {
   cd "$REPO_ROOT"
-  cargo test --locked --release -p nve-abi --lib id::tests
+  cargo test --locked --release -p nativeview-abi --lib id::tests
 }
 
 suite_rust_abi_32bit() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nve-abi --target i686-linux-android
-  cargo check --locked -p nve-abi --target armv7-linux-androideabi
+  cargo check --locked -p nativeview-abi --target i686-linux-android
+  cargo check --locked -p nativeview-abi --target armv7-linux-androideabi
 }
 
 suite_rust_rpc_hyper_matrix() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nve-http-hyper --no-default-features --all-targets
-  cargo check --locked -p nve-http-hyper --no-default-features --features server --all-targets
-  cargo check --locked -p nve-http-hyper --no-default-features --features client --all-targets
-  cargo test --locked -p nve-http-hyper --no-default-features --doc
-  cargo test --locked -p nve-http-hyper --no-default-features --features server --doc
-  cargo test --locked -p nve-http-hyper --no-default-features --features client --doc
+  cargo check --locked -p nativeview-http-hyper --no-default-features --all-targets
+  cargo check --locked -p nativeview-http-hyper --no-default-features --features server --all-targets
+  cargo check --locked -p nativeview-http-hyper --no-default-features --features client --all-targets
+  cargo test --locked -p nativeview-http-hyper --no-default-features --doc
+  cargo test --locked -p nativeview-http-hyper --no-default-features --features server --doc
+  cargo test --locked -p nativeview-http-hyper --no-default-features --features client --doc
   # Web backend feature-gate matrix: `ssr`-only (server) and `hydrate`-only (client) builds.
-  cargo check --locked -p nve-backend-web --no-default-features --features ssr --all-targets
-  cargo check --locked -p nve-backend-web --no-default-features --features hydrate --all-targets
+  cargo check --locked -p nativeview-backend-web --no-default-features --features ssr --all-targets
+  cargo check --locked -p nativeview-backend-web --no-default-features --features hydrate --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items \
-    -p nve-hash -p nve-rpc -p nve-server -p nve-http-hyper -p nve-http-wasip2 \
-    -p nve-query -p nve-http-web -p nve-query-dioxus \
-    -p nve-example-issues-api -p nve-example-issues-client -p nve-example-issues-server \
-    -p nve-example-issues-wasip2
+    -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-http-hyper -p nativeview-http-wasip2 \
+    -p nativeview-query -p nativeview-http-web -p nativeview-query-dioxus \
+    -p nativeview-example-issues-api -p nativeview-example-issues-client -p nativeview-example-issues-server \
+    -p nativeview-example-issues-wasip2
 }
 
 check_web_shell_wasm_matrix() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nve-web-shell --target wasm32-unknown-unknown
-  cargo check --locked -p nve-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
-  cargo check --locked -p nve-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
-  cargo check --locked -p nve-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
-  cargo check --locked -p nve-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
-  cargo check --locked -p nve-backend-web-runtime --features dev --target wasm32-unknown-unknown
-  cargo check --locked -p nve-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
-  cargo check --locked -p nve-backend-web-runtime --all-features --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-backend-web-runtime --features dev --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-backend-web-runtime --all-features --target wasm32-unknown-unknown
 }
 
 suite_rust_wasm() {
   cd "$REPO_ROOT"
   check_web_shell_wasm_matrix
-  cargo check --locked -p nve-docs-site --target wasm32-unknown-unknown
-  cargo check --locked -p nve-hash -p nve-rpc -p nve-server -p nve-query -p nve-http-web -p nve-query-dioxus -p nve-example-issues-api -p nve-example-issues-client --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-dioxus -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
 }
 
 suite_rust_wasip2() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nve-hash -p nve-rpc -p nve-server -p nve-query -p nve-http-wasip2 -p nve-example-issues-api --target wasm32-wasip2
-  cargo clippy --locked -p nve-http-wasip2 -p nve-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
-  cargo build --locked -p nve-example-issues-wasip2 --target wasm32-wasip2
+  cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-wasip2 -p nativeview-example-issues-api --target wasm32-wasip2
+  cargo clippy --locked -p nativeview-http-wasip2 -p nativeview-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
+  cargo build --locked -p nativeview-example-issues-wasip2 --target wasm32-wasip2
 
-  local wasm_component="$CARGO_TARGET_ROOT/wasm32-wasip2/debug/nve_example_issues_wasip2.wasm"
+  local wasm_component="$CARGO_TARGET_ROOT/wasm32-wasip2/debug/nativeview_example_issues_wasip2.wasm"
   if [ ! -f "$wasm_component" ]; then
     echo "error: expected WASI P2 component at $wasm_component" >&2
     return 1
@@ -360,7 +360,7 @@ suite_web_wasm_e2e() {
   if [ "$WEB_E2E_BUILD_BUNDLE" -eq 1 ]; then
     "$REPO_ROOT/hosts/web-shell/build.sh" --dev
   fi
-  NVE_CHROME_BIN="$DETECTED_CHROME_BIN" \
+  NV_CHROME_BIN="$DETECTED_CHROME_BIN" \
     node "$REPO_ROOT/hosts/web-shell/e2e/run_e2e.mjs" --no-screenshot
 }
 
@@ -389,7 +389,7 @@ build_native_modules() {
       ;;
   esac
   for mod in $(native_modules); do
-    cmake_build_host "packages/modules/$mod" "modules/$mod" -DNVE_HOST_CXX_BUILD_TESTS=OFF "${san[@]}" || return 1
+    cmake_build_host "packages/modules/$mod" "modules/$mod" -DNV_HOST_CXX_BUILD_TESTS=OFF "${san[@]}" || return 1
   done
 }
 
@@ -401,10 +401,10 @@ suite_native_modules() {
   done
 }
 
-# Shared OS-module C-ABI bundle (`libnve_os_modules` + `nve_os_modules_c_api_test`) used by
+# Shared OS-module C-ABI bundle (`libnv_os_modules` + `nv_os_modules_c_api_test`) used by
 # Flutter `dart:ffi` and non-C++ hosts.
 build_os_modules() {
-  cmake_build_host cxx/os-modules os-modules -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_BUILD_TESTS=OFF
+  cmake_build_host cxx/os-modules os-modules -DCMAKE_BUILD_TYPE=Debug -DNV_HOST_CXX_BUILD_TESTS=OFF
 }
 
 suite_os_modules() {
@@ -424,8 +424,8 @@ cmake_build_host() {
 suite_macos_appkit() {
   local build_dir="$BUILD_ROOT/macos-shell"
   cmake_build_host hosts/macos-shell macos-shell
-  if otool -L "$build_dir/nve_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
-    echo "error: default nve_macos_shell unexpectedly linked optional module frameworks" >&2
+  if otool -L "$build_dir/nv_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+    echo "error: default nv_macos_shell unexpectedly linked optional module frameworks" >&2
     return 1
   fi
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
@@ -436,14 +436,14 @@ suite_macos_appkit() {
     echo "error: expected studio dylib at $STUDIO_DYLIB" >&2
     return 1
   fi
-  NVE_TEST_KITCHEN_SINK_DYLIB="$KITCHEN_SINK_DYLIB" \
-    NVE_TEST_STUDIO_DYLIB="$STUDIO_DYLIB" \
+  NV_TEST_KITCHEN_SINK_DYLIB="$KITCHEN_SINK_DYLIB" \
+    NV_TEST_STUDIO_DYLIB="$STUDIO_DYLIB" \
     ctest --test-dir "$build_dir" --output-on-failure || return 1
   local empty_dir="$BUILD_ROOT/macos-shell-empty"
-  cmake_configure hosts/macos-shell "$empty_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNVE_SKIP_CODEGEN=ON -DNVE_MODULES="" || return 1
-  cmake --build "$empty_dir" --target nve_macos_shell || return 1
-  if nm -U "$empty_dir/nve_macos_shell" | grep -E 'NveAppleTextInput|NveInputTextField|NveSecureInputTextField|make_text_input_view_component|text_input5apple'; then
-    echo "error: empty nve_macos_shell unexpectedly linked text-input module symbols" >&2
+  cmake_configure hosts/macos-shell "$empty_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNV_SKIP_CODEGEN=ON -DNV_MODULES="" || return 1
+  cmake --build "$empty_dir" --target nv_macos_shell || return 1
+  if nm -U "$empty_dir/nv_macos_shell" | grep -E 'NvAppleTextInput|NvInputTextField|NvSecureInputTextField|make_text_input_view_component|text_input5apple'; then
+    echo "error: empty nv_macos_shell unexpectedly linked text-input module symbols" >&2
     return 1
   fi
 }
@@ -459,16 +459,16 @@ suite_ios_simulator_sdk() {
   local sdkroot target_root rt_lib
   sdkroot="$(xcrun --sdk iphonesimulator --show-sdk-path)" || return 1
   target_root="${CARGO_TARGET_ROOT:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}}"
-  rt_lib="$target_root/aarch64-apple-ios-sim/debug/libnve_runtime.a"
+  rt_lib="$target_root/aarch64-apple-ios-sim/debug/libnv_runtime.a"
   local rt_cmake_args=()
   local can_link=0
   if has_ios_sim_target; then
     SDKROOT="$sdkroot" IPHONEOS_DEPLOYMENT_TARGET=17.0 \
-      cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim || return 1
-    rt_cmake_args=("-DNVE_RUNTIME_PREBUILT_LIB=$rt_lib")
+      cargo rustc --locked -p nativeview-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim || return 1
+    rt_cmake_args=("-DNV_RUNTIME_PREBUILT_LIB=$rt_lib")
     can_link=1
   else
-    rt_cmake_args=("-DNVE_RUNTIME_SKIP_CARGO=ON")
+    rt_cmake_args=("-DNV_RUNTIME_SKIP_CARGO=ON")
   fi
 
   local base_dir="$BUILD_ROOT/ios-shell-base"
@@ -480,65 +480,65 @@ suite_ios_simulator_sdk() {
     -DCMAKE_OSX_ARCHITECTURES=arm64
     -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0
     -DCMAKE_BUILD_TYPE=Debug
-    -DNVE_SKIP_CODEGEN=ON
-    -DNVE_HOST_SANITIZE=OFF
+    -DNV_SKIP_CODEGEN=ON
+    -DNV_HOST_SANITIZE=OFF
     ${rt_cmake_args[@]+"${rt_cmake_args[@]}"}
   )
 
-  # 1. Default iOS Simulator host (`-DNVE_MODULES=""`): proves zero optional module coupling.
-  cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNVE_MODULES="" || return 1
+  # 1. Default iOS Simulator host (`-DNV_MODULES=""`): proves zero optional module coupling.
+  cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNV_MODULES="" || return 1
   if [ "$can_link" -eq 1 ]; then
-    cmake --build "$base_dir" --target nve_ios_shell --parallel || return 1
-    if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
-      echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+    cmake --build "$base_dir" --target nv_ios_shell --parallel || return 1
+    if otool -L "$base_dir/nv_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+      echo "error: default nv_ios_shell unexpectedly linked optional module frameworks" >&2
       return 1
     fi
-    if nm -U "$base_dir/nve_ios_shell" | grep -E 'NveAppleTextInput|NveIosTextField|NveIosTextView|make_text_input_view_component|text_input5apple'; then
-      echo "error: default nve_ios_shell unexpectedly linked text-input module symbols" >&2
+    if nm -U "$base_dir/nv_ios_shell" | grep -E 'NvAppleTextInput|NvIosTextField|NvIosTextView|make_text_input_view_component|text_input5apple'; then
+      echo "error: default nv_ios_shell unexpectedly linked text-input module symbols" >&2
       return 1
     fi
   else
-    cmake --build "$base_dir" --target nve_backend_apple --parallel || return 1
+    cmake --build "$base_dir" --target nv_backend_apple --parallel || return 1
   fi
 
-  # 2. Full iOS Simulator host (`-DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"`).
-  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
+  # 2. Full iOS Simulator host (`-DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"`).
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNV_MODULES="svg;canvas;image;text-input;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
   if [ "$can_link" -eq 1 ]; then
-    cmake --build "$all_dir" --target nve_ios_shell --parallel || return 1
-    otool -L "$all_dir/nve_ios_shell" | grep -q 'AVFoundation' || {
-      echo "error: full nve_ios_shell missing AVFoundation" >&2
+    cmake --build "$all_dir" --target nv_ios_shell --parallel || return 1
+    otool -L "$all_dir/nv_ios_shell" | grep -q 'AVFoundation' || {
+      echo "error: full nv_ios_shell missing AVFoundation" >&2
       return 1
     }
-    otool -L "$all_dir/nve_ios_shell" | grep -q 'WebKit' || {
-      echo "error: full nve_ios_shell missing WebKit" >&2
+    otool -L "$all_dir/nv_ios_shell" | grep -q 'WebKit' || {
+      echo "error: full nv_ios_shell missing WebKit" >&2
       return 1
     }
-    otool -L "$all_dir/nve_ios_shell" | grep -q 'ImageIO' || {
-      echo "error: full nve_ios_shell missing ImageIO" >&2
+    otool -L "$all_dir/nv_ios_shell" | grep -q 'ImageIO' || {
+      echo "error: full nv_ios_shell missing ImageIO" >&2
       return 1
     }
   else
-    cmake --build "$all_dir" --target nve_backend_apple nve_svg_apple nve_canvas_apple nve_image_apple nve_text_input_apple nve_toggle_apple nve_gauge_apple nve_progress_apple nve_date_text_apple nve_charts_apple nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
+    cmake --build "$all_dir" --target nv_backend_apple nv_svg_apple nv_canvas_apple nv_image_apple nv_text_input_apple nv_toggle_apple nv_gauge_apple nv_progress_apple nv_date_text_apple nv_charts_apple nv_blur_apple nv_video_view_apple nv_webview_view_apple nv_camera_apple --parallel || return 1
   fi
 
   # 3. visionOS Simulator syntax check on UIKit app-scene core (when xrsimulator SDK is installed).
   if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
     xcrun --sdk xrsimulator clang \
       -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-      -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
-      packages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/nve_app_scene_uikit_core.m || return 1
+      -Ipackages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/include \
+      packages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/nv_app_scene_uikit_core.m || return 1
   fi
 
   # 4. UIKit app-scene host unit test on macOS.
   local uikit_test_bin
-  uikit_test_bin="$(mktemp -t nve_uikit_host_test_XXXXXX)"
+  uikit_test_bin="$(mktemp -t nv_uikit_host_test_XXXXXX)"
   xcrun --sdk macosx clang++ -std=c++20 -fobjc-arc -Wall -Wextra -Werror \
-    -DNVE_APP_SCENE_UIKIT_HOST_TEST=1 \
+    -DNV_APP_SCENE_UIKIT_HOST_TEST=1 \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/app-scene/cxx/include \
     -Ipackages/modules/app-scene/apple \
-    -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
-    packages/modules/app-scene/apple/NveAppSceneUiKit.mm \
+    -Ipackages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/include \
+    packages/modules/app-scene/apple/NvAppSceneUiKit.mm \
     packages/modules/app-scene/apple/Tests/uikit_host_test.mm \
     -o "$uikit_test_bin" &&
   "$uikit_test_bin" &&
@@ -553,20 +553,20 @@ run_desktop_host_ctest() {
   shift
   local build_dir="$BUILD_ROOT/$name"
   cmake_build_host "hosts/$name" "$name"
-  (cd "$REPO_ROOT" && cargo build --locked -p nve-example-kitchen-sink)
+  (cd "$REPO_ROOT" && cargo build --locked -p nativeview-example-kitchen-sink)
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
     echo "error: expected kitchen-sink dylib at $KITCHEN_SINK_DYLIB" >&2
     return 1
   fi
-  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
     ${1+"$@"} ctest --test-dir "$build_dir" --output-on-failure
 }
 
 suite_windows_host() {
-  cmake_build_host packages/backends/windows backend-windows-standalone -DNVE_MODULES="" || return 1
+  cmake_build_host packages/backends/windows backend-windows-standalone -DNV_MODULES="" || return 1
   run_desktop_host_ctest windows-shell || return 1
-  cmake_build_host hosts/windows-shell windows-shell-nomod -DNVE_MODULES="" || return 1
-  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+  cmake_build_host hosts/windows-shell windows-shell-nomod -DNV_MODULES="" || return 1
+  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
     ctest --test-dir "$BUILD_ROOT/windows-shell-nomod" --output-on-failure
 }
 
@@ -576,32 +576,32 @@ suite_windows_host() {
 suite_windows_mingw_cross() {
   cmake_build_host packages/backends/windows backend-windows-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_MODULES="" || return 1
+    -DNV_MODULES="" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw-nomod \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_MODULES=""
+    -DNV_MODULES=""
 }
 
 suite_qt6_host() {
-  cmake_build_host packages/backends/qt backend-qt-standalone -DNVE_MODULES="" || return 1
+  cmake_build_host packages/backends/qt backend-qt-standalone -DNV_MODULES="" || return 1
   # `qt_shell_test` / `qt_quick_test` set their own offscreen platform.
   run_desktop_host_ctest qt-shell || return 1
-  cmake_build_host hosts/qt-shell qt-shell-nomod -DNVE_MODULES="" || return 1
-  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+  cmake_build_host hosts/qt-shell qt-shell-nomod -DNV_MODULES="" || return 1
+  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
     ctest --test-dir "$BUILD_ROOT/qt-shell-nomod" --output-on-failure
 }
 
 suite_gtk4_host() {
-  cmake_build_host packages/backends/gtk backend-gtk-standalone -DNVE_MODULES="" || return 1
+  cmake_build_host packages/backends/gtk backend-gtk-standalone -DNV_MODULES="" || return 1
   local prefix=()
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
     prefix=(xvfb-run -a)
   fi
   run_desktop_host_ctest gtk-shell "${prefix[@]}" || return 1
-  cmake_build_host hosts/gtk-shell gtk-shell-nomod -DNVE_MODULES="" || return 1
-  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+  cmake_build_host hosts/gtk-shell gtk-shell-nomod -DNV_MODULES="" || return 1
+  NV_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
     "${prefix[@]}" ctest --test-dir "$BUILD_ROOT/gtk-shell-nomod" --output-on-failure
 }
 
@@ -644,7 +644,7 @@ suite_android_compose_kit() {
     "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
 }
 
-# The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.
+# The live runtime tests (`NvLiveRuntimeTests`) need libnv_runtime + the host fixture app.
 suite_swiftui_kit() {
   host_runtime_ffi_libs || return 1
   swift test \
@@ -667,22 +667,22 @@ suite_swiftui_kit() {
     -Xswiftc -warnings-as-errors
 }
 
-# Live runtime widget tests need libnve_runtime + the kitchen sink; the export fixture's generated
+# Live runtime widget tests need libnv_runtime + the kitchen sink; the export fixture's generated
 # widget (gitignored `test/generated/`) is analyzed against the plugin API, then removed.
 suite_flutter_plugin() {
   local generated="$REPO_ROOT/packages/backends/flutter/test/generated"
   host_runtime_ffi_libs || return 1
   local os_mod_lib=""
   case "$OS_NAME" in
-    Darwin) os_mod_lib="$BUILD_ROOT/os-modules/libnve_os_modules.dylib" ;;
-    MINGW*|MSYS*|CYGWIN*) os_mod_lib="$BUILD_ROOT/os-modules/nve_os_modules.dll" ;;
-    *) os_mod_lib="$BUILD_ROOT/os-modules/libnve_os_modules.so" ;;
+    Darwin) os_mod_lib="$BUILD_ROOT/os-modules/libnv_os_modules.dylib" ;;
+    MINGW*|MSYS*|CYGWIN*) os_mod_lib="$BUILD_ROOT/os-modules/nv_os_modules.dll" ;;
+    *) os_mod_lib="$BUILD_ROOT/os-modules/libnv_os_modules.so" ;;
   esac
   if [ ! -f "$os_mod_lib" ]; then
     build_os_modules || return 1
   fi
   rm -rf "$BUILD_ROOT/flutter-export" "$generated"
-  cargo run --locked -q -p nve-cli -- codegen export "$REPO_ROOT/packages/backends/flutter/test/fixtures/export_spec.rs" \
+  cargo run --locked -q -p nativeview-cli -- codegen export "$REPO_ROOT/packages/backends/flutter/test/fixtures/export_spec.rs" \
     --target flutter --out "$BUILD_ROOT/flutter-export" || return 1
   mkdir -p "$generated"
   cp "$BUILD_ROOT"/flutter-export/flutter/*.generated.dart "$generated/"
@@ -690,7 +690,7 @@ suite_flutter_plugin() {
   # `&&`, not `set -e`: errexit is ignored inside a subshell that is the left side of `||`.
   (cd "$REPO_ROOT/packages/backends/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test) || status=1
   if [ "$status" -eq 0 ]; then
-    (cd "$REPO_ROOT/packages/packs/standard-flutter" && NVE_OS_MODULES_LIB="$os_mod_lib" flutter pub get && flutter analyze --fatal-infos && NVE_OS_MODULES_LIB="$os_mod_lib" flutter test) || status=1
+    (cd "$REPO_ROOT/packages/packs/standard-flutter" && NV_OS_MODULES_LIB="$os_mod_lib" flutter pub get && flutter analyze --fatal-infos && NV_OS_MODULES_LIB="$os_mod_lib" flutter test) || status=1
   fi
   if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
     local cap

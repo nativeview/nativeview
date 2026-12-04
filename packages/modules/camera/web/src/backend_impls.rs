@@ -5,15 +5,15 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 #[cfg(target_arch = "wasm32")]
 use std::sync::Arc;
 
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
-use nve_camera::{
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
+use nativeview_camera::{
     normalize_snapshot_quality, CameraBackend, CameraCapabilities, CameraDeviceInfo,
     CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraTorchMode,
     CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo,
     RecordingOptions, SnapshotOptions,
 };
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 #[cfg(target_arch = "wasm32")]
 use crate::types::PendingCameraCallback;
@@ -69,7 +69,7 @@ impl CameraAsyncBackend for WebCamera {
             ) {
                 Ok(tok) => Some(tok),
                 Err(PendingCameraCallback::Permission(cb)) => {
-                    cb(Err(NveModStatus::Unsupported));
+                    cb(Err(NvModStatus::Unsupported));
                     None
                 }
                 Err(_) => None,
@@ -78,7 +78,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (surface, include_audio);
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -113,7 +113,7 @@ impl CameraAsyncBackend for WebCamera {
             ) {
                 Ok(tok) => Some(tok),
                 Err(PendingCameraCallback::OpenSession(cb)) => {
-                    cb(Err(NveModStatus::Unsupported));
+                    cb(Err(NvModStatus::Unsupported));
                     None
                 }
                 Err(_) => None,
@@ -122,7 +122,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (surface, targets);
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -139,7 +139,7 @@ impl CameraAsyncBackend for WebCamera {
             return None;
         }
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            on_done(Err(NveModStatus::NotFound));
+            on_done(Err(NvModStatus::NotFound));
             return None;
         }
         let active_meta = self
@@ -173,7 +173,7 @@ impl CameraAsyncBackend for WebCamera {
             ) {
                 Ok(tok) => Some(tok),
                 Err(PendingCameraCallback::ConfigureSession(cb)) => {
-                    cb(Err(NveModStatus::Unsupported));
+                    cb(Err(NvModStatus::Unsupported));
                     None
                 }
                 Err(_) => None,
@@ -182,7 +182,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (surface, targets);
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -195,11 +195,11 @@ impl CameraAsyncBackend for WebCamera {
         on_done: AsyncPhotoDone,
     ) -> Option<u64> {
         if opts.quality > 100 {
-            on_done(Err(NveModStatus::InvalidArg));
+            on_done(Err(NvModStatus::InvalidArg));
             return None;
         }
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            on_done(Err(NveModStatus::NotFound));
+            on_done(Err(NvModStatus::NotFound));
             return None;
         }
         if matches!(
@@ -209,7 +209,7 @@ impl CameraAsyncBackend for WebCamera {
                 | PhotoCaptureFormat::AppleProRaw
                 | PhotoCaptureFormat::RawPlusJpeg
         ) {
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             return None;
         }
         #[cfg(target_arch = "wasm32")]
@@ -226,7 +226,7 @@ impl CameraAsyncBackend for WebCamera {
             ) {
                 Ok(tok) => Some(tok),
                 Err(PendingCameraCallback::TakePhoto(cb)) => {
-                    cb(Err(NveModStatus::NotFound));
+                    cb(Err(NvModStatus::NotFound));
                     None
                 }
                 Err(_) => None,
@@ -235,7 +235,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (surface, opts);
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -248,7 +248,7 @@ impl CameraAsyncBackend for WebCamera {
         on_done: AsyncPhotoDone,
     ) -> Option<u64> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            on_done(Err(NveModStatus::NotFound));
+            on_done(Err(NvModStatus::NotFound));
             return None;
         }
         let is_active = self
@@ -259,11 +259,11 @@ impl CameraAsyncBackend for WebCamera {
             .get(&session_id)
             .is_some_and(|m| m.active);
         if !is_active {
-            on_done(Err(NveModStatus::NotFound));
+            on_done(Err(NvModStatus::NotFound));
             return None;
         }
         if opts.format != PhotoCaptureFormat::Jpeg {
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             return None;
         }
         let quality = normalize_snapshot_quality(opts.quality);
@@ -281,7 +281,7 @@ impl CameraAsyncBackend for WebCamera {
             ) {
                 Ok(tok) => Some(tok),
                 Err(PendingCameraCallback::TakePhoto(cb)) => {
-                    cb(Err(NveModStatus::NotFound));
+                    cb(Err(NvModStatus::NotFound));
                     None
                 }
                 Err(_) => None,
@@ -290,7 +290,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (surface, quality);
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -303,7 +303,7 @@ impl CameraAsyncBackend for WebCamera {
         on_done: AsyncUnitDone,
     ) -> Option<u64> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            on_done(Err(NveModStatus::NotFound));
+            on_done(Err(NvModStatus::NotFound));
             return None;
         }
         #[cfg(target_arch = "wasm32")]
@@ -320,7 +320,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (surface, opts);
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -332,7 +332,7 @@ impl CameraAsyncBackend for WebCamera {
         on_done: AsyncVideoDone,
     ) -> Option<u64> {
         if !self.shared.owns_session_for_surface(surface, session_id) {
-            on_done(Err(NveModStatus::NotFound));
+            on_done(Err(NvModStatus::NotFound));
             return None;
         }
         #[cfg(target_arch = "wasm32")]
@@ -357,7 +357,7 @@ impl CameraAsyncBackend for WebCamera {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = surface;
-            on_done(Err(NveModStatus::Unsupported));
+            on_done(Err(NvModStatus::Unsupported));
             None
         }
     }
@@ -489,7 +489,7 @@ impl CameraBackend for WebCamera {
     }
     fn start_recording(&self, session_id: u32, opts: RecordingOptions) -> Result<(), ServiceError> {
         if !self.shared.owns_session(session_id) {
-            return Err(ServiceError::from(NveModStatus::NotFound));
+            return Err(ServiceError::from(NvModStatus::NotFound));
         }
         #[cfg(target_arch = "wasm32")]
         {

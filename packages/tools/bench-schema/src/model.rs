@@ -60,7 +60,7 @@ impl fmt::Display for BenchDirection {
 }
 
 /// Classification separating hardware-dependent wall-clock runs from hardware-independent
-/// deterministic measurements (WASM sizes, NVE2 wire bytes, `CountingAlloc` counts).
+/// deterministic measurements (WASM sizes, NV02 wire bytes, `CountingAlloc` counts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotKind {
@@ -195,12 +195,12 @@ impl MachineInfo {
 
     /// Detects the host OS, architecture, and CPU model, forming a stable kebab-case `machine_id`.
     ///
-    /// Honors `NVE_BENCH_MACHINE_ID` when explicitly configured (e.g. on dedicated CI runners).
+    /// Honors `NV_BENCH_MACHINE_ID` when explicitly configured (e.g. on dedicated CI runners).
     pub fn detect() -> Self {
         let os = detect_os_name();
         let arch = std::env::consts::ARCH.to_owned();
         let cpu_model = detect_cpu_model();
-        let machine_id = std::env::var("NVE_BENCH_MACHINE_ID")
+        let machine_id = std::env::var("NV_BENCH_MACHINE_ID")
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())

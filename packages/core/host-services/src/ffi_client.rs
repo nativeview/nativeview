@@ -1,18 +1,18 @@
-//! Binary C-ABI client (`FfiHostServices`) backing lean `NVE_IFACE_HOST = 5`
+//! Binary C-ABI client (`FfiHostServices`) backing lean `NV_IFACE_HOST = 5`
 //! (`SERVICE_CHANNEL` / `SERVICE_WINDOW`).
 //!
-//! Performs single-shot 4 KiB stack-buffered `NveHostCallbacks::invoke` calls (returning
+//! Performs single-shot 4 KiB stack-buffered `NvHostCallbacks::invoke` calls (returning
 //! `ServiceError::BufferTooSmall` if exceeded — variable-length OS capabilities belong on
-//! Direct-First `NveBytesSink` instead) and resolves async requests and host events via
+//! Direct-First `NvBytesSink` instead) and resolves async requests and host events via
 //! [`RequestTable`] and [`TypedEventBus`].
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    NveBufferSlice, NveHostBatchError, NveHostCallbacks, NveHostEventBatchRef, NveHostEventKind,
-    NveHostStatus, NVE_CHANNEL_FLAG_RETAIN,
+use nativeview_abi::{
+    NvBufferSlice, NvHostBatchError, NvHostCallbacks, NvHostEventBatchRef, NvHostEventKind,
+    NvHostStatus, NV_CHANNEL_FLAG_RETAIN,
 };
-use nve_interop::{ChannelPayload, NveChannelBus, PayloadEncoding};
+use nativeview_interop::{ChannelPayload, NvChannelBus, PayloadEncoding};
 
 use crate::error::ServiceError;
 use crate::events::TypedEventBus;
@@ -49,13 +49,13 @@ impl BatchIngestStats {
 }
 
 struct FfiClientState {
-    callbacks: Option<NveHostCallbacks>,
+    callbacks: Option<NvHostCallbacks>,
     requests: RequestTable,
-    channel_bus: Option<Arc<Mutex<NveChannelBus>>>,
+    channel_bus: Option<Arc<Mutex<NvChannelBus>>>,
 }
 
-/// C-ABI host capability client wrapping [`NveHostCallbacks`] with an optional in-process
-/// [`TypedEventBus`] and `NveHostApi::dispatch_host_events` bridge.
+/// C-ABI host capability client wrapping [`NvHostCallbacks`] with an optional in-process
+/// [`TypedEventBus`] and `NvHostApi::dispatch_host_events` bridge.
 pub struct FfiHostServices {
     typed_events: Arc<TypedEventBus>,
     state: Mutex<FfiClientState>,
@@ -83,17 +83,17 @@ impl FfiHostServices {
         &self.typed_events
     }
 
-    pub fn with_callbacks(callbacks: NveHostCallbacks) -> Self {
+    pub fn with_callbacks(callbacks: NvHostCallbacks) -> Self {
         let client = Self::new();
         client.bind(Some(callbacks));
         client
     }
 
-    /// Binds or unbinds the host callback table supplied via `NveHostApi::bind_host`.
+    /// Binds or unbinds the host callback table supplied via `NvHostApi::bind_host`.
     ///
     /// Flushes any in-flight pending async requests as [`ServiceError::Cancelled`] whenever
     /// unbinding or replacing an active host binding (e.g., on Tier-2 hot reload or teardown).
-    pub fn bind(&self, callbacks: Option<NveHostCallbacks>) {
+    pub fn bind(&self, callbacks: Option<NvHostCallbacks>) {
         let cancelled = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let should_cancel = callbacks.is_none() || guard.callbacks.is_some();
@@ -122,29 +122,29 @@ impl FfiHostServices {
         total
     }
 
-    /// Validates and routes a canonical `NveHostEventBatch` (`NVHB` v1) byte slice over a single
+    /// Validates and routes a canonical `NvHostEventBatch` (`NVHB` v1) byte slice over a single
     /// unified delivery path:
     /// - `Response` → [`RequestTable::resolve`] (invoking callbacks outside the lock)
     /// - `Push` → [`TypedEventBus`] (`HostPushEvent`)
-    /// - `Channel` → attached [`NveChannelBus`] directly, or [`TypedEventBus`] (`HostChannelEvent`)
+    /// - `Channel` → attached [`NvChannelBus`] directly, or [`TypedEventBus`] (`HostChannelEvent`)
     ///   when no channel bus is attached
-    pub fn ingest_batch(&self, batch: &[u8]) -> Result<BatchIngestStats, NveHostBatchError> {
-        let parsed = NveHostEventBatchRef::parse(batch)?;
+    pub fn ingest_batch(&self, batch: &[u8]) -> Result<BatchIngestStats, NvHostBatchError> {
+        let parsed = NvHostEventBatchRef::parse(batch)?;
         let mut stats = BatchIngestStats::default();
         for rec in parsed.iter() {
             match rec.kind {
-                NveHostEventKind::Response => {
+                NvHostEventKind::Response => {
                     self.resolve_async_response(
                         rec.request_id.raw(),
                         rec.status,
                         rec.payload.to_vec(),
                     );
                     stats.responses += 1;
-                    if rec.status == NveHostStatus::Cancelled {
+                    if rec.status == NvHostStatus::Cancelled {
                         stats.cancelled_responses += 1;
                     }
                 }
-                NveHostEventKind::Push => {
+                NvHostEventKind::Push => {
                     self.push_host_event(
                         rec.service_id.raw(),
                         rec.method_or_event_or_channel,
@@ -152,7 +152,7 @@ impl FfiHostServices {
                     );
                     stats.pushes += 1;
                 }
-                NveHostEventKind::Channel => {
+                NvHostEventKind::Channel => {
                     self.push_channel_message(
                         rec.method_or_event_or_channel,
                         rec.is_retained(),
@@ -171,14 +171,14 @@ impl FfiHostServices {
         guard.callbacks.is_some()
     }
 
-    /// Attaches an [`NveChannelBus`] that receives channel messages forwarded via
+    /// Attaches an [`NvChannelBus`] that receives channel messages forwarded via
     /// [`Self::push_channel_message`].
-    pub fn attach_channel_bus(&self, bus: Arc<Mutex<NveChannelBus>>) {
+    pub fn attach_channel_bus(&self, bus: Arc<Mutex<NvChannelBus>>) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.channel_bus = Some(bus);
     }
 
-    /// Number of currently unresolved `NVE_HOST_PENDING` requests in the request table.
+    /// Number of currently unresolved `NV_HOST_PENDING` requests in the request table.
     pub fn pending_request_count(&self) -> usize {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.requests.pending_count()
@@ -289,7 +289,7 @@ impl FfiHostServices {
     pub fn resolve_async_response(
         &self,
         request_id: u64,
-        status: NveHostStatus,
+        status: NvHostStatus,
         payload: Vec<u8>,
     ) {
         let outcome = if status.is_ok() {
@@ -315,7 +315,7 @@ impl FfiHostServices {
         });
     }
 
-    /// Routes an inbound channel message directly to the attached [`NveChannelBus`] with zero
+    /// Routes an inbound channel message directly to the attached [`NvChannelBus`] with zero
     /// extra clones, or publishes [`HostChannelEvent`] onto [`TypedEventBus`] when no channel bus
     /// is attached.
     pub fn push_channel_message(&self, channel_id: u32, retain: bool, payload: Vec<u8>) {
@@ -344,13 +344,13 @@ impl FfiHostServices {
     fn exec_invoke(
         &self,
         host_ctx: *mut std::ffi::c_void,
-        invoke_fn: nve_abi::NveHostInvokeFn,
+        invoke_fn: nativeview_abi::NvHostInvokeFn,
         service_id: u32,
         method_id: u32,
         request_id: u64,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        let req_slice = NveBufferSlice::from_slice(request);
+        let req_slice = NvBufferSlice::from_slice(request);
 
         let mut stack_buf = [0u8; FFI_STACK_BUF_SIZE];
         let mut out_len: usize = 0;
@@ -370,8 +370,8 @@ impl FfiHostServices {
             )
         };
 
-        match NveHostStatus::from_i32(raw_status) {
-            NveHostStatus::Ok => {
+        match NvHostStatus::from_i32(raw_status) {
+            NvHostStatus::Ok => {
                 if out_len > stack_buf.len() {
                     return Err(ServiceError::InternalError(format!(
                         "host reported out_len {out_len} > stack cap {}",
@@ -382,8 +382,8 @@ impl FfiHostServices {
                     stack_buf, out_len,
                 )))
             }
-            NveHostStatus::Pending => Ok(InvokeResult::Pending { request_id }),
-            NveHostStatus::BufferTooSmall => {
+            NvHostStatus::Pending => Ok(InvokeResult::Pending { request_id }),
+            NvHostStatus::BufferTooSmall => {
                 Err(ServiceError::BufferTooSmall { required: out_len })
             }
             other => Err(ServiceError::from_status(other)),
@@ -456,17 +456,17 @@ impl HostServiceProvider for FfiHostServices {
         let Some(publish_fn) = cb.channel_publish else {
             return Err(ServiceError::Unsupported);
         };
-        let flags = if retain { NVE_CHANNEL_FLAG_RETAIN } else { 0 };
+        let flags = if retain { NV_CHANNEL_FLAG_RETAIN } else { 0 };
         // SAFETY: `publish_fn` and `cb.host_ctx` were supplied via `bind_host`; `payload` stays valid for the call.
         let status = unsafe {
             publish_fn(
                 cb.host_ctx,
                 channel_id,
                 flags,
-                NveBufferSlice::from_slice(payload),
+                NvBufferSlice::from_slice(payload),
             )
         };
-        let parsed = NveHostStatus::from_i32(status);
+        let parsed = NvHostStatus::from_i32(status);
         if parsed.is_ok() {
             Ok(())
         } else {

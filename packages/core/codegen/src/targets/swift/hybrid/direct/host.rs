@@ -44,20 +44,20 @@ pub(crate) fn emit_swift_direct_host(
         }
     }
     if m.surface_scoped {
-        writeln!(out, "    func onSurfaceTeardown(surface: NveSurfaceToken)");
+        writeln!(out, "    func onSurfaceTeardown(surface: NvSurfaceToken)");
     }
     if has_async {
-        writeln!(out, "    func cancel(surface: NveSurfaceToken, requestId: UInt64)");
+        writeln!(out, "    func cancel(surface: NvSurfaceToken, requestId: UInt64)");
     }
     if let Some(ref b) = batch {
         emit_swift_host_batch_protocol_members(out, b);
     }
     writeln!(out, "}}");
     if m.surface_scoped {
-        writeln!(out, "extension Hybrid{pascal}Host {{ public func onSurfaceTeardown(surface: NveSurfaceToken) {{}} }}");
+        writeln!(out, "extension Hybrid{pascal}Host {{ public func onSurfaceTeardown(surface: NvSurfaceToken) {{}} }}");
     }
     if has_async {
-        writeln!(out, "extension Hybrid{pascal}Host {{ public func cancel(surface: NveSurfaceToken, requestId: UInt64) {{}} }}");
+        writeln!(out, "extension Hybrid{pascal}Host {{ public func cancel(surface: NvSurfaceToken, requestId: UInt64) {{}} }}");
     }
     if let Some(ref b) = batch {
         emit_swift_host_batch_extension(out, b, spec);
@@ -68,18 +68,18 @@ pub(crate) fn emit_swift_direct_host(
     writeln!(out, "    private final class _Box: @unchecked Sendable {{ let impl: any Hybrid{pascal}Host; init(_ impl: any Hybrid{pascal}Host) {{ self.impl = impl }} }}");
     writeln!(out, "    private let opsPtr: UnsafeMutablePointer<{ops}>");
     writeln!(out, "    private var boxPtr: UnsafeMutableRawPointer?");
-    writeln!(out, "    private var unregFn: NveDirectUnregisterOpsFn? = nil");
+    writeln!(out, "    private var unregFn: NvDirectUnregisterOpsFn? = nil");
     writeln!(out, "    private var isRegistered: Bool = false");
     writeln!(out, "    public init(_ host: any Hybrid{pascal}Host) {{");
     writeln!(out, "        let _box = Unmanaged.passRetained(_Box(host)).toOpaque()");
     writeln!(out, "        self.boxPtr = _box");
     writeln!(out, "        let _ops = UnsafeMutablePointer<{ops}>.allocate(capacity: 1)");
     writeln!(out, "        var _v = {ops}()");
-    writeln!(out, "        _v.abi_version = UInt32(NVE_DIRECT_ABI_VERSION)");
+    writeln!(out, "        _v.abi_version = UInt32(NV_DIRECT_ABI_VERSION)");
     writeln!(out, "        _v.struct_size = UInt32(MemoryLayout<{ops}>.stride)");
     writeln!(out, "        _v.interface_id = {pascal}DirectConstants.serviceId");
     let reserved_val = if m.surface_scoped {
-        "UInt32(NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED)"
+        "UInt32(NV_DIRECT_OPS_FLAG_SURFACE_SCOPED)"
     } else {
         "0"
     };
@@ -89,7 +89,7 @@ pub(crate) fn emit_swift_direct_host(
     if m.surface_scoped {
         writeln!(out, "        _v.on_surface_teardown = {{ hostCtx, surface in");
         writeln!(out, "            guard let hostCtx else {{ return }}");
-        writeln!(out, "            let canon = surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
+        writeln!(out, "            let canon = surface.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
         writeln!(out, "            Unmanaged<_Box>.fromOpaque(hostCtx).takeUnretainedValue().impl.onSurfaceTeardown(surface: canon)");
         writeln!(out, "        }}");
     }
@@ -99,7 +99,7 @@ pub(crate) fn emit_swift_direct_host(
     if has_async {
         writeln!(out, "        _v.cancel = {{ hostCtx, surface, reqId in");
         writeln!(out, "            guard let hostCtx else {{ return }}");
-        writeln!(out, "            let canon = surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
+        writeln!(out, "            let canon = surface.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
         writeln!(out, "            Unmanaged<_Box>.fromOpaque(hostCtx).takeUnretainedValue().impl.cancel(surface: canon, requestId: reqId)");
         writeln!(out, "        }}");
     }
@@ -116,7 +116,7 @@ pub(crate) fn emit_swift_direct_host(
     writeln!(out, "        if let b = boxPtr {{ Unmanaged<_Box>.fromOpaque(b).release(); boxPtr = nil }}");
     writeln!(out, "    }}");
     writeln!(out, "    public var opsPointer: UnsafePointer<{ops}> {{ UnsafePointer(opsPtr) }}");
-    writeln!(out, "    public func register(with regFn: NveDirectRegisterOpsFn, unregister unregFn: NveDirectUnregisterOpsFn? = nil, wireRegister wireRegFn: NveDirectRegisterWireBridgeFn? = nil) -> Int32 {{");
+    writeln!(out, "    public func register(with regFn: NvDirectRegisterOpsFn, unregister unregFn: NvDirectUnregisterOpsFn? = nil, wireRegister wireRegFn: NvDirectRegisterWireBridgeFn? = nil) -> Int32 {{");
     writeln!(out, "        let _rc = regFn({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, UnsafeRawPointer(opsPtr), MemoryLayout<{ops}>.stride)");
     if m.emit_wire {
         writeln!(out, "        if _rc >= 0 {{ self.unregFn = unregFn; self.isRegistered = true; if let _wf = wireRegFn {{ _ = _wf({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, Self.wireToDirect) }} }}");
@@ -137,17 +137,17 @@ pub(crate) fn emit_swift_direct_host(
         let ev_pascal = to_pascal_case(&ev.name);
         let ev_camel = to_camel_case(&ev.name);
         let flags = if ev.retained {
-            "UInt32(NVE_DIRECT_EVENT_FLAG_RETAINED)"
+            "UInt32(NV_DIRECT_EVENT_FLAG_RETAINED)"
         } else {
             "UInt32(0)"
         };
-        let mut sig_p = vec!["sink: NveDirectEventSink".to_owned(), "target: NveSurfaceToken".to_owned()];
+        let mut sig_p = vec!["sink: NvDirectEventSink".to_owned(), "target: NvSurfaceToken".to_owned()];
         for p in &ev.params {
             sig_p.push(format!("{}: {}", swift_ident(&p.name), swift_type(&p.ty)));
         }
         writeln!(out, "    public static func emit{ev_pascal}({}) -> Int32 {{", sig_p.join(", "));
         writeln!(out, "        guard let _fn = sink.emit_fn else {{ return ModStatus.unsupported.rawValue }}");
-        writeln!(out, "        let _t = target.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : target");
+        writeln!(out, "        let _t = target.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : target");
         let shape = classify_wire_params(&ev.params, spec);
         match shape {
             WirePayloadShape::Empty => {
@@ -264,7 +264,7 @@ fn emit_swift_host_thunk_assign(
 
     writeln!(out, "        _v.{slot} = {{ {} in", c_args.join(", "));
     writeln!(out, "            guard let _ctx else {{ return ModStatus.nullHandle.rawValue }}");
-    writeln!(out, "            let _canon = _surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : _surface");
+    writeln!(out, "            let _canon = _surface.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : _surface");
     writeln!(out, "            let _impl = Unmanaged<_Box>.fromOpaque(_ctx).takeUnretainedValue().impl");
     if body_throws {
         writeln!(out, "            do {{");

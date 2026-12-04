@@ -1,9 +1,9 @@
 //! CSS formatting, spring `linear()` sampling, reduced-motion overrides, and SSR integration.
 
-use nve_backend_web::WebBackend;
-use nve_engine::StoreBackend;
-use nve_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::{compile_transitions, write_easing_css, MotionWebSystem};
 
@@ -87,9 +87,9 @@ fn compiled_rules_cover_all_instant_mixed_and_opt_out_reduced_motion() {
     ];
     let rule = compile_transitions(specs.into_iter()).expect("rule");
     assert_eq!(rule.decls, "transition:all 200ms ease,background-color 150ms ease-out 25ms;");
-    let expected_prefix = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => "nve-t-",
-        nve_backend_web::CssClassNaming::Compact => "_p",
+    let expected_prefix = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => "nv-t-",
+        nativeview_backend_web::CssClassNaming::Compact => "_p",
     };
     assert!(rule.class_name.starts_with(expected_prefix), "{}", rule.class_name);
     let rm = rule.reduced_motion_rule.expect("all instant");

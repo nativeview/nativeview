@@ -23,8 +23,8 @@ use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
 };
-use nve_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
-use nve_store::TableSlot;
+use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
+use nativeview_store::TableSlot;
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_paragraph::SkiaShapedParagraph;
 

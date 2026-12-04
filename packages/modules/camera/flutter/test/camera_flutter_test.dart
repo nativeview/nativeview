@@ -3,8 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_camera_flutter/nve_camera_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_camera_flutter/nativeview_camera_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 final class _TestPaintingContext extends PaintingContext {
   _TestPaintingContext(super.containerLayer, super.estimatedBounds);
@@ -111,25 +111,25 @@ void main() {
 
   test('CameraTextureLayerPainter computes cover, contain, fill rects and mirror policy accurately', () {
     const bounds = Rect.fromLTWH(0, 0, 200, 200);
-    final contain = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NveCameraResizeMode.contain);
+    final contain = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NvCameraResizeMode.contain);
     expect(contain.width, closeTo(200.0, 1e-4));
     expect(contain.height, closeTo(112.5, 1e-4));
 
-    final cover = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NveCameraResizeMode.cover);
+    final cover = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NvCameraResizeMode.cover);
     expect(cover.height, closeTo(200.0, 1e-4));
     expect(cover.width, closeTo(355.555, 1e-2));
 
-    final fill = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NveCameraResizeMode.fill);
+    final fill = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NvCameraResizeMode.fill);
     expect(fill, bounds);
 
-    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.always, false), isTrue);
-    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.never, true), isFalse);
-    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.auto, true), isTrue);
-    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.auto, false), isFalse);
-    expect(CameraTextureLayerPainter.resolveRotationDeg(90, NveCameraOrientationLock.auto), 90);
-    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.landscapeLeft), 90);
-    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.landscapeRight), 270);
-    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.portraitUpsideDown), 180);
+    expect(CameraTextureLayerPainter.shouldMirror(NvCameraMirrorMode.always, false), isTrue);
+    expect(CameraTextureLayerPainter.shouldMirror(NvCameraMirrorMode.never, true), isFalse);
+    expect(CameraTextureLayerPainter.shouldMirror(NvCameraMirrorMode.auto, true), isTrue);
+    expect(CameraTextureLayerPainter.shouldMirror(NvCameraMirrorMode.auto, false), isFalse);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(90, NvCameraOrientationLock.auto), 90);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NvCameraOrientationLock.landscapeLeft), 90);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NvCameraOrientationLock.landscapeRight), 270);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NvCameraOrientationLock.portraitUpsideDown), 180);
 
     // Mirrored portrait (90 deg CW + horizontal mirror): scale(-1, 1) * rotate(90 deg) around center (100, 100).
     // (100 + 10, 100) -> rotated (100, 110) -> mirrored X stays (100, 110);
@@ -143,7 +143,7 @@ void main() {
     expect(pDown.dy, closeTo(100.0, 1e-6));
   });
 
-  test('CameraTextureLayerPainter paints TextureLayer in exact Z-order inside NveScenePainter', () {
+  test('CameraTextureLayerPainter paints TextureLayer in exact Z-order inside NvScenePainter', () {
     final registry = FlutterCameraTextureRegistry();
     var notifications = 0;
     registry.addListener(() => notifications++);
@@ -158,19 +158,19 @@ void main() {
 
     final layerPainter = CameraTextureLayerPainter(registry: registry);
     expect(layerPainter.repaint, same(registry));
-    final scenePainter = NveScenePainter(layerPainters: <NveTableLayerPainter>[layerPainter]);
+    final scenePainter = NvScenePainter(layerPainters: <NvTableLayerPainter>[layerPainter]);
     expect(scenePainter.hasLayerPainters, isTrue);
 
     final scene = _buildCameraScene(
       sessionId: 7,
-      fit: NveCameraResizeMode.contain,
-      mirror: NveCameraMirrorMode.auto,
+      fit: NvCameraResizeMode.contain,
+      mirror: NvCameraMirrorMode.auto,
     );
     expect(CameraPreviewNode.readFromScene(scene, 1)?.sessionId, 7);
 
     final container = OffsetLayer();
     final pc = _TestPaintingContext(container, const Rect.fromLTWH(0, 0, 300, 300));
-    scenePainter.paintWithContext(pc, NveSceneTree(scene), Offset.zero);
+    scenePainter.paintWithContext(pc, NvSceneTree(scene), Offset.zero);
     pc.finish();
 
     final layers = _flattenLayers(container);
@@ -191,7 +191,7 @@ void main() {
   });
 
   test('FlutterCameraChannelAdapter bridges MethodChannel L4 controls, textures, and surface teardown', () async {
-    const channel = MethodChannel('dev.nve.camera/flutter_test');
+    const channel = MethodChannel('io.github.nativeview.camera/flutter_test');
     final recordedCalls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       channel,
@@ -232,7 +232,7 @@ void main() {
     final registry = FlutterCameraTextureRegistry(channel: channel);
     final adapter = FlutterCameraChannelAdapter(textureRegistry: registry, channel: channel);
     final host = DartCameraHost(adapter: adapter);
-    final surf = nveSurfaceToken(surfaceId: 33);
+    final surf = nvSurfaceToken(surfaceId: 33);
 
     await adapter.refreshHardwareState();
     expect(host.capabilities(surf).hasCamera, isTrue);
@@ -288,11 +288,11 @@ void main() {
 
     // Verify exact PlatformException -> DirectException status mapping and sync validation.
     final mappedUnsupported = FlutterCameraChannelAdapter.mapPlatformException(
-      PlatformException(code: 'NVE_${ModStatus.unsupported.code}', message: 'raw unsupported'),
+      PlatformException(code: 'NV_${ModStatus.unsupported.code}', message: 'raw unsupported'),
     );
     expect(mappedUnsupported.statusCode, ModStatus.unsupported.code);
     final mappedInvalid = FlutterCameraChannelAdapter.mapPlatformException(
-      PlatformException(code: 'NVE_${ModStatus.invalidArg.code}', message: 'bad arg'),
+      PlatformException(code: 'NV_${ModStatus.invalidArg.code}', message: 'bad arg'),
     );
     expect(mappedInvalid.statusCode, ModStatus.invalidArg.code);
 
@@ -309,7 +309,7 @@ void main() {
   });
 
   test('FlutterCameraChannelAdapter propagates requestId into cancel, preserves camera perm, and clears recordingActive on error', () async {
-    const channel = MethodChannel('dev.nve.camera/flutter_reqid_test');
+    const channel = MethodChannel('io.github.nativeview.camera/flutter_reqid_test');
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       channel,
@@ -325,7 +325,7 @@ void main() {
           case 'startRecording':
             return null;
           case 'stopRecording':
-            throw PlatformException(code: 'NVE_${ModStatus.ioError.code}', message: 'disk error');
+            throw PlatformException(code: 'NV_${ModStatus.ioError.code}', message: 'disk error');
           default:
             return null;
         }
@@ -337,7 +337,7 @@ void main() {
 
     final registry = FlutterCameraTextureRegistry(channel: channel);
     final adapter = FlutterCameraChannelAdapter(textureRegistry: registry, channel: channel);
-    final surf = nveSurfaceToken(surfaceId: 12, reloadGen: 3);
+    final surf = nvSurfaceToken(surfaceId: 12, reloadGen: 3);
 
     // Camera-only granted, then combined audio+camera denied -> camera-only permission MUST remain granted.
     expect(await adapter.requestPermission(surf, false, requestId: 4001), CameraPermissionState.granted);
@@ -405,7 +405,7 @@ void main() {
   });
 
   test('FlutterCameraChannelAdapter takeSnapshot encodes wire options, decodes CapturedPhoto, and enforces isolation', () async {
-    const channel = MethodChannel('dev.nve.camera/flutter_snapshot_test');
+    const channel = MethodChannel('io.github.nativeview.camera/flutter_snapshot_test');
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       channel,
@@ -420,7 +420,7 @@ void main() {
             final opts = SnapshotOptions.decodeWire(optsReader);
             optsReader.requireEnd();
             if (opts.format != PhotoCaptureFormat.jpeg) {
-              throw PlatformException(code: 'NVE_${ModStatus.unsupported.code}', message: 'raw unsupported');
+              throw PlatformException(code: 'NV_${ModStatus.unsupported.code}', message: 'raw unsupported');
             }
             final w = WireWriter();
             CapturedPhoto(
@@ -449,8 +449,8 @@ void main() {
     final registry = FlutterCameraTextureRegistry(channel: channel);
     final adapter = FlutterCameraChannelAdapter(textureRegistry: registry, channel: channel);
     final host = DartCameraHost(adapter: adapter);
-    final surf = nveSurfaceToken(surfaceId: 50, reloadGen: 1);
-    final otherSurf = nveSurfaceToken(surfaceId: 51, reloadGen: 1);
+    final surf = nvSurfaceToken(surfaceId: 50, reloadGen: 1);
+    final otherSurf = nvSurfaceToken(surfaceId: 51, reloadGen: 1);
 
     final sid = await host.openSession(
       surf,

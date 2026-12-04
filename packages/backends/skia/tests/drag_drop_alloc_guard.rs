@@ -5,17 +5,17 @@
 
 use std::hint::black_box;
 
-use nve_abi::SurfaceId;
-use nve_backend_skia::SkiaBackend;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     DragAcceptMask, DragDrop, Interaction, Layout as LayoutTable, StateRules, Visual,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn set_drag_over_with_state_rules_zero_alloc_guard() {
@@ -42,7 +42,7 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
     // Transparent-to-bordered node (`0 -> 2 -> 0 -> 2` op-count toggle).
     let (zone_a, zone_b, zone_transparent) = {
         let mut tx = store.tx();
-        let make_zone = |tx: &mut nve_store::Transaction<'_>, with_bg: bool| -> NodeId {
+        let make_zone = |tx: &mut nativeview_store::Transaction<'_>, with_bg: bool| -> NodeId {
             let id = tx.create();
             tx.edit::<LayoutTable>(id)
                 .width(Length::points(180.0))

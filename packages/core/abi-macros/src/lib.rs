@@ -1,5 +1,5 @@
-//! Zero-dependency proc-macro crate implementing `#[derive(NveAbi)]`, `#[derive(ReprEnum)]`,
-//! `abi_consts!`, `abi_aliases!`, `abi_callbacks!`, `#[derive(NveTable)]`, `#[derive(NveCodec)]`,
+//! Zero-dependency proc-macro crate implementing `#[derive(NvAbi)]`, `#[derive(ReprEnum)]`,
+//! `abi_consts!`, `abi_aliases!`, `abi_callbacks!`, `#[derive(NvTable)]`, `#[derive(NvCodec)]`,
 //! `#[derive(WordEnum)]`, and `#[derive(EventEnum)]`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -96,15 +96,15 @@ pub(crate) struct ParsedAlias {
     pub crate_path: String,
 }
 
-/// Derives `NveStructSchema` / `NveUnionSchema` / `NveEnumSchema` / `NveVtableSchema` /
-/// `NveAliasSchema` (plus `NveSchema`) and compile-time layout assertions on `#[repr(C)]`
+/// Derives `NvStructSchema` / `NvUnionSchema` / `NvEnumSchema` / `NvVtableSchema` /
+/// `NvAliasSchema` (plus `NvSchema`) and compile-time layout assertions on `#[repr(C)]`
 /// structs/unions/vtables, `#[repr(transparent)]` handle newtypes, and `#[repr(u8|u16|u32|i32)]`
 /// enums.
-#[proc_macro_derive(NveAbi, attributes(nve_abi))]
-pub fn derive_nve_abi(input: TokenStream) -> TokenStream {
+#[proc_macro_derive(NvAbi, attributes(nativeview_abi))]
+pub fn derive_nv_abi(input: TokenStream) -> TokenStream {
     match parse::parse_item(input) {
         Ok(item) => parse_at_call_site(&emit::emit_item(&item))
-            .unwrap_or_else(|e| compile_error(&format!("nve-abi-macros emit error: {e}"))),
+            .unwrap_or_else(|e| compile_error(&format!("nativeview-abi-macros emit error: {e}"))),
         Err(msg) => compile_error(&msg),
     }
 }
@@ -180,27 +180,27 @@ fn respan(stream: TokenStream, span: Span) -> TokenStream {
         .collect()
 }
 
-/// Derives `nve_store::NveTable` for a word-table schema struct (see `table.rs` docs).
-#[proc_macro_derive(NveTable, attributes(nve_table, effect, default, bits, no_inherit))]
-pub fn derive_nve_table(input: TokenStream) -> TokenStream {
+/// Derives `nativeview_store::NvTable` for a word-table schema struct (see `table.rs` docs).
+#[proc_macro_derive(NvTable, attributes(nv_table, effect, default, bits, no_inherit))]
+pub fn derive_nv_table(input: TokenStream) -> TokenStream {
     match table::derive(input) {
         Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("NveTable emit error: {e}"))),
+            .unwrap_or_else(|e| compile_error(&format!("NvTable emit error: {e}"))),
         Err(msg) => compile_error(&msg),
     }
 }
 
-/// Derives `nve_codec::{NveEncode, NveDecode}` for Tier-2 little-endian binary structs and enums.
-#[proc_macro_derive(NveCodec, attributes(nve_codec))]
-pub fn derive_nve_codec(input: TokenStream) -> TokenStream {
+/// Derives `nativeview_codec::{NvEncode, NvDecode}` for Tier-2 little-endian binary structs and enums.
+#[proc_macro_derive(NvCodec, attributes(nativeview_codec))]
+pub fn derive_nv_codec(input: TokenStream) -> TokenStream {
     match codec::derive(input) {
         Ok(code) => parse_at_call_site(&code)
-            .unwrap_or_else(|e| compile_error(&format!("NveCodec emit error: {e}"))),
+            .unwrap_or_else(|e| compile_error(&format!("NvCodec emit error: {e}"))),
         Err(msg) => compile_error(&msg),
     }
 }
 
-/// Derives `nve_store::{WordValue, OptWord}` + `COUNT`/`BITS`/`ALL`/`to_word`/`from_word`
+/// Derives `nativeview_store::{WordValue, OptWord}` + `COUNT`/`BITS`/`ALL`/`to_word`/`from_word`
 /// for fieldless `#[repr(u8)]` contiguous `0..N` enums.
 #[proc_macro_derive(WordEnum, attributes(word_enum))]
 pub fn derive_word_enum(input: TokenStream) -> TokenStream {
@@ -211,7 +211,7 @@ pub fn derive_word_enum(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Derives `nve_abi::EventEnum` + `COUNT`/`ALL`/`event_id`/`bit`/`set`/`from_event_id`/`BitOr`
+/// Derives `nativeview_abi::EventEnum` + `COUNT`/`ALL`/`event_id`/`bit`/`set`/`from_event_id`/`BitOr`
 /// for table-scoped `#[repr(u8)]` contiguous `0..N` (`1 <= N <= 32`) event enums.
 #[proc_macro_derive(EventEnum, attributes(event_enum))]
 pub fn derive_event_enum(input: TokenStream) -> TokenStream {

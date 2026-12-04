@@ -1,73 +1,73 @@
 /// Standard Flutter pack painter registration: composes `packages/backends/flutter`'s module-free
-/// [NveScenePainter] with all standard component table painters (`canvas`, `svg`, `toggle`,
+/// [NvScenePainter] with all standard component table painters (`canvas`, `svg`, `toggle`,
 /// `gauge`, `progress`, `date-text`, `charts`) and layer painters (`blur`).
 library;
 
-import 'package:nve_blur_flutter/nve_blur_flutter.dart';
-import 'package:nve_canvas_flutter/nve_canvas_flutter.dart';
-import 'package:nve_charts_flutter/nve_charts_flutter.dart';
-import 'package:nve_date_text_flutter/nve_date_text_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_gauge_flutter/nve_gauge_flutter.dart';
-import 'package:nve_image_flutter/nve_image_flutter.dart';
-import 'package:nve_progress_flutter/nve_progress_flutter.dart';
-import 'package:nve_svg_flutter/nve_svg_flutter.dart';
-import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
-import 'package:nve_toggle_flutter/nve_toggle_flutter.dart';
+import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
+import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
+import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
+import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
+import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
+import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
+import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
+import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
+import 'package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart';
 
-/// Appends the standard component [NveTablePainter]s onto [target].
+/// Appends the standard component [NvTablePainter]s onto [target].
 void registerStandardFlutterPainters(
-  List<NveTablePainter> target, {
-  NveSceneImageCache? imageCache,
-  NveDrawListPainter? drawListPainter,
-  NveSvgPicturePainter? svgPicturePainter,
-  NveChartPainter? chartPainter,
+  List<NvTablePainter> target, {
+  NvSceneImageCache? imageCache,
+  NvDrawListPainter? drawListPainter,
+  NvSvgPicturePainter? svgPicturePainter,
+  NvChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
 }) {
-  target.addAll(<NveTablePainter>[
-    NveImageTablePainter(imageCache),
-    NveCanvasTablePainter(drawListPainter),
-    NveSvgTablePainter(svgPicturePainter),
-    NveToggleTablePainter(),
-    NveGaugeTablePainter(),
-    NveProgressTablePainter(nowEpochSeconds: nowEpochSeconds),
-    NveDateTextTablePainter(nowEpochSeconds: nowEpochSeconds),
-    NveChartTablePainter(chartPainter),
-    NveTextInputTablePainter(),
+  target.addAll(<NvTablePainter>[
+    NvImageTablePainter(imageCache),
+    NvCanvasTablePainter(drawListPainter),
+    NvSvgTablePainter(svgPicturePainter),
+    NvToggleTablePainter(),
+    NvGaugeTablePainter(),
+    NvProgressTablePainter(nowEpochSeconds: nowEpochSeconds),
+    NvDateTextTablePainter(nowEpochSeconds: nowEpochSeconds),
+    NvChartTablePainter(chartPainter),
+    NvTextInputTablePainter(),
   ]);
 }
 
-/// Appends the standard component [NveTableLayerPainter]s (`nve.blur_surface`) onto [target].
-void registerStandardFlutterLayerPainters(List<NveTableLayerPainter> target) {
-  target.add(NveBlurTableLayerPainter());
+/// Appends the standard component [NvTableLayerPainter]s (`nv.blur_surface`) onto [target].
+void registerStandardFlutterLayerPainters(List<NvTableLayerPainter> target) {
+  target.add(NvBlurTableLayerPainter());
 }
 
-/// Appends the standard interactive [NveTableOverlay]s (`nve.text_input`) onto [target].
-void registerStandardFlutterOverlays(List<NveTableOverlay<NveOverlayNodeSnapshot>> target) {
-  target.add(const NveTextInputFlutterOverlay());
+/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`) onto [target].
+void registerStandardFlutterOverlays(List<NvTableOverlay<NvOverlayNodeSnapshot>> target) {
+  target.add(const NvTextInputFlutterOverlay());
 }
 
-/// Builds the standard list of interactive Flutter [NveTableOverlay]s (`nve.text_input`),
+/// Builds the standard list of interactive Flutter [NvTableOverlay]s (`nv.text_input`),
 /// optionally followed by [extra].
-List<NveTableOverlay<NveOverlayNodeSnapshot>> standardFlutterOverlays({
-  Iterable<NveTableOverlay<NveOverlayNodeSnapshot>> extra = const <NveTableOverlay<NveOverlayNodeSnapshot>>[],
+List<NvTableOverlay<NvOverlayNodeSnapshot>> standardFlutterOverlays({
+  Iterable<NvTableOverlay<NvOverlayNodeSnapshot>> extra = const <NvTableOverlay<NvOverlayNodeSnapshot>>[],
 }) {
-  final overlays = <NveTableOverlay<NveOverlayNodeSnapshot>>[];
+  final overlays = <NvTableOverlay<NvOverlayNodeSnapshot>>[];
   registerStandardFlutterOverlays(overlays);
   overlays.addAll(extra);
   return overlays;
 }
 
-/// Builds the standard list of Flutter component [NveTablePainter]s, optionally followed by [extra].
-List<NveTablePainter> standardFlutterTablePainters({
-  NveSceneImageCache? imageCache,
-  NveDrawListPainter? drawListPainter,
-  NveSvgPicturePainter? svgPicturePainter,
-  NveChartPainter? chartPainter,
+/// Builds the standard list of Flutter component [NvTablePainter]s, optionally followed by [extra].
+List<NvTablePainter> standardFlutterTablePainters({
+  NvSceneImageCache? imageCache,
+  NvDrawListPainter? drawListPainter,
+  NvSvgPicturePainter? svgPicturePainter,
+  NvChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
-  Iterable<NveTablePainter> extra = const <NveTablePainter>[],
+  Iterable<NvTablePainter> extra = const <NvTablePainter>[],
 }) {
-  final painters = <NveTablePainter>[];
+  final painters = <NvTablePainter>[];
   registerStandardFlutterPainters(
       painters,
       imageCache: imageCache, drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter,
@@ -76,36 +76,36 @@ List<NveTablePainter> standardFlutterTablePainters({
   return painters;
 }
 
-/// Builds the standard list of Flutter component [NveTableLayerPainter]s (`nve.blur_surface`),
+/// Builds the standard list of Flutter component [NvTableLayerPainter]s (`nv.blur_surface`),
 /// optionally followed by [extra] (such as an opt-in `CameraTextureLayerPainter`).
-List<NveTableLayerPainter> standardFlutterLayerPainters({
-  Iterable<NveTableLayerPainter> extra = const <NveTableLayerPainter>[],
+List<NvTableLayerPainter> standardFlutterLayerPainters({
+  Iterable<NvTableLayerPainter> extra = const <NvTableLayerPainter>[],
 }) {
-  final painters = <NveTableLayerPainter>[];
+  final painters = <NvTableLayerPainter>[];
   registerStandardFlutterLayerPainters(painters);
   painters.addAll(extra);
   return painters;
 }
 
-/// Constructs a caller-owned [NveScenePainter] pre-registered with all standard Flutter component
+/// Constructs a caller-owned [NvScenePainter] pre-registered with all standard Flutter component
 /// table and layer painters plus any optional extras.
 ///
-/// The caller owns the returned painter and must call [NveScenePainter.dispose] so cached
+/// The caller owns the returned painter and must call [NvScenePainter.dispose] so cached
 /// `TextPainter`s and decoded GPU `ui.Image`s are released. For widget trees where the view should
 /// manage disposal automatically, pass `tablePainters: standardFlutterTablePainters()` and
-/// `layerPainters: standardFlutterLayerPainters()` to [NveCanvasView] or [NvePairedSurface].
-NveScenePainter createStandardFlutterScenePainter({
-  NveSceneImageCache? imageCache,
-  NveDrawListPainter? drawListPainter,
-  NveSvgPicturePainter? svgPicturePainter,
-  NveChartPainter? chartPainter,
+/// `layerPainters: standardFlutterLayerPainters()` to [NvCanvasView] or [NvPairedSurface].
+NvScenePainter createStandardFlutterScenePainter({
+  NvSceneImageCache? imageCache,
+  NvDrawListPainter? drawListPainter,
+  NvSvgPicturePainter? svgPicturePainter,
+  NvChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
-  Iterable<NveTablePainter> extraTablePainters = const <NveTablePainter>[],
-  List<NveTableLayerPainter>? layerPainters,
-  Iterable<NveTableLayerPainter> extraLayerPainters = const <NveTableLayerPainter>[],
+  Iterable<NvTablePainter> extraTablePainters = const <NvTablePainter>[],
+  List<NvTableLayerPainter>? layerPainters,
+  Iterable<NvTableLayerPainter> extraLayerPainters = const <NvTableLayerPainter>[],
 }) {
   assert(layerPainters == null || extraLayerPainters.isEmpty, 'Pass either layerPainters or extraLayerPainters, not both.');
-  return NveScenePainter(
+  return NvScenePainter(
     tablePainters: standardFlutterTablePainters(
         imageCache: imageCache, drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter,
         chartPainter: chartPainter, nowEpochSeconds: nowEpochSeconds, extra: extraTablePainters),

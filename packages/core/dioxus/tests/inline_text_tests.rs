@@ -2,11 +2,11 @@
 //! `em`, `u`, `s`, `code`, `small`, `sup`, `sub`, `br`, `a`) and reactive signal interpolation
 //! inside `text {}`.
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_store::NodeId;
-use nve_tables::TestIdExt;
-use nve_tables::tables::{
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_store::NodeId;
+use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{
     Accessibility, AriaRole, FontStyle, TextContent, TextDecoration, Typography, VerticalAlign,
 };
 
@@ -47,7 +47,7 @@ fn dioxus_rich_text_inline_elements_apply_semantic_defaults_and_inline_flags() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, RichTextApp);
     let _ = surface.reconcile(FrameId(1));
 
-    let find_by_test_id = |store: &nve_store::NodeStore, target: &str| -> NodeId {
+    let find_by_test_id = |store: &nativeview_store::NodeStore, target: &str| -> NodeId {
         store.get_by_test_id(target)
             .unwrap_or_else(|e| panic!("{e}"))
     };

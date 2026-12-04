@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ash::vk as ash_vk;
-use nve_resources::external_frame::ExternalFrame;
+use nativeview_resources::external_frame::ExternalFrame;
 use skia_safe::gpu::{vk, DirectContext};
 use skia_safe::{AlphaType, ColorType, Image};
 
@@ -130,7 +130,7 @@ pub(super) fn import_ahb_frame(
 
     let img = borrow_vk_external_texture(
         ctx, dc, frame, vk_image, (w_i32, h_i32), vk::ImageTiling::OPTIMAL, sk_fmt, ct, at, ycbcr,
-        "nve_ext_vk_ahb",
+        "nv_ext_vk_ahb",
     )?;
     Some((img, handles))
 }

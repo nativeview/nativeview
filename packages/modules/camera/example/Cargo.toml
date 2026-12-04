@@ -1,50 +1,50 @@
 [workspace]
 
 [package]
-name = "nve-example-camera-demo"
+name = "nativeview-example-camera-demo"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [lib]
-name = "nve_camera_demo"
+name = "nativeview_camera_demo"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
 default = ["cdylib-export"]
 cdylib-export = []
 web = [
-    "dep:nve-camera-web",
-    "dep:nve-system-env-web",
-    "dep:nve-backend-web",
+    "dep:nativeview-camera-web",
+    "dep:nativeview-system-env-web",
+    "dep:nativeview-backend-web",
     "dep:wasm-bindgen",
     "dep:web-sys",
 ]
 
 [dependencies]
-nve-abi = { path = "../../../core/abi" }
-nve-camera = { path = ".." }
-nve-dioxus = { path = "../../../core/dioxus" }
-nve-engine = { path = "../../../core/engine" }
-nve-system-env = { path = "../../system-env" }
-nve-ui = { path = "../../../framework/ui" }
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-camera = { path = ".." }
+nativeview-dioxus = { path = "../../../core/dioxus" }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-system-env = { path = "../../system-env" }
+nativeview-ui = { path = "../../../framework/ui" }
 dioxus-core = "0.7.10"
 dioxus-core-macro = "0.7.10"
 dioxus-signals = "0.7.10"
 
-nve-camera-web = { path = "../web", optional = true }
-nve-system-env-web = { path = "../../system-env/web", optional = true }
-nve-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-camera-web = { path = "../web", optional = true }
+nativeview-system-env-web = { path = "../../system-env/web", optional = true }
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Performance", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-nve-host-services = { path = "../../../core/host-services" }
-nve-interop = { path = "../../../core/interop" }
-nve-runtime = { path = "../../../core/runtime", default-features = false }
-nve-store = { path = "../../../core/store" }
-nve-tables = { path = "../../../core/tables" }
+nativeview-host-services = { path = "../../../core/host-services" }
+nativeview-interop = { path = "../../../core/interop" }
+nativeview-runtime = { path = "../../../core/runtime", default-features = false }
+nativeview-store = { path = "../../../core/store" }
+nativeview-tables = { path = "../../../core/tables" }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 
 [lints.rust]

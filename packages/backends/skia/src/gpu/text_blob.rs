@@ -8,14 +8,14 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use nve_abi::Xxh64Hasher;
+use nativeview_abi::Xxh64Hasher;
 use skia_safe::font::Edging;
 use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
 use skia_safe::{
     Data, Font, FontArguments, FontHinting, FontMgr, Point, TextBlob, TextBlobBuilder, Typeface,
 };
 
-use nve_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
+use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_cache::{FontFaceSource, TextLayoutParams};
 

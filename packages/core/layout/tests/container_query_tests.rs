@@ -7,13 +7,13 @@ use cq_harness::{
     Harness, Leaves, VIEWPORT, build_card_grid, container, media_rules, querying_leaf,
     width_rules,
 };
-use nve_engine::Viewport;
-use nve_store::{Length, NodeId, NveTable, RowPatch};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::layout_ext::GridTrack;
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nativeview_store::{Length, NodeId, NvTable, RowPatch};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, GridLayout, GridTracks, Layout, Position, Responsive,
     TextContent, Typography, Visual,
 };
@@ -77,7 +77,7 @@ fn inline_size_container_has_zero_intrinsic_width() {
     let (c, leaf) = h.commit(|tx| {
         tx.edit::<Layout>(NodeId::ROOT)
             .flex_direction(FlexDirection::Row)
-            .align_items(nve_tables::tables::AlignItems::FlexStart);
+            .align_items(nativeview_tables::tables::AlignItems::FlexStart);
         let c = tx.create();
         tx.edit::<Layout>(c)
             .container_type(ContainerType::InlineSize)
@@ -381,7 +381,7 @@ fn dry_run_measure_matches_committed_layout_and_leaves_it_untouched() {
     let m = h.layout.measure_root(
         &h.store,
         grid.cards[0],
-        nve_layout::SizeConstraints {
+        nativeview_layout::SizeConstraints {
             min_w: 0.0,
             min_h: 0.0,
             max_w: 300.0,
@@ -405,7 +405,7 @@ fn single_pass_terminates_on_self_sizing_torture_tree() {
     let (c, leaf) = h.commit(|tx| {
         tx.edit::<Layout>(NodeId::ROOT)
             .flex_direction(FlexDirection::Row)
-            .align_items(nve_tables::tables::AlignItems::FlexStart);
+            .align_items(nativeview_tables::tables::AlignItems::FlexStart);
         let c = tx.create();
         tx.edit::<Layout>(c).container_type(ContainerType::InlineSize);
         let leaf = querying_leaf(tx, &[(NARROW, 600.0), (WIDE, 40.0)]);
@@ -465,7 +465,7 @@ fn inherited_container_typography_tracks_outer_resize_through_fixed_inner_contai
     assert_eq!(font_size(&h), 30.0);
     assert!(h.relayout(vp(800.0))); // outer 400px: narrow
     assert!(h.rect(text).height < wide);
-    assert_eq!(font_size(&h), nve_layout::ResolvedTextStyle::default().font_size);
+    assert_eq!(font_size(&h), nativeview_layout::ResolvedTextStyle::default().font_size);
     assert!(h.relayout(vp(1000.0)));
     assert_eq!(h.rect(text).height, wide);
     assert_eq!(font_size(&h), 30.0);

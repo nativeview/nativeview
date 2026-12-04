@@ -1,4 +1,4 @@
-//! Shared zero-dependency Rust integer and string literal parsers for `nve-abi-macros`.
+//! Shared zero-dependency Rust integer and string literal parsers for `nativeview-abi-macros`.
 
 pub(crate) fn parse_usize_literal(raw: &str) -> Result<usize, String> {
     let c = raw.replace('_', "");

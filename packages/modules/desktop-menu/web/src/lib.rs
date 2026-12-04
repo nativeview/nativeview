@@ -1,20 +1,20 @@
-//! Pure-WASM browser leaf for `nve-desktop-menu` (`NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`).
+//! Pure-WASM browser leaf for `nativeview-desktop-menu` (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`).
 //!
 //! Browsers have no OS menu bar, native OS context menu hook, or system tray icon API, so
 //! [`WebDesktopMenu::capabilities`] honestly returns all-`false` (`0` heap allocations) so apps
-//! gracefully render portable `nve-ui` in-window menus while reusing zero-alloc shortcut matching
+//! gracefully render portable `nativeview-ui` in-window menus while reusing zero-alloc shortcut matching
 //! via [`Accelerator`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub use nve_desktop_menu::{
+pub use nativeview_desktop_menu::{
     validate_context_menu_request, validate_menu_item_patch, validate_menu_items,
     validate_tray_icon_patch, validate_tray_icon_spec, validate_tray_id, Accelerator,
     AcceleratorKey, AcceleratorPlatform, BarEdge, ContextMenuRequest, DesktopMenuBackend,
     DesktopMenuCapabilities, MenuBuilder, MenuItemPatch, MenuItemSpec, MenuTree, Modifiers,
     TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayIconSpec,
 };
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 /// Browser [`DesktopMenuBackend`] for `hosts/web-shell` Direct-FFI and `ServiceSlots`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -35,7 +35,7 @@ impl WebDesktopMenu {
         }
     }
 
-    /// Zero-allocation shortcut matcher for Web fallback menus (`nve-ui`).
+    /// Zero-allocation shortcut matcher for Web fallback menus (`nativeview-ui`).
     #[inline]
     pub fn matches_shortcut(
         spec: &str,

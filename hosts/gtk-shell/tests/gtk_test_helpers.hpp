@@ -1,25 +1,25 @@
 #pragma once
 
-#include "NveGtkHost.hpp"
+#include "NvGtkHost.hpp"
 
-#include <nve/host/testing/scratch_dir.hpp>
-#include <nve/host/testing/scripted_app.hpp>
-#include <nve/text_input/text_input_hints.hpp>
+#include <nv/host/testing/scratch_dir.hpp>
+#include <nv/host/testing/scripted_app.hpp>
+#include <nv/text_input/text_input_hints.hpp>
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
 
-#define NVE_CHECK(expr)                                                                         \
+#define NV_CHECK(expr)                                                                         \
   do {                                                                                          \
     if (!(expr)) {                                                                              \
-      std::cerr << "NVE_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
+      std::cerr << "NV_CHECK failed at " << __FILE__ << ":" << __LINE__ << ": " #expr << "\n"; \
       std::abort();                                                                             \
     }                                                                                           \
   } while (0)
 
-namespace nve::gtk::test {
+namespace nv::gtk::test {
 
 using host::testing::ScratchDir;
 using host::testing::ScriptedApp;
@@ -51,7 +51,7 @@ inline std::pair<float, float> child_position(GtkWidget* fixed, GtkWidget* child
 }
 
 /// Shows `host` in a toplevel and spins the main loop until it is allocated (bounded).
-inline GtkWidget* present(NveGtkHost& host, int width, int height) {
+inline GtkWidget* present(NvGtkHost& host, int width, int height) {
   GtkWidget* window = gtk_window_new();
   gtk_window_set_default_size(GTK_WINDOW(window), width, height);
   gtk_window_set_child(GTK_WINDOW(window), host.host_widget());
@@ -67,15 +67,15 @@ inline void spin(int iterations = 50) {
 }
 
 /// Renders the `ScriptedApp`'s pending ops and mirrors them into widgets.
-inline void flush(NveGtkHost& host) {
+inline void flush(NvGtkHost& host) {
   (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));
   (void)host.pump();
 }
 
 /// Text node helper for scripted scenes.
-inline void text_node(host::Nve2Writer& w, uint32_t id, std::string_view text) {
+inline void text_node(host::Nv02Writer& w, uint32_t id, std::string_view text) {
   w.create(id);
-  (void)w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, text);
+  (void)w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, text);
 }
 
-}  // namespace nve::gtk::test
+}  // namespace nv::gtk::test

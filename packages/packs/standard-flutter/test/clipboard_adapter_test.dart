@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_standard_flutter/src/adapters/clipboard_adapter.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_standard_flutter/src/adapters/clipboard_adapter.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 void main() {
   testWidgets('FlutterClipboardAdapter async read/write, error mapping, NUL rejection, and epoch guard',

@@ -1,16 +1,16 @@
 // C++20 host read-path benchmarks: what every C++ host (`hosts/*-shell`, `apple-common`) pays per
-// frame on top of `libnve_runtime`. `SceneReader::open` validates the borrowed `NveSceneView` once
+// frame on top of `libnv_runtime`. `SceneReader::open` validates the borrowed `NvSceneView` once
 // (UTF-8 text slab, table views + slot uniqueness, dirty / moved index ranges, sorted scroll
 // offsets and dirty resources); a retained host then reads the dirty rows, rects, and a dense and
 // a sparse table field per node. Synthetic flat trees of N children under one root, shaped like a
 // real frame: a multi-byte UTF-8 text slab, one dense and one sparse (paged row index) table,
 // scroll offsets and dirty resources.
 //
-//   nve_host_cxx_bench [--json] [--warmup N] [--iters N] [--filter substring]
+//   nv_host_cxx_bench [--json] [--warmup N] [--iters N] [--filter substring]
 //
 // `--json` prints `{"suite": ..., "benchmarks": [{name, p50_ns, p95_ns, mean_ns, ops_per_sec}]}`
-// for `cargo nve bench capture --cxx-bin`.
-#include <nve/host/scene_reader.hpp>
+// for `cargo nv bench capture --cxx-bin`.
+#include <nv/host/scene_reader.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -30,22 +30,22 @@
 
 namespace {
 
-using nve::host::Key64;
-using nve::host::SceneReader;
+using nv::host::Key64;
+using nv::host::SceneReader;
 
 constexpr uint32_t kTableWords = 4;
 constexpr uint32_t kDenseSlot = 0;
 constexpr uint32_t kSparseSlot = 37;  // a second `table_set` word
 constexpr uint32_t kSparseWords = 2;
-constexpr auto kOpacity = nve::host::field(0, 0, 8, NVE_FIELD_U32);
-constexpr auto kSparseValue = nve::host::field(1, 0, 32, NVE_FIELD_U32);
+constexpr auto kOpacity = nv::host::field(0, 0, 8, NV_FIELD_U32);
+constexpr auto kSparseValue = nv::host::field(1, 0, 32, NV_FIELD_U32);
 
 /// One published frame: `nodes` children under root slot 1, every node in the dense table, every
 /// eighth in the sparse one; each node owns a label in the text slab.
 struct Frame {
-  std::vector<NveNodeRow> rows;
-  std::vector<NveLayoutRect> rects;
-  nve::host::SceneFactsTable facts;
+  std::vector<NvNodeRow> rows;
+  std::vector<NvLayoutRect> rects;
+  nv::host::SceneFactsTable facts;
   std::vector<uint32_t> children;
   std::vector<uint32_t> dirty;
   std::vector<uint32_t> moved;
@@ -55,30 +55,30 @@ struct Frame {
   std::vector<uint32_t> sparse_owners;
   std::vector<uint32_t> sparse_dir;
   std::vector<uint32_t> sparse_pages;
-  std::vector<NveScrollOffset> scroll;
+  std::vector<NvScrollOffset> scroll;
   std::vector<uint32_t> dirty_resources;
-  NveTableView tables[2]{};
-  NveSceneView view{};
+  NvTableView tables[2]{};
+  NvSceneView view{};
 
   Frame(uint32_t nodes, uint32_t dirty_count) {
     const uint32_t capacity = nodes + 2u;  // null slot 0 + root slot 1
     rows.resize(capacity);
     rects.resize(capacity);
-    facts.top_layer_states.assign(capacity, static_cast<uint8_t>(NVE_TOP_LAYER_STATE_NONE));
-    facts.box_kinds.assign(capacity, static_cast<uint8_t>(NVE_BOX_KIND_BOX));
+    facts.top_layer_states.assign(capacity, static_cast<uint8_t>(NV_TOP_LAYER_STATE_NONE));
+    facts.box_kinds.assign(capacity, static_cast<uint8_t>(NV_BOX_KIND_BOX));
     table_rows.assign(static_cast<size_t>(capacity) * kTableWords, 0u);
-    const uint32_t pages = (capacity + NVE_ROW_INDEX_PAGE_LEN - 1u) / NVE_ROW_INDEX_PAGE_LEN;
+    const uint32_t pages = (capacity + NV_ROW_INDEX_PAGE_LEN - 1u) / NV_ROW_INDEX_PAGE_LEN;
     sparse_dir.resize(pages);
-    sparse_pages.assign(static_cast<size_t>(pages) * NVE_ROW_INDEX_PAGE_LEN, 0u);
+    sparse_pages.assign(static_cast<size_t>(pages) * NV_ROW_INDEX_PAGE_LEN, 0u);
     for (uint32_t p = 0; p < pages; ++p) sparse_dir[p] = p;
     for (uint32_t i = 1; i < capacity; ++i) {
-      NveNodeRow& r = rows[i];
+      NvNodeRow& r = rows[i];
       r.table_set[0] = 1u << kDenseSlot;
       r.parent = i == 1u ? 0u : 1u;
       r.generation = 1u;
       r.primary_slot = static_cast<uint8_t>(kDenseSlot);
-      r.flags = static_cast<uint8_t>(NVE_NODE_ROW_FLAG_LIVE);
-      rects[i] = NveLayoutRect{0.0f, static_cast<float>(i) * 20.0f, 320.0f, 20.0f};
+      r.flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE);
+      rects[i] = NvLayoutRect{0.0f, static_cast<float>(i) * 20.0f, 320.0f, 20.0f};
       table_rows[static_cast<size_t>(i) * kTableWords] = i & 0xFFu;
       if (i > 1u) children.push_back((1u << 24) | i);
       text += "Zeile ";
@@ -91,7 +91,7 @@ struct Frame {
         sparse_rows.push_back(i * 3u);
         sparse_pages[i] = static_cast<uint32_t>(sparse_owners.size());  // `row + 1`
       }
-      if (i % 64u == 0u) scroll.push_back(NveScrollOffset{(1u << 24) | i, 0.0f, static_cast<float>(i)});
+      if (i % 64u == 0u) scroll.push_back(NvScrollOffset{(1u << 24) | i, 0.0f, static_cast<float>(i)});
       // Steady-state frame: only a small bounded set of resources change per frame (matches `dirty_count`).
       if (i % 16u == 0u && dirty_resources.size() < dirty_count) dirty_resources.push_back(i);
     }
@@ -103,13 +103,13 @@ struct Frame {
     }
     const Key64 dense = Key64::of("bench.visual");
     const Key64 sparse = Key64::of("bench.sparse");
-    tables[0] = NveTableView{dense.lo(), dense.hi(), kDenseSlot, kTableWords, capacity, 0u, 0u, 0u, 0u, 0u,
+    tables[0] = NvTableView{dense.lo(), dense.hi(), kDenseSlot, kTableWords, capacity, 0u, 0u, 0u, 0u, 0u,
                              table_rows.data(), nullptr, nullptr, nullptr, nullptr, nullptr};
-    tables[1] = NveTableView{sparse.lo(), sparse.hi(), kSparseSlot, kSparseWords,
+    tables[1] = NvTableView{sparse.lo(), sparse.hi(), kSparseSlot, kSparseWords,
                              static_cast<uint32_t>(sparse_owners.size()), 0u, 0u, pages, pages, 0u,
                              sparse_rows.data(), sparse_owners.data(), nullptr, nullptr, sparse_dir.data(),
                              sparse_pages.data()};
-    view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+    view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
     view.frame_id = 1u;
     view.node_capacity = capacity;
     view.rows = rows.data();
@@ -237,7 +237,7 @@ int main(int argc, char** argv) {
     const Frame frame(nodes, 10u);
     const std::string n = std::to_string(nodes);
     // A volatile view pointer: the compiler cannot hoist the validation out of the loop.
-    const NveSceneView* volatile view = &frame.view;
+    const NvSceneView* volatile view = &frame.view;
     run("scene_reader_open_" + n, 10, 500, 20, [&] {
       return static_cast<uint64_t>(SceneReader::open(view)->node_capacity());
     });
@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
   }
 
   if (json) {
-    std::printf("{\n  \"suite\": \"nve_host_cxx_bench\",\n  \"benchmarks\": [\n");
+    std::printf("{\n  \"suite\": \"nv_host_cxx_bench\",\n  \"benchmarks\": [\n");
     for (size_t i = 0; i < results.size(); ++i) {
       const Result& r = results[i];
       std::printf("    {\"name\": \"%s\", \"p50_ns\": %.1f, \"p95_ns\": %.1f, \"mean_ns\": %.1f, \"ops_per_sec\": %.1f, \"iters\": %d}%s\n",

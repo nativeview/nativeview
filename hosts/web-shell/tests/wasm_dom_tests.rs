@@ -1,18 +1,18 @@
-//! Deep DOM-mirror and `wasm32` integration tests for `nve-web-shell`.
+//! Deep DOM-mirror and `wasm32` integration tests for `nativeview-web-shell`.
 //!
-//! - On native targets (`cargo test --locked -p nve-web-shell`): exercises full multi-view
-//!   Aether Workspace + NVE Studio workflows, Counter rapid-click & edge-case resilience,
+//! - On native targets (`cargo test --locked -p nativeview-web-shell`): exercises full multi-view
+//!   Aether Workspace + NV Studio workflows, Counter rapid-click & edge-case resilience,
 //!   and Tier-1/Tier-2 hot-patch behavior via `WebBackend` + `NodeStore`.
-//! - On `wasm32-unknown-unknown` (`cargo check --locked -p nve-web-shell --tests --target wasm32-unknown-unknown`):
+//! - On `wasm32-unknown-unknown` (`cargo check --locked -p nativeview-web-shell --tests --target wasm32-unknown-unknown`):
 //!   verifies the `wasm_bindgen` entrypoints and `WebAppController` surface compile cleanly
 //!   with zero warnings.
 
-use nve_tables::TestIdExt;
-use nve_abi::{InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nve_backend_web::WebBackend;
-use nve_tables::tables::Interaction;
-use nve_engine::{FrameTiming, HotPatchMsg, Viewport};
-use nve_web_shell::{HotReloadAction, WebAppSession, WebAppSessionExt};
+use nativeview_tables::TestIdExt;
+use nativeview_abi::{InteractionEvent, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_web::WebBackend;
+use nativeview_tables::tables::Interaction;
+use nativeview_engine::{FrameTiming, HotPatchMsg, Viewport};
+use nativeview_web_shell::{HotReloadAction, WebAppSession, WebAppSessionExt};
 
 fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) -> FrameTiming {
     let node_id = session.store().find_by_test_id(test_id);
@@ -40,7 +40,7 @@ fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) 
 
 fn assert_balanced_dom(html: &str) {
     assert!(
-        html.starts_with("<div data-nve-id=\"1\""),
+        html.starts_with("<div data-nv-id=\"1\""),
         "DOM root should be node 1 <div>"
     );
     assert!(html.ends_with("</div>"), "DOM HTML should close root </div>");
@@ -69,7 +69,7 @@ fn studio_workspace_full_workflow_and_dom_invariants() {
     assert_balanced_dom(&html0);
     assert!(html0.contains("AETHER"));
     assert!(html0.contains("Issue Board"));
-    assert!(html0.contains("NVE STUDIO"));
+    assert!(html0.contains("NV STUDIO"));
     assert!(html0.contains("LIVE SYNC"));
     assert!(html0.contains("LAN QUIC"));
     assert!(html0.contains("X-Ray HUD: OFF"));
@@ -144,7 +144,7 @@ fn studio_workspace_full_workflow_and_dom_invariants() {
     let after_redo = session.render_html();
     assert!(after_redo.contains("X-Ray HUD: ON"));
 
-    // Collapse and reopen the docked NVE Studio panel.
+    // Collapse and reopen the docked NV Studio panel.
     press_test_id(&mut session, "btn-toggle-studio", 1500);
     assert!(session.store().find_by_test_id("studio-panel").is_none());
 
@@ -219,13 +219,13 @@ fn hot_patch_empty_and_out_of_bounds_edge_cases() {
     );
 
     // Out-of-bounds text index does not panic and leaves DOM valid while binary RowPatch applies.
-    let mut rp = nve_store::RowPatch::new();
+    let mut rp = nativeview_store::RowPatch::new();
     rp.set(
-        nve_tables::tables::Visual::BORDER_COLOR,
-        nve_store::Rgba::rgb(56, 189, 248),
+        nativeview_tables::tables::Visual::BORDER_COLOR,
+        nativeview_store::Rgba::rgb(56, 189, 248),
     );
     let mut words = Vec::new();
-    assert!(nve_store::FlatResource::write_words(&rp, &mut words));
+    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
     let oob_patch = HotPatchMsg::TemplatePatch {
         generation: 2,
         template_key: 0,
@@ -255,12 +255,12 @@ fn hot_patch_empty_and_out_of_bounds_edge_cases() {
     assert!(session.handle_hot_patch_frame(b"").is_err());
     assert!(session.handle_hot_patch_frame(b"null").is_err());
     assert!(session.handle_hot_patch_frame(b"{\"type\":\"unknown\"}").is_err());
-    assert!(session.handle_hot_patch_frame(b"NVE_HOT_PATCH\0\0\0\x01").is_err());
+    assert!(session.handle_hot_patch_frame(b"NV_HOT_PATCH\0\0\0\x01").is_err());
 }
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_exports_compile_check {
-    use nve_web_shell::{start_kitchen_sink_app, start_studio_workspace_app, WebAppController};
+    use nativeview_web_shell::{start_kitchen_sink_app, start_studio_workspace_app, WebAppController};
 
     #[allow(dead_code)]
     fn assert_wasm_entrypoints_signature() {

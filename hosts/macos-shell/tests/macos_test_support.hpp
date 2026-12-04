@@ -3,19 +3,19 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
-#import "NveAppleComponentHost.h"
-#import "NveMacLabelField.h"
-#import "RCTNveMacComponentView.h"
+#import "NvAppleComponentHost.h"
+#import "NvMacLabelField.h"
+#import "RCTNvMacComponentView.h"
 
-#include "NveAppleDemoApp.hpp"
-#include "NveAppleValueBridge.h"
+#include "NvAppleDemoApp.hpp"
+#include "NvAppleValueBridge.h"
 
-#include <nve/host/bin_codec.hpp>
-#include <nve/host/core_resources.hpp>
-#include <nve/host/drag_events.hpp>
-#include <nve/host/host_session.hpp>
-#include <nve/host/nve2_builder.hpp>
-#include <nve/host/nve2_writer.hpp>
+#include <nv/host/bin_codec.hpp>
+#include <nv/host/core_resources.hpp>
+#include <nv/host/drag_events.hpp>
+#include <nv/host/host_session.hpp>
+#include <nv/host/nv02_builder.hpp>
+#include <nv/host/nv02_writer.hpp>
 
 #include <array>
 #include <cmath>
@@ -35,15 +35,15 @@ inline int g_failures = 0;
     }                                                                                      \
   } while (0)
 
-using nve::apple::DemoApp;
-using nve::host::Key64;
-using nve::host::Nve2FrameBuilder;
-using nve::host::set_field;
+using nv::apple::DemoApp;
+using nv::host::Key64;
+using nv::host::Nv02FrameBuilder;
+using nv::host::set_field;
 
 namespace macos_test {
 
-inline RCTNveMacComponentView *make_view() {
-  return [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+inline RCTNvMacComponentView *make_view() {
+  return [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
 }
 
 /// Every view under `root` (inclusive) of class `cls`, depth first.
@@ -59,7 +59,7 @@ inline NSArray *views_of_class(NSView *root, Class cls) {
   return found;
 }
 
-inline NSString *label_text(RCTNveMacComponentView *view, uint32_t node) {
+inline NSString *label_text(RCTNvMacComponentView *view, uint32_t node) {
   NSView *v = [view nativeViewForNodeId:node];
   return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).stringValue : nil;
 }
@@ -70,13 +70,13 @@ inline bool near(CGFloat a, CGFloat b) { return std::fabs(a - b) < 0.5; }
 /// Revision 1 mounts `[3, 4, 5]` with z=0; revision 2 updates z(3)=5, z(5)=-1 without changing
 /// children; revision 3 updates z(4)=10 without changing children.
 inline NSData *z_order_scene(uint64_t revision) {
-  auto slot = [](uint64_t key) { return Nve2FrameBuilder::core_slot(Key64{key}); };
-  auto set_z = [&](Nve2FrameBuilder &b, uint32_t node, int32_t z) {
-    std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis{};
-    std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis.begin());
-    b.patch(slot(NVE_TABLE_VISUAL_KEY), node, set_field(vis, NVE_TABLE_VISUAL_Z_INDEX, static_cast<uint32_t>(z)), vis);
+  auto slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
+  auto set_z = [&](Nv02FrameBuilder &b, uint32_t node, int32_t z) {
+    std::array<uint32_t, NV_TABLE_VISUAL_WORDS> vis{};
+    std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), vis.begin());
+    b.patch(slot(NV_TABLE_VISUAL_KEY), node, set_field(vis, NV_TABLE_VISUAL_Z_INDEX, static_cast<uint32_t>(z)), vis);
   };
-  Nve2FrameBuilder b(revision);
+  Nv02FrameBuilder b(revision);
   if (revision == 1u) {
     b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, 5u});
     b.set_children(1u, {2u});
@@ -111,16 +111,16 @@ inline NSArray<NSString *> *labels_in_unsafe_area(NSView *root, NSEdgeInsets ins
 
 /// ROOT(1) as a `radius.full` pill (`border-radius: 999`, filled) around one empty child.
 inline NSData *rounded_root_scene() {
-  Nve2FrameBuilder b;
+  Nv02FrameBuilder b;
   b.declare_core_tables().create_nodes({1u, 2u});
-  std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> visual{};
-  std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), visual.begin());
+  std::array<uint32_t, NV_TABLE_VISUAL_WORDS> visual{};
+  std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), visual.begin());
   const float radius = 999.0f;
   uint32_t radius_bits = 0u;
   std::memcpy(&radius_bits, &radius, sizeof radius_bits);
-  b.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY}), 1u,
-          set_field(visual, NVE_TABLE_VISUAL_BORDER_RADIUS, radius_bits) |
-              set_field(visual, NVE_TABLE_VISUAL_BACKGROUND, 0xFF2060F0u),
+  b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_VISUAL_KEY}), 1u,
+          set_field(visual, NV_TABLE_VISUAL_BORDER_RADIUS, radius_bits) |
+              set_field(visual, NV_TABLE_VISUAL_BACKGROUND, 0xFF2060F0u),
           visual);
   b.set_children(1u, {2u});
   const std::vector<uint8_t> frame = b.finish();
@@ -134,32 +134,32 @@ inline NSData *rounded_root_scene() {
 inline constexpr uint32_t kRecycledLeaf = 5u | (1u << 24u);
 
 inline NSData *typography_scene(uint64_t revision) {
-  auto slot = [](uint64_t key) { return Nve2FrameBuilder::core_slot(Key64{key}); };
-  auto typography = [&](Nve2FrameBuilder &b, float size) {
-    std::array<uint32_t, NVE_TABLE_TYPOGRAPHY_WORDS> row{};
-    std::copy(std::begin(NVE_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NVE_TABLE_TYPOGRAPHY_DEFAULTS), row.begin());
+  auto slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
+  auto typography = [&](Nv02FrameBuilder &b, float size) {
+    std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), row.begin());
     uint32_t bits = 0u;
     std::memcpy(&bits, &size, sizeof bits);
-    b.patch(slot(NVE_TABLE_TYPOGRAPHY_KEY), 2u,
-            set_field(row, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, bits),
+    b.patch(slot(NV_TABLE_TYPOGRAPHY_KEY), 2u,
+            set_field(row, NV_TABLE_TYPOGRAPHY_FONT_SIZE, bits),
             row);
   };
-  Nve2FrameBuilder b(revision);
+  Nv02FrameBuilder b(revision);
   if (revision == 1u) {
     b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, kRecycledLeaf});
-    b.set_string(slot(NVE_TABLE_TEXT_KEY), 4u, NVE_TABLE_TEXT_TEXT.word, "nested");
-    b.set_string(slot(NVE_TABLE_TEXT_KEY), kRecycledLeaf, NVE_TABLE_TEXT_TEXT.word, "recycled");
+    b.set_string(slot(NV_TABLE_TEXT_KEY), 4u, NV_TABLE_TEXT_TEXT.word, "nested");
+    b.set_string(slot(NV_TABLE_TEXT_KEY), kRecycledLeaf, NV_TABLE_TEXT_TEXT.word, "recycled");
     b.set_children(1u, {2u});
     b.set_children(2u, {3u, kRecycledLeaf});
     b.set_children(3u, {4u});
     typography(b, 30.0f);
   } else if (revision == 2u) {
     typography(b, 20.0f);
-    std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> visual{};
-    std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), visual.begin());
-    b.patch(slot(NVE_TABLE_VISUAL_KEY), 3u, set_field(visual, NVE_TABLE_VISUAL_BACKGROUND, 0xFF0000FFu), visual);
+    std::array<uint32_t, NV_TABLE_VISUAL_WORDS> visual{};
+    std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), visual.begin());
+    b.patch(slot(NV_TABLE_VISUAL_KEY), 3u, set_field(visual, NV_TABLE_VISUAL_BACKGROUND, 0xFF0000FFu), visual);
   } else {
-    b.detach(slot(NVE_TABLE_TYPOGRAPHY_KEY), {2u});
+    b.detach(slot(NV_TABLE_TYPOGRAPHY_KEY), {2u});
   }
   const std::vector<uint8_t> frame = b.finish();
   return [NSData dataWithBytes:frame.data() length:frame.size()];
@@ -167,13 +167,13 @@ inline NSData *typography_scene(uint64_t revision) {
 
 /// The attribute `key` a label draws its first character with (labels draw their attributed
 /// string; field-level `font` / `textColor` are not set).
-inline id label_attribute(RCTNveMacComponentView *view, uint32_t node, NSAttributedStringKey key) {
+inline id label_attribute(RCTNvMacComponentView *view, uint32_t node, NSAttributedStringKey key) {
   NSView *v = [view nativeViewForNodeId:node];
   if (![v isKindOfClass:[NSTextField class]] || ((NSTextField *)v).attributedStringValue.length == 0u) return nil;
   return [((NSTextField *)v).attributedStringValue attribute:key atIndex:0u effectiveRange:nullptr];
 }
 
-inline CGFloat font_size(RCTNveMacComponentView *view, uint32_t node) {
+inline CGFloat font_size(RCTNvMacComponentView *view, uint32_t node) {
   NSFont *font = label_attribute(view, node, NSFontAttributeName);
   return font != nil ? font.pointSize : -1.0;
 }
@@ -187,7 +187,7 @@ inline NSArray<NSString *> *clipped_labels(NSView *root) {
     const NSSize box = field.bounds.size;
     if (field.stringValue.length == 0u || box.width <= 0.0 || box.height <= 0.0) continue;
     // A `max_lines` label truncates on purpose; nowrap labels (buttons, badges, pills) are checked.
-    if ([field isKindOfClass:[NveLabelTextField class]] && ((NveLabelTextField *)field).nveMaxLines > 0u) continue;
+    if ([field isKindOfClass:[NvLabelTextField class]] && ((NvLabelTextField *)field).nvMaxLines > 0u) continue;
     const NSSize need = field.cell.wraps ? [field.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)]
                                          : field.cell.cellSize;
     if (need.width > box.width + 0.5 || need.height > box.height + 0.5) {

@@ -4,12 +4,12 @@
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
-use nve_rpc::{CborCodec, RpcCodec, RpcStatus, CONTENT_TYPE_CBOR};
-use nve_server::{
+use nativeview_rpc::{CborCodec, RpcCodec, RpcStatus, CONTENT_TYPE_CBOR};
+use nativeview_server::{
     build_session_cookie, extract_cookie_value, extract_credential, validate_same_origin_redirect,
     AnonymousAuth, AuthCredential, AuthResolver, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
 };
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
 use crate::{block_on, CookieFirstBuggyAuth, Ping, Rename, RenameReq, RenameRes};
 
@@ -37,7 +37,7 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     let mut h = HeaderMap::new();
     h.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
     h.insert(ORIGIN, HeaderValue::from_static("https://App.Example.com:443"));
-    h.insert(COOKIE, HeaderValue::from_static("nve_session=web-cookie"));
+    h.insert(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
     assert!(check(h, Some("application/cbor; charset=utf-8")).is_ok());
 
     // 2. Sec-Fetch-Site: none -> OK; cross-site / same-site / unknown -> 403.
@@ -93,9 +93,9 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     for non_bearer in ["Bearer ", "Basic dXNlcjpwYXNz"] {
         let mut h = HeaderMap::new();
         h.insert(AUTHORIZATION, HeaderValue::from_static(non_bearer));
-        h.insert(COOKIE, HeaderValue::from_static("nve_session=web-cookie"));
+        h.insert(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
         assert_eq!(
-            extract_credential(&h, "nve_session"),
+            extract_credential(&h, "nv_session"),
             AuthCredential::None,
             "extract_credential must fail closed on `{non_bearer}` instead of falling back to Cookie"
         );
@@ -114,7 +114,7 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     );
 
     let mut h = HeaderMap::new();
-    h.insert(COOKIE, HeaderValue::from_static("nve_session=web-cookie"));
+    h.insert(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
     assert_eq!(
         check(h, Some(CONTENT_TYPE_CBOR)).unwrap_err().status,
         RpcStatus::PermissionDenied
@@ -140,7 +140,7 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
         RpcStatus::PermissionDenied
     );
     let mut bo_cookie = HeaderMap::new();
-    bo_cookie.insert(COOKIE, HeaderValue::from_static("nve_session=web-cookie"));
+    bo_cookie.insert(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
     bo_cookie.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
     assert_eq!(
         bearer_only
@@ -155,37 +155,37 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     let mut tossed = HeaderMap::new();
     tossed.insert(
         COOKIE,
-        HeaderValue::from_static("nve_session=evil; nve_session=real"),
+        HeaderValue::from_static("nv_session=evil; nv_session=real"),
     );
-    assert_eq!(extract_cookie_value(&tossed, "nve_session"), None);
+    assert_eq!(extract_cookie_value(&tossed, "nv_session"), None);
 
     let mut utf8_sibling = HeaderMap::new();
     utf8_sibling.insert(
         COOKIE,
-        HeaderValue::from_bytes(b"theme=caf\xc3\xa9; nve_session=web-cookie").unwrap(),
+        HeaderValue::from_bytes(b"theme=caf\xc3\xa9; nv_session=web-cookie").unwrap(),
     );
     assert_eq!(
-        extract_cookie_value(&utf8_sibling, "nve_session"),
+        extract_cookie_value(&utf8_sibling, "nv_session"),
         Some("web-cookie")
     );
     assert_eq!(
-        extract_credential(&utf8_sibling, "nve_session"),
+        extract_credential(&utf8_sibling, "nv_session"),
         AuthCredential::Cookie("web-cookie")
     );
 
     // Split HTTP/2-style Cookie headers with a UTF-8 sibling in the second header.
     let mut split_utf8 = HeaderMap::new();
-    split_utf8.append(COOKIE, HeaderValue::from_static("nve_session=web-cookie"));
+    split_utf8.append(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
     split_utf8.append(COOKIE, HeaderValue::from_bytes(b"pref=\xe2\x9c\x93").unwrap());
     assert_eq!(
-        extract_cookie_value(&split_utf8, "nve_session"),
+        extract_cookie_value(&split_utf8, "nv_session"),
         Some("web-cookie")
     );
 
     // Invalid non-UTF-8 bytes in the TARGET cookie itself still fail closed.
     let mut bad_target = HeaderMap::new();
-    bad_target.insert(COOKIE, HeaderValue::from_bytes(b"nve_session=\xff\xfe").unwrap());
-    assert_eq!(extract_cookie_value(&bad_target, "nve_session"), None);
+    bad_target.insert(COOKIE, HeaderValue::from_bytes(b"nv_session=\xff\xfe").unwrap());
+    assert_eq!(extract_cookie_value(&bad_target, "nv_session"), None);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn bearer_csrf_bypass_physically_strips_cookie_before_auth_and_handler() {
         .uri("/rpc/demo.v1.Health/Ping")
         .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
         .header(AUTHORIZATION, "Bearer dummy-bypass")
-        .header(COOKIE, "nve_session=stolen")
+        .header(COOKIE, "nv_session=stolen")
         .body(Bytes::from(body))
         .unwrap();
     let resp = block_on(server.handle_rpc_request(req));
@@ -228,10 +228,10 @@ fn redirect_and_cookie_helpers_reject_non_ascii_and_spaces() {
     assert!(validate_same_origin_redirect("/issues/café").is_err());
     assert!(validate_same_origin_redirect("/issues/with space").is_err());
 
-    let cookie = build_session_cookie("__Host-nve_session", "tok_123", true, Some(3600)).unwrap();
+    let cookie = build_session_cookie("__Host-nv_session", "tok_123", true, Some(3600)).unwrap();
     assert_eq!(
         cookie,
-        "__Host-nve_session=tok_123; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=3600"
+        "__Host-nv_session=tok_123; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=3600"
     );
     assert!(build_session_cookie("bad;name", "tok", true, None).is_err());
     assert!(build_session_cookie("ok", "bad;val", true, None).is_err());

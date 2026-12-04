@@ -1,4 +1,4 @@
-// Live `libnve_runtime` tests verifying that chrome-only incremental updates (core `visual`,
+// Live `libnv_runtime` tests verifying that chrome-only incremental updates (core `visual`,
 // `interaction`, `typography`, inherited ancestor `typography`, and core resources) on a
 // batch-mounted `NativeViewComponent` trigger BOTH `sync_node_chrome` AND `sync_batch` on the
 // mounted plugin's primary slot in the same frame, and that typography-watching modifiers fire.
@@ -10,33 +10,33 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/core_resources.hpp"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/core_resources.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 
 constexpr uint8_t kPub = 1u << 1u;
 constexpr uint32_t kNativeDefaults[1] = {0u};
 constexpr uint8_t kNativeEffects[1] = {0x02u};
-constexpr char kNativeName[] = "nve.test.chrome_native";
-constexpr NveTableDesc kNativeDesc = {
-    xxh64(kNativeName), xxh64("schema:nve.test.chrome_native:v1"), kNativeName,
+constexpr char kNativeName[] = "nv.test.chrome_native";
+constexpr NvTableDesc kNativeDesc = {
+    xxh64(kNativeName), xxh64("schema:nv.test.chrome_native:v1"), kNativeName,
     static_cast<uint32_t>(sizeof(kNativeName) - 1u), 1u, kPub, 1u, 110u, 0u, 0u,
     kNativeDefaults, kNativeEffects,
 };
-constexpr FieldSpec kNativeVal = field(0u, 0u, 32u, NVE_FIELD_U32);
+constexpr FieldSpec kNativeVal = field(0u, 0u, 32u, NV_FIELD_U32);
 
 constexpr uint32_t kModDefaults[1] = {0u};
 constexpr uint8_t kModEffects[1] = {0x02u};
-constexpr char kModName[] = "nve.test.chrome_typo_mod";
-constexpr NveTableDesc kModDesc = {
-    xxh64(kModName), xxh64("schema:nve.test.chrome_typo_mod:v1"), kModName,
+constexpr char kModName[] = "nv.test.chrome_typo_mod";
+constexpr NvTableDesc kModDesc = {
+    xxh64(kModName), xxh64("schema:nv.test.chrome_typo_mod:v1"), kModName,
     static_cast<uint32_t>(sizeof(kModName) - 1u), 1u, kPub, 1u, 0u, 0u, 0u,
     kModDefaults, kModEffects,
 };
-constexpr FieldSpec kModVal = field(0u, 0u, 32u, NVE_FIELD_U32);
+constexpr FieldSpec kModVal = field(0u, 0u, 32u, NV_FIELD_U32);
 
 struct Handle {
   uint32_t id = 0u;
@@ -50,8 +50,8 @@ struct ChromeAdapter {
 
   BoundTable native_tbl;
   BoundTable mod_tbl;
-  uint8_t slot_native = NVE_PRIMARY_SLOT_NONE;
-  uint8_t slot_mod = NVE_PRIMARY_SLOT_NONE;
+  uint8_t slot_native = NV_PRIMARY_SLOT_NONE;
+  uint8_t slot_mod = NV_PRIMARY_SLOT_NONE;
   std::vector<uint32_t> chrome_ids;
   std::vector<std::pair<uint8_t, uint32_t>> prep_ids;
   std::vector<std::pair<uint8_t, uint32_t>> sync_ids;
@@ -65,14 +65,14 @@ struct ChromeAdapter {
   void begin_sync(const SceneReader& scene, bool) {
     native_tbl.bind(scene, kNativeDesc);
     mod_tbl.bind(scene, kModDesc);
-    slot_native = native_tbl.slot() ? static_cast<uint8_t>(*native_tbl.slot()) : NVE_PRIMARY_SLOT_NONE;
-    slot_mod = mod_tbl.slot() ? static_cast<uint8_t>(*mod_tbl.slot()) : NVE_PRIMARY_SLOT_NONE;
+    slot_native = native_tbl.slot() ? static_cast<uint8_t>(*native_tbl.slot()) : NV_PRIMARY_SLOT_NONE;
+    slot_mod = mod_tbl.slot() ? static_cast<uint8_t>(*mod_tbl.slot()) : NV_PRIMARY_SLOT_NONE;
   }
   void finish_sync() {}
 
   [[nodiscard]] uint16_t subtag(const SceneReader&, const SceneTables&, uint32_t) const noexcept { return 0u; }
   [[nodiscard]] bool handles_slot_batch(uint8_t slot) const noexcept {
-    return slot != NVE_PRIMARY_SLOT_NONE && slot == slot_native;
+    return slot != NV_PRIMARY_SLOT_NONE && slot == slot_native;
   }
   void mount_batch(const SceneReader&, const SceneTables&, uint8_t, std::span<MountItem<Handle>> items) {
     for (auto& it : items) *it.handle = Handle{it.id, it.tag, 0u, 0u};
@@ -100,13 +100,13 @@ struct ChromeAdapter {
       sync_ids.emplace_back(s, it.id);
     }
   }
-  [[nodiscard]] bool has_typography_watchers() const noexcept { return slot_mod != NVE_PRIMARY_SLOT_NONE; }
+  [[nodiscard]] bool has_typography_watchers() const noexcept { return slot_mod != NV_PRIMARY_SLOT_NONE; }
   [[nodiscard]] bool has_children_watchers() const noexcept { return false; }
   template <class Fn>
-  void for_each_children_watcher(const NveNodeRow&, Fn&&) const {}
+  void for_each_children_watcher(const NvNodeRow&, Fn&&) const {}
   template <class Fn>
-  void for_each_typography_watcher(const NveNodeRow& row, Fn&& fn) const {
-    if (slot_mod != NVE_PRIMARY_SLOT_NONE &&
+  void for_each_typography_watcher(const NvNodeRow& row, Fn&& fn) const {
+    if (slot_mod != NV_PRIMARY_SLOT_NONE &&
         (row.table_set[slot_mod >> 5u] & (uint32_t{1} << (slot_mod & 31u))) != 0u) {
       fn(slot_mod);
     }
@@ -139,10 +139,10 @@ void test_chrome_only_updates_resync_batch_plugin_and_typo_watchers() {
   for (uint32_t id = 1u; id <= 3u; ++id) h.w.create(id);
   h.w.set_children(1u, std::vector<uint32_t>{2u});
   h.w.set_children(2u, std::vector<uint32_t>{3u});
-  h.w.set(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF102030u);
+  h.w.set(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, 0xFF102030u);
   h.w.set(3u, kNativeDesc, kNativeVal, 1u);
   h.w.set(3u, kModDesc, kModVal, 1u);
-  h.w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 500u);
+  h.w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BOX_SHADOWS, 500u);
   CHECK(h.submit());
   h.sync();
   CHECK(h.tree.find(3u) != nullptr && h.tree.find(3u)->batch_syncs == 1u);
@@ -150,7 +150,7 @@ void test_chrome_only_updates_resync_batch_plugin_and_typo_watchers() {
   // 1. Core `interaction.disabled` mutation (without touching `kNativeDesc`):
   //    MUST invoke both `sync_node_chrome` AND `sync_batch` for node 3 on the same frame.
   h.rec.clear_log();
-  h.w.set_bool(3u, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  h.w.set_bool(3u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
   CHECK(h.submit());
   h.sync();
   CHECK((h.rec.chrome_ids == std::vector<uint32_t>{3u}));
@@ -158,24 +158,24 @@ void test_chrome_only_updates_resync_batch_plugin_and_typo_watchers() {
 
   // 2. Core `visual.background` mutation (without touching `kNativeDesc`):
   h.rec.clear_log();
-  h.w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, 0xFFAA1122u);
+  h.w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, 0xFFAA1122u);
   CHECK(h.submit());
   h.sync();
   CHECK((h.rec.chrome_ids == std::vector<uint32_t>{3u}));
   CHECK(has_pair(h.rec.sync_ids, h.rec.slot_native, 3u));
 
-  // 3. Direct `nve.typography` mutation on node 3:
+  // 3. Direct `nv.typography` mutation on node 3:
   h.rec.clear_log();
-  h.w.set_f32(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
+  h.w.set_f32(3u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
   CHECK(h.submit());
   h.sync();
   CHECK((h.rec.chrome_ids == std::vector<uint32_t>{3u}));
   CHECK(has_pair(h.rec.sync_ids, h.rec.slot_native, 3u));
   CHECK(has_pair(h.rec.prep_ids, h.rec.slot_mod, 3u));
 
-  // 4. Inherited ancestor `nve.typography` mutation on parent 2 (node 3 not dirty in runtime!):
+  // 4. Inherited ancestor `nv.typography` mutation on parent 2 (node 3 not dirty in runtime!):
   h.rec.clear_log();
-  h.w.set(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF445566u);
+  h.w.set(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, 0xFF445566u);
   CHECK(h.submit());
   h.sync();
   CHECK((h.rec.chrome_ids == std::vector<uint32_t>{3u}));
@@ -196,9 +196,9 @@ void test_chrome_only_updates_resync_batch_plugin_and_typo_watchers() {
 int main() {
   test_chrome_only_updates_resync_batch_plugin_and_typo_watchers();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_retained_tree_chrome_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_retained_tree_chrome_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_retained_tree_chrome_test: ok\n");
+  printf("nv_host_retained_tree_chrome_test: ok\n");
   return 0;
 }

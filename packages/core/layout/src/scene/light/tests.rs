@@ -1,9 +1,9 @@
 //! The light-dismiss rule table every host port (C++ `test_top_layer_policy.cpp`, Swift
 //! `TopLayerPolicyTests`) pins with the same scenarios.
 
-use nve_abi::ColorRgba;
-use nve_store::NodeId;
-use nve_tables::tables::{OverlayLayer, OverlayPlacement};
+use nativeview_abi::ColorRgba;
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{OverlayLayer, OverlayPlacement};
 
 use super::{PressOutcome, ResolvedOverlay, TopLayerPress, top_layer_press};
 

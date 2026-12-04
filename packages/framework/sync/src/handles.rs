@@ -8,21 +8,21 @@ use core::marker::PhantomData;
 use core::mem::{align_of, size_of};
 use core::num::NonZeroU32;
 
-use nve_codec::{ByteReader, ByteSink, CodecError, NveCodec, NveDecode, NveEncode};
-use nve_hash::{const_id, xxh64, Xxh64Hasher};
-use nve_interop::crdt::OpId;
+use nativeview_codec::{ByteReader, ByteSink, CodecError, NvCodec, NvDecode, NvEncode};
+use nativeview_hash::{const_id, xxh64, Xxh64Hasher};
+use nativeview_interop::crdt::OpId;
 
 /// Domain-separated seed for compile-time [`RoomId`] hashing.
-pub const ROOM_ID_SEED: u64 = const_id("nve.sync.room_id");
+pub const ROOM_ID_SEED: u64 = const_id("nv.sync.room_id");
 
 /// Domain-separated seed for compile-time [`StateKey`] hashing.
-pub const STATE_KEY_SEED: u64 = const_id("nve.sync.state_key");
+pub const STATE_KEY_SEED: u64 = const_id("nv.sync.state_key");
 
 /// Domain-separated seed for [`StateKey::orset`] namespace addressing.
-pub const ORSET_KEY_SEED: u64 = const_id("nve.sync.orset_key");
+pub const ORSET_KEY_SEED: u64 = const_id("nv.sync.orset_key");
 
 /// Domain-separated seed for [`SyncKeyScope::at`] per-item key derivation.
-const SCOPED_ITEM_SEED: u64 = const_id("nve.sync.scoped_item");
+const SCOPED_ITEM_SEED: u64 = const_id("nv.sync.scoped_item");
 
 /// Target-adaptive `Send` marker (`Send` on native, unconstrained on `wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -71,7 +71,7 @@ pub(crate) fn downcast_shared<T: MaybeSend + MaybeSync + 'static>(
 
 /// Compile-time or runtime 64-bit room identifier derived via canonical `XXH64`.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
 pub struct RoomId(pub u64);
 
 impl RoomId {
@@ -103,7 +103,7 @@ impl fmt::Display for RoomId {
 /// 64-bit state slot identifier addressing a CRDT register, list, set, or counter inside a
 /// [`crate::SyncDoc`].
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
 pub struct StateKey(pub u64);
 
 impl StateKey {
@@ -160,7 +160,7 @@ impl fmt::Display for StateKey {
 
 /// Dense index into [`crate::SyncDoc`]'s hot (`SyncSlotMeta`) and cold (`SyncSlotPayload`) slabs.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
 pub struct SyncSlotId(pub u32);
 
 impl SyncSlotId {
@@ -186,7 +186,7 @@ impl fmt::Display for SyncSlotId {
     }
 }
 
-/// Non-zero transport peer session identifier (wraps `NveWireHelloAck::session_id`).
+/// Non-zero transport peer session identifier (wraps `NvWireHelloAck::session_id`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(NonZeroU32);
@@ -223,14 +223,14 @@ impl fmt::Display for SessionId {
     }
 }
 
-impl NveEncode for SessionId {
+impl NvEncode for SessionId {
     #[inline]
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         w.put_u32(self.0.get())
     }
 }
 
-impl NveDecode for SessionId {
+impl NvDecode for SessionId {
     const MIN_ENCODED_BYTES: usize = 4;
 
     #[inline]

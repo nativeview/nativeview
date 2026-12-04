@@ -1,8 +1,8 @@
 //! `[INV:no-duplicate-functions]` detector: Type-2 catches across languages and the false
 //! positives it must never report.
 
-use nve_arch_invariants::dup_functions::{evaluate, find_duplicates, function_records, DuplicateGroup, Rule};
-use nve_arch_invariants::source_lexer::Lang;
+use nativeview_arch_invariants::dup_functions::{evaluate, find_duplicates, function_records, DuplicateGroup, Rule};
+use nativeview_arch_invariants::source_lexer::Lang;
 
 fn names(g: &DuplicateGroup) -> Vec<&str> {
     g.members.iter().map(|m| m.name.as_str()).collect()
@@ -92,11 +92,11 @@ fn rust_swift_kotlin_renamed_locals_are_one_body() {
 #[test]
 fn same_name_free_functions_across_files_are_r2() {
     let camera_apple = "inline bool valid_zoom(float z) noexcept { return std::isfinite(z) && z > 0.0f; }\n";
-    let camera_codec = "namespace nve {\ninline bool valid_zoom(float zoom) noexcept { return std::isfinite(zoom) && zoom > 0.0f; }\n}\n";
-    assert_groups(&[("cam/NveAppleCamera.mm", camera_apple), ("cam/nve_camera_codec.hpp", camera_codec)], &[(Rule::SameNameFree, &["valid_zoom", "valid_zoom"])]);
+    let camera_codec = "namespace nv {\ninline bool valid_zoom(float zoom) noexcept { return std::isfinite(zoom) && zoom > 0.0f; }\n}\n";
+    assert_groups(&[("cam/NvAppleCamera.mm", camera_apple), ("cam/nv_camera_codec.hpp", camera_codec)], &[(Rule::SameNameFree, &["valid_zoom", "valid_zoom"])]);
 
     let gcallback = "template <typename Fn>\ninline GCallback to_gcallback(Fn fn) noexcept {\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wcast-function-type\"\n#endif\n  const GCallback cb = G_CALLBACK(fn);\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic pop  // restore\n#endif\n  return cb;\n}\n";
-    assert_groups(&[("gtk/NveGtkHost.hpp", gcallback), ("env/NveSystemEnvGtk.cpp", gcallback)], &[(Rule::SameNameFree, &["to_gcallback", "to_gcallback"])]);
+    assert_groups(&[("gtk/NvGtkHost.hpp", gcallback), ("env/NvSystemEnvGtk.cpp", gcallback)], &[(Rule::SameNameFree, &["to_gcallback", "to_gcallback"])]);
 
     let finite = "fn finite(v: f32, fallback: f32) -> f32 { if v.is_finite() { v } else { fallback } }\n";
     assert_groups(&[("a/src/css.rs", finite), ("b/src/easing.rs", finite)], &[(Rule::SameNameFree, &["finite", "finite"])]);
@@ -173,12 +173,12 @@ fn java_annotations_kotlin_interfaces_and_ts_templates() {
 fn objc_selectors_are_kept_and_selector_params_renamed() {
     let method = |sel: &str, param: &str| {
         format!(
-            "@implementation NveView\n- (void)apply:(NSString *){param} animated:(BOOL)flag {{\n  [self.label {sel}:{param}];\n  [self.label setNeedsDisplay];\n  if (flag) {{ [self.layer removeAllAnimations]; }}\n  [self.delegate viewDidChange:self];\n}}\n@end\n"
+            "@implementation NvView\n- (void)apply:(NSString *){param} animated:(BOOL)flag {{\n  [self.label {sel}:{param}];\n  [self.label setNeedsDisplay];\n  if (flag) {{ [self.layer removeAllAnimations]; }}\n  [self.delegate viewDidChange:self];\n}}\n@end\n"
         )
     };
     assert_groups(
         &[("a/A.mm", &method("setText", "title")), ("b/B.mm", &method("setText", "name"))],
-        &[(Rule::SameBody, &["NveView::apply:animated:", "NveView::apply:animated:"])],
+        &[(Rule::SameBody, &["NvView::apply:animated:", "NvView::apply:animated:"])],
     );
     assert_none(&[("a/A.mm", &method("setText", "title")), ("b/B.mm", &method("setTitle", "title"))]);
 }
@@ -298,13 +298,13 @@ fn named_args_struct_fields_selectors_and_macros_are_not_alpha_renamed() {
     // Objective-C selector colliding with parameter name (`[self.label title:title]` vs `[self.label name:name]`).
     let objc = |sel: &str, param: &str| {
         format!(
-            "@implementation NveLabel\n- (void)apply:(NSString *){param} animated:(BOOL)flag {{\n  [self.label {sel}:{param}];\n  [self.label setNeedsDisplay];\n  if (flag) {{ [self.layer removeAllAnimations]; }}\n  [self.delegate viewDidChange:self];\n}}\n@end\n"
+            "@implementation NvLabel\n- (void)apply:(NSString *){param} animated:(BOOL)flag {{\n  [self.label {sel}:{param}];\n  [self.label setNeedsDisplay];\n  if (flag) {{ [self.layer removeAllAnimations]; }}\n  [self.delegate viewDidChange:self];\n}}\n@end\n"
         )
     };
     assert_none(&[("a/A.mm", &objc("title", "title")), ("b/B.mm", &objc("name", "name"))]);
     assert_groups(
         &[("a/A.mm", &objc("title", "title")), ("b/B.mm", &objc("title", "text"))],
-        &[(Rule::SameBody, &["NveLabel::apply:animated:", "NveLabel::apply:animated:"])],
+        &[(Rule::SameBody, &["NvLabel::apply:animated:", "NvLabel::apply:animated:"])],
     );
 
     // Rust macro invocation colliding with local variable name (`let vec = ...; vec![1]`).
@@ -332,7 +332,7 @@ fn semicolon_free_kotlin_data_class_and_objc_interface_do_not_leak_scope() {
         ]
     );
 
-    let objc = "@interface NveCameraDeviceInfo : NSObject\n@end\nnamespace {\nstatic int helper(int x) { return x + 1; }\n}\n";
+    let objc = "@interface NvCameraDeviceInfo : NSObject\n@end\nnamespace {\nstatic int helper(int x) { return x + 1; }\n}\n";
     assert_eq!(defs("a/Cam.mm", objc), [("helper".to_string(), true)]);
 }
 

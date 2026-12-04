@@ -1,36 +1,36 @@
-//! End-to-end tests for `PairClientMachine` and `PairedWebSession` over real `nve-wire`
-//! `NveWireServer` (WebSocket fallback + `NveWireFrame` v2 `CommandDelta` + `EventBatch`).
+//! End-to-end tests for `PairClientMachine` and `PairedWebSession` over real `nativeview-wire`
+//! `NvWireServer` (WebSocket fallback + `NvWireFrame` v2 `CommandDelta` + `EventBatch`).
 
 use std::time::Duration;
 
-use nve_abi::{
+use nativeview_abi::{
     EventBatchBuf, FrameId, InteractionEvent, LayoutEvent, NodeId, TimestampUs,
 };
-use nve_backend_web::WebBackend;
-use nve_engine::Viewport;
-use nve_wire::{
-    decode_frame_ack_payload, NveWireFrame, NveWireKind, NveWireRejectReason, NveWireServer,
-    NveWireServerConfig, FRAME_ACK_STATUS_APPLIED, NVE_WIRE_MAGIC,
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::Viewport;
+use nativeview_wire::{
+    decode_frame_ack_payload, NvWireFrame, NvWireKind, NvWireRejectReason, NvWireServer,
+    NvWireServerConfig, FRAME_ACK_STATUS_APPLIED, NV_WIRE_MAGIC,
 };
 use tungstenite::Message;
 
-use nve_abi::SurfaceId;
-use nve_tables::TestIdExt;
+use nativeview_abi::SurfaceId;
+use nativeview_tables::TestIdExt;
 
 use crate::{PairClientMachine, PairClientState, PairedWebSession};
 
 #[test]
 fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() {
-    let token = "nve_web_pair_e2e_token";
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let token = "nv_web_pair_e2e_token";
+    let server = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
-    .expect("bind NveWireServer");
+    .expect("bind NvWireServer");
 
-    let mut kitchen_sink = nve_example_kitchen_sink::create_surface(SurfaceId::ROOT);
-    let frame1 = kitchen_sink.render_nve2_slice(FrameId(1)).to_vec();
+    let mut kitchen_sink = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let frame1 = kitchen_sink.render_nv02_slice(FrameId(1)).to_vec();
     server
         .broadcast_scene_keyframe(1, &frame1)
         .expect("seed initial keyframe");
@@ -46,14 +46,14 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
         viewport,
         token,
         crate::register_dev_web_systems,
-        nve_web_html::register_web_html_tables,
+        nativeview_web_html::register_web_html_tables,
     );
 
-    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", server.wss_addr().port());
+    let ws_url = format!("ws://127.0.0.1:{}/nativeview-wire", server.wss_addr().port());
     let (mut ws, _) = tungstenite::connect(&ws_url).expect("connect WS");
 
     let hello = web_session.build_hello();
-    assert_eq!(&hello[0..2], &NVE_WIRE_MAGIC);
+    assert_eq!(&hello[0..2], &NV_WIRE_MAGIC);
     ws.send(Message::Binary(hello.into())).unwrap();
 
     while web_session.frames_received() == 0 {
@@ -62,7 +62,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
         };
         let reply = web_session
             .on_pair_binary_message(&msg)
-            .expect("valid NveWireFrame server message");
+            .expect("valid NvWireFrame server message");
         if !reply.is_empty() {
             ws.send(Message::Binary(reply.into())).unwrap();
         }
@@ -80,7 +80,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     let layout_msg = server
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server received initial Layout EventBatch");
-    assert_eq!(layout_msg.frame.kind, NveWireKind::EventBatch);
+    assert_eq!(layout_msg.frame.kind, NvWireKind::EventBatch);
     let layout_evs =
         EventBatchBuf::decode_wire(&layout_msg.frame.payload).expect("valid Layout EventBatch");
     assert_eq!(
@@ -90,7 +90,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     let ack1_msg = server
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server received FrameAck(1)");
-    assert_eq!(ack1_msg.frame.kind, NveWireKind::FrameAck);
+    assert_eq!(ack1_msg.frame.kind, NvWireKind::FrameAck);
     assert_eq!(
         decode_frame_ack_payload(&ack1_msg.frame.payload),
         Ok((1, FRAME_ACK_STATUS_APPLIED))
@@ -106,8 +106,8 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
         .drain_dom_events_as_wire_frame()
         .expect("encode click EventBatch")
         .expect("non-empty click frame");
-    assert_eq!(&click_frame[0..2], &NVE_WIRE_MAGIC);
-    assert_eq!(click_frame[4], NveWireKind::EventBatch as u8);
+    assert_eq!(&click_frame[0..2], &NV_WIRE_MAGIC);
+    assert_eq!(click_frame[4], NvWireKind::EventBatch as u8);
     ws.send(Message::Binary(click_frame.into())).unwrap();
 
     let click_in = server
@@ -116,7 +116,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     let click_evs =
         EventBatchBuf::decode_wire(&click_in.frame.payload).expect("valid click EventBatch");
     assert!(kitchen_sink.dispatch_events(click_evs.as_validated()));
-    let frame2 = kitchen_sink.render_nve2_slice(FrameId(2)).to_vec();
+    let frame2 = kitchen_sink.render_nv02_slice(FrameId(2)).to_vec();
     assert_eq!(server.broadcast_command_delta(2, &frame2).unwrap(), 1);
 
     while web_session.frames_received() < 2 {
@@ -135,7 +135,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     let ack2_msg = server
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server received FrameAck(2)");
-    assert_eq!(ack2_msg.frame.kind, NveWireKind::FrameAck);
+    assert_eq!(ack2_msg.frame.kind, NvWireKind::FrameAck);
     assert_eq!(
         decode_frame_ack_payload(&ack2_msg.frame.payload),
         Ok((2, FRAME_ACK_STATUS_APPLIED))
@@ -176,10 +176,10 @@ fn pair_client_machine_rejects_bad_frames_and_unauthorized_reject() {
     assert!(client.on_binary_message(&[0u8; 16]).is_err());
 
     let _ = client.build_hello();
-    let reject = NveWireFrame::new(
-        NveWireKind::Reject,
+    let reject = NvWireFrame::new(
+        NvWireKind::Reject,
         1,
-        NveWireRejectReason::Unauthorized.encode("invalid bearer token"),
+        NvWireRejectReason::Unauthorized.encode("invalid bearer token"),
     )
     .encode()
     .unwrap();

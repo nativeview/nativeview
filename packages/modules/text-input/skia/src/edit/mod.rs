@@ -5,18 +5,18 @@ mod ops;
 
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nve_text_input::{TextInput, TextInputEvent, TextInputEventBufExt};
-use nve_backend_skia::{
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_text_input::{TextInput, TextInputEvent, TextInputEventBufExt};
+use nativeview_backend_skia::{
     A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditTextExchange,
     EditOutcome, SkiaEditCtx, SkiaEditHandler,
 };
-use nve_engine::editing::{
+use nativeview_engine::editing::{
     clamp_grapheme_boundary, paragraph_bounds_at, word_bounds_at, TextFocusState,
 };
-use nve_engine::LayoutRect;
-use nve_store::NodeStore;
-use nve_tables::a11y_action::char_index_to_byte_offset;
+use nativeview_engine::LayoutRect;
+use nativeview_store::NodeStore;
+use nativeview_tables::a11y_action::char_index_to_byte_offset;
 
 use crate::geometry::{
     is_multiline_node, is_read_only_node, is_text_input_node, raw_text_input_value,

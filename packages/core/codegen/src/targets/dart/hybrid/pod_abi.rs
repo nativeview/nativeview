@@ -1,4 +1,4 @@
-//! POD struct conversions between a Dart class and its `ffi.Struct` (`NveHybrid<Name>`), including
+//! POD struct conversions between a Dart class and its `ffi.Struct` (`NvHybrid<Name>`), including
 //! (nested) `[T; N]` fields as `ffi.Array` (`@ffi.Array.multi([N, M])` when nested).
 
 use crate::writer::CodeWriter;
@@ -19,25 +19,25 @@ pub(super) fn dart_ffi_array_annotation(ty: &HybridType) -> String {
 /// `_writeAbi` / `toAbi` / `fromAbi` of POD struct `s`.
 pub(super) fn emit_dart_pod_abi_conversions(out: &mut CodeWriter, s: &HybridStructSpec) {
     writeln!(out);
-    writeln!(out, "  void _writeAbi(NveHybrid{} _nveDst) {{", s.name);
+    writeln!(out, "  void _writeAbi(NvHybrid{} _nvDst) {{", s.name);
     for f in &s.fields {
         let fname = dart_ident(&f.name);
         let field = escape_dart_single_quoted_string(&f.name);
-        emit_abi_write(out, "    ", &format!("_nveDst.{fname}"), &fname, &field, &f.ty, 0);
+        emit_abi_write(out, "    ", &format!("_nvDst.{fname}"), &fname, &field, &f.ty, 0);
     }
     writeln!(out, "  }}");
     writeln!(out);
-    writeln!(out, "  NveHybrid{} toAbi() {{", s.name);
-    writeln!(out, "    final _nveRaw = ffi.Struct.create<NveHybrid{}>();", s.name);
-    writeln!(out, "    _writeAbi(_nveRaw);");
-    writeln!(out, "    return _nveRaw;");
+    writeln!(out, "  NvHybrid{} toAbi() {{", s.name);
+    writeln!(out, "    final _nvRaw = ffi.Struct.create<NvHybrid{}>();", s.name);
+    writeln!(out, "    _writeAbi(_nvRaw);");
+    writeln!(out, "    return _nvRaw;");
     writeln!(out, "  }}");
     writeln!(out);
     let name = &s.name;
-    writeln!(out, "  factory {name}.fromAbi(NveHybrid{name} _nveRaw) => {name}(");
+    writeln!(out, "  factory {name}.fromAbi(NvHybrid{name} _nvRaw) => {name}(");
     for f in &s.fields {
         let fname = dart_ident(&f.name);
-        writeln!(out, "    {fname}: {},", abi_read(&format!("_nveRaw.{fname}"), &f.ty, 0));
+        writeln!(out, "    {fname}: {},", abi_read(&format!("_nvRaw.{fname}"), &f.ty, 0));
     }
     writeln!(out, "  );");
 }
@@ -64,7 +64,7 @@ fn emit_abi_write(
                 "{indent}  throw RangeError.value({src}.length, '{field}', 'expected fixed length {len}');"
             );
             writeln!(out, "{indent}}}");
-            let i = format!("_nveI{depth}");
+            let i = format!("_nvI{depth}");
             writeln!(out, "{indent}for (var {i} = 0; {i} < {len}; {i}++) {{");
             let (dst, src) = (format!("{dst}[{i}]"), format!("{src}[{i}]"));
             emit_abi_write(out, &format!("{indent}  "), &dst, &src, field, elem, depth + 1);
@@ -81,7 +81,7 @@ fn abi_read(src: &str, ty: &HybridType, depth: usize) -> String {
         HybridType::ModStatus => format!("ModStatus.decodeCode({src}).code"),
         HybridType::Struct(s) => format!("{s}.fromAbi({src})"),
         HybridType::FixedArray { elem, len } => {
-            let i = format!("_nveI{depth}");
+            let i = format!("_nvI{depth}");
             let elem_expr = abi_read(&format!("{src}[{i}]"), elem, depth + 1);
             format!("List<{}>.generate({len}, ({i}) => {elem_expr})", dart_type(elem))
         }

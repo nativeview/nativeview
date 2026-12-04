@@ -1,15 +1,15 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 
-/// `nve codegen abi` output against this package's static runtime: every generated table key is
+/// `nv codegen abi` output against this package's static runtime: every generated table key is
 /// `xxh64(name)`, every field spec fits its row, and a `TableReader` reads a generated default row
 /// with a generated field spec. (The generated record sizes the `SceneReader` hard-codes live in
 /// `dart:ffi` code and are locked by the VM-only runtime ingress suite.)
 void runGenerated(Check c) {
-  for (final t in nveTables) {
+  for (final t in nvTables) {
     c.eq(t.key, Key64.of(t.name), '${t.name} key is xxh64(name)');
     c.that(t.words >= 1 && t.words <= maxTableWords, '${t.name} word count');
     for (final f in t.fields) {

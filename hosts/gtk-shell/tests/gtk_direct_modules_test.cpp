@@ -4,19 +4,19 @@
 // - Real `GtkSettings` theme snapshot, scale factor update, retained `theme_changed` via `DirectEventHub`,
 //   and POSIX/GLib locale snapshot
 // - Real `GtkLinkingHost` (`canOpenUrl`, invalid URL rejection, `GApplication::open` -> `url_received`)
-// - Real `GtkSecureStoreHost` (key validation `NVE_MOD_INVALID_ARG`, honest `Unsupported` when D-Bus absent)
-// - Honest `NVE_MOD_UNSUPPORTED` haptics
-// - Live `cdylib` (`NVE_TEST_DIRECT_OS_APP_MODULE`) resolving & invoking registered ops via `NveDirectHostEnv`
-//   and receiving retained/push events across `NveRuntimeApi` v8 + clean lease-drained teardown!
-#include "NveGtkDirectModules.hpp"
+// - Real `GtkSecureStoreHost` (key validation `NV_MOD_INVALID_ARG`, honest `Unsupported` when D-Bus absent)
+// - Honest `NV_MOD_UNSUPPORTED` haptics
+// - Live `cdylib` (`NV_TEST_DIRECT_OS_APP_MODULE`) resolving & invoking registered ops via `NvDirectHostEnv`
+//   and receiving retained/push events across `NvRuntimeApi` v8 + clean lease-drained teardown!
+#include "NvGtkDirectModules.hpp"
 #include "gtk_test_helpers.hpp"
 
-#include <nve/filesystem/filesystem_helpers.hpp>
-#include <nve/host/launch_options.hpp>
-#include <nve/linking/linking_validate.hpp>
-#include <nve/os_modules/ui_dispatch_gtk.hpp>
-#include <nve/secure_store/secure_store_validate.hpp>
-#include <nve/system_env/locale_parser.hpp>
+#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/host/launch_options.hpp>
+#include <nv/linking/linking_validate.hpp>
+#include <nv/os_modules/ui_dispatch_gtk.hpp>
+#include <nv/secure_store/secure_store_validate.hpp>
+#include <nv/system_env/locale_parser.hpp>
 
 #if defined(__APPLE__)
 #include <unistd.h>
@@ -31,25 +31,25 @@
 #include <thread>
 #include <vector>
 
-extern "C" int32_t nve_runtime_register_wire_bridge(
-    NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
+extern "C" int32_t nv_runtime_register_wire_bridge(
+    NvInterfaceId interface_id, uint64_t schema_hash, NvDirectWireBridgeFn bridge_fn);
 
 namespace {
 
-using namespace nve::gtk;
-using namespace nve::gtk::test;
-namespace h = nve::host;
-namespace hy = nve::hybrid;
+using namespace nv::gtk;
+using namespace nv::gtk::test;
+namespace h = nv::host;
+namespace hy = nv::hybrid;
 
-constexpr NveSurfaceToken kSurf{1u, 1u};
+constexpr NvSurfaceToken kSurf{1u, 1u};
 
-void test_gtk_clipboard_leaf(NveGtkDirectModules::ClipboardHost& cb) {
+void test_gtk_clipboard_leaf(NvGtkDirectModules::ClipboardHost& cb) {
   // 1. Round-trip plain UTF-8 & >16 KiB payload (zero 4 KiB truncation).
   const std::string big(20000u, 'G');
   cb.writeText(kSurf, big);
-  NVE_CHECK(cb.hasText(kSurf));
+  NV_CHECK(cb.hasText(kSurf));
   const auto got_big = cb.readText(kSurf);
-  NVE_CHECK(got_big.has_value() && *got_big == big);
+  NV_CHECK(got_big.has_value() && *got_big == big);
 
   // 2. Async `readTextAsync` completes cleanly.
   std::atomic<bool> done{false};
@@ -63,8 +63,8 @@ void test_gtk_clipboard_leaf(NveGtkDirectModules::ClipboardHost& cb) {
   for (int i = 0; i < 200 && !done.load(std::memory_order_acquire); ++i) {
     g_main_context_iteration(nullptr, FALSE);
   }
-  NVE_CHECK(done.load(std::memory_order_acquire));
-  NVE_CHECK(async_st == NVE_MOD_OK && async_val.has_value() && *async_val == big);
+  NV_CHECK(done.load(std::memory_order_acquire));
+  NV_CHECK(async_st == NV_MOD_OK && async_val.has_value() && *async_val == big);
 
   // 2b. Async `writeTextAsync` round-trips cleanly.
   std::atomic<bool> write_done{false};
@@ -76,47 +76,47 @@ void test_gtk_clipboard_leaf(NveGtkDirectModules::ClipboardHost& cb) {
   for (int i = 0; i < 200 && !write_done.load(std::memory_order_acquire); ++i) {
     g_main_context_iteration(nullptr, FALSE);
   }
-  NVE_CHECK(write_done.load(std::memory_order_acquire));
-  NVE_CHECK(write_st == NVE_MOD_OK);
+  NV_CHECK(write_done.load(std::memory_order_acquire));
+  NV_CHECK(write_st == NV_MOD_OK);
   const auto after_async_write = cb.readText(kSurf);
-  NVE_CHECK(after_async_write.has_value() && *after_async_write == "gtk-async-write-🚀");
+  NV_CHECK(after_async_write.has_value() && *after_async_write == "gtk-async-write-🚀");
 
   // 3. Cancellation never crashes or leaks.
   int32_t cancel_st = 0;
   cb.readTextAsync(kSurf, 102u, [&](int32_t st, std::optional<std::string>) { cancel_st = st; });
   cb.cancel(kSurf, 102u);
   spin(20);
-  NVE_CHECK(cancel_st == NVE_MOD_CANCELLED || cancel_st == NVE_MOD_OK || cancel_st == 0);
+  NV_CHECK(cancel_st == NV_MOD_CANCELLED || cancel_st == NV_MOD_OK || cancel_st == 0);
 
   // 4. Empty string: `readText` is Some(""), `hasText` is false.
   cb.writeText(kSurf, "");
-  NVE_CHECK(!cb.hasText(kSurf));
+  NV_CHECK(!cb.hasText(kSurf));
   const auto empty_read = cb.readText(kSurf);
-  NVE_CHECK(empty_read.has_value() && empty_read->empty());
+  NV_CHECK(empty_read.has_value() && empty_read->empty());
 
-  // 5. Embedded NUL rejected cleanly with `NVE_MOD_INVALID_ARG`.
+  // 5. Embedded NUL rejected cleanly with `NV_MOD_INVALID_ARG`.
   bool caught_nul = false;
   try {
     const std::string with_nul("abc\0def", 7u);
     cb.writeText(kSurf, with_nul);
   } catch (const h::DirectError& e) {
-    caught_nul = (e.code() == NVE_MOD_INVALID_ARG);
+    caught_nul = (e.code() == NV_MOD_INVALID_ARG);
   }
-  NVE_CHECK(caught_nul);
+  NV_CHECK(caught_nul);
 
   // 6. Clear leaves clipboard empty (`readText == nullopt`, `hasText == false`).
   cb.clear(kSurf);
-  NVE_CHECK(!cb.hasText(kSurf));
-  NVE_CHECK(!cb.readText(kSurf).has_value());
+  NV_CHECK(!cb.hasText(kSurf));
+  NV_CHECK(!cb.readText(kSurf).has_value());
 }
 
-void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods) {
+void test_gtk_filesystem_and_haptics_and_secure_store(NvGtkDirectModules& mods) {
   // All 6 GLib XDG standard paths resolve to non-empty strings.
   for (const hy::StandardPathKind kind :
        {hy::StandardPathKind::Data, hy::StandardPathKind::Cache, hy::StandardPathKind::Config,
         hy::StandardPathKind::Temp, hy::StandardPathKind::Documents, hy::StandardPathKind::Downloads}) {
     const std::string p = mods.filesystem().standardPath(kSurf, kind);
-    NVE_CHECK(!p.empty());
+    NV_CHECK(!p.empty());
   }
 
   // Haptics: canonical macOS `AppleHapticsHost` on Apple, honest `Unsupported` on Linux.
@@ -134,25 +134,25 @@ void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods)
     } catch (const h::DirectError& e) {
       code = e.code();
     }
-    NVE_CHECK(code == NVE_MOD_UNSUPPORTED);
+    NV_CHECK(code == NV_MOD_UNSUPPORTED);
   }
 #endif
 
-  // SecureStore rejects empty/NUL keys first (`NVE_MOD_INVALID_ARG`).
+  // SecureStore rejects empty/NUL keys first (`NV_MOD_INVALID_ARG`).
   int32_t bad_key_code = 0;
   try {
     (void)mods.secure_store().get(kSurf, "", "acct");
   } catch (const h::DirectError& e) {
     bad_key_code = e.code();
   }
-  NVE_CHECK(bad_key_code == NVE_MOD_INVALID_ARG);
+  NV_CHECK(bad_key_code == NV_MOD_INVALID_ARG);
 
 #if defined(__APPLE__)
-  const std::string svc = "dev.nve.gtk.direct.test." + std::to_string(static_cast<long>(::getpid()));
+  const std::string svc = "io.github.nativeview.gtk.direct.test." + std::to_string(static_cast<long>(::getpid()));
   const std::string acct = "probe";
   const std::vector<uint8_t> secret = {'g', 't', 'k', '-', 0x00u, 0xFFu};
   struct KeychainCleanup {
-    NveGtkDirectModules::SecureStoreHost& ss;
+    NvGtkDirectModules::SecureStoreHost& ss;
     std::string svc;
     std::string acct;
     ~KeychainCleanup() {
@@ -166,68 +166,68 @@ void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods)
     (void)mods.secure_store().delete_(kSurf, svc, acct);
     mods.secure_store().set(kSurf, svc, acct, secret);
     const auto got = mods.secure_store().get(kSurf, svc, acct);
-    NVE_CHECK(got.has_value() && *got == secret);
-    NVE_CHECK(mods.secure_store().delete_(kSurf, svc, acct));
+    NV_CHECK(got.has_value() && *got == secret);
+    NV_CHECK(mods.secure_store().delete_(kSurf, svc, acct));
   } catch (const h::DirectError& e) {
-    NVE_CHECK(e.code() == NVE_MOD_PERMISSION_DENIED || e.code() == NVE_MOD_IO_ERROR);
+    NV_CHECK(e.code() == NV_MOD_PERMISSION_DENIED || e.code() == NV_MOD_IO_ERROR);
   }
 #else
   if (std::getenv("DBUS_SESSION_BUS_ADDRESS") == nullptr) {
     int32_t no_dbus_code = 0;
     try {
-      (void)mods.secure_store().get(kSurf, "dev.nve.test", "acct");
+      (void)mods.secure_store().get(kSurf, "io.github.nativeview.test", "acct");
     } catch (const h::DirectError& e) {
       no_dbus_code = e.code();
     }
-    NVE_CHECK(no_dbus_code == NVE_MOD_UNSUPPORTED);
+    NV_CHECK(no_dbus_code == NV_MOD_UNSUPPORTED);
   }
 #endif
 }
 
-void test_gtk_linking_and_system_env(NveGtkDirectModules& mods) {
-  // Invalid URL rejected with `NVE_MOD_INVALID_ARG`.
+void test_gtk_linking_and_system_env(NvGtkDirectModules& mods) {
+  // Invalid URL rejected with `NV_MOD_INVALID_ARG`.
   int32_t bad_url = 0;
   try {
     (void)mods.linking().canOpenUrl(kSurf, "not a url");
   } catch (const h::DirectError& e) {
     bad_url = e.code();
   }
-  NVE_CHECK(bad_url == NVE_MOD_INVALID_ARG);
+  NV_CHECK(bad_url == NV_MOD_INVALID_ARG);
 
   // Real GLib `g_app_info_get_default_for_uri_scheme` rejects bogus scheme.
-  NVE_CHECK(!mods.linking().canOpenUrl(kSurf, "nve-bogus-scheme-4c-xyz://open"));
+  NV_CHECK(!mods.linking().canOpenUrl(kSurf, "nv-bogus-scheme-4c-xyz://open"));
 
-  // `openUrl` on an unregistered scheme fails with `NVE_MOD_IO_ERROR` (never silently returns OK).
+  // `openUrl` on an unregistered scheme fails with `NV_MOD_IO_ERROR` (never silently returns OK).
   int32_t bogus_open = 0;
   try {
-    mods.linking().openUrl(kSurf, "nve-bogus-scheme-4c-xyz://open");
+    mods.linking().openUrl(kSurf, "nv-bogus-scheme-4c-xyz://open");
   } catch (const h::DirectError& e) {
     bogus_open = e.code();
   }
-  NVE_CHECK(bogus_open == NVE_MOD_IO_ERROR);
+  NV_CHECK(bogus_open == NV_MOD_IO_ERROR);
 
   // CLI deep-link URL parsing succeeds via `parse_launch_args`.
   {
     h::LaunchOptions lo;
     std::string parse_err;
-    const char* argv[] = {"nve_gtk_shell", "--width", "700", "nve://open/42"};
-    NVE_CHECK(h::parse_launch_args(4, argv, lo, &parse_err) == h::LaunchParse::Run);
-    NVE_CHECK(lo.width == 700 && lo.launch_url == "nve://open/42");
+    const char* argv[] = {"nv_gtk_shell", "--width", "700", "nv://open/42"};
+    NV_CHECK(h::parse_launch_args(4, argv, lo, &parse_err) == h::LaunchParse::Run);
+    NV_CHECK(lo.width == 700 && lo.launch_url == "nv://open/42");
   }
 
   // Theme & locale snapshots are structurally valid.
   const hy::RawThemeSnapshot theme = mods.system_env().getTheme(kSurf);
-  NVE_CHECK(theme.fontScaleX1000 >= 500u && theme.fontScaleX1000 <= 4000u);
-  NVE_CHECK(theme.scaleFactorX100 >= 50u && theme.scaleFactorX100 <= 800u);
-  NVE_CHECK(theme.accentRgba != 0u);
+  NV_CHECK(theme.fontScaleX1000 >= 500u && theme.fontScaleX1000 <= 4000u);
+  NV_CHECK(theme.scaleFactorX100 >= 50u && theme.scaleFactorX100 <= 800u);
+  NV_CHECK(theme.accentRgba != 0u);
 
   const hy::LocaleSnapshot loc = mods.system_env().getLocale(kSurf);
-  NVE_CHECK(!loc.tag.empty() && !loc.language.empty() && !loc.timezone.empty());
+  NV_CHECK(!loc.tag.empty() && !loc.language.empty() && !loc.timezone.empty());
 }
 
-void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& mods) {
+void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NvGtkDirectModules& mods) {
   // 1. P0 #1 + P1 #2: Concurrent `pickFiles`/`saveFile` cancellation classifies as
-  //    `NVE_MOD_CANCELLED` (not `NVE_MOD_IO_ERROR`), and host teardown suppresses late callbacks.
+  //    `NV_MOD_CANCELLED` (not `NV_MOD_IO_ERROR`), and host teardown suppresses late callbacks.
   for (uint64_t iter = 0u; iter < 4u; ++iter) {
     std::atomic<int32_t> pick_st{0};
     std::atomic<bool> pick_done{false};
@@ -245,8 +245,8 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
       g_main_context_iteration(nullptr, FALSE);
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    NVE_CHECK(pick_done.load(std::memory_order_acquire));
-    NVE_CHECK(pick_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+    NV_CHECK(pick_done.load(std::memory_order_acquire));
+    NV_CHECK(pick_st.load(std::memory_order_acquire) == NV_MOD_CANCELLED);
   }
   {
 #if defined(__APPLE__)
@@ -254,7 +254,7 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     std::atomic<bool> callback_after_destroy{false};
     std::atomic<int32_t> dtor_cancel_st{0};
     {
-      NveGtkDirectModules::FilesystemHost transient_fs;
+      NvGtkDirectModules::FilesystemHost transient_fs;
       hy::SaveFileOptions sopts{};
       sopts.defaultName = "cancel.txt";
       transient_fs.saveFile(kSurf, 3100u, sopts, [&](int32_t st, std::optional<std::string>) {
@@ -267,12 +267,12 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     }
     destroyed.store(true, std::memory_order_release);
     spin(30);
-    NVE_CHECK(dtor_cancel_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
-    NVE_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
+    NV_CHECK(dtor_cancel_st.load(std::memory_order_acquire) == NV_MOD_CANCELLED);
+    NV_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
 #else
     std::atomic<bool> callback_after_destroy{false};
     {
-      nve::filesystem_gtk::GtkFilesystemHost transient_fs(nullptr, mods.dispatch_gate());
+      nv::filesystem_gtk::GtkFilesystemHost transient_fs(nullptr, mods.dispatch_gate());
       hy::SaveFileOptions sopts{};
       sopts.defaultName = "cancel.txt";
       transient_fs.saveFile(kSurf, 3100u, sopts, [&](int32_t, std::optional<std::string>) {
@@ -280,21 +280,21 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
       });
     }
     spin(30);
-    NVE_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
+    NV_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
 #endif
   }
 
   // 2. P0 #4: Repeated SystemEnv start/stop/destroy never UAFs on queued callbacks.
   {
 #if defined(__APPLE__)
-    NveGtkDirectModules::SystemEnvHost transient_env;
+    NvGtkDirectModules::SystemEnvHost transient_env;
 #else
-    NveGtkDirectModules::SystemEnvHost transient_env(mods.dispatch_gate());
+    NvGtkDirectModules::SystemEnvHost transient_env(mods.dispatch_gate());
 #endif
-    const NveDirectEventSink noop_sink{nullptr, nullptr};
-    transient_env.start_watching(noop_sink, NveSurfaceToken{0u, 0u}, false);
+    const NvDirectEventSink noop_sink{nullptr, nullptr};
+    transient_env.start_watching(noop_sink, NvSurfaceToken{0u, 0u}, false);
     transient_env.stop_watching();
-    transient_env.start_watching(noop_sink, NveSurfaceToken{0u, 0u}, false);
+    transient_env.start_watching(noop_sink, NvSurfaceToken{0u, 0u}, false);
   }
   spin(20);
 
@@ -324,32 +324,32 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     theme_ok.store(snap.accentRgba != 0u && snap.scaleFactorX100 >= 50u, std::memory_order_release);
   });
   theme_worker.join();
-  NVE_CHECK(theme_ok.load(std::memory_order_acquire));
+  NV_CHECK(theme_ok.load(std::memory_order_acquire));
 
-  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   const void* cb_ops = api->get_host_ops(
-      NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH, sizeof(NveModClipboardHostOps));
-  NVE_CHECK(cb_ops != nullptr);
+      NV_MOD_CLIPBOARD_SERVICE_ID, NV_MOD_CLIPBOARD_SCHEMA_HASH, sizeof(NvModClipboardHostOps));
+  NV_CHECK(cb_ops != nullptr);
 
   WireCapture write_cap, read_cap, async_cap;
   std::atomic<bool> worker_finished{false};
   std::thread rpc_worker([&]() {
-    constexpr std::string_view kWireText = "nve-gtk-wire-offthread-4c";
+    constexpr std::string_view kWireText = "nv-gtk-wire-offthread-4c";
     const int32_t wrc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
-        cb_ops, kSurf, 4201u, NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT,
+        cb_ops, kSurf, 4201u, NV_MOD_CLIPBOARD_METHOD_WRITE_TEXT,
         reinterpret_cast<const uint8_t*>(kWireText.data()), kWireText.size(), on_wire_done,
         &write_cap);
-    NVE_CHECK(wrc == NVE_MOD_OK);
+    NV_CHECK(wrc == NV_MOD_OK);
 
     const int32_t rrc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
-        cb_ops, kSurf, 4202u, NVE_MOD_CLIPBOARD_METHOD_READ_TEXT, nullptr, 0u, on_wire_done,
+        cb_ops, kSurf, 4202u, NV_MOD_CLIPBOARD_METHOD_READ_TEXT, nullptr, 0u, on_wire_done,
         &read_cap);
-    NVE_CHECK(rrc == NVE_MOD_OK);
+    NV_CHECK(rrc == NV_MOD_OK);
 
     const int32_t arc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
-        cb_ops, kSurf, 4203u, NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC, nullptr, 0u, on_wire_done,
+        cb_ops, kSurf, 4203u, NV_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC, nullptr, 0u, on_wire_done,
         &async_cap);
-    NVE_CHECK(arc == NVE_MOD_OK);
+    NV_CHECK(arc == NV_MOD_OK);
 
     // Explicit `method_id == 0` cancel sentinel with 8-byte LE request_id.
     uint8_t cancel_buf[8]{};
@@ -357,7 +357,7 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     std::memcpy(cancel_buf, &cancel_id, 8u);
     const int32_t crc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
         cb_ops, kSurf, 0u, 0u, cancel_buf, sizeof(cancel_buf), nullptr, nullptr);
-    NVE_CHECK(crc == NVE_MOD_OK);
+    NV_CHECK(crc == NV_MOD_OK);
     worker_finished.store(true, std::memory_order_release);
   });
 
@@ -377,27 +377,27 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   rpc_worker.join();
-  NVE_CHECK(write_cap.done && write_cap.req_id == 4201u && write_cap.status == NVE_MOD_OK);
-  NVE_CHECK(read_cap.done && read_cap.req_id == 4202u && read_cap.status == NVE_MOD_OK);
-  NVE_CHECK(read_cap.payload.size() > 1u && read_cap.payload[0] == 1u);
+  NV_CHECK(write_cap.done && write_cap.req_id == 4201u && write_cap.status == NV_MOD_OK);
+  NV_CHECK(read_cap.done && read_cap.req_id == 4202u && read_cap.status == NV_MOD_OK);
+  NV_CHECK(read_cap.payload.size() > 1u && read_cap.payload[0] == 1u);
   const std::string read_str(
       reinterpret_cast<const char*>(read_cap.payload.data() + 1u), read_cap.payload.size() - 1u);
-  NVE_CHECK(read_str == "nve-gtk-wire-offthread-4c");
-  NVE_CHECK(async_cap.done && async_cap.req_id == 4203u && async_cap.status == NVE_MOD_OK);
-  NVE_CHECK(async_cap.payload.size() > 1u && async_cap.payload[0] == 1u);
+  NV_CHECK(read_str == "nv-gtk-wire-offthread-4c");
+  NV_CHECK(async_cap.done && async_cap.req_id == 4203u && async_cap.status == NV_MOD_OK);
+  NV_CHECK(async_cap.payload.size() > 1u && async_cap.payload[0] == 1u);
   const std::string async_str(
       reinterpret_cast<const char*>(async_cap.payload.data() + 1u), async_cap.payload.size() - 1u);
-  NVE_CHECK(async_str == "nve-gtk-wire-offthread-4c");
+  NV_CHECK(async_str == "nv-gtk-wire-offthread-4c");
   mods.clipboard().clear(kSurf);
 
   // 4. P0 #3 shutdown abort: closing `UiDispatchGate` wakes a blocked off-thread sync call with
-  //    `NVE_MOD_CANCELLED` without deadlocking when the UI loop is no longer pumping.
+  //    `NV_MOD_CANCELLED` without deadlocking when the UI loop is no longer pumping.
   {
-    auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
+    auto gate = std::make_shared<nv::os_modules::UiDispatchGate>();
     std::atomic<int32_t> abort_code{0};
     std::thread blocked([&]() {
       try {
-        (void)nve::os_modules::run_sync_on_gtk_main(gate, []() -> int { return 1; });
+        (void)nv::os_modules::run_sync_on_gtk_main(gate, []() -> int { return 1; });
       } catch (const h::DirectError& e) {
         abort_code.store(e.code(), std::memory_order_release);
       }
@@ -405,39 +405,39 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     std::this_thread::sleep_for(std::chrono::milliseconds(15));
     gate->close();
     blocked.join();
-    NVE_CHECK(abort_code.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+    NV_CHECK(abort_code.load(std::memory_order_acquire) == NV_MOD_CANCELLED);
     spin(5);  // flush dropped GSource cleanly under ASan
   }
 }
 
 void test_gtk_direct_cdylib_e2e_and_teardown() {
-  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
-  NVE_CHECK(api != nullptr);
+  const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  NV_CHECK(api != nullptr);
 
   // Declared BEFORE `host` so `host` drops its `DirectEnvState` leases before `mods` unregisters.
 #if defined(__APPLE__)
-  NveGtkDirectModules mods(
-      "dev.nve.gtk.direct.test." + std::to_string(static_cast<long>(::getpid())));
+  NvGtkDirectModules mods(
+      "io.github.nativeview.gtk.direct.test." + std::to_string(static_cast<long>(::getpid())));
 #else
-  NveGtkDirectModules mods;
+  NvGtkDirectModules mods;
 #endif
   // Cold-start launch URL queued before registration: drained exactly once when the cdylib binds.
-  NVE_CHECK(mods.linking().deliver_incoming_url("nve://gtk/startup") == NVE_MOD_OK);
-  NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));
+  NV_CHECK(mods.linking().deliver_incoming_url("nv://gtk/startup") == NV_MOD_OK);
+  NV_CHECK(mods.register_all(api, &nv_runtime_register_wire_bridge));
 
   // Verify registry lookup succeeds for all 6 modules via `api->get_host_ops`.
-  NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,
-                              sizeof(NveModClipboardHostOps)) != nullptr);
-  NVE_CHECK(api->get_host_ops(NVE_MOD_FILESYSTEM_SERVICE_ID, NVE_MOD_FILESYSTEM_SCHEMA_HASH,
-                              sizeof(NveModFilesystemHostOps)) != nullptr);
-  NVE_CHECK(api->get_host_ops(NVE_MOD_SECURE_STORE_SERVICE_ID, NVE_MOD_SECURE_STORE_SCHEMA_HASH,
-                              sizeof(NveModSecureStoreHostOps)) != nullptr);
-  NVE_CHECK(api->get_host_ops(NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH,
-                              sizeof(NveModLinkingHostOps)) != nullptr);
-  NVE_CHECK(api->get_host_ops(NVE_MOD_SYSTEM_ENV_SERVICE_ID, NVE_MOD_SYSTEM_ENV_SCHEMA_HASH,
-                              sizeof(NveModSystemEnvHostOps)) != nullptr);
-  NVE_CHECK(api->get_host_ops(NVE_MOD_HAPTICS_SERVICE_ID, NVE_MOD_HAPTICS_SCHEMA_HASH,
-                              sizeof(NveModHapticsHostOps)) != nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_CLIPBOARD_SERVICE_ID, NV_MOD_CLIPBOARD_SCHEMA_HASH,
+                              sizeof(NvModClipboardHostOps)) != nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_FILESYSTEM_SERVICE_ID, NV_MOD_FILESYSTEM_SCHEMA_HASH,
+                              sizeof(NvModFilesystemHostOps)) != nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_SECURE_STORE_SERVICE_ID, NV_MOD_SECURE_STORE_SCHEMA_HASH,
+                              sizeof(NvModSecureStoreHostOps)) != nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_LINKING_SERVICE_ID, NV_MOD_LINKING_SCHEMA_HASH,
+                              sizeof(NvModLinkingHostOps)) != nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_SYSTEM_ENV_SERVICE_ID, NV_MOD_SYSTEM_ENV_SCHEMA_HASH,
+                              sizeof(NvModSystemEnvHostOps)) != nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_HAPTICS_SERVICE_ID, NV_MOD_HAPTICS_SCHEMA_HASH,
+                              sizeof(NvModHapticsHostOps)) != nullptr);
 
   test_gtk_clipboard_leaf(mods.clipboard());
   test_gtk_filesystem_and_haptics_and_secure_store(mods);
@@ -445,68 +445,68 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
   test_gtk_concurrency_cancel_wire_bridge_and_shutdown(mods);
 
   {
-    NveGtkHost host(GtkHostConfig{.surface_id = 41u, .width = 400.0f, .height = 240.0f});
+    NvGtkHost host(GtkHostConfig{.surface_id = 41u, .width = 400.0f, .height = 240.0f});
     h::ModuleError err = h::ModuleError::None;
     std::string msg;
-    NVE_CHECK(host.load_dylib(NVE_TEST_DIRECT_OS_APP_MODULE, &err, &msg));
+    NV_CHECK(host.load_dylib(NV_TEST_DIRECT_OS_APP_MODULE, &err, &msg));
     (void)host.pump();
     spin(10);
     (void)host.pump();
 
     const std::string status0 = label_text(host.widget_for_node_id(3u));
-    NVE_CHECK(status0.find("fs=0;") != std::string::npos);
-    NVE_CHECK(status0.find("has_temp=1;") != std::string::npos);
+    NV_CHECK(status0.find("fs=0;") != std::string::npos);
+    NV_CHECK(status0.find("has_temp=1;") != std::string::npos);
 #if defined(__APPLE__)
-    NVE_CHECK(status0.find("hap=0;") != std::string::npos);
+    NV_CHECK(status0.find("hap=0;") != std::string::npos);
 #else
-    NVE_CHECK(status0.find("hap=" + std::to_string(NVE_MOD_UNSUPPORTED) + ";") != std::string::npos);
+    NV_CHECK(status0.find("hap=" + std::to_string(NV_MOD_UNSUPPORTED) + ";") != std::string::npos);
 #endif
-    NVE_CHECK(status0.find("thm=0;") != std::string::npos);
-    NVE_CHECK(status0.find("launch=nve://gtk/startup;") != std::string::npos);
+    NV_CHECK(status0.find("thm=0;") != std::string::npos);
+    NV_CHECK(status0.find("launch=nv://gtk/startup;") != std::string::npos);
 
     // Retained `theme_changed` & `locale_changed` were seeded into `DirectEventHub` on register_all.
     const std::string events0 = label_text(host.widget_for_node_id(4u));
-    NVE_CHECK(events0.find("tev=1;") != std::string::npos);
-    NVE_CHECK(events0.find("lev=1;") != std::string::npos);
+    NV_CHECK(events0.find("tev=1;") != std::string::npos);
+    NV_CHECK(events0.find("lev=1;") != std::string::npos);
 
     // Live scale-factor update pushes a new retained `theme_changed` snapshot to the loaded cdylib.
     mods.system_env().set_scale_factor(2.0);
     spin(10);
     (void)host.pump();
     const std::string events1 = label_text(host.widget_for_node_id(4u));
-    NVE_CHECK(events1.find("esc=200;") != std::string::npos);
+    NV_CHECK(events1.find("esc=200;") != std::string::npos);
 
     // `GApplication::open` delivers `url_received` push event to the loaded cdylib.
-    GFile* gfile = g_file_new_for_uri("nve://gtk/deeplink?tab=4c");
+    GFile* gfile = g_file_new_for_uri("nv://gtk/deeplink?tab=4c");
     GFile* files[1] = {gfile};
     mods.handle_gapplication_open(files, 1);
     g_object_unref(gfile);
     spin(10);
     (void)host.pump();
     const std::string events2 = label_text(host.widget_for_node_id(4u));
-    NVE_CHECK(events2.find("uev=1;") != std::string::npos);
-    NVE_CHECK(events2.find("url=nve://gtk/deeplink?tab=4c") != std::string::npos);
+    NV_CHECK(events2.find("uev=1;") != std::string::npos);
+    NV_CHECK(events2.find("url=nv://gtk/deeplink?tab=4c") != std::string::npos);
 
     // Pressing button node 2 triggers real `GdkClipboard` sync + async round-trip from inside cdylib!
-    NVE_CHECK(host.simulate_press(2u));
+    NV_CHECK(host.simulate_press(2u));
     spin(40);
     (void)host.pump();
     const std::string status1 = label_text(host.widget_for_node_id(3u));
-    NVE_CHECK(status1.find("clip=0;has=1;ct=nve-direct-cdylib-probe") != std::string::npos);
+    NV_CHECK(status1.find("clip=0;has=1;ct=nv-direct-cdylib-probe") != std::string::npos);
     const std::string async1 = label_text(host.widget_for_node_id(5u));
-    NVE_CHECK(async1.find("ac=1;ast=0;at=nve-direct-cdylib-probe") != std::string::npos);
+    NV_CHECK(async1.find("ac=1;ast=0;at=nv-direct-cdylib-probe") != std::string::npos);
 
     mods.clipboard().clear(kSurf);
   }
 
   // Unregister cleanly after `host` destroyed (verifies lease draining without deadlock).
   mods.unregister_all();
-  NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,
-                              sizeof(NveModClipboardHostOps)) == nullptr);
-  NVE_CHECK(api->get_host_ops(NVE_MOD_HAPTICS_SERVICE_ID, NVE_MOD_HAPTICS_SCHEMA_HASH,
-                              sizeof(NveModHapticsHostOps)) == nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_CLIPBOARD_SERVICE_ID, NV_MOD_CLIPBOARD_SCHEMA_HASH,
+                              sizeof(NvModClipboardHostOps)) == nullptr);
+  NV_CHECK(api->get_host_ops(NV_MOD_HAPTICS_SERVICE_ID, NV_MOD_HAPTICS_SCHEMA_HASH,
+                              sizeof(NvModHapticsHostOps)) == nullptr);
 }
 
 }  // namespace
 
-void nve_test_gtk_direct_modules() { test_gtk_direct_cdylib_e2e_and_teardown(); }
+void nv_test_gtk_direct_modules() { test_gtk_direct_cdylib_e2e_and_teardown(); }

@@ -1,5 +1,5 @@
-//! Worktree-scoped `nve dev` session discovery (`session.json`), append-only JSONL event log
-//! (`events.jsonl`), and structured compiler/host diagnostic types for agentic `nve dev wait`.
+//! Worktree-scoped `nv dev` session discovery (`session.json`), append-only JSONL event log
+//! (`events.jsonl`), and structured compiler/host diagnostic types for agentic `nv dev wait`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write as _};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nve_abi::xxh64;
+use nativeview_abi::xxh64;
 use serde::{Deserialize, Serialize};
 
 const MAX_EVENTS_LOG_BYTES: u64 = 8 * 1024 * 1024;
@@ -27,7 +27,7 @@ pub(crate) struct CompilerDiagnostic {
     pub rendered: Option<String>,
 }
 
-/// Worktree-scoped metadata written atomically to `session.json` by `nve dev` on startup.
+/// Worktree-scoped metadata written atomically to `session.json` by `nv dev` on startup.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DevSessionInfo {
     pub pid: u32,
@@ -55,7 +55,7 @@ pub(crate) struct DevSessionInfo {
     pub events_path: PathBuf,
 }
 
-/// One JSONL record appended to `events.jsonl` by `nve dev`.
+/// One JSONL record appended to `events.jsonl` by `nv dev`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub(crate) enum DevEvent {
@@ -155,13 +155,13 @@ fn sanitize_package_slug(package: &str) -> String {
         .collect()
 }
 
-/// Returns `<target_dir>/nve-dev/<worktree_hash>-<package>/`.
+/// Returns `<target_dir>/nv-dev/<worktree_hash>-<package>/`.
 pub(crate) fn session_dir_for(target_dir: &Path, repo_root: &Path, package: &str) -> PathBuf {
     let slug = format!("{}-{}", worktree_hash_hex(repo_root), sanitize_package_slug(package));
-    target_dir.join("nve-dev").join(slug)
+    target_dir.join("nv-dev").join(slug)
 }
 
-/// Manages a live `nve dev` session directory (`session.json` + `events.jsonl`) with RAII cleanup
+/// Manages a live `nv dev` session directory (`session.json` + `events.jsonl`) with RAII cleanup
 /// and serialized, size-bounded JSONL writes.
 pub(crate) struct DevSessionFiles {
     session_path: PathBuf,
@@ -248,8 +248,8 @@ impl Drop for DevSessionFiles {
 }
 
 /// Fast filesystem resolution of `(session_root, target_dir)` from `start_dir` without spawning
-/// `cargo metadata`. For in-SDK standalone `[workspace]` examples, walks up to the enclosing NVE
-/// SDK root so `nve dev wait`, `nve dev status`, and `nve run --pair-dev` resolve the same session
+/// `cargo metadata`. For in-SDK standalone `[workspace]` examples, walks up to the enclosing NV
+/// SDK root so `nv dev wait`, `nv dev status`, and `nv run --pair-dev` resolve the same session
 /// directory from either the repo root or the example directory.
 pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut cur = start_dir;
@@ -274,7 +274,7 @@ pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(Pa
     let ws_root = workspace_root?;
     let session_root = ws_root
         .ancestors()
-        .find(|d| crate::cargo_env::app_context::is_nve_sdk_root(d))
+        .find(|d| crate::cargo_env::app_context::is_nv_sdk_root(d))
         .map(Path::to_path_buf)
         .unwrap_or(ws_root);
     let target_dir = crate::cargo_env::resolve_target_dir_with_env(
@@ -320,7 +320,7 @@ pub(crate) fn is_session_reachable(info: &DevSessionInfo) -> bool {
     val.get("status").is_some() && pid_ok && pkg_ok
 }
 
-/// Discovers a live `nve dev` session for the current worktree (optionally filtered by `package`),
+/// Discovers a live `nv dev` session for the current worktree (optionally filtered by `package`),
 /// pruning verified-dead `session.json` files along the way.
 pub(crate) fn discover_live_session(
     target_dir: &Path,
@@ -331,7 +331,7 @@ pub(crate) fn discover_live_session(
         let path = session_dir_for(target_dir, repo_root, pkg).join("session.json");
         let raw = fs::read(&path).map_err(|_| {
             format!(
-                "no `nve dev` session found for package '{pkg}' in this worktree (expected {}). Start one with `cargo nve dev --package {pkg}`.",
+                "no `nv dev` session found for package '{pkg}' in this worktree (expected {}). Start one with `cargo nv dev --package {pkg}`.",
                 path.display()
             )
         })?;
@@ -340,14 +340,14 @@ pub(crate) fn discover_live_session(
         if !is_session_reachable(&info) {
             let _ = fs::remove_file(&path);
             return Err(format!(
-                "stale `nve dev` session for '{pkg}' (pid {} not listening on {}). Restart `cargo nve dev --package {pkg}`.",
+                "stale `nv dev` session for '{pkg}' (pid {} not listening on {}). Restart `cargo nv dev --package {pkg}`.",
                 info.pid, info.control_addr
             ));
         }
         return Ok(info);
     }
 
-    let root_dir = target_dir.join("nve-dev");
+    let root_dir = target_dir.join("nv-dev");
     let prefix = format!("{}-", worktree_hash_hex(repo_root));
     let mut live: Vec<DevSessionInfo> = Vec::new();
     if let Ok(entries) = fs::read_dir(&root_dir) {
@@ -375,7 +375,7 @@ pub(crate) fn discover_live_session(
     }
     if live.is_empty() {
         return Err(format!(
-            "no live `nve dev` session found for worktree '{}'. Start one with `cargo nve dev --package <pkg>`.",
+            "no live `nv dev` session found for worktree '{}'. Start one with `cargo nv dev --package <pkg>`.",
             repo_root.display()
         ));
     }

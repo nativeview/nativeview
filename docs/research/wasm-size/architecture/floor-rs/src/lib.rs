@@ -1,7 +1,7 @@
-//! no_std counter that mirrors NVE's architecture at its theoretical minimum:
+//! no_std counter that mirrors NV's architecture at its theoretical minimum:
 //! - static UI is a compile-time HTML *template* (data segment), instantiated once by JS
 //!   (`<template>` + `cloneNode`), never rebuilt node-by-node in wasm;
-//! - dynamic work is encoded into ONE flat binary command buffer per frame (NVE `CommandBuffer`
+//! - dynamic work is encoded into ONE flat binary command buffer per frame (NV `CommandBuffer`
 //!   idea) and handed to a ~20-line JS interpreter with a single import call (`f(ptr,len)`);
 //! - events arrive as plain i32 params (node slot, event kind): no serialization, no closures.
 #![no_std]

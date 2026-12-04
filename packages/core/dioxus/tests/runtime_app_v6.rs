@@ -1,4 +1,4 @@
-//! End-to-end tests for [`DioxusRuntimeApp`] hosted inside [`nve_runtime::SurfaceRuntime`]:
+//! End-to-end tests for [`DioxusRuntimeApp`] hosted inside [`nv_runtime::SurfaceRuntime`]:
 //! - `set_props` (`HostProps` in `ScopeId::ROOT` context + dirty re-render)
 //! - `drain_emitted_events` (`HostEventEmitter` custom outbound events)
 //! - `supports_state` / `snapshot_state` / `restore_state` + `save_state_file` / `restore_state_file`
@@ -14,21 +14,21 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_core::{Element, ScopeId};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{
-    HostRequestId, HostServiceId, NodeId, NveBufferSlice, NveHostCallbacks, NveHostStatus,
-    NveMapEntry, NvePropsRef, NveValue, SurfaceId,
+use nativeview_abi::{
+    HostRequestId, HostServiceId, NodeId, NvBufferSlice, NvHostCallbacks, NvHostStatus,
+    NvMapEntry, NvPropsRef, NvValue, SurfaceId,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusRuntimeApp, DioxusSurface, HostEventEmitter, HostProps};
-use nve_engine::{RuntimeApp, Viewport};
-use nve_host_services::{FfiHostServices, HostPushEvent, ServiceError};
-use nve_runtime::{RuntimeBuilder, SceneReadGuard};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface, HostEventEmitter, HostProps};
+use nativeview_engine::{RuntimeApp, Viewport};
+use nativeview_host_services::{FfiHostServices, HostPushEvent, ServiceError};
+use nv_runtime::{RuntimeBuilder, SceneReadGuard};
 
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("nve-dioxus-v6-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nv-dioxus-v6-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         Self(dir)
@@ -87,7 +87,7 @@ fn full_v6_dioxus_app() -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::col().width_px(300.0).height_px(100.0),
+            nv_style: TypedStyle::col().width_px(300.0).height_px(100.0),
             text { "title={title} n={prop_num} count={count} reply={reply} push={pushes}" }
         }
     }
@@ -102,7 +102,7 @@ unsafe extern "C" fn mock_host_invoke(
     _service_id: u32,
     _method_id: u32,
     host_req_id: u64,
-    _request: NveBufferSlice,
+    _request: NvBufferSlice,
     _out_buf: *mut u8,
     _out_cap: usize,
     out_len: *mut usize,
@@ -114,13 +114,13 @@ unsafe extern "C" fn mock_host_invoke(
     // SAFETY: `ctx` points to `MockHostCtx` alive until `set_host_callbacks(None)`.
     let state = unsafe { &*ctx.cast::<MockHostCtx>() };
     state.pending_req_id.store(host_req_id, Ordering::Release);
-    NveHostStatus::Pending.as_i32()
+    NvHostStatus::Pending.as_i32()
 }
 
 #[test]
 fn dioxus_runtime_app_props_events_state_files_and_host_services_end_to_end() {
     let dir = ScratchDir::new("e2e");
-    let state_path = dir.0.join("dioxus.nvestate");
+    let state_path = dir.0.join("dioxus.nvstate");
     let host_ctx = Arc::new(MockHostCtx {
         pending_req_id: AtomicU64::new(0),
     });
@@ -147,7 +147,7 @@ fn dioxus_runtime_app_props_events_state_files_and_host_services_end_to_end() {
     let app1 = DioxusRuntimeApp::new(surface1);
     let host_svc1 = Arc::clone(app1.host_services());
     let push_sink = Arc::clone(&shared1.pushed_events);
-    let _sub = host_svc1.typed_events().subscribe::<nve_host_services::HostPushEvent, _>(
+    let _sub = host_svc1.typed_events().subscribe::<nativeview_host_services::HostPushEvent, _>(
         false,
         move |ev| {
             if ev.service_id == 0x5502 && ev.event_id == 11 {
@@ -167,7 +167,7 @@ fn dioxus_runtime_app_props_events_state_files_and_host_services_end_to_end() {
             scale_factor: 1.0,
         })
         .build();
-    rt.set_host_callbacks(Some(NveHostCallbacks {
+    rt.set_host_callbacks(Some(NvHostCallbacks {
         host_ctx: Arc::as_ptr(&host_ctx).cast_mut().cast(),
         invoke: Some(mock_host_invoke),
         channel_publish: None,
@@ -187,11 +187,11 @@ fn dioxus_runtime_app_props_events_state_files_and_host_services_end_to_end() {
 
     // 2. `set_props` updates `HostProps` -> re-renders & emits custom outbound event `on_seven`.
     let prop_entries = [
-        NveMapEntry::new("title", NveValue::from_str("hello")),
-        NveMapEntry::new("n", NveValue::i64(7)),
+        NvMapEntry::new("title", NvValue::from_str("hello")),
+        NvMapEntry::new("n", NvValue::i64(7)),
     ];
     // SAFETY: `prop_entries` outlives `set_props`.
-    let props_ref = unsafe { NvePropsRef::from_slice(&prop_entries) };
+    let props_ref = unsafe { NvPropsRef::from_slice(&prop_entries) };
     assert!(rt.set_props(props_ref).expect("set_props"));
     // Setting identical props is a no-op (`false`).
     assert!(!rt.set_props(props_ref).expect("set_props unchanged"));
@@ -217,7 +217,7 @@ fn dioxus_runtime_app_props_events_state_files_and_host_services_end_to_end() {
         s.spawn(|| {
             assert!(router.complete_request(
                 HostRequestId(req_id),
-                NveHostStatus::Ok,
+                NvHostStatus::Ok,
                 b"pong-99"
             ));
             router.push_event(HostServiceId(0x5502), 11, b"alert-ok");
@@ -333,7 +333,7 @@ fn real_signals_v6_app() -> Element {
     let cancelled = *cancel_sig.read();
     rsx! {
         view {
-            nve_style: TypedStyle::col().width_px(320.0).height_px(100.0),
+            nv_style: TypedStyle::col().width_px(320.0).height_px(100.0),
             text { "count={count} reply={reply} push={push} cancelled={cancelled}" }
         }
     }
@@ -349,7 +349,7 @@ unsafe extern "C" fn multi_req_mock_invoke(
     _service_id: u32,
     method_id: u32,
     host_req_id: u64,
-    _request: NveBufferSlice,
+    _request: NvBufferSlice,
     _out_buf: *mut u8,
     _out_cap: usize,
     out_len: *mut usize,
@@ -365,13 +365,13 @@ unsafe extern "C" fn multi_req_mock_invoke(
     } else if method_id == 2 {
         state.cancel_req_id.store(host_req_id, Ordering::Release);
     }
-    NveHostStatus::Pending.as_i32()
+    NvHostStatus::Pending.as_i32()
 }
 
 #[test]
 fn dioxus_runtime_app_real_signals_callbacks_cancel_pre_mount_and_corrupt_restore() {
     let dir = ScratchDir::new("real-signals");
-    let state_path = dir.0.join("signals.nvestate");
+    let state_path = dir.0.join("signals.nvstate");
     let host_ctx = Arc::new(MultiReqHostCtx {
         ok_req_id: AtomicU64::new(0),
         cancel_req_id: AtomicU64::new(0),
@@ -399,7 +399,7 @@ fn dioxus_runtime_app_real_signals_callbacks_cancel_pre_mount_and_corrupt_restor
             scale_factor: 1.0,
         })
         .build();
-    rt.set_host_callbacks(Some(NveHostCallbacks {
+    rt.set_host_callbacks(Some(NvHostCallbacks {
         host_ctx: Arc::as_ptr(&host_ctx).cast_mut().cast(),
         invoke: Some(multi_req_mock_invoke),
         channel_publish: None,
@@ -420,7 +420,7 @@ fn dioxus_runtime_app_real_signals_callbacks_cancel_pre_mount_and_corrupt_restor
         s.spawn(|| {
             assert!(router.complete_request(
                 HostRequestId(ok_req),
-                NveHostStatus::Ok,
+                NvHostStatus::Ok,
                 b"real-signal-reply",
             ));
             router.push_event(HostServiceId(0x5512), 22, b"real-signal-push");
@@ -471,7 +471,7 @@ fn dioxus_runtime_app_real_signals_callbacks_cancel_pre_mount_and_corrupt_restor
     }
 
     // 5. Corrupt `restore_state` MUST NOT panic, poison `rt`, or clobber live signal state!
-    rt.restore_state(b"not-a-valid-nve-sig1-archive")
+    rt.restore_state(b"not-a-valid-nv-sig1-archive")
         .expect("corrupt restore_state must not poison runtime");
     let _ = rt.tick(1.0 / 60.0).expect("tick after corrupt restore");
     {
@@ -532,7 +532,7 @@ fn parent_ignoring_host_props() -> Element {
     // memoizes it unless `HostProps`'s internal reactive signal marks `PropsChild`'s scope dirty.
     rsx! {
         view {
-            nve_style: TypedStyle::new().width_px(240.0).height_px(60.0),
+            nv_style: TypedStyle::new().width_px(240.0).height_px(60.0),
             PropsChild {}
         }
     }
@@ -558,11 +558,11 @@ fn dioxus_runtime_app_child_component_reacts_to_host_props_without_parent_read()
     }
 
     let entries = [
-        NveMapEntry::new("badge", NveValue::from_str("gold")),
-        NveMapEntry::new("level", NveValue::i64(9)),
+        NvMapEntry::new("badge", NvValue::from_str("gold")),
+        NvMapEntry::new("level", NvValue::i64(9)),
     ];
     // SAFETY: `entries` outlives `set_props`.
-    let props_ref = unsafe { NvePropsRef::from_slice(&entries) };
+    let props_ref = unsafe { NvPropsRef::from_slice(&entries) };
     assert!(rt.set_props(props_ref).expect("set_props"));
     assert!(rt.tick(1.0 / 60.0).expect("tick after set_props"));
     {

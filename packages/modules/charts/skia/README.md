@@ -1,6 +1,6 @@
-# `nve-charts-skia`
+# `nativeview-charts-skia`
 
-Skia native plugin adapter (`SkiaTableSystem`) for `nve-charts` (`nve.chart`).
+Skia native plugin adapter (`SkiaTableSystem`) for `nativeview-charts` (`nv.chart`).
 
 ## Capabilities
 

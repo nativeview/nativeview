@@ -3,10 +3,10 @@
 
 use std::fs;
 
-use nve_abi::NveModStatus;
-use nve_codec::NveEncode;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_widgets::{
+use nativeview_abi::NvModStatus;
+use nativeview_codec::NvEncode;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_widgets::{
     decode_op_envelope, encode_op_envelope, register_widget_tables,
     validate_live_activity_state_bytes, widget_action, widget_rpc, HttpActionCompletion,
     HttpCompletionErrorKind, OpId, OutboxError, OutboxOpEnvelope, OutboxOpKind, RpcWidgetIntent,
@@ -75,7 +75,7 @@ fn crash_replay_at_every_drain_step_and_concurrent_fold_zero_double_apply() {
     fs::write(
         store
             .outbox_dir()
-            .join("99999999999999999999-0000000000-00000001.nve-op"),
+            .join("99999999999999999999-0000000000-00000001.nv-op"),
         b"bad",
     )
     .unwrap();
@@ -397,14 +397,14 @@ fn limits_envelopes_opens_app_write_to_and_macro_hygiene() {
     );
     assert_eq!(
         validate_live_activity_state_bytes(&vec![0u8; MAX_LIVE_ACTIVITY_STATE_BYTES + 1]),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
 
     // `opens_app = true` + `route` + `WidgetActionBinding::write_to`.
     let open_call = open_todo_detail(42);
     assert_ne!(open_call.spec().flags & WIDGET_ACTION_OPENS_APP, 0);
     assert_eq!(open_call.spec().route, "/todos/detail");
-    assert_eq!(open_call.spec().codec, WidgetActionCodec::NveCodec);
+    assert_eq!(open_call.spec().codec, WidgetActionCodec::NvCodec);
 
     register_widget_tables();
     let mut node_store = NodeStore::new();
@@ -415,7 +415,7 @@ fn limits_envelopes_opens_app_write_to_and_macro_hygiene() {
     tx.commit_into(&mut ChangeSet::default());
     let row = node_store.try_row::<WidgetAction>(n).expect("action row");
     assert_eq!(row.action_id(), open_todo_detail::ACTION_ID);
-    assert_eq!(row.codec(), WidgetActionCodec::NveCodec);
+    assert_eq!(row.codec(), WidgetActionCodec::NvCodec);
     assert_eq!(row.route(), "/todos/detail");
 
     let open_dir = temp_container("opens_app_router");

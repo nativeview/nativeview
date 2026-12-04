@@ -1,18 +1,18 @@
 //! `AppSceneBackend` trait implementation for [`WebAppScene`].
 
-use nve_abi::{NveDirectEventSink, SurfaceId};
-use nve_app_scene::convert::{
+use nativeview_abi::{NvDirectEventSink, SurfaceId};
+use nativeview_app_scene::convert::{
     compute_reanchored_flyout_bounds, map_wm_error, reanchor_to_interop, scene_state_to_interop,
     surface_bounds_in,
 };
-use nve_app_scene::{
+use nativeview_app_scene::{
     validate_badge, validate_flyout_reanchor_spec, validate_screen_rect,
     validate_surface_open_spec, validate_title, AppPresence, AppSceneBackend, AppSceneCapabilities,
     DisplayInfo, FlyoutAnchorKind, FlyoutReanchorSpec, SceneState, ScreenRect,
     SurfaceLifecycleKind, SurfaceOpenSpec, SurfaceRole,
 };
-use nve_host_services::ServiceError;
-use nve_interop::{SceneState as InteropSceneState, WindowRect};
+use nativeview_host_services::ServiceError;
+use nativeview_interop::{SceneState as InteropSceneState, WindowRect};
 
 use crate::driver::clamp_extension_popup_size;
 use crate::{WebAppScene, WebSceneInner};
@@ -21,9 +21,9 @@ impl WebSceneInner {
     pub(crate) fn close_or_hibernate(&self, sid: SurfaceId, force: bool) -> Result<(), ServiceError> {
         enum Action {
             AlreadyHibernated,
-            Hibernated(Option<NveDirectEventSink>, SurfaceRole),
-            CloseRequested(Option<NveDirectEventSink>, bool),
-            Closed(Option<NveDirectEventSink>, Vec<(SurfaceId, SurfaceRole)>),
+            Hibernated(Option<NvDirectEventSink>, SurfaceRole),
+            CloseRequested(Option<NvDirectEventSink>, bool),
+            Closed(Option<NvDirectEventSink>, Vec<(SurfaceId, SurfaceRole)>),
         }
 
         let action = {

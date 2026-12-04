@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-charts-android"
+rootProject.name = "nativeview-charts-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

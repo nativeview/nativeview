@@ -1,24 +1,24 @@
-//! Production Direct-FFI `nve-app-scene` (`0x001A`) integration tests for `hosts/skia-shell`:
+//! Production Direct-FFI `nativeview-app-scene` (`0x001A`) integration tests for `hosts/skia-shell`:
 //! - Direct-FFI `DirectAppSceneClient` capabilities, presence, badge, displays, open/toggle/close
 //! - `HostAppScene` wired to `DesktopMenu` tray anchor resolver -> clamped flyout placement
 //! - Headless 0-window resident lifecycle (`Accessory` / `Adaptive`)
 //! - Transient flyout dismissal -> `ToggleDebounce` (200 ms suppress, reopen after 250 ms) +
 //!   `HibernateSurface` / `ShowSurface` command flow
-//! - Shared `NveAppModule` multi-surface `HotAppSlot::from_module` (single loaded module across
+//! - Shared `NvAppModule` multi-surface `HotAppSlot::from_module` (single loaded module across
 //!   surfaces + `measure_surface`).
 
 use std::sync::Arc;
 
-use nve_abi::{LocalAsyncTable, SurfaceId, SurfaceToken};
-use nve_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
-use nve_app_scene::{
+use nativeview_abi::{LocalAsyncTable, SurfaceId, SurfaceToken};
+use nativeview_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
+use nativeview_app_scene::{
     AppPresence, AppSceneCommand, DirectAppSceneClient, FlyoutAnchorKind, FlyoutChrome,
     FlyoutEdge, FlyoutSizing, ScreenRect, Size2f, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
 };
-use nve_desktop_menu::{BarEdge, DesktopMenuBackend, TrayAnchorRect, TrayIconSpec};
-use nve_engine::WakeBridge;
-use nve_interop::SurfacePresentation;
-use nve_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
+use nativeview_desktop_menu::{BarEdge, DesktopMenuBackend, TrayAnchorRect, TrayIconSpec};
+use nativeview_engine::WakeBridge;
+use nativeview_interop::SurfacePresentation;
+use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
 
 use super::host_services_tests::{make_memory_services, DIRECT_REGISTRY_TEST_LOCK};
 
@@ -51,7 +51,7 @@ fn make_status_flyout_spec(tray_id: u32) -> SurfaceOpenSpec {
         preferred_edge: FlyoutEdge::Bottom,
         chrome: FlyoutChrome::FloatingPanel,
         sizing: FlyoutSizing::Intrinsic,
-        dismiss: nve_app_scene::DismissPolicy::Transient,
+        dismiss: nativeview_app_scene::DismissPolicy::Transient,
         material: SurfaceMaterial::PopoverVibrancy,
         hibernate_on_dismiss: true,
         follow_active_space: true,
@@ -187,7 +187,7 @@ fn direct_app_scene_client_presence_badge_tray_anchor_toggle_debounce_and_hibern
         preferred_edge: FlyoutEdge::Auto,
         chrome: FlyoutChrome::FloatingPanel,
         sizing: FlyoutSizing::Fixed,
-        dismiss: nve_app_scene::DismissPolicy::Manual,
+        dismiss: nativeview_app_scene::DismissPolicy::Manual,
         material: SurfaceMaterial::Opaque,
         hibernate_on_dismiss: false,
         follow_active_space: false,
@@ -232,8 +232,8 @@ fn direct_app_scene_client_presence_badge_tray_anchor_toggle_debounce_and_hibern
 #[test]
 fn headless_controller_pumps_remote_frame_wakes_at_zero_visible_windows() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use nve_abi::{FrameId, ValidatedEvents};
-    use nve_engine::Viewport;
+    use nativeview_abi::{FrameId, ValidatedEvents};
+    use nativeview_engine::Viewport;
     use std::path::Path;
     use super::session::DesktopSession;
     use super::window_host::DesktopWindowHost;

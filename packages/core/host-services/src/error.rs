@@ -1,8 +1,8 @@
-//! Typed error model mapping `NveHostStatus` and binary codec failures without JSON.
+//! Typed error model mapping `NvHostStatus` and binary codec failures without JSON.
 
 use std::fmt;
 
-use nve_abi::{NveHostStatus, NveModStatus};
+use nativeview_abi::{NvHostStatus, NvModStatus};
 
 /// Error returned by host service calls and binary payload codecs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +29,7 @@ pub enum ServiceError {
     Codec(String),
 }
 
-/// Single source of truth for bidirectional mapping between C-ABI [`NveHostStatus`] codes and
+/// Single source of truth for bidirectional mapping between C-ABI [`NvHostStatus`] codes and
 /// [`ServiceError`].
 macro_rules! impl_host_status_mapping {
     (
@@ -42,23 +42,23 @@ macro_rules! impl_host_status_mapping {
         }
     ) => {
         impl ServiceError {
-            /// Converts a non-`Ok` [`NveHostStatus`] code into the corresponding [`ServiceError`].
-            pub fn from_status(status: NveHostStatus) -> Self {
+            /// Converts a non-`Ok` [`NvHostStatus`] code into the corresponding [`ServiceError`].
+            pub fn from_status(status: NvHostStatus) -> Self {
                 match status {
-                    NveHostStatus::Ok => {
+                    NvHostStatus::Ok => {
                         Self::InternalError("unexpected Ok status in error path".into())
                     }
-                    $(NveHostStatus::$unit_status => Self::$unit_err,)*
-                    $(NveHostStatus::$p_status => $p_make,)*
+                    $(NvHostStatus::$unit_status => Self::$unit_err,)*
+                    $(NvHostStatus::$p_status => $p_make,)*
                 }
             }
 
-            /// Maps this error back to a signed C-ABI [`NveHostStatus`] code.
-            pub const fn to_status(&self) -> NveHostStatus {
+            /// Maps this error back to a signed C-ABI [`NvHostStatus`] code.
+            pub const fn to_status(&self) -> NvHostStatus {
                 match self {
-                    $(Self::$unit_err => NveHostStatus::$unit_status,)*
-                    $($p_pat => NveHostStatus::$p_status,)*
-                    $($extra_pat => NveHostStatus::$extra_status,)*
+                    $(Self::$unit_err => NvHostStatus::$unit_status,)*
+                    $($p_pat => NvHostStatus::$p_status,)*
+                    $($extra_pat => NvHostStatus::$extra_status,)*
                 }
             }
         }
@@ -90,16 +90,16 @@ impl From<std::io::Error> for ServiceError {
     }
 }
 
-impl From<nve_codec::CodecError> for ServiceError {
-    fn from(err: nve_codec::CodecError) -> Self {
+impl From<nativeview_codec::CodecError> for ServiceError {
+    fn from(err: nativeview_codec::CodecError) -> Self {
         match err {
-            nve_codec::CodecError::BadEnum { .. } => Self::InvalidArg(err.to_string()),
+            nativeview_codec::CodecError::BadEnum { .. } => Self::InvalidArg(err.to_string()),
             other => Self::Codec(other.to_string()),
         }
     }
 }
 
-/// Single source of truth for bidirectional mapping between [`NveModStatus`] and [`ServiceError`].
+/// Single source of truth for bidirectional mapping between [`NvModStatus`] and [`ServiceError`].
 macro_rules! impl_mod_status_mapping {
     (
         unit: { $($unit_status:ident <=> $unit_err:ident),* $(,)? }
@@ -113,30 +113,30 @@ macro_rules! impl_mod_status_mapping {
             $($extra_pat:pat => $extra_mod:ident),* $(,)?
         }
     ) => {
-        impl From<NveModStatus> for ServiceError {
+        impl From<NvModStatus> for ServiceError {
             #[inline]
-            fn from(status: NveModStatus) -> Self {
+            fn from(status: NvModStatus) -> Self {
                 match status {
-                    $(NveModStatus::$unit_status => Self::$unit_err,)*
-                    $(NveModStatus::$p_status => $p_make,)*
+                    $(NvModStatus::$unit_status => Self::$unit_err,)*
+                    $(NvModStatus::$p_status => $p_make,)*
                     $($extra_status => $extra_make,)*
                 }
             }
         }
 
         impl ServiceError {
-            /// Maps this error to a signed Direct-First [`NveModStatus`] error code.
+            /// Maps this error to a signed Direct-First [`NvModStatus`] error code.
             #[inline]
-            pub const fn to_mod_status(&self) -> NveModStatus {
+            pub const fn to_mod_status(&self) -> NvModStatus {
                 match self {
-                    $(Self::$unit_err => NveModStatus::$unit_status,)*
-                    $($p_pat => NveModStatus::$p_status,)*
-                    $($extra_pat => NveModStatus::$extra_mod,)*
+                    $(Self::$unit_err => NvModStatus::$unit_status,)*
+                    $($p_pat => NvModStatus::$p_status,)*
+                    $($extra_pat => NvModStatus::$extra_mod,)*
                 }
             }
         }
 
-        impl From<ServiceError> for NveModStatus {
+        impl From<ServiceError> for NvModStatus {
             #[inline]
             fn from(err: ServiceError) -> Self {
                 err.to_mod_status()
@@ -159,10 +159,10 @@ impl_mod_status_mapping! {
         Codec => Self::Codec("binary codec error".into()); Self::Codec(_),
     }
     extra_from_status: {
-        NveModStatus::SchemaMismatch => Self::InternalError("module schema mismatch".into()),
-        NveModStatus::NullHandle => Self::InvalidArg("null module handle".into()),
-        NveModStatus::ErrMessage => Self::InternalError("host module error".into()),
-        NveModStatus::Ok | NveModStatus::OkNone => {
+        NvModStatus::SchemaMismatch => Self::InternalError("module schema mismatch".into()),
+        NvModStatus::NullHandle => Self::InvalidArg("null module handle".into()),
+        NvModStatus::ErrMessage => Self::InternalError("host module error".into()),
+        NvModStatus::Ok | NvModStatus::OkNone => {
             Self::InternalError("unexpected ok module status in error path".into())
         }
     }
@@ -172,13 +172,13 @@ impl_mod_status_mapping! {
 }
 
 /// Single source of truth for bidirectional mapping between [`ServiceError`] and
-/// [`nve_codec::TransportError`].
+/// [`nativeview_codec::TransportError`].
 macro_rules! impl_transport_error_mapping {
     (
         unit: { $($err_unit:ident <=> $tr_unit:ident),* $(,)? }
         string: { $($err_str:ident <=> $tr_str:ident),* $(,)? }
     ) => {
-        impl From<ServiceError> for nve_codec::TransportError {
+        impl From<ServiceError> for nativeview_codec::TransportError {
             fn from(err: ServiceError) -> Self {
                 match err {
                     $(ServiceError::$err_unit => Self::$tr_unit,)*
@@ -201,25 +201,25 @@ macro_rules! impl_transport_error_mapping {
                             ))
                         }
                     }
-                    ServiceError::Pending { .. } => Self::Status(NveHostStatus::Pending.as_i32()),
+                    ServiceError::Pending { .. } => Self::Status(NvHostStatus::Pending.as_i32()),
                 }
             }
         }
 
-        impl From<nve_codec::TransportError> for ServiceError {
-            fn from(err: nve_codec::TransportError) -> Self {
+        impl From<nativeview_codec::TransportError> for ServiceError {
+            fn from(err: nativeview_codec::TransportError) -> Self {
                 match err {
-                    $(nve_codec::TransportError::$tr_unit => Self::$err_unit,)*
-                    $(nve_codec::TransportError::$tr_str(msg) => Self::$err_str(msg),)*
-                    nve_codec::TransportError::BufferOverflow { needed, .. } => {
+                    $(nativeview_codec::TransportError::$tr_unit => Self::$err_unit,)*
+                    $(nativeview_codec::TransportError::$tr_str(msg) => Self::$err_str(msg),)*
+                    nativeview_codec::TransportError::BufferOverflow { needed, .. } => {
                         Self::BufferTooSmall { required: needed }
                     }
-                    nve_codec::TransportError::Codec(codec_err) => Self::from(codec_err),
-                    nve_codec::TransportError::Status(code) => {
-                        if code == NveHostStatus::Pending.as_i32() {
+                    nativeview_codec::TransportError::Codec(codec_err) => Self::from(codec_err),
+                    nativeview_codec::TransportError::Status(code) => {
+                        if code == NvHostStatus::Pending.as_i32() {
                             Self::Pending { request_id: 0 }
                         } else {
-                            Self::from(NveModStatus::from_i32(code))
+                            Self::from(NvModStatus::from_i32(code))
                         }
                     }
                 }
@@ -272,115 +272,115 @@ mod tests {
     #[test]
     fn status_mapping_roundtrips_bidirectionally() {
         for status in [
-            NveHostStatus::Pending,
-            NveHostStatus::BufferTooSmall,
-            NveHostStatus::Unsupported,
-            NveHostStatus::PermissionDenied,
-            NveHostStatus::InvalidArg,
-            NveHostStatus::NotFound,
-            NveHostStatus::Cancelled,
-            NveHostStatus::IoError,
-            NveHostStatus::InternalError,
+            NvHostStatus::Pending,
+            NvHostStatus::BufferTooSmall,
+            NvHostStatus::Unsupported,
+            NvHostStatus::PermissionDenied,
+            NvHostStatus::InvalidArg,
+            NvHostStatus::NotFound,
+            NvHostStatus::Cancelled,
+            NvHostStatus::IoError,
+            NvHostStatus::InternalError,
         ] {
             assert_eq!(ServiceError::from_status(status).to_status(), status);
         }
         assert_eq!(
-            ServiceError::from_status(NveHostStatus::Ok).to_status(),
-            NveHostStatus::InternalError
+            ServiceError::from_status(NvHostStatus::Ok).to_status(),
+            NvHostStatus::InternalError
         );
         assert_eq!(
             ServiceError::Codec("bad payload".into()).to_status(),
-            NveHostStatus::InvalidArg
+            NvHostStatus::InvalidArg
         );
 
         // ServiceError -> TransportError preserves Codec vs InvalidArg and BufferTooSmall capacities.
         assert_eq!(
-            nve_codec::TransportError::from(ServiceError::InvalidArg("bad".into())),
-            nve_codec::TransportError::Invalid("bad".into())
+            nativeview_codec::TransportError::from(ServiceError::InvalidArg("bad".into())),
+            nativeview_codec::TransportError::Invalid("bad".into())
         );
         assert_eq!(
-            nve_codec::TransportError::from(ServiceError::Codec("truncated".into())),
-            nve_codec::TransportError::Internal("binary codec error: truncated".into())
+            nativeview_codec::TransportError::from(ServiceError::Codec("truncated".into())),
+            nativeview_codec::TransportError::Internal("binary codec error: truncated".into())
         );
         assert_eq!(
-            nve_codec::TransportError::from(ServiceError::BufferTooSmall { required: 8192 }),
-            nve_codec::TransportError::BufferOverflow {
+            nativeview_codec::TransportError::from(ServiceError::BufferTooSmall { required: 8192 }),
+            nativeview_codec::TransportError::BufferOverflow {
                 needed: 8192,
                 capacity: crate::FFI_STACK_BUF_SIZE,
             }
         );
         assert_eq!(
-            nve_codec::TransportError::from(ServiceError::BufferTooSmall {
+            nativeview_codec::TransportError::from(ServiceError::BufferTooSmall {
                 required: crate::FFI_MAX_RESPONSE_BYTES + 1,
             }),
-            nve_codec::TransportError::BufferOverflow {
+            nativeview_codec::TransportError::BufferOverflow {
                 needed: crate::FFI_MAX_RESPONSE_BYTES + 1,
                 capacity: crate::FFI_MAX_RESPONSE_BYTES,
             }
         );
         assert!(matches!(
-            nve_codec::TransportError::from(ServiceError::BufferTooSmall { required: 0 }),
-            nve_codec::TransportError::Internal(msg) if msg.contains("required 0 bytes")
+            nativeview_codec::TransportError::from(ServiceError::BufferTooSmall { required: 0 }),
+            nativeview_codec::TransportError::Internal(msg) if msg.contains("required 0 bytes")
         ));
     }
 
     #[test]
     fn mod_status_and_transport_error_conversions_roundtrip() {
         for status in [
-            NveModStatus::Unsupported,
-            NveModStatus::PermissionDenied,
-            NveModStatus::InvalidArg,
-            NveModStatus::NotFound,
-            NveModStatus::Cancelled,
-            NveModStatus::IoError,
-            NveModStatus::InternalError,
-            NveModStatus::Codec,
+            NvModStatus::Unsupported,
+            NvModStatus::PermissionDenied,
+            NvModStatus::InvalidArg,
+            NvModStatus::NotFound,
+            NvModStatus::Cancelled,
+            NvModStatus::IoError,
+            NvModStatus::InternalError,
+            NvModStatus::Codec,
         ] {
             let err = ServiceError::from(status);
             assert_eq!(err.to_mod_status(), status);
-            assert_eq!(NveModStatus::from(err), status);
+            assert_eq!(NvModStatus::from(err), status);
         }
         assert!(matches!(
-            ServiceError::from(NveModStatus::NullHandle),
+            ServiceError::from(NvModStatus::NullHandle),
             ServiceError::InvalidArg(_)
         ));
         assert!(matches!(
-            ServiceError::from(NveModStatus::SchemaMismatch),
+            ServiceError::from(NvModStatus::SchemaMismatch),
             ServiceError::InternalError(_)
         ));
         assert!(matches!(
-            ServiceError::from(NveModStatus::Ok),
+            ServiceError::from(NvModStatus::Ok),
             ServiceError::InternalError(_)
         ));
 
         assert_eq!(
-            ServiceError::from(nve_codec::TransportError::BufferOverflow {
+            ServiceError::from(nativeview_codec::TransportError::BufferOverflow {
                 needed: 9000,
                 capacity: 4096,
             }),
             ServiceError::BufferTooSmall { required: 9000 }
         );
         assert!(matches!(
-            ServiceError::from(nve_codec::TransportError::Codec(
-                nve_codec::CodecError::BadEnum { ty: "Test", raw: 99 }
+            ServiceError::from(nativeview_codec::TransportError::Codec(
+                nativeview_codec::CodecError::BadEnum { ty: "Test", raw: 99 }
             )),
             ServiceError::InvalidArg(_)
         ));
         assert!(matches!(
-            ServiceError::from(nve_codec::TransportError::Codec(
-                nve_codec::CodecError::InvalidUtf8
+            ServiceError::from(nativeview_codec::TransportError::Codec(
+                nativeview_codec::CodecError::InvalidUtf8
             )),
             ServiceError::Codec(_)
         ));
         assert_eq!(
-            ServiceError::from(nve_codec::TransportError::Status(
-                NveHostStatus::Pending.as_i32()
+            ServiceError::from(nativeview_codec::TransportError::Status(
+                NvHostStatus::Pending.as_i32()
             )),
             ServiceError::Pending { request_id: 0 }
         );
         assert_eq!(
-            ServiceError::from(nve_codec::TransportError::Status(
-                NveModStatus::PermissionDenied.as_i32()
+            ServiceError::from(nativeview_codec::TransportError::Status(
+                NvModStatus::PermissionDenied.as_i32()
             )),
             ServiceError::PermissionDenied
         );

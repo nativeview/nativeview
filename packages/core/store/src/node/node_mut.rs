@@ -3,7 +3,7 @@
 use crate::id::{NodeId, NodeIndex, ResourceId};
 use crate::resource::FlatResource;
 use crate::store::{NodeRef, NodeStore};
-use crate::table::{NveTable, Prop, ResProp, ScalarField, StrProp};
+use crate::table::{NvTable, Prop, ResProp, ScalarField, StrProp};
 use crate::tx::{writer_at_typed, TxCore};
 
 /// Temporary handles kept inline before spilling to the heap (typical nested resources hold a few).
@@ -69,10 +69,10 @@ impl<'a> TempResources<'a> {
     /// temporary ids; the frame cannot be closed while temporaries are still retained:
     ///
     /// ```compile_fail
-    /// let mut store = nve_store::NodeStore::new();
+    /// let mut store = nativeview_store::NodeStore::new();
     /// let mut tx = store.tx();
     /// tx.with_temp_resources(|scope| {
-    ///     scope.tx().commit_into(&mut nve_store::ChangeSet::default());
+    ///     scope.tx().commit_into(&mut nativeview_store::ChangeSet::default());
     /// });
     /// ```
     #[inline]
@@ -125,20 +125,20 @@ impl<'a> NodeMut<'a> {
 
     /// Fluent typed writer for `T` on this node (skips repeated liveness/generation checks).
     #[inline(always)]
-    pub fn edit<T: NveTable>(&mut self) -> T::Mut<'_> {
+    pub fn edit<T: NvTable>(&mut self) -> T::Mut<'_> {
         T::from_row_writer(writer_at_typed::<T>(self.store, self.index))
     }
 
     /// Attaches `T` with its defaults (no-op if attached).
     #[inline]
-    pub fn attach<T: NveTable>(&mut self) -> &mut Self {
+    pub fn attach<T: NvTable>(&mut self) -> &mut Self {
         writer_at_typed::<T>(self.store, self.index);
         self
     }
 
     /// Sets one scalar or wide-optional property on this node.
     #[inline(always)]
-    pub fn set<T: NveTable, V: ScalarField>(&mut self, prop: Prop<T, V>, value: V) -> &mut Self {
+    pub fn set<T: NvTable, V: ScalarField>(&mut self, prop: Prop<T, V>, value: V) -> &mut Self {
         let mut w = writer_at_typed::<T>(self.store, self.index);
         value.write_row(
             &mut w,
@@ -155,7 +155,7 @@ impl<'a> NodeMut<'a> {
 
     /// Sets one string property on this node.
     #[inline]
-    pub fn set_str<T: NveTable>(&mut self, prop: StrProp<T>, text: &str) -> &mut Self {
+    pub fn set_str<T: NvTable>(&mut self, prop: StrProp<T>, text: &str) -> &mut Self {
         let mut w = writer_at_typed::<T>(self.store, self.index);
         w.put_str(prop.word as usize, text);
         if prop.explicit_bit != u8::MAX {
@@ -166,7 +166,7 @@ impl<'a> NodeMut<'a> {
 
     /// Sets (interning) or clears one resource property on this node.
     #[inline]
-    pub fn set_resource<T: NveTable, R: FlatResource>(
+    pub fn set_resource<T: NvTable, R: FlatResource>(
         &mut self,
         prop: ResProp<T, R>,
         value: Option<R>,
@@ -182,7 +182,7 @@ impl<'a> NodeMut<'a> {
     /// Points one resource property on this node at a live [`ResourceId`] of type `R` (or
     /// `ResourceId::NONE`). Ignores stale, dead, or mismatched-kind ids.
     #[inline]
-    pub fn set_resource_id<T: NveTable, R: FlatResource>(
+    pub fn set_resource_id<T: NvTable, R: FlatResource>(
         &mut self,
         prop: ResProp<T, R>,
         rid: ResourceId,
@@ -208,7 +208,7 @@ impl<'a> NodeMut<'a> {
 
     /// Detaches table `T` from this node.
     #[inline]
-    pub fn detach<T: NveTable>(&mut self) -> &mut Self {
+    pub fn detach<T: NvTable>(&mut self) -> &mut Self {
         let id = self.id();
         TxCore { store: self.store }.detach_slot(id, T::slot());
         self

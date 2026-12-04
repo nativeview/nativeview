@@ -1,12 +1,12 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Streaming Server-Side Rendering (SSR) orchestrator for `native-view-engine`.
 //!
-//! Executes `!Send` [`nve_dioxus::DioxusSurface`] trees on a dedicated pool of single-threaded
+//! Executes `!Send` [`nativeview_dioxus::DioxusSurface`] trees on a dedicated pool of single-threaded
 //! Tokio `LocalSet` workers ([`SsrLocalPool`]), uniting:
 //! - Adaptive Light-DOM fast path (`HttpBody::Full`) when zero `<QuerySuspense>` boundaries suspend,
 //! - Out-of-order Declarative Shadow DOM `<slot>` streaming (`HttpBody::Stream`) with stateful
 //!   Option 5 Hybrid CSS deduplication (`SsrStyleTracker`),
-//! - Atomic per-slot `NVEQ` v2 query dehydration (`DehydrateCursor`) strictly preceding each slot
+//! - Atomic per-slot `NV0Q` v2 query dehydration (`DehydrateCursor`) strictly preceding each slot
 //!   DOM delta,
 //! - Immediate `VirtualDom` and in-flight RPC cancellation on client disconnect,
 //! - Strict zero-inline-JS CSP defaults plus per-request CSPRNG nonces ([`generate_csp_nonce`]).
@@ -19,8 +19,8 @@ use core::fmt;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use nve_backend_web::StreamingError;
-use nve_query::DehydrateError;
+use nativeview_backend_web::StreamingError;
+use nativeview_query::DehydrateError;
 
 pub use options::{
     SsrLocalPoolConfig, SsrPageOptions, StreamPlan, DEFAULT_CHANNEL_CAPACITY,
@@ -45,7 +45,7 @@ pub enum SsrError {
     Render(String),
     /// Declarative Shadow DOM placement hygiene or streaming session error (raised before headers).
     Streaming(StreamingError),
-    /// Failed to dehydrate query cache state into `NVEQ` v2 binary format.
+    /// Failed to dehydrate query cache state into `NV0Q` v2 binary format.
     Dehydrate(DehydrateError),
     /// Failed to assemble the HTTP response status/headers.
     Http(String),

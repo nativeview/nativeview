@@ -1,4 +1,4 @@
-//! Scanner for `nve_style: TypedStyle::...` literal builder chains on native RSX elements.
+//! Scanner for `nv_style: TypedStyle::...` literal builder chains on native RSX elements.
 //!
 //! Only scans chains rooted at `[path::]* TypedStyle::{new, row, col}()` followed purely by
 //! `.method(args...)` calls. Uses a single caller-owned scratch buffer (zero per-element

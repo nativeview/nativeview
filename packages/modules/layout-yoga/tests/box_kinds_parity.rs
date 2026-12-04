@@ -6,15 +6,15 @@
 #[path = "support/require_yoga.rs"]
 mod require_yoga;
 
-use nve_abi::{InteractionEvent, SceneFact};
-use nve_engine::Viewport;
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::StylePatchExt;
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, StateRules};
+use nativeview_abi::{InteractionEvent, SceneFact};
+use nativeview_engine::Viewport;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, StateRules};
 
 fn box_kinds(rt: &SurfaceRuntime) -> Vec<u8> {
     let guard = rt.acquire_scene().expect("acquire");
@@ -62,8 +62,8 @@ impl Pair {
         };
         self.buf.clear();
         self.enc.encode(&self.store, &self.changes, &mut self.buf);
-        self.taffy.submit_nve2(&self.buf).expect("taffy submit");
-        self.yoga.submit_nve2(&self.buf).expect("yoga submit");
+        self.taffy.submit_nv02(&self.buf).expect("taffy submit");
+        self.yoga.submit_nv02(&self.buf).expect("yoga submit");
         assert_eq!(box_kinds(&self.yoga), box_kinds(&self.taffy), "{what}: Yoga publishes Taffy's kinds");
         r
     }

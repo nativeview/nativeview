@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-toggle-web`: `ToggleWebSystem` SSR emission across
+//! Criterion micro-benchmarks for `nativeview-toggle-web`: `ToggleWebSystem` SSR emission across
 //! 32 toggle nodes.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-    use nve_toggle::Toggle;
-    use nve_toggle_web::ToggleWebSystem;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_toggle::Toggle;
+    use nativeview_toggle_web::ToggleWebSystem;
 
     fn bench_toggle_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

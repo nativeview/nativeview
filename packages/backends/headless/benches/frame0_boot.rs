@@ -1,6 +1,6 @@
-//! Criterion benchmark gating Frame-0 `NVE2` keyframe boot + live `TaffyStoreLayout`
+//! Criterion benchmark gating Frame-0 `NV02` keyframe boot + live `TaffyStoreLayout`
 //! on a realistic 1,000-node UI tree (`< 2 ms` budget; measures cold replica construction +
-//! page-cached file open/read + XXH64/footer validation + NVE2 decode + live Taffy layout).
+//! page-cached file open/read + XXH64/footer validation + NV02 decode + live Taffy layout).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -10,14 +10,14 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_tables::tables::{
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_tables::tables::{
         core_realization_order, core_tables_schema_hash, FlexDirection, Interaction, Layout,
         TextContent, Typography, Visual,
     };
-    use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
-    use nve_abi::{EventSet, InteractionEvent, SurfaceId};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
+    use nativeview_abi::{EventSet, InteractionEvent, SurfaceId};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
     /// Builds a realistic 1,000-node multi-section workspace tree (root + shell + sidebar +
     /// content + 248 rows each with container + title + badge + action button = 1,000 nodes).
@@ -127,12 +127,12 @@ mod native {
             env_hash: 0x0005_0006_0007_0008,
         };
         let path = std::env::temp_dir().join(format!(
-            "nve_bench_frame0_1k_{}.nve2",
+            "nv_bench_frame0_1k_{}.nv02",
             std::process::id()
         ));
         let _ = std::fs::remove_file(&path);
-        Frame0File::save(&path, &store, meta).expect("save bench frame0.nve2");
-        let raw_bytes = std::fs::read(&path).expect("read bench frame0.nve2");
+        Frame0File::save(&path, &store, meta).expect("save bench frame0.nv02");
+        let raw_bytes = std::fs::read(&path).expect("read bench frame0.nv02");
 
         let vp = Viewport {
             width: 1280.0,

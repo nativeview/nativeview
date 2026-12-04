@@ -2,7 +2,7 @@
 //!
 //! Lives inside `Option<Box<InspectorState>>` on backends so disabled frames allocate 0 bytes.
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use super::{DEFAULT_FLASH_TTL, MAX_FLASH_RECTS, SceneDirtyKind};
 

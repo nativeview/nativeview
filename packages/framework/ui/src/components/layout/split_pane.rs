@@ -6,8 +6,8 @@
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
 
 use crate::components::interactive::{hover_bg, use_instance_id};
 pub use crate::components::split_pane_state::{SplitBound, SplitPaneState};
@@ -42,12 +42,12 @@ pub fn SplitPane(
     #[props(default)] on_change: Option<EventHandler<f32>>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     primary: Element,
     secondary: Element,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-split-pane", test_id.as_deref());
+    let base_id = use_instance_id("nv-split-pane", test_id.as_deref());
     let mut drag = use_hook(|| CopyValue::new(SplitDragState::default()));
     let mut state = use_signal(|| {
         let mut s = SplitPaneState::new(orientation, container_size, initial_ratio)
@@ -103,7 +103,7 @@ pub fn SplitPane(
             .width_pct(100.0)
             .height_px(container_size)
     })
-    .merge_opt(nve_style.as_ref());
+    .merge_opt(nv_style.as_ref());
 
     // Proportional flex sizing preserves exact pixel widths for fixed `container_size` while
     // scaling cleanly without horizontal clipping when parents override `width_pct(100.0)`.
@@ -200,11 +200,11 @@ pub fn SplitPane(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: root_style,
+            nv_style: root_style,
             view {
                 test_id: "{primary_id}",
-                nve_table: crate::components::html_tables::html_data_attrs(vec![("collapsed".to_owned(), collapsed_attr.to_owned())]),
-                nve_style: primary_style,
+                nv_table: crate::components::html_tables::html_data_attrs(vec![("collapsed".to_owned(), collapsed_attr.to_owned())]),
+                nv_style: primary_style,
                 {primary}
             }
             pressable {
@@ -216,7 +216,7 @@ pub fn SplitPane(
                 aria_valuemin: "{val_min}",
                 aria_valuemax: "{val_max}",
                 tab_index: 0,
-                nve_style: divider_style,
+                nv_style: divider_style,
                 onpointerdown: move |ev: PointerEvent| {
                     let d = ev.data();
                     if d.button == 0 {
@@ -310,7 +310,7 @@ pub fn SplitPane(
             }
             view {
                 test_id: "{secondary_id}",
-                nve_style: secondary_style,
+                nv_style: secondary_style,
                 {secondary}
             }
         }

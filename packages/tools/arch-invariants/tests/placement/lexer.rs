@@ -1,8 +1,8 @@
 //! The shared source lexer stays in sync on every literal form that used to flip code / string
 //! state, and keeps every byte offset and newline.
 
-use nve_arch_invariants::placement::host_policy::{check_policy_families, POLICY_FAMILIES};
-use nve_arch_invariants::source_lexer::{strip, strip_path, Lang, Strip};
+use nativeview_arch_invariants::placement::host_policy::{check_policy_families, POLICY_FAMILIES};
+use nativeview_arch_invariants::source_lexer::{strip, strip_path, Lang, Strip};
 
 use super::{reasons, stripped};
 

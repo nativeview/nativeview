@@ -1,9 +1,9 @@
 //! L4 pro optics (zoom, ramp, torch, exposure, white balance, 3A lock, focus) and preview controls.
 
 use dioxus_signals::{ReadableExt, WritableExt};
-use nve_camera::{CameraWhiteBalanceMode, DirectCameraClient};
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_camera::{CameraWhiteBalanceMode, DirectCameraClient};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_theme, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
@@ -16,7 +16,7 @@ fn run_session_control(
     host: &DirectHostHandle,
     mut signals: CameraDemoSignals,
     label: &str,
-    op: impl FnOnce(&DirectCameraClient, u32) -> Result<(), nve_abi::NveModStatus>,
+    op: impl FnOnce(&DirectCameraClient, u32) -> Result<(), nativeview_abi::NvModStatus>,
 ) -> bool {
     let sid = *signals.session_id.read();
     if sid == 0 {
@@ -94,7 +94,7 @@ pub fn ProOpticsAndPreviewControls(signals: CameraDemoSignals) -> Element {
             gap: Some(12.0),
 
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.heading.size)
                     .line_height_ratio(theme.typography.heading.line_height)
                     .font_weight(700)
@@ -104,7 +104,7 @@ pub fn ProOpticsAndPreviewControls(signals: CameraDemoSignals) -> Element {
 
             // Zoom presets + smooth ramp
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 for (id, factor, label) in [
                     ("cam-zoom-1x", 1.0f32, "1.0x"),
                     ("cam-zoom-15x", 1.5f32, "1.5x"),
@@ -165,10 +165,10 @@ pub fn ProOpticsAndPreviewControls(signals: CameraDemoSignals) -> Element {
 
             // 3A, torch, EV bias, manual exposure & white balance
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-torch".to_owned()),
-                    variant: if torch != nve_camera::CameraTorchMode::Off { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                    variant: if torch != nativeview_camera::CameraTorchMode::Off { ButtonVariant::Primary } else { ButtonVariant::Outline },
                     size: ButtonSize::Sm,
                     on_press: move |_| {
                         let next = cycle_in_ring(*sig_torch.torch_mode.read(), &TORCH_RING);
@@ -232,7 +232,7 @@ pub fn ProOpticsAndPreviewControls(signals: CameraDemoSignals) -> Element {
 
             // White balance, 3A lock, focus center
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 for (id, mode, temp_k, label) in [
                     ("cam-wb-auto", CameraWhiteBalanceMode::Auto, 5500.0f32, "WB: Auto"),
                     ("cam-wb-daylight", CameraWhiteBalanceMode::Manual, 5600.0f32, "Daylight 5600K"),
@@ -295,7 +295,7 @@ pub fn ProOpticsAndPreviewControls(signals: CameraDemoSignals) -> Element {
 
             // Preview presentation table controls
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Button {
                     test_id: Some("cam-btn-fit".to_owned()),
                     variant: ButtonVariant::Outline,

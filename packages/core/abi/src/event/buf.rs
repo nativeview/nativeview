@@ -1,16 +1,16 @@
 //! Reusable owned [`EventBatchBuf`] builder sealing all [`ValidatedEvents`] invariants by
-//! construction (see `wire.rs` for the `NVEV` v2 binary wire codec).
+//! construction (see `wire.rs` for the `NV0V` v2 binary wire codec).
 
 use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 use crate::table::{TableKey, Word};
 
 use super::validated::{validate_one_event, RawEventRef};
 use super::{
-    EventEnum, EventValidationError, NveEvent, NveEventBatch, RawEventBytes, ValidatedEvent,
+    EventEnum, EventValidationError, NvEvent, NvEventBatch, RawEventBytes, ValidatedEvent,
     ValidatedEvents,
 };
 
-/// Reusable owned batch of uniform 64-byte [`NveEvent`] records + companion byte arena.
+/// Reusable owned batch of uniform 64-byte [`NvEvent`] records + companion byte arena.
 ///
 /// Seals all [`ValidatedEvents`] invariants by construction so [`Self::as_validated`] is O(1)
 /// with zero re-scanning and zero allocations across frames after calling [`Self::clear`].
@@ -20,7 +20,7 @@ use super::{
 /// the `try_*` counterparts report it as [`EventValidationError`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EventBatchBuf {
-    pub(super) events: Vec<NveEvent>,
+    pub(super) events: Vec<NvEvent>,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -53,7 +53,7 @@ impl EventBatchBuf {
     }
 
     #[inline(always)]
-    pub fn events(&self) -> &[NveEvent] {
+    pub fn events(&self) -> &[NvEvent] {
         &self.events
     }
 
@@ -68,8 +68,8 @@ impl EventBatchBuf {
     }
 
     #[inline(always)]
-    pub fn as_raw_batch(&self) -> NveEventBatch {
-        NveEventBatch::from_parts(&self.events, &self.bytes)
+    pub fn as_raw_batch(&self) -> NvEventBatch {
+        NvEventBatch::from_parts(&self.events, &self.bytes)
     }
 
     #[inline]
@@ -121,7 +121,7 @@ impl EventBatchBuf {
 
     pub(super) fn try_push_sealed(
         &mut self,
-        mut ev: NveEvent,
+        mut ev: NvEvent,
         data: &[u8],
     ) -> Result<(), EventValidationError> {
         self.check_event_room()?;
@@ -166,7 +166,7 @@ impl EventBatchBuf {
 
     pub fn try_push_raw(
         &mut self,
-        mut ev: NveEvent,
+        mut ev: NvEvent,
         data: &[u8],
     ) -> Result<(), EventValidationError> {
         self.check_event_room()?;
@@ -196,7 +196,7 @@ impl EventBatchBuf {
         data: &[u8],
     ) {
         let _ = self.try_push_sealed(
-            NveEvent::new(table, surface, node, timestamp, event)
+            NvEvent::new(table, surface, node, timestamp, event)
                 .with_flags(flags.without_internal_framing())
                 .with_payload(payload),
             data,
@@ -240,7 +240,7 @@ impl EventBatchBuf {
         text: &str,
     ) {
         let _ = self.try_push_sealed(
-            NveEvent::new(table, surface, node, timestamp, event)
+            NvEvent::new(table, surface, node, timestamp, event)
                 .with_flags(flags.without_internal_framing().union(EventFlags::UTF8_BYTES))
                 .with_payload(payload),
             text.as_bytes(),

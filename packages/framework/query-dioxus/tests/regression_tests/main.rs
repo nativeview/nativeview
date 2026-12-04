@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! Permanent adversarial regression guards for `nve-query-dioxus` and `nve-ui` `<Form>`, split
+//! Permanent adversarial regression guards for `nativeview-query-dioxus` and `nativeview-ui` `<Form>`, split
 //! across focused submodules so every file stays well under 650 lines.
 
 mod dedup_retry_tests;
@@ -16,15 +16,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_abi::FrameId;
-use nve_backend_web::WebBackend;
-use nve_dioxus::DioxusSurface;
-use nve_rpc::{
+use nativeview_abi::FrameId;
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_rpc::{
     procedures, BoxFuture, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure,
     RawCall, RawReply, ReplyKind, RpcCodec, RpcStatus, Tag64, Transport, TransportError,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -214,9 +214,9 @@ impl std::task::Wake for NoopFlagWaker {
 
 pub(crate) fn new_web_backend() -> WebBackend {
     let mut web = WebBackend::new();
-    nve_web_html_web::register_web_html_systems(web.table_registry_mut());
+    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     web.table_registry_mut()
-        .register(nve_text_input_web::TextInputWebSystem::new());
+        .register(nativeview_text_input_web::TextInputWebSystem::new());
     web
 }
 

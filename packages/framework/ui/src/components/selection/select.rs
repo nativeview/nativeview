@@ -10,8 +10,8 @@
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
 
 use crate::components::control_chrome::{control_desc_style, control_label_style, join_describedby};
 use crate::components::form_view::{use_choice_form_value, HiddenInput};
@@ -87,7 +87,7 @@ pub fn Select(
     #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
@@ -100,7 +100,7 @@ pub fn Select(
     use_choice_form_value(name.as_deref(), value.as_deref(), &options, on_change);
 
     let base_id = use_instance_id(
-        "nve-select",
+        "nv-select",
         id.as_deref()
             .filter(|s| !s.is_empty())
             .or(test_id.as_deref()),
@@ -137,7 +137,7 @@ pub fn Select(
         .gap(theme.spacing.xs)
         .width_pct(100.0)
         .min_width_px(0.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
     let trigger_style = apply_tooltip_disabled_pointer_events(
         with_pressable_states(
             TypedStyle::new()
@@ -194,7 +194,7 @@ pub fn Select(
                         aria_selected: if is_sel { "true" } else { "false" },
                         disabled: opt_disabled,
                         keep_focus_on_press: true,
-                        nve_style: listbox_option_style(&theme, is_hl, opt_disabled),
+                        nv_style: listbox_option_style(&theme, is_hl, opt_disabled),
                         onpointerenter: move |_| {
                             if !disabled {
                                 let _ = state.write().hover(&props.options.peek(), idx);
@@ -209,11 +209,11 @@ pub fn Select(
                             }
                         },
                         text {
-                            nve_style: listbox_option_text_style(&theme, is_sel, is_hl),
+                            nv_style: listbox_option_text_style(&theme, is_sel, is_hl),
                             "{opt.label}"
                         }
                         if is_sel {
-                            text { nve_style: chevron_style(&theme), "\u{2713}" }
+                            text { nv_style: chevron_style(&theme), "\u{2713}" }
                         }
                     }
                 }
@@ -231,12 +231,12 @@ pub fn Select(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             if let Some(ref lbl) = label {
                 text {
                     id: label_id.clone(),
                     test_id: label_id.clone(),
-                    nve_style: control_label_style(&theme, disabled),
+                    nv_style: control_label_style(&theme, disabled),
                     "{lbl}"
                 }
             }
@@ -254,7 +254,7 @@ pub fn Select(
                 aria_invalid: if has_error { Some("true") } else { None },
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
-                nve_style: trigger_style,
+                nv_style: trigger_style,
                 onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
                 onblur: move |_| {
                     TooltipTriggerContext::notify_blur(tip_ctx);
@@ -287,11 +287,11 @@ pub fn Select(
                 },
                 text {
                     test_id: format!("{base_id}-value"),
-                    nve_style: trigger_text_style,
+                    nv_style: trigger_text_style,
                     "{display_text}"
                 }
                 text {
-                    nve_style: chevron_style(&theme),
+                    nv_style: chevron_style(&theme),
                     if is_open { "\u{25B4}" } else { "\u{25BE}" }
                 }
             }
@@ -299,10 +299,10 @@ pub fn Select(
                 view {
                     id: "{listbox_id}",
                     test_id: "{listbox_id}",
-                    nve_table: listbox_popover_table(trigger_id.clone(), true),
+                    nv_table: listbox_popover_table(trigger_id.clone(), true),
                     accessibility_role: "listbox",
                     aria_labelledby: listbox_labelledby,
-                    nve_style: listbox_popover_style(&theme),
+                    nv_style: listbox_popover_style(&theme),
                     onclose: move |_: CustomEvent| {
                         let _ = state.write().close();
                     },
@@ -318,14 +318,14 @@ pub fn Select(
                     test_id: desc_id.clone(),
                     accessibility_role: "alert",
                     aria_live: "assertive",
-                    nve_style: control_desc_style(&theme, true),
+                    nv_style: control_desc_style(&theme, true),
                     "{err_msg}"
                 }
             } else if let Some(ref help_msg) = helper_text {
                 text {
                     id: desc_id.clone(),
                     test_id: desc_id.clone(),
-                    nve_style: control_desc_style(&theme, false),
+                    nv_style: control_desc_style(&theme, false),
                     "{help_msg}"
                 }
             }

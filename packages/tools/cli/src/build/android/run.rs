@@ -1,10 +1,10 @@
 //! `adb` device selection, APK install, and hardened `am start -W` launch verification for
-//! `nve run -t android`.
+//! `nv run -t android`.
 
 use std::path::Path;
 use std::process::Command;
 
-use nve_cli::manifest::AndroidShell;
+use nativeview_cli::manifest::AndroidShell;
 
 use super::bundle::run_checked;
 use super::tools::{detect_adb, detect_android_sdk_root};
@@ -13,7 +13,7 @@ use super::tools::{detect_adb, detect_android_sdk_root};
 pub(crate) fn android_launch_component(app_id: &str, shell: AndroidShell) -> String {
     match shell {
         AndroidShell::Compose => format!("{app_id}/.MainActivity"),
-        AndroidShell::View => format!("{app_id}/dev.nve.android.NveMainActivity"),
+        AndroidShell::View => format!("{app_id}/io.github.nativeview.android.NvMainActivity"),
     }
 }
 

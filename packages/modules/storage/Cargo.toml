@@ -1,15 +1,15 @@
 [package]
-name = "nve-storage"
+name = "nativeview-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone pure-Rust crash-safe WAL binary KV store library"
 
 [dependencies]
-nve-abi = { path = "../../core/abi", default-features = false }
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-hybrid-macros = { workspace = true }
+nativeview-abi = { path = "../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -19,11 +19,11 @@ name = "storage_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveStorageApple"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewStorageApple"

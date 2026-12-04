@@ -1,7 +1,7 @@
 // Comprehensive tests for `widget_codec`, `WidgetCBridge` (borrowed resource lifetime safety),
 // `WidgetProviderCore` (`IsActive()` gating, `OnCustomizationRequested` -> `Input.ChoiceSet` ->
-// `nve.config.save`, `PerformHttp` commit & error/timeout rollback), and `WindowsWidgetsHost`
-// (`0x001D` Direct-FFI + honest `NVE_MOD_UNSUPPORTED` for Live Activities).
+// `nv.config.save`, `PerformHttp` commit & error/timeout rollback), and `WindowsWidgetsHost`
+// (`0x001D` Direct-FFI + honest `NV_MOD_UNSUPPORTED` for Live Activities).
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -11,14 +11,14 @@
 #include <string_view>
 #include <vector>
 
-#include <nve/widgets/windows/widget_provider_core.hpp>
-#include <nve/widgets/windows/winrt_host.hpp>
+#include <nv/widgets/windows/widget_provider_core.hpp>
+#include <nv/widgets/windows/winrt_host.hpp>
 #include "test_scene_builder.hpp"
 
 namespace {
 
-using namespace nve::widgets_windows;
-using namespace nve::widgets_windows::test_support;
+using namespace nv::widgets_windows;
+using namespace nv::widgets_windows::test_support;
 
 int g_failures = 0;
 #define CHECK(cond)                                                               \
@@ -62,15 +62,15 @@ struct MockRustBackend {
       {"list-b", "Work", std::string("12 open")},
   };
 
-  NveBufferSlice alloc_owned(std::span<const uint8_t> bytes) {
-    if (bytes.empty()) return NveBufferSlice{nullptr, 0u};
+  NvBufferSlice alloc_owned(std::span<const uint8_t> bytes) {
+    if (bytes.empty()) return NvBufferSlice{nullptr, 0u};
     auto* mem = new uint8_t[bytes.size()];
     std::memcpy(mem, bytes.data(), bytes.size());
     live_owned_ptrs.insert(mem);
-    return NveBufferSlice{mem, bytes.size()};
+    return NvBufferSlice{mem, bytes.size()};
   }
 
-  void free_owned(NveBufferSlice slice) {
+  void free_owned(NvBufferSlice slice) {
     ++free_calls;
     if (slice.ptr == nullptr) return;
     if (borrowed_ptrs.contains(slice.ptr)) {
@@ -98,17 +98,17 @@ struct MockRustBackend {
   }
 
   static int32_t c_get_timeline(const char* /*kind*/, uint8_t /*family*/, const uint8_t* /*cfg*/,
-                                uint32_t /*cfg_len*/, NveBufferSlice* out_meta) {
+                                uint32_t /*cfg_len*/, NvBufferSlice* out_meta) {
     WidgetTimelineMeta meta{};
     meta.entries.push_back(WidgetTimelineEntry{1700000000, 1.0f, {0x01u}});
     meta.reload_policy = WidgetReloadPolicy{WidgetReloadPolicyKind::AtEnd, 0};
-    nve::host::WireWriter w;
+    nv::host::WireWriter w;
     meta.encode_wire(w);
     *out_meta = current()->alloc_owned(w.bytes());
     return 0;
   }
 
-  static int32_t c_dispatch_action(const uint8_t* ptr, uint32_t len, NveBufferSlice* out_result) {
+  static int32_t c_dispatch_action(const uint8_t* ptr, uint32_t len, NvBufferSlice* out_result) {
     auto* self = current();
     const auto req = WidgetActionRequest::decode_exact({ptr, len});
     if (!req.has_value()) return -1;
@@ -134,13 +134,13 @@ struct MockRustBackend {
       res.kind = WidgetActionResultKind::Completed;
       res.reload_kind = "todos";
     }
-    nve::host::WireWriter w;
+    nv::host::WireWriter w;
     res.encode_wire(w);
     *out_result = self->alloc_owned(w.bytes());
     return 0;
   }
 
-  static int32_t c_complete_http(const uint8_t* ptr, uint32_t len, NveBufferSlice* out_result) {
+  static int32_t c_complete_http(const uint8_t* ptr, uint32_t len, NvBufferSlice* out_result) {
     auto* self = current();
     const auto comp = HttpActionCompletion::decode_exact({ptr, len});
     if (!comp.has_value()) return -1;
@@ -156,21 +156,21 @@ struct MockRustBackend {
     WidgetActionResult res{};
     res.kind = WidgetActionResultKind::Completed;
     res.reload_kind = comp->reload_kind;
-    nve::host::WireWriter w;
+    nv::host::WireWriter w;
     res.encode_wire(w);
     *out_result = self->alloc_owned(w.bytes());
     return 0;
   }
 
-  static int32_t c_list_options(const char* /*kind*/, const char* /*query*/, NveBufferSlice* out_options) {
+  static int32_t c_list_options(const char* /*kind*/, const char* /*query*/, NvBufferSlice* out_options) {
     const auto bytes = encode_config_options(current()->config_options);
     *out_options = current()->alloc_owned(bytes);
     return 0;
   }
 
-  static void c_free(NveBufferSlice buf) { current()->free_owned(buf); }
+  static void c_free(NvBufferSlice buf) { current()->free_owned(buf); }
 
-  static NveWidgetBatch* c_batch_begin(const char* kind, uint8_t family, const uint8_t* cfg, uint32_t cfg_len,
+  static NvWidgetBatch* c_batch_begin(const char* kind, uint8_t family, const uint8_t* cfg, uint32_t cfg_len,
                                        int32_t* out_status) {
     auto* self = current();
     ++self->batch_begins;
@@ -179,10 +179,10 @@ struct MockRustBackend {
     b->family = static_cast<WidgetFamily>(family);
     if (cfg != nullptr && cfg_len > 0u) b->cfg.assign(reinterpret_cast<const char*>(cfg), cfg_len);
     if (out_status != nullptr) *out_status = 0;
-    return reinterpret_cast<NveWidgetBatch*>(b);
+    return reinterpret_cast<NvWidgetBatch*>(b);
   }
 
-  static const NveSceneView* c_batch_render(NveWidgetBatch* raw_batch, int64_t /*epoch*/, const uint8_t* /*state*/,
+  static const NvSceneView* c_batch_render(NvWidgetBatch* raw_batch, int64_t /*epoch*/, const uint8_t* /*state*/,
                                             uint32_t /*state_len*/, int32_t* out_status) {
     auto* self = current();
     auto* mb = reinterpret_cast<MockBatch*>(raw_batch);
@@ -193,35 +193,35 @@ struct MockRustBackend {
     const uint32_t status_txt = mb->builder.add_node(1u);
     const std::string label =
         std::string(mb->cfg.empty() ? "default" : mb->cfg) + ":" + (self->item_done ? "DONE" : "OPEN");
-    mb->builder.set_str_field(mb->builder.edit_sparse(NVE_TABLE_TEXT_DESC, status_txt), NVE_TABLE_TEXT_TEXT, label);
+    mb->builder.set_str_field(mb->builder.edit_sparse(NV_TABLE_TEXT_DESC, status_txt), NV_TABLE_TEXT_TEXT, label);
 
     // Include a Toggle + WidgetAction with a flat resource payload to exercise `batch_resource_payload`.
     const uint32_t tog = mb->builder.add_node(1u);
-    uint32_t* tr = mb->builder.edit_sparse(NVE_TABLE_TOGGLE_DESC, tog);
-    set_field(tr, NVE_TABLE_TOGGLE_CHECKED, self->item_done ? 1u : 0u);
-    mb->builder.set_str_field(tr, NVE_TABLE_TOGGLE_LABEL, "Task 1");
+    uint32_t* tr = mb->builder.edit_sparse(NV_TABLE_TOGGLE_DESC, tog);
+    set_field(tr, NV_TABLE_TOGGLE_CHECKED, self->item_done ? 1u : 0u);
+    mb->builder.set_str_field(tr, NV_TABLE_TOGGLE_LABEL, "Task 1");
 
     const std::array<uint8_t, 5> pay{1u, 2u, 3u, 4u, 5u};
-    const uint32_t res_id = mb->builder.add_resource(NVE_TABLE_WIDGET_ACTION_PAYLOAD_RESOURCE_KIND,
+    const uint32_t res_id = mb->builder.add_resource(NV_TABLE_WIDGET_ACTION_PAYLOAD_RESOURCE_KIND,
                                                      encode_action_payload_resource(pay));
-    uint32_t* ar = mb->builder.edit_sparse(NVE_TABLE_WIDGET_ACTION_DESC, tog);
-    set_u64_field(ar, NVE_TABLE_WIDGET_ACTION_ACTION_ID, 0xFEDCBA9876543210ULL);
-    set_u64_field(ar, NVE_TABLE_WIDGET_ACTION_ACTION_SCHEMA_HASH, 0x9182736455463728ULL);
-    set_field(ar, NVE_TABLE_WIDGET_ACTION_ACTION_FLAGS, WIDGET_ACTION_TAKES_TOGGLE_BOOL);
-    set_field(ar, NVE_TABLE_WIDGET_ACTION_PAYLOAD, res_id);
+    uint32_t* ar = mb->builder.edit_sparse(NV_TABLE_WIDGET_ACTION_DESC, tog);
+    set_u64_field(ar, NV_TABLE_WIDGET_ACTION_ACTION_ID, 0xFEDCBA9876543210ULL);
+    set_u64_field(ar, NV_TABLE_WIDGET_ACTION_ACTION_SCHEMA_HASH, 0x9182736455463728ULL);
+    set_field(ar, NV_TABLE_WIDGET_ACTION_ACTION_FLAGS, WIDGET_ACTION_TAKES_TOGGLE_BOOL);
+    set_field(ar, NV_TABLE_WIDGET_ACTION_PAYLOAD, res_id);
 
     if (out_status != nullptr) *out_status = 0;
     return mb->builder.build_view();
   }
 
-  static int32_t c_batch_res(const NveWidgetBatch* raw_batch, uint32_t res_id, uint64_t* out_kind,
-                             NveBufferSlice* out_payload) {
+  static int32_t c_batch_res(const NvWidgetBatch* raw_batch, uint32_t res_id, uint64_t* out_kind,
+                             NvBufferSlice* out_payload) {
     auto* self = current();
     auto* mb = const_cast<MockBatch*>(reinterpret_cast<const MockBatch*>(raw_batch));
     const auto found = mb->builder.find_resource(res_id);
     if (!found.has_value()) return -1;
     *out_kind = found->kind;
-    *out_payload = NveBufferSlice{found->bytes.data(), found->bytes.size()};
+    *out_payload = NvBufferSlice{found->bytes.data(), found->bytes.size()};
     if (out_payload->ptr != nullptr) {
       self->borrowed_ptrs.insert(out_payload->ptr);
       mb->active_borrowed_ptrs.push_back(out_payload->ptr);
@@ -229,7 +229,7 @@ struct MockRustBackend {
     return 0;
   }
 
-  static void c_batch_end(NveWidgetBatch* raw_batch) {
+  static void c_batch_end(NvWidgetBatch* raw_batch) {
     auto* self = current();
     auto* mb = reinterpret_cast<MockBatch*>(raw_batch);
     for (const uint8_t* p : mb->active_borrowed_ptrs) self->borrowed_ptrs.erase(p);
@@ -321,19 +321,19 @@ void test_provider_customization_and_config_save() {
   CHECK(updates.size() == 1u);
   CHECK(updates.back().template_json.find("list-a:OPEN") != std::string::npos);
 
-  // Request customization -> emits AC 1.5 Input.ChoiceSet + nve.config.save.
+  // Request customization -> emits AC 1.5 Input.ChoiceSet + nv.config.save.
   CHECK(core.on_customization_requested("w-cfg"));
   CHECK(updates.size() == 2u);
   CHECK(JsonValidator::valid(updates.back().template_json));
   CHECK(updates.back().template_json.find("\"type\":\"Input.ChoiceSet\"") != std::string::npos);
-  CHECK(updates.back().template_json.find("\"verb\":\"nve.config.save\"") != std::string::npos);
+  CHECK(updates.back().template_json.find("\"verb\":\"nv.config.save\"") != std::string::npos);
   CHECK(updates.back().template_json.find("\"value\":\"list-a\"") != std::string::npos);
 
   // Background refresh skips widget while customization UI is open.
   CHECK(core.refresh_active_widgets() == 0u);
 
   // Save config -> persists `list-b` and immediately re-renders widget with `list-b`.
-  CHECK(core.on_action_invoked("w-cfg", "nve.config.save", "{\"nve_config_id\":\"list-b\"}"));
+  CHECK(core.on_action_invoked("w-cfg", "nv.config.save", "{\"nv_config_id\":\"list-b\"}"));
   CHECK(updates.size() == 3u);
   CHECK(updates.back().custom_state == "list-b");
   CHECK(updates.back().template_json.find("list-b:OPEN") != std::string::npos);
@@ -342,7 +342,7 @@ void test_provider_customization_and_config_save() {
   CHECK(core.on_customization_requested("w-cfg"));
   CHECK(updates.size() == 4u);
   CHECK(core.refresh_active_widgets() == 0u);
-  CHECK(core.on_action_invoked("w-cfg", "nve.config.cancel", "{}"));
+  CHECK(core.on_action_invoked("w-cfg", "nv.config.cancel", "{}"));
   CHECK(updates.size() == 5u);
   CHECK(updates.back().custom_state == "list-b");
   CHECK(updates.back().template_json.find("list-b:OPEN") != std::string::npos);
@@ -380,7 +380,7 @@ void test_provider_com_restart_upsert_and_open_app_refresh() {
   const std::string action_data =
       "{\"actionId\":\"fedcba9876543210\",\"schemaHash\":\"9182736455463728\","
       "\"payloadB64\":\"\",\"hasToggleValue\":false,\"toggleValue\":false}";
-  CHECK(core.on_action_invoked(restarted, "nve.action", action_data));
+  CHECK(core.on_action_invoked(restarted, "nv.action", action_data));
   CHECK(opened_route == "/todos/42");
   CHECK(backend.live_owned_ptrs.empty() && backend.bad_free_of_borrowed == 0u);
 }
@@ -413,7 +413,7 @@ void test_provider_perform_http_commit_and_error_timeout_rollback() {
   const std::string action_data =
       "{\"actionId\":\"fedcba9876543210\",\"schemaHash\":\"9182736455463728\","
       "\"payloadB64\":\"AQIDBAU=\",\"hasToggleValue\":true,\"toggleValue\":true}";
-  CHECK(core.on_action_invoked("w-http", "nve.action", action_data));
+  CHECK(core.on_action_invoked("w-http", "nv.action", action_data));
   CHECK(backend.dispatched_actions.size() == 1u);
   CHECK(backend.dispatched_actions[0].action_id == 0xFEDCBA9876543210ULL);
   CHECK(backend.dispatched_actions[0].schema_hash == 0x9182736455463728ULL);
@@ -428,7 +428,7 @@ void test_provider_perform_http_commit_and_error_timeout_rollback() {
   // 2) PerformHttp TIMEOUT rollback: optimistic shows DONE, timeout triggers Rollback -> OPEN!
   backend.item_done = false;
   next_http_resp = WidgetHttpResponse{0u, HttpCompletionErrorKind::Timeout, {}};
-  CHECK(core.on_action_invoked("w-http", "nve.action", action_data));
+  CHECK(core.on_action_invoked("w-http", "nv.action", action_data));
   CHECK(backend.http_completions.size() == 2u &&
         backend.http_completions[1].err_kind == HttpCompletionErrorKind::Timeout);
   CHECK(updates.size() == 5u);
@@ -437,7 +437,7 @@ void test_provider_perform_http_commit_and_error_timeout_rollback() {
 
   // 3) PerformHttp 503 HTTP error rollback -> OPEN!
   next_http_resp = WidgetHttpResponse{503u, HttpCompletionErrorKind::None, {}};
-  CHECK(core.on_action_invoked("w-http", "nve.action", action_data));
+  CHECK(core.on_action_invoked("w-http", "nv.action", action_data));
   CHECK(updates.size() == 7u);
   CHECK(updates[5].template_json.find("list-a:DONE") != std::string::npos);
   CHECK(updates[6].template_json.find("list-a:OPEN") != std::string::npos);
@@ -462,58 +462,58 @@ void test_windows_widgets_host_direct_ffi_and_live_activity_unsupported() {
   CHECK(push_count == 1u);
 
   WindowsWidgetsHost host(make_provider_widgets_host_ops(provider, "C:\\Users\\Test\\AppData\\Local\\nve-widgets"));
-  nve::hybrid::WidgetsHostHostRegistration reg(host);
-  const NveModWidgetsHostHostOps* ops = reg.ops();
+  nv::hybrid::WidgetsHostHostRegistration reg(host);
+  const NvModWidgetsHostHostOps* ops = reg.ops();
   CHECK(ops != nullptr && ops->interface_id == 0x001Du);
 
-  const NveSurfaceToken surface{1u, 1u};
+  const NvSurfaceToken surface{1u, 1u};
   // reload_timelines triggers active refresh.
   const std::string kind = "todos";
   CHECK(ops->reload_timelines(ops->host_ctx, surface, 1u, reinterpret_cast<const uint8_t*>(kind.data()), kind.size()) ==
-        NVE_MOD_OK);
+        NV_MOD_OK);
   CHECK(push_count == 2u);
 
   // active_widgets enumerates pinned widgets.
-  nve::host::BytesSinkCollector aw_sink;
-  CHECK(ops->active_widgets(ops->host_ctx, surface, &nve::host::BytesSinkCollector::callback, &aw_sink) == NVE_MOD_OK);
-  nve::host::WireReader wr(aw_sink.bytes());
+  nv::host::BytesSinkCollector aw_sink;
+  CHECK(ops->active_widgets(ops->host_ctx, surface, &nv::host::BytesSinkCollector::callback, &aw_sink) == NV_MOD_OK);
+  nv::host::WireReader wr(aw_sink.bytes());
   CHECK(wr.read_u32() == 1u);
-  const auto info = nve::hybrid::ActiveWidgetInfo::decode_wire(wr);
+  const auto info = nv::hybrid::ActiveWidgetInfo::decode_wire(wr);
   CHECK(wr.require_end());
   CHECK(info.kind == "todos" && info.instanceId == "win-42" &&
         info.family == static_cast<uint8_t>(WidgetFamily::SystemLarge) && info.configId == std::optional<std::string>("work"));
 
   // shared_container_dir returns configured container path.
-  nve::host::BytesSinkCollector dir_sink;
-  CHECK(ops->shared_container_dir(ops->host_ctx, surface, &nve::host::BytesSinkCollector::callback, &dir_sink) ==
-        NVE_MOD_OK);
+  nv::host::BytesSinkCollector dir_sink;
+  CHECK(ops->shared_container_dir(ops->host_ctx, surface, &nv::host::BytesSinkCollector::callback, &dir_sink) ==
+        NV_MOD_OK);
   CHECK(dir_sink.take_string() == "C:\\Users\\Test\\AppData\\Local\\nve-widgets");
 
-  // All 3 Live Activity methods honestly report NVE_MOD_UNSUPPORTED.
+  // All 3 Live Activity methods honestly report NV_MOD_UNSUPPORTED.
   {
-    nve::hybrid::LiveActivityStartRequest req{};
+    nv::hybrid::LiveActivityStartRequest req{};
     req.kind = "timer";
     req.instanceId = "t1";
-    nve::host::WireWriter w;
+    nv::host::WireWriter w;
     req.encode_wire(w);
-    nve::host::BytesSinkCollector s;
+    nv::host::BytesSinkCollector s;
     CHECK(ops->start_live_activity(ops->host_ctx, surface, w.bytes().data(), w.bytes().size(),
-                                   &nve::host::BytesSinkCollector::callback, &s) == NVE_MOD_UNSUPPORTED);
+                                   &nv::host::BytesSinkCollector::callback, &s) == NV_MOD_UNSUPPORTED);
   }
   {
-    nve::hybrid::LiveActivityUpdateRequest req{};
+    nv::hybrid::LiveActivityUpdateRequest req{};
     req.activityId = "a1";
-    nve::host::WireWriter w;
+    nv::host::WireWriter w;
     req.encode_wire(w);
-    CHECK(ops->update_live_activity(ops->host_ctx, surface, w.bytes().data(), w.bytes().size()) == NVE_MOD_UNSUPPORTED);
+    CHECK(ops->update_live_activity(ops->host_ctx, surface, w.bytes().data(), w.bytes().size()) == NV_MOD_UNSUPPORTED);
   }
   {
-    nve::hybrid::LiveActivityEndRequest req{};
+    nv::hybrid::LiveActivityEndRequest req{};
     req.activityId = "a1";
-    req.dismissalPolicy = nve::hybrid::LiveActivityDismissalPolicy::Immediate;
-    nve::host::WireWriter w;
+    req.dismissalPolicy = nv::hybrid::LiveActivityDismissalPolicy::Immediate;
+    nv::host::WireWriter w;
     req.encode_wire(w);
-    CHECK(ops->end_live_activity(ops->host_ctx, surface, w.bytes().data(), w.bytes().size()) == NVE_MOD_UNSUPPORTED);
+    CHECK(ops->end_live_activity(ops->host_ctx, surface, w.bytes().data(), w.bytes().size()) == NV_MOD_UNSUPPORTED);
   }
 }
 
@@ -530,6 +530,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_widgets_windows_provider: ok");
+  std::puts("nv_widgets_windows_provider: ok");
   return 0;
 }

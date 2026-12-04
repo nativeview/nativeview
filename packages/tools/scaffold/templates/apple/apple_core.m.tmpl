@@ -1,17 +1,17 @@
-#import "nve_{{snake}}_apple_core.h"
+#import "nv_{{snake}}_apple_core.h"
 
 #import <Foundation/Foundation.h>
 
 #if !__has_feature(objc_arc)
-#error "nve_{{snake}}_apple_core.m requires ARC (-fobjc-arc)"
+#error "nv_{{snake}}_apple_core.m requires ARC (-fobjc-arc)"
 #endif
 
-#ifdef NVE_{{upper}}_APPLE_RUST_BUILD
+#ifdef NV_{{upper}}_APPLE_RUST_BUILD
 /* Keep every Objective-C `@interface` class defined below distinct when a host loads
- * both a Rust cdylib (compiled via `build.rs`) and `libnve_os_modules` / native Apple hosts. */
+ * both a Rust cdylib (compiled via `build.rs`) and `libnv_os_modules` / native Apple hosts. */
 #endif
 
-uint8_t nve_{{snake}}_apple_is_supported(void) {
+uint8_t nv_{{snake}}_apple_is_supported(void) {
   @autoreleasepool {
     return 0u;
   }

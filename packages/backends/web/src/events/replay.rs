@@ -1,4 +1,4 @@
-//! Pre-hydration global event capture (`<script data-nve-replay>`) and atomic replay into
+//! Pre-hydration global event capture (`<script data-nv-replay>`) and atomic replay into
 //! [`EventBatchBuf`] on hydration handoff.
 //!
 //! Policy before WASM boots:
@@ -8,17 +8,17 @@
 //!   `.value` at 0ms and 3-way `StateReconciler` preserves dirty controls on hydration.
 //! - Interactive non-link clicks, form submits, and keyboard shortcuts (`Meta`/`Ctrl`/`Escape`/
 //!   `Enter`) are captured in a bounded queue (`MAX_REPLAY_QUEUE_LEN = 64`).
-//! - `document.__nveHost.replay[mountId]()` ([`crate::document_host`]) atomically detaches every
+//! - `document.__nvHost.replay[mountId]()` ([`crate::document_host`]) atomically detaches every
 //!   listener of that mount, freezes & clears its queue, and returns the captured events once —
 //!   guaranteeing zero double-firing across hydration, independently per mount.
 
-use nve_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 
 /// Maximum age (in milliseconds) of a pre-hydration event eligible for replay.
 /// Events older than this threshold are dropped as stale.
 pub const MAX_REPLAY_AGE_MS: u64 = 10_000;
 
-/// Maximum number of pre-hydration events buffered by `<script data-nve-replay>`.
+/// Maximum number of pre-hydration events buffered by `<script data-nv-replay>`.
 pub const MAX_REPLAY_QUEUE_LEN: usize = 64;
 
 /// What a mount's pre-hydration script captures.
@@ -36,9 +36,9 @@ pub enum ReplayScope {
 /// Upper bound of [`pre_hydration_replay_script_tag`]'s output for a 64-byte mount id.
 pub const REPLAY_SCRIPT_MAX_BYTES: usize = 1200;
 
-/// Minified, self-contained inline `<script data-nve-replay>` tag capturing pre-hydration
+/// Minified, self-contained inline `<script data-nv-replay>` tag capturing pre-hydration
 /// interactions inside `#mount_id` (emitted right after the mount element) and registering its
-/// drain as `document.__nveHost.replay[mount_id]`. Non-identifier characters of `mount_id` are
+/// drain as `document.__nvHost.replay[mount_id]`. Non-identifier characters of `mount_id` are
 /// dropped.
 pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> String {
     let id: String = mount_id
@@ -50,7 +50,7 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
         ReplayScope::Page => (
             "W=window,K='keydown',",
             "R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='",
-            nve_abi::CLOSE_KEY_ESCAPE,
+            nativeview_abi::CLOSE_KEY_ESCAPE,
             "'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},",
             "[K,e=>R(e,I(G(e))||1,1)],",
             ",[K,e=>!e.__n&&R(e,1),W]",
@@ -59,10 +59,10 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
     };
     format!(
         concat!(
-            "<script data-nve-replay>",
+            "<script data-nv-replay>",
             "(()=>{{let {key_vars}D=document,a=D.getElementById('{id}'),q=[],d=0;if(a){{",
             "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
-            "I=t=>(t=t?.closest('[data-nve-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nveId:0,",
+            "I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,",
             "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
             "{key_handler_pre}{esc}{key_handler_post}",
             "L=[['click',e=>{{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
@@ -70,9 +70,9 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
             "{keys}",
             "['submit',e=>{{e.preventDefault();e=G(e);",
             "P({{k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''}})}}],",
-            "['change',e=>{{e=G(e)?.dataset;e&&(e.nveDirty=1)}}]{body_keys}],",
+            "['change',e=>{{e=G(e)?.dataset;e&&(e.nvDirty=1)}}]{body_keys}],",
             "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
-            "T('add');((D.__nveHost??={{}}).replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),q.splice(0))}}}})();",
+            "T('add');((D.__nvHost??={{}}).replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),q.splice(0))}}}})();",
             "</script>"
         ),
         id = id,
@@ -85,7 +85,7 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
     )
 }
 
-/// Typed pre-hydration user interaction drained atomically from `window.__nveReplayDrain()`.
+/// Typed pre-hydration user interaction drained atomically from `window.__nvReplayDrain()`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CapturedPreHydrationEvent {
     Press {
@@ -155,7 +155,7 @@ pub fn drain_valid_pre_hydration_events(
 
 /// Appends a validated [`CapturedPreHydrationEvent`] into `out`.
 #[allow(clippy::too_many_arguments)] pub fn push_pre_hydration_event(
-    ev: &CapturedPreHydrationEvent, store: &nve_store::NodeStore, state: &crate::events::WebEventState,
+    ev: &CapturedPreHydrationEvent, store: &nativeview_store::NodeStore, state: &crate::events::WebEventState,
     registry: &crate::table_system::WebTableRegistry, surface_id: SurfaceId, timestamp: TimestampUs,
     target_node_id: NodeId, out: &mut EventBatchBuf,
 ) {
@@ -182,9 +182,9 @@ pub fn drain_valid_pre_hydration_events(
 
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
-export function nve_drain_pre_hydration_replay(container, push_press, push_key, push_submit) {
+export function nv_drain_pre_hydration_replay(container, push_press, push_key, push_submit) {
   try {
-    const replay = container.ownerDocument.__nveHost?.replay;
+    const replay = container.ownerDocument.__nvHost?.replay;
     const fn = replay && replay[container.id];
     if (typeof fn !== 'function') return;
     delete replay[container.id];
@@ -207,7 +207,7 @@ export function nve_drain_pre_hydration_replay(container, push_press, push_key, 
 }
 ")]
 extern "C" {
-    fn nve_drain_pre_hydration_replay(
+    fn nv_drain_pre_hydration_replay(
         container: &web_sys::Element,
         push_press: &mut dyn FnMut(u32, f32, f32, f64),
         push_key: &mut dyn FnMut(u32, String, bool, bool, bool, bool, f64),
@@ -270,6 +270,6 @@ pub(crate) fn drain_browser_pre_hydration_events(
             },
         });
     };
-    nve_drain_pre_hydration_replay(container, &mut push_press, &mut push_key, &mut push_submit);
+    nv_drain_pre_hydration_replay(container, &mut push_press, &mut push_key, &mut push_submit);
     out.into_inner()
 }

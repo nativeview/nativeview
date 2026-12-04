@@ -1,13 +1,13 @@
-//! Declarative `#[nve_hybrid_spec]` + `#[nve_hybrid_view]` contract for `EmbedCard`.
+//! Declarative `#[nativeview_hybrid_spec]` + `#[nv_hybrid_view]` contract for `EmbedCard`.
 //!
 //! Single source of truth for Rust (`EmbedCardProps`, `ThemeTone`, `CardBadge`, typed event
 //! encoders) AND all 6 foreign host export targets (`web-pkg`, `rn-pkg`, `nitro-ui-pkg`,
 //! SwiftUI, Compose, Flutter).
 
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "dev.nve.embed_card")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "io.github.nativeview.embed_card")]
 pub mod embed_card_spec {
     /// Visual accent palette for the embedded card.
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum ThemeTone {
         Ocean = 0,
@@ -16,18 +16,18 @@ pub mod embed_card_spec {
     }
 
     /// Highlighted status badge rendered in the card header.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct CardBadge {
         pub label: String,
         pub highlighted: bool,
     }
 
-    /// Interactive embeddable NVE card demonstrating typed props, structured structs,
+    /// Interactive embeddable NV card demonstrating typed props, structured structs,
     /// native SVG rendering, outbound binary events, and imperative host commands.
-    #[nve_hybrid_view(name = "EmbedCard")]
+    #[nv_hybrid_view(name = "EmbedCard")]
     pub trait EmbedCardSpec {
         /// Card heading text.
-        #[prop(default = "Embedded NVE Card")]
+        #[prop(default = "Embedded NV Card")]
         fn title(&self) -> String;
 
         /// Initial / host-controlled counter value.

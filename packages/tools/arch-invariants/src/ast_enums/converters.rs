@@ -1,4 +1,4 @@
-//! Workspace-wide duplicate `pub enum` and internal NVE->NVE enum/discriminant converter checks.
+//! Workspace-wide duplicate `pub enum` and internal NV->NV enum/discriminant converter checks.
 //!
 //! Hardened across all production Rust files (`packages/`, `hosts/`, `examples/`):
 //! - Detects exact-name duplicate `pub enum`s across ANY two workspace files (including non-core crates).
@@ -265,7 +265,7 @@ fn scan_converters_in_items(
                         ln,
                         line_at(raw, ln),
                         format!(
-                            "Redundant internal NVE-to-NVE enum converter `impl {}<{s}> for {d}`; collapse into one canonical enum",
+                            "Redundant internal NV-to-NV enum converter `impl {}<{s}> for {d}`; collapse into one canonical enum",
                             seg.ident
                         ),
                     ));
@@ -391,7 +391,7 @@ fn check_converter_fn(
             ln,
             line_at(raw, ln),
             format!(
-                "Manual internal enum/discriminant converter `fn {name}`; use canonical `#[derive(ReprEnum)]` / `#[derive(WordEnum)]` / `#[derive(NveCodec)]` type directly"
+                "Manual internal enum/discriminant converter `fn {name}`; use canonical `#[derive(ReprEnum)]` / `#[derive(WordEnum)]` / `#[derive(NvCodec)]` type directly"
             ),
         ));
     }

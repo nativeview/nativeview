@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use nve_arch_invariants::repo_root;
+use nativeview_arch_invariants::repo_root;
 
 fn read(rel: &str) -> String {
     fs::read_to_string(repo_root().join(rel))
@@ -29,21 +29,21 @@ fn quoted_pairs_after<'a>(src: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)>
 
 #[test]
 fn linking_keep_rules_cover_every_jni_bound_member() {
-    let cpp = read("packages/modules/linking/android/jni/NveLinkingAndroid.cpp");
+    let cpp = read("packages/modules/linking/android/jni/NvLinkingAndroid.cpp");
     let rules = read("packages/modules/linking/android/consumer-rules.pro");
-    let java = read("packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java");
+    let java = read("packages/modules/linking/android/src/main/java/io/github/nativeview/linking/LinkingNative.java");
 
     // Natives are bound by mangled symbol name: the class must keep `native <methods>` and every
     // exported entry point must exist in Java.
     let natives: Vec<&str> = cpp
-        .match_indices("Java_dev_nve_linking_LinkingNative_")
+        .match_indices("Java_io_github_nativeview_linking_LinkingNative_")
         .map(|(i, p)| {
             let rest = &cpp[i + p.len()..];
             &rest[..rest.find('(').expect("JNI symbol")]
         })
         .collect();
     assert!(!natives.is_empty(), "no LinkingNative JNI entry points found");
-    assert!(rules.contains("-keep class dev.nve.linking.LinkingNative"), "missing LinkingNative keep rule");
+    assert!(rules.contains("-keep class io.github.nativeview.linking.LinkingNative"), "missing LinkingNative keep rule");
     assert!(rules.contains("native <methods>;"), "LinkingNative natives are not kept");
     for name in &natives {
         assert!(

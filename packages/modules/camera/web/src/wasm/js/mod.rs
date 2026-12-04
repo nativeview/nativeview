@@ -1,4 +1,4 @@
-//! Compact browser ES-module glue for `nve-camera-web` (`MediaDevices`, `<video>.srcObject`,
+//! Compact browser ES-module glue for `nativeview-camera-web` (`MediaDevices`, `<video>.srcObject`,
 //! `MediaStreamTrackProcessor` / `requestVideoFrameCallback`, `ImageCapture` + canvas fallback,
 //! `MediaRecorder` codec probing, blob-URL tracking, and `visibilitychange` / `pagehide` cleanup).
 
@@ -275,7 +275,7 @@ async function captureCanvasBlob(entry, quality, failFast) {
   }
 }
 
-export function nve_web_cam_capabilities(instId) {
+export function nv_web_cam_capabilities(instId) {
   const hasGum = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function';
   let bits = (hasGum ? 1 : 0) | (hasGum && (typeof ImageCapture === 'function' || typeof document !== 'undefined') ? 2 : 0) | (hasGum && typeof MediaRecorder === 'function' ? 4 : 0);
   for (const s of sessions.values()) {
@@ -284,7 +284,7 @@ export function nve_web_cam_capabilities(instId) {
   return bits;
 }
 
-export function nve_web_cam_check_permission(includeAudio) {
+export function nv_web_cam_check_permission(includeAudio) {
   if (!camPermStatus) probePerm('camera', false);
   if (includeAudio && !micPermStatus) probePerm('microphone', true);
   if (!includeAudio) return cachedCamPerm;
@@ -293,7 +293,7 @@ export function nve_web_cam_check_permission(includeAudio) {
   return 0;
 }
 
-export function nve_web_cam_request_permission(token, instId, includeAudio, onOk, onErr) {
+export function nv_web_cam_request_permission(token, instId, includeAudio, onOk, onErr) {
   try {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return false;
     pendingOps.set(token, { cancelled: false, instId, sessionId: 0, onOk, onErr });
@@ -318,8 +318,8 @@ export function nve_web_cam_request_permission(token, instId, includeAudio, onOk
   } catch (_) { pendingOps.delete(token); return false; }
 }
 
-export function nve_web_cam_attach_watcher(instId, onDeviceChange, onDevices, onInterrupted, onPageHideCb) {
-  nve_web_cam_detach_watcher(instId);
+export function nv_web_cam_attach_watcher(instId, onDeviceChange, onDevices, onInterrupted, onPageHideCb) {
+  nv_web_cam_detach_watcher(instId);
   const md = typeof navigator !== 'undefined' ? navigator.mediaDevices || null : null;
   const onDev = () => { enumerateVideoInputs(onDevices); try { onDeviceChange(); } catch (_) {} };
   const onVis = () => {
@@ -339,7 +339,7 @@ export function nve_web_cam_attach_watcher(instId, onDeviceChange, onDevices, on
   const onPageHide = () => {
     for (const [sid, s] of Array.from(sessions.entries())) {
       if (s.instanceId === instId) {
-        try { onPageHideCb(sid); } catch (_) { nve_web_cam_close_session(instId, sid); }
+        try { onPageHideCb(sid); } catch (_) { nv_web_cam_close_session(instId, sid); }
       }
     }
   };
@@ -350,7 +350,7 @@ export function nve_web_cam_attach_watcher(instId, onDeviceChange, onDevices, on
   enumerateVideoInputs(onDevices);
 }
 
-export function nve_web_cam_detach_watcher(instId) {
+export function nv_web_cam_detach_watcher(instId) {
   const w = watchers.get(instId);
   if (!w) return;
   watchers.delete(instId);
@@ -359,7 +359,7 @@ export function nve_web_cam_detach_watcher(instId) {
   if (typeof window !== 'undefined') try { window.removeEventListener?.('pagehide', w.onPageHide); } catch (_) {}
 }
 
-export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, deviceId, pos, w, h, fps, maxPhotoW, maxPhotoH, audio, frameProc, active, onOk, onErr, onTrack, onFrame) {
+export function nv_web_cam_open_session(token, instId, sessionId, isConfigure, deviceId, pos, w, h, fps, maxPhotoW, maxPhotoH, audio, frameProc, active, onOk, onErr, onTrack, onFrame) {
   try {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return false;
     pendingOps.set(token, { cancelled: false, instId, sessionId, onOk, onErr });
@@ -453,7 +453,7 @@ export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, 
   } catch (_) { pendingOps.delete(token); return false; }
 }
 
-export function nve_web_cam_set_active(instId, sessionId, active) {
+export function nv_web_cam_set_active(instId, sessionId, active) {
   const entry = sessions.get(sessionId);
   if (!entry || entry.instanceId !== instId) return false;
   entry.active = Boolean(active);
@@ -462,7 +462,7 @@ export function nve_web_cam_set_active(instId, sessionId, active) {
   return true;
 }
 
-export function nve_web_cam_close_session(instId, sessionId) {
+export function nv_web_cam_close_session(instId, sessionId) {
   const entry = sessions.get(sessionId);
   if (!entry || entry.instanceId !== instId) return false;
   for (const [tok, op] of Array.from(pendingOps.entries())) {
@@ -474,8 +474,8 @@ export function nve_web_cam_close_session(instId, sessionId) {
   return true;
 }
 
-export function nve_web_cam_session_entry(instId, sessionId) { const e = sessions.get(sessionId); return e && e.instanceId === instId ? e : null; }
-export function nve_web_cam_ready_video(sessionId) { return findReadyVideo(sessionId); }
+export function nv_web_cam_session_entry(instId, sessionId) { const e = sessions.get(sessionId); return e && e.instanceId === instId ? e : null; }
+export function nv_web_cam_ready_video(sessionId) { return findReadyVideo(sessionId); }
 
 function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, onOk, onErr) {
   const entry = sessions.get(sessionId);
@@ -550,10 +550,10 @@ function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, 
   })();
   return true;
 }
-export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) { return runPhotoOrSnapshot(token, instId, sessionId, true, quality, onOk, onErr); }
-export function nve_web_cam_take_snapshot(token, instId, sessionId, quality, onOk, onErr) { return runPhotoOrSnapshot(token, instId, sessionId, false, quality, onOk, onErr); }
+export function nv_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) { return runPhotoOrSnapshot(token, instId, sessionId, true, quality, onOk, onErr); }
+export function nv_web_cam_take_snapshot(token, instId, sessionId, quality, onOk, onErr) { return runPhotoOrSnapshot(token, instId, sessionId, false, quality, onOk, onErr); }
 
-export function nve_web_cam_stop_recording(token, instId, sessionId, onOk, onErr) {
+export function nv_web_cam_stop_recording(token, instId, sessionId, onOk, onErr) {
   const e = sessions.get(sessionId);
   if (!e || e.instanceId !== instId) return -5;
   if (!e.recorder || e.stopping) return -4;
@@ -585,13 +585,13 @@ export function nve_web_cam_stop_recording(token, instId, sessionId, onOk, onErr
   return 0;
 }
 
-export function nve_web_cam_sync_preview(key, el, sessionId, fit, mirror) {
+export function nv_web_cam_sync_preview(key, el, sessionId, fit, mirror) {
   const prev = previews.get(key);
   if (prev && (prev.sessionId !== sessionId || prev.el !== el)) releaseRvfcIfBound(prev.sessionId, prev.el);
   const entry = { el, sessionId, fit, mirror }; previews.set(key, entry); applyPreviewEntry(entry);
 }
 
-export function nve_web_cam_detach_preview(key) {
+export function nv_web_cam_detach_preview(key) {
   const p = previews.get(key);
   if (!p) return;
   previews.delete(key);
@@ -599,49 +599,49 @@ export function nve_web_cam_detach_preview(key) {
   releaseRvfcIfBound(p.sessionId, p.el);
 }
 
-export function nve_web_cam_detach_previews_for_prefix(prefix) { for (const key of Array.from(previews.keys())) if (key.startsWith(prefix)) nve_web_cam_detach_preview(key); }
-export function nve_web_cam_is_session_front(sessionId) { return Boolean(sessions.get(sessionId)?.isFront); }
+export function nv_web_cam_detach_previews_for_prefix(prefix) { for (const key of Array.from(previews.keys())) if (key.startsWith(prefix)) nv_web_cam_detach_preview(key); }
+export function nv_web_cam_is_session_front(sessionId) { return Boolean(sessions.get(sessionId)?.isFront); }
 
-export function nve_web_cam_revoke_url(url) {
+export function nv_web_cam_revoke_url(url) {
   if (!url || typeof url !== 'string') return;
   for (const [id, set] of blobUrls.entries()) if (set.delete(url)) { if (!set.size) blobUrls.delete(id); break; }
   try { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } catch (_) {}
 }
 
-export function nve_web_cam_revoke_urls_for_instance(instId) {
+export function nv_web_cam_revoke_urls_for_instance(instId) {
   const set = blobUrls.get(instId); if (!set) return;
   blobUrls.delete(instId); for (const u of set) try { URL.revokeObjectURL(u); } catch (_) {}
 }
 
-export function nve_web_cam_cancel(token) { const op = pendingOps.get(token); if (op) op.cancelled = true; pendingOps.delete(token); }
-export function nve_web_cam_counts() {
+export function nv_web_cam_cancel(token) { const op = pendingOps.get(token); if (op) op.cancelled = true; pendingOps.delete(token); }
+export function nv_web_cam_counts() {
   let blobs = 0; for (const set of blobUrls.values()) blobs += set.size;
   return new Uint32Array([pendingOps.size, sessions.size, previews.size, watchers.size, blobs]);
 }
-export function nve_web_cam_schedule_reap(cb) { scheduleAsync(cb); }
+export function nv_web_cam_schedule_reap(cb) { scheduleAsync(cb); }
 ")]
 extern "C" {
-    pub(crate) fn nve_web_cam_capabilities(inst_id: f64) -> u32;
-    pub(crate) fn nve_web_cam_check_permission(include_audio: bool) -> u8;
-    pub(crate) fn nve_web_cam_request_permission(token: f64, inst_id: f64, include_audio: bool, on_ok: &JsValue, on_err: &JsValue) -> bool;
-    pub(crate) fn nve_web_cam_attach_watcher(inst_id: f64, on_device_change: &JsValue, on_devices: &JsValue, on_interrupted: &JsValue, on_page_hide: &JsValue);
-    pub(crate) fn nve_web_cam_detach_watcher(inst_id: f64);
+    pub(crate) fn nv_web_cam_capabilities(inst_id: f64) -> u32;
+    pub(crate) fn nv_web_cam_check_permission(include_audio: bool) -> u8;
+    pub(crate) fn nv_web_cam_request_permission(token: f64, inst_id: f64, include_audio: bool, on_ok: &JsValue, on_err: &JsValue) -> bool;
+    pub(crate) fn nv_web_cam_attach_watcher(inst_id: f64, on_device_change: &JsValue, on_devices: &JsValue, on_interrupted: &JsValue, on_page_hide: &JsValue);
+    pub(crate) fn nv_web_cam_detach_watcher(inst_id: f64);
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn nve_web_cam_open_session(token: f64, inst_id: f64, session_id: u32, is_configure: bool, device_id: &str, pos: u8, w: u32, h: u32, fps: f32, max_photo_w: u32, max_photo_h: u32, audio: bool, frame_proc: bool, active: bool, on_ok: &JsValue, on_err: &JsValue, on_track: &JsValue, on_frame: &JsValue) -> bool;
-    pub(crate) fn nve_web_cam_set_active(inst_id: f64, session_id: u32, active: bool) -> bool;
-    pub(crate) fn nve_web_cam_close_session(inst_id: f64, session_id: u32) -> bool;
-    pub(crate) fn nve_web_cam_session_entry(inst_id: f64, session_id: u32) -> JsValue;
-    pub(crate) fn nve_web_cam_ready_video(session_id: u32) -> JsValue;
-    pub(crate) fn nve_web_cam_take_photo(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
-    pub(crate) fn nve_web_cam_take_snapshot(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
-    pub(crate) fn nve_web_cam_stop_recording(token: f64, inst_id: f64, session_id: u32, on_ok: &JsValue, on_err: &JsValue) -> i32;
-    pub(crate) fn nve_web_cam_sync_preview(key: &str, el: &JsValue, session_id: u32, fit: &str, mirror: u8);
-    pub(crate) fn nve_web_cam_detach_preview(key: &str);
-    pub(crate) fn nve_web_cam_detach_previews_for_prefix(prefix: &str);
-    pub(crate) fn nve_web_cam_is_session_front(session_id: u32) -> bool;
-    pub(crate) fn nve_web_cam_revoke_url(url: &str);
-    pub(crate) fn nve_web_cam_revoke_urls_for_instance(inst_id: f64);
-    pub(crate) fn nve_web_cam_cancel(token: f64);
-    pub(crate) fn nve_web_cam_counts() -> js_sys::Uint32Array;
-    pub(crate) fn nve_web_cam_schedule_reap(cb: &JsValue);
+    pub(crate) fn nv_web_cam_open_session(token: f64, inst_id: f64, session_id: u32, is_configure: bool, device_id: &str, pos: u8, w: u32, h: u32, fps: f32, max_photo_w: u32, max_photo_h: u32, audio: bool, frame_proc: bool, active: bool, on_ok: &JsValue, on_err: &JsValue, on_track: &JsValue, on_frame: &JsValue) -> bool;
+    pub(crate) fn nv_web_cam_set_active(inst_id: f64, session_id: u32, active: bool) -> bool;
+    pub(crate) fn nv_web_cam_close_session(inst_id: f64, session_id: u32) -> bool;
+    pub(crate) fn nv_web_cam_session_entry(inst_id: f64, session_id: u32) -> JsValue;
+    pub(crate) fn nv_web_cam_ready_video(session_id: u32) -> JsValue;
+    pub(crate) fn nv_web_cam_take_photo(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
+    pub(crate) fn nv_web_cam_take_snapshot(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
+    pub(crate) fn nv_web_cam_stop_recording(token: f64, inst_id: f64, session_id: u32, on_ok: &JsValue, on_err: &JsValue) -> i32;
+    pub(crate) fn nv_web_cam_sync_preview(key: &str, el: &JsValue, session_id: u32, fit: &str, mirror: u8);
+    pub(crate) fn nv_web_cam_detach_preview(key: &str);
+    pub(crate) fn nv_web_cam_detach_previews_for_prefix(prefix: &str);
+    pub(crate) fn nv_web_cam_is_session_front(session_id: u32) -> bool;
+    pub(crate) fn nv_web_cam_revoke_url(url: &str);
+    pub(crate) fn nv_web_cam_revoke_urls_for_instance(inst_id: f64);
+    pub(crate) fn nv_web_cam_cancel(token: f64);
+    pub(crate) fn nv_web_cam_counts() -> js_sys::Uint32Array;
+    pub(crate) fn nv_web_cam_schedule_reap(cb: &JsValue);
 }

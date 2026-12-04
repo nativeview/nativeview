@@ -1,24 +1,24 @@
-//! Server-hosted 3-tier live room component (`StudioLiveRoomApp`) mounted inside `nve-sync-server`'s
+//! Server-hosted 3-tier live room component (`StudioLiveRoomApp`) mounted inside `nativeview-sync-server`'s
 //! `UiHostPool` for BOTH:
 //! - **Tier 3 (0-JS HTML DSD over HTTP/2)**: streams dirty `<LiveSlot>` Light DOM chunks while
-//!   keeping `<LiveInputSlot>` (`<Form method="post" target="nve-sink">`) completely untouched.
-//! - **Tier 2 (Thin `NVE2` native clients)**: streams `SceneKeyframe` / `CommandDelta` and handles
+//!   keeping `<LiveInputSlot>` (`<Form method="post" target="nv-sink">`) completely untouched.
+//! - **Tier 2 (Thin `NV02` native clients)**: streams `SceneKeyframe` / `CommandDelta` and handles
 //!   upstream `EventBatch` presses directly against the shared `Room::doc`.
 //!
-//! Uses the exact same `nve-sync` keys (`WORKSPACE_TITLE_KEY`, `SHARED_NOTES_KEY`,
-//! `SYNC_EDITS_COUNTER_KEY`, `StudioPeerMeta`) and `nve_ui::Theme` tokens as Studio WASM.
+//! Uses the exact same `nativeview-sync` keys (`WORKSPACE_TITLE_KEY`, `SHARED_NOTES_KEY`,
+//! `SYNC_EDITS_COUNTER_KEY`, `StudioPeerMeta`) and `nativeview_ui::Theme` tokens as Studio WASM.
 
 use dioxus_core::Element;
-use nve_abi::SurfaceId;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_interop::ContrastLevel;
-use nve_interop::traits::ColorScheme;
-use nve_sync_dioxus::{
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_interop::ContrastLevel;
+use nativeview_interop::traits::ColorScheme;
+use nativeview_sync_dioxus::{
     LiveInputSlot, LiveSlot, RoomHandle, RoomProvider, use_presence_reader, use_synced_counter,
     use_synced_list, use_synced_state,
 };
-use nve_ui::{
+use nativeview_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Form,
     FormMethod, FormSubmitButton, Input, Separator, ThemeProvider, use_theme,
 };
@@ -30,7 +30,7 @@ use crate::collab::{
 use crate::state::StudioConfig;
 use crate::theme::studio_theme;
 
-/// Props passed to [`studio_live_room_root`] inside `nve-sync-server`'s `UiHostPool`.
+/// Props passed to [`studio_live_room_root`] inside `nativeview-sync-server`'s `UiHostPool`.
 #[derive(Clone)]
 pub struct StudioLiveRoomProps {
     pub room: RoomHandle,
@@ -55,12 +55,12 @@ impl StudioLiveRoomProps {
             room,
             title_action: LIVE_UPDATE_TITLE_PATH.to_owned(),
             note_action: LIVE_ADD_NOTE_PATH.to_owned(),
-            form_target: Some("nve-sink".to_owned()),
+            form_target: Some("nv-sink".to_owned()),
         }
     }
 }
 
-/// Root component mounted by `UiHostPool` (`HtmlDsdProjection` and `NveWireProjection`).
+/// Root component mounted by `UiHostPool` (`HtmlDsdProjection` and `NvWireProjection`).
 pub fn studio_live_room_root(props: StudioLiveRoomProps) -> Element {
     let config = StudioConfig::default();
     let theme = studio_theme(
@@ -87,7 +87,7 @@ pub fn studio_live_room_root(props: StudioLiveRoomProps) -> Element {
     }
 }
 
-/// Constructs a `DioxusSurface` ready for `nve-sync-server`'s `UiHostPool` (`UiHostAppFactory`).
+/// Constructs a `DioxusSurface` ready for `nativeview-sync-server`'s `UiHostPool` (`UiHostAppFactory`).
 pub fn make_studio_live_room_surface(room: RoomHandle) -> DioxusSurface {
     DioxusSurface::new_with_props(
         SurfaceId::ROOT,
@@ -156,29 +156,29 @@ fn StudioLiveRoomView(
     rsx! {
         view {
             test_id: "studio-live-room-root",
-            nve_style: page_style,
+            nv_style: page_style,
 
             view {
-                nve_style: container_style,
+                nv_style: container_style,
 
                 LiveSlot {
                     id: "studio-live-output".to_owned(),
                     test_id: Some("dsd-live-output".into()),
-                    nve_style: Some(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0)),
+                    nv_style: Some(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0)),
 
                     Card {
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
-                        nve_style: Some(card_style.clone()),
+                        nv_style: Some(card_style.clone()),
 
                         view {
-                            nve_style: row_style
+                            nv_style: row_style
                                 .clone()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .justify_content(FlexJustify::SpaceBetween),
                             view {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .flex_1()
                                     .min_width_px(0.0)
                                     .flex_row()
@@ -190,7 +190,7 @@ fn StudioLiveRoomView(
                                 }
                                 text {
                                     test_id: "dsd-title-value",
-                                    nve_style: TypedStyle::new()
+                                    nv_style: TypedStyle::new()
                                         .flex_shrink(1.0)
                                         .min_width_px(0.0)
                                         .text_color(t.text.primary)
@@ -199,7 +199,7 @@ fn StudioLiveRoomView(
                                 }
                             }
                             view {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .flex_shrink(0.0)
                                     .flex_row()
                                     .align_items(FlexAlign::Center)
@@ -220,7 +220,7 @@ fn StudioLiveRoomView(
                         if !peers_meta.is_empty() {
                             view {
                                 test_id: "dsd-peer-roster",
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .width_pct(100.0)
                                     .flex_row()
                                     .flex_wrap(FlexWrap::Wrap)
@@ -237,13 +237,13 @@ fn StudioLiveRoomView(
                                             view {
                                                 key: "dsd-peer-{pid}",
                                                 test_id: "dsd-peer-{pid}",
-                                                nve_style: TypedStyle::new()
+                                                nv_style: TypedStyle::new()
                                                     .padding_xy(8.0, 3.0)
                                                     .bg(tone.solid)
                                                     .border(1.0, tone.border)
                                                     .radius(999.0),
                                                 text {
-                                                    nve_style: TypedStyle::new().text_color(tone.on_solid).font_size(11.0),
+                                                    nv_style: TypedStyle::new().text_color(tone.on_solid).font_size(11.0),
                                                     "{name}"
                                                 }
                                             }
@@ -257,10 +257,10 @@ fn StudioLiveRoomView(
 
                         view {
                             test_id: "dsd-notes-list",
-                            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0),
+                            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0),
                             if note_items.is_empty() {
                                 text {
-                                    nve_style: TypedStyle::new().text_color(t.text.secondary).font_size(12.0),
+                                    nv_style: TypedStyle::new().text_color(t.text.secondary).font_size(12.0),
                                     "No shared notes yet."
                                 }
                             } else {
@@ -268,14 +268,14 @@ fn StudioLiveRoomView(
                                     view {
                                         key: "dsd-note-{item.id:?}",
                                         test_id: "dsd-note-{idx}",
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .width_pct(100.0)
                                             .padding_xy(10.0, 7.0)
                                             .bg(t.surface.subtle)
                                             .border(1.0, t.border.default)
                                             .radius(6.0),
                                         text {
-                                            nve_style: TypedStyle::new().text_color(t.text.primary).font_size(12.0),
+                                            nv_style: TypedStyle::new().text_color(t.text.primary).font_size(12.0),
                                             "{item.value}"
                                         }
                                     }
@@ -284,7 +284,7 @@ fn StudioLiveRoomView(
                         }
 
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_row()
                                 .justify_content(FlexJustify::FlexEnd),
@@ -293,7 +293,7 @@ fn StudioLiveRoomView(
                                 size: ButtonSize::Sm,
                                 test_id: Some("dsd-thin-bump".into()),
                                 on_press: move |_| {
-                                    let _ = notes_for_bump.push("Thin NVE2 Peer Note".to_owned());
+                                    let _ = notes_for_bump.push("Thin NV02 Peer Note".to_owned());
                                     edits_for_bump.increment(1);
                                 },
                                 "Add Thin Peer Note"
@@ -305,17 +305,17 @@ fn StudioLiveRoomView(
                 LiveInputSlot {
                     id: "studio-live-forms".to_owned(),
                     test_id: Some("dsd-live-forms".into()),
-                    nve_style: Some(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0)),
+                    nv_style: Some(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0)),
 
                     Card {
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
-                        nve_style: Some(card_style),
+                        nv_style: Some(card_style),
 
                         text {
-                            nve_style: TypedStyle::new().text_color(t.text.secondary).font_size(11.0),
-                            "ZERO-JS LIVE FORMS (HTTP/2 204 -> nve-sink)"
+                            nv_style: TypedStyle::new().text_color(t.text.secondary).font_size(11.0),
+                            "ZERO-JS LIVE FORMS (HTTP/2 204 -> nv-sink)"
                         }
 
                         Form {
@@ -323,9 +323,9 @@ fn StudioLiveRoomView(
                             action: Some(title_action),
                             target: form_target.clone(),
                             test_id: Some("dsd-title-form".into()),
-                            nve_style: Some(form_row_style.clone()),
+                            nv_style: Some(form_row_style.clone()),
                             view {
-                                nve_style: TypedStyle::new().flex_1().min_width_px(0.0),
+                                nv_style: TypedStyle::new().flex_1().min_width_px(0.0),
                                 Input {
                                     name: Some("title".into()),
                                     test_id: Some("dsd-title-input".into()),
@@ -337,7 +337,7 @@ fn StudioLiveRoomView(
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Sm,
                                 test_id: Some("dsd-title-submit".into()),
-                                nve_style: Some(submit_btn_style.clone()),
+                                nv_style: Some(submit_btn_style.clone()),
                                 "Update Title"
                             }
                         }
@@ -347,9 +347,9 @@ fn StudioLiveRoomView(
                             action: Some(note_action),
                             target: form_target,
                             test_id: Some("dsd-note-form".into()),
-                            nve_style: Some(form_row_style),
+                            nv_style: Some(form_row_style),
                             view {
-                                nve_style: TypedStyle::new().flex_1().min_width_px(0.0),
+                                nv_style: TypedStyle::new().flex_1().min_width_px(0.0),
                                 Input {
                                     name: Some("note".into()),
                                     test_id: Some("dsd-note-input".into()),
@@ -361,7 +361,7 @@ fn StudioLiveRoomView(
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
                                 test_id: Some("dsd-note-submit".into()),
-                                nve_style: Some(submit_btn_style),
+                                nv_style: Some(submit_btn_style),
                                 "Add Note"
                             }
                         }

@@ -7,22 +7,22 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, NveModStatus, SurfaceId, SurfaceToken,
-    ValidatedEvents, NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    FrameId, HostServiceId, NvDirectHostEnv, NvModStatus, SurfaceId, SurfaceToken,
+    ValidatedEvents, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_engine::Viewport;
-use nve_runtime::{
-    nve_runtime_direct_async_done, AppFrame, DirectEventHub, RuntimeApp, RuntimeBuilder, SmallBytes,
+use nativeview_engine::Viewport;
+use nv_runtime::{
+    nv_runtime_direct_async_done, AppFrame, DirectEventHub, RuntimeApp, RuntimeBuilder, SmallBytes,
 };
 
-nve_test_support::install_counting_allocator!();
-use nve_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
 
 struct ZeroAllocDirectApp {
     events: Arc<AtomicUsize>,
     completions: Arc<AtomicUsize>,
-    env: Arc<Mutex<Option<NveDirectHostEnv>>>,
+    env: Arc<Mutex<Option<NvDirectHostEnv>>>,
 }
 
 impl RuntimeApp for ZeroAllocDirectApp {
@@ -34,7 +34,7 @@ impl RuntimeApp for ZeroAllocDirectApp {
         false
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         *self.env.lock().expect("env lock") = env;
     }
 
@@ -107,10 +107,10 @@ fn direct_runtime_event_hub_async_slab_and_tick_drain_are_zero_alloc() {
     let hub = DirectEventHub::global();
     let svc = HostServiceId(0x10CC_0001);
     // Prime one non-retained event, one retained slot, and one async slot so global vec capacities are warm.
-    assert_eq!(hub.emit(token, svc, 1, 0, &theme_snapshot), NveModStatus::Ok);
+    assert_eq!(hub.emit(token, svc, 1, 0, &theme_snapshot), NvModStatus::Ok);
     assert_eq!(
-        hub.emit(SurfaceToken::NULL, svc, 2, NVE_DIRECT_EVENT_FLAG_RETAINED, &theme_snapshot),
-        NveModStatus::Ok
+        hub.emit(SurfaceToken::NULL, svc, 2, NV_DIRECT_EVENT_FLAG_RETAINED, &theme_snapshot),
+        NvModStatus::Ok
     );
     let alloc_fn = env.alloc_async_slot.expect("alloc_async_slot");
     // SAFETY: `env` is live and attached to `rt`.
@@ -118,10 +118,10 @@ fn direct_runtime_event_hub_async_slab_and_tick_drain_are_zero_alloc() {
     assert_ne!(prime_req, 0);
     // SAFETY: `theme_snapshot` is valid for 12 bytes during this call.
     unsafe {
-        nve_runtime_direct_async_done(
+        nv_runtime_direct_async_done(
             core::ptr::null_mut(),
             prime_req,
-            NveModStatus::Ok.as_i32(),
+            NvModStatus::Ok.as_i32(),
             theme_snapshot.as_ptr(),
             theme_snapshot.len(),
         );
@@ -137,7 +137,7 @@ fn direct_runtime_event_hub_async_slab_and_tick_drain_are_zero_alloc() {
         let _ = black_box(rt.tick(0.016).expect("event tick"));
         s
     });
-    assert_eq!(st, NveModStatus::Ok);
+    assert_eq!(st, NvModStatus::Ok);
     assert_eq!(
         events.load(Ordering::Relaxed),
         ev_before + 1,
@@ -156,13 +156,13 @@ fn direct_runtime_event_hub_async_slab_and_tick_drain_are_zero_alloc() {
             SurfaceToken::NULL,
             svc,
             2,
-            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
             black_box(&updated_snapshot),
         );
         let _ = black_box(rt.tick(0.016).expect("retained tick"));
         s
     });
-    assert_eq!(ret_st, NveModStatus::Ok);
+    assert_eq!(ret_st, NvModStatus::Ok);
     assert_eq!(
         events.load(Ordering::Relaxed),
         ret_before + 1,
@@ -181,10 +181,10 @@ fn direct_runtime_event_hub_async_slab_and_tick_drain_are_zero_alloc() {
         assert_ne!(req_id, 0);
         // SAFETY: `theme_snapshot` is valid for 12 bytes during this call.
         unsafe {
-            nve_runtime_direct_async_done(
+            nv_runtime_direct_async_done(
                 core::ptr::null_mut(),
                 req_id,
-                NveModStatus::Ok.as_i32(),
+                NvModStatus::Ok.as_i32(),
                 theme_snapshot.as_ptr(),
                 theme_snapshot.len(),
             );

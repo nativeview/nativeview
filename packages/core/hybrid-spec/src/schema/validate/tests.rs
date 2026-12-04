@@ -55,11 +55,11 @@ fn error_of(spec: &HybridFileSpec) -> String {
 }
 
 #[test]
-fn rejects_identifiers_in_the_reserved_nve_binding_namespace() {
-    for reserved in ["_nve_", "_nve_handle", "_NVE_out_err", "_Nve_x"] {
+fn rejects_identifiers_in_the_reserved_nv_binding_namespace() {
+    for reserved in ["_nv_", "_nv_handle", "_NV_out_err", "_Nv_x"] {
         let message = error_of(&spec(reserved, "shape", "x"));
         assert!(
-            message.contains("'_nve_' prefix reserved"),
+            message.contains("'_nv_' prefix reserved"),
             "method {reserved}: {message}"
         );
         let message = error_of(&spec("run", reserved, "x"));
@@ -79,11 +79,11 @@ fn rejects_identifiers_in_the_reserved_nve_binding_namespace() {
 fn allows_names_that_only_resemble_the_reserved_namespace() {
     for allowed in [
         "_foo",
-        "nve_foo",
+        "nv_foo",
         "_nvelope",
-        "nve_",
-        "foo_nve_bar",
-        "__nve_x",
+        "nv_",
+        "foo_nv_bar",
+        "__nv_x",
     ] {
         assert_eq!(
             spec(allowed, allowed, allowed).validate(),
@@ -116,10 +116,10 @@ fn rejects_methods_named_like_vtable_slots() {
 fn rejects_runtime_and_generated_type_names() {
     for name in [
         "HybridCodec",
-        "NveValue",
+        "NvValue",
         "DecodeError",
-        "NveHybridOptI32",
-        "NveHybridAnything",
+        "NvHybridOptI32",
+        "NvHybridAnything",
     ] {
         let mut s = spec("run", "shape", "x");
         s.structs[0].name = name.to_owned();
@@ -161,9 +161,9 @@ fn view_only_slots_are_free_method_names_in_modules() {
 #[test]
 fn reserves_the_generated_item_prefix_in_every_spelling() {
     for name in [
-        "NVE_HYBRID_ABI_VERSION",
-        "NVE_HYBRID_FILE_SCHEMA_HASH",
-        "nve_hybrid_alloc_bytes",
+        "NV_HYBRID_ABI_VERSION",
+        "NV_HYBRID_FILE_SCHEMA_HASH",
+        "nv_hybrid_alloc_bytes",
     ] {
         let mut s = spec("run", "shape", "x");
         s.consts.push(HybridConstSpec {
@@ -248,7 +248,7 @@ fn with_struct(name: &str) -> HybridFileSpec {
 
 #[test]
 fn rejects_type_names_spelling_another_generated_type() {
-    // `NveHybridStatus` (runtime), `NveHybridProbeVTable`, `NveHybridOptShape` (C option of
+    // `NvHybridStatus` (runtime), `NvHybridProbeVTable`, `NvHybridOptShape` (C option of
     // `Shape`), `HybridProbeSpec` / `ProbeClient` / `ProbeHybridClient` / `ProbeHybrid` (bindings
     // of module `Probe`), and `HybridSpec` file types of the default stem.
     for name in [
@@ -266,8 +266,8 @@ fn rejects_type_names_spelling_another_generated_type() {
             "{name}"
         );
     }
-    // `NveHybridRawShape` (Rust carrier of `Shape`) never meets `NveHybridRawShape` (C type of
-    // `RawShape`): Rust spells `RawShape`'s carrier `NveHybridRawRawShape`.
+    // `NvHybridRawShape` (Rust carrier of `Shape`) never meets `NvHybridRawShape` (C type of
+    // `RawShape`): Rust spells `RawShape`'s carrier `NvHybridRawRawShape`.
     for name in ["Options", "RawShape", "RawData", "OptI64", "PanelVTable", "Statuses", "Value"] {
         assert_eq!(with_struct(name).validate(), Ok(()), "{name}");
     }
@@ -295,7 +295,7 @@ fn rejects_generated_names_that_collide_with_each_other() {
     let mut s = with_struct("PanelProps");
     s.views = vec![view("Panel", vec![])];
     assert!(error_of(&s).contains("generated type name 'PanelProps'"));
-    // `NveHybridOptVTable` would be both module `Opt`'s vtable and the C option of struct `VTable`.
+    // `NvHybridOptVTable` would be both module `Opt`'s vtable and the C option of struct `VTable`.
     let mut s = with_struct("VTable");
     s.modules[0].methods[0].params[0].ty =
         HybridType::Optional(Box::new(HybridType::Struct("VTable".to_owned())));
@@ -304,8 +304,8 @@ fn rejects_generated_names_that_collide_with_each_other() {
         trait_name: "OptSpec".to_owned(),
         ..Default::default()
     });
-    assert!(error_of(&s).contains("generated type name 'NveHybridOptVTable'"));
-    // Two different option types on one `NveHybridOpt<Suffix>`: `Option<u32>` and `Option<U32>`
+    assert!(error_of(&s).contains("generated type name 'NvHybridOptVTable'"));
+    // Two different option types on one `NvHybridOpt<Suffix>`: `Option<u32>` and `Option<U32>`
     // (struct `U32`), `Option<point_2d>` and `Option<Point2d>` (both pascal-case to `Point2d`).
     for (first, second, suffix) in [("U32", None, "U32"), ("point_2d", Some("Point2d"), "Point2d")] {
         let mut s = with_struct(first);
@@ -321,7 +321,7 @@ fn rejects_generated_names_that_collide_with_each_other() {
         };
         s.modules[0].methods[0].params = vec![param("a", opt(first)), param("b", other)];
         assert!(
-            error_of(&s).contains(&format!("generated type name 'NveHybridOpt{suffix}'")),
+            error_of(&s).contains(&format!("generated type name 'NvHybridOpt{suffix}'")),
             "{first}: {}",
             error_of(&s)
         );
@@ -352,7 +352,7 @@ fn c_function_options_get_their_c_option_type() {
     let mut clash = s.clone();
     clash.structs[0].name = "OptOther".to_owned();
     clash.modules[0].methods[0].params[0].ty = HybridType::Struct("OptOther".to_owned());
-    assert!(error_of(&clash).contains("generated type name 'NveHybridOptOther'"));
+    assert!(error_of(&clash).contains("generated type name 'NvHybridOptOther'"));
 }
 
 fn fixed(elem: HybridType, len: usize) -> HybridType {

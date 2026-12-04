@@ -1,9 +1,9 @@
-//! **Aether Workspace** + **NVE Studio** — flagship local-first workspace, messaging, and
+//! **Aether Workspace** + **NV Studio** — flagship local-first workspace, messaging, and
 //! live self-editing meta-workbench built on `native-view-engine`.
 //!
-//! Exercises every single NVE primitive (`View`, `Text`, `Pressable`, `ScrollView`, `TextInput`,
-//! `Image`, `SkiaCanvas`) and exports the modular `nve_get_interface` C ABI via
-//! `nve_engine::export_nve_app!` with zero `unsafe`, full Tier-1 hot-patching, and Tier-2 `cdylib`
+//! Exercises every single NV primitive (`View`, `Text`, `Pressable`, `ScrollView`, `TextInput`,
+//! `Image`, `SkiaCanvas`) and exports the modular `nv_get_interface` C ABI via
+//! `nativeview_engine::export_nv_app!` with zero `unsafe`, full Tier-1 hot-patching, and Tier-2 `cdylib`
 //! hot-swap state preservation (preserving every task, message, theme, X-Ray setting, `<Island>`
 //! sandbox state, Live Sync telemetry, and deterministic time-travel snapshot).
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -24,24 +24,24 @@ pub mod state;
 pub mod theme;
 pub mod traits;
 
-/// Studio's web table plugins (`nve-web-html` + canvas), shared by every web host and prerenderer.
+/// Studio's web table plugins (`nativeview-web-html` + canvas), shared by every web host and prerenderer.
 #[cfg(feature = "web")]
-pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
-    nve_web_html_web::register_web_html_systems(registry);
-    nve_accessibility_web::register_accessibility_web_tables(registry);
-    nve_linking_web::register_linking_web_tables(registry);
+pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    nativeview_web_html_web::register_web_html_systems(registry);
+    nativeview_accessibility_web::register_accessibility_web_tables(registry);
+    nativeview_linking_web::register_linking_web_tables(registry);
     registry
-        .register(nve_image_web::ImageWebSystem)
-        .register(nve_canvas_web::CanvasWebSystem::new())
-        .register(nve_text_input_web::TextInputWebSystem::new());
+        .register(nativeview_image_web::ImageWebSystem)
+        .register(nativeview_canvas_web::CanvasWebSystem::new())
+        .register(nativeview_text_input_web::TextInputWebSystem::new());
 }
 pub mod ui;
 pub mod virtual_list;
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::SurfaceId;
-use nve_dioxus::DioxusSurface;
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::DioxusSurface;
 
 pub use assets::{avatar_for_author, build_metrics_sparkline};
 pub use collab::{
@@ -128,7 +128,7 @@ pub(crate) fn build_surface(
 }
 
 /// Creates a `DioxusSurface` bound to both a caller-supplied `WorkspaceState` store and
-/// [`StudioHostServices`] (`nve-clipboard` + `nve-system-env` provider).
+/// [`StudioHostServices`] (`nativeview-clipboard` + `nativeview-system-env` provider).
 pub fn create_surface_with_services(
     surface_id: SurfaceId,
     store: Arc<Mutex<WorkspaceState>>,
@@ -137,11 +137,11 @@ pub fn create_surface_with_services(
     build_surface(surface_id, store, host_services)
 }
 
-// Keep the C ABI export in its own private module so `rustc` places `nve_get_interface` in a
+// Keep the C ABI export in its own private module so `rustc` places `nv_get_interface` in a
 // dedicated CGU. That prevents MSVC `link.exe` LNK2005 duplicate-symbol clashes when workspace
-// crates (such as `nve-web-shell` tests under `cargo test --workspace`) link multiple example
-// `rlib`s simultaneously while `cdylib` builds still export `nve_get_interface`.
+// crates (such as `nativeview-web-shell` tests under `cargo test --workspace`) link multiple example
+// `rlib`s simultaneously while `cdylib` builds still export `nv_get_interface`.
 #[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
 mod cdylib_export {
-    nve_engine::export_nve_app!(super::StudioWorkspaceModule);
+    nativeview_engine::export_nv_app!(super::StudioWorkspaceModule);
 }

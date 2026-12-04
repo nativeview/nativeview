@@ -3,7 +3,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nve_sync::{MaybeSend, MaybeSync, Shared};
+use nativeview_sync::{MaybeSend, MaybeSync, Shared};
 
 /// Wall-clock millisecond source used for HLC timestamps and presence expiration checks.
 pub trait SyncClock: MaybeSend + MaybeSync {

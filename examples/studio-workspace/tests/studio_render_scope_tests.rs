@@ -4,17 +4,17 @@
 
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::collections::BTreeMap;
 
 use common::{MultiBackendHarness, register_studio_tables};
-use nve_abi::{
-    EventBatchBuf, FrameId, NveMapEntry, NvePropsRef, NveValue, SurfaceId, TimestampUs,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, NvMapEntry, NvPropsRef, NvValue, SurfaceId, TimestampUs,
     ROOT_NODE_ID,
 };
-use nve_dioxus::render_probe::RenderProbe;
-use nve_engine::NveApp;
-use nve_system_env::{ColorScheme, ThemeSnapshot};
+use nativeview_dioxus::render_probe::RenderProbe;
+use nativeview_engine::NvApp;
+use nativeview_system_env::{ColorScheme, ThemeSnapshot};
 
 /// Asserts the components rendered by one interaction are exactly `expected` (name, count).
 fn assert_renders(label: &str, renders: BTreeMap<&'static str, u32>, expected: &[(&str, u32)]) {
@@ -98,9 +98,9 @@ fn typing_creating_and_panel_toggles_rerender_only_their_leaves() {
 fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
-    let entries = [NveMapEntry::new("view", NveValue::from_str("stream"))];
+    let entries = [NvMapEntry::new("view", NvValue::from_str("stream"))];
     // SAFETY: `entries` outlives `props`.
-    let props = unsafe { NvePropsRef::from_slice(&entries) };
+    let props = unsafe { NvPropsRef::from_slice(&entries) };
     assert!(module.set_props(props));
     let _ = module.render(FrameId(1));
     let root = module.surface().store().find_by_test_id("workspace-root").expect("workspace-root");
@@ -146,9 +146,9 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
     };
     let raw_theme = theme.to_repr_c_bytes();
     assert!(module.dispatch_direct_event(
-        nve_system_env::NVE_MOD_SYSTEM_ENV_SERVICE_ID,
-        nve_system_env::EVENT_THEME_CHANGED,
-        nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED,
+        nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID,
+        nativeview_system_env::EVENT_THEME_CHANGED,
+        nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED,
         &raw_theme,
     ));
     let _ = module.render(FrameId(3));

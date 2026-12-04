@@ -1,7 +1,7 @@
 //! `key_events` internals: raw node ids and text-like input types.
 
-use nve_engine::ext::input::Disposition;
-use nve_store::NodeId;
+use nativeview_engine::ext::input::Disposition;
+use nativeview_store::NodeId;
 
 use crate::document_host::{KEY_CONSUMED, KEY_UNCONSUMED};
 use crate::key_events::*;
@@ -47,8 +47,8 @@ fn has_active_interceptors_tracks_dynamic_activity_and_default_actions() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    use nve_abi::ValidatedEvent;
-    use nve_engine::ext::input::{DefaultAction, InputInterceptor, KEY_DOWN};
+    use nativeview_abi::ValidatedEvent;
+    use nativeview_engine::ext::input::{DefaultAction, InputInterceptor, KEY_DOWN};
 
     struct ToggleInterceptor(Arc<AtomicBool>);
     impl InputInterceptor<WebKeyContext> for ToggleInterceptor {

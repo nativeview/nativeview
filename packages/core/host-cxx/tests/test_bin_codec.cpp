@@ -1,4 +1,4 @@
-// C++20 suite: BinReader / BinWriter primitives, NveBinValue golden bytes, bounds, fuzz, and
+// C++20 suite: BinReader / BinWriter primitives, NvBinValue golden bytes, bounds, fuzz, and
 // zero-allocation reads (global operator new is counted).
 #include <cmath>
 #include <cstdint>
@@ -11,9 +11,9 @@
 #include <string_view>
 #include <vector>
 
-#include "nve/host/bin_codec.hpp"
-#include "nve/host/hybrid_runtime.hpp"
-#include "nve/host/utf16.hpp"
+#include "nv/host/bin_codec.hpp"
+#include "nv/host/hybrid_runtime.hpp"
+#include "nv/host/utf16.hpp"
 #include "check.h"
 
 static size_t g_allocations = 0;
@@ -26,11 +26,11 @@ void* operator new(size_t n) {
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
 
-using nve::host::BinError;
-using nve::host::BinReader;
-using nve::host::BinTag;
-using nve::host::BinWriter;
-using nve::host::DynamicValue;
+using nv::host::BinError;
+using nv::host::BinReader;
+using nv::host::BinTag;
+using nv::host::BinWriter;
+using nv::host::DynamicValue;
 
 namespace {
 
@@ -223,8 +223,8 @@ std::vector<uint8_t> nested_arrays(uint32_t depth) {
 }
 
 void test_depth_limit() {
-  CHECK(BinReader::validate(nested_arrays(nve::host::kBinValueMaxDepth)) == BinError::None);
-  CHECK(BinReader::validate(nested_arrays(nve::host::kBinValueMaxDepth + 1)) == BinError::MaxDepth);
+  CHECK(BinReader::validate(nested_arrays(nv::host::kBinValueMaxDepth)) == BinError::None);
+  CHECK(BinReader::validate(nested_arrays(nv::host::kBinValueMaxDepth + 1)) == BinError::MaxDepth);
 }
 
 void test_skip_and_raw() {
@@ -283,9 +283,9 @@ void test_dynamic_value() {
   CHECK(v.has_value() && v->tag() == BinTag::Map);
   CHECK(!DynamicValue::from_bytes(std::span<const uint8_t>(golden.data(), 10)).has_value());
   CHECK(!DynamicValue::from_bytes({}).has_value());
-  CHECK(nve::host::check_schema(nve::host::Key64{1}, nve::host::Key64{1}) == nve::host::HybridStatus::Ok);
-  CHECK(nve::host::check_schema(nve::host::Key64{1}, nve::host::Key64{2}) == nve::host::HybridStatus::SchemaMismatch);
-  CHECK(static_cast<int32_t>(nve::host::HostStatus::InternalError) == -8);
+  CHECK(nv::host::check_schema(nv::host::Key64{1}, nv::host::Key64{1}) == nv::host::HybridStatus::Ok);
+  CHECK(nv::host::check_schema(nv::host::Key64{1}, nv::host::Key64{2}) == nv::host::HybridStatus::SchemaMismatch);
+  CHECK(static_cast<int32_t>(nv::host::HostStatus::InternalError) == -8);
 }
 
 void test_container_limit_is_enforced() {
@@ -352,40 +352,40 @@ void test_checked_values_and_error_names() {
   BinReader checked(bad);
   const DynamicValue rejected = DynamicValue::read(checked);
   CHECK(rejected.is_null() && checked.error() == BinError::InvalidUtf8);
-  CHECK(std::string_view(nve::host::to_string(BinError::TrailingBytes)) == "TrailingBytes");
-  CHECK(std::string_view(nve::host::to_string(BinError::None)) == "None");
+  CHECK(std::string_view(nv::host::to_string(BinError::TrailingBytes)) == "TrailingBytes");
+  CHECK(std::string_view(nv::host::to_string(BinError::None)) == "None");
 }
 
 void test_utf16_round_trips_and_rejects_lone_surrogates() {
   const std::u16string all = u"a\u00E9\u20AC\U0001F600";
-  const std::optional<std::string> utf8 = nve::host::utf16_to_utf8(all);
+  const std::optional<std::string> utf8 = nv::host::utf16_to_utf8(all);
   CHECK(utf8.has_value() && *utf8 == "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
-  CHECK(nve::host::utf8_to_utf16(*utf8) == all);
+  CHECK(nv::host::utf8_to_utf16(*utf8) == all);
   // Embedded NUL survives (Modified UTF-8 would turn it into `C0 80`).
   const std::u16string nul(u"a\0b", 3);
-  CHECK(nve::host::utf16_to_utf8(nul) == std::string("a\0b", 3));
-  CHECK(!nve::host::utf16_to_utf8(std::u16string(1, char16_t{0xD800})).has_value());
-  CHECK(!nve::host::utf16_to_utf8(std::u16string(1, char16_t{0xDC00})).has_value());
-  CHECK(!nve::host::utf16_to_utf8(std::u16string{char16_t{0xD800}, u'x'}).has_value());
-  CHECK(!nve::host::utf8_to_utf16("\xED\xA0\x80").has_value());
-  CHECK(!nve::host::utf8_to_utf16("\xFF").has_value());
-  CHECK(nve::host::utf8_to_utf16("").has_value());
+  CHECK(nv::host::utf16_to_utf8(nul) == std::string("a\0b", 3));
+  CHECK(!nv::host::utf16_to_utf8(std::u16string(1, char16_t{0xD800})).has_value());
+  CHECK(!nv::host::utf16_to_utf8(std::u16string(1, char16_t{0xDC00})).has_value());
+  CHECK(!nv::host::utf16_to_utf8(std::u16string{char16_t{0xD800}, u'x'}).has_value());
+  CHECK(!nv::host::utf8_to_utf16("\xED\xA0\x80").has_value());
+  CHECK(!nv::host::utf8_to_utf16("\xFF").has_value());
+  CHECK(nv::host::utf8_to_utf16("").has_value());
 #if defined(_WIN32)
-  const std::wstring w_all = nve::host::wstring_from_utf16(all);
-  CHECK(nve::host::wstring_to_utf8(w_all) == *utf8);
-  CHECK(nve::host::wstring_to_utf8_or_empty(w_all) == *utf8);
-  CHECK(nve::host::utf8_to_wstring(*utf8) == w_all);
-  CHECK(nve::host::utf8_to_wstring_lossy(*utf8) == w_all);
-  CHECK(nve::host::utf8_to_wstring_lossy("\xFF") == L"\uFFFD");
-  CHECK(!nve::host::utf8_to_wstring("\xFF").has_value());
+  const std::wstring w_all = nv::host::wstring_from_utf16(all);
+  CHECK(nv::host::wstring_to_utf8(w_all) == *utf8);
+  CHECK(nv::host::wstring_to_utf8_or_empty(w_all) == *utf8);
+  CHECK(nv::host::utf8_to_wstring(*utf8) == w_all);
+  CHECK(nv::host::utf8_to_wstring_lossy(*utf8) == w_all);
+  CHECK(nv::host::utf8_to_wstring_lossy("\xFF") == L"\uFFFD");
+  CHECK(!nv::host::utf8_to_wstring("\xFF").has_value());
   const std::wstring lone_surrogate(1u, static_cast<wchar_t>(0xD800u));
-  CHECK(!nve::host::wstring_to_utf8(lone_surrogate).has_value());
-  CHECK(nve::host::wstring_to_utf8_or_empty(lone_surrogate).empty());
+  CHECK(!nv::host::wstring_to_utf8(lone_surrogate).has_value());
+  CHECK(nv::host::wstring_to_utf8_or_empty(lone_surrogate).empty());
 #endif
 }
 
 void test_utf16_lossy_replaces_maximal_subparts() {
-  using nve::host::utf8_to_utf16_lossy;
+  using nv::host::utf8_to_utf16_lossy;
   CHECK(utf8_to_utf16_lossy("bad \xF0\x9F\x98\x80") == u"bad \U0001F600");
   CHECK(utf8_to_utf16_lossy("").empty());
   CHECK(utf8_to_utf16_lossy("\xFF") == u"\uFFFD");
@@ -410,8 +410,8 @@ void test_utf16_lossy_replaces_maximal_subparts() {
       ch = static_cast<char>((seed & 1u) != 0 ? 0x80u | (seed >> 8 & 0x7Fu) : seed >> 8);
     }
     const std::u16string lossy = utf8_to_utf16_lossy(s);
-    CHECK(nve::host::utf16_to_utf8(lossy).has_value());
-    const std::optional<std::u16string> strict = nve::host::utf8_to_utf16(s);
+    CHECK(nv::host::utf16_to_utf8(lossy).has_value());
+    const std::optional<std::u16string> strict = nv::host::utf8_to_utf16(s);
     if (strict) CHECK(*strict == lossy);
     if (!strict) CHECK(lossy.find(u'\uFFFD') != std::u16string::npos);
   }
@@ -587,9 +587,9 @@ int main() {
   test_utf16_round_trips_and_rejects_lone_surrogates();
   test_utf16_lossy_replaces_maximal_subparts();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_bin_codec_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_bin_codec_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_bin_codec_test: ok\n");
+  printf("nv_host_bin_codec_test: ok\n");
   return 0;
 }

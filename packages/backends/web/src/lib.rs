@@ -1,7 +1,7 @@
 //! Unified Web DOM / WASM / SSR / Hydration [`StoreBackend`] over `NodeStore` word tables and
 //! [`WebTableRegistry`].
 //!
-//! `nve-backend-web` has **zero dependencies** on optional capability modules (`svg`, `canvas`,
+//! `nativeview-backend-web` has **zero dependencies** on optional capability modules (`svg`, `canvas`,
 //! `blur`, `webview`, `video`, `camera`, `web-element`, `web-html`). Every capability registers a
 //! [`WebTableSystem`] onto [`WebBackend::register_table_system`], covering live `wasm32` DOM,
 //! SSR, streaming SSR, and hydration uniformly.
@@ -54,18 +54,18 @@ use std::rc::Rc;
 pub type RenderCallback = Rc<dyn Fn()>;
 
 #[cfg(target_arch = "wasm32")]
-use nve_abi::hash::HashMap;
+use nativeview_abi::hash::HashMap;
 #[cfg(target_arch = "wasm32")]
-use nve_abi::NodeId;
-use nve_abi::{EventBatchBuf, SurfaceId};
-use nve_tables::keyboard::KeyboardInsets;
-use nve_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::NodeId;
+use nativeview_abi::{EventBatchBuf, SurfaceId};
+use nativeview_tables::keyboard::KeyboardInsets;
+use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, NodeStore};
 
 pub use aria::{visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS};
 pub use css::{
     canonical_f32_bits, write_compositor_css, write_store_node_css, write_store_node_css_scoped,
-    CssClassNaming, NVE_BASE_RESET_CSS,
+    CssClassNaming, NV_BASE_RESET_CSS,
 };
 pub use document_host::scope as id_scope;
 pub use event_replay::{
@@ -73,12 +73,12 @@ pub use event_replay::{
     CapturedPreHydrationEvent, ReplayScope, REPLAY_SCRIPT_MAX_BYTES,
 };
 
-/// DOM id of a page's root NVE mount (`<div id="app">`): SSR documents, streaming shells and
+/// DOM id of a page's root NV mount (`<div id="app">`): SSR documents, streaming shells and
 /// snapshot pages render into it. Islands mount into their own ids.
 pub const PAGE_MOUNT_ID: &str = "app";
-pub use nve_engine::drag::{
+pub use nativeview_engine::drag::{
     data_transfer_matches_accept, diff_drag_enter_leave, parse_uri_list, DragNodeMeta,
-    DroppedFileLru, MAX_DROPPED_FILES, NVE_INTERNAL_DRAG_MIME,
+    DroppedFileLru, MAX_DROPPED_FILES, NV_INTERNAL_DRAG_MIME,
 };
 pub use events::{
     find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
@@ -123,7 +123,7 @@ pub use snapshot::{
 #[cfg(feature = "ssr")]
 pub use ssg::{
     inject_ssg_into_shell_html, inject_ssg_with_scripts_into_shell_html,
-    prerender_nve_app_frame0, WebSsgDocumentOptions,
+    prerender_nv_app_frame0, WebSsgDocumentOptions,
 };
 #[cfg(feature = "ssr")]
 pub use ssr::{SsrDocumentOptions, SsrOutput};
@@ -136,9 +136,9 @@ pub use streaming::{
     format_light_dom_slot_chunk, sanitize_stream_slot_id, scoped_slot_hiding_css,
     slot_placeholder_html, stream_slot_name, streaming_http_headers, write_document_head,
     write_shared_styles, FormActionResponse, StreamingDocumentOptions, StreamingError,
-    StreamingMode, StreamingSsrSession, DEFAULT_MAX_LIVE_UPDATES, NVE_LIVE_SINK_IFRAME_HTML,
-    NVE_LIVE_SINK_IFRAME_NAME, NVE_STREAM_END_TRAILER, NVE_STREAM_KEEPALIVE_COMMENT,
-    NVE_STREAM_SLOT_PREFIX,
+    StreamingMode, StreamingSsrSession, DEFAULT_MAX_LIVE_UPDATES, NV_LIVE_SINK_IFRAME_HTML,
+    NV_LIVE_SINK_IFRAME_NAME, NV_STREAM_END_TRAILER, NV_STREAM_KEEPALIVE_COMMENT,
+    NV_STREAM_SLOT_PREFIX,
 };
 pub use stylesheet::{ResolvedNodeStyle, StyleSheetCache, MAX_DYNAMIC_RULES};
 pub use table_system::{
@@ -178,13 +178,13 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) dropped_files: Rc<RefCell<nve_engine::drag::DroppedFileLru<web_sys::File>>>,
+    pub(crate) dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_event_bridges: native_events::NativeEventBridges,
     #[cfg(target_arch = "wasm32")]
     pub(crate) visual_viewport_tracker: Option<visual_viewport::VisualViewportTracker>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) created_scratch: nve_abi::hash::HashSet<NodeId>,
+    pub(crate) created_scratch: nativeview_abi::hash::HashSet<NodeId>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) retagged_scratch: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
@@ -196,11 +196,11 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_roving_focus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) focus_anchor: nve_engine::FocusAnchor,
+    pub(crate) focus_anchor: nativeview_engine::FocusAnchor,
     #[cfg(target_arch = "wasm32")]
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) last_input_modality: nve_tables::FocusModality,
+    pub(crate) last_input_modality: nativeview_tables::FocusModality,
     #[cfg(target_arch = "wasm32")]
     pub(crate) programmatic_scroll_guard: Rc<RefCell<HashMap<NodeId, (i32, i32)>>>,
     #[cfg(target_arch = "wasm32")]
@@ -285,13 +285,13 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]
-            dropped_files: Rc::new(RefCell::new(nve_engine::drag::DroppedFileLru::new())),
+            dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")]
             native_event_bridges: native_events::NativeEventBridges::default(),
             #[cfg(target_arch = "wasm32")]
             visual_viewport_tracker: None,
             #[cfg(target_arch = "wasm32")]
-            created_scratch: nve_abi::hash::HashSet::default(),
+            created_scratch: nativeview_abi::hash::HashSet::default(),
             #[cfg(target_arch = "wasm32")]
             retagged_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -303,11 +303,11 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")]
             pending_roving_focus: Vec::new(),
             #[cfg(target_arch = "wasm32")]
-            focus_anchor: nve_engine::FocusAnchor::default(),
+            focus_anchor: nativeview_engine::FocusAnchor::default(),
             #[cfg(target_arch = "wasm32")]
             focus_dfs_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")]
-            last_input_modality: nve_tables::FocusModality::Pointer,
+            last_input_modality: nativeview_tables::FocusModality::Pointer,
             #[cfg(target_arch = "wasm32")]
             programmatic_scroll_guard: Rc::new(RefCell::new(HashMap::default())),
             #[cfg(target_arch = "wasm32")]
@@ -448,7 +448,7 @@ impl WebBackend {
             }
         }
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
-            if store.is_live(id) && (fx & !(nve_abi::table::effect::COMPOSITE | nve_abi::table::effect::SEMANTICS)) != 0 {
+            if store.is_live(id) && (fx & !(nativeview_abi::table::effect::COMPOSITE | nativeview_abi::table::effect::SEMANTICS)) != 0 {
                 let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
             }
         }

@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use crate::{
-    ByteLen, DecodeError, EventBatchBuf, NodeId, NveBufferSlice, NveEventBatch, SurfaceId,
+    ByteLen, DecodeError, EventBatchBuf, NodeId, NvBufferSlice, NvEventBatch, SurfaceId,
     TimestampUs, ValidatedEvents,
 };
 
@@ -10,19 +10,19 @@ use super::*;
 #[test]
 fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
     let valid_u8 = [1u8, 2, 3, 4];
-    let valid_val = NveValue::i64(42);
-    let valid_entry = NveMapEntry::new("ok", NveValue::bool(true));
+    let valid_val = NvValue::i64(42);
+    let valid_entry = NvMapEntry::new("ok", NvValue::bool(true));
     let mut valid_buf = EventBatchBuf::new();
     valid_buf.push_press(SurfaceId::ROOT, NodeId::new(2, 0), TimestampUs(3), 4.0, 5.0);
 
     // SAFETY: Adversarial boundary test — every FFI view method validates null, alignment, and
     // `isize::MAX` overflow before constructing any Rust slice, and valid stack buffers outlive all refs.
     unsafe {
-        // 1. NveStrSlice: EMPTY (null, 0) succeeds; (null, >0) and (>isize::MAX) rejected.
-        assert_eq!(NveStrSlice::EMPTY.try_as_bytes(), Some(&[][..]));
-        assert_eq!(NveStrSlice::EMPTY.as_str(), Ok(""));
+        // 1. NvStrSlice: EMPTY (null, 0) succeeds; (null, >0) and (>isize::MAX) rejected.
+        assert_eq!(NvStrSlice::EMPTY.try_as_bytes(), Some(&[][..]));
+        assert_eq!(NvStrSlice::EMPTY.as_str(), Ok(""));
 
-        let null_str = NveStrSlice {
+        let null_str = NvStrSlice {
             ptr: std::ptr::null(),
             len: 4,
         };
@@ -30,7 +30,7 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
         assert!(null_str.as_bytes().is_empty());
         assert_eq!(null_str.as_str(), Err(DecodeError::Truncated));
 
-        let huge_str = NveStrSlice {
+        let huge_str = NvStrSlice {
             ptr: valid_u8.as_ptr(),
             len: usize::MAX,
         };
@@ -38,13 +38,13 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
         assert!(huge_str.as_bytes().is_empty());
         assert_eq!(huge_str.as_str(), Err(DecodeError::Truncated));
 
-        let just_over_isize_str = NveStrSlice {
+        let just_over_isize_str = NvStrSlice {
             ptr: valid_u8.as_ptr(),
             len: (isize::MAX as usize) + 1,
         };
         assert_eq!(just_over_isize_str.try_as_bytes(), None);
 
-        let v_bad_str = NveValue::str(null_str);
+        let v_bad_str = NvValue::str(null_str);
         assert_eq!(v_bad_str.as_ref().as_str(), None);
         #[cfg(feature = "wire")]
         assert_eq!(
@@ -52,11 +52,11 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
             Err(DecodeError::Truncated)
         );
 
-        // 2. NveValue::Bytes: (null, 0) valid empty; (null, >0) and usize::MAX rejected.
-        let v_empty_bytes = NveValue::bytes(NveBufferSlice::EMPTY);
+        // 2. NvValue::Bytes: (null, 0) valid empty; (null, >0) and usize::MAX rejected.
+        let v_empty_bytes = NvValue::bytes(NvBufferSlice::EMPTY);
         assert_eq!(v_empty_bytes.as_ref().as_bytes(), Some(&[][..]));
 
-        let v_null_bytes = NveValue::bytes(NveBufferSlice {
+        let v_null_bytes = NvValue::bytes(NvBufferSlice {
             ptr: std::ptr::null(),
             len: 8,
         });
@@ -67,7 +67,7 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
             Err(DecodeError::Truncated)
         );
 
-        let v_huge_bytes = NveValue::bytes(NveBufferSlice {
+        let v_huge_bytes = NvValue::bytes(NvBufferSlice {
             ptr: valid_u8.as_ptr(),
             len: usize::MAX,
         });
@@ -78,11 +78,11 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
             Err(DecodeError::Truncated)
         );
 
-        // 3. NveValue::Array: null+len>0, misaligned (0x1), and overflowing len rejected.
-        let v_empty_arr = NveValue {
-            tag: NveValueTag::Array as u32,
-            data: NveValueData {
-                array_val: NveValueArray {
+        // 3. NvValue::Array: null+len>0, misaligned (0x1), and overflowing len rejected.
+        let v_empty_arr = NvValue {
+            tag: NvValueTag::Array as u32,
+            data: NvValueData {
+                array_val: NvValueArray {
                     ptr: std::ptr::null(),
                     len: 0,
                 },
@@ -91,31 +91,31 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
         assert_eq!(v_empty_arr.as_ref().as_array().map(|a| a.len()), Some(0));
 
         let hostile_arrays = [
-            NveValueArray {
+            NvValueArray {
                 ptr: std::ptr::null(),
                 len: 1,
             },
-            NveValueArray {
+            NvValueArray {
                 ptr: std::ptr::without_provenance(1),
                 len: 1,
             },
-            NveValueArray {
+            NvValueArray {
                 ptr: std::ptr::without_provenance(1),
                 len: 0,
             },
-            NveValueArray {
-                ptr: &valid_val as *const NveValue,
+            NvValueArray {
+                ptr: &valid_val as *const NvValue,
                 len: usize::MAX,
             },
-            NveValueArray {
-                ptr: &valid_val as *const NveValue,
-                len: (isize::MAX as usize) / size_of::<NveValue>() + 1,
+            NvValueArray {
+                ptr: &valid_val as *const NvValue,
+                len: (isize::MAX as usize) / size_of::<NvValue>() + 1,
             },
         ];
         for arr in hostile_arrays {
-            let v = NveValue {
-                tag: NveValueTag::Array as u32,
-                data: NveValueData { array_val: arr },
+            let v = NvValue {
+                tag: NvValueTag::Array as u32,
+                data: NvValueData { array_val: arr },
             };
             assert!(v.as_ref().as_array().is_none());
             #[cfg(feature = "wire")]
@@ -125,33 +125,33 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
             );
         }
 
-        // 4. NveValue::Map and NveMapRef::from_raw_parts: null+len>0, misaligned (0x1), overflow.
+        // 4. NvValue::Map and NvMapRef::from_raw_parts: null+len>0, misaligned (0x1), overflow.
         let hostile_maps = [
-            NveValueMap {
+            NvValueMap {
                 ptr: std::ptr::null(),
                 len: 1,
             },
-            NveValueMap {
+            NvValueMap {
                 ptr: std::ptr::without_provenance(1),
                 len: 1,
             },
-            NveValueMap {
+            NvValueMap {
                 ptr: std::ptr::without_provenance(1),
                 len: 0,
             },
-            NveValueMap {
-                ptr: &valid_entry as *const NveMapEntry,
+            NvValueMap {
+                ptr: &valid_entry as *const NvMapEntry,
                 len: usize::MAX,
             },
-            NveValueMap {
-                ptr: &valid_entry as *const NveMapEntry,
-                len: (isize::MAX as usize) / size_of::<NveMapEntry>() + 1,
+            NvValueMap {
+                ptr: &valid_entry as *const NvMapEntry,
+                len: (isize::MAX as usize) / size_of::<NvMapEntry>() + 1,
             },
         ];
         for map in hostile_maps {
-            let v = NveValue {
-                tag: NveValueTag::Map as u32,
-                data: NveValueData { map_val: map },
+            let v = NvValue {
+                tag: NvValueTag::Map as u32,
+                data: NvValueData { map_val: map },
             };
             assert!(v.as_ref().as_map().is_none());
             #[cfg(feature = "wire")]
@@ -161,27 +161,27 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
             );
         }
 
-        assert!(NveMapRef::try_from_raw_parts(std::ptr::null(), 0).is_some());
-        assert!(NveMapRef::try_from_raw_parts(std::ptr::null(), 1).is_none());
-        assert!(NveMapRef::try_from_raw_parts(std::ptr::without_provenance(1), 1).is_none());
-        assert!(NveMapRef::from_raw_parts(std::ptr::without_provenance(1), 1).is_empty());
+        assert!(NvMapRef::try_from_raw_parts(std::ptr::null(), 0).is_some());
+        assert!(NvMapRef::try_from_raw_parts(std::ptr::null(), 1).is_none());
+        assert!(NvMapRef::try_from_raw_parts(std::ptr::without_provenance(1), 1).is_none());
+        assert!(NvMapRef::from_raw_parts(std::ptr::without_provenance(1), 1).is_empty());
 
         // Corrupt map entry key (null ptr with len > 0) must not match empty key "".
-        let bad_key_entries = [NveMapEntry {
+        let bad_key_entries = [NvMapEntry {
             key: null_str,
-            value: NveValue::i64(99),
+            value: NvValue::i64(99),
         }];
-        let map_ref = NveMapRef::from_slice(&bad_key_entries);
+        let map_ref = NvMapRef::from_slice(&bad_key_entries);
         assert!(map_ref.get("").is_none());
         assert_eq!(map_ref.iter().count(), 0);
 
-        // 5. NveEventBatch / ValidatedEvents: null+count>0 rejected cleanly.
+        // 5. NvEventBatch / ValidatedEvents: null+count>0 rejected cleanly.
         assert_eq!(
-            ValidatedEvents::try_from_raw(NveEventBatch::EMPTY)
+            ValidatedEvents::try_from_raw(NvEventBatch::EMPTY)
                 .map(|b| b.len()),
             Ok(0)
         );
-        let null_batch = NveEventBatch {
+        let null_batch = NvEventBatch {
             events: std::ptr::null(),
             bytes: std::ptr::null(),
             event_count: 2,
@@ -200,14 +200,14 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
 
 
 #[test]
-fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {
+fn debug_nv_value_ref_caps_recursion_depth_and_byte_preview() {
     use std::mem::MaybeUninit;
 
     // 1. Byte preview: <= 64 bytes print in full; > 64 bytes truncate to 64 + total count.
     let small: Vec<u8> = (0..64u8).collect();
     let large: Vec<u8> = (0..200u8).collect();
-    let v_small = NveValue::from_bytes(&small);
-    let v_large = NveValue::from_bytes(&large);
+    let v_small = NvValue::from_bytes(&small);
+    let v_large = NvValue::from_bytes(&large);
     // SAFETY: Stack buffers outlive the borrowed refs.
     unsafe {
         let s_small = format!("{:?}", v_small.as_ref());
@@ -225,8 +225,8 @@ fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {
     let mut utf8_boundary = "a".repeat(62);
     utf8_boundary.push('🚀'); // 4-byte UTF-8 sequence straddling byte 64 (bytes 62..66)
     utf8_boundary.push_str("tail-marker");
-    let v_small_str = NveValue::from_str(&small_str);
-    let v_utf8_str = NveValue::from_str(&utf8_boundary);
+    let v_small_str = NvValue::from_str(&small_str);
+    let v_utf8_str = NvValue::from_str(&utf8_boundary);
     // SAFETY: Stack strings outlive the borrowed refs.
     unsafe {
         let f_small = format!("{:?}", v_small_str.as_ref());
@@ -241,11 +241,11 @@ fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {
         assert!(!f_utf8.contains("tail-marker"), "omits tail past cap: {f_utf8}");
 
         // 1c. Map key preview: > 64-byte UTF-8 keys also truncate on a UTF-8 char boundary.
-        let long_key_entries = [NveMapEntry::new(&utf8_boundary, NveValue::i64(1))];
-        let v_long_key_map = NveValue {
-            tag: NveValueTag::Map as u32,
-            data: NveValueData {
-                map_val: NveValueMap {
+        let long_key_entries = [NvMapEntry::new(&utf8_boundary, NvValue::i64(1))];
+        let v_long_key_map = NvValue {
+            tag: NvValueTag::Map as u32,
+            data: NvValueData {
+                map_val: NvValueMap {
                     ptr: long_key_entries.as_ptr(),
                     len: long_key_entries.len(),
                 },
@@ -263,42 +263,42 @@ fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {
 
     // 2. Deeply nested Array (20 levels) caps at depth 16 and prints `[...]`.
     // Construct through raw pointers derived from `MaybeUninit::as_mut_ptr` (no `&` before writes finish).
-    let mut arr_nodes = MaybeUninit::<[NveValue; 21]>::uninit();
-    let arr_base = arr_nodes.as_mut_ptr().cast::<NveValue>();
+    let mut arr_nodes = MaybeUninit::<[NvValue; 21]>::uninit();
+    let arr_base = arr_nodes.as_mut_ptr().cast::<NvValue>();
     // SAFETY: Every pointer stays within `arr_nodes` (stationary on the stack during formatting)
     // and all elements are initialized before any shared reference is formed.
     let s_arr = unsafe {
-        arr_base.add(20).write(NveValue::i64(999));
+        arr_base.add(20).write(NvValue::i64(999));
         for i in (0..20).rev() {
-            arr_base.add(i).write(NveValue {
-                tag: NveValueTag::Array as u32,
-                data: NveValueData {
-                    array_val: NveValueArray {
+            arr_base.add(i).write(NvValue {
+                tag: NvValueTag::Array as u32,
+                data: NvValueData {
+                    array_val: NvValueArray {
                         ptr: arr_base.add(i + 1).cast_const(),
                         len: 1,
                     },
                 },
             });
         }
-        format!("{:?}", NveValueRef::from_raw(&*arr_base))
+        format!("{:?}", NvValueRef::from_raw(&*arr_base))
     };
     assert!(s_arr.contains("[...]"), "array depth capped at 16: {s_arr}");
     assert!(!s_arr.contains("999"), "leaf beyond depth 16 is omitted: {s_arr}");
 
     // 3. Deeply nested Map (20 levels) caps at depth 16 and prints `{...}`.
-    let mut map_entries = MaybeUninit::<[NveMapEntry; 20]>::uninit();
-    let map_base = map_entries.as_mut_ptr().cast::<NveMapEntry>();
+    let mut map_entries = MaybeUninit::<[NvMapEntry; 20]>::uninit();
+    let map_base = map_entries.as_mut_ptr().cast::<NvMapEntry>();
     // SAFETY: Every pointer stays within `map_entries` (stationary on the stack during formatting)
     // and all entries are initialized before any shared reference is formed.
     let s_map = unsafe {
-        map_base.add(19).write(NveMapEntry::new("k", NveValue::i64(777)));
+        map_base.add(19).write(NvMapEntry::new("k", NvValue::i64(777)));
         for i in (0..19).rev() {
-            map_base.add(i).write(NveMapEntry::new(
+            map_base.add(i).write(NvMapEntry::new(
                 "k",
-                NveValue {
-                    tag: NveValueTag::Map as u32,
-                    data: NveValueData {
-                        map_val: NveValueMap {
+                NvValue {
+                    tag: NvValueTag::Map as u32,
+                    data: NvValueData {
+                        map_val: NvValueMap {
                             ptr: map_base.add(i + 1).cast_const(),
                             len: 1,
                         },
@@ -306,10 +306,10 @@ fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {
                 },
             ));
         }
-        let root_map = NveValue {
-            tag: NveValueTag::Map as u32,
-            data: NveValueData {
-                map_val: NveValueMap {
+        let root_map = NvValue {
+            tag: NvValueTag::Map as u32,
+            data: NvValueData {
+                map_val: NvValueMap {
                     ptr: map_base.cast_const(),
                     len: 1,
                 },
@@ -321,66 +321,66 @@ fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {
     assert!(!s_map.contains("777"), "leaf beyond depth 16 is omitted: {s_map}");
 
     // 4. Cyclic self-referential Array terminates cleanly without stack overflow or Stacked Borrows UB.
-    let mut cyclic = MaybeUninit::<NveValue>::uninit();
+    let mut cyclic = MaybeUninit::<NvValue>::uninit();
     let cyclic_ptr = cyclic.as_mut_ptr();
     // SAFETY: Self-pointer uses the raw `as_mut_ptr()` provenance; shared reference is created only after write.
     let s_cyc = unsafe {
-        cyclic_ptr.write(NveValue {
-            tag: NveValueTag::Array as u32,
-            data: NveValueData {
-                array_val: NveValueArray {
+        cyclic_ptr.write(NvValue {
+            tag: NvValueTag::Array as u32,
+            data: NvValueData {
+                array_val: NvValueArray {
                     ptr: cyclic_ptr.cast_const(),
                     len: 1,
                 },
             },
         });
-        format!("{:?}", NveValueRef::from_raw(&*cyclic_ptr))
+        format!("{:?}", NvValueRef::from_raw(&*cyclic_ptr))
     };
     assert!(s_cyc.contains("[...]"), "cyclic value terminates at depth cap: {s_cyc}");
 
     // 5. 4-element branching cycle `[&c, &c, &c, &c]` (4^16 = 4.29B without a global item budget)
     //    finishes instantaneously with strictly bounded output.
-    let mut branch_cycle = MaybeUninit::<[NveValue; 4]>::uninit();
-    let branch_base = branch_cycle.as_mut_ptr().cast::<NveValue>();
+    let mut branch_cycle = MaybeUninit::<[NvValue; 4]>::uninit();
+    let branch_base = branch_cycle.as_mut_ptr().cast::<NvValue>();
     // SAFETY: All 4 elements point to the stationary `branch_cycle` slice via raw pointer provenance.
     let s_branch = unsafe {
         for i in 0..4 {
-            branch_base.add(i).write(NveValue {
-                tag: NveValueTag::Array as u32,
-                data: NveValueData {
-                    array_val: NveValueArray {
+            branch_base.add(i).write(NvValue {
+                tag: NvValueTag::Array as u32,
+                data: NvValueData {
+                    array_val: NvValueArray {
                         ptr: branch_base.cast_const(),
                         len: 4,
                     },
                 },
             });
         }
-        format!("{:?}", NveValueRef::from_raw(&*branch_base))
+        format!("{:?}", NvValueRef::from_raw(&*branch_base))
     };
     assert!(s_branch.contains("(+") && s_branch.contains("more)"), "budget truncates branching cycle: {s_branch}");
     assert!(s_branch.len() < 8192, "branching cycle output stays bounded (got {} bytes)", s_branch.len());
 
     // 6. Wide Array and wide Map cap printed entries per container with `.. (+N more)`.
-    let wide_elems: Vec<NveValue> = (0..50i64).map(NveValue::i64).collect();
-    let wide_arr = NveValue {
-        tag: NveValueTag::Array as u32,
-        data: NveValueData {
-            array_val: NveValueArray {
+    let wide_elems: Vec<NvValue> = (0..50i64).map(NvValue::i64).collect();
+    let wide_arr = NvValue {
+        tag: NvValueTag::Array as u32,
+        data: NvValueData {
+            array_val: NvValueArray {
                 ptr: wide_elems.as_ptr(),
                 len: wide_elems.len(),
             },
         },
     };
     let map_keys: Vec<String> = (0..50).map(|i| format!("k{i}")).collect();
-    let wide_entries: Vec<NveMapEntry> = map_keys
+    let wide_entries: Vec<NvMapEntry> = map_keys
         .iter()
         .enumerate()
-        .map(|(i, k)| NveMapEntry::new(k, NveValue::i64(i as i64)))
+        .map(|(i, k)| NvMapEntry::new(k, NvValue::i64(i as i64)))
         .collect();
-    let wide_map = NveValue {
-        tag: NveValueTag::Map as u32,
-        data: NveValueData {
-            map_val: NveValueMap {
+    let wide_map = NvValue {
+        tag: NvValueTag::Map as u32,
+        data: NvValueData {
+            map_val: NvValueMap {
                 ptr: wide_entries.as_ptr(),
                 len: wide_entries.len(),
             },

@@ -3,9 +3,9 @@
 //! and the close-request owner the runtime publishes as scene facts, the overlay box test of the
 //! pointer-down policy ([`super::top_layer_press`]), and the published ABI item.
 
-use nve_abi::{ColorRgba, NveOverlayFlags, NveOverlayItem};
-use nve_store::NodeId;
-use nve_tables::tables::{OverlayLayer, OverlayPlacement};
+use nativeview_abi::{ColorRgba, NvOverlayFlags, NvOverlayItem};
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{OverlayLayer, OverlayPlacement};
 
 /// Reconciled viewport-space geometry and layer metadata for one open top-layer `Overlay`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,14 +58,14 @@ impl ResolvedOverlay {
             && y <= self.origin_y + self.height
     }
 
-    /// The `NveOverlayItem` the runtime publishes for this overlay (`NveSceneView::overlays`).
-    pub fn overlay_item(&self) -> NveOverlayItem {
-        let mut flags = NveOverlayFlags::NONE;
-        flags.set(NveOverlayFlags::MODAL, self.is_modal);
-        flags.set(NveOverlayFlags::BACKDROP_SCRIM, self.has_backdrop_scrim);
-        flags.set(NveOverlayFlags::LIGHT_DISMISS, self.light_dismiss);
-        flags.set(NveOverlayFlags::CLOSE_ON_ESCAPE, self.close_on_escape);
-        NveOverlayItem {
+    /// The `NvOverlayItem` the runtime publishes for this overlay (`NvSceneView::overlays`).
+    pub fn overlay_item(&self) -> NvOverlayItem {
+        let mut flags = NvOverlayFlags::NONE;
+        flags.set(NvOverlayFlags::MODAL, self.is_modal);
+        flags.set(NvOverlayFlags::BACKDROP_SCRIM, self.has_backdrop_scrim);
+        flags.set(NvOverlayFlags::LIGHT_DISMISS, self.light_dismiss);
+        flags.set(NvOverlayFlags::CLOSE_ON_ESCAPE, self.close_on_escape);
+        NvOverlayItem {
             node_id: self.node,
             x: self.origin_x,
             y: self.origin_y,

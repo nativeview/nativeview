@@ -1,9 +1,9 @@
-//! Unit tests for `nve build` / `nve run` host cache, macOS bundle IDs, and dry-run planning.
+//! Unit tests for `nv build` / `nv run` host cache, macOS bundle IDs, and dry-run planning.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_cli::manifest::{ManifestAppInfo, NveManifest};
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
 use super::host_cache::{
     cmake_configure_args, host_cache_dir, locate_cmake_shell_binary, modules_cache_key,
@@ -16,7 +16,7 @@ use super::pipeline::{
 };
 use super::plan_format::desktop_shell_launch_args;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
-use crate::cargo_env::{self, AppContext, NveSdkRoot};
+use crate::cargo_env::{self, AppContext, NvSdkRoot};
 use crate::static_http::mime_type_for;
 
 #[test]
@@ -25,56 +25,56 @@ fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
     assert_eq!(modules_cache_key(&["blur".into(), "camera".into()]), "blur+camera");
 
     let cache = host_cache_dir(
-        Path::new("/opt/nve/target"),
+        Path::new("/opt/nv/target"),
         HostShell::Macos,
         false,
         &["camera".into()],
     );
-    assert_eq!(cache, PathBuf::from("/opt/nve/target/nve-hosts/macos-debug-camera"));
+    assert_eq!(cache, PathBuf::from("/opt/nv/target/nv-hosts/macos-debug-camera"));
 
     let args = cmake_configure_args(
-        Path::new("/opt/nve/hosts/macos-shell"),
+        Path::new("/opt/nv/hosts/macos-shell"),
         &cache,
         HostShell::Macos,
         false,
         &["blur".into(), "camera".into()],
-        Path::new("/opt/nve/target/debug/libnve_runtime.a"),
+        Path::new("/opt/nv/target/debug/libnv_runtime.a"),
         None,
         true,
         true,
     );
     assert!(args.contains(&"-G".to_owned()));
     assert!(args.contains(&"Ninja".to_owned()));
-    assert!(args.contains(&"-DNVE_SKIP_CODEGEN=ON".to_owned()));
-    assert!(args.contains(&"-DNVE_RUNTIME_PREBUILT_LIB=/opt/nve/target/debug/libnve_runtime.a".to_owned()));
-    assert!(args.contains(&"-DNVE_HOST_SANITIZE=OFF".to_owned()));
-    assert!(args.contains(&"-DNVE_MODULES=blur;camera".to_owned()));
+    assert!(args.contains(&"-DNV_SKIP_CODEGEN=ON".to_owned()));
+    assert!(args.contains(&"-DNV_RUNTIME_PREBUILT_LIB=/opt/nv/target/debug/libnv_runtime.a".to_owned()));
+    assert!(args.contains(&"-DNV_HOST_SANITIZE=OFF".to_owned()));
+    assert!(args.contains(&"-DNV_MODULES=blur;camera".to_owned()));
     assert!(args.contains(&"-DCMAKE_C_COMPILER=/usr/bin/clang".to_owned()));
     assert!(args.contains(&"-DCMAKE_CXX_COMPILER=/usr/bin/clang++".to_owned()));
 
     let win_args = cmake_configure_args(
-        Path::new("/opt/nve/hosts/windows-shell"),
-        Path::new("/opt/nve/target/nve-hosts/windows-release-base"),
+        Path::new("/opt/nv/hosts/windows-shell"),
+        Path::new("/opt/nv/target/nv-hosts/windows-release-base"),
         HostShell::Windows,
         true,
         &[],
-        Path::new("/opt/nve/target/release/nve_runtime.lib"),
+        Path::new("/opt/nv/target/release/nv_runtime.lib"),
         Some((
-            Path::new("/opt/nve/target/release/nve_accessibility_windows.dll"),
-            Path::new("/opt/nve/target/release/nve_accessibility_windows.dll.lib"),
+            Path::new("/opt/nv/target/release/nativeview_accessibility_windows.dll"),
+            Path::new("/opt/nv/target/release/nativeview_accessibility_windows.dll.lib"),
         )),
         false,
         false,
     );
-    assert!(win_args.contains(&"-DNVE_MODULES=".to_owned()));
-    assert!(win_args.contains(&"-DNVE_A11Y_WIN_PREBUILT_DLL=/opt/nve/target/release/nve_accessibility_windows.dll".to_owned()));
-    assert!(win_args.contains(&"-DNVE_A11Y_WIN_PREBUILT_IMPLIB=/opt/nve/target/release/nve_accessibility_windows.dll.lib".to_owned()));
+    assert!(win_args.contains(&"-DNV_MODULES=".to_owned()));
+    assert!(win_args.contains(&"-DNV_A11Y_WIN_PREBUILT_DLL=/opt/nv/target/release/nativeview_accessibility_windows.dll".to_owned()));
+    assert!(win_args.contains(&"-DNV_A11Y_WIN_PREBUILT_IMPLIB=/opt/nv/target/release/nativeview_accessibility_windows.dll.lib".to_owned()));
     assert!(!win_args.iter().any(|a| a.contains("/usr/bin/clang")));
 }
 
 #[test]
 fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
-    let tmp = std::env::temp_dir().join(format!("nve-host-cache-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-host-cache-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let src_a = tmp.join("worktree-a/hosts/macos-shell");
     let src_b = tmp.join("worktree-b/hosts/macos-shell");
@@ -90,11 +90,11 @@ fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
         ),
     )
     .unwrap();
-    fs::write(build_dir.join("Release/nve_windows_shell.exe"), b"mz").unwrap();
+    fs::write(build_dir.join("Release/nv_windows_shell.exe"), b"mz").unwrap();
 
     assert_eq!(
-        locate_cmake_shell_binary(&build_dir, "nve_windows_shell", true, ".exe"),
-        Some(build_dir.join("Release/nve_windows_shell.exe"))
+        locate_cmake_shell_binary(&build_dir, "nv_windows_shell", true, ".exe"),
+        Some(build_dir.join("Release/nv_windows_shell.exe"))
     );
     assert!(!reset_stale_cmake_cache(&build_dir, &src_a, Some("Ninja")).unwrap());
     assert!(build_dir.exists());
@@ -121,8 +121,8 @@ fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
     // Windows implib selection prefers `.dll.lib` on MSVC and `.dll.a` on GNU.
     let lib_dir = tmp.join("winlibs");
     fs::create_dir_all(&lib_dir).unwrap();
-    let msvc_lib = lib_dir.join("nve_accessibility_windows.dll.lib");
-    let gnu_lib = lib_dir.join("libnve_accessibility_windows.dll.a");
+    let msvc_lib = lib_dir.join("nativeview_accessibility_windows.dll.lib");
+    let gnu_lib = lib_dir.join("libnativeview_accessibility_windows.dll.a");
     fs::write(&msvc_lib, b"lib").unwrap();
     fs::write(&gnu_lib, b"a").unwrap();
     let siblings = vec![gnu_lib.clone(), msvc_lib.clone()];
@@ -133,11 +133,11 @@ fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
 
 #[test]
 fn target_shell_validation_bundle_ids_and_launch_args() {
-    let manifest = NveManifest::parse_toml(
+    let manifest = NvManifest::parse_toml(
         r#"
 [app]
-name = "NVE Camera Demo"
-id = "dev.nve.camera.demo"
+name = "NV Camera Demo"
+id = "io.github.nativeview.camera.demo"
 presence = "adaptive"
 width = 920
 height = 860
@@ -147,10 +147,10 @@ linux = "skia"
 "#,
     )
     .unwrap();
-    let info = ManifestAppInfo::new("nve-example-camera-demo", "0.1.0", "nve_camera_demo");
+    let info = ManifestAppInfo::new("nativeview-example-camera-demo", "0.1.0", "nativeview_camera_demo");
 
-    assert_eq!(macos_bundle_id(&manifest, &info, HostShell::Macos), "dev.nve.camera.demo");
-    assert_eq!(macos_bundle_id(&manifest, &info, HostShell::Skia), "dev.nve.camera.demo.skia");
+    assert_eq!(macos_bundle_id(&manifest, &info, HostShell::Macos), "io.github.nativeview.camera.demo");
+    assert_eq!(macos_bundle_id(&manifest, &info, HostShell::Skia), "io.github.nativeview.camera.demo.skia");
 
     assert_eq!(
         resolve_target_and_shell(Some("linux"), None, &manifest).unwrap(),
@@ -164,14 +164,14 @@ linux = "skia"
     assert!(resolve_target_and_shell(Some("web"), Some("skia"), &manifest).is_err());
 
     let out = resolved_out_dir(
-        Path::new("/opt/nve/target"),
-        "nve_camera_demo",
+        Path::new("/opt/nv/target"),
+        "nativeview_camera_demo",
         BuildTarget::Macos,
         Some(HostShell::Skia),
         None,
-        Path::new("/opt/nve"),
+        Path::new("/opt/nv"),
     );
-    assert_eq!(out, PathBuf::from("/opt/nve/target/nve-apps/nve_camera_demo/macos-skia"));
+    assert_eq!(out, PathBuf::from("/opt/nv/target/nv-apps/nativeview_camera_demo/macos-skia"));
     assert!(should_direct_exec_macos(true, &[]));
     assert!(should_direct_exec_macos(false, &["--screenshot".into(), "out.png".into()]));
     assert!(should_direct_exec_macos(false, &["--help".into()]));
@@ -181,7 +181,7 @@ linux = "skia"
 
     let args = desktop_shell_launch_args(
         HostShell::Skia,
-        Path::new("/out/libnve_camera_demo.so"),
+        Path::new("/out/libnativeview_camera_demo.so"),
         &manifest,
         &["--backend".into(), "cpu".into()],
     );
@@ -189,7 +189,7 @@ linux = "skia"
         args,
         vec![
             "--dylib",
-            "/out/libnve_camera_demo.so",
+            "/out/libnativeview_camera_demo.so",
             "--presence",
             "adaptive",
             "--width",
@@ -226,8 +226,8 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     )
     .expect("camera macos dry-run");
     assert!(cam_macos.contains("modules:  camera"));
-    assert!(cam_macos.contains("-DNVE_MODULES=camera"));
-    assert!(cam_macos.contains("dev.nve.camera.demo"));
+    assert!(cam_macos.contains("-DNV_MODULES=camera"));
+    assert!(cam_macos.contains("io.github.nativeview.camera.demo"));
 
     let cam_linux = run_run_command(
         AppRunOptions {
@@ -274,7 +274,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
         &root,
     )
     .expect("camera macos screenshot direct dry-run");
-    assert!(cam_macos_direct.contains("Contents/MacOS/NveCameraDemo --screenshot out.png"));
+    assert!(cam_macos_direct.contains("Contents/MacOS/NvCameraDemo --screenshot out.png"));
     assert!(!cam_macos_direct.contains("open -W -n"));
 
     let cam_ios = run_run_command(
@@ -301,12 +301,12 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     assert!(cam_ios.contains("modules:  camera"));
     assert!(cam_ios.contains("--target aarch64-apple-ios-sim"));
     assert!(cam_ios.contains("-DCMAKE_SYSTEM_NAME=iOS"));
-    assert!(cam_ios.contains("-DNVE_MODULES=camera"));
+    assert!(cam_ios.contains("-DNV_MODULES=camera"));
     assert!(cam_ios.contains("ios-sim-shell-debug-ios17.0-camera"));
     assert!(cam_ios.contains("-DCMAKE_C_COMPILER=/usr/bin/clang"));
-    assert!(cam_ios.contains("NveCameraDemo.app/libnve_app.dylib"));
+    assert!(cam_ios.contains("NvCameraDemo.app/libnv_app.dylib"));
     assert!(cam_ios.contains("device   iPhone 16 Pro (headless=true)"));
-    assert!(cam_ios.contains("xcrun simctl launch iPhone 16 Pro dev.nve.camera.demo"));
+    assert!(cam_ios.contains("xcrun simctl launch iPhone 16 Pro io.github.nativeview.camera.demo"));
 
     // `--pair-only` / `--pair-uri` / `--pair-dev` dry-run plans skip the app cdylib.
     let cam_pair_uri = run_run_command(
@@ -322,7 +322,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             device: None,
             headless: false,
             pair_only: false,
-            pair_uri: Some("nve://pair?host=127.0.0.1:8092".into()),
+            pair_uri: Some("nv://pair?host=127.0.0.1:8092".into()),
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
@@ -331,8 +331,8 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     )
     .expect("ios-sim --pair-uri dry-run");
     assert!(cam_pair_uri.contains("skip --pair-only"));
-    assert!(!cam_pair_uri.contains("libnve_app.dylib"));
-    assert!(cam_pair_uri.contains("SIMCTL_CHILD_NVE_PAIR_CONNECT=nve://pair?host=127.0.0.1:8092"));
+    assert!(!cam_pair_uri.contains("libnv_app.dylib"));
+    assert!(cam_pair_uri.contains("SIMCTL_CHILD_NV_PAIR_CONNECT=nv://pair?host=127.0.0.1:8092"));
 
     let cam_pair_dev = run_run_command(
         AppRunOptions {
@@ -398,7 +398,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     )
     .expect("app-scene macos dry-run");
     assert!(scene_macos.contains("modules:  base"));
-    assert!(scene_macos.contains("-DNVE_MODULES="));
+    assert!(scene_macos.contains("-DNV_MODULES="));
 
     let scene_web = run_run_command(
         AppRunOptions {
@@ -484,7 +484,7 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     assert_eq!(select_simulator_device(&none_booted, None).unwrap().udid, "NEW-IPHONE");
 
     // Xcode 27 Simulator.app -> DeviceHub.app -> OpenByName fallback.
-    let tmp = std::env::temp_dir().join(format!("nve-ios-gui-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-ios-gui-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let dev_dir = tmp.join("Xcode.app/Contents/Developer");
     std::fs::create_dir_all(&dev_dir).unwrap();
@@ -503,7 +503,7 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     let mods = vec!["camera".to_owned()];
     assert_eq!(
         ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "17.0", &mods),
-        PathBuf::from("/tmp/t/nve-hosts/ios-sim-shell-debug-ios17.0-camera")
+        PathBuf::from("/tmp/t/nv-hosts/ios-sim-shell-debug-ios17.0-camera")
     );
     assert_ne!(
         ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "17.0", &mods),
@@ -514,7 +514,7 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
         Path::new("/tmp/b"),
         false,
         &mods,
-        Path::new("/tmp/t/aarch64-apple-ios-sim/debug/libnve_runtime.a"),
+        Path::new("/tmp/t/aarch64-apple-ios-sim/debug/libnv_runtime.a"),
         "17.0",
         true,
     );
@@ -524,24 +524,24 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     assert!(cfg.contains(&"-DCMAKE_OSX_DEPLOYMENT_TARGET=17.0".to_owned()));
     assert!(cfg.contains(&"-DCMAKE_C_COMPILER=/usr/bin/clang".to_owned()));
     assert!(cfg.contains(&"-DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++".to_owned()));
-    assert!(cfg.contains(&"-DNVE_SKIP_CODEGEN=ON".to_owned()));
-    assert!(cfg.contains(&"-DNVE_MODULES=camera".to_owned()));
+    assert!(cfg.contains(&"-DNV_SKIP_CODEGEN=ON".to_owned()));
+    assert!(cfg.contains(&"-DNV_MODULES=camera".to_owned()));
 
     #[cfg(target_os = "macos")]
     {
         use super::apple::ios_bundle::package_ios_sim_app_bundle;
-        use nve_cli::manifest::ManifestAppInfo;
+        use nativeview_cli::manifest::ManifestAppInfo;
 
         let pkg_tmp =
-            std::env::temp_dir().join(format!("nve-ios-pkg-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("nv-ios-pkg-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&pkg_tmp);
         std::fs::create_dir_all(&pkg_tmp).unwrap();
         let fake_bin = Path::new("/usr/bin/true");
-        let manifest = NveManifest::parse_toml(
+        let manifest = NvManifest::parse_toml(
             r#"
 [app]
 name = "Pkg Test"
-id = "dev.nve.pkg.test"
+id = "io.github.nativeview.pkg.test"
 executable = "PkgTest"
 [apple.entitlements]
 "com.apple.security.device.camera" = true
@@ -557,9 +557,9 @@ executable = "PkgTest"
             .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
         assert!(out.dylib_path.is_none());
         let plist = std::fs::read_to_string(&out.plist_path).unwrap();
-        assert!(plist.contains("<string>NveIosSceneDelegate</string>"));
+        assert!(plist.contains("<string>NvIosSceneDelegate</string>"));
         assert!(plist.contains("<key>UILaunchScreen</key>"));
-        assert!(plist.contains("<string>nve</string>"));
+        assert!(plist.contains("<string>nv</string>"));
         assert!(plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
         let _ = std::fs::remove_dir_all(&pkg_tmp);
     }
@@ -583,8 +583,8 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
     };
     let err = build_web_app(
         &app,
-        &NveSdkRoot(PathBuf::from("/opt/nve")),
-        &NveManifest::default(),
+        &NvSdkRoot(PathBuf::from("/opt/nv")),
+        &NvManifest::default(),
         Path::new("/tmp/out"),
         false,
     )
@@ -592,7 +592,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
     assert!(err.contains("web"), "got: {err}");
 
     let missing_err =
-        copy_file_ensuring_parent(Path::new("/tmp/nve-does-not-exist-xyz"), Path::new("/tmp/dst"))
+        copy_file_ensuring_parent(Path::new("/tmp/nv-does-not-exist-xyz"), Path::new("/tmp/dst"))
             .expect_err("must reject missing web asset");
     assert!(missing_err.contains("required asset not found"), "got: {missing_err}");
 }

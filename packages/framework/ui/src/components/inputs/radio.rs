@@ -10,9 +10,9 @@
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_tables::LayoutDirection;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::LayoutDirection;
 
 use crate::components::control_chrome::{control_desc_style, control_label_style, use_is_rtl};
 use crate::components::form_view::{use_choice_form_value, HiddenInput};
@@ -76,13 +76,13 @@ pub fn RadioGroup(
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] aria_describedby: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let is_rtl = use_is_rtl(direction);
     use_choice_form_value(name.as_deref(), value.as_deref(), &options, on_change);
     let base_id = use_instance_id(
-        "nve-radiogroup",
+        "nv-radiogroup",
         id.as_deref().filter(|s| !s.is_empty()).or(test_id.as_deref()),
     );
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
@@ -131,16 +131,16 @@ pub fn RadioGroup(
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .flex_col()
                 .gap(theme.spacing.xs)
                 .min_width_px(0.0)
-                .merge_opt(nve_style.as_ref()),
+                .merge_opt(nv_style.as_ref()),
             if let Some(ref lbl) = label {
                 text {
                     id: label_id.clone(),
                     test_id: label_id.clone(),
-                    nve_style: control_label_style(&theme, disabled),
+                    nv_style: control_label_style(&theme, disabled),
                     "{lbl}"
                 }
             }
@@ -157,7 +157,7 @@ pub fn RadioGroup(
                 aria_describedby: desc_id.clone(),
                 aria_disabled: if disabled { Some("true") } else { None },
                 aria_invalid: if has_error { Some("true") } else { None },
-                nve_style: items_style,
+                nv_style: items_style,
                 for (i, opt) in options.iter().enumerate() {
                     RadioOption {
                         key: "{opt.value}",
@@ -179,7 +179,7 @@ pub fn RadioGroup(
                     test_id: desc_id.clone(),
                     accessibility_role: if has_error { Some("alert") } else { None },
                     aria_live: if has_error { Some("assertive") } else { None },
-                    nve_style: control_desc_style(&theme, has_error),
+                    nv_style: control_desc_style(&theme, has_error),
                     "{msg}"
                 }
             }
@@ -272,7 +272,7 @@ fn RadioOption(
             aria_describedby: merge_aria_describedby(aria_describedby, tip_ctx),
             disabled: disabled,
             tab_index: if tab_stop && !disabled { 0 } else { -1 },
-            nve_style: row_style,
+            nv_style: row_style,
             onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
             onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
             onpress: move |_| {
@@ -298,12 +298,12 @@ fn RadioOption(
                 }
             },
             view {
-                nve_style: ring_style,
+                nv_style: ring_style,
                 if checked {
-                    view { nve_style: dot_style }
+                    view { nv_style: dot_style }
                 }
             }
-            text { nve_style: lbl_style, "{option.label}" }
+            text { nv_style: lbl_style, "{option.label}" }
         }
     }
 }

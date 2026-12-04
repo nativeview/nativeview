@@ -1,9 +1,9 @@
 //! Decoupled press and toggle action handles (`PressAction`, `ToggleAction`).
 //!
-//! Each handle pairs a declarative [`TableAttr`] (e.g. `nve.widget.action` for cross-process
-//! widgets) with an optional in-process callback (`Rc<dyn Fn(...)>`), allowing `nve-ui` controls
-//! (`Button`, `Switch`) to accept widget/RPC actions without depending on `nve-widgets` or
-//! `nve-rpc`.
+//! Each handle pairs a declarative [`TableAttr`] (e.g. `nv.widget.action` for cross-process
+//! widgets) with an optional in-process callback (`Rc<dyn Fn(...)>`), allowing `nativeview-ui` controls
+//! (`Button`, `Switch`) to accept widget/RPC actions without depending on `nativeview-widgets` or
+//! `nativeview-rpc`.
 
 use std::fmt;
 use std::rc::Rc;

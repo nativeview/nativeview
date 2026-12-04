@@ -4,17 +4,17 @@
 
 use std::path::PathBuf;
 
-use nve_abi::{
+use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
     EventBatchBuf, EventFlags, NodeId, TimestampUs,
 };
-use nve_backend_skia::{CursorKind, PaintLayer};
-use nve_store::NodeStore;
-use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
+use nativeview_backend_skia::{CursorKind, PaintLayer};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
 use winit::keyboard::ModifiersState;
 
 use crate::drag_os::{write_ghost_overlay, DragGhostLayer};
-use nve_engine::focus_query::is_subtree_disabled;
+use nativeview_engine::focus_query::is_subtree_disabled;
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
 
@@ -161,7 +161,7 @@ pub(crate) fn find_drag_listener_ancestor(
     ev: DragDropEvent,
 ) -> Option<NodeId> {
     let mut cur = start;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         if store.is_live(cur) && has_drag_listener(store, cur, ev) {
             return Some(cur);
         }
@@ -219,7 +219,7 @@ pub(crate) fn resolve_drop_target(
     let Some(mut cur) = hit else {
         return (None, DropEffect::None);
     };
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         if let Some(effect) = drag_node_accepts(store, cur, source_kind, payload) {
             return (Some(cur), effect);
         }
@@ -260,7 +260,7 @@ fn build_internal_payload(store: &NodeStore, source: NodeId) -> (DragPayload, Ve
         .try_row::<DragDrop>(source)
         .map(|d| (d.drag_mime(), d.drag_data(), d.drop_effect()))
         .unwrap_or(("", "", DropEffect::Copy));
-    let payload = nve_engine::drag::build_internal_drag_payload(raw_mime, raw_data);
+    let payload = nativeview_engine::drag::build_internal_drag_payload(raw_mime, raw_data);
     let bytes = payload.encode_to_vec_bounded().unwrap_or_default();
     let allowed = match raw_effect {
         DropEffect::None => DropEffect::Copy.as_u8(),

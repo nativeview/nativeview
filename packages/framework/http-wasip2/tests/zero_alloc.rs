@@ -1,4 +1,4 @@
-//! Zero-allocation heap-guard suite for `nve-http-wasip2` hot paths.
+//! Zero-allocation heap-guard suite for `nativeview-http-wasip2` hot paths.
 //!
 //! Run with `--test-threads=1` to eliminate cross-test noise on the global allocator counter.
 
@@ -8,14 +8,14 @@ use core::cell::Cell;
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_http_wasip2::{
+use nativeview_http_wasip2::{
     block_on, wait_either_pollable, wait_pollable, wasi_method_to_http, PollRace, Pollable,
     ResponseOutparamGuard, WasiCallFailed, WasiHttpConfig, WasiMethod, WasiOutgoingBody,
     WasiOutgoingResponse, WasiOutputStream, WasiResponseOutparam, WasiStreamError,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

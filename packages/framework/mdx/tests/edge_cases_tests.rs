@@ -1,9 +1,9 @@
-//! Additional deep edge-case tests for `nve-mdx`: search index codec error paths, duplicate routes,
+//! Additional deep edge-case tests for `nativeview-mdx`: search index codec error paths, duplicate routes,
 //! nested multiline highlighting, directive closers, and sub-millisecond search scale.
 
 use std::time::Instant;
 
-use nve_mdx::{
+use nativeview_mdx::{
     CompileOptions, ComponentRegistry, DiagnosticKind, DocsDiagnostic, SEARCH_INDEX_MAGIC,
     SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteSource, TokenKind, compile_site,
     compile_site_with_validation, highlight_code, validate_meta_manifests,
@@ -63,7 +63,7 @@ fn search_index_codec_rejects_all_malformed_variants_cleanly() {
     trailing.extend_from_slice(&0u32.to_le_bytes()); // token_count
     trailing.extend_from_slice(&0u32.to_le_bytes()); // trigram_count
     trailing.extend_from_slice(&[0xde, 0xad]); // extra trailing bytes
-    let ck = nve_hash::xxh64(&trailing, 0);
+    let ck = nativeview_hash::xxh64(&trailing, 0);
     trailing.extend_from_slice(&ck.to_le_bytes());
     assert_eq!(
         SearchIndex::decode(&trailing),
@@ -83,7 +83,7 @@ fn search_index_codec_rejects_all_malformed_variants_cleanly() {
     bad_doc.extend_from_slice(&1u32.to_le_bytes()); // posting_count = 1
     bad_doc.extend_from_slice(&7u32.to_le_bytes()); // doc_id = 7 >= 0
     bad_doc.extend_from_slice(&10u16.to_le_bytes()); // weight_x10
-    let ck2 = nve_hash::xxh64(&bad_doc, 0);
+    let ck2 = nativeview_hash::xxh64(&bad_doc, 0);
     bad_doc.extend_from_slice(&ck2.to_le_bytes());
     assert_eq!(
         SearchIndex::decode(&bad_doc),

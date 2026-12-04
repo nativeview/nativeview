@@ -8,7 +8,7 @@ use core::marker::PhantomData;
 
 use dioxus_core::{use_drop, use_hook};
 use dioxus_signals::{CopyValue, ReadableExt};
-use nve_sync::{MaybeSend, MaybeSync, Shared, SyncError, SyncValue};
+use nativeview_sync::{MaybeSend, MaybeSync, Shared, SyncError, SyncValue};
 
 use crate::bridge::{consume_bridge, DioxusSyncBridge};
 use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence};

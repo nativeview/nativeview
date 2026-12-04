@@ -3,7 +3,7 @@
 // never outside it, the nine-patch equal to one full-size native blur (rounded corners, spread,
 // offset, translucent color), seamless edges, and one cached mask per shadow style whatever the
 // box's size or position.
-#include "NveQtPaint.hpp"
+#include "NvQtPaint.hpp"
 #include "qt_test_helpers.hpp"
 
 #include <QByteArray>
@@ -13,8 +13,8 @@
 
 namespace {
 
-using namespace nve::qt;
-namespace h = nve::host;
+using namespace nv::qt;
+namespace h = nv::host;
 
 QImage white(int w, int h, qreal dpr) {
   QImage img(static_cast<int>(w * dpr), static_cast<int>(h * dpr), QImage::Format_ARGB32_Premultiplied);
@@ -48,17 +48,17 @@ void test_gaussian_profile() {
     }
     const double half = 0.5 / dpr;  // the sampled device pixel's center
     const auto expect = [&](qreal x, qreal y, double alpha) {
-      NVE_CHECK(std::abs(level(img, x, y) - 255.0 * (1.0 - alpha)) <= 10.0);
+      NV_CHECK(std::abs(level(img, x, y) - 255.0 * (1.0 - alpha)) <= 10.0);
     };
     for (const qreal x : {2.0, 10.0, 20.0, 25.0, 29.0}) {
       expect(x, 50.0, cover(x + half, 30.0, 90.0, kSigma) * cover(50.0 + half, 30.0, 70.0, kSigma));
     }
     expect(60.0, 22.0, cover(60.0 + half, 30.0, 90.0, kSigma) * cover(22.0 + half, 30.0, 70.0, kSigma));
-    NVE_CHECK(level(img, 31.0, 31.0) == 255.0 && level(img, 60.0, 50.0) == 255.0);  // never under the box
+    NV_CHECK(level(img, 31.0, 31.0) == 255.0 && level(img, 60.0, 50.0) == 255.0);  // never under the box
     for (const qreal x : {130.0, 135.0, 140.0, 150.0, 160.0}) {
       expect(x, 60.0, 1.0 - cover(x + half, 130.0, 190.0, kSigma) * cover(60.0 + half, 30.0, 90.0, kSigma));
     }
-    NVE_CHECK(level(img, 127.0, 60.0) == 255.0 && level(img, 160.0, 92.0) == 255.0);  // never outside the box
+    NV_CHECK(level(img, 127.0, 60.0) == 255.0 && level(img, 160.0, 92.0) == 255.0);  // never outside the box
   }
 }
 
@@ -128,7 +128,7 @@ void test_nine_patch_matches_full_blur() {
                           std::abs(a.blue() - b.blue())});
       }
     }
-    NVE_CHECK(worst <= 4);
+    NV_CHECK(worst <= 4);
   }
 }
 
@@ -148,10 +148,10 @@ void test_seamless_edges() {
       jumps += std::abs(v - previous) > 6 ? 1 : 0;
       previous = v;
     }
-    NVE_CHECK(jumps == 0);
+    NV_CHECK(jumps == 0);
     const int mid = img.pixelColor(static_cast<int>(200.0 * dpr), y).red();
     for (const qreal x : {80.0, 140.0, 260.0, 320.0}) {
-      NVE_CHECK(std::abs(img.pixelColor(static_cast<int>(x * dpr), y).red() - mid) <= 1);
+      NV_CHECK(std::abs(img.pixelColor(static_cast<int>(x * dpr), y).red() - mid) <= 1);
     }
   }
 }
@@ -169,8 +169,8 @@ void test_symmetric_blur() {
     const qreal step = 1.0 / dpr;
     for (int k = 0; k < 14; ++k) {
       const qreal d = (k + 0.5) * step;  // device pixel centers at distance d outside each edge
-      NVE_CHECK(std::abs(level(img, 40.0 - d, 70.0) - level(img, 140.0 + d, 70.0)) <= 2.0);
-      NVE_CHECK(std::abs(level(img, 90.0, 40.0 - d) - level(img, 90.0, 100.0 + d)) <= 2.0);
+      NV_CHECK(std::abs(level(img, 40.0 - d, 70.0) - level(img, 140.0 + d, 70.0)) <= 2.0);
+      NV_CHECK(std::abs(level(img, 90.0, 40.0 - d) - level(img, 90.0, 100.0 + d)) <= 2.0);
     }
   }
 }
@@ -196,8 +196,8 @@ void test_inset_seams() {
   };
   const int x0 = static_cast<int>(22.0 * kDpr), x1 = static_cast<int>(318.0 * kDpr);
   const int y0 = static_cast<int>(12.0 * kDpr), y1 = static_cast<int>(129.0 * kDpr);
-  for (const qreal y : {40.0, 70.0, 100.0}) NVE_CHECK(spikes(QPoint(x0, static_cast<int>(y * kDpr)), QPoint(1, 0), x1 - x0) == 0);
-  for (const qreal x : {60.0, 170.0, 280.0}) NVE_CHECK(spikes(QPoint(static_cast<int>(x * kDpr), y0), QPoint(0, 1), y1 - y0) == 0);
+  for (const qreal y : {40.0, 70.0, 100.0}) NV_CHECK(spikes(QPoint(x0, static_cast<int>(y * kDpr)), QPoint(1, 0), x1 - x0) == 0);
+  for (const qreal x : {60.0, 170.0, 280.0}) NV_CHECK(spikes(QPoint(static_cast<int>(x * kDpr), y0), QPoint(0, 1), y1 - y0) == 0);
 }
 
 /// One mask per shadow style: other box sizes (stretched), positions, and repaints reuse it.
@@ -209,12 +209,12 @@ void test_mask_cache_reuse() {
   const size_t before = shadow_masks_rendered();
   paint_outer_shadows(p, QRectF(100.0, 100.0, 120.0, 90.0), 8.0, s);
   paint_inset_shadows(p, QRectF(100.0, 100.0, 120.0, 90.0), 8.0, s);
-  NVE_CHECK(shadow_masks_rendered() == before + 2u);
+  NV_CHECK(shadow_masks_rendered() == before + 2u);
   for (const QRectF box : {QRectF(10.5, 20.25, 300.0, 200.0), QRectF(250.0, 30.0, 120.0, 90.0), QRectF(0.0, 0.0, 580.0, 380.0)}) {
     paint_outer_shadows(p, box, 8.0, s);
     paint_inset_shadows(p, box, 8.0, s);
   }
-  NVE_CHECK(shadow_masks_rendered() == before + 2u);
+  NV_CHECK(shadow_masks_rendered() == before + 2u);
   // The largest blur on a huge box at 2x: one mask, the right coverage.
   const h::BoxShadow huge[] = {{0.0f, 0.0f, 256.0f, 0.0f, h::rgba(0, 0, 0), false}};
   QImage hi = white(300, 300, 2.0);
@@ -224,14 +224,14 @@ void test_mask_cache_reuse() {
   QImage scratch = white(300, 300, 2.0);
   QPainter sp(&scratch);
   paint_outer_shadows(sp, QRectF(100.0, 100.0, 9000.0, 7000.0), 0.0, huge);
-  NVE_CHECK(shadow_masks_rendered() == huge_before + 1u);
+  NV_CHECK(shadow_masks_rendered() == huge_before + 1u);
   // 5 logical units left of the edge, 100 below its top: ~0.48 x 0.78 coverage of sigma 128.
-  NVE_CHECK(std::abs(level(hi, 95.0, 200.0) - 255.0 * (1.0 - 0.48 * 0.78)) <= 12.0);
+  NV_CHECK(std::abs(level(hi, 95.0, 200.0) - 255.0 * (1.0 - 0.48 * 0.78)) <= 12.0);
 }
 
 }  // namespace
 
-void nve_test_qt_shadows() {
+void nv_test_qt_shadows() {
   test_gaussian_profile();
   test_nine_patch_matches_full_blur();
   test_seamless_edges();

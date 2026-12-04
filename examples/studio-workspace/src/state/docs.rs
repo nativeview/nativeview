@@ -145,18 +145,18 @@ pub fn default_seed_docs() -> (Vec<WorkspaceDoc>, u32, u32, u32) {
     let rfc = WorkspaceDoc {
         id: 1,
         slug: "rfc-042".into(),
-        title: "RFC-042: Zero-Copy NveSceneView".into(),
+        title: "RFC-042: Zero-Copy NvSceneView".into(),
         updated_at: "10:14".into(),
         blocks: vec![
             DocBlock {
                 id: 1,
                 kind: DocBlockKind::Heading1,
-                text: "RFC-042: Zero-Copy NveSceneView".into(),
+                text: "RFC-042: Zero-Copy NvSceneView".into(),
             },
             DocBlock {
                 id: 2,
                 kind: DocBlockKind::Callout,
-                text: "Status: Accepted | Single CommandBuffer + NVE_DRAW1 across 9 host shells."
+                text: "Status: Accepted | Single CommandBuffer + NV_DRAW1 across 9 host shells."
                     .into(),
             },
             DocBlock {
@@ -173,7 +173,7 @@ pub fn default_seed_docs() -> (Vec<WorkspaceDoc>, u32, u32, u32) {
             DocBlock {
                 id: 5,
                 kind: DocBlockKind::Code,
-                text: "nve_get_interface(NVE_IFACE_SURFACE) -> submit_frame(&[u8])".into(),
+                text: "nv_get_interface(NV_IFACE_SURFACE) -> submit_frame(&[u8])".into(),
             },
             DocBlock {
                 id: 6,
@@ -184,7 +184,7 @@ pub fn default_seed_docs() -> (Vec<WorkspaceDoc>, u32, u32, u32) {
             DocBlock {
                 id: 7,
                 kind: DocBlockKind::Checklist { checked: false },
-                text: "Enable crash-safe Frame-0 NVE2 + StateFile local persistence in Studio"
+                text: "Enable crash-safe Frame-0 NV02 + StateFile local persistence in Studio"
                     .into(),
             },
         ],
@@ -232,7 +232,7 @@ pub fn default_seed_docs() -> (Vec<WorkspaceDoc>, u32, u32, u32) {
             DocBlock {
                 id: 14,
                 kind: DocBlockKind::Paragraph,
-                text: "Refresh quiet-machine cargo nve bench baselines prior to tagging main."
+                text: "Refresh quiet-machine cargo nv bench baselines prior to tagging main."
                     .into(),
             },
             DocBlock {

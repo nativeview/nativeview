@@ -1,9 +1,9 @@
-import 'generated/nve_tables.generated.dart';
+import 'generated/nv_tables.generated.dart';
 import 'scene_reader.dart';
 
-/// The engine's press-focus walk (`nve_engine::press_focus_target`) on a published scene, for
+/// The engine's press-focus walk (`nativeview_engine::press_focus_target`) on a published scene, for
 /// hosts that own focus themselves (a canvas host has no native focus). Focusability is the
-/// runtime's per-node `focusable` scene fact (`nve_engine::is_focusable_node`), never re-derived.
+/// runtime's per-node `focusable` scene fact (`nativeview_engine::is_focusable_node`), never re-derived.
 extension PressFocus on SceneReader {
   /// Focus target (raw `NodeId`, `0` blurs) of a primary press on raw [hit] (the deepest painted
   /// node): the nearest focusable ancestor-or-self, or [current] unchanged when the press lands

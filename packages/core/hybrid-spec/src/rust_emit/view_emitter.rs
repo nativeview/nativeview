@@ -61,11 +61,11 @@ fn emit_section_header(
     writeln!(out);
     writeln!(
         out,
-        "pub const NVE_HYBRID_{upper}_INTERFACE_ID: u32 = 0x{iface_id:08X};"
+        "pub const NV_HYBRID_{upper}_INTERFACE_ID: u32 = 0x{iface_id:08X};"
     );
     writeln!(
         out,
-        "pub const NVE_HYBRID_{upper}_SCHEMA_HASH: u64 = 0x{schema_hash:016X};"
+        "pub const NV_HYBRID_{upper}_SCHEMA_HASH: u64 = 0x{schema_hash:016X};"
     );
     writeln!(out);
 }
@@ -129,7 +129,7 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
     );
     writeln!(
         out,
-        "    pub fn decode_props(map: nve_abi::NveMapRef<'_>) -> {RESULT}<Self, nve_abi::DecodeError> {{"
+        "    pub fn decode_props(map: nativeview_abi::NvMapRef<'_>) -> {RESULT}<Self, nativeview_abi::DecodeError> {{"
     );
     let binding = if v.props.is_empty() {
         "props"
@@ -146,7 +146,7 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
         for p in &v.props {
             writeln!(
                 out,
-                "                \"{}\" => props.{} = nve_abi::hybrid::HybridCodec::decode_value_ref(value)?,",
+                "                \"{}\" => props.{} = nativeview_abi::hybrid::HybridCodec::decode_value_ref(value)?,",
                 escape_c_like_string(&p.name),
                 rust_ident(&p.name)
             );
@@ -160,11 +160,11 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
     writeln!(out);
     writeln!(
         out,
-        "    /// Zero-copy decodes props directly from a binary `NveBinValue` map view."
+        "    /// Zero-copy decodes props directly from a binary `NvBinValue` map view."
     );
     writeln!(
         out,
-        "    pub fn decode_props_bin(view: nve_abi::BinValueView<'_>) -> {RESULT}<Self, nve_abi::DecodeError> {{"
+        "    pub fn decode_props_bin(view: nativeview_abi::BinValueView<'_>) -> {RESULT}<Self, nativeview_abi::DecodeError> {{"
     );
     writeln!(
         out,
@@ -172,7 +172,7 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
     );
     writeln!(
         out,
-        "            return Err(nve_abi::DecodeError::UnexpectedTag {{ expected: nve_abi::NveValueTag::Map, found: view.tag() as u32 }});"
+        "            return Err(nativeview_abi::DecodeError::UnexpectedTag {{ expected: nativeview_abi::NvValueTag::Map, found: view.tag() as u32 }});"
     );
     writeln!(out, "        }};");
     writeln!(out, "        let {binding} = Self::default();");
@@ -184,7 +184,7 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
         for p in &v.props {
             writeln!(
                 out,
-                "                \"{}\" => props.{} = nve_abi::hybrid::HybridCodec::decode_bin(value)?,",
+                "                \"{}\" => props.{} = nativeview_abi::hybrid::HybridCodec::decode_bin(value)?,",
                 escape_c_like_string(&p.name),
                 rust_ident(&p.name)
             );
@@ -199,8 +199,8 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
     writeln!(out);
 }
 
-/// Typed payload struct (an `NveBinValue` map codec), its `EventBatchBuf` emitter, and a free
-/// `emit_<view>_<event>`. The event crosses as one `nve.custom` `NveEvent` named `ev.name` whose
+/// Typed payload struct (an `NvBinValue` map codec), its `EventBatchBuf` emitter, and a free
+/// `emit_<view>_<event>`. The event crosses as one `nv.custom` `NvEvent` named `ev.name` whose
 /// byte-arena payload is the encoded map.
 fn emit_event(
     out: &mut CodeWriter,
@@ -236,19 +236,19 @@ fn emit_event(
     writeln!(out, "impl {ev_struct} {{");
     writeln!(
         out,
-        "    /// Appends this event to `out` as one `nve.custom` event carrying its `NveBinValue` map."
+        "    /// Appends this event to `out` as one `nv.custom` event carrying its `NvBinValue` map."
     );
     writeln!(
         out,
-        "    pub fn push_to(&self, surface: nve_abi::SurfaceId, node: nve_abi::NodeId, timestamp: nve_abi::TimestampUs, out: &mut nve_abi::EventBatchBuf) -> {RESULT}<(), nve_abi::DecodeError> {{"
+        "    pub fn push_to(&self, surface: nativeview_abi::SurfaceId, node: nativeview_abi::NodeId, timestamp: nativeview_abi::TimestampUs, out: &mut nativeview_abi::EventBatchBuf) -> {RESULT}<(), nativeview_abi::DecodeError> {{"
     );
     writeln!(
         out,
-        "        let data = nve_abi::hybrid::encode_to_vec(self)?;"
+        "        let data = nativeview_abi::hybrid::encode_to_vec(self)?;"
     );
     writeln!(
         out,
-        "        out.try_push_custom(surface, node, timestamp, \"{}\", &data).map_err(nve_abi::DecodeError::InvalidEvent)",
+        "        out.try_push_custom(surface, node, timestamp, \"{}\", &data).map_err(nativeview_abi::DecodeError::InvalidEvent)",
         escape_c_like_string(&ev.name)
     );
     writeln!(out, "    }}");
@@ -262,7 +262,7 @@ fn emit_event(
     );
     write!(
         out,
-        "pub fn emit_{}_{}(_nve_surface: nve_abi::SurfaceId, _nve_node: nve_abi::NodeId, _nve_timestamp: nve_abi::TimestampUs",
+        "pub fn emit_{}_{}(_nv_surface: nativeview_abi::SurfaceId, _nv_node: nativeview_abi::NodeId, _nv_timestamp: nativeview_abi::TimestampUs",
         owner.snake,
         to_snake_case(&ev.name)
     );
@@ -271,7 +271,7 @@ fn emit_event(
     }
     writeln!(
         out,
-        ", _nve_out: &mut nve_abi::EventBatchBuf) -> {RESULT}<(), nve_abi::DecodeError> {{"
+        ", _nv_out: &mut nativeview_abi::EventBatchBuf) -> {RESULT}<(), nativeview_abi::DecodeError> {{"
     );
     write!(out, "    {ev_struct} {{");
     for p in &ev.params {
@@ -279,7 +279,7 @@ fn emit_event(
     }
     writeln!(
         out,
-        " }}.push_to(_nve_surface, _nve_node, _nve_timestamp, _nve_out)"
+        " }}.push_to(_nv_surface, _nv_node, _nv_timestamp, _nv_out)"
     );
     writeln!(out, "}}");
     writeln!(out);

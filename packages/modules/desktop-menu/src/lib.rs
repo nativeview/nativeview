@@ -1,10 +1,10 @@
 //! Native desktop menu bar, context menu, and system tray capability
-//! (`NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`, `SLOT_DESKTOP_MENU`) backed by
+//! (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`, `SLOT_DESKTOP_MENU`) backed by
 //! `src/spec.rs`.
 //!
 //! Zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies (`[INV:desktop-zero-gtk3-muda-tray-icon]`).
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch,
-//! wire-free Direct-First C-ABI ops ([`NveModDesktopMenuHostOps`] / [`DirectDesktopMenuClient`]),
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch,
+//! wire-free Direct-First C-ABI ops ([`NvModDesktopMenuHostOps`] / [`DirectDesktopMenuClient`]),
 //! deterministic [`MemoryDesktopMenu`] for tests & SSR, strict ingress DAG validation ([`validate`]),
 //! zero-allocation shortcut parsing/matching ([`accelerator`]), and opt-in OS `NativeDesktopMenu`
 //! (behind feature `native`).
@@ -34,9 +34,9 @@ pub use spec::{
     ContextMenuRequest, DesktopMenuCapabilities, DesktopMenuContextMenuClosedEvent,
     DesktopMenuMenuActionEvent, DesktopMenuTrayActivatedEvent,
     DesktopMenuTrayAvailabilityChangedEvent, DirectDesktopMenuClient, MenuEventSource,
-    MenuItemKind, MenuItemPatch, MenuItemSpec, NveModDesktopMenuHostOps, PredefinedMenuRole,
+    MenuItemKind, MenuItemPatch, MenuItemSpec, NvModDesktopMenuHostOps, PredefinedMenuRole,
     TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayIconSpec, TrayTrigger,
-    NVE_MOD_DESKTOP_MENU_SCHEMA_HASH, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    NV_MOD_DESKTOP_MENU_SCHEMA_HASH, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 pub use memory::MemoryDesktopMenu;
 #[cfg(feature = "native")]
@@ -48,25 +48,25 @@ pub use validate::{
     MAX_MENU_ITEMS, MAX_TRAY_ICON_DIM, MAX_TRAY_ICON_FRAMES,
 };
 
-use nve_abi::SurfaceToken;
-use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_DESKTOP_MENU};
+use nativeview_abi::SurfaceToken;
+use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_DESKTOP_MENU};
 
-pub const METHOD_CAPABILITIES: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_CAPABILITIES;
-pub const METHOD_SET_APP_MENU: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SET_APP_MENU;
-pub const METHOD_SET_WINDOW_MENU: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SET_WINDOW_MENU;
-pub const METHOD_UPDATE_ITEM: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_UPDATE_ITEM;
-pub const METHOD_SHOW_CONTEXT_MENU: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SHOW_CONTEXT_MENU;
-pub const METHOD_SET_TRAY_ICON: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SET_TRAY_ICON;
-pub const METHOD_UPDATE_TRAY_ICON: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_UPDATE_TRAY_ICON;
-pub const METHOD_REMOVE_TRAY_ICON: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_REMOVE_TRAY_ICON;
+pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_CAPABILITIES;
+pub const METHOD_SET_APP_MENU: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_SET_APP_MENU;
+pub const METHOD_SET_WINDOW_MENU: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_SET_WINDOW_MENU;
+pub const METHOD_UPDATE_ITEM: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_UPDATE_ITEM;
+pub const METHOD_SHOW_CONTEXT_MENU: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_SHOW_CONTEXT_MENU;
+pub const METHOD_SET_TRAY_ICON: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_SET_TRAY_ICON;
+pub const METHOD_UPDATE_TRAY_ICON: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_UPDATE_TRAY_ICON;
+pub const METHOD_REMOVE_TRAY_ICON: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_REMOVE_TRAY_ICON;
 pub const METHOD_GET_TRAY_ANCHOR_RECT: u32 =
-    spec::NVE_MOD_DESKTOP_MENU_METHOD_GET_TRAY_ANCHOR_RECT;
+    spec::NV_MOD_DESKTOP_MENU_METHOD_GET_TRAY_ANCHOR_RECT;
 
-pub const EVENT_MENU_ACTION: u32 = spec::NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION;
-pub const EVENT_CONTEXT_MENU_CLOSED: u32 = spec::NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED;
-pub const EVENT_TRAY_ACTIVATED: u32 = spec::NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED;
+pub const EVENT_MENU_ACTION: u32 = spec::NV_MOD_DESKTOP_MENU_EVENT_MENU_ACTION;
+pub const EVENT_CONTEXT_MENU_CLOSED: u32 = spec::NV_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED;
+pub const EVENT_TRAY_ACTIVATED: u32 = spec::NV_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED;
 pub const EVENT_TRAY_AVAILABILITY_CHANGED: u32 =
-    spec::NVE_MOD_DESKTOP_MENU_EVENT_TRAY_AVAILABILITY_CHANGED;
+    spec::NV_MOD_DESKTOP_MENU_EVENT_TRAY_AVAILABILITY_CHANGED;
 
 /// Exact C-ABI POD size in bytes of [`DesktopMenuCapabilities`].
 pub const DESKTOP_MENU_CAPABILITIES_REPR_C_LEN: usize = 8;
@@ -109,9 +109,9 @@ pub enum DesktopMenuEvent {
     },
 }
 
-/// Typed discriminant for `NVE_MOD_DESKTOP_MENU_SERVICE_ID` push events.
+/// Typed discriminant for `NV_MOD_DESKTOP_MENU_SERVICE_ID` push events.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum DesktopMenuEventKind {
     MenuAction = 1,
     ContextMenuClosed = 2,
@@ -129,7 +129,7 @@ const _: () = {
 };
 
 impl DesktopMenuEvent {
-    /// Parses a `NVE_MOD_DESKTOP_MENU_SERVICE_ID` Direct-FFI push event into [`DesktopMenuEvent`].
+    /// Parses a `NV_MOD_DESKTOP_MENU_SERVICE_ID` Direct-FFI push event into [`DesktopMenuEvent`].
     #[inline]
     pub fn read_direct(event_id: u32, payload: &[u8]) -> Option<Self> {
         match DesktopMenuEventKind::try_from_u32(event_id)? {

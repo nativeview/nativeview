@@ -40,7 +40,7 @@ pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
 pub const APPEX_BANNED_NATIVE_ONLY_DEPS: &[&str] = &["web-sys", "wasm-bindgen", "js-sys"];
 
 /// Workspace crates whose default-feature normal DAG must stay lean for `.appex` extensions.
-const APPEX_LEAN_ROOTS: &[&str] = &["nve-widgets", "nve-widgets-dioxus"];
+const APPEX_LEAN_ROOTS: &[&str] = &["nativeview-widgets", "nativeview-widgets-dioxus"];
 
 /// `(target, host)` pairs audited for the default-feature `.appex` DAG (iOS + Android + desktop + wasm).
 const APPEX_TARGET_HOST_PAIRS: &[(&str, &str)] = &[
@@ -55,29 +55,29 @@ const APPEX_TARGET_HOST_PAIRS: &[(&str, &str)] = &[
 
 /// Standalone primitive crates (and their leaves) that must stay zero-dependency on widgets.
 const PRIMITIVE_MODULE_CRATES: &[&str] = &[
-    "nve-svg",
-    "nve-svg-web",
-    "nve-svg-skia",
-    "nve-gauge",
-    "nve-gauge-web",
-    "nve-gauge-skia",
-    "nve-progress",
-    "nve-progress-web",
-    "nve-progress-skia",
-    "nve-date-text",
-    "nve-date-text-web",
-    "nve-date-text-skia",
-    "nve-toggle",
-    "nve-toggle-web",
-    "nve-toggle-skia",
+    "nativeview-svg",
+    "nativeview-svg-web",
+    "nativeview-svg-skia",
+    "nativeview-gauge",
+    "nativeview-gauge-web",
+    "nativeview-gauge-skia",
+    "nativeview-progress",
+    "nativeview-progress-web",
+    "nativeview-progress-skia",
+    "nativeview-date-text",
+    "nativeview-date-text-web",
+    "nativeview-date-text-skia",
+    "nativeview-toggle",
+    "nativeview-toggle-web",
+    "nativeview-toggle-skia",
 ];
 
 /// Widget crates forbidden as dependencies of any non-widget capability module.
 const FORBIDDEN_WIDGET_DEPS: &[&str] = &[
-    "nve-widgets",
-    "nve-widgets-dioxus",
-    "nve-widgets-web",
-    "nve-widgets-macros",
+    "nativeview-widgets",
+    "nativeview-widgets-dioxus",
+    "nativeview-widgets-web",
+    "nativeview-widgets-macros",
 ];
 
 /// Scans every `Cargo.toml` and `.rs` file under `packages/modules/widgets` for static-init
@@ -409,12 +409,12 @@ impl<'ast> Visit<'ast> for StaticInitVisitor<'_> {
 }
 
 /// Enforces `widgets-appex-lean-dag`:
-/// 1. `nve-widgets` and `nve-widgets-dioxus` (default features, normal dependencies) have zero
+/// 1. `nativeview-widgets` and `nativeview-widgets-dioxus` (default features, normal dependencies) have zero
 ///    direct or transitive dependency on `skia-safe`, `taffy`, `subsecond`, `memmap2`,
 ///    `libloading`, `tokio`, `hyper`, or `serde_json` across iOS, macOS, Linux, Windows, and wasm.
-/// 2. `nve-gauge`, `nve-progress`, `nve-date-text`, `nve-toggle` (and all their `-web` / `-skia`
-///    or future leaves) have zero direct or transitive dependency on `nve-widgets`,
-///    `nve-widgets-dioxus`, or `nve-widgets-web` (or any crate under `packages/modules/widgets`).
+/// 2. `nativeview-gauge`, `nativeview-progress`, `nativeview-date-text`, `nativeview-toggle` (and all their `-web` / `-skia`
+///    or future leaves) have zero direct or transitive dependency on `nativeview-widgets`,
+///    `nativeview-widgets-dioxus`, or `nativeview-widgets-web` (or any crate under `packages/modules/widgets`).
 pub fn check_widgets_appex_lean_dag(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut found_appex_roots: BTreeSet<&str> = BTreeSet::new();

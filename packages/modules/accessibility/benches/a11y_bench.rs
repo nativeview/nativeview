@@ -1,15 +1,15 @@
-//! Criterion benchmarks for `nve-accessibility` AccessKit projection & incremental diffing.
+//! Criterion benchmarks for `nativeview-accessibility` AccessKit projection & incremental diffing.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_bench {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::InteractionEvent;
-    use nve_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
-    use nve_engine::LayoutRect;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::tables::{Accessibility, AriaRole, Interaction, Transform, Visual};
+    use nativeview_abi::InteractionEvent;
+    use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Transform, Visual};
 
     struct UniformGeo;
     impl A11yGeometryProvider for UniformGeo {

@@ -1,4 +1,4 @@
-//! C-ABI entry points (`include/nve_a11y_win.h`) wrapping [`WinA11yBridge`] and (on Windows)
+//! C-ABI entry points (`include/nv_a11y_win.h`) wrapping [`WinA11yBridge`] and (on Windows)
 //! `accesskit_windows::Adapter`.
 
 use core::cell::RefCell;
@@ -8,20 +8,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use accesskit::ActionRequest;
-use nve_abi::NveSceneView;
-use nve_accessibility::{
+use nativeview_abi::NvSceneView;
+use nativeview_accessibility::{
     translate_action_request, StoreEpoch, DEFAULT_SCROLL_STEP_ITEM, DEFAULT_SCROLL_STEP_PAGE,
 };
 
-use crate::action::{with_ffi_action, NveA11yWinAction};
+use crate::action::{with_ffi_action, NvA11yWinAction};
 use crate::bridge::{ResourceReader, WinA11yBridge};
 
-/// Matches `NveA11yWinActionCallback` in `include/nve_a11y_win.h`.
-pub type NveA11yWinActionCallback =
-    Option<unsafe extern "C" fn(ctx: *mut c_void, action: *const NveA11yWinAction)>;
+/// Matches `NvA11yWinActionCallback` in `include/nv_a11y_win.h`.
+pub type NvA11yWinActionCallback =
+    Option<unsafe extern "C" fn(ctx: *mut c_void, action: *const NvA11yWinAction)>;
 
-/// Matches `NveA11yResourceLookupFn` in `include/nve_a11y_win.h`.
-pub type NveA11yResourceLookupFn = Option<
+/// Matches `NvA11yResourceLookupFn` in `include/nv_a11y_win.h`.
+pub type NvA11yResourceLookupFn = Option<
     unsafe extern "C" fn(
         ctx: *mut c_void,
         resource_id: u32,
@@ -36,14 +36,14 @@ const UIA_ROOT_OBJECT_ID: i32 = -25;
 
 /// Thread-safe action bridge shared with `accesskit_windows::Adapter` (whose `ActionHandler`
 /// may fire on COM MTA worker threads). Cleared atomically before teardown in
-/// [`nve_a11y_win_destroy`] so lingering COM references never invoke a destroyed host context.
+/// [`nv_a11y_win_destroy`] so lingering COM references never invoke a destroyed host context.
 struct ActionBridge {
     epoch: AtomicU32,
-    sink: Mutex<Option<(unsafe extern "C" fn(*mut c_void, *const NveA11yWinAction), usize)>>,
+    sink: Mutex<Option<(unsafe extern "C" fn(*mut c_void, *const NvA11yWinAction), usize)>>,
 }
 
 impl ActionBridge {
-    fn new(on_action: NveA11yWinActionCallback, action_ctx: *mut c_void) -> Self {
+    fn new(on_action: NvA11yWinActionCallback, action_ctx: *mut c_void) -> Self {
         let sink = on_action.map(|cb| (cb, action_ctx as usize));
         Self {
             epoch: AtomicU32::new(StoreEpoch::INITIAL.raw()),
@@ -74,10 +74,10 @@ impl ActionBridge {
         let guard = self.sink.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((cb, ctx_addr)) = *guard {
             with_ffi_action(&resolved, |payload| {
-                // SAFETY: `ctx_addr` is guaranteed valid until `nve_a11y_win_destroy` calls
+                // SAFETY: `ctx_addr` is guaranteed valid until `nv_a11y_win_destroy` calls
                 // `detach()` while holding `self.sink`; `payload` lives for this callback call.
-                // Per `nve_a11y_win.h`, `cb` only copies/enqueues asynchronously and never
-                // re-enters `nve_a11y_win_*`, so holding `self.sink` cannot self-deadlock.
+                // Per `nv_a11y_win.h`, `cb` only copies/enqueues asynchronously and never
+                // re-enters `nv_a11y_win_*`, so holding `self.sink` cannot self-deadlock.
                 unsafe { cb(ctx_addr as *mut c_void, payload) };
             });
         }
@@ -107,7 +107,7 @@ impl accesskit::ActivationHandler for StaticActivation {
 }
 
 struct CResourceReader {
-    f: NveA11yResourceLookupFn,
+    f: NvA11yResourceLookupFn,
     ctx: *mut c_void,
 }
 
@@ -116,7 +116,7 @@ impl ResourceReader for CResourceReader {
         let f = self.f?;
         let mut ptr: *const u8 = core::ptr::null();
         let mut len: usize = 0;
-        // SAFETY: `f` and `self.ctx` are borrowed for the duration of `nve_a11y_win_sync_scene`;
+        // SAFETY: `f` and `self.ctx` are borrowed for the duration of `nv_a11y_win_sync_scene`;
         // the callback writes borrowed scene-guard pointers into `ptr` and `len`.
         let ok = unsafe { f(self.ctx, resource_id, expected_kind, &mut ptr, &mut len) };
         if ok == 0 || ptr.is_null() {
@@ -138,12 +138,12 @@ struct HandleInner {
 }
 
 /// Opaque C-ABI accessibility bridge handle.
-pub struct NveA11yWinHandle {
+pub struct NvA11yWinHandle {
     action_bridge: Arc<ActionBridge>,
     inner: RefCell<HandleInner>,
 }
 
-impl NveA11yWinHandle {
+impl NvA11yWinHandle {
     /// Test helper: dispatches a synthetic [`ActionRequest`] through the exact C-ABI action path.
     pub fn dispatch_test_action(&self, request: &ActionRequest) {
         self.action_bridge.dispatch(request);
@@ -167,14 +167,14 @@ pub const fn wants_wm_getobject(lparam: isize) -> bool {
 /// # Safety
 ///
 /// On Windows, `hwnd` must be a valid window handle created on the calling thread and MUST NOT be
-/// called from inside `WM_GETOBJECT`. `action_ctx` must remain valid until [`nve_a11y_win_destroy`].
+/// called from inside `WM_GETOBJECT`. `action_ctx` must remain valid until [`nv_a11y_win_destroy`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_create(
+pub unsafe extern "C" fn nv_a11y_win_create(
     hwnd: *mut c_void,
     is_window_focused: c_int,
-    on_action: NveA11yWinActionCallback,
+    on_action: NvA11yWinActionCallback,
     action_ctx: *mut c_void,
-) -> *mut NveA11yWinHandle {
+) -> *mut NvA11yWinHandle {
     #[cfg(not(windows))]
     let _ = hwnd;
 
@@ -194,7 +194,7 @@ pub unsafe extern "C" fn nve_a11y_win_create(
             #[cfg(not(windows))]
             window_focused: focused,
         };
-        Box::into_raw(Box::new(NveA11yWinHandle {
+        Box::into_raw(Box::new(NvA11yWinHandle {
             action_bridge,
             inner: RefCell::new(inner),
         }))
@@ -206,14 +206,14 @@ pub unsafe extern "C" fn nve_a11y_win_create(
 ///
 /// # Safety
 ///
-/// `handle` must be null or a pointer returned by [`nve_a11y_win_create`] not yet destroyed.
+/// `handle` must be null or a pointer returned by [`nv_a11y_win_create`] not yet destroyed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_destroy(handle: *mut NveA11yWinHandle) {
+pub unsafe extern "C" fn nv_a11y_win_destroy(handle: *mut NvA11yWinHandle) {
     if handle.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: caller transfers unique ownership back from `nve_a11y_win_create`.
+        // SAFETY: caller transfers unique ownership back from `nv_a11y_win_create`.
         let boxed = unsafe { Box::from_raw(handle) };
         boxed.action_bridge.detach();
         drop(boxed);
@@ -222,7 +222,7 @@ pub unsafe extern "C" fn nve_a11y_win_destroy(handle: *mut NveA11yWinHandle) {
 
 /// Returns `1` when `lparam` from `WM_GETOBJECT` should be handled by the accessibility adapter.
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_a11y_win_wants_wm_getobject(lparam: isize) -> c_int {
+pub extern "C" fn nv_a11y_win_wants_wm_getobject(lparam: isize) -> c_int {
     c_int::from(wants_wm_getobject(lparam))
 }
 
@@ -230,9 +230,9 @@ pub extern "C" fn nve_a11y_win_wants_wm_getobject(lparam: isize) -> c_int {
 ///
 /// # Safety
 ///
-/// `handle` must be null or a live pointer returned by [`nve_a11y_win_create`].
+/// `handle` must be null or a live pointer returned by [`nv_a11y_win_create`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_is_active(handle: *const NveA11yWinHandle) -> c_int {
+pub unsafe extern "C" fn nv_a11y_win_is_active(handle: *const NvA11yWinHandle) -> c_int {
     if handle.is_null() {
         return 0;
     }
@@ -250,9 +250,9 @@ pub unsafe extern "C" fn nve_a11y_win_is_active(handle: *const NveA11yWinHandle)
 ///
 /// # Safety
 ///
-/// `handle` must be null or a live pointer returned by [`nve_a11y_win_create`].
+/// `handle` must be null or a live pointer returned by [`nv_a11y_win_create`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_activate(handle: *mut NveA11yWinHandle) {
+pub unsafe extern "C" fn nv_a11y_win_activate(handle: *mut NvA11yWinHandle) {
     if handle.is_null() {
         return;
     }
@@ -270,13 +270,13 @@ pub unsafe extern "C" fn nve_a11y_win_activate(handle: *mut NveA11yWinHandle) {
 ///
 /// # Safety
 ///
-/// `handle` must be null or live; when non-null, `scene` must satisfy the `NveSceneView` ABI
+/// `handle` must be null or live; when non-null, `scene` must satisfy the `NvSceneView` ABI
 /// contract and `window_title_utf8` (if non-null) must be a valid NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_sync_scene(
-    handle: *mut NveA11yWinHandle,
-    scene: *const NveSceneView,
-    res_lookup: NveA11yResourceLookupFn,
+pub unsafe extern "C" fn nv_a11y_win_sync_scene(
+    handle: *mut NvA11yWinHandle,
+    scene: *const NvSceneView,
+    res_lookup: NvA11yResourceLookupFn,
     res_ctx: *mut c_void,
     focused_node_id: u32,
     scale_factor: f32,
@@ -288,7 +288,7 @@ pub unsafe extern "C" fn nve_a11y_win_sync_scene(
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: non-null `handle` and `scene` are valid for the duration of this call.
         let h = unsafe { &*handle };
-        // SAFETY: non-null `scene` points to an initialized `NveSceneView`.
+        // SAFETY: non-null `scene` points to an initialized `NvSceneView`.
         let scene_ref = unsafe { &*scene };
         let title = if window_title_utf8.is_null() {
             ""
@@ -380,10 +380,10 @@ pub unsafe extern "C" fn nve_a11y_win_sync_scene(
 ///
 /// # Safety
 ///
-/// `handle` must be null or a live pointer returned by [`nve_a11y_win_create`].
+/// `handle` must be null or a live pointer returned by [`nv_a11y_win_create`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_set_window_focus(
-    handle: *mut NveA11yWinHandle,
+pub unsafe extern "C" fn nv_a11y_win_set_window_focus(
+    handle: *mut NvA11yWinHandle,
     is_focused: c_int,
 ) {
     if handle.is_null() {
@@ -423,8 +423,8 @@ pub unsafe extern "C" fn nve_a11y_win_set_window_focus(
 ///
 /// `handle` must be null or live; `out_lresult` (if non-null) must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_a11y_win_handle_wm_getobject(
-    handle: *mut NveA11yWinHandle,
+pub unsafe extern "C" fn nv_a11y_win_handle_wm_getobject(
+    handle: *mut NvA11yWinHandle,
     wparam: usize,
     lparam: isize,
     out_lresult: *mut isize,

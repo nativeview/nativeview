@@ -21,7 +21,7 @@ fn collect_cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(nve_has_rn_yoga)");
+    println!("cargo::rustc-check-cfg=cfg(nv_has_rn_yoga)");
     println!("cargo:rerun-if-env-changed=RN_REACT_COMMON_DIR");
     println!("cargo:rerun-if-env-changed=RN_COMMON_DIR");
     println!("cargo:rerun-if-changed=build.rs");
@@ -40,7 +40,7 @@ fn main() {
     let yoga_src = yoga_root.join("yoga");
     if !yoga_src.is_dir() {
         println!(
-            "cargo:warning=nve-layout-yoga: RN_REACT_COMMON_DIR is set to '{}' but '{}/yoga/yoga' was not found; building without RN Yoga",
+            "cargo:warning=nativeview-layout-yoga: RN_REACT_COMMON_DIR is set to '{}' but '{}/yoga/yoga' was not found; building without RN Yoga",
             rn_common_dir.display(),
             rn_common_dir.display()
         );
@@ -51,7 +51,7 @@ fn main() {
     collect_cpp_files(&yoga_src, &mut cpp_files);
     if cpp_files.is_empty() {
         println!(
-            "cargo:warning=nve-layout-yoga: no Yoga .cpp sources found under '{}'; building without RN Yoga",
+            "cargo:warning=nativeview-layout-yoga: no Yoga .cpp sources found under '{}'; building without RN Yoga",
             yoga_src.display()
         );
         return;
@@ -73,12 +73,12 @@ fn main() {
         build.flag("-fexceptions").flag("-frtti");
     }
 
-    build.compile("nve_rn_yoga");
+    build.compile("nv_rn_yoga");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "android" {
         println!("cargo:rustc-link-lib=log");
     }
 
-    println!("cargo:rustc-cfg=nve_has_rn_yoga");
+    println!("cargo:rustc-cfg=nv_has_rn_yoga");
 }

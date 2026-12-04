@@ -2,8 +2,8 @@
 //!
 //! Layout emitted under `<out_dir>/<Executable>.app`:
 //! - `Contents/MacOS/<Executable>`          (real Mach-O shell binary, chmod 0755)
-//! - `Contents/Frameworks/libnve_app.dylib` (app cdylib with `@rpath/libnve_app.dylib` install_name)
-//! - `Contents/Info.plist`                  (generated from `nve.toml`, linted via `plutil -lint`)
+//! - `Contents/Frameworks/libnv_app.dylib` (app cdylib with `@rpath/libnv_app.dylib` install_name)
+//! - `Contents/Info.plist`                  (generated from `nativeview.toml`, linted via `plutil -lint`)
 //!
 //! Signed bottom-up with ad-hoc `codesign` (dylib first, then `.app` with `--identifier` and
 //! optional entitlements) and verified with `codesign --verify --deep --strict`.
@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 
-use nve_abi::xxh64;
-use nve_cli::manifest::{ManifestAppInfo, NveManifest};
+use nativeview_abi::xxh64;
+use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
 use crate::build::host_cache::HostShell;
 
@@ -30,7 +30,7 @@ pub(crate) struct MacosBundleOutput {
     pub bundle_id: String,
 }
 
-/// Returns `true` when `nve run` on macOS should exec `Contents/MacOS/<Executable>` directly
+/// Returns `true` when `nv run` on macOS should exec `Contents/MacOS/<Executable>` directly
 /// (forwarding stdio, cwd, exit codes, and SIGINT) instead of launching via `open -W -n`.
 pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> bool {
     direct
@@ -41,7 +41,7 @@ pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> b
 
 /// Computes the macOS `CFBundleIdentifier` (`<id>` for `--shell macos`, `<id>.skia` for `--shell skia`).
 pub(crate) fn macos_bundle_id(
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: HostShell,
 ) -> String {
@@ -160,7 +160,7 @@ pub(crate) fn sign_apple_bundle(
 /// Packages `shell_binary` and `app_dylib` into a real signed Mach-O `<Executable>.app` bundle.
 pub(crate) fn package_macos_app_bundle(
     out_dir: &Path,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: HostShell,
     shell_binary: &Path,
@@ -207,12 +207,12 @@ pub(crate) fn compute_dev_bundle_stamp(
     Ok(format!("{:016x}", xxh64(&buf, DEV_BUNDLE_STAMP_SEED)))
 }
 
-/// Packages or reuses a cached dev-only macOS `.app` bundle (without copying `libnve_app.dylib`,
-/// since `nve dev --skia` always passes `--dylib <live_target_dylib>`).
+/// Packages or reuses a cached dev-only macOS `.app` bundle (without copying `libnv_app.dylib`,
+/// since `nv dev --skia` always passes `--dylib <live_target_dylib>`).
 /// Returns `(executable_path, reused_from_cache)`.
 pub(crate) fn package_or_reuse_macos_dev_bundle(
     out_dir: &Path,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: HostShell,
     shell_binary: &Path,
@@ -250,7 +250,7 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
 
 fn package_macos_app_bundle_inner(
     out_dir: &Path,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: HostShell,
     shell_binary: &Path,
@@ -286,9 +286,9 @@ fn package_macos_app_bundle_inner(
     })?;
     set_mode(&executable_path, 0o755)?;
 
-    // 2. Optionally copy app cdylib to Contents/Frameworks/libnve_app.dylib (omitted for `nve dev`
+    // 2. Optionally copy app cdylib to Contents/Frameworks/libnv_app.dylib (omitted for `nv dev`
     //    bundles because `--dylib <live_target_dylib>` overrides it at launch).
-    let dylib_path = frameworks_dir.join("libnve_app.dylib");
+    let dylib_path = frameworks_dir.join("libnv_app.dylib");
     if let Some(src_dylib) = app_dylib {
         fs::copy(src_dylib, &dylib_path).map_err(|e| {
             format!(
@@ -302,7 +302,7 @@ fn package_macos_app_bundle_inner(
             "install_name_tool",
             &[
                 "-id".to_owned(),
-                "@rpath/libnve_app.dylib".to_owned(),
+                "@rpath/libnv_app.dylib".to_owned(),
                 dylib_path.display().to_string(),
             ],
         )?;

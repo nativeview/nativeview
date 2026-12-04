@@ -1,7 +1,7 @@
-//! Binary `NVEQ` v2 wire codec for SSR dehydration and out-of-order streaming hydration.
+//! Binary `NV0Q` v2 wire codec for SSR dehydration and out-of-order streaming hydration.
 //!
-//! Wire format (`NVEQ`, version `2`, zero `serde_json` or extra crate dependencies):
-//! - `[0..4]` magic `"NVEQ"`
+//! Wire format (`NV0Q`, version `2`, zero `serde_json` or extra crate dependencies):
+//! - `[0..4]` magic `"NV0Q"`
 //! - `[4]`    version `2u8`
 //! - `[5..9]` `entry_count: u32` (little-endian)
 //! - For each entry:
@@ -22,20 +22,20 @@
 use core::fmt;
 
 use bytes::Bytes;
-use nve_codec::ByteReader;
-use nve_rpc::{ProcId, Tag64};
+use nativeview_codec::ByteReader;
+use nativeview_rpc::{ProcId, Tag64};
 
 use crate::slab::{rpc_status_from_u8, MAX_PROTOCOL_ERR_MSG_BYTES};
 
-const MAGIC: [u8; 4] = *b"NVEQ";
-pub const NVEQ_VERSION: u8 = 2;
+const MAGIC: [u8; 4] = *b"NV0Q";
+pub const NV0Q_VERSION: u8 = 2;
 
-/// Reads the encoded entry count from an `NVEQ` v2 header in O(1) without decoding payloads.
+/// Reads the encoded entry count from an `NV0Q` v2 header in O(1) without decoding payloads.
 #[inline]
-pub fn nveq_entry_count(bytes: &[u8]) -> Option<u32> {
+pub fn nv0q_entry_count(bytes: &[u8]) -> Option<u32> {
     let mut r = ByteReader::new(bytes);
     r.expect_magic(&MAGIC).ok()?;
-    if r.read_u8().ok()? != NVEQ_VERSION {
+    if r.read_u8().ok()? != NV0Q_VERSION {
         return None;
     }
     r.read_u32().ok()
@@ -54,7 +54,7 @@ const ENTRY_KIND_DOMAIN_ERR: u8 = 1;
 const ENTRY_KIND_PROTOCOL_ERR: u8 = 2;
 const ENTRY_KIND_STREAM_PENDING: u8 = 3;
 
-/// Failure returned when encoding or decoding an `NVEQ` hydration snapshot buffer.
+/// Failure returned when encoding or decoding an `NV0Q` hydration snapshot buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DehydrateError {
     TooLarge(usize),
@@ -73,9 +73,9 @@ impl fmt::Display for DehydrateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge(n) => write!(f, "hydration payload exceeds limit ({n} bytes)"),
-            Self::InvalidMagic => f.write_str("invalid NVEQ hydration magic"),
-            Self::UnsupportedVersion(v) => write!(f, "unsupported NVEQ hydration version {v}"),
-            Self::Truncated => f.write_str("truncated NVEQ hydration payload"),
+            Self::InvalidMagic => f.write_str("invalid NV0Q hydration magic"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported NV0Q hydration version {v}"),
+            Self::Truncated => f.write_str("truncated NV0Q hydration payload"),
             Self::TooManyEntries(n) => write!(f, "hydration payload has too many entries ({n})"),
             Self::TooManyTags(n) => write!(f, "hydration entry has too many tags ({n})"),
             Self::TrailingBytes(n) => write!(f, "hydration payload has {n} trailing byte(s)"),
@@ -178,7 +178,7 @@ pub(crate) fn encode_hydration_entries(
 
     let mut out = Vec::with_capacity(cap);
     out.extend_from_slice(&MAGIC);
-    out.push(NVEQ_VERSION);
+    out.push(NV0Q_VERSION);
     let count =
         u32::try_from(entries.len()).map_err(|_| DehydrateError::TooManyEntries(entries.len()))?;
     out.extend_from_slice(&count.to_le_bytes());
@@ -239,7 +239,7 @@ pub(crate) fn decode_hydration_entries(bytes: &[u8]) -> Result<Vec<HydratedEntry
     r.expect_magic(&MAGIC)
         .map_err(|_| DehydrateError::InvalidMagic)?;
     let version = r.read_u8().map_err(|_| DehydrateError::Truncated)?;
-    if version != NVEQ_VERSION {
+    if version != NV0Q_VERSION {
         return Err(DehydrateError::UnsupportedVersion(version));
     }
     let entry_count = r.read_u32().map_err(|_| DehydrateError::Truncated)? as usize;

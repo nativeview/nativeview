@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 #[cfg(any(feature = "gesture", feature = "channel"))]
-use nve_abi::TimestampUs;
+use nativeview_abi::TimestampUs;
 
 use super::*;
 
@@ -42,7 +42,7 @@ fn intrinsic_layout_negotiation_clamping_caching_and_invalidation() {
     let surf_id = runtime
         .surfaces
         .register_root(
-            FrameworkKind::Nve,
+            FrameworkKind::Nv,
             "TextCard",
             SurfaceEnvironment {
                 scale_factor: 2.0,
@@ -119,10 +119,10 @@ fn gesture_edge_cases_slop_local_overscroll_multitouch_and_teardown() {
         .unwrap();
     let inner = runtime
         .surfaces
-        .register_child(outer, FrameworkKind::Nve, "Inner")
+        .register_child(outer, FrameworkKind::Nv, "Inner")
         .unwrap();
 
-    let mut inner_caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nve);
+    let mut inner_caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
     inner_caps.nested_scroll_enabled = false;
     inner_caps.scroll_edges.at_top = true;
     runtime
@@ -242,7 +242,7 @@ fn surface_registration_and_channel_error_guards() {
     let mut runtime = InteropRuntime::new();
     let root = runtime
         .surfaces
-        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nve, "Root"))
+        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nv, "Root"))
         .unwrap();
     assert_eq!(root, SurfaceId::ROOT);
     let missing_parent = SurfaceId::new(999, 0);
@@ -278,7 +278,7 @@ fn surface_orchestrator_and_runtime_reject_stale_and_null_handles_on_every_metho
     let mut runtime = InteropRuntime::new();
     let first = runtime
         .surfaces
-        .register_root(FrameworkKind::Nve, "First", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "First", SurfaceEnvironment::default())
         .unwrap();
     let live_other = runtime
         .surfaces
@@ -289,7 +289,7 @@ fn surface_orchestrator_and_runtime_reject_stale_and_null_handles_on_every_metho
     // Every registration path allocates a fresh generational handle; `first` stays permanently dead.
     let reused = runtime
         .surfaces
-        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nve, "Reused"))
+        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nv, "Reused"))
         .unwrap();
     assert_eq!(reused.index(), first.index());
     assert_eq!(reused.generation(), first.generation() + 1);
@@ -321,7 +321,7 @@ fn surface_orchestrator_and_runtime_reject_stale_and_null_handles_on_every_metho
     for stale in bad_handles {
         assert!(runtime.surfaces.get(stale).is_none());
         assert_eq!(
-            runtime.surfaces.register_child(stale, FrameworkKind::Nve, "Bad"),
+            runtime.surfaces.register_child(stale, FrameworkKind::Nv, "Bad"),
             Err(InteropError::ParentNotFound(stale))
         );
         assert_eq!(
@@ -446,18 +446,18 @@ fn surface_orchestrator_fifo_reuse_retires_slot_at_generation_255_and_reports_ex
 
     // Verify FIFO free-queue ordering: destroying a then b reuses a's slot before b's.
     let a = orch
-        .register_root(FrameworkKind::Nve, "A", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "A", SurfaceEnvironment::default())
         .unwrap();
     let b = orch
-        .register_root(FrameworkKind::Nve, "B", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "B", SurfaceEnvironment::default())
         .unwrap();
     orch.destroy_surface(a).unwrap();
     orch.destroy_surface(b).unwrap();
     let a2 = orch
-        .register_root(FrameworkKind::Nve, "A2", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "A2", SurfaceEnvironment::default())
         .unwrap();
     let b2 = orch
-        .register_root(FrameworkKind::Nve, "B2", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "B2", SurfaceEnvironment::default())
         .unwrap();
     assert_eq!(a2.index(), a.index());
     assert_eq!(a2.generation(), 1);
@@ -469,7 +469,7 @@ fn surface_orchestrator_fifo_reuse_retires_slot_at_generation_255_and_reports_ex
     // permanently retired and cycle 256 allocates slot 2 (gen 0), so `first` NEVER aliases!
     let mut churn = SurfaceOrchestrator::new();
     let first = churn
-        .register_root(FrameworkKind::Nve, "c0", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "c0", SurfaceEnvironment::default())
         .unwrap();
     assert_eq!(first.index_u32(), 1);
     assert_eq!(first.generation(), 0);
@@ -477,7 +477,7 @@ fn surface_orchestrator_fifo_reuse_retires_slot_at_generation_255_and_reports_ex
 
     for expected_gen in 1u8..=255 {
         let next = churn
-            .register_root(FrameworkKind::Nve, "churn", SurfaceEnvironment::default())
+            .register_root(FrameworkKind::Nv, "churn", SurfaceEnvironment::default())
             .unwrap();
         assert_eq!(next.index_u32(), 1);
         assert_eq!(next.generation(), expected_gen);
@@ -487,7 +487,7 @@ fn surface_orchestrator_fifo_reuse_retires_slot_at_generation_255_and_reports_ex
 
     // Slot 1 hit generation 255 and is now retired — next allocation MUST move to slot 2!
     let after_retire = churn
-        .register_root(FrameworkKind::Nve, "post_retire", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "post_retire", SurfaceEnvironment::default())
         .unwrap();
     assert_eq!(after_retire.index_u32(), 2);
     assert_eq!(after_retire.generation(), 0);
@@ -554,7 +554,7 @@ fn surface_orchestrator_seeded_model_property_test() {
             0..=2 => {
                 let id = orch
                     .register_root(
-                        FrameworkKind::Nve,
+                        FrameworkKind::Nv,
                         format!("r{step}"),
                         SurfaceEnvironment::default(),
                     )
@@ -701,7 +701,7 @@ fn destroy_surface_is_panic_safe_when_teardown_hook_panics() {
 
     let mut orch = SurfaceOrchestrator::new();
     let root = orch
-        .register_root(FrameworkKind::Nve, "Root", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "Root", SurfaceEnvironment::default())
         .unwrap();
     let mid = orch
         .register_child(root, FrameworkKind::Flutter, "Mid")
@@ -739,7 +739,7 @@ fn destroy_surface_is_panic_safe_when_teardown_hook_panics() {
 
     // Subsequent registration cleanly reuses the freed slots with bumped generations.
     let fresh = orch
-        .register_root(FrameworkKind::Nve, "Fresh", SurfaceEnvironment::default())
+        .register_root(FrameworkKind::Nv, "Fresh", SurfaceEnvironment::default())
         .unwrap();
     assert_eq!(fresh.generation(), 1);
     assert_eq!(orch.active_count(), 1);

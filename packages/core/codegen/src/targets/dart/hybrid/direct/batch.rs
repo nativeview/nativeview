@@ -30,7 +30,7 @@ pub(crate) fn emit_dart_batch_builder(
             }
             let mp = to_pascal_case(&bm.method.name);
             let ok_ty = dart_type(bm.ok_ty);
-            writeln!(out, "{ok_ty} _nveDec{pascal}{mp}(WireReader _r) {{");
+            writeln!(out, "{ok_ty} _nvDec{pascal}{mp}(WireReader _r) {{");
             writeln!(out, "  late final {ok_ty} _val;");
             emit_dart_wire_read(out, "  ", "_r", "_val", bm.ok_ty, spec);
             writeln!(out, "  return _val;");
@@ -101,7 +101,7 @@ pub(crate) fn emit_dart_batch_builder(
             );
             writeln!(out, "    final _ridx = _expectedReplies;");
             writeln!(out, "    if (_encodeErr == 0) {{");
-            writeln!(out, "      if (_opCount >= nveDirectBatchMaxOps) {{");
+            writeln!(out, "      if (_opCount >= nvDirectBatchMaxOps) {{");
             writeln!(out, "        _encodeErr = ModStatus.codec.code;");
             writeln!(out, "      }} else {{");
             writeln!(out, "        try {{");
@@ -116,7 +116,7 @@ pub(crate) fn emit_dart_batch_builder(
                     spec,
                 );
             }
-            writeln!(out, "          if (_writer.length > nveDirectBatchMaxBytes) {{");
+            writeln!(out, "          if (_writer.length > nvDirectBatchMaxBytes) {{");
             writeln!(out, "            _encodeErr = ModStatus.codec.code;");
             writeln!(out, "          }} else {{");
             writeln!(out, "            _opCount++;");
@@ -130,14 +130,14 @@ pub(crate) fn emit_dart_batch_builder(
             writeln!(out, "    }}");
             writeln!(
                 out,
-                "    return BatchReplyToken<{ok_ty}>(_ridx, _batchGen, {}, _nveDec{pascal}{mp});",
+                "    return BatchReplyToken<{ok_ty}>(_ridx, _batchGen, {}, _nvDec{pascal}{mp});",
                 bm.opcode
             );
             writeln!(out, "  }}");
         } else {
             writeln!(out, "  {pascal}Batch {mname}({}) {{", params.join(", "));
             writeln!(out, "    if (_encodeErr == 0) {{");
-            writeln!(out, "      if (_opCount >= nveDirectBatchMaxOps) {{");
+            writeln!(out, "      if (_opCount >= nvDirectBatchMaxOps) {{");
             writeln!(out, "        _encodeErr = ModStatus.codec.code;");
             writeln!(out, "      }} else {{");
             writeln!(out, "        try {{");
@@ -152,7 +152,7 @@ pub(crate) fn emit_dart_batch_builder(
                     spec,
                 );
             }
-            writeln!(out, "          if (_writer.length > nveDirectBatchMaxBytes) {{");
+            writeln!(out, "          if (_writer.length > nvDirectBatchMaxBytes) {{");
             writeln!(out, "            _encodeErr = ModStatus.codec.code;");
             writeln!(out, "          }} else {{");
             writeln!(out, "            _opCount++;");
@@ -191,15 +191,15 @@ pub(crate) fn emit_dart_client_submit_batch_typedefs(
     dart_params.push("int".to_owned());
     dart_params.push("ffi.Pointer<ffi.Uint32>".to_owned());
     if batch.has_replies {
-        native_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+        native_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
         native_params.push("ffi.Pointer<ffi.Void>".to_owned());
-        dart_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+        dart_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
         dart_params.push("ffi.Pointer<ffi.Void>".to_owned());
     }
     if batch.uses_err_sink() {
-        native_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+        native_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
         native_params.push("ffi.Pointer<ffi.Void>".to_owned());
-        dart_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+        dart_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
         dart_params.push("ffi.Pointer<ffi.Void>".to_owned());
     }
     writeln!(
@@ -253,7 +253,7 @@ pub(crate) fn emit_dart_client_submit_batch_method(
     writeln!(out, "      final _cmdsBuf = _arena.allocBytes(_cmds.length, align: 1);");
     writeln!(out, "      _cmdsBuf.asTypedList(_cmds.length).setAll(0, _cmds);");
     writeln!(out, "      final _outFailed = _arena.allocBytes(4, align: 4).cast<ffi.Uint32>();");
-    writeln!(out, "      _outFailed.value = nveDirectBatchNoOpIndex;");
+    writeln!(out, "      _outFailed.value = nvDirectBatchNoOpIndex;");
 
     let mut args = Vec::new();
     if !m.stateless {
@@ -286,7 +286,7 @@ pub(crate) fn emit_dart_client_submit_batch_method(
     } else {
         "      "
     };
-    writeln!(out, "{inner}final _st = _nveSubmitBatch({});", args.join(", "));
+    writeln!(out, "{inner}final _st = _nvSubmitBatch({});", args.join(", "));
     if batch.has_replies {
         writeln!(out, "{inner}if (_okSink.violated) throw BatchException(ModStatus.codec.code, null, 'batch reply sink violation');");
     }
@@ -298,7 +298,7 @@ pub(crate) fn emit_dart_client_submit_batch_method(
         writeln!(out, "{inner}  if (_okSink.called) throw BatchException(ModStatus.codec.code, null, 'on_ok called on batch error');");
     }
     writeln!(out, "{inner}  final _rawFailed = _outFailed.value;");
-    writeln!(out, "{inner}  final int? _opIdx = _rawFailed == nveDirectBatchNoOpIndex ? null : _rawFailed;");
+    writeln!(out, "{inner}  final int? _opIdx = _rawFailed == nvDirectBatchNoOpIndex ? null : _rawFailed;");
     writeln!(out, "{inner}  if (_opIdx != null && _opIdx >= batch.opCount) {{");
     writeln!(out, "{inner}    throw BatchException(ModStatus.codec.code, null, 'out-of-range failedOp from peer');");
     writeln!(out, "{inner}  }}");
@@ -360,17 +360,17 @@ pub(crate) fn emit_dart_host_submit_batch_typedef(
     let pascal = to_pascal_case(&batch.module.name);
     let mut bparams = vec![
         "ffi.Pointer<ffi.Void>".to_owned(),
-        "NveSurfaceToken".to_owned(),
+        "NvSurfaceToken".to_owned(),
         "ffi.Pointer<ffi.Uint8>".to_owned(),
         "ffi.Size".to_owned(),
         "ffi.Pointer<ffi.Uint32>".to_owned(),
     ];
     if batch.has_replies {
-        bparams.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+        bparams.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
         bparams.push("ffi.Pointer<ffi.Void>".to_owned());
     }
     if batch.uses_err_sink() {
-        bparams.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+        bparams.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
         bparams.push("ffi.Pointer<ffi.Void>".to_owned());
     }
     writeln!(
@@ -391,7 +391,7 @@ pub(crate) fn emit_dart_host_batch_methods(
 
     writeln!(out, "  void beginBatch() {{}}");
     writeln!(out, "  void endBatch(bool committed) {{}}");
-    writeln!(out, "  {ret_ty} executeBatch(NveSurfaceToken surface, Uint8List cmds) {{");
+    writeln!(out, "  {ret_ty} executeBatch(NvSurfaceToken surface, Uint8List cmds) {{");
     // Step 1: validate header before beginBatch.
     writeln!(out, "    final _hdr = readBatchHeader(cmds, {pascal}HostRegistration.schemaHash);");
     if batch.has_replies {
@@ -516,17 +516,17 @@ pub(crate) fn emit_dart_host_submit_batch_thunk(
 ) {
     let mut params = vec![
         "ffi.Pointer<ffi.Void> _ctx".to_owned(),
-        "NveSurfaceToken _surf".to_owned(),
+        "NvSurfaceToken _surf".to_owned(),
         "ffi.Pointer<ffi.Uint8> _cmdsPtr".to_owned(),
         "int _cmdsLen".to_owned(),
         "ffi.Pointer<ffi.Uint32> _outFailedOp".to_owned(),
     ];
     if batch.has_replies {
-        params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> _onOk".to_owned());
+        params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>> _onOk".to_owned());
         params.push("ffi.Pointer<ffi.Void> _okCtx".to_owned());
     }
     if batch.uses_err_sink() {
-        params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> _onErr".to_owned());
+        params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>> _onErr".to_owned());
         params.push("ffi.Pointer<ffi.Void> _errCtx".to_owned());
     }
 
@@ -536,73 +536,73 @@ pub(crate) fn emit_dart_host_submit_batch_thunk(
     if batch.uses_err_sink() {
         writeln!(out, "    void _emitErr(String m) {{");
         writeln!(out, "      if (_onErr == ffi.nullptr) return;");
-        writeln!(out, "      if (m.isEmpty) {{ _onErr.asFunction<NveBytesSinkDart>()(_errCtx, ffi.nullptr, 0); return; }}");
-        writeln!(out, "      try {{ HybridArena.using<void>((_a) {{ final _s = _a.strSlice(m); _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len); }}); }} on Object catch (_) {{}}");
+        writeln!(out, "      if (m.isEmpty) {{ _onErr.asFunction<NvBytesSinkDart>()(_errCtx, ffi.nullptr, 0); return; }}");
+        writeln!(out, "      try {{ HybridArena.using<void>((_a) {{ final _s = _a.strSlice(m); _onErr.asFunction<NvBytesSinkDart>()(_errCtx, _s.ptr, _s.len); }}); }} on Object catch (_) {{}}");
         writeln!(out, "    }}");
     }
     // Patch D.1: never write _outFailedOp before reading _cmdsPtr (may alias input buffer).
-    writeln!(out, "    if (_closed || _ctx == ffi.nullptr) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.nullHandle.code; }}");
+    writeln!(out, "    if (_closed || _ctx == ffi.nullptr) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.nullHandle.code; }}");
     if batch.has_replies {
-        writeln!(out, "    if (_onOk == ffi.nullptr) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.invalidArg.code; }}");
+        writeln!(out, "    if (_onOk == ffi.nullptr) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.invalidArg.code; }}");
     }
-    writeln!(out, "    if (_cmdsLen != 0 && _cmdsPtr == ffi.nullptr) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.invalidArg.code; }}");
-    writeln!(out, "    if (_cmdsLen < 0 || _cmdsLen > nveDirectBatchMaxBytes) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
+    writeln!(out, "    if (_cmdsLen != 0 && _cmdsPtr == ffi.nullptr) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.invalidArg.code; }}");
+    writeln!(out, "    if (_cmdsLen < 0 || _cmdsLen > nvDirectBatchMaxBytes) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
     writeln!(out, "    try {{");
     // Zero-copy view into native command buffer for the synchronous duration of this thunk.
     writeln!(out, "      final _cmds = _cmdsLen == 0 ? Uint8List(0) : _cmdsPtr.asTypedList(_cmdsLen);");
     writeln!(out, "      final _hdr = readBatchHeader(_cmds, schemaHash);");
     writeln!(out, "      if (_hdr.opCount == 0) {{");
     if batch.has_replies {
-        writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
+        writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
     }
-    writeln!(out, "        _setFailed(nveDirectBatchNoOpIndex);");
+    writeln!(out, "        _setFailed(nvDirectBatchNoOpIndex);");
     writeln!(out, "        return ModStatus.ok.code;");
     writeln!(out, "      }}");
     if batch.has_replies {
         writeln!(out, "      final _replies = _impl.executeBatch(_surf, _cmds);");
-        writeln!(out, "      if (_replies.length > nveDirectBatchMaxBytes) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
+        writeln!(out, "      if (_replies.length > nvDirectBatchMaxBytes) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
         writeln!(out, "      if (_replies.isEmpty) {{");
-        writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
+        writeln!(out, "        _onOk.asFunction<NvBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
         writeln!(out, "      }} else {{");
         writeln!(out, "        final _chunk = _replies.length + 32 > 256 ? _replies.length + 32 : 256;");
         writeln!(out, "        HybridArena.using<void>((_a) {{");
         writeln!(out, "          final _buf = _a.allocBytes(_replies.length, align: 1);");
         writeln!(out, "          _buf.asTypedList(_replies.length).setAll(0, _replies);");
-        writeln!(out, "          _onOk.asFunction<NveBytesSinkDart>()(_okCtx, _buf, _replies.length);");
+        writeln!(out, "          _onOk.asFunction<NvBytesSinkDart>()(_okCtx, _buf, _replies.length);");
         writeln!(out, "        }}, initialChunkBytes: _chunk);");
         writeln!(out, "      }}");
     } else {
         writeln!(out, "      _impl.executeBatch(_surf, _cmds);");
     }
-    writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+    writeln!(out, "      _setFailed(nvDirectBatchNoOpIndex);");
     writeln!(out, "      return ModStatus.ok.code;");
     writeln!(out, "    }} on BatchException catch (e) {{");
-    writeln!(out, "      _setFailed(e.opIndex ?? nveDirectBatchNoOpIndex);");
+    writeln!(out, "      _setFailed(e.opIndex ?? nvDirectBatchNoOpIndex);");
     if batch.uses_err_sink() {
         writeln!(out, "      _emitErr(e.message);");
     }
     writeln!(out, "      return e.statusCode < 0 ? e.statusCode : ModStatus.codec.code;");
     writeln!(out, "    }} on DirectException catch (e) {{");
-    writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+    writeln!(out, "      _setFailed(nvDirectBatchNoOpIndex);");
     if batch.uses_err_sink() {
         writeln!(out, "      _emitErr(e.message);");
     }
     writeln!(out, "      return e.statusCode < 0 ? e.statusCode : ModStatus.codec.code;");
     writeln!(out, "    }} on WireCodecException catch (_) {{");
-    writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+    writeln!(out, "      _setFailed(nvDirectBatchNoOpIndex);");
     writeln!(out, "      return ModStatus.codec.code;");
     writeln!(out, "    }} on ArgumentError catch (_) {{");
-    writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+    writeln!(out, "      _setFailed(nvDirectBatchNoOpIndex);");
     writeln!(out, "      return ModStatus.invalidArg.code;");
     if batch.uses_err_sink() {
         writeln!(out, "    }} on Object catch (e) {{");
-        writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+        writeln!(out, "      _setFailed(nvDirectBatchNoOpIndex);");
         writeln!(out, "      _emitErr('$e');");
         writeln!(out, "      return ModStatus.errMessage.code;");
         writeln!(out, "    }}");
     } else {
         writeln!(out, "    }} on Object {{");
-        writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+        writeln!(out, "      _setFailed(nvDirectBatchNoOpIndex);");
         writeln!(out, "      return ModStatus.internalError.code;");
         writeln!(out, "    }}");
     }

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-i18n`:
+//! Criterion micro-benchmarks for `nativeview-i18n`:
 //! - BCP-47 locale parsing (simple, script+region, `-u-` Unicode extensions) & `best_match`
 //! - CLDR v45+ cardinal/ordinal plural selection
 //! - ICU MessageFormat parsing & zero-alloc `format_into`
@@ -8,7 +8,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_i18n::{
+use nativeview_i18n::{
     BuiltinI18nBackend, CalendarDate, CalendarTime, DateStyle, I18nBackend, LocaleId,
     NativeI18nBackend, NumberFormatOptions, PluralKind, PluralOperands, TimeStyle, parse_message,
     plural_category,

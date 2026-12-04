@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.modules.svg"
+    namespace = "io.github.nativeview.modules.svg"
     compileSdk = 36
 
     defaultConfig {
@@ -53,13 +53,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
-    api("dev.nve:nve-backend-android")
+    api("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-backend-android")
 
     testFixturesImplementation("junit:junit:4.13.2")
 
-    testImplementation(testFixtures("dev.nve:nve-host-java"))
-    testImplementation(testFixtures("dev.nve:nve-backend-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

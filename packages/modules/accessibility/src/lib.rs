@@ -1,6 +1,6 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Platform-agnostic AccessKit accessibility tree projection, incremental `ChangeSet` diffing,
-//! and epoch-guarded action translation over [`nve_store::NodeStore`].
+//! and epoch-guarded action translation over [`nativeview_store::NodeStore`].
 
 pub mod action;
 mod dirty;

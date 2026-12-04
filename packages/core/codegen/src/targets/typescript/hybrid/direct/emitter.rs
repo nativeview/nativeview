@@ -110,11 +110,11 @@ fn emit_ts_direct_wasm_client(
     writeln!(out);
 
     writeln!(out, "export interface {pascal}DirectWasmExports extends HybridWasmExports {{");
-    writeln!(out, "  nve_mod_{snake}_abi_version(): number;");
-    writeln!(out, "  nve_mod_{snake}_schema_hash(): bigint;");
+    writeln!(out, "  nv_mod_{snake}_abi_version(): number;");
+    writeln!(out, "  nv_mod_{snake}_schema_hash(): bigint;");
     if !m.stateless {
-        writeln!(out, "  nve_mod_{snake}_create(): number;");
-        writeln!(out, "  nve_mod_{snake}_destroy(handle: number): void;");
+        writeln!(out, "  nv_mod_{snake}_create(): number;");
+        writeln!(out, "  nv_mod_{snake}_destroy(handle: number): void;");
     }
     for method in &m.methods {
         let c_fn = mod_c_fn_name(&m.name, &method.name);
@@ -199,12 +199,12 @@ fn emit_ts_direct_wasm_client(
     );
     writeln!(out, "    this.wasm = wasm;");
     writeln!(out, "    this.sinks = sinks;");
-    writeln!(out, "    const ver = wasm.nve_mod_{snake}_abi_version() >>> 0;");
-    writeln!(out, "    if (ver !== _nve.NVE_DIRECT_ABI_VERSION) throw new _nve.DirectError(_nve.ModStatus.SchemaMismatch, `ABI version mismatch: ${{ver}}`);");
-    writeln!(out, "    _nve.DirectError.checkSchema({hash_const}, _nve.Key64.fromBigInt(wasm.nve_mod_{snake}_schema_hash()));");
+    writeln!(out, "    const ver = wasm.nv_mod_{snake}_abi_version() >>> 0;");
+    writeln!(out, "    if (ver !== _nv.NV_DIRECT_ABI_VERSION) throw new _nv.DirectError(_nv.ModStatus.SchemaMismatch, `ABI version mismatch: ${{ver}}`);");
+    writeln!(out, "    _nv.DirectError.checkSchema({hash_const}, _nv.Key64.fromBigInt(wasm.nv_mod_{snake}_schema_hash()));");
     if !m.stateless {
-        writeln!(out, "    this.handle = wasm.nve_mod_{snake}_create() >>> 0;");
-        writeln!(out, "    if (this.handle === 0) throw new _nve.DirectError(_nve.ModStatus.NullHandle, 'failed to create {pascal}');");
+        writeln!(out, "    this.handle = wasm.nv_mod_{snake}_create() >>> 0;");
+        writeln!(out, "    if (this.handle === 0) throw new _nv.DirectError(_nv.ModStatus.NullHandle, 'failed to create {pascal}');");
     }
     writeln!(out, "  }}");
     writeln!(out);
@@ -212,7 +212,7 @@ fn emit_ts_direct_wasm_client(
     if !m.stateless {
         writeln!(out, "    const h = this.handle;");
         writeln!(out, "    this.handle = 0;");
-        writeln!(out, "    if (h !== 0) this.wasm.nve_mod_{snake}_destroy(h);");
+        writeln!(out, "    if (h !== 0) this.wasm.nv_mod_{snake}_destroy(h);");
     }
     writeln!(out, "  }}");
     writeln!(out);
@@ -230,8 +230,8 @@ fn emit_ts_direct_wasm_client(
 fn emit_ts_wasm_alloc_copy(out: &mut CodeWriter, indent: &str, p_var: &str, l_var: &str, bytes_expr: &str) {
     writeln!(out, "{indent}{l_var} = {bytes_expr}.byteLength;");
     writeln!(out, "{indent}if ({l_var} > 0) {{");
-    writeln!(out, "{indent}  {p_var} = this.wasm.nve_hybrid_alloc({l_var}) >>> 0;");
-    writeln!(out, "{indent}  if ({p_var} === 0) throw new _nve.DirectError(_nve.ModStatus.InternalError, 'WASM allocation failed');");
+    writeln!(out, "{indent}  {p_var} = this.wasm.nv_hybrid_alloc({l_var}) >>> 0;");
+    writeln!(out, "{indent}  if ({p_var} === 0) throw new _nv.DirectError(_nv.ModStatus.InternalError, 'WASM allocation failed');");
     writeln!(out, "{indent}  new Uint8Array(this.wasm.memory.buffer, {p_var}, {l_var}).set({bytes_expr});");
     writeln!(out, "{indent}}}");
 }
@@ -248,7 +248,7 @@ fn emit_ts_direct_wasm_method(
     let async_kw = if method.is_async { "async " } else { "" };
     writeln!(out, "  {async_kw}{} {{", ts_direct_method_sig(method, imports, true));
     if !m.stateless {
-        writeln!(out, "    if (this.handle === 0) throw new _nve.DirectError(_nve.ModStatus.NullHandle, 'client disposed');");
+        writeln!(out, "    if (this.handle === 0) throw new _nv.DirectError(_nv.ModStatus.NullHandle, 'client disposed');");
     }
     let mut allocs: Vec<(String, String)> = Vec::new();
     let mut args = Vec::new();
@@ -278,11 +278,11 @@ fn emit_ts_direct_wasm_method(
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar if !matches!(p.ty, HybridType::Struct(_)) => match &p.ty {
                 HybridType::Bool => args.push(format!("{pn} ? 1 : 0")),
-                HybridType::Usize => args.push(format!("_nve.checkedWasmUsizeArg({pn})")),
+                HybridType::Usize => args.push(format!("_nv.checkedWasmUsizeArg({pn})")),
                 _ => args.push(pn),
             },
             DirectParamKind::Str => {
-                writeln!(out, "      const _b{idx} = _nve.encodeUtf8Strict({pn});");
+                writeln!(out, "      const _b{idx} = _nv.encodeUtf8Strict({pn});");
                 emit_ts_wasm_alloc_copy(out, "      ", &format!("_p{idx}"), &format!("_l{idx}"), &format!("_b{idx}"));
                 args.push(format!("_p{idx}"));
                 args.push(format!("_l{idx}"));
@@ -295,7 +295,7 @@ fn emit_ts_direct_wasm_method(
             DirectParamKind::OptStr | DirectParamKind::OptBytes => {
                 writeln!(out, "      if ({pn} !== null && {pn} !== void 0) {{");
                 if matches!(classify_direct_param(&p.ty, spec), DirectParamKind::OptStr) {
-                    writeln!(out, "        const _b{idx} = _nve.encodeUtf8Strict({pn});");
+                    writeln!(out, "        const _b{idx} = _nv.encodeUtf8Strict({pn});");
                     emit_ts_wasm_alloc_copy(out, "        ", &format!("_p{idx}"), &format!("_l{idx}"), &format!("_b{idx}"));
                 } else {
                     emit_ts_wasm_alloc_copy(out, "        ", &format!("_p{idx}"), &format!("_l{idx}"), &pn);
@@ -306,7 +306,7 @@ fn emit_ts_direct_wasm_method(
                 args.push(format!("_l{idx}"));
             }
             _ => {
-                writeln!(out, "      const _w{idx} = new _nve.WireWriter();");
+                writeln!(out, "      const _w{idx} = new _nv.WireWriter();");
                 emit_ts_wire_write(out, "      ", &format!("_w{idx}"), &pn, &p.ty, spec);
                 writeln!(out, "      const _b{idx} = _w{idx}.toBytes();");
                 emit_ts_wasm_alloc_copy(out, "      ", &format!("_p{idx}"), &format!("_l{idx}"), &format!("_b{idx}"));
@@ -324,7 +324,7 @@ fn emit_ts_direct_wasm_method(
 
     writeln!(out, "    }} finally {{");
     for (p, l) in allocs {
-        writeln!(out, "      if ({p} !== 0) this.wasm.nve_hybrid_free({p}, {l});");
+        writeln!(out, "      if ({p} !== 0) this.wasm.nv_hybrid_free({p}, {l});");
     }
     writeln!(out, "    }}");
     writeln!(out, "  }}");
@@ -360,37 +360,37 @@ fn emit_ts_direct_wasm_async_body(
     writeln!(out, "          _settled = true;");
     writeln!(out, "          try {{");
     writeln!(out, "            const _st = _stRaw | 0;");
-    writeln!(out, "            if (_doneReqId !== _reqId) {{ reject(new _nve.DirectError(_nve.ModStatus.Codec, 'async request_id mismatch')); return; }}");
-    writeln!(out, "            const _bytes = _nve.checkedWasmSlice(this.wasm.memory, _ptr, _len);");
+    writeln!(out, "            if (_doneReqId !== _reqId) {{ reject(new _nv.DirectError(_nv.ModStatus.Codec, 'async request_id mismatch')); return; }}");
+    writeln!(out, "            const _bytes = _nv.checkedWasmSlice(this.wasm.memory, _ptr, _len);");
     writeln!(out, "            if (_st < 0) {{");
     if ret.err == DirectErrKind::String {
-        writeln!(out, "              const _msg = _bytes.byteLength > 0 ? _nve.decodeUtf8Strict(_bytes) : `direct async error ${{_st}}`;");
-        writeln!(out, "              reject(new _nve.DirectError(_st, _msg)); return;");
+        writeln!(out, "              const _msg = _bytes.byteLength > 0 ? _nv.decodeUtf8Strict(_bytes) : `direct async error ${{_st}}`;");
+        writeln!(out, "              reject(new _nv.DirectError(_st, _msg)); return;");
     } else {
-        writeln!(out, "              reject(new _nve.DirectError(_st, `direct async error ${{_st}}`)); return;");
+        writeln!(out, "              reject(new _nv.DirectError(_st, `direct async error ${{_st}}`)); return;");
     }
     writeln!(out, "            }}");
     if ret.is_option_ok() {
-        writeln!(out, "            if (_st === _nve.ModStatus.OkNone) {{");
-        writeln!(out, "              if (_bytes.byteLength !== 0) {{ reject(new _nve.DirectError(_nve.ModStatus.Codec, 'OkNone with non-empty payload')); return; }}");
+        writeln!(out, "            if (_st === _nv.ModStatus.OkNone) {{");
+        writeln!(out, "              if (_bytes.byteLength !== 0) {{ reject(new _nv.DirectError(_nv.ModStatus.Codec, 'OkNone with non-empty payload')); return; }}");
         writeln!(out, "              resolve(null as {ok_ts}); return;");
         writeln!(out, "            }}");
     }
-    writeln!(out, "            if (_st !== _nve.ModStatus.Ok) {{ reject(new _nve.DirectError(_nve.ModStatus.Codec, `unexpected async status ${{_st}}`)); return; }}");
+    writeln!(out, "            if (_st !== _nv.ModStatus.Ok) {{ reject(new _nv.DirectError(_nv.ModStatus.Codec, `unexpected async status ${{_st}}`)); return; }}");
     match &ret.ok {
         DirectOkKind::Void => {
-            writeln!(out, "            if (_bytes.byteLength !== 0) {{ reject(new _nve.DirectError(_nve.ModStatus.Codec, 'Void async reply has trailing bytes')); return; }}");
+            writeln!(out, "            if (_bytes.byteLength !== 0) {{ reject(new _nv.DirectError(_nv.ModStatus.Codec, 'Void async reply has trailing bytes')); return; }}");
             writeln!(out, "            resolve(undefined as {ok_ts});");
         }
         DirectOkKind::Str | DirectOkKind::OptStr => {
-            writeln!(out, "            resolve(_nve.decodeUtf8Strict(_bytes));");
+            writeln!(out, "            resolve(_nv.decodeUtf8Strict(_bytes));");
         }
         DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "            resolve(_bytes);"),
         DirectOkKind::Scalar(ty)
         | DirectOkKind::OptPod { inner: ty, .. }
         | DirectOkKind::WireEncoded(ty)
         | DirectOkKind::OptWireEncoded(ty) => {
-            writeln!(out, "            const _r = new _nve.WireReader(_bytes);");
+            writeln!(out, "            const _r = new _nv.WireReader(_bytes);");
             writeln!(out, "            let _val!: {};", ts_type(ty, imports));
             emit_ts_wire_read(out, imports, "            ", "_r", "_val", ty, spec);
             writeln!(out, "            _r.requireEnd();");
@@ -398,7 +398,7 @@ fn emit_ts_direct_wasm_async_body(
         }
     }
     writeln!(out, "          }} catch (_err) {{");
-    writeln!(out, "            reject(_err instanceof _nve.DirectError ? _err : new _nve.DirectError(_nve.ModStatus.Codec, String(_err)));");
+    writeln!(out, "            reject(_err instanceof _nv.DirectError ? _err : new _nv.DirectError(_nv.ModStatus.Codec, String(_err)));");
     writeln!(out, "          }}");
     writeln!(out, "        }});");
     let mut call_args = base_args.to_vec();
@@ -411,9 +411,9 @@ fn emit_ts_direct_wasm_async_body(
     writeln!(out, "          if (!_settled) {{ _settled = true; reject(_err); }}");
     writeln!(out, "          return;");
     writeln!(out, "        }}");
-    writeln!(out, "        if (_startSt !== _nve.ModStatus.Ok) {{");
+    writeln!(out, "        if (_startSt !== _nv.ModStatus.Ok) {{");
     writeln!(out, "          this.sinks.removeAsyncSink(_cbId);");
-    writeln!(out, "          if (!_settled) {{ _settled = true; reject(new _nve.DirectError(_startSt < 0 ? _startSt : _nve.ModStatus.Codec, `direct async start error ${{_startSt}}`)); }}");
+    writeln!(out, "          if (!_settled) {{ _settled = true; reject(new _nv.DirectError(_startSt < 0 ? _startSt : _nv.ModStatus.Codec, `direct async start error ${{_startSt}}`)); }}");
     writeln!(out, "        }}");
     writeln!(out, "      }});");
 }
@@ -430,13 +430,13 @@ fn emit_ts_direct_wasm_sync_body(
         match &ret.ok {
             DirectOkKind::Void => writeln!(out, "      this.wasm.{c_fn}({});", base_args.join(", ")),
             DirectOkKind::Scalar(HybridType::Bool) => {
-                writeln!(out, "      return _nve.decodeBoolAbi(this.wasm.{c_fn}({}));", base_args.join(", "));
+                writeln!(out, "      return _nv.decodeBoolAbi(this.wasm.{c_fn}({}));", base_args.join(", "));
             }
             DirectOkKind::Scalar(HybridType::Enum(e)) => {
                 writeln!(out, "      return decode{e}Raw(this.wasm.{c_fn}({}));", base_args.join(", "));
             }
             DirectOkKind::Scalar(HybridType::ModStatus) => {
-                writeln!(out, "      return _nve.decodeModStatus(this.wasm.{c_fn}({}));", base_args.join(", "));
+                writeln!(out, "      return _nv.decodeModStatus(this.wasm.{c_fn}({}));", base_args.join(", "));
             }
             DirectOkKind::Scalar(HybridType::U8 | HybridType::U16 | HybridType::U32 | HybridType::Usize) => {
                 writeln!(out, "      return this.wasm.{c_fn}({}) >>> 0;", base_args.join(", "));
@@ -455,20 +455,20 @@ fn emit_ts_direct_wasm_sync_body(
     let mut args = base_args.to_vec();
     if let Some(pod) = ret.wasm_sync_out_scalar() {
         let sz = fixed_wire_size(pod, spec).unwrap_or(8);
-        writeln!(out, "      _outPtr = this.wasm.nve_hybrid_alloc({sz}) >>> 0;");
-        writeln!(out, "      if (_outPtr === 0) throw new _nve.DirectError(_nve.ModStatus.InternalError, 'WASM out allocation failed');");
+        writeln!(out, "      _outPtr = this.wasm.nv_hybrid_alloc({sz}) >>> 0;");
+        writeln!(out, "      if (_outPtr === 0) throw new _nv.DirectError(_nv.ModStatus.InternalError, 'WASM out allocation failed');");
         args.push("_outPtr".to_owned());
     }
     let uses_ok_sink = ret.wasm_uses_sync_ok_sink();
     let uses_err_sink = ret.uses_sync_err_sink();
     if uses_ok_sink {
         writeln!(out, "      let _okCalled = false; let _okViolated = false; let _okBytes = new Uint8Array(0);");
-        writeln!(out, "      const _okCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_okCalled) {{ _okViolated = true; return; }} _okCalled = true; try {{ _okBytes = _nve.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _okViolated = true; }} }});");
+        writeln!(out, "      const _okCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_okCalled) {{ _okViolated = true; return; }} _okCalled = true; try {{ _okBytes = _nv.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _okViolated = true; }} }});");
         args.push("_okCbId".to_owned());
     }
     if uses_err_sink {
         writeln!(out, "      let _errCalled = false; let _errViolated = false; let _errBytes = new Uint8Array(0);");
-        writeln!(out, "      const _errCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_errCalled) {{ _errViolated = true; return; }} _errCalled = true; try {{ _errBytes = _nve.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _errViolated = true; }} }});");
+        writeln!(out, "      const _errCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_errCalled) {{ _errViolated = true; return; }} _errCalled = true; try {{ _errBytes = _nv.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _errViolated = true; }} }});");
         args.push("_errCbId".to_owned());
     }
     if uses_ok_sink || uses_err_sink {
@@ -487,45 +487,45 @@ fn emit_ts_direct_wasm_sync_body(
         writeln!(out, "      const _st = this.wasm.{c_fn}({}) | 0;", args.join(", "));
     }
     if uses_ok_sink {
-        writeln!(out, "      if (_okViolated) throw new _nve.DirectError(_nve.ModStatus.Codec, 'sink protocol violation');");
+        writeln!(out, "      if (_okViolated) throw new _nv.DirectError(_nv.ModStatus.Codec, 'sink protocol violation');");
     }
     if uses_err_sink {
-        writeln!(out, "      if (_errViolated) throw new _nve.DirectError(_nve.ModStatus.Codec, 'err sink protocol violation');");
-        writeln!(out, "      if (_st < 0) throw new _nve.DirectError(_st, _errCalled && _errBytes.byteLength > 0 ? _nve.decodeUtf8Strict(_errBytes) : `direct FFI error ${{_st}}`);");
+        writeln!(out, "      if (_errViolated) throw new _nv.DirectError(_nv.ModStatus.Codec, 'err sink protocol violation');");
+        writeln!(out, "      if (_st < 0) throw new _nv.DirectError(_st, _errCalled && _errBytes.byteLength > 0 ? _nv.decodeUtf8Strict(_errBytes) : `direct FFI error ${{_st}}`);");
     } else {
-        writeln!(out, "      if (_st < 0) throw new _nve.DirectError(_st, `direct FFI error ${{_st}}`);");
+        writeln!(out, "      if (_st < 0) throw new _nv.DirectError(_st, `direct FFI error ${{_st}}`);");
     }
     if ret.is_option_ok() {
-        writeln!(out, "      if (_st === _nve.ModStatus.OkNone) {{");
+        writeln!(out, "      if (_st === _nv.ModStatus.OkNone) {{");
         if uses_ok_sink {
-            writeln!(out, "        if (_okCalled) throw new _nve.DirectError(_nve.ModStatus.Codec, 'OkNone with sink call');");
+            writeln!(out, "        if (_okCalled) throw new _nv.DirectError(_nv.ModStatus.Codec, 'OkNone with sink call');");
         }
         writeln!(out, "        return null;");
         writeln!(out, "      }}");
     }
-    writeln!(out, "      if (_st !== _nve.ModStatus.Ok) throw new _nve.DirectError(_nve.ModStatus.Codec, `unexpected status ${{_st}}`);");
+    writeln!(out, "      if (_st !== _nv.ModStatus.Ok) throw new _nv.DirectError(_nv.ModStatus.Codec, `unexpected status ${{_st}}`);");
     if uses_ok_sink {
-        writeln!(out, "      if (!_okCalled) throw new _nve.DirectError(_nve.ModStatus.Codec, 'Ok without sink call');");
+        writeln!(out, "      if (!_okCalled) throw new _nv.DirectError(_nv.ModStatus.Codec, 'Ok without sink call');");
     }
     match &ret.ok {
         DirectOkKind::Void => {}
         DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } if ret.wasm_sync_out_scalar().is_some() => {
             let sz = fixed_wire_size(ty, spec).unwrap_or(8);
-            writeln!(out, "      const _outR = new _nve.WireReader(new Uint8Array(this.wasm.memory.buffer, _outPtr, {sz}).slice());");
+            writeln!(out, "      const _outR = new _nv.WireReader(new Uint8Array(this.wasm.memory.buffer, _outPtr, {sz}).slice());");
             writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
             emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty, spec);
             writeln!(out, "      _outR.requireEnd();");
             writeln!(out, "      return _outVal;");
         }
         DirectOkKind::Str | DirectOkKind::OptStr => {
-            writeln!(out, "      return _nve.decodeUtf8Strict(_okBytes);");
+            writeln!(out, "      return _nv.decodeUtf8Strict(_okBytes);");
         }
         DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "      return _okBytes;"),
         DirectOkKind::Scalar(ty)
         | DirectOkKind::OptPod { inner: ty, .. }
         | DirectOkKind::WireEncoded(ty)
         | DirectOkKind::OptWireEncoded(ty) => {
-            writeln!(out, "      const _outR = new _nve.WireReader(_okBytes);");
+            writeln!(out, "      const _outR = new _nv.WireReader(_okBytes);");
             writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
             emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty, spec);
             writeln!(out, "      _outR.requireEnd();");

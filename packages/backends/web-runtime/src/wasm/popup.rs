@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use nve_abi::SurfaceId;
-use nve_interop::WindowManager;
+use nativeview_abi::SurfaceId;
+use nativeview_interop::WindowManager;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -16,11 +16,11 @@ use crate::multi_window::{
 };
 use crate::wasm_api::{primary_surface_id_if_mounted, remove_active_shell};
 
-#[wasm_bindgen(inline_js = "export function nve_slice_to_uint8array(bytes) {
+#[wasm_bindgen(inline_js = "export function nv_slice_to_uint8array(bytes) {
   return bytes;
 }")]
 extern "C" {
-    fn nve_slice_to_uint8array(bytes: &[u8]) -> JsValue;
+    fn nv_slice_to_uint8array(bytes: &[u8]) -> JsValue;
 }
 
 struct ActivePopupWindow {
@@ -90,7 +90,7 @@ fn post_sync_bytes(bytes: &[u8]) {
     }
     SYNC_CHANNEL.with(|slot| {
         if let Some(sync) = slot.borrow().as_ref() {
-            let js_payload = nve_slice_to_uint8array(bytes);
+            let js_payload = nv_slice_to_uint8array(bytes);
             let _ = sync.channel.post_message(&js_payload);
         }
     });

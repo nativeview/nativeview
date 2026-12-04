@@ -5,8 +5,8 @@
 use std::sync::OnceLock;
 
 use js_sys::{Function, Reflect};
-use nve_backend_web::parse_dom_node_id;
-use nve_tv::{
+use nativeview_backend_web::parse_dom_node_id;
+use nativeview_tv::{
     FocusDirection, NodeId, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
     TextInputContext,
 };
@@ -19,22 +19,22 @@ use crate::rules::{
 };
 use crate::{ActivationTarget, SelectActivation};
 
-/// Focusable NVE nodes. Comma list instead of `:is()` / complex `:not()` for the Chromium 56-79
+/// Focusable NV nodes. Comma list instead of `:is()` / complex `:not()` for the Chromium 56-79
 /// engines shipped by Tizen and webOS TVs; [`FocusableFacts`] filters the matches.
-const FOCUSABLE_SELECTOR: &str = "a[href][data-nve-id],button[data-nve-id],input[data-nve-id],\
-    select[data-nve-id],textarea[data-nve-id],summary[data-nve-id],[tabindex][data-nve-id],\
-    [contenteditable][data-nve-id]";
+const FOCUSABLE_SELECTOR: &str = "a[href][data-nv-id],button[data-nv-id],input[data-nv-id],\
+    select[data-nv-id],textarea[data-nv-id],summary[data-nv-id],[tabindex][data-nv-id],\
+    [contenteditable][data-nv-id]";
 /// Searched in the whole document: modal dialogs may be portalled outside the surface.
 const DIALOG_TRAP_SELECTOR: &str = "dialog[open]";
 /// Searched inside the surface.
-const EXPLICIT_TRAP_SELECTOR: &str = "[data-nve-focus-trap]";
-const GROUP_ATTR: &str = "data-nve-focus-group";
-const GROUP_SELECTOR: &str = "[data-nve-focus-group]";
+const EXPLICIT_TRAP_SELECTOR: &str = "[data-nv-focus-trap]";
+const GROUP_ATTR: &str = "data-nv-focus-group";
+const GROUP_SELECTOR: &str = "[data-nv-focus-group]";
 const NEXT_ATTRS: [(FocusDirection, &str); 4] = [
-    (FocusDirection::Up, "data-nve-next-up"),
-    (FocusDirection::Down, "data-nve-next-down"),
-    (FocusDirection::Left, "data-nve-next-left"),
-    (FocusDirection::Right, "data-nve-next-right"),
+    (FocusDirection::Up, "data-nv-next-up"),
+    (FocusDirection::Down, "data-nv-next-down"),
+    (FocusDirection::Left, "data-nv-next-left"),
+    (FocusDirection::Right, "data-nv-next-right"),
 ];
 
 /// Last collected focusables, parallel to the engine's arena (buffers reused across moves).
@@ -57,7 +57,7 @@ impl DomFocusables {
     }
 
     /// Replaces the engine's nodes with the current layout of every eligible focusable inside
-    /// [`Self::scope`]. `focused` is the node focus leaves (its `data-nve-next-*` are read).
+    /// [`Self::scope`]. `focused` is the node focus leaves (its `data-nv-next-*` are read).
     pub(crate) fn collect(&mut self, engine: &mut SpatialFocusEngine, focused: Option<NodeId>) {
         self.elements.clear();
         let scope = self.scope();
@@ -77,7 +77,7 @@ impl DomFocusables {
     }
 
     /// Topmost active modal `<dialog>` in the document, else the topmost active
-    /// `[data-nve-focus-trap]` in the surface, else the surface root.
+    /// `[data-nv-focus-trap]` in the surface, else the surface root.
     fn scope(&self) -> Option<web_sys::Element> {
         let root = self.root()?;
         let dialogs = document().and_then(|d| d.query_selector_all(DIALOG_TRAP_SELECTOR).ok());
@@ -139,7 +139,7 @@ fn topmost_trap(list: Option<web_sys::NodeList>) -> Option<web_sys::Element> {
 fn is_active_trap(el: &web_sys::Element) -> bool {
     let (aria_modal, focus_trap) = (
         el.get_attribute("aria-modal"),
-        el.get_attribute("data-nve-focus-trap"),
+        el.get_attribute("data-nv-focus-trap"),
     );
     let rect = el.get_bounding_client_rect();
     TrapFacts {
@@ -159,7 +159,7 @@ fn focusable_node(
     window: &web_sys::Window,
     focused: Option<NodeId>,
 ) -> Option<SpatialFocusNode> {
-    let id = parse_dom_node_id(&el.get_attribute("data-nve-id")?)?;
+    let id = parse_dom_node_id(&el.get_attribute("data-nv-id")?)?;
     let tag = el.tag_name();
     let (tabindex, contenteditable) = (
         el.get_attribute("tabindex"),
@@ -206,7 +206,7 @@ fn focusable_node(
     {
         let name = group.get_attribute(GROUP_ATTR).unwrap_or_default();
         node = node.with_group(SpatialFocusGroupId(
-            nve_hash::xxh64(name.as_bytes(), 0) as u32
+            nativeview_hash::xxh64(name.as_bytes(), 0) as u32
         ));
     }
     // Explicit neighbors only matter for the node focus moves away from.
@@ -223,24 +223,24 @@ fn focusable_node(
     Some(node)
 }
 
-/// `data-nve-next-*` names a DOM element id; resolve it to that element's NVE node.
+/// `data-nv-next-*` names a DOM element id; resolve it to that element's NV node.
 fn explicit_target(dom_id: &str) -> Option<NodeId> {
     let el = document()?.get_element_by_id(dom_id)?;
-    parse_dom_node_id(&el.get_attribute("data-nve-id")?)
+    parse_dom_node_id(&el.get_attribute("data-nv-id")?)
 }
 
 fn element_for_node(scope: &web_sys::Element, node: NodeId) -> Option<web_sys::Element> {
     scope
-        .query_selector(&format!("[data-nve-id=\"{}\"]", node.raw()))
+        .query_selector(&format!("[data-nv-id=\"{}\"]", node.raw()))
         .ok()
         .flatten()
 }
 
-/// Node holding DOM focus (`document.activeElement`'s nearest `data-nve-id`).
+/// Node holding DOM focus (`document.activeElement`'s nearest `data-nv-id`).
 pub(crate) fn active_node() -> Option<NodeId> {
     let active = document()?.active_element()?;
-    let owner = active.closest("[data-nve-id]").ok()??;
-    parse_dom_node_id(&owner.get_attribute("data-nve-id")?)
+    let owner = active.closest("[data-nv-id]").ok()??;
+    parse_dom_node_id(&owner.get_attribute("data-nv-id")?)
 }
 
 /// Blurs the focused element (Back inside a text control closes the on-screen keyboard).
@@ -288,7 +288,7 @@ fn dialog_can_dismiss(dialog: &web_sys::HtmlDialogElement, modal: bool) -> bool 
 /// application's action handler runs. For keyboard `Escape`, returns
 /// [`BackOverlayOutcome::DeferNativeEscape`] so the browser's built-in CloseWatcher dismisses the
 /// overlay; for TV remote Back (`10009` / `461` / `GoBack`) and gamepad `B`, calls `hidePopover()`
-/// or `dialog.close()` so NVE's native event bridges update state identically.
+/// or `dialog.close()` so NV's native event bridges update state identically.
 pub(crate) fn handle_back_overlay(key: &str) -> BackOverlayOutcome {
     let Some(doc) = document() else {
         return BackOverlayOutcome::NoOverlay;

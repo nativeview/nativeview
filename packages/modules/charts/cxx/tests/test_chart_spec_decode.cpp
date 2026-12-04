@@ -1,4 +1,4 @@
-// `nve.chart` C++20 unit test: verifies zero-copy decoding of real Rust-format `ChartSpec`
+// `nv.chart` C++20 unit test: verifies zero-copy decoding of real Rust-format `ChartSpec`
 // buffers across Bar, StackedBar, Line, Area, Sparkline, Treemap, Heatmap, `ChartPalette`,
 // `ChartTable` scene binding, zero-copy `std::string_view` provenance, and malformed input
 // rejection.
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-#include <nve/charts/chart_model.hpp>
+#include <nv/charts/chart_model.hpp>
 
 namespace {
 
@@ -23,7 +23,7 @@ int g_failures = 0;
     }                                                                             \
   } while (0)
 
-using namespace nve::charts;
+using namespace nv::charts;
 
 void push_u32(std::vector<uint32_t>& out, uint32_t v) { out.push_back(v); }
 
@@ -68,7 +68,7 @@ std::vector<uint8_t> build_spec_bytes(
   push_f32(body, y_max);
   body.insert(body.end(), ops.begin(), ops.end());
 
-  nve::host::Xxh64Hasher hasher(0u);
+  nv::host::Xxh64Hasher hasher(0u);
   for (uint32_t w : body) hasher.update_u32(w);
   const uint64_t digest = hasher.digest();
 
@@ -391,30 +391,30 @@ void test_palette_and_chart_table_binding() {
   CHECK(decoded->color(ColorSlot::Series0) == kDefaultLightPalette.series[0]);
   CHECK(!decode_palette(std::span<const uint8_t>(pal_bytes.data(), pal_bytes.size() - 4u)).has_value());
 
-  // `nve.chart` sparse row binding in a minimal `NveSceneView`.
-  std::array<NveNodeRow, 2> rows{};
-  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  // `nv.chart` sparse row binding in a minimal `NvSceneView`.
+  std::array<NvNodeRow, 2> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
-  std::array<NveLayoutRect, 2> rects{};
+  std::array<NvLayoutRect, 2> rects{};
 
   const std::string_view slab = "Frame BudgetLatency chart";
-  std::array<uint32_t, NVE_TABLE_CHART_WORDS> words{};
-  words[NVE_TABLE_CHART_SPEC.word] = 10u;
-  words[NVE_TABLE_CHART_PALETTE.word] = 20u;
-  words[NVE_TABLE_CHART_TITLE.word] = 0u;
-  words[NVE_TABLE_CHART_TITLE.word + 1u] = 12u;
-  words[NVE_TABLE_CHART_ARIA_LABEL.word] = 12u;
-  words[NVE_TABLE_CHART_ARIA_LABEL.word + 1u] = 13u;
-  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, NV_TABLE_CHART_WORDS> words{};
+  words[NV_TABLE_CHART_SPEC.word] = 10u;
+  words[NV_TABLE_CHART_PALETTE.word] = 20u;
+  words[NV_TABLE_CHART_TITLE.word] = 0u;
+  words[NV_TABLE_CHART_TITLE.word + 1u] = 12u;
+  words[NV_TABLE_CHART_ARIA_LABEL.word] = 12u;
+  words[NV_TABLE_CHART_ARIA_LABEL.word + 1u] = 13u;
+  std::array<uint32_t, 1> owners{nv::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_CHART_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_CHART_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_CHART_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_CHART_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_CHART_WORDS;
+  tbl.words = NV_TABLE_CHART_WORDS;
   tbl.row_count = 1u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -423,20 +423,20 @@ void test_palette_and_chart_table_binding() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 2u;
@@ -449,15 +449,15 @@ void test_palette_and_chart_table_binding() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   if (!scene) return;
   ChartTable table;
   table.bind(*scene);
   CHECK(table.has(1u) && !table.has(0u));
-  const auto set_opt_u16 = [&](NveFieldSpec f, std::optional<uint16_t> val) {
+  const auto set_opt_u16 = [&](NvFieldSpec f, std::optional<uint16_t> val) {
     uint32_t wb = 0u, vw = 0u;
-    CHECK(nve_field_opt_encode(f, val.has_value() ? 1 : 0, val.value_or(0u), &wb, &vw) == 1);
+    CHECK(nv_field_opt_encode(f, val.has_value() ? 1 : 0, val.value_or(0u), &wb, &vw) == 1);
     words[f.word] = wb << f.shift;
   };
 
@@ -468,26 +468,26 @@ void test_palette_and_chart_table_binding() {
   CHECK(!d1.selected.has_value());
 
   // Present selection including boundary values (0, 0) and (3, UINT16_MAX).
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 0u);
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, 0u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 0u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, 0u);
   CHECK(table.at(1u).selected == std::optional<ChartSelection>(ChartSelection{0u, 0u}));
 
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 3u);
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, UINT16_MAX);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 3u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, UINT16_MAX);
   CHECK(table.at(1u).selected == std::optional<ChartSelection>(ChartSelection{3u, UINT16_MAX}));
 
   // Partial selection (only group set, or only item set) must decode to nullopt.
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 2u);
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, std::nullopt);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 2u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, std::nullopt);
   CHECK(!table.at(1u).selected.has_value());
 
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, std::nullopt);
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, 4u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, std::nullopt);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, 4u);
   CHECK(!table.at(1u).selected.has_value());
 
   // Cleared back to absent.
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, std::nullopt);
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, std::nullopt);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, std::nullopt);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, std::nullopt);
   CHECK(!table.at(1u).selected.has_value());
 }
 
@@ -503,6 +503,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_chart_spec_decode: ok");
+  std::puts("nv_chart_spec_decode: ok");
   return 0;
 }

@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Method, Request};
-use nve_rpc::{
+use nativeview_rpc::{
     call, encode_args, CborCodec, ProcId, Procedure, ReplyKind, RpcStatus, Tag64,
     CONTENT_TYPE_CBOR, CONTENT_TYPE_FORM_URLENCODED,
 };
-use nve_server::{
+use nativeview_server::{
     CsrfPolicy, Cx, DirectTransport, FormRoute, RpcRegistry, Server, ServerConfig,
 };
 

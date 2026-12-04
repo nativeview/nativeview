@@ -7,22 +7,22 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{
+use nativeview_abi::{
     sink_bytes, DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId,
-    NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv, NveModStatus, OwnedHostOps,
-    SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    NvDirectCancelFn, NvDirectEventSink, NvDirectHostEnv, NvModStatus, OwnedHostOps,
+    SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
 };
-use nve_backend_web::WebBackend;
-use nve_camera::{box_camera_host_ops, NveModCameraHostOps};
-use nve_camera_web::{CameraWebSystem, WebCamera};
-use nve_engine::{NveApp, StoreBackend, Viewport};
-use nve_system_env::{box_system_env_backend_host_ops, NveModSystemEnvHostOps};
-use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
+use nativeview_backend_web::WebBackend;
+use nativeview_camera::{box_camera_host_ops, NvModCameraHostOps};
+use nativeview_camera_web::{CameraWebSystem, WebCamera};
+use nativeview_engine::{NvApp, StoreBackend, Viewport};
+use nativeview_system_env::{box_system_env_backend_host_ops, NvModSystemEnvHostOps};
+use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::{create_camera_demo_app, CameraDemoNveApp};
+use crate::{create_camera_demo_app, CameraDemoNvApp};
 
 static NEXT_WEB_ASYNC_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -42,15 +42,15 @@ struct PendingCompletion {
 struct AsyncSlotEntry {
     surface: SurfaceToken,
     local_req_id: u64,
-    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_fn: Option<NvDirectCancelFn>,
     cancel_ctx: *mut c_void,
 }
 
 /// Heap-pinned Direct-FFI runtime table for the standalone browser camera demo.
 struct CameraWebRuntime {
     camera: Arc<WebCamera>,
-    camera_ops: OwnedHostOps<NveModCameraHostOps>,
-    system_env_ops: OwnedHostOps<NveModSystemEnvHostOps>,
+    camera_ops: OwnedHostOps<NvModCameraHostOps>,
+    system_env_ops: OwnedHostOps<NvModSystemEnvHostOps>,
     async_slots: RefCell<HashMap<u64, AsyncSlotEntry>>,
     completions: RefCell<VecDeque<PendingCompletion>>,
     events: RefCell<VecDeque<PendingEvent>>,
@@ -70,7 +70,7 @@ fn trigger_session_pump(runtime: &CameraWebRuntime) {
         return;
     }
     let owner_key = Rc::as_ptr(&session) as usize;
-    nve_backend_web::microtask::enqueue_microtask(owner_key, move || {
+    nativeview_backend_web::microtask::enqueue_microtask(owner_key, move || {
         if let Ok(mut guard) = session.try_borrow_mut() {
             guard.pump_cycle();
         }
@@ -117,7 +117,7 @@ unsafe extern "C" fn web_camera_alloc_slot(
     env_ctx: *mut c_void,
     surface: SurfaceToken,
     local_req_id: u64,
-    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_fn: Option<NvDirectCancelFn>,
     cancel_ctx: *mut c_void,
 ) -> u64 {
     if !is_live_runtime_ptr(env_ctx) {
@@ -140,18 +140,18 @@ unsafe extern "C" fn web_camera_alloc_slot(
 
 unsafe extern "C" fn web_camera_cancel_slot(env_ctx: *mut c_void, request_id: u64) -> i32 {
     if !is_live_runtime_ptr(env_ctx) {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     }
     // SAFETY: `is_live_runtime_ptr` verified `env_ctx` is the active `CameraWebRuntime`.
     let rt = unsafe { &*(env_ctx as *const CameraWebRuntime) };
     let Some(entry) = rt.async_slots.borrow_mut().remove(&request_id) else {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     };
     if let Some(cancel) = entry.cancel_fn {
         // SAFETY: `cancel_ctx` remains valid while `rt.camera_ops` is alive.
         unsafe { cancel(entry.cancel_ctx, entry.surface, request_id) };
     }
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 unsafe extern "C" fn web_camera_async_done(
@@ -173,7 +173,7 @@ unsafe extern "C" fn web_camera_async_done(
     // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid during this callback.
     let (final_status, payload) = match unsafe { sink_bytes(ptr, len) } {
         Some(bytes) => (status, bytes.to_vec()),
-        None => (NveModStatus::Codec.as_i32(), Vec::new()),
+        None => (NvModStatus::Codec.as_i32(), Vec::new()),
     };
     rt.completions.borrow_mut().push_back(PendingCompletion {
         local_req_id: entry.local_req_id,
@@ -202,13 +202,13 @@ unsafe extern "C" fn web_camera_emit_event(
     len: usize,
 ) -> i32 {
     if sink_ctx.is_null() {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     }
     // SAFETY: `sink_ctx` points to `CameraWebRuntime`, cleared via `set_event_sink(None)` before free.
     let rt = unsafe { &*(sink_ctx as *const CameraWebRuntime) };
     // SAFETY: Caller guarantees `(ptr, len)` is readable for the duration of the callback.
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     };
     rt.events.borrow_mut().push_back(PendingEvent {
         service_id,
@@ -217,7 +217,7 @@ unsafe extern "C" fn web_camera_emit_event(
         payload: bytes.to_vec(),
     });
     trigger_session_pump(rt);
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 fn measure_viewport(window: &web_sys::Window) -> Viewport {
@@ -240,7 +240,7 @@ fn measure_viewport(window: &web_sys::Window) -> Viewport {
 
 struct CameraWebSession {
     frame_id: FrameId,
-    app: Option<CameraDemoNveApp>,
+    app: Option<CameraDemoNvApp>,
     backend: WebBackend,
     window: web_sys::Window,
     resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
@@ -373,16 +373,16 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
     ACTIVE_RUNTIME_PTR.with(|c| *c.borrow_mut() = raw_runtime);
 
     let env_ptr = raw_runtime.cast::<c_void>();
-    let event_sink = NveDirectEventSink {
+    let event_sink = NvDirectEventSink {
         sink_ctx: env_ptr,
         emit_fn: Some(web_camera_emit_event),
     };
     camera.set_event_sink(Some(event_sink));
     let theme_watcher = WebThemeWatcher::install(Arc::clone(&system_env), event_sink);
 
-    let env = NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
         surface: SurfaceToken::new(SurfaceId::ROOT, 1),
         env_ctx: env_ptr,
         get_host_ops: Some(web_camera_resolve_ops),

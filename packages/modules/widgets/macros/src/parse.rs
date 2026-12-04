@@ -1,4 +1,4 @@
-//! Attribute and signature parsing plus deterministic schema hashing for `nve-widgets-macros`.
+//! Attribute and signature parsing plus deterministic schema hashing for `nativeview-widgets-macros`.
 
 use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
@@ -385,9 +385,9 @@ pub(crate) fn build_args_signature(params: &[ParsedParam], canonical_ret: &str) 
 
 pub(crate) fn compute_action_schema_hash(name: &str, args_sig: &str) -> u64 {
     let mut buf = Vec::with_capacity(32 + name.len() + args_sig.len());
-    buf.extend_from_slice(b"nve.widget.action.schema.v1\0");
+    buf.extend_from_slice(b"nv.widget.action.schema.v1\0");
     buf.extend_from_slice(name.as_bytes());
     buf.push(0);
     buf.extend_from_slice(args_sig.as_bytes());
-    nve_hash::xxh64(&buf, 0)
+    nativeview_hash::xxh64(&buf, 0)
 }

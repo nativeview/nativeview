@@ -7,14 +7,14 @@
 #include <string_view>
 
 // Include module header FIRST and core headers SECOND to prove independent compilation without
-// redefinition errors and exact 13-word `nve.text_input` schema layout.
-#include <nve/text_input/controlled_text.hpp>
-#include <nve/text_input/nve_text_input_tables.generated.h>
-#include <nve/text_input/text_input_hints.hpp>
-#include <nve/text_input/text_input_state.hpp>
-#include <nve/text_input/text_offsets.hpp>
-#include <nve/generated/nve_abi.generated.h>
-#include <nve/generated/nve_tables.generated.h>
+// redefinition errors and exact 13-word `nv.text_input` schema layout.
+#include <nv/text_input/controlled_text.hpp>
+#include <nv/text_input/nv_text_input_tables.generated.h>
+#include <nv/text_input/text_input_hints.hpp>
+#include <nv/text_input/text_input_state.hpp>
+#include <nv/text_input/text_offsets.hpp>
+#include <nv/generated/nv_abi.generated.h>
+#include <nv/generated/nv_tables.generated.h>
 
 #include <array>
 #include <cstring>
@@ -23,49 +23,49 @@ void test_core_first_include_order();
 
 namespace {
 
-using namespace nve::text_input;
+using namespace nv::text_input;
 
 void test_generated_constants_and_hints() {
-  static_assert(NVE_TABLE_TEXT_INPUT_WORDS == 13u);
-  static_assert(NVE_TABLE_TEXT_INPUT_DENSE == 0);
-  static_assert(NVE_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
-  static_assert(NVE_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NVE_TABLE_TEXT_INPUT_DESC.words == 13u);
+  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 13u);
+  static_assert(NV_TABLE_TEXT_INPUT_DENSE == 0);
+  static_assert(NV_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
+  static_assert(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
+  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 13u);
 
-  static_assert(NVE_TEXT_INPUT_EVENT_CHANGE == 0);
-  static_assert(NVE_TEXT_INPUT_EVENT_SUBMIT == 1);
-  static_assert(NVE_TEXT_INPUT_EVENT_COMPOSITION_START == 2);
-  static_assert(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE == 3);
-  static_assert(NVE_TEXT_INPUT_EVENT_COMPOSITION_END == 4);
+  static_assert(NV_TEXT_INPUT_EVENT_CHANGE == 0);
+  static_assert(NV_TEXT_INPUT_EVENT_SUBMIT == 1);
+  static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_START == 2);
+  static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE == 3);
+  static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_END == 4);
 
-  static_assert(NVE_TEXT_INPUT_EVENT_SET_CHANGE == 1u);
-  static_assert(NVE_TEXT_INPUT_EVENT_SET_SUBMIT == 2u);
-  static_assert(NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_START == 4u);
-  static_assert(NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE == 8u);
-  static_assert(NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END == 16u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_CHANGE == 1u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_SUBMIT == 2u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START == 4u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE == 8u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END == 16u);
 
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_CHANGE) == NVE_TEXT_INPUT_EVENT_SET_CHANGE);
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_SUBMIT) == NVE_TEXT_INPUT_EVENT_SET_SUBMIT);
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_COMPOSITION_START) == NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_START);
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE) == NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE);
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_COMPOSITION_END) == NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
-  static_assert(event_set_bit(static_cast<NveTextInputEvent>(5)) == 0u);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_CHANGE) == NV_TEXT_INPUT_EVENT_SET_CHANGE);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_SUBMIT) == NV_TEXT_INPUT_EVENT_SET_SUBMIT);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_START) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_END) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
+  static_assert(event_set_bit(static_cast<NvTextInputEvent>(5)) == 0u);
 
-  static_assert(NVE_INPUT_KIND_TEXT == 0u);
-  static_assert(NVE_INPUT_KIND_PASSWORD == 2u);
-  static_assert(NVE_INPUT_KIND_HIDDEN == 9u);
-  static_assert(NVE_INPUT_MODE_TEXT == 0u);
-  static_assert(NVE_INPUT_MODE_SEARCH == 6u);
-  static_assert(NVE_AUTOFILL_HINT_OFF == 0u);
-  static_assert(NVE_AUTOFILL_HINT_ONE_TIME_CODE == 8u);
-  static_assert(NVE_AUTOFILL_HINT_CC_CSC == 15u);
+  static_assert(NV_INPUT_KIND_TEXT == 0u);
+  static_assert(NV_INPUT_KIND_PASSWORD == 2u);
+  static_assert(NV_INPUT_KIND_HIDDEN == 9u);
+  static_assert(NV_INPUT_MODE_TEXT == 0u);
+  static_assert(NV_INPUT_MODE_SEARCH == 6u);
+  static_assert(NV_AUTOFILL_HINT_OFF == 0u);
+  static_assert(NV_AUTOFILL_HINT_ONE_TIME_CODE == 8u);
+  static_assert(NV_AUTOFILL_HINT_CC_CSC == 15u);
 
-  static_assert(effective_input_mode(NVE_INPUT_MODE_TEXT, NVE_INPUT_KIND_EMAIL) == NVE_INPUT_MODE_EMAIL);
-  static_assert(effective_input_mode(NVE_INPUT_MODE_TEXT, NVE_INPUT_KIND_NUMBER) == NVE_INPUT_MODE_DECIMAL);
-  static_assert(effective_input_mode(NVE_INPUT_MODE_NUMERIC, NVE_INPUT_KIND_EMAIL) == NVE_INPUT_MODE_NUMERIC);
-  static_assert(is_secure_input(false, NVE_INPUT_KIND_PASSWORD));
-  static_assert(is_secure_input(true, NVE_INPUT_KIND_TEXT));
-  static_assert(!is_secure_input(false, NVE_INPUT_KIND_TEXT));
+  static_assert(effective_input_mode(NV_INPUT_MODE_TEXT, NV_INPUT_KIND_EMAIL) == NV_INPUT_MODE_EMAIL);
+  static_assert(effective_input_mode(NV_INPUT_MODE_TEXT, NV_INPUT_KIND_NUMBER) == NV_INPUT_MODE_DECIMAL);
+  static_assert(effective_input_mode(NV_INPUT_MODE_NUMERIC, NV_INPUT_KIND_EMAIL) == NV_INPUT_MODE_NUMERIC);
+  static_assert(is_secure_input(false, NV_INPUT_KIND_PASSWORD));
+  static_assert(is_secure_input(true, NV_INPUT_KIND_TEXT));
+  static_assert(!is_secure_input(false, NV_INPUT_KIND_TEXT));
 }
 
 void test_controlled_text_sync_async_and_reentrancy() {
@@ -320,71 +320,71 @@ void test_controlled_text_lazy_read_and_needs_publish() {
 }
 
 void test_text_input_state_decoder_and_subtags() {
-  // Build a minimal synthetic `NveSceneView` with 4 node slots (0 unused, 1..3 live rows)
+  // Build a minimal synthetic `NvSceneView` with 4 node slots (0 unused, 1..3 live rows)
   // and `SceneFact::ValueGeneration` populated per node.
   const std::string slab = "helloplaceholder^[a-z]+$";
   // "hello" = [0, 5), "placeholder" = [5, 16), "^[a-z]+$" = [16, 24)
-  std::array<uint32_t, 3u * NVE_TABLE_TEXT_INPUT_WORDS> words{};
+  std::array<uint32_t, 3u * NV_TABLE_TEXT_INPUT_WORDS> words{};
   const auto init_row = [&](size_t r) {
-    std::memcpy(words.data() + r * NVE_TABLE_TEXT_INPUT_WORDS, NVE_TABLE_TEXT_INPUT_DEFAULTS,
-                NVE_TABLE_TEXT_INPUT_WORDS * sizeof(uint32_t));
+    std::memcpy(words.data() + r * NV_TABLE_TEXT_INPUT_WORDS, NV_TABLE_TEXT_INPUT_DEFAULTS,
+                NV_TABLE_TEXT_INPUT_WORDS * sizeof(uint32_t));
   };
-  const auto set_bits = [&](size_t r, nve::host::FieldSpec f, uint32_t v) {
-    uint32_t* w = words.data() + r * NVE_TABLE_TEXT_INPUT_WORDS + f.word;
+  const auto set_bits = [&](size_t r, nv::host::FieldSpec f, uint32_t v) {
+    uint32_t* w = words.data() + r * NV_TABLE_TEXT_INPUT_WORDS + f.word;
     const uint32_t mask = (f.bits == 32u ? 0xFFFFFFFFu : ((uint32_t{1} << f.bits) - 1u)) << f.shift;
     uint32_t enc = v;
-    if (f.opt == NVE_OPT_PLUS_ONE) {
+    if (f.opt == NV_OPT_PLUS_ONE) {
       enc = v + 1u;
-    } else if (f.opt == NVE_OPT_BIT0_PRESENT) {
+    } else if (f.opt == NV_OPT_BIT0_PRESENT) {
       enc = (v << 1u) | 1u;
     }
     *w = (*w & ~mask) | ((enc << f.shift) & mask);
   };
-  const auto set_str = [&](size_t r, nve::host::FieldSpec f, uint32_t off, uint32_t len) {
-    uint32_t* w = words.data() + r * NVE_TABLE_TEXT_INPUT_WORDS + f.word;
+  const auto set_str = [&](size_t r, nv::host::FieldSpec f, uint32_t off, uint32_t len) {
+    uint32_t* w = words.data() + r * NV_TABLE_TEXT_INPUT_WORDS + f.word;
     w[0] = off;
     w[1] = len;
   };
 
   // Row 0 -> node 1: full feature row (multiline=false, secure=false, search, autofill=username, min/max).
   init_row(0u);
-  words[0u * NVE_TABLE_TEXT_INPUT_WORDS + NVE_TABLE_TEXT_INPUT_EVENTS_WORD] =
-      NVE_TEXT_INPUT_EVENT_SET_CHANGE | NVE_TEXT_INPUT_EVENT_SET_SUBMIT;
-  set_str(0u, NVE_TABLE_TEXT_INPUT_VALUE, 0u, 5u);
-  set_str(0u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, 5u, 11u);
-  set_str(0u, NVE_TABLE_TEXT_INPUT_PATTERN, 16u, 8u);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_READ_ONLY, 1u);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_REQUIRED, 1u);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_SEARCH);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_INPUT_MODE, NVE_INPUT_MODE_TEXT);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_AUTOFILL, NVE_AUTOFILL_HINT_USERNAME);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_MIN_LENGTH, 2u);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_MAX_LENGTH, 32u);
-  set_bits(0u, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 7u);
+  words[0u * NV_TABLE_TEXT_INPUT_WORDS + NV_TABLE_TEXT_INPUT_EVENTS_WORD] =
+      NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_SUBMIT;
+  set_str(0u, NV_TABLE_TEXT_INPUT_VALUE, 0u, 5u);
+  set_str(0u, NV_TABLE_TEXT_INPUT_PLACEHOLDER, 5u, 11u);
+  set_str(0u, NV_TABLE_TEXT_INPUT_PATTERN, 16u, 8u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_READ_ONLY, 1u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_REQUIRED, 1u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_INPUT_KIND, NV_INPUT_KIND_SEARCH);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_INPUT_MODE, NV_INPUT_MODE_TEXT);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_AUTOFILL, NV_AUTOFILL_HINT_USERNAME);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_MIN_LENGTH, 2u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_MAX_LENGTH, 32u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_VALUE_GEN, 7u);
 
   // Row 1 -> node 2: multiline + secure=false -> effective_multiline=true.
   init_row(1u);
-  set_bits(1u, NVE_TABLE_TEXT_INPUT_MULTILINE, 1u);
-  set_bits(1u, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 11u);
+  set_bits(1u, NV_TABLE_TEXT_INPUT_MULTILINE, 1u);
+  set_bits(1u, NV_TABLE_TEXT_INPUT_VALUE_GEN, 11u);
 
   // Row 2 -> node 3: multiline + InputKind::Password -> secure suppresses multiline!
   init_row(2u);
-  set_bits(2u, NVE_TABLE_TEXT_INPUT_MULTILINE, 1u);
-  set_bits(2u, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_PASSWORD);
-  set_bits(2u, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 42u);
+  set_bits(2u, NV_TABLE_TEXT_INPUT_MULTILINE, 1u);
+  set_bits(2u, NV_TABLE_TEXT_INPUT_INPUT_KIND, NV_INPUT_KIND_PASSWORD);
+  set_bits(2u, NV_TABLE_TEXT_INPUT_VALUE_GEN, 42u);
 
   const uint32_t row_index_dir[1] = {0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> row_index_pages{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> row_index_pages{};
   row_index_pages[1u] = 1u;  // node 1 -> row 0
   row_index_pages[2u] = 2u;  // node 2 -> row 1
   row_index_pages[3u] = 3u;  // node 3 -> row 2
   const uint32_t owners[3] = {1u, 2u, 3u};
 
-  NveTableView tv{};
-  tv.key_lo = static_cast<uint32_t>(NVE_TABLE_TEXT_INPUT_KEY & 0xFFFFFFFFu);
-  tv.key_hi = static_cast<uint32_t>(NVE_TABLE_TEXT_INPUT_KEY >> 32u);
+  NvTableView tv{};
+  tv.key_lo = static_cast<uint32_t>(NV_TABLE_TEXT_INPUT_KEY & 0xFFFFFFFFu);
+  tv.key_hi = static_cast<uint32_t>(NV_TABLE_TEXT_INPUT_KEY >> 32u);
   tv.slot = 0u;
-  tv.words = NVE_TABLE_TEXT_INPUT_WORDS;
+  tv.words = NV_TABLE_TEXT_INPUT_WORDS;
   tv.row_count = 3u;
   tv.rows = words.data();
   tv.owners = owners;
@@ -393,14 +393,14 @@ void test_text_input_state_decoder_and_subtags() {
   tv.row_index_pages = row_index_pages.data();
   tv.row_index_page_count = 1u;
 
-  NveNodeRow rows[5]{};
-  NveLayoutRect rects[5]{};
+  NvNodeRow rows[5]{};
+  NvLayoutRect rects[5]{};
   for (uint32_t i = 1u; i <= 4u; ++i) {
-    rows[i].flags = NVE_NODE_ROW_FLAG_LIVE;
-    rows[i].primary_slot = (i <= 3u) ? 0u : NVE_PRIMARY_SLOT_NONE;
+    rows[i].flags = NV_NODE_ROW_FLAG_LIVE;
+    rows[i].primary_slot = (i <= 3u) ? 0u : NV_PRIMARY_SLOT_NONE;
   }
-  NveSceneView sv{};
-  sv.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView sv{};
+  sv.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   sv.node_capacity = 5u;
   sv.rows = rows;
   sv.rects = rects;
@@ -408,13 +408,13 @@ void test_text_input_state_decoder_and_subtags() {
   sv.text_slab_len = static_cast<uint32_t>(slab.size());
   sv.tables = &tv;
   sv.table_count = 1u;
-  nve::host::SceneFactsTable facts{};
+  nv::host::SceneFactsTable facts{};
   facts.top_layer_states.assign(sv.node_capacity, 0u);
   facts.bind(sv);
 
-  const auto reader = nve::host::SceneReader::open(&sv);
+  const auto reader = nv::host::SceneReader::open(&sv);
   assert(reader.has_value());
-  const auto tbl = reader->find_table(nve::host::Key64{NVE_TABLE_TEXT_INPUT_KEY});
+  const auto tbl = reader->find_table(nv::host::Key64{NV_TABLE_TEXT_INPUT_KEY});
   assert(tbl.has_value());
 
   TextInputSnapshot s1;
@@ -422,11 +422,11 @@ void test_text_input_state_decoder_and_subtags() {
   assert(s1.value == "hello" && s1.placeholder == "placeholder" && s1.pattern == "^[a-z]+$");
   assert(s1.read_only && s1.required && !s1.multiline && !s1.secure);
   assert(s1.is_search() && !s1.effective_secure() && !s1.effective_multiline());
-  assert(s1.effective_mode() == NVE_INPUT_MODE_SEARCH);
-  assert(s1.autofill.has_value() && *s1.autofill == NVE_AUTOFILL_HINT_USERNAME);
+  assert(s1.effective_mode() == NV_INPUT_MODE_SEARCH);
+  assert(s1.autofill.has_value() && *s1.autofill == NV_AUTOFILL_HINT_USERNAME);
   assert(s1.min_length == 2u && s1.max_length == 32u && s1.value_gen == 7u);
-  assert(s1.wants(NVE_TEXT_INPUT_EVENT_CHANGE) && s1.wants(NVE_TEXT_INPUT_EVENT_SUBMIT));
-  assert(!s1.wants(NVE_TEXT_INPUT_EVENT_COMPOSITION_START));
+  assert(s1.wants(NV_TEXT_INPUT_EVENT_CHANGE) && s1.wants(NV_TEXT_INPUT_EVENT_SUBMIT));
+  assert(!s1.wants(NV_TEXT_INPUT_EVENT_COMPOSITION_START));
 
   TextInputSnapshot s2;
   assert(read_text_input_snapshot(*reader, *tbl, 2u, s2));
@@ -459,6 +459,6 @@ int main() {
   test_text_offsets();
   test_controlled_text_lazy_read_and_needs_publish();
   test_text_input_state_decoder_and_subtags();
-  std::puts("nve_text_input_cxx_test: ok");
+  std::puts("nv_text_input_cxx_test: ok");
   return 0;
 }

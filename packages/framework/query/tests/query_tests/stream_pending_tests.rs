@@ -1,4 +1,4 @@
-//! `StreamPending` lifecycle guards: `invalidate_all()` and action `Nve-Invalidate: *` settlement
+//! `StreamPending` lifecycle guards: `invalidate_all()` and action `Nv-Invalidate: *` settlement
 //! release inactive stream-pending slots,
 //! late `seq > 0` chunks never land after a wildcard invalidation, `fetch_handle` followers of a
 //! stream-pending slot settled by a hydrated error fire zero RPCs, and stale data wins over a
@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use nve_query::{DehydrateCursor, QueryClient, QueryOptions};
-use nve_rpc::{
+use nativeview_query::{DehydrateCursor, QueryClient, QueryOptions};
+use nativeview_rpc::{
     BoxFuture, CborCodec, Procedure, RawCall, RawReply, ReplyKind, RpcCodec, RpcError, RpcStatus,
     Transport, TransportError,
 };
@@ -31,7 +31,7 @@ impl Transport for CountingMatrix {
     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if req.name == RenameItem::NAME {
-            // Action replies carry `Nve-Invalidate: *`.
+            // Action replies carry `Nv-Invalidate: *`.
             let input: RenameInput = CborCodec::default().decode_bounded(&req.body).expect("test precondition holds");
             let mut body = Vec::new();
             let item = Item {
@@ -132,7 +132,7 @@ fn action_wildcard_invalidation_releases_inactive_stream_pending_slots_and_refus
         title: "renamed".into(),
     };
     let (reply, refetch) = block_on(cli.execute_action::<RenameItem>(&input)).expect("test precondition holds");
-    assert!(reply.invalidate_all, "server replied `Nve-Invalidate: *`");
+    assert!(reply.invalidate_all, "server replied `Nv-Invalidate: *`");
     assert!(refetch.is_empty(), "no active slot to refetch");
 
     assert_eq!(wakes.0.load(Ordering::SeqCst), 1, "waiter woken by the action settlement");

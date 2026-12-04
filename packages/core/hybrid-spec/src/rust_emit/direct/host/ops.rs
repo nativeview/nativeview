@@ -1,5 +1,5 @@
 //! Direct-First Rust `impl = "host"` traits (`<Name>Backend` / `<Name>AsyncBackend`) and
-//! `#[repr(C)] pub struct NveMod<Name>HostOps` with compile-time layout locks (extracted from
+//! `#[repr(C)] pub struct NvMod<Name>HostOps` with compile-time layout locks (extracted from
 //! `direct_host_emitter.rs` to stay well under the 650-line file limit).
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
@@ -18,7 +18,7 @@ use super::super::super::type_map::{RESULT, raw_c_type, rust_owned_type, rust_pa
 
 pub(crate) fn rust_batch_err_type(err: &DirectErrKind, prefix: &str) -> String {
     match err {
-        DirectErrKind::ModStatus | DirectErrKind::None => "nve_abi::NveModStatus".to_owned(),
+        DirectErrKind::ModStatus | DirectErrKind::None => "nativeview_abi::NvModStatus".to_owned(),
         DirectErrKind::CustomEnum(name) => format!("{prefix}{name}"),
         DirectErrKind::String => "::std::string::String".to_owned(),
     }
@@ -44,7 +44,7 @@ pub(crate) fn emit_host_traits(
             emit_doc_comments(out, "    ", method.doc.as_deref());
             write!(out, "    fn {}(&self", rust_ident(&method.name));
             if m.surface_scoped {
-                write!(out, ", surface: nve_abi::SurfaceToken");
+                write!(out, ", surface: nativeview_abi::SurfaceToken");
             }
             for p in &method.params {
                 write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
@@ -52,16 +52,16 @@ pub(crate) fn emit_host_traits(
             writeln!(out, ") -> {};", rust_owned_type(&method.return_type));
         }
         if m.surface_scoped {
-            writeln!(out, "    fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {{}}");
+            writeln!(out, "    fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {{}}");
         }
         if let Some(ref b) = batch {
             let err_ty = rust_batch_err_type(&b.err_kind, "");
-            let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
+            let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
             let surf_arg = if m.surface_scoped { ", surface" } else { "" };
             if b.has_replies {
                 writeln!(
                     out,
-                    "    fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                    "    fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
                 );
                 writeln!(
                     out,
@@ -71,7 +71,7 @@ pub(crate) fn emit_host_traits(
             } else {
                 writeln!(
                     out,
-                    "    fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                    "    fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
                 );
                 writeln!(out, "        default_execute_{snake}_batch(self{surf_arg}, cmds)");
                 writeln!(out, "    }}");
@@ -89,7 +89,7 @@ pub(crate) fn emit_host_traits(
             write!(out, "    #[inline] fn {mn}(&self");
             let mut arg_names = Vec::with_capacity(method.params.len() + usize::from(m.surface_scoped));
             if m.surface_scoped {
-                write!(out, ", surface: nve_abi::SurfaceToken");
+                write!(out, ", surface: nativeview_abi::SurfaceToken");
                 arg_names.push("surface".to_owned());
             }
             for p in &method.params {
@@ -111,22 +111,22 @@ pub(crate) fn emit_host_traits(
         if m.surface_scoped {
             writeln!(
                 out,
-                "    #[inline] fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{ <T as {pascal}Backend>::on_surface_teardown(&**self, surface); }}"
+                "    #[inline] fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) {{ <T as {pascal}Backend>::on_surface_teardown(&**self, surface); }}"
             );
         }
         if let Some(ref b) = batch {
             let err_ty = rust_batch_err_type(&b.err_kind, "");
-            let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
+            let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
             let surf_arg = if m.surface_scoped { ", surface" } else { "" };
             if b.has_replies {
                 writeln!(
                     out,
-                    "    #[inline] fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{ <T as {pascal}Backend>::execute_batch(&**self{surf_arg}, cmds, on_replies) }}"
+                    "    #[inline] fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{ <T as {pascal}Backend>::execute_batch(&**self{surf_arg}, cmds, on_replies) }}"
                 );
             } else {
                 writeln!(
                     out,
-                    "    #[inline] fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{ <T as {pascal}Backend>::execute_batch(&**self{surf_arg}, cmds) }}"
+                    "    #[inline] fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{ <T as {pascal}Backend>::execute_batch(&**self{surf_arg}, cmds) }}"
                 );
             }
         }
@@ -143,7 +143,7 @@ pub(crate) fn emit_host_traits(
             emit_doc_comments(out, "    ", method.doc.as_deref());
             write!(out, "    fn {}(&self", rust_ident(&method.name));
             if m.surface_scoped {
-                write!(out, ", surface: nve_abi::SurfaceToken");
+                write!(out, ", surface: nativeview_abi::SurfaceToken");
             }
             for p in &method.params {
                 write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
@@ -156,7 +156,7 @@ pub(crate) fn emit_host_traits(
         }
         writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
         if m.surface_scoped && sync_methods.is_empty() {
-            writeln!(out, "    fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {{}}");
+            writeln!(out, "    fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {{}}");
         }
         writeln!(out, "}}");
         writeln!(out);
@@ -170,7 +170,7 @@ pub(crate) fn emit_host_traits(
             write!(out, "    #[inline] fn {mn}(&self");
             let mut arg_names = Vec::with_capacity(method.params.len() + usize::from(m.surface_scoped));
             if m.surface_scoped {
-                write!(out, ", surface: nve_abi::SurfaceToken");
+                write!(out, ", surface: nativeview_abi::SurfaceToken");
                 arg_names.push("surface".to_owned());
             }
             for p in &method.params {
@@ -196,7 +196,7 @@ pub(crate) fn emit_host_traits(
         if m.surface_scoped && sync_methods.is_empty() {
             writeln!(
                 out,
-                "    #[inline] fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{ <T as {pascal}AsyncBackend>::on_surface_teardown(&**self, surface); }}"
+                "    #[inline] fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) {{ <T as {pascal}AsyncBackend>::on_surface_teardown(&**self, surface); }}"
             );
         }
         writeln!(out, "}}");
@@ -217,20 +217,20 @@ pub(crate) fn emit_host_ops_struct(
     writeln!(out, "pub struct {ops} {{");
     writeln!(out, "    pub abi_version: u32,");
     writeln!(out, "    pub struct_size: u32,");
-    writeln!(out, "    pub interface_id: nve_abi::InterfaceId,");
+    writeln!(out, "    pub interface_id: nativeview_abi::InterfaceId,");
     writeln!(out, "    pub reserved: u32,");
     writeln!(out, "    pub schema_hash: u64,");
     writeln!(out, "    pub host_ctx: *mut ::core::ffi::c_void,");
     if m.surface_scoped {
         writeln!(
             out,
-            "    pub on_surface_teardown: ::core::option::Option<nve_abi::NveDirectSurfaceTeardownFn>,"
+            "    pub on_surface_teardown: ::core::option::Option<nativeview_abi::NvDirectSurfaceTeardownFn>,"
         );
     }
     for method in &m.methods {
         let mut params = vec![
             "host_ctx: *mut ::core::ffi::c_void".to_owned(),
-            "surface: nve_abi::SurfaceToken".to_owned(),
+            "surface: nativeview_abi::SurfaceToken".to_owned(),
         ];
         if method.is_async {
             params.push("request_id: u64".to_owned());
@@ -240,18 +240,18 @@ pub(crate) fn emit_host_ops_struct(
         }
         let ret = DirectReturnSpec::classify(method, spec);
         if method.is_async {
-            params.push("on_done: ::core::option::Option<nve_abi::NveAsyncBytesDone>".to_owned());
+            params.push("on_done: ::core::option::Option<nativeview_abi::NvAsyncBytesDone>".to_owned());
             params.push("done_ctx: *mut ::core::ffi::c_void".to_owned());
         } else {
             if let Some(pod) = ret.sync_out_pod() {
                 params.push(format!("out_ok: *mut {}", raw_c_type(pod, spec)));
             }
             if ret.uses_sync_ok_sink() {
-                params.push("on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+                params.push("on_ok: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
                 params.push("ok_ctx: *mut ::core::ffi::c_void".to_owned());
             }
             if ret.uses_sync_err_sink() {
-                params.push("on_err: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+                params.push("on_err: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
                 params.push("err_ctx: *mut ::core::ffi::c_void".to_owned());
             }
         }
@@ -265,23 +265,23 @@ pub(crate) fn emit_host_ops_struct(
     if has_async {
         writeln!(
             out,
-            "    pub cancel: ::core::option::Option<nve_abi::NveDirectCancelFn>,"
+            "    pub cancel: ::core::option::Option<nativeview_abi::NvDirectCancelFn>,"
         );
     }
     if let Some(ref b) = batch {
         let mut bparams = vec![
             "host_ctx: *mut ::core::ffi::c_void".to_owned(),
-            "surface: nve_abi::SurfaceToken".to_owned(),
+            "surface: nativeview_abi::SurfaceToken".to_owned(),
             "cmds_ptr: *const u8".to_owned(),
             "cmds_len: usize".to_owned(),
             "out_failed_op: *mut u32".to_owned(),
         ];
         if b.has_replies {
-            bparams.push("on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+            bparams.push("on_ok: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
             bparams.push("ok_ctx: *mut ::core::ffi::c_void".to_owned());
         }
         if b.uses_err_sink() {
-            bparams.push("on_err: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+            bparams.push("on_err: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
             bparams.push("err_ctx: *mut ::core::ffi::c_void".to_owned());
         }
         writeln!(
@@ -350,18 +350,18 @@ pub(crate) fn emit_host_ops_struct(
     let svc_const = mod_service_id_const(&m.name);
     let hash_const = mod_schema_hash_const(&m.name);
     writeln!(out, "// SAFETY: `{ops}` is `#[repr(C)]` with a compile-time locked 24-byte `DirectOpsHeader` prefix.");
-    writeln!(out, "unsafe impl nve_abi::DirectHostOps for {ops} {{");
-    writeln!(out, "    const SERVICE_ID: nve_abi::HostServiceId = {svc_const};");
+    writeln!(out, "unsafe impl nativeview_abi::DirectHostOps for {ops} {{");
+    writeln!(out, "    const SERVICE_ID: nativeview_abi::HostServiceId = {svc_const};");
     writeln!(out, "    const SCHEMA_HASH: u64 = {hash_const};");
     if m.surface_scoped {
-        writeln!(out, "    const EXPECTED_RESERVED: u32 = nve_abi::NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED;");
+        writeln!(out, "    const EXPECTED_RESERVED: u32 = nativeview_abi::NV_DIRECT_OPS_FLAG_SURFACE_SCOPED;");
     }
     writeln!(out, "    #[inline(always)] fn host_ctx(&self) -> *mut ::core::ffi::c_void {{ self.host_ctx }}");
     if has_async {
-        writeln!(out, "    #[inline(always)] fn cancel_fn(&self) -> ::core::option::Option<nve_abi::NveDirectCancelFn> {{ self.cancel }}");
+        writeln!(out, "    #[inline(always)] fn cancel_fn(&self) -> ::core::option::Option<nativeview_abi::NvDirectCancelFn> {{ self.cancel }}");
     }
     if m.surface_scoped {
-        writeln!(out, "    #[inline(always)] fn on_surface_teardown_fn(&self) -> ::core::option::Option<nve_abi::NveDirectSurfaceTeardownFn> {{ self.on_surface_teardown }}");
+        writeln!(out, "    #[inline(always)] fn on_surface_teardown_fn(&self) -> ::core::option::Option<nativeview_abi::NvDirectSurfaceTeardownFn> {{ self.on_surface_teardown }}");
     }
     writeln!(out, "}}");
     writeln!(out);

@@ -2,11 +2,11 @@
 
 use std::ffi::c_void;
 
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
     JustifyContent, LayoutRef, Overflow, Position, VisualRef,
 };
-use nve_store::Length;
+use nativeview_store::Length;
 
 #[repr(C)]
 pub struct YGConfig {
@@ -21,7 +21,7 @@ pub struct YGNode {
 pub type YGConfigRef = *mut YGConfig;
 pub type YGNodeRef = *mut YGNode;
 
-pub type NveYogaMeasureCb = extern "C" fn(
+pub type NvYogaMeasureCb = extern "C" fn(
     user_data: *mut c_void,
     width: f32,
     width_mode: u8,
@@ -32,14 +32,14 @@ pub type NveYogaMeasureCb = extern "C" fn(
 );
 
 #[repr(C)]
-pub struct NveYogaMeasureHook {
-    pub callback: NveYogaMeasureCb,
+pub struct NvYogaMeasureHook {
+    pub callback: NvYogaMeasureCb,
     pub user_data: *mut c_void,
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct NveYogaLayoutProps {
+pub struct NvYogaLayoutProps {
     pub width_tag: u8,
     pub width_val: f32,
     pub height_tag: u8,
@@ -72,7 +72,7 @@ pub struct NveYogaLayoutProps {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct NveYogaRect {
+pub struct NvYogaRect {
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -81,7 +81,7 @@ pub struct NveYogaRect {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct NveYogaLayoutExt {
+pub struct NvYogaLayoutExt {
     pub display: u8,
     pub flex_basis_tag: u8,
     pub flex_basis_val: f32,
@@ -129,7 +129,7 @@ fn len_px(l: Length) -> f32 {
     if l.is_points() { l.value() } else { 0.0 }
 }
 
-impl NveYogaLayoutProps {
+impl NvYogaLayoutProps {
     pub fn from_store_layout(l: &LayoutRef<'_>) -> Self {
         let (width_tag, width_val) = encode_len(l.width());
         let (height_tag, height_val) = encode_len(l.height());
@@ -190,7 +190,7 @@ impl NveYogaLayoutProps {
     }
 }
 
-impl NveYogaLayoutExt {
+impl NvYogaLayoutExt {
     pub fn from_store(l: Option<&LayoutRef<'_>>, v: Option<&VisualRef<'_>>) -> Self {
         let overflow = v.map_or(0, |vis| {
             let map = |o: Overflow| match o {
@@ -287,106 +287,106 @@ impl NveYogaLayoutExt {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(size_of::<NveYogaMeasureHook>() == 2 * size_of::<usize>());
-    assert!(offset_of!(NveYogaMeasureHook, callback) == 0);
-    assert!(offset_of!(NveYogaMeasureHook, user_data) == size_of::<usize>());
+    assert!(size_of::<NvYogaMeasureHook>() == 2 * size_of::<usize>());
+    assert!(offset_of!(NvYogaMeasureHook, callback) == 0);
+    assert!(offset_of!(NvYogaMeasureHook, user_data) == size_of::<usize>());
 
-    assert!(size_of::<NveYogaRect>() == 16);
-    assert!(align_of::<NveYogaRect>() == 4);
-    assert!(offset_of!(NveYogaRect, x) == 0);
-    assert!(offset_of!(NveYogaRect, y) == 4);
-    assert!(offset_of!(NveYogaRect, width) == 8);
-    assert!(offset_of!(NveYogaRect, height) == 12);
+    assert!(size_of::<NvYogaRect>() == 16);
+    assert!(align_of::<NvYogaRect>() == 4);
+    assert!(offset_of!(NvYogaRect, x) == 0);
+    assert!(offset_of!(NvYogaRect, y) == 4);
+    assert!(offset_of!(NvYogaRect, width) == 8);
+    assert!(offset_of!(NvYogaRect, height) == 12);
 
-    assert!(size_of::<NveYogaLayoutProps>() == 100);
-    assert!(align_of::<NveYogaLayoutProps>() == 4);
-    assert!(offset_of!(NveYogaLayoutProps, width_tag) == 0);
-    assert!(offset_of!(NveYogaLayoutProps, width_val) == 4);
-    assert!(offset_of!(NveYogaLayoutProps, height_tag) == 8);
-    assert!(offset_of!(NveYogaLayoutProps, height_val) == 12);
-    assert!(offset_of!(NveYogaLayoutProps, min_width_tag) == 16);
-    assert!(offset_of!(NveYogaLayoutProps, min_width_val) == 20);
-    assert!(offset_of!(NveYogaLayoutProps, min_height_tag) == 24);
-    assert!(offset_of!(NveYogaLayoutProps, min_height_val) == 28);
-    assert!(offset_of!(NveYogaLayoutProps, max_width_tag) == 32);
-    assert!(offset_of!(NveYogaLayoutProps, max_width_val) == 36);
-    assert!(offset_of!(NveYogaLayoutProps, max_height_tag) == 40);
-    assert!(offset_of!(NveYogaLayoutProps, max_height_val) == 44);
-    assert!(offset_of!(NveYogaLayoutProps, flex_direction) == 48);
-    assert!(offset_of!(NveYogaLayoutProps, justify_content) == 49);
-    assert!(offset_of!(NveYogaLayoutProps, align_items) == 50);
-    assert!(offset_of!(NveYogaLayoutProps, _reserved) == 51);
-    assert!(offset_of!(NveYogaLayoutProps, flex_grow) == 52);
-    assert!(offset_of!(NveYogaLayoutProps, flex_shrink) == 56);
-    assert!(offset_of!(NveYogaLayoutProps, row_gap) == 60);
-    assert!(offset_of!(NveYogaLayoutProps, column_gap) == 64);
-    assert!(offset_of!(NveYogaLayoutProps, pad_top) == 68);
-    assert!(offset_of!(NveYogaLayoutProps, pad_right) == 72);
-    assert!(offset_of!(NveYogaLayoutProps, pad_bottom) == 76);
-    assert!(offset_of!(NveYogaLayoutProps, pad_left) == 80);
-    assert!(offset_of!(NveYogaLayoutProps, margin_top) == 84);
-    assert!(offset_of!(NveYogaLayoutProps, margin_right) == 88);
-    assert!(offset_of!(NveYogaLayoutProps, margin_bottom) == 92);
-    assert!(offset_of!(NveYogaLayoutProps, margin_left) == 96);
+    assert!(size_of::<NvYogaLayoutProps>() == 100);
+    assert!(align_of::<NvYogaLayoutProps>() == 4);
+    assert!(offset_of!(NvYogaLayoutProps, width_tag) == 0);
+    assert!(offset_of!(NvYogaLayoutProps, width_val) == 4);
+    assert!(offset_of!(NvYogaLayoutProps, height_tag) == 8);
+    assert!(offset_of!(NvYogaLayoutProps, height_val) == 12);
+    assert!(offset_of!(NvYogaLayoutProps, min_width_tag) == 16);
+    assert!(offset_of!(NvYogaLayoutProps, min_width_val) == 20);
+    assert!(offset_of!(NvYogaLayoutProps, min_height_tag) == 24);
+    assert!(offset_of!(NvYogaLayoutProps, min_height_val) == 28);
+    assert!(offset_of!(NvYogaLayoutProps, max_width_tag) == 32);
+    assert!(offset_of!(NvYogaLayoutProps, max_width_val) == 36);
+    assert!(offset_of!(NvYogaLayoutProps, max_height_tag) == 40);
+    assert!(offset_of!(NvYogaLayoutProps, max_height_val) == 44);
+    assert!(offset_of!(NvYogaLayoutProps, flex_direction) == 48);
+    assert!(offset_of!(NvYogaLayoutProps, justify_content) == 49);
+    assert!(offset_of!(NvYogaLayoutProps, align_items) == 50);
+    assert!(offset_of!(NvYogaLayoutProps, _reserved) == 51);
+    assert!(offset_of!(NvYogaLayoutProps, flex_grow) == 52);
+    assert!(offset_of!(NvYogaLayoutProps, flex_shrink) == 56);
+    assert!(offset_of!(NvYogaLayoutProps, row_gap) == 60);
+    assert!(offset_of!(NvYogaLayoutProps, column_gap) == 64);
+    assert!(offset_of!(NvYogaLayoutProps, pad_top) == 68);
+    assert!(offset_of!(NvYogaLayoutProps, pad_right) == 72);
+    assert!(offset_of!(NvYogaLayoutProps, pad_bottom) == 76);
+    assert!(offset_of!(NvYogaLayoutProps, pad_left) == 80);
+    assert!(offset_of!(NvYogaLayoutProps, margin_top) == 84);
+    assert!(offset_of!(NvYogaLayoutProps, margin_right) == 88);
+    assert!(offset_of!(NvYogaLayoutProps, margin_bottom) == 92);
+    assert!(offset_of!(NvYogaLayoutProps, margin_left) == 96);
 
-    assert!(size_of::<NveYogaLayoutExt>() == 92);
-    assert!(align_of::<NveYogaLayoutExt>() == 4);
-    assert!(offset_of!(NveYogaLayoutExt, display) == 0);
-    assert!(offset_of!(NveYogaLayoutExt, flex_basis_tag) == 1);
-    assert!(offset_of!(NveYogaLayoutExt, flex_basis_val) == 4);
-    assert!(offset_of!(NveYogaLayoutExt, has_aspect_ratio) == 8);
-    assert!(offset_of!(NveYogaLayoutExt, aspect_ratio) == 12);
-    assert!(offset_of!(NveYogaLayoutExt, position_mode) == 16);
-    assert!(offset_of!(NveYogaLayoutExt, top_tag) == 17);
-    assert!(offset_of!(NveYogaLayoutExt, top_val) == 20);
-    assert!(offset_of!(NveYogaLayoutExt, right_tag) == 24);
-    assert!(offset_of!(NveYogaLayoutExt, right_val) == 28);
-    assert!(offset_of!(NveYogaLayoutExt, bottom_tag) == 32);
-    assert!(offset_of!(NveYogaLayoutExt, bottom_val) == 36);
-    assert!(offset_of!(NveYogaLayoutExt, left_tag) == 40);
-    assert!(offset_of!(NveYogaLayoutExt, left_val) == 44);
-    assert!(offset_of!(NveYogaLayoutExt, direction) == 48);
-    assert!(offset_of!(NveYogaLayoutExt, has_pad_start) == 49);
-    assert!(offset_of!(NveYogaLayoutExt, pad_start) == 52);
-    assert!(offset_of!(NveYogaLayoutExt, has_pad_end) == 56);
-    assert!(offset_of!(NveYogaLayoutExt, pad_end) == 60);
-    assert!(offset_of!(NveYogaLayoutExt, has_mar_start) == 64);
-    assert!(offset_of!(NveYogaLayoutExt, mar_start) == 68);
-    assert!(offset_of!(NveYogaLayoutExt, has_mar_end) == 72);
-    assert!(offset_of!(NveYogaLayoutExt, mar_end) == 76);
-    assert!(offset_of!(NveYogaLayoutExt, flex_wrap) == 80);
-    assert!(offset_of!(NveYogaLayoutExt, align_content) == 81);
-    assert!(offset_of!(NveYogaLayoutExt, align_self) == 82);
-    assert!(offset_of!(NveYogaLayoutExt, box_sizing) == 83);
-    assert!(offset_of!(NveYogaLayoutExt, overflow) == 84);
-    assert!(offset_of!(NveYogaLayoutExt, border_width) == 88);
+    assert!(size_of::<NvYogaLayoutExt>() == 92);
+    assert!(align_of::<NvYogaLayoutExt>() == 4);
+    assert!(offset_of!(NvYogaLayoutExt, display) == 0);
+    assert!(offset_of!(NvYogaLayoutExt, flex_basis_tag) == 1);
+    assert!(offset_of!(NvYogaLayoutExt, flex_basis_val) == 4);
+    assert!(offset_of!(NvYogaLayoutExt, has_aspect_ratio) == 8);
+    assert!(offset_of!(NvYogaLayoutExt, aspect_ratio) == 12);
+    assert!(offset_of!(NvYogaLayoutExt, position_mode) == 16);
+    assert!(offset_of!(NvYogaLayoutExt, top_tag) == 17);
+    assert!(offset_of!(NvYogaLayoutExt, top_val) == 20);
+    assert!(offset_of!(NvYogaLayoutExt, right_tag) == 24);
+    assert!(offset_of!(NvYogaLayoutExt, right_val) == 28);
+    assert!(offset_of!(NvYogaLayoutExt, bottom_tag) == 32);
+    assert!(offset_of!(NvYogaLayoutExt, bottom_val) == 36);
+    assert!(offset_of!(NvYogaLayoutExt, left_tag) == 40);
+    assert!(offset_of!(NvYogaLayoutExt, left_val) == 44);
+    assert!(offset_of!(NvYogaLayoutExt, direction) == 48);
+    assert!(offset_of!(NvYogaLayoutExt, has_pad_start) == 49);
+    assert!(offset_of!(NvYogaLayoutExt, pad_start) == 52);
+    assert!(offset_of!(NvYogaLayoutExt, has_pad_end) == 56);
+    assert!(offset_of!(NvYogaLayoutExt, pad_end) == 60);
+    assert!(offset_of!(NvYogaLayoutExt, has_mar_start) == 64);
+    assert!(offset_of!(NvYogaLayoutExt, mar_start) == 68);
+    assert!(offset_of!(NvYogaLayoutExt, has_mar_end) == 72);
+    assert!(offset_of!(NvYogaLayoutExt, mar_end) == 76);
+    assert!(offset_of!(NvYogaLayoutExt, flex_wrap) == 80);
+    assert!(offset_of!(NvYogaLayoutExt, align_content) == 81);
+    assert!(offset_of!(NvYogaLayoutExt, align_self) == 82);
+    assert!(offset_of!(NvYogaLayoutExt, box_sizing) == 83);
+    assert!(offset_of!(NvYogaLayoutExt, overflow) == 84);
+    assert!(offset_of!(NvYogaLayoutExt, border_width) == 88);
 };
 
 unsafe extern "C" {
-    pub fn nve_yg_config_new() -> YGConfigRef;
-    pub fn nve_yg_config_free(config: YGConfigRef);
-    pub fn nve_yg_config_set_point_scale_factor(config: YGConfigRef, scale: f32);
-    pub fn nve_yg_node_new_with_config(config: YGConfigRef) -> YGNodeRef;
-    pub fn nve_yg_node_detach_and_clear(node: YGNodeRef);
-    pub fn nve_yg_node_free(node: YGNodeRef);
-    pub fn nve_yg_node_set_measure_hook(node: YGNodeRef, hook: *mut NveYogaMeasureHook) -> bool;
-    pub fn nve_yg_node_mark_dirty(node: YGNodeRef);
-    pub fn nve_yg_node_set_children(
+    pub fn nv_yg_config_new() -> YGConfigRef;
+    pub fn nv_yg_config_free(config: YGConfigRef);
+    pub fn nv_yg_config_set_point_scale_factor(config: YGConfigRef, scale: f32);
+    pub fn nv_yg_node_new_with_config(config: YGConfigRef) -> YGNodeRef;
+    pub fn nv_yg_node_detach_and_clear(node: YGNodeRef);
+    pub fn nv_yg_node_free(node: YGNodeRef);
+    pub fn nv_yg_node_set_measure_hook(node: YGNodeRef, hook: *mut NvYogaMeasureHook) -> bool;
+    pub fn nv_yg_node_mark_dirty(node: YGNodeRef);
+    pub fn nv_yg_node_set_children(
         parent: YGNodeRef,
         children: *const YGNodeRef,
         count: usize,
     );
-    pub fn nve_yg_node_apply_layout(node: YGNodeRef, props: *const NveYogaLayoutProps);
-    pub fn nve_yg_node_apply_layout_ext(node: YGNodeRef, ext: *const NveYogaLayoutExt);
-    pub fn nve_yg_node_set_fixed_size(node: YGNodeRef, width: f32, height: f32);
-    pub fn nve_yg_node_calculate_layout(root: YGNodeRef, avail_width: f32, avail_height: f32);
-    pub fn nve_yg_node_measure_layout(
+    pub fn nv_yg_node_apply_layout(node: YGNodeRef, props: *const NvYogaLayoutProps);
+    pub fn nv_yg_node_apply_layout_ext(node: YGNodeRef, ext: *const NvYogaLayoutExt);
+    pub fn nv_yg_node_set_fixed_size(node: YGNodeRef, width: f32, height: f32);
+    pub fn nv_yg_node_calculate_layout(root: YGNodeRef, avail_width: f32, avail_height: f32);
+    pub fn nv_yg_node_measure_layout(
         root: YGNodeRef,
         min_w: f32,
         max_w: f32,
         min_h: f32,
         max_h: f32,
         ideal: u8,
-    ) -> NveYogaRect;
-    pub fn nve_yg_node_get_layout_rect(node: YGNodeRef) -> NveYogaRect;
+    ) -> NvYogaRect;
+    pub fn nv_yg_node_get_layout_rect(node: YGNodeRef) -> NvYogaRect;
 }

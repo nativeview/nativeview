@@ -6,7 +6,7 @@ mod rollback;
 
 use std::collections::{HashMap, VecDeque};
 
-use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_interop::crdt::{CrdtRecord, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use crate::doc::{record_op_id, record_state_key, SlotSnapshot, SyncDoc};
 use crate::error::SyncError;
@@ -393,7 +393,7 @@ impl SyncClient {
         for rec in &records {
             vv.observe(record_op_id(rec));
         }
-        let delta = NveCrdtDelta::new(self.peer_id, vv, records);
+        let delta = NvCrdtDelta::new(self.peer_id, vv, records);
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
             SyncBody::SyncDelta {

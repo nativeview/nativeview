@@ -1,17 +1,17 @@
-//! Auto-generates `nve-cli`'s capability-module table and flat-op codec registry from
-//! `packages/modules/*/Cargo.toml` (`[package.metadata.nve]`: `tables`, `codecs`,
+//! Auto-generates `nativeview-cli`'s capability-module table and flat-op codec registry from
+//! `packages/modules/*/Cargo.toml` (`[package.metadata.nativeview]`: `tables`, `codecs`,
 //! `swift_target`/`swift_tables_target`, `java_package`).
 //!
 //! Compile-time vs `--out` overlay semantics:
 //!   - `TableDesc` and `FlatOpStreamDesc` are Rust `const` values evaluated by `rustc` when
-//!     compiling `nve-cli`. Therefore `REGISTERED_MODULE_TABLES` and `REGISTERED_FLAT_OP_CODECS`
+//!     compiling `nativeview-cli`. Therefore `REGISTERED_MODULE_TABLES` and `REGISTERED_FLAT_OP_CODECS`
 //!     are discovered here at build time from this checkout's `packages/modules/*/Cargo.toml`
 //!     (re-run automatically via `cargo:rerun-if-changed`).
-//!   - Adding `[package.metadata.nve.{tables,codecs}]` to a module without linking its crate in
+//!   - Adding `[package.metadata.nativeview.{tables,codecs}]` to a module without linking its crate in
 //!     `packages/tools/cli/Cargo.toml` fails this build script immediately with the exact fix.
 //!   - Source-parsed metadata (`src/spec.rs` Direct-FFI specs and CMake catalog metadata) is
-//!     discovered dynamically at `nve codegen abi` runtime so `--out <dir>` overlays work on
-//!     scaffolded workspaces without recompiling `nve-cli`.
+//!     discovered dynamically at `nv codegen abi` runtime so `--out <dir>` overlays work on
+//!     scaffolded workspaces without recompiling `nativeview-cli`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -35,7 +35,7 @@ fn opt_str<'a>(tbl: &'a toml::Table, key: &str, path: &Path) -> Result<Option<&'
         Some(v) => v
             .as_str()
             .map(Some)
-            .ok_or_else(|| format!("{}: `[package.metadata.nve].{key}` must be a string", path.display())),
+            .ok_or_else(|| format!("{}: `[package.metadata.nativeview].{key}` must be a string", path.display())),
     }
 }
 
@@ -45,12 +45,12 @@ fn str_list(tbl: &toml::Table, key: &str, path: &Path) -> Result<Vec<String>, St
     };
     let arr = val
         .as_array()
-        .ok_or_else(|| format!("{}: `[package.metadata.nve].{key}` must be an array of strings", path.display()))?;
+        .ok_or_else(|| format!("{}: `[package.metadata.nativeview].{key}` must be an array of strings", path.display()))?;
     arr.iter()
         .map(|v| {
             v.as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| format!("{}: `[package.metadata.nve].{key}` entries must be strings", path.display()))
+                .ok_or_else(|| format!("{}: `[package.metadata.nativeview].{key}` entries must be strings", path.display()))
         })
         .collect()
 }
@@ -61,7 +61,7 @@ fn main() -> Result<(), String> {
     // Windows MSVC defaults PE stack reserve to 1 MiB, which overflows in unoptimized debug
     // `clap::Parser::parse()` on the large `Commands` enum before subcommand dispatch.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        println!("cargo:rustc-link-arg-bin=nve=/STACK:8388608");
+        println!("cargo:rustc-link-arg-bin=nv=/STACK:8388608");
     }
 
     let cli_manifest =
@@ -110,30 +110,30 @@ fn main() -> Result<(), String> {
         else {
             continue;
         };
-        let Some(nve_val) = parsed
+        let Some(nv_val) = parsed
             .get("package")
             .and_then(|p| p.get("metadata"))
-            .and_then(|m| m.get("nve"))
+            .and_then(|m| m.get("nativeview"))
         else {
             continue;
         };
-        let nve = nve_val
+        let nv = nv_val
             .as_table()
-            .ok_or_else(|| format!("{}: `[package.metadata.nve]` must be a table", manifest_path.display()))?;
+            .ok_or_else(|| format!("{}: `[package.metadata.nativeview]` must be a table", manifest_path.display()))?;
 
-        let tables = str_list(nve, "tables", &manifest_path)?;
-        let codecs = str_list(nve, "codecs", &manifest_path)?;
-        let shared_value_sets = str_list(nve, "shared_value_sets", &manifest_path)?;
-        let c_abi_headers: Vec<(String, String)> = match nve.get("c_abi_headers") {
+        let tables = str_list(nv, "tables", &manifest_path)?;
+        let codecs = str_list(nv, "codecs", &manifest_path)?;
+        let shared_value_sets = str_list(nv, "shared_value_sets", &manifest_path)?;
+        let c_abi_headers: Vec<(String, String)> = match nv.get("c_abi_headers") {
             None => Vec::new(),
             Some(v) => {
                 let tbl = v.as_table().ok_or_else(|| {
-                    format!("{}: `[package.metadata.nve].c_abi_headers` must be a table", manifest_path.display())
+                    format!("{}: `[package.metadata.nativeview].c_abi_headers` must be a table", manifest_path.display())
                 })?;
                 let mut pairs = Vec::with_capacity(tbl.len());
                 for (k, val) in tbl {
                     let desc = val.as_str().ok_or_else(|| {
-                        format!("{}: `[package.metadata.nve.c_abi_headers].{k}` must be a string", manifest_path.display())
+                        format!("{}: `[package.metadata.nativeview.c_abi_headers].{k}` must be a string", manifest_path.display())
                     })?;
                     pairs.push((k.clone(), desc.to_owned()));
                 }
@@ -141,15 +141,15 @@ fn main() -> Result<(), String> {
                 pairs
             }
         };
-        let swift_tables_target_explicit = opt_str(nve, "swift_tables_target", &manifest_path)?;
-        let swift_target = opt_str(nve, "swift_target", &manifest_path)?;
-        let java_package = opt_str(nve, "java_package", &manifest_path)?;
-        let _ = opt_str(nve, "host_module", &manifest_path)?;
+        let swift_tables_target_explicit = opt_str(nv, "swift_tables_target", &manifest_path)?;
+        let swift_target = opt_str(nv, "swift_target", &manifest_path)?;
+        let java_package = opt_str(nv, "java_package", &manifest_path)?;
+        let _ = opt_str(nv, "host_module", &manifest_path)?;
         for sub in ["direct_host", "component", "c_abi_headers"] {
-            if let Some(v) = nve.get(sub)
+            if let Some(v) = nv.get(sub)
                 && !v.is_table()
             {
-                return Err(format!("{}: `[package.metadata.nve].{sub}` must be a table", manifest_path.display()));
+                return Err(format!("{}: `[package.metadata.nativeview].{sub}` must be a table", manifest_path.display()));
             }
         }
         if tables.is_empty() && codecs.is_empty() && shared_value_sets.is_empty() && c_abi_headers.is_empty() {
@@ -158,7 +158,7 @@ fn main() -> Result<(), String> {
 
         if !linked_deps.contains(pkg_name) {
             return Err(format!(
-                "packages/modules/{cap_dir}/Cargo.toml declares [package.metadata.nve].tables/codecs/shared_value_sets, \
+                "packages/modules/{cap_dir}/Cargo.toml declares [package.metadata.nativeview].tables/codecs/shared_value_sets, \
                  but `{pkg_name}` is missing from packages/tools/cli/Cargo.toml [dependencies]. \
                  Add `{pkg_name} = {{ workspace = true }}` to packages/tools/cli/Cargo.toml."
             ));
@@ -181,7 +181,7 @@ fn main() -> Result<(), String> {
         if !tables.is_empty() {
             let mut desc_refs = String::new();
             for ty in &tables {
-                let expr = format!("&<{crate_ident}::{ty} as nve_store::NveTable>::DESC");
+                let expr = format!("&<{crate_ident}::{ty} as nativeview_store::NvTable>::DESC");
                 let _ = writeln!(desc_refs, "            {expr},");
             }
             let _ = write!(
@@ -258,7 +258,7 @@ fn main() -> Result<(), String> {
          \x20   pub pascal: &'static str,\n\
          \x20   pub swift_tables_target: Option<&'static str>,\n\
          \x20   pub java_package: Option<&'static str>,\n\
-         \x20   pub tables: &'static [&'static nve_store::TableDesc],\n\
+         \x20   pub tables: &'static [&'static nativeview_store::TableDesc],\n\
          }}\n\n\
          pub(crate) struct RegisteredSharedValueSets {{\n\
          \x20   pub cap_dir: &'static str,\n\
@@ -266,14 +266,14 @@ fn main() -> Result<(), String> {
          \x20   pub pascal: &'static str,\n\
          \x20   pub swift_target: Option<&'static str>,\n\
          \x20   pub java_package: Option<&'static str>,\n\
-         \x20   pub sets: &'static [&'static nve_abi::table::ValueSetDesc],\n\
+         \x20   pub sets: &'static [&'static nativeview_abi::table::ValueSetDesc],\n\
          }}\n\n\
          pub(crate) struct RegisteredFlatOpCodec {{\n\
          \x20   pub label: &'static str,\n\
          \x20   pub cap_dir: &'static str,\n\
          \x20   pub swift_target: Option<&'static str>,\n\
          \x20   pub java_package: Option<&'static str>,\n\
-         \x20   pub desc: &'static nve_codegen::FlatOpStreamDesc,\n\
+         \x20   pub desc: &'static nativeview_codegen::FlatOpStreamDesc,\n\
          }}\n\n\
          pub(crate) struct RegisteredModuleCAbi {{\n\
          \x20   pub cap_dir: &'static str,\n\
@@ -281,7 +281,7 @@ fn main() -> Result<(), String> {
          \x20   pub header_stem: &'static str,\n\
          \x20   pub header_pascal: &'static str,\n\
          \x20   pub java_package: Option<&'static str>,\n\
-         \x20   pub desc: &'static nve_abi::schema::AbiFileDescriptor,\n\
+         \x20   pub desc: &'static nativeview_abi::schema::AbiFileDescriptor,\n\
          }}\n\n\
          pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\
          {module_entries}\

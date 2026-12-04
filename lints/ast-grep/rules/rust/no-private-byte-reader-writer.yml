@@ -1,7 +1,7 @@
 id: rust-no-private-byte-reader-writer
 language: rust
 severity: error
-message: "Private `ByteReader`/`ByteWriter` definition outside `packages/core/codec/` is banned; use `nve-codec` / `#[derive(NveCodec)]`."
+message: "Private `ByteReader`/`ByteWriter` definition outside `packages/core/codec/` is banned; use `nativeview-codec` / `#[derive(NvCodec)]`."
 note: "[stage: Post1B1D] Enforced as `error` immediately because `main` has 0 violations."
 files:
   - "packages/**/*.rs"
@@ -30,7 +30,7 @@ rule:
 id: rust-no-private-legacy-byte-readers
 language: rust
 severity: error
-message: "Hand-written private binary reader/writer (`BinReader`/`WireReader`/`Cursor`) outside `packages/core/codec/` is banned [stage: Post1B1D]; use `#[derive(NveCodec)]`."
+message: "Hand-written private binary reader/writer (`BinReader`/`WireReader`/`Cursor`) outside `packages/core/codec/` is banned [stage: Post1B1D]; use `#[derive(NvCodec)]`."
 note: "[stage: Post1B1D] Mirrors `HANDWRITTEN_BYTE_READERS` in `arch_invariants/enum_and_macro_hygiene.rs` (only fires when the file also defines `read_u16`/`read_u32` or calls `from_le_bytes`, avoiding text-parser false positives)."
 files:
   - "packages/**/*.rs"
@@ -72,7 +72,7 @@ rule:
 id: rust-no-private-slice-byte-readers
 language: rust
 severity: error
-message: "Direct `from_le_bytes` binary decoding outside Tier-1/ABI allowlisted crates is banned; use `nve_codec::ByteReader`."
+message: "Direct `from_le_bytes` binary decoding outside Tier-1/ABI allowlisted crates is banned; use `nativeview_codec::ByteReader`."
 note: "[stage: Post1B1D] Flags all hand-rolled `from_le_bytes` calls (free fns, `pub fn`, methods, closures, signed/float types) outside the explicit Tier-1/ABI/wire allowlist."
 files:
   - "packages/**/*.rs"
@@ -104,7 +104,7 @@ rule:
 id: rust-no-swallowed-codec-write
 language: rust
 severity: error
-message: "Do not swallow fallible `nve-codec` writer results (`let _ =`, `_ =`, `.ok();`, or `debug_assert!(res.is_ok())`); propagate `Result` or use `nve_codec::write_fixed`."
+message: "Do not swallow fallible `nativeview-codec` writer results (`let _ =`, `_ =`, `.ok();`, or `debug_assert!(res.is_ok())`); propagate `Result` or use `nativeview_codec::write_fixed`."
 note: "Guards against silently truncating or corrupting Tier-2 binary frames by discarding `Result<(), CodecError>`."
 files:
   - "packages/**/*.rs"
@@ -167,7 +167,7 @@ rule:
         has:
           stopBy: end
           kind: type_identifier
-          regex: '^(?:ByteWriter|SliceWriter|ByteSink|NveEncode)$'
+          regex: '^(?:ByteWriter|SliceWriter|ByteSink|NvEncode)$'
       all:
         - has:
             field: pattern
@@ -190,7 +190,7 @@ rule:
         has:
           stopBy: end
           kind: type_identifier
-          regex: '^(?:ByteWriter|SliceWriter|ByteSink|NveEncode)$'
+          regex: '^(?:ByteWriter|SliceWriter|ByteSink|NvEncode)$'
       has:
         field: value
         kind: call_expression
@@ -208,6 +208,6 @@ rule:
         has:
           stopBy: end
           kind: type_identifier
-          regex: '^(?:ByteWriter|SliceWriter|ByteSink|NveEncode)$'
+          regex: '^(?:ByteWriter|SliceWriter|ByteSink|NvEncode)$'
   not:
     matches: rust-in-test-code

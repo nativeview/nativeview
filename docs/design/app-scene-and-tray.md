@@ -6,7 +6,7 @@
 > - Design doc: `f173be2c1`
 > - Slice 1 (`desktop-menu` v2): `55ca5284e`, `3c408d6c5`
 > - Slice 0 (core multi-surface, `WindowManager` C ABI, `SharedAtom`, `app-scene` scaffold): `ca3bfa701`, `6263c9a3b`
-> - Slice 5 (Web Extension/PiP/PWA, iOS/visionOS UIKit, Android, `nve pair` v1, `nve build` manifests): `e4787807c`, `72847118e`, `92f4466dc`
+> - Slice 5 (Web Extension/PiP/PWA, iOS/visionOS UIKit, Android, `nv pair` v1, `nv build` manifests): `e4787807c`, `72847118e`, `92f4466dc`
 > - Slices 3 & 4 (Windows & Linux `app-scene` parity, single-source `WindowManagerHost`, Qt OS-unified `desktop-menu`): `0684ca85b`, `0569a6977`
 > - Slice 2 (macOS `app-scene/apple`, `macos-shell`, `swiftui-kit`, `skia-shell` hibernation/multi-surface, promoted to `packages/modules/app-scene/example`): `a4ccb882b`
 >
@@ -18,12 +18,12 @@
 
 A "macOS menu bar app" is not a macOS-specific app category — it is one deployment shape of **four platform-universal primitives**:
 
-1. **Shared-module multi-surface runtime (`packages/core/engine` + `packages/core/runtime` + `packages/core/dioxus`)**: load an app `cdylib` **once per reload generation** (`NveAppModule` = `Arc<StagedDylib>`), run a **zero-GPU `SurfacePresentation::Headless` controller surface** (`SurfaceId(1)`) that stays alive at 0 visible windows/scenes, and share reactive state across surfaces via `SharedAtom<T>` + shared `Arc<QueryClient>` with zero polling.
-2. **Single-source scene & window state machine (`packages/core/interop/src/window/`)**: unify `WindowHandleId` onto `SurfaceId(u32)`, add `Headless`, `AnchoredFlyout`, `FloatingPanel`, and `PictureInPicture` presentations, expose pure-Rust zero-alloc anchor clamping & toggle-close debounce policy via C ABI (`nve_wm_*`), and **delete 1,627 LOC** of duplicated `Nve{Mac,Win,Gtk,Qt}WindowManager` state machines (clearing all 5 `dup_functions/baseline.rs:33-37` rows).
+1. **Shared-module multi-surface runtime (`packages/core/engine` + `packages/core/runtime` + `packages/core/dioxus`)**: load an app `cdylib` **once per reload generation** (`NvAppModule` = `Arc<StagedDylib>`), run a **zero-GPU `SurfacePresentation::Headless` controller surface** (`SurfaceId(1)`) that stays alive at 0 visible windows/scenes, and share reactive state across surfaces via `SharedAtom<T>` + shared `Arc<QueryClient>` with zero polling.
+2. **Single-source scene & window state machine (`packages/core/interop/src/window/`)**: unify `WindowHandleId` onto `SurfaceId(u32)`, add `Headless`, `AnchoredFlyout`, `FloatingPanel`, and `PictureInPicture` presentations, expose pure-Rust zero-alloc anchor clamping & toggle-close debounce policy via C ABI (`nv_wm_*`), and **delete 1,627 LOC** of duplicated `Nv{Mac,Win,Gtk,Qt}WindowManager` state machines (clearing all 5 `dup_functions/baseline.rs:33-37` rows).
 3. **`packages/modules/desktop-menu` (`0x0017`, upgraded)**: fix 6 concrete defects across Apple/Win32/Linux-SNI, unify IDs to `surface_id: u32`, add multi-DPI `icon_frames`, optional live `title`, split left-click vs. right-click menu (`menu_on_left_click`), screen-space `TrayAnchorRect` (`get_tray_anchor_rect`), dynamic `tray_availability_changed` (retained event), and Linux `com.canonical.dbusmenu` export — strictly inside the 3 canonical OS cores (`[INV:os-module-single-source]`).
-4. **New platform-universal Direct-FFI module `packages/modules/app-scene` (`0x001A`, `SLOT_APP_SCENE = 9`)**: app presence (`Standard` / `Accessory` / `Adaptive`), app icon/Dock/taskbar/extension badge (`set_app_badge`), declarative multi-surface scenes (`Primary`, `Secondary`, `FloatingPanel`, `PictureInPicture`, `AnchoredFlyout`, `Sheet`), display/work-area queries, intrinsic auto-sizing via existing `NVE_IFACE_LAYOUT = 2` (`measure_surface`), and per-surface idle GPU hibernation (`[INV:gpu-context-loss-drop-order]`).
+4. **New platform-universal Direct-FFI module `packages/modules/app-scene` (`0x001A`, `SLOT_APP_SCENE = 9`)**: app presence (`Standard` / `Accessory` / `Adaptive`), app icon/Dock/taskbar/extension badge (`set_app_badge`), declarative multi-surface scenes (`Primary`, `Secondary`, `FloatingPanel`, `PictureInPicture`, `AnchoredFlyout`, `Sheet`), display/work-area queries, intrinsic auto-sizing via existing `NV_IFACE_LAYOUT = 2` (`measure_surface`), and per-surface idle GPU hibernation (`[INV:gpu-context-loss-drop-order]`).
 
-Zero new OS service IDs on `NVE_IFACE_HOST = 5` (`[INV:no-legacy-os-service-ids]`), zero core/backend dependencies on modules (`[INV:module-and-host-boundaries]`), zero `[INV:backend-no-capability-names]` collisions (`app_scene` has 0 hits in `packages/backends/*`), and net **negative** host LOC across `macos-shell`, `windows-shell`, `gtk-shell`, and `qt-shell`.
+Zero new OS service IDs on `NV_IFACE_HOST = 5` (`[INV:no-legacy-os-service-ids]`), zero core/backend dependencies on modules (`[INV:module-and-host-boundaries]`), zero `[INV:backend-no-capability-names]` collisions (`app_scene` has 0 hits in `packages/backends/*`), and net **negative** host LOC across `macos-shell`, `windows-shell`, `gtk-shell`, and `qt-shell`.
 
 ---
 
@@ -34,10 +34,10 @@ Zero new OS service IDs on `NVE_IFACE_HOST = 5` (`[INV:no-legacy-os-service-ids]
 | "Name the module `packages/modules/window` or `desktop-window`" | **Rejected.** `window` collides with `[INV:backend-no-capability-names]` (111 hits in `packages/backends/*`), and `desktop-window` falsely excludes iPadOS Stage Manager (`UIWindowScene`, `UIPopoverPresentationController`), visionOS ornaments/spatial panels, Android DeX/foldables/PiP/sheets, and Web Document PiP / extension popups. | Name the module **`packages/modules/app-scene`** (`0` backend collisions; matches Apple `UIScene`/SwiftUI `Scene`, Android multi-window `Activity` scenes, Web PiP/popups, and Desktop windows/flyouts). |
 | "Extend `desktop-menu` with windows, popovers, and app presence" | **Rejected.** Conflates OS menu/tray widgets (which work in single-window/embedded hosts) with multi-surface scene hosting and bloats `desktop-menu`'s C/ObjC cores (already 1,328 LOC Apple + 2,358 LOC Win32). | Keep `desktop-menu` (`0x0017`) strictly for native menus & status-bar items, and `app-scene` (`0x001A`) for multi-surface scenes, presence, badges, displays, and anchored flyouts. Zero Rust crate coupling between them (they communicate via opaque `status_item_id: u32` + POD `ScreenRect`). |
 | "App code computes `(x, y)` from tray bounds and calls `setPosition(x, y)`" | **Broken on Wayland & fragile on macOS/Win32/iPadOS.** Wayland forbids global coordinates (`Activate(x, y)` is often `(0, 0)`); Windows overflow-tray icons fail `Shell_NotifyIconGetRect`; macOS auto-hide/notch/multi-display rects go stale unless read at click time; iPadOS `UIPopoverPresentationController` anchors to a view rect, not global screen coords. | Anchor semantically via `FlyoutAnchorKind::StatusItem` / `SurfaceRect` / `ScreenRect` + opaque `anchor_id` + optional `fallback_rect: ScreenRect`. Each host resolves the live OS anchor natively and clamps via one shared Rust geometry helper. |
-| "Opening a second window just spawns another `HotAppInstance` / `SurfaceRuntime`" | **Broken in live code today.** Both `SurfaceRuntime::load_app_module_shared` (`app_files.rs:211`) and `HotAppInstance::load` (`loader.rs:81`) call `StagedDylib::load()` *per surface*, isolating `static`s and allocators across windows. | Introduce **`NveAppModule`** (`Arc<StagedDylib>`) in `packages/core/engine` + `libnve_runtime`: load once per reload generation, mount N `SurfaceRuntime`s against the same dylib, and execute Tier-2 hot-reload as one atomic module transaction. |
-| "Use one multi-root `VirtualDom` with `<Window>` portals" | **Rejected.** Breaks 1:1 `VirtualDom <-> NodeStore <-> DirectHostHandle <-> SurfaceToken`, couples unrelated surface render cadences under one VDOM lock, and prevents independent flyout mount/unmount/hibernation. | Keep 1 `DioxusSurface` (`VirtualDom`) per `SurfaceId`, sharing domain state inside the single loaded `NveAppModule` via **`SharedAtom<T>`** + shared **`Arc<QueryClient>`** that wake sibling surfaces via `WakeBridge`. |
-| "A 0-window menu bar app can destroy `SurfaceId(1)` until the user clicks the tray" | **Deadlock.** If zero `NveAppHandle`s exist, no app code is alive to receive `tray_activated`. | Introduce **`SurfacePresentation::Headless`**: `SurfaceId(1)` stays mounted with 0 OS windows and 0 GPU allocations, owns status items & background tasks, and toggles visible scenes `SurfaceId(2..N)` on demand. Needs **zero** new `NveSurfaceApi` vtables. |
-| "Keep `WindowHandleId` separate from `SurfaceId`" | **Redundant indirection.** `WindowManager` already enforces 1:1 `SurfaceId <-> Window` (`SurfaceAlreadyHasWindow`), and all 4 native hosts (`Nve{Mac,Win,Gtk,Qt}WindowManager`) already key windows by `uint32_t surfaceId`. | Key all scenes/windows/flyouts directly by **`surface_id: u32`** everywhere (`WindowManager`, `app-scene`, host maps). Delete `WindowHandleId` indirection and delete the 4 duplicated host C++/ObjC++ window managers (−1,627 LOC). |
+| "Opening a second window just spawns another `HotAppInstance` / `SurfaceRuntime`" | **Broken in live code today.** Both `SurfaceRuntime::load_app_module_shared` (`app_files.rs:211`) and `HotAppInstance::load` (`loader.rs:81`) call `StagedDylib::load()` *per surface*, isolating `static`s and allocators across windows. | Introduce **`NvAppModule`** (`Arc<StagedDylib>`) in `packages/core/engine` + `libnv_runtime`: load once per reload generation, mount N `SurfaceRuntime`s against the same dylib, and execute Tier-2 hot-reload as one atomic module transaction. |
+| "Use one multi-root `VirtualDom` with `<Window>` portals" | **Rejected.** Breaks 1:1 `VirtualDom <-> NodeStore <-> DirectHostHandle <-> SurfaceToken`, couples unrelated surface render cadences under one VDOM lock, and prevents independent flyout mount/unmount/hibernation. | Keep 1 `DioxusSurface` (`VirtualDom`) per `SurfaceId`, sharing domain state inside the single loaded `NvAppModule` via **`SharedAtom<T>`** + shared **`Arc<QueryClient>`** that wake sibling surfaces via `WakeBridge`. |
+| "A 0-window menu bar app can destroy `SurfaceId(1)` until the user clicks the tray" | **Deadlock.** If zero `NvAppHandle`s exist, no app code is alive to receive `tray_activated`. | Introduce **`SurfacePresentation::Headless`**: `SurfaceId(1)` stays mounted with 0 OS windows and 0 GPU allocations, owns status items & background tasks, and toggles visible scenes `SurfaceId(2..N)` on demand. Needs **zero** new `NvSurfaceApi` vtables. |
+| "Keep `WindowHandleId` separate from `SurfaceId`" | **Redundant indirection.** `WindowManager` already enforces 1:1 `SurfaceId <-> Window` (`SurfaceAlreadyHasWindow`), and all 4 native hosts (`Nv{Mac,Win,Gtk,Qt}WindowManager`) already key windows by `uint32_t surfaceId`. | Key all scenes/windows/flyouts directly by **`surface_id: u32`** everywhere (`WindowManager`, `app-scene`, host maps). Delete `WindowHandleId` indirection and delete the 4 duplicated host C++/ObjC++ window managers (−1,627 LOC). |
 | "Use `NSPopover` on macOS" | **Fragile for modern menu bar apps.** Breaks over full-screen Spaces, clips near the notch/auto-hide menu bar, fights Skia Metal / custom corner radii, and leaks first-responder focus. | Default to a borderless **`NSPanel`** (`NSWindowStyleMaskNonactivatingPanel`, `FullScreenAuxiliary \| CanJoinAllSpaces \| Transient`, `NSPopUpMenuWindowLevel`, `NSVisualEffectView`) for `FlyoutChrome::FloatingPanel`, with `FlyoutChrome::AttachedPopover` opt-in for classic chevron popovers (`NSPopover` on macOS / `UIPopoverPresentationController` on iPadOS). |
 
 ---
@@ -45,8 +45,8 @@ Zero new OS service IDs on `NVE_IFACE_HOST = 5` (`[INV:no-legacy-os-service-ids]
 ## 2. Proposed ADR-013: Cross-Platform Multi-Surface App Scenes, Anchored Flyouts & Status-Bar Apps
 
 - **Decision:**
-  1. **Shared-module multi-surface execution:** `packages/core/engine` and `packages/core/runtime` separate module loading (`NveAppModule` = `Arc<StagedDylib>`, loaded once per generation) from surface instantiation (`SurfaceRuntime` per `SurfaceId`), with atomic module-level Tier-2 hot-reload across all live surfaces. `SurfacePresentation::Headless` hosts a non-rendered controller surface (`SurfaceId(1)`) with zero GPU allocation so resident/accessory apps stay alive with 0 visible windows. `packages/core/dioxus` provides `SharedAtom<T>` (plus shared `Arc<QueryClient>`) for zero-polling reactive sync across sibling `VirtualDom`s via `WakeBridge`.
-  2. **Single-source scene & window policy:** `packages/core/interop/src/window` becomes the sole owner of scene/window-graph, modal-blocking, cascade-close, close-veto, flyout anchor clamping, and toggle-close debounce policy, keyed directly by `SurfaceId(u32)` and exposed to native hosts over a thin C ABI (`nve_wm_*`) in `libnve_runtime`. The four duplicated C++/ObjC++ `Nve{Mac,Win,Gtk,Qt}WindowManager` state machines and `skia-shell`'s `#[cfg(test)]`-only `WindowServiceBackend` are deleted.
+  1. **Shared-module multi-surface execution:** `packages/core/engine` and `packages/core/runtime` separate module loading (`NvAppModule` = `Arc<StagedDylib>`, loaded once per generation) from surface instantiation (`SurfaceRuntime` per `SurfaceId`), with atomic module-level Tier-2 hot-reload across all live surfaces. `SurfacePresentation::Headless` hosts a non-rendered controller surface (`SurfaceId(1)`) with zero GPU allocation so resident/accessory apps stay alive with 0 visible windows. `packages/core/dioxus` provides `SharedAtom<T>` (plus shared `Arc<QueryClient>`) for zero-polling reactive sync across sibling `VirtualDom`s via `WakeBridge`.
+  2. **Single-source scene & window policy:** `packages/core/interop/src/window` becomes the sole owner of scene/window-graph, modal-blocking, cascade-close, close-veto, flyout anchor clamping, and toggle-close debounce policy, keyed directly by `SurfaceId(u32)` and exposed to native hosts over a thin C ABI (`nv_wm_*`) in `libnv_runtime`. The four duplicated C++/ObjC++ `Nv{Mac,Win,Gtk,Qt}WindowManager` state machines and `skia-shell`'s `#[cfg(test)]`-only `WindowServiceBackend` are deleted.
   3. **Decoupled Direct-FFI capability pair:**
      - `packages/modules/desktop-menu` (`interface_id = 0x0017`, `SLOT_DESKTOP_MENU = 7`) owns native menus and OS status-bar/tray items (`title`, multi-DPI `icon_frames`, split `menu_on_left_click`, accurate screen-space `TrayAnchorRect`, dynamic `tray_availability_changed`, and Linux `com.canonical.dbusmenu`) strictly inside its 3 canonical OS cores (`apple/`, `windows/`, `linux/`).
      - `packages/modules/app-scene` (`interface_id = 0x001A`, `SLOT_APP_SCENE = 9`) owns `AppPresence` (`Standard` / `Accessory` / `Adaptive`), `set_app_badge`, declarative multi-surface scenes (`Primary`, `Secondary`, `FloatingPanel`, `PictureInPicture`, `AnchoredFlyout`, `Sheet`), display/work-area queries, and `measure_surface`-driven intrinsic flyout resizing across desktop, mobile, tablet, spatial, and web platforms.
@@ -57,17 +57,17 @@ Zero new OS service IDs on `NVE_IFACE_HOST = 5` (`[INV:no-legacy-os-service-ids]
 
 ## 3. Core Multi-Surface Runtime, State Sharing & Manifest Design
 
-### 3.1 `NveAppModule` & Atomic Multi-Surface Hot-Reload
+### 3.1 `NvAppModule` & Atomic Multi-Surface Hot-Reload
 
-Current `NveRuntimeApi` (`packages/core/abi/src/runtime/vtable.rs`) loads a dylib per `NveRuntimeHandle`. Add module-level slots to `NveRuntimeApi`:
+Current `NvRuntimeApi` (`packages/core/abi/src/runtime/vtable.rs`) loads a dylib per `NvRuntimeHandle`. Add module-level slots to `NvRuntimeApi`:
 
-- `rt_module_load(path_utf8, path_len) -> NveModuleHandle` (stages & `dlopen`s once, ref-counted via `Arc<StagedDylib>`).
-- `rt_module_from_interface(get_iface_fn) -> NveModuleHandle` (static-LTO / in-process path).
+- `rt_module_load(path_utf8, path_len) -> NvModuleHandle` (stages & `dlopen`s once, ref-counted via `Arc<StagedDylib>`).
+- `rt_module_from_interface(get_iface_fn) -> NvModuleHandle` (static-LTO / in-process path).
 - `rt_attach_module(rt_handle, module_handle, route_key_utf8, route_key_len, props_bytes, props_len) -> i32`.
 - `rt_module_reload(module_handle, new_path_utf8, new_path_len) -> i32`:
-  1. Snapshot every attached `SurfaceRuntime` (and shared module state via `NveDevApi::snapshot_state`).
+  1. Snapshot every attached `SurfaceRuntime` (and shared module state via `NvDevApi::snapshot_state`).
   2. Stage & `dlopen` Gen `N+1` **once**.
-  3. Recreate Gen `N+1` `NveAppHandle`s for every attached `SurfaceId` (including `Headless` controller) with incremented `reload_gen` `SurfaceToken`s and restore snapshots.
+  3. Recreate Gen `N+1` `NvAppHandle`s for every attached `SurfaceId` (including `Headless` controller) with incremented `reload_gen` `SurfaceToken`s and restore snapshots.
   4. Deactivate Gen `N` `DirectSurfaceBinding`s (retained events in `DirectEventHub` auto-replay displays, presence, and tray availability to Gen `N+1`).
   5. Destroy Gen `N` handles and drop the old `Arc<StagedDylib>`.
   6. **Host windows, scenes, & tray icons survive untouched** across hot-reload.
@@ -84,7 +84,7 @@ Extend `packages/core/interop/src/window/mod.rs` and replace `WindowHandleId` wi
   - Where `FlyoutAnchor` is `StatusItem { item_id: u32, fallback_rect: Option<WindowRect> } | SurfaceRect { surface_id: SurfaceId, rect: WindowRect } | ScreenRect(WindowRect)`.
 - Delete unused `SurfaceRecord::presentation` in `SurfaceOrchestrator` (`packages/core/interop/src/surface/orchestrator.rs:178-179`) so `WindowManager` is the single source of truth.
 - Add pure-Rust, zero-alloc **`compute_flyout_rect`** (`anchor_rect`, `content_size`, `display_work_area`, `preferred_edge`, `bar_edge`, `clamp_margin`) + **`ToggleDebounce`** (tracks `dismissed_at_ns` + anchor rect to kill the Win32 `WM_ACTIVATE` / macOS global-monitor reopen race across all hosts).
-- Expose `WindowManager` via a thin C ABI (`nve_wm_*` in `libnve_runtime`) consumed by `packages/core/host-cxx` (`WindowManagerHost`), allowing deletion of all 4 host `Nve{Mac,Win,Gtk,Qt}WindowManager` state machines.
+- Expose `WindowManager` via a thin C ABI (`nv_wm_*` in `libnv_runtime`) consumed by `packages/core/host-cxx` (`WindowManagerHost`), allowing deletion of all 4 host `Nv{Mac,Win,Gtk,Qt}WindowManager` state machines.
 
 ### 3.3 Cross-Surface Reactive State (`packages/core/dioxus`)
 
@@ -96,11 +96,11 @@ Because `dioxus_signals::Signal<T>` is bound to a single `VirtualDom` runtime:
   - `ATOM.set(...)` / `ATOM.with_mut(...)` increments the atomic generation and calls every subscribed surface's `WakeBridge` (0 polling, O(subscribers), never touches another surface's `VirtualDom` lock).
 - `QueryClient` (`packages/framework/query`): already `Send + Sync` and sans-I/O; sharing one `Arc<QueryClient>` across sibling `DioxusSurface`s requires only registering each surface's `WakeBridge` as a cache observer.
 
-### 3.4 Build-Time App Manifest (`nve.toml`) vs. Runtime Presence
+### 3.4 Build-Time App Manifest (`nativeview.toml`) vs. Runtime Presence
 
 Calling `[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]` in `main()` after launch causes a visible ~200 ms Dock icon bounce on macOS. Therefore:
 
-- **Build-time manifest (`nve.toml` `[app_scene]`):**
+- **Build-time manifest (`nativeview.toml` `[app_scene]`):**
   ```toml
   [app_scene]
   presence = "adaptive"        # "standard" | "accessory" | "adaptive"
@@ -113,22 +113,22 @@ Calling `[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]` in 
   - All 5 desktop shells (`macos-shell`, `windows-shell`, `gtk-shell`, `qt-shell`, `skia-shell`) accept `--presence <standard|accessory|adaptive>` for fast dev iteration without bundling.
 - **Runtime API:** `app_scene.set_app_presence(policy)` handles dynamic transitions (e.g., `Adaptive` switching macOS from `Accessory` → `Regular` when Settings opens and back when closed, or dev runs without `Info.plist`).
 
-### 3.5 `nve pair` Scope (Explicit v1 Boundary)
+### 3.5 `nv pair` Scope (Explicit v1 Boundary)
 
-`NveWireHeader` (`packages/core/wire-core/src/frame.rs:180`) currently carries no `surface_id`, and `PairHostRegistration` (`pair_host.rs:550`) does not register `desktop-menu` yet.
+`NvWireHeader` (`packages/core/wire-core/src/frame.rs:180`) currently carries no `surface_id`, and `PairHostRegistration` (`pair_host.rs:550`) does not register `desktop-menu` yet.
 
 - **v1:** Register `desktop-menu` and `app-scene` in `PairHostRegistration` for single-surface (`SurfaceId::ROOT`) RPC tunneling so paired clients can test status items, menus, badges, and presence.
-- **Follow-up:** Multi-surface pairing requires prefixing `NveWireKind::{SceneKeyframe, CommandDelta, EventBatch}` payloads with `surface_id: u32` (explicitly tracked, never faked).
+- **Follow-up:** Multi-surface pairing requires prefixing `NvWireKind::{SceneKeyframe, CommandDelta, EventBatch}` payloads with `surface_id: u32` (explicitly tracked, never faked).
 
 ---
 
-## 4. Direct-FFI Specifications (`nve-codegen` Validated)
+## 4. Direct-FFI Specifications (`nativeview-codegen` Validated)
 
 Both specs conform strictly to `packages/core/hybrid-spec/src/frontend/` rules:
 
-- Unit `#[repr(u8)]` enums only (no payload variants); no tuples; `u32` IDs (JS 53-bit safe, `[INV:codegen-53bit]`-clean); `#[repr(C)] #[nve_hybrid_struct(size = N)]` with exact natural-aligned `#[offset(K)]` for every POD struct; every `impl = "host"` method returns `Result<T, NveModStatus>` (using `Result<Option<T>, NveModStatus>` for `OkNone` fast path).
+- Unit `#[repr(u8)]` enums only (no payload variants); no tuples; `u32` IDs (JS 53-bit safe, `[INV:codegen-53bit]`-clean); `#[repr(C)] #[nv_hybrid_struct(size = N)]` with exact natural-aligned `#[offset(K)]` for every POD struct; every `impl = "host"` method returns `Result<T, NvModStatus>` (using `Result<Option<T>, NvModStatus>` for `OkNone` fast path).
 
-### 4.1 Upgraded `packages/modules/desktop-menu/spec/desktop_menu.nve.rs` (`interface_id = 0x0017`)
+### 4.1 Upgraded `packages/modules/desktop-menu/spec/desktop_menu.nv.rs` (`interface_id = 0x0017`)
 
 Key changes over current v1 spec:
 
@@ -136,14 +136,14 @@ Key changes over current v1 spec:
 - Expands `DesktopMenuCapabilities` to 8-byte POD (`has_tray_title`, `has_tray_anchor_rect`, `has_tray_split_clicks`).
 - Adds `BarEdge` enum + 28-byte POD `TrayAnchorRect` (`x, y, width, height, scale_factor, display_id, bar_edge, is_exact`).
 - Adds `TrayIconFrame` (`width, height, scale_x100, rgba`) for multi-DPI icons (`1x`/`2x` Retina on macOS, `16/20/24/32px` on Win32, multi-pixmap `IconPixmap` on Linux SNI) + optional live `title: String`, `accessible_label: String`, `visible: bool`, and **`menu_on_left_click: bool`** (fixes the macOS click-suppression bug).
-- Adds `update_tray_icon`, `get_tray_anchor_rect(tray_id) -> Result<Option<TrayAnchorRect>, NveModStatus>`, and `#[event(retained)] fn tray_availability_changed(&self, available: bool)`.
+- Adds `update_tray_icon`, `get_tray_anchor_rect(tray_id) -> Result<Option<TrayAnchorRect>, NvModStatus>`, and `#[event(retained)] fn tray_availability_changed(&self, available: bool)`.
 - Replaces raw `(x, y)` in `tray_activated` with `anchor: TrayAnchorRect`.
 
 ```rust
-#![nve_hybrid_namespace(name = "desktop_menu")]
+#![nv_hybrid_namespace(name = "desktop_menu")]
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum MenuItemKind {
     Action = 1,
     Submenu = 2,
@@ -154,7 +154,7 @@ pub enum MenuItemKind {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum PredefinedMenuRole {
     None = 0,
     About = 1,
@@ -175,7 +175,7 @@ pub enum PredefinedMenuRole {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum MenuEventSource {
     AppMenuBar = 1,
     WindowMenuBar = 2,
@@ -184,7 +184,7 @@ pub enum MenuEventSource {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum TrayTrigger {
     LeftClick = 1,
     DoubleClick = 2,
@@ -194,7 +194,7 @@ pub enum TrayTrigger {
 
 /// Screen edge hosting the OS menu bar / taskbar / panel where a status item lives.
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum BarEdge {
     Unknown = 0,
     Top = 1,
@@ -205,7 +205,7 @@ pub enum BarEdge {
 
 /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
 #[repr(C)]
-#[nve_hybrid_struct(size = 8)]
+#[nv_hybrid_struct(size = 8)]
 pub struct DesktopMenuCapabilities {
     #[offset(0)]
     pub has_app_menu_bar: bool,
@@ -227,7 +227,7 @@ pub struct DesktopMenuCapabilities {
 
 /// 28-byte POD anchor rect in top-left logical screen coordinates (`is_exact == false` on Wayland).
 #[repr(C)]
-#[nve_hybrid_struct(size = 28)]
+#[nv_hybrid_struct(size = 28)]
 pub struct TrayAnchorRect {
     #[offset(0)]
     pub x: f32,
@@ -251,7 +251,7 @@ pub struct TrayAnchorRect {
     pub reserved1: u8,
 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct MenuItemSpec {
     pub id: u32,
     pub parent_id: u32,
@@ -264,7 +264,7 @@ pub struct MenuItemSpec {
     pub radio_group: u16,
 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct MenuItemPatch {
     pub item_id: u32,
     pub label: Option<String>,
@@ -272,7 +272,7 @@ pub struct MenuItemPatch {
     pub checked: Option<bool>,
 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct ContextMenuRequest {
     pub request_id: u64,
     /// Target surface ID (`0` = anchor at current pointer / active status window).
@@ -283,7 +283,7 @@ pub struct ContextMenuRequest {
 }
 
 /// One rasterized icon representation (up to 4 frames per status item, <= 256x256 RGBA8 each).
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct TrayIconFrame {
     pub width: u32,
     pub height: u32,
@@ -293,7 +293,7 @@ pub struct TrayIconFrame {
 }
 
 /// System tray / menu-bar status item descriptor.
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct TrayIconSpec {
     pub tray_id: u32,
     /// Optional short live text next to the icon (macOS `button.title`, Linux `X-Ayatana-Label`).
@@ -311,7 +311,7 @@ pub struct TrayIconSpec {
 }
 
 /// Fast O(1) incremental patch for live tray text / tooltip / visibility without rebuilding menus.
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct TrayIconPatch {
     pub tray_id: u32,
     pub title: Option<String>,
@@ -319,22 +319,22 @@ pub struct TrayIconPatch {
     pub visible: Option<bool>,
 }
 
-#[nve_hybrid_module(
+#[nv_hybrid_module(
     name = "DesktopMenu",
     binding = "direct",
     impl = "host",
     interface_id = 0x0017
 )]
 pub trait DesktopMenuSpec {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus>;
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus>;
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus>;
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus>;
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus>;
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus>;
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NveModStatus>;
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus>;
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NveModStatus>;
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus>;
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus>;
+    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus>;
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus>;
+    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus>;
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus>;
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus>;
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus>;
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus>;
 
     #[event]
     fn menu_action(&self, source: MenuEventSource, surface_id: u32, item_id: u32);
@@ -350,17 +350,17 @@ pub trait DesktopMenuSpec {
 
 ---
 
-### 4.2 New Platform-Universal `packages/modules/app-scene/spec/app_scene.nve.rs` (`interface_id = 0x001A`)
+### 4.2 New Platform-Universal `packages/modules/app-scene/spec/app_scene.nv.rs` (`interface_id = 0x001A`)
 
-- Scaffolded via `nve new module app-scene --spec direct` with `[package.metadata.nve] swift_target = "NveAppSceneApple"`, `SLOT_APP_SCENE = 9`.
+- Scaffolded via `nv new module app-scene --spec direct` with `[package.metadata.nativeview] swift_target = "NativeViewAppSceneApple"`, `SLOT_APP_SCENE = 9`.
 - Zero `[INV:backend-no-capability-names]` hits in `packages/backends/*`.
 
 ```rust
-#![nve_hybrid_namespace(name = "app_scene")]
+#![nv_hybrid_namespace(name = "app_scene")]
 
 /// Process presence in OS app switchers, Dock, taskbar, and 0-window lifetime.
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum AppPresence {
     /// Normal foreground app (Dock/taskbar/app-switcher entry; standard primary scene).
     Standard = 1,
@@ -373,7 +373,7 @@ pub enum AppPresence {
 
 /// Semantic role of a host-managed scene/surface across desktop, mobile, tablet, spatial, and web.
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum SurfaceRole {
     /// Main app window / root mobile scene.
     Primary = 1,
@@ -390,7 +390,7 @@ pub enum SurfaceRole {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum FlyoutAnchorKind {
     None = 0,
     /// Opaque `tray_id` / extension action item resolved host-side against `DesktopMenu` or browser action.
@@ -402,7 +402,7 @@ pub enum FlyoutAnchorKind {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum FlyoutEdge {
     Auto = 0,
     Top = 1,
@@ -412,7 +412,7 @@ pub enum FlyoutEdge {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum FlyoutChrome {
     /// Borderless floating panel (macOS `NSPanel` / Win32 DWM-rounded `WS_POPUP` / GTK/Qt frameless).
     FloatingPanel = 1,
@@ -421,16 +421,16 @@ pub enum FlyoutChrome {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum FlyoutSizing {
     /// Fixed logical bounds from `initial_bounds`.
     Fixed = 1,
-    /// Auto-sized via `NVE_IFACE_LAYOUT` (`measure_surface`) clamped to `[min_size, max_size]` and display work area.
+    /// Auto-sized via `NV_IFACE_LAYOUT` (`measure_surface`) clamped to `[min_size, max_size]` and display work area.
     Intrinsic = 2,
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum DismissPolicy {
     /// Manual close only (pinned panel / regular window / non-dismissible sheet).
     Manual = 0,
@@ -439,7 +439,7 @@ pub enum DismissPolicy {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum SurfaceMaterial {
     Opaque = 0,
     Transparent = 1,
@@ -450,7 +450,7 @@ pub enum SurfaceMaterial {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum SceneState {
     Normal = 0,
     Minimized = 1,
@@ -461,7 +461,7 @@ pub enum SceneState {
 }
 
 #[repr(u8)]
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum SurfaceLifecycleKind {
     Opened = 1,
     Shown = 2,
@@ -476,7 +476,7 @@ pub enum SurfaceLifecycleKind {
 
 /// 12-byte C-ABI POD capability advertisement (zero heap allocation).
 #[repr(C)]
-#[nve_hybrid_struct(size = 12)]
+#[nv_hybrid_struct(size = 12)]
 pub struct AppSceneCapabilities {
     #[offset(0)]
     pub supports_multi_surface: bool,
@@ -506,7 +506,7 @@ pub struct AppSceneCapabilities {
 
 /// 16-byte POD logical rectangle.
 #[repr(C)]
-#[nve_hybrid_struct(size = 16)]
+#[nv_hybrid_struct(size = 16)]
 pub struct ScreenRect {
     #[offset(0)]
     pub x: f32,
@@ -520,7 +520,7 @@ pub struct ScreenRect {
 
 /// 8-byte POD 2D logical size.
 #[repr(C)]
-#[nve_hybrid_struct(size = 8)]
+#[nv_hybrid_struct(size = 8)]
 pub struct Size2f {
     #[offset(0)]
     pub width: f32,
@@ -530,7 +530,7 @@ pub struct Size2f {
 
 /// 44-byte POD monitor / display work-area snapshot.
 #[repr(C)]
-#[nve_hybrid_struct(size = 44)]
+#[nv_hybrid_struct(size = 44)]
 pub struct DisplayInfo {
     #[offset(0)]
     pub display_id: u32,
@@ -564,7 +564,7 @@ pub struct DisplayInfo {
 
 /// 24-byte POD geometry update payload.
 #[repr(C)]
-#[nve_hybrid_struct(size = 24)]
+#[nv_hybrid_struct(size = 24)]
 pub struct SurfaceBoundsUpdate {
     #[offset(0)]
     pub surface_id: u32,
@@ -581,7 +581,7 @@ pub struct SurfaceBoundsUpdate {
 }
 
 /// Declarative scene/surface open or toggle request.
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct SurfaceOpenSpec {
     /// Stable logical key (e.g. `"popover"`, `"settings"`, `"player_pip"`). With `singleton == true`,
     /// `open_surface` focuses/shows the existing surface instead of spawning a duplicate.
@@ -589,12 +589,12 @@ pub struct SurfaceOpenSpec {
     pub singleton: bool,
     pub role: SurfaceRole,
     pub title: String,
-    /// Optional binary initial props forwarded to the new surface via `NveComponentApi::set_props`.
+    /// Optional binary initial props forwarded to the new surface via `NvComponentApi::set_props`.
     pub initial_props: Vec<u8>,
     pub initial_bounds: ScreenRect,
     pub min_size: Option<Size2f>,
     pub max_size: Option<Size2f>,
-    /// Bitflags matching `nve_interop::window::WindowFlags` (`RESIZABLE`, `DECORATED`, `ALWAYS_ON_TOP`, `MODAL`, ...).
+    /// Bitflags matching `nativeview_interop::window::WindowFlags` (`RESIZABLE`, `DECORATED`, `ALWAYS_ON_TOP`, `MODAL`, ...).
     pub flags: u32,
     /// Parent `surface_id` for `Secondary` / `Sheet` / `SurfaceRect` anchor (`0` = none).
     pub parent_surface_id: u32,
@@ -614,7 +614,7 @@ pub struct SurfaceOpenSpec {
 }
 
 /// Re-anchor a visible flyout without closing it (e.g. status item moved or DPI changed).
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct FlyoutReanchorSpec {
     pub surface_id: u32,
     pub anchor_kind: FlyoutAnchorKind,
@@ -623,34 +623,34 @@ pub struct FlyoutReanchorSpec {
     pub preferred_edge: FlyoutEdge,
 }
 
-#[nve_hybrid_module(
+#[nv_hybrid_module(
     name = "AppScene",
     binding = "direct",
     impl = "host",
     interface_id = 0x001A
 )]
 pub trait AppSceneSpec {
-    fn capabilities(&self) -> Result<AppSceneCapabilities, NveModStatus>;
-    fn set_app_presence(&self, presence: AppPresence) -> Result<(), NveModStatus>;
+    fn capabilities(&self) -> Result<AppSceneCapabilities, NvModStatus>;
+    fn set_app_presence(&self, presence: AppPresence) -> Result<(), NvModStatus>;
     /// Updates the platform app badge (macOS Dock, Win taskbar, Linux launcher, iOS/iPadOS Home Screen, Web extension icon).
-    fn set_app_badge(&self, label: Option<String>) -> Result<(), NveModStatus>;
-    fn request_app_quit(&self) -> Result<(), NveModStatus>;
+    fn set_app_badge(&self, label: Option<String>) -> Result<(), NvModStatus>;
+    fn request_app_quit(&self) -> Result<(), NvModStatus>;
 
     /// Validates, allocates/reuses `surface_id` synchronously via `WindowManager`, and queues OS realization.
-    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NveModStatus>;
+    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NvModStatus>;
     /// Atomically toggles a singleton flyout/panel/window (respecting `ToggleDebounce` on status-item clicks).
     /// Returns `Some(surface_id)` if opened/shown, `None` (`OkNone`) if closed/hibernated or debounced.
-    fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NveModStatus>;
+    fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus>;
     /// Closes or hibernates `surface_id` (`force == true` skips close veto).
-    fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NveModStatus>;
-    fn focus_surface(&self, surface_id: u32) -> Result<(), NveModStatus>;
-    fn set_surface_title(&self, surface_id: u32, title: String) -> Result<(), NveModStatus>;
-    fn set_surface_bounds(&self, surface_id: u32, bounds: ScreenRect) -> Result<(), NveModStatus>;
-    fn set_surface_state(&self, surface_id: u32, state: SceneState) -> Result<(), NveModStatus>;
-    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), NveModStatus>;
-    fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), NveModStatus>;
+    fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NvModStatus>;
+    fn focus_surface(&self, surface_id: u32) -> Result<(), NvModStatus>;
+    fn set_surface_title(&self, surface_id: u32, title: String) -> Result<(), NvModStatus>;
+    fn set_surface_bounds(&self, surface_id: u32, bounds: ScreenRect) -> Result<(), NvModStatus>;
+    fn set_surface_state(&self, surface_id: u32, state: SceneState) -> Result<(), NvModStatus>;
+    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), NvModStatus>;
+    fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), NvModStatus>;
 
-    fn list_displays(&self) -> Result<Vec<DisplayInfo>, NveModStatus>;
+    fn list_displays(&self) -> Result<Vec<DisplayInfo>, NvModStatus>;
 
     #[event]
     fn surface_lifecycle(&self, surface_id: u32, kind: SurfaceLifecycleKind);
@@ -665,7 +665,7 @@ pub trait AppSceneSpec {
 }
 ```
 
-### 4.3 Shared `nve_policy!` Constants (`APP_SCENE_POLICY`)
+### 4.3 Shared `nv_policy!` Constants (`APP_SCENE_POLICY`)
 
 Generated once across C/C++/Swift/Java/Kotlin/Dart/TS (`packages/tools/cli/src/policy_registry.rs`), zero hand-copied constants in hosts:
 
@@ -679,14 +679,14 @@ Generated once across C/C++/Swift/Java/Kotlin/Dart/TS (`packages/tools/cli/src/p
 
 ## 5. Per-Platform Architecture & OS Edge-Case Matrix
 
-All policy (`WindowManager`, `compute_flyout_rect`, `ToggleDebounce`, `measure_surface` → resize orchestration) lives in Rust (`nve-interop` + `libnve_runtime`) and thin C++ helpers in `packages/core/host-cxx`, keeping every host within `[INV:host-prod-loc-ratchet]`.
+All policy (`WindowManager`, `compute_flyout_rect`, `ToggleDebounce`, `measure_surface` → resize orchestration) lives in Rust (`nativeview-interop` + `libnv_runtime`) and thin C++ helpers in `packages/core/host-cxx`, keeping every host within `[INV:host-prod-loc-ratchet]`.
 
 | Platform / Host | `AppPresence` & Badge | `StatusItem` (`desktop-menu`) | `AnchoredFlyout` / `Sheet` / `FloatingPanel` / `PiP` | Idle Hibernation | Key Platform Traps Handled |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **macOS** (`macos-shell`, `apple-common`, `swiftui-kit`) | `LSUIElement=YES` (manifest) + runtime `NSApp.activationPolicy` toggle; `NSApp.dockTile.badgeLabel`. | Canonical `nve_desktop_menu_apple_core.m`: `btn.title`, multi-rep `NSImage`, keep `btn.target`/`action` active when `menu_on_left_click == false` and pop `NSMenu` manually on right-click. Top-left logical screen `TrayAnchorRect`. | Flyout: borderless **`NSPanel`** (`NonactivatingPanel`, `NSPopUpMenuWindowLevel`, `CanJoinAllSpaces \| FullScreenAuxiliary`, `NSVisualEffectView`), auto-sized via `measure_surface`, dismiss on `windowDidResignKey:` + global click monitor ignoring `statusItem.button.window`. Opt-in `AttachedPopover` (`NSPopover`). Sheet: `beginSheet:`. | Hide panel, pause wakes, `trim_all_image_caches(Background)`. | Zero-bounce launch via `LSUIElement`; notch/auto-hide re-reads button frame at click time; `show_context_menu` resolves `surface_id` (no `[NSApp keyWindow]` crash at 0 windows). |
-| **Windows** (`windows-shell`) | Hidden `HWND_MESSAGE` keeps loop alive when resident; `WS_EX_TOOLWINDOW` omits flyout from taskbar; `ITaskbarList3::SetOverlayIcon` badge. | Canonical `nve_desktop_menu_win_core.c`: `NOTIFYICON_VERSION_4`, `RegisterWindowMessageW(L"TaskbarCreated")`, `Shell_NotifyIconGetRect` + `GetDpiForMonitor` + `SHAppBarMessage(ABM_GETTASKBARPOS)`, closest `SM_CXSMICON` frame. | Flyout: borderless `WS_POPUP` + `WS_EX_TOOLWINDOW \| WS_EX_TOPMOST`, `DWMWCP_ROUND`. For vibrancy/backdrop: `IDCompositionDevice` + `ID2D1DeviceContext` premultiplied alpha + `DWMWA_SYSTEMBACKDROP_TYPE` (Acrylic/Mica). Dismiss on `WM_ACTIVATE(WA_INACTIVE)`. | `discard_render_target()` releases D2D/DXGI VRAM on hide; recreate lazily on show. | `ToggleDebounce` (200 ms + `PtInRect`) kills `WA_INACTIVE` → `WM_LBUTTONUP` reopen race; overflow-chevron `Shell_NotifyIconGetRect` fallback; PMv2 DPI conversion before `SetWindowPos`. |
-| **Linux** (`gtk-shell`, `qt-shell`) | GTK: `g_application_hold()` / `release()`. Qt: `setQuitOnLastWindowClosed(false)`. Launcher badge via `com.canonical.Unity.LauncherEntry` where available. | Canonical `nve_desktop_menu_linux_sni_core.c` (pure GIO): `com.canonical.dbusmenu` (`Menu`), `X-Ayatana-Label`, multi-size `IconPixmap`, watcher re-register, retained `tray_availability_changed`. (`qt-shell` routes macOS/Win onto canonical Apple/Win32 cores.) | GTK Wayland: optional `gtk4-layer-shell` (`LAYER_OVERLAY`) on wlroots/KDE; honest compositor-placed utility window on GNOME. X11: SNI `(x, y)` clamped. Qt: `Qt::Tool \| FramelessWindowHint \| WindowStaysOnTopHint`, translucent bg, `WindowDeactivate` dismiss. | GTK: remove `gtk_widget_add_tick_callback` + drop textures. Qt Quick: `QQuickWindow::releaseResources()`. | GNOME without AppIndicator emits `tray_availability_changed(false)` → auto-fallback to `Primary`; `ItemIsMenu = FALSE` keeps left-click `Activate` alive alongside `dbusmenu`. |
-| **Cross-Platform GPU** (`skia-shell`) | `DesktopWindowHost` guards `windows.is_empty() -> event_loop.exit()`. macOS `winit` `with_activation_policy(Accessory)` + Apple OS core for `Adaptive`. | Canonical OS cores compiled via `cc` (`NativeDesktopMenu`). Forward real `SurfaceToken` in `show_context_menu`. | `winit` undecorated transparent always-on-top window + thin `raw-window-handle` OS polish (`NSPanel`/Spaces/vibrancy on macOS, `WS_EX_TOOLWINDOW`/DWM on Win32, X11/Wayland on Linux). Dismiss on `WindowEvent::Focused(false)`. | Per-window `handle_suspended`: pause `vsync_pacer`, `trim_gpu_memory(Background)`, `WindowPresenter::Hardware -> Vacant` (`evict_gpu_caches()`, `[INV:gpu-context-loss-drop-order]`), `ControlFlow::Wait`. | Single `NveAppModule` fixes per-window `StagedDylib` isolation; hibernating `Hardware -> Vacant` eliminates ~30–80 MB idle GPU RSS per flyout. |
+| **macOS** (`macos-shell`, `apple-common`, `swiftui-kit`) | `LSUIElement=YES` (manifest) + runtime `NSApp.activationPolicy` toggle; `NSApp.dockTile.badgeLabel`. | Canonical `nv_desktop_menu_apple_core.m`: `btn.title`, multi-rep `NSImage`, keep `btn.target`/`action` active when `menu_on_left_click == false` and pop `NSMenu` manually on right-click. Top-left logical screen `TrayAnchorRect`. | Flyout: borderless **`NSPanel`** (`NonactivatingPanel`, `NSPopUpMenuWindowLevel`, `CanJoinAllSpaces \| FullScreenAuxiliary`, `NSVisualEffectView`), auto-sized via `measure_surface`, dismiss on `windowDidResignKey:` + global click monitor ignoring `statusItem.button.window`. Opt-in `AttachedPopover` (`NSPopover`). Sheet: `beginSheet:`. | Hide panel, pause wakes, `trim_all_image_caches(Background)`. | Zero-bounce launch via `LSUIElement`; notch/auto-hide re-reads button frame at click time; `show_context_menu` resolves `surface_id` (no `[NSApp keyWindow]` crash at 0 windows). |
+| **Windows** (`windows-shell`) | Hidden `HWND_MESSAGE` keeps loop alive when resident; `WS_EX_TOOLWINDOW` omits flyout from taskbar; `ITaskbarList3::SetOverlayIcon` badge. | Canonical `nv_desktop_menu_win_core.c`: `NOTIFYICON_VERSION_4`, `RegisterWindowMessageW(L"TaskbarCreated")`, `Shell_NotifyIconGetRect` + `GetDpiForMonitor` + `SHAppBarMessage(ABM_GETTASKBARPOS)`, closest `SM_CXSMICON` frame. | Flyout: borderless `WS_POPUP` + `WS_EX_TOOLWINDOW \| WS_EX_TOPMOST`, `DWMWCP_ROUND`. For vibrancy/backdrop: `IDCompositionDevice` + `ID2D1DeviceContext` premultiplied alpha + `DWMWA_SYSTEMBACKDROP_TYPE` (Acrylic/Mica). Dismiss on `WM_ACTIVATE(WA_INACTIVE)`. | `discard_render_target()` releases D2D/DXGI VRAM on hide; recreate lazily on show. | `ToggleDebounce` (200 ms + `PtInRect`) kills `WA_INACTIVE` → `WM_LBUTTONUP` reopen race; overflow-chevron `Shell_NotifyIconGetRect` fallback; PMv2 DPI conversion before `SetWindowPos`. |
+| **Linux** (`gtk-shell`, `qt-shell`) | GTK: `g_application_hold()` / `release()`. Qt: `setQuitOnLastWindowClosed(false)`. Launcher badge via `com.canonical.Unity.LauncherEntry` where available. | Canonical `nv_desktop_menu_linux_sni_core.c` (pure GIO): `com.canonical.dbusmenu` (`Menu`), `X-Ayatana-Label`, multi-size `IconPixmap`, watcher re-register, retained `tray_availability_changed`. (`qt-shell` routes macOS/Win onto canonical Apple/Win32 cores.) | GTK Wayland: optional `gtk4-layer-shell` (`LAYER_OVERLAY`) on wlroots/KDE; honest compositor-placed utility window on GNOME. X11: SNI `(x, y)` clamped. Qt: `Qt::Tool \| FramelessWindowHint \| WindowStaysOnTopHint`, translucent bg, `WindowDeactivate` dismiss. | GTK: remove `gtk_widget_add_tick_callback` + drop textures. Qt Quick: `QQuickWindow::releaseResources()`. | GNOME without AppIndicator emits `tray_availability_changed(false)` → auto-fallback to `Primary`; `ItemIsMenu = FALSE` keeps left-click `Activate` alive alongside `dbusmenu`. |
+| **Cross-Platform GPU** (`skia-shell`) | `DesktopWindowHost` guards `windows.is_empty() -> event_loop.exit()`. macOS `winit` `with_activation_policy(Accessory)` + Apple OS core for `Adaptive`. | Canonical OS cores compiled via `cc` (`NativeDesktopMenu`). Forward real `SurfaceToken` in `show_context_menu`. | `winit` undecorated transparent always-on-top window + thin `raw-window-handle` OS polish (`NSPanel`/Spaces/vibrancy on macOS, `WS_EX_TOOLWINDOW`/DWM on Win32, X11/Wayland on Linux). Dismiss on `WindowEvent::Focused(false)`. | Per-window `handle_suspended`: pause `vsync_pacer`, `trim_gpu_memory(Background)`, `WindowPresenter::Hardware -> Vacant` (`evict_gpu_caches()`, `[INV:gpu-context-loss-drop-order]`), `ControlFlow::Wait`. | Single `NvAppModule` fixes per-window `StagedDylib` isolation; hibernating `Hardware -> Vacant` eliminates ~30–80 MB idle GPU RSS per flyout. |
 | **Web** (`web-shell`) | Extension: background service worker + `chrome.action.setBadgeText`. Web/PWA: `supports_accessory_mode = false`, `navigator.setAppBadge` where supported. | `WebDesktopMenu` reports `has_system_tray = false` on Web/PWA; Extension adapter maps `title`/badge to `chrome.action`. | Extension: mounts flyout in `action.default_popup` (`popup.html`), auto-sized up to 800×600 via `measure_surface`. `PictureInPicture`: **Document PiP** (`documentPictureInPicture.requestWindow`). `Secondary`: `window.open` / `WebMultiWindowHost`. Web/PWA fallback: `Primary` in viewport or DOM `[popover]` via `DocumentHost`. | Wake-driven (0 rAF idle); snapshot flush on `visibilitychange` / `pagehide`. | Never fakes OS tray icons on regular tabs; honest popup-blocker & Document PiP capability reporting. |
 | **iOS / iPadOS / visionOS** (`ios-shell`, `swiftui-kit`) | `supports_accessory_mode = false`; `UNUserNotificationCenter.setBadgeCount` (`supports_app_badge = true`). | `has_system_tray = false` (`has_app_menu_bar = true` on iPadOS where `UIMenuBuilder` is active). | `Secondary`: `UIApplication.requestSceneSessionActivation` (iPadOS Stage Manager / visionOS, `supports_multi_surface = true` on pad/vision, `false` on phone). `AnchoredFlyout(SurfaceRect)`: `UIPopoverPresentationController` (iPadOS) / ornament (visionOS) / `Sheet` fallback (phone). `Sheet`: `UISheetPresentationController`. `PictureInPicture`: `AVPictureInPictureController`. | Standard `UIScene` background/disconnect lifecycle. | Phone apps get automatic `Sheet` / `Primary` adaptation without branching on OS names—just capability flags. |
 | **Android / Tablets / DeX / ChromeOS** (`android-shell`, `compose-kit`, `flutter-plugin`) | `supports_accessory_mode = false`; notification badge / shortcut count. | `has_system_tray = false`. | `Secondary`: `FLAG_ACTIVITY_LAUNCH_ADJACENT \| FLAG_ACTIVITY_NEW_TASK` (tablets/foldables/DeX/ChromeOS). `Sheet`: native modal bottom sheet. `PictureInPicture`: `Activity.enterPictureInPictureMode`. `list_displays`: `DisplayManager.getDisplays()`. | Standard `Activity` `onStop` surface teardown. | Honest `supports_multi_surface` check via `isInMultiWindowMode` / large-screen / desktop-mode heuristics; never emulates desktop tray icons. |
@@ -779,7 +779,7 @@ Never bundle these into `desktop-menu` or `app-scene` (`[INV:module-and-host-bou
 Register each guard in `packages/tools/arch-invariants` in the slice that lands it:
 
 1. **`[INV:multi-surface-shared-dylib]`**: Opening N surfaces for one app path stages and `dlopen`s the `cdylib` **once per reload generation** (`staged_loads == 1`); Tier-2 reload swaps all live surfaces atomically and preserves host status items & scenes.
-2. **`[INV:window-manager-single-source]`**: Scene/window lifecycle, modal-blocking, cascade-close, and close-veto policy lives solely in `packages/core/interop/src/window/`; zero `Nve*WindowManager` state-machine duplicates in `hosts/{macos,windows,gtk,qt}-shell` (deletes all 5 `dup_functions/baseline.rs:33-37` entries).
+2. **`[INV:window-manager-single-source]`**: Scene/window lifecycle, modal-blocking, cascade-close, and close-veto policy lives solely in `packages/core/interop/src/window/`; zero `Nv*WindowManager` state-machine duplicates in `hosts/{macos,windows,gtk,qt}-shell` (deletes all 5 `dup_functions/baseline.rs:33-37` entries).
 3. **`[INV:tray-popover-coord-contract]`**: `desktop-menu` reports top-left logical screen `TrayAnchorRect` (never status-bar-window-local coords), and `menu_on_left_click = false` with non-empty `menu_items` still delivers `TrayTrigger::LeftClick` while opening the native menu on `RightClick`.
 4. **`[INV:accessory-zero-window-lifecycle]`**: Under `AppPresence::Accessory`/`Adaptive` with an active `Headless` controller surface, closing the last visible scene or dismissing a flyout does not exit the event loop or destroy `SurfaceId(1)`, and `Headless` allocates zero GPU swapchains/Skia contexts.
 5. **`[INV:flyout-hibernation-drop-order]`**: Hiding/hibernating a flyout pauses its `FrameClock`/VSync and drops GPU swapchains/caches strictly before window/device teardown (`WindowPresenter::Hardware -> Vacant` + `evict_gpu_caches()`), keeping `[INV:gpu-context-loss-drop-order]` intact.
@@ -792,9 +792,9 @@ Register each guard in `packages/tools/arch-invariants` in the slice that lands 
 
 | Slice | Scope & Deliverables | Honest Verification & Benchmarks |
 | :--- | :--- | :--- |
-| **Slice 0 — Core Multi-Surface Foundation & `app-scene` Scaffold** | `NveAppModule` (`Arc<StagedDylib>`) in `nve-engine` + `libnve_runtime` (`rt_module_load`, `rt_attach_module`, atomic `rt_module_reload`). Unify `WindowManager` onto `SurfaceId(u32)`, add `Headless` / `AnchoredFlyout` / `FloatingPanel` / `PictureInPicture`, `compute_flyout_rect`, `ToggleDebounce`, and `nve_wm_*` C ABI. Add `SharedAtom<T>` in `nve-dioxus`. Scaffold `packages/modules/app-scene` (`0x001A`, `SLOT_APP_SCENE = 9`) + `APP_SCENE_POLICY` (`nve_policy!`). | `nve codegen abi --check`, `nve-arch-invariants`, shared-dylib static-pointer parity test + atomic multi-surface reload test, `CountingAlloc` 0-alloc geometry & `SharedAtom` wake tests, `proptest` multi-monitor/negative-origin/DPI clamp fuzzing, Criterion benches. |
-| **Slice 1 — `desktop-menu` v2 Hardening (Apple, Win32, Linux SNI)** | Land upgraded `desktop_menu.nve.rs` (`surface_id: u32`, `title`, `icon_frames`, `menu_on_left_click`, `TrayAnchorRect`, `update_tray_icon`, `get_tray_anchor_rect`, `tray_availability_changed`). Fix all 6 live defects across `nve_desktop_menu_apple_core.m`, `nve_desktop_menu_win_core.c` (`NOTIFYICON_VERSION_4`, `TaskbarCreated`, `Shell_NotifyIconGetRect`), `nve_desktop_menu_linux_sni_core.c` (`com.canonical.dbusmenu`, `X-Ayatana-Label`, watcher re-register), and `NativeDesktopMenu::show_context_menu`. | Real macOS AppKit ASan/UBSan `NSStatusItem` left/right split & screen-rect ctest; Win32 MSVC `/W4 /WX` tests on `samuel-pc`; Linux D-Bus `dbusmenu` + SNI integration tests; `os_unification_invariants` green. |
-| **Slice 2 — macOS Full Vertical Slice (`macos-shell`, `skia-shell`, `swiftui-kit`) + Example Menu Bar App** | Delete `NveMacWindowManager` state-machine duplication (wire `nve_wm_*` via `host-cxx`). Implement `AppPresence`, `Headless` controller, `NSPanel` + `NSVisualEffectView` flyout with `measure_surface` auto-sizing, global-click dismiss + `ToggleDebounce`, `set_app_badge`, and `skia-shell` `winit` `ActivationPolicy` + `Hardware -> Vacant` hibernation (deleting `#[cfg(test)]`-only `WindowServiceBackend`). Ship a real dogfoodable menu-bar example app (`packages/modules/app-scene/example`). | Live macOS `macos-shell` + `skia-shell` + `swiftui-kit` integration tests (0-window resident boot, left-click flyout auto-size, right-click native menu, `Escape` inner-dialog vs flyout close, secondary Settings window `Adaptive` Dock toggle, idle GPU eviction RSS check, atomic hot-reload keeping tray alive). |
-| **Slice 3 — Windows Full Parity (`windows-shell` + `skia-shell` Win32)** | Delete `NveWinWindowManager` duplication; wire `nve_wm_*` + `AppScene` in `windows-shell` & `skia-shell`. Implement `HWND_MESSAGE` residency, `WS_POPUP \| WS_EX_TOOLWINDOW` DWM-rounded flyout (`IDCompositionDevice` Acrylic/Mica), `Shell_NotifyIconGetRect` + overflow fallback, `WA_INACTIVE` `ToggleDebounce`, and `discard_render_target()` hibernation. | Live MSVC `/W4 /WX` + Win32 host tests on `samuel-pc` (PMv2 DPI, taskbar edge clamp, `WA_INACTIVE` toggle-close debounce, D3D12 Skia hibernation + `[INV:gpu-context-loss-drop-order]`). |
-| **Slice 4 — Linux (`gtk-shell`, `qt-shell`, `skia-shell`) & `qt-shell` OS Unification** | Delete `NveGtkWindowManager` & `NveQtWindowManager` duplication (removing all 5 `dup_functions/baseline.rs:33-37` rows). Implement `g_application_hold` / `setQuitOnLastWindowClosed(false)`, `gtk4-layer-shell` (wlroots/KDE) + GNOME Wayland honest utility fallback, X11 SNI clamping, GTK tick-callback removal & Qt `releaseResources()` hibernation, and route `qt-shell` macOS/Win tray onto canonical OS cores. | Linux GTK4 + Qt6 + Skia headless/Xvfb/Wayland CI suites, `dup_functions` baseline removal verified, `[INV:desktop-zero-gtk3-muda-tray-icon]` & `[INV:host-prod-loc-ratchet]` strictly lower. |
-| **Slice 5 — Web (Extension Popup + Document PiP + PWA Fallback), Mobile (`ios-shell` / `android-shell`) & `nve pair` v1** | Implement `packages/modules/app-scene/web/` (Extension `action.default_popup` intrinsic sizing, Document PiP, Web/PWA `fallback_primary` / DOM `[popover]` via `DocumentHost`), Apple UIKit/iPadOS/visionOS (`UIWindowScene`, `UIPopoverPresentationController`, `UISheetPresentationController`, `setBadgeCount`) & Android (`FLAG_ACTIVITY_LAUNCH_ADJACENT`, bottom sheet, PiP, `DisplayManager`) leaves. Wire `desktop-menu` + `app-scene` into `PairHostRegistration` (single-surface v1) and add `[app_scene]` manifest emission to `nve build`. | Chromium CDP E2E (extension popup intrinsic resize + Document PiP + Web fallback when `has_system_tray == false`), iOS/iPadOS XCTest + Android Robolectric/JVM suites, `nve pair` RPC roundtrip test, `check-all.sh` full green. |
+| **Slice 0 — Core Multi-Surface Foundation & `app-scene` Scaffold** | `NvAppModule` (`Arc<StagedDylib>`) in `nativeview-engine` + `libnv_runtime` (`rt_module_load`, `rt_attach_module`, atomic `rt_module_reload`). Unify `WindowManager` onto `SurfaceId(u32)`, add `Headless` / `AnchoredFlyout` / `FloatingPanel` / `PictureInPicture`, `compute_flyout_rect`, `ToggleDebounce`, and `nv_wm_*` C ABI. Add `SharedAtom<T>` in `nativeview-dioxus`. Scaffold `packages/modules/app-scene` (`0x001A`, `SLOT_APP_SCENE = 9`) + `APP_SCENE_POLICY` (`nv_policy!`). | `nv codegen abi --check`, `nativeview-arch-invariants`, shared-dylib static-pointer parity test + atomic multi-surface reload test, `CountingAlloc` 0-alloc geometry & `SharedAtom` wake tests, `proptest` multi-monitor/negative-origin/DPI clamp fuzzing, Criterion benches. |
+| **Slice 1 — `desktop-menu` v2 Hardening (Apple, Win32, Linux SNI)** | Land upgraded `desktop_menu.nv.rs` (`surface_id: u32`, `title`, `icon_frames`, `menu_on_left_click`, `TrayAnchorRect`, `update_tray_icon`, `get_tray_anchor_rect`, `tray_availability_changed`). Fix all 6 live defects across `nv_desktop_menu_apple_core.m`, `nv_desktop_menu_win_core.c` (`NOTIFYICON_VERSION_4`, `TaskbarCreated`, `Shell_NotifyIconGetRect`), `nv_desktop_menu_linux_sni_core.c` (`com.canonical.dbusmenu`, `X-Ayatana-Label`, watcher re-register), and `NativeDesktopMenu::show_context_menu`. | Real macOS AppKit ASan/UBSan `NSStatusItem` left/right split & screen-rect ctest; Win32 MSVC `/W4 /WX` tests on `samuel-pc`; Linux D-Bus `dbusmenu` + SNI integration tests; `os_unification_invariants` green. |
+| **Slice 2 — macOS Full Vertical Slice (`macos-shell`, `skia-shell`, `swiftui-kit`) + Example Menu Bar App** | Delete `NvMacWindowManager` state-machine duplication (wire `nv_wm_*` via `host-cxx`). Implement `AppPresence`, `Headless` controller, `NSPanel` + `NSVisualEffectView` flyout with `measure_surface` auto-sizing, global-click dismiss + `ToggleDebounce`, `set_app_badge`, and `skia-shell` `winit` `ActivationPolicy` + `Hardware -> Vacant` hibernation (deleting `#[cfg(test)]`-only `WindowServiceBackend`). Ship a real dogfoodable menu-bar example app (`packages/modules/app-scene/example`). | Live macOS `macos-shell` + `skia-shell` + `swiftui-kit` integration tests (0-window resident boot, left-click flyout auto-size, right-click native menu, `Escape` inner-dialog vs flyout close, secondary Settings window `Adaptive` Dock toggle, idle GPU eviction RSS check, atomic hot-reload keeping tray alive). |
+| **Slice 3 — Windows Full Parity (`windows-shell` + `skia-shell` Win32)** | Delete `NvWinWindowManager` duplication; wire `nv_wm_*` + `AppScene` in `windows-shell` & `skia-shell`. Implement `HWND_MESSAGE` residency, `WS_POPUP \| WS_EX_TOOLWINDOW` DWM-rounded flyout (`IDCompositionDevice` Acrylic/Mica), `Shell_NotifyIconGetRect` + overflow fallback, `WA_INACTIVE` `ToggleDebounce`, and `discard_render_target()` hibernation. | Live MSVC `/W4 /WX` + Win32 host tests on `samuel-pc` (PMv2 DPI, taskbar edge clamp, `WA_INACTIVE` toggle-close debounce, D3D12 Skia hibernation + `[INV:gpu-context-loss-drop-order]`). |
+| **Slice 4 — Linux (`gtk-shell`, `qt-shell`, `skia-shell`) & `qt-shell` OS Unification** | Delete `NvGtkWindowManager` & `NvQtWindowManager` duplication (removing all 5 `dup_functions/baseline.rs:33-37` rows). Implement `g_application_hold` / `setQuitOnLastWindowClosed(false)`, `gtk4-layer-shell` (wlroots/KDE) + GNOME Wayland honest utility fallback, X11 SNI clamping, GTK tick-callback removal & Qt `releaseResources()` hibernation, and route `qt-shell` macOS/Win tray onto canonical OS cores. | Linux GTK4 + Qt6 + Skia headless/Xvfb/Wayland CI suites, `dup_functions` baseline removal verified, `[INV:desktop-zero-gtk3-muda-tray-icon]` & `[INV:host-prod-loc-ratchet]` strictly lower. |
+| **Slice 5 — Web (Extension Popup + Document PiP + PWA Fallback), Mobile (`ios-shell` / `android-shell`) & `nv pair` v1** | Implement `packages/modules/app-scene/web/` (Extension `action.default_popup` intrinsic sizing, Document PiP, Web/PWA `fallback_primary` / DOM `[popover]` via `DocumentHost`), Apple UIKit/iPadOS/visionOS (`UIWindowScene`, `UIPopoverPresentationController`, `UISheetPresentationController`, `setBadgeCount`) & Android (`FLAG_ACTIVITY_LAUNCH_ADJACENT`, bottom sheet, PiP, `DisplayManager`) leaves. Wire `desktop-menu` + `app-scene` into `PairHostRegistration` (single-surface v1) and add `[app_scene]` manifest emission to `nv build`. | Chromium CDP E2E (extension popup intrinsic resize + Document PiP + Web fallback when `has_system_tray == false`), iOS/iPadOS XCTest + Android Robolectric/JVM suites, `nv pair` RPC roundtrip test, `check-all.sh` full green. |

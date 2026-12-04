@@ -1,8 +1,8 @@
-#import "NveAppleKeyboardObserver.h"
-#import "RCTNveMacComponentView.h"
+#import "NvAppleKeyboardObserver.h"
+#import "RCTNvMacComponentView.h"
 
-#include <nve/generated/nve_abi.generated.h>
-#include <nve/generated/nve_tables.generated.h>
+#include <nv/generated/nv_abi.generated.h>
+#include <nv/generated/nv_tables.generated.h>
 
 #include <cmath>
 #include <cstdio>
@@ -35,7 +35,7 @@ uint16_t read_u16_le(const uint8_t *p) {
 }
 
 void test_keyboard_geometry_and_le_encoding() {
-  using namespace nve::apple;
+  using namespace nv::apple;
   // 1. Full-screen iPhone docked keyboard.
   {
     KeyboardGeometryInput in{};
@@ -45,11 +45,11 @@ void test_keyboard_geometry_and_le_encoding() {
     const auto res = compute_keyboard_geometry(in);
     EXPECT(std::fabs(res.height - 336.0f) < 0.01f);
     EXPECT(res.animation_duration_ms == 250u);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_VISIBLE) != 0u);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) != 0u);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) != 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u);
 
-    uint8_t buf[NVE_WINDOW_KEYBOARD_INSETS_BYTES];
+    uint8_t buf[NV_WINDOW_KEYBOARD_INSETS_BYTES];
     encode_keyboard_insets_le(res.height, res.animation_duration_ms, res.flags, buf);
     EXPECT(std::fabs(read_f32_le(buf) - 336.0f) < 0.01f);
     EXPECT(read_u16_le(buf + 4) == 250u);
@@ -64,7 +64,7 @@ void test_keyboard_geometry_and_le_encoding() {
     in.animation_duration_s = 0.25;
     const auto res = compute_keyboard_geometry(in);
     EXPECT(std::fabs(res.height - 344.0f) < 0.01f);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_VISIBLE) != 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u);
   }
 
   // 3. Floating / undocked iPad keyboard (lifted off bottom) -> 0.
@@ -75,7 +75,7 @@ void test_keyboard_geometry_and_le_encoding() {
     in.animation_duration_s = 0.25;
     const auto res = compute_keyboard_geometry(in);
     EXPECT(res.height == 0.0f);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
   }
 
   // 4. Floating iPad keyboard dragged down to bottom edge (narrow width on wide iPad) -> 0.
@@ -86,7 +86,7 @@ void test_keyboard_geometry_and_le_encoding() {
     in.animation_duration_s = 0.25;
     const auto res = compute_keyboard_geometry(in);
     EXPECT(res.height == 0.0f);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
   }
 
   // 5. Hide notification -> 0 even if rect overlaps.
@@ -99,12 +99,12 @@ void test_keyboard_geometry_and_le_encoding() {
     const auto res = compute_keyboard_geometry(in);
     EXPECT(res.height == 0.0f);
     EXPECT(res.animation_duration_ms == 250u);
-    EXPECT((res.flags & NVE_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
+    EXPECT((res.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) == 0u);
   }
 
   // 6. Safe-area 16-byte LE wire encoding + negative/NaN sanitization.
   {
-    uint8_t buf[NVE_WINDOW_SAFE_AREA_INSETS_BYTES];
+    uint8_t buf[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
     encode_safe_area_insets_le(59.0f, -4.0f, 34.0f, NAN, buf);
     EXPECT(std::fabs(read_f32_le(buf + 0) - 59.0f) < 0.01f);
     EXPECT(read_f32_le(buf + 4) == 0.0f);

@@ -1,15 +1,15 @@
-// Light dismiss on the live runtime + kitchen sink (the `nve_layout::top_layer_press` host
+// Light dismiss on the live runtime + kitchen sink (the `nativeview_layout::top_layer_press` host
 // contract): a primary press outside an open light-dismiss popover closes it first and then
 // continues like any press (press focus, `pointerDown`) unless a modal stops it; one
 // deepest-painted hit feeds both the top-layer policy and press focus.
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
 /// Raw `NodeId` of the live node whose `DebugId.id` or `DebugId.test_id` is [name], or `0`.
-int _byDebugId(NveCanvasController c, String name) => c.withTree((t) {
+int _byDebugId(NvCanvasController c, String name) => c.withTree((t) {
       final table = t.s.findTable(DebugIdTable.key);
       for (var i = 1; i < t.s.nodeCapacity; i++) {
         final r = t.s.rowOf(table, i);
@@ -21,7 +21,7 @@ int _byDebugId(NveCanvasController c, String name) => c.withTree((t) {
     });
 
 void main() {
-  late NveCanvasController c;
+  late NvCanvasController c;
   final seen = <RuntimeEvent>[];
 
   setUp(() {
@@ -89,9 +89,9 @@ void main() {
     expect(seen.where((e) => e.isCustom && e.name == 'close').map((e) => e.nodeId), [popover],
         reason: 'the popover closes on the press');
     expect(c.focusedNodeId, target, reason: 'the dismissing press still moves focus');
-    expect(seen.where((e) => e.interaction == NveInteractionEvent.focus).map((e) => e.nodeId), [target]);
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.focus).map((e) => e.nodeId), [target]);
     final closeAt = seen.indexWhere((e) => e.isCustom && e.name == 'close');
-    final downAt = seen.indexWhere((e) => e.interaction == NveInteractionEvent.pointerDown);
+    final downAt = seen.indexWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
     expect(downAt, greaterThan(closeAt), reason: 'the press reaches its target after the close');
     await press.up();
     await settle(tester, c);

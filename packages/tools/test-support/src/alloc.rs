@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 macro_rules! install_counting_allocator {
     () => {
         #[global_allocator]
-        static NVE_COUNTING_ALLOC: $crate::alloc::CountingAlloc = $crate::alloc::CountingAlloc;
+        static NV_COUNTING_ALLOC: $crate::alloc::CountingAlloc = $crate::alloc::CountingAlloc;
     };
 }
 
@@ -143,8 +143,8 @@ unsafe impl GlobalAlloc for CountingAlloc {
 fn assert_installed() {
     assert!(
         INSTALLED.load(Ordering::Relaxed),
-        "nve_test_support::CountingAlloc is not this binary's global allocator: add \
-         `nve_test_support::install_counting_allocator!();` to the test or bench crate root"
+        "nativeview_test_support::CountingAlloc is not this binary's global allocator: add \
+         `nativeview_test_support::install_counting_allocator!();` to the test or bench crate root"
     );
 }
 

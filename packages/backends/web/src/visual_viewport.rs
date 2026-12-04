@@ -6,9 +6,9 @@
 
 use std::rc::Rc;
 
-use nve_abi::{TimestampUs, ROOT_NODE_ID};
-use nve_codec::NveEncode;
-pub use nve_tables::keyboard::{
+use nativeview_abi::{TimestampUs, ROOT_NODE_ID};
+use nativeview_codec::NvEncode;
+pub use nativeview_tables::keyboard::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
     KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
@@ -16,7 +16,7 @@ pub use nve_tables::keyboard::{
 #[cfg(target_arch = "wasm32")]
 use std::cell::{Cell, RefCell};
 #[cfg(target_arch = "wasm32")]
-use nve_abi::EventBatchBuf;
+use nativeview_abi::EventBatchBuf;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::closure::Closure;
 #[cfg(target_arch = "wasm32")]
@@ -28,8 +28,8 @@ use crate::WebBackend;
 
 pub(crate) type KeyboardInsetsCallback = Rc<dyn Fn(KeyboardInsets)>;
 
-/// Custom event name emitted on `ROOT_NODE_ID` (`NVE_TABLE_CUSTOM`) carrying an 8-byte binary
-/// `NveCodec`-encoded [`KeyboardInsets`] payload whenever `window.visualViewport` keyboard
+/// Custom event name emitted on `ROOT_NODE_ID` (`NV_TABLE_CUSTOM`) carrying an 8-byte binary
+/// `NvCodec`-encoded [`KeyboardInsets`] payload whenever `window.visualViewport` keyboard
 /// occlusion changes.
 pub const KEYBOARD_INSETS_EVENT_NAME: &str = "keyboard_insets";
 
@@ -89,7 +89,7 @@ fn commit_keyboard_insets(
     on_keyboard_insets: &Rc<RefCell<Option<KeyboardInsetsCallback>>>,
     events: &Rc<RefCell<EventBatchBuf>>,
     on_event: &Rc<RefCell<Option<crate::RenderCallback>>>,
-    surface_id: &Rc<Cell<nve_abi::SurfaceId>>,
+    surface_id: &Rc<Cell<nativeview_abi::SurfaceId>>,
 ) {
     if slot.get() == next {
         return;
@@ -199,7 +199,7 @@ impl WebBackend {
 mod tests {
     use std::cell::RefCell;
 
-    use nve_engine::StoreBackend;
+    use nativeview_engine::StoreBackend;
 
     use super::*;
 
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(list[1], KeyboardInsets::HIDDEN);
 
         // Event queue received compact 8-byte binary payloads decodable back to KeyboardInsets.
-        let mut events = nve_abi::EventBatchBuf::new();
+        let mut events = nativeview_abi::EventBatchBuf::new();
         backend.drain_events(&mut events);
         let validated = events.as_validated();
         assert_eq!(validated.len(), 2);
@@ -242,9 +242,9 @@ mod tests {
         assert_eq!(ev0.custom_name(), KEYBOARD_INSETS_EVENT_NAME);
         let data = ev0.custom_data();
         assert_eq!(data.len(), 8);
-        let mut reader = nve_codec::ByteReader::new(data);
+        let mut reader = nativeview_codec::ByteReader::new(data);
         assert_eq!(
-            <KeyboardInsets as nve_codec::NveDecode>::decode(&mut reader).ok(),
+            <KeyboardInsets as nativeview_codec::NvDecode>::decode(&mut reader).ok(),
             Some(list[0])
         );
     }

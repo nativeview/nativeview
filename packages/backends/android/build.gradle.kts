@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.android"
+    namespace = "io.github.nativeview.android"
     compileSdk = 36
 
     defaultConfig {
@@ -53,9 +53,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
+    api("io.github.nativeview:nativeview-host-java")
 
-    testFixturesApi(testFixtures("dev.nve:nve-host-java"))
+    testFixturesApi(testFixtures("io.github.nativeview:nativeview-host-java"))
     testFixturesImplementation("junit:junit:4.13.2")
     testFixturesImplementation("org.robolectric:robolectric:4.14.1")
 

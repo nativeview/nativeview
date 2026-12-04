@@ -1,14 +1,14 @@
-/// Immutable decoded model and wire codecs for `nve.res.chart_spec`, backed by the generated
-/// [NveChartSpec] validator/streaming decoder and `nve_host` [Xxh64Hasher].
+/// Immutable decoded model and wire codecs for `nv.res.chart_spec`, backed by the generated
+/// [NvChartSpec] validator/streaming decoder and `nativeview_host` [Xxh64Hasher].
 library;
 
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart' show Key64, Xxh64Hasher;
+import 'package:nativeview_host/nativeview_host.dart' show Key64, Xxh64Hasher;
 
 import 'chart_palette.dart';
-import 'nve_chart_spec.generated.dart';
+import 'nv_chart_spec.generated.dart';
 
 const int chartAxisX = 0;
 const int chartAxisY = 1;
@@ -43,7 +43,7 @@ const int allRefLineFlags = refLineFlagDashed;
 const int tileFlagHatched = 1 << 0;
 const int allTileFlags = tileFlagHatched;
 
-enum NveChartKind {
+enum NvChartKind {
   bar,
   stackedBar,
   line,
@@ -52,189 +52,189 @@ enum NveChartKind {
   treemap,
   heatmap;
 
-  static NveChartKind? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
+  static NvChartKind? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
 }
 
-enum NveChartAxisScale {
+enum NvChartAxisScale {
   linear,
   log10;
 
-  static NveChartAxisScale? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
+  static NvChartAxisScale? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
 }
 
-enum NveChartAxisFormat {
+enum NvChartAxisFormat {
   auto,
   number,
   percent,
   durationNs,
   bytes;
 
-  static NveChartAxisFormat? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
+  static NvChartAxisFormat? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
 }
 
-enum NveChartTreemapWeighting {
+enum NvChartTreemapWeighting {
   raw,
   sqrt,
   equal;
 
-  static NveChartTreemapWeighting? fromWire(int raw) =>
+  static NvChartTreemapWeighting? fromWire(int raw) =>
       raw >= 0 && raw < values.length ? values[raw] : null;
 }
 
 /// Identifies one selectable chart element: `(groupIdx, itemIdx)` for treemaps or
 /// `(row, col)` for heatmaps.
-final class NveChartSelection {
-  const NveChartSelection(this.groupIdx, this.itemIdx);
+final class NvChartSelection {
+  const NvChartSelection(this.groupIdx, this.itemIdx);
 
   final int groupIdx;
   final int itemIdx;
 
   @override
   bool operator ==(Object other) =>
-      other is NveChartSelection && other.groupIdx == groupIdx && other.itemIdx == itemIdx;
+      other is NvChartSelection && other.groupIdx == groupIdx && other.itemIdx == itemIdx;
 
   @override
   int get hashCode => Object.hash(groupIdx, itemIdx);
 
   @override
-  String toString() => 'NveChartSelection($groupIdx, $itemIdx)';
+  String toString() => 'NvChartSelection($groupIdx, $itemIdx)';
 }
 
-final class NveChartDataPoint {
-  const NveChartDataPoint({required this.x, required this.y, this.label = ''});
+final class NvChartDataPoint {
+  const NvChartDataPoint({required this.x, required this.y, this.label = ''});
   final double x;
   final double y;
   final String label;
 }
 
-final class NveChartSeries {
-  const NveChartSeries({
+final class NvChartSeries {
+  const NvChartSeries({
     this.name = '',
-    this.colorSlot = NveChartColorSlot.series0,
+    this.colorSlot = NvChartColorSlot.series0,
     this.areaFill = false,
     this.dashed = false,
-    this.points = const <NveChartDataPoint>[],
+    this.points = const <NvChartDataPoint>[],
   });
   final String name;
-  final NveChartColorSlot colorSlot;
+  final NvChartColorSlot colorSlot;
   final bool areaFill;
   final bool dashed;
-  final List<NveChartDataPoint> points;
+  final List<NvChartDataPoint> points;
 }
 
-final class NveChartReferenceLine {
-  const NveChartReferenceLine({
+final class NvChartReferenceLine {
+  const NvChartReferenceLine({
     this.axis = chartAxisY,
     required this.value,
-    this.colorSlot = NveChartColorSlot.threshold,
+    this.colorSlot = NvChartColorSlot.threshold,
     this.dashed = false,
     this.label = '',
   });
   final int axis;
   final double value;
-  final NveChartColorSlot colorSlot;
+  final NvChartColorSlot colorSlot;
   final bool dashed;
   final String label;
 }
 
-final class NveChartTreemapItem {
-  const NveChartTreemapItem({
+final class NvChartTreemapItem {
+  const NvChartTreemapItem({
     required this.label,
     this.detail = '',
     required this.weight,
-    this.colorSlot = NveChartColorSlot.series0,
+    this.colorSlot = NvChartColorSlot.series0,
     this.hatched = false,
   });
   final String label;
   final String detail;
   final double weight;
-  final NveChartColorSlot colorSlot;
+  final NvChartColorSlot colorSlot;
   final bool hatched;
 }
 
-final class NveChartTreemapGroup {
-  const NveChartTreemapGroup({
+final class NvChartTreemapGroup {
+  const NvChartTreemapGroup({
     this.label = '',
-    this.colorSlot = NveChartColorSlot.series0,
-    this.items = const <NveChartTreemapItem>[],
+    this.colorSlot = NvChartColorSlot.series0,
+    this.items = const <NvChartTreemapItem>[],
   });
   final String label;
-  final NveChartColorSlot colorSlot;
-  final List<NveChartTreemapItem> items;
+  final NvChartColorSlot colorSlot;
+  final List<NvChartTreemapItem> items;
 }
 
-final class NveChartHeatmapCell {
-  const NveChartHeatmapCell({
+final class NvChartHeatmapCell {
+  const NvChartHeatmapCell({
     required this.row,
     required this.col,
     required this.value,
-    this.colorSlot = NveChartColorSlot.series0,
+    this.colorSlot = NvChartColorSlot.series0,
     this.label = '',
   });
   final int row;
   final int col;
   final double value;
-  final NveChartColorSlot colorSlot;
+  final NvChartColorSlot colorSlot;
   final String label;
 }
 
-/// Decoded `nve.res.chart_spec` flat binary operation stream.
-final class NveChartSpecData {
-  const NveChartSpecData({
+/// Decoded `nv.res.chart_spec` flat binary operation stream.
+final class NvChartSpecData {
+  const NvChartSpecData({
     this.contentHash = Key64.zero,
     required this.kind,
     this.horizontal = false,
     this.showGrid = true,
     this.showAxes = true,
     this.showLegend = false,
-    this.yScale = NveChartAxisScale.linear,
-    this.yFormat = NveChartAxisFormat.auto,
-    this.weighting = NveChartTreemapWeighting.sqrt,
+    this.yScale = NvChartAxisScale.linear,
+    this.yFormat = NvChartAxisFormat.auto,
+    this.weighting = NvChartTreemapWeighting.sqrt,
     this.yMin,
     this.yMax,
     this.xTitle = '',
     this.yTitle = '',
     this.xLabels = const <String>[],
     this.yLabels = const <String>[],
-    this.series = const <NveChartSeries>[],
-    this.referenceLines = const <NveChartReferenceLine>[],
-    this.treemapGroups = const <NveChartTreemapGroup>[],
-    this.heatmapCells = const <NveChartHeatmapCell>[],
+    this.series = const <NvChartSeries>[],
+    this.referenceLines = const <NvChartReferenceLine>[],
+    this.treemapGroups = const <NvChartTreemapGroup>[],
+    this.heatmapCells = const <NvChartHeatmapCell>[],
   });
 
   final Key64 contentHash;
-  final NveChartKind kind;
+  final NvChartKind kind;
   final bool horizontal;
   final bool showGrid;
   final bool showAxes;
   final bool showLegend;
-  final NveChartAxisScale yScale;
-  final NveChartAxisFormat yFormat;
-  final NveChartTreemapWeighting weighting;
+  final NvChartAxisScale yScale;
+  final NvChartAxisFormat yFormat;
+  final NvChartTreemapWeighting weighting;
   final double? yMin;
   final double? yMax;
   final String xTitle;
   final String yTitle;
   final List<String> xLabels;
   final List<String> yLabels;
-  final List<NveChartSeries> series;
-  final List<NveChartReferenceLine> referenceLines;
-  final List<NveChartTreemapGroup> treemapGroups;
-  final List<NveChartHeatmapCell> heatmapCells;
+  final List<NvChartSeries> series;
+  final List<NvChartReferenceLine> referenceLines;
+  final List<NvChartTreemapGroup> treemapGroups;
+  final List<NvChartHeatmapCell> heatmapCells;
 
   /// Strictly validates XXH64 `contentHash`, generated wire grammar, enums, and bounds before
-  /// materializing a [NveChartSpecData], returning `null` on any corruption.
-  static NveChartSpecData? decode(Uint8List bytes) {
+  /// materializing a [NvChartSpecData], returning `null` on any corruption.
+  static NvChartSpecData? decode(Uint8List bytes) {
     final len = bytes.lengthInBytes;
-    if (len < NveChartSpec.headerSize || (len & 3) != 0) {
+    if (len < NvChartSpec.headerSize || (len & 3) != 0) {
       return null;
     }
     final view = ByteData.sublistView(bytes);
-    if (NveChartKind.fromWire(view.getUint32(12, Endian.little)) == null ||
+    if (NvChartKind.fromWire(view.getUint32(12, Endian.little)) == null ||
         (view.getUint32(16, Endian.little) & ~allChartFlags) != 0 ||
-        NveChartAxisScale.fromWire(view.getUint32(20, Endian.little)) == null ||
-        NveChartAxisFormat.fromWire(view.getUint32(24, Endian.little)) == null ||
-        NveChartTreemapWeighting.fromWire(view.getUint32(28, Endian.little)) == null) {
+        NvChartAxisScale.fromWire(view.getUint32(20, Endian.little)) == null ||
+        NvChartAxisFormat.fromWire(view.getUint32(24, Endian.little)) == null ||
+        NvChartTreemapWeighting.fromWire(view.getUint32(28, Endian.little)) == null) {
       return null;
     }
     final expectedHash = Key64(view.getUint32(4, Endian.little), view.getUint32(8, Endian.little));
@@ -242,15 +242,15 @@ final class NveChartSpecData {
     if (actualHash != expectedHash) {
       return null;
     }
-    if (NveChartSpec.validateView(view) != null) {
+    if (NvChartSpec.validateView(view) != null) {
       return null;
     }
     final collector = _SpecCollector();
-    NveChartSpec.streamValidatedView(view, collector);
+    NvChartSpec.streamValidatedView(view, collector);
     return collector.failed ? null : collector.build();
   }
 
-  /// Encodes this spec into a canonical `nve.res.chart_spec` flat word stream with valid XXH64 hash.
+  /// Encodes this spec into a canonical `nv.res.chart_spec` flat word stream with valid XXH64 hash.
   /// Throws [ArgumentError] on any wire-spec violation matching `ChartSpec::write_words`.
   Uint8List encode() {
     if (series.length > maxChartSeries) throw ArgumentError.value(series.length, 'series', 'exceeds $maxChartSeries');
@@ -310,14 +310,14 @@ final class NveChartSpecData {
 
     var ops = 0;
     void countOp() {
-      if (++ops > NveChartSpec.maxChartOps) {
-        throw ArgumentError.value(ops, 'ops', 'exceeds ${NveChartSpec.maxChartOps}');
+      if (++ops > NvChartSpec.maxChartOps) {
+        throw ArgumentError.value(ops, 'ops', 'exceeds ${NvChartSpec.maxChartOps}');
       }
     }
 
     void emitAxisLabel(int axis, int idx, String label) {
       countOp();
-      putU32(NveChartSpec.opAxisLabel);
+      putU32(NvChartSpec.opAxisLabel);
       putU32(axis);
       putU32(idx);
       putStr(label, maxChartLabelBytes, 'axisLabel');
@@ -337,14 +337,14 @@ final class NveChartSpecData {
       if (s.areaFill) sFlags |= seriesFlagAreaFill;
       if (s.dashed) sFlags |= seriesFlagDashed;
       countOp();
-      putU32(NveChartSpec.opSeriesMeta);
+      putU32(NvChartSpec.opSeriesMeta);
       putU32(si);
       putU32(s.colorSlot.index);
       putU32(sFlags);
       putStr(s.name, maxChartLabelBytes, 'series.name');
       for (final pt in s.points) {
         countOp();
-        putU32(NveChartSpec.opDataPoint);
+        putU32(NvChartSpec.opDataPoint);
         putU32(si);
         putF32(pt.x, 'point.x');
         putF32(pt.y, 'point.y');
@@ -354,7 +354,7 @@ final class NveChartSpecData {
     for (final r in referenceLines) {
       if (r.axis < 0 || r.axis > chartAxisY) throw ArgumentError.value(r.axis, 'referenceLine.axis', 'must be 0..1');
       countOp();
-      putU32(NveChartSpec.opReferenceLine);
+      putU32(NvChartSpec.opReferenceLine);
       putU32(r.axis);
       putF32(r.value, 'referenceLine.value');
       putU32(r.colorSlot.index);
@@ -364,14 +364,14 @@ final class NveChartSpecData {
     for (var gi = 0; gi < treemapGroups.length; gi++) {
       final g = treemapGroups[gi];
       countOp();
-      putU32(NveChartSpec.opTreemapGroup);
+      putU32(NvChartSpec.opTreemapGroup);
       putU32(gi);
       putU32(g.colorSlot.index);
       putU32(0);
       putStr(g.label, maxChartLabelBytes, 'treemapGroup.label');
       for (final item in g.items) {
         countOp();
-        putU32(NveChartSpec.opTreemapTile);
+        putU32(NvChartSpec.opTreemapTile);
         putU32(gi);
         putF32(item.weight, 'treemapTile.weight', nonNegative: true);
         putU32(item.colorSlot.index);
@@ -384,7 +384,7 @@ final class NveChartSpecData {
       if (c.row < 0 || c.row >= maxHeatmapDim) throw ArgumentError.value(c.row, 'heatmapCell.row', 'must be 0..<1024');
       if (c.col < 0 || c.col >= maxHeatmapDim) throw ArgumentError.value(c.col, 'heatmapCell.col', 'must be 0..<1024');
       countOp();
-      putU32(NveChartSpec.opHeatmapCell);
+      putU32(NvChartSpec.opHeatmapCell);
       putU32(c.row);
       putU32(c.col);
       putF32(c.value, 'heatmapCell.value');
@@ -409,30 +409,30 @@ final class NveChartSpecData {
 final class _MutableSeries {
   _MutableSeries(this.colorSlot);
   String name = '';
-  NveChartColorSlot colorSlot;
+  NvChartColorSlot colorSlot;
   bool areaFill = false;
   bool dashed = false;
-  final List<NveChartDataPoint> points = <NveChartDataPoint>[];
+  final List<NvChartDataPoint> points = <NvChartDataPoint>[];
 }
 
 final class _MutableGroup {
   _MutableGroup(this.colorSlot);
   String label = '';
-  NveChartColorSlot colorSlot;
-  final List<NveChartTreemapItem> items = <NveChartTreemapItem>[];
+  NvChartColorSlot colorSlot;
+  final List<NvChartTreemapItem> items = <NvChartTreemapItem>[];
 }
 
-final class _SpecCollector implements NveChartSpecSink {
+final class _SpecCollector implements NvChartSpecSink {
   bool failed = false;
   Key64 contentHash = Key64.zero;
-  NveChartKind kind = NveChartKind.bar;
+  NvChartKind kind = NvChartKind.bar;
   bool horizontal = false;
   bool showGrid = false;
   bool showAxes = false;
   bool showLegend = false;
-  NveChartAxisScale yScale = NveChartAxisScale.linear;
-  NveChartAxisFormat yFormat = NveChartAxisFormat.auto;
-  NveChartTreemapWeighting weighting = NveChartTreemapWeighting.sqrt;
+  NvChartAxisScale yScale = NvChartAxisScale.linear;
+  NvChartAxisFormat yFormat = NvChartAxisFormat.auto;
+  NvChartTreemapWeighting weighting = NvChartTreemapWeighting.sqrt;
   double? yMin;
   double? yMax;
   String xTitle = '';
@@ -440,9 +440,9 @@ final class _SpecCollector implements NveChartSpecSink {
   final List<String> xLabels = <String>[];
   final List<String> yLabels = <String>[];
   final List<_MutableSeries> series = <_MutableSeries>[];
-  final List<NveChartReferenceLine> referenceLines = <NveChartReferenceLine>[];
+  final List<NvChartReferenceLine> referenceLines = <NvChartReferenceLine>[];
   final List<_MutableGroup> groups = <_MutableGroup>[];
-  final List<NveChartHeatmapCell> heatmapCells = <NveChartHeatmapCell>[];
+  final List<NvChartHeatmapCell> heatmapCells = <NvChartHeatmapCell>[];
 
   @override
   void onHeader(
@@ -456,10 +456,10 @@ final class _SpecCollector implements NveChartSpecSink {
     double rawYMin,
     double rawYMax,
   ) {
-    final k = NveChartKind.fromWire(rawKind);
-    final s = NveChartAxisScale.fromWire(rawScale);
-    final f = NveChartAxisFormat.fromWire(rawFmt);
-    final w = NveChartTreemapWeighting.fromWire(rawW);
+    final k = NvChartKind.fromWire(rawKind);
+    final s = NvChartAxisScale.fromWire(rawScale);
+    final f = NvChartAxisFormat.fromWire(rawFmt);
+    final w = NvChartTreemapWeighting.fromWire(rawW);
     if (k == null || s == null || f == null || w == null || (flags & ~allChartFlags) != 0) {
       failed = true;
       return;
@@ -511,7 +511,7 @@ final class _SpecCollector implements NveChartSpecSink {
     }
     final s = _ensureSeries(seriesIdx);
     s.name = name;
-    s.colorSlot = NveChartColorSlot.fromWire(colorSlot);
+    s.colorSlot = NvChartColorSlot.fromWire(colorSlot);
     s.areaFill = (flags & seriesFlagAreaFill) != 0;
     s.dashed = (flags & seriesFlagDashed) != 0;
   }
@@ -523,7 +523,7 @@ final class _SpecCollector implements NveChartSpecSink {
       failed = true;
       return;
     }
-    _ensureSeries(seriesIdx).points.add(NveChartDataPoint(x: x, y: y, label: label));
+    _ensureSeries(seriesIdx).points.add(NvChartDataPoint(x: x, y: y, label: label));
   }
 
   @override
@@ -537,10 +537,10 @@ final class _SpecCollector implements NveChartSpecSink {
       failed = true;
       return;
     }
-    referenceLines.add(NveChartReferenceLine(
+    referenceLines.add(NvChartReferenceLine(
       axis: axis,
       value: value,
-      colorSlot: NveChartColorSlot.fromWire(colorSlot),
+      colorSlot: NvChartColorSlot.fromWire(colorSlot),
       dashed: (flags & refLineFlagDashed) != 0,
       label: label,
     ));
@@ -559,7 +559,7 @@ final class _SpecCollector implements NveChartSpecSink {
     }
     final g = _ensureGroup(groupIdx);
     g.label = label;
-    g.colorSlot = NveChartColorSlot.fromWire(colorSlot);
+    g.colorSlot = NvChartColorSlot.fromWire(colorSlot);
   }
 
   @override
@@ -573,11 +573,11 @@ final class _SpecCollector implements NveChartSpecSink {
       failed = true;
       return;
     }
-    _ensureGroup(groupIdx).items.add(NveChartTreemapItem(
+    _ensureGroup(groupIdx).items.add(NvChartTreemapItem(
           label: label,
           detail: detail,
           weight: weight,
-          colorSlot: NveChartColorSlot.fromWire(colorSlot),
+          colorSlot: NvChartColorSlot.fromWire(colorSlot),
           hatched: (flags & tileFlagHatched) != 0,
         ));
   }
@@ -595,11 +595,11 @@ final class _SpecCollector implements NveChartSpecSink {
       failed = true;
       return;
     }
-    heatmapCells.add(NveChartHeatmapCell(
+    heatmapCells.add(NvChartHeatmapCell(
       row: row,
       col: col,
       value: value,
-      colorSlot: NveChartColorSlot.fromWire(colorSlot),
+      colorSlot: NvChartColorSlot.fromWire(colorSlot),
       label: label,
     ));
   }
@@ -613,19 +613,19 @@ final class _SpecCollector implements NveChartSpecSink {
 
   _MutableSeries _ensureSeries(int idx) {
     while (series.length <= idx) {
-      series.add(_MutableSeries(NveChartColorSlot.series(series.length)));
+      series.add(_MutableSeries(NvChartColorSlot.series(series.length)));
     }
     return series[idx];
   }
 
   _MutableGroup _ensureGroup(int idx) {
     while (groups.length <= idx) {
-      groups.add(_MutableGroup(NveChartColorSlot.series(groups.length)));
+      groups.add(_MutableGroup(NvChartColorSlot.series(groups.length)));
     }
     return groups[idx];
   }
 
-  NveChartSpecData build() => NveChartSpecData(
+  NvChartSpecData build() => NvChartSpecData(
         contentHash: contentHash,
         kind: kind,
         horizontal: horizontal,
@@ -641,25 +641,25 @@ final class _SpecCollector implements NveChartSpecSink {
         yTitle: yTitle,
         xLabels: List<String>.unmodifiable(xLabels),
         yLabels: List<String>.unmodifiable(yLabels),
-        series: List<NveChartSeries>.unmodifiable(<NveChartSeries>[
+        series: List<NvChartSeries>.unmodifiable(<NvChartSeries>[
           for (final ms in series)
-            NveChartSeries(
+            NvChartSeries(
               name: ms.name,
               colorSlot: ms.colorSlot,
               areaFill: ms.areaFill,
               dashed: ms.dashed,
-              points: List<NveChartDataPoint>.unmodifiable(ms.points),
+              points: List<NvChartDataPoint>.unmodifiable(ms.points),
             ),
         ]),
-        referenceLines: List<NveChartReferenceLine>.unmodifiable(referenceLines),
-        treemapGroups: List<NveChartTreemapGroup>.unmodifiable(<NveChartTreemapGroup>[
+        referenceLines: List<NvChartReferenceLine>.unmodifiable(referenceLines),
+        treemapGroups: List<NvChartTreemapGroup>.unmodifiable(<NvChartTreemapGroup>[
           for (final mg in groups)
-            NveChartTreemapGroup(
+            NvChartTreemapGroup(
               label: mg.label,
               colorSlot: mg.colorSlot,
-              items: List<NveChartTreemapItem>.unmodifiable(mg.items),
+              items: List<NvChartTreemapItem>.unmodifiable(mg.items),
             ),
         ]),
-        heatmapCells: List<NveChartHeatmapCell>.unmodifiable(heatmapCells),
+        heatmapCells: List<NvChartHeatmapCell>.unmodifiable(heatmapCells),
       );
 }

@@ -1,12 +1,12 @@
-//! Deterministic in-memory [`AppSceneBackend`] backed by [`nve_interop::WindowManager`] and
-//! [`nve_interop::ToggleDebounce`] for unit tests, SSR, and headless hosts.
+//! Deterministic in-memory [`AppSceneBackend`] backed by [`nativeview_interop::WindowManager`] and
+//! [`nativeview_interop::ToggleDebounce`] for unit tests, SSR, and headless hosts.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use nve_abi::SurfaceId;
-use nve_host_services::ServiceError;
-use nve_interop::{SceneState as InteropSceneState, ToggleDebounce, WindowManager, WindowRect};
+use nativeview_abi::SurfaceId;
+use nativeview_host_services::ServiceError;
+use nativeview_interop::{SceneState as InteropSceneState, ToggleDebounce, WindowManager, WindowRect};
 
 use crate::convert::{
     alloc_surface_id_in, compute_reanchored_flyout_bounds, map_wm_error, presence_from_interop,

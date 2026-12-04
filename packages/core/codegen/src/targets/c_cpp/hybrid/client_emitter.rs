@@ -17,7 +17,7 @@ pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec, has_direct
     writeln!(out);
     writeln!(
         out,
-        "[[nodiscard]] inline bool is_valid_{}(NveHybrid{} raw) noexcept {{",
+        "[[nodiscard]] inline bool is_valid_{}(NvHybrid{} raw) noexcept {{",
         e.name, e.name
     );
     writeln!(out, "  switch (raw) {{");
@@ -31,13 +31,13 @@ pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec, has_direct
     writeln!(out);
     writeln!(
         out,
-        "[[nodiscard]] inline {} decode_{}(NveHybrid{} raw) {{",
+        "[[nodiscard]] inline {} decode_{}(NvHybrid{} raw) {{",
         e.name, e.name, e.name
     );
     if has_direct {
         writeln!(
             out,
-            "  if (!is_valid_{}(raw)) throw nve::host::DirectError(NVE_MOD_CODEC, \"invalid enum discriminant for {}\");",
+            "  if (!is_valid_{}(raw)) throw nv::host::DirectError(NV_MOD_CODEC, \"invalid enum discriminant for {}\");",
             e.name, e.name
         );
     } else {
@@ -61,8 +61,8 @@ pub(super) fn emit_cpp_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: 
     writeln!(out);
 
     if s.is_pod(spec) {
-        writeln!(out, "  NveHybrid{} to_abi() const noexcept {{", s.name);
-        writeln!(out, "    NveHybrid{} raw{{}};", s.name);
+        writeln!(out, "  NvHybrid{} to_abi() const noexcept {{", s.name);
+        writeln!(out, "    NvHybrid{} raw{{}};", s.name);
         for f in &s.fields {
             let (dst, src) = (
                 format!("raw.{}", c_field_ident(&f.name)),
@@ -76,7 +76,7 @@ pub(super) fn emit_cpp_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: 
 
         writeln!(
             out,
-            "  static {} from_abi(const NveHybrid{}& raw) {{",
+            "  static {} from_abi(const NvHybrid{}& raw) {{",
             s.name, s.name
         );
         writeln!(out, "    {} out{{}};", s.name);
@@ -182,7 +182,7 @@ pub(super) fn emit_cpp_client(
 ) {
     writeln!(
         out,
-        "/// Zero-overhead RAII C++20 client wrapping `const NveHybrid{pascal}VTable*`."
+        "/// Zero-overhead RAII C++20 client wrapping `const NvHybrid{pascal}VTable*`."
     );
     writeln!(
         out,
@@ -191,27 +191,27 @@ pub(super) fn emit_cpp_client(
     writeln!(out, " public:");
     writeln!(
         out,
-        "  static constexpr uint32_t kInterfaceId = NVE_HYBRID_{upper}_INTERFACE_ID;"
+        "  static constexpr uint32_t kInterfaceId = NV_HYBRID_{upper}_INTERFACE_ID;"
     );
     writeln!(
         out,
-        "  static constexpr uint64_t kSchemaHash = NVE_HYBRID_{upper}_SCHEMA_HASH;"
+        "  static constexpr uint64_t kSchemaHash = NV_HYBRID_{upper}_SCHEMA_HASH;"
     );
     writeln!(out);
 
     writeln!(
         out,
-        "  static {pascal}Client resolve(NveGetInterfaceFn get_iface) {{"
+        "  static {pascal}Client resolve(NvGetInterfaceFn get_iface) {{"
     );
     writeln!(out, "    if (!get_iface) {{");
     writeln!(
         out,
-        "      throw std::runtime_error(\"nve_get_interface pointer is null\");"
+        "      throw std::runtime_error(\"nv_get_interface pointer is null\");"
     );
     writeln!(out, "    }}");
     writeln!(
         out,
-        "    const auto* vt = static_cast<const NveHybrid{pascal}VTable*>(get_iface(kInterfaceId));"
+        "    const auto* vt = static_cast<const NvHybrid{pascal}VTable*>(get_iface(kInterfaceId));"
     );
     writeln!(out, "    return {pascal}Client(vt);");
     writeln!(out, "  }}");
@@ -219,7 +219,7 @@ pub(super) fn emit_cpp_client(
 
     writeln!(
         out,
-        "  explicit {pascal}Client(const NveHybrid{pascal}VTable* vtable) : vtable_(vtable) {{"
+        "  explicit {pascal}Client(const NvHybrid{pascal}VTable* vtable) : vtable_(vtable) {{"
     );
     writeln!(out, "    if (!vtable_) {{");
     writeln!(
@@ -229,7 +229,7 @@ pub(super) fn emit_cpp_client(
     writeln!(out, "    }}");
     writeln!(
         out,
-        "    if (vtable_->abi_version != NVE_HYBRID_ABI_VERSION || vtable_->schema_hash != kSchemaHash) {{"
+        "    if (vtable_->abi_version != NV_HYBRID_ABI_VERSION || vtable_->schema_hash != kSchemaHash) {{"
     );
     writeln!(
         out,
@@ -285,11 +285,11 @@ pub(super) fn emit_cpp_client(
     writeln!(out);
     writeln!(
         out,
-        "  const NveHybrid{pascal}VTable* vtable() const noexcept {{ return vtable_; }}"
+        "  const NvHybrid{pascal}VTable* vtable() const noexcept {{ return vtable_; }}"
     );
     writeln!(
         out,
-        "  NveAppHandle handle() const noexcept {{ return handle_; }}"
+        "  NvAppHandle handle() const noexcept {{ return handle_; }}"
     );
     writeln!(out);
 
@@ -304,12 +304,12 @@ pub(super) fn emit_cpp_client(
     writeln!(out, " private:");
     writeln!(
         out,
-        "  OwnedBytes own(NveHybridOwnedBytes raw) const noexcept {{ return OwnedBytes(raw, vtable_->free_bytes); }}"
+        "  OwnedBytes own(NvHybridOwnedBytes raw) const noexcept {{ return OwnedBytes(raw, vtable_->free_bytes); }}"
     );
     writeln!(out);
     writeln!(
         out,
-        "  std::string take_string(NveHybridOwnedBytes raw) const {{"
+        "  std::string take_string(NvHybridOwnedBytes raw) const {{"
     );
     writeln!(out, "    const OwnedBytes owned = own(raw);");
     writeln!(
@@ -320,7 +320,7 @@ pub(super) fn emit_cpp_client(
     writeln!(out);
     writeln!(
         out,
-        "  std::vector<uint8_t> take_bytes(NveHybridOwnedBytes raw) const {{"
+        "  std::vector<uint8_t> take_bytes(NvHybridOwnedBytes raw) const {{"
     );
     writeln!(out, "    const OwnedBytes owned = own(raw);");
     writeln!(
@@ -329,8 +329,8 @@ pub(super) fn emit_cpp_client(
     );
     writeln!(out, "  }}");
     writeln!(out);
-    writeln!(out, "  const NveHybrid{pascal}VTable* vtable_ = nullptr;");
-    writeln!(out, "  NveAppHandle handle_ = nullptr;");
+    writeln!(out, "  const NvHybrid{pascal}VTable* vtable_ = nullptr;");
+    writeln!(out, "  NvAppHandle handle_ = nullptr;");
     writeln!(out, "}};");
     writeln!(out);
 }
@@ -352,30 +352,30 @@ pub(super) fn emit_cpp_set_props(out: &mut CodeWriter, pascal: &str, v: &HybridV
     }
     writeln!(
         out,
-        "    std::array<NveMapEntry, {}u> entries{{}};",
+        "    std::array<NvMapEntry, {}u> entries{{}};",
         v.props.len()
     );
-    // Keep any scratch `NveValueTree`s / `BinWriter`s alive for the duration of `set_props_direct`.
+    // Keep any scratch `NvValueTree`s / `BinWriter`s alive for the duration of `set_props_direct`.
     for (idx, p) in v.props.iter().enumerate() {
         let pname = cpp_ident(&p.name);
         match &p.ty {
-            ty if cpp_prop_is_direct_nve_value(ty) => {}
+            ty if cpp_prop_is_direct_nv_value(ty) => {}
             HybridType::Value => {
                 writeln!(
                     out,
-                    "    const ::nve::host::NveValueTree _prop_tree_{idx}(props.{pname});"
+                    "    const ::nv::host::NvValueTree _prop_tree_{idx}(props.{pname});"
                 );
             }
             HybridType::Optional(inner) => {
                 let wname = format!("_prop_bin_{idx}");
-                writeln!(out, "    ::nve::host::BinWriter {wname};");
+                writeln!(out, "    ::nv::host::BinWriter {wname};");
                 writeln!(out, "    if (props.{pname}.has_value()) {{");
                 emit_cpp_bin_write(out, "      ", &wname, &format!("(*props.{pname})"), inner);
                 writeln!(out, "    }}");
             }
             other => {
                 let wname = format!("_prop_bin_{idx}");
-                writeln!(out, "    ::nve::host::BinWriter {wname};");
+                writeln!(out, "    ::nv::host::BinWriter {wname};");
                 emit_cpp_bin_write(out, "    ", &wname, &format!("props.{pname}"), other);
             }
         }
@@ -384,13 +384,13 @@ pub(super) fn emit_cpp_set_props(out: &mut CodeWriter, pascal: &str, v: &HybridV
         let pname = cpp_ident(&p.name);
         let key_lit = escape_c_like_string(&p.name);
         writeln!(out, "    {{");
-        writeln!(out, "      NveMapEntry& entry = entries[{idx}u];");
+        writeln!(out, "      NvMapEntry& entry = entries[{idx}u];");
         writeln!(
             out,
-            "      entry.key = NveStrSlice{{reinterpret_cast<const uint8_t*>(\"{key_lit}\"), {}u}};",
+            "      entry.key = NvStrSlice{{reinterpret_cast<const uint8_t*>(\"{key_lit}\"), {}u}};",
             p.name.len()
         );
-        emit_cpp_fill_nve_value(
+        emit_cpp_fill_nv_value(
             out,
             "      ",
             "entry.value",
@@ -404,7 +404,7 @@ pub(super) fn emit_cpp_set_props(out: &mut CodeWriter, pascal: &str, v: &HybridV
         out,
         "    const int32_t status = this->vtable_->set_props_direct(this->handle_, entries.data(), static_cast<uint32_t>(entries.size()));"
     );
-    writeln!(out, "    if (status != NVE_HYBRID_OK) {{");
+    writeln!(out, "    if (status != NV_HYBRID_OK) {{");
     writeln!(
         out,
         "      throw std::runtime_error(\"setProps failed on {pascal}\");"
@@ -422,7 +422,7 @@ pub(super) fn emit_cpp_client_method(
     let cname = c_field_ident(&method.name);
     writeln!(out, "  {} override {{", cpp_method_signature(method));
 
-    // Prepare arguments (`this->`, `::nve::`, and `_nve_*` avoid shadowing by parameter names).
+    // Prepare arguments (`this->`, `::nv::`, and `_nv_*` avoid shadowing by parameter names).
     let mut call_args = vec!["this->handle_".to_string()];
     for (idx, p) in method.params.iter().enumerate() {
         let pname = cpp_ident(&p.name);
@@ -430,32 +430,32 @@ pub(super) fn emit_cpp_client_method(
         {
             writeln!(
                 out,
-                "    NveHybridOpt{suffix} _nve_arg_{idx}{{0u, {{}}}};"
+                "    NvHybridOpt{suffix} _nv_arg_{idx}{{0u, {{}}}};"
             );
             writeln!(out, "    if ({pname}.has_value()) {{");
-            writeln!(out, "      _nve_arg_{idx}.is_some = 1u;");
+            writeln!(out, "      _nv_arg_{idx}.is_some = 1u;");
             match inner.as_ref() {
                 HybridType::Bool => {
                     writeln!(
                         out,
-                        "      _nve_arg_{idx}.value = static_cast<uint8_t>(*{pname} ? 1u : 0u);"
+                        "      _nv_arg_{idx}.value = static_cast<uint8_t>(*{pname} ? 1u : 0u);"
                     );
                 }
                 HybridType::Enum(_) => {
                     writeln!(
                         out,
-                        "      _nve_arg_{idx}.value = static_cast<uint32_t>(*{pname});"
+                        "      _nv_arg_{idx}.value = static_cast<uint32_t>(*{pname});"
                     );
                 }
                 HybridType::Struct(_) => {
-                    writeln!(out, "      _nve_arg_{idx}.value = {pname}->to_abi();");
+                    writeln!(out, "      _nv_arg_{idx}.value = {pname}->to_abi();");
                 }
                 _ => {
-                    writeln!(out, "      _nve_arg_{idx}.value = *{pname};");
+                    writeln!(out, "      _nv_arg_{idx}.value = *{pname};");
                 }
             }
             writeln!(out, "    }}");
-            call_args.push(format!("_nve_arg_{idx}"));
+            call_args.push(format!("_nv_arg_{idx}"));
             continue;
         }
         match &p.ty {
@@ -476,29 +476,29 @@ pub(super) fn emit_cpp_client_method(
             HybridType::String => {
                 writeln!(
                     out,
-                    "    const NveStrSlice _nve_arg_{idx}{{reinterpret_cast<const uint8_t*>({pname}.data()), {pname}.size()}};"
+                    "    const NvStrSlice _nv_arg_{idx}{{reinterpret_cast<const uint8_t*>({pname}.data()), {pname}.size()}};"
                 );
-                call_args.push(format!("_nve_arg_{idx}"));
+                call_args.push(format!("_nv_arg_{idx}"));
             }
             HybridType::Bytes => {
                 writeln!(
                     out,
-                    "    const NveBufferSlice _nve_arg_{idx}{{{pname}.data(), {pname}.size()}};"
+                    "    const NvBufferSlice _nv_arg_{idx}{{{pname}.data(), {pname}.size()}};"
                 );
-                call_args.push(format!("_nve_arg_{idx}"));
+                call_args.push(format!("_nv_arg_{idx}"));
             }
             HybridType::Value => {
                 writeln!(
                     out,
-                    "    const ::nve::host::NveValueTree _nve_arg_{idx}({pname});"
+                    "    const ::nv::host::NvValueTree _nv_arg_{idx}({pname});"
                 );
-                call_args.push(format!("_nve_arg_{idx}.root()"));
+                call_args.push(format!("_nv_arg_{idx}.root()"));
             }
             other => {
-                let wname = format!("_nve_arg_w_{idx}");
-                writeln!(out, "    ::nve::host::BinWriter {wname};");
+                let wname = format!("_nv_arg_w_{idx}");
+                writeln!(out, "    ::nv::host::BinWriter {wname};");
                 emit_cpp_bin_write(out, "    ", &wname, &pname, other);
-                call_args.push(format!("::nve::hybrid::to_slice({wname})"));
+                call_args.push(format!("::nv::hybrid::to_slice({wname})"));
             }
         }
     }
@@ -509,37 +509,37 @@ pub(super) fn emit_cpp_client_method(
         }
         HybridType::Result { ok, .. } => {
             if !matches!(ok.as_ref(), HybridType::Void) {
-                writeln!(out, "    {} _nve_raw_ok{{}};", c_return_type(ok, spec));
-                call_args.push("&_nve_raw_ok".to_string());
+                writeln!(out, "    {} _nv_raw_ok{{}};", c_return_type(ok, spec));
+                call_args.push("&_nv_raw_ok".to_string());
             }
-            writeln!(out, "    NveHybridOwnedBytes _nve_raw_err{{nullptr, 0, 0}};");
-            call_args.push("&_nve_raw_err".to_string());
+            writeln!(out, "    NvHybridOwnedBytes _nv_raw_err{{nullptr, 0, 0}};");
+            call_args.push("&_nv_raw_err".to_string());
             writeln!(
                 out,
-                "    const int32_t _nve_status = this->vtable_->{cname}({});",
+                "    const int32_t _nv_status = this->vtable_->{cname}({});",
                 call_args.join(", ")
             );
-            writeln!(out, "    if (_nve_status != NVE_HYBRID_OK) {{");
+            writeln!(out, "    if (_nv_status != NV_HYBRID_OK) {{");
             writeln!(
                 out,
-                "      const std::string _nve_msg = this->take_string(_nve_raw_err);"
+                "      const std::string _nv_msg = this->take_string(_nv_raw_err);"
             );
             writeln!(
                 out,
-                "      throw std::runtime_error(_nve_msg.empty() ? \"hybrid call failed\" : _nve_msg);"
+                "      throw std::runtime_error(_nv_msg.empty() ? \"hybrid call failed\" : _nv_msg);"
             );
             writeln!(out, "    }}");
             if !matches!(ok.as_ref(), HybridType::Void) {
-                emit_cpp_return_decode(out, "    ", "_nve_raw_ok", ok, spec);
+                emit_cpp_return_decode(out, "    ", "_nv_raw_ok", ok, spec);
             }
         }
         other => {
             writeln!(
                 out,
-                "    const auto _nve_raw_ret = this->vtable_->{cname}({});",
+                "    const auto _nv_raw_ret = this->vtable_->{cname}({});",
                 call_args.join(", ")
             );
-            emit_cpp_return_decode(out, "    ", "_nve_raw_ret", other, spec);
+            emit_cpp_return_decode(out, "    ", "_nv_raw_ret", other, spec);
         }
     }
 
@@ -583,19 +583,19 @@ pub(super) fn emit_cpp_return_decode(
         HybridType::Value => {
             writeln!(
                 out,
-                "{indent}const ::nve::hybrid::OwnedBytes _nve_owned = this->own({var});"
+                "{indent}const ::nv::hybrid::OwnedBytes _nv_owned = this->own({var});"
             );
             writeln!(
                 out,
-                "{indent}auto _nve_dv = ::nve::host::DynamicValue::from_bytes(_nve_owned.span());"
+                "{indent}auto _nv_dv = ::nv::host::DynamicValue::from_bytes(_nv_owned.span());"
             );
             writeln!(
                 out,
-                "{indent}if (!_nve_dv) throw std::runtime_error(\"malformed NveBinValue\");"
+                "{indent}if (!_nv_dv) throw std::runtime_error(\"malformed NvBinValue\");"
             );
-            writeln!(out, "{indent}return std::move(*_nve_dv);");
+            writeln!(out, "{indent}return std::move(*_nv_dv);");
         }
-        // Exactly the options `c_return_type` returns as `NveHybridOpt*` (never `[T; N]`).
+        // Exactly the options `c_return_type` returns as `NvHybridOpt*` (never `[T; N]`).
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
             writeln!(
                 out,
@@ -625,16 +625,16 @@ pub(super) fn emit_cpp_return_decode(
             // Decoded straight from the peer's buffer, freed however this scope ends.
             writeln!(
                 out,
-                "{indent}const ::nve::hybrid::OwnedBytes _nve_owned = this->own({var});"
+                "{indent}const ::nv::hybrid::OwnedBytes _nv_owned = this->own({var});"
             );
             writeln!(
                 out,
-                "{indent}::nve::host::BinReader _nve_r(_nve_owned.span());"
+                "{indent}::nv::host::BinReader _nv_r(_nv_owned.span());"
             );
-            writeln!(out, "{indent}{} _nve_out{{}};", cpp_owned_type(other));
-            emit_cpp_bin_read(out, indent, "_nve_r", "_nve_out", other);
-            writeln!(out, "{indent}::nve::hybrid::require_done(_nve_r);");
-            writeln!(out, "{indent}return _nve_out;");
+            writeln!(out, "{indent}{} _nv_out{{}};", cpp_owned_type(other));
+            emit_cpp_bin_read(out, indent, "_nv_r", "_nv_out", other);
+            writeln!(out, "{indent}::nv::hybrid::require_done(_nv_r);");
+            writeln!(out, "{indent}return _nv_out;");
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-web-element`: `WebElementAttrs` flat-word encode/validate
+//! Criterion micro-benchmarks for `nativeview-web-element`: `WebElementAttrs` flat-word encode/validate
 //! and `WebElement` store view iteration.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore};
-    use nve_web_element::{WebElement, WebElementAttrs};
+    use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+    use nativeview_web_element::{WebElement, WebElementAttrs};
 
     fn bench_web_element_attrs(c: &mut Criterion) {
         let attrs = WebElementAttrs::from_pairs(vec![
@@ -38,7 +38,7 @@ mod native {
         for _ in 0..32 {
             let n = tx.create();
             tx.edit::<WebElement>(n)
-                .tag("nve-card")
+                .tag("nv-card")
                 .attrs(Some(attrs.clone()));
             nodes.push(n);
         }

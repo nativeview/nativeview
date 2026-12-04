@@ -1,4 +1,4 @@
-//! Core geometric and color value types shared across NVE crates (`ColorRgba`, `Dimension`,
+//! Core geometric and color value types shared across NV crates (`ColorRgba`, `Dimension`,
 //! `EdgeInsets`, `FlexDirection`, `FlexJustify`, `FlexAlign`).
 
 use crate::table::ValueSetDesc;
@@ -35,7 +35,7 @@ impl FlexDirection {
         Self::ColumnReverse,
         Self::RowReverse,
     ];
-    /// Named variants mirrored to hosts as `NVE_FLEX_DIRECTION_<VARIANT>`.
+    /// Named variants mirrored to hosts as `NV_FLEX_DIRECTION_<VARIANT>`.
     pub const VALUE_SET: ValueSetDesc = ValueSetDesc {
         name: "FlexDirection",
         flags: false,

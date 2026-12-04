@@ -1,6 +1,6 @@
 //! Color-space mapping and GPU render-target blit helpers for external textures.
 
-use nve_resources::external_frame::{ExternalFrame, FrameColorSpace, FrameTransfer};
+use nativeview_resources::external_frame::{ExternalFrame, FrameColorSpace, FrameTransfer};
 use skia_safe::gpu::{self, DirectContext};
 use skia_safe::{named_primaries, named_transfer_fn, ColorSpace, Image, ImageInfo};
 

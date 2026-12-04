@@ -1,21 +1,21 @@
-//! Skia adapter for `nve-svg` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-svg` (`SkiaTableSystem`).
 //!
 //! Converts [`SvgPictureView`] shapes into Skia paths (`nonzero` / `evenodd` fills, round-capped
 //! strokes matching the Web leaf) recorded once per `(content_hash, tint)` into a resolution-
 //! independent `skia_safe::Picture` in viewBox space, held in the byte-budgeted [`SvgCache`] and
-//! drawn with the node's `xMidYMid meet` transform. `nve-backend-skia` carries zero SVG code.
+//! drawn with the node's `xMidYMid meet` transform. `nativeview-backend-skia` carries zero SVG code.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nve_abi::ColorRgba;
-use nve_store::lru::{FastBuildHasher, SlabLru};
-use nve_backend_skia::{
+use nativeview_abi::ColorRgba;
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
+use nativeview_backend_skia::{
     MemoryPressureLevel, PluginCanvas, SkiaTableSystem, retained_picture_bytes,
 };
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_svg::{FillRule, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_svg::{FillRule, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
 use skia_safe::{
     Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathFillType, Picture,
     PictureRecorder, Rect,
@@ -261,7 +261,7 @@ pub fn record_svg_picture(
     })
 }
 
-/// `SkiaTableSystem` plugin drawing [`Svg`] (`nve.svg`) nodes as cached vector pictures.
+/// `SkiaTableSystem` plugin drawing [`Svg`] (`nv.svg`) nodes as cached vector pictures.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgSkiaSystem;
 

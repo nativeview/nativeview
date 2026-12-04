@@ -1,4 +1,4 @@
-//! JS-53-bit integer safety of the Dart-web and TypeScript bindings `nve-codegen` emits: scanned
+//! JS-53-bit integer safety of the Dart-web and TypeScript bindings `nativeview-codegen` emits: scanned
 //! over the emitter sources (Rust) line by line, with Rust `//` and `/* */` comments outside
 //! string and char literals removed, so a comment can neither exempt (`BigInt`, `32n`) nor flag a
 //! line while emitted text (`"https://…"`, `"// …\nconst int …"`) stays scanned.

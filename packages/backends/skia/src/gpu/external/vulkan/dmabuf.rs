@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use ash::vk as ash_vk;
-use nve_resources::external_frame::{ExternalFrame, FramePixelFormat};
+use nativeview_resources::external_frame::{ExternalFrame, FramePixelFormat};
 use skia_safe::gpu::{vk, DirectContext};
 use skia_safe::{AlphaType, ColorType, Image};
 
@@ -281,7 +281,7 @@ pub(super) fn import_dmabuf_frame(
     unsafe { ctx.device.bind_image_memory(vk_image, vk_mem, 0) }.ok()?;
 
     let img = borrow_vk_external_texture(
-        ctx, dc, frame, vk_image, (w_i32, h_i32), sk_tiling, sk_fmt, ct, at, ycbcr, "nve_ext_vk_dmabuf",
+        ctx, dc, frame, vk_image, (w_i32, h_i32), sk_tiling, sk_fmt, ct, at, ycbcr, "nv_ext_vk_dmabuf",
     )?;
     Some((img, handles))
 }

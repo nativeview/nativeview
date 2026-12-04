@@ -1,14 +1,14 @@
-//! Zero-allocation steady-state hot-path guard for `nve-backend-web-runtime`.
+//! Zero-allocation steady-state hot-path guard for `nativeview-backend-web-runtime`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use nve_abi::{SurfaceId, SurfaceToken};
-use nve_backend_web_runtime::{
+use nativeview_abi::{SurfaceId, SurfaceToken};
+use nativeview_backend_web_runtime::{
     PumpNext, WakeScheduler, WebDirectCompletion, WebDirectEvent, WebDirectState,
 };
-use nve_test_support::measure_allocs;
+use nativeview_test_support::measure_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn wake_scheduler_and_empty_direct_drain_are_zero_alloc() {

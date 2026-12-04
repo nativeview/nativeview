@@ -1,12 +1,12 @@
 //! Multi-run paragraph view helpers and deterministic cross-platform heuristic measurement +
 //! strict visual-bounds per-run hit-testing (never clamping trailing whitespace).
 
-use nve_abi::{
-    NodeId, NveTextParagraphView, NveTextRun, TextRunFlags, NVE_LINE_HEIGHT_AUTO,
-    NVE_LINE_HEIGHT_PERCENT,
+use nativeview_abi::{
+    NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
+    NV_LINE_HEIGHT_PERCENT,
 };
-use nve_store::{Length, Rgba};
-use nve_tables::tables::{
+use nativeview_store::{Length, Rgba};
+use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, TextDecoration, VerticalAlign, WhiteSpace, WordBreak,
 };
 
@@ -14,30 +14,30 @@ use crate::measure::{HeuristicTextMeasurer, TextMeasurer, TextStyle};
 
 /// Safely extracts the UTF-8 paragraph text slice from `view` (`""` if null/empty/invalid).
 #[inline]
-pub fn paragraph_text_str(view: &NveTextParagraphView) -> &str {
+pub fn paragraph_text_str(view: &NvTextParagraphView) -> &str {
     if view.text.ptr.is_null() || view.text.len == 0 {
         return "";
     }
-    // SAFETY: `NveTextParagraphView::text` is borrowed from `ParagraphStore` or `NodeStore::text_slab`
+    // SAFETY: `NvTextParagraphView::text` is borrowed from `ParagraphStore` or `NodeStore::text_slab`
     // for the lifetime of `view` and validated at ingress.
     let bytes = unsafe { core::slice::from_raw_parts(view.text.ptr, view.text.len) };
     core::str::from_utf8(bytes).unwrap_or("")
 }
 
-/// Safely extracts the slice of [`NveTextRun`] entries from `view` (`&[]` if null/empty).
+/// Safely extracts the slice of [`NvTextRun`] entries from `view` (`&[]` if null/empty).
 #[inline]
-pub fn paragraph_runs(view: &NveTextParagraphView) -> &[NveTextRun] {
+pub fn paragraph_runs(view: &NvTextParagraphView) -> &[NvTextRun] {
     if view.runs.is_null() || view.run_count == 0 {
         return &[];
     }
-    // SAFETY: `NveTextParagraphView::runs` points to `run_count` initialized `NveTextRun` values
+    // SAFETY: `NvTextParagraphView::runs` points to `run_count` initialized `NvTextRun` values
     // borrowed for the lifetime of `view`.
     unsafe { core::slice::from_raw_parts(view.runs, view.run_count as usize) }
 }
 
 /// Safely extracts `run`'s font family string from `view.font_families_slab` (`""` = default).
 #[inline]
-pub fn run_font_family<'a>(view: &'a NveTextParagraphView, run: &NveTextRun) -> &'a str {
+pub fn run_font_family<'a>(view: &'a NvTextParagraphView, run: &NvTextRun) -> &'a str {
     if view.font_families_slab.ptr.is_null() || run.font_family_len.raw() == 0 {
         return "";
     }
@@ -60,7 +60,7 @@ pub fn run_font_family<'a>(view: &'a NveTextParagraphView, run: &NveTextRun) -> 
 
 /// Safely extracts `run`'s UTF-8 slice from `full_text` (`""` if out-of-bounds or mid-codepoint).
 #[inline]
-pub fn run_text_slice<'a>(full_text: &'a str, run: &NveTextRun) -> &'a str {
+pub fn run_text_slice<'a>(full_text: &'a str, run: &NvTextRun) -> &'a str {
     let start = run.text_off.as_usize();
     let Some(end) = start.checked_add(run.text_len.as_usize()) else {
         return "";
@@ -70,12 +70,12 @@ pub fn run_text_slice<'a>(full_text: &'a str, run: &NveTextRun) -> &'a str {
 
 /// Resolves `run`'s explicit line height in logical points (`None` for `auto`/`normal`).
 #[inline]
-pub fn run_line_height_points(run: &NveTextRun) -> Option<f32> {
-    if run.line_height_unit == NVE_LINE_HEIGHT_AUTO || !run.line_height.is_finite() {
+pub fn run_line_height_points(run: &NvTextRun) -> Option<f32> {
+    if run.line_height_unit == NV_LINE_HEIGHT_AUTO || !run.line_height.is_finite() {
         return None;
     }
     let fs = sanitize_run_font_size(run.font_size);
-    let lh = if run.line_height_unit == NVE_LINE_HEIGHT_PERCENT {
+    let lh = if run.line_height_unit == NV_LINE_HEIGHT_PERCENT {
         run.line_height * fs / 100.0
     } else {
         run.line_height
@@ -100,15 +100,15 @@ pub fn paragraph_wraps(white_space: u8) -> bool {
     )
 }
 
-/// Reconstructs a [`TextStyle<&str>`] from a single-run [`NveTextParagraphView`].
+/// Reconstructs a [`TextStyle<&str>`] from a single-run [`NvTextParagraphView`].
 #[inline]
 pub fn single_run_text_style<'a>(
-    view: &'a NveTextParagraphView,
-    run: &NveTextRun,
+    view: &'a NvTextParagraphView,
+    run: &NvTextRun,
 ) -> TextStyle<&'a str> {
     let line_height = match run.line_height_unit {
-        NVE_LINE_HEIGHT_AUTO => Length::AUTO,
-        NVE_LINE_HEIGHT_PERCENT => Length::percent(run.line_height),
+        NV_LINE_HEIGHT_AUTO => Length::AUTO,
+        NV_LINE_HEIGHT_PERCENT => Length::percent(run.line_height),
         _ => Length::points(run.line_height),
     };
     TextStyle {
@@ -134,7 +134,7 @@ pub fn single_run_text_style<'a>(
 /// heuristic measurement for multi-run paragraphs.
 pub fn default_measure_paragraph<M: TextMeasurer + ?Sized>(
     measurer: &M,
-    view: &NveTextParagraphView,
+    view: &NvTextParagraphView,
     max_width: Option<f32>,
 ) -> (f32, f32) {
     let text = paragraph_text_str(view);
@@ -150,7 +150,7 @@ pub fn default_measure_paragraph<M: TextMeasurer + ?Sized>(
 }
 
 #[inline]
-fn run_metrics(run: &NveTextRun) -> (f32, f32) {
+fn run_metrics(run: &NvTextRun) -> (f32, f32) {
     let fs = sanitize_run_font_size(run.font_size);
     if fs == 0.0 {
         return (0.0, 0.0);
@@ -168,7 +168,7 @@ fn run_metrics(run: &NveTextRun) -> (f32, f32) {
 
 /// Deterministic cross-platform multi-run paragraph measurement matching [`HeuristicTextMeasurer`].
 pub fn heuristic_measure_paragraph(
-    view: &NveTextParagraphView,
+    view: &NvTextParagraphView,
     max_width: Option<f32>,
 ) -> (f32, f32) {
     let text = paragraph_text_str(view);
@@ -279,7 +279,7 @@ pub fn heuristic_measure_paragraph(
 /// Tests `(local_x, local_y)` strictly against each run's character horizontal spans on the line
 /// enclosing `local_y` — returning `None` on trailing empty space (never clamping to the last run).
 pub fn heuristic_hit_test_paragraph(
-    view: &NveTextParagraphView,
+    view: &NvTextParagraphView,
     box_width: f32,
     local_x: f32,
     local_y: f32,

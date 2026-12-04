@@ -1,12 +1,12 @@
-//! Criterion micro-benchmarks for `nve-text-input`: sparse `TextInput` row reads/writes in
+//! Criterion micro-benchmarks for `nativeview-text-input`: sparse `TextInput` row reads/writes in
 //! `NodeStore` and `TextInputEvent` encode/decode round-trip in `EventBatchBuf`.
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvents};
-use nve_store::{ChangeSet, NodeStore};
-use nve_text_input::{
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_text_input::{
     text_input_event, AutofillHint, InputKind, InputMode, TextInput, TextInputEvent,
     TextInputEventBufExt,
 };

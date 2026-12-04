@@ -5,14 +5,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-use nve_abi::{
-    HostRequestId, HostServiceId, NveBufferSlice, NveEventBatch, NveHostCallbacks, NveHostStatus,
-    NvePropsRef, NveSizeConstraints, NveSurfaceMeasure, ValidatedEvents, NVE_MEASURE_FLAG_DRY_RUN,
-    NVE_MEASURE_FLAG_IDEAL,
+use nativeview_abi::{
+    HostRequestId, HostServiceId, NvBufferSlice, NvEventBatch, NvHostCallbacks, NvHostStatus,
+    NvPropsRef, NvSizeConstraints, NvSurfaceMeasure, ValidatedEvents, NV_MEASURE_FLAG_DRY_RUN,
+    NV_MEASURE_FLAG_IDEAL,
 };
-use nve_engine::{CapabilityUnsupported, HotPatchMsg};
-use nve_host_services::HostServiceProvider;
-use nve_layout::{HeuristicTextMeasurer, TextMeasurer};
+use nativeview_engine::{CapabilityUnsupported, HotPatchMsg};
+use nativeview_host_services::HostServiceProvider;
+use nativeview_layout::{HeuristicTextMeasurer, TextMeasurer};
 
 use crate::app::RuntimeApp;
 use crate::builder::RuntimeError;
@@ -68,7 +68,7 @@ impl IntrinsicSizeNotifier {
     }
 }
 
-const VALID_MEASURE_FLAGS: u32 = NVE_MEASURE_FLAG_DRY_RUN | NVE_MEASURE_FLAG_IDEAL;
+const VALID_MEASURE_FLAGS: u32 = NV_MEASURE_FLAG_DRY_RUN | NV_MEASURE_FLAG_IDEAL;
 
 /// Runs `f` on the attached app under the write lock, mapping a missing app or capability to
 /// [`RuntimeError::Unsupported`].
@@ -111,26 +111,26 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    /// Measures the surface under `constraints` and `NVE_MEASURE_FLAG_*` bits without mutating
+    /// Measures the surface under `constraints` and `NV_MEASURE_FLAG_*` bits without mutating
     /// committed viewport, layout rects, or published scene state.
     ///
-    /// Delegates to `NVE_IFACE_LAYOUT = 2` when the attached app provides one, otherwise runs
-    /// [`nve_layout::StoreLayoutEngine::measure_root`] against the active `NodeStore`.
+    /// Delegates to `NV_IFACE_LAYOUT = 2` when the attached app provides one, otherwise runs
+    /// [`nativeview_layout::StoreLayoutEngine::measure_root`] against the active `NodeStore`.
     pub fn measure_surface(
         &mut self,
-        constraints: NveSizeConstraints,
+        constraints: NvSizeConstraints,
         flags: u32,
-    ) -> Result<NveSurfaceMeasure, RuntimeError> {
+    ) -> Result<NvSurfaceMeasure, RuntimeError> {
         self.measure_surface_shared(constraints, flags)
     }
 
     pub(crate) fn measure_surface_shared(
         &self,
-        constraints: NveSizeConstraints,
+        constraints: NvSizeConstraints,
         flags: u32,
-    ) -> Result<NveSurfaceMeasure, RuntimeError> {
+    ) -> Result<NvSurfaceMeasure, RuntimeError> {
         if flags & !VALID_MEASURE_FLAGS != 0 {
-            return Err(RuntimeError::InvalidArg("unknown NVE_MEASURE_FLAG bits"));
+            return Err(RuntimeError::InvalidArg("unknown NV_MEASURE_FLAG bits"));
         }
         if !constraints.min_w.is_finite()
             || constraints.min_w < 0.0
@@ -141,9 +141,9 @@ impl SurfaceRuntime {
             || constraints.max_h.is_nan()
             || constraints.max_h < constraints.min_h
         {
-            return Err(RuntimeError::InvalidArg("invalid NveSizeConstraints"));
+            return Err(RuntimeError::InvalidArg("invalid NvSizeConstraints"));
         }
-        let ideal = (flags & NVE_MEASURE_FLAG_IDEAL) != 0;
+        let ideal = (flags & NV_MEASURE_FLAG_IDEAL) != 0;
         self.with_write(|inner| {
             if let Some(app) = inner.app.as_mut()
                 && let Some(measured) = app.measure_surface(constraints, flags)
@@ -153,7 +153,7 @@ impl SurfaceRuntime {
             let (store, _, state) = inner.split_store_and_state();
             Ok(match state.scene.as_mut() {
                 Some(scene) => scene.measure_root(store, constraints, ideal),
-                None => NveSurfaceMeasure::ZERO,
+                None => NvSurfaceMeasure::ZERO,
             })
         })
     }
@@ -183,14 +183,14 @@ impl SurfaceRuntime {
         &self.core.host_router
     }
 
-    /// Installs or clears the host's C-ABI [`NveHostCallbacks`] (`NVE_IFACE_HOST = 5`).
-    pub fn set_host_callbacks(&mut self, callbacks: Option<NveHostCallbacks>) -> Result<(), RuntimeError> {
+    /// Installs or clears the host's C-ABI [`NvHostCallbacks`] (`NV_IFACE_HOST = 5`).
+    pub fn set_host_callbacks(&mut self, callbacks: Option<NvHostCallbacks>) -> Result<(), RuntimeError> {
         self.set_host_callbacks_shared(callbacks)
     }
 
     pub(crate) fn set_host_callbacks_shared(
         &self,
-        callbacks: Option<NveHostCallbacks>,
+        callbacks: Option<NvHostCallbacks>,
     ) -> Result<(), RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
@@ -198,7 +198,7 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    /// Installs or clears an in-process Rust [`HostServiceProvider`] backing `NVE_IFACE_HOST = 5`.
+    /// Installs or clears an in-process Rust [`HostServiceProvider`] backing `NV_IFACE_HOST = 5`.
     pub fn set_host_provider(
         &mut self,
         provider: Option<Arc<dyn HostServiceProvider>>,
@@ -214,7 +214,7 @@ impl SurfaceRuntime {
     pub fn complete_host_request(
         &self,
         request_id: HostRequestId,
-        status: NveHostStatus,
+        status: NvHostStatus,
         payload: &[u8],
     ) -> Result<bool, RuntimeError> {
         self.check_not_poisoned()?;
@@ -252,20 +252,20 @@ impl SurfaceRuntime {
 
     pub(crate) fn apply_hot_patch_shared(&self, patch: &HotPatchMsg) -> Result<bool, RuntimeError> {
         self.render_if_changed(|inner| {
-            with_app(inner, "app does not support hot patches (NVE_IFACE_DEV)", |app| {
+            with_app(inner, "app does not support hot patches (NV_IFACE_DEV)", |app| {
                 app.apply_hot_patch(patch)
             })
         })
     }
 
     /// Forwards embedding-host props to the app. `Ok(true)` when the app needs a re-render.
-    pub fn set_props(&mut self, props: NvePropsRef<'_>) -> Result<bool, RuntimeError> {
+    pub fn set_props(&mut self, props: NvPropsRef<'_>) -> Result<bool, RuntimeError> {
         self.set_props_shared(props)
     }
 
-    pub(crate) fn set_props_shared(&self, props: NvePropsRef<'_>) -> Result<bool, RuntimeError> {
+    pub(crate) fn set_props_shared(&self, props: NvPropsRef<'_>) -> Result<bool, RuntimeError> {
         self.render_if_changed(|inner| {
-            with_app(inner, "app does not support props (NVE_IFACE_COMPONENT)", |app| {
+            with_app(inner, "app does not support props (NV_IFACE_COMPONENT)", |app| {
                 app.set_props(props)
             })
         })
@@ -279,11 +279,11 @@ impl SurfaceRuntime {
     }
 
     /// FFI form: the batch stays valid until the next owner-thread call into the runtime.
-    pub(crate) fn drain_emitted_events_shared(&self) -> Result<NveEventBatch, RuntimeError> {
+    pub(crate) fn drain_emitted_events_shared(&self) -> Result<NvEventBatch, RuntimeError> {
         self.with_write(|inner| {
             with_app(
                 inner,
-                "app does not emit events (NVE_IFACE_COMPONENT)",
+                "app does not emit events (NV_IFACE_COMPONENT)",
                 |app| app.drain_emitted_events().map(|events| events.as_raw_batch()),
             )
         })
@@ -297,10 +297,10 @@ impl SurfaceRuntime {
     }
 
     /// FFI form: the slice stays valid until the next owner-thread call into the runtime.
-    pub(crate) fn snapshot_state_shared(&self) -> Result<NveBufferSlice, RuntimeError> {
+    pub(crate) fn snapshot_state_shared(&self) -> Result<NvBufferSlice, RuntimeError> {
         self.with_write(|inner| {
-            with_app(inner, "app does not support state snapshots (NVE_IFACE_DEV)", |app| {
-                app.snapshot_state().map(NveBufferSlice::from_slice)
+            with_app(inner, "app does not support state snapshots (NV_IFACE_DEV)", |app| {
+                app.snapshot_state().map(NvBufferSlice::from_slice)
             })
         })
     }
@@ -312,7 +312,7 @@ impl SurfaceRuntime {
 
     pub(crate) fn restore_state_shared(&self, state: &[u8]) -> Result<(), RuntimeError> {
         self.render_if_changed(|inner| {
-            with_app(inner, "app does not support state restore (NVE_IFACE_DEV)", |app| {
+            with_app(inner, "app does not support state restore (NV_IFACE_DEV)", |app| {
                 app.restore_state(state)
             })?;
             Ok(true)

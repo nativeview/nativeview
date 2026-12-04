@@ -1,10 +1,10 @@
 //! Kotlin / JNI hybrid target, compiled and run for real:
 //! - the generated Kotlin (realistic, overlay, and Kotlin-only edge specs in one package) compiles
-//!   with `kotlinc -Werror` against the static `dev.nve.host` runtime and round-trips on the JVM;
+//!   with `kotlinc -Werror` against the static `io.github.nativeview.host` runtime and round-trips on the JVM;
 //!   its `native` methods match the JNI glue's exports one to one, by JNI signature;
-//! - a dedicated `OverlayView` spec (non-POD struct with `Vec` + `Option` + `NveValue` + enum, as
+//! - a dedicated `OverlayView` spec (non-POD struct with `Vec` + `Option` + `NvValue` + enum, as
 //!   props, arguments, and results) runs its JNI glue live against a Rust provider, on a fake
-//!   `JNIEnv` that checks every `NveValue` tag `nativeSetProps` builds, and on a real JVM.
+//!   `JNIEnv` that checks every `NvValue` tag `nativeSetProps` builds, and on a real JVM.
 
 mod common;
 
@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::{
+use nativeview_codegen::{
     GeneratedFile, HybridFileSpec, HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec,
 };
 
@@ -21,9 +21,9 @@ const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
 const JNI_TEST_SUPPORT_H: &str = include_str!("fixtures/jni_test_support.h");
 const JNI_OVERLAY_HARNESS_CPP: &str = include_str!("fixtures/jni_overlay_harness.cpp");
 const KOTLIN_MAIN_KT: &str = include_str!("fixtures/kotlin_hybrid_main.kt");
-/// `OverlayView`: a non-POD struct (Vec + Option + NveValue + enum) as props, arguments, results.
+/// `OverlayView`: a non-POD struct (Vec + Option + NvValue + enum) as props, arguments, results.
 const OVERLAY_SPEC: &str = include_str!("fixtures/overlay_hybrid.rs");
-/// The live Rust `OverlayView` provider (staticlib exporting `nve_get_interface`).
+/// The live Rust `OverlayView` provider (staticlib exporting `nv_get_interface`).
 const OVERLAY_PROVIDER_RS: &str = include_str!("fixtures/overlay_provider.rs");
 /// Kotlin-only edge cases (compiled with `kotlinc -Werror`, natives checked against the glue): a
 /// parameter named `handle` and fields / parameters named after Kotlin hard keywords.
@@ -34,7 +34,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn temp_test_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nve_kotlin_hybrid_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_kotlin_hybrid_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp test dir");
     dir
@@ -47,7 +47,7 @@ fn specs() -> (HybridFileSpec, HybridFileSpec) {
     )
 }
 
-/// Every spec the Kotlin app compiles together in `dev.nve.hybrid`.
+/// Every spec the Kotlin app compiles together in `io.github.nativeview.hybrid`.
 fn kotlin_specs() -> [HybridFileSpec; 3] {
     let (realistic, overlay) = specs();
     [
@@ -76,13 +76,13 @@ fn run(cmd: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// `kotlinc`, `javac`, and `java`; a missing one skips the caller unless `NVE_REQUIRE_<TOOL>` is set.
+/// `kotlinc`, `javac`, and `java`; a missing one skips the caller unless `NV_REQUIRE_<TOOL>` is set.
 fn jvm_tools_available() -> bool {
     common::require_tool("kotlinc") && common::require_tool("javac") && common::require_tool("java")
 }
 
 /// Compiles the generated Kotlin of every `kotlin_specs()` spec plus the driver (`kotlinc -Werror`)
-/// against the static `dev.nve.host` runtime (`javac --release 11 -Werror`). Returns the classpath.
+/// against the static `io.github.nativeview.host` runtime (`javac --release 11 -Werror`). Returns the classpath.
 fn build_kotlin_app(dir: &Path) -> String {
     let kt_dir = dir.join("kotlin");
     for spec in &kotlin_specs() {
@@ -90,11 +90,11 @@ fn build_kotlin_app(dir: &Path) -> String {
             if file.relative_path.ends_with(".kt") {
                 // The static runtime is reused, never re-emitted into generated code.
                 assert!(
-                    !file.content.contains("class NveBin"),
+                    !file.content.contains("class NvBin"),
                     "{} copies a codec",
                     file.relative_path
                 );
-                assert!(file.content.contains("import dev.nve.host.BinWriter"));
+                assert!(file.content.contains("import io.github.nativeview.host.BinWriter"));
             }
         }
     }
@@ -194,7 +194,7 @@ fn jni_exports(glue: &str) -> BTreeSet<String> {
         .filter_map(|line| line.strip_prefix("JNIEXPORT "))
         .map(|line| {
             let (ret, rest) = line
-                .split_once(" JNICALL Java_dev_nve_hybrid_")
+                .split_once(" JNICALL Java_io_github_nativeview_hybrid_")
                 .expect("JNI symbol");
             let (name, params) = rest.split_once('(').expect("parameter list");
             let (class, method) = name.rsplit_once('_').expect("class_method");
@@ -227,11 +227,11 @@ fn a_parameter_named_handle_never_replaces_the_native_handle() {
         "{kt}"
     );
     assert!(
-        kt.contains("return nativeShift(this.handle, handle, _nveW1.toDirectBuffer())"),
+        kt.contains("return nativeShift(this.handle, handle, _nvBuf1.toDirectBuffer())"),
         "{kt}"
     );
     assert!(
-        kt.contains("private external fun nativeShift(_nveHandle: Long, handle: Int, `object`: ByteBuffer): Int"),
+        kt.contains("private external fun nativeShift(_nvHandle: Long, handle: Int, `object`: ByteBuffer): Int"),
         "{kt}"
     );
 }
@@ -247,7 +247,7 @@ fn generated_kotlin_compiles_with_werror_and_round_trips_on_the_jvm() {
         Command::new("java").args([
             "-cp",
             &classpath,
-            "dev.nve.hybrid.KotlinHybridMainKt",
+            "io.github.nativeview.hybrid.KotlinHybridMainKt",
             "codec",
         ]),
         "Kotlin codec driver",
@@ -305,7 +305,7 @@ fn generated_kotlin_compiles_with_werror_and_round_trips_on_the_jvm() {
 }
 
 /// `rustc`: the generated `overlay_view_hybrid` rlib, then the provider staticlib exporting
-/// `nve_get_interface`.
+/// `nv_get_interface`.
 fn build_overlay_provider(dir: &Path) -> PathBuf {
     let rustc = common::rustc::Rustc::locate();
     let rlib = rustc.build_lib(
@@ -348,7 +348,7 @@ fn jdk_include_dirs() -> Vec<PathBuf> {
 
 #[test]
 fn overlay_jni_glue_runs_live_on_a_fake_jni_env_and_a_real_jvm() {
-    let _touch = nve_abi::NveValue::null();
+    let _touch = nativeview_abi::NvValue::null();
     if !common::require_tool("clang++") {
         return;
     }
@@ -397,9 +397,9 @@ fn overlay_jni_glue_runs_live_on_a_fake_jni_env_and_a_real_jvm() {
         return;
     }
     let library = dir.join(if cfg!(target_os = "macos") {
-        "libnve_overlay_jni.dylib"
+        "libnv_overlay_jni.dylib"
     } else {
-        "libnve_overlay_jni.so"
+        "libnv_overlay_jni.so"
     });
     let mut link = Command::new("clang++");
     link.args([
@@ -428,7 +428,7 @@ fn overlay_jni_glue_runs_live_on_a_fake_jni_env_and_a_real_jvm() {
         .args([
             "-cp",
             &classpath,
-            "dev.nve.hybrid.KotlinHybridMainKt",
+            "io.github.nativeview.hybrid.KotlinHybridMainKt",
             "jni",
         ])
         .arg(&library)

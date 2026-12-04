@@ -14,7 +14,7 @@
 
 use std::ffi::c_void;
 
-use nve_resources::external_frame::{ExternalFrameLease, FrameBackingKind, FramePixelFormat};
+use nativeview_resources::external_frame::{ExternalFrameLease, FrameBackingKind, FramePixelFormat};
 use skia_safe::gpu::{self, d3d, DirectContext, Protected, SurfaceOrigin};
 use skia_safe::{AlphaType, ColorType, Image};
 use windows::core::Interface;
@@ -144,7 +144,7 @@ pub(crate) fn import_d3d12_frame(
         sample_quality_pattern: DXGI_STANDARD_MULTISAMPLE_QUALITY_PATTERN,
         protected: Protected::No,
     };
-    let backend_tex = gpu::backend_textures::make_d3d((w_i32, h_i32), &tex_info, "nve_ext_d3d12");
+    let backend_tex = gpu::backend_textures::make_d3d((w_i32, h_i32), &tex_info, "nv_ext_d3d12");
     let img = gpu::images::borrow_texture_from(
         dc,
         &backend_tex,

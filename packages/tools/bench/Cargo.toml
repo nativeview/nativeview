@@ -1,5 +1,5 @@
 [package]
-name = "nve-bench"
+name = "nativeview-bench"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,32 +9,32 @@ publish = false
 bench = false
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-hash = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-text-input = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-motion = { workspace = true }
-nve-engine = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-motion = { workspace = true }
+nativeview-engine = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-layout = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-canvas = { workspace = true }
-nve-canvas-skia = { workspace = true }
-nve-svg = { workspace = true }
-nve-svg-skia = { workspace = true }
-nve-interop = { workspace = true }
-nve-layout-yoga = { workspace = true }
-nve-runtime = { workspace = true }
-nve-shortcuts = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-canvas-skia = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-svg-skia = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-layout-yoga = { workspace = true }
+nativeview-runtime = { workspace = true }
+nativeview-shortcuts = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

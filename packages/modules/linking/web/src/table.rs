@@ -1,16 +1,16 @@
-//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nve.link` ([`LinkWebSystem`]).
+//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nv.link` ([`LinkWebSystem`]).
 //!
-//! Renders [`nve_linking::Link`] nodes as `<a>` elements with sanitized `href`, `target`
+//! Renders [`nativeview_linking::Link`] nodes as `<a>` elements with sanitized `href`, `target`
 //! (`_blank` / `_parent`), and `rel` (`noopener` / `noreferrer` / `nofollow`, automatically
 //! adding `noopener noreferrer` when `target == LinkTarget::Blank`).
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{
     is_safe_web_url, WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry,
     WebTableSystem,
 };
-use nve_linking::{Link, LinkRel, LinkTarget};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_linking::{Link, LinkRel, LinkTarget};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 const HREF_WORD_MASK: u32 = 1u32 << Link::HREF.word();
 const TARGET_REL_WORD_MASK: u32 = (1u32 << Link::TARGET.word()) | (1u32 << Link::REL.word());
@@ -49,7 +49,7 @@ const fn link_rel_attr(target: LinkTarget, rel: LinkRel) -> &'static str {
     }
 }
 
-/// [`WebTableSystem`] plugin for [`Link`] (`nve.link`).
+/// [`WebTableSystem`] plugin for [`Link`] (`nv.link`).
 ///
 /// - `tag_name`: `"a"` when `Link` is attached.
 /// - `write_ssr_attrs` & `commit_node`: emits sanitized `href`, `target`, and `rel`

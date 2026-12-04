@@ -1,6 +1,6 @@
 //! Layout and `rustc` cross-check unit tests.
 
-use nve_abi::schema::{
+use nativeview_abi::schema::{
     AbiFieldDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiStructDescriptor,
 };
 
@@ -136,10 +136,10 @@ fn drift_from_rustc_or_a_contract_is_an_error() {
 #[test]
 fn type_spellings() {
     assert_eq!(
-        Ty::parse("*mut NveIntrinsicSize").ok(),
+        Ty::parse("*mut NvIntrinsicSize").ok(),
         Some(Ty::Ptr {
             mutable: true,
-            pointee: "NveIntrinsicSize"
+            pointee: "NvIntrinsicSize"
         })
     );
     assert_eq!(

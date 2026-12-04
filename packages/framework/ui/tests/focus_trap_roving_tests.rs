@@ -1,6 +1,6 @@
 //! Edge-case tests for `FocusTrap` (wrap-around, disabled skipping, restore) and `RovingFocus`.
 
-use nve_ui::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[test]
 fn focus_trap_wrap_around_disabled_skipping_and_restore_edge_cases() {

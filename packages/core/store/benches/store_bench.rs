@@ -1,10 +1,10 @@
-//! Criterion micro-benchmarks for `nve-store` hot paths:
+//! Criterion micro-benchmarks for `nativeview-store` hot paths:
 //! - `StrArena::str` (16 B and 4 KB strings)
 //! - `row_write` (branchless scalar word writes)
 //! - `node_multi_read` (`NodeRef` validated single-check multi-table reads)
 //! - `subtree_remove` (zero-alloc iterative subtree removal)
 //! - `commit_into` (dirty-list drain + ChangeSet refill)
-//! - `nve2_roundtrip` (table-major wire encode + replica decode)
+//! - `nv02_roundtrip` (table-major wire encode + replica decode)
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -14,9 +14,9 @@ mod native {
 use std::hint::black_box;
 
 use criterion::{criterion_group, BatchSize, Criterion};
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{
-    ChangeSet, FlatResource, GridLine, InheritedTable, Length, NodeId, NodeStore, NveTable, Res,
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{
+    ChangeSet, FlatResource, GridLine, InheritedTable, Length, NodeId, NodeStore, NvTable, Res,
     ResolvedRow, Rgba, RowPatch, RowPatchView, Str, ValidatedWords, WordEnum,
 };
 
@@ -30,8 +30,8 @@ enum BenchAlign {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.box", storage = "dense", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "bench.box", storage = "dense", flags = "publish")]
 struct BenchBox {
     #[effect(layout)]
     width: Length,
@@ -58,7 +58,7 @@ struct BenchBox {
 struct BenchBlob;
 
 impl FlatResource for BenchBlob {
-    const KIND: nve_abi::Key64 = nve_abi::Key64::of("bench.store_blob");
+    const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("bench.store_blob");
     type View<'a> = &'a [u32];
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
         out.push(1);
@@ -73,8 +73,8 @@ impl FlatResource for BenchBlob {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.label", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "bench.label", storage = "sparse", flags = "publish")]
 struct BenchLabel {
     #[effect(measure, paint)]
     text: Str,
@@ -83,8 +83,8 @@ struct BenchLabel {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.typo", storage = "sparse", flags = "publish", inherited)]
+#[derive(NvTable)]
+#[nv_table(name = "bench.typo", storage = "sparse", flags = "publish", inherited)]
 struct BenchTypo {
     #[effect(paint)]
     #[default(Rgba::BLACK)]
@@ -291,7 +291,7 @@ fn bench_subtree_remove(c: &mut Criterion) {
     });
 }
 
-fn bench_nve2_roundtrip(c: &mut Criterion) {
+fn bench_nv02_roundtrip(c: &mut Criterion) {
     let mut store = NodeStore::new();
     let mut replica = NodeStore::replica();
     let mut changes = ChangeSet::default();
@@ -322,7 +322,7 @@ fn bench_nve2_roundtrip(c: &mut Criterion) {
     }
 
     let mut tick = 0u32;
-    c.bench_function("nve2_roundtrip_100_dirty_scalars", |b| {
+    c.bench_function("nv02_roundtrip_100_dirty_scalars", |b| {
         b.iter(|| {
             tick = tick.wrapping_add(1);
             let mut tx = store.tx();
@@ -341,7 +341,7 @@ fn bench_nve2_roundtrip(c: &mut Criterion) {
 
     // Mixed workload: words + strings + children reorder in one frame.
     let mut reversed: Vec<NodeId> = nodes.iter().copied().rev().collect();
-    c.bench_function("nve2_roundtrip_mixed_words_str_children", |b| {
+    c.bench_function("nv02_roundtrip_mixed_words_str_children", |b| {
         b.iter(|| {
             tick = tick.wrapping_add(1);
             let mut tx = store.tx();
@@ -552,7 +552,7 @@ criterion_group!(
     bench_str_arena_read,
     bench_row_write_and_commit,
     bench_subtree_remove,
-    bench_nve2_roundtrip,
+    bench_nv02_roundtrip,
     bench_inherited_resolve,
     bench_flat_resources_and_row_patch
 );

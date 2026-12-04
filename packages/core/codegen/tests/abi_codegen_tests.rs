@@ -1,14 +1,14 @@
-//! Host ABI codegen (`nve codegen abi`): determinism, output layout, template hygiene, golden XXH64
+//! Host ABI codegen (`nv codegen abi`): determinism, output layout, template hygiene, golden XXH64
 //! vectors, generated C header schema hashes, and table spec validation.
 
 mod common;
 
-use nve_abi::table::{FieldKind, TableDesc};
-use nve_codegen::{
+use nativeview_abi::table::{FieldKind, TableDesc};
+use nativeview_codegen::{
     CodegenError, GeneratedFile, generate_abi_files, generate_all_abi_files, generate_c_abi_header,
     generate_hash_vector_files, generate_table_files,
 };
-use nve_tables::tables::CORE_TABLE_DESCS;
+use nativeview_tables::tables::CORE_TABLE_DESCS;
 
 use common::table_desc::{field, table};
 
@@ -49,7 +49,7 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
             f.relative_path
         );
     }
-    let update = std::env::var("NVE_UPDATE_ABI").is_ok();
+    let update = std::env::var("NV_UPDATE_ABI").is_ok();
     common::assert_generated_file_naming_and_optional_disk_parity(
         &first,
         &common::workspace_root(),
@@ -95,13 +95,13 @@ fn templates_are_lf_only_and_under_650_lines() {
 }
 
 #[test]
-fn golden_hash_vectors_come_from_nve_hash() {
+fn golden_hash_vectors_come_from_nv_hash() {
     let c = generate_hash_vector_files().expect("vectors").remove(0);
     assert!(c.relative_path.ends_with("hash_vectors.generated.h"));
-    let expected = nve_hash::xxh64(b"nve.visual", 0);
-    assert!(c.content.contains(&format!("\"nve.visual\", \"6e76652e76697375616c\", UINT64_C(0x0000000000000000), UINT64_C(0x{expected:016X})")));
+    let expected = nativeview_hash::xxh64(b"nv.visual", 0);
+    assert!(c.content.contains(&format!("\"nv.visual\", \"6e762e76697375616c\", UINT64_C(0x0000000000000000), UINT64_C(0x{expected:016X})")));
     assert_eq!(c.content.matches("UINT64_C(").count(), 2 * 19);
-    let empty = nve_hash::xxh64(b"", 0);
+    let empty = nativeview_hash::xxh64(b"", 0);
     assert!(c.content.contains(&format!(
         "{{\"empty\", \"\", UINT64_C(0x0000000000000000), UINT64_C(0x{empty:016X})}}"
     )));
@@ -111,36 +111,36 @@ fn golden_hash_vectors_come_from_nve_hash() {
 fn c_headers_carry_their_schema_hashes_and_no_hand_written_layout_cases() {
     let h = generate_c_abi_header().expect("C header");
     assert!(h.contains(&format!(
-        "#define NVE_CORE_ABI_SCHEMA_HASH 0x{:016X}ULL",
-        nve_abi::NVE_CORE_ABI_SCHEMA_HASH
+        "#define NV_CORE_ABI_SCHEMA_HASH 0x{:016X}ULL",
+        nativeview_abi::NV_CORE_ABI_SCHEMA_HASH
     )));
-    // Uniform 64-byte pointer-free `NveEvent` (Rust slab-aligns to 64, C keeps natural alignment
-    // for Swift ClangImporter compatibility) and `NveEventBatch`.
-    assert!(h.contains("sizeof(NveEvent) == 64u"));
-    assert!(h.contains("offsetof(NveEvent, bytes) == 56u"));
-    assert!(h.contains("sizeof(NveEventBatch) == (sizeof(void*) == 8u ? 24u : 16u)"));
+    // Uniform 64-byte pointer-free `NvEvent` (Rust slab-aligns to 64, C keeps natural alignment
+    // for Swift ClangImporter compatibility) and `NvEventBatch`.
+    assert!(h.contains("sizeof(NvEvent) == 64u"));
+    assert!(h.contains("offsetof(NvEvent, bytes) == 56u"));
+    assert!(h.contains("sizeof(NvEventBatch) == (sizeof(void*) == 8u ? 24u : 16u)"));
     assert!(h.contains(&format!(
-        "#define NVE_TABLE_CUSTOM 0x{:016X}ULL",
-        nve_abi::NVE_TABLE_CUSTOM.0
+        "#define NV_TABLE_CUSTOM 0x{:016X}ULL",
+        nativeview_abi::NV_TABLE_CUSTOM.0
     )));
-    assert!(!h.contains("struct NveDirectEvent {"));
-    assert!(h.contains("NveDirectOpsHeader"));
-    assert!(h.contains("NveDirectEventSink"));
-    assert!(h.contains("NveDirectHostEnv"));
-    // `NveValue` has no explicit alignment: i386 differs from other 32-bit targets.
-    assert!(h.contains("sizeof(NveValue) == (sizeof(void*) == 8u ? 24u : (NVE_ABI_U64_FIELD_ALIGN == 8u ? 16u : 12u))"));
-    assert!(h.contains("offsetof(NveTableView, row_index_pages) == (sizeof(void*) == 8u ? 80u : 60u)"));
+    assert!(!h.contains("struct NvDirectEvent {"));
+    assert!(h.contains("NvDirectOpsHeader"));
+    assert!(h.contains("NvDirectEventSink"));
+    assert!(h.contains("NvDirectHostEnv"));
+    // `NvValue` has no explicit alignment: i386 differs from other 32-bit targets.
+    assert!(h.contains("sizeof(NvValue) == (sizeof(void*) == 8u ? 24u : (NV_ABI_U64_FIELD_ALIGN == 8u ? 16u : 12u))"));
+    assert!(h.contains("offsetof(NvTableView, row_index_pages) == (sizeof(void*) == 8u ? 80u : 60u)"));
     assert!(h.contains("#include \"../host/api.h\""));
     let files = generate_abi_files().expect("abi");
     assert_eq!(files[0].content, h);
     let rt = &files[1].content;
     assert!(rt.contains(&format!(
-        "#define NVE_RUNTIME_SCHEMA_HASH 0x{:016X}ULL",
-        nve_abi::NVE_RUNTIME_SCHEMA_HASH
+        "#define NV_RUNTIME_SCHEMA_HASH 0x{:016X}ULL",
+        nativeview_abi::NV_RUNTIME_SCHEMA_HASH
     )));
-    assert!(!rt.contains("NveTableCommand"));
-    assert!(rt.contains("offsetof(NveSceneView, rows) == 72u"));
-    assert!(rt.contains("offsetof(NveSceneView, tables) == (sizeof(void*) == 8u ? 120u : 96u)"));
+    assert!(!rt.contains("NvTableCommand"));
+    assert!(rt.contains("offsetof(NvSceneView, rows) == 72u"));
+    assert!(rt.contains("offsetof(NvSceneView, tables) == (sizeof(void*) == 8u ? 120u : 96u)"));
 }
 
 /// The validation message `t` must be rejected with, or the unexpected outcome.
@@ -155,7 +155,7 @@ fn try_table_error(t: &TableDesc) -> Result<String, String> {
 fn table_specs_are_validated_before_any_host_sees_them() {
     let table_error = |t: &TableDesc| try_table_error(t).expect("validation error");
     static OK: TableDesc = table(
-        "nve.test",
+        "nv.test",
         &[0, 0, 0],
         &[
             field("title", FieldKind::Str, 0, 0, 64),
@@ -167,74 +167,74 @@ fn table_specs_are_validated_before_any_host_sees_them() {
     assert!(
         files[0]
             .content
-            .contains("NVE_TABLE_TEST_TITLE = { 0u, 0u, 32u, NVE_FIELD_STR, NVE_OPT_REQUIRED, 0xFFu, 0xFFu, 0u }")
+            .contains("NV_TABLE_TEST_TITLE = { 0u, 0u, 32u, NV_FIELD_STR, NV_OPT_REQUIRED, 0xFFu, 0xFFu, 0u }")
     );
     assert!(
         files[0]
             .content
-            .contains("NVE_TABLE_TEST_FLAG = { 2u, 31u, 1u, NVE_FIELD_BOOL, NVE_OPT_REQUIRED, 0xFFu, 0xFFu, 0u }")
+            .contains("NV_TABLE_TEST_FLAG = { 2u, 31u, 1u, NV_FIELD_BOOL, NV_OPT_REQUIRED, 0xFFu, 0xFFu, 0u }")
     );
 
     static STR_PAST_END: TableDesc = table(
-        "nve.test",
+        "nv.test",
         &[0, 0, 0],
         &[field("s", FieldKind::Str, 2, 0, 64)],
     );
     assert!(table_error(&STR_PAST_END).contains("field `s` does not fit its row"));
     static BITS_PAST_WORD: TableDesc = table(
-        "nve.test",
+        "nv.test",
         &[0, 0, 0],
         &[field("b", FieldKind::U32, 0, 30, 4)],
     );
     assert!(table_error(&BITS_PAST_WORD).contains("field `b` does not fit its row"));
     static ZERO_BITS: TableDesc = table(
-        "nve.test",
+        "nv.test",
         &[0, 0, 0],
         &[field("z", FieldKind::Enum, 0, 0, 0)],
     );
     assert!(table_error(&ZERO_BITS).contains("field `z`"));
     static SHIFTED_STR: TableDesc = table(
-        "nve.test",
+        "nv.test",
         &[0, 0, 0],
         &[field("s", FieldKind::Str, 0, 8, 64)],
     );
     assert!(table_error(&SHIFTED_STR).contains("field `s`"));
-    let mut wrong_key = table("nve.test", &[0, 0, 0], &[]);
-    wrong_key.key = nve_hash::Key64::of("nve.other");
+    let mut wrong_key = table("nv.test", &[0, 0, 0], &[]);
+    wrong_key.key = nativeview_hash::Key64::of("nv.other");
     assert!(table_error(&wrong_key).contains("key is not `xxh64(name)`"));
-    let mut bad_effects = table("nve.test", &[0, 0, 0], &[]);
+    let mut bad_effects = table("nv.test", &[0, 0, 0], &[]);
     bad_effects.word_effects = &[0];
     assert!(table_error(&bad_effects).contains("word count"));
     assert!(
         matches!(generate_table_files(&[&OK, &OK]), Err(CodegenError::Validation(m)) if m.contains("duplicate"))
     );
 
-    let dart_mod = nve_codegen::generate_dart_module_table_file(
-        "NveTestTables",
-        "nveTestTables",
+    let dart_mod = nativeview_codegen::generate_dart_module_table_file(
+        "NvTestTables",
+        "nvTestTables",
         &[&OK],
         &[],
         &[],
-        "packages/modules/test/dart/lib/src/nve_test_tables.generated.dart".into(),
+        "packages/modules/test/dart/lib/src/nv_test_tables.generated.dart".into(),
     )
     .expect("dart per-module tables");
     assert_eq!(
         dart_mod.relative_path,
-        "packages/modules/test/dart/lib/src/nve_test_tables.generated.dart"
+        "packages/modules/test/dart/lib/src/nv_test_tables.generated.dart"
     );
     assert!(!dart_mod.content.contains('\r'));
     assert!(dart_mod.content.ends_with('\n'));
-    assert!(dart_mod.content.contains("import 'package:nve_host/nve_host.dart' show FieldKind, FieldSpec, Key64, NveTableInfo, OptEncoding;"));
-    assert!(dart_mod.content.contains("final List<NveTableInfo> nveTestTables ="));
-    assert!(dart_mod.content.contains("abstract final class NveTestTables {"));
+    assert!(dart_mod.content.contains("import 'package:nativeview_host/nativeview_host.dart' show FieldKind, FieldSpec, Key64, NvTableInfo, OptEncoding;"));
+    assert!(dart_mod.content.contains("final List<NvTableInfo> nvTestTables ="));
+    assert!(dart_mod.content.contains("abstract final class NvTestTables {"));
     assert!(dart_mod.content.contains("abstract final class TestTable {"));
-    assert!(!dart_mod.content.contains("final class NveTableInfo {"));
+    assert!(!dart_mod.content.contains("final class NvTableInfo {"));
 }
 
 #[test]
 fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
-    use nve_codegen::abi::top_layer_vectors::F;
-    use nve_codegen::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
+    use nativeview_codegen::abi::top_layer_vectors::F;
+    use nativeview_codegen::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
     assert_eq!(F(50.0).c(), "50.0f");
     assert_eq!(F(f32::NAN).java(), "Float.NaN");
     assert_eq!(F(f32::NEG_INFINITY).swift(), "-Float.infinity");
@@ -243,17 +243,17 @@ fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
     let case = |name: &'static str| PressVector {
         name,
         tree: 0,
-        overlays: vec![nve_abi::NveOverlayItem { node_id: nve_abi::NodeId::new(3, 0), width: 1.0, height: 1.0, backdrop_color: 0xFF00_0000, ..Default::default() }],
+        overlays: vec![nativeview_abi::NvOverlayItem { node_id: nativeview_abi::NodeId::new(3, 0), width: 1.0, height: 1.0, backdrop_color: 0xFF00_0000, ..Default::default() }],
         x: f32::NAN,
         y: 0.0,
-        hit: nve_abi::NodeId::NULL,
-        topmost_modal: nve_abi::NodeId::NULL,
+        hit: nativeview_abi::NodeId::NULL,
+        topmost_modal: nativeview_abi::NodeId::NULL,
         outcome: "LightDismiss".into(),
         modal_barrier: false,
-        until: nve_abi::NodeId::new(3, 0),
-        dismissed: vec![nve_abi::NodeId::new(3, 0)],
+        until: nativeview_abi::NodeId::new(3, 0),
+        dismissed: vec![nativeview_abi::NodeId::new(3, 0)],
     };
-    let ok = TopLayerVectors { trees: vec![vec![(nve_abi::NodeId::new(1, 0), nve_abi::NodeId::NULL), (nve_abi::NodeId::new(3, 0), nve_abi::NodeId::new(1, 0))]], press: vec![case("outside")], close_keys: vec![("Escape", true)] };
+    let ok = TopLayerVectors { trees: vec![vec![(nativeview_abi::NodeId::new(1, 0), nativeview_abi::NodeId::NULL), (nativeview_abi::NodeId::new(3, 0), nativeview_abi::NodeId::new(1, 0))]], press: vec![case("outside")], close_keys: vec![("Escape", true)] };
     let files = generate_top_layer_vector_files(&ok).expect("renders");
     assert_eq!(files.len(), 5);
     assert!(files.iter().all(|f| f.relative_path.contains("top_layer_vectors.generated.") || f.relative_path.ends_with("TopLayerVectors.generated.swift") || f.relative_path.ends_with("generated/TopLayerVectors.java")));
@@ -269,20 +269,20 @@ fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
 
 #[test]
 fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
-    use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-    use nve_codegen::direct_specs::{
+    use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+    use nativeview_codegen::direct_specs::{
         discover_direct_specs, discover_module_layouts_in, ModuleLeaf,
     };
-    use nve_codegen::generate_policy_files;
+    use nativeview_codegen::generate_policy_files;
 
-    let root = std::env::temp_dir().join(format!("nve_direct_spec_java_pkg_{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("nv_direct_spec_java_pkg_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let spec_src = "\
-        #[nve_hybrid_macros::nve_hybrid_spec(namespace = \"linking\")]\n\
+        #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"linking\")]\n\
         pub mod ffi {\n\
-            #[nve_hybrid_module(name = \"Linking\", binding = \"direct\", impl = \"host\", interface_id = 0x2010)]\n\
+            #[nv_hybrid_module(name = \"Linking\", binding = \"direct\", impl = \"host\", interface_id = 0x2010)]\n\
             pub trait LinkingSpec {\n\
-                fn ping(&self) -> Result<bool, NveModStatus>;\n\
+                fn ping(&self) -> Result<bool, NvModStatus>;\n\
             }\n\
         }\n\
         pub use ffi::*;\n";
@@ -292,24 +292,24 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     std::fs::write(mod_dir.join("src/spec.rs"), spec_src).expect("spec");
     std::fs::write(
         mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nve-linking\"\n\n[package.metadata.nve]\nswift_target = \"NveLinkingApple\"\njava_package = \"dev.nve.linking\"\n",
+        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewLinkingApple\"\njava_package = \"io.github.nativeview.linking\"\n",
     )
     .expect("manifest");
 
     let specs = discover_direct_specs(&root).expect("discover with java_package");
     assert_eq!(specs.len(), 1);
-    assert_eq!(specs[0].java_package.as_deref(), Some("dev.nve.linking"));
-    assert_eq!(specs[0].layout().java_package.as_deref(), Some("dev.nve.linking"));
+    assert_eq!(specs[0].java_package.as_deref(), Some("io.github.nativeview.linking"));
+    assert_eq!(specs[0].layout().java_package.as_deref(), Some("io.github.nativeview.linking"));
     assert_eq!(
         specs[0].leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
-        "packages/modules/linking/android/src/main/java/dev/nve/linking/generated"
+        "packages/modules/linking/android/src/main/java/io/github/nativeview/linking/generated"
     );
     assert_eq!(
         specs[0].leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
         specs[0].layout().leaf_dir(ModuleLeaf::JavaGenerated).unwrap()
     );
 
-    nve_abi::nve_policy! {
+    nativeview_abi::nv_policy! {
         /// Direct-spec Java policy.
         pub policy LINK_JAVA = "link-java" in PolicyHome::Module("linking"), consumers [
             PolicyConsumer { lang: PolicyLang::Java, path: "packages/modules/linking/android/src/main/java/" },
@@ -323,14 +323,14 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     assert_eq!(files.len(), 1);
     assert_eq!(
         files[0].relative_path,
-        "packages/modules/linking/android/src/main/java/dev/nve/linking/generated/NveLinkJavaPolicy.java"
+        "packages/modules/linking/android/src/main/java/io/github/nativeview/linking/generated/NvLinkJavaPolicy.java"
     );
-    assert!(files[0].content.contains("package dev.nve.linking.generated;\n"));
+    assert!(files[0].content.contains("package io.github.nativeview.linking.generated;\n"));
 
-    // Omitting `java_package` must fail closed instead of falling back to `dev.nve.host.generated`.
+    // Omitting `java_package` must fail closed instead of falling back to `io.github.nativeview.host.generated`.
     std::fs::write(
         mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nve-linking\"\n\n[package.metadata.nve]\nswift_target = \"NveLinkingApple\"\n",
+        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewLinkingApple\"\n",
     )
     .expect("manifest without java_package");
     let specs_no_pkg = discover_direct_specs(&root).expect("discover without java_package");
@@ -345,7 +345,7 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     // Invalid `java_package` must fail validation during discovery.
     std::fs::write(
         mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nve-linking\"\n\n[package.metadata.nve]\nswift_target = \"NveLinkingApple\"\njava_package = \"dev.nve..bad\"\n",
+        "[package]\nname = \"nativeview-linking\"\n\n[package.metadata.nativeview]\nswift_target = \"NativeViewLinkingApple\"\njava_package = \"io.github.nativeview..bad\"\n",
     )
     .expect("manifest with invalid java_package");
     let bad_err = discover_direct_specs(&root).expect_err("invalid java_package").to_string();

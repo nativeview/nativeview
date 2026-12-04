@@ -1,7 +1,7 @@
 //! Dynamic iOS `.framework` XCFramework and Android NDK `.so` native library builders shared by
-//! component packages (`rn-pkg`, `nitro-ui-pkg`) and checked-in host kits (`nve build --kit`).
+//! component packages (`rn-pkg`, `nitro-ui-pkg`) and checked-in host kits (`nv build --kit`).
 //!
-//! Every iOS Rust `cdylib` (`NveRuntime.xcframework` in kits, `<Mod>Core.xcframework` in components)
+//! Every iOS Rust `cdylib` (`NvRuntime.xcframework` in kits, `<Mod>Core.xcframework` in components)
 //! is packaged as a dynamic `.framework` with `@rpath/<Name>.framework/<Name>` install name so
 //! Mach-O two-level namespaces and `dlopen(RTLD_LOCAL)` isolate each crate cleanly across apps.
 
@@ -11,8 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::NveManifest;
-use nve_codegen::{
+use nativeview_cli::manifest::NvManifest;
+use nativeview_codegen::{
     IosFrameworkPlistMeta, emit_ios_framework_info_plist, ios_core_framework_name,
 };
 
@@ -30,7 +30,7 @@ use crate::build::host_cache::{
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
-    NveSdkRoot,
+    NvSdkRoot,
 };
 
 pub(super) const IOS_DEVICE_RUST_TARGET: &str = "aarch64-apple-ios";
@@ -60,7 +60,7 @@ fn sanitize_min_ios(min_ios: &str) -> String {
 /// `IPHONEOS_DEPLOYMENT_TARGET` values across `rn-pkg` (`15.1`) and `nitro-ui-pkg` (`16.0`).
 pub(super) fn ios_xcf_target_dir(target_dir: &Path, min_ios: &str) -> PathBuf {
     target_dir
-        .join("nve-hosts")
+        .join("nv-hosts")
         .join(format!("xcf-target-ios-{}", sanitize_min_ios(min_ios)))
 }
 
@@ -72,7 +72,7 @@ pub(super) fn ios_xcf_staging_dir(
     min_ios: &str,
 ) -> PathBuf {
     target_dir
-        .join("nve-hosts")
+        .join("nv-hosts")
         .join("xcf-staging")
         .join(format!("{framework_name}_ios{}", sanitize_min_ios(min_ios)))
 }
@@ -380,7 +380,7 @@ pub(super) fn android_host_cache_dir(
     let profile = if release { "release" } else { "debug" };
     let key = modules_cache_key(modules);
     target_dir
-        .join("nve-hosts")
+        .join("nv-hosts")
         .join(format!("android-{}-{profile}-{key}", abi.jni_dir()))
 }
 
@@ -412,20 +412,20 @@ pub(super) fn android_cmake_configure_args(
     args.push(format!("-DANDROID_ABI={}", abi.jni_dir()));
     args.push(format!("-DANDROID_PLATFORM=android-{min_sdk}"));
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
-    args.push("-DNVE_SKIP_CODEGEN=ON".to_owned());
-    args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
-    args.push(format!("-DNVE_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
-    args.push(format!("-DNVE_MODULES={}", modules.join(";")));
+    args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
+    args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    args.push(format!("-DNV_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
+    args.push(format!("-DNV_MODULES={}", modules.join(";")));
     args
 }
 
 /// Builds ONLY the thin component crate's native libraries: `<Mod>Core.xcframework` (dynamic iOS
-/// `.framework`) and `lib<crate>.so` (Android). Shared `NveRuntime.xcframework` and
-/// `libnve_android_shell.so` live in `@nve/react-native` / `@nve/nitro-ui`.
+/// `.framework`) and `lib<crate>.so` (Android). Shared `NvRuntime.xcframework` and
+/// `libnv_android_shell.so` live in `@nativeview/react-native` / `@nativeview/nitro-ui`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_component_mobile_native_libs(
     app: &AppContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     ctx: &ExportContext,
     out_dir: &Path,
     release: bool,
@@ -447,7 +447,7 @@ pub(super) fn build_component_mobile_native_libs(
             target_dir: &xcf_target_dir,
             workspace_root: &app.workspace_root,
         };
-        let bundle_id = format!("dev.nve.export.{}", ctx.ios_module_name.replace('_', "-"));
+        let bundle_id = format!("io.github.nativeview.export.{}", ctx.ios_module_name.replace('_', "-"));
         let xcf_out = out_dir.join("ios").join(format!("{framework_name}.xcframework"));
         build_ios_dynamic_xcframework(
             &krate,
@@ -535,7 +535,7 @@ fn android_cargo_env(ndk: &Path, abi: AndroidAbi, min_sdk: u32) -> Result<BTreeM
 
 fn build_component_android_so(
     app: &AppContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     ctx: &ExportContext,
     out_dir: &Path,
     release: bool,
@@ -575,10 +575,10 @@ fn build_component_android_so(
     Ok(dst)
 }
 
-/// Builds `libnve_android_shell.so` + `libnve_image.so` for one Android ABI into a host kit.
+/// Builds `libnv_android_shell.so` + `libnativeview_image.so` for one Android ABI into a host kit.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_kit_android_shell_so(
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     kit_dir: &Path,
     min_sdk: u32,
@@ -588,7 +588,7 @@ pub(super) fn build_kit_android_shell_so(
     abi: AndroidAbi,
 ) -> Result<PathBuf, String> {
     let env_map = android_cargo_env(ndk, abi, min_sdk)?;
-    println!("==> Building nve-runtime + nve-image + libnve_android_shell.so for Android {}...", abi.jni_dir());
+    println!("==> Building nativeview-runtime + nativeview-image + libnv_android_shell.so for Android {}...", abi.jni_dir());
     let rt_lib = build_artifact(&android_runtime_spec_for_target(
         sdk_root.path(), target_dir, abi.rust_triple(), release, env_map.clone(),
     ))?;
@@ -605,25 +605,25 @@ pub(super) fn build_kit_android_shell_so(
         &source_dir, &build_dir, ndk, abi, min_sdk, release, modules, &rt_lib, &image_so, use_ninja,
     );
     run_checked("cmake", &cfg_args)?;
-    let bld_args = cmake_build_args(&build_dir, "nve_android_shell", release, false);
+    let bld_args = cmake_build_args(&build_dir, "nv_android_shell", release, false);
     run_checked("cmake", &bld_args)?;
 
-    let shell_so = locate_cmake_shell_binary(&build_dir, "libnve_android_shell", release, ".so")
+    let shell_so = locate_cmake_shell_binary(&build_dir, "libnv_android_shell", release, ".so")
         .ok_or_else(|| {
-            format!("built Android shell library libnve_android_shell.so not found under '{}'", build_dir.display())
+            format!("built Android shell library libnv_android_shell.so not found under '{}'", build_dir.display())
         })?;
     let jni_dir = kit_dir.join("android/src/main/jniLibs").join(abi.jni_dir());
     stage_kit_android_jni_libs(&shell_so, &image_so, &jni_dir)
 }
 
-/// Copies `libnve_android_shell.so` and `libnve_image.so` into `<kit>/android/src/main/jniLibs/<abi>/`.
+/// Copies `libnv_android_shell.so` and `libnativeview_image.so` into `<kit>/android/src/main/jniLibs/<abi>/`.
 pub(super) fn stage_kit_android_jni_libs(
     shell_so: &Path,
     image_so: &Path,
     jni_abi_dir: &Path,
 ) -> Result<PathBuf, String> {
-    let shell_dst = jni_abi_dir.join("libnve_android_shell.so");
+    let shell_dst = jni_abi_dir.join("libnv_android_shell.so");
     copy_file_ensuring_parent(shell_so, &shell_dst)?;
-    copy_file_ensuring_parent(image_so, &jni_abi_dir.join("libnve_image.so"))?;
+    copy_file_ensuring_parent(image_so, &jni_abi_dir.join("libnativeview_image.so"))?;
     Ok(shell_dst)
 }

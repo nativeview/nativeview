@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use nve_rpc::{validate_cbor, CborCodec, CborLimits, RpcCodec, Tag64};
+use nativeview_rpc::{validate_cbor, CborCodec, CborLimits, RpcCodec, Tag64};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ fn sample_issues(count: usize) -> Vec<IssueSummary> {
 
 fn bench_cbor_vs_json(c: &mut Criterion) {
     let codec = CborCodec::default();
-    let mut group = c.benchmark_group("nve_rpc_codec");
+    let mut group = c.benchmark_group("nv_rpc_codec");
 
     for count in [1usize, 50, 500] {
         let issues = sample_issues(count);

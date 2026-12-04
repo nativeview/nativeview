@@ -1,6 +1,6 @@
 //! `Interaction`, `Accessibility`, and `DebugId` sparse tables.
 
-use nve_store::{NveTable, Res, Str, WordEnum};
+use nativeview_store::{NvTable, Res, Str, WordEnum};
 
 pub use crate::interaction::CursorKind;
 
@@ -26,12 +26,12 @@ pub enum PointerEvents {
 }
 
 /// Interactive subscriptions, pointer cursor, focusability, capture policy, and pseudo-state style rules.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.interaction",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.interaction",
     storage = "sparse",
     flags = "publish",
-    events = nve_abi::InteractionEvent
+    events = nativeview_abi::InteractionEvent
 )]
 pub struct Interaction {
     #[effect(paint)]
@@ -398,8 +398,8 @@ impl AriaHasPopup {
 }
 
 /// Cross-platform accessibility semantics (WAI-ARIA + Apple/Android/GTK/Flutter).
-#[derive(NveTable)]
-#[nve_table(name = "nve.accessibility", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.accessibility", storage = "sparse", flags = "publish")]
 pub struct Accessibility {
     /// Drives semantic tag / native role realization (`None` = default container role).
     #[effect(semantics, realize)]
@@ -461,8 +461,8 @@ const _: () = {
 
 /// Element identity & test automation handles (`testID`, DOM `id`, `slot`).
 /// Kept separate from `Accessibility` so test-tagged nodes do not materialize a full a11y row.
-#[derive(NveTable)]
-#[nve_table(name = "nve.debug_id", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.debug_id", storage = "sparse", flags = "publish")]
 pub struct DebugId {
     #[effect(semantics)]
     pub test_id: Str,
@@ -475,7 +475,7 @@ pub struct DebugId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeStore, NveTable};
+    use nativeview_store::{ChangeSet, NodeStore, NvTable};
 
     #[test]
     fn interaction_zero_word_capability_flags_round_trip() {

@@ -12,14 +12,14 @@ use super::parsers::{
 };
 
 const HOST_GRADLE_ARTIFACTS: &[&str] = &[
-    "dev.nve:compose-kit",
-    "dev.nve:nve-compose-kit",
-    "dev.nve:android-shell",
+    "io.github.nativeview:compose-kit",
+    "io.github.nativeview:nv-compose-kit",
+    "io.github.nativeview:android-shell",
 ];
 
 const HOST_GRADLE_SUBPROJECTS: &[&str] = &[
     "compose-kit",
-    "nve-compose-kit",
+    "nv-compose-kit",
     "android-shell",
 ];
 
@@ -94,16 +94,16 @@ fn is_gradle_dep_context(before: &str) -> bool {
     }
 }
 
-fn classify_dev_nve_artifact(
+fn classify_dev_nv_artifact(
     artifact: &str,
     known_module_artifacts: &BTreeSet<String>,
 ) -> Option<String> {
-    let coord = format!("dev.nve:{artifact}");
+    let coord = format!("io.github.nativeview:{artifact}");
     if HOST_GRADLE_ARTIFACTS.contains(&coord.as_str()) {
         return Some(coord);
     }
     if known_module_artifacts.contains(artifact)
-        || artifact.starts_with("nve-module-")
+        || artifact.starts_with("nativeview-module-")
         || artifact.starts_with("module-")
     {
         return Some(format!("packages/modules/{coord}"));
@@ -147,7 +147,7 @@ fn classify_gradle_subproject(
         || segs.iter().any(|&s| {
             known_module_artifacts.contains(s)
                 || known_module_caps.contains(s)
-                || s.starts_with("nve-module-")
+                || s.starts_with("nativeview-module-")
                 || s.starts_with("module-")
         });
     if is_module {
@@ -174,7 +174,7 @@ fn push_unique(
 }
 
 /// Scans Kotlin (`.gradle.kts`) and Groovy (`.gradle`) build/settings scripts for host/module
-/// coordinates, named-arg `group = "dev.nve", name = "..."`, `project(":...")`, and path refs.
+/// coordinates, named-arg `group = "io.github.nativeview", name = "..."`, `project(":...")`, and path refs.
 pub fn extract_gradle_refs(
     manifest: &str,
     raw: &str,
@@ -190,10 +190,10 @@ pub fn extract_gradle_refs(
     for (line, val, offset) in quoted_strings(&stripped, true) {
         let before = stripped[..offset].trim_end();
         if is_gradle_dep_context(before)
-            && let Some(rest) = val.strip_prefix("dev.nve:")
+            && let Some(rest) = val.strip_prefix("io.github.nativeview:")
         {
             let artifact = rest.split(':').next().unwrap_or(rest);
-            if let Some(target) = classify_dev_nve_artifact(artifact, known_module_artifacts) {
+            if let Some(target) = classify_dev_nv_artifact(artifact, known_module_artifacts) {
                 push_unique(&mut out, &mut seen, raw, line, target);
                 continue;
             }
@@ -203,7 +203,7 @@ pub fn extract_gradle_refs(
         }
     }
 
-    // 2. Named-arg dependencies (`group = "dev.nve", name = "..."` / Groovy `group: 'dev.nve', name: '...'`).
+    // 2. Named-arg dependencies (`group = "io.github.nativeview", name = "..."` / Groovy `group: 'io.github.nativeview', name: '...'`).
     let bytes = stripped.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
@@ -238,11 +238,11 @@ pub fn extract_gradle_refs(
                 } else {
                     rest.split('\n').next().unwrap_or("")
                 };
-                if slice.contains("dev.nve")
-                    && named_arg_value(slice, "group").as_deref() == Some("dev.nve")
+                if slice.contains("io.github.nativeview")
+                    && named_arg_value(slice, "group").as_deref() == Some("io.github.nativeview")
                     && let Some(artifact) = named_arg_value(slice, "name")
                     && let Some(target) =
-                        classify_dev_nve_artifact(&artifact, known_module_artifacts)
+                        classify_dev_nv_artifact(&artifact, known_module_artifacts)
                 {
                     let line = line_of_offset(&stripped, start);
                     push_unique(&mut out, &mut seen, raw, line, target);

@@ -12,13 +12,13 @@ import {
   LayoutTable,
   LengthUnit,
   NO_VAL_WORD,
-  NVE_INTERACTION_EVENT,
-  NVE_LAYOUT_EVENT,
-  NVE_LAYOUT_RECT_LAYOUT,
-  NVE_NODE_ROW_FLAG_LIVE,
-  NVE_NODE_ROW_LAYOUT,
-  NVE_PRIMARY_SLOT_NONE,
-  NVE_SCROLL_EVENT,
+  NV_INTERACTION_EVENT,
+  NV_LAYOUT_EVENT,
+  NV_LAYOUT_RECT_LAYOUT,
+  NV_NODE_ROW_FLAG_LIVE,
+  NV_NODE_ROW_LAYOUT,
+  NV_PRIMARY_SLOT_NONE,
+  NV_SCROLL_EVENT,
   OptEncoding,
   SceneReader,
   ScrollTable,
@@ -216,14 +216,14 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
   const CAP = 5; // 0 = null, 1 = root, 2 = child, 3 = grandchild, 4 = cyclic test
   const nodeId = (idx: number, gen = 1): number => ((gen << 24) | idx) >>> 0;
 
-  const rows = new DataView(new ArrayBuffer(CAP * NVE_NODE_ROW_LAYOUT.size));
+  const rows = new DataView(new ArrayBuffer(CAP * NV_NODE_ROW_LAYOUT.size));
   const setNode = (idx: number, mask: number, parent: number, gen = 1): void => {
-    const b = idx * NVE_NODE_ROW_LAYOUT.size;
+    const b = idx * NV_NODE_ROW_LAYOUT.size;
     rows.setUint32(b, mask, true);
-    rows.setUint32(b + NVE_NODE_ROW_LAYOUT.parent, parent, true);
-    rows.setUint8(b + NVE_NODE_ROW_LAYOUT.generation, gen);
-    rows.setUint8(b + NVE_NODE_ROW_LAYOUT.primarySlot, NVE_PRIMARY_SLOT_NONE);
-    rows.setUint8(b + NVE_NODE_ROW_LAYOUT.flags, NVE_NODE_ROW_FLAG_LIVE);
+    rows.setUint32(b + NV_NODE_ROW_LAYOUT.parent, parent, true);
+    rows.setUint8(b + NV_NODE_ROW_LAYOUT.generation, gen);
+    rows.setUint8(b + NV_NODE_ROW_LAYOUT.primarySlot, NV_PRIMARY_SLOT_NONE);
+    rows.setUint8(b + NV_NODE_ROW_LAYOUT.flags, NV_NODE_ROW_FLAG_LIVE);
   };
   setNode(1, (1 << TYPO_SLOT) | (1 << INTER_SLOT), 0);
   setNode(2, 1 << TYPO_SLOT, nodeId(1));
@@ -248,7 +248,7 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
 
   // Interaction row 0 (node 1): subscribed to PRESS | KEY_DOWN
   const interRow = [...InteractionTable.defaults];
-  interRow[InteractionTable.eventsWord] = (1 << NVE_INTERACTION_EVENT.PRESS) | (1 << NVE_INTERACTION_EVENT.KEY_DOWN);
+  interRow[InteractionTable.eventsWord] = (1 << NV_INTERACTION_EVENT.PRESS) | (1 << NV_INTERACTION_EVENT.KEY_DOWN);
   const interTable = TableReader.sparse({
     key: InteractionTable.key,
     slot: INTER_SLOT,
@@ -264,7 +264,7 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
     frameId: new Key64(1, 0),
     nodeCapacity: CAP,
     rows,
-    rects: new DataView(new ArrayBuffer(CAP * NVE_LAYOUT_RECT_LAYOUT.size)),
+    rects: new DataView(new ArrayBuffer(CAP * NV_LAYOUT_RECT_LAYOUT.size)),
     textSlab: new Uint8Array(0),
     childrenSlab: empty,
     dirtyIndices: empty,
@@ -293,16 +293,16 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
   assert.equal(scene.inheritedRow(typoTable, 0, TypographyTable.fields.color), -1);
 
   // Per-table EventSet checks
-  assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, NVE_INTERACTION_EVENT.PRESS), true);
-  assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, NVE_INTERACTION_EVENT.KEY_DOWN), true);
-  assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, NVE_INTERACTION_EVENT.WHEEL), false);
+  assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, NV_INTERACTION_EVENT.PRESS), true);
+  assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, NV_INTERACTION_EVENT.KEY_DOWN), true);
+  assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, NV_INTERACTION_EVENT.WHEEL), false);
   assert.equal(scene.hasEvent(interTable, 1, InteractionTable.eventsWord, 32), false);
-  assert.equal(scene.hasEvent(interTable, 2, InteractionTable.eventsWord, NVE_INTERACTION_EVENT.PRESS), false);
+  assert.equal(scene.hasEvent(interTable, 2, InteractionTable.eventsWord, NV_INTERACTION_EVENT.PRESS), false);
   assert.equal(scene.eventMask(typoTable, 1, TypographyTable.eventsWord), 0);
   assert.equal(LayoutTable.eventsWord, 0);
   assert.equal(ScrollTable.eventsWord, 0);
-  assert.equal(NVE_LAYOUT_EVENT.LAYOUT, 0);
-  assert.equal(NVE_SCROLL_EVENT.SCROLL, 0);
+  assert.equal(NV_LAYOUT_EVENT.LAYOUT, 0);
+  assert.equal(NV_SCROLL_EVENT.SCROLL, 0);
 });
 
 test('FieldSpec 8-arg validation hardening', () => {

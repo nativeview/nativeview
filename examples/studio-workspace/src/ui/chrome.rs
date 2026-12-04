@@ -1,16 +1,16 @@
 //! Responsive navigation chrome for **Aether Studio Workspace**:
 //! - Mobile portrait compact top bar + collapsible navigation drawer (`SizeClass::Compact`)
 //! - Desktop fixed left sidebar (`SizeClass::Medium` / `SizeClass::Expanded`)
-//! - Synchronized `nve-router` Back/Forward route bar with `nve-clipboard` deep-link URL copy
+//! - Synchronized `nativeview-router` Back/Forward route bar with `nativeview-clipboard` deep-link URL copy
 //!
 //! Subscriptions stay at the leaves: the pane shells read only the style; the tab list reads
 //! `nav` + `counts`, the Studio toggle `chrome`, and the route bar `route`, so typing, scrolling,
 //! creating content, or toggling the panel never re-renders an unrelated pane.
 
-use nve_dioxus::prelude::*;
-use nve_dioxus::use_direct_host;
-use nve_router::Routable;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::use_direct_host;
+use nativeview_router::Routable;
+use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
@@ -98,7 +98,7 @@ fn NavTab(
     active: bool,
     padding: u32,
 ) -> Element {
-    nve_dioxus::render_probe::record_render("NavTab");
+    nativeview_dioxus::render_probe::record_render("NavTab");
     let store = use_studio();
     let s = use_studio_style();
     let bvar = if active {
@@ -112,15 +112,15 @@ fn NavTab(
             test_id: "{test_id}",
             accessibility_role: "tab",
             aria_selected: if active { "true" } else { "false" },
-            nve_style: row_between()
+            nv_style: row_between()
                 .height_px(28.0)
                 .padding_x(padding as f32)
                 .bg(s.control_bg(active))
                 .radius(s.m.button_radius as f32)
                 .outline(s.control(active)),
             onpress: move |_| store.update(|st| st.select_view(view)),
-            text { nve_style: text_style(s.control_fg(active), 11.0), "{label}" }
-            Badge { label: count, variant: bvar, nve_style: Some(badge_style) }
+            text { nv_style: text_style(s.control_fg(active), 11.0), "{label}" }
+            Badge { label: count, variant: bvar, nv_style: Some(badge_style) }
         }
     }
 }
@@ -128,7 +128,7 @@ fn NavTab(
 /// The view tabs with their badge counts: the only chrome part subscribed to `counts`.
 #[component]
 fn NavTabList(padding: u32) -> Element {
-    nve_dioxus::render_probe::record_render("NavTabList");
+    nativeview_dioxus::render_probe::record_render("NavTabList");
     let store = use_studio();
     let active_view = store.nav.read().active_view;
     let items = nav_items(&store.counts.read().counts);
@@ -150,7 +150,7 @@ fn NavTabList(padding: u32) -> Element {
 /// Mobile portrait top bar plus its collapsible navigation drawer.
 #[component]
 pub(crate) fn MobileChrome() -> Element {
-    nve_dioxus::render_probe::record_render("MobileChrome");
+    nativeview_dioxus::render_probe::record_render("MobileChrome");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -172,30 +172,30 @@ pub(crate) fn MobileChrome() -> Element {
     rsx! {
         view {
             test_id: "mobile-top-bar",
-            nve_style: row_between()
+            nv_style: row_between()
                 .height_px(42.0)
                 .padding_x(10.0)
                 .bg(s.t.surface.base)
                 .outline(s.panel()),
             view {
-                nve_style: row_center(8.0),
+                nv_style: row_center(8.0),
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("mobile-toggle-nav".into()),
-                    nve_style: Some(pill(52.0, Some(nav_open))),
+                    nv_style: Some(pill(52.0, Some(nav_open))),
                     on_press: move |_| store.update(|st| st.toggle_mobile_nav()),
                     "{mnav_lbl}"
                 }
-                text { nve_style: text_style(s.t.text.link, 13.0), "AETHER" }
+                text { nv_style: text_style(s.t.text.link, 13.0), "AETHER" }
             }
             view {
-                nve_style: row_center(6.0),
+                nv_style: row_center(6.0),
                 Button {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: Some("btn-new-task".into()),
-                    nve_style: Some(pill(58.0, None)),
+                    nv_style: Some(pill(58.0, None)),
                     on_press: move |_| {
                         store.update(|st| st.create_new_task());
                         let services = store.services();
@@ -207,7 +207,7 @@ pub(crate) fn MobileChrome() -> Element {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("btn-toggle-studio".into()),
-                    nve_style: Some(pill(72.0, Some(studio_open))),
+                    nv_style: Some(pill(72.0, Some(studio_open))),
                     on_press: move |_| store.update(|st| st.toggle_studio_panel()),
                     "{mstudio_lbl}"
                 }
@@ -220,7 +220,7 @@ pub(crate) fn MobileChrome() -> Element {
                 test_id: Some("mobile-nav-drawer".into()),
                 padding: Some(8.0),
                 gap: Some(5.0),
-                nve_style: Some(
+                nv_style: Some(
                     TypedStyle::new()
                         .width_pct(100.0)
                         .flex_shrink(0.0)
@@ -236,7 +236,7 @@ pub(crate) fn MobileChrome() -> Element {
 /// The sidebar's docked-Studio toggle: the only sidebar part subscribed to `chrome`.
 #[component]
 fn StudioPanelToggle() -> Element {
-    nve_dioxus::render_probe::record_render("StudioPanelToggle");
+    nativeview_dioxus::render_probe::record_render("StudioPanelToggle");
     let store = use_studio();
     let s = use_studio_style();
     let studio_open = store.chrome.read().panel_open;
@@ -250,18 +250,18 @@ fn StudioPanelToggle() -> Element {
     rsx! {
         pressable {
             test_id: "btn-toggle-studio",
-            nve_style: row_between()
+            nv_style: row_between()
                 .height_px(30.0)
                 .padding_x(9.0)
                 .bg(s.control_bg(studio_open))
                 .radius(s.m.button_radius as f32)
                 .outline(s.control(studio_open)),
             onpress: move |_| store.update(|st| st.toggle_studio_panel()),
-            text { nve_style: text_style(s.t.text.primary, 11.0), "NVE Studio" }
+            text { nv_style: text_style(s.t.text.primary, 11.0), "NV Studio" }
             Badge {
                 label: studio_badge_text.to_string(),
                 variant: studio_badge_variant,
-                nve_style: Some(studio_badge_style),
+                nv_style: Some(studio_badge_style),
             }
         }
     }
@@ -270,7 +270,7 @@ fn StudioPanelToggle() -> Element {
 /// Desktop fixed left sidebar (style-only shell around the subscribed leaves).
 #[component]
 pub(crate) fn DesktopSidebar() -> Element {
-    nve_dioxus::render_probe::record_render("DesktopSidebar");
+    nativeview_dioxus::render_probe::record_render("DesktopSidebar");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -290,7 +290,7 @@ pub(crate) fn DesktopSidebar() -> Element {
     rsx! {
         view {
             test_id: "desktop-sidebar",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_px(172.0)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
@@ -304,14 +304,14 @@ pub(crate) fn DesktopSidebar() -> Element {
                 variant: CardVariant::Subtle,
                 padding: Some(8.0),
                 gap: Some(2.0),
-                nve_style: Some(s.card_surface(8, 2, s.t.surface.sunken, s.m.button_radius)),
-                text { nve_style: text_style(s.t.text.link, 15.0), "AETHER" }
-                text { nve_style: text_style(s.t.text.tertiary, 10.0), "LOCAL-FIRST | NVE" }
+                nv_style: Some(s.card_surface(8, 2, s.t.surface.sunken, s.m.button_radius)),
+                text { nv_style: text_style(s.t.text.link, 15.0), "AETHER" }
+                text { nv_style: text_style(s.t.text.tertiary, 10.0), "LOCAL-FIRST | NV" }
             }
 
             view {
                 accessibility_role: "tablist",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_shrink(0.0)
                     .flex_col()
@@ -320,12 +320,12 @@ pub(crate) fn DesktopSidebar() -> Element {
                 NavTabList { padding: 9 }
             }
 
-            view { nve_style: TypedStyle::new().width_pct(100.0).flex_1() }
+            view { nv_style: TypedStyle::new().width_pct(100.0).flex_1() }
 
             Separator {}
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_shrink(0.0)
                     .flex_col()
@@ -335,7 +335,7 @@ pub(crate) fn DesktopSidebar() -> Element {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: Some("btn-new-task".into()),
-                    nve_style: Some(new_task_style),
+                    nv_style: Some(new_task_style),
                     on_press: move |_| {
                         store.update(|st| st.create_new_task());
                         let services = store.services();
@@ -349,10 +349,10 @@ pub(crate) fn DesktopSidebar() -> Element {
     }
 }
 
-/// `nve-router` Back/Forward bar with the current path and a deep-link copy button.
+/// `nativeview-router` Back/Forward bar with the current path and a deep-link copy button.
 #[component]
 pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
-    nve_dioxus::render_probe::record_render("RouteNavBar");
+    nativeview_dioxus::render_probe::record_render("RouteNavBar");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -382,7 +382,7 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
     rsx! {
         view {
             test_id: "route-nav-bar",
-            nve_style: row_center(4.0)
+            nv_style: row_center(4.0)
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .padding_xy(6.0, 3.0)
@@ -394,7 +394,7 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
                 size: ButtonSize::Sm,
                 test_id: Some("nav-back".into()),
                 accessibility_label: Some("Navigate back".into()),
-                nve_style: Some(step_style(can_back)),
+                nv_style: Some(step_style(can_back)),
                 on_press: move |_| store.update(|st| {
                     let _ = st.navigate_back();
                 }),
@@ -405,7 +405,7 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
                 size: ButtonSize::Sm,
                 test_id: Some("nav-forward".into()),
                 accessibility_label: Some("Navigate forward".into()),
-                nve_style: Some(step_style(can_forward)),
+                nv_style: Some(step_style(can_forward)),
                 on_press: move |_| store.update(|st| {
                     let _ = st.navigate_forward();
                 }),
@@ -413,7 +413,7 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
             }
             text {
                 test_id: "route-current-path",
-                nve_style: text_style(s.t.text.secondary, 10.0).flex_1(),
+                nv_style: text_style(s.t.text.secondary, 10.0).flex_1(),
                 "{route_bar_text}"
             }
             Button {
@@ -421,7 +421,7 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
                 size: ButtonSize::Sm,
                 test_id: Some("btn-copy-route-url".into()),
                 accessibility_label: Some("Copy deep-link route URL".into()),
-                nve_style: Some(copy_url_style),
+                nv_style: Some(copy_url_style),
                 on_press: move |_| {
                     let services = store.services();
                     let ok = store.update(|st| {

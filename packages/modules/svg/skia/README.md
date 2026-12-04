@@ -1,6 +1,6 @@
-# `nve-svg-skia`
+# `nativeview-svg-skia`
 
-Thin Skia (`nve-backend-skia`) leaf adapter drawing `nve-svg` `Svg` nodes as native Skia paths.
+Thin Skia (`nativeview-backend-skia`) leaf adapter drawing `nativeview-svg` `Svg` nodes as native Skia paths.
 
 ## Role & API
 
@@ -10,7 +10,7 @@ Thin Skia (`nve-backend-skia`) leaf adapter drawing `nve-svg` `Svg` nodes as nat
 
 ## Invariants
 
-- Leaf backend adapter only; `nve-backend-skia` carries zero SVG code.
+- Leaf backend adapter only; `nativeview-backend-skia` carries zero SVG code.
 - Draws only through the Skia API: no CPU rasterizer, no bitmap cache, no texture upload; zoom and HiDPI changes replay vectors.
 - A cache hit verifies the canonical picture words, so a 64-bit `content_hash` collision never serves another picture.
 - Handles empty and degenerate pictures (zero viewBox, non-finite coordinates) without drawing or panicking.
@@ -18,5 +18,5 @@ Thin Skia (`nve-backend-skia`) leaf adapter drawing `nve-svg` `Svg` nodes as nat
 ## Verification
 
 ```bash
-cargo test -p nve-svg-skia
+cargo test -p nativeview-svg-skia
 ```

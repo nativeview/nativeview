@@ -5,7 +5,7 @@
 use std::fmt;
 
 pub use crate::surface::SafeAreaInsets;
-pub use nve_tables::keyboard::{
+pub use nativeview_tables::keyboard::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
     KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
@@ -19,7 +19,7 @@ pub(crate) fn f32_changed(old: f32, new: f32) -> bool {
     }
 }
 
-/// Operating system running the active NVE host.
+/// Operating system running the active NV host.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PlatformOs {
@@ -140,7 +140,7 @@ impl PlatformOs {
     }
 }
 
-/// Physical device form factor running the active NVE surface.
+/// Physical device form factor running the active NV surface.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DeviceFormFactor {
@@ -291,7 +291,7 @@ pub enum PointerKind {
     Gaze = 5,
 }
 
-pub use nve_abi::ColorScheme;
+pub use nativeview_abi::ColorScheme;
 
 /// Visual spacing/control density preference.
 #[repr(u8)]

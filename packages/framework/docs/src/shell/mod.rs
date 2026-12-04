@@ -12,9 +12,9 @@ pub use search_modal::SearchModal;
 pub use sidebar::{DocsSidebar, route_test_id_slug};
 pub use toc::{DocsToc, DocsTocMobile};
 
-use nve_abi::EdgeInsets;
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_abi::EdgeInsets;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_is_apple_platform, use_shortcut, ModFlags, PhysicalKeyCode, Separator, ShortcutProvider,
     ShortcutSpec, ThemeProvider,
 };
@@ -57,7 +57,7 @@ pub fn DocsShell() -> Element {
     let snap = state.read();
     let ui_theme = snap.theme();
     let (trait_scale, is_scoped) =
-        nve_dioxus::traits::use_trait_with_source::<nve_dioxus::traits::TextScale>();
+        nativeview_dioxus::traits::use_trait_with_source::<nativeview_dioxus::traits::TextScale>();
     let theme = if is_scoped {
         ui_theme.apply_scoped_text_scale(trait_scale)
     } else {
@@ -101,7 +101,7 @@ pub fn DocsShell() -> Element {
                 view {
                     test_id: "docs-root",
                     accessibility_label: "{site_title}",
-                    nve_table: crate::render::html_data_attrs(vec![
+                    nv_table: crate::render::html_data_attrs(vec![
                         ("theme".to_owned(), color_scheme_attr.to_owned()),
                         ("theme-mode".to_owned(), theme_mode_attr.to_owned()),
                         ("route".to_owned(), active_route.clone()),
@@ -111,7 +111,7 @@ pub fn DocsShell() -> Element {
                         ("copied-seq".to_owned(), copied_code_seq),
                         ("search-index-source".to_owned(), search_source.to_owned()),
                     ]),
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .height_pct(100.0)
                         .flex_col()
@@ -120,12 +120,12 @@ pub fn DocsShell() -> Element {
 
                     // Sticky top navbar + single hairline separator (zero 4-sided border hacks)
                 DocsNavbar {}
-                Separator { nve_style: Some(TypedStyle::new().flex_shrink(0.0)) }
+                Separator { nv_style: Some(TypedStyle::new().flex_shrink(0.0)) }
 
                 // Body row: Full-bleed custom page OR 3-column Fumadocs layout
                 view {
                     test_id: "docs-body",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                         .width_pct(100.0)
@@ -137,7 +137,7 @@ pub fn DocsShell() -> Element {
                             key: "custom-{active_route}",
                             test_id: "docs-custom-scroll",
                             accessibility_role: "main",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_shrink(1.0)
                                 .width_pct(100.0)
@@ -154,7 +154,7 @@ pub fn DocsShell() -> Element {
                         scrollview {
                             test_id: "docs-main-scroll",
                             accessibility_role: "main",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_shrink(1.0)
                                 .min_width_px(0.0)
@@ -163,7 +163,7 @@ pub fn DocsShell() -> Element {
                                 .bg(theme.surface.canvas),
                             view {
                                 test_id: "docs-article-container",
-                                nve_style: article_container_style,
+                                nv_style: article_container_style,
 
                                 if page_toc_enabled {
                                     DocsTocMobile {}
@@ -175,13 +175,13 @@ pub fn DocsShell() -> Element {
                                     Breadcrumbs {}
                                     view {
                                         test_id: "docs-empty-page",
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .padding(24.0)
                                             .border(1.0, theme.border.default)
                                             .radius(10.0)
                                             .bg(theme.surface.base),
                                         text {
-                                            nve_style: TypedStyle::new().font_size(theme.typography.docs_body.size).color(theme.text.secondary),
+                                            nv_style: TypedStyle::new().font_size(theme.typography.docs_body.size).color(theme.text.secondary),
                                             "No documentation pages found for this route."
                                         }
                                     }
@@ -197,7 +197,7 @@ pub fn DocsShell() -> Element {
                     }
                 }
 
-                // Mobile slide-over drawer backed by `nve_ui::Sheet` (top-layer `<dialog>`)
+                // Mobile slide-over drawer backed by `nativeview_ui::Sheet` (top-layer `<dialog>`)
                 DocsSidebar { mobile_overlay: true }
 
                 // Global ⌘K search dialog

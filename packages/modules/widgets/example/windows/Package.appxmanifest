@@ -8,14 +8,14 @@
   IgnorableNamespaces="uap uap3 com rescap">
 
   <Identity
-    Name="dev.nve.widgets-demo"
-    Publisher="CN=NVE Dev"
+    Name="io.github.nativeview.widgets-demo"
+    Publisher="CN=NV Dev"
     Version="0.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>NVE Widgets Demo</DisplayName>
-    <PublisherDisplayName>NVE</PublisherDisplayName>
+    <DisplayName>NV Widgets Demo</DisplayName>
+    <PublisherDisplayName>NV</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -28,10 +28,10 @@
   </Resources>
 
   <Applications>
-    <Application Id="NveWidgetsDemo" Executable="nve_widgets_demo_windows.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="NvWidgetsDemo" Executable="nv_widgets_demo_windows.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="NVE Widgets Demo"
-        Description="Cross-platform NVE Widgets powered by Rust Dioxus + Adaptive Cards 1.5"
+        DisplayName="NV Widgets Demo"
+        Description="Cross-platform NV Widgets powered by Rust Dioxus + Adaptive Cards 1.5"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
@@ -39,14 +39,14 @@
       <Extensions>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer Executable="nve_widgets_demo_windows.exe" Arguments="-RegisterProcessAsComServer" DisplayName="NVE Widgets Demo Provider">
-              <com:Class Id="8E42B917-5C60-4A43-9F6A-18E8F43C2001" DisplayName="NveWidgetsDemoProvider" />
+            <com:ExeServer Executable="nv_widgets_demo_windows.exe" Arguments="-RegisterProcessAsComServer" DisplayName="NV Widgets Demo Provider">
+              <com:Class Id="8E42B917-5C60-4A43-9F6A-18E8F43C2001" DisplayName="NvWidgetsDemoProvider" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>
 
         <uap3:Extension Category="windows.appExtension">
-          <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="NVE Widgets" Id="NveWidgetsDemoExt" PublicFolder="Public">
+          <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="NV Widgets" Id="NvWidgetsDemoExt" PublicFolder="Public">
             <uap3:Properties>
               <WidgetProvider>
                 <ProviderIcons>
@@ -56,7 +56,7 @@
                   <CreateInstance ClassId="8E42B917-5C60-4A43-9F6A-18E8F43C2001" />
                 </Activation>
                 <Definitions>
-                  <Definition Id="todos" DisplayName="NVE Tasks" Description="Interactive Dioxus task checklist" AllowMultiple="true">
+                  <Definition Id="todos" DisplayName="NV Tasks" Description="Interactive Dioxus task checklist" AllowMultiple="true">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>
@@ -64,27 +64,27 @@
                     </Capabilities>
                     <ThemeResources>
                       <Icons><Icon Path="Assets\StoreLogo.png" /></Icons>
-                      <Screenshots><Screenshot Path="Assets\StoreLogo.png" DisplayAltText="NVE Tasks" /></Screenshots>
+                      <Screenshots><Screenshot Path="Assets\StoreLogo.png" DisplayAltText="NV Tasks" /></Screenshots>
                     </ThemeResources>
                   </Definition>
-                  <Definition Id="focus" DisplayName="NVE Deep Focus" Description="Live focus countdown timer" AllowMultiple="true">
+                  <Definition Id="focus" DisplayName="NV Deep Focus" Description="Live focus countdown timer" AllowMultiple="true">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>
                     </Capabilities>
                     <ThemeResources>
                       <Icons><Icon Path="Assets\StoreLogo.png" /></Icons>
-                      <Screenshots><Screenshot Path="Assets\StoreLogo.png" DisplayAltText="NVE Deep Focus" /></Screenshots>
+                      <Screenshots><Screenshot Path="Assets\StoreLogo.png" DisplayAltText="NV Deep Focus" /></Screenshots>
                     </ThemeResources>
                   </Definition>
-                  <Definition Id="status" DisplayName="NVE Status" Description="System CPU and battery gauges" AllowMultiple="true">
+                  <Definition Id="status" DisplayName="NV Status" Description="System CPU and battery gauges" AllowMultiple="true">
                     <Capabilities>
                       <Capability><Size Name="small" /></Capability>
                       <Capability><Size Name="medium" /></Capability>
                     </Capabilities>
                     <ThemeResources>
                       <Icons><Icon Path="Assets\StoreLogo.png" /></Icons>
-                      <Screenshots><Screenshot Path="Assets\StoreLogo.png" DisplayAltText="NVE Status" /></Screenshots>
+                      <Screenshots><Screenshot Path="Assets\StoreLogo.png" DisplayAltText="NV Status" /></Screenshots>
                     </ThemeResources>
                   </Definition>
                 </Definitions>

@@ -1,4 +1,4 @@
-//! Shared host-shell build cache (`<target_dir>/nve-hosts/<shell>-<profile>-<modules_key>/`)
+//! Shared host-shell build cache (`<target_dir>/nv-hosts/<shell>-<profile>-<modules_key>/`)
 //! with zero recursive Cargo invocations from CMake.
 
 use std::collections::BTreeMap;
@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::cargo_env::{
-    build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
+    build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
 };
 
-/// Host shell runtime used by `nve build` / `nve run`.
+/// Host shell runtime used by `nv build` / `nv run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostShell {
     Macos,
@@ -72,10 +72,10 @@ impl HostShell {
     /// CMake executable target name for desktop CMake-built shells.
     pub(crate) const fn cmake_target_name(self) -> Option<&'static str> {
         match self {
-            Self::Macos => Some("nve_macos_shell"),
-            Self::Gtk => Some("nve_gtk_shell"),
-            Self::Qt => Some("nve_qt_shell"),
-            Self::Windows => Some("nve_windows_shell"),
+            Self::Macos => Some("nv_macos_shell"),
+            Self::Gtk => Some("nv_gtk_shell"),
+            Self::Qt => Some("nv_qt_shell"),
+            Self::Windows => Some("nv_windows_shell"),
             Self::Skia | Self::View | Self::Compose => None,
         }
     }
@@ -97,7 +97,7 @@ pub(crate) fn modules_cache_key(modules: &[String]) -> String {
     }
 }
 
-/// Shared host CMake build directory: `<target_dir>/nve-hosts/<shell>-<profile>-<modules_key>/`.
+/// Shared host CMake build directory: `<target_dir>/nv-hosts/<shell>-<profile>-<modules_key>/`.
 pub(crate) fn host_cache_dir(
     target_dir: &Path,
     shell: HostShell,
@@ -107,7 +107,7 @@ pub(crate) fn host_cache_dir(
     let profile = if release { "release" } else { "debug" };
     let key = modules_cache_key(modules);
     target_dir
-        .join("nve-hosts")
+        .join("nv-hosts")
         .join(format!("{}-{profile}-{key}", shell.as_str()))
 }
 
@@ -151,18 +151,18 @@ pub(crate) fn cmake_configure_args(
         args.push("Ninja".to_owned());
     }
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
-    args.push("-DNVE_SKIP_CODEGEN=ON".to_owned());
-    args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
-    args.push("-DNVE_HOST_SANITIZE=OFF".to_owned());
-    args.push(format!("-DNVE_MODULES={}", modules.join(";")));
+    args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
+    args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    args.push("-DNV_HOST_SANITIZE=OFF".to_owned());
+    args.push(format!("-DNV_MODULES={}", modules.join(";")));
     if is_macos_host {
         push_apple_clang_pins(&mut args);
     }
     if shell == HostShell::Windows
         && let Some((dll, implib)) = win_a11y
     {
-        args.push(format!("-DNVE_A11Y_WIN_PREBUILT_DLL={}", dll.display()));
-        args.push(format!("-DNVE_A11Y_WIN_PREBUILT_IMPLIB={}", implib.display()));
+        args.push(format!("-DNV_A11Y_WIN_PREBUILT_DLL={}", dll.display()));
+        args.push(format!("-DNV_A11Y_WIN_PREBUILT_IMPLIB={}", implib.display()));
     }
     args
 }
@@ -286,9 +286,9 @@ pub(crate) fn prebuild_runtime_spec(
     BuildArtifactSpec {
         manifest_path: Some(sdk_root.join("Cargo.toml")),
         working_dir: sdk_root.to_path_buf(),
-        package: "nve-runtime".to_owned(),
+        package: "nativeview-runtime".to_owned(),
         package_id: String::new(),
-        artifact_name: "nve_runtime".to_owned(),
+        artifact_name: "nv_runtime".to_owned(),
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: None,
@@ -310,9 +310,9 @@ pub(crate) fn prebuild_win_a11y_spec(
     BuildArtifactSpec {
         manifest_path: Some(sdk_root.join("Cargo.toml")),
         working_dir: sdk_root.to_path_buf(),
-        package: "nve-accessibility-windows".to_owned(),
+        package: "nativeview-accessibility-windows".to_owned(),
         package_id: String::new(),
-        artifact_name: "nve_accessibility_windows".to_owned(),
+        artifact_name: "nativeview_accessibility_windows".to_owned(),
         kind: ArtifactKind::Cdylib,
         crate_type_override: Some("cdylib"),
         target_triple: None,
@@ -342,15 +342,15 @@ pub(crate) fn select_windows_implib(
         }
     }
     let disk_order = if is_msvc {
-        ["nve_accessibility_windows.dll.lib", "libnve_accessibility_windows.dll.a"]
+        ["nativeview_accessibility_windows.dll.lib", "libnativeview_accessibility_windows.dll.a"]
     } else {
-        ["libnve_accessibility_windows.dll.a", "nve_accessibility_windows.dll.lib"]
+        ["libnativeview_accessibility_windows.dll.a", "nativeview_accessibility_windows.dll.lib"]
     };
     disk_order.into_iter().map(|n| dll_dir.join(n)).find(|p| p.is_file())
 }
 
-fn prebuild_nve_runtime(
-    sdk_root: &NveSdkRoot,
+fn prebuild_nv_runtime(
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     release: bool,
 ) -> Result<PathBuf, String> {
@@ -364,7 +364,7 @@ fn prebuild_nve_runtime(
 }
 
 fn prebuild_windows_a11y(
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     release: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
@@ -373,7 +373,7 @@ fn prebuild_windows_a11y(
     let dir = dll.parent().unwrap_or(target_dir);
     let implib = select_windows_implib(&siblings, dir, cfg!(target_env = "msvc")).ok_or_else(|| {
         format!(
-            "built '{}' but neither nve_accessibility_windows.dll.lib nor libnve_accessibility_windows.dll.a was found in '{}'",
+            "built '{}' but neither nativeview_accessibility_windows.dll.lib nor libnativeview_accessibility_windows.dll.a was found in '{}'",
             dll.display(),
             dir.display()
         )
@@ -382,18 +382,18 @@ fn prebuild_windows_a11y(
 }
 
 fn build_skia_shell(
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     release: bool,
 ) -> Result<BuiltHostShell, String> {
     let sdk = sdk_root.path();
-    println!("==> Building host shell 'nve-skia-shell'...");
+    println!("==> Building host shell 'nativeview-skia-shell'...");
     let binary_path = build_artifact(&BuildArtifactSpec {
         manifest_path: Some(sdk.join("Cargo.toml")),
         working_dir: sdk.to_path_buf(),
-        package: "nve-skia-shell".to_owned(),
+        package: "nativeview-skia-shell".to_owned(),
         package_id: String::new(),
-        artifact_name: "nve-skia-shell".to_owned(),
+        artifact_name: "nativeview-skia-shell".to_owned(),
         kind: ArtifactKind::Bin,
         crate_type_override: None,
         target_triple: None,
@@ -411,7 +411,7 @@ fn build_skia_shell(
 /// Ensures the requested host shell binary is built in the shared cache (zero recursive Cargo
 /// from CMake).
 pub(crate) fn ensure_host_shell(
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
     shell: HostShell,
     release: bool,
@@ -436,11 +436,11 @@ pub(crate) fn ensure_host_shell(
     println!("==> Ensuring generated ABI headers...");
     crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
 
-    // 2. Prebuild libnve_runtime staticlib (and Windows a11y DLL when building windows-shell).
-    println!("==> Prebuilding nve-runtime staticlib...");
-    let runtime_lib = prebuild_nve_runtime(sdk_root, target_dir, release)?;
+    // 2. Prebuild libnv_runtime staticlib (and Windows a11y DLL when building windows-shell).
+    println!("==> Prebuilding nativeview-runtime staticlib...");
+    let runtime_lib = prebuild_nv_runtime(sdk_root, target_dir, release)?;
     let win_a11y = if shell == HostShell::Windows {
-        println!("==> Prebuilding nve-accessibility-windows cdylib...");
+        println!("==> Prebuilding nativeview-accessibility-windows cdylib...");
         Some(prebuild_windows_a11y(sdk_root, target_dir, release)?)
     } else {
         None

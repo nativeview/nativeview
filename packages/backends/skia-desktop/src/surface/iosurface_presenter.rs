@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::ptr;
 use std::time::Instant;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 use crate::macos_objc::{
     cls, msg_id0, msg_void0, msg_void_bool, msg_void_id, objc_msgSend, sel, with_autorelease_pool,
     Id, Sel,
@@ -450,10 +450,10 @@ impl Drop for IoSurfacePresenter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::ColorRgba;
-    use nve_backend_skia::gpu::SkiaCanvasRenderer;
-    use nve_backend_skia::retained::CompositorScene;
-    use nve_backend_skia::FramePaintLayers;
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::gpu::SkiaCanvasRenderer;
+    use nativeview_backend_skia::retained::CompositorScene;
+    use nativeview_backend_skia::FramePaintLayers;
 
     #[test]
     fn iosurface_odd_width_stride_render_resize_and_drop() {

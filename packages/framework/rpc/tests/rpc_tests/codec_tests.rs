@@ -1,12 +1,12 @@
 //! CBOR schema evolution, adversarial CBOR DoS validation, bounded form decoding, and
-//! `CountingAlloc` zero-allocation hot-path tests for `nve-rpc`.
+//! `CountingAlloc` zero-allocation hot-path tests for `nativeview-rpc`.
 
-use nve_rpc::{
+use nativeview_rpc::{
     decode_form_urlencoded_limited, format_invalidate_header_into, validate_cbor, CacheTag,
     CborCodec, CborLimits, CodecError, FieldErrors, FormDecode, FormPairs, RpcCodec, Tag64,
     TagSink, DEFAULT_MAX_FORM_FIELDS,
 };
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
 use crate::{IssueV1, IssueV2};
 

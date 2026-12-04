@@ -1,8 +1,8 @@
 /// Native `dart:ffi` hybrid vtable typedefs, chunked bump arena, and owned-bytes helpers shared
-/// by every `nve-codegen` generated Dart hybrid client.
+/// by every `nativeview-codegen` generated Dart hybrid client.
 ///
 /// Zero external package dependencies (uses libc `calloc` / `free` directly via `dart:ffi`).
-/// Pure-Dart web-safe types live in `package:nve_host/nve_host.dart`.
+/// Pure-Dart web-safe types live in `package:nativeview_host/nativeview_host.dart`.
 library;
 
 import 'dart:async';
@@ -11,8 +11,8 @@ import 'dart:typed_data';
 
 import 'bin_codec.dart';
 import 'direct_hybrid.dart';
-import 'generated/nve_abi_const.generated.dart';
-import 'generated/nve_abi_ffi.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
+import 'generated/nv_abi_ffi.generated.dart';
 import 'hybrid_runtime.dart';
 import 'key64.dart';
 import 'native_heap.dart';
@@ -29,7 +29,7 @@ final class HybridOwnedBytes extends ffi.Struct {
   external int cap;
 }
 
-/// Dart signature matching [NveGetInterfaceNative] (`nve_get_interface`).
+/// Dart signature matching [NvGetInterfaceNative] (`nv_get_interface`).
 typedef HybridGetInterfaceDart = ffi.Pointer<ffi.Void> Function(int interfaceId);
 
 /// Native signature of a hybrid vtable `create()` function.
@@ -56,14 +56,14 @@ typedef HybridFreeBytesDart = void Function(HybridOwnedBytes buf);
 /// Native signature of a hybrid view vtable `set_props_direct(handle, entries, count)` function.
 typedef HybridSetPropsDirectNative = ffi.Int32 Function(
   ffi.Pointer<ffi.Void> handle,
-  ffi.Pointer<NveMapEntry> entries,
+  ffi.Pointer<NvMapEntry> entries,
   ffi.Uint32 count,
 );
 
 /// Dart signature of a hybrid view vtable `set_props_direct(handle, entries, count)` function.
 typedef HybridSetPropsDirectDart = int Function(
   ffi.Pointer<ffi.Void> handle,
-  ffi.Pointer<NveMapEntry> entries,
+  ffi.Pointer<NvMapEntry> entries,
   int count,
 );
 
@@ -71,7 +71,7 @@ typedef HybridSetPropsDirectDart = int Function(
 ///
 /// Use [HybridArena.using] so every slab is deterministically released even when an encoding or
 /// native call throws. Earlier chunks never move until [dispose], so interior pointers inside
-/// `NveValue` trees and `NveMapEntry[]` slices remain stable for the entire call.
+/// `NvValue` trees and `NvMapEntry[]` slices remain stable for the entire call.
 final class HybridArena {
   HybridArena({int initialChunkBytes = 4096}) : _chunkSize = _validateInitialChunk(initialChunkBytes);
 
@@ -172,7 +172,7 @@ final class HybridArena {
   /// Encodes [value] as strict UTF-8 directly into this arena (zero intermediate list) and writes
   /// the resulting slice into [target]. Throws [BinCodecException] (`invalidUtf8`) on a lone
   /// UTF-16 surrogate.
-  void writeStrSlice(NveStrSlice target, String value) {
+  void writeStrSlice(NvStrSlice target, String value) {
     _ensureLive();
     if (value.isEmpty) {
       target
@@ -193,7 +193,7 @@ final class HybridArena {
   }
 
   /// Copies pre-validated UTF-8 [utf8Bytes] into this arena and writes the slice into [target].
-  void writeUtf8BytesSlice(NveStrSlice target, List<int> utf8Bytes) {
+  void writeUtf8BytesSlice(NvStrSlice target, List<int> utf8Bytes) {
     _ensureLive();
     if (utf8Bytes.isEmpty) {
       target
@@ -209,7 +209,7 @@ final class HybridArena {
   }
 
   /// Copies raw [bytes] into this arena and writes the slice into [target].
-  void writeBytesSlice(NveBufferSlice target, List<int> bytes) {
+  void writeBytesSlice(NvBufferSlice target, List<int> bytes) {
     _ensureLive();
     if (bytes.isEmpty) {
       target
@@ -224,26 +224,26 @@ final class HybridArena {
       ..len = bytes.length;
   }
 
-  /// Returns a borrowed [NveStrSlice] containing strict UTF-8 bytes of [value].
+  /// Returns a borrowed [NvStrSlice] containing strict UTF-8 bytes of [value].
   /// An empty string returns a zero-initialized struct without allocating a native slab.
-  NveStrSlice strSlice(String value) {
+  NvStrSlice strSlice(String value) {
     _ensureLive();
     if (value.isEmpty) {
-      return ffi.Struct.create<NveStrSlice>();
+      return ffi.Struct.create<NvStrSlice>();
     }
-    final slot = allocStruct<NveStrSlice>(ffi.sizeOf<NveStrSlice>());
+    final slot = allocStruct<NvStrSlice>(ffi.sizeOf<NvStrSlice>());
     writeStrSlice(slot.ref, value);
     return slot.ref;
   }
 
-  /// Returns a borrowed [NveBufferSlice] containing a copy of [bytes].
+  /// Returns a borrowed [NvBufferSlice] containing a copy of [bytes].
   /// An empty list returns a zero-initialized struct without allocating a native slab.
-  NveBufferSlice bufferSlice(List<int> bytes) {
+  NvBufferSlice bufferSlice(List<int> bytes) {
     _ensureLive();
     if (bytes.isEmpty) {
-      return ffi.Struct.create<NveBufferSlice>();
+      return ffi.Struct.create<NvBufferSlice>();
     }
-    final slot = allocStruct<NveBufferSlice>(ffi.sizeOf<NveBufferSlice>());
+    final slot = allocStruct<NvBufferSlice>(ffi.sizeOf<NvBufferSlice>());
     writeBytesSlice(slot.ref, bytes);
     return slot.ref;
   }
@@ -279,18 +279,18 @@ Uint8List checkedNativeBytes(ffi.Pointer<ffi.Uint8> ptr, int len) {
   return ptr.asTypedList(len);
 }
 
-/// Resolves [interfaceId] via `nve_get_interface` from [library], throwing [HybridException] if
+/// Resolves [interfaceId] via `nv_get_interface` from [library], throwing [HybridException] if
 /// the interface is absent.
 ffi.Pointer<ffi.Void> hybridResolveInterface(
   ffi.DynamicLibrary library,
   int interfaceId,
   String name,
 ) {
-  final getIface = library.lookupFunction<NveGetInterfaceNative, HybridGetInterfaceDart>('nve_get_interface');
+  final getIface = library.lookupFunction<NvGetInterfaceNative, HybridGetInterfaceDart>('nv_get_interface');
   final raw = getIface(interfaceId);
   if (raw == ffi.nullptr) {
     final hex = interfaceId.toRadixString(16).toUpperCase().padLeft(8, '0');
-    throw HybridException(HybridStatus.err, 'NVE hybrid interface $name (0x$hex) not found');
+    throw HybridException(HybridStatus.err, 'NV hybrid interface $name (0x$hex) not found');
   }
   return raw;
 }
@@ -306,14 +306,14 @@ void hybridVerifyVtable({
   if (actualAbiVersion != expectedAbiVersion) {
     throw HybridException(
       HybridStatus.schemaMismatch,
-      'NVE hybrid ABI version mismatch for $name: expected $expectedAbiVersion, got $actualAbiVersion',
+      'NV hybrid ABI version mismatch for $name: expected $expectedAbiVersion, got $actualAbiVersion',
     );
   }
   final actualSchema = Key64.fromInt(rawSchemaHash);
   if (expectedSchemaHash != actualSchema) {
     throw HybridException(
       HybridStatus.schemaMismatch,
-      'NVE hybrid schema hash mismatch for $name: expected $expectedSchemaHash, got $actualSchema',
+      'NV hybrid schema hash mismatch for $name: expected $expectedSchemaHash, got $actualSchema',
     );
   }
 }
@@ -351,7 +351,7 @@ Uint8List hybridTakeBytes(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
   }
 }
 
-/// Validates and copies a peer-owned `NveBinValue` buffer into a [DynamicValue] and always frees [raw].
+/// Validates and copies a peer-owned `NvBinValue` buffer into a [DynamicValue] and always frees [raw].
 DynamicValue hybridTakeDynamicValue(HybridOwnedBytes raw, HybridFreeBytesDart freeBytes) {
   try {
     final view = checkedNativeBytes(raw.ptr, raw.len);
@@ -363,7 +363,7 @@ DynamicValue hybridTakeDynamicValue(HybridOwnedBytes raw, HybridFreeBytesDart fr
   }
 }
 
-/// Decodes a peer-owned `NveBinValue` buffer straight out of native memory (zero whole-buffer
+/// Decodes a peer-owned `NvBinValue` buffer straight out of native memory (zero whole-buffer
 /// copy), enforces [BinReader.requireDone], and always frees [raw].
 ///
 /// **Lifetime contract:** The [BinReader] passed to [decode] borrows [raw]'s native memory, which
@@ -389,15 +389,15 @@ T hybridDecodeOwned<T>(
   }
 }
 
-/// Dart signature matching [NveBytesSinkNative].
-typedef NveBytesSinkDart = void Function(
+/// Dart signature matching [NvBytesSinkNative].
+typedef NvBytesSinkDart = void Function(
   ffi.Pointer<ffi.Void> userCtx,
   ffi.Pointer<ffi.Uint8> ptr,
   int len,
 );
 
-/// Dart signature matching [NveAsyncBytesDoneNative].
-typedef NveAsyncBytesDoneDart = void Function(
+/// Dart signature matching [NvAsyncBytesDoneNative].
+typedef NvAsyncBytesDoneDart = void Function(
   ffi.Pointer<ffi.Void> userCtx,
   int requestId,
   int status,
@@ -405,25 +405,25 @@ typedef NveAsyncBytesDoneDart = void Function(
   int len,
 );
 
-/// Dart signature matching [NveDirectRegisterOpsNative].
-typedef NveDirectRegisterOpsDart = int Function(
+/// Dart signature matching [NvDirectRegisterOpsNative].
+typedef NvDirectRegisterOpsDart = int Function(
   int interfaceId,
   int schemaHash,
   ffi.Pointer<ffi.Void> ops,
   int opsSize,
 );
 
-/// Dart signature matching [NveDirectUnregisterOpsNative].
-typedef NveDirectUnregisterOpsDart = int Function(
+/// Dart signature matching [NvDirectUnregisterOpsNative].
+typedef NvDirectUnregisterOpsDart = int Function(
   int interfaceId,
   int schemaHash,
   ffi.Pointer<ffi.Void> ops,
 );
 
-/// Dart signature matching [NveDirectEventSinkNative].
-typedef NveDirectEventSinkDart = int Function(
+/// Dart signature matching [NvDirectEventSinkNative].
+typedef NvDirectEventSinkDart = int Function(
   ffi.Pointer<ffi.Void> sinkCtx,
-  NveSurfaceToken target,
+  NvSurfaceToken target,
   int serviceId,
   int eventId,
   int flags,
@@ -431,14 +431,14 @@ typedef NveDirectEventSinkDart = int Function(
   int len,
 );
 
-/// Native/Dart signatures for `nve_abi`'s thread-safe async copy bridge symbols exported by
+/// Native/Dart signatures for `nativeview_abi`'s thread-safe async copy bridge symbols exported by
 /// `export_<snake>_direct!` on async Rust modules.
 typedef DirectAsyncCopyCreateNative = ffi.Pointer<ffi.Void> Function(
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> listener,
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>> listener,
   ffi.Pointer<ffi.Void> listenerCtx,
 );
 typedef DirectAsyncCopyCreateDart = ffi.Pointer<ffi.Void> Function(
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> listener,
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>> listener,
   ffi.Pointer<ffi.Void> listenerCtx,
 );
 typedef DirectAsyncCopyAfterStartNative = ffi.Uint8 Function(
@@ -470,11 +470,11 @@ void _dispatchSyncBytesSink(
   sink?._onBytes(ptr, len);
 }
 
-final ffi.NativeCallable<NveBytesSinkNative> _sharedSyncBytesSinkCallable =
-    ffi.NativeCallable<NveBytesSinkNative>.isolateLocal(_dispatchSyncBytesSink)
+final ffi.NativeCallable<NvBytesSinkNative> _sharedSyncBytesSinkCallable =
+    ffi.NativeCallable<NvBytesSinkNative>.isolateLocal(_dispatchSyncBytesSink)
       ..keepIsolateAlive = false;
 
-/// Synchronous `NveBytesSink` collector backed by a single hoisted isolate-local
+/// Synchronous `NvBytesSink` collector backed by a single hoisted isolate-local
 /// `NativeCallable.isolateLocal` trampoline (zero per-call JIT allocation).
 ///
 /// Pass both [nativeFunction] and [context] to C, and always release via [close] in a `finally`
@@ -502,7 +502,7 @@ final class DirectBytesSink {
   bool _closed = false;
   Uint8List _bytes = Uint8List(0);
 
-  ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> get nativeFunction =>
+  ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>> get nativeFunction =>
       _sharedSyncBytesSinkCallable.nativeFunction;
 
   ffi.Pointer<ffi.Void> get context => ffi.Pointer<ffi.Void>.fromAddress(_id);
@@ -547,8 +547,8 @@ final class DirectBytesSink {
   }
 }
 
-/// Thread-safe asynchronous direct-FFI completion bridge backed by `nve_abi::direct_async_copy_*`
-/// and `NativeCallable<NveAsyncBytesDoneNative>.listener`.
+/// Thread-safe asynchronous direct-FFI completion bridge backed by `nativeview_abi::direct_async_copy_*`
+/// and `NativeCallable<NvAsyncBytesDoneNative>.listener`.
 ///
 /// Copies borrowed `(ptr, len)` bytes synchronously on whichever OS thread invokes `on_done`
 /// before returning to Rust, then decodes and frees the owned copy on the Dart isolate (zero UAF).
@@ -565,7 +565,7 @@ final class DirectAsyncBridge {
       create: library.lookupFunction<DirectAsyncCopyCreateNative, DirectAsyncCopyCreateDart>(
         '${cPrefix}_async_copy_create',
       ),
-      trampoline: library.lookup<ffi.NativeFunction<NveAsyncBytesDoneNative>>(
+      trampoline: library.lookup<ffi.NativeFunction<NvAsyncBytesDoneNative>>(
         '${cPrefix}_async_copy_trampoline',
       ),
       afterStart: library.lookupFunction<DirectAsyncCopyAfterStartNative, DirectAsyncCopyAfterStartDart>(
@@ -578,21 +578,21 @@ final class DirectAsyncBridge {
   }
 
   final DirectAsyncCopyCreateDart create;
-  final ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> trampoline;
+  final ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>> trampoline;
   final DirectAsyncCopyAfterStartDart afterStart;
   final DirectAsyncCopyFreeBytesDart freeBytes;
 
   Future<T> call<T>(
     int requestId,
     int Function(
-      ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> onDone,
+      ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>> onDone,
       ffi.Pointer<ffi.Void> doneCtx,
     ) start,
     T Function(int status, Uint8List bytes) decode,
   ) {
     final completer = Completer<T>();
-    late final ffi.NativeCallable<NveAsyncBytesDoneNative> callable;
-    callable = ffi.NativeCallable<NveAsyncBytesDoneNative>.listener(
+    late final ffi.NativeCallable<NvAsyncBytesDoneNative> callable;
+    callable = ffi.NativeCallable<NvAsyncBytesDoneNative>.listener(
       (ffi.Pointer<ffi.Void> _, int doneReqId, int status, ffi.Pointer<ffi.Uint8> ptr, int len) {
         try {
           if (completer.isCompleted) {
@@ -671,17 +671,17 @@ String? directTryReadBorrowedUtf8(ffi.Pointer<ffi.Uint8> ptr, int len) {
   return decodeUtf8PreserveBom(bytes);
 }
 
-/// Builds a canonical [NveSurfaceToken] (`surfaceId == 0 => reloadGen = 0`, matching Rust
+/// Builds a canonical [NvSurfaceToken] (`surfaceId == 0 => reloadGen = 0`, matching Rust
 /// `SurfaceToken::canonicalize()`). Pass `(0, 0)` to broadcast to all active surfaces.
-NveSurfaceToken nveSurfaceToken({int surfaceId = 0, int reloadGen = 0}) =>
-    ffi.Struct.create<NveSurfaceToken>()
+NvSurfaceToken nvSurfaceToken({int surfaceId = 0, int reloadGen = 0}) =>
+    ffi.Struct.create<NvSurfaceToken>()
       ..surfaceId = surfaceId
       ..reloadGen = surfaceId == 0 ? 0 : reloadGen;
 
 /// Emits an encoded direct-FFI event payload through [sink] with zero allocation on empty payloads.
 int directEmitEventBytes(
-  NveDirectEventSink sink,
-  NveSurfaceToken target,
+  NvDirectEventSink sink,
+  NvSurfaceToken target,
   int serviceId,
   int eventId,
   bool retained,
@@ -690,11 +690,11 @@ int directEmitEventBytes(
   if (sink.emitFn == ffi.nullptr) {
     return ModStatus.unsupported.code;
   }
-  final emitFn = sink.emitFn.asFunction<NveDirectEventSinkDart>();
-  final flags = retained ? nveDirectEventFlagRetained : 0;
+  final emitFn = sink.emitFn.asFunction<NvDirectEventSinkDart>();
+  final flags = retained ? nvDirectEventFlagRetained : 0;
   final canonicalTarget = target.surfaceId == 0
-      ? nveSurfaceToken()
-      : nveSurfaceToken(surfaceId: target.surfaceId, reloadGen: target.reloadGen);
+      ? nvSurfaceToken()
+      : nvSurfaceToken(surfaceId: target.surfaceId, reloadGen: target.reloadGen);
   if (payload.isEmpty) {
     return emitFn(sink.sinkCtx, canonicalTarget, serviceId, eventId, flags, ffi.nullptr, 0);
   }

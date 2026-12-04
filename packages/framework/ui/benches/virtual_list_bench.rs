@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-ui`'s virtual list engine (`FenwickHeightTree`, `RowHeights`).
+//! Criterion benchmarks for `nativeview-ui`'s virtual list engine (`FenwickHeightTree`, `RowHeights`).
 //!
 //! Benchmarks:
 //! - `virtual_list/slice_variable/{1000,10000,100000,1000000}`: full-range `xorshift64` random
@@ -22,7 +22,7 @@ mod native {
     use std::mem::size_of;
 
     use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
-    use nve_ui::{FenwickHeightTree, RowHeights};
+    use nativeview_ui::{FenwickHeightTree, RowHeights};
 
     struct XorShift64(u64);
 
@@ -50,7 +50,7 @@ mod native {
         let sample_100k = build_variable(100_000);
         let tree_bytes = sample_100k.as_tree().map_or(0, FenwickHeightTree::memory_bytes);
         eprintln!(
-            "[nve-ui virtual_list footprint] size_of::<RowHeights>()={} B | size_of::<FenwickHeightTree>()={} B | 100k tree={} B ({:.2} B/row)",
+            "[nativeview-ui virtual_list footprint] size_of::<RowHeights>()={} B | size_of::<FenwickHeightTree>()={} B | 100k tree={} B ({:.2} B/row)",
             size_of::<RowHeights>(),
             size_of::<FenwickHeightTree>(),
             tree_bytes,

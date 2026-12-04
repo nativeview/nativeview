@@ -1,12 +1,12 @@
 //! Unit and mutation tests for multi-language `[INV:module-and-host-boundaries]`
 //! (`manifest_boundaries`).
 
-use nve_arch_invariants::manifest_boundaries::baseline::{
+use nativeview_arch_invariants::manifest_boundaries::baseline::{
     BoundaryBaselineRow, BoundarySlice, HOST_SDK_TARGETS_BASELINE, PACKAGES_TO_HOSTS_BASELINE,
     TRANSITIONAL_ALLOWED_TARGETS, TRANSITIONAL_BACKEND_MODULE_DEPS,
 };
-use nve_arch_invariants::manifest_boundaries::check_manifest_boundaries;
-use nve_arch_invariants::Violation;
+use nativeview_arch_invariants::manifest_boundaries::check_manifest_boundaries;
+use nativeview_arch_invariants::Violation;
 
 #[test]
 fn strict_mode_m3b_baselines_are_locked_empty() {
@@ -57,11 +57,11 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
         &[
             (
                 "packages/modules/accessibility/windows/Cargo.toml",
-                "[package]\nname = \"nve-a11y\"\ndescription = \"Bridge for hosts/windows-shell\"\n",
+                "[package]\nname = \"nv-a11y\"\ndescription = \"Bridge for hosts/windows-shell\"\n",
             ),
             (
                 "packages/modules/camera/flutter/pubspec.yaml",
-                "name: nve_camera_flutter\ndescription: >-\n  Uses hosts/flutter-plugin hook.\ndependencies:\n  nve_flutter:\n    path: ../../../backends/flutter\n",
+                "name: nativeview_camera_flutter\ndescription: >-\n  Uses hosts/flutter-plugin hook.\ndependencies:\n  nativeview_flutter:\n    path: ../../../backends/flutter\n",
             ),
             (
                 "packages/modules/blur/Package.swift",
@@ -69,7 +69,7 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
             ),
             (
                 "packages/modules/camera/apple/CMakeLists.txt",
-                "# ${NVE_REPO_ROOT}/hosts/apple-common in comment only\nadd_library(nve_cam STATIC cam.mm)\n",
+                "# ${NV_REPO_ROOT}/hosts/apple-common in comment only\nadd_library(nv_cam STATIC cam.mm)\n",
             ),
         ],
         &[],
@@ -90,18 +90,18 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
             ),
             (
                 "packages/modules/foo/android/build.gradle.kts",
-                "dependencies { compileOnly(\"dev.nve:compose-kit\") }\n",
+                "dependencies { compileOnly(\"io.github.nativeview:compose-kit\") }\n",
             ),
             (
                 "packages/modules/foo/flutter/pubspec.yaml",
-                "name: foo\ndependencies:\n  nve_flutter:\n    path: ../../../../hosts/flutter-plugin\n",
+                "name: foo\ndependencies:\n  nativeview_flutter:\n    path: ../../../../hosts/flutter-plugin\n",
             ),
             (
                 "packages/modules/foo/apple/CMakeLists.txt",
-                "set(DIR \"${NVE_REPO_ROOT}/hosts/apple-common\")\n",
+                "set(DIR \"${NV_REPO_ROOT}/hosts/apple-common\")\n",
             ),
             (
-                "cxx/cmake/NveModuleCxx.cmake",
+                "cxx/cmake/NvModuleCxx.cmake",
                 "target_include_directories(t PRIVATE \"${_repo_root}/hosts/apple-common\")\n",
             ),
         ],
@@ -120,7 +120,7 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
     let ok = run(
         &[(
             "packages/modules/foo/flutter/pubspec.yaml",
-            "name: foo\ndependencies:\n  nve_flutter:\n    path: ../../../../hosts/flutter-plugin\n",
+            "name: foo\ndependencies:\n  nativeview_flutter:\n    path: ../../../../hosts/flutter-plugin\n",
         )],
         &baseline,
         &[],
@@ -131,7 +131,7 @@ fn bans_packages_to_hosts_across_all_languages_and_catches_stale_baseline() {
     let stale = run(
         &[(
             "packages/modules/foo/flutter/pubspec.yaml",
-            "name: foo\ndependencies:\n  nve_flutter:\n    path: ../../../backends/flutter\n",
+            "name: foo\ndependencies:\n  nativeview_flutter:\n    path: ../../../backends/flutter\n",
         )],
         &baseline,
         &[],
@@ -150,7 +150,7 @@ fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
         &[
             (
                 "packages/backends/skia-desktop/Cargo.toml",
-                "[dependencies]\nnve-svg = { path = \"../../modules/svg\" }\n",
+                "[dependencies]\nnativeview-svg = { path = \"../../modules/svg\" }\n",
             ),
             (
                 "packages/backends/swiftui/Package.swift",
@@ -158,15 +158,15 @@ fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
             ),
             (
                 "packages/backends/compose/build.gradle.kts",
-                "val m = nveRepoRoot.resolve(\"packages/modules/linking/android\")\n",
+                "val m = nvRepoRoot.resolve(\"packages/modules/linking/android\")\n",
             ),
             (
                 "packages/backends/flutter/pubspec.yaml",
-                "name: nve_flutter\ndependencies:\n  nve_clipboard:\n    path: ../../modules/clipboard/dart\n",
+                "name: nativeview_flutter\ndependencies:\n  nativeview_clipboard:\n    path: ../../modules/clipboard/dart\n",
             ),
             (
                 "packages/backends/qt/CMakeLists.txt",
-                "target_link_libraries(nve_backend_qt PRIVATE nve::host_cxx nve::runtime nve::camera_qt)\nnve_link_qt_os_modules(nve_backend_qt)\n",
+                "target_link_libraries(nv_backend_qt PRIVATE nv::host_cxx nv::runtime nv::camera_qt)\nnv_link_qt_os_modules(nv_backend_qt)\n",
             ),
         ],
         &[],
@@ -179,21 +179,21 @@ fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
     // ALWAYS fails if PUBLIC/INTERFACE, and fails as stale once removed.
     let private_cmake = (
         "packages/backends/apple/CMakeLists.txt",
-        "target_link_libraries(nve_backend_apple\n  PUBLIC nve::host_cxx nve::runtime\n  PRIVATE nve::svg_cxx nve::canvas_cxx)\ntarget_link_libraries(nve_backend_apple_test PRIVATE nve::svg_cxx_fixture)\n",
+        "target_link_libraries(nv_backend_apple\n  PUBLIC nv::host_cxx nv::runtime\n  PRIVATE nv::svg_cxx nv::canvas_cxx)\ntarget_link_libraries(nv_backend_apple_test PRIVATE nv::svg_cxx_fixture)\n",
     );
     let unbaselined = run(&[private_cmake], &[], &[], &[]);
     assert_eq!(unbaselined.len(), 2, "unlisted PRIVATE svg/canvas must fail: {unbaselined:?}");
 
     let trans = [
-        b_row("packages/backends/apple/CMakeLists.txt", "nve::svg_cxx", BoundarySlice::M4_4),
-        b_row("packages/backends/apple/CMakeLists.txt", "nve::canvas_cxx", BoundarySlice::M4_4),
+        b_row("packages/backends/apple/CMakeLists.txt", "nv::svg_cxx", BoundarySlice::M4_4),
+        b_row("packages/backends/apple/CMakeLists.txt", "nv::canvas_cxx", BoundarySlice::M4_4),
     ];
     let allowed = run(&[private_cmake], &[], &[], &trans);
     assert!(allowed.is_empty(), "listed PRIVATE svg/canvas + test fixture must pass: {allowed:?}");
 
     let public_cmake = (
         "packages/backends/apple/CMakeLists.txt",
-        "target_link_libraries(nve_backend_apple PUBLIC nve::svg_cxx PRIVATE nve::canvas_cxx)\n",
+        "target_link_libraries(nv_backend_apple PUBLIC nv::svg_cxx PRIVATE nv::canvas_cxx)\n",
     );
     let public_v = run(&[public_cmake], &[], &[], &trans);
     assert!(
@@ -204,7 +204,7 @@ fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
     let stale = run(
         &[(
             "packages/backends/apple/CMakeLists.txt",
-            "target_link_libraries(nve_backend_apple PUBLIC nve::host_cxx nve::runtime)\n",
+            "target_link_libraries(nv_backend_apple PUBLIC nv::host_cxx nv::runtime)\n",
         )],
         &[],
         &[],
@@ -217,7 +217,7 @@ fn bans_backends_to_modules_with_private_svg_canvas_transitional_support() {
     );
 
     // Disallowed non-svg/canvas target in transitional table is rejected.
-    let bad_trans = [b_row("packages/backends/apple/CMakeLists.txt", "nve::camera_apple", BoundarySlice::M4_4)];
+    let bad_trans = [b_row("packages/backends/apple/CMakeLists.txt", "nv::camera_apple", BoundarySlice::M4_4)];
     let bad_trans_v = run(&[private_cmake], &[], &[], &bad_trans);
     assert!(
         bad_trans_v.iter().any(|v| v.reason.contains("TRANSITIONAL_BACKEND_MODULE_DEPS may only list PRIVATE")),
@@ -230,15 +230,15 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
     // Approved thin shells and test/imported targets pass cleanly.
     let approved = run(
         &[
-            ("hosts/skia-shell/Cargo.toml", "[package]\nname = \"nve-skia-shell\"\n[[bin]]\nname = \"nve-skia-shell\"\n"),
-            ("hosts/web-shell/Cargo.toml", "[package]\nname = \"nve-web-shell\"\n[lib]\ncrate-type = [\"rlib\"]\n"),
+            ("hosts/skia-shell/Cargo.toml", "[package]\nname = \"nativeview-skia-shell\"\n[[bin]]\nname = \"nativeview-skia-shell\"\n"),
+            ("hosts/web-shell/Cargo.toml", "[package]\nname = \"nativeview-web-shell\"\n[lib]\ncrate-type = [\"rlib\"]\n"),
             (
                 "hosts/android-shell/CMakeLists.txt",
-                "add_library(nve_android_shell SHARED jni.cpp)\nadd_library(nve_mock_app MODULE tests/mock.cpp)\n",
+                "add_library(nv_android_shell SHARED jni.cpp)\nadd_library(nv_mock_app MODULE tests/mock.cpp)\n",
             ),
             (
                 "hosts/windows-shell/CMakeLists.txt",
-                "add_library(nve_accessibility_windows SHARED IMPORTED GLOBAL)\nadd_library(nve_rnw_component STATIC NveRnwComponentView.cpp)\nadd_executable(nve_windows_shell main.cpp)\n",
+                "add_library(nativeview_accessibility_windows SHARED IMPORTED GLOBAL)\nadd_library(nv_rnw_component STATIC NvRnwComponentView.cpp)\nadd_executable(nv_windows_shell main.cpp)\n",
             ),
         ],
         &[],
@@ -250,11 +250,11 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
     // New library targets in hosts/ across all 5 languages fail.
     let bad = run(
         &[
-            ("hosts/new-sdk/Cargo.toml", "[package]\nname = \"nve-new-sdk\"\n"),
+            ("hosts/new-sdk/Cargo.toml", "[package]\nname = \"nv-new-sdk\"\n"),
             ("hosts/new-swift/Package.swift", "let p = Package(products: [.library(name: \"NewSwift\", targets: [\"NewSwift\"])])\n"),
             ("hosts/new-android/build.gradle.kts", "plugins { id(\"com.android.library\") }\n"),
-            ("hosts/new-flutter/pubspec.yaml", "name: nve_new_flutter\nflutter:\n  plugin:\n    platforms:\n      ios:\n        pluginClass: Foo\n"),
-            ("hosts/new-qt/CMakeLists.txt", "add_library(nve_new_qt_lib STATIC foo.cpp)\n"),
+            ("hosts/new-flutter/pubspec.yaml", "name: nv_new_flutter\nflutter:\n  plugin:\n    platforms:\n      ios:\n        pluginClass: Foo\n"),
+            ("hosts/new-qt/CMakeLists.txt", "add_library(nv_new_qt_lib STATIC foo.cpp)\n"),
         ],
         &[],
         &[],
@@ -284,25 +284,25 @@ fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
     let entries = [
         (
             "packages/modules/nitro-bridge/android/settings.gradle.kts",
-            "rootProject.name = \"nve-nitro-android\"\n",
+            "rootProject.name = \"nativeview-nitro-android\"\n",
         ),
         (
             "packages/modules/svg/android/settings.gradle.kts",
-            "rootProject.name = \"nve-svg-android\"\n",
+            "rootProject.name = \"nativeview-svg-android\"\n",
         ),
         (
             "packages/modules/camera/android/settings.gradle.kts",
-            "rootProject.name = \"nve-module-camera-android\"\n",
+            "rootProject.name = \"nativeview-module-camera-android\"\n",
         ),
         (
             "packages/backends/compose/build.gradle.kts",
             concat!(
                 "dependencies {\n",
-                "    implementation(\"dev.nve:nve-host-java\")\n",
-                "    debugImplementation(\"dev.nve:nve-svg-android\")\n",
-                "    releaseApi(\"dev.nve:nve-nitro-android:0.1.0\")\n",
-                "    testRuntimeOnly(group = \"dev.nve\", name = \"nve-module-camera-android\")\n",
-                "    api(project(\":nve-svg-android\"))\n",
+                "    implementation(\"io.github.nativeview:nativeview-host-java\")\n",
+                "    debugImplementation(\"io.github.nativeview:nativeview-svg-android\")\n",
+                "    releaseApi(\"io.github.nativeview:nativeview-nitro-android:0.1.0\")\n",
+                "    testRuntimeOnly(group = \"io.github.nativeview\", name = \"nativeview-module-camera-android\")\n",
+                "    api(project(\":nativeview-svg-android\"))\n",
                 "}\n",
             ),
         ),
@@ -310,8 +310,8 @@ fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
             "packages/backends/android/build.gradle",
             concat!(
                 "dependencies {\n",
-                "    debugCompileOnly 'dev.nve:nve-svg-android'\n",
-                "    implementation group: 'dev.nve', name: 'compose-kit'\n",
+                "    debugCompileOnly 'io.github.nativeview:nativeview-svg-android'\n",
+                "    implementation group: 'io.github.nativeview', name: 'compose-kit'\n",
                 "    implementation project(':modules:camera')\n",
                 "}\n",
             ),
@@ -324,8 +324,8 @@ fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
     let v = run(&entries, &[], &[], &[]);
     assert_eq!(v.len(), 9, "every Gradle module/host edge (Kotlin & Groovy) must be caught: {v:?}");
     assert!(
-        !v.iter().any(|x| x.reason.contains("nve-host-java")),
-        "core dev.nve:nve-host-java must never false-positive: {v:?}"
+        !v.iter().any(|x| x.reason.contains("nativeview-host-java")),
+        "core io.github.nativeview:nativeview-host-java must never false-positive: {v:?}"
     );
 
     // Expanded Gradle library plugin detection in hosts/ (Kotlin, Groovy, apply, catalog aliases).
@@ -351,70 +351,70 @@ fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmak
     let entries = [
         (
             "packages/modules/nitro-bridge/CMakeLists.txt",
-            "add_library(nve_nitro_bridge STATIC bridge.cpp)\n",
+            "add_library(nv_nitro_bridge STATIC bridge.cpp)\n",
         ),
         (
             "packages/backends/apple/CMakeLists.txt",
             concat!(
-                "add_library(nve_backend_apple STATIC app.mm)\n",
-                "target_link_libraries(nve_backend_apple\n",
-                "  #[[ bracket comment with ) and nve::camera_apple ignored ]]\n",
-                "  #[=[ nested = bracket comment ) nve_svg_cxx ignored ]=]\n",
-                "  PRIVATE $<LINK_ONLY:nve::svg_cxx>\n",
-                "  PUBLIC nve::canvas_cxx\n",
-                "  INTERFACE nve::svg_cxx\n",
-                "  PRIVATE $<$<BOOL:ON>:nve::camera_apple>\n",
-                "  PRIVATE nve_svg_cxx\n",
-                "  PRIVATE nve_nitro_bridge\n",
+                "add_library(nv_backend_apple STATIC app.mm)\n",
+                "target_link_libraries(nv_backend_apple\n",
+                "  #[[ bracket comment with ) and nv::camera_apple ignored ]]\n",
+                "  #[=[ nested = bracket comment ) nv_svg_cxx ignored ]=]\n",
+                "  PRIVATE $<LINK_ONLY:nv::svg_cxx>\n",
+                "  PUBLIC nv::canvas_cxx\n",
+                "  INTERFACE nv::svg_cxx\n",
+                "  PRIVATE $<$<BOOL:ON>:nv::camera_apple>\n",
+                "  PRIVATE nv_svg_cxx\n",
+                "  PRIVATE nv_nitro_bridge\n",
                 "  PRIVATE \"../../modules/camera/libcam.a\"\n",
                 "  PRIVATE \"${CMAKE_CURRENT_LIST_DIR}/../../modules/blur/libblur.a\"\n",
-                "  PRIVATE nve::host_cxx nve_runtime\n",
+                "  PRIVATE nv::host_cxx nv_runtime\n",
                 ")\n",
             ),
         ),
         (
             "packages/backends/apple/AppleHelpers.cmake",
             concat!(
-                "nve_add_apple_os_modules()\n",
-                "nve_add_os_module_specs()\n",
-                "nve_add_apple_optional_modules()\n",
-                "_nve_link_os_module_leaves(nve_backend_apple apple)\n",
-                "set(H \"${NVE_REPO_ROOT}/hosts;${PROJECT_SOURCE_DIR}/../../../hosts/swiftui-kit\")\n",
+                "nv_add_apple_os_modules()\n",
+                "nv_add_os_module_specs()\n",
+                "nv_add_apple_optional_modules()\n",
+                "_nv_link_os_module_leaves(nv_backend_apple apple)\n",
+                "set(H \"${NV_REPO_ROOT}/hosts;${PROJECT_SOURCE_DIR}/../../../hosts/swiftui-kit\")\n",
             ),
         ),
         (
             "hosts/qt-shell/ExtraLib.cmake",
-            "add_library(nve_sneaky_host_lib STATIC sneaky.cpp)\n",
+            "add_library(nv_sneaky_host_lib STATIC sneaky.cpp)\n",
         ),
     ];
     let trans = [b_row(
         "packages/backends/apple/CMakeLists.txt",
-        "nve::svg_cxx",
+        "nv::svg_cxx",
         BoundarySlice::M4_4,
     )];
     let v = run(&entries, &[], &[], &trans);
     // Expected:
-    // - PRIVATE $<LINK_ONLY:nve::svg_cxx> is allowed by `trans` (NOT a violation)
-    // - PUBLIC nve::canvas_cxx -> 1
-    // - INTERFACE nve::svg_cxx -> 1 (non-PRIVATE even though allowlisted!)
-    // - PRIVATE $<$<BOOL:ON>:nve::camera_apple> -> 1
-    // - PRIVATE nve_svg_cxx (un-aliased) -> 1
-    // - PRIVATE nve_nitro_bridge (un-aliased) -> 1
+    // - PRIVATE $<LINK_ONLY:nv::svg_cxx> is allowed by `trans` (NOT a violation)
+    // - PUBLIC nv::canvas_cxx -> 1
+    // - INTERFACE nv::svg_cxx -> 1 (non-PRIVATE even though allowlisted!)
+    // - PRIVATE $<$<BOOL:ON>:nv::camera_apple> -> 1
+    // - PRIVATE nv_svg_cxx (un-aliased) -> 1
+    // - PRIVATE nv_nitro_bridge (un-aliased) -> 1
     // - "../../modules/camera/libcam.a" -> 1
     // - "${CMAKE_CURRENT_LIST_DIR}/../../modules/blur/libblur.a" -> 1
-    // - 4 NveOsModules helpers in AppleHelpers.cmake -> 4
+    // - 4 NvOsModules helpers in AppleHelpers.cmake -> 4
     // - 2 hosts refs in semicolon-separated CMake list -> 2
     // - hosts/qt-shell/ExtraLib.cmake add_library -> 1
     // Total = 14
     assert_eq!(v.len(), 14, "exact CMake violations expected: {v:#?}");
-    assert!(v.iter().any(|x| x.reason.contains("`nve_svg_cxx`")), "{v:?}");
-    assert!(v.iter().any(|x| x.reason.contains("`nve_nitro_bridge`")), "{v:?}");
-    assert!(v.iter().any(|x| x.reason.contains("`nve::camera_apple`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nv_svg_cxx`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nv_nitro_bridge`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nv::camera_apple`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`packages/modules/camera`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`packages/modules/blur`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`hosts`")), "{v:?}");
     assert!(v.iter().any(|x| x.reason.contains("`hosts/swiftui-kit`")), "{v:?}");
-    assert!(v.iter().any(|x| x.reason.contains("`nve_sneaky_host_lib`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nv_sneaky_host_lib`")), "{v:?}");
 }
 
 #[test]
@@ -442,7 +442,7 @@ fn catches_swift_long_comment_raw_string_bounded_library_and_podspec() {
         &[
             ("packages/backends/apple/Package.swift", &swift_pkg),
             ("hosts/sneaky/Package.swift", host_swift),
-            ("packages/backends/apple/NveApple.podspec", podspec),
+            ("packages/backends/apple/NativeViewApple.podspec", podspec),
         ],
         &[],
         &[],
@@ -450,7 +450,7 @@ fn catches_swift_long_comment_raw_string_bounded_library_and_podspec() {
     );
     // Package.swift: hosts/apple-common + packages/modules/camera + packages/modules/blur = 3
     // hosts/sneaky/Package.swift: <unnamed-swift-library> (NOT ShouldNotLeak) = 1
-    // NveApple.podspec: packages/modules/camera + hosts/apple-common (URL ignored) = 2
+    // NativeViewApple.podspec: packages/modules/camera + hosts/apple-common (URL ignored) = 2
     assert_eq!(v.len(), 6, "{v:#?}");
     assert!(
         v.iter().any(|x| x.path == "hosts/sneaky/Package.swift" && x.reason.contains("<unnamed-swift-library>")),
@@ -469,7 +469,7 @@ fn handles_pubspec_flow_yaml_thin_flutter_shell_and_path_boundaries() {
         &[
             (
                 "hosts/flutter-shell/pubspec.yaml",
-                "name: nve_flutter_shell\ndependencies:\n  nve_flutter: { path: ../../packages/backends/flutter }\n",
+                "name: nv_flutter_shell\ndependencies:\n  nativeview_flutter: { path: ../../packages/backends/flutter }\n",
             ),
             ("hosts/flutter-shell/lib/main.dart", "void main() {}\n"),
             (
@@ -488,7 +488,7 @@ fn handles_pubspec_flow_yaml_thin_flutter_shell_and_path_boundaries() {
         &[
             (
                 "packages/backends/flutter/pubspec.yaml",
-                "name: nve_flutter\ndependencies:\n  cam: { version: '^0.1.0', path: '../../modules/camera/dart' }\n  host: { path: '../../../hosts/flutter-plugin' }\n",
+                "name: nativeview_flutter\ndependencies:\n  cam: { version: '^0.1.0', path: '../../modules/camera/dart' }\n  host: { path: '../../../hosts/flutter-plugin' }\n",
             ),
             ("hosts/bad-shell/pubspec.yaml", "name: bad_shell\n"),
             ("hosts/bad-shell/lib/main.dart", "void main() {}\n"),

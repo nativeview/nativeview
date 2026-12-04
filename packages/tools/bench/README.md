@@ -1,4 +1,4 @@
-# `nve-bench`
+# `nativeview-bench`
 
 Deterministic fixture library and Criterion benchmark harness (`packages/tools/bench`, **Tools layer**) measuring ABI, backend, Dioxus, interop, render-sink handoff, and WASM bundle size metrics.
 
@@ -9,8 +9,8 @@ Deterministic fixture library and Criterion benchmark harness (`packages/tools/b
 - `wasm_bundle_size`
 
 ```rust
-use nve_abi::FrameId;
-use nve_bench::build_row_tree_cmd;
+use nativeview_abi::FrameId;
+use nativeview_bench::build_row_tree_cmd;
 
 let cmd_bytes = build_row_tree_cmd(100, FrameId(1));
 assert!(!cmd_bytes.is_empty());
@@ -18,12 +18,12 @@ assert!(!cmd_bytes.is_empty());
 
 ## Dependency Invariants
 
-- **Depends on**: `nve-abi`, `nve-dioxus`, `nve-engine` (plus dev/bench backends and `criterion`).
+- **Depends on**: `nativeview-abi`, `nativeview-dioxus`, `nativeview-engine` (plus dev/bench backends and `criterion`).
 - **Must NOT be depended on by**: any library crate under `packages/{core,backends,framework,modules}/`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-bench
-cargo bench -p nve-bench --no-run
+cargo test -p nativeview-bench
+cargo bench -p nativeview-bench --no-run
 ```

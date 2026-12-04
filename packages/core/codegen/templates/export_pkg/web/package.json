@@ -17,7 +17,7 @@
     "pkg"
   ],
   "peerDependencies": {
-    "@nve/web": ">=0.1.0",
+    "@nativeview/web": ">=0.1.0",
     "react": ">=19.0.0"
   },
   "peerDependenciesMeta": {

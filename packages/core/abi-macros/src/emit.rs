@@ -1,4 +1,4 @@
-//! Pure-Rust code emitter for `#[derive(NveAbi)]`.
+//! Pure-Rust code emitter for `#[derive(NvAbi)]`.
 
 use std::fmt::Write as _;
 
@@ -19,9 +19,9 @@ fn emit_record(rec: &ParsedRecord, is_union: bool) -> String {
     let mut out = String::with_capacity(1024);
     let (cp, ty) = (&rec.crate_path, &rec.rust_ident);
     let (tr, desc, var) = if is_union {
-        ("NveUnionSchema", "AbiUnionDescriptor", "Union")
+        ("NvUnionSchema", "AbiUnionDescriptor", "Union")
     } else {
-        ("NveStructSchema", "AbiStructDescriptor", "Struct")
+        ("NvStructSchema", "AbiStructDescriptor", "Struct")
     };
 
     let _ = writeln!(
@@ -48,7 +48,7 @@ fn emit_record(rec: &ParsedRecord, is_union: bool) -> String {
     }
     let _ = writeln!(
         out,
-        "        ],\n    }};\n}}\nimpl {cp}::NveSchema for {ty} {{ const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::{var}(<Self as {cp}::{tr}>::SCHEMA); }}"
+        "        ],\n    }};\n}}\nimpl {cp}::NvSchema for {ty} {{ const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::{var}(<Self as {cp}::{tr}>::SCHEMA); }}"
     );
 
     if rec.expected_size.is_some()
@@ -108,7 +108,7 @@ fn emit_enum(en: &ParsedEnum) -> String {
     let (cp, ty, repr) = (&en.crate_path, &en.rust_ident, &en.repr);
     let _ = writeln!(
         out,
-        "impl {cp}::NveEnumSchema for {ty} {{\n    const SCHEMA: {cp}::AbiEnumDescriptor = {cp}::AbiEnumDescriptor {{\n        name: {}, repr: {}, doc: {}, c_prefix: {}, dart_fallback: {},\n        variants: &[",
+        "impl {cp}::NvEnumSchema for {ty} {{\n    const SCHEMA: {cp}::AbiEnumDescriptor = {cp}::AbiEnumDescriptor {{\n        name: {}, repr: {}, doc: {}, c_prefix: {}, dart_fallback: {},\n        variants: &[",
         quote_str(&en.abi_name),
         quote_str(repr),
         opt_str(en.doc.as_deref()),
@@ -126,7 +126,7 @@ fn emit_enum(en: &ParsedEnum) -> String {
     }
     let _ = writeln!(
         out,
-        "        ],\n    }};\n}}\nimpl {cp}::NveSchema for {ty} {{ const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::Enum(<Self as {cp}::NveEnumSchema>::SCHEMA); }}"
+        "        ],\n    }};\n}}\nimpl {cp}::NvSchema for {ty} {{ const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::Enum(<Self as {cp}::NvEnumSchema>::SCHEMA); }}"
     );
     out
 }
@@ -136,13 +136,13 @@ fn emit_alias(al: &ParsedAlias) -> String {
     let stripped = strip_raw(ty);
     let rust_name = (stripped != al.abi_name).then_some(stripped);
     format!(
-        "impl {cp}::NveAliasSchema for {ty} {{\n\
+        "impl {cp}::NvAliasSchema for {ty} {{\n\
          \x20   const SCHEMA: {cp}::AbiAliasDescriptor = {cp}::AbiAliasDescriptor {{\n\
          \x20       name: {}, rust_name: {}, target: {}, doc: {},\n\
          \x20   }};\n\
          }}\n\
-         impl {cp}::NveSchema for {ty} {{\n\
-         \x20   const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::Alias(<Self as {cp}::NveAliasSchema>::SCHEMA);\n\
+         impl {cp}::NvSchema for {ty} {{\n\
+         \x20   const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::Alias(<Self as {cp}::NvAliasSchema>::SCHEMA);\n\
          }}\n\
          const _: () = {{\n\
          \x20   ::core::assert!(::core::mem::size_of::<{ty}>() > 0usize);\n\
@@ -169,7 +169,7 @@ fn emit_vtable(vt: &ParsedVtable) -> String {
 
     let _ = writeln!(
         out,
-        "impl {cp}::NveVtableSchema for {ty} {{\n    const SCHEMA: {cp}::AbiVtableDescriptor = {cp}::AbiVtableDescriptor {{\n        name: {}, module_name: {}, interface_id: {iface_opt}, doc: {},\n        size: ::core::mem::size_of::<Self>(), align: ::core::mem::align_of::<Self>(),\n        slots_offset: ::core::mem::offset_of!(Self, {first_slot}),\n        header_fields: &[",
+        "impl {cp}::NvVtableSchema for {ty} {{\n    const SCHEMA: {cp}::AbiVtableDescriptor = {cp}::AbiVtableDescriptor {{\n        name: {}, module_name: {}, interface_id: {iface_opt}, doc: {},\n        size: ::core::mem::size_of::<Self>(), align: ::core::mem::align_of::<Self>(),\n        slots_offset: ::core::mem::offset_of!(Self, {first_slot}),\n        header_fields: &[",
         quote_str(&vt.abi_name),
         opt_str(vt.module_name.as_deref()),
         opt_str(vt.doc.as_deref()),
@@ -212,7 +212,7 @@ fn emit_vtable(vt: &ParsedVtable) -> String {
     }
     let _ = writeln!(
         out,
-        "        ],\n    }};\n}}\nimpl {cp}::NveSchema for {ty} {{ const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::Vtable(<Self as {cp}::NveVtableSchema>::SCHEMA); }}"
+        "        ],\n    }};\n}}\nimpl {cp}::NvSchema for {ty} {{ const ITEM: {cp}::AbiItemDescriptor = {cp}::AbiItemDescriptor::Vtable(<Self as {cp}::NvVtableSchema>::SCHEMA); }}"
     );
 
     let _ = writeln!(out, "const _: () = {{");
@@ -239,18 +239,18 @@ fn emit_vtable(vt: &ParsedVtable) -> String {
     }
     let _ = writeln!(
         out,
-        "    let __nve_base: usize = ::core::mem::offset_of!({ty}, {first_slot});\n    let __nve_ptr: usize = ::core::mem::size_of::<*const ()>();"
+        "    let __nv_base: usize = ::core::mem::offset_of!({ty}, {first_slot});\n    let __nv_ptr: usize = ::core::mem::size_of::<*const ()>();"
     );
     for (idx, m) in vt.methods.iter().enumerate() {
         let _ = writeln!(
             out,
-            "    ::core::assert!(::core::mem::offset_of!({ty}, {}) == __nve_base + {idx}usize * __nve_ptr);",
+            "    ::core::assert!(::core::mem::offset_of!({ty}, {}) == __nv_base + {idx}usize * __nv_ptr);",
             m.rust_ident
         );
     }
     let _ = writeln!(
         out,
-        "    let __nve_raw_size: usize = __nve_base + {}usize * __nve_ptr;\n    let __nve_align: usize = ::core::mem::align_of::<{ty}>();\n    ::core::assert!(::core::mem::size_of::<{ty}>() == (__nve_raw_size + __nve_align - 1usize) & !(__nve_align - 1usize));\n}};",
+        "    let __nv_raw_size: usize = __nv_base + {}usize * __nv_ptr;\n    let __nv_align: usize = ::core::mem::align_of::<{ty}>();\n    ::core::assert!(::core::mem::size_of::<{ty}>() == (__nv_raw_size + __nv_align - 1usize) & !(__nv_align - 1usize));\n}};",
         vt.methods.len(),
     );
 
@@ -329,7 +329,7 @@ mod tests {
             rust_ident: "Evt".into(),
             abi_name: "Evt".into(),
             doc: Some("Doc".into()),
-            crate_path: "::nve_abi::schema".into(),
+            crate_path: "::nativeview_abi::schema".into(),
             explicit_align: Some(8),
             expected_size: None,
             expected_size_64: Some(16),
@@ -350,10 +350,10 @@ mod tests {
         );
         let e = emit_item(&ParsedItem::Enum(ParsedEnum {
             rust_ident: "St".into(),
-            abi_name: "NveSt".into(),
+            abi_name: "NvSt".into(),
             repr: "i32".into(),
             doc: None,
-            crate_path: "::nve_abi::schema".into(),
+            crate_path: "::nativeview_abi::schema".into(),
             c_prefix: Some("S_".into()),
             dart_fallback: Some("Err".into()),
             variants: vec![ParsedVariant {
@@ -369,45 +369,45 @@ mod tests {
     fn parses_and_emits_vtables_and_transparent_handles() {
         let iface = parse_item_tokens(&lex(r#"
             #[repr(C)]
-            #[nve_abi(interface = NVE_IFACE_SURFACE)]
-            pub struct NveSurfaceApi {
-                pub create: unsafe extern "C" fn(surface_id: SurfaceId) -> NveAppHandle,
-                pub opt: Option<unsafe extern "C" fn(handle: NveAppHandle)>,
+            #[nativeview_abi(interface = NV_IFACE_SURFACE)]
+            pub struct NvSurfaceApi {
+                pub create: unsafe extern "C" fn(surface_id: SurfaceId) -> NvAppHandle,
+                pub opt: Option<unsafe extern "C" fn(handle: NvAppHandle)>,
             }
         "#))
         .expect("interface vtable");
         let code = emit_item(&iface);
-        assert!(code.contains("impl ::nve_abi::schema::NveVtableSchema for NveSurfaceApi"));
+        assert!(code.contains("impl ::nativeview_abi::schema::NvVtableSchema for NvSurfaceApi"));
         assert!(code.contains("module_name: ::core::option::Option::Some(\"Surface\")"));
-        assert!(code.contains("interface_id: ::core::option::Option::Some(NVE_IFACE_SURFACE)"));
+        assert!(code.contains("interface_id: ::core::option::Option::Some(NV_IFACE_SURFACE)"));
         assert!(code.contains("optional: true"));
 
         let rt = parse_item_tokens(&lex(r#"
             #[repr(C)]
-            #[nve_abi(vtable, slots_offset = 16)]
-            pub struct NveRuntimeApi {
-                #[nve_abi(offset = 0)]
+            #[nativeview_abi(vtable, slots_offset = 16)]
+            pub struct NvRuntimeApi {
+                #[nativeview_abi(offset = 0)]
                 pub abi_version: u32,
-                #[nve_abi(offset = 4)]
+                #[nativeview_abi(offset = 4)]
                 pub struct_size: u32,
-                #[nve_abi(offset = 8)]
+                #[nativeview_abi(offset = 8)]
                 pub schema_hash: u64,
-                pub destroy: unsafe extern "C" fn(handle: NveRuntimeHandle),
+                pub destroy: unsafe extern "C" fn(handle: NvRuntimeHandle),
             }
         "#))
         .expect("runtime vtable");
         let rt_code = emit_item(&rt);
-        assert!(rt_code.contains("offset_of!(NveRuntimeApi, destroy) == 16usize"));
-        assert!(rt_code.contains("(__nve_raw_size + __nve_align - 1usize) & !(__nve_align - 1usize)"));
+        assert!(rt_code.contains("offset_of!(NvRuntimeApi, destroy) == 16usize"));
+        assert!(rt_code.contains("(__nv_raw_size + __nv_align - 1usize) & !(__nv_align - 1usize)"));
 
         let alias = parse_item_tokens(&lex(r#"
             #[repr(transparent)]
-            #[nve_abi(name = "NveNodeId")]
+            #[nativeview_abi(name = "NvNodeId")]
             pub struct NodeId(u32);
         "#))
         .expect("transparent alias");
         let al_code = emit_item(&alias);
-        assert!(al_code.contains("impl ::nve_abi::schema::NveAliasSchema for NodeId"));
-        assert!(al_code.contains("name: \"NveNodeId\", rust_name: ::core::option::Option::Some(\"NodeId\"), target: \"u32\""));
+        assert!(al_code.contains("impl ::nativeview_abi::schema::NvAliasSchema for NodeId"));
+        assert!(al_code.contains("name: \"NvNodeId\", rust_name: ::core::option::Option::Some(\"NodeId\"), target: \"u32\""));
     }
 }

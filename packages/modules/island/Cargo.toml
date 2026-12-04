@@ -1,12 +1,12 @@
 [package]
-name = "nve-island"
+name = "nativeview-island"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

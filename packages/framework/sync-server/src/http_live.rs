@@ -1,4 +1,4 @@
-//! Zero-JS HTTP/2+ Declarative Shadow DOM live streaming + `nve-server` `FormRoute` HTTP adapter
+//! Zero-JS HTTP/2+ Declarative Shadow DOM live streaming + `nativeview-server` `FormRoute` HTTP adapter
 //! (zero runtime `axum`, zero runtime `serde_json`).
 
 use core::convert::Infallible;
@@ -13,17 +13,17 @@ use bytes::Bytes;
 use http::header::{AUTHORIZATION, CACHE_CONTROL, SET_COOKIE};
 use http::{HeaderValue, Method, Request, Response, StatusCode, Version};
 use hyper::body::Body;
-use nve_backend_web::{
-    streaming_http_headers, StreamingMode, WebBackend, NVE_STREAM_KEEPALIVE_COMMENT,
+use nativeview_backend_web::{
+    streaming_http_headers, StreamingMode, WebBackend, NV_STREAM_KEEPALIVE_COMMENT,
 };
-use nve_http_hyper::{body_read_error_response, collect_body_limited_timeout, HttpBody};
-use nve_rpc::{CborCodec, CodecFormat, RpcStatus};
-use nve_server::{
+use nativeview_http_hyper::{body_read_error_response, collect_body_limited_timeout, HttpBody};
+use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
+use nativeview_server::{
     extract_cookie_value, form_outcome_to_response, protocol_error_response, AuthResolver,
     FormOutcome, Server,
 };
-use nve_sync::{AllowAllPolicy, RoomId, RoomPolicy};
-use nve_wire::generate_bearer_token;
+use nativeview_sync::{AllowAllPolicy, RoomId, RoomPolicy};
+use nativeview_wire::generate_bearer_token;
 use tokio::sync::{mpsc, watch};
 
 use crate::host_session::{
@@ -34,11 +34,11 @@ use crate::registry::{current_epoch_ms, PresenceSubscription, RoomRegistry};
 use crate::SyncServerError;
 
 /// Default `Set-Cookie` / `Cookie` name binding a 0-JS HTTP/2+ live stream to its paired `FormRoute`.
-pub const DEFAULT_LIVE_SESSION_COOKIE: &str = "nve_live_session";
+pub const DEFAULT_LIVE_SESSION_COOKIE: &str = "nv_live_session";
 
 /// Default form action query parameter name for multi-tab per-stream 0-JS isolation
-/// (e.g. `<form method="post" action="/rooms/update-title?nve_live_session=<token>">`).
-pub const DEFAULT_LIVE_SESSION_QUERY: &str = "nve_live_session";
+/// (e.g. `<form method="post" action="/rooms/update-title?nv_live_session=<token>">`).
+pub const DEFAULT_LIVE_SESSION_QUERY: &str = "nv_live_session";
 
 /// Default hard upper bound on tracked entries inside [`LiveSessionRegistry`].
 pub const DEFAULT_MAX_LIVE_SESSIONS: usize = 16_384;
@@ -173,11 +173,11 @@ impl LiveStreamHandle {
     pub fn close(&self) { let _ = self.shutdown_tx.send(true); }
 }
 
-/// Converts a [`nve_server::FormOutcome`] into an HTTP response paired with a live HTML DSD stream:
-/// - `Redirect` -> **`204 No Content`** when `live_active == true` (for `target="nve-sink"` forms)
-///   or **`303 See Other`** via [`nve_server::form_outcome_to_response`] when `live_active == false`.
+/// Converts a [`nativeview_server::FormOutcome`] into an HTTP response paired with a live HTML DSD stream:
+/// - `Redirect` -> **`204 No Content`** when `live_active == true` (for `target="nv-sink"` forms)
+///   or **`303 See Other`** via [`nativeview_server::form_outcome_to_response`] when `live_active == false`.
 /// - `ValidationFailed` / `DomainError` / `ProtocolError` -> delegated directly to
-///   [`nve_server::form_outcome_to_response`] (zero duplicated mapping).
+///   [`nativeview_server::form_outcome_to_response`] (zero duplicated mapping).
 pub fn live_form_outcome_to_response(outcome: FormOutcome, live_active: bool) -> Response<Bytes> {
     if live_active && matches!(outcome, FormOutcome::Redirect { .. }) {
         return Response::builder()
@@ -248,7 +248,7 @@ where
         && !config.keepalive_interval.is_zero())
     .then_some((
         config.keepalive_interval,
-        Bytes::from_static(NVE_STREAM_KEEPALIVE_COMMENT.as_bytes()),
+        Bytes::from_static(NV_STREAM_KEEPALIVE_COMMENT.as_bytes()),
     ));
 
     // Critical 0-JS Guard: never wake HTML DSD sessions on 20–30 Hz cursor-only ticks.
@@ -366,7 +366,7 @@ pub struct SyncLiveHttpConfig {
     pub cookie_path: String,
     /// Stamp `; Secure` on the live session `Set-Cookie` header (enable under TLS in production).
     pub secure_cookies: bool,
-    /// Query parameter name on `<form action="...?nve_live_session=<tok>">` for multi-tab isolation.
+    /// Query parameter name on `<form action="...?nv_live_session=<tok>">` for multi-tab isolation.
     pub live_query_param: &'static str,
     /// Optional explicit request header override (never falls back to a room-global key).
     pub session_header: Option<&'static str>,
@@ -408,10 +408,10 @@ impl SyncLiveHttpConfig {
 /// Framework-agnostic HTTP/1.1 & HTTP/2 [`hyper::service::Service`] combining:
 /// 1. `GET <live_path>` -> `AuthResolver`-authenticated zero-JS [`HtmlDsdProjection`] stream
 ///    (HTTP/2+ live with per-stream opaque `Set-Cookie`, HTTP/1.1 PRG fallback).
-/// 2. `POST <FormRoute>` -> zero-body-read [`nve_server::Server::preflight_request`] +
-///    [`nve_server::Server::execute_prepared_form`] emitting `204 No Content` ONLY when that
+/// 2. `POST <FormRoute>` -> zero-body-read [`nativeview_server::Server::preflight_request`] +
+///    [`nativeview_server::Server::execute_prepared_form`] emitting `204 No Content` ONLY when that
 ///    exact stream's opaque token is currently live, otherwise `303 See Other`.
-/// 3. All other paths -> zero-body-read preflight + [`nve_server::Server::execute_prepared`] with
+/// 3. All other paths -> zero-body-read preflight + [`nativeview_server::Server::execute_prepared`] with
 ///    accurate `413` / `408` / `400` + CORS headers on body read errors.
 pub struct SyncLiveHttpService<S, U, A, P = AllowAllPolicy, C = CborCodec>
 where

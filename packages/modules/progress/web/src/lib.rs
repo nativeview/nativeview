@@ -1,16 +1,16 @@
-//! Web DOM & SSR adapter for `nve-progress` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-progress` (`WebTableSystem`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_abi::num::{format_f64, format_i64};
-use nve_abi::ColorRgba;
-use nve_backend_web::css::WriteCss;
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_progress::{Progress, ProgressRef};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nativeview_abi::num::{format_f64, format_i64};
+use nativeview_abi::ColorRgba;
+use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_progress::{Progress, ProgressRef};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
 
-/// `WebTableSystem` plugin for [`Progress`] (`nve.progress`), syncing native `<progress>`
+/// `WebTableSystem` plugin for [`Progress`] (`nv.progress`), syncing native `<progress>`
 /// elements across SSR and live DOM.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProgressWebSystem {
@@ -85,9 +85,9 @@ impl ProgressWebSystem {
         let Some(c) = tint else {
             return;
         };
-        out.push_str("--nve-progress-tint:");
+        out.push_str("--nv-progress-tint:");
         ColorRgba::from(c).write_css(out);
-        out.push_str(";accent-color:var(--nve-progress-tint);");
+        out.push_str(";accent-color:var(--nv-progress-tint);");
     }
 }
 
@@ -118,11 +118,11 @@ impl WebTableSystem for ProgressWebSystem {
         if let Some(v) = val {
             write_attr("value", format_f64(&mut num, f64::from(v)), out);
         } else {
-            write_attr("data-nve-progress-indeterminate", "1", out);
+            write_attr("data-nv-progress-indeterminate", "1", out);
         }
         if row.has_timer_interval() {
-            write_attr("data-nve-timer-start", format_i64(&mut num, row.timer_start_s()), out);
-            write_attr("data-nve-timer-end", format_i64(&mut num, row.timer_end_s()), out);
+            write_attr("data-nv-timer-start", format_i64(&mut num, row.timer_start_s()), out);
+            write_attr("data-nv-timer-end", format_i64(&mut num, row.timer_end_s()), out);
         }
     }
 
@@ -133,7 +133,7 @@ impl WebTableSystem for ProgressWebSystem {
         let mut decls = String::new();
         Self::format_accent_css(row.tint(), &mut decls);
         if !decls.is_empty() {
-            out.push_hashed_class_rule("nve-p-", decls);
+            out.push_hashed_class_rule("nv-p-", decls);
         }
     }
 
@@ -153,18 +153,18 @@ impl WebTableSystem for ProgressWebSystem {
 
         if let Some(v) = val {
             ctx.set_attr(node, "value", format_f64(&mut num, f64::from(v)));
-            ctx.remove_attr(node, "data-nve-progress-indeterminate");
+            ctx.remove_attr(node, "data-nv-progress-indeterminate");
         } else {
             ctx.remove_attr(node, "value");
-            ctx.set_attr(node, "data-nve-progress-indeterminate", "1");
+            ctx.set_attr(node, "data-nv-progress-indeterminate", "1");
         }
 
         if row.has_timer_interval() {
-            ctx.set_attr(node, "data-nve-timer-start", format_i64(&mut num, row.timer_start_s()));
-            ctx.set_attr(node, "data-nve-timer-end", format_i64(&mut num, row.timer_end_s()));
+            ctx.set_attr(node, "data-nv-timer-start", format_i64(&mut num, row.timer_start_s()));
+            ctx.set_attr(node, "data-nv-timer-end", format_i64(&mut num, row.timer_end_s()));
         } else {
-            ctx.remove_attr(node, "data-nve-timer-start");
-            ctx.remove_attr(node, "data-nve-timer-end");
+            ctx.remove_attr(node, "data-nv-timer-start");
+            ctx.remove_attr(node, "data-nv-timer-end");
         }
     }
 }
@@ -172,9 +172,9 @@ impl WebTableSystem for ProgressWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_engine::StoreBackend;
-    use nve_store::ChangeSet;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn progress_web_syncs_determinate_timer_and_indeterminate_attrs() {
@@ -195,7 +195,7 @@ mod tests {
         let html = web.render_html(&store);
         assert!(html.contains("<progress"), "{html}");
         assert!(html.contains("max=\"100\" value=\"40\""), "{html}");
-        assert!(html.contains("data-nve-progress-indeterminate=\"1\""), "{html}");
+        assert!(html.contains("data-nv-progress-indeterminate=\"1\""), "{html}");
         assert!(html.contains("max=\"1\" value=\"0.25\""), "timer interval at 25%: {html}");
 
         // Live commit: switching determinate -> indeterminate removes `value` attribute.
@@ -213,7 +213,7 @@ mod tests {
         web.commit(&store, &changes2).expect("commit indeterminate");
         let attrs = web.renderer().plugin_attrs(det);
         assert!(!attrs.iter().any(|(k, _)| k == "value"), "indeterminate must remove value attr");
-        assert!(attrs.iter().any(|(k, v)| k == "data-nve-progress-indeterminate" && v == "1"));
+        assert!(attrs.iter().any(|(k, v)| k == "data-nv-progress-indeterminate" && v == "1"));
     }
 
     #[test]
@@ -265,8 +265,8 @@ mod tests {
 
     #[test]
     fn progress_web_tint_uses_class_rule_and_diffs_across_polarities() {
-        use nve_backend_web::ssr_variants::ssr_style_overrides;
-        use nve_backend_web::WebTableRegistry;
+        use nativeview_backend_web::ssr_variants::ssr_style_overrides;
+        use nativeview_backend_web::WebTableRegistry;
 
         let make = |tint: Option<Rgba>| {
             let mut s = NodeStore::new();
@@ -284,18 +284,18 @@ mod tests {
         web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
         let ssr = web.render_ssr(&dark);
         assert!(!ssr.html.contains("style=\""), "tint must live in CSS class, not inline style: {}", ssr.html);
-        assert!(ssr.style_css.contains("--nve-progress-tint:#38bdf8;"), "{}", ssr.style_css);
-        assert!(ssr.style_css.contains("accent-color:var(--nve-progress-tint);"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("--nv-progress-tint:#38bdf8;"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("accent-color:var(--nv-progress-tint);"), "{}", ssr.style_css);
 
         let mut reg = WebTableRegistry::new();
         reg.register(ProgressWebSystem::with_fixed_now(1050));
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 1, "{overrides:?}");
-        let expected_prefix = match nve_backend_web::CssClassNaming::default() {
-            nve_backend_web::CssClassNaming::Readable => ".nve-p-",
-            nve_backend_web::CssClassNaming::Compact => "._p",
+        let expected_prefix = match nativeview_backend_web::CssClassNaming::default() {
+            nativeview_backend_web::CssClassNaming::Readable => ".nv-p-",
+            nativeview_backend_web::CssClassNaming::Compact => "._p",
         };
         assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "--nve-progress-tint:#0284c7;");
+        assert_eq!(overrides[0].declarations, "--nv-progress-tint:#0284c7;");
     }
 }

@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus_signals::WritableExt;
-use nve_abi::{NveMapEntry, NveValue};
-use nve_engine::StateFile;
+use nativeview_abi::{NvMapEntry, NvValue};
+use nativeview_engine::StateFile;
 
 use super::codec::{write_header, HEADER_SIZE};
 use super::*;
@@ -18,7 +18,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let n = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "nve_sig_archive_{label}_{}_{n}",
+            "nv_sig_archive_{label}_{}_{n}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -39,13 +39,13 @@ impl Drop for TempDir {
 #[test]
 fn roundtrip_all_signal_value_types_and_bin_value() {
     let map_entries = [
-        NveMapEntry::new("theme", NveValue::from_str("midnight")),
-        NveMapEntry::new("zoom", NveValue::f64(1.25)),
-        NveMapEntry::new("count", NveValue::i64(-42)),
+        NvMapEntry::new("theme", NvValue::from_str("midnight")),
+        NvMapEntry::new("zoom", NvValue::f64(1.25)),
+        NvMapEntry::new("count", NvValue::i64(-42)),
     ];
-    let nve_val = NveValue::map(&map_entries);
-    // SAFETY: `map_entries` and nested backing slices outlive the synchronous `from_nve_value` call.
-    let bin_val = SignalValue::from_nve_value(unsafe { nve_val.as_ref() }).unwrap();
+    let nv_val = NvValue::map(&map_entries);
+    // SAFETY: `map_entries` and nested backing slices outlive the synchronous `from_nv_value` call.
+    let bin_val = SignalValue::from_nv_value(unsafe { nv_val.as_ref() }).unwrap();
 
     let mut table = SignalTableSnapshot::new(7);
     table.set_named("Root", "empty", SignalValue::Null);
@@ -59,7 +59,7 @@ fn roundtrip_all_signal_value_types_and_bin_value() {
     let bin_id = table.set_named("Settings", "prefs", bin_val);
 
     let encoded = SignalArchive::encode_snapshot(&table).unwrap();
-    assert_eq!(&encoded[0..8], &NVE_SIGNAL_ARCHIVE_MAGIC);
+    assert_eq!(&encoded[0..8], &NV_SIGNAL_ARCHIVE_MAGIC);
 
     let decoded = SignalArchive::decode_snapshot(&encoded).unwrap();
     assert_eq!(decoded, table);
@@ -80,7 +80,7 @@ fn roundtrip_all_signal_value_types_and_bin_value() {
 #[test]
 fn incremental_delta_folding_and_state_file_roundtrip_equivalence() {
     let dir = TempDir::new("state_file_eq");
-    let state_path = dir.path().join("state.nve");
+    let state_path = dir.path().join("state.nv");
 
     let mut base = SignalTableSnapshot::new(2);
     base.set_named("App", "count", SignalValue::I64(1));
@@ -128,7 +128,7 @@ fn incremental_delta_folding_and_state_file_roundtrip_equivalence() {
 #[test]
 fn registry_handles_schema_evolution_added_removed_and_retyped_slots() {
     let dir = TempDir::new("schema_evo");
-    let state_path = dir.path().join("evo.nve");
+    let state_path = dir.path().join("evo.nv");
 
     // App v1 state:
     let v1_count = Rc::new(RefCell::new(10i32));
@@ -296,8 +296,8 @@ fn corrupt_and_truncated_archives_are_rejected() {
     bad_bin.extend_from_slice(&42u64.to_le_bytes());
     bad_bin.push(SignalValueTag::BinValue as u8);
     bad_bin.extend_from_slice(&2u32.to_le_bytes());
-    bad_bin.extend_from_slice(&[0xFF, 0x00]); // invalid NveValueTag
-    write_header(&mut bad_bin, NVE_SIGNAL_ARCHIVE_MAGIC, 1, 1);
+    bad_bin.extend_from_slice(&[0xFF, 0x00]); // invalid NvValueTag
+    write_header(&mut bad_bin, NV_SIGNAL_ARCHIVE_MAGIC, 1, 1);
     assert!(matches!(
         SignalTableSnapshot::decode(&bad_bin),
         Err(SignalArchiveError::InvalidBinValue(_))
@@ -345,8 +345,8 @@ fn live_dioxus_signal_registers_snapshots_and_hydrates() {
         rsx! {}
     }
 
-    let mut surface = crate::DioxusSurface::new(nve_abi::SurfaceId::ROOT, app);
-    surface.reconcile(nve_abi::FrameId(1));
+    let mut surface = crate::DioxusSurface::new(nativeview_abi::SurfaceId::ROOT, app);
+    surface.reconcile(nativeview_abi::FrameId(1));
 
     assert!(CAPTURED.lock().unwrap().is_some());
     assert_eq!(*HYDRATED_VAL.lock().unwrap(), Some(19));

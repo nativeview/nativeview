@@ -1,0 +1,163 @@
+#pragma once
+
+#import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+
+#if TARGET_OS_OSX
+#import <AppKit/AppKit.h>
+typedef NSView NvAppleBasePlatformView;
+#else
+#import <UIKit/UIKit.h>
+typedef UIView NvAppleBasePlatformView;
+#endif
+
+// React Native Fabric glue stays opt-in (`NV_WITH_RN_FABRIC`) so it can move into
+// `packages/modules/react-native-fabric` without touching the runtime host path.
+#if defined(NV_WITH_RN_FABRIC) && NV_WITH_RN_FABRIC
+#import <React/RCTViewComponentView.h>
+#define NV_APPLE_COMPONENT_BASE_CLASS RCTViewComponentView
+#elif TARGET_OS_OSX
+#define NV_APPLE_COMPONENT_BASE_CLASS NSView
+#else
+#define NV_APPLE_COMPONENT_BASE_CLASS UIView
+#endif
+
+#include <nv/generated/nv_runtime_abi.generated.h>
+
+#if defined(__cplusplus) && __has_include("NvAppleSceneReconciler.h")
+#import "NvAppleSceneReconciler.h"
+#endif
+
+NS_ASSUME_NONNULL_BEGIN
+
+@class NvAppleComponentHost;
+
+/// Fired for every outbound app event (`drain_emitted_events`).
+typedef void (^NvAppleEventHandler)(NSString *eventName, NSDictionary<NSString *, id> *payload);
+/// Fired for every outbound app event with raw `NvBinValue` (or event arena) payload bytes.
+typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBytes);
+
+/// Box view of a plain `nv` node (flipped on macOS). Hit-tests like CSS: content overflowing its
+/// box stays hittable unless the node clips it (`overflow` other than `visible`, mirrored as
+/// `layer.masksToBounds`), and a point outside its own box never hits the view itself. On macOS
+/// it takes the first click of an inactive window, so one click both activates and presses.
+@interface NvAppleContainerView : NvAppleBasePlatformView
+#if TARGET_OS_OSX
+/// Node of this view, for views the reconciler does not key by node (scroll document views).
+@property (nonatomic, assign) uint32_t nvNodeId;
+#endif
+@end
+
+/// Shared iOS & macOS view hosting one runtime surface through `NvAppleComponentHost`.
+///
+/// `NvUiKitSurfaceView` (UIKit) and `NvAppKitSurfaceView` (AppKit) subclass it and implement
+/// the platform view factory / updater and input glue.
+@interface NvAppleComponentViewBase : NV_APPLE_COMPONENT_BASE_CLASS
+
+/// `nil` when `libnv_runtime` is not linked into the process.
+@property (nonatomic, strong, readonly, nullable) NvAppleComponentHost *nvHost;
+@property (nonatomic, copy, nullable) NvAppleEventHandler onNvEvent;
+/// Raw binary outbound event callback (`NvBinValue` payload bytes; zero `NSDictionary` boxing).
+@property (nonatomic, copy, nullable) NvAppleBinaryEventHandler onNvEventBytes;
+/// Invoked on the main queue whenever the runtime invalidates intrinsic surface dimensions
+/// (in addition to calling `invalidateIntrinsicContentSize`).
+@property (nonatomic, copy, nullable) void (^onNvIntrinsicSizeInvalidated)(void);
+/// Invoked when an `Escape` / `cancelOperation:` press is not consumed by any in-surface overlay.
+@property (nonatomic, copy, nullable) void (^onUnconsumedEscape)(void);
+@property (nonatomic, readonly) uint32_t nvSurfaceId;
+@property (nonatomic, readonly) uint32_t nvNodeCount;
+@property (nonatomic, readonly) uint32_t nvLastReconciledDirtyCount;
+@property (nonatomic, readonly) uint32_t nvLastReconciledRemovedCount;
+@property (nonatomic, readonly) BOOL isPaired;
+@property (nonatomic, readonly) BOOL isPairedConnected;
+@property (nonatomic, readonly) BOOL hasReplayedFrame0;
+
+/// Attach a statically linked app entry point (`nv_get_interface`).
+- (BOOL)attachNvInterface:(NvGetInterfaceFn)getInterface surfaceId:(uint32_t)surfaceId;
+/// Validates `symbol` (`nv_get_interface` or `nv_get_interface_[A-Za-z0-9_]+`) and attaches the
+/// exported in-process entry point via `libnv_runtime::load_app_module_symbol`.
+- (BOOL)attachNvSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId;
+/// Validates `symbol` and attaches it via `libnv_runtime`, populating `error` on failure.
+- (BOOL)attachNvSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId error:(NSError *_Nullable *_Nullable)error;
+/// `dlopen` an app `cdylib` exporting `nv_get_interface`.
+- (BOOL)loadNvDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError *_Nullable *_Nullable)error;
+/// Tier-2 reload preserving app state (`snapshot_state` / `restore_state`).
+- (BOOL)reloadNvDylibAtPath:(NSString *)dylibPath error:(NSError *_Nullable *_Nullable)error;
+/// Thin-client pairing with `nv dev` through the runtime (`pair_connect`).
+- (BOOL)connectPairedEndpoint:(NSString *)uri
+                        token:(NSString *)token
+                    surfaceId:(uint32_t)surfaceId
+                        error:(NSError *_Nullable *_Nullable)error;
+- (void)disconnectPaired;
+/// Deterministically destroys the underlying `RuntimeSession` and drops all Direct-FFI host leases.
+- (void)teardownNvSession;
+/// Atomically persists the active scene as an ABI v6 `frame0.nv02` file.
+- (BOOL)saveFrame0ToPath:(NSString *)path
+              appBuildId:(uint64_t)appBuildId
+                 envHash:(uint64_t)envHash
+                   error:(NSError *_Nullable *_Nullable)error;
+/// Boots a persisted ABI v6 `frame0.nv02` file immediately while no app is attached.
+- (BOOL)bootFrame0FromPath:(NSString *)path
+                appBuildId:(uint64_t)appBuildId
+                   envHash:(uint64_t)envHash
+                     error:(NSError *_Nullable *_Nullable)error;
+/// Boots an in-memory ABI v6 `frame0.nv02` envelope immediately while no app is attached.
+- (BOOL)bootFrame0FromBytes:(NSData *)envelope
+                 appBuildId:(uint64_t)appBuildId
+                    envHash:(uint64_t)envHash
+                      error:(NSError *_Nullable *_Nullable)error;
+/// Props from an `NSDictionary` (`set_props`).
+- (BOOL)applyPropsDictionary:(NSDictionary<NSString *, id> *)props;
+/// Props from raw `NvBinValue` map bytes (`set_props`; zero `NSDictionary` boxing).
+- (BOOL)applyNvPropsBytes:(NSData *)nvBinMapBytes;
+/// Dispatches a named `nv.custom` event with optional raw `NvBinValue` payload bytes.
+- (void)dispatchNvCustomEvent:(NSString *)eventName payloadBytes:(nullable NSData *)payloadBytes;
+/// Dry-run intrinsic measurement via `NV_IFACE_LAYOUT::measure_surface` (`0` or `CGFLOAT_MAX`
+/// on either axis means unconstrained). Writes `*outSize` (`>= 0` on both axes, preserving valid
+/// collapsed `(w, 0)` / `(0, 0)` surfaces) and returns `NO` when unavailable.
+- (BOOL)measureNvSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize;
+/// Convenience wrapper returning `UIViewNoIntrinsicMetric` / `NSViewNoIntrinsicMetric` on both
+/// axes when unavailable.
+- (CGSize)measureNvSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight;
+/// Ticks, reconciles native views, and flushes outbound events.
+- (void)renderNvFrame;
+- (void)drainNvEmittedEvents;
+- (void)simulatePressOnNodeId:(uint32_t)nodeId atPoint:(CGPoint)point;
+- (nullable NvAppleBasePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
+#if defined(__cplusplus) && __has_include("NvAppleSceneReconciler.h")
+/// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
+/// `NativeViewComponent`) on `self.nvHost`.
+- (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
+#endif
+
+/// Override points.
+- (NSString *)nvErrorDomain;
+- (CGSize)nvDefaultSurfaceSize;
+- (CGFloat)nvCurrentDisplayScale;
+- (void)propagateBoundsToNvHost;
+/// Codegen-generated subclasses return their statically linked `nv_get_interface` (or `NULL`).
+- (nullable NvGetInterfaceFn)defaultNvGetInterface;
+/// Codegen-generated subclasses forward events into typed Fabric emitters; default: `onNvEvent`.
+- (void)handleNvEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload;
+/// Binary outbound event override point; default forwards to `onNvEventBytes`.
+- (void)handleNvEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes;
+
+@end
+
+#if defined(__cplusplus) && __has_include("NvAppleSceneReconciler.h")
+/// The base view is the `NvAppleComponentHost` adapter; subclasses override the factory /
+/// updater and call `super` for the shared layer style + accessibility.
+@interface NvAppleComponentViewBase (NvAdapter) <NvAppleComponentViewAdapter>
+@end
+
+namespace nv::apple {
+
+/// Whether `view` clips its subviews' hit-testing, exactly as it clips their painting.
+[[nodiscard]] inline bool clips_overflow(NvAppleBasePlatformView *_Nonnull view) {
+  return view.layer.masksToBounds;
+}
+
+}  // namespace nv::apple
+#endif
+
+NS_ASSUME_NONNULL_END

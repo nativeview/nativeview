@@ -14,36 +14,36 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-widgets-android"
+rootProject.name = "nativeview-widgets-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../adaptive-paint/android") {
-        name = "nve-adaptive-paint-android"
+        name = "nativeview-adaptive-paint-android"
     }
     includeBuild("../../media-fit/android") {
-        name = "nve-media-fit-android"
+        name = "nativeview-media-fit-android"
     }
     includeBuild("../../image/android") {
-        name = "nve-image-android"
+        name = "nativeview-image-android"
     }
     includeBuild("../../linking/android") {
-        name = "nve-linking-android"
+        name = "nativeview-linking-android"
     }
     includeBuild("../../svg/android") {
-        name = "nve-svg-android"
+        name = "nativeview-svg-android"
     }
     includeBuild("../../gauge/android") {
-        name = "nve-gauge-android"
+        name = "nativeview-gauge-android"
     }
     includeBuild("../../progress/android") {
-        name = "nve-progress-android"
+        name = "nativeview-progress-android"
     }
     includeBuild("../../date-text/android") {
-        name = "nve-date-text-android"
+        name = "nativeview-date-text-android"
     }
     includeBuild("../../toggle/android") {
-        name = "nve-toggle-android"
+        name = "nativeview-toggle-android"
     }
 }

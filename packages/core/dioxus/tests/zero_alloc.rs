@@ -1,12 +1,12 @@
 //! Thread-local `CountingAlloc` zero-allocation guard for steady-state `DioxusSurface::dispatch_events`.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 
-use nve_abi::{EventBatchBuf, EventFlags, EventId, FrameId, Key64, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_test_support::count_allocs;
+use nativeview_abi::{EventBatchBuf, EventFlags, EventId, FrameId, Key64, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocation() {
@@ -74,7 +74,7 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
     );
     assert!(surface.dispatch_events(batch.as_validated()));
 
-    // Upstream dioxus-core 0.7.10 allocates exactly 2 boxes per bubbling event that NVE cannot
+    // Upstream dioxus-core 0.7.10 allocates exactly 2 boxes per bubbling event that NV cannot
     // reuse: `Event::new` → `Rc<RefCell<EventMetadata>>` and `handle_bubbling_event` → the
     // listener `vec![]` (docs/UPSTREAM.md). All three events below bubble.
     const DIOXUS_ALLOCS_PER_BUBBLING_EVENT: usize = 2;
@@ -96,13 +96,13 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
         surface.dispatch_events(batch.as_validated())
     };
 
-    // NVE-side work (EventSlots `Rc` boxes + `String` capacities) adds 0 allocations.
+    // NV-side work (EventSlots `Rc` boxes + `String` capacities) adds 0 allocations.
     let (handled_1, allocs_1) = count_allocs(|| run_batch("Enter", "hello"));
     assert!(handled_1);
     assert_eq!(
         allocs_1,
         EVENTS_PER_BATCH * DIOXUS_ALLOCS_PER_BUBBLING_EVENT,
-        "steady-state dispatch_events must add 0 NVE-side allocations on top of dioxus-core's per-event boxes"
+        "steady-state dispatch_events must add 0 NV-side allocations on top of dioxus-core's per-event boxes"
     );
 
     // Payload size within warmed capacity does not change the count (String reuse).

@@ -1,0 +1,324 @@
+//! Linear × Vercel × Zed dark-first Landing Page (`/`), Examples Gallery (`/examples/`),
+//! and shared custom-page registry (`CUSTOM_ROUTES`).
+
+pub mod bento;
+pub mod examples;
+pub mod hero;
+pub mod island_page;
+pub mod progression;
+
+use std::sync::{Arc, OnceLock};
+use nativeview_ui::{Separator, with_subtle_nav_states};
+
+use nativeview_dioxus::prelude::*;
+use nativeview_docs::{CustomPageRegistry, DocsRoute, navigate_to, use_docs_state};
+
+use crate::benchmarks::BenchmarksPage;
+use crate::progress::ProgressPage;
+use crate::site::{CUSTOM_ROUTES, GITHUB_REPO_URL};
+
+pub use examples::ExamplesGalleryPage;
+
+/// Build and cache the custom full-bleed page registry driven by [`CUSTOM_ROUTES`].
+pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
+    static PAGES: OnceLock<Arc<CustomPageRegistry>> = OnceLock::new();
+    Arc::clone(PAGES.get_or_init(|| {
+        let mut reg = CustomPageRegistry::new();
+        for meta in CUSTOM_ROUTES {
+            match meta.route {
+                "/" => {
+                    reg.register(meta.route, || rsx! { LandingPage {} });
+                }
+                "/progress" => {
+                    reg.register(meta.route, || rsx! { ProgressPage {} });
+                }
+                "/benchmarks" => {
+                    reg.register(meta.route, || rsx! { BenchmarksPage {} });
+                }
+                "/examples" => {
+                    reg.register(meta.route, || rsx! { ExamplesGalleryPage {} });
+                }
+                "/examples/studio" => {
+                    reg.register(meta.route, || {
+                        rsx! { island_page::ExampleIslandPage { slug: "studio" } }
+                    });
+                }
+                "/examples/kitchen-sink" => {
+                    reg.register(meta.route, || {
+                        rsx! { island_page::ExampleIslandPage { slug: "kitchen-sink" } }
+                    });
+                }
+                _ => {}
+            }
+        }
+        Arc::new(reg)
+    }))
+}
+
+/// Public Landing Page rendered at `/` inside the unified `nativeview-docs` shell.
+#[component]
+pub fn LandingPage() -> Element {
+    let state = use_docs_state();
+    let snap = state.read();
+    let theme = snap.theme();
+    drop(snap);
+
+    let band_style = TypedStyle::new()
+        .width_pct(100.0)
+        .flex_col()
+        .align_items(FlexAlign::Center)
+        .padding_x(32.0)
+        .at(MediaQuery::max_width(959), RowPatch::new().padding_xy(16.0, 0.0));
+
+    rsx! {
+        view {
+            test_id: "landing-page",
+            nv_style: TypedStyle::new()
+                .width_pct(100.0)
+                .flex_col()
+                .align_items(FlexAlign::Center)
+                .bg(theme.surface.canvas)
+                .color(theme.text.primary),
+
+            // Subtle top ambient gradient layer for the Hero section
+            view {
+                test_id: "landing-hero-glow",
+                nv_style: band_style.clone(),
+                hero::LandingHero {}
+            }
+
+            // Bento Architecture & Verified Benchmark Grid + Dev & Benchmark Progression + Live
+            // Showcase + Footer. Same gutter-outside / 1180px-content structure as the hero glow
+            // above, so every section shares the hero's left edge.
+            view {
+                nv_style: band_style,
+                view {
+                    nv_style: TypedStyle::new().width_pct(100.0).max_width_px(1180.0).flex_col().gap(56.0).padding_bottom(64.0),
+                    bento::BentoArchitectureGrid {}
+                    progression::DevAndBenchProgression {}
+                    bento::LiveExamplesStrip {}
+                    SiteFooter {}
+                }
+            }
+        }
+    }
+}
+
+/// Compact pill badge used across Landing and Examples sections.
+#[component]
+pub(crate) fn PillBadge(
+    label: String,
+    #[props(default = false)] accent: bool,
+    #[props(default = false)] secondary: bool,
+) -> Element {
+    let state = use_docs_state();
+    let theme = state.read().theme();
+
+    let (bg, border, fg) = if accent {
+        (theme.status.accent.subtle, theme.status.accent.border, theme.status.accent.text)
+    } else if secondary {
+        (theme.surface.subtle, theme.border.default, theme.status.info.text)
+    } else {
+        (theme.surface.subtle, theme.border.default, theme.text.secondary)
+    };
+
+    rsx! {
+        view {
+            nv_style: TypedStyle::new().flex_shrink(0.0).padding_xy(9.0, 3.0).radius(999.0).bg(bg).border(1.0, border),
+            text {
+                nv_style: TypedStyle::new().font_size(11.0).font_weight(600).color(fg),
+                "{label}"
+            }
+        }
+    }
+}
+
+/// Clean multi-column footer shared by `/` and `/examples/`.
+#[component]
+pub(crate) fn SiteFooter() -> Element {
+    let state = use_docs_state();
+    let snap = state.read();
+    let theme = snap.theme();
+    let config = snap.config.clone();
+    drop(snap);
+
+    let footer_top_row = TypedStyle::new()
+        .width_pct(100.0).flex_row().justify_content(FlexJustify::SpaceBetween).gap(28.0)
+        .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
+    let footer_cols_row = TypedStyle::new()
+        .flex_grow(1.0).flex_row().justify_content(FlexJustify::SpaceBetween).gap(20.0).flex_wrap(FlexWrap::Wrap)
+        .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
+
+    type FooterLink = (&'static str, &'static str, bool);
+    let columns: [(&'static str, &[FooterLink]); 4] = [
+        (
+            "Getting Started",
+            &[
+                ("Introduction", "/docs", false),
+                ("Quickstart", "/docs/getting-started/quickstart", false),
+                ("Why NV?", "/docs/getting-started/why-nativeview", false),
+                ("Live Examples", "/examples", false),
+            ],
+        ),
+        (
+            "Architecture",
+            &[
+                ("Modular C ABI", "/docs/architecture/modular-c-abi", false),
+                (
+                    "CommandBuffer & Events",
+                    "/docs/architecture/command-buffer-and-events",
+                    false,
+                ),
+                ("Scene ABI", "/docs/architecture/scene-abi", false),
+                ("Hot Reload & Pairing", "/docs/architecture/hot-reload", false),
+            ],
+        ),
+        (
+            "Hosts (All 12)",
+            &[
+                ("Platform Matrix", "/docs/hosts/overview", false),
+                ("Apple AppKit & UIKit", "/docs/hosts/apple-macos-ios", false),
+                ("Windows RNW & D2D", "/docs/hosts/windows", false),
+                ("Web WASM & SSR", "/docs/hosts/web-wasm", false),
+            ],
+        ),
+        (
+            "Reference",
+            &[
+                ("Live Progress", "/progress", false),
+                ("Live Benchmarks", "/benchmarks", false),
+                ("Benchmark Methodology", "/docs/reference/benchmarks", false),
+                ("GitHub Repository ↗", GITHUB_REPO_URL, true),
+            ],
+        ),
+    ];
+
+    rsx! {
+        view {
+            test_id: "landing-footer",
+            accessibility_role: "contentinfo",
+            nv_style: TypedStyle::new()
+                .width_pct(100.0).flex_col().gap(28.0)
+                .border(1.0, theme.border.default).radius(14.0).padding(28.0).bg(theme.surface.base),
+
+            view {
+                nv_style: footer_top_row,
+
+                // Brand summary column
+                view {
+                    nv_style: TypedStyle::new().flex_col().gap(10.0).max_width_px(280.0),
+                    view {
+                        nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
+                        view {
+                            nv_style: TypedStyle::new().padding_xy(7.0, 3.0).radius(6.0).bg(theme.status.accent.subtle).border(1.0, theme.status.accent.border),
+                            text {
+                                nv_style: TypedStyle::new().font_size(11.0).font_weight(700).color(theme.text.link),
+                                "NV"
+                            }
+                        }
+                        text {
+                            nv_style: TypedStyle::new().font_size(15.0).font_weight(700).color(theme.text.primary),
+                            "Native View Engine"
+                        }
+                    }
+                    text {
+                        nv_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary).line_height_ratio(1.5),
+                        "Binary Rust + C++20 multi-backend UI runtime driving real native views, GPU Skia canvases, and Web WASM SSR from one binary ABI."
+                    }
+                }
+
+                // 4 link columns
+                view {
+                    nv_style: footer_cols_row,
+                    for (heading, links) in columns {
+                        view {
+                            key: "footer-col-{heading}",
+                            nv_style: TypedStyle::new().flex_col().gap(10.0).min_width_px(136.0),
+                            text {
+                                nv_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.primary),
+                                "{heading}"
+                            }
+                            view {
+                                nv_style: TypedStyle::new().flex_col().gap(7.0),
+                                for (label, raw_target, hard_nav) in links {
+                                    {
+                                        let is_ext = raw_target.starts_with("https://");
+                                        let href = if is_ext {
+                                            (*raw_target).to_string()
+                                        } else if *hard_nav {
+                                            resolve_example_app_href(&config.base_path, raw_target)
+                                        } else {
+                                            config.resolve_href(raw_target)
+                                        };
+                                        let spa_target = (!is_ext && !*hard_nav)
+                                            .then(|| DocsRoute::new(raw_target));
+                                        let is_hard = *hard_nav || is_ext;
+                                        rsx! {
+                                            pressable {
+                                                key: "footer-link-{label}",
+                                                accessibility_role: "link",
+                                                nv_style: with_subtle_nav_states(
+                                                    TypedStyle::new().padding_xy(4.0, 2.0).radius(4.0),
+                                                    &theme,
+                                                    false,
+                                                ),
+                                                nv_table: nativeview_dioxus::TableAttr::chain(
+                                                    nativeview_ui::link_href_attr(href),
+                                                    nativeview_dioxus::table_attr_fn(move |tx, node| {
+                                                        if is_hard {
+                                                            tx.edit::<nativeview_web_html::HtmlDataAttrs>(node).entries(Some(
+                                                                nativeview_web_html::DataAttrList::from_pairs(vec![(
+                                                                    "data-nv-hard-nav".to_owned(),
+                                                                    "true".to_owned(),
+                                                                )]),
+                                                            ));
+                                                        } else {
+                                                            tx.detach::<nativeview_web_html::HtmlDataAttrs>(node);
+                                                        }
+                                                    }),
+                                                ),
+                                                onpress: move |_| {
+                                                    if let Some(ref rt) = spa_target {
+                                                        navigate_to(state, rt.clone());
+                                                    }
+                                                },
+                                                text {
+                                                    nv_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
+                                                    "{label}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom hairline + build note (a divided row inside the footer card, not a nested card)
+            view {
+                nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+                Separator {}
+                view {
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_row().justify_content(FlexJustify::Center).align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(8.0),
+                    text {
+                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
+                        "Rendered 100% with Native View Engine · Semantic HTML5 SSR + Zero-Flicker WASM Hydration"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Build a trailing-slash href for standalone lazy-loaded example apps (`/examples/studio/`, `/examples/kitchen-sink/`).
+pub(crate) fn resolve_example_app_href(base_path: &str, app_path: &str) -> String {
+    let clean_base = base_path.trim().trim_matches('/');
+    let clean_app = app_path.trim().trim_matches('/');
+    if clean_base.is_empty() {
+        format!("/{clean_app}/")
+    } else {
+        format!("/{clean_base}/{clean_app}/")
+    }
+}

@@ -1,6 +1,6 @@
-//! Native View Engine — Skia Desktop Shell CLI (`nve-skia-shell`).
+//! Native View Engine — Skia Desktop Shell CLI (`nativeview-skia-shell`).
 //!
-//! Thin runnable binary composing [`nve_backend_skia_desktop`] with all native OS capability
+//! Thin runnable binary composing [`nativeview_backend_skia_desktop`] with all native OS capability
 //! modules and Skia component table systems via [`host_services::SkiaHostServices`].
 
 mod a11y_adapter;
@@ -12,15 +12,15 @@ mod window;
 use std::path::PathBuf;
 
 use host_services::SkiaHostServices;
-use nve_backend_skia::gpu::GpuBackendKind;
-use nve_backend_skia_desktop::{
+use nativeview_backend_skia::gpu::GpuBackendKind;
+use nativeview_backend_skia_desktop::{
     detect_macos_bundle, parse_presence_str, render_headless_screenshot_with_bridge,
     render_paired_headless_screenshot_with_bridge, run_desktop_preview_with_bridge,
     run_paired_desktop_preview_with_bridge, BundleDefaults, DesktopPreviewOptions,
     LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
 };
-use nve_inspector_skia::InspectorFlags;
-use nve_wire::NveWireTransportKind;
+use nativeview_inspector_skia::InspectorFlags;
+use nativeview_wire::NvWireTransportKind;
 
 #[derive(Debug, PartialEq)]
 enum LaunchTarget {
@@ -37,17 +37,17 @@ struct CliConfig {
 
 const USAGE: &str = "\
 Usage:
-  nve-skia-shell <dylib_path> [OPTIONS]
-  nve-skia-shell --pair-connect <host:port> --pair-token <token> [--pair-transport <udp|tcp|ws>] [OPTIONS]
+  nativeview-skia-shell <dylib_path> [OPTIONS]
+  nativeview-skia-shell --pair-connect <host:port> --pair-token <token> [--pair-transport <udp|tcp|ws>] [OPTIONS]
 
 Options:
-  --dylib <path>            Path to the compiled NVE app cdylib (alternative to positional arg)
-  --pair-connect <addr>     Connect as a thin client to a live `nve pair` host (host:port or ws://.../ws/nvd)
-  --pair-token <token>      Pairing token printed by `nve pair` (required with --pair-connect)
+  --dylib <path>            Path to the compiled NV app cdylib (alternative to positional arg)
+  --pair-connect <addr>     Connect as a thin client to a live `nv pair` host (host:port or ws://.../ws/nvd)
+  --pair-token <token>      Pairing token printed by `nv pair` (required with --pair-connect)
   --pair-transport <mode>   Live pairing transport: udp, tcp, or ws (default: ws, or inferred from URL scheme)
-  --ws <url>                Connect to nve dev WebSocket hot-reload server (default: ws://127.0.0.1:8089)
+  --ws <url>                Connect to nv dev WebSocket hot-reload server (default: ws://127.0.0.1:8089)
   --no-ws                   Disable WebSocket hot-reload client
-  --frame0 <path.nve2>      Pre-warm Frame-0 NVE2 keyframe before dylib load & atomically refresh on exit
+  --frame0 <path.nv02>      Pre-warm Frame-0 NV02 keyframe before dylib load & atomically refresh on exit
   --screenshot <out.png|ppm> Render headlessly to a PNG or P6 PPM file and exit (no window opened)
   --width <px>              Logical window/viewport width (default: 420)
   --height <px>             Logical window/viewport height (default: 780)
@@ -69,13 +69,13 @@ fn parse_backend_arg(raw: &str) -> Result<GpuBackendKind, String> {
     else { Err(format!("invalid --backend '{s}' (expected one of: auto, metal, vulkan, d3d, cpu)")) }
 }
 
-fn infer_transport_from_addr(addr: &str) -> Option<NveWireTransportKind> {
+fn infer_transport_from_addr(addr: &str) -> Option<NvWireTransportKind> {
     let t = addr.trim();
     let p = |k: &str| t.len() >= k.len() && t.as_bytes()[..k.len()].eq_ignore_ascii_case(k.as_bytes());
-    if p("quic://") || p("udp://") { Some(NveWireTransportKind::Quic) }
-    else if p("https://") || p("wt://") { Some(NveWireTransportKind::WebTransport) }
-    else if p("wss://") { Some(NveWireTransportKind::Wss) }
-    else if p("ws://") || p("tcp://") { Some(NveWireTransportKind::Ws) }
+    if p("quic://") || p("udp://") { Some(NvWireTransportKind::Quic) }
+    else if p("https://") || p("wt://") { Some(NvWireTransportKind::WebTransport) }
+    else if p("wss://") { Some(NvWireTransportKind::Wss) }
+    else if p("ws://") || p("tcp://") { Some(NvWireTransportKind::Ws) }
     else { None }
 }
 
@@ -111,7 +111,7 @@ where
             "--pair-token" => pair_token = Some(iter.next().ok_or("--pair-token requires a pairing token argument")?),
             "--pair-transport" => {
                 let raw = iter.next().ok_or("--pair-transport requires one of: udp, tcp, ws")?;
-                pair_transport = Some(NveWireTransportKind::parse(&raw).map_err(|_| {
+                pair_transport = Some(NvWireTransportKind::parse(&raw).map_err(|_| {
                     format!("invalid --pair-transport '{}' (expected one of: auto, quic, webtransport, wss, ws)", raw.trim())
                 })?);
             }
@@ -159,7 +159,7 @@ where
             .ok_or_else(|| "--pair-token is required when using --pair-connect".to_string())?;
         let transport = pair_transport
             .or_else(|| infer_transport_from_addr(&addr))
-            .unwrap_or(NveWireTransportKind::Auto);
+            .unwrap_or(NvWireTransportKind::Auto);
         if !explicit_ws { options.ws_url = None; }
         LaunchTarget::Pair(PairConnectConfig::new(addr, token, transport))
     } else if let Some(dylib_path) = dylib_path {
@@ -209,7 +209,7 @@ fn main() {
     };
 
     if let Err(err) = result {
-        eprintln!("nve-skia-shell exited with error: {err}");
+        eprintln!("nativeview-skia-shell exited with error: {err}");
         std::process::exit(1);
     }
 }
@@ -217,7 +217,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_interop::AppPresence;
+    use nativeview_interop::AppPresence;
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|v| (*v).to_string()).collect()
@@ -228,7 +228,7 @@ mod tests {
         let cfg = parse_args(s(&[
             "target/debug/libapp.dylib",
             "--ws", "ws://127.0.0.1:9000",
-            "--frame0", "/tmp/frame0.nve2",
+            "--frame0", "/tmp/frame0.nv02",
             "--screenshot", "/tmp/out.ppm",
             "--width", "960",
             "--height", "640",
@@ -241,7 +241,7 @@ mod tests {
 
         assert_eq!(cfg.target, LaunchTarget::LocalDylib(PathBuf::from("target/debug/libapp.dylib")));
         assert_eq!(cfg.options.ws_url.as_deref(), Some("ws://127.0.0.1:9000"));
-        assert_eq!(cfg.options.frame0_path, Some(PathBuf::from("/tmp/frame0.nve2")));
+        assert_eq!(cfg.options.frame0_path, Some(PathBuf::from("/tmp/frame0.nv02")));
         assert_eq!(cfg.screenshot_path, Some(PathBuf::from("/tmp/out.ppm")));
         assert_eq!(cfg.options.width, 960.0);
         assert_eq!(cfg.options.height, 640.0);
@@ -254,7 +254,7 @@ mod tests {
     fn parses_pair_connect_flags_without_local_dylib() {
         let cfg = parse_args(s(&[
             "--pair-connect", "127.0.0.1:8091",
-            "--pair-token", "nve-deadbeef-12345678",
+            "--pair-token", "nv-deadbeef-12345678",
             "--pair-transport", "udp",
             "--screenshot", "/tmp/paired.png",
             "--width", "393",
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(
             cfg.target,
             LaunchTarget::Pair(PairConnectConfig::new(
-                "127.0.0.1:8091", "nve-deadbeef-12345678", NveWireTransportKind::Quic,
+                "127.0.0.1:8091", "nv-deadbeef-12345678", NvWireTransportKind::Quic,
             ))
         );
         assert_eq!(cfg.options.ws_url, None);
@@ -279,7 +279,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             ws_default.target,
-            LaunchTarget::Pair(PairConnectConfig::new("127.0.0.1:8092", "tok", NveWireTransportKind::Auto))
+            LaunchTarget::Pair(PairConnectConfig::new("127.0.0.1:8092", "tok", NvWireTransportKind::Auto))
         );
 
         let quic_inferred = parse_args(s(&["--pair-connect", "quic://127.0.0.1:8091", "--pair-token", "tok"]))
@@ -287,7 +287,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             quic_inferred.target,
-            LaunchTarget::Pair(PairConnectConfig::new("quic://127.0.0.1:8091", "tok", NveWireTransportKind::Quic))
+            LaunchTarget::Pair(PairConnectConfig::new("quic://127.0.0.1:8091", "tok", NvWireTransportKind::Quic))
         );
     }
 
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn ignores_macos_launchservices_psn_and_applies_bundle_defaults() {
-        let bundled_dylib = PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnve_app.dylib");
+        let bundled_dylib = PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnv_app.dylib");
         let bundle = BundleDefaults {
             dylib_path: Some(bundled_dylib.clone()),
             title: Some("Demo App".to_string()),

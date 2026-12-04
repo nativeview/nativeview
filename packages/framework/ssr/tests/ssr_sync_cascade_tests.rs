@@ -4,11 +4,11 @@
 
 mod support;
 
-use nve_abi::SurfaceId;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_query_dioxus::prelude::*;
-use nve_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
 
 use support::*;
 
@@ -67,7 +67,7 @@ async fn three_hop_sync_error_cascade_settles_in_ssr_shell() {
         "{html}"
     );
     assert!(
-        !html.contains("data-nve-slot"),
+        !html.contains("data-nv-slot"),
         "sync cascade must not stream: {html}"
     );
 }

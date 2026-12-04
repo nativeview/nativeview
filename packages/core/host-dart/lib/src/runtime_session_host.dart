@@ -1,12 +1,12 @@
 part of 'runtime_session.dart';
 
-/// Host-service ingress of a [RuntimeSession]: the `NVE_IFACE_HOST = 5` callback table, host
+/// Host-service ingress of a [RuntimeSession]: the `NV_IFACE_HOST = 5` callback table, host
 /// requests / push events / channels, and the Direct-FFI registry, event hub and async slab.
 extension RuntimeSessionHost on RuntimeSession {
   static final Uint8List _emptyBytes = Uint8List(0);
 
-  /// Installs or clears (`ffi.nullptr`) the host's `NVE_IFACE_HOST = 5` callback table.
-  void setHostCallbacks(ffi.Pointer<NveHostCallbacks> callbacks) =>
+  /// Installs or clears (`ffi.nullptr`) the host's `NV_IFACE_HOST = 5` callback table.
+  void setHostCallbacks(ffi.Pointer<NvHostCallbacks> callbacks) =>
       api.check(api.setHostCallbacks(_live, callbacks), 'set_host_callbacks');
 
   /// Completes an asynchronous `Pending` host request and triggers the runtime wake callback.
@@ -27,15 +27,15 @@ extension RuntimeSessionHost on RuntimeSession {
         'publish_host_channel',
       );
 
-  /// Registers a `NveMod<Name>HostOps` table in the non-reloaded global direct host registry.
+  /// Registers a `NvMod<Name>HostOps` table in the non-reloaded global direct host registry.
   int registerHostOps(int interfaceId, int schemaHash, ffi.Pointer<ffi.Void> ops, int opsSize) =>
       api.registerHostOps(interfaceId, schemaHash, ops, opsSize);
 
-  /// Unregisters a previously registered `NveMod<Name>HostOps` table (drains active leases).
+  /// Unregisters a previously registered `NvMod<Name>HostOps` table (drains active leases).
   bool unregisterHostOps(int interfaceId, int schemaHash, ffi.Pointer<ffi.Void> ops) =>
       api.unregisterHostOps(interfaceId, schemaHash, ops) != 0;
 
-  /// Looks up a registered `NveMod<Name>HostOps` pointer (`ffi.nullptr` when absent).
+  /// Looks up a registered `NvMod<Name>HostOps` pointer (`ffi.nullptr` when absent).
   ffi.Pointer<ffi.Void> getHostOps(int interfaceId, int schemaHash, int expectedSize) =>
       api.getHostOps(interfaceId, schemaHash, expectedSize);
 
@@ -53,7 +53,7 @@ extension RuntimeSessionHost on RuntimeSession {
     Uint8List? payload,
   }) {
     _live;
-    final token = nveSurfaceToken(surfaceId: targetSurfaceId, reloadGen: targetReloadGen);
+    final token = nvSurfaceToken(surfaceId: targetSurfaceId, reloadGen: targetReloadGen);
     if (payload == null || payload.isEmpty) {
       return api.directEventEmit(
         ffi.nullptr,
@@ -80,7 +80,7 @@ extension RuntimeSessionHost on RuntimeSession {
   }
 
   /// Non-reloaded `DirectEventHub` push-event sink for generated `emit*` helpers.
-  NveDirectEventSink get directEventSink {
+  NvDirectEventSink get directEventSink {
     _live;
     return api.directEventSink;
   }
@@ -108,10 +108,10 @@ extension RuntimeSessionHost on RuntimeSession {
     return (_surfaceToken.ref.surfaceId, _surfaceToken.ref.reloadGen);
   }
 
-  /// Active attached app's canonical `NveSurfaceToken` struct (`(0, 0)` when detached).
-  NveSurfaceToken directSurfaceTokenStruct() {
+  /// Active attached app's canonical `NvSurfaceToken` struct (`(0, 0)` when detached).
+  NvSurfaceToken directSurfaceTokenStruct() {
     final (sid, gen) = directSurfaceToken();
-    return ffi.Struct.create<NveSurfaceToken>()
+    return ffi.Struct.create<NvSurfaceToken>()
       ..surfaceId = sid
       ..reloadGen = sid == 0 ? 0 : gen;
   }

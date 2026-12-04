@@ -1,9 +1,9 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
-import 'package:nve_system_env_dart/nve_system_env_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart';
 import 'package:test/test.dart';
 
 final class _MutableEnvProvider implements SystemEnvSnapshotProvider {
@@ -32,11 +32,11 @@ final class _MutableEnvProvider implements SystemEnvSnapshotProvider {
   LocaleSnapshot readLocale() => locale;
 }
 
-typedef _GetThemeDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, ffi.Pointer<NveHybridRawThemeSnapshot>);
+typedef _GetThemeDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, ffi.Pointer<NvHybridRawThemeSnapshot>);
 typedef _GetLocaleDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
-  ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>,
+  NvSurfaceToken,
+  ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>,
   ffi.Pointer<ffi.Void>,
 );
 
@@ -94,10 +94,10 @@ void main() {
     final reg = SystemEnvHostRegistration(host);
 
     final events = <(int, int, Uint8List)>[];
-    final sinkCallable = ffi.NativeCallable<NveDirectEventSinkNative>.isolateLocal(
+    final sinkCallable = ffi.NativeCallable<NvDirectEventSinkNative>.isolateLocal(
       (
         ffi.Pointer<ffi.Void> _,
-        NveSurfaceToken target,
+        NvSurfaceToken target,
         int serviceId,
         int eventId,
         int flags,
@@ -105,7 +105,7 @@ void main() {
         int len,
       ) {
         expect(serviceId, SystemEnvHostRegistration.serviceId);
-        expect(flags & nveDirectEventFlagRetained, nveDirectEventFlagRetained);
+        expect(flags & nvDirectEventFlagRetained, nvDirectEventFlagRetained);
         events.add((eventId, target.surfaceId, directTryReadBorrowedBytes(ptr, len) ?? Uint8List(0)));
         return ModStatus.ok.code;
       },
@@ -114,7 +114,7 @@ void main() {
 
     try {
       // Attaching sink seeds both retained theme_changed (1) and locale_changed (2).
-      final sink = ffi.Struct.create<NveDirectEventSink>()
+      final sink = ffi.Struct.create<NvDirectEventSink>()
         ..sinkCtx = ffi.nullptr
         ..emitFn = sinkCallable.nativeFunction;
       expect(host.attachEventSink(sink), ModStatus.ok.code);
@@ -132,10 +132,10 @@ void main() {
       final ops = reg.opsPointer.ref;
       final themeFn = ops.getTheme.asFunction<_GetThemeDart>();
       final localeFn = ops.getLocale.asFunction<_GetLocaleDart>();
-      final surface = nveSurfaceToken(surfaceId: 6, reloadGen: 1);
+      final surface = nvSurfaceToken(surfaceId: 6, reloadGen: 1);
 
       HybridArena.using<void>((arena) {
-        final outTheme = arena.allocStruct<NveHybridRawThemeSnapshot>(ffi.sizeOf<NveHybridRawThemeSnapshot>());
+        final outTheme = arena.allocStruct<NvHybridRawThemeSnapshot>(ffi.sizeOf<NvHybridRawThemeSnapshot>());
         expect(themeFn(ops.hostCtx, surface, outTheme), ModStatus.ok.code);
         final decoded = RawThemeSnapshot.fromAbi(outTheme.ref);
         expect(decoded.colorScheme, RawColorScheme.dark);

@@ -2,15 +2,15 @@
 //! effective-patch cascade (`base -> @media -> @container -> state`) feeds `effective_visual`,
 //! `effective_transform`, and the visitor Skia paints from.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     ContainerType, Interaction, Layout, Responsive, ResponsiveRules, StateRules,
     core_realization_order,
 };
@@ -38,7 +38,7 @@ fn container_and_media_overrides_cascade_into_effective_paint() {
         .container_type(ContainerType::InlineSize)
         .width(Length::percent(50.0));
     tx.edit::<Layout>(tile).height(Length::points(20.0));
-    tx.edit::<nve_tables::tables::Visual>(tile).background(nve_store::Rgba::rgb(10, 10, 10));
+    tx.edit::<nativeview_tables::tables::Visual>(tile).background(nativeview_store::Rgba::rgb(10, 10, 10));
     tx.edit::<Responsive>(tile)
         .rules(Some(ResponsiveRules::new(vec![ResponsiveRule::new(
             MediaQuery::dark(),
@@ -65,7 +65,7 @@ fn container_and_media_overrides_cascade_into_effective_paint() {
     assert_eq!(backend.effective_visual(&store, tile).background, WIDE);
     assert_eq!(backend.effective_transform(&store, tile).map(|t| t.translate_x), Some(4.0));
 
-    // `@container` (layer nve-cq) beats `@media` (nve-m) even when both match.
+    // `@container` (layer nv-cq) beats `@media` (nv-m) even when both match.
     assert!(backend.set_media_env(MediaEnv { dark_mode: true, ..MediaEnv::default() }));
     backend.commit(&store, &changes).expect("commit");
     assert_eq!(backend.effective_visual(&store, tile).background, WIDE);
@@ -75,16 +75,16 @@ fn container_and_media_overrides_cascade_into_effective_paint() {
 
     // Inactive state rules add nothing; responsive patches are visited first.
     let mut merged = Vec::new();
-    backend.visit_effective_patches(&store, tile, |p| merged.push(p.get_prop(nve_tables::tables::Visual::BACKGROUND)));
-    assert_eq!(merged, vec![Some(nve_store::Rgba::rgb(20, 20, 20))]);
+    backend.visit_effective_patches(&store, tile, |p| merged.push(p.get_prop(nativeview_tables::tables::Visual::BACKGROUND)));
+    assert_eq!(merged, vec![Some(nativeview_store::Rgba::rgb(20, 20, 20))]);
 }
 
 /// Stacking and hit-testing read the same cascade as paint: an `@container` `z-index` reorders
 /// overlapping boxes and an `@container` `visibility: hidden` stops a box from being hit.
 #[test]
 fn container_rules_drive_stacking_order_and_hit_visibility() {
-    use nve_abi::{EventSet, InteractionEvent};
-    use nve_tables::tables::{Position, Visibility};
+    use nativeview_abi::{EventSet, InteractionEvent};
+    use nativeview_tables::tables::{Position, Visibility};
 
     let mut store = NodeStore::new();
     store.set_realization_order(core_realization_order());
@@ -119,7 +119,7 @@ fn container_rules_drive_stacking_order_and_hit_visibility() {
             ContainerQuery::max_width(399),
             {
                 let mut p = RowPatch::new();
-                p.set(nve_tables::tables::Visual::VISIBILITY, Visibility::Hidden);
+                p.set(nativeview_tables::tables::Visual::VISIBILITY, Visibility::Hidden);
                 p
             },
         ),

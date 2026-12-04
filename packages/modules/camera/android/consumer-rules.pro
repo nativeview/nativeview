@@ -1,4 +1,4 @@
-# Keep opt-in NVE camera adapters and JNI Direct-FFI bridges intact under R8/ProGuard.
--keep class dev.nve.camera.** { *; }
--keep class dev.nve.hybrid.CameraHostBridge { native <methods>; }
--keep class dev.nve.hybrid.CameraHostRegistration { *; }
+# Keep opt-in NV camera adapters and JNI Direct-FFI bridges intact under R8/ProGuard.
+-keep class io.github.nativeview.camera.** { *; }
+-keep class io.github.nativeview.hybrid.CameraHostBridge { native <methods>; }
+-keep class io.github.nativeview.hybrid.CameraHostRegistration { *; }

@@ -2,13 +2,13 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_charts_flutter/nve_charts_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
+import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 
 final _chartShape = TableShape(ChartTable.key, ChartTable.words, !ChartTable.dense, ChartTable.defaults);
 
-NveSceneTree _chartScene({
+NvSceneTree _chartScene({
   required int specId,
   int paletteId = 0,
   double borderRadius = 0.0,
@@ -74,115 +74,115 @@ int _countNonBg(Uint8List px, int width, int height, int bgRgba, {int? surfaceRg
 }
 
 void main() {
-  test('all 7 chart kinds render non-bg series/tile/cell pixels via NveChartTablePainter', () async {
-    final chartTablePainter = NveChartTablePainter();
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[chartTablePainter]);
-    final dark = NveChartPalette.defaultDark;
-    final light = NveChartPalette.defaultLight;
+  test('all 7 chart kinds render non-bg series/tile/cell pixels via NvChartTablePainter', () async {
+    final chartTablePainter = NvChartTablePainter();
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[chartTablePainter]);
+    final dark = NvChartPalette.defaultDark;
+    final light = NvChartPalette.defaultLight;
 
-    const barSpec = NveChartSpecData(
-      kind: NveChartKind.bar,
+    const barSpec = NvChartSpecData(
+      kind: NvChartKind.bar,
       showLegend: true,
       xTitle: 'Month',
       yTitle: 'Load',
       xLabels: <String>['Jan', 'Feb', 'Mar'],
-      series: <NveChartSeries>[
-        NveChartSeries(
+      series: <NvChartSeries>[
+        NvChartSeries(
           name: 'CPU',
-          colorSlot: NveChartColorSlot.series0,
-          points: <NveChartDataPoint>[
-            NveChartDataPoint(x: 0, y: 20),
-            NveChartDataPoint(x: 1, y: 60),
-            NveChartDataPoint(x: 2, y: 100),
+          colorSlot: NvChartColorSlot.series0,
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 20),
+            NvChartDataPoint(x: 1, y: 60),
+            NvChartDataPoint(x: 2, y: 100),
           ],
         ),
       ],
-      referenceLines: <NveChartReferenceLine>[
-        NveChartReferenceLine(value: 75, dashed: true, label: 'SLA'),
+      referenceLines: <NvChartReferenceLine>[
+        NvChartReferenceLine(value: 75, dashed: true, label: 'SLA'),
       ],
     );
-    const stackedSpec = NveChartSpecData(
-      kind: NveChartKind.stackedBar,
+    const stackedSpec = NvChartSpecData(
+      kind: NvChartKind.stackedBar,
       xLabels: <String>['Q1', 'Q2'],
-      series: <NveChartSeries>[
-        NveChartSeries(
+      series: <NvChartSeries>[
+        NvChartSeries(
           name: 'A',
-          colorSlot: NveChartColorSlot.series0,
-          points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 30), NveChartDataPoint(x: 1, y: 50)],
+          colorSlot: NvChartColorSlot.series0,
+          points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 30), NvChartDataPoint(x: 1, y: 50)],
         ),
-        NveChartSeries(
+        NvChartSeries(
           name: 'B',
-          colorSlot: NveChartColorSlot.series2,
-          points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 40), NveChartDataPoint(x: 1, y: 60)],
+          colorSlot: NvChartColorSlot.series2,
+          points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 40), NvChartDataPoint(x: 1, y: 60)],
         ),
       ],
     );
-    const lineSpec = NveChartSpecData(
-      kind: NveChartKind.line,
+    const lineSpec = NvChartSpecData(
+      kind: NvChartKind.line,
       xLabels: <String>['T0', 'T1', 'T2'],
-      series: <NveChartSeries>[
-        NveChartSeries(
+      series: <NvChartSeries>[
+        NvChartSeries(
           name: 'RPS',
-          colorSlot: NveChartColorSlot.series1,
-          points: <NveChartDataPoint>[
-            NveChartDataPoint(x: 0, y: 10),
-            NveChartDataPoint(x: 1, y: 90),
-            NveChartDataPoint(x: 2, y: 50),
+          colorSlot: NvChartColorSlot.series1,
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 10),
+            NvChartDataPoint(x: 1, y: 90),
+            NvChartDataPoint(x: 2, y: 50),
           ],
         ),
       ],
     );
-    const areaSpec = NveChartSpecData(
-      kind: NveChartKind.area,
+    const areaSpec = NvChartSpecData(
+      kind: NvChartKind.area,
       xLabels: <String>['T0', 'T1', 'T2'],
-      series: <NveChartSeries>[
-        NveChartSeries(
+      series: <NvChartSeries>[
+        NvChartSeries(
           name: 'RPS',
-          colorSlot: NveChartColorSlot.series1,
+          colorSlot: NvChartColorSlot.series1,
           areaFill: true,
-          points: <NveChartDataPoint>[
-            NveChartDataPoint(x: 0, y: 10),
-            NveChartDataPoint(x: 1, y: 90),
-            NveChartDataPoint(x: 2, y: 50),
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 10),
+            NvChartDataPoint(x: 1, y: 90),
+            NvChartDataPoint(x: 2, y: 50),
           ],
         ),
       ],
     );
-    const sparkSpec = NveChartSpecData(
-      kind: NveChartKind.sparkline,
-      series: <NveChartSeries>[
-        NveChartSeries(
-          colorSlot: NveChartColorSlot.series3,
-          points: <NveChartDataPoint>[
-            NveChartDataPoint(x: 0, y: 5),
-            NveChartDataPoint(x: 1, y: 35),
-            NveChartDataPoint(x: 2, y: 15),
-            NveChartDataPoint(x: 3, y: 60),
+    const sparkSpec = NvChartSpecData(
+      kind: NvChartKind.sparkline,
+      series: <NvChartSeries>[
+        NvChartSeries(
+          colorSlot: NvChartColorSlot.series3,
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 5),
+            NvChartDataPoint(x: 1, y: 35),
+            NvChartDataPoint(x: 2, y: 15),
+            NvChartDataPoint(x: 3, y: 60),
           ],
         ),
       ],
     );
-    const tmSpec = NveChartSpecData(
-      kind: NveChartKind.treemap,
-      treemapGroups: <NveChartTreemapGroup>[
-        NveChartTreemapGroup(
+    const tmSpec = NvChartSpecData(
+      kind: NvChartKind.treemap,
+      treemapGroups: <NvChartTreemapGroup>[
+        NvChartTreemapGroup(
           label: 'Engine',
-          colorSlot: NveChartColorSlot.series2,
-          items: <NveChartTreemapItem>[
-            NveChartTreemapItem(label: 'Core', detail: '60%', weight: 60, colorSlot: NveChartColorSlot.series0),
-            NveChartTreemapItem(
-                label: 'GPU', detail: '40%', weight: 40, colorSlot: NveChartColorSlot.series4, hatched: true),
+          colorSlot: NvChartColorSlot.series2,
+          items: <NvChartTreemapItem>[
+            NvChartTreemapItem(label: 'Core', detail: '60%', weight: 60, colorSlot: NvChartColorSlot.series0),
+            NvChartTreemapItem(
+                label: 'GPU', detail: '40%', weight: 40, colorSlot: NvChartColorSlot.series4, hatched: true),
           ],
         ),
       ],
     );
-    const hmSpec = NveChartSpecData(
-      kind: NveChartKind.heatmap,
+    const hmSpec = NvChartSpecData(
+      kind: NvChartKind.heatmap,
       xLabels: <String>['A', 'B'],
       yLabels: <String>['R0', 'R1'],
-      heatmapCells: <NveChartHeatmapCell>[
-        NveChartHeatmapCell(row: 0, col: 0, value: 1, colorSlot: NveChartColorSlot.series0, label: '1'),
-        NveChartHeatmapCell(row: 1, col: 1, value: 9, colorSlot: NveChartColorSlot.series4, label: '9'),
+      heatmapCells: <NvChartHeatmapCell>[
+        NvChartHeatmapCell(row: 0, col: 0, value: 1, colorSlot: NvChartColorSlot.series0, label: '1'),
+        NvChartHeatmapCell(row: 1, col: 1, value: 9, colorSlot: NvChartColorSlot.series4, label: '9'),
       ],
     );
 
@@ -202,40 +202,40 @@ void main() {
       painter.paint(c, _chartScene(specId: 1), Offset.zero, resources: resources);
       expect(c.getSaveCount(), saves);
     });
-    expect(_countColor(barPx, 240, 140, dark.colorRgba(NveChartColorSlot.series0)), greaterThan(100),
+    expect(_countColor(barPx, 240, 140, dark.colorRgba(NvChartColorSlot.series0)), greaterThan(100),
         reason: 'bar chart painted series0 bars');
 
     final lightBarPx = await rasterize(240, 140, (c) {
       painter.paint(c, _chartScene(specId: 1, paletteId: 10), Offset.zero, resources: resources);
     });
     expect(_countColor(lightBarPx, 240, 140, light.bg), greaterThan(1000), reason: 'custom light palette applied');
-    expect(_countColor(lightBarPx, 240, 140, light.colorRgba(NveChartColorSlot.series0)), greaterThan(100));
+    expect(_countColor(lightBarPx, 240, 140, light.colorRgba(NvChartColorSlot.series0)), greaterThan(100));
 
     final stackedPx = await rasterize(240, 140, (c) {
       painter.paint(c, _chartScene(specId: 2), Offset.zero, resources: resources);
     });
-    expect(_countColor(stackedPx, 240, 140, dark.colorRgba(NveChartColorSlot.series0)), greaterThan(80),
+    expect(_countColor(stackedPx, 240, 140, dark.colorRgba(NvChartColorSlot.series0)), greaterThan(80),
         reason: 'stackedBar painted series0');
-    expect(_countColor(stackedPx, 240, 140, dark.colorRgba(NveChartColorSlot.series2)), greaterThan(80),
+    expect(_countColor(stackedPx, 240, 140, dark.colorRgba(NvChartColorSlot.series2)), greaterThan(80),
         reason: 'stackedBar painted series2');
 
     final linePx = await rasterize(240, 140, (c) {
       painter.paint(c, _chartScene(specId: 3), Offset.zero, resources: resources);
     });
-    expect(_countColor(linePx, 240, 140, dark.colorRgba(NveChartColorSlot.series1), tol: 24), greaterThan(40),
+    expect(_countColor(linePx, 240, 140, dark.colorRgba(NvChartColorSlot.series1), tol: 24), greaterThan(40),
         reason: 'line chart painted series1 stroke');
 
     final areaPx = await rasterize(240, 140, (c) {
       painter.paint(c, _chartScene(specId: 4), Offset.zero, resources: resources);
     });
-    expect(_countColor(areaPx, 240, 140, dark.colorRgba(NveChartColorSlot.series1), tol: 24), greaterThan(40));
+    expect(_countColor(areaPx, 240, 140, dark.colorRgba(NvChartColorSlot.series1), tol: 24), greaterThan(40));
     expect(_countNonBg(areaPx, 240, 140, dark.bg), greaterThan(_countNonBg(linePx, 240, 140, dark.bg) + 100),
         reason: 'area fill paints tinted interior beyond bare line stroke');
 
     final sparkPx = await rasterize(240, 140, (c) {
       painter.paint(c, _chartScene(specId: 5), Offset.zero, resources: resources);
     });
-    expect(_countColor(sparkPx, 240, 140, dark.colorRgba(NveChartColorSlot.series3), tol: 24), greaterThan(40),
+    expect(_countColor(sparkPx, 240, 140, dark.colorRgba(NvChartColorSlot.series3), tol: 24), greaterThan(40),
         reason: 'sparkline painted series3 stroke');
 
     final tmPx = await rasterize(240, 140, (c) {
@@ -254,76 +254,76 @@ void main() {
 
   test('horizontal bars, log10, dashed lines, negative/empty/single-point, reversed/equal bounds render cleanly',
       () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveChartTablePainter()]);
-    final dark = NveChartPalette.defaultDark;
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvChartTablePainter()]);
+    final dark = NvChartPalette.defaultDark;
 
-    final specs = <int, NveChartSpecData>{
-      1: const NveChartSpecData(
-        kind: NveChartKind.bar,
+    final specs = <int, NvChartSpecData>{
+      1: const NvChartSpecData(
+        kind: NvChartKind.bar,
         horizontal: true,
         xLabels: <String>['Alpha', 'Beta'],
-        series: <NveChartSeries>[
-          NveChartSeries(
-            colorSlot: NveChartColorSlot.series0,
-            points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 40), NveChartDataPoint(x: 1, y: 90)],
+        series: <NvChartSeries>[
+          NvChartSeries(
+            colorSlot: NvChartColorSlot.series0,
+            points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 40), NvChartDataPoint(x: 1, y: 90)],
           ),
         ],
-        referenceLines: <NveChartReferenceLine>[NveChartReferenceLine(value: 60, dashed: true, label: 'Cap')],
+        referenceLines: <NvChartReferenceLine>[NvChartReferenceLine(value: 60, dashed: true, label: 'Cap')],
       ),
-      2: const NveChartSpecData(
-        kind: NveChartKind.line,
-        yScale: NveChartAxisScale.log10,
-        series: <NveChartSeries>[
-          NveChartSeries(
-            colorSlot: NveChartColorSlot.series1,
+      2: const NvChartSpecData(
+        kind: NvChartKind.line,
+        yScale: NvChartAxisScale.log10,
+        series: <NvChartSeries>[
+          NvChartSeries(
+            colorSlot: NvChartColorSlot.series1,
             dashed: true,
-            points: <NveChartDataPoint>[
-              NveChartDataPoint(x: 0, y: 1),
-              NveChartDataPoint(x: 1, y: 100),
-              NveChartDataPoint(x: 2, y: 1000),
+            points: <NvChartDataPoint>[
+              NvChartDataPoint(x: 0, y: 1),
+              NvChartDataPoint(x: 1, y: 100),
+              NvChartDataPoint(x: 2, y: 1000),
             ],
           ),
         ],
       ),
-      3: const NveChartSpecData(
-        kind: NveChartKind.bar,
+      3: const NvChartSpecData(
+        kind: NvChartKind.bar,
         xLabels: <String>['Neg', 'Pos'],
-        series: <NveChartSeries>[
-          NveChartSeries(
-            colorSlot: NveChartColorSlot.series4,
-            points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: -40), NveChartDataPoint(x: 1, y: 60)],
+        series: <NvChartSeries>[
+          NvChartSeries(
+            colorSlot: NvChartColorSlot.series4,
+            points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: -40), NvChartDataPoint(x: 1, y: 60)],
           ),
         ],
       ),
-      4: const NveChartSpecData(kind: NveChartKind.line, series: <NveChartSeries>[]),
-      5: const NveChartSpecData(
-        kind: NveChartKind.line,
-        series: <NveChartSeries>[
-          NveChartSeries(
-            colorSlot: NveChartColorSlot.series2,
-            points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 42)],
+      4: const NvChartSpecData(kind: NvChartKind.line, series: <NvChartSeries>[]),
+      5: const NvChartSpecData(
+        kind: NvChartKind.line,
+        series: <NvChartSeries>[
+          NvChartSeries(
+            colorSlot: NvChartColorSlot.series2,
+            points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 42)],
           ),
         ],
       ),
-      6: const NveChartSpecData(
-        kind: NveChartKind.bar,
+      6: const NvChartSpecData(
+        kind: NvChartKind.bar,
         yMin: 100,
         yMax: 20,
-        series: <NveChartSeries>[
-          NveChartSeries(
-            colorSlot: NveChartColorSlot.series0,
-            points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 50), NveChartDataPoint(x: 1, y: 80)],
+        series: <NvChartSeries>[
+          NvChartSeries(
+            colorSlot: NvChartColorSlot.series0,
+            points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 50), NvChartDataPoint(x: 1, y: 80)],
           ),
         ],
       ),
-      7: const NveChartSpecData(
-        kind: NveChartKind.line,
+      7: const NvChartSpecData(
+        kind: NvChartKind.line,
         yMin: 50,
         yMax: 50,
-        series: <NveChartSeries>[
-          NveChartSeries(
-            colorSlot: NveChartColorSlot.series1,
-            points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 50), NveChartDataPoint(x: 1, y: 50)],
+        series: <NvChartSeries>[
+          NvChartSeries(
+            colorSlot: NvChartColorSlot.series1,
+            points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 50), NvChartDataPoint(x: 1, y: 50)],
           ),
         ],
       ),
@@ -334,55 +334,55 @@ void main() {
     });
 
     final hBarPx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 1), Offset.zero, resources: resources));
-    expect(_countColor(hBarPx, 240, 140, dark.colorRgba(NveChartColorSlot.series0)), greaterThan(100),
+    expect(_countColor(hBarPx, 240, 140, dark.colorRgba(NvChartColorSlot.series0)), greaterThan(100),
         reason: 'horizontal bar painted series0');
 
     final logDashedPx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 2), Offset.zero, resources: resources));
-    expect(_countColor(logDashedPx, 240, 140, dark.colorRgba(NveChartColorSlot.series1), tol: 24), greaterThan(20),
+    expect(_countColor(logDashedPx, 240, 140, dark.colorRgba(NvChartColorSlot.series1), tol: 24), greaterThan(20),
         reason: 'log10 dashed line painted series1');
 
     final negPx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 3), Offset.zero, resources: resources));
-    expect(_countColor(negPx, 240, 140, dark.colorRgba(NveChartColorSlot.series4)), greaterThan(100),
+    expect(_countColor(negPx, 240, 140, dark.colorRgba(NvChartColorSlot.series4)), greaterThan(100),
         reason: 'negative/positive bar painted series4');
 
     final emptyPx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 4), Offset.zero, resources: resources));
     expect(_countColor(emptyPx, 240, 140, dark.bg), greaterThan(1000), reason: 'empty series renders cleanly');
 
     final singlePx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 5), Offset.zero, resources: resources));
-    expect(_countColor(singlePx, 240, 140, dark.colorRgba(NveChartColorSlot.series2), tol: 24), greaterThan(12),
+    expect(_countColor(singlePx, 240, 140, dark.colorRgba(NvChartColorSlot.series2), tol: 24), greaterThan(12),
         reason: 'single-point series renders marker circle');
 
     final revPx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 6), Offset.zero, resources: resources));
-    expect(_countColor(revPx, 240, 140, dark.colorRgba(NveChartColorSlot.series0)), greaterThan(100),
+    expect(_countColor(revPx, 240, 140, dark.colorRgba(NvChartColorSlot.series0)), greaterThan(100),
         reason: 'reversed yMin/yMax still renders bars');
 
     final eqPx = await rasterize(240, 140, (c) => painter.paint(c, _chartScene(specId: 7), Offset.zero, resources: resources));
-    expect(_countColor(eqPx, 240, 140, dark.colorRgba(NveChartColorSlot.series1), tol: 24), greaterThan(40),
+    expect(_countColor(eqPx, 240, 140, dark.colorRgba(NvChartColorSlot.series1), tol: 24), greaterThan(40),
         reason: 'equal yMin/yMax still renders line');
 
     painter.dispose();
   });
 
   test('caches decoded ChartSpec/ChartPalette across warm frames and invalidates on dirtyResources', () async {
-    final chartTablePainter = NveChartTablePainter();
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[chartTablePainter]);
-    final dark = NveChartPalette.defaultDark;
+    final chartTablePainter = NvChartTablePainter();
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[chartTablePainter]);
+    final dark = NvChartPalette.defaultDark;
 
-    final specA = const NveChartSpecData(
-      kind: NveChartKind.bar,
-      series: <NveChartSeries>[
-        NveChartSeries(
-          colorSlot: NveChartColorSlot.series0,
-          points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 100)],
+    final specA = const NvChartSpecData(
+      kind: NvChartKind.bar,
+      series: <NvChartSeries>[
+        NvChartSeries(
+          colorSlot: NvChartColorSlot.series0,
+          points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 100)],
         ),
       ],
     ).encode();
-    final specB = const NveChartSpecData(
-      kind: NveChartKind.bar,
-      series: <NveChartSeries>[
-        NveChartSeries(
-          colorSlot: NveChartColorSlot.series4,
-          points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 100)],
+    final specB = const NvChartSpecData(
+      kind: NvChartKind.bar,
+      series: <NvChartSeries>[
+        NvChartSeries(
+          colorSlot: NvChartColorSlot.series4,
+          points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 100)],
         ),
       ],
     ).encode();
@@ -395,7 +395,7 @@ void main() {
       painter.paint(c, _chartScene(specId: 1, frameId: const Key64(1, 0)), Offset.zero, resources: resources);
     });
     expect(chartTablePainter.decodeCount, 1);
-    expect(_countColor(px1, 240, 140, dark.colorRgba(NveChartColorSlot.series0)), greaterThan(100));
+    expect(_countColor(px1, 240, 140, dark.colorRgba(NvChartColorSlot.series0)), greaterThan(100));
 
     // Warm frame 2 (no dirty resources): zero re-decodes!
     await rasterize(240, 140, (c) {
@@ -414,17 +414,17 @@ void main() {
       );
     });
     expect(chartTablePainter.decodeCount, 2, reason: 'dirty resource invalidates cached spec');
-    expect(_countColor(px3, 240, 140, dark.colorRgba(NveChartColorSlot.series4)), greaterThan(100));
+    expect(_countColor(px3, 240, 140, dark.colorRgba(NvChartColorSlot.series4)), greaterThan(100));
     painter.dispose();
   });
 
   test('clips borderRadius and rejects invalid, empty, or foreign chart payloads cleanly', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveChartTablePainter()]);
-    const spec = NveChartSpecData(
-      kind: NveChartKind.sparkline,
-      series: <NveChartSeries>[
-        NveChartSeries(
-          points: <NveChartDataPoint>[NveChartDataPoint(x: 0, y: 1), NveChartDataPoint(x: 1, y: 5)],
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvChartTablePainter()]);
+    const spec = NvChartSpecData(
+      kind: NvChartKind.sparkline,
+      series: <NvChartSeries>[
+        NvChartSeries(
+          points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 1), NvChartDataPoint(x: 1, y: 5)],
         ),
       ],
     );
@@ -435,7 +435,7 @@ void main() {
       1: (ChartTable.specResourceKind, good),
       2: (ChartTable.specResourceKind, tampered),
       3: (ChartTable.specResourceKind, Uint8List(0)),
-      4: (constId('nve.res.foreign'), good),
+      4: (constId('nv.res.foreign'), good),
     });
 
     final clippedPx = await rasterize(240, 140, (c) {
@@ -456,42 +456,42 @@ void main() {
   });
 
   test('renders selected treemap tile & heatmap cell with palette.focus and 0 extra spec decodes', () async {
-    final chartTablePainter = NveChartTablePainter();
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[chartTablePainter]);
+    final chartTablePainter = NvChartTablePainter();
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[chartTablePainter]);
 
     // Use a distinct magenta focus color so focus border pixels cannot collide with any series slot.
-    final customPalette = NveChartPalette(
-      bg: NveChartPalette.defaultDark.bg,
-      surface: NveChartPalette.defaultDark.surface,
-      grid: NveChartPalette.defaultDark.grid,
-      axis: NveChartPalette.defaultDark.axis,
-      text: NveChartPalette.defaultDark.text,
-      textMuted: NveChartPalette.defaultDark.textMuted,
+    final customPalette = NvChartPalette(
+      bg: NvChartPalette.defaultDark.bg,
+      surface: NvChartPalette.defaultDark.surface,
+      grid: NvChartPalette.defaultDark.grid,
+      axis: NvChartPalette.defaultDark.axis,
+      text: NvChartPalette.defaultDark.text,
+      textMuted: NvChartPalette.defaultDark.textMuted,
       focus: packRgba(255, 0, 220),
-      threshold: NveChartPalette.defaultDark.threshold,
-      series: NveChartPalette.defaultDark.series,
+      threshold: NvChartPalette.defaultDark.threshold,
+      series: NvChartPalette.defaultDark.series,
     );
 
-    const tmSpec = NveChartSpecData(
-      kind: NveChartKind.treemap,
-      treemapGroups: <NveChartTreemapGroup>[
-        NveChartTreemapGroup(
+    const tmSpec = NvChartSpecData(
+      kind: NvChartKind.treemap,
+      treemapGroups: <NvChartTreemapGroup>[
+        NvChartTreemapGroup(
           label: 'Engine',
-          colorSlot: NveChartColorSlot.series2,
-          items: <NveChartTreemapItem>[
-            NveChartTreemapItem(label: 'Core', detail: '60%', weight: 60, colorSlot: NveChartColorSlot.series1),
-            NveChartTreemapItem(label: 'GPU', detail: '40%', weight: 40, colorSlot: NveChartColorSlot.series4),
+          colorSlot: NvChartColorSlot.series2,
+          items: <NvChartTreemapItem>[
+            NvChartTreemapItem(label: 'Core', detail: '60%', weight: 60, colorSlot: NvChartColorSlot.series1),
+            NvChartTreemapItem(label: 'GPU', detail: '40%', weight: 40, colorSlot: NvChartColorSlot.series4),
           ],
         ),
       ],
     );
-    const hmSpec = NveChartSpecData(
-      kind: NveChartKind.heatmap,
+    const hmSpec = NvChartSpecData(
+      kind: NvChartKind.heatmap,
       xLabels: <String>['A', 'B'],
       yLabels: <String>['R0', 'R1'],
-      heatmapCells: <NveChartHeatmapCell>[
-        NveChartHeatmapCell(row: 0, col: 0, value: 1, colorSlot: NveChartColorSlot.series1, label: '1'),
-        NveChartHeatmapCell(row: 1, col: 1, value: 9, colorSlot: NveChartColorSlot.series4, label: '9'),
+      heatmapCells: <NvChartHeatmapCell>[
+        NvChartHeatmapCell(row: 0, col: 0, value: 1, colorSlot: NvChartColorSlot.series1, label: '1'),
+        NvChartHeatmapCell(row: 1, col: 1, value: 9, colorSlot: NvChartColorSlot.series4, label: '9'),
       ],
     );
 

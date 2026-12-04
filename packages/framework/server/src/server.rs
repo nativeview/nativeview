@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use http::header::COOKIE;
 use http::{HeaderMap, Method, Request, Response};
-use nve_rpc::{
+use nativeview_rpc::{
     CborCodec, CodecFormat, Effect, FormPairs, MaybeSend, MaybeSync, RpcStatus,
     CONTENT_TYPE_FORM_URLENCODED,
 };
@@ -37,7 +37,7 @@ pub(crate) struct ServerInner<S, U, A, C> {
 
 /// Sans-I/O RPC server handler (`Clone + Send + Sync + 'static` on native; `?Send` on `wasm32`).
 ///
-/// Works identically inside `nve-http-hyper`, mounted in `axum::Router::nest_service` or
+/// Works identically inside `nativeview-http-hyper`, mounted in `axum::Router::nest_service` or
 /// `route_service`, in-process via [`crate::DirectTransport`], or compiled to `wasm32-wasip2`.
 pub struct Server<S, U, A, C = CborCodec> {
     pub(crate) inner: Arc<ServerInner<S, U, A, C>>,
@@ -125,7 +125,7 @@ where
 
     /// Applies opt-in CORS response headers when `ServerConfig::cors` is enabled and `req_headers`
     /// contains a single allowed `Origin`. Safe to call on error responses (`401`, `404`, `413`,
-    /// `408`) so browsers expose error statuses and `Nve-Error-Kind` instead of opaque `TypeError`.
+    /// `408`) so browsers expose error statuses and `Nv-Error-Kind` instead of opaque `TypeError`.
     pub fn apply_cors_headers(&self, req_headers: &HeaderMap, resp: &mut Response<Bytes>) {
         if let Some(cors) = &self.inner.config.cors {
             cors.apply_if_allowed(req_headers, resp);
@@ -511,7 +511,7 @@ where
 
     /// Executes a progressive 0-JS HTML `<form method="post">` submission for a validated
     /// [`FormRoute`] and returns a typed [`FormOutcome`] (preserving submitted [`FormPairs`] +
-    /// [`nve_rpc::FieldErrors`] for SSR HTML re-rendering).
+    /// [`nativeview_rpc::FieldErrors`] for SSR HTML re-rendering).
     pub async fn execute_form_action(
         &self,
         route: &FormRoute,
@@ -544,7 +544,7 @@ where
             .map_err(|err| PreflightError::protocol(err.status, err.message))
     }
 
-    pub(crate) fn fire_invalidation_hook(&self, invalidated: &nve_rpc::TagSink) {
+    pub(crate) fn fire_invalidation_hook(&self, invalidated: &nativeview_rpc::TagSink) {
         if invalidated.is_empty() {
             return;
         }

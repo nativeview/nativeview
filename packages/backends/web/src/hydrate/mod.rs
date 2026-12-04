@@ -14,11 +14,11 @@
 
 use std::rc::Rc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::{InteractionEvent, NodeId, TimestampUs};
-use nve_interop::{reconcile_three_way, ConflictPolicy, ThreeWayEntry};
-use nve_tables::tables::Interaction;
-use nve_store::NodeStore;
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{InteractionEvent, NodeId, TimestampUs};
+use nativeview_interop::{reconcile_three_way, ConflictPolicy, ThreeWayEntry};
+use nativeview_tables::tables::Interaction;
+use nativeview_store::NodeStore;
 
 use crate::event_replay::{
     drain_valid_pre_hydration_events, push_pre_hydration_event, CapturedPreHydrationEvent,
@@ -57,7 +57,7 @@ impl HydrationReport {
     }
 
     /// Starts a hydration report from seeded SSR CSS hashes and the SSR root's
-    /// `data-nve-ssr-hash` (16 hex digits).
+    /// `data-nv-ssr-hash` (16 hex digits).
     pub(crate) fn begin(seeded_rules: usize, root_hash_hex: Option<&str>) -> Self {
         Self {
             hydrated: true,
@@ -165,7 +165,7 @@ pub(crate) trait SsrDomTree {
     type El: Clone;
     /// Lowercase tag name.
     fn tag(&self, el: &Self::El) -> String;
-    /// Parsed `data-nve-id` assigned by the server.
+    /// Parsed `data-nv-id` assigned by the server.
     fn ssr_id(&self, el: &Self::El) -> Option<NodeId>;
     /// Ordered UI element children (excluding `<style>`, `<script>`, `<template>`, DSD hosts).
     fn ui_children(&self, el: &Self::El) -> Vec<Self::El>;
@@ -185,7 +185,7 @@ pub(crate) struct HydrationPairing<El> {
 /// Per-commit hydration outcome consumed by [`WebBackend::finish_hydration`].
 #[derive(Default)]
 pub(crate) struct HydrationPass {
-    /// SSR `data-nve-id` -> client `NodeId`.
+    /// SSR `data-nv-id` -> client `NodeId`.
     pub(crate) remap: HashMap<NodeId, NodeId>,
     pub(crate) controls: Vec<(NodeId, HydratedControlState)>,
 }
@@ -232,7 +232,7 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
             continue;
         }
         let kids = store.children(node);
-        // A leaf's element children without `data-nve-id` are plugin-owned inner content.
+        // A leaf's element children without `data-nv-id` are plugin-owned inner content.
         let dom_kids: Vec<T::El> = tree
             .ui_children(&el)
             .into_iter()
@@ -284,7 +284,7 @@ impl WebBackend {
     }
 
     /// Queues captured pre-hydration events, remapped from SSR to client IDs and replayed after
-    /// the next commit (on `wasm32`, `hydrate_into` drains `window.__nveReplayDrain()` itself).
+    /// the next commit (on `wasm32`, `hydrate_into` drains `window.__nvReplayDrain()` itself).
     pub fn queue_pre_hydration_events(&mut self, events: Vec<CapturedPreHydrationEvent>) {
         self.pre_hydration_events.extend(events);
     }
@@ -328,7 +328,7 @@ impl WebBackend {
 
         if !self.pre_hydration_events.is_empty() {
             let drained = std::mem::take(&mut self.pre_hydration_events);
-            // Captured events carry SSR `data-nve-id`s: without this commit's pairing remap
+            // Captured events carry SSR `data-nv-id`s: without this commit's pairing remap
             // (no SSR root, or hydration already completed) they would hit unrelated client
             // nodes, so they are discarded instead of replayed raw.
             let remapped: Vec<CapturedPreHydrationEvent> = remap.map_or_else(Vec::new, |map| {
@@ -350,7 +350,7 @@ impl WebBackend {
     }
 
     /// Seeds additional SSR structural class hashes (comma-separated, e.g. from a late mid-stream
-    /// `<style data-nve-ssr-chunk data-nve-hashes="...">` moved into `document.head`) so subsequent
+    /// `<style data-nv-ssr-chunk data-nv-hashes="...">` moved into `document.head`) so subsequent
     /// client renders never duplicate already-present CSS rules. Returns the newly seeded count.
     pub fn seed_ssr_hashes(&mut self, hashes_csv: &str) -> usize {
         let before = self.stylesheet.rule_count();

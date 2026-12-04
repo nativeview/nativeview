@@ -1,4 +1,4 @@
-use nve_abi::{SurfaceId, TimestampUs};
+use nativeview_abi::{SurfaceId, TimestampUs};
 
 use super::types::{FastKeyMap, SurfaceChain, INLINE_CHAIN_CAP};
 use super::*;
@@ -68,7 +68,7 @@ fn gesture_arbitrator_handles_deep_chains_and_many_surfaces_across_spill() {
     // Register 24 surfaces (> inline cap 16) and 12 active pointers (> inline cap 8).
     let chain: Vec<SurfaceId> = (1..=24u32).map(|i| SurfaceId::new(i, 0)).collect();
     for &sid in &chain {
-        let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nve);
+        let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
         if sid.raw() < 20 {
             caps.scroll_edges.at_bottom = true;
         }

@@ -2,8 +2,8 @@
 /// headless hosts, unit tests, and widget tests.
 library;
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'camera_hybrid.generated.dart';
 import 'camera_platform_adapter.dart';
@@ -65,7 +65,7 @@ final class InMemoryCameraSession implements SurfaceOwnedSession {
   CameraPhotoQualityPrioritization photoQualityPrioritization;
   CameraDimensions? maxPhotoDimensions;
 
-  NveSurfaceToken get ownerToken => nveSurfaceToken(surfaceId: ownerSurfaceId, reloadGen: ownerReloadGen);
+  NvSurfaceToken get ownerToken => nvSurfaceToken(surfaceId: ownerSurfaceId, reloadGen: ownerReloadGen);
 }
 
 /// Full L4 in-memory [CameraPlatformAdapter] with realistic back/front virtual devices, all 5 L4
@@ -229,17 +229,17 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  CameraCapabilities capabilities(NveSurfaceToken surface) => _caps;
+  CameraCapabilities capabilities(NvSurfaceToken surface) => _caps;
 
   @override
-  CameraPermissionState checkPermission(NveSurfaceToken surface, bool includeAudio) {
+  CameraPermissionState checkPermission(NvSurfaceToken surface, bool includeAudio) {
     if (includeAudio && audioPermission != CameraPermissionState.granted) return audioPermission;
     return cameraPermission;
   }
 
   @override
   Future<CameraPermissionState> requestPermission(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     bool includeAudio, {
     int requestId = 0,
   }) async {
@@ -253,17 +253,17 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  List<CameraDeviceInfo> listDevices(NveSurfaceToken surface) => List<CameraDeviceInfo>.unmodifiable(_devices);
+  List<CameraDeviceInfo> listDevices(NvSurfaceToken surface) => List<CameraDeviceInfo>.unmodifiable(_devices);
 
   @override
-  List<CameraFormatInfo> listFormats(NveSurfaceToken surface, String deviceId) {
+  List<CameraFormatInfo> listFormats(NvSurfaceToken surface, String deviceId) {
     final fmts = _formats[deviceId];
     if (fmts == null) throw DirectException(ModStatus.notFound.code, 'device $deviceId not found');
     return List<CameraFormatInfo>.unmodifiable(fmts);
   }
 
   @override
-  Future<int> openSession(NveSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
+  Future<int> openSession(NvSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
     CameraPolicyHelpers.validateSessionConfig(config);
     if (cameraPermission != CameraPermissionState.granted) {
       throw DirectException(ModStatus.permissionDenied.code, 'camera permission not granted');
@@ -306,7 +306,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   Future<void> configureSession(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     CameraSessionConfig config, {
     int requestId = 0,
@@ -339,7 +339,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setActive(NveSurfaceToken surface, int sessionId, bool active) {
+  void setActive(NvSurfaceToken surface, int sessionId, bool active) {
     final sess = _requireSession(surface, sessionId);
     sess.active = active;
     sess.state = active ? CameraSessionState.active : CameraSessionState.ready;
@@ -347,7 +347,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void closeSession(NveSurfaceToken surface, int sessionId) {
+  void closeSession(NvSurfaceToken surface, int sessionId) {
     final removed = _requireSession(surface, sessionId);
     _sessions.remove(sessionId);
     removed.state = CameraSessionState.closed;
@@ -355,7 +355,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setZoom(NveSurfaceToken surface, int sessionId, double zoom) {
+  void setZoom(NvSurfaceToken surface, int sessionId, double zoom) {
     if (!zoom.isFinite || zoom <= 0) {
       throw DirectException(ModStatus.invalidArg.code, 'zoom must be finite and > 0');
     }
@@ -365,7 +365,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setTorch(NveSurfaceToken surface, int sessionId, CameraTorchMode mode) {
+  void setTorch(NvSurfaceToken surface, int sessionId, CameraTorchMode mode) {
     final sess = _requireSession(surface, sessionId);
     final dev = _deviceOf(sess);
     if (mode != CameraTorchMode.off && !dev.hasTorch) {
@@ -375,7 +375,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void focusPoint(NveSurfaceToken surface, int sessionId, double x, double y) {
+  void focusPoint(NvSurfaceToken surface, int sessionId, double x, double y) {
     if (!x.isFinite || !y.isFinite || x < 0 || x > 1 || y < 0 || y > 1) {
       throw DirectException(ModStatus.invalidArg.code, 'focus point out of [0, 1]');
     }
@@ -383,14 +383,14 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setExposureBias(NveSurfaceToken surface, int sessionId, double ev) {
+  void setExposureBias(NvSurfaceToken surface, int sessionId, double ev) {
     if (!ev.isFinite) throw DirectException(ModStatus.invalidArg.code, 'exposure bias must be finite');
     final sess = _requireSession(surface, sessionId);
     sess.exposureBias = CameraPolicyHelpers.clampExposureBias(ev, _deviceOf(sess));
   }
 
   @override
-  void rampZoom(NveSurfaceToken surface, int sessionId, double zoom, double rate) {
+  void rampZoom(NvSurfaceToken surface, int sessionId, double zoom, double rate) {
     final sess = _requireSession(surface, sessionId);
     final clamped = CameraPolicyHelpers.validateAndClampZoomRamp(zoom, rate, _deviceOf(sess));
     sess.zoom = clamped.zoom;
@@ -398,12 +398,12 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void cancelZoomRamp(NveSurfaceToken surface, int sessionId) {
+  void cancelZoomRamp(NvSurfaceToken surface, int sessionId) {
     _requireSession(surface, sessionId).zoomRampRate = null;
   }
 
   @override
-  void setManualExposure(NveSurfaceToken surface, int sessionId, double iso, int durationNs) {
+  void setManualExposure(NvSurfaceToken surface, int sessionId, double iso, int durationNs) {
     final sess = _requireSession(surface, sessionId);
     final clamped = CameraPolicyHelpers.validateAndClampManualExposure(iso, durationNs, _deviceOf(sess));
     sess.manualIso = clamped.iso;
@@ -413,7 +413,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   void setWhiteBalance(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     CameraWhiteBalanceMode mode,
     double temperatureK,
@@ -430,7 +430,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void set3aLock(NveSurfaceToken surface, int sessionId, bool lockAf, bool lockAe, bool lockAwb) {
+  void set3aLock(NvSurfaceToken surface, int sessionId, bool lockAf, bool lockAe, bool lockAwb) {
     final sess = _requireSession(surface, sessionId);
     sess.lockAf = lockAf;
     sess.lockAe = lockAe;
@@ -446,7 +446,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   Future<CapturedPhoto> takePhoto(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     PhotoCaptureOptions opts, {
     int requestId = 0,
@@ -483,7 +483,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   Future<CapturedPhoto> takeSnapshot(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     SnapshotOptions opts, {
     int requestId = 0,
@@ -501,7 +501,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     final ext = opts.format == PhotoCaptureFormat.heif ? 'heic' : 'jpg';
     final path = (opts.outputPath != null && opts.outputPath!.isNotEmpty)
         ? opts.outputPath!
-        : '/tmp/nve_camera_snapshot_$_photoSeq.$ext';
+        : '/tmp/nv_camera_snapshot_$_photoSeq.$ext';
     return CapturedPhoto(
       filePath: path,
       width: sess.width,
@@ -519,7 +519,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   Future<void> startRecording(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     RecordingOptions opts, {
     int requestId = 0,
@@ -566,21 +566,21 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void pauseRecording(NveSurfaceToken surface, int sessionId) {
+  void pauseRecording(NvSurfaceToken surface, int sessionId) {
     final sess = _requireSession(surface, sessionId);
     if (sess.recordingPath == null) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     sess.recordingPaused = true;
   }
 
   @override
-  void resumeRecording(NveSurfaceToken surface, int sessionId) {
+  void resumeRecording(NvSurfaceToken surface, int sessionId) {
     final sess = _requireSession(surface, sessionId);
     if (sess.recordingPath == null) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     sess.recordingPaused = false;
   }
 
   @override
-  Future<RecordedVideo> stopRecording(NveSurfaceToken surface, int sessionId, {int requestId = 0}) async {
+  Future<RecordedVideo> stopRecording(NvSurfaceToken surface, int sessionId, {int requestId = 0}) async {
     final sess = _requireSession(surface, sessionId);
     final path = sess.recordingPath;
     if (path == null) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
@@ -597,7 +597,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void onSurfaceTeardown(NveSurfaceToken surface) {
+  void onSurfaceTeardown(NvSurfaceToken surface) {
     if (surface.surfaceId == 0) return;
     final toClose = _sessions.values
         .where((s) => s.ownerSurfaceId == surface.surfaceId && s.ownerReloadGen == surface.reloadGen)
@@ -612,7 +612,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   @override
   void cancel(int requestId) {}
 
-  InMemoryCameraSession _requireSession(NveSurfaceToken surface, int sessionId) =>
+  InMemoryCameraSession _requireSession(NvSurfaceToken surface, int sessionId) =>
       requireSurfaceOwnedSession(_sessions, surface, sessionId);
 
   CameraDeviceInfo _deviceOf(InMemoryCameraSession sess) =>

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_store::wire::WireError;
+use nativeview_store::wire::WireError;
 
 pub use frame0_file::{
     DEFAULT_FRAME0_FILE_NAME, FRAME0_FOOTER_SIZE, Frame0File, Frame0Footer, Frame0Meta, Frame0Miss,
@@ -29,7 +29,7 @@ static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 pub enum PersistenceError {
     Io(io::Error),
     PayloadTooLarge(usize),
-    InvalidNve2(WireError),
+    InvalidNv02(WireError),
     Corrupt(&'static str),
     SchemaMismatch { expected: u32, actual: u32 },
 }
@@ -39,7 +39,7 @@ impl fmt::Display for PersistenceError {
         match self {
             Self::Io(e) => write!(f, "persistence I/O error: {e}"),
             Self::PayloadTooLarge(n) => write!(f, "payload length {n} exceeds persistence limit"),
-            Self::InvalidNve2(e) => write!(f, "invalid NVE2 keyframe: {e}"),
+            Self::InvalidNv02(e) => write!(f, "invalid NV02 keyframe: {e}"),
             Self::Corrupt(m) => write!(f, "corrupt persistence file: {m}"),
             Self::SchemaMismatch { expected, actual } => {
                 write!(f, "schema mismatch: {expected} != {actual}")
@@ -58,7 +58,7 @@ impl From<io::Error> for PersistenceError {
 
 impl From<WireError> for PersistenceError {
     fn from(e: WireError) -> Self {
-        Self::InvalidNve2(e)
+        Self::InvalidNv02(e)
     }
 }
 

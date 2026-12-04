@@ -1,5 +1,5 @@
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 
 use super::d3d12::D3D12SwapchainConfig;
 use super::metal::MetalSwapchainConfig;
@@ -65,7 +65,7 @@ fn sample_parity_display_list() -> DisplayList {
                     width: 120.0,
                     height: 40.0,
                 },
-                text: "NVE GPU".to_string(),
+                text: "NV GPU".to_string(),
                 font_size: 20.0,
                 font_weight: 400,
                 text_align: crate::TextAlign::Left,
@@ -350,7 +350,7 @@ fn frame_lifecycle_invariants_reject_out_of_order_calls_and_recover_on_abort() {
 
     // Full valid lifecycle: begin -> render -> submit -> present.
     sw.begin_frame().unwrap();
-    sw.render_display_list(&list, 1.0, ColorRgba::BLACK, Some("NVE 60fps"))
+    sw.render_display_list(&list, 1.0, ColorRgba::BLACK, Some("NV 60fps"))
         .unwrap();
     assert_eq!(sw.lifecycle_state(), FrameLifecycleState::Rendered);
     assert!(matches!(
@@ -409,12 +409,12 @@ fn gpu_surface_error_displays_clearly() {
 
 #[test]
 fn cpu_skia_surface_plugin_preserves_transparent_background() {
-    use nve_store::{ChangeSet, NodeId, NveTable, Rgba, TableSlot};
+    use nativeview_store::{ChangeSet, NodeId, NvTable, Rgba, TableSlot};
     use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "skia.test.icon", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "skia.test.icon", storage = "sparse")]
     struct TestIcon {
         #[effect(paint)]
         tag: u32,

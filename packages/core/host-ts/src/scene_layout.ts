@@ -1,6 +1,6 @@
-/** Byte offsets of the wasm32 `NveSceneView` / `NveTableView` fields read by `SceneReader.fromLinearMemory`. */
+/** Byte offsets of the wasm32 `NvSceneView` / `NvTableView` fields read by `SceneReader.fromLinearMemory`. */
 
-/** Byte offsets of `NveTableView` fields inside wasm32 linear memory (pointers are u32). */
+/** Byte offsets of `NvTableView` fields inside wasm32 linear memory (pointers are u32). */
 export interface TableViewLayout {
   readonly stride: number;
   readonly keyLo: number;
@@ -21,7 +21,7 @@ export interface TableViewLayout {
   readonly rowIndexPages: number;
 }
 
-/** Byte offsets of `NveSceneView` fields inside wasm32 linear memory. */
+/** Byte offsets of `NvSceneView` fields inside wasm32 linear memory. */
 export interface SceneLayout {
   readonly schemaHash: number;
   readonly frameId: number;
@@ -60,7 +60,7 @@ export interface SceneLayout {
   readonly tableView: TableViewLayout;
 }
 
-/** `NveSceneFact` byte offsets (wasm32). */
+/** `NvSceneFact` byte offsets (wasm32). */
 export interface SceneFactLayout {
   readonly size: number;
   readonly factId: number;

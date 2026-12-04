@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-shortcuts`: `ShortcutRegistry::resolve` and
+//! Criterion micro-benchmarks for `nativeview-shortcuts`: `ShortcutRegistry::resolve` and
 //! `ActiveShortcuts::matches_prevent_default`.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,11 +9,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_shortcuts::{
+    use nativeview_shortcuts::{
         ActiveShortcuts, ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings,
         ShortcutInput, ShortcutRegistry, ShortcutSpec, Shortcuts,
     };
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_shortcuts_core(c: &mut Criterion) {
         let mut reg = ShortcutRegistry::new();

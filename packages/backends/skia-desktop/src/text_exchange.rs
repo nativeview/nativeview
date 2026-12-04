@@ -1,6 +1,6 @@
 //! Plain-text copy/cut/paste exchange seam for desktop text-input shortcuts.
 //!
-//! Runnable shells inject an OS-backed implementation (for example `nve-clipboard`), while
+//! Runnable shells inject an OS-backed implementation (for example `nativeview-clipboard`), while
 //! headless tests and module-free embedders default to [`InMemoryTextExchange`].
 
 /// Platform-agnostic plain-text exchange interface for desktop text-input shortcuts.
@@ -32,7 +32,7 @@ impl TextExchange for InMemoryTextExchange {
     }
 }
 
-impl nve_backend_skia::EditTextExchange for Box<dyn TextExchange> {
+impl nativeview_backend_skia::EditTextExchange for Box<dyn TextExchange> {
     #[inline]
     fn get_text(&mut self) -> Option<String> {
         (**self).get_text()

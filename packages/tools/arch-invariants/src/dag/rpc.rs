@@ -312,7 +312,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                     1,
                     chain.join(" -> "),
                     format!(
-                        "WASI P2 adapter `{}` must not depend on `{dep_name}`; stay directly on `wasip2` + `nve-server`",
+                        "WASI P2 adapter `{}` must not depend on `{dep_name}`; stay directly on `wasip2` + `nativeview-server`",
                         pkg.name()
                     ),
                 ));
@@ -376,7 +376,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             }
         }
 
-        // Enforce that browser-WASM crates (`web-sys`, `wasm-bindgen`, `js-sys`) in `nve-sync-web`
+        // Enforce that browser-WASM crates (`web-sys`, `wasm-bindgen`, `js-sys`) in `nativeview-sync-web`
         // stay strictly gated to `wasm32-unknown-unknown` (never pulled on native or `wasm32-wasip2`).
         if is_sync_web {
             for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &non_browser_specs) {
@@ -441,8 +441,8 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 /// no feature flag to disable `fnv 1.0.7`; tracked in `docs/UPSTREAM.md`).
 ///
 /// Strictly forbids `fnv` in ALL `packages/core/*`, `packages/backends/*`, `packages/modules/*`,
-/// `hosts/*`, and all sans-I/O or client crates (`nve-sync`, `nve-sync-dioxus`, `nve-sync-web`,
-/// `nve-rpc`, `nve-server`, `nve-query`, `nve-http-wasip2`, etc.).
+/// `hosts/*`, and all sans-I/O or client crates (`nativeview-sync`, `nativeview-sync-dioxus`, `nativeview-sync-web`,
+/// `nativeview-rpc`, `nativeview-server`, `nativeview-query`, `nativeview-http-wasip2`, etc.).
 fn allows_upstream_h2_fnv_edge(dir: &str) -> bool {
     matches!(
         dir,
@@ -493,7 +493,7 @@ fn fnv_reached_exclusively_via_h2<'g>(
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`,
 /// permitting ONLY the narrow unavoidable upstream `h2 -> fnv` edge strictly on optional HTTP/2
-/// server transport crates (`nve-http-hyper`, `nve-sync-server`, `nve-ssr`, and server examples).
+/// server transport crates (`nativeview-http-hyper`, `nativeview-sync-server`, `nativeview-ssr`, and server examples).
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();
     let ws = graph.resolve_workspace();

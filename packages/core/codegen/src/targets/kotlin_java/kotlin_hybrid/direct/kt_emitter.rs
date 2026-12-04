@@ -1,6 +1,6 @@
 //! Android Kotlin Direct-First emitter (`<Stem>HybridSpec.generated.kt` additions):
 //! - `<Pascal>DirectConstants` + module `#[event]` data classes (`encodeWire` / `decodeWire`)
-//! - `impl = "rust"`: `interface Hybrid<Pascal>Spec` + `class <Pascal>DirectClient` (direct JNI -> `nve_mod_*`, zero vtable)
+//! - `impl = "rust"`: `interface Hybrid<Pascal>Spec` + `class <Pascal>DirectClient` (direct JNI -> `nv_mod_*`, zero vtable)
 //! - `impl = "host"`: `interface Hybrid<Pascal>Host` + `class <Pascal>HostRegistration` + `object <Pascal>HostBridge`
 
 use crate::naming::{kotlin_ident, to_camel_case, to_pascal_case, to_snake_case};
@@ -53,7 +53,7 @@ fn emit_kotlin_direct_constants(
     spec: &HybridFileSpec,
 ) {
     writeln!(out, "object {pascal}DirectConstants {{");
-    writeln!(out, "    const val ABI_VERSION: Int = NveAbi.DIRECT_ABI_VERSION");
+    writeln!(out, "    const val ABI_VERSION: Int = NvAbi.DIRECT_ABI_VERSION");
     writeln!(
         out,
         "    const val SERVICE_ID: Int = {} // 0x{:08X}",
@@ -112,15 +112,15 @@ fn emit_kotlin_module_event(
     writeln!(out, "    companion object {{");
     writeln!(out, "        fun decodeWire(r: WireCodec.Reader): {ev_name} {{");
     for (idx, p) in ev.params.iter().enumerate() {
-        writeln!(out, "            val _nveF{idx}: {}", kotlin_type(&p.ty));
-        emit_kotlin_wire_read(out, "            ", "r", &format!("_nveF{idx}"), &p.ty, spec, 0);
+        writeln!(out, "            val _nvF{idx}: {}", kotlin_type(&p.ty));
+        emit_kotlin_wire_read(out, "            ", "r", &format!("_nvF{idx}"), &p.ty, spec, 0);
     }
     write!(out, "            return {ev_name}(");
     for (idx, p) in ev.params.iter().enumerate() {
         if idx > 0 {
             write!(out, ", ");
         }
-        write!(out, "{} = _nveF{idx}", kotlin_ident(&p.name));
+        write!(out, "{} = _nvF{idx}", kotlin_ident(&p.name));
     }
     writeln!(out, ")");
     writeln!(out, "        }}");
@@ -152,10 +152,10 @@ fn emit_kotlin_direct_rust_client(
     writeln!(out);
     writeln!(out, "        fun create(): {pascal}DirectClient = {pascal}DirectClient(nativeCreate())");
     writeln!(out, "        @JvmStatic private external fun nativeCreate(): Long");
-    writeln!(out, "        @JvmStatic private external fun nativeDestroy(_nveHandle: Long)");
+    writeln!(out, "        @JvmStatic private external fun nativeDestroy(_nvHandle: Long)");
     for method in &m.methods {
         let jni_name = format!("native{}", to_pascal_case(&method.name));
-        let mut params = vec!["_nveHandle: Long".to_owned()];
+        let mut params = vec!["_nvHandle: Long".to_owned()];
         for p in &method.params {
             params.push(format!("{}: {}", kotlin_ident(&p.name), kotlin_jni_param_type(&p.ty)));
         }
@@ -171,15 +171,15 @@ fn emit_kotlin_direct_rust_client(
     if batch.is_some() {
         writeln!(
             out,
-            "        @JvmStatic private external fun nativeSubmitBatch(_nveHandle: Long, _nveCmds: ByteArray, _nveCmdsLen: Int): ByteArray"
+            "        @JvmStatic private external fun nativeSubmitBatch(_nvHandle: Long, _nvCmds: ByteArray, _nvCmdsLen: Int): ByteArray"
         );
     }
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    override fun close() {{");
-    writeln!(out, "        val _nveH = this.handle");
+    writeln!(out, "        val _nvH = this.handle");
     writeln!(out, "        this.handle = 0L");
-    writeln!(out, "        if (_nveH != 0L) nativeDestroy(_nveH)");
+    writeln!(out, "        if (_nvH != 0L) nativeDestroy(_nvH)");
     writeln!(out, "    }}");
     writeln!(out);
 
@@ -205,9 +205,9 @@ fn emit_kotlin_direct_rust_client(
                 HybridType::Enum(_) => args.push(format!("{pname}.rawValue")),
                 HybridType::Bytes => args.push(format!("HybridRuntime.directBuffer({pname})")),
                 other => {
-                    writeln!(out, "        val _nveW{idx} = WireCodec.Writer()");
-                    emit_kotlin_wire_write(out, "        ", &format!("_nveW{idx}"), &pname, other, spec, 0);
-                    args.push(format!("_nveW{idx}.toDirectBuffer()"));
+                    writeln!(out, "        val _nvBuf{idx} = WireCodec.Writer()");
+                    emit_kotlin_wire_write(out, "        ", &format!("_nvBuf{idx}"), &pname, other, spec, 0);
+                    args.push(format!("_nvBuf{idx}.toDirectBuffer()"));
                 }
             }
         }
@@ -233,11 +233,11 @@ fn emit_kotlin_direct_rust_client(
             | HybridType::Bytes => writeln!(out, "        return {call}"),
             HybridType::Enum(e) => writeln!(out, "        return {e}.fromRaw({call})"),
             other => {
-                writeln!(out, "        val _nveR = WireCodec.Reader({call})");
-                writeln!(out, "        val _nveOut: {}", kotlin_type(other));
-                emit_kotlin_wire_read(out, "        ", "_nveR", "_nveOut", other, spec, 0);
-                writeln!(out, "        _nveR.requireEnd()");
-                writeln!(out, "        return _nveOut");
+                writeln!(out, "        val _nvR = WireCodec.Reader({call})");
+                writeln!(out, "        val _nvOut: {}", kotlin_type(other));
+                emit_kotlin_wire_read(out, "        ", "_nvR", "_nvOut", other, spec, 0);
+                writeln!(out, "        _nvR.requireEnd()");
+                writeln!(out, "        return _nvOut");
             }
         }
         writeln!(out, "    }}");
@@ -320,14 +320,14 @@ fn emit_kotlin_direct_host(
         emit_kotlin_host_dispatch_method(out, pascal, method, spec);
     }
     if m.surface_scoped {
-        writeln!(out, "    @JvmName(\"_nveDispatchSurfaceTeardown\")");
-        writeln!(out, "    internal fun _nveDispatchSurfaceTeardown(surfaceToken: Long) {{");
+        writeln!(out, "    @JvmName(\"_nvDispatchSurfaceTeardown\")");
+        writeln!(out, "    internal fun _nvDispatchSurfaceTeardown(surfaceToken: Long) {{");
         writeln!(out, "        try {{ impl.onSurfaceTeardown(surfaceToken) }} catch (_: Throwable) {{}}");
         writeln!(out, "    }}");
     }
     if has_async {
-        writeln!(out, "    @JvmName(\"_nveDispatchCancel\")");
-        writeln!(out, "    internal fun _nveDispatchCancel(surfaceToken: Long, requestId: Long) {{");
+        writeln!(out, "    @JvmName(\"_nvDispatchCancel\")");
+        writeln!(out, "    internal fun _nvDispatchCancel(surfaceToken: Long, requestId: Long) {{");
         writeln!(out, "        try {{ impl.cancel(surfaceToken, requestId) }} catch (_: Throwable) {{}}");
         writeln!(out, "    }}");
     }
@@ -386,13 +386,13 @@ fn emit_kotlin_host_dispatch_method(
         params.push("requestId: Long".to_owned());
     }
     for (idx, p) in method.params.iter().enumerate() {
-        params.push(format!("_nveA{idx}: {}", kt_direct_host_param_type(&p.ty, spec)));
+        params.push(format!("_nvA{idx}: {}", kt_direct_host_param_type(&p.ty, spec)));
     }
     let ret_kt = if method.is_async { "Int" } else { "ByteArray" };
     writeln!(out, "    @JvmName(\"{disp}\")");
     writeln!(out, "    internal fun {disp}({}): {ret_kt} {{", params.join(", "));
     if !method.is_async {
-        writeln!(out, "        val _nveW = WireCodec.Writer()");
+        writeln!(out, "        val _nvW = WireCodec.Writer()");
     }
     writeln!(out, "        try {{");
     let mut call_args = vec!["surfaceToken".to_owned()];
@@ -402,35 +402,35 @@ fn emit_kotlin_host_dispatch_method(
     for (idx, p) in method.params.iter().enumerate() {
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => match &p.ty {
-                HybridType::Enum(e) => call_args.push(format!("{e}.fromRaw(_nveA{idx})")),
+                HybridType::Enum(e) => call_args.push(format!("{e}.fromRaw(_nvA{idx})")),
                 HybridType::Struct(s) => {
-                    writeln!(out, "            val _nveR{idx} = WireCodec.Reader(_nveA{idx})");
-                    writeln!(out, "            val _nveP{idx} = {s}.decodeWire(_nveR{idx})");
-                    writeln!(out, "            _nveR{idx}.requireEnd()");
-                    call_args.push(format!("_nveP{idx}"));
+                    writeln!(out, "            val _nvR{idx} = WireCodec.Reader(_nvA{idx})");
+                    writeln!(out, "            val _nvP{idx} = {s}.decodeWire(_nvR{idx})");
+                    writeln!(out, "            _nvR{idx}.requireEnd()");
+                    call_args.push(format!("_nvP{idx}"));
                 }
-                _ => call_args.push(format!("_nveA{idx}")),
+                _ => call_args.push(format!("_nvA{idx}")),
             },
             DirectParamKind::Str
             | DirectParamKind::Bytes
             | DirectParamKind::OptStr
-            | DirectParamKind::OptBytes => call_args.push(format!("_nveA{idx}")),
+            | DirectParamKind::OptBytes => call_args.push(format!("_nvA{idx}")),
             DirectParamKind::OptPod { inner, .. } => {
-                writeln!(out, "            val _nveP{idx}: {} = if (_nveA{idx} == null) null else {{", kotlin_type(&p.ty));
-                writeln!(out, "                val _nveR{idx} = WireCodec.Reader(_nveA{idx})");
-                writeln!(out, "                val _nveV{idx}: {}", kotlin_type(&inner));
-                emit_kotlin_wire_read(out, "                ", &format!("_nveR{idx}"), &format!("_nveV{idx}"), &inner, spec, 0);
-                writeln!(out, "                _nveR{idx}.requireEnd()");
-                writeln!(out, "                _nveV{idx}");
+                writeln!(out, "            val _nvP{idx}: {} = if (_nvA{idx} == null) null else {{", kotlin_type(&p.ty));
+                writeln!(out, "                val _nvR{idx} = WireCodec.Reader(_nvA{idx})");
+                writeln!(out, "                val _nvV{idx}: {}", kotlin_type(&inner));
+                emit_kotlin_wire_read(out, "                ", &format!("_nvR{idx}"), &format!("_nvV{idx}"), &inner, spec, 0);
+                writeln!(out, "                _nvR{idx}.requireEnd()");
+                writeln!(out, "                _nvV{idx}");
                 writeln!(out, "            }}");
-                call_args.push(format!("_nveP{idx}"));
+                call_args.push(format!("_nvP{idx}"));
             }
             DirectParamKind::WireEncoded => {
-                writeln!(out, "            val _nveR{idx} = WireCodec.Reader(_nveA{idx})");
-                writeln!(out, "            val _nveP{idx}: {}", kotlin_type(&p.ty));
-                emit_kotlin_wire_read(out, "            ", &format!("_nveR{idx}"), &format!("_nveP{idx}"), &p.ty, spec, 0);
-                writeln!(out, "            _nveR{idx}.requireEnd()");
-                call_args.push(format!("_nveP{idx}"));
+                writeln!(out, "            val _nvR{idx} = WireCodec.Reader(_nvA{idx})");
+                writeln!(out, "            val _nvP{idx}: {}", kotlin_type(&p.ty));
+                emit_kotlin_wire_read(out, "            ", &format!("_nvR{idx}"), &format!("_nvP{idx}"), &p.ty, spec, 0);
+                writeln!(out, "            _nvR{idx}.requireEnd()");
+                call_args.push(format!("_nvP{idx}"));
             }
         }
     }
@@ -438,13 +438,13 @@ fn emit_kotlin_host_dispatch_method(
     if method.is_async {
         let ok_kt = kotlin_type(ret.ok_hybrid_type(method));
         if ok_kt == "Unit" {
-            writeln!(out, "            val _nveCb: (Int) -> Unit = {{ _st ->");
+            writeln!(out, "            val _nvCb: (Int) -> Unit = {{ _st ->");
             writeln!(out, "                val _eff = if (_st < 0 || _st == WireCodec.ModStatus.OK.code) _st else WireCodec.ModStatus.CODEC.code");
             writeln!(out, "                {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _eff, null)");
             writeln!(out, "            }}");
         } else {
             let nullable_ok = if ok_kt.ends_with('?') { ok_kt } else { format!("{ok_kt}?") };
-            writeln!(out, "            val _nveCb: (Int, {nullable_ok}) -> Unit = {{ _st, _val ->");
+            writeln!(out, "            val _nvCb: (Int, {nullable_ok}) -> Unit = {{ _st, _val ->");
             writeln!(out, "                try {{");
             writeln!(out, "                    if (_st < 0) {{");
             writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
@@ -455,15 +455,15 @@ fn emit_kotlin_host_dispatch_method(
                 writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.CODEC.code, null)");
                 writeln!(out, "                    }} else {{");
                 writeln!(out, "                        val _nonNull = _val!!");
-                emit_kotlin_ok_bytes(out, "                        ", "_nonNull", &ret.ok, spec, "_nvePay");
-                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+                emit_kotlin_ok_bytes(out, "                        ", "_nonNull", &ret.ok, spec, "_nvPay");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvPay)");
                 writeln!(out, "                    }}");
             } else {
                 writeln!(out, "                    }} else if (_st != WireCodec.ModStatus.OK.code || _val == null) {{");
                 writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.CODEC.code, null)");
                 writeln!(out, "                    }} else {{");
-                emit_kotlin_ok_bytes(out, "                        ", "_val", &ret.ok, spec, "_nvePay");
-                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+                emit_kotlin_ok_bytes(out, "                        ", "_val", &ret.ok, spec, "_nvPay");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvPay)");
                 writeln!(out, "                    }}");
             }
             writeln!(out, "                }} catch (_: Throwable) {{");
@@ -471,7 +471,7 @@ fn emit_kotlin_host_dispatch_method(
             writeln!(out, "                }}");
             writeln!(out, "            }}");
         }
-        call_args.push("_nveCb".to_owned());
+        call_args.push("_nvCb".to_owned());
         writeln!(out, "            impl.{mname}({})", call_args.join(", "));
         writeln!(out, "            return WireCodec.ModStatus.OK.code");
         writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
@@ -484,40 +484,40 @@ fn emit_kotlin_host_dispatch_method(
         match &ret.ok {
             DirectOkKind::Void => {
                 writeln!(out, "            {call}");
-                writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.OK.code)");
+                writeln!(out, "            _nvW.putI32(WireCodec.ModStatus.OK.code)");
             }
             _ if ret.is_option_ok() => {
-                writeln!(out, "            val _nveRes = {call}");
-                writeln!(out, "            if (_nveRes == null) {{");
-                writeln!(out, "                _nveW.putI32(WireCodec.ModStatus.OK_NONE.code)");
+                writeln!(out, "            val _nvRes = {call}");
+                writeln!(out, "            if (_nvRes == null) {{");
+                writeln!(out, "                _nvW.putI32(WireCodec.ModStatus.OK_NONE.code)");
                 writeln!(out, "            }} else {{");
-                writeln!(out, "                _nveW.putI32(WireCodec.ModStatus.OK.code)");
-                emit_kotlin_ok_append(out, "                ", "_nveW", "_nveRes", &ret.ok, spec);
+                writeln!(out, "                _nvW.putI32(WireCodec.ModStatus.OK.code)");
+                emit_kotlin_ok_append(out, "                ", "_nvW", "_nvRes", &ret.ok, spec);
                 writeln!(out, "            }}");
             }
             _ => {
-                writeln!(out, "            val _nveRes = {call}");
-                writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.OK.code)");
-                emit_kotlin_ok_append(out, "            ", "_nveW", "_nveRes", &ret.ok, spec);
+                writeln!(out, "            val _nvRes = {call}");
+                writeln!(out, "            _nvW.putI32(WireCodec.ModStatus.OK.code)");
+                emit_kotlin_ok_append(out, "            ", "_nvW", "_nvRes", &ret.ok, spec);
             }
         }
-        writeln!(out, "            return _nveW.toByteArray()");
+        writeln!(out, "            return _nvW.toByteArray()");
         writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
-        writeln!(out, "            _nveW.clear()");
-        writeln!(out, "            _nveW.putI32(if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code)");
+        writeln!(out, "            _nvW.clear()");
+        writeln!(out, "            _nvW.putI32(if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code)");
         if ret.err == DirectErrKind::String {
-            writeln!(out, "            try {{ val _em = WireCodec.utf8BytesStrict(e.message ?: \"\"); _nveW.putRaw(_em, 0, _em.size) }} catch (_: Throwable) {{}}");
+            writeln!(out, "            try {{ val _em = WireCodec.utf8BytesStrict(e.message ?: \"\"); _nvW.putRaw(_em, 0, _em.size) }} catch (_: Throwable) {{}}");
         }
-        writeln!(out, "            return _nveW.toByteArray()");
+        writeln!(out, "            return _nvW.toByteArray()");
         writeln!(out, "        }} catch (e: Throwable) {{");
-        writeln!(out, "            _nveW.clear()");
+        writeln!(out, "            _nvW.clear()");
         if ret.err == DirectErrKind::String {
-            writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.ERR_MESSAGE.code)");
-            writeln!(out, "            try {{ val _em = WireCodec.utf8BytesStrict(e.message ?: \"host error\"); _nveW.putRaw(_em, 0, _em.size) }} catch (_: Throwable) {{}}");
+            writeln!(out, "            _nvW.putI32(WireCodec.ModStatus.ERR_MESSAGE.code)");
+            writeln!(out, "            try {{ val _em = WireCodec.utf8BytesStrict(e.message ?: \"host error\"); _nvW.putRaw(_em, 0, _em.size) }} catch (_: Throwable) {{}}");
         } else {
-            writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.INTERNAL_ERROR.code)");
+            writeln!(out, "            _nvW.putI32(WireCodec.ModStatus.INTERNAL_ERROR.code)");
         }
-        writeln!(out, "            return _nveW.toByteArray()");
+        writeln!(out, "            return _nvW.toByteArray()");
         writeln!(out, "        }}");
     }
     writeln!(out, "    }}");
@@ -567,9 +567,9 @@ fn emit_kotlin_ok_bytes(
         | DirectOkKind::OptPod { inner: ty, .. }
         | DirectOkKind::WireEncoded(ty)
         | DirectOkKind::OptWireEncoded(ty) => {
-            writeln!(out, "{indent}val _nveAw = WireCodec.Writer()");
-            emit_kotlin_wire_write(out, indent, "_nveAw", val, ty, spec, 0);
-            writeln!(out, "{indent}val {dst} = _nveAw.toByteArray()");
+            writeln!(out, "{indent}val _nvAw = WireCodec.Writer()");
+            emit_kotlin_wire_write(out, indent, "_nvAw", val, ty, spec, 0);
+            writeln!(out, "{indent}val {dst} = _nvAw.toByteArray()");
         }
     }
 }

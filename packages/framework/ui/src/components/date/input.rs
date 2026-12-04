@@ -2,11 +2,11 @@
 //! locale-derived [`DateSegmentOrder`] / [`DateSegmentInput`] keyboard segment typing,
 //! and locale-aware [`TimeOfDay`] (`12h` / `24h`) helpers.
 //!
-//! Built directly on [`nve_i18n::CalendarDate`] with zero external date/time crates and
+//! Built directly on [`nativeview_i18n::CalendarDate`] with zero external date/time crates and
 //! zero timestamp/UTC/DST conversions, making DST and timezone off-by-one-day bugs
 //! impossible by construction.
 
-use nve_i18n::{CalendarDate, LocaleId, Weekday};
+use nativeview_i18n::{CalendarDate, LocaleId, Weekday};
 
 /// Number of days in Gregorian `month` (`1..=12`) of `year`, accounting for leap years
 /// (including century rules: 2000 is a leap year, 1900 is not).
@@ -538,7 +538,7 @@ pub enum HourCycle {
 impl HourCycle {
     /// Derives the conventional clock hour cycle for `locale` (honoring `-u-hc-*`).
     pub fn from_locale(locale: &LocaleId) -> Self {
-        if nve_i18n::effective_hour_cycle(locale).is_12_hour() {
+        if nativeview_i18n::effective_hour_cycle(locale).is_12_hour() {
             Self::H12
         } else {
             Self::H24

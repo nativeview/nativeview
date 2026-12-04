@@ -5,8 +5,8 @@ use core::marker::PhantomData;
 
 use dioxus_core::use_hook;
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_query::{OptimisticTx, Shared};
-use nve_rpc::{Action, CallReply, CborCodec, Procedure, RpcCodec, RpcError};
+use nativeview_query::{OptimisticTx, Shared};
+use nativeview_rpc::{Action, CallReply, CborCodec, Procedure, RpcCodec, RpcError};
 
 use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient, OptimisticDropGuard};
 

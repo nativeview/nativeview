@@ -8,8 +8,8 @@
 //! 1. **No `packages/**` -> `hosts/**`** dependency/path references in any language
 //!    ([`baseline::PACKAGES_TO_HOSTS_BASELINE`] permanently locked empty).
 //! 2. **No `packages/backends/**` -> `packages/modules/**`** dependency/path references in any
-//!    language, allowing only the remaining M4-4 transitional `PRIVATE` `nve::svg_cxx` /
-//!    `nve::canvas_cxx` CMake links in [`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`].
+//!    language, allowing only the remaining M4-4 transitional `PRIVATE` `nv::svg_cxx` /
+//!    `nv::canvas_cxx` CMake links in [`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`].
 //! 3. **No SDK/library targets in `hosts/**`** outside approved thin shells
 //!    ([`baseline::HOST_SDK_TARGETS_BASELINE`] permanently locked empty).
 //!
@@ -103,9 +103,9 @@ fn discover_module_catalog(files: &[String], read: &impl Fn(&str) -> Option<Stri
         if let Some(cap) = after.split('/').next().filter(|s| !s.is_empty())
             && module_caps.insert(cap.to_string())
         {
-            gradle_artifacts.insert(format!("nve-{cap}-android"));
-            gradle_artifacts.insert(format!("nve-module-{cap}-android"));
-            gradle_artifacts.insert(format!("nve-{cap}"));
+            gradle_artifacts.insert(format!("nativeview-{cap}-android"));
+            gradle_artifacts.insert(format!("nativeview-module-{cap}-android"));
+            gradle_artifacts.insert(format!("nativeview-{cap}"));
         }
         if is_gradle_settings(rel)
             && let Some(raw) = read(rel)
@@ -218,7 +218,7 @@ pub fn check_manifest_boundaries(
             for r in &path_refs {
                 let is_host_ref = r.target == "hosts"
                     || r.target.starts_with("hosts/")
-                    || r.target.starts_with("dev.nve:");
+                    || r.target.starts_with("io.github.nativeview:");
                 if !is_host_ref {
                     continue;
                 }

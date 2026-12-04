@@ -16,39 +16,39 @@ use http::{HeaderMap, Method, Request, StatusCode, Version};
 use http_body_util::Full;
 use hyper::body::{Body, Frame};
 use hyper::service::Service;
-use nve_abi::SurfaceId;
-use nve_backend_web::{StreamingError, StreamingMode, WebBackend};
-use nve_dioxus::prelude::*;
-use nve_interop::crdt::{
-    CrdtRecord, CrdtValue, HlcTimestamp, NveCrdtDelta, OpId, PeerId, VersionVector,
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::{StreamingError, StreamingMode, WebBackend};
+use nativeview_dioxus::prelude::*;
+use nativeview_interop::crdt::{
+    CrdtRecord, CrdtValue, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     procedures, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus,
     CONTENT_TYPE_FORM_URLENCODED,
 };
-use nve_server::{
+use nativeview_server::{
     AnonymousAuth, AuthError, AuthResolver, CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server,
     ServerConfig,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_sync::{
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_sync::{
     encode_single_presence_into, PeerRole, PresenceEntryHeader, PresenceEntryRef,
     PresenceFrameView, PresenceOp, RoomConfig, RoomId, RoomStatus, SessionId, SyncBody, SyncError,
     SyncFrame, SyncKey, PRESENCE_SINGLE_UPDATE_BUF_LEN, RESERVED_SERVER_PEER_MIN,
     SYNC_FLAG_FULL_SNAPSHOT,
 };
-use nve_sync_dioxus::{use_synced_state, LiveSlot, RoomHandle, RoomProvider};
-use nve_sync_server::{
+use nativeview_sync_dioxus::{use_synced_state, LiveSlot, RoomHandle, RoomProvider};
+use nativeview_sync_server::{
     HtmlDsdConfig, HtmlDsdProjection, PresenceSubscription, RoomRegistry, RoomUiEvent,
     SyncLiveHttpConfig, SyncLiveHttpService, SyncPresenceTickScratch, SyncWireServer,
     SyncWireServerConfig, UiHostAppFactory, UiHostControl, UiHostPool, UiHostPoolConfig,
     UiProjection, WireSyncTransport, DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY,
 };
-use nve_tables::tables::{DebugId, TextContent, Visual};
-use nve_web_html::{StreamBoundary, StreamSlotRole};
-use nve_wire::{
-    generate_bearer_token, NveWireChannel, NveWireClient, NveWireClientConfig, NveWireFrame,
-    NveWireKind, NveWireServer, NveWireServerConfig, NveWireTransportKind, NveWireUri,
+use nativeview_tables::tables::{DebugId, TextContent, Visual};
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_wire::{
+    generate_bearer_token, NvWireChannel, NvWireClient, NvWireClientConfig, NvWireFrame,
+    NvWireKind, NvWireServer, NvWireServerConfig, NvWireTransportKind, NvWireUri,
     ReconnectConfig,
 };
 
@@ -61,15 +61,15 @@ fn now_ms() -> u64 {
         .unwrap_or(1)
 }
 
-fn quic_uri(port: u16, token: &str, cert_sha: [u8; 32]) -> NveWireUri {
-    NveWireUri {
+fn quic_uri(port: u16, token: &str, cert_sha: [u8; 32]) -> NvWireUri {
+    NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(port),
         wss_port: None,
         token: token.to_owned(),
         cert_sha256: Some(cert_sha),
-        transport: NveWireTransportKind::Quic,
-        path: "/nve-wire".to_owned(),
+        transport: NvWireTransportKind::Quic,
+        path: "/nativeview-wire".to_owned(),
         width: None,
         height: None,
     }
@@ -180,7 +180,7 @@ impl Body for TrackedUnpolledBody {
 }
 
 fn extract_set_cookie_value(
-    resp: &http::Response<nve_http_hyper::HttpBody>,
+    resp: &http::Response<nativeview_http_hyper::HttpBody>,
     name: &str,
 ) -> Option<String> {
     let prefix = format!("{name}=");
@@ -530,7 +530,7 @@ async fn p0_4_and_p1_9_multi_user_live_isolation_body_drop_and_full_control_shut
         .spawn_session(
             sub,
             simple_factory(),
-            nve_sync_server::NveWireProjection::new,
+            nativeview_sync_server::NvWireProjection::new,
             4,
             None,
             |_| {},
@@ -570,10 +570,10 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
         max_sessions_per_worker: 1,
     })
     .expect("pool");
-    let thin_selector = Arc::new(move |info: &nve_sync_server::PeerConnectInfo| {
+    let thin_selector = Arc::new(move |info: &nativeview_sync_server::PeerConnectInfo| {
         (info.bearer_token == "thin-peer").then(|| (room_id, simple_factory()))
     });
-    let wire_cfg = NveWireServerConfig::new(
+    let wire_cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         "",
@@ -582,7 +582,7 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
     .with_peer_outbound_cap(2)
     .with_slow_peer_timeout(Duration::from_millis(200));
 
-    let wire = Arc::new(NveWireServer::bind_async(wire_cfg).await.expect("bind"));
+    let wire = Arc::new(NvWireServer::bind_async(wire_cfg).await.expect("bind"));
     let sync_srv = SyncWireServer::attach(
         Arc::clone(&wire),
         registry.clone(),
@@ -594,12 +594,12 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
     .expect("attach");
 
     // 1. Connect stalled thin client over raw WS and STOP reading after HelloAck.
-    let ws_url = format!("ws://{}/nve-wire", wire.wss_addr());
+    let ws_url = format!("ws://{}/nativeview-wire", wire.wss_addr());
     let (mut ws_stalled, _) = tokio_tungstenite::connect_async(&ws_url).await.expect("ws");
-    let hello = NveWireFrame::new(
-        NveWireKind::Hello,
+    let hello = NvWireFrame::new(
+        NvWireKind::Hello,
         0,
-        nve_wire::NveWireHello::new("thin-peer", "stalled-thin")
+        nativeview_wire::NvWireHello::new("thin-peer", "stalled-thin")
             .encode()
             .expect("hello"),
     )
@@ -621,9 +621,9 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
 
     // 2. While pool is saturated (0 permits), connect a SECOND thin client -> MUST be evicted
     //    cleanly by off-loop `attach_thin_client_session` without blocking a CRDT peer!
-    let thin2 = NveWireClient::connect_ws(
+    let thin2 = NvWireClient::connect_ws(
         &ws_url,
-        &NveWireClientConfig::new("thin-peer", "rejected-thin"),
+        &NvWireClientConfig::new("thin-peer", "rejected-thin"),
     )
     .await
     .expect("ws connect thin2");
@@ -632,7 +632,7 @@ async fn p0_5_and_p1_10_thin_client_backpressure_evicts_and_pool_overload_does_n
     let mut crdt = WireSyncTransport::connect_sync(
         crdt_room.clone(),
         quic_uri(wire.quic_addr().port(), "crdt-peer", wire.cert_sha256()),
-        NveWireClientConfig::new("crdt-peer", "crdt").with_cert_sha256(wire.cert_sha256()),
+        NvWireClientConfig::new("crdt-peer", "crdt").with_cert_sha256(wire.cert_sha256()),
         ReconnectConfig::default(),
         None,
     )
@@ -718,7 +718,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
             .handle_sync_frame_bytes(SessionId::new(99).expect("s"), &bad_join, t0, &mut out)
             .expect_err("reserved server PeerId MUST be rejected");
         assert!(
-            matches!(err, nve_sync_server::SyncServerError::Sync(SyncError::Unauthorized(_))),
+            matches!(err, nativeview_sync_server::SyncServerError::Sync(SyncError::Unauthorized(_))),
             "expected Unauthorized for {bad_peer:#x}, got {err:?}"
         );
     }
@@ -840,7 +840,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
         room_a,
         SyncBody::SyncDelta {
             room_epoch: 1,
-            delta: NveCrdtDelta::new(PeerId::new(10), VersionVector::new(), vec![ooo_rec]),
+            delta: NvCrdtDelta::new(PeerId::new(10), VersionVector::new(), vec![ooo_rec]),
         },
     )
     .encode_bytes()
@@ -940,7 +940,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     assert!(
         out.iter().any(|(sid, pkt)| {
             *sid == s3
-                && pkt.channel == nve_sync::OutboundChannel::ReliablePresence
+                && pkt.channel == nativeview_sync::OutboundChannel::ReliablePresence
                 && PresenceFrameView::decode(&pkt.payload)
                     .is_ok_and(|v| v.header.op == PresenceOp::PeerLeft)
         }),
@@ -968,8 +968,8 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     registry.create_default_room(RoomConfig::new(room_id));
     let token = generate_bearer_token();
     let wire = Arc::new(
-        NveWireServer::bind_async(
-            NveWireServerConfig::new(
+        NvWireServer::bind_async(
+            NvWireServerConfig::new(
                 "127.0.0.1:0".parse().expect("quic"),
                 "127.0.0.1:0".parse().expect("wss"),
                 token.clone(),
@@ -989,12 +989,12 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     .expect("attach");
 
     // Peer 1 connects over raw WS so we can pause reading to induce exact outbound Backpressure.
-    let ws_url = format!("ws://{}/nve-wire", wire.wss_addr());
+    let ws_url = format!("ws://{}/nativeview-wire", wire.wss_addr());
     let (mut ws1, _) = tokio_tungstenite::connect_async(&ws_url).await.expect("ws1");
-    let hello1 = NveWireFrame::new(
-        NveWireKind::Hello,
+    let hello1 = NvWireFrame::new(
+        NvWireKind::Hello,
         0,
-        nve_wire::NveWireHello::new(&token, "peer1")
+        nativeview_wire::NvWireHello::new(&token, "peer1")
             .encode()
             .expect("hello1"),
     )
@@ -1017,8 +1017,8 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     )
     .encode_bytes()
     .expect("join1");
-    let join1_wire = NveWireFrame::new(NveWireKind::CrdtDelta, 1, join1.to_vec())
-        .with_channel(NveWireChannel::StateSync)
+    let join1_wire = NvWireFrame::new(NvWireKind::CrdtDelta, 1, join1.to_vec())
+        .with_channel(NvWireChannel::StateSync)
         .encode()
         .expect("enc");
     ws1.send(tokio_tungstenite::tungstenite::Message::Binary(join1_wire.into()))
@@ -1036,7 +1036,7 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     let mut p2 = WireSyncTransport::connect_sync(
         p2_room.clone(),
         quic_uri(wire.quic_addr().port(), &token, wire.cert_sha256()),
-        NveWireClientConfig::new(token.clone(), "peer2").with_cert_sha256(wire.cert_sha256()),
+        NvWireClientConfig::new(token.clone(), "peer2").with_cert_sha256(wire.cert_sha256()),
         ReconnectConfig::default(),
         None,
     )
@@ -1064,9 +1064,9 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     while !saw_peer_left_on_presence && Instant::now() < deadline {
         if let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(bin)))) =
             tokio::time::timeout(Duration::from_millis(150), ws1.next()).await
-            && let Ok(frame) = NveWireFrame::decode(&bin, 4 * 1024 * 1024)
-            && frame.kind == NveWireKind::Presence
-            && frame.channel == NveWireChannel::Presence
+            && let Ok(frame) = NvWireFrame::decode(&bin, 4 * 1024 * 1024)
+            && frame.kind == NvWireKind::Presence
+            && frame.channel == NvWireChannel::Presence
             && PresenceFrameView::decode(&frame.payload)
                 .is_ok_and(|v| v.header.op == PresenceOp::PeerLeft)
         {
@@ -1075,7 +1075,7 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     }
     assert!(
         saw_peer_left_on_presence,
-        "retried reliable PeerLeft MUST arrive on NveWireChannel::Presence / NveWireKind::Presence"
+        "retried reliable PeerLeft MUST arrive on NvWireChannel::Presence / NvWireKind::Presence"
     );
 
     sync_srv.shutdown();
@@ -1204,7 +1204,7 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     assert!(
         matches!(
             resync_err,
-            nve_sync_server::SyncServerError::Streaming(StreamingError::ShellNotStarted)
+            nativeview_sync_server::SyncServerError::Streaming(StreamingError::ShellNotStarted)
         ),
         "expected ShellNotStarted, got {resync_err:?}"
     );
@@ -1250,7 +1250,7 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     registry.create_default_room(RoomConfig::new(room_id));
     let token = generate_bearer_token();
     let wire = Arc::new(
-        NveWireServer::bind_async(NveWireServerConfig::new(
+        NvWireServer::bind_async(NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("quic"),
             "127.0.0.1:0".parse().expect("wss"),
             token.clone(),
@@ -1270,7 +1270,7 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     let mut transport = WireSyncTransport::connect_sync(
         room.clone(),
         quic_uri(wire.quic_addr().port(), &token, wire.cert_sha256()),
-        NveWireClientConfig::new(token, "resilient-client").with_cert_sha256(wire.cert_sha256()),
+        NvWireClientConfig::new(token, "resilient-client").with_cert_sha256(wire.cert_sha256()),
         ReconnectConfig::default(),
         None,
     )
@@ -1284,11 +1284,11 @@ async fn p2_16_and_p2_17_dsd_resync_guard_slot_style_parity_and_wire_transport_r
     assert_eq!(registry.room_peer_count(room_id), 1);
 
     // Inject a malformed CrdtDelta frame directly to the client, followed by a valid mutation!
-    let bad_wire = NveWireFrame::new(NveWireKind::CrdtDelta, 999, vec![0xDE, 0xAD, 0xBE, 0xEF])
-        .with_channel(NveWireChannel::StateSync)
+    let bad_wire = NvWireFrame::new(NvWireKind::CrdtDelta, 999, vec![0xDE, 0xAD, 0xBE, 0xEF])
+        .with_channel(NvWireChannel::StateSync)
         .encode()
         .expect("enc");
-    let _ = wire.send_raw_reliable_to_peer(1, NveWireKind::CrdtDelta, Bytes::from(bad_wire));
+    let _ = wire.send_raw_reliable_to_peer(1, NvWireKind::CrdtDelta, Bytes::from(bad_wire));
     let after_val = "AfterMalformed".to_owned();
     sync_srv
         .mutate_room_doc(room_id, |doc| {
@@ -1343,7 +1343,7 @@ async fn r2_p1_1_disconnect_graceful_flushes_queued_sync_delta_and_leave_room_in
     registry.create_default_room(RoomConfig::new(room_id));
     let token = generate_bearer_token();
     let wire = Arc::new(
-        NveWireServer::bind_async(NveWireServerConfig::new(
+        NvWireServer::bind_async(NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("quic"),
             "127.0.0.1:0".parse().expect("wss"),
             token.clone(),
@@ -1365,14 +1365,14 @@ async fn r2_p1_1_disconnect_graceful_flushes_queued_sync_delta_and_leave_room_in
         let uri = if round % 2 == 0 {
             quic_uri(wire.quic_addr().port(), &token, wire.cert_sha256())
         } else {
-            NveWireUri {
+            NvWireUri {
                 host: "127.0.0.1".to_owned(),
                 quic_port: None,
                 wss_port: Some(wire.wss_addr().port()),
                 token: token.clone(),
                 cert_sha256: Some(wire.cert_sha256()),
-                transport: NveWireTransportKind::Wss,
-                path: "/nve-wire".to_owned(),
+                transport: NvWireTransportKind::Wss,
+                path: "/nativeview-wire".to_owned(),
                 width: None,
                 height: None,
             }
@@ -1380,7 +1380,7 @@ async fn r2_p1_1_disconnect_graceful_flushes_queued_sync_delta_and_leave_room_in
         let mut transport = WireSyncTransport::connect_sync(
             room.clone(),
             uri,
-            NveWireClientConfig::new(token.clone(), format!("flush-peer-{round}"))
+            NvWireClientConfig::new(token.clone(), format!("flush-peer-{round}"))
                 .with_cert_sha256(wire.cert_sha256()),
             ReconnectConfig::default(),
             None,
@@ -1442,7 +1442,7 @@ async fn r2_p1_1_disconnect_graceful_flushes_queued_sync_delta_and_leave_room_in
 #[tokio::test]
 async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_immediately() {
     use http_body_util::BodyExt as _;
-    use nve_sync_server::open_html_dsd_stream;
+    use nativeview_sync_server::open_html_dsd_stream;
 
     let room_id = RoomId::of("r2-saturated-close");
     let registry = RoomRegistry::new();
@@ -1461,7 +1461,7 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
         .spawn_session(
             sub,
             simple_factory(),
-            nve_sync_server::NveWireProjection::new,
+            nativeview_sync_server::NvWireProjection::new,
             2,
             None,
             |_| {},
@@ -1513,7 +1513,7 @@ async fn r2_p1_2_close_unblocks_saturated_output_tx_and_stalled_http2_stream_imm
         simple_factory(),
         || {
             let mut b = WebBackend::new();
-            nve_web_html_web::register_web_html_systems(b.table_registry_mut());
+            nativeview_web_html_web::register_web_html_systems(b.table_registry_mut());
             b
         },
         dsd_cfg,

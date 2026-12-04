@@ -1,7 +1,7 @@
 //! Proof that this build's Askama code was compiled from the templates of the checkout it runs in.
 //!
 //! The templates are compiled into the crate, so a compiler cache (kache) or a `CARGO_TARGET_DIR`
-//! shared across worktrees can serve a build of another checkout whose templates differ: `nve
+//! shared across worktrees can serve a build of another checkout whose templates differ: `nv
 //! codegen abi --check` then "verifies" the host files against the wrong templates. `build.rs`
 //! embeds the bytes of every template into the same compilation as the Askama code, so a replayed
 //! build carries the templates it was really compiled from, and [`verify_embedded_templates`]
@@ -33,7 +33,7 @@ impl fmt::Display for TemplateDrift {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "this nve-codegen build was compiled from other templates than {}",
+            "this nativeview-codegen build was compiled from other templates than {}",
             self.dir.display()
         )?;
         for (label, files) in [

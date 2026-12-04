@@ -1,13 +1,13 @@
 //! Helpers shared by the Kitchen Sink integration test binaries.
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::TestIdExt;
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::TestIdExt;
 
 /// Presses the node with `test_id` at its laid-out origin and commits the resulting frame.
 #[allow(dead_code, reason = "not every test binary commits through `commit_to`")]
 pub fn press_test_id(
-    surface: &mut nve_dioxus::DioxusSurface,
+    surface: &mut nativeview_dioxus::DioxusSurface,
     backend: &mut HeadlessBackend,
     test_id: &str,
     frame_id: u64,
@@ -20,7 +20,7 @@ pub fn press_test_id(
 
 /// Dispatches a press on the node with `test_id` (laid out by `backend`) without committing.
 pub fn dispatch_press(
-    surface: &mut nve_dioxus::DioxusSurface,
+    surface: &mut nativeview_dioxus::DioxusSurface,
     backend: &HeadlessBackend,
     test_id: &str,
     frame_id: u64,

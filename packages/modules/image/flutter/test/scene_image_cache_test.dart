@@ -6,9 +6,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_image_flutter/nve_image_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
 
 const (int, int, int, int) _blue = (0, 0, 255, 255);
 const (int, int, int, int) _green = (0, 255, 0, 255);
@@ -27,9 +27,9 @@ Uint8List _imageSrcBytes(int tag, List<int> payload) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('NveSceneImageCache & NveImagePlacement', () {
+  group('NvSceneImageCache & NvImagePlacement', () {
     test('decodes PNG data URI, raw RGBA data URI, file:// PNG, and enforces LRU eviction', () async {
-      final cache = NveSceneImageCache(maxEntries: 2);
+      final cache = NvSceneImageCache(maxEntries: 2);
       addTearDown(cache.dispose);
 
       final pngRed = makeSolidPngBytes(255, 0, 0, width: 4, height: 2);
@@ -53,7 +53,7 @@ void main() {
 
       expect(identical(cache.getCached(pngRedUri), img1), isTrue);
 
-      final tempDir = await Directory.systemTemp.createTemp('nve_flutter_img_test_');
+      final tempDir = await Directory.systemTemp.createTemp('nv_flutter_img_test_');
       addTearDown(() => tempDir.delete(recursive: true));
       final pngFile = File('${tempDir.path}/blue.png');
       await pngFile.writeAsBytes(makeSolidPngBytes(0, 0, 255, width: 3, height: 3));
@@ -73,11 +73,11 @@ void main() {
     });
 
     test('evict and clear dispose stale in-flight decodes and never invoke onDecoded', () async {
-      final cache = NveSceneImageCache(maxEntries: 8);
+      final cache = NvSceneImageCache(maxEntries: 8);
       addTearDown(cache.dispose);
 
       Future<ui.Image> makeImage(int r, int g, int b) async =>
-          (await NveSceneImageCache.decodeEncodedBytes(makeSolidPngBytes(r, g, b, width: 2, height: 2)))!;
+          (await NvSceneImageCache.decodeEncodedBytes(makeSolidPngBytes(r, g, b, width: 2, height: 2)))!;
 
       final staleCompleter = Completer<ui.Image?>();
       final unrelatedCompleter = Completer<ui.Image?>();
@@ -200,38 +200,38 @@ void main() {
       }
     });
 
-    test('computes exact cover/contain/fill/none/scaleDown placement geometry via nve_media_fit', () {
-      const dst = NveMediaRect.fromLTWH(10, 20, 100, 50);
+    test('computes exact cover/contain/fill/none/scaleDown placement geometry via nativeview_media_fit', () {
+      const dst = NvMediaRect.fromLTWH(10, 20, 100, 50);
 
-      final fill = NveImagePlacement.compute(dst, 200, 200, NveImageFit.fill)!;
-      expect(fill.srcRect, const NveMediaRect.fromLTWH(0, 0, 200, 200));
+      final fill = NvImagePlacement.compute(dst, 200, 200, NvImageFit.fill)!;
+      expect(fill.srcRect, const NvMediaRect.fromLTWH(0, 0, 200, 200));
       expect(fill.dstRect, dst);
 
-      final contain = NveImagePlacement.compute(dst, 200, 200, NveImageFit.contain)!;
-      expect(contain.srcRect, const NveMediaRect.fromLTWH(0, 0, 200, 200));
+      final contain = NvImagePlacement.compute(dst, 200, 200, NvImageFit.contain)!;
+      expect(contain.srcRect, const NvMediaRect.fromLTWH(0, 0, 200, 200));
       expect(contain.dstRect.left, closeTo(35, 0.01));
       expect(contain.dstRect.top, closeTo(20, 0.01));
       expect(contain.dstRect.width, closeTo(50, 0.01));
       expect(contain.dstRect.height, closeTo(50, 0.01));
 
-      final cover = NveImagePlacement.compute(dst, 200, 200, NveImageFit.cover)!;
+      final cover = NvImagePlacement.compute(dst, 200, 200, NvImageFit.cover)!;
       expect(cover.dstRect, dst);
       expect(cover.srcRect.left, closeTo(0, 0.01));
       expect(cover.srcRect.top, closeTo(50, 0.01));
       expect(cover.srcRect.width, closeTo(200, 0.01));
       expect(cover.srcRect.height, closeTo(100, 0.01));
 
-      final noneSmall = NveImagePlacement.compute(dst, 40, 20, NveImageFit.none)!;
-      expect(noneSmall.srcRect, const NveMediaRect.fromLTWH(0, 0, 40, 20));
-      expect(noneSmall.dstRect, const NveMediaRect.fromLTWH(40, 35, 40, 20));
+      final noneSmall = NvImagePlacement.compute(dst, 40, 20, NvImageFit.none)!;
+      expect(noneSmall.srcRect, const NvMediaRect.fromLTWH(0, 0, 40, 20));
+      expect(noneSmall.dstRect, const NvMediaRect.fromLTWH(40, 35, 40, 20));
 
-      final noneLarge = NveImagePlacement.compute(dst, 200, 100, NveImageFit.none)!;
-      expect(noneLarge.srcRect, const NveMediaRect.fromLTWH(50, 25, 100, 50));
+      final noneLarge = NvImagePlacement.compute(dst, 200, 100, NvImageFit.none)!;
+      expect(noneLarge.srcRect, const NvMediaRect.fromLTWH(50, 25, 100, 50));
       expect(noneLarge.dstRect, dst);
     });
   });
 
-  group('NveImageTablePainter', () {
+  group('NvImageTablePainter', () {
     final imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
 
     testWidgets('inline encoded image bytes decode, notify repaint Listenable, and paint', (tester) async {
@@ -241,14 +241,14 @@ void main() {
       b
         ..pinSlot(imageShape, 12)
         ..bits(imageShape, img, ImageTable.src, 9)
-        ..bits(imageShape, img, ImageTable.fit, NveImageFit.fill)
+        ..bits(imageShape, img, ImageTable.fit, NvImageFit.fill)
         ..primarySlot(img, 12);
       final png = makeSolidPngBytes(0, 0, 255, width: 4, height: 4);
       final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
         9: (ImageTable.srcResourceKind, _imageSrcBytes(1, png)),
       });
-      final imagePainter = NveImageTablePainter();
-      final painter = NveScenePainter(tablePainters: <NveTablePainter>[imagePainter]);
+      final imagePainter = NvImageTablePainter();
+      final painter = NvScenePainter(tablePainters: <NvTablePainter>[imagePainter]);
       var decoded = 0;
       imagePainter.repaint.addListener(() => decoded++);
       await tester.runAsync(() async {
@@ -273,7 +273,7 @@ void main() {
       b
         ..pinSlot(imageShape, 12)
         ..bits(imageShape, img, ImageTable.src, 9)
-        ..bits(imageShape, img, ImageTable.fit, NveImageFit.fill)
+        ..bits(imageShape, img, ImageTable.fit, NvImageFit.fill)
         ..primarySlot(img, 12);
       final blue = makeSolidPngBytes(0, 0, 255, width: 4, height: 4);
       final green = makeSolidPngBytes(0, 255, 0, width: 4, height: 4);
@@ -281,8 +281,8 @@ void main() {
       final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
         9: (ImageTable.srcResourceKind, _imageSrcBytes(1, Uint8List.fromList(List<int>.filled(blue.length, 7)))),
       });
-      final imagePainter = NveImageTablePainter();
-      final painter = NveScenePainter(tablePainters: <NveTablePainter>[imagePainter]);
+      final imagePainter = NvImageTablePainter();
+      final painter = NvScenePainter(tablePainters: <NvTablePainter>[imagePainter]);
       var decoded = 0;
       imagePainter.repaint.addListener(() => decoded++);
 
@@ -314,7 +314,7 @@ void main() {
     });
 
     test('rejects foreign resource kinds and empty encoded bytes without caching', () async {
-      final foreignKind = constId('nve.res.foreign_test');
+      final foreignKind = constId('nv.res.foreign_test');
       final bluePngSrc = _imageSrcBytes(1, makeSolidPngBytes(0, 0, 255, width: 4, height: 4));
       final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
         4: (foreignKind, bluePngSrc),
@@ -330,8 +330,8 @@ void main() {
         ..bits(imageShape, emptyImage, ImageTable.src, 5)
         ..primarySlot(badImage, 12)
         ..primarySlot(emptyImage, 12);
-      final imagePainter = NveImageTablePainter();
-      final painter = NveScenePainter(tablePainters: <NveTablePainter>[imagePainter]);
+      final imagePainter = NvImageTablePainter();
+      final painter = NvScenePainter(tablePainters: <NvTablePainter>[imagePainter]);
       final px = await rasterize(100, 100, (c) => painter.paint(c, b.tree(), Offset.zero, resources: resources));
       expect(pixelAt(px, 100, 75, 25).$4, 0);
       expect(pixelAt(px, 100, 25, 75).$4, 0);
@@ -340,14 +340,14 @@ void main() {
     });
 
     test('resolveFilterQuality maps all sampling modes and scale geometries', () {
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.nearest, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.none);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.linear, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.low);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.high, srcW: 64, srcH: 64, dstW: 64, dstH: 64), FilterQuality.none);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.high, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.medium);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.high, srcW: 50, srcH: 50, dstW: 100, dstH: 100), FilterQuality.high);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.auto, srcW: 64, srcH: 64, dstW: 64, dstH: 64), FilterQuality.none);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.auto, srcW: 128, srcH: 128, dstW: 64, dstH: 64), FilterQuality.medium);
-      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.auto, srcW: 64, srcH: 64, dstW: 128, dstH: 128), FilterQuality.low);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.nearest, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.none);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.linear, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.low);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.high, srcW: 64, srcH: 64, dstW: 64, dstH: 64), FilterQuality.none);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.high, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.medium);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.high, srcW: 50, srcH: 50, dstW: 100, dstH: 100), FilterQuality.high);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.auto, srcW: 64, srcH: 64, dstW: 64, dstH: 64), FilterQuality.none);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.auto, srcW: 128, srcH: 128, dstW: 64, dstH: 64), FilterQuality.medium);
+      expect(NvImageTablePainter.resolveFilterQuality(NvImageSampling.auto, srcW: 64, srcH: 64, dstW: 128, dstH: 128), FilterQuality.low);
     });
 
     testWidgets('tint, ImageFit modes, and rounded radius clipping paint accurately', (tester) async {
@@ -355,8 +355,8 @@ void main() {
       final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
         1: (ImageTable.srcResourceKind, _imageSrcBytes(1, whitePng)),
       });
-      final imagePainter = NveImageTablePainter();
-      final painter = NveScenePainter(tablePainters: <NveTablePainter>[imagePainter]);
+      final imagePainter = NvImageTablePainter();
+      final painter = NvScenePainter(tablePainters: <NvTablePainter>[imagePainter]);
       var decoded = 0;
       imagePainter.repaint.addListener(() => decoded++);
 
@@ -368,7 +368,7 @@ void main() {
         b1
           ..pinSlot(imageShape, 12)
           ..bits(imageShape, n1, ImageTable.src, 1)
-          ..bits(imageShape, n1, ImageTable.fit, NveImageFit.fill)
+          ..bits(imageShape, n1, ImageTable.fit, NvImageFit.fill)
           ..optBits(imageShape, n1, ImageTable.tint, packRgba(255, 0, 0))
           ..f32(visualShape, n1, VisualTable.borderRadius, 20)
           ..primarySlot(n1, 12);
@@ -382,10 +382,10 @@ void main() {
 
         // 2. Contain (10x10 inside 80x40 -> centered 40x40 at x=20..60) vs none (centered 10x10 at x=35..45, y=15..25).
         for (final (frame, fit, inside, outside) in <(int, int, (int, int), (int, int))>[
-          (2, NveImageFit.contain, (40, 20), (5, 20)),
-          (3, NveImageFit.none, (40, 20), (25, 20)),
-          (4, NveImageFit.scaleDown, (40, 20), (25, 20)),
-          (5, NveImageFit.cover, (5, 20), (90, 20)),
+          (2, NvImageFit.contain, (40, 20), (5, 20)),
+          (3, NvImageFit.none, (40, 20), (25, 20)),
+          (4, NvImageFit.scaleDown, (40, 20), (25, 20)),
+          (5, NvImageFit.cover, (5, 20), (90, 20)),
         ]) {
           final bf = SceneBuilder();
           final rf = bf.node(const Rect.fromLTWH(0, 0, 100, 100));
@@ -406,7 +406,7 @@ void main() {
     testWidgets('zero-image frames preserve cache and multiple observers + sessions stay isolated', (tester) async {
       final blue = makeSolidPngBytes(0, 0, 255, width: 4, height: 4);
       final green = makeSolidPngBytes(0, 255, 0, width: 4, height: 4);
-      final sharedCache = NveSceneImageCache();
+      final sharedCache = NvSceneImageCache();
 
       SceneBuilder imgScene() {
         final b = SceneBuilder();
@@ -415,7 +415,7 @@ void main() {
         b
           ..pinSlot(imageShape, 12)
           ..bits(imageShape, n, ImageTable.src, 9)
-          ..bits(imageShape, n, ImageTable.fit, NveImageFit.fill)
+          ..bits(imageShape, n, ImageTable.fit, NvImageFit.fill)
           ..primarySlot(n, 12);
         return b;
       }
@@ -428,10 +428,10 @@ void main() {
 
       final sessionA = InMemorySceneResources(<int, (Key64, Uint8List)>{9: (ImageTable.srcResourceKind, _imageSrcBytes(1, blue))});
       final sessionB = InMemorySceneResources(<int, (Key64, Uint8List)>{9: (ImageTable.srcResourceKind, _imageSrcBytes(1, green))});
-      final p1 = NveImageTablePainter(sharedCache);
-      final p2 = NveImageTablePainter();
-      final sceneA = NveScenePainter(tablePainters: <NveTablePainter>[p1], ownsTablePainters: false);
-      final sceneB = NveScenePainter(tablePainters: <NveTablePainter>[p2]);
+      final p1 = NvImageTablePainter(sharedCache);
+      final p2 = NvImageTablePainter();
+      final sceneA = NvScenePainter(tablePainters: <NvTablePainter>[p1], ownsTablePainters: false);
+      final sceneB = NvScenePainter(tablePainters: <NvTablePainter>[p2]);
       var dec1 = 0, dec2 = 0;
       p1.repaint.addListener(() => dec1++);
       p2.repaint.addListener(() => dec2++);
@@ -483,10 +483,10 @@ void main() {
     });
 
     test('dispose safely ignores late async decode notifications', () async {
-      final cache = NveSceneImageCache();
+      final cache = NvSceneImageCache();
       addTearDown(cache.dispose);
       final completer = Completer<ui.Image?>();
-      final painter = NveImageTablePainter(cache);
+      final painter = NvImageTablePainter(cache);
       var notified = 0;
       painter.repaint.addListener(() => notified++);
       expect(cache.resolveOrRequest('late:key', onDecoded: () {
@@ -504,7 +504,7 @@ void main() {
       final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
         7: (ImageTable.srcResourceKind, _imageSrcBytes(1, png)),
       });
-      final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[painter]);
+      final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[painter]);
       await rasterize(40, 40, (c) => scenePainter.paint(c, b.tree(), Offset.zero, resources: resources));
       // Dispose immediately while decode is in flight; late completion must not throw.
       scenePainter.dispose();
@@ -513,7 +513,7 @@ void main() {
       expect(notified, 0);
     });
 
-    test('NveCanvasSemanticsAssembler exposes Image.alt and isImage with Accessibility.label override', () {
+    test('NvCanvasSemanticsAssembler exposes Image.alt and isImage with Accessibility.label override', () {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
       final altImg = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
@@ -525,15 +525,15 @@ void main() {
         ..str(imageShape, ariaImg, ImageTable.alt, 'Fallback alt')
         ..str(a11yShape, ariaImg, AccessibilityTable.label, 'Explicit aria')
         ..str(imageShape, decorativeImg, ImageTable.alt, 'Hidden ornament')
-        ..optBits(a11yShape, decorativeImg, AccessibilityTable.role, NveAriaRole.presentation);
-      final imgPainter = NveImageTablePainter();
+        ..optBits(a11yShape, decorativeImg, AccessibilityTable.role, NvAriaRole.presentation);
+      final imgPainter = NvImageTablePainter();
       addTearDown(imgPainter.dispose);
-      final asm = NveCanvasSemanticsAssembler();
+      final asm = NvCanvasSemanticsAssembler();
       final nodes = asm.build(
         b.tree(),
         const Rect.fromLTWH(0, 0, 200, 200),
         (_, __) {},
-        tablePainters: <NveTablePainter>[imgPainter],
+        tablePainters: <NvTablePainter>[imgPainter],
       );
       final byLabel = <String, SemanticsData>{for (final n in nodes) n.getSemanticsData().label: n.getSemanticsData()};
       expect(byLabel.keys, <String>['Hero banner', 'Explicit aria']);

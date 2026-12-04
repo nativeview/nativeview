@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use nve_i18n::{month_name, ordered_weekdays, weekday_name, CalendarDate, LocaleId, NameWidth, Weekday};
+use nativeview_i18n::{month_name, ordered_weekdays, weekday_name, CalendarDate, LocaleId, NameWidth, Weekday};
 
 use crate::components::date_picker_input::{
     add_days, add_months_clamped, add_years_clamped, end_of_week, start_of_week, DateRange,

@@ -1,18 +1,18 @@
 //! End-to-end integration tests for `SkiaBackend` over `NodeStore`:
 //! - Interactive `:hover`/`:active`/`:focus` state styling and cursor resolution
 //! - `Transform2D` + sticky positioning hit-testing and painting
-//! - `Frame0File` (`frame0.nve2`) cold-boot + live Taffy layout painting
+//! - `Frame0File` (`frame0.nv02`) cold-boot + live Taffy layout painting
 
-use nve_abi::{ColorRgba, InteractionEvent, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
+use nativeview_backend_skia::{
     CursorKind, FocusModality, InteractionState, PixelBuffer, RowPatch, SkiaBackend,
     StateStyleRule, StylePatchExt,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     Display, Interaction, Layout, StateRules, TextContent, Transform, Typography, Visual,
 };
-use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 #[test]
 fn skia_interaction_state_focus_and_frame0_roundtrip() {
@@ -69,16 +69,16 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
         .interaction_state(btn)
         .contains(InteractionState::FOCUS_VISIBLE));
 
-    // Export Frame-0 NVE2 keyframe and boot into a cold SkiaBackend replica with live layout.
+    // Export Frame-0 NV02 keyframe and boot into a cold SkiaBackend replica with live layout.
     let meta = Frame0Meta {
-        table_schema_hash: nve_tables::tables::core_tables_schema_hash(),
+        table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
         app_build_id: 1,
         env_hash: 0,
     };
     let frame0 = Frame0File::encode(&store, meta).unwrap();
     let mut cold_backend = SkiaBackend::new();
     cold_backend.set_viewport(SurfaceId::ROOT, vp);
-    let mut cold = StoreWireReplica::new(cold_backend, nve_tables::tables::core_realization_order());
+    let mut cold = StoreWireReplica::new(cold_backend, nativeview_tables::tables::core_realization_order());
     Frame0File::boot_bytes_into_replica(&frame0, meta, &mut cold).unwrap();
     let mut buf = PixelBuffer::new(300, 200);
     cold.backend().rasterize(&mut buf, ColorRgba::BLACK);
@@ -222,11 +222,11 @@ fn ancestor_display_none_clears_and_rejects_child_focus() {
 
 #[test]
 fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_table_wire_rules_do_not_panic() {
-    use nve_backend_skia::PaintOp;
-    use nve_tables::paint::{BackgroundFill, GradientStop};
-    use nve_tables::tables::BackgroundFillRes;
-    use nve_store::wire::{WireDecoder, WireEncoder};
-    use nve_store::{FlatResource, ResourceId};
+    use nativeview_backend_skia::PaintOp;
+    use nativeview_tables::paint::{BackgroundFill, GradientStop};
+    use nativeview_tables::tables::BackgroundFillRes;
+    use nativeview_store::wire::{WireDecoder, WireEncoder};
+    use nativeview_store::{FlatResource, ResourceId};
 
     let mut prod = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -267,7 +267,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
                 RowPatch::new().background_fill_id(ResourceId::NONE),
             ),
         ])));
-        // c: nested gradient inside `StateRules` replaces base gradient across NVE2 wire!
+        // c: nested gradient inside `StateRules` replaces base gradient across NV02 wire!
         tx.with_temp_resources(|scope| {
             let hover_grad_id = scope.intern(&BackgroundFillRes(BackgroundFill::linear(
                 180.0,
@@ -287,7 +287,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
         (a, b, c)
     };
 
-    // Round-trip through NVE2 wire into replica SkiaBackend.
+    // Round-trip through NV02 wire into replica SkiaBackend.
     let mut wire = Vec::new();
     WireEncoder::default().encode(&prod, &changes, &mut wire);
     let mut replica = NodeStore::replica();
@@ -355,7 +355,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
     let make_20_patch = |base_key: u64| -> Vec<u32> {
         let mut w = vec![20u32];
         for i in 0..20u64 {
-            let k = nve_abi::Key64(base_key + i);
+            let k = nativeview_abi::Key64(base_key + i);
             w.extend_from_slice(&[k.lo(), k.hi(), 1, 0, u32::MAX, i as u32]);
         }
         w

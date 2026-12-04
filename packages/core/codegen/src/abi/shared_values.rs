@@ -1,8 +1,8 @@
-//! Standalone cross-module shared value-set emitters (`nve-media-fit`'s `ImageFit` and
+//! Standalone cross-module shared value-set emitters (`nativeview-media-fit`'s `ImageFit` and
 //! `ImageSampling`, etc.) for C/C++, Swift, Java, Dart, and TypeScript.
 
 use askama::Template;
-use nve_abi::table::ValueSetDesc;
+use nativeview_abi::table::ValueSetDesc;
 
 use super::render;
 use super::spell::{self, dart, swift};
@@ -11,20 +11,20 @@ use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
 #[derive(Template)]
-#[template(path = "c/nve_shared_values.h", escape = "none")]
+#[template(path = "c/nv_shared_values.h", escape = "none")]
 struct CSharedValues<'a> {
     guard: String,
     value_sets: &'a [&'static ValueSetDesc],
 }
 
 #[derive(Template)]
-#[template(path = "swift/NveSharedValues.swift", escape = "none")]
+#[template(path = "swift/NvSharedValues.swift", escape = "none")]
 struct SwiftSharedValues<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
 #[derive(Template)]
-#[template(path = "java/NveSharedValues.java", escape = "none")]
+#[template(path = "java/NvSharedValues.java", escape = "none")]
 struct JavaSharedValues<'a> {
     package: &'a str,
     class: &'a str,
@@ -32,18 +32,18 @@ struct JavaSharedValues<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "dart/nve_shared_values.dart", escape = "none")]
+#[template(path = "dart/nv_shared_values.dart", escape = "none")]
 struct DartSharedValues<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
 #[derive(Template)]
-#[template(path = "ts/nve_shared_values.ts", escape = "none")]
+#[template(path = "ts/nv_shared_values.ts", escape = "none")]
 struct TsSharedValues<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
-/// Emits a standalone `#ifndef`-guarded C/C++ header (`NVE_<MODULE>_VALUES_GENERATED_H`) for a
+/// Emits a standalone `#ifndef`-guarded C/C++ header (`NV_<MODULE>_VALUES_GENERATED_H`) for a
 /// shared-value-set module.
 pub fn generate_shared_value_sets_c(
     module: &str,
@@ -51,11 +51,11 @@ pub fn generate_shared_value_sets_c(
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let valid = validate_shared_value_sets(sets)?;
-    let guard = format!("NVE_{}_VALUES_GENERATED_H", spell::screaming(module));
+    let guard = format!("NV_{}_VALUES_GENERATED_H", spell::screaming(module));
     render(&CSharedValues { guard, value_sets: &valid }, relative_path)
 }
 
-/// Emits standalone Swift value-set enums (`public enum Nve<Set>`) for a shared-value-set module.
+/// Emits standalone Swift value-set enums (`public enum Nv<Set>`) for a shared-value-set module.
 pub fn generate_shared_value_sets_swift(
     sets: &[&'static ValueSetDesc],
     relative_path: String,
@@ -75,7 +75,7 @@ pub fn generate_shared_value_sets_java(
     render(&JavaSharedValues { package, class, value_sets: &valid }, relative_path)
 }
 
-/// Emits standalone pure-Dart value-set classes (`abstract final class Nve<Set>`) for a
+/// Emits standalone pure-Dart value-set classes (`abstract final class Nv<Set>`) for a
 /// shared-value-set module.
 pub fn generate_shared_value_sets_dart(
     sets: &[&'static ValueSetDesc],
@@ -85,7 +85,7 @@ pub fn generate_shared_value_sets_dart(
     render(&DartSharedValues { value_sets: &valid }, relative_path)
 }
 
-/// Emits standalone TypeScript frozen value-set objects (`export const Nve<Set>`) for a
+/// Emits standalone TypeScript frozen value-set objects (`export const Nv<Set>`) for a
 /// shared-value-set module.
 pub fn generate_shared_value_sets_ts(
     sets: &[&'static ValueSetDesc],

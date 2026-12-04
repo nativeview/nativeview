@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart' show constId, xxh64;
-import 'package:nve_image_dart/nve_image_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart' show constId, xxh64;
+import 'package:nativeview_image_dart/nativeview_image_dart.dart';
 
 final class ImageCheck {
   int passed = 0;
@@ -32,20 +32,20 @@ void runImageSuite(ImageCheck c) {
   c.eq(ImageTable.words, 7, 'ImageTable.words');
   c.eq(ImageTable.dense, false, 'ImageTable.dense');
   c.eq(ImageTable.srcResourceKind, imageSrcResourceKind, 'imageSrcResourceKind uses ImageTable');
-  c.eq(ImageTable.srcResourceKind, constId('nve.res.image_src'), 'imageSrcResourceKind hash');
-  c.eq(NveImageTables.all.length, 1, 'NveImageTables.all.length');
-  c.eq(NveImageTables.all.single.name, 'nve.image', 'NveImageTables.all.single.name');
+  c.eq(ImageTable.srcResourceKind, constId('nv.res.image_src'), 'imageSrcResourceKind hash');
+  c.eq(NvImageTables.all.length, 1, 'NvImageTables.all.length');
+  c.eq(NvImageTables.all.single.name, 'nv.image', 'NvImageTables.all.single.name');
 
-  c.eq(NveImageFit.cover, 0, 'NveImageFit.cover');
-  c.eq(NveImageFit.scaleDown, 4, 'NveImageFit.scaleDown');
-  c.eq(NveImageSampling.auto, 0, 'NveImageSampling.auto');
-  c.eq(NveImageSampling.high, 3, 'NveImageSampling.high');
+  c.eq(NvImageFit.cover, 0, 'NvImageFit.cover');
+  c.eq(NvImageFit.scaleDown, 4, 'NvImageFit.scaleDown');
+  c.eq(NvImageSampling.auto, 0, 'NvImageSampling.auto');
+  c.eq(NvImageSampling.high, 3, 'NvImageSampling.high');
 
   // URL roundtrip.
   final urlWire = encodeImageUrl('https://example.com/a.png');
   final decodedUrl = decodeImageSource(urlWire);
-  c.ok(decodedUrl is NveImageUrl, 'decodedUrl type');
-  if (decodedUrl is NveImageUrl) {
+  c.ok(decodedUrl is NvImageUrl, 'decodedUrl type');
+  if (decodedUrl is NvImageUrl) {
     c.eq(decodedUrl.uri, 'https://example.com/a.png', 'decodedUrl.uri');
     c.eq(imageCacheKey(decodedUrl), 'https://example.com/a.png', 'decodedUrl cache key');
   }
@@ -54,12 +54,12 @@ void runImageSuite(ImageCheck c) {
   final emptyUrlWire = encodeImageUrl('');
   c.eq(emptyUrlWire.length, 8, 'empty URL wire length');
   final emptyUrl = decodeImageSource(emptyUrlWire);
-  c.ok(emptyUrl is NveImageUrl && emptyUrl.uri.isEmpty, 'empty URL decode');
+  c.ok(emptyUrl is NvImageUrl && emptyUrl.uri.isEmpty, 'empty URL decode');
 
   final emptyBytesWire = encodeImageBytes(Uint8List(0));
   c.eq(emptyBytesWire.length, 8, 'empty bytes wire length');
   final emptyBytes = decodeImageSource(emptyBytesWire);
-  c.ok(emptyBytes is NveImageBytes && emptyBytes.bytes.isEmpty, 'empty bytes decode');
+  c.ok(emptyBytes is NvImageBytes && emptyBytes.bytes.isEmpty, 'empty bytes decode');
   if (emptyUrl != null && emptyBytes != null) {
     c.eq(imageCacheKey(emptyUrl), '', 'empty URL cache key');
     c.eq(imageCacheKey(emptyBytes), 'bytes:ef46db3751d8e999:0', 'empty bytes exact XXH64 key');
@@ -70,8 +70,8 @@ void runImageSuite(ImageCheck c) {
   final rawBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D]);
   final bytesWire = encodeImageBytes(rawBytes);
   final decodedBytes = decodeImageSource(bytesWire);
-  c.ok(decodedBytes is NveImageBytes, 'decodedBytes type');
-  if (decodedBytes is NveImageBytes) {
+  c.ok(decodedBytes is NvImageBytes, 'decodedBytes type');
+  if (decodedBytes is NvImageBytes) {
     c.eq(decodedBytes.bytes.length, rawBytes.length, 'decodedBytes length');
     for (var i = 0; i < rawBytes.length; i++) {
       c.eq(decodedBytes.bytes[i], rawBytes[i], 'decodedBytes[$i]');

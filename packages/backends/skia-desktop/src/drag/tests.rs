@@ -4,12 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, DragDropEvent, DragSourceKind, SurfaceId};
-use nve_backend_skia::CursorKind;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
-use nve_engine::Viewport;
-use nve_tables::tables::{DebugId, DragAcceptMask, DragDrop, DropEffect};
+use nativeview_abi::{ColorRgba, DragDropEvent, DragSourceKind, SurfaceId};
+use nativeview_backend_skia::CursorKind;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_engine::Viewport;
+use nativeview_tables::tables::{DebugId, DragAcceptMask, DragDrop, DropEffect};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{DesktopSession, RuntimeAppDesktopBridge};
@@ -29,7 +29,7 @@ impl DragLog {
     }
 }
 
-fn find_debug_id(store: &nve_store::NodeStore, target: &str) -> nve_abi::NodeId {
+fn find_debug_id(store: &nativeview_store::NodeStore, target: &str) -> nativeview_abi::NodeId {
     store
         .live_nodes()
         .find(|&id| {
@@ -74,7 +74,7 @@ fn DragTestApp() -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_px(360.0)
                 .height_px(260.0)
                 .flex_col()
@@ -83,9 +83,9 @@ fn DragTestApp() -> Element {
                 .background(ColorRgba::rgb(15, 23, 42)),
             view {
                 id: "drag-card",
-                nve_style: card_style,
+                nv_style: card_style,
                 draggable: true,
-                drag_mime: "application/x-nve-card",
+                drag_mime: "application/x-nv-card",
                 drag_data: "card-alpha",
                 drop_effect: DropEffectAttr(DropEffect::Move),
                 onpress: move |_| { l_press.push("press"); },
@@ -99,7 +99,7 @@ fn DragTestApp() -> Element {
             }
             view {
                 id: "drop-zone",
-                nve_style: zone_style,
+                nv_style: zone_style,
                 drop_accept: DropAccept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES),
                 drop_effect: DropEffectAttr(DropEffect::Copy),
                 ondragenter: move |ev: DragEvent| {
@@ -204,9 +204,9 @@ fn internal_drag_cancels_press_mutates_drag_over_pixels_and_drops() {
     assert_eq!(
         events,
         vec![
-            "start:application/x-nve-card:card-alpha",
+            "start:application/x-nv-card:card-alpha",
             "enter:Internal:1",
-            "drop-internal:application/x-nve-card:card-alpha",
+            "drop-internal:application/x-nv-card:card-alpha",
             "end:dropped=true:cancelled=false",
         ]
     );
@@ -236,11 +236,11 @@ fn escape_and_window_blur_cancel_active_drag_cleanly() {
     assert_eq!(
         log.snapshot(),
         vec![
-            "start:application/x-nve-card:card-alpha",
+            "start:application/x-nv-card:card-alpha",
             "enter:Internal:1",
             "leave",
             "end:dropped=false:cancelled=true",
-            "start:application/x-nve-card:card-alpha",
+            "start:application/x-nv-card:card-alpha",
             "enter:Internal:1",
             "leave",
             "end:dropped=false:cancelled=true",
@@ -262,7 +262,7 @@ fn external_multi_file_drop_coalesces_into_single_drop_with_metadata() {
             .contains(DragDropEvent::Drop)
     );
 
-    let dir = std::env::temp_dir().join(format!("nve_skia_drop_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_skia_drop_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let f1 = dir.join("notes.txt");
     let f2 = dir.join("data.json");
@@ -297,7 +297,7 @@ fn os_drop_outside_zone_emits_leave_without_falling_back_to_prev_target() {
     let (mut session, log) = build_session();
     let (zx, zy) = center_of(&session, "drop-zone");
 
-    let dir = std::env::temp_dir().join(format!("nve_skia_drop_miss_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_skia_drop_miss_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let f1 = dir.join("outside.txt");
     std::fs::write(&f1, b"hi").unwrap();
@@ -336,17 +336,17 @@ fn accept_empty_rejects_drops_and_mid_drag_source_unmount_or_disabled_target_can
 
         rsx! {
             view {
-                nve_style: TypedStyle::new().width_px(360.0).height_px(280.0).flex_col().gap(8.0).padding(10.0),
+                nv_style: TypedStyle::new().width_px(360.0).height_px(280.0).flex_col().gap(8.0).padding(10.0),
                 view {
                     id: "bump-btn",
-                    nve_style: TypedStyle::new().width_px(40.0).height_px(20.0),
+                    nv_style: TypedStyle::new().width_px(40.0).height_px(20.0),
                     onpress: move |_| { tick.set(tick() + 1); },
                     text { "{tick}" }
                 }
                 if !hide_src {
                     view {
                         id: "dyn-src",
-                        nve_style: TypedStyle::new().width_px(120.0).height_px(40.0),
+                        nv_style: TypedStyle::new().width_px(120.0).height_px(40.0),
                         draggable: true,
                         drag_mime: "text/plain",
                         drag_data: "payload",
@@ -359,7 +359,7 @@ fn accept_empty_rejects_drops_and_mid_drag_source_unmount_or_disabled_target_can
                 view {
                     id: "dyn-zone",
                     disabled: dis_zone,
-                    nve_style: TypedStyle::new().width_px(160.0).height_px(60.0),
+                    nv_style: TypedStyle::new().width_px(160.0).height_px(60.0),
                     drop_accept: DropAccept(DragAcceptMask::INTERNAL),
                     ondragenter: move |_| { l_enter.push("enter"); },
                     ondragleave: move |_| { l_leave.push("leave"); },
@@ -368,7 +368,7 @@ fn accept_empty_rejects_drops_and_mid_drag_source_unmount_or_disabled_target_can
                 }
                 view {
                     id: "empty-zone",
-                    nve_style: TypedStyle::new().width_px(160.0).height_px(60.0),
+                    nv_style: TypedStyle::new().width_px(160.0).height_px(60.0),
                     drop_accept: DropAccept(DragAcceptMask::EMPTY),
                     ondrop: move |_| { l_empty.push("empty-drop"); },
                     text { "Empty" }
@@ -410,8 +410,8 @@ fn accept_empty_rejects_drops_and_mid_drag_source_unmount_or_disabled_target_can
     *flags.disable_zone.lock().unwrap() = true;
     // Trigger recomposition so dyn-zone becomes disabled before pointer-up.
     let btn_id = find_debug_id(session.store(), "bump-btn");
-    let mut evs = nve_abi::EventBatchBuf::with_capacity(1, 0);
-    evs.push_press(SurfaceId::ROOT, btn_id, nve_abi::TimestampUs(1), bx, by);
+    let mut evs = nativeview_abi::EventBatchBuf::with_capacity(1, 0);
+    evs.push_press(SurfaceId::ROOT, btn_id, nativeview_abi::TimestampUs(1), bx, by);
     session.dispatch_and_redraw(&evs).unwrap();
     session.handle_pointer_up_logical_ex(zx, zy, 0, ModifiersState::empty()).unwrap();
     assert!(

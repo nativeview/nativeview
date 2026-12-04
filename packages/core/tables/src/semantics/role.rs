@@ -1,9 +1,9 @@
 //! Canonical single-source role resolution (`ResolvedRole`, `resolve_node_role`,
 //! `resolve_semantic_role`) and inline semantic node classification shared between
-//! `nve-tables::semantics` and `nve-accessibility`.
+//! `nativeview-tables::semantics` and `nativeview-accessibility`.
 
-use nve_abi::{InteractionEvent, NodeId};
-use nve_store::NodeStore;
+use nativeview_abi::{InteractionEvent, NodeId};
+use nativeview_store::NodeStore;
 
 use crate::tables::{
     Accessibility, AriaRole, Interaction, Scroll, TextContent, is_node_display_none,

@@ -1,24 +1,24 @@
-//! Thin Skia leaf adapter connecting [`CameraPreviewTable`] to `nve-backend-skia`'s generic
+//! Thin Skia leaf adapter connecting [`CameraPreviewTable`] to `nativeview-backend-skia`'s generic
 //! external-texture seam (`SkiaTableSystem::external_texture` + `ExternalFrameSource`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::sync::Arc;
 
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
     SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
-use nve_camera::{
+use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
 };
-use nve_engine::LayoutRect;
-use nve_media_fit::{compute_placement, ImageFit, ImageSampling};
-use nve_resources::external_frame::{
+use nativeview_engine::LayoutRect;
+use nativeview_media_fit::{compute_placement, ImageFit, ImageSampling};
+use nativeview_resources::external_frame::{
     ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
     ExternalTextureId, FrameWakeFn, LatestFrameSlot,
 };
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 /// High-bit namespace tag isolating camera session [`ExternalTextureId`]s from other capabilities.
 pub const CAMERA_TEXTURE_ID_TAG: u64 = 0x4341_4D00_0000_0000;
@@ -227,8 +227,8 @@ pub fn register_camera_skia(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_camera::ImageSampling;
-    use nve_store::ChangeSet;
+    use nativeview_camera::ImageSampling;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn camera_binding_maps_session_fit_mirror_and_orientation() {

@@ -12,14 +12,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::host::HostRequestId;
 
 use super::super::async_guard::invoke_async_bytes_done;
-use super::{NveAsyncBytesDone, NveModStatus};
+use super::{NvAsyncBytesDone, NvModStatus};
 use super::super::{sink_bytes, BytesSinkError};
 
 /// Provenance-safe `Send` wrapper for an opaque C callback context pointer (`*mut c_void`).
 #[derive(Clone, Copy)]
 struct SendOpaquePtr(*mut c_void);
 
-// SAFETY: `NveAsyncBytesDone` permits invocation from any OS thread with its paired `user_ctx`.
+// SAFETY: `NvAsyncBytesDone` permits invocation from any OS thread with its paired `user_ctx`.
 unsafe impl Send for SendOpaquePtr {}
 // SAFETY: Shared references never dereference the opaque pointer directly.
 unsafe impl Sync for SendOpaquePtr {}
@@ -32,9 +32,9 @@ pub struct DirectAsyncStartScope {
 }
 
 impl DirectAsyncStartScope {
-    /// Finishes the synchronous start call: returns `NveModStatus::Ok` if the start succeeded OR
+    /// Finishes the synchronous start call: returns `NvModStatus::Ok` if the start succeeded OR
     /// if the callback already fired before a synchronous panic (preventing caller double-delivery);
-    /// returns `NveModStatus::InternalError` iff the start panicked before sending any completion.
+    /// returns `NvModStatus::InternalError` iff the start panicked before sending any completion.
     #[must_use]
     #[inline]
     pub fn finish(self, caught: std::thread::Result<i32>) -> i32 {
@@ -43,16 +43,16 @@ impl DirectAsyncStartScope {
             Ok(rc) => rc,
             Err(_) => {
                 if self.sent.load(Ordering::Acquire) {
-                    NveModStatus::Ok.as_i32()
+                    NvModStatus::Ok.as_i32()
                 } else {
-                    NveModStatus::InternalError.as_i32()
+                    NvModStatus::InternalError.as_i32()
                 }
             }
         }
     }
 }
 
-/// Single-shot, provenance-clean sender for `NveAsyncBytesDone` callbacks used by generated
+/// Single-shot, provenance-clean sender for `NvAsyncBytesDone` callbacks used by generated
 /// `export_<snake>_direct!` and `box_<snake>_host_ops` async methods.
 ///
 /// Guarantees:
@@ -64,7 +64,7 @@ impl DirectAsyncStartScope {
 ///   after start already returned `Ok`), `Drop` delivers `Cancelled` / `InternalError` once so
 ///   the caller never hangs.
 pub struct DirectAsyncSender {
-    done: NveAsyncBytesDone,
+    done: NvAsyncBytesDone,
     ctx: SendOpaquePtr,
     request_id: HostRequestId,
     sent: Arc<AtomicBool>,
@@ -76,7 +76,7 @@ impl DirectAsyncSender {
     #[must_use]
     #[inline]
     pub fn new(
-        done: NveAsyncBytesDone,
+        done: NvAsyncBytesDone,
         ctx: *mut c_void,
         request_id: u64,
     ) -> (Self, DirectAsyncStartScope) {
@@ -97,7 +97,7 @@ impl DirectAsyncSender {
     #[inline]
     pub fn send(&mut self, status: i32, bytes: &[u8]) {
         if !self.sent.swap(true, Ordering::AcqRel) {
-            // SAFETY: Caller contract of `NveAsyncBytesDone` passed into `DirectAsyncSender::new`.
+            // SAFETY: Caller contract of `NvAsyncBytesDone` passed into `DirectAsyncSender::new`.
             let _ = unsafe {
                 invoke_async_bytes_done(
                     Some(self.done),
@@ -123,9 +123,9 @@ impl Drop for DirectAsyncSender {
             return;
         }
         let code = if panicking {
-            NveModStatus::InternalError.as_i32()
+            NvModStatus::InternalError.as_i32()
         } else {
-            NveModStatus::Cancelled.as_i32()
+            NvModStatus::Cancelled.as_i32()
         };
         self.send(code, &[]);
     }
@@ -307,7 +307,7 @@ impl Default for DirectStaticAsyncHub {
     }
 }
 
-/// Static [`NveAsyncBytesDone`] trampoline backed by [`DirectStaticAsyncHub::global`].
+/// Static [`NvAsyncBytesDone`] trampoline backed by [`DirectStaticAsyncHub::global`].
 ///
 /// `_user_ctx` is never dereferenced — only `request_id` is used to look up the generation-tagged
 /// slot, making late foreign callbacks after client drop or cancellation 100% UAF-free.
@@ -336,7 +336,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{direct_static_async_done, DirectAsyncSender, DirectStaticAsyncHub};
-    use crate::sink::NveModStatus;
+    use crate::sink::NvModStatus;
 
     unsafe extern "C" fn count_done(
         ctx: *mut c_void,
@@ -361,25 +361,25 @@ mod tests {
             let _keep = sender;
             panic!("boom before send");
         })));
-        assert_eq!(rc, NveModStatus::InternalError.as_i32());
+        assert_eq!(rc, NvModStatus::InternalError.as_i32());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
         // Case 2: panic AFTER sending -> on_done fired ONCE, scope returns Ok (0) so caller does not double-deliver.
         let (mut sender, scope) = DirectAsyncSender::new(count_done, ctx, 2);
         let rc = scope.finish(catch_unwind(AssertUnwindSafe(move || {
-            sender.send(NveModStatus::Ok.as_i32(), b"ok");
+            sender.send(NvModStatus::Ok.as_i32(), b"ok");
             panic!("boom after send");
         })));
-        assert_eq!(rc, NveModStatus::Ok.as_i32());
+        assert_eq!(rc, NvModStatus::Ok.as_i32());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         // Case 3: normal drop without panic -> delivers Cancelled once, returns Ok (0).
         let (sender, scope) = DirectAsyncSender::new(count_done, ctx, 3);
         let rc = scope.finish(catch_unwind(AssertUnwindSafe(move || {
             drop(sender);
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         })));
-        assert_eq!(rc, NveModStatus::Ok.as_i32());
+        assert_eq!(rc, NvModStatus::Ok.as_i32());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
@@ -425,14 +425,14 @@ mod tests {
         let fired_c = Arc::clone(&fired);
         let err_cb = match hub.alloc(Box::new(move |req_id, st, pay| {
             assert_eq!(req_id, 0);
-            assert_eq!(st, NveModStatus::InternalError.as_i32());
+            assert_eq!(st, NvModStatus::InternalError.as_i32());
             assert_eq!(pay, Ok(&[][..]));
             fired_c.fetch_add(1, Ordering::SeqCst);
         })) {
             Ok(_) => panic!("second alloc must fail when slab is full"),
             Err(cb) => cb,
         };
-        err_cb(0, NveModStatus::InternalError.as_i32(), Ok(&[]));
+        err_cb(0, NvModStatus::InternalError.as_i32(), Ok(&[]));
         assert_eq!(fired.load(Ordering::SeqCst), 1);
         // After releasing slot 1, allocation succeeds again.
         assert!(hub.cancel(id));

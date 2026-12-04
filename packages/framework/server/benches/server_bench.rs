@@ -6,8 +6,8 @@ use bytes::Bytes;
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use http::header::{CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{HeaderMap, Method, Request};
-use nve_rpc::{procedures, CborCodec, Procedure, RpcCodec, CONTENT_TYPE_CBOR};
-use nve_server::{
+use nativeview_rpc::{procedures, CborCodec, Procedure, RpcCodec, CONTENT_TYPE_CBOR};
+use nativeview_server::{
     extract_credential, AuthCredential, AuthError, AuthResolver, CsrfPolicy, Cx, RpcRegistry,
     Server, ServerConfig,
 };
@@ -53,7 +53,7 @@ struct BenchCookieAuth;
 impl AuthResolver<(), u64> for BenchCookieAuth {
     #[inline]
     fn try_resolve_sync(&self, _state: &(), headers: &HeaderMap) -> Option<Result<u64, AuthError>> {
-        Some(match extract_credential(headers, "nve_session") {
+        Some(match extract_credential(headers, "nv_session") {
             AuthCredential::Cookie("bench-session-token") => Ok(42),
             _ => Err(AuthError::unauthenticated("unauthorized")),
         })
@@ -63,7 +63,7 @@ impl AuthResolver<(), u64> for BenchCookieAuth {
         &'a self,
         state: &'a (),
         headers: &'a HeaderMap,
-    ) -> nve_rpc::BoxFuture<'a, Result<u64, AuthError>> {
+    ) -> nativeview_rpc::BoxFuture<'a, Result<u64, AuthError>> {
         let res = self.try_resolve_sync(state, headers).expect("sync auth");
         Box::pin(async move { res })
     }
@@ -80,7 +80,7 @@ fn bench_server_dispatch(c: &mut Criterion) {
     });
     let registry = reg.build();
 
-    c.bench_function("nve_server_registry_lookup", |b| {
+    c.bench_function("nv_server_registry_lookup", |b| {
         b.iter(|| black_box(registry.lookup(black_box(BenchGetIssue::NAME)).is_some()));
     });
 
@@ -104,7 +104,7 @@ fn bench_server_dispatch(c: &mut Criterion) {
     let payload = Bytes::from(arg_bytes);
 
     // Measure ONLY `Server::handle_rpc_request` (setup runs outside the timed region via `iter_batched`).
-    c.bench_function("nve_server_handle_authenticated_cbor_struct", |b| {
+    c.bench_function("nv_server_handle_authenticated_cbor_struct", |b| {
         b.iter_batched(
             || {
                 Request::builder()
@@ -113,7 +113,7 @@ fn bench_server_dispatch(c: &mut Criterion) {
                     .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
                     .header(ORIGIN, "https://bench.example.com")
                     .header("sec-fetch-site", "same-origin")
-                    .header(COOKIE, "nve_session=bench-session-token")
+                    .header(COOKIE, "nv_session=bench-session-token")
                     .body(payload.clone())
                     .expect("build request")
             },

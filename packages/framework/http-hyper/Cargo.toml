@@ -1,14 +1,14 @@
 [package]
-name = "nve-http-hyper"
+name = "nativeview-http-hyper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Thin Hyper HTTP/1.1 + HTTP/2 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 client Transport for nve-server / nve-rpc."
+description = "Thin Hyper HTTP/1.1 + HTTP/2 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 client Transport for nativeview-server / nativeview-rpc."
 
 [features]
 default = ["server", "client"]
 server = [
-    "dep:nve-server",
+    "dep:nativeview-server",
     "hyper/server",
     "hyper/http1",
     "hyper/http2",
@@ -28,8 +28,8 @@ client = [
 ]
 
 [dependencies]
-nve-rpc = { workspace = true }
-nve-server = { workspace = true, optional = true }
+nativeview-rpc = { workspace = true }
+nativeview-server = { workspace = true, optional = true }
 http = { workspace = true }
 bytes = { workspace = true }
 hyper = { workspace = true }
@@ -53,7 +53,7 @@ harness = false
 required-features = ["server", "client"]
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

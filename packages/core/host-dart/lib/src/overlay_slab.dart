@@ -1,7 +1,7 @@
-/// The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and
+/// The frame's top-layer overlays (`NvSceneView::overlays`, back to front) and
 /// their `top_layer_states` scene fact, validated once, plus the one overlay check that needs the
 /// host's hit node: the pointer-press outcome ([topLayerPress]), the HTML "hide popovers until"
-/// rule of the Rust reference `nve_layout::hide_popovers_until`, pinned by the generated
+/// rule of the Rust reference `nativeview_layout::hide_popovers_until`, pinned by the generated
 /// conformance vectors ([INV:top-layer-policy-conformance]). The topmost modal and the
 /// close-request target are runtime scene facts ([SceneReader.facts]), never derived here. Items
 /// are read by index, never decoded into objects.
@@ -16,22 +16,22 @@ library;
 
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart'
+import 'generated/nv_abi_const.generated.dart'
     show
-        nveOverlayFlagBackdropScrim,
-        nveOverlayFlagLightDismiss,
-        nveOverlayFlagMask,
-        nveOverlayFlagModal,
-        nveOverlayItemSize,
-        nveOverlayLayerMax,
-        nveTopLayerStateHoisted,
-        nveTopLayerStateNone;
+        nvOverlayFlagBackdropScrim,
+        nvOverlayFlagLightDismiss,
+        nvOverlayFlagMask,
+        nvOverlayFlagModal,
+        nvOverlayItemSize,
+        nvOverlayLayerMax,
+        nvTopLayerStateHoisted,
+        nvTopLayerStateNone;
 import 'scene_reader.dart' show SceneErrorKind, SceneException, SceneReader;
 
-/// `u32` words per `NveOverlayItem`.
-const int overlayItemWords = nveOverlayItemSize ~/ 4;
+/// `u32` words per `NvOverlayItem`.
+const int overlayItemWords = nvOverlayItemSize ~/ 4;
 
-// Word layout of `NveOverlayItem`: node_id, x, y, width, height, flags | layer << 16 | pad << 24,
+// Word layout of `NvOverlayItem`: node_id, x, y, width, height, flags | layer << 16 | pad << 24,
 // backdrop_color, anchor_node_id.
 const int _wNode = 0, _wX = 1, _wY = 2, _wW = 3, _wH = 4, _wBits = 5, _wColor = 6, _wAnchor = 7;
 
@@ -61,7 +61,7 @@ abstract interface class TopLayerTree {
 }
 
 /// The "hide popovers until" outcome of a primary pointer DOWN at viewport `(x, y)` on hit node
-/// [hit] (`0`: none; the deepest painted node) over the `NveOverlayItem` words of [items] (back to
+/// [hit] (`0`: none; the deepest painted node) over the `NvOverlayItem` words of [items] (back to
 /// front), with the `topmost_modal` fact [topmostModal] (`0`, or a node not open: none; the MODAL
 /// flags are never read). Only
 /// light-dismiss overlays and the topmost modal take part; a manual overlay never stops the walk
@@ -96,7 +96,7 @@ TopLayerPress topLayerPress(Uint32List items, int topmostModal, double x, double
   var inside = false;
   for (var i = count - 1; i >= 0; i--) {
     final b = i * overlayItemWords;
-    final light = flags(i) & nveOverlayFlagLightDismiss != 0;
+    final light = flags(i) & nvOverlayFlagLightDismiss != 0;
     final rx = f[b + _wX], ry = f[b + _wY], w = f[b + _wW], h = f[b + _wH];
     final contained = within(node(i)) || (w > 0 && h > 0 && x >= rx && y >= ry && x <= rx + w && y <= ry + h);
     if (i != modal && !light) {
@@ -123,7 +123,7 @@ TopLayerPress topLayerPress(Uint32List items, int topmostModal, double x, double
     return (outcome: outcome, target: 0, modalBarrier: barrier);
   }
   for (var i = count - 1; i >= from; i--) {
-    if (flags(i) & nveOverlayFlagLightDismiss != 0) dismiss?.call(node(i));
+    if (flags(i) & nvOverlayFlagLightDismiss != 0) dismiss?.call(node(i));
   }
   return (outcome: OverlayPress.lightDismiss, target: node(from), modalBarrier: barrier);
 }
@@ -137,7 +137,7 @@ final class TopLayerTreeScratch {
 }
 
 final class OverlaySlab implements TopLayerTree {
-  /// Validates [overlays] (whole `NveOverlayItem` words) against [scene]'s rows and its
+  /// Validates [overlays] (whole `NvOverlayItem` words) against [scene]'s rows and its
   /// `top_layer_states` scene fact (already validated by `SceneFacts.resolve`); throws
   /// [SceneException] on the first invalid entry. The tree capture goes into [treeScratch]
   /// (a fresh one when `null`).
@@ -167,10 +167,10 @@ final class OverlaySlab implements TopLayerTree {
       final x = _itemsF[b + _wX], y = _itemsF[b + _wY], w = _itemsF[b + _wW], h = _itemsF[b + _wH];
       if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite || w < 0 || h < 0) _invalid(i, 'invalid rect');
       final bits = _items[b + _wBits];
-      if (((bits >>> 16) & 0xFF) > nveOverlayLayerMax || (bits >>> 24) != 0 || (bits & 0xFFFF & ~nveOverlayFlagMask) != 0) {
+      if (((bits >>> 16) & 0xFF) > nvOverlayLayerMax || (bits >>> 24) != 0 || (bits & 0xFFFF & ~nvOverlayFlagMask) != 0) {
         _invalid(i, 'invalid flags/layer/pad');
       }
-      if (topLayerStates[index] != nveTopLayerStateHoisted) {
+      if (topLayerStates[index] != nvTopLayerStateHoisted) {
         throw SceneException(SceneErrorKind.invalidTopLayerState, 'overlay $i node $nid not hoisted');
       }
     }
@@ -225,10 +225,10 @@ final class OverlaySlab implements TopLayerTree {
   double width(int i) => _itemsF[_at(i) + _wW];
   double height(int i) => _itemsF[_at(i) + _wH];
 
-  /// `NVE_OVERLAY_FLAG_*` bits.
+  /// `NV_OVERLAY_FLAG_*` bits.
   int flags(int i) => _items[_at(i) + _wBits] & 0xFFFF;
 
-  /// `NVE_OVERLAY_LAYER_*`.
+  /// `NV_OVERLAY_LAYER_*`.
   int layer(int i) => (_items[_at(i) + _wBits] >>> 16) & 0xFF;
 
   /// Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24`; painted only with [hasBackdropScrim].
@@ -243,9 +243,9 @@ final class OverlaySlab implements TopLayerTree {
   /// Live `NodeId` of the resolved anchor, `0` when unanchored.
   int anchorNodeId(int i) => _items[_at(i) + _wAnchor];
 
-  bool isModal(int i) => flags(i) & nveOverlayFlagModal != 0;
-  bool hasBackdropScrim(int i) => flags(i) & nveOverlayFlagBackdropScrim != 0;
-  bool lightDismiss(int i) => flags(i) & nveOverlayFlagLightDismiss != 0;
+  bool isModal(int i) => flags(i) & nvOverlayFlagModal != 0;
+  bool hasBackdropScrim(int i) => flags(i) & nvOverlayFlagBackdropScrim != 0;
+  bool lightDismiss(int i) => flags(i) & nvOverlayFlagLightDismiss != 0;
 
   int _at(int i) {
     if (i < 0 || i >= count) throw RangeError('overlay $i outside $count');
@@ -264,12 +264,12 @@ final class OverlaySlab implements TopLayerTree {
     return -1;
   }
 
-  /// O(1) `NVE_TOP_LAYER_STATE_*` of packed [nodeId]: `HOISTED` for an open top-layer root,
+  /// O(1) `NV_TOP_LAYER_STATE_*` of packed [nodeId]: `HOISTED` for an open top-layer root,
   /// `HIDDEN` for a closed overlay root (its subtree stays alive but hidden), `NONE` otherwise and
   /// for stale or out-of-range ids. Hosts never walk ancestors.
   int topLayerState(int nodeId) {
     final index = _scene.indexOf(nodeId);
-    return index <= 0 ? nveTopLayerStateNone : _states[index];
+    return index <= 0 ? nvTopLayerStateNone : _states[index];
   }
 
   /// Inclusive containment over the captured tree (valid after the frame is released). O(depth).
@@ -301,7 +301,7 @@ final class OverlaySlab implements TopLayerTree {
         dx -= sx;
         dy -= sy;
       }
-      final k = _states[cur] == nveTopLayerStateHoisted ? find(_scene.nodeId(cur)) : -1;
+      final k = _states[cur] == nvTopLayerStateHoisted ? find(_scene.nodeId(cur)) : -1;
       if (k >= 0) {
         dx += x(k) - _scene.x(cur);
         dy += y(k) - _scene.y(cur);

@@ -1,20 +1,20 @@
 //! Real native compiler verification for generated view export targets:
-//! 1. `clang++ -DNVE_WITH_RN_FABRIC=1 -std=c++20 -fobjc-arc -Wall -Wextra -Werror` on generated
+//! 1. `clang++ -DNV_WITH_RN_FABRIC=1 -std=c++20 -fobjc-arc -Wall -Wextra -Werror` on generated
 //!    iOS Fabric `<Name>ComponentView.generated.mm` against minimal Fabric stub headers + real
 //!    `hosts/ios-shell`, `packages/backends/apple`, and `packages/core/host-cxx/include`.
 //! 2. `swiftc -typecheck` on generated SwiftUI (`export_swiftui`) and Nitro UI
-//!    (`export_nitro_ui`) Swift files against real `NveHost/BinCodec.swift` and minimal framework
+//!    (`export_nitro_ui`) Swift files against real `NativeViewHost/BinCodec.swift` and minimal framework
 //!    stubs, catching definite-initialization, `Data`/`UnsafeRawBufferPointer`, and API drift.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::{export_nitro_ui, export_rn, export_swiftui, parse_hybrid_rust_spec};
+use nativeview_codegen::{export_nitro_ui, export_rn, export_swiftui, parse_hybrid_rust_spec};
 
 const RICH_VIEW_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "dev.nve.demo")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.demo")]
 pub mod rich_card {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum CardTone {
         Neutral = 0,
@@ -22,16 +22,16 @@ pub mod rich_card {
         Danger = 2,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct CardBadge {
         pub badge_label: String,
         pub badge_color: u32,
         pub tone: CardTone,
         pub raw_bytes: Vec<u8>,
-        pub extra: NveValue,
+        pub extra: NvValue,
     }
 
-    #[nve_hybrid_view(name = "RichCard", symbol = "nve_get_interface_rich_card")]
+    #[nv_hybrid_view(name = "RichCard", symbol = "nv_get_interface_rich_card")]
     pub trait RichCardSpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;
@@ -48,7 +48,7 @@ pub mod rich_card {
         #[prop]
         fn raw_icon(&self) -> Vec<u8>;
         #[prop]
-        fn payload(&self) -> NveValue;
+        fn payload(&self) -> NvValue;
 
         #[event]
         fn on_update(
@@ -60,12 +60,12 @@ pub mod rich_card {
             badges: Vec<CardBadge>,
             opt_nums: Vec<Option<i32>>,
             raw_icon: Vec<u8>,
-            payload: NveValue,
+            payload: NvValue,
         );
         #[event]
         fn on_reset(&self);
 
-        fn apply_state(&self, count: i32, badge: CardBadge, icon: Vec<u8>, extra: NveValue);
+        fn apply_state(&self, count: i32, badge: CardBadge, icon: Vec<u8>, extra: NvValue);
         fn reset(&self);
     }
 }
@@ -80,7 +80,7 @@ fn repo_root() -> PathBuf {
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_export_native_compile_{tag}_{}",
+        "nv_export_native_compile_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -101,7 +101,7 @@ fn real_clang_compiles_rn_ios_with_fabric_enabled() {
     }
 
     let root = repo_root();
-    let gen_hdr = root.join("packages/core/host-cxx/include/nve/generated/nve_runtime_abi.generated.h");
+    let gen_hdr = root.join("packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h");
     if !gen_hdr.is_file() {
         return;
     }
@@ -114,7 +114,7 @@ fn real_clang_compiles_rn_ios_with_fabric_enabled() {
     let stubs_react = dir.join("stubs_react");
     let stubs_fabric = dir.join("stubs_fabric");
     let react_dir = stubs_react.join("React");
-    let comp_dir = stubs_fabric.join("react/renderer/components").join(nve_codegen::rn_codegen_spec_name(&file));
+    let comp_dir = stubs_fabric.join("react/renderer/components").join(nativeview_codegen::rn_codegen_spec_name(&file));
     let core_dir = stubs_fabric.join("react/renderer/core");
     let folly_dir = stubs_fabric.join("folly");
     std::fs::create_dir_all(&react_dir).unwrap();
@@ -307,7 +307,7 @@ template <typename ShadowNodeT> class ConcreteComponentDescriptor {};
     let out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "clang++"])
         .args(["-std=c++20", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"])
-        .arg("-DNVE_WITH_RN_FABRIC=1")
+        .arg("-DNV_WITH_RN_FABRIC=1")
         .arg(format!("-I{}", stubs_react.display()))
         .arg(format!("-I{}", stubs_fabric.display()))
         .arg(format!("-I{}", root.join("hosts/ios-shell").display()))
@@ -326,7 +326,7 @@ template <typename ShadowNodeT> class ConcreteComponentDescriptor {};
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "Generated iOS Fabric ObjC++ failed to compile with -DNVE_WITH_RN_FABRIC=1:\n{stderr}\n--- source ---\n{}",
+        "Generated iOS Fabric ObjC++ failed to compile with -DNV_WITH_RN_FABRIC=1:\n{stderr}\n--- source ---\n{}",
         rn.ios_component_view_mm.content
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -348,16 +348,16 @@ fn real_swiftc_typechecks_generated_swiftui_and_nitro_ui() {
     let nitro = export_nitro_ui(&file, &file.views[0]).expect("export_nitro_ui");
     let dir = temp_dir("swift_typecheck");
 
-    // 1. SwiftUI typecheck with minimal NveSwiftUI stubs matching real signatures.
+    // 1. SwiftUI typecheck with minimal NativeViewSwiftUI stubs matching real signatures.
     let swiftui_dir = dir.join("swiftui");
     std::fs::create_dir_all(&swiftui_dir).unwrap();
     let swiftui_gen = swiftui_dir.join(&sw.swift_view.relative_path);
-    // Strip `import NveSwiftUI` / `import SwiftUI` when compiling single-module with local stubs.
+    // Strip `import NativeViewSwiftUI` / `import SwiftUI` when compiling single-module with local stubs.
     let swiftui_src = sw
         .swift_view
         .content
         .replace("import SwiftUI\n", "")
-        .replace("import NveSwiftUI\n", "");
+        .replace("import NativeViewSwiftUI\n", "");
     std::fs::write(&swiftui_gen, &swiftui_src).unwrap();
     let swiftui_stubs = swiftui_dir.join("Stubs.swift");
     std::fs::write(
@@ -365,13 +365,13 @@ fn real_swiftc_typechecks_generated_swiftui_and_nitro_ui() {
         r#"import Foundation
 public protocol View { associatedtype Body: View; var body: Self.Body { get } }
 extension Never: View { public var body: Never { fatalError() } }
-public struct NveValue: Sendable {}
-public final class NveDirectArena {
-    public func writeValue(_ v: NveBinValue) throws -> NveValue { NveValue() }
+public struct NvValue: Sendable {}
+public final class NvDirectArena {
+    public func writeValue(_ v: NvBinValue) throws -> NvValue { NvValue() }
 }
-public struct NveDirectPropsBuilder {
-    public let arena = NveDirectArena()
-    public mutating func write(_ key: StaticString, value: NveValue) {}
+public struct NvDirectPropsBuilder {
+    public let arena = NvDirectArena()
+    public mutating func write(_ key: StaticString, value: NvValue) {}
     public mutating func writeNull(_ key: StaticString) {}
     public mutating func write(_ key: StaticString, _ value: Bool) {}
     public mutating func write<I: SignedInteger>(_ key: StaticString, _ value: I) {}
@@ -379,18 +379,18 @@ public struct NveDirectPropsBuilder {
     public mutating func write<F: BinaryFloatingPoint>(_ key: StaticString, _ value: F) {}
     public mutating func write(_ key: StaticString, _ value: String) {}
     public mutating func write(_ key: StaticString, _ value: Data) {}
-    public mutating func write<P: NveDirectEncodable>(_ key: StaticString, nested value: P) throws {}
+    public mutating func write<P: NvDirectEncodable>(_ key: StaticString, nested value: P) throws {}
 }
-public protocol NveDirectEncodable {
+public protocol NvDirectEncodable {
     var directPropCount: Int { get }
-    func encodeDirect(into builder: inout NveDirectPropsBuilder) throws
+    func encodeDirect(into builder: inout NvDirectPropsBuilder) throws
 }
-public enum NveBinValue: Sendable, Equatable {
+public enum NvBinValue: Sendable, Equatable {
     case null, bool(Bool), int64(Int64), float64(Double), string(String), bytes(Data)
-    case array([NveBinValue]), map([(String, NveBinValue)])
-    public static func == (lhs: NveBinValue, rhs: NveBinValue) -> Bool { true }
+    case array([NvBinValue]), map([(String, NvBinValue)])
+    public static func == (lhs: NvBinValue, rhs: NvBinValue) -> Bool { true }
 }
-public struct NveBinValueView {
+public struct NvBinValueView {
     public var isNull: Bool { false }
     public var boolValue: Bool? { nil }
     public var int64Value: Int64? { nil }
@@ -398,30 +398,30 @@ public struct NveBinValueView {
     public var stringValue: String? { nil }
     public var bytesValue: UnsafeRawBufferPointer? { nil }
     public var arrayCount: Int? { nil }
-    public func arrayElement(at index: Int) -> NveBinValueView? { nil }
-    public func mapValue(forKey key: String) -> NveBinValueView? { nil }
-    public func toOwned() -> NveBinValue { .null }
-    public static func withParsed<R>(_ data: Data, _ body: (NveBinValueView) throws -> R) throws -> R {
-        try body(NveBinValueView())
+    public func arrayElement(at index: Int) -> NvBinValueView? { nil }
+    public func mapValue(forKey key: String) -> NvBinValueView? { nil }
+    public func toOwned() -> NvBinValue { .null }
+    public static func withParsed<R>(_ data: Data, _ body: (NvBinValueView) throws -> R) throws -> R {
+        try body(NvBinValueView())
     }
 }
 public protocol ObservableObject: AnyObject {}
-public struct NveEvent {
+public struct NvEvent {
     public enum Kind { case custom }
     public let kind: Kind = .custom
     public let name: String? = nil
-    public func withBinValueView<R>(_ body: (NveBinValueView) throws -> R) throws -> R? {
-        try body(NveBinValueView())
+    public func withBinValueView<R>(_ body: (NvBinValueView) throws -> R) throws -> R? {
+        try body(NvBinValueView())
     }
 }
-public final class NveSurfaceController {
+public final class NvSurfaceController {
     public init() {}
-    public func dispatchCommand(name: String, value: NveBinValue) {}
+    public func dispatchCommand(name: String, value: NvBinValue) {}
 }
-public struct NveSurfaceRepresentable<P: NveDirectEncodable>: View {
+public struct NvSurfaceRepresentable<P: NvDirectEncodable>: View {
     public typealias Body = Never
     public var body: Never { fatalError() }
-    public init(componentName: String, vtableSymbol: String, directProps: P, controller: NveSurfaceController?, onEvent: @escaping (NveEvent) -> Void) {}
+    public init(componentName: String, vtableSymbol: String, directProps: P, controller: NvSurfaceController?, onEvent: @escaping (NvEvent) -> Void) {}
 }
 "#,
     )
@@ -440,7 +440,7 @@ public struct NveSurfaceRepresentable<P: NveDirectEncodable>: View {
         sw.swift_view.content
     );
 
-    // 2. Nitro UI Swift typecheck against REAL `NveHost/BinCodec.swift` + minimal NitroUI/UIKit stubs!
+    // 2. Nitro UI Swift typecheck against REAL `NativeViewHost/BinCodec.swift` + minimal NitroUI/UIKit stubs!
     let nitro_dir = dir.join("nitro");
     std::fs::create_dir_all(&nitro_dir).unwrap();
     let nitro_gen = nitro_dir.join("HybridNativeRichCard.swift");
@@ -452,8 +452,8 @@ public struct NveSurfaceRepresentable<P: NveDirectEncodable>: View {
         .replace("internal import NitroLayout\n", "")
         .replace("internal import NitroModules\n", "")
         .replace("internal import NitroUIRenderer\n", "")
-        .replace("internal import NveAppleHost\n", "")
-        .replace("internal import NveHost\n", "");
+        .replace("internal import NativeViewAppleHost\n", "")
+        .replace("internal import NativeViewHost\n", "");
     std::fs::write(&nitro_gen, &nitro_src).unwrap();
     let nitro_stubs = nitro_dir.join("NitroStubs.swift");
     std::fs::write(
@@ -495,22 +495,22 @@ public struct RichCardUpdateEvent {
     public let payload: ArrayBuffer
 }
 open class HybridNativeRichCardSpec { public init() throws {} }
-public final class RCTNveComponentView: UIView {
-    public var nveSurfaceId: UInt32 { 1 }
-    public var onNveEventBytes: ((String, Data) -> Void)?
-    public var onNveIntrinsicSizeInvalidated: (() -> Void)?
-    public func attachNveInterface(_ getInterface: (@convention(c) (UInt32) -> UnsafeRawPointer?)?, surfaceId: UInt32) -> Bool { true }
-    public func teardownNveSession() {}
-    public func measureNveSurface(withMaxWidth maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize { .zero }
-    public func dispatchNveCustomEvent(_ eventName: String, payloadBytes: Data?) {}
+public final class RCTNvComponentView: UIView {
+    public var nvSurfaceId: UInt32 { 1 }
+    public var onNvEventBytes: ((String, Data) -> Void)?
+    public var onNvIntrinsicSizeInvalidated: (() -> Void)?
+    public func attachNvInterface(_ getInterface: (@convention(c) (UInt32) -> UnsafeRawPointer?)?, surfaceId: UInt32) -> Bool { true }
+    public func teardownNvSession() {}
+    public func measureNvSurface(withMaxWidth maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize { .zero }
+    public func dispatchNvCustomEvent(_ eventName: String, payloadBytes: Data?) {}
     public func connectPairedEndpoint(_ uri: String, token: String, surfaceId: UInt32) throws {}
-    public func applyNvePropsBytes(_ data: Data) -> Bool { true }
+    public func applyNvPropsBytes(_ data: Data) -> Bool { true }
 }
 "#,
     )
     .unwrap();
 
-    let bin_codec_swift = root.join("packages/core/host-swift/Sources/NveHost/BinCodec.swift");
+    let bin_codec_swift = root.join("packages/core/host-swift/Sources/NativeViewHost/BinCodec.swift");
     let out2 = Command::new("swiftc")
         .args(["-typecheck", "-parse-as-library"])
         .arg(&bin_codec_swift)
@@ -528,16 +528,16 @@ public final class RCTNveComponentView: UIView {
     // 3. Nitro UI Swift typecheck with Swift/Kotlin keyword fields & event params + weak parentReference + dispose().
     let kw_spec = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "dev.nve.demo")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.demo")]
 pub mod kw_card {
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct KwItem {
         pub var: i32,
         pub default: String,
         pub class: bool,
     }
 
-    #[nve_hybrid_view(name = "KwCard", symbol = "nve_get_interface_kw_card")]
+    #[nv_hybrid_view(name = "KwCard", symbol = "nv_get_interface_kw_card")]
     pub trait KwCardSpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;
@@ -561,8 +561,8 @@ pub mod kw_card {
         .replace("internal import NitroLayout\n", "")
         .replace("internal import NitroModules\n", "")
         .replace("internal import NitroUIRenderer\n", "")
-        .replace("internal import NveAppleHost\n", "")
-        .replace("internal import NveHost\n", "");
+        .replace("internal import NativeViewAppleHost\n", "")
+        .replace("internal import NativeViewHost\n", "");
     std::fs::write(&kw_gen, &kw_src).unwrap();
     let kw_stubs = kw_dir.join("KwStubs.swift");
     std::fs::write(
@@ -599,16 +599,16 @@ public struct KwCardPickEvent {
 public protocol HybridNativeKwCardSpec_protocol: HybridViewSpec_protocol {}
 open class HybridNativeKwCardSpec_base: HybridViewSpec_base {}
 public typealias HybridNativeKwCardSpec = HybridNativeKwCardSpec_protocol & HybridNativeKwCardSpec_base
-public final class RCTNveComponentView: UIView {
-    public var nveSurfaceId: UInt32 { 1 }
-    public var onNveEventBytes: ((String, Data) -> Void)?
-    public var onNveIntrinsicSizeInvalidated: (() -> Void)?
-    public func attachNveInterface(_ getInterface: (@convention(c) (UInt32) -> UnsafeRawPointer?)?, surfaceId: UInt32) -> Bool { true }
-    public func teardownNveSession() {}
-    public func measureNveSurface(withMaxWidth maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize { .zero }
-    public func dispatchNveCustomEvent(_ eventName: String, payloadBytes: Data?) {}
+public final class RCTNvComponentView: UIView {
+    public var nvSurfaceId: UInt32 { 1 }
+    public var onNvEventBytes: ((String, Data) -> Void)?
+    public var onNvIntrinsicSizeInvalidated: (() -> Void)?
+    public func attachNvInterface(_ getInterface: (@convention(c) (UInt32) -> UnsafeRawPointer?)?, surfaceId: UInt32) -> Bool { true }
+    public func teardownNvSession() {}
+    public func measureNvSurface(withMaxWidth maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize { .zero }
+    public func dispatchNvCustomEvent(_ eventName: String, payloadBytes: Data?) {}
     public func connectPairedEndpoint(_ uri: String, token: String, surfaceId: UInt32) throws {}
-    public func applyNvePropsBytes(_ data: Data) -> Bool { true }
+    public func applyNvPropsBytes(_ data: Data) -> Bool { true }
 }
 "#,
     )

@@ -1,33 +1,33 @@
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::sync::Arc;
 use std::time::Instant;
 
 use common::{
     MultiBackendHarness, data_attr_in_store, live_node_ids, register_studio_tables,
 };
-use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{
-    Frame0File, Frame0Meta, LayoutRect, NveApp, StateFile, StoreBackend, StoreWireReplica,
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{
+    Frame0File, Frame0Meta, LayoutRect, NvApp, StateFile, StoreBackend, StoreWireReplica,
     Viewport,
 };
-use nve_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, NodeStore};
-use nve_studio_workspace::{
+use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_studio_workspace::{
     AccentTheme, ActiveView, CornerRadiusMode, DensityMode, LayoutEngineMode, StudioWorkspaceModule,
 };
 
 #[test]
-fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
+fn frame0_nv02_and_state_file_boot_restore_and_responsive_viewport() {
     let snap_dir =
-        std::env::temp_dir().join(format!("nve-studio-frame0-test-{}", std::process::id()));
+        std::env::temp_dir().join(format!("nv-studio-frame0-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&snap_dir);
     std::fs::create_dir_all(&snap_dir).expect("create temp frame0 dir");
-    let frame0_path = snap_dir.join("frame0.nve2");
-    let state_path = snap_dir.join("state.nve");
+    let frame0_path = snap_dir.join("frame0.nv02");
+    let state_path = snap_dir.join("state.nv");
 
     let vp = Viewport {
         width: 960.0,
@@ -39,9 +39,9 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
     let mut app = common::headless_module(SurfaceId::ROOT);
     let mut backend = HeadlessBackend::new();
     backend.set_viewport(SurfaceId::ROOT, vp);
-    let mut host = StoreWireReplica::new(backend, nve_tables::tables::core_realization_order());
+    let mut host = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
     let f1 = app.render(FrameId(1)).to_vec();
-    host.submit_nve2_frame(&f1)
+    host.submit_nv02_frame(&f1)
         .expect("submit initial studio frame");
 
     let press_test_id = |host: &mut StoreWireReplica<HeadlessBackend>,
@@ -61,7 +61,7 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
         );
         assert!(app.dispatch_events(ev.as_validated()), "press '{tid}' not handled");
         let frame = app.render(FrameId(fid)).to_vec();
-        host.submit_nve2_frame(&frame)
+        host.submit_nv02_frame(&frame)
             .expect("submit frame after press");
     };
 
@@ -85,25 +85,25 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
     assert!(!saved_state_bytes.is_empty());
 
     let meta = Frame0Meta {
-        table_schema_hash: nve_tables::tables::core_tables_schema_hash(),
+        table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
         app_build_id: 1,
         env_hash: 0,
     };
-    let footer = Frame0File::save(&frame0_path, host.store(), meta).expect("save frame0.nve2");
+    let footer = Frame0File::save(&frame0_path, host.store(), meta).expect("save frame0.nv02");
     assert!(footer.node_count > 10);
 
-    let mut state_file = StateFile::open(&state_path, 1).expect("open state.nve");
-    state_file.save(&saved_state_bytes).expect("save state.nve");
+    let mut state_file = StateFile::open(&state_path, 1).expect("open state.nv");
+    state_file.save(&saved_state_bytes).expect("save state.nv");
     drop(state_file);
 
     let mut cold_backend = HeadlessBackend::new();
     cold_backend.set_viewport(SurfaceId::ROOT, vp);
     let mut cold_host =
-        StoreWireReplica::new(cold_backend, nve_tables::tables::core_realization_order());
+        StoreWireReplica::new(cold_backend, nativeview_tables::tables::core_realization_order());
 
     let t0 = Instant::now();
     let (boot_footer, _) = Frame0File::boot_into_replica(&frame0_path, meta, &mut cold_host)
-        .expect("cold Frame-0 NVE2 boot");
+        .expect("cold Frame-0 NV02 boot");
     let t_frame0 = t0.elapsed();
     assert_eq!(boot_footer.node_count, footer.node_count);
 
@@ -113,7 +113,7 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
     assert!(frame0_tree.contains("X-Ray HUD: ON"));
     assert!(frame0_tree.contains("Snapshot 7 / 7"));
 
-    // Boot the identical frame0.nve2 at a wider viewport: live Taffy layout reflects the new width.
+    // Boot the identical frame0.nv02 at a wider viewport: live Taffy layout reflects the new width.
     let wide_vp = Viewport {
         width: 1440.0,
         height: 900.0,
@@ -123,7 +123,7 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
     wide_backend.set_viewport(SurfaceId::ROOT, wide_vp);
     let mut wide_host = StoreWireReplica::new(
         wide_backend,
-        nve_tables::tables::core_realization_order(),
+        nativeview_tables::tables::core_realization_order(),
     );
     Frame0File::boot_into_replica(&frame0_path, meta, &mut wide_host)
         .expect("wide viewport Frame-0 boot");
@@ -133,10 +133,10 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
         .expect("root layout");
     assert!((root_wide.width - 1440.0).abs() <= 1.0);
 
-    let reopened_state = StateFile::open(&state_path, 1).expect("reopen state.nve");
+    let reopened_state = StateFile::open(&state_path, 1).expect("reopen state.nv");
     let restored_bytes = reopened_state
         .load()
-        .expect("load state.nve")
+        .expect("load state.nv")
         .expect("state payload present");
     let mut cold_app = common::headless_module(SurfaceId::ROOT);
     let t_state_start = Instant::now();
@@ -153,7 +153,7 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
 
     assert!(
         t_frame0.as_millis() < 50,
-        "cold Frame-0 NVE2 boot unexpectedly slow: {t_frame0:?}"
+        "cold Frame-0 NV02 boot unexpectedly slow: {t_frame0:?}"
     );
 
     let _ = std::fs::remove_dir_all(&snap_dir);
@@ -277,8 +277,8 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
     let fe_median_us = frontend_frame_us[frontend_frame_us.len() / 2];
     let e2e_median_us = e2e_frame_us[e2e_frame_us.len() / 2];
 
-    let v_idx = nve_studio_workspace::stream_row_heights(
-        nve_studio_workspace::DEFAULT_STREAM_ROW_COUNT,
+    let v_idx = nativeview_studio_workspace::stream_row_heights(
+        nativeview_studio_workspace::DEFAULT_STREAM_ROW_COUNT,
         DensityMode::Normal,
         true,
         &[50_000, 99_999],
@@ -286,7 +286,7 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
     let t_slice = Instant::now();
     let mut acc_rows = 0usize;
     for step in 0..1_000usize {
-        let target = (step * 97) % nve_studio_workspace::DEFAULT_STREAM_ROW_COUNT;
+        let target = (step * 97) % nativeview_studio_workspace::DEFAULT_STREAM_ROW_COUNT;
         let off = v_idx.offset_of(target) as f64;
         let w = v_idx.slice(off, 480.0, 2);
         acc_rows += w.visible_count;
@@ -337,7 +337,7 @@ impl StoreLayoutEngine for HostMirrorLayoutEngine {
         self.inner.compute_layout(store, root, viewport)
     }
 
-    fn top_layer(&self) -> &nve_layout::TopLayerIndex {
+    fn top_layer(&self) -> &nativeview_layout::TopLayerIndex {
         self.inner.top_layer()
     }
 
@@ -370,10 +370,10 @@ fn live_taffy_yoga_layout_engine_switcher_and_mid_session_parity() {
         HeadlessBackend::with_layout(Box::new(TaffyStoreLayout::new()));
     dyn_backend.set_viewport(SurfaceId::ROOT, vp);
     let mut replica =
-        StoreWireReplica::new(dyn_backend, nve_tables::tables::core_realization_order());
+        StoreWireReplica::new(dyn_backend, nativeview_tables::tables::core_realization_order());
 
     let f1 = app.render(FrameId(1)).to_vec();
-    replica.submit_nve2_frame(&f1).unwrap();
+    replica.submit_nv02_frame(&f1).unwrap();
     assert_eq!(replica.backend().layout_engine().name(), "taffy");
     assert_eq!(read_root_layout_engine_prop(replica.store()), "taffy");
     assert!(
@@ -401,7 +401,7 @@ fn live_taffy_yoga_layout_engine_switcher_and_mid_session_parity() {
         );
         assert!(app.dispatch_events(ev.as_validated()));
         let frame = app.render(FrameId(fid)).to_vec();
-        replica.submit_nve2_frame(&frame).unwrap();
+        replica.submit_nv02_frame(&frame).unwrap();
         frame
     };
 

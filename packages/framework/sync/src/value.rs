@@ -3,8 +3,8 @@
 //! RFC 8949 CBOR (`minicbor`) into [`CrdtValue::Bytes`].
 
 use minicbor::{Decode, Decoder, Encode, Encoder};
-use nve_codec::{canonical_f32_bits, canonical_f64_bits};
-use nve_interop::crdt::CrdtValue;
+use nativeview_codec::{canonical_f32_bits, canonical_f64_bits};
+use nativeview_interop::crdt::CrdtValue;
 
 use crate::error::SyncError;
 

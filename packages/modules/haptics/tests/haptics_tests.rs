@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{BatchError, NveModStatus, SurfaceToken};
-use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
-use nve_haptics::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{BatchError, NvModStatus, SurfaceToken};
+use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
+use nativeview_haptics::{
     box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
     MemoryHaptics, NotificationHaptic, RecordedHaptic, METHOD_IMPACT, METHOD_NOTIFICATION,
-    METHOD_SELECTION, NVE_MOD_HAPTICS_SERVICE_ID,
+    METHOD_SELECTION, NV_MOD_HAPTICS_SERVICE_ID,
 };
-use nve_host_services::ServiceSlotsBuilder;
+use nativeview_host_services::ServiceSlotsBuilder;
 
 struct DirectWireLoopback(Arc<MemoryHaptics>);
 
@@ -20,7 +20,7 @@ impl ByteTransport for DirectWireLoopback {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id != NVE_MOD_HAPTICS_SERVICE_ID.0 {
+        if service_id != NV_MOD_HAPTICS_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
         dispatch_haptics_wire(&self.0, method_id, req, on_reply)
@@ -141,7 +141,7 @@ fn haptics_batch_single_lock_direct_wire_and_adversarial() {
     let err = mem
         .execute_batch(&bad)
         .expect_err("invalid enum must fail at op 1");
-    assert_eq!(err, BatchError::protocol_at(1, NveModStatus::Codec));
+    assert_eq!(err, BatchError::protocol_at(1, NvModStatus::Codec));
     assert_eq!(mem.log().len(), 7);
     assert_eq!(mem.log()[6], RecordedHaptic::Impact(ImpactStyle::Soft));
 }

@@ -11,7 +11,7 @@
 use std::ffi::c_void;
 use std::ptr;
 
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     ExternalFrame, ExternalFrameLease, FrameBackingKind, FrameColorRange, FrameColorSpace,
     FramePixelFormat,
 };
@@ -270,7 +270,7 @@ pub(crate) fn import_metal_frame(
                 (CV_FMT_32_RGBA, MTL_FMT_RGBA8_UNORM, ColorType::RGBA8888)
             };
             if plane_count > 1 || cv_fmt != exp_cv { return None; }
-            let (cv_tex, backend_tex) = create_plane_texture(cache_owner.cache, cv_pb, mtl_fmt, w, h, 0, "nve_ext_rgba")?;
+            let (cv_tex, backend_tex) = create_plane_texture(cache_owner.cache, cv_pb, mtl_fmt, w, h, 0, "nv_ext_rgba")?;
             handles.cv_textures[0] = cv_tex;
             let img = gpu::images::borrow_texture_from(
                 dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul,
@@ -282,7 +282,7 @@ pub(crate) fn import_metal_frame(
             let img = import_biplanar_metal(
                 cache_owner.cache, dc, cv_pb, frame, w, h, plane_count, cv_fmt,
                 [CV_FMT_420V, CV_FMT_420F], MTL_FMT_R8_UNORM, MTL_FMT_RG8_UNORM,
-                ["nve_ext_nv12_y", "nve_ext_nv12_uv"], &mut handles,
+                ["nv_ext_nv12_y", "nv_ext_nv12_uv"], &mut handles,
             )?;
             Some((img, handles, true))
         }
@@ -290,7 +290,7 @@ pub(crate) fn import_metal_frame(
             let img = import_biplanar_metal(
                 cache_owner.cache, dc, cv_pb, frame, w, h, plane_count, cv_fmt,
                 [CV_FMT_X420, CV_FMT_XF20], MTL_FMT_R16_UNORM, MTL_FMT_RG16_UNORM,
-                ["nve_ext_p010_y", "nve_ext_p010_uv"], &mut handles,
+                ["nv_ext_p010_y", "nv_ext_p010_uv"], &mut handles,
             )?;
             Some((img, handles, true))
         }

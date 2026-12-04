@@ -4,11 +4,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, WritableExt};
-use nve_camera::{
+use nativeview_camera::{
     negotiate_format, CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
     CameraPhotoQualityPrioritization, CapturedPhoto, DirectCameraClient, PhotoCaptureFormat,
 };
-use nve_dioxus::DirectHostHandle;
+use nativeview_dioxus::DirectHostHandle;
 
 use crate::state::{build_session_config, CameraDemoSignals, CameraLifetime};
 
@@ -471,7 +471,7 @@ pub fn next_snapshot_output_path(fmt: PhotoCaptureFormat) -> Option<String> {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
-        let path = std::env::temp_dir().join(format!("nve-camera-snapshot-{ts}-{seq}.{ext}"));
+        let path = std::env::temp_dir().join(format!("nv-camera-snapshot-{ts}-{seq}.{ext}"));
         Some(path.to_string_lossy().into_owned())
     }
 }

@@ -2,7 +2,7 @@
 //! from the scanners and tables of the sibling modules. The placement tests and the guard registry
 //! ([`crate::guards`]) both run these.
 
-use nve_abi::policy::Policy;
+use nativeview_abi::policy::Policy;
 
 use super::backend_allowlist::{check_backend_submodules, BACKEND_SUBMODULES};
 use super::backend_tree::{scan_backend_tree, BackendTree};
@@ -56,7 +56,7 @@ pub fn check_host_policy_families(idx: &RepoIndex) -> Vec<Violation> {
     check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &scan_policy_sources(idx))
 }
 
-/// `[INV:host-policy-single-source]` constants: `policies` is the `nve_policy!` registry.
+/// `[INV:host-policy-single-source]` constants: `policies` is the `nv_policy!` registry.
 pub fn check_host_policy_constants(idx: &RepoIndex, policies: &[&Policy]) -> Vec<Violation> {
     check_policy_constants(policies, POLICY_CONSTANT_EXCEPTIONS, &scan_host_language_sources(idx))
 }

@@ -1,16 +1,16 @@
-//! Skia adapter for `nve-gauge` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-gauge` (`SkiaTableSystem`).
 //!
 //! Paints circular ring gauges (`draw_circle` + `draw_arc`) and linear bar gauges (`draw_rrect`)
 //! directly through the Skia API with zero heap allocations on the paint hot path.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
-use nve_gauge::Gauge;
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
+use nativeview_gauge::Gauge;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 
-/// `SkiaTableSystem` plugin drawing [`Gauge`] (`nve.gauge`) nodes natively via Skia.
+/// `SkiaTableSystem` plugin drawing [`Gauge`] (`nv.gauge`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GaugeSkiaSystem;
 

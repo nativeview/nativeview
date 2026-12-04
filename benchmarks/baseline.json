@@ -131,9 +131,9 @@
       "ops_per_sec": 550638.961,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve2_wire_decode/100": {
-      "name": "abi/nve2_wire_decode/100",
-      "group": "abi/nve2_wire_decode",
+    "rust::abi/nv02_wire_decode/100": {
+      "name": "abi/nv02_wire_decode/100",
+      "group": "abi/nv02_wire_decode",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 51517.916,
@@ -142,9 +142,9 @@
       "ops_per_sec": 19410.723,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve2_wire_decode/1000": {
-      "name": "abi/nve2_wire_decode/1000",
-      "group": "abi/nve2_wire_decode",
+    "rust::abi/nv02_wire_decode/1000": {
+      "name": "abi/nv02_wire_decode/1000",
+      "group": "abi/nv02_wire_decode",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 467122.867,
@@ -153,9 +153,9 @@
       "ops_per_sec": 2140.764,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve2_wire_decode/10000": {
-      "name": "abi/nve2_wire_decode/10000",
-      "group": "abi/nve2_wire_decode",
+    "rust::abi/nv02_wire_decode/10000": {
+      "name": "abi/nv02_wire_decode/10000",
+      "group": "abi/nv02_wire_decode",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 3808614.607,
@@ -164,9 +164,9 @@
       "ops_per_sec": 262.563,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve2_wire_encode/100": {
-      "name": "abi/nve2_wire_encode/100",
-      "group": "abi/nve2_wire_encode",
+    "rust::abi/nv02_wire_encode/100": {
+      "name": "abi/nv02_wire_encode/100",
+      "group": "abi/nv02_wire_encode",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 39460.854,
@@ -175,9 +175,9 @@
       "ops_per_sec": 25341.57,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve2_wire_encode/1000": {
-      "name": "abi/nve2_wire_encode/1000",
-      "group": "abi/nve2_wire_encode",
+    "rust::abi/nv02_wire_encode/1000": {
+      "name": "abi/nv02_wire_encode/1000",
+      "group": "abi/nv02_wire_encode",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 403164.787,
@@ -186,9 +186,9 @@
       "ops_per_sec": 2480.375,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve2_wire_encode/10000": {
-      "name": "abi/nve2_wire_encode/10000",
-      "group": "abi/nve2_wire_encode",
+    "rust::abi/nv02_wire_encode/10000": {
+      "name": "abi/nv02_wire_encode/10000",
+      "group": "abi/nv02_wire_encode",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 3341020.875,
@@ -197,9 +197,9 @@
       "ops_per_sec": 299.31,
       "tolerance_pct": 15.0
     },
-    "rust::abi/nve_get_interface/lookup_interface": {
-      "name": "abi/nve_get_interface/lookup_interface",
-      "group": "abi/nve_get_interface",
+    "rust::abi/nv_get_interface/lookup_interface": {
+      "name": "abi/nv_get_interface/lookup_interface",
+      "group": "abi/nv_get_interface",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 0.978,
@@ -207,9 +207,9 @@
       "ops_per_sec": 1022494887.526,
       "tolerance_pct": 25.0
     },
-    "rust::abi/nve_get_interface/scalar_hit_test": {
-      "name": "abi/nve_get_interface/scalar_hit_test",
-      "group": "abi/nve_get_interface",
+    "rust::abi/nv_get_interface/scalar_hit_test": {
+      "name": "abi/nv_get_interface/scalar_hit_test",
+      "group": "abi/nv_get_interface",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 8.719,
@@ -217,9 +217,9 @@
       "ops_per_sec": 114692051.841,
       "tolerance_pct": 25.0
     },
-    "rust::abi/nve_get_interface/scalar_measure": {
-      "name": "abi/nve_get_interface/scalar_measure",
-      "group": "abi/nve_get_interface",
+    "rust::abi/nv_get_interface/scalar_measure": {
+      "name": "abi/nv_get_interface/scalar_measure",
+      "group": "abi/nv_get_interface",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 3.552,
@@ -227,9 +227,9 @@
       "ops_per_sec": 281531531.532,
       "tolerance_pct": 25.0
     },
-    "rust::abi/nve_get_interface/surface_render_slice": {
-      "name": "abi/nve_get_interface/surface_render_slice",
-      "group": "abi/nve_get_interface",
+    "rust::abi/nv_get_interface/surface_render_slice": {
+      "name": "abi/nv_get_interface/surface_render_slice",
+      "group": "abi/nv_get_interface",
       "unit": "ns",
       "direction": "lower_is_better",
       "value": 1.326,

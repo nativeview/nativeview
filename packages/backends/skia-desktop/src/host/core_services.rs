@@ -1,4 +1,4 @@
-//! Lean `NVE_IFACE_HOST = 5` host service core ([`CoreHostServices`], [`SlotHostBinding`])
+//! Lean `NV_IFACE_HOST = 5` host service core ([`CoreHostServices`], [`SlotHostBinding`])
 //! shared across desktop windows and hot-reloadable app slots with zero optional module deps.
 
 use std::any::{Any, TypeId};
@@ -6,11 +6,11 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder, NveHostStatus,
+use nativeview_abi::{
+    NvBufferSlice, NvHostCallbacks, NvHostEventBatchBuilder, NvHostStatus,
     METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
-use nve_host_services::{
+use nativeview_host_services::{
     dispatch_ffi_channel_publish, dispatch_ffi_invoke, CompletionSink, HostEvent,
     HostServiceProvider, HostServiceRegistry, InvokeResult, ServiceError, TypedEventBus,
 };
@@ -19,7 +19,7 @@ static NEXT_SLOT_OWNER_TAG: AtomicU64 = AtomicU64::new(1);
 
 type OverlayFlagsSink = Arc<dyn Fn(u64, Option<u8>) + Send + Sync>;
 
-/// Lean `NVE_IFACE_HOST = 5` host service core (`SERVICE_WINDOW`, `CompletionSink`, `TypedEventBus`,
+/// Lean `NV_IFACE_HOST = 5` host service core (`SERVICE_WINDOW`, `CompletionSink`, `TypedEventBus`,
 /// coalesced app-wake latch, and debug-overlay flag channel) reusable across any desktop shell.
 pub struct CoreHostServices {
     inner: Arc<dyn HostServiceProvider>,
@@ -63,9 +63,9 @@ impl CoreHostServices {
         SlotHostBinding::new(Arc::clone(self))
     }
 
-    /// Returns direct C-ABI [`NveHostCallbacks`] pinned to this `Arc<CoreHostServices>`.
-    pub fn callbacks(self: &Arc<Self>) -> NveHostCallbacks {
-        NveHostCallbacks {
+    /// Returns direct C-ABI [`NvHostCallbacks`] pinned to this `Arc<CoreHostServices>`.
+    pub fn callbacks(self: &Arc<Self>) -> NvHostCallbacks {
+        NvHostCallbacks {
             host_ctx: Arc::as_ptr(self) as *mut c_void,
             invoke: Some(core_host_invoke),
             channel_publish: Some(core_host_channel_publish),
@@ -126,7 +126,7 @@ impl CoreHostServices {
         self.pending_app_wake.swap(false, Ordering::AcqRel)
     }
 
-    pub fn drain_broadcasts_into(&self, builder: &mut NveHostEventBatchBuilder) -> usize {
+    pub fn drain_broadcasts_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
         let Some(cs) = self.inner.host_completion_sink() else {
             return 0;
         };
@@ -139,7 +139,7 @@ impl CoreHostServices {
     pub fn drain_batch_for_owner_into(
         &self,
         owner_tag: u64,
-        builder: &mut NveHostEventBatchBuilder,
+        builder: &mut NvHostEventBatchBuilder,
     ) -> usize {
         let Some(cs) = self.inner.host_completion_sink() else {
             return 0;
@@ -156,7 +156,7 @@ impl CoreHostServices {
     }
 }
 
-/// Per-window / per-generation lean `NVE_IFACE_HOST = 5` binding tagging all `Pending` calls with
+/// Per-window / per-generation lean `NV_IFACE_HOST = 5` binding tagging all `Pending` calls with
 /// a unique `owner_tag` so sibling windows and reloads stay isolated.
 pub struct SlotHostBinding {
     host: Arc<CoreHostServices>,
@@ -174,8 +174,8 @@ impl SlotHostBinding {
         self.owner_tag
     }
 
-    pub fn callbacks(self: &Arc<Self>) -> NveHostCallbacks {
-        NveHostCallbacks {
+    pub fn callbacks(self: &Arc<Self>) -> NvHostCallbacks {
+        NvHostCallbacks {
             host_ctx: Arc::as_ptr(self) as *mut c_void,
             invoke: Some(slot_host_invoke),
             channel_publish: Some(slot_host_channel_publish),
@@ -219,13 +219,13 @@ unsafe extern "C" fn core_host_invoke(
     service_id: u32,
     method_id: u32,
     request_id: u64,
-    request: NveBufferSlice,
+    request: NvBufferSlice,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
     if host_ctx.is_null() {
-        return NveHostStatus::InvalidArg.as_i32();
+        return NvHostStatus::InvalidArg.as_i32();
     }
     // SAFETY: `host_ctx` is a pinned `Arc<CoreHostServices>` pointer from `CoreHostServices::callbacks`.
     unsafe {
@@ -239,7 +239,7 @@ unsafe extern "C" fn core_host_channel_publish(
     host_ctx: *mut c_void,
     channel_id: u32,
     flags: u32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
     // SAFETY: `host_ctx` is a pinned `Arc<CoreHostServices>` pointer from `CoreHostServices::callbacks`.
     unsafe { dispatch_ffi_channel_publish::<CoreHostServices>(host_ctx, channel_id, flags, payload) }
@@ -250,13 +250,13 @@ unsafe extern "C" fn slot_host_invoke(
     service_id: u32,
     method_id: u32,
     request_id: u64,
-    request: NveBufferSlice,
+    request: NvBufferSlice,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
     if host_ctx.is_null() {
-        return NveHostStatus::InvalidArg.as_i32();
+        return NvHostStatus::InvalidArg.as_i32();
     }
     // SAFETY: `host_ctx` is a pinned `Arc<SlotHostBinding>` pointer from `SlotHostBinding::callbacks`.
     unsafe {
@@ -270,7 +270,7 @@ unsafe extern "C" fn slot_host_channel_publish(
     host_ctx: *mut c_void,
     channel_id: u32,
     flags: u32,
-    payload: NveBufferSlice,
+    payload: NvBufferSlice,
 ) -> i32 {
     // SAFETY: `host_ctx` is a pinned `Arc<SlotHostBinding>` pointer from `SlotHostBinding::callbacks`.
     unsafe { dispatch_ffi_channel_publish::<SlotHostBinding>(host_ctx, channel_id, flags, payload) }

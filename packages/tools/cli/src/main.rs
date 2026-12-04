@@ -1,19 +1,19 @@
-//! `nve` — Best-in-class developer CLI for `native-view-engine`.
+//! `nv` — Best-in-class developer CLI for `native-view-engine`.
 //!
 //! Subcommands:
-//! - `nve doctor`    — verifies Rust targets, caches (kache/ccache), CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and RN checkout.
-//! - `nve inspect`   — runs a Dioxus `rsx!` app headlessly, simulates native press events, and dumps ShadowTrees + Flexbox rects.
-//! - `nve bench`     — runs 1,000-node initial + incremental multi-backend benchmarks and exports Perfetto/Chrome JSON traces.
-//! - `nve dev`       — starts the 2-tier hot-reload daemon (`--skia` desktop preview, `--web` portable WASM rebuilds, `--pair` live `NveWireFrame` device pairing).
-//! - `nve pair`        — streams live `NveWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
-//! - `nve build`       — builds any NVE app (desktop `.app`/staged shell or Web PWA + MV3 extension) from `Cargo.toml` + `nve.toml`.
-//! - `nve run`         — builds and launches an NVE app on desktop or serves its Web PWA over localhost.
-//! - `nve xcframework` — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
-//! - `nve codegen`     — bi-directional RN <-> NVE + Flutter/SwiftUI/Compose/Web component code generation.
-//! - `nve docs`      — validates, statically builds (SSR + WASM), and serves NVE documentation sites.
-//! - `nve new`       — scaffolds a capability module (`nve new module <cap>`).
-//! - `nve prerender` — pre-bakes a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
-//! - `nve progress`  — inspects, updates, snapshots, and validates `docs/progress.json` and `docs/progress-history.jsonl`.
+//! - `nv doctor`    — verifies Rust targets, caches (kache/ccache), CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and RN checkout.
+//! - `nv inspect`   — runs a Dioxus `rsx!` app headlessly, simulates native press events, and dumps ShadowTrees + Flexbox rects.
+//! - `nv bench`     — runs 1,000-node initial + incremental multi-backend benchmarks and exports Perfetto/Chrome JSON traces.
+//! - `nv dev`       — starts the 2-tier hot-reload daemon (`--skia` desktop preview, `--web` portable WASM rebuilds, `--pair` live `NvWireFrame` device pairing).
+//! - `nv pair`        — streams live `NvWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
+//! - `nv build`       — builds any NV app (desktop `.app`/staged shell or Web PWA + MV3 extension) from `Cargo.toml` + `nativeview.toml`.
+//! - `nv run`         — builds and launches an NV app on desktop or serves its Web PWA over localhost.
+//! - `nv xcframework` — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
+//! - `nv codegen`     — bi-directional RN <-> NV + Flutter/SwiftUI/Compose/Web component code generation.
+//! - `nv docs`      — validates, statically builds (SSR + WASM), and serves NV documentation sites.
+//! - `nv new`       — scaffolds a capability module (`nv new module <cap>`).
+//! - `nv prerender` — pre-bakes a Frame-0 `frame0.nv02` keyframe for any native NV `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
+//! - `nv progress`  — inspects, updates, snapshots, and validates `docs/progress.json` and `docs/progress-history.jsonl`.
 
 mod bench;
 mod build;
@@ -45,7 +45,7 @@ use crate::prerender::PrerenderOptions;
 use crate::progress::ProgressAction;
 
 #[derive(Parser)]
-#[command(name = "nve", about = "Native View Engine developer CLI")]
+#[command(name = "nv", about = "Native View Engine developer CLI")]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -57,7 +57,7 @@ pub(crate) enum Commands {
     Doctor,
     /// Render a Dioxus rsx! surface headlessly, simulate native taps, and print the layout tree.
     Inspect,
-    /// Benchmark profiler (`nve bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`).
+    /// Benchmark profiler (`nv bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`).
     Bench {
         #[command(subcommand)]
         action: Option<BenchAction>,
@@ -71,18 +71,18 @@ pub(crate) enum Commands {
         #[arg(long)]
         trace: Option<PathBuf>,
     },
-    /// Run the 2-tier hot-reload daemon (`nve dev`) or query/wait on a running session (`nve dev wait`, `nve dev status`).
+    /// Run the 2-tier hot-reload daemon (`nv dev`) or query/wait on a running session (`nv dev wait`, `nv dev status`).
     #[command(subcommand_precedence_over_arg = true)]
     Dev {
         #[command(subcommand)]
         action: Option<DevAction>,
-        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or `nve-studio-workspace`).
+        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or `nativeview-studio-workspace`).
         #[arg(value_name = "APP_PATH")]
         app_path: Option<PathBuf>,
-        /// Crate/package name of the cdylib app to watch and hot-rebuild (defaults to cwd or `nve-studio-workspace`).
+        /// Crate/package name of the cdylib app to watch and hot-rebuild (defaults to cwd or `nativeview-studio-workspace`).
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
+        /// Override NV SDK checkout root (defaults to `$NV_SDK_ROOT` or dependency/ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
         /// Directory(ies) to watch for Rust source changes (repeatable; defaults to app + transitive path deps).
@@ -103,16 +103,16 @@ pub(crate) enum Commands {
         /// Skip rebuilding and serving the Web WASM dev bundle on save.
         #[arg(long, default_value_t = false)]
         no_web: bool,
-        /// Launch the live cross-platform desktop preview window (`nve-skia-shell`) connected to this daemon.
+        /// Launch the live cross-platform desktop preview window (`nativeview-skia-shell`) connected to this daemon.
         #[arg(long, default_value_t = false)]
         skia: bool,
-        /// Enable live `NveWireFrame` device pairing (UDP + TCP/WebSocket delta streaming + remote input backchannel).
+        /// Enable live `NvWireFrame` device pairing (UDP + TCP/WebSocket delta streaming + remote input backchannel).
         #[arg(long, default_value_t = false)]
         pair: bool,
-        /// UDP port for live `NveWireFrame` delta pairing when `--pair` is enabled.
+        /// UDP port for live `NvWireFrame` delta pairing when `--pair` is enabled.
         #[arg(long, default_value_t = 8091)]
         pair_udp_port: u16,
-        /// TCP/WebSocket port for live `NveWireFrame` delta pairing when `--pair` is enabled.
+        /// TCP/WebSocket port for live `NvWireFrame` delta pairing when `--pair` is enabled.
         #[arg(long, default_value_t = 8092)]
         pair_ws_port: u16,
         /// Optional pairing token secret for `--pair` (auto-generated when omitted).
@@ -122,9 +122,9 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = false)]
         auto_ports: bool,
     },
-    /// Stream live `NveWireFrame` binary deltas over UDP + TCP/WebSocket and ingest remote `InputEvents`.
+    /// Stream live `NvWireFrame` binary deltas over UDP + TCP/WebSocket and ingest remote `InputEvents`.
     Pair {
-        /// Direct path to an already-built app cdylib exporting `nve_get_interface`.
+        /// Direct path to an already-built app cdylib exporting `nv_get_interface`.
         #[arg(long)]
         dylib: Option<PathBuf>,
         /// Workspace crate/package name of the cdylib to load (builds automatically if missing).
@@ -133,10 +133,10 @@ pub(crate) enum Commands {
         /// Bind address (`0.0.0.0` allows LAN/phone clients).
         #[arg(long, default_value = "0.0.0.0")]
         host: String,
-        /// UDP port for low-latency QUIC/WebTransport `NveWireFrame` datagrams.
+        /// UDP port for low-latency QUIC/WebTransport `NvWireFrame` datagrams.
         #[arg(long, default_value_t = 8091)]
         udp_port: u16,
-        /// TCP / RFC-6455 binary WebSocket port for framed `NveWireFrame` streams.
+        /// TCP / RFC-6455 binary WebSocket port for framed `NvWireFrame` streams.
         #[arg(long, default_value_t = 8092)]
         ws_port: u16,
         /// Optional pairing token secret (auto-generated when omitted).
@@ -152,7 +152,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
     },
-    /// Build an NVE app for desktop (macOS `.app`, Linux, Windows), Android APK (`view` | `compose`), or Web (PWA + optional MV3 extension).
+    /// Build an NV app for desktop (macOS `.app`, Linux, Windows), Android APK (`view` | `compose`), or Web (PWA + optional MV3 extension).
     Build {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -163,10 +163,10 @@ pub(crate) enum Commands {
         /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
-        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nve.toml [app.shell]`).
+        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
-        /// Build a shared mobile host runtime kit (`rn` | `nitro-ui`) with `NveRuntime.xcframework` and `libnve_android_shell.so`.
+        /// Build a shared mobile host runtime kit (`rn` | `nitro-ui`) with `NvRuntime.xcframework` and `libnv_android_shell.so`.
         #[arg(long)]
         kit: Option<String>,
         /// Comma-separated mobile native slices for `--target rn-pkg` / `nitro-ui-pkg` / `--kit` (`ios-sim`, `ios-device`, `ios`, `android`, `android-arm64`, `android-x86_64`, `all`, `none`).
@@ -175,17 +175,17 @@ pub(crate) enum Commands {
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
         #[arg(long, default_value_t = false)]
         release: bool,
-        /// Output directory override (defaults to `<target_dir>/nve-apps/<lib_name>/<target[-shell]>/`).
+        /// Output directory override (defaults to `<target_dir>/nv-apps/<lib_name>/<target[-shell]>/`).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
+        /// Override NV SDK checkout root (defaults to `$NV_SDK_ROOT` or dependency/ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
-    /// Build and launch an NVE app on desktop, iOS Simulator, Android (`adb`), or serve its Web PWA over localhost.
+    /// Build and launch an NV app on desktop, iOS Simulator, Android (`adb`), or serve its Web PWA over localhost.
     Run {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -196,13 +196,13 @@ pub(crate) enum Commands {
         /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
-        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nve.toml [app.shell]`).
+        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
         #[arg(long, default_value_t = false)]
         release: bool,
-        /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
+        /// Override NV SDK checkout root (defaults to `$NV_SDK_ROOT` or dependency/ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
         /// Local HTTP port when running `--target web` (`http://localhost:<port>/`).
@@ -220,10 +220,10 @@ pub(crate) enum Commands {
         /// Build/launch `--target ios-sim` without bundling a local iOS Rust cdylib (connect via pairing).
         #[arg(long, default_value_t = false)]
         pair_only: bool,
-        /// Connect launched `--target ios-sim` shell to a live `nve dev --pair` or `nve pair` URI (implies `--pair-only`).
+        /// Connect launched `--target ios-sim` shell to a live `nv dev --pair` or `nv pair` URI (implies `--pair-only`).
         #[arg(long, value_name = "URI")]
         pair_uri: Option<String>,
-        /// Auto-discover the active worktree's `nve dev --pair` URI from `session.json` (implies `--pair-only`).
+        /// Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (implies `--pair-only`).
         #[arg(long, default_value_t = false)]
         pair_dev: bool,
         /// Print the deterministic build + launch plan without executing.
@@ -238,8 +238,8 @@ pub(crate) enum Commands {
         /// Target(s) to compile (repeatable or comma-separated): `tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`.
         #[arg(long = "target", short = 't', required = true, value_delimiter = ',')]
         targets: Vec<String>,
-        /// Workspace crate/package name to compile as a staticlib exporting `nve_get_interface`.
-        #[arg(long, short = 'p', default_value = "nve-studio-workspace")]
+        /// Workspace crate/package name to compile as a staticlib exporting `nv_get_interface`.
+        #[arg(long, short = 'p', default_value = "nativeview-studio-workspace")]
         package: String,
         /// Optional Rust library name override (defaults to `package` with `-` replaced by `_`).
         #[arg(long)]
@@ -250,10 +250,10 @@ pub(crate) enum Commands {
         /// Rustup toolchain for Tier-3 `-Z build-std=std,panic_abort` builds.
         #[arg(long, default_value = "nightly")]
         toolchain: String,
-        /// Bundle built `.a` slices + `nve_abi.generated.h` into an `.xcframework` (optional path; defaults to `target/xcframework/<lib>.xcframework`).
+        /// Bundle built `.a` slices + `nv_abi.generated.h` into an `.xcframework` (optional path; defaults to `target/xcframework/<lib>.xcframework`).
         #[arg(long, num_args = 0..=1, default_missing_value = "auto")]
         xcframework: Option<PathBuf>,
-        /// Directory containing `nve_abi.generated.h` for `.xcframework` bundling.
+        /// Directory containing `nv_abi.generated.h` for `.xcframework` bundling.
         #[arg(long)]
         headers: Option<PathBuf>,
         /// Override Cargo target directory (defaults to `$CARGO_TARGET_DIR` or `<repo>/target`).
@@ -263,17 +263,17 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
-    /// Bi-directional React Native <-> NVE and multi-framework (Flutter, SwiftUI, Compose, Web) codegen.
+    /// Bi-directional React Native <-> NV and multi-framework (Flutter, SwiftUI, Compose, Web) codegen.
     Codegen {
         #[command(subcommand)]
         action: CodegenAction,
     },
-    /// Validate, statically build (SSR + WASM), and serve NVE documentation sites.
+    /// Validate, statically build (SSR + WASM), and serve NV documentation sites.
     Docs {
         #[command(subcommand)]
         action: DocsAction,
     },
-    /// Scaffold new workspace pieces (`nve new module <cap>`).
+    /// Scaffold new workspace pieces (`nv new module <cap>`).
     New {
         #[command(subcommand)]
         action: NewAction,
@@ -283,9 +283,9 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: ProgressAction,
     },
-    /// Pre-bake a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app.
+    /// Pre-bake a Frame-0 `frame0.nv02` keyframe for any native NV `cdylib` app.
     Prerender {
-        /// Direct path to an already-built NVE app `cdylib` exporting `nve_get_interface`.
+        /// Direct path to an already-built NV app `cdylib` exporting `nv_get_interface`.
         #[arg(
             long,
             conflicts_with_all = ["package", "manifest_path", "release"],
@@ -301,7 +301,7 @@ pub(crate) enum Commands {
         /// Build the `cdylib` with `--release` (used with `--package` / `--manifest-path`).
         #[arg(long, default_value_t = false)]
         release: bool,
-        /// Output file path for the pre-baked `frame0.nve2` binary.
+        /// Output file path for the pre-baked `frame0.nv02` binary.
         #[arg(long)]
         out: PathBuf,
         /// Target logical viewport width in points.
@@ -313,10 +313,10 @@ pub(crate) enum Commands {
         /// Target HiDPI scale factor.
         #[arg(long, default_value_t = 1.0)]
         scale: f32,
-        /// Optional `app_build_id` tag written into the `frame0.nve2` footer (default `0`).
+        /// Optional `app_build_id` tag written into the `frame0.nv02` footer (default `0`).
         #[arg(long, default_value_t = 0)]
         app_build_id: u64,
-        /// Optional `env_hash` tag written into the `frame0.nve2` footer (default `0`).
+        /// Optional `env_hash` tag written into the `frame0.nv02` footer (default `0`).
         #[arg(long, default_value_t = 0)]
         env_hash: u64,
     },
@@ -324,11 +324,11 @@ pub(crate) enum Commands {
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DevAction {
-    /// Block until `nve dev` processes recent edits and connected hosts acknowledge the new frame.
+    /// Block until `nv dev` processes recent edits and connected hosts acknowledge the new frame.
     Wait {
         /// Optional edited file path(s) to verify against watched roots and force-scan immediately.
         paths: Vec<PathBuf>,
-        /// Target a specific package session when multiple `nve dev` daemons run in this worktree.
+        /// Target a specific package session when multiple `nv dev` daemons run in this worktree.
         #[arg(long, short = 'p')]
         package: Option<String>,
         /// Maximum time to wait in milliseconds before returning exit code 2.
@@ -344,9 +344,9 @@ pub(crate) enum DevAction {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    /// Show the live worktree-scoped `nve dev` session endpoints, pair URI, and connected hosts.
+    /// Show the live worktree-scoped `nv dev` session endpoints, pair URI, and connected hosts.
     Status {
-        /// Target a specific package session when multiple `nve dev` daemons run in this worktree.
+        /// Target a specific package session when multiple `nv dev` daemons run in this worktree.
         #[arg(long, short = 'p')]
         package: Option<String>,
         /// Emit machine-readable JSON output.

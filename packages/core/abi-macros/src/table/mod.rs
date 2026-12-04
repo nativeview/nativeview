@@ -1,6 +1,6 @@
-//! `#[derive(NveTable)]`: word-table schema → zero-cost typed rows for `nve-store`.
+//! `#[derive(NvTable)]`: word-table schema → zero-cost typed rows for `nativeview-store`.
 //!
-//! Uses compile-time `nve_abi::table::pack_table` first-fit bin-packing over effect-matched
+//! Uses compile-time `nativeview_abi::table::pack_table` first-fit bin-packing over effect-matched
 //! words, supporting narrow scalars (`WordValue`), narrow `Option<T: OptWord>`, wide
 //! `Option<f32|u32|i32|Rgba>`, 64-bit scalars, `Str`, and `Res<R>`.
 
@@ -16,7 +16,7 @@ mod emit;
 #[cfg(test)]
 mod tests;
 
-const S: &str = "::nve_store";
+const S: &str = "::nativeview_store";
 
 enum Class {
     Scalar,
@@ -212,7 +212,7 @@ fn check_no_split_bool_pairs(fields: &[Field]) -> Result<(), String> {
         for base in candidates.into_iter().flatten() {
             if !base.is_empty() && fields.iter().any(|other| other.name == base) {
                 return Err(format!(
-                    "field `{}`: split-bool sentinel pair with `{base}` is forbidden; use `Option<T>` or `#[nve_table(inherited)]` instead",
+                    "field `{}`: split-bool sentinel pair with `{base}` is forbidden; use `Option<T>` or `#[nv_table(inherited)]` instead",
                     f.name
                 ));
             }
@@ -270,14 +270,14 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
         (None, true, 0u16, None::<u8>, false, None::<String>);
     while is_punct(tokens, pos, '#') {
         if let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1)
-            && matches!(inner.first(), Some(Tok::Ident(i)) if i == "nve_table")
+            && matches!(inner.first(), Some(Tok::Ident(i)) if i == "nv_table")
         {
-            let kv = paren_inner(&inner[1..]).ok_or("expected `#[nve_table(...)]`")?;
+            let kv = paren_inner(&inner[1..]).ok_or("expected `#[nv_table(...)]`")?;
             let mut i = 0;
             while i < kv.len() {
                 let Tok::Ident(k) = &kv[i] else {
                     return Err(format!(
-                        "expected key identifier in #[nve_table], found `{:?}`",
+                        "expected key identifier in #[nv_table], found `{:?}`",
                         kv[i]
                     ));
                 };
@@ -285,19 +285,19 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                     "inherited" => {
                         if is_punct(kv, i + 1, '=') {
                             return Err(
-                                "#[nve_table]: `inherited` is a bare flag, not `key = value`"
+                                "#[nv_table]: `inherited` is a bare flag, not `key = value`"
                                     .into(),
                             );
                         }
                         if inherited {
-                            return Err("#[nve_table]: duplicate `inherited` flag".into());
+                            return Err("#[nv_table]: duplicate `inherited` flag".into());
                         }
                         inherited = true;
                         i += 1;
                     }
                     "events" => {
                         if !is_punct(kv, i + 1, '=') {
-                            return Err("expected `=` after #[nve_table] key `events`".into());
+                            return Err("expected `=` after #[nv_table] key `events`".into());
                         }
                         i += 2;
                         let start = i;
@@ -313,7 +313,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                         }
                         if i == start {
                             return Err(
-                                "#[nve_table]: `events = <EnumType>` requires an event enum type"
+                                "#[nv_table]: `events = <EnumType>` requires an event enum type"
                                     .into(),
                             );
                         }
@@ -321,34 +321,34 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                     }
                     "priority" => {
                         if !is_punct(kv, i + 1, '=') {
-                            return Err("expected `=` after #[nve_table] key `priority`".into());
+                            return Err("expected `=` after #[nv_table] key `priority`".into());
                         }
                         if priority.is_some() {
-                            return Err("#[nve_table]: duplicate `priority` key".into());
+                            return Err("#[nv_table]: duplicate `priority` key".into());
                         }
                         let Tok::Literal(v) =
-                            kv.get(i + 2).ok_or("expected integer literal for #[nve_table] key `priority`")?
+                            kv.get(i + 2).ok_or("expected integer literal for #[nv_table] key `priority`")?
                         else {
                             return Err(
-                                "expected integer literal for #[nve_table] key `priority`".into(),
+                                "expected integer literal for #[nv_table] key `priority`".into(),
                             );
                         };
                         let n = parse_usize_literal(v)?;
                         let p = u8::try_from(n).map_err(|_| {
-                            format!("#[nve_table]: `priority` must be in 0..=255, got `{n}`")
+                            format!("#[nv_table]: `priority` must be in 0..=255, got `{n}`")
                         })?;
                         priority = Some(p);
                         i += 3;
                     }
                     key => {
                         if !is_punct(kv, i + 1, '=') {
-                            return Err(format!("expected `=` after #[nve_table] key `{key}`"));
+                            return Err(format!("expected `=` after #[nv_table] key `{key}`"));
                         }
                         let Tok::Literal(v) =
-                            kv.get(i + 2).ok_or("expected value in #[nve_table]")?
+                            kv.get(i + 2).ok_or("expected value in #[nv_table]")?
                         else {
                             return Err(format!(
-                                "expected string literal for #[nve_table] key `{key}`"
+                                "expected string literal for #[nv_table] key `{key}`"
                             ));
                         };
                         let v = parse_string_literal(v)?;
@@ -383,7 +383,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                                     };
                                 }
                             }
-                            o => return Err(format!("unknown #[nve_table] key `{o}`")),
+                            o => return Err(format!("unknown #[nv_table] key `{o}`")),
                         }
                         i += 3;
                     }
@@ -391,7 +391,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                 if i < kv.len() {
                     if !is_punct(kv, i, ',') {
                         return Err(format!(
-                            "expected `,` in #[nve_table], found `{:?}`",
+                            "expected `,` in #[nv_table], found `{:?}`",
                             kv[i]
                         ));
                     }
@@ -403,7 +403,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
     }
 
     if inherited && events_ty.is_some() {
-        return Err("#[nve_table]: cannot combine `inherited` and `events`".into());
+        return Err("#[nv_table]: cannot combine `inherited` and `events`".into());
     }
     if events_ty.is_some() {
         // Set `table_flags::HAS_EVENTS` (1 << 4) so wire `DeclareTables` carries events_word = 0.
@@ -415,20 +415,20 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
     let vis = render_tokens(&tokens[vis_start..pos]);
     let kw = expect_ident(tokens, &mut pos, "struct")?;
     if kw != "struct" {
-        return Err("#[derive(NveTable)] only supports structs".into());
+        return Err("#[derive(NvTable)] only supports structs".into());
     }
     let ident = expect_ident(tokens, &mut pos, "struct name")?;
     if is_punct(tokens, pos, '<') || is_ident(tokens, pos, "where") {
         return Err(format!(
-            "#[derive(NveTable)] does not support generics on `{ident}`"
+            "#[derive(NvTable)] does not support generics on `{ident}`"
         ));
     }
     let Some(Tok::Group(Delim::Brace, body)) = tokens.get(pos) else {
         return Err(format!(
-            "#[derive(NveTable)] requires named fields on `{ident}`"
+            "#[derive(NvTable)] requires named fields on `{ident}`"
         ));
     };
-    let name = name.ok_or_else(|| format!("`{ident}` needs #[nve_table(name = \"...\")]"))?;
+    let name = name.ok_or_else(|| format!("`{ident}` needs #[nv_table(name = \"...\")]"))?;
     let fields = parse_fields(body)?;
     if fields.is_empty() && events_ty.is_none() {
         return Err(format!("table `{ident}` must declare at least 1 field"));
@@ -438,13 +438,13 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
         flags |= 1 << 3;
         if fields.len() > 32 {
             return Err(format!(
-                "#[nve_table(inherited)] table `{ident}` supports at most 32 fields (u32 explicit mask), got {}",
+                "#[nv_table(inherited)] table `{ident}` supports at most 32 fields (u32 explicit mask), got {}",
                 fields.len()
             ));
         }
     } else if let Some(f) = fields.iter().find(|f| f.no_inherit) {
         return Err(format!(
-            "field `{}`: `#[no_inherit]` is only valid on `#[nve_table(inherited)]` tables",
+            "field `{}`: `#[no_inherit]` is only valid on `#[nv_table(inherited)]` tables",
             f.name
         ));
     }

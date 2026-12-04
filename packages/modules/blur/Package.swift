@@ -2,15 +2,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveBlurApple",
+    name: "NativeViewBlurApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveBlurAppleCore", targets: ["NveBlurAppleCore"]),
+        .library(name: "NativeViewBlurAppleCore", targets: ["NativeViewBlurAppleCore"]),
     ],
     targets: [
         .target(
-            name: "NveBlurAppleCore",
-            path: "apple/Sources/NveBlurAppleCore",
+            name: "NativeViewBlurAppleCore",
+            path: "apple/Sources/NativeViewBlurAppleCore",
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("Foundation"),

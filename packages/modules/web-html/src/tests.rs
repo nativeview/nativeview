@@ -1,6 +1,6 @@
 use super::*;
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 #[test]
 fn web_html_and_html5_tables_roundtrip() {
@@ -91,7 +91,7 @@ fn web_html_and_html5_tables_roundtrip() {
     ]);
     let mut words = Vec::new();
     assert!(orig.write_words(&mut words));
-    let vw = nve_store::ValidatedWords::<DataAttrList>::try_new(&words).unwrap();
+    let vw = nativeview_store::ValidatedWords::<DataAttrList>::try_new(&words).unwrap();
     let rebuilt = DataAttrList::from_pairs(
         DataAttrList::view(vw)
             .iter()

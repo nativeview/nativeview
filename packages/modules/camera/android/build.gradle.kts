@@ -4,11 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.camera"
+    namespace = "io.github.nativeview.camera"
     compileSdk = 36
 
     defaultConfig {
@@ -46,8 +46,8 @@ android {
 }
 
 dependencies {
-    implementation("dev.nve:nve-host-java")
-    implementation("dev.nve:nve-media-fit-android")
+    implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-media-fit-android")
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
     implementation("androidx.compose.runtime:runtime")

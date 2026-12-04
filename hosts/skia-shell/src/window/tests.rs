@@ -5,16 +5,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_backend_skia::gpu::{GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig, GpuSwapchain};
-use nve_backend_skia::PixelBuffer;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia::gpu::{GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig, GpuSwapchain};
+use nativeview_backend_skia::PixelBuffer;
+use nativeview_tables::tables::{
     FlexDirection, Interaction, Layout, TextContent, Typography, Visual, register_core_tables,
 };
-use nve_engine::loader::LoaderError;
-use nve_engine::{Frame0Meta, Frame0Miss, HotPatchMsg, Viewport};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_engine::loader::LoaderError;
+use nativeview_engine::{Frame0Meta, Frame0Miss, HotPatchMsg, Viewport};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use tungstenite::Message;
 
 use super::session::prewarm_frame0_into_replica;
@@ -220,7 +220,7 @@ fn handles_tier1_template_patch_tier2_dylib_reload_and_dev_status() {
     let updated = session
         .handle_hot_patch(HotPatchMsg::TemplatePatch {
             generation: 2,
-            template_key: nve_engine::hot_patch_template_key("counter.rs", 0),
+            template_key: nativeview_engine::hot_patch_template_key("counter.rs", 0),
             node_path: vec![0],
             target_test_id: None,
             row_patch_words: vec![0],
@@ -239,7 +239,7 @@ fn handles_tier1_template_patch_tier2_dylib_reload_and_dev_status() {
     let updated = session
         .handle_hot_patch(HotPatchMsg::DylibReload {
             generation: 2,
-            dylib_path: "target/debug/libnve_example_kitchen_sink.dylib".into(),
+            dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
             build_ms: 185,
         })
         .unwrap();
@@ -359,8 +359,8 @@ fn resize_updates_hidpi_viewport_and_scales_pixel_buffer() {
     assert_eq!(session.pixel_buffer().get_rgb(px, py), Some((37, 99, 235)));
 
     let tmp_dir = std::env::temp_dir();
-    let png_path = tmp_dir.join(format!("nve_skia_test_{}.png", std::process::id()));
-    let ppm_path = tmp_dir.join(format!("nve_skia_test_{}.ppm", std::process::id()));
+    let png_path = tmp_dir.join(format!("nv_skia_test_{}.png", std::process::id()));
+    let ppm_path = tmp_dir.join(format!("nv_skia_test_{}.ppm", std::process::id()));
     session.write_screenshot(&png_path).unwrap();
     session.write_screenshot(&ppm_path).unwrap();
     let png_bytes = std::fs::read(&png_path).unwrap();
@@ -422,7 +422,7 @@ fn desktop_session_presents_to_swapchain_and_records_frame_telemetry() {
 }
 
 #[test]
-fn frame0_nve2_save_cold_prewarm_and_meta_enforcement() {
+fn frame0_nv02_save_cold_prewarm_and_meta_enforcement() {
     let viewport = Viewport {
         width: 300.0,
         height: 200.0,
@@ -443,9 +443,9 @@ fn frame0_nve2_save_cold_prewarm_and_meta_enforcement() {
     assert!(session.handle_click_logical(cx, cy).unwrap());
 
     let frame0_path =
-        std::env::temp_dir().join(format!("nve_skia_shell_test_{}.nve2", std::process::id()));
+        std::env::temp_dir().join(format!("nv_skia_shell_test_{}.nv02", std::process::id()));
     let meta = Frame0Meta {
-        table_schema_hash: nve_tables::tables::core_tables_schema_hash(),
+        table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
         app_build_id: 7,
         env_hash: 0,
     };
@@ -490,7 +490,7 @@ fn frame0_nve2_save_cold_prewarm_and_meta_enforcement() {
         Some((16, 185, 129))
     );
 
-    // Booting the same frame0.nve2 at a wider viewport updates live layout immediately.
+    // Booting the same frame0.nv02 at a wider viewport updates live layout immediately.
     let wide_vp = Viewport {
         width: 600.0,
         height: 400.0,
@@ -517,7 +517,7 @@ fn frame0_nve2_save_cold_prewarm_and_meta_enforcement() {
     );
 
     let ppm_path =
-        std::env::temp_dir().join(format!("nve_skia_shell_test_{}.ppm", std::process::id()));
+        std::env::temp_dir().join(format!("nv_skia_shell_test_{}.ppm", std::process::id()));
     session.write_screenshot_ppm(&ppm_path).expect("write ppm");
     let ppm = std::fs::read(&ppm_path).expect("read ppm");
     assert!(ppm.starts_with(b"P6\n300 200\n255\n"));
@@ -530,8 +530,8 @@ fn frame0_nve2_save_cold_prewarm_and_meta_enforcement() {
 #[test]
 fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
     #[allow(dead_code)]
-    #[derive(nve_store::NveTable)]
-    #[nve_table(name = "skia_shell.test.late_module_table", storage = "sparse")]
+    #[derive(nativeview_store::NvTable)]
+    #[nv_table(name = "skia_shell.test.late_module_table", storage = "sparse")]
     struct LateModuleTable {
         #[effect(paint)]
         tag: u32,
@@ -541,7 +541,7 @@ fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
     assert_eq!(cold_meta.app_build_id, 0);
     assert_eq!(
         cold_meta.table_schema_hash,
-        nve_tables::tables::core_tables_schema_hash()
+        nativeview_tables::tables::core_tables_schema_hash()
     );
 
     let viewport = Viewport {
@@ -559,7 +559,7 @@ fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
     session.render_and_rasterize().unwrap();
 
     let frame0_path = std::env::temp_dir().join(format!(
-        "nve_skia_shell_cold_meta_{}.nve2",
+        "nv_skia_shell_cold_meta_{}.nv02",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&frame0_path);
@@ -568,7 +568,7 @@ fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
         .expect("save frame0 with Frame0Meta::default_core");
 
     // Register an unrelated module table AFTER saving — Frame0Meta::default_core() must NOT drift!
-    let _ = <LateModuleTable as nve_store::NveTable>::slot();
+    let _ = <LateModuleTable as nativeview_store::NvTable>::slot();
     let post_reg_meta = Frame0Meta::default_core();
     assert_eq!(post_reg_meta, cold_meta);
 
@@ -588,7 +588,7 @@ fn skia_shell_default_frame0_meta_is_stable_across_extra_table_registration() {
 
 #[test]
 fn hot_app_slot_reports_loader_error_for_missing_dylib() {
-    let err = HotAppSlot::load(Path::new("/nonexistent/path/libmissing_nve.dylib"), SurfaceId::ROOT)
+    let err = HotAppSlot::load(Path::new("/nonexistent/path/libmissing_nv.dylib"), SurfaceId::ROOT)
         .err()
         .expect("expected loader error for nonexistent dylib");
     assert!(matches!(err, DesktopHostError::Loader(LoaderError::Io(_))));
@@ -609,18 +609,18 @@ fn render_visual_verification_ppms_at_2x_hidpi() {
 
     let targets = [
         (
-            "libnve_studio_workspace",
+            "libnativeview_studio_workspace",
             960.0f32,
             640.0f32,
             ColorRgba::rgb(11, 17, 32),
-            "/tmp/nve_skia_cosmic_studio.ppm",
+            "/tmp/nv_skia_cosmic_studio.ppm",
         ),
         (
-            "libnve_example_kitchen_sink",
+            "libnativeview_example_kitchen_sink",
             640.0f32,
             420.0f32,
             ColorRgba::rgb(15, 23, 42),
-            "/tmp/nve_skia_cosmic_counter.ppm",
+            "/tmp/nv_skia_cosmic_counter.ppm",
         ),
     ];
 

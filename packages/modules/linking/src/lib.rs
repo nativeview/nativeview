@@ -1,8 +1,8 @@
-//! Deep linking & external URL opening (`NVE_MOD_LINKING_SERVICE_ID`) backed by
+//! Deep linking & external URL opening (`NV_MOD_LINKING_SERVICE_ID`) backed by
 //! `src/spec.rs`.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
-//! (`SLOT_LINKING`), wire-free Direct-First C-ABI ops ([`NveModLinkingHostOps`] /
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
+//! (`SLOT_LINKING`), wire-free Direct-First C-ABI ops ([`NvModLinkingHostOps`] /
 //! [`DirectLinkingClient`]), generated `url_received` push event framing, deterministic
 //! [`MemoryLinking`], and opt-in OS `NativeLinking` (behind feature `native`).
 
@@ -21,27 +21,27 @@ pub use contract::{
     BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
 };
 pub use spec::{
-    box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NveModLinkingHostOps,
-    NVE_MOD_LINKING_SCHEMA_HASH, NVE_MOD_LINKING_SERVICE_ID,
+    box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NvModLinkingHostOps,
+    NV_MOD_LINKING_SCHEMA_HASH, NV_MOD_LINKING_SERVICE_ID,
 };
 pub use table::{
     register_link_drag_contributor, Link, LinkDragContributor, LinkMut, LinkRef, LinkRel, LinkRow,
     LinkTarget,
 };
-use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{
+use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_host_services::{
     HostPushEvent, ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING,
 };
 
 #[cfg(feature = "native")]
 pub use native::{MacOsGetUrlHookGuard, NativeLinking};
 
-pub const METHOD_OPEN_URL: u32 = spec::NVE_MOD_LINKING_METHOD_OPEN_URL;
-pub const METHOD_CAN_OPEN_URL: u32 = spec::NVE_MOD_LINKING_METHOD_CAN_OPEN_URL;
-pub const METHOD_TAKE_PENDING_URL: u32 = spec::NVE_MOD_LINKING_METHOD_TAKE_PENDING_URL;
+pub const METHOD_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_OPEN_URL;
+pub const METHOD_CAN_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_CAN_OPEN_URL;
+pub const METHOD_TAKE_PENDING_URL: u32 = spec::NV_MOD_LINKING_METHOD_TAKE_PENDING_URL;
 
 /// Payload-free host push event: at least one deep link was queued; drain `take_pending_url()`.
-pub const EVENT_URL_RECEIVED: u32 = spec::NVE_MOD_LINKING_EVENT_URL_RECEIVED;
+pub const EVENT_URL_RECEIVED: u32 = spec::NV_MOD_LINKING_EVENT_URL_RECEIVED;
 
 /// Push event emitted by the host when deep links were queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +49,9 @@ pub enum LinkingEvent {
     UrlReceived,
 }
 
-/// Decodes a host push event if it belongs to [`NVE_MOD_LINKING_SERVICE_ID`].
+/// Decodes a host push event if it belongs to [`NV_MOD_LINKING_SERVICE_ID`].
 pub fn decode_linking_event(push: &HostPushEvent) -> Result<Option<LinkingEvent>, ServiceError> {
-    if push.service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
+    if push.service_id != NV_MOD_LINKING_SERVICE_ID.0 {
         return Ok(None);
     }
     if push.event_id != EVENT_URL_RECEIVED || !push.payload.is_empty() {
@@ -85,27 +85,27 @@ struct OwnedBackendAdapter<B: LinkingBackend + ?Sized>(Arc<B>);
 
 impl<B: LinkingBackend + ?Sized> spec::LinkingBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
-        let url = validate_linking_url(url).map_err(NveModStatus::from)?;
-        self.0.open_url(url).map_err(NveModStatus::from)
+    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
+        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
+        self.0.open_url(url).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
-        let url = validate_linking_url(url).map_err(NveModStatus::from)?;
-        self.0.can_open_url(url).map_err(NveModStatus::from)
+    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
+        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
+        self.0.can_open_url(url).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.take_pending_url().map_err(NveModStatus::from)
+    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
+        self.0.take_pending_url().map_err(NvModStatus::from)
     }
 }
 
-/// Boxes any [`LinkingBackend`] into a Direct-First C-ABI [`NveModLinkingHostOps`] table.
+/// Boxes any [`LinkingBackend`] into a Direct-First C-ABI [`NvModLinkingHostOps`] table.
 pub fn box_linking_backend_host_ops<B: LinkingBackend + ?Sized + 'static>(
     backend: Arc<B>,
-) -> OwnedHostOps<NveModLinkingHostOps> {
+) -> OwnedHostOps<NvModLinkingHostOps> {
     box_linking_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
@@ -134,7 +134,7 @@ impl MemoryLinking {
                     "https".into(),
                     "http".into(),
                     "mailto".into(),
-                    "nve".into(),
+                    "nv".into(),
                 ],
                 pending: PendingUrlQueue::default(),
                 opened_urls: Vec::new(),

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-widgets-dioxus`:
+//! Criterion micro-benchmarks for `nativeview-widgets-dioxus`:
 //! - 24-entry `DioxusWidgetBatchSession` signal update + reconcile + `WidgetScenePublisher::publish`
 //! - `WidgetLocalWorker` warm-cache render returning `OwnedWidgetFrame`
 
@@ -13,11 +13,11 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use dioxus_core_macro::{component, rsx};
     use dioxus_signals::ReadableExt;
-    use nve_dioxus::prelude::*;
-    use nve_widgets::{
+    use nativeview_dioxus::prelude::*;
+    use nativeview_widgets::{
         WidgetEntryInput, WidgetFamily, WidgetProducer, WidgetScenePublisher, WidgetTimelineMeta,
     };
-    use nve_widgets_dioxus::{
+    use nativeview_widgets_dioxus::{
         use_widget_entry, widget_style, DioxusWidgetProducer, WidgetLocalWorker,
     };
 
@@ -33,7 +33,7 @@ mod native {
         };
         rsx! {
             view {
-                nve_table: widget_style().container_relative_shape().accentable(),
+                nv_table: widget_style().container_relative_shape().accentable(),
                 text { "{label}" }
             }
         }

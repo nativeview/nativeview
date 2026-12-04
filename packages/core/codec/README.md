@@ -1,6 +1,6 @@
-# `nve-codec`
+# `nativeview-codec`
 
-Zero-unsafe (`#![forbid(unsafe_code)]`), zero-runtime-dependency Tier-2 little-endian binary framing primitives (`ByteReader`, `ByteWriter`, `CodecError`, `NveEncode`, `NveDecode`) and `#[derive(NveCodec)]` (`packages/core/codec`, **Core Foundation layer**, strictly below `nve-abi`).
+Zero-unsafe (`#![forbid(unsafe_code)]`), zero-runtime-dependency Tier-2 little-endian binary framing primitives (`ByteReader`, `ByteWriter`, `CodecError`, `NvEncode`, `NvDecode`) and `#[derive(NvCodec)]` (`packages/core/codec`, **Core Foundation layer**, strictly below `nativeview-abi`).
 
 ## Key Public API
 
@@ -10,19 +10,19 @@ Zero-unsafe (`#![forbid(unsafe_code)]`), zero-runtime-dependency Tier-2 little-e
 - `StackWriter<'a>`, `with_stack_writer<N>`, `try_with_stack_writer<N>`, and canonical float stack encoders (`encode_f32_stack`, `encode_f64_stack`) — zero-allocation fast-path encoding into `[u8; N]` spilling to `Vec<u8>` only on overflow.
 - `ByteTransport` & `TransportError` — pluggable binary sync/async byte transport with zero-copy borrowed reply delivery (`call_sync_decode`).
 - `CodecError` — typed, allocation-free binary framing error (`Truncated`, `BadMagic`, `BadVersion`, `BadEnum`, `BadBool`, `NonZeroReserved`, `LenOverflow`, `TrailingBytes`, `InvalidUtf8`).
-- `NveEncode` / `NveDecode` and `#[derive(NveCodec)]`.
+- `NvEncode` / `NvDecode` and `#[derive(NvCodec)]`.
 
 ```rust
-use nve_codec::{ByteReader, ByteWriter, NveCodec, NveDecode, NveEncode};
+use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
 
-#[derive(Debug, PartialEq, NveCodec)]
+#[derive(Debug, PartialEq, NvCodec)]
 struct Ping {
     seq: u32,
     ok: bool,
     label: String,
 }
 
-let msg = Ping { seq: 7, ok: true, label: "nve".into() };
+let msg = Ping { seq: 7, ok: true, label: "nv".into() };
 let bytes = msg.encode_to_vec().unwrap();
 assert_eq!(Ping::decode_exact(&bytes).unwrap(), msg);
 
@@ -35,12 +35,12 @@ r.finish().unwrap();
 
 ## Dependency Invariants
 
-- **Depends ONLY on**: `nve-abi-macros` (zero-dependency proc-macro crate), keeping the core DAG strictly acyclic below `nve-abi`.
-- **Must NOT depend on**: `nve-abi`, `dioxus*`, `serde*`, platform crates, or `packages/modules/*`.
+- **Depends ONLY on**: `nativeview-abi-macros` (zero-dependency proc-macro crate), keeping the core DAG strictly acyclic below `nativeview-abi`.
+- **Must NOT depend on**: `nativeview-abi`, `dioxus*`, `serde*`, platform crates, or `packages/modules/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-codec
-cargo bench -p nve-codec --no-run
+cargo test -p nativeview-codec
+cargo bench -p nativeview-codec --no-run
 ```

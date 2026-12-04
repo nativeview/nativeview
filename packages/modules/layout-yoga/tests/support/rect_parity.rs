@@ -1,7 +1,7 @@
 //! Taffy-vs-Yoga rect comparison within [`PARITY_TOLERANCE_PX`].
 
-use nve_engine::LayoutRect;
-use nve_store::NodeId;
+use nativeview_engine::LayoutRect;
+use nativeview_store::NodeId;
 
 pub const PARITY_TOLERANCE_PX: f32 = 1.0;
 

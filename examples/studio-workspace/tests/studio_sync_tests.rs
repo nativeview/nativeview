@@ -1,4 +1,4 @@
-//! Deep portable integration & render-scope tests for Aether Studio's `nve-sync` + `nve-sync-dioxus`
+//! Deep portable integration & render-scope tests for Aether Studio's `nativeview-sync` + `nativeview-sync-dioxus`
 //! multiplayer migration:
 //! 1. 30 Hz remote cursor moves re-render ONLY `RemoteCursorsOverlay` (0 re-renders on
 //!    `StudioShell`, `WorkspaceHeader`, `OnlineRoster`, `LiveCollabBar`, `SyncCard`).
@@ -8,26 +8,26 @@
 
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::collections::BTreeMap;
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::render_probe::RenderProbe;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::NodeStore;
-use nve_studio_workspace::{
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::render_probe::RenderProbe;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::NodeStore;
+use nativeview_studio_workspace::{
     SHARED_NOTES_KEY, STUDIO_ROOM_ID, StudioPeerMeta, WORKSPACE_TITLE_KEY, clear_pending_room,
     create_surface, set_pending_room,
 };
-use nve_sync::{
+use nativeview_sync::{
     AllowAllPolicy, OutboundChannel, OutboundPacket, PeerId, PresenceTickScratch, Room, RoomConfig,
     RoomStatus, SessionId, SyncClient, SyncFrame,
 };
-use nve_sync_dioxus::{ManualSyncClock, RoomHandle, Shared, SyncClock};
-use nve_tables::tables::{Interaction, PointerEvents, TextContent, Transform};
-use nve_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_sync_dioxus::{ManualSyncClock, RoomHandle, Shared, SyncClock};
+use nativeview_tables::tables::{Interaction, PointerEvents, TextContent, Transform};
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 
 use common::{register_studio_tables};
 

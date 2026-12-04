@@ -260,19 +260,19 @@ pub fn swift_ident(raw: &str) -> String {
     }
 }
 
-/// Converts any identifier into `kebab-case` (e.g. `NveCounterCard` -> `nve-counter-card`).
+/// Converts any identifier into `kebab-case` (e.g. `NvCounterCard` -> `nv-counter-card`).
 pub fn to_kebab_case(input: &str) -> String {
     to_snake_case(input).replace('_', "-")
 }
 
-/// Returns a valid Custom Element tag name prefixed with `nve-`
-/// (e.g. `NveCounterCard` -> `nve-counter-card`, `CounterCard` -> `nve-counter-card`).
+/// Returns a valid Custom Element tag name prefixed with `nv-`
+/// (e.g. `NvCounterCard` -> `nv-counter-card`, `CounterCard` -> `nv-counter-card`).
 pub fn web_component_tag(component_name: &str) -> String {
     let kebab = to_kebab_case(component_name);
-    if kebab.starts_with("nve-") {
+    if kebab.starts_with("nv-") {
         kebab
     } else {
-        format!("nve-{kebab}")
+        format!("nv-{kebab}")
     }
 }
 

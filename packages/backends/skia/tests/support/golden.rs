@@ -1,7 +1,7 @@
-//! `PixelBuffer` readbacks as `nve-golden` images.
+//! `PixelBuffer` readbacks as `nativeview-golden` images.
 
-use nve_backend_skia::PixelBuffer;
-use nve_golden::RgbaImage;
+use nativeview_backend_skia::PixelBuffer;
+use nativeview_golden::RgbaImage;
 
 /// The straight-alpha RGBA image of `buf` (opaque when it has no alpha plane).
 pub fn rgba(buf: &PixelBuffer) -> RgbaImage {

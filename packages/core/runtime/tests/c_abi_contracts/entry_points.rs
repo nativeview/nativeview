@@ -6,22 +6,22 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nve_abi::{
+use nativeview_abi::{
     ArenaOffset, ByteLen, EventId, HostRequestId, HostServiceId, InteractionEvent, NodeId,
-    NveBufferSlice, NveEvent, NveEventBatch, NveHostCallbacks, NveHostStatus, NveRuntimeConfig,
-    NveRuntimeMetrics, NveRuntimeStatus, NveSceneView, NveSizeConstraints, NveStrSlice,
-    NveSurfaceMeasure, RawEventBytes, SurfaceId, TimestampUs, NVE_MEASURE_FLAG_DRY_RUN,
-    NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_SCHEMA_HASH, NVE_TABLE_INTERACTION,
+    NvBufferSlice, NvEvent, NvEventBatch, NvHostCallbacks, NvHostStatus, NvRuntimeConfig,
+    NvRuntimeMetrics, NvRuntimeStatus, NvSceneView, NvSizeConstraints, NvStrSlice,
+    NvSurfaceMeasure, RawEventBytes, SurfaceId, TimestampUs, NV_MEASURE_FLAG_DRY_RUN,
+    NV_RUNTIME_ABI_VERSION, NV_RUNTIME_SCHEMA_HASH, NV_TABLE_INTERACTION,
 };
-use nve_engine::Viewport;
-use nve_layout::TaffyStoreLayout;
-use nve_runtime::{
-    nve_runtime_get_interface, FrameTickHook, RuntimeBuilder, RuntimeError, SurfaceRuntime,
+use nativeview_engine::Viewport;
+use nativeview_layout::TaffyStoreLayout;
+use nv_runtime::{
+    nv_runtime_get_interface, FrameTickHook, RuntimeBuilder, RuntimeError, SurfaceRuntime,
     WakeBridge,
 };
-use nve_store::Transaction;
+use nativeview_store::Transaction;
 
-use super::{build_nve2_with_nodes, get_api, read_last_error};
+use super::{build_nv02_with_nodes, get_api, read_last_error};
 
 #[test]
 fn wake_bridge_clear_sink_waits_for_in_flight_callback() {
@@ -77,122 +77,122 @@ fn wake_bridge_clear_sink_waits_for_in_flight_callback() {
 
 #[test]
 fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading() {
-    assert!(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION + 1).is_null());
+    assert!(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION + 1).is_null());
     let api = get_api();
-    assert_eq!(api.abi_version, NVE_RUNTIME_ABI_VERSION);
-    assert_eq!(api.schema_hash, NVE_RUNTIME_SCHEMA_HASH);
+    assert_eq!(api.abi_version, NV_RUNTIME_ABI_VERSION);
+    assert_eq!(api.schema_hash, NV_RUNTIME_SCHEMA_HASH);
 
     // 1. Null handle guards across all handle-taking entry points.
     let null_h = std::ptr::null_mut();
     let mut u32_out = 0u32;
     let mut f32_out = 0.0f32;
-    let mut view = NveSceneView::default();
-    let mut metrics = NveRuntimeMetrics::default();
+    let mut view = NvSceneView::default();
+    let mut metrics = NvRuntimeMetrics::default();
     // SAFETY: Null handles are explicitly guarded by every C ABI entry point.
     unsafe {
         (api.destroy)(null_h);
         assert_eq!(
             (api.set_wake_callback)(null_h, None, std::ptr::null_mut()),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.set_viewport)(null_h, 400.0, 300.0, 1.0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.attach_app_interface)(null_h, None),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.submit_nve2)(null_h, NveBufferSlice::EMPTY),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.submit_nv02)(null_h, NvBufferSlice::EMPTY),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.tick)(null_h, 0.016, &mut u32_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.dispatch_events)(null_h, NveEventBatch::EMPTY, &mut u32_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.dispatch_events)(null_h, NvEventBatch::EMPTY, &mut u32_out),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         let mut node_out = NodeId::NULL;
         assert_eq!(
             (api.hit_test)(null_h, 0.0, 0.0, &mut node_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.scroll_by)(null_h, NodeId::ROOT, 0.0, 10.0, &mut f32_out, &mut f32_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.scene_acquire)(null_h, &mut view),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.scene_release)(null_h),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.get_metrics)(null_h, &mut metrics),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.pair_connect)(null_h, NveStrSlice::EMPTY, NveStrSlice::EMPTY),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.pair_connect)(null_h, NvStrSlice::EMPTY, NvStrSlice::EMPTY),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.pair_disconnect)(null_h),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!((api.pair_is_connected)(null_h), 0);
         // Runtime ABI v6 slots 28..=36 null-handle guards.
-        let constraints = NveSizeConstraints::loose(200.0, 100.0);
-        let mut measure = NveSurfaceMeasure::default();
+        let constraints = NvSizeConstraints::loose(200.0, 100.0);
+        let mut measure = NvSurfaceMeasure::default();
         assert_eq!(
-            (api.measure_surface)(null_h, &constraints, NVE_MEASURE_FLAG_DRY_RUN, &mut measure),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.measure_surface)(null_h, &constraints, NV_MEASURE_FLAG_DRY_RUN, &mut measure),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.set_intrinsic_size_invalidated_callback)(null_h, None, std::ptr::null_mut()),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.save_frame0_file)(null_h, NveStrSlice::EMPTY, 0, 0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.save_frame0_file)(null_h, NvStrSlice::EMPTY, 0, 0),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.boot_frame0_file)(null_h, NveStrSlice::EMPTY, 0, 0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.boot_frame0_file)(null_h, NvStrSlice::EMPTY, 0, 0),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.boot_frame0_bytes)(null_h, NveBufferSlice::EMPTY, 0, 0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.boot_frame0_bytes)(null_h, NvBufferSlice::EMPTY, 0, 0),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.set_host_callbacks)(null_h, std::ptr::null::<NveHostCallbacks>()),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.set_host_callbacks)(null_h, std::ptr::null::<NvHostCallbacks>()),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.complete_host_request)(
                 null_h,
                 HostRequestId(1),
-                NveHostStatus::Ok.as_i32(),
-                NveBufferSlice::EMPTY
+                NvHostStatus::Ok.as_i32(),
+                NvBufferSlice::EMPTY
             ),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.push_host_event)(null_h, HostServiceId(1), 0, NveBufferSlice::EMPTY),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.push_host_event)(null_h, HostServiceId(1), 0, NvBufferSlice::EMPTY),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.publish_host_channel)(null_h, 1, 0, NveBufferSlice::EMPTY),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.publish_host_channel)(null_h, 1, 0, NvBufferSlice::EMPTY),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
     }
 
     // 2. Live handle validation, wake callback, viewport bump, scroll_by, spurious release, pairing.
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 7,
         width: 400.0,
         height: 300.0,
@@ -204,63 +204,63 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
     let h = unsafe { (api.create)(&cfg) };
     assert!(!h.is_null());
 
-    // Invalid `NveBufferSlice` (null ptr with non-zero len, or len > isize::MAX).
-    let bad_buf_null = NveBufferSlice {
+    // Invalid `NvBufferSlice` (null ptr with non-zero len, or len > isize::MAX).
+    let bad_buf_null = NvBufferSlice {
         ptr: std::ptr::null(),
         len: 8,
     };
-    let bad_buf_huge = NveBufferSlice {
+    let bad_buf_huge = NvBufferSlice {
         ptr: &1u8 as *const u8,
         len: usize::MAX,
     };
     // SAFETY: Guarded inside `try_as_slice` before dereference.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, bad_buf_null),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.submit_nv02)(h, bad_buf_null),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
-            (api.submit_nve2)(h, bad_buf_huge),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.submit_nv02)(h, bad_buf_huge),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
     }
 
-    // Invalid `NveEventBatch` (null events ptr with event_count > 0, null bytes ptr with
+    // Invalid `NvEventBatch` (null events ptr with event_count > 0, null bytes ptr with
     // bytes_len > 0, and out-of-bounds event byte span).
-    let bad_batch_null_events = NveEventBatch {
+    let bad_batch_null_events = NvEventBatch {
         events: std::ptr::null(),
         bytes: std::ptr::null(),
         event_count: 2,
         bytes_len: ByteLen::ZERO,
     };
-    let bad_batch_null_bytes = NveEventBatch {
+    let bad_batch_null_bytes = NvEventBatch {
         events: std::ptr::null(),
         bytes: std::ptr::null(),
         event_count: 0,
         bytes_len: ByteLen(4),
     };
-    let oob_event = [NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let oob_event = [NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::new(2, 0),
         TimestampUs(1),
         EventId(0),
     )
     .with_bytes(RawEventBytes::new(ArenaOffset(0), ByteLen(8)))];
-    let bad_batch_oob = NveEventBatch::from_parts(&oob_event, &[]);
+    let bad_batch_oob = NvEventBatch::from_parts(&oob_event, &[]);
     // SAFETY: Guarded inside `ValidatedEvents::try_from_raw` before dereference.
     unsafe {
         assert_eq!(
             (api.dispatch_events)(h, bad_batch_null_events, &mut u32_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.dispatch_events)(h, bad_batch_null_bytes, &mut u32_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.dispatch_events)(h, bad_batch_oob, &mut u32_out),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
     }
 
@@ -269,23 +269,23 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
     unsafe {
         assert_eq!(
             (api.set_viewport)(h, 0.0, 300.0, 1.0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.set_viewport)(h, 400.0, f32::NAN, 1.0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.set_viewport)(h, 400.0, 300.0, -1.0),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
     }
 
     // Submit scrollable tree (1 scroll container id=2 of 200x100 with 6 children of 50px = 300px).
-    let frame = build_nve2_with_nodes(6, true);
+    let frame = build_nv02_with_nodes(6, true);
     // SAFETY: Valid handle and slice.
-    let sub_rc = unsafe { (api.submit_nve2)(h, NveBufferSlice::from_slice(&frame)) };
-    assert_eq!(sub_rc, NveRuntimeStatus::Ok.as_i32());
+    let sub_rc = unsafe { (api.submit_nv02)(h, NvBufferSlice::from_slice(&frame)) };
+    assert_eq!(sub_rc, NvRuntimeStatus::Ok.as_i32());
 
     // Valid `scroll_by` on scroll container (id=2), `NotFound` on non-scroll child (id=3) & unknown (999).
     let (mut sx, mut sy) = (0.0f32, 0.0f32);
@@ -293,26 +293,26 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
     unsafe {
         assert_eq!(
             (api.scroll_by)(h, NodeId::new(2, 0), 0.0, 75.0, &mut sx, &mut sy),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!((sx, sy), (0.0, 75.0));
         assert_eq!(
             (api.scroll_by)(h, NodeId::new(3, 0), 0.0, 10.0, &mut sx, &mut sy),
-            NveRuntimeStatus::NotFound.as_i32()
+            NvRuntimeStatus::NotFound.as_i32()
         );
         assert_eq!(
             (api.scroll_by)(h, NodeId::new(999, 0), 0.0, 10.0, &mut sx, &mut sy),
-            NveRuntimeStatus::NotFound.as_i32()
+            NvRuntimeStatus::NotFound.as_i32()
         );
         assert_eq!(
             (api.scroll_by)(h, NodeId::new(2, 0), f32::NAN, 0.0, &mut sx, &mut sy),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         // Non-mutating `scroll_by` errors (`NotFound`, `InvalidArg`) MUST preserve `published_view`!
-        let mut after_scroll_err = NveSceneView::default();
+        let mut after_scroll_err = NvSceneView::default();
         assert_eq!(
             (api.scene_acquire)(h, &mut after_scroll_err),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(
             !after_scroll_err.rows.is_null() && after_scroll_err.node_capacity >= 8,
@@ -322,10 +322,10 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
         let mut hit_out = NodeId::NULL;
         assert_eq!(
             (api.hit_test)(h, 20.0, 20.0, &mut hit_out),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(!hit_out.is_null());
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // `set_viewport` + `tick` must advance `frame_id`.
@@ -333,17 +333,17 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
     unsafe {
         assert_eq!(
             (api.set_viewport)(h, 640.0, 480.0, 2.0),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         let mut changed = 0u32;
         assert_eq!(
             (api.tick)(h, 0.016, &mut changed),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(changed, 1);
         assert_eq!(
             (api.get_metrics)(h, &mut metrics),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(metrics.frame_id, 2);
     }
@@ -351,7 +351,7 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
     // Spurious `scene_release` without matching `scene_acquire` returns `InvalidArg`.
     // SAFETY: Valid handle.
     let sp_rc = unsafe { (api.scene_release)(h) };
-    assert_eq!(sp_rc, NveRuntimeStatus::InvalidArg.as_i32());
+    assert_eq!(sp_rc, NvRuntimeStatus::InvalidArg.as_i32());
 
     // `set_wake_callback` + cross-thread wake + clear.
     static WAKE_HITS: AtomicUsize = AtomicUsize::new(0);
@@ -369,7 +369,7 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
                 Some(test_wake_cb),
                 (&raw const WAKE_HITS).cast_mut().cast::<c_void>(),
             ),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         let rt = &*(h.cast::<SurfaceRuntime>());
         let wb = Arc::clone(rt.wake_bridge());
@@ -377,7 +377,7 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
         assert_eq!(WAKE_HITS.load(Ordering::Acquire), 1);
         assert_eq!(
             (api.set_wake_callback)(h, None, std::ptr::null_mut()),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
     }
 
@@ -387,21 +387,21 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
         #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
         {
             assert_eq!(
-                (api.pair_connect)(h, NveStrSlice::EMPTY, NveStrSlice::EMPTY),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.pair_connect)(h, NvStrSlice::EMPTY, NvStrSlice::EMPTY),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
-            assert_eq!((api.pair_disconnect)(h), NveRuntimeStatus::Ok.as_i32());
+            assert_eq!((api.pair_disconnect)(h), NvRuntimeStatus::Ok.as_i32());
             assert_eq!((api.pair_is_connected)(h), 0);
         }
         #[cfg(not(all(feature = "wire", not(target_arch = "wasm32"))))]
         {
             assert_eq!(
-                (api.pair_connect)(h, NveStrSlice::EMPTY, NveStrSlice::EMPTY),
-                NveRuntimeStatus::Unsupported.as_i32()
+                (api.pair_connect)(h, NvStrSlice::EMPTY, NvStrSlice::EMPTY),
+                NvRuntimeStatus::Unsupported.as_i32()
             );
             assert_eq!(
                 (api.pair_disconnect)(h),
-                NveRuntimeStatus::Unsupported.as_i32()
+                NvRuntimeStatus::Unsupported.as_i32()
             );
             assert_eq!((api.pair_is_connected)(h), 0);
         }
@@ -414,102 +414,102 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
         let h_bg = h_addr as *mut c_void;
         let mut out_id = NodeId::NULL;
         let mut out_changed = 0u32;
-        let mut out_v = NveSceneView::default();
-        let mut out_m = NveRuntimeMetrics::default();
+        let mut out_v = NvSceneView::default();
+        let mut out_m = NvRuntimeMetrics::default();
         // SAFETY: Handle stays alive on main thread until this thread joins.
         unsafe {
             assert_eq!(
                 (api.tick)(h_bg, 0.016, &mut out_changed),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert!(read_last_error(&api).contains("non-owner thread"));
             assert_eq!(
                 (api.hit_test)(h_bg, 20.0, 20.0, &mut out_id),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert!(read_last_error(&api).contains("non-owner thread"));
             assert_eq!(
                 (api.set_viewport)(h_bg, 500.0, 500.0, 1.0),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
-                (api.submit_nve2)(h_bg, NveBufferSlice::EMPTY),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.submit_nv02)(h_bg, NvBufferSlice::EMPTY),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
                 (api.scroll_by)(h_bg, NodeId::new(2, 0), 0.0, 5.0, std::ptr::null_mut(), std::ptr::null_mut()),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
-                (api.dispatch_events)(h_bg, NveEventBatch::EMPTY, &mut out_changed),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.dispatch_events)(h_bg, NvEventBatch::EMPTY, &mut out_changed),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
                 (api.attach_app_interface)(h_bg, None),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
-                (api.pair_connect)(h_bg, NveStrSlice::EMPTY, NveStrSlice::EMPTY),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.pair_connect)(h_bg, NvStrSlice::EMPTY, NvStrSlice::EMPTY),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             // Runtime ABI v6 owner-thread slots reject cross-thread calls.
-            let c = NveSizeConstraints::loose(200.0, 100.0);
-            let mut m = NveSurfaceMeasure::default();
+            let c = NvSizeConstraints::loose(200.0, 100.0);
+            let mut m = NvSurfaceMeasure::default();
             assert_eq!(
-                (api.measure_surface)(h_bg, &c, NVE_MEASURE_FLAG_DRY_RUN, &mut m),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.measure_surface)(h_bg, &c, NV_MEASURE_FLAG_DRY_RUN, &mut m),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
                 (api.set_intrinsic_size_invalidated_callback)(h_bg, None, std::ptr::null_mut()),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
-                (api.save_frame0_file)(h_bg, NveStrSlice::EMPTY, 0, 0),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.save_frame0_file)(h_bg, NvStrSlice::EMPTY, 0, 0),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
-                (api.boot_frame0_file)(h_bg, NveStrSlice::EMPTY, 0, 0),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.boot_frame0_file)(h_bg, NvStrSlice::EMPTY, 0, 0),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
-                (api.boot_frame0_bytes)(h_bg, NveBufferSlice::EMPTY, 0, 0),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                (api.boot_frame0_bytes)(h_bg, NvBufferSlice::EMPTY, 0, 0),
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             assert_eq!(
                 (api.set_host_callbacks)(h_bg, std::ptr::null()),
-                NveRuntimeStatus::InvalidArg.as_i32()
+                NvRuntimeStatus::InvalidArg.as_i32()
             );
             // Runtime ABI v6 ANY-thread host ingress slots MUST succeed cross-thread!
             assert_eq!(
                 (api.complete_host_request)(
                     h_bg,
                     HostRequestId(999),
-                    NveHostStatus::Ok.as_i32(),
-                    NveBufferSlice::EMPTY
+                    NvHostStatus::Ok.as_i32(),
+                    NvBufferSlice::EMPTY
                 ),
-                NveRuntimeStatus::Ok.as_i32()
+                NvRuntimeStatus::Ok.as_i32()
             );
             assert_eq!(
-                (api.push_host_event)(h_bg, HostServiceId(0x42), 1, NveBufferSlice::EMPTY),
-                NveRuntimeStatus::Ok.as_i32()
+                (api.push_host_event)(h_bg, HostServiceId(0x42), 1, NvBufferSlice::EMPTY),
+                NvRuntimeStatus::Ok.as_i32()
             );
             assert_eq!(
-                (api.publish_host_channel)(h_bg, 7, 0, NveBufferSlice::EMPTY),
-                NveRuntimeStatus::Ok.as_i32()
+                (api.publish_host_channel)(h_bg, 7, 0, NvBufferSlice::EMPTY),
+                NvRuntimeStatus::Ok.as_i32()
             );
 
             // Read-only cross-thread calls MUST succeed!
             assert_eq!(
                 (api.scene_acquire)(h_bg, &mut out_v),
-                NveRuntimeStatus::Ok.as_i32()
+                NvRuntimeStatus::Ok.as_i32()
             );
             assert_eq!(out_v.frame_id, 2);
             assert_eq!(
                 (api.get_metrics)(h_bg, &mut out_m),
-                NveRuntimeStatus::Ok.as_i32()
+                NvRuntimeStatus::Ok.as_i32()
             );
             assert_eq!(out_m.frame_id, 2);
-            assert_eq!((api.scene_release)(h_bg), NveRuntimeStatus::Ok.as_i32());
+            assert_eq!((api.scene_release)(h_bg), NvRuntimeStatus::Ok.as_i32());
         }
     })
     .join()
@@ -549,7 +549,7 @@ fn c_abi_caught_panic_records_last_error_and_poisons_surface() {
     let mut changed = 0u32;
     // SAFETY: Valid handle on owner thread; panic is caught inside `rt_tick`.
     let rc = unsafe { (api.tick)(h, 0.016, &mut changed) };
-    assert_eq!(rc, NveRuntimeStatus::Panic.as_i32());
+    assert_eq!(rc, NvRuntimeStatus::Panic.as_i32());
     let err = read_last_error(&api);
     assert!(
         err.contains("intentional hook explosion"),
@@ -557,10 +557,10 @@ fn c_abi_caught_panic_records_last_error_and_poisons_surface() {
     );
 
     // Subsequent `scene_acquire` on the poisoned runtime must fail cleanly rather than expose torn state.
-    let mut view = NveSceneView::default();
+    let mut view = NvSceneView::default();
     // SAFETY: Valid handle.
     let acq_rc = unsafe { (api.scene_acquire)(h, &mut view) };
-    assert_eq!(acq_rc, NveRuntimeStatus::Panic.as_i32());
+    assert_eq!(acq_rc, NvRuntimeStatus::Panic.as_i32());
 
     // SAFETY: Destroy frees poisoned runtime cleanly on owner thread.
     unsafe { (api.destroy)(h) };
@@ -575,8 +575,8 @@ fn swap_layout_engine_bumps_frame_id_and_reconciles_scroll_offsets() {
             scale_factor: 1.0,
         })
         .build();
-    let frame = build_nve2_with_nodes(6, true);
-    rt.submit_nve2(&frame).expect("submit");
+    let frame = build_nv02_with_nodes(6, true);
+    rt.submit_nv02(&frame).expect("submit");
     assert_eq!(rt.acquire_scene().expect("acquire 1").view().frame_id, 1);
 
     let scroll_node = NodeId::new(2, 0);

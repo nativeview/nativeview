@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-codegen`: every generated host file (ABI, the 17 core tables,
+//! Criterion benchmarks for `nativeview-codegen`: every generated host file (ABI, the 17 core tables,
 //! XXH64 vectors) across 5 languages, the merged C ABI header alone, the core tables alone, the
 //! `syn` hybrid spec frontend, and a realistic hybrid spec across all 6 targets. Emitted byte
 //! counts are printed once; every benchmark observes its output bytes.
@@ -11,11 +11,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_codegen::{
+    use nativeview_codegen::{
         GeneratedFile, HybridTarget, generate_all_abi_files, generate_c_abi_header,
         generate_hybrid_all, generate_table_files, parse_hybrid_rust_spec,
     };
-    use nve_tables::tables::CORE_TABLE_DESCS;
+    use nativeview_tables::tables::CORE_TABLE_DESCS;
 
     /// Modules, views (props, events, methods), structs, enums, and C functions.
     const REALISTIC_HYBRID_SPEC: &str = include_str!("../tests/fixtures/realistic_hybrid.rs");

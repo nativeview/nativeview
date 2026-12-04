@@ -28,7 +28,7 @@ function _cached(key, create) {
   return v;
 }
 
-export function nve_intl_plural(locale, isOrdinal, value, fracDigits) {
+export function nv_intl_plural(locale, isOrdinal, value, fracDigits) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.PluralRules !== "function") return 255;
     const type = isOrdinal ? "ordinal" : "cardinal";
@@ -56,7 +56,7 @@ export function nve_intl_plural(locale, isOrdinal, value, fracDigits) {
   }
 }
 
-export function nve_intl_format_number(locale, value, useGrouping, minFrac, maxFrac, styleCode, roundCode) {
+export function nv_intl_format_number(locale, value, useGrouping, minFrac, maxFrac, styleCode, roundCode) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.NumberFormat !== "function") return undefined;
     if (minFrac >= 0 && maxFrac >= 0) maxFrac = Math.max(maxFrac, minFrac);
@@ -85,7 +85,7 @@ export function nve_intl_format_number(locale, value, useGrouping, minFrac, maxF
   }
 }
 
-export function nve_intl_format_integer(locale, value) {
+export function nv_intl_format_integer(locale, value) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.NumberFormat !== "function") return undefined;
     const key = "i|" + locale;
@@ -96,7 +96,7 @@ export function nve_intl_format_integer(locale, value) {
   }
 }
 
-export function nve_intl_format_currency(locale, amount, currency) {
+export function nv_intl_format_currency(locale, amount, currency) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.NumberFormat !== "function") return undefined;
     const key = "c|" + locale + "|" + currency;
@@ -107,7 +107,7 @@ export function nve_intl_format_currency(locale, amount, currency) {
   }
 }
 
-export function nve_intl_format_date(locale, year, month, day, styleCode) {
+export function nv_intl_format_date(locale, year, month, day, styleCode) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.DateTimeFormat !== "function") return undefined;
     const style = styleCode === 0 ? "short" : styleCode === 1 ? "medium" : "long";
@@ -121,7 +121,7 @@ export function nve_intl_format_date(locale, year, month, day, styleCode) {
   }
 }
 
-export function nve_intl_format_time(locale, hour, minute, second, styleCode) {
+export function nv_intl_format_time(locale, hour, minute, second, styleCode) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.DateTimeFormat !== "function") return undefined;
     const style = styleCode === 0 ? "short" : "medium";
@@ -134,7 +134,7 @@ export function nve_intl_format_time(locale, hour, minute, second, styleCode) {
   }
 }
 
-export function nve_intl_format_relative(locale, value, unit) {
+export function nv_intl_format_relative(locale, value, unit) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.RelativeTimeFormat !== "function") return undefined;
     const key = "r|" + locale;
@@ -145,7 +145,7 @@ export function nve_intl_format_relative(locale, value, unit) {
   }
 }
 
-export function nve_intl_first_day_of_week(locale) {
+export function nv_intl_first_day_of_week(locale) {
   try {
     if (typeof Intl === "undefined" || typeof Intl.Locale !== "function") return 0;
     return _cached("w|" + locale, () => {
@@ -159,8 +159,8 @@ export function nve_intl_first_day_of_week(locale) {
 }
 "#)]
 extern "C" {
-    fn nve_intl_plural(locale: &str, is_ordinal: bool, value: f64, frac_digits: i32) -> u8;
-    fn nve_intl_format_number(
+    fn nv_intl_plural(locale: &str, is_ordinal: bool, value: f64, frac_digits: i32) -> u8;
+    fn nv_intl_format_number(
         locale: &str,
         value: f64,
         use_grouping: bool,
@@ -169,24 +169,24 @@ extern "C" {
         style_code: u8,
         round_code: u8,
     ) -> Option<String>;
-    fn nve_intl_format_integer(locale: &str, value: i64) -> Option<String>;
-    fn nve_intl_format_currency(locale: &str, amount: f64, currency: &str) -> Option<String>;
-    fn nve_intl_format_date(
+    fn nv_intl_format_integer(locale: &str, value: i64) -> Option<String>;
+    fn nv_intl_format_currency(locale: &str, amount: f64, currency: &str) -> Option<String>;
+    fn nv_intl_format_date(
         locale: &str,
         year: i32,
         month: u8,
         day: u8,
         style_code: u8,
     ) -> Option<String>;
-    fn nve_intl_format_time(
+    fn nv_intl_format_time(
         locale: &str,
         hour: u8,
         minute: u8,
         second: u8,
         style_code: u8,
     ) -> Option<String>;
-    fn nve_intl_format_relative(locale: &str, value: i64, unit: &str) -> Option<String>;
-    fn nve_intl_first_day_of_week(locale: &str) -> u8;
+    fn nv_intl_format_relative(locale: &str, value: i64, unit: &str) -> Option<String>;
+    fn nv_intl_first_day_of_week(locale: &str) -> u8;
 }
 
 pub fn plural_category(
@@ -197,7 +197,7 @@ pub fn plural_category(
     let tag = locale.canonical_tag();
     let is_ordinal = matches!(kind, PluralKind::Ordinal);
     let frac_digits = i32::try_from(operands.v.min(20)).unwrap_or(20);
-    match nve_intl_plural(&tag, is_ordinal, operands.n, frac_digits) {
+    match nv_intl_plural(&tag, is_ordinal, operands.n, frac_digits) {
         0 => Some(PluralCategory::Zero),
         1 => Some(PluralCategory::One),
         2 => Some(PluralCategory::Two),
@@ -227,7 +227,7 @@ pub fn format_number(locale: &LocaleId, value: f64, opts: NumberFormatOptions) -
         .unwrap_or(-1);
     let style_code = opts.style as u8;
     let round_code = opts.rounding_mode as u8;
-    nve_intl_format_number(
+    nv_intl_format_number(
         &tag,
         value,
         opts.use_grouping,
@@ -240,12 +240,12 @@ pub fn format_number(locale: &LocaleId, value: f64, opts: NumberFormatOptions) -
 
 pub fn format_integer(locale: &LocaleId, value: i64) -> Option<String> {
     let tag = locale.canonical_tag();
-    nve_intl_format_integer(&tag, value)
+    nv_intl_format_integer(&tag, value)
 }
 
 pub fn format_currency(locale: &LocaleId, amount: f64, currency: &str) -> Option<String> {
     let tag = locale.canonical_tag();
-    nve_intl_format_currency(&tag, amount, currency)
+    nv_intl_format_currency(&tag, amount, currency)
 }
 
 pub fn format_date(locale: &LocaleId, date: CalendarDate, style: DateStyle) -> Option<String> {
@@ -255,7 +255,7 @@ pub fn format_date(locale: &LocaleId, date: CalendarDate, style: DateStyle) -> O
         DateStyle::Medium => 1,
         DateStyle::Long => 2,
     };
-    nve_intl_format_date(&tag, date.year, date.month, date.day, style_code)
+    nv_intl_format_date(&tag, date.year, date.month, date.day, style_code)
 }
 
 pub fn format_time(locale: &LocaleId, time: CalendarTime, style: TimeStyle) -> Option<String> {
@@ -264,7 +264,7 @@ pub fn format_time(locale: &LocaleId, time: CalendarTime, style: TimeStyle) -> O
         TimeStyle::Short => 0,
         TimeStyle::Medium => 1,
     };
-    nve_intl_format_time(&tag, time.hour, time.minute, time.second, style_code)
+    nv_intl_format_time(&tag, time.hour, time.minute, time.second, style_code)
 }
 
 pub fn format_relative_time(
@@ -273,14 +273,14 @@ pub fn format_relative_time(
     unit: RelativeUnit,
 ) -> Option<String> {
     let tag = locale.canonical_tag();
-    nve_intl_format_relative(&tag, value, unit.as_intl_str())
+    nv_intl_format_relative(&tag, value, unit.as_intl_str())
 }
 
 pub fn first_day_of_week(locale: &LocaleId) -> Option<Weekday> {
     let tag = locale.canonical_tag();
     // ISO 8601 weekday numbering returned by `Intl.Locale.weekInfo.firstDay`:
     // 1 = Monday .. 6 = Saturday, 7 = Sunday (`idx % 7` maps directly onto `ALL_FROM_SUNDAY`).
-    let iso_day = nve_intl_first_day_of_week(&tag);
+    let iso_day = nv_intl_first_day_of_week(&tag);
     (1..=7)
         .contains(&iso_day)
         .then(|| Weekday::from_sunday_index(usize::from(iso_day)))

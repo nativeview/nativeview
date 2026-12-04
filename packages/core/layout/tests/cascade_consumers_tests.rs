@@ -5,18 +5,18 @@
 
 use std::cell::Cell;
 
-use nve_abi::InteractionEvent;
-use nve_engine::{FocusAnchor, FocusRecoveryResult, Viewport, first_focusable_in_subtree};
-use nve_layout::{
+use nativeview_abi::InteractionEvent;
+use nativeview_engine::{FocusAnchor, FocusRecoveryResult, Viewport, first_focusable_in_subtree};
+use nativeview_layout::{
     LaidOutScene, ResponsivePatches, SceneStackingStyleSource, SizeConstraints, StackingPlan,
     StyleCascade, TaffyStoreLayout,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, RowPatchView, Transaction};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
-use nve_tables::media::{ConditionalTier, MediaEnv, MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, RowPatchView, Transaction};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
     Responsive, ResponsiveRules, Scroll, StateRules, Visual, core_realization_order,
 };
@@ -29,8 +29,8 @@ fn vp(width: f32) -> Viewport {
     }
 }
 
-fn with<T: nve_store::NveTable, V: nve_store::ScalarField>(
-    prop: nve_store::Prop<T, V>,
+fn with<T: nativeview_store::NvTable, V: nativeview_store::ScalarField>(
+    prop: nativeview_store::Prop<T, V>,
     value: V,
 ) -> RowPatch {
     let mut p = RowPatch::new();
@@ -156,7 +156,7 @@ fn focus_traversal_skips_controls_hidden_only_by_media_or_container_rules() {
         Some(visible)
     );
     for hidden in [media_hidden, container_hidden] {
-        assert!(!nve_engine::is_focusable_node(&store, &cascade, hidden));
+        assert!(!nativeview_engine::is_focusable_node(&store, &cascade, hidden));
     }
 }
 
@@ -175,7 +175,7 @@ fn modal_initial_focus_skips_a_control_hidden_only_by_a_media_rule() {
         (hidden, visible)
     });
     let mut anchor = FocusAnchor::default();
-    let outcome = nve_engine::resolve_focus_recovery(
+    let outcome = nativeview_engine::resolve_focus_recovery(
         &store,
         &scene.style_cascade(),
         &mut anchor,

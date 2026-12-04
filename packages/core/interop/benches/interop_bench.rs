@@ -1,5 +1,5 @@
-//! Criterion micro-benchmarks for `nve-interop`: cross-framework `GestureArbitrator`
-//! nested-scroll arbitration, `SurfaceOrchestrator` lookup/churn, and `NveChannelBus` dispatch.
+//! Criterion micro-benchmarks for `nativeview-interop`: cross-framework `GestureArbitrator`
+//! nested-scroll arbitration, `SurfaceOrchestrator` lookup/churn, and `NvChannelBus` dispatch.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -11,10 +11,10 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{SurfaceId, TimestampUs};
-    use nve_interop::{
+    use nativeview_abi::{SurfaceId, TimestampUs};
+    use nativeview_interop::{
         ChannelPayload, FrameworkKind, GestureArbitrator, GestureCapabilities, InteropRuntime,
-        NveChannelBus, PointerPhase, PointerSample, SurfaceEnvironment, SurfaceOrchestrator,
+        NvChannelBus, PointerPhase, PointerSample, SurfaceEnvironment, SurfaceOrchestrator,
     };
 
     fn bench_gesture_arbitrator(c: &mut Criterion) {
@@ -30,7 +30,7 @@ mod native {
             SurfaceId::new(8, 0),
         ];
         for &sid in &chain {
-            let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nve);
+            let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
             if sid.index_u32() < 6 {
                 caps.scroll_edges.at_bottom = true;
             }
@@ -80,7 +80,7 @@ mod native {
         let mut ids = Vec::with_capacity(1_000);
         for i in 0..1_000 {
             let id = orch
-                .register_root(FrameworkKind::Nve, format!("S{i}"), SurfaceEnvironment::default())
+                .register_root(FrameworkKind::Nv, format!("S{i}"), SurfaceEnvironment::default())
                 .expect("register bench root surface");
             ids.push(id);
         }
@@ -106,7 +106,7 @@ mod native {
                         let mut churn_orch = SurfaceOrchestrator::new();
                         // Warm 1 cycle in setup so `slots` and `free` buffers are hot (`drain_events` takes the event Vec).
                         let warm_id = churn_orch
-                            .register_root(FrameworkKind::Nve, "Warm", env.clone())
+                            .register_root(FrameworkKind::Nv, "Warm", env.clone())
                             .expect("register warm churn surface");
                         let _ = churn_orch
                             .destroy_surface(warm_id)
@@ -120,7 +120,7 @@ mod native {
                         // benchmark measures steady-state O(1) recycle without Vec growth skew.
                         for _ in 0..64 {
                             let id = churn_orch
-                                .register_root(FrameworkKind::Nve, "Churn", black_box(env.clone()))
+                                .register_root(FrameworkKind::Nv, "Churn", black_box(env.clone()))
                                 .expect("register churn surface");
                             let torn = churn_orch
                                 .destroy_surface(black_box(id))
@@ -143,11 +143,11 @@ mod native {
         let mut cur = root;
         for depth in 1..8 {
             cur = runtime
-                .register_child(cur, FrameworkKind::Nve, format!("D{depth}"))
+                .register_child(cur, FrameworkKind::Nv, format!("D{depth}"))
                 .expect("register bench child");
             runtime.gestures.set_capabilities(
                 cur,
-                GestureCapabilities::vertical_scroll(FrameworkKind::Nve),
+                GestureCapabilities::vertical_scroll(FrameworkKind::Nv),
             );
         }
         let leaf = cur;
@@ -195,7 +195,7 @@ mod native {
     }
 
     fn bench_channel_bus(c: &mut Criterion) {
-        let mut bus = NveChannelBus::new();
+        let mut bus = NvChannelBus::new();
         let received = Arc::new(AtomicUsize::new(0));
         let received_cb = Arc::clone(&received);
         let _sub = bus

@@ -52,7 +52,7 @@ impl MetalSwapchainConfig {
 
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 mod imp {
-    use nve_abi::ColorRgba;
+    use nativeview_abi::ColorRgba;
     use objc2::{rc::Retained, runtime::ProtocolObject};
     use objc2_core_foundation::CGSize;
     use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError, MTLCommandQueue, MTLDevice};

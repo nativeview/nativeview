@@ -4,19 +4,19 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
-use nve_abi::{EventBatchBuf, EventSet, InteractionEvent, ScrollEvent};
-use nve_backend_web::WebBackend;
-use nve_canvas::Canvas;
-use nve_linking::Link;
-use nve_tables::tables::{
+use nativeview_abi::{EventBatchBuf, EventSet, InteractionEvent, ScrollEvent};
+use nativeview_backend_web::WebBackend;
+use nativeview_canvas::Canvas;
+use nativeview_linking::Link;
+use nativeview_tables::tables::{
     register_core_tables, Accessibility, AriaRole, BoxShadow, BoxShadows, DebugId, FlexDirection,
     FlexWrap, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
     PointerCaptureMode, Position, Scroll, TextAlign, TextContent, Typography, Visual,
 };
-use nve_text_input::TextInput;
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_web_html::{
+use nativeview_text_input::TextInput;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_web_html::{
     register_web_html_tables, DataAttrList, HtmlDataAttrs, HtmlSemantics, PopoverMode,
     SemanticElement,
 };
@@ -107,7 +107,7 @@ pub fn run_semantic_style_hydration_probe(mount_id: &str) -> Result<usize, JsVal
 
     // 1. Server render SSR HTML + styles into container if empty.
     if container
-        .query_selector("[data-nve-ssr-hash]")
+        .query_selector("[data-nv-ssr-hash]")
         .ok()
         .flatten()
         .is_none()
@@ -118,8 +118,8 @@ pub fn run_semantic_style_hydration_probe(mount_id: &str) -> Result<usize, JsVal
             .map_err(|e| JsValue::from_str(&format!("probe server render failed: {e}")))?;
         let ssr = server.render_ssr(&store);
         if let Ok(style_el) = doc.create_element("style") {
-            let _ = style_el.set_attribute("data-nve-ssr", "");
-            let _ = style_el.set_attribute("data-nve-hashes", &ssr.rule_hashes.join(","));
+            let _ = style_el.set_attribute("data-nv-ssr", "");
+            let _ = style_el.set_attribute("data-nv-hashes", &ssr.rule_hashes.join(","));
             style_el.set_text_content(Some(&ssr.style_css));
             if let Some(head) = doc.query_selector("head").ok().flatten() {
                 let _ = head.append_child(&style_el);
@@ -179,7 +179,7 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
             Some(DataAttrList::from_pairs(vec![
                 ("style".into(), "color: rgb(255, 0, 0)".into()),
                 ("class".into(), "evil".into()),
-                ("data-nve-id".into(), "99".into()),
+                ("data-nv-id".into(), "99".into()),
             ])),
         );
 
@@ -210,7 +210,7 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
             NodeId::ROOT,
             HtmlDataAttrs::ENTRIES,
             Some(DataAttrList::from_pairs(vec![(
-                "data-nve-id".into(),
+                "data-nv-id".into(),
                 "7".into(),
             )])),
         );

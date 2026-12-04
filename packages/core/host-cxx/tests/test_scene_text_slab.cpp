@@ -1,16 +1,16 @@
-// Live `libnve_runtime` regression: texts rewritten shorter in place (or into recycled spans) must
-// keep the published `NveSceneView::text_slab` well-formed UTF-8, or `SceneReader::open` rejects
+// Live `libnv_runtime` regression: texts rewritten shorter in place (or into recycled spans) must
+// keep the published `NvSceneView::text_slab` well-formed UTF-8, or `SceneReader::open` rejects
 // every later scene (`SceneError::InvalidUtf8`) and hosts freeze on their last good frame.
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "check.h"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 using Harness = testing::TreeHarness<testing::Recorder>;
 
 /// Every scene the runtime publishes opens, and node 2 reads `text`.
@@ -37,8 +37,8 @@ void test_shrinking_multibyte_texts_keep_the_scene_readable() {
   const std::vector<std::pair<std::string, std::string>> steps{
       {"ab·", "x🚀yz"}, {"abc", "hello"}, {"€€€€€€", "é"}, {"日本語テキスト", "ab"}, {"a", "🚀🚀"}, {"", "·"}};
   for (const auto& [text, other] : steps) {
-    CHECK(h.w.set_str(2u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, text));
-    CHECK(h.w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, other));
+    CHECK(h.w.set_str(2u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, text));
+    CHECK(h.w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, other));
     CHECK(h.submit());
     expect_scene(h, text);
   }
@@ -49,9 +49,9 @@ void test_shrinking_multibyte_texts_keep_the_scene_readable() {
 int main() {
   test_shrinking_multibyte_texts_keep_the_scene_readable();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_scene_text_slab_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_scene_text_slab_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_scene_text_slab_test: ok\n");
+  printf("nv_host_scene_text_slab_test: ok\n");
   return 0;
 }

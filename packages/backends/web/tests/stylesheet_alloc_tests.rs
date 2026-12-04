@@ -3,14 +3,14 @@
 //! many rules the cache holds (one shared class allocation, declarations moved in), and an
 //! already-known cursor class registers with zero allocations.
 
-use nve_backend_web::{StyleSheetCache, WebTableRegistry};
-use nve_backend_web::state_css::format_cursor_rule;
-use nve_tables::CursorKind;
-use nve_tables::tables::{Interaction, Visual};
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_backend_web::{StyleSheetCache, WebTableRegistry};
+use nativeview_backend_web::state_css::format_cursor_rule;
+use nativeview_tables::CursorKind;
+use nativeview_tables::tables::{Interaction, Visual};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 const PROBES: u32 = 8;
 
@@ -20,7 +20,7 @@ fn rgb(i: u32) -> Rgba {
 
 #[test]
 fn counting_alloc_observes_allocations_on_this_thread_only() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 /// Per-probe `(new rule, known twin)` allocation counts after `prior` distinct rules.
@@ -28,7 +28,7 @@ fn registration_costs(prior: u32) -> Vec<(usize, usize)> {
     let mut store = NodeStore::new();
     let (prior_nodes, probes) = {
         let mut tx = store.tx();
-        let styled = |tx: &mut nve_store::Transaction<'_>, color: Rgba| {
+        let styled = |tx: &mut nativeview_store::Transaction<'_>, color: Rgba| {
             let n = tx.create();
             tx.edit::<Visual>(n).background(color);
             n

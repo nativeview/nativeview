@@ -1,0 +1,100 @@
+package io.github.nativeview.android;
+
+import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.SlotRegistry;
+import io.github.nativeview.host.TableReader;
+
+import java.util.Objects;
+import java.util.function.IntConsumer;
+
+/**
+ * Zero-overhead 128-slot dense array + 128-bit bitmask registry for Android View components,
+ * backed by {@link SlotRegistry}.
+ */
+public final class NvAndroidComponentRegistry {
+    private final SlotRegistry<NvAndroidComponent> slots = new SlotRegistry<>();
+    private boolean hasPaint, hasNativeView, hasNativeTypoWatcher;
+
+    /** Registers {@code component} for its {@link NvAndroidComponent#tableKey()}; returns {@code this}. */
+    public NvAndroidComponentRegistry register(NvAndroidComponent component) {
+        Objects.requireNonNull(component, "component");
+        slots.register(component.tableKey(), component);
+        return this;
+    }
+
+    /** Copies all registrations from {@code other} into this registry. */
+    public NvAndroidComponentRegistry registerAll(NvAndroidComponentRegistry other) {
+        if (other != null) slots.registerAll(other.slots);
+        return this;
+    }
+
+    public boolean isEmpty() { return slots.isEmpty(); }
+    public int size() { return slots.size(); }
+
+    boolean bind(SceneReader scene) {
+        if (!slots.bind(scene)) return false;
+        hasPaint = hasNativeView = hasNativeTypoWatcher = false;
+        for (int k = 0; k < slots.activeCount(); k++) {
+            final NvAndroidComponent comp = slots.atSlot(slots.activeSlot(k));
+            if (comp instanceof NvAndroidPaintComponent) hasPaint = true;
+            if (comp instanceof NvAndroidNativeViewComponent) {
+                hasNativeView = true;
+                if (((NvAndroidNativeViewComponent) comp).watchesTypography()) hasNativeTypoWatcher = true;
+            }
+        }
+        return true;
+    }
+
+    int resolveSlot(SceneReader scene, int index) { return slots.resolveSlot(scene, index); }
+    NvAndroidComponent componentAtSlot(int slot) { return slots.atSlot(slot); }
+    int activeCount() { return slots.activeCount(); }
+    int activeSlot(int k) { return slots.activeSlot(k); }
+    boolean hasActiveComponents() { return slots.activeCount() > 0; }
+    boolean hasNativeTypoWatcher() { return hasNativeTypoWatcher; }
+
+    /** Drives table-major {@link NvAndroidPaintComponent#prepareBatch} for every active paint table. */
+    void preparePaintBatches(SceneReader scene, FrameHost host, float density, boolean fullSync, IntConsumer invalidateNode) {
+        if (!hasPaint) return;
+        for (int k = 0; k < slots.activeCount(); k++) {
+            final int slot = slots.activeSlot(k);
+            final NvAndroidComponent comp = slots.atSlot(slot);
+            if (!(comp instanceof NvAndroidPaintComponent)) continue;
+            final TableReader table = scene.tableAtSlot(slot);
+            if (table != null) ((NvAndroidPaintComponent) comp).prepareBatch(scene, table, host, density, fullSync, invalidateNode);
+        }
+    }
+
+    /** Notifies active native-view components of in-place resource updates during a delta frame. */
+    void notifyDirtyResources(SceneReader scene, FrameHost host, float density) {
+        final int count = scene.dirtyResourceCount();
+        if (!hasNativeView || count == 0 || slots.activeCount() == 0) return;
+        for (int k = 0; k < slots.activeCount(); k++) {
+            final int slot = slots.activeSlot(k);
+            final NvAndroidComponent comp = slots.atSlot(slot);
+            if (!(comp instanceof NvAndroidNativeViewComponent)) continue;
+            final TableReader table = scene.tableAtSlot(slot);
+            if (table == null) continue;
+            final NvAndroidNativeViewComponent nv = (NvAndroidNativeViewComponent) comp;
+            for (int r = 0; r < count; r++) {
+                nv.onDirtyResource(scene.dirtyResource(r), scene, table, host, density);
+            }
+        }
+    }
+
+    /** Notifies active native-view components when frame reconciliation starts or ends (zero-alloc). */
+    void notifyReconcile(boolean start) {
+        if (!hasNativeView) return;
+        for (int k = 0; k < slots.activeCount(); k++) {
+            final NvAndroidComponent comp = slots.atSlot(slots.activeSlot(k));
+            if (!(comp instanceof NvAndroidNativeViewComponent)) continue;
+            final NvAndroidNativeViewComponent nv = (NvAndroidNativeViewComponent) comp;
+            if (start) nv.onReconcileStart(); else nv.onReconcileEnd();
+        }
+    }
+
+    /** Clears per-node state in every registered component (epoch reset / renderer teardown). */
+    void clearComponents() {
+        for (NvAndroidComponent comp : slots.values()) comp.clear();
+    }
+}

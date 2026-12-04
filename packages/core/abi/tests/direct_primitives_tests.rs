@@ -1,4 +1,4 @@
-//! Edge-case tests for the shared Direct-FFI runtime primitives lifted into `nve_abi::sink`:
+//! Edge-case tests for the shared Direct-FFI runtime primitives lifted into `nativeview_abi::sink`:
 //! - `DirectHostOps` + `DirectClientCore` (`Static` & `Env` routing, rollback, zero-sized `()`)
 //! - `BoxedAsyncHost` / `run_boxed_sync_op` / `run_boxed_async_op` / `run_boxed_cancel`
 //! - `DirectBatchBuf` + `DirectBatchIter` + `BatchOpDecode` (limits, gen, panic attribution)
@@ -10,19 +10,19 @@ use core::mem::{size_of, size_of_val};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::codec::{
-    ByteReader, ByteSink, ByteTransport, CodecError, NveDecode, NveEncode, TransportDoneFn,
+use nativeview_abi::codec::{
+    ByteReader, ByteSink, ByteTransport, CodecError, NvDecode, NvEncode, TransportDoneFn,
     TransportError,
 };
-use nve_abi::{
+use nativeview_abi::{
     decode_event, decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, drop_boxed_async_ctx,
     emit_event, into_boxed_async_ctx, read_validated_wire_slice, run_boxed_async_op,
     run_boxed_async_sync_op, run_boxed_cancel, run_wire_to_direct, send_async_wire,
     validate_wire_exact, BatchError, BatchOpDecode, DirectAsyncRoute, DirectBatchBuf,
     DirectBatchIter, DirectClientCore, DirectEvent, DirectHostOps, HostServiceId, InterfaceId,
-    LocalAsyncTable, NveCodec, NveDirectCancelFn, NveDirectEventSink,
-    NveDirectHostEnv, NveModStatus, SurfaceId, SurfaceToken, WireClientCore,
-    NVE_DIRECT_ABI_VERSION,
+    LocalAsyncTable, NvCodec, NvDirectCancelFn, NvDirectEventSink,
+    NvDirectHostEnv, NvModStatus, SurfaceId, SurfaceToken, WireClientCore,
+    NV_DIRECT_ABI_VERSION,
 };
 
 const TEST_SVC: HostServiceId = HostServiceId(0x00AA_BB01);
@@ -57,7 +57,7 @@ unsafe impl DirectHostOps for SyncOps {
 fn direct_client_core_sync_route_is_zero_sized_and_validates_header() {
     assert_eq!(size_of::<()>(), 0);
     let ops = SyncOps {
-        abi_version: NVE_DIRECT_ABI_VERSION,
+        abi_version: NV_DIRECT_ABI_VERSION,
         struct_size: size_of::<SyncOps>() as u32,
         interface_id: InterfaceId(TEST_SVC.0),
         reserved: 0,
@@ -101,14 +101,14 @@ fn boxed_async_host_handles_pending_cancel_and_active_cancel_and_panic() {
     // SAFETY: Null pointer is explicitly handled by `run_boxed_async_sync_op`.
     let rc_null =
         unsafe { run_boxed_async_sync_op::<MockAsyncBackend>(core::ptr::null_mut(), |_| 0) };
-    assert_eq!(rc_null, NveModStatus::NullHandle.as_i32());
+    assert_eq!(rc_null, NvModStatus::NullHandle.as_i32());
 
     // Panic inside sync op is caught and returns InternalError
     // SAFETY: `ctx` came from `into_boxed_async_ctx`.
     let rc_panic = unsafe {
         run_boxed_async_sync_op::<MockAsyncBackend>(ctx, |_| panic!("sync boom"))
     };
-    assert_eq!(rc_panic, NveModStatus::InternalError.as_i32());
+    assert_eq!(rc_panic, NvModStatus::InternalError.as_i32());
 
     // Async op: active cancel forwards backend id `77`
     let done_count = Arc::new(AtomicUsize::new(0));
@@ -140,7 +140,7 @@ fn boxed_async_host_handles_pending_cancel_and_active_cancel_and_panic() {
             |b, bid| b.cancelled.lock().unwrap().push(bid),
         )
     };
-    assert_eq!(rc, NveModStatus::Ok.as_i32());
+    assert_eq!(rc, NvModStatus::Ok.as_i32());
 
     // SAFETY: `ctx` is live.
     unsafe {
@@ -196,7 +196,7 @@ fn direct_batch_buf_and_iter_roundtrip_and_reject_trailing_bytes() {
     let mut seen = Vec::new();
     DirectBatchIter::<TestOp<'_>, TEST_HASH>::parse(&bytes)
         .expect("parse")
-        .try_for_each_exact::<NveModStatus, _>(|idx, op| {
+        .try_for_each_exact::<NvModStatus, _>(|idx, op| {
             seen.push((idx, format!("{op:?}")));
             Ok(())
         })
@@ -210,17 +210,17 @@ fn direct_batch_buf_and_iter_roundtrip_and_reject_trailing_bytes() {
     bad.push(0xFF);
     let err = DirectBatchIter::<TestOp<'_>, TEST_HASH>::parse(&bad)
         .expect("header valid")
-        .try_for_each_exact::<NveModStatus, _>(|_, _| Ok(()))
+        .try_for_each_exact::<NvModStatus, _>(|_, _| Ok(()))
         .unwrap_err();
-    assert_eq!(err, BatchError::protocol(NveModStatus::Codec));
+    assert_eq!(err, BatchError::protocol(NvModStatus::Codec));
 
     buf.reset();
     assert!(buf.is_empty());
     assert_ne!(buf.batch_gen(), g1);
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "nve_abi::codec")]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "nativeview_abi::codec")]
 struct NestedCfg {
     name: String,
     count: u32,
@@ -233,7 +233,7 @@ fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
         count: 3,
     };
     let encoded = {
-        let mut w = nve_abi::codec::ByteWriter::new();
+        let mut w = nativeview_abi::codec::ByteWriter::new();
         w.put_u32(7).unwrap();
         cfg.encode(&mut w).unwrap();
         w.into_bytes()
@@ -264,7 +264,7 @@ fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
         reserved: u32,
         schema_hash: u64,
         host_ctx: *mut c_void,
-        cancel: Option<NveDirectCancelFn>,
+        cancel: Option<NvDirectCancelFn>,
     }
     // SAFETY: Test table holds valid C pointers.
     unsafe impl Send for CancelOps {}
@@ -277,7 +277,7 @@ fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
         fn host_ctx(&self) -> *mut c_void {
             self.host_ctx
         }
-        fn cancel_fn(&self) -> Option<NveDirectCancelFn> {
+        fn cancel_fn(&self) -> Option<NvDirectCancelFn> {
             self.cancel
         }
     }
@@ -288,7 +288,7 @@ fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
     unsafe extern "C" fn noop_done(_: *mut c_void, _: u64, _: i32, _: *const u8, _: usize) {}
 
     let ops = CancelOps {
-        abi_version: NVE_DIRECT_ABI_VERSION,
+        abi_version: NV_DIRECT_ABI_VERSION,
         struct_size: size_of::<CancelOps>() as u32,
         interface_id: InterfaceId(TEST_SVC.0),
         reserved: 0,
@@ -311,12 +311,12 @@ fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
             |_, _, _, _, _, _, _, _| panic!("cancel must not reach dispatch"),
         )
     };
-    assert_eq!(rc, NveModStatus::Ok.as_i32());
+    assert_eq!(rc, NvModStatus::Ok.as_i32());
     assert_eq!(cancel_seen.load(Ordering::SeqCst), 555);
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "nve_abi::codec")]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "nativeview_abi::codec")]
 struct SampleEvent {
     id: u32,
     ok: bool,
@@ -342,25 +342,25 @@ fn direct_event_emits_and_decodes_with_exact_metadata() {
         len: usize,
     ) -> i32 {
         // SAFETY: Test passes live `&Mutex<Vec<_>>` and valid `(ptr, len)`.
-        let bytes = unsafe { nve_abi::sink_bytes(ptr, len) }.unwrap().to_vec();
+        let bytes = unsafe { nativeview_abi::sink_bytes(ptr, len) }.unwrap().to_vec();
         assert_eq!(service_id, TEST_SVC);
         // SAFETY: Valid test context.
         unsafe { &*ctx.cast::<Mutex<Vec<(u32, u32, Vec<u8>)>>>() }
             .lock()
             .unwrap()
             .push((event_id, flags, bytes));
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&captured as *const Mutex<_>).cast_mut().cast(),
         emit_fn: Some(capture),
     };
     let ev = SampleEvent { id: 123, ok: true };
-    assert_eq!(emit_event(sink, SurfaceToken::NULL, &ev), NveModStatus::Ok);
+    assert_eq!(emit_event(sink, SurfaceToken::NULL, &ev), NvModStatus::Ok);
     let rows = captured.lock().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, 3);
-    assert_eq!(rows[0].1, nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED);
+    assert_eq!(rows[0].1, nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED);
     assert_eq!(rows[0].2.len(), 5);
     assert_eq!(decode_event::<SampleEvent>(&rows[0].2).unwrap(), ev);
 }
@@ -393,11 +393,11 @@ impl ByteTransport for EchoTransport {
 fn wire_client_core_sync_and_async_roundtrip() {
     let client: WireClientCore<EchoTransport, 0x99> = WireClientCore::new(EchoTransport);
     let val: u32 = client
-        .call_sync_fixed::<4, _, NveModStatus>(
+        .call_sync_fixed::<4, _, NvModStatus>(
             1,
             |w| 42u32.encode(w),
-            nve_abi::wire_decode_exact::<u32>,
-            NveModStatus::from,
+            nativeview_abi::wire_decode_exact::<u32>,
+            NvModStatus::from,
         )
         .unwrap();
     assert_eq!(val, 42);
@@ -407,36 +407,36 @@ fn wire_client_core_sync_and_async_roundtrip() {
     client.call_async_bytes(
         2,
         b"ping",
-        Box::new(move |res: Result<String, NveModStatus>| {
+        Box::new(move |res: Result<String, NvModStatus>| {
             assert_eq!(res.unwrap(), "ping");
             got_c.store(true, Ordering::SeqCst);
         }),
-        nve_abi::wire_decode_raw_str,
-        NveModStatus::from,
+        nativeview_abi::wire_decode_raw_str,
+        NvModStatus::from,
     );
     assert!(got.load(Ordering::SeqCst));
 
     // Verify DirectClientCore::from_env returns None on empty env without crashing
     let local = Arc::new(LocalAsyncTable::new());
-    // SAFETY: `NveDirectHostEnv::EMPTY` is a valid empty env descriptor.
-    assert!(unsafe { DirectClientCore::<SyncOps, DirectAsyncRoute>::from_env(NveDirectHostEnv::EMPTY, local) }.is_none());
+    // SAFETY: `NvDirectHostEnv::EMPTY` is a valid empty env descriptor.
+    assert!(unsafe { DirectClientCore::<SyncOps, DirectAsyncRoute>::from_env(NvDirectHostEnv::EMPTY, local) }.is_none());
 }
 
 #[test]
 fn decode_async_string_err_surfaces_corrupt_slice_even_when_status_negative() {
-    let res: Result<u32, String> = nve_abi::decode_async_string_err_payload(
-        NveModStatus::NotFound.as_i32(),
-        Err(nve_abi::BytesSinkError::CorruptSlice { len: 4 }),
+    let res: Result<u32, String> = nativeview_abi::decode_async_string_err_payload(
+        NvModStatus::NotFound.as_i32(),
+        Err(nativeview_abi::BytesSinkError::CorruptSlice { len: 4 }),
         |_| Ok(1),
     );
-    assert_eq!(res.unwrap_err(), NveModStatus::Codec.label());
+    assert_eq!(res.unwrap_err(), NvModStatus::Codec.label());
 
-    let opt_res: Result<Option<u32>, String> = nve_abi::decode_async_opt_string_err_payload(
-        NveModStatus::PermissionDenied.as_i32(),
-        Err(nve_abi::BytesSinkError::CorruptSlice { len: 4 }),
+    let opt_res: Result<Option<u32>, String> = nativeview_abi::decode_async_opt_string_err_payload(
+        NvModStatus::PermissionDenied.as_i32(),
+        Err(nativeview_abi::BytesSinkError::CorruptSlice { len: 4 }),
         |_| Ok(1),
     );
-    assert_eq!(opt_res.unwrap_err(), NveModStatus::Codec.label());
+    assert_eq!(opt_res.unwrap_err(), NvModStatus::Codec.label());
 }
 
 #[test]
@@ -448,7 +448,7 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
         panic_on_cancel: AtomicBool,
     }
 
-    let ctx = nve_abi::into_boxed_async_ctx(Arc::new(RaceBackend {
+    let ctx = nativeview_abi::into_boxed_async_ctx(Arc::new(RaceBackend {
         cancel_calls: AtomicUsize::new(0),
         panic_on_cancel: AtomicBool::new(true),
     }));
@@ -466,7 +466,7 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
     // so `rc < 0 => on_done never fires` is never violated.
     // SAFETY: `ctx` was returned by `into_boxed_async_ctx::<RaceBackend>`.
     let rc = unsafe {
-        nve_abi::run_boxed_async_op::<RaceBackend, (), ()>(
+        nativeview_abi::run_boxed_async_op::<RaceBackend, (), ()>(
             ctx,
             101,
             Some(noop_done),
@@ -474,7 +474,7 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
             || Ok(()),
             |_b, (), _cb| {
                 // Simulate concurrent cancel arriving while slot is still `Pending`.
-                nve_abi::run_boxed_cancel::<RaceBackend>(ctx, 101, |_, _| {});
+                nativeview_abi::run_boxed_cancel::<RaceBackend>(ctx, 101, |_, _| {});
                 Some(555)
             },
             |_sender, ()| {},
@@ -487,14 +487,14 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
             },
         )
     };
-    assert_eq!(rc, NveModStatus::Ok.as_i32());
+    assert_eq!(rc, NvModStatus::Ok.as_i32());
 
     // 2. Duplicate in-flight request_id is rejected with InvalidArg.
     type UnitCb = Box<dyn FnOnce(()) + Send>;
     let saved_cb: std::sync::Mutex<Option<UnitCb>> = std::sync::Mutex::new(None);
     // SAFETY: `ctx` is live.
     let rc1 = unsafe {
-        nve_abi::run_boxed_async_op::<RaceBackend, (), ()>(
+        nativeview_abi::run_boxed_async_op::<RaceBackend, (), ()>(
             ctx,
             202,
             Some(noop_done),
@@ -508,11 +508,11 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
             |_, _| {},
         )
     };
-    assert_eq!(rc1, NveModStatus::Ok.as_i32());
+    assert_eq!(rc1, NvModStatus::Ok.as_i32());
 
     // SAFETY: `ctx` is live.
     let rc_dup = unsafe {
-        nve_abi::run_boxed_async_op::<RaceBackend, (), ()>(
+        nativeview_abi::run_boxed_async_op::<RaceBackend, (), ()>(
             ctx,
             202,
             Some(noop_done),
@@ -523,18 +523,18 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
             |_, _| {},
         )
     };
-    assert_eq!(rc_dup, NveModStatus::InvalidArg.as_i32());
+    assert_eq!(rc_dup, NvModStatus::InvalidArg.as_i32());
 
     drop(saved_cb.lock().unwrap().take());
     // SAFETY: `ctx` is dropped exactly once after all callbacks have finished.
-    unsafe { nve_abi::drop_boxed_async_ctx::<RaceBackend>(ctx) };
+    unsafe { nativeview_abi::drop_boxed_async_ctx::<RaceBackend>(ctx) };
 }
 
 #[test]
 fn read_validated_wire_slice_slices_exact_encoded_bytes() {
     let encoded = "hello".to_owned().encode_to_vec().unwrap();
     let mut r = ByteReader::new(&encoded);
-    let slice = nve_abi::read_validated_wire_slice::<String>(&mut r).unwrap();
+    let slice = nativeview_abi::read_validated_wire_slice::<String>(&mut r).unwrap();
     assert_eq!(slice, encoded.as_slice());
 }
 
@@ -555,7 +555,7 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
     let mut failed_op = 0u32;
     // SAFETY: Null pointer is explicitly guarded by `run_boxed_sync_batch_op`.
     let sync_null_rc = unsafe {
-        nve_abi::run_boxed_sync_batch_op::<u32>(
+        nativeview_abi::run_boxed_sync_batch_op::<u32>(
             core::ptr::null_mut(),
             core::ptr::null(),
             0,
@@ -565,13 +565,13 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             |_, _| panic!("null sync ctx must not run"),
         )
     };
-    assert_eq!(sync_null_rc, NveModStatus::NullHandle.as_i32());
-    assert_eq!(failed_op, nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX);
+    assert_eq!(sync_null_rc, NvModStatus::NullHandle.as_i32());
+    assert_eq!(failed_op, nativeview_abi::NV_DIRECT_BATCH_NO_OP_INDEX);
 
     failed_op = 0;
     // SAFETY: Null pointer is explicitly guarded by `run_boxed_async_batch_op`.
     let async_null_rc = unsafe {
-        nve_abi::run_boxed_async_batch_op::<u32>(
+        nativeview_abi::run_boxed_async_batch_op::<u32>(
             core::ptr::null_mut(),
             core::ptr::null(),
             0,
@@ -581,19 +581,19 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             |_, _| panic!("null async ctx must not run"),
         )
     };
-    assert_eq!(async_null_rc, NveModStatus::NullHandle.as_i32());
-    assert_eq!(failed_op, nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX);
+    assert_eq!(async_null_rc, NvModStatus::NullHandle.as_i32());
+    assert_eq!(failed_op, nativeview_abi::NV_DIRECT_BATCH_NO_OP_INDEX);
 
     // (b) Dropping the outer `sync_ctx` / `async_ctx` *inside* the closure `f` must remain sound
     // because `run_boxed_*_batch_op` clones the `Arc` before entering `f`.
     let sync_dropped = Arc::new(AtomicBool::new(false));
-    let sync_ctx = nve_abi::into_boxed_sync_ctx(Arc::new(DropTrack {
+    let sync_ctx = nativeview_abi::into_boxed_sync_ctx(Arc::new(DropTrack {
         value: 41,
         dropped: Arc::clone(&sync_dropped),
     }));
     // SAFETY: `sync_ctx` came from `into_boxed_sync_ctx::<DropTrack>` and is dropped once inside `f`.
     let ok_rc = unsafe {
-        nve_abi::run_boxed_sync_batch_op::<DropTrack>(
+        nativeview_abi::run_boxed_sync_batch_op::<DropTrack>(
             sync_ctx,
             b"abc".as_ptr(),
             3,
@@ -604,30 +604,30 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
                 assert_eq!(cmds, b"abc");
                 assert!(!sync_dropped.load(Ordering::SeqCst));
                 // Free the outer `Box<Arc<DropTrack>>` while `b` is still borrowed.
-                nve_abi::drop_boxed_arc::<DropTrack>(sync_ctx);
+                nativeview_abi::drop_boxed_arc::<DropTrack>(sync_ctx);
                 assert!(
                     !sync_dropped.load(Ordering::SeqCst),
                     "cloned Arc must keep sync backend alive across closure execution"
                 );
                 assert_eq!(b.value, 41);
-                NveModStatus::Ok.as_i32()
+                NvModStatus::Ok.as_i32()
             },
         )
     };
-    assert_eq!(ok_rc, NveModStatus::Ok.as_i32());
+    assert_eq!(ok_rc, NvModStatus::Ok.as_i32());
     assert!(
         sync_dropped.load(Ordering::SeqCst),
         "sync backend must drop once `run_boxed_sync_batch_op` exits"
     );
 
     let async_dropped = Arc::new(AtomicBool::new(false));
-    let async_ctx = nve_abi::into_boxed_async_ctx(Arc::new(DropTrack {
+    let async_ctx = nativeview_abi::into_boxed_async_ctx(Arc::new(DropTrack {
         value: 99,
         dropped: Arc::clone(&async_dropped),
     }));
     // SAFETY: `async_ctx` came from `into_boxed_async_ctx::<DropTrack>` and is dropped once inside `f`.
     let async_rc = unsafe {
-        nve_abi::run_boxed_async_batch_op::<DropTrack>(
+        nativeview_abi::run_boxed_async_batch_op::<DropTrack>(
             async_ctx,
             b"xy".as_ptr(),
             2,
@@ -638,28 +638,28 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
                 assert_eq!(cmds, b"xy");
                 assert!(!async_dropped.load(Ordering::SeqCst));
                 // Free the outer `Box<Arc<BoxedAsyncHost<DropTrack>>>` while `b` is still borrowed.
-                nve_abi::drop_boxed_async_ctx::<DropTrack>(async_ctx);
+                nativeview_abi::drop_boxed_async_ctx::<DropTrack>(async_ctx);
                 assert!(
                     !async_dropped.load(Ordering::SeqCst),
                     "cloned Arc must keep async backend alive across closure execution"
                 );
                 assert_eq!(b.value, 99);
-                NveModStatus::Ok.as_i32()
+                NvModStatus::Ok.as_i32()
             },
         )
     };
-    assert_eq!(async_rc, NveModStatus::Ok.as_i32());
+    assert_eq!(async_rc, NvModStatus::Ok.as_i32());
     assert!(
         async_dropped.load(Ordering::SeqCst),
         "async backend must drop once `run_boxed_async_batch_op` exits"
     );
 
     // (c) `catch_unwind` isolation on panicking sync & async batch closures, preserving op index.
-    let sync_panic_ctx = nve_abi::into_boxed_sync_ctx(Arc::new(7u32));
+    let sync_panic_ctx = nativeview_abi::into_boxed_sync_ctx(Arc::new(7u32));
     failed_op = 0;
     // SAFETY: `sync_panic_ctx` came from `into_boxed_sync_ctx::<u32>`.
     let sync_panic_rc = unsafe {
-        nve_abi::run_boxed_sync_batch_op::<u32>(
+        nativeview_abi::run_boxed_sync_batch_op::<u32>(
             sync_panic_ctx,
             b"p".as_ptr(),
             1,
@@ -667,21 +667,21 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             false,
             None,
             |_, _| {
-                nve_abi::set_current_batch_op(3);
+                nativeview_abi::set_current_batch_op(3);
                 panic!("sync batch boom");
             },
         )
     };
-    assert_eq!(sync_panic_rc, NveModStatus::InternalError.as_i32());
+    assert_eq!(sync_panic_rc, NvModStatus::InternalError.as_i32());
     assert_eq!(failed_op, 3);
     // SAFETY: `sync_panic_ctx` is dropped once after the call.
-    unsafe { nve_abi::drop_boxed_arc::<u32>(sync_panic_ctx) };
+    unsafe { nativeview_abi::drop_boxed_arc::<u32>(sync_panic_ctx) };
 
-    let async_panic_ctx = nve_abi::into_boxed_async_ctx(Arc::new(8u32));
+    let async_panic_ctx = nativeview_abi::into_boxed_async_ctx(Arc::new(8u32));
     failed_op = 0;
     // SAFETY: `async_panic_ctx` came from `into_boxed_async_ctx::<u32>`.
     let async_panic_rc = unsafe {
-        nve_abi::run_boxed_async_batch_op::<u32>(
+        nativeview_abi::run_boxed_async_batch_op::<u32>(
             async_panic_ctx,
             b"q".as_ptr(),
             1,
@@ -689,13 +689,13 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             false,
             None,
             |_, _| {
-                nve_abi::set_current_batch_op(5);
+                nativeview_abi::set_current_batch_op(5);
                 panic!("async batch boom");
             },
         )
     };
-    assert_eq!(async_panic_rc, NveModStatus::InternalError.as_i32());
+    assert_eq!(async_panic_rc, NvModStatus::InternalError.as_i32());
     assert_eq!(failed_op, 5);
     // SAFETY: `async_panic_ctx` is dropped once after the call.
-    unsafe { nve_abi::drop_boxed_async_ctx::<u32>(async_panic_ctx) };
+    unsafe { nativeview_abi::drop_boxed_async_ctx::<u32>(async_panic_ctx) };
 }

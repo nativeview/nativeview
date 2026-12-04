@@ -1,5 +1,5 @@
 //! Zero-allocation coalescing latch for canonical `SERVICE_WINDOW` inset push events
-//! (`NVE_EVENT_WINDOW_KEYBOARD_INSETS`, `NVE_EVENT_WINDOW_SAFE_AREA_INSETS`).
+//! (`NV_EVENT_WINDOW_KEYBOARD_INSETS`, `NV_EVENT_WINDOW_SAFE_AREA_INSETS`).
 //!
 //! Intercepts inset pushes BEFORE `CompletionSink` (zero heap allocations, bit-identical dedup,
 //! latest-wins coalescing under 120 Hz keyboard drags) and re-arms dirty flags whenever a new
@@ -9,13 +9,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use nve_abi::{
-    NveHostEventBatchBuilder, NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
-    NVE_WINDOW_KEYBOARD_INSETS_BYTES, NVE_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+use nativeview_abi::{
+    NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
-const KEYBOARD_LEN: usize = NVE_WINDOW_KEYBOARD_INSETS_BYTES as usize;
-const SAFE_AREA_LEN: usize = NVE_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
+const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
+const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
 
 /// Result of attempting to intercept a host push event in [`WindowInsetsLatch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl WindowInsetsLatch {
             return LatchIntercept::PassThrough;
         }
         match event_id {
-            NVE_EVENT_WINDOW_KEYBOARD_INSETS => {
+            NV_EVENT_WINDOW_KEYBOARD_INSETS => {
                 let Ok(bytes) = <[u8; KEYBOARD_LEN]>::try_from(payload) else {
                     return LatchIntercept::IgnoredInvalid;
                 };
@@ -82,7 +82,7 @@ impl WindowInsetsLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
-            NVE_EVENT_WINDOW_SAFE_AREA_INSETS => {
+            NV_EVENT_WINDOW_SAFE_AREA_INSETS => {
                 let Ok(bytes) = <[u8; SAFE_AREA_LEN]>::try_from(payload) else {
                     return LatchIntercept::IgnoredInvalid;
                 };
@@ -119,7 +119,7 @@ impl WindowInsetsLatch {
     }
 
     /// Writes any dirty latched inset records directly into `builder` with zero heap allocations.
-    pub(crate) fn drain_into(&self, builder: &mut NveHostEventBatchBuilder) -> usize {
+    pub(crate) fn drain_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
         if !self.has_dirty.load(Ordering::Acquire) {
             return 0;
         }
@@ -143,14 +143,14 @@ impl WindowInsetsLatch {
         let mut written = 0usize;
         if let Some(bytes) = sa
             && builder
-                .push_push(SERVICE_WINDOW, NVE_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes)
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes)
                 .is_ok()
         {
             written += 1;
         }
         if let Some(bytes) = kb
             && builder
-                .push_push(SERVICE_WINDOW, NVE_EVENT_WINDOW_KEYBOARD_INSETS, &bytes)
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &bytes)
                 .is_ok()
         {
             written += 1;

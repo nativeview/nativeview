@@ -1,30 +1,30 @@
-//! Sans-I/O `NveWireFrame` v2 client state machine shared by `hosts/web-shell` (WASM),
-//! `nve-wire` C ABI, and protocol tests.
+//! Sans-I/O `NvWireFrame` v2 client state machine shared by `hosts/web-shell` (WASM),
+//! `nativeview-wire` C ABI, and protocol tests.
 
 use std::collections::VecDeque;
 
 use crate::frame::{
-    encode_wire_frame_into_slice, encode_wire_frame_into_vec, NveWireChannel, NveWireError,
-    NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
-    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_XXH64,
+    encode_wire_frame_into_slice, encode_wire_frame_into_vec, NvWireChannel, NvWireError,
+    NvWireFrame, NvWireFrameRef, NvWireHeader, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_DATAGRAM, NV_WIRE_FLAG_XXH64,
 };
 use crate::handshake::{
-    NveWireHello, NveWireHelloAck, NveWireRejectReason, DEFAULT_WIRE_SCHEMA_VERSION,
+    NvWireHello, NvWireHelloAck, NvWireRejectReason, DEFAULT_WIRE_SCHEMA_VERSION,
 };
 
-/// Lifecycle state of a sans-I/O `NveWireClientSession`.
+/// Lifecycle state of a sans-I/O `NvWireClientSession`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NveWireClientState {
+pub enum NvWireClientState {
     Disconnected,
     Connecting,
     Connected { session_id: u32 },
-    Rejected { reason: NveWireRejectReason, detail: String },
+    Rejected { reason: NvWireRejectReason, detail: String },
     Closed,
 }
 
-/// Telemetry counters tracked by [`NveWireClientSession`].
+/// Telemetry counters tracked by [`NvWireClientSession`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NveWireMetrics {
+pub struct NvWireMetrics {
     pub session_id: u32,
     pub frames_received: u64,
     pub keyframes_received: u64,
@@ -38,12 +38,12 @@ pub struct NveWireMetrics {
     pub last_sequence: u32,
 }
 
-/// Decoded event parameterized over payload ownership (`Vec<u8>` for [`NveWireIngestOutcome`],
-/// `&'a [u8]` for zero-copy [`NveWireIngestRef`]).
+/// Decoded event parameterized over payload ownership (`Vec<u8>` for [`NvWireIngestOutcome`],
+/// `&'a [u8]` for zero-copy [`NvWireIngestRef`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NveWireIngestEvent<P> {
+pub enum NvWireIngestEvent<P> {
     Connected { session_id: u32, server_capabilities: u32 },
-    Rejected { reason: NveWireRejectReason, detail: String },
+    Rejected { reason: NvWireRejectReason, detail: String },
     SceneKeyframe(P),
     CommandDelta(P),
     CrdtDelta(P),
@@ -58,34 +58,34 @@ pub enum NveWireIngestEvent<P> {
     Bye,
 }
 
-/// Owned event returned from [`NveWireClientSession::ingest_frame_bytes`].
-pub type NveWireIngestOutcome = NveWireIngestEvent<Vec<u8>>;
+/// Owned event returned from [`NvWireClientSession::ingest_frame_bytes`].
+pub type NvWireIngestOutcome = NvWireIngestEvent<Vec<u8>>;
 
-/// Zero-copy borrowed event returned from [`NveWireClientSession::ingest_frame_ref`].
-pub type NveWireIngestRef<'a> = NveWireIngestEvent<&'a [u8]>;
+/// Zero-copy borrowed event returned from [`NvWireClientSession::ingest_frame_ref`].
+pub type NvWireIngestRef<'a> = NvWireIngestEvent<&'a [u8]>;
 
-/// Sans-I/O client state machine for `NveWireFrame` v2 sessions.
+/// Sans-I/O client state machine for `NvWireFrame` v2 sessions.
 #[derive(Debug)]
-pub struct NveWireClientSession {
+pub struct NvWireClientSession {
     bearer_token: String,
     client_name: String,
     schema_version: u16,
     max_frame_bytes: usize,
-    state: NveWireClientState,
-    metrics: NveWireMetrics,
+    state: NvWireClientState,
+    metrics: NvWireMetrics,
     next_sequence: u32,
     outbound: VecDeque<Vec<u8>>,
 }
 
-impl NveWireClientSession {
+impl NvWireClientSession {
     pub fn new(bearer_token: impl Into<String>, client_name: impl Into<String>) -> Self {
         Self {
             bearer_token: bearer_token.into(),
             client_name: client_name.into(),
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
-            state: NveWireClientState::Disconnected,
-            metrics: NveWireMetrics::default(),
+            state: NvWireClientState::Disconnected,
+            metrics: NvWireMetrics::default(),
             next_sequence: 1,
             outbound: VecDeque::new(),
         }
@@ -97,25 +97,25 @@ impl NveWireClientSession {
     }
 
     #[inline]
-    pub fn state(&self) -> &NveWireClientState {
+    pub fn state(&self) -> &NvWireClientState {
         &self.state
     }
 
     #[inline]
     pub fn is_connected(&self) -> bool {
-        matches!(self.state, NveWireClientState::Connected { .. })
+        matches!(self.state, NvWireClientState::Connected { .. })
     }
 
     #[inline]
     pub fn session_id(&self) -> Option<u32> {
         match self.state {
-            NveWireClientState::Connected { session_id } => Some(session_id),
+            NvWireClientState::Connected { session_id } => Some(session_id),
             _ => None,
         }
     }
 
     #[inline]
-    pub fn metrics(&self) -> NveWireMetrics {
+    pub fn metrics(&self) -> NvWireMetrics {
         self.metrics
     }
 
@@ -127,7 +127,7 @@ impl NveWireClientSession {
     /// Resets transient connection state (`Disconnected`, clears pending outbound control queue)
     /// while preserving credentials, limits, and cumulative metrics for reconnects.
     pub fn reset_for_reconnect(&mut self) {
-        self.state = NveWireClientState::Disconnected;
+        self.state = NvWireClientState::Disconnected;
         self.outbound.clear();
     }
 
@@ -139,22 +139,22 @@ impl NveWireClientSession {
 
     fn build_header(
         &mut self,
-        channel: NveWireChannel,
-        kind: NveWireKind,
+        channel: NvWireChannel,
+        kind: NvWireKind,
         flags: u8,
         payload_len: usize,
-    ) -> Result<NveWireHeader, NveWireError> {
-        let len_u32 = u32::try_from(payload_len).map_err(|_| NveWireError::FrameTooLarge {
+    ) -> Result<NvWireHeader, NvWireError> {
+        let len_u32 = u32::try_from(payload_len).map_err(|_| NvWireError::FrameTooLarge {
             len: payload_len,
             max: MAX_WIRE_FRAME_BYTES,
         })?;
         if payload_len > MAX_WIRE_FRAME_BYTES {
-            return Err(NveWireError::FrameTooLarge {
+            return Err(NvWireError::FrameTooLarge {
                 len: payload_len,
                 max: MAX_WIRE_FRAME_BYTES,
             });
         }
-        Ok(NveWireHeader {
+        Ok(NvWireHeader {
             channel,
             kind,
             flags,
@@ -164,22 +164,22 @@ impl NveWireClientSession {
     }
 
     /// Builds and enqueues the initial Bearer-token `Hello` frame.
-    pub fn build_hello(&mut self) -> Result<Vec<u8>, NveWireError> {
-        self.state = NveWireClientState::Connecting;
-        let mut hello = NveWireHello::new(self.bearer_token.clone(), self.client_name.clone());
+    pub fn build_hello(&mut self) -> Result<Vec<u8>, NvWireError> {
+        self.state = NvWireClientState::Connecting;
+        let mut hello = NvWireHello::new(self.bearer_token.clone(), self.client_name.clone());
         hello.schema_version = self.schema_version;
         let payload = hello.encode()?;
         let seq = self.alloc_seq();
-        let bytes = NveWireFrame::new(NveWireKind::Hello, seq, payload).encode()?;
+        let bytes = NvWireFrame::new(NvWireKind::Hello, seq, payload).encode()?;
         self.metrics.wire_bytes_tx += bytes.len() as u64;
         Ok(bytes)
     }
 
     /// Encodes one upstream `EventBatch` (`EventRing` bytes) frame.
-    pub fn encode_event_batch(&mut self, event_ring_bytes: &[u8]) -> Result<Vec<u8>, NveWireError> {
+    pub fn encode_event_batch(&mut self, event_ring_bytes: &[u8]) -> Result<Vec<u8>, NvWireError> {
         let seq = self.alloc_seq();
-        let bytes = NveWireFrame::new(NveWireKind::EventBatch, seq, event_ring_bytes.to_vec())
-            .with_channel(NveWireChannel::InputEvents)
+        let bytes = NvWireFrame::new(NvWireKind::EventBatch, seq, event_ring_bytes.to_vec())
+            .with_channel(NvWireChannel::InputEvents)
             .encode()?;
         self.metrics.events_sent += 1;
         self.metrics.wire_bytes_tx += bytes.len() as u64;
@@ -191,7 +191,7 @@ impl NveWireClientSession {
         &mut self,
         sync_payload: &[u8],
         with_xxh64: bool,
-    ) -> Result<Vec<u8>, NveWireError> {
+    ) -> Result<Vec<u8>, NvWireError> {
         let mut out = Vec::with_capacity(sync_payload.len() + 24);
         let _ = self.encode_state_sync_into(sync_payload, with_xxh64, &mut out)?;
         Ok(out)
@@ -203,11 +203,11 @@ impl NveWireClientSession {
         sync_payload: &[u8],
         with_xxh64: bool,
         out: &mut Vec<u8>,
-    ) -> Result<usize, NveWireError> {
-        let flags = if with_xxh64 { NVE_WIRE_FLAG_XXH64 } else { 0 };
+    ) -> Result<usize, NvWireError> {
+        let flags = if with_xxh64 { NV_WIRE_FLAG_XXH64 } else { 0 };
         let header = self.build_header(
-            NveWireChannel::StateSync,
-            NveWireKind::CrdtDelta,
+            NvWireChannel::StateSync,
+            NvWireKind::CrdtDelta,
             flags,
             sync_payload.len(),
         )?;
@@ -220,12 +220,12 @@ impl NveWireClientSession {
     pub fn encode_presence_datagram(
         &mut self,
         presence_payload: &[u8],
-    ) -> Result<Vec<u8>, NveWireError> {
+    ) -> Result<Vec<u8>, NvWireError> {
         let mut out = Vec::with_capacity(presence_payload.len() + 16);
         let header = self.build_header(
-            NveWireChannel::Presence,
-            NveWireKind::Presence,
-            NVE_WIRE_FLAG_DATAGRAM,
+            NvWireChannel::Presence,
+            NvWireKind::Presence,
+            NV_WIRE_FLAG_DATAGRAM,
             presence_payload.len(),
         )?;
         let written = encode_wire_frame_into_vec(header, presence_payload, &mut out)?;
@@ -239,11 +239,11 @@ impl NveWireClientSession {
         &mut self,
         presence_payload: &[u8],
         dst: &mut [u8],
-    ) -> Result<usize, NveWireError> {
+    ) -> Result<usize, NvWireError> {
         let header = self.build_header(
-            NveWireChannel::Presence,
-            NveWireKind::Presence,
-            NVE_WIRE_FLAG_DATAGRAM,
+            NvWireChannel::Presence,
+            NvWireKind::Presence,
+            NV_WIRE_FLAG_DATAGRAM,
             presence_payload.len(),
         )?;
         let written = encode_wire_frame_into_slice(header, presence_payload, dst)?;
@@ -255,12 +255,12 @@ impl NveWireClientSession {
     pub fn encode_presence_reliable(
         &mut self,
         presence_payload: &[u8],
-    ) -> Result<Vec<u8>, NveWireError> {
+    ) -> Result<Vec<u8>, NvWireError> {
         let mut out = Vec::with_capacity(presence_payload.len() + 24);
         let header = self.build_header(
-            NveWireChannel::Presence,
-            NveWireKind::Presence,
-            NVE_WIRE_FLAG_XXH64,
+            NvWireChannel::Presence,
+            NvWireKind::Presence,
+            NV_WIRE_FLAG_XXH64,
             presence_payload.len(),
         )?;
         let written = encode_wire_frame_into_vec(header, presence_payload, &mut out)?;
@@ -273,11 +273,11 @@ impl NveWireClientSession {
         &mut self,
         presence_payload: &[u8],
         dst: &mut [u8],
-    ) -> Result<usize, NveWireError> {
+    ) -> Result<usize, NvWireError> {
         let header = self.build_header(
-            NveWireChannel::Presence,
-            NveWireKind::Presence,
-            NVE_WIRE_FLAG_XXH64,
+            NvWireChannel::Presence,
+            NvWireKind::Presence,
+            NV_WIRE_FLAG_XXH64,
             presence_payload.len(),
         )?;
         let written = encode_wire_frame_into_slice(header, presence_payload, dst)?;
@@ -290,11 +290,11 @@ impl NveWireClientSession {
         &mut self,
         payload: &[u8],
         dst: &mut [u8],
-    ) -> Result<usize, NveWireError> {
+    ) -> Result<usize, NvWireError> {
         let header = self.build_header(
-            NveWireChannel::Control,
-            NveWireKind::Ping,
-            NVE_WIRE_FLAG_XXH64,
+            NvWireChannel::Control,
+            NvWireKind::Ping,
+            NV_WIRE_FLAG_XXH64,
             payload.len(),
         )?;
         let written = encode_wire_frame_into_slice(header, payload, dst)?;
@@ -303,12 +303,12 @@ impl NveWireClientSession {
     }
 
     /// Encodes a control-channel `Ping` heartbeat frame.
-    pub fn build_ping(&mut self, payload: &[u8]) -> Result<Vec<u8>, NveWireError> {
+    pub fn build_ping(&mut self, payload: &[u8]) -> Result<Vec<u8>, NvWireError> {
         let mut out = Vec::with_capacity(payload.len() + 24);
         let header = self.build_header(
-            NveWireChannel::Control,
-            NveWireKind::Ping,
-            NVE_WIRE_FLAG_XXH64,
+            NvWireChannel::Control,
+            NvWireKind::Ping,
+            NV_WIRE_FLAG_XXH64,
             payload.len(),
         )?;
         let written = encode_wire_frame_into_vec(header, payload, &mut out)?;
@@ -317,9 +317,9 @@ impl NveWireClientSession {
     }
 
     /// Encodes a `KeyframeRequest` control frame.
-    pub fn build_keyframe_request(&mut self) -> Result<Vec<u8>, NveWireError> {
+    pub fn build_keyframe_request(&mut self) -> Result<Vec<u8>, NvWireError> {
         let seq = self.alloc_seq();
-        let bytes = NveWireFrame::new(NveWireKind::KeyframeRequest, seq, Vec::new()).encode()?;
+        let bytes = NvWireFrame::new(NvWireKind::KeyframeRequest, seq, Vec::new()).encode()?;
         self.metrics.wire_bytes_tx += bytes.len() as u64;
         Ok(bytes)
     }
@@ -330,7 +330,7 @@ impl NveWireClientSession {
         acked_sequence: u32,
         status: u8,
         out: &mut Vec<u8>,
-    ) -> Result<usize, NveWireError> {
+    ) -> Result<usize, NvWireError> {
         let seq = self.alloc_seq();
         let bytes = crate::frame::encode_frame_ack_frame(seq, acked_sequence, status)?;
         out.clear();
@@ -344,17 +344,17 @@ impl NveWireClientSession {
         &mut self,
         acked_sequence: u32,
         status: u8,
-    ) -> Result<Vec<u8>, NveWireError> {
+    ) -> Result<Vec<u8>, NvWireError> {
         let mut out = Vec::with_capacity(crate::frame::FRAME_ACK_WIRE_LEN);
         self.build_frame_ack_into(acked_sequence, status, &mut out)?;
         Ok(out)
     }
 
     /// Encodes a graceful `Bye` control frame and transitions to `Closed`.
-    pub fn build_bye(&mut self) -> Result<Vec<u8>, NveWireError> {
-        self.state = NveWireClientState::Closed;
+    pub fn build_bye(&mut self) -> Result<Vec<u8>, NvWireError> {
+        self.state = NvWireClientState::Closed;
         let seq = self.alloc_seq();
-        let bytes = NveWireFrame::new(NveWireKind::Bye, seq, Vec::new()).encode()?;
+        let bytes = NvWireFrame::new(NvWireKind::Bye, seq, Vec::new()).encode()?;
         self.metrics.wire_bytes_tx += bytes.len() as u64;
         Ok(bytes)
     }
@@ -363,105 +363,105 @@ impl NveWireClientSession {
         &mut self,
         bytes: &'a [u8],
         map_payload: impl FnOnce(&'a [u8]) -> P,
-    ) -> Result<NveWireIngestEvent<P>, NveWireError> {
-        let frame = NveWireFrameRef::decode(bytes, self.max_frame_bytes)?;
+    ) -> Result<NvWireIngestEvent<P>, NvWireError> {
+        let frame = NvWireFrameRef::decode(bytes, self.max_frame_bytes)?;
         self.metrics.wire_bytes_rx += bytes.len() as u64;
         self.metrics.last_sequence = frame.header.sequence;
 
         match frame.header.kind {
-            NveWireKind::HelloAck => {
-                let ack = NveWireHelloAck::decode(frame.payload)?;
+            NvWireKind::HelloAck => {
+                let ack = NvWireHelloAck::decode(frame.payload)?;
                 if ack.schema_version != self.schema_version {
-                    return Err(NveWireError::InvalidPayload(
+                    return Err(NvWireError::InvalidPayload(
                         "HelloAck schema_version mismatch",
                     ));
                 }
                 if ack.session_id == 0 {
-                    return Err(NveWireError::InvalidPayload(
+                    return Err(NvWireError::InvalidPayload(
                         "HelloAck session_id must be non-zero",
                     ));
                 }
-                self.state = NveWireClientState::Connected {
+                self.state = NvWireClientState::Connected {
                     session_id: ack.session_id,
                 };
                 self.metrics.session_id = ack.session_id;
-                Ok(NveWireIngestEvent::Connected {
+                Ok(NvWireIngestEvent::Connected {
                     session_id: ack.session_id,
                     server_capabilities: ack.server_capabilities,
                 })
             }
-            NveWireKind::Reject => {
-                let (reason, detail) = NveWireRejectReason::decode(frame.payload)?;
-                self.state = NveWireClientState::Rejected {
+            NvWireKind::Reject => {
+                let (reason, detail) = NvWireRejectReason::decode(frame.payload)?;
+                self.state = NvWireClientState::Rejected {
                     reason,
                     detail: detail.clone(),
                 };
-                Ok(NveWireIngestEvent::Rejected { reason, detail })
+                Ok(NvWireIngestEvent::Rejected { reason, detail })
             }
-            NveWireKind::SceneKeyframe => {
+            NvWireKind::SceneKeyframe => {
                 self.metrics.frames_received += 1;
                 self.metrics.keyframes_received += 1;
-                Ok(NveWireIngestEvent::SceneKeyframe(map_payload(frame.payload)))
+                Ok(NvWireIngestEvent::SceneKeyframe(map_payload(frame.payload)))
             }
-            NveWireKind::CommandDelta => {
+            NvWireKind::CommandDelta => {
                 self.metrics.frames_received += 1;
                 self.metrics.command_deltas_received += 1;
-                Ok(NveWireIngestEvent::CommandDelta(map_payload(frame.payload)))
+                Ok(NvWireIngestEvent::CommandDelta(map_payload(frame.payload)))
             }
-            NveWireKind::CrdtDelta => {
+            NvWireKind::CrdtDelta => {
                 self.metrics.crdt_deltas_received += 1;
-                Ok(NveWireIngestEvent::CrdtDelta(map_payload(frame.payload)))
+                Ok(NvWireIngestEvent::CrdtDelta(map_payload(frame.payload)))
             }
-            NveWireKind::Presence => {
+            NvWireKind::Presence => {
                 self.metrics.presence_received += 1;
-                Ok(NveWireIngestEvent::Presence(map_payload(frame.payload)))
+                Ok(NvWireIngestEvent::Presence(map_payload(frame.payload)))
             }
-            NveWireKind::HotPatch => Ok(NveWireIngestEvent::HotPatch(map_payload(frame.payload))),
-            NveWireKind::Rpc => {
+            NvWireKind::HotPatch => Ok(NvWireIngestEvent::HotPatch(map_payload(frame.payload))),
+            NvWireKind::Rpc => {
                 self.metrics.rpc_frames_received += 1;
-                Ok(NveWireIngestEvent::Rpc(map_payload(frame.payload)))
+                Ok(NvWireIngestEvent::Rpc(map_payload(frame.payload)))
             }
-            NveWireKind::Push => {
+            NvWireKind::Push => {
                 self.metrics.rpc_frames_received += 1;
-                Ok(NveWireIngestEvent::Push(map_payload(frame.payload)))
+                Ok(NvWireIngestEvent::Push(map_payload(frame.payload)))
             }
-            NveWireKind::Ping => {
+            NvWireKind::Ping => {
                 let seq = self.alloc_seq();
                 let pong =
-                    NveWireFrame::new(NveWireKind::Pong, seq, frame.payload.to_vec()).encode()?;
+                    NvWireFrame::new(NvWireKind::Pong, seq, frame.payload.to_vec()).encode()?;
                 self.metrics.wire_bytes_tx += pong.len() as u64;
                 self.outbound.push_back(pong);
-                Ok(NveWireIngestEvent::Ping)
+                Ok(NvWireIngestEvent::Ping)
             }
-            NveWireKind::Pong => Ok(NveWireIngestEvent::Pong),
-            NveWireKind::Bye => {
-                self.state = NveWireClientState::Closed;
-                Ok(NveWireIngestEvent::Bye)
+            NvWireKind::Pong => Ok(NvWireIngestEvent::Pong),
+            NvWireKind::Bye => {
+                self.state = NvWireClientState::Closed;
+                Ok(NvWireIngestEvent::Bye)
             }
-            NveWireKind::Hello
-            | NveWireKind::EventBatch
-            | NveWireKind::KeyframeRequest
-            | NveWireKind::FrameAck => {
-                Err(NveWireError::InvalidPayload(
+            NvWireKind::Hello
+            | NvWireKind::EventBatch
+            | NvWireKind::KeyframeRequest
+            | NvWireKind::FrameAck => {
+                Err(NvWireError::InvalidPayload(
                     "client received server-bound frame kind",
                 ))
             }
         }
     }
 
-    /// Processes one incoming `NveWireFrame` v2 binary message with zero payload copies.
+    /// Processes one incoming `NvWireFrame` v2 binary message with zero payload copies.
     pub fn ingest_frame_ref<'a>(
         &mut self,
         bytes: &'a [u8],
-    ) -> Result<NveWireIngestRef<'a>, NveWireError> {
+    ) -> Result<NvWireIngestRef<'a>, NvWireError> {
         self.ingest_frame_with(bytes, |p| p)
     }
 
-    /// Processes one incoming `NveWireFrame` v2 binary message into an owned [`NveWireIngestOutcome`].
+    /// Processes one incoming `NvWireFrame` v2 binary message into an owned [`NvWireIngestOutcome`].
     pub fn ingest_frame_bytes(
         &mut self,
         bytes: &[u8],
-    ) -> Result<NveWireIngestOutcome, NveWireError> {
+    ) -> Result<NvWireIngestOutcome, NvWireError> {
         self.ingest_frame_with(bytes, <[u8]>::to_vec)
     }
 }

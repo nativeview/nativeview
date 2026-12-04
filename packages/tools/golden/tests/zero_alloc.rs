@@ -2,10 +2,10 @@
 
 use std::hint::black_box;
 
-use nve_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, diff_rgba};
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_golden::{GoldenDiffConfig, MaskRegion, RgbaImage, diff_rgba};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn diff_rgba_720p_yiq_aa_with_two_masks_allocates_nothing() {

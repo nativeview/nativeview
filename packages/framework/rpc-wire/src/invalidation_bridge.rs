@@ -1,12 +1,12 @@
-//! Client-side bridge wiring [`nve_query::QueryClient`] active tag interest deltas and
+//! Client-side bridge wiring [`nativeview_query::QueryClient`] active tag interest deltas and
 //! server-push `PushOp::Invalidate` events to a [`WireTransport`].
 
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_query::{QueryClient, QueryHandle};
-use nve_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
-use nve_wire::RpcLaneSender;
+use nativeview_query::{QueryClient, QueryHandle};
+use nativeview_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
+use nativeview_wire::RpcLaneSender;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 

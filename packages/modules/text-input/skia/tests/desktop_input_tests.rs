@@ -1,6 +1,6 @@
 mod common;
 
-use nve_abi::{ColorRgba, NodeId};
+use nativeview_abi::{ColorRgba, NodeId};
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -183,9 +183,9 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
         .unwrap();
 
     let none = ModifiersState::empty();
-    // Type ASCII prefix "NVE " first.
+    // Type ASCII prefix "NV " first.
     assert!(session
-        .handle_keyboard_input(&Key::Character("NVE ".into()), Some("NVE "), none)
+        .handle_keyboard_input(&Key::Character("NV ".into()), Some("NV "), none)
         .unwrap());
     let changes_before = session.app().text_changes.len();
 
@@ -211,14 +211,14 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
         .handle_ime(&Ime::Commit("漢字".to_string()))
         .unwrap());
     assert_eq!(ti.focus_state().ime_preedit.as_deref(), None);
-    assert_eq!(session.app().title_value, "NVE 漢字");
-    assert_eq!(ti.focus_state().caret_byte_index, "NVE 漢字".len());
+    assert_eq!(session.app().title_value, "NV 漢字");
+    assert_eq!(ti.focus_state().caret_byte_index, "NV 漢字".len());
 
     // Cmd+K while focused forwards binary keydown shortcut instead of typing 'k'.
     assert!(session
         .handle_keyboard_input(&Key::Character("k".into()), None, ModifiersState::SUPER)
         .unwrap());
-    assert_eq!(session.app().title_value, "NVE 漢字");
+    assert_eq!(session.app().title_value, "NV 漢字");
     assert_eq!(session.app().keydowns.last().map(|(_, s)| s.as_str()), Some("Cmd+k"));
 
     // Escape when no IME preedit is active forwards Escape keydown without forcibly blurring
@@ -258,7 +258,7 @@ fn uncontrolled_text_input_updates_value_and_caret_locally() {
 
 #[test]
 fn dvorak_and_azerty_shortcuts_inside_text_input_and_bare_modifier_modality() {
-    use nve_backend_skia::FocusModality;
+    use nativeview_backend_skia::FocusModality;
     use winit::keyboard::{KeyCode, PhysicalKey};
 
     let (mut session, ti) = new_text_session(false);
@@ -357,23 +357,23 @@ fn dvorak_and_azerty_shortcuts_inside_text_input_and_bare_modifier_modality() {
 }
 
 struct CustomInputsApp {
-    store: nve_store::NodeStore,
-    encoder: nve_store::wire::WireEncoder,
-    changes: nve_store::ChangeSet,
+    store: nativeview_store::NodeStore,
+    encoder: nativeview_store::wire::WireEncoder,
+    changes: nativeview_store::ChangeSet,
     frame_buf: Vec<u8>,
     initialized: bool,
     consume_events: bool,
     text_changes: Vec<(NodeId, String)>,
-    setup: fn(&mut nve_store::Transaction<'_>),
+    setup: fn(&mut nativeview_store::Transaction<'_>),
 }
 
 impl CustomInputsApp {
-    fn new(consume_events: bool, setup: fn(&mut nve_store::Transaction<'_>)) -> Self {
-        nve_tables::tables::register_core_tables();
+    fn new(consume_events: bool, setup: fn(&mut nativeview_store::Transaction<'_>)) -> Self {
+        nativeview_tables::tables::register_core_tables();
         Self {
-            store: nve_store::NodeStore::new(),
-            encoder: nve_store::wire::WireEncoder::default(),
-            changes: nve_store::ChangeSet::default(),
+            store: nativeview_store::NodeStore::new(),
+            encoder: nativeview_store::wire::WireEncoder::default(),
+            changes: nativeview_store::ChangeSet::default(),
             frame_buf: Vec::new(),
             initialized: false,
             consume_events,
@@ -383,11 +383,11 @@ impl CustomInputsApp {
     }
 }
 
-impl nve_backend_skia_desktop::DesktopApp for CustomInputsApp {
+impl nativeview_backend_skia_desktop::DesktopApp for CustomInputsApp {
     fn generation(&self) -> u64 {
         1
     }
-    fn render(&mut self, _frame_id: nve_abi::FrameId) -> &[u8] {
+    fn render(&mut self, _frame_id: nativeview_abi::FrameId) -> &[u8] {
         let mut tx = self.store.tx();
         if !self.initialized {
             (self.setup)(&mut tx);
@@ -398,9 +398,9 @@ impl nve_backend_skia_desktop::DesktopApp for CustomInputsApp {
         self.encoder.encode(&self.store, &self.changes, &mut self.frame_buf);
         &self.frame_buf
     }
-    fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+    fn dispatch_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {
         for ev in events.iter() {
-            if nve_text_input::text_input_event(&ev) == Some(nve_text_input::TextInputEvent::Change)
+            if nativeview_text_input::text_input_event(&ev) == Some(nativeview_text_input::TextInputEvent::Change)
             {
                 self.text_changes.push((ev.node(), ev.text().to_owned()));
             }
@@ -413,26 +413,26 @@ impl nve_backend_skia_desktop::DesktopApp for CustomInputsApp {
     fn reload(
         &mut self,
         _new_dylib_path: &std::path::Path,
-        _surface_id: nve_abi::SurfaceId,
-    ) -> Result<u64, nve_backend_skia_desktop::DesktopHostError> {
+        _surface_id: nativeview_abi::SurfaceId,
+    ) -> Result<u64, nativeview_backend_skia_desktop::DesktopHostError> {
         Ok(1)
     }
 }
 
 fn new_custom_session(
     consume_events: bool,
-    setup: fn(&mut nve_store::Transaction<'_>),
+    setup: fn(&mut nativeview_store::Transaction<'_>),
 ) -> (
-    nve_backend_skia_desktop::DesktopSession<CustomInputsApp>,
-    nve_text_input_skia::TextInputSkiaSystem,
+    nativeview_backend_skia_desktop::DesktopSession<CustomInputsApp>,
+    nativeview_text_input_skia::TextInputSkiaSystem,
 ) {
-    use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
-    use nve_backend_skia_desktop::DesktopSession;
-    let ti = nve_text_input_skia::TextInputSkiaSystem::new();
+    use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+    use nativeview_backend_skia_desktop::DesktopSession;
+    let ti = nativeview_text_input_skia::TextInputSkiaSystem::new();
     let mut session = DesktopSession::new(
         CustomInputsApp::new(consume_events, setup),
-        nve_abi::SurfaceId::ROOT,
-        nve_engine::Viewport { width: 320.0, height: 180.0, scale_factor: 1.0 },
+        nativeview_abi::SurfaceId::ROOT,
+        nativeview_engine::Viewport { width: 320.0, height: 180.0, scale_factor: 1.0 },
         ColorRgba::BLACK,
         false,
     )
@@ -444,9 +444,9 @@ fn new_custom_session(
 
 #[test]
 fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_and_copy() {
-    use nve_store::{Length, Rgba};
-    use nve_tables::tables::{Interaction, Layout, Typography, Visual};
-    use nve_text_input::TextInput;
+    use nativeview_store::{Length, Rgba};
+    use nativeview_tables::tables::{Interaction, Layout, Typography, Visual};
+    use nativeview_text_input::TextInput;
 
     let (mut session, ti) = new_custom_session(true, |tx| {
         let n = NodeId::new(10, 0);
@@ -502,9 +502,9 @@ fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_a
 
 #[test]
 fn password_with_multiline_sanitizes_pasted_newlines_and_tabs() {
-    use nve_store::{Length, Rgba};
-    use nve_tables::tables::{FlexDirection, Interaction, Layout, Typography};
-    use nve_text_input::{InputKind, TextInput};
+    use nativeview_store::{Length, Rgba};
+    use nativeview_tables::tables::{FlexDirection, Interaction, Layout, Typography};
+    use nativeview_text_input::{InputKind, TextInput};
 
     let (mut session, _ti) = new_custom_session(true, |tx| {
         let a = NodeId::new(10, 0);
@@ -537,9 +537,9 @@ fn password_with_multiline_sanitizes_pasted_newlines_and_tabs() {
 
 #[test]
 fn submit_canceling_ime_preedit_invalidates_paint_and_a11y_even_when_unhandled() {
-    use nve_store::{Length, Rgba};
-    use nve_tables::tables::{Interaction, Layout, Typography, Visual};
-    use nve_text_input::TextInput;
+    use nativeview_store::{Length, Rgba};
+    use nativeview_tables::tables::{Interaction, Layout, Typography, Visual};
+    use nativeview_text_input::TextInput;
 
     let (mut session, ti) = new_custom_session(false, |tx| {
         let n = NodeId::new(10, 0);
@@ -581,11 +581,11 @@ fn submit_canceling_ime_preedit_invalidates_paint_and_a11y_even_when_unhandled()
 
 #[test]
 fn value_gen_bump_clears_uncontrolled_value_on_controlled_reset_to_empty() {
-    use nve_backend_skia::SkiaEditHandler;
-    use nve_store::{ChangeSet, NodeStore};
-    use nve_text_input::TextInput;
+    use nativeview_backend_skia::SkiaEditHandler;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_text_input::TextInput;
 
-    let ti = nve_text_input_skia::TextInputSkiaSystem::new();
+    let ti = nativeview_text_input_skia::TextInputSkiaSystem::new();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let nid = {

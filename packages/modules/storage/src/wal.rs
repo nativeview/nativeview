@@ -4,22 +4,22 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use nve_codec::{ByteReader, ByteWriter};
-use nve_hash::xxh64;
+use nativeview_codec::{ByteReader, ByteWriter};
+use nativeview_hash::xxh64;
 
 use crate::{validate_key, validate_value, StorageError, MAX_BATCH_OPS, MAX_KEY_LEN, MAX_VALUE_LEN};
 
 /// File magic for the crash-safe append-only storage WAL (`16` bytes, 8-byte aligned).
-pub const STORAGE_WAL_MAGIC: [u8; 16] = *b"NVE_STORAGE_WAL\0";
+pub const STORAGE_WAL_MAGIC: [u8; 16] = *b"NV_STORAGE_WAL\0\0";
 /// Current storage WAL binary wire version.
 pub const STORAGE_WAL_VERSION: u16 = 1;
 /// Atomic record commit marker placed after the per-record XXH64 checksum (`16` bytes).
-pub const STORAGE_WAL_COMMIT_MARKER: [u8; 16] = *b"NVE_WAL_COMMIT\0\0";
+pub const STORAGE_WAL_COMMIT_MARKER: [u8; 16] = *b"NV_WAL_COMMIT\0\0\0";
 /// Fixed 32-byte 8-byte-aligned WAL file header:
 /// `[0..16]` magic, `[16..18]` version (LE), `[18..24]` reserved zero bytes, `[24..32]` XXH64.
 pub const STORAGE_WAL_HEADER_LEN: usize = 32;
 /// Canonical on-disk file extension for namespaced storage WAL files.
-pub const STORAGE_WAL_FILE_EXT: &str = "nve-wal";
+pub const STORAGE_WAL_FILE_EXT: &str = "nv-wal";
 
 pub(crate) const RECORD_HEADER_LEN: usize = 16;
 pub(crate) const RECORD_TRAILER_LEN: usize = 8 + STORAGE_WAL_COMMIT_MARKER.len();

@@ -1,12 +1,12 @@
 //! Extended layout (`flex-basis`, `aspect-ratio`, `position`, CSS Grid, RTL logical layout)
 //! and 2D [`Transform2D`] builders on [`TypedStyle`].
 
-use nve_abi::Dimension;
-use nve_tables::layout_ext::{
+use nativeview_abi::Dimension;
+use nativeview_tables::layout_ext::{
     GridTrack, GridTrackPlacement, LayoutDirection, PositionMode,
 };
-use nve_tables::tables::{ContainerType, Display};
-use nve_tables::transform::Transform2D;
+use nativeview_tables::tables::{ContainerType, Display};
+use nativeview_tables::transform::Transform2D;
 
 use super::merge::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,

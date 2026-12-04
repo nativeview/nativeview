@@ -1,7 +1,7 @@
 //! Unit & deterministic property-fuzz tests for `compute_flyout_placement`, `compute_flyout_rect`,
 //! `snap_rect_to_scale`, and `ToggleDebounce` (`[INV:popover-dismiss-deterministic]`).
 
-use nve_interop::{
+use nativeview_interop::{
     compute_flyout_placement, compute_flyout_rect, snap_rect_to_scale, BarEdge, FlyoutEdge,
     ToggleDebounce, WindowRect, DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
     DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS,

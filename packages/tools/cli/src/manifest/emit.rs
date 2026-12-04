@@ -1,13 +1,13 @@
-//! Deterministic XML & JSON platform manifest emitters for [`super::NveManifest`].
+//! Deterministic XML & JSON platform manifest emitters for [`super::NvManifest`].
 
 use std::collections::BTreeSet;
 
-use nve_codegen::xml_escape;
+use nativeview_codegen::xml_escape;
 use serde_json::{json, Value};
 
 use super::{
     sanitize_android_package_id, validate_non_empty_label, validate_rel_asset_path, AndroidShell,
-    EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
+    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
 };
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
@@ -45,7 +45,7 @@ fn push_url_types(out: &mut String, bundle_id: &str, schemes: &[String]) {
 }
 
 pub(super) fn emit_macos_info_plist(
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     bundle_id_override: Option<&str>,
 ) -> String {
@@ -76,12 +76,12 @@ pub(super) fn emit_macos_info_plist(
         push_plist_bool(&mut out, "  ", "LSUIElement", true);
         push_plist_bool(&mut out, "  ", "NSSupportsAutomaticTermination", false);
     }
-    push_plist_str(&mut out, "  ", "NvePresence", manifest.app.presence.as_str());
+    push_plist_str(&mut out, "  ", "NvPresence", manifest.app.presence.as_str());
     if let Some(w) = manifest.app.width {
-        push_plist_int(&mut out, "  ", "NveWindowWidth", w);
+        push_plist_int(&mut out, "  ", "NvWindowWidth", w);
     }
     if let Some(h) = manifest.app.height {
-        push_plist_int(&mut out, "  ", "NveWindowHeight", h);
+        push_plist_int(&mut out, "  ", "NvWindowHeight", h);
     }
     push_url_types(&mut out, &bundle_id, &manifest.apple.url_schemes);
     for (k, v) in &manifest.apple.usage_descriptions {
@@ -112,7 +112,7 @@ pub(super) fn validate_apple_version(
 }
 
 pub(super) fn emit_ios_info_plist(
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     include_pairing_defaults: bool,
 ) -> String {
@@ -167,15 +167,15 @@ pub(super) fn emit_ios_info_plist(
          \x20         <key>UISceneConfigurationName</key>\n\
          \x20         <string>Default Configuration</string>\n\
          \x20         <key>UISceneDelegateClassName</key>\n\
-         \x20         <string>NveIosSceneDelegate</string>\n\
+         \x20         <string>NvIosSceneDelegate</string>\n\
          \x20       </dict>\n\
          \x20     </array>\n\
          \x20   </dict>\n\
          \x20 </dict>\n",
     );
     let mut schemes = manifest.apple.url_schemes.clone();
-    if include_pairing_defaults && !schemes.iter().any(|s| s.eq_ignore_ascii_case("nve")) {
-        schemes.push("nve".to_owned());
+    if include_pairing_defaults && !schemes.iter().any(|s| s.eq_ignore_ascii_case("nv")) {
+        schemes.push("nv".to_owned());
     }
     push_url_types(&mut out, &bundle_id, &schemes);
     if include_pairing_defaults
@@ -185,7 +185,7 @@ pub(super) fn emit_ios_info_plist(
             &mut out,
             "  ",
             "NSLocalNetworkUsageDescription",
-            "NVE iOS Shell connects to a paired local NVE host over the local network for live UI streaming.",
+            "NV iOS Shell connects to a paired local NV host over the local network for live UI streaming.",
         );
     }
     for (k, v) in &manifest.apple.usage_descriptions {
@@ -200,7 +200,7 @@ fn is_ios_compatible_entitlement(key: &str) -> bool {
 }
 
 pub(super) fn emit_apple_entitlements_plist(
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     ios_only: bool,
 ) -> Option<String> {
     let entries: Vec<(&String, &EntitlementValue)> = manifest
@@ -236,7 +236,7 @@ pub(super) fn emit_apple_entitlements_plist(
 }
 
 pub(super) fn emit_android_manifest_xml(
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell: AndroidShell,
 ) -> String {
@@ -293,7 +293,7 @@ pub(super) fn emit_android_manifest_xml(
     );
     let activity_name = match shell {
         AndroidShell::Compose => ".MainActivity",
-        AndroidShell::View => "dev.nve.android.NveMainActivity",
+        AndroidShell::View => "io.github.nativeview.android.NvMainActivity",
     };
     out.push_str(&format!(
         "    <application\n\
@@ -359,7 +359,7 @@ fn sanitize_mv3_version(raw: &str) -> Result<String, ManifestError> {
 }
 
 pub(super) fn emit_web_mv3_manifest_json(
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
 ) -> Result<String, ManifestError> {
     let ext = manifest.web.extension.as_ref().ok_or_else(|| ManifestError::InvalidField {

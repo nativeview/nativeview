@@ -3,12 +3,12 @@
 //! A box-generating node with a non-identity `Transform` row establishes a containing block for
 //! both `position: absolute` and `position: fixed` descendants.
 
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
-    Layout as NveLayout, Position as NvePosition, Transform as TransformTable, is_display_contents,
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
+    Layout as NvLayout, Position as NvPosition, Transform as TransformTable, is_display_contents,
     is_node_display_none,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 /// Returns `true` when `id` carries a non-identity `Transform` row in `store`.
 ///
@@ -69,8 +69,8 @@ pub(super) fn subtree_has_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
         }
         if !is_display_contents(store, cur)
             && store
-                .try_row::<NveLayout>(cur)
-                .is_some_and(|l| matches!(l.position(), NvePosition::Absolute | NvePosition::Fixed))
+                .try_row::<NvLayout>(cur)
+                .is_some_and(|l| matches!(l.position(), NvPosition::Absolute | NvPosition::Fixed))
         {
             return true;
         }

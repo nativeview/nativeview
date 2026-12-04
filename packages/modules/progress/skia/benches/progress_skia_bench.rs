@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-progress-skia`: determinate and indeterminate bar painting.
+//! Criterion micro-benchmarks for `nativeview-progress-skia`: determinate and indeterminate bar painting.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-    use nve_progress::Progress;
-    use nve_progress_skia::ProgressSkiaSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+    use nativeview_progress::Progress;
+    use nativeview_progress_skia::ProgressSkiaSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
     use skia_safe::surfaces;
 
     fn bench_progress_skia_paint(c: &mut Criterion) {

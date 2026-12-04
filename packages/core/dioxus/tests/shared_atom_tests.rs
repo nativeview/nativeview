@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use dioxus_core::Element;
-use nve_abi::SurfaceId;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{
     create_multi_surface_runtime_app, use_shared_atom, DioxusMultiSurfaceApp,
-    DioxusMultiSurfaceNveApp, DioxusRuntimeApp, DioxusSurface, SharedAtom, SurfaceMountCtx,
+    DioxusMultiSurfaceNvApp, DioxusRuntimeApp, DioxusSurface, SharedAtom, SurfaceMountCtx,
 };
-use nve_engine::{NveApp, Viewport};
-use nve_runtime::{RuntimeBuilder, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
+use nativeview_engine::{NvApp, Viewport};
+use nv_runtime::{RuntimeBuilder, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 
 static SHARED_COUNTER: SharedAtom<u32> = SharedAtom::new(|| 10);
 static UNMOUNT_ATOM: SharedAtom<u32> = SharedAtom::new(|| 0);
@@ -35,7 +35,7 @@ fn unmount_observer_view() -> Element {
     }
 }
 
-fn read_text_slab(rt: &nve_runtime::SurfaceRuntime) -> String {
+fn read_text_slab(rt: &nv_runtime::SurfaceRuntime) -> String {
     let guard = rt.acquire_scene().expect("acquire scene");
     let view = guard.view();
     if view.text_slab.is_null() || view.text_slab_len == 0 {
@@ -50,7 +50,7 @@ fn read_text_slab(rt: &nve_runtime::SurfaceRuntime) -> String {
         .to_owned()
 }
 
-fn make_runtime(sid: SurfaceId) -> nve_runtime::SurfaceRuntime {
+fn make_runtime(sid: SurfaceId) -> nv_runtime::SurfaceRuntime {
     RuntimeBuilder::new()
         .surface_id(sid)
         .viewport(Viewport {
@@ -192,18 +192,18 @@ fn multi_surface_app_routes_surface_keys_and_initial_props() {
 
     assert_eq!(SURFACE_KEY_PROP, "surface_key");
     assert_eq!(INITIAL_PROPS_PROP, "initial_props");
-    let mut nve_app = DioxusMultiSurfaceNveApp::<DemoMultiSurfaceApp>::create(SurfaceId::new(3, 0));
+    let mut nv_app = DioxusMultiSurfaceNvApp::<DemoMultiSurfaceApp>::create(SurfaceId::new(3, 0));
     let props = [
-        nve_abi::NveMapEntry::new(SURFACE_KEY_PROP, nve_abi::NveValue::from_str("settings")),
-        nve_abi::NveMapEntry::new(INITIAL_PROPS_PROP, nve_abi::NveValue::from_bytes(&[9, 8])),
+        nativeview_abi::NvMapEntry::new(SURFACE_KEY_PROP, nativeview_abi::NvValue::from_str("settings")),
+        nativeview_abi::NvMapEntry::new(INITIAL_PROPS_PROP, nativeview_abi::NvValue::from_bytes(&[9, 8])),
     ];
     // SAFETY: `props` outlives `props_ref`.
-    let props_ref = unsafe { nve_abi::NvePropsRef::from_slice(&props) };
-    assert!(nve_app.set_props(props_ref));
-    let nve2_bytes = nve_app.render(nve_abi::FrameId(1));
-    assert!(!nve2_bytes.is_empty());
+    let props_ref = unsafe { nativeview_abi::NvPropsRef::from_slice(&props) };
+    assert!(nv_app.set_props(props_ref));
+    let nv02_bytes = nv_app.render(nativeview_abi::FrameId(1));
+    assert!(!nv02_bytes.is_empty());
     let mut rt_check = make_runtime(SurfaceId::new(3, 0));
-    rt_check.submit_nve2(nve2_bytes).expect("submit nve2");
+    rt_check.submit_nv02(nv02_bytes).expect("submit nv02");
     rt_check.tick(0.016).expect("tick check");
     assert_eq!(read_text_slab(&rt_check), "settings:2");
 }
@@ -224,22 +224,22 @@ impl DioxusMultiSurfaceApp for CAbiSharedMultiApp {
     }
 }
 
-type ExportedCAbiSharedMultiApp = DioxusMultiSurfaceNveApp<CAbiSharedMultiApp>;
-nve_engine::export_nve_app!(
+type ExportedCAbiSharedMultiApp = DioxusMultiSurfaceNvApp<CAbiSharedMultiApp>;
+nativeview_engine::export_nv_app!(
     ExportedCAbiSharedMultiApp,
     symbol = test_cabi_shared_multi_get_interface
 );
 
 unsafe extern "C" {
     fn test_cabi_shared_multi_get_interface(
-        interface_id: nve_abi::InterfaceId,
+        interface_id: nativeview_abi::InterfaceId,
     ) -> *const std::ffi::c_void;
 }
 
 #[test]
 fn shared_atom_live_across_cabi_app_adapter_multi_surface_module() {
     CABI_SHARED_VALUE.set(1);
-    let module = nve_runtime::RuntimeModule::from_get_interface(test_cabi_shared_multi_get_interface);
+    let module = nv_runtime::RuntimeModule::from_get_interface(test_cabi_shared_multi_get_interface);
 
     let wakes_s2 = Arc::new(AtomicUsize::new(0));
     let mut rt1 = make_runtime(SurfaceId::new(301, 0));
@@ -267,7 +267,7 @@ fn shared_atom_live_across_cabi_app_adapter_multi_surface_module() {
     CABI_SHARED_VALUE.set(77);
     assert!(
         wakes_s2.load(Ordering::Acquire) > wakes_before,
-        "CAbiAppAdapter surface must wake via NveHostCallbacks::METHOD_WINDOW_REQUEST_FRAME"
+        "CAbiAppAdapter surface must wake via NvHostCallbacks::METHOD_WINDOW_REQUEST_FRAME"
     );
 
     assert!(rt1.tick(0.016).expect("tick 1 updated"));

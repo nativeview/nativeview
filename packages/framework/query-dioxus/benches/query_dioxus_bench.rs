@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-query-dioxus`: `BoundaryQuerySet` handle tracking,
+//! Criterion micro-benchmarks for `nativeview-query-dioxus`: `BoundaryQuerySet` handle tracking,
 //! `ErasedQueryClient` typed transport dispatch, and reactive `QueryClientProvider` + `use_query`
 //! mount/refetch ticks inside `DioxusSurface`.
 
@@ -13,13 +13,13 @@ mod native {
     use bytes::Bytes;
     use criterion::{criterion_group, BatchSize, Criterion};
     use dioxus_core::{consume_context, use_hook};
-    use nve_abi::{FrameId, SurfaceId};
-    use nve_backend_web::WebBackend;
-    use nve_dioxus::prelude::*;
-    use nve_dioxus::DioxusSurface;
-    use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
-    use nve_query_dioxus::prelude::*;
-    use nve_rpc::{
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_dioxus::prelude::*;
+    use nativeview_dioxus::DioxusSurface;
+    use nativeview_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+    use nativeview_query_dioxus::prelude::*;
+    use nativeview_rpc::{
         procedures, BoxFuture, CborCodec, DomainStatus, RawCall, RawReply, ReplyKind, RpcCodec,
         RpcStatus, Tag64, Transport, TransportError,
     };
@@ -157,7 +157,7 @@ mod native {
                         QueryClientConfig::default(),
                     );
                     let mut web = WebBackend::new();
-                    nve_web_html_web::register_web_html_systems(web.table_registry_mut());
+                    nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
                     (client, web)
                 },
                 |(client, mut web)| {

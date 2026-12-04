@@ -1,4 +1,4 @@
-//! Zero-dependency `#[derive(NveCodec)]` implementing `nve_codec::{NveEncode, NveDecode}`
+//! Zero-dependency `#[derive(NvCodec)]` implementing `nativeview_codec::{NvEncode, NvDecode}`
 //! for Tier-2 little-endian binary structs and enums (unit-only and data-carrying).
 
 use proc_macro::TokenStream;
@@ -12,7 +12,7 @@ use crate::tok::{expect_ident, is_ident, is_punct, paren_inner, skip_vis};
 #[cfg(test)]
 mod tests;
 
-const DEFAULT_CRATE_PATH: &str = "::nve_codec";
+const DEFAULT_CRATE_PATH: &str = "::nativeview_codec";
 
 enum ItemKind {
     NamedStruct(Vec<(String, String)>),
@@ -109,7 +109,7 @@ fn parse_item_attrs(tokens: &[Tok], pos: &mut usize) -> Result<(String, Option<S
                                 "i8" | "i16" | "u64" | "i64" | "u128" | "i128" | "isize"
                                 | "usize" => {
                                     return Err(format!(
-                                        "#[derive(NveCodec)] does not support `#[repr({s})]` (supported integer reprs: u8, u16, u32, i32)"
+                                        "#[derive(NvCodec)] does not support `#[repr({s})]` (supported integer reprs: u8, u16, u32, i32)"
                                     ));
                                 }
                                 _ => {}
@@ -118,22 +118,22 @@ fn parse_item_attrs(tokens: &[Tok], pos: &mut usize) -> Result<(String, Option<S
                     }
                 }
             }
-            "nve_codec" => {
-                let kv = paren_inner(&inner[1..]).ok_or("expected `#[nve_codec(...)]`")?;
+            "nativeview_codec" => {
+                let kv = paren_inner(&inner[1..]).ok_or("expected `#[nativeview_codec(...)]`")?;
                 let mut i = 0;
                 while i < kv.len() {
                     let k = expect_ident(kv, &mut i, "attribute key")?;
                     if !is_punct(kv, i, '=') {
-                        return Err(format!("expected `=` after `{k}` in #[nve_codec]"));
+                        return Err(format!("expected `=` after `{k}` in #[nativeview_codec]"));
                     }
                     i += 1;
                     let Some(Tok::Literal(lit)) = kv.get(i) else {
-                        return Err(format!("expected literal for #[nve_codec({k} = ...)]"));
+                        return Err(format!("expected literal for #[nativeview_codec({k} = ...)]"));
                     };
                     i += 1;
                     match k.as_str() {
                         "crate_path" => crate_path = parse_string_literal(lit)?,
-                        other => return Err(format!("unknown #[nve_codec] item key `{other}`")),
+                        other => return Err(format!("unknown #[nativeview_codec] item key `{other}`")),
                     }
                     if is_punct(kv, i, ',') {
                         i += 1;
@@ -153,13 +153,13 @@ fn parse_variant_tag_attr(tokens: &[Tok], pos: &mut usize) -> Result<Option<i128
             return Err("expected `[...]` after `#`".into());
         };
         *pos += 2;
-        if matches!(inner.first(), Some(Tok::Ident(id)) if id == "nve_codec") {
-            let kv = paren_inner(&inner[1..]).ok_or("expected `#[nve_codec(...)]`")?;
+        if matches!(inner.first(), Some(Tok::Ident(id)) if id == "nativeview_codec") {
+            let kv = paren_inner(&inner[1..]).ok_or("expected `#[nativeview_codec(...)]`")?;
             let mut i = 0;
             while i < kv.len() {
                 let k = expect_ident(kv, &mut i, "variant attribute key")?;
                 if !is_punct(kv, i, '=') {
-                    return Err(format!("expected `=` after `{k}` in #[nve_codec]"));
+                    return Err(format!("expected `=` after `{k}` in #[nativeview_codec]"));
                 }
                 i += 1;
                 let neg = if is_punct(kv, i, '-') {
@@ -169,14 +169,14 @@ fn parse_variant_tag_attr(tokens: &[Tok], pos: &mut usize) -> Result<Option<i128
                     false
                 };
                 let Some(Tok::Literal(lit)) = kv.get(i) else {
-                    return Err(format!("expected integer literal for #[nve_codec({k} = ...)]"));
+                    return Err(format!("expected integer literal for #[nativeview_codec({k} = ...)]"));
                 };
                 i += 1;
                 match k.as_str() {
                     "tag" => {
                         tag = Some(parse_i128_literal(lit, neg)?);
                     }
-                    other => return Err(format!("unknown #[nve_codec] variant key `{other}`")),
+                    other => return Err(format!("unknown #[nativeview_codec] variant key `{other}`")),
                 }
                 if is_punct(kv, i, ',') {
                     i += 1;
@@ -193,9 +193,9 @@ fn check_field_attrs(tokens: &[Tok], pos: &mut usize) -> Result<(), String> {
             return Err("expected `[...]` after `#` on field".into());
         };
         *pos += 2;
-        if matches!(inner.first(), Some(Tok::Ident(id)) if id == "nve_codec") {
+        if matches!(inner.first(), Some(Tok::Ident(id)) if id == "nativeview_codec") {
             return Err(
-                "#[derive(NveCodec)] does not support field-level `#[nve_codec(...)]` attributes"
+                "#[derive(NvCodec)] does not support field-level `#[nativeview_codec(...)]` attributes"
                     .into(),
             );
         }
@@ -278,7 +278,7 @@ fn parse_variants(tokens: &[Tok], enum_name: &str) -> Result<Vec<Variant>, Strin
             };
             let Some(Tok::Literal(lit)) = tokens.get(pos) else {
                 return Err(format!(
-                    "#[derive(NveCodec)] enum `{enum_name}::{ident}` requires integer literal discriminant"
+                    "#[derive(NvCodec)] enum `{enum_name}::{ident}` requires integer literal discriminant"
                 ));
             };
             pos += 1;
@@ -288,13 +288,13 @@ fn parse_variants(tokens: &[Tok], enum_name: &str) -> Result<Vec<Variant>, Strin
         };
         if attr_tag.is_some() && disc_tag.is_some() {
             return Err(format!(
-                "#[derive(NveCodec)] enum `{enum_name}::{ident}` cannot specify both `#[nve_codec(tag = ...)]` and `= discriminant`"
+                "#[derive(NvCodec)] enum `{enum_name}::{ident}` cannot specify both `#[nativeview_codec(tag = ...)]` and `= discriminant`"
             ));
         }
         let tag = match attr_tag.or(disc_tag) {
             Some(t) => t,
             None => next_tag.ok_or_else(|| {
-                format!("#[derive(NveCodec)] enum `{enum_name}::{ident}` implicit tag overflowed")
+                format!("#[derive(NvCodec)] enum `{enum_name}::{ident}` implicit tag overflowed")
             })?,
         };
         next_tag = tag.checked_add(1);
@@ -310,14 +310,14 @@ fn parse_variants(tokens: &[Tok], enum_name: &str) -> Result<Vec<Variant>, Strin
     }
     if out.is_empty() {
         return Err(format!(
-            "#[derive(NveCodec)] enum `{enum_name}` must have at least one variant"
+            "#[derive(NvCodec)] enum `{enum_name}` must have at least one variant"
         ));
     }
     for i in 0..out.len() {
         for j in (i + 1)..out.len() {
             if out[i].tag == out[j].tag {
                 return Err(format!(
-                    "#[derive(NveCodec)] enum `{enum_name}` has duplicate tag {} on `{}` and `{}`",
+                    "#[derive(NvCodec)] enum `{enum_name}` has duplicate tag {} on `{}` and `{}`",
                     out[i].tag, out[i].ident, out[j].ident
                 ));
             }
@@ -333,11 +333,11 @@ fn parse(tokens: &[Tok]) -> Result<ParsedCodec, String> {
     let kw = expect_ident(tokens, &mut pos, "struct or enum")?;
     let ident = expect_ident(tokens, &mut pos, "type name")?;
     if is_punct(tokens, pos, '<') {
-        return Err(format!("#[derive(NveCodec)] does not support generics on `{ident}`"));
+        return Err(format!("#[derive(NvCodec)] does not support generics on `{ident}`"));
     }
     if is_ident(tokens, pos, "where") {
         return Err(format!(
-            "#[derive(NveCodec)] does not support `where` clauses on `{ident}`"
+            "#[derive(NvCodec)] does not support `where` clauses on `{ident}`"
         ));
     }
     let kind = match kw.as_str() {
@@ -346,7 +346,7 @@ fn parse(tokens: &[Tok]) -> Result<ParsedCodec, String> {
                 pos += 1;
                 if pos != tokens.len() {
                     return Err(format!(
-                        "#[derive(NveCodec)] unexpected trailing tokens after struct `{ident}`"
+                        "#[derive(NvCodec)] unexpected trailing tokens after struct `{ident}`"
                     ));
                 }
                 ItemKind::NamedStruct(parse_named_fields(inner)?)
@@ -355,12 +355,12 @@ fn parse(tokens: &[Tok]) -> Result<ParsedCodec, String> {
                 pos += 1;
                 if is_ident(tokens, pos, "where") {
                     return Err(format!(
-                        "#[derive(NveCodec)] does not support `where` clauses on `{ident}`"
+                        "#[derive(NvCodec)] does not support `where` clauses on `{ident}`"
                     ));
                 }
                 if !is_punct(tokens, pos, ';') || pos + 1 != tokens.len() {
                     return Err(format!(
-                        "#[derive(NveCodec)] expected `;` after tuple struct `{ident}`"
+                        "#[derive(NvCodec)] expected `;` after tuple struct `{ident}`"
                     ));
                 }
                 ItemKind::TupleStruct(parse_tuple_fields(inner)?)
@@ -368,25 +368,25 @@ fn parse(tokens: &[Tok]) -> Result<ParsedCodec, String> {
             _ if is_punct(tokens, pos, ';') && pos + 1 == tokens.len() => ItemKind::UnitStruct,
             other => {
                 return Err(format!(
-                    "#[derive(NveCodec)] expected struct body or `;` on `{ident}`, found {other:?}"
+                    "#[derive(NvCodec)] expected struct body or `;` on `{ident}`, found {other:?}"
                 ));
             }
         },
         "enum" => {
             let Some(Tok::Group(Delim::Brace, inner)) = tokens.get(pos) else {
-                return Err(format!("#[derive(NveCodec)] requires braced enum `{ident}`"));
+                return Err(format!("#[derive(NvCodec)] requires braced enum `{ident}`"));
             };
             let variants = parse_variants(inner, &ident)?;
             let repr = repr.unwrap_or_else(|| "u8".to_owned());
             let unit_only = variants.iter().all(|v| matches!(v.fields, VariantFields::Unit));
             if unit_only && variants.iter().any(|v| v.has_attr_tag) {
                 return Err(format!(
-                    "#[derive(NveCodec)] unit-only enum `{ident}` forbids `#[nve_codec(tag = ...)]`; use Rust discriminants (`Variant = N`) instead"
+                    "#[derive(NvCodec)] unit-only enum `{ident}` forbids `#[nativeview_codec(tag = ...)]`; use Rust discriminants (`Variant = N`) instead"
                 ));
             }
             if !unit_only && repr != "u8" {
                 return Err(format!(
-                    "#[derive(NveCodec)] data-carrying enum `{ident}` uses u8 variant tags"
+                    "#[derive(NvCodec)] data-carrying enum `{ident}` uses u8 variant tags"
                 ));
             }
             for v in &variants {
@@ -399,14 +399,14 @@ fn parse(tokens: &[Tok]) -> Result<ParsedCodec, String> {
                 };
                 if !ok {
                     return Err(format!(
-                        "#[derive(NveCodec)] variant `{ident}::{}` tag {} out of range for `{repr}`",
+                        "#[derive(NvCodec)] variant `{ident}::{}` tag {} out of range for `{repr}`",
                         v.ident, v.tag
                     ));
                 }
             }
             ItemKind::Enum { repr, variants }
         }
-        other => return Err(format!("#[derive(NveCodec)] expects struct or enum, found `{other}`")),
+        other => return Err(format!("#[derive(NvCodec)] expects struct or enum, found `{other}`")),
     };
     Ok(ParsedCodec {
         ident,
@@ -431,8 +431,8 @@ fn emit(p: &ParsedCodec) -> String {
     let mut extra = String::new();
     let (encode_body, decode_body, min_bytes) = match &p.kind {
         ItemKind::UnitStruct => (
-            "let _ = __nve_w; ::core::result::Result::Ok(())".to_owned(),
-            "let _ = __nve_r; ::core::result::Result::Ok(Self)".to_owned(),
+            "let _ = __nv_w; ::core::result::Result::Ok(())".to_owned(),
+            "let _ = __nv_r; ::core::result::Result::Ok(Self)".to_owned(),
             "0usize".to_owned(),
         ),
         ItemKind::NamedStruct(fields) => {
@@ -440,15 +440,15 @@ fn emit(p: &ParsedCodec) -> String {
             let mut dec = String::new();
             let mut min = String::from("0usize");
             for (name, ty) in fields {
-                enc.push_str(&format!("<{ty} as {c}::NveEncode>::encode(&self.{name}, __nve_w)?;"));
-                dec.push_str(&format!("{name}: <{ty} as {c}::NveDecode>::decode(__nve_r)?,"));
-                min.push_str(&format!(" + <{ty} as {c}::NveDecode>::MIN_ENCODED_BYTES"));
+                enc.push_str(&format!("<{ty} as {c}::NvEncode>::encode(&self.{name}, __nv_w)?;"));
+                dec.push_str(&format!("{name}: <{ty} as {c}::NvDecode>::decode(__nv_r)?,"));
+                min.push_str(&format!(" + <{ty} as {c}::NvDecode>::MIN_ENCODED_BYTES"));
             }
             if fields.is_empty() {
-                enc.push_str("let _ = __nve_w;");
+                enc.push_str("let _ = __nv_w;");
                 (
                     format!("{enc} ::core::result::Result::Ok(())"),
-                    "let _ = __nve_r; ::core::result::Result::Ok(Self {})".to_owned(),
+                    "let _ = __nv_r; ::core::result::Result::Ok(Self {})".to_owned(),
                     min,
                 )
             } else {
@@ -461,15 +461,15 @@ fn emit(p: &ParsedCodec) -> String {
             let mut dec = String::new();
             let mut min = String::from("0usize");
             for (i, ty) in tys.iter().enumerate() {
-                enc.push_str(&format!("<{ty} as {c}::NveEncode>::encode(&self.{i}, __nve_w)?;"));
-                dec.push_str(&format!("<{ty} as {c}::NveDecode>::decode(__nve_r)?,"));
-                min.push_str(&format!(" + <{ty} as {c}::NveDecode>::MIN_ENCODED_BYTES"));
+                enc.push_str(&format!("<{ty} as {c}::NvEncode>::encode(&self.{i}, __nv_w)?;"));
+                dec.push_str(&format!("<{ty} as {c}::NvDecode>::decode(__nv_r)?,"));
+                min.push_str(&format!(" + <{ty} as {c}::NvDecode>::MIN_ENCODED_BYTES"));
             }
             if tys.is_empty() {
-                enc.push_str("let _ = __nve_w;");
+                enc.push_str("let _ = __nv_w;");
                 (
                     format!("{enc} ::core::result::Result::Ok(())"),
-                    "let _ = __nve_r; ::core::result::Result::Ok(Self())".to_owned(),
+                    "let _ = __nv_r; ::core::result::Result::Ok(Self())".to_owned(),
                     min,
                 )
             } else {
@@ -495,13 +495,13 @@ fn emit(p: &ParsedCodec) -> String {
                 extra.push_str(&format!(
                     "impl {id} {{ \
                         #[inline] pub const fn to_repr(&self) -> {repr} {{ match self {{ {to_arms} }} }} \
-                        #[inline] pub const fn from_repr(__nve_raw: {repr}) -> ::core::option::Option<Self> {{ match __nve_raw {{ {from_arms} _ => ::core::option::Option::None }} }} \
+                        #[inline] pub const fn from_repr(__nv_raw: {repr}) -> ::core::option::Option<Self> {{ match __nv_raw {{ {from_arms} _ => ::core::option::Option::None }} }} \
                     }}"
                 ));
-                let enc = format!("{c}::ByteSink::{write_fn}(__nve_w, self.to_repr())");
+                let enc = format!("{c}::ByteSink::{write_fn}(__nv_w, self.to_repr())");
                 let dec = format!(
-                    "let __nve_raw = __nve_r.{read_fn}()?; \
-                     Self::from_repr(__nve_raw).ok_or({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nve_raw) }})"
+                    "let __nv_raw = __nv_r.{read_fn}()?; \
+                     Self::from_repr(__nv_raw).ok_or({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nv_raw) }})"
                 );
                 (enc, dec, format!("{tag_size}usize"))
             } else {
@@ -513,32 +513,32 @@ fn emit(p: &ParsedCodec) -> String {
                     match &v.fields {
                         VariantFields::Unit => {
                             enc_arms.push_str(&format!(
-                                "Self::{vn} => {{ {c}::ByteSink::put_u8(__nve_w, {t}_u8)?; }}"
+                                "Self::{vn} => {{ {c}::ByteSink::put_u8(__nv_w, {t}_u8)?; }}"
                             ));
                             dec_arms.push_str(&format!("{t}_u8 => ::core::result::Result::Ok(Self::{vn}),"));
                         }
                         VariantFields::Tuple(tys) => {
                             let bindings: Vec<String> = (0..tys.len()).map(|i| format!("__f{i}")).collect();
                             let bind_list = bindings.join(", ");
-                            let mut body = format!("{c}::ByteSink::put_u8(__nve_w, {t}_u8)?;");
+                            let mut body = format!("{c}::ByteSink::put_u8(__nv_w, {t}_u8)?;");
                             let mut dfields = String::new();
                             for (i, ty) in tys.iter().enumerate() {
-                                body.push_str(&format!("<{ty} as {c}::NveEncode>::encode(__f{i}, __nve_w)?;"));
-                                dfields.push_str(&format!("<{ty} as {c}::NveDecode>::decode(__nve_r)?,"));
+                                body.push_str(&format!("<{ty} as {c}::NvEncode>::encode(__f{i}, __nv_w)?;"));
+                                dfields.push_str(&format!("<{ty} as {c}::NvDecode>::decode(__nv_r)?,"));
                             }
                             enc_arms.push_str(&format!("Self::{vn}({bind_list}) => {{ {body} }}"));
                             dec_arms.push_str(&format!("{t}_u8 => ::core::result::Result::Ok(Self::{vn}({dfields})),"));
                         }
                         VariantFields::Named(fields) => {
                             let mut pats = Vec::with_capacity(fields.len());
-                            let mut body = format!("{c}::ByteSink::put_u8(__nve_w, {t}_u8)?;");
+                            let mut body = format!("{c}::ByteSink::put_u8(__nv_w, {t}_u8)?;");
                             let mut dfields = String::new();
                             for (fname, ty) in fields {
                                 let bare = fname.strip_prefix("r#").unwrap_or(fname);
                                 let bind = format!("__f_{bare}");
                                 pats.push(format!("{fname}: {bind}"));
-                                body.push_str(&format!("<{ty} as {c}::NveEncode>::encode({bind}, __nve_w)?;"));
-                                dfields.push_str(&format!("{fname}: <{ty} as {c}::NveDecode>::decode(__nve_r)?,"));
+                                body.push_str(&format!("<{ty} as {c}::NvEncode>::encode({bind}, __nv_w)?;"));
+                                dfields.push_str(&format!("{fname}: <{ty} as {c}::NvDecode>::decode(__nv_r)?,"));
                             }
                             let bind_list = pats.join(", ");
                             enc_arms.push_str(&format!("Self::{vn} {{ {bind_list} }} => {{ {body} }}"));
@@ -548,7 +548,7 @@ fn emit(p: &ParsedCodec) -> String {
                 }
                 let enc = format!("match self {{ {enc_arms} }} ::core::result::Result::Ok(())");
                 let dec = format!(
-                    "match __nve_r.read_u8()? {{ {dec_arms} __nve_other => ::core::result::Result::Err({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nve_other) }}) }}"
+                    "match __nv_r.read_u8()? {{ {dec_arms} __nv_other => ::core::result::Result::Err({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nv_other) }}) }}"
                 );
                 (enc, dec, "1usize".to_owned())
             }
@@ -557,14 +557,14 @@ fn emit(p: &ParsedCodec) -> String {
 
     format!(
         "{extra} \
-         impl {c}::NveEncode for {id} {{ \
+         impl {c}::NvEncode for {id} {{ \
              #[inline] \
-             fn encode<__NveW: {c}::ByteSink + ?Sized>(&self, __nve_w: &mut __NveW) -> ::core::result::Result<(), {c}::CodecError> {{ {encode_body} }} \
+             fn encode<__NvW: {c}::ByteSink + ?Sized>(&self, __nv_w: &mut __NvW) -> ::core::result::Result<(), {c}::CodecError> {{ {encode_body} }} \
          }} \
-         impl {c}::NveDecode for {id} {{ \
+         impl {c}::NvDecode for {id} {{ \
              const MIN_ENCODED_BYTES: usize = {min_bytes}; \
              #[inline] \
-             fn decode(__nve_r: &mut {c}::ByteReader<'_>) -> ::core::result::Result<Self, {c}::CodecError> {{ {decode_body} }} \
+             fn decode(__nv_r: &mut {c}::ByteReader<'_>) -> ::core::result::Result<Self, {c}::CodecError> {{ {decode_body} }} \
          }}"
     )
 }

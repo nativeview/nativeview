@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use nve_abi::table::{
+use nativeview_abi::table::{
     FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Storage, TableDesc, ValueSetDesc, table_flags,
 };
 
@@ -13,7 +13,7 @@ pub const fn event_table(
     fields: &'static [FieldDesc],
 ) -> TableDesc {
     TableDesc {
-        key: nve_hash::Key64::of(name),
+        key: nativeview_hash::Key64::of(name),
         name,
         schema_hash: 99,
         storage: Storage::Sparse,
@@ -37,12 +37,12 @@ pub fn compile_java_table_sources(tag: &str, sources: &[(&str, &str)]) {
     if !super::require_tool("javac") {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("nve_java_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_java_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let host_src = super::workspace_root().join("packages/core/host-java/src/main/java/dev/nve/host");
-    let host_dst = dir.join("dev/nve/host");
+    let host_src = super::workspace_root().join("packages/core/host-java/src/main/java/io/github/nativeview/host");
+    let host_dst = dir.join("io/github/nativeview/host");
     super::copy_tree(&host_src, &host_dst);
-    for file in nve_codegen::generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
+    for file in nativeview_codegen::generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host-java ABI files")
     {
         if let Some(rel) = file.relative_path.strip_prefix("packages/core/host-java/src/main/java/") {
@@ -95,11 +95,11 @@ pub fn compile_c_and_cpp_cases(tag: &str, headers: &[(&str, &str)], programs: &[
     if !super::require_tool("clang") || !super::require_tool("clang++") {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("nve_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     super::copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
-        &dir.join("nve/host"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nv/host"),
+        &dir.join("nv/host"),
     );
     for &(rel, body) in headers {
         let p = dir.join(rel);
@@ -120,15 +120,15 @@ pub fn compile_c_and_cpp_cases(tag: &str, headers: &[(&str, &str)], programs: &[
 pub fn desc_check(tables: &[&TableDesc], include: &str) -> String {
     let mut body = format!("#include {include}\n#include <stdio.h>\nint main(void) {{\n  int bad = 0;\n");
     for d in tables {
-        let t = d.name.trim_start_matches("nve.").replace('.', "_").to_ascii_uppercase();
+        let t = d.name.trim_start_matches("nv.").replace('.', "_").to_ascii_uppercase();
         let last = d.word_effects.len() - 1;
         body.push_str(&format!(
-            "  bad += NVE_TABLE_{t}_DESC.key != {}ULL || NVE_TABLE_{t}_DESC.schema_hash != {}ULL\n    \
-             || NVE_TABLE_{t}_DESC.name_len != {}u || NVE_TABLE_{t}_DESC.name[0] != 'n'\n    \
-             || NVE_TABLE_{t}_DESC.storage != {}u || NVE_TABLE_{t}_DESC.flags != {}u\n    \
-             || NVE_TABLE_{t}_DESC.words != {}u || NVE_TABLE_{t}_DESC.str_words != {}u\n    \
-             || NVE_TABLE_{t}_DESC.resource_words != {}u || NVE_TABLE_{t}_DESC.defaults[{last}] != {}u\n    \
-             || NVE_TABLE_{t}_DESC.word_effects[{last}] != {}u;\n",
+            "  bad += NV_TABLE_{t}_DESC.key != {}ULL || NV_TABLE_{t}_DESC.schema_hash != {}ULL\n    \
+             || NV_TABLE_{t}_DESC.name_len != {}u || NV_TABLE_{t}_DESC.name[0] != 'n'\n    \
+             || NV_TABLE_{t}_DESC.storage != {}u || NV_TABLE_{t}_DESC.flags != {}u\n    \
+             || NV_TABLE_{t}_DESC.words != {}u || NV_TABLE_{t}_DESC.str_words != {}u\n    \
+             || NV_TABLE_{t}_DESC.resource_words != {}u || NV_TABLE_{t}_DESC.defaults[{last}] != {}u\n    \
+             || NV_TABLE_{t}_DESC.word_effects[{last}] != {}u;\n",
             d.key.0, d.schema_hash, d.name.len(), d.storage as u8, d.flags, d.words(),
             d.str_words, d.resource_words, d.defaults[last], d.word_effects[last],
         ));
@@ -158,7 +158,7 @@ pub const fn table(
     fields: &'static [FieldDesc],
 ) -> TableDesc {
     TableDesc {
-        key: nve_hash::Key64::of(name),
+        key: nativeview_hash::Key64::of(name),
         name,
         schema_hash: 1,
         storage: Storage::Sparse,

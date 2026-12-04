@@ -1,4 +1,4 @@
-//! Steady-state `WriteMutations` fixture shared by the `NveMutationWriter` zero-allocation guard
+//! Steady-state `WriteMutations` fixture shared by the `NvMutationWriter` zero-allocation guard
 //! and Criterion bench: a keyed list of 32 template items, each `view > [text, inner view >
 //! [placeholder]]`, under a column container bound to `ElementId(1)`. Every inner view is bound
 //! through `assign_node_id` and carries a `TypedStyle` plus a `TableAttr`, so removal and
@@ -7,12 +7,12 @@
 use dioxus_core::{
     AttributeValue, ElementId, IntoAttributeValue, Template, TemplateNode, WriteMutations,
 };
-use nve_abi::ColorRgba;
-use nve_dioxus::{NveMutationWriter, TypedStyle, table_attr_fn, NVE_TYPED_STYLE_ATTR};
-use nve_store::Rgba;
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::Visual;
-use nve_tables::StylePatchExt;
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::{NvMutationWriter, TypedStyle, table_attr_fn, NV_TYPED_STYLE_ATTR};
+use nativeview_store::Rgba;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::Visual;
+use nativeview_tables::StylePatchExt;
 
 pub const ITEMS: usize = 32;
 const CONTAINER: ElementId = ElementId(1);
@@ -124,11 +124,11 @@ pub fn values() -> Values {
 fn instantiate_item(tx: &mut impl WriteMutations, v: &Values, k: usize, pick: usize) {
     tx.load_template(ITEM_TEMPLATE, 0, item(k));
     tx.assign_node_id(INNER_PATH, inner(k));
-    tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &v.inner_style[pick], inner(k));
+    tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &v.inner_style[pick], inner(k));
     tx.set_attribute("accent", None, &v.table[pick], inner(k));
 }
 
-pub fn mount_list(writer: &mut NveMutationWriter, v: &Values) {
+pub fn mount_list(writer: &mut NvMutationWriter, v: &Values) {
     writer.with_transaction(|tx| {
         tx.load_template(CONTAINER_TEMPLATE, 0, CONTAINER);
         tx.append_children(ElementId(0), 1);
@@ -140,36 +140,36 @@ pub fn mount_list(writer: &mut NveMutationWriter, v: &Values) {
 }
 
 /// Re-sets attributes to the values they already hold.
-pub fn same_value_attributes(writer: &mut NveMutationWriter, v: &Values, frame: usize) {
+pub fn same_value_attributes(writer: &mut NvMutationWriter, v: &Values, frame: usize) {
     writer.with_transaction(|tx| {
         for k in 0..ITEMS {
             tx.set_attribute("padding", None, &v.padding[0], item(k));
             tx.set_attribute("opacity", None, &v.opacity[0], item(k));
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &v.typed_style[0], item(k));
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &v.typed_style[0], item(k));
         }
         let _ = frame;
     });
 }
 
 /// Alternates attribute values (real per-frame style churn).
-pub fn changed_attributes(writer: &mut NveMutationWriter, v: &Values, frame: usize) {
+pub fn changed_attributes(writer: &mut NvMutationWriter, v: &Values, frame: usize) {
     let pick = frame % 2;
     writer.with_transaction(|tx| {
         for k in 0..ITEMS {
             tx.set_attribute("padding", None, &v.padding[pick], item(k));
             tx.set_attribute("opacity", None, &v.opacity[pick], item(k));
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &v.typed_style[pick], item(k));
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &v.typed_style[pick], item(k));
         }
     });
 }
 
-/// Alternates `nve_style` (`TypedStyle`), standalone numeric `padding` + `z-index`, and `accent`
+/// Alternates `nv_style` (`TypedStyle`), standalone numeric `padding` + `z-index`, and `accent`
 /// (`TableAttr`) on all 32 items — exercising all three dense side tables every frame.
-pub fn all_side_tables_attributes(writer: &mut NveMutationWriter, v: &Values, frame: usize) {
+pub fn all_side_tables_attributes(writer: &mut NvMutationWriter, v: &Values, frame: usize) {
     let pick = frame % 2;
     writer.with_transaction(|tx| {
         for k in 0..ITEMS {
-            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &v.typed_style[pick], item(k));
+            tx.set_attribute(NV_TYPED_STYLE_ATTR, None, &v.typed_style[pick], item(k));
             tx.set_attribute("padding", None, &v.padding[pick], item(k));
             tx.set_attribute("z-index", None, &v.z_index[pick], item(k));
             tx.set_attribute("accent", None, &v.table[pick], item(k));
@@ -178,7 +178,7 @@ pub fn all_side_tables_attributes(writer: &mut NveMutationWriter, v: &Values, fr
 }
 
 /// Keyed reorder: moves one item before another, as Dioxus' keyed diff emits.
-pub fn keyed_reorder(writer: &mut NveMutationWriter, frame: usize) {
+pub fn keyed_reorder(writer: &mut NvMutationWriter, frame: usize) {
     let moved = item((frame * 7) % ITEMS);
     let anchor = item((frame * 13 + 1) % ITEMS);
     if moved == anchor {
@@ -192,7 +192,7 @@ pub fn keyed_reorder(writer: &mut NveMutationWriter, frame: usize) {
 
 /// Removes one item subtree, then re-instantiates it from the template into the freed slots
 /// (Dioxus recycles the `ElementId`s), alternating the inner view's `TypedStyle` and table attr.
-pub fn remove_and_reinstantiate(writer: &mut NveMutationWriter, v: &Values, frame: usize) {
+pub fn remove_and_reinstantiate(writer: &mut NvMutationWriter, v: &Values, frame: usize) {
     let k = frame % ITEMS;
     writer.with_transaction(|tx| {
         tx.remove_node(item(k));
@@ -202,7 +202,7 @@ pub fn remove_and_reinstantiate(writer: &mut NveMutationWriter, v: &Values, fram
 }
 
 /// Whether the last transaction changed the store at all (an elided frame measures nothing).
-pub fn store_changed(writer: &NveMutationWriter) -> bool {
+pub fn store_changed(writer: &NvMutationWriter) -> bool {
     let c = writer.last_changes();
     !(c.touched.is_empty() && c.children.is_empty() && c.created.is_empty() && c.removed.is_empty())
 }

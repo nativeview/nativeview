@@ -1,16 +1,16 @@
-//! Unit & integration tests for `nve-camera-web`: `CameraWebSystem` SSR/mirror/fit emission,
+//! Unit & integration tests for `nativeview-camera-web`: `CameraWebSystem` SSR/mirror/fit emission,
 //! dirty-word zero-alloc commits, error mapping, device/format parsing, Direct-FFI ops boxing,
 //! frame-pipeline observer delivery, and multi-instance isolation.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{EventSet, NveModStatus, SurfaceToken};
-use nve_backend_web::{WebBackend, WebStoreRenderer};
-use nve_camera::spec::{
+use nativeview_abi::{EventSet, NvModStatus, SurfaceToken};
+use nativeview_backend_web::{WebBackend, WebStoreRenderer};
+use nativeview_camera::spec::{
     CameraAsyncBackend as GeneratedCameraAsyncBackend, CameraBackend as GeneratedCameraBackend,
 };
-use nve_camera::{
+use nativeview_camera::{
     box_camera_host_ops, CameraConstraint, CameraConstraintKind, CameraDimensions,
     CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock,
     CameraPhotoQualityPrioritization, CameraPosition, CameraPreviewEvent, CameraPreviewTable,
@@ -18,15 +18,15 @@ use nve_camera::{
     CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient, PhotoCaptureFormat,
     PhotoCaptureOptions, RecordingOptions,
 };
-use nve_camera_web::{
+use nativeview_camera_web::{
     default_browser_formats, map_web_camera_error_name, parse_enumerated_devices,
     resolve_web_session_targets, CameraWebSystem, WebCamera, WebSessionMeta,
 };
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 fn sample_meta(session_id: u32) -> WebSessionMeta {
     sample_meta_for(session_id, SurfaceToken::NULL)
@@ -94,10 +94,10 @@ fn camera_web_system_renders_slim_presentation_attrs_and_inline_css() {
     web.table_registry_mut().register(CameraWebSystem::new());
     let html = web.render_html(&store);
     assert!(html.contains("<video"), "expected <video> tag: {html}");
-    assert!(html.contains("data-nve-camera=\"1\""), "{html}");
-    assert!(html.contains("data-nve-camera-session=\"7\""), "{html}");
-    assert!(html.contains("data-nve-camera-fit=\"contain\""), "{html}");
-    assert!(html.contains("data-nve-camera-mirror=\"always\""), "{html}");
+    assert!(html.contains("data-nv-camera=\"1\""), "{html}");
+    assert!(html.contains("data-nv-camera-session=\"7\""), "{html}");
+    assert!(html.contains("data-nv-camera-fit=\"contain\""), "{html}");
+    assert!(html.contains("data-nv-camera-mirror=\"always\""), "{html}");
     assert!(html.contains("object-fit:contain;"), "{html}");
     assert!(html.contains("scale:-1 1;"), "{html}");
 }
@@ -155,7 +155,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     );
 
     // 2. Session-only word change (Word 1) with non-Auto mirror must skip inline CSS + static
-    //    attrs and update `data-nve-camera-session` in place with 0 allocations.
+    //    attrs and update `data-nv-camera-session` in place with 0 allocations.
     {
         let mut tx = store.tx();
         tx.edit::<CameraPreviewTable>(n).session_id(101);
@@ -170,7 +170,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     assert!(renderer
         .plugin_attrs(n)
         .iter()
-        .any(|(k, v)| k == "data-nve-camera-session" && v == "101"));
+        .any(|(k, v)| k == "data-nv-camera-session" && v == "101"));
 
     // 3. Style word change (Word 2) updates fit/mirror attrs and static inline CSS lookup.
     {
@@ -187,7 +187,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     {
         let mut tx = store.tx();
         tx.edit::<CameraPreviewTable>(n)
-            .sampling(nve_camera::ImageSampling::Nearest);
+            .sampling(nativeview_camera::ImageSampling::Nearest);
         tx.commit_into(&mut changes);
     }
     renderer.commit(&store, &changes).unwrap();
@@ -198,7 +198,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     {
         let mut tx = store.tx();
         tx.edit::<CameraPreviewTable>(n)
-            .sampling(nve_camera::ImageSampling::High);
+            .sampling(nativeview_camera::ImageSampling::High);
         tx.commit_into(&mut changes);
     }
     renderer.commit(&store, &changes).unwrap();
@@ -209,31 +209,31 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
 fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
     assert_eq!(
         map_web_camera_error_name("NotAllowedError"),
-        NveModStatus::PermissionDenied
+        NvModStatus::PermissionDenied
     );
     assert_eq!(
         map_web_camera_error_name("SecurityError"),
-        NveModStatus::PermissionDenied
+        NvModStatus::PermissionDenied
     );
     assert_eq!(
         map_web_camera_error_name("NotFoundError"),
-        NveModStatus::NotFound
+        NvModStatus::NotFound
     );
     assert_eq!(
         map_web_camera_error_name("OverconstrainedError"),
-        NveModStatus::InvalidArg
+        NvModStatus::InvalidArg
     );
     assert_eq!(
         map_web_camera_error_name("NotSupportedError"),
-        NveModStatus::Unsupported
+        NvModStatus::Unsupported
     );
     assert_eq!(
         map_web_camera_error_name("AbortError"),
-        NveModStatus::Cancelled
+        NvModStatus::Cancelled
     );
     assert_eq!(
         map_web_camera_error_name("UnknownError"),
-        NveModStatus::IoError
+        NvModStatus::IoError
     );
 
     let parsed = parse_enumerated_devices(
@@ -271,7 +271,7 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
     cfg_missing.format_id = Some(999);
     assert_eq!(
         resolve_web_session_targets(&cfg_missing, Some(&meta)),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     let mut cfg_zero = sample_config();
     cfg_zero.max_photo_dimensions = Some(CameraDimensions {
@@ -280,7 +280,7 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
     });
     assert_eq!(
         resolve_web_session_targets(&cfg_zero, None),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     let mut cfg_photo_constraint = sample_config();
     cfg_photo_constraint.constraints.push(CameraConstraint {
@@ -289,7 +289,7 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
         target_height: 1440,
         target_fps: 0.0,
         target_bool: false,
-        stabilization: nve_camera::CameraStabilizationMode::Off,
+        stabilization: nativeview_camera::CameraStabilizationMode::Off,
     });
     let tphoto = resolve_web_session_targets(&cfg_photo_constraint, None).unwrap();
     assert_eq!((tphoto.max_photo_w, tphoto.max_photo_h), (2560, 1440));
@@ -316,22 +316,22 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
     let client =
         DirectCameraClient::from_owned_ops(&owned_ops, SurfaceToken::default()).expect("client");
     assert!(!client.capabilities().unwrap().has_camera);
-    assert_eq!(client.set_zoom(1, -1.0), Err(NveModStatus::InvalidArg));
+    assert_eq!(client.set_zoom(1, -1.0), Err(NvModStatus::InvalidArg));
     assert_eq!(
         client.focus_point(1, 1.5, 0.5),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         client.set_exposure_bias(1, f32::NAN),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
-    assert_eq!(client.ramp_zoom(1, 0.0, 2.0), Err(NveModStatus::InvalidArg));
-    assert_eq!(client.ramp_zoom(1, 2.0, 0.0), Err(NveModStatus::InvalidArg));
-    assert_eq!(client.ramp_zoom(999, 2.0, 1.0), Err(NveModStatus::NotFound));
-    assert_eq!(client.cancel_zoom_ramp(999), Err(NveModStatus::NotFound));
+    assert_eq!(client.ramp_zoom(1, 0.0, 2.0), Err(NvModStatus::InvalidArg));
+    assert_eq!(client.ramp_zoom(1, 2.0, 0.0), Err(NvModStatus::InvalidArg));
+    assert_eq!(client.ramp_zoom(999, 2.0, 1.0), Err(NvModStatus::NotFound));
+    assert_eq!(client.cancel_zoom_ramp(999), Err(NvModStatus::NotFound));
     assert_eq!(
         client.set_manual_exposure(1, 0.0, 1_000_000),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     let q_status = Arc::new(std::sync::atomic::AtomicI32::new(0));
     let q_status_c = Arc::clone(&q_status);
@@ -343,34 +343,34 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
         },
         Box::new(move |res| {
             let code = match res {
-                Ok(_) => NveModStatus::Ok as i32,
+                Ok(_) => NvModStatus::Ok as i32,
                 Err(e) => e as i32,
             };
             q_status_c.store(code, Ordering::Relaxed);
         }),
     );
-    assert_eq!(q_status.load(Ordering::Relaxed), NveModStatus::InvalidArg as i32);
+    assert_eq!(q_status.load(Ordering::Relaxed), NvModStatus::InvalidArg as i32);
     assert_eq!(
         client.set_manual_exposure(1, 100.0, 0),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         client.set_manual_exposure(999, 100.0, 1_000_000),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         client.set_white_balance(1, CameraWhiteBalanceMode::Manual, f32::NAN, 0.0),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         client.set_white_balance(999, CameraWhiteBalanceMode::Auto, 5500.0, 0.0),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         client.set_3a_lock(999, true, true, false),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
-    assert_eq!(client.close_session(999), Err(NveModStatus::NotFound));
+    assert_eq!(client.close_session(999), Err(NvModStatus::NotFound));
     let slabs = WebCamera::debug_slab_counts();
     assert_eq!(slabs.js_sessions, 0);
     assert_eq!(slabs.recording_progress, 0);
@@ -388,15 +388,15 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
     // Surface B MUST be rejected with NotFound for every sync & async session operation on sid.
     assert_eq!(
         GeneratedCameraBackend::set_active(surface_b.as_ref(), SurfaceToken::NULL, sid, false),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::close_session(surface_b.as_ref(), SurfaceToken::NULL, sid),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_zoom(surface_b.as_ref(), SurfaceToken::NULL, sid, 2.0),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_torch(
@@ -405,11 +405,11 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             sid,
             CameraTorchMode::On,
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::focus_point(surface_b.as_ref(), SurfaceToken::NULL, sid, 0.5, 0.5),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_exposure_bias(
@@ -418,23 +418,23 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             sid,
             0.5,
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::pause_recording(surface_b.as_ref(), SurfaceToken::NULL, sid),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::resume_recording(surface_b.as_ref(), SurfaceToken::NULL, sid),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::ramp_zoom(surface_b.as_ref(), SurfaceToken::NULL, sid, 2.0, 1.0),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::cancel_zoom_ramp(surface_b.as_ref(), SurfaceToken::NULL, sid),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_manual_exposure(
@@ -444,7 +444,7 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             200.0,
             10_000_000
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_white_balance(
@@ -455,7 +455,7 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             5500.0,
             0.0
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_3a_lock(
@@ -466,13 +466,13 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             true,
             true
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert!(surface_b.read_latest_frame_rgba(sid).is_none());
 
-    let async_status = Arc::new(Mutex::new(Vec::<NveModStatus>::new()));
-    let push_unit = |out: Arc<Mutex<Vec<NveModStatus>>>| {
-        Box::new(move |r: Result<(), NveModStatus>| {
+    let async_status = Arc::new(Mutex::new(Vec::<NvModStatus>::new()));
+    let push_unit = |out: Arc<Mutex<Vec<NvModStatus>>>| {
+        Box::new(move |r: Result<(), NvModStatus>| {
             out.lock().unwrap().push(r.unwrap_err());
         })
     };
@@ -522,10 +522,10 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
     assert_eq!(
         *async_status.lock().unwrap(),
         vec![
-            NveModStatus::NotFound,
-            NveModStatus::NotFound,
-            NveModStatus::NotFound,
-            NveModStatus::NotFound,
+            NvModStatus::NotFound,
+            NvModStatus::NotFound,
+            NvModStatus::NotFound,
+            NvModStatus::NotFound,
         ]
     );
 
@@ -552,7 +552,7 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             },
             Box::new(move |r| *raw_status_c.lock().unwrap() = Some(r.unwrap_err())),
         );
-        assert_eq!(*raw_status.lock().unwrap(), Some(NveModStatus::Unsupported));
+        assert_eq!(*raw_status.lock().unwrap(), Some(NvModStatus::Unsupported));
     }
 
     // Surface A still owns and can mutate & close its own session.
@@ -566,14 +566,14 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
     );
     assert_eq!(
         GeneratedCameraBackend::close_session(surface_a.as_ref(), SurfaceToken::NULL, sid),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
 }
 
 #[test]
 fn web_camera_routes_session_events_to_owner_surface_and_tears_down_per_surface() {
-    use nve_abi::{HostServiceId, NveDirectEventSink, SurfaceId};
-    use nve_camera::{CameraEvent, NVE_MOD_CAMERA_SERVICE_ID};
+    use nativeview_abi::{HostServiceId, NvDirectEventSink, SurfaceId};
+    use nativeview_camera::{CameraEvent, NV_MOD_CAMERA_SERVICE_ID};
 
     let cam = Arc::new(WebCamera::headless());
     let log = Arc::new(Mutex::new(Vec::<(SurfaceToken, CameraEvent)>::new()));
@@ -586,16 +586,16 @@ fn web_camera_routes_session_events_to_owner_surface_and_tears_down_per_surface(
         ptr: *const u8,
         len: usize,
     ) -> i32 {
-        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        assert_eq!(service_id, NV_MOD_CAMERA_SERVICE_ID);
         // SAFETY: Direct-FFI emit contract guarantees `(ptr, len)` is readable for the call.
         let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
         let ev = CameraEvent::read_direct(event_id, bytes).expect("decode camera event");
         // SAFETY: `ctx` points to `log` kept alive for the test's duration.
         let log = unsafe { &*ctx.cast::<Mutex<Vec<(SurfaceToken, CameraEvent)>>>() };
         log.lock().unwrap().push((target, ev));
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
-    cam.set_event_sink(Some(NveDirectEventSink {
+    cam.set_event_sink(Some(NvDirectEventSink {
         sink_ctx: Arc::as_ptr(&log).cast_mut().cast(),
         emit_fn: Some(capture_emit),
     }));
@@ -614,7 +614,7 @@ fn web_camera_routes_session_events_to_owner_surface_and_tears_down_per_surface(
 
     // Generic C-ABI surface teardown for surf_a closes ONLY session 101.
     owned_ops.notify_surface_teardown(surf_a);
-    assert_eq!(client_a.set_active(101, true), Err(NveModStatus::NotFound));
+    assert_eq!(client_a.set_active(101, true), Err(NvModStatus::NotFound));
     assert_eq!(client_b.set_active(202, true), Ok(()));
 
     let events = log.lock().unwrap();
@@ -633,9 +633,9 @@ fn web_camera_routes_session_events_to_owner_surface_and_tears_down_per_surface(
 
 #[test]
 fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surface() {
-    use nve_abi::{HostServiceId, NveDirectEventSink, SurfaceId};
-    use nve_camera::{CameraEvent, CameraInterruptionReason, NVE_MOD_CAMERA_SERVICE_ID};
-    use nve_camera_web::CancelFilter;
+    use nativeview_abi::{HostServiceId, NvDirectEventSink, SurfaceId};
+    use nativeview_camera::{CameraEvent, CameraInterruptionReason, NV_MOD_CAMERA_SERVICE_ID};
+    use nativeview_camera_web::CancelFilter;
 
     let cam = Arc::new(WebCamera::headless());
     let log = Arc::new(Mutex::new(Vec::<(SurfaceToken, CameraEvent)>::new()));
@@ -648,7 +648,7 @@ fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surfa
         ptr: *const u8,
         len: usize,
     ) -> i32 {
-        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        assert_eq!(service_id, NV_MOD_CAMERA_SERVICE_ID);
         let bytes = if len == 0 {
             &[][..]
         } else {
@@ -659,9 +659,9 @@ fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surfa
         // SAFETY: `ctx` points to `log` kept alive for the test's duration.
         let log = unsafe { &*ctx.cast::<Mutex<Vec<(SurfaceToken, CameraEvent)>>>() };
         log.lock().unwrap().push((target, ev));
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
-    cam.set_event_sink(Some(NveDirectEventSink {
+    cam.set_event_sink(Some(NvDirectEventSink {
         sink_ctx: Arc::as_ptr(&log).cast_mut().cast(),
         emit_fn: Some(capture_emit),
     }));
@@ -740,9 +740,9 @@ fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surfa
 
 #[test]
 fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
-    use nve_abi::SurfaceId;
-    use nve_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
-    use nve_camera::{CameraWhiteBalanceMode, PhotoCaptureFormat, PhotoCaptureOptions};
+    use nativeview_abi::SurfaceId;
+    use nativeview_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
+    use nativeview_camera::{CameraWhiteBalanceMode, PhotoCaptureFormat, PhotoCaptureOptions};
     use std::sync::atomic::{AtomicI32, Ordering};
 
     let cam = WebCamera::headless();
@@ -753,23 +753,23 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
     // Foreign surface `surf_b` must get `NotFound` across session-scoped controls & close.
     assert_eq!(
         GeneratedCameraBackend::set_active(&cam, surf_b, 77, false),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_zoom(&cam, surf_b, 77, 2.0),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::ramp_zoom(&cam, surf_b, 77, 2.0, 1.5),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::set_white_balance(&cam, surf_b, 77, CameraWhiteBalanceMode::Auto, 5500.0, 0.0),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         GeneratedCameraBackend::close_session(&cam, surf_b, 77),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
 
     // Non-finite white-balance args must be rejected across ALL modes (Auto, Locked, Manual).
@@ -780,11 +780,11 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
     ] {
         assert_eq!(
             GeneratedCameraBackend::set_white_balance(&cam, surf_a, 77, mode, f32::NAN, 0.0),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
         assert_eq!(
             GeneratedCameraBackend::set_white_balance(&cam, surf_a, 77, mode, 5500.0, f32::INFINITY),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
     }
 
@@ -796,7 +796,7 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
         surf_a,
         77,
         PhotoCaptureOptions {
-            flash: nve_camera::CameraFlashMode::Off,
+            flash: nativeview_camera::CameraFlashMode::Off,
             quality: 90,
             enable_hdr: false,
             enable_shutter_sound: false,
@@ -806,13 +806,13 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
         },
         Box::new(move |res| {
             let code = match res {
-                Ok(_) => NveModStatus::Ok as i32,
+                Ok(_) => NvModStatus::Ok as i32,
                 Err(e) => e as i32,
             };
             st_clone.store(code, Ordering::SeqCst);
         }),
     );
-    assert_eq!(status.load(Ordering::SeqCst), NveModStatus::Unsupported as i32);
+    assert_eq!(status.load(Ordering::SeqCst), NvModStatus::Unsupported as i32);
 
     // `take_snapshot` enforces surface isolation & rejects non-JPEG formats with `Unsupported`.
     let snap_status = Arc::new(AtomicI32::new(0));
@@ -821,7 +821,7 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
         &cam,
         surf_b,
         77,
-        nve_camera::SnapshotOptions {
+        nativeview_camera::SnapshotOptions {
             quality: 85,
             output_path: None,
             format: PhotoCaptureFormat::Jpeg,
@@ -830,7 +830,7 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
             st_foreign.store(res.err().map_or(0, |e| e as i32), Ordering::SeqCst);
         }),
     );
-    assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::NotFound as i32);
+    assert_eq!(snap_status.load(Ordering::SeqCst), NvModStatus::NotFound as i32);
 
     for fmt in [
         PhotoCaptureFormat::Heif,
@@ -843,7 +843,7 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
             &cam,
             surf_a,
             77,
-            nve_camera::SnapshotOptions {
+            nativeview_camera::SnapshotOptions {
                 quality: 0,
                 output_path: None,
                 format: fmt,
@@ -852,7 +852,7 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
                 st_fmt.store(res.err().map_or(0, |e| e as i32), Ordering::SeqCst);
             }),
         );
-        assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::Unsupported as i32);
+        assert_eq!(snap_status.load(Ordering::SeqCst), NvModStatus::Unsupported as i32);
     }
 
     // Owning surface `surf_a` pausing session 77 rejects `take_snapshot` immediately with `NotFound`.
@@ -862,7 +862,7 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
         &cam,
         surf_a,
         77,
-        nve_camera::SnapshotOptions {
+        nativeview_camera::SnapshotOptions {
             quality: 85,
             output_path: None,
             format: PhotoCaptureFormat::Jpeg,
@@ -871,6 +871,6 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
             st_paused.store(res.err().map_or(0, |e| e as i32), Ordering::SeqCst);
         }),
     );
-    assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::NotFound as i32);
+    assert_eq!(snap_status.load(Ordering::SeqCst), NvModStatus::NotFound as i32);
     assert_eq!(GeneratedCameraBackend::close_session(&cam, surf_a, 77), Ok(()));
 }

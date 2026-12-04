@@ -1,15 +1,15 @@
 //! Architectural invariant guards for Tier-2 Production Maturity:
 //! - `[INV:semantic-query-a11y-parity]` (structural half; the behavioral half is the explicit
-//!   expected-role matrix + AccessKit tree check in `nve-accessibility`'s tests)
+//!   expected-role matrix + AccessKit tree check in `nativeview-accessibility`'s tests)
 //! - `[INV:golden-artifacts-out-of-tree]`
 
-use nve_arch_invariants::repo_index;
-use nve_golden::GoldenArtifactDir;
+use nativeview_arch_invariants::repo_index;
+use nativeview_golden::GoldenArtifactDir;
 
 /// Enforces [INV:semantic-query-a11y-parity]: AccessKit roles are a projection of the canonical
-/// `nve_tables::semantics` resolution, never a second implicit-role lookup.
+/// `nativeview_tables::semantics` resolution, never a second implicit-role lookup.
 #[test]
-fn semantic_query_a11y_parity_is_single_sourced_in_nve_tables() {
+fn semantic_query_a11y_parity_is_single_sourced_in_nv_tables() {
     let idx = repo_index();
     let role_src = idx
         .read_text("packages/modules/accessibility/src/role.rs")
@@ -17,9 +17,9 @@ fn semantic_query_a11y_parity_is_single_sourced_in_nve_tables() {
 
     assert!(
         role_src.contains("semantics::resolve_node_role"),
-        "[INV:semantic-query-a11y-parity] packages/modules/accessibility/src/role.rs must delegate directly to nve_tables::semantics::resolve_node_role"
+        "[INV:semantic-query-a11y-parity] packages/modules/accessibility/src/role.rs must delegate directly to nativeview_tables::semantics::resolve_node_role"
     );
-    // Core table role lookups remain single-sourced in `nve_tables::semantics::resolve_node_role`;
+    // Core table role lookups remain single-sourced in `nativeview_tables::semantics::resolve_node_role`;
     // `TextInput` lives in `packages/modules/text-input` (core cannot depend on modules).
     for forbidden_dup in [
         "store.has::<",
@@ -71,21 +71,21 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
 
     // Checked-in references only guard anything if the suites actually run them: every crate with
     // `tests/goldens/` is a workspace member (so `cargo test --workspace` runs its golden tests,
-    // nve-arch-invariants being the only exclusion), and the suites run that workspace test.
+    // nativeview-arch-invariants being the only exclusion), and the suites run that workspace test.
     let members: Vec<String> = idx
         .graph
         .workspace()
         .iter()
-        .filter_map(|p| Some(nve_arch_invariants::rel_path(&idx.root, p.manifest_path().parent()?.as_std_path())))
+        .filter_map(|p| Some(nativeview_arch_invariants::rel_path(&idx.root, p.manifest_path().parent()?.as_std_path())))
         .collect();
     for rel in idx.tracked.iter().filter(|rel| rel.contains("/tests/goldens/")) {
         let krate = &rel[..rel.find("/tests/goldens/").unwrap_or(0)];
         assert!(
             members.iter().any(|m| m == krate) && krate != "packages/tools/arch-invariants",
-            "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo test --workspace --exclude nve-arch-invariants`"
+            "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo test --workspace --exclude nativeview-arch-invariants`"
         );
     }
-    const GOLDEN_SUITE: &str = "cargo test --workspace --exclude nve-arch-invariants";
+    const GOLDEN_SUITE: &str = "cargo test --workspace --exclude nativeview-arch-invariants";
     for (path, min_runs) in [
         (".github/workflows/ci.yml", 3),
         ("scripts/check-suites.sh", 1),
@@ -119,11 +119,11 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
     }
 
     assert!(
-        GoldenArtifactDir::new(root.join("target/nve-golden-inv-check")).is_ok(),
+        GoldenArtifactDir::new(root.join("target/nv-golden-inv-check")).is_ok(),
         "[INV:golden-artifacts-out-of-tree] GoldenArtifactDir must allow <workspace>/target/..."
     );
     assert!(
-        GoldenArtifactDir::new(std::env::temp_dir().join("nve-golden-inv-check")).is_ok(),
+        GoldenArtifactDir::new(std::env::temp_dir().join("nv-golden-inv-check")).is_ok(),
         "[INV:golden-artifacts-out-of-tree] GoldenArtifactDir must allow OS temp dir"
     );
 }

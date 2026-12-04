@@ -1,18 +1,18 @@
-//! Direct-paint Skia rendering for `nve.text_input` (focus ring, selection highlights,
+//! Direct-paint Skia rendering for `nv.text_input` (focus ring, selection highlights,
 //! placeholder, password bullet masking, multiline text, IME preedit underline, and
 //! device-pixel-snapped vertical caret).
 
-use nve_abi::hash::HashMap;
-use nve_abi::ColorRgba;
-use nve_backend_skia::{
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::ColorRgba;
+use nativeview_backend_skia::{
     to_skia_color, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle,
     RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
     IME_PREEDIT_UNDERLINE_COLOR,
 };
-use nve_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, Rgba};
-use nve_text_input::{InputKind, TextInput};
+use nativeview_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore, Rgba};
+use nativeview_text_input::{InputKind, TextInput};
 use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{

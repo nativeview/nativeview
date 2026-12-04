@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.nve.tv"
+    namespace = "io.github.nativeview.tv"
     compileSdk = 35
 
     defaultConfig {

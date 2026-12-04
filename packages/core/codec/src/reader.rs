@@ -1,9 +1,9 @@
 //! Strictly bounds-checked little-endian binary reader.
 
-use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NveDecode};
+use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NvDecode};
 
 /// Default maximum container nesting depth (`read_vec` / `read_opt`) guarding against
-/// stack-overflow DoS on recursive `#[derive(NveCodec)]` types.
+/// stack-overflow DoS on recursive `#[derive(NvCodec)]` types.
 pub const DEFAULT_MAX_DEPTH: usize = 64;
 
 /// Strictly bounds-checked little-endian binary reader.
@@ -326,9 +326,9 @@ impl<'a> ByteReader<'a> {
         }
     }
 
-    /// Decodes a value implementing [`NveDecode`].
+    /// Decodes a value implementing [`NvDecode`].
     #[inline]
-    pub fn read_value<T: NveDecode>(&mut self) -> Result<T, CodecError> {
+    pub fn read_value<T: NvDecode>(&mut self) -> Result<T, CodecError> {
         T::decode(self)
     }
 

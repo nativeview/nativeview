@@ -11,13 +11,13 @@ mod common;
 use std::path::PathBuf;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_batch_dart_runtime_{tag}_{}",
+        "nv_batch_dart_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -32,12 +32,12 @@ use std::sync::Mutex;
 
 use batch_services::{
     BatchKvHybrid, BatchRecord, DesktopMenuBatch, DirectDesktopMenuClient, DirectNoteVaultClient,
-    MenuError, MenuItemKind, MenuRect, NoteVaultBatch, NveModDesktopMenuHostOps,
-    NveModNoteVaultHostOps,
+    MenuError, MenuItemKind, MenuRect, NoteVaultBatch, NvModDesktopMenuHostOps,
+    NvModNoteVaultHostOps,
 };
-use nve_abi::{
-    BatchError, BatchReadError, NveModStatus, SurfaceId, SurfaceToken,
-    NVE_DIRECT_BATCH_NO_OP_INDEX,
+use nativeview_abi::{
+    BatchError, BatchReadError, NvModStatus, SurfaceId, SurfaceToken,
+    NV_DIRECT_BATCH_NO_OP_INDEX,
 };
 
 #[derive(Default)]
@@ -47,15 +47,15 @@ struct KvImpl {
 }
 
 impl BatchKvHybrid for KvImpl {
-    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         if key == "FAIL_NOT_FOUND" {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         self.map.lock().unwrap().insert(key.to_owned(), value.to_vec());
         Ok(())
     }
 
-    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         Ok(self.map.lock().unwrap().get(key).cloned())
     }
 
@@ -71,9 +71,9 @@ impl BatchKvHybrid for KvImpl {
         a + b
     }
 
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         if rec.label == "BAD_REC" {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         Ok(rec)
     }
@@ -85,8 +85,8 @@ impl BatchKvHybrid for KvImpl {
 batch_services::export_batch_kv_direct!(KvImpl);
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
-    ops: *const NveModDesktopMenuHostOps,
+pub unsafe extern "C" fn nv_test_run_dart_desktop_menu(
+    ops: *const NvModDesktopMenuHostOps,
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let client = unsafe { DirectDesktopMenuClient::from_static_ops(ops, surface) }.unwrap();
@@ -124,8 +124,8 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
     for len in 1..16 {
         fop = 77;
         if unsafe { sb(raw.host_ctx, surface, valid_bytes.as_ptr(), len, &mut fop) }
-            != NveModStatus::Codec.as_i32()
-            || fop != NVE_DIRECT_BATCH_NO_OP_INDEX
+            != NvModStatus::Codec.as_i32()
+            || fop != NV_DIRECT_BATCH_NO_OP_INDEX
         {
             return -5;
         }
@@ -133,14 +133,14 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
     let mut bad_hash = valid_bytes.clone();
     bad_hash[8] ^= 0xFF;
     if unsafe { sb(raw.host_ctx, surface, bad_hash.as_ptr(), bad_hash.len(), &mut fop) }
-        != NveModStatus::SchemaMismatch.as_i32()
+        != NvModStatus::SchemaMismatch.as_i32()
     {
         return -6;
     }
     let mut trailing = valid_bytes.clone();
     trailing.push(0xAA);
     if unsafe { sb(raw.host_ctx, surface, trailing.as_ptr(), trailing.len(), &mut fop) }
-        != NveModStatus::Codec.as_i32()
+        != NvModStatus::Codec.as_i32()
     {
         return -7;
     }
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
     bad_op.extend_from_slice(&999u16.to_le_bytes());
     fop = 99;
     if unsafe { sb(raw.host_ctx, surface, bad_op.as_ptr(), bad_op.len(), &mut fop) }
-        != NveModStatus::Codec.as_i32()
+        != NvModStatus::Codec.as_i32()
         || fop != 0
     {
         return -8;
@@ -157,7 +157,7 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
     let mut unaligned = [0u8; 8];
     let bad_ptr = unsafe { unaligned.as_mut_ptr().add(1) as *mut u32 };
     if unsafe { sb(raw.host_ctx, surface, core::ptr::null(), 0, bad_ptr) }
-        != NveModStatus::InvalidArg.as_i32()
+        != NvModStatus::InvalidArg.as_i32()
     {
         return -9;
     }
@@ -175,16 +175,16 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
             valid_bytes.len(),
             aliased_words.as_mut_ptr(),
         )
-    } != NveModStatus::Ok.as_i32()
-        || aliased_words[0] != NVE_DIRECT_BATCH_NO_OP_INDEX
+    } != NvModStatus::Ok.as_i32()
+        || aliased_words[0] != NV_DIRECT_BATCH_NO_OP_INDEX
     {
         return -10;
     }
     // P1-1b: null host_ctx rejected with NullHandle.
     fop = 77;
     if unsafe { sb(core::ptr::null_mut(), surface, core::ptr::null(), 0, &mut fop) }
-        != NveModStatus::NullHandle.as_i32()
-        || fop != NVE_DIRECT_BATCH_NO_OP_INDEX
+        != NvModStatus::NullHandle.as_i32()
+        || fop != NV_DIRECT_BATCH_NO_OP_INDEX
     {
         return -11;
     }
@@ -193,8 +193,8 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
     {
         fop = 77;
         if unsafe { sb(raw.host_ctx, surface, valid_bytes.as_ptr(), 0x1_0000_0001usize, &mut fop) }
-            != NveModStatus::Codec.as_i32()
-            || fop != NVE_DIRECT_BATCH_NO_OP_INDEX
+            != NvModStatus::Codec.as_i32()
+            || fop != NV_DIRECT_BATCH_NO_OP_INDEX
         {
             return -12;
         }
@@ -203,8 +203,8 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_run_dart_note_vault(
-    ops: *const NveModNoteVaultHostOps,
+pub unsafe extern "C" fn nv_test_run_dart_note_vault(
+    ops: *const NvModNoteVaultHostOps,
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let client = unsafe { DirectNoteVaultClient::from_static_ops(ops, surface) }.unwrap();
@@ -279,7 +279,7 @@ pub unsafe extern "C" fn nve_test_run_dart_note_vault(
             core::ptr::null_mut(),
         )
     };
-    if rc >= 0 || ok_called || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
+    if rc >= 0 || ok_called || fop != NV_DIRECT_BATCH_NO_OP_INDEX {
         return -27;
     }
 
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn nve_test_run_dart_note_vault(
             core::ptr::null_mut(),
         )
     };
-    if rc2 >= 0 || ok_called || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
+    if rc2 >= 0 || ok_called || fop != NV_DIRECT_BATCH_NO_OP_INDEX {
         return -30;
     }
     0
@@ -330,9 +330,9 @@ const DART_BATCH_DRIVER: &str = r#"
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_batch_dart_e2e/batch_services_hybrid.generated.dart';
-import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
-import 'package:nve_host/nve_host.dart';
+import 'package:nv_batch_dart_e2e/batch_services_hybrid.generated.dart';
+import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
+import 'package:nativeview_host/nativeview_host.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) throw StateError('assertion failed: $msg');
@@ -349,25 +349,25 @@ final class _DartMenuHost extends HybridDesktopMenuHost {
   void endBatch(bool committed) => log.add(committed ? 'commit' : 'rollback');
 
   @override
-  void createSubmenu(NveSurfaceToken surface, int parentId, int submenuId, String title) {
+  void createSubmenu(NvSurfaceToken surface, int parentId, int submenuId, String title) {
     if (!_ids.add(submenuId)) throw DirectException(MenuError.duplicateId.rawValue, 'dup');
     log.add('sub:$parentId->$submenuId:$title');
   }
 
   @override
-  void addItem(NveSurfaceToken surface, int menuId, int itemId, MenuItemKind kind, String label) {
+  void addItem(NvSurfaceToken surface, int menuId, int itemId, MenuItemKind kind, String label) {
     if (!_ids.add(itemId)) throw DirectException(MenuError.duplicateId.rawValue, 'dup');
     log.add('item:$menuId:$itemId:${kind.rawValue}:$label');
   }
 
   @override
-  void setItemChecked(NveSurfaceToken surface, int itemId, bool checked) {
+  void setItemChecked(NvSurfaceToken surface, int itemId, bool checked) {
     if (!_ids.contains(itemId)) throw DirectException(MenuError.notFound.rawValue, 'missing');
     log.add('chk:$itemId:$checked');
   }
 
   @override
-  void setRect(NveSurfaceToken surface, int menuId, MenuRect rect) => log.add('rect:$menuId:${rect.flags}');
+  void setRect(NvSurfaceToken surface, int menuId, MenuRect rect) => log.add('rect:$menuId:${rect.flags}');
 }
 
 final class _DartVaultHost extends HybridNoteVaultHost {
@@ -395,7 +395,7 @@ final class _DartVaultHost extends HybridNoteVaultHost {
   }
 
   @override
-  void putNote(NveSurfaceToken surface, String key, String body) {
+  void putNote(NvSurfaceToken surface, String key, String body) {
     if (key == 'ERR') throw DirectException(ModStatus.errMessage.code, 'rejected:$body');
     if (key == 'EMPTY_ERR') throw DirectException(ModStatus.errMessage.code, '');
     if (key == 'PLAIN_ERR') throw StateError('plain-dart-boom');
@@ -405,27 +405,27 @@ final class _DartVaultHost extends HybridNoteVaultHost {
   }
 
   @override
-  String? getNote(NveSurfaceToken surface, String key) => _notes[key];
+  String? getNote(NvSurfaceToken surface, String key) => _notes[key];
 
   @override
-  bool deleteNote(NveSurfaceToken surface, String key) => _notes.remove(key) != null;
+  bool deleteNote(NvSurfaceToken surface, String key) => _notes.remove(key) != null;
 
   @override
-  BatchRecord echoRecord(NveSurfaceToken surface, BatchRecord rec) => rec;
+  BatchRecord echoRecord(NvSurfaceToken surface, BatchRecord rec) => rec;
 
   @override
-  Future<int> syncRemote(NveSurfaceToken surface, String token, {int requestId = 0}) async => token.length;
+  Future<int> syncRemote(NvSurfaceToken surface, String token, {int requestId = 0}) async => token.length;
 }
 
-typedef _RunMenuNative = ffi.Int32 Function(ffi.Pointer<NveModDesktopMenuHostOps>);
-typedef _RunMenuDart = int Function(ffi.Pointer<NveModDesktopMenuHostOps>);
-typedef _RunVaultNative = ffi.Int32 Function(ffi.Pointer<NveModNoteVaultHostOps>);
-typedef _RunVaultDart = int Function(ffi.Pointer<NveModNoteVaultHostOps>);
+typedef _RunMenuNative = ffi.Int32 Function(ffi.Pointer<NvModDesktopMenuHostOps>);
+typedef _RunMenuDart = int Function(ffi.Pointer<NvModDesktopMenuHostOps>);
+typedef _RunVaultNative = ffi.Int32 Function(ffi.Pointer<NvModNoteVaultHostOps>);
+typedef _RunVaultDart = int Function(ffi.Pointer<NvModNoteVaultHostOps>);
 
 void main(List<String> args) {
   final lib = ffi.DynamicLibrary.open(args[0]);
-  final runMenu = lib.lookupFunction<_RunMenuNative, _RunMenuDart>('nve_test_run_dart_desktop_menu');
-  final runVault = lib.lookupFunction<_RunVaultNative, _RunVaultDart>('nve_test_run_dart_note_vault');
+  final runMenu = lib.lookupFunction<_RunMenuNative, _RunMenuDart>('nv_test_run_dart_desktop_menu');
+  final runVault = lib.lookupFunction<_RunVaultNative, _RunVaultDart>('nv_test_run_dart_note_vault');
 
   // 1. Dart -> Rust BatchKvDirectClient.submitBatch
   final kv = BatchKvDirectClient.resolve(lib);
@@ -491,7 +491,7 @@ void main(List<String> args) {
   final menuReg = DesktopMenuHostRegistration(menuHost);
   try {
     final rc = runMenu(menuReg.opsPointer);
-    expect(rc == 0, 'nve_test_run_dart_desktop_menu failed: $rc');
+    expect(rc == 0, 'nv_test_run_dart_desktop_menu failed: $rc');
     expect(menuHost.log.contains('commit') && menuHost.log.contains('rollback'), 'menu lifecycle');
   } finally {
     menuReg.close();
@@ -501,7 +501,7 @@ void main(List<String> args) {
   final vaultReg = NoteVaultHostRegistration(vaultHost);
   try {
     final rc = runVault(vaultReg.opsPointer);
-    expect(rc == 0, 'nve_test_run_dart_note_vault failed: $rc');
+    expect(rc == 0, 'nv_test_run_dart_note_vault failed: $rc');
     expect(vaultHost.lifecycle.contains('rollback'), 'vault rollback lifecycle');
   } finally {
     vaultReg.close();
@@ -533,7 +533,7 @@ fn dart_ffi_batch_bidirectional_and_adversarial() {
     let bin_dir = dir.join("bin");
     std::fs::create_dir_all(&lib_dir).unwrap();
     std::fs::create_dir_all(&bin_dir).unwrap();
-    common::dart::setup_offline_dart_pkg(&dir, "nve_batch_dart_e2e");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_batch_dart_e2e");
 
     let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
     let dart_out = generate_hybrid_target(&spec, HybridTarget::Dart).expect("generate Dart");

@@ -52,29 +52,29 @@ const TEMPLATES: &[Template] = templates! {
     Part::Host(Leaf::Apple) => "{{module}}/Package.swift": "apple/Package.swift.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/{{pascal}}HybridAbi/abi.c": "apple/abi.c.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/{{pascal}}HybridAbi/include/module.modulemap": "apple/module.modulemap.tmpl",
-    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}AppleCore/include/nve_{{snake}}_apple_core.h": "apple/apple_core.h.tmpl",
-    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}AppleCore/nve_{{snake}}_apple_core.m": "apple/apple_core.m.tmpl",
-    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}Apple/Apple{{pascal}}Host.swift": "apple/Host.swift.tmpl",
-    Part::Host(Leaf::Apple) => "{{module}}/apple/Nve{{pascal}}Apple.h": "apple/NveApple.h.tmpl",
-    Part::Host(Leaf::Apple) => "{{module}}/apple/Nve{{pascal}}Apple.mm": "apple/NveApple.mm.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/NativeView{{pascal}}AppleCore/include/nv_{{snake}}_apple_core.h": "apple/apple_core.h.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/NativeView{{pascal}}AppleCore/nv_{{snake}}_apple_core.m": "apple/apple_core.m.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/NativeView{{pascal}}Apple/Apple{{pascal}}Host.swift": "apple/Host.swift.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/NativeView{{pascal}}Apple.h": "apple/NativeViewApple.h.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/NativeView{{pascal}}Apple.mm": "apple/NativeViewApple.mm.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/build.gradle.kts": "android/build.gradle.kts.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/settings.gradle.kts": "android/settings.gradle.kts.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/gradle.properties": "android/gradle.properties.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/consumer-rules.pro": "android/consumer-rules.pro.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/.gitignore": "android/gitignore.tmpl",
-    Part::Host(Leaf::Android) => "{{module}}/android/src/main/kotlin/dev/nve/{{flat}}/Android{{pascal}}Host.kt": "android/Host.kt.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/cxx/include/nve/{{snake}}/unsupported_{{snake}}.hpp": "cxx/unsupported.hpp.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/windows/nve_{{snake}}_win_core.h": "windows/win_core.h.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/windows/nve_{{snake}}_win_core.c": "windows/win_core.c.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/windows/Nve{{pascal}}Win.hpp": "windows/NveWin.hpp.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/windows/Nve{{pascal}}Win.cpp": "windows/NveWin.cpp.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/linux/nve_{{snake}}_linux_core.h": "linux/linux_core.h.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/linux/nve_{{snake}}_linux_core.c": "linux/linux_core.c.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/linux/Nve{{pascal}}Linux.hpp": "linux/NveLinux.hpp.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/linux/Nve{{pascal}}Linux.cpp": "linux/NveLinux.cpp.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/src/main/kotlin/io/github/nativeview/{{flat}}/Android{{pascal}}Host.kt": "android/Host.kt.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/cxx/include/nv/{{snake}}/unsupported_{{snake}}.hpp": "cxx/unsupported.hpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/nv_{{snake}}_win_core.h": "windows/win_core.h.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/nv_{{snake}}_win_core.c": "windows/win_core.c.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/Nv{{pascal}}Win.hpp": "windows/NvWin.hpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/Nv{{pascal}}Win.cpp": "windows/NvWin.cpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/nv_{{snake}}_linux_core.h": "linux/linux_core.h.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/nv_{{snake}}_linux_core.c": "linux/linux_core.c.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/Nv{{pascal}}Linux.hpp": "linux/NvLinux.hpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/Nv{{pascal}}Linux.cpp": "linux/NvLinux.cpp.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/pubspec.yaml": "dart/pubspec.yaml.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/analysis_options.yaml": "dart/analysis_options.yaml.tmpl",
-    Part::Host(Leaf::Dart) => "{{module}}/dart/lib/nve_{{snake}}_dart.dart": "dart/library.dart.tmpl",
+    Part::Host(Leaf::Dart) => "{{module}}/dart/lib/nativeview_{{snake}}_dart.dart": "dart/library.dart.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/lib/src/dart_{{snake}}_host.dart": "dart/host.dart.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/test/{{snake}}_host_test.dart": "dart/host_test.dart.tmpl",
 };
@@ -92,7 +92,7 @@ pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u
     let module = format!("packages/modules/{}", name.kebab);
     let iid = interface_id.map(|id| format!("0x{id:04X}")).unwrap_or_default();
     let leaf_list = if req.leaves.is_empty() {
-        "None yet: `nve codegen abi` generates the host bindings of the spec.".to_string()
+        "None yet: `nv codegen abi` generates the host bindings of the spec.".to_string()
     } else {
         req.leaves.iter().map(|l| format!("`{l}/`")).collect::<Vec<_>>().join(", ")
     };
@@ -113,7 +113,7 @@ pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u
         ("table", req.has_table()),
         ("direct", req.direct_spec),
         ("component", req.component),
-        ("has_nve_metadata", req.direct_spec || req.has_table()),
+        ("has_nv_metadata", req.direct_spec || req.has_table()),
         ("web", has(Leaf::Web)),
         ("skia", has(Leaf::Skia)),
         ("apple", has(Leaf::Apple)),

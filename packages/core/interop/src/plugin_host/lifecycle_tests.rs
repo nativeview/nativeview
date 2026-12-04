@@ -1,14 +1,14 @@
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventBatchBuf, FrameId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
-    NveEventBatch, NveGestureDisposition, NveIntrinsicSize, NveLayoutApi, NveMapEntry, NvePropsRef,
-    NveSizeConstraints, NveSurfaceApi, NveValue, SurfaceId, TimestampUs, ValidatedEvents,
-    NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, InterfaceId, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
+    NvEventBatch, NvGestureDisposition, NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvPropsRef,
+    NvSizeConstraints, NvSurfaceApi, NvValue, SurfaceId, TimestampUs, ValidatedEvents,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
-use nve_tables::tables::TextContent;
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::TextContent;
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use super::*;
 
@@ -31,7 +31,7 @@ fn decode_first_text(bytes: &[u8]) -> String {
     let mut dec = WireDecoder::default();
     let mut changes = ChangeSet::default();
     let mut tx = replica.tx();
-    dec.apply(&mut tx, bytes).expect("decode nve2");
+    dec.apply(&mut tx, bytes).expect("decode nv02");
     tx.commit_into(&mut changes);
     let child = replica.children(NodeId::ROOT)[0];
     replica
@@ -51,7 +51,7 @@ pub(super) struct MockPluginState {
     pub(super) out_events: EventBatchBuf,
 }
 
-unsafe extern "C" fn p1_create(surface_id: SurfaceId) -> NveAppHandle {
+unsafe extern "C" fn p1_create(surface_id: SurfaceId) -> NvAppHandle {
     Box::into_raw(Box::new(MockPluginState {
         surface_id,
         version_tag: "v1",
@@ -59,10 +59,10 @@ unsafe extern "C" fn p1_create(surface_id: SurfaceId) -> NveAppHandle {
         frame_buf: Vec::new(),
         state_buf: Vec::new(),
         out_events: EventBatchBuf::new(),
-    })) as NveAppHandle
+    })) as NvAppHandle
 }
 
-unsafe extern "C" fn p2_create(surface_id: SurfaceId) -> NveAppHandle {
+unsafe extern "C" fn p2_create(surface_id: SurfaceId) -> NvAppHandle {
     Box::into_raw(Box::new(MockPluginState {
         surface_id,
         version_tag: "v2",
@@ -70,56 +70,56 @@ unsafe extern "C" fn p2_create(surface_id: SurfaceId) -> NveAppHandle {
         frame_buf: Vec::new(),
         state_buf: Vec::new(),
         out_events: EventBatchBuf::new(),
-    })) as NveAppHandle
+    })) as NvAppHandle
 }
 
-unsafe extern "C" fn p_destroy(handle: NveAppHandle) {
+unsafe extern "C" fn p_destroy(handle: NvAppHandle) {
     if !handle.is_null() {
         // SAFETY: `handle` was allocated by `p1_create`/`p2_create` via `Box::into_raw`.
         unsafe { drop(Box::from_raw(handle as *mut MockPluginState)) };
     }
 }
 
-unsafe extern "C" fn p_render(handle: NveAppHandle, _frame_id: FrameId) -> NveBufferSlice {
-    // SAFETY: `NvePluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
+unsafe extern "C" fn p_render(handle: NvAppHandle, _frame_id: FrameId) -> NvBufferSlice {
+    // SAFETY: `NvPluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
     let st = unsafe { &mut *(handle as *mut MockPluginState) };
     st.frame_buf = encode_text_frame(&format!("{}:count={}", st.version_tag, st.counter));
-    NveBufferSlice::from_slice(&st.frame_buf)
+    NvBufferSlice::from_slice(&st.frame_buf)
 }
 
 /// Dirty for every batch; a non-empty batch also carries a close request, so the slot's typed
 /// result must keep both bits.
-unsafe extern "C" fn p_dispatch(handle: NveAppHandle, events: NveEventBatch) -> u32 {
-    // SAFETY: `NvePluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
+unsafe extern "C" fn p_dispatch(handle: NvAppHandle, events: NvEventBatch) -> u32 {
+    // SAFETY: `NvPluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
     let st = unsafe { &mut *(handle as *mut MockPluginState) };
     st.counter += 1;
-    nve_abi::DispatchResult::new(true, events.event_count > 0).bits()
+    nativeview_abi::DispatchResult::new(true, events.event_count > 0).bits()
 }
 
 unsafe extern "C" fn p_measure(
-    _handle: NveAppHandle,
-    c: NveSizeConstraints,
-) -> NveIntrinsicSize {
-    NveIntrinsicSize {
+    _handle: NvAppHandle,
+    c: NvSizeConstraints,
+) -> NvIntrinsicSize {
+    NvIntrinsicSize {
         width: c.max_w.min(240.0),
         height: c.max_h.min(80.0),
     }
 }
 
-unsafe extern "C" fn p_hit_test(_: NveAppHandle, _: f32, _: f32, _: u8) -> u8 {
-    NveGestureDisposition::Claim as u8
+unsafe extern "C" fn p_hit_test(_: NvAppHandle, _: f32, _: f32, _: u8) -> u8 {
+    NvGestureDisposition::Claim as u8
 }
 
 pub(super) unsafe extern "C" fn p_set_props(
-    handle: NveAppHandle,
-    entries: *const NveMapEntry,
+    handle: NvAppHandle,
+    entries: *const NvMapEntry,
     count: u32,
 ) -> u32 {
-    // SAFETY: `NvePluginHost` passes a live exclusive handle and readable `entries[..count]`.
+    // SAFETY: `NvPluginHost` passes a live exclusive handle and readable `entries[..count]`.
     let (st, props) = unsafe {
         (
             &mut *(handle as *mut MockPluginState),
-            NvePropsRef::from_raw_parts(entries, count),
+            NvPropsRef::from_raw_parts(entries, count),
         )
     };
     if let Some(c) = props.get("counter").and_then(|v| v.as_i64()) {
@@ -129,8 +129,8 @@ pub(super) unsafe extern "C" fn p_set_props(
     0
 }
 
-unsafe extern "C" fn p_drain_events(handle: NveAppHandle) -> NveEventBatch {
-    // SAFETY: `NvePluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
+unsafe extern "C" fn p_drain_events(handle: NvAppHandle) -> NvEventBatch {
+    // SAFETY: `NvPluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
     let st = unsafe { &mut *(handle as *mut MockPluginState) };
     st.out_events.clear();
     st.out_events.push_press(
@@ -143,46 +143,46 @@ unsafe extern "C" fn p_drain_events(handle: NveAppHandle) -> NveEventBatch {
     st.out_events.as_raw_batch()
 }
 
-unsafe extern "C" fn p_hot_patch(_: NveAppHandle, _: NveBufferSlice) -> u32 {
+unsafe extern "C" fn p_hot_patch(_: NvAppHandle, _: NvBufferSlice) -> u32 {
     1
 }
 
-unsafe extern "C" fn p_snapshot(handle: NveAppHandle) -> NveBufferSlice {
-    // SAFETY: `NvePluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
+unsafe extern "C" fn p_snapshot(handle: NvAppHandle) -> NvBufferSlice {
+    // SAFETY: `NvPluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
     let st = unsafe { &mut *(handle as *mut MockPluginState) };
     st.state_buf = st.counter.to_le_bytes().to_vec();
-    NveBufferSlice::from_slice(&st.state_buf)
+    NvBufferSlice::from_slice(&st.state_buf)
 }
 
-unsafe extern "C" fn p_restore(handle: NveAppHandle, state: NveBufferSlice) {
-    // SAFETY: `NvePluginHost` passes a live exclusive handle and readable `state` slice.
+unsafe extern "C" fn p_restore(handle: NvAppHandle, state: NvBufferSlice) {
+    // SAFETY: `NvPluginHost` passes a live exclusive handle and readable `state` slice.
     let (st, raw) = unsafe { (&mut *(handle as *mut MockPluginState), state.as_slice()) };
     if let Ok(bytes) = <[u8; 4]>::try_from(raw) {
         st.counter = u32::from_le_bytes(bytes);
     }
 }
 
-pub(super) static P1_SURFACE: NveSurfaceApi = NveSurfaceApi {
+pub(super) static P1_SURFACE: NvSurfaceApi = NvSurfaceApi {
     create: p1_create,
     destroy: p_destroy,
     render: p_render,
     dispatch_events: p_dispatch,
 };
-static P2_SURFACE: NveSurfaceApi = NveSurfaceApi {
+static P2_SURFACE: NvSurfaceApi = NvSurfaceApi {
     create: p2_create,
     destroy: p_destroy,
     render: p_render,
     dispatch_events: p_dispatch,
 };
-static P_LAYOUT: NveLayoutApi = NveLayoutApi {
+static P_LAYOUT: NvLayoutApi = NvLayoutApi {
     measure: p_measure,
     hit_test: p_hit_test,
 };
-static P_COMPONENT: NveComponentApi = NveComponentApi {
+static P_COMPONENT: NvComponentApi = NvComponentApi {
     set_props: p_set_props,
     drain_emitted_events: p_drain_events,
 };
-static P_DEV: NveDevApi = NveDevApi {
+static P_DEV: NvDevApi = NvDevApi {
     apply_hot_patch: p_hot_patch,
     snapshot_state: p_snapshot,
     restore_state: p_restore,
@@ -190,27 +190,27 @@ static P_DEV: NveDevApi = NveDevApi {
 
 pub(super) unsafe extern "C" fn plugin_v1_get_interface(id: InterfaceId) -> *const c_void {
     match id {
-        NVE_IFACE_SURFACE => &P1_SURFACE as *const _ as *const c_void,
-        NVE_IFACE_LAYOUT => &P_LAYOUT as *const _ as *const c_void,
-        NVE_IFACE_COMPONENT => &P_COMPONENT as *const _ as *const c_void,
-        NVE_IFACE_DEV => &P_DEV as *const _ as *const c_void,
+        NV_IFACE_SURFACE => &P1_SURFACE as *const _ as *const c_void,
+        NV_IFACE_LAYOUT => &P_LAYOUT as *const _ as *const c_void,
+        NV_IFACE_COMPONENT => &P_COMPONENT as *const _ as *const c_void,
+        NV_IFACE_DEV => &P_DEV as *const _ as *const c_void,
         _ => std::ptr::null(),
     }
 }
 
 pub(super) unsafe extern "C" fn plugin_v2_get_interface(id: InterfaceId) -> *const c_void {
     match id {
-        NVE_IFACE_SURFACE => &P2_SURFACE as *const _ as *const c_void,
-        NVE_IFACE_LAYOUT => &P_LAYOUT as *const _ as *const c_void,
-        NVE_IFACE_COMPONENT => &P_COMPONENT as *const _ as *const c_void,
-        NVE_IFACE_DEV => &P_DEV as *const _ as *const c_void,
+        NV_IFACE_SURFACE => &P2_SURFACE as *const _ as *const c_void,
+        NV_IFACE_LAYOUT => &P_LAYOUT as *const _ as *const c_void,
+        NV_IFACE_COMPONENT => &P_COMPONENT as *const _ as *const c_void,
+        NV_IFACE_DEV => &P_DEV as *const _ as *const c_void,
         _ => std::ptr::null(),
     }
 }
 
 pub(super) unsafe extern "C" fn surface_only_get_interface(id: InterfaceId) -> *const c_void {
     match id {
-        NVE_IFACE_SURFACE => &P1_SURFACE as *const _ as *const c_void,
+        NV_IFACE_SURFACE => &P1_SURFACE as *const _ as *const c_void,
         _ => std::ptr::null(),
     }
 }
@@ -219,11 +219,11 @@ unsafe extern "C" fn broken_missing_surface_get_interface(_id: InterfaceId) -> *
     std::ptr::null()
 }
 
-unsafe extern "C" fn null_handle_create(_surface_id: SurfaceId) -> NveAppHandle {
+unsafe extern "C" fn null_handle_create(_surface_id: SurfaceId) -> NvAppHandle {
     std::ptr::null_mut()
 }
 
-static BROKEN_NULL_HANDLE_SURFACE: NveSurfaceApi = NveSurfaceApi {
+static BROKEN_NULL_HANDLE_SURFACE: NvSurfaceApi = NvSurfaceApi {
     create: null_handle_create,
     destroy: p_destroy,
     render: p_render,
@@ -232,7 +232,7 @@ static BROKEN_NULL_HANDLE_SURFACE: NveSurfaceApi = NveSurfaceApi {
 
 unsafe extern "C" fn broken_null_handle_get_interface(id: InterfaceId) -> *const c_void {
     match id {
-        NVE_IFACE_SURFACE => &BROKEN_NULL_HANDLE_SURFACE as *const _ as *const c_void,
+        NV_IFACE_SURFACE => &BROKEN_NULL_HANDLE_SURFACE as *const _ as *const c_void,
         _ => std::ptr::null(),
     }
 }
@@ -254,7 +254,7 @@ fn capability_checks_isolated_surfaces_and_transactional_hotswap() {
     assert_eq!(app_root, SurfaceId::ROOT);
     let _ = runtime.surfaces.drain_events();
 
-    // 1. Reject plugin missing NVE_IFACE_SURFACE without burning surface slots or emitting events.
+    // 1. Reject plugin missing NV_IFACE_SURFACE without burning surface slots or emitting events.
     assert_eq!(
         runtime.register_plugin_in_process(
             "bad-no-surface",
@@ -264,7 +264,7 @@ fn capability_checks_isolated_surfaces_and_transactional_hotswap() {
         Err(PluginError::MissingSurfaceInterface)
     );
 
-    // 2. Reject surface-only plugin when caller requires NVE_IFACE_COMPONENT.
+    // 2. Reject surface-only plugin when caller requires NV_IFACE_COMPONENT.
     assert_eq!(
         runtime.register_plugin_in_process(
             "needs-component",
@@ -272,8 +272,8 @@ fn capability_checks_isolated_surfaces_and_transactional_hotswap() {
             PluginRequirement::EMBEDDED_COMPONENT
         ),
         Err(PluginError::MissingRequiredInterface {
-            interface_name: "NVE_IFACE_COMPONENT",
-            interface_id: NVE_IFACE_COMPONENT,
+            interface_name: "NV_IFACE_COMPONENT",
+            interface_id: NV_IFACE_COMPONENT,
         })
     );
     assert!(runtime.surfaces.drain_events().is_empty());
@@ -314,19 +314,19 @@ fn capability_checks_isolated_surfaces_and_transactional_hotswap() {
     assert_ne!(full_sid, app_root);
     assert!(slot.capabilities().component && slot.capabilities().dev && slot.capabilities().layout);
     assert_eq!(
-        slot.measure(NveSizeConstraints::loose(400.0, 200.0)),
-        Some(NveIntrinsicSize {
+        slot.measure(NvSizeConstraints::loose(400.0, 200.0)),
+        Some(NvIntrinsicSize {
             width: 240.0,
             height: 80.0
         })
     );
-    assert_eq!(slot.hit_test(10.0, 10.0, 0), NveGestureDisposition::Claim);
+    assert_eq!(slot.hit_test(10.0, 10.0, 0), NvGestureDisposition::Claim);
 
     // Mutate plugin state via props + events before hot-swap.
-    let props = [NveMapEntry::new("counter", NveValue::i64(42))];
+    let props = [NvMapEntry::new("counter", NvValue::i64(42))];
     assert!(slot.set_props(&props).unwrap());
     let result = slot.dispatch_events(ValidatedEvents::EMPTY).unwrap(); // counter -> 43
-    assert_eq!(result, nve_abi::DispatchResult::DIRTY);
+    assert_eq!(result, nativeview_abi::DispatchResult::DIRTY);
     let f1 = slot.render(FrameId(1)).unwrap().to_vec();
     assert_eq!(decode_first_text(&f1), "v1:count=43");
 
@@ -402,7 +402,7 @@ fn capability_checks_isolated_surfaces_and_transactional_hotswap() {
 #[test]
 fn failed_pre_create_plugin_loads_burn_zero_generations_and_emit_zero_events() {
     let mut surfaces = crate::SurfaceOrchestrator::new();
-    let mut host = NvePluginHost::new();
+    let mut host = NvPluginHost::new();
 
     for i in 0..100u32 {
         assert_eq!(
@@ -422,14 +422,14 @@ fn failed_pre_create_plugin_loads_burn_zero_generations_and_emit_zero_events() {
                 PluginRequirement::EMBEDDED_COMPONENT,
             ),
             Err(PluginError::MissingRequiredInterface {
-                interface_name: "NVE_IFACE_COMPONENT",
-                interface_id: NVE_IFACE_COMPONENT,
+                interface_name: "NV_IFACE_COMPONENT",
+                interface_id: NV_IFACE_COMPONENT,
             })
         );
         #[cfg(not(target_arch = "wasm32"))]
         {
             let missing_path = std::env::temp_dir()
-                .join(format!("nve_nonexistent_plugin_test_{i}.so"));
+                .join(format!("nv_nonexistent_plugin_test_{i}.so"));
             assert!(matches!(
                 host.load_dynamic(
                     &mut surfaces,
@@ -491,7 +491,7 @@ fn plugin_dispatch_keeps_the_close_request() {
         .unwrap();
     let mut slot = runtime.plugin_mut(pid).unwrap();
     let mut escape = EventBatchBuf::new();
-    escape.push_key_down(slot.surface_id(), NodeId::new(2, 0), TimestampUs(1), "Escape", "Escape", nve_abi::EventFlags::EMPTY, 27);
+    escape.push_key_down(slot.surface_id(), NodeId::new(2, 0), TimestampUs(1), "Escape", "Escape", nativeview_abi::EventFlags::EMPTY, 27);
     let result = slot.dispatch_events(escape.as_validated()).unwrap();
     assert!(result.is_dirty());
     assert!(result.is_close_request());

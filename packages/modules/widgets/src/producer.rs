@@ -2,13 +2,13 @@
 
 use std::fmt;
 
-use nve_abi::NveRuntimeStatus;
-use nve_codec::NveCodec;
-use nve_store::{NodeStore, WordEnum};
+use nativeview_abi::NvRuntimeStatus;
+use nativeview_codec::NvCodec;
+use nativeview_store::{NodeStore, WordEnum};
 
 /// Cross-platform widget presentation family.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
 pub enum WidgetFamily {
     #[default]
     SystemSmall = 0,
@@ -36,7 +36,7 @@ pub struct WidgetEntryInput<'a> {
 }
 
 /// Schedule hint telling the OS host when to request the next timeline refresh.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvCodec)]
 pub enum WidgetReloadPolicy {
     /// Reload after the final entry in the returned timeline expires.
     #[default]
@@ -48,7 +48,7 @@ pub enum WidgetReloadPolicy {
 }
 
 /// One scheduled timeline entry returned by [`WidgetProducer::get_timeline`].
-#[derive(Debug, Clone, PartialEq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, NvCodec)]
 pub struct WidgetTimelineEntry {
     pub effective_epoch_s: i64,
     pub relevance_score: f32,
@@ -56,14 +56,14 @@ pub struct WidgetTimelineEntry {
 }
 
 /// Complete timeline metadata returned by [`WidgetProducer::get_timeline`].
-#[derive(Debug, Clone, PartialEq, Default, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Default, NvCodec)]
 pub struct WidgetTimelineMeta {
     pub entries: Vec<WidgetTimelineEntry>,
     pub reload_policy: WidgetReloadPolicy,
 }
 
-/// One selectable v1 entity option returned by `nve_widget_list_config_options`.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+/// One selectable v1 entity option returned by `nv_widget_list_config_options`.
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct WidgetConfigOption {
     pub id: String,
     pub title: String,
@@ -99,19 +99,19 @@ pub enum WidgetError {
 }
 
 impl WidgetError {
-    /// Maps this error onto the shared C ABI [`NveRuntimeStatus`] code.
+    /// Maps this error onto the shared C ABI [`NvRuntimeStatus`] code.
     #[inline]
-    pub const fn to_runtime_status(&self) -> NveRuntimeStatus {
+    pub const fn to_runtime_status(&self) -> NvRuntimeStatus {
         match self {
             Self::InvalidArg(_)
             | Self::BudgetExceeded { .. }
             | Self::InlineRasterForbidden
-            | Self::Codec(_) => NveRuntimeStatus::InvalidArg,
-            Self::UnknownKind(_) => NveRuntimeStatus::NotFound,
-            Self::UnsupportedFamily(_) => NveRuntimeStatus::Unsupported,
-            Self::Io(_) => NveRuntimeStatus::Io,
-            Self::WrongThread => NveRuntimeStatus::Busy,
-            Self::State(_) | Self::RuntimeNotInstalled | Self::Custom(_) => NveRuntimeStatus::Error,
+            | Self::Codec(_) => NvRuntimeStatus::InvalidArg,
+            Self::UnknownKind(_) => NvRuntimeStatus::NotFound,
+            Self::UnsupportedFamily(_) => NvRuntimeStatus::Unsupported,
+            Self::Io(_) => NvRuntimeStatus::Io,
+            Self::WrongThread => NvRuntimeStatus::Busy,
+            Self::State(_) | Self::RuntimeNotInstalled | Self::Custom(_) => NvRuntimeStatus::Error,
         }
     }
 }
@@ -137,7 +137,7 @@ impl fmt::Display for WidgetError {
             Self::Io(msg) => write!(f, "widget I/O error: {msg}"),
             Self::State(msg) => write!(f, "widget state error: {msg}"),
             Self::RuntimeNotInstalled => write!(f, "WidgetRuntime is not installed"),
-            Self::WrongThread => write!(f, "NveWidgetBatch used from non-owner thread"),
+            Self::WrongThread => write!(f, "NvWidgetBatch used from non-owner thread"),
             Self::Custom(msg) => f.write_str(msg),
         }
     }
@@ -147,9 +147,9 @@ impl std::error::Error for WidgetError {}
 
 /// Thread-confined multi-entry rendering session (`!Send` implementations allowed).
 ///
-/// Created inside `nve_widget_batch_begin` and dropped on the same thread in
-/// `nve_widget_batch_end`. Reuse of internal `NodeStore` (and Dioxus `VirtualDom` in
-/// `nve-widgets-dioxus`) amortizes setup across all entries in one timeline update.
+/// Created inside `nv_widget_batch_begin` and dropped on the same thread in
+/// `nv_widget_batch_end`. Reuse of internal `NodeStore` (and Dioxus `VirtualDom` in
+/// `nativeview-widgets-dioxus`) amortizes setup across all entries in one timeline update.
 pub trait WidgetBatchSession {
     /// Renders `input` into the session's internal `NodeStore` and returns a borrow valid until
     /// the next `render_entry` call or drop.
@@ -157,7 +157,7 @@ pub trait WidgetBatchSession {
 
     /// Returns the most recently rendered `NodeStore`, if any.
     ///
-    /// Used by `nve_widget_batch_resource_payload` between `batch_render` calls without
+    /// Used by `nv_widget_batch_resource_payload` between `batch_render` calls without
     /// introducing self-referential lifetimes or aliasing hazards.
     fn current_store(&self) -> Option<&NodeStore>;
 }

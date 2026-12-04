@@ -4,11 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.compose"
+    namespace = "io.github.nativeview.compose"
     compileSdk = 36
 
     defaultConfig {
@@ -45,8 +45,8 @@ android {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
-    api("dev.nve:nve-backend-android")
+    api("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-backend-android")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
@@ -57,14 +57,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
     // Shared packed-scene and Android test fixtures
-    testImplementation(testFixtures("dev.nve:nve-host-java"))
-    testImplementation(testFixtures("dev.nve:nve-backend-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
 
     // JUnit 5 (pure-JVM binary codec, scene buffer, state & controller tests)
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 
-    // JUnit 4 + Vintage Engine + Robolectric (Compose UI tests of `NveSurface`)
+    // JUnit 4 + Vintage Engine + Robolectric (Compose UI tests of `NvSurface`)
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
     testImplementation("org.robolectric:robolectric:4.14.1")
@@ -73,57 +73,57 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
-val nveRepoRoot = projectDir.resolve("../../..").canonicalFile
+val nvRepoRoot = projectDir.resolve("../../..").canonicalFile
 
-// Real Kotlin compile & execution verification of `nve-codegen` `export_rn` (Android) +
+// Real Kotlin compile & execution verification of `nativeview-codegen` `export_rn` (Android) +
 // `export_compose` generated sources (written inside `build/`, never committed).
-val nveExportSpecDir = projectDir.resolve("src/test/resources/export-specs")
-val nveExportKotlinOutDir = layout.buildDirectory.dir("generated/nve-export-test")
-android.sourceSets.getByName("test").kotlin.srcDir(nveExportKotlinOutDir)
+val nvExportSpecDir = projectDir.resolve("src/test/resources/export-specs")
+val nvExportKotlinOutDir = layout.buildDirectory.dir("generated/nv-export-test")
+android.sourceSets.getByName("test").kotlin.srcDir(nvExportKotlinOutDir)
 
 val generateExportKotlinFixtures by tasks.registering {
     group = "codegen"
-    description = "Emit real `export_rn` (Android) and `export_compose` .generated.kt test sources via nve-cli."
-    inputs.dir(nveExportSpecDir)
-    inputs.dir(nveRepoRoot.resolve("packages/core/codegen/src"))
-    inputs.dir(nveRepoRoot.resolve("packages/core/codegen/templates"))
-    inputs.file(nveRepoRoot.resolve("Cargo.lock"))
-    outputs.dir(nveExportKotlinOutDir)
+    description = "Emit real `export_rn` (Android) and `export_compose` .generated.kt test sources via nativeview-cli."
+    inputs.dir(nvExportSpecDir)
+    inputs.dir(nvRepoRoot.resolve("packages/core/codegen/src"))
+    inputs.dir(nvRepoRoot.resolve("packages/core/codegen/templates"))
+    inputs.file(nvRepoRoot.resolve("Cargo.lock"))
+    outputs.dir(nvExportKotlinOutDir)
     doLast {
-        val outRoot = nveExportKotlinOutDir.get().asFile
+        val outRoot = nvExportKotlinOutDir.get().asFile
         outRoot.deleteRecursively()
         outRoot.mkdirs()
-        val specs = nveExportSpecDir.listFiles { f -> f.isFile && f.extension == "rs" }?.sortedBy { it.name }.orEmpty()
-        check(specs.isNotEmpty()) { "No export spec Rust fixtures found in $nveExportSpecDir" }
+        val specs = nvExportSpecDir.listFiles { f -> f.isFile && f.extension == "rs" }?.sortedBy { it.name }.orEmpty()
+        check(specs.isNotEmpty()) { "No export spec Rust fixtures found in $nvExportSpecDir" }
 
-        // Build `nve` once and invoke the compiled binary directly for each spec fixture.
-        val buildProc = ProcessBuilder("cargo", "build", "--locked", "-q", "-p", "nve-cli", "--bin", "nve")
-            .directory(nveRepoRoot)
+        // Build `nv` once and invoke the compiled binary directly for each spec fixture.
+        val buildProc = ProcessBuilder("cargo", "build", "--locked", "-q", "-p", "nativeview-cli", "--bin", "nv")
+            .directory(nvRepoRoot)
             .redirectErrorStream(true)
             .start()
         val buildOut = buildProc.inputStream.bufferedReader().readText()
         val buildRc = buildProc.waitFor()
-        check(buildRc == 0) { "cargo build -p nve-cli failed ($buildRc):\n$buildOut" }
+        check(buildRc == 0) { "cargo build -p nativeview-cli failed ($buildRc):\n$buildOut" }
 
         val targetDir = System.getenv("CARGO_TARGET_DIR")?.takeIf { it.isNotBlank() }
-            ?.let { raw -> File(raw).let { if (it.isAbsolute) it else nveRepoRoot.resolve(raw) } }
-            ?: nveRepoRoot.resolve("target")
-        val exeName = if (System.getProperty("os.name").lowercase().contains("win")) "nve.exe" else "nve"
-        val nveBin = targetDir.resolve("debug").resolve(exeName)
-        check(nveBin.isFile) { "Built nve-cli binary not found at $nveBin" }
+            ?.let { raw -> File(raw).let { if (it.isAbsolute) it else nvRepoRoot.resolve(raw) } }
+            ?: nvRepoRoot.resolve("target")
+        val exeName = if (System.getProperty("os.name").lowercase().contains("win")) "nv.exe" else "nv"
+        val nvBin = targetDir.resolve("debug").resolve(exeName)
+        check(nvBin.isFile) { "Built nativeview-cli binary not found at $nvBin" }
 
         for (spec in specs) {
             val outDir = outRoot.resolve(spec.nameWithoutExtension)
             val proc = ProcessBuilder(
-                nveBin.absolutePath,
+                nvBin.absolutePath,
                 "codegen", "export", spec.absolutePath, "--target", "rn,compose", "--out", outDir.absolutePath,
             )
-                .directory(nveRepoRoot)
+                .directory(nvRepoRoot)
                 .redirectErrorStream(true)
                 .start()
             val output = proc.inputStream.bufferedReader().readText()
             val rc = proc.waitFor()
-            check(rc == 0) { "nve codegen export failed ($rc) for ${spec.name}:\n$output" }
+            check(rc == 0) { "nv codegen export failed ($rc) for ${spec.name}:\n$output" }
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Data types and inline small-buffer collections for cross-framework gesture arbitration.
 
-use nve_abi::hash::HashMap;
-use nve_abi::{SurfaceId, TimestampUs};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{SurfaceId, TimestampUs};
 use serde::{Deserialize, Serialize};
 
 use crate::surface::{FrameworkKind, SurfaceOrchestrator};
@@ -339,7 +339,7 @@ pub struct GestureCapabilities {
 impl Default for GestureCapabilities {
     fn default() -> Self {
         Self {
-            framework: FrameworkKind::Nve,
+            framework: FrameworkKind::Nv,
             handles_tap: true,
             scroll_axes: ScrollAxes::NONE,
             scroll_edges: ScrollEdgeState::default(),

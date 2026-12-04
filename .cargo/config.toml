@@ -8,4 +8,4 @@ rustflags = ["-C", "split-debuginfo=unpacked"]
 rustflags = ["-C", "split-debuginfo=unpacked"]
 
 [alias]
-nve = "run --package nve-cli --"
+nv = "run --package nativeview-cli --"

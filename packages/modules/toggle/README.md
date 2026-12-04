@@ -1,7 +1,7 @@
-# `nve-toggle`
+# `nativeview-toggle`
 
-Pure-spec capability crate for semantic boolean toggle switches: the `Toggle` (`nve.toggle`)
-sparse `NveTable`.
+Pure-spec capability crate for semantic boolean toggle switches: the `Toggle` (`nv.toggle`)
+sparse `NvTable`.
 
 ## Role & API
 
@@ -11,11 +11,11 @@ sparse `NveTable`.
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nve-ui`, or platform dependencies.
-- Leaf backend adapters live in `web/` (`nve-toggle-web`) and `skia/` (`nve-toggle-skia`).
+- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
+- Leaf backend adapters live in `web/` (`nativeview-toggle-web`) and `skia/` (`nativeview-toggle-skia`).
 
 ## Verification
 
 ```bash
-cargo test -p nve-toggle -p nve-toggle-web -p nve-toggle-skia
+cargo test -p nativeview-toggle -p nativeview-toggle-web -p nativeview-toggle-skia
 ```

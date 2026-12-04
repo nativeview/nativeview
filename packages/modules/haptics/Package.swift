@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveHapticsApple",
+    name: "NativeViewHapticsApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveHapticsApple", targets: ["NveHapticsApple"]),
+        .library(name: "NativeViewHapticsApple", targets: ["NativeViewHapticsApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -14,13 +14,13 @@ let package = Package(
         .target(
             name: "HapticsHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/HapticsHybridAbi"
         ),
         .target(
-            name: "NveHapticsAppleCore",
-            path: "apple/Sources/NveHapticsAppleCore",
+            name: "NativeViewHapticsAppleCore",
+            path: "apple/Sources/NativeViewHapticsAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -29,24 +29,24 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveHapticsApple",
+            name: "NativeViewHapticsApple",
             dependencies: [
                 "HapticsHybridAbi",
-                "NveHapticsAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewHapticsAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveHapticsApple"
+            path: "apple/Sources/NativeViewHapticsApple"
         ),
         .testTarget(
-            name: "NveHapticsAppleTests",
+            name: "NativeViewHapticsAppleTests",
             dependencies: [
-                "NveHapticsApple",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewHapticsApple",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveHapticsAppleTests"
+            path: "apple/Tests/NativeViewHapticsAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

@@ -1,4 +1,4 @@
-// Unit tests for `nve::host::ManagedWindowManagerBase` and `FlyoutPlacementHooks`
+// Unit tests for `nv::host::ManagedWindowManagerBase` and `FlyoutPlacementHooks`
 // (default placement vs injected multi-monitor hooks, hibernation/show, transient dismiss, close veto).
 #include <cstdint>
 #include <optional>
@@ -6,20 +6,20 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/managed_window_ops.hpp"
+#include "nv/host/managed_window_ops.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 
 struct FakeSession {
   float measured_w = 240.0f;
   float measured_h = 160.0f;
-  NveRuntimeStatus measure_surface(NveSizeConstraints c, uint32_t, NveSurfaceMeasure* out) const noexcept {
-    if (out == nullptr) return NVE_RUNTIME_INVALID_ARG;
+  NvRuntimeStatus measure_surface(NvSizeConstraints c, uint32_t, NvSurfaceMeasure* out) const noexcept {
+    if (out == nullptr) return NV_RUNTIME_INVALID_ARG;
     out->width = std::clamp(measured_w, c.min_w, c.max_w);
     out->height = std::clamp(measured_h, c.min_h, c.max_h);
-    return NVE_RUNTIME_OK;
+    return NV_RUNTIME_OK;
   }
 };
 
@@ -43,8 +43,8 @@ class FakeWindowManager final : public ManagedWindowManagerBase<FakeWindowManage
   bool open_fake(const TestSpec& spec, bool sync_wm = true) {
     if (spec.surface_id == 0u || entries_.contains(spec.surface_id)) return false;
     if (sync_wm) {
-      const NveWmOpenDesc d = build_wm_open_desc(spec, wm_.primary_window() == 0u);
-      if (wm_.open_window(spec.surface_id, d, spec.title) != NVE_WM_OK) return false;
+      const NvWmOpenDesc d = build_wm_open_desc(spec, wm_.primary_window() == 0u);
+      if (wm_.open_window(spec.surface_id, d, spec.title) != NV_WM_OK) return false;
       wm_.drain_discard();
     }
     TestEntry e{};
@@ -110,12 +110,12 @@ void test_default_vs_injected_flyout_hooks() {
   fly.height = 120;
   fly.borderless_flyout = true;
   fly.intrinsic_sizing = true;
-  fly.anchor_rect = NveWmRect{400.0f, 30.0f, 40.0f, 24.0f};
+  fly.anchor_rect = NvWmRect{400.0f, 30.0f, 40.0f, 24.0f};
   fly.preferred_edge = 1u;  // bottom
   CHECK(mgr.open_fake(fly));
 
   // Default (no hooks): uses passed work_area and computes anchored rect via `compute_flyout_rect`.
-  CHECK(mgr.measure_and_resize_flyout(10u, NveWmRect{0.0f, 0.0f, 1280.0f, 800.0f}));
+  CHECK(mgr.measure_and_resize_flyout(10u, NvWmRect{0.0f, 0.0f, 1280.0f, 800.0f}));
   CHECK(mgr.bounds_log.size() == 1u);
   CHECK(mgr.bounds_log.back().w == 240 && mgr.bounds_log.back().h == 160 && mgr.bounds_log.back().sync_wm);
   CHECK(mgr.bounds_log.back().y >= 54);  // placed below anchor (30 + 24)
@@ -124,18 +124,18 @@ void test_default_vs_injected_flyout_hooks() {
   bool saw_work_area = false;
   bool saw_reposition = false;
   mgr.set_flyout_placement_hooks(FlyoutPlacementHooks{
-      .work_area_for_surface = [&](uint32_t sid) -> NveWmRect {
+      .work_area_for_surface = [&](uint32_t sid) -> NvWmRect {
         saw_work_area = (sid == 10u);
-        return NveWmRect{0.0f, 0.0f, 180.0f, 100.0f};  // clamps measured 240x160 -> 180x100
+        return NvWmRect{0.0f, 0.0f, 180.0f, 100.0f};  // clamps measured 240x160 -> 180x100
       },
-      .reposition_intrinsic_flyout = [&](uint32_t sid, float w, float h) -> std::optional<NveWmRect> {
+      .reposition_intrinsic_flyout = [&](uint32_t sid, float w, float h) -> std::optional<NvWmRect> {
         saw_reposition = (sid == 10u && w == 180.0f && h == 100.0f);
-        return NveWmRect{77.0f, 88.0f, w, h};
+        return NvWmRect{77.0f, 88.0f, w, h};
       },
       .anchor_gap_px = 6.0f,
       .screen_margin_px = 8.0f,
   });
-  CHECK(mgr.measure_and_resize_flyout(10u, NveWmRect{0.0f, 0.0f, 1920.0f, 1080.0f}));
+  CHECK(mgr.measure_and_resize_flyout(10u, NvWmRect{0.0f, 0.0f, 1920.0f, 1080.0f}));
   CHECK(saw_work_area && saw_reposition);
   CHECK(mgr.bounds_log.size() == 2u);
   CHECK(mgr.bounds_log.back().x == 77 && mgr.bounds_log.back().y == 88 && mgr.bounds_log.back().w == 180 &&

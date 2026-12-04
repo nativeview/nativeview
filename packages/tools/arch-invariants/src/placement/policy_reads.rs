@@ -1,10 +1,10 @@
-//! `[INV:host-policy-single-source]`, part (c): every listed consumer of an `nve_policy!` family
-//! mentions every symbol `nve codegen abi` generates for it.
+//! `[INV:host-policy-single-source]`, part (c): every listed consumer of an `nv_policy!` family
+//! mentions every symbol `nv codegen abi` generates for it.
 //!
-//! A [`nve_abi::policy::PolicyConsumer`] names a language and a path prefix. Its production files
+//! A [`nativeview_abi::policy::PolicyConsumer`] names a language and a path prefix. Its production files
 //! of that language (comments and strings blanked by the shared [`crate::source_lexer`], generated
-//! files excluded) must mention each symbol of [`nve_codegen::policy_read_symbols`] (`NVE_NAME`
-//! for C, `Nve<Family>Policy.member` elsewhere) at least once. A consumer that keeps its own value
+//! files excluded) must mention each symbol of [`nativeview_codegen::policy_read_symbols`] (`NV_NAME`
+//! for C, `Nv<Family>Policy.member` elsewhere) at least once. A consumer that keeps its own value
 //! instead, or applies no such policy at all, fails: either way the hosts diverge. The check is
 //! lexical: a qualified mention in code counts, whether or not the value reaches the logic, and a
 //! Java `import static` of the member plus a bare use does not (consumers qualify the read). Known
@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use nve_abi::policy::Policy;
+use nativeview_abi::policy::Policy;
 use regex::Regex;
 
 use super::host_policy::scan_stripped_sources;
@@ -38,7 +38,7 @@ const fn gap(consumer: &'static str, name: &'static str, retired_by: Slice, why:
 
 /// Today's gaps. May only shrink.
 pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[
-    gap("packages/modules/linking/cxx/include/", "MAX_PENDING_URLS", Slice::S8, "PendingUrlQueue now delegates to Rust nve_linking_queue_*; C++ header only reads NVE_MAX_URL_BYTES"),
+    gap("packages/modules/linking/cxx/include/", "MAX_PENDING_URLS", Slice::S8, "PendingUrlQueue now delegates to Rust nv_linking_queue_*; C++ header only reads NV_MAX_URL_BYTES"),
 ];
 
 /// Stripped production sources under every consumer path of `policies`.
@@ -75,7 +75,7 @@ pub fn check_policy_reads(policies: &[&Policy], gaps: &[PolicyReadGap], sources:
                 v.push(Violation::new(consumer.path, 0, policy.family, format!("`{}` consumer has no {:?} production source under its path", policy.family, consumer.lang)));
                 continue;
             }
-            for symbol in nve_codegen::policy_read_symbols(policy, consumer.lang) {
+            for symbol in nativeview_codegen::policy_read_symbols(policy, consumer.lang) {
                 let re = symbol_regex(symbol.container.as_deref(), &symbol.member);
                 let read = files.iter().any(|(_, text)| re.is_match(text));
                 let gap = gaps.iter().position(|g| g.consumer == consumer.path && g.name == symbol.constant);

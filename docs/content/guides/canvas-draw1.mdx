@@ -1,12 +1,12 @@
 ---
 title: "Vector Canvas (DrawList)"
-description: "Flat 4-byte-aligned nve.res.draw_list vector DrawList rendered natively across Skia, Web Canvas2D, Direct2D, Cairo, QPainter, Android Canvas, Compose, SwiftUI, and Flutter Impeller."
+description: "Flat 4-byte-aligned nv.res.draw_list vector DrawList rendered natively across Skia, Web Canvas2D, Direct2D, Cairo, QPainter, Android Canvas, Compose, SwiftUI, and Flutter Impeller."
 order: 7
 ---
 
-# Vector Canvas (`DrawList` / `nve.res.draw_list`)
+# Vector Canvas (`DrawList` / `nv.res.draw_list`)
 
-For telemetry sparklines, charts, custom gauges, and bespoke vector chrome that should render at native refresh rate on **every** host — even hosts without Skia linked — `nve-canvas` (`packages/modules/canvas`) provides **`DrawList`**: a canonical 4-byte-aligned `FlatResource` (`nve.res.draw_list`) referenced by the `nve.canvas` table (`draw_list: Res<DrawList>`).
+For telemetry sparklines, charts, custom gauges, and bespoke vector chrome that should render at native refresh rate on **every** host — even hosts without Skia linked — `nativeview-canvas` (`packages/modules/canvas`) provides **`DrawList`**: a canonical 4-byte-aligned `FlatResource` (`nv.res.draw_list`) referenced by the `nv.canvas` table (`draw_list: Res<DrawList>`).
 
 ## Wire Layout
 
@@ -30,19 +30,19 @@ Defined in `packages/modules/canvas/src/flat.rs` (`u32`-word stream, 4-byte alig
 | `7` | `ClipRect` | `x, y, w, h: f32` |
 | `8` | `RestoreClip` | *(empty — pops previous clip state; nested clips capped at depth `64`)* |
 
-`<DrawList as FlatResource>::validate` / `DrawListView` and every generated host decoder validate finite coordinates, non-negative stroke widths and radii, clip-stack balance (capped at `MAX_CLIP_DEPTH = 64`), polyline point caps, resource kind (`nve.res.draw_list`), and exact byte length before a single draw call hits the GPU or OS graphics context.
+`<DrawList as FlatResource>::validate` / `DrawListView` and every generated host decoder validate finite coordinates, non-negative stroke widths and radii, clip-stack balance (capped at `MAX_CLIP_DEPTH = 64`), polyline point caps, resource kind (`nv.res.draw_list`), and exact byte length before a single draw call hits the GPU or OS graphics context.
 
 ## Interactive Canvas DrawList Playground
 
-Toggle vector primitives, sparkline samples, clip bounds, and inspect the exact `nve.res.draw_list` byte size live:
+Toggle vector primitives, sparkline samples, clip bounds, and inspect the exact `nv.res.draw_list` byte size live:
 
 <LiveDemo id="canvas-draw1" hydrate="visible" height={340} />
 
 ## Building a `DrawList` in Rust
 
-```rust title="Recording a telemetry sparkline into flat nve.res.draw_list" highlight="4-16"
-use nve_abi::ColorRgba;
-use nve_canvas::{DrawList, DrawListRecorder};
+```rust title="Recording a telemetry sparkline into flat nv.res.draw_list" highlight="4-16"
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{DrawList, DrawListRecorder};
 
 pub fn record_sparkline(samples: &[f32]) -> DrawList {
     let mut rec = DrawListRecorder::new();
@@ -61,16 +61,16 @@ pub fn record_sparkline(samples: &[f32]) -> DrawList {
 
 ## Native Host Renderer Mapping
 
-Every platform host decodes the exact same `nve.res.draw_list` word stream via Rust `DrawListView` or decoders generated from `DRAW_LIST_CODEC_DESC` (`nve-cli codegen abi`) for C++ (`packages/modules/canvas/cxx/include/nve/canvas/draw_list.hpp`), JVM (`dev.nve.host.DrawList`), Swift (`NveHost.NveDrawList`), Dart (`package:nve_canvas_dart/nve_canvas_dart.dart`), and TypeScript (`@nativeview/host/draw-list`):
+Every platform host decodes the exact same `nv.res.draw_list` word stream via Rust `DrawListView` or decoders generated from `DRAW_LIST_CODEC_DESC` (`nativeview-cli codegen abi`) for C++ (`packages/modules/canvas/cxx/include/nv/canvas/draw_list.hpp`), JVM (`io.github.nativeview.host.DrawList`), Swift (`NativeViewHost.NvDrawList`), Dart (`package:nativeview_canvas_dart/nativeview_canvas_dart.dart`), and TypeScript (`@nativeview/host/draw-list`):
 
 | Host Target | Native Graphics API | Implementation |
 | :--- | :--- | :--- |
 | **Desktop Skia** | Skia `Canvas` (Metal / Vulkan / D3D12) or software `PixelBuffer` | `packages/modules/canvas/skia` |
 | **Web WASM** | HTML5 `<canvas>` 2D (`CanvasRenderingContext2D`) | `packages/modules/canvas/web` |
-| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `packages/modules/canvas/windows/NveWinD2DCanvas.cpp` |
-| **Linux GTK4** | Cairo (`cairo_t` via `GtkSnapshot`) | `packages/modules/canvas/gtk/NveGtkCanvas.cpp` |
-| **Qt 6** | `QPainter` (Widgets & Quick texture) | `packages/modules/canvas/qt/NveQtCanvas.cpp` |
-| **Android JNI** | `android.graphics.Canvas` (`NveCanvasAndroidComponent` + `NveAndroidPaintView`) | `packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/NveCanvasAndroidComponent.java` |
-| **Jetpack Compose** | Compose `Canvas` (`DrawScope` via `NveCanvasComposeComponent`) | `packages/modules/canvas/compose/src/main/kotlin/dev/nve/modules/canvas/compose/NveDrawListPainter.kt` |
-| **SwiftUI** | SwiftUI `Canvas` / CoreGraphics | `hosts/swiftui-kit/Sources/NveSwiftUI/NveDrawListRenderer.swift` |
-| **Flutter** | Impeller / Skia `dart:ui.Canvas` (`NveCanvasTablePainter`) | `packages/modules/canvas/flutter/lib/src/draw_list_painter.dart` |
+| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `packages/modules/canvas/windows/NvWinD2DCanvas.cpp` |
+| **Linux GTK4** | Cairo (`cairo_t` via `GtkSnapshot`) | `packages/modules/canvas/gtk/NvGtkCanvas.cpp` |
+| **Qt 6** | `QPainter` (Widgets & Quick texture) | `packages/modules/canvas/qt/NvQtCanvas.cpp` |
+| **Android JNI** | `android.graphics.Canvas` (`NvCanvasAndroidComponent` + `NvAndroidPaintView`) | `packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/NvCanvasAndroidComponent.java` |
+| **Jetpack Compose** | Compose `Canvas` (`DrawScope` via `NvCanvasComposeComponent`) | `packages/modules/canvas/compose/src/main/kotlin/io/github/nativeview/modules/canvas/compose/NvDrawListPainter.kt` |
+| **SwiftUI** | SwiftUI `Canvas` / CoreGraphics | `hosts/swiftui-kit/Sources/NativeViewSwiftUI/NvDrawListRenderer.swift` |
+| **Flutter** | Impeller / Skia `dart:ui.Canvas` (`NvCanvasTablePainter`) | `packages/modules/canvas/flutter/lib/src/draw_list_painter.dart` |

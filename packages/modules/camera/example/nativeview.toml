@@ -1,0 +1,25 @@
+[app]
+name = "NV Camera Demo"
+id = "io.github.nativeview.camera.demo"
+executable = "NvCameraDemo"
+width = 920
+height = 860
+
+[app.shell]
+linux = "skia"
+android = "compose"
+
+[apple.usage_descriptions]
+NSCameraUsageDescription = "NV Camera Demo accesses the camera for live preview, still photo capture, and video recording."
+NSMicrophoneUsageDescription = "NV Camera Demo accesses the microphone when recording video with audio enabled."
+
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.security.device.audio-input" = true
+
+[android]
+permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+
+[web]
+root = "web"
+index = "index.html"

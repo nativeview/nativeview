@@ -1,5 +1,5 @@
 [package]
-name = "nve-{{cap}}"
+name = "nativeview-{{cap}}"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,42 +13,42 @@ spec = []
 # app dylibs so only the host process links the OS core.
 native = []
 {{/os_native}}
-{{#has_nve_metadata}}
+{{#has_nv_metadata}}
 
-# `nve codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
-[package.metadata.nve]
+# `nv codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
+[package.metadata.nativeview]
 {{#direct}}
-swift_target = "Nve{{pascal}}Apple"
+swift_target = "NativeView{{pascal}}Apple"
 {{/direct}}
 {{#table}}
 tables = ["{{pascal}}"]
 {{/table}}
 {{#component}}
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 {{/component}}
-{{/has_nve_metadata}}
+{{/has_nv_metadata}}
 
 [dependencies]
-nve-abi = { workspace = true }
+nativeview-abi = { workspace = true }
 {{#direct}}
-nve-hybrid-macros = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 {{/direct}}
 {{#table}}
-nve-store = { workspace = true }
+nativeview-store = { workspace = true }
 {{/table}}
 {{#os_native}}
 
 [build-dependencies]
-nve-module-build = { workspace = true }
+nativeview-module-build = { workspace = true }
 {{/os_native}}
 
 [dev-dependencies]
 {{#os_native}}
-nve-{{cap}} = { workspace = true, features = ["native"] }
+nativeview-{{cap}} = { workspace = true, features = ["native"] }
 {{/os_native}}
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

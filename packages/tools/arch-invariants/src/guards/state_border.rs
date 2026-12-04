@@ -1,4 +1,4 @@
-//! Mechanical `syn` AST guard enforcing `[INV:ui-state-invariant-border-width]`: `nve-ui`
+//! Mechanical `syn` AST guard enforcing `[INV:ui-state-invariant-border-width]`: `nativeview-ui`
 //! components keep the same border width in every interaction/data state (selected,
 //! highlighted, active, open, error, today, hover, pressed, drag-over, disabled, …). A state that
 //! changes border width shifts layout by the delta and leaves no reserved border for Forced

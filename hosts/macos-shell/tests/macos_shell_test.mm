@@ -1,22 +1,22 @@
-// macOS host suite over the real `libnve_runtime`: demo-app mount + styling, props, press ->
+// macOS host suite over the real `libnv_runtime`: demo-app mount + styling, props, press ->
 // outbound events, resize, calls re-entering from reconcile, runtime-loaded dylib error codes,
 // Tier-2 reload with state, core-table scenes (text input, image, scroll, accessibility, rewritten
 // image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
-// dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveApplePaintHostView`).
+// dylibs (the kitchen-sink `section` deep link mounts every `nv.svg` demo as `NvApplePaintHostView`).
 #include "macos_test_support.hpp"
 #include "macos_image_scene_support.hpp"
-#import "NveAppleImagePlugin.h"
-#import "NveAppleKeyboardObserver.h"
-#import "NveApplePaintHostView.h"
-#import "NveAppleSvgPlugin.h"
-#import "NveAppleTextInputPlugin.h"
-#import "NveMacInputField.h"
+#import "NvAppleImagePlugin.h"
+#import "NvAppleKeyboardObserver.h"
+#import "NvApplePaintHostView.h"
+#import "NvAppleSvgPlugin.h"
+#import "NvAppleTextInputPlugin.h"
+#import "NvMacInputField.h"
 
-extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_demo(uint32_t id) {
+extern "C" __attribute__((visibility("default"))) const void *nv_get_interface_test_demo(uint32_t id) {
   return DemoApp::get_interface(id);
 }
 
-extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_null_surface(uint32_t) {
+extern "C" __attribute__((visibility("default"))) const void *nv_get_interface_test_null_surface(uint32_t) {
   return nullptr;
 }
 
@@ -25,22 +25,22 @@ struct ZeroAndCustomApp {
   uint32_t surface_ = 1u;
   float measure_w_ = 320.0f;
   float measure_h_ = 0.0f;
-  nve::host::OwnedEvents emitted_;
-  nve::host::OwnedEvents drained_;
+  nv::host::OwnedEvents emitted_;
+  nv::host::OwnedEvents drained_;
 
-  static NveAppHandle create(uint32_t s) {
+  static NvAppHandle create(uint32_t s) {
     auto *app = new ZeroAndCustomApp();
     app->surface_ = s;
     return app;
   }
-  static void destroy(NveAppHandle h) { delete static_cast<ZeroAndCustomApp *>(h); }
-  static NveBufferSlice render(NveAppHandle, uint64_t) { return NveBufferSlice{nullptr, 0u}; }
-  static uint32_t dispatch(NveAppHandle h, NveEventBatch batch) {
+  static void destroy(NvAppHandle h) { delete static_cast<ZeroAndCustomApp *>(h); }
+  static NvBufferSlice render(NvAppHandle, uint64_t) { return NvBufferSlice{nullptr, 0u}; }
+  static uint32_t dispatch(NvAppHandle h, NvEventBatch batch) {
     auto *app = static_cast<ZeroAndCustomApp *>(h);
-    for (const NveEvent &ev : nve::host::batch_events(batch)) {
-      if (nve::host::is_custom_event(ev)) {
-        const auto name = nve::host::event_custom_name(ev, batch);
-        const auto data = nve::host::event_custom_data(ev, batch);
+    for (const NvEvent &ev : nv::host::batch_events(batch)) {
+      if (nv::host::is_custom_event(ev)) {
+        const auto name = nv::host::event_custom_name(ev, batch);
+        const auto data = nv::host::event_custom_data(ev, batch);
         if (name == "collapse") {
           app->measure_w_ = 0.0f;
           app->measure_h_ = 0.0f;
@@ -51,25 +51,25 @@ struct ZeroAndCustomApp {
     }
     return 1u;
   }
-  static NveIntrinsicSize measure(NveAppHandle h, NveSizeConstraints) {
+  static NvIntrinsicSize measure(NvAppHandle h, NvSizeConstraints) {
     const auto *app = static_cast<ZeroAndCustomApp *>(h);
-    return NveIntrinsicSize{app->measure_w_, app->measure_h_};
+    return NvIntrinsicSize{app->measure_w_, app->measure_h_};
   }
-  static uint8_t hit_test(NveAppHandle, float, float, uint8_t) { return 0u; }
-  static uint32_t set_props(NveAppHandle, const NveMapEntry *, uint32_t) { return 0u; }
-  static NveEventBatch drain_emitted(NveAppHandle h) {
+  static uint8_t hit_test(NvAppHandle, float, float, uint8_t) { return 0u; }
+  static uint32_t set_props(NvAppHandle, const NvMapEntry *, uint32_t) { return 0u; }
+  static NvEventBatch drain_emitted(NvAppHandle h) {
     auto *app = static_cast<ZeroAndCustomApp *>(h);
     app->drained_.swap(app->emitted_);
     app->emitted_.clear();
     return app->drained_.batch();
   }
   static const void *get_interface(uint32_t id) {
-    static constexpr NveSurfaceApi kS{&create, &destroy, &render, &dispatch};
-    static constexpr NveLayoutApi kL{&measure, &hit_test};
-    static constexpr NveComponentApi kC{&set_props, &drain_emitted};
-    if (id == NVE_IFACE_SURFACE) return &kS;
-    if (id == NVE_IFACE_LAYOUT) return &kL;
-    if (id == NVE_IFACE_COMPONENT) return &kC;
+    static constexpr NvSurfaceApi kS{&create, &destroy, &render, &dispatch};
+    static constexpr NvLayoutApi kL{&measure, &hit_test};
+    static constexpr NvComponentApi kC{&set_props, &drain_emitted};
+    if (id == NV_IFACE_SURFACE) return &kS;
+    if (id == NV_IFACE_LAYOUT) return &kL;
+    if (id == NV_IFACE_COMPONENT) return &kC;
     return nullptr;
   }
 };
@@ -79,13 +79,13 @@ int main() {
     [NSApplication sharedApplication];
 
     // 1. Demo app mounts native views with resolved styling and parent-relative frames.
-    RCTNveMacComponentView *view = make_view();
-    CHECK(view.nveHost != nil);
+    RCTNvMacComponentView *view = make_view();
+    CHECK(view.nvHost != nil);
     NSMutableArray<NSArray *> *events = [NSMutableArray array];
-    view.onNveEvent = ^(NSString *name, NSDictionary *payload) { [events addObject:@[ name, payload ]]; };
-    CHECK([view attachNveInterface:&DemoApp::get_interface surfaceId:7u]);
-    CHECK(view.nveSurfaceId == 7u && view.nveNodeCount == 5u);
-    CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"NVE Apple Host"]);
+    view.onNvEvent = ^(NSString *name, NSDictionary *payload) { [events addObject:@[ name, payload ]]; };
+    CHECK([view attachNvInterface:&DemoApp::get_interface surfaceId:7u]);
+    CHECK(view.nvSurfaceId == 7u && view.nvNodeCount == 5u);
+    CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"NV Apple Host"]);
     CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 0"]);
     NSView *card = [view nativeViewForNodeId:DemoApp::kCard];
     NSView *button = [view nativeViewForNodeId:DemoApp::kButton];
@@ -97,7 +97,7 @@ int main() {
     CHECK(button.gestureRecognizers.count == 1u && card.gestureRecognizers.count == 0u);
     CGSize rootSize = CGSizeZero;
     CHECK([view nativeViewForNodeId:1u] == nil);  // the root's style paints on the host view itself
-    CHECK([view.nveHost getRootLayoutSize:&rootSize] && rootSize.width > 0.0 &&
+    CHECK([view.nvHost getRootLayoutSize:&rootSize] && rootSize.width > 0.0 &&
           near(view.intrinsicContentSize.width, 320.0) && near(view.intrinsicContentSize.height, 200.0));
 
     // 2. Props + 3. press -> re-render + outbound custom event.
@@ -115,61 +115,61 @@ int main() {
     CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 2"]);
     CHECK(events.count == 2u && [events.lastObject[0] isEqualToString:@"countChanged"]);
     CHECK([events.lastObject[1][@"value"] isEqual:@2]);
-    CHECK(view.nveLastReconciledDirtyCount >= 1u && view.nveLastReconciledRemovedCount == 0u);
+    CHECK(view.nvLastReconciledDirtyCount >= 1u && view.nvLastReconciledRemovedCount == 0u);
 
-    // 3b. Binary props (`applyNvePropsBytes:`), binary emitted events (`onNveEventBytes`),
-    //     dry-run intrinsic measure (`measureNveSurfaceWithMaxWidth:maxHeight:`), invalidation
-    //     callback (`onNveIntrinsicSizeInvalidated`), and symbol lookup (`attachNveSymbol:`).
+    // 3b. Binary props (`applyNvPropsBytes:`), binary emitted events (`onNvEventBytes`),
+    //     dry-run intrinsic measure (`measureNvSurfaceWithMaxWidth:maxHeight:`), invalidation
+    //     callback (`onNvIntrinsicSizeInvalidated`), and symbol lookup (`attachNvSymbol:`).
     {
-      RCTNveMacComponentView *binView = make_view();
+      RCTNvMacComponentView *binView = make_view();
       // Unattached view reports unavailable for intrinsic measurement (`NO` / `NSViewNoIntrinsicMetric`).
       CGSize unattachedSize = CGSizeMake(99.0, 99.0);
-      CHECK(![binView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&unattachedSize]);
-      const CGSize sentinel = [binView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0];
+      CHECK(![binView measureNvSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&unattachedSize]);
+      const CGSize sentinel = [binView measureNvSurfaceWithMaxWidth:0.0 maxHeight:0.0];
       CHECK(near(sentinel.width, NSViewNoIntrinsicMetric) && near(sentinel.height, NSViewNoIntrinsicMetric));
 
       // Strict symbol validation rejects empty, arbitrary libc, trailing underscore, and embedded NULs.
       NSError *symErr = nil;
-      CHECK(![binView attachNveSymbol:@"" surfaceId:9u error:&symErr] &&
-            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      CHECK(![binView attachNvSymbol:@"" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NvAppleRuntimeStatusErrorKey] integerValue] == NV_RUNTIME_INVALID_ARG);
       symErr = nil;
-      CHECK(![binView attachNveSymbol:@"exit" surfaceId:9u error:&symErr] &&
-            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      CHECK(![binView attachNvSymbol:@"exit" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NvAppleRuntimeStatusErrorKey] integerValue] == NV_RUNTIME_INVALID_ARG);
       symErr = nil;
-      CHECK(![binView attachNveSymbol:@"nve_get_interface_" surfaceId:9u error:&symErr] &&
-            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      CHECK(![binView attachNvSymbol:@"nv_get_interface_" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NvAppleRuntimeStatusErrorKey] integerValue] == NV_RUNTIME_INVALID_ARG);
       const unichar nulChars[] = {'n','v','e','_','g','e','t','_','i','n','t','e','r','f','a','c','e','_','a',0,'b'};
       NSString *nulSym = [[NSString alloc] initWithCharacters:nulChars length:sizeof(nulChars) / sizeof(nulChars[0])];
       symErr = nil;
-      CHECK(![binView attachNveSymbol:nulSym surfaceId:9u error:&symErr] &&
-            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      CHECK(![binView attachNvSymbol:nulSym surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NvAppleRuntimeStatusErrorKey] integerValue] == NV_RUNTIME_INVALID_ARG);
       symErr = nil;
-      CHECK(![binView attachNveSymbol:@"nve_get_interface_missing_xyz" surfaceId:9u error:&symErr] &&
-            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_NOT_FOUND);
+      CHECK(![binView attachNvSymbol:@"nv_get_interface_missing_xyz" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NvAppleRuntimeStatusErrorKey] integerValue] == NV_RUNTIME_NOT_FOUND);
 
-      CHECK([binView attachNveSymbol:@"nve_get_interface_test_demo" surfaceId:9u error:&symErr]);
-      CHECK(binView.nveSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NVE Apple Host"]);
+      CHECK([binView attachNvSymbol:@"nv_get_interface_test_demo" surfaceId:9u error:&symErr]);
+      CHECK(binView.nvSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NV Apple Host"]);
 
       // Failing re-attach (invalid symbol or null-surface interface) preserves surfaceId and live app.
-      CHECK(![binView attachNveSymbol:@"nve_get_interface_test_null_surface" surfaceId:42u error:&symErr] &&
-            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_UNSUPPORTED);
-      CHECK(binView.nveSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NVE Apple Host"]);
-      CHECK(![binView attachNveInterface:&nve_get_interface_test_null_surface surfaceId:77u]);
-      CHECK(binView.nveSurfaceId == 9u && binView.nveHost.isAppAttached);
+      CHECK(![binView attachNvSymbol:@"nv_get_interface_test_null_surface" surfaceId:42u error:&symErr] &&
+            [symErr.userInfo[NvAppleRuntimeStatusErrorKey] integerValue] == NV_RUNTIME_UNSUPPORTED);
+      CHECK(binView.nvSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NV Apple Host"]);
+      CHECK(![binView attachNvInterface:&nv_get_interface_test_null_surface surfaceId:77u]);
+      CHECK(binView.nvSurfaceId == 9u && binView.nvHost.isAppAttached);
 
       // Fast-path zero-boxing query: binary-only listener disables dictionary boxing; dict-only disables bytes copy.
-      CHECK(![binView nveWantsEventPayloadDictionary] && ![binView nveWantsEventPayloadBytes]);
+      CHECK(![binView nvWantsEventPayloadDictionary] && ![binView nvWantsEventPayloadBytes]);
       NSMutableArray<NSArray *> *binEvents = [NSMutableArray array];
-      binView.onNveEventBytes = ^(NSString *name, NSData *payloadBytes) {
+      binView.onNvEventBytes = ^(NSString *name, NSData *payloadBytes) {
         [binEvents addObject:@[ name, payloadBytes ]];
       };
-      CHECK(![binView nveWantsEventPayloadDictionary] && [binView nveWantsEventPayloadBytes]);
+      CHECK(![binView nvWantsEventPayloadDictionary] && [binView nvWantsEventPayloadBytes]);
       __block int viewInvalidations = 0;
       __block int hostInvalidations = 0;
-      binView.onNveIntrinsicSizeInvalidated = ^{ ++viewInvalidations; };
-      binView.nveHost.onIntrinsicSizeInvalidated = ^{ ++hostInvalidations; };
+      binView.onNvIntrinsicSizeInvalidated = ^{ ++viewInvalidations; };
+      binView.nvHost.onIntrinsicSizeInvalidated = ^{ ++hostInvalidations; };
 
-      nve::host::BinWriter pw;
+      nv::host::BinWriter pw;
       const auto pm = pw.begin_map(3u);
       pw.write_map_key("title");
       pw.write_str("Binary Props");
@@ -185,75 +185,75 @@ int main() {
       pw.end(nm);
       pw.end(pm);
       NSData *propData = [NSData dataWithBytes:pw.bytes().data() length:pw.bytes().size()];
-      CHECK([binView applyNvePropsBytes:propData]);
+      CHECK([binView applyNvPropsBytes:propData]);
       CHECK([label_text(binView, DemoApp::kTitle) isEqualToString:@"Binary Props"]);
       NSColor *blue = [label_attribute(binView, DemoApp::kTitle, NSForegroundColorAttributeName)
           colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       CHECK(blue != nil && near(blue.blueComponent, 1.0) && near(blue.redComponent, 0.0));
-      CHECK([binView applyNvePropsBytes:[NSData data]]);  // empty map accepted
+      CHECK([binView applyNvPropsBytes:[NSData data]]);  // empty map accepted
 
       // Malformed / non-map / trailing binary payloads are rejected cleanly.
-      nve::host::BinWriter nonMap;
+      nv::host::BinWriter nonMap;
       nonMap.write_i64(7);
-      CHECK(![binView applyNvePropsBytes:[NSData dataWithBytes:nonMap.bytes().data() length:nonMap.bytes().size()]]);
+      CHECK(![binView applyNvPropsBytes:[NSData dataWithBytes:nonMap.bytes().data() length:nonMap.bytes().size()]]);
       std::vector<uint8_t> withTrailing(pw.bytes().begin(), pw.bytes().end());
       withTrailing.push_back(0u);
-      CHECK(![binView applyNvePropsBytes:[NSData dataWithBytes:withTrailing.data() length:withTrailing.size()]]);
+      CHECK(![binView applyNvPropsBytes:[NSData dataWithBytes:withTrailing.data() length:withTrailing.size()]]);
       const uint8_t truncated[] = {7u, 10u, 0u, 0u, 0u, 1u, 0u, 0u, 0u};
-      CHECK(![binView applyNvePropsBytes:[NSData dataWithBytes:truncated length:sizeof truncated]]);
+      CHECK(![binView applyNvPropsBytes:[NSData dataWithBytes:truncated length:sizeof truncated]]);
 
-      // Outbound binary event arrives with exact `NveBinValue` payload (`i64 = 1`).
+      // Outbound binary event arrives with exact `NvBinValue` payload (`i64 = 1`).
       [binView simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointMake(4, 4)];
       CHECK(binEvents.count == 1u && [binEvents[0][0] isEqualToString:@"countChanged"]);
       NSData *evData = binEvents[0][1];
-      nve::host::BinReader br(std::span<const uint8_t>(static_cast<const uint8_t *>(evData.bytes), evData.length));
-      CHECK(br.peek_tag() == nve::host::BinTag::I64 && br.read_i64() == 1 && br.ok() && br.at_end());
+      nv::host::BinReader br(std::span<const uint8_t>(static_cast<const uint8_t *>(evData.bytes), evData.length));
+      CHECK(br.peek_tag() == nv::host::BinTag::I64 && br.read_i64() == 1 && br.ok() && br.at_end());
 
       // Dry-run intrinsic measure respects bounds and treats 0 / CGFLOAT_MAX as unconstrained.
-      const CGSize bounded = [binView measureNveSurfaceWithMaxWidth:240.0 maxHeight:500.0];
+      const CGSize bounded = [binView measureNvSurfaceWithMaxWidth:240.0 maxHeight:500.0];
       CHECK(near(bounded.width, 240.0) && near(bounded.height, 200.0));
-      const CGSize idealZero = [binView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0];
+      const CGSize idealZero = [binView measureNvSurfaceWithMaxWidth:0.0 maxHeight:0.0];
       CHECK(near(idealZero.width, 320.0) && near(idealZero.height, 200.0));
-      const CGSize idealMax = [binView measureNveSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];
+      const CGSize idealMax = [binView measureNvSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];
       CHECK(near(idealMax.width, 320.0) && near(idealMax.height, 200.0));
 
       [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
       CHECK(viewInvalidations >= 1 && hostInvalidations >= 1);
 
-      // Zero-dimension live measurement (`(320, 0)` and `(0, 0)`) and `dispatchNveCustomEvent:payloadBytes:`.
-      RCTNveMacComponentView *zeroView = make_view();
-      CHECK([zeroView attachNveInterface:&ZeroAndCustomApp::get_interface surfaceId:12u]);
+      // Zero-dimension live measurement (`(320, 0)` and `(0, 0)`) and `dispatchNvCustomEvent:payloadBytes:`.
+      RCTNvMacComponentView *zeroView = make_view();
+      CHECK([zeroView attachNvInterface:&ZeroAndCustomApp::get_interface surfaceId:12u]);
       CGSize zsz = CGSizeMake(-1.0, -1.0);
-      CHECK([zeroView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&zsz] &&
+      CHECK([zeroView measureNvSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&zsz] &&
             near(zsz.width, 320.0) && near(zsz.height, 0.0));
       CHECK(near(zeroView.intrinsicContentSize.width, 320.0) && near(zeroView.intrinsicContentSize.height, 0.0));
       NSMutableArray<NSData *> *echoes = [NSMutableArray array];
-      zeroView.onNveEventBytes = ^(NSString *name, NSData *payloadBytes) {
+      zeroView.onNvEventBytes = ^(NSString *name, NSData *payloadBytes) {
         if ([name isEqualToString:@"echo"]) [echoes addObject:payloadBytes];
       };
       const uint8_t customRaw[] = {1u, 2u, 3u, 4u};
-      [zeroView dispatchNveCustomEvent:@"ping"
+      [zeroView dispatchNvCustomEvent:@"ping"
                           payloadBytes:[NSData dataWithBytes:customRaw length:sizeof customRaw]];
       CHECK(echoes.count == 1u && echoes[0].length == sizeof customRaw &&
             std::memcmp(echoes[0].bytes, customRaw, sizeof customRaw) == 0);
-      [zeroView dispatchNveCustomEvent:@"collapse" payloadBytes:nil];
-      CHECK([zeroView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&zsz] &&
+      [zeroView dispatchNvCustomEvent:@"collapse" payloadBytes:nil];
+      CHECK([zeroView measureNvSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&zsz] &&
             near(zsz.width, 0.0) && near(zsz.height, 0.0));
 
-      // `teardownNveSession` breaks strong self-capture cycles in all view callback properties.
-      __weak RCTNveMacComponentView *weakCycleView = nil;
-      __weak NveAppleComponentHost *weakCycleHost = nil;
+      // `teardownNvSession` breaks strong self-capture cycles in all view callback properties.
+      __weak RCTNvMacComponentView *weakCycleView = nil;
+      __weak NvAppleComponentHost *weakCycleHost = nil;
       @autoreleasepool {
-        RCTNveMacComponentView *cycle = make_view();
-        CHECK([cycle attachNveInterface:&DemoApp::get_interface surfaceId:13u]);
-        RCTNveMacComponentView *strongRef = cycle;
-        cycle.onNveEvent = ^(NSString *, NSDictionary *) { (void)strongRef.nveSurfaceId; };
-        cycle.onNveEventBytes = ^(NSString *, NSData *) { (void)strongRef.nveSurfaceId; };
-        cycle.onNveIntrinsicSizeInvalidated = ^{ (void)strongRef.nveSurfaceId; };
-        cycle.onUnconsumedEscape = ^{ (void)strongRef.nveSurfaceId; };
+        RCTNvMacComponentView *cycle = make_view();
+        CHECK([cycle attachNvInterface:&DemoApp::get_interface surfaceId:13u]);
+        RCTNvMacComponentView *strongRef = cycle;
+        cycle.onNvEvent = ^(NSString *, NSDictionary *) { (void)strongRef.nvSurfaceId; };
+        cycle.onNvEventBytes = ^(NSString *, NSData *) { (void)strongRef.nvSurfaceId; };
+        cycle.onNvIntrinsicSizeInvalidated = ^{ (void)strongRef.nvSurfaceId; };
+        cycle.onUnconsumedEscape = ^{ (void)strongRef.nvSurfaceId; };
         weakCycleView = cycle;
-        weakCycleHost = cycle.nveHost;
-        [cycle teardownNveSession];
+        weakCycleHost = cycle.nvHost;
+        [cycle teardownNvSession];
       }
       CHECK(weakCycleView == nil && weakCycleHost == nil);
     }
@@ -262,7 +262,7 @@ int main() {
     const CGFloat before = card.frame.size.width;
     [view setFrameSize:NSMakeSize(600, 300)];
     CHECK(card.frame.size.width > before + 100.0);
-    CHECK(view.nveHost.lastReconciledMovedCount >= 1u);  // re-placed children without a content update
+    CHECK(view.nvHost.lastReconciledMovedCount >= 1u);  // re-placed children without a content update
 
     // 4b. Calls made from inside reconcile (a frame-change observer) run on the next main-queue
     //     turn, and the deferred block never keeps a released host alive.
@@ -275,66 +275,66 @@ int main() {
     CHECK(deferredAccepted && ![label_text(view, DemoApp::kTitle) isEqualToString:@"Deferred"]);
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
     CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"Deferred"]);
-    __weak NveAppleComponentHost *released = nil;
+    __weak NvAppleComponentHost *released = nil;
     @autoreleasepool {
-      RCTNveMacComponentView *transient = make_view();
-      CHECK([transient attachNveInterface:&DemoApp::get_interface surfaceId:8u]);
+      RCTNvMacComponentView *transient = make_view();
+      CHECK([transient attachNvInterface:&DemoApp::get_interface surfaceId:8u]);
       NSView *transientCard = [transient nativeViewForNodeId:DemoApp::kCard];
       transientCard.postsFrameChangedNotifications = YES;
       id o = [NSNotificationCenter.defaultCenter addObserverForName:NSViewFrameDidChangeNotification object:transientCard
-          queue:nil usingBlock:^(NSNotification *) { [transient.nveHost dispatchPressOnNodeId:DemoApp::kButton x:0 y:0]; }];
+          queue:nil usingBlock:^(NSNotification *) { [transient.nvHost dispatchPressOnNodeId:DemoApp::kButton x:0 y:0]; }];
       [transient setFrameSize:NSMakeSize(700, 300)];
       [NSNotificationCenter.defaultCenter removeObserver:o];
-      released = transient.nveHost;
+      released = transient.nvHost;
     }
     CHECK(released == nil);  // the pending press holds no strong reference
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];  // and runs as a no-op
 
     // 5. Load errors (the runtime loads app modules) keep the running app.
     NSError *err = nil;
-    using nve::host::ModuleError;
+    using nv::host::ModuleError;
     auto code = [](ModuleError e) { return static_cast<NSInteger>(e); };
-    CHECK(![view loadNveDylibAtPath:@"" surfaceId:7u error:&err] && err.code == code(ModuleError::Open));
-    CHECK(![view loadNveDylibAtPath:@"/nonexistent/libapp.dylib" surfaceId:7u error:&err] && err.code == code(ModuleError::Open));
-    CHECK(![view loadNveDylibAtPath:@NVE_TEST_NO_ENTRY_DYLIB surfaceId:7u error:&err] && err.code == code(ModuleError::MissingEntry));
-    CHECK(![view loadNveDylibAtPath:@NVE_TEST_NO_SURFACE_DYLIB surfaceId:7u error:&err] && err.code == code(ModuleError::MissingSurface));
+    CHECK(![view loadNvDylibAtPath:@"" surfaceId:7u error:&err] && err.code == code(ModuleError::Open));
+    CHECK(![view loadNvDylibAtPath:@"/nonexistent/libapp.dylib" surfaceId:7u error:&err] && err.code == code(ModuleError::Open));
+    CHECK(![view loadNvDylibAtPath:@NV_TEST_NO_ENTRY_DYLIB surfaceId:7u error:&err] && err.code == code(ModuleError::MissingEntry));
+    CHECK(![view loadNvDylibAtPath:@NV_TEST_NO_SURFACE_DYLIB surfaceId:7u error:&err] && err.code == code(ModuleError::MissingSurface));
     CHECK([err.localizedDescription containsString:@"Loading"]);
     CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 2"]);
-    RCTNveMacComponentView *failing = make_view();
-    CHECK(![failing loadNveDylibAtPath:@NVE_TEST_CREATE_FAIL_DYLIB surfaceId:1u error:&err] && err.code == code(ModuleError::Attach));
-    CHECK(!failing.nveHost.isAppAttached);
+    RCTNvMacComponentView *failing = make_view();
+    CHECK(![failing loadNvDylibAtPath:@NV_TEST_CREATE_FAIL_DYLIB surfaceId:1u error:&err] && err.code == code(ModuleError::Attach));
+    CHECK(!failing.nvHost.isAppAttached);
 
     // 6. Tier-2 reload keeps state; a failed reload keeps the live app.
-    RCTNveMacComponentView *dylibView = make_view();
-    CHECK([dylibView loadNveDylibAtPath:@NVE_TEST_STATEFUL_DYLIB surfaceId:3u error:&err]);
+    RCTNvMacComponentView *dylibView = make_view();
+    CHECK([dylibView loadNvDylibAtPath:@NV_TEST_STATEFUL_DYLIB surfaceId:3u error:&err]);
     [dylibView simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointZero];
-    CHECK([dylibView reloadNveDylibAtPath:@NVE_TEST_STATEFUL_DYLIB error:&err]);
+    CHECK([dylibView reloadNvDylibAtPath:@NV_TEST_STATEFUL_DYLIB error:&err]);
     CHECK([label_text(dylibView, DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
-    CHECK(![dylibView reloadNveDylibAtPath:@NVE_TEST_NO_SURFACE_DYLIB error:&err]);
+    CHECK(![dylibView reloadNvDylibAtPath:@NV_TEST_NO_SURFACE_DYLIB error:&err]);
     [dylibView simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointZero];
     CHECK([label_text(dylibView, DemoApp::kLabel) isEqualToString:@"Clicks: 2"]);
 
     // 7. Core tables: secure text input, image with a11y, scroll document sizing.
-    RCTNveMacComponentView *scene = make_view();
-    [scene registerTablePlugin:nve::image::apple::make_image_view_component()];
-    [scene registerTablePlugin:nve::text_input::apple::make_text_input_view_component()];
-    CHECK([scene.nveHost submitNve2Frame:core_table_scene()]);
+    RCTNvMacComponentView *scene = make_view();
+    [scene registerTablePlugin:nv::image::apple::make_image_view_component()];
+    [scene registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
+    CHECK([scene.nvHost submitNv02Frame:core_table_scene()]);
     NSView *input = [scene nativeViewForNodeId:2u];
     CHECK([input isKindOfClass:[NSSecureTextField class]]);
     CHECK([((NSTextField *)input).stringValue isEqualToString:@"hunter2"]);
     CHECK([((NSTextField *)input).placeholderString isEqualToString:@"Password"]);
     // Its text lays out in the CSS content box (padding 12 left, 8 top), not the border box.
-    CHECK([input isKindOfClass:[NveSecureInputTextField class]]);
-    const CGRect inputContent = ((NveSecureInputTextField *)input).nveContentBox;
+    CHECK([input isKindOfClass:[NvSecureInputTextField class]]);
+    const CGRect inputContent = ((NvSecureInputTextField *)input).nvContentBox;
     CHECK(near(inputContent.origin.x, 12.0) && near(inputContent.origin.y, 8.0) &&
           near(inputContent.size.width, input.bounds.size.width - 12.0) &&
           near(inputContent.size.height, input.bounds.size.height - 8.0));
     NSView *image = [scene nativeViewForNodeId:3u];
-    CHECK([image isKindOfClass:[NveAppleImageView class]] && ((NveAppleImageView *)image).image != nil);
-    NSColor *tint = [((NveAppleImageView *)image).contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    CHECK([image isKindOfClass:[NvAppleImageView class]] && ((NvAppleImageView *)image).image != nil);
+    NSColor *tint = [((NvAppleImageView *)image).contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     CHECK(tint != nil && near(tint.greenComponent, 1.0) && near(tint.redComponent, 0.0));
     CHECK([image.accessibilityLabel isEqualToString:@"Brand logo"] && [image.accessibilityRole isEqualToString:NSAccessibilityImageRole]);
-    CHECK(![scene nativeViewForNodeId:6u].accessibilityElement);  // `NVE_ARIA_ROLE_PRESENTATION` -> non-element
+    CHECK(![scene nativeViewForNodeId:6u].accessibilityElement);  // `NV_ARIA_ROLE_PRESENTATION` -> non-element
     NSView *scroller = [scene nativeViewForNodeId:4u];
     CHECK([scroller isKindOfClass:[NSScrollView class]]);
     NSScrollView *macScroll = (NSScrollView *)scroller;
@@ -344,41 +344,41 @@ int main() {
     CHECK(near(macScroll.contentView.bounds.origin.y, 75.0));
     // Non-seek scene re-render must NOT snap active out-of-bounds rubber-band back to clamped bounds,
     // whereas an explicit `requested_scroll_seq` jump overrides immediately (P1 #6).
-    NSImage *before4 = ((NveAppleImageView *)image).image;
+    NSImage *before4 = ((NvAppleImageView *)image).image;
     CHECK(near(before4.size.width, 4.0));
     [macScroll.contentView scrollToPoint:NSMakePoint(0.0, -24.0)];
     CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));
-    CHECK([scene.nveHost submitNve2Frame:rewritten_image_scene()]);
+    CHECK([scene.nvHost submitNv02Frame:rewritten_image_scene()]);
     CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));
-    CHECK([scene nativeViewForNodeId:3u] == image && near(((NveAppleImageView *)image).image.size.width, 8.0));
-    CHECK(scene.nveLastReconciledDirtyCount == 1u && scene.nveLastReconciledRemovedCount == 0u);
-    [scene nveUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:NO];
+    CHECK([scene nativeViewForNodeId:3u] == image && near(((NvAppleImageView *)image).image.size.width, 8.0));
+    CHECK(scene.nvLastReconciledDirtyCount == 1u && scene.nvLastReconciledRemovedCount == 0u);
+    [scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:NO];
     CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));  // out-of-bounds rubber-band preserved
-    [scene nveUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:YES];
+    [scene nvUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:YES];
     CHECK(near(macScroll.contentView.bounds.origin.y, 60.0));   // explicit seek applies immediately
-    // Verify nested `overscroll-behavior: contain` swallows boundary wheel events on `NveMacScrollView`.
+    // Verify nested `overscroll-behavior: contain` swallows boundary wheel events on `NvMacScrollView`.
     {
       NSScrollView *outerSv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 200.0)];
       NSView *outerDoc = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 800.0)];
       outerSv.documentView = outerDoc;
       [outerSv.contentView scrollToPoint:NSMakePoint(0.0, 100.0)];
-      nve::apple::NodeView scrollNode{};
+      nv::apple::NodeView scrollNode{};
       scrollNode.node_id = 99u;
-      scrollNode.kind = nve::apple::NodeKind::Scroll;
-      scrollNode.scroll_axes = NVE_SCROLL_AXES_VERTICAL;
-      scrollNode.overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_CONTAIN;
-      NSView *innerSv = [scene nveCreateNativeViewForNode:scrollNode];
+      scrollNode.kind = nv::apple::NodeKind::Scroll;
+      scrollNode.scroll_axes = NV_SCROLL_AXES_VERTICAL;
+      scrollNode.overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_CONTAIN;
+      NSView *innerSv = [scene nvCreateNativeViewForNode:scrollNode];
       innerSv.frame = NSMakeRect(0.0, 0.0, 200.0, 120.0);
-      [scene nveUpdateNativeView:innerSv
+      [scene nvUpdateNativeView:innerSv
                          forNode:scrollNode];
-      [scene nveUpdateScrollView:innerSv contentSize:CGSizeMake(200.0, 400.0)];
+      [scene nvUpdateScrollView:innerSv contentSize:CGSizeMake(200.0, 400.0)];
       [outerDoc addSubview:innerSv];
       CGEventRef cgWheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, 40);
       NSEvent *wheelUp = [NSEvent eventWithCGEvent:cgWheel];
       CFRelease(cgWheel);
       [innerSv scrollWheel:wheelUp];
       CHECK(near(outerSv.contentView.bounds.origin.y, 100.0));  // Contain blocked wheel-up leak to outer
-      // Verify `NveMacScrollView` paints opaque, semi-transparent (matching NSView without double-blending),
+      // Verify `NvMacScrollView` paints opaque, semi-transparent (matching NSView without double-blending),
       // and cleared backgrounds cleanly across real AppKit `updateLayer` display passes.
       {
         NSWindow *bgWin = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 120.0, 60.0)
@@ -391,18 +391,18 @@ int main() {
         backdrop.layer.backgroundColor = NSColor.blackColor.CGColor;
         bgWin.contentView = backdrop;
 
-        nve::apple::NodeView bgScrollNode{};
+        nv::apple::NodeView bgScrollNode{};
         bgScrollNode.node_id = 101u;
-        bgScrollNode.kind = nve::apple::NodeKind::Scroll;
+        bgScrollNode.kind = nv::apple::NodeKind::Scroll;
         bgScrollNode.style.clips_children = true;
-        NSView *sv = [scene nveCreateNativeViewForNode:bgScrollNode];
+        NSView *sv = [scene nvCreateNativeViewForNode:bgScrollNode];
         sv.frame = NSMakeRect(0.0, 0.0, 60.0, 60.0);
         [backdrop addSubview:sv];
 
-        nve::apple::NodeView bgBoxNode{};
+        nv::apple::NodeView bgBoxNode{};
         bgBoxNode.node_id = 102u;
-        bgBoxNode.kind = nve::apple::NodeKind::Container;
-        NSView *box = [scene nveCreateNativeViewForNode:bgBoxNode];
+        bgBoxNode.kind = nv::apple::NodeKind::Container;
+        NSView *box = [scene nvCreateNativeViewForNode:bgBoxNode];
         box.frame = NSMakeRect(60.0, 0.0, 60.0, 60.0);
         [backdrop addSubview:box];
 
@@ -417,8 +417,8 @@ int main() {
         // 1. Opaque color persists through displayIfNeeded / updateLayer.
         bgScrollNode.style.background_rgba = 0xFF141820u;
         bgBoxNode.style.background_rgba = 0xFF141820u;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
-        [scene nveUpdateNativeView:box forNode:bgBoxNode];
+        [scene nvUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nvUpdateNativeView:box forNode:bgBoxNode];
         NSColor *svOpaque = samplePixel(30, 30);
         NSColor *boxOpaque = samplePixel(90, 30);
         CHECK(svOpaque != nil && boxOpaque != nil);
@@ -430,8 +430,8 @@ int main() {
         // 2. Semi-transparent color matches plain NSView (no double-blending with NSClipView).
         bgScrollNode.style.background_rgba = 0x80FFFFFFu;
         bgBoxNode.style.background_rgba = 0x80FFFFFFu;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
-        [scene nveUpdateNativeView:box forNode:bgBoxNode];
+        [scene nvUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nvUpdateNativeView:box forNode:bgBoxNode];
         NSColor *svSemi = samplePixel(30, 30);
         NSColor *boxSemi = samplePixel(90, 30);
         CHECK(svSemi != nil && boxSemi != nil);
@@ -441,36 +441,36 @@ int main() {
 
         // 3. Clearing background_rgba to 0u renders transparent over the black backdrop.
         bgScrollNode.style.background_rgba = 0u;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nvUpdateNativeView:sv forNode:bgScrollNode];
         NSColor *svClear = samplePixel(30, 30);
         CHECK(svClear != nil && svClear.redComponent < 0.02 &&
               svClear.greenComponent < 0.02 && svClear.blueComponent < 0.02);
 
-        [scene nveWillDestroyNativeView:sv forNodeId:101u];
-        [scene nveWillDestroyNativeView:box forNodeId:102u];
+        [scene nvWillDestroyNativeView:sv forNodeId:101u];
+        [scene nvWillDestroyNativeView:box forNodeId:102u];
         [bgWin close];
       }
-      [scene nveWillDestroyNativeView:innerSv forNodeId:99u];
+      [scene nvWillDestroyNativeView:innerSv forNodeId:99u];
     }
 
     // 7'. Inline images decode once per resource, re-decode on tag-1 rewrite, and clear their
     //     cache in `clearNativeNodeViews`; a still-live detached child leaves its parent; scroll
     //     content follows a resized child and its moved sibling.
     {
-      RCTNveMacComponentView *det = make_view();
-      [det registerTablePlugin:nve::image::apple::make_image_view_component()];
+      RCTNvMacComponentView *det = make_view();
+      [det registerTablePlugin:nv::image::apple::make_image_view_component()];
       __weak NSImage *weakImg8 = nil;
       @autoreleasepool {
-        CHECK([det.nveHost submitNve2Frame:detach_scene(1u)]);
-        NveAppleImageView *a = (NveAppleImageView *)[det nativeViewForNodeId:2u];
-        NveAppleImageView *b = (NveAppleImageView *)[det nativeViewForNodeId:3u];
-        CHECK([a isKindOfClass:[NveAppleImageView class]] && [b isKindOfClass:[NveAppleImageView class]]);
+        CHECK([det.nvHost submitNv02Frame:detach_scene(1u)]);
+        NvAppleImageView *a = (NvAppleImageView *)[det nativeViewForNodeId:2u];
+        NvAppleImageView *b = (NvAppleImageView *)[det nativeViewForNodeId:3u];
+        CHECK([a isKindOfClass:[NvAppleImageView class]] && [b isKindOfClass:[NvAppleImageView class]]);
         CHECK(a.image != nil && a.image == b.image);  // one decode shared by both nodes
         NSScrollView *sv = (NSScrollView *)[det nativeViewForNodeId:4u];
         CHECK([sv isKindOfClass:[NSScrollView class]] && near(sv.documentView.frame.size.height, 600.0));
         NSView *parent = b.superview;
         CHECK(parent != nil && [parent.subviews containsObject:b]);
-        CHECK([det.nveHost submitNve2Frame:detach_scene(2u)]);
+        CHECK([det.nvHost submitNv02Frame:detach_scene(2u)]);
         CHECK([det nativeViewForNodeId:3u] == b);  // still live, so still realized ...
         CHECK(b.superview == nil && ![parent.subviews containsObject:b]);  // ... but detached
         CHECK(a.superview == parent && sv.superview == parent);
@@ -480,11 +480,11 @@ int main() {
         // Rewriting tag-1 inline image under the same resource id 9 evicts cache and re-decodes.
         NSImage *img4 = a.image;
         CHECK(near(img4.size.width, 4.0));
-        CHECK([det.nveHost submitNve2Frame:detach_scene(3u)]);
+        CHECK([det.nvHost submitNv02Frame:detach_scene(3u)]);
         CHECK([det nativeViewForNodeId:2u] == a);
         CHECK(a.image != nil && a.image != img4 && near(a.image.size.width, 8.0));
         weakImg8 = a.image;
-        [det.nveHost clearNativeNodeViews];
+        [det.nvHost clearNativeNodeViews];
       }
       CHECK([det nativeViewForNodeId:2u] == nil && [det nativeViewForNodeId:3u] == nil);
       CHECK(weakImg8 == nil);  // `det` is still alive; `_adapter.inline_images` released its NSImage on clear
@@ -493,16 +493,16 @@ int main() {
     // 7''. Deferred `z_index` batch restacking updates sibling order in `finish_sync` without a
     //      `set_children` change on the parent.
     {
-      RCTNveMacComponentView *zview = make_view();
-      CHECK([zview.nveHost submitNve2Frame:z_order_scene(1u)]);
+      RCTNvMacComponentView *zview = make_view();
+      CHECK([zview.nvHost submitNv02Frame:z_order_scene(1u)]);
       NSView *box = [zview nativeViewForNodeId:2u];
       NSView *n3 = [zview nativeViewForNodeId:3u];
       NSView *n4 = [zview nativeViewForNodeId:4u];
       NSView *n5 = [zview nativeViewForNodeId:5u];
       CHECK(box != nil && [box.subviews isEqualToArray:(@[ n3, n4, n5 ])]);
-      CHECK([zview.nveHost submitNve2Frame:z_order_scene(2u)]);
+      CHECK([zview.nvHost submitNv02Frame:z_order_scene(2u)]);
       CHECK([box.subviews isEqualToArray:(@[ n5, n4, n3 ])]);
-      CHECK([zview.nveHost submitNve2Frame:z_order_scene(3u)]);
+      CHECK([zview.nvHost submitNv02Frame:z_order_scene(3u)]);
       CHECK([box.subviews isEqualToArray:(@[ n5, n3, n4 ])]);
     }
 
@@ -511,89 +511,89 @@ int main() {
     {
       const auto measure = [](std::string_view sv, uint8_t white_space, uint8_t word_break, uint8_t overflow_wrap,
                               float max_w) {
-        NveTextRun run = nve::host::make_text_run(0u, static_cast<uint32_t>(sv.size()), 14.0f, 400u);
-        NveTextParagraphView pv = nve::host::make_single_run_paragraph(sv, &run);
+        NvTextRun run = nv::host::make_text_run(0u, static_cast<uint32_t>(sv.size()), 14.0f, 400u);
+        NvTextParagraphView pv = nv::host::make_single_run_paragraph(sv, &run);
         pv.white_space = white_space;
         pv.word_break = word_break;
         pv.overflow_wrap = overflow_wrap;
         float w = 0.0f, h = 0.0f;
-        nve::apple::native_paragraph_measure(nullptr, &pv, max_w, &w, &h);
+        nv::apple::native_paragraph_measure(nullptr, &pv, max_w, &w, &h);
         return std::pair{w, h};
       };
       constexpr std::string_view kPhrase = "considerably long";
-      const auto [lw, lh] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, INFINITY);
-      const auto [ww, wh] = measure("considerably", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, INFINITY);
-      const auto [mw_word, mh_word] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
+      const auto [lw, lh] = measure(kPhrase, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_NORMAL, INFINITY);
+      const auto [ww, wh] = measure("considerably", NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_NORMAL, INFINITY);
+      const auto [mw_word, mh_word] = measure(kPhrase, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(mw_word > 0.0f && mw_word < lw && mh_word > lh && std::fabs(mw_word - ww) <= 1.0f);
 
-      const auto [mw_bw, mh_bw] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_BREAK_WORD, 0.0f);
+      const auto [mw_bw, mh_bw] = measure(kPhrase, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_BREAK_WORD, 0.0f);
       CHECK(std::fabs(mw_bw - ww) <= 1.0f && mh_bw > lh);
 
-      const auto [mw_any, mh_any] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, 0.0f);
+      const auto [mw_any, mh_any] = measure(kPhrase, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_ANYWHERE, 0.0f);
       CHECK(mw_any > 0.0f && mw_any < ww && mh_any > mh_word);
 
-      const auto [mw_wbw, mh_wbw] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_WORD, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
+      const auto [mw_wbw, mh_wbw] = measure(kPhrase, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_BREAK_WORD, NV_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(mw_wbw > 0.0f && mw_wbw < ww && mh_wbw > mh_word);
 
-      const auto [mw_ba, mh_ba] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_ALL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
+      const auto [mw_ba, mh_ba] = measure(kPhrase, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_BREAK_ALL, NV_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(mw_ba > 0.0f && mw_ba < ww && mh_ba > mh_word);
 
       // Whitespace-only min-content parity: `Anywhere` and `BreakAll` skip whitespace clusters
       // just like `Word`/`BreakWord` (falling back to unconstrained layout instead of space-width wrapping).
-      const auto [ws_word_w, ws_word_h] = measure("   ", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
-      const auto [ws_any_w, ws_any_h] = measure("   ", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, 0.0f);
-      const auto [ws_ba_w, ws_ba_h] = measure("   ", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_ALL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
+      const auto [ws_word_w, ws_word_h] = measure("   ", NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_NORMAL, 0.0f);
+      const auto [ws_any_w, ws_any_h] = measure("   ", NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_ANYWHERE, 0.0f);
+      const auto [ws_ba_w, ws_ba_h] = measure("   ", NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_BREAK_ALL, NV_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(near(ws_any_w, ws_word_w) && near(ws_any_h, ws_word_h));
       CHECK(near(ws_ba_w, ws_word_w) && near(ws_ba_h, ws_word_h));
 
       // Long repeated-character string exercises per-call cluster deduplication.
       const std::string repeated = std::string(1000u, 'i') + "W";
-      const auto [rep_w, rep_h] = measure(repeated, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, 0.0f);
-      const auto [single_w, single_h] = measure("W", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, INFINITY);
+      const auto [rep_w, rep_h] = measure(repeated, NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_ANYWHERE, 0.0f);
+      const auto [single_w, single_h] = measure("W", NV_WHITE_SPACE_NORMAL, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_ANYWHERE, INFINITY);
       CHECK(std::fabs(rep_w - single_w) <= 1.0f && rep_h > single_h);
 
-      for (const uint8_t ws : {uint8_t{NVE_WHITE_SPACE_NO_WRAP}, uint8_t{NVE_WHITE_SPACE_PRE}}) {
-        const auto [nw0, nh0] = measure(kPhrase, ws, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
-        const auto [nw40, nh40] = measure(kPhrase, ws, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 40.0f);
+      for (const uint8_t ws : {uint8_t{NV_WHITE_SPACE_NO_WRAP}, uint8_t{NV_WHITE_SPACE_PRE}}) {
+        const auto [nw0, nh0] = measure(kPhrase, ws, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_NORMAL, 0.0f);
+        const auto [nw40, nh40] = measure(kPhrase, ws, NV_WORD_BREAK_NORMAL, NV_OVERFLOW_WRAP_NORMAL, 40.0f);
         CHECK(near(nw0, lw) && near(nh0, lh) && near(nw40, lw) && near(nh40, lh));
       }
       // Multi-run CoreText hit-testing resolves per-run NodeIds, skips HIDDEN runs, and misses trailing whitespace.
       {
         const std::string_view multi = "Hello hidden World";
-        NveTextRun runs[3] = {
-            nve::host::make_text_run(0u, 6u, 16.0f, 400u),
-            nve::host::make_text_run(6u, 7u, 16.0f, 400u),
-            nve::host::make_text_run(13u, 5u, 16.0f, 700u),
+        NvTextRun runs[3] = {
+            nv::host::make_text_run(0u, 6u, 16.0f, 400u),
+            nv::host::make_text_run(6u, 7u, 16.0f, 400u),
+            nv::host::make_text_run(13u, 5u, 16.0f, 700u),
         };
         runs[0].node_id = 10u;
         runs[1].node_id = 11u;
-        runs[1].run_flags = NVE_TEXT_RUN_FLAG_HIDDEN;
+        runs[1].run_flags = NV_TEXT_RUN_FLAG_HIDDEN;
         runs[2].node_id = 12u;
-        NveTextParagraphView mpv{};
-        mpv.text = NveStrSlice{reinterpret_cast<const uint8_t *>(multi.data()), multi.size()};
+        NvTextParagraphView mpv{};
+        mpv.text = NvStrSlice{reinterpret_cast<const uint8_t *>(multi.data()), multi.size()};
         mpv.runs = runs;
         mpv.run_count = 3u;
         float mw = 0.0f, mh = 0.0f;
-        nve::apple::native_paragraph_measure(nullptr, &mpv, 400.0f, &mw, &mh);
+        nv::apple::native_paragraph_measure(nullptr, &mpv, 400.0f, &mw, &mh);
         CHECK(mw > 0.0f && mh > 0.0f);
         const float mid_y = mh * 0.5f;
-        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, 4.0f, mid_y) == 10u);
-        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw * 0.5f, mid_y) == 0u);  // HIDDEN
-        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw - 10.0f, mid_y) == 12u);
-        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw + 40.0f, mid_y) == 0u);  // trailing space
+        CHECK(nv::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, 4.0f, mid_y) == 10u);
+        CHECK(nv::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw * 0.5f, mid_y) == 0u);  // HIDDEN
+        CHECK(nv::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw - 10.0f, mid_y) == 12u);
+        CHECK(nv::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw + 40.0f, mid_y) == 0u);  // trailing space
       }
       (void)wh;
     }
 
     // 7b. Inherited typography cascades through dirty non-typography children to a recycled
     //     (generation 1) child, and clearing an ancestor's Typography restyles the subtree.
-    RCTNveMacComponentView *typo = make_view();
-    CHECK([typo.nveHost submitNve2Frame:typography_scene(1u)]);
+    RCTNvMacComponentView *typo = make_view();
+    CHECK([typo.nvHost submitNv02Frame:typography_scene(1u)]);
     CHECK(near(font_size(typo, 4u), 30.0) && near(font_size(typo, kRecycledLeaf), 30.0));
-    CHECK([typo.nveHost submitNve2Frame:typography_scene(2u)]);
+    CHECK([typo.nvHost submitNv02Frame:typography_scene(2u)]);
     CHECK(near(font_size(typo, 4u), 20.0));             // through the dirty `mid`
     CHECK(near(font_size(typo, kRecycledLeaf), 20.0));  // raw NodeId resolved to its slot
-    CHECK([typo.nveHost submitNve2Frame:typography_scene(3u)]);
+    CHECK([typo.nvHost submitNv02Frame:typography_scene(3u)]);
     CHECK(font_size(typo, 4u) > 0.0 && !near(font_size(typo, 4u), 20.0));
     CHECK(font_size(typo, kRecycledLeaf) > 0.0 && !near(font_size(typo, kRecycledLeaf), 20.0));
 
@@ -602,64 +602,64 @@ int main() {
     CHECK([view applyPropsDictionary:(NSDictionary *)@{@"title" : @"Mixed keys", @1 : @"numeric key", NSNull.null : @2}]);
     CHECK([label_text(view, DemoApp::kTitle) isEqualToString:@"Mixed keys"]);
     {
-      nve::apple::ValueArena arena;
+      nv::apple::ValueArena arena;
       id deep = @"leaf";
       for (int i = 0; i < 40; ++i) deep = @{@"k" : deep};
-      const NveValue v = nve::apple::nve_value_from_objc_object(deep, arena);
+      const NvValue v = nv::apple::nv_value_from_objc_object(deep, arena);
       uint32_t levels = 0u;
-      for (const NveValue *p = &v; p->tag == NVE_VAL_MAP && p->data.map_val.len == 1u; p = &p->data.map_val.ptr[0].value) {
+      for (const NvValue *p = &v; p->tag == NV_VAL_MAP && p->data.map_val.len == 1u; p = &p->data.map_val.ptr[0].value) {
         ++levels;
       }
       CHECK(levels == 33u);  // depth 0..32 are maps; the 34th level is cut to null
       id list = @"leaf";
       for (int i = 0; i < 40; ++i) list = @[ list ];
-      const NveValue a = nve::apple::nve_value_from_objc_object(list, arena);
+      const NvValue a = nv::apple::nv_value_from_objc_object(list, arena);
       levels = 0u;
-      for (const NveValue *p = &a; p->tag == NVE_VAL_ARRAY && p->data.array_val.len == 1u; p = &p->data.array_val.ptr[0]) {
+      for (const NvValue *p = &a; p->tag == NV_VAL_ARRAY && p->data.array_val.len == 1u; p = &p->data.array_val.ptr[0]) {
         ++levels;
       }
       CHECK(levels == 33u);  // arrays and dictionaries count one level each
     }
 
-    // 7d. Track 1B-1d uniform 64-byte `NveEvent` bridge: interaction, text, scroll, key, and custom `NveBinValue`.
+    // 7d. Track 1B-1d uniform 64-byte `NvEvent` bridge: interaction, text, scroll, key, and custom `NvBinValue`.
     {
-      nve::host::OwnedEvents evs;
-      CHECK(evs.push_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, 7u, 2u, 100u, NVE_TEXT_INPUT_EVENT_CHANGE, "hello"));
+      nv::host::OwnedEvents evs;
+      CHECK(evs.push_table_event_text(NV_TABLE_TEXT_INPUT_KEY, 7u, 2u, 100u, NV_TEXT_INPUT_EVENT_CHANGE, "hello"));
       CHECK(evs.push_scroll(7u, 4u, 200u, 10.0f, 20.0f, 300.0f, 400.0f));
-      CHECK(evs.push_key(7u, 2u, 300u, NVE_INTERACTION_EVENT_KEY_DOWN, "Enter", "Enter", 0u, 13u));
-      nve::host::BinWriter bin;
+      CHECK(evs.push_key(7u, 2u, 300u, NV_INTERACTION_EVENT_KEY_DOWN, "Enter", "Enter", 0u, 13u));
+      nv::host::BinWriter bin;
       const auto m = bin.begin_map(1u);
       bin.write_map_key("msg");
       bin.write_str("ok");
       bin.end(m);
       CHECK(evs.push_custom(7u, 3u, 400u, "customPing", bin.bytes()));
-      const NveEventBatch batch = evs.batch();
-      const auto span = nve::host::batch_events(batch);
+      const NvEventBatch batch = evs.batch();
+      const auto span = nv::host::batch_events(batch);
       CHECK(span.size() == 4u);
-      CHECK([nve::apple::event_name(span[0], batch) isEqualToString:@"tableEvent"]);
-      NSDictionary<NSString *, id> *textDict = nve::apple::payload_dictionary_from_event(span[0], batch);
-      CHECK([textDict[@"table"] isEqual:@(NVE_TABLE_TEXT_INPUT_KEY)]);
-      CHECK([textDict[@"event"] isEqual:@(NVE_TEXT_INPUT_EVENT_CHANGE)]);
+      CHECK([nv::apple::event_name(span[0], batch) isEqualToString:@"tableEvent"]);
+      NSDictionary<NSString *, id> *textDict = nv::apple::payload_dictionary_from_event(span[0], batch);
+      CHECK([textDict[@"table"] isEqual:@(NV_TABLE_TEXT_INPUT_KEY)]);
+      CHECK([textDict[@"event"] isEqual:@(NV_TEXT_INPUT_EVENT_CHANGE)]);
       CHECK([textDict[@"text"] isEqualToString:@"hello"]);
-      CHECK([nve::apple::event_name(span[1], batch) isEqualToString:@"scroll"]);
-      CHECK([nve::apple::payload_dictionary_from_event(span[1], batch)[@"height"] isEqual:@400.0f]);
-      CHECK([nve::apple::event_name(span[2], batch) isEqualToString:@"keyDown"]);
-      CHECK([nve::apple::payload_dictionary_from_event(span[2], batch)[@"key"] isEqualToString:@"Enter"]);
-      CHECK([nve::apple::event_name(span[3], batch) isEqualToString:@"customPing"]);
-      CHECK([nve::apple::payload_dictionary_from_event(span[3], batch)[@"value"][@"msg"] isEqualToString:@"ok"]);
+      CHECK([nv::apple::event_name(span[1], batch) isEqualToString:@"scroll"]);
+      CHECK([nv::apple::payload_dictionary_from_event(span[1], batch)[@"height"] isEqual:@400.0f]);
+      CHECK([nv::apple::event_name(span[2], batch) isEqualToString:@"keyDown"]);
+      CHECK([nv::apple::payload_dictionary_from_event(span[2], batch)[@"key"] isEqualToString:@"Enter"]);
+      CHECK([nv::apple::event_name(span[3], batch) isEqualToString:@"customPing"]);
+      CHECK([nv::apple::payload_dictionary_from_event(span[3], batch)[@"value"][@"msg"] isEqualToString:@"ok"]);
     }
 
-    // 7e. FlatResource kind validation rejects `nve.res.draw_list` payloads on `nve.image` lookups
+    // 7e. FlatResource kind validation rejects `nv.res.draw_list` payloads on `nv.image` lookups
     //     (including the colliding `[1, 1, 0]` wire vector and valid `ImageSrc` bytes under the wrong
-    //     kind), `NveAppleSceneReconciler` passes `kImageSrcKind`, and empty `EncodedBytes` (`[1, 0]`)
+    //     kind), `NvAppleSceneReconciler` passes `kImageSrcKind`, and empty `EncodedBytes` (`[1, 0]`)
     //     never routes through the URL cache.
     {
-      const Key64 kDrawListKind = Key64::of("nve.res.draw_list");
+      const Key64 kDrawListKind = Key64::of("nv.res.draw_list");
       // `[1, 1, 0]` = valid DrawList([Clear(0)]) and valid ImageSrc::EncodedBytes([0]).
       const std::vector<uint8_t> colliding = {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
-      const std::vector<uint8_t> valid_png_src = nve::image::encode_image_url(png_data_uri(4));
+      const std::vector<uint8_t> valid_png_src = nv::image::encode_image_url(png_data_uri(4));
       auto make_img_scene = [&](Key64 kind, std::vector<uint8_t> payload, bool with_draw_holders) -> NSData * {
-        Nve2FrameBuilder b(1u);
+        Nv02FrameBuilder b(1u);
         b.declare_core_tables();
         declare_image_table(b);
         constexpr uint8_t kHolderSlot = 30u;
@@ -673,9 +673,9 @@ int main() {
           b.create_nodes({1u, 2u});
         }
         b.define_resource(9u, kind, payload);
-        std::array<uint32_t, NVE_TABLE_IMAGE_WORDS> img{};
-        std::copy(std::begin(NVE_TABLE_IMAGE_DEFAULTS), std::end(NVE_TABLE_IMAGE_DEFAULTS), img.begin());
-        b.patch(kImageWireSlot, 2u, set_field(img, NVE_TABLE_IMAGE_SRC, 9u), img);
+        std::array<uint32_t, NV_TABLE_IMAGE_WORDS> img{};
+        std::copy(std::begin(NV_TABLE_IMAGE_DEFAULTS), std::end(NV_TABLE_IMAGE_DEFAULTS), img.begin());
+        b.patch(kImageWireSlot, 2u, set_field(img, NV_TABLE_IMAGE_SRC, 9u), img);
         if (with_draw_holders) {
           b.define_resource(10u, kDrawListKind, colliding);
           b.define_resource(11u, kDrawListKind, valid_png_src);
@@ -691,73 +691,73 @@ int main() {
       };
       // Rust `WireDecoder` rejects binding a `kDrawListKind` resource directly to a core typed resource word.
       {
-        Nve2FrameBuilder b(1u);
+        Nv02FrameBuilder b(1u);
         b.declare_core_tables().create_nodes({1u, 2u});
         b.define_resource(9u, kDrawListKind, colliding);
-        std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis{};
-        std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis.begin());
-        b.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY}), 2u,
-                set_field(vis, NVE_TABLE_VISUAL_BOX_SHADOWS, 9u), vis);
+        std::array<uint32_t, NV_TABLE_VISUAL_WORDS> vis{};
+        std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), vis.begin());
+        b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_VISUAL_KEY}), 2u,
+                set_field(vis, NV_TABLE_VISUAL_BOX_SHADOWS, 9u), vis);
         b.set_children(1u, {2u});
         const std::vector<uint8_t> bad = b.finish();
-        RCTNveMacComponentView *v_wire = make_view();
-        CHECK(![v_wire.nveHost submitNve2Frame:[NSData dataWithBytes:bad.data() length:bad.size()]]);
+        RCTNvMacComponentView *v_wire = make_view();
+        CHECK(![v_wire.nvHost submitNv02Frame:[NSData dataWithBytes:bad.data() length:bad.size()]]);
       }
-      // Host-side plugin lookup enforces `expectedKind` on dynamically declared `nve.image` tables too.
+      // Host-side plugin lookup enforces `expectedKind` on dynamically declared `nv.image` tables too.
       {
-        RCTNveMacComponentView *v_mismatch = make_view();
-        [v_mismatch registerTablePlugin:nve::image::apple::make_image_view_component()];
-        CHECK([v_mismatch.nveHost submitNve2Frame:make_img_scene(kDrawListKind, colliding, false)]);
-        CHECK(((NveAppleImageView *)[v_mismatch nativeViewForNodeId:2u]).image == nil);
+        RCTNvMacComponentView *v_mismatch = make_view();
+        [v_mismatch registerTablePlugin:nv::image::apple::make_image_view_component()];
+        CHECK([v_mismatch.nvHost submitNv02Frame:make_img_scene(kDrawListKind, colliding, false)]);
+        CHECK(((NvAppleImageView *)[v_mismatch nativeViewForNodeId:2u]).image == nil);
       }
       // Host-side lookup enforces `expectedKind` on live runtime resources (colliding `[1, 1, 0]` and PNG bytes).
-      RCTNveMacComponentView *v1 = make_view();
-      [v1 registerTablePlugin:nve::image::apple::make_image_view_component()];
-      CHECK([v1.nveHost submitNve2Frame:make_img_scene(nve::image::kImageSrcKind, valid_png_src, true)]);
-      CHECK(((NveAppleImageView *)[v1 nativeViewForNodeId:2u]).image != nil);
-      CHECK([v1.nveHost resourceBytesForId:9u expectedKind:nve::image::kImageSrcKind.value] != nil);
-      CHECK([v1.nveHost resourceBytesForId:9u expectedKind:kDrawListKind.value] == nil);
-      NSData *draw10 = [v1.nveHost resourceBytesForId:10u expectedKind:kDrawListKind.value];
+      RCTNvMacComponentView *v1 = make_view();
+      [v1 registerTablePlugin:nv::image::apple::make_image_view_component()];
+      CHECK([v1.nvHost submitNv02Frame:make_img_scene(nv::image::kImageSrcKind, valid_png_src, true)]);
+      CHECK(((NvAppleImageView *)[v1 nativeViewForNodeId:2u]).image != nil);
+      CHECK([v1.nvHost resourceBytesForId:9u expectedKind:nv::image::kImageSrcKind.value] != nil);
+      CHECK([v1.nvHost resourceBytesForId:9u expectedKind:kDrawListKind.value] == nil);
+      NSData *draw10 = [v1.nvHost resourceBytesForId:10u expectedKind:kDrawListKind.value];
       CHECK(draw10 != nil && draw10.length == colliding.size());
-      CHECK([v1.nveHost resourceBytesForId:10u expectedKind:nve::image::kImageSrcKind.value] == nil);
-      CHECK([v1.nveHost resourceBytesForId:11u expectedKind:kDrawListKind.value] != nil);
-      CHECK([v1.nveHost resourceBytesForId:11u expectedKind:nve::image::kImageSrcKind.value] == nil);
-      // Direct `NveAppleSceneReconciler` check: requests `kImageSrcKind`, rejects mismatched kind.
+      CHECK([v1.nvHost resourceBytesForId:10u expectedKind:nv::image::kImageSrcKind.value] == nil);
+      CHECK([v1.nvHost resourceBytesForId:11u expectedKind:kDrawListKind.value] != nil);
+      CHECK([v1.nvHost resourceBytesForId:11u expectedKind:nv::image::kImageSrcKind.value] == nil);
+      // Direct `NvAppleSceneReconciler` check: requests `kImageSrcKind`, rejects mismatched kind.
       {
-        auto sess = nve::host::RuntimeSession::create(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
+        auto sess = nv::host::RuntimeSession::create(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION));
         CHECK(sess.has_value());
-        NSData *f = make_img_scene(nve::image::kImageSrcKind, valid_png_src, false);
-        CHECK(sess->submit_nve2(std::span<const uint8_t>(static_cast<const uint8_t *>(f.bytes), f.length)) == NVE_RUNTIME_OK);
+        NSData *f = make_img_scene(nv::image::kImageSrcKind, valid_png_src, false);
+        CHECK(sess->submit_nv02(std::span<const uint8_t>(static_cast<const uint8_t *>(f.bytes), f.length)) == NV_RUNTIME_OK);
         __block uint64_t seen_kind = 0u;
-        RCTNveMacComponentView *adapter = make_view();
-        NveAppleSceneReconciler *rec = [[NveAppleSceneReconciler alloc]
-            initWithAdapter:(id<NveAppleComponentViewAdapter>)adapter
+        RCTNvMacComponentView *adapter = make_view();
+        NvAppleSceneReconciler *rec = [[NvAppleSceneReconciler alloc]
+            initWithAdapter:(id<NvAppleComponentViewAdapter>)adapter
                   resources:^NSData *(uint32_t rid, uint64_t expectedKind) {
                     seen_kind = expectedKind;
                     // Pretend resource 9 had kind `kDrawListKind`: provider must reject `kImageSrcKind`.
                     if (rid != 9u || expectedKind != kDrawListKind.value) return nil;
                     return [NSData dataWithBytes:valid_png_src.data() length:valid_png_src.size()];
                   }];
-        [rec registerTablePlugin:nve::image::apple::make_image_view_component()];
+        [rec registerTablePlugin:nv::image::apple::make_image_view_component()];
         auto guard = sess->acquire_scene();
         CHECK(guard.has_value());
         [rec syncFromScene:guard->reader()];
-        CHECK(seen_kind == nve::image::kImageSrcKind.value);
-        NveAppleImageView *iv = (NveAppleImageView *)[rec nativeViewForNodeId:2u];
-        CHECK([iv isKindOfClass:[NveAppleImageView class]] && iv.image == nil);
+        CHECK(seen_kind == nv::image::kImageSrcKind.value);
+        NvAppleImageView *iv = (NvAppleImageView *)[rec nativeViewForNodeId:2u];
+        CHECK([iv isKindOfClass:[NvAppleImageView class]] && iv.image == nil);
       }
       // Empty `EncodedBytes` (`[1, 0]`) under `kImageSrcKind` yields nil and never hits URL cache.
-      RCTNveMacComponentView *v4 = make_view();
-      [v4 registerTablePlugin:nve::image::apple::make_image_view_component()];
-      CHECK([v4.nveHost submitNve2Frame:make_img_scene(nve::image::kImageSrcKind, nve::image::encode_image_bytes({}), false)]);
-      CHECK(((NveAppleImageView *)[v4 nativeViewForNodeId:2u]).image == nil);
+      RCTNvMacComponentView *v4 = make_view();
+      [v4 registerTablePlugin:nv::image::apple::make_image_view_component()];
+      CHECK([v4.nvHost submitNv02Frame:make_img_scene(nv::image::kImageSrcKind, nv::image::encode_image_bytes({}), false)]);
+      CHECK(((NvAppleImageView *)[v4 nativeViewForNodeId:2u]).image == nil);
     }
 
     // 7b. The root's style paints on the host view: its radius follows the host's size (CSS
     //     scales `radius.full` down to half the shorter side; above that CA draws nothing).
     {
-      RCTNveMacComponentView *pill = make_view();
-      CHECK([pill.nveHost submitNve2Frame:rounded_root_scene()]);
+      RCTNvMacComponentView *pill = make_view();
+      CHECK([pill.nvHost submitNv02Frame:rounded_root_scene()]);
       CHECK(near(pill.layer.cornerRadius, 150.0) && pill.layer.backgroundColor != nil);
       [pill setFrameSize:NSMakeSize(200, 80)];
       CHECK(near(pill.layer.cornerRadius, 40.0));
@@ -772,18 +772,18 @@ int main() {
 
     // 9. Real Rust apps (`check-all.sh`: kitchen-sink + studio `cdylib`s) mount, render text, and
     //    reload with state.
-    for (const char *env : {"NVE_TEST_KITCHEN_SINK_DYLIB", "NVE_TEST_STUDIO_DYLIB"}) {
+    for (const char *env : {"NV_TEST_KITCHEN_SINK_DYLIB", "NV_TEST_STUDIO_DYLIB"}) {
       const char *dylib = std::getenv(env);
       if (dylib == nullptr || *dylib == '\0') continue;
-      RCTNveMacComponentView *real = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 768)];
-      [real registerTablePlugin:nve::svg::apple::make_svg_paint_component()];
-      [real registerTablePlugin:nve::image::apple::make_image_view_component()];
-      CHECK([real loadNveDylibAtPath:@(dylib) surfaceId:11u error:&err]);
+      RCTNvMacComponentView *real = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 768)];
+      [real registerTablePlugin:nv::svg::apple::make_svg_paint_component()];
+      [real registerTablePlugin:nv::image::apple::make_image_view_component()];
+      CHECK([real loadNvDylibAtPath:@(dylib) surfaceId:11u error:&err]);
       // Async apps (Dioxus tasks) render after a runtime wake, delivered through the main queue.
-      for (int i = 0; i < 200 && real.nveNodeCount <= 10u; ++i) {
+      for (int i = 0; i < 200 && real.nvNodeCount <= 10u; ++i) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       }
-      CHECK(real.nveNodeCount > 10u);
+      CHECK(real.nvNodeCount > 10u);
       NSUInteger labels = 0;
       for (NSTextField *field in views_of_class(real, [NSTextField class])) labels += field.stringValue.length > 0 ? 1u : 0u;
       CHECK(labels > 0u);
@@ -796,39 +796,39 @@ int main() {
         CHECK(oversized_corner_radii(real) == 0u);
       };
       check_fit("initial");
-      if (std::strcmp(env, "NVE_TEST_KITCHEN_SINK_DYLIB") == 0) {
-        // Vector Graphics section: 36 `nve.svg` nodes (10 icons, 5 tones, 3 mixed, 2 tint,
+      if (std::strcmp(env, "NV_TEST_KITCHEN_SINK_DYLIB") == 0) {
+        // Vector Graphics section: 36 `nv.svg` nodes (10 icons, 5 tones, 3 mixed, 2 tint,
         // 4 fill-rule, 3 curves, 6 sizes, 3 meet boxes), each a CoreGraphics view holding its
         // picture bytes.
         CHECK([real applyPropsDictionary:@{@"section" : @"vector"}]);
         NSArray *svgs = @[];
         for (int i = 0; i < 200 && svgs.count < 36u; ++i) {
           [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-          svgs = views_of_class(real, [NveApplePaintHostView class]);
+          svgs = views_of_class(real, [NvApplePaintHostView class]);
         }
         CHECK(svgs.count == 36u);
         NSUInteger icons = 0, meetWide = 0;
-        for (NveApplePaintHostView *svg in svgs) {
+        for (NvApplePaintHostView *svg in svgs) {
           CHECK(svg.hasPaintPayload && svg.paintPayloadLength > 16u && svg.redrawCount >= 1u);
           icons += NSEqualSizes(svg.bounds.size, NSMakeSize(24, 24)) ? 1u : 0u;
           meetWide += NSEqualSizes(svg.bounds.size, NSMakeSize(168, 56)) ? 1u : 0u;
         }
         CHECK(icons == 11u && meetWide == 1u);  // 10 icons + the 24 pt size tile
         check_fit("vector");
-        // Opt-in QA snapshot (same `NVE_KS_QA_DIR` as the web E2E), drawn in-process.
-        if (const char *qa = std::getenv("NVE_KS_QA_DIR"); qa != nullptr && *qa != '\0') {
+        // Opt-in QA snapshot (same `NV_KS_QA_DIR` as the web E2E), drawn in-process.
+        if (const char *qa = std::getenv("NV_KS_QA_DIR"); qa != nullptr && *qa != '\0') {
           NSBitmapImageRep *rep = [real bitmapImageRepForCachingDisplayInRect:real.bounds];
           [real cacheDisplayInRect:real.bounds toBitmapImageRep:rep];
           NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
           CHECK([png writeToFile:[@(qa) stringByAppendingPathComponent:@"macos-vector.png"] atomically:YES]);
         }
-        std::printf("  kitchen-sink vector section: %lu NveApplePaintHostView\n", static_cast<unsigned long>(svgs.count));
+        std::printf("  kitchen-sink vector section: %lu NvApplePaintHostView\n", static_cast<unsigned long>(svgs.count));
         // Edge-to-edge hosts (iOS) report the system bars as safe-area insets; the shell keeps its
         // text out of them (its toolbar's background still bleeds under the status bar).
         const NSEdgeInsets unsafe = NSEdgeInsetsMake(59.0, 44.0, 34.0, 44.0);
-        uint8_t insets[NVE_WINDOW_SAFE_AREA_INSETS_BYTES];
-        nve::apple::encode_safe_area_insets_le(59.0f, 44.0f, 34.0f, 44.0f, insets);
-        CHECK([real.nveHost pushHostEvent:NVE_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NVE_SERVICE_WINDOW bytes:insets
+        uint8_t insets[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
+        nv::apple::encode_safe_area_insets_le(59.0f, 44.0f, 34.0f, 44.0f, insets);
+        CHECK([real.nvHost pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:insets
                                    length:sizeof insets]);
         NSArray<NSString *> *unsafeLabels = labels_in_unsafe_area(real, unsafe);
         for (int i = 0; i < 200 && unsafeLabels.count > 0u; ++i) {
@@ -838,17 +838,17 @@ int main() {
         }
         for (NSString *l in unsafeLabels) std::fprintf(stderr, "  label under a system bar: %s\n", l.UTF8String);
         CHECK(unsafeLabels.count == 0u);
-        nve::apple::encode_safe_area_insets_le(0.0f, 0.0f, 0.0f, 0.0f, insets);
-        CHECK([real.nveHost pushHostEvent:NVE_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NVE_SERVICE_WINDOW bytes:insets
+        nv::apple::encode_safe_area_insets_le(0.0f, 0.0f, 0.0f, 0.0f, insets);
+        CHECK([real.nvHost pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:insets
                                    length:sizeof insets]);
       }
-      const uint32_t before = real.nveNodeCount;
-      CHECK([real reloadNveDylibAtPath:@(dylib) error:&err]);
-      for (int i = 0; i < 200 && real.nveNodeCount < before; ++i) {
+      const uint32_t before = real.nvNodeCount;
+      CHECK([real reloadNvDylibAtPath:@(dylib) error:&err]);
+      for (int i = 0; i < 200 && real.nvNodeCount < before; ++i) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       }
-      CHECK(real.nveNodeCount == before);
-      std::printf("  real app %s: %u nodes, %lu labels\n", env, real.nveNodeCount, static_cast<unsigned long>(labels));
+      CHECK(real.nvNodeCount == before);
+      std::printf("  real app %s: %u nodes, %lu labels\n", env, real.nvNodeCount, static_cast<unsigned long>(labels));
     }
 
     std::printf("macos_shell_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);

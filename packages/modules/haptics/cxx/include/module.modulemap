@@ -1,5 +1,5 @@
 module HapticsHybridAbi [system] {
-  header "nve/haptics/HapticsHybridAbi.generated.h"
-  header "nve/haptics/HapticsHybridWire.generated.h"
+  header "nv/haptics/HapticsHybridAbi.generated.h"
+  header "nv/haptics/HapticsHybridWire.generated.h"
   export *
 }

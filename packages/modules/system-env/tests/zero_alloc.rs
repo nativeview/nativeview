@@ -1,22 +1,22 @@
-//! Per-thread `CountingAlloc` zero-allocation guard for `nve-system-env` across
+//! Per-thread `CountingAlloc` zero-allocation guard for `nativeview-system-env` across
 //! `ServiceSlots`, Direct C-ABI (`DirectSystemEnvClient`), Zero-Waste Wire dispatch, and
 //! 12-byte POD `ThemeSnapshot` byte conversion.
 
 use std::hint::black_box;
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-use nve_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
-use nve_system_env::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
+use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
+use nativeview_system_env::{
     box_system_env_backend_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient,
     LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, ThemeSnapshot,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 struct NoAllocSystemEnv {
     theme: ThemeSnapshot,
@@ -35,15 +35,15 @@ impl SystemEnvBackend for NoAllocSystemEnv {
 struct GenAdapter(Arc<NoAllocSystemEnv>);
 
 impl GeneratedSystemEnvBackend for GenAdapter {
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
         self.0
             .get_theme()
             .map(RawThemeSnapshot::from)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
 
-    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
-        self.0.get_locale().map_err(NveModStatus::from)
+    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
+        self.0.get_locale().map_err(NvModStatus::from)
     }
 }
 

@@ -1,7 +1,7 @@
 //! Vendor runtime helpers (Tizen key registration, webOS / Tizen app exit). Every helper probes
 //! the global object dynamically and no-ops gracefully off TV runtimes and off `wasm32`.
 
-use nve_tv::WebTvPlatform;
+use nativeview_tv::WebTvPlatform;
 
 /// Detects the running TV browser from `navigator.userAgent` (`Standard` off `wasm32`).
 pub fn detect_platform() -> WebTvPlatform {
@@ -14,7 +14,7 @@ pub fn detect_platform() -> WebTvPlatform {
 
 /// Registers vendor remote keys that are not delivered to web apps by default. On Tizen this
 /// calls `tizen.tvinputdevice.registerKeyBatch` with the supported subset of
-/// [`nve_tv::web_keys::TIZEN_REGISTERED_KEYS`]. Returns the number of keys registered.
+/// [`nativeview_tv::web_keys::TIZEN_REGISTERED_KEYS`]. Returns the number of keys registered.
 pub fn register_platform_keys(platform: WebTvPlatform) -> usize {
     match platform {
         #[cfg(target_arch = "wasm32")]
@@ -55,7 +55,7 @@ pub fn exit_to_platform(platform: WebTvPlatform) -> bool {
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use js_sys::{Array, Function, Reflect};
-    use nve_tv::web_keys::TIZEN_REGISTERED_KEYS;
+    use nativeview_tv::web_keys::TIZEN_REGISTERED_KEYS;
     use wasm_bindgen::{JsCast, JsValue};
 
     /// Resolves `globalThis.a.b...`, `None` when any segment is missing.

@@ -1,4 +1,4 @@
-//! Core `#[derive(NveTable)]` word tables, shared resource codecs, and realization priority order.
+//! Core `#[derive(NvTable)]` word tables, shared resource codecs, and realization priority order.
 //!
 //! Every node in `NodeStore` is a bare `NodeId` with attached tables. Backends derive a uniform
 //! `primary_slot: TableSlot` from attached tables using [`core_realization_order`]; modules
@@ -52,20 +52,20 @@ pub use visual::{
     resolve_inherited_font_or_override,
 };
 
-pub use nve_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};
-use nve_store::{NveTable, RealizationOrder};
+pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};
+use nativeview_store::{NvTable, RealizationOrder};
 
 const _: () = {
-    assert!(Interaction::KEY.0 == nve_abi::NVE_TABLE_INTERACTION.0);
-    assert!(Scroll::KEY.0 == nve_abi::NVE_TABLE_SCROLL.0);
-    assert!(Layout::KEY.0 == nve_abi::NVE_TABLE_LAYOUT.0);
-    assert!(DragDrop::KEY.0 == nve_abi::NVE_TABLE_DRAG_DROP.0);
+    assert!(Interaction::KEY.0 == nativeview_abi::NV_TABLE_INTERACTION.0);
+    assert!(Scroll::KEY.0 == nativeview_abi::NV_TABLE_SCROLL.0);
+    assert!(Layout::KEY.0 == nativeview_abi::NV_TABLE_LAYOUT.0);
+    assert!(DragDrop::KEY.0 == nativeview_abi::NV_TABLE_DRAG_DROP.0);
 };
 
 macro_rules! define_core_tables {
     ($($table:ident),+ $(,)?) => {
         /// Canonical descriptor list of every cross-platform core table.
-        pub const CORE_TABLE_DESCS: &[&nve_store::TableDesc] = &[$(&$table::DESC),+];
+        pub const CORE_TABLE_DESCS: &[&nativeview_store::TableDesc] = &[$(&$table::DESC),+];
 
         /// Registers every cross-platform core table in the process-global table registry.
         /// Idempotent and fast after the first call.
@@ -95,15 +95,15 @@ define_core_tables!(
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].
 ///
 /// Independent of process-global lazy table registration order or optional module tables (such as
-/// `Canvas` or `Svg`), so cold Frame-0 pre-warm always matches saved `frame0.nve2` footers.
+/// `Canvas` or `Svg`), so cold Frame-0 pre-warm always matches saved `frame0.nv02` footers.
 pub fn core_tables_schema_hash() -> u64 {
-    nve_store::tables_schema_hash(CORE_TABLE_DESCS)
+    nativeview_store::tables_schema_hash(CORE_TABLE_DESCS)
 }
 
 /// Returns `true` when `id` owns an [`Overlay`] row whose [`OverlayFlags::OPEN`] flag is unset
-/// (matching Web's `.nve:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}`).
+/// (matching Web's `.nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}`).
 #[inline]
-pub fn is_closed_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn is_closed_overlay(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     store
         .try_row::<Overlay>(id)
         .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
@@ -111,7 +111,7 @@ pub fn is_closed_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) ->
 
 /// Returns `true` when `id` owns an [`Overlay`] row whose [`OverlayFlags::OPEN`] flag is set.
 #[inline]
-pub fn is_open_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn is_open_overlay(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     store
         .try_row::<Overlay>(id)
         .is_some_and(|ov| ov.options().contains(OverlayFlags::OPEN))
@@ -120,7 +120,7 @@ pub fn is_open_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> b
 /// Returns `true` when `id` is excluded from layout, paint, hit-testing, and focus
 /// (`Layout::display == Display::None` or a closed [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
 #[inline]
-pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn is_node_display_none(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     is_display_none_with(
         store,
         id,
@@ -132,8 +132,8 @@ pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId)
 /// patches), keeping closed-overlay exclusion single-sourced.
 #[inline]
 pub fn is_display_none_with(
-    store: &nve_store::NodeStore,
-    id: nve_store::NodeId,
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
     display: Display,
 ) -> bool {
     display == Display::None || is_closed_overlay(store, id)
@@ -143,7 +143,7 @@ pub fn is_display_none_with(
 /// as children of its parent box. A `display: none` node (including a closed [`Overlay`]) is never
 /// contents: it removes its whole subtree instead.
 #[inline]
-pub fn is_display_contents(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn is_display_contents(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::Contents)
@@ -154,14 +154,14 @@ pub fn is_display_contents(store: &nve_store::NodeStore, id: nve_store::NodeId) 
 /// layout root always generates the viewport box). `display: none` nodes are *not* excluded here:
 /// they and their subtree are skipped separately via [`is_node_display_none`].
 #[inline]
-pub fn generates_box(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
-    id == nve_store::NodeId::ROOT || !is_display_contents(store, id)
+pub fn generates_box(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
+    id == nativeview_store::NodeId::ROOT || !is_display_contents(store, id)
 }
 
 /// `id`'s [`Visual`] row when `id` paints a box: a box-less node has no background, border,
 /// opacity, stacking, shadows, transform, or clip; inherited text styling is unaffected.
 #[inline]
-pub fn box_visual(store: &nve_store::NodeStore, id: nve_store::NodeId) -> Option<VisualRef<'_>> {
+pub fn box_visual(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> Option<VisualRef<'_>> {
     store
         .try_row::<Visual>(id)
         .filter(|_| generates_box(store, id))
@@ -169,7 +169,7 @@ pub fn box_visual(store: &nve_store::NodeStore, id: nve_store::NodeId) -> Option
 
 /// Whether `id`'s box clips its descendants (`overflow` hidden / scroll / auto on either axis).
 #[inline]
-pub fn node_clips_overflow(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn node_clips_overflow(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     box_visual(store, id).is_some_and(|v| visual_clips_overflow(&v))
 }
 
@@ -185,8 +185,8 @@ pub fn visual_clips_overflow(v: &VisualRef<'_>) -> bool {
 /// box, so no pseudo-state can paint, fade, or cull a box-less node's subtree.
 #[inline]
 pub fn paint_of_box(
-    store: &nve_store::NodeStore,
-    id: nve_store::NodeId,
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
     v: crate::snapshots::VisualSnapshot,
 ) -> crate::snapshots::VisualSnapshot {
     if generates_box(store, id) {
@@ -199,9 +199,9 @@ pub fn paint_of_box(
 /// Returns `true` when `id` or any ancestor is excluded from layout, paint, hit-testing, and focus
 /// (`Layout::display == Display::None` or a closed [`Overlay`]).
 #[inline]
-pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+pub fn is_subtree_display_none(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
     let mut cur = id;
-    for _ in 0..nve_store::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
         if is_node_display_none(store, cur) {
             return true;
         }
@@ -220,7 +220,7 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
 /// Container modifiers (`Scroll`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
 /// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic
 /// `cdylib` slots `96..127`) are merged automatically from `TableDesc::realization_priority` when
-/// their columns install onto a [`nve_store::NodeStore`].
+/// their columns install onto a [`nativeview_store::NodeStore`].
 ///
 /// Also registers every core table first: replicas are built with this order, and a wire
 /// declaration for a core table must resolve to the static slot typed lookups use — not to a

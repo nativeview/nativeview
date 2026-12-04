@@ -6,18 +6,18 @@ fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let host_cxx_inc = PathBuf::from("../../core/host-cxx/include");
     let camera_cxx_inc = PathBuf::from("cxx/include");
     let required = [
-        host_cxx_inc.join("nve/host/api.h"),
-        host_cxx_inc.join("nve/generated/nve_abi.generated.h"),
-        host_cxx_inc.join("nve/generated/nve_wire_c11.generated.h"),
-        camera_cxx_inc.join("nve/camera/CameraHybridAbi.generated.h"),
-        camera_cxx_inc.join("nve/camera/CameraHybridWire.generated.h"),
-        camera_cxx_inc.join("nve/camera/nve_camera_policy.generated.h"),
+        host_cxx_inc.join("nv/host/api.h"),
+        host_cxx_inc.join("nv/generated/nv_abi.generated.h"),
+        host_cxx_inc.join("nv/generated/nv_wire_c11.generated.h"),
+        camera_cxx_inc.join("nv/camera/CameraHybridAbi.generated.h"),
+        camera_cxx_inc.join("nv/camera/CameraHybridWire.generated.h"),
+        camera_cxx_inc.join("nv/camera/nv_camera_policy.generated.h"),
     ];
     for hdr in &required {
         println!("cargo:rerun-if-changed={}", hdr.display());
         if !Path::new(hdr).is_file() {
             return Err(format!(
-                "missing generated C11 header `{}`; run `cargo run --locked -p nve-cli -- codegen abi` first",
+                "missing generated C11 header `{}`; run `cargo run --locked -p nativeview-cli -- codegen abi` first",
                 hdr.display()
             )
             .into());
@@ -32,7 +32,7 @@ fn apply_pkg_config(
     define_name: &str,
     link_tokens: &mut Vec<String>,
 ) {
-    if let Some((cflags, libs)) = nve_module_build::probe_pkg_config(pkg) {
+    if let Some((cflags, libs)) = nativeview_module_build::probe_pkg_config(pkg) {
         build.define(define_name, "1");
         let mut iter = cflags.into_iter();
         while let Some(token) = iter.next() {
@@ -72,29 +72,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" || target_os == "ios" {
         let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
-        let core_dir = PathBuf::from("apple/Sources/NveCameraAppleCore");
+        let core_dir = PathBuf::from("apple/Sources/NativeViewCameraAppleCore");
         for h in [
-            "apple/Sources/NveCameraAppleCore/include/nve_camera_apple_core.h",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_internal.h",
+            "apple/Sources/NativeViewCameraAppleCore/include/nv_camera_apple_core.h",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_internal.h",
         ] {
             println!("cargo:rerun-if-changed={h}");
         }
 
         let sources = [
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_ops.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_continuity.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_effects.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_discovery.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_format.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_session.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_controls.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_preview.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_photo.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_photo_exif.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_snapshot.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder_api.m",
-            "apple/Sources/NveCameraAppleCore/nve_camera_apple_frame.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_ops.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_continuity.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_effects.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_discovery.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_format.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_session.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_controls.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_preview.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_photo.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_photo_exif.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_snapshot.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_recorder.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_recorder_api.m",
+            "apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_frame.m",
         ];
 
         let mut build = cc::Build::new();
@@ -107,13 +107,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&host_cxx_inc)
             .include(&camera_cxx_inc)
-            .define("NVE_CAMERA_APPLE_RUST_BUILD", "1")
+            .define("NV_CAMERA_APPLE_RUST_BUILD", "1")
             .flag("-std=c11")
             .flag("-fobjc-arc")
             .flag("-Wall")
             .flag("-Wextra")
             .flag("-Werror")
-            .compile("nve_camera_apple_core");
+            .compile("nv_camera_apple_core");
 
         for fw in [
             "Foundation",
@@ -135,24 +135,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("windows");
         for h in [
-            "windows/include/nve_camera_win_core.h",
-            "windows/nve_camera_win_internal.h",
+            "windows/include/nv_camera_win_core.h",
+            "windows/nv_camera_win_internal.h",
         ] {
             println!("cargo:rerun-if-changed={h}");
         }
 
         let sources = [
-            "windows/nve_camera_win_logic.c",
-            "windows/nve_camera_win_core_state.c",
-            "windows/nve_camera_win_ops.c",
-            "windows/nve_camera_win_discovery.c",
-            "windows/nve_camera_win_d3d11.c",
-            "windows/nve_camera_win_frame.c",
-            "windows/nve_camera_win_format.c",
-            "windows/nve_camera_win_session.c",
-            "windows/nve_camera_win_controls.c",
-            "windows/nve_camera_win_capture.c",
-            "windows/nve_camera_win_recorder.c",
+            "windows/nv_camera_win_logic.c",
+            "windows/nv_camera_win_core_state.c",
+            "windows/nv_camera_win_ops.c",
+            "windows/nv_camera_win_discovery.c",
+            "windows/nv_camera_win_d3d11.c",
+            "windows/nv_camera_win_frame.c",
+            "windows/nv_camera_win_format.c",
+            "windows/nv_camera_win_session.c",
+            "windows/nv_camera_win_controls.c",
+            "windows/nv_camera_win_capture.c",
+            "windows/nv_camera_win_recorder.c",
         ];
 
         let mut build = cc::Build::new();
@@ -165,7 +165,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&host_cxx_inc)
             .include(&camera_cxx_inc)
-            .define("NVE_CAMERA_WIN_RUST_BUILD", "1");
+            .define("NV_CAMERA_WIN_RUST_BUILD", "1");
         if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             build
                 .define("_CRT_SECURE_NO_WARNINGS", "1")
@@ -180,7 +180,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .flag("-Wextra")
                 .flag("-Werror");
         }
-        build.compile("nve_camera_win_core");
+        build.compile("nv_camera_win_core");
 
         for lib in [
             "mf",
@@ -205,27 +205,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("linux");
         for h in [
-            "linux/include/nve_camera_linux_core.h",
-            "linux/include/nve_camera_linux_logic.h",
-            "linux/nve_camera_linux_internal.h",
+            "linux/include/nv_camera_linux_core.h",
+            "linux/include/nv_camera_linux_logic.h",
+            "linux/nv_camera_linux_internal.h",
         ] {
             println!("cargo:rerun-if-changed={h}");
         }
         let sources = [
-            "linux/nve_camera_linux_logic.c",
-            "linux/nve_camera_linux_policy.c",
-            "linux/nve_camera_linux_discovery.c",
-            "linux/nve_camera_linux_ops.c",
-            "linux/nve_camera_linux_session.c",
-            "linux/nve_camera_linux_frame.c",
-            "linux/nve_camera_linux_controls.c",
-            "linux/nve_camera_linux_portal.c",
-            "linux/nve_camera_linux_pipewire_discovery.c",
-            "linux/nve_camera_linux_pipewire.c",
-            "linux/nve_camera_linux_v4l2.c",
-            "linux/nve_camera_linux_v4l2_controls.c",
-            "linux/nve_camera_linux_jpeg.c",
-            "linux/nve_camera_linux_capture.c",
+            "linux/nv_camera_linux_logic.c",
+            "linux/nv_camera_linux_policy.c",
+            "linux/nv_camera_linux_discovery.c",
+            "linux/nv_camera_linux_ops.c",
+            "linux/nv_camera_linux_session.c",
+            "linux/nv_camera_linux_frame.c",
+            "linux/nv_camera_linux_controls.c",
+            "linux/nv_camera_linux_portal.c",
+            "linux/nv_camera_linux_pipewire_discovery.c",
+            "linux/nv_camera_linux_pipewire.c",
+            "linux/nv_camera_linux_v4l2.c",
+            "linux/nv_camera_linux_v4l2_controls.c",
+            "linux/nv_camera_linux_jpeg.c",
+            "linux/nv_camera_linux_capture.c",
         ];
 
         let mut build = cc::Build::new();
@@ -238,7 +238,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&host_cxx_inc)
             .include(&camera_cxx_inc)
-            .define("NVE_CAMERA_LINUX_RUST_BUILD", "1")
+            .define("NV_CAMERA_LINUX_RUST_BUILD", "1")
             .flag("-std=gnu11")
             .flag("-Wall")
             .flag("-Wextra")
@@ -251,18 +251,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             apply_pkg_config(
                 &mut build,
                 "libpipewire-0.3",
-                "NVE_CAMERA_LINUX_HAS_PIPEWIRE",
+                "NV_CAMERA_LINUX_HAS_PIPEWIRE",
                 &mut link_tokens,
             );
             apply_pkg_config(
                 &mut build,
                 "gio-2.0",
-                "NVE_CAMERA_LINUX_HAS_GIO",
+                "NV_CAMERA_LINUX_HAS_GIO",
                 &mut link_tokens,
             );
         }
 
-        build.compile("nve_camera_linux_core");
+        build.compile("nv_camera_linux_core");
         for token in link_tokens {
             if let Some(lib) = token.strip_prefix("-l") {
                 println!("cargo:rustc-link-lib={lib}");

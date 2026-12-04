@@ -13,8 +13,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, Key64, Xxh64Hasher};
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_abi::{ColorRgba, Key64, Xxh64Hasher};
+use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::desc::{
     op_payload_words, ALL_PAINT_FLAGS, OP_CLOSE, OP_CUBIC_TO, OP_LINE_TO, OP_MOVE_TO,
@@ -87,8 +87,8 @@ impl<'a> SvgPictureView<'a> {
     }
 
     /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as
-    /// `var(--nve-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so
-    /// the enclosing `<svg>`'s `--nve-svg-tint` custom property controls tinting across theme
+    /// `var(--nv-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so
+    /// the enclosing `<svg>`'s `--nv-svg-tint` custom property controls tinting across theme
     /// polarities without rewriting inner HTML or colliding with `Typography::color`.
     pub fn write_svg_children_current_color_into(self, out: &mut String) {
         for shape in self.shapes() {
@@ -338,7 +338,7 @@ pub fn compute_svg_content_hash(view_box: (f32, f32, f32, f32), shapes: &[Vector
 
 impl SvgPicture {
     /// Materializes a picture from canonical flat words (e.g. the `static` words
-    /// `nve_svg_macros::svg_picture!` bakes from an SVG file at compile time); `None` when they
+    /// `nativeview_svg_macros::svg_picture!` bakes from an SVG file at compile time); `None` when they
     /// fail [`FlatResource::validate`].
     pub fn from_words(words: &[u32]) -> Option<Self> {
         ValidatedWords::<Self>::try_new(words).map(|w| Self::view(w).to_owned())

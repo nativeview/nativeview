@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nve_media_fit::ImageFit;
+use nativeview_media_fit::ImageFit;
 
 use super::cache_state::{BestBucketLookup, ImageCacheCore};
 use super::data_uri::{

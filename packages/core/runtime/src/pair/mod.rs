@@ -1,6 +1,6 @@
-//! Embedded `nve-wire` thin-client pairing session behind default `feature = "wire"`.
+//! Embedded `nativeview-wire` thin-client pairing session behind default `feature = "wire"`.
 //!
-//! Runs on ONE dedicated `current_thread` Tokio runtime thread inside [`nve_wire::ReconnectingWireClient`]
+//! Runs on ONE dedicated `current_thread` Tokio runtime thread inside [`nativeview_wire::ReconnectingWireClient`]
 //! and forwards inbound frames/state transitions directly into the surface's [`WakeBridge`].
 
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
@@ -8,7 +8,7 @@ pub(crate) mod replica;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub(crate) mod rpc;
 
-/// Inbound pairing event delivered in order from the embedded `nve-wire` client.
+/// Inbound pairing event delivered in order from the embedded `nativeview-wire` client.
 #[cfg_attr(not(all(feature = "wire", not(target_arch = "wasm32"))), allow(dead_code))]
 pub(crate) enum PairInboundEvent {
     SessionStarted { session_id: u64, reconnected: bool },
@@ -28,9 +28,9 @@ mod enabled {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::Arc;
 
-    use nve_abi::{EventBatchBuf, NveRuntimeMetrics, SurfaceId, SurfaceToken, ValidatedEvents};
-    use nve_wire::{
-        resolve_pair_uri, NveWireClientConfig, NveWireKind, NveWireTransportError, NveWireUri,
+    use nativeview_abi::{EventBatchBuf, NvRuntimeMetrics, SurfaceId, SurfaceToken, ValidatedEvents};
+    use nativeview_wire::{
+        resolve_pair_uri, NvWireClientConfig, NvWireKind, NvWireTransportError, NvWireUri,
         ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState,
         FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
     };
@@ -41,7 +41,7 @@ mod enabled {
     use crate::wake::WakeBridge;
 
     pub(crate) struct ValidatedPairUri {
-        uri: NveWireUri,
+        uri: NvWireUri,
     }
 
     pub(crate) struct PairSession {
@@ -65,10 +65,10 @@ mod enabled {
         ) -> Result<ValidatedPairUri, RuntimeError> {
             let parsed = resolve_pair_uri(uri, token, None, None, None, true).map_err(|err| {
                 match err {
-                    NveWireTransportError::Auth(_) => {
+                    NvWireTransportError::Auth(_) => {
                         RuntimeError::InvalidArg("missing pairing token")
                     }
-                    NveWireTransportError::Tls(_) => RuntimeError::InvalidArg(
+                    NvWireTransportError::Tls(_) => RuntimeError::InvalidArg(
                         "TLS-pinned pairing transport requires cert_sha256",
                     ),
                     _ => RuntimeError::InvalidArg("invalid pairing URI"),
@@ -83,7 +83,7 @@ mod enabled {
             wake: Arc<WakeBridge>,
             connected_flag: Arc<AtomicBool>,
         ) -> Result<Self, RuntimeError> {
-            let mut wire_cfg = NveWireClientConfig::new(validated.uri.token.clone(), "nve-runtime");
+            let mut wire_cfg = NvWireClientConfig::new(validated.uri.token.clone(), "nativeview-runtime");
             wire_cfg.cert_sha256 = validated.uri.cert_sha256;
 
             let wake_alive = Arc::new(AtomicBool::new(true));
@@ -195,12 +195,12 @@ mod enabled {
         }
 
         /// Sends a single `Layout` event notifying the paired server of the surface viewport.
-        pub(crate) fn send_viewport_layout(&self, viewport: nve_engine::Viewport) -> bool {
+        pub(crate) fn send_viewport_layout(&self, viewport: nativeview_engine::Viewport) -> bool {
             let mut batch = EventBatchBuf::with_capacity(1, 0);
             batch.push_layout(
                 self.surface_id,
-                nve_abi::ROOT_NODE_ID,
-                nve_abi::TimestampUs::ZERO,
+                nativeview_abi::ROOT_NODE_ID,
+                nativeview_abi::TimestampUs::ZERO,
                 0.0,
                 0.0,
                 viewport.width,
@@ -225,14 +225,14 @@ mod enabled {
                         return Some(PairInboundEvent::Overflowed { session_id });
                     }
                     WireInboundItem::Frame { session_id, frame } => match frame.kind {
-                        NveWireKind::SceneKeyframe => {
+                        NvWireKind::SceneKeyframe => {
                             return Some(PairInboundEvent::Keyframe {
                                 session_id,
                                 sequence: frame.sequence,
                                 payload: frame.payload,
                             });
                         }
-                        NveWireKind::CommandDelta => {
+                        NvWireKind::CommandDelta => {
                             return Some(PairInboundEvent::Delta {
                                 session_id,
                                 sequence: frame.sequence,
@@ -250,7 +250,7 @@ mod enabled {
             super::replica::send_validated_events(&self.client, events)
         }
 
-        pub(crate) fn sync_metrics(&mut self, dst: &mut NveRuntimeMetrics) {
+        pub(crate) fn sync_metrics(&mut self, dst: &mut NvRuntimeMetrics) {
             let m = self.client.metrics();
             let drx = m.wire_bytes_rx.saturating_sub(self.last_rx);
             let dtx = m.wire_bytes_tx.saturating_sub(self.last_tx);
@@ -261,7 +261,7 @@ mod enabled {
             dst.pair_connected = u32::from(self.client.is_connected());
         }
 
-        pub(crate) fn overlay_live_metrics(&self, dst: &mut NveRuntimeMetrics) {
+        pub(crate) fn overlay_live_metrics(&self, dst: &mut NvRuntimeMetrics) {
             let m = self.client.metrics();
             let drx = m.wire_bytes_rx.saturating_sub(self.last_rx);
             let dtx = m.wire_bytes_tx.saturating_sub(self.last_tx);
@@ -286,7 +286,7 @@ mod disabled {
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
-    use nve_abi::{NveRuntimeMetrics, SurfaceId, ValidatedEvents};
+    use nativeview_abi::{NvRuntimeMetrics, SurfaceId, ValidatedEvents};
 
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
@@ -302,7 +302,7 @@ mod disabled {
             _token: &str,
         ) -> Result<ValidatedPairUri, RuntimeError> {
             Err(RuntimeError::Unsupported(
-                "nve-runtime built without wire pairing support",
+                "nativeview-runtime built without wire pairing support",
             ))
         }
 
@@ -313,7 +313,7 @@ mod disabled {
             _connected_flag: Arc<AtomicBool>,
         ) -> Result<Self, RuntimeError> {
             Err(RuntimeError::Unsupported(
-                "nve-runtime built without wire pairing support",
+                "nativeview-runtime built without wire pairing support",
             ))
         }
 
@@ -343,7 +343,7 @@ mod disabled {
 
         pub(crate) fn flush_pending_ack(&self) {}
 
-        pub(crate) fn send_viewport_layout(&self, _viewport: nve_engine::Viewport) -> bool {
+        pub(crate) fn send_viewport_layout(&self, _viewport: nativeview_engine::Viewport) -> bool {
             false
         }
 
@@ -355,11 +355,11 @@ mod disabled {
             false
         }
 
-        pub(crate) fn sync_metrics(&mut self, dst: &mut NveRuntimeMetrics) {
+        pub(crate) fn sync_metrics(&mut self, dst: &mut NvRuntimeMetrics) {
             dst.pair_connected = 0;
         }
 
-        pub(crate) fn overlay_live_metrics(&self, dst: &mut NveRuntimeMetrics) {
+        pub(crate) fn overlay_live_metrics(&self, dst: &mut NvRuntimeMetrics) {
             dst.pair_connected = 0;
         }
 

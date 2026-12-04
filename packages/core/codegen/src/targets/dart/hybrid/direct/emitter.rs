@@ -79,9 +79,9 @@ fn emit_dart_direct_rust_client(
             push_dart_direct_param_types(&p.ty, spec, &mut native_params, Some(&mut dart_params));
         }
         if method.is_async {
-            native_params.push("ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>".to_owned());
+            native_params.push("ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>".to_owned());
             native_params.push("ffi.Pointer<ffi.Void>".to_owned());
-            dart_params.push("ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>".to_owned());
+            dart_params.push("ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>".to_owned());
             dart_params.push("ffi.Pointer<ffi.Void>".to_owned());
             writeln!(
                 out,
@@ -114,15 +114,15 @@ fn emit_dart_direct_rust_client(
             dart_params.push(ptr);
         }
         if ret.uses_sync_ok_sink() {
-            native_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+            native_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
             native_params.push("ffi.Pointer<ffi.Void>".to_owned());
-            dart_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+            dart_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
             dart_params.push("ffi.Pointer<ffi.Void>".to_owned());
         }
         if ret.uses_sync_err_sink() {
-            native_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+            native_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
             native_params.push("ffi.Pointer<ffi.Void>".to_owned());
-            dart_params.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+            dart_params.push("ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>".to_owned());
             dart_params.push("ffi.Pointer<ffi.Void>".to_owned());
         }
         let (nret, dret) = if ret.returns_status_i32() {
@@ -135,7 +135,7 @@ fn emit_dart_direct_rust_client(
                     dart_direct_c_scalar_dart(ty, spec),
                 ),
                 DirectOkKind::OptPod { suffix, .. } => {
-                    let s = format!("_NveHybridOpt{suffix}");
+                    let s = format!("_NvHybridOpt{suffix}");
                     (s.clone(), s)
                 }
                 _ => ("ffi.Int32".to_owned(), "int".to_owned()),
@@ -165,7 +165,7 @@ fn emit_dart_direct_rust_client(
     writeln!(out);
 
     writeln!(out, "class {pascal}DirectClient implements Hybrid{pascal}Spec {{");
-    writeln!(out, "  static const int abiVersion = nveDirectAbiVersion;");
+    writeln!(out, "  static const int abiVersion = nvDirectAbiVersion;");
     writeln!(out, "  static const int serviceId = 0x{:08X};", m.interface_id());
     writeln!(out, "  static const Key64 schemaHash = {};", dart_key64_const(m.schema_hash(spec)));
     writeln!(out);
@@ -179,13 +179,13 @@ fn emit_dart_direct_rust_client(
     }
     for (idx, method) in m.methods.iter().enumerate() {
         let mp = to_pascal_case(&method.name);
-        writeln!(out, "  final _{pascal}{mp}DirectDart _nveFn{idx};");
+        writeln!(out, "  final _{pascal}{mp}DirectDart _nvFn{idx};");
         if method.is_async {
-            writeln!(out, "  final _{pascal}{mp}CancelDart _nveCancel{idx};");
+            writeln!(out, "  final _{pascal}{mp}CancelDart _nvCancel{idx};");
         }
     }
     if batch.is_some() {
-        writeln!(out, "  final _{pascal}SubmitBatchDart _nveSubmitBatch;");
+        writeln!(out, "  final _{pascal}SubmitBatchDart _nvSubmitBatch;");
     }
     writeln!(out);
 
@@ -198,13 +198,13 @@ fn emit_dart_direct_rust_client(
         ctor_fields.push("this._asyncBridge".to_owned());
     }
     for (idx, method) in m.methods.iter().enumerate() {
-        ctor_fields.push(format!("this._nveFn{idx}"));
+        ctor_fields.push(format!("this._nvFn{idx}"));
         if method.is_async {
-            ctor_fields.push(format!("this._nveCancel{idx}"));
+            ctor_fields.push(format!("this._nvCancel{idx}"));
         }
     }
     if batch.is_some() {
-        ctor_fields.push("this._nveSubmitBatch".to_owned());
+        ctor_fields.push("this._nvSubmitBatch".to_owned());
     }
     writeln!(out, "  {pascal}DirectClient._({});", ctor_fields.join(", "));
     writeln!(out);
@@ -248,7 +248,7 @@ fn emit_dart_direct_rust_client(
     if has_async {
         writeln!(
             out,
-            "    final _asyncBridge = DirectAsyncBridge.resolve(library, 'nve_mod_{snake}');"
+            "    final _asyncBridge = DirectAsyncBridge.resolve(library, 'nv_mod_{snake}');"
         );
     }
     let mut ctor_args = Vec::new();
@@ -343,12 +343,12 @@ fn emit_dart_direct_async_method(
             "    if (_handle == ffi.nullptr) return Future<{ok_ty}>.error(const DirectException(-10, 'client disposed'));"
         );
     }
-    writeln!(out, "    final _nveReqId = _nextRequestId++;");
+    writeln!(out, "    final _nvReqId = _nextRequestId++;");
     writeln!(out, "    return _asyncBridge.call<{ok_ty}>(");
-    writeln!(out, "      _nveReqId,");
-    writeln!(out, "      (_nveOnDone, _nveDoneCtx) {{");
+    writeln!(out, "      _nvReqId,");
+    writeln!(out, "      (_nvOnDone, _nvDoneCtx) {{");
     let indent = if needs_arena {
-        writeln!(out, "        return HybridArena.using<int>((_nveArena) {{");
+        writeln!(out, "        return HybridArena.using<int>((_nvArena) {{");
         "          "
     } else {
         "        "
@@ -357,54 +357,54 @@ fn emit_dart_direct_async_method(
     if !m.stateless {
         args.push("_handle".to_owned());
     }
-    args.push("_nveReqId".to_owned());
+    args.push("_nvReqId".to_owned());
     emit_dart_direct_call_params(out, indent, method, spec, &mut args);
-    args.push("_nveOnDone".to_owned());
-    args.push("_nveDoneCtx".to_owned());
-    writeln!(out, "{indent}return _nveFn{idx}({});", args.join(", "));
+    args.push("_nvOnDone".to_owned());
+    args.push("_nvDoneCtx".to_owned());
+    writeln!(out, "{indent}return _nvFn{idx}({});", args.join(", "));
     if needs_arena {
         writeln!(out, "        }});");
     }
     writeln!(out, "      }},");
-    writeln!(out, "      (_nveSt, _nveBytes) {{");
-    writeln!(out, "        if (_nveSt < 0) {{");
+    writeln!(out, "      (_nvSt, _nvBytes) {{");
+    writeln!(out, "        if (_nvSt < 0) {{");
     if ret.err == DirectErrKind::String {
-        writeln!(out, "          final _nveMsg = _nveBytes.isNotEmpty && isValidUtf8(_nveBytes) ? decodeUtf8PreserveBom(_nveBytes) : 'direct async error ($_nveSt)';");
-        writeln!(out, "          throw DirectException(_nveSt, _nveMsg);");
+        writeln!(out, "          final _nvMsg = _nvBytes.isNotEmpty && isValidUtf8(_nvBytes) ? decodeUtf8PreserveBom(_nvBytes) : 'direct async error ($_nvSt)';");
+        writeln!(out, "          throw DirectException(_nvSt, _nvMsg);");
     } else {
-        writeln!(out, "          throw DirectException(_nveSt, 'direct async error ($_nveSt)');");
+        writeln!(out, "          throw DirectException(_nvSt, 'direct async error ($_nvSt)');");
     }
     writeln!(out, "        }}");
     if ret.is_option_ok() {
-        writeln!(out, "        if (_nveSt == ModStatus.okNone.code) {{");
-        writeln!(out, "          if (_nveBytes.isNotEmpty) throw DirectException(ModStatus.codec.code, 'OkNone with non-empty payload');");
+        writeln!(out, "        if (_nvSt == ModStatus.okNone.code) {{");
+        writeln!(out, "          if (_nvBytes.isNotEmpty) throw DirectException(ModStatus.codec.code, 'OkNone with non-empty payload');");
         writeln!(out, "          return null;");
         writeln!(out, "        }}");
     }
     writeln!(
         out,
-        "        if (_nveSt != ModStatus.ok.code) throw DirectException(ModStatus.codec.code, 'unexpected direct async status ($_nveSt)');"
+        "        if (_nvSt != ModStatus.ok.code) throw DirectException(ModStatus.codec.code, 'unexpected direct async status ($_nvSt)');"
     );
     match &ret.ok {
         DirectOkKind::Void => {
-            writeln!(out, "        if (_nveBytes.isNotEmpty) throw DirectException(ModStatus.codec.code, 'Void async reply has trailing bytes');");
+            writeln!(out, "        if (_nvBytes.isNotEmpty) throw DirectException(ModStatus.codec.code, 'Void async reply has trailing bytes');");
         }
         DirectOkKind::Str | DirectOkKind::OptStr => {
-            writeln!(out, "        if (_nveBytes.isNotEmpty && !isValidUtf8(_nveBytes)) throw DirectException(ModStatus.codec.code, 'invalid UTF-8');");
-            writeln!(out, "        return _nveBytes.isEmpty ? '' : decodeUtf8PreserveBom(_nveBytes);");
+            writeln!(out, "        if (_nvBytes.isNotEmpty && !isValidUtf8(_nvBytes)) throw DirectException(ModStatus.codec.code, 'invalid UTF-8');");
+            writeln!(out, "        return _nvBytes.isEmpty ? '' : decodeUtf8PreserveBom(_nvBytes);");
         }
         DirectOkKind::Bytes | DirectOkKind::OptBytes => {
-            writeln!(out, "        return _nveBytes;");
+            writeln!(out, "        return _nvBytes;");
         }
         DirectOkKind::Scalar(ty)
         | DirectOkKind::OptPod { inner: ty, .. }
         | DirectOkKind::WireEncoded(ty)
         | DirectOkKind::OptWireEncoded(ty) => {
-            writeln!(out, "        final _nveR = WireReader(_nveBytes);");
-            writeln!(out, "        late final {} _nveVal;", dart_type(ty));
-            emit_dart_wire_read(out, "        ", "_nveR", "_nveVal", ty, spec);
-            writeln!(out, "        _nveR.requireEnd();");
-            writeln!(out, "        return _nveVal;");
+            writeln!(out, "        final _nvR = WireReader(_nvBytes);");
+            writeln!(out, "        late final {} _nvVal;", dart_type(ty));
+            emit_dart_wire_read(out, "        ", "_nvR", "_nvVal", ty, spec);
+            writeln!(out, "        _nvR.requireEnd();");
+            writeln!(out, "        return _nvVal;");
         }
     }
     writeln!(out, "      }},");
@@ -415,9 +415,9 @@ fn emit_dart_direct_async_method(
     let cancel_name = dart_ident(&format!("{}Cancel", to_camel_case(&method.name)));
     writeln!(out, "  void {cancel_name}(int requestId) {{");
     if m.stateless {
-        writeln!(out, "    _nveCancel{idx}(requestId);");
+        writeln!(out, "    _nvCancel{idx}(requestId);");
     } else {
-        writeln!(out, "    if (_handle != ffi.nullptr) _nveCancel{idx}(_handle, requestId);");
+        writeln!(out, "    if (_handle != ffi.nullptr) _nvCancel{idx}(_handle, requestId);");
     }
     writeln!(out, "  }}");
     writeln!(out);
@@ -448,9 +448,9 @@ fn emit_dart_direct_sync_method(
     writeln!(out, "  {} {{", dart_direct_method_sig(method));
     let indent = if needs_arena {
         if is_void {
-            writeln!(out, "    HybridArena.using<void>((_nveArena) {{");
+            writeln!(out, "    HybridArena.using<void>((_nvArena) {{");
         } else {
-            writeln!(out, "    return HybridArena.using<{ret_dart_ty}>((_nveArena) {{");
+            writeln!(out, "    return HybridArena.using<{ret_dart_ty}>((_nvArena) {{");
         }
         "      "
     } else {
@@ -469,13 +469,13 @@ fn emit_dart_direct_sync_method(
 
     if !ret.returns_status_i32() {
         match &ret.ok {
-            DirectOkKind::Void => writeln!(out, "{indent}_nveFn{idx}({});", args.join(", ")),
+            DirectOkKind::Void => writeln!(out, "{indent}_nvFn{idx}({});", args.join(", ")),
             DirectOkKind::Scalar(ty) => {
-                writeln!(out, "{indent}final _raw = _nveFn{idx}({});", args.join(", "));
+                writeln!(out, "{indent}final _raw = _nvFn{idx}({});", args.join(", "));
                 emit_dart_scalar_return(out, indent, "_raw", ty);
             }
             DirectOkKind::OptPod { inner, .. } => {
-                writeln!(out, "{indent}final _raw = _nveFn{idx}({});", args.join(", "));
+                writeln!(out, "{indent}final _raw = _nvFn{idx}({});", args.join(", "));
                 writeln!(out, "{indent}if (_raw.isSome == 0) return null;");
                 writeln!(out, "{indent}if (_raw.isSome != 1) throw DirectException(ModStatus.codec.code, 'invalid option tag: ${{_raw.isSome}}');");
                 emit_dart_scalar_return(out, indent, "_raw.value", inner);
@@ -487,20 +487,20 @@ fn emit_dart_direct_sync_method(
             let native_ty = dart_direct_c_scalar_native(pod, spec);
             writeln!(
                 out,
-                "{indent}final _nveOutPtr = _nveArena.allocBytes(ffi.sizeOf<{native_ty}>()).cast<{native_ty}>();"
+                "{indent}final _nvOutPtr = _nvArena.allocBytes(ffi.sizeOf<{native_ty}>()).cast<{native_ty}>();"
             );
-            args.push("_nveOutPtr".to_owned());
+            args.push("_nvOutPtr".to_owned());
         }
         let has_sinks = ret.uses_sync_ok_sink() || ret.uses_sync_err_sink();
         if ret.uses_sync_ok_sink() {
-            writeln!(out, "{indent}final _nveOkSink = DirectBytesSink();");
-            args.push("_nveOkSink.nativeFunction".to_owned());
-            args.push("_nveOkSink.context".to_owned());
+            writeln!(out, "{indent}final _nvOkSink = DirectBytesSink();");
+            args.push("_nvOkSink.nativeFunction".to_owned());
+            args.push("_nvOkSink.context".to_owned());
         }
         if ret.uses_sync_err_sink() {
-            writeln!(out, "{indent}final _nveErrSink = DirectBytesSink();");
-            args.push("_nveErrSink.nativeFunction".to_owned());
-            args.push("_nveErrSink.context".to_owned());
+            writeln!(out, "{indent}final _nvErrSink = DirectBytesSink();");
+            args.push("_nvErrSink.nativeFunction".to_owned());
+            args.push("_nvErrSink.context".to_owned());
         }
         let inner_indent = if has_sinks {
             writeln!(out, "{indent}try {{");
@@ -508,56 +508,56 @@ fn emit_dart_direct_sync_method(
         } else {
             indent.to_owned()
         };
-        writeln!(out, "{inner_indent}final _nveSt = _nveFn{idx}({});", args.join(", "));
+        writeln!(out, "{inner_indent}final _nvSt = _nvFn{idx}({});", args.join(", "));
         if ret.uses_sync_ok_sink() {
-            writeln!(out, "{inner_indent}if (_nveOkSink.violated) throw DirectException(ModStatus.codec.code, 'direct FFI sink protocol violation');");
+            writeln!(out, "{inner_indent}if (_nvOkSink.violated) throw DirectException(ModStatus.codec.code, 'direct FFI sink protocol violation');");
         }
         if ret.uses_sync_err_sink() {
-            writeln!(out, "{inner_indent}if (_nveErrSink.violated) throw DirectException(ModStatus.codec.code, 'direct FFI err sink protocol violation');");
-            writeln!(out, "{inner_indent}if (_nveSt < 0) throw DirectException(_nveSt, _nveErrSink.called ? _nveErrSink.takeString() : 'direct FFI error');");
+            writeln!(out, "{inner_indent}if (_nvErrSink.violated) throw DirectException(ModStatus.codec.code, 'direct FFI err sink protocol violation');");
+            writeln!(out, "{inner_indent}if (_nvSt < 0) throw DirectException(_nvSt, _nvErrSink.called ? _nvErrSink.takeString() : 'direct FFI error');");
         } else {
-            writeln!(out, "{inner_indent}if (_nveSt < 0) throw DirectException(_nveSt, 'direct FFI error ($_nveSt)');");
+            writeln!(out, "{inner_indent}if (_nvSt < 0) throw DirectException(_nvSt, 'direct FFI error ($_nvSt)');");
         }
         if ret.is_option_ok() {
-            writeln!(out, "{inner_indent}if (_nveSt == ModStatus.okNone.code) {{");
+            writeln!(out, "{inner_indent}if (_nvSt == ModStatus.okNone.code) {{");
             if ret.uses_sync_ok_sink() {
-                writeln!(out, "{inner_indent}  if (_nveOkSink.called) throw DirectException(ModStatus.codec.code, 'OkNone with sink call');");
+                writeln!(out, "{inner_indent}  if (_nvOkSink.called) throw DirectException(ModStatus.codec.code, 'OkNone with sink call');");
             }
             writeln!(out, "{inner_indent}  return null;");
             writeln!(out, "{inner_indent}}}");
         }
-        writeln!(out, "{inner_indent}if (_nveSt != ModStatus.ok.code) throw DirectException(ModStatus.codec.code, 'unexpected direct FFI status ($_nveSt)');");
+        writeln!(out, "{inner_indent}if (_nvSt != ModStatus.ok.code) throw DirectException(ModStatus.codec.code, 'unexpected direct FFI status ($_nvSt)');");
         if ret.uses_sync_ok_sink() {
-            writeln!(out, "{inner_indent}if (!_nveOkSink.called) throw DirectException(ModStatus.codec.code, 'Ok without sink call');");
+            writeln!(out, "{inner_indent}if (!_nvOkSink.called) throw DirectException(ModStatus.codec.code, 'Ok without sink call');");
         }
         match &ret.ok {
             DirectOkKind::Void => {}
             DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
-                let read = dart_read_ptr_expr("_nveOutPtr", ty);
+                let read = dart_read_ptr_expr("_nvOutPtr", ty);
                 writeln!(out, "{inner_indent}final _raw = {read};");
                 emit_dart_scalar_return(out, &inner_indent, "_raw", ty);
             }
             DirectOkKind::Str | DirectOkKind::OptStr => {
-                writeln!(out, "{inner_indent}return _nveOkSink.takeString();");
+                writeln!(out, "{inner_indent}return _nvOkSink.takeString();");
             }
             DirectOkKind::Bytes | DirectOkKind::OptBytes => {
-                writeln!(out, "{inner_indent}return _nveOkSink.bytes;");
+                writeln!(out, "{inner_indent}return _nvOkSink.bytes;");
             }
             DirectOkKind::WireEncoded(ty) | DirectOkKind::OptWireEncoded(ty) => {
-                writeln!(out, "{inner_indent}final _nveR = WireReader(_nveOkSink.bytes);");
-                writeln!(out, "{inner_indent}late final {} _nveVal;", dart_type(ty));
-                emit_dart_wire_read(out, &inner_indent, "_nveR", "_nveVal", ty, spec);
-                writeln!(out, "{inner_indent}_nveR.requireEnd();");
-                writeln!(out, "{inner_indent}return _nveVal;");
+                writeln!(out, "{inner_indent}final _nvR = WireReader(_nvOkSink.bytes);");
+                writeln!(out, "{inner_indent}late final {} _nvVal;", dart_type(ty));
+                emit_dart_wire_read(out, &inner_indent, "_nvR", "_nvVal", ty, spec);
+                writeln!(out, "{inner_indent}_nvR.requireEnd();");
+                writeln!(out, "{inner_indent}return _nvVal;");
             }
         }
         if has_sinks {
             writeln!(out, "{indent}}} finally {{");
             if ret.uses_sync_ok_sink() {
-                writeln!(out, "{indent}  _nveOkSink.close();");
+                writeln!(out, "{indent}  _nvOkSink.close();");
             }
             if ret.uses_sync_err_sink() {
-                writeln!(out, "{indent}  _nveErrSink.close();");
+                writeln!(out, "{indent}  _nvErrSink.close();");
             }
             writeln!(out, "{indent}}}");
         }

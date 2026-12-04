@@ -4,10 +4,10 @@
 
 use dioxus_core::Element;
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::{rsx, TypedStyle};
-pub use nve_web_html::{
-    NveStreamSlot, StreamBoundary, StreamSlotRole, NVE_STREAM_SLOT_ATTR,
-    NVE_STREAM_SLOT_ROLE_ATTR,
+use nativeview_dioxus::{rsx, TypedStyle};
+pub use nativeview_web_html::{
+    NvStreamSlot, StreamBoundary, StreamSlotRole, NV_STREAM_SLOT_ATTR,
+    NV_STREAM_SLOT_ROLE_ATTR,
 };
 
 /// Replaceable live output slot emitting `StreamBoundary { stream_slot: id, slot_role: Some(Output) }`.
@@ -15,15 +15,15 @@ pub use nve_web_html::{
 pub fn LiveSlot(
     id: String,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     rsx! {
-        NveStreamSlot {
+        NvStreamSlot {
             slot_id: id,
             role: StreamSlotRole::Output,
             test_id: test_id,
-            nve_style: nve_style,
+            nv_style: nv_style,
             {children}
         }
     }
@@ -35,15 +35,15 @@ pub fn LiveSlot(
 pub fn LiveInputSlot(
     id: String,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     rsx! {
-        NveStreamSlot {
+        NvStreamSlot {
             slot_id: id,
             role: StreamSlotRole::Input,
             test_id: test_id,
-            nve_style: nve_style,
+            nv_style: nv_style,
             {children}
         }
     }

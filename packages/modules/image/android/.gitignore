@@ -1,4 +1,4 @@
 .gradle/
 build/
 local.properties
-src/main/java/dev/nve/modules/image/generated/
+src/main/java/io/github/nativeview/modules/image/generated/

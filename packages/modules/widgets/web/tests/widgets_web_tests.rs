@@ -1,19 +1,19 @@
-//! Tests for `nve-widgets-web`:
-//! - `WidgetWebSystem` SSR + live DOM commit/update/clear/detach parity for `nve.widget.style`
-//!   and `nve.widget.action`.
+//! Tests for `nativeview-widgets-web`:
+//! - `WidgetWebSystem` SSR + live DOM commit/update/clear/detach parity for `nv.widget.style`
+//!   and `nv.widget.action`.
 //! - Multi-family (`SystemSmall`..`AccessoryInline` + Live Activity) × Light/Dark/Tinted ×
 //!   privacy-sensitive Studio preview matrix.
 
-use nve_backend_web::WebBackend;
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{register_core_tables, TextContent};
-use nve_widgets::{
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{register_core_tables, TextContent};
+use nativeview_widgets::{
     register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionRow,
     WidgetFamily, WidgetStyle, WidgetStyleRow, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
-use nve_widgets_web::{
+use nativeview_widgets_web::{
     dimensions_for_family, family_attr_value, format_hex_u64_stack, WidgetPreviewAppearance,
     WidgetPreviewConfig, WidgetPreviewSurface, WidgetWebSystem, ATTR_ACCENTABLE, ATTR_ACTION_ID,
     ATTR_ACTION_OPENS_APP, ATTR_ACTION_ROUTE, ATTR_ACTION_TOGGLE, ATTR_CONTAINER_SHAPE,
@@ -62,7 +62,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
             action_id: 0x00ab_cdef_1234_5678,
             schema_hash: 0x1111_2222_3333_4444,
             flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL | WIDGET_ACTION_OPENS_APP,
-            codec: WidgetActionCodec::NveCodec,
+            codec: WidgetActionCodec::NvCodec,
             route: "/todos/42".to_owned(),
             payload: vec![1, 2, 3],
         }
@@ -75,20 +75,20 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
 
     // 1. SSR output contains all expected attributes.
     let html = web.render_html(&store);
-    assert!(html.contains("data-nve-widget-accentable=\"true\""), "{html}");
-    assert!(html.contains("data-nve-widget-privacy-sensitive=\"true\""), "{html}");
-    assert!(html.contains("data-nve-widget-container-shape=\"true\""), "{html}");
+    assert!(html.contains("data-nv-widget-accentable=\"true\""), "{html}");
+    assert!(html.contains("data-nv-widget-privacy-sensitive=\"true\""), "{html}");
+    assert!(html.contains("data-nv-widget-container-shape=\"true\""), "{html}");
     assert!(
-        html.contains("data-nve-widget-image-accent=\"accented-desaturated\""),
+        html.contains("data-nv-widget-image-accent=\"accented-desaturated\""),
         "{html}"
     );
     assert!(
-        html.contains("data-nve-widget-action-id=\"00abcdef12345678\""),
+        html.contains("data-nv-widget-action-id=\"00abcdef12345678\""),
         "{html}"
     );
-    assert!(html.contains("data-nve-widget-action-toggle=\"true\""), "{html}");
-    assert!(html.contains("data-nve-widget-action-opens-app=\"true\""), "{html}");
-    assert!(html.contains("data-nve-widget-action-route=\"/todos/42\""), "{html}");
+    assert!(html.contains("data-nv-widget-action-toggle=\"true\""), "{html}");
+    assert!(html.contains("data-nv-widget-action-opens-app=\"true\""), "{html}");
+    assert!(html.contains("data-nv-widget-action-route=\"/todos/42\""), "{html}");
 
     // 2. Live DOM commit matches SSR attributes identically.
     web.commit(&store, &changes).expect("initial commit");
@@ -130,7 +130,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
             action_id: 0x00ab_cdef_1234_5678,
             schema_hash: 0x1111_2222_3333_4444,
             flags: 0,
-            codec: WidgetActionCodec::NveCodec,
+            codec: WidgetActionCodec::NvCodec,
             route: String::new(),
             payload: vec![1, 2, 3],
         }
@@ -157,10 +157,10 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
 
     // SSR also matches the cleared state.
     let html2 = web.render_html(&store);
-    assert!(html2.contains("data-nve-widget-accentable=\"true\""), "{html2}");
-    assert!(!html2.contains("data-nve-widget-privacy-sensitive"), "{html2}");
-    assert!(!html2.contains("data-nve-widget-image-accent"), "{html2}");
-    assert!(!html2.contains("data-nve-widget-action-route"), "{html2}");
+    assert!(html2.contains("data-nv-widget-accentable=\"true\""), "{html2}");
+    assert!(!html2.contains("data-nv-widget-privacy-sensitive"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-image-accent"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-action-route"), "{html2}");
 
     // 4. Detaching both tables removes every owned attribute cleanly.
     let mut tx3 = store.tx();
@@ -237,13 +237,13 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
         let app_slug = cfg.appearance.as_attr_value();
         let dims = cfg.dimensions();
 
-        assert!(html.contains("data-nve-widget-preview=\"true\""), "{html}");
+        assert!(html.contains("data-nv-widget-preview=\"true\""), "{html}");
         assert!(
-            html.contains(&format!("data-nve-widget-family=\"{fam_slug}\"")),
+            html.contains(&format!("data-nv-widget-family=\"{fam_slug}\"")),
             "{html}"
         );
         assert!(
-            html.contains(&format!("data-nve-widget-appearance=\"{app_slug}\"")),
+            html.contains(&format!("data-nv-widget-appearance=\"{app_slug}\"")),
             "{html}"
         );
         assert!(
@@ -251,34 +251,34 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
             "{html}"
         );
         assert!(html.contains("$12,345.67"), "{html}");
-        assert!(html.contains("data-nve-widget-privacy-sensitive=\"true\""), "{html}");
+        assert!(html.contains("data-nv-widget-privacy-sensitive=\"true\""), "{html}");
         assert!(
-            html.contains("data-nve-widget-image-accent=\"desaturated\""),
+            html.contains("data-nv-widget-image-accent=\"desaturated\""),
             "{html}"
         );
 
         if cfg.privacy_redacted {
             assert!(
-                html.contains("data-nve-widget-privacy-redacted=\"true\""),
+                html.contains("data-nv-widget-privacy-redacted=\"true\""),
                 "{html}"
             );
         } else {
-            assert!(!html.contains("data-nve-widget-privacy-redacted"), "{html}");
+            assert!(!html.contains("data-nv-widget-privacy-redacted"), "{html}");
         }
     }
 
     // Verify stylesheet covers all three appearances and privacy redaction rules.
-    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"light\""));
-    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"dark\""));
-    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"tinted\""));
-    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-privacy-redacted=\"true\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-appearance=\"light\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-appearance=\"dark\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-appearance=\"tinted\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-privacy-redacted=\"true\""));
     assert_eq!(WidgetPreviewSurface::preview_stylesheet(), WIDGET_PREVIEW_CSS);
 
     // Verify `render_preview_ssr` preserves component `base_css` + `style_css` alongside HTML.
     let ssr = surface.render_preview_ssr(&store);
     assert!(!ssr.base_css.is_empty());
     assert_eq!(ssr.preview_css, WIDGET_PREVIEW_CSS);
-    assert!(ssr.html.contains("data-nve-widget-preview=\"true\""));
+    assert!(ssr.html.contains("data-nv-widget-preview=\"true\""));
     assert!(ssr.html.contains("$12,345.67"));
 }
 
@@ -297,7 +297,7 @@ fn widget_web_system_steady_state_commit_is_zero_alloc() {
             action_id: 0x1122_3344_5566_7788,
             schema_hash: 0x99aa_bbcc_ddee_ff00,
             flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL,
-            codec: WidgetActionCodec::NveCodec,
+            codec: WidgetActionCodec::NvCodec,
             route: "/items/1".to_owned(),
             payload: vec![1, 2],
         }

@@ -1,5 +1,5 @@
-use nve_abi::EventEnum;
-use nve_store::{NodeId, NodeStore, NveTable};
+use nativeview_abi::EventEnum;
+use nativeview_store::{NodeId, NodeStore, NvTable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EventEnum)]
 #[repr(u8)]
@@ -13,8 +13,8 @@ enum EventB {
     Hover = 0,
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "test.cross_ev", events = EventA)]
+#[derive(NvTable)]
+#[nv_table(name = "test.cross_ev", events = EventA)]
 struct TableA {
     #[effect(paint)]
     pub val: u32,

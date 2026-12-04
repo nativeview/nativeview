@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
 
 use crate::media::px_range_matches;
 use crate::tables::resources::MAX_ITEMS;
@@ -413,7 +413,7 @@ impl<'a> Iterator for ContainerRulesIter<'a> {
 }
 
 impl FlatResource for ContainerRules {
-    const KIND: Key64 = Key64::of("nve.res.container_rules");
+    const KIND: Key64 = Key64::of("nv.res.container_rules");
     type View<'a> = ContainerRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

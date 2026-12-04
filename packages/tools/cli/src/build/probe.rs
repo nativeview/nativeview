@@ -1,10 +1,10 @@
 //! Host environment probes (`xcrun`, `rustup`, `xcodebuild`, ABI headers),
-//! prerequisite checks, and `nve doctor` reporting for Apple Tier-3 SDKs.
+//! prerequisite checks, and `nv doctor` reporting for Apple Tier-3 SDKs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::apple::tier3::{AppleTier3Target, NVE_ABI_HEADER_FILE, NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE};
+use super::apple::tier3::{AppleTier3Target, NV_ABI_HEADER_FILE, NV_MODULE_MAP_FILE, NV_TABLES_HEADER_FILE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissingPrerequisite {
@@ -142,31 +142,31 @@ pub fn check_prerequisites(
                 remediation: "Install Xcode and run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer".into(),
             });
         }
-        // Both headers the `CNveAbi` module map exports.
-        for header in [NVE_ABI_HEADER_FILE, NVE_TABLES_HEADER_FILE] {
+        // Both headers the `CNvAbi` module map exports.
+        for header in [NV_ABI_HEADER_FILE, NV_TABLES_HEADER_FILE] {
             let header_path = headers_dir.join(header);
             if !probe.file_exists(&header_path) {
                 issues.push(PrerequisiteIssue {
                     kind: MissingPrerequisite::AbiHeader,
                     summary: format!("generated C ABI header not found at '{}'", header_path.display()),
-                    remediation: "Run: cargo run --locked -p nve-cli -- codegen abi".into(),
+                    remediation: "Run: cargo run --locked -p nativeview-cli -- codegen abi".into(),
                 });
             }
         }
-        // Without a module map the `.xcframework` cannot be imported from Swift (`import CNveAbi`).
-        let module_map = headers_dir.join(NVE_MODULE_MAP_FILE);
+        // Without a module map the `.xcframework` cannot be imported from Swift (`import CNvAbi`).
+        let module_map = headers_dir.join(NV_MODULE_MAP_FILE);
         if !probe.file_exists(&module_map) {
             issues.push(PrerequisiteIssue {
                 kind: MissingPrerequisite::ModuleMap,
                 summary: format!("Clang module map not found at '{}'", module_map.display()),
-                remediation: "Pass --headers pointing at a directory with a `module.modulemap` declaring `CNveAbi` (packages/core/host-cxx/include has one)".into(),
+                remediation: "Pass --headers pointing at a directory with a `module.modulemap` declaring `CNvAbi` (packages/core/host-cxx/include has one)".into(),
             });
         }
     }
     issues
 }
 
-/// Probes all 6 Apple Tier-3 Xcode SDKs (reused by `nve doctor`).
+/// Probes all 6 Apple Tier-3 Xcode SDKs (reused by `nv doctor`).
 pub fn probe_all_tier3_sdks(probe: &dyn EnvironmentProbe) -> Vec<SdkProbeStatus> {
     AppleTier3Target::ALL
         .iter()
@@ -177,7 +177,7 @@ pub fn probe_all_tier3_sdks(probe: &dyn EnvironmentProbe) -> Vec<SdkProbeStatus>
         .collect()
 }
 
-/// Formats the Apple Tier-3 SDK & nightly `rust-src` readiness section for `nve doctor`.
+/// Formats the Apple Tier-3 SDK & nightly `rust-src` readiness section for `nv doctor`.
 pub fn format_tier3_doctor_section(toolchain: &str, probe: &dyn EnvironmentProbe) -> String {
     let mut out = String::from("\n  Apple Tier-3 SDKs (tvOS / visionOS / watchOS):\n");
     for status in probe_all_tier3_sdks(probe) {

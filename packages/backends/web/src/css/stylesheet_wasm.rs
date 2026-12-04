@@ -1,5 +1,5 @@
-//! Live `wasm32` flushing of compiled CSS into the document's single NVE cascade
-//! ([`crate::document_host`]): `base reset -> structural (.nve-c-*) -> @media (.nve-m-*) -> state
+//! Live `wasm32` flushing of compiled CSS into the document's single NV cascade
+//! ([`crate::document_host`]): `base reset -> structural (.nv-c-*) -> @media (.nv-m-*) -> state
 //! tiers (Hover < Focus < FocusVisible < Active < Disabled)`.
 
 use crate::stylesheet::StyleSheetCache;

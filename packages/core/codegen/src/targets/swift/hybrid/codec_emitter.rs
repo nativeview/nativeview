@@ -1,5 +1,5 @@
-//! Swift type names, defaults, and `NveBinValue` / `NveValue` encoders over the static
-//! `NveHost` (`BinReader`, `BinWriter`, `DynamicValue`) and `NveHostAbi` (`NveValueTree`) runtime.
+//! Swift type names, defaults, and `NvBinValue` / `NvValue` encoders over the static
+//! `NativeViewHost` (`BinReader`, `BinWriter`, `DynamicValue`) and `NativeViewHostAbi` (`NvValueTree`) runtime.
 
 use crate::writer::CodeWriter;
 
@@ -115,8 +115,8 @@ pub(super) fn swift_c_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> Stri
         | HybridType::U64
         | HybridType::Enum(_) => "0".to_string(),
         HybridType::F32 | HybridType::F64 => "0.0".to_string(),
-        HybridType::Struct(name) if ty.is_pod(spec) => format!("NveHybrid{name}()"),
-        _ => "NveHybridOwnedBytes(ptr: nil, len: 0, cap: 0)".to_string(),
+        HybridType::Struct(name) if ty.is_pod(spec) => format!("NvHybrid{name}()"),
+        _ => "NvHybridOwnedBytes(ptr: nil, len: 0, cap: 0)".to_string(),
     }
 }
 
@@ -127,12 +127,12 @@ pub(super) fn swift_c_return_zero_value(ty: &HybridType, spec: &HybridFileSpec) 
         } else {
             swift_c_zero_value(inner, spec)
         };
-        return format!("NveHybridOpt{suffix}(is_some: 0, value: {zero})");
+        return format!("NvHybridOpt{suffix}(is_some: 0, value: {zero})");
     }
     swift_c_zero_value(ty, spec)
 }
 
-/// Writes `expr` as one `NveBinValue` into the `BinWriter` named `w`. `depth` suffixes the locals,
+/// Writes `expr` as one `NvBinValue` into the `BinWriter` named `w`. `depth` suffixes the locals,
 /// so nested sequences and options never shadow each other or user field names.
 pub(super) fn emit_swift_bin_write(
     out: &mut CodeWriter,
@@ -160,7 +160,7 @@ pub(super) fn emit_swift_bin_write(
         HybridType::Struct(_) => writeln!(out, "{indent}try {expr}.encodeBin(into: &{w})"),
         HybridType::Value => writeln!(out, "{indent}{w}.raw({expr}.bytes)"),
         HybridType::Optional(inner) => {
-            let some = format!("_nveSome{depth}");
+            let some = format!("_nvSome{depth}");
             writeln!(out, "{indent}if let {some} = {expr} {{");
             emit_swift_bin_write(out, &format!("{indent}    "), w, &some, inner, depth + 1);
             writeln!(out, "{indent}}} else {{");
@@ -169,8 +169,8 @@ pub(super) fn emit_swift_bin_write(
         }
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             // Its own scope, so sibling sequences (two `Vec` fields or params) reuse the names.
-            let mark = format!("_nveArray{depth}");
-            let elem = format!("_nveElem{depth}");
+            let mark = format!("_nvArray{depth}");
+            let elem = format!("_nvElem{depth}");
             // `[T]` cannot carry a spec `[T; N]`'s length: the writer rejects any other count.
             let exactly = match ty {
                 HybridType::FixedArray { len, .. } => format!(", exactly: {len}"),
@@ -192,7 +192,7 @@ pub(super) fn emit_swift_bin_write(
     }
 }
 
-/// Reads one `NveBinValue` from the `BinReader` named `r` into the assignable `dst`.
+/// Reads one `NvBinValue` from the `BinReader` named `r` into the assignable `dst`.
 pub(super) fn emit_swift_bin_read(
     out: &mut CodeWriter,
     indent: &str,
@@ -229,7 +229,7 @@ pub(super) fn emit_swift_bin_read(
             "{indent}{dst} = try DynamicValue(bytes: Array(try {r}.readRawValue()))"
         ),
         HybridType::Optional(inner) => {
-            let some = format!("_nveSome{depth}");
+            let some = format!("_nvSome{depth}");
             writeln!(out, "{indent}if try {r}.readNull() {{");
             writeln!(out, "{indent}    {dst} = nil");
             writeln!(out, "{indent}}} else {{");
@@ -240,9 +240,9 @@ pub(super) fn emit_swift_bin_read(
         }
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             let (count, list, elem) = (
-                format!("_nveCount{depth}"),
-                format!("_nveList{depth}"),
-                format!("_nveElem{depth}"),
+                format!("_nvCount{depth}"),
+                format!("_nvList{depth}"),
+                format!("_nvElem{depth}"),
             );
             let elem_ty = swift_type(inner);
             writeln!(out, "{indent}do {{");
@@ -284,9 +284,9 @@ pub(super) fn emit_swift_bin_read(
     }
 }
 
-/// `expr` as a C `NveValue` built in the `NveValueTree` named `tree`, for types with their own
-/// `NveValue` tag (`HybridType::Value` keeps its true tags); `None` for `Bytes`-encoded types.
-fn swift_direct_nve_value(tree: &str, expr: &str, ty: &HybridType) -> Option<String> {
+/// `expr` as a C `NvValue` built in the `NvValueTree` named `tree`, for types with their own
+/// `NvValue` tag (`HybridType::Value` keeps its true tags); `None` for `Bytes`-encoded types.
+fn swift_direct_nv_value(tree: &str, expr: &str, ty: &HybridType) -> Option<String> {
     Some(match ty {
         HybridType::Bool => format!("{tree}.bool({expr})"),
         HybridType::U8
@@ -305,10 +305,10 @@ fn swift_direct_nve_value(tree: &str, expr: &str, ty: &HybridType) -> Option<Str
     })
 }
 
-/// `let {dst} = <expr as a C NveValue in tree>`: scalars, strings, bytes, and dynamic values keep
-/// their own tags; `Struct` / `Vec` / `[T; N]` cross as one `NveBinValue` in `Bytes`; an absent option is
+/// `let {dst} = <expr as a C NvValue in tree>`: scalars, strings, bytes, and dynamic values keep
+/// their own tags; `Struct` / `Vec` / `[T; N]` cross as one `NvBinValue` in `Bytes`; an absent option is
 /// `Null` itself (never an encoded null inside `Bytes`).
-pub(super) fn emit_swift_nve_value(
+pub(super) fn emit_swift_nv_value(
     out: &mut CodeWriter,
     indent: &str,
     tree: &str,
@@ -316,18 +316,18 @@ pub(super) fn emit_swift_nve_value(
     expr: &str,
     ty: &HybridType,
 ) {
-    if let Some(value) = swift_direct_nve_value(tree, expr, ty) {
+    if let Some(value) = swift_direct_nv_value(tree, expr, ty) {
         writeln!(out, "{indent}let {dst} = {value}");
         return;
     }
     let nested = format!("{indent}    ");
     match ty {
         HybridType::Optional(inner) => {
-            if let Some(value) = swift_direct_nve_value(tree, "_nveSome", inner) {
+            if let Some(value) = swift_direct_nv_value(tree, "_nvSome", inner) {
                 let t = if value.starts_with("try ") { "try " } else { "" };
                 writeln!(
                     out,
-                    "{indent}let {dst} = {t}{expr}.map {{ _nveSome in {value} }} ?? {tree}.null()"
+                    "{indent}let {dst} = {t}{expr}.map {{ _nvSome in {value} }} ?? {tree}.null()"
                 );
                 return;
             }
@@ -338,8 +338,8 @@ pub(super) fn emit_swift_nve_value(
                 writeln!(out, "{indent}let {dst} = {tree}.null()"); // no wire form, as below
                 return;
             }
-            writeln!(out, "{indent}let {dst} = try {expr}.map {{ _nveSome in");
-            emit_swift_encoded(out, &nested, tree, "_nveSome", inner);
+            writeln!(out, "{indent}let {dst} = try {expr}.map {{ _nvSome in");
+            emit_swift_encoded(out, &nested, tree, "_nvSome", inner);
             writeln!(out, "{indent}}} ?? {tree}.null()");
         }
         HybridType::Struct(_) | HybridType::Vec(_) | HybridType::FixedArray { .. } => {
@@ -351,9 +351,9 @@ pub(super) fn emit_swift_nve_value(
     }
 }
 
-/// `try tree.encoded { ... }`: `expr` as one `NveBinValue` in a `Bytes` value.
+/// `try tree.encoded { ... }`: `expr` as one `NvBinValue` in a `Bytes` value.
 fn emit_swift_encoded(out: &mut CodeWriter, indent: &str, tree: &str, expr: &str, ty: &HybridType) {
-    writeln!(out, "{indent}try {tree}.encoded {{ _nveW in");
-    emit_swift_bin_write(out, &format!("{indent}    "), "_nveW", expr, ty, 0);
+    writeln!(out, "{indent}try {tree}.encoded {{ _nvW in");
+    emit_swift_bin_write(out, &format!("{indent}    "), "_nvW", expr, ty, 0);
     writeln!(out, "{indent}}}");
 }

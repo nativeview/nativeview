@@ -1,18 +1,18 @@
-//! Word-table `NodeStore` backend trait (`StoreBackend`) and cross-boundary `NVE2` replica
+//! Word-table `NodeStore` backend trait (`StoreBackend`) and cross-boundary `NV02` replica
 //! adapter (`StoreWireReplica`).
 //!
 //! In-process backends consume `(&NodeStore, &ChangeSet)` directly with zero encoding, zero
 //! copying, zero `ComponentKind`, and zero `set_raw_prop`. Cross-boundary callers (`dlopen`,
-//! `nve-wire`, remote hosts) decode `NVE2` frames into a replica [`NodeStore`] via
+//! `nativeview-wire`, remote hosts) decode `NV02` frames into a replica [`NodeStore`] via
 //! [`StoreWireReplica`] and forward `(&store, &changes)` into the exact same [`StoreBackend`].
 
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId};
-use nve_store::wire::{WireDecoder, WireError};
-use nve_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId};
+use nativeview_store::wire::{WireDecoder, WireError};
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 
 use crate::{BackendApplyStats, BackendError, LayoutRect, Viewport};
 
-/// Structured error returned by [`StoreWireReplica::submit_frame0_nve2`] so `Frame0File`
+/// Structured error returned by [`StoreWireReplica::submit_frame0_nv02`] so `Frame0File`
 /// distinguishes corrupt wire/footer payloads from transient allocation or backend commit errors.
 pub(crate) enum Frame0SubmitError {
     Wire,
@@ -21,10 +21,10 @@ pub(crate) enum Frame0SubmitError {
     Backend(BackendError),
 }
 
-/// Universal backend trait implemented by every NVE renderer:
-/// - `nve-backend-headless` (pure-Rust `TaffyStoreLayout` + `NveSceneView` publisher)
-/// - `nve-backend-skia` (macOS, Windows, Linux, iOS, Android GPU Skia + `SkiaTableRegistry`)
-/// - `nve-backend-web` (WASM DOM + SSR + hydration + `WebTableRegistry`)
+/// Universal backend trait implemented by every NV renderer:
+/// - `nativeview-backend-headless` (pure-Rust `TaffyStoreLayout` + `NvSceneView` publisher)
+/// - `nativeview-backend-skia` (macOS, Windows, Linux, iOS, Android GPU Skia + `SkiaTableRegistry`)
+/// - `nativeview-backend-web` (WASM DOM + SSR + hydration + `WebTableRegistry`)
 pub trait StoreBackend {
     /// Human-readable backend identifier (e.g. `"headless"`, `"skia"`, `"web"`).
     fn name(&self) -> &'static str;
@@ -51,7 +51,7 @@ pub trait StoreBackend {
     fn reset(&mut self);
 }
 
-/// Cross-boundary `NVE2` wire replica pairing a [`NodeStore::replica`], [`WireDecoder`], and
+/// Cross-boundary `NV02` wire replica pairing a [`NodeStore::replica`], [`WireDecoder`], and
 /// reusable [`ChangeSet`] with any [`StoreBackend`].
 pub struct StoreWireReplica<B: StoreBackend> {
     store: NodeStore,
@@ -80,7 +80,7 @@ impl<B: StoreBackend> StoreWireReplica<B> {
     }
 
     /// Monotonically increasing counter incremented every time [`Self::reset`] clears the replica
-    /// store (e.g. on `frame == 1`, explicit `submit_nve2_keyframe`, or mid-frame decode error).
+    /// store (e.g. on `frame == 1`, explicit `submit_nv02_keyframe`, or mid-frame decode error).
     #[inline]
     pub fn reset_epoch(&self) -> u64 {
         self.reset_epoch
@@ -124,48 +124,48 @@ impl<B: StoreBackend> StoreWireReplica<B> {
         (self.store, self.backend)
     }
 
-    /// Decodes one `NVE2` wire frame into the replica `NodeStore` and commits it to `backend`.
+    /// Decodes one `NV02` wire frame into the replica `NodeStore` and commits it to `backend`.
     ///
-    /// Validates the `NVE2` header before resetting on `frame == 1` (preventing corrupt packets
+    /// Validates the `NV02` header before resetting on `frame == 1` (preventing corrupt packets
     /// from wiping live state), and resets the replica cleanly if mid-frame decoding fails so
     /// partial uncommitted mutations can never leak into live state.
-    pub fn submit_nve2_frame(
+    pub fn submit_nv02_frame(
         &mut self,
         wire_bytes: &[u8],
     ) -> Result<BackendApplyStats, BackendError> {
-        self.submit_nve2_frame_with_hint(wire_bytes, 0)
+        self.submit_nv02_frame_with_hint(wire_bytes, 0)
     }
 
-    /// Decodes a full `SceneKeyframe` `NVE2` payload, unconditionally resetting prior replica state
-    /// (even when the `NVE2` header carries `frame > 1`) once the header validates.
-    pub fn submit_nve2_keyframe(
+    /// Decodes a full `SceneKeyframe` `NV02` payload, unconditionally resetting prior replica state
+    /// (even when the `NV02` header carries `frame > 1`) once the header validates.
+    pub fn submit_nv02_keyframe(
         &mut self,
         wire_bytes: &[u8],
     ) -> Result<BackendApplyStats, BackendError> {
-        self.decode_nve2_into_replica(wire_bytes, 0, true)?;
+        self.decode_nv02_into_replica(wire_bytes, 0, true)?;
         self.commit_decoded_or_reset()
     }
 
-    /// Like [`Self::submit_nve2_frame`], additionally pre-sizing `NodeStore` and `ChangeSet` for
+    /// Like [`Self::submit_nv02_frame`], additionally pre-sizing `NodeStore` and `ChangeSet` for
     /// `node_count_hint` nodes before decoding a Frame-0 keyframe (`frame == 1`).
-    pub fn submit_nve2_frame_with_hint(
+    pub fn submit_nv02_frame_with_hint(
         &mut self,
         wire_bytes: &[u8],
         node_count_hint: usize,
     ) -> Result<BackendApplyStats, BackendError> {
-        self.decode_nve2_into_replica(wire_bytes, node_count_hint, false)?;
+        self.decode_nv02_into_replica(wire_bytes, node_count_hint, false)?;
         self.commit_decoded_or_reset()
     }
 
     /// Frame-0 boot path: validates `live_nodes == expected_live_nodes` **before** invoking
     /// `backend.commit`, and resets the replica cleanly on any decode, mismatch, allocation, or
     /// backend commit failure so the store and backend never diverge.
-    pub(crate) fn submit_frame0_nve2(
+    pub(crate) fn submit_frame0_nv02(
         &mut self,
         wire_bytes: &[u8],
         expected_live_nodes: usize,
     ) -> Result<BackendApplyStats, Frame0SubmitError> {
-        if let Err(err) = self.decode_nve2_into_replica(wire_bytes, expected_live_nodes, false) {
+        if let Err(err) = self.decode_nv02_into_replica(wire_bytes, expected_live_nodes, false) {
             return Err(match err {
                 BackendError::Wire(WireError::Alloc) => Frame0SubmitError::Alloc,
                 BackendError::Wire(_) | BackendError::NeedsKeyframe(Some(_)) => {
@@ -185,7 +185,7 @@ impl<B: StoreBackend> StoreWireReplica<B> {
 
     /// `is_keyframe` resets prior state whatever the header's `frame`; otherwise only `frame == 1`
     /// does, and deltas are refused while [`Self::needs_keyframe`].
-    fn decode_nve2_into_replica(
+    fn decode_nv02_into_replica(
         &mut self,
         wire_bytes: &[u8],
         node_count_hint: usize,
@@ -285,12 +285,12 @@ impl<B: StoreBackend> StoreWireReplica<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::wire::{WireEncoder, MAGIC};
-    use nve_store::{NveTable};
+    use nativeview_store::wire::{WireEncoder, MAGIC};
+    use nativeview_store::{NvTable};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "engine.test.tag", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "engine.test.tag", storage = "sparse")]
     struct TestTag {
         #[effect(paint)]
         val: u32,
@@ -342,7 +342,7 @@ mod tests {
             },
             RealizationOrder::default(),
         );
-        replica.submit_nve2_frame(&frame1).expect("frame 1");
+        replica.submit_nv02_frame(&frame1).expect("frame 1");
         assert!(replica.store().is_live(child));
         assert_eq!(replica.backend().commits, 1);
         let epoch_after_f1 = replica.reset_epoch();
@@ -356,10 +356,10 @@ mod tests {
             tx.commit_into(&mut changes);
         }
         enc.encode(&src, &changes, &mut delta_ok);
-        replica.submit_nve2_frame(&delta_ok).expect("delta frame 2");
+        replica.submit_nv02_frame(&delta_ok).expect("delta frame 2");
         assert_eq!(replica.reset_epoch(), epoch_after_f1, "delta frame must not bump reset_epoch");
         // Re-submitting the same cached delta frame must NOT bump reset_epoch either.
-        replica.submit_nve2_frame(&delta_ok).expect("repeated cached frame 2");
+        replica.submit_nv02_frame(&delta_ok).expect("repeated cached frame 2");
         assert_eq!(
             replica.reset_epoch(),
             epoch_after_f1,
@@ -369,7 +369,7 @@ mod tests {
         // Corrupt magic claiming frame 1 must fail header validation BEFORE resetting live replica.
         let mut bad_hdr = frame1.clone();
         bad_hdr[0] ^= 0xFF;
-        assert!(replica.submit_nve2_frame(&bad_hdr).is_err());
+        assert!(replica.submit_nv02_frame(&bad_hdr).is_err());
         assert!(
             replica.store().is_live(child),
             "corrupt header must not wipe live replica"
@@ -381,7 +381,7 @@ mod tests {
         // and resets cleanly so partial uncommitted state never leaks.
         let mut truncated_f2 = Vec::new();
         truncated_f2.extend_from_slice(&MAGIC.to_le_bytes());
-        truncated_f2.extend_from_slice(&nve_store::wire::VERSION.to_le_bytes());
+        truncated_f2.extend_from_slice(&nativeview_store::wire::VERSION.to_le_bytes());
         truncated_f2.extend_from_slice(&0u16.to_le_bytes());
         truncated_f2.extend_from_slice(&2u64.to_le_bytes());
         truncated_f2.extend_from_slice(&1u32.to_le_bytes());
@@ -389,7 +389,7 @@ mod tests {
         // Op header claiming 16 bytes, but 0 bytes follow.
         truncated_f2.extend_from_slice(&((1u32) | (16u32 << 16)).to_le_bytes());
         assert!(matches!(
-            replica.submit_nve2_frame(&truncated_f2),
+            replica.submit_nv02_frame(&truncated_f2),
             Err(BackendError::NeedsKeyframe(Some(_)))
         ));
         assert!(replica.needs_keyframe());
@@ -408,14 +408,14 @@ mod tests {
         // Force header frame to 3 so we specifically test delta rejection after reset.
         delta_f3[8..16].copy_from_slice(&3u64.to_le_bytes());
         assert!(matches!(
-            replica.submit_nve2_frame(&delta_f3),
+            replica.submit_nv02_frame(&delta_f3),
             Err(BackendError::NeedsKeyframe(None))
         ));
         assert!(replica.needs_keyframe());
         assert_eq!(replica.backend().commits, 3);
 
         // Fresh keyframe (`frame == 1`) clears `needs_keyframe` and restores live state.
-        replica.submit_nve2_frame(&frame1).expect("keyframe resync");
+        replica.submit_nv02_frame(&frame1).expect("keyframe resync");
         assert!(!replica.needs_keyframe());
         assert!(replica.store().is_live(child));
         assert_eq!(replica.backend().commits, 4);

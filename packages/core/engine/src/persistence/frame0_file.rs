@@ -1,14 +1,14 @@
-//! Frame-0 `NVE2` keyframe persistence (`Frame0File` / `frame0.nve2`).
+//! Frame-0 `NV02` keyframe persistence (`Frame0File` / `frame0.nv02`).
 
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io;
 use std::path::Path;
 
-use nve_abi::xxh64;
-use nve_codec::ByteReader;
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{NodeId, NodeStore};
+use nativeview_abi::xxh64;
+use nativeview_codec::ByteReader;
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::store_backend::Frame0SubmitError;
 use crate::{BackendApplyStats, StoreBackend, StoreWireReplica};
@@ -17,14 +17,14 @@ use super::{PersistenceError, remove_corrupt_frame0, write_file_atomic};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{ReadBoundedError, read_file_bounded};
 
-pub const DEFAULT_FRAME0_FILE_NAME: &str = "frame0.nve2";
+pub const DEFAULT_FRAME0_FILE_NAME: &str = "frame0.nv02";
 pub const FRAME0_FOOTER_SIZE: usize = 40;
-/// Maximum accepted `frame0.nve2` size (64 MiB) to bound memory against hostile/corrupt files.
+/// Maximum accepted `frame0.nv02` size (64 MiB) to bound memory against hostile/corrupt files.
 pub const MAX_FRAME0_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 const FRAME0_XXH64_SEED: u64 = 0x4E56_4546_524D_3032;
 #[cfg(not(target_arch = "wasm32"))]
-const NVE2_MAGIC_BYTES: [u8; 4] = *b"NVE2";
+const NV02_MAGIC_BYTES: [u8; 4] = *b"NV02";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Frame0Meta {
@@ -35,10 +35,10 @@ pub struct Frame0Meta {
 
 impl Frame0Meta {
     /// Canonical Frame-0 metadata for all 17 core tables (`app_build_id = 0`, `env_hash = 0`),
-    /// shared across `nve prerender`, `nve-skia-shell`, and native hosts.
+    /// shared across `nv prerender`, `nativeview-skia-shell`, and native hosts.
     pub fn default_core() -> Self {
         Self {
-            table_schema_hash: nve_tables::tables::core_tables_schema_hash(),
+            table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
             app_build_id: 0,
             env_hash: 0,
         }
@@ -95,27 +95,27 @@ pub enum Frame0Miss {
 impl fmt::Display for Frame0Miss {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotFound => write!(f, "frame0.nve2 not found"),
-            Self::Io(e) => write!(f, "frame0.nve2 I/O error: {e}"),
-            Self::FlagsMismatch(fl) => write!(f, "frame0.nve2 unsupported flags: {fl:#x}"),
-            Self::Corrupt(m) => write!(f, "frame0.nve2 corrupt: {m}"),
-            Self::Backend(e) => write!(f, "frame0.nve2 backend commit error: {e}"),
+            Self::NotFound => write!(f, "frame0.nv02 not found"),
+            Self::Io(e) => write!(f, "frame0.nv02 I/O error: {e}"),
+            Self::FlagsMismatch(fl) => write!(f, "frame0.nv02 unsupported flags: {fl:#x}"),
+            Self::Corrupt(m) => write!(f, "frame0.nv02 corrupt: {m}"),
+            Self::Backend(e) => write!(f, "frame0.nv02 backend commit error: {e}"),
             Self::SchemaMismatch { expected, actual } => {
                 write!(
                     f,
-                    "frame0.nve2 schema mismatch: {expected:#x} != {actual:#x}"
+                    "frame0.nv02 schema mismatch: {expected:#x} != {actual:#x}"
                 )
             }
             Self::BuildIdMismatch { expected, actual } => {
                 write!(
                     f,
-                    "frame0.nve2 build_id mismatch: {expected:#x} != {actual:#x}"
+                    "frame0.nv02 build_id mismatch: {expected:#x} != {actual:#x}"
                 )
             }
             Self::EnvHashMismatch { expected, actual } => {
                 write!(
                     f,
-                    "frame0.nve2 env_hash mismatch: {expected:#x} != {actual:#x}"
+                    "frame0.nv02 env_hash mismatch: {expected:#x} != {actual:#x}"
                 )
             }
         }
@@ -124,7 +124,7 @@ impl fmt::Display for Frame0Miss {
 
 impl std::error::Error for Frame0Miss {}
 
-/// Frame-0 `NVE2` keyframe file (`frame0.nve2`) + 40-byte little-endian footer.
+/// Frame-0 `NV02` keyframe file (`frame0.nv02`) + 40-byte little-endian footer.
 pub struct Frame0File;
 
 impl Frame0File {
@@ -141,28 +141,28 @@ impl Frame0File {
         Ok(out)
     }
 
-    pub fn encode_nve2(
-        nve2_payload: &[u8],
+    pub fn encode_nv02(
+        nv02_payload: &[u8],
         node_count: u32,
         meta: Frame0Meta,
     ) -> Result<Vec<u8>, PersistenceError> {
-        let (frame, _ops) = WireDecoder::validate_header(nve2_payload)?;
+        let (frame, _ops) = WireDecoder::validate_header(nv02_payload)?;
         if frame != 1 {
             return Err(PersistenceError::Corrupt(
-                "NVE2 frame0 must be keyframe (frame == 1)",
+                "NV02 frame0 must be keyframe (frame == 1)",
             ));
         }
-        let max_nodes = (nve2_payload.len() / 4).min(NodeId::MAX_INDEX as usize);
+        let max_nodes = (nv02_payload.len() / 4).min(NodeId::MAX_INDEX as usize);
         if (node_count as usize) > max_nodes {
             return Err(PersistenceError::Corrupt(
-                "node_count exceeds NVE2 payload capacity",
+                "node_count exceeds NV02 payload capacity",
             ));
         }
-        if nve2_payload.len().saturating_add(FRAME0_FOOTER_SIZE) > MAX_FRAME0_FILE_BYTES {
-            return Err(PersistenceError::PayloadTooLarge(nve2_payload.len()));
+        if nv02_payload.len().saturating_add(FRAME0_FOOTER_SIZE) > MAX_FRAME0_FILE_BYTES {
+            return Err(PersistenceError::PayloadTooLarge(nv02_payload.len()));
         }
-        let mut out = Vec::with_capacity(nve2_payload.len() + FRAME0_FOOTER_SIZE);
-        out.extend_from_slice(nve2_payload);
+        let mut out = Vec::with_capacity(nv02_payload.len() + FRAME0_FOOTER_SIZE);
+        out.extend_from_slice(nv02_payload);
         append_footer(&mut out, node_count, meta);
         Ok(out)
     }
@@ -192,7 +192,7 @@ impl Frame0File {
         expected: Frame0Meta,
     ) -> Result<(Frame0Footer, &[u8]), Frame0Miss> {
         if bytes.len() > MAX_FRAME0_FILE_BYTES {
-            return Err(Frame0Miss::Corrupt("frame0.nve2 exceeds max size"));
+            return Err(Frame0Miss::Corrupt("frame0.nv02 exceeds max size"));
         }
         if bytes.len() < FRAME0_FOOTER_SIZE {
             return Err(Frame0Miss::Corrupt("truncated below 40-byte footer"));
@@ -207,17 +207,17 @@ impl Frame0File {
             return Err(Frame0Miss::Corrupt("XXH64 checksum mismatch"));
         }
         let Ok((frame, _ops)) = WireDecoder::validate_header(payload) else {
-            return Err(Frame0Miss::Corrupt("invalid NVE2 keyframe header"));
+            return Err(Frame0Miss::Corrupt("invalid NV02 keyframe header"));
         };
         if frame != 1 {
             return Err(Frame0Miss::Corrupt(
-                "NVE2 frame0 must be keyframe (frame == 1)",
+                "NV02 frame0 must be keyframe (frame == 1)",
             ));
         }
         let max_nodes = (payload.len() / 4).min(NodeId::MAX_INDEX as usize);
         if (footer.node_count as usize) > max_nodes {
             return Err(Frame0Miss::Corrupt(
-                "footer node_count exceeds NVE2 payload capacity",
+                "footer node_count exceeds NV02 payload capacity",
             ));
         }
         if footer.flags != 0 {
@@ -244,8 +244,8 @@ impl Frame0File {
         Ok((footer, payload))
     }
 
-    /// Validates an in-memory `frame0.nve2` envelope buffer against the expected schema hash,
-    /// app build ID, and environment hash, returning the parsed footer and borrowed `NVE2`
+    /// Validates an in-memory `frame0.nv02` envelope buffer against the expected schema hash,
+    /// app build ID, and environment hash, returning the parsed footer and borrowed `NV02`
     /// keyframe payload slice without copying.
     pub fn read_and_validate_bytes(
         bytes: &[u8],
@@ -308,20 +308,20 @@ impl Frame0File {
         replica: &mut StoreWireReplica<B>,
         disk_path: Option<&Path>,
     ) -> Result<(Frame0Footer, BackendApplyStats), Frame0Miss> {
-        let res = replica.submit_frame0_nve2(payload, footer.node_count as usize);
+        let res = replica.submit_frame0_nv02(payload, footer.node_count as usize);
         map_frame0_submit_result(res, footer, disk_path)
     }
 
-    /// Returns `true` iff `path` exists, is readable, and begins with the 4-byte `NVE2` magic
+    /// Returns `true` iff `path` exists, is readable, and begins with the 4-byte `NV02` magic
     /// header (prevents corrupt-file cleanup from deleting unrelated files).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn file_has_nve2_magic(path: &Path) -> bool {
+    pub fn file_has_nv02_magic(path: &Path) -> bool {
         use std::io::Read as _;
         let Ok(mut f) = std::fs::File::open(path) else {
             return false;
         };
         let mut magic = [0u8; 4];
-        f.read_exact(&mut magic).is_ok() && magic == NVE2_MAGIC_BYTES
+        f.read_exact(&mut magic).is_ok() && magic == NV02_MAGIC_BYTES
     }
 
     fn read_into_buf(
@@ -346,17 +346,17 @@ impl Frame0File {
                 Err(ReadBoundedError::Io(e)) => return Err(Frame0Miss::Io(e.to_string())),
                 Err(ReadBoundedError::TooLarge) => {
                     drop(file);
-                    if Self::file_has_nve2_magic(path) {
+                    if Self::file_has_nv02_magic(path) {
                         let _ = std::fs::remove_file(path);
                     }
-                    return Err(Frame0Miss::Corrupt("frame0.nve2 exceeds max size"));
+                    return Err(Frame0Miss::Corrupt("frame0.nv02 exceeds max size"));
                 }
             }
             drop(file);
             Self::validate_bytes(buf, expected)
                 .map(|(f, _)| f)
                 .map_err(|miss| {
-                    if matches!(miss, Frame0Miss::Corrupt(_)) && buf.starts_with(&NVE2_MAGIC_BYTES) {
+                    if matches!(miss, Frame0Miss::Corrupt(_)) && buf.starts_with(&NV02_MAGIC_BYTES) {
                         let _ = std::fs::remove_file(path);
                     }
                     miss
@@ -378,10 +378,10 @@ fn map_frame0_submit_result(
         }
         Err(Frame0SubmitError::Wire) => {
             remove_corrupt_frame0(disk_path);
-            Err(Frame0Miss::Corrupt("NVE2 decode failed"))
+            Err(Frame0Miss::Corrupt("NV02 decode failed"))
         }
         Err(Frame0SubmitError::Alloc) => {
-            Err(Frame0Miss::Backend("NVE2 allocation failed".to_string()))
+            Err(Frame0Miss::Backend("NV02 allocation failed".to_string()))
         }
         Err(Frame0SubmitError::Backend(err)) => Err(Frame0Miss::Backend(err.to_string())),
     }
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn frame0_submit_alloc_error_maps_to_backend_miss_and_preserves_disk_file() {
         let path = std::env::temp_dir().join(format!(
-            "nve_frame0_alloc_preserve_{}.nve2",
+            "nv_frame0_alloc_preserve_{}.nv02",
             std::process::id()
         ));
         std::fs::write(&path, b"valid-cache-sentinel").expect("write sentinel");
@@ -441,11 +441,11 @@ mod tests {
 
     #[test]
     fn frame0_rejects_table_schema_hash_when_only_resource_kind_changes() {
-        use nve_store::{FlatResource, NveTable, Res, ValidatedWords};
+        use nativeview_store::{FlatResource, NvTable, Res, ValidatedWords};
 
         struct KindAlpha;
         impl FlatResource for KindAlpha {
-            const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.frame0.kind_alpha");
+            const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.frame0.kind_alpha");
             type View<'a> = &'a [u32];
             fn write_words(&self, out: &mut Vec<u32>) -> bool {
                 out.push(1);
@@ -461,7 +461,7 @@ mod tests {
 
         struct KindBeta;
         impl FlatResource for KindBeta {
-            const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.frame0.kind_beta");
+            const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.frame0.kind_beta");
             type View<'a> = &'a [u32];
             fn write_words(&self, out: &mut Vec<u32>) -> bool {
                 out.push(2);
@@ -476,16 +476,16 @@ mod tests {
         }
 
         #[allow(dead_code)]
-        #[derive(nve_store::NveTable)]
-        #[nve_table(name = "test.frame0.res_kind_schema", storage = "sparse")]
+        #[derive(nativeview_store::NvTable)]
+        #[nv_table(name = "test.frame0.res_kind_schema", storage = "sparse")]
         struct SchemaAlpha {
             #[effect(paint)]
             payload: Res<KindAlpha>,
         }
 
         #[allow(dead_code)]
-        #[derive(nve_store::NveTable)]
-        #[nve_table(name = "test.frame0.res_kind_schema", storage = "sparse")]
+        #[derive(nativeview_store::NvTable)]
+        #[nv_table(name = "test.frame0.res_kind_schema", storage = "sparse")]
         struct SchemaBeta {
             #[effect(paint)]
             payload: Res<KindBeta>,
@@ -493,12 +493,12 @@ mod tests {
 
         let store = NodeStore::new();
         let meta_alpha = Frame0Meta {
-            table_schema_hash: nve_store::tables_schema_hash(&[&SchemaAlpha::DESC]),
+            table_schema_hash: nativeview_store::tables_schema_hash(&[&SchemaAlpha::DESC]),
             app_build_id: 1,
             env_hash: 0,
         };
         let meta_beta = Frame0Meta {
-            table_schema_hash: nve_store::tables_schema_hash(&[&SchemaBeta::DESC]),
+            table_schema_hash: nativeview_store::tables_schema_hash(&[&SchemaBeta::DESC]),
             app_build_id: 1,
             env_hash: 0,
         };

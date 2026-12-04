@@ -1,15 +1,15 @@
 // Drives the generated Kotlin hybrid clients of the realistic (`Crypto`, `VideoSurface`), overlay
 // (`OverlayView`), and Kotlin-only edge (`Edge`, `EdgeView`) specs on a real JVM, built against the
-// static `dev.nve.host` runtime:
+// static `io.github.nativeview.host` runtime:
 //   `codec`        — codec round trips, golden bytes, decode errors, defaults; prints the schema
 //                    constants and every `native` method for the Rust test to check.
 //   `jni <dylib>`  — loads the JNI glue + live Rust provider and runs OverlayView end to end.
-package dev.nve.hybrid
+package io.github.nativeview.hybrid
 
-import dev.nve.host.BinCodecException
-import dev.nve.host.BinReader
-import dev.nve.host.BinWriter
-import dev.nve.host.HybridRuntime.DynamicValue
+import io.github.nativeview.host.BinCodecException
+import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.BinWriter
+import io.github.nativeview.host.HybridRuntime.DynamicValue
 import java.lang.reflect.Modifier
 
 private var failures = 0
@@ -87,7 +87,7 @@ private fun codec() {
     check(hex(point) == golden.joinToString(""), "FramePoint golden: ${hex(point)}")
     check(FramePoint.decodeBin(BinReader(point)) == FramePoint(7.0f, 0.0f), "FramePoint round trip")
 
-    // Non-POD struct with Vec, Option, NveValue, and enum: decode(encode(x)) == x, both options.
+    // Non-POD struct with Vec, Option, NvValue, and enum: decode(encode(x)) == x, both options.
     for (caption in listOf(null, "", "cap \uD83D\uDE00")) {
         val overlay = sampleOverlay(caption)
         val bytes = encode { overlay.encodeBin(it) }
@@ -225,12 +225,12 @@ private fun jni(library: String) {
         client.setProps(props)
         check(client.currentOverlay() == overlay, "live currentOverlay")
         check(client.currentOverlays() == overlays, "live currentOverlays")
-        check(client.currentExtra() == props.extra, "live currentExtra (lossless NveValue prop)")
+        check(client.currentExtra() == props.extra, "live currentExtra (lossless NvValue prop)")
         // `limit` / `big` keep their `u32::MAX` / `u64::MAX` defaults across the boundary.
         val tail = "|4294967295|18446744073709551615"
         check(client.summary() == "Live \u2713 \uD83D\uDE00|Ad|true|3|10000$tail", "live summary: ${client.summary()}")
         // `shift(base, object)`: a `u32` and a keyword-named `Option<i32>` (the `handle` parameter
-        // case is in the Kotlin-only `edge_hybrid.nve.rs`, compiled but not run).
+        // case is in the Kotlin-only `edge_hybrid.nv.rs`, compiled but not run).
         check(client.shift(-1, 2) == 1 && client.shift(5, null) == 5, "live shift (parameters `base`, `object`)")
 
         val echoed = client.echo(overlay)
@@ -245,7 +245,7 @@ private fun jni(library: String) {
         val err = expectThrows<IllegalStateException>("echo Err") { client.echo(sampleOverlay("fail")) }
         check(err?.message == "bad \uD83D\uDE00", "echo Err message is exact UTF-16: ${err?.message}")
 
-        // Absent options and a scalar dynamic value cross as NVE_VAL_NULL / NVE_VAL_STR.
+        // Absent options and a scalar dynamic value cross as NV_VAL_NULL / NV_VAL_STR.
         val scalar = DynamicValue.of(encode { it.writeStr("solo") })
         client.setProps(OverlayViewProps(title = "t", overlay = null, extra = scalar))
         check(client.currentOverlay() == null && client.currentOverlays().isEmpty(), "live cleared props")

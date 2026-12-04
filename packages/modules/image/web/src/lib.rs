@@ -1,14 +1,14 @@
-//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nve.image` ([`ImageWebSystem`]).
+//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nv.image` ([`ImageWebSystem`]).
 //!
-//! Renders [`nve_image::Image`] nodes as void `<img>` elements with sanitized `src` / `alt`
+//! Renders [`nativeview_image::Image`] nodes as void `<img>` elements with sanitized `src` / `alt`
 //! attributes and content-addressed `object-fit` / `image-rendering` CSS declarations.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{is_safe_web_url, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_image::{read_image_src, Image, ImageFit, ImageSampling, ImageSrcView};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{is_safe_web_url, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_image::{read_image_src, Image, ImageFit, ImageSampling, ImageSrcView};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 const SRC_WORD_MASK: u32 = 1u32 << Image::SRC.word();
 const ALT_WORD_MASK: u32 = 1u32 << Image::ALT.word();
@@ -32,7 +32,7 @@ const fn image_fit_css(fit: ImageFit) -> &'static str {
     }
 }
 
-/// [`WebTableSystem`] plugin for [`Image`] (`nve.image`).
+/// [`WebTableSystem`] plugin for [`Image`] (`nv.image`).
 ///
 /// - `tag_name`: `"img"` (void HTML element).
 /// - `write_ssr_attrs` & `commit_node`: syncs sanitized `src` (only safe URLs from
@@ -146,10 +146,10 @@ impl WebTableSystem for ImageWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_image::ImageSrc;
-    use nve_engine::StoreBackend;
-    use nve_store::ChangeSet;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_image::ImageSrc;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn image_web_system_emits_void_img_attrs_and_structural_css() {
@@ -159,7 +159,7 @@ mod tests {
             let mut tx = store.tx();
             let a = tx.create();
             tx.edit::<Image>(a)
-                .src(Some(ImageSrc::Url("https://cdn.nve.dev/hero.png".to_owned())))
+                .src(Some(ImageSrc::Url("https://cdn.nv.dev/hero.png".to_owned())))
                 .alt("Hero banner")
                 .fit(ImageFit::Contain)
                 .sampling(ImageSampling::Nearest);
@@ -200,7 +200,7 @@ mod tests {
         // Live DOM mirror attributes reflect sanitized src/alt.
         assert_eq!(
             attr(&web, safe_node, "src").as_deref(),
-            Some("https://cdn.nve.dev/hero.png")
+            Some("https://cdn.nv.dev/hero.png")
         );
         assert_eq!(attr(&web, safe_node, "alt").as_deref(), Some("Hero banner"));
         assert_eq!(attr(&web, unsafe_node, "src"), None);
@@ -211,7 +211,7 @@ mod tests {
         let ssr = web.render_ssr(&store);
         assert!(ssr.html.contains("<img "), "expected <img> in SSR: {}", ssr.html);
         assert!(
-            ssr.html.contains("src=\"https://cdn.nve.dev/hero.png\""),
+            ssr.html.contains("src=\"https://cdn.nv.dev/hero.png\""),
             "expected safe src in SSR: {}",
             ssr.html
         );
@@ -283,10 +283,10 @@ mod tests {
 
     #[test]
     fn commit_node_gates_on_dirty_words_and_propagates_in_place_resource_changes() {
-        use nve_store::wire::{Op, WireDecoder, MAGIC, VERSION};
-        use nve_store::FlatResource;
+        use nativeview_store::wire::{Op, WireDecoder, MAGIC, VERSION};
+        use nativeview_store::FlatResource;
 
-        let define_image_src_frame = |rid: nve_store::ResourceId, url: &str| -> Vec<u8> {
+        let define_image_src_frame = |rid: nativeview_store::ResourceId, url: &str| -> Vec<u8> {
             let mut words = Vec::new();
             assert!(ImageSrc::Url(url.to_owned()).write_words(&mut words));
             let mut body = Vec::new();
@@ -322,7 +322,7 @@ mod tests {
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
             tx.edit::<Image>(n)
-                .src_ephemeral(ImageSrc::Url("https://cdn.nve.dev/v1.png".to_owned()))
+                .src_ephemeral(ImageSrc::Url("https://cdn.nv.dev/v1.png".to_owned()))
                 .alt("Initial")
                 .fit(ImageFit::Cover)
                 .sampling(ImageSampling::Auto);
@@ -342,7 +342,7 @@ mod tests {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| v.clone())
         };
-        assert_eq!(attr(&web, "src").as_deref(), Some("https://cdn.nve.dev/v1.png"));
+        assert_eq!(attr(&web, "src").as_deref(), Some("https://cdn.nv.dev/v1.png"));
         assert_eq!(attr(&web, "alt").as_deref(), Some("Initial"));
 
         // Mutate `src` in the store WITHOUT committing that changeset to `web`.
@@ -351,7 +351,7 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Image>(node)
-                .src(Some(ImageSrc::Url("https://cdn.nve.dev/uncommitted.png".to_owned())));
+                .src(Some(ImageSrc::Url("https://cdn.nv.dev/uncommitted.png".to_owned())));
             tx.commit_into(&mut skipped);
         }
 
@@ -366,7 +366,7 @@ mod tests {
         web.commit(&store, &style_cs).expect("style-only commit");
         assert_eq!(
             attr(&web, "src").as_deref(),
-            Some("https://cdn.nve.dev/v1.png"),
+            Some("https://cdn.nv.dev/v1.png"),
             "fit/sampling edit must not rewrite <img src>"
         );
         assert_eq!(attr(&web, "alt").as_deref(), Some("Initial"));
@@ -380,7 +380,7 @@ mod tests {
         web.commit(&store, &alt_cs).expect("alt-only commit");
         assert_eq!(
             attr(&web, "src").as_deref(),
-            Some("https://cdn.nve.dev/v1.png"),
+            Some("https://cdn.nv.dev/v1.png"),
             "alt-only edit must not rewrite <img src>"
         );
         assert_eq!(attr(&web, "alt").as_deref(), Some("Updated alt"));
@@ -390,19 +390,19 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Image>(node)
-                .src_ephemeral(ImageSrc::Url("https://cdn.nve.dev/v1.png".to_owned()));
+                .src_ephemeral(ImageSrc::Url("https://cdn.nv.dev/v1.png".to_owned()));
             tx.commit_into(&mut rebind_cs);
         }
         let ephem_id = store.row::<Image>(node).src();
         assert_ne!(ephem_id, res_id);
         web.commit(&store, &rebind_cs).expect("rebind");
-        assert_eq!(attr(&web, "src").as_deref(), Some("https://cdn.nve.dev/v1.png"));
+        assert_eq!(attr(&web, "src").as_deref(), Some("https://cdn.nv.dev/v1.png"));
 
         // Rewrite `ephem_id` in-place via `Op::DefineResources` with ZERO `Image` row edits:
         // `WebBackend` MUST propagate `changes.resources_defined` to `node` so `<img src>` refreshes.
         let mut dec = WireDecoder::default();
         let mut res_update = ChangeSet::default();
-        let frame_v2 = define_image_src_frame(ephem_id, "https://cdn.nve.dev/v2-in-place.png");
+        let frame_v2 = define_image_src_frame(ephem_id, "https://cdn.nv.dev/v2-in-place.png");
         {
             let mut tx = store.tx();
             dec.apply(&mut tx, &frame_v2).expect("redefine ImageSrc in place");
@@ -413,14 +413,14 @@ mod tests {
         web.commit(&store, &res_update).expect("resource define commit");
         assert_eq!(
             attr(&web, "src").as_deref(),
-            Some("https://cdn.nve.dev/v2-in-place.png"),
+            Some("https://cdn.nv.dev/v2-in-place.png"),
             "in-place resource define must refresh referencing node's <img src>"
         );
 
         // Propagating `changes.resources_released` (with no table edits and empty `resources_defined`)
         // MUST also re-sync referencing plugin owners.
         let mut hidden_update = ChangeSet::default();
-        let frame_v3 = define_image_src_frame(ephem_id, "https://cdn.nve.dev/v3-after-release.png");
+        let frame_v3 = define_image_src_frame(ephem_id, "https://cdn.nv.dev/v3-after-release.png");
         {
             let mut tx = store.tx();
             dec.apply(&mut tx, &frame_v3).expect("redefine v3");
@@ -431,7 +431,7 @@ mod tests {
         web.commit(&store, &res_release).expect("resource release commit");
         assert_eq!(
             attr(&web, "src").as_deref(),
-            Some("https://cdn.nve.dev/v3-after-release.png"),
+            Some("https://cdn.nv.dev/v3-after-release.png"),
             "resources_released must propagate to referencing plugin owners"
         );
     }
@@ -446,7 +446,7 @@ mod tests {
             ("data:image/svg+xml;base64,PHN2Zy8+", false),
             ("//evil.com/steal.png", false),
             ("data:image/png;base64,iVBORw0KGgo=", true),
-            ("https://cdn.nve.dev/safe.png", true),
+            ("https://cdn.nv.dev/safe.png", true),
         ];
         let mut nodes = Vec::new();
         {
@@ -459,7 +459,7 @@ mod tests {
             }
             let escaped = tx.create();
             tx.edit::<Image>(escaped)
-                .src(Some(ImageSrc::Url("https://cdn.nve.dev/hero.png".to_owned())))
+                .src(Some(ImageSrc::Url("https://cdn.nv.dev/hero.png".to_owned())))
                 .alt("A \"quoted\" & <unsafe> > label");
             nodes.push(escaped);
             tx.set_children(NodeId::ROOT, &nodes);
@@ -496,7 +496,7 @@ mod tests {
             ssr.html
         );
         assert!(
-            ssr.html.contains("src=\"https://cdn.nve.dev/safe.png\""),
+            ssr.html.contains("src=\"https://cdn.nv.dev/safe.png\""),
             "safe https URL must be emitted in SSR: {}",
             ssr.html
         );

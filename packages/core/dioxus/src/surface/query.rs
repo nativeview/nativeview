@@ -1,12 +1,12 @@
 //! WAI-ARIA semantic UI queries on [`DioxusSurface`].
 //!
-//! Queries evaluate directly against the surface's single-owner [`nve_store::NodeStore`] with
-//! static table reads ([`nve_tables::semantics::StaticSemanticOracle`]): `Display::None`,
+//! Queries evaluate directly against the surface's single-owner [`nativeview_store::NodeStore`] with
+//! static table reads ([`nativeview_tables::semantics::StaticSemanticOracle`]): `Display::None`,
 //! `Visibility`, closed `Overlay`, `aria-hidden`, open modal inertness, `Interaction::disabled`,
 //! and W3C AccName 1.2. Dynamic `:hover`/`:active`/`:focus` `StateRules` overrides are honored by
 //! `HeadlessBackend::semantic_tree` instead.
 
-use nve_tables::semantics_query::SemanticTree;
+use nativeview_tables::semantics_query::SemanticTree;
 
 use crate::DioxusSurface;
 

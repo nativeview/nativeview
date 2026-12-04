@@ -1,8 +1,8 @@
-name: nve_camera_flutter
+name: nativeview_camera_flutter
 description: >-
   Opt-in Flutter camera plugin bridging CameraPreviewTable to Flutter TextureLayer
-  via packages/backends/flutter's generic NveTableLayerPainter hook, delegating capture to
-  AndroidCameraHost (SurfaceProducer) and NveCameraAppleCore (FlutterTexture CVPixelBuffer).
+  via packages/backends/flutter's generic NvTableLayerPainter hook, delegating capture to
+  AndroidCameraHost (SurfaceProducer) and NativeViewCameraAppleCore (FlutterTexture CVPixelBuffer).
 version: 0.1.0
 publish_to: none
 
@@ -13,13 +13,13 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_camera:
+  nativeview_camera:
     path: ../dart
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
-  nve_media_fit:
+  nativeview_media_fit:
     path: ../../media-fit/dart
 
 dev_dependencies:
@@ -30,11 +30,11 @@ flutter:
   plugin:
     platforms:
       android:
-        package: dev.nve.camera.flutter
-        pluginClass: NveCameraFlutterPlugin
+        package: io.github.nativeview.camera.flutter
+        pluginClass: NvCameraFlutterPlugin
       ios:
-        pluginClass: NveCameraFlutterPlugin
+        pluginClass: NvCameraFlutterPlugin
         sharedDarwinSource: true
       macos:
-        pluginClass: NveCameraFlutterPlugin
+        pluginClass: NvCameraFlutterPlugin
         sharedDarwinSource: true

@@ -1,8 +1,8 @@
-//! Web DOM & SSR adapters for `nve-web-html` (`WebTableSystem`).
+//! Web DOM & SSR adapters for `nativeview-web-html` (`WebTableSystem`).
 //!
 //! 100% uniform plugins implementing BOTH live DOM (`commit_node`) and SSR (`write_ssr_*`)
 //! for all 6 HTML5 tables (`WebHtml`, `HtmlSemantics`, `HtmlInvoker`, `HtmlForm`,
-//! `HtmlFormControl`, `HtmlDataAttrs`) with zero special-casing inside `nve-backend-web`.
+//! `HtmlFormControl`, `HtmlDataAttrs`) with zero special-casing inside `nativeview-backend-web`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -16,20 +16,20 @@ pub use form::HtmlFormWebSystem;
 pub use overlay::ClientRect;
 #[cfg(target_arch = "wasm32")]
 pub use overlay::emulated_light_dismiss_count;
-use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{
+use nativeview_backend_web::html::write_attr as push_attr;
+use nativeview_backend_web::{
     is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, WebSystemCommitCtx, WebTableCaps,
     WebTableRegistry, WebTableSystem,
 };
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_web_html::{
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_web_html::{
     DataAttrList, HtmlDataAttrs, HtmlFormControl, HtmlInvoker, WebHtml,
 };
 pub use semantics::HtmlSemanticsWebSystem;
 pub use stream_boundary::StreamBoundaryWebSystem;
 pub use table_cell::HtmlTableCellWebSystem;
 
-/// Registers every `nve-web-html` live + SSR plugin onto `registry`.
+/// Registers every `nativeview-web-html` live + SSR plugin onto `registry`.
 pub fn register_web_html_systems(registry: &mut WebTableRegistry) {
     registry
         .register(WebHtmlWebSystem)
@@ -42,7 +42,7 @@ pub fn register_web_html_systems(registry: &mut WebTableRegistry) {
         .register(HtmlDataAttrsWebSystem);
 }
 
-/// `WebTableSystem` plugin for [`WebHtml`] (`nve.web_html`).
+/// `WebTableSystem` plugin for [`WebHtml`] (`nv.web_html`).
 ///
 /// # Security Contract
 ///
@@ -97,7 +97,7 @@ impl WebTableSystem for WebHtmlWebSystem {
     }
 }
 
-/// `WebTableSystem` plugin for [`HtmlInvoker`] (`nve.html.invoker`).
+/// `WebTableSystem` plugin for [`HtmlInvoker`] (`nv.html.invoker`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlInvokerWebSystem;
 
@@ -156,7 +156,7 @@ impl WebTableSystem for HtmlInvokerWebSystem {
     }
 }
 
-/// `WebTableSystem` plugin for [`HtmlFormControl`] (`nve.html.form_control`).
+/// `WebTableSystem` plugin for [`HtmlFormControl`] (`nv.html.form_control`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlFormControlWebSystem;
 
@@ -241,7 +241,7 @@ impl WebTableSystem for HtmlFormControlWebSystem {
     }
 }
 
-/// `WebTableSystem` plugin for [`HtmlDataAttrs`] (`nve.html.data_attrs`).
+/// `WebTableSystem` plugin for [`HtmlDataAttrs`] (`nv.html.data_attrs`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlDataAttrsWebSystem;
 
@@ -320,12 +320,12 @@ impl WebTableSystem for HtmlDataAttrsWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebStoreRenderer;
-    use nve_engine::StoreBackend;
-    use nve_store::ChangeSet;
-    use nve_backend_web::html::FOSTER_PARENT_TRAP_TAGS;
-    use nve_backend_web::{StreamingError, WebBackend};
-    use nve_web_html::{FormMethod, HtmlForm, HtmlSemantics, SemanticElement, StreamBoundary};
+    use nativeview_backend_web::WebStoreRenderer;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::ChangeSet;
+    use nativeview_backend_web::html::FOSTER_PARENT_TRAP_TAGS;
+    use nativeview_backend_web::{StreamingError, WebBackend};
+    use nativeview_web_html::{FormMethod, HtmlForm, HtmlSemantics, SemanticElement, StreamBoundary};
 
     /// `<select>` without `<option>` children is unusable, so `SemanticElement` deliberately does
     /// not offer it; 3P plugins produce it (see [`SelectTagSystem`]).
@@ -462,11 +462,11 @@ mod tests {
 
     #[test]
     fn html_semantics_watches_overlay_slot_and_matches_ssr_open_state() {
-        use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
-        use nve_web_html::PopoverMode;
+        use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+        use nativeview_web_html::PopoverMode;
 
         assert!(HtmlSemanticsWebSystem.watched_slots().contains(Overlay::slot()));
-        assert!(HtmlSemanticsWebSystem.watched_slots().contains(nve_tables::tables::Accessibility::slot()));
+        assert!(HtmlSemanticsWebSystem.watched_slots().contains(nativeview_tables::tables::Accessibility::slot()));
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
@@ -496,7 +496,7 @@ mod tests {
         renderer.commit(&store, &changes).unwrap();
         let ssr_closed = renderer.render_ssr(&store, NodeId::ROOT);
         assert!(!ssr_closed.contains(" open>"), "closed dialog must not have open attr: {ssr_closed}");
-        assert!(!ssr_closed.contains("data-nve-open=\"true\""));
+        assert!(!ssr_closed.contains("data-nv-open=\"true\""));
 
         // Mutate ONLY Overlay::options (without touching HtmlSemantics!) -> watches_slot must fire!
         {
@@ -509,14 +509,14 @@ mod tests {
         let ssr_open = renderer.render_ssr(&store, NodeId::ROOT);
         assert!(ssr_open.contains(" open"), "Overlay::OPEN dialog must emit open in SSR: {ssr_open}");
         assert!(
-            ssr_open.contains("data-nve-open=\"true\""),
-            "Overlay::OPEN popover must emit data-nve-open in SSR: {ssr_open}"
+            ssr_open.contains("data-nv-open=\"true\""),
+            "Overlay::OPEN popover must emit data-nv-open in SSR: {ssr_open}"
         );
         assert!(
             renderer
                 .plugin_attrs(pop)
                 .iter()
-                .any(|(k, v)| k == "data-nve-open" && v == "true"),
+                .any(|(k, v)| k == "data-nv-open" && v == "true"),
             "Overlay-only mutation must trigger HtmlSemanticsWebSystem::commit_node"
         );
 
@@ -529,12 +529,12 @@ mod tests {
         }
         renderer.commit(&store, &changes).unwrap();
         let ssr_reclosed = renderer.render_ssr(&store, NodeId::ROOT);
-        assert!(!ssr_reclosed.contains("data-nve-open=\"true\""));
+        assert!(!ssr_reclosed.contains("data-nv-open=\"true\""));
         assert!(
             !renderer
                 .plugin_attrs(pop)
                 .iter()
-                .any(|(k, _)| k == "data-nve-open")
+                .any(|(k, _)| k == "data-nv-open")
         );
     }
 }

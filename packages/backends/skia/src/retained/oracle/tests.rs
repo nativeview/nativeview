@@ -2,12 +2,12 @@
 //! incremental [`CompositorScene`] replay and a fresh [`SkiaBackend::rebuild_display_list`] on
 //! CPU Skia.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::paint::{BackgroundFill, GradientStop};
-use nve_tables::StylePatchExt;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, Display, FlexDirection, Interaction, Layout, Overflow,
     Position, Scroll, TextContent, Transform, Typography, Visibility, Visual,
 };
@@ -250,16 +250,16 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             .border_radius(4.0)
             .border_width(2.0)
             .border_color(Rgba::rgb(71, 85, 105));
-        let focus_rules = nve_tables::tables::StateRules::new(vec![
-            nve_tables::interaction::StateStyleRule::new(
-                nve_tables::interaction::InteractionState::FOCUS,
-                nve_tables::RowPatch::new().border_color(ColorRgba::rgb(56, 189, 248)),
+        let focus_rules = nativeview_tables::tables::StateRules::new(vec![
+            nativeview_tables::interaction::StateStyleRule::new(
+                nativeview_tables::interaction::InteractionState::FOCUS,
+                nativeview_tables::RowPatch::new().border_color(ColorRgba::rgb(56, 189, 248)),
             ),
         ]);
         tx.edit::<Interaction>(input)
             .focusable(true)
             .state_rules(Some(focus_rules));
-        tx.edit::<TextContent>(input).text("Hello NVE");
+        tx.edit::<TextContent>(input).text("Hello NV");
         tx.edit::<Typography>(input)
             .color(Rgba::WHITE)
             .font_size(13.0);
@@ -524,9 +524,9 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
 
 #[test]
 fn random_css21_stacking_positions_contents_isolation_matches_oracle_and_headless_hit_test() {
-    use nve_abi::{EventSet, InteractionEvent};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_tables::tables::{Interaction, Isolation};
+    use nativeview_abi::{EventSet, InteractionEvent};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_tables::tables::{Interaction, Isolation};
 
     let (w, h) = (180u32, 140u32);
     let vp = Viewport {

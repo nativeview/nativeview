@@ -2,12 +2,12 @@
 //! resolve cleanly into one shared `Actor` principal.
 
 use http::HeaderMap;
-use nve_rpc::BoxFuture;
-use nve_server::{extract_credential, AuthCredential, AuthError, AuthResolver};
+use nativeview_rpc::BoxFuture;
+use nativeview_server::{extract_credential, AuthCredential, AuthError, AuthResolver};
 
 use crate::store::IssueStore;
 
-pub const SESSION_COOKIE_NAME: &str = "nve_issues_session";
+pub const SESSION_COOKIE_NAME: &str = "nv_issues_session";
 pub const DEMO_WEB_COOKIE_TOKEN: &str = "web-demo-session";
 pub const DEMO_NATIVE_BEARER_TOKEN: &str = "native-demo-bearer";
 

@@ -1,4 +1,4 @@
-//! Attribute, `#[repr(...)]`, and `#[nve_abi(...)]` key-value parsing for `#[derive(NveAbi)]`.
+//! Attribute, `#[repr(...)]`, and `#[nativeview_abi(...)]` key-value parsing for `#[derive(NvAbi)]`.
 
 use crate::lit::{parse_string_literal, parse_usize_literal};
 use crate::tok::{
@@ -77,14 +77,14 @@ pub(crate) fn collect_attrs(
             rest,
             !read_repr,
             if read_repr {
-                &["nve_abi", "repr", "cfg"]
+                &["nativeview_abi", "repr", "cfg"]
             } else {
-                &["nve_abi", "cfg"]
+                &["nativeview_abi", "cfg"]
             },
             if read_repr {
-                "#[derive(NveAbi)]"
+                "#[derive(NvAbi)]"
             } else {
-                "#[derive(NveAbi)] field/variant"
+                "#[derive(NvAbi)] field/variant"
             },
         )?;
         match name {
@@ -99,8 +99,8 @@ pub(crate) fn collect_attrs(
                 let args = paren_inner(rest).ok_or("expected `#[repr(...)]`")?;
                 parse_repr(args, &mut out)?;
             }
-            "nve_abi" => {
-                let args = paren_inner(rest).ok_or("expected `#[nve_abi(...)]`")?;
+            "nativeview_abi" => {
+                let args = paren_inner(rest).ok_or("expected `#[nativeview_abi(...)]`")?;
                 out.kvs.extend(parse_kvs(args)?);
             }
             _ => {}
@@ -119,7 +119,7 @@ fn parse_repr(inner: &[Tok], out: &mut Attrs) -> Result<(), String> {
                 "transparent" => out.repr_transparent = true,
                 "u8" | "u16" | "u32" | "i32" => out.repr_int = Some(s.clone()),
                 "packed" => {
-                    return Err("#[derive(NveAbi)] does not support `#[repr(packed)]`".to_owned());
+                    return Err("#[derive(NvAbi)] does not support `#[repr(packed)]`".to_owned());
                 }
                 "align" => {
                     if let Some(Tok::Group(Delim::Paren, args)) = inner.get(i) {
@@ -133,7 +133,7 @@ fn parse_repr(inner: &[Tok], out: &mut Attrs) -> Result<(), String> {
                 }
                 other => {
                     return Err(format!(
-                        "#[derive(NveAbi)] does not support `#[repr({other})]`"
+                        "#[derive(NvAbi)] does not support `#[repr({other})]`"
                     ));
                 }
             }
@@ -175,7 +175,7 @@ fn parse_kvs(tokens: &[Tok]) -> Result<Vec<(String, Kv)>, String> {
                 }
                 Kv::Path(render_tokens(&tokens[start..pos]))
             }
-            None => return Err(format!("expected value for `#[nve_abi({k} = ...)]`")),
+            None => return Err(format!("expected value for `#[nativeview_abi({k} = ...)]`")),
         };
         out.push((k, v));
         if is_punct(tokens, pos, ',') {
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn duplicate_repr_align_uses_max_and_attr_name_skips_leading_colons() {
-        let toks = lex("#[repr(C, align(16), align(4))] #[::nve_abi(size = 32)]");
+        let toks = lex("#[repr(C, align(16), align(4))] #[::nativeview_abi(size = 32)]");
         let mut pos = 0;
         let a = collect_attrs(&toks, &mut pos, true).expect("valid attrs");
         assert!(a.repr_c);

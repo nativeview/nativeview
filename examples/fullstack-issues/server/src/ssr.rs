@@ -8,32 +8,32 @@ use http::header::{
     HeaderValue, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
 use http::{Response, StatusCode};
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_dioxus::DioxusSurface;
-use nve_example_issues_api::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_example_issues_api::{
     parse_comments_issue_query, parse_focus_issue_query, GetIssue, IssueFilter, ListIssues,
 };
-use nve_example_issues_client::{IssuesApp, IssuesAppProps};
-use nve_http_hyper::HttpBody;
-use nve_query_dioxus::erased_ssr_query_client;
-use nve_rpc::{RpcError, RpcStatus};
-use nve_server::DirectTransport;
-use nve_ssr::{generate_csp_nonce, SsrError, SsrLocalPool, SsrPageOptions, StreamPlan};
-use nve_ui::theme::{ColorHex, Theme};
+use nativeview_example_issues_client::{IssuesApp, IssuesAppProps};
+use nativeview_http_hyper::HttpBody;
+use nativeview_query_dioxus::erased_ssr_query_client;
+use nativeview_rpc::{RpcError, RpcStatus};
+use nativeview_server::DirectTransport;
+use nativeview_ssr::{generate_csp_nonce, SsrError, SsrLocalPool, SsrPageOptions, StreamPlan};
+use nativeview_ui::theme::{ColorHex, Theme};
 
 use crate::assets::{error_response, BOOT_JS_PATH};
 use crate::auth::Actor;
 use crate::IssuesServer;
 
-pub const PAGE_TITLE: &str = "NVE Fullstack Issues";
+pub const PAGE_TITLE: &str = "NV Fullstack Issues";
 
 /// Per-request SSR backend with the issues family's shared plugin set (the browser shell
 /// registers the same one), so `<ActionForm>` streams real `<form action method>` markup (the 0-JS
 /// fallback) and `<form>` placement hygiene sees the true tag.
 pub fn issues_web_backend() -> WebBackend {
     let mut backend = WebBackend::new();
-    nve_example_issues_client::register_web_systems(backend.table_registry_mut());
+    nativeview_example_issues_client::register_web_systems(backend.table_registry_mut());
     backend
 }
 

@@ -3,12 +3,12 @@
  * shared by `SceneReader`.
  */
 import {
-  NVE_PARAGRAPH_SPAN_LAYOUT,
-  NVE_TEXT_RUN_LAYOUT,
-} from './generated/nve_abi.generated.ts';
+  NV_PARAGRAPH_SPAN_LAYOUT,
+  NV_TEXT_RUN_LAYOUT,
+} from './generated/nv_abi.generated.ts';
 
-const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
-const RUN = NVE_TEXT_RUN_LAYOUT;
+const SPAN = NV_PARAGRAPH_SPAN_LAYOUT;
+const RUN = NV_TEXT_RUN_LAYOUT;
 
 export interface ParagraphSpan {
   readonly ownerNodeId: number;

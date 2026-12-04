@@ -1,15 +1,15 @@
 //! E2E-only (`issues-probes`) live-DOM hydration probes for real Chrome: `<select>` SSR
 //! base-value parity (`SELECT_BASE_CASES`) and container-as-root hydration
-//! (`<div id="app" data-nve-id="1">` adopted vs `<main data-nve-id="1">` demoted).
+//! (`<div id="app" data-nv-id="1">` adopted vs `<main data-nv-id="1">` demoted).
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{EventBatchBuf, SurfaceId};
-use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot, Transaction};
-use nve_tables::tables::{TextContent, TextInput};
-use nve_test_support::web_fixtures::SELECT_BASE_CASES;
-use nve_web_html::HtmlDataAttrs;
+use nativeview_abi::{EventBatchBuf, SurfaceId};
+use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot, Transaction};
+use nativeview_tables::tables::{TextContent, TextInput};
+use nativeview_test_support::web_fixtures::SELECT_BASE_CASES;
+use nativeview_web_html::HtmlDataAttrs;
 use wasm_bindgen::prelude::*;
 
 use super::{body, check, commit, document, element_value, new_store, query, report, ProbeResult};
@@ -58,7 +58,7 @@ impl WebTableSystem for SelectProbeSystem {
 /// browser's own `select.value` (an equal one converges without consulting the base): 0 dirty
 /// reconciliations then proves the SSR base value equals `select.value`.
 #[wasm_bindgen]
-pub fn nve_probe_select_hydration() -> String {
+pub fn nv_probe_select_hydration() -> String {
     report(run_select_hydration())
 }
 
@@ -67,9 +67,9 @@ fn run_select_hydration() -> ProbeResult {
         let mount = document()?
             .create_element("div")
             .map_err(|_| "create mount")?;
-        let _ = mount.set_attribute("data-nve-id", "1");
+        let _ = mount.set_attribute("data-nv-id", "1");
         mount.set_inner_html(&format!(
-            "<select data-nve-id=\"2\" {}>{}</select>",
+            "<select data-nv-id=\"2\" {}>{}</select>",
             case.attrs, case.options
         ));
         body()?.append_child(&mount).map_err(|_| "append mount")?;
@@ -116,11 +116,11 @@ fn hydrate_select_case(mount: &web_sys::Element, expected: &str) -> Result<(), S
     )
 }
 
-/// Hydrates onto mount containers that ARE the SSR root: a matching `<div id data-nve-id="1">`
+/// Hydrates onto mount containers that ARE the SSR root: a matching `<div id data-nv-id="1">`
 /// is adopted in place (stays connected, keeps its `id`, never appended into itself), and a
-/// mismatched `<main id data-nve-id="1">` stays connected while the client root rebuilds inside.
+/// mismatched `<main id data-nv-id="1">` stays connected while the client root rebuilds inside.
 #[wasm_bindgen]
-pub fn nve_probe_container_root_hydration() -> String {
+pub fn nv_probe_container_root_hydration() -> String {
     report(run_container_root_hydration())
 }
 
@@ -143,15 +143,15 @@ fn run_container_root_hydration() -> ProbeResult {
         .create_element("div")
         .map_err(|_| "create staging")?;
     staging.set_inner_html(&ssr.html);
-    let ssr_root = query(&staging, "[data-nve-id=\"1\"]")?;
+    let ssr_root = query(&staging, "[data-nv-id=\"1\"]")?;
     let mut details = Vec::new();
     for tag in ["div", "main"] {
         let mount = document()?
             .create_element(tag)
             .map_err(|_| "create mount")?;
-        let mount_id = format!("nve-probe-root-{tag}");
+        let mount_id = format!("nv-probe-root-{tag}");
         let _ = mount.set_attribute("id", &mount_id);
-        let _ = mount.set_attribute("data-nve-id", "1");
+        let _ = mount.set_attribute("data-nv-id", "1");
         mount.set_inner_html(&ssr_root.inner_html());
         if tag == "main" {
             // Stale SSR root content the demotion must clear: direct text, `class`, `style`.
@@ -198,17 +198,17 @@ fn hydrate_container_root(mount: &web_sys::Element, mount_id: &str, tag: &str) -
             "matching <div> root must adopt with 0 mismatches",
         )?;
         check(
-            mount.get_attribute("data-nve-id").as_deref() == Some("1"),
+            mount.get_attribute("data-nv-id").as_deref() == Some("1"),
             "adopted mount stays ROOT",
         )?;
     } else {
-        let rebuilt = query(mount, ":scope > div[data-nve-id=\"1\"]")?;
+        let rebuilt = query(mount, ":scope > div[data-nv-id=\"1\"]")?;
         check(
             rebuilt.parent_element().as_ref() == Some(mount),
             "rebuilt root lives inside <main>",
         )?;
         check(
-            !mount.has_attribute("data-nve-id"),
+            !mount.has_attribute("data-nv-id"),
             "demoted <main> drops its stale SSR id",
         )?;
         check(

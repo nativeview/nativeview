@@ -1,16 +1,16 @@
 //! Standalone bounded gauge capability (`packages/modules/gauge`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nve-ui` dependencies: defines [`GaugeStyle`]
-//! (`#[derive(WordEnum)]`), [`Gauge`] (`#[derive(NveTable)]`, `nve.gauge`), [`GaugeRow`], and the
+//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`GaugeStyle`]
+//! (`#[derive(WordEnum)]`), [`Gauge`] (`#[derive(NvTable)]`, `nv.gauge`), [`GaugeRow`], and the
 //! branch-safe fraction normalizer shared across all platform leaves.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_store::{NodeId, NveTable, Rgba, Str, Transaction, WordEnum};
+use nativeview_store::{NodeId, NvTable, Rgba, Str, Transaction, WordEnum};
 
 /// Visual presentation style of a [`Gauge`].
 ///
-/// Wire discriminants `0..=3` are mirrored into foreign host headers via `nve codegen abi`.
+/// Wire discriminants `0..=3` are mirrored into foreign host headers via `nv codegen abi`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum GaugeStyle {
@@ -56,9 +56,9 @@ impl GaugeStyle {
     }
 }
 
-/// Bounded gauge node table (`nve.gauge`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.gauge", storage = "sparse", flags = "publish", priority = 90)]
+/// Bounded gauge node table (`nv.gauge`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.gauge", storage = "sparse", flags = "publish", priority = 90)]
 pub struct Gauge {
     #[effect(paint)]
     pub value: f32,
@@ -177,7 +177,7 @@ impl GaugeRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeStore};
 
     #[test]
     fn gauge_style_discriminants_and_predicates() {

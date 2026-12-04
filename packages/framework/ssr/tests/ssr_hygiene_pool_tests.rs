@@ -1,4 +1,4 @@
-//! Slice 1c `nve-ssr` integration scenarios:
+//! Slice 1c `nativeview-ssr` integration scenarios:
 //! 8. DSD placement hygiene failure (`<form>` ancestor and `<table>` foster-parent trap) returning
 //!    `Err(SsrError::Streaming(StreamingError::InvalidSlotPlacement(_)))` BEFORE headers.
 //! 9. CSP nonce entropy, pool bounded backpressure (`PoolOverloaded`), and non-blocking `Drop`.
@@ -13,15 +13,15 @@ use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use nve_abi::SurfaceId;
-use nve_backend_web::StreamingError;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_query_dioxus::prelude::*;
-use nve_ssr::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::StreamingError;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ssr::{
     SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan, generate_csp_nonce,
 };
-use nve_web_html::{HtmlSemantics, NveStreamSlot, SemanticElement};
+use nativeview_web_html::{HtmlSemantics, NvStreamSlot, SemanticElement};
 
 use support::*;
 
@@ -77,12 +77,12 @@ async fn scenario_8_dsd_placement_hygiene_fails_before_headers() {
         rsx! {
             QueryClientProvider {
                 client: client,
-                // Place `NveStreamSlot` directly inside `<table>` (HTML5 foster-parenting trap!).
+                // Place `NvStreamSlot` directly inside `<table>` (HTML5 foster-parenting trap!).
                 view {
-                    nve_table: table_attr_fn(|tx, node| {
+                    nv_table: table_attr_fn(|tx, node| {
                         tx.edit::<HtmlSemantics>(node).element(Some(SemanticElement::Table));
                     }),
-                    NveStreamSlot {
+                    NvStreamSlot {
                         slot_id: "bad-table-slot".to_owned(),
                         text { "Loading row..." }
                     }
@@ -222,7 +222,7 @@ async fn scenario_9_csp_nonce_pool_backpressure_and_clean_drop() {
     transport.release("slow");
     let html = collect_all_html(resp.into_body()).await;
     assert!(
-        html.contains("Finished After Pool Drop") && html.contains("data-nve-stream-end"),
+        html.contains("Finished After Pool Drop") && html.contains("data-nv-stream-end"),
         "already-dispatched stream must drain cleanly after pool drop: {html}"
     );
 }

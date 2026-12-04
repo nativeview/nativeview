@@ -1,13 +1,13 @@
 [package]
-name = "nve-scaffold"
+name = "nativeview-scaffold"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "`nve new module`: renders a capability module (spec root crate, Rust and host-language leaves) from embedded templates"
+description = "`nv new module`: renders a capability module (spec root crate, Rust and host-language leaves) from embedded templates"
 
 [dependencies]
-nve-progress-schema = { workspace = true }
+nativeview-progress-schema = { workspace = true }
 
 [lints]
 workspace = true

@@ -7,10 +7,10 @@ use common::UiHarness;
 use dioxus_core::Element;
 use dioxus_core_macro::component;
 use dioxus_signals::WritableExt;
-use nve_dioxus::prelude::*;
-use nve_dioxus::rsx;
-use nve_tables::tables::PointerEvents;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::rsx;
+use nativeview_tables::tables::PointerEvents;
+use nativeview_ui::{
     Button, Checkbox, Input, ListOption, Select, Theme, ThemeProvider, Tooltip, TooltipTrigger,
 };
 
@@ -69,7 +69,7 @@ fn select_listbox_popup_typeahead_and_selection() {
     let rust = h.find("lang-option-rust");
     assert_eq!(h.raw_str(rust, "accessibilityRole"), Some("option"));
     assert_eq!(h.raw_str(rust, "id"), Some("lang-opt0"), "DOM ids are index-based, value-safe");
-    assert!(h.surface.store().row::<nve_tables::tables::Interaction>(rust).keep_focus_on_press());
+    assert!(h.surface.store().row::<nativeview_tables::tables::Interaction>(rust).keep_focus_on_press());
 
     // Typeahead (APG): search starts after the highlight; a repeated char cycles matches.
     assert_eq!(active_descendant(&h).as_deref(), Some("lang-opt0"));
@@ -98,11 +98,11 @@ fn select_listbox_popup_typeahead_and_selection() {
     h.keydown("lang-trigger", "р", false);
     assert_eq!(active_descendant(&h).as_deref(), Some("lang-opt2"));
     // Pointer hover moves the highlight; disabled options ignore it.
-    h.pointer_event("lang-option-zig", nve_abi::InteractionEvent::PointerEnter, 1.0, 1.0, 0, false);
+    h.pointer_event("lang-option-zig", nativeview_abi::InteractionEvent::PointerEnter, 1.0, 1.0, 0, false);
     assert_eq!(active_descendant(&h).as_deref(), Some("lang-opt2"));
-    h.pointer_event("lang-option-swift", nve_abi::InteractionEvent::PointerEnter, 1.0, 1.0, 0, false);
+    h.pointer_event("lang-option-swift", nativeview_abi::InteractionEvent::PointerEnter, 1.0, 1.0, 0, false);
     assert_eq!(active_descendant(&h).as_deref(), Some("lang-opt5"));
-    h.pointer_event("lang-option-ru", nve_abi::InteractionEvent::PointerEnter, 1.0, 1.0, 0, false);
+    h.pointer_event("lang-option-ru", nativeview_abi::InteractionEvent::PointerEnter, 1.0, 1.0, 0, false);
     // Control keys never enter the typeahead buffer; Tab commits the highlight (APG) and closes.
     h.keydown("lang-trigger", "Shift", false);
     assert_eq!(active_descendant(&h).as_deref(), Some("lang-opt2"));

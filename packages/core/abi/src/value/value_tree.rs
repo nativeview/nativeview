@@ -1,27 +1,27 @@
-// Materializes a validated `NveBinValue` into a borrowed C `NveValue` tree.
+// Materializes a validated `NvBinValue` into a borrowed C `NvValue` tree.
 
 use std::marker::PhantomData;
 
 use super::bin::view::BinValueView;
 use super::ffi_types::{
-    NveMapEntry, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
+    NvMapEntry, NvValue, NvValueArray, NvValueData, NvValueMap, NvValueTag,
 };
-use super::ffi_views::NveValueRef;
+use super::ffi_views::NvValueRef;
 
-/// `NveValue` tree of a validated `NveBinValue`, for C signatures that take `NveValue` (a hybrid
+/// `NvValue` tree of a validated `NvBinValue`, for C signatures that take `NvValue` (a hybrid
 /// `Value` prop or event parameter) without wrapping the encoding in `Bytes`.
 ///
 /// Strings, bytes, and map keys borrow the encoded bytes (`'a`); container slices point into two
 /// flat arenas owned by the tree (one for array elements, one for map entries), sized exactly by a
 /// counting pass and filled breadth-first, so they never reallocate once a pointer is taken.
-pub struct NveValueTree<'a> {
-    root: NveValue,
-    _elems: Vec<NveValue>,
-    _entries: Vec<NveMapEntry>,
+pub struct NvValueTree<'a> {
+    root: NvValue,
+    _elems: Vec<NvValue>,
+    _entries: Vec<NvMapEntry>,
     _bytes: PhantomData<&'a [u8]>,
 }
 
-impl<'a> NveValueTree<'a> {
+impl<'a> NvValueTree<'a> {
     pub fn new(view: BinValueView<'a>) -> Self {
         let mut counts = Counts::default();
         counts.add(view);
@@ -46,15 +46,15 @@ impl<'a> NveValueTree<'a> {
         }
     }
 
-    /// The root `NveValue`; every pointer reachable from it stays valid while `self` lives.
+    /// The root `NvValue`; every pointer reachable from it stays valid while `self` lives.
     #[inline]
-    pub fn root(&self) -> &NveValue {
+    pub fn root(&self) -> &NvValue {
         &self.root
     }
 
     #[inline]
-    pub fn as_value_ref(&self) -> NveValueRef<'_> {
-        NveValueRef { raw: &self.root }
+    pub fn as_value_ref(&self) -> NvValueRef<'_> {
+        NvValueRef { raw: &self.root }
     }
 }
 
@@ -80,11 +80,11 @@ impl Counts {
 }
 
 struct Builder<'a> {
-    elems: Vec<NveValue>,
-    entries: Vec<NveMapEntry>,
+    elems: Vec<NvValue>,
+    entries: Vec<NvMapEntry>,
     /// Taken once from the exactly sized arenas; `Vec::push` within capacity keeps them valid.
-    elems_base: *const NveValue,
-    entries_base: *const NveMapEntry,
+    elems_base: *const NvValue,
+    entries_base: *const NvMapEntry,
     reserved_elems: usize,
     reserved_entries: usize,
     /// Containers whose children are not built yet, in the order their arena blocks were reserved.
@@ -93,15 +93,15 @@ struct Builder<'a> {
 
 impl<'a> Builder<'a> {
     /// Builds a scalar, or reserves a container's arena block and queues its children.
-    fn node(&mut self, view: BinValueView<'a>) -> NveValue {
+    fn node(&mut self, view: BinValueView<'a>) -> NvValue {
         match view.tag() {
-            NveValueTag::Null => NveValue::null(),
-            NveValueTag::Bool => NveValue::bool(view.as_bool().unwrap_or_default()),
-            NveValueTag::I64 => NveValue::i64(view.as_i64().unwrap_or_default()),
-            NveValueTag::F64 => NveValue::f64(view.as_f64().unwrap_or_default()),
-            NveValueTag::Str => NveValue::from_str(view.as_str().unwrap_or_default()),
-            NveValueTag::Bytes => NveValue::from_bytes(view.as_bytes().unwrap_or_default()),
-            NveValueTag::Array => {
+            NvValueTag::Null => NvValue::null(),
+            NvValueTag::Bool => NvValue::bool(view.as_bool().unwrap_or_default()),
+            NvValueTag::I64 => NvValue::i64(view.as_i64().unwrap_or_default()),
+            NvValueTag::F64 => NvValue::f64(view.as_f64().unwrap_or_default()),
+            NvValueTag::Str => NvValue::from_str(view.as_str().unwrap_or_default()),
+            NvValueTag::Bytes => NvValue::from_bytes(view.as_bytes().unwrap_or_default()),
+            NvValueTag::Array => {
                 let len = view.array_len().unwrap_or_default();
                 // An empty container owns no arena block and queues no children.
                 let ptr = if len == 0 {
@@ -111,14 +111,14 @@ impl<'a> Builder<'a> {
                     self.elems_base.wrapping_add(self.reserved_elems)
                 };
                 self.reserved_elems += len;
-                NveValue {
-                    tag: NveValueTag::Array as u32,
-                    data: NveValueData {
-                        array_val: NveValueArray { ptr, len },
+                NvValue {
+                    tag: NvValueTag::Array as u32,
+                    data: NvValueData {
+                        array_val: NvValueArray { ptr, len },
                     },
                 }
             }
-            NveValueTag::Map => {
+            NvValueTag::Map => {
                 let len = view.map_len().unwrap_or_default();
                 let ptr = if len == 0 {
                     std::ptr::null()
@@ -127,10 +127,10 @@ impl<'a> Builder<'a> {
                     self.entries_base.wrapping_add(self.reserved_entries)
                 };
                 self.reserved_entries += len;
-                NveValue {
-                    tag: NveValueTag::Map as u32,
-                    data: NveValueData {
-                        map_val: NveValueMap { ptr, len },
+                NvValue {
+                    tag: NvValueTag::Map as u32,
+                    data: NvValueData {
+                        map_val: NvValueMap { ptr, len },
                     },
                 }
             }
@@ -151,7 +151,7 @@ impl<'a> Builder<'a> {
             } else if let Some(entries) = container.as_map() {
                 for (key, item) in entries {
                     let value = self.node(item);
-                    push_within_capacity(&mut self.entries, NveMapEntry::new(key, value));
+                    push_within_capacity(&mut self.entries, NvMapEntry::new(key, value));
                 }
             }
         }

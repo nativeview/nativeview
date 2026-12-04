@@ -1,10 +1,10 @@
 //! Cached Jetpack Compose (`com.android.application`) Gradle project synthesis for
-//! `nve build/run -t android --shell compose` (zero LOC added to `packages/backends/compose`).
+//! `nv build/run -t android --shell compose` (zero LOC added to `packages/backends/compose`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_cli::manifest::{AndroidShell, ManifestAppInfo, NveManifest};
+use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 
 /// Paths inside a synthesized cached Android Compose Gradle wrapper project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +55,9 @@ pub(crate) fn escape_properties_path(path: &Path) -> String {
     out
 }
 
-/// Returns the cached Gradle project directory (`<target_dir>/nve-apps/<lib_name>/android-compose/`).
+/// Returns the cached Gradle project directory (`<target_dir>/nv-apps/<lib_name>/android-compose/`).
 pub(crate) fn compose_project_dir(target_dir: &Path, lib_name: &str) -> PathBuf {
-    target_dir.join("nve-apps").join(lib_name).join("android-compose")
+    target_dir.join("nv-apps").join(lib_name).join("android-compose")
 }
 
 /// Renders `settings.gradle.kts` `includeBuild`ing `packages/packs/standard-android` plus its
@@ -70,36 +70,36 @@ pub(crate) fn render_compose_settings_gradle(
 ) -> String {
     let project_name = escape_kotlin_str(&format!("{}-android", lib_name.replace('_', "-")));
     let included = [
-        ("packages/core/host-java", "nve-host-java"),
-        ("packages/backends/android", "nve-backend-android"),
-        ("packages/backends/compose", "nve-backend-compose"),
-        ("packages/modules/app-scene/android", "nve-app-scene-android"),
-        ("packages/modules/canvas/android", "nve-canvas-android"),
-        ("packages/modules/canvas/compose", "nve-canvas-compose"),
-        ("packages/modules/charts/android", "nve-charts-android"),
-        ("packages/modules/charts/compose", "nve-charts-compose"),
-        ("packages/modules/clipboard/android", "nve-clipboard-android"),
-        ("packages/modules/date-text/android", "nve-date-text-android"),
-        ("packages/modules/date-text/compose", "nve-date-text-compose"),
-        ("packages/modules/filesystem/android", "nve-filesystem-android"),
-        ("packages/modules/gauge/android", "nve-gauge-android"),
-        ("packages/modules/gauge/compose", "nve-gauge-compose"),
-        ("packages/modules/haptics/android", "nve-haptics-android"),
-        ("packages/modules/image/android", "nve-image-android"),
-        ("packages/modules/image/compose", "nve-image-compose"),
-        ("packages/modules/linking/android", "nve-linking-android"),
-        ("packages/modules/media-fit/android", "nve-media-fit-android"),
-        ("packages/modules/progress/android", "nve-progress-android"),
-        ("packages/modules/progress/compose", "nve-progress-compose"),
-        ("packages/modules/secure-store/android", "nve-secure-store-android"),
-        ("packages/modules/svg/android", "nve-svg-android"),
-        ("packages/modules/svg/compose", "nve-svg-compose"),
-        ("packages/modules/system-env/android", "nve-system-env-android"),
-        ("packages/modules/text-input/android", "nve-text-input-android"),
-        ("packages/modules/text-input/compose", "nve-text-input-compose"),
-        ("packages/modules/toggle/android", "nve-toggle-android"),
-        ("packages/modules/toggle/compose", "nve-toggle-compose"),
-        ("packages/packs/standard-android", "nve-standard-android"),
+        ("packages/core/host-java", "nativeview-host-java"),
+        ("packages/backends/android", "nativeview-backend-android"),
+        ("packages/backends/compose", "nativeview-backend-compose"),
+        ("packages/modules/app-scene/android", "nativeview-app-scene-android"),
+        ("packages/modules/canvas/android", "nativeview-canvas-android"),
+        ("packages/modules/canvas/compose", "nativeview-canvas-compose"),
+        ("packages/modules/charts/android", "nativeview-charts-android"),
+        ("packages/modules/charts/compose", "nativeview-charts-compose"),
+        ("packages/modules/clipboard/android", "nativeview-clipboard-android"),
+        ("packages/modules/date-text/android", "nativeview-date-text-android"),
+        ("packages/modules/date-text/compose", "nativeview-date-text-compose"),
+        ("packages/modules/filesystem/android", "nativeview-filesystem-android"),
+        ("packages/modules/gauge/android", "nativeview-gauge-android"),
+        ("packages/modules/gauge/compose", "nativeview-gauge-compose"),
+        ("packages/modules/haptics/android", "nativeview-haptics-android"),
+        ("packages/modules/image/android", "nativeview-image-android"),
+        ("packages/modules/image/compose", "nativeview-image-compose"),
+        ("packages/modules/linking/android", "nativeview-linking-android"),
+        ("packages/modules/media-fit/android", "nativeview-media-fit-android"),
+        ("packages/modules/progress/android", "nativeview-progress-android"),
+        ("packages/modules/progress/compose", "nativeview-progress-compose"),
+        ("packages/modules/secure-store/android", "nativeview-secure-store-android"),
+        ("packages/modules/svg/android", "nativeview-svg-android"),
+        ("packages/modules/svg/compose", "nativeview-svg-compose"),
+        ("packages/modules/system-env/android", "nativeview-system-env-android"),
+        ("packages/modules/text-input/android", "nativeview-text-input-android"),
+        ("packages/modules/text-input/compose", "nativeview-text-input-compose"),
+        ("packages/modules/toggle/android", "nativeview-toggle-android"),
+        ("packages/modules/toggle/compose", "nativeview-toggle-compose"),
+        ("packages/packs/standard-android", "nativeview-standard-android"),
     ];
     let mut out = format!(
         "pluginManagement {{\n\
@@ -130,9 +130,9 @@ pub(crate) fn render_compose_settings_gradle(
         );
         out.push_str(&format!(
             "\nincludeBuild(\"{cam}\") {{\n\
-             \x20   name = \"nve-module-camera-android\"\n\
+             \x20   name = \"nativeview-module-camera-android\"\n\
              \x20   dependencySubstitution {{\n\
-             \x20       substitute(module(\"dev.nve:camera\")).using(project(\":\"))\n\
+             \x20       substitute(module(\"io.github.nativeview:camera\")).using(project(\":\"))\n\
              \x20   }}\n\
              }}\n",
         ));
@@ -143,7 +143,7 @@ pub(crate) fn render_compose_settings_gradle(
 /// Renders `build.gradle.kts` for the synthesized `com.android.application` project.
 pub(crate) fn render_compose_build_gradle(
     android_id: &str,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     has_camera: bool,
 ) -> String {
@@ -154,11 +154,11 @@ pub(crate) fn render_compose_build_gradle(
     let compile_sdk = target_sdk.max(36);
 
     let mut deps = String::from(
-        "    implementation(\"dev.nve:nve-standard-android\")\n\
+        "    implementation(\"io.github.nativeview:nativeview-standard-android\")\n\
          \x20   implementation(\"androidx.activity:activity-compose:1.10.0\")\n",
     );
     if has_camera {
-        deps.push_str("    implementation(\"dev.nve:camera\")\n");
+        deps.push_str("    implementation(\"io.github.nativeview:camera\")\n");
     }
 
     format!(
@@ -224,17 +224,17 @@ pub(crate) fn render_compose_gradle_properties(compile_sdk: u32) -> String {
     )
 }
 
-/// Renders `MainActivity.kt` extending `NveHostActivity()` (which loads bundled `libnve_app.so`
-/// by default), forwarding `EXTRA_NVE_SURFACE_KEY` / `EXTRA_NVE_SURFACE_TITLE` into
+/// Renders `MainActivity.kt` extending `NvHostActivity()` (which loads bundled `libnv_app.so`
+/// by default), forwarding `EXTRA_NV_SURFACE_KEY` / `EXTRA_NV_SURFACE_TITLE` into
 /// `controller?.setProps`, and registering `AndroidCameraHost` via `CameraHostBridge.register(...)`
 /// when `"camera"` is in `host_modules`.
 pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -> String {
     let camera_imports = if has_camera {
         "import androidx.activity.ComponentActivity\n\
-         import dev.nve.camera.ActivityCameraDelegate\n\
-         import dev.nve.camera.AndroidCameraHost\n\
-         import dev.nve.host.NativeRuntime\n\
-         import dev.nve.hybrid.CameraHostBridge\n"
+         import io.github.nativeview.camera.ActivityCameraDelegate\n\
+         import io.github.nativeview.camera.AndroidCameraHost\n\
+         import io.github.nativeview.host.NativeRuntime\n\
+         import io.github.nativeview.hybrid.CameraHostBridge\n"
     } else {
         ""
     };
@@ -247,14 +247,14 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
 
     let camera_lifecycle = if has_camera {
         "\n    override fun onDestroy() {\n\
-         \x20       // Tear down the NVE surface first so HostOpsKeepAlive leases drop to 0.\n\
+         \x20       // Tear down the NV surface first so HostOpsKeepAlive leases drop to 0.\n\
          \x20       super.onDestroy()\n\
          \x20       releaseCamera(this)\n\
          \x20   }\n\
          \n\
          \x20   companion object {\n\
          \x20       init {\n\
-         \x20           runCatching { System.loadLibrary(\"nve_android_shell\") }\n\
+         \x20           runCatching { System.loadLibrary(\"nv_android_shell\") }\n\
          \x20       }\n\
          \n\
          \x20       private val cameraLock = Any()\n\
@@ -299,7 +299,7 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
          \x20                       }\n\
          \x20                   }\n\
          \x20               } catch (_: UnsatisfiedLinkError) {\n\
-         \x20                   // Host unit tests without libnve_android_shell.so stay runnable.\n\
+         \x20                   // Host unit tests without libnv_android_shell.so stay runnable.\n\
          \x20               } catch (t: Throwable) {\n\
          \x20                   releaseCamera(activity)\n\
          \x20                   throw t\n\
@@ -338,10 +338,10 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
          \n\
          import android.content.Intent\n\
          import android.os.Bundle\n\
-         {camera_imports}import dev.nve.appscene.AndroidAppSceneHost\n\
-         import dev.nve.compose.NveHostActivity\n\
+         {camera_imports}import io.github.nativeview.appscene.AndroidAppSceneHost\n\
+         import io.github.nativeview.compose.NvHostActivity\n\
          \n\
-         class MainActivity : NveHostActivity() {{\n\
+         class MainActivity : NvHostActivity() {{\n\
          \x20   override fun onCreate(savedInstanceState: Bundle?) {{\n\
          {camera_on_create}\
          \x20       intent?.let {{ applySurfaceIntentMetadata(it) }}\n\
@@ -356,14 +356,14 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
          \x20   }}\n\
          \n\
          \x20   private fun applySurfaceIntentMetadata(source: Intent) {{\n\
-         \x20       val surfaceTitle = source.getStringExtra(AndroidAppSceneHost.EXTRA_NVE_SURFACE_TITLE)\n\
+         \x20       val surfaceTitle = source.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_TITLE)\n\
          \x20       if (!surfaceTitle.isNullOrBlank()) {{\n\
          \x20           title = surfaceTitle\n\
          \x20       }}\n\
          \x20   }}\n\
          \n\
          \x20   private fun applySurfaceKeyProp(source: Intent) {{\n\
-         \x20       val surfaceKey = source.getStringExtra(AndroidAppSceneHost.EXTRA_NVE_SURFACE_KEY)?.trim()\n\
+         \x20       val surfaceKey = source.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY)?.trim()\n\
          \x20       if (!surfaceKey.isNullOrEmpty()) {{\n\
          \x20           controller?.setProps {{ w ->\n\
          \x20               val mark = w.beginMap(1)\n\
@@ -417,7 +417,7 @@ pub(crate) fn synthesize_compose_project(
     project_dir: &Path,
     sdk_root: &Path,
     android_sdk_root: &Path,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     info: &ManifestAppInfo,
     host_modules: &[String],
 ) -> Result<SynthesizedComposeProject, String> {

@@ -1,12 +1,12 @@
-//! `WebTableSystem` DOM & zero-reload SSR presentation adapter for [`VideoPlayer`] (`nve.video_player`).
+//! `WebTableSystem` DOM & zero-reload SSR presentation adapter for [`VideoPlayer`] (`nv.video_player`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_video::{
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_video::{
     validate_media_uri, ImageSampling, MediaUriSchemePolicy, VideoPlayer, VideoResizeMode,
 };
 
@@ -31,7 +31,7 @@ const fn video_inline_css(fit: VideoResizeMode, sampling: ImageSampling) -> &'st
     FIT_SAMPLING_INLINE_CSS[fit as usize][matches!(sampling, ImageSampling::Nearest) as usize]
 }
 
-/// `WebTableSystem` plugin for [`VideoPlayer`] (`nve.video_player`, 0 commands, 0 table events).
+/// `WebTableSystem` plugin for [`VideoPlayer`] (`nv.video_player`, 0 commands, 0 table events).
 ///
 /// Shares a per-surface [`WebVideoShared`] registry with [`crate::WebVideo`]:
 /// - `write_ssr_attrs` emits `playsinline`, `controls`, validated `poster`, and validated `src`
@@ -193,9 +193,9 @@ impl WebTableSystem for VideoWebSystem {
 #[cfg(test)]
 mod sampling_tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_engine::StoreBackend;
-    use nve_store::{ChangeSet, NodeStore};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeStore};
 
     #[test]
     fn video_web_system_emits_pixelated_css_only_for_nearest_sampling() {

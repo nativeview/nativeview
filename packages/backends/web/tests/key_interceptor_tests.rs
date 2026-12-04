@@ -1,15 +1,15 @@
-//! Public key-hook API (`nve_engine::ext::input` on the Web): interceptor / default-action ids
+//! Public key-hook API (`nativeview_engine::ext::input` on the Web): interceptor / default-action ids
 //! and removal, the live listener's order run headlessly ([`WebBackend::run_key_down`], the same
-//! `WebKeyHooks::run` the listener and [`nve_backend_web::WebKeyDispatcher`] take),
+//! `WebKeyHooks::run` the listener and [`nativeview_backend_web::WebKeyDispatcher`] take),
 //! and the per-role arrow ownership table that spatial navigation defers to.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_abi::ValidatedEvent;
-use nve_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
-use nve_engine::ext::input::{DefaultAction, Disposition, InputInterceptor};
-use nve_store::NodeId;
+use nativeview_abi::ValidatedEvent;
+use nativeview_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
+use nativeview_engine::ext::input::{DefaultAction, Disposition, InputInterceptor};
+use nativeview_store::NodeId;
 
 type Seen = Rc<RefCell<Vec<(&'static str, String, bool)>>>;
 
@@ -119,7 +119,7 @@ fn replay_events_carry_every_listener_fact() {
     }
     backend.add_key_interceptor(Facts(Rc::clone(&facts)));
     let key = WebKeyDown {
-        modifiers: nve_abi::EventFlags::MOD_SHIFT,
+        modifiers: nativeview_abi::EventFlags::MOD_SHIFT,
         repeat: true,
         is_composing: true,
         in_text_input: true,
@@ -204,9 +204,9 @@ fn arrow_ownership_follows_the_wai_aria_keyboard_model_per_role() {
 
 #[test]
 fn arrow_owner_selector_lists_every_classified_widget() {
-    let selector = nve_backend_web::ARROW_OWNER_SELECTOR;
+    let selector = nativeview_backend_web::ARROW_OWNER_SELECTOR;
     for part in [
-        "[data-nve-spatial-nav]",
+        "[data-nv-spatial-nav]",
         "select",
         "[role=slider]",
         "[role=tablist]",

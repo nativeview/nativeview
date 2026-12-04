@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use libloading::Library;
-use nve_abi::{NveGetInterfaceFn, Xxh64Hasher};
+use nativeview_abi::{NvGetInterfaceFn, Xxh64Hasher};
 
 use super::LoaderError;
 
@@ -24,7 +24,7 @@ pub const STAGES_PRIVATE_COPY: bool = !cfg!(any(target_os = "android", target_os
 
 /// Environment variable naming the staging root (instead of `std::env::temp_dir()`); set, it
 /// stages on every platform.
-pub const MODULE_STAGE_DIR_ENV: &str = "NVE_MODULE_STAGE_DIR";
+pub const MODULE_STAGE_DIR_ENV: &str = "NV_MODULE_STAGE_DIR";
 
 /// Where staged copies go: [`MODULE_STAGE_DIR_ENV`], else the temp dir when
 /// [`STAGES_PRIVATE_COPY`]; `None` loads in place.
@@ -265,7 +265,7 @@ impl Drop for InPlaceClaim {
 /// refusing reloads whose bytes changed on disk.
 pub struct StagedDylib {
     lib: Option<Library>,
-    get_interface: NveGetInterfaceFn,
+    get_interface: NvGetInterfaceFn,
     loaded_path: PathBuf,
     /// `true` when `loaded_path` is our private copy (removed after unloading).
     owns_copy: bool,
@@ -273,13 +273,13 @@ pub struct StagedDylib {
     _in_place: Option<InPlaceClaim>,
 }
 
-/// Returns `true` iff `symbol` is `"nve_get_interface"` or `"nve_get_interface_"` followed by
+/// Returns `true` iff `symbol` is `"nv_get_interface"` or `"nv_get_interface_"` followed by
 /// one or more ASCII `[A-Za-z0-9_]` characters (never embedded NULs or arbitrary process symbols).
-pub fn is_valid_nve_interface_symbol(symbol: &str) -> bool {
-    if symbol == "nve_get_interface" {
+pub fn is_valid_nv_interface_symbol(symbol: &str) -> bool {
+    if symbol == "nv_get_interface" {
         return true;
     }
-    let Some(suffix) = symbol.strip_prefix("nve_get_interface_") else {
+    let Some(suffix) = symbol.strip_prefix("nv_get_interface_") else {
         return false;
     };
     !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -292,15 +292,15 @@ fn symbol_c_bytes(symbol: &str) -> Vec<u8> {
     bytes
 }
 
-/// Resolves a validated `nve_get_interface*` symbol from the running process image.
-pub fn resolve_in_process_symbol(symbol: &str) -> Result<NveGetInterfaceFn, LoaderError> {
-    if !is_valid_nve_interface_symbol(symbol) {
+/// Resolves a validated `nv_get_interface*` symbol from the running process image.
+pub fn resolve_in_process_symbol(symbol: &str) -> Result<NvGetInterfaceFn, LoaderError> {
+    if !is_valid_nv_interface_symbol(symbol) {
         return Err(LoaderError::InvalidSymbol);
     }
     let sym_nul = symbol_c_bytes(symbol);
     #[cfg(unix)]
     {
-        // SAFETY: `sym_nul` is NUL-terminated with no interior NULs (`is_valid_nve_interface_symbol`).
+        // SAFETY: `sym_nul` is NUL-terminated with no interior NULs (`is_valid_nv_interface_symbol`).
         let ptr = unsafe { libc::dlsym(libc::RTLD_DEFAULT, sym_nul.as_ptr().cast()) };
         if ptr.is_null() {
             return Err(LoaderError::MissingSymbol);
@@ -308,17 +308,17 @@ pub fn resolve_in_process_symbol(symbol: &str) -> Result<NveGetInterfaceFn, Load
         const {
             assert!(
                 core::mem::size_of::<*mut libc::c_void>()
-                    == core::mem::size_of::<NveGetInterfaceFn>()
+                    == core::mem::size_of::<NvGetInterfaceFn>()
             );
         }
-        // SAFETY: Non-null `ptr` was resolved from a validated `nve_get_interface*` C ABI export.
-        Ok(unsafe { core::mem::transmute::<*mut libc::c_void, NveGetInterfaceFn>(ptr) })
+        // SAFETY: Non-null `ptr` was resolved from a validated `nv_get_interface*` C ABI export.
+        Ok(unsafe { core::mem::transmute::<*mut libc::c_void, NvGetInterfaceFn>(ptr) })
     }
     #[cfg(windows)]
     {
         let lib = libloading::os::windows::Library::this().map_err(LoaderError::Load)?;
-        // SAFETY: `symbol` is validated to match `nve_get_interface(_[A-Za-z0-9_]+)?`.
-        let sym = unsafe { lib.get::<NveGetInterfaceFn>(sym_nul.as_slice()) }
+        // SAFETY: `symbol` is validated to match `nv_get_interface(_[A-Za-z0-9_]+)?`.
+        let sym = unsafe { lib.get::<NvGetInterfaceFn>(sym_nul.as_slice()) }
             .map_err(LoaderError::MissingEntry)?;
         Ok(*sym)
     }
@@ -331,7 +331,7 @@ pub fn resolve_in_process_symbol(symbol: &str) -> Result<NveGetInterfaceFn, Load
 
 impl StagedDylib {
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
-        Self::load_symbol(dylib_path, "nve_get_interface", subdir, label)
+        Self::load_symbol(dylib_path, "nv_get_interface", subdir, label)
     }
 
     pub fn load_symbol(
@@ -340,7 +340,7 @@ impl StagedDylib {
         subdir: &str,
         label: &str,
     ) -> Result<Self, LoaderError> {
-        if !is_valid_nve_interface_symbol(symbol) {
+        if !is_valid_nv_interface_symbol(symbol) {
             return Err(LoaderError::InvalidSymbol);
         }
         let env_dir = std::env::var_os(MODULE_STAGE_DIR_ENV);
@@ -364,7 +364,7 @@ impl StagedDylib {
             Some(r) => LoadStrategy::StageCopy(r.to_path_buf()),
             None => LoadStrategy::InPlace { resolved: None },
         };
-        Self::load_with_strategy(dylib_path, "nve_get_interface", strategy, subdir, label)
+        Self::load_with_strategy(dylib_path, "nv_get_interface", strategy, subdir, label)
     }
 
     fn load_with_strategy(
@@ -389,7 +389,7 @@ impl StagedDylib {
                 let _ = std::fs::remove_file(path);
             }
         };
-        // SAFETY: Loading an NVE app `cdylib` via `libloading`.
+        // SAFETY: Loading an NV app `cdylib` via `libloading`.
         let lib = match unsafe { Library::new(&loaded_path) } {
             Ok(lib) => {
                 // The OS loader has mapped this image; seal the digest-based claim for this
@@ -404,9 +404,9 @@ impl StagedDylib {
                 return Err(LoaderError::Load(err));
             }
         };
-        // SAFETY: `symbol` is validated to match `nve_get_interface(_[A-Za-z0-9_]+)?`.
-        let get_interface: NveGetInterfaceFn = match unsafe {
-            lib.get::<NveGetInterfaceFn>(sym_nul.as_slice())
+        // SAFETY: `symbol` is validated to match `nv_get_interface(_[A-Za-z0-9_]+)?`.
+        let get_interface: NvGetInterfaceFn = match unsafe {
+            lib.get::<NvGetInterfaceFn>(sym_nul.as_slice())
         } {
             Ok(sym) => *sym,
             Err(err) => {
@@ -426,14 +426,14 @@ impl StagedDylib {
     }
 
     /// Process-wide count of successful `StagedDylib::load` operations (used to verify
-    /// `[INV:multi-surface-shared-dylib]` — N surfaces sharing one `NveAppModule` increment this
+    /// `[INV:multi-surface-shared-dylib]` — N surfaces sharing one `NvAppModule` increment this
     /// counter by exactly 1 per reload generation).
     #[inline]
     pub fn total_staged_loads() -> u64 {
         TOTAL_STAGED_LOADS.load(Ordering::Relaxed)
     }
 
-    pub fn get_interface(&self) -> NveGetInterfaceFn {
+    pub fn get_interface(&self) -> NvGetInterfaceFn {
         self.get_interface
     }
 
@@ -475,7 +475,7 @@ fn stage_private_copy(
     let stem = dylib_path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("nve_app");
+        .unwrap_or("nv_app");
     let dir = staging_dir_in(root, subdir);
     let mut src = std::fs::File::open(dylib_path).map_err(LoaderError::Io)?;
 

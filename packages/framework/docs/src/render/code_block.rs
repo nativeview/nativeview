@@ -1,15 +1,15 @@
-//! Syntax-highlighted code blocks using `nve_mdx::highlight_code`, line numbers, highlighted-line
+//! Syntax-highlighted code blocks using `nativeview_mdx::highlight_code`, line numbers, highlighted-line
 //! accent, theme code font stack, live-region copy feedback, and clipboard copy.
 
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_mdx::{CodeBlock, HighlightLine, highlight_code};
-use nve_ui::{accent_indicator, with_pressable_states, Separator};
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code};
+use nativeview_ui::{accent_indicator, with_pressable_states, Separator};
 
 use crate::state::use_docs_state;
 use crate::theme::syntax_color;
 
-/// Renders a compiled [`nve_mdx::CodeBlock`] with syntax tokens, optional title bar, line highlights, and Copy button.
+/// Renders a compiled [`nativeview_mdx::CodeBlock`] with syntax tokens, optional title bar, line highlights, and Copy button.
 #[component]
 pub fn CodeBlockView(block: CodeBlock, block_key: String) -> Element {
     let lines = if block.highlighted.is_empty() && !block.code.is_empty() {
@@ -41,7 +41,7 @@ pub fn HighlightedCodeView(
     block_key: String,
 ) -> Element {
     let mut state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let is_copied = snap.is_code_copied(&block_key);
     drop(snap);
@@ -93,7 +93,7 @@ pub fn HighlightedCodeView(
             // Containing block for the absolutely positioned live status below: without it the
             // status resolves against the root and escapes `docs-main-scroll`, growing the
             // document so the whole page scrolls alongside the content pane.
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .position_relative()
                 .width_pct(100.0)
                 .min_width_px(0.0)
@@ -105,7 +105,7 @@ pub fn HighlightedCodeView(
 
             // Top bar: optional filename title, language pill, Copy button + polite live status
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_row()
                     .justify_content(FlexJustify::SpaceBetween)
@@ -114,10 +114,10 @@ pub fn HighlightedCodeView(
                     .bg(theme.surface.base),
 
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
+                    nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
                     if let Some(ref fname) = title {
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.label.size)
                                 .font_weight(600)
                                 .font_family(code_font)
@@ -127,13 +127,13 @@ pub fn HighlightedCodeView(
                     }
                     if let Some(ref lang_label) = lang_badge {
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .padding_xy(6.0, 2.0)
                                 .radius(4.0)
                                 .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{lang_label}"
                             }
                         }
@@ -141,21 +141,21 @@ pub fn HighlightedCodeView(
                 }
 
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0),
+                    nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0),
                     pressable {
                         test_id: "{copy_tid}",
                         accessibility_role: "button",
                         accessibility_label: "Copy code to clipboard",
-                        nve_table: crate::render::html_data_attrs(vec![(
+                        nv_table: crate::render::html_data_attrs(vec![(
                             "code-copy".to_owned(),
                             "true".to_owned(),
                         )]),
-                        nve_style: copy_style,
+                        nv_style: copy_style,
                         onpress: move |_| {
                             let _ = state.write().copy_code(&key_for_copy, &code_for_copy);
                         },
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(copy_fg),
+                            nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(copy_fg),
                             "{copy_label}"
                         }
                     }
@@ -163,14 +163,14 @@ pub fn HighlightedCodeView(
                         test_id: "{copy_live_tid}",
                         accessibility_role: "status",
                         aria_live: "polite",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .position_absolute()
                             .width_px(1.0)
                             .height_px(1.0)
                             .overflow_mode(Overflow::Hidden),
                         if is_copied {
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.primary),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.primary),
                                 "Copied to clipboard"
                             }
                         }
@@ -183,12 +183,12 @@ pub fn HighlightedCodeView(
             // Highlighted code lines
             scrollview {
                 accessibility_role: "code",
-                nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().padding_y(10.0),
+                nv_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().padding_y(10.0),
                 if lines.is_empty() {
                     view {
-                        nve_style: TypedStyle::new().padding_x(14.0),
+                        nv_style: TypedStyle::new().padding_x(14.0),
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.code.size)
                                 .font_family(code_font)
                                 .white_space(WhiteSpace::Pre)
@@ -215,12 +215,12 @@ pub fn HighlightedCodeView(
                             rsx! {
                                 view {
                                     key: "{block_key}-ln-{line.line_no}",
-                                    nve_table: nve_dioxus::table_attr_fn_with_clear(
+                                    nv_table: nativeview_dioxus::table_attr_fn_with_clear(
                                         move |tx, node| {
                                             if is_highlighted {
-                                                tx.edit::<nve_web_html::HtmlDataAttrs>(node)
+                                                tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
                                                     .entries(Some(
-                                                        nve_web_html::DataAttrList::from_pairs(
+                                                        nativeview_web_html::DataAttrList::from_pairs(
                                                             vec![(
                                                                 "data-line-highlighted".to_owned(),
                                                                 "true".to_owned(),
@@ -229,16 +229,16 @@ pub fn HighlightedCodeView(
                                                     ));
                                             } else if tx
                                                 .store()
-                                                .has::<nve_web_html::HtmlDataAttrs>(node)
+                                                .has::<nativeview_web_html::HtmlDataAttrs>(node)
                                             {
-                                                tx.detach::<nve_web_html::HtmlDataAttrs>(node);
+                                                tx.detach::<nativeview_web_html::HtmlDataAttrs>(node);
                                             }
                                         },
                                         |tx, node| {
-                                            tx.detach::<nve_web_html::HtmlDataAttrs>(node);
+                                            tx.detach::<nativeview_web_html::HtmlDataAttrs>(node);
                                         },
                                     ),
-                                    nve_style: TypedStyle::new()
+                                    nv_style: TypedStyle::new()
                                         .width_pct(100.0)
                                         .flex_row()
                                         .align_items(FlexAlign::Center)
@@ -247,7 +247,7 @@ pub fn HighlightedCodeView(
                                         .bg(line_bg),
 
                                     view {
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .width_px(2.0)
                                             .height_px(16.0)
                                             .flex_shrink(0.0)
@@ -257,7 +257,7 @@ pub fn HighlightedCodeView(
 
                                     if display_line_numbers {
                                         text {
-                                            nve_style: TypedStyle::new()
+                                            nv_style: TypedStyle::new()
                                                 .min_width_px(theme.scaled_control_px(26.0))
                                                 .flex_shrink(0.0)
                                                 .font_size(theme.typography.label.size)
@@ -270,7 +270,7 @@ pub fn HighlightedCodeView(
 
                                     view {
                                         test_id: "docs-code-tokens",
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .display(Display::Block)
                                             .flex_row()
                                             .flex_grow(1.0)
@@ -278,7 +278,7 @@ pub fn HighlightedCodeView(
                                             .line_height_ratio(theme.typography.code.line_height),
                                         if line.tokens.is_empty() {
                                             text {
-                                                nve_style: TypedStyle::new()
+                                                nv_style: TypedStyle::new()
                                                     .display(Display::Inline)
                                                     .font_size(theme.typography.code.size)
                                                     .font_family(code_font)
@@ -294,11 +294,11 @@ pub fn HighlightedCodeView(
                                                     rsx! {
                                                         text {
                                                             key: "{block_key}-ln-{line.line_no}-tok-{tok_idx}",
-                                                            nve_table: nve_dioxus::table_attr_fn_with_clear(
+                                                            nv_table: nativeview_dioxus::table_attr_fn_with_clear(
                                                                 move |tx, node| {
-                                                                    tx.edit::<nve_web_html::HtmlDataAttrs>(node)
+                                                                    tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
                                                                         .entries(Some(
-                                                                            nve_web_html::DataAttrList::from_pairs(
+                                                                            nativeview_web_html::DataAttrList::from_pairs(
                                                                                 vec![(
                                                                                     "data-token".to_owned(),
                                                                                     tok_kind.to_owned(),
@@ -307,10 +307,10 @@ pub fn HighlightedCodeView(
                                                                         ));
                                                                 },
                                                                 |tx, node| {
-                                                                    tx.detach::<nve_web_html::HtmlDataAttrs>(node);
+                                                                    tx.detach::<nativeview_web_html::HtmlDataAttrs>(node);
                                                                 },
                                                             ),
-                                                            nve_style: TypedStyle::new()
+                                                            nv_style: TypedStyle::new()
                                                                 .display(Display::Inline)
                                                                 .font_size(theme.typography.code.size)
                                                                 .font_family(code_font)

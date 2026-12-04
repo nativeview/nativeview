@@ -1,13 +1,13 @@
-//! Web DOM & SSR adapter for `nve-svg` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-svg` (`WebTableSystem`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_web::css::WriteCss;
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_svg::{ColorRgba, Svg, SvgPicture};
+use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_svg::{ColorRgba, Svg, SvgPicture};
 
-/// `WebTableSystem` plugin for [`Svg`] (`nve.svg`).
+/// `WebTableSystem` plugin for [`Svg`] (`nv.svg`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgWebSystem;
 
@@ -35,7 +35,7 @@ impl SvgWebSystem {
         let Some(c) = tint else {
             return;
         };
-        out.push_str("--nve-svg-tint:");
+        out.push_str("--nv-svg-tint:");
         ColorRgba::from(c).write_css(out);
         out.push(';');
     }
@@ -69,7 +69,7 @@ impl WebTableSystem for SvgWebSystem {
         let mut decls = String::new();
         Self::write_tint_decl(row.tint(), &mut decls);
         if !decls.is_empty() {
-            out.push_hashed_class_rule("nve-svg-", decls);
+            out.push_hashed_class_rule("nv-svg-", decls);
         }
     }
 
@@ -79,7 +79,7 @@ impl WebTableSystem for SvgWebSystem {
             out.push_str(&vb);
             out.push('"');
             if mirror {
-                out.push_str(" data-nve-mirror=\"directional\"");
+                out.push_str(" data-nv-mirror=\"directional\"");
             }
         }
     }
@@ -98,9 +98,9 @@ impl WebTableSystem for SvgWebSystem {
         if let Some((vb, mirror)) = Self::write_view_box_and_mirror(store, node) {
             ctx.set_attr(node, "viewBox", &vb);
             if mirror {
-                ctx.set_attr(node, "data-nve-mirror", "directional");
+                ctx.set_attr(node, "data-nv-mirror", "directional");
             } else {
-                ctx.remove_attr(node, "data-nve-mirror");
+                ctx.remove_attr(node, "data-nv-mirror");
             }
             let mut inner = String::new();
             if Self::write_inner_into(store, node, &mut inner) {
@@ -108,7 +108,7 @@ impl WebTableSystem for SvgWebSystem {
             }
         } else {
             ctx.remove_attr(node, "viewBox");
-            ctx.remove_attr(node, "data-nve-mirror");
+            ctx.remove_attr(node, "data-nv-mirror");
             ctx.clear_inner_html(node);
         }
     }
@@ -117,11 +117,11 @@ impl WebTableSystem for SvgWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::ssr_variants::ssr_style_overrides;
-    use nve_backend_web::{WebBackend, WebTableRegistry};
-    use nve_store::ChangeSet;
-    use nve_svg::{Paint, VectorPathCmd, VectorShape};
-    use nve_tables::tables::Typography;
+    use nativeview_backend_web::ssr_variants::ssr_style_overrides;
+    use nativeview_backend_web::{WebBackend, WebTableRegistry};
+    use nativeview_store::ChangeSet;
+    use nativeview_svg::{Paint, VectorPathCmd, VectorShape};
+    use nativeview_tables::tables::Typography;
 
     fn svg_store(pic: &SvgPicture, tint: Option<Rgba>) -> NodeStore {
         let mut store = NodeStore::new();
@@ -161,34 +161,34 @@ mod tests {
         let light_ssr = web.render_ssr(&light);
         let untinted_ssr = web.render_ssr(&untinted);
 
-        // Inner `<path>` markup reads `--nve-svg-tint` (default `#000`) + `fill-opacity`, keeping fixed colors literal.
-        assert!(dark_ssr.html.contains("fill=\"var(--nve-svg-tint,#000)\""), "{}", dark_ssr.html);
+        // Inner `<path>` markup reads `--nv-svg-tint` (default `#000`) + `fill-opacity`, keeping fixed colors literal.
+        assert!(dark_ssr.html.contains("fill=\"var(--nv-svg-tint,#000)\""), "{}", dark_ssr.html);
         assert!(dark_ssr.html.contains("fill-opacity=\"0.502\""), "{}", dark_ssr.html);
-        assert!(dark_ssr.html.contains("stroke=\"var(--nve-svg-tint,#000)\""), "{}", dark_ssr.html);
+        assert!(dark_ssr.html.contains("stroke=\"var(--nv-svg-tint,#000)\""), "{}", dark_ssr.html);
         assert!(dark_ssr.html.contains("fill=\"#ef4444\""), "{}", dark_ssr.html);
 
-        // Class CSS drives `--nve-svg-tint` only when tinted; untinted omits the rule and falls back to `#000`.
-        assert!(dark_ssr.style_css.contains("--nve-svg-tint:#f8fafc;"), "{}", dark_ssr.style_css);
-        assert!(light_ssr.style_css.contains("--nve-svg-tint:#0f172a;"), "{}", light_ssr.style_css);
-        assert!(!untinted_ssr.style_css.contains("--nve-svg-tint:"), "{}", untinted_ssr.style_css);
+        // Class CSS drives `--nv-svg-tint` only when tinted; untinted omits the rule and falls back to `#000`.
+        assert!(dark_ssr.style_css.contains("--nv-svg-tint:#f8fafc;"), "{}", dark_ssr.style_css);
+        assert!(light_ssr.style_css.contains("--nv-svg-tint:#0f172a;"), "{}", light_ssr.style_css);
+        assert!(!untinted_ssr.style_css.contains("--nv-svg-tint:"), "{}", untinted_ssr.style_css);
 
         // 4-polarity SSR diffing recolors via class rule override without changing HTML.
         let mut reg = WebTableRegistry::new();
         reg.register(SvgWebSystem);
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 1, "{overrides:?}");
-        let expected_prefix = match nve_backend_web::CssClassNaming::default() {
-            nve_backend_web::CssClassNaming::Readable => ".nve-svg-",
-            nve_backend_web::CssClassNaming::Compact => "._p",
+        let expected_prefix = match nativeview_backend_web::CssClassNaming::default() {
+            nativeview_backend_web::CssClassNaming::Readable => ".nv-svg-",
+            nativeview_backend_web::CssClassNaming::Compact => "._p",
         };
         assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "--nve-svg-tint:#0f172a;");
+        assert_eq!(overrides[0].declarations, "--nv-svg-tint:#0f172a;");
 
         let to_untinted = ssr_style_overrides(&dark, &untinted, &reg).expect("same tree");
         assert_eq!(to_untinted.len(), 1, "{to_untinted:?}");
-        assert_eq!(to_untinted[0].declarations, "--nve-svg-tint:unset;");
+        assert_eq!(to_untinted[0].declarations, "--nv-svg-tint:unset;");
 
-        // Co-attached Typography::color never collides with `--nve-svg-tint`.
+        // Co-attached Typography::color never collides with `--nv-svg-tint`.
         let mut typo_svg = NodeStore::new();
         let mut tx = typo_svg.tx();
         let n = tx.create();
@@ -200,6 +200,6 @@ mod tests {
         tx.commit_into(&mut ChangeSet::default());
         let co_ssr = web.render_ssr(&typo_svg);
         assert!(co_ssr.style_css.contains("color:#ff0000;"), "{}", co_ssr.style_css);
-        assert!(co_ssr.style_css.contains("--nve-svg-tint:#0f172a;"), "{}", co_ssr.style_css);
+        assert!(co_ssr.style_css.contains("--nv-svg-tint:#0f172a;"), "{}", co_ssr.style_css);
     }
 }

@@ -1,22 +1,22 @@
-//! The Kitchen Sink's Vector Graphics section end to end: every `nve.svg` node realizes a parsed
+//! The Kitchen Sink's Vector Graphics section end to end: every `nv.svg` node realizes a parsed
 //! picture at its intended size, theme tones drive the icon tint, fill rules / `meet` letterboxing
 //! show in real Skia pixels, and the web backend emits the matching inline `<svg>` markup.
 #![expect(clippy::panic, reason = "shared test helpers name the failing node in their message")]
 
 mod common;
 
-use nve_abi::{ColorRgba, FrameId, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::{PixelBuffer, SkiaBackend};
-use nve_backend_web::WebBackend;
-use nve_dioxus::DioxusSurface;
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_example_kitchen_sink::create_surface;
-use nve_store::{NodeId, Rgba};
-use nve_svg::{FillRule, Paint, Svg, SvgPicture};
-use nve_svg_skia::SvgSkiaSystem;
-use nve_svg_web::SvgWebSystem;
-use nve_tables::TestIdExt;
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_example_kitchen_sink::create_surface;
+use nativeview_store::{NodeId, Rgba};
+use nativeview_svg::{FillRule, Paint, Svg, SvgPicture};
+use nativeview_svg_skia::SvgSkiaSystem;
+use nativeview_svg_web::SvgWebSystem;
+use nativeview_tables::TestIdExt;
 
 const ICONS: [&str; 10] =
     ["house", "search", "settings", "heart", "bell", "sun", "moon", "camera", "circle-check", "arrow-right"];
@@ -62,11 +62,11 @@ impl Gallery {
         self.app.store().get_by_test_id(test_id).unwrap_or_else(|e| panic!("no node {test_id}: {e:?}"))
     }
 
-    /// `(picture, tint, layout rect)` of the `nve.svg` node `test_id`.
+    /// `(picture, tint, layout rect)` of the `nv.svg` node `test_id`.
     fn svg(&self, test_id: &str) -> (SvgPicture, Option<Rgba>, LayoutRect) {
         let store = self.app.store();
         let node = self.node(test_id);
-        let row = store.try_row::<Svg>(node).unwrap_or_else(|| panic!("{test_id} has no nve.svg row"));
+        let row = store.try_row::<Svg>(node).unwrap_or_else(|| panic!("{test_id} has no nv.svg row"));
         let pic = store.resource::<SvgPicture>(row.picture()).unwrap_or_else(|| panic!("{test_id} has no picture"));
         let rect = self.skia.layout_of(node).unwrap_or_else(|| panic!("{test_id} not laid out"));
         (pic.to_owned(), row.tint(), rect)
@@ -169,13 +169,13 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
         }
         let ssr = g.web.render_ssr(g.app.store());
         let ColorRgba { r, g: gr, b, .. } = want.into();
-        let color_decl = format!("--nve-svg-tint:#{r:02x}{gr:02x}{b:02x};");
+        let color_decl = format!("--nv-svg-tint:#{r:02x}{gr:02x}{b:02x};");
         assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
         for name in ICONS {
             let svg = inline_svg(&ssr.html, &format!("ks-svg-icon-{name}"));
             assert!(
-                svg.contains("<path") && svg.contains("stroke=\"var(--nve-svg-tint,#000)\"") && !svg.contains("stroke=\"#"),
-                "{tone}: {name} web strokes should use var(--nve-svg-tint,#000): {svg}"
+                svg.contains("<path") && svg.contains("stroke=\"var(--nv-svg-tint,#000)\"") && !svg.contains("stroke=\"#"),
+                "{tone}: {name} web strokes should use var(--nv-svg-tint,#000): {svg}"
             );
         }
     }
@@ -203,11 +203,11 @@ fn tint_reaches_only_current_color_paints() {
     for tone in ["text", "accent", "success"] {
         let (_, tint, _) = g.svg(&format!("ks-svg-mixed-{tone}"));
         let ColorRgba { r, g: gr, b, .. } = tint.expect("tinted").into();
-        let color_decl = format!("--nve-svg-tint:#{r:02x}{gr:02x}{b:02x};");
+        let color_decl = format!("--nv-svg-tint:#{r:02x}{gr:02x}{b:02x};");
         assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
         let svg = inline_svg(html, &format!("ks-svg-mixed-{tone}"));
-        assert_eq!(svg.matches("stroke=\"var(--nve-svg-tint,#000)\"").count(), 2, "{tone} outline: {svg}");
-        assert!(svg.contains("fill=\"var(--nve-svg-tint,#000)\" fill-opacity=\"0.25"), "{tone} body keeps its opacity: {svg}");
+        assert_eq!(svg.matches("stroke=\"var(--nv-svg-tint,#000)\"").count(), 2, "{tone} outline: {svg}");
+        assert!(svg.contains("fill=\"var(--nv-svg-tint,#000)\" fill-opacity=\"0.25"), "{tone} body keeps its opacity: {svg}");
         assert!(svg.contains("fill=\"#ef4444\""), "{tone}: the fixed badge stays red: {svg}");
     }
     // A picture without currentColor ignores the tint: same web output as untinted.
@@ -252,7 +252,7 @@ fn web_emits_inline_svg_for_every_node() {
     let mut g = Gallery::new();
     g.press("ks-nav-vector");
     let html = g.web.render_html(g.app.store());
-    assert_eq!(html.matches("<svg").count(), every_svg_test_id().len(), "one inline <svg> per nve.svg node");
+    assert_eq!(html.matches("<svg").count(), every_svg_test_id().len(), "one inline <svg> per nv.svg node");
     for needle in [
         r#"viewBox="0 0 24 24""#,
         r#"viewBox="0 0 96 64""#,

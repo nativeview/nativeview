@@ -1,5 +1,5 @@
-//! Zero-waste `pub mod wire` Rust emitter backed by `nve_abi::WireClientCore` and
-//! `nve_abi::wire_*` encode/decode/dispatch helpers.
+//! Zero-waste `pub mod wire` Rust emitter backed by `nativeview_abi::WireClientCore` and
+//! `nativeview_abi::wire_*` encode/decode/dispatch helpers.
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::{
@@ -59,11 +59,11 @@ fn emit_module_wire_bindings(
 
     writeln!(
         out,
-        "    pub struct {client}<T: nve_abi::codec::ByteTransport>(nve_abi::WireClientCore<T, {{ {svc_const} }}>);"
+        "    pub struct {client}<T: nativeview_abi::codec::ByteTransport>(nativeview_abi::WireClientCore<T, {{ {svc_const} }}>);"
     );
     writeln!(out);
-    writeln!(out, "    impl<T: nve_abi::codec::ByteTransport> {client}<T> {{");
-    writeln!(out, "        #[inline] pub const fn new(transport: T) -> Self {{ Self(nve_abi::WireClientCore::new(transport)) }}");
+    writeln!(out, "    impl<T: nativeview_abi::codec::ByteTransport> {client}<T> {{");
+    writeln!(out, "        #[inline] pub const fn new(transport: T) -> Self {{ Self(nativeview_abi::WireClientCore::new(transport)) }}");
     writeln!(out, "        #[inline] pub fn transport(&self) -> &T {{ self.0.transport() }}");
     writeln!(out, "        #[inline] pub fn into_inner(self) -> T {{ self.0.into_inner() }}");
     let batch = DirectBatchSpec::from_module(m, spec);
@@ -85,7 +85,7 @@ fn emit_module_wire_bindings(
         if !sync_methods.is_empty() {
             writeln!(
                 out,
-                "    impl<T: nve_abi::codec::ByteTransport> super::{pascal}Backend for {client}<T> {{"
+                "    impl<T: nativeview_abi::codec::ByteTransport> super::{pascal}Backend for {client}<T> {{"
             );
             for method in &sync_methods {
                 emit_wire_client_sync_method(out, "        ", m, method, false, spec);
@@ -99,7 +99,7 @@ fn emit_module_wire_bindings(
         if !async_methods.is_empty() {
             writeln!(
                 out,
-                "    impl<T: nve_abi::codec::ByteTransport> super::{pascal}AsyncBackend for {client}<T> {{"
+                "    impl<T: nativeview_abi::codec::ByteTransport> super::{pascal}AsyncBackend for {client}<T> {{"
             );
             for method in &async_methods {
                 emit_wire_client_async_method(out, "        ", m, method, false, spec);
@@ -133,27 +133,27 @@ fn qualify_super_param_type(ty: &HybridType) -> String {
 fn map_transport_err_fn(err: &DirectErrKind) -> String {
     match err {
         DirectErrKind::None => "|_e| _e".to_owned(),
-        DirectErrKind::ModStatus => "nve_abi::NveModStatus::from".to_owned(),
+        DirectErrKind::ModStatus => "nativeview_abi::NvModStatus::from".to_owned(),
         DirectErrKind::CustomEnum(name) => format!(
-            "|_e| match _e {{ nve_abi::codec::TransportError::Status(_c) => super::{name}::from_status_code(_c), _o => super::{name}::from_status_code(nve_abi::NveModStatus::from(_o).as_i32()) }}"
+            "|_e| match _e {{ nativeview_abi::codec::TransportError::Status(_c) => super::{name}::from_status_code(_c), _o => super::{name}::from_status_code(nativeview_abi::NvModStatus::from(_o).as_i32()) }}"
         ),
-        DirectErrKind::String => "nve_abi::wire_map_transport_err_string".to_owned(),
+        DirectErrKind::String => "nativeview_abi::wire_map_transport_err_string".to_owned(),
     }
 }
 
 fn reply_decode_fn(ty: &HybridType, shape: &WirePayloadShape) -> String {
     match shape {
-        WirePayloadShape::Empty => "nve_abi::wire_decode_empty".to_owned(),
-        WirePayloadShape::RawStr => "nve_abi::wire_decode_raw_str".to_owned(),
+        WirePayloadShape::Empty => "nativeview_abi::wire_decode_empty".to_owned(),
+        WirePayloadShape::RawStr => "nativeview_abi::wire_decode_raw_str".to_owned(),
         WirePayloadShape::RawBytes => format!("|_b| {RESULT}::Ok(_b.to_vec())"),
         WirePayloadShape::OptRawStr => {
-            "|_b| nve_abi::codec::decode_opt_raw_str(_b).map_err(nve_abi::codec::TransportError::Codec)".to_owned()
+            "|_b| nativeview_abi::codec::decode_opt_raw_str(_b).map_err(nativeview_abi::codec::TransportError::Codec)".to_owned()
         }
-        WirePayloadShape::OptRawBytes => "nve_abi::wire_decode_opt_raw_bytes".to_owned(),
+        WirePayloadShape::OptRawBytes => "nativeview_abi::wire_decode_opt_raw_bytes".to_owned(),
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
-            format!("nve_abi::wire_decode_exact::<{}>", qualify_super_type(ty))
+            format!("nativeview_abi::wire_decode_exact::<{}>", qualify_super_type(ty))
         }
     }
 }
@@ -170,13 +170,13 @@ fn emit_wire_client_sync_method(
     let ret = DirectReturnSpec::classify(method, spec);
     let ok_ty = ret.ok_hybrid_type(method);
     let ret_sig = if for_rust_impl && ret.err == DirectErrKind::None {
-        format!("{RESULT}<{}, nve_abi::codec::TransportError>", qualify_super_type(ok_ty))
+        format!("{RESULT}<{}, nativeview_abi::codec::TransportError>", qualify_super_type(ok_ty))
     } else {
         qualify_super_type(&method.return_type)
     };
     write!(out, "{vis}fn {mname}(&self");
     if !for_rust_impl && m.surface_scoped {
-        write!(out, ", _surface: nve_abi::SurfaceToken");
+        write!(out, ", _surface: nativeview_abi::SurfaceToken");
     }
     for p in &method.params {
         write!(out, ", {}: {}", rust_ident(&p.name), qualify_super_param_type(&p.ty));
@@ -204,13 +204,13 @@ fn emit_wire_client_async_method(
     let ret = DirectReturnSpec::classify(method, spec);
     let ok_ty = ret.ok_hybrid_type(method);
     let cb_ret = if for_rust_impl && ret.err == DirectErrKind::None {
-        format!("{RESULT}<{}, nve_abi::codec::TransportError>", qualify_super_type(ok_ty))
+        format!("{RESULT}<{}, nativeview_abi::codec::TransportError>", qualify_super_type(ok_ty))
     } else {
         qualify_super_type(&method.return_type)
     };
     write!(out, "{vis}fn {mname}(&self");
     if !for_rust_impl && m.surface_scoped {
-        write!(out, ", _surface: nve_abi::SurfaceToken");
+        write!(out, ", _surface: nativeview_abi::SurfaceToken");
     }
     for p in &method.params {
         write!(out, ", {}: {}", rust_ident(&p.name), qualify_super_param_type(&p.ty));
@@ -258,11 +258,11 @@ fn emit_wire_core_call(
         WirePayloadShape::FixedScalar(ty) => {
             let p = rust_ident(&params[0].name);
             let sz = fixed_wire_size(ty, spec).unwrap_or(8);
-            writeln!(out, "{indent}self.0.{prefix}_fixed::<{sz}, _, _>({mid}, |_nve_w| nve_abi::codec::NveEncode::encode(&{p}, _nve_w), {done_arg}{dec}, {map_e})");
+            writeln!(out, "{indent}self.0.{prefix}_fixed::<{sz}, _, _>({mid}, |_nv_w| nativeview_abi::codec::NvEncode::encode(&{p}, _nv_w), {done_arg}{dec}, {map_e})");
         }
         WirePayloadShape::FixedStruct { size, .. } => {
             let p = rust_ident(&params[0].name);
-            writeln!(out, "{indent}self.0.{prefix}_fixed::<{size}, _, _>({mid}, |_nve_w| nve_abi::codec::NveEncode::encode(&{p}, _nve_w), {done_arg}{dec}, {map_e})");
+            writeln!(out, "{indent}self.0.{prefix}_fixed::<{size}, _, _>({mid}, |_nv_w| nativeview_abi::codec::NvEncode::encode(&{p}, _nv_w), {done_arg}{dec}, {map_e})");
         }
         WirePayloadShape::OptRawStr => {
             let p = rust_ident(&params[0].name);
@@ -273,10 +273,10 @@ fn emit_wire_core_call(
             writeln!(out, "{indent}self.0.{prefix}_opt_bytes({mid}, {p}.as_deref(), {done_arg}{dec}, {map_e})");
         }
         WirePayloadShape::Positional => {
-            writeln!(out, "{indent}self.0.{prefix}_encoded({mid}, |_nve_w| {{");
+            writeln!(out, "{indent}self.0.{prefix}_encoded({mid}, |_nv_w| {{");
             for p in params {
                 let pn = rust_ident(&p.name);
-                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", &pn, &p.ty);
+                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nv_w", &pn, &p.ty);
             }
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}, {done_arg}{dec}, {map_e})");
@@ -286,10 +286,10 @@ fn emit_wire_core_call(
 
 fn map_backend_err_to_transport(err: &DirectErrKind) -> &'static str {
     match err {
-        DirectErrKind::ModStatus => "nve_abi::codec::TransportError::from",
-        DirectErrKind::CustomEnum(_) => "|_e| nve_abi::codec::TransportError::Status(_e.as_i32())",
-        DirectErrKind::String => "nve_abi::codec::TransportError::Internal",
-        DirectErrKind::None => "|_| nve_abi::codec::TransportError::Internal(::std::string::String::new())",
+        DirectErrKind::ModStatus => "nativeview_abi::codec::TransportError::from",
+        DirectErrKind::CustomEnum(_) => "|_e| nativeview_abi::codec::TransportError::Status(_e.as_i32())",
+        DirectErrKind::String => "nativeview_abi::codec::TransportError::Internal",
+        DirectErrKind::None => "|_| nativeview_abi::codec::TransportError::Internal(::std::string::String::new())",
     }
 }
 
@@ -303,12 +303,12 @@ fn emit_wire_sync_dispatcher(
 ) {
     let is_host = m.implementation == HybridImpl::Host;
     if is_host {
-        let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
-        writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Backend + ?Sized>(backend: &B{surf_sig}, method_id: u32, req: &[u8], on_reply: impl ::core::ops::FnOnce(&[u8])) -> {RESULT}<(), nve_abi::codec::TransportError> {{");
+        let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
+        writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Backend + ?Sized>(backend: &B{surf_sig}, method_id: u32, req: &[u8], on_reply: impl ::core::ops::FnOnce(&[u8])) -> {RESULT}<(), nativeview_abi::codec::TransportError> {{");
     } else if m.stateless {
-        writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Hybrid>(method_id: u32, req: &[u8], on_reply: impl ::core::ops::FnOnce(&[u8])) -> {RESULT}<(), nve_abi::codec::TransportError> {{");
+        writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Hybrid>(method_id: u32, req: &[u8], on_reply: impl ::core::ops::FnOnce(&[u8])) -> {RESULT}<(), nativeview_abi::codec::TransportError> {{");
     } else {
-        writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Hybrid + ?Sized>(backend: &mut B, method_id: u32, req: &[u8], on_reply: impl ::core::ops::FnOnce(&[u8])) -> {RESULT}<(), nve_abi::codec::TransportError> {{");
+        writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Hybrid + ?Sized>(backend: &mut B, method_id: u32, req: &[u8], on_reply: impl ::core::ops::FnOnce(&[u8])) -> {RESULT}<(), nativeview_abi::codec::TransportError> {{");
     }
     writeln!(out, "        match method_id {{");
     for method in sync_methods {
@@ -335,18 +335,18 @@ fn emit_wire_sync_dispatcher(
             format!("<B as super::{pascal}Hybrid>::{mn}({})", a.join(", "))
         };
         if ret.err == DirectErrKind::None {
-            writeln!(out, "                let _nve_ok = {call};");
+            writeln!(out, "                let _nv_ok = {call};");
         } else {
             let map_e = map_backend_err_to_transport(&ret.err);
-            writeln!(out, "                let _nve_ok = {call}.map_err({map_e})?;");
+            writeln!(out, "                let _nv_ok = {call}.map_err({map_e})?;");
         }
-        emit_dispatch_reply_encode(out, "                ", "_nve_ok", ok_ty, &reply_shape, spec);
+        emit_dispatch_reply_encode(out, "                ", "_nv_ok", ok_ty, &reply_shape, spec);
         writeln!(out, "            }}");
     }
     if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
         emit_wire_dispatch_batch_arm(out, b);
     }
-    writeln!(out, "            _ => {RESULT}::Err(nve_abi::codec::TransportError::Unsupported),");
+    writeln!(out, "            _ => {RESULT}::Err(nativeview_abi::codec::TransportError::Unsupported),");
     writeln!(out, "        }}");
     writeln!(out, "    }}");
     writeln!(out);
@@ -360,10 +360,10 @@ fn emit_wire_async_dispatcher(
     snake: &str,
     spec: &HybridFileSpec,
 ) {
-    let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
+    let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
     writeln!(
         out,
-        "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}AsyncBackend + ?Sized>(backend: &B{surf_sig}, method_id: u32, req: &[u8], on_done: nve_abi::codec::TransportDoneFn) {{"
+        "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}AsyncBackend + ?Sized>(backend: &B{surf_sig}, method_id: u32, req: &[u8], on_done: nativeview_abi::codec::TransportDoneFn) {{"
     );
     writeln!(out, "        match method_id {{");
     for method in async_methods {
@@ -378,15 +378,15 @@ fn emit_wire_async_dispatcher(
         let map_e = map_backend_err_to_transport(&ret.err);
         let ret_ty = qualify_super_type(&method.return_type);
         let cb_body = match &reply_shape {
-            WirePayloadShape::Empty => format!("nve_abi::wire_dispatch_async_void(_nve_res, on_done, {map_e})"),
+            WirePayloadShape::Empty => format!("nativeview_abi::wire_dispatch_async_void(_nv_res, on_done, {map_e})"),
             WirePayloadShape::RawStr | WirePayloadShape::RawBytes => {
-                format!("nve_abi::wire_dispatch_async_raw(_nve_res, on_done, {map_e})")
+                format!("nativeview_abi::wire_dispatch_async_raw(_nv_res, on_done, {map_e})")
             }
             WirePayloadShape::OptRawStr | WirePayloadShape::OptRawBytes => {
-                format!("nve_abi::wire_dispatch_async_opt_raw(_nve_res, on_done, {map_e})")
+                format!("nativeview_abi::wire_dispatch_async_opt_raw(_nv_res, on_done, {map_e})")
             }
             _ => format!(
-                "nve_abi::wire_dispatch_async_reply(_nve_res, on_done, {map_e}, |_nve_ok, _nve_w| nve_abi::codec::NveEncode::encode(&_nve_ok, _nve_w))"
+                "nativeview_abi::wire_dispatch_async_reply(_nv_res, on_done, {map_e}, |_nv_ok, _nv_w| nativeview_abi::codec::NvEncode::encode(&_nv_ok, _nv_w))"
             ),
         };
         let mut call_a = Vec::new();
@@ -394,11 +394,11 @@ fn emit_wire_async_dispatcher(
             call_a.push("surface".to_owned());
         }
         call_a.extend(args);
-        call_a.push(format!("::std::boxed::Box::new(move |_nve_res: {ret_ty}| {cb_body})"));
+        call_a.push(format!("::std::boxed::Box::new(move |_nv_res: {ret_ty}| {cb_body})"));
         writeln!(out, "                let _ = backend.{mn}({});", call_a.join(", "));
         writeln!(out, "            }}");
     }
-    writeln!(out, "            _ => on_done({RESULT}::Err(nve_abi::codec::TransportError::Unsupported)),");
+    writeln!(out, "            _ => on_done({RESULT}::Err(nativeview_abi::codec::TransportError::Unsupported)),");
     writeln!(out, "        }}");
     writeln!(out, "    }}");
     writeln!(out);
@@ -413,24 +413,24 @@ pub(crate) fn emit_dispatch_req_decode_with_prefix(
 ) -> Vec<String> {
     match shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{indent}nve_abi::wire_decode_empty(req)?;");
+            writeln!(out, "{indent}nativeview_abi::wire_decode_empty(req)?;");
             Vec::new()
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{indent}let _nve_a0 = ::core::str::from_utf8(req).map_err(|_| nve_abi::codec::TransportError::Codec(nve_abi::codec::CodecError::InvalidUtf8))?;");
-            vec!["_nve_a0".to_owned()]
+            writeln!(out, "{indent}let _nv_a0 = ::core::str::from_utf8(req).map_err(|_| nativeview_abi::codec::TransportError::Codec(nativeview_abi::codec::CodecError::InvalidUtf8))?;");
+            vec!["_nv_a0".to_owned()]
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "{indent}let _nve_a0 = req;");
-            vec!["_nve_a0".to_owned()]
+            writeln!(out, "{indent}let _nv_a0 = req;");
+            vec!["_nv_a0".to_owned()]
         }
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{indent}let _nve_a0 = nve_abi::codec::decode_opt_raw_str(req)?;");
-            vec!["_nve_a0".to_owned()]
+            writeln!(out, "{indent}let _nv_a0 = nativeview_abi::codec::decode_opt_raw_str(req)?;");
+            vec!["_nv_a0".to_owned()]
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{indent}let _nve_a0 = nve_abi::wire_decode_opt_raw_bytes(req)?;");
-            vec!["_nve_a0".to_owned()]
+            writeln!(out, "{indent}let _nv_a0 = nativeview_abi::wire_decode_opt_raw_bytes(req)?;");
+            vec!["_nv_a0".to_owned()]
         }
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
@@ -440,24 +440,24 @@ pub(crate) fn emit_dispatch_req_decode_with_prefix(
                 .all(|p| !matches!(p.ty, HybridType::String | HybridType::Bytes));
             if params.len() == 1 && all_owned {
                 let ty = rust_owned_type_with_prefix(&params[0].ty, type_prefix);
-                writeln!(out, "{indent}let _nve_a0 = nve_abi::wire_decode_exact::<{ty}>(req)?;");
-                return vec!["_nve_a0".to_owned()];
+                writeln!(out, "{indent}let _nv_a0 = nativeview_abi::wire_decode_exact::<{ty}>(req)?;");
+                return vec!["_nv_a0".to_owned()];
             }
             if params.len() == 2 && all_owned {
                 let t0 = rust_owned_type_with_prefix(&params[0].ty, type_prefix);
                 let t1 = rust_owned_type_with_prefix(&params[1].ty, type_prefix);
-                writeln!(out, "{indent}let (_nve_a0, _nve_a1) = nve_abi::wire_decode_exact::<({t0}, {t1})>(req)?;");
-                return vec!["_nve_a0".to_owned(), "_nve_a1".to_owned()];
+                writeln!(out, "{indent}let (_nv_a0, _nv_a1) = nativeview_abi::wire_decode_exact::<({t0}, {t1})>(req)?;");
+                return vec!["_nv_a0".to_owned(), "_nv_a1".to_owned()];
             }
-            writeln!(out, "{indent}let mut _nve_rb = nve_abi::codec::ByteReader::new(req);");
+            writeln!(out, "{indent}let mut _nv_rb = nativeview_abi::codec::ByteReader::new(req);");
             let mut names = Vec::with_capacity(params.len());
             for (idx, p) in params.iter().enumerate() {
-                let v = format!("_nve_a{idx}");
-                let dec = wire_decode_expr_with_prefix("&mut _nve_rb", &p.ty, true, type_prefix);
+                let v = format!("_nv_a{idx}");
+                let dec = wire_decode_expr_with_prefix("&mut _nv_rb", &p.ty, true, type_prefix);
                 writeln!(out, "{indent}let {v} = {dec};");
                 names.push(v);
             }
-            writeln!(out, "{indent}_nve_rb.finish()?;");
+            writeln!(out, "{indent}_nv_rb.finish()?;");
             names
         }
     }
@@ -476,33 +476,33 @@ fn emit_async_dispatch_req_decode(
     let bail = "{ on_done(::core::result::Result::Err(_e)); return; }";
     match shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{indent}if let {RESULT}::Err(_e) = nve_abi::wire_decode_empty(req) {bail}");
+            writeln!(out, "{indent}if let {RESULT}::Err(_e) = nativeview_abi::wire_decode_empty(req) {bail}");
             return Vec::new();
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{indent}let _nve_a0 = match ::core::str::from_utf8(req) {{ {RESULT}::Ok(_s) => _s, {RESULT}::Err(_) => {{ on_done({RESULT}::Err(nve_abi::codec::TransportError::Codec(nve_abi::codec::CodecError::InvalidUtf8))); return; }} }};");
-            return vec!["_nve_a0".to_owned()];
+            writeln!(out, "{indent}let _nv_a0 = match ::core::str::from_utf8(req) {{ {RESULT}::Ok(_s) => _s, {RESULT}::Err(_) => {{ on_done({RESULT}::Err(nativeview_abi::codec::TransportError::Codec(nativeview_abi::codec::CodecError::InvalidUtf8))); return; }} }};");
+            return vec!["_nv_a0".to_owned()];
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "{indent}let _nve_a0 = req;");
-            return vec!["_nve_a0".to_owned()];
+            writeln!(out, "{indent}let _nv_a0 = req;");
+            return vec!["_nv_a0".to_owned()];
         }
         WirePayloadShape::FixedScalar(_) | WirePayloadShape::FixedStruct { .. } | WirePayloadShape::Positional
             if params.len() == 1 && all_owned =>
         {
             let ty = rust_owned_type_with_prefix(&params[0].ty, type_prefix);
-            writeln!(out, "{indent}let _nve_a0 = match nve_abi::wire_decode_exact::<{ty}>(req) {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_e) => {bail} }};");
-            return vec!["_nve_a0".to_owned()];
+            writeln!(out, "{indent}let _nv_a0 = match nativeview_abi::wire_decode_exact::<{ty}>(req) {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_e) => {bail} }};");
+            return vec!["_nv_a0".to_owned()];
         }
         WirePayloadShape::Positional if params.len() == 2 && all_owned => {
             let t0 = rust_owned_type_with_prefix(&params[0].ty, type_prefix);
             let t1 = rust_owned_type_with_prefix(&params[1].ty, type_prefix);
-            writeln!(out, "{indent}let (_nve_a0, _nve_a1) = match nve_abi::wire_decode_exact::<({t0}, {t1})>(req) {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_e) => {bail} }};");
-            return vec!["_nve_a0".to_owned(), "_nve_a1".to_owned()];
+            writeln!(out, "{indent}let (_nv_a0, _nv_a1) = match nativeview_abi::wire_decode_exact::<({t0}, {t1})>(req) {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_e) => {bail} }};");
+            return vec!["_nv_a0".to_owned(), "_nv_a1".to_owned()];
         }
         _ => {}
     }
-    writeln!(out, "{indent}let _nve_parsed = (|| -> {RESULT}<_, nve_abi::codec::TransportError> {{");
+    writeln!(out, "{indent}let _nv_parsed = (|| -> {RESULT}<_, nativeview_abi::codec::TransportError> {{");
     let args = emit_dispatch_req_decode_with_prefix(out, &format!("{indent}    "), params, shape, type_prefix);
     let ok_tuple = if args.len() == 1 {
         args[0].clone()
@@ -511,7 +511,7 @@ fn emit_async_dispatch_req_decode(
     };
     writeln!(out, "{indent}    {RESULT}::Ok({ok_tuple})");
     writeln!(out, "{indent}}})();");
-    writeln!(out, "{indent}let {ok_tuple} = match _nve_parsed {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_e) => {bail} }};");
+    writeln!(out, "{indent}let {ok_tuple} = match _nv_parsed {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_e) => {bail} }};");
     args
 }
 
@@ -528,20 +528,20 @@ fn emit_dispatch_reply_encode(
         WirePayloadShape::RawStr => writeln!(out, "{indent}on_reply({var}.as_bytes()); {RESULT}::Ok(())"),
         WirePayloadShape::RawBytes => writeln!(out, "{indent}on_reply({var}.as_slice()); {RESULT}::Ok(())"),
         WirePayloadShape::OptRawStr => {
-            writeln!(out, "{indent}nve_abi::wire_reply_opt_bytes({var}.as_deref().map(str::as_bytes), on_reply)");
+            writeln!(out, "{indent}nativeview_abi::wire_reply_opt_bytes({var}.as_deref().map(str::as_bytes), on_reply)");
         }
         WirePayloadShape::OptRawBytes => {
-            writeln!(out, "{indent}nve_abi::wire_reply_opt_bytes({var}.as_deref(), on_reply)");
+            writeln!(out, "{indent}nativeview_abi::wire_reply_opt_bytes({var}.as_deref(), on_reply)");
         }
         WirePayloadShape::FixedScalar(_) => {
             let sz = fixed_wire_size(ty, spec).unwrap_or(8);
-            writeln!(out, "{indent}nve_abi::wire_reply_fixed::<{sz}>(|_nve_w| nve_abi::codec::NveEncode::encode(&{var}, _nve_w), on_reply)");
+            writeln!(out, "{indent}nativeview_abi::wire_reply_fixed::<{sz}>(|_nv_w| nativeview_abi::codec::NvEncode::encode(&{var}, _nv_w), on_reply)");
         }
         WirePayloadShape::FixedStruct { size, .. } => {
-            writeln!(out, "{indent}nve_abi::wire_reply_fixed::<{size}>(|_nve_w| nve_abi::codec::NveEncode::encode(&{var}, _nve_w), on_reply)");
+            writeln!(out, "{indent}nativeview_abi::wire_reply_fixed::<{size}>(|_nv_w| nativeview_abi::codec::NvEncode::encode(&{var}, _nv_w), on_reply)");
         }
         WirePayloadShape::Positional => {
-            writeln!(out, "{indent}nve_abi::wire_reply_encoded(|_nve_w| nve_abi::codec::NveEncode::encode(&{var}, _nve_w), on_reply)");
+            writeln!(out, "{indent}nativeview_abi::wire_reply_encoded(|_nv_w| nativeview_abi::codec::NvEncode::encode(&{var}, _nv_w), on_reply)");
         }
     }
 }

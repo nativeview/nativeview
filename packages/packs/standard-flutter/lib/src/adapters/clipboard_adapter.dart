@@ -2,8 +2,8 @@
 library;
 
 import 'package:flutter/services.dart' as services;
-import 'package:nve_clipboard_dart/nve_clipboard_dart.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'common.dart';
 

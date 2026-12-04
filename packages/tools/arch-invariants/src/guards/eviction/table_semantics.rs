@@ -2,7 +2,7 @@
 //!
 //! Now that `TableSemantics`, `AriaSortDirection`, `TableSortDirection`, `ALL_TABLE_SEMANTICS_ATTRS`,
 //! and `TableSemanticsWebSystem` live exclusively in `packages/modules/accessibility/*`, this guard
-//! enforces zero tolerance for NVE table-semantics symbols, definitions, or table keys in
+//! enforces zero tolerance for NV table-semantics symbols, definitions, or table keys in
 //! production source under `packages/core/**` and `packages/backends/**` across every language.
 //!
 //! Legitimate non-TableSemantics identifiers (`Accessibility`, `AriaRole::Table`, `AriaRole::Row`,
@@ -25,29 +25,29 @@ const SPEC: EvictionSpec = EvictionSpec {
         "TableSortDirection",
         "ALL_TABLE_SEMANTICS_ATTRS",
         "TableSemanticsWebSystem",
-        "NVE_TABLE_TABLE_SEMANTICS",
-        "NveTableSemantics",
-        "NveAriaSortDirection",
-        "NveAccessibilityTables",
-        "nveAccessibilityTables",
-        "NVE_ACCESSIBILITY_TABLES",
+        "NV_TABLE_TABLE_SEMANTICS",
+        "NvTableSemantics",
+        "NvAriaSortDirection",
+        "NvAccessibilityTables",
+        "nvAccessibilityTables",
+        "NV_ACCESSIBILITY_TABLES",
         "table_semantics",
         "table_semantics_nodes",
-        "nve_accessibility",
-        "nve_accessibility_web",
+        "nativeview_accessibility",
+        "nativeview_accessibility_web",
     ],
     ident_prefixes: &[
-        "NVE_TABLE_TABLE_SEMANTICS_",
-        "NVE_ARIA_SORT_DIRECTION_",
+        "NV_TABLE_TABLE_SEMANTICS_",
+        "NV_ARIA_SORT_DIRECTION_",
     ],
     qualified_spells: &[
-        "NveTables.TableSemantics",
-        "NveTables.Values.AriaSortDirection",
+        "NvTables.TableSemantics",
+        "NvTables.Values.AriaSortDirection",
     ],
     string_keys: &[
-        "\"nve.table_semantics\"",
-        "'nve.table_semantics'",
-        "nve/accessibility/",
+        "\"nv.table_semantics\"",
+        "'nv.table_semantics'",
+        "nv/accessibility/",
     ],
     rust_item_names: &["TableSemantics", "AriaSortDirection", "TableSortDirection"],
     rust_mod_names: &["table_semantics"],
@@ -61,7 +61,7 @@ pub fn check_no_table_semantics_in_core_or_backends(idx: &RepoIndex) -> Vec<Viol
     run_eviction_check(idx, &SPEC)
 }
 
-/// Scans one production source file (any language supported by `source_lexer`) for evicted NVE
+/// Scans one production source file (any language supported by `source_lexer`) for evicted NV
 /// table-semantics symbols, table keys, or definitions.
 pub fn scan_table_semantics_eviction_source(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     scan_eviction_source(&SPEC, rel, raw, out);
@@ -98,31 +98,31 @@ mod tests {
             ),
             (
                 "packages/backends/web/src/aria.rs",
-                "const KEY: &str = \"nve.table_semantics\";",
+                "const KEY: &str = \"nv.table_semantics\";",
             ),
             (
                 "packages/backends/web/src/aria.rs",
-                "pub use nve_accessibility::ALL_TABLE_SEMANTICS_ATTRS;",
+                "pub use nativeview_accessibility::ALL_TABLE_SEMANTICS_ATTRS;",
             ),
             (
                 "packages/backends/web/src/lib.rs",
                 "struct S { table_semantics_nodes: usize }",
             ),
             (
-                "packages/backends/gtk/NveGtkA11y.cpp",
-                "uint64_t k = NVE_TABLE_TABLE_SEMANTICS_KEY;",
+                "packages/backends/gtk/NvGtkA11y.cpp",
+                "uint64_t k = NV_TABLE_TABLE_SEMANTICS_KEY;",
             ),
             (
-                "packages/backends/apple/NveAppleA11y.mm",
-                "uint8_t s = NVE_ARIA_SORT_DIRECTION_ASCENDING;",
+                "packages/backends/apple/NvAppleA11y.mm",
+                "uint8_t s = NV_ARIA_SORT_DIRECTION_ASCENDING;",
             ),
             (
-                "packages/backends/swiftui/Sources/NveSwiftUI/NveA11y.swift",
-                "let t = NveTables.TableSemantics.key",
+                "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvA11y.swift",
+                "let t = NvTables.TableSemantics.key",
             ),
             (
                 "packages/backends/flutter/lib/src/a11y.dart",
-                "const key = 'nve.table_semantics';",
+                "const key = 'nv.table_semantics';",
             ),
             (
                 "packages/backends/flutter/lib/src/a11y.dart",
@@ -130,19 +130,19 @@ mod tests {
             ),
             (
                 "packages/core/host-dart/lib/src/tables.dart",
-                "final t = nveAccessibilityTables;",
+                "final t = nvAccessibilityTables;",
             ),
             (
                 "packages/core/host-ts/src/tables.ts",
-                "export const t = NVE_ACCESSIBILITY_TABLES;",
+                "export const t = NV_ACCESSIBILITY_TABLES;",
             ),
             (
-                "packages/backends/android/src/main/java/dev/nve/android/A11y.java",
-                "long k = NveAccessibilityTables.TABLE_SEMANTICS;",
+                "packages/backends/android/src/main/java/io/github/nativeview/android/A11y.java",
+                "long k = NvAccessibilityTables.TABLE_SEMANTICS;",
             ),
             (
                 "packages/backends/gtk/src/a11y.cpp",
-                "#include <nve/accessibility/nve_accessibility_tables.generated.h>",
+                "#include <nv/accessibility/nv_accessibility_tables.generated.h>",
             ),
         ] {
             assert!(
@@ -164,8 +164,8 @@ mod tests {
                 "pub const ALL_ACCESSIBILITY_ATTRS: [&str; 1] = [\"role\"];",
             ),
             (
-                "packages/backends/apple/NveAppleSceneNodes.mm",
-                "case NVE_ARIA_ROLE_TABLE: return A11yRole::Table;",
+                "packages/backends/apple/NvAppleSceneNodes.mm",
+                "case NV_ARIA_ROLE_TABLE: return A11yRole::Table;",
             ),
         ] {
             let hits = scan(rel, snippet);

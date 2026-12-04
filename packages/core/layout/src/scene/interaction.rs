@@ -2,15 +2,15 @@
 //! `:disabled`), pointer capture, and ancestor-inheriting [`CursorKind`] resolution shared across
 //! [`LaidOutScene`] consumers.
 
-use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
-use nve_tables::interaction::{
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
+use nativeview_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
 };
-use nve_tables::snapshots::{
+use nativeview_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     DragDrop, Interaction, PointerCaptureMode, TextAlign, Typography, Visual, paint_of_box,
 };
 
@@ -500,11 +500,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> InteractionChange<'_> {
         self.last_focus_transition = None;
         self.bump_interaction_epoch();
-        let is_text = node_id.is_some_and(|id| nve_engine::is_text_entry_node(store, id));
+        let is_text = node_id.is_some_and(|id| nativeview_engine::is_text_entry_node(store, id));
         let _ = self.interaction.set_focus_ex(node_id, modality, is_text);
         if self.interaction.focused() == node_id {
             let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
-            nve_engine::snapshot_focus_anchor(
+            nativeview_engine::snapshot_focus_anchor(
                 store,
                 &super::cascade_of(&self.layout, &self.interaction),
                 &mut anchor,

@@ -1,11 +1,11 @@
 //! Unified, zero-allocation focusability, modal tracking, and deterministic unmount focus recovery
 //! over `&NodeStore`, shared across `LaidOutScene` (Skia/Headless) and `WebBackend`.
 
-use nve_abi::NodeId;
-use nve_store::NodeStore;
-use nve_tables::interaction::{resolve_focus_visible, FocusModality};
-use nve_tables::semantics::SemanticStyleOracle;
-use nve_tables::tables::Interaction;
+use nativeview_abi::NodeId;
+use nativeview_store::NodeStore;
+use nativeview_tables::interaction::{resolve_focus_visible, FocusModality};
+use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_tables::tables::Interaction;
 
 pub use crate::focus_query::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,

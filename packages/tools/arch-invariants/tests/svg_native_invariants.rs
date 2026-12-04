@@ -1,6 +1,6 @@
-//! Architectural invariant tests for native `nve.svg` rendering on every native platform host.
+//! Architectural invariant tests for native `nv.svg` rendering on every native platform host.
 
-use nve_arch_invariants::{assert_no_violations, repo_index, svg_native_guard};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, svg_native_guard};
 use svg_native_guard::{
     check_sources, check_sources_with_tables, Required, CALL_SITES, EXEMPT_BACKENDS, EXEMPT_HOSTS, RENDERERS,
 };
@@ -10,7 +10,7 @@ use svg_native_guard::{
 fn every_native_host_draws_svg_with_its_platform_path_api() {
     let violations = svg_native_guard::check_svg_native_every_host(repo_index());
     assert_no_violations(
-        "every native host renders nve.svg through its own vector path API ([INV:svg-native-every-host])",
+        "every native host renders nv.svg through its own vector path API ([INV:svg-native-every-host])",
         &violations,
     );
 }
@@ -63,7 +63,7 @@ fn synthetic_sources_with_every_token_pass() {
 
 #[test]
 fn a_token_only_in_comments_fails() {
-    let file = "packages/modules/svg/gtk/NveGtkSvg.cpp";
+    let file = "packages/modules/svg/gtk/NvGtkSvg.cpp";
     for doctored in [
         "// (void)render_svg_to_cairo(cr, w, h, pic, tint);\n",
         "/* render_svg_to_cairo(cr, w, h, pic, tint); */ int x = 0;\n",
@@ -75,7 +75,7 @@ fn a_token_only_in_comments_fails() {
             "comment-only call site must fail: {doctored:?} -> {v:?}"
         );
     }
-    let renderer = "packages/modules/svg/qt/NveQtSvg.cpp";
+    let renderer = "packages/modules/svg/qt/NvQtSvg.cpp";
     let commented = all_tokens(renderer).replace("Qt::OddEvenFill", "/* Qt::OddEvenFill */");
     let v = check_sources(reader(renderer, commented), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == renderer && v.snippet == "Qt::OddEvenFill"), "{v:?}");
@@ -111,20 +111,20 @@ fn every_host_and_backend_dir_is_covered_or_exempt() {
 #[test]
 fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     let renderers = &[Required {
-        file: "packages/backends/qt/NveQtSvg.cpp",
+        file: "packages/backends/qt/NvQtSvg.cpp",
         tokens: &["QPainterPath", "Qt::OddEvenFill"],
     }];
     let call_sites = &[Required {
-        file: "packages/backends/qt/NveQtPaint.cpp",
+        file: "packages/backends/qt/NvQtPaint.cpp",
         tokens: &["paint_svg("],
     }];
     let backend_dirs = vec!["qt".to_owned(), "skia".to_owned()];
-    let exempt_backends = &[("skia", "Rust Skia backend paints via nve-svg-skia")];
+    let exempt_backends = &[("skia", "Rust Skia backend paints via nativeview-svg-skia")];
 
     let ok = check_sources_with_tables(
         |f| match f {
-            "packages/backends/qt/NveQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
-            "packages/backends/qt/NveQtPaint.cpp" => Some("paint_svg(p);".into()),
+            "packages/backends/qt/NvQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
+            "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
         renderers,
@@ -140,8 +140,8 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     // Comment-only token + hand-written rasterizer word under packages/backends/* fail.
     let bad = check_sources_with_tables(
         |f| match f {
-            "packages/backends/qt/NveQtSvg.cpp" => Some("QPainterPath p; /* Qt::OddEvenFill */ int scanline = 0;".into()),
-            "packages/backends/qt/NveQtPaint.cpp" => Some("paint_svg(p);".into()),
+            "packages/backends/qt/NvQtSvg.cpp" => Some("QPainterPath p; /* Qt::OddEvenFill */ int scanline = 0;".into()),
+            "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
         renderers,
@@ -158,8 +158,8 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     // Covered backend listed in exempt_backends fails.
     let both = check_sources_with_tables(
         |f| match f {
-            "packages/backends/qt/NveQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
-            "packages/backends/qt/NveQtPaint.cpp" => Some("paint_svg(p);".into()),
+            "packages/backends/qt/NvQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
+            "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
         renderers,
@@ -184,10 +184,10 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
     }];
     let call_sites = &[Required {
         file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
-        tokens: &["NveSvgTablePainter("],
+        tokens: &["NvSvgTablePainter("],
     }];
     let backend_dirs = vec!["flutter".to_owned(), "skia".to_owned()];
-    let exempt_backends = &[("skia", "Rust Skia backend paints via nve-svg-skia")];
+    let exempt_backends = &[("skia", "Rust Skia backend paints via nativeview-svg-skia")];
 
     let ok = check_sources_with_tables(
         |f| match f {
@@ -195,7 +195,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
                 Some("p.quadraticBezierTo(0, 0, 1, 1); p.fillType = PathFillType.evenOdd;".into())
             }
             "packages/packs/standard-flutter/lib/src/standard_painters.dart" => {
-                Some("target.add(NveSvgTablePainter());".into())
+                Some("target.add(NvSvgTablePainter());".into())
             }
             _ => None,
         },
@@ -215,7 +215,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
                 Some("p.quadraticBezierTo(0, 0, 1, 1); // PathFillType.evenOdd\nint scanline = 0;".into())
             }
             "packages/packs/standard-flutter/lib/src/standard_painters.dart" => {
-                Some("target.add(NveSvgTablePainter());".into())
+                Some("target.add(NvSvgTablePainter());".into())
             }
             _ => None,
         },
@@ -238,9 +238,9 @@ fn unit_dir_of_ignores_non_backend_svg_module_subdirs() {
         Some("packages/backends/flutter"),
     );
     for non_backend in [
-        "packages/modules/svg/dart/lib/nve_svg_dart.dart",
-        "packages/modules/svg/cxx/include/nve/svg/svg.hpp",
-        "packages/modules/svg/ts/nve_svg_tables.generated.ts",
+        "packages/modules/svg/dart/lib/nativeview_svg_dart.dart",
+        "packages/modules/svg/cxx/include/nv/svg/svg.hpp",
+        "packages/modules/svg/ts/nv_svg_tables.generated.ts",
         "packages/modules/svg/src/lib.rs",
         "packages/modules/svg/tests/fixtures/native_paint.svgpic",
     ] {
@@ -254,7 +254,7 @@ fn unit_dir_of_ignores_non_backend_svg_module_subdirs() {
 
 #[test]
 fn a_missing_file_fails() {
-    let file = "packages/modules/svg/apple/NveAppleSvgPlugin.mm";
+    let file = "packages/modules/svg/apple/NvAppleSvgPlugin.mm";
     let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == file), "{v:?}");
 }

@@ -1,17 +1,17 @@
 [package]
-name = "nve-{{cap}}-{{leaf}}"
+name = "nativeview-{{cap}}-{{leaf}}"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "{{Leaf}} leaf of nve-{{cap}}: renders the nve.{{snake}} table through {{system}}"
+description = "{{Leaf}} leaf of nativeview-{{cap}}: renders the nv.{{snake}} table through {{system}}"
 
 [dependencies]
-nve-{{backend}} = { workspace = true }
-nve-{{cap}} = { workspace = true }
-nve-store = { workspace = true }
+nativeview-{{backend}} = { workspace = true }
+nativeview-{{cap}} = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

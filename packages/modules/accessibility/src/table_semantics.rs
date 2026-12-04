@@ -4,16 +4,16 @@
 use std::hash::Hasher;
 
 use accesskit::{Node, SortDirection};
-use nve_hash::Xxh64Hasher;
-use nve_store::{NodeId, NodeStore, NveTable, WordEnum};
+use nativeview_hash::Xxh64Hasher;
+use nativeview_store::{NodeId, NodeStore, NvTable, WordEnum};
 
 use crate::node_build::hash_u32;
 
 /// WAI-ARIA `aria-sort` / AccessKit `SortDirection`; wrap in `Option<AriaSortDirection>` for unset.
 ///
-/// Named `AriaSortDirection` (not `Table*`) so generated `NVE_ARIA_SORT_DIRECTION_*` constants
-/// stay outside the `NVE_TABLE_*` key namespace if codegen is ever enabled for
-/// `nve-accessibility`; aliased as [`TableSortDirection`] in Rust.
+/// Named `AriaSortDirection` (not `Table*`) so generated `NV_ARIA_SORT_DIRECTION_*` constants
+/// stay outside the `NV_TABLE_*` key namespace if codegen is ever enabled for
+/// `nativeview-accessibility`; aliased as [`TableSortDirection`] in Rust.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
 pub enum AriaSortDirection {
@@ -50,13 +50,13 @@ pub const ALL_TABLE_SEMANTICS_ATTRS: [&str; 7] = [
     "aria-sort",
 ];
 
-/// Cross-platform table/grid ARIA & AccessKit semantics (`nve.table_semantics`).
+/// Cross-platform table/grid ARIA & AccessKit semantics (`nv.table_semantics`).
 ///
-/// Kept separate from `nve_tables::tables::Accessibility` so non-table nodes carry zero table
+/// Kept separate from `nativeview_tables::tables::Accessibility` so non-table nodes carry zero table
 /// coordinates or span fields. `row_index` and `col_index` use 1-based WAI-ARIA numbering
 /// (`0` = unset); AccessKit maps non-zero values to 0-based `index - 1`.
-#[derive(NveTable)]
-#[nve_table(name = "nve.table_semantics", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.table_semantics", storage = "sparse", flags = "publish")]
 pub struct TableSemantics {
     /// Total row count (`0` = unset; maps to `aria-rowcount` / AccessKit `row_count`).
     #[effect(semantics)]
@@ -94,7 +94,7 @@ impl TableSemanticsRef<'_> {
             ("aria-colindex", self.col_index()),
         ] {
             if val > 0 {
-                emit(attr, nve_abi::num::format_u64(&mut buf, u64::from(val)));
+                emit(attr, nativeview_abi::num::format_u64(&mut buf, u64::from(val)));
             }
         }
         for (attr, val) in [
@@ -102,7 +102,7 @@ impl TableSemanticsRef<'_> {
             ("aria-colspan", self.col_span()),
         ] {
             if val > 1 {
-                emit(attr, nve_abi::num::format_u64(&mut buf, u64::from(val)));
+                emit(attr, nativeview_abi::num::format_u64(&mut buf, u64::from(val)));
             }
         }
         if let Some(sort) = self.sort() {
@@ -180,8 +180,8 @@ pub(crate) fn apply_table_semantics(
 #[cfg(test)]
 mod tests {
     use accesskit::SortDirection;
-    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-    use nve_tables::tables::{Accessibility, AriaRole, CORE_TABLE_DESCS};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+    use nativeview_tables::tables::{Accessibility, AriaRole, CORE_TABLE_DESCS};
 
     use super::{AriaSortDirection, TableSemantics, TableSortDirection};
     use crate::geometry::A11yGeometryProvider;
@@ -189,7 +189,7 @@ mod tests {
 
     struct EmptyGeo;
     impl A11yGeometryProvider for EmptyGeo {
-        fn layout_rect(&self, _id: NodeId) -> Option<nve_engine::LayoutRect> {
+        fn layout_rect(&self, _id: NodeId) -> Option<nativeview_engine::LayoutRect> {
             None
         }
     }
@@ -199,9 +199,9 @@ mod tests {
         assert_eq!(Accessibility::DESC.defaults.len(), 12);
         assert!(
             !CORE_TABLE_DESCS.iter().any(|d| d.key == TableSemantics::KEY),
-            "TableSemantics must live in nve-accessibility, not CORE_TABLE_DESCS"
+            "TableSemantics must live in nativeview-accessibility, not CORE_TABLE_DESCS"
         );
-        assert_eq!(TableSemantics::DESC.name, "nve.table_semantics");
+        assert_eq!(TableSemantics::DESC.name, "nv.table_semantics");
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

@@ -1,29 +1,29 @@
 id: no-legacy-event-style-symbols-rust
 valid:
   - |
-    pub struct NveEvent;
-    pub struct NveEventPayload;
+    pub struct NvEvent;
+    pub struct NvEventPayload;
   - |
     // NativeEventKind, StylePatch in comments are ignored.
-    const MSG: &str = "NveEventPayloadTag EventPayload";
+    const MSG: &str = "NvEventPayloadTag EventPayload";
   - |
     #[cfg(test)]
     mod tests {
         fn check(_k: NativeEventKind, _p: EventPayload, _s: StylePatch, _m: EventMask) {
-            let _ = NveEventPayloadTag::Point;
+            let _ = NvEventPayloadTag::Point;
         }
     }
 invalid:
   - |
     pub fn on_event(kind: NativeEventKind) {}
   - |
-    pub fn tag() -> NveEventPayloadTag { todo!() }
+    pub fn tag() -> NvEventPayloadTag { todo!() }
   - |
     pub fn handle(payload: EventPayload) {}
   - |
     pub fn apply(patch: &StylePatch) {}
   - |
-    pub fn direct(mask: EventMask, ev: NveDirectEvent, t: TypedTableEvent) {}
+    pub fn direct(mask: EventMask, ev: NvDirectEvent, t: TypedTableEvent) {}
   - |
     #[cfg(test)]
     mod tests {}
@@ -36,8 +36,8 @@ invalid:
 id: no-legacy-event-style-symbols-cpp
 valid:
   - |
-    struct NveEvent {};
-    struct NveEventPayload {};
+    struct NvEvent {};
+    struct NvEventPayload {};
     // NativeEventKind in comment
   - |
     void dispatch(const facebook::react::EventPayload& payload);
@@ -53,37 +53,37 @@ invalid:
   - |
     auto k = NativeEventKind::Press;
   - |
-    auto t = NveEventPayloadTag::Point;
+    auto t = NvEventPayloadTag::Point;
   - |
     EventPayload payload;
   - |
-    nve::EventPayload payload;
+    nv::EventPayload payload;
   - |
     StylePatch patch;
   - |
-    NveDirectEvent ev{};
+    NvDirectEvent ev{};
 ---
 id: no-legacy-event-style-symbols-c
 valid:
   - |
-    struct NveEvent { int kind; };
+    struct NvEvent { int kind; };
 invalid:
   - |
-    struct NveDirectEvent ev;
+    struct NvDirectEvent ev;
   - |
     typedef int NativeEventKind;
 ---
 id: no-legacy-event-style-symbols-typescript
 valid:
   - |
-    interface NveEvent { kind: number }
-    interface NveEventPayload { x: number }
+    interface NvEvent { kind: number }
+    interface NvEventPayload { x: number }
     // StylePatch in comment
 invalid:
   - |
     type K = NativeEventKind;
   - |
-    type T = NveEventPayloadTag;
+    type T = NvEventPayloadTag;
   - |
     type P = EventPayload;
   - |
@@ -106,10 +106,10 @@ invalid:
 id: no-legacy-event-style-symbols-javascript
 valid:
   - |
-    const name = "NveDirectEvent";
+    const name = "NvDirectEvent";
 invalid:
   - |
-    const tag = NveEventPayloadTag.POINT;
+    const tag = NvEventPayloadTag.POINT;
   - |
     const obj = { EventPayload };
   - |
@@ -118,30 +118,30 @@ invalid:
 id: no-legacy-event-style-symbols-swift
 valid:
   - |
-    public enum NveEventPayload { case empty }
+    public enum NvEventPayload { case empty }
     // NativeEventKind in comment
 invalid:
   - |
     func send(kind: NativeEventKind) {}
   - |
-    let tag = NveEventPayloadTag.point
+    let tag = NvEventPayloadTag.point
   - |
     let payload: EventPayload
   - |
     struct StylePatch {}
   - |
-    func write(ev: NveDirectEvent) {}
+    func write(ev: NvDirectEvent) {}
 ---
 id: no-legacy-event-style-symbols-kotlin
 valid:
   - |
-    sealed class NveEventPayload
+    sealed class NvEventPayload
     // NativeEventKind in comment
 invalid:
   - |
     fun send(kind: NativeEventKind) {}
   - |
-    val tag = NveEventPayloadTag.POINT
+    val tag = NvEventPayloadTag.POINT
   - |
     val payload: EventPayload? = null
   - |
@@ -150,13 +150,13 @@ invalid:
 id: no-legacy-event-style-symbols-dart
 valid:
   - |
-    sealed class NveEventPayload {}
-    // NveEventPayloadTag in comment
+    sealed class NvEventPayload {}
+    // NvEventPayloadTag in comment
 invalid:
   - |
     void send(NativeEventKind kind) {}
   - |
-    final tag = NveEventPayloadTag.point;
+    final tag = NvEventPayloadTag.point;
   - |
     void handle(EventPayload payload) {}
   - |
@@ -165,9 +165,9 @@ invalid:
 id: no-legacy-event-style-symbols-java
 valid:
   - |
-    class NveEvent {}
+    class NvEvent {}
 invalid:
   - |
-    class Bridge { NveDirectEvent ev; }
+    class Bridge { NvDirectEvent ev; }
   - |
     enum NativeEventKind { PRESS }

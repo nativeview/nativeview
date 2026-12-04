@@ -1,5 +1,5 @@
 //! Mechanical `syn` AST guard enforcing `[INV:dynamic-type-no-fixed-text-height]`:
-//! Text-bearing `nve-ui` components under `packages/framework/ui/src/components/` MUST NOT use
+//! Text-bearing `nativeview-ui` components under `packages/framework/ui/src/components/` MUST NOT use
 //! fixed pixel `.height_px(...)`, `.height(Dimension::Points(...))`, `.max_height_px(...)`, or
 //! `.max_height(Dimension::Points(...))` constraints that clip 150%–300% Dynamic Type.
 //!

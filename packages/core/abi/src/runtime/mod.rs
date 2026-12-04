@@ -1,6 +1,6 @@
-//! Zero-copy host runtime C ABI (`nve_runtime_get_interface`, `NveRuntimeApi`,
-//! `NveSceneView`, `NveNodeRow`, `NveLayoutRect`, `NveRuntimeConfig`,
-//! `NveRuntimeMetrics`, `NveRuntimeStatus`): the one scene ABI every host reads.
+//! Zero-copy host runtime C ABI (`nv_runtime_get_interface`, `NvRuntimeApi`,
+//! `NvSceneView`, `NvNodeRow`, `NvLayoutRect`, `NvRuntimeConfig`,
+//! `NvRuntimeMetrics`, `NvRuntimeStatus`): the one scene ABI every host reads.
 
 mod overlay;
 mod paragraph;
@@ -12,161 +12,161 @@ mod wm;
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 use crate::id::NodeId;
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiAliasDescriptor,
     AbiCallbackDescriptor,
     AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiVtableDescriptor,
-    NveAliasSchema, NveEnumSchema,
-    NveStructSchema, NveVtableSchema,
+    NvAliasSchema, NvEnumSchema,
+    NvStructSchema, NvVtableSchema,
 };
-use crate::value::NveStrSlice;
+use crate::value::NvStrSlice;
 
-pub use overlay::{NveOverlayFlags, NveOverlayItem, NveOverlayLayer};
+pub use overlay::{NvOverlayFlags, NvOverlayItem, NvOverlayLayer};
 pub use scene_facts::{
-    is_close_request_key, NveSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
+    is_close_request_key, NvSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
     CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
 };
-pub use scene_view::NveSceneView;
+pub use scene_view::NvSceneView;
 pub use paragraph::{
-    NveParagraphSpan, NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
+    NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount, ParagraphRunIndex,
     TextRunFlags,
 };
-pub use vtable::{NveRuntimeApi, NveRuntimeGetInterfaceFn};
+pub use vtable::{NvRuntimeApi, NvRuntimeGetInterfaceFn};
 pub use wm::{
-    NveWmEvent, NveWmOpenDesc, NveWmRect, NveWmStatus, NveWmToggleDebounce,
-    NVE_WM_ANCHOR_NONE, NVE_WM_ANCHOR_SCREEN_RECT, NVE_WM_ANCHOR_STATUS_ITEM,
-    NVE_WM_ANCHOR_SURFACE_RECT, NVE_WM_EVENT_CLOSED, NVE_WM_EVENT_CLOSE_REQUESTED,
-    NVE_WM_EVENT_FOCUSED, NVE_WM_EVENT_MOVED, NVE_WM_EVENT_OPENED, NVE_WM_EVENT_RESIZED,
-    NVE_WM_EVENT_SCENE_STATE_CHANGED, NVE_WM_EVENT_STATE_CHANGED, NVE_WM_PRES_ANCHORED_FLYOUT,
-    NVE_WM_PRES_FLOATING_PANEL, NVE_WM_PRES_HEADLESS, NVE_WM_PRES_PIP, NVE_WM_PRES_PRIMARY,
-    NVE_WM_PRES_SECONDARY, NVE_WM_PRES_SHEET,
+    NvWmEvent, NvWmOpenDesc, NvWmRect, NvWmStatus, NvWmToggleDebounce,
+    NV_WM_ANCHOR_NONE, NV_WM_ANCHOR_SCREEN_RECT, NV_WM_ANCHOR_STATUS_ITEM,
+    NV_WM_ANCHOR_SURFACE_RECT, NV_WM_EVENT_CLOSED, NV_WM_EVENT_CLOSE_REQUESTED,
+    NV_WM_EVENT_FOCUSED, NV_WM_EVENT_MOVED, NV_WM_EVENT_OPENED, NV_WM_EVENT_RESIZED,
+    NV_WM_EVENT_SCENE_STATE_CHANGED, NV_WM_EVENT_STATE_CHANGED, NV_WM_PRES_ANCHORED_FLYOUT,
+    NV_WM_PRES_FLOATING_PANEL, NV_WM_PRES_HEADLESS, NV_WM_PRES_PIP, NV_WM_PRES_PRIMARY,
+    NV_WM_PRES_SECONDARY, NV_WM_PRES_SHEET,
 };
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
-    /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 15;
-    /// Exact byte size of one `NveLayoutRect` record (16 bytes).
-    pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
-    /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
-    pub const NVE_NODE_ROW_SIZE: usize = 32;
-    /// Exact byte size of one `NveTextRun` record (48 bytes).
-    pub const NVE_TEXT_RUN_SIZE: usize = 48;
-    /// Exact byte size of one `NveParagraphSpan` record (32 bytes).
-    pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
-    /// Exact byte size of one `NveOverlayItem` record (32 bytes).
-    pub const NVE_OVERLAY_ITEM_SIZE: usize = 32;
-    /// `NveOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and
+    /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 15;
+    /// Exact byte size of one `NvLayoutRect` record (16 bytes).
+    pub const NV_LAYOUT_RECT_SIZE: usize = 16;
+    /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
+    pub const NV_NODE_ROW_SIZE: usize = 32;
+    /// Exact byte size of one `NvTextRun` record (48 bytes).
+    pub const NV_TEXT_RUN_SIZE: usize = 48;
+    /// Exact byte size of one `NvParagraphSpan` record (32 bytes).
+    pub const NV_PARAGRAPH_SPAN_SIZE: usize = 32;
+    /// Exact byte size of one `NvOverlayItem` record (32 bytes).
+    pub const NV_OVERLAY_ITEM_SIZE: usize = 32;
+    /// `NvOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and
     /// a11y; owns close requests even without `CLOSE_ON_ESCAPE`).
-    pub const NVE_OVERLAY_FLAG_MODAL: u16 = 1 << 0;
-    /// `NveOverlayItem::flags`: paint a viewport scrim of `NveOverlayItem::backdrop_color` behind this overlay.
-    pub const NVE_OVERLAY_FLAG_BACKDROP_SCRIM: u16 = 1 << 1;
-    /// `NveOverlayItem::flags`: outside/backdrop press emits `Custom { name: "close" }`.
-    pub const NVE_OVERLAY_FLAG_LIGHT_DISMISS: u16 = 1 << 2;
-    /// `NveOverlayItem::flags`: an unconsumed close request (`Escape` / `GoBack` key down) emits
+    pub const NV_OVERLAY_FLAG_MODAL: u16 = 1 << 0;
+    /// `NvOverlayItem::flags`: paint a viewport scrim of `NvOverlayItem::backdrop_color` behind this overlay.
+    pub const NV_OVERLAY_FLAG_BACKDROP_SCRIM: u16 = 1 << 1;
+    /// `NvOverlayItem::flags`: outside/backdrop press emits `Custom { name: "close" }`.
+    pub const NV_OVERLAY_FLAG_LIGHT_DISMISS: u16 = 1 << 2;
+    /// `NvOverlayItem::flags`: an unconsumed close request (`Escape` / `GoBack` key down) emits
     /// a target-only `Custom { name: "close" }` to this overlay; the runtime routes it, hosts never do.
-    pub const NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE: u16 = 1 << 3;
-    /// Every defined `NveOverlayItem::flags` bit; readers reject any other bit.
-    pub const NVE_OVERLAY_FLAG_MASK: u16 = 0xF;
-    /// `NveOverlayItem::layer`: anchored or manual popover.
-    pub const NVE_OVERLAY_LAYER_POPOVER: u8 = 0;
-    /// `NveOverlayItem::layer`: modal dialog / sheet.
-    pub const NVE_OVERLAY_LAYER_MODAL: u8 = 1;
-    /// `NveOverlayItem::layer`: tooltip (`popover="hint"`).
-    pub const NVE_OVERLAY_LAYER_TOOLTIP: u8 = 2;
-    /// `NveOverlayItem::layer`: menu / listbox.
-    pub const NVE_OVERLAY_LAYER_MENU: u8 = 3;
-    /// Largest valid `NveOverlayItem::layer`; readers reject anything above it.
-    pub const NVE_OVERLAY_LAYER_MAX: u8 = 3;
-    /// Most entries a reader accepts in `NveSceneView::facts` (scanned once per frame).
-    pub const NVE_SCENE_FACT_MAX: u32 = 16;
+    pub const NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE: u16 = 1 << 3;
+    /// Every defined `NvOverlayItem::flags` bit; readers reject any other bit.
+    pub const NV_OVERLAY_FLAG_MASK: u16 = 0xF;
+    /// `NvOverlayItem::layer`: anchored or manual popover.
+    pub const NV_OVERLAY_LAYER_POPOVER: u8 = 0;
+    /// `NvOverlayItem::layer`: modal dialog / sheet.
+    pub const NV_OVERLAY_LAYER_MODAL: u8 = 1;
+    /// `NvOverlayItem::layer`: tooltip (`popover="hint"`).
+    pub const NV_OVERLAY_LAYER_TOOLTIP: u8 = 2;
+    /// `NvOverlayItem::layer`: menu / listbox.
+    pub const NV_OVERLAY_LAYER_MENU: u8 = 3;
+    /// Largest valid `NvOverlayItem::layer`; readers reject anything above it.
+    pub const NV_OVERLAY_LAYER_MAX: u8 = 3;
+    /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
+    pub const NV_SCENE_FACT_MAX: u32 = 16;
     /// `top_layer_states` scene fact: not a top-layer root.
-    pub const NVE_TOP_LAYER_STATE_NONE: u8 = 0;
+    pub const NV_TOP_LAYER_STATE_NONE: u8 = 0;
     /// `top_layer_states` scene fact: effectively-open top-layer root (listed in `overlays`).
-    pub const NVE_TOP_LAYER_STATE_HOISTED: u8 = 1;
+    pub const NV_TOP_LAYER_STATE_HOISTED: u8 = 1;
     /// `top_layer_states` scene fact: closed overlay root; its subtree stays alive but hidden.
-    pub const NVE_TOP_LAYER_STATE_HIDDEN: u8 = 2;
+    pub const NV_TOP_LAYER_STATE_HIDDEN: u8 = 2;
     /// `box_kinds` scene fact: the node generates a box (also every inline run of a rendered
     /// paragraph, which the paragraph root lays out).
-    pub const NVE_BOX_KIND_BOX: u8 = 0;
+    pub const NV_BOX_KIND_BOX: u8 = 0;
     /// `box_kinds` scene fact: effective `display: contents` (no box, no native view; its
     /// children attach to the nearest box-generating ancestor).
-    pub const NVE_BOX_KIND_CONTENTS: u8 = 1;
+    pub const NV_BOX_KIND_CONTENTS: u8 = 1;
     /// `box_kinds` scene fact: effectively `display: none` (its native view hides its subtree).
-    pub const NVE_BOX_KIND_NONE: u8 = 2;
-    /// Sentinel value in `NveSceneView::node_to_paragraph` meaning the node is not a paragraph root.
-    #[nve_abi(hex)]
-    pub const NVE_PARAGRAPH_NONE: u32 = u32::MAX;
-    /// Flag bit in `NveNodeRow::flags` indicating an allocated live node slot (`nve_store::LIVE`).
-    pub const NVE_NODE_ROW_FLAG_LIVE: u8 = 1 << 0;
-    /// Flag bit in `NveNodeRow::flags` indicating an inline run/container inside a paragraph root (`nve_store::INLINE`).
-    pub const NVE_NODE_ROW_FLAG_INLINE: u8 = 1 << 1;
-    /// `NveParagraphSpan::flags`: text slice lives zero-copy in `NveSceneView::text_slab`.
-    pub const NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB: u8 = 1 << 0;
-    /// `NveParagraphSpan::flags`: at least one run has `INTERACTIVE` (gates per-run hit-testing).
-    pub const NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS: u8 = 1 << 1;
-    /// `NveParagraphSpan::flags`: paragraph has `run_len > 1` or non-trivial run background/decoration.
-    pub const NVE_PARAGRAPH_FLAG_MULTI_STYLE: u8 = 1 << 2;
-    /// `NveTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role inside its paragraph.
-    pub const NVE_TEXT_RUN_FLAG_INTERACTIVE: u8 = 1 << 1;
-    /// `NveTextRun::run_flags`: run has `white_space` = `NoWrap` or `Pre`.
-    pub const NVE_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;
-    /// `NveTextRun::run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
-    pub const NVE_TEXT_RUN_FLAG_HIDDEN: u8 = 1 << 3;
-    /// `NveParagraphSpan::base_direction`: infer base direction from strong BiDi characters.
-    pub const NVE_BASE_DIR_AUTO: u8 = 0;
-    /// `NveParagraphSpan::base_direction`: force left-to-right base direction.
-    pub const NVE_BASE_DIR_LTR: u8 = 1;
-    /// `NveParagraphSpan::base_direction`: force right-to-left base direction.
-    pub const NVE_BASE_DIR_RTL: u8 = 2;
-    /// `NveTextRun::line_height_unit`: absolute line height in points.
-    pub const NVE_LINE_HEIGHT_POINTS: u8 = 0;
-    /// `NveTextRun::line_height_unit`: multiplier × 100 of `font_size`.
-    pub const NVE_LINE_HEIGHT_PERCENT: u8 = 1;
-    /// `NveTextRun::line_height_unit`: `normal` (the font's own line height).
-    pub const NVE_LINE_HEIGHT_AUTO: u8 = 2;
+    pub const NV_BOX_KIND_NONE: u8 = 2;
+    /// Sentinel value in `NvSceneView::node_to_paragraph` meaning the node is not a paragraph root.
+    #[nativeview_abi(hex)]
+    pub const NV_PARAGRAPH_NONE: u32 = u32::MAX;
+    /// Flag bit in `NvNodeRow::flags` indicating an allocated live node slot (`nativeview_store::LIVE`).
+    pub const NV_NODE_ROW_FLAG_LIVE: u8 = 1 << 0;
+    /// Flag bit in `NvNodeRow::flags` indicating an inline run/container inside a paragraph root (`nativeview_store::INLINE`).
+    pub const NV_NODE_ROW_FLAG_INLINE: u8 = 1 << 1;
+    /// `NvParagraphSpan::flags`: text slice lives zero-copy in `NvSceneView::text_slab`.
+    pub const NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB: u8 = 1 << 0;
+    /// `NvParagraphSpan::flags`: at least one run has `INTERACTIVE` (gates per-run hit-testing).
+    pub const NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS: u8 = 1 << 1;
+    /// `NvParagraphSpan::flags`: paragraph has `run_len > 1` or non-trivial run background/decoration.
+    pub const NV_PARAGRAPH_FLAG_MULTI_STYLE: u8 = 1 << 2;
+    /// `NvTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role inside its paragraph.
+    pub const NV_TEXT_RUN_FLAG_INTERACTIVE: u8 = 1 << 1;
+    /// `NvTextRun::run_flags`: run has `white_space` = `NoWrap` or `Pre`.
+    pub const NV_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;
+    /// `NvTextRun::run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
+    pub const NV_TEXT_RUN_FLAG_HIDDEN: u8 = 1 << 3;
+    /// `NvParagraphSpan::base_direction`: infer base direction from strong BiDi characters.
+    pub const NV_BASE_DIR_AUTO: u8 = 0;
+    /// `NvParagraphSpan::base_direction`: force left-to-right base direction.
+    pub const NV_BASE_DIR_LTR: u8 = 1;
+    /// `NvParagraphSpan::base_direction`: force right-to-left base direction.
+    pub const NV_BASE_DIR_RTL: u8 = 2;
+    /// `NvTextRun::line_height_unit`: absolute line height in points.
+    pub const NV_LINE_HEIGHT_POINTS: u8 = 0;
+    /// `NvTextRun::line_height_unit`: multiplier × 100 of `font_size`.
+    pub const NV_LINE_HEIGHT_PERCENT: u8 = 1;
+    /// `NvTextRun::line_height_unit`: `normal` (the font's own line height).
+    pub const NV_LINE_HEIGHT_AUTO: u8 = 2;
     /// Flag bit in `measure_surface`: pure sizing pass; never mutates committed viewport/rects or publishes.
-    pub const NVE_MEASURE_FLAG_DRY_RUN: u32 = 1 << 0;
+    pub const NV_MEASURE_FLAG_DRY_RUN: u32 = 1 << 0;
     /// Flag bit in `measure_surface`: intrinsic/unconstrained sizing pass.
-    pub const NVE_MEASURE_FLAG_IDEAL: u32 = 1 << 1;
-    /// Flag bit in `NveRuntimeConfig::flags`: headless controller surface (`SurfacePresentation::Headless`).
+    pub const NV_MEASURE_FLAG_IDEAL: u32 = 1 << 1;
+    /// Flag bit in `NvRuntimeConfig::flags`: headless controller surface (`SurfacePresentation::Headless`).
     /// Allocates zero layout engine / scene / GPU resources while keeping app logic, events, wakes,
     /// and atomic module reloads live at 0 visible windows.
-    pub const NVE_RUNTIME_FLAG_HEADLESS: u32 = 1 << 0;
+    pub const NV_RUNTIME_FLAG_HEADLESS: u32 = 1 << 0;
 }
 
-nve_abi_macros::abi_aliases! {
+nativeview_abi_macros::abi_aliases! {
     const RUNTIME_HANDLE_ALIASES;
 
-    /// Opaque handle to a live `nve-runtime` surface instance.
-    pub type NveRuntimeHandle = *mut c_void;
-    /// Opaque handle to a shared loaded app module (`NveAppModule`) attached across N surfaces.
-    pub type NveModuleHandle = *mut c_void;
+    /// Opaque handle to a live `nativeview-runtime` surface instance.
+    pub type NvRuntimeHandle = *mut c_void;
+    /// Opaque handle to a shared loaded app module (`NvAppModule`) attached across N surfaces.
+    pub type NvModuleHandle = *mut c_void;
 }
 
 concat_abi_slices!(RUNTIME_ALIASES: [AbiAliasDescriptor] = [
     RUNTIME_HANDLE_ALIASES,
     &[
-        <NveOverlayFlags as NveAliasSchema>::SCHEMA,
-        <NveOverlayLayer as NveAliasSchema>::SCHEMA,
+        <NvOverlayFlags as NvAliasSchema>::SCHEMA,
+        <NvOverlayLayer as NvAliasSchema>::SCHEMA,
     ],
 ]);
 
-nve_abi_macros::abi_callbacks! {
+nativeview_abi_macros::abi_callbacks! {
     const RUNTIME_HOOK_CALLBACKS;
 
     /// Wake callback; may fire on any thread.
-    pub type NveRuntimeWakeFn = unsafe extern "C" fn(ctx: *mut c_void);
+    pub type NvRuntimeWakeFn = unsafe extern "C" fn(ctx: *mut c_void);
 
     /// Native multi-run paragraph measurer; owner thread, during layout; measures `paragraph`
     /// (borrowed for the call); `max_width` is INFINITY when unconstrained.
-    pub type NveRuntimeMeasureParagraphFn = unsafe extern "C" fn(
+    pub type NvRuntimeMeasureParagraphFn = unsafe extern "C" fn(
         ctx: *mut c_void,
-        paragraph: *const NveTextParagraphView,
+        paragraph: *const NvTextParagraphView,
         max_width: f32,
         out_width: *mut f32,
         out_height: *mut f32,
@@ -175,9 +175,9 @@ nve_abi_macros::abi_callbacks! {
     /// Optional native per-run glyph hit-tester; owner thread; given content-box local `(local_x,
     /// local_y)` inside a paragraph of width `box_width`, returns the hit run's owning `NodeId`
     /// (`NodeId::NULL` = 0 when clicking trailing whitespace / no glyph hit).
-    pub type NveRuntimeHitTestParagraphFn = unsafe extern "C" fn(
+    pub type NvRuntimeHitTestParagraphFn = unsafe extern "C" fn(
         ctx: *mut c_void,
-        paragraph: *const NveTextParagraphView,
+        paragraph: *const NvTextParagraphView,
         box_width: f32,
         local_x: f32,
         local_y: f32,
@@ -185,16 +185,16 @@ nve_abi_macros::abi_callbacks! {
 
     /// Intrinsic-size-invalidated callback; owner thread, invoked outside internal locks after
     /// layout-affecting commits.
-    pub type NveRuntimeIntrinsicSizeInvalidatedFn = unsafe extern "C" fn(ctx: *mut c_void);
+    pub type NvRuntimeIntrinsicSizeInvalidatedFn = unsafe extern "C" fn(ctx: *mut c_void);
 }
 
 
-/// Status codes returned by [`NveRuntimeApi`] entry points.
+/// Status codes returned by [`NvRuntimeApi`] entry points.
 #[repr(i32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveAbi, ReprEnum)]
-#[nve_abi(c_prefix = "NVE_RUNTIME_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi, ReprEnum)]
+#[nativeview_abi(c_prefix = "NV_RUNTIME_")]
 #[repr_enum(fallback = Error)]
-pub enum NveRuntimeStatus {
+pub enum NvRuntimeStatus {
     Ok = 0,
     InvalidArg = 1,
     Unsupported = 2,
@@ -207,39 +207,39 @@ pub enum NveRuntimeStatus {
 
 /// Zero-copy 16-byte absolute layout rectangle indexed by `NodeIndex` (`1..node_capacity`).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, NveAbi)]
-#[nve_abi(size = 16)]
-pub struct NveLayoutRect {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 16)]
+pub struct NvLayoutRect {
+    #[nativeview_abi(offset = 0)]
     pub x: f32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub y: f32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub width: f32,
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub height: f32,
 }
 
-/// Measured surface dimensions and optional baselines returned by [`NveRuntimeApi::measure_surface`].
+/// Measured surface dimensions and optional baselines returned by [`NvRuntimeApi::measure_surface`].
 ///
 /// `first_baseline` and `last_baseline` are `NaN` when absent.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, NveAbi)]
-#[nve_abi(size = 16)]
-pub struct NveSurfaceMeasure {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, PartialEq, NvAbi)]
+#[nativeview_abi(size = 16)]
+pub struct NvSurfaceMeasure {
+    #[nativeview_abi(offset = 0)]
     pub width: f32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub height: f32,
     /// Distance from the top edge to the first alphabetic baseline (`NaN` = absent).
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub first_baseline: f32,
     /// Distance from the top edge to the last alphabetic baseline (`NaN` = absent).
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub last_baseline: f32,
 }
 
-impl NveSurfaceMeasure {
+impl NvSurfaceMeasure {
     pub const ZERO: Self = Self {
         width: 0.0,
         height: 0.0,
@@ -258,7 +258,7 @@ impl NveSurfaceMeasure {
     }
 }
 
-impl Default for NveSurfaceMeasure {
+impl Default for NvSurfaceMeasure {
     #[inline]
     fn default() -> Self {
         Self::ZERO
@@ -267,64 +267,64 @@ impl Default for NveSurfaceMeasure {
 
 /// Published 12-byte scroll state of one scroll container: the visual child shift (scroll offset
 /// minus any `Scroll::virtual_top_spacer`) that hosts subtract from descendants' absolute
-/// (pre-scroll) [`NveLayoutRect`]s.
+/// (pre-scroll) [`NvLayoutRect`]s.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, NveAbi)]
-#[nve_abi(size = 12)]
-pub struct NveScrollOffset {
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 12)]
+pub struct NvScrollOffset {
     /// Raw `NodeId` of the scroll container.
-    #[nve_abi(offset = 0)]
+    #[nativeview_abi(offset = 0)]
     pub node_id: u32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub x: f32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub y: f32,
 }
 
-/// Zero-copy 32-byte per-node header mirroring `nve_store::NodeRow` directly across C FFI.
+/// Zero-copy 32-byte per-node header mirroring `nativeview_store::NodeRow` directly across C FFI.
 ///
 /// Uses `[u32; 4]` instead of `u128` so C11/C++20/MSVC/32-bit/Swift ClangImporter all agree on
 /// exact byte offsets with zero target ABI variance.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NveAbi)]
-#[nve_abi(size = 32)]
-pub struct NveNodeRow {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(size = 32)]
+pub struct NvNodeRow {
     /// 128-bit attached-table bitset in little-endian 32-bit words (`bit s = word[s/32] & (1<<(s%32))`).
-    #[nve_abi(offset = 0)]
+    #[nativeview_abi(offset = 0)]
     pub table_set: [u32; 4],
     /// Parent `NodeId` (`0` = root / detached).
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub parent: u32,
-    /// Element offset (in `u32` entries) into `NveSceneView::children_slab`.
-    #[nve_abi(offset = 20)]
+    /// Element offset (in `u32` entries) into `NvSceneView::children_slab`.
+    #[nativeview_abi(offset = 20)]
     pub child_off: u32,
-    /// Number of child `u32` `NodeId`s in `NveSceneView::children_slab`.
-    #[nve_abi(offset = 24)]
+    /// Number of child `u32` `NodeId`s in `NvSceneView::children_slab`.
+    #[nativeview_abi(offset = 24)]
     pub child_len: u32,
     /// Slot generation counter (`1..=255`).
-    #[nve_abi(offset = 28)]
+    #[nativeview_abi(offset = 28)]
     pub generation: u8,
     /// Highest-priority realizing `TableSlot` (`0xFF` = plain container).
-    #[nve_abi(offset = 29)]
+    #[nativeview_abi(offset = 29)]
     pub primary_slot: u8,
-    /// Internal per-frame `effect::*` scratch byte in `nve-store`; always `0` over FFI (cleared
+    /// Internal per-frame `effect::*` scratch byte in `nativeview-store`; always `0` over FFI (cleared
     /// before publication).
-    #[nve_abi(offset = 30)]
+    #[nativeview_abi(offset = 30)]
     pub effects: u8,
-    /// Node row flags (`NVE_NODE_ROW_FLAG_LIVE` = bit 0, `NVE_NODE_ROW_FLAG_INLINE` = bit 1).
-    #[nve_abi(offset = 31)]
+    /// Node row flags (`NV_NODE_ROW_FLAG_LIVE` = bit 0, `NV_NODE_ROW_FLAG_INLINE` = bit 1).
+    #[nativeview_abi(offset = 31)]
     pub flags: u8,
 }
 
-impl NveNodeRow {
+impl NvNodeRow {
     #[inline]
     pub const fn is_live(&self) -> bool {
-        (self.flags & NVE_NODE_ROW_FLAG_LIVE) != 0
+        (self.flags & NV_NODE_ROW_FLAG_LIVE) != 0
     }
 
     #[inline]
     pub const fn is_inline(&self) -> bool {
-        (self.flags & NVE_NODE_ROW_FLAG_INLINE) != 0
+        (self.flags & NV_NODE_ROW_FLAG_INLINE) != 0
     }
 
     #[inline]
@@ -338,26 +338,26 @@ impl NveNodeRow {
     }
 }
 
-/// Configuration passed to [`NveRuntimeApi::create`].
+/// Configuration passed to [`NvRuntimeApi::create`].
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, NveAbi)]
-#[nve_abi(size = 24)]
-pub struct NveRuntimeConfig {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, PartialEq, NvAbi)]
+#[nativeview_abi(size = 24)]
+pub struct NvRuntimeConfig {
+    #[nativeview_abi(offset = 0)]
     pub surface_id: u32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub width: f32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub height: f32,
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub scale_factor: f32,
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub flags: u32,
-    #[nve_abi(offset = 20)]
+    #[nativeview_abi(offset = 20)]
     pub _reserved: u32,
 }
 
-impl Default for NveRuntimeConfig {
+impl Default for NvRuntimeConfig {
     fn default() -> Self {
         Self {
             surface_id: 1,
@@ -370,68 +370,68 @@ impl Default for NveRuntimeConfig {
     }
 }
 
-/// Live telemetry counters snapshot returned by [`NveRuntimeApi::get_metrics`].
+/// Live telemetry counters snapshot returned by [`NvRuntimeApi::get_metrics`].
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NveAbi)]
-#[nve_abi(size = 64)]
-pub struct NveRuntimeMetrics {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(size = 64)]
+pub struct NvRuntimeMetrics {
+    #[nativeview_abi(offset = 0)]
     pub frame_id: u64,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub reconcile_us: u64,
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub layout_us: u64,
-    #[nve_abi(offset = 24)]
+    #[nativeview_abi(offset = 24)]
     pub publish_us: u64,
-    #[nve_abi(offset = 32)]
+    #[nativeview_abi(offset = 32)]
     pub wire_bytes_rx: u64,
-    #[nve_abi(offset = 40)]
+    #[nativeview_abi(offset = 40)]
     pub wire_bytes_tx: u64,
-    #[nve_abi(offset = 48)]
+    #[nativeview_abi(offset = 48)]
     pub live_nodes: u32,
-    #[nve_abi(offset = 52)]
+    #[nativeview_abi(offset = 52)]
     pub dirty_nodes: u32,
-    #[nve_abi(offset = 56)]
+    #[nativeview_abi(offset = 56)]
     pub pair_connected: u32,
-    #[nve_abi(offset = 60)]
+    #[nativeview_abi(offset = 60)]
     pub _reserved: u32,
 }
 
 const _: () = {
-    assert!(size_of::<NveLayoutRect>() == NVE_LAYOUT_RECT_SIZE);
-    assert!(align_of::<NveLayoutRect>() == 4);
-    assert!(size_of::<NveSurfaceMeasure>() == 16);
-    assert!(align_of::<NveSurfaceMeasure>() == 4);
-    assert!(offset_of!(NveSurfaceMeasure, width) == 0);
-    assert!(offset_of!(NveSurfaceMeasure, height) == 4);
-    assert!(offset_of!(NveSurfaceMeasure, first_baseline) == 8);
-    assert!(offset_of!(NveSurfaceMeasure, last_baseline) == 12);
-    assert!(size_of::<NveScrollOffset>() == 12);
-    assert!(align_of::<NveScrollOffset>() == 4);
-    assert!(size_of::<NveNodeRow>() == NVE_NODE_ROW_SIZE);
-    assert!(align_of::<NveNodeRow>() == 4);
-    assert!(size_of::<NveTextRun>() == NVE_TEXT_RUN_SIZE);
-    assert!(align_of::<NveTextRun>() == 4);
-    assert!(size_of::<NveParagraphSpan>() == NVE_PARAGRAPH_SPAN_SIZE);
-    assert!(align_of::<NveParagraphSpan>() == 4);
-    assert!(offset_of!(NveTextParagraphView, text) == 16);
-    assert!(offset_of!(NveTextParagraphView, font_families_slab) == 16 + size_of::<NveStrSlice>());
-    assert!(offset_of!(NveTextParagraphView, runs) == 16 + 2 * size_of::<NveStrSlice>());
+    assert!(size_of::<NvLayoutRect>() == NV_LAYOUT_RECT_SIZE);
+    assert!(align_of::<NvLayoutRect>() == 4);
+    assert!(size_of::<NvSurfaceMeasure>() == 16);
+    assert!(align_of::<NvSurfaceMeasure>() == 4);
+    assert!(offset_of!(NvSurfaceMeasure, width) == 0);
+    assert!(offset_of!(NvSurfaceMeasure, height) == 4);
+    assert!(offset_of!(NvSurfaceMeasure, first_baseline) == 8);
+    assert!(offset_of!(NvSurfaceMeasure, last_baseline) == 12);
+    assert!(size_of::<NvScrollOffset>() == 12);
+    assert!(align_of::<NvScrollOffset>() == 4);
+    assert!(size_of::<NvNodeRow>() == NV_NODE_ROW_SIZE);
+    assert!(align_of::<NvNodeRow>() == 4);
+    assert!(size_of::<NvTextRun>() == NV_TEXT_RUN_SIZE);
+    assert!(align_of::<NvTextRun>() == 4);
+    assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
+    assert!(align_of::<NvParagraphSpan>() == 4);
+    assert!(offset_of!(NvTextParagraphView, text) == 16);
+    assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + size_of::<NvStrSlice>());
+    assert!(offset_of!(NvTextParagraphView, runs) == 16 + 2 * size_of::<NvStrSlice>());
     assert!(
-        size_of::<NveTextParagraphView>()
-            == 16 + 2 * size_of::<NveStrSlice>() + size_of::<*const NveTextRun>()
+        size_of::<NvTextParagraphView>()
+            == 16 + 2 * size_of::<NvStrSlice>() + size_of::<*const NvTextRun>()
     );
-    assert!(size_of::<NveOverlayItem>() == NVE_OVERLAY_ITEM_SIZE);
-    assert!(offset_of!(NveSceneView, rows) == 72);
-    assert!(size_of::<NveSceneView>().is_multiple_of(8));
-    assert!(offset_of!(NveSceneView, fact_count) == 72 + 16 * size_of::<*const u8>());
-    assert!(size_of::<NveSceneView>() == 72 + 16 * size_of::<*const u8>() + 8);
-    assert!(size_of::<NveSceneFact>() == 24);
-    assert!(size_of::<NveRuntimeConfig>() == 24);
-    assert!(align_of::<NveRuntimeConfig>() == 4);
-    assert!(size_of::<NveRuntimeMetrics>() == 64);
+    assert!(size_of::<NvOverlayItem>() == NV_OVERLAY_ITEM_SIZE);
+    assert!(offset_of!(NvSceneView, rows) == 72);
+    assert!(size_of::<NvSceneView>().is_multiple_of(8));
+    assert!(offset_of!(NvSceneView, fact_count) == 72 + 16 * size_of::<*const u8>());
+    assert!(size_of::<NvSceneView>() == 72 + 16 * size_of::<*const u8>() + 8);
+    assert!(size_of::<NvSceneFact>() == 24);
+    assert!(size_of::<NvRuntimeConfig>() == 24);
+    assert!(align_of::<NvRuntimeConfig>() == 4);
+    assert!(size_of::<NvRuntimeMetrics>() == 64);
     // 8 on every data model except i386 System V, where `u64` fields are 4-byte aligned.
-    assert!(align_of::<NveRuntimeMetrics>() == align_of::<u64>());
+    assert!(align_of::<NvRuntimeMetrics>() == align_of::<u64>());
 };
 
 concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
@@ -445,36 +445,36 @@ concat_abi_slices!(RUNTIME_CALLBACKS: [AbiCallbackDescriptor] = [
 ]);
 
 const RUNTIME_ENUMS: &[AbiEnumDescriptor] = &[
-    <NveRuntimeStatus as NveEnumSchema>::SCHEMA,
-    <NveWmStatus as NveEnumSchema>::SCHEMA,
+    <NvRuntimeStatus as NvEnumSchema>::SCHEMA,
+    <NvWmStatus as NvEnumSchema>::SCHEMA,
 ];
 
 const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
-    AbiRecordDescriptor::Struct(<NveLayoutRect as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveSurfaceMeasure as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveScrollOffset as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveOverlayItem as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveSceneFact as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveNodeRow as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveTextRun as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveParagraphSpan as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveTextParagraphView as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveRuntimeConfig as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveRuntimeMetrics as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveSceneView as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveWmRect as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveWmOpenDesc as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveWmEvent as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveWmToggleDebounce as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvLayoutRect as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvSurfaceMeasure as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvScrollOffset as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvOverlayItem as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvSceneFact as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvNodeRow as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvTextRun as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvParagraphSpan as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvTextParagraphView as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvRuntimeConfig as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvSceneView as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvWmRect as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvWmOpenDesc as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvWmEvent as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvWmToggleDebounce as NvStructSchema>::SCHEMA),
 ];
 
-const RUNTIME_VTABLES: &[AbiVtableDescriptor] = &[<NveRuntimeApi as NveVtableSchema>::SCHEMA];
+const RUNTIME_VTABLES: &[AbiVtableDescriptor] = &[<NvRuntimeApi as NvVtableSchema>::SCHEMA];
 
 /// Returns the single-source-of-truth Runtime ABI descriptor derived directly from the compiled
-/// `#[derive(NveAbi)]` types in `packages/core/abi/src/runtime/`.
+/// `#[derive(NvAbi)]` types in `packages/core/abi/src/runtime/`.
 pub const fn runtime_abi_descriptor() -> AbiFileDescriptor {
     AbiFileDescriptor {
-        namespace: Some("NveRuntimeAbi"),
+        namespace: Some("NvRuntimeAbi"),
         consts: RUNTIME_CONSTS,
         aliases: RUNTIME_ALIASES,
         callbacks: RUNTIME_CALLBACKS,
@@ -485,15 +485,15 @@ pub const fn runtime_abi_descriptor() -> AbiFileDescriptor {
 }
 
 /// Computes the deterministic, target-independent compile-time XXH64 fingerprint of
-/// [`runtime_abi_descriptor`] chained with [`crate::ffi::NVE_CORE_ABI_SCHEMA_HASH`].
+/// [`runtime_abi_descriptor`] chained with [`crate::ffi::NV_CORE_ABI_SCHEMA_HASH`].
 pub const fn compute_runtime_schema_hash() -> u64 {
     let mut h = crate::Xxh64Hasher::new(0);
-    hash_tag_str(&mut h, "nve.runtime_abi.v2");
-    h.update_u64(crate::ffi::NVE_CORE_ABI_SCHEMA_HASH);
+    hash_tag_str(&mut h, "nv.runtime_abi.v2");
+    h.update_u64(crate::ffi::NV_CORE_ABI_SCHEMA_HASH);
     hash_abi_descriptor_into(&mut h, &runtime_abi_descriptor());
     SceneFact::hash_registry_into(&mut h);
     h.digest()
 }
 
 /// Deterministic XXH64 fingerprint of the zero-copy runtime scene and vtable ABI.
-pub const NVE_RUNTIME_SCHEMA_HASH: u64 = compute_runtime_schema_hash();
+pub const NV_RUNTIME_SCHEMA_HASH: u64 = compute_runtime_schema_hash();

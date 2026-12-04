@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
-use nve_store::Transaction;
+use nativeview_store::Transaction;
 
 pub use crate::runtime_app::FrameTickHook;
 
@@ -336,7 +336,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use nve_store::NodeStore;
+    use nativeview_store::NodeStore;
 
     struct CountingHook {
         remaining: Arc<AtomicU32>,

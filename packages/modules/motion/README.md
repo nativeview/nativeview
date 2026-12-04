@@ -1,19 +1,19 @@
-# `nve-motion`
+# `nativeview-motion`
 
 Pure-spec motion capability: `EasingCurve` (CSS keywords, `cubic-bezier`, springs), closed-form
 `SpringSpec`/`SpringState`, the `MotionClock` track slab, interpolation helpers, and the
-`Motion` (`nve.motion`) table with its `Transitions` resource.
+`Motion` (`nv.motion`) table with its `Transitions` resource.
 
 ## Role & API
 
-- `Motion` (`#[derive(NveTable)]`) references a validated `Transitions` resource (7 words/spec).
+- `Motion` (`#[derive(NvTable)]`) references a validated `Transitions` resource (7 words/spec).
 - `MotionClock` keys tracks by `MotionKey::Named(Key64)` or `MotionKey::Node(NodeId, TransitionProperty)`
   in a sorted dense slab: binary-search lookups, contiguous per-node runs, allocation-free ticks.
-- Leaf adapters: `web/` (`nve-motion-web`, native CSS `transition`, springs via CSS `linear()`),
-  `skia/` (`nve-motion-skia`, a `SkiaFrameHook` driving animated paint).
+- Leaf adapters: `web/` (`nativeview-motion-web`, native CSS `transition`, springs via CSS `linear()`),
+  `skia/` (`nativeview-motion-skia`, a `SkiaFrameHook` driving animated paint).
 
 ```rust
-use nve_motion::{EasingCurve, MotionClock, MotionKey, SpringSpec, TransitionProperty, TransitionSpec};
+use nativeview_motion::{EasingCurve, MotionClock, MotionKey, SpringSpec, TransitionProperty, TransitionSpec};
 
 let mut clock = MotionClock::new();
 clock.animate_spring(MotionKey::named("sheet"), SpringSpec::snappy(), 0.0, 1.0);
@@ -35,5 +35,5 @@ assert_eq!(spring.easing.sample(1.0), 1.0);
 ## Verification
 
 ```bash
-cargo test -p nve-motion -p nve-motion-web -p nve-motion-skia
+cargo test -p nativeview-motion -p nativeview-motion-web -p nativeview-motion-skia
 ```

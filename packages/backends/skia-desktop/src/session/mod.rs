@@ -5,15 +5,15 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs,
 };
-use nve_backend_skia::gpu::{FrameTelemetry, GpuBackendKind, MemoryPressureLevel};
-use nve_backend_skia::{CursorKind, GpuSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-use nve_engine::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
-use nve_layout::DynLayoutEngine;
-use nve_store::{ChangeSet, NodeStore};
-use nve_tables::tables::{core_realization_order, register_core_tables};
+use nativeview_backend_skia::gpu::{FrameTelemetry, GpuBackendKind, MemoryPressureLevel};
+use nativeview_backend_skia::{CursorKind, GpuSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nativeview_engine::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_layout::DynLayoutEngine;
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_tables::tables::{core_realization_order, register_core_tables};
 
 use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent};
@@ -78,7 +78,7 @@ pub fn new_shell_skia_replica_with_bridge(
 }
 
 /// Window-independent controller driving rendering, hit-test -> event dispatch, 2-tier hot
-/// reload, and Frame-0 `frame0.nve2` persistence for any [`DesktopApp`].
+/// reload, and Frame-0 `frame0.nv02` persistence for any [`DesktopApp`].
 pub struct DesktopSession<A: DesktopApp> {
     pub(crate) app: A,
     pub(crate) replica: StoreWireReplica<ShellSkiaBackend>,
@@ -110,7 +110,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) a11y_needs_full_sync: bool,
     pub(crate) last_telemetry: Option<FrameTelemetry>,
     /// Wall-clock instant of the previous animation tick (`None` while idle).
-    pub(crate) frame_clock: nve_engine::ext::frame::FrameClock,
+    pub(crate) frame_clock: nativeview_engine::ext::frame::FrameClock,
     /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
     pub(crate) event_batch_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`crate::app_dispatch`).
@@ -198,7 +198,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.attach_configured_host_bridge(bridge);
         if self.replica.store().frame() > 0 {
             let (store, backend) = self.replica.store_and_backend_mut();
-            let _ = nve_engine::StoreBackend::commit(backend, store, &nve_store::ChangeSet::default());
+            let _ = nativeview_engine::StoreBackend::commit(backend, store, &nativeview_store::ChangeSet::default());
             self.pixel_buffer_dirty = true;
         }
     }
@@ -253,7 +253,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             a11y_dirty_nodes: Vec::new(),
             a11y_needs_full_sync: false,
             last_telemetry: None,
-            frame_clock: nve_engine::ext::frame::FrameClock::new(),
+            frame_clock: nativeview_engine::ext::frame::FrameClock::new(),
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
@@ -424,12 +424,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.app.dispatch_host_event(event)
     }
 
-    /// Dispatches a canonical `NveHostEventBatch` (`NVHB` v1) drained from `CompletionSink`.
+    /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) drained from `CompletionSink`.
     pub fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool {
         self.app.dispatch_host_batch(batch)
     }
 
-    /// Drains queued Direct-First (`NVE_IFACE_DIRECT_HOST = 6`) completions and push events.
+    /// Drains queued Direct-First (`NV_IFACE_DIRECT_HOST = 6`) completions and push events.
     pub fn drain_direct_host_events(&mut self) -> bool {
         self.app.drain_direct_host_events()
     }
@@ -522,9 +522,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
                 let prev_reset_epoch = self.replica.reset_epoch();
                 let res = if is_keyframe {
-                    self.replica.submit_nve2_keyframe(&bytes)
+                    self.replica.submit_nv02_keyframe(&bytes)
                 } else {
-                    self.replica.submit_nve2_frame(&bytes)
+                    self.replica.submit_nv02_frame(&bytes)
                 };
                 match res {
                     Ok(_) => {
@@ -555,7 +555,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 let bytes = self.app.render(frame_id);
                 if !bytes.is_empty() {
                     let prev_reset_epoch = self.replica.reset_epoch();
-                    self.replica.submit_nve2_frame(bytes)?;
+                    self.replica.submit_nv02_frame(bytes)?;
                     if self.replica.reset_epoch() != prev_reset_epoch {
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;

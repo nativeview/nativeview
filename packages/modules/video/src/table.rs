@@ -1,13 +1,13 @@
-//! Slim SSR-bootstrap & presentation-only `#[derive(NveTable)]` schema for [`VideoPlayer`]
-//! (`"nve.video_player"`, 0 commands, 0 table events).
+//! Slim SSR-bootstrap & presentation-only `#[derive(NvTable)]` schema for [`VideoPlayer`]
+//! (`"nv.video_player"`, 0 commands, 0 table events).
 //!
 //! All session lifecycle, playback controls, scrubbing, audio routing, and push events live on
-//! the Direct-FFI control plane (`spec/video.nve.rs`, `0x001C`). This table carries only the
+//! the Direct-FFI control plane (`spec/video.nv.rs`, `0x001C`). This table carries only the
 //! presentation binding (`session_id`, `fit`, `controls`, `poster_uri`) plus `initial_src` for
 //! SSR / `session_id == 0` bootstrap before hydration binds a live session handle.
 
-pub use nve_media_fit::ImageSampling;
-use nve_store::{NveTable, Str, WordEnum};
+pub use nativeview_media_fit::ImageSampling;
+use nativeview_store::{NvTable, Str, WordEnum};
 
 /// How video frames are scaled inside the presentation surface bounds.
 #[repr(u8)]
@@ -30,9 +30,9 @@ impl VideoResizeMode {
     }
 }
 
-/// Slim presentation & SSR-bootstrap video player table (`"nve.video_player"`, 0 commands, 0 table events).
-#[derive(NveTable)]
-#[nve_table(name = "nve.video_player", storage = "sparse", flags = "publish", priority = 120)]
+/// Slim presentation & SSR-bootstrap video player table (`"nv.video_player"`, 0 commands, 0 table events).
+#[derive(NvTable)]
+#[nv_table(name = "nv.video_player", storage = "sparse", flags = "publish", priority = 120)]
 pub struct VideoPlayer {
     #[effect(realize, paint)]
     #[default(0u32)]
@@ -57,11 +57,11 @@ const _: () = assert!(VideoPlayer::DESC.words() == 6);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn video_player_table_is_slim_zero_event_and_roundtrips() {
-        assert_eq!(VideoPlayer::DESC.events_word, nve_abi::table::NO_VAL_WORD);
+        assert_eq!(VideoPlayer::DESC.events_word, nativeview_abi::table::NO_VAL_WORD);
         assert_eq!(VideoPlayer::DESC.str_words.count_ones(), 2);
 
         let mut store = NodeStore::new();
@@ -73,8 +73,8 @@ mod tests {
             .fit(VideoResizeMode::Cover)
             .controls(false)
             .sampling(ImageSampling::Nearest)
-            .poster_uri("https://cdn.nve.dev/poster.jpg")
-            .initial_src("https://cdn.nve.dev/demo.mp4");
+            .poster_uri("https://cdn.nv.dev/poster.jpg")
+            .initial_src("https://cdn.nv.dev/demo.mp4");
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 
@@ -83,8 +83,8 @@ mod tests {
         assert_eq!(row.fit(), VideoResizeMode::Cover);
         assert!(!row.controls());
         assert_eq!(row.sampling(), ImageSampling::Nearest);
-        assert_eq!(row.poster_uri(), "https://cdn.nve.dev/poster.jpg");
-        assert_eq!(row.initial_src(), "https://cdn.nve.dev/demo.mp4");
+        assert_eq!(row.poster_uri(), "https://cdn.nv.dev/poster.jpg");
+        assert_eq!(row.initial_src(), "https://cdn.nv.dev/demo.mp4");
     }
 
     #[test]

@@ -2,11 +2,11 @@ plugins {
     id("com.android.library") version "8.8.2"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.mediafit"
+    namespace = "io.github.nativeview.mediafit"
     compileSdk = 36
 
     defaultConfig {

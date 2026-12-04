@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_store::NodeId;
-use nve_webview::{validate_webview_url, WebViewConfig, WebViewNavigationState};
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_store::NodeId;
+use nativeview_webview::{validate_webview_url, WebViewConfig, WebViewNavigationState};
 
 static NEXT_REGISTRY_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -61,7 +61,7 @@ pub struct WebWebViewRegistry {
     next_session_id: AtomicU32,
     sessions: Mutex<BTreeMap<u32, WebSessionRecord>>,
     node_to_session: Mutex<BTreeMap<NodeId, u32>>,
-    event_sink: Mutex<Option<NveDirectEventSink>>,
+    event_sink: Mutex<Option<NvDirectEventSink>>,
 }
 
 impl Default for WebWebViewRegistry {
@@ -88,12 +88,12 @@ impl WebWebViewRegistry {
         self.registry_id
     }
 
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         *self.event_sink.lock().unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
     #[must_use]
-    pub fn event_sink(&self) -> Option<NveDirectEventSink> {
+    pub fn event_sink(&self) -> Option<NvDirectEventSink> {
         *self.event_sink.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -109,12 +109,12 @@ impl WebWebViewRegistry {
         &self,
         surface: SurfaceToken,
         config: WebViewConfig,
-    ) -> Result<(u32, WebSessionRecord), NveModStatus> {
+    ) -> Result<(u32, WebSessionRecord), NvModStatus> {
         let desired_url = if config.initial_url.is_empty() {
             String::new()
         } else {
             validate_webview_url(&config.initial_url)
-                .ok_or(NveModStatus::InvalidArg)?
+                .ok_or(NvModStatus::InvalidArg)?
                 .to_owned()
         };
         let owner_surface = surface.canonicalize();
@@ -142,13 +142,13 @@ impl WebWebViewRegistry {
         &self,
         surface: SurfaceToken,
         session_id: u32,
-    ) -> Result<Option<NodeId>, NveModStatus> {
+    ) -> Result<Option<NodeId>, NvModStatus> {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let ok = sessions
             .get(&session_id)
             .is_some_and(|s| s.matches_caller(surface));
         if !ok {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         let removed = sessions.remove(&session_id);
         drop(sessions);
@@ -214,13 +214,13 @@ impl WebWebViewRegistry {
         &self,
         surface: SurfaceToken,
         session_id: u32,
-        f: impl FnOnce(&mut WebSessionRecord) -> Result<R, NveModStatus>,
-    ) -> Result<R, NveModStatus> {
+        f: impl FnOnce(&mut WebSessionRecord) -> Result<R, NvModStatus>,
+    ) -> Result<R, NvModStatus> {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let sess = sessions
             .get_mut(&session_id)
             .filter(|s| s.matches_caller(surface))
-            .ok_or(NveModStatus::NotFound)?;
+            .ok_or(NvModStatus::NotFound)?;
         f(sess)
     }
 
@@ -228,13 +228,13 @@ impl WebWebViewRegistry {
         &self,
         surface: SurfaceToken,
         session_id: u32,
-        f: impl FnOnce(&WebSessionRecord) -> Result<R, NveModStatus>,
-    ) -> Result<R, NveModStatus> {
+        f: impl FnOnce(&WebSessionRecord) -> Result<R, NvModStatus>,
+    ) -> Result<R, NvModStatus> {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let sess = sessions
             .get(&session_id)
             .filter(|s| s.matches_caller(surface))
-            .ok_or(NveModStatus::NotFound)?;
+            .ok_or(NvModStatus::NotFound)?;
         f(sess)
     }
 

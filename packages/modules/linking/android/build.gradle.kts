@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.linking"
+    namespace = "io.github.nativeview.linking"
     compileSdk = 36
 
     defaultConfig {
@@ -50,7 +50,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
+    api("io.github.nativeview:nativeview-host-java")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")

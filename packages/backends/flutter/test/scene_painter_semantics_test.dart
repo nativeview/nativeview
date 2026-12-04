@@ -5,7 +5,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/test_support.dart';
 
@@ -16,13 +16,13 @@ const _green = (0, 255, 0, 255);
 
 void _fill(SceneBuilder b, int node, int color) => b.bits(visualShape, node, VisualTable.background, color);
 
-Future<Uint8List> _paint(SceneBuilder b, {NveScenePainter? painter, Offset origin = Offset.zero}) {
-  final p = painter ?? NveScenePainter();
+Future<Uint8List> _paint(SceneBuilder b, {NvScenePainter? painter, Offset origin = Offset.zero}) {
+  final p = painter ?? NvScenePainter();
   return rasterize(100, 100, (canvas) => p.paint(canvas, b.tree(), origin));
 }
 
 void main() {
-  group('NveScenePainter', () {
+  group('NvScenePainter', () {
     test('fills, scroll shift, overflow clip, z-order, display none, and surface origin', () async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
@@ -37,10 +37,10 @@ void main() {
       _fill(b, high, packRgba(255, 0, 0));
       _fill(b, gone, packRgba(255, 0, 0));
       b
-        ..bits(visualShape, scroller, VisualTable.overflowY, NveOverflow.hidden)
+        ..bits(visualShape, scroller, VisualTable.overflowY, NvOverflow.hidden)
         ..scrollOffset(scroller, 0, 30)
         ..optBits(visualShape, low, VisualTable.zIndex, 1)
-        ..boxKind(gone, nveBoxKindNone);
+        ..boxKind(gone, nvBoxKindNone);
       final px = await _paint(b);
       expect(pixelAt(px, 100, 75, 15), _blue, reason: 'content painted at y - scroll (40 - 30)');
       expect(pixelAt(px, 100, 75, 35), _white, reason: 'content no longer at 30..40');
@@ -72,8 +72,8 @@ void main() {
       _fill(b, invisible, packRgba(255, 0, 0));
       b
         ..f32(visualShape, faded, VisualTable.opacity, 0.5)
-        ..bits(visualShape, hiddenParent, VisualTable.visibility, NveVisibility.hidden)
-        ..bits(visualShape, shownChild, VisualTable.visibility, NveVisibility.visible)
+        ..bits(visualShape, hiddenParent, VisualTable.visibility, NvVisibility.hidden)
+        ..bits(visualShape, shownChild, VisualTable.visibility, NvVisibility.visible)
         ..f32(visualShape, bordered, VisualTable.borderWidth, 4)
         ..bits(visualShape, bordered, VisualTable.borderColor, packRgba(255, 0, 0))
         ..f32(transformShape, moved, TransformTable.translateX, 80)
@@ -125,7 +125,7 @@ void main() {
       expect(pixelAt(px, 100, 5, 5), _red, reason: 'first run painted red');
       expect(pixelAt(px, 100, 25, 5), _blue, reason: 'second run painted blue');
       expect(pixelAt(px, 100, 50, 75), _white, reason: 'inline descendant box not painted separately');
-      final sem = NveCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 100, 100), (_, __) {});
+      final sem = NvCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 100, 100), (_, __) {});
       expect(sem.map((n) => n.label), contains('MMNN'));
     });
 
@@ -164,7 +164,7 @@ void main() {
         b.bits(shape, multiNode, _RecordingPainter.tagField, slot + 100);
       }
 
-      final painter = NveScenePainter(tablePainters: [for (final (_, p) in slotSpecs) p]);
+      final painter = NvScenePainter(tablePainters: [for (final (_, p) in slotSpecs) p]);
       final px = await rasterize(100, 100, (c) => painter.paint(c, b.tree(sceneEpoch: 1), Offset.zero));
       expect(pixelAt(px, 100, 20, 20), _red, reason: 'primary_slot fast path painted slot 0');
       expect(pixelAt(px, 100, 50, 20), _blue, reason: 'single-bit slot 127 (word 3 bit 31) painted');
@@ -206,11 +206,11 @@ void main() {
       final log = <String>[];
       final dupA = _RecordingPainter('dup', log);
       final dupB = _RecordingPainter('dup', log);
-      expect(() => NveScenePainter(tablePainters: [dupA, dupB]), throwsArgumentError);
+      expect(() => NvScenePainter(tablePainters: [dupA, dupB]), throwsArgumentError);
 
       final layerDupA = _RecordingLayerPainter('ldup', log);
       final layerDupB = _RecordingLayerPainter('ldup', log);
-      expect(() => NveScenePainter(layerPainters: [layerDupA, layerDupB]), throwsArgumentError);
+      expect(() => NvScenePainter(layerPainters: [layerDupA, layerDupB]), throwsArgumentError);
 
       // Non-monotonic slot registration: slot 96 registered BEFORE slot 2, plus slots 31, 63, 95, 127.
       final p96 = _RecordingPainter('s96', log);
@@ -255,7 +255,7 @@ void main() {
         ..bits(sh95, word2Single, _RecordingPainter.tagField, 95)
         ..bits(sh127, word3Single, _RecordingPainter.tagField, 127);
 
-      final painter = NveScenePainter(tablePainters: [p96, p2, p31, p63, p95, p127]);
+      final painter = NvScenePainter(tablePainters: [p96, p2, p31, p63, p95, p127]);
       // updatePainters rejects duplicates atomically without corrupting registered painters.
       expect(() => painter.updatePainters(tablePainters: [dupA, dupB]), throwsArgumentError);
 
@@ -285,13 +285,13 @@ void main() {
       painter.dispose();
     });
 
-    test('NveSlotDispatch rebinds NveTableLayerPainter on same-epoch tableLayoutHash and epoch changes', () {
+    test('NvSlotDispatch rebinds NvTableLayerPainter on same-epoch tableLayoutHash and epoch changes', () {
       final log = <String>[];
       final lHigh = _RecordingLayerPainter('high', log);
       final lLow = _RecordingLayerPainter('low', log);
       final shHigh = TableShape(lHigh.tableKey, 1, true, const [0]);
       final shLow = TableShape(lLow.tableKey, 1, true, const [0]);
-      final painter = NveScenePainter(layerPainters: [lHigh, lLow]);
+      final painter = NvScenePainter(layerPainters: [lHigh, lLow]);
 
       void runFrame(SceneBuilder sb, int frame, int epoch) {
         final layer = OffsetLayer();
@@ -343,11 +343,11 @@ void main() {
       final kid = b.node(const Rect.fromLTWH(0, 0, 10, 10), parent: root);
       b
         ..f32(visualShape, root, VisualTable.opacity, 0.5)
-        ..bits(visualShape, root, VisualTable.overflowX, NveOverflow.hidden)
+        ..bits(visualShape, root, VisualTable.overflowX, NvOverflow.hidden)
         ..bits(TableShape(_Throwing.key, 1, true, const [0]), kid, FieldSpec(0, FieldKind.u32), 1);
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      final painter = NveScenePainter(tablePainters: [_Throwing()]);
+      final painter = NvScenePainter(tablePainters: [_Throwing()]);
       expect(() => painter.paint(canvas, b.tree(), Offset.zero), throwsStateError);
       expect(canvas.getSaveCount(), 1);
       recorder.endRecording().dispose();
@@ -358,22 +358,22 @@ void main() {
       final a = _RecordingPainter('a', log);
       final b = _RecordingPainter('b', log);
       final c = _RecordingPainter('c', log);
-      final owned = NveScenePainter(tablePainters: <NveTablePainter>[a, b]);
-      owned.updatePainters(tablePainters: <NveTablePainter>[b, c]);
+      final owned = NvScenePainter(tablePainters: <NvTablePainter>[a, b]);
+      owned.updatePainters(tablePainters: <NvTablePainter>[b, c]);
       expect(log, <String>['dispose:a'], reason: 'replaced painter disposed; retained painter kept');
       owned.dispose();
       expect(log, <String>['dispose:a', 'dispose:b', 'dispose:c']);
 
       log.clear();
-      final borrowed = NveScenePainter(tablePainters: <NveTablePainter>[a], ownsTablePainters: false);
-      borrowed.updatePainters(tablePainters: <NveTablePainter>[b]);
+      final borrowed = NvScenePainter(tablePainters: <NvTablePainter>[a], ownsTablePainters: false);
+      borrowed.updatePainters(tablePainters: <NvTablePainter>[b]);
       borrowed.dispose();
-      expect(log, isEmpty, reason: 'caller-owned table painters are never disposed by NveScenePainter');
+      expect(log, isEmpty, reason: 'caller-owned table painters are never disposed by NvScenePainter');
     });
 
   });
 
-  group('NveCanvasSemanticsAssembler', () {
+  group('NvCanvasSemanticsAssembler', () {
     test('roles, labels, states, clipping, hidden subtrees, and tap routing', () {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
@@ -389,29 +389,29 @@ void main() {
       final invisibleParent = b.node(const Rect.fromLTWH(0, 140, 100, 40), parent: root);
       final shown = b.node(const Rect.fromLTWH(0, 160, 50, 20), parent: invisibleParent);
       b
-        ..events(interactionShape, button, InteractionTable.eventsWord, NveInteractionEventSet.press)
+        ..events(interactionShape, button, InteractionTable.eventsWord, NvInteractionEventSet.press)
         ..str(textShape, button, TextTable.text, 'Save')
-        ..optBits(a11yShape, heading, AccessibilityTable.role, NveAriaRole.heading)
-        ..optBits(a11yShape, heading, AccessibilityTable.live, NveAriaLive.off)
+        ..optBits(a11yShape, heading, AccessibilityTable.role, NvAriaRole.heading)
+        ..optBits(a11yShape, heading, AccessibilityTable.live, NvAriaLive.off)
         ..str(textShape, heading, TextTable.text, 'Settings')
         ..bits(a11yShape, hidden, AccessibilityTable.hidden, 1)
         ..str(textShape, hiddenKid, TextTable.text, 'secret')
-        ..bits(visualShape, clipper, VisualTable.overflowX, NveOverflow.hidden)
+        ..bits(visualShape, clipper, VisualTable.overflowX, NvOverflow.hidden)
         ..str(textShape, outside, TextTable.text, 'clipped')
-        ..optBits(a11yShape, toggle, AccessibilityTable.role, NveAriaRole.switchValue)
-        ..optBits(a11yShape, toggle, AccessibilityTable.checked, NveAriaTriState.trueValue)
-        ..optBits(a11yShape, toggle, AccessibilityTable.live, NveAriaLive.polite)
+        ..optBits(a11yShape, toggle, AccessibilityTable.role, NvAriaRole.switchValue)
+        ..optBits(a11yShape, toggle, AccessibilityTable.checked, NvAriaTriState.trueValue)
+        ..optBits(a11yShape, toggle, AccessibilityTable.live, NvAriaLive.polite)
         ..str(a11yShape, toggle, AccessibilityTable.label, 'Wi-Fi')
-        ..optBits(a11yShape, decorative, AccessibilityTable.role, NveAriaRole.presentation)
+        ..optBits(a11yShape, decorative, AccessibilityTable.role, NvAriaRole.presentation)
         ..str(textShape, decorative, TextTable.text, 'ornament')
         ..f32(visualShape, transparent, VisualTable.opacity, 0)
         ..str(textShape, transparent, TextTable.text, 'faded out')
-        ..bits(visualShape, invisibleParent, VisualTable.visibility, NveVisibility.hidden)
+        ..bits(visualShape, invisibleParent, VisualTable.visibility, NvVisibility.hidden)
         ..str(textShape, invisibleParent, TextTable.text, 'invisible')
-        ..bits(visualShape, shown, VisualTable.visibility, NveVisibility.visible)
+        ..bits(visualShape, shown, VisualTable.visibility, NvVisibility.visible)
         ..str(textShape, shown, TextTable.text, 'visible again');
       final taps = <(int, Offset)>[];
-      final asm = NveCanvasSemanticsAssembler();
+      final asm = NvCanvasSemanticsAssembler();
       final nodes = asm.build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (id, c) => taps.add((id, c)));
       final data = {for (final n in nodes) n.getSemanticsData().label: n.getSemanticsData()};
       expect(data.keys, ['Save', 'Settings', 'Wi-Fi', 'visible again'],
@@ -429,12 +429,12 @@ void main() {
       final again = asm.build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (id, c) => taps.add((id, c)));
       expect(identical(again.first, saveNode), isTrue, reason: 'stable SemanticsNode per NodeId');
       expect(taps, isEmpty);
-      expect(asm.build(NveSceneTree(SceneBuilder().build()), Rect.zero, (_, __) {}), isEmpty);
+      expect(asm.build(NvSceneTree(SceneBuilder().build()), Rect.zero, (_, __) {}), isEmpty);
     });
   });
 }
 
-final class _RecordingPainter extends NveTablePainter {
+final class _RecordingPainter extends NvTablePainter {
   _RecordingPainter(this.label, this.log, {this.fill}) : tableKey = constId('test.slot.$label');
 
   static final FieldSpec tagField = FieldSpec(0, FieldKind.u32);
@@ -447,10 +447,10 @@ final class _RecordingPainter extends NveTablePainter {
   final Key64 tableKey;
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     log.add('$label@$index:${table.u32(row, tagField)}');
     if (fill case final c?) {
-      ctx.canvas.drawRect(rect, Paint()..color = nveColor(c));
+      ctx.canvas.drawRect(rect, Paint()..color = nvColor(c));
     }
   }
 
@@ -460,7 +460,7 @@ final class _RecordingPainter extends NveTablePainter {
   }
 }
 
-final class _RecordingLayerPainter implements NveTableLayerPainter {
+final class _RecordingLayerPainter implements NvTableLayerPainter {
   _RecordingLayerPainter(this.label, this.log) : tableKey = constId('test.layer.$label');
 
   static final FieldSpec tagField = FieldSpec(0, FieldKind.u32);
@@ -475,7 +475,7 @@ final class _RecordingLayerPainter implements NveTableLayerPainter {
   Listenable? get repaint => null;
 
   @override
-  void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paintLayer(PaintingContext context, NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     log.add('L:$label@$index:${table.u32(row, tagField)}');
   }
 }
@@ -486,14 +486,14 @@ final class _TestPaintingContext extends PaintingContext {
   void finish() => stopRecordingIfNeeded();
 }
 
-final class _Throwing extends NveTablePainter {
+final class _Throwing extends NvTablePainter {
   static final Key64 key = constId('test.throwing');
 
   @override
   Key64 get tableKey => key;
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) =>
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) =>
       throw StateError('table painter failure');
 }
 

@@ -1,32 +1,32 @@
 #![allow(dead_code)]
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::path::{Path, PathBuf};
 
-use nve_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::{PixelBuffer, SkiaBackend};
-use nve_backend_web::WebBackend;
-use nve_canvas_skia::CanvasSkiaSystem;
-use nve_canvas_web::CanvasWebSystem;
-use nve_tables::tables::TextContent;
-use nve_dioxus::DioxusSurface;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::NodeStore;
-use nve_studio_workspace::{create_surface_for_viewport, StudioHostServices, StudioWorkspaceModule};
-use nve_web_html::{DataAttrList, HtmlDataAttrs};
-use nve_web_html_web::register_web_html_systems;
+use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_backend_web::WebBackend;
+use nativeview_canvas_skia::CanvasSkiaSystem;
+use nativeview_canvas_web::CanvasWebSystem;
+use nativeview_tables::tables::TextContent;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::NodeStore;
+use nativeview_studio_workspace::{create_surface_for_viewport, StudioHostServices, StudioWorkspaceModule};
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
+use nativeview_web_html_web::register_web_html_systems;
 
 /// A module over the Studio-default host services (dark, `en-US`), independent of the OS the
-/// tests run on (`NveApp::create` seeds from the OS appearance).
+/// tests run on (`NvApp::create` seeds from the OS appearance).
 pub fn headless_module(surface_id: SurfaceId) -> StudioWorkspaceModule {
     StudioWorkspaceModule::with_services(surface_id, std::sync::Arc::new(StudioHostServices::new()))
 }
 
 pub fn register_studio_tables() {
-    nve_tables::tables::register_core_tables();
-    let _ = <nve_canvas::Canvas as nve_store::NveTable>::slot();
-    nve_web_html::register_web_html_tables();
+    nativeview_tables::tables::register_core_tables();
+    let _ = <nativeview_canvas::Canvas as nativeview_store::NvTable>::slot();
+    nativeview_web_html::register_web_html_tables();
 }
 
 pub fn data_attr_in_store(store: &NodeStore, id: NodeId, key: &str) -> Option<String> {
@@ -67,16 +67,16 @@ impl MultiBackendHarness {
         };
         let mut headless = HeadlessBackend::new();
         let mut skia = SkiaBackend::new();
-        skia.register_table_system(nve_image_skia::ImageSkiaSystem::new());
+        skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
         skia.register_table_system(CanvasSkiaSystem::new());
-        skia.register_table_system(nve_text_input_skia::TextInputSkiaSystem::new());
+        skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
         let mut web = WebBackend::new();
         register_web_html_systems(web.table_registry_mut());
-        nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
-        nve_linking_web::register_linking_web_tables(web.table_registry_mut());
-        web.register_table_system(nve_image_web::ImageWebSystem);
+        nativeview_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
+        nativeview_linking_web::register_linking_web_tables(web.table_registry_mut());
+        web.register_table_system(nativeview_image_web::ImageWebSystem);
         web.register_table_system(CanvasWebSystem::new());
-        web.register_table_system(nve_text_input_web::TextInputWebSystem::new());
+        web.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
         headless.set_viewport(SurfaceId::ROOT, viewport);
         skia.set_viewport(SurfaceId::ROOT, viewport);
         web.set_viewport(SurfaceId::ROOT, viewport);
@@ -167,7 +167,7 @@ impl MultiBackendHarness {
             self.ascii()
         );
         let node_id = node_id.expect("checked above");
-        use nve_text_input::TextInputEventBufExt;
+        use nativeview_text_input::TextInputEventBufExt;
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(
             SurfaceId::ROOT,
@@ -242,7 +242,7 @@ pub fn unique_test_dir(tag: &str) -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "nve-studio-wave10-{tag}-{}-{n}",
+        "nv-studio-wave10-{tag}-{}-{n}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);

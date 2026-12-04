@@ -1,18 +1,18 @@
 //! P1.7: `SurfaceRuntime::dispatch_events` (the C-ABI `rt_dispatch_events` path of Apple / Android
 //! hosts) attaches capture-owner `TARGET_LOCAL_NORM`s against the laid-out scene once for every
-//! NVE-layout host; host-provided norms (Web DOM rects) pass through untouched.
+//! NV-layout host; host-provided norms (Web DOM rects) pass through untouched.
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
+use nativeview_abi::{
     EventBatchBuf, EventFlags, EventSet, FrameId, InteractionEvent, SurfaceId, TimestampUs,
-    ValidatedEvents, NVE_POINTER_TYPE_MOUSE,
+    ValidatedEvents, NV_POINTER_TYPE_MOUSE,
 };
-use nve_engine::Viewport;
-use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, PointerCaptureMode,
 };
 
@@ -71,7 +71,7 @@ impl RuntimeApp for TrackApp {
 }
 
 fn pointer(buf: &mut EventBatchBuf, node: NodeId, kind: InteractionEvent, x: f32, y: f32, flags: EventFlags) {
-    buf.push_pointer_ex(SurfaceId::ROOT, node, TimestampUs(1), kind, x, y, 1, 1, NVE_POINTER_TYPE_MOUSE, flags);
+    buf.push_pointer_ex(SurfaceId::ROOT, node, TimestampUs(1), kind, x, y, 1, 1, NV_POINTER_TYPE_MOUSE, flags);
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn runtime_dispatch_attaches_capture_owner_norms_from_the_laid_out_scene() {
     // A host-provided norm (Web DOM rect) is never overwritten.
     buf.push_pointer_ex_norm(
         SurfaceId::ROOT, TRACK, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1, 1,
-        NVE_POINTER_TYPE_MOUSE, EventFlags::CAPTURE, Some((0.75, 0.25)),
+        NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE, Some((0.75, 0.25)),
     );
     // Non-positioned events are copied verbatim.
     pointer(&mut buf, TRACK, InteractionEvent::PointerEnter, 5.0, 25.0, EventFlags::NO_BUBBLE);
@@ -135,7 +135,7 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
         fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
             let mut l = self.log.lock().expect("log");
             for ev in events.iter() {
-                if ev.layout_event() == Some(nve_abi::LayoutEvent::Layout) {
+                if ev.layout_event() == Some(nativeview_abi::LayoutEvent::Layout) {
                     l.push((ev.node(), "layout", (ev.width(), ev.height())));
                 } else if ev.interaction() == Some(InteractionEvent::PointerDown) {
                     l.push((ev.node(), "pointerdown", ev.target_norm_x().zip(ev.target_norm_y()).unwrap_or((-1.0, -1.0))));
@@ -152,7 +152,7 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
     tx.edit::<Layout>(PLAIN)
         .width(Length::points(320.0))
         .height(Length::points(180.0))
-        .listeners(EventSet::one(nve_abi::LayoutEvent::Layout));
+        .listeners(EventSet::one(nativeview_abi::LayoutEvent::Layout));
     tx.edit::<Interaction>(PLAIN).listeners(EventSet::one(InteractionEvent::PointerDown));
     tx.set_children(NodeId::ROOT, &[PLAIN]);
     tx.commit_into(&mut changes);

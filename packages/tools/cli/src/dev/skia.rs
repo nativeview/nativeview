@@ -1,26 +1,26 @@
-//! `nve-skia-shell` subprocess launch, `NveSdkRoot` binary resolution, `NveManifest` args,
-//! cached macOS `.app` TCC wrapping, and RAII child cleanup for `nve dev --skia`.
+//! `nativeview-skia-shell` subprocess launch, `NvSdkRoot` binary resolution, `NvManifest` args,
+//! cached macOS `.app` TCC wrapping, and RAII child cleanup for `nv dev --skia`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 
 use crossbeam_channel::Receiver;
-use nve_cli::manifest::NveManifest;
+use nativeview_cli::manifest::NvManifest;
 
 use crate::build::host_cache::{ensure_host_shell, HostShell};
 use crate::build::apple::macos_bundle::{macos_bundle_id, package_or_reuse_macos_dev_bundle};
 use crate::build::pipeline::append_manifest_shell_args;
-use crate::cargo_env::{AppContext, NveSdkRoot};
+use crate::cargo_env::{AppContext, NvSdkRoot};
 
-/// How `nve dev --skia` executes `nve-skia-shell` for the active app.
+/// How `nv dev --skia` executes `nativeview-skia-shell` for the active app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SkiaLaunchMode {
-    /// Launch `nve-skia-shell` directly with `--dylib` + `--ws` + manifest flags.
+    /// Launch `nativeview-skia-shell` directly with `--dylib` + `--ws` + manifest flags.
     Direct,
     /// Assemble (or reuse cached) a signed Mach-O macOS `.app` bundle under
-    /// `<target_dir>/nve-dev/bundles/<lib_name>/` (`<app.id>.skia`, isolated from `nve build`'s
-    /// `nve-apps/`) for TCC usage descriptions, entitlements, or non-standard `LSUIElement`
+    /// `<target_dir>/nv-dev/bundles/<lib_name>/` (`<app.id>.skia`, isolated from `nv build`'s
+    /// `nv-apps/`) for TCC usage descriptions, entitlements, or non-standard `LSUIElement`
     /// presence, then exec `Contents/MacOS/<Executable>` directly (retaining `ChildProcessGuard`
     /// PID/stdio control) with explicit `--dylib <live_target_dylib>` and `--ws <ws_url>`.
     MacosAppBundle {
@@ -29,7 +29,7 @@ pub(crate) enum SkiaLaunchMode {
     },
 }
 
-/// Deterministic launch plan computed for `nve dev --skia` (unit-testable without spawning).
+/// Deterministic launch plan computed for `nv dev --skia` (unit-testable without spawning).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkiaDevLaunchPlan {
     pub mode: SkiaLaunchMode,
@@ -56,30 +56,30 @@ pub(crate) fn resolve_explicit_skia_shell_bin(
         Ok(p)
     } else {
         Err(format!(
-            "NVE_SKIA_SHELL_BIN='{}' does not exist or is not a regular file",
+            "NV_SKIA_SHELL_BIN='{}' does not exist or is not a regular file",
             p.display()
         ))
     }
 }
 
 fn resolve_skia_shell_binary(
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     target_dir: &Path,
 ) -> Result<PathBuf, String> {
-    if let Some(explicit) = std::env::var_os("NVE_SKIA_SHELL_BIN") {
+    if let Some(explicit) = std::env::var_os("NV_SKIA_SHELL_BIN") {
         return resolve_explicit_skia_shell_bin(&explicit);
     }
-    println!("[dev] ensuring binary-only host `nve-skia-shell` is up to date...");
+    println!("[dev] ensuring binary-only host `nativeview-skia-shell` is up to date...");
     let host = ensure_host_shell(sdk_root, target_dir, HostShell::Skia, false, &[])?;
     Ok(host.binary_path)
 }
 
-/// Computes CLI arguments for `nve-skia-shell` in `nve dev --skia`, sharing manifest flag
+/// Computes CLI arguments for `nativeview-skia-shell` in `nv dev --skia`, sharing manifest flag
 /// formatting (`--presence`, `--width`, `--height`) with `build::pipeline`.
 pub(crate) fn skia_shell_args(
     dylib_path: &Path,
     ws_url: &str,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
 ) -> Vec<OsString> {
     let mut args = vec![
         OsString::from("--dylib"),
@@ -93,10 +93,10 @@ pub(crate) fn skia_shell_args(
     args
 }
 
-/// Computes the deterministic `nve dev --skia` launch mode and CLI arguments.
+/// Computes the deterministic `nv dev --skia` launch mode and CLI arguments.
 pub(crate) fn plan_skia_dev_launch(
     app: &AppContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     dylib_path: &Path,
     ws_url: &str,
     is_macos: bool,
@@ -107,7 +107,7 @@ pub(crate) fn plan_skia_dev_launch(
         SkiaLaunchMode::MacosAppBundle {
             out_dir: app
                 .target_directory
-                .join("nve-dev")
+                .join("nv-dev")
                 .join("bundles")
                 .join(&app.lib_name),
             bundle_id: macos_bundle_id(manifest, &info, HostShell::Skia),
@@ -141,8 +141,8 @@ impl Drop for ChildProcessGuard {
 
 pub(crate) fn run_skia_shell_subprocess(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     dylib_path: &Path,
     ws_url: &str,
 ) -> Result<(), String> {

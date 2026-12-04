@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-web-html`: `SemanticElement::parse` and HTML5 table
+//! Criterion micro-benchmarks for `nativeview-web-html`: `SemanticElement::parse` and HTML5 table
 //! store reads/writes.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_web_html::{
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_web_html::{
         ClosedBy, HtmlInvoker, HtmlSemantics, PopoverMode, SemanticElement, WebHtml,
     };
 
@@ -51,7 +51,7 @@ mod native {
                 .command("toggle-popover");
             tx.edit::<WebHtml>(n)
                 .tag("article")
-                .html("<p>Hello NVE</p>");
+                .html("<p>Hello NV</p>");
             nodes.push(n);
         }
         tx.set_children(NodeId::ROOT, &nodes);

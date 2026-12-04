@@ -1,6 +1,6 @@
 //! Positive and negative unit tests for `spec_registry::check_spec_invariant_coverage`.
 
-use nve_arch_invariants::spec_registry::{
+use nativeview_arch_invariants::spec_registry::{
     check_spec_invariant_coverage, extract_test_invariant_guards, GuardStrength,
 };
 

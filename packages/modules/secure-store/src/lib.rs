@@ -1,8 +1,8 @@
-//! Secure credential store capability (`NVE_MOD_SECURE_STORE_SERVICE_ID`) backed by
+//! Secure credential store capability (`NV_MOD_SECURE_STORE_SERVICE_ID`) backed by
 //! `src/spec.rs`.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
-//! (`SLOT_SECURE_STORE`), wire-free Direct-First C-ABI ops ([`NveModSecureStoreHostOps`] /
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
+//! (`SLOT_SECURE_STORE`), wire-free Direct-First C-ABI ops ([`NvModSecureStoreHostOps`] /
 //! [`DirectSecureStoreClient`]), deterministic [`MemorySecureStore`], and opt-in OS Keychain /
 //! Credential Manager `NativeSecureStore` (behind feature `native`).
 
@@ -16,18 +16,18 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 pub use spec::{
-    box_secure_store_host_ops, DirectSecureStoreClient, NveModSecureStoreHostOps,
-    NVE_MOD_SECURE_STORE_SCHEMA_HASH, NVE_MOD_SECURE_STORE_SERVICE_ID,
+    box_secure_store_host_ops, DirectSecureStoreClient, NvModSecureStoreHostOps,
+    NV_MOD_SECURE_STORE_SCHEMA_HASH, NV_MOD_SECURE_STORE_SERVICE_ID,
 };
-use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_SECURE_STORE};
+use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_SECURE_STORE};
 
 #[cfg(feature = "native")]
 pub use native::NativeSecureStore;
 
-pub const METHOD_GET: u32 = spec::NVE_MOD_SECURE_STORE_METHOD_GET;
-pub const METHOD_SET: u32 = spec::NVE_MOD_SECURE_STORE_METHOD_SET;
-pub const METHOD_DELETE: u32 = spec::NVE_MOD_SECURE_STORE_METHOD_DELETE;
+pub const METHOD_GET: u32 = spec::NV_MOD_SECURE_STORE_METHOD_GET;
+pub const METHOD_SET: u32 = spec::NV_MOD_SECURE_STORE_METHOD_SET;
+pub const METHOD_DELETE: u32 = spec::NV_MOD_SECURE_STORE_METHOD_DELETE;
 
 /// Rejects empty `service` or `account` keys with [`ServiceError::InvalidArg`].
 pub fn validate_key(service: &str, account: &str) -> Result<(), ServiceError> {
@@ -77,30 +77,30 @@ struct OwnedBackendAdapter<B: SecureStoreBackend + ?Sized>(Arc<B>);
 
 impl<B: SecureStoreBackend + ?Sized> spec::SecureStoreBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
-        validate_key(service, account).map_err(NveModStatus::from)?;
-        normalize_get_result(self.0.get(service, account)).map_err(NveModStatus::from)
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
+        validate_key(service, account).map_err(NvModStatus::from)?;
+        normalize_get_result(self.0.get(service, account)).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
-        validate_key(service, account).map_err(NveModStatus::from)?;
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
+        validate_key(service, account).map_err(NvModStatus::from)?;
         self.0
             .set(service, account, secret)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
-        validate_key(service, account).map_err(NveModStatus::from)?;
-        normalize_delete_result(self.0.delete(service, account)).map_err(NveModStatus::from)
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
+        validate_key(service, account).map_err(NvModStatus::from)?;
+        normalize_delete_result(self.0.delete(service, account)).map_err(NvModStatus::from)
     }
 }
 
-/// Boxes any [`SecureStoreBackend`] into a Direct-First C-ABI [`NveModSecureStoreHostOps`] table.
+/// Boxes any [`SecureStoreBackend`] into a Direct-First C-ABI [`NvModSecureStoreHostOps`] table.
 pub fn box_secure_store_backend_host_ops<B: SecureStoreBackend + ?Sized + 'static>(
     backend: Arc<B>,
-) -> OwnedHostOps<NveModSecureStoreHostOps> {
+) -> OwnedHostOps<NvModSecureStoreHostOps> {
     box_secure_store_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 

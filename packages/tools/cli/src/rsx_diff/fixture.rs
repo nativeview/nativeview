@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 /// Source with at least `min_lines` lines of realistic components: typed attributes of every value
 /// form, static text, control flow, event handlers and interpolated text.
 pub fn synthetic_rsx_source(min_lines: usize) -> String {
-    let mut src = String::from("use nve_dioxus::prelude::*;\n\n");
+    let mut src = String::from("use nativeview_dioxus::prelude::*;\n\n");
     let mut lines = 2usize;
     let mut i = 0usize;
     while lines < min_lines {
@@ -21,14 +21,14 @@ pub fn Card{i}(mut count: Signal<i32>, label: String) -> Element {{
             test_id: "card-{i}",
             padding: 8.0,
             opacity: 0.9,
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .gap(4.0)
                 .width_pct(100.0)
                 .bg(ColorRgba::rgb(15, 23, 42))
                 .flex_direction(FlexDirection::Row),
             text {{
                 font_size: 14.0,
-                nve_style: TypedStyle::new().color(ColorRgba::rgba(248, 250, 252, 255)),
+                nv_style: TypedStyle::new().color(ColorRgba::rgba(248, 250, 252, 255)),
                 "Card title {i}"
             }}
             if total > 3 {{
@@ -41,7 +41,7 @@ pub fn Card{i}(mut count: Signal<i32>, label: String) -> Element {{
                 test_id: "card-{i}-cta",
                 onpress: move |_| count += 1,
                 border_radius: 6.0,
-                nve_style: TypedStyle::new().cursor(CursorKind::Pointer),
+                nv_style: TypedStyle::new().cursor(CursorKind::Pointer),
                 "Press {i}"
             }}
         }}

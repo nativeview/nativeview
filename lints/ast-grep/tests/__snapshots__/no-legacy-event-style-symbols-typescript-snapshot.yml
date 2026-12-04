@@ -30,9 +30,9 @@ snapshots:
       style: primary
       start: 9
       end: 19
-  "type T = NveEventPayloadTag;\n":
+  "type T = NvEventPayloadTag;\n":
     labels:
-    - source: NveEventPayloadTag
+    - source: NvEventPayloadTag
       style: primary
       start: 9
       end: 27

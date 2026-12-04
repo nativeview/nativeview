@@ -1,17 +1,17 @@
-//! Docs bridges onto the unified [`nve_ui::Theme`]: [`AppBrand::Docs`] accent, OS-following
-//! polarity via `nve-system-env`, MDX syntax-token and callout-tone lookups.
+//! Docs bridges onto the unified [`nativeview_ui::Theme`]: [`AppBrand::Docs`] accent, OS-following
+//! polarity via `nativeview-system-env`, MDX syntax-token and callout-tone lookups.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use nve_abi::ColorRgba;
-use nve_clipboard::ClipboardBackend;
-use nve_host_services::{ServiceSlots, TypedEventBus};
-use nve_mdx::{CalloutKind, TokenKind};
-use nve_system_env::{SystemEnvBackend, ThemeSnapshot};
-use nve_ui::{AppBrand, Appearance, Syntax, Theme, ThemeConfig, ThemeMode, Tone};
+use nativeview_abi::ColorRgba;
+use nativeview_clipboard::ClipboardBackend;
+use nativeview_host_services::{ServiceSlots, TypedEventBus};
+use nativeview_mdx::{CalloutKind, TokenKind};
+use nativeview_system_env::{SystemEnvBackend, ThemeSnapshot};
+use nativeview_ui::{AppBrand, Appearance, Syntax, Theme, ThemeConfig, ThemeMode, Tone};
 
-/// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nve-docs`.
+/// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nativeview-docs`.
 #[derive(Clone, Default)]
 pub struct DocsHostServices {
     slots: ServiceSlots,
@@ -92,7 +92,7 @@ pub const fn docs_theme_config(mode: ThemeMode) -> ThemeConfig {
     ThemeConfig { mode, ..ThemeConfig::new(AppBrand::Docs) }
 }
 
-/// Reads the host appearance from `nve-system-env`; `fallback_dark` applies when the host
+/// Reads the host appearance from `nativeview-system-env`; `fallback_dark` applies when the host
 /// does not report a color scheme.
 pub fn system_appearance(services: &DocsHostServices, fallback_dark: bool) -> Appearance {
     match services.system_env().and_then(|env| env.get_theme().ok()) {
@@ -101,7 +101,7 @@ pub fn system_appearance(services: &DocsHostServices, fallback_dark: bool) -> Ap
     }
 }
 
-/// Maps an `nve-system-env` [`ThemeSnapshot`] to an [`Appearance`]; `fallback_dark` applies
+/// Maps an `nativeview-system-env` [`ThemeSnapshot`] to an [`Appearance`]; `fallback_dark` applies
 /// when the host does not report a color scheme.
 pub const fn snapshot_appearance(snapshot: &ThemeSnapshot, fallback_dark: bool) -> Appearance {
     Appearance {

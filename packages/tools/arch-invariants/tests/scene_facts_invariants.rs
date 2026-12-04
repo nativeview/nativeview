@@ -1,22 +1,22 @@
 //! `[INV:scene-facts-registered]`: every per-frame fact a host reads from the runtime is declared
-//! once in `nve_abi::SceneFact`, published by the runtime through one exhaustive `match`, and read
-//! by all five host `SceneReader`s only through generated accessors (`nve codegen abi`).
+//! once in `nativeview_abi::SceneFact`, published by the runtime through one exhaustive `match`, and read
+//! by all five host `SceneReader`s only through generated accessors (`nv codegen abi`).
 
-use nve_abi::SceneFact;
-use nve_arch_invariants::{assert_no_violations, repo_index, scene_facts_guard};
-use nve_codegen::generate_abi_files;
+use nativeview_abi::SceneFact;
+use nativeview_arch_invariants::{assert_no_violations, repo_index, scene_facts_guard};
+use nativeview_codegen::generate_abi_files;
 
 /// How one host language spells the accessor id of fact `name`.
 type Spelling = fn(&str) -> String;
 
 /// The generated fact file of each host language and how it spells fact `name`.
 const READERS: [(&str, Spelling); 5] = [
-    ("packages/core/host-cxx/include/nve/generated/nve_scene_facts.generated.hpp", |n| {
+    ("packages/core/host-cxx/include/nv/generated/nv_scene_facts.generated.hpp", |n| {
         format!("SCENE_FACT_{}_ID", n.to_ascii_uppercase())
     }),
-    ("packages/core/host-swift/Sources/NveHost/SceneFacts.generated.swift", |n| format!("{}Id", camel(n))),
-    ("packages/core/host-java/src/main/java/dev/nve/host/generated/NveSceneFacts.java", |n| {
-        format!("NveJniFrame.S_FACT_{}", n.to_ascii_uppercase())
+    ("packages/core/host-swift/Sources/NativeViewHost/SceneFacts.generated.swift", |n| format!("{}Id", camel(n))),
+    ("packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvSceneFacts.java", |n| {
+        format!("NvJniFrame.S_FACT_{}", n.to_ascii_uppercase())
     }),
     ("packages/core/host-dart/lib/src/generated/scene_facts.generated.dart", |n| {
         let c = camel(n);
@@ -40,12 +40,12 @@ fn camel(snake: &str) -> String {
     out
 }
 
-/// Enforces [INV:scene-facts-registered]: `nve codegen abi` emits a fact accessor for every
+/// Enforces [INV:scene-facts-registered]: `nv codegen abi` emits a fact accessor for every
 /// registered `SceneFact` in each of the five host languages, and each hand-written
 /// `SceneReader` validates the table through its generated resolver.
 #[test]
 fn every_registered_scene_fact_reaches_all_five_readers() {
-    let files = generate_abi_files().expect("nve codegen abi");
+    let files = generate_abi_files().expect("nv codegen abi");
     for (path, spell) in READERS {
         let file = files
             .iter()
@@ -127,11 +127,11 @@ fn scene_fact_guard_mutations() {
 
     // Extracted backends under `packages/backends/` and packs under `packages/packs/` are covered
     // like `hosts/` (generated skipped).
-    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/apple/NveAppleHost.mm"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/apple/NativeViewAppleHost.mm"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/skia-desktop/src/window.rs"));
-    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/compose/src/NveSurface.kt"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/compose/src/NvSurface.kt"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/standard_painters.dart"));
-    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-swift/Sources/NveStandardSwift/NveStandardComponents.swift"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/backends/apple/SceneFacts.generated.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/foo.generated.dart"));
     assert_eq!(
@@ -162,20 +162,20 @@ fn scene_fact_guard_mutations() {
 #[test]
 fn fact_identity_literals_in_every_quote_form() {
     let caught = |rel: &str, src: &str| scene_facts_guard::fact_identity_literal_lines(rel, src);
-    assert_eq!(caught("hosts/a/x.ts", "const a = 1;\nconst id = \"nve.fact.close_target\";"), [2], "double quote");
-    assert_eq!(caught("hosts/a/x.ts", "const id = 'nve.fact.close_target';"), [1], "single quote");
-    assert_eq!(caught("hosts/a/x.ts", "const id = `nve.fact.${name}`;"), [1], "template literal");
-    assert_eq!(caught("hosts/a/X.kt", "val id = \"\"\"\nnve.fact.close_target\"\"\""), [2], "Kotlin raw");
-    assert_eq!(caught("hosts/a/X.swift", "let id = #\"nve.fact.close_target\"#"), [1], "Swift raw");
-    assert_eq!(caught("hosts/a/x.dart", "final id = r'nve.fact.close_target';"), [1], "Dart raw");
-    assert_eq!(caught("hosts/a/x.rs", "const ID: &str = r#\"nve.fact.close_target\"#;"), [1], "Rust raw");
-    assert_eq!(caught("hosts/a/x.cpp", "auto id = R\"(nve.fact.close_target)\";"), [1], "C++ raw");
-    assert!(caught("hosts/a/x.ts", "// reads nve.fact.close_target\n/* nve.fact.x */ const a = 1;").is_empty(), "comments");
-    assert!(caught("hosts/a/x.rs", "/// `const_id(\"nve.fact.<name>\")`\nfn f() {}").is_empty(), "doc comment");
-    assert!(caught("docs/x.md", "\"nve.fact.close_target\"").is_empty(), "no lexer for prose");
+    assert_eq!(caught("hosts/a/x.ts", "const a = 1;\nconst id = \"nv.fact.close_target\";"), [2], "double quote");
+    assert_eq!(caught("hosts/a/x.ts", "const id = 'nv.fact.close_target';"), [1], "single quote");
+    assert_eq!(caught("hosts/a/x.ts", "const id = `nv.fact.${name}`;"), [1], "template literal");
+    assert_eq!(caught("hosts/a/X.kt", "val id = \"\"\"\nnv.fact.close_target\"\"\""), [2], "Kotlin raw");
+    assert_eq!(caught("hosts/a/X.swift", "let id = #\"nv.fact.close_target\"#"), [1], "Swift raw");
+    assert_eq!(caught("hosts/a/x.dart", "final id = r'nv.fact.close_target';"), [1], "Dart raw");
+    assert_eq!(caught("hosts/a/x.rs", "const ID: &str = r#\"nv.fact.close_target\"#;"), [1], "Rust raw");
+    assert_eq!(caught("hosts/a/x.cpp", "auto id = R\"(nv.fact.close_target)\";"), [1], "C++ raw");
+    assert!(caught("hosts/a/x.ts", "// reads nv.fact.close_target\n/* nv.fact.x */ const a = 1;").is_empty(), "comments");
+    assert!(caught("hosts/a/x.rs", "/// `const_id(\"nv.fact.<name>\")`\nfn f() {}").is_empty(), "doc comment");
+    assert!(caught("docs/x.md", "\"nv.fact.close_target\"").is_empty(), "no lexer for prose");
 }
 
-/// Mutation test for [INV:scene-facts-registered]: `NveSceneView`'s field set is pinned; an
+/// Mutation test for [INV:scene-facts-registered]: `NvSceneView`'s field set is pinned; an
 /// unpinned slab pointer, an unpinned scalar (a `_reserved` word included) and a stale pinned row
 /// are each caught, while the pinned set itself is clean.
 #[test]
@@ -184,7 +184,7 @@ fn scene_view_field_set_is_pinned() {
         let mut fields: Vec<String> = scene_facts_guard::SCENE_VIEW_SCALARS.iter().map(|f| format!("pub {f}: u32,")).collect();
         fields.extend(scene_facts_guard::SCENE_VIEW_POINTERS.iter().map(|(f, _)| format!("pub {f}: *const u8,")));
         fields.retain(|f| !drop.is_empty() && !f.starts_with(&format!("pub {drop}:")) || drop.is_empty());
-        parse(&format!("#[repr(C)] pub struct NveSceneView {{ {} {extra} }}", fields.join(" ")))
+        parse(&format!("#[repr(C)] pub struct NvSceneView {{ {} {extra} }}", fields.join(" ")))
     };
     assert!(scene_facts_guard::scene_view_violations(&view("", "")).is_empty());
     assert_eq!(scene_facts_guard::scene_view_violations(&view("pub focus_ring: *const u8,", "")).len(), 1, "new pointer");

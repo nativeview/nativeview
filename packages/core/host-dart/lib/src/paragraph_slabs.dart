@@ -1,34 +1,34 @@
-/// Decoded compiled-paragraph descriptors (`NveParagraphSpan`, `NveTextRun`) for [SceneReader].
+/// Decoded compiled-paragraph descriptors (`NvParagraphSpan`, `NvTextRun`) for [SceneReader].
 library;
 
-/// `NveTextRun.run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role.
+/// `NvTextRun.run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role.
 const int textRunFlagInteractive = 1 << 1;
 
-/// `NveTextRun.run_flags`: run has `white_space` = `NoWrap` or `Pre`.
+/// `NvTextRun.run_flags`: run has `white_space` = `NoWrap` or `Pre`.
 const int textRunFlagNowrap = 1 << 2;
 
-/// `NveTextRun.run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
+/// `NvTextRun.run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
 const int textRunFlagHidden = 1 << 3;
 
-/// `NveTextRun.line_height_unit`: absolute line height in points.
+/// `NvTextRun.line_height_unit`: absolute line height in points.
 const int lineHeightPoints = 0;
 
-/// `NveTextRun.line_height_unit`: multiplier × 100 of `font_size`.
+/// `NvTextRun.line_height_unit`: multiplier × 100 of `font_size`.
 const int lineHeightPercent = 1;
 
-/// `NveTextRun.line_height_unit`: `normal` (the font's own line height).
+/// `NvTextRun.line_height_unit`: `normal` (the font's own line height).
 const int lineHeightAuto = 2;
 
-/// `NveParagraphSpan.base_direction`: infer from first strong character (`NVE_BASE_DIR_AUTO`).
+/// `NvParagraphSpan.base_direction`: infer from first strong character (`NV_BASE_DIR_AUTO`).
 const int baseDirAuto = 0;
 
-/// `NveParagraphSpan.base_direction`: explicit left-to-right (`NVE_BASE_DIR_LTR`).
+/// `NvParagraphSpan.base_direction`: explicit left-to-right (`NV_BASE_DIR_LTR`).
 const int baseDirLtr = 1;
 
-/// `NveParagraphSpan.base_direction`: explicit right-to-left (`NVE_BASE_DIR_RTL`).
+/// `NvParagraphSpan.base_direction`: explicit right-to-left (`NV_BASE_DIR_RTL`).
 const int baseDirRtl = 2;
 
-/// Decoded `NveParagraphSpan` descriptor.
+/// Decoded `NvParagraphSpan` descriptor.
 final class ParagraphSpan {
   const ParagraphSpan({
     required this.ownerNodeId,
@@ -59,7 +59,7 @@ final class ParagraphSpan {
   final int flags;
 }
 
-/// Decoded `NveTextRun` descriptor.
+/// Decoded `NvTextRun` descriptor.
 final class TextRun {
   const TextRun({
     required this.textOff,

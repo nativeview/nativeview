@@ -1,5 +1,5 @@
 //! `HybridType::FixedArray` (`[T; N]`) in compiled C++20, Swift, and Dart against a live Rust
-//! provider built from the generated Rust, and in TypeScript on Node: `NveBinValue` codecs
+//! provider built from the generated Rust, and in TypeScript on Node: `NvBinValue` codecs
 //! (lossless, every other element count rejected, inner rows too), POD C arrays (nested and
 //! `N = 1` too) through `to_abi` / `from_abi`, `Option<[T; N]>` arguments and returns,
 //! `Option<PodStruct>`, `Result<Option<[T; N]>, String>`, and `[T; N]` view props.
@@ -11,7 +11,7 @@ use std::process::Command;
 
 use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const SPEC: &str = include_str!("fixtures/fixed_array/fixed_array_hybrid.rs");
 const PROVIDER_RS: &str = include_str!("fixtures/fixed_array/provider.rs");
@@ -22,7 +22,7 @@ const TS_MAIN: &str = include_str!("fixtures/fixed_array/main.ts");
 const EDGE_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nve_fixed_array_{tag}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_fixed_array_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp test dir");
     dir
@@ -84,8 +84,8 @@ fn cpp20_fixed_arrays_cross_the_codec_c_abi_and_live_provider() {
     assert!(!header.contains("memcpy"), "POD arrays convert element by element");
     let abi = std::fs::read_to_string(dir.join("FixedCodecHybridAbi.generated.h")).expect("read C header");
     assert!(abi.contains("uint32_t grid[3][2];") && abi.contains("bool flags[2][33];"));
-    let point = abi.find("typedef struct NveHybridFixedPoint").expect("FixedPoint C struct");
-    let pod = abi.find("typedef struct NveHybridFixedPod").expect("FixedPod C struct");
+    let point = abi.find("typedef struct NvHybridFixedPoint").expect("FixedPoint C struct");
+    let pod = abi.find("typedef struct NvHybridFixedPod").expect("FixedPod C struct");
     assert!(point < pod, "element structs come first even when declared after their users");
 
     let driver = dir.join("driver.cpp");
@@ -121,7 +121,7 @@ fn swift_fixed_arrays_cross_the_codec_c_abi_and_live_provider() {
     let bridge = dir.join("bridge.h");
     std::fs::write(
         &bridge,
-        "#include \"FixedCodecHybridAbi.generated.h\"\nconst void* nve_get_interface(uint32_t interface_id);\n",
+        "#include \"FixedCodecHybridAbi.generated.h\"\nconst void* nv_get_interface(uint32_t interface_id);\n",
     )
     .expect("write bridging header");
     let main = dir.join("main.swift");
@@ -153,9 +153,9 @@ fn dart_fixed_arrays_cross_the_codec_ffi_arrays_and_live_provider() {
     let dart = std::fs::read_to_string(dir.join("lib/fixed_codec_hybrid.generated.dart"))
         .expect("read generated Dart");
     assert!(dart.contains("@ffi.Array.multi([3, 2])\n  external ffi.Array<ffi.Array<ffi.Uint32>> grid;"));
-    assert!(dart.contains("@ffi.Array.multi([2, 1])\n  external ffi.Array<ffi.Array<NveHybridFixedPoint>> cells;"));
+    assert!(dart.contains("@ffi.Array.multi([2, 1])\n  external ffi.Array<ffi.Array<NvHybridFixedPoint>> cells;"));
     assert!(dart.contains("@ffi.Array(1)\n  external ffi.Array<ffi.Uint32> one;"));
-    common::dart::setup_offline_dart_pkg(&dir, "nve_fixed_array");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_fixed_array");
     let driver = dir.join("bin/main.dart");
     std::fs::create_dir_all(dir.join("bin")).expect("create bin dir");
     std::fs::write(&driver, DART_MAIN).expect("write Dart driver");
@@ -202,7 +202,7 @@ declare module 'node:assert/strict' {
 fn edge_spec_with_nested_pod_arrays_compiles_in_cpp20_swift_dart_and_ts() {
     let dir = temp_test_dir("edge");
     generate(EDGE_SPEC, &[HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::TypeScript], &dir);
-    analyze_dart(EDGE_SPEC, &dir.join("dart"), "nve_edge");
+    analyze_dart(EDGE_SPEC, &dir.join("dart"), "nv_edge");
     tsc_check(&dir);
     let abi = std::fs::read_to_string(dir.join("ShadowHybridAbi.generated.h")).expect("read C header");
     assert!(abi.contains("bool grid[2][33];"), "nested C array dimensions, outermost first");
@@ -235,20 +235,20 @@ fn edge_spec_with_nested_pod_arrays_compiles_in_cpp20_swift_dart_and_ts() {
 /// passes C11 and C++20 `-Werror`, and the Dart and TypeScript bindings pass their strict checkers.
 #[test]
 fn opaque_pointers_to_fixed_arrays_keep_their_struct_out_of_the_c_abi() {
-    let src = "#[nve_hybrid_spec]\npub mod ffi {\n\
-               #[nve_hybrid_struct]\npub struct Holder { pub values: *const [u32; 4], pub n: u32 }\n\
-               #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_len(holder: *const Holder) -> u32;\n\
-               #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_take(holder: *mut Holder) -> *mut Holder;\n\
-               #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_pick(index: Option<u32>) -> u32;\n\
+    let src = "#[nativeview_hybrid_spec]\npub mod ffi {\n\
+               #[nv_hybrid_struct]\npub struct Holder { pub values: *const [u32; 4], pub n: u32 }\n\
+               #[nv_hybrid_c_fn]\npub extern \"C\" fn nv_holder_len(holder: *const Holder) -> u32;\n\
+               #[nv_hybrid_c_fn]\npub extern \"C\" fn nv_holder_take(holder: *mut Holder) -> *mut Holder;\n\
+               #[nv_hybrid_c_fn]\npub extern \"C\" fn nv_holder_pick(index: Option<u32>) -> u32;\n\
                }\n";
     let dir = temp_test_dir("array_ptr");
     let targets = [HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::TypeScript, HybridTarget::Rust];
     generate(src, &targets, &dir);
     let abi = std::fs::read_to_string(dir.join("HolderHybridAbi.generated.h")).expect("read C header");
-    assert!(abi.contains("typedef struct NveHybridHolder NveHybridHolder;"), "an opaque handle, not a C struct");
-    assert!(!abi.contains("typedef struct NveHybridHolder {"), "no C struct for a field without a C form");
-    assert!(abi.contains("NVE_API NveHybridHolder* nve_holder_take(NveHybridHolder* holder);"));
-    assert!(abi.contains("typedef struct NveHybridOptU32 {"), "C function options are C types");
+    assert!(abi.contains("typedef struct NvHybridHolder NvHybridHolder;"), "an opaque handle, not a C struct");
+    assert!(!abi.contains("typedef struct NvHybridHolder {"), "no C struct for a field without a C form");
+    assert!(abi.contains("NV_API NvHybridHolder* nv_holder_take(NvHybridHolder* holder);"));
+    assert!(abi.contains("typedef struct NvHybridOptU32 {"), "C function options are C types");
     common::write_generated_c_abi_headers(&dir);
     let c_check = dir.join("check.c");
     std::fs::write(&c_check, "#include \"HolderHybridAbi.generated.h\"\nint main(void) { return 0; }\n")
@@ -270,11 +270,11 @@ fn opaque_pointers_to_fixed_arrays_keep_their_struct_out_of_the_c_abi() {
     for target in [HybridTarget::Dart, HybridTarget::Rust] {
         let out = generate_hybrid_target(&spec, target).expect("generate");
         assert!(
-            out.files.iter().all(|f| !f.content.contains("NveHybridOptU32")),
+            out.files.iter().all(|f| !f.content.contains("NvHybridOptU32")),
             "{target:?} binds no C function, so it declares none of their options"
         );
     }
-    analyze_dart(src, &dir.join("dart"), "nve_holder");
+    analyze_dart(src, &dir.join("dart"), "nv_holder");
     tsc_check(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -343,9 +343,9 @@ fn kotlin_fixed_arrays_compile_with_werror_and_enforce_exact_lengths() {
         std::fs::write(
             &driver,
             r#"
-package dev.nve.hybrid
-import dev.nve.host.BinReader
-import dev.nve.host.BinWriter
+package io.github.nativeview.hybrid
+import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.BinWriter
 
 fun main() {
     val bundle = FixedBundle(
@@ -394,7 +394,7 @@ fun main() {
             host_classes.display()
         );
         let out = run_ok(
-            Command::new("java").args(["-cp", &cp, "dev.nve.hybrid.FixedMainKt"]),
+            Command::new("java").args(["-cp", &cp, "io.github.nativeview.hybrid.FixedMainKt"]),
             "java fixed-array",
         );
         assert!(out.contains("KOTLIN_FIXED_ARRAY_OK"), "unexpected output: {out}");
@@ -417,7 +417,7 @@ fn fixed_arrays_hold_1_to_4096_elements() {
         ("[u8; 4294967296]", false),
     ] {
         let src = format!(
-            "#[nve_hybrid_spec]\npub mod ffi {{\n#[nve_hybrid_module(name = \"Edge\")]\npub trait EdgeSpec {{\n    fn take(&mut self, a: {ty});\n}}\n}}\n"
+            "#[nativeview_hybrid_spec]\npub mod ffi {{\n#[nv_hybrid_module(name = \"Edge\")]\npub trait EdgeSpec {{\n    fn take(&mut self, a: {ty});\n}}\n}}\n"
         );
         let result = parse_hybrid_rust_spec(&src)
             .and_then(|spec| spec.validate().map_err(Into::into));

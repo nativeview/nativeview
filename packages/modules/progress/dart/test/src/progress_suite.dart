@@ -1,5 +1,5 @@
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_progress_dart/nve_progress_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 
 /// Minimal zero-dependency assertion recorder (runs on both Dart VM and `dart2js`).
 final class ProgressCheck {
@@ -21,8 +21,8 @@ final class ProgressCheck {
 }
 
 void runProgressSuite(ProgressCheck c) {
-  c.eq(NveProgressTables.all.length, 1, 'NveProgressTables.all length');
-  c.eq(ProgressTable.key, constId('nve.progress'), 'ProgressTable.key');
+  c.eq(NvProgressTables.all.length, 1, 'NvProgressTables.all length');
+  c.eq(ProgressTable.key, constId('nv.progress'), 'ProgressTable.key');
   c.eq(ProgressTable.words, 8, 'ProgressTable.words');
 
   double? eval({

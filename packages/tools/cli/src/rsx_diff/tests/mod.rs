@@ -10,8 +10,8 @@ mod real_world_tests;
 mod surface_tests;
 mod typed_span_tests;
 
-use nve_engine::HotPatchMsg;
-use nve_store::{NveTable, Prop, RowPatchView, ScalarField};
+use nativeview_engine::HotPatchMsg;
+use nativeview_store::{NvTable, Prop, RowPatchView, ScalarField};
 
 use super::DiffOutcome;
 use super::cache::Baseline;
@@ -56,7 +56,7 @@ impl PatchView {
         RowPatchView::from_words(&self.row_patch_words).expect("valid binary RowPatch words")
     }
 
-    fn prop<T: NveTable, V: ScalarField>(&self, prop: Prop<T, V>) -> Option<V> {
+    fn prop<T: NvTable, V: ScalarField>(&self, prop: Prop<T, V>) -> Option<V> {
         self.row_patch().get_prop(prop)
     }
 }

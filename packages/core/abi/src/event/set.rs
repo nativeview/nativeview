@@ -9,7 +9,7 @@ use crate::id::EventId;
 /// Table-scoped event enum (`#[repr(u8)]`, contiguous `0..COUNT`, `1 <= COUNT <= 32`).
 ///
 /// Derived automatically via `#[derive(EventEnum)]` and attached to tables via
-/// `#[nve_table(..., events = MyEvent)]`.
+/// `#[nv_table(..., events = MyEvent)]`.
 pub trait EventEnum: Copy + Eq + 'static {
     /// Number of distinct events (`1..=32`).
     const COUNT: usize;

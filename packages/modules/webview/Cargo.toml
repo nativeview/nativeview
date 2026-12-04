@@ -1,19 +1,19 @@
 [package]
-name = "nve-webview"
+name = "nativeview-webview"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE embedded WebView module: Synchronous-Handle Direct-FFI control-plane spec (0x001B), SSR-bootstrap WebView table, single-source URL policy, and MemoryWebView"
+description = "Standalone opt-in NV embedded WebView module: Synchronous-Handle Direct-FFI control-plane spec (0x001B), SSR-bootstrap WebView table, single-source URL policy, and MemoryWebView"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -25,36 +25,36 @@ harness = false
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveWebViewApple"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewWebViewApple"
 host_module = "webview"
 tables = ["WebView"]
 
-[package.metadata.nve.direct_host]
+[package.metadata.nativeview.direct_host]
 os_spec = true
 routing = "header_fallback_non_apple"
 optional = true
 
-[package.metadata.nve.direct_host.apple]
+[package.metadata.nativeview.direct_host.apple]
 subdir = "webview/apple"
-guard_target = "nve::webview_view_apple"
-target = "nve::webview_view_apple"
-raw_targets = ["nve_webview_apple", "nve_webview_view_apple"]
-include = "\"NveWebViewApple.h\""
-members = "  nve::webview::apple::AppleWebViewHost webview_;\n  nve::hybrid::WebViewHostRegistration webview_reg_{webview_};\n"
+guard_target = "nv::webview_view_apple"
+target = "nv::webview_view_apple"
+raw_targets = ["nv_webview_apple", "nv_webview_view_apple"]
+include = "\"NativeViewWebViewApple.h\""
+members = "  nv::webview::apple::AppleWebViewHost webview_;\n  nv::hybrid::WebViewHostRegistration webview_reg_{webview_};\n"
 register = "    rc = webview_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 activate = "    webview_.setEventSink(sink);\n"
-unregister = "    webview_.setEventSink(NveDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n"
+unregister = "    webview_.setEventSink(NvDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n"
 apple_host_only = true
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "webview/apple"
-target = "nve::webview_view_apple"
-raw_targets = ["nve_webview_apple", "nve_webview_view_apple"]
-header = "\"NveAppleWebView.h\""
+target = "nv::webview_view_apple"
+raw_targets = ["nv_webview_apple", "nv_webview_view_apple"]
+header = "\"NvAppleWebView.h\""
 objc = true
-factory = "nve::webview::apple::make_webview_table_plugin"
+factory = "nv::webview::apple::make_webview_table_plugin"

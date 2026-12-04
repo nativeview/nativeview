@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-shortcuts-web`: `WebBackend::dispatch_web_keydown`
+//! Criterion micro-benchmark for `nativeview-shortcuts-web`: `WebBackend::dispatch_web_keydown`
 //! with `ShortcutsKeyInterceptor` installed.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,15 +9,15 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::EventFlags;
-    use nve_backend_web::{WebBackend, WebKeyDown};
-    use nve_engine::StoreBackend;
-    use nve_shortcuts::{
+    use nativeview_abi::EventFlags;
+    use nativeview_backend_web::{WebBackend, WebKeyDown};
+    use nativeview_engine::StoreBackend;
+    use nativeview_shortcuts::{
         ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings, ShortcutRegistry,
         ShortcutSpec, Shortcuts,
     };
-    use nve_shortcuts_web::install_shortcuts_web_with_platform;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_shortcuts_web::install_shortcuts_web_with_platform;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_shortcuts_web_keydown(c: &mut Criterion) {
         let mut reg = ShortcutRegistry::new();

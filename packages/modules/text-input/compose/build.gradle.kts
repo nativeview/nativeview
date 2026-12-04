@@ -4,11 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.modules.textinput.compose"
+    namespace = "io.github.nativeview.modules.textinput.compose"
     compileSdk = 36
 
     defaultConfig {
@@ -45,8 +45,8 @@ android {
 }
 
 dependencies {
-    api("dev.nve:nve-text-input-android")
-    api("dev.nve:nve-backend-compose")
+    api("io.github.nativeview:nativeview-text-input-android")
+    api("io.github.nativeview:nativeview-backend-compose")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
@@ -54,8 +54,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
 
-    testImplementation(testFixtures("dev.nve:nve-host-java"))
-    testImplementation(testFixtures("dev.nve:nve-backend-android"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

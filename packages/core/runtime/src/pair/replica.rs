@@ -1,13 +1,13 @@
 //! Shared thin-client pairing replica queue & [`WireResyncState`] driver reusable by desktop
-//! shells (e.g. `nve-skia-shell`) without duplicating wire transport or resync state machines.
+//! shells (e.g. `nativeview-skia-shell`) without duplicating wire transport or resync state machines.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, SurfaceId, SurfaceToken, ValidatedEvents};
-use nve_store::wire::WireDecoder;
-use nve_wire::{
-    NveWireClientConfig, NveWireKind, NveWireMetrics, NveWireTransportKind, PairConnectConfig,
+use nativeview_abi::{EventBatchBuf, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_store::wire::WireDecoder;
+use nativeview_wire::{
+    NvWireClientConfig, NvWireKind, NvWireMetrics, NvWireTransportKind, PairConnectConfig,
     ReconnectConfig, ReconnectingWireClient, WireInboundItem, WireResyncState, WireWakeCallback,
     FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
 };
@@ -42,7 +42,7 @@ struct QueuedRemoteFrame {
 }
 
 /// Shared thin-client pairing replica queue & [`WireResyncState`] driver reusable by desktop
-/// shells (e.g. `nve-skia-shell`) without duplicating wire transport or resync state machines.
+/// shells (e.g. `nativeview-skia-shell`) without duplicating wire transport or resync state machines.
 pub struct PairReplicaClient {
     host_rpc: Option<PairHostRpcBridge>,
     client: ReconnectingWireClient,
@@ -57,7 +57,7 @@ pub struct PairReplicaClient {
 }
 
 impl PairReplicaClient {
-    /// Connects synchronously to a remote `nve pair` server using [`PairConnectConfig`].
+    /// Connects synchronously to a remote `nv pair` server using [`PairConnectConfig`].
     pub fn connect(config: PairConnectConfig, client_name: &str) -> Result<Self, RuntimeError> {
         Self::connect_for_surface(config, client_name, SurfaceId::ROOT)
     }
@@ -72,7 +72,7 @@ impl PairReplicaClient {
         let uri = config
             .resolve_uri()
             .map_err(|e| RuntimeError::Io(format!("invalid pair endpoint '{}': {e}", config.addr)))?;
-        let mut wire_cfg = NveWireClientConfig::new(uri.token.clone(), client_name);
+        let mut wire_cfg = NvWireClientConfig::new(uri.token.clone(), client_name);
         wire_cfg.cert_sha256 = uri.cert_sha256;
         let client =
             ReconnectingWireClient::connect_sync(uri, wire_cfg, ReconnectConfig::default(), None)
@@ -91,7 +91,7 @@ impl PairReplicaClient {
         let uri = config
             .resolve_uri()
             .map_err(|e| RuntimeError::Io(format!("invalid pair endpoint '{}': {e}", config.addr)))?;
-        let mut wire_cfg = NveWireClientConfig::new(uri.token.clone(), client_name);
+        let mut wire_cfg = NvWireClientConfig::new(uri.token.clone(), client_name);
         wire_cfg.cert_sha256 = uri.cert_sha256;
         let client = ReconnectingWireClient::spawn(uri, wire_cfg, reconnect, None)
             .map_err(|e| RuntimeError::Io(format!("wire spawn failed: {e}")))?;
@@ -125,7 +125,7 @@ impl PairReplicaClient {
     }
 
     #[inline]
-    pub fn transport(&self) -> NveWireTransportKind {
+    pub fn transport(&self) -> NvWireTransportKind {
         self.client.transport_kind()
     }
 
@@ -151,7 +151,7 @@ impl PairReplicaClient {
     }
 
     #[inline]
-    pub fn metrics(&self) -> NveWireMetrics {
+    pub fn metrics(&self) -> NvWireMetrics {
         self.client.metrics()
     }
 
@@ -193,12 +193,12 @@ impl PairReplicaClient {
             WireInboundItem::Frame { session_id, frame } => {
                 if !matches!(
                     frame.kind,
-                    NveWireKind::CommandDelta | NveWireKind::SceneKeyframe
+                    NvWireKind::CommandDelta | NvWireKind::SceneKeyframe
                 ) || frame.payload.is_empty()
                 {
                     return None;
                 }
-                let is_keyframe = frame.kind == NveWireKind::SceneKeyframe;
+                let is_keyframe = frame.kind == NvWireKind::SceneKeyframe;
                 let is_frame1 =
                     WireDecoder::validate_header(&frame.payload).is_ok_and(|(num, _)| num == 1);
                 let has_queued_resync_base = self.pending_frames.front().is_some_and(|f| {

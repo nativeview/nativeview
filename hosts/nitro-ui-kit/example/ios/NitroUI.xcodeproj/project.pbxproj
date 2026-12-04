@@ -178,7 +178,7 @@
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nve.nitroui.example;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.nativeview.nitroui.example;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -208,7 +208,7 @@
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.nve.nitroui.example;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.nativeview.nitroui.example;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;

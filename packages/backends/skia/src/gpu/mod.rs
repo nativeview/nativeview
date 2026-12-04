@@ -45,13 +45,13 @@ pub mod vulkan;
 
 use std::fmt;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 use crate::table_system::FramePaintLayers;
 use crate::retained::CompositorScene;
 use crate::table_system::SkiaTableRegistry;
 use crate::DisplayList;
-use nve_store::NodeStore;
+use nativeview_store::NodeStore;
 
 /// Borrowed plugin context (`NodeStore` + `SkiaTableRegistry`) threaded into the Skia frame
 /// presenters so `PaintOp::Plugin` nodes (`Svg`, `Canvas`, 3P) draw through the plugin picture

@@ -1,14 +1,14 @@
 //! CSS `@container` emission: condition parity with the native `ContainerQuery::matches`,
-//! `container-type` emission, and the `nve-m < nve-cq < nve-st*` cascade-layer contract.
+//! `container-type` emission, and the `nv-m < nv-cq < nv-st*` cascade-layer contract.
 
-use nve_backend_web::media_css::write_container_css_condition;
-use nve_backend_web::patch_css::write_row_patch_view_decls;
-use nve_backend_web::{NVE_BASE_RESET_CSS, WebBackend};
-use nve_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{ContainerType, Display, Layout, Responsive, ResponsiveRules};
+use nativeview_backend_web::media_css::write_container_css_condition;
+use nativeview_backend_web::patch_css::write_row_patch_view_decls;
+use nativeview_backend_web::{NV_BASE_RESET_CSS, WebBackend};
+use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{ContainerType, Display, Layout, Responsive, ResponsiveRules};
 
 /// Evaluates one emitted range clause (`(Apx <= f)`, `(f < Bpx)`, `(Apx <= f < Bpx)`) against
 /// `value` the way a browser does.
@@ -107,12 +107,12 @@ fn container_conditions_use_range_syntax_and_match_native_evaluation() {
 
 #[test]
 fn container_type_and_container_rules_emit_layered_css() {
-    // `nve-cq` is declared after `nve-m` and before every state tier: `@container` beats
+    // `nv-cq` is declared after `nv-m` and before every state tier: `@container` beats
     // `@media` and loses to `:hover` regardless of sheet or insertion order.
-    let decl_end = NVE_BASE_RESET_CSS.find(';').expect("layer declaration");
+    let decl_end = NV_BASE_RESET_CSS.find(';').expect("layer declaration");
     assert_eq!(
-        &NVE_BASE_RESET_CSS[..decl_end],
-        "@layer nve-base,nve-s,nve-m,nve-cq,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4"
+        &NV_BASE_RESET_CSS[..decl_end],
+        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4"
     );
 
     let mut store = NodeStore::new();
@@ -138,12 +138,12 @@ fn container_type_and_container_rules_emit_layered_css() {
     let ssr = WebBackend::new().render_ssr(&store);
     let css = &ssr.style_css;
     assert!(css.contains("container-type:inline-size;"), "{css}");
-    let media = css.find("@layer nve-m{@media (900px <= width)").expect("media layer");
-    let cq_prefix = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => "nve-cq-",
-        nve_backend_web::CssClassNaming::Compact => "_q",
+    let media = css.find("@layer nv-m{@media (900px <= width)").expect("media layer");
+    let cq_prefix = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => "nv-cq-",
+        nativeview_backend_web::CssClassNaming::Compact => "_q",
     };
-    let container_needle = format!("@layer nve-cq{{@container (480px <= width){{.{cq_prefix}");
+    let container_needle = format!("@layer nv-cq{{@container (480px <= width){{.{cq_prefix}");
     let container = css.find(&container_needle).expect("container layer");
     assert!(media < container, "{css}");
     assert!(ssr.html.contains(cq_prefix), "querying node carries its rule class: {}", ssr.html);
@@ -154,7 +154,7 @@ fn row_patch_container_type_emits_declaration() {
     let mut words = Vec::new();
     assert!(RowPatch::new().container_size().write_words(&mut words));
     let mut decls = String::new();
-    write_row_patch_view_decls(nve_store::RowPatchView::from_validated_words(&words), None, &mut decls);
+    write_row_patch_view_decls(nativeview_store::RowPatchView::from_validated_words(&words), None, &mut decls);
     assert_eq!(decls, "container-type:size;");
 }
 

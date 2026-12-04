@@ -176,9 +176,9 @@ pub enum GoldenDiffError {
     /// `stride < width * 4` or the bytes end before the last row.
     InvalidView { width: u32, height: u32, stride: usize, len: usize },
     InvalidArtifactPath { path: PathBuf, reason: &'static str },
-    /// No reference PNG exists yet; re-run with `NVE_UPDATE_GOLDENS=1` to bless one.
+    /// No reference PNG exists yet; re-run with `NV_UPDATE_GOLDENS=1` to bless one.
     MissingReference(PathBuf),
-    /// `NVE_UPDATE_GOLDENS=1` was set while `CI` is set; references are only blessed locally.
+    /// `NV_UPDATE_GOLDENS=1` was set while `CI` is set; references are only blessed locally.
     BlessRefusedInCi,
     PngEncode(String),
     PngDecode(String),
@@ -202,11 +202,11 @@ impl fmt::Display for GoldenDiffError {
             }
             Self::MissingReference(path) => write!(
                 f,
-                "missing golden reference {} (re-run with NVE_UPDATE_GOLDENS=1 to create it)",
+                "missing golden reference {} (re-run with NV_UPDATE_GOLDENS=1 to create it)",
                 path.display()
             ),
             Self::BlessRefusedInCi => {
-                write!(f, "NVE_UPDATE_GOLDENS=1 is refused under CI; bless golden references locally")
+                write!(f, "NV_UPDATE_GOLDENS=1 is refused under CI; bless golden references locally")
             }
             Self::PngEncode(msg) => write!(f, "golden PNG encode error: {msg}"),
             Self::PngDecode(msg) => write!(f, "golden PNG decode error: {msg}"),

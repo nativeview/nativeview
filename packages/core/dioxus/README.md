@@ -1,6 +1,6 @@
-# `nve-dioxus`
+# `nativeview-dioxus`
 
-Dioxus (`dioxus-core 0.7`) frontend adapter (`packages/core/dioxus`, **Core Frontend Adapter layer**) implementing `WriteMutations` to compile `rsx!` updates directly into flat binary NVE command buffers.
+Dioxus (`dioxus-core 0.7`) frontend adapter (`packages/core/dioxus`, **Core Frontend Adapter layer**) implementing `WriteMutations` to compile `rsx!` updates directly into flat binary NV command buffers.
 
 ## Key Public API
 
@@ -9,7 +9,7 @@ Dioxus (`dioxus-core 0.7`) frontend adapter (`packages/core/dioxus`, **Core Fron
 - `hot_patch`, `signal_archive`, `stream_slot`, `traits`
 
 ```rust
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 
 fn Counter() -> Element {
     let count = use_signal(|| 0i32);
@@ -19,11 +19,11 @@ fn Counter() -> Element {
 
 ## Dependency Invariants
 
-- **Depends on**: `nve-abi`, `nve-tables`, `nve-engine`, `nve-interop`, `dioxus-core`, `dioxus-signals`, `dioxus-core-macro`.
+- **Depends on**: `nativeview-abi`, `nativeview-tables`, `nativeview-engine`, `nativeview-interop`, `dioxus-core`, `dioxus-signals`, `dioxus-core-macro`.
 - **Must NOT depend on**: `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-dioxus
+cargo test -p nativeview-dioxus
 ```

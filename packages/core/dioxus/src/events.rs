@@ -1,19 +1,19 @@
 //! Ingress-validated (`ValidatedEvents`) event dispatch into Dioxus listeners with reused
-//! concrete `Rc<T>` event payload slots (`Rc::get_mut` = zero NVE-side heap allocations in steady
+//! concrete `Rc<T>` event payload slots (`Rc::get_mut` = zero NV-side heap allocations in steady
 //! state; dioxus-core itself still boxes 2 per bubbling event, see `docs/UPSTREAM.md`).
 
 use std::any::Any;
 use std::rc::Rc;
 
 use dioxus_core::Event;
-use nve_abi::{
-    DragDropEvent, InteractionEvent, LayoutEvent, ScrollEvent, ValidatedEvents, NVE_TABLE_CUSTOM,
-    NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
+use nativeview_abi::{
+    DragDropEvent, InteractionEvent, LayoutEvent, ScrollEvent, ValidatedEvents, NV_TABLE_CUSTOM,
+    NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
-use nve_tables::tables::{DragDrop, DropEffect, Interaction, Layout, Scroll};
+use nativeview_tables::tables::{DragDrop, DropEffect, Interaction, Layout, Scroll};
 
 use crate::elements::{
-    DragEventData, FocusEventData, KeyEventData, NveEventData, PointerEventData, PressEventData,
+    DragEventData, FocusEventData, KeyEventData, NvEventData, PointerEventData, PressEventData,
     ScrollEventData, TableEventData,
 };
 use crate::surface::DioxusSurface;
@@ -34,7 +34,7 @@ pub(crate) struct EventSlots {
     drag: Rc<DragEventData>,
     table: Rc<TableEventData>,
     custom: Rc<CustomEventData>,
-    raw: Rc<NveEventData>,
+    raw: Rc<NvEventData>,
 }
 
 impl EventSlots {
@@ -48,7 +48,7 @@ impl EventSlots {
             drag: Rc::new(DragEventData::default()),
             table: Rc::new(TableEventData::default()),
             custom: Rc::new(CustomEventData::default()),
-            raw: Rc::new(NveEventData::default()),
+            raw: Rc::new(NvEventData::default()),
         }
     }
 
@@ -102,7 +102,7 @@ const fn drag_event_meta(kind: DragDropEvent) -> (&'static str, bool) {
 
 impl DioxusSurface {
     /// Takes the close request of the last [`Self::dispatch_events`]: a close-request key down
-    /// (`nve_abi::CLOSE_REQUEST_KEYS`, see `ValidatedEvent::is_close_request_key_down`) that reached
+    /// (`nativeview_abi::CLOSE_REQUEST_KEYS`, see `ValidatedEvent::is_close_request_key_down`) that reached
     /// no listener, or whose listeners neither stopped its propagation (bubbling events) nor
     /// prevented its default. At most one per batch. The runtime routes it to
     /// `LaidOutScene::close_request_target` ([INV:close-request-single-path]); the Web shell
@@ -114,7 +114,7 @@ impl DioxusSurface {
 
     /// Takes whether the last key down of the last [`Self::dispatch_events`] went unconsumed
     /// (reached no listener, or none stopped its propagation or prevented its default): the Web
-    /// host's `Escape` `preventDefault()` and key default actions (`nve_engine::ext::input`)
+    /// host's `Escape` `preventDefault()` and key default actions (`nativeview_engine::ext::input`)
     /// read it. A batch without key downs reports `false`.
     #[inline]
     pub fn take_unconsumed_key(&mut self) -> bool {
@@ -122,7 +122,7 @@ impl DioxusSurface {
     }
 
     /// Routes ingress-validated events (`ValidatedEvents`) straight into Dioxus handlers with zero
-    /// deserialization and reused concrete `Rc<T>` slots (0 NVE-side steady-state allocations).
+    /// deserialization and reused concrete `Rc<T>` slots (0 NV-side steady-state allocations).
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled = false;
         self.close_request = false;
@@ -130,7 +130,7 @@ impl DioxusSurface {
         for ev in events.iter() {
             let node = ev.node();
             match ev.table() {
-                NVE_TABLE_INTERACTION => match ev.interaction() {
+                NV_TABLE_INTERACTION => match ev.interaction() {
                     Some(InteractionEvent::Press) => {
                         let Some(el_id) = self.writer.resolve_listener::<Interaction>(
                             node,
@@ -290,7 +290,7 @@ impl DioxusSurface {
                     }
                     _ => {}
                 },
-                NVE_TABLE_SCROLL => {
+                NV_TABLE_SCROLL => {
                     if matches!(ev.scroll_event(), Some(ScrollEvent::Scroll))
                         && let Some(el_id) = self.writer.resolve_listener::<Scroll>(
                             node,
@@ -310,7 +310,7 @@ impl DioxusSurface {
                         handled = true;
                     }
                 }
-                NVE_TABLE_LAYOUT => {
+                NV_TABLE_LAYOUT => {
                     if matches!(ev.layout_event(), Some(LayoutEvent::Layout))
                         && let Some(el_id) = self.writer.resolve_listener::<Layout>(
                             node,
@@ -329,7 +329,7 @@ impl DioxusSurface {
                         handled = true;
                     }
                 }
-                NVE_TABLE_DRAG_DROP => {
+                NV_TABLE_DRAG_DROP => {
                     let Some(kind) = ev.drag_drop() else {
                         continue;
                     };
@@ -368,7 +368,7 @@ impl DioxusSurface {
                         .handle_event(name, Event::new(data, bubbles), el_id);
                     handled = true;
                 }
-                NVE_TABLE_CUSTOM if ev.is_custom() => {
+                NV_TABLE_CUSTOM if ev.is_custom() => {
                     let Some(el_id) = self.writer.resolve_custom_listener(node, ev.bubbles())
                     else {
                         continue;

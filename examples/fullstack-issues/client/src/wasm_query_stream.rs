@@ -1,27 +1,27 @@
 //! Option B mid-stream async query hydration + post-stream Light-DOM fast path for
-//! `<script type="application/x-nve-query" data-nve-seq="N">` SSR payloads.
+//! `<script type="application/x-nv-query" data-nv-seq="N">` SSR payloads.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use base64::Engine as _;
-use nve_query_dioxus::ErasedQueryClient;
+use nativeview_query_dioxus::ErasedQueryClient;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 pub use crate::query_stream_state::StreamIngestState;
 
-const QUERY_SCRIPT_SELECTOR: &str = "script[type=\"application/x-nve-query\"]";
-const STREAM_END_SELECTOR: &str = "template[data-nve-stream-end]";
-const DSD_HOST_SELECTOR: &str = "[data-nve-dsd-host]";
+const QUERY_SCRIPT_SELECTOR: &str = "script[type=\"application/x-nv-query\"]";
+const STREAM_END_SELECTOR: &str = "template[data-nv-stream-end]";
+const DSD_HOST_SELECTOR: &str = "[data-nv-dsd-host]";
 
-/// Callback seeding late `<style data-nve-ssr-chunk data-nve-hashes>` class hashes into the
+/// Callback seeding late `<style data-nv-ssr-chunk data-nv-hashes>` class hashes into the
 /// active surface's `StyleSheetCache`.
 pub type SeedHashesFn = Rc<dyn Fn(&str)>;
 
 fn warn(msg: &str) {
-    web_sys::console::warn_1(&JsValue::from_str(&format!("[NVE QueryStream] {msg}")));
+    web_sys::console::warn_1(&JsValue::from_str(&format!("[NV QueryStream] {msg}")));
 }
 
 fn owner_or_window_document(el: &web_sys::Element) -> Option<web_sys::Document> {
@@ -34,12 +34,12 @@ fn is_element_complete(el: &web_sys::Element, document: Option<&web_sys::Documen
 }
 
 fn slot_payload_ready(script: &web_sys::Element) -> bool {
-    let Some(slot) = script.get_attribute("data-nve-slot-for") else {
+    let Some(slot) = script.get_attribute("data-nv-slot-for") else {
         return true;
     };
     let mut sibling = script.next_element_sibling();
     while let Some(el) = sibling {
-        if el.get_attribute("data-nve-slot-ack").as_deref() == Some(slot.as_str()) {
+        if el.get_attribute("data-nv-slot-ack").as_deref() == Some(slot.as_str()) {
             return true;
         }
         sibling = el.next_element_sibling();
@@ -55,7 +55,7 @@ fn remove_script_and_ack(script: &web_sys::Element, seq: Option<u64>) {
     let parent = script.parent_element();
     script.remove();
     if let (Some(parent), Some(seq)) = (parent, seq)
-        && let Ok(acks) = parent.query_selector_all(&format!("template[data-nve-q-ack=\"{seq}\"]"))
+        && let Ok(acks) = parent.query_selector_all(&format!("template[data-nv-q-ack=\"{seq}\"]"))
     {
         let len = acks.length();
         for i in 0..len {
@@ -87,10 +87,10 @@ fn hydrate_completed_script_element(
     state: &mut StreamIngestState,
 ) -> bool {
     let Some(seq) = script
-        .get_attribute("data-nve-seq")
+        .get_attribute("data-nv-seq")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
     else {
-        warn("ignoring application/x-nve-query script with missing or invalid data-nve-seq");
+        warn("ignoring application/x-nv-query script with missing or invalid data-nv-seq");
         remove_script_and_ack(script, None);
         return false;
     };
@@ -139,7 +139,7 @@ fn hydrate_completed_script_element(
             true
         }
         Err(err) => {
-            warn(&format!("failed to hydrate NVEQ chunk seq={seq}: {err}"));
+            warn(&format!("failed to hydrate NV0Q chunk seq={seq}: {err}"));
             false
         }
     }
@@ -201,7 +201,7 @@ fn ingest_completed_scripts(
             continue;
         }
         match script
-            .get_attribute("data-nve-seq")
+            .get_attribute("data-nv-seq")
             .and_then(|raw| raw.trim().parse::<u64>().ok())
         {
             Some(seq) => valid.push((seq, script)),
@@ -245,15 +245,15 @@ fn drain_dsd_host(
     for (el, complete) in children {
         let tag = el.tag_name();
         let finished = complete || final_drain;
-        if tag.eq_ignore_ascii_case("template") && el.has_attribute("data-nve-stream-end") {
+        if tag.eq_ignore_ascii_case("template") && el.has_attribute("data-nv-stream-end") {
             saw_stream_end = true;
-        } else if tag.eq_ignore_ascii_case("template") && el.has_attribute("data-nve-slot-ack") {
+        } else if tag.eq_ignore_ascii_case("template") && el.has_attribute("data-nv-slot-ack") {
             if finished {
                 slots_to_remove.push(el);
             }
-        } else if tag.eq_ignore_ascii_case("style") && el.has_attribute("data-nve-ssr-chunk") {
+        } else if tag.eq_ignore_ascii_case("style") && el.has_attribute("data-nv-ssr-chunk") {
             if el.next_sibling().is_some() {
-                if let Some(hashes) = el.get_attribute("data-nve-hashes")
+                if let Some(hashes) = el.get_attribute("data-nv-hashes")
                     && !hashes.trim().is_empty()
                 {
                     seed_hashes(&hashes);
@@ -264,7 +264,7 @@ fn drain_dsd_host(
             } else if final_drain {
                 el.remove();
             }
-        } else if el.has_attribute("data-nve-slot")
+        } else if el.has_attribute("data-nv-slot")
             || (tag.eq_ignore_ascii_case("div") && el.has_attribute("slot"))
         {
             if finished {
@@ -273,7 +273,7 @@ fn drain_dsd_host(
         } else if tag.eq_ignore_ascii_case("script")
             && el
                 .get_attribute("type")
-                .is_some_and(|t| t.eq_ignore_ascii_case("application/x-nve-query"))
+                .is_some_and(|t| t.eq_ignore_ascii_case("application/x-nv-query"))
         {
             let ingestible = complete && slot_payload_ready(&el);
             scripts.push((el, ingestible));
@@ -406,7 +406,7 @@ impl Drop for QueryStreamGuard {
 }
 
 /// Phase 1 synchronous pre-Frame-0 hydration + optional Phase 2 mid-stream observer attachment.
-pub fn attach_nve_query_stream(
+pub fn attach_nv_query_stream(
     container: &web_sys::Element,
     seed_hashes: SeedHashesFn,
     client: ErasedQueryClient,

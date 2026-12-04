@@ -5,7 +5,7 @@ use super::WorkspaceState;
 
 /// Synchronized live preview viewport preset for the Meta Workbench.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 pub enum WorkbenchPreset {
     #[default]
     All = 0,
@@ -64,7 +64,7 @@ impl Default for WorkbenchState {
     }
 }
 
-/// Static descriptor for one connected NVE host shell surface rendered in the Meta Workbench.
+/// Static descriptor for one connected NV host shell surface rendered in the Meta Workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostSurfaceSpec {
     pub slug: &'static str,
@@ -73,7 +73,7 @@ pub struct HostSurfaceSpec {
     pub rtt_offset_tenths: u32,
 }
 
-/// All 9 native & web host surfaces driven by the single `nve-abi` CommandBuffer.
+/// All 9 native & web host surfaces driven by the single `nativeview-abi` CommandBuffer.
 pub const HOST_SURFACES: &[HostSurfaceSpec] = &[
     HostSurfaceSpec {
         slug: "macos-appkit",

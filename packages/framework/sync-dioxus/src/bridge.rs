@@ -12,8 +12,8 @@ use dioxus_core::{
 };
 use dioxus_core_macro::{component, Props};
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_dioxus::rsx;
-use nve_sync::{RoomStatus, Shared, SyncSlotId};
+use nativeview_dioxus::rsx;
+use nativeview_sync::{RoomStatus, Shared, SyncSlotId};
 
 use crate::runtime::RoomHandle;
 
@@ -328,7 +328,7 @@ impl DioxusSyncBridge {
 
 pub(crate) fn consume_bridge() -> DioxusSyncBridge {
     try_consume_context::<DioxusSyncBridge>()
-        .expect("nve-sync-dioxus hooks must be called inside a <RoomProvider>")
+        .expect("nativeview-sync-dioxus hooks must be called inside a <RoomProvider>")
 }
 
 /// Returns the ambient [`RoomHandle`] from the nearest [`RoomProvider`].

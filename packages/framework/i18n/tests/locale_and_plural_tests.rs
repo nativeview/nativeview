@@ -1,7 +1,7 @@
 //! Exhaustive BCP-47 locale parsing, RTL/icon-mirroring, fallback chains,
 //! `PluralOperands`, and CLDR v45+ cardinal/ordinal vector tests.
 
-use nve_i18n::{
+use nativeview_i18n::{
     IconMirrorPolicy, LocaleId, PluralCategory, PluralKind, PluralOperands, TextDirection,
     UnicodeHourCycle, Weekday, plural_category, plural_category_for_int, should_mirror_icon,
 };

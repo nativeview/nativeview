@@ -2,17 +2,17 @@
 
 use std::path::Path;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
-use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, Typography, Visual,
 };
-use nve_text_input::{text_input_event, TextInput, TextInputEvent};
-use nve_text_input_skia::TextInputSkiaSystem;
+use nativeview_text_input::{text_input_event, TextInput, TextInputEvent};
+use nativeview_text_input_skia::TextInputSkiaSystem;
 
 pub fn format_keydown_shorthand(
     key: &str,

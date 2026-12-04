@@ -1,9 +1,9 @@
 //! Standalone motion capability: timing curves, closed-form springs, the [`MotionClock`] track
-//! slab, interpolation, and the declarative [`Motion`] (`nve.motion`) table with its
+//! slab, interpolation, and the declarative [`Motion`] (`nv.motion`) table with its
 //! [`Transitions`] resource.
 //!
-//! Pure-spec root crate (zero backend or platform code): `nve-motion-web` compiles transitions
-//! to native CSS, `nve-motion-skia` drives them on the Skia frame tick. Core crates and backends
+//! Pure-spec root crate (zero backend or platform code): `nativeview-motion-web` compiles transitions
+//! to native CSS, `nativeview-motion-skia` drives them on the Skia frame tick. Core crates and backends
 //! never depend on this module.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]

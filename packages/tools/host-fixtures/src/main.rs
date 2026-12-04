@@ -1,29 +1,29 @@
-//! `nve-host-fixtures <out_dir>`: writes real `NVE2` frames built with the production
+//! `nativeview-host-fixtures <out_dir>`: writes real `NV02` frames built with the production
 //! `NodeStore` + standard tables, so host suites (Android JNI on a desktop JVM, C++) exercise
-//! `libnve_runtime` end to end instead of hand-encoded wire bytes.
+//! `libnv_runtime` end to end instead of hand-encoded wire bytes.
 //!
-//! Files: `showcase_1.nve2` (keyframe), `showcase_2.nve2` (delta: text edit, image swap, node
-//! removal), `showcase_3.nve2` (a new image source recycling the freed logo id, the canvas draw
-//! list moved to an ephemeral resource), `showcase_4.nve2` (that ephemeral draw list rewritten
-//! in place: same id, new bytes), `hot_v1.nve2` / `hot_v2.nve2` (hot-reload generations), and
+//! Files: `showcase_1.nv02` (keyframe), `showcase_2.nv02` (delta: text edit, image swap, node
+//! removal), `showcase_3.nv02` (a new image source recycling the freed logo id, the canvas draw
+//! list moved to an ephemeral resource), `showcase_4.nv02` (that ephemeral draw list rewritten
+//! in place: same id, new bytes), `hot_v1.nv02` / `hot_v2.nv02` (hot-reload generations), and
 //! `showcase.ids` (`name=value` lines: raw node ids and resource ids), and
-//! `top_layer_press.nve2` / `top_layer_press.ids` (see [`top_layer_press`]).
+//! `top_layer_press.nv02` / `top_layer_press.ids` (see [`top_layer_press`]).
 
 mod top_layer_press;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use nve_abi::{ColorRgba, InteractionEvent};
-use nve_canvas::{Canvas, DrawList};
-use nve_image::{Image, ImageFit, ImageSrc};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_canvas::{Canvas, DrawList};
+use nativeview_image::{Image, ImageFit, ImageSrc};
+use nativeview_tables::tables::{
     Accessibility, AlignItems, AriaRole, DebugId, FlexDirection, FontStyle, Interaction, Layout,
     Scroll, ScrollAxes, TextAlign, TextContent, Typography, Visual,
 };
-use nve_text_input::TextInput;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_text_input::TextInput;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
 struct Source {
     store: NodeStore,
@@ -77,7 +77,7 @@ fn showcase_keyframe(tx: &mut Transaction<'_>) -> Showcase {
         .text_align(TextAlign::Center);
 
     let title = tx.create();
-    tx.edit::<TextContent>(title).text("Hello NVE");
+    tx.edit::<TextContent>(title).text("Hello NV");
     tx.edit::<Typography>(title)
         .color(Rgba::rgb(248, 250, 252))
         .font_size(24.0)
@@ -142,7 +142,7 @@ fn run(dir: PathBuf) -> Result<(), String> {
     let mut ids = None;
     let frame1 = src.frame(|tx| ids = Some(showcase_keyframe(tx)));
     let s = ids.ok_or("showcase keyframe produced no ids")?;
-    write(&dir, "showcase_1.nve2", &frame1)?;
+    write(&dir, "showcase_1.nv02", &frame1)?;
     let res = |id: NodeId, src: &Source| src.store.try_row::<Image>(id).map_or(0, |r| r.src().0);
     let logo = res(s.image, &src);
     let canvas_res = src.store.try_row::<Canvas>(s.canvas).map_or(0, |r| r.draw_list().0);
@@ -153,7 +153,7 @@ fn run(dir: PathBuf) -> Result<(), String> {
         tx.remove(s.rows[2]);
         tx.set_children(s.scroll, &s.rows[..2]);
     });
-    write(&dir, "showcase_2.nve2", &frame2)?;
+    write(&dir, "showcase_2.nv02", &frame2)?;
     let hero = res(s.image, &src);
 
     let draw = |w: f32| {
@@ -166,13 +166,13 @@ fn run(dir: PathBuf) -> Result<(), String> {
         tx.edit::<Image>(s.image).src(Some(ImageSrc::Url("asset://recycled.png".into())));
         tx.edit::<Canvas>(s.canvas).draw_list_ephemeral(draw(60.0)).generation(2);
     });
-    write(&dir, "showcase_3.nve2", &frame3)?;
+    write(&dir, "showcase_3.nv02", &frame3)?;
     let recycled = res(s.image, &src);
     let canvas_eph = canvas_res_of(&src);
     let frame4 = src.frame(|tx| {
         tx.edit::<Canvas>(s.canvas).draw_list_ephemeral(draw(90.0)).generation(3);
     });
-    write(&dir, "showcase_4.nve2", &frame4)?;
+    write(&dir, "showcase_4.nv02", &frame4)?;
     if canvas_res_of(&src) != canvas_eph {
         return Err("the ephemeral draw list was not rewritten in place".into());
     }
@@ -201,7 +201,7 @@ fn run(dir: PathBuf) -> Result<(), String> {
     let mut tlp = Source::new();
     let mut ids = None;
     let frame = tlp.frame(|tx| ids = Some(top_layer_press::keyframe(tx)));
-    write(&dir, "top_layer_press.nve2", &frame)?;
+    write(&dir, "top_layer_press.nv02", &frame)?;
     let t = ids.ok_or("top_layer_press produced no ids")?;
     let ids = format!(
         "anchor={}\npopover={}\nbutton={}\ntoast={}\n",
@@ -212,7 +212,7 @@ fn run(dir: PathBuf) -> Result<(), String> {
     );
     write(&dir, "top_layer_press.ids", ids.as_bytes())?;
 
-    for (name, label) in [("hot_v1.nve2", "generation one"), ("hot_v2.nve2", "generation two")] {
+    for (name, label) in [("hot_v1.nv02", "generation one"), ("hot_v2.nv02", "generation two")] {
         let mut hot = Source::new();
         write(&dir, name, &hot.frame(|tx| hot_frame(tx, label)))?;
     }
@@ -221,11 +221,11 @@ fn run(dir: PathBuf) -> Result<(), String> {
 
 fn main() {
     let Some(dir) = std::env::args_os().nth(1) else {
-        eprintln!("usage: nve-host-fixtures <out_dir>");
+        eprintln!("usage: nativeview-host-fixtures <out_dir>");
         std::process::exit(2);
     };
     if let Err(e) = run(PathBuf::from(dir)) {
-        eprintln!("nve-host-fixtures: {e}");
+        eprintln!("nativeview-host-fixtures: {e}");
         std::process::exit(1);
     }
 }
@@ -233,12 +233,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::wire::WireDecoder;
+    use nativeview_store::wire::WireDecoder;
 
     #[test]
     fn generates_and_decodes_all_showcase_and_hot_frames() {
         let dir = std::env::temp_dir().join(format!(
-            "nve_host_fixtures_test_{}",
+            "nv_host_fixtures_test_{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -247,10 +247,10 @@ mod tests {
         let mut replica = NodeStore::replica();
         let mut dec = WireDecoder::default();
         for name in [
-            "showcase_1.nve2",
-            "showcase_2.nve2",
-            "showcase_3.nve2",
-            "showcase_4.nve2",
+            "showcase_1.nv02",
+            "showcase_2.nv02",
+            "showcase_3.nv02",
+            "showcase_4.nv02",
         ] {
             let bytes = std::fs::read(dir.join(name)).expect("read generated frame");
             assert!(!bytes.is_empty(), "{name} should be non-empty");
@@ -269,7 +269,7 @@ mod tests {
             assert!(ids.contains(key), "showcase.ids missing {key}");
         }
 
-        for name in ["hot_v1.nve2", "hot_v2.nve2", "top_layer_press.nve2"] {
+        for name in ["hot_v1.nv02", "hot_v2.nv02", "top_layer_press.nv02"] {
             let bytes = std::fs::read(dir.join(name)).expect("read hot frame");
             let mut hot_replica = NodeStore::replica();
             let mut hot_dec = WireDecoder::default();

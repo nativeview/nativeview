@@ -1,10 +1,10 @@
-//! Direct unit tests for [`nve_ui::TextInput`] and [`nve_ui::Input`] edge cases:
+//! Direct unit tests for [`nativeview_ui::TextInput`] and [`nativeview_ui::Input`] edge cases:
 //! - `InputKind::Hidden <-> InputKind::Text` toggle clearing `Display::None`, `Interaction`,
 //!   `tab_index`, and `accessibility_role`
 //! - `value_gen` propagation on both `TextInput` and `Input`
 //! - `on_composition_start` / `on_composition_update` / `on_composition_end` listeners and dispatch
 //! - `disabled`, `read_only`, and `secure && multiline`
-//! - `nve_table` chaining onto the exact same node with zero wrapper views
+//! - `nv_table` chaining onto the exact same node with zero wrapper views
 
 mod common;
 
@@ -12,15 +12,15 @@ use std::sync::Mutex;
 
 use common::UiHarness;
 use dioxus_signals::WritableExt;
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_store::NveTable;
-use nve_tables::tables::{Accessibility, AriaRole, Display, Interaction, Layout};
-use nve_text_input::{
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_store::NvTable;
+use nativeview_tables::tables::{Accessibility, AriaRole, Display, Interaction, Layout};
+use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, TextInput as TextInputTable,
     TextInputEvent, TextInputEventBufExt,
 };
-use nve_ui::{Button, Input, TextInput, Theme, ThemeProvider};
+use nativeview_ui::{Button, Input, TextInput, Theme, ThemeProvider};
 
 #[test]
 fn text_input_hidden_and_text_toggle_clears_display_interaction_tab_index_and_role() {
@@ -203,15 +203,15 @@ fn text_input_composition_listeners_subscribe_and_dispatch_all_three_events() {
 }
 
 #[test]
-fn text_input_disabled_read_only_secure_multiline_and_nve_table_chaining() {
+fn text_input_disabled_read_only_secure_multiline_and_nv_table_chaining() {
     #[component]
     fn FlagsAndChainingApp() -> Element {
-        let chained = table_attr::<nve_image::Image, _>(
-            nve_image::ImageRow {
+        let chained = table_attr::<nativeview_image::Image, _>(
+            nativeview_image::ImageRow {
                 alt: "chained-icon".to_owned(),
                 ..Default::default()
             },
-            nve_image::ImageRow::write,
+            nativeview_image::ImageRow::write,
         );
         rsx! {
             ThemeProvider {
@@ -227,7 +227,7 @@ fn text_input_disabled_read_only_secure_multiline_and_nve_table_chaining() {
                     secure: true,
                     multiline: true,
                     value: "secret".to_owned(),
-                    nve_table: Some(chained),
+                    nv_table: Some(chained),
                 }
             }
         }
@@ -254,7 +254,7 @@ fn text_input_disabled_read_only_secure_multiline_and_nve_table_chaining() {
         "secure && multiline must resolve to single-line password"
     );
     let chained_img = store
-        .try_row::<nve_image::Image>(sec_id)
-        .expect("chained nve_table must land on the exact same TextInput node");
+        .try_row::<nativeview_image::Image>(sec_id)
+        .expect("chained nv_table must land on the exact same TextInput node");
     assert_eq!(chained_img.alt(), "chained-icon");
 }

@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-canvas-compose"
+rootProject.name = "nativeview-canvas-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-canvas-android" }
+    includeBuild("../android") { name = "nativeview-canvas-android" }
 }

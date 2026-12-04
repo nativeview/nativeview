@@ -2,7 +2,7 @@
 //! (attributes, `:disabled`, rects, computed style) and asks these, so every rule is natively
 //! testable.
 
-/// Facts about one `[data-nve-id]` element matched by the focusable selector.
+/// Facts about one `[data-nv-id]` element matched by the focusable selector.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FocusableFacts<'a> {
     /// Uppercase DOM tag.
@@ -59,7 +59,7 @@ pub fn is_hidden_visibility(visibility: &str) -> bool {
 }
 
 /// Facts about a focus-trap candidate: an open `<dialog>` anywhere in the document, or a
-/// `[data-nve-focus-trap]` container inside the surface.
+/// `[data-nv-focus-trap]` container inside the surface.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TrapFacts<'a> {
     /// An open `<dialog>`.
@@ -75,8 +75,8 @@ pub struct TrapFacts<'a> {
 }
 
 impl TrapFacts<'_> {
-    /// A rendered, non-inert explicit trap (`data-nve-focus-trap` other than `"false"`), or a
-    /// modal dialog (`:modal`, else `aria-modal="true"`, which NVE writes for modal dialogs).
+    /// A rendered, non-inert explicit trap (`data-nv-focus-trap` other than `"false"`), or a
+    /// modal dialog (`:modal`, else `aria-modal="true"`, which NV writes for modal dialogs).
     pub fn is_active(&self) -> bool {
         if self.inert_or_hidden || !self.rendered {
             return false;
@@ -122,9 +122,9 @@ pub fn absent_pad_slots(present: u64, len: usize) -> impl Iterator<Item = usize>
     (0..len.min(MAX_GAMEPADS)).filter(move |&slot| present & (1u64 << slot) == 0)
 }
 
-/// Re-exported from `nve-backend-web` so keyboard and gamepad text-input classification share a
+/// Re-exported from `nativeview-backend-web` so keyboard and gamepad text-input classification share a
 /// single source of truth.
-pub use nve_backend_web::is_text_like_input_type;
+pub use nativeview_backend_web::is_text_like_input_type;
 
 /// Outcome of checking open top-layer overlays (`[popover]:popover-open`, `<dialog open>`) on
 /// `RemoteAction::Back` before handing Back to the application's action handler.

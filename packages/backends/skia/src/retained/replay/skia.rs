@@ -6,8 +6,8 @@
 //! the first actual draw op inside the scope so empty or culled translucent subtrees never allocate
 //! an offscreen layer).
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr, Matrix};
@@ -355,8 +355,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
             } => {
                 if let Some(plugins) = self.plugins {
                     let (font_size, font_weight) = scene.chunk_for_node(node_id).map_or_else(
-                        || nve_tables::tables::resolve_inherited_font(plugins.0, node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT),
-                        |m| (nve_tables::tables::resolve_inherited_font_or_override(plugins.0, node_id, m.resolved_text.font_size, 14.0), m.resolved_text.font_weight),
+                        || nativeview_tables::tables::resolve_inherited_font(plugins.0, node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT),
+                        |m| (nativeview_tables::tables::resolve_inherited_font_or_override(plugins.0, node_id, m.resolved_text.font_size, 14.0), m.resolved_text.font_weight),
                     );
                     crate::gpu::plugin::direct::draw_plugin_op(
                         self.canvas,

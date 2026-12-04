@@ -1,11 +1,11 @@
 //! Per-presenter bounded `SlabLru` Skia image texture cache (`ImagePresenterCache`) implementing
-//! [`nve_backend_skia::DirectPluginCache`] so GPU textures drop strictly before native devices
+//! [`nativeview_backend_skia::DirectPluginCache`] so GPU textures drop strictly before native devices
 //! (`[INV:gpu-context-loss-drop-order]`) and warm hits execute with zero Rust heap allocations.
 
-use nve_backend_skia::{DirectPaintGpu, DirectPluginCache, MemoryPressureLevel};
-use nve_image::{DecodedImage, ImageSlot, ImageSlotHandle};
-use nve_store::lru::{FastBuildHasher, SlabLru};
-use nve_store::{NodeId, ResourceId};
+use nativeview_backend_skia::{DirectPaintGpu, DirectPluginCache, MemoryPressureLevel};
+use nativeview_image::{DecodedImage, ImageSlot, ImageSlotHandle};
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
+use nativeview_store::{NodeId, ResourceId};
 use skia_safe::{images, AlphaType, ColorType, Data, Image, ImageInfo};
 
 pub const MAX_SKIA_IMAGES: usize = 256;
@@ -255,7 +255,7 @@ mod tests {
     }
 
     fn make_slots(count: usize) -> Vec<ImageSlot> {
-        let img_cache = nve_image::ImageCache::new(count.max(4), 1024 * 1024);
+        let img_cache = nativeview_image::ImageCache::new(count.max(4), 1024 * 1024);
         (0..count)
             .map(|i| {
                 let key = format!("slot://{i}");

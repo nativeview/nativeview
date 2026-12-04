@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-toggle-compose"
+rootProject.name = "nativeview-toggle-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-toggle-android" }
+    includeBuild("../android") { name = "nativeview-toggle-android" }
 }

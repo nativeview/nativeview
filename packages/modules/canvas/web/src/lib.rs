@@ -1,4 +1,4 @@
-//! Web DOM & SSR adapter for `nve-canvas` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-canvas` (`WebTableSystem`).
 //!
 //! Unifies direct in-process [`DirectCanvasRegistry`] painting and recorded [`DrawList`] replay
 //! through [`WebCanvas2dPainter`] (`GuardedPainter<WebCanvas2dSink>`), repainting in Step 6
@@ -18,10 +18,10 @@ use core::fmt::Write as _;
 use std::sync::Arc;
 
 use dpr_watcher::CanvasDprTracker;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList};
-use nve_store::{NodeId, NodeStore, NveTable, TableSet, TableSlot};
-use nve_tables::tables::Layout;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::Layout;
 
 /// Stack-formats a decimal `usize` without heap allocation.
 #[inline]
@@ -39,7 +39,7 @@ fn format_usize_ascii(mut v: usize, buf: &mut [u8; 20]) -> &str {
     core::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
-/// `WebTableSystem` plugin for [`Canvas`] (`nve.canvas`).
+/// `WebTableSystem` plugin for [`Canvas`] (`nv.canvas`).
 #[derive(Debug, Clone)]
 pub struct CanvasWebSystem {
     direct: Option<DirectCanvasRegistry>,
@@ -123,7 +123,7 @@ impl WebTableSystem for CanvasWebSystem {
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         if self.has_direct(node) {
-            out.push_str(" data-nve-canvas=\"direct\"");
+            out.push_str(" data-nv-canvas=\"direct\"");
             return;
         }
         if let Some(row) = store.try_row::<Canvas>(node) {
@@ -131,7 +131,7 @@ impl WebTableSystem for CanvasWebSystem {
                 .resource::<DrawList>(row.draw_list())
                 .map_or(0, |dl| dl.len());
             if count > 0 {
-                let _ = write!(out, " data-nve-draw-ops=\"{count}\"");
+                let _ = write!(out, " data-nv-draw-ops=\"{count}\"");
             }
         }
     }
@@ -147,10 +147,10 @@ impl WebTableSystem for CanvasWebSystem {
             return;
         };
         if self.has_direct(node) {
-            ctx.set_attr(node, "data-nve-canvas", "direct");
-            ctx.remove_attr(node, "data-nve-draw-ops");
+            ctx.set_attr(node, "data-nv-canvas", "direct");
+            ctx.remove_attr(node, "data-nv-draw-ops");
         } else {
-            ctx.remove_attr(node, "data-nve-canvas");
+            ctx.remove_attr(node, "data-nv-canvas");
             let count = store
                 .resource::<DrawList>(row.draw_list())
                 .map_or(0, |d| d.len());
@@ -158,11 +158,11 @@ impl WebTableSystem for CanvasWebSystem {
                 let mut count_buf = [0u8; 20];
                 ctx.set_attr(
                     node,
-                    "data-nve-draw-ops",
+                    "data-nv-draw-ops",
                     format_usize_ascii(count, &mut count_buf),
                 );
             } else {
-                ctx.remove_attr(node, "data-nve-draw-ops");
+                ctx.remove_attr(node, "data-nv-draw-ops");
             }
         }
 
@@ -201,13 +201,13 @@ mod tests {
 
     use super::*;
     use crate::painter::CssColorBuf;
-    use nve_abi::ColorRgba;
-    use nve_backend_web::WebBackend;
-    use nve_canvas::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_canvas::{
         CanvasOp, CanvasSink, GuardedPainter, PolylinePoints, MAX_CLIP_DEPTH,
     };
-    use nve_engine::StoreBackend;
-    use nve_store::{ChangeSet, FlatResource, Length, ValidatedWords};
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, FlatResource, Length, ValidatedWords};
 
     #[derive(Default)]
     struct RecordingSink {
@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(reg.len(), 3);
         assert_eq!(
             backend.renderer().plugin_attrs(na),
-            &[("data-nve-canvas".to_string(), "direct".to_string())]
+            &[("data-nv-canvas".to_string(), "direct".to_string())]
         );
 
         // Detach Canvas from na.
@@ -489,7 +489,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn connected_sync_queues_on_canvas_and_layout_edits_and_skips_when_unmounted() {
-        use nve_backend_web::table_system::WebStoreRenderer;
+        use nativeview_backend_web::table_system::WebStoreRenderer;
 
         let reg = DirectCanvasRegistry::new();
         let mut renderer =
@@ -518,7 +518,7 @@ mod tests {
         );
 
         // 2. Mounted mode (`track_connected_sync == true`): `Canvas` invalidate & watched `Layout`
-        //    changes both queue `(Canvas::slot(), node)`, and steady-state `data-nve-canvas` stays stable.
+        //    changes both queue `(Canvas::slot(), node)`, and steady-state `data-nv-canvas` stays stable.
         renderer.set_track_connected_sync(true);
         {
             let mut tx = store.tx();
@@ -532,7 +532,7 @@ mod tests {
         );
         assert_eq!(
             renderer.plugin_attrs(node),
-            &[("data-nve-canvas".to_string(), "direct".to_string())]
+            &[("data-nv-canvas".to_string(), "direct".to_string())]
         );
 
         // Watched `Layout` resize with zero `Canvas` changes still queues connected sync!
@@ -547,7 +547,7 @@ mod tests {
             vec![(Canvas::slot(), node)]
         );
 
-        // Recorded mode uses zero-alloc stack decimal formatter for `data-nve-draw-ops`.
+        // Recorded mode uses zero-alloc stack decimal formatter for `data-nv-draw-ops`.
         reg.remove(node);
         let dl = DrawList::record(|p| {
             p.clear(ColorRgba::BLACK);
@@ -563,7 +563,7 @@ mod tests {
         renderer.commit(&store, &changes).expect("recorded commit");
         assert_eq!(
             renderer.plugin_attrs(node),
-            &[("data-nve-draw-ops".to_string(), "2".to_string())]
+            &[("data-nv-draw-ops".to_string(), "2".to_string())]
         );
         assert_eq!(
             renderer.drain_connected_sync_requests(),

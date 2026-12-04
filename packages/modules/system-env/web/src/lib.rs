@@ -1,4 +1,4 @@
-//! Browser `wasm32` leaf provider for `nve-system-env` (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) and
+//! Browser `wasm32` leaf provider for `nativeview-system-env` (`NV_MOD_SYSTEM_ENV_SERVICE_ID`) and
 //! live [`WebThemeWatcher`].
 //!
 //! Queries `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl` timezone using
@@ -17,12 +17,12 @@ use wasm as wasm_impl;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorScheme, ContrastLevel, NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
-pub use nve_system_env::{
+use nativeview_abi::{ColorScheme, ContrastLevel, NvDirectEventSink, SurfaceToken};
+use nativeview_host_services::ServiceError;
+pub use nativeview_system_env::{
     LocaleSnapshot, SystemEnvEvent, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
 };
-use nve_system_env::{
+use nativeview_system_env::{
     clamp_font_scale_x1000, emit_system_env_locale_changed, emit_system_env_theme_changed,
     parse_locale_tag, RawThemeSnapshot, SystemEnvBackend,
 };
@@ -219,7 +219,7 @@ pub struct WebThemeWatcher {
 impl WebThemeWatcher {
     /// Installs live browser `matchMedia`, DPR, and `languagechange` listeners emitting retained
     /// `theme_changed` / `locale_changed` events directly into `sink` (e.g. `DirectEventHub`).
-    pub fn install(env: Arc<WebSystemEnv>, sink: NveDirectEventSink) -> Self {
+    pub fn install(env: Arc<WebSystemEnv>, sink: NvDirectEventSink) -> Self {
         let on_event: SystemEnvObserver = Arc::new(move |ev| match ev {
             SystemEnvEvent::ThemeChanged(theme) => {
                 let _ = emit_system_env_theme_changed(

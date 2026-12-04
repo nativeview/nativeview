@@ -1,17 +1,17 @@
-/// Opt-in [NveTablePainter] for `nve.toggle` ([ToggleTable]) painting a capsule track + circular
+/// Opt-in [NvTablePainter] for `nv.toggle` ([ToggleTable]) painting a capsule track + circular
 /// thumb on Flutter's [Canvas] when the node has no visual fallback children.
 library;
 
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_toggle_dart/nve_toggle_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_toggle_dart/nativeview_toggle_dart.dart';
 
-/// `nve.toggle` (`packages/modules/toggle`): paints a rounded capsule switch with a circular
-/// thumb matching `nve-toggle-skia`, deferring when the node owns visual fallback children.
-final class NveToggleTablePainter extends NveTablePainter {
-  NveToggleTablePainter();
+/// `nv.toggle` (`packages/modules/toggle`): paints a rounded capsule switch with a circular
+/// thumb matching `nativeview-toggle-skia`, deferring when the node owns visual fallback children.
+final class NvToggleTablePainter extends NvTablePainter {
+  NvToggleTablePainter();
 
   /// Default checked track tint (`rgb(0, 122, 255)` packed little-endian RGBA).
   static const int defaultCheckedTint = 0xFFFF7A00;
@@ -25,7 +25,7 @@ final class NveToggleTablePainter extends NveTablePainter {
 
   /// Walks `s.children(index)` directly (zero-copy `Uint32List`, sees inline children and
   /// paragraph roots) matching `ToggleSkiaSystem`.
-  bool _hasVisualChildren(NveSceneTree tree, int index) {
+  bool _hasVisualChildren(NvSceneTree tree, int index) {
     final s = tree.s;
     final rawKids = s.children(index);
     if (rawKids.isEmpty) {
@@ -42,7 +42,7 @@ final class NveToggleTablePainter extends NveTablePainter {
   }
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
@@ -67,7 +67,7 @@ final class NveToggleTablePainter extends NveTablePainter {
     if (checked) {
       final base = table.optColor(row, ToggleTable.tint) ?? const Rgba(defaultCheckedTint);
       final alpha = disabled ? base.a ~/ 2 : base.a;
-      trackColor = nveColor((base.packed & 0x00FFFFFF) | (alpha << 24));
+      trackColor = nvColor((base.packed & 0x00FFFFFF) | (alpha << 24));
     } else {
       trackColor = Color.fromARGB(disabled ? 48 : 96, 142, 142, 147);
     }

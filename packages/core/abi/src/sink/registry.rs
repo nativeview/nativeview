@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use super::direct::{
-    DirectOpsHeader, NveDirectSurfaceTeardownFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
+    DirectOpsHeader, NvDirectSurfaceTeardownFn, NvModStatus, NV_DIRECT_ABI_VERSION,
 };
 use super::owned_ops::{extract_ops_host_ctx, OwnedHostOps, OwnedOpsPin};
 use super::SurfaceToken;
@@ -73,7 +73,7 @@ impl RegistryLeaseState {
     }
 }
 
-/// Refcounted keep-alive handle pinning a registered `NveMod<Name>HostOps` table (and its
+/// Refcounted keep-alive handle pinning a registered `NvMod<Name>HostOps` table (and its
 /// `host_ctx`) in memory for the lifetime of a client, surface binding, or in-flight async cancel.
 ///
 /// - For Rust [`OwnedHostOps`] entries: retains an `Arc` keeping both `Box<Ops>` and `host_ctx`
@@ -128,7 +128,7 @@ impl Drop for HostOpsKeepAlive {
     }
 }
 
-/// Typed, lifetime-sound lease over a registered `NveMod<Name>HostOps` table.
+/// Typed, lifetime-sound lease over a registered `NvMod<Name>HostOps` table.
 pub struct HostOpsLease<T> {
     ops: NonNull<T>,
     keep_alive: HostOpsKeepAlive,
@@ -181,19 +181,19 @@ struct RegisteredOps {
     ops: *const c_void,
     ops_size: usize,
     host_ctx: *const c_void,
-    teardown_fn: Option<NveDirectSurfaceTeardownFn>,
+    teardown_fn: Option<NvDirectSurfaceTeardownFn>,
     pin: Option<Arc<OwnedOpsPin>>,
     lease: Arc<RegistryLeaseState>,
 }
 
-// SAFETY: Registered `NveMod<Name>HostOps` structs are immutable C function-pointer tables
+// SAFETY: Registered `NvMod<Name>HostOps` structs are immutable C function-pointer tables
 // guaranteed to remain valid until unregistered and all active leases release.
 unsafe impl Send for RegisteredOps {}
 // SAFETY: Shared read access across threads only reads immutable metadata and bumps refcounts.
 unsafe impl Sync for RegisteredOps {}
 
 /// Non-reloaded process-global registry mapping `(InterfaceId, schema_hash)` to registered
-/// `NveMod<Name>HostOps` tables with refcounted lease tracking.
+/// `NvMod<Name>HostOps` tables with refcounted lease tracking.
 pub struct DirectHostRegistry {
     entries: RwLock<Vec<RegisteredOps>>,
 }
@@ -222,9 +222,9 @@ impl DirectHostRegistry {
         ops: *const c_void,
         ops_size: usize,
         host_ctx: *const c_void,
-        teardown_fn: Option<NveDirectSurfaceTeardownFn>,
+        teardown_fn: Option<NvDirectSurfaceTeardownFn>,
         pin: Option<Arc<OwnedOpsPin>>,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         let replaced = {
             let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
             let entry = RegisteredOps {
@@ -244,7 +244,7 @@ impl DirectHostRegistry {
                 // Refuse to silently evict a raw foreign ops table with active leases (caller must
                 // call `unregister_and_wait` first so concurrent readers quiesce before replacement).
                 if existing.pin.is_none() && existing.lease.has_active() {
-                    return NveModStatus::InvalidArg;
+                    return NvModStatus::InvalidArg;
                 }
                 existing.lease.mark_unregistered();
                 Some(core::mem::replace(existing, entry))
@@ -256,23 +256,23 @@ impl DirectHostRegistry {
         // Drop replaced `RegisteredOps` (and its `OwnedOpsPin` backend) strictly outside the
         // write lock so a backend `Drop` that inspects `DirectHostRegistry` cannot deadlock.
         drop(replaced);
-        NveModStatus::Ok
+        NvModStatus::Ok
     }
 
     /// Safely registers an [`OwnedHostOps<T>`] backed by an `Arc` keep-alive pin.
-    pub fn register_owned<T>(&self, owned: &OwnedHostOps<T>) -> NveModStatus {
+    pub fn register_owned<T>(&self, owned: &OwnedHostOps<T>) -> NvModStatus {
         let ops = owned.ops.as_ptr().cast::<c_void>();
         let ops_size = size_of::<T>();
         // SAFETY: `OwnedHostOps::new` guarantees `ops` is initialized and starts with `DirectOpsHeader`.
         let hdr = unsafe { *ops.cast::<DirectOpsHeader>() };
-        if hdr.abi_version != NVE_DIRECT_ABI_VERSION
+        if hdr.abi_version != NV_DIRECT_ABI_VERSION
             || hdr.interface_id != owned.interface_id
             || hdr.schema_hash != owned.schema_hash
         {
-            return NveModStatus::SchemaMismatch;
+            return NvModStatus::SchemaMismatch;
         }
         if (hdr.struct_size as usize) != ops_size {
-            return NveModStatus::InvalidArg;
+            return NvModStatus::InvalidArg;
         }
         // SAFETY: `ops` is aligned and readable for `ops_size` bytes.
         let teardown_fn = match unsafe { hdr.extract_surface_teardown_fn(ops, ops_size) } {
@@ -294,7 +294,7 @@ impl DirectHostRegistry {
     ///
     /// # Safety
     /// When `ops` is non-null and `ops_size >= size_of::<DirectOpsHeader>()`, `ops` must point to
-    /// an initialized, properly aligned `NveMod<Name>HostOps` struct of `ops_size` bytes that stays
+    /// an initialized, properly aligned `NvMod<Name>HostOps` struct of `ops_size` bytes that stays
     /// valid until [`Self::unregister_and_wait`] returns.
     pub unsafe fn register(
         &self,
@@ -302,23 +302,23 @@ impl DirectHostRegistry {
         schema_hash: u64,
         ops: *const c_void,
         ops_size: usize,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         if ops.is_null()
             || ops_size < size_of::<DirectOpsHeader>()
             || !ops.cast::<DirectOpsHeader>().is_aligned()
         {
-            return NveModStatus::InvalidArg;
+            return NvModStatus::InvalidArg;
         }
         // SAFETY: Checked non-null, aligned, and at least `size_of::<DirectOpsHeader>()` bytes.
         let hdr = unsafe { *ops.cast::<DirectOpsHeader>() };
-        if hdr.abi_version != NVE_DIRECT_ABI_VERSION
+        if hdr.abi_version != NV_DIRECT_ABI_VERSION
             || hdr.interface_id != interface_id
             || hdr.schema_hash != schema_hash
         {
-            return NveModStatus::SchemaMismatch;
+            return NvModStatus::SchemaMismatch;
         }
         if (hdr.struct_size as usize) != ops_size {
-            return NveModStatus::InvalidArg;
+            return NvModStatus::InvalidArg;
         }
         // SAFETY: `ops` is non-null, aligned, and readable for `ops_size` bytes.
         let teardown_fn = match unsafe { hdr.extract_surface_teardown_fn(ops, ops_size) } {
@@ -408,7 +408,7 @@ impl DirectHostRegistry {
     }
 
     /// Resolves the registered entry for `interface_id` (returning `(ops_ptr, schema_hash,
-    /// keep_alive)`) so `nve pair` thin clients can pair `DirectHostRegistry` with
+    /// keep_alive)`) so `nv pair` thin clients can pair `DirectHostRegistry` with
     /// [`super::wire::bridge::DirectWireBridgeRegistry`] without linking module crates.
     #[must_use]
     pub fn acquire_by_interface_id(
@@ -499,12 +499,12 @@ impl DirectHostRegistry {
     ///
     /// # Host Callback Contract
     /// - `teardown_fn` is a `nounwind` `extern "C"` callback: unwinding across the C-ABI boundary
-    ///   aborts the process, so every host thunk (generated Rust `_nve_op_on_surface_teardown`,
+    ///   aborts the process, so every host thunk (generated Rust `_nv_op_on_surface_teardown`,
     ///   C++ `noexcept` / `catch (...)`, Swift/Kotlin/Dart thunks) MUST catch panics and
     ///   exceptions inside its own FFI boundary.
     /// - Because `notify_surface_teardown` holds an active [`HostOpsKeepAlive`] lease for each
     ///   snapshotted entry while calling `teardown_fn`, callbacks MUST NOT call
-    ///   [`Self::unregister_and_wait`] (or `nve_runtime_unregister_host_ops`) on their own raw
+    ///   [`Self::unregister_and_wait`] (or `nv_runtime_unregister_host_ops`) on their own raw
     ///   foreign entry, as waiting for leases to drain would deadlock (matching
     ///   `DirectAsyncSlab::invalidate_surface`). Non-blocking [`Self::unregister`] is safe.
     pub fn notify_surface_teardown(&self, surface: SurfaceToken) {
@@ -512,7 +512,7 @@ impl DirectHostRegistry {
         if surface.is_null() {
             return;
         }
-        let targets: Vec<(NveDirectSurfaceTeardownFn, *mut c_void, HostOpsKeepAlive)> = {
+        let targets: Vec<(NvDirectSurfaceTeardownFn, *mut c_void, HostOpsKeepAlive)> = {
             let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
             let mut out = Vec::new();
             for e in guard.iter() {
@@ -540,7 +540,7 @@ impl Default for DirectHostRegistry {
     }
 }
 
-/// Validates and registers a `NveMod<Name>HostOps` struct in [`DirectHostRegistry::global`].
+/// Validates and registers a `NvMod<Name>HostOps` struct in [`DirectHostRegistry::global`].
 ///
 /// # Safety
 /// See [`DirectHostRegistry::register`].
@@ -555,7 +555,7 @@ pub unsafe extern "C" fn register_direct_host_ops(
         .as_i32()
 }
 
-/// Looks up a registered `NveMod<Name>HostOps` struct from [`DirectHostRegistry::global`].
+/// Looks up a registered `NvMod<Name>HostOps` struct from [`DirectHostRegistry::global`].
 #[must_use]
 pub extern "C" fn get_direct_host_ops(
     _env_ctx: *mut c_void,

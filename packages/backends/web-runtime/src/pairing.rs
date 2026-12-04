@@ -1,15 +1,15 @@
-//! Binary `NveWireFrame` v2 thin-client pairing state machine and cross-target
-//! [`PairedWebSession`] backed by `nve-wire-core` (works identically in browser `wasm32`
+//! Binary `NvWireFrame` v2 thin-client pairing state machine and cross-target
+//! [`PairedWebSession`] backed by `nativeview-wire-core` (works identically in browser `wasm32`
 //! over `WebTransport` / `WebSocket` and in native tests).
 
 use std::collections::VecDeque;
 
-use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nve_backend_web::WebBackend;
-use nve_engine::{BackendError, StoreBackend, StoreWireReplica, Viewport};
-use nve_store::NodeStore;
-use nve_wire_core::{
-    NveWireClientSession, NveWireClientState, NveWireIngestOutcome, DEFAULT_MAX_WIRE_FRAME_BYTES,
+use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::{BackendError, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::NodeStore;
+use nativeview_wire_core::{
+    NvWireClientSession, NvWireClientState, NvWireIngestOutcome, DEFAULT_MAX_WIRE_FRAME_BYTES,
 };
 
 /// Connection lifecycle state of [`PairClientMachine`].
@@ -21,7 +21,7 @@ pub enum PairClientState {
     Rejected(String),
 }
 
-/// Decoded result of feeding one inbound binary `NveWireFrame` v2 message into [`PairClientMachine`].
+/// Decoded result of feeding one inbound binary `NvWireFrame` v2 message into [`PairClientMachine`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PairInboundOutcome {
     pub handshake_completed: bool,
@@ -30,16 +30,16 @@ pub struct PairInboundOutcome {
     pub peer_closed: bool,
 }
 
-/// Thin `wasm32`-clean wrapper around [`nve_wire_core::NveWireClientSession`].
+/// Thin `wasm32`-clean wrapper around [`nativeview_wire_core::NvWireClientSession`].
 pub struct PairClientMachine {
-    session: NveWireClientSession,
+    session: NvWireClientSession,
     raw_bytes_rx: u64,
 }
 
 impl PairClientMachine {
     pub fn new(token: impl Into<String>) -> Self {
         Self {
-            session: NveWireClientSession::new(token, "nve-web-shell")
+            session: NvWireClientSession::new(token, "nativeview-web-shell")
                 .with_max_frame_bytes(DEFAULT_MAX_WIRE_FRAME_BYTES),
             raw_bytes_rx: 0,
         }
@@ -47,14 +47,14 @@ impl PairClientMachine {
 
     pub fn state(&self) -> PairClientState {
         match self.session.state() {
-            NveWireClientState::Disconnected | NveWireClientState::Closed => {
+            NvWireClientState::Disconnected | NvWireClientState::Closed => {
                 PairClientState::Disconnected
             }
-            NveWireClientState::Connecting => PairClientState::Connecting,
-            NveWireClientState::Connected { session_id } => PairClientState::Connected {
+            NvWireClientState::Connecting => PairClientState::Connecting,
+            NvWireClientState::Connected { session_id } => PairClientState::Connected {
                 session_id: *session_id,
             },
-            NveWireClientState::Rejected { reason, detail } => {
+            NvWireClientState::Rejected { reason, detail } => {
                 PairClientState::Rejected(format!("pairing rejected ({reason:?}): {detail}"))
             }
         }
@@ -101,25 +101,25 @@ impl PairClientMachine {
         let seq = self.session.metrics().last_sequence;
 
         match outcome {
-            NveWireIngestOutcome::Connected { .. } => {
+            NvWireIngestOutcome::Connected { .. } => {
                 out.handshake_completed = true;
             }
-            NveWireIngestOutcome::Rejected { reason, detail } => {
+            NvWireIngestOutcome::Rejected { reason, detail } => {
                 return Err(format!("pairing rejected ({reason:?}): {detail}"));
             }
-            NveWireIngestOutcome::CommandDelta(payload)
-            | NveWireIngestOutcome::SceneKeyframe(payload) => {
+            NvWireIngestOutcome::CommandDelta(payload)
+            | NvWireIngestOutcome::SceneKeyframe(payload) => {
                 self.raw_bytes_rx = self.raw_bytes_rx.saturating_add(payload.len() as u64);
                 out.frames.push((seq, payload));
             }
-            NveWireIngestOutcome::CrdtDelta(_)
-            | NveWireIngestOutcome::Presence(_)
-            | NveWireIngestOutcome::HotPatch(_)
-            | NveWireIngestOutcome::Rpc(_)
-            | NveWireIngestOutcome::Push(_)
-            | NveWireIngestOutcome::Ping
-            | NveWireIngestOutcome::Pong => {}
-            NveWireIngestOutcome::Bye => {
+            NvWireIngestOutcome::CrdtDelta(_)
+            | NvWireIngestOutcome::Presence(_)
+            | NvWireIngestOutcome::HotPatch(_)
+            | NvWireIngestOutcome::Rpc(_)
+            | NvWireIngestOutcome::Push(_)
+            | NvWireIngestOutcome::Ping
+            | NvWireIngestOutcome::Pong => {}
+            NvWireIngestOutcome::Bye => {
                 out.peer_closed = true;
             }
         }
@@ -188,9 +188,9 @@ impl PairedWebSession {
     ) -> Self {
         register_systems(&mut backend);
         backend.set_viewport(surface_id, viewport);
-        nve_tables::tables::register_core_tables();
+        nativeview_tables::tables::register_core_tables();
         register_tables();
-        let replica = StoreWireReplica::new(backend, nve_tables::tables::core_realization_order());
+        let replica = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
         Self {
             surface_id,
             client: PairClientMachine::new(token),
@@ -257,7 +257,7 @@ impl PairedWebSession {
                 if let Ok(ack) = self
                     .client
                     .session
-                    .build_frame_ack(seq, nve_wire_core::FRAME_ACK_STATUS_DECODE_ERROR)
+                    .build_frame_ack(seq, nativeview_wire_core::FRAME_ACK_STATUS_DECODE_ERROR)
                 {
                     self.outbound_queue.push_back(ack);
                 }
@@ -265,7 +265,7 @@ impl PairedWebSession {
                     self.outbound_queue.push_back(req);
                 }
                 return Err(format!(
-                    "WebBackend submit_nve2_frame failed for seq {seq}: {e}"
+                    "WebBackend submit_nv02_frame failed for seq {seq}: {e}"
                 ));
             }
             last_seq = Some(seq);
@@ -274,7 +274,7 @@ impl PairedWebSession {
             && let Ok(ack) = self
                 .client
                 .session
-                .build_frame_ack(seq, nve_wire_core::FRAME_ACK_STATUS_APPLIED)
+                .build_frame_ack(seq, nativeview_wire_core::FRAME_ACK_STATUS_APPLIED)
         {
             self.outbound_queue.push_back(ack);
         }
@@ -367,7 +367,7 @@ impl PairedWebSession {
         if command_bytes.is_empty() {
             return Ok(());
         }
-        let _ = self.replica.submit_nve2_frame(command_bytes)?;
+        let _ = self.replica.submit_nv02_frame(command_bytes)?;
         Ok(())
     }
 }

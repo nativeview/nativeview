@@ -8,8 +8,8 @@ mod native_bench {
 
     use bytes::Bytes;
     use criterion::{criterion_group, Criterion};
-    use nve_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions};
-    use nve_rpc::{
+    use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions};
+    use nativeview_rpc::{
         procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, Tag64, Transport,
         TransportError,
     };
@@ -59,12 +59,12 @@ mod native_bench {
             handles.push(h);
         }
 
-        c.bench_function("nve_query_read_hit", |b| {
+        c.bench_function("nv_query_read_hit", |b| {
             let h = handles[500];
             b.iter(|| black_box(client.read::<BenchItem>(black_box(h))));
         });
 
-        c.bench_function("nve_query_invalidate_1_tag_1_slot", |b| {
+        c.bench_function("nv_query_invalidate_1_tag_1_slot", |b| {
             let tags = [Tag64::keyed("bench.item", 500)];
             let mut scratch = Vec::with_capacity(16);
             b.iter(|| {
@@ -73,11 +73,11 @@ mod native_bench {
             });
         });
 
-        c.bench_function("nve_query_invalidate_all_1000_active", |b| {
+        c.bench_function("nv_query_invalidate_all_1000_active", |b| {
             b.iter(|| black_box(client.invalidate_all().len()));
         });
 
-        c.bench_function("nve_query_gc_sweep_1000_inactive", |b| {
+        c.bench_function("nv_query_gc_sweep_1000_inactive", |b| {
             b.iter_batched(
                 || {
                     let clk = Arc::new(ManualClock::new(1_000));
@@ -123,8 +123,8 @@ mod native_bench {
                     let (ticket, _) = src.begin_fetch(h).expect("begin fetch");
                     src.complete_fetch::<BenchItem>(
                         ticket,
-                        Err(nve_rpc::RpcError::Protocol {
-                            status: nve_rpc::RpcStatus::NotFound,
+                        Err(nativeview_rpc::RpcError::Protocol {
+                            status: nativeview_rpc::RpcStatus::NotFound,
                             message: "missing".to_owned(),
                         }),
                     );
@@ -134,11 +134,11 @@ mod native_bench {
             }
             let blob = src.dehydrate_bytes().expect("dehydrate");
 
-            c.bench_function(&format!("nveq_v2_encode_{count}_entries"), |b| {
+            c.bench_function(&format!("nv0q_v2_encode_{count}_entries"), |b| {
                 b.iter(|| black_box(src.dehydrate_bytes().expect("dehydrate").len()));
             });
 
-            c.bench_function(&format!("nveq_v2_decode_{count}_entries"), |b| {
+            c.bench_function(&format!("nv0q_v2_decode_{count}_entries"), |b| {
                 b.iter_batched(
                     || {
                         QueryClient::with_clock(

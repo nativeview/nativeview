@@ -4,7 +4,7 @@
  *
  * Verifies:
  * 1. Zero ShadowRoot/DOM host when disabled; clicking Kitchen Sink's Inspector toggle button
- *    (`SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR`) mounts `<div data-nve-inspector-host>` as a
+ *    (`SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR`) mounts `<div data-nv-inspector-host>` as a
  *    direct child of `document.body` (strictly outside `#app` / `mount_root`) with **0 NodeStore
  *    node delta** and open `shadowRoot`.
  * 2. `F12` toggles inspector OFF (immediately removing host from DOM) and back ON.
@@ -17,7 +17,7 @@
  * 5. Real reactive update (`ks-counter-inc`) spawns visible paint-flashes in the ShadowRoot pool
  *    that smoothly decay back to `data-active-flashes === "0"`.
  * 6. Mobile `390x844` responsive HUD pill and tooltip fit within viewport with zero overlap and
- *    zero horizontal overflow; HUD Close (`×`) immediately removes `[data-nve-inspector-host]`
+ *    zero horizontal overflow; HUD Close (`×`) immediately removes `[data-nv-inspector-host]`
  *    from `document.body` and resets `inspector_flags()` to `0`.
  */
 
@@ -48,7 +48,7 @@ export async function runInspectorBehavioralSuite({
   waitForCondition,
   clickElement,
   pressKey,
-  qaDir = process.env.NVE_INSPECTOR_QA_DIR || process.env.NVE_KS_QA_DIR || "",
+  qaDir = process.env.NV_INSPECTOR_QA_DIR || process.env.NV_KS_QA_DIR || "",
 }) {
   const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
   await setViewport(cdp, 1280, 840, false);
@@ -67,9 +67,9 @@ export async function runInspectorBehavioralSuite({
   const before = await evalJs(
     cdp,
     `(() => ({
-      hasHost: Boolean(document.querySelector('[data-nve-inspector-host]')),
-      flags: window.__nveController.inspector_flags(),
-      nodeCount: window.__nveController.node_count(),
+      hasHost: Boolean(document.querySelector('[data-nv-inspector-host]')),
+      flags: window.__nvController.inspector_flags(),
+      nodeCount: window.__nvController.node_count(),
       appChildren: document.getElementById('app')?.children.length ?? 0,
     }))()`
   );
@@ -83,15 +83,15 @@ export async function runInspectorBehavioralSuite({
     cdp,
     "Inspector ShadowRoot mounted outside #app with non-zero flags",
     () => {
-      const host = document.querySelector("body > [data-nve-inspector-host]");
-      return Boolean(host && host.shadowRoot && window.__nveController.inspector_flags() !== 0);
+      const host = document.querySelector("body > [data-nv-inspector-host]");
+      return Boolean(host && host.shadowRoot && window.__nvController.inspector_flags() !== 0);
     }
   );
 
   const isolation = await evalJs(
     cdp,
     `(() => {
-      const host = document.querySelector('body > [data-nve-inspector-host]');
+      const host = document.querySelector('body > [data-nv-inspector-host]');
       const app = document.getElementById('app');
       const hud = host?.shadowRoot?.querySelector('[data-role="hud"]');
       const hr = hud?.getBoundingClientRect();
@@ -99,8 +99,8 @@ export async function runInspectorBehavioralSuite({
         parentIsBody: host?.parentElement === document.body,
         outsideApp: Boolean(host && app && !app.contains(host)),
         hasShadow: Boolean(host?.shadowRoot),
-        flags: window.__nveController.inspector_flags(),
-        nodeCount: window.__nveController.node_count(),
+        flags: window.__nvController.inspector_flags(),
+        nodeCount: window.__nvController.node_count(),
         appChildren: app?.children.length ?? 0,
         hudWidth: hr?.width ?? 0,
         hudInViewport: Boolean(hr && hr.left >= 0 && hr.top >= 0 && hr.right <= window.innerWidth + 1 && hr.bottom <= window.innerHeight + 1),
@@ -124,15 +124,15 @@ export async function runInspectorBehavioralSuite({
   await waitForCondition(
     cdp,
     "F12 toggled inspector OFF",
-    () => window.__nveController.inspector_flags() === 0 && !document.querySelector("[data-nve-inspector-host]")
+    () => window.__nvController.inspector_flags() === 0 && !document.querySelector("[data-nv-inspector-host]")
   );
   await pressKey(cdp, { key: "F12", code: "F12", windowsVirtualKeyCode: 123 });
   await waitForCondition(
     cdp,
     "F12 toggled inspector back ON",
     () =>
-      window.__nveController.inspector_flags() !== 0 &&
-      Boolean(document.querySelector("body > [data-nve-inspector-host]")?.shadowRoot)
+      window.__nvController.inspector_flags() !== 0 &&
+      Boolean(document.querySelector("body > [data-nv-inspector-host]")?.shadowRoot)
   );
 
   // 4. Hover ks-counter-card padding edge -> verify box-model bands match getBoundingClientRect() + getComputedStyle() within 0.5px.
@@ -150,7 +150,7 @@ export async function runInspectorBehavioralSuite({
     cdp,
     "Inspector box-model populated on card hover",
     () => {
-      const box = document.querySelector("[data-nve-inspector-host]")?.shadowRoot?.querySelector('[data-role="box-model"]');
+      const box = document.querySelector("[data-nv-inspector-host]")?.shadowRoot?.querySelector('[data-role="box-model"]');
       return Boolean(box && box.getAttribute("data-border-rect"));
     }
   );
@@ -158,11 +158,11 @@ export async function runInspectorBehavioralSuite({
   const parity = await evalJs(
     cdp,
     `(() => {
-      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const sr = document.querySelector('[data-nv-inspector-host]').shadowRoot;
       const box = sr.querySelector('[data-role="box-model"]');
       const tip = sr.querySelector('[data-role="tooltip"]');
       const nid = box.getAttribute('data-node-id');
-      const el = document.querySelector('#app [data-nve-id="' + nid + '"]');
+      const el = document.querySelector('#app [data-nv-id="' + nid + '"]');
       if (!el) return { missingEl: true, nid };
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
@@ -206,7 +206,7 @@ export async function runInspectorBehavioralSuite({
   const scToggle = await evalJs(
     cdp,
     `(() => {
-      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const sr = document.querySelector('[data-nv-inspector-host]').shadowRoot;
       const scBtn = sr.querySelector('button[data-flag="sc"]');
       const activeCount = () => sr.querySelectorAll('[data-role="sc-layer"] [data-active="1"]').length;
       const initialCount = activeCount();
@@ -226,7 +226,7 @@ export async function runInspectorBehavioralSuite({
   const scScroll = await evalJs(
     cdp,
     `(async () => {
-      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const sr = document.querySelector('[data-nv-inspector-host]').shadowRoot;
       const activeChips = () => Array.from(sr.querySelectorAll('[data-role="sc-layer"] [data-active="1"]'));
       const disabledBtn = Array.from(document.querySelectorAll('#app button')).find((b) => b.disabled);
       let scroller = disabledBtn?.parentElement || null;
@@ -274,13 +274,13 @@ export async function runInspectorBehavioralSuite({
     `(() => {
       const btn = document.querySelector('[data-testid="ks-counter-inc"]');
       btn.click();
-      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const sr = document.querySelector('[data-nv-inspector-host]').shadowRoot;
       const counterText = document.querySelector('[data-testid="ks-counter-value"]')?.textContent || '';
       const pinnedTid = sr.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || '';
-      const flagsAfter = window.__nveController.inspector_flags();
+      const flagsAfter = window.__nvController.inspector_flags();
       // Re-enter PICKER_MODE via HUD button for the real pointer-click verification below.
       sr.querySelector('button[data-flag="pick"]').click();
-      const flagsReentered = window.__nveController.inspector_flags();
+      const flagsReentered = window.__nvController.inspector_flags();
       return { counterText, pinnedTid, flagsAfter, flagsReentered };
     })()`
   );
@@ -315,8 +315,8 @@ export async function runInspectorBehavioralSuite({
     cdp,
     `(() => ({
       counterText: document.querySelector('[data-testid="ks-counter-value"]')?.textContent || '',
-      pinnedTid: document.querySelector('[data-nve-inspector-host]')?.shadowRoot?.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || '',
-      flags: window.__nveController.inspector_flags(),
+      pinnedTid: document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || '',
+      flags: window.__nvController.inspector_flags(),
     }))()`
   );
   if (
@@ -332,7 +332,7 @@ export async function runInspectorBehavioralSuite({
   await new Promise((r) => setTimeout(r, 60));
   const afterMoveAway = await evalJs(
     cdp,
-    `document.querySelector('[data-nve-inspector-host]')?.shadowRoot?.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || ''`
+    `document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || ''`
   );
   if (afterMoveAway !== "ks-counter-inc") {
     throw new Error(`Moving pointer away unpinned element: expected ks-counter-inc, got ${JSON.stringify(afterMoveAway)}`);
@@ -347,7 +347,7 @@ export async function runInspectorBehavioralSuite({
     "Counter incremented and paint-flash activated",
     () => {
       const cnt = document.querySelector('[data-testid="ks-counter-value"]')?.textContent || "";
-      const host = document.querySelector("[data-nve-inspector-host]");
+      const host = document.querySelector("[data-nv-inspector-host]");
       return cnt.includes("Count: 1") && Number(host?.getAttribute("data-active-flashes") || "0") > 0;
     }
   );
@@ -358,7 +358,7 @@ export async function runInspectorBehavioralSuite({
   await waitForCondition(
     cdp,
     "Paint-flashes decayed cleanly back to 0 active flashes",
-    () => document.querySelector("[data-nve-inspector-host]")?.getAttribute("data-active-flashes") === "0",
+    () => document.querySelector("[data-nv-inspector-host]")?.getAttribute("data-active-flashes") === "0",
     3000
   );
 
@@ -368,8 +368,8 @@ export async function runInspectorBehavioralSuite({
     cdp,
     "Escape unpinned element while keeping inspector active",
     () => {
-      const box = document.querySelector("[data-nve-inspector-host]")?.shadowRoot?.querySelector('[data-role="box-model"]');
-      const f = window.__nveController.inspector_flags();
+      const box = document.querySelector("[data-nv-inspector-host]")?.shadowRoot?.querySelector('[data-role="box-model"]');
+      const f = window.__nvController.inspector_flags();
       return !box?.getAttribute("data-border-rect") && (f & 1) !== 0 && (f & 2) !== 0;
     }
   );
@@ -379,7 +379,7 @@ export async function runInspectorBehavioralSuite({
   await evalJs(
     cdp,
     `(() => {
-      const btn = document.querySelector('[data-nve-inspector-host]')?.shadowRoot?.querySelector('button[data-flag="pick"]');
+      const btn = document.querySelector('[data-nv-inspector-host]')?.shadowRoot?.querySelector('button[data-flag="pick"]');
       if (btn && btn.getAttribute('data-active') !== 'true') btn.click();
       const card = document.querySelector('[data-testid="ks-counter-card"]');
       card?.scrollIntoView({ block: 'center' });
@@ -398,7 +398,7 @@ export async function runInspectorBehavioralSuite({
   const mobileCheck = await evalJs(
     cdp,
     `(() => {
-      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const sr = document.querySelector('[data-nv-inspector-host]').shadowRoot;
       const hud = sr.querySelector('[data-role="hud"]').getBoundingClientRect();
       const tip = sr.querySelector('[data-role="tooltip"]').getBoundingClientRect();
       return {
@@ -434,24 +434,24 @@ export async function runInspectorBehavioralSuite({
   const reenableCheck = await evalJs(
     cdp,
     `(async () => {
-      const host1 = document.querySelector('body > [data-nve-inspector-host]');
+      const host1 = document.querySelector('body > [data-nv-inspector-host]');
       host1.shadowRoot.querySelector('button[data-flag="close"]').click();
-      const removedImmediately = !document.querySelector('[data-nve-inspector-host]');
-      const flagsAfterClose = window.__nveController.inspector_flags();
+      const removedImmediately = !document.querySelector('[data-nv-inspector-host]');
+      const flagsAfterClose = window.__nvController.inspector_flags();
       // Re-enable synchronously in the SAME JS turn (before on_close microtask executes).
-      const flagsAfterReenable = window.__nveController.set_inspector_flags(0x1f);
-      const host2 = document.querySelector('body > [data-nve-inspector-host]');
+      const flagsAfterReenable = window.__nvController.set_inspector_flags(0x1f);
+      const host2 = document.querySelector('body > [data-nv-inspector-host]');
       const connectedImmediate = Boolean(host2 && host2.isConnected && host2 !== host1 && host2.shadowRoot);
       // Let microtasks & timers flush; stale on_close microtask MUST NOT tear down host2.
       await new Promise((r) => setTimeout(r, 40));
-      const host2AfterTick = document.querySelector('body > [data-nve-inspector-host]');
+      const host2AfterTick = document.querySelector('body > [data-nv-inspector-host]');
       const survivedMicrotask = Boolean(host2AfterTick && host2AfterTick === host2 && host2AfterTick.isConnected);
-      const flagsAfterTick = window.__nveController.inspector_flags();
+      const flagsAfterTick = window.__nvController.inspector_flags();
       // Now close host2 normally via HUD × and verify clean teardown.
       host2AfterTick?.shadowRoot?.querySelector('button[data-flag="close"]')?.click();
       await new Promise((r) => setTimeout(r, 30));
-      const hostAfterFinalClose = Boolean(document.querySelector('[data-nve-inspector-host]'));
-      const flagsAfterFinalClose = window.__nveController.inspector_flags();
+      const hostAfterFinalClose = Boolean(document.querySelector('[data-nv-inspector-host]'));
+      const flagsAfterFinalClose = window.__nvController.inspector_flags();
       return {
         removedImmediately,
         flagsAfterClose,

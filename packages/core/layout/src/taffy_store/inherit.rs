@@ -8,9 +8,9 @@
 //! `display: contents` flips) walk only their disjoint dirty subtrees using each root's already
 //! committed parent `(resolved_rtl, resolved_text)`.
 
-use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout};
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Direction as NvDirection, Layout as NvLayout};
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
 
@@ -207,11 +207,11 @@ impl TaffyStoreLayout {
             }
             self.inherit_nodes_visited = self.inherit_nodes_visited.wrapping_add(1);
             let idx = id.index();
-            let rtl = if let Some(l) = store.try_row::<NveLayout>(id) {
+            let rtl = if let Some(l) = store.try_row::<NvLayout>(id) {
                 match l.direction() {
-                    NveDirection::Inherit => parent_rtl,
-                    NveDirection::Ltr => false,
-                    NveDirection::Rtl => true,
+                    NvDirection::Inherit => parent_rtl,
+                    NvDirection::Ltr => false,
+                    NvDirection::Rtl => true,
                 }
             } else {
                 parent_rtl

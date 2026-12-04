@@ -1,26 +1,26 @@
-//! Global-allocator (`CountingAlloc`) zero-allocation hot-path guard for `nve-tables`:
+//! Global-allocator (`CountingAlloc`) zero-allocation hot-path guard for `nativeview-tables`:
 //! 2D affine transforms, normalized gradient sampling, zero-copy `RowPatchView` snapshot
 //! application, steady-state `RowPatch` transactions, `effective_text_color`, and flat
 //! `NodeStore` resource view iteration.
 
 use std::hint::black_box;
 
-use nve_abi::ColorRgba;
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, RowPatch, RowPatchView};
-use nve_tables::layout_ext::GridTrack;
-use nve_tables::tables::{
+use nativeview_abi::ColorRgba;
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, RowPatch, RowPatchView};
+use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::tables::{
     register_core_tables, BackgroundFillRes, BackgroundFillView, BoxShadow, BoxShadows, GridLayout,
     GridTracks, Layout as LayoutTable, Typography, Visual,
 };
-use nve_tables::{
+use nativeview_tables::{
     affine_concat, affine_inverse_map_point, affine_map_point, apply_patch_view_to_layout,
     apply_patch_view_to_layout_ext, apply_patch_view_to_visual, effective_text_color,
     sample_normalized_stops, transform_from_patch_view, BackgroundFill, GradientStop, LayoutExt,
     LayoutSnapshot, StylePatchExt, Transform2D, VisualSnapshot,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
@@ -178,16 +178,16 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
     assert_eq!(bg_stops_seen, 32 * stops.len(), "BackgroundFillRes stops must be iterated");
     assert_eq!(
         allocs, 0,
-        "steady-state nve-tables hot paths (transforms, gradients, patch views, flat resources, typed RowPatch tx) must allocate 0 bytes"
+        "steady-state nativeview-tables hot paths (transforms, gradients, patch views, flat resources, typed RowPatch tx) must allocate 0 bytes"
     );
 }
 
 #[test]
 fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
     use core::ops::ControlFlow;
-    use nve_tables::semantics::SemanticScratch;
-    use nve_tables::semantics_query::{RoleQuery, SemanticTree, TextMatch};
-    use nve_tables::tables::{
+    use nativeview_tables::semantics::SemanticScratch;
+    use nativeview_tables::semantics_query::{RoleQuery, SemanticTree, TextMatch};
+    use nativeview_tables::tables::{
         Accessibility, AriaRelations, AriaRole, DebugId, Display, TextContent,
     };
 

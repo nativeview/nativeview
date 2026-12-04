@@ -1,4 +1,4 @@
-/// Opt-in [NveTablePainter] for `nve.text_input` ([TextInputTable]): paints text-input value,
+/// Opt-in [NvTablePainter] for `nv.text_input` ([TextInputTable]): paints text-input value,
 /// placeholder, and masked password bullets on headless / non-overlay Flutter [Canvas] passes and
 /// supplies fallback `isTextField` semantics.
 library;
@@ -6,28 +6,28 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_text_input_dart/nve_text_input_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 import 'text_input_flutter_hints.dart';
 
-/// Paints `nve.text_input` rows onto Flutter's [Canvas] and provides text-field semantics when no
-/// live [NveTextInputFlutterOverlay] widget is mounted for the node.
-final class NveTextInputTablePainter extends NveTablePainter {
-  NveTextInputTablePainter();
+/// Paints `nv.text_input` rows onto Flutter's [Canvas] and provides text-field semantics when no
+/// live [NvTextInputFlutterOverlay] widget is mounted for the node.
+final class NvTextInputTablePainter extends NvTablePainter {
+  NvTextInputTablePainter();
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
 
-  final Map<(String, NveTextStyle, double, int?, int?), TextPainter> _cache =
-      <(String, NveTextStyle, double, int?, int?), TextPainter>{};
-  final Set<(String, NveTextStyle, double, int?, int?)> _used =
-      <(String, NveTextStyle, double, int?, int?)>{};
+  final Map<(String, NvTextStyle, double, int?, int?), TextPainter> _cache =
+      <(String, NvTextStyle, double, int?, int?), TextPainter>{};
+  final Set<(String, NvTextStyle, double, int?, int?)> _used =
+      <(String, NvTextStyle, double, int?, int?)>{};
 
   @override
   Key64 get tableKey => TextInputTable.key;
 
   @override
-  void onFrame(NveSceneTree tree, NveSceneResources? resources) {
+  void onFrame(NvSceneTree tree, NvSceneResources? resources) {
     if (_cache.isNotEmpty) {
       _cache.removeWhere((k, p) {
         final stale = !_used.contains(k);
@@ -58,7 +58,7 @@ final class NveTextInputTablePainter extends NveTablePainter {
   bool isSemanticTextField(SceneReader scene, TableReader table, int row, int index) => true;
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final s = ctx.tree.s;
     final value = s.str(table, row, TextInputTable.value);
     final secure = isSecureInput(
@@ -73,7 +73,7 @@ final class NveTextInputTablePainter extends NveTablePainter {
       return;
     }
     final style = ctx.textStyle;
-    final inner = NveTextInputFlutterHints.innerRect(ctx.tree, index, rect, style.fontSize);
+    final inner = NvTextInputFlutterHints.innerRect(ctx.tree, index, rect, style.fontSize);
     final maxLines = multiline ? null : 1;
     final colorOverride = value.isEmpty ? _placeholderColor : null;
     final key = (shown, style, inner.width, maxLines, colorOverride);

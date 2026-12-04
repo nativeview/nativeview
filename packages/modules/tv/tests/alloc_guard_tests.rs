@@ -3,14 +3,14 @@
 //! 200-node grid performs exactly 0 allocations.
 
 
-use nve_tv::{
+use nativeview_tv::{
     FocusDirection, FocusOutcome, GamepadFrame, GamepadRepeater, NodeId, RemoteAction, RemoteInput,
     SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, TextInputContext,
     WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 /// 20 x 10 grid in 2 groups with one explicit override per row.
 fn grid_200() -> SpatialFocusEngine {

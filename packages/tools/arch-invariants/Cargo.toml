@@ -1,5 +1,5 @@
 [package]
-name = "nve-arch-invariants"
+name = "nativeview-arch-invariants"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,12 +7,12 @@ publish = false
 
 [dependencies]
 guppy = "0.19"
-nve-abi = { workspace = true }
-nve-codegen = { workspace = true }
-nve-tables = { workspace = true }
-nve-hash = { workspace = true }
-nve-progress-schema = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codegen = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-progress-schema = { workspace = true }
+nativeview-store = { workspace = true }
 proc-macro2 = { workspace = true }
 quote = "1"
 regex = "1"
@@ -20,19 +20,19 @@ syn = { workspace = true, features = ["visit"] }
 toml = "1"
 
 [dev-dependencies]
-# The `nve_policy!` registry `nve codegen abi` renders (placement tests derive the manifest from it).
-nve-cli = { path = "../cli" }
-nve-test-support = { workspace = true }
-nve-golden = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
-nve-layout = { workspace = true }
-nve-layout-yoga = { workspace = true }
-nve-shortcuts = { workspace = true }
-nve-ui = { workspace = true }
-nve-scaffold = { workspace = true }
+# The `nv_policy!` registry `nv codegen abi` renders (placement tests derive the manifest from it).
+nativeview-cli = { path = "../cli" }
+nativeview-test-support = { workspace = true }
+nativeview-golden = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-layout-yoga = { workspace = true }
+nativeview-shortcuts = { workspace = true }
+nativeview-ui = { workspace = true }
+nativeview-scaffold = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,8 +1,8 @@
-//! Fixtures shared by the `nve-{{cap}}` tests and benchmarks.
+//! Fixtures shared by the `nativeview-{{cap}}` tests and benchmarks.
 {{#table}}
 
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_{{snake}}::{{pascal}};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_{{snake}}::{{pascal}};
 
 /// A store holding one node whose `{{pascal}}` row has `value`.
 pub fn store_with_row(value: u32) -> (NodeStore, NodeId) {
@@ -20,25 +20,25 @@ pub fn store_with_row(value: u32) -> (NodeStore, NodeId) {
 
 use std::sync::Arc;
 
-use nve_abi::{NveModStatus, OwnedHostOps, SurfaceToken};
-use nve_{{snake}}::{box_{{snake}}_host_ops, Direct{{pascal}}Client, NveMod{{pascal}}HostOps, {{pascal}}Backend};
+use nativeview_abi::{NvModStatus, OwnedHostOps, SurfaceToken};
+use nativeview_{{snake}}::{box_{{snake}}_host_ops, Direct{{pascal}}Client, NvMod{{pascal}}HostOps, {{pascal}}Backend};
 
 /// An in-process host that supports the capability.
 pub struct SupportedHost;
 
 impl {{pascal}}Backend for SupportedHost {
-    fn is_supported(&self) -> Result<bool, NveModStatus> {
+    fn is_supported(&self) -> Result<bool, NvModStatus> {
         Ok(true)
     }
 }
 
 /// [`SupportedHost`] behind the Direct-FFI host ops a native host would register.
-pub fn host_ops() -> OwnedHostOps<NveMod{{pascal}}HostOps> {
+pub fn host_ops() -> OwnedHostOps<NvMod{{pascal}}HostOps> {
     box_{{snake}}_host_ops(Arc::new(SupportedHost))
 }
 
 /// A Direct-FFI client over `ops`.
-pub fn client(ops: &OwnedHostOps<NveMod{{pascal}}HostOps>) -> Direct{{pascal}}Client {
+pub fn client(ops: &OwnedHostOps<NvMod{{pascal}}HostOps>) -> Direct{{pascal}}Client {
     Direct{{pascal}}Client::from_owned_ops(ops, SurfaceToken::NULL).expect("valid host ops")
 }
 {{/direct}}

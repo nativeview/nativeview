@@ -1,8 +1,8 @@
 //! Web TV key normalizer: user-agent detection, the three resolution tiers per vendor, and the
 //! IME / text-input guard.
 
-use nve_tv::web_keys::TIZEN_REGISTERED_KEYS;
-use nve_tv::{
+use nativeview_tv::web_keys::TIZEN_REGISTERED_KEYS;
+use nativeview_tv::{
     DecimalDigit, FocusDirection, RemoteAction, TextInputContext, WebKeyInput, WebTvPlatform,
     map_web_tv_key,
 };

@@ -1,30 +1,30 @@
-//! Adaptive Light / Dark / High-Contrast theme tests for `nve-example-camera-demo`.
+//! Adaptive Light / Dark / High-Contrast theme tests for `nativeview-example-camera-demo`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    ColorRgba, ColorScheme, ContrastLevel, EventBatchBuf, FrameId, NveModStatus, SurfaceId,
+use nativeview_abi::{
+    ColorRgba, ColorScheme, ContrastLevel, EventBatchBuf, FrameId, NvModStatus, SurfaceId,
     SurfaceToken, TimestampUs,
 };
-use nve_engine::{NveApp, WakeBridge};
-use nve_runtime::direct::{
-    next_global_reload_gen, nve_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
+use nativeview_engine::{NvApp, WakeBridge};
+use nv_runtime::direct::{
+    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
 };
-use nve_system_env::{
+use nativeview_system_env::{
     box_system_env_backend_host_ops, emit_system_env_theme_changed, MemorySystemEnv,
-    NveModSystemEnvHostOps, RawThemeSnapshot, ThemeSnapshot,
+    NvModSystemEnvHostOps, RawThemeSnapshot, ThemeSnapshot,
 };
-use nve_tables::tables::{TextContent, Typography, Visual};
-use nve_tables::TestIdExt;
-use nve_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
+use nativeview_tables::tables::{TextContent, Typography, Visual};
+use nativeview_tables::TestIdExt;
+use nativeview_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 
-use nve_camera_demo::{create_camera_demo_app, CameraDemoNveApp};
+use nativeview_camera_demo::{create_camera_demo_app, CameraDemoNvApp};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-struct RegisteredSysEnv(nve_abi::OwnedHostOps<NveModSystemEnvHostOps>);
+struct RegisteredSysEnv(nativeview_abi::OwnedHostOps<NvModSystemEnvHostOps>);
 
 impl RegisteredSysEnv {
     fn new(sys_env: Arc<MemorySystemEnv>) -> Self {
@@ -41,7 +41,7 @@ impl Drop for RegisteredSysEnv {
 }
 
 fn drain_and_render(
-    app: &mut CameraDemoNveApp,
+    app: &mut CameraDemoNvApp,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
     frame: &mut u64,
@@ -57,7 +57,7 @@ fn drain_and_render(
 }
 
 fn press_button(
-    app: &mut CameraDemoNveApp,
+    app: &mut CameraDemoNvApp,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
     frame: &mut u64,
@@ -77,7 +77,7 @@ fn press_button(
     drain_and_render(app, binding, scratch, frame);
 }
 
-fn root_canvas_bg(app: &CameraDemoNveApp) -> ColorRgba {
+fn root_canvas_bg(app: &CameraDemoNvApp) -> ColorRgba {
     let store = app.surface().store();
     let node = store
         .get_by_test_id("cam-demo-root")
@@ -89,7 +89,7 @@ fn root_canvas_bg(app: &CameraDemoNveApp) -> ColorRgba {
         .into()
 }
 
-fn title_color(app: &CameraDemoNveApp) -> ColorRgba {
+fn title_color(app: &CameraDemoNvApp) -> ColorRgba {
     let store = app.surface().store();
     let node = store
         .get_by_test_id("cam-app-title")
@@ -101,7 +101,7 @@ fn title_color(app: &CameraDemoNveApp) -> ColorRgba {
         .into()
 }
 
-fn title_font_size(app: &CameraDemoNveApp) -> f32 {
+fn title_font_size(app: &CameraDemoNvApp) -> f32 {
     let store = app.surface().store();
     let node = store
         .get_by_test_id("cam-app-title")
@@ -112,7 +112,7 @@ fn title_font_size(app: &CameraDemoNveApp) -> f32 {
         .font_size()
 }
 
-fn button_label(app: &CameraDemoNveApp, test_id: &str) -> String {
+fn button_label(app: &CameraDemoNvApp, test_id: &str) -> String {
     let store = app.surface().store();
     let node = store.get_by_test_id(test_id).expect("button must exist");
     let mut out = String::new();
@@ -134,14 +134,14 @@ fn button_label(app: &CameraDemoNveApp, test_id: &str) -> String {
 #[test]
 fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let sys_env = Arc::new(MemorySystemEnv::with_initial(
         ThemeSnapshot {
             color_scheme: Some(ColorScheme::Light),
             contrast: ContrastLevel::Standard,
             ..ThemeSnapshot::default()
         },
-        nve_system_env::LocaleSnapshot::default(),
+        nativeview_system_env::LocaleSnapshot::default(),
     ));
     let _ops = RegisteredSysEnv::new(Arc::clone(&sys_env));
 
@@ -168,7 +168,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     sys_env.set_theme(dark_snap);
     assert_eq!(
         emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(dark_snap)),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
     assert_eq!(root_canvas_bg(&app), Theme::DARK.surface.canvas);
@@ -183,7 +183,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     sys_env.set_theme(hc_dark);
     assert_eq!(
         emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(hc_dark)),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
     let expected_hc_dark = ThemeConfig::new(AppBrand::Default).resolve(Appearance {
@@ -223,7 +223,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     sys_env.set_theme(light_snap);
     assert_eq!(
         emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(light_snap)),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
     assert_eq!(root_canvas_bg(&app), Theme::LIGHT.surface.canvas);
@@ -243,7 +243,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     sys_env.set_theme(scaled_snap);
     assert_eq!(
         emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(scaled_snap)),
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
     assert_eq!(

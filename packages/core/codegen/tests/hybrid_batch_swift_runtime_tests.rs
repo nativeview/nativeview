@@ -5,7 +5,7 @@
 //! - Rust -> Swift 6 `DesktopMenuHostRegistration` + `NoteVaultHostRegistration` (`submit_batch` C ABI,
 //!   Patch D.2 4-step lifecycle: `beginBatch` fail, mid-batch fail -> `endBatch(false)`, `endBatch(true)`
 //!   fail suppressing replies, custom negative `MenuError` & `String` errors, truncation/fuzz matrix)
-//! - Swift 6 `wireToDirect` `nveDirectMethodSubmitBatch` bridge + `WireReader` depth-64 & DoS bounds.
+//! - Swift 6 `wireToDirect` `nvDirectMethodSubmitBatch` bridge + `WireReader` depth-64 & DoS bounds.
 
 mod common;
 
@@ -14,13 +14,13 @@ use std::process::Command;
 
 use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_batch_swift_runtime_{tag}_{}",
+        "nv_batch_swift_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -35,12 +35,12 @@ use std::sync::Mutex;
 
 use batch_services::{
     BatchKvHybrid, BatchRecord, DesktopMenuBatch, DirectDesktopMenuClient, DirectNoteVaultClient,
-    MenuError, MenuItemKind, MenuRect, NoteVaultBatch, NveModDesktopMenuHostOps,
-    NveModNoteVaultHostOps,
+    MenuError, MenuItemKind, MenuRect, NoteVaultBatch, NvModDesktopMenuHostOps,
+    NvModNoteVaultHostOps,
 };
-use nve_abi::{
-    BatchError, BatchReadError, NveModStatus, SurfaceId, SurfaceToken,
-    NVE_DIRECT_BATCH_NO_OP_INDEX,
+use nativeview_abi::{
+    BatchError, BatchReadError, NvModStatus, SurfaceId, SurfaceToken,
+    NV_DIRECT_BATCH_NO_OP_INDEX,
 };
 
 #[derive(Default)]
@@ -50,20 +50,20 @@ struct KvImpl {
 }
 
 impl BatchKvHybrid for KvImpl {
-    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         if key == "FAIL_NOT_FOUND" {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         if key == "FAIL_PERM" {
-            return Err(NveModStatus::PermissionDenied);
+            return Err(NvModStatus::PermissionDenied);
         }
         self.map.lock().unwrap().insert(key.to_owned(), value.to_vec());
         Ok(())
     }
 
-    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         if key == "FAIL_IO" {
-            return Err(NveModStatus::IoError);
+            return Err(NvModStatus::IoError);
         }
         Ok(self.map.lock().unwrap().get(key).cloned())
     }
@@ -80,9 +80,9 @@ impl BatchKvHybrid for KvImpl {
         a + b
     }
 
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         if rec.label == "BAD_REC" {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         Ok(rec)
     }
@@ -94,8 +94,8 @@ impl BatchKvHybrid for KvImpl {
 batch_services::export_batch_kv_direct!(KvImpl);
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
-    ops: *const NveModDesktopMenuHostOps,
+pub unsafe extern "C" fn nv_test_run_swift_desktop_menu(
+    ops: *const NvModDesktopMenuHostOps,
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let client = unsafe { DirectDesktopMenuClient::from_static_ops(ops, surface) }.unwrap();
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     b.reset_batch();
     b.set_rect(10, MenuRect { bounds: [0.0, 0.0, 10.0, 10.0], flags: 1 });
     match client.submit_batch(&b) {
-        Err(BatchError::Protocol { status: NveModStatus::PermissionDenied, .. }) => {}
+        Err(BatchError::Protocol { status: NvModStatus::PermissionDenied, .. }) => {}
         _ => return -32,
     }
 
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     for len in 1..16 {
         fop = 77;
         let rc = unsafe { sb(raw.host_ctx, surface, valid_bytes.as_ptr(), len, &mut fop) };
-        if rc != NveModStatus::Codec.as_i32() || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
+        if rc != NvModStatus::Codec.as_i32() || fop != NV_DIRECT_BATCH_NO_OP_INDEX {
             return -6;
         }
     }
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     let mut bad_hash = valid_bytes.clone();
     bad_hash[8] ^= 0xFF;
     let rc = unsafe { sb(raw.host_ctx, surface, bad_hash.as_ptr(), bad_hash.len(), &mut fop) };
-    if rc != NveModStatus::SchemaMismatch.as_i32() || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
+    if rc != NvModStatus::SchemaMismatch.as_i32() || fop != NV_DIRECT_BATCH_NO_OP_INDEX {
         return -7;
     }
 
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
         let mut m = valid_bytes.clone();
         m[idx] = val;
         if unsafe { sb(raw.host_ctx, surface, m.as_ptr(), m.len(), &mut fop) }
-            != NveModStatus::Codec.as_i32()
+            != NvModStatus::Codec.as_i32()
         {
             return -8;
         }
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     let mut trailing = valid_bytes.clone();
     trailing.push(0xAB);
     if unsafe { sb(raw.host_ctx, surface, trailing.as_ptr(), trailing.len(), &mut fop) }
-        != NveModStatus::Codec.as_i32()
+        != NvModStatus::Codec.as_i32()
     {
         return -9;
     }
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     bad_op.extend_from_slice(&999u16.to_le_bytes());
     fop = 99;
     let rc = unsafe { sb(raw.host_ctx, surface, bad_op.as_ptr(), bad_op.len(), &mut fop) };
-    if rc != NveModStatus::Codec.as_i32() || fop != 0 {
+    if rc != NvModStatus::Codec.as_i32() || fop != 0 {
         return -10;
     }
 
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     bad_enum.extend_from_slice(&0u32.to_le_bytes()); // empty label
     fop = 99;
     let rc = unsafe { sb(raw.host_ctx, surface, bad_enum.as_ptr(), bad_enum.len(), &mut fop) };
-    if rc != NveModStatus::Codec.as_i32() || fop != 0 {
+    if rc != NvModStatus::Codec.as_i32() || fop != 0 {
         return -11;
     }
 
@@ -217,7 +217,7 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
     let mut unaligned = [0u8; 8];
     let bad_ptr = unsafe { unaligned.as_mut_ptr().add(1) as *mut u32 };
     if unsafe { sb(raw.host_ctx, surface, core::ptr::null(), 0, bad_ptr) }
-        != NveModStatus::InvalidArg.as_i32()
+        != NvModStatus::InvalidArg.as_i32()
     {
         return -12;
     }
@@ -226,8 +226,8 @@ pub unsafe extern "C" fn nve_test_run_swift_desktop_menu(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_test_run_swift_note_vault(
-    ops: *const NveModNoteVaultHostOps,
+pub unsafe extern "C" fn nv_test_run_swift_note_vault(
+    ops: *const NvModNoteVaultHostOps,
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let client = unsafe { DirectNoteVaultClient::from_static_ops(ops, surface) }.unwrap();
@@ -305,7 +305,7 @@ pub unsafe extern "C" fn nve_test_run_swift_note_vault(
             core::ptr::null_mut(),
         )
     };
-    if rc >= 0 || ok_called || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
+    if rc >= 0 || ok_called || fop != NV_DIRECT_BATCH_NO_OP_INDEX {
         return -27;
     }
 
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn nve_test_run_swift_note_vault(
             None,
             core::ptr::null_mut(),
         )
-    } != NveModStatus::InvalidArg.as_i32()
+    } != NvModStatus::InvalidArg.as_i32()
     {
         return -28;
     }
@@ -333,13 +333,13 @@ pub unsafe extern "C" fn nve_test_run_swift_note_vault(
 
 const SWIFT_BATCH_MAIN: &str = r#"
 import Foundation
-import NveHost
+import NativeViewHost
 
-@_silgen_name("nve_test_run_swift_desktop_menu")
-func nveTestRunSwiftDesktopMenu(_ ops: UnsafePointer<NveModDesktopMenuHostOps>) -> Int32
+@_silgen_name("nv_test_run_swift_desktop_menu")
+func nvTestRunSwiftDesktopMenu(_ ops: UnsafePointer<NvModDesktopMenuHostOps>) -> Int32
 
-@_silgen_name("nve_test_run_swift_note_vault")
-func nveTestRunSwiftNoteVault(_ ops: UnsafePointer<NveModNoteVaultHostOps>) -> Int32
+@_silgen_name("nv_test_run_swift_note_vault")
+func nvTestRunSwiftNoteVault(_ ops: UnsafePointer<NvModNoteVaultHostOps>) -> Int32
 
 func check(_ cond: Bool, _ msg: String) {
     if !cond {
@@ -354,7 +354,7 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
     var log: [String] = []
     var failNextBegin = false
 
-    func beginBatch(surface: NveSurfaceToken) throws {
+    func beginBatch(surface: NvSurfaceToken) throws {
         lock.lock()
         defer { lock.unlock() }
         log.append("begin")
@@ -365,13 +365,13 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
         }
     }
 
-    func endBatch(surface: NveSurfaceToken, committed: Bool) throws {
+    func endBatch(surface: NvSurfaceToken, committed: Bool) throws {
         lock.lock()
         defer { lock.unlock() }
         log.append(committed ? "commit" : "rollback")
     }
 
-    func createSubmenu(surface: NveSurfaceToken, parentId: UInt32, submenuId: UInt32, title: String) throws {
+    func createSubmenu(surface: NvSurfaceToken, parentId: UInt32, submenuId: UInt32, title: String) throws {
         lock.lock()
         defer { lock.unlock() }
         if title == "TRIGGER_BEGIN_FAIL" {
@@ -384,7 +384,7 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
         log.append("sub:\(parentId)->\(submenuId):\(title)")
     }
 
-    func addItem(surface: NveSurfaceToken, menuId: UInt32, itemId: UInt32, kind: MenuItemKind, label: String) throws {
+    func addItem(surface: NvSurfaceToken, menuId: UInt32, itemId: UInt32, kind: MenuItemKind, label: String) throws {
         lock.lock()
         defer { lock.unlock() }
         if !ids.insert(itemId).inserted {
@@ -393,7 +393,7 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
         log.append("item:\(menuId):\(itemId):\(kind.rawValue):\(label)")
     }
 
-    func setItemChecked(surface: NveSurfaceToken, itemId: UInt32, checked: Bool) throws {
+    func setItemChecked(surface: NvSurfaceToken, itemId: UInt32, checked: Bool) throws {
         lock.lock()
         defer { lock.unlock() }
         if !ids.contains(itemId) {
@@ -402,7 +402,7 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
         log.append("chk:\(itemId):\(checked)")
     }
 
-    func setRect(surface: NveSurfaceToken, menuId: UInt32, rect: MenuRect) throws {
+    func setRect(surface: NvSurfaceToken, menuId: UInt32, rect: MenuRect) throws {
         lock.lock()
         defer { lock.unlock() }
         log.append("rect:\(menuId):\(rect.flags)")
@@ -415,14 +415,14 @@ final class SwiftVaultHost: HybridNoteVaultHost, @unchecked Sendable {
     private var failCommit = false
     var lifecycle: [String] = []
 
-    func beginBatch(surface: NveSurfaceToken) throws {
+    func beginBatch(surface: NvSurfaceToken) throws {
         lock.lock()
         defer { lock.unlock() }
         failCommit = false
         lifecycle.append("begin")
     }
 
-    func endBatch(surface: NveSurfaceToken, committed: Bool) throws {
+    func endBatch(surface: NvSurfaceToken, committed: Bool) throws {
         lock.lock()
         defer { lock.unlock() }
         lifecycle.append(committed ? "commit" : "rollback")
@@ -432,7 +432,7 @@ final class SwiftVaultHost: HybridNoteVaultHost, @unchecked Sendable {
         }
     }
 
-    func putNote(surface: NveSurfaceToken, key: String, body: String) throws {
+    func putNote(surface: NvSurfaceToken, key: String, body: String) throws {
         lock.lock()
         defer { lock.unlock() }
         if key == "ERR" { throw DirectError.remote("rejected:\(body)") }
@@ -440,25 +440,25 @@ final class SwiftVaultHost: HybridNoteVaultHost, @unchecked Sendable {
         notes[key] = body
     }
 
-    func getNote(surface: NveSurfaceToken, key: String) throws -> String? {
+    func getNote(surface: NvSurfaceToken, key: String) throws -> String? {
         lock.lock()
         defer { lock.unlock() }
         return notes[key]
     }
 
-    func deleteNote(surface: NveSurfaceToken, key: String) throws -> Bool {
+    func deleteNote(surface: NvSurfaceToken, key: String) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return notes.removeValue(forKey: key) != nil
     }
 
-    func echoRecord(surface: NveSurfaceToken, rec: BatchRecord) throws -> BatchRecord {
+    func echoRecord(surface: NvSurfaceToken, rec: BatchRecord) throws -> BatchRecord {
         rec
     }
 
-    func flushSync(surface: NveSurfaceToken) throws {}
+    func flushSync(surface: NvSurfaceToken) throws {}
 
-    func syncRemote(surface: NveSurfaceToken, requestId: UInt64, token: String, completion: @escaping @Sendable (Result<UInt32, DirectError>) -> Void) {
+    func syncRemote(surface: NvSurfaceToken, requestId: UInt64, token: String, completion: @escaping @Sendable (Result<UInt32, DirectError>) -> Void) {
         completion(.success(UInt32(token.count)))
     }
 }
@@ -514,14 +514,14 @@ do {
 // 2. Rust -> Swift 6 DesktopMenuHostRegistration + NoteVaultHostRegistration
 let menuHost = SwiftMenuHost()
 let menuReg = DesktopMenuHostRegistration(menuHost)
-let menuRc = nveTestRunSwiftDesktopMenu(menuReg.opsPointer)
-check(menuRc == 0, "nveTestRunSwiftDesktopMenu failed: \(menuRc)")
+let menuRc = nvTestRunSwiftDesktopMenu(menuReg.opsPointer)
+check(menuRc == 0, "nvTestRunSwiftDesktopMenu failed: \(menuRc)")
 check(menuHost.log.contains("commit") && menuHost.log.contains("rollback"), "menu lifecycle: \(menuHost.log)")
 
 let vaultHost = SwiftVaultHost()
 let vaultReg = NoteVaultHostRegistration(vaultHost)
-let vaultRc = nveTestRunSwiftNoteVault(vaultReg.opsPointer)
-check(vaultRc == 0, "nveTestRunSwiftNoteVault failed: \(vaultRc)")
+let vaultRc = nvTestRunSwiftNoteVault(vaultReg.opsPointer)
+check(vaultRc == 0, "nvTestRunSwiftNoteVault failed: \(vaultRc)")
 check(vaultHost.lifecycle.contains("rollback"), "vault rollback lifecycle")
 
 // 3. Swift 6 static C-ABI wireToDirect batch dispatch
@@ -546,9 +546,9 @@ let wCap1 = WireCapture()
 let wRc: Int32 = wCmds.withUnsafeBufferPointer { b in
     NoteVaultHostRegistration.wireToDirect(
         UnsafeRawPointer(vaultReg.opsPointer),
-        NveSurfaceToken(surface_id: 1, reload_gen: 1),
+        NvSurfaceToken(surface_id: 1, reload_gen: 1),
         1,
-        nveDirectMethodSubmitBatch,
+        nvDirectMethodSubmitBatch,
         b.baseAddress,
         b.count,
         wireDone,
@@ -567,9 +567,9 @@ let wCap2 = WireCapture()
 let wRc2: Int32 = wErrCmds.withUnsafeBufferPointer { b in
     NoteVaultHostRegistration.wireToDirect(
         UnsafeRawPointer(vaultReg.opsPointer),
-        NveSurfaceToken(surface_id: 1, reload_gen: 1),
+        NvSurfaceToken(surface_id: 1, reload_gen: 1),
         2,
-        nveDirectMethodSubmitBatch,
+        nvDirectMethodSubmitBatch,
         b.baseAddress,
         b.count,
         wireDone,
@@ -586,7 +586,7 @@ try er.requireEnd()
 // P1-4a: wireToDirect rejects Ok when hostile ops also invokes on_err (Delta 2.1)
 var hostileOps = vaultReg.opsPointer.pointee
 hostileOps.submit_batch = { _, _, _, _, outFailed, onOk, okCtx, onErr, errCtx in
-    outFailed?.pointee = nveDirectBatchNoOpIndex
+    outFailed?.pointee = nvDirectBatchNoOpIndex
     let msg: [UInt8] = [0x41]
     msg.withUnsafeBufferPointer { b in onErr?(errCtx, b.baseAddress, b.count) }
     onOk?(okCtx, nil, 0)
@@ -597,9 +597,9 @@ let wRcHostileOk: Int32 = withUnsafePointer(to: hostileOps) { opsPtr in
     wCmds.withUnsafeBufferPointer { b in
         NoteVaultHostRegistration.wireToDirect(
             UnsafeRawPointer(opsPtr),
-            NveSurfaceToken(surface_id: 1, reload_gen: 1),
+            NvSurfaceToken(surface_id: 1, reload_gen: 1),
             3,
-            nveDirectMethodSubmitBatch,
+            nvDirectMethodSubmitBatch,
             b.baseAddress,
             b.count,
             wireDone,
@@ -621,9 +621,9 @@ let wRcBadUtf8: Int32 = withUnsafePointer(to: hostileOps) { opsPtr in
     wCmds.withUnsafeBufferPointer { b in
         NoteVaultHostRegistration.wireToDirect(
             UnsafeRawPointer(opsPtr),
-            NveSurfaceToken(surface_id: 1, reload_gen: 1),
+            NvSurfaceToken(surface_id: 1, reload_gen: 1),
             4,
-            nveDirectMethodSubmitBatch,
+            nvDirectMethodSubmitBatch,
             b.baseAddress,
             b.count,
             wireDone,
@@ -724,9 +724,9 @@ fn swift6_client_protocol_status_with_detail_is_not_op_failed() {
         return;
     }
     const STR_ERR_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "str_err_batch")]
+#[nativeview_hybrid_spec(namespace = "str_err_batch")]
 pub mod ffi {
-    #[nve_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust", interface_id = 0x7712)]
+    #[nv_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust", interface_id = 0x7712)]
     #[batchable]
     pub trait StrErrBatch {
         fn ping(&mut self, msg: String) -> Result<(), String>;
@@ -751,22 +751,22 @@ pub mod ffi {
 #include <stddef.h>
 #include "StrErrBatchHybridAbi.generated.h"
 static int g_dummy = 1;
-uint32_t nve_mod_str_err_batch_abi_version(void) { return NVE_DIRECT_ABI_VERSION; }
-uint64_t nve_mod_str_err_batch_schema_hash(void) { return NVE_MOD_STR_ERR_BATCH_SCHEMA_HASH; }
-NveAppHandle nve_mod_str_err_batch_create(void) { return &g_dummy; }
-void nve_mod_str_err_batch_destroy(NveAppHandle handle) { (void)handle; }
-int32_t nve_mod_str_err_batch_ping(NveAppHandle h, const uint8_t* p, size_t l, NveBytesSink e, void* ec) {
+uint32_t nv_mod_str_err_batch_abi_version(void) { return NV_DIRECT_ABI_VERSION; }
+uint64_t nv_mod_str_err_batch_schema_hash(void) { return NV_MOD_STR_ERR_BATCH_SCHEMA_HASH; }
+NvAppHandle nv_mod_str_err_batch_create(void) { return &g_dummy; }
+void nv_mod_str_err_batch_destroy(NvAppHandle handle) { (void)handle; }
+int32_t nv_mod_str_err_batch_ping(NvAppHandle h, const uint8_t* p, size_t l, NvBytesSink e, void* ec) {
     (void)h; (void)p; (void)l; (void)e; (void)ec; return 0;
 }
-int32_t nve_mod_str_err_batch_submit_batch(
-    NveAppHandle h, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
-    NveBytesSink on_err, void* err_ctx
+int32_t nv_mod_str_err_batch_submit_batch(
+    NvAppHandle h, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
+    NvBytesSink on_err, void* err_ctx
 ) {
     (void)h; (void)cmds; (void)len;
     if (out_failed_op) *out_failed_op = 0u;
     const char* msg = "codec detail";
     if (on_err) on_err(err_ctx, (const uint8_t*)msg, 12u);
-    return NVE_MOD_CODEC;
+    return NV_MOD_CODEC;
 }
 "#,
     )
@@ -790,7 +790,7 @@ int32_t nve_mod_str_err_batch_submit_batch(
         &main_swift,
         r#"
 import Foundation
-import NveHost
+import NativeViewHost
 
 let client = try StrErrBatchDirectClient()
 var b = StrErrBatchBatch()

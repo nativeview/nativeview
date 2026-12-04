@@ -1,9 +1,9 @@
 use super::*;
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
-use nve_gauge::GaugeStyle;
-use nve_store::{ChangeSet, Rgba};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
+use nativeview_gauge::GaugeStyle;
+use nativeview_store::{ChangeSet, Rgba};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn circular_and_linear_gauges_paint_pixels_with_zero_allocs() {
@@ -32,7 +32,7 @@ fn circular_and_linear_gauges_paint_pixels_with_zero_allocs() {
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 80.0, 12.0, Rgba::WHITE);
     let (painted, allocs) =
-        nve_test_support::count_allocs(|| GaugeSkiaSystem.paint(&store, lin, &target));
+        nativeview_test_support::count_allocs(|| GaugeSkiaSystem.paint(&store, lin, &target));
     assert!(painted);
     assert_eq!(allocs, 0, "linear gauge paint must be 0-alloc");
     let mut buf = PixelBuffer::new(80, 12);
@@ -47,7 +47,7 @@ fn circular_and_linear_gauges_paint_pixels_with_zero_allocs() {
     csurf.canvas().clear(Color::BLACK);
     let ctarget = PluginCanvas::new(csurf.canvas(), 64.0, 64.0, Rgba::WHITE);
     let (cpainted, callocs) =
-        nve_test_support::count_allocs(|| GaugeSkiaSystem.paint(&store, circ, &ctarget));
+        nativeview_test_support::count_allocs(|| GaugeSkiaSystem.paint(&store, circ, &ctarget));
     assert!(cpainted);
     assert_eq!(callocs, 0, "circular gauge paint must be 0-alloc");
     let mut cbuf = PixelBuffer::new(64, 64);
@@ -112,11 +112,11 @@ fn circular_gauge_paints_centered_value_text() {
 
 #[test]
 fn circular_gauge_value_text_renders_end_to_end_via_skia_backend_and_picture_cache() {
-    use nve_abi::SurfaceId;
-    use nve_backend_skia::SkiaBackend;
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::Length;
-    use nve_tables::tables::{Layout, Typography};
+    use nativeview_abi::SurfaceId;
+    use nativeview_backend_skia::SkiaBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{Layout, Typography};
 
     let mut store = NodeStore::new();
     let mut tx = store.tx();
@@ -156,7 +156,7 @@ fn circular_gauge_value_text_renders_end_to_end_via_skia_backend_and_picture_cac
         .render_scene_cached_with_plugins(
             scene,
             1.0,
-            nve_abi::ColorRgba::BLACK,
+            nativeview_abi::ColorRgba::BLACK,
             Some((&store, registry)),
         )
         .expect("cold render");
@@ -179,12 +179,12 @@ fn circular_gauge_value_text_renders_end_to_end_via_skia_backend_and_picture_cac
 
     // Warm frame replays cached Picture with 0 heap allocations.
     let before_hits = surface.cache_stats().plugin_hits;
-    let (_, allocs) = nve_test_support::count_allocs(|| {
+    let (_, allocs) = nativeview_test_support::count_allocs(|| {
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
-                nve_abi::ColorRgba::BLACK,
+                nativeview_abi::ColorRgba::BLACK,
                 Some((&store, registry)),
             )
             .expect("warm render");

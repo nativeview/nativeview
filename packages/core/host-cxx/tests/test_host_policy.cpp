@@ -7,13 +7,13 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/core_resources.hpp"
-#include "nve/host/launch_options.hpp"
-#include "nve/host/urls.hpp"
+#include "nv/host/core_resources.hpp"
+#include "nv/host/launch_options.hpp"
+#include "nv/host/urls.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 
 void set_env(const char* name, const char* value) {
 #if defined(_WIN32)
@@ -83,18 +83,18 @@ LaunchParse parse(std::vector<const char*> args, LaunchOptions& o, std::string* 
 void test_launch_args() {
   LaunchOptions o;
   std::string error;
-  CHECK(parse({"--dylib", "app.so", "--state", "s.nvestate", "--schema", "3", "--width", "800", "--height", "600",
+  CHECK(parse({"--dylib", "app.so", "--state", "s.nvstate", "--schema", "3", "--width", "800", "--height", "600",
                "--reset-state"},
               o, &error) == LaunchParse::Run);
-  CHECK(o.dylib_path == "app.so" && o.state_path == "s.nvestate" && o.schema_version == 3u && o.width == 800 &&
+  CHECK(o.dylib_path == "app.so" && o.state_path == "s.nvstate" && o.schema_version == 3u && o.width == 800 &&
         o.height == 600 && o.has_width && o.has_height && !o.has_presence && o.reset_state && !o.no_state);
   // `--pair-connect` alias, `--presence=<mode>`, `--pair-transport=<mode>`, repeatable `--prop`, and `-psn_*`.
   {
     LaunchOptions m;
-    CHECK(parse({"-psn_0_12345", "--pair-connect", "nve://pair?host=127.0.0.1&quic=8091&wss=8092",
+    CHECK(parse({"-psn_0_12345", "--pair-connect", "nv://pair?host=127.0.0.1&quic=8091&wss=8092",
                  "--pair-transport=wss", "--presence=adaptive", "--width", "1024", "--height", "768"},
                 m, &error) == LaunchParse::Run);
-    CHECK(m.pair_uri == "nve://pair?host=127.0.0.1&quic=8091&wss=8092&transport=wss");
+    CHECK(m.pair_uri == "nv://pair?host=127.0.0.1&quic=8091&wss=8092&transport=wss");
     CHECK(m.pair_transport == "wss" && m.presence == 3u && m.has_presence && m.has_width && m.has_height &&
           m.width == 1024 && m.height == 768);
   }
@@ -109,28 +109,28 @@ void test_launch_args() {
   }
   for (const std::vector<const char*>& bad_opt : std::vector<std::vector<const char*>>{
            {"--prop"}, {"--prop", "noequals"}, {"--prop", "=missingkey"}, {"--presence=bogus"},
-           {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nve://x"}}) {
+           {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nv://x"}}) {
     LaunchOptions e;
     error.clear();
     CHECK(parse(bad_opt, e, &error) == LaunchParse::Error && !error.empty());
   }
   LaunchOptions p;
-  CHECK(parse({"--pair", "nve://h:1", "--pair-token", "t", "--no-state"}, p) == LaunchParse::Run);
-  CHECK(p.pair_uri == "nve://h:1" && p.pair_token == "t" && p.no_state && p.pair_transport.empty());
+  CHECK(parse({"--pair", "nv://h:1", "--pair-token", "t", "--no-state"}, p) == LaunchParse::Run);
+  CHECK(p.pair_uri == "nv://h:1" && p.pair_token == "t" && p.no_state && p.pair_transport.empty());
   LaunchOptions pt;
-  CHECK(parse({"--pair", "NVE://pair?host=127.0.0.1&quic=8091&wss=8092&transport=ws", "--pair-transport", "wt"},
+  CHECK(parse({"--pair", "NV://pair?host=127.0.0.1&quic=8091&wss=8092&transport=ws", "--pair-transport", "wt"},
               pt) == LaunchParse::Run);
   CHECK(pt.pair_transport == "webtransport");
-  CHECK(pt.pair_uri == "nve://pair?host=127.0.0.1&quic=8091&wss=8092&transport=webtransport");
+  CHECK(pt.pair_uri == "nv://pair?host=127.0.0.1&quic=8091&wss=8092&transport=webtransport");
   LaunchOptions pt_auto;
-  CHECK(parse({"--pair", "nve://pair?host=127.0.0.1&quic=8091&transport=wss", "--pair-transport", "auto"},
+  CHECK(parse({"--pair", "nv://pair?host=127.0.0.1&quic=8091&transport=wss", "--pair-transport", "auto"},
               pt_auto) == LaunchParse::Run);
   CHECK(pt_auto.pair_transport == "auto");
-  CHECK(pt_auto.pair_uri == "nve://pair?host=127.0.0.1&quic=8091");
+  CHECK(pt_auto.pair_uri == "nv://pair?host=127.0.0.1&quic=8091");
   LaunchOptions pt_scheme;
-  CHECK(parse({"--pair", "wss://127.0.0.1:8092/nve-wire?token=t", "--pair-transport", "quic"}, pt_scheme) ==
+  CHECK(parse({"--pair", "wss://127.0.0.1:8092/nativeview-wire?token=t", "--pair-transport", "quic"}, pt_scheme) ==
         LaunchParse::Run);
-  CHECK(pt_scheme.pair_uri == "quic://127.0.0.1:8092/nve-wire?token=t");
+  CHECK(pt_scheme.pair_uri == "quic://127.0.0.1:8092/nativeview-wire?token=t");
   LaunchOptions h;
   CHECK(parse({"--width", "10", "-h", "--bogus"}, h) == LaunchParse::Help);
   // Trimmed ASCII case-insensitive `--presence` helper and CLI flags.
@@ -152,7 +152,7 @@ void test_launch_args() {
            {"--bogus"}, {"--dylib"}, {"--dylib", ""}, {"--pair", ""}, {"--pair-connect", ""},
            {"--pair-transport="}, {"--pair-transport", ""}, {"--presence="}, {"--presence", "bogus"},
            {"--width", "0"}, {"--width", "12px"}, {"--height", "-3"}, {"--schema", "x"},
-           {"--dylib", "a", "--pair", "nve://x"}, {"--pair-transport"}, {"--pair-transport", "gopher"},
+           {"--dylib", "a", "--pair", "nv://x"}, {"--pair-transport"}, {"--pair-transport", "gopher"},
            {"--pair", "ftp://127.0.0.1:21", "--pair-transport", "quic"}}) {
     LaunchOptions e;
     error.clear();
@@ -172,19 +172,19 @@ void test_launch_args() {
   // Positional deep-link URLs are accepted once; invalid tokens, 1-char drive prefixes, and duplicates fail.
   {
     LaunchOptions dl;
-    CHECK(parse({"nve://open/42"}, dl, &error) == LaunchParse::Run);
-    CHECK(dl.launch_url == "nve://open/42");
+    CHECK(parse({"nv://open/42"}, dl, &error) == LaunchParse::Run);
+    CHECK(dl.launch_url == "nv://open/42");
   }
   {
     LaunchOptions dl;
-    CHECK(parse({"--width", "800", "--schema", "2", "nve://open/42?a=1"}, dl, &error) == LaunchParse::Run);
-    CHECK(dl.width == 800 && dl.schema_version == 2u && dl.launch_url == "nve://open/42?a=1");
+    CHECK(parse({"--width", "800", "--schema", "2", "nv://open/42?a=1"}, dl, &error) == LaunchParse::Run);
+    CHECK(dl.width == 800 && dl.schema_version == 2u && dl.launch_url == "nv://open/42?a=1");
   }
   for (const std::vector<const char*>& bad_dl : std::vector<std::vector<const char*>>{
            {"not-a-url"},
            {"C:\\Windows\\System32\\cmd.exe"},
-           {"nve://bad\nurl"},
-           {"nve://open/1", "nve://open/2"},
+           {"nv://bad\nurl"},
+           {"nv://open/1", "nv://open/2"},
        }) {
     LaunchOptions e;
     error.clear();
@@ -204,9 +204,9 @@ void test_launch_args() {
 }
 
 void test_launch_state() {
-  set_env("NVE_STATE_DISABLE", nullptr);
-  set_env("NVE_STATE_PATH", nullptr);
-  set_env("NVE_RESET_STATE", nullptr);
+  set_env("NV_STATE_DISABLE", nullptr);
+  set_env("NV_STATE_PATH", nullptr);
+  set_env("NV_RESET_STATE", nullptr);
   // Default: a per-app cache path; restore after the requested app loaded.
   LaunchOptions o;
   resolve_launch_state(o, "builtin-app");
@@ -224,30 +224,30 @@ void test_launch_state() {
   r.reset_state = true;
   resolve_launch_state(r, "builtin-app");
   CHECK(state_action_after_load(r, true) == StateAction::Clear);
-  // Env with --state: NVE_STATE_DISABLE wins; NVE_RESET_STATE resets; NVE_STATE_PATH yields to --state.
-  set_env("NVE_STATE_DISABLE", "1");
+  // Env with --state: NV_STATE_DISABLE wins; NV_RESET_STATE resets; NV_STATE_PATH yields to --state.
+  set_env("NV_STATE_DISABLE", "1");
   LaunchOptions d;
-  d.state_path = "explicit.nvestate";
+  d.state_path = "explicit.nvstate";
   resolve_launch_state(d, "builtin-app");
   CHECK(d.no_state && state_action_after_load(d, true) == StateAction::None);
-  set_env("NVE_STATE_DISABLE", nullptr);
-  set_env("NVE_RESET_STATE", "1");
-  set_env("NVE_STATE_PATH", "env.nvestate");
+  set_env("NV_STATE_DISABLE", nullptr);
+  set_env("NV_RESET_STATE", "1");
+  set_env("NV_STATE_PATH", "env.nvstate");
   LaunchOptions e;
-  e.state_path = "explicit.nvestate";
+  e.state_path = "explicit.nvstate";
   resolve_launch_state(e, "builtin-app");
-  CHECK(e.state_path == "explicit.nvestate" && e.reset_state && state_action_after_load(e, true) == StateAction::Clear);
+  CHECK(e.state_path == "explicit.nvstate" && e.reset_state && state_action_after_load(e, true) == StateAction::Clear);
   LaunchOptions v;
   resolve_launch_state(v, "builtin-app");
-  CHECK(v.state_path == "env.nvestate");
+  CHECK(v.state_path == "env.nvstate");
   // Paired apps keep their state on the server.
   LaunchOptions p;
-  p.pair_uri = "nve://h:1";
-  p.state_path = "explicit.nvestate";
+  p.pair_uri = "nv://h:1";
+  p.state_path = "explicit.nvstate";
   resolve_launch_state(p, "builtin-app");
   CHECK(p.no_state && state_action_after_load(p, true) == StateAction::None);
-  set_env("NVE_RESET_STATE", nullptr);
-  set_env("NVE_STATE_PATH", nullptr);
+  set_env("NV_RESET_STATE", nullptr);
+  set_env("NV_STATE_PATH", nullptr);
 }
 
 void test_pair_transport_and_aria_relations() {
@@ -262,8 +262,8 @@ void test_pair_transport_and_aria_relations() {
 
   CHECK(apply_pair_transport("127.0.0.1:8091", "wss").value_or("") == "wss://127.0.0.1:8091");
   CHECK(apply_pair_transport("[::1]:8091", "wt").value_or("") == "wt://[::1]:8091");
-  CHECK(apply_pair_transport("quic://127.0.0.1:8091/nve-wire", "auto").value_or("") == "127.0.0.1:8091/nve-wire");
-  CHECK(apply_pair_transport("NVE://pair?host=h&quic=1", "").value_or("") == "nve://pair?host=h&quic=1");
+  CHECK(apply_pair_transport("quic://127.0.0.1:8091/nativeview-wire", "auto").value_or("") == "127.0.0.1:8091/nativeview-wire");
+  CHECK(apply_pair_transport("NV://pair?host=h&quic=1", "").value_or("") == "nv://pair?host=h&quic=1");
   CHECK(apply_pair_transport("QUIC://127.0.0.1:8091", "").value_or("") == "quic://127.0.0.1:8091");
   CHECK(apply_pair_transport("WSS://127.0.0.1:8091/wire#top", "").value_or("") == "wss://127.0.0.1:8091/wire#top");
   CHECK(apply_pair_transport("WT://127.0.0.1:8091", "").value_or("") == "wt://127.0.0.1:8091");
@@ -272,18 +272,18 @@ void test_pair_transport_and_aria_relations() {
   // Query value containing `://` must not be misparsed as a URI scheme; `#fragment` stays after query.
   CHECK(apply_pair_transport("127.0.0.1:8091?next=https://foo#sec", "wss").value_or("") ==
         "wss://127.0.0.1:8091?next=https://foo#sec");
-  CHECK(apply_pair_transport("nve://pair?host=h&transport=ws#top", "quic").value_or("") ==
-        "nve://pair?host=h&transport=quic#top");
-  CHECK(apply_pair_transport("nve://pair?host=h&transport=ws#top", "auto").value_or("") ==
-        "nve://pair?host=h#top");
+  CHECK(apply_pair_transport("nv://pair?host=h&transport=ws#top", "quic").value_or("") ==
+        "nv://pair?host=h&transport=quic#top");
+  CHECK(apply_pair_transport("nv://pair?host=h&transport=ws#top", "auto").value_or("") ==
+        "nv://pair?host=h#top");
   CHECK(!apply_pair_transport("http://127.0.0.1:80", "ws").has_value());
   CHECK(!apply_pair_transport("http://127.0.0.1:80", "").has_value());
   CHECK(!apply_pair_transport("#onlyfrag", "ws").has_value());
-  CHECK(!apply_pair_transport("nve://pair?host=h\x07", "quic").has_value());
+  CHECK(!apply_pair_transport("nv://pair?host=h\x07", "quic").has_value());
   CHECK(!apply_pair_transport("", "quic").has_value());
 
-  // `AriaRelations` resource kind matches generated `nve.res.aria_relations` hash.
-  CHECK(kAriaRelationsKind.value == 0x099DBC073D018263ULL);
+  // `AriaRelations` resource kind matches generated `nv.res.aria_relations` hash.
+  CHECK(kAriaRelationsKind.value == 0xDD7E5F9FA1B2B481ULL);
   const AriaRelations src{"panel-1", "lbl-a lbl-b", "desc-1", "opt-2"};
   const std::vector<uint8_t> encoded = encode_aria_relations(src);
   CHECK((encoded.size() & 3u) == 0u);
@@ -315,9 +315,9 @@ int main() {
   test_launch_state();
   test_pair_transport_and_aria_relations();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_policy_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_policy_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_policy_test: ok\n");
+  printf("nv_host_policy_test: ok\n");
   return 0;
 }

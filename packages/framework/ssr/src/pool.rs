@@ -7,9 +7,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use http::Response;
-use nve_dioxus::DioxusSurface;
-use nve_http_hyper::HttpBody;
-use nve_query_dioxus::ErasedQueryClient;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query_dioxus::ErasedQueryClient;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 
@@ -78,7 +78,7 @@ impl SsrLocalPool {
             let (tx, mut rx) = mpsc::channel::<(SsrJob, OwnedSemaphorePermit)>(queue_capacity);
 
             std::thread::Builder::new()
-                .name(format!("nve-ssr-{idx}"))
+                .name(format!("nv-ssr-{idx}"))
                 .spawn(move || {
                     let local = tokio::task::LocalSet::new();
                     rt.block_on(async move {
@@ -167,7 +167,7 @@ impl SsrLocalPool {
     ///   buffered `Response<HttpBody::Full>` Light-DOM HTML5 document with zero shadow root.
     /// - **Streaming path**: When one or more slots suspend, resolves immediately to
     ///   `Response<HttpBody::Stream>` carrying the DSD shell + `seq=0` query payload + optional
-    ///   async boot script while the `LocalSet` worker streams out-of-order `[NVEQ + ack + slot]`
+    ///   async boot script while the `LocalSet` worker streams out-of-order `[NV0Q + ack + slot]`
     ///   deltas until completion, `plan.total_deadline`, or client disconnect.
     pub async fn render_streaming<F>(
         &self,

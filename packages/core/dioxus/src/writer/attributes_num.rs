@@ -1,10 +1,10 @@
 //! Numeric (`f64`/`i64`) attribute writers for [`super::StoreMutationTx`] (zero string parsing).
 
-use nve_store::{Length, NodeId, Transaction};
-use nve_tables::tables::{Accessibility, Layout, Scroll, Typography, Visual};
+use nativeview_store::{Length, NodeId, Transaction};
+use nativeview_tables::tables::{Accessibility, Layout, Scroll, Typography, Visual};
 
 /// Applies a numeric attribute directly to the store. Returns `true` iff `name` is a style
-/// attribute that should be preserved across `style`/`nve_style` clears/updates.
+/// attribute that should be preserved across `style`/`nv_style` clears/updates.
 #[inline]
 pub(crate) fn apply_numeric_attr_untracked(
     tx: &mut Transaction<'_>,
@@ -12,7 +12,7 @@ pub(crate) fn apply_numeric_attr_untracked(
     name: &str,
     v: f64,
 ) -> bool {
-    let max = nve_abi::num::MAX_STYLE_SCALAR;
+    let max = nativeview_abi::num::MAX_STYLE_SCALAR;
     let f = if v.is_finite() { (v as f32).clamp(-max, max) } else { 0.0 };
     match name {
         "width" => {

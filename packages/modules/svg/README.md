@@ -1,7 +1,7 @@
-# `nve-svg`
+# `nativeview-svg`
 
-Pure-spec capability crate for vector pictures: the `Svg` (`nve.svg`) node table and the
-content-hashed `SvgPicture` resource (`nve.res.svg_picture`, a flat-op stream every native host
+Pure-spec capability crate for vector pictures: the `Svg` (`nv.svg`) node table and the
+content-hashed `SvgPicture` resource (`nv.res.svg_picture`, a flat-op stream every native host
 draws with its platform path API).
 
 ## Role & API
@@ -15,7 +15,7 @@ draws with its platform path API).
   paint's word is its untinted color (`rgb == 0`, `a` = opacity), so an untinted host draws every
   word as is and a tint paints `tint.rgb` at `(tint.a * a + 127) / 255` (`Paint::resolve`,
   mirrored bit-exactly by every host driver and checked by the shared fixture).
-- `nve_svg_macros::svg_picture!("assets/icon.svg")` (`macros/`) parses an SVG file at compile time
+- `nativeview_svg_macros::svg_picture!("assets/icon.svg")` (`macros/`) parses an SVG file at compile time
   and embeds only its flat words: apps never link the XML parser.
 - `SvgPicture::from_markup(&str)` (feature `markup`, for markup that only exists at run time)
   parses static icon markup (`<svg viewBox>`, `<g>`, `<path>`,
@@ -39,5 +39,5 @@ draws with its platform path API).
 ## Verification
 
 ```bash
-cargo test -p nve-svg -p nve-svg-macros -p nve-svg-skia -p nve-svg-web
+cargo test -p nativeview-svg -p nativeview-svg-macros -p nativeview-svg-skia -p nativeview-svg-web
 ```

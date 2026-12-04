@@ -1,8 +1,8 @@
-//! Comprehensive tests for `nve_router::web` (`HistoryBackend`, `MemoryHistoryBackend`,
+//! Comprehensive tests for `nativeview_router::web` (`HistoryBackend`, `MemoryHistoryBackend`,
 //! `WebHistoryAdapter`, `normalize_base_path`, `popstate` loop-prevention, guard redirects,
 //! anchor scroll dispatch, and SPA link-click interception).
 
-use nve_router::prelude::*;
+use nativeview_router::prelude::*;
 
 define_routes! {
     pub enum DocsRoute {

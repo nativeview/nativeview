@@ -1,6 +1,6 @@
 //! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
 //! (`DirectLinkingClient`), and fenced Zero-Waste Wire (`WireLinkingClient` +
-//! `dispatch_linking_wire`) for `nve-linking`.
+//! `dispatch_linking_wire`) for `nativeview-linking`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -12,12 +12,12 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-    use nve_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
-    use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
-    use nve_linking::{
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
+    use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+    use nativeview_linking::{
         box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
     };
 
@@ -51,18 +51,18 @@ mod native {
 
     impl GeneratedLinkingBackend for GenAdapter {
         #[inline]
-        fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
-            validate_linking_url(url).map_err(NveModStatus::from)?;
-            self.0.open_url(url).map_err(NveModStatus::from)
+        fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
+            validate_linking_url(url).map_err(NvModStatus::from)?;
+            self.0.open_url(url).map_err(NvModStatus::from)
         }
         #[inline]
-        fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
-            validate_linking_url(url).map_err(NveModStatus::from)?;
-            self.0.can_open_url(url).map_err(NveModStatus::from)
+        fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
+            validate_linking_url(url).map_err(NvModStatus::from)?;
+            self.0.can_open_url(url).map_err(NvModStatus::from)
         }
         #[inline]
-        fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
-            self.0.take_pending_url().map_err(NveModStatus::from)
+        fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
+            self.0.take_pending_url().map_err(NvModStatus::from)
         }
     }
 
@@ -110,7 +110,7 @@ mod native {
             b.iter(|| {
                 black_box(
                     cached
-                        .can_open_url(black_box("https://nve.dev/docs"))
+                        .can_open_url(black_box("https://nv.dev/docs"))
                         .expect("can_open_url"),
                 )
             });
@@ -119,7 +119,7 @@ mod native {
             b.iter(|| {
                 let svc = slots.get::<dyn LinkingBackend>().expect("slot");
                 black_box(
-                    svc.can_open_url(black_box("https://nve.dev/docs"))
+                    svc.can_open_url(black_box("https://nv.dev/docs"))
                         .expect("can_open_url"),
                 )
             });
@@ -128,7 +128,7 @@ mod native {
             b.iter(|| {
                 black_box(
                     direct
-                        .can_open_url(black_box("https://nve.dev/docs"))
+                        .can_open_url(black_box("https://nv.dev/docs"))
                         .expect("can_open_url"),
                 )
             });
@@ -136,7 +136,7 @@ mod native {
         g.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
                 black_box(
-                    wire.can_open_url(black_box("https://nve.dev/docs"))
+                    wire.can_open_url(black_box("https://nv.dev/docs"))
                         .expect("can_open_url"),
                 )
             });
@@ -147,7 +147,7 @@ mod native {
         g2.bench_function("service_slots_cached", |b| {
             b.iter(|| {
                 cached
-                    .open_url(black_box("https://nve.dev/docs"))
+                    .open_url(black_box("https://nv.dev/docs"))
                     .expect("open_url");
                 black_box(backend.opened.load(Ordering::Relaxed))
             });
@@ -155,7 +155,7 @@ mod native {
         g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn LinkingBackend>().expect("slot");
-                svc.open_url(black_box("https://nve.dev/docs"))
+                svc.open_url(black_box("https://nv.dev/docs"))
                     .expect("open_url");
                 black_box(backend.opened.load(Ordering::Relaxed))
             });
@@ -163,14 +163,14 @@ mod native {
         g2.bench_function("direct_c_abi", |b| {
             b.iter(|| {
                 direct
-                    .open_url(black_box("https://nve.dev/docs"))
+                    .open_url(black_box("https://nv.dev/docs"))
                     .expect("open_url");
                 black_box(backend.opened.load(Ordering::Relaxed))
             });
         });
         g2.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
-                wire.open_url(black_box("https://nve.dev/docs"))
+                wire.open_url(black_box("https://nv.dev/docs"))
                     .expect("open_url");
                 black_box(backend.opened.load(Ordering::Relaxed))
             });

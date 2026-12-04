@@ -2,9 +2,9 @@
 
 use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::dioxus_elements::events as nve_events;
-use nve_dioxus::prelude::*;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::dioxus_elements::events as nv_events;
+use nativeview_dioxus::prelude::*;
 
 use crate::components::form_view::CheckedFormField;
 use crate::components::inputs::text_input::{AutofillHint, InputMode, TextInput};
@@ -103,13 +103,13 @@ pub fn Input(
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] accessibility_role: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
 
     let base_id = use_instance_id(
-        "nve-input",
+        "nv-input",
         id.as_deref()
             .filter(|s| !s.is_empty())
             .or(test_id.as_deref()),
@@ -138,7 +138,7 @@ pub fn Input(
         .gap(theme.spacing.xs)
         .width_pct(100.0)
         .min_width_px(0.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let input_min_h = theme.scaled_control_px(if multiline { 88.0 } else { 38.0 });
     let input_style = apply_tooltip_disabled_pointer_events(
@@ -206,19 +206,19 @@ pub fn Input(
 
     rsx! {
         view {
-            nve_style: wrapper_style,
+            nv_style: wrapper_style,
             if let Some(ref lbl) = label {
                 text {
                     id: label_id.clone(),
                     test_id: label_id.clone(),
-                    nve_style: label_style,
+                    nv_style: label_style,
                     "{lbl}"
                 }
             }
             TextInput {
                 id: id,
                 test_id: test_id,
-                nve_table: crate::components::html_tables::html_form_control_name(name),
+                nv_table: crate::components::html_tables::html_form_control_name(name),
                 input_type: input_type,
                 required: required,
                 value: value,
@@ -237,7 +237,7 @@ pub fn Input(
                 aria_labelledby: label_id,
                 aria_describedby: merged_described_by,
                 aria_invalid: if has_error { Some("true".to_owned()) } else { None },
-                nve_style: input_style,
+                nv_style: input_style,
                 on_focus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
                 on_blur: move |_| {
                     TooltipTriggerContext::notify_blur(tip_ctx);
@@ -262,14 +262,14 @@ pub fn Input(
                     test_id: described_by.clone(),
                     accessibility_role: "alert",
                     aria_live: "assertive",
-                    nve_style: desc_style,
+                    nv_style: desc_style,
                     "{err_msg}"
                 }
             } else if let Some(ref help_msg) = helper_text {
                 text {
                     id: described_by.clone(),
                     test_id: described_by.clone(),
-                    nve_style: desc_style,
+                    nv_style: desc_style,
                     "{help_msg}"
                 }
             }
@@ -291,7 +291,7 @@ pub fn Checkbox(
     #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
@@ -320,7 +320,7 @@ pub fn Checkbox(
             ColorRgba::TRANSPARENT,
             disabled,
         )
-        .merge_opt(nve_style.as_ref()),
+        .merge_opt(nv_style.as_ref()),
         disabled,
         tip_ctx,
     );
@@ -387,7 +387,7 @@ pub fn Checkbox(
             aria_describedby: merged_desc,
             disabled: disabled,
             tab_index: tab_index,
-            nve_style: row_style,
+            nv_style: row_style,
             onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
             onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
             onpress: move |_| {
@@ -411,15 +411,15 @@ pub fn Checkbox(
                 }
             },
             view {
-                nve_style: box_style,
+                nv_style: box_style,
                 text {
-                    nve_style: mark_style,
+                    nv_style: mark_style,
                     "{glyph}"
                 }
             }
             if let Some(ref lbl) = label {
                 text {
-                    nve_style: lbl_style,
+                    nv_style: lbl_style,
                     "{lbl}"
                 }
             }
@@ -432,7 +432,7 @@ pub fn Checkbox(
 }
 
 /// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
-/// emitting the standalone `nve.toggle` table alongside fallback track/thumb children.
+/// emitting the standalone `nv.toggle` table alongside fallback track/thumb children.
 #[component]
 pub fn Switch(
     #[props(default)] checked: bool,
@@ -446,8 +446,8 @@ pub fn Switch(
     #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
@@ -475,7 +475,7 @@ pub fn Switch(
             ColorRgba::TRANSPARENT,
             disabled,
         )
-        .merge_opt(nve_style.as_ref()),
+        .merge_opt(nv_style.as_ref()),
         disabled,
         tip_ctx,
     );
@@ -536,32 +536,32 @@ pub fn Switch(
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());
     let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
-    let toggle_table = table_attr::<nve_toggle::Toggle, _>(
-        nve_toggle::ToggleRow {
+    let toggle_table = table_attr::<nativeview_toggle::Toggle, _>(
+        nativeview_toggle::ToggleRow {
             checked,
             disabled,
             label: label.clone().unwrap_or_default(),
-            tint: tint.map(nve_store::Rgba::from),
+            tint: tint.map(nativeview_store::Rgba::from),
         },
-        nve_toggle::ToggleRow::write,
+        nativeview_toggle::ToggleRow::write,
     );
     let action_table = action.as_ref().map(|a| a.table_attr.clone());
-    let merged_table = TableAttr::chain_all([Some(toggle_table), action_table, nve_table]);
+    let merged_table = TableAttr::chain_all([Some(toggle_table), action_table, nv_table]);
     let has_toggle_handler =
         on_change.is_some() || action.as_ref().is_some_and(|a| a.invoke.is_some());
 
     let mut listeners: Vec<Attribute> = Vec::new();
     if let Some(tip) = tip_ctx {
         // Keep `onblur` at index 0 so `..listeners` variants stay strict prefixes across `disabled` toggles.
-        listeners.push(nve_events::onblur(move |_| tip.on_blur.call(())));
+        listeners.push(nv_events::onblur(move |_| tip.on_blur.call(())));
         if !disabled {
-            listeners.push(nve_events::onfocus(move |_| tip.on_focus.call(())));
+            listeners.push(nv_events::onfocus(move |_| tip.on_focus.call(())));
         }
     }
     if has_toggle_handler && !disabled {
         let action_click = action.clone();
         let action_key = action.clone();
-        listeners.push(nve_events::onpress(move |_| {
+        listeners.push(nv_events::onpress(move |_| {
             let next = !checked;
             if let Some(handler) = on_change {
                 handler.call(next);
@@ -570,7 +570,7 @@ pub fn Switch(
                 act.call(next);
             }
         }));
-        listeners.push(nve_events::onkeydown(move |ev: KeyEvent| {
+        listeners.push(nv_events::onkeydown(move |ev: KeyEvent| {
             let data = ev.data();
             let key = data.key.as_str();
             if !data.is_composing
@@ -595,21 +595,21 @@ pub fn Switch(
         pressable {
             id: id,
             test_id: test_id,
-            nve_table: merged_table,
+            nv_table: merged_table,
             accessibility_role: "switch",
             accessibility_label: a11y_label,
             aria_checked: "{aria_checked}",
             aria_describedby: merged_desc,
             disabled: disabled,
             tab_index: tab_index,
-            nve_style: row_style,
+            nv_style: row_style,
             ..listeners,
             view {
-                nve_style: track_style,
-                view { nve_style: thumb_style }
+                nv_style: track_style,
+                view { nv_style: thumb_style }
             }
             if let Some(ref lbl) = label {
-                text { nve_style: lbl_style, "{lbl}" }
+                text { nv_style: lbl_style, "{lbl}" }
             }
             // Last, like `Checkbox`: the visual track stays the first child on every host.
             if let Some(field_name) = name {

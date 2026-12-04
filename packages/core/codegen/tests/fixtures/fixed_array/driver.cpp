@@ -1,4 +1,4 @@
-// `[T; N]` over the generated C++20 bindings, against the live Rust provider: the `NveBinValue`
+// `[T; N]` over the generated C++20 bindings, against the live Rust provider: the `NvBinValue`
 // codec (lossless; any other element count fails the reader, `Truncated` when shorter, `TooLarge`
 // when longer), POD C arrays (nested too) in `to_abi` / `from_abi`, `Option<[T; N]>` and
 // `Result<Option<[T; N]>, String>` returns, and `[T; N]` view props.
@@ -9,10 +9,10 @@
 #include <string>
 #include <vector>
 
-using namespace nve::hybrid;
-using nve::host::BinError;
-using nve::host::BinReader;
-using nve::host::BinWriter;
+using namespace nv::hybrid;
+using nv::host::BinError;
+using nv::host::BinReader;
+using nv::host::BinWriter;
 
 #define REQUIRE(cond)                                                \
   do {                                                               \
@@ -120,7 +120,7 @@ static int codec_checks() {
 
   // POD C arrays convert element by element, nested dimensions included.
   const FixedPod pod = sample_pod();
-  const NveHybridFixedPod raw = pod.to_abi();
+  const NvHybridFixedPod raw = pod.to_abi();
   REQUIRE(raw.v[3] == 3.25f && raw.points[1].y == 4 && raw.grid[2][1] == 15u);
   REQUIRE(raw.kinds[0] == static_cast<uint32_t>(FixedKind::Gamma));
   REQUIRE(raw.flags[0][32] && raw.flags[1][5] && !raw.flags[1][4]);
@@ -133,7 +133,7 @@ static int codec_checks() {
 }
 
 static int live_checks() {
-  auto codec = FixedCodecClient::resolve(&nve_get_interface);
+  auto codec = FixedCodecClient::resolve(&nv_get_interface);
   const FixedBundle echoed = codec.echo(sample_bundle());
   REQUIRE(echoed.label == "fixed!");
   REQUIRE((echoed.coords == std::array<uint32_t, 4>{42u, 0u, 0xFFFFFFFFu, 1u}));
@@ -167,7 +167,7 @@ static int live_checks() {
   REQUIRE(maybe.has_value() && maybe->one[0] == 42u && maybe->grid == mirrored.grid);
   REQUIRE(!codec.maybeMirror(std::nullopt).has_value());
 
-  auto view = FixedViewClient::resolve(&nve_get_interface);
+  auto view = FixedViewClient::resolve(&nv_get_interface);
   FixedViewProps props{};
   props.coords = {5u, 6u, 7u, 8u};
   props.tag = std::array<uint8_t, 3>{4u, 5u, 6u};

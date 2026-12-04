@@ -5,13 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{AndroidShell, NveManifest};
+use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
 use super::bundle::{
     android_apk_output_path, android_debug_keystore, run_checked, AndroidNativeLibs,
 };
 use super::tools::{apply_jdk_env, jdk_tool, AndroidToolchain};
-use crate::cargo_env::{AppContext, NveSdkRoot};
+use crate::cargo_env::{AppContext, NvSdkRoot};
 
 const ZIP_LOCAL_SIG: u32 = 0x0403_4B50;
 const ZIP_CD_SIG: u32 = 0x0201_4B50;
@@ -193,8 +193,8 @@ fn ensure_debug_keystore(keystore: &Path, toolchain: &AndroidToolchain) -> Resul
 /// `classes.dex` + `lib/arm64-v8a/*.so`, aligns via `zipalign`, and signs + verifies via `apksigner`.
 pub(crate) fn build_android_view_apk(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
     toolchain: &AndroidToolchain,
@@ -209,11 +209,11 @@ pub(crate) fn build_android_view_apk(
         .as_ref()
         .ok_or_else(|| "Android android.jar missing".to_owned())?;
 
-    // Stage transient work under `<target_dir>/nve-apps/<lib>/.view-work-<pid>/` and clean on drop
+    // Stage transient work under `<target_dir>/nv-apps/<lib>/.view-work-<pid>/` and clean on drop
     // so custom `--out` directories stay free of temporary artifacts.
     let work_dir = app
         .target_directory
-        .join("nve-apps")
+        .join("nv-apps")
         .join(&app.lib_name)
         .join(format!(".view-work-{}", std::process::id()));
     if work_dir.exists() {
@@ -308,9 +308,9 @@ pub(crate) fn build_android_view_apk(
         &unsigned_apk,
         &[
             ("classes.dex", &dex_bytes),
-            ("lib/arm64-v8a/libnve_android_shell.so", &shell_bytes),
-            ("lib/arm64-v8a/libnve_image.so", &image_bytes),
-            ("lib/arm64-v8a/libnve_app.so", &app_bytes),
+            ("lib/arm64-v8a/libnv_android_shell.so", &shell_bytes),
+            ("lib/arm64-v8a/libnativeview_image.so", &image_bytes),
+            ("lib/arm64-v8a/libnv_app.so", &app_bytes),
             ("lib/arm64-v8a/libc++_shared.so", &cxx_bytes),
         ],
     )?;

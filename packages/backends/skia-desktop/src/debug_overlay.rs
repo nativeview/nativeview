@@ -1,13 +1,13 @@
 //! Optional post-scene visual debug overlay seam for [`DesktopSession`].
 //!
-//! Runnable shells can inject an external visual layout overlay (such as `nve-inspector-skia`)
-//! without coupling `nve-backend-skia-desktop` to optional capability modules.
+//! Runnable shells can inject an external visual layout overlay (such as `nativeview-inspector-skia`)
+//! without coupling `nativeview-backend-skia-desktop` to optional capability modules.
 
 use std::any::Any;
 
-use nve_abi::{EventFlags, NodeId};
-use nve_backend_skia::PaintLayer;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::{EventFlags, NodeId};
+use nativeview_backend_skia::PaintLayer;
+use nativeview_store::{ChangeSet, NodeStore};
 
 use super::session::{DesktopSession, ShellSkiaBackend};
 use super::DesktopApp;

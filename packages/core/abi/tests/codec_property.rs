@@ -1,9 +1,9 @@
-//! Deterministic seeded property & fuzz-style tests for `nve-abi` 64-byte `NveEvent`,
-//! `EventBatchBuf`, `ValidatedEvents`, `NVEV` v2 wire codec, and FFI helpers.
+//! Deterministic seeded property & fuzz-style tests for `nativeview-abi` 64-byte `NvEvent`,
+//! `EventBatchBuf`, `ValidatedEvents`, `NV0V` v2 wire codec, and FFI helpers.
 
-use nve_abi::{
-    EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, NveBufferSlice,
-    NveGestureDisposition, NveSizeConstraints, SurfaceId, TimestampUs, ValidatedEvents,
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, NvBufferSlice,
+    NvGestureDisposition, NvSizeConstraints, SurfaceId, TimestampUs, ValidatedEvents,
 };
 
 struct XorShift64(u64);
@@ -81,7 +81,7 @@ fn event_batch_wire_and_validated_ffi_seeded_roundtrip() {
                 surface,
                 node,
                 ts,
-                nve_abi::EventId(0),
+                nativeview_abi::EventId(0),
                 EventFlags::EMPTY,
                 [0; 6],
                 &rng.next_string(24),
@@ -150,17 +150,17 @@ fn event_batch_wire_and_validated_ffi_seeded_roundtrip() {
 #[test]
 fn ffi_value_helpers_sanity() {
     let bytes = b"hello";
-    let slice = NveBufferSlice::from_slice(bytes);
+    let slice = NvBufferSlice::from_slice(bytes);
     // SAFETY: `bytes` is a static slice and `EMPTY` has length 0.
     unsafe {
         assert_eq!(slice.as_slice(), bytes);
-        assert!(NveBufferSlice::EMPTY.as_slice().is_empty());
+        assert!(NvBufferSlice::EMPTY.as_slice().is_empty());
     }
 
-    let c = NveSizeConstraints::loose(320.0, 640.0);
+    let c = NvSizeConstraints::loose(320.0, 640.0);
     assert_eq!(c.min_w, 0.0);
     assert_eq!(c.max_w, 320.0);
-    assert_eq!(NveGestureDisposition::Claim as u8, 1);
-    assert_eq!(NveGestureDisposition::PassThrough as u8, 2);
-    assert_eq!(NveGestureDisposition::DeferToParent as u8, 3);
+    assert_eq!(NvGestureDisposition::Claim as u8, 1);
+    assert_eq!(NvGestureDisposition::PassThrough as u8, 2);
+    assert_eq!(NvGestureDisposition::DeferToParent as u8, 3);
 }

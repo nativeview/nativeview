@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 import 'top_layer_vectors.generated.dart';
@@ -10,7 +10,7 @@ const Key64 _schema = Key64(0x54181C0E, 0x9CA6E2D1);
 // Slots (generation 0): 1 root, 2 anchor button, 3 popover P, 4 modal M, 5 popover N nested in M,
 // 6 manual toast T, 7 scroll container (scrolled y = 50), 8 anchor inside the scroller.
 const int _p = 3, _m = 4, _n = 5, _t = 6;
-const int _ld = nveOverlayFlagLightDismiss, _modal = nveOverlayFlagModal, _coe = nveOverlayFlagCloseOnEscape;
+const int _ld = nvOverlayFlagLightDismiss, _modal = nvOverlayFlagModal, _coe = nvOverlayFlagCloseOnEscape;
 
 /// One overlay of a case: slot, flags, box, anchor slot.
 typedef _Ov = (int slot, int flags, double x, double y, double w, double h, int anchor);
@@ -56,7 +56,7 @@ SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
     words[b + 5] = flags;
     words[b + 6] = 0x8C2A170F;
     words[b + 7] = anchor;
-    if (states == null) tl[slot] = nveTopLayerStateHoisted;
+    if (states == null) tl[slot] = nvTopLayerStateHoisted;
   }
   return SceneReader(
     expectedSchema: _schema,
@@ -145,10 +145,10 @@ void runOverlaySlab(Check c) {
   c.eq(snap.pressOutcome(155, 155, _n).outcome, OverlayPress.inside, 'hit by tree');
 
   final hidden = _open([(_m, _modal, 0, 0, 1, 1, 0)],
-      states: Uint8List(9)..[_m] = nveTopLayerStateHoisted..[_p] = nveTopLayerStateHidden).overlays;
-  c.eq(hidden.topLayerState(_m), nveTopLayerStateHoisted, 'hoisted');
-  c.eq(hidden.topLayerState(_p), nveTopLayerStateHidden, 'hidden');
-  c.eq(hidden.topLayerState(2), nveTopLayerStateNone, 'none');
+      states: Uint8List(9)..[_m] = nvTopLayerStateHoisted..[_p] = nvTopLayerStateHidden).overlays;
+  c.eq(hidden.topLayerState(_m), nvTopLayerStateHoisted, 'hoisted');
+  c.eq(hidden.topLayerState(_p), nvTopLayerStateHidden, 'hidden');
+  c.eq(hidden.topLayerState(2), nvTopLayerStateNone, 'none');
   final e = c.throwsA<SceneException>(() => _open([_pop, (_p, 0, 0, 0, 1, 1, 0)]), 'duplicate overlay node');
   c.eq(e?.kind, SceneErrorKind.invalidOverlay, 'duplicate kind');
 }

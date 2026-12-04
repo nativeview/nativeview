@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-clipboard-android"
+rootProject.name = "nativeview-clipboard-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

@@ -1,9 +1,9 @@
 [package]
-name = "nve-hash"
+name = "nativeview-hash"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Zero-dependency no_std const-fn XXH64 and compile-time identity keys shared by every NVE crate and host."
+description = "Zero-dependency no_std const-fn XXH64 and compile-time identity keys shared by every NV crate and host."
 
 [dependencies]
 
@@ -15,7 +15,7 @@ name = "hash_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

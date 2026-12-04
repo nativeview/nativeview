@@ -1,24 +1,24 @@
-//! Unit & integration tests for `nve-engine`:
+//! Unit & integration tests for `nativeview-engine`:
 //! - `HotPatchMsg` protocol serialization, deserialization, error paths, and C ABI routing
 //! - `FrameProfiler` span recording, ring eviction, percentiles, and Chrome Trace JSON output
 //! - `SurfaceRunner` frame sequencing and error propagation
-//! - `NveApp` default implementations, `export_nve_app!` C ABI null-safety, and `NVE_IFACE_HOST`
+//! - `NvApp` default implementations, `export_nv_app!` C ABI null-safety, and `NV_IFACE_HOST`
 
 use std::ffi::c_void;
 
-use nve_abi::{
-    DecodeError, EventBatchBuf, FrameId, InterfaceId, NodeId, NveBufferSlice, NveComponentApi,
-    NveDevApi, NveEventBatch, NveGestureDisposition, NveHostApi, NveHostCallbacks,
-    NveIntrinsicSize, NveLayoutApi, NveMapEntry, NvePropsRef, NveSizeConstraints, NveSurfaceApi,
-    NveValue, SurfaceId, TimestampUs, ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV,
-    NVE_IFACE_HOST, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+use nativeview_abi::{
+    DecodeError, EventBatchBuf, FrameId, InterfaceId, NodeId, NvBufferSlice, NvComponentApi,
+    NvDevApi, NvEventBatch, NvGestureDisposition, NvHostApi, NvHostCallbacks,
+    NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi,
+    NvValue, SurfaceId, TimestampUs, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV,
+    NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
-use nve_engine::{
+use nativeview_engine::{
     hot_patch_template_key, BackendApplyStats, BackendError, FrameProfiler, FrameTiming,
-    HotPatchMsg, LayoutRect, NveApp, StoreBackend, StoreWireReplica, SurfaceRunner, Viewport,
+    HotPatchMsg, LayoutRect, NvApp, StoreBackend, StoreWireReplica, SurfaceRunner, Viewport,
     HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
 };
-use nve_store::{ChangeSet, NodeStore, RealizationOrder};
+use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 
 // ============================================================================
 // 1. Hot-reload protocol serialization / deserialization & patch routing
@@ -54,7 +54,7 @@ fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
         (
             HotPatchMsg::DylibReload {
                 generation: u64::MAX,
-                dylib_path: "/tmp/libnve_app.dylib".into(),
+                dylib_path: "/tmp/libnv_app.dylib".into(),
                 build_ms: 215,
             },
             2,
@@ -84,7 +84,7 @@ fn hot_patch_msg_rejects_json_and_malformed_frames() {
     bad_body.extend_from_slice(&[HOT_PATCH_VERSION, 3, 5, 0, 0, 0, b'h', b'i']);
     let invalid_payloads: [&[u8]; 6] = [
         b"",
-        b"NVE_HOT",
+        b"NV_HOT",
         &HOT_PATCH_WIRE_MAGIC,
         b"null",
         br#"{"type":"dev_status","message":"x","latency_ms":5}"#,
@@ -95,23 +95,23 @@ fn hot_patch_msg_rejects_json_and_malformed_frames() {
     }
 }
 
-// Local NveApp exported via `export_nve_app!` for testing patch routing and C ABI null safety.
+// Local NvApp exported via `export_nv_app!` for testing patch routing and C ABI null safety.
 struct RoutingTestApp {
     store: NodeStore,
     changes: ChangeSet,
-    encoder: nve_store::wire::WireEncoder,
+    encoder: nativeview_store::wire::WireEncoder,
     patches_received: Vec<HotPatchMsg>,
     state: Vec<u8>,
     frame_buf: Vec<u8>,
     emitted: EventBatchBuf,
 }
 
-impl NveApp for RoutingTestApp {
+impl NvApp for RoutingTestApp {
     fn create(surface_id: SurfaceId) -> Self {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         store.tx().commit_into(&mut changes);
-        let mut encoder = nve_store::wire::WireEncoder::default();
+        let mut encoder = nativeview_store::wire::WireEncoder::default();
         let mut frame_buf = Vec::new();
         encoder.encode(&store, &changes, &mut frame_buf);
         let mut emitted = EventBatchBuf::new();
@@ -140,7 +140,7 @@ impl NveApp for RoutingTestApp {
             .any(|ev| ev.is_custom() && ev.custom_name() == "onPing" && ev.custom_data() == b"ok")
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         props.get("count").and_then(|v| v.as_i64()).is_some()
     }
 
@@ -167,42 +167,42 @@ impl NveApp for RoutingTestApp {
     }
 }
 
-nve_engine::export_nve_app!(RoutingTestApp, symbol = nve_engine_test_get_interface);
+nativeview_engine::export_nv_app!(RoutingTestApp, symbol = nv_engine_test_get_interface);
 
 unsafe extern "C" {
-    fn nve_engine_test_get_interface(interface_id: InterfaceId) -> *const c_void;
+    fn nv_engine_test_get_interface(interface_id: InterfaceId) -> *const c_void;
 }
 
 #[test]
-fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
-    // SAFETY: Exercises the locally exported `export_nve_app!` C ABI tables, null-handle guards,
+fn export_nv_app_routes_hot_patches_handles_nulls_and_defaults() {
+    // SAFETY: Exercises the locally exported `export_nv_app!` C ABI tables, null-handle guards,
     // valid stack-backed FFI slices, and balanced create/destroy lifecycle.
     unsafe {
         // Unknown interface IDs return NULL.
-        assert!(nve_engine_test_get_interface(InterfaceId(0)).is_null());
-        assert!(nve_engine_test_get_interface(InterfaceId(999)).is_null());
+        assert!(nv_engine_test_get_interface(InterfaceId(0)).is_null());
+        assert!(nv_engine_test_get_interface(InterfaceId(999)).is_null());
 
-        let surface = *(nve_engine_test_get_interface(NVE_IFACE_SURFACE) as *const NveSurfaceApi);
-        let layout = *(nve_engine_test_get_interface(NVE_IFACE_LAYOUT) as *const NveLayoutApi);
+        let surface = *(nv_engine_test_get_interface(NV_IFACE_SURFACE) as *const NvSurfaceApi);
+        let layout = *(nv_engine_test_get_interface(NV_IFACE_LAYOUT) as *const NvLayoutApi);
         let component =
-            *(nve_engine_test_get_interface(NVE_IFACE_COMPONENT) as *const NveComponentApi);
-        let dev = *(nve_engine_test_get_interface(NVE_IFACE_DEV) as *const NveDevApi);
+            *(nv_engine_test_get_interface(NV_IFACE_COMPONENT) as *const NvComponentApi);
+        let dev = *(nv_engine_test_get_interface(NV_IFACE_DEV) as *const NvDevApi);
 
         // Null handle guards across every exported C ABI function must never dereference or panic.
         let null = std::ptr::null_mut();
         (surface.destroy)(null);
         assert_eq!((surface.render)(null, FrameId(1)).len, 0);
-        assert_eq!((surface.dispatch_events)(null, NveEventBatch::EMPTY), 0);
+        assert_eq!((surface.dispatch_events)(null, NvEventBatch::EMPTY), 0);
         assert_eq!(
-            (layout.measure)(null, NveSizeConstraints::loose(100.0, 200.0)),
-            NveIntrinsicSize::default()
+            (layout.measure)(null, NvSizeConstraints::loose(100.0, 200.0)),
+            NvIntrinsicSize::default()
         );
         assert_eq!((layout.hit_test)(null, 10.0, 20.0, 1), 2);
         assert_eq!((component.set_props)(null, std::ptr::null(), 0), 0);
         assert_eq!((component.drain_emitted_events)(null).event_count, 0);
-        assert_eq!((dev.apply_hot_patch)(null, NveBufferSlice::EMPTY), 0);
+        assert_eq!((dev.apply_hot_patch)(null, NvBufferSlice::EMPTY), 0);
         assert_eq!((dev.snapshot_state)(null).len, 0);
-        (dev.restore_state)(null, NveBufferSlice::EMPTY);
+        (dev.restore_state)(null, NvBufferSlice::EMPTY);
 
         let handle = (surface.create)(SurfaceId::new(7, 0));
         assert!(!handle.is_null());
@@ -216,7 +216,7 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
             "onPing",
             b"ok",
         );
-        let prop_entries = [NveMapEntry::new("count", NveValue::i64(99))];
+        let prop_entries = [NvMapEntry::new("count", NvValue::i64(99))];
         assert_eq!(
             (surface.dispatch_events)(handle, ev_buf.as_raw_batch()),
             1
@@ -228,10 +228,10 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
         let emitted = (component.drain_emitted_events)(handle);
         assert_eq!(emitted.event_count, 1);
 
-        // Default NveApp::measure handles finite and infinite constraints properly.
+        // Default NvApp::measure handles finite and infinite constraints properly.
         let finite_size = (layout.measure)(
             handle,
-            NveSizeConstraints {
+            NvSizeConstraints {
                 min_w: 50.0,
                 min_h: 30.0,
                 max_w: 300.0,
@@ -240,7 +240,7 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
         );
         assert_eq!(
             finite_size,
-            NveIntrinsicSize {
+            NvIntrinsicSize {
                 width: 300.0,
                 height: 500.0
             }
@@ -248,7 +248,7 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
 
         let inf_size = (layout.measure)(
             handle,
-            NveSizeConstraints {
+            NvSizeConstraints {
                 min_w: 64.0,
                 min_h: 48.0,
                 max_w: f32::INFINITY,
@@ -257,17 +257,17 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
         );
         assert_eq!(
             inf_size,
-            NveIntrinsicSize {
+            NvIntrinsicSize {
                 width: 64.0,
                 height: 48.0
             }
         );
         assert_eq!(
-            NveGestureDisposition::from_u8((layout.hit_test)(handle, 0.0, 0.0, 1)),
-            NveGestureDisposition::PassThrough
+            NvGestureDisposition::from_u8((layout.hit_test)(handle, 0.0, 0.0, 1)),
+            NvGestureDisposition::PassThrough
         );
 
-        // Valid TemplatePatch NVE_HOT_PATCH v2 frame routes cleanly -> returns 1.
+        // Valid TemplatePatch NV_HOT_PATCH v2 frame routes cleanly -> returns 1.
         let valid_patch = HotPatchMsg::TemplatePatch {
             generation: 1,
             template_key: hot_patch_template_key("root.rs", 0),
@@ -280,7 +280,7 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
         .to_bytes()
         .unwrap();
         assert_eq!(
-            (dev.apply_hot_patch)(handle, NveBufferSlice::from_slice(&valid_patch)),
+            (dev.apply_hot_patch)(handle, NvBufferSlice::from_slice(&valid_patch)),
             1
         );
 
@@ -292,7 +292,7 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
         .to_bytes()
         .unwrap();
         assert_eq!(
-            (dev.apply_hot_patch)(handle, NveBufferSlice::from_slice(&status_patch)),
+            (dev.apply_hot_patch)(handle, NvBufferSlice::from_slice(&status_patch)),
             0
         );
 
@@ -304,14 +304,14 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
             &valid_patch[..valid_patch.len() - 1],
         ] {
             assert_eq!(
-                (dev.apply_hot_patch)(handle, NveBufferSlice::from_slice(bad)),
+                (dev.apply_hot_patch)(handle, NvBufferSlice::from_slice(bad)),
                 0
             );
         }
 
         // State snapshot & restore roundtrip.
         let new_state = b"saved-v2";
-        (dev.restore_state)(handle, NveBufferSlice::from_slice(new_state));
+        (dev.restore_state)(handle, NvBufferSlice::from_slice(new_state));
         let snapped = (dev.snapshot_state)(handle).as_slice().to_vec();
         assert_eq!(snapped, new_state);
 
@@ -407,7 +407,7 @@ fn profiler_chrome_trace_json_emits_valid_spans_and_monotonic_timestamps() {
     for (idx, (name, tid, dur)) in expected_stages.iter().enumerate() {
         let ev = &arr[idx];
         assert_eq!(ev["name"].as_str(), Some(*name));
-        assert_eq!(ev["cat"].as_str(), Some("nve.frame"));
+        assert_eq!(ev["cat"].as_str(), Some("nv.frame"));
         assert_eq!(ev["ph"].as_str(), Some("X"));
         assert_eq!(ev["pid"].as_u64(), Some(1));
         assert_eq!(ev["tid"].as_u64(), Some(*tid));
@@ -506,8 +506,8 @@ fn surface_runner_sequences_frames_records_profiler_and_propagates_errors() {
     assert!(matches!(err, BackendError::Decode(DecodeError::Truncated)));
     assert_eq!(runner.profiler().frames().len(), 1);
 
-    // StoreWireReplica roundtrip over NVE2 bytes
-    let mut enc = nve_store::wire::WireEncoder::default();
+    // StoreWireReplica roundtrip over NV02 bytes
+    let mut enc = nativeview_store::wire::WireEncoder::default();
     let mut wire = Vec::new();
     enc.encode(&store, &changes, &mut wire);
     let mut replica = StoreWireReplica::new(
@@ -517,12 +517,12 @@ fn surface_runner_sequences_frames_records_profiler_and_propagates_errors() {
         },
         RealizationOrder::new(),
     );
-    let stats = replica.submit_nve2_frame(&wire).expect("nve2 ok");
+    let stats = replica.submit_nv02_frame(&wire).expect("nv02 ok");
     assert_eq!(stats.mutation_count, 3);
 }
 
 // ============================================================================
-// 3. Modular NVE_IFACE_HOST = 5 (`bind_host`, `dispatch_host_events`)
+// 3. Modular NV_IFACE_HOST = 5 (`bind_host`, `dispatch_host_events`)
 // ============================================================================
 
 struct HostCapableApp {
@@ -531,7 +531,7 @@ struct HostCapableApp {
     state_buf: Vec<u8>,
 }
 
-impl NveApp for HostCapableApp {
+impl NvApp for HostCapableApp {
     fn create(_surface_id: SurfaceId) -> Self {
         Self {
             bound_host_ctx: 0,
@@ -549,7 +549,7 @@ impl NveApp for HostCapableApp {
         false
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.bound_host_ctx = callbacks.map_or(0, |cb| cb.host_ctx as usize);
     }
 
@@ -563,25 +563,25 @@ impl NveApp for HostCapableApp {
     }
 }
 
-nve_engine::export_nve_app!(HostCapableApp, symbol = nve_engine_host_test_get_interface);
+nativeview_engine::export_nv_app!(HostCapableApp, symbol = nv_engine_host_test_get_interface);
 
 unsafe extern "C" {
-    fn nve_engine_host_test_get_interface(interface_id: InterfaceId) -> *const c_void;
+    fn nv_engine_host_test_get_interface(interface_id: InterfaceId) -> *const c_void;
 }
 
 #[test]
-fn export_nve_app_host_interface_bind_unbind_and_dispatch() {
-    // SAFETY: Exercises locally exported `export_nve_app!` surface and host C ABI tables with valid stack data and balanced lifecycle.
+fn export_nv_app_host_interface_bind_unbind_and_dispatch() {
+    // SAFETY: Exercises locally exported `export_nv_app!` surface and host C ABI tables with valid stack data and balanced lifecycle.
     unsafe {
-        let surface = *(nve_engine_host_test_get_interface(NVE_IFACE_SURFACE)
-            as *const NveSurfaceApi);
+        let surface = *(nv_engine_host_test_get_interface(NV_IFACE_SURFACE)
+            as *const NvSurfaceApi);
         let host =
-            *(nve_engine_host_test_get_interface(NVE_IFACE_HOST) as *const NveHostApi);
+            *(nv_engine_host_test_get_interface(NV_IFACE_HOST) as *const NvHostApi);
 
         let handle = (surface.create)(SurfaceId::ROOT);
         assert!(!handle.is_null());
 
-        let cb = NveHostCallbacks {
+        let cb = NvHostCallbacks {
             host_ctx: 0x1234usize as *mut c_void,
             invoke: None,
             channel_publish: None,
@@ -592,11 +592,11 @@ fn export_nve_app_host_interface_bind_unbind_and_dispatch() {
         payload[..4].copy_from_slice(&2u32.to_le_bytes());
 
         assert_eq!(
-            (host.dispatch_host_events)(handle, NveBufferSlice::from_slice(&payload)),
+            (host.dispatch_host_events)(handle, NvBufferSlice::from_slice(&payload)),
             1
         );
         assert_eq!(
-            (host.dispatch_host_events)(handle, NveBufferSlice::from_slice(b"bad")),
+            (host.dispatch_host_events)(handle, NvBufferSlice::from_slice(b"bad")),
             0
         );
         let rendered = (surface.render)(handle, FrameId(1)).as_slice().to_vec();

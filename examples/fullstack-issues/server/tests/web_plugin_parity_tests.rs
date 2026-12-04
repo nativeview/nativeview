@@ -1,18 +1,18 @@
 //! The issues SSR server and the browser shell's issues session register ONE shared plugin set
-//! (`nve_example_issues_client::register_web_systems`), so Frame-0 tags never diverge.
+//! (`nativeview_example_issues_client::register_web_systems`), so Frame-0 tags never diverge.
 
-use nve_abi::{NodeId, SurfaceId};
-use nve_backend_web::{WebBackend, WebTableRegistry};
-use nve_canvas::Canvas;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_engine::Viewport;
-use nve_example_issues_server::ssr::issues_web_backend;
-use nve_store::{ChangeSet, NodeStore, NveTable, TableSlot};
-use nve_web_html::{
+use nativeview_abi::{NodeId, SurfaceId};
+use nativeview_backend_web::{WebBackend, WebTableRegistry};
+use nativeview_canvas::Canvas;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_engine::Viewport;
+use nativeview_example_issues_server::ssr::issues_web_backend;
+use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
+use nativeview_web_html::{
     DataAttrList, HtmlDataAttrs, HtmlForm, HtmlSemantics, SemanticElement, WebHtml,
 };
-use nve_web_shell::WebAppSession;
+use nativeview_web_shell::WebAppSession;
 
 fn empty() -> Element {
     rsx! {}
@@ -26,8 +26,8 @@ fn slots(registry: &WebTableRegistry) -> Vec<TableSlot> {
 
 /// One node per web table kind the issues tree can carry, plus a canvas node.
 fn probe_store() -> (NodeStore, Vec<NodeId>) {
-    nve_tables::tables::register_core_tables();
-    nve_web_html::register_web_html_tables();
+    nativeview_tables::tables::register_core_tables();
+    nativeview_web_html::register_web_html_tables();
     let mut store = NodeStore::new();
     let mut nodes = Vec::new();
     {
@@ -75,7 +75,7 @@ fn issues_server_and_browser_session_register_identical_plugins_and_resolve_iden
     let session = WebAppSession::new(
         SurfaceId::ROOT,
         DioxusSurface::new(SurfaceId::ROOT, empty),
-        nve_web_shell::register_issues_web_systems,
+        nativeview_web_shell::register_issues_web_systems,
         WebBackend::new(),
         Viewport::default(),
     );

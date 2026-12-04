@@ -3,8 +3,8 @@
 use crate::id::{EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 
 use super::{
-    EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NveEvent, ScrollEvent,
-    NVE_TABLE_CUSTOM, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
+    EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NvEvent, ScrollEvent,
+    NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 
 /// Capture-owner normalized `(norm_x, norm_y)` of point `(x, y)` inside the box
@@ -57,7 +57,7 @@ impl EventBatchBuf {
         y: f32,
     ) {
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -78,7 +78,7 @@ impl EventBatchBuf {
         y: f32,
     ) {
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -103,7 +103,7 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -117,7 +117,7 @@ impl EventBatchBuf {
     #[inline]
     pub fn push_blur(&mut self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) {
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -143,13 +143,13 @@ impl EventBatchBuf {
         let mut payload = [0u32; 6];
         payload[0] = key_code;
         let base_flags = flags.without_internal_framing();
-        if NveEvent::pack_inline_key(&mut payload, key) {
+        if NvEvent::pack_inline_key(&mut payload, key) {
             let mut f = base_flags.union(EventFlags::INLINE_KEY_UTF8);
             if !code.is_empty() {
                 f |= EventFlags::UTF8_BYTES;
             }
             let _ = self.try_push_sealed(
-                NveEvent::new(NVE_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
+                NvEvent::new(NV_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
                     .with_flags(f)
                     .with_payload(payload),
                 code.as_bytes(),
@@ -166,7 +166,7 @@ impl EventBatchBuf {
             };
             payload[1] = klen;
             self.events.push(
-                NveEvent::new(NVE_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
+                NvEvent::new(NV_TABLE_INTERACTION, surface, node, timestamp, event.event_id())
                     .with_flags(
                         base_flags
                             .union(EventFlags::KEY_SPLIT_BYTES)
@@ -261,7 +261,7 @@ impl EventBatchBuf {
     ) {
         let packed = u32::from(buttons) | (u32::from(pointer_type) << 16);
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -309,7 +309,7 @@ impl EventBatchBuf {
         };
         let packed = u32::from(buttons) | (u32::from(pointer_type) << 16);
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -365,7 +365,7 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NVE_TABLE_INTERACTION,
+            NV_TABLE_INTERACTION,
             surface,
             node,
             timestamp,
@@ -389,7 +389,7 @@ impl EventBatchBuf {
         content_height: f32,
     ) {
         self.push_event(
-            NVE_TABLE_SCROLL,
+            NV_TABLE_SCROLL,
             surface,
             node,
             timestamp,
@@ -420,7 +420,7 @@ impl EventBatchBuf {
         height: f32,
     ) {
         self.push_event(
-            NVE_TABLE_LAYOUT,
+            NV_TABLE_LAYOUT,
             surface,
             node,
             timestamp,
@@ -468,7 +468,7 @@ impl EventBatchBuf {
             .map_err(|_| EventValidationError::BytesLengthOverflow)?;
         let bytes = self.try_append_pair(name.as_bytes(), data)?;
         self.events.push(
-            NveEvent::new(NVE_TABLE_CUSTOM, surface, node, timestamp, EventId(0))
+            NvEvent::new(NV_TABLE_CUSTOM, surface, node, timestamp, EventId(0))
                 .with_flags(flags.without_internal_framing().union(EventFlags::CUSTOM_NAMED))
                 .with_payload([nlen, 0, 0, 0, 0, 0])
                 .with_bytes(bytes),

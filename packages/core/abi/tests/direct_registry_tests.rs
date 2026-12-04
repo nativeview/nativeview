@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use nve_abi::id::{InterfaceId, SurfaceId};
-use nve_abi::sink::{
-    DirectHostRegistry, DirectOpsHeader, NveDirectSurfaceTeardownFn, NveModStatus, OwnedHostOps,
-    SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+use nativeview_abi::id::{InterfaceId, SurfaceId};
+use nativeview_abi::sink::{
+    DirectHostRegistry, DirectOpsHeader, NvDirectSurfaceTeardownFn, NvModStatus, OwnedHostOps,
+    SurfaceToken, NV_DIRECT_ABI_VERSION, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
 
 #[repr(C)]
@@ -36,7 +36,7 @@ fn owned_host_ops_drop_keeps_active_lease_alive_in_safe_rust() {
     let hash = 0x1122_3344_5566_7788;
     let ops = TestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<TestOps>() as u32,
             interface_id: iid,
             reserved: 0,
@@ -48,7 +48,7 @@ fn owned_host_ops_drop_keeps_active_lease_alive_in_safe_rust() {
     // SAFETY: `TestOps` starts with `DirectOpsHeader` and `drop_flag` frees `ctx` once.
     let owned = unsafe { OwnedHostOps::new(ops, iid, hash, ctx, drop_flag) };
     let reg = DirectHostRegistry::new();
-    assert_eq!(reg.register_owned(&owned), NveModStatus::Ok);
+    assert_eq!(reg.register_owned(&owned), NvModStatus::Ok);
     let lease = reg.acquire::<TestOps>(iid, hash).expect("lease");
     let ka_ctx = reg
         .acquire_keep_alive_for_host_ctx(ctx)
@@ -79,7 +79,7 @@ fn foreign_unregister_and_wait_quiesces_active_lease() {
     let hash = 0x9988_7766_5544_3322;
     let ops = Box::new(TestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<TestOps>() as u32,
             interface_id: iid,
             reserved: 0,
@@ -92,7 +92,7 @@ fn foreign_unregister_and_wait_quiesces_active_lease() {
     assert_eq!(
         // SAFETY: `ops` stays alive until `unregister_and_wait` returns below.
         unsafe { reg.register(iid, hash, ops_ptr, size_of::<TestOps>()) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     let lease = reg.acquire::<TestOps>(iid, hash).expect("foreign lease");
     let done = Arc::new(AtomicUsize::new(0));
@@ -120,7 +120,7 @@ fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
     let hash = 0xCAFE_BABE_1234_5678;
     let ops1 = Box::new(TestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<TestOps>() as u32,
             interface_id: iid,
             reserved: 0,
@@ -131,7 +131,7 @@ fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
     });
     let ops2 = Box::new(TestOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<TestOps>() as u32,
             interface_id: iid,
             reserved: 0,
@@ -145,7 +145,7 @@ fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
     assert_eq!(
         // SAFETY: `ops1` outlives registration below.
         unsafe { reg.register(iid, hash, ptr1, size_of::<TestOps>()) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     let lease = reg.acquire::<TestOps>(iid, hash).expect("active lease on ops1");
     // Attempting to overwrite a foreign entry while a lease is active must be rejected
@@ -153,7 +153,7 @@ fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
     assert_eq!(
         // SAFETY: `ops2` is a valid `TestOps` struct.
         unsafe { reg.register(iid, hash, ptr2, size_of::<TestOps>()) },
-        NveModStatus::InvalidArg
+        NvModStatus::InvalidArg
     );
     assert_eq!(lease.ops().tag, 101);
     drop(lease);
@@ -161,7 +161,7 @@ fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
     assert_eq!(
         // SAFETY: `ops2` stays alive until `unregister_and_wait` below.
         unsafe { reg.register(iid, hash, ptr2, size_of::<TestOps>()) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     let lease2 = reg.acquire::<TestOps>(iid, hash).expect("lease on ops2");
     assert_eq!(lease2.ops().tag, 202);
@@ -179,7 +179,7 @@ fn foreign_unregister_and_wait_stress_zero_lost_wakeup() {
     for iter in 0..200u32 {
         let ops = Box::new(TestOps {
             header: DirectOpsHeader {
-                abi_version: NVE_DIRECT_ABI_VERSION,
+                abi_version: NV_DIRECT_ABI_VERSION,
                 struct_size: size_of::<TestOps>() as u32,
                 interface_id: iid,
                 reserved: 0,
@@ -192,7 +192,7 @@ fn foreign_unregister_and_wait_stress_zero_lost_wakeup() {
         assert_eq!(
             // SAFETY: `ops` stays alive until `unregister_and_wait` completes below.
             unsafe { reg.register(iid, hash, ops_ptr, size_of::<TestOps>()) },
-            NveModStatus::Ok
+            NvModStatus::Ok
         );
         let lease = reg.acquire::<TestOps>(iid, hash).expect("lease");
         let reg_c = Arc::clone(&reg);
@@ -246,7 +246,7 @@ fn replacing_owned_ops_drops_previous_backend_outside_registry_write_lock() {
         OwnedHostOps::new(
             TestOps {
                 header: DirectOpsHeader {
-                    abi_version: NVE_DIRECT_ABI_VERSION,
+                    abi_version: NV_DIRECT_ABI_VERSION,
                     struct_size: size_of::<TestOps>() as u32,
                     interface_id: iid,
                     reserved: 0,
@@ -261,7 +261,7 @@ fn replacing_owned_ops_drops_previous_backend_outside_registry_write_lock() {
             drop_reentrant,
         )
     };
-    assert_eq!(reg.register_owned(&ops1), NveModStatus::Ok);
+    assert_eq!(reg.register_owned(&ops1), NvModStatus::Ok);
     // Drop caller's handle so the registry entry holds the sole `Arc<OwnedOpsPin>` for `ops1`.
     drop(ops1);
     // Re-registering must replace `ops1` and drop it AFTER releasing the registry write lock.
@@ -271,7 +271,7 @@ fn replacing_owned_ops_drops_previous_backend_outside_registry_write_lock() {
         OwnedHostOps::new(
             TestOps {
                 header: DirectOpsHeader {
-                    abi_version: NVE_DIRECT_ABI_VERSION,
+                    abi_version: NV_DIRECT_ABI_VERSION,
                     struct_size: size_of::<TestOps>() as u32,
                     interface_id: iid,
                     reserved: 0,
@@ -286,7 +286,7 @@ fn replacing_owned_ops_drops_previous_backend_outside_registry_write_lock() {
             drop_noop,
         )
     };
-    assert_eq!(reg.register_owned(&ops2), NveModStatus::Ok);
+    assert_eq!(reg.register_owned(&ops2), NvModStatus::Ok);
     assert!(
         saw_new.load(Ordering::Acquire),
         "replaced entry drop must run outside write lock and observe the replacement"
@@ -299,7 +299,7 @@ fn owned_host_ops_dispatches_surface_teardown_with_ops_host_ctx_when_distinct_fr
     struct ScopedForeignOps {
         header: DirectOpsHeader,
         host_ctx: *mut c_void,
-        on_surface_teardown: Option<NveDirectSurfaceTeardownFn>,
+        on_surface_teardown: Option<NvDirectSurfaceTeardownFn>,
     }
     // SAFETY: Test ops table with atomic state pointers.
     unsafe impl Send for ScopedForeignOps {}
@@ -337,10 +337,10 @@ fn owned_host_ops_dispatches_surface_teardown_with_ops_host_ctx_when_distinct_fr
 
     let ops = ScopedForeignOps {
         header: DirectOpsHeader {
-            abi_version: NVE_DIRECT_ABI_VERSION,
+            abi_version: NV_DIRECT_ABI_VERSION,
             struct_size: size_of::<ScopedForeignOps>() as u32,
             interface_id: iid,
-            reserved: NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+            reserved: NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
             schema_hash: hash,
         },
         host_ctx: core_ptr,
@@ -359,7 +359,7 @@ fn owned_host_ops_dispatches_surface_teardown_with_ops_host_ctx_when_distinct_fr
     );
 
     let reg = DirectHostRegistry::new();
-    assert_eq!(reg.register_owned(&owned), NveModStatus::Ok);
+    assert_eq!(reg.register_owned(&owned), NvModStatus::Ok);
     assert!(
         reg.acquire_keep_alive_for_host_ctx(core_ptr).is_some(),
         "keep-alive lookup must match ops.host_ctx"

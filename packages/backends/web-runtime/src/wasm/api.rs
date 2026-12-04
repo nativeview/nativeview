@@ -6,9 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
-use nve_engine::Viewport;
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::Viewport;
 use wasm_bindgen::prelude::*;
 
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
@@ -25,13 +25,13 @@ use crate::wasm_snapshot::{
 use crate::wasm_wake::{browser_viewport, install_resize_listener, PumpNext, WebAsyncWakeGuard, WindowResizeListener};
 
 #[cfg(any(feature = "dev", feature = "multi-window"))]
-#[wasm_bindgen(inline_js = "export function nve_extract_binary_message(data) {
+#[wasm_bindgen(inline_js = "export function nv_extract_binary_message(data) {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   return new Uint8Array(0);
 }")]
 extern "C" {
-    pub(crate) fn nve_extract_binary_message(data: &JsValue) -> Vec<u8>;
+    pub(crate) fn nv_extract_binary_message(data: &JsValue) -> Vec<u8>;
 }
 
 pub(crate) struct ActiveShell {
@@ -99,7 +99,7 @@ pub(crate) fn pump_surface_async_work(
                 PumpNext::from_hit_cap(outcome.hit_cap)
             }
             Err(err) => {
-                web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web] {err}")));
+                web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
                 PumpNext::Done
             }
         },
@@ -219,7 +219,7 @@ pub(crate) fn remove_active_shell_if_generation(
 pub fn set_hud_status(state: &str, text: &str) {
     if let Some(el) = web_sys::window()
         .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id("nve-status"))
+        .and_then(|d| d.get_element_by_id("nv-status"))
     {
         el.set_text_content(Some(text));
         let _ = el.set_attribute("data-state", state);
@@ -294,7 +294,7 @@ where
     };
     let enable_persistence =
         !is_ssr_demo && !is_sync_session && (surface_id == DEFAULT_SURFACE_ID || embedded_key.is_some());
-    let has_restored_dom = container.get_attribute("data-nve-restored").as_deref() == Some("1");
+    let has_restored_dom = container.get_attribute("data-nv-restored").as_deref() == Some("1");
 
     let deferred_vp = Viewport {
         width: 0.0,
@@ -409,7 +409,7 @@ where
             t.schedule_debounced();
         }
     }
-    let _ = container.set_attribute("data-nve-live", "1");
+    let _ = container.set_attribute("data-nv-live", "1");
 
     let (guards, on_teardown) = if let Some(attach) = hooks.on_attach_guards.take() {
         attach(
@@ -433,7 +433,7 @@ where
             && let Ok(mut guard) = session_for_resize.try_borrow_mut()
             && let Err(err) = guard.resize_viewport(next_vp)
         {
-            web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web] {err}")));
+            web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
         }
     });
 

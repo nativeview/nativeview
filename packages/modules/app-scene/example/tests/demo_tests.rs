@@ -1,4 +1,4 @@
-//! Comprehensive multi-surface integration tests for `nve-example-app-scene-demo`:
+//! Comprehensive multi-surface integration tests for `nativeview-example-app-scene-demo`:
 //! - `MemoryAppScene` + `MemoryDesktopMenu`: multi-DPI tray icon, left-click flyout toggle,
 //!   right-click native menu (`MENU_ITEM_OPEN_FLYOUT` opens without toggling closed, Settings…,
 //!   Cycle Presence, Quit), `DisplaysChanged` & `PresenceChanged` live updates, badge/sheet/PiP.
@@ -9,7 +9,7 @@
 //!   `"settings"` is mounted.
 //! - `MonitorMetrics::reset_user_settings` preserving runtime metadata.
 //! - Tray-unavailable fallback (`!has_system_tray` and `TrayAvailabilityChanged(false)`) + recovery.
-//! - `nve.toml` parity against real platform manifests (`ios/Info.plist`, `[app.shell].android`,
+//! - `nativeview.toml` parity against real platform manifests (`ios/Info.plist`, `[app.shell].android`,
 //!   and `web/popup.html` MV3 CSP compliance).
 
 #![cfg(not(target_arch = "wasm32"))]
@@ -18,43 +18,43 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{FrameId, NveMapEntry, NvePropsRef, NveStrSlice, NveValue, SurfaceId, SurfaceToken};
-use nve_app_scene::{
+use nativeview_abi::{FrameId, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, SurfaceToken};
+use nativeview_app_scene::{
     box_app_scene_backend_host_ops, emit_app_scene_displays_changed,
     emit_app_scene_presence_changed, emit_app_scene_surface_lifecycle, AppPresence,
     AppSceneBackend, AppSceneCapabilities, AppSceneCommand, DisplayInfo, FlyoutChrome,
     HostAppScene, MemoryAppScene, SurfaceLifecycleKind, SurfaceRole,
 };
-use nve_desktop_menu::{
+use nativeview_desktop_menu::{
     box_desktop_menu_backend_host_ops, emit_desktop_menu_menu_action,
     emit_desktop_menu_tray_activated, emit_desktop_menu_tray_availability_changed, BarEdge,
     DesktopMenuBackend, DesktopMenuCapabilities, MemoryDesktopMenu, MenuEventSource,
     TrayAnchorRect, TrayTrigger,
 };
-use nve_dioxus::{DioxusMultiSurfaceApp, DioxusMultiSurfaceNveApp};
-use nve_engine::{NveApp, WakeBridge};
-use nve_runtime::direct::{
-    next_global_reload_gen, nve_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
+use nativeview_dioxus::{DioxusMultiSurfaceApp, DioxusMultiSurfaceNvApp};
+use nativeview_engine::{NvApp, WakeBridge};
+use nv_runtime::direct::{
+    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
 };
 
-use nve_app_scene_demo::{
+use nativeview_app_scene_demo::{
     pip_window_spec, sheet_modal_spec, AppSceneDemoApp, MonitorMetrics, MENU_ITEM_CYCLE_PRESENCE,
     MENU_ITEM_OPEN_FLYOUT, MENU_ITEM_QUIT, MENU_ITEM_SETTINGS, MONITOR_STATE, TRAY_ID,
 };
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-fn set_surface_key(app: &mut DioxusMultiSurfaceNveApp<AppSceneDemoApp>, key: &str) {
-    let entries = [NveMapEntry {
-        key: NveStrSlice::from_str("surface_key"),
-        value: NveValue::from_str(key),
+fn set_surface_key(app: &mut DioxusMultiSurfaceNvApp<AppSceneDemoApp>, key: &str) {
+    let entries = [NvMapEntry {
+        key: NvStrSlice::from_str("surface_key"),
+        value: NvValue::from_str(key),
     }];
     // SAFETY: `entries` is valid for the synchronous `set_props` call.
-    let _ = app.set_props(unsafe { NvePropsRef::from_slice(&entries) });
+    let _ = app.set_props(unsafe { NvPropsRef::from_slice(&entries) });
 }
 
 fn drain_surface(
-    app: &mut DioxusMultiSurfaceNveApp<AppSceneDemoApp>,
+    app: &mut DioxusMultiSurfaceNvApp<AppSceneDemoApp>,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
 ) {
@@ -101,7 +101,7 @@ fn default_surface_key_is_popover_and_controller_falls_back_without_desktop_menu
         SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
         Arc::new(WakeBridge::new()),
     );
-    let mut ctrl = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(binding.env()));
     let frame = ctrl.render(FrameId(1));
@@ -125,7 +125,7 @@ fn default_surface_key_is_popover_and_controller_falls_back_without_desktop_menu
 fn memory_app_scene_and_desktop_menu_full_lifecycle() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     MONITOR_STATE.set(MonitorMetrics::default());
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let _ = emit_desktop_menu_tray_availability_changed(sink, SurfaceToken::NULL, true);
 
     let menu = Arc::new(MemoryDesktopMenu::new());
@@ -140,7 +140,7 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
         Arc::new(WakeBridge::new()),
     );
     let mut scratch = DirectDrainScratch::default();
-    let mut ctrl = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -285,10 +285,10 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
     let pip_id = scene
         .open_surface(pip_window_spec())
         .expect("pip opens");
-    let mut sheet_app = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(sheet_id);
+    let mut sheet_app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(sheet_id);
     set_surface_key(&mut sheet_app, "sheet");
     assert!(!sheet_app.render(FrameId(1)).is_empty());
-    let mut pip_app = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(pip_id);
+    let mut pip_app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(pip_id);
     set_surface_key(&mut pip_app, "pip");
     assert!(!pip_app.render(FrameId(1)).is_empty());
 
@@ -327,7 +327,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
         ..MonitorMetrics::default()
     });
 
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let menu = Arc::new(MemoryDesktopMenu::new());
     let scene = Arc::new(MemoryAppScene::new());
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&menu) as _);
@@ -340,13 +340,13 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
         Arc::new(WakeBridge::new()),
     );
     let mut ctrl_scratch = DirectDrainScratch::default();
-    let mut ctrl = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
 
     let settings_sid = scene
-        .open_surface(nve_app_scene_demo::settings_window_spec())
+        .open_surface(nativeview_app_scene_demo::settings_window_spec())
         .expect("settings opens");
     let pip_sid = scene.open_surface(pip_window_spec()).expect("pip opens");
 
@@ -355,7 +355,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
         Arc::new(WakeBridge::new()),
     );
     let mut settings_scratch = DirectDrainScratch::default();
-    let mut settings_app = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(settings_sid);
+    let mut settings_app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(settings_sid);
     set_surface_key(&mut settings_app, "settings");
     settings_app.bind_direct_host(Some(settings_binding.env()));
     let _ = settings_app.render(FrameId(1));
@@ -506,7 +506,7 @@ fn reset_user_settings_preserves_runtime_metadata() {
 fn tray_unavailable_fallback_and_recovery() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     MONITOR_STATE.set(MonitorMetrics::default());
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let _ = emit_desktop_menu_tray_availability_changed(sink, SurfaceToken::NULL, true);
 
     // Case A: `!has_system_tray` at boot -> opens `"popover"` as Primary immediately.
@@ -524,7 +524,7 @@ fn tray_unavailable_fallback_and_recovery() {
         SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
         Arc::new(WakeBridge::new()),
     );
-    let mut ctrl = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -554,7 +554,7 @@ fn tray_unavailable_fallback_and_recovery() {
         Arc::new(WakeBridge::new()),
     );
     let mut scratch = DirectDrainScratch::default();
-    let mut ctrl2 = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl2 = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl2, "controller");
     ctrl2.bind_direct_host(Some(binding2.env()));
     let _ = ctrl2.render(FrameId(1));
@@ -589,7 +589,7 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     MONITOR_STATE.set(MonitorMetrics::default());
 
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let menu = Arc::new(MemoryDesktopMenu::new());
     let scene = HostAppScene::new(sink);
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&menu) as _);
@@ -612,7 +612,7 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
         Arc::clone(&pop_wake),
     );
 
-    let mut ctrl = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -622,13 +622,13 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
         service_id: u32,
         method_id: u32,
         _req_id: u64,
-        _payload: nve_abi::NveBufferSlice,
+        _payload: nativeview_abi::NvBufferSlice,
         _out_buf: *mut u8,
         _out_cap: usize,
         out_len: *mut usize,
     ) -> i32 {
-        if service_id == nve_abi::SERVICE_WINDOW
-            && method_id == nve_abi::METHOD_WINDOW_REQUEST_FRAME
+        if service_id == nativeview_abi::SERVICE_WINDOW
+            && method_id == nativeview_abi::METHOD_WINDOW_REQUEST_FRAME
         {
             // SAFETY: `host_ctx` points to `Arc<AtomicUsize>` kept alive until `bind_host(None)`.
             let counter = unsafe { &*(host_ctx as *const AtomicUsize) };
@@ -642,9 +642,9 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
         -2
     }
 
-    let mut popover = DioxusMultiSurfaceNveApp::<AppSceneDemoApp>::create(SurfaceId::new(2, 0));
+    let mut popover = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::new(2, 0));
     set_surface_key(&mut popover, "popover");
-    popover.bind_host(Some(nve_abi::NveHostCallbacks {
+    popover.bind_host(Some(nativeview_abi::NvHostCallbacks {
         host_ctx: Arc::as_ptr(&pop_wakes).cast_mut().cast(),
         invoke: Some(count_frame_wake),
         channel_publish: None,
@@ -679,18 +679,18 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
 }
 
 #[test]
-fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
+fn nv_toml_matches_real_platform_manifests_and_mv3_csp() {
     let example_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let raw = std::fs::read_to_string(example_dir.join("nve.toml"))
-        .expect("demo nve.toml must exist");
-    let doc: toml::Value = toml::from_str(&raw).expect("demo nve.toml must parse as TOML");
+    let raw = std::fs::read_to_string(example_dir.join("nativeview.toml"))
+        .expect("demo nativeview.toml must exist");
+    let doc: toml::Value = toml::from_str(&raw).expect("demo nativeview.toml must parse as TOML");
     let app = doc
         .get("app")
         .and_then(toml::Value::as_table)
-        .expect("demo nve.toml must define [app]");
-    assert_eq!(app.get("name").and_then(toml::Value::as_str), Some("NVE App Scene Demo"));
-    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("dev.nve.appscene.demo"));
-    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NveAppSceneDemo"));
+        .expect("demo nativeview.toml must define [app]");
+    assert_eq!(app.get("name").and_then(toml::Value::as_str), Some("NV App Scene Demo"));
+    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("io.github.nativeview.appscene.demo"));
+    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NvAppSceneDemo"));
     assert_eq!(app.get("presence").and_then(toml::Value::as_str), Some("adaptive"));
     assert_eq!(app.get("multi_scene").and_then(toml::Value::as_bool), Some(true));
     assert_eq!(app.get("pip").and_then(toml::Value::as_bool), Some(true));
@@ -699,8 +699,8 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
         .get("web")
         .and_then(|v| v.get("extension"))
         .and_then(toml::Value::as_table)
-        .expect("demo nve.toml must define [web.extension]");
-    assert_eq!(ext.get("name").and_then(toml::Value::as_str), Some("NVE App Scene Demo"));
+        .expect("demo nativeview.toml must define [web.extension]");
+    assert_eq!(ext.get("name").and_then(toml::Value::as_str), Some("NV App Scene Demo"));
     assert_eq!(ext.get("popup").and_then(toml::Value::as_str), Some("popup.html"));
     assert_eq!(ext.get("service_worker").and_then(toml::Value::as_str), Some("background.js"));
     assert_eq!(
@@ -710,7 +710,7 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
         Some(vec!["popup.js"])
     );
 
-    // Android target defaults to Jetpack Compose shell (`nve build -t android` emits
+    // Android target defaults to Jetpack Compose shell (`nv build -t android` emits
     // resizeableActivity + supportsPictureInPicture from `[app].multi_scene` and `[app].pip`).
     assert_eq!(
         app.get("shell")

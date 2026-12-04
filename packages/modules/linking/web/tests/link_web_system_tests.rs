@@ -1,18 +1,18 @@
-//! Web DOM & SSR tests for [`LinkWebSystem`] (`nve-linking-web`), covering `<a>` tag resolution,
+//! Web DOM & SSR tests for [`LinkWebSystem`] (`nativeview-linking-web`), covering `<a>` tag resolution,
 //! sanitized `href`, `target` / `rel` (including automatic `noopener noreferrer` on `_blank`),
 //! `effective_tab_index` interaction, inline rich paragraphs, and dirty-word-gated DOM sync.
 
 use std::hint::black_box;
 
-use nve_backend_web::{SsrDocumentOptions, WebBackend, WebTableSystem};
-use nve_engine::StoreBackend;
-use nve_linking::{Link, LinkRel, LinkTarget};
-use nve_linking_web::{install_linking_web, LinkWebSystem};
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{DebugId, Interaction, TextContent, Typography};
-use nve_test_support::count_allocs;
+use nativeview_backend_web::{SsrDocumentOptions, WebBackend, WebTableSystem};
+use nativeview_engine::StoreBackend;
+use nativeview_linking::{Link, LinkRel, LinkTarget};
+use nativeview_linking_web::{install_linking_web, LinkWebSystem};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{DebugId, Interaction, TextContent, Typography};
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn link_web_system_emits_anchor_attrs_target_blank_rel_and_sanitizes_urls() {
@@ -182,13 +182,13 @@ fn inline_link_inside_multi_run_paragraph_emits_inline_anchor() {
     let html = web.render_html(&store);
 
     assert!(
-        html.contains("<span data-nve-id=\"2\" class=\"nve nve-p"),
-        "multi-run paragraph root must render as `<span class=\"nve nve-p ...\">`, got:\n{html}"
+        html.contains("<span data-nv-id=\"2\" class=\"nv nv-p"),
+        "multi-run paragraph root must render as `<span class=\"nv nv-p ...\">`, got:\n{html}"
     );
     assert!(
-        html.contains("<a data-nve-id=\"5\" class=\"nve nve-i")
+        html.contains("<a data-nv-id=\"5\" class=\"nv nv-i")
             && html.contains("href=\"/docs\""),
-        "inline link must render as `<a class=\"nve nve-i ...\" href=\"/docs\">`, got:\n{html}"
+        "inline link must render as `<a class=\"nv nv-i ...\" href=\"/docs\">`, got:\n{html}"
     );
     assert!(
         !html.contains("<p ") && !html.contains("<p>"),

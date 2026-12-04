@@ -1,4 +1,4 @@
-//! Minimal zero-dependency Rust lexer matching `nve-cli`'s `rsx_diff/lexer.rs` token stream.
+//! Minimal zero-dependency Rust lexer matching `nativeview-cli`'s `rsx_diff/lexer.rs` token stream.
 
 /// 1-based `(line, column)` location matching `proc_macro::Span::{line, column}`.
 pub(crate) type LineCol = (u32, u32);

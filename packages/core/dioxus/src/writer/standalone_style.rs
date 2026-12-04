@@ -5,7 +5,7 @@
 use crate::TableAttr;
 
 /// Saved value of a numeric standalone layout/visual/typography attribute so updating or clearing
-/// `nve_style` preserves standalone attributes in canonical precedence order.
+/// `nv_style` preserves standalone attributes in canonical precedence order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum StandaloneStyleVal {
     Float(f64),
@@ -91,18 +91,18 @@ pub(crate) fn numeric_attr_rank(key: &str) -> u8 {
     }
 }
 
-/// Maps a [`numeric_attr_bits`] mask to its `nve_tables::STYLE_LAYER_*` bitmask.
+/// Maps a [`numeric_attr_bits`] mask to its `nativeview_tables::STYLE_LAYER_*` bitmask.
 #[inline]
 pub(crate) const fn numeric_bits_to_layers(bits: u32) -> u8 {
     let mut layers = 0u8;
     if bits & LAYOUT_BITS != 0 {
-        layers |= nve_tables::STYLE_LAYER_LAYOUT;
+        layers |= nativeview_tables::STYLE_LAYER_LAYOUT;
     }
     if bits & VISUAL_BITS != 0 {
-        layers |= nve_tables::STYLE_LAYER_VISUAL;
+        layers |= nativeview_tables::STYLE_LAYER_VISUAL;
     }
     if bits & TYPOGRAPHY_BITS != 0 {
-        layers |= nve_tables::STYLE_LAYER_TYPOGRAPHY;
+        layers |= nativeview_tables::STYLE_LAYER_TYPOGRAPHY;
     }
     layers
 }
@@ -192,10 +192,10 @@ mod tests {
         assert!(numeric_attr_rank("padding") < numeric_attr_rank("paddingHorizontal"));
         assert!(numeric_attr_rank("gap") < numeric_attr_rank("rowGap"));
         assert!(numeric_attr_rank("flex") < numeric_attr_rank("flexGrow"));
-        assert_eq!(numeric_attr_layer("width"), nve_tables::STYLE_LAYER_LAYOUT);
-        assert_eq!(numeric_attr_layer("opacity"), nve_tables::STYLE_LAYER_VISUAL);
-        assert_eq!(numeric_attr_layer("z-index"), nve_tables::STYLE_LAYER_VISUAL);
-        assert_eq!(numeric_attr_layer("font-size"), nve_tables::STYLE_LAYER_TYPOGRAPHY);
+        assert_eq!(numeric_attr_layer("width"), nativeview_tables::STYLE_LAYER_LAYOUT);
+        assert_eq!(numeric_attr_layer("opacity"), nativeview_tables::STYLE_LAYER_VISUAL);
+        assert_eq!(numeric_attr_layer("z-index"), nativeview_tables::STYLE_LAYER_VISUAL);
+        assert_eq!(numeric_attr_layer("font-size"), nativeview_tables::STYLE_LAYER_TYPOGRAPHY);
         assert_eq!(numeric_attr_layer("unknown"), 0);
     }
 }

@@ -1,14 +1,14 @@
-//! Unified-theme source hygiene for every themed UI crate: colors come from `nve_ui::Theme`
+//! Unified-theme source hygiene for every themed UI crate: colors come from `nativeview_ui::Theme`
 //! tokens only, a tone's `solid` is only ever a fill, and themed hosts read the mounted theme mode
 //! directly instead of scraping the rendered tree.
 
 use crate::{RepoIndex, Violation};
 
-/// Source roots whose colors must all come from `nve_ui::Theme`.
+/// Source roots whose colors must all come from `nativeview_ui::Theme`.
 pub const THEMED_SOURCE_DIRS: &[&str] = &[
     "packages/framework/ui/src",
     "packages/framework/docs/src",
-    "examples/nve-docs-site/src",
+    "examples/nativeview-docs-site/src",
     "examples/studio-workspace/src",
     "examples/kitchen-sink/src",
     "examples/fullstack-issues/client/src",
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn theme_tree_scrapes_are_detected() {
         assert!(is_theme_tree_scrape(r#"let mode = data_attr_of(store, root, "data-theme-mode");"#));
-        assert!(!is_theme_tree_scrape(r#"let id = data_attr_of(store, root, "data-nve-id");"#));
+        assert!(!is_theme_tree_scrape(r#"let id = data_attr_of(store, root, "data-nv-id");"#));
         assert!(!is_theme_tree_scrape("let mode = site.theme_mode.get();"));
     }
 

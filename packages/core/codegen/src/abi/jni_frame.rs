@@ -1,12 +1,12 @@
 //! The packed JNI scene frame: one `long[]` header + one `ByteBuffer[]` of slabs that
-//! `libnve_android_shell` fills per `acquireScene` and `dev.nve.host.SceneReader` reads
+//! `libnv_android_shell` fills per `acquireScene` and `io.github.nativeview.host.SceneReader` reads
 //! (one JNI crossing per frame). Both sides are generated from this one layout
-//! (`NveJniFrame.java`, `nve_jni_frame.generated.hpp`), so their indices cannot drift; the
+//! (`NvJniFrame.java`, `nv_jni_frame.generated.hpp`), so their indices cannot drift; the
 //! `LAYOUT_HASH` both carry lets the JNI build reject a stale Java half.
 
-use nve_abi::table::MAX_TABLE_SLOTS;
-use nve_abi::SceneFact;
-use nve_hash::xxh64;
+use nativeview_abi::table::MAX_TABLE_SLOTS;
+use nativeview_abi::SceneFact;
+use nativeview_hash::xxh64;
 
 /// Frame-wide `long[]` header words (`H_*`), in order.
 pub const HEADER: &[&str] = &[

@@ -7,26 +7,26 @@ use std::any::Any;
 use std::sync::Arc;
 
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, SurfaceId, ValidatedEvents};
+use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId, ValidatedEvents};
 #[cfg(feature = "app-studio")]
-use nve_abi::{EventBatchBuf, TimestampUs, ROOT_NODE_ID};
+use nativeview_abi::{EventBatchBuf, TimestampUs, ROOT_NODE_ID};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_backend_web::WebBackend;
-use nve_backend_web_runtime::WebAppSession;
+use nativeview_backend_web::WebBackend;
+use nativeview_backend_web_runtime::WebAppSession;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_backend_web_runtime::WebSessionApp;
+use nativeview_backend_web_runtime::WebSessionApp;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_engine::{BackendApplyStats, BackendError, NveApp, Viewport};
+use nativeview_engine::{BackendApplyStats, BackendError, NvApp, Viewport};
 #[cfg(all(feature = "web-host-services", not(any(feature = "app-studio", feature = "app-kitchen-sink"))))]
-use nve_engine::{BackendError, FrameTiming};
+use nativeview_engine::{BackendError, FrameTiming};
 #[cfg(all(feature = "web-host-services", any(feature = "app-studio", feature = "app-kitchen-sink")))]
-use nve_engine::FrameTiming;
+use nativeview_engine::FrameTiming;
 #[cfg(feature = "app-kitchen-sink")]
-use nve_example_kitchen_sink::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
+use nativeview_example_kitchen_sink::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nve_store::NodeStore;
+use nativeview_store::NodeStore;
 #[cfg(feature = "app-studio")]
-use nve_studio_workspace::{StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
+use nativeview_studio_workspace::{StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
 
 #[cfg(feature = "web-host-services")]
 use crate::host_services::{WebHostBridgeOwner, WebHostServices};
@@ -51,7 +51,7 @@ macro_rules! impl_module_web_app {
         impl WebSessionApp for $ty {
             fn register_web_systems(&self, backend: &mut WebBackend) {
                 $reg(backend.table_registry_mut());
-                let _ = nve_shortcuts_web::install_shortcuts_web(backend);
+                let _ = nativeview_shortcuts_web::install_shortcuts_web(backend);
             }
             fn app_slug(&self) -> Option<&'static str> { Some($slug) }
             fn schema_version(&self) -> u32 { $ver }
@@ -61,13 +61,13 @@ macro_rules! impl_module_web_app {
             }
             fn store(&self) -> &NodeStore { self.0.surface().store() }
             #[cfg(feature = "dev")]
-            fn apply_hot_patch(&mut self, patch: &nve_engine::HotPatchMsg) -> bool { self.0.apply_hot_patch(patch) }
+            fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool { self.0.apply_hot_patch(patch) }
             fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.0.poll_work(waker) }
             fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.0.dispatch_events(events) }
             fn take_unconsumed_key(&mut self) -> bool { self.0.surface_mut().take_unconsumed_key() }
-            fn bind_host(&mut self, $cbs: Option<NveHostCallbacks>) -> bool { let $s_bh = self; $bh }
+            fn bind_host(&mut self, $cbs: Option<NvHostCallbacks>) -> bool { let $s_bh = self; $bh }
             fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.0.dispatch_host_events(batch) }
-            fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool { self.0.bind_direct_host_sync(env) }
+            fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool { self.0.bind_direct_host_sync(env) }
             fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool {
                 self.0.dispatch_direct_completion(id, st, p)
             }
@@ -90,11 +90,11 @@ struct StudioWebApp(StudioWorkspaceModule);
 
 #[cfg(feature = "app-studio")]
 impl_module_web_app!(
-    StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nve_studio_workspace::register_web_systems,
+    StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nativeview_studio_workspace::register_web_systems,
     bind_host = |this, cbs| this.0.bind_host_sync(cbs),
     viewport = |this, sid, vp| dispatch_studio_viewport_layout(sid, &mut this.0, vp),
     canonical = |sid, vp, bytes| {
-        let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(nve_studio_workspace::StudioHostServices::new()));
+        let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(nativeview_studio_workspace::StudioHostServices::new()));
         if !m.try_restore_state(bytes) { return None; }
         dispatch_studio_viewport_layout(sid, &mut m, vp);
         Some(Box::new(StudioWebApp(m)))
@@ -106,7 +106,7 @@ pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
 
 #[cfg(feature = "app-kitchen-sink")]
 impl_module_web_app!(
-    KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nve_example_kitchen_sink::register_web_systems,
+    KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nativeview_example_kitchen_sink::register_web_systems,
     bind_host = |this, cbs| { this.0.bind_host(cbs); false },
     viewport = |_this, _sid, _vp| {},
     canonical = |sid, _vp, bytes| {
@@ -141,9 +141,9 @@ pub trait WebAppSessionExt {
     #[cfg(feature = "web-host-services")]
     fn drain_direct_host_events(&mut self, services: &WebHostServices) -> Result<Option<FrameTiming>, BackendError>;
     #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nve_example_kitchen_sink::KitchenSinkState) -> bool) -> Result<bool, BackendError>;
+    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink::KitchenSinkState) -> bool) -> Result<bool, BackendError>;
     #[cfg(all(test, feature = "app-kitchen-sink"))]
-    fn kitchen_sink_host_services(&self) -> Option<&nve_host_services::FfiHostServices>;
+    fn kitchen_sink_host_services(&self) -> Option<&nativeview_host_services::FfiHostServices>;
 }
 
 impl WebAppSessionExt for WebAppSession {
@@ -153,7 +153,7 @@ impl WebAppSessionExt for WebAppSession {
     }
     #[cfg(feature = "app-studio")]
     fn new_studio_workspace_with_state(surface_id: SurfaceId, backend: WebBackend, viewport: Viewport, state_bytes: Option<&[u8]>) -> (Self, bool) {
-        let mut module = StudioWorkspaceModule::with_services(surface_id, Arc::new(nve_studio_workspace::StudioHostServices::new()));
+        let mut module = StudioWorkspaceModule::with_services(surface_id, Arc::new(nativeview_studio_workspace::StudioHostServices::new()));
         let restored = state_bytes.is_some_and(|bytes| module.try_restore_state(bytes));
         dispatch_studio_viewport_layout(surface_id, &mut module, viewport);
         (Self::with_app(surface_id, Box::new(StudioWebApp(module)), backend, viewport), restored)
@@ -181,7 +181,7 @@ impl WebAppSessionExt for WebAppSession {
         self.dispatch_direct_items(&completions, &events)
     }
     #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nve_example_kitchen_sink::KitchenSinkState) -> bool) -> Result<bool, BackendError> {
+    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink::KitchenSinkState) -> bool) -> Result<bool, BackendError> {
         let Some(ks) = self.app_mut().as_any_mut().downcast_mut::<KitchenSinkWebApp>() else { return Ok(false); };
         if !ks.0.update_state(f) { return Ok(false); }
         self.render_and_submit()?;
@@ -189,7 +189,7 @@ impl WebAppSessionExt for WebAppSession {
     }
     #[cfg(all(test, feature = "app-kitchen-sink"))]
     #[expect(clippy::disallowed_methods, reason = "test-only downcast to inspect KitchenSink FfiHostServices")]
-    fn kitchen_sink_host_services(&self) -> Option<&nve_host_services::FfiHostServices> {
+    fn kitchen_sink_host_services(&self) -> Option<&nativeview_host_services::FfiHostServices> {
         self.app().as_any().downcast_ref::<KitchenSinkWebApp>().map(|ks| ks.0.host_services())
     }
 }

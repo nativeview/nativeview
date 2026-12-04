@@ -2,7 +2,7 @@
 //! waterfall nested `<QuerySuspense>` atomic resolution, and `<QuerySuspense>` `ErrorBoundary`
 //! Retry invalidation & recovery.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use dioxus_core::{ScopeId, VirtualDom};
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_query::{ManualClock, QueryClientConfig, QueryMode, QueryOptions, Shared};
-use nve_query_dioxus::prelude::*;
-use nve_rpc::{
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_query::{ManualClock, QueryClientConfig, QueryMode, QueryOptions, Shared};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::{
     BoxFuture, CborCodec, Procedure, RawCall, RawReply, ReplyKind, RpcCodec, Transport,
     TransportError,
 };
@@ -127,7 +127,7 @@ fn dioxus_virtual_dom_wait_for_suspense_resolves_waterfall_in_ssr_mode() {
     assert!(registry.entry("wf").unwrap().is_pending());
     assert_eq!(registry.boundaries().len(), 1);
 
-    // Drive `VirtualDom::wait_for_suspense()` directly (exact path `nve-ssr` uses without
+    // Drive `VirtualDom::wait_for_suspense()` directly (exact path `nativeview-ssr` uses without
     // `ClientOnly` tasks running!).
     let waker = Waker::noop();
     let mut cx = Context::from_waker(waker);

@@ -1,8 +1,8 @@
 //! Reusable cached Skia drawing primitives shared by `SkiaCanvasRenderer` (flat `DisplayList`)
 //! and the retained `CompositorScene` Skia replay.
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 use skia_safe::{
     color_filters, BlendMode, Canvas, ClipOp, Color, FilterMode, FontMgr, IRect, Paint,
     PaintStyle, RRect, Rect,

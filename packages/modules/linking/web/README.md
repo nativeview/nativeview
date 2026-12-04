@@ -1,6 +1,6 @@
-# `nve-linking-web`
+# `nativeview-linking-web`
 
-Thin browser `wasm32` leaf provider for `nve-linking` implementing `LinkingBackend`.
+Thin browser `wasm32` leaf provider for `nativeview-linking` implementing `LinkingBackend`.
 
 ## Key Public API
 
@@ -9,11 +9,11 @@ Thin browser `wasm32` leaf provider for `nve-linking` implementing `LinkingBacke
 
 ## Dependency Invariants
 
-- Depends only on `nve-abi`, `nve-linking`, `nve-host-services`, and `wasm-bindgen` on `wasm32`.
+- Depends only on `nativeview-abi`, `nativeview-linking`, `nativeview-host-services`, and `wasm-bindgen` on `wasm32`.
 - Never depended on by `packages/core/*` or `packages/backends/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-linking-web
+cargo test -p nativeview-linking-web
 ```

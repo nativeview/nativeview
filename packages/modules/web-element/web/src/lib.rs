@@ -1,13 +1,13 @@
-//! Web DOM & SSR adapter for `nve-web-element` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-web-element` (`WebTableSystem`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{is_safe_custom_tag, is_safe_web_attr, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_web_element::{WebElement, WebElementAttrs};
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{is_safe_custom_tag, is_safe_web_attr, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_web_element::{WebElement, WebElementAttrs};
 
-/// `WebTableSystem` plugin for [`WebElement`] (`nve.web_element`).
+/// `WebTableSystem` plugin for [`WebElement`] (`nv.web_element`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebElementWebSystem;
 

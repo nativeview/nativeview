@@ -1,5 +1,5 @@
 //! Direct-First Rust target emitter (`binding = "direct"`):
-//! - Module constants (`NVE_MOD_<UPPER>_{SERVICE_ID,SCHEMA_HASH,METHOD_*,EVENT_*}`)
+//! - Module constants (`NV_MOD_<UPPER>_{SERVICE_ID,SCHEMA_HASH,METHOD_*,EVENT_*}`)
 //! - `impl = "rust"` `<Name>Hybrid` trait + `export_<snake>_direct!(Impl)` C-ABI exports
 //! - Delegates module events to [`super::common`] and `impl = "host"` to [`super::host::emitter`].
 
@@ -60,7 +60,7 @@ fn emit_module_constants(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     let hash_const = mod_schema_hash_const(&m.name);
     writeln!(
         out,
-        "pub const {svc_const}: nve_abi::HostServiceId = nve_abi::HostServiceId(0x{:08X});",
+        "pub const {svc_const}: nativeview_abi::HostServiceId = nativeview_abi::HostServiceId(0x{:08X});",
         m.interface_id().raw()
     );
     writeln!(
@@ -90,18 +90,18 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         if method.is_async {
             let ret_ty = rust_owned_type(&method.return_type);
             let self_part = if m.stateless { "" } else { "&mut self, " };
-            write!(out, "    fn {mname}({self_part}_nve_request_id: u64");
+            write!(out, "    fn {mname}({self_part}_nv_request_id: u64");
             for p in &method.params {
                 write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
             }
             writeln!(
                 out,
-                ", _nve_on_done: impl ::core::ops::FnOnce({ret_ty}) + ::core::marker::Send + 'static);"
+                ", _nv_on_done: impl ::core::ops::FnOnce({ret_ty}) + ::core::marker::Send + 'static);"
             );
             let cancel_self = if m.stateless { "" } else { "&mut self, " };
             writeln!(
                 out,
-                "    fn {mname}_cancel({cancel_self}_nve_request_id: u64) {{}}"
+                "    fn {mname}_cancel({cancel_self}_nv_request_id: u64) {{}}"
             );
         } else {
             let mut parts = Vec::new();
@@ -125,7 +125,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         if b.has_replies {
             writeln!(
                 out,
-                "    fn execute_batch({self_part}cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                "    fn execute_batch({self_part}cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
             );
             if m.stateless {
                 writeln!(
@@ -142,7 +142,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         } else {
             writeln!(
                 out,
-                "    fn execute_batch({self_part}cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                "    fn execute_batch({self_part}cmds: &[u8]) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
             );
             if m.stateless {
                 writeln!(out, "        default_execute_{snake}_batch::<Self>(cmds)");
@@ -169,7 +169,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     writeln!(out, "        #[unsafe(no_mangle)]");
     writeln!(
         out,
-        "        pub extern \"C\" fn {}() -> u32 {{ nve_abi::NVE_DIRECT_ABI_VERSION }}",
+        "        pub extern \"C\" fn {}() -> u32 {{ nativeview_abi::NV_DIRECT_ABI_VERSION }}",
         mod_c_fn_name(&m.name, "abi_version")
     );
     writeln!(out, "        #[unsafe(no_mangle)]");
@@ -183,11 +183,11 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         writeln!(out, "        #[unsafe(no_mangle)]");
         writeln!(
             out,
-            "        pub unsafe extern \"C\" fn {}() -> nve_abi::NveAppHandle {{",
+            "        pub unsafe extern \"C\" fn {}() -> nativeview_abi::NvAppHandle {{",
             mod_c_fn_name(&m.name, "create")
         );
         writeln!(out, "            match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| <$impl_ty as {DEFAULT}>::default())) {{");
-        writeln!(out, "                {RESULT}::Ok(_nve_v) => ::std::boxed::Box::into_raw(::std::boxed::Box::new(_nve_v)).cast(),");
+        writeln!(out, "                {RESULT}::Ok(_nv_v) => ::std::boxed::Box::into_raw(::std::boxed::Box::new(_nv_v)).cast(),");
         writeln!(out, "                {RESULT}::Err(_) => ::core::ptr::null_mut(),");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
@@ -195,12 +195,12 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         writeln!(out, "        #[unsafe(no_mangle)]");
         writeln!(
             out,
-            "        pub unsafe extern \"C\" fn {}(_nve_handle: nve_abi::NveAppHandle) {{",
+            "        pub unsafe extern \"C\" fn {}(_nv_handle: nativeview_abi::NvAppHandle) {{",
             mod_c_fn_name(&m.name, "destroy")
         );
-        writeln!(out, "            if !_nve_handle.is_null() {{");
+        writeln!(out, "            if !_nv_handle.is_null() {{");
         writeln!(out, "                let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
-        writeln!(out, "                    ::core::mem::drop(unsafe {{ ::std::boxed::Box::from_raw(_nve_handle.cast::<$impl_ty>()) }});");
+        writeln!(out, "                    ::core::mem::drop(unsafe {{ ::std::boxed::Box::from_raw(_nv_handle.cast::<$impl_ty>()) }});");
         writeln!(out, "                }}));");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
@@ -222,9 +222,9 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         writeln!(out, "        #[unsafe(no_mangle)]");
         writeln!(
             out,
-            "        pub unsafe extern \"C\" fn {create_fn}(listener: ::core::option::Option<nve_abi::NveAsyncBytesDone>, ctx: *mut ::core::ffi::c_void) -> *mut ::core::ffi::c_void {{"
+            "        pub unsafe extern \"C\" fn {create_fn}(listener: ::core::option::Option<nativeview_abi::NvAsyncBytesDone>, ctx: *mut ::core::ffi::c_void) -> *mut ::core::ffi::c_void {{"
         );
-        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_create(listener, ctx) }}");
+        writeln!(out, "            unsafe {{ nativeview_abi::direct_async_copy_create(listener, ctx) }}");
         writeln!(out, "        }}");
         writeln!(out, "        {GENERATED_ALLOW_ATTR}");
         writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
@@ -233,7 +233,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
             out,
             "        pub unsafe extern \"C\" fn {tramp_fn}(ctx: *mut ::core::ffi::c_void, req_id: u64, status: i32, ptr: *const u8, len: usize) {{"
         );
-        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_trampoline(ctx, req_id, status, ptr, len) }}");
+        writeln!(out, "            unsafe {{ nativeview_abi::direct_async_copy_trampoline(ctx, req_id, status, ptr, len) }}");
         writeln!(out, "        }}");
         writeln!(out, "        {GENERATED_ALLOW_ATTR}");
         writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
@@ -242,7 +242,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
             out,
             "        pub unsafe extern \"C\" fn {after_fn}(bridge: *mut ::core::ffi::c_void, start_failed: u8) -> u8 {{"
         );
-        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_after_start(bridge, start_failed) }}");
+        writeln!(out, "            unsafe {{ nativeview_abi::direct_async_copy_after_start(bridge, start_failed) }}");
         writeln!(out, "        }}");
         writeln!(out, "        {GENERATED_ALLOW_ATTR}");
         writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
@@ -251,7 +251,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
             out,
             "        pub unsafe extern \"C\" fn {free_fn}(ptr: *const u8, len: usize) {{"
         );
-        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_free_bytes(ptr, len) }}");
+        writeln!(out, "            unsafe {{ nativeview_abi::direct_async_copy_free_bytes(ptr, len) }}");
         writeln!(out, "        }}");
     }
     writeln!(out, "    }};");
@@ -270,28 +270,28 @@ fn emit_direct_rust_export_fn(
     let ret = DirectReturnSpec::classify(method, spec);
     let mut c_params = Vec::new();
     if !m.stateless {
-        c_params.push("_nve_handle: nve_abi::NveAppHandle".to_owned());
+        c_params.push("_nv_handle: nativeview_abi::NvAppHandle".to_owned());
     }
     if method.is_async {
-        c_params.push("_nve_request_id: u64".to_owned());
+        c_params.push("_nv_request_id: u64".to_owned());
     }
     for p in &method.params {
         push_rust_direct_c_params(&mut c_params, &p.name, &p.ty, spec, "$crate::");
     }
     if method.is_async {
-        c_params.push("_nve_on_done: ::core::option::Option<nve_abi::NveAsyncBytesDone>".to_owned());
-        c_params.push("_nve_done_ctx: *mut ::core::ffi::c_void".to_owned());
+        c_params.push("_nv_on_done: ::core::option::Option<nativeview_abi::NvAsyncBytesDone>".to_owned());
+        c_params.push("_nv_done_ctx: *mut ::core::ffi::c_void".to_owned());
     } else {
         if let Some(pod) = ret.sync_out_pod() {
-            c_params.push(format!("_nve_out_ok: *mut {}", raw_c_type_with_prefix(pod, spec, "$crate::")));
+            c_params.push(format!("_nv_out_ok: *mut {}", raw_c_type_with_prefix(pod, spec, "$crate::")));
         }
         if ret.uses_sync_ok_sink() {
-            c_params.push("_nve_on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
-            c_params.push("_nve_ok_ctx: *mut ::core::ffi::c_void".to_owned());
+            c_params.push("_nv_on_ok: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
+            c_params.push("_nv_ok_ctx: *mut ::core::ffi::c_void".to_owned());
         }
         if ret.uses_sync_err_sink() {
-            c_params.push("_nve_on_err: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
-            c_params.push("_nve_err_ctx: *mut ::core::ffi::c_void".to_owned());
+            c_params.push("_nv_on_err: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
+            c_params.push("_nv_err_ctx: *mut ::core::ffi::c_void".to_owned());
         }
     }
     let c_ret = if ret.returns_status_i32() {
@@ -300,7 +300,7 @@ fn emit_direct_rust_export_fn(
         match &ret.ok {
             DirectOkKind::Void => String::new(),
             DirectOkKind::Scalar(ty) => format!(" -> {}", raw_c_type_with_prefix(ty, spec, "$crate::")),
-            DirectOkKind::OptPod { suffix, .. } => format!(" -> $crate::NveHybridOpt{suffix}"),
+            DirectOkKind::OptPod { suffix, .. } => format!(" -> $crate::NvHybridOpt{suffix}"),
             _ => " -> i32".to_owned(),
         }
     };
@@ -322,19 +322,19 @@ fn emit_direct_rust_export_fn(
         "        pub unsafe extern \"C\" fn {c_name}({}){c_ret} {{",
         c_params.join(", ")
     );
-    writeln!(out, "            let _nve_caught = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
+    writeln!(out, "            let _nv_caught = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
     if !m.stateless {
-        writeln!(out, "                if _nve_handle.is_null() {{ {} }}", err_ret("nve_abi::NveModStatus::NullHandle.as_i32()"));
+        writeln!(out, "                if _nv_handle.is_null() {{ {} }}", err_ret("nativeview_abi::NvModStatus::NullHandle.as_i32()"));
     }
     if method.is_async {
-        writeln!(out, "                let ::core::option::Option::Some(_nve_done_fn) = _nve_on_done else {{ return nve_abi::NveModStatus::InvalidArg.as_i32(); }};");
+        writeln!(out, "                let ::core::option::Option::Some(_nv_done_fn) = _nv_on_done else {{ return nativeview_abi::NvModStatus::InvalidArg.as_i32(); }};");
     }
     let mut call_args = Vec::new();
     if !m.stateless {
-        call_args.push("unsafe { &mut *_nve_handle.cast::<$impl_ty>() }".to_owned());
+        call_args.push("unsafe { &mut *_nv_handle.cast::<$impl_ty>() }".to_owned());
     }
     if method.is_async {
-        call_args.push("_nve_request_id".to_owned());
+        call_args.push("_nv_request_id".to_owned());
     }
     for (idx, p) in method.params.iter().enumerate() {
         let arg = emit_rust_direct_param_decode(
@@ -343,7 +343,7 @@ fn emit_direct_rust_export_fn(
             idx,
             p,
             spec,
-            &err_ret("nve_abi::NveModStatus::InvalidArg.as_i32()"),
+            &err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()"),
             "$crate::",
         );
         call_args.push(arg);
@@ -352,25 +352,25 @@ fn emit_direct_rust_export_fn(
     let trait_fn = format!("<$impl_ty as $crate::{pascal}Hybrid>::{}", rust_ident(&method.name));
     if method.is_async {
         let cb_ty = rust_owned_type_with_prefix(&method.return_type, "$crate::");
-        writeln!(out, "                let (mut _nve_sender, _nve_scope) = nve_abi::DirectAsyncSender::new(_nve_done_fn, _nve_done_ctx, _nve_request_id);");
-        call_args.push("_nve_cb".to_owned());
-        writeln!(out, "                let _nve_cb = move |_nve_res: {cb_ty}| {{");
-        emit_async_send_result(out, "                    ", "&mut _nve_sender", "_nve_res", &ret);
+        writeln!(out, "                let (mut _nv_sender, _nv_scope) = nativeview_abi::DirectAsyncSender::new(_nv_done_fn, _nv_done_ctx, _nv_request_id);");
+        call_args.push("_nv_cb".to_owned());
+        writeln!(out, "                let _nv_cb = move |_nv_res: {cb_ty}| {{");
+        emit_async_send_result(out, "                    ", "&mut _nv_sender", "_nv_res", &ret);
         writeln!(out, "                }};");
-        writeln!(out, "                let _nve_call = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
+        writeln!(out, "                let _nv_call = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
         writeln!(out, "                    {trait_fn}({});", call_args.join(", "));
-        writeln!(out, "                    nve_abi::NveModStatus::Ok.as_i32()");
+        writeln!(out, "                    nativeview_abi::NvModStatus::Ok.as_i32()");
         writeln!(out, "                }}));");
-        writeln!(out, "                _nve_scope.finish(_nve_call)");
+        writeln!(out, "                _nv_scope.finish(_nv_call)");
     } else {
         emit_sync_rust_export_call(out, &trait_fn, &call_args, &ret, spec);
     }
 
     writeln!(out, "            }}));");
-    writeln!(out, "            match _nve_caught {{");
-    writeln!(out, "                {RESULT}::Ok(_nve_v) => _nve_v,");
+    writeln!(out, "            match _nv_caught {{");
+    writeln!(out, "                {RESULT}::Ok(_nv_v) => _nv_v,");
     writeln!(out, "                {RESULT}::Err(_) => {},", if ret.returns_status_i32() {
-        "nve_abi::NveModStatus::InternalError.as_i32()".to_owned()
+        "nativeview_abi::NvModStatus::InternalError.as_i32()".to_owned()
     } else if matches!(ret.ok, DirectOkKind::Void) {
         "()".to_owned()
     } else {
@@ -382,20 +382,20 @@ fn emit_direct_rust_export_fn(
     if method.is_async {
         let cancel_name = format!("{c_name}_cancel");
         let cancel_params = if m.stateless {
-            "_nve_request_id: u64".to_owned()
+            "_nv_request_id: u64".to_owned()
         } else {
-            "_nve_handle: nve_abi::NveAppHandle, _nve_request_id: u64".to_owned()
+            "_nv_handle: nativeview_abi::NvAppHandle, _nv_request_id: u64".to_owned()
         };
         writeln!(out, "        {GENERATED_ALLOW_ATTR}");
         writeln!(out, "        #[unsafe(no_mangle)]");
         writeln!(out, "        pub unsafe extern \"C\" fn {cancel_name}({cancel_params}) {{");
         writeln!(out, "            let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
         if !m.stateless {
-            writeln!(out, "                if _nve_handle.is_null() {{ return; }}");
-            writeln!(out, "                let _nve_inst = unsafe {{ &mut *_nve_handle.cast::<$impl_ty>() }};");
-            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nve_inst, _nve_request_id);", rust_ident(&method.name));
+            writeln!(out, "                if _nv_handle.is_null() {{ return; }}");
+            writeln!(out, "                let _nv_inst = unsafe {{ &mut *_nv_handle.cast::<$impl_ty>() }};");
+            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_inst, _nv_request_id);", rust_ident(&method.name));
         } else {
-            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nve_request_id);", rust_ident(&method.name));
+            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_request_id);", rust_ident(&method.name));
         }
         writeln!(out, "            }}));");
         writeln!(out, "        }}");
@@ -404,7 +404,7 @@ fn emit_direct_rust_export_fn(
 
 fn qualify_crate_zero(ty: &HybridType, spec: &HybridFileSpec) -> String {
     let z = c_zero_value(ty, spec);
-    z.replace("NveHybridOpt", "$crate::NveHybridOpt")
+    z.replace("NvHybridOpt", "$crate::NvHybridOpt")
 }
 
 fn emit_sync_rust_export_call(
@@ -419,28 +419,28 @@ fn emit_sync_rust_export_call(
         match &ret.ok {
             DirectOkKind::Void => writeln!(out, "                {call};"),
             DirectOkKind::Scalar(ty) => {
-                let enc = raw_encode_expr_with_prefix("_nve_ok", ty, spec, "$crate::");
-                writeln!(out, "                let _nve_ok = {call};");
+                let enc = raw_encode_expr_with_prefix("_nv_ok", ty, spec, "$crate::");
+                writeln!(out, "                let _nv_ok = {call};");
                 writeln!(out, "                {enc}");
             }
             DirectOkKind::OptPod { suffix, inner } => {
-                let enc = raw_encode_expr_with_prefix("_nve_v", inner, spec, "$crate::");
+                let enc = raw_encode_expr_with_prefix("_nv_v", inner, spec, "$crate::");
                 writeln!(out, "                match {call} {{");
-                writeln!(out, "                    ::core::option::Option::Some(_nve_v) => $crate::NveHybridOpt{suffix} {{ is_some: 1, value: {enc} }},");
-                writeln!(out, "                    ::core::option::Option::None => <$crate::NveHybridOpt{suffix} as {DEFAULT}>::default(),");
+                writeln!(out, "                    ::core::option::Option::Some(_nv_v) => $crate::NvHybridOpt{suffix} {{ is_some: 1, value: {enc} }},");
+                writeln!(out, "                    ::core::option::Option::None => <$crate::NvHybridOpt{suffix} as {DEFAULT}>::default(),");
                 writeln!(out, "                }}");
             }
             _ => {
-                writeln!(out, "                let _nve_ok = {call};");
-                emit_sync_ok_delivery(out, "                ", "_nve_ok", &ret.ok, spec, "$crate::");
+                writeln!(out, "                let _nv_ok = {call};");
+                emit_sync_ok_delivery(out, "                ", "_nv_ok", &ret.ok, spec, "$crate::");
             }
         }
         return;
     }
     writeln!(
         out,
-        "                nve_abi::deliver_sync_result({call}, |_nve_ok| {}, |_nve_err| {})",
-        super::common::sync_ok_delivery_expr("_nve_ok", &ret.ok, spec, "$crate::"),
-        super::common::sync_err_delivery_expr("_nve_err", &ret.err),
+        "                nativeview_abi::deliver_sync_result({call}, |_nv_ok| {}, |_nv_err| {})",
+        super::common::sync_ok_delivery_expr("_nv_ok", &ret.ok, spec, "$crate::"),
+        super::common::sync_err_delivery_expr("_nv_err", &ret.err),
     );
 }

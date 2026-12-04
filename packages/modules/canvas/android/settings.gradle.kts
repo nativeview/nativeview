@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-canvas-android"
+rootProject.name = "nativeview-canvas-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

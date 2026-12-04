@@ -3,7 +3,7 @@
 //!
 //! - On Web without JS/WASM: emits semantic `<form method="post" action="...">` with native
 //!   `<input name="...">` and `<button type="submit">` for zero-JS PRG (`303 See Other`) or
-//!   Stage-2 `target="nve-sink"` (`204 No Content`) server actions.
+//!   Stage-2 `target="nv-sink"` (`204 No Content`) server actions.
 //! - On live WASM and Native (Skia/Headless): validates fields in-app via [`FormController`],
 //!   automatically saves/restores dirty drafts when `persist_key` is set, and clears saved drafts
 //!   automatically upon verified submission.
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use dioxus_core::{provide_context, try_consume_context, use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
 use crate::components::forms::Input;
@@ -92,7 +92,7 @@ pub fn Form(
     #[props(default = true)] clear_draft_on_submit: bool,
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
@@ -143,7 +143,7 @@ pub fn Form(
         .gap(theme.spacing.md)
         .width_pct(100.0)
         .min_width_px(0.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
     let form_err_style = TypedStyle::new()
         .min_width_px(0.0)
         .line_height_ratio(theme.typography.ui.line_height)
@@ -167,8 +167,8 @@ pub fn Form(
     #[cfg(feature = "web-html")]
     let form_table = TableAttr::chain_opt(
         form_table,
-        Some(table_listener_attr::<nve_web_html::HtmlForm>(
-            nve_abi::EventSet::one(nve_web_html::HtmlFormEvent::Submit),
+        Some(table_listener_attr::<nativeview_web_html::HtmlForm>(
+            nativeview_abi::EventSet::one(nativeview_web_html::HtmlFormEvent::Submit),
         )),
     );
     let form_error = ctrl_read.form_error().map(str::to_owned);
@@ -178,16 +178,16 @@ pub fn Form(
         view {
             id: id,
             test_id: test_id,
-            nve_table: form_table,
+            nv_table: form_table,
             accessibility_role: "form",
-            nve_style: form_style,
+            nv_style: form_style,
             ontableevent: move |ev: TableEvent| {
                 #[cfg(feature = "web-html")]
                 {
                     let data = ev.data();
-                    if data.table_key == nve_web_html::HtmlForm::KEY
-                        && nve_web_html::HtmlFormEvent::from_event_id(data.event_id)
-                            == Some(nve_web_html::HtmlFormEvent::Submit)
+                    if data.table_key == nativeview_web_html::HtmlForm::KEY
+                        && nativeview_web_html::HtmlFormEvent::from_event_id(data.event_id)
+                            == Some(nativeview_web_html::HtmlFormEvent::Submit)
                     {
                         dispatch_form_submit(ctx);
                     }
@@ -200,7 +200,7 @@ pub fn Form(
                     test_id: "form-error",
                     accessibility_role: "alert",
                     aria_live: "assertive",
-                    nve_style: form_err_style,
+                    nv_style: form_err_style,
                     "{err_msg}"
                 }
             }
@@ -227,7 +227,7 @@ pub fn FormField(
     #[props(default)] autocomplete: Option<AutofillHint>,
     #[props(default)] input_mode: Option<InputMode>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let ctx = try_consume_context::<FormSubmitContext>();
     let active_ctrl = ctx.map(|c| *c.controller.read());
@@ -263,7 +263,7 @@ pub fn FormField(
             read_only: read_only,
             autocomplete: autocomplete,
             input_mode: input_mode,
-            nve_style: nve_style,
+            nv_style: nv_style,
             on_change: move |next: String| {
                 if let Some(mut ctrl) = ctx.map(|x| *x.controller.peek()) {
                     ctrl.write().set_text(&name_change, next);
@@ -372,7 +372,7 @@ pub(crate) fn CheckedFormField(
 pub(crate) fn HiddenInput(name: String, value: String) -> Element {
     rsx! {
         TextInput {
-            nve_table: crate::components::html_tables::html_form_control_name(Some(name)),
+            nv_table: crate::components::html_tables::html_form_control_name(Some(name)),
             input_kind: InputKind::Hidden,
             value: value,
         }
@@ -405,7 +405,7 @@ pub fn FormSubmitButton(
     #[props(default)] name: Option<String>,
     #[props(default)] value: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     #[cfg(not(target_arch = "wasm32"))]
@@ -421,7 +421,7 @@ pub fn FormSubmitButton(
             name: name,
             value: value,
             test_id: test_id,
-            nve_style: nve_style,
+            nv_style: nv_style,
             on_press: move |_| {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(c) = ctx {

@@ -5,8 +5,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_engine::ext::input::Disposition;
-use nve_tv::{NodeId, RemoteAction, WebTvPlatform};
+use nativeview_engine::ext::input::Disposition;
+use nativeview_tv::{NodeId, RemoteAction, WebTvPlatform};
 
 use crate::rules::BackOverlayOutcome;
 use crate::{ActivationTarget, SelectActivation, WebTvConfig, WebTvController};

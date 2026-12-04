@@ -1,12 +1,12 @@
 //! Epoch-mark deduplication and accessibility change-classification helpers for
 //! [`crate::AccessKitTreeBridge`].
 
-use nve_abi::table::effect;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{
+use nativeview_abi::table::effect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{
     Accessibility, DebugId, Interaction, Overlay, Scroll, TextContent, Transform,
 };
-use nve_text_input::TextInput;
+use nativeview_text_input::TextInput;
 
 use crate::TableSemantics;
 

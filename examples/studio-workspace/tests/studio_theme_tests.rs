@@ -5,21 +5,21 @@
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, FrameId, SurfaceId};
-use nve_clipboard::{ClipboardBackend, MemoryClipboard};
-use nve_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
-use nve_host_services::ServiceSlots;
-use nve_studio_workspace::theme::{author_tone, studio_theme, task_status_tone};
-use nve_studio_workspace::{
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
+use nativeview_host_services::ServiceSlots;
+use nativeview_studio_workspace::theme::{author_tone, studio_theme, task_status_tone};
+use nativeview_studio_workspace::{
     AccentTheme, ActiveView, StudioHostServices, StudioSystemEnv, WorkspaceState,
     create_surface_with_services,
 };
-use nve_studio_workspace::{StudioConfig, TaskStatus};
-use nve_system_env::{
+use nativeview_studio_workspace::{StudioConfig, TaskStatus};
+use nativeview_system_env::{
     ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot,
 };
-use nve_ui::audit::{indicator_contrast_violations, text_contrast_violations};
-use nve_ui::{Appearance, Theme, Tone, wcag_contrast};
+use nativeview_ui::audit::{indicator_contrast_violations, text_contrast_violations};
+use nativeview_ui::{Appearance, Theme, Tone, wcag_contrast};
 
 const VIEWS: [ActiveView; 8] = [
     ActiveView::Board,
@@ -142,7 +142,7 @@ fn audit(sc: Scenario, totals: &mut AuditTotals) {
             })
         })
         .count();
-    let line = |kind: &str, v: nve_ui::audit::ContrastViolation| {
+    let line = |kind: &str, v: nativeview_ui::audit::ContrastViolation| {
         format!(
             "{sc:?} {kind}: {:?} {:.2}:1 ({:?} on {:?})",
             v.text, v.ratio, v.fg, v.bg
@@ -234,7 +234,7 @@ fn mobile_drawers_palette_and_doc_edit_chrome_stay_readable() {
     );
 }
 
-/// The pairings a [`Tone`] promises (see `nve_ui::Tone`): `text` on the page surfaces and on its
+/// The pairings a [`Tone`] promises (see `nativeview_ui::Tone`): `text` on the page surfaces and on its
 /// own `subtle` fill, a `border` visible against the page surfaces, and `on_solid` on `solid`
 /// (`solid` is only ever a fill under `on_solid`, so it promises no boundary of its own).
 fn tone_violations(theme: &Theme, name: &str, tone: Tone) -> Vec<String> {

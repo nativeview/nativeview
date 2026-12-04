@@ -1,13 +1,13 @@
 //! Deterministic in-memory mock [`HostServiceProvider`] (`MemoryHostServices`) with fault
 //! injection, direct typed async resolution, zero-serialization [`TypedEventBus`], and
-//! `NveChannelBus` retained replay.
+//! `NvChannelBus` retained replay.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::NveHostStatus;
-use nve_interop::NveChannelBus;
+use nativeview_abi::NvHostStatus;
+use nativeview_interop::NvChannelBus;
 
 use crate::completion::CompletionSink;
 use crate::error::ServiceError;
@@ -20,7 +20,7 @@ use crate::registry::HostServiceRegistry;
 
 #[derive(Debug, Clone)]
 enum InjectedFault {
-    Status(NveHostStatus),
+    Status(NvHostStatus),
     Pending,
 }
 
@@ -33,7 +33,7 @@ struct MemoryFaultState {
 
 /// Deterministic in-memory mock [`HostServiceProvider`] composing any opt-in
 /// [`HostServiceHandler`]s with fault injection, direct typed async resolution,
-/// zero-serialization [`TypedEventBus`], and `NveChannelBus` retained replay.
+/// zero-serialization [`TypedEventBus`], and `NvChannelBus` retained replay.
 pub struct MemoryHostServices {
     registry: HostServiceRegistry,
     fault_state: Mutex<MemoryFaultState>,
@@ -53,7 +53,7 @@ impl MemoryHostServices {
         }
     }
 
-    pub fn with_channel_bus(channel_bus: Arc<Mutex<NveChannelBus>>) -> Self {
+    pub fn with_channel_bus(channel_bus: Arc<Mutex<NvChannelBus>>) -> Self {
         Self {
             registry: HostServiceRegistry::with_channel_bus(channel_bus),
             fault_state: Mutex::new(MemoryFaultState::default()),
@@ -84,7 +84,7 @@ impl MemoryHostServices {
         self
     }
 
-    pub fn channel_bus(&self) -> Arc<Mutex<NveChannelBus>> {
+    pub fn channel_bus(&self) -> Arc<Mutex<NvChannelBus>> {
         self.registry.channel_bus()
     }
 
@@ -158,9 +158,9 @@ impl MemoryHostServices {
             .take::<R>(request_id)
     }
 
-    /// Injects a one-shot [`NveHostStatus`] failure (e.g., `PermissionDenied`, `Cancelled`,
+    /// Injects a one-shot [`NvHostStatus`] failure (e.g., `PermissionDenied`, `Cancelled`,
     /// `BufferTooSmall`, `Unsupported`) for the next invocation of `(service_id, method_id)`.
-    pub fn inject_status(&self, service_id: u32, method_id: u32, status: NveHostStatus) {
+    pub fn inject_status(&self, service_id: u32, method_id: u32, status: NvHostStatus) {
         self.fault_state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -187,7 +187,7 @@ impl MemoryHostServices {
     }
 
     /// Completes an injected async pending request directly.
-    pub fn complete_async(&self, request_id: u64, status: NveHostStatus, payload: Vec<u8>) {
+    pub fn complete_async(&self, request_id: u64, status: NvHostStatus, payload: Vec<u8>) {
         let outcome = if status.is_ok() {
             Ok(payload)
         } else {

@@ -1,28 +1,28 @@
 //! The `syn`-based hybrid `.rs` spec frontend: every declaration form it accepts (pinned by a
 //! golden snapshot), every Rust form it rejects (each with its location), and its nesting bound.
 
-use nve_codegen::schema::hybrid::InterfaceId;
-use nve_codegen::{CodegenError, HybridDefaultValue, HybridType, parse_hybrid_rust_spec};
+use nativeview_codegen::schema::hybrid::InterfaceId;
+use nativeview_codegen::{CodegenError, HybridDefaultValue, HybridType, parse_hybrid_rust_spec};
 
 const EVERY_FORM: &str = r#"
 //! Inner docs are ignored.
-use nve_abi::NveValue;
+use nativeview_abi::NvValue;
 
-#[nve_hybrid_spec(namespace = "acme_media")]
+#[nativeview_hybrid_spec(namespace = "acme_media")]
 pub mod ffi {
 /// Max frames.
-#[nve_hybrid_const]
+#[nv_hybrid_const]
 pub const MAX_FRAMES: u32 = 0x40;
 
-#[nve_hybrid_const]
+#[nv_hybrid_const]
 pub const LIMIT: u64 = 1000;
 
 /// Opaque handle.
-#[nve_hybrid_alias]
+#[nv_hybrid_alias]
 pub type CameraHandle = u64;
 
 /// Modes.
-#[nve_hybrid_enum(c_prefix = "NVE_MODE_", dart_fallback = "Off")]
+#[nv_hybrid_enum(c_prefix = "NV_MODE_", dart_fallback = "Off")]
 #[repr(u8)]
 pub enum Mode {
     /// Off doc.
@@ -31,7 +31,7 @@ pub enum Mode {
     Auto,
 }
 
-#[nve_hybrid_struct(size = 16, size_64 = 24, align = 8)]
+#[nv_hybrid_struct(size = 16, size_64 = 24, align = 8)]
 #[repr(C)]
 pub struct Packet {
     /// The id.
@@ -44,27 +44,27 @@ pub struct Packet {
     pub arr: [f32; 4],
 }
 
-#[nve_hybrid_union]
+#[nv_hybrid_union]
 #[repr(C, align(8))]
 pub union Num { pub i: i64, pub f: f64 }
 
-#[nve_hybrid_c_fn]
-pub extern "C" fn nve_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packet) -> i32;
+#[nv_hybrid_c_fn]
+pub extern "C" fn nv_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packet) -> i32;
 
 /// Camera.
 /// Second line.
-#[nve_hybrid_module(name = "Camera", binding = "vtable", interface_id = 4097, c_name = "NveCameraApi")]
+#[nv_hybrid_module(name = "Camera", binding = "vtable", interface_id = 4097, c_name = "NvCameraApi")]
 pub trait CameraSpec {
     /// Opens.
     fn open(&mut self, handle: CameraHandle) -> Result<Packet, String>;
     #[optional]
     fn torch(&self, on: bool) -> Option<Vec<Mode>>;
     fn data(&self, buf: &[u8], tags: &[String]) -> Vec<u8>;
-    fn dynamic(&self, v: NveValue) -> NveValue;
+    fn dynamic(&self, v: NvValue) -> NvValue;
     fn nothing(&self) -> ();
 }
 
-#[nve_hybrid_view(interface_id = 4098)]
+#[nv_hybrid_view(interface_id = 4098)]
 pub trait PreviewSpec {
     #[prop(default = Mode::Auto)] fn mode(&self) -> Mode;
     #[prop(default = -1.5)] fn bias(&self) -> f64;
@@ -106,7 +106,7 @@ fn parses_every_declaration_form() {
             mode.c_prefix.as_deref(),
             mode.dart_fallback.as_deref()
         ),
-        (Some("u8"), Some("NVE_MODE_"), Some("Off"))
+        (Some("u8"), Some("NV_MODE_"), Some("Off"))
     );
     let values: Vec<_> = mode
         .variants
@@ -161,7 +161,7 @@ fn parses_every_declaration_form() {
             camera.explicit_interface_id,
             camera.c_name.as_deref()
         ),
-        ("Camera", Some(InterfaceId(4097)), Some("NveCameraApi"))
+        ("Camera", Some(InterfaceId(4097)), Some("NvCameraApi"))
     );
     assert_eq!(camera.doc.as_deref(), Some("Camera.\nSecond line."));
     let [open_m, torch, data, dynamic, nothing] = camera.methods.as_slice() else {
@@ -229,11 +229,11 @@ fn try_location(source: &str) -> Result<(usize, usize, String), String> {
 #[test]
 fn reports_parse_errors_at_their_source_location() {
     let location = |source: &str| {
-        let wrapped = format!("#[nve_hybrid_spec] pub mod ffi {{\n{source}\n}}");
+        let wrapped = format!("#[nativeview_hybrid_spec] pub mod ffi {{\n{source}\n}}");
         try_location(&wrapped).expect("parse error")
     };
     let (line, col, message) =
-        location("#[nve_hybrid_struct]\npub struct S {\n    pub x: HashMap<u8, u8>,\n}\n");
+        location("#[nv_hybrid_struct]\npub struct S {\n    pub x: HashMap<u8, u8>,\n}\n");
     assert_eq!((line, col), (4, 12), "{message}");
     assert!(message.contains("unsupported generic type 'HashMap<...>'"));
 
@@ -242,15 +242,15 @@ fn reports_parse_errors_at_their_source_location() {
     assert!(message.contains("unexpected item at top level"));
 
     let (line, _, message) =
-        location("#[nve_hybrid_module]\npub trait T {\n    #[prop] fn x(&self) -> i32;\n}\n");
+        location("#[nv_hybrid_module]\npub trait T {\n    #[prop] fn x(&self) -> i32;\n}\n");
     assert_eq!(line, 4);
-    assert!(message.contains("only valid inside #[nve_hybrid_view]"));
+    assert!(message.contains("only valid inside #[nv_hybrid_view]"));
 
-    let (_, _, message) = location("#[nve_hybrid_c_fn]\npub extern \"C\" fn f(&self) -> i32;\n");
+    let (_, _, message) = location("#[nv_hybrid_c_fn]\npub extern \"C\" fn f(&self) -> i32;\n");
     assert!(message.contains("cannot take `self`"), "{message}");
 
     let deep = format!(
-        "#[nve_hybrid_module] pub trait T {{ fn f(&self) -> {}u8; }}",
+        "#[nv_hybrid_module] pub trait T {{ fn f(&self) -> {}u8; }}",
         "*const ".repeat(200)
     );
     assert!(
@@ -259,18 +259,18 @@ fn reports_parse_errors_at_their_source_location() {
             .contains("maximum type nesting depth exceeded")
     );
     assert!(
-        location("#[nve_hybrid_enum] pub enum E { A = 4294967296 }")
+        location("#[nv_hybrid_enum] pub enum E { A = 4294967296 }")
             .2
             .contains("exceeds u32::MAX")
     );
     assert!(
-        location("#[nve_hybrid_view] pub trait V { #[prop(default = 1 + 2)] fn x(&self) -> i32; }")
+        location("#[nv_hybrid_view] pub trait V { #[prop(default = 1 + 2)] fn x(&self) -> i32; }")
             .2
             .contains("unsupported #[prop(default = ...)] value")
     );
 }
 
-/// `EVERY_FORM` as parsed, pinned. Regenerate with `NVE_UPDATE_GOLDEN=1` after a deliberate change.
+/// `EVERY_FORM` as parsed, pinned. Regenerate with `NV_UPDATE_GOLDEN=1` after a deliberate change.
 #[test]
 fn every_form_matches_its_golden_snapshot() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -279,11 +279,11 @@ fn every_form_matches_its_golden_snapshot() {
         "{:#?}\n",
         parse_hybrid_rust_spec(EVERY_FORM).expect("every form parses")
     );
-    if std::env::var_os("NVE_UPDATE_GOLDEN").is_some() {
+    if std::env::var_os("NV_UPDATE_GOLDEN").is_some() {
         std::fs::write(&path, &actual).expect("write golden snapshot");
     }
     let golden = std::fs::read_to_string(&path)
-        .expect("read golden snapshot (NVE_UPDATE_GOLDEN=1 writes it)");
+        .expect("read golden snapshot (NV_UPDATE_GOLDEN=1 writes it)");
     assert_eq!(
         actual,
         golden.replace("\r\n", "\n"),
@@ -293,29 +293,29 @@ fn every_form_matches_its_golden_snapshot() {
 }
 
 const EXTRAS: &str = r#"
-#[nve_hybrid_spec(namespace = "acme")]
+#[nativeview_hybrid_spec(namespace = "acme")]
 pub mod ffi {
 /** Block doc. */
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 #[repr(C)]
 #[repr(u32)]
 pub enum Edge { Low = 7, High = 4294967295 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 #[repr(C)]
 #[repr(align(16))]
 pub struct Aligned { pub bytes: &'static mut [u8] }
 
 extern "C" {
     /// In a block.
-    #[nve_hybrid_c_fn]
-    pub fn nve_block_fn(a: u32) -> Edge;
+    #[nv_hybrid_c_fn]
+    pub fn nv_block_fn(a: u32) -> Edge;
 }
 
-#[nve_hybrid_c_fn]
-pub unsafe extern "C" fn nve_free_fn(e: *mut Aligned);
+#[nv_hybrid_c_fn]
+pub unsafe extern "C" fn nv_free_fn(e: *mut Aligned);
 
-#[nve::nve_hybrid_module(name = "Path", interface_id = 4294967295)]
+#[nv::nv_hybrid_module(name = "Path", interface_id = 4294967295)]
 pub trait PathSpec {
     fn ping(&self);
 }
@@ -341,7 +341,7 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
     assert_eq!(spec.structs[0].align, Some(16));
     assert_eq!(spec.structs[0].fields[0].ty, HybridType::Bytes);
     let names: Vec<_> = spec.c_functions.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["nve_block_fn", "nve_free_fn"]);
+    assert_eq!(names, ["nv_block_fn", "nv_free_fn"]);
     assert_eq!(
         spec.c_functions[0].return_type,
         HybridType::Enum("Edge".into())
@@ -349,17 +349,17 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
     assert_eq!(spec.c_functions[0].doc.as_deref(), Some("In a block."));
     assert_eq!(spec.modules[0].explicit_interface_id, Some(InterfaceId(u32::MAX)));
 
-    let dir = std::env::temp_dir().join(format!("nve_hybrid_spec_file_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_hybrid_spec_file_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let file = dir.join("extras.rs");
     std::fs::write(&file, format!("\u{feff}{EXTRAS}")).expect("write spec");
     assert_eq!(
-        nve_codegen::parse_hybrid_rust_spec_file(&file).expect("file parses"),
+        nativeview_codegen::parse_hybrid_rust_spec_file(&file).expect("file parses"),
         spec,
         "BOM is skipped"
     );
     assert!(matches!(
-        nve_codegen::parse_hybrid_rust_spec_file(&dir.join("missing.rs")),
+        nativeview_codegen::parse_hybrid_rust_spec_file(&dir.join("missing.rs")),
         Err(CodegenError::Io { .. })
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -368,24 +368,24 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
 /// Every Rust form the IR cannot represent fails with a located parse error, never silently.
 #[test]
 fn unsupported_forms_are_located_errors() {
-    let module = |body: &str| format!("#[nve_hybrid_module]\npub trait T {{\n{body}\n}}\n");
-    let view = |body: &str| format!("#[nve_hybrid_view]\npub trait V {{\n{body}\n}}\n");
-    let field = |ty: &str| format!("#[nve_hybrid_struct]\npub struct S {{\n    pub x: {ty},\n}}\n");
+    let module = |body: &str| format!("#[nv_hybrid_module]\npub trait T {{\n{body}\n}}\n");
+    let view = |body: &str| format!("#[nv_hybrid_view]\npub trait V {{\n{body}\n}}\n");
+    let field = |ty: &str| format!("#[nv_hybrid_struct]\npub struct S {{\n    pub x: {ty},\n}}\n");
     let cases: Vec<(String, &str)> = vec![
         (
-            "#[nve_hybrid_c_fn]\npub extern \"C\" fn log(fmt: *const u8, ...);".into(),
+            "#[nv_hybrid_c_fn]\npub extern \"C\" fn log(fmt: *const u8, ...);".into(),
             "variadic",
         ),
         (
-            "#[nve_hybrid_c_fn]\npub fn f();".into(),
+            "#[nv_hybrid_c_fn]\npub fn f();".into(),
             "must be declared `extern \"C\"`",
         ),
         (
-            "#[nve_hybrid_c_fn]\npub extern \"system\" fn f();".into(),
+            "#[nv_hybrid_c_fn]\npub extern \"system\" fn f();".into(),
             "only the `extern \"C\"` ABI",
         ),
         (
-            "extern \"system\" {\n    #[nve_hybrid_c_fn] fn f();\n}".into(),
+            "extern \"system\" {\n    #[nv_hybrid_c_fn] fn f();\n}".into(),
             "only the `extern \"C\"` ABI",
         ),
         (
@@ -394,7 +394,7 @@ fn unsupported_forms_are_located_errors() {
         ),
         (
             "pub extern \"C\" fn stray();".into(),
-            "without #[nve_hybrid_c_fn]",
+            "without #[nv_hybrid_c_fn]",
         ),
         ("type Opaque;".into(), "unsupported item"),
         (module("    fn f<U>(&self);"), "generic parameters"),
@@ -414,43 +414,43 @@ fn unsupported_forms_are_located_errors() {
         (module("    fn f(&self) {}"), "no default body"),
         (module("    type Out;"), "may only declare `fn` members"),
         (
-            "#[nve_hybrid_module]\npub trait T<U> {}".into(),
+            "#[nv_hybrid_module]\npub trait T<U> {}".into(),
             "generic parameters",
         ),
         (
-            "#[nve_hybrid_module]\npub trait T: Clone {}".into(),
+            "#[nv_hybrid_module]\npub trait T: Clone {}".into(),
             "supertraits",
         ),
         (
-            "#[nve_hybrid_enum]\npub enum E { A(u32) }".into(),
+            "#[nv_hybrid_enum]\npub enum E { A(u32) }".into(),
             "unit variants",
         ),
         (
-            "#[nve_hybrid_enum]\npub enum E { B { x: u8 } }".into(),
+            "#[nv_hybrid_enum]\npub enum E { B { x: u8 } }".into(),
             "unit variants",
         ),
         (
-            "#[nve_hybrid_enum]\npub enum E { A = 4294967295, B }".into(),
+            "#[nv_hybrid_enum]\npub enum E { A = 4294967295, B }".into(),
             "overflows u32",
         ),
         (
-            "#[nve_hybrid_enum]\n#[repr(u8)]\n#[repr(u32)]\npub enum E { A }".into(),
+            "#[nv_hybrid_enum]\n#[repr(u8)]\n#[repr(u32)]\npub enum E { A }".into(),
             "conflicting integer reprs",
         ),
         (
-            "#[nve_hybrid_struct]\npub struct S<T> { pub x: T }".into(),
+            "#[nv_hybrid_struct]\npub struct S<T> { pub x: T }".into(),
             "generic parameters",
         ),
         (
-            "#[nve_hybrid_union]\npub union U<T> { pub x: T }".into(),
+            "#[nv_hybrid_union]\npub union U<T> { pub x: T }".into(),
             "generic parameters",
         ),
         (
-            "#[nve_hybrid_alias]\npub type A<T> = u32;".into(),
+            "#[nv_hybrid_alias]\npub type A<T> = u32;".into(),
             "generic parameters",
         ),
         (
-            "#[nve_hybrid_struct]\npub struct S(u32);".into(),
+            "#[nv_hybrid_struct]\npub struct S(u32);".into(),
             "named fields",
         ),
         (field("Vec<>"), "empty `<>`"),
@@ -459,55 +459,55 @@ fn unsupported_forms_are_located_errors() {
         (field("Result"), "`Result` needs its type arguments"),
         (field("u32<u8>"), "unsupported generic type"),
         (
-            "#[nve_hybrid_struct]\npub struct S {\n    pub r#type: u32,\n}".into(),
+            "#[nv_hybrid_struct]\npub struct S {\n    pub r#type: u32,\n}".into(),
             "raw identifier `r#type`",
         ),
         (
-            "#[nve_hybrid_struct]\n#[repr(C, packed)]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct]\n#[repr(C, packed)]\npub struct S { pub x: u8 }".into(),
             "packed layouts",
         ),
         (
-            "#[nve_hybrid_struct]\n#[repr(C, align(1 +))]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct]\n#[repr(C, align(1 +))]\npub struct S { pub x: u8 }".into(),
             "align(N)",
         ),
         (
-            "#[nve_hybrid_struct]\n#[repr(align(3))]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct]\n#[repr(align(3))]\npub struct S { pub x: u8 }".into(),
             "power of two",
         ),
         (
-            "#[nve_hybrid_struct]\n#[repr(transparent)]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct]\n#[repr(transparent)]\npub struct S { pub x: u8 }".into(),
             "unsupported `#[repr(transparent)]`",
         ),
         (
-            "#[nve_hybrid_struct = 16]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct = 16]\npub struct S { pub x: u8 }".into(),
             "not `#[attr = value]`",
         ),
         (
-            "#[nve_hybrid_struct(size)]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct(size)]\npub struct S { pub x: u8 }".into(),
             "`size` needs a value",
         ),
         (
-            "#[nve_hybrid_struct(sizee = 4)]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct(sizee = 4)]\npub struct S { pub x: u8 }".into(),
             "unknown key `sizee`",
         ),
         (
-            "#[nve_hybrid_struct(size = 1, size = 2)]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struct(size = 1, size = 2)]\npub struct S { pub x: u8 }".into(),
             "given twice",
         ),
         (
-            "#[nve_hybrid_module(interface_id)]\npub trait T {}".into(),
+            "#[nv_hybrid_module(interface_id)]\npub trait T {}".into(),
             "`interface_id` needs a value",
         ),
         (
-            "#[nve_hybrid_module(interface_id = 4294967296)]\npub trait T {}".into(),
+            "#[nv_hybrid_module(interface_id = 4294967296)]\npub trait T {}".into(),
             "exceeds u32::MAX",
         ),
         (
-            "#[nve_hybrid_module(name = 5)]\npub trait T {}".into(),
+            "#[nv_hybrid_module(name = 5)]\npub trait T {}".into(),
             "expected a string for `name`",
         ),
         (
-            "#[nve_hybrid_view(c_name = \"X\")]\npub trait V {}".into(),
+            "#[nv_hybrid_view(c_name = \"X\")]\npub trait V {}".into(),
             "unknown key `c_name`",
         ),
         (
@@ -527,20 +527,20 @@ fn unsupported_forms_are_located_errors() {
             "without `::` prefix or generics",
         ),
         (
-            "#[nve_hybrid_namespace]\n#[nve_hybrid_const]\npub const X: u32 = 1;".into(),
+            "#[nv_hybrid_namespace]\n#[nv_hybrid_const]\npub const X: u32 = 1;".into(),
             "unknown hybrid spec attribute",
         ),
         (
-            "#[nve_hybrid_struc]\npub struct S { pub x: u8 }".into(),
+            "#[nv_hybrid_struc]\npub struct S { pub x: u8 }".into(),
             "unknown hybrid spec attribute",
         ),
         // Markers: wrong item kind, duplicates, namespaces.
-        ("#[nve_hybrid_struct]\npub enum E { A }".into(), "`#[nve_hybrid_struct]` is not valid on an enum"),
-        ("#[nve_hybrid_c_fn]\npub const X: u32 = 1;".into(), "`#[nve_hybrid_c_fn]` is not valid on a const"),
-        ("#[nve_hybrid_struct]\n#[nve_hybrid_struct]\npub struct S { pub x: u8 }".into(), "is given twice"),
+        ("#[nv_hybrid_struct]\npub enum E { A }".into(), "`#[nv_hybrid_struct]` is not valid on an enum"),
+        ("#[nv_hybrid_c_fn]\npub const X: u32 = 1;".into(), "`#[nv_hybrid_c_fn]` is not valid on a const"),
+        ("#[nv_hybrid_struct]\n#[nv_hybrid_struct]\npub struct S { pub x: u8 }".into(), "is given twice"),
         // Member and field attributes.
         (view("    #[porp] fn x(&self) -> i32;"), "unexpected attribute `#[porp]`"),
-        (view("    #[optional] fn x(&self);"), "#[optional] is only valid inside #[nve_hybrid_module]"),
+        (view("    #[optional] fn x(&self);"), "#[optional] is only valid inside #[nv_hybrid_module]"),
         (view("    #[event(bubbles)] fn on_x(&self);"), "unknown `#[event(...)]` flag `bubbles`"),
         (view("    #[prop] #[prop] fn x(&self) -> i32;"), "is given twice"),
         (module("    #[optional(x)] fn f(&self);"), "this attribute takes no arguments"),
@@ -549,28 +549,28 @@ fn unsupported_forms_are_located_errors() {
         (module("    fn f(self: Box<Self>);"), "`&self` or `&mut self`"),
         (module("    fn f(&self, mut a: u32);"), "no `ref`, `mut`, or `@`"),
         (module("    fn f(&self, ref a: u32);"), "no `ref`, `mut`, or `@`"),
-        ("#[nve_hybrid_struct]\npub struct S {\n    #[offset(0)] #[offset(0)] pub x: u8,\n}".into(), "is given twice"),
-        ("#[nve_hybrid_struct]\npub struct S {\n    #[ofset(0)] pub x: u8,\n}".into(), "unexpected attribute `#[ofset]`"),
-        ("#[nve_hybrid_struct]\npub struct S {\n    #[offset(-4)] pub x: u8,\n}".into(), "non-negative integer"),
-        ("#[nve_hybrid_enum]\npub enum E {\n    #[prop] A,\n}".into(), "unexpected attribute `#[prop]` on an enum variant"),
+        ("#[nv_hybrid_struct]\npub struct S {\n    #[offset(0)] #[offset(0)] pub x: u8,\n}".into(), "is given twice"),
+        ("#[nv_hybrid_struct]\npub struct S {\n    #[ofset(0)] pub x: u8,\n}".into(), "unexpected attribute `#[ofset]`"),
+        ("#[nv_hybrid_struct]\npub struct S {\n    #[offset(-4)] pub x: u8,\n}".into(), "non-negative integer"),
+        ("#[nv_hybrid_enum]\npub enum E {\n    #[prop] A,\n}".into(), "unexpected attribute `#[prop]` on an enum variant"),
         // Argument syntax.
-        ("#[nve_hybrid_const(x = 1)]\npub const X: u32 = 1;".into(), "this attribute takes no arguments"),
-        ("#[nve_hybrid_struct(a::b = 1)]\npub struct S { pub x: u8 }".into(), "plain identifiers"),
+        ("#[nv_hybrid_const(x = 1)]\npub const X: u32 = 1;".into(), "this attribute takes no arguments"),
+        ("#[nv_hybrid_struct(a::b = 1)]\npub struct S { pub x: u8 }".into(), "plain identifiers"),
         // `repr` / `align` consistency and ranges.
-        ("#[nve_hybrid_enum]\n#[repr(align(8))]\npub enum E { A }".into(), "not valid on an enum"),
-        ("#[nve_hybrid_struct]\n#[repr(u8)]\npub struct S { pub x: u8 }".into(), "not valid on a struct or union"),
-        ("#[nve_hybrid_struct(align = 8)]\n#[repr(C, align(8))]\npub struct S { pub x: u8 }".into(), "give the alignment once"),
-        ("#[nve_hybrid_struct]\n#[repr(align(8))]\n#[repr(align(16))]\npub struct S { pub x: u8 }".into(), "`align(N)` is given twice"),
-        ("#[nve_hybrid_enum]\n#[repr(u8)]\npub enum E { A = 255, B }".into(), "does not fit `#[repr(u8)]`"),
+        ("#[nv_hybrid_enum]\n#[repr(align(8))]\npub enum E { A }".into(), "not valid on an enum"),
+        ("#[nv_hybrid_struct]\n#[repr(u8)]\npub struct S { pub x: u8 }".into(), "not valid on a struct or union"),
+        ("#[nv_hybrid_struct(align = 8)]\n#[repr(C, align(8))]\npub struct S { pub x: u8 }".into(), "give the alignment once"),
+        ("#[nv_hybrid_struct]\n#[repr(align(8))]\n#[repr(align(16))]\npub struct S { pub x: u8 }".into(), "`align(N)` is given twice"),
+        ("#[nv_hybrid_enum]\n#[repr(u8)]\npub enum E { A = 255, B }".into(), "does not fit `#[repr(u8)]`"),
         ("extern \"system\" {}".into(), "only the `extern \"C\"` ABI"),
         // `cfg` is never evaluated, so it is rejected wherever it appears.
-        ("#[cfg(test)]\n#[nve_hybrid_const]\npub const X: u32 = 1;".into(), "`#[cfg]` is not evaluated"),
-        ("#![cfg_attr(x, y)]\n#[nve_hybrid_const]\npub const X: u32 = 1;".into(), "`#[cfg_attr]` is not evaluated"),
+        ("#[cfg(test)]\n#[nv_hybrid_const]\npub const X: u32 = 1;".into(), "`#[cfg]` is not evaluated"),
+        ("#![cfg_attr(x, y)]\n#[nv_hybrid_const]\npub const X: u32 = 1;".into(), "`#[cfg_attr]` is not evaluated"),
         (module("    #[cfg(x)] fn f(&self);"), "`#[cfg]` is not evaluated"),
-        ("#[nve_hybrid_struct]\npub struct S {\n    #[cfg(x)] pub x: u8,\n}".into(), "`#[cfg]` is not evaluated"),
-        ("#[nve_hybrid_enum]\npub enum E {\n    #[cfg_attr(x, y)] A,\n}".into(), "`#[cfg_attr]` is not evaluated"),
+        ("#[nv_hybrid_struct]\npub struct S {\n    #[cfg(x)] pub x: u8,\n}".into(), "`#[cfg]` is not evaluated"),
+        ("#[nv_hybrid_enum]\npub enum E {\n    #[cfg_attr(x, y)] A,\n}".into(), "`#[cfg_attr]` is not evaluated"),
         // Only the namespace may be an inner attribute.
-        ("#[nve_hybrid_module]\npub trait T {\n    #![nve_hybrid_view]\n}".into(), "must be an outer attribute"),
+        ("#[nv_hybrid_module]\npub trait T {\n    #![nv_hybrid_view]\n}".into(), "must be an outer attribute"),
         // Member attributes are single identifiers; tool attributes stay harmless.
         (view("    #[doc::prop] fn x(&self) -> i32;"), "unexpected attribute `#[doc::prop]`"),
         (view("    #[a::prop] fn x(&self) -> i32;"), "unexpected attribute `#[a::prop]`"),
@@ -579,11 +579,11 @@ fn unsupported_forms_are_located_errors() {
         (view("    #[clippy::prop] fn x(&self) -> i32;"), "unexpected attribute `#[clippy::prop]`"),
         (view("    #[rustfmt::event] fn on_x(&self);"), "unexpected attribute `#[rustfmt::event]`"),
         (module("    #[clippy::optional] fn f(&self);"), "unexpected attribute `#[clippy::optional]`"),
-        ("#[nve_hybrid_struct]\npub struct S {\n    #[clippy::offset(0)] pub x: u8,\n}".into(), "unexpected attribute `#[clippy::offset]`"),
+        ("#[nv_hybrid_struct]\npub struct S {\n    #[clippy::offset(0)] pub x: u8,\n}".into(), "unexpected attribute `#[clippy::offset]`"),
         // The first offending attribute in source order is reported.
         (module("    #[cfg(test)] #[prop] fn x(&self) -> i32;"), "`#[cfg]` is not evaluated"),
-        (module("    #[prop] #[cfg(test)] fn x(&self) -> i32;"), "only valid inside #[nve_hybrid_view]"),
-        (module("    #[method] fn f(&self);"), "#[method] is only valid inside #[nve_hybrid_view]"),
+        (module("    #[prop] #[cfg(test)] fn x(&self) -> i32;"), "only valid inside #[nv_hybrid_view]"),
+        (module("    #[method] fn f(&self);"), "#[method] is only valid inside #[nv_hybrid_view]"),
         // Parameters and receivers carry no attributes `cfg` could drop.
         (module("    fn f(&self, #[cfg(x)] a: u32);"), "`#[cfg]` is not evaluated"),
         (module("    fn f(#[cfg_attr(x, y)] &self);"), "`#[cfg_attr]` is not evaluated"),
@@ -591,11 +591,11 @@ fn unsupported_forms_are_located_errors() {
         (module("    fn f(&'static self);"), "no lifetime"),
         (module("    fn f(&'a mut self);"), "no lifetime"),
         (module("    fn f(&self, a @ _: u32);"), "no `ref`, `mut`, or `@`"),
-        ("#[nve_hybrid_enum]\n#[repr(u8)]\n#[repr(u8)]\npub enum E { A }".into(), "`repr(u8)` is given twice"),
-        ("#[nve_hybrid_enum]\n#[repr(u8)]\n#[repr(u16)]\npub enum E { A }".into(), "conflicting integer reprs"),
+        ("#[nv_hybrid_enum]\n#[repr(u8)]\n#[repr(u8)]\npub enum E { A }".into(), "`repr(u8)` is given twice"),
+        ("#[nv_hybrid_enum]\n#[repr(u8)]\n#[repr(u16)]\npub enum E { A }".into(), "conflicting integer reprs"),
     ];
     for (source, expected) in &cases {
-        let wrapped = format!("#[nve_hybrid_spec] pub mod ffi {{\n{source}\n}}");
+        let wrapped = format!("#[nativeview_hybrid_spec] pub mod ffi {{\n{source}\n}}");
         let (line, col, message) =
             try_location(&wrapped).unwrap_or_else(|e| panic!("{source}\n=> {e}"));
         assert!(
@@ -609,25 +609,25 @@ fn unsupported_forms_are_located_errors() {
     }
     // File-level inner marker and malformed syntax errors are located cleanly.
     let (_, _, file_marker_msg) = try_location(
-        "#![nve_hybrid_struct]\n#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_const] pub const X: u32 = 1; }",
+        "#![nv_hybrid_struct]\n#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_const] pub const X: u32 = 1; }",
     )
     .expect("file inner marker error");
     assert!(file_marker_msg.contains("not valid on the file"), "{file_marker_msg}");
     assert!(
-        try_location("#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_module]\npub trait T {")
+        try_location("#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_module]\npub trait T {")
             .expect("unbalanced delimiter")
             .2
             .contains("unbalanced delimiter")
     );
     // An unclosed brace and an early end of input are located at the open brace / end of input.
     assert_eq!(
-        try_location("#[nve_hybrid_module]\npub trait T {")
+        try_location("#[nv_hybrid_module]\npub trait T {")
             .expect("error")
             .0,
         2
     );
     assert_eq!(
-        try_location("#[nve_hybrid_struct]\npub struct")
+        try_location("#[nv_hybrid_struct]\npub struct")
             .expect("error")
             .0,
         2
@@ -636,11 +636,11 @@ fn unsupported_forms_are_located_errors() {
 
 #[test]
 fn parses_direct_services_fixture_and_validates_direct_rules() {
-    use nve_codegen::{HybridBinding, HybridImpl};
+    use nativeview_codegen::{HybridBinding, HybridImpl};
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/direct_services.rs");
-    let spec = nve_codegen::parse_hybrid_rust_spec_file(&path).expect("direct_services parses");
+    let spec = nativeview_codegen::parse_hybrid_rust_spec_file(&path).expect("direct_services parses");
     assert_eq!(spec.namespace.as_deref(), Some("direct_services"));
     assert_eq!(spec.enums.len(), 3);
     assert_eq!(spec.enums[0].repr.as_deref(), Some("u8"));
@@ -677,9 +677,9 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
     // Host module method MUST return Result<T, E> (Delta 2.1).
     let err = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_spec]
+        #[nativeview_hybrid_spec]
         pub mod ffi {
-            #[nve_hybrid_module(name = "BadHost", impl = "host")]
+            #[nv_hybrid_module(name = "BadHost", impl = "host")]
             pub trait BadHostSpec {
                 fn bare(&self) -> u32;
             }
@@ -692,12 +692,12 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
     // Non-negative error enum rejected in Result<T, E>.
     let err = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_spec]
+        #[nativeview_hybrid_spec]
         pub mod ffi {
-            #[nve_hybrid_enum]
+            #[nv_hybrid_enum]
             #[repr(i32)]
             pub enum BadErr { Ok = 0, Fail = -1 }
-            #[nve_hybrid_module(name = "BadErrMod", impl = "host")]
+            #[nv_hybrid_module(name = "BadErrMod", impl = "host")]
             pub trait BadErrModSpec {
                 fn f(&self) -> Result<(), BadErr>;
             }
@@ -709,14 +709,14 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
 
     // Vtable rejects async fn, impl = "host", and module events.
     for bad in [
-        r#"#[nve_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { async fn f(&self); }"#,
-        r#"#[nve_hybrid_module(name = "A", binding = "vtable", impl = "host")] pub trait ASpec { fn f(&self) -> Result<(), String>; }"#,
-        r#"#[nve_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { #[event] fn on_x(&self); }"#,
-        r#"#[nve_hybrid_module(name = "A", binding = "direct", c_name = "Foo")] pub trait ASpec { fn f(&self); }"#,
-        r#"#[nve_hybrid_module(name = "A", binding = "direct", impl = "rust")] pub trait ASpec { #[optional] fn f(&self); }"#,
-        r#"#[nve_hybrid_union(default = false)] pub union BadUnion { a: u32, b: f32 }"#,
+        r#"#[nv_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { async fn f(&self); }"#,
+        r#"#[nv_hybrid_module(name = "A", binding = "vtable", impl = "host")] pub trait ASpec { fn f(&self) -> Result<(), String>; }"#,
+        r#"#[nv_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { #[event] fn on_x(&self); }"#,
+        r#"#[nv_hybrid_module(name = "A", binding = "direct", c_name = "Foo")] pub trait ASpec { fn f(&self); }"#,
+        r#"#[nv_hybrid_module(name = "A", binding = "direct", impl = "rust")] pub trait ASpec { #[optional] fn f(&self); }"#,
+        r#"#[nv_hybrid_union(default = false)] pub union BadUnion { a: u32, b: f32 }"#,
     ] {
-        let wrapped = format!("#[nve_hybrid_spec] pub mod ffi {{ {bad} }}");
+        let wrapped = format!("#[nativeview_hybrid_spec] pub mod ffi {{ {bad} }}");
         assert!(parse_hybrid_rust_spec(&wrapped).is_err(), "expected error for: {bad}");
     }
 }
@@ -725,45 +725,45 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
 fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
     let spec = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_spec]
+        #[nativeview_hybrid_spec]
         pub mod ffi {
-            #[nve_hybrid_struct(default = false)]
+            #[nv_hybrid_struct(default = false)]
             pub struct LocaleCfg {
                 pub tag: String,
                 pub tz: String,
             }
 
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct FilterCfg {
                 pub label: String,
                 pub exts: Vec<String>,
             }
 
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct ThemeMetrics {
                 pub scale: f32,
                 pub dark: bool,
             }
 
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct LocaleEnvelope {
                 pub active: LocaleCfg,
                 pub revision: u32,
             }
 
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct OptionalLocaleHolder {
                 pub maybe: Option<LocaleCfg>,
                 pub history: Vec<LocaleCfg>,
             }
 
-            #[nve_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
+            #[nv_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
             pub trait SampleSpec {
-                fn get_locale(&self) -> Result<LocaleCfg, NveModStatus>;
-                fn get_filter(&self) -> Result<FilterCfg, NveModStatus>;
-                fn get_theme(&self) -> Result<ThemeMetrics, NveModStatus>;
-                fn get_envelope(&self) -> Result<LocaleEnvelope, NveModStatus>;
-                fn get_holder(&self) -> Result<OptionalLocaleHolder, NveModStatus>;
+                fn get_locale(&self) -> Result<LocaleCfg, NvModStatus>;
+                fn get_filter(&self) -> Result<FilterCfg, NvModStatus>;
+                fn get_theme(&self) -> Result<ThemeMetrics, NvModStatus>;
+                fn get_envelope(&self) -> Result<LocaleEnvelope, NvModStatus>;
+                fn get_holder(&self) -> Result<OptionalLocaleHolder, NvModStatus>;
                 #[event(retained)]
                 fn locale_changed(locale: LocaleCfg);
                 #[event]
@@ -783,38 +783,38 @@ fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
     assert!(!spec.find_struct("FilterCfg").unwrap().no_default);
     assert!(spec.find_struct("FilterCfg").unwrap().supports_default(&spec));
 
-    let files = nve_codegen::generate_hybrid_rust(&spec).expect("generate rust");
+    let files = nativeview_codegen::generate_hybrid_rust(&spec).expect("generate rust");
     let generated = &files[0].content;
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct LocaleCfg"),
-        "LocaleCfg must derive Eq+Hash+NveCodec and omit Default:\n{generated}"
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct LocaleCfg"),
+        "LocaleCfg must derive Eq+Hash+NvCodec and omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct LocaleEnvelope"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct LocaleEnvelope"),
         "Enclosing LocaleEnvelope holding default=false LocaleCfg must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct OptionalLocaleHolder"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec, Default)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct OptionalLocaleHolder"),
         "Option<LocaleCfg> and Vec<LocaleCfg> still implement Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleLocaleChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct SampleLocaleChangedEvent"),
         "Event payload holding default=false LocaleCfg must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleEnvelopeChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct SampleEnvelopeChangedEvent"),
         "Event payload holding transitively non-default LocaleEnvelope must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleFilterChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec, Default)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct SampleFilterChangedEvent"),
         "Event payload with default-supporting FilterCfg must retain Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct FilterCfg"),
-        "FilterCfg must derive Eq+Hash+NveCodec+Default:\n{generated}"
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nativeview_abi::NvCodec, Default)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct FilterCfg"),
+        "FilterCfg must derive Eq+Hash+NvCodec+Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct ThemeMetrics"),
+        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, nativeview_abi::NvCodec, Default)]\n#[nativeview_codec(crate_path = \"nativeview_abi::codec\")]\npub struct ThemeMetrics"),
         "ThemeMetrics (contains f32) must omit Eq+Hash:\n{generated}"
     );
 }

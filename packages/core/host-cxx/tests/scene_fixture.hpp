@@ -1,5 +1,5 @@
-// Shared by the C++20 reader suites: a hand-built `NveSceneView` (3 live nodes, one dense
-// `nve.visual` table, a UTF-8 text slab) and its table rows.
+// Shared by the C++20 reader suites: a hand-built `NvSceneView` (3 live nodes, one dense
+// `nv.visual` table, a UTF-8 text slab) and its table rows.
 #pragma once
 
 #include <bit>
@@ -7,12 +7,12 @@
 #include <string_view>
 #include <vector>
 
-#include "nve/host/scene_reader.hpp"
+#include "nv/host/scene_reader.hpp"
 
-namespace nve::host::test_fixture {
+namespace nv::host::test_fixture {
 
-constexpr Key64 kVisual = Key64::of("nve.visual");
-constexpr Key64 kSchema = Key64{NVE_RUNTIME_SCHEMA_HASH};
+constexpr Key64 kVisual = Key64::of("nv.visual");
+constexpr Key64 kSchema = Key64{NV_RUNTIME_SCHEMA_HASH};
 
 inline uint32_t f32_bits(float f) { return std::bit_cast<uint32_t>(f); }
 
@@ -26,24 +26,24 @@ inline std::vector<uint32_t> make_rows() {
 }
 
 struct SceneFixture {
-  std::vector<NveNodeRow> node_rows = make_node_rows();
-  std::vector<NveLayoutRect> rects{{0.f, 0.f, 1.f, 1.f}, {1.f, 1.f, 2.f, 2.f}, {2.f, 2.f, 3.f, 3.f}};
+  std::vector<NvNodeRow> node_rows = make_node_rows();
+  std::vector<NvLayoutRect> rects{{0.f, 0.f, 1.f, 1.f}, {1.f, 1.f, 2.f, 2.f}, {2.f, 2.f, 3.f, 3.f}};
   /// Scene facts; `view()` binds them (mutable: binding fills the entry table).
-  mutable nve::host::SceneFactsTable facts{.top_layer_states = std::vector<uint8_t>(3, NVE_TOP_LAYER_STATE_NONE),
-                                           .box_kinds = std::vector<uint8_t>(3, NVE_BOX_KIND_BOX)};
+  mutable nv::host::SceneFactsTable facts{.top_layer_states = std::vector<uint8_t>(3, NV_TOP_LAYER_STATE_NONE),
+                                           .box_kinds = std::vector<uint8_t>(3, NV_BOX_KIND_BOX)};
   std::string_view text = "h\xC3\xA9" "\xF0\x9F\x9A\x80";  // "hé" + rocket
   std::vector<uint32_t> children{2u, 3u};
   std::vector<uint32_t> dirty{0u, 2u};
   std::vector<uint32_t> removed{42u};
   std::vector<uint32_t> rows = make_rows();
-  std::vector<NveTableView> tables{
+  std::vector<NvTableView> tables{
       {kVisual.lo(), kVisual.hi(), 0u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr, nullptr,
        nullptr}};
 
-  static std::vector<NveNodeRow> make_node_rows() {
-    std::vector<NveNodeRow> out(3);
-    for (NveNodeRow& r : out) r = NveNodeRow{};
-    for (NveNodeRow& r : out) r.flags = static_cast<uint8_t>(NVE_NODE_ROW_FLAG_LIVE);
+  static std::vector<NvNodeRow> make_node_rows() {
+    std::vector<NvNodeRow> out(3);
+    for (NvNodeRow& r : out) r = NvNodeRow{};
+    for (NvNodeRow& r : out) r.flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE);
     out[0].child_off = 0u;
     out[0].child_len = 2u;
     out[1].child_off = 2u;
@@ -51,8 +51,8 @@ struct SceneFixture {
     return out;
   }
 
-  NveSceneView view() const {
-    NveSceneView v{};
+  NvSceneView view() const {
+    NvSceneView v{};
     v.schema_hash = kSchema.value;
     v.frame_id = 7u;
     v.node_capacity = static_cast<uint32_t>(node_rows.size());
@@ -73,4 +73,4 @@ struct SceneFixture {
   }
 };
 
-}  // namespace nve::host::test_fixture
+}  // namespace nv::host::test_fixture

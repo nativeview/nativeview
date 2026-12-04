@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use nve_arch_invariants::repo_index::git_tracked_files;
+use nativeview_arch_invariants::repo_index::git_tracked_files;
 
 fn git(dir: &Path, args: &[&str]) -> bool {
     Command::new("git")
@@ -20,7 +20,7 @@ fn git(dir: &Path, args: &[&str]) -> bool {
 /// tracked file, so its production LOC counts once.
 #[test]
 fn unmerged_paths_are_listed_once() {
-    let dir = std::env::temp_dir().join(format!("nve-tracked-files-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv-tracked-files-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     let write = |content: &str| std::fs::write(dir.join("a.rs"), content).expect("write a.rs");

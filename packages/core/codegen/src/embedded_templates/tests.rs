@@ -8,7 +8,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "nve_embedded_templates_{name}_{}",
+            "nv_embedded_templates_{name}_{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

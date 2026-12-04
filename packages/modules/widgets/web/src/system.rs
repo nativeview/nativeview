@@ -1,62 +1,62 @@
-//! `WebTableSystem` plugin for `nve.widget.style` and `nve.widget.action`.
+//! `WebTableSystem` plugin for `nv.widget.style` and `nv.widget.action`.
 //!
 //! Applies Studio preview data attributes cleanly across both SSR (`write_ssr_attrs`) and live
 //! DOM commits (`commit_node`) with stack-allocated hex formatting for `action_id` (zero heap
 //! allocations) and symmetric attribute removal on update or table detach.
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_widgets::{
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_widgets::{
     ImageAccentMode, WidgetAction, WidgetStyle, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 
-pub const ATTR_ACCENTABLE: &str = "data-nve-widget-accentable";
-pub const ATTR_PRIVACY_SENSITIVE: &str = "data-nve-widget-privacy-sensitive";
-pub const ATTR_CONTAINER_SHAPE: &str = "data-nve-widget-container-shape";
-pub const ATTR_IMAGE_ACCENT: &str = "data-nve-widget-image-accent";
-pub const ATTR_ACTION_ID: &str = "data-nve-widget-action-id";
-pub const ATTR_ACTION_TOGGLE: &str = "data-nve-widget-action-toggle";
-pub const ATTR_ACTION_OPENS_APP: &str = "data-nve-widget-action-opens-app";
-pub const ATTR_ACTION_ROUTE: &str = "data-nve-widget-action-route";
+pub const ATTR_ACCENTABLE: &str = "data-nv-widget-accentable";
+pub const ATTR_PRIVACY_SENSITIVE: &str = "data-nv-widget-privacy-sensitive";
+pub const ATTR_CONTAINER_SHAPE: &str = "data-nv-widget-container-shape";
+pub const ATTR_IMAGE_ACCENT: &str = "data-nv-widget-image-accent";
+pub const ATTR_ACTION_ID: &str = "data-nv-widget-action-id";
+pub const ATTR_ACTION_TOGGLE: &str = "data-nv-widget-action-toggle";
+pub const ATTR_ACTION_OPENS_APP: &str = "data-nv-widget-action-opens-app";
+pub const ATTR_ACTION_ROUTE: &str = "data-nv-widget-action-route";
 
-/// `WebTableSystem` handling both [`WidgetStyle`] (`nve.widget.style`) and [`WidgetAction`]
-/// (`nve.widget.action`) for Web/SSR Studio previews.
+/// `WebTableSystem` handling both [`WidgetStyle`] (`nv.widget.style`) and [`WidgetAction`]
+/// (`nv.widget.action`) for Web/SSR Studio previews.
 ///
 /// Register both slots onto a [`WebBackend`] in one call via [`WidgetWebSystem::register`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WidgetWebSystem {
-    /// Handles `nve.widget.style` (`data-nve-widget-accentable`, `data-nve-widget-privacy-sensitive`,
-    /// `data-nve-widget-container-shape`, `data-nve-widget-image-accent`).
+    /// Handles `nv.widget.style` (`data-nv-widget-accentable`, `data-nv-widget-privacy-sensitive`,
+    /// `data-nv-widget-container-shape`, `data-nv-widget-image-accent`).
     #[default]
     Style,
-    /// Handles `nve.widget.action` (`data-nve-widget-action-id`, `data-nve-widget-action-toggle`,
-    /// `data-nve-widget-action-opens-app`, `data-nve-widget-action-route`).
+    /// Handles `nv.widget.action` (`data-nv-widget-action-id`, `data-nv-widget-action-toggle`,
+    /// `data-nv-widget-action-opens-app`, `data-nv-widget-action-route`).
     Action,
 }
 
 impl WidgetWebSystem {
-    /// Returns the `nve.widget.style` system instance.
+    /// Returns the `nv.widget.style` system instance.
     #[inline]
     pub const fn style() -> Self {
         Self::Style
     }
 
-    /// Returns the `nve.widget.action` system instance.
+    /// Returns the `nv.widget.action` system instance.
     #[inline]
     pub const fn action() -> Self {
         Self::Action
     }
 
-    /// Registers both `nve.widget.style` and `nve.widget.action` systems on `backend`.
+    /// Registers both `nv.widget.style` and `nv.widget.action` systems on `backend`.
     pub fn register(backend: &mut WebBackend) {
         backend.register_table_system(Self::Style);
         backend.register_table_system(Self::Action);
     }
 
-    /// Registers both `nve.widget.style` and `nve.widget.action` systems in `registry`.
+    /// Registers both `nv.widget.style` and `nv.widget.action` systems in `registry`.
     pub fn register_in(registry: &mut WebTableRegistry) {
         registry.register(Self::Style);
         registry.register(Self::Action);

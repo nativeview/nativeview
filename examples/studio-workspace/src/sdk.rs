@@ -1,21 +1,21 @@
-//! Lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) + single-binary
+//! Lean `NV_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) + single-binary
 //! [`ServiceSlots`] fallback for **Aether Studio Workspace**.
 //!
-//! Direct-First `NVE_IFACE_DIRECT_HOST = 6` state lives exclusively on `DioxusSurface::direct_host()`
+//! Direct-First `NV_IFACE_DIRECT_HOST = 6` state lives exclusively on `DioxusSurface::direct_host()`
 //! / `DioxusSurface::direct_events()` and is accessed via [`crate::direct_host`].
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 
-use nve_abi::{NveHostBatchError, NveHostCallbacks};
-use nve_clipboard::{ClipboardBackend, MemoryClipboard};
-use nve_haptics::{HapticsBackend, MemoryHaptics};
-use nve_host_services::{
+use nativeview_abi::{NvHostBatchError, NvHostCallbacks};
+use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_haptics::{HapticsBackend, MemoryHaptics};
+use nativeview_host_services::{
     FfiHostServices, HostChannelEvent, HostEvent, HostServiceProvider, InvokeResult,
     MemoryHostServices, ServiceError, ServiceSlots, TypedEventBus,
 };
-use nve_linking::{LinkingBackend, MemoryLinking};
-use nve_system_env::{
+use nativeview_linking::{LinkingBackend, MemoryLinking};
+use nativeview_system_env::{
     ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, SystemEnvBridge,
     SystemEnvEvent, ThemeSnapshot,
 };
@@ -70,7 +70,7 @@ fn default_slots(env: StudioSystemEnv) -> ServiceSlots {
         .build()
 }
 
-/// Lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) provider and single-binary
+/// Lean `NV_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) provider and single-binary
 /// [`ServiceSlots`] fallback for Aether Studio Workspace.
 pub struct StudioHostServices {
     ffi: FfiHostServices,
@@ -131,12 +131,12 @@ impl StudioHostServices {
         }
     }
 
-    /// Binds or unbinds lean `NVE_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
-    pub fn bind_host(&self, callbacks: Option<NveHostCallbacks>) {
+    /// Binds or unbinds lean `NV_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
+    pub fn bind_host(&self, callbacks: Option<NvHostCallbacks>) {
         self.ffi.bind(callbacks);
     }
 
-    /// Returns `true` when lean `NVE_IFACE_HOST = 5` native host callbacks are currently bound.
+    /// Returns `true` when lean `NV_IFACE_HOST = 5` native host callbacks are currently bound.
     pub fn is_ffi_bound(&self) -> bool {
         self.ffi.is_bound()
     }
@@ -178,9 +178,9 @@ impl StudioHostServices {
         report
     }
 
-    /// Ingests a canonical lean `NveHostEventBatch` (`NVHB` v1) through `FfiHostServices`
+    /// Ingests a canonical lean `NvHostEventBatch` (`NVHB` v1) through `FfiHostServices`
     /// (`SERVICE_WINDOW` / `SERVICE_CHANNEL` responses & broadcasts).
-    pub fn ingest_host_batch(&self, batch: &[u8]) -> Result<HostEventSyncReport, NveHostBatchError> {
+    pub fn ingest_host_batch(&self, batch: &[u8]) -> Result<HostEventSyncReport, NvHostBatchError> {
         let stats = self.ffi.ingest_batch(batch)?;
         let _ = self.ffi.typed_events().drain_typed::<HostChannelEvent>();
         Ok(HostEventSyncReport {
@@ -282,7 +282,7 @@ impl HostServiceProvider for StudioHostServices {
         }
     }
 
-    fn host_completion_sink(&self) -> Option<&nve_host_services::CompletionSink> {
+    fn host_completion_sink(&self) -> Option<&nativeview_host_services::CompletionSink> {
         if self.ffi.is_bound() {
             self.ffi.host_completion_sink()
         } else {

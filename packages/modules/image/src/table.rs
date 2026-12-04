@@ -1,12 +1,12 @@
-//! `nve.image` word table and `nve.res.image_src` flat resource (`ImageSrc` / `ImageSrcView`).
+//! `nv.image` word table and `nv.res.image_src` flat resource (`ImageSrc` / `ImageSrcView`).
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_media_fit::{ImageFit, ImageSampling};
-use nve_store::{
+use nativeview_abi::Key64;
+use nativeview_media_fit::{ImageFit, ImageSampling};
+use nativeview_store::{
     read_bytes_words, read_str_words_unchecked, validate_bytes_words, validate_str_words,
-    write_bytes_words, write_str_words, FlatResource, NodeId, NodeStore, NveTable, Res, ResourceId,
+    write_bytes_words, write_str_words, FlatResource, NodeId, NodeStore, NvTable, Res, ResourceId,
     Rgba, Str, Transaction, ValidatedWords,
 };
 
@@ -53,7 +53,7 @@ impl ImageSrcView<'_> {
 }
 
 impl FlatResource for ImageSrc {
-    const KIND: Key64 = Key64::of("nve.res.image_src");
+    const KIND: Key64 = Key64::of("nv.res.image_src");
     type View<'a> = ImageSrcView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -103,9 +103,9 @@ impl FlatResource for ImageSrc {
     }
 }
 
-/// Image node table (`nve.image`, 7 words).
-#[derive(NveTable)]
-#[nve_table(name = "nve.image", storage = "sparse", flags = "publish | no_inline_context", priority = 50)]
+/// Image node table (`nv.image`, 7 words).
+#[derive(NvTable)]
+#[nv_table(name = "nv.image", storage = "sparse", flags = "publish | no_inline_context", priority = 50)]
 pub struct Image {
     #[effect(realize, paint, measure)]
     pub src: Res<ImageSrc>,
@@ -129,7 +129,7 @@ pub struct Image {
 
 const _: () = assert!(Image::DESC.words() == 7);
 
-/// Value-keyed snapshot of an [`Image`] row for declarative UI builders (`nve_dioxus::table_attr`).
+/// Value-keyed snapshot of an [`Image`] row for declarative UI builders (`nativeview_dioxus::table_attr`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageRow {
     pub src: Option<ImageSrc>,
@@ -169,7 +169,7 @@ impl ImageRow {
     }
 }
 
-/// Reads an `nve.res.image_src` flat resource from `store` (`0`-alloc).
+/// Reads an `nv.res.image_src` flat resource from `store` (`0`-alloc).
 #[inline]
 pub fn read_image_src(store: &NodeStore, id: ResourceId) -> Option<ImageSrcView<'_>> {
     if id.is_none() {
@@ -181,14 +181,14 @@ pub fn read_image_src(store: &NodeStore, id: ResourceId) -> Option<ImageSrcView<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn image_table_wire_layout_and_roundtrip() {
-        assert_eq!(Image::DESC.name, "nve.image");
-        assert_eq!(Image::DESC.key, Key64::of("nve.image"));
+        assert_eq!(Image::DESC.name, "nv.image");
+        assert_eq!(Image::DESC.key, Key64::of("nv.image"));
         assert_eq!(Image::DESC.words(), 7, "Image must stay 7 words (28 bytes)");
-        assert_eq!(ImageSrc::KIND, Key64::of("nve.res.image_src"));
+        assert_eq!(ImageSrc::KIND, Key64::of("nv.res.image_src"));
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

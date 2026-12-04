@@ -17,7 +17,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::Criterion;
-    use nve_ui::{Accent, AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeConfig};
+    use nativeview_ui::{Accent, AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeConfig};
 
     pub fn bench(c: &mut Criterion) {
         let mut g = c.benchmark_group("theme");

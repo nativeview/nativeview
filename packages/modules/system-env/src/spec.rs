@@ -1,17 +1,17 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "system_env")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "system_env")]
 pub mod ffi {
-    /// Raw C-ABI color scheme discriminant matching `nve_abi::ColorScheme::opt_to_u8` (`None = 0`, `Light = 1`, `Dark = 2`).
+    /// Raw C-ABI color scheme discriminant matching `nativeview_abi::ColorScheme::opt_to_u8` (`None = 0`, `Light = 1`, `Dark = 2`).
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum RawColorScheme {
         Unspecified = 0,
         Light = 1,
         Dark = 2,
     }
 
-    /// Raw C-ABI contrast preference matching `nve_abi::ContrastLevel` (`Standard = 0`, `High = 1`).
+    /// Raw C-ABI contrast preference matching `nativeview_abi::ContrastLevel` (`Standard = 0`, `High = 1`).
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum RawContrastLevel {
         Standard = 0,
         High = 1,
@@ -19,7 +19,7 @@ pub mod ffi {
 
     /// 12-byte C-ABI POD system theme & display accessibility snapshot.
     #[repr(C)]
-    #[nve_hybrid_struct(size = 12)]
+    #[nv_hybrid_struct(size = 12)]
     pub struct RawThemeSnapshot {
         #[offset(0)]
         pub color_scheme: RawColorScheme,
@@ -39,14 +39,14 @@ pub mod ffi {
 
     /// Text writing direction for a locale.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum TextDirection {
         Ltr = 0,
         Rtl = 1,
     }
 
     /// System locale & regional formatting snapshot.
-    #[nve_hybrid_struct(default = false)]
+    #[nv_hybrid_struct(default = false)]
     pub struct LocaleSnapshot {
         pub tag: String,
         pub language: String,
@@ -57,7 +57,7 @@ pub mod ffi {
     }
 
     /// Live system theme & locale host capability (`interface_id = 0x0014`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "SystemEnv",
         binding = "direct",
         impl = "host",
@@ -65,9 +65,9 @@ pub mod ffi {
     )]
     pub trait SystemEnvSpec {
         /// Returns the current 12-byte POD system theme snapshot.
-        fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus>;
+        fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus>;
         /// Returns the current system locale snapshot.
-        fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus>;
+        fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus>;
         /// Retained snapshot event emitted when OS appearance, contrast, motion, or DPR changes.
         #[event(retained)]
         fn theme_changed(&self, snapshot: RawThemeSnapshot);

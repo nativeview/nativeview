@@ -3,21 +3,21 @@
 
 use std::collections::HashSet;
 
-use nve_backend_web::css::{format_content_class_with, format_plugin_class, CssClassNaming};
-use nve_backend_web::ssr_variants::ssr_style_overrides_with_naming;
-use nve_backend_web::state_css::format_cursor_rule_with;
-use nve_backend_web::{
+use nativeview_backend_web::css::{format_content_class_with, format_plugin_class, CssClassNaming};
+use nativeview_backend_web::ssr_variants::ssr_style_overrides_with_naming;
+use nativeview_backend_web::state_css::format_cursor_rule_with;
+use nativeview_backend_web::{
     ResolvedNodeStyle, StyleSheetCache, WebBackend, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, RowPatch, TableSlot};
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, RowPatch, TableSlot};
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     ContainerType, DebugId, Interaction, Layout, Responsive, ResponsiveRules, StateRules, Visual,
 };
-use nve_tables::StylePatchExt;
+use nativeview_tables::StylePatchExt;
 
 struct PluginStyleStub(&'static str);
 
@@ -126,7 +126,7 @@ fn cursor_rules_cover_all_kinds_uniquely_in_both_modes() {
         let (c_cls, c_decl) =
             format_cursor_rule_with(kind, CssClassNaming::Compact).expect("compact cursor");
         assert_eq!(r_decl, c_decl);
-        assert!(r_cls.starts_with("nve-c-"), "{r_cls}");
+        assert!(r_cls.starts_with("nv-c-"), "{r_cls}");
         assert!(c_cls.starts_with("_c") && c_cls.len() == 3, "{c_cls}");
         assert!(readable_seen.insert(r_cls), "duplicate readable cursor: {r_cls}");
         assert!(compact_seen.insert(c_cls), "duplicate compact cursor: {c_cls}");
@@ -135,9 +135,9 @@ fn cursor_rules_cover_all_kinds_uniquely_in_both_modes() {
 
 #[test]
 fn compact_hashes_are_fixed_base62_and_preserve_plugin_namespaces() {
-    let r = format_content_class_with(CssClassNaming::Readable, "nve-s-", "_s", &[b"opacity:0.5;"]);
-    let c = format_content_class_with(CssClassNaming::Compact, "nve-s-", "_s", &[b"opacity:0.5;"]);
-    assert_eq!(r.len(), "nve-s-".len() + 8, "{r}");
+    let r = format_content_class_with(CssClassNaming::Readable, "nv-s-", "_s", &[b"opacity:0.5;"]);
+    let c = format_content_class_with(CssClassNaming::Compact, "nv-s-", "_s", &[b"opacity:0.5;"]);
+    assert_eq!(r.len(), "nv-s-".len() + 8, "{r}");
     assert_eq!(c.len(), "_s".len() + 6, "{c}");
     assert!(c.starts_with("_s"), "{c}");
     assert!(c[2..].bytes().all(|b| b.is_ascii_alphanumeric()), "{c}");
@@ -145,12 +145,12 @@ fn compact_hashes_are_fixed_base62_and_preserve_plugin_namespaces() {
     // Deterministic across calls.
     assert_eq!(
         c,
-        format_content_class_with(CssClassNaming::Compact, "nve-s-", "_s", &[b"opacity:0.5;"])
+        format_content_class_with(CssClassNaming::Compact, "nv-s-", "_s", &[b"opacity:0.5;"])
     );
 
     // Distinct plugin readable prefixes with identical declarations never alias in Compact mode.
-    let p_svg = format_plugin_class(CssClassNaming::Compact, "nve-svg-", &[b"color:red;"]);
-    let p_prg = format_plugin_class(CssClassNaming::Compact, "nve-p-", &[b"color:red;"]);
+    let p_svg = format_plugin_class(CssClassNaming::Compact, "nv-svg-", &[b"color:red;"]);
+    let p_prg = format_plugin_class(CssClassNaming::Compact, "nv-p-", &[b"color:red;"]);
     assert!(p_svg.starts_with("_p") && p_svg.len() == 8, "{p_svg}");
     assert!(p_prg.starts_with("_p") && p_prg.len() == 8, "{p_prg}");
     assert_ne!(p_svg, p_prg);
@@ -161,11 +161,11 @@ fn runtime_toggle_emits_shorter_compact_classes_across_all_families() {
     let (store, _) = build_rich_store(Rgba::rgb(15, 23, 42), "#38bdf8");
 
     let mut readable_web = WebBackend::new().with_css_class_naming(CssClassNaming::Readable);
-    readable_web.register_table_system(PluginStyleStub("nve-plug-"));
+    readable_web.register_table_system(PluginStyleStub("nv-plug-"));
     let r_ssr = readable_web.render_ssr(&store);
 
     let mut compact_web = WebBackend::new().with_css_class_naming(CssClassNaming::Compact);
-    compact_web.register_table_system(PluginStyleStub("nve-plug-"));
+    compact_web.register_table_system(PluginStyleStub("nv-plug-"));
     let c_ssr = compact_web.render_ssr(&store);
 
     assert_eq!(r_ssr.rule_hashes.len(), c_ssr.rule_hashes.len());
@@ -183,7 +183,7 @@ fn runtime_toggle_emits_shorter_compact_classes_across_all_families() {
     );
 
     // Readable emits verbose tokens; Compact emits short `_` tokens across every category.
-    for prefix in ["nve-c-pointer", "nve-s-", "nve-m-", "nve-cq-", "nve-plug-"] {
+    for prefix in ["nv-c-pointer", "nv-s-", "nv-m-", "nv-cq-", "nv-plug-"] {
         assert!(r_ssr.html.contains(prefix), "readable missing {prefix}: {}", r_ssr.html);
         assert!(!c_ssr.html.contains(prefix), "compact leaked {prefix}: {}", c_ssr.html);
     }
@@ -199,16 +199,16 @@ fn ssr_variants_and_streaming_respect_explicit_compact_naming() {
     let (light, _) = build_rich_store(Rgba::rgb(248, 250, 252), "#0284c7");
 
     let mut web = WebBackend::new().with_css_class_naming(CssClassNaming::Compact);
-    web.register_table_system(PluginStyleStub("nve-plug-"));
+    web.register_table_system(PluginStyleStub("nv-plug-"));
     let ssr = web.render_ssr(&dark);
 
     let mut reg = WebTableRegistry::new();
-    reg.register(PluginStyleStub("nve-plug-"));
+    reg.register(PluginStyleStub("nv-plug-"));
     let overrides =
         ssr_style_overrides_with_naming(&dark, &light, &reg, CssClassNaming::Compact).expect("same tree");
     assert!(!overrides.is_empty());
     for ov in &overrides {
-        assert!(!ov.selector.contains("nve-plug-"), "compact override leaked readable prefix: {ov:?}");
+        assert!(!ov.selector.contains("nv-plug-"), "compact override leaked readable prefix: {ov:?}");
         // Every class selector emitted by `ssr_style_overrides_with_naming` must exist on the Compact SSR HTML.
         for cls in ov.selector.split('.').filter(|s| !s.is_empty()) {
             assert!(ssr.html.contains(cls), "override class {cls} missing from SSR HTML: {}", ssr.html);
@@ -218,7 +218,7 @@ fn ssr_variants_and_streaming_respect_explicit_compact_naming() {
     // Streaming SSR shell + delta inherit backend's Compact naming with zero duplicate rules.
     let mut shell = web.render_ssr_streaming_shell(&dark).expect("streaming shell");
     assert_eq!(shell.style_tracker.class_naming(), CssClassNaming::Compact);
-    assert!(shell.ssr.html.contains("_c1") && !shell.ssr.html.contains("nve-c-pointer"));
+    assert!(shell.ssr.html.contains("_c1") && !shell.ssr.html.contains("nv-c-pointer"));
     let delta = web.render_ssr_subtree_delta(&dark, NodeId::ROOT, &mut shell.style_tracker);
     assert!(delta.rule_hashes.is_empty(), "already-sent compact rules must not be re-emitted: {:?}", delta.rule_hashes);
 }
@@ -229,11 +229,11 @@ fn hydration_auto_infers_naming_from_ssr_hashes_unless_overridden() {
 
     // 1. Server renders Compact; default client (Readable in debug) hydrates and infers Compact.
     let mut server = WebBackend::new().with_css_class_naming(CssClassNaming::Compact);
-    server.register_table_system(PluginStyleStub("nve-plug-"));
+    server.register_table_system(PluginStyleStub("nv-plug-"));
     let compact_ssr = server.render_ssr(&store);
 
     let mut client = WebBackend::hydrate_from_ssr(&compact_ssr);
-    client.register_table_system(PluginStyleStub("nve-plug-"));
+    client.register_table_system(PluginStyleStub("nv-plug-"));
     assert_eq!(client.css_class_naming(), CssClassNaming::Compact);
     let seeded_count = client.stylesheet().rule_count();
     client.commit(&store, &changes).expect("hydrate commit");
@@ -252,7 +252,7 @@ fn hydration_auto_infers_naming_from_ssr_hashes_unless_overridden() {
     // 2. Reverse direction: server renders Readable; un-overridden cache infers Readable even if
     //    default were Compact.
     let mut r_server = WebBackend::new().with_css_class_naming(CssClassNaming::Readable);
-    r_server.register_table_system(PluginStyleStub("nve-plug-"));
+    r_server.register_table_system(PluginStyleStub("nv-plug-"));
     let readable_ssr = r_server.render_ssr(&store);
     let mut r_cache = StyleSheetCache::new();
     r_cache.seed_ssr_hashes(readable_ssr.rule_hashes.iter().map(String::as_str));
@@ -263,9 +263,9 @@ fn hydration_auto_infers_naming_from_ssr_hashes_unless_overridden() {
     explicit.seed_ssr_hashes(compact_ssr.rule_hashes.iter().map(String::as_str));
     assert_eq!(explicit.class_naming(), CssClassNaming::Readable);
 
-    // 4. Static shared class `nve-ch` alone does not flip an explicit or default naming mode.
+    // 4. Static shared class `nv-ch` alone does not flip an explicit or default naming mode.
     let mut static_only = StyleSheetCache::new();
     let initial = static_only.class_naming();
-    static_only.seed_ssr_hashes(["nve-ch"]);
+    static_only.seed_ssr_hashes(["nv-ch"]);
     assert_eq!(static_only.class_naming(), initial);
 }

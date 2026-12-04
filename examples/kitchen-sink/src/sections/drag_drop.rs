@@ -2,9 +2,9 @@
 //! declarative `:drag-over` highlight, `DragFileEntry` metadata readout, and zero idle listeners
 //! when this section is not mounted.
 
-use nve_abi::{DragSourceKind, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Draggable, DropZone};
+use nativeview_abi::{DragSourceKind, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Draggable, DropZone};
 
 use crate::i18n_copy::copy;
 
@@ -45,7 +45,7 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
             gap: Some(12.0),
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
@@ -53,11 +53,11 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                    nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"Drag & Drop (Internal Reorder + OS Files)\", pseudo)}"
                 }
                 view {
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0),
                     Badge {
                         label: format!("Order: {order_label}"),
                         variant: BadgeVariant::Neutral,
@@ -81,7 +81,7 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
             // Reorderable draggable cards: drop any card onto another card to reorder.
             view {
                 test_id: "ks-drag-list",
-                nve_style: TypedStyle::new().width_pct(100.0).flex_row().flex_wrap(FlexWrap::Wrap).gap(10.0),
+                nv_style: TypedStyle::new().width_pct(100.0).flex_row().flex_wrap(FlexWrap::Wrap).gap(10.0),
                 for (idx, item) in current_order.iter().enumerate() {
                     {
                         let target_name = item.clone();
@@ -92,7 +92,7 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                                 test_id: Some(format!("ks-drag-slot-{idx}")),
                                 accept: DragAcceptMask::INTERNAL | DragAcceptMask::CUSTOM | DragAcceptMask::TEXT,
                                 drop_effect: DropEffect::Move,
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .padding(4.0)
                                     .radius(10.0)
                                     .border(1.0, border),
@@ -118,20 +118,20 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                                 },
                                 Draggable {
                                     test_id: Some(format!("ks-drag-item-{drag_name}")),
-                                    drag_mime: Some("application/x-nve-ks-item".to_owned()),
+                                    drag_mime: Some("application/x-nv-ks-item".to_owned()),
                                     drag_data: Some(drag_name.clone()),
                                     drop_effect: DropEffect::Move,
-                                    nve_style: TypedStyle::new()
+                                    nv_style: TypedStyle::new()
                                         .padding_xy(14.0, 10.0)
                                         .radius(8.0)
                                         .border(1.0, border)
                                         .gap(2.0),
                                     text {
-                                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
+                                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
                                         "{drag_name}"
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
+                                        nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
                                         "Drag to reorder"
                                     }
                                 }
@@ -146,7 +146,7 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                 test_id: Some("ks-file-drop-zone".to_owned()),
                 accept: DragAcceptMask::FILES | DragAcceptMask::INTERNAL | DragAcceptMask::TEXT | DragAcceptMask::CUSTOM,
                 drop_effect: DropEffect::Copy,
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .padding(18.0)
                     .radius(10.0)
@@ -190,17 +190,17 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                 },
                 text {
                     test_id: "ks-file-drop-child-label",
-                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(accent),
+                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(accent),
                     "{copy(\"Drop OS Files or Draggable Cards Here\", pseudo)}"
                 }
                 text {
                     test_id: "ks-drop-status",
-                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
+                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                     "{summary_text}"
                 }
                 text {
                     test_id: "ks-drag-meta",
-                    nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
+                    nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
                     "order=[{order_label}] kind={kind_text} leaves={leaves} handles=[{handles_text}]"
                 }
             }

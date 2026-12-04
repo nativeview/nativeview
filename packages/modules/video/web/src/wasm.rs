@@ -1,4 +1,4 @@
-//! Browser `wasm32` `HTMLVideoElement` DOM controller and listener lifecycle for `nve-video-web`.
+//! Browser `wasm32` `HTMLVideoElement` DOM controller and listener lifecycle for `nativeview-video-web`.
 //!
 //! All `!Send` `web_sys::HtmlVideoElement` handles and `wasm_bindgen::Closure` listeners stay
 //! strictly in `thread_local!` maps keyed by `(instance_id, session_id)` and `(system_id, node_raw)`
@@ -13,7 +13,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlMediaElement, HtmlVideoElement};
 
-use nve_video::VideoPlaybackState;
+use nativeview_video::VideoPlaybackState;
 
 use crate::shared::{compute_hydration_src_action, HydrationSrcAction, WebVideoShared};
 

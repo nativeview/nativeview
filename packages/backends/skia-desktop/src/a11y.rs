@@ -2,15 +2,15 @@
 //! [`DesktopSession`] assistive-technology action dispatch.
 //!
 //! Runnable shells (such as `hosts/skia-shell`) implement [`A11yWindowAdapter`] over
-//! `nve-accessibility` + `accesskit_winit`, while module-free embedders and headless tests use
+//! `nativeview-accessibility` + `accesskit_winit`, while module-free embedders and headless tests use
 //! [`NoopA11yAdapter`].
 
 use std::any::Any;
 
-use nve_abi::{EventBatchBuf, NodeId, TimestampUs};
-use nve_store::{ChangeSet, NodeStore};
-use nve_backend_skia::A11yEditOp;
-use nve_tables::tables::{Accessibility, Interaction};
+use nativeview_abi::{EventBatchBuf, NodeId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_backend_skia::A11yEditOp;
+use nativeview_tables::tables::{Accessibility, Interaction};
 use winit::event::WindowEvent;
 use winit::window::{Window, WindowId};
 
@@ -20,7 +20,7 @@ use super::session::{now_us, DesktopSession, ShellSkiaBackend};
 use super::window_host::DesktopWindowHost;
 use super::{DesktopApp, DesktopHostError};
 
-pub use nve_tables::a11y_action::{A11yAction, ResolvedA11yAction};
+pub use nativeview_tables::a11y_action::{A11yAction, ResolvedA11yAction};
 
 /// Outcome of delivering an asynchronous OS accessibility event to an [`A11yWindowAdapter`].
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +96,7 @@ impl A11yWindowAdapter for NoopA11yAdapter {
     }
 }
 
-pub use nve_tables::a11y_action::char_index_to_byte_offset;
+pub use nativeview_tables::a11y_action::char_index_to_byte_offset;
 
 /// Returns `true` when `id` is live, attached to `NodeId::ROOT`, not inert under an open modal
 /// (`LaidOutScene::is_inert_under_modal`), and neither `id` nor any ancestor is effectively
@@ -114,7 +114,7 @@ pub fn is_a11y_target_reachable(
         return false;
     }
     let mut cur = id;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         if !store.is_live(cur) {
             return false;
         }
@@ -256,10 +256,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
                 self.replica
                     .backend_mut()
-                    .record_input_modality(nve_backend_skia::FocusModality::Keyboard);
+                    .record_input_modality(nativeview_backend_skia::FocusModality::Keyboard);
                 self.focus_node_with_modality(
                     Some(target),
-                    nve_backend_skia::FocusModality::Programmatic,
+                    nativeview_backend_skia::FocusModality::Programmatic,
                 )
             }
             A11yAction::Blur => {
@@ -322,7 +322,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     TimestampUs(now_us()),
                     NAME,
                     &bytes,
-                    nve_abi::EventFlags::NO_BUBBLE,
+                    nativeview_abi::EventFlags::NO_BUBBLE,
                 );
                 self.dispatch_and_redraw(&events)?;
                 Ok(true)
@@ -570,7 +570,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         }
                         Ok(false) => {}
                         Err(err) => {
-                            eprintln!("[nve-backend-skia-desktop] a11y action error: {err}");
+                            eprintln!("[nativeview-backend-skia-desktop] a11y action error: {err}");
                         }
                     }
                 }

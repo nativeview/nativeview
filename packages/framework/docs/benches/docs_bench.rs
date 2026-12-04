@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-docs`: theme/syntax/callout resolution, route & href
+//! Criterion micro-benchmarks for `nativeview-docs`: theme/syntax/callout resolution, route & href
 //! resolution, compiled-site lookup/breadcrumbs/search, and MDX component registry construction.
 
 #[cfg(target_arch = "wasm32")]
@@ -10,18 +10,18 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_docs::{
+    use nativeview_docs::{
         active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
         search_match_segments, syntax_color, DocsAppState, DocsHostServices, DocsNavSection,
         DocsRoute, DocsSiteConfig, DocsViewport, PlaygroundRegistry,
     };
-    use nve_mdx::{
+    use nativeview_mdx::{
         compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SearchIndex,
         SiteSource, TokenKind,
     };
-    use nve_ui::{Appearance, ThemeMode};
+    use nativeview_ui::{Appearance, ThemeMode};
 
-    fn build_bench_site() -> Arc<nve_mdx::CompiledSite> {
+    fn build_bench_site() -> Arc<nativeview_mdx::CompiledSite> {
         let mut src = SiteSource::new();
         src.insert(
             "_meta.toml",
@@ -37,7 +37,7 @@ mod native {
         );
         src.insert(
             "guides/quickstart.mdx",
-            "---\ntitle: \"Quickstart\"\ndescription: \"Boot your first surface in 60 seconds.\"\n---\n\n# Quickstart\n\nInstall the toolchain and run cargo nve dev.\n",
+            "---\ntitle: \"Quickstart\"\ndescription: \"Boot your first surface in 60 seconds.\"\n---\n\n# Quickstart\n\nInstall the toolchain and run cargo nv dev.\n",
         );
         src.insert(
             "guides/layout.mdx",
@@ -45,7 +45,7 @@ mod native {
         );
         src.insert(
             "reference/abi.mdx",
-            "---\ntitle: \"Runtime ABI\"\ndescription: \"Single flat NveSceneView and 64-byte NveEvent ring.\"\n---\n\n# Runtime ABI\n\nEvery host shares one binary ABI.\n",
+            "---\ntitle: \"Runtime ABI\"\ndescription: \"Single flat NvSceneView and 64-byte NvEvent ring.\"\n---\n\n# Runtime ABI\n\nEvery host shares one binary ABI.\n",
         );
         let (site, diags) = compile_site_with_validation(
             &src,
@@ -96,7 +96,7 @@ mod native {
             });
         });
 
-        let config = DocsSiteConfig::new("NVE Docs")
+        let config = DocsSiteConfig::new("NV Docs")
             .with_base_path("/native-view-engine")
             .with_docs_prefix("/docs")
             .add_section(DocsNavSection::new("guides", "Guides", "/docs/guides", "/docs/guides/quickstart"))
@@ -172,7 +172,7 @@ mod native {
         c.bench_function("docs_search_match_segments", |b| {
             b.iter(|| {
                 search_match_segments(
-                    black_box("Single flat NveSceneView and 64-byte NveEvent ring for binary ABI"),
+                    black_box("Single flat NvSceneView and 64-byte NvEvent ring for binary ABI"),
                     black_box("binary ABI ring"),
                     &mut segs,
                 );

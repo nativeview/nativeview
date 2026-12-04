@@ -13,15 +13,15 @@ pub mod overlays;
 pub mod selection;
 pub mod vector;
 
-use nve_abi::FlexAlign;
-use nve_dioxus::prelude::*;
-use nve_ui::{use_theme, Badge, BadgeVariant};
-use nve_web_html::{DataAttrList, HtmlDataAttrs};
+use nativeview_abi::FlexAlign;
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{use_theme, Badge, BadgeVariant};
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
-/// Attaches HTML `data-*` attributes (such as `data-nve-focus-group` and `data-nve-next-*` TV
+/// Attaches HTML `data-*` attributes (such as `data-nv-focus-group` and `data-nv-next-*` TV
 /// spatial-navigation hints) through the uniform `HtmlDataAttrs` table (live DOM + SSR parity).
-pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nve_dioxus::TableAttr {
-    nve_dioxus::table_attr_fn(move |tx, node| {
+pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nativeview_dioxus::TableAttr {
+    nativeview_dioxus::table_attr_fn(move |tx, node| {
         let entries = (!pairs.is_empty()).then(|| {
             DataAttrList::from_pairs(
                 pairs
@@ -34,10 +34,10 @@ pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nve_dioxus::T
     })
 }
 
-/// Marks a container as a named spatial-navigation shelf (`data-nve-focus-group="<name>"`) so
-/// `nve-tv-web` preserves per-shelf focus memory when moving across rails and rows.
-pub(crate) fn tv_focus_group(name: &'static str) -> nve_dioxus::TableAttr {
-    tv_data_attrs(vec![("data-nve-focus-group", name.to_owned())])
+/// Marks a container as a named spatial-navigation shelf (`data-nv-focus-group="<name>"`) so
+/// `nativeview-tv-web` preserves per-shelf focus memory when moving across rails and rows.
+pub(crate) fn tv_focus_group(name: &'static str) -> nativeview_dioxus::TableAttr {
+    tv_data_attrs(vec![("data-nv-focus-group", name.to_owned())])
 }
 
 /// Reusable section heading banner shared across all 6 gallery sections.
@@ -47,20 +47,20 @@ pub fn SectionHeader(title: String, subtitle: String, tag: String) -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .overflow_wrap(OverflowWrap::BreakWord)
                 .flex_col()
                 .gap(6.0),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .gap(10.0),
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.heading.size)
                         .line_height_ratio(theme.typography.heading.line_height)
                         .font_weight(700)
@@ -74,7 +74,7 @@ pub fn SectionHeader(title: String, subtitle: String, tag: String) -> Element {
                 }
             }
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.ui.size)
                     .line_height_ratio(theme.typography.ui.line_height)
                     .color(theme.text.tertiary),

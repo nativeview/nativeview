@@ -1,8 +1,8 @@
-//! Tactile haptic feedback capability (`NVE_MOD_HAPTICS_SERVICE_ID`) backed by
+//! Tactile haptic feedback capability (`NV_MOD_HAPTICS_SERVICE_ID`) backed by
 //! `src/spec.rs`.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
-//! (`SLOT_HAPTICS`), wire-free Direct-First C-ABI ops ([`NveModHapticsHostOps`] /
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
+//! (`SLOT_HAPTICS`), wire-free Direct-First C-ABI ops ([`NvModHapticsHostOps`] /
 //! [`DirectHapticsClient`]), deterministic [`MemoryHaptics`], and opt-in OS `NativeHaptics`
 //! (behind feature `native`).
 
@@ -17,17 +17,17 @@ use std::sync::Mutex;
 pub use spec::{
     box_haptics_host_ops, default_execute_haptics_batch, DirectHapticsClient, HapticsBackend,
     HapticsBatch, HapticsBatchIter, HapticsBatchOpRef, ImpactStyle, NotificationHaptic,
-    NveModHapticsHostOps, NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID,
+    NvModHapticsHostOps, NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID,
 };
-use nve_abi::{BatchError, NveModStatus};
-use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_HAPTICS};
+use nativeview_abi::{BatchError, NvModStatus};
+use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_HAPTICS};
 
 #[cfg(feature = "native")]
 pub use native::NativeHaptics;
 
-pub const METHOD_IMPACT: u32 = spec::NVE_MOD_HAPTICS_METHOD_IMPACT;
-pub const METHOD_NOTIFICATION: u32 = spec::NVE_MOD_HAPTICS_METHOD_NOTIFICATION;
-pub const METHOD_SELECTION: u32 = spec::NVE_MOD_HAPTICS_METHOD_SELECTION;
+pub const METHOD_IMPACT: u32 = spec::NV_MOD_HAPTICS_METHOD_IMPACT;
+pub const METHOD_NOTIFICATION: u32 = spec::NV_MOD_HAPTICS_METHOD_NOTIFICATION;
+pub const METHOD_SELECTION: u32 = spec::NV_MOD_HAPTICS_METHOD_SELECTION;
 
 /// Recorded haptic trigger captured by [`MemoryHaptics`] for test assertions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +58,7 @@ impl MemoryHaptics {
 }
 
 impl HapticsBackend for MemoryHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus> {
         self.log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -66,7 +66,7 @@ impl HapticsBackend for MemoryHaptics {
         Ok(())
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus> {
         self.log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -74,7 +74,7 @@ impl HapticsBackend for MemoryHaptics {
         Ok(())
     }
 
-    fn selection(&self) -> Result<(), NveModStatus> {
+    fn selection(&self) -> Result<(), NvModStatus> {
         self.log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -82,7 +82,7 @@ impl HapticsBackend for MemoryHaptics {
         Ok(())
     }
 
-    fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NveModStatus>> {
+    fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NvModStatus>> {
         let iter = HapticsBatchIter::parse(cmds).map_err(BatchError::protocol)?;
         if iter.remaining_ops() == 0 {
             return iter.finish().map_err(BatchError::protocol);

@@ -1,12 +1,12 @@
 //! Inline multi-slot + overflow [`RequestTable`] enforcing exactly-once resolution for
-//! asynchronous `NVE_HOST_PENDING` requests on [`crate::FfiHostServices`].
+//! asynchronous `NV_HOST_PENDING` requests on [`crate::FfiHostServices`].
 
 use std::collections::BTreeMap;
 
 use crate::error::ServiceError;
 use crate::provider::ResponseBuf;
 
-/// Owned async completion callback invoked at most once when a pending `NVE_IFACE_HOST = 5`
+/// Owned async completion callback invoked at most once when a pending `NV_IFACE_HOST = 5`
 /// request settles or cancels.
 pub(crate) enum AsyncCallback {
     Owned(Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>),
@@ -42,7 +42,7 @@ enum RequestSlot {
     Completed(Result<Vec<u8>, ServiceError>),
 }
 
-/// Tracks in-flight and resolved async `NVE_HOST_PENDING` requests.
+/// Tracks in-flight and resolved async `NV_HOST_PENDING` requests.
 ///
 /// Uses an 8-entry inline slot array so synchronous invocations incur zero heap allocation even
 /// while several long-lived `Pending` requests remain outstanding, and enforces **exactly-once**

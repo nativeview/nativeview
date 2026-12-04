@@ -1,14 +1,14 @@
-//! Single-source WebView URL safety and script-message payload policy (`nve-webview`).
+//! Single-source WebView URL safety and script-message payload policy (`nativeview-webview`).
 
-use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-use nve_abi::NveModStatus;
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_abi::NvModStatus;
 
-nve_abi::nve_policy! {
-    /// WebView URL and bridge-message size caps (`nve_webview::policy`).
+nativeview_abi::nv_policy! {
+    /// WebView URL and bridge-message size caps (`nativeview_webview::policy`).
     pub policy WEBVIEW_POLICY = "webview" in PolicyHome::Module("webview"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
-            path: "packages/modules/webview/apple/Sources/NveWebViewAppleCore/",
+            path: "packages/modules/webview/apple/Sources/NativeViewWebViewAppleCore/",
         },
     ];
     /// Maximum accepted WebView URL byte length (after trimming optional leading ASCII spaces).
@@ -37,7 +37,7 @@ fn has_valid_authority(rest: &str) -> bool {
     !auth.is_empty() && !auth.as_bytes().contains(&b' ')
 }
 
-/// Validates `url` against the NVE WebView navigation allowlist and returns the trimmed URL slice.
+/// Validates `url` against the NV WebView navigation allowlist and returns the trimmed URL slice.
 ///
 /// Rules:
 /// - Rejects raw inputs exceeding [`MAX_URL_BYTES`] before trimming leading ASCII spaces.
@@ -83,9 +83,9 @@ pub fn is_safe_webview_url(url: &str) -> bool {
 
 /// Validates an outbound or inbound WebView script message against [`MAX_MESSAGE_BYTES`].
 #[inline]
-pub fn validate_message_body(body: &str) -> Result<&str, NveModStatus> {
+pub fn validate_message_body(body: &str) -> Result<&str, NvModStatus> {
     if body.len() > MAX_MESSAGE_BYTES {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     Ok(body)
 }

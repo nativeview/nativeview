@@ -1,6 +1,6 @@
-# `nve-webview-web`
+# `nativeview-webview-web`
 
-Thin Web (`nve-backend-web`) leaf adapter implementing Direct-FFI `WebWebView` (`WebViewBackend` + `WebViewAsyncBackend`) and the SSR-bootstrap `WebViewWebSystem` over a shared per-surface `Arc<WebWebViewRegistry>`.
+Thin Web (`nativeview-backend-web`) leaf adapter implementing Direct-FFI `WebWebView` (`WebViewBackend` + `WebViewAsyncBackend`) and the SSR-bootstrap `WebViewWebSystem` over a shared per-surface `Arc<WebWebViewRegistry>`.
 
 ## Role & API
 
@@ -8,12 +8,12 @@ Thin Web (`nve-backend-web`) leaf adapter implementing Direct-FFI `WebWebView` (
 
 ## Invariants
 
-- Leaf backend adapter only; `nve-backend-web` has zero dependency on `nve-webview`.
+- Leaf backend adapter only; `nativeview-backend-web` has zero dependency on `nativeview-webview`.
 - `commit_node` never writes `iframe.src` directly; SSR hydration adopts matching `src` without reload; `window` `"message"` listener attaches lazily and filters by `ev.source === iframe.contentWindow`.
-- Rejects `javascript:` / `data:` / control-character URLs via `nve_webview::policy::validate_webview_url`.
+- Rejects `javascript:` / `data:` / control-character URLs via `nativeview_webview::policy::validate_webview_url`.
 
 ## Verification
 
 ```bash
-cargo test --locked -p nve-webview-web
+cargo test --locked -p nativeview-webview-web
 ```

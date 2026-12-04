@@ -1,6 +1,6 @@
-# `nve-text-input-web`
+# `nativeview-text-input-web`
 
-Web DOM & SSR leaf adapter (`WebTableSystem`) for the optional `nve.text_input` table.
+Web DOM & SSR leaf adapter (`WebTableSystem`) for the optional `nv.text_input` table.
 
 - **Tag & SSR emission**: resolves `<input>` / `<textarea>` tags, emits HTML attributes (`type`,
   `placeholder`, `value`, `inputmode`, `autocomplete`, `readonly`, `disabled`), and writes escaped

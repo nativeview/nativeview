@@ -1,6 +1,6 @@
-//! Site configuration and top-bar navigation sections for `nve-docs`.
+//! Site configuration and top-bar navigation sections for `nativeview-docs`.
 
-use nve_mdx::normalize_route;
+use nativeview_mdx::normalize_route;
 use crate::state::DocsStateHandle;
 use crate::theme::ThemeModeCell;
 
@@ -57,7 +57,7 @@ impl DocsNavSection {
     }
 }
 
-/// Top-level configuration for a documentation site rendered by `nve-docs`.
+/// Top-level configuration for a documentation site rendered by `nativeview-docs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocsSiteConfig {
     /// Display title rendered in the navbar and HTML `<title>`.
@@ -75,7 +75,7 @@ pub struct DocsSiteConfig {
     /// Optional route prefix under which compiled MDX docs pages live (e.g. `""` for standalone
     /// docs sites, or `"/docs"` when mounted alongside a `/` landing page and `/examples` gallery).
     pub docs_prefix: String,
-    /// Fallback scheme when the host's `nve-system-env` reports no color scheme (the site
+    /// Fallback scheme when the host's `nativeview-system-env` reports no color scheme (the site
     /// otherwise follows the OS appearance).
     pub default_dark: bool,
     /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
@@ -92,7 +92,7 @@ impl Default for DocsSiteConfig {
         Self {
             site_title: "Documentation".to_string(),
             site_tagline: "Built with native-view-engine".to_string(),
-            brand_mark: "NVE".to_string(),
+            brand_mark: "NV".to_string(),
             github_repo_url: None,
             edit_base_url: None,
             base_path: String::new(),

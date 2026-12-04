@@ -1,29 +1,29 @@
 //! Single-source-of-truth `const` ABI metadata descriptors and colocated schema traits
-//! (`NveSchema`, `NveStructSchema`, `NveUnionSchema`, `NveEnumSchema`, `NveAliasSchema`,
-//! `NveVtableSchema`) populated directly by `#[derive(NveAbi)]` and `abi_{consts,aliases,callbacks}!`
-//! on the real compiled `#[repr(C)]` / `#[repr(transparent)]` types in `nve-abi`.
+//! (`NvSchema`, `NvStructSchema`, `NvUnionSchema`, `NvEnumSchema`, `NvAliasSchema`,
+//! `NvVtableSchema`) populated directly by `#[derive(NvAbi)]` and `abi_{consts,aliases,callbacks}!`
+//! on the real compiled `#[repr(C)]` / `#[repr(transparent)]` types in `nativeview-abi`.
 //!
 //! All descriptors are `const` / dead-code-eliminated in runtime binaries (`wasm32`, native apps)
-//! and consumed directly by `nve-codegen` to emit all checked-in C11/C++20, Swift, Dart, Java,
+//! and consumed directly by `nativeview-codegen` to emit all checked-in C11/C++20, Swift, Dart, Java,
 //! and TypeScript ABI bindings with zero duplicated spec files.
 
 use crate::event::{
-    DragDropEvent, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes,
+    DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
 };
 use crate::external_frame::{
     ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat,
-    FrameTransfer, NveFramePlane, NveMappedPlane, NveVideoFrame, EXTERNAL_FRAME_ABI_CALLBACKS,
+    FrameTransfer, NvFramePlane, NvMappedPlane, NvVideoFrame, EXTERNAL_FRAME_ABI_CALLBACKS,
     EXTERNAL_FRAME_ABI_CONSTS,
 };
 use crate::ffi::{
-    NveBufferSlice, NveComponentApi, NveDevApi, NveGestureDisposition, NveIntrinsicSize,
-    NveLayoutApi, NveSizeConstraints, NveSurfaceApi, FFI_ABI_ALIASES, FFI_ABI_CALLBACKS,
+    NvBufferSlice, NvComponentApi, NvDevApi, NvGestureDisposition, NvIntrinsicSize,
+    NvLayoutApi, NvSizeConstraints, NvSurfaceApi, FFI_ABI_ALIASES, FFI_ABI_CALLBACKS,
     FFI_ABI_CONSTS,
 };
 use crate::host::{
-    HostRequestId, HostServiceId, NveHostApi, NveHostCallbacks, NveHostStatus, HOST_ABI_CALLBACKS,
+    HostRequestId, HostServiceId, NvHostApi, NvHostCallbacks, NvHostStatus, HOST_ABI_CALLBACKS,
     HOST_ABI_CONSTS,
 };
 use crate::id::{
@@ -32,17 +32,17 @@ use crate::id::{
 };
 use crate::memory_pressure::MemoryPressureLevel;
 use crate::sink::{
-    DirectOpsHeader, NveDirectEventSink, NveDirectHostApi, NveDirectHostEnv, NveModStatus,
+    DirectOpsHeader, NvDirectEventSink, NvDirectHostApi, NvDirectHostEnv, NvModStatus,
     SurfaceToken, BATCH_ABI_CONSTS, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
 };
-use crate::table::{NveTableView, TABLE_ABI_ALIASES, TABLE_ABI_CONSTS};
+use crate::table::{NvTableView, TABLE_ABI_ALIASES, TABLE_ABI_CONSTS};
 use crate::value::{
-    NveMapEntry, NveStrSlice, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
+    NvMapEntry, NvStrSlice, NvValue, NvValueArray, NvValueData, NvValueMap, NvValueTag,
     VALUE_ABI_CONSTS,
 };
 
 pub use crate::runtime::runtime_abi_descriptor;
-pub use nve_abi_macros::NveAbi;
+pub use nativeview_abi_macros::NvAbi;
 
 /// Compile-time metadata for one named field of a `#[repr(C)]` struct, union, or vtable header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,14 +53,14 @@ pub struct AbiFieldDescriptor {
     pub doc: Option<&'static str>,
     /// Real byte offset computed directly by `rustc` via `core::mem::offset_of!`.
     pub offset: usize,
-    /// Optional target-independent offset contract (`#[nve_abi(offset = N)]`).
+    /// Optional target-independent offset contract (`#[nativeview_abi(offset = N)]`).
     pub expected_offset: Option<usize>,
-    /// Optional 64-bit target offset contract (`#[nve_abi(offset64 = N)]`).
+    /// Optional 64-bit target offset contract (`#[nativeview_abi(offset64 = N)]`).
     pub expected_offset_64: Option<usize>,
 }
 
 impl AbiFieldDescriptor {
-    /// Returns the explicit `#[nve_abi(c_type = "...")]` override if set, else the Rust field type.
+    /// Returns the explicit `#[nativeview_abi(c_type = "...")]` override if set, else the Rust field type.
     #[inline]
     pub const fn abi_type(&self) -> &'static str {
         match self.c_type {
@@ -70,7 +70,7 @@ impl AbiFieldDescriptor {
     }
 }
 
-/// Compile-time metadata for a `#[repr(C)]` struct derived via `#[derive(NveAbi)]`.
+/// Compile-time metadata for a `#[repr(C)]` struct derived via `#[derive(NvAbi)]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiStructDescriptor {
     pub name: &'static str,
@@ -83,7 +83,7 @@ pub struct AbiStructDescriptor {
     pub fields: &'static [AbiFieldDescriptor],
 }
 
-/// Compile-time metadata for a `#[repr(C)]` union derived via `#[derive(NveAbi)]`.
+/// Compile-time metadata for a `#[repr(C)]` union derived via `#[derive(NvAbi)]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiUnionDescriptor {
     pub name: &'static str,
@@ -104,7 +104,7 @@ pub struct AbiEnumVariantDescriptor {
     pub doc: Option<&'static str>,
 }
 
-/// Compile-time metadata for a `#[repr(u8|u16|u32|i32)]` enum derived via `#[derive(NveAbi)]`.
+/// Compile-time metadata for a `#[repr(u8|u16|u32|i32)]` enum derived via `#[derive(NvAbi)]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiEnumDescriptor {
     pub name: &'static str,
@@ -138,7 +138,7 @@ impl AbiConstDescriptor {
 /// Compile-time opaque handle or `#[repr(transparent)]` value-alias typedef descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiAliasDescriptor {
-    /// C typedef name (`"NveNodeId"`, `"NveAppHandle"`).
+    /// C typedef name (`"NvNodeId"`, `"NvAppHandle"`).
     pub name: &'static str,
     /// Rust type name when it differs from `name` (`Some("NodeId")`, `Some("TableKey")`).
     pub rust_name: Option<&'static str>,
@@ -163,7 +163,7 @@ pub struct AbiParamDescriptor {
     pub ty: &'static str,
 }
 
-/// Compile-time `extern "C" fn` callback typedef descriptor (`NveHostInvokeFn`, `NveRuntimeWakeFn`).
+/// Compile-time `extern "C" fn` callback typedef descriptor (`NvHostInvokeFn`, `NvRuntimeWakeFn`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiCallbackDescriptor {
     pub name: &'static str,
@@ -181,7 +181,7 @@ impl AbiCallbackDescriptor {
     };
 }
 
-/// One function-pointer slot in a C ABI vtable (`NveSurfaceApi`, `NveRuntimeApi`, etc.).
+/// One function-pointer slot in a C ABI vtable (`NvSurfaceApi`, `NvRuntimeApi`, etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiMethodDescriptor {
     pub name: &'static str,
@@ -195,16 +195,16 @@ pub struct AbiMethodDescriptor {
 /// C ABI vtable contract descriptor derived directly from a `#[repr(C)]` struct.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiVtableDescriptor {
-    /// C and Rust struct name (`"NveSurfaceApi"`, `"NveRuntimeApi"`).
+    /// C and Rust struct name (`"NvSurfaceApi"`, `"NvRuntimeApi"`).
     pub name: &'static str,
-    /// Modular interface name (`Some("Surface")`) for `nve_get_interface` modules.
+    /// Modular interface name (`Some("Surface")`) for `nv_get_interface` modules.
     pub module_name: Option<&'static str>,
-    /// Interface ID (`Some(NVE_IFACE_SURFACE)`) for `nve_get_interface` modules.
+    /// Interface ID (`Some(NV_IFACE_SURFACE)`) for `nv_get_interface` modules.
     pub interface_id: Option<InterfaceId>,
     pub doc: Option<&'static str>,
     pub size: usize,
     pub align: usize,
-    /// Byte offset of the first function-pointer slot (`0` for pure vtables, `16` for `NveRuntimeApi`).
+    /// Byte offset of the first function-pointer slot (`0` for pure vtables, `16` for `NvRuntimeApi`).
     pub slots_offset: usize,
     /// Leading non-function-pointer data fields before the slot table (empty for modular interfaces).
     pub header_fields: &'static [AbiFieldDescriptor],
@@ -212,7 +212,7 @@ pub struct AbiVtableDescriptor {
     pub methods: &'static [AbiMethodDescriptor],
 }
 
-/// Unified descriptor tag exposed by [`NveSchema`].
+/// Unified descriptor tag exposed by [`NvSchema`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiItemDescriptor {
     Struct(AbiStructDescriptor),
@@ -229,7 +229,7 @@ pub enum AbiRecordDescriptor {
     Union(AbiUnionDescriptor),
 }
 
-/// Complete colocated ABI file descriptor consumed directly by `nve-codegen`.
+/// Complete colocated ABI file descriptor consumed directly by `nativeview-codegen`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbiFileDescriptor {
     pub namespace: Option<&'static str>,
@@ -241,33 +241,33 @@ pub struct AbiFileDescriptor {
     pub vtables: &'static [AbiVtableDescriptor],
 }
 
-/// Unified schema trait implemented by `#[derive(NveAbi)]` on structs, unions, enums, aliases, and vtables.
-pub trait NveSchema {
+/// Unified schema trait implemented by `#[derive(NvAbi)]` on structs, unions, enums, aliases, and vtables.
+pub trait NvSchema {
     const ITEM: AbiItemDescriptor;
 }
 
-/// Schema trait implemented by `#[derive(NveAbi)]` on `#[repr(C)]` structs.
-pub trait NveStructSchema: NveSchema {
+/// Schema trait implemented by `#[derive(NvAbi)]` on `#[repr(C)]` structs.
+pub trait NvStructSchema: NvSchema {
     const SCHEMA: AbiStructDescriptor;
 }
 
-/// Schema trait implemented by `#[derive(NveAbi)]` on `#[repr(C)]` unions.
-pub trait NveUnionSchema: NveSchema {
+/// Schema trait implemented by `#[derive(NvAbi)]` on `#[repr(C)]` unions.
+pub trait NvUnionSchema: NvSchema {
     const SCHEMA: AbiUnionDescriptor;
 }
 
-/// Schema trait implemented by `#[derive(NveAbi)]` on `#[repr(u8|u16|u32|i32)]` enums.
-pub trait NveEnumSchema: NveSchema {
+/// Schema trait implemented by `#[derive(NvAbi)]` on `#[repr(u8|u16|u32|i32)]` enums.
+pub trait NvEnumSchema: NvSchema {
     const SCHEMA: AbiEnumDescriptor;
 }
 
-/// Schema trait implemented by `#[derive(NveAbi)]` on `#[repr(transparent)]` handle newtypes.
-pub trait NveAliasSchema: NveSchema {
+/// Schema trait implemented by `#[derive(NvAbi)]` on `#[repr(transparent)]` handle newtypes.
+pub trait NvAliasSchema: NvSchema {
     const SCHEMA: AbiAliasDescriptor;
 }
 
-/// Schema trait implemented by `#[derive(NveAbi)]` on `#[repr(C)]` C ABI vtable structs.
-pub trait NveVtableSchema: NveSchema {
+/// Schema trait implemented by `#[derive(NvAbi)]` on `#[repr(C)]` C ABI vtable structs.
+pub trait NvVtableSchema: NvSchema {
     const SCHEMA: AbiVtableDescriptor;
 }
 
@@ -309,22 +309,22 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
 ]);
 
 const CORE_HANDLE_ALIASES_PRE: &[AbiAliasDescriptor] = &[
-    <NodeId as NveAliasSchema>::SCHEMA,
-    <SurfaceId as NveAliasSchema>::SCHEMA,
-    <FrameId as NveAliasSchema>::SCHEMA,
+    <NodeId as NvAliasSchema>::SCHEMA,
+    <SurfaceId as NvAliasSchema>::SCHEMA,
+    <FrameId as NvAliasSchema>::SCHEMA,
 ];
 
 const CORE_HANDLE_ALIASES_POST: &[AbiAliasDescriptor] = &[
-    <TimestampUs as NveAliasSchema>::SCHEMA,
-    <DurationUs as NveAliasSchema>::SCHEMA,
-    <EventId as NveAliasSchema>::SCHEMA,
-    <EventFlags as NveAliasSchema>::SCHEMA,
-    <ArenaOffset as NveAliasSchema>::SCHEMA,
-    <ByteLen as NveAliasSchema>::SCHEMA,
-    <InterfaceId as NveAliasSchema>::SCHEMA,
-    <HostServiceId as NveAliasSchema>::SCHEMA,
-    <HostRequestId as NveAliasSchema>::SCHEMA,
-    <ExternalTextureId as NveAliasSchema>::SCHEMA,
+    <TimestampUs as NvAliasSchema>::SCHEMA,
+    <DurationUs as NvAliasSchema>::SCHEMA,
+    <EventId as NvAliasSchema>::SCHEMA,
+    <EventFlags as NvAliasSchema>::SCHEMA,
+    <ArenaOffset as NvAliasSchema>::SCHEMA,
+    <ByteLen as NvAliasSchema>::SCHEMA,
+    <InterfaceId as NvAliasSchema>::SCHEMA,
+    <HostServiceId as NvAliasSchema>::SCHEMA,
+    <HostRequestId as NvAliasSchema>::SCHEMA,
+    <ExternalTextureId as NvAliasSchema>::SCHEMA,
 ];
 
 concat_abi_slices!(CORE_ALIASES: [AbiAliasDescriptor] = [
@@ -342,60 +342,60 @@ concat_abi_slices!(CORE_CALLBACKS: [AbiCallbackDescriptor] = [
 ]);
 
 const CORE_ENUMS: &[AbiEnumDescriptor] = &[
-    <NveGestureDisposition as NveEnumSchema>::SCHEMA,
-    <NveValueTag as NveEnumSchema>::SCHEMA,
-    <InteractionEvent as NveEnumSchema>::SCHEMA,
-    <ScrollEvent as NveEnumSchema>::SCHEMA,
-    <LayoutEvent as NveEnumSchema>::SCHEMA,
-    <DragDropEvent as NveEnumSchema>::SCHEMA,
-    <NveHostStatus as NveEnumSchema>::SCHEMA,
-    <NveModStatus as NveEnumSchema>::SCHEMA,
-    <FramePixelFormat as NveEnumSchema>::SCHEMA,
-    <FrameColorSpace as NveEnumSchema>::SCHEMA,
-    <FrameTransfer as NveEnumSchema>::SCHEMA,
-    <FrameColorRange as NveEnumSchema>::SCHEMA,
-    <FrameBackingKind as NveEnumSchema>::SCHEMA,
-    <MemoryPressureLevel as NveEnumSchema>::SCHEMA,
+    <NvGestureDisposition as NvEnumSchema>::SCHEMA,
+    <NvValueTag as NvEnumSchema>::SCHEMA,
+    <InteractionEvent as NvEnumSchema>::SCHEMA,
+    <ScrollEvent as NvEnumSchema>::SCHEMA,
+    <LayoutEvent as NvEnumSchema>::SCHEMA,
+    <DragDropEvent as NvEnumSchema>::SCHEMA,
+    <NvHostStatus as NvEnumSchema>::SCHEMA,
+    <NvModStatus as NvEnumSchema>::SCHEMA,
+    <FramePixelFormat as NvEnumSchema>::SCHEMA,
+    <FrameColorSpace as NvEnumSchema>::SCHEMA,
+    <FrameTransfer as NvEnumSchema>::SCHEMA,
+    <FrameColorRange as NvEnumSchema>::SCHEMA,
+    <FrameBackingKind as NvEnumSchema>::SCHEMA,
+    <MemoryPressureLevel as NvEnumSchema>::SCHEMA,
 ];
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[
-    AbiRecordDescriptor::Struct(<NveBufferSlice as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveStrSlice as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveValueArray as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveValueMap as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Union(<NveValueData as NveUnionSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveValue as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveMapEntry as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<RawEventBytes as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveEvent as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveEventBatch as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveSizeConstraints as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveIntrinsicSize as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveHostCallbacks as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveTableView as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<SurfaceToken as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<DirectOpsHeader as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveDirectEventSink as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveDirectHostEnv as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveFramePlane as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveMappedPlane as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveVideoFrame as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvBufferSlice as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvStrSlice as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvValueArray as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvValueMap as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Union(<NvValueData as NvUnionSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvValue as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvMapEntry as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<RawEventBytes as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvEvent as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvEventBatch as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvSizeConstraints as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvIntrinsicSize as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvHostCallbacks as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvTableView as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<SurfaceToken as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<DirectOpsHeader as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvDirectEventSink as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvDirectHostEnv as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvFramePlane as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvMappedPlane as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvVideoFrame as NvStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[
-    <NveSurfaceApi as NveVtableSchema>::SCHEMA,
-    <NveLayoutApi as NveVtableSchema>::SCHEMA,
-    <NveComponentApi as NveVtableSchema>::SCHEMA,
-    <NveDevApi as NveVtableSchema>::SCHEMA,
-    <NveHostApi as NveVtableSchema>::SCHEMA,
-    <NveDirectHostApi as NveVtableSchema>::SCHEMA,
+    <NvSurfaceApi as NvVtableSchema>::SCHEMA,
+    <NvLayoutApi as NvVtableSchema>::SCHEMA,
+    <NvComponentApi as NvVtableSchema>::SCHEMA,
+    <NvDevApi as NvVtableSchema>::SCHEMA,
+    <NvHostApi as NvVtableSchema>::SCHEMA,
+    <NvDirectHostApi as NvVtableSchema>::SCHEMA,
 ];
 
 /// Returns the single-source-of-truth Core C ABI descriptor derived directly from the real
 /// compiled `#[repr(C)]` / `#[repr(transparent)]` types in `packages/core/abi`.
 pub const fn core_abi_descriptor() -> AbiFileDescriptor {
     AbiFileDescriptor {
-        namespace: Some("NveCoreAbi"),
+        namespace: Some("NvCoreAbi"),
         consts: CORE_CONSTS,
         aliases: CORE_ALIASES,
         callbacks: CORE_CALLBACKS,
@@ -565,10 +565,10 @@ pub const fn hash_abi_descriptor_into(h: &mut crate::Xxh64Hasher, desc: &AbiFile
 }
 
 /// Computes the deterministic, target-independent compile-time XXH64 fingerprint of
-/// [`core_abi_descriptor`] directly from the `#[derive(NveAbi)]` metadata (zero hardcoded hex).
+/// [`core_abi_descriptor`] directly from the `#[derive(NvAbi)]` metadata (zero hardcoded hex).
 pub const fn compute_core_abi_schema_hash() -> u64 {
     let mut h = crate::Xxh64Hasher::new(0);
-    hash_tag_str(&mut h, "nve.core_abi.v3");
+    hash_tag_str(&mut h, "nv.core_abi.v3");
     hash_abi_descriptor_into(&mut h, &core_abi_descriptor());
     h.digest()
 }

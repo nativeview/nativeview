@@ -1,50 +1,50 @@
 [package]
-name = "nve-studio-workspace"
+name = "nativeview-studio-workspace"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "nve_studio_workspace"
+name = "nativeview_studio_workspace"
 # rlib for direct headless/CLI/WASM embedding + cdylib for native hosts & Tier-2 hot-swap.
 crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["cdylib-export", "filesystem", "secure-store"]
 cdylib-export = []
-filesystem = ["dep:nve-filesystem"]
-secure-store = ["dep:nve-secure-store"]
+filesystem = ["dep:nativeview-filesystem"]
+secure-store = ["dep:nativeview-secure-store"]
 # Studio's web table plugins (`register_web_systems`) for every web host and prerenderer.
-web = ["dep:nve-accessibility-web", "dep:nve-backend-web", "dep:nve-canvas-web", "dep:nve-image-web", "dep:nve-linking-web", "dep:nve-text-input-web", "dep:nve-web-html-web"]
+web = ["dep:nativeview-accessibility-web", "dep:nativeview-backend-web", "dep:nativeview-canvas-web", "dep:nativeview-image-web", "dep:nativeview-linking-web", "dep:nativeview-text-input-web", "dep:nativeview-web-html-web"]
 
 [dependencies]
-nve-accessibility-web = { workspace = true, optional = true }
-nve-backend-web = { workspace = true, optional = true }
-nve-canvas-web = { workspace = true, optional = true }
-nve-image-web = { workspace = true, optional = true }
-nve-linking-web = { workspace = true, optional = true }
-nve-text-input-web = { workspace = true, optional = true }
-nve-web-html-web = { workspace = true, optional = true }
-nve-abi = { workspace = true }
-nve-canvas = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-store = { workspace = true }
-nve-web-html = { workspace = true }
-nve-interop = { workspace = true }
-nve-router = { workspace = true }
-nve-host-services = { workspace = true }
-nve-clipboard = { workspace = true }
-nve-desktop-menu = { workspace = true }
-nve-filesystem = { workspace = true, optional = true }
-nve-haptics = { workspace = true }
-nve-linking = { workspace = true }
-nve-secure-store = { workspace = true, optional = true }
-nve-system-env = { workspace = true }
-nve-sync = { workspace = true }
-nve-sync-dioxus = { workspace = true }
-nve-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["overlays", "virtual-list"] }
+nativeview-accessibility-web = { workspace = true, optional = true }
+nativeview-backend-web = { workspace = true, optional = true }
+nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
+nativeview-linking-web = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-web-html-web = { workspace = true, optional = true }
+nativeview-abi = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-web-html = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-router = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-desktop-menu = { workspace = true }
+nativeview-filesystem = { workspace = true, optional = true }
+nativeview-haptics = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-secure-store = { workspace = true, optional = true }
+nativeview-system-env = { workspace = true }
+nativeview-sync = { workspace = true }
+nativeview-sync-dioxus = { workspace = true }
+nativeview-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["overlays", "virtual-list"] }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
@@ -52,32 +52,32 @@ minicbor = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-nve-sync-web = { workspace = true }
+nativeview-sync-web = { workspace = true }
 web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]
-nve-accessibility-web = { workspace = true }
-nve-test-support = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-layout = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-canvas-skia = { workspace = true }
-nve-canvas-web = { workspace = true }
-nve-image = { workspace = true }
-nve-image-skia = { workspace = true }
-nve-image-web = { workspace = true }
-nve-linking-web = { workspace = true }
-nve-text-input = { workspace = true }
-nve-text-input-skia = { workspace = true }
-nve-text-input-web = { workspace = true }
-nve-layout-yoga = { workspace = true }
-nve-web-html-web = { workspace = true }
-nve-wire = { workspace = true, features = ["client", "server"] }
+nativeview-accessibility-web = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-canvas-skia = { workspace = true }
+nativeview-canvas-web = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-image-skia = { workspace = true }
+nativeview-image-web = { workspace = true }
+nativeview-linking-web = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-text-input-skia = { workspace = true }
+nativeview-text-input-web = { workspace = true }
+nativeview-layout-yoga = { workspace = true }
+nativeview-web-html-web = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
 criterion = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-nve-runtime = { workspace = true }
+nativeview-runtime = { workspace = true }
 
 [[bench]]
 name = "studio_style_bench"

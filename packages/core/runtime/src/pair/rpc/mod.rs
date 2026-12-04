@@ -1,6 +1,6 @@
 //! Zero-module-dependency paired-device host capability RPC & push-event driver.
 //!
-//! Consumes [`nve_wire::RpcLane`] on the `ReconnectingWireClient`'s single `current_thread` Tokio
+//! Consumes [`nativeview_wire::RpcLane`] on the `ReconnectingWireClient`'s single `current_thread` Tokio
 //! runtime (zero extra threads):
 //! - Inbound `Tag=1` (`CallReq`): acquires `(ops, schema_hash, HostOpsKeepAlive)` from
 //!   [`DirectHostRegistry::global`] and dispatches through [`DirectWireBridgeRegistry::global`]
@@ -9,7 +9,7 @@
 //!   the wire bridge cancel sentinel (`method_id == 0`, `internal_id.to_le_bytes()`) while holding
 //!   `HostOpsKeepAlive`.
 //! - Outbound `Tag=4` (`EventPush`): observes [`DirectEventHub::global`] (replaying retained
-//!   snapshots on connect) and forwards events over `NveWireKind::Push`.
+//!   snapshots on connect) and forwards events over `NvWireKind::Push`.
 
 mod outbound;
 
@@ -18,12 +18,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nve_abi::{
+use nativeview_abi::{
     sink_bytes, DirectHostRegistry, DirectWireBridgeRegistry, HostOpsKeepAlive, InterfaceId,
-    NveModStatus, SurfaceToken,
+    NvModStatus, SurfaceToken,
 };
-use nve_wire::{
-    decode_host_rpc_msg, HostRpcMsg, NveWireKind, ReconnectingWireClient, RpcLaneEvent,
+use nativeview_wire::{
+    decode_host_rpc_msg, HostRpcMsg, NvWireKind, ReconnectingWireClient, RpcLaneEvent,
     MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 
@@ -108,8 +108,8 @@ unsafe extern "C" fn pair_device_rpc_done(
     // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
     let (final_status, payload) = match unsafe { sink_bytes(ptr, len) } {
         Some(bytes) if bytes.len() <= MAX_HOST_RPC_PAYLOAD_BYTES => (status, bytes.to_vec()),
-        Some(_) => (NveModStatus::InvalidArg.as_i32(), Vec::new()),
-        None => (NveModStatus::Codec.as_i32(), Vec::new()),
+        Some(_) => (NvModStatus::InvalidArg.as_i32(), Vec::new()),
+        None => (NvModStatus::Codec.as_i32(), Vec::new()),
     };
     entry
         .outbound
@@ -249,14 +249,14 @@ fn handle_call_req(
         outbound,
     } = *ctx;
     if method_id == 0 {
-        outbound.enqueue_call_resp(epoch, call_id, NveModStatus::InvalidArg.as_i32(), Vec::new());
+        outbound.enqueue_call_resp(epoch, call_id, NvModStatus::InvalidArg.as_i32(), Vec::new());
         return;
     }
     let interface_id = InterfaceId(service_id);
     let Some((ops, schema_hash, keep_alive)) =
         DirectHostRegistry::global().acquire_by_interface_id(interface_id)
     else {
-        outbound.enqueue_call_resp(epoch, call_id, NveModStatus::Unsupported.as_i32(), Vec::new());
+        outbound.enqueue_call_resp(epoch, call_id, NvModStatus::Unsupported.as_i32(), Vec::new());
         return;
     };
 
@@ -299,7 +299,7 @@ fn handle_call_req(
     match outcome {
         InsertOutcome::Stopped => return,
         InsertOutcome::CapExceeded => {
-            outbound.enqueue_call_resp(epoch, call_id, NveModStatus::IoError.as_i32(), Vec::new());
+            outbound.enqueue_call_resp(epoch, call_id, NvModStatus::IoError.as_i32(), Vec::new());
             return;
         }
         InsertOutcome::Inserted => {}
@@ -423,7 +423,7 @@ impl PairHostRpcBridge {
                         }
                     }
                     RpcLaneEvent::Frame(frame) => {
-                        if frame.kind != NveWireKind::Rpc || active_epoch == 0 {
+                        if frame.kind != NvWireKind::Rpc || active_epoch == 0 {
                             continue;
                         }
                         let Ok(msg) = decode_host_rpc_msg(&frame.payload, MAX_HOST_RPC_PAYLOAD_BYTES)

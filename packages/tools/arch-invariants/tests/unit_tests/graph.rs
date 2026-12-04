@@ -38,24 +38,24 @@ fn unit_native_build_graph_and_core_to_backends_dag_checks() {
         ],
         "packages": [
             {{
-                "id": "path+file:///repo/packages/core/bad-core#0.1.0", "name": "nve-bad-core", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/bad-core#0.1.0", "name": "nv-bad-core", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/bad-core/Cargo.toml", "targets": {t_core}, "features": {{}},
                 "links": "badnative",
                 "dependencies": [
-                    {{"name": "nve-cxx-helper", "req": "*", "kind": "build", "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/tools/cxx-helper"}},
-                    {{"name": "nve-backend-headless", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/backends/headless"}},
+                    {{"name": "nv-cxx-helper", "req": "*", "kind": "build", "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/tools/cxx-helper"}},
+                    {{"name": "nativeview-backend-headless", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/backends/headless"}},
                     {{"name": "foo-sys", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/tools/cxx-helper#0.1.0", "name": "nve-cxx-helper", "version": "0.1.0",
+                "id": "path+file:///repo/packages/tools/cxx-helper#0.1.0", "name": "nv-cxx-helper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/tools/cxx-helper/Cargo.toml", "targets": {t_helper}, "features": {{}},
                 "dependencies": [
                     {{"name": "cmake", "req": "^0.1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/backends/headless#0.1.0", "name": "nve-backend-headless", "version": "0.1.0",
+                "id": "path+file:///repo/packages/backends/headless#0.1.0", "name": "nativeview-backend-headless", "version": "0.1.0",
                 "manifest_path": "/repo/packages/backends/headless/Cargo.toml", "targets": {t_bk}, "features": {{}},
                 "dependencies": []
             }},
@@ -72,8 +72,8 @@ fn unit_native_build_graph_and_core_to_backends_dag_checks() {
                         "registry+https://github.com/rust-lang/crates.io-index#foo-sys@1.0.0"
                     ],
                     "deps": [
-                        {{"name": "nve_cxx_helper", "pkg": "path+file:///repo/packages/tools/cxx-helper#0.1.0", "dep_kinds": [{{"kind": "build", "target": null}}]}},
-                        {{"name": "nve_backend_headless", "pkg": "path+file:///repo/packages/backends/headless#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
+                        {{"name": "nv_cxx_helper", "pkg": "path+file:///repo/packages/tools/cxx-helper#0.1.0", "dep_kinds": [{{"kind": "build", "target": null}}]}},
+                        {{"name": "nativeview_backend_headless", "pkg": "path+file:///repo/packages/backends/headless#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
                         {{"name": "foo_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#foo-sys@1.0.0", "dep_kinds": [{{"kind": null, "target": null}}]}}
                     ]
                 }},
@@ -88,9 +88,9 @@ fn unit_native_build_graph_and_core_to_backends_dag_checks() {
             ]
         }}
     }}"#,
-        t_core = lib_target("nve_bad_core", "/repo/packages/core/bad-core"),
-        t_helper = lib_target("nve_cxx_helper", "/repo/packages/tools/cxx-helper"),
-        t_bk = lib_target("nve_backend_headless", "/repo/packages/backends/headless"),
+        t_core = lib_target("nv_bad_core", "/repo/packages/core/bad-core"),
+        t_helper = lib_target("nv_cxx_helper", "/repo/packages/tools/cxx-helper"),
+        t_bk = lib_target("nativeview_backend_headless", "/repo/packages/backends/headless"),
         t_cmake = lib_target("cmake", "/cargo/cmake"),
         t_foosys = lib_target("foo_sys", "/cargo/foo-sys"),
     );
@@ -104,13 +104,13 @@ fn unit_native_build_graph_and_core_to_backends_dag_checks() {
     assert!(
         v_native
             .iter()
-            .any(|v| v.snippet == "nve-bad-core -> nve-cxx-helper -> cmake"),
+            .any(|v| v.snippet == "nv-bad-core -> nv-cxx-helper -> cmake"),
         "expected transitive workspace native-build violation: {v_native:?}"
     );
     assert!(
         v_native
             .iter()
-            .any(|v| v.snippet == "nve-bad-core -> foo-sys (links=foo)"),
+            .any(|v| v.snippet == "nv-bad-core -> foo-sys (links=foo)"),
         "expected direct external `*-sys` (`links`) violation: {v_native:?}"
     );
 
@@ -118,7 +118,7 @@ fn unit_native_build_graph_and_core_to_backends_dag_checks() {
     assert!(
         v_dag
             .iter()
-            .any(|v| v.snippet == "nve-bad-core -> nve-backend-headless"
+            .any(|v| v.snippet == "nv-bad-core -> nativeview-backend-headless"
                 && v.reason.contains("packages/backends/*")),
         "expected core -> backends violation: {v_dag:?}"
     );
@@ -137,25 +137,25 @@ fn unit_guppy_dag_and_wasm32_target_spec_evaluation() {
         ],
         "packages": [
             {{
-                "id": "path+file:///repo/packages/core/engine#0.1.0", "name": "nve-engine", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/engine#0.1.0", "name": "nativeview-engine", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/engine/Cargo.toml", "targets": {t_engine}, "features": {{}},
                 "dependencies": [
                     {{ "name": "dioxus-core", "req": "^0.7", "kind": "build", "optional": false, "uses_default_features": true, "features": [], "target": null }},
-                    {{ "name": "nve-cam", "req": "*", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/modules/cam" }},
-                    {{ "name": "nve-skia-shell", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/hosts/skia-shell" }},
+                    {{ "name": "nv-cam", "req": "*", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/modules/cam" }},
+                    {{ "name": "nativeview-skia-shell", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/hosts/skia-shell" }},
                     {{ "name": "criterion", "req": "^0.8", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": "cfg(any(target_arch = \"wasm32\", unix))" }},
                     {{ "name": "skia-safe", "req": "^0.1", "kind": "dev", "optional": false, "uses_default_features": true, "features": [], "target": "cfg(not(target_arch = \"wasm32\"))" }}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/modules/cam#0.1.0", "name": "nve-cam", "version": "0.1.0",
+                "id": "path+file:///repo/packages/modules/cam#0.1.0", "name": "nv-cam", "version": "0.1.0",
                 "manifest_path": "/repo/packages/modules/cam/Cargo.toml", "targets": {t_cam},
                 "features": {{ "web": [], "skia": [] }},
                 "dependencies": [
                     {{ "name": "web-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
-            {{ "id": "path+file:///repo/hosts/skia-shell#0.1.0", "name": "nve-skia-shell", "version": "0.1.0", "manifest_path": "/repo/hosts/skia-shell/Cargo.toml", "targets": {t_skia}, "features": {{}}, "dependencies": [] }},
+            {{ "id": "path+file:///repo/hosts/skia-shell#0.1.0", "name": "nativeview-skia-shell", "version": "0.1.0", "manifest_path": "/repo/hosts/skia-shell/Cargo.toml", "targets": {t_skia}, "features": {{}}, "dependencies": [] }},
             {{ "id": "registry+https://github.com/rust-lang/crates.io-index#dioxus-core@0.7.0", "name": "dioxus-core", "version": "0.7.0", "manifest_path": "/cargo/dioxus-core/Cargo.toml", "targets": {t_dioxus}, "features": {{}}, "dependencies": [] }},
             {{ "id": "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0", "name": "web-sys", "version": "0.3.0", "manifest_path": "/cargo/web-sys/Cargo.toml", "targets": {t_websys}, "features": {{}}, "dependencies": [] }},
             {{ "id": "registry+https://github.com/rust-lang/crates.io-index#criterion@0.8.0", "name": "criterion", "version": "0.8.0", "manifest_path": "/cargo/criterion/Cargo.toml", "targets": {t_crit}, "features": {{}}, "dependencies": [] }},
@@ -174,8 +174,8 @@ fn unit_guppy_dag_and_wasm32_target_spec_evaluation() {
                     ],
                     "deps": [
                         {{ "name": "dioxus_core", "pkg": "registry+https://github.com/rust-lang/crates.io-index#dioxus-core@0.7.0", "dep_kinds": [{{ "kind": "build", "target": null }}] }},
-                        {{ "name": "nve_cam", "pkg": "path+file:///repo/packages/modules/cam#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
-                        {{ "name": "nve_skia_shell", "pkg": "path+file:///repo/hosts/skia-shell#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nv_cam", "pkg": "path+file:///repo/packages/modules/cam#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "nativeview_skia_shell", "pkg": "path+file:///repo/hosts/skia-shell#0.1.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "criterion", "pkg": "registry+https://github.com/rust-lang/crates.io-index#criterion@0.8.0", "dep_kinds": [{{ "kind": "dev", "target": "cfg(any(target_arch = \"wasm32\", unix))" }}] }},
                         {{ "name": "skia_safe", "pkg": "registry+https://github.com/rust-lang/crates.io-index#skia-safe@0.1.0", "dep_kinds": [{{ "kind": "dev", "target": "cfg(not(target_arch = \"wasm32\"))" }}] }}
                     ]
@@ -193,9 +193,9 @@ fn unit_guppy_dag_and_wasm32_target_spec_evaluation() {
             ]
         }}
     }}"#,
-        t_engine = lib_target("nve_engine", "/repo/packages/core/engine"),
-        t_cam = lib_target("nve_cam", "/repo/packages/modules/cam"),
-        t_skia = lib_target("nve_skia_shell", "/repo/hosts/skia-shell"),
+        t_engine = lib_target("nativeview_engine", "/repo/packages/core/engine"),
+        t_cam = lib_target("nv_cam", "/repo/packages/modules/cam"),
+        t_skia = lib_target("nativeview_skia_shell", "/repo/hosts/skia-shell"),
         t_dioxus = lib_target("dioxus_core", "/cargo/dioxus-core"),
         t_websys = lib_target("web_sys", "/cargo/web-sys"),
         t_crit = lib_target("criterion", "/cargo/criterion"),
@@ -208,7 +208,7 @@ fn unit_guppy_dag_and_wasm32_target_spec_evaluation() {
     assert!(
         dag::check_packages_to_hosts_deps(&graph)
             .iter()
-            .any(|v| v.snippet.contains("nve-engine -> nve-skia-shell"))
+            .any(|v| v.snippet.contains("nativeview-engine -> nativeview-skia-shell"))
     );
 
     let mod_v = dag::check_module_root_spec_and_wasm32_dev_deps(&graph);
@@ -233,23 +233,23 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
         ],
         "packages": [
             {{
-                "id": "path+file:///repo/packages/core/core-macro#0.1.0", "name": "nve-core-macro", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/core-macro#0.1.0", "name": "nv-core-macro", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-macro/Cargo.toml", "targets": {t_cmacro}, "features": {{}},
                 "dependencies": [
                     {{"name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/core/core-app#0.1.0", "name": "nve-core-app", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/core-app#0.1.0", "name": "nv-core-app", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-app/Cargo.toml", "targets": {t_capp}, "features": {{}},
                 "dependencies": [
                     {{"name": "dioxus-rsx-macro", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}},
-                    {{"name": "nve-core-helper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")", "path": "/repo/packages/core/core-helper"}},
+                    {{"name": "nv-core-helper", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")", "path": "/repo/packages/core/core-helper"}},
                     {{"name": "getrandom", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")"}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/core/core-helper#0.1.0", "name": "nve-core-helper", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/core-helper#0.1.0", "name": "nv-core-helper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-helper/Cargo.toml", "targets": {t_chelper}, "features": {{}},
                 "dependencies": [
                     {{"name": "web-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")"}}
@@ -283,7 +283,7 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
                     ],
                     "deps": [
                         {{"name": "dioxus_rsx_macro", "pkg": "registry+https://github.com/rust-lang/crates.io-index#dioxus-rsx-macro@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
-                        {{"name": "nve_core_helper", "pkg": "path+file:///repo/packages/core/core-helper#0.1.0", "dep_kinds": [{{"kind": null, "target": "cfg(target_arch = \"wasm32\")"}}]}},
+                        {{"name": "nv_core_helper", "pkg": "path+file:///repo/packages/core/core-helper#0.1.0", "dep_kinds": [{{"kind": null, "target": "cfg(target_arch = \"wasm32\")"}}]}},
                         {{"name": "getrandom", "pkg": "registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.0", "dep_kinds": [{{"kind": null, "target": "cfg(target_arch = \"wasm32\")"}}]}}
                     ]
                 }},
@@ -304,9 +304,9 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
             ]
         }}
     }}"#,
-        t_cmacro = proc_macro_target("nve_core_macro", "/repo/packages/core/core-macro"),
-        t_capp = lib_target("nve_core_app", "/repo/packages/core/core-app"),
-        t_chelper = lib_target("nve_core_helper", "/repo/packages/core/core-helper"),
+        t_cmacro = proc_macro_target("nv_core_macro", "/repo/packages/core/core-macro"),
+        t_capp = lib_target("nv_core_app", "/repo/packages/core/core-app"),
+        t_chelper = lib_target("nv_core_helper", "/repo/packages/core/core-helper"),
         t_dmacro = proc_macro_target("dioxus_rsx_macro", "/cargo/dioxus-rsx-macro"),
         t_sj = lib_target("serde_json", "/cargo/serde_json"),
         t_getrand = lib_target("getrandom", "/cargo/getrandom"),
@@ -319,7 +319,7 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
     let v_sj = dag::check_zero_serde_json(&graph);
     assert!(
         v_sj.iter()
-            .any(|v| v.snippet.contains("nve-core-macro -> serde_json")),
+            .any(|v| v.snippet.contains("nv-core-macro -> serde_json")),
         "proc-macro core crate dep on serde_json must be caught: {v_sj:?}"
     );
 
@@ -327,7 +327,7 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
     let v_dx = dag::check_core_zero_dioxus(&graph);
     assert!(
         v_dx.iter()
-            .any(|v| v.snippet.contains("nve-core-app -> dioxus-rsx-macro")),
+            .any(|v| v.snippet.contains("nv-core-app -> dioxus-rsx-macro")),
         "normal core crate dep on proc-macro dioxus-* must be caught: {v_dx:?}"
     );
 
@@ -337,7 +337,7 @@ fn unit_guppy_dag_catches_proc_macros_and_wasm32_workspace_mediated_platform_cha
     assert!(
         v_plat
             .iter()
-            .any(|v| v.snippet == "nve-core-app -> nve-core-helper -> web-sys"),
+            .any(|v| v.snippet == "nv-core-app -> nv-core-helper -> web-sys"),
         "workspace-mediated wasm32 web-sys chain must be caught: {v_plat:?}"
     );
     assert!(
@@ -358,22 +358,22 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
         ],
         "packages": [
             {{
-                "id": "path+file:///repo/packages/core/core-app#0.1.0", "name": "nve-core-app", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/core-app#0.1.0", "name": "nv-core-app", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-app/Cargo.toml", "targets": {t_app}, "features": {{}},
                 "dependencies": [
-                    {{"name": "nve-core-derive", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/core-derive"}},
-                    {{"name": "nve-build-helper", "req": "*", "kind": "build", "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/tools/build-helper"}}
+                    {{"name": "nv-core-derive", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/core-derive"}},
+                    {{"name": "nv-build-helper", "req": "*", "kind": "build", "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/tools/build-helper"}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/core/core-derive#0.1.0", "name": "nve-core-derive", "version": "0.1.0",
+                "id": "path+file:///repo/packages/core/core-derive#0.1.0", "name": "nv-core-derive", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/core-derive/Cargo.toml", "targets": {t_derive}, "features": {{}},
                 "dependencies": [
                     {{"name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/tools/build-helper#0.1.0", "name": "nve-build-helper", "version": "0.1.0",
+                "id": "path+file:///repo/packages/tools/build-helper#0.1.0", "name": "nv-build-helper", "version": "0.1.0",
                 "manifest_path": "/repo/packages/tools/build-helper/Cargo.toml", "targets": {t_helper}, "features": {{}},
                 "dependencies": [
                     {{"name": "dioxus-core", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
@@ -391,8 +391,8 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
                         "path+file:///repo/packages/tools/build-helper#0.1.0"
                     ],
                     "deps": [
-                        {{"name": "nve_core_derive", "pkg": "path+file:///repo/packages/core/core-derive#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
-                        {{"name": "nve_build_helper", "pkg": "path+file:///repo/packages/tools/build-helper#0.1.0", "dep_kinds": [{{"kind": "build", "target": null}}]}}
+                        {{"name": "nv_core_derive", "pkg": "path+file:///repo/packages/core/core-derive#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
+                        {{"name": "nv_build_helper", "pkg": "path+file:///repo/packages/tools/build-helper#0.1.0", "dep_kinds": [{{"kind": "build", "target": null}}]}}
                     ]
                 }},
                 {{
@@ -410,9 +410,9 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
             ]
         }}
     }}"#,
-        t_app = lib_target("nve_core_app", "/repo/packages/core/core-app"),
-        t_derive = proc_macro_target("nve_core_derive", "/repo/packages/core/core-derive"),
-        t_helper = lib_target("nve_build_helper", "/repo/packages/tools/build-helper"),
+        t_app = lib_target("nv_core_app", "/repo/packages/core/core-app"),
+        t_derive = proc_macro_target("nv_core_derive", "/repo/packages/core/core-derive"),
+        t_helper = lib_target("nv_build_helper", "/repo/packages/tools/build-helper"),
         t_sj = lib_target("serde_json", "/cargo/serde_json"),
         t_dx = lib_target("dioxus_core", "/cargo/dioxus-core"),
     );
@@ -421,15 +421,15 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
     let v_sj = dag::check_zero_serde_json(&graph);
     assert!(
         v_sj.iter()
-            .any(|v| v.snippet == "nve-core-app -> nve-core-derive -> serde_json"),
-        "expected full workspace proc-macro chain `nve-core-app -> nve-core-derive -> serde_json`: {v_sj:?}"
+            .any(|v| v.snippet == "nv-core-app -> nv-core-derive -> serde_json"),
+        "expected full workspace proc-macro chain `nv-core-app -> nv-core-derive -> serde_json`: {v_sj:?}"
     );
 
     let v_dx = dag::check_core_zero_dioxus(&graph);
     assert!(
         v_dx.iter()
-            .any(|v| v.snippet == "nve-core-app -> nve-build-helper -> dioxus-core"),
-        "expected full workspace build-dep chain `nve-core-app -> nve-build-helper -> dioxus-core`: {v_dx:?}"
+            .any(|v| v.snippet == "nv-core-app -> nv-build-helper -> dioxus-core"),
+        "expected full workspace build-dep chain `nv-core-app -> nv-build-helper -> dioxus-core`: {v_dx:?}"
     );
 }
 

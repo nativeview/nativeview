@@ -1,9 +1,9 @@
 //! Cross-host image-cache policy (`IMAGE_CACHE_POLICY`) and quantized decode-bucket selection.
 
-use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-use nve_media_fit::{compute_scaled_dimensions, ImageFit};
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_media_fit::{compute_scaled_dimensions, ImageFit};
 
-nve_abi::nve_policy! {
+nativeview_abi::nv_policy! {
     /// Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap, retry backoff).
     pub policy IMAGE_CACHE_POLICY = "image-cache" in PolicyHome::Module("image"), consumers [
         PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/image/swiftui/Sources/" },

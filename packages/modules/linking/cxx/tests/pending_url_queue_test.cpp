@@ -1,8 +1,8 @@
-// `nve::linking_cxx` contract conformance (shared by every C++/ObjC++/JNI Linking leaf): the
-// generated `nve_linking::contract` validation vectors and queue script, plus overflow under
+// `nv::linking_cxx` contract conformance (shared by every C++/ObjC++/JNI Linking leaf): the
+// generated `nativeview_linking::contract` validation vectors and queue script, plus overflow under
 // concurrent producers and consumers.
-#include <nve/linking/incoming_urls.hpp>
-#include <nve/linking/linking_validate.hpp>
+#include <nv/linking/incoming_urls.hpp>
+#include <nv/linking/linking_validate.hpp>
 
 #include "linking_contract_vectors.generated.hpp"
 
@@ -24,24 +24,24 @@ static int g_failures = 0;
     }                                                                                      \
   } while (0)
 
-namespace contract = nve::linking_contract;
-using nve::linking_cxx::PendingUrlQueue;
+namespace contract = nv::linking_contract;
+using nv::linking_cxx::PendingUrlQueue;
 
 namespace {
 
 void validation_vectors() {
   size_t i = 0;
   for (const auto& v : contract::kValidationVectors) {
-    const auto got = nve::linking_cxx::try_validate_linking_url(v.input);
+    const auto got = nv::linking_cxx::try_validate_linking_url(v.input);
     const bool ok = v.expected == nullptr ? !got.has_value()
                                           : got.has_value() && *got == std::string_view(v.expected);
     if (!ok) std::fprintf(stderr, "validation vector %zu mismatched\n", i);
     CHECK(ok);
     bool threw = false;
     try {
-      (void)nve::linking_cxx::validate_linking_url(v.input);
-    } catch (const nve::host::DirectError& e) {
-      threw = e.code() == NVE_MOD_INVALID_ARG;
+      (void)nv::linking_cxx::validate_linking_url(v.input);
+    } catch (const nv::host::DirectError& e) {
+      threw = e.code() == NV_MOD_INVALID_ARG;
     }
     CHECK(threw == (v.expected == nullptr));
     ++i;
@@ -87,7 +87,7 @@ void overflow_under_contention() {
   const auto record = [&](const std::string& url) {
     if (!seen.insert(url).second) ++duplicates;
     int p = 0, n = 0;
-    if (std::sscanf(url.c_str(), "nve://p%d/%d", &p, &n) != 2) return;
+    if (std::sscanf(url.c_str(), "nv://p%d/%d", &p, &n) != 2) return;
     auto [it, fresh] = last_seq.try_emplace(p, n);
     if (!fresh) {
       if (n <= it->second) ++reordered;
@@ -97,7 +97,7 @@ void overflow_under_contention() {
   std::thread consumer([&] {
     for (;;) {
       const bool finished = done.load(std::memory_order_acquire);
-      if (q.size() > NVE_MAX_PENDING_URLS) over_cap.store(true);
+      if (q.size() > NV_MAX_PENDING_URLS) over_cap.store(true);
       while (auto url = q.take(1u)) record(*url);
       if (finished) break;
       std::this_thread::yield();
@@ -108,7 +108,7 @@ void overflow_under_contention() {
     producers.emplace_back([&q, p] {
       for (int i = 0; i < kPerProducer; ++i) {
         const bool accepted =
-            q.try_enqueue("nve://p" + std::to_string(p) + "/" + std::to_string(i), p % 2 == 0 ? 0u : 1u);
+            q.try_enqueue("nv://p" + std::to_string(p) + "/" + std::to_string(i), p % 2 == 0 ? 0u : 1u);
         if (!accepted) std::abort();
       }
     });
@@ -128,52 +128,52 @@ void overflow_under_contention() {
 /// already sees the URL. The wake-up carries no payload and is broadcast (routing is in the queue).
 void enqueue_before_emit() {
   struct Probe {
-    nve::linking_cxx::IncomingUrls* incoming = nullptr;
+    nv::linking_cxx::IncomingUrls* incoming = nullptr;
     int calls = 0;
     std::string drained;
-    NveSurfaceToken target{};
+    NvSurfaceToken target{};
     size_t payload_len = 99u;
     uint32_t event_id = 0u;
   } probe;
-  nve::linking_cxx::IncomingUrls incoming;
+  nv::linking_cxx::IncomingUrls incoming;
   probe.incoming = &incoming;
-  const auto emit = [](void* ctx, NveSurfaceToken target, NveHostServiceId service, uint32_t event_id,
+  const auto emit = [](void* ctx, NvSurfaceToken target, NvHostServiceId service, uint32_t event_id,
                        uint32_t /*flags*/, const uint8_t* /*ptr*/, size_t len) -> int32_t {
     auto* p = static_cast<Probe*>(ctx);
     p->calls += 1;
     p->target = target;
     p->payload_len = len;
-    p->event_id = service == NVE_MOD_LINKING_SERVICE_ID ? event_id : 0u;
+    p->event_id = service == NV_MOD_LINKING_SERVICE_ID ? event_id : 0u;
     // The woken surface 3 (reload generation 7) drains its own and the broadcast entries.
-    if (auto url = p->incoming->take(NveSurfaceToken{3u, 7u})) p->drained = std::move(*url);
-    return NVE_MOD_OK;
+    if (auto url = p->incoming->take(NvSurfaceToken{3u, 7u})) p->drained = std::move(*url);
+    return NV_MOD_OK;
   };
 
   // No sink: queued silently, drained on the next bind.
-  CHECK(incoming.deliver("nve://before-bind") == NVE_MOD_OK);
-  incoming.set_sink(NveDirectEventSink{&probe, emit});
-  CHECK(incoming.take(NveSurfaceToken{9u, 0u}).value_or("") == "nve://before-bind");
+  CHECK(incoming.deliver("nv://before-bind") == NV_MOD_OK);
+  incoming.set_sink(NvDirectEventSink{&probe, emit});
+  CHECK(incoming.take(NvSurfaceToken{9u, 0u}).value_or("") == "nv://before-bind");
 
-  CHECK(incoming.deliver(" nve://inside-sink ", NveSurfaceToken{3u, 7u}) == NVE_MOD_OK);
+  CHECK(incoming.deliver(" nv://inside-sink ", NvSurfaceToken{3u, 7u}) == NV_MOD_OK);
   CHECK(probe.calls == 1);
-  CHECK(probe.drained == "nve://inside-sink");
+  CHECK(probe.drained == "nv://inside-sink");
   CHECK(probe.target.surface_id == 0u && probe.target.reload_gen == 0u);
   CHECK(probe.payload_len == 0u);
-  CHECK(probe.event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED);
+  CHECK(probe.event_id == NV_MOD_LINKING_EVENT_URL_RECEIVED);
 
   // Rejected URLs neither queue nor wake.
-  CHECK(incoming.deliver("not a url") == NVE_MOD_INVALID_ARG);
+  CHECK(incoming.deliver("not a url") == NV_MOD_INVALID_ARG);
   CHECK(probe.calls == 1);
 
   // A pending launch replay is idempotent but still wakes; discard drops a dead surface's entries.
-  incoming.set_sink(NveDirectEventSink{nullptr, nullptr});
-  CHECK(incoming.deliver_launch("nve://launch", NveSurfaceToken{4u, 0u}) == NVE_MOD_OK);
-  CHECK(incoming.deliver_launch("nve://launch", NveSurfaceToken{4u, 0u}) == NVE_MOD_OK);
-  CHECK(incoming.deliver("nve://dead", NveSurfaceToken{5u, 0u}) == NVE_MOD_OK);
+  incoming.set_sink(NvDirectEventSink{nullptr, nullptr});
+  CHECK(incoming.deliver_launch("nv://launch", NvSurfaceToken{4u, 0u}) == NV_MOD_OK);
+  CHECK(incoming.deliver_launch("nv://launch", NvSurfaceToken{4u, 0u}) == NV_MOD_OK);
+  CHECK(incoming.deliver("nv://dead", NvSurfaceToken{5u, 0u}) == NV_MOD_OK);
   incoming.discard_surface(5u);
-  CHECK(incoming.take(NveSurfaceToken{5u, 0u}) == std::nullopt);
-  CHECK(incoming.take(NveSurfaceToken{4u, 0u}).value_or("") == "nve://launch");
-  CHECK(incoming.take(NveSurfaceToken{4u, 0u}) == std::nullopt);
+  CHECK(incoming.take(NvSurfaceToken{5u, 0u}) == std::nullopt);
+  CHECK(incoming.take(NvSurfaceToken{4u, 0u}).value_or("") == "nv://launch");
+  CHECK(incoming.take(NvSurfaceToken{4u, 0u}) == std::nullopt);
 }
 
 }  // namespace

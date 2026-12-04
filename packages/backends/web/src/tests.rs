@@ -1,13 +1,13 @@
-use nve_abi::ColorRgba;
-use nve_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_abi::ColorRgba;
+use nativeview_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, DebugId, FlexDirection, Interaction, Layout, Responsive,
     ResponsiveRules, StateRules, TextContent, Transform, Typography, Visual,
 };
-use nve_tables::{RowPatch, StylePatchExt};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 use crate::{SsrDocumentOptions, WebBackend};
 
@@ -56,7 +56,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     tx.edit::<Accessibility>(heading)
         .role(Some(AriaRole::Heading))
         .level(Some(1));
-    tx.edit::<TextContent>(heading).text("Hello NVE2 Web");
+    tx.edit::<TextContent>(heading).text("Hello NV02 Web");
     tx.edit::<Typography>(heading).color(Rgba::WHITE).font_size(24.0);
     tx.edit::<DebugId>(heading).test_id("hero-title");
     tx.edit::<Accessibility>(action).role(Some(AriaRole::Button));
@@ -76,7 +76,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     // SSR emits semantic tags (`<h1>`, `<button>`) + deduplicated CSS + `@media` + `:hover`.
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains("<h1 "));
-    assert!(ssr.html.contains("Hello NVE2 Web"));
+    assert!(ssr.html.contains("Hello NV02 Web"));
     assert!(ssr.html.contains("<button "));
     assert!(ssr.html.contains("Docs"));
     assert!(ssr.html.contains("data-testid=\"hero-title\""));
@@ -87,14 +87,14 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     let doc = web.render_ssr_document(
         &store,
         &SsrDocumentOptions {
-            title: "NVE2 Test".into(),
+            title: "NV02 Test".into(),
             enable_event_replay: true,
             ..Default::default()
         },
     );
     assert!(doc.contains("<!doctype html>"));
-    assert!(doc.contains("<style data-nve-base>"));
-    assert!(doc.contains("<style data-nve-ssr"));
+    assert!(doc.contains("<style data-nv-base>"));
+    assert!(doc.contains("<style data-nv-ssr"));
 
     #[cfg(feature = "hydrate")]
     {
@@ -108,25 +108,25 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     }
 
     // Binary `RowPatch` updates NodeStore tables directly and re-renders through the single store path.
-    let mut rp = nve_store::RowPatch::new();
+    let mut rp = nativeview_store::RowPatch::new();
     rp.set(Typography::LETTER_SPACING, 1.0);
     let mut words = Vec::new();
-    assert!(nve_store::FlatResource::write_words(&rp, &mut words));
-    let view = nve_store::RowPatchView::from_words(&words).unwrap();
+    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
+    let view = nativeview_store::RowPatchView::from_words(&words).unwrap();
     let mut tx = store.tx();
     tx.apply_row_patch(heading, view);
-    tx.edit::<TextContent>(heading).text("Patched NVE2 Web");
+    tx.edit::<TextContent>(heading).text("Patched NV02 Web");
     tx.commit_into(&mut changes);
     web.commit(&store, &changes).unwrap();
     let after = web.render_ssr(&store);
-    assert!(after.html.contains("Patched NVE2 Web"));
+    assert!(after.html.contains("Patched NV02 Web"));
     assert!(after.style_css.contains("letter-spacing:1px;"));
 }
 
 #[cfg(feature = "hydrate")]
 #[test]
 fn pre_hydration_press_on_child_text_bubbles_to_interactive_parent_and_drops_stale() {
-    use nve_abi::{EventBatchBuf, InteractionEvent};
+    use nativeview_abi::{EventBatchBuf, InteractionEvent};
     use crate::CapturedPreHydrationEvent;
 
     let mut store = NodeStore::new();
@@ -172,30 +172,30 @@ fn pre_hydration_press_on_child_text_bubbles_to_interactive_parent_and_drops_sta
 
 #[test]
 fn base_reset_css_keeps_element_defaults_zero_specificity() {
-    let css = crate::NVE_BASE_RESET_CSS;
-    assert!(css.contains(":where(.nve)"));
-    assert!(css.contains(":where(span.nve){display:inline;"));
+    let css = crate::NV_BASE_RESET_CSS;
+    assert!(css.contains(":where(.nv)"));
+    assert!(css.contains(":where(span.nv){display:inline;"));
     assert!(css.contains("max-width:100%}"));
-    assert!(css.contains(":where(.nve-sx span.nve){max-width:none}"));
-    assert!(css.contains(":where(a.nve)"));
-    assert!(css.contains(":where(button.nve)"));
-    assert!(!css.contains("}span.nve{"));
-    assert!(!css.contains("}a.nve{"));
-    assert!(!css.contains("}button.nve{"));
+    assert!(css.contains(":where(.nv-sx span.nv){max-width:none}"));
+    assert!(css.contains(":where(a.nv)"));
+    assert!(css.contains(":where(button.nv)"));
+    assert!(!css.contains("}span.nv{"));
+    assert!(!css.contains("}a.nv{"));
+    assert!(!css.contains("}button.nv{"));
     assert!(css.starts_with(
-        "@layer nve-base,nve-s,nve-m,nve-cq,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;"
+        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4;"
     ));
 
-    // A regular `view` with `overflow-x: auto` gets `.nve-sx` (without `.nve-s`) so nested
-    // `span.nve` text inside horizontal scrollers is never clamped to `max-width: 100%`.
-    let mut store = nve_store::NodeStore::new();
-    let mut changes = nve_store::ChangeSet::default();
+    // A regular `view` with `overflow-x: auto` gets `.nv-sx` (without `.nv-s`) so nested
+    // `span.nv` text inside horizontal scrollers is never clamped to `max-width: 100%`.
+    let mut store = nativeview_store::NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
     let ox_view = {
         let mut tx = store.tx();
         let ox = tx.create();
         tx.edit::<Visual>(ox)
-            .overflow_x(nve_tables::tables::Overflow::Auto)
-            .overflow_y(nve_tables::tables::Overflow::Auto);
+            .overflow_x(nativeview_tables::tables::Overflow::Auto)
+            .overflow_y(nativeview_tables::tables::Overflow::Auto);
         tx.set_children(NodeId::ROOT, &[ox]);
         tx.commit_into(&mut changes);
         ox
@@ -208,14 +208,14 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
         |_| false,
     );
     assert!(
-        resolved.classes.split_whitespace().any(|c| c == "nve-sx")
-            && resolved.classes.split_whitespace().any(|c| c == "nve-sy"),
-        "overflow_x/y(Auto) view must emit .nve-sx and .nve-sy classes, got: {}",
+        resolved.classes.split_whitespace().any(|c| c == "nv-sx")
+            && resolved.classes.split_whitespace().any(|c| c == "nv-sy"),
+        "overflow_x/y(Auto) view must emit .nv-sx and .nv-sy classes, got: {}",
         resolved.classes
     );
     assert!(
-        !resolved.classes.split_whitespace().any(|c| c == "nve-s"),
-        "overflow_x/y(Auto) non-Scroll view must not emit .nve-s, got: {}",
+        !resolved.classes.split_whitespace().any(|c| c == "nv-s"),
+        "overflow_x/y(Auto) non-Scroll view must not emit .nv-s, got: {}",
         resolved.classes
     );
 }
@@ -274,16 +274,16 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
 
     // Attribute name & URL-bearing attribute checks
     assert!(is_safe_web_attr("data-state", "open"));
-    assert!(is_safe_web_attr("data-nve-island", "ui-playground"));
-    assert!(is_safe_web_attr("data-nve-hydrate", "visible"));
+    assert!(is_safe_web_attr("data-nv-island", "ui-playground"));
+    assert!(is_safe_web_attr("data-nv-hydrate", "visible"));
     for tv_attr in [
-        "data-nve-focus-group",
-        "data-nve-focus-trap",
-        "data-nve-spatial-nav",
-        "data-nve-next-up",
-        "data-nve-next-down",
-        "data-nve-next-left",
-        "data-nve-next-right",
+        "data-nv-focus-group",
+        "data-nv-focus-trap",
+        "data-nv-spatial-nav",
+        "data-nv-next-up",
+        "data-nv-next-down",
+        "data-nv-next-left",
+        "data-nv-next-right",
     ] {
         assert!(is_safe_web_attr(tv_attr, "ks-sidebar"), "{tv_attr}");
     }
@@ -324,9 +324,9 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         ("srcdoc", "<script>alert(1)</script>"),
         ("style", "background:url(javascript:alert(1))"),
         ("class", "injected"),
-        ("data-nve-id", "999"),
-        ("data-nve-ssr", "1"),
-        ("data-nve-hydrated", "true"),
+        ("data-nv-id", "999"),
+        ("data-nv-ssr", "1"),
+        ("data-nv-hydrated", "true"),
         ("attributeName", "href"),
         ("to", "javascript:alert(1)"),
         ("href", "java\tscript:alert(1)"),
@@ -370,7 +370,7 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     );
     assert!(doc.contains("-webkit-line-clamp:3;"), "Some(3) max_lines must emit clamp: {doc}");
 
-    // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nve-* prefix,
+    // Plain relative paths, query paths, data: srcset, multi-URL ping, data-nv-* prefix,
     // whitespace-padded tags/attrs, raw-text tags, font-family comments/quotes, and non-finite flex.
     assert!(is_safe_web_url("img.png"));
     assert!(is_safe_web_url("docs/guide"));
@@ -380,7 +380,7 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     assert!(is_safe_web_attr("ping", "https://a.example/p /b/p"));
     assert!(!is_safe_web_attr("ping", "https://a.example/p javascript:alert(1)"));
     assert!(!is_safe_web_attr("ping", "   "));
-    assert!(!is_safe_web_attr("data-nve-internal-future", "1"));
+    assert!(!is_safe_web_attr("data-nv-internal-future", "1"));
     assert!(!is_safe_web_attr(" href", "https://example.com"));
     assert!(!is_safe_web_attr("href ", "https://example.com"));
     for bad in [" div", "div ", "plaintext", "xmp", "textarea", "title"] {
@@ -452,12 +452,12 @@ fn web_typography_explicit_default_color_and_empty_font_family_reset_emit_css() 
 
 #[test]
 fn plugin_table_detach_automatically_clears_owned_attrs_inner_html_and_inline_css() {
-    use nve_store::{NveTable, TableSlot};
+    use nativeview_store::{NvTable, TableSlot};
     use crate::{WebSystemCommitCtx, WebTableSystem};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.plug", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.plug", storage = "sparse")]
     struct TestPlug {
         #[effect(paint)]
         flag: u32,
@@ -506,7 +506,7 @@ fn plugin_table_detach_automatically_clears_owned_attrs_inner_html_and_inline_cs
 
 #[test]
 fn css_visibility_emits_visible_hidden_and_omits_inherit() {
-    use nve_tables::tables::{Visibility, Visual};
+    use nativeview_tables::tables::{Visibility, Visual};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -559,19 +559,19 @@ fn css_visibility_emits_visible_hidden_and_omits_inherit() {
 
 #[test]
 fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
-    use nve_store::{NveTable, TableSlot};
+    use nativeview_store::{NvTable, TableSlot};
     use crate::{WebSystemCommitCtx, WebTableSystem};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.owner_a", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.owner_a", storage = "sparse")]
     struct OwnerA {
         #[effect(paint)]
         v: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.owner_b", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.owner_b", storage = "sparse")]
     struct OwnerB {
         #[effect(paint)]
         v: u32,
@@ -675,26 +675,26 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
 
 #[test]
 fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
-    use nve_store::{NveTable, TableSlot};
+    use nativeview_store::{NvTable, TableSlot};
     use crate::{WebSystemCommitCtx, WebTableSystem};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.seq_a", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.seq_a", storage = "sparse")]
     struct SeqA {
         #[effect(paint)]
         v: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.seq_b", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.seq_b", storage = "sparse")]
     struct SeqB {
         #[effect(paint)]
         v: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.seq_c", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.seq_c", storage = "sparse")]
     struct SeqC {
         #[effect(paint)]
         v: u32,
@@ -1003,8 +1003,8 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
 fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1() {
     use std::cell::RefCell;
 
-    use nve_abi::hash::HashMap;
-    use nve_store::{NveTable, TableSlot};
+    use nativeview_abi::hash::HashMap;
+    use nativeview_store::{NvTable, TableSlot};
 
     use crate::table_system::RetagElementSink;
     use crate::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
@@ -1024,22 +1024,22 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
     }
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.retag_detach", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.retag_detach", storage = "sparse")]
     struct RetagDetach {
         #[effect(paint)]
         v: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.retag_canvas", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.retag_canvas", storage = "sparse")]
     struct RetagCanvas {
         #[effect(paint)]
         ops: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "web.test.retag_changed", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "web.test.retag_changed", storage = "sparse")]
     struct RetagChanged {
         #[effect(paint)]
         v: u32,
@@ -1059,7 +1059,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
         fn slot(&self) -> TableSlot { RetagCanvas::slot() }
         fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _: u32) {
             let ops = store.row::<RetagCanvas>(node).ops();
-            ctx.set_attr(node, "data-nve-draw-ops", &ops.to_string());
+            ctx.set_attr(node, "data-nv-draw-ops", &ops.to_string());
         }
     }
     struct ChangedSys;
@@ -1117,7 +1117,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
     let replayed = el.attrs.borrow();
     // 1) Detached plugin's attr, inline CSS, and innerHTML MUST NOT touch the fresh retagged element.
     assert!(
-        !replayed.iter().any(|(k, _)| k == "data-webview" || k == "data-nve-mod-style"),
+        !replayed.iter().any(|(k, _)| k == "data-webview" || k == "data-nv-mod-style"),
         "detached plugin must be purged before mirror replay: {replayed:?}"
     );
     assert_eq!(
@@ -1126,12 +1126,12 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
         "detached plugin innerHTML must not be replayed onto fresh retagged element"
     );
     // Remaining attached plugins' mirrors WERE replayed.
-    assert!(replayed.iter().any(|(k, v)| k == "data-nve-draw-ops" && v == "3"));
+    assert!(replayed.iter().any(|(k, v)| k == "data-nv-draw-ops" && v == "3"));
     // Step 2 committed RetagChanged to v2 in the authoritative mirror.
     assert_eq!(
         renderer.plugin_attrs(n),
         &[
-            ("data-nve-draw-ops".to_string(), "3".to_string()),
+            ("data-nv-draw-ops".to_string(), "3".to_string()),
             ("data-changed".to_string(), "v2".to_string()),
         ]
     );
@@ -1181,7 +1181,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
     assert_eq!(
         renderer.plugin_attrs(n),
         &[
-            ("data-nve-draw-ops".to_string(), "7".to_string()),
+            ("data-nv-draw-ops".to_string(), "7".to_string()),
             ("data-changed".to_string(), "v2".to_string()),
         ]
     );
@@ -1189,7 +1189,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
 
 #[test]
 fn ssr_emits_aria_live_for_off_polite_assertive_and_omits_unset() {
-    use nve_tables::tables::{Accessibility, AriaLive, AriaRole};
+    use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -1214,7 +1214,7 @@ fn ssr_emits_aria_live_for_off_polite_assertive_and_omits_unset() {
     backend.commit(&store, &changes).unwrap();
     let html = backend.render_html(&store);
     let tag_for = |id: NodeId| {
-        let needle = format!("data-nve-id=\"{}\"", id.raw());
+        let needle = format!("data-nv-id=\"{}\"", id.raw());
         html.split('<')
             .find(|seg| seg.contains(&needle))
             .and_then(|seg| seg.split('>').next())
@@ -1235,21 +1235,21 @@ fn ssr_emits_aria_live_for_off_polite_assertive_and_omits_unset() {
 
 #[test]
 fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_nested_wire_resources() {
-    use nve_tables::interaction::{InteractionState, StateStyleRule};
-    use nve_tables::layout_ext::GridTrack;
-    use nve_tables::media::{MediaQuery, ResponsiveRule};
-    use nve_tables::paint::{BackgroundFill, GradientStop};
-    use nve_tables::tables::{
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::layout_ext::GridTrack;
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::paint::{BackgroundFill, GradientStop};
+    use nativeview_tables::tables::{
         BackgroundFillRes, GridLayout, GridTracks, Interaction, Layout, Overflow, Responsive,
         ResponsiveRules, StateRules, Visual,
     };
-    use nve_store::wire::{WireDecoder, WireEncoder};
-    use nve_store::{Length, NodeStore};
+    use nativeview_store::wire::{WireDecoder, WireEncoder};
+    use nativeview_store::{Length, NodeStore};
 
     let decls = |patch: &RowPatch, store: Option<&NodeStore>, css: &mut String| {
         let mut words = Vec::new();
-        assert!(nve_store::FlatResource::write_words(patch, &mut words));
-        let view = nve_store::RowPatchView::from_words(&words).expect("valid RowPatch words");
+        assert!(nativeview_store::FlatResource::write_words(patch, &mut words));
+        let view = nativeview_store::RowPatchView::from_words(&words).expect("valid RowPatch words");
         crate::patch_css::write_row_patch_view_decls(view, store, css);
     };
 
@@ -1295,7 +1295,7 @@ fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_ne
     assert!(!css.contains("overflow-x:"), "got: {css}");
 
     // 4. Nested `BackgroundFillRes` inside `StateRules` + nested `GridTracks` inside `ResponsiveRules`
-    //    round-tripped over `NVE2` wire into a replica `WebBackend` SSR stylesheet!
+    //    round-tripped over `NV02` wire into a replica `WebBackend` SSR stylesheet!
     let mut prod = NodeStore::new();
     let mut prod_changes = ChangeSet::default();
     let node = {
@@ -1359,9 +1359,9 @@ fn synchronous_reentrant_commit_during_event_callback_has_no_refcell_borrow_conf
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use nve_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
-    use nve_tables::tables::Interaction;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
+    use nativeview_tables::tables::Interaction;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     use crate::events::WebEventState;
 

@@ -1,13 +1,13 @@
-//! Web DOM & SSR adapter for `nve-date-text` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-date-text` (`WebTableSystem`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_web::html::{push_text_escaped, write_attr};
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_date_text::{write_iso8601_utc, DateText, StackTextBuf};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_web::html::{push_text_escaped, write_attr};
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_date_text::{write_iso8601_utc, DateText, StackTextBuf};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
-/// `WebTableSystem` plugin for [`DateText`] (`nve.date_text`), rendering semantic
+/// `WebTableSystem` plugin for [`DateText`] (`nv.date_text`), rendering semantic
 /// `<time datetime="...">` elements across SSR and live DOM.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DateTextWebSystem {
@@ -72,7 +72,7 @@ impl WebTableSystem for DateTextWebSystem {
         let Some(row) = store.try_row::<DateText>(node) else {
             return;
         };
-        write_attr("data-nve-date-mode", row.mode().as_str(), out);
+        write_attr("data-nv-date-mode", row.mode().as_str(), out);
         if let Some(epoch_s) = row.datetime_epoch_s() {
             let mut iso = StackTextBuf::new();
             write_iso8601_utc(epoch_s, &mut iso);
@@ -100,7 +100,7 @@ impl WebTableSystem for DateTextWebSystem {
         let Some(row) = store.try_row::<DateText>(node) else {
             return;
         };
-        ctx.set_attr(node, "data-nve-date-mode", row.mode().as_str());
+        ctx.set_attr(node, "data-nv-date-mode", row.mode().as_str());
         let mut stack = StackTextBuf::new();
         if let Some(epoch_s) = row.datetime_epoch_s() {
             write_iso8601_utc(epoch_s, &mut stack);
@@ -118,10 +118,10 @@ impl WebTableSystem for DateTextWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_date_text::DateTextMode;
-    use nve_engine::StoreBackend;
-    use nve_store::ChangeSet;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_date_text::DateTextMode;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn date_text_web_renders_time_element_with_iso_datetime_and_escaped_fallback() {

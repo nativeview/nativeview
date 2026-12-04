@@ -1,5 +1,5 @@
-//! Non-generated source lines-of-code counters shared by `nve progress snapshot` and
-//! `examples/nve-docs-site/build.rs` so progress history and treemap weights stay single-sourced.
+//! Non-generated source lines-of-code counters shared by `nv progress snapshot` and
+//! `examples/nativeview-docs-site/build.rs` so progress history and treemap weights stay single-sourced.
 
 use std::fs;
 use std::path::Path;

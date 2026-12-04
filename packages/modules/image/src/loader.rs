@@ -1,4 +1,4 @@
-//! Pluggable native/codec image decoder hook (`ImageDecodeHook`) so `nve-image` stays decoupled
+//! Pluggable native/codec image decoder hook (`ImageDecodeHook`) so `nativeview-image` stays decoupled
 //! from platform/GPU decoders (`skia_safe::Codec`, Apple ImageIO, Android BitmapFactory).
 
 use std::sync::RwLock;

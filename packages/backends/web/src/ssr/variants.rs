@@ -4,22 +4,22 @@
 //! the visitor's appearance (light/dark, increased contrast) before the client hydrates. Rendering
 //! the same tree again under another appearance and diffing each node's resolved structural
 //! declarations yields override rules that hosts emit unlayered (so they beat the base
-//! `@layer nve-s` rules) inside the matching `@media` condition. Hydration is unaffected: the
+//! `@layer nv-s` rules) inside the matching `@media` condition. Hydration is unaffected: the
 //! overrides only restyle, and tags and node ids stay identical.
 //!
 //! Hover/focus state rules and responsive patches keep their base colors until hydration.
 
 use std::collections::BTreeMap;
 
-use nve_abi::hash::HashMap;
-use nve_store::{NodeId, NodeStore};
+use nativeview_abi::hash::HashMap;
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::CssClassNaming;
 use crate::stylesheet::resolve_store_node_style_with_naming;
 use crate::table_system::WebTableRegistry;
 
 /// One override rule: a selector matching SSR-rendered nodes (`.n1a2b3c4d` content class, or
-/// `[data-nve-id="N"]` when nodes sharing a base class diverge) and the declarations they take
+/// `[data-nv-id="N"]` when nodes sharing a base class diverge) and the declarations they take
 /// under the variant appearance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SsrStyleOverride {
@@ -201,18 +201,18 @@ pub fn ssr_style_overrides_with_naming(
     }
     by_node.sort_by_key(|(id, _)| id.raw());
     out.extend(by_node.into_iter().map(|(id, declarations)| SsrStyleOverride {
-        selector: format!("[data-nve-id=\"{}\"]", id.raw()),
+        selector: format!("[data-nv-id=\"{}\"]", id.raw()),
         declarations,
     }));
     Ok(out)
 }
 
 /// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-theme-mode="light"]`),
-/// merging identical declarations while emitting `[data-nve-id]` fallbacks strictly after class rules.
+/// merging identical declarations while emitting `[data-nv-id]` fallbacks strictly after class rules.
 pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut String) {
     let mut by_decls: BTreeMap<(bool, &str), Vec<&str>> = BTreeMap::new();
     for rule in rules {
-        let is_id = rule.selector.starts_with("[data-nve-id=");
+        let is_id = rule.selector.starts_with("[data-nv-id=");
         by_decls.entry((is_id, &rule.declarations)).or_default().push(&rule.selector);
     }
     for ((_, decls), selectors) in by_decls {

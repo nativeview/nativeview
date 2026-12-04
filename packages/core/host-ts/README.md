@@ -1,6 +1,6 @@
 # @nativeview/host (TypeScript)
 
-Zero-dependency ESM TypeScript NVE host runtime. It uses only erasable syntax (`erasableSyntaxOnly`),
+Zero-dependency ESM TypeScript NV host runtime. It uses only erasable syntax (`erasableSyntaxOnly`),
 so Node runs the sources directly and any bundler can consume them.
 
 **64-bit rule:**
@@ -23,19 +23,19 @@ leading BOM.
 |---|---|
 | `src/key64.ts` | `Key64`, with `bigint` and safe-integer conversions that throw instead of rounding |
 | `src/utf8.ts` | Strict `isValidUtf8`, BOM-preserving `UTF8_DECODER`, in-place code-point encoding |
-| `src/xxh64.ts` | `Xxh64Hasher`, `xxh64`, `constId`: canonical XXH64, bit-identical to Rust `nve-hash` |
-| `src/bin_codec.ts` | `BinReader` / `BinWriter`, the `NveBinValue` format, `BinMark` (generation-checked container marks) |
+| `src/xxh64.ts` | `Xxh64Hasher`, `xxh64`, `constId`: canonical XXH64, bit-identical to Rust `nativeview-hash` |
+| `src/bin_codec.ts` | `BinReader` / `BinWriter`, the `NvBinValue` format, `BinMark` (generation-checked container marks) |
 | `src/table_reader.ts` | `FieldKind`, `OptEncoding`, `FieldSpec`, `decodeLength`, `decodeGridLine`, `rgba`, `TableReader` |
 | `src/scene_reader.ts` | `SceneReader` over slabs or `SceneReader.fromLinearMemory(memory, ptr, layout, schema)`, inheritance & `EventSet` helpers |
-| `src/event_batch.ts` | Uniform 64-byte `NveEvent` `EventBatchBuilder`, `EventBatchReader`, `EventView`, and `NVEV` v2 wire codec |
+| `src/event_batch.ts` | Uniform 64-byte `NvEvent` `EventBatchBuilder`, `EventBatchReader`, `EventView`, and `NV0V` v2 wire codec |
 | `src/hybrid_runtime.ts` | `HybridStatus`, `HostStatus`, `HybridError`, `DynamicValue`, WASM linear-memory hybrid call helpers |
-| `src/js_value.ts` | 53-bit-safe plain JS <-> `NveBinValue` codec (`encodeJsValue`, `decodeJsValue`, `writeJsValue`, `readJsValue`) |
+| `src/js_value.ts` | 53-bit-safe plain JS <-> `NvBinValue` codec (`encodeJsValue`, `decodeJsValue`, `writeJsValue`, `readJsValue`) |
 
 ## Generated data & consumption
 
-`nve codegen abi` writes `src/generated/nve_abi.generated.ts` and `nve_tables.generated.ts` (exported from `@nativeview/host`), `src/generated/nve_draw_list.generated.ts` (exported from `@nativeview/host/draw-list`), and `test/hash_vectors.generated.ts` (all gitignored).
+`nv codegen abi` writes `src/generated/nv_abi.generated.ts` and `nv_tables.generated.ts` (exported from `@nativeview/host`), `src/generated/nv_draw_list.generated.ts` (exported from `@nativeview/host/draw-list`), and `test/hash_vectors.generated.ts` (all gitignored).
 
-Generated `<stem>_hybrid.generated.ts` clients and `<nve-*>.generated.js` Web Components import `'@nativeview/host'`. Because this package exports `./src/index.ts` directly (erasable TypeScript, no committed `dist/` build artifacts), browsers and apps consume generated files through a TS-aware bundler (Vite, esbuild, Rollup, webpack) or workspace package resolver; Node runs them directly with native type-stripping when resolved outside `node_modules/`.
+Generated `<stem>_hybrid.generated.ts` clients and `<nv-*>.generated.js` Web Components import `'@nativeview/host'`. Because this package exports `./src/index.ts` directly (erasable TypeScript, no committed `dist/` build artifacts), browsers and apps consume generated files through a TS-aware bundler (Vite, esbuild, Rollup, webpack) or workspace package resolver; Node runs them directly with native type-stripping when resolved outside `node_modules/`.
 
 ## Verify
 

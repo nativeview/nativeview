@@ -1,8 +1,8 @@
 //! Registry of patchable native-element style attributes:
 //! - [`lookup_standalone_attr`] covers ONLY the exact numeric standalone RSX attributes handled
-//!   by `nve_dioxus::NveMutationWriter` (`width`, `height`, `padding`, `opacity`, `z-index`, ...).
+//!   by `nativeview_dioxus::NvMutationWriter` (`width`, `height`, `padding`, `opacity`, `z-index`, ...).
 //! - [`lookup_typed_style_arg`] covers scalar/enum/color builder methods inside
-//!   `nve_style: TypedStyle::...` chains, with property-overlap bitmasks ([`prop_bits`]) so
+//!   `nv_style: TypedStyle::...` chains, with property-overlap bitmasks ([`prop_bits`]) so
 //!   overridden calls or `.merge*` chains never clobber later setters or caller overrides.
 
 use super::eval::TypedAttrValue;
@@ -37,7 +37,7 @@ impl ValueClasses {
 }
 
 /// Property-slot bitmask for overlap detection inside a `TypedStyle` builder chain or between
-/// `nve_style` and standalone numeric attributes on the same element.
+/// `nv_style` and standalone numeric attributes on the same element.
 pub(super) mod prop_bits {
     pub const WIDTH: u64 = 1 << 0;
     pub const HEIGHT: u64 = 1 << 1;
@@ -101,7 +101,7 @@ pub(super) mod prop_bits {
     pub const ALL: u64 = u64::MAX;
 }
 
-/// How a compiled float literal reaches the store on the typed attribute path (`nve-dioxus`
+/// How a compiled float literal reaches the store on the typed attribute path (`nativeview-dioxus`
 /// `apply_numeric_attr` / `TypedStyle` builders), mirrored so binary `RowPatch` lowering lands on
 /// the exact same value.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,7 +118,7 @@ pub enum NumberRule {
 #[derive(Debug, PartialEq, Eq)]
 pub struct KeywordEnum {
     pub ty: &'static str,
-    /// Optional `nve_abi` / `nve_tables::layout_ext` enum alias sharing identical variant names
+    /// Optional `nativeview_abi` / `nativeview_tables::layout_ext` enum alias sharing identical variant names
     /// and discriminants (e.g. `FlexJustify`, `FlexAlign`, `PositionMode`).
     pub alt_ty: Option<&'static str>,
     pub variants: &'static [(&'static str, u8)],
@@ -172,7 +172,7 @@ pub enum AttrKind {
     Percent,
     /// Pixel-only length; float literals per `float`.
     Pixels { float: Option<NumberRule> },
-    /// Standalone numeric RSX attribute (`width: 120.0`): float only (matches `NveMutationWriter`).
+    /// Standalone numeric RSX attribute (`width: 120.0`): float only (matches `NvMutationWriter`).
     StandalonePx { min: f32 },
     /// Unitless number.
     Number(NumberRule),
@@ -191,7 +191,7 @@ pub enum AttrKind {
 /// A patchable attribute or `TypedStyle` argument specification.
 #[derive(Debug, PartialEq)]
 pub struct AttrSpec {
-    /// Canonical kebab-case NVE name.
+    /// Canonical kebab-case NV name.
     pub name: &'static str,
     pub kind: AttrKind,
     /// Property slots written by this attribute (for chain/standalone overlap guards).
@@ -268,43 +268,43 @@ macro_rules! keyword_enum {
     (@alt $alt:ident) => { Some(stringify!($alt)) };
 }
 
-keyword_enum!(DISPLAY: Display = nve_tables::tables::Display {
+keyword_enum!(DISPLAY: Display = nativeview_tables::tables::Display {
     Flex, None, Grid, Block, Inline, InlineBlock, InlineFlex, Contents,
 });
-keyword_enum!(FLEX_DIRECTION: FlexDirection = nve_tables::tables::FlexDirection {
+keyword_enum!(FLEX_DIRECTION: FlexDirection = nativeview_tables::tables::FlexDirection {
     Column, Row, ColumnReverse, RowReverse,
 });
-keyword_enum!(FLEX_WRAP: FlexWrap = nve_tables::tables::FlexWrap {
+keyword_enum!(FLEX_WRAP: FlexWrap = nativeview_tables::tables::FlexWrap {
     NoWrap, Wrap, WrapReverse,
 });
-keyword_enum!(JUSTIFY_CONTENT: JustifyContent | FlexJustify = nve_tables::tables::JustifyContent {
+keyword_enum!(JUSTIFY_CONTENT: JustifyContent | FlexJustify = nativeview_tables::tables::JustifyContent {
     FlexStart, Center, FlexEnd, SpaceBetween, SpaceAround, SpaceEvenly,
 });
-keyword_enum!(ALIGN_ITEMS: AlignItems | FlexAlign = nve_tables::tables::AlignItems {
+keyword_enum!(ALIGN_ITEMS: AlignItems | FlexAlign = nativeview_tables::tables::AlignItems {
     Stretch, FlexStart, Center, FlexEnd, Baseline,
 });
-keyword_enum!(ALIGN_SELF: AlignSelf = nve_tables::tables::AlignSelf {
+keyword_enum!(ALIGN_SELF: AlignSelf = nativeview_tables::tables::AlignSelf {
     Auto, Stretch, FlexStart, Center, FlexEnd, Baseline,
 });
-keyword_enum!(POSITION: PositionMode = nve_tables::tables::Position {
+keyword_enum!(POSITION: PositionMode = nativeview_tables::tables::Position {
     Static, Relative, Absolute, Sticky,
 });
-keyword_enum!(OVERFLOW: Overflow = nve_tables::tables::Overflow {
+keyword_enum!(OVERFLOW: Overflow = nativeview_tables::tables::Overflow {
     Visible, Hidden, Scroll, Auto,
 });
-keyword_enum!(OVERFLOW_WRAP: OverflowWrap = nve_tables::tables::OverflowWrap {
+keyword_enum!(OVERFLOW_WRAP: OverflowWrap = nativeview_tables::tables::OverflowWrap {
     Normal, Anywhere, BreakWord,
 });
-keyword_enum!(WHITE_SPACE: WhiteSpace = nve_tables::tables::WhiteSpace {
+keyword_enum!(WHITE_SPACE: WhiteSpace = nativeview_tables::tables::WhiteSpace {
     Normal, NoWrap, Pre, PreWrap, PreLine, BreakSpaces,
 });
-keyword_enum!(TEXT_ALIGN: TextAlign = nve_tables::tables::TextAlign {
+keyword_enum!(TEXT_ALIGN: TextAlign = nativeview_tables::tables::TextAlign {
     Start, End, Left, Right, Center, Justify,
 });
-keyword_enum!(FONT_STYLE: FontStyle = nve_tables::tables::FontStyle {
+keyword_enum!(FONT_STYLE: FontStyle = nativeview_tables::tables::FontStyle {
     Normal, Italic, Oblique,
 });
-keyword_enum!(CURSOR: CursorKind = nve_tables::CursorKind {
+keyword_enum!(CURSOR: CursorKind = nativeview_tables::CursorKind {
     Auto, Default, Pointer, Text, Grab, Grabbing, NotAllowed,
     ColResize, RowResize, Move, Crosshair, Progress, Wait,
 });
@@ -340,7 +340,7 @@ const FONT_SIZE_PX: AttrKind = AttrKind::Pixels {
 };
 
 // ============================================================================
-// Standalone native RSX numeric attributes (exact 22 handled by NveMutationWriter)
+// Standalone native RSX numeric attributes (exact 22 handled by NvMutationWriter)
 // ============================================================================
 
 macro_rules! standalone_table {
@@ -401,7 +401,7 @@ pub fn lookup_standalone_attr(name: &str) -> Option<&'static AttrSpec> {
 }
 
 // ============================================================================
-// `nve_style: TypedStyle::...` builder method arguments
+// `nv_style: TypedStyle::...` builder method arguments
 // ============================================================================
 
 /// Resolves `(method_name, arg_index)` inside a `TypedStyle::...` builder chain to its [`AttrSpec`].
@@ -598,7 +598,7 @@ pub fn is_test_id_attr(name: &str) -> bool {
     matches!(name, "test_id" | "testID" | "data-testid")
 }
 
-/// Native element tags of `nve_dioxus::dioxus_elements` (everything else is a component).
+/// Native element tags of `nativeview_dioxus::dioxus_elements` (everything else is a component).
 pub fn is_native_tag(tag: &str) -> bool {
     matches!(
         tag,

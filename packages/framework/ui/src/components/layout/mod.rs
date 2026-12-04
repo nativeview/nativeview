@@ -9,8 +9,8 @@ pub mod split_pane_state;
 pub mod tabs;
 
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
-use nve_dioxus::prelude::*;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_dioxus::prelude::*;
 
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
@@ -33,8 +33,8 @@ pub fn Stack(
     #[props(default)] padding: Option<f32>,
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -59,8 +59,8 @@ pub fn Stack(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
-            nve_style: sb.merge_opt(nve_style.as_ref()),
+            nv_table: nv_table,
+            nv_style: sb.merge_opt(nv_style.as_ref()),
             {children}
         }
     }
@@ -73,8 +73,8 @@ pub fn Row(
     #[props(default)] padding: Option<f32>,
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -97,8 +97,8 @@ pub fn Row(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
-            nve_style: sb.merge_opt(nve_style.as_ref()),
+            nv_table: nv_table,
+            nv_style: sb.merge_opt(nv_style.as_ref()),
             {children}
         }
     }
@@ -120,7 +120,7 @@ pub fn ScaledRow(
     #[props(default)] padding: Option<f32>,
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -162,7 +162,7 @@ pub fn ScaledRow(
     let row = rsx! {
         view {
             test_id: test_id,
-            nve_style: sb.merge_opt(nve_style.as_ref()),
+            nv_style: sb.merge_opt(nv_style.as_ref()),
             {children}
         }
     };
@@ -174,7 +174,7 @@ pub fn ScaledRow(
     }
     rsx! {
         view {
-            nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).container_inline_size(),
+            nv_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).container_inline_size(),
             {row}
         }
     }
@@ -187,8 +187,8 @@ pub fn Col(
     #[props(default)] padding: Option<f32>,
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -210,8 +210,8 @@ pub fn Col(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
-            nve_style: sb.merge_opt(nve_style.as_ref()),
+            nv_table: nv_table,
+            nv_style: sb.merge_opt(nv_style.as_ref()),
             {children}
         }
     }
@@ -224,8 +224,8 @@ pub fn ZStack(
     #[props(default)] padding: Option<f32>,
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -243,8 +243,8 @@ pub fn ZStack(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
-            nve_style: sb.merge_opt(nve_style.as_ref()),
+            nv_table: nv_table,
+            nv_style: sb.merge_opt(nv_style.as_ref()),
             {children}
         }
     }
@@ -255,8 +255,8 @@ pub fn ZStack(
 #[component]
 pub fn Spacer(
     #[props(default)] min_len_px: Option<f32>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
 ) -> Element {
     let mut sb = TypedStyle::new().flex_grow(1.0);
@@ -268,8 +268,8 @@ pub fn Spacer(
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
-            nve_style: sb.merge_opt(nve_style.as_ref()),
+            nv_table: nv_table,
+            nv_style: sb.merge_opt(nv_style.as_ref()),
         }
     }
 }
@@ -279,8 +279,8 @@ pub fn Spacer(
 pub fn Separator(
     #[props(default)] orientation: Orientation,
     #[props(default)] margin: Option<f32>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
 ) -> Element {
     let theme = use_theme();
@@ -300,14 +300,14 @@ pub fn Separator(
             opacity: 1.0,
             box_shadow: None,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
+            nv_table: nv_table,
             accessibility_role: "separator",
-            nve_style: sep_style,
+            nv_style: sep_style,
         }
     }
 }
@@ -318,8 +318,8 @@ pub fn Card(
     #[props(default)] variant: CardVariant,
     #[props(default)] padding: Option<f32>,
     #[props(default)] gap: Option<f32>,
-    #[props(default)] nve_style: Option<TypedStyle>,
-    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] nv_style: Option<TypedStyle>,
+    #[props(default)] nv_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -364,13 +364,13 @@ pub fn Card(
             opacity: 1.0,
             box_shadow: shadow,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     rsx! {
         view {
             test_id: test_id,
-            nve_table: nve_table,
-            nve_style: card_style,
+            nv_table: nv_table,
+            nv_style: card_style,
             {children}
         }
     }

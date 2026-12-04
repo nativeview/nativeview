@@ -1,4 +1,4 @@
-//! Infallible `String`-backed emitter writer for `nve-hybrid-spec` and `nve-codegen`.
+//! Infallible `String`-backed emitter writer for `nativeview-hybrid-spec` and `nativeview-codegen`.
 //!
 //! Writing to a `String` via [`std::fmt::Write`] is infallible (`Ok(())` always).
 //! [`CodeWriter`] exposes an inherent `write_fmt` returning `()` so `write!` and

@@ -1,0 +1,102 @@
+id: rust-abi-repr-c-require-derive-nv-abi
+valid:
+  - |
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, NvAbi)]
+    #[nativeview_abi(size = 16)]
+    pub struct NvSurfaceConfig {
+        pub surface_id: u32,
+    }
+  - |
+    #[repr(C)]
+    #[derive(Clone, Copy, NvAbi)]
+    pub union NvValueData {
+        pub i64_val: i64,
+        pub f64_val: f64,
+    }
+  - |
+    #[derive(Clone, Copy, nativeview_abi::NvAbi)]
+    /// Doc comment between derive and repr.
+    #[repr(C, align(64))]
+    pub struct NvRenderNode {
+        pub flags: u32,
+    }
+  - |
+    // C function-pointer vtable `*Api` structs are layout-asserted in `layout_asserts.rs`.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy)]
+    pub struct NvSurfaceApi {
+        pub create: unsafe extern "C" fn(surface_id: u32) -> u64,
+    }
+  - |
+    #[repr(transparent)]
+    #[derive(Debug, Clone, Copy)]
+    pub struct NodeId(pub u32);
+  - |
+    #[repr(C)]
+    struct PrivateScratch {
+        x: u32,
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        #[repr(C)]
+        pub struct TestLayout {
+            pub x: u32,
+        }
+    }
+  - |
+    #[cfg(test)]
+    #[repr(C)]
+    pub struct DirectTestLayout {
+        pub x: u32,
+    }
+invalid:
+  - |
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy)]
+    pub struct NvPodStruct {
+        pub version: u32,
+    }
+  - |
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub union MissingUnionDerive {
+        pub raw: u64,
+    }
+  - |
+    #[repr(C, align(64))]
+    pub struct MissingDerive {
+        pub x: u32,
+    }
+  - |
+    #[repr(align(64), C)]
+    pub struct MissingDeriveReversed {
+        pub x: u32,
+    }
+  - |
+    #[repr(C)]
+    #[derive(NvAbi)]
+    pub struct GoodStruct {
+        pub a: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Debug)]
+    pub struct BadFollowingGood {
+        pub b: u32,
+    }
+  - |
+    #[cfg(test)]
+    mod tests {}
+
+    #[repr(C)]
+    pub struct ProdAfterTestMod {
+        pub x: u32,
+    }
+  - |
+    #[cfg(not(test))]
+    #[repr(C)]
+    pub struct NotTestStruct {
+        pub x: u32,
+    }

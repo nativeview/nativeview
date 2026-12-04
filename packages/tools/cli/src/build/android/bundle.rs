@@ -1,4 +1,4 @@
-//! Android APK builder orchestration for `nve build/run -t android` (`--shell view` and
+//! Android APK builder orchestration for `nv build/run -t android` (`--shell view` and
 //! `--shell compose`).
 
 use std::collections::BTreeMap;
@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{AndroidShell, NveManifest};
+use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
 use super::compose::{compose_project_dir, synthesize_compose_project};
 use super::tools::{
@@ -18,7 +18,7 @@ use crate::build::host_cache::{cmake_build_type, expected_cmake_generator, reset
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{
     build_artifact, build_artifact_with_rustc_args, AppContext, ArtifactKind, BuildArtifactSpec,
-    NveSdkRoot,
+    NvSdkRoot,
 };
 
 pub(crate) const ANDROID_RUST_TARGET: &str = "aarch64-linux-android";
@@ -39,18 +39,18 @@ pub(crate) struct AndroidNativeLibs {
     pub libcxx_shared: PathBuf,
 }
 
-/// Shared CMake build cache dir for `libnve_android_shell.so`:
-/// `<target_dir>/nve-hosts/android-shell-arm64-v8a-api<min_sdk>-<profile>/`.
+/// Shared CMake build cache dir for `libnv_android_shell.so`:
+/// `<target_dir>/nv-hosts/android-shell-arm64-v8a-api<min_sdk>-<profile>/`.
 pub(crate) fn android_shell_cache_dir(target_dir: &Path, min_sdk: u32, release: bool) -> PathBuf {
     let profile = if release { "release" } else { "debug" };
     target_dir
-        .join("nve-hosts")
+        .join("nv-hosts")
         .join(format!("android-shell-arm64-v8a-api{min_sdk}-{profile}"))
 }
 
-/// Cached debug signing keystore path: `<target_dir>/nve-hosts/debug.keystore`.
+/// Cached debug signing keystore path: `<target_dir>/nv-hosts/debug.keystore`.
 pub(crate) fn android_debug_keystore(target_dir: &Path) -> PathBuf {
-    target_dir.join("nve-hosts").join("debug.keystore")
+    target_dir.join("nv-hosts").join("debug.keystore")
 }
 
 /// Final APK output path: `<out_dir>/<lib_name>-<profile>.apk`.
@@ -79,9 +79,9 @@ pub(crate) fn android_runtime_spec_for_target(
     BuildArtifactSpec {
         manifest_path: Some(sdk_root.join("Cargo.toml")),
         working_dir: sdk_root.to_path_buf(),
-        package: "nve-runtime".to_owned(),
+        package: "nativeview-runtime".to_owned(),
         package_id: String::new(),
-        artifact_name: "nve_runtime".to_owned(),
+        artifact_name: "nv_runtime".to_owned(),
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: Some(target_triple.to_owned()),
@@ -114,9 +114,9 @@ pub(crate) fn android_image_cabi_spec_for_target(
     BuildArtifactSpec {
         manifest_path: Some(sdk_root.join("Cargo.toml")),
         working_dir: sdk_root.to_path_buf(),
-        package: "nve-image".to_owned(),
+        package: "nativeview-image".to_owned(),
         package_id: String::new(),
-        artifact_name: "nve_image".to_owned(),
+        artifact_name: "nativeview_image".to_owned(),
         kind: ArtifactKind::Cdylib,
         crate_type_override: Some("cdylib"),
         target_triple: Some(target_triple.to_owned()),
@@ -131,7 +131,7 @@ pub(crate) fn android_image_cabi_spec_for_target(
 }
 
 pub(crate) fn android_image_cabi_rustc_args() -> Vec<String> {
-    vec!["-C".to_owned(), "link-arg=-Wl,-soname,libnve_image.so".to_owned()]
+    vec!["-C".to_owned(), "link-arg=-Wl,-soname,libnativeview_image.so".to_owned()]
 }
 
 pub(crate) fn android_app_cdylib_spec(
@@ -192,9 +192,9 @@ pub(crate) fn android_cmake_configure_args(
     args.push(format!("-DANDROID_PLATFORM=android-{min_sdk}"));
     args.push("-DANDROID_STL=c++_shared".to_owned());
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(release)));
-    args.push("-DNVE_SKIP_CODEGEN=ON".to_owned());
-    args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
-    args.push(format!("-DNVE_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
+    args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
+    args.push(format!("-DNV_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
+    args.push(format!("-DNV_IMAGE_CACHE_PREBUILT_LIB={}", prebuilt_image_lib.display()));
     args
 }
 
@@ -273,7 +273,7 @@ pub(crate) fn copy_if_changed(src: &Path, dst: &Path) -> Result<bool, String> {
 
 fn build_shared_android_native_libs(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
     min_sdk: u32,
     release: bool,
     toolchain: &AndroidToolchain,
@@ -283,12 +283,12 @@ fn build_shared_android_native_libs(
         crate::web_shell::ensure_rustup_target(sdk_root.path(), ANDROID_RUST_TARGET)?;
     }
 
-    println!("==> Generating NVE host ABI bindings...");
+    println!("==> Generating NV host ABI bindings...");
     crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
 
     let env = ndk_cargo_env(&toolchain.ndk);
 
-    println!("==> Prebuilding nve-runtime staticlib ({ANDROID_RUST_TARGET})...");
+    println!("==> Prebuilding nativeview-runtime staticlib ({ANDROID_RUST_TARGET})...");
     let runtime_lib = build_artifact(&android_runtime_spec(
         sdk_root.path(),
         &app.target_directory,
@@ -296,7 +296,7 @@ fn build_shared_android_native_libs(
         env.clone(),
     ))?;
 
-    println!("==> Prebuilding nve-image c-api cdylib ({ANDROID_RUST_TARGET})...");
+    println!("==> Prebuilding nativeview-image c-api cdylib ({ANDROID_RUST_TARGET})...");
     let image_so = build_artifact_with_rustc_args(
         &android_image_cabi_spec_for_target(
             sdk_root.path(),
@@ -342,19 +342,19 @@ fn build_shared_android_native_libs(
         &image_so,
         &ninja,
     );
-    println!("==> Configuring libnve_android_shell.so (arm64-v8a, android-{min_sdk})...");
-    run_checked(Command::new("cmake").args(&cfg_args), "cmake configure nve_android_shell")?;
+    println!("==> Configuring libnv_android_shell.so (arm64-v8a, android-{min_sdk})...");
+    run_checked(Command::new("cmake").args(&cfg_args), "cmake configure nv_android_shell")?;
 
-    println!("==> Building libnve_android_shell.so...");
+    println!("==> Building libnv_android_shell.so...");
     run_checked(
         Command::new("cmake")
             .args(["--build"])
             .arg(&cache_dir)
-            .args(["--target", "nve_android_shell", "--parallel"]),
-        "cmake --build nve_android_shell",
+            .args(["--target", "nv_android_shell", "--parallel"]),
+        "cmake --build nv_android_shell",
     )?;
 
-    let shell_so = cache_dir.join("libnve_android_shell.so");
+    let shell_so = cache_dir.join("libnv_android_shell.so");
     if !shell_so.is_file() {
         return Err(format!(
             "CMake build succeeded but '{}' was not found",
@@ -407,8 +407,8 @@ pub(crate) fn find_gradle_apk(apk_dir: &Path) -> Result<PathBuf, String> {
 
 fn build_android_compose_apk(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
     toolchain: &AndroidToolchain,
@@ -435,9 +435,9 @@ fn build_android_compose_apk(
         &app.host_modules,
     )?;
 
-    copy_if_changed(&libs.shell_so, &proj.jni_arm64_dir.join("libnve_android_shell.so"))?;
-    copy_if_changed(&libs.image_so, &proj.jni_arm64_dir.join("libnve_image.so"))?;
-    copy_if_changed(&libs.app_so, &proj.jni_arm64_dir.join("libnve_app.so"))?;
+    copy_if_changed(&libs.shell_so, &proj.jni_arm64_dir.join("libnv_android_shell.so"))?;
+    copy_if_changed(&libs.image_so, &proj.jni_arm64_dir.join("libnativeview_image.so"))?;
+    copy_if_changed(&libs.app_so, &proj.jni_arm64_dir.join("libnv_app.so"))?;
     copy_if_changed(&libs.libcxx_shared, &proj.jni_arm64_dir.join("libc++_shared.so"))?;
 
     let (task, variant_dir) = if release {
@@ -465,8 +465,8 @@ fn build_android_compose_apk(
 /// Builds a signed `arm64-v8a` Android APK for `--shell view` or `--shell compose`.
 pub(crate) fn build_android_apk(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     shell: AndroidShell,
     out_dir: &Path,
     release: bool,

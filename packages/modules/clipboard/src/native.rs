@@ -1,13 +1,13 @@
 //! Native OS clipboard backends delegating to:
-//! - Apple (macOS `NSPasteboard` / iOS `UIPasteboard`): canonical `nve_clipboard_apple_core.m`
-//! - Windows (`CF_UNICODETEXT`): canonical hardened `nve_clipboard_win_core.c`
+//! - Apple (macOS `NSPasteboard` / iOS `UIPasteboard`): canonical `nv_clipboard_apple_core.m`
+//! - Windows (`CF_UNICODETEXT`): canonical hardened `nv_clipboard_win_core.c`
 //! - Linux: native Wayland (`wl_data_device_manager`) + X11 (`x11rb` ICCCM/`INCR`)
 //! - Other targets (WASM/Android native crate): honest [`ServiceError::Unsupported`].
 
 use core::ffi::c_void;
 use std::sync::Arc;
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use crate::ClipboardBackend;
 
@@ -140,16 +140,16 @@ impl ClipboardBackend for NativeClipboard {
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn map_c_core_status(rc: i32, op: &str) -> ServiceError {
-    use nve_abi::NveModStatus;
+    use nativeview_abi::NvModStatus;
     match rc {
-        x if x == NveModStatus::Unsupported.as_i32() => ServiceError::Unsupported,
-        x if x == NveModStatus::PermissionDenied.as_i32() => ServiceError::PermissionDenied,
-        x if x == NveModStatus::InvalidArg.as_i32() => {
+        x if x == NvModStatus::Unsupported.as_i32() => ServiceError::Unsupported,
+        x if x == NvModStatus::PermissionDenied.as_i32() => ServiceError::PermissionDenied,
+        x if x == NvModStatus::InvalidArg.as_i32() => {
             ServiceError::InvalidArg(format!("{op}: invalid clipboard text or argument"))
         }
-        x if x == NveModStatus::NotFound.as_i32() => ServiceError::NotFound,
-        x if x == NveModStatus::Cancelled.as_i32() => ServiceError::Cancelled,
-        x if x == NveModStatus::Codec.as_i32() => {
+        x if x == NvModStatus::NotFound.as_i32() => ServiceError::NotFound,
+        x if x == NvModStatus::Cancelled.as_i32() => ServiceError::Cancelled,
+        x if x == NvModStatus::Codec.as_i32() => {
             ServiceError::Codec(format!("{op}: clipboard text encoding error"))
         }
         _ => ServiceError::IoError(format!("{op} failed (status {rc})")),
@@ -176,8 +176,8 @@ unsafe extern "C" fn collect_utf8_callback(ctx: *mut c_void, ptr: *const u8, len
 mod platform {
     use core::ffi::c_void;
 
-    use nve_abi::NveModStatus;
-    use nve_host_services::ServiceError;
+    use nativeview_abi::NvModStatus;
+    use nativeview_host_services::ServiceError;
 
     use super::{collect_utf8_callback, map_c_core_status};
 
@@ -185,33 +185,33 @@ mod platform {
     const STATUS_OK_NONE: i32 = 1;
 
     const _: () = {
-        assert!(STATUS_OK == NveModStatus::Ok.as_i32());
-        assert!(STATUS_OK_NONE == NveModStatus::OkNone.as_i32());
+        assert!(STATUS_OK == NvModStatus::Ok.as_i32());
+        assert!(STATUS_OK_NONE == NvModStatus::OkNone.as_i32());
     };
 
     type BytesCb = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
 
     unsafe extern "C" {
-        fn nve_clip_apple_rs_read_text(
+        fn nv_clip_apple_rs_read_text(
             pb_name: *const u8,
             pb_name_len: usize,
             on_bytes: BytesCb,
             ctx: *mut c_void,
         ) -> i32;
-        fn nve_clip_apple_rs_write_text(
+        fn nv_clip_apple_rs_write_text(
             pb_name: *const u8,
             pb_name_len: usize,
             text: *const u8,
             text_len: usize,
         ) -> i32;
-        fn nve_clip_apple_rs_has_text(
+        fn nv_clip_apple_rs_has_text(
             pb_name: *const u8,
             pb_name_len: usize,
             out_has: *mut u8,
         ) -> i32;
-        fn nve_clip_apple_rs_clear(pb_name: *const u8, pb_name_len: usize) -> i32;
+        fn nv_clip_apple_rs_clear(pb_name: *const u8, pb_name_len: usize) -> i32;
         #[cfg(test)]
-        fn nve_clip_apple_rs_release_named(pb_name: *const u8, pb_name_len: usize);
+        fn nv_clip_apple_rs_release_named(pb_name: *const u8, pb_name_len: usize);
     }
 
     pub(crate) fn read_text_named(pb_name: Option<&str>) -> Result<Option<String>, ServiceError> {
@@ -221,7 +221,7 @@ mod platform {
         let mut out: Option<String> = None;
         // SAFETY: `out` stays alive for the synchronous callback invocation.
         let rc = unsafe {
-            nve_clip_apple_rs_read_text(
+            nv_clip_apple_rs_read_text(
                 name_ptr,
                 name_len,
                 collect_utf8_callback,
@@ -245,7 +245,7 @@ mod platform {
             text.as_ptr()
         };
         // SAFETY: Both slices are valid UTF-8 for the duration of the FFI call.
-        let rc = unsafe { nve_clip_apple_rs_write_text(name_ptr, name_len, text_ptr, text.len()) };
+        let rc = unsafe { nv_clip_apple_rs_write_text(name_ptr, name_len, text_ptr, text.len()) };
         if rc == STATUS_OK {
             Ok(())
         } else {
@@ -259,7 +259,7 @@ mod platform {
             .map_or((core::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
         let mut has = 0u8;
         // SAFETY: `has` is a valid stack output pointer.
-        let rc = unsafe { nve_clip_apple_rs_has_text(name_ptr, name_len, &raw mut has) };
+        let rc = unsafe { nv_clip_apple_rs_has_text(name_ptr, name_len, &raw mut has) };
         if rc == STATUS_OK {
             Ok(has != 0)
         } else {
@@ -272,7 +272,7 @@ mod platform {
             .filter(|s| !s.is_empty())
             .map_or((core::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
         // SAFETY: Name slice is valid for the duration of the call.
-        let rc = unsafe { nve_clip_apple_rs_clear(name_ptr, name_len) };
+        let rc = unsafe { nv_clip_apple_rs_clear(name_ptr, name_len) };
         if rc == STATUS_OK {
             Ok(())
         } else {
@@ -284,7 +284,7 @@ mod platform {
     pub(crate) fn release_named(pb_name: &str) {
         if !pb_name.is_empty() {
             // SAFETY: Name slice is valid for the duration of the call.
-            unsafe { nve_clip_apple_rs_release_named(pb_name.as_ptr(), pb_name.len()) };
+            unsafe { nv_clip_apple_rs_release_named(pb_name.as_ptr(), pb_name.len()) };
         }
     }
 
@@ -309,8 +309,8 @@ mod platform {
 mod platform {
     use core::ffi::c_void;
 
-    use nve_abi::NveModStatus;
-    use nve_host_services::ServiceError;
+    use nativeview_abi::NvModStatus;
+    use nativeview_host_services::ServiceError;
 
     use super::{collect_utf8_callback, map_c_core_status};
 
@@ -318,32 +318,32 @@ mod platform {
     const STATUS_OK_NONE: i32 = 1;
 
     const _: () = {
-        assert!(STATUS_OK == NveModStatus::Ok.as_i32());
-        assert!(STATUS_OK_NONE == NveModStatus::OkNone.as_i32());
+        assert!(STATUS_OK == NvModStatus::Ok.as_i32());
+        assert!(STATUS_OK_NONE == NvModStatus::OkNone.as_i32());
     };
 
     type BytesCb = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
 
     unsafe extern "C" {
-        fn nve_clip_win_rs_read_text(
+        fn nv_clip_win_rs_read_text(
             owner_hwnd: *mut c_void,
             on_bytes: BytesCb,
             ctx: *mut c_void,
         ) -> i32;
-        fn nve_clip_win_rs_write_text(
+        fn nv_clip_win_rs_write_text(
             owner_hwnd: *mut c_void,
             text: *const u8,
             text_len: usize,
         ) -> i32;
-        fn nve_clip_win_rs_has_text(owner_hwnd: *mut c_void, out_has: *mut u8) -> i32;
-        fn nve_clip_win_rs_clear(owner_hwnd: *mut c_void) -> i32;
+        fn nv_clip_win_rs_has_text(owner_hwnd: *mut c_void, out_has: *mut u8) -> i32;
+        fn nv_clip_win_rs_clear(owner_hwnd: *mut c_void) -> i32;
     }
 
     pub fn read_text() -> Result<Option<String>, ServiceError> {
         let mut out: Option<String> = None;
         // SAFETY: `out` stays alive for the synchronous callback invocation.
         let rc = unsafe {
-            nve_clip_win_rs_read_text(
+            nv_clip_win_rs_read_text(
                 core::ptr::null_mut(),
                 collect_utf8_callback,
                 (&raw mut out).cast::<c_void>(),
@@ -363,7 +363,7 @@ mod platform {
             text.as_ptr()
         };
         // SAFETY: `text` is valid UTF-8 for the duration of the FFI call.
-        let rc = unsafe { nve_clip_win_rs_write_text(core::ptr::null_mut(), ptr, text.len()) };
+        let rc = unsafe { nv_clip_win_rs_write_text(core::ptr::null_mut(), ptr, text.len()) };
         if rc == STATUS_OK {
             Ok(())
         } else {
@@ -374,7 +374,7 @@ mod platform {
     pub fn has_text() -> Result<bool, ServiceError> {
         let mut has = 0u8;
         // SAFETY: `has` is a valid stack output pointer.
-        let rc = unsafe { nve_clip_win_rs_has_text(core::ptr::null_mut(), &raw mut has) };
+        let rc = unsafe { nv_clip_win_rs_has_text(core::ptr::null_mut(), &raw mut has) };
         if rc == STATUS_OK {
             Ok(has != 0)
         } else {
@@ -384,7 +384,7 @@ mod platform {
 
     pub fn clear() -> Result<(), ServiceError> {
         // SAFETY: Null owner HWND is valid for `OpenClipboard(NULL)`.
-        let rc = unsafe { nve_clip_win_rs_clear(core::ptr::null_mut()) };
+        let rc = unsafe { nv_clip_win_rs_clear(core::ptr::null_mut()) };
         if rc == STATUS_OK {
             Ok(())
         } else {
@@ -395,7 +395,7 @@ mod platform {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     pub fn read_text() -> Result<Option<String>, ServiceError> {
         Err(ServiceError::Unsupported)
@@ -417,7 +417,7 @@ mod platform {
 #[cfg(all(test, target_os = "macos"))]
 mod apple_core_tests {
     use super::platform;
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     struct NamedPasteboardGuard(String);
 
@@ -429,7 +429,7 @@ mod apple_core_tests {
 
     #[test]
     fn rust_apple_core_roundtrip_large_empty_nul_and_clear() {
-        let name = format!("dev.nve.test.clipboard.rs.{}", std::process::id());
+        let name = format!("io.github.nativeview.test.clipboard.rs.{}", std::process::id());
         let _guard = NamedPasteboardGuard(name.clone());
 
         platform::clear_named(Some(&name)).unwrap();

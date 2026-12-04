@@ -1,6 +1,6 @@
 //! Packed CSS / Flexbox `Length` value with a free `0b11` niche for zero-overhead `Option<Length>`.
 
-use nve_abi::table::{FieldKind, OptEncoding};
+use nativeview_abi::table::{FieldKind, OptEncoding};
 
 use super::{OptWord, WordValue};
 
@@ -91,15 +91,15 @@ impl Length {
         }
     }
 
-    /// Converts this packed length into an unpacked [`nve_abi::Dimension`].
+    /// Converts this packed length into an unpacked [`nativeview_abi::Dimension`].
     #[inline(always)]
-    pub const fn to_dimension(self) -> nve_abi::Dimension {
+    pub const fn to_dimension(self) -> nativeview_abi::Dimension {
         if self.is_points() {
-            nve_abi::Dimension::Points(self.value())
+            nativeview_abi::Dimension::Points(self.value())
         } else if self.is_percent() {
-            nve_abi::Dimension::Percent(self.value())
+            nativeview_abi::Dimension::Percent(self.value())
         } else {
-            nve_abi::Dimension::Auto
+            nativeview_abi::Dimension::Auto
         }
     }
 
@@ -198,9 +198,9 @@ mod tests {
             <Option<Length> as WordValue>::from_bits(Some(Length(0b11)).to_bits()),
             Some(Length::AUTO)
         );
-        assert_eq!(Length::points(12.5).to_dimension(), nve_abi::Dimension::Points(12.5));
-        assert_eq!(Length::percent(75.0).to_dimension(), nve_abi::Dimension::Percent(75.0));
-        assert_eq!(Length::AUTO.to_dimension(), nve_abi::Dimension::Auto);
-        assert_eq!(Length(0b11).to_dimension(), nve_abi::Dimension::Auto);
+        assert_eq!(Length::points(12.5).to_dimension(), nativeview_abi::Dimension::Points(12.5));
+        assert_eq!(Length::percent(75.0).to_dimension(), nativeview_abi::Dimension::Percent(75.0));
+        assert_eq!(Length::AUTO.to_dimension(), nativeview_abi::Dimension::Auto);
+        assert_eq!(Length(0b11).to_dimension(), nativeview_abi::Dimension::Auto);
     }
 }

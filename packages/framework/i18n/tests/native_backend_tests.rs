@@ -4,7 +4,7 @@
 //! regional metadata (`CFLocaleCopyCurrent` / `CFLocaleGetValue`), and a
 //! 10,000-iteration cache/eviction stress loop.
 
-use nve_i18n::{
+use nativeview_i18n::{
     CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, LocaleId, MeasurementSystem,
     NativeI18nBackend, NumberFormatOptions, NumberStyle, RoundingMode, TimeStyle, Weekday,
     first_day_of_week, format_currency, format_date, format_decimal, format_integer, format_number,

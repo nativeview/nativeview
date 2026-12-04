@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-gauge-skia`: circular arc and linear bar Skia painting.
+//! Criterion micro-benchmarks for `nativeview-gauge-skia`: circular arc and linear bar Skia painting.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-    use nve_gauge::{Gauge, GaugeStyle};
-    use nve_gauge_skia::GaugeSkiaSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+    use nativeview_gauge::{Gauge, GaugeStyle};
+    use nativeview_gauge_skia::GaugeSkiaSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
     use skia_safe::surfaces;
 
     fn bench_gauge_skia_paint(c: &mut Criterion) {

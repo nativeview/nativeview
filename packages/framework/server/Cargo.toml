@@ -1,17 +1,17 @@
 [package]
-name = "nve-server"
+name = "nativeview-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Sans-I/O RPC server core, sorted-slice procedure registry, composable CSRF policy, and Cookie/Bearer auth resolver (native and wasm32-wasip2 clean)."
 
 [dependencies]
-nve-rpc = { workspace = true }
+nativeview-rpc = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 minicbor = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

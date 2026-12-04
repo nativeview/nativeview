@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveSwiftUITestSupport",
+    name: "NativeViewSwiftUITestSupport",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveSwiftUITestSupport", targets: ["NveSwiftUITestSupport"]),
+        .library(name: "NativeViewSwiftUITestSupport", targets: ["NativeViewSwiftUITestSupport"]),
     ],
     dependencies: [
         .package(path: "../../../core/host-swift"),
@@ -13,13 +13,13 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveSwiftUITestSupport",
+            name: "NativeViewSwiftUITestSupport",
             dependencies: [
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "Sources/NveSwiftUITestSupport"
+            path: "Sources/NativeViewSwiftUITestSupport"
         ),
     ]
 )

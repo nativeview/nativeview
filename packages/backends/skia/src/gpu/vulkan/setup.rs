@@ -118,7 +118,7 @@ pub(super) fn create_instance(
     entry: &ash::Entry,
     extra_exts: &[&'static CStr],
 ) -> Result<(ash::Instance, Vec<String>), GpuSurfaceError> {
-    let app_name = c"nve-backend-skia";
+    let app_name = c"nativeview-backend-skia";
     let app_info = ash_vk::ApplicationInfo::default()
         .application_name(app_name)
         .engine_name(app_name)

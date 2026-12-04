@@ -1,6 +1,6 @@
-# `nve-sync-dioxus`
+# `nativeview-sync-dioxus`
 
-Dioxus 0.7 reactive multiplayer and live SDUI bridge built on `nve-sync` and `nve-dioxus`.
+Dioxus 0.7 reactive multiplayer and live SDUI bridge built on `nativeview-sync` and `nativeview-dioxus`.
 
 ## Role & Architecture
 
@@ -10,31 +10,31 @@ Dioxus 0.7 reactive multiplayer and live SDUI bridge built on `nve-sync` and `nv
 - **Ergonomic `Copy` Hooks & Streaming Slots**: `use_synced_state`, `use_synced_list`, `use_synced_counter`, `use_presence`, `use_presence_reader`, `use_room_status`, plus `<LiveSlot>` and `<LiveInputSlot>` emitting `StreamBoundary` with `StreamSlotRole::{Output, Input}`.
 
 ```rust
-use nve_sync::{PeerId, RoomId, SyncKey};
-use nve_sync_dioxus::{ManualSyncClock, RoomHandle, Shared};
+use nativeview_sync::{PeerId, RoomId, SyncKey};
+use nativeview_sync_dioxus::{ManualSyncClock, RoomHandle, Shared};
 
 const ROOM: RoomId = RoomId::of("docs.demo.room");
 const TITLE: SyncKey<String> = SyncKey::of("doc.title");
 
 let clock = Shared::new(ManualSyncClock::new(1_000));
 let room = RoomHandle::local_client_with_clock(ROOM, PeerId::new(1), clock);
-room.set_lww(TITLE, &"Hello NVE Sync".to_owned()).unwrap();
+room.set_lww(TITLE, &"Hello NV Sync".to_owned()).unwrap();
 
-let slot = room.ensure_slot(TITLE.state_key(), nve_sync::SyncSlotKind::Lww).unwrap().0;
+let slot = room.ensure_slot(TITLE.state_key(), nativeview_sync::SyncSlotKind::Lww).unwrap().0;
 let val = room.read_lww_typed_slot::<String>(slot).unwrap().unwrap();
-assert_eq!(val.as_str(), "Hello NVE Sync");
+assert_eq!(val.as_str(), "Hello NV Sync");
 ```
 
 ## Invariants
 
-- Strict dependency hygiene: depends only on `nve-sync`, `nve-dioxus`, `nve-tables`, `dioxus-core`, `dioxus-signals`, and `dioxus-core-macro`; zero `tokio`, `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json`.
+- Strict dependency hygiene: depends only on `nativeview-sync`, `nativeview-dioxus`, `nativeview-tables`, `dioxus-core`, `dioxus-signals`, and `dioxus-core-macro`; zero `tokio`, `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json`.
 - Zero steady-state heap allocations in `DioxusSyncBridge::flush_dirty_slots` and throttled `presence.set_cursor(x, y)`.
 
 ## Verification
 
 ```bash
-cargo test --locked -p nve-sync-dioxus
-cargo test --locked -p nve-sync-dioxus --test zero_alloc -- --test-threads=1
-cargo clippy --locked --target wasm32-unknown-unknown -p nve-sync-dioxus --lib -- -D warnings
-cargo bench --locked -p nve-sync-dioxus -- --test
+cargo test --locked -p nativeview-sync-dioxus
+cargo test --locked -p nativeview-sync-dioxus --test zero_alloc -- --test-threads=1
+cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-sync-dioxus --lib -- -D warnings
+cargo bench --locked -p nativeview-sync-dioxus -- --test
 ```

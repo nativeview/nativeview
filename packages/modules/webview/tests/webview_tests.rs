@@ -1,17 +1,17 @@
-//! Unit & integration tests for `nve-webview`: URL policy, SSR-bootstrap `WebView` table,
+//! Unit & integration tests for `nativeview-webview`: URL policy, SSR-bootstrap `WebView` table,
 //! `MemoryWebView` lifecycle, `surface_scoped` teardown, Direct-FFI events, and `ServiceSlots`.
 
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
-use nve_host_services::ServiceSlots;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_webview::{
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_host_services::ServiceSlots;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_webview::{
     box_web_view_host_ops, clamp_message_body, is_safe_webview_url, validate_message_body,
     validate_webview_url, DirectWebViewClient, MemoryWebView, WebView, WebViewAsyncBackend,
     WebViewBackend, WebViewConfig, WebViewDirectEvent, MAX_MESSAGE_BYTES, MAX_URL_BYTES,
-    NVE_MOD_WEB_VIEW_SERVICE_ID,
+    NV_MOD_WEB_VIEW_SERVICE_ID,
 };
 
 #[derive(Default)]
@@ -28,8 +28,8 @@ unsafe extern "C" fn record_event_cb(
     ptr: *const u8,
     len: usize,
 ) -> i32 {
-    if service_id != NVE_MOD_WEB_VIEW_SERVICE_ID || sink_ctx.is_null() {
-        return NveModStatus::InvalidArg.as_i32();
+    if service_id != NV_MOD_WEB_VIEW_SERVICE_ID || sink_ctx.is_null() {
+        return NvModStatus::InvalidArg.as_i32();
     }
     let slice = if len == 0 {
         &[]
@@ -45,7 +45,7 @@ unsafe extern "C" fn record_event_cb(
             .expect("lock")
             .push((target.canonicalize(), ev));
     }
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn url_policy_allows_only_safe_schemes_and_bounds() {
 fn message_policy_bounds_and_utf8_clamping() {
     assert!(validate_message_body("hello").is_ok());
     let over = "x".repeat(MAX_MESSAGE_BYTES + 1);
-    assert_eq!(validate_message_body(&over), Err(NveModStatus::InvalidArg));
+    assert_eq!(validate_message_body(&over), Err(NvModStatus::InvalidArg));
 
     let emoji_over = "🚀".repeat(MAX_MESSAGE_BYTES / 4 + 2);
     let clamped = clamp_message_body(&emoji_over);
@@ -125,21 +125,21 @@ fn slim_webview_table_has_zero_events_and_expected_defaults() {
     let mut tx = store.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    tx.edit::<WebView>(n).initial_url("https://nve.dev");
+    tx.edit::<WebView>(n).initial_url("https://nv.dev");
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
     let row = store.try_row::<WebView>(n).expect("webview row");
     assert_eq!(row.session_id(), 0);
     assert!(row.scrollable());
-    assert_eq!(row.initial_url(), "https://nve.dev");
+    assert_eq!(row.initial_url(), "https://nv.dev");
     assert!(changes.created.contains(&n));
 }
 
 #[test]
 fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
     let rec = Box::new(RecordedEvents::default());
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*rec as *const RecordedEvents) as *mut c_void,
         emit_fn: Some(record_event_cb),
     };
@@ -166,7 +166,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
                 user_agent: None,
             },
         ),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
 
     let sid1 = mem
@@ -176,7 +176,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
                 initial_url: "https://example.com/start".into(),
                 allows_back_forward: true,
                 javascript_enabled: true,
-                user_agent: Some("NveTest/1".into()),
+                user_agent: Some("NvTest/1".into()),
             },
         )
         .expect("create sid1");
@@ -194,7 +194,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
 
     assert_eq!(
         mem.navigate(s2, sid1, "https://example.com/hijack"),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
 
     mem.navigate(s1, sid1, "https://example.com/page2").expect("navigate");
@@ -210,11 +210,11 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
     assert_eq!(mem.current_url(s1, sid1).expect("url"), "https://example.com/page2");
 
     mem.set_allows_back_forward(s1, sid1, false).expect("disable bf");
-    assert_eq!(mem.go_back(s1, sid1), Err(NveModStatus::PermissionDenied));
+    assert_eq!(mem.go_back(s1, sid1), Err(NvModStatus::PermissionDenied));
 
     assert_eq!(
         mem.load_html(s1, sid1, "<h1>Hi</h1>", Some("file:///etc/passwd".into())),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     mem.load_html(s1, sid1, "<h1>Hi</h1>", Some("https://example.com/base".into()))
         .expect("load_html");
@@ -223,7 +223,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
     mem.post_message(s1, sid1, r#"{"ping":1}"#).expect("post_message");
     assert_eq!(
         mem.post_message(s2, sid2, r#"{"denied":1}"#),
-        Err(NveModStatus::PermissionDenied)
+        Err(NvModStatus::PermissionDenied)
     );
     mem.emit_page_message(sid1, "pong").expect("emit_page_message");
     mem.emit_navigation_error(sid1, -1009, "offline").expect("emit_error");
@@ -255,7 +255,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
         .is_none());
     assert_eq!(
         denied_out.lock().expect("lock").take(),
-        Some(Err(NveModStatus::PermissionDenied))
+        Some(Err(NvModStatus::PermissionDenied))
     );
 
     let ops = box_web_view_host_ops(Arc::clone(&mem));
@@ -266,7 +266,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
     );
     client_s1.on_surface_teardown(s1);
     assert_eq!(mem.session_count(), 1);
-    assert_eq!(mem.current_url(s1, sid1), Err(NveModStatus::NotFound));
+    assert_eq!(mem.current_url(s1, sid1), Err(NvModStatus::NotFound));
     assert_eq!(
         mem.current_url(s2, sid2).expect("s2 url"),
         "https://example.com/other"
@@ -284,7 +284,7 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
 #[test]
 fn memory_webview_suppresses_events_for_null_owner_surface() {
     let rec = Box::new(RecordedEvents::default());
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*rec as *const RecordedEvents) as *mut c_void,
         emit_fn: Some(record_event_cb),
     };

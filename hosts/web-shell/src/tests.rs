@@ -9,34 +9,34 @@ use crate::session::*;
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nve_abi::{InteractionEvent, TimestampUs, ROOT_NODE_ID};
-use nve_tables::TestIdExt;
-use nve_abi::SurfaceId;
+use nativeview_abi::{InteractionEvent, TimestampUs, ROOT_NODE_ID};
+use nativeview_tables::TestIdExt;
+use nativeview_abi::SurfaceId;
 #[cfg(all(
     feature = "app-studio",
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nve_canvas::Canvas;
+use nativeview_canvas::Canvas;
 #[cfg(all(
     feature = "app-studio",
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nve_image::{Image, ImageFit, ImageSrc, ImageSrcView};
-use nve_tables::tables::{Interaction, TextContent};
+use nativeview_image::{Image, ImageFit, ImageSrc, ImageSrcView};
+use nativeview_tables::tables::{Interaction, TextContent};
 #[cfg(all(
     feature = "app-studio",
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nve_backend_web::WebBackend;
+use nativeview_backend_web::WebBackend;
 #[cfg(all(
     feature = "app-studio",
     feature = "app-kitchen-sink",
     feature = "dev"
 ))]
-use nve_engine::{FrameTiming, HotPatchMsg, Viewport};
+use nativeview_engine::{FrameTiming, HotPatchMsg, Viewport};
 
 #[cfg(all(
     feature = "app-studio",
@@ -70,7 +70,7 @@ fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) 
 ))]
 fn assert_valid_dom_html(html: &str) {
     assert!(
-        html.starts_with("<div data-nve-id=\"1\""),
+        html.starts_with("<div data-nv-id=\"1\""),
         "DOM root should be node 1 <div>"
     );
     assert!(html.ends_with("</div>"), "DOM HTML should close root </div>");
@@ -98,7 +98,7 @@ fn kitchen_sink_app_mounts_clicks_incrementally_and_resets() {
     assert!(init.mutation_count > 0);
 
     let html0 = session.render_html();
-    assert!(html0.contains("NVE Kitchen Sink"));
+    assert!(html0.contains("NV Kitchen Sink"));
     assert!(html0.contains("Count: 0"));
     assert!(html0.contains("Increment +"));
     assert!(html0.contains("Reset"));
@@ -129,22 +129,22 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
     session.render_initial().unwrap();
 
-    // Tier-1 TemplatePatch over binary NVE_HOT_PATCH v2 wire frame.
-    let mut rp = nve_store::RowPatch::new();
+    // Tier-1 TemplatePatch over binary NV_HOT_PATCH v2 wire frame.
+    let mut rp = nativeview_store::RowPatch::new();
     rp.set(
-        nve_tables::tables::Visual::BORDER_COLOR,
-        nve_store::Rgba::rgb(56, 189, 248),
+        nativeview_tables::tables::Visual::BORDER_COLOR,
+        nativeview_store::Rgba::rgb(56, 189, 248),
     );
     let mut words = Vec::new();
-    assert!(nve_store::FlatResource::write_words(&rp, &mut words));
-    let tpl_key = nve_engine::hot_patch_template_key("examples/kitchen-sink/src/shell.rs", 1);
+    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
+    let tpl_key = nativeview_engine::hot_patch_template_key("examples/kitchen-sink/src/shell.rs", 1);
     let tpl = HotPatchMsg::TemplatePatch {
         generation: 3,
         template_key: tpl_key,
         node_path: vec![0, 0, 0, 0],
         target_test_id: None,
         row_patch_words: words,
-        text_updates: vec![(0, "NVE LIVE PATCHED".into())],
+        text_updates: vec![(0, "NV LIVE PATCHED".into())],
         text_replacements: vec![],
     };
     let act1 = session
@@ -162,19 +162,19 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         }
         other => panic!("unexpected action: {other:?}"),
     }
-    assert!(session.render_html().contains("NVE LIVE PATCHED"));
+    assert!(session.render_html().contains("NV LIVE PATCHED"));
     let store = session.store();
     assert!(store.live_nodes().any(|id| store
         .try_row::<TextContent>(id)
-        .is_some_and(|t| t.text() == "NVE LIVE PATCHED")));
+        .is_some_and(|t| t.text() == "NV LIVE PATCHED")));
     assert!(store.live_nodes().any(|id| store
-        .try_row::<nve_tables::tables::Visual>(id)
-        .is_some_and(|v| v.border_color() == nve_store::Rgba::rgb(56, 189, 248))));
+        .try_row::<nativeview_tables::tables::Visual>(id)
+        .is_some_and(|v| v.border_color() == nativeview_store::Rgba::rgb(56, 189, 248))));
 
-    // Tier-2 DylibReload over a binary NVE_HOT_PATCH frame.
+    // Tier-2 DylibReload over a binary NV_HOT_PATCH frame.
     let reload = HotPatchMsg::DylibReload {
         generation: 4,
-        dylib_path: "target/debug/libnve_example_kitchen_sink.dylib".into(),
+        dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
         build_ms: 215,
     };
     let act2 = session
@@ -184,12 +184,12 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
         act2,
         HotReloadAction::ReloadPage {
             generation: 4,
-            dylib_path: "target/debug/libnve_example_kitchen_sink.dylib".into(),
+            dylib_path: "target/debug/libnativeview_example_kitchen_sink.dylib".into(),
             build_ms: 215,
         }
     );
 
-    // DevStatus over binary NVE_HOT_PATCH wire frame.
+    // DevStatus over binary NV_HOT_PATCH wire frame.
     let status = HotPatchMsg::DevStatus {
         message: "watching examples/kitchen-sink/src".into(),
         latency_ms: 12,
@@ -209,7 +209,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
     assert!(session
         .handle_hot_patch_frame(br#"{"type":"dev_status"}"#)
         .is_err());
-    assert!(session.handle_hot_patch_frame(b"NVE_HOT_PATCH\0\0\0\x02\xFF").is_err());
+    assert!(session.handle_hot_patch_frame(b"NV_HOT_PATCH\0\0\0\x02\xFF").is_err());
     let frame = status.to_bytes().unwrap();
     assert!(session
         .handle_hot_patch_frame(&frame[..frame.len() - 1])
@@ -243,7 +243,7 @@ fn studio_workspace_mounts_interacts_and_time_travels() {
     assert_valid_dom_html(&html0);
     assert!(html0.contains("AETHER"));
     assert!(html0.contains("Issue Board"));
-    assert!(html0.contains("NVE STUDIO"));
+    assert!(html0.contains("NV STUDIO"));
     assert!(html0.contains("LIVE SYNC"));
     assert!(html0.contains("LAN QUIC"));
     assert!(html0.contains("AET-101"));
@@ -286,10 +286,10 @@ fn studio_workspace_mounts_interacts_and_time_travels() {
     let ssr_violet = session.render_ssr();
     assert_valid_dom_html(&ssr_violet.html);
     assert!(ssr_violet.html.contains("Accent -&gt; Violet"));
-    let violet = nve_studio_workspace::theme::studio_theme(
-        &nve_studio_workspace::StudioConfig::default(),
-        nve_studio_workspace::AccentTheme::Violet,
-        nve_studio_workspace::theme::Appearance::DARK,
+    let violet = nativeview_studio_workspace::theme::studio_theme(
+        &nativeview_studio_workspace::StudioConfig::default(),
+        nativeview_studio_workspace::AccentTheme::Violet,
+        nativeview_studio_workspace::theme::Appearance::DARK,
     );
     let c = violet.status.accent.solid;
     let violet_solid = format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
@@ -353,7 +353,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert!(!avatar.alt().is_empty());
 
     // 2. Board TextInput search + custom task create via `submit` (and empty submit is a safe no-op).
-    use nve_text_input::TextInputEventBufExt;
+    use nativeview_text_input::TextInputEventBufExt;
     let search_id = session.store().find_by_test_id("board-search-input").unwrap();
     session.backend_mut().with_pending_events(|evs| {
         evs.push_text_change(SurfaceId::ROOT, search_id, TimestampUs(1000), "AppKit");
@@ -415,7 +415,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
             TimestampUs(2100),
             "close",
             &[],
-            nve_abi::EventFlags::EMPTY.with_bubbles(false),
+            nativeview_abi::EventFlags::EMPTY.with_bubbles(false),
         );
     });
     session.pump_events().unwrap().expect("native dialog close");
@@ -461,7 +461,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
         .expect("metrics-sparkline-canvas should carry Canvas table");
     let dl = session
         .store()
-        .resource::<nve_canvas::DrawList>(canvas_row.draw_list())
+        .resource::<nativeview_canvas::DrawList>(canvas_row.draw_list())
         .expect("metrics-sparkline-canvas DrawList resource");
     assert!(
         dl.len() > 3,
@@ -493,15 +493,15 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
 #[test]
 fn pump_async_work_reports_hit_cap_and_finishes_via_continuation() {
     use crate::session::WebAppSession;
-    use nve_backend_web::WebBackend;
-    use nve_engine::Viewport;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::Viewport;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::task::{Poll, Waker};
-    use nve_dioxus::prelude::*;
-    use nve_dioxus::DioxusSurface;
+    use nativeview_dioxus::prelude::*;
+    use nativeview_dioxus::DioxusSurface;
 
     #[derive(Clone, Default)]
     struct StepGate {
@@ -553,7 +553,7 @@ fn pump_async_work_reports_hit_cap_and_finishes_via_continuation() {
     let mut session = WebAppSession::new(
         SurfaceId::ROOT,
         surface,
-        nve_web_html_web::register_web_html_systems,
+        nativeview_web_html_web::register_web_html_systems,
         WebBackend::new(),
         Viewport::default(),
     );
@@ -599,12 +599,12 @@ fn pump_async_work_reports_hit_cap_and_finishes_via_continuation() {
 #[test]
 fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
     use crate::session::WebAppSession;
-    use nve_abi::{ColorScheme, ContrastLevel, NVE_DIRECT_EVENT_FLAG_RETAINED};
-    use nve_backend_web::WebBackend;
-    use nve_engine::Viewport;
-    use nve_system_env::{
+    use nativeview_abi::{ColorScheme, ContrastLevel, NV_DIRECT_EVENT_FLAG_RETAINED};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::Viewport;
+    use nativeview_system_env::{
         RawThemeSnapshot, SystemEnvThemeChangedEvent, ThemeSnapshot, EVENT_THEME_CHANGED,
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
     };
 
     let light_ev = SystemEnvThemeChangedEvent {
@@ -614,8 +614,8 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
             ..ThemeSnapshot::default()
         }),
     };
-    let light = nve_abi::codec::try_write_fixed::<12>(|w| {
-        nve_abi::codec::NveEncode::encode(&light_ev, w)
+    let light = nativeview_abi::codec::try_write_fixed::<12>(|w| {
+        nativeview_abi::codec::NvEncode::encode(&light_ev, w)
     })
         .expect("encode direct theme_changed event");
     let viewport = Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 };
@@ -635,9 +635,9 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
         );
         let frame = session
             .dispatch_direct_event(
-                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                NV_MOD_SYSTEM_ENV_SERVICE_ID,
                 EVENT_THEME_CHANGED,
-                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
                 &light,
             )
             .expect("dispatch direct light appearance");
@@ -648,9 +648,9 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
     let (_, ks) = &mut sessions[1];
     assert!(ks
         .dispatch_direct_event(
-            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
             EVENT_THEME_CHANGED,
-            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
             &light,
         )
         .expect("re-dispatch")
@@ -664,7 +664,7 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
 ))]
 #[test]
 fn multi_surface_web_host_isolates_sessions_cascades_popovers_and_applies_typed_commands() {
-    use nve_interop::{
+    use nativeview_interop::{
         SurfacePresentation, WindowCommand, WindowDescriptor, WindowLifecycleEvent, WindowRect,
     };
     use crate::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost};
@@ -710,15 +710,15 @@ fn multi_surface_web_host_isolates_sessions_cascades_popovers_and_applies_typed_
             s3,
             popover,
             SurfacePresentation::AnchoredFlyout {
-                anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                anchor: nativeview_interop::FlyoutAnchor::SurfaceRect {
                     surface_id: s1,
                     rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
                 },
-                sizing: nve_interop::FlyoutSizing::Fixed,
-                preferred_edge: nve_interop::FlyoutEdge::Auto,
-                chrome: nve_interop::FlyoutChrome::FloatingPanel,
-                dismiss: nve_interop::DismissPolicy::Transient,
-                material: nve_interop::SurfaceMaterial::PopoverVibrancy,
+                sizing: nativeview_interop::FlyoutSizing::Fixed,
+                preferred_edge: nativeview_interop::FlyoutEdge::Auto,
+                chrome: nativeview_interop::FlyoutChrome::FloatingPanel,
+                dismiss: nativeview_interop::DismissPolicy::Transient,
+                material: nativeview_interop::SurfaceMaterial::PopoverVibrancy,
                 descriptor: WindowDescriptor::new("Quick Menu", 200.0, 140.0),
             },
         )

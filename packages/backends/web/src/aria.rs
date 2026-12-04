@@ -2,9 +2,9 @@
 //! ([`crate::table_system::write_core_ssr_attrs`]) and live `wasm32` DOM (`wasm_dom.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
-use nve_abi::num::{format_f64, format_u64};
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, AriaHasPopup, AriaRelations};
+use nativeview_abi::num::{format_f64, format_u64};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaHasPopup, AriaRelations};
 
 /// Canonical WAI-ARIA `aria-haspopup` attribute token.
 #[inline]

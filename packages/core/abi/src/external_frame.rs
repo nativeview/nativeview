@@ -1,39 +1,39 @@
-//! Capability-agnostic zero-copy external frame C ABI (`NveVideoFrame`, `NveFramePlane`,
-//! `NveMappedPlane`, [`ExternalTextureId`], colorimetry/pixel/backing enums, and lease/CPU-map
+//! Capability-agnostic zero-copy external frame C ABI (`NvVideoFrame`, `NvFramePlane`,
+//! `NvMappedPlane`, [`ExternalTextureId`], colorimetry/pixel/backing enums, and lease/CPU-map
 //! callbacks).
 //!
-//! Single source of truth via `#[derive(NveAbi)]`, `abi_consts!`, and `abi_callbacks!`:
-//! `nve codegen abi` emits C11/C++20, Swift, Java, Dart, and TypeScript bindings directly from
+//! Single source of truth via `#[derive(NvAbi)]`, `abi_consts!`, and `abi_callbacks!`:
+//! `nv codegen abi` emits C11/C++20, Swift, Java, Dart, and TypeScript bindings directly from
 //! these definitions (`[INV:single-source-generated-abi]`).
 
 use core::ffi::c_void;
 use core::fmt;
 use core::mem::size_of;
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const EXTERNAL_FRAME_ABI_CONSTS;
 
-    /// Wire/ABI version of `NveVideoFrame`.
-    pub const NVE_VIDEO_FRAME_VERSION: u8 = 1;
-    /// Maximum planar count supported by `NveVideoFrame` (BGRA8=1, NV12/P010=2, YUV420_888=3).
-    pub const NVE_VIDEO_FRAME_MAX_PLANES: usize = 3;
+    /// Wire/ABI version of `NvVideoFrame`.
+    pub const NV_VIDEO_FRAME_VERSION: u8 = 1;
+    /// Maximum planar count supported by `NvVideoFrame` (BGRA8=1, NV12/P010=2, YUV420_888=3).
+    pub const NV_VIDEO_FRAME_MAX_PLANES: usize = 3;
     /// Frame flag: content is horizontally mirrored relative to natural upright presentation.
-    #[nve_abi(hex)]
-    pub const NVE_FRAME_FLAG_MIRRORED: u8 = 1 << 0;
+    #[nativeview_abi(hex)]
+    pub const NV_FRAME_FLAG_MIRRORED: u8 = 1 << 0;
     /// Frame flag: backing buffer lives on a GPU / hardware surface (`IOSurface`, `AHardwareBuffer`, etc.).
-    #[nve_abi(hex)]
-    pub const NVE_FRAME_FLAG_GPU_BACKED: u8 = 1 << 1;
+    #[nativeview_abi(hex)]
+    pub const NV_FRAME_FLAG_GPU_BACKED: u8 = 1 << 1;
     /// Frame flag: `map_cpu_fn` can yield readable CPU plane slices without tearing down GPU ownership.
-    #[nve_abi(hex)]
-    pub const NVE_FRAME_FLAG_CPU_MAPPABLE: u8 = 1 << 2;
+    #[nativeview_abi(hex)]
+    pub const NV_FRAME_FLAG_CPU_MAPPABLE: u8 = 1 << 2;
 }
 
 /// Typed opaque handle identifying an external texture / frame source (`0` = invalid/unbound).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveAbi)]
-#[nve_abi(name = "NveExternalTextureId")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvAbi)]
+#[nativeview_abi(name = "NvExternalTextureId")]
 pub struct ExternalTextureId(u64);
 
 impl ExternalTextureId {
@@ -64,10 +64,10 @@ impl fmt::Display for ExternalTextureId {
     }
 }
 
-/// Pixel format discriminant for [`NveVideoFrame::pixel_format`].
+/// Pixel format discriminant for [`NvVideoFrame::pixel_format`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveAbi)]
-#[nve_abi(name = "NveFramePixelFormat", c_prefix = "NVE_FRAME_PIXEL_FORMAT_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NvAbi)]
+#[nativeview_abi(name = "NvFramePixelFormat", c_prefix = "NV_FRAME_PIXEL_FORMAT_")]
 pub enum FramePixelFormat {
     #[default]
     Bgra8 = 0,
@@ -134,10 +134,10 @@ impl FramePixelFormat {
     }
 }
 
-/// Color primaries / matrix discriminant for [`NveVideoFrame::color_space`].
+/// Color primaries / matrix discriminant for [`NvVideoFrame::color_space`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveAbi)]
-#[nve_abi(name = "NveFrameColorSpace", c_prefix = "NVE_FRAME_COLOR_SPACE_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NvAbi)]
+#[nativeview_abi(name = "NvFrameColorSpace", c_prefix = "NV_FRAME_COLOR_SPACE_")]
 pub enum FrameColorSpace {
     #[default]
     Unspecified = 0,
@@ -148,10 +148,10 @@ pub enum FrameColorSpace {
     DisplayP3 = 5,
 }
 
-/// Transfer function discriminant for [`NveVideoFrame::transfer`].
+/// Transfer function discriminant for [`NvVideoFrame::transfer`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveAbi)]
-#[nve_abi(name = "NveFrameTransfer", c_prefix = "NVE_FRAME_TRANSFER_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NvAbi)]
+#[nativeview_abi(name = "NvFrameTransfer", c_prefix = "NV_FRAME_TRANSFER_")]
 pub enum FrameTransfer {
     #[default]
     Unspecified = 0,
@@ -161,10 +161,10 @@ pub enum FrameTransfer {
     Pq = 4,
 }
 
-/// Quantization range discriminant for [`NveVideoFrame::color_range`].
+/// Quantization range discriminant for [`NvVideoFrame::color_range`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveAbi)]
-#[nve_abi(name = "NveFrameColorRange", c_prefix = "NVE_FRAME_COLOR_RANGE_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NvAbi)]
+#[nativeview_abi(name = "NvFrameColorRange", c_prefix = "NV_FRAME_COLOR_RANGE_")]
 pub enum FrameColorRange {
     #[default]
     Unspecified = 0,
@@ -172,10 +172,10 @@ pub enum FrameColorRange {
     Full = 2,
 }
 
-/// Native backing handle tag for [`NveVideoFrame::backing_kind`].
+/// Native backing handle tag for [`NvVideoFrame::backing_kind`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveAbi)]
-#[nve_abi(name = "NveFrameBackingKind", c_prefix = "NVE_FRAME_BACKING_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NvAbi)]
+#[nativeview_abi(name = "NvFrameBackingKind", c_prefix = "NV_FRAME_BACKING_")]
 pub enum FrameBackingKind {
     #[default]
     CpuBuffer = 0,
@@ -187,39 +187,39 @@ pub enum FrameBackingKind {
     WebVideoFrame = 6,
 }
 
-/// 12-byte `#[repr(C)]` plane geometry descriptor inside [`NveVideoFrame`].
+/// 12-byte `#[repr(C)]` plane geometry descriptor inside [`NvVideoFrame`].
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NveAbi)]
-#[nve_abi(size = 12)]
-pub struct NveFramePlane {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
+#[nativeview_abi(size = 12)]
+pub struct NvFramePlane {
+    #[nativeview_abi(offset = 0)]
     pub offset: u32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub stride_bytes: u32,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub pixel_stride: u16,
-    #[nve_abi(offset = 10)]
+    #[nativeview_abi(offset = 10)]
     pub _pad: u16,
 }
 
-/// `#[repr(C)]` mapped CPU plane slice returned by [`NveFrameMapCpuFn`].
+/// `#[repr(C)]` mapped CPU plane slice returned by [`NvFrameMapCpuFn`].
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 24)]
-pub struct NveMappedPlane {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 24)]
+pub struct NvMappedPlane {
+    #[nativeview_abi(offset = 0)]
     pub data: *const u8,
-    #[nve_abi(offset64 = 8)]
+    #[nativeview_abi(offset64 = 8)]
     pub len: usize,
-    #[nve_abi(offset64 = 16)]
+    #[nativeview_abi(offset64 = 16)]
     pub stride_bytes: u32,
-    #[nve_abi(offset64 = 20)]
+    #[nativeview_abi(offset64 = 20)]
     pub pixel_stride: u16,
-    #[nve_abi(offset64 = 22)]
+    #[nativeview_abi(offset64 = 22)]
     pub _pad: u16,
 }
 
-impl Default for NveMappedPlane {
+impl Default for NvMappedPlane {
     #[inline]
     fn default() -> Self {
         Self {
@@ -232,88 +232,88 @@ impl Default for NveMappedPlane {
     }
 }
 
-nve_abi_macros::abi_callbacks! {
+nativeview_abi_macros::abi_callbacks! {
     pub(crate) const EXTERNAL_FRAME_ABI_CALLBACKS;
 
     /// Increments the backing buffer's reference count (`Clone` on `ExternalFrameLease`).
-    pub type NveFrameRetainFn = unsafe extern "C" fn(ctx: *mut c_void);
+    pub type NvFrameRetainFn = unsafe extern "C" fn(ctx: *mut c_void);
     /// Decrements the backing buffer's reference count (`Drop` on `ExternalFrameLease`).
-    pub type NveFrameReleaseFn = unsafe extern "C" fn(ctx: *mut c_void);
+    pub type NvFrameReleaseFn = unsafe extern "C" fn(ctx: *mut c_void);
     /// Maps readable CPU planes into `out_planes[..max_planes]`, writing plane count to `out_plane_count`.
-    pub type NveFrameMapCpuFn = unsafe extern "C" fn(
+    pub type NvFrameMapCpuFn = unsafe extern "C" fn(
         ctx: *mut c_void,
-        out_planes: *mut NveMappedPlane,
+        out_planes: *mut NvMappedPlane,
         max_planes: u32,
         out_plane_count: *mut u32,
     ) -> bool;
-    /// Releases a CPU mapping previously acquired via `NveFrameMapCpuFn`.
-    pub type NveFrameUnmapCpuFn = unsafe extern "C" fn(ctx: *mut c_void);
+    /// Releases a CPU mapping previously acquired via `NvFrameMapCpuFn`.
+    pub type NvFrameUnmapCpuFn = unsafe extern "C" fn(ctx: *mut c_void);
 }
 
 /// Multi-planar, colorimetry-aware, lifetime-managed `#[repr(C)]` external frame descriptor.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 144)]
-pub struct NveVideoFrame {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 144)]
+pub struct NvVideoFrame {
+    #[nativeview_abi(offset = 0)]
     pub version: u8,
-    #[nve_abi(offset = 1)]
+    #[nativeview_abi(offset = 1)]
     pub plane_count: u8,
-    #[nve_abi(offset = 2)]
+    #[nativeview_abi(offset = 2)]
     pub pixel_format: u8,
-    #[nve_abi(offset = 3)]
+    #[nativeview_abi(offset = 3)]
     pub color_space: u8,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub transfer: u8,
-    #[nve_abi(offset = 5)]
+    #[nativeview_abi(offset = 5)]
     pub color_range: u8,
-    #[nve_abi(offset = 6)]
+    #[nativeview_abi(offset = 6)]
     pub flags: u8,
-    #[nve_abi(offset = 7)]
+    #[nativeview_abi(offset = 7)]
     pub _pad0: u8,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub width: u32,
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub height: u32,
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub rotation_deg: u16,
-    #[nve_abi(offset = 18)]
+    #[nativeview_abi(offset = 18)]
     pub _pad1: u16,
-    #[nve_abi(offset = 20)]
+    #[nativeview_abi(offset = 20)]
     pub source_id: u32,
-    #[nve_abi(offset = 24)]
+    #[nativeview_abi(offset = 24)]
     pub timestamp_ns: u64,
-    #[nve_abi(offset = 32)]
+    #[nativeview_abi(offset = 32)]
     pub frame_seq: u64,
-    #[nve_abi(offset = 40, c_type = "[NveFramePlane; 3]")]
-    pub planes: [NveFramePlane; NVE_VIDEO_FRAME_MAX_PLANES],
-    #[nve_abi(offset = 76)]
+    #[nativeview_abi(offset = 40, c_type = "[NvFramePlane; 3]")]
+    pub planes: [NvFramePlane; NV_VIDEO_FRAME_MAX_PLANES],
+    #[nativeview_abi(offset = 76)]
     pub backing_kind: u8,
-    #[nve_abi(offset = 77)]
+    #[nativeview_abi(offset = 77)]
     pub _pad2: [u8; 3],
-    #[nve_abi(offset = 80)]
+    #[nativeview_abi(offset = 80)]
     pub raw_handle: u64,
-    #[nve_abi(offset = 88)]
+    #[nativeview_abi(offset = 88)]
     pub aux_handle: u64,
-    #[nve_abi(offset = 96)]
+    #[nativeview_abi(offset = 96)]
     pub lease_ctx: *mut c_void,
-    #[nve_abi(offset64 = 104)]
-    pub retain_fn: Option<NveFrameRetainFn>,
-    #[nve_abi(offset64 = 112)]
-    pub release_fn: Option<NveFrameReleaseFn>,
-    #[nve_abi(offset64 = 120)]
-    pub map_cpu_fn: Option<NveFrameMapCpuFn>,
-    #[nve_abi(offset64 = 128)]
-    pub unmap_cpu_fn: Option<NveFrameUnmapCpuFn>,
-    #[nve_abi(offset64 = 136)]
+    #[nativeview_abi(offset64 = 104)]
+    pub retain_fn: Option<NvFrameRetainFn>,
+    #[nativeview_abi(offset64 = 112)]
+    pub release_fn: Option<NvFrameReleaseFn>,
+    #[nativeview_abi(offset64 = 120)]
+    pub map_cpu_fn: Option<NvFrameMapCpuFn>,
+    #[nativeview_abi(offset64 = 128)]
+    pub unmap_cpu_fn: Option<NvFrameUnmapCpuFn>,
+    #[nativeview_abi(offset64 = 136)]
     pub _reserved_ptr: *mut c_void,
 }
 
 const PTR_SIZE: usize = size_of::<*mut c_void>();
-/// Exact byte size of [`NveVideoFrame`] on the current target (`144` on 64-bit, `120` on 32-bit).
-pub const NVE_VIDEO_FRAME_SIZE: usize = 96 + 6 * PTR_SIZE;
+/// Exact byte size of [`NvVideoFrame`] on the current target (`144` on 64-bit, `120` on 32-bit).
+pub const NV_VIDEO_FRAME_SIZE: usize = 96 + 6 * PTR_SIZE;
 
-/// Ingress validation failure for [`NveVideoFrame`] / `ExternalFrameLease`.
+/// Ingress validation failure for [`NvVideoFrame`] / `ExternalFrameLease`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalFrameError {
     UnsupportedVersion(u8),
@@ -340,10 +340,10 @@ impl fmt::Display for ExternalFrameError {
 
 impl std::error::Error for ExternalFrameError {}
 
-impl NveVideoFrame {
+impl NvVideoFrame {
     /// Validates every structural invariant at ingress so hot reads stay branch-minimal.
     pub fn validate(&self) -> Result<(), ExternalFrameError> {
-        if self.version != NVE_VIDEO_FRAME_VERSION {
+        if self.version != NV_VIDEO_FRAME_VERSION {
             return Err(ExternalFrameError::UnsupportedVersion(self.version));
         }
         if self.width == 0 || self.height == 0 {
@@ -412,16 +412,16 @@ impl NveVideoFrame {
 
     #[inline]
     pub const fn is_mirrored(&self) -> bool {
-        (self.flags & NVE_FRAME_FLAG_MIRRORED) != 0
+        (self.flags & NV_FRAME_FLAG_MIRRORED) != 0
     }
 
     #[inline]
     pub const fn is_gpu_backed(&self) -> bool {
-        (self.flags & NVE_FRAME_FLAG_GPU_BACKED) != 0
+        (self.flags & NV_FRAME_FLAG_GPU_BACKED) != 0
     }
 
     #[inline]
     pub const fn is_cpu_mappable(&self) -> bool {
-        (self.flags & NVE_FRAME_FLAG_CPU_MAPPABLE) != 0
+        (self.flags & NV_FRAME_FLAG_CPU_MAPPABLE) != 0
     }
 }

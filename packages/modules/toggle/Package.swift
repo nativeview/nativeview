@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveToggleApple",
+    name: "NativeViewToggleApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveToggleApple", targets: ["NveToggleApple"]),
-        .library(name: "NveToggleSwiftUI", targets: ["NveToggleSwiftUI"]),
+        .library(name: "NativeViewToggleApple", targets: ["NativeViewToggleApple"]),
+        .library(name: "NativeViewToggleSwiftUI", targets: ["NativeViewToggleSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,40 +15,40 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveToggleApple",
+            name: "NativeViewToggleApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveToggleApple"
+            path: "apple/Sources/NativeViewToggleApple"
         ),
         .target(
-            name: "NveToggleSwiftUI",
+            name: "NativeViewToggleSwiftUI",
             dependencies: [
-                "NveToggleApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewToggleApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveToggleSwiftUI"
+            path: "swiftui/Sources/NativeViewToggleSwiftUI"
         ),
         .testTarget(
-            name: "NveToggleAppleTests",
+            name: "NativeViewToggleAppleTests",
             dependencies: [
-                "NveToggleApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewToggleApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveToggleAppleTests"
+            path: "apple/Tests/NativeViewToggleAppleTests"
         ),
         .testTarget(
-            name: "NveToggleSwiftUITests",
+            name: "NativeViewToggleSwiftUITests",
             dependencies: [
-                "NveToggleSwiftUI",
-                "NveToggleApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewToggleSwiftUI",
+                "NativeViewToggleApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NveToggleSwiftUITests"
+            path: "swiftui/Tests/NativeViewToggleSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

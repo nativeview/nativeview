@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nve_hash::Xxh64Hasher;
-use nve_interop::crdt::{CrdtRecord, CrdtValue, NveCrdtDelta, OpId, PeerId, VersionVector};
+use nativeview_hash::Xxh64Hasher;
+use nativeview_interop::crdt::{CrdtRecord, CrdtValue, NvCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
 use crate::error::SyncError;
@@ -120,9 +120,9 @@ pub fn record_op_id(rec: &CrdtRecord) -> OpId {
 }
 
 impl SyncDoc {
-    /// Extracts a minimal causal [`NveCrdtDelta`] containing all slot state not yet observed
+    /// Extracts a minimal causal [`NvCrdtDelta`] containing all slot state not yet observed
     /// by `remote_vv`.
-    pub fn delta_since(&self, remote_vv: &VersionVector) -> NveCrdtDelta {
+    pub fn delta_since(&self, remote_vv: &VersionVector) -> NvCrdtDelta {
         let mut records = Vec::new();
         for (idx, meta) in self.meta.iter().enumerate() {
             let payload = &self.payloads[idx];
@@ -224,12 +224,12 @@ impl SyncDoc {
                 }
             }
         }
-        NveCrdtDelta::new(self.local_peer, self.version_vector.clone(), records)
+        NvCrdtDelta::new(self.local_peer, self.version_vector.clone(), records)
     }
 
-    /// Extracts a causal catch-up [`NveCrdtDelta`] restricted strictly to records authored by
+    /// Extracts a causal catch-up [`NvCrdtDelta`] restricted strictly to records authored by
     /// `author` that are not yet observed by `remote_vv`, with a single-peer `VersionVector`.
-    pub fn delta_since_for_peer(&self, author: PeerId, remote_vv: &VersionVector) -> NveCrdtDelta {
+    pub fn delta_since_for_peer(&self, author: PeerId, remote_vv: &VersionVector) -> NvCrdtDelta {
         let full = self.delta_since(remote_vv);
         let records = full
             .records
@@ -241,7 +241,7 @@ impl SyncDoc {
         if seq > 0 {
             vv.set_max(author, seq);
         }
-        NveCrdtDelta::new(author, vv, records)
+        NvCrdtDelta::new(author, vv, records)
     }
 
     /// Computes a deterministic canonical `XXH64` digest over all logical CRDT slot values
@@ -331,13 +331,13 @@ impl SyncDoc {
         h.digest()
     }
 
-    /// Applies a complete causal [`NveCrdtDelta`] idempotently and merges its version vector.
+    /// Applies a complete causal [`NvCrdtDelta`] idempotently and merges its version vector.
     /// Returns the number of records that mutated local state.
-    pub fn apply_delta(&mut self, delta: &NveCrdtDelta, now_ms: u64) -> Result<usize, SyncError> {
+    pub fn apply_delta(&mut self, delta: &NvCrdtDelta, now_ms: u64) -> Result<usize, SyncError> {
         self.apply_delta_with_frontier(delta, now_ms, true)
     }
 
-    /// Applies an [`NveCrdtDelta`] atomically and idempotently:
+    /// Applies an [`NvCrdtDelta`] atomically and idempotently:
     /// 1. Preflights every slot kind, cumulative `max_slots` cap, and multi-peer out-of-order gap
     ///    budget (incorporating `delta.version_vector` when `is_causal_catchup` is `true`) BEFORE
     ///    mutating any slot or causal frontier.
@@ -346,7 +346,7 @@ impl SyncDoc {
     ///    contiguous batches without transient gap-cap aborts).
     pub fn apply_delta_with_frontier(
         &mut self,
-        delta: &NveCrdtDelta,
+        delta: &NvCrdtDelta,
         now_ms: u64,
         is_causal_catchup: bool,
     ) -> Result<usize, SyncError> {

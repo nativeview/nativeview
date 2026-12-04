@@ -3,8 +3,8 @@
 use core::cell::RefCell;
 use std::rc::Rc;
 
-use nve_sync::Shared;
-use nve_sync_dioxus::{OutboundWakeKind, RoomHandle};
+use nativeview_sync::Shared;
+use nativeview_sync_dioxus::{OutboundWakeKind, RoomHandle};
 
 use super::{BrowserSyncClient, BrowserSyncClock};
 use crate::config::{ActiveTransportKind, WebSyncConfig, WebSyncError};

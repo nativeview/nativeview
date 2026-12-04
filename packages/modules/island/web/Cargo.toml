@@ -1,14 +1,14 @@
 [package]
-name = "nve-island-web"
+name = "nativeview-island-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-island = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-island = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -16,7 +16,7 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Document", "Element", "Event", "EventTarget", "FocusEvent", "IntersectionObserver", "KeyboardEvent", "MouseEvent", "NodeList", "Window"] }
 
 [dev-dependencies]
-nve-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

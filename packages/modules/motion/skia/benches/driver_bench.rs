@@ -9,13 +9,13 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, BatchSize, Criterion};
-    use nve_abi::ColorRgba;
-    use nve_backend_skia::{NodeTargets, SkiaFrameHook};
-    use nve_motion::{write_transitions, EasingCurve, TransitionSpec};
-    use nve_motion_skia::MotionDriver;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::snapshots::VisualSnapshot;
-    use nve_tables::transform::Transform2D;
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_motion::{write_transitions, EasingCurve, TransitionSpec};
+    use nativeview_motion_skia::MotionDriver;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_tables::transform::Transform2D;
 
     const NODES: u32 = 512;
 

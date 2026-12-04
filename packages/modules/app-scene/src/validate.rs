@@ -1,8 +1,8 @@
 //! Strict ingress validation for `app-scene` requests using [`crate::policy`] caps.
 
-use nve_abi::SurfaceId;
-use nve_host_services::ServiceError;
-use nve_interop::WindowFlags;
+use nativeview_abi::SurfaceId;
+use nativeview_host_services::ServiceError;
+use nativeview_interop::WindowFlags;
 
 use crate::spec::{
     FlyoutAnchorKind, FlyoutReanchorSpec, ScreenRect, Size2f, SurfaceOpenSpec, SurfaceRole,

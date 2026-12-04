@@ -11,25 +11,25 @@ use http::header::{CONTENT_TYPE, ORIGIN};
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use nve_backend_web::WebBackend;
-use nve_rpc::{
+use nativeview_backend_web::WebBackend;
+use nativeview_rpc::{
     CONTENT_TYPE_FORM_URLENCODED, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs,
     RpcStatus, procedures,
 };
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
-use nve_studio_workspace::{
+use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_studio_workspace::{
     DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, STUDIO_ROOM_ID,
     SYNC_EDITS_COUNTER_KEY, WORKSPACE_TITLE_KEY, make_studio_live_room_surface,
     register_web_systems,
 };
-use nve_sync::{PeerId, RoomConfig, RoomStatus};
-use nve_sync_dioxus::RoomHandle;
-use nve_sync_server::{
+use nativeview_sync::{PeerId, RoomConfig, RoomStatus};
+use nativeview_sync_dioxus::RoomHandle;
+use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
     SyncWireServerConfig, UiHostAppFactory, UiHostPool, UiHostPoolConfig, WireSyncTransport,
 };
-use nve_wire::{
-    NveWireClientConfig, NveWireServer, NveWireServerConfig, NveWireTransportKind, NveWireUri,
+use nativeview_wire::{
+    NvWireClientConfig, NvWireServer, NvWireServerConfig, NvWireTransportKind, NvWireUri,
     ReconnectConfig,
 };
 use tokio::net::{TcpListener, TcpStream};
@@ -155,13 +155,13 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
     })
     .expect("ui pool");
 
-    let wire_cfg = NveWireServerConfig::new(
+    let wire_cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("addr"),
         "127.0.0.1:0".parse().expect("addr"),
         "studio-test-token",
     );
     let wire_server = Arc::new(
-        NveWireServer::bind_async(wire_cfg)
+        NvWireServer::bind_async(wire_cfg)
             .await
             .expect("bind wire"),
     );
@@ -226,7 +226,7 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let svc_clone = live_service.clone();
     tokio::spawn(async move {
-        let _ = nve_http_hyper::serve_service_with_shutdown(listener, svc_clone, async move {
+        let _ = nativeview_http_hyper::serve_service_with_shutdown(listener, svc_clone, async move {
             let _ = shutdown_rx.await;
         })
         .await;
@@ -234,13 +234,13 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
 
     // Connect Native QUIC CRDT peer via WireSyncTransport.
     let native_room = RoomHandle::local_client(STUDIO_ROOM_ID, PeerId::new(77));
-    let quic_uri = NveWireUri {
+    let quic_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(wire_server.quic_addr().port()),
         wss_port: None,
         token: "studio-test-token".to_owned(),
         cert_sha256: Some(wire_server.cert_sha256()),
-        transport: NveWireTransportKind::Quic,
+        transport: NvWireTransportKind::Quic,
         path: "/wire".to_owned(),
         width: None,
         height: None,
@@ -248,7 +248,7 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
     let mut native_peer = WireSyncTransport::connect_sync(
         native_room.clone(),
         quic_uri,
-        NveWireClientConfig::new("studio-test-token", "native-studio")
+        NvWireClientConfig::new("studio-test-token", "native-studio")
             .with_cert_sha256(wire_server.cert_sha256()),
         ReconnectConfig::default(),
         None,
@@ -292,7 +292,7 @@ async fn studio_live_room_three_tier_quic_and_http2_dsd_convergence() {
         .await
         .expect("initial DSD HTML");
     assert!(initial_html.contains(DEFAULT_WORKSPACE_TITLE));
-    assert!(initial_html.contains("target=\"nve-sink\""));
+    assert!(initial_html.contains("target=\"nv-sink\""));
     assert!(initial_html.contains(LIVE_UPDATE_TITLE_PATH));
     assert!(initial_html.contains(LIVE_ADD_NOTE_PATH));
     assert!(!initial_html.contains("<script"));

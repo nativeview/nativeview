@@ -1,24 +1,24 @@
-// Windows-only `nve.svg` Direct2D pixels: the shared cross-host fixture painted through
+// Windows-only `nv.svg` Direct2D pixels: the shared cross-host fixture painted through
 // `ID2D1PathGeometry` (fill modes, quadratic / cubic segments, round strokes, meet aspect, tint,
 // hostile payloads, untouched transform and clip state).
 #include "windows_d2d_offscreen.hpp"
 
-#include "nve_host_modules.generated.h"
+#include "nv_host_modules.generated.h"
 
-#include <nve_svg_native_fixture.hpp>
+#include <nv_svg_native_fixture.hpp>
 
 #include <cstring>
 #include <vector>
 
 namespace {
 
-#if NVE_MOD_SVG
-using namespace nve::win;
-using namespace nve::win::test;
-using nve::svg_windows::D2DSvgCache;
-using nve::svg_windows::SvgGeometry;
-using nve::svg_windows::render_svg_to_d2d;
-namespace fixture = nve::svg::fixture;
+#if NV_MOD_SVG
+using namespace nv::win;
+using namespace nv::win::test;
+using nv::svg_windows::D2DSvgCache;
+using nv::svg_windows::SvgGeometry;
+using nv::svg_windows::render_svg_to_d2d;
+namespace fixture = nv::svg::fixture;
 
 /// Straight RGBA of a premultiplied 0xAARRGGBB pixel.
 fixture::Rgba8 straight(uint32_t argb) {
@@ -37,8 +37,8 @@ bool paint(Offscreen& s, D2DSvgCache& cache, std::span<const uint8_t> bytes, std
                         D2D1::RectF(0.0f, 0.0f, static_cast<float>(s.w), static_cast<float>(s.h)), bytes, tint);
   D2D1::Matrix3x2F after{};
   s.rt->GetTransform(&after);
-  NVE_CHECK(after.IsIdentity());  // transform restored; the pushed clip was popped (EndDraw succeeds)
-  NVE_CHECK(SUCCEEDED(s.rt->EndDraw()));
+  NV_CHECK(after.IsIdentity());  // transform restored; the pushed clip was popped (EndDraw succeeds)
+  NV_CHECK(SUCCEEDED(s.rt->EndDraw()));
   return drawn;
 }
 
@@ -53,27 +53,27 @@ void test_fixture_pixels() {
     return [&s](int x, int y) { return straight(s.pixel(static_cast<UINT>(x), static_cast<UINT>(y))); };
   };
   Offscreen square(100, 100);
-  NVE_CHECK(paint(square, bytes, std::nullopt));
-  NVE_CHECK(fixture::check_pixels(sampler(square), 0, false, "d2d 100x100") == 0);
+  NV_CHECK(paint(square, bytes, std::nullopt));
+  NV_CHECK(fixture::check_pixels(sampler(square), 0, false, "d2d 100x100") == 0);
   Offscreen wide(200, 100);
-  NVE_CHECK(paint(wide, bytes, std::nullopt));
-  NVE_CHECK(fixture::check_pixels(sampler(wide), 50, false, "d2d 200x100") == 0);
+  NV_CHECK(paint(wide, bytes, std::nullopt));
+  NV_CHECK(fixture::check_pixels(sampler(wide), 50, false, "d2d 200x100") == 0);
   const uint32_t tint = fixture::tint();
   Offscreen tinted(100, 100);
-  NVE_CHECK(paint(tinted, bytes, tint));
-  NVE_CHECK(fixture::check_pixels(sampler(tinted), 0, true, "d2d tint") == 0);
+  NV_CHECK(paint(tinted, bytes, tint));
+  NV_CHECK(fixture::check_pixels(sampler(tinted), 0, true, "d2d tint") == 0);
   Offscreen doubled(200, 200);
-  NVE_CHECK(paint(doubled, bytes, std::nullopt));
+  NV_CHECK(paint(doubled, bytes, std::nullopt));
   // The untinted `currentColor` stroke: black at 60 % (alpha 153).
-  NVE_CHECK(fixture::near_rgba8(straight(doubled.pixel(50, 117)), {0u, 0u, 0u, 153u}));
-  NVE_CHECK((doubled.pixel(50, 127) >> 24u) == 0u);
+  NV_CHECK(fixture::near_rgba8(straight(doubled.pixel(50, 117)), {0u, 0u, 0u, 153u}));
+  NV_CHECK((doubled.pixel(50, 127) >> 24u) == 0u);
 
   std::vector<uint8_t> unknown = bytes;
   unknown[28] = 77u;
   for (const std::vector<uint8_t>& bad :
        {std::vector<uint8_t>{}, std::vector<uint8_t>(bytes.begin(), bytes.end() - 4), unknown}) {
     Offscreen s(20, 20);
-    NVE_CHECK(!paint(s, bad, std::nullopt) && s.pixel(10, 10) == 0u);
+    NV_CHECK(!paint(s, bad, std::nullopt) && s.pixel(10, 10) == 0u);
   }
 }
 
@@ -86,25 +86,25 @@ void test_geometry_cache() {
   };
   Offscreen s(100, 100);
   D2DSvgCache cache;
-  NVE_CHECK(paint(s, cache, bytes, std::nullopt));
+  NV_CHECK(paint(s, cache, bytes, std::nullopt));
   const SvgGeometry* first = cache.svg(s.factory, kNode, bytes);
-  NVE_CHECK(first != nullptr && !first->shapes.empty());
+  NV_CHECK(first != nullptr && !first->shapes.empty());
   const uint64_t first_hash = first->content_hash;
   ID2D1PathGeometry* const geo = first->shapes.front().geometry.Get();
   ID2D1StrokeStyle* const round = cache.round_stroke(s.factory);
-  NVE_CHECK(round != nullptr && round == cache.round_stroke(s.factory));
+  NV_CHECK(round != nullptr && round == cache.round_stroke(s.factory));
 
   const uint32_t tint = fixture::tint();
-  NVE_CHECK(paint(s, cache, bytes, tint));  // the cached shapes resolve `currentColor` at paint time
-  NVE_CHECK(fixture::check_pixels(sample(s), 0, true, "d2d cached tint") == 0);
-  NVE_CHECK(paint(s, cache, bytes, std::nullopt));
-  NVE_CHECK(fixture::check_pixels(sample(s), 0, false, "d2d cached untinted") == 0);
-  NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == geo);
+  NV_CHECK(paint(s, cache, bytes, tint));  // the cached shapes resolve `currentColor` at paint time
+  NV_CHECK(fixture::check_pixels(sample(s), 0, true, "d2d cached tint") == 0);
+  NV_CHECK(paint(s, cache, bytes, std::nullopt));
+  NV_CHECK(fixture::check_pixels(sample(s), 0, false, "d2d cached untinted") == 0);
+  NV_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == geo);
 
   // A republished picture carries a new `content_hash`: the node's geometry is rebuilt.
-  namespace picture = nve::svg::picture;
+  namespace picture = nv::svg::picture;
   picture::Header head{};
-  NVE_CHECK(picture::decode_header(bytes, head) == picture::Error::Ok);
+  NV_CHECK(picture::decode_header(bytes, head) == picture::Error::Ok);
   std::vector<uint8_t> republished = bytes;
   for (size_t at = 0; at + 4u <= republished.size(); at += 4u) {
     uint32_t word = 0u;
@@ -116,51 +116,51 @@ void test_geometry_cache() {
     }
   }
   const SvgGeometry* rebuilt = cache.svg(s.factory, kNode, republished);
-  NVE_CHECK(rebuilt != nullptr && rebuilt->content_hash != first_hash);
-  NVE_CHECK(rebuilt != nullptr && rebuilt->shapes.front().geometry.Get() != geo);
+  NV_CHECK(rebuilt != nullptr && rebuilt->content_hash != first_hash);
+  NV_CHECK(rebuilt != nullptr && rebuilt->shapes.front().geometry.Get() != geo);
 
-  NVE_CHECK(cache.svg(s.factory, kNode, std::span<const uint8_t>(bytes.data(), bytes.size() - 4u)) == nullptr);
-  NVE_CHECK(!paint(s, cache, std::span<const uint8_t>(bytes.data(), 8u), std::nullopt) && s.pixel(15, 15) == 0u);
+  NV_CHECK(cache.svg(s.factory, kNode, std::span<const uint8_t>(bytes.data(), bytes.size() - 4u)) == nullptr);
+  NV_CHECK(!paint(s, cache, std::span<const uint8_t>(bytes.data(), 8u), std::nullopt) && s.pixel(15, 15) == 0u);
 
   // Held across `erase`, so the rebuilt geometry cannot reuse its address.
   const Microsoft::WRL::ComPtr<ID2D1PathGeometry> held = cache.svg(s.factory, kNode, bytes)->shapes.front().geometry;
-  NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == held.Get());
+  NV_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == held.Get());
   cache.erase(kNode);  // node 7 is gone: its geometry is dropped and rebuilt on demand
-  NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() != held.Get());
+  NV_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() != held.Get());
 }
 
-/// End-to-end D2D scene painting via `WinSvgPaintComponent` registered on `NveWinHost`.
+/// End-to-end D2D scene painting via `WinSvgPaintComponent` registered on `NvWinHost`.
 void test_svg_scene_component_pixels() {
   constexpr uint32_t kSvg = 2u;
   const std::vector<uint8_t> bytes = fixture::picture_bytes();
   ScriptedApp app;
-  nve::host::Nve2Writer& w = app.w;
+  nv::host::Nv02Writer& w = app.w;
   w.create(1u);
   w.create(kSvg);
   sized(w, kSvg, 100.0f, 100.0f);
-  w.define_resource(5u, nve::svg::kSvgPictureKind, bytes);
-  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_PICTURE, 5u);
+  w.define_resource(5u, nv::svg::kSvgPictureKind, bytes);
+  w.set(kSvg, NV_TABLE_SVG_DESC, NV_TABLE_SVG_PICTURE, 5u);
   const uint32_t kids[] = {kSvg};
   w.set_children(1u, kids);
 
   const auto host_owner = make_host(WinHostConfig{.width = 100.0f, .height = 100.0f});
-  nve::host_modules::register_component_plugins(*host_owner);
-  NVE_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+  nv::host_modules::register_component_plugins(*host_owner);
+  NV_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
   Offscreen s(100u, 100u);
-  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
+  NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
                                             host_owner->text_measurer(), s.cache)));
   const auto sampler = [&s](int x, int y) { return straight(s.pixel(static_cast<UINT>(x), static_cast<UINT>(y))); };
   // A transparent root clears to `COLOR_WINDOW` inside `paint_visual_tree_d2d`.
   const COLORREF sys = ::GetSysColor(COLOR_WINDOW);
   const fixture::Rgba8 backdrop{GetRValue(sys), GetGValue(sys), GetBValue(sys), 255u};
-  NVE_CHECK(fixture::check_pixels(sampler, 0, false, "d2d scene svg component", backdrop) == 0);
+  NV_CHECK(fixture::check_pixels(sampler, 0, false, "d2d scene svg component", backdrop) == 0);
 }
 #endif
 
 }  // namespace
 
-void nve_test_win_direct2d_svg() {
-#if NVE_MOD_SVG
+void nv_test_win_direct2d_svg() {
+#if NV_MOD_SVG
   test_fixture_pixels();
   test_geometry_cache();
   test_svg_scene_component_pixels();

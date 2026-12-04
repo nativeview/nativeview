@@ -8,19 +8,19 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_abi::table::effect;
-use nve_abi::NodeId;
-use nve_store::{IndexVec, NodeIndex, NodeStore};
-use nve_tables::tables::{
+use nativeview_abi::table::effect;
+use nativeview_abi::NodeId;
+use nativeview_store::{IndexVec, NodeIndex, NodeStore};
+use nativeview_tables::tables::{
     is_translucent_opacity, Interaction, Isolation, Layout, Overlay, Position, Transform, Visual,
 };
 
-pub use nve_layout::{
+pub use nativeview_layout::{
     InspectorFlags, InspectorHeatTracker, NodeHeat, SceneDirtyKind, DEFAULT_FLASH_TTL,
     MAX_FLASH_RECTS,
 };
 
-use nve_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
+use nativeview_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
@@ -403,9 +403,9 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::ChangeSet;
-    use nve_engine::StoreBackend;
-    use nve_tables::tables::register_core_tables;
+    use nativeview_store::ChangeSet;
+    use nativeview_engine::StoreBackend;
+    use nativeview_tables::tables::register_core_tables;
 
     #[test]
     fn reenable_after_hud_close_replaces_stale_inspector_state() {

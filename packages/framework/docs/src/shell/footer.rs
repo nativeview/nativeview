@@ -1,7 +1,7 @@
 //! Page breadcrumbs, "Edit this page on GitHub" link, and responsive Prev/Next pagination cards.
 
-use nve_dioxus::prelude::*;
-use nve_ui::{with_pressable_states, with_subtle_nav_states, Separator};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{with_pressable_states, with_subtle_nav_states, Separator};
 
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
@@ -10,7 +10,7 @@ use crate::state::{navigate_to, use_docs_state};
 #[component]
 pub fn Breadcrumbs() -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let base_path = snap.config.base_path.clone();
     let trail = snap.breadcrumbs();
@@ -27,7 +27,7 @@ pub fn Breadcrumbs() -> Element {
             test_id: "docs-breadcrumbs",
             accessibility_role: "navigation",
             accessibility_label: "Breadcrumb",
-            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0),
+            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0),
             for (idx, (label, route)) in trail.into_iter().enumerate() {
                 {
                     let is_last = idx == last_idx;
@@ -48,10 +48,10 @@ pub fn Breadcrumbs() -> Element {
                     rsx! {
                         view {
                             key: "crumb-{idx}",
-                            nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
+                            nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
                             if idx > 0 {
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                                     "/"
                                 }
                             }
@@ -59,19 +59,19 @@ pub fn Breadcrumbs() -> Element {
                                 pressable {
                                     test_id: "docs-breadcrumb-{idx}",
                                     accessibility_role: "link",
-                                    nve_table: nve_ui::link_href_attr(href),
-                                    nve_style: crumb_style,
+                                    nv_table: nativeview_ui::link_href_attr(href),
+                                    nv_style: crumb_style,
                                     onpress: move |_| {
                                         navigate_to(state, DocsRoute::new(&route));
                                     },
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                         "{label}"
                                     }
                                 }
                             } else {
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                     "{label}"
                                 }
                             }
@@ -87,7 +87,7 @@ pub fn Breadcrumbs() -> Element {
 #[component]
 pub fn PageFooter() -> Element {
     let state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let prev_next = snap.prev_next();
     let config = snap.config.clone();
@@ -148,7 +148,7 @@ pub fn PageFooter() -> Element {
     rsx! {
         view {
             test_id: "docs-page-footer",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_col()
                 .gap(16.0)
@@ -158,14 +158,14 @@ pub fn PageFooter() -> Element {
 
             if let Some(url) = edit_url {
                 view {
-                    nve_style: TypedStyle::new().flex_row(),
-                    nve_ui::Link {
+                    nv_style: TypedStyle::new().flex_row(),
+                    nativeview_ui::Link {
                         test_id: Some("docs-edit-link".to_owned()),
                         accessibility_label: Some("Edit this page on GitHub".to_owned()),
                         href: url,
-                        nve_style: Some(edit_style),
+                        nv_style: Some(edit_style),
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(500).color(theme.text.link),
+                            nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(500).color(theme.text.link),
                             "Edit this page on GitHub ↗"
                         }
                     }
@@ -175,7 +175,7 @@ pub fn PageFooter() -> Element {
             if prev_next.prev.is_some() || prev_next.next.is_some() {
                 view {
                     test_id: "docs-prev-next",
-                    nve_style: prev_next_style,
+                    nv_style: prev_next_style,
 
                     if let Some(prev) = prev_next.prev {
                         {
@@ -186,17 +186,17 @@ pub fn PageFooter() -> Element {
                                     test_id: "docs-prev-link",
                                     accessibility_role: "link",
                                     accessibility_label: "Previous page: {prev.title}",
-                                    nve_table: nve_ui::link_href_attr(prev_href),
-                                    nve_style: prev_card_style,
+                                    nv_table: nativeview_ui::link_href_attr(prev_href),
+                                    nv_style: prev_card_style,
                                     onpress: move |_| {
                                         navigate_to(state, prev_route.clone());
                                     },
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.secondary),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.secondary),
                                         "← Previous"
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.primary),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.primary),
                                         "{prev.title}"
                                     }
                                 }
@@ -204,8 +204,8 @@ pub fn PageFooter() -> Element {
                         }
                     } else {
                         view {
-                            nve_show_on: ShowOn(MediaQuery::min_width(640)),
-                            nve_style: TypedStyle::new().flex_grow(1.0),
+                            nv_show_on: ShowOn(MediaQuery::min_width(640)),
+                            nv_style: TypedStyle::new().flex_grow(1.0),
                         }
                     }
 
@@ -218,17 +218,17 @@ pub fn PageFooter() -> Element {
                                     test_id: "docs-next-link",
                                     accessibility_role: "link",
                                     accessibility_label: "Next page: {next.title}",
-                                    nve_table: nve_ui::link_href_attr(next_href),
-                                    nve_style: next_card_style,
+                                    nv_table: nativeview_ui::link_href_attr(next_href),
+                                    nv_style: next_card_style,
                                     onpress: move |_| {
                                         navigate_to(state, next_route.clone());
                                     },
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.secondary),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.secondary),
                                         "Next →"
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.primary),
+                                        nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.primary),
                                         "{next.title}"
                                     }
                                 }
@@ -236,8 +236,8 @@ pub fn PageFooter() -> Element {
                         }
                     } else {
                         view {
-                            nve_show_on: ShowOn(MediaQuery::min_width(640)),
-                            nve_style: TypedStyle::new().flex_grow(1.0),
+                            nv_show_on: ShowOn(MediaQuery::min_width(640)),
+                            nv_style: TypedStyle::new().flex_grow(1.0),
                         }
                     }
                 }

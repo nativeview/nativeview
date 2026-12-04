@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use nve_rpc::{ProcId, Tag64};
+use nativeview_rpc::{ProcId, Tag64};
 
 use core::task::Waker;
 

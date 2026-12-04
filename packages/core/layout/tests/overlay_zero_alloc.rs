@@ -1,20 +1,20 @@
 //! Positive-controlled `CountingAlloc` zero-allocation guards for ABI v9 top-layer portal
 //! layout, overlay reconciliation on scroll/transform, stacking plan rebuild, and hit-testing.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
-use nve_abi::InteractionEvent;
-use nve_engine::Viewport;
-use nve_layout::{LaidOutScene, SceneStackingStyleSource, StackingPlan, TaffyStoreLayout};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_abi::InteractionEvent;
+use nativeview_engine::Viewport;
+use nativeview_layout::{LaidOutScene, SceneStackingStyleSource, StackingPlan, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
     DebugId, Display, Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Scroll,
     ScrollAxes, Transform, Visual, core_realization_order,
 };
 
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
 const VP: Viewport = Viewport {
     width: 800.0,
@@ -211,7 +211,7 @@ impl OverlayFrames {
 
     /// Commits `edit` (unmeasured), then returns the allocations of `sync_changes` (engine and
     /// `TopLayerIndex` state: must be 0) and of `compute_layout` (Taffy's per-pass scratch).
-    fn frame(&mut self, edit: impl FnOnce(&mut nve_store::Transaction<'_>)) -> (usize, usize) {
+    fn frame(&mut self, edit: impl FnOnce(&mut nativeview_store::Transaction<'_>)) -> (usize, usize) {
         let mut tx = self.store.tx();
         edit(&mut tx);
         tx.commit_into(&mut self.changes);

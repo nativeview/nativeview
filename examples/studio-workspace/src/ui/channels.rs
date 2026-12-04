@@ -1,4 +1,4 @@
-//! Messaging channel views (`# engineering` & `# design-sync`) built on shared `nve-ui`
+//! Messaging channel views (`# engineering` & `# design-sync`) built on shared `nativeview-ui`
 //! components (`Card`, `Button`, `Input`, `Separator`) with reaction buttons, real `TextInput`
 //! composer, and quick-reply chips.
 //!
@@ -6,10 +6,10 @@
 //! `channel_drafts`, so typing re-renders the composer only; each [`MessageCard`] is memoized on
 //! its message so a reaction re-renders one card.
 
-use nve_dioxus::prelude::*;
-use nve_dioxus::use_direct_host;
-use nve_haptics::ImpactStyle;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::use_direct_host;
+use nativeview_haptics::ImpactStyle;
+use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit, Input, Separator,
 };
 
@@ -24,7 +24,7 @@ use crate::ui::style::{
 
 #[component]
 pub(crate) fn ChannelView(ch: ChannelKind) -> Element {
-    nve_dioxus::render_probe::record_render("ChannelView");
+    nativeview_dioxus::render_probe::record_render("ChannelView");
     let store = use_studio();
     let s = use_studio_style();
     let channels = store.channels.read();
@@ -36,7 +36,7 @@ pub(crate) fn ChannelView(ch: ChannelKind) -> Element {
 
     rsx! {
         scrollview {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_1()
                 .flex_col()
@@ -53,7 +53,7 @@ pub(crate) fn ChannelView(ch: ChannelKind) -> Element {
 /// Message composer and quick replies: the only channel part subscribed to `channel_drafts`.
 #[component]
 fn ChannelComposer(ch: ChannelKind) -> Element {
-    nve_dioxus::render_probe::record_render("ChannelComposer");
+    nativeview_dioxus::render_probe::record_render("ChannelComposer");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -76,11 +76,11 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
             variant: CardVariant::Outlined,
             padding: Some(8.0),
             gap: Some(6.0),
-            nve_style: Some(composer_card_style),
+            nv_style: Some(composer_card_style),
             view {
-                nve_style: row_center(6.0).width_pct(100.0).flex_shrink(0.0),
+                nv_style: row_center(6.0).width_pct(100.0).flex_shrink(0.0),
                 view {
-                    nve_style: TypedStyle::new().flex_1(),
+                    nv_style: TypedStyle::new().flex_1(),
                     Input {
                         test_id: Some("chat-composer-input".into()),
                         placeholder: Some(format!("Message {}...", ch.tag())),
@@ -106,7 +106,7 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     test_id: Some("chat-composer-send".into()),
-                    nve_style: Some(send_btn_style),
+                    nv_style: Some(send_btn_style),
                     on_press: {
                         let host_send = host.clone();
                         move |_| {
@@ -124,9 +124,9 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
                 }
             }
             Separator {}
-            text { nve_style: text_style(s.t.text.tertiary, 10.0), "QUICK REPLY" }
+            text { nv_style: text_style(s.t.text.tertiary, 10.0), "QUICK REPLY" }
             view {
-                nve_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(6.0),
+                nv_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_row().gap(6.0),
                 for (tid, chip_label, reply_body) in [
                     ("reply-ship", "Ship It", "Ship It - all checks green!"),
                     ("reply-bench", "Run Benches", "Run Benches - checking p99."),
@@ -137,7 +137,7 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some(tid.into()),
-                        nve_style: Some(chip_style.clone()),
+                        nv_style: Some(chip_style.clone()),
                         on_press: {
                             let host_qr = host.clone();
                             move |_| {
@@ -161,7 +161,7 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
 /// One chat message; the author chip wears the tone hashed from the author name (`author_tone`).
 #[component]
 fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
-    nve_dioxus::render_probe::record_render("MessageCard");
+    nativeview_dioxus::render_probe::record_render("MessageCard");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -179,18 +179,18 @@ fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
             variant: CardVariant::Elevated,
             padding: Some(s.m.card_pad as f32),
             gap: Some(s.m.card_gap as f32),
-            nve_style: Some(card_style),
+            nv_style: Some(card_style),
             view {
-                nve_style: row_between().outline(s.row()),
+                nv_style: row_between().outline(s.row()),
                 view {
-                    nve_style: row_center(6.0),
+                    nv_style: row_center(6.0),
                     Image {
                         test_id: Some(format!("msg-avatar-{mid}")),
                         src: avatar_src,
                         alt: Some(msg.author.clone()),
                         fit: ImageFit::Cover,
                         accessibility_label: Some(format!("Author avatar {}", msg.author)),
-                        nve_style: Some(
+                        nv_style: Some(
                             TypedStyle::new()
                                 .width_px(18.0)
                                 .height_px(18.0)
@@ -200,7 +200,7 @@ fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
                         ),
                     }
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .min_width_px(badge_min_w(&msg.author) as f32)
                             .height_px(20.0)
                             .flex_shrink(0.0)
@@ -211,17 +211,17 @@ fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
                             .radius(s.m.pill_radius as f32)
                             .border(1.0, author.border),
                         text {
-                            nve_style: text_style(author.text, 10.0).font_weight(600),
+                            nv_style: text_style(author.text, 10.0).font_weight(600),
                             "{msg.author}"
                         }
                     }
-                    text { nve_style: text_style(s.t.text.tertiary, 10.0), "{msg.timestamp}" }
+                    text { nv_style: text_style(s.t.text.tertiary, 10.0), "{msg.timestamp}" }
                 }
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some(format!("msg-react-{mid}")),
-                    nve_style: Some(react_btn_style),
+                    nv_style: Some(react_btn_style),
                     on_press: move |_| {
                         store.update(|st| st.react_message(ch, mid));
                         let services = store.services();
@@ -230,7 +230,7 @@ fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
                     "+1  {msg.reactions}"
                 }
             }
-            text { nve_style: text_style(s.t.text.primary, 11.0), "{msg.body}" }
+            text { nv_style: text_style(s.t.text.primary, 11.0), "{msg.body}" }
         }
     }
 }

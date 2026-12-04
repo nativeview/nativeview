@@ -1,9 +1,9 @@
-//! Deterministic `--dry-run` plan formatter for `nve build` and `nve run`.
+//! Deterministic `--dry-run` plan formatter for `nv build` and `nv run`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
+use nativeview_cli::manifest::{AndroidShell, AppPresenceConfig, NvManifest};
 
 use super::android::bundle::{
     android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
@@ -27,7 +27,7 @@ use super::pipeline::{
 };
 
 /// Appends manifest-configured desktop shell flags (`--presence`, `--width`, `--height`).
-pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NveManifest) {
+pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NvManifest) {
     if manifest.app.presence != AppPresenceConfig::Standard {
         args.push("--presence".to_owned());
         args.push(manifest.app.presence.as_str().to_owned());
@@ -46,7 +46,7 @@ pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NveM
 pub(crate) fn desktop_shell_launch_args(
     shell: HostShell,
     dylib_path: &Path,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     extra_args: &[String],
 ) -> Vec<String> {
     let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
@@ -57,9 +57,9 @@ pub(crate) fn desktop_shell_launch_args(
     args.extend(extra_args.iter().cloned());
     args
 }
-use crate::cargo_env::{AppContext, NveSdkRoot};
+use crate::cargo_env::{AppContext, NvSdkRoot};
 
-/// Launch-specific options rendered in `[run]` sections of `nve run --dry-run`.
+/// Launch-specific options rendered in `[run]` sections of `nv run --dry-run`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlanRunOptions<'a> {
     pub http_port: u16,
@@ -71,11 +71,11 @@ pub(crate) struct PlanRunOptions<'a> {
     pub shell_args: &'a [String],
 }
 
-/// Formats a deterministic `--dry-run` plan for `nve build` or `nve run`.
+/// Formats a deterministic `--dry-run` plan for `nv build` or `nv run`.
 pub(crate) fn format_app_plan(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     run_opts: Option<PlanRunOptions<'_>>,
 ) -> String {
@@ -135,8 +135,8 @@ pub(crate) fn format_app_plan(
 fn format_ios_sim_plan(
     out: &mut String,
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
@@ -162,7 +162,7 @@ fn format_ios_sim_plan(
         .target_directory
         .join(IOS_SIM_RUST_TARGET)
         .join(profile)
-        .join("libnve_runtime.a");
+        .join("libnv_runtime.a");
     let cfg = ios_sim_cmake_configure_args(
         &sdk_root.path().join("hosts").join("ios-shell"),
         &build_dir,
@@ -191,7 +191,7 @@ fn format_ios_sim_plan(
         binary.display(),
     ));
     if !pair_only {
-        out.push_str(&format!("  dylib     {}/libnve_app.dylib\n", bundle.display()));
+        out.push_str(&format!("  dylib     {}/libnv_app.dylib\n", bundle.display()));
     }
 
     if let Some(run) = run_opts {
@@ -202,7 +202,7 @@ fn format_ios_sim_plan(
             format!(" {}", run.shell_args.join(" "))
         };
         let env_prefix = match run.pair_uri {
-            Some(uri) => format!("SIMCTL_CHILD_NVE_PAIR_CONNECT={uri} "),
+            Some(uri) => format!("SIMCTL_CHILD_NV_PAIR_CONNECT={uri} "),
             None => String::new(),
         };
         out.push_str(&format!(
@@ -216,8 +216,8 @@ fn format_ios_sim_plan(
 fn format_android_plan(
     out: &mut String,
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
@@ -246,8 +246,8 @@ fn format_android_plan(
     .join(" ");
     let app_cmd = android_app_cdylib_spec(app, plan.release, BTreeMap::new()).cargo_args().join(" ");
     let cache_dir = android_shell_cache_dir(&app.target_directory, min_sdk, plan.release);
-    let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnve_runtime.a");
-    let img_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnve_image.so");
+    let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnv_runtime.a");
+    let img_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnativeview_image.so");
     let cfg = android_cmake_configure_args(
         &sdk_root.path().join("hosts/android-shell"),
         &cache_dir,
@@ -262,13 +262,13 @@ fn format_android_plan(
 
     out.push_str(&format!(
         "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk})\n\
-         \x20 abi   nve codegen abi (in-process)\n\
+         \x20 abi   nv codegen abi (in-process)\n\
          \x20 cmd   cargo {rt_cmd}\n\
          \x20 cmd   cargo {img_cmd}\n\
          \x20 cmd   cargo {app_cmd}\n\
          \x20 cache {}\n\
          \x20 cmd   cmake {}\n\
-         \x20 cmd   cmake --build {} --target nve_android_shell --parallel\n\n",
+         \x20 cmd   cmake --build {} --target nv_android_shell --parallel\n\n",
         cache_dir.display(),
         cfg.join(" "),
         cache_dir.display(),
@@ -283,7 +283,7 @@ fn format_android_plan(
                  \x20 cmd   d8 --min-api {min_sdk} --lib <android.jar> <classes>\n\n\
                  [3/3] Signed zero-Gradle APK\n\
                  \x20 cmd   aapt2 link --min-sdk-version {min_sdk} --target-sdk-version {target_sdk}\n\
-                 \x20 libs  lib/arm64-v8a/{{libnve_android_shell.so,libnve_image.so,libnve_app.so,libc++_shared.so}} (uncompressed)\n\
+                 \x20 libs  lib/arm64-v8a/{{libnv_android_shell.so,libnativeview_image.so,libnv_app.so,libc++_shared.so}} (uncompressed)\n\
                  \x20 ks    {}\n\
                  \x20 apk   {}\n\
                  \x20 id    {app_id}\n",
@@ -297,15 +297,15 @@ fn format_android_plan(
             let task = if plan.release { "assembleRelease" } else { "assembleDebug" };
             let has_camera = app.host_modules.iter().any(|m| m == "camera");
             let deps = if has_camera {
-                "dev.nve:nve-standard-android, dev.nve:camera"
+                "io.github.nativeview:nativeview-standard-android, io.github.nativeview:camera"
             } else {
-                "dev.nve:nve-standard-android"
+                "io.github.nativeview:nativeview-standard-android"
             };
             out.push_str(&format!(
                 "[2/3] Synthesize cached Android Compose project\n\
                  \x20 dir   {}\n\
                  \x20 deps  {deps}\n\
-                 \x20 libs  src/main/jniLibs/arm64-v8a/{{libnve_android_shell.so,libnve_app.so,libc++_shared.so}}\n\n\
+                 \x20 libs  src/main/jniLibs/arm64-v8a/{{libnv_android_shell.so,libnv_app.so,libc++_shared.so}}\n\n\
                  [3/3] Assemble Compose APK (HotSpot JDK 17–23)\n\
                  \x20 cmd   {} -p {} {task} --no-daemon\n\
                  \x20 apk   {}\n\
@@ -331,8 +331,8 @@ fn format_android_plan(
 fn format_desktop_plan(
     out: &mut String,
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
@@ -351,7 +351,7 @@ fn format_desktop_plan(
     if shell == HostShell::Skia {
         let rel = if plan.release { " --release" } else { "" };
         out.push_str(&format!(
-            "  cmd  cargo build -p nve-skia-shell --bin nve-skia-shell{rel}\n\n"
+            "  cmd  cargo build -p nativeview-skia-shell --bin nativeview-skia-shell{rel}\n\n"
         ));
     } else if let Some(hdir) = shell.cmake_host_dir()
         && let Some(target_name) = shell.cmake_target_name()
@@ -368,14 +368,14 @@ fn format_desktop_plan(
             out.push_str(&format!("  cmd  cargo {}\n", a11y_spec.cargo_args().join(" ")));
         }
         let rt_lib = app.target_directory.join(profile).join(format!(
-            "{}nve_runtime{}",
+            "{}nv_runtime{}",
             if is_win { "" } else { "lib" },
             if is_win { ".lib" } else { ".a" }
         ));
         let win_a11y = (shell == HostShell::Windows).then(|| {
             (
-                app.target_directory.join(profile).join("nve_accessibility_windows.dll"),
-                app.target_directory.join(profile).join("nve_accessibility_windows.dll.lib"),
+                app.target_directory.join(profile).join("nativeview_accessibility_windows.dll"),
+                app.target_directory.join(profile).join("nativeview_accessibility_windows.dll.lib"),
             )
         });
         let use_ninja = !is_win;
@@ -402,7 +402,7 @@ fn format_desktop_plan(
         let bundle = plan.out_dir.join(format!("{exe}.app"));
         let binary = bundle.join("Contents").join("MacOS").join(&exe);
         out.push_str(&format!(
-            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n  dylib     {}/Contents/Frameworks/libnve_app.dylib\n",
+            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n  dylib     {}/Contents/Frameworks/libnv_app.dylib\n",
             bundle.display(),
             binary.display(),
             bundle.display(),
@@ -425,7 +425,7 @@ fn format_desktop_plan(
             }
         }
     } else {
-        let exe_name = shell.cmake_target_name().unwrap_or("nve-skia-shell");
+        let exe_name = shell.cmake_target_name().unwrap_or("nativeview-skia-shell");
         let exe_suffix = if plan.target == BuildTarget::Windows { ".exe" } else { "" };
         let staged_exe = plan.out_dir.join(format!("{exe_name}{exe_suffix}"));
         let staged_lib = plan.out_dir.join(format!(

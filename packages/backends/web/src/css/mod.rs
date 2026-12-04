@@ -3,14 +3,14 @@
 
 use core::fmt::Write as _;
 
-use nve_abi::num::{write_f32, write_i64, write_u64};
-use nve_abi::{Dimension, EdgeInsets};
-use nve_tables::tables::{
+use nativeview_abi::num::{write_f32, write_i64, write_u64};
+use nativeview_abi::{Dimension, EdgeInsets};
+use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
     FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout,
     Position,
 };
-use nve_store::{Length, NodeId, NodeStore};
+use nativeview_store::{Length, NodeId, NodeStore};
 
 pub mod layout_ext;
 pub mod media;
@@ -29,77 +29,77 @@ pub use values::{
     BackgroundValue, Keyword, WriteCss,
 };
 
-/// Compact CSS reset injected once into `<style data-nve-base>`.
+/// Compact CSS reset injected once into `<style data-nv-base>`.
 ///
 /// Wraps structural & element-qualified defaults in `:where(...)` (zero specificity) so every
 /// deduplicated `.nXXXXXXXX` class rule (`0,1,0`) cleanly overrides defaults such as
 /// `display:inline`, `color`, `padding`, and `background-color`, while keeping closed `<dialog>`
 /// and `[popover]` overlays hidden at higher specificity.
-pub const NVE_BASE_RESET_CSS: &str = concat!(
-    "@layer nve-base,nve-s,nve-m,nve-cq,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;",
-    "@layer nve-base{",
+pub const NV_BASE_RESET_CSS: &str = concat!(
+    "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4;",
+    "@layer nv-base{",
     "*,*::before,*::after{box-sizing:border-box}",
     ":where(html,body){margin:0;padding:0;min-height:100%}",
     ":where(body){display:flex;flex-direction:column;min-height:100vh}",
     ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
-    ":where(.nve){display:flex;flex-direction:column;min-width:0;min-height:0}",
+    ":where(.nv){display:flex;flex-direction:column;min-width:0;min-height:0}",
     // Scroll content keeps CSS's automatic minimum size on the scrolling axes: with the `min-*:0`
     // reset above, `flex-shrink:1` children would otherwise be squeezed to fit the viewport and
     // the container would never scroll. `auto` only binds on the parent's main axis.
-    ":where(.nve-sy>.nve){min-height:auto}",
-    ":where(.nve-sx>.nve){min-width:auto}",
+    ":where(.nv-sy>.nv){min-height:auto}",
+    ":where(.nv-sx>.nv){min-width:auto}",
     // The surface root fills its host: a flex host container (the web shell's `#app`) grows it
     // to the full viewport, like native surfaces, instead of ending where the content does.
-    ":where(.nve-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",
-    ":where(span.nve){display:inline;color:inherit;font-size:inherit;font-weight:inherit;text-align:inherit;max-width:100%}",
-    ":where(.nve-sx span.nve){max-width:none}",
-    ":where(.nve-p){display:block}",
-    ":where(.nve-i){display:inline}",
-    ":where(.nve:is(b,strong,i,em,u,s,code,small,sup,sub,kbd,span)){display:inline}",
-    ":where(br.nve){display:inline;width:auto;height:auto}",
-    ":where(pre.nve>code){display:flex;flex-direction:column;width:100%;min-width:0}",
-    ":where(a.nve){color:inherit;text-decoration:none}",
-    ":where(button.nve){background:none;border:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
-    ":where(button.nve:disabled,.nve[aria-disabled=\"true\"]){cursor:not-allowed}",
-    ":where([data-nve-capture=\"primary\"]){touch-action:none;user-select:none}",
-    ":where(dialog.nve,.nve[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;inset:auto;max-width:none;max-height:none;overflow:visible}",
-    ":where(input.nve,textarea.nve){font-family:inherit;color:inherit;background:transparent;border:none;outline:none}",
-    ":where(table.nve){display:table;border-collapse:collapse;border-style:hidden}",
-    ":where(caption.nve){display:table-caption;caption-side:top;text-align:left}",
-    ":where(colgroup.nve){display:table-column-group}:where(col.nve){display:table-column}",
-    ":where(thead.nve){display:table-header-group}:where(tbody.nve){display:table-row-group}:where(tfoot.nve){display:table-footer-group}",
-    ":where(tr.nve){display:table-row}",
-    ":where(th.nve,td.nve){display:table-cell;vertical-align:top;width:auto}:where(th.nve){text-align:left}",
-    ":where([data-nve-numeric]){font-variant-numeric:tabular-nums}",
-    // Tier-1 Forced Colors defaults inside `@layer nve-base`: system COLORS only, never border
+    ":where(.nv-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",
+    ":where(span.nv){display:inline;color:inherit;font-size:inherit;font-weight:inherit;text-align:inherit;max-width:100%}",
+    ":where(.nv-sx span.nv){max-width:none}",
+    ":where(.nv-p){display:block}",
+    ":where(.nv-i){display:inline}",
+    ":where(.nv:is(b,strong,i,em,u,s,code,small,sup,sub,kbd,span)){display:inline}",
+    ":where(br.nv){display:inline;width:auto;height:auto}",
+    ":where(pre.nv>code){display:flex;flex-direction:column;width:100%;min-width:0}",
+    ":where(a.nv){color:inherit;text-decoration:none}",
+    ":where(button.nv){background:none;border:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",
+    ":where(button.nv:disabled,.nv[aria-disabled=\"true\"]){cursor:not-allowed}",
+    ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}",
+    ":where(dialog.nv,.nv[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;inset:auto;max-width:none;max-height:none;overflow:visible}",
+    ":where(input.nv,textarea.nv){font-family:inherit;color:inherit;background:transparent;border:none;outline:none}",
+    ":where(table.nv){display:table;border-collapse:collapse;border-style:hidden}",
+    ":where(caption.nv){display:table-caption;caption-side:top;text-align:left}",
+    ":where(colgroup.nv){display:table-column-group}:where(col.nv){display:table-column}",
+    ":where(thead.nv){display:table-header-group}:where(tbody.nv){display:table-row-group}:where(tfoot.nv){display:table-footer-group}",
+    ":where(tr.nv){display:table-row}",
+    ":where(th.nv,td.nv){display:table-cell;vertical-align:top;width:auto}:where(th.nv){text-align:left}",
+    ":where([data-nv-numeric]){font-variant-numeric:tabular-nums}",
+    // Tier-1 Forced Colors defaults inside `@layer nv-base`: system COLORS only, never border
     // width/style, so toggling forced colors never changes geometry. Components that must stay
     // outlined reserve their own (transparent) border, which these rules then paint.
     "@media (forced-colors:active){",
-    ":where(button.nve,.nve[role=\"button\"],.nve[role=\"tab\"],.nve[role=\"menuitem\"]){border-color:ButtonBorder}",
-    ":where(input.nve,textarea.nve){border-color:FieldText;background:Field;color:FieldText}",
-    ":where(dialog.nve,.nve[popover],.nve[role=\"dialog\"],.nve[role=\"tooltip\"],.nve[role=\"menu\"],.nve[role=\"listbox\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
+    ":where(button.nv,.nv[role=\"button\"],.nv[role=\"tab\"],.nv[role=\"menuitem\"]){border-color:ButtonBorder}",
+    ":where(input.nv,textarea.nv){border-color:FieldText;background:Field;color:FieldText}",
+    ":where(dialog.nv,.nv[popover],.nv[role=\"dialog\"],.nv[role=\"tooltip\"],.nv[role=\"menu\"],.nv[role=\"listbox\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
     "}",
     "}",
-    ".nve:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}",
-    "html:has(dialog.nve[open]:modal){overflow:hidden;scrollbar-gutter:stable}",
-    // `--nve-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`).
-    "dialog.nve::backdrop{background:var(--nve-backdrop,rgba(15,23,42,.55));backdrop-filter:blur(2px)}",
-    ".nve-slot,[data-nve-dsd-host]:not([hidden]){display:contents}[data-nve-dsd-host][hidden]{display:none}",
+    ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}",
+    "html:has(dialog.nv[open]:modal){overflow:hidden;scrollbar-gutter:stable}",
+    // `--nv-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`).
+    "dialog.nv::backdrop{background:var(--nv-backdrop,rgba(15,23,42,.55));backdrop-filter:blur(2px)}",
+    ".nv-slot,[data-nv-dsd-host]:not([hidden]){display:contents}[data-nv-dsd-host][hidden]{display:none}",
     // Every mount root scopes its CSS anchor names: islands reuse author ids ([INV:web-multi-surface-isolation]).
-    "[data-nve-root]{anchor-scope:all}",
-    "[dir=\"rtl\"] [data-nve-mirror=\"directional\"],[dir=\"rtl\"][data-nve-mirror=\"directional\"]{transform:scaleX(-1)}",
+    "[data-nv-root]{anchor-scope:all}",
+    "[dir=\"rtl\"] [data-nv-mirror=\"directional\"],[dir=\"rtl\"][data-nv-mirror=\"directional\"]{transform:scaleX(-1)}",
     // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
     // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`
     // with uniform `0,0,0` specificity so disabled `GrayText` always wins over checked/selected/invalid).
     "@media (forced-colors:active){",
-    ":where(button.nve,a.nve,input.nve,textarea.nve,.nve[tabindex]):focus-visible{outline:2px solid Highlight;outline-offset:2px}",
-    ":where(.nve[role=\"checkbox\"][aria-checked=\"true\"] > .nve:first-child,.nve[role=\"checkbox\"][aria-checked=\"mixed\"] > .nve:first-child,.nve[role=\"switch\"][aria-checked=\"true\"] > .nve:first-child){border-color:Highlight}",
-    ":where(.nve[aria-selected=\"true\"],.nve[aria-pressed=\"true\"]){border-color:Highlight}",
-    ":where(input.nve[aria-invalid=\"true\"],textarea.nve[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}",
-    ":where(button.nve:disabled,input.nve:disabled,textarea.nve:disabled,.nve[aria-disabled=\"true\"],.nve[aria-disabled=\"true\"] .nve,.nve:has(> input.nve:disabled,> textarea.nve:disabled) > .nve){opacity:1!important;color:GrayText;border-color:GrayText}",
-    "dialog.nve::backdrop{background:Canvas;opacity:.75}",
-    "svg.nve{forced-color-adjust:auto}",
-    "canvas.nve,[data-nve-preserve-color]{forced-color-adjust:none}",
+    ":where(button.nv,a.nv,input.nv,textarea.nv,.nv[tabindex]):focus-visible{outline:2px solid Highlight;outline-offset:2px}",
+    ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight}",
+    ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight}",
+    ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}",
+    ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText;border-color:GrayText}",
+    "dialog.nv::backdrop{background:Canvas;opacity:.75}",
+    "svg.nv{forced-color-adjust:auto}",
+    "canvas.nv,[data-nv-preserve-color]{forced-color-adjust:none}",
     "}"
 );
 
@@ -118,12 +118,12 @@ const BASE62: &[u8; 62] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP
 /// Naming style for generated CSS utility and content-addressed classes.
 ///
 /// Defaults to [`Self::Readable`] in debug builds (`cfg!(debug_assertions)`) for self-describing
-/// DevTools markup (`nve-c-pointer`, `nve-s-02c9ed85`), and [`Self::Compact`] in release builds
+/// DevTools markup (`nv-c-pointer`, `nv-s-02c9ed85`), and [`Self::Compact`] in release builds
 /// for short namespaced tokens (`_c1`, `_s1K9p2a`). Override per [`crate::WebBackend`] or
 /// [`crate::StyleSheetCache`] when SSR and client need an explicit mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CssClassNaming {
-    /// Human-readable prefixes + 8-hex 32-bit XXH64 hash (`n<8hex>`, `nve-s-<8hex>`, `nve-c-pointer`).
+    /// Human-readable prefixes + 8-hex 32-bit XXH64 hash (`n<8hex>`, `nv-s-<8hex>`, `nv-c-pointer`).
     Readable,
     /// Compact namespaced prefixes + 6-char base-62 32-bit XXH64 hash (`_n<6b62>`, `_s<6b62>`, `_c1`).
     Compact,
@@ -156,8 +156,8 @@ impl CssClassNaming {
         }
     }
 
-    /// Infers the naming mode from an SSR-emitted class token in `data-nve-hashes`, returning
-    /// `None` for shared static classes (such as `nve-ch`) or unrelated tokens.
+    /// Infers the naming mode from an SSR-emitted class token in `data-nv-hashes`, returning
+    /// `None` for shared static classes (such as `nv-ch`) or unrelated tokens.
     pub(crate) fn infer_from_class(cls: &str) -> Option<Self> {
         let bytes = cls.as_bytes();
         if matches!(
@@ -166,7 +166,7 @@ impl CssClassNaming {
         ) {
             return Some(Self::Compact);
         }
-        if cls.starts_with("nve-") && cls != "nve-ch" {
+        if cls.starts_with("nv-") && cls != "nv-ch" {
             return Some(Self::Readable);
         }
         if bytes.len() == 9
@@ -181,7 +181,7 @@ impl CssClassNaming {
 
 #[inline]
 fn digest_u32(parts: &[&[u8]]) -> u32 {
-    let mut h = nve_abi::Xxh64Hasher::new(0);
+    let mut h = nativeview_abi::Xxh64Hasher::new(0);
     for part in parts {
         h.update(part);
     }
@@ -240,7 +240,7 @@ pub fn format_plugin_class(
             format_content_class_with(naming, readable_prefix, readable_prefix, parts)
         }
         CssClassNaming::Compact => {
-            let mut h = nve_abi::Xxh64Hasher::new(0);
+            let mut h = nativeview_abi::Xxh64Hasher::new(0);
             h.update(readable_prefix.as_bytes());
             h.update(&[0]);
             for part in parts {

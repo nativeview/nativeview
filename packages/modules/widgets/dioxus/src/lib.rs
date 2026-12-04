@@ -3,7 +3,7 @@
 //! Exposes:
 //! - [`producer`]: [`DioxusWidgetProducer`], [`DioxusWidgetBatchSession`], [`WidgetEntryState`],
 //!   and [`use_widget_entry`] / [`try_use_widget_entry`].
-//! - [`frame`]: heap-pinned, `Send + Sync` [`OwnedWidgetFrame`] snapshots of `NveSceneView`.
+//! - [`frame`]: heap-pinned, `Send + Sync` [`OwnedWidgetFrame`] snapshots of `NvSceneView`.
 //! - [`worker`] (non-wasm): optional zero-Tokio single-thread [`WidgetLocalWorker`] with LRU
 //!   session cache and configurable idle TTL eviction.
 //! - [`ui`]: [`widget_style()`] / [`WidgetStyleBuilder`] / [`widget_style_attr`],

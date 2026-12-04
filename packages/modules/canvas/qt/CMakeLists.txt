@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_canvas_qt LANGUAGES C CXX)
+project(nv_canvas_qt LANGUAGES C CXX)
 
-if(NOT TARGET nve_canvas_qt)
-  include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveHostStack.cmake")
-  include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveDesktopToolkits.cmake")
-  nve_find_qt6()
-  nve_define_desktop_component_module(
-    TARGET nve_canvas_qt ALIAS nve::canvas_qt TOOLKIT QT
-    SOURCES NveQtCanvas.cpp LIBS nve::canvas_cxx
+if(NOT TARGET nv_canvas_qt)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvHostStack.cmake")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvDesktopToolkits.cmake")
+  nv_find_qt6()
+  nv_define_desktop_component_module(
+    TARGET nv_canvas_qt ALIAS nv::canvas_qt TOOLKIT QT
+    SOURCES NvQtCanvas.cpp LIBS nv::canvas_cxx
   )
 endif()

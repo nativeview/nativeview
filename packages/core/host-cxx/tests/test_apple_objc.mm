@@ -14,11 +14,11 @@
 #include <thread>
 
 #include "check.h"
-#include "nve/host/apple_objc.hpp"
+#include "nv/host/apple_objc.hpp"
 
 namespace {
 
-using namespace nve::host::apple;
+using namespace nv::host::apple;
 
 void test_nsstring_conversions() {
   @autoreleasepool {
@@ -208,9 +208,9 @@ int main() {
   test_color_from_rgba();
 #endif
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_apple_objc_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_apple_objc_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_apple_objc_test: ok\n");
+  printf("nv_host_apple_objc_test: ok\n");
   return 0;
 }

@@ -1,5 +1,5 @@
 //! Platform-first, `wasm32`-ready CLDR internationalization and localization
-//! crate for Native View Engine (`nve-i18n`).
+//! crate for Native View Engine (`nativeview-i18n`).
 //!
 //! # Architecture
 //! - **Platform-first [`I18nBackend`]**: [`Translator<B = NativeI18nBackend>`]

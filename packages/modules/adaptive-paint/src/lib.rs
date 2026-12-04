@@ -1,5 +1,5 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Standalone adaptive paint capability module (`nve.adaptive_paint`) for OS system colors and
+//! Standalone adaptive paint capability module (`nv.adaptive_paint`) for OS system colors and
 //! custom Light/Dark pairs.
 //!
 //! Platform color precedence:
@@ -13,8 +13,8 @@ pub mod style_ext;
 #[cfg(feature = "dioxus")]
 pub use style_ext::AdaptiveStyleExt;
 
-use nve_abi::ColorRgba;
-use nve_store::{NveTable, Rgba, WordEnum};
+use nativeview_abi::ColorRgba;
+use nativeview_store::{NvTable, Rgba, WordEnum};
 
 /// Semantic OS-adaptive color role resolved natively by each host/widget platform
 /// (SwiftUI `Color.*`, Android Material You `@android:color/system_*`, Windows AC HostConfig).
@@ -55,12 +55,12 @@ pub enum SemanticTone {
     Attention = 5,
 }
 
-/// Sparse adaptive paint metadata (`nve.adaptive_paint`, 4 words = 16 B).
+/// Sparse adaptive paint metadata (`nv.adaptive_paint`, 4 words = 16 B).
 ///
 /// Attached only when a node uses an OS [`SystemColor`] role or a custom Light/Dark pair; normal
 /// fixed-RGBA nodes allocate zero `AdaptivePaint` rows.
-#[derive(NveTable)]
-#[nve_table(name = "nve.adaptive_paint", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.adaptive_paint", storage = "sparse", flags = "publish")]
 pub struct AdaptivePaint {
     #[effect(paint)]
     pub bg_system: SystemColor,
@@ -81,7 +81,7 @@ pub struct AdaptivePaint {
 }
 
 const _: () = {
-    assert!(<AdaptivePaint as NveTable>::DESC.words() == 4);
+    assert!(<AdaptivePaint as NvTable>::DESC.words() == 4);
 };
 
 /// Color value supporting fixed RGBA, custom Light/Dark pairs, and OS [`SystemColor`] roles.
@@ -303,8 +303,8 @@ impl AdaptivePaintSpec {
 
 #[cfg(test)]
 mod tests {
-    use nve_store::wire::{WireDecoder, WireEncoder};
-    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba};
+    use nativeview_store::wire::{WireDecoder, WireEncoder};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba};
 
     use super::{AdaptivePaint, SemanticTone, SystemColor};
 
@@ -312,26 +312,26 @@ mod tests {
     fn adaptive_paint_packs_into_four_words_and_all_paint_effects() {
         assert_eq!(AdaptivePaint::DESC.words(), 4);
         assert_eq!(AdaptivePaint::DESC.words() * core::mem::size_of::<u32>(), 16);
-        assert_eq!(AdaptivePaint::DESC.name, "nve.adaptive_paint");
-        assert_eq!(AdaptivePaint::DESC.storage, nve_abi::table::Storage::Sparse);
+        assert_eq!(AdaptivePaint::DESC.name, "nv.adaptive_paint");
+        assert_eq!(AdaptivePaint::DESC.storage, nativeview_abi::table::Storage::Sparse);
         const {
-            assert!(AdaptivePaint::DESC.flags & nve_abi::table::table_flags::PUBLISH_TO_SCENE != 0);
+            assert!(AdaptivePaint::DESC.flags & nativeview_abi::table::table_flags::PUBLISH_TO_SCENE != 0);
         }
         for field in AdaptivePaint::DESC.fields {
             assert_eq!(
                 field.effects,
-                nve_abi::table::effect::PAINT,
+                nativeview_abi::table::effect::PAINT,
                 "field `{}` must be paint-only",
                 field.name
             );
         }
         for &we in AdaptivePaint::DESC.word_effects {
-            assert_eq!(we, nve_abi::table::effect::PAINT);
+            assert_eq!(we, nativeview_abi::table::effect::PAINT);
         }
     }
 
     #[test]
-    fn adaptive_paint_roundtrips_through_nve2_wire() {
+    fn adaptive_paint_roundtrips_through_nv02_wire() {
         let _ = AdaptivePaint::slot();
         let mut src = NodeStore::new();
         let mut tx = src.tx();
@@ -356,7 +356,7 @@ mod tests {
         let mut dst = NodeStore::replica();
         let mut dec = WireDecoder::default();
         let mut dst_tx = dst.tx();
-        dec.apply(&mut dst_tx, &wire).expect("NVE2 decode");
+        dec.apply(&mut dst_tx, &wire).expect("NV02 decode");
         let mut dst_changes = ChangeSet::default();
         dst_tx.commit_into(&mut dst_changes);
 

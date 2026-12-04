@@ -13,15 +13,15 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::UiHarness;
-use nve_abi::{FrameId, SurfaceId};
-use nve_backend_web::{MemorySnapshotStorage, SnapshotStorage, WebBackend};
-use nve_dioxus::elements::backend::StoreBackend;
-use nve_dioxus::prelude::*;
-use nve_motion::MotionPreference;
-use nve_dioxus::DioxusSurface;
-use nve_ui::prelude::*;
-use nve_web_html_web::register_web_html_systems;
-use nve_ui::{
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_web::{MemorySnapshotStorage, SnapshotStorage, WebBackend};
+use nativeview_dioxus::elements::backend::StoreBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_motion::MotionPreference;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_ui::prelude::*;
+use nativeview_web_html_web::register_web_html_systems;
+use nativeview_ui::{
     decode_form_draft, encode_form_draft, FormDraftError, FormDraftStore,
     NativeFileFormDraftStorage, StringKeyValueDraftBackend, StringKeyValueFormDraftStorage,
 };
@@ -52,7 +52,7 @@ fn NativeWebPrimitivesShowcase() -> Element {
     ];
     let faq = vec![
         AccordionItem::new("q1", "Does it work without JS?", "Yes — native HTML5 details."),
-        AccordionItem::new("q2", "How are overlays styled?", "Via NVE base reset & top layer."),
+        AccordionItem::new("q2", "How are overlays styled?", "Via NV base reset & top layer."),
     ];
 
     rsx! {
@@ -112,7 +112,7 @@ fn NativeWebPrimitivesShowcase() -> Element {
                         label: "Email",
                         input_type: "email",
                         required: true,
-                        placeholder: "ada@nve.dev",
+                        placeholder: "ada@nv.dev",
                     }
                     FormSubmitButton {
                         test_id: "signup-submit",
@@ -132,7 +132,7 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
 
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
-    web.table_registry_mut().register(nve_text_input_web::TextInputWebSystem::new());
+    web.table_registry_mut().register(nativeview_text_input_web::TextInputWebSystem::new());
     surface.commit_to(FrameId(1), &mut web).unwrap();
 
     let ssr = web.render_ssr(surface.store());
@@ -179,7 +179,7 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
     {
         let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
         register_web_html_systems(hydrated.table_registry_mut());
-        hydrated.table_registry_mut().register(nve_text_input_web::TextInputWebSystem::new());
+        hydrated.table_registry_mut().register(nativeview_text_input_web::TextInputWebSystem::new());
         hydrated
             .commit(surface.store(), surface.last_changes())
             .unwrap();
@@ -287,23 +287,23 @@ fn interactive_accordion_and_form_validation_dirty_tracking_and_submit() {
     assert_eq!(h.raw_bool(h.find("faq-item-a"), "open"), Some(false));
     assert_eq!(h.raw_bool(h.find("faq-item-b"), "open"), Some(true));
 
-    // Form starts clean (`data-nve-dirty="false"`).
-    assert_eq!(h.raw_str(h.find("profile-form"), "data-nve-dirty"), Some("false"));
+    // Form starts clean (`data-nv-dirty="false"`).
+    assert_eq!(h.raw_str(h.find("profile-form"), "data-nv-dirty"), Some("false"));
 
     // Typing invalid email marks form dirty, blur reveals validation error, submit blocks.
     h.text_change("email-field", "invalid-email");
-    assert_eq!(h.raw_str(h.find("profile-form"), "data-nve-dirty"), Some("true"));
+    assert_eq!(h.raw_str(h.find("profile-form"), "data-nv-dirty"), Some("true"));
     h.blur("email-field");
     assert_eq!(h.raw_str(h.find("email-field"), "ariaInvalid"), Some("true"));
     h.press("save-btn");
     assert_eq!(h.text_of("submitted-log"), "none");
 
     // Fix email + fill bio -> verified submit succeeds & commits clean baseline!
-    h.text_change("email-field", "ada@nve.dev");
+    h.text_change("email-field", "ada@nv.dev");
     h.text_change("bio-field", "Systems engineer");
     h.press("save-btn");
-    assert_eq!(h.text_of("submitted-log"), "ada@nve.dev|Systems engineer");
-    assert_eq!(h.raw_str(h.find("profile-form"), "data-nve-dirty"), Some("false"));
+    assert_eq!(h.text_of("submitted-log"), "ada@nv.dev|Systems engineer");
+    assert_eq!(h.raw_str(h.find("profile-form"), "data-nv-dirty"), Some("false"));
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn form_draft_store_persists_across_state_file_crash_reopen_and_clears_on_submit
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let state_path = std::env::temp_dir().join(format!("nve_form_draft_test_{unique}.nve"));
+    let state_path = std::env::temp_dir().join(format!("nv_form_draft_test_{unique}.nv"));
 
     // Session 1: user types dirty fields -> crash before submit!
     {
@@ -324,7 +324,7 @@ fn form_draft_store_persists_across_state_file_crash_reopen_and_clears_on_submit
             if v.contains('@') { Ok(()) } else { Err("Invalid".into()) }
         });
 
-        ctrl.set_text("email", "grace@nve.dev");
+        ctrl.set_text("email", "grace@nv.dev");
         ctrl.set_text("city", "Zurich");
         assert!(ctrl.is_dirty());
         assert!(!ctrl.can_pop());
@@ -343,12 +343,12 @@ fn form_draft_store_persists_across_state_file_crash_reopen_and_clears_on_submit
         assert!(ctrl.restore_draft());
         assert!(ctrl.has_restored_draft());
         assert!(ctrl.is_dirty());
-        assert_eq!(ctrl.text_value("email"), "grace@nve.dev");
+        assert_eq!(ctrl.text_value("email"), "grace@nv.dev");
         assert_eq!(ctrl.text_value("city"), "Zurich");
 
         // Verified successful submit commits baseline AND clears draft automatically!
         let submitted = ctrl.submit_with(|vals| {
-            assert_eq!(vals.get("email").map(String::as_str), Some("grace@nve.dev"));
+            assert_eq!(vals.get("email").map(String::as_str), Some("grace@nv.dev"));
             Ok(())
         });
         assert!(submitted.is_ok());
@@ -371,12 +371,12 @@ fn form_draft_store_persists_across_state_file_crash_reopen_and_clears_on_submit
 
 #[test]
 fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_plus_prg_roundtrip() {
-    // 1. Verify binary NVE_FORM_DRAFT_V1 binary roundtrip & tamper detection.
+    // 1. Verify binary NV_FORM_DRAFT_V1 binary roundtrip & tamper detection.
     let mut fields = BTreeMap::new();
     fields.insert("title".into(), "Launch Notes".into());
     fields.insert("body".into(), "Binary draft".into());
     let mut blob = encode_form_draft(&fields).unwrap();
-    assert!(blob.starts_with(b"NVE_FORM_DRAFT_V1"));
+    assert!(blob.starts_with(b"NV_FORM_DRAFT_V01"));
     assert_eq!(decode_form_draft(&blob), Some(fields.clone()));
     // Flip one bit -> XXH64 checksum MUST reject.
     blob[20] ^= 0x01;
@@ -387,14 +387,14 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
     let mut store = FormDraftStore::new(adapter);
     let written = store.save_fields("article-new", &fields).unwrap();
     assert!(written > 0);
-    // Stored string value uses self-documenting NVE_FORM_DRAFT_V1 prefix (never JSON!).
+    // Stored string value uses self-documenting NV_FORM_DRAFT_V1 prefix (never JSON!).
     let raw_stored = store
         .storage()
         .inner()
         .0
-        .get("nve:form-draft:article-new")
+        .get("nv:form-draft:article-new")
         .unwrap();
-    assert!(raw_stored.starts_with("NVE_FORM_DRAFT_V1|"));
+    assert!(raw_stored.starts_with("NV_FORM_DRAFT_V1|"));
     assert!(!raw_stored.contains('{'));
     assert_eq!(store.load_fields("article-new"), Some(fields));
 
@@ -402,9 +402,9 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
     assert_eq!(store.load_fields("article-new"), None);
 
     // 3. PRG 303 zero-JS form submission roundtrip decoding URL-encoded form body.
-    let encoded_post = "email=ada%40nve.dev&bio=Hello+from+zero-JS+PRG&intent=create";
-    let decoded = nve_rpc::FormPairs::from_urlencoded_limited(encoded_post, 16).unwrap();
-    assert_eq!(decoded.get("email"), Some("ada@nve.dev"));
+    let encoded_post = "email=ada%40nv.dev&bio=Hello+from+zero-JS+PRG&intent=create";
+    let decoded = nativeview_rpc::FormPairs::from_urlencoded_limited(encoded_post, 16).unwrap();
+    assert_eq!(decoded.get("email"), Some("ada@nv.dev"));
     assert_eq!(decoded.get("bio"), Some("Hello from zero-JS PRG"));
     assert_eq!(decoded.get("intent"), Some("create"));
 }
@@ -412,11 +412,11 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
 #[test]
 fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_submit_replay() {
     use std::sync::Mutex;
-    use nve_backend_web::CapturedPreHydrationEvent;
-    use nve_store::NveTable;
-    use nve_tables::TestIdExt;
-    use nve_text_input::TextInput as TextInputTable;
-    use nve_web_html::{HtmlForm, HtmlFormEvent};
+    use nativeview_backend_web::CapturedPreHydrationEvent;
+    use nativeview_store::NvTable;
+    use nativeview_tables::TestIdExt;
+    use nativeview_text_input::TextInput as TextInputTable;
+    use nativeview_web_html::{HtmlForm, HtmlFormEvent};
 
     static SUBMITTED: Mutex<Vec<BTreeMap<String, String>>> = Mutex::new(Vec::new());
     SUBMITTED.lock().unwrap().clear();
@@ -425,7 +425,7 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     fn ReplayFormApp() -> Element {
         let ctrl = use_signal(|| {
             let mut c = FormController::new();
-            c.register_text_field("email", "ada@nve.dev");
+            c.register_text_field("email", "ada@nv.dev");
             c
         });
         rsx! {
@@ -457,7 +457,7 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, ReplayFormApp);
     let mut server = WebBackend::new();
     register_web_html_systems(server.table_registry_mut());
-    server.register_table_system(nve_text_input_web::TextInputWebSystem::new());
+    server.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
     surface.commit_to(FrameId(1), &mut server).unwrap();
 
     let form_id = surface
@@ -473,10 +473,10 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
         .find_by_test_id("replay-submit")
         .expect("replay-submit node");
 
-    // Root-cause invariant: `<Form>` MUST NOT attach `nve.text_input` or be treated as owning children.
+    // Root-cause invariant: `<Form>` MUST NOT attach `nv.text_input` or be treated as owning children.
     assert!(
         !surface.store().has::<TextInputTable>(form_id),
-        "<Form> must never attach nve.text_input"
+        "<Form> must never attach nv.text_input"
     );
     assert!(
         !server.table_registry().owns_children(surface.store(), form_id),
@@ -502,7 +502,7 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     // Hydrate with a pre-hydration Submit on `<form>` and verify all children adopt + Submit fires.
     let mut client = WebBackend::hydrate_from_ssr(&ssr);
     register_web_html_systems(client.table_registry_mut());
-    client.register_table_system(nve_text_input_web::TextInputWebSystem::new());
+    client.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
     client.queue_pre_hydration_events(vec![CapturedPreHydrationEvent::Submit {
         node_id: form_id,
         value: String::new(),
@@ -522,10 +522,10 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     assert!(client.native_dom_instance_id(submit_id).is_some());
     assert_eq!(report.replayed_events, 1);
 
-    let mut batch = nve_abi::EventBatchBuf::new();
+    let mut batch = nativeview_abi::EventBatchBuf::new();
     client.drain_events(&mut batch);
     surface.dispatch_events(batch.as_validated());
     let seen = SUBMITTED.lock().unwrap().clone();
     assert_eq!(seen.len(), 1, "replayed HtmlFormEvent::Submit must trigger Form on_submit once");
-    assert_eq!(seen[0].get("email").map(String::as_str), Some("ada@nve.dev"));
+    assert_eq!(seen[0].get("email").map(String::as_str), Some("ada@nv.dev"));
 }

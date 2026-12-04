@@ -1,7 +1,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 //! Thin `wasi:http/incoming-handler` edge/serverless adapter and compact `wasi:io/poll` reactor
-//! for sans-I/O `nve-server`.
+//! for sans-I/O `nativeview-server`.
 
 pub mod adapter;
 pub mod config;
@@ -38,12 +38,12 @@ pub use executor::{
 
 #[doc(hidden)]
 pub mod __private {
-    use nve_server::Server;
+    use nativeview_server::Server;
 
     #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
     pub use wasip2;
 
-    /// Helper trait letting `export_nve_wasip2_handler!` accept factory functions returning either
+    /// Helper trait letting `export_nv_wasip2_handler!` accept factory functions returning either
     /// `&'a Server<...>` (e.g. via `OnceLock`) or `Server<...>` by value.
     pub trait ServerRef<S, U, A, C> {
         fn as_server(&self) -> &Server<S, U, A, C>;
@@ -71,9 +71,9 @@ pub mod __private {
 /// On non-WASI targets this expands a compile-time signature check so native `cargo check` and
 /// `cargo clippy` validate the server factory and config without emitting WASI exports.
 #[macro_export]
-macro_rules! export_nve_wasip2_handler {
+macro_rules! export_nv_wasip2_handler {
     ($server_fn:path $(,)?) => {
-        $crate::export_nve_wasip2_handler!(
+        $crate::export_nv_wasip2_handler!(
             $server_fn,
             config = $crate::WasiHttpConfig::new()
         );
@@ -81,10 +81,10 @@ macro_rules! export_nve_wasip2_handler {
     ($server_fn:path, config = $config_expr:expr $(,)?) => {
         #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
         const _: () = {
-            struct __NveWasiP2Component;
+            struct __NvWasiP2Component;
 
             impl $crate::__private::wasip2::exports::http::incoming_handler::Guest
-                for __NveWasiP2Component
+                for __NvWasiP2Component
             {
                 fn handle(
                     request: $crate::__private::wasip2::http::types::IncomingRequest,
@@ -102,7 +102,7 @@ macro_rules! export_nve_wasip2_handler {
             }
 
             $crate::__private::wasip2::http::proxy::export!(
-                __NveWasiP2Component with_types_in $crate::__private::wasip2
+                __NvWasiP2Component with_types_in $crate::__private::wasip2
             );
         };
 

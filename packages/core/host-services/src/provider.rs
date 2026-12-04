@@ -5,7 +5,7 @@ use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_codec::{NveCodec, NveDecode};
+use nativeview_codec::{NvCodec, NvDecode};
 
 use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
@@ -22,7 +22,7 @@ pub fn next_host_request_id() -> u64 {
 
 /// Shared hardware/capability permission state used across Camera, Location, and Audio services.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum PermissionStatus {
     NotDetermined = 0,
     Denied = 1,
@@ -36,7 +36,7 @@ impl PermissionStatus {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ServiceError> {
-        Ok(<Self as NveDecode>::decode_exact(bytes)?)
+        Ok(<Self as NvDecode>::decode_exact(bytes)?)
     }
 }
 
@@ -59,7 +59,7 @@ pub struct HostPushEvent {
     pub payload: Vec<u8>,
 }
 
-/// Binary channel message delivered from the host onto an `NveChannelBus` topic.
+/// Binary channel message delivered from the host onto an `NvChannelBus` topic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostChannelEvent {
     pub channel_id: u32,
@@ -78,9 +78,9 @@ pub enum HostEvent {
 /// or [`crate::MemoryHostServices`].
 ///
 /// Standalone capability crates in `packages/modules/*` implement this trait for their own
-/// `service_id` so `nve-host-services` has zero dependency on any capability module.
+/// `service_id` so `nativeview-host-services` has zero dependency on any capability module.
 pub trait HostServiceHandler: Send + Sync {
-    /// Built-in or custom `NVE_IFACE_HOST = 5` service identifier owned by this handler.
+    /// Built-in or custom `NV_IFACE_HOST = 5` service identifier owned by this handler.
     fn service_id(&self) -> u32;
 
     /// Dispatches one binary `method_id` invocation across the cross-language C ABI boundary.
@@ -185,7 +185,7 @@ pub trait HostServiceProvider: Send + Sync {
     /// Zero-serialization in-process lookup returning the typed backend `Arc<dyn Any + Send + Sync>`
     /// (containing `Arc<dyn SomeBackend>`) registered under `service_id`.
     ///
-    /// Cross-language providers (`FfiHostServices`) return `None` to route over `NVE_IFACE_HOST = 5`.
+    /// Cross-language providers (`FfiHostServices`) return `None` to route over `NV_IFACE_HOST = 5`.
     fn typed_service(
         &self,
         _service_id: u32,
@@ -195,7 +195,7 @@ pub trait HostServiceProvider: Send + Sync {
         None
     }
 
-    /// Publishes a binary payload onto `channel_id` (optionally retained on `NveChannelBus`).
+    /// Publishes a binary payload onto `channel_id` (optionally retained on `NvChannelBus`).
     fn channel_publish(
         &self,
         channel_id: u32,

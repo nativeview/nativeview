@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::SurfaceToken;
-use nve_camera::{
+use nativeview_abi::SurfaceToken;
+use nativeview_camera::{
     box_camera_backend_host_ops, map_sensor_rect_to_view, map_view_point_to_sensor,
     negotiate_format, negotiate_format_with_sink, resolve_max_photo_dimensions,
     resolve_preview_transform, select_device, validate_and_clamp_manual_exposure,
@@ -21,11 +21,11 @@ use nve_camera::{
     CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode,
     CpuFrameDesc, DirectCameraClient, DiskSpacePolicy, FrameBackpressureGate, FrameColorRange,
     FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine,
-    LatestFrameSlot, MemoryCameraBackend, NormalizedRect, NveFramePlane, ThermalDegradationPolicy,
+    LatestFrameSlot, MemoryCameraBackend, NormalizedRect, NvFramePlane, ThermalDegradationPolicy,
 };
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_allocator_positive_control_and_thread_isolation() {
@@ -55,14 +55,14 @@ fn frame_lease_slot_and_backpressure_allocate_zero_bytes() {
             timestamp_ns: 1_000,
             frame_seq: 1,
             planes: [
-                NveFramePlane {
+                NvFramePlane {
                     offset: 0,
                     stride_bytes: 64 * 4,
                     pixel_stride: 4,
                     _pad: 0,
                 },
-                NveFramePlane::default(),
-                NveFramePlane::default(),
+                NvFramePlane::default(),
+                NvFramePlane::default(),
             ],
         },
         buf,

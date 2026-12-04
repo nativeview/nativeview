@@ -1,9 +1,9 @@
-//! Conversions and compile-time discriminant parity locks between `app_scene.nve.rs` wire types
-//! and `nve-interop` single-source types.
+//! Conversions and compile-time discriminant parity locks between `app_scene.nv.rs` wire types
+//! and `nativeview-interop` single-source types.
 
-use nve_abi::SurfaceId;
-use nve_host_services::ServiceError;
-use nve_interop::{
+use nativeview_abi::SurfaceId;
+use nativeview_host_services::ServiceError;
+use nativeview_interop::{
     compute_flyout_rect, AppPresence as InteropPresence, BarEdge, DismissPolicy as InteropDismiss,
     FlyoutAnchor, FlyoutChrome as InteropChrome, FlyoutEdge as InteropEdge,
     FlyoutSizing as InteropSizing, SceneState as InteropSceneState,
@@ -17,7 +17,7 @@ use crate::spec::{
     FlyoutSizing, SceneState, ScreenRect, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
 };
 
-// Compile-time discriminant parity locks between `nve-interop` and `app_scene.nve.rs`.
+// Compile-time discriminant parity locks between `nativeview-interop` and `app_scene.nv.rs`.
 const _: () = {
     assert!(AppPresence::Standard as u8 == InteropPresence::Standard as u8);
     assert!(AppPresence::Accessory as u8 == InteropPresence::Accessory as u8);

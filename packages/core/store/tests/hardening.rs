@@ -1,14 +1,14 @@
-//! Regression tests for `nve-store` soundness, invariants, generational safety, and resource lifecycle.
+//! Regression tests for `nativeview-store` soundness, invariants, generational safety, and resource lifecycle.
 
-use nve_abi::Key64;
-use nve_store::{
+use nativeview_abi::Key64;
+use nativeview_store::{
     read_bytes_words, validate_bytes_words, write_bytes_words, ChangeSet, FlatResource, Length,
-    NodeId, NodeStore, NveTable, Rgba, Str, StrArena, StrSpan,
+    NodeId, NodeStore, NvTable, Rgba, Str, StrArena, StrSpan,
 };
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "hardening.box", storage = "dense", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "hardening.box", storage = "dense", flags = "publish")]
 struct HardBox {
     #[effect(layout)]
     width: Length,
@@ -17,13 +17,13 @@ struct HardBox {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "hardening.note", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "hardening.note", storage = "sparse")]
 struct HardNote {
     #[effect(paint)]
     text: Str,
     #[effect(paint)]
-    payload: nve_store::Res<EphemeralBlob>,
+    payload: nativeview_store::Res<EphemeralBlob>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +40,7 @@ impl FlatResource for EphemeralBlob {
         let mut pos = 0;
         validate_bytes_words(words, &mut pos, 64 * 1024) && pos == words.len()
     }
-    fn view(words: nve_store::ValidatedWords<'_, Self>) -> &[u8] {
+    fn view(words: nativeview_store::ValidatedWords<'_, Self>) -> &[u8] {
         let mut pos = 0;
         read_bytes_words(words.as_slice(), &mut pos).unwrap_or(&[])
     }
@@ -60,7 +60,7 @@ impl FlatResource for DedupBlob {
         let mut pos = 0;
         validate_bytes_words(words, &mut pos, 64 * 1024) && pos == words.len()
     }
-    fn view(words: nve_store::ValidatedWords<'_, Self>) -> &[u8] {
+    fn view(words: nativeview_store::ValidatedWords<'_, Self>) -> &[u8] {
         let mut pos = 0;
         read_bytes_words(words.as_slice(), &mut pos).unwrap_or(&[])
     }
@@ -107,7 +107,7 @@ fn row_writer_put_rejects_str_word_corruption() {
     let n = tx.create();
     // `HardBox::LABEL` is a `Str` field; attempting a raw scalar `tx.set` on its word must panic.
     // SAFETY: Deliberately mismatched descriptor constructed to verify `RowWriter` panic guard.
-    let fake_scalar = unsafe { nve_store::Prop::<HardBox, u32>::new(HardBox::LABEL.word(), 0, 32) };
+    let fake_scalar = unsafe { nativeview_store::Prop::<HardBox, u32>::new(HardBox::LABEL.word(), 0, 32) };
     tx.set(n, fake_scalar, 0xDEAD_BEEF);
 }
 
@@ -118,7 +118,7 @@ fn row_writer_put_str_panics_on_non_str_word() {
     let mut tx = store.tx();
     let n = tx.create();
     // SAFETY: Deliberately mismatched descriptor constructed to verify `RowWriter::put_str` guard.
-    let fake_str = unsafe { nve_store::StrProp::<HardBox>::new(HardBox::WIDTH.word()) };
+    let fake_str = unsafe { nativeview_store::StrProp::<HardBox>::new(HardBox::WIDTH.word()) };
     tx.set_str(n, fake_str, "corrupt");
 }
 
@@ -130,7 +130,7 @@ fn row_writer_put_resource_panics_on_non_resource_word() {
     let n = tx.create();
     // SAFETY: Deliberately mismatched descriptor constructed to verify `RowWriter::put_resource` guard.
     let fake_res =
-        unsafe { nve_store::ResProp::<HardBox, EphemeralBlob>::new(HardBox::WIDTH.word()) };
+        unsafe { nativeview_store::ResProp::<HardBox, EphemeralBlob>::new(HardBox::WIDTH.word()) };
     tx.set_resource(n, fake_res, Some(EphemeralBlob(vec![1, 2])));
 }
 
@@ -168,7 +168,7 @@ fn sparse_column_remove_row_preserves_unmodified_tail_dirty_mask() {
 }
 
 fn build_single_op_frame(op: u8, table: u8, count: u16, body: &[u8]) -> Vec<u8> {
-    use nve_store::wire::{MAGIC, VERSION};
+    use nativeview_store::wire::{MAGIC, VERSION};
     assert!(body.len().is_multiple_of(4));
     let mut buf = Vec::new();
     buf.extend_from_slice(&MAGIC.to_le_bytes());
@@ -187,7 +187,7 @@ fn build_single_op_frame(op: u8, table: u8, count: u16, body: &[u8]) -> Vec<u8> 
 
 #[test]
 fn replica_unreferenced_define_resources_reclaimed_at_end_frame() {
-    use nve_store::wire::{Op, WireDecoder};
+    use nativeview_store::wire::{Op, WireDecoder};
 
     // Op::DefineResources: id=1, kind_lo, kind_hi, flags=0, child_count=0, byte_len=8, words=[4, 0x04030201]
     let mut body = Vec::new();
@@ -218,14 +218,14 @@ fn replica_unreferenced_define_resources_reclaimed_at_end_frame() {
 
 #[test]
 fn declare_tables_dynamic_does_not_pollute_global_registry() {
-    use nve_store::wire::{Op, WireDecoder};
+    use nativeview_store::wire::{Op, WireDecoder};
 
     let dyn_key = Key64(0xCAFE_BABE_1234_5678);
-    assert!(nve_store::slot_of(dyn_key).is_none());
+    assert!(nativeview_store::slot_of(dyn_key).is_none());
 
     // Op::DeclareTables: 1 entry with unknown key, 1 word, 0 str_words, 0 res_words
     let mut body = Vec::new();
-    nve_store::wire::DeclareTableWire {
+    nativeview_store::wire::DeclareTableWire {
         key: dyn_key,
         schema_hash: 0x11,
         wire_slot: 0,
@@ -251,7 +251,7 @@ fn declare_tables_dynamic_does_not_pollute_global_registry() {
         tx.commit_into(&mut changes);
     }
     assert!(
-        nve_store::slot_of(dyn_key).is_none(),
+        nativeview_store::slot_of(dyn_key).is_none(),
         "wire DeclareTables must remain session-scoped and never mutate global static registry"
     );
 }
@@ -412,13 +412,13 @@ fn dedup_resource_and_ephemeral_in_place_reuse() {
 
 #[test]
 fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
-    use nve_abi::table::MAX_TABLE_SLOTS;
-    use nve_store::wire::{Op, WireDecoder, WireError};
-    use nve_store::MAX_STATIC_TABLE_SLOTS;
+    use nativeview_abi::table::MAX_TABLE_SLOTS;
+    use nativeview_store::wire::{Op, WireDecoder, WireError};
+    use nativeview_store::MAX_STATIC_TABLE_SLOTS;
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "hardening.lazy_static_str", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "hardening.lazy_static_str", storage = "sparse")]
     struct LazyStaticStr {
         #[effect(paint)]
         label: Str,
@@ -433,7 +433,7 @@ fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
         let dyn_key = Key64(0x9900_0000_0000_0000u64 + idx as u64);
         let name = format!("dyn.cap.{idx:02}");
         let mut body = Vec::new();
-        nve_store::wire::DeclareTableWire {
+        nativeview_store::wire::DeclareTableWire {
             key: dyn_key,
             schema_hash: 0x100 + idx as u64,
             wire_slot: idx as u8,
@@ -466,7 +466,7 @@ fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
         assert_eq!(dec.apply(&mut tx, &frame), Err(WireError::TableRegistry));
     }
 
-    // Now lazily register a brand-new static NveTable with a Str field; its slot must be strictly
+    // Now lazily register a brand-new static NvTable with a Str field; its slot must be strictly
     // inside `0..MAX_STATIC_TABLE_SLOTS` and work cleanly on both stores with zero collision.
     let static_slot = LazyStaticStr::slot();
     assert!((static_slot.0 as usize) < MAX_STATIC_TABLE_SLOTS);
@@ -492,8 +492,8 @@ fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
 #[test]
 fn sparse_swap_remove_notifies_table_view_without_wire_retransmit() {
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "hardening.pub_sparse", storage = "sparse", flags = "publish")]
+    #[derive(NvTable)]
+    #[nv_table(name = "hardening.pub_sparse", storage = "sparse", flags = "publish")]
     struct PubSparse {
         #[effect(paint)]
         val: u32,
@@ -519,7 +519,7 @@ fn sparse_swap_remove_notifies_table_view_without_wire_retransmit() {
     assert_eq!(td.detached, vec![a]);
     assert!(
         td.nodes.is_empty(),
-        "NVE2 must not retransmit unmodified tail row: {:?}",
+        "NV02 must not retransmit unmodified tail row: {:?}",
         td.nodes
     );
 

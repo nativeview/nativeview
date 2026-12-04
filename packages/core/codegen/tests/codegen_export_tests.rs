@@ -1,7 +1,7 @@
 mod common;
 
 use common::specs::{assert_balanced_delimiters, counter_card_hybrid_spec};
-use nve_codegen::{
+use nativeview_codegen::{
     export_all_targets, export_compose, export_flutter, export_nitro_ui, export_rn, export_swiftui,
     export_target, export_web_component, parse_hybrid_rust_spec, ExportTarget,
 };
@@ -13,51 +13,51 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
 
     // 1. Flutter
     let fl = export_flutter(&file, view).expect("export_flutter");
-    assert_eq!(fl.dart_widget.relative_path, "nve_counter_card.generated.dart");
+    assert_eq!(fl.dart_widget.relative_path, "nv_counter_card.generated.dart");
     let dart_s = &fl.dart_widget.content;
     assert!(dart_s.contains("import 'dart:ffi' as ffi;"));
-    assert!(dart_s.contains("import 'package:nve_flutter/nve_flutter.dart';"));
+    assert!(dart_s.contains("import 'package:nativeview_flutter/nativeview_flutter.dart';"));
     assert!(dart_s.contains("enum CounterVariant {"));
     assert!(dart_s.contains("class CounterBadge {"));
-    assert!(dart_s.contains("class NveCounterCard extends StatefulWidget"));
-    assert!(dart_s.contains("static const String vtableSymbol = 'nve_get_interface_counter_card';"));
+    assert!(dart_s.contains("class NvCounterCard extends StatefulWidget"));
+    assert!(dart_s.contains("static const String vtableSymbol = 'nv_get_interface_counter_card';"));
     assert!(dart_s.contains("_canvas?.sendCommand('set_count'"));
-    assert_balanced_delimiters("nve_counter_card.generated.dart", dart_s);
+    assert_balanced_delimiters("nv_counter_card.generated.dart", dart_s);
 
-    // 2. SwiftUI (matches live NveSurfaceRepresentable: zero stale `backend:` arg)
+    // 2. SwiftUI (matches live NvSurfaceRepresentable: zero stale `backend:` arg)
     let sw = export_swiftui(&file, view).expect("export_swiftui");
-    assert_eq!(sw.swift_view.relative_path, "NveCounterCardView.generated.swift");
+    assert_eq!(sw.swift_view.relative_path, "NvCounterCardView.generated.swift");
     let swift = &sw.swift_view.content;
     assert!(swift.contains("import SwiftUI"));
-    assert!(swift.contains("import NveSwiftUI"));
+    assert!(swift.contains("import NativeViewSwiftUI"));
     assert!(swift.contains("public enum CounterVariant: UInt32"));
-    assert!(swift.contains("public struct CounterBadge: NveDirectEncodable, Sendable, Equatable"));
-    assert!(swift.contains("public struct NveCounterCardDirectProps: NveDirectEncodable, Equatable, Sendable"));
-    assert!(swift.contains("public struct NveCounterCardView: View"));
-    assert!(swift.contains("NveSurfaceRepresentable("));
+    assert!(swift.contains("public struct CounterBadge: NvDirectEncodable, Sendable, Equatable"));
+    assert!(swift.contains("public struct NvCounterCardDirectProps: NvDirectEncodable, Equatable, Sendable"));
+    assert!(swift.contains("public struct NvCounterCardView: View"));
+    assert!(swift.contains("NvSurfaceRepresentable("));
     assert!(!swift.contains("backend:"));
-    assert!(swift.contains("vtableSymbol: \"nve_get_interface_counter_card\""));
-    assert_balanced_delimiters("NveCounterCardView.generated.swift", swift);
+    assert!(swift.contains("vtableSymbol: \"nv_get_interface_counter_card\""));
+    assert_balanced_delimiters("NvCounterCardView.generated.swift", swift);
 
     // 3. Jetpack Compose
     let cmp = export_compose(&file, view).expect("export_compose");
-    assert_eq!(cmp.compose_kt.relative_path, "NveCounterCardComposable.generated.kt");
+    assert_eq!(cmp.compose_kt.relative_path, "NvCounterCardComposable.generated.kt");
     let compose = &cmp.compose_kt.content;
-    assert!(compose.contains("package dev.nve.components"));
+    assert!(compose.contains("package io.github.nativeview.components"));
     assert!(compose.contains("enum class CounterVariant(val rawValue: Int)"));
     assert!(compose.contains("data class CounterBadge("));
-    assert!(compose.contains("object NveCounterCardDirectPropsWriter"));
-    assert!(compose.contains("class NveCounterCardController"));
-    assert!(compose.contains("@Composable\nfun NveCounterCard("));
-    assert!(compose.contains("NveSurface("));
-    assert_balanced_delimiters("NveCounterCardComposable.generated.kt", compose);
+    assert!(compose.contains("object NvCounterCardDirectPropsWriter"));
+    assert!(compose.contains("class NvCounterCardController"));
+    assert!(compose.contains("@Composable\nfun NvCounterCard("));
+    assert!(compose.contains("NvSurface("));
+    assert_balanced_delimiters("NvCounterCardComposable.generated.kt", compose);
 
     // 4. Web Component (Light DOM, ZERO attachShadow, + React TSX!)
     let web = export_web_component(&file, view).expect("export_web_component");
-    assert_eq!(web.tag_name, "nve-counter-card");
-    assert_eq!(web.element_js.relative_path, "nve-counter-card.generated.js");
-    assert_eq!(web.types_dts.relative_path, "nve-counter-card.generated.d.ts");
-    assert_eq!(web.react_tsx.relative_path, "NveCounterCard.generated.tsx");
+    assert_eq!(web.tag_name, "nv-counter-card");
+    assert_eq!(web.element_js.relative_path, "nv-counter-card.generated.js");
+    assert_eq!(web.types_dts.relative_path, "nv-counter-card.generated.d.ts");
+    assert_eq!(web.react_tsx.relative_path, "NvCounterCard.generated.tsx");
     assert_eq!(web.files().len(), 3);
     assert!(
         !web.element_js.content.contains("attachShadow"),
@@ -69,42 +69,42 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(web.element_js.content.contains("'pair-url'"));
     assert!(web.types_dts.content.contains("export type CounterVariant = 0 | 1 | 2;"));
     assert!(web.types_dts.content.contains("export interface CounterBadge {"));
-    assert!(web.react_tsx.content.contains("React.forwardRef<NveCounterCardHandle, NveCounterCardReactProps>"));
-    assert!(web.react_tsx.content.contains("React.createElement('nve-counter-card'"));
-    assert_balanced_delimiters("nve-counter-card.generated.js", &web.element_js.content);
-    assert_balanced_delimiters("nve-counter-card.generated.d.ts", &web.types_dts.content);
-    assert_balanced_delimiters("NveCounterCard.generated.tsx", &web.react_tsx.content);
+    assert!(web.react_tsx.content.contains("React.forwardRef<NvCounterCardHandle, NvCounterCardReactProps>"));
+    assert!(web.react_tsx.content.contains("React.createElement('nv-counter-card'"));
+    assert_balanced_delimiters("nv-counter-card.generated.js", &web.element_js.content);
+    assert_balanced_delimiters("nv-counter-card.generated.d.ts", &web.types_dts.content);
+    assert_balanced_delimiters("NvCounterCard.generated.tsx", &web.react_tsx.content);
 
     // 5. Nitro UI (`margelo/nitro-ui` 0.3.0 bare module)
     let nitro = export_nitro_ui(&file, view).expect("export_nitro_ui");
     assert_eq!(nitro.files().len(), 5);
-    assert_eq!(nitro.nitro_spec_ts.relative_path, "src/specs/NativeNveCounterCard.nitro.ts");
-    assert_eq!(nitro.view_ts.relative_path, "src/NveCounterCard.ts");
-    assert_eq!(nitro.ios_hybrid_swift.relative_path, "ios/HybridNativeNveCounterCard.swift");
+    assert_eq!(nitro.nitro_spec_ts.relative_path, "src/specs/NativeNvCounterCard.nitro.ts");
+    assert_eq!(nitro.view_ts.relative_path, "src/NvCounterCard.ts");
+    assert_eq!(nitro.ios_hybrid_swift.relative_path, "ios/HybridNativeNvCounterCard.swift");
     assert_eq!(
         nitro.android_hybrid_kt.relative_path,
-        "android/src/main/java/com/margelo/nitro/dev/nve/components/HybridNativeNveCounterCard.kt"
+        "android/src/main/java/com/margelo/nitro/io/github/nativeview/components/HybridNativeNvCounterCard.kt"
     );
     assert_eq!(nitro.nitro_json.relative_path, "nitro.json");
 
     let nspec = &nitro.nitro_spec_ts.content;
     assert!(nspec.contains("import { Android, iOS } from 'nitro-core';"));
     assert!(nspec.contains("import type { View } from 'nitro-ui-renderer/hybrids';"));
-    assert!(nspec.contains("export * from '#nitro/NativeNveCounterCard';"));
+    assert!(nspec.contains("export * from '#nitro/NativeNvCounterCard';"));
     assert!(nspec.contains("export enum CounterVariant {"));
     assert!(nspec.contains("export interface CounterBadge {"));
-    assert!(nspec.contains("export declare class NativeNveCounterCard extends View"));
+    assert!(nspec.contains("export declare class NativeNvCounterCard extends View"));
     assert!(nspec.contains("pairUrl: string | undefined;"));
 
     let nview = &nitro.view_ts.content;
     assert!(nview.contains("import { registerView, viewPropsSetters, type SharedViewProps } from 'nitro-ui-renderer';"));
     assert!(nview.contains("declare module 'nitro-ui-renderer'"));
-    assert!(nview.contains("export const NveCounterCard = registerView('NveCounterCard', () => new NativeNveCounterCard()"));
+    assert!(nview.contains("export const NvCounterCard = registerView('NvCounterCard', () => new NativeNvCounterCard()"));
     assert!(!nview.contains("| undefined | undefined"), "optional props must not duplicate `| undefined`");
-    assert!(!nview.contains("export { NativeNveCounterCard }"), "index.ts re-exports Native* from .nitro.ts; avoid TS2308");
+    assert!(!nview.contains("export { NativeNvCounterCard }"), "index.ts re-exports Native* from .nitro.ts; avoid TS2308");
 
     let nswift = &nitro.ios_hybrid_swift.content;
-    assert!(nswift.contains("final class HybridNativeNveCounterCard: HybridNativeNveCounterCardSpec"));
+    assert!(nswift.contains("final class HybridNativeNvCounterCard: HybridNativeNvCounterCardSpec"));
     assert!(nswift.contains("typealias AllowedChildrenType = Never"));
     assert!(nswift.contains("let view: UIView"));
     assert!(nswift.contains("let layoutNode = LayoutNode()"));
@@ -113,28 +113,28 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
     assert!(nswift.contains("internal import NitroLayout"));
     assert!(nswift.contains("internal import NitroUIRenderer"));
-    assert!(nswift.contains("internal import NveAppleHost"));
+    assert!(nswift.contains("internal import NativeViewAppleHost"));
     assert!(nswift.contains("override init() throws"));
     assert!(nswift.contains("try super.init()"));
     assert!(nswift.contains("NLMarkDirty(self.layoutNode.ref)"));
     assert!(!nswift.contains("layoutNode.markDirty()"));
     assert!(nswift.contains("(any Callback<"));
     assert!(nswift.contains(".callAndForget("));
-    assert!(nswift.contains("attachNveInterface(nve_export_interface_nve_counter_card(), surfaceId: surface.nveSurfaceId)"));
-    assert!(nswift.contains("applyNvePropsBytes(Data(propsWriter.bytes))"));
-    assert!(nswift.contains("onNveEventBytes = { [weak self] eventName, payloadBytes in"));
-    assert!(nswift.contains("dispatchNveCustomEvent(\"set_count\", payloadBytes: Data(propsWriter.bytes))"));
-    assert!(nswift.contains("measureNveSurface(withMaxWidth: maxWidth, maxHeight: maxHeight)"));
-    assert!(nswift.contains("teardownNveSession()"));
-    assert!(!nswift.contains("NVE_WITH_RN_FABRIC"));
+    assert!(nswift.contains("attachNvInterface(nv_export_interface_nv_counter_card(), surfaceId: surface.nvSurfaceId)"));
+    assert!(nswift.contains("applyNvPropsBytes(Data(propsWriter.bytes))"));
+    assert!(nswift.contains("onNvEventBytes = { [weak self] eventName, payloadBytes in"));
+    assert!(nswift.contains("dispatchNvCustomEvent(\"set_count\", payloadBytes: Data(propsWriter.bytes))"));
+    assert!(nswift.contains("measureNvSurface(withMaxWidth: maxWidth, maxHeight: maxHeight)"));
+    assert!(nswift.contains("teardownNvSession()"));
+    assert!(!nswift.contains("NV_WITH_RN_FABRIC"));
 
     let nkt = &nitro.android_hybrid_kt.content;
-    assert!(nkt.contains("package com.margelo.nitro.dev.nve.components"));
+    assert!(nkt.contains("package com.margelo.nitro.io.github.nativeview.components"));
     assert!(nkt.contains("import com.margelo.nitro.renderer.AndroidHost"));
     assert!(!nkt.contains("import com.margelo.nitro.ui."));
     assert!(nkt.contains("import com.margelo.nitro.core.Callback"));
     assert!(nkt.contains("import com.margelo.nitro.core.callAndForget"));
-    assert!(nkt.contains("class HybridNativeNveCounterCard private constructor("));
+    assert!(nkt.contains("class HybridNativeNvCounterCard private constructor("));
     assert!(nkt.contains("override val nativeState: ViewState"));
     assert!(nkt.contains("ViewOperations by nativeState"));
     assert!(nkt.contains("nativeState.bind(this)"));
@@ -142,7 +142,7 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nkt.contains("CounterVariant.SOLID"));
     assert!(nkt.contains("Callback<(payload: "));
     assert!(nkt.contains(".callAndForget("));
-    assert!(nkt.contains("NveAndroidViewSurface(AndroidHost.context)"));
+    assert!(nkt.contains("NvAndroidViewSurface(AndroidHost.context)"));
     assert!(nkt.contains("surfaceView.attachAppSymbol(_libPath, VTABLE_SYMBOL, false)"));
     assert!(nkt.contains("surfaceView.dispatchCustomEvent(\"set_count\""));
     assert!(nkt.contains("surfaceView.setPropsBytes("));
@@ -153,8 +153,8 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     let njson = &nitro.nitro_json.content;
     assert!(njson.contains("\"environment\": \"bare\""));
     assert!(njson.contains("\"cxxNamespace\""));
-    assert!(njson.contains("\"moduleName\": \"NveComponents\""));
-    assert!(njson.contains("\"cxxLibName\": \"NveComponents\""));
+    assert!(njson.contains("\"moduleName\": \"NvComponents\""));
+    assert!(njson.contains("\"cxxLibName\": \"NvComponents\""));
     assert!(!njson.contains("\"autolinking\""), "Nitrogen v1 rejects legacy nitro.json autolinking key");
     for f in nitro.files() {
         assert_balanced_delimiters(&f.relative_path, &f.content);
@@ -184,15 +184,15 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
 fn multi_view_spec_generates_collision_free_symbols_and_merges_nitro_json() {
     let multi = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "com.acme.widgets")]
+#[nativeview_hybrid_spec(namespace = "com.acme.widgets")]
 pub mod widgets {
-    #[nve_hybrid_view(name = "SparkChart")]
+    #[nv_hybrid_view(name = "SparkChart")]
     pub trait SparkChartSpec {
         #[prop]
         fn points(&self) -> Vec<f64>;
     }
 
-    #[nve_hybrid_view(name = "MetricTile")]
+    #[nv_hybrid_view(name = "MetricTile")]
     pub trait MetricTileSpec {
         #[prop(default = "")]
         fn label(&self) -> String;
@@ -202,8 +202,8 @@ pub mod widgets {
     )
     .expect("parse multi-view spec");
 
-    assert_eq!(multi.views[0].vtable_symbol(&multi), "nve_get_interface_spark_chart");
-    assert_eq!(multi.views[1].vtable_symbol(&multi), "nve_get_interface_metric_tile");
+    assert_eq!(multi.views[0].vtable_symbol(&multi), "nv_get_interface_spark_chart");
+    assert_eq!(multi.views[1].vtable_symbol(&multi), "nv_get_interface_metric_tile");
 
     let nitro_bundle = export_target(&multi, ExportTarget::NitroUi).expect("multi nitro export");
     let json_files: Vec<_> = nitro_bundle
@@ -213,8 +213,8 @@ pub mod widgets {
         .collect();
     assert_eq!(json_files.len(), 1, "multi-view nitro export emits one merged nitro.json");
     assert!(json_files[0].content.contains("\"environment\": \"bare\""));
-    assert!(json_files[0].content.contains("\"moduleName\": \"NveWidgets\""));
-    assert!(json_files[0].content.contains("\"cxxLibName\": \"NveWidgets\""));
+    assert!(json_files[0].content.contains("\"moduleName\": \"NvWidgets\""));
+    assert!(json_files[0].content.contains("\"cxxLibName\": \"NvWidgets\""));
     assert!(json_files[0].content.contains("\"namespace\": [\"com\", \"acme\", \"widgets\"]"));
     assert!(!json_files[0].content.contains("\"autolinking\""));
 
@@ -242,9 +242,9 @@ pub mod widgets {
     // Spec with zero views is refused cleanly
     let module_only = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod mods {
-    #[nve_hybrid_module(name = "OnlyMod")]
+    #[nv_hybrid_module(name = "OnlyMod")]
     pub trait OnlyModSpec {
         fn ping(&self) -> bool;
     }
@@ -254,12 +254,12 @@ pub mod mods {
     .expect("parse module-only spec");
     assert!(export_target(&module_only, ExportTarget::ReactNative).is_err());
 
-    // Non-conforming symbols (outside `nve_get_interface` / `nve_get_interface_*`) are refused
+    // Non-conforming symbols (outside `nv_get_interface` / `nv_get_interface_*`) are refused
     assert!(parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod bad_sym {
-    #[nve_hybrid_view(name = "ViewA", symbol = "custom_vtable")]
+    #[nv_hybrid_view(name = "ViewA", symbol = "custom_vtable")]
     pub trait ViewASpec {}
 }
 "#,
@@ -269,47 +269,47 @@ pub mod bad_sym {
     // Duplicate explicit symbols across views are refused by validation
     let dup_sym = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod dup {
-    #[nve_hybrid_view(name = "ViewA", symbol = "nve_get_interface_same")]
+    #[nv_hybrid_view(name = "ViewA", symbol = "nv_get_interface_same")]
     pub trait ViewASpec {}
-    #[nve_hybrid_view(name = "ViewB", symbol = "nve_get_interface_same")]
+    #[nv_hybrid_view(name = "ViewB", symbol = "nv_get_interface_same")]
     pub trait ViewBSpec {}
 }
 "#,
     );
     assert!(dup_sym.is_err());
 
-    // Single view without explicit symbol defaults to `nve_get_interface`
+    // Single view without explicit symbol defaults to `nv_get_interface`
     let single = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod single {
-    #[nve_hybrid_view(name = "EmptyCanvas")]
+    #[nv_hybrid_view(name = "EmptyCanvas")]
     pub trait EmptyCanvasSpec {}
 }
 "#,
     )
     .expect("parse single view");
-    assert_eq!(single.views[0].vtable_symbol(&single), "nve_get_interface");
+    assert_eq!(single.views[0].vtable_symbol(&single), "nv_get_interface");
     let rn_empty = export_rn(&single, &single.views[0]).expect("rn empty");
     assert!(
         rn_empty
             .ios_component_view_mm
             .content
-            .contains("dlopen(\"@rpath/NveEmptyCanvasCore.framework/NveEmptyCanvasCore\", RTLD_NOW | RTLD_LOCAL)")
+            .contains("dlopen(\"@rpath/NvEmptyCanvasCore.framework/NvEmptyCanvasCore\", RTLD_NOW | RTLD_LOCAL)")
     );
     assert!(
         rn_empty
             .ios_component_view_mm
             .content
-            .contains("dlsym(handle, \"nve_get_interface\")")
+            .contains("dlsym(handle, \"nv_get_interface\")")
     );
     assert!(
         rn_empty
             .ios_component_view_mm
             .content
-            .contains("return nveResolveEmptyCanvasInterface();")
+            .contains("return nvResolveEmptyCanvasInterface();")
     );
 }
 
@@ -317,9 +317,9 @@ pub mod single {
 fn android_package_preserves_underscores_and_escapes_kotlin_keywords() {
     let spec = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "dev.in.embed_card")]
+#[nativeview_hybrid_spec(namespace = "dev.in.embed_card")]
 pub mod embed_card_spec {
-    #[nve_hybrid_view(name = "EmbedCard")]
+    #[nv_hybrid_view(name = "EmbedCard")]
     pub trait EmbedCardSpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;
@@ -383,17 +383,17 @@ pub mod embed_card_spec {
 fn nitro_ui_escapes_keyword_event_params_and_struct_fields_without_double_prefix() {
     let spec = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "dev.nve.widgets")]
-pub mod nve_widgets {
-    #[nve_hybrid_struct]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.widgets")]
+pub mod nativeview_widgets {
+    #[nv_hybrid_struct]
     pub struct KeywordPayload {
         pub var: i32,
         pub default: String,
         pub class: bool,
     }
 
-    #[nve_hybrid_view(name = "NveDemoCard")]
-    pub trait NveDemoCardSpec {
+    #[nv_hybrid_view(name = "NvDemoCard")]
+    pub trait NvDemoCardSpec {
         #[prop(default = 0)]
         fn count(&self) -> i32;
 
@@ -427,8 +427,8 @@ pub mod nve_widgets {
 
     let json = &nitro.nitro_json.content;
     assert!(
-        json.contains("\"moduleName\": \"NveWidgets\""),
-        "must not double-prefix NveNveWidgets:\n{json}"
+        json.contains("\"moduleName\": \"NvWidgets\""),
+        "must not double-prefix NvNvWidgets:\n{json}"
     );
-    assert!(!json.contains("NveNve"));
+    assert!(!json.contains("NvNv"));
 }

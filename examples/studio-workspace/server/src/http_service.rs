@@ -11,20 +11,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use hyper::service::Service;
-use nve_backend_web::WebBackend;
-use nve_http_hyper::HttpBody;
-use nve_rpc::{CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, procedures};
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
-use nve_sync::RoomId;
-use nve_sync_server::{
+use nativeview_backend_web::WebBackend;
+use nativeview_http_hyper::HttpBody;
+use nativeview_rpc::{CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, procedures};
+use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_sync::RoomId;
+use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
     UiHostAppFactory, UiHostPool,
 };
-use nve_wire::{
-    NveDevCertificate, WsUpgradeDecision, WsUpgradePolicy, ensure_crypto_provider, ws_http,
+use nativeview_wire::{
+    NvDevCertificate, WsUpgradeDecision, WsUpgradePolicy, ensure_crypto_provider, ws_http,
 };
 
-use nve_studio_workspace::{
+use nativeview_studio_workspace::{
     LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY,
     WORKSPACE_TITLE_KEY, register_web_systems,
 };
@@ -32,7 +32,7 @@ use nve_studio_workspace::{
 use crate::static_files;
 
 // ============================================================================
-// FormRoute RPC Procedures (0-JS `<form method="POST" target="nve-sink">`)
+// FormRoute RPC Procedures (0-JS `<form method="POST" target="nv-sink">`)
 // ============================================================================
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
@@ -193,7 +193,7 @@ fn make_studio_web_backend() -> WebBackend {
 }
 
 pub(crate) fn build_https_h2_tls_config(
-    cert: &NveDevCertificate,
+    cert: &NvDevCertificate,
 ) -> Result<Arc<rustls::ServerConfig>, String> {
     let provider = ensure_crypto_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)

@@ -2,15 +2,15 @@
 //! publication: no box, so no rect, transform, scroll port, clip, or box paint, while events on
 //! its descendants' boxes still bubble to it.
 
-use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::{RowPatch, StylePatchExt};
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_tables::tables::{
     Display, FlexDirection, Interaction, Layout, Overflow, Position, StateRules, Transform,
     Visibility, Visual, core_realization_order,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
 use crate::HeadlessBackend;
 
@@ -127,8 +127,8 @@ fn contents_nodes_have_no_box_paint_or_clip() {
     let f = fixture();
     // `display: contents` boxes paint nothing and never clip, so hosts realize no view for them.
     for id in [f.wrapper, f.row] {
-        assert!(nve_tables::tables::box_visual(&f.store, id).is_none(), "{id:?} paints a box");
-        assert!(!nve_tables::tables::node_clips_overflow(&f.store, id), "{id:?} clips");
+        assert!(nativeview_tables::tables::box_visual(&f.store, id).is_none(), "{id:?} paints a box");
+        assert!(!nativeview_tables::tables::node_clips_overflow(&f.store, id), "{id:?} clips");
     }
     let wrapper = f.backend.layout_of(f.wrapper).expect("wrapper laid out");
     assert_eq!((wrapper.x, wrapper.y, wrapper.width, wrapper.height), (20.0, 10.0, 0.0, 0.0));
@@ -300,7 +300,7 @@ impl OverlayFixture {
     }
 
     /// `(hit_test, hit_test_interaction)` at `(x, y)`, asserted equal (both targets subscribe).
-    fn hit(&self, x: f32, y: f32) -> Option<nve_abi::NodeId> {
+    fn hit(&self, x: f32, y: f32) -> Option<nativeview_abi::NodeId> {
         let hit = self.backend.hit_test(&self.store, x, y);
         let interaction = self.backend.hit_test_interaction(&self.store, x, y);
         assert_eq!(
@@ -479,27 +479,27 @@ fn long_mixed_z_sibling_lists_hit_the_topmost_box_through_nested_scratch() {
 /// the hit walk's stack.
 struct UniformRects;
 
-impl nve_layout::StoreLayoutEngine for UniformRects {
+impl nativeview_layout::StoreLayoutEngine for UniformRects {
     fn name(&self) -> &'static str {
         "uniform-rects"
     }
     fn sync_changes(&mut self, _: &NodeStore, _: &ChangeSet) {}
-    fn top_layer(&self) -> &nve_layout::TopLayerIndex {
-        static NO_TOP_LAYER: nve_layout::TopLayerIndex = nve_layout::TopLayerIndex::new();
+    fn top_layer(&self) -> &nativeview_layout::TopLayerIndex {
+        static NO_TOP_LAYER: nativeview_layout::TopLayerIndex = nativeview_layout::TopLayerIndex::new();
         &NO_TOP_LAYER
     }
     fn compute_layout(&mut self, _: &NodeStore, _: NodeId, _: Viewport) -> bool {
         true
     }
-    fn layout_of(&self, _: NodeId) -> Option<nve_engine::LayoutRect> {
-        Some(nve_engine::LayoutRect {
+    fn layout_of(&self, _: NodeId) -> Option<nativeview_engine::LayoutRect> {
+        Some(nativeview_engine::LayoutRect {
             x: 0.0,
             y: 0.0,
             width: 10.0,
             height: 10.0,
         })
     }
-    fn set_text_measurer(&mut self, _: std::sync::Arc<dyn nve_layout::TextMeasurer>) {}
+    fn set_text_measurer(&mut self, _: std::sync::Arc<dyn nativeview_layout::TextMeasurer>) {}
     fn reset(&mut self) {}
 }
 

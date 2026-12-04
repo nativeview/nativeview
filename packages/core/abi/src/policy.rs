@@ -1,10 +1,10 @@
-//! Cross-host policy constants declared once in Rust ([`nve_policy!`](crate::nve_policy)).
+//! Cross-host policy constants declared once in Rust ([`nv_policy!`](crate::nv_policy)).
 //!
 //! A policy is a family of integer constants (scalars and ascending tables) that several hosts
-//! must apply identically: image decode buckets, deep-link queue caps, … `nve_policy!` declares
-//! the Rust `const`s themselves plus one [`Policy`] descriptor `const` listing them. `nve codegen
+//! must apply identically: image decode buckets, deep-link queue caps, … `nv_policy!` declares
+//! the Rust `const`s themselves plus one [`Policy`] descriptor `const` listing them. `nv codegen
 //! abi` renders every registered descriptor for each host language its [`PolicyConsumer`]s use,
-//! and `nve-arch-invariants` derives its hand-copy detector manifest from the same descriptors
+//! and `nativeview-arch-invariants` derives its hand-copy detector manifest from the same descriptors
 //! and checks that every consumer reads every generated symbol (`[INV:host-policy-single-source]`).
 //!
 //! Zero runtime cost: descriptors are `const` items, materialised only where tools read them.
@@ -77,7 +77,7 @@ pub struct PolicyConstant {
 /// One policy family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
-    /// `kebab-case` family name (`image-cache`); generated containers are `Nve<Pascal>Policy`.
+    /// `kebab-case` family name (`image-cache`); generated containers are `Nv<Pascal>Policy`.
     pub family: &'static str,
     pub doc: &'static str,
     pub home: PolicyHome,
@@ -89,19 +89,19 @@ pub struct Policy {
 /// Declares a policy family: its Rust `const`s (as written) plus a [`Policy`] descriptor `const`.
 ///
 /// ```
-/// nve_abi::nve_policy! {
+/// nativeview_abi::nv_policy! {
 ///     /// Example policy.
-///     pub policy EXAMPLE_POLICY = "example" in nve_abi::policy::PolicyHome::Core, consumers [];
+///     pub policy EXAMPLE_POLICY = "example" in nativeview_abi::policy::PolicyHome::Core, consumers [];
 ///     /// A cap.
 ///     pub const MAX_ITEMS: usize = 16;
 ///     /// Ascending sizes.
 ///     pub const SIZES: [u16; 3] = [8, 16, 32];
 /// }
 /// assert_eq!(MAX_ITEMS, 16);
-/// assert_eq!(EXAMPLE_POLICY.constants[1].value, nve_abi::policy::PolicyValue::Table { elem: "u16", values: &[8, 16, 32] });
+/// assert_eq!(EXAMPLE_POLICY.constants[1].value, nativeview_abi::policy::PolicyValue::Table { elem: "u16", values: &[8, 16, 32] });
 /// ```
 #[macro_export]
-macro_rules! nve_policy {
+macro_rules! nv_policy {
     (
         $(#[doc = $pdoc:literal])*
         $pvis:vis policy $policy:ident = $family:literal in $home:expr, consumers [$($consumer:expr),* $(,)?];
@@ -125,7 +125,7 @@ macro_rules! nve_policy {
                 $crate::policy::PolicyConstant {
                     name: stringify!($name),
                     doc: concat!($($doc, "\n"),*),
-                    value: $crate::nve_policy!(@value $name $ty),
+                    value: $crate::nv_policy!(@value $name $ty),
                 }
             ),+],
         };

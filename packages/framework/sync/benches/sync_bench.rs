@@ -6,8 +6,8 @@ mod native_bench {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_sync::{
-        encode_presence_frame_into, encode_single_presence_into, NveCrdtDelta, PeerId, PeerRole,
+    use nativeview_sync::{
+        encode_presence_frame_into, encode_single_presence_into, NvCrdtDelta, PeerId, PeerRole,
         PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader, PresenceFrameView, PresenceOp,
         PresenceTable, PresenceTickScratch, Room, RoomConfig, RoomId, SessionId, StateKey,
         SyncBody, SyncDoc, SyncFrame, VersionVector, MAX_PRESENCE_FRAME_BYTES,
@@ -294,7 +294,7 @@ mod native_bench {
                 let rec = sender_doc
                     .set_lww(black_box(k_lww), &black_box(fan_step), now)
                     .expect("local lww");
-                let delta = NveCrdtDelta::new(
+                let delta = NvCrdtDelta::new(
                     PeerId::new(1),
                     sender_doc.version_vector().clone(),
                     vec![rec],

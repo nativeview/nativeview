@@ -1,26 +1,26 @@
-//! End-to-end parity tests for `nve-accessibility-windows` `WinA11yBridge` and C ABI entry points.
+//! End-to-end parity tests for `nativeview-accessibility-windows` `WinA11yBridge` and C ABI entry points.
 
 use core::ffi::{c_char, c_int, c_void};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use accesskit::{Action, ActionData, ActionRequest, Live, Orientation, Role, TreeId};
-use nve_abi::table::NveTableView;
-use nve_abi::{NveLayoutRect, NveSceneView, NveScrollOffset};
-use nve_accessibility_windows::ffi::{
-    nve_a11y_win_activate, nve_a11y_win_create, nve_a11y_win_destroy,
-    nve_a11y_win_handle_wm_getobject, nve_a11y_win_is_active, nve_a11y_win_set_window_focus,
-    nve_a11y_win_sync_scene, nve_a11y_win_wants_wm_getobject,
+use nativeview_abi::table::NvTableView;
+use nativeview_abi::{NvLayoutRect, NvSceneView, NvScrollOffset};
+use nativeview_accessibility_windows::ffi::{
+    nv_a11y_win_activate, nv_a11y_win_create, nv_a11y_win_destroy,
+    nv_a11y_win_handle_wm_getobject, nv_a11y_win_is_active, nv_a11y_win_set_window_focus,
+    nv_a11y_win_sync_scene, nv_a11y_win_wants_wm_getobject,
 };
-use nve_accessibility_windows::{
-    NveA11yWinAction, NveA11yWinActionKind, ResourceReader, WinA11yBridge,
+use nativeview_accessibility_windows::{
+    NvA11yWinAction, NvA11yWinActionKind, ResourceReader, WinA11yBridge,
 };
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId};
+use nativeview_tables::tables::{
     core_realization_order, Accessibility, AriaLive, AriaOrientation, AriaRelations, AriaRole,
     DebugId, Interaction, Scroll, ScrollAxes, TextContent,
 };
-use nve_text_input::TextInput;
+use nativeview_text_input::TextInput;
 
 struct MapResources(HashMap<u32, (u64, Vec<u8>)>);
 
@@ -50,10 +50,10 @@ impl ResourceReader for MapResources {
 }
 
 struct PublishedScene {
-    tables: Vec<NveTableView>,
+    tables: Vec<NvTableView>,
     _dirty_buf: Vec<NodeId>,
-    rects: Vec<NveLayoutRect>,
-    scrolls: Vec<NveScrollOffset>,
+    rects: Vec<NvLayoutRect>,
+    scrolls: Vec<NvScrollOffset>,
     dirty_indices: Vec<u32>,
     removed_ids: Vec<u32>,
     moved_indices: Vec<u32>,
@@ -68,14 +68,14 @@ impl PublishedScene {
         changes: &ChangeSet,
         frame_id: u64,
         scene_epoch: u32,
-        scrolls: Vec<NveScrollOffset>,
+        scrolls: Vec<NvScrollOffset>,
     ) -> Self {
         let mut tables = Vec::new();
         let mut dirty_buf = Vec::new();
         store.publish_table_views(changes, &mut tables, &mut dirty_buf);
         let cap = store.node_rows().len();
         let rects = (0..cap)
-            .map(|i| NveLayoutRect {
+            .map(|i| NvLayoutRect {
                 x: 0.0,
                 y: (i as f32) * 32.0,
                 width: 320.0,
@@ -106,9 +106,9 @@ impl PublishedScene {
         }
     }
 
-    fn view(&self, store: &NodeStore) -> NveSceneView {
+    fn view(&self, store: &NodeStore) -> NvSceneView {
         let rows = store.node_rows();
-        NveSceneView {
+        NvSceneView {
             frame_id: self.frame_id,
             scene_epoch: self.scene_epoch,
             node_capacity: rows.len() as u32,
@@ -130,7 +130,7 @@ impl PublishedScene {
             dirty_resources: self.dirty_resources.as_ptr(),
             tables: self.tables.as_ptr(),
             scroll_offsets: self.scrolls.as_ptr(),
-            ..NveSceneView::default()
+            ..NvSceneView::default()
         }
     }
 }
@@ -187,7 +187,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
         &changes,
         1,
         1,
-        vec![NveScrollOffset {
+        vec![NvScrollOffset {
             node_id: scroller.raw(),
             x: 0.0,
             y: 12.0,
@@ -243,7 +243,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
         &changes,
         2,
         1,
-        vec![NveScrollOffset {
+        vec![NvScrollOffset {
             node_id: scroller.raw(),
             x: 0.0,
             y: 48.0,
@@ -288,9 +288,9 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
 
 #[test]
 fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
-    assert_eq!(nve_a11y_win_wants_wm_getobject(-25), 1);
-    assert_eq!(nve_a11y_win_wants_wm_getobject(-4), 1);
-    assert_eq!(nve_a11y_win_wants_wm_getobject(-1), 0); // OBJID_SYSMENU
+    assert_eq!(nv_a11y_win_wants_wm_getobject(-25), 1);
+    assert_eq!(nv_a11y_win_wants_wm_getobject(-4), 1);
+    assert_eq!(nv_a11y_win_wants_wm_getobject(-1), 0); // OBJID_SYSMENU
 
     struct CallbackState {
         calls: AtomicUsize,
@@ -298,7 +298,7 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
         last_kind: AtomicUsize,
         last_text_len: AtomicUsize,
     }
-    unsafe extern "C" fn on_action(ctx: *mut c_void, act: *const NveA11yWinAction) {
+    unsafe extern "C" fn on_action(ctx: *mut c_void, act: *const NvA11yWinAction) {
         if ctx.is_null() || act.is_null() {
             return;
         }
@@ -321,7 +321,7 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
 
     // SAFETY: portable test handle creation with valid `state` pointer.
     let handle = unsafe {
-        nve_a11y_win_create(
+        nv_a11y_win_create(
             core::ptr::null_mut(),
             1,
             Some(on_action),
@@ -330,7 +330,7 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
     };
     assert!(!handle.is_null());
     // SAFETY: `handle` is live.
-    assert_eq!(unsafe { nve_a11y_win_is_active(handle) }, 0);
+    assert_eq!(unsafe { nv_a11y_win_is_active(handle) }, 0);
 
     let mut store = NodeStore::new();
     store.set_realization_order(core_realization_order());
@@ -349,7 +349,7 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
 
     // SAFETY: `handle` and `view1` are live; inactive handle skips work and returns 0.
     let skipped = unsafe {
-        nve_a11y_win_sync_scene(
+        nv_a11y_win_sync_scene(
             handle,
             &view1,
             None,
@@ -365,9 +365,9 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
     let mut lres: isize = 0;
     // SAFETY: `handle` and `view1` are live.
     unsafe {
-        nve_a11y_win_activate(handle);
-        assert_eq!(nve_a11y_win_is_active(handle), 1);
-        let synced = nve_a11y_win_sync_scene(
+        nv_a11y_win_activate(handle);
+        assert_eq!(nv_a11y_win_is_active(handle), 1);
+        let synced = nv_a11y_win_sync_scene(
             handle,
             &view1,
             None,
@@ -377,16 +377,16 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
             title.as_ptr().cast::<c_char>(),
         );
         assert_eq!(synced, 1);
-        assert_eq!(nve_a11y_win_handle_wm_getobject(handle, 0, -25, &mut lres), 1);
-        assert_eq!(nve_a11y_win_handle_wm_getobject(handle, 0, -1, &mut lres), 0);
-        nve_a11y_win_set_window_focus(handle, 0);
-        nve_a11y_win_set_window_focus(handle, 1);
+        assert_eq!(nv_a11y_win_handle_wm_getobject(handle, 0, -25, &mut lres), 1);
+        assert_eq!(nv_a11y_win_handle_wm_getobject(handle, 0, -1, &mut lres), 0);
+        nv_a11y_win_set_window_focus(handle, 0);
+        nv_a11y_win_set_window_focus(handle, 1);
     }
 
     // Dispatch a SetValue action through the handle's ActionBridge.
     // SAFETY: `handle` is live.
     let h_ref = unsafe { &*handle };
-    let ak_id = nve_accessibility::encode_store_node_id(h_ref.current_epoch(), input);
+    let ak_id = nativeview_accessibility::encode_store_node_id(h_ref.current_epoch(), input);
     h_ref.dispatch_test_action(&ActionRequest {
         action: Action::SetValue,
         target_tree: TreeId::ROOT,
@@ -397,12 +397,12 @@ fn c_abi_lifecycle_wm_getobject_and_action_dispatch() {
     assert_eq!(state.last_node.load(Ordering::SeqCst), input.raw() as usize);
     assert_eq!(
         state.last_kind.load(Ordering::SeqCst),
-        NveA11yWinActionKind::SetValue as usize
+        NvA11yWinActionKind::SetValue as usize
     );
     assert_eq!(state.last_text_len.load(Ordering::SeqCst), 5);
 
-    // SAFETY: `handle` was created by `nve_a11y_win_create` and is destroyed once.
-    unsafe { nve_a11y_win_destroy(handle) };
+    // SAFETY: `handle` was created by `nv_a11y_win_create` and is destroyed once.
+    unsafe { nv_a11y_win_destroy(handle) };
     let _ = (0 as c_int, lres);
 }
 
@@ -447,7 +447,7 @@ fn moved_container_updates_descendant_bounds_and_skipped_frame_rebuilds() {
     assert!(upd1.is_some());
 
     // Frame 2: only `container` is in `moved_indices`, while BOTH `container` and `child` shift
-    // down by +120px in `rects` (matching `nve-runtime`'s parent-relative `moved_indices` contract).
+    // down by +120px in `rects` (matching `nativeview-runtime`'s parent-relative `moved_indices` contract).
     let empty_changes = ChangeSet::default();
     let mut pub2 = PublishedScene::build(&store, &empty_changes, 2, 1, vec![]);
     pub2.rects[container.index()].y += 120.0;

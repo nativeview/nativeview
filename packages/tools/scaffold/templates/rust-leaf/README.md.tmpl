@@ -1,19 +1,19 @@
-# `nve-{{cap}}-{{leaf}}`
+# `nativeview-{{cap}}-{{leaf}}`
 
-{{Leaf}} leaf of `nve-{{cap}}` ({{summary}}).
+{{Leaf}} leaf of `nativeview-{{cap}}` ({{summary}}).
 
 ## Key Public API
 
-- `{{pascal}}{{Leaf}}System`: the `{{system}}` of the `nve.{{snake}}` table.
+- `{{pascal}}{{Leaf}}System`: the `{{system}}` of the `nv.{{snake}}` table.
 - `register(&mut {{registry}})`: installs it on a renderer's table registry.
 
 ## Dependency Invariants
 
-- Depends only on `nve-{{backend}}`, `nve-{{cap}}` and `nve-store`.
+- Depends only on `nativeview-{{backend}}`, `nativeview-{{cap}}` and `nativeview-store`.
 - Never depended on by `packages/core/*` or `packages/backends/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-{{cap}}-{{leaf}}
+cargo test -p nativeview-{{cap}}-{{leaf}}
 ```

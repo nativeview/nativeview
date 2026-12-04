@@ -5,7 +5,7 @@
 //! One neutral hue plus per-[`Accent`] hue/chroma feed the same per-mode profile, so every
 //! preset (Light / Dark / High-Contrast × brand) derives from one base scale.
 
-use nve_abi::{ColorRgba, ColorScheme, ContrastLevel};
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 
 use super::lch::{best_foreground, Oklch, MAX_CHROMA};
 

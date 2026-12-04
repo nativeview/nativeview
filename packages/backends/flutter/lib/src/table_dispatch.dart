@@ -1,5 +1,5 @@
 /// Generic 128-slot dense dispatch table + 4×32-bit web-safe bitmask for module table painters
-/// (`NveTablePainter` / `NveTableLayerPainter`), resolved once per `(sceneEpoch, tableLayoutHash)`.
+/// (`NvTablePainter` / `NvTableLayerPainter`), resolved once per `(sceneEpoch, tableLayoutHash)`.
 ///
 /// Hot-path guarantees per node (zero per-node closures or allocations):
 /// - Plain node (no matching plugin table): 4 bitwise ANDs + 1 branch, zero loops, zero `rowOf`.
@@ -11,10 +11,10 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
-final class NveSlotDispatch<P extends Object> {
-  NveSlotDispatch(this._items, this._keyOf) {
+final class NvSlotDispatch<P extends Object> {
+  NvSlotDispatch(this._items, this._keyOf) {
     if (_items.length > 1) {
       final seen = <Key64>{};
       for (final item in _items) {

@@ -5,13 +5,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind};
-use nve_arch_invariants::placement::backend_tree::{scan_backend_tree, BackendKind};
-use nve_arch_invariants::placement::capability_names::{capability_tokens, check_capability_names, scan_backend_name_hits};
-use nve_arch_invariants::placement::loc_ratchet::{check_loc_ceilings, measure_units_in, units_in_files};
-use nve_arch_invariants::placement::Slice;
-use nve_arch_invariants::rust_modules::{conventional_roots, declared_files, DeclaredFile, RustFileKind, RustFileKinds};
-use nve_arch_invariants::{DiskTree, SourceTree};
+use nativeview_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind};
+use nativeview_arch_invariants::placement::backend_tree::{scan_backend_tree, BackendKind};
+use nativeview_arch_invariants::placement::capability_names::{capability_tokens, check_capability_names, scan_backend_name_hits};
+use nativeview_arch_invariants::placement::loc_ratchet::{check_loc_ceilings, measure_units_in, units_in_files};
+use nativeview_arch_invariants::placement::Slice;
+use nativeview_arch_invariants::rust_modules::{conventional_roots, declared_files, DeclaredFile, RustFileKind, RustFileKinds};
+use nativeview_arch_invariants::{DiskTree, SourceTree};
 
 use super::reasons;
 
@@ -19,7 +19,7 @@ pub struct Fixture(PathBuf);
 
 impl Fixture {
     pub fn new(name: &str, files: &[(&str, &str)]) -> Self {
-        let dir = std::env::temp_dir().join(format!("nve-placement-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nv-placement-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create fixture root");
         for (rel, text) in files {
@@ -148,17 +148,17 @@ fn backend_kind_distinguishes_rust_and_native_backends() {
     let fx = Fixture::new(
         "backend-kind",
         &[
-            ("packages/backends/skia-desktop/Cargo.toml", "[package]\nname = \"nve-backend-skia-desktop\"\n"),
+            ("packages/backends/skia-desktop/Cargo.toml", "[package]\nname = \"nativeview-backend-skia-desktop\"\n"),
             ("packages/backends/skia-desktop/src/lib.rs", "mod window;\n"),
             ("packages/backends/skia-desktop/src/window.rs", "// comment\npub fn run() {}\n"),
             ("packages/backends/apple/Package.swift", "// swift-tools-version: 5.9\n"),
-            ("packages/backends/apple/NveAppleHost.mm", "// header\nvoid mount() {\n  int x = 1;\n}\n"),
+            ("packages/backends/apple/NativeViewAppleHost.mm", "// header\nvoid mount() {\n  int x = 1;\n}\n"),
             ("packages/backends/apple/tests/apple_test.mm", "void test() {}\n"),
             ("packages/backends/compose/build.gradle.kts", "plugins { id(\"com.android.library\") }\n"),
-            ("packages/backends/compose/src/main/kotlin/NveSurface.kt", "// doc\nfun draw() {}\nfun measure() {}\n"),
-            ("packages/backends/compose/src/test/kotlin/NveSurfaceTest.kt", "fun t() {}\n"),
-            ("packages/backends/compose/src/test/resources/export-specs/nve_counter_card.rs", "fn fixture() {}\n"),
-            ("packages/backends/flutter/pubspec.yaml", "name: nve_flutter\n"),
+            ("packages/backends/compose/src/main/kotlin/NvSurface.kt", "// doc\nfun draw() {}\nfun measure() {}\n"),
+            ("packages/backends/compose/src/test/kotlin/NvSurfaceTest.kt", "fun t() {}\n"),
+            ("packages/backends/compose/src/test/resources/export-specs/nv_counter_card.rs", "fn fixture() {}\n"),
+            ("packages/backends/flutter/pubspec.yaml", "name: nativeview_flutter\n"),
             ("packages/backends/flutter/lib/src/scene.dart", "void paint() {}\n"),
             ("packages/backends/flutter/lib/src/abi.generated.dart", "const int v = 1;\n"),
             ("packages/backends/flutter/test/scene_test.dart", "void main() {}\n"),

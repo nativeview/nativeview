@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use nve_codec::{hex_nibble, ByteReader};
-use nve_media_fit::ImageFit;
+use nativeview_codec::{hex_nibble, ByteReader};
+use nativeview_media_fit::ImageFit;
 
 use crate::policy::{compute_decode_bucket, quantize_decode_bucket};
 use super::png::{decode_png_scaled, peek_png_dimensions};

@@ -1,7 +1,7 @@
-//! Criterion micro/macro benchmarks for `nve-ssr`:
-//! 1. Fast-path Light-DOM SSR (`HttpBody::Full`, 0 suspense, pre-hydrated query + Base64 `NVEQ`).
+//! Criterion micro/macro benchmarks for `nativeview-ssr`:
+//! 1. Fast-path Light-DOM SSR (`HttpBody::Full`, 0 suspense, pre-hydrated query + Base64 `NV0Q`).
 //! 2. Out-of-order DSD streaming SSR (`HttpBody::Stream`, 2 `<QuerySuspense>` boundaries + Base64
-//!    `NVEQ` v2 `seq=0` + per-slot deltas + CSS dedup).
+//!    `NV0Q` v2 `seq=0` + per-slot deltas + CSS dedup).
 
 use std::hint::black_box;
 
@@ -9,18 +9,18 @@ use bytes::Bytes;
 use criterion::{criterion_group, criterion_main, Criterion};
 use http_body_util::BodyExt as _;
 use minicbor::{Decode, Encode};
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_http_hyper::HttpBody;
-use nve_query::QueryOptions;
-use nve_query_dioxus::prelude::*;
-use nve_rpc::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query::QueryOptions;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::{
     procedures, BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, RpcCodec, Transport,
     TransportError,
 };
-use nve_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
 
 #[derive(Debug, Clone, Encode, Decode)]
 struct BenchItem {
@@ -73,7 +73,7 @@ fn BenchPanel(id: u32) -> Element {
         .radius(8.0);
     rsx! {
         view {
-            nve_style: style,
+            nv_style: style,
             text { "{item.label}" }
         }
     }
@@ -102,7 +102,7 @@ fn BenchApp() -> Element {
     }
 }
 
-fn bench_nve_ssr(c: &mut Criterion) {
+fn bench_nv_ssr(c: &mut Criterion) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -113,14 +113,14 @@ fn bench_nve_ssr(c: &mut Criterion) {
         .expect("pool init");
     let page = SsrPageOptions::new("Bench SSR", || {
         let mut backend = WebBackend::new();
-        nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
+        nativeview_web_html_web::register_web_html_systems(backend.table_registry_mut());
         backend
     })
         .with_style_nonce("benchNonce1234567890==")
         .with_modulepreload_src("/app.js")
         .with_async_boot_src("/app.js");
 
-    c.bench_function("nve_ssr_fast_path_light_dom", |b| {
+    c.bench_function("nv_ssr_fast_path_light_dom", |b| {
         b.iter(|| {
             let client = erased_ssr_query_client(YieldingBenchTransport);
             client
@@ -158,7 +158,7 @@ fn bench_nve_ssr(c: &mut Criterion) {
         });
     });
 
-    c.bench_function("nve_ssr_streaming_shell_and_2_slot_deltas", |b| {
+    c.bench_function("nv_ssr_streaming_shell_and_2_slot_deltas", |b| {
         b.iter(|| {
             let client = erased_ssr_query_client(YieldingBenchTransport);
             let bytes = rt.block_on(async {
@@ -179,5 +179,5 @@ fn bench_nve_ssr(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_nve_ssr);
+criterion_group!(benches, bench_nv_ssr);
 criterion_main!(benches);

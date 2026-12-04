@@ -1,18 +1,18 @@
 mod common;
 
 use common::{MultiBackendHarness, live_node_ids, register_studio_tables, unique_test_dir};
-use nve_abi::xxh64;
-use nve_abi::{
-    EventBatchBuf, EventFlags, FrameId, NveMapEntry, NvePropsRef, NveValue, SurfaceId, TimestampUs,
+use nativeview_abi::xxh64;
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, FrameId, NvMapEntry, NvPropsRef, NvValue, SurfaceId, TimestampUs,
     ROOT_NODE_ID,
 };
-use nve_canvas::{Canvas, CanvasOpRef, DrawList};
-use nve_image::{Image, ImageFit, ImageSrc, ImageSrcView};
-use nve_text_input::{TextInput, TextInputEvent};
-use nve_engine::NveApp;
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
-use nve_studio_workspace::{
+use nativeview_canvas::{Canvas, CanvasOpRef, DrawList};
+use nativeview_image::{Image, ImageFit, ImageSrc, ImageSrcView};
+use nativeview_text_input::{TextInput, TextInputEvent};
+use nativeview_engine::NvApp;
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
+use nativeview_studio_workspace::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, DocBlockKind,
     HOST_SURFACES, PersistConfig, STATE_FILE_NAME, StudioWorkspaceModule,
     WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkspaceState,
@@ -93,12 +93,12 @@ fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_lis
     assert!(DrawList::view(validated).len() >= 7);
     assert!(h.html().contains("<canvas "));
 
-    // Verify NVE2 wire roundtrip of the Canvas + DrawList resource through StudioWorkspaceModule.
+    // Verify NV02 wire roundtrip of the Canvas + DrawList resource through StudioWorkspaceModule.
     register_studio_tables();
     let mut app = common::headless_module(SurfaceId::ROOT);
-    let metrics_entries = [NveMapEntry::new("view", NveValue::from_str("metrics"))];
+    let metrics_entries = [NvMapEntry::new("view", NvValue::from_str("metrics"))];
     // SAFETY: `metrics_entries` outlives the synchronous `set_props` call.
-    assert!(app.set_props(unsafe { NvePropsRef::from_slice(&metrics_entries) }));
+    assert!(app.set_props(unsafe { NvPropsRef::from_slice(&metrics_entries) }));
     let wire_bytes = app.render(FrameId(1)).to_vec();
 
     let mut replica = NodeStore::replica();
@@ -107,7 +107,7 @@ fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_lis
     let mut tx = replica.tx();
     decoder
         .apply(&mut tx, &wire_bytes)
-        .expect("decode metrics NVE2");
+        .expect("decode metrics NV02");
     tx.commit_into(&mut changes);
 
     let saw_canvas = live_node_ids(&replica).into_iter().any(|id| {
@@ -118,7 +118,7 @@ fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_lis
     });
     assert!(
         saw_canvas,
-        "expected Canvas with >=7 DrawList ops in decoded NVE2 replica"
+        "expected Canvas with >=7 DrawList ops in decoded NV02 replica"
     );
 }
 
@@ -296,8 +296,8 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     );
     drop(store_cold);
 
-    // Older schema version (v2 < v3) on disk rotates to `state.nve.v2` and keeps persistence active.
-    let older_env = nve_engine::StateFile::encode_envelope(2, b"legacy-v2-payload")
+    // Older schema version (v2 < v3) on disk rotates to `state.nv.v2` and keeps persistence active.
+    let older_env = nativeview_engine::StateFile::encode_envelope(2, b"legacy-v2-payload")
         .expect("encode older v2 schema");
     std::fs::write(dir.join(STATE_FILE_NAME), &older_env).expect("write v2 state");
     let mut store_upgraded =
@@ -308,21 +308,21 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     );
     assert!(
         dir.join(format!("{STATE_FILE_NAME}.v2")).exists(),
-        "older schema must be rotated to state.nve.v2 backup"
+        "older schema must be rotated to state.nv.v2 backup"
     );
     store_upgraded
         .save(&WorkspaceState::default())
         .expect("persistence stays active after older-schema rotation");
     drop(store_upgraded);
 
-    // Newer schema version (v99 > v4) on disk must return SchemaMismatch WITHOUT deleting state.nve.
-    let newer_env = nve_engine::StateFile::encode_envelope(99, b"future-v99-payload")
+    // Newer schema version (v99 > v4) on disk must return SchemaMismatch WITHOUT deleting state.nv.
+    let newer_env = nativeview_engine::StateFile::encode_envelope(99, b"future-v99-payload")
         .expect("encode future schema");
     std::fs::write(dir.join(STATE_FILE_NAME), &newer_env).expect("write v99 state");
     assert!(matches!(
         WorkspaceStore::open_with_config(&dir, cfg),
-        Err(nve_studio_workspace::PersistError::Persistence(
-            nve_engine::PersistenceError::SchemaMismatch {
+        Err(nativeview_studio_workspace::PersistError::Persistence(
+            nativeview_engine::PersistenceError::SchemaMismatch {
                 expected,
                 actual: 99
             }
@@ -330,13 +330,13 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     ));
     assert!(
         dir.join(STATE_FILE_NAME).exists(),
-        "newer schema mismatch must preserve state.nve on disk"
+        "newer schema mismatch must preserve state.nv on disk"
     );
     // StudioWorkspaceModule::with_services_and_persist_dir (sharing the exact open path with
     // `with_services`) must surface the future-schema failure via `persist_open_error()`.
     let mod_v99 = StudioWorkspaceModule::with_services_and_persist_dir(
         SurfaceId::ROOT,
-        std::sync::Arc::new(nve_studio_workspace::StudioHostServices::new()),
+        std::sync::Arc::new(nativeview_studio_workspace::StudioHostServices::new()),
         &dir,
     );
     assert!(mod_v99.persist_store().is_none());
@@ -349,7 +349,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     );
     assert!(
         dir.join(STATE_FILE_NAME).exists(),
-        "future v99 state.nve must remain untouched on disk"
+        "future v99 state.nv must remain untouched on disk"
     );
 
     std::fs::write(dir.join(STATE_FILE_NAME), b"CORRUPTED_STATE_BYTES")
@@ -360,7 +360,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     assert_eq!(store_corrupt.initial_state(), &WorkspaceState::default());
     assert!(
         dir.join(format!("{STATE_FILE_NAME}.corrupt")).exists(),
-        "corrupt state.nve must be quarantined to state.nve.corrupt"
+        "corrupt state.nv must be quarantined to state.nv.corrupt"
     );
     drop(store_corrupt);
 
@@ -370,11 +370,11 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
             .expect("create module");
         let _ = app.render(FrameId(1));
         let docs_entries = [
-            NveMapEntry::new("accent", NveValue::from_str("green")),
-            NveMapEntry::new("view", NveValue::from_str("docs")),
+            NvMapEntry::new("accent", NvValue::from_str("green")),
+            NvMapEntry::new("view", NvValue::from_str("docs")),
         ];
         // SAFETY: `docs_entries` outlives the synchronous `set_props` call.
-        assert!(app.set_props(unsafe { NvePropsRef::from_slice(&docs_entries) }));
+        assert!(app.set_props(unsafe { NvPropsRef::from_slice(&docs_entries) }));
         let _ = app.render(FrameId(2));
         assert!(app.persist_store().expect("persist store").generation() >= 1);
     }
@@ -397,7 +397,7 @@ fn docs_view_interactive_blocks_textinput_markdown_export_and_time_travel() {
     assert!(h.find_by_test_id("nav-docs").is_some());
     h.press("nav-docs");
     assert!(h.ascii().contains("Workspace Docs"));
-    assert!(h.ascii().contains("RFC-042: Zero-Copy NveSceneView"));
+    assert!(h.ascii().contains("RFC-042: Zero-Copy NvSceneView"));
     assert!(h.ascii().contains("Release Checklist: v1.0"));
     assert!(h.ascii().contains("1/2 checks"));
     h.assert_no_horizontal_overflow("docs-1280x800-initial");
@@ -427,10 +427,10 @@ fn docs_view_interactive_blocks_textinput_markdown_export_and_time_travel() {
     h.press("doc-new-block-kind");
     h.type_text(
         "doc-new-block-input",
-        "Verify crash-safe .nvewal compaction",
+        "Verify crash-safe .nvwal compaction",
     );
     h.press("doc-new-block-submit");
-    assert!(h.ascii().contains("Verify crash-safe .nvewal compaction"));
+    assert!(h.ascii().contains("Verify crash-safe .nvwal compaction"));
     assert!(h.ascii().contains("2/3 checks"));
 
     h.press("doc-block-kind-5");
@@ -453,23 +453,23 @@ fn docs_view_interactive_blocks_textinput_markdown_export_and_time_travel() {
     h.press("doc-export-md");
     assert!(h.find_by_test_id("doc-markdown-preview").is_some());
     let tree_md = h.ascii();
-    assert!(tree_md.contains("# RFC-042: Zero-Copy NveSceneView"));
+    assert!(tree_md.contains("# RFC-042: Zero-Copy NvSceneView"));
     assert!(
         tree_md.contains(
-            "- [x] Enable crash-safe Frame-0 NVE2 + StateFile local persistence in Studio"
+            "- [x] Enable crash-safe Frame-0 NV02 + StateFile local persistence in Studio"
         )
     );
-    assert!(tree_md.contains("- [ ] Verify crash-safe .nvewal compaction"));
+    assert!(tree_md.contains("- [ ] Verify crash-safe .nvwal compaction"));
     h.assert_no_horizontal_overflow("docs-1280x800-with-markdown");
 
     let default_state = WorkspaceState::default();
     let md = default_state.active_doc_markdown();
-    assert!(md.starts_with("# RFC-042: Zero-Copy NveSceneView"));
+    assert!(md.starts_with("# RFC-042: Zero-Copy NvSceneView"));
     assert!(md.contains("\n\n> Status: Accepted"));
     assert!(md.contains("\n\n## Binary ABI Invariants\n\n"));
-    assert!(md.contains("```\nnve_get_interface(NVE_IFACE_SURFACE) -> submit_frame(&[u8])\n```"));
+    assert!(md.contains("```\nnv_get_interface(NV_IFACE_SURFACE) -> submit_frame(&[u8])\n```"));
     assert!(md.contains("- [x] Eliminate JSON scene descriptors"));
-    assert!(md.contains("- [ ] Enable crash-safe Frame-0 NVE2"));
+    assert!(md.contains("- [ ] Enable crash-safe Frame-0 NV02"));
 
     let mut app = common::headless_module(SurfaceId::ROOT);
     let _ = app.render(FrameId(1));

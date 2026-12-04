@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 
@@ -45,7 +45,7 @@ void runDirectBatch(Check c) {
   c.eq(hdr.reader.remaining, 4, 'batch header remaining');
   c.eq(readBatchHeader(Uint8List(0), hash).opCount, 0, 'empty batch header');
 
-  for (var len = 1; len < nveDirectBatchHeaderSize; len++) {
+  for (var len = 1; len < nvDirectBatchHeaderSize; len++) {
     c.throwsA<BatchException>(() => readBatchHeader(Uint8List.sublistView(framed, 0, len), hash), 'trunc header $len');
   }
   final mm = c.throwsA<BatchException>(

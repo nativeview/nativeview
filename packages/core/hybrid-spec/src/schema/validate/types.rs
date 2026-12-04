@@ -121,7 +121,7 @@ pub(super) fn validate_type(
             };
             if !err_valid {
                 return Err(SpecError::validation(format!(
-                    "{ctx}: Result error type must be String, NveModStatus, or a #[repr(i32)] enum with all negative discriminants (found '{}')",
+                    "{ctx}: Result error type must be String, NvModStatus, or a #[repr(i32)] enum with all negative discriminants (found '{}')",
                     err.canonical_signature()
                 )));
             }

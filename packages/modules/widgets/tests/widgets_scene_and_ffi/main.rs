@@ -1,31 +1,31 @@
 //! Scene publisher, non-destructive toggle pruning, budget caps, RGBA fallback, C ABI
-//! `NveWidgetBatch`, and `CountingAlloc` steady-state zero-allocation verification for
-//! `nve-widgets`.
+//! `NvWidgetBatch`, and `CountingAlloc` steady-state zero-allocation verification for
+//! `nativeview-widgets`.
 
 mod c_abi_and_alloc;
 
 use std::sync::Arc;
 
-use nve_abi::{
-    Key64, SceneFact, NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE,
-    NVE_RUNTIME_SCHEMA_HASH,
+use nativeview_abi::{
+    Key64, SceneFact, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE,
+    NV_RUNTIME_SCHEMA_HASH,
 };
-use nve_adaptive_paint::{AdaptivePaint, SystemColor};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba};
-use nve_image::{Image, ImageSrc};
-use nve_svg::{Svg, SvgPicture};
-use nve_tables::tables::{
+use nativeview_adaptive_paint::{AdaptivePaint, SystemColor};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba};
+use nativeview_image::{Image, ImageSrc};
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_tables::tables::{
     register_core_tables, Display, Layout, TextContent, Visual,
 };
-use nve_toggle::{Toggle, ToggleRow};
-use nve_widgets::{
+use nativeview_toggle::{Toggle, ToggleRow};
+use nativeview_widgets::{
     fallback_system_color_for_node, match_stock_light_theme_rgba, register_widget_tables,
     BudgetKind, ImageAccentMode, WidgetAction, WidgetError, WidgetScenePublisher, WidgetStyle,
     WidgetStyleRow, MAX_SVG_OP_BYTES, MAX_WIDGET_DEPTH, MAX_WIDGET_NODES, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 pub(crate) fn init_tables() {
     register_core_tables();
@@ -38,25 +38,25 @@ pub(crate) fn init_tables() {
 fn widget_tables_word_sizes_and_effects_locked() {
     assert_eq!(WidgetStyle::DESC.words(), 1);
     assert_eq!(WidgetStyle::DESC.words() * 4, 4);
-    assert_eq!(WidgetStyle::DESC.name, "nve.widget.style");
-    assert_eq!(WidgetStyle::DESC.storage, nve_abi::table::Storage::Sparse);
+    assert_eq!(WidgetStyle::DESC.name, "nv.widget.style");
+    assert_eq!(WidgetStyle::DESC.storage, nativeview_abi::table::Storage::Sparse);
     assert_ne!(
-        WidgetStyle::DESC.flags & nve_abi::table::table_flags::PUBLISH_TO_SCENE,
+        WidgetStyle::DESC.flags & nativeview_abi::table::table_flags::PUBLISH_TO_SCENE,
         0
     );
 
     assert_eq!(WidgetAction::DESC.words(), 8);
     assert_eq!(WidgetAction::DESC.words() * 4, 32);
-    assert_eq!(WidgetAction::DESC.name, "nve.widget.action");
-    assert_eq!(WidgetAction::DESC.storage, nve_abi::table::Storage::Sparse);
+    assert_eq!(WidgetAction::DESC.name, "nv.widget.action");
+    assert_eq!(WidgetAction::DESC.storage, nativeview_abi::table::Storage::Sparse);
     assert_ne!(
-        WidgetAction::DESC.flags & nve_abi::table::table_flags::PUBLISH_TO_SCENE,
+        WidgetAction::DESC.flags & nativeview_abi::table::table_flags::PUBLISH_TO_SCENE,
         0
     );
     for field in WidgetAction::DESC.fields {
         assert_eq!(
             field.effects,
-            nve_abi::table::effect::EVENTS,
+            nativeview_abi::table::effect::EVENTS,
             "WidgetAction field `{}` must be events-only",
             field.name
         );
@@ -89,7 +89,7 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
     let mut publisher = WidgetScenePublisher::new();
     let view = *publisher.publish(&store).expect("publish");
 
-    assert_eq!(view.schema_hash, NVE_RUNTIME_SCHEMA_HASH);
+    assert_eq!(view.schema_hash, NV_RUNTIME_SCHEMA_HASH);
     assert_eq!(view.frame_id, 1);
     assert!(view.scene_epoch >= 1);
     assert_eq!(view.paragraph_count, 0);
@@ -100,7 +100,7 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
     assert_eq!(view.fact_count as usize, SceneFact::ALL.len());
     assert!(!view.facts.is_null());
 
-    // SAFETY: `view.facts` points to `publisher`'s live `Box<[NveSceneFact; FACTS]>`.
+    // SAFETY: `view.facts` points to `publisher`'s live `Box<[NvSceneFact; FACTS]>`.
     let facts = unsafe { core::slice::from_raw_parts(view.facts, view.fact_count as usize) };
     let box_fact = facts
         .iter()
@@ -109,12 +109,12 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
     assert_eq!(box_fact.count, view.node_capacity);
     // SAFETY: `box_fact.data` has `node_capacity` bytes.
     let box_kinds = unsafe { core::slice::from_raw_parts(box_fact.data, box_fact.count as usize) };
-    assert_eq!(box_kinds[hidden.node_index().as_usize()], NVE_BOX_KIND_NONE);
+    assert_eq!(box_kinds[hidden.node_index().as_usize()], NV_BOX_KIND_NONE);
     assert_eq!(
         box_kinds[contents.node_index().as_usize()],
-        NVE_BOX_KIND_CONTENTS
+        NV_BOX_KIND_CONTENTS
     );
-    assert_eq!(box_kinds[visible.node_index().as_usize()], NVE_BOX_KIND_BOX);
+    assert_eq!(box_kinds[visible.node_index().as_usize()], NV_BOX_KIND_BOX);
 
     let style = store.try_row::<WidgetStyle>(visible).expect("style row");
     assert_eq!(
@@ -160,7 +160,7 @@ fn publisher_prunes_toggle_descendants_non_destructively_before_budgets() {
     let mut publisher = WidgetScenePublisher::new();
     publisher
         .publish(&store)
-        .expect("nve.toggle descendants must be pruned before MAX_DEPTH/MAX_NODES");
+        .expect("nv.toggle descendants must be pruned before MAX_DEPTH/MAX_NODES");
 
     assert_eq!(store.children(switch_node), &[fallback_chain[0]]);
     assert_eq!(store.children(parent).len(), 60);

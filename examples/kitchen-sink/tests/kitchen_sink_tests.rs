@@ -1,22 +1,22 @@
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::path::PathBuf;
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::SkiaBackend;
-use nve_backend_web::WebBackend;
-use nve_canvas_skia::CanvasSkiaSystem;
-use nve_canvas_web::CanvasWebSystem;
-use nve_engine::loader::HotAppInstance;
-use nve_engine::{HotPatchMsg, NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_example_kitchen_sink::{
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_backend_web::WebBackend;
+use nativeview_canvas_skia::CanvasSkiaSystem;
+use nativeview_canvas_web::CanvasWebSystem;
+use nativeview_engine::loader::HotAppInstance;
+use nativeview_engine::{HotPatchMsg, NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_example_kitchen_sink::{
     create_surface, decode_kitchen_sink_state, encode_kitchen_sink_state, DensityPreset,
     GallerySection, KitchenSinkModule, KitchenSinkState, LocalePreset, SpringPreset, ThemeMode,
     KITCHEN_SINK_STATE_MAGIC,
 };
-use nve_i18n::CalendarDate;
-use nve_ui::DateRange;
-use nve_web_html_web::register_web_html_systems;
+use nativeview_i18n::CalendarDate;
+use nativeview_ui::DateRange;
+use nativeview_web_html_web::register_web_html_systems;
 
 mod common;
 use common::press_test_id;
@@ -26,7 +26,7 @@ fn binary_state_codec_roundtrips_all_fields_and_rejects_corruption() {
     let state = KitchenSinkState {
         active_section: GallerySection::Motion,
         theme_mode: ThemeMode::Light,
-        os: nve_ui::Appearance::DARK,
+        os: nativeview_ui::Appearance::DARK,
         text_scale_override: None,
         density: DensityPreset::Spacious,
         locale: LocalePreset::ArEg,
@@ -81,16 +81,16 @@ fn single_command_buffer_drives_headless_skia_and_web_with_events() {
     let mut app = create_surface(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
     let mut skia = SkiaBackend::new();
-    skia.register_table_system(nve_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
     skia.register_table_system(CanvasSkiaSystem::new());
-    skia.register_table_system(nve_text_input_skia::TextInputSkiaSystem::new());
+    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
-    nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
-    nve_linking_web::register_linking_web_tables(web.table_registry_mut());
-    web.register_table_system(nve_image_web::ImageWebSystem);
+    nativeview_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
+    nativeview_linking_web::register_linking_web_tables(web.table_registry_mut());
+    web.register_table_system(nativeview_image_web::ImageWebSystem);
     web.register_table_system(CanvasWebSystem::new());
-    web.register_table_system(nve_text_input_web::TextInputWebSystem::new());
+    web.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
 
     let vp = Viewport {
         width: 1280.0,
@@ -127,10 +127,10 @@ fn single_command_buffer_drives_headless_skia_and_web_with_events() {
     assert!(web.render_html(app.store()).contains("Count: 2"));
 
     // Tier-1 hot patch changes live style via binary RowPatch without recompile.
-    let mut rp = nve_store::RowPatch::new();
-    rp.set(nve_tables::tables::Visual::OPACITY, 0.9);
+    let mut rp = nativeview_store::RowPatch::new();
+    rp.set(nativeview_tables::tables::Visual::OPACITY, 0.9);
     let mut words = Vec::new();
-    assert!(nve_store::FlatResource::write_words(&rp, &mut words));
+    assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
     let patched = app.apply_hot_patch(&HotPatchMsg::TemplatePatch {
         generation: 1,
         template_key: 0,
@@ -193,7 +193,7 @@ fn gallery_navigates_all_sections_switches_controls_and_recovers_error_boundary(
     );
     assert!(err_tree.contains("Origin:"));
     // Sibling gallery chrome stayed alive.
-    assert!(err_tree.contains("NVE Kitchen Sink"));
+    assert!(err_tree.contains("NV Kitchen Sink"));
 
     press_test_id(&mut app, &mut headless, "ks-error-boundary-retry", 14);
     let recovered_tree = headless.render_ascii_tree(app.store());
@@ -207,9 +207,9 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
     let mut headless = HeadlessBackend::new();
     headless.set_viewport(SurfaceId::ROOT, Viewport::default());
     let mut rep1 =
-        StoreWireReplica::new(headless, nve_tables::tables::core_realization_order());
+        StoreWireReplica::new(headless, nativeview_tables::tables::core_realization_order());
     let f1 = m1.render(FrameId(1)).to_vec();
-    rep1.submit_nve2_frame(&f1).unwrap();
+    rep1.submit_nv02_frame(&f1).unwrap();
 
     let inc_id = rep1.store().get_by_test_id("ks-counter-inc").expect("exactly one node with this test_id");
     let mut press_ev = EventBatchBuf::new();
@@ -224,8 +224,8 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
     assert_eq!(m2.count(), 1);
     let mut h2 = HeadlessBackend::new();
     h2.set_viewport(SurfaceId::new(2, 0), Viewport::default());
-    let mut rep2 = StoreWireReplica::new(h2, nve_tables::tables::core_realization_order());
-    rep2.submit_nve2_frame(m2.render(FrameId(1))).unwrap();
+    let mut rep2 = StoreWireReplica::new(h2, nativeview_tables::tables::core_realization_order());
+    rep2.submit_nv02_frame(m2.render(FrameId(1))).unwrap();
     assert!(rep2.backend().render_ascii_tree(rep2.store()).contains("Count: 1"));
 }
 
@@ -245,14 +245,14 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         },
     );
     let dylib_path = target_dir.join(format!(
-        "debug/{}nve_example_kitchen_sink.{}",
+        "debug/{}nativeview_example_kitchen_sink.{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
     // Always rebuild (incremental no-op when fresh): a dylib left over from an older commit
     // speaks a stale wire format and fails spuriously.
     let status = std::process::Command::new("cargo")
-        .args(["build", "-p", "nve-example-kitchen-sink"])
+        .args(["build", "-p", "nativeview-example-kitchen-sink"])
         .current_dir(workspace_root)
         .status()
         .expect("build cdylib");
@@ -267,11 +267,11 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
             scale_factor: 1.0,
         },
     );
-    let mut rep = StoreWireReplica::new(host, nve_tables::tables::core_realization_order());
+    let mut rep = StoreWireReplica::new(host, nativeview_tables::tables::core_realization_order());
 
     let mut inst = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).expect("load gen 1");
     let frame1 = inst.render(FrameId(1));
-    rep.submit_nve2_frame(frame1).unwrap();
+    rep.submit_nv02_frame(frame1).unwrap();
     assert!(rep.backend().render_ascii_tree(rep.store()).contains("Count: 0"));
 
     let inc_node = rep.store().get_by_test_id("ks-counter-inc").expect("exactly one node with this test_id");
@@ -280,10 +280,10 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
 
     assert!(inst.dispatch_events(press_ev.as_validated()));
     let f2 = inst.render(FrameId(2));
-    rep.submit_nve2_frame(f2).unwrap();
+    rep.submit_nv02_frame(f2).unwrap();
     assert!(inst.dispatch_events(press_ev.as_validated()));
     let f3 = inst.render(FrameId(3));
-    rep.submit_nve2_frame(f3).unwrap();
+    rep.submit_nv02_frame(f3).unwrap();
     assert!(rep.backend().render_ascii_tree(rep.store()).contains("Count: 2"));
 
     // Live Tier-2 dylib hot-swap to generation 2: count == 2 MUST survive!
@@ -302,9 +302,9 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         },
     );
     let mut rep2 =
-        StoreWireReplica::new(host2, nve_tables::tables::core_realization_order());
+        StoreWireReplica::new(host2, nativeview_tables::tables::core_realization_order());
     let f4 = inst.render(FrameId(4));
-    rep2.submit_nve2_frame(f4).unwrap();
+    rep2.submit_nv02_frame(f4).unwrap();
     assert!(
         rep2.backend().render_ascii_tree(rep2.store()).contains("Count: 2"),
         "restored tree was:\n{}",
@@ -312,18 +312,18 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     );
 
     // End-to-end C ABI check: canonical `SERVICE_WINDOW` inset pushes through `HotAppInstance`
-    // (`export_nve_app!`) must update `KeyboardAvoidingView` and `ks-kb-live-readout` live.
-    use nve_abi::{
-        encode_single_push_into, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
-        NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+    // (`export_nv_app!`) must update `KeyboardAvoidingView` and `ks-kb-live-readout` live.
+    use nativeview_abi::{
+        encode_single_push_into, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
     };
-    use nve_tables::tables::Layout;
+    use nativeview_tables::tables::Layout;
 
     let layout_tab = rep2.store().get_by_test_id("ks-nav-layout").expect("exactly one node with this test_id");
     let mut nav_ev = EventBatchBuf::new();
     nav_ev.push_press(SurfaceId::ROOT, layout_tab, TimestampUs(4_000), 4.0, 4.0);
     assert!(inst.dispatch_events(nav_ev.as_validated()));
-    rep2.submit_nve2_frame(inst.render(FrameId(5))).unwrap();
+    rep2.submit_nv02_frame(inst.render(FrameId(5))).unwrap();
     let kav_before = rep2.store().get_by_test_id("ks-keyboard-avoiding").expect("exactly one node with this test_id");
     assert_eq!(rep2.store().row::<Layout>(kav_before).padding_bottom().value(), 0.0);
 
@@ -334,7 +334,7 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     let sa_wire = encode_single_push_into(
         &mut sa_batch,
         SERVICE_WINDOW,
-        NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+        NV_EVENT_WINDOW_SAFE_AREA_INSETS,
         &sa_payload,
     )
     .expect("encode safe-area batch");
@@ -343,12 +343,12 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     let mut kb_payload = [0u8; 8];
     kb_payload[0..4].copy_from_slice(&300.0f32.to_le_bytes());
     kb_payload[4..6].copy_from_slice(&250u16.to_le_bytes());
-    kb_payload[6..8].copy_from_slice(&(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
     let mut kb_batch = [0u8; 64];
     let kb_wire = encode_single_push_into(
         &mut kb_batch,
         SERVICE_WINDOW,
-        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_KEYBOARD_INSETS,
         &kb_payload,
     )
     .expect("encode keyboard batch");
@@ -358,7 +358,7 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         "identical keyboard inset push must deduplicate"
     );
 
-    rep2.submit_nve2_frame(inst.render(FrameId(6))).unwrap();
+    rep2.submit_nv02_frame(inst.render(FrameId(6))).unwrap();
     let kav_after = rep2.store().get_by_test_id("ks-keyboard-avoiding").expect("exactly one node with this test_id");
     assert_eq!(
         rep2.store().row::<Layout>(kav_after).padding_bottom().value(),
@@ -376,11 +376,11 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
 
 #[test]
 fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
-    use nve_abi::{
-        encode_single_push_into, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
-        NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+    use nativeview_abi::{
+        encode_single_push_into, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
     };
-    use nve_tables::tables::Layout;
+    use nativeview_tables::tables::Layout;
 
     let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
@@ -402,7 +402,7 @@ fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
     let sa_wire = encode_single_push_into(
         &mut sa_batch,
         SERVICE_WINDOW,
-        NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+        NV_EVENT_WINDOW_SAFE_AREA_INSETS,
         &sa_payload,
     )
     .expect("safe-area batch");
@@ -411,12 +411,12 @@ fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
     let mut kb_payload = [0u8; 8];
     kb_payload[0..4].copy_from_slice(&280.0f32.to_le_bytes());
     kb_payload[4..6].copy_from_slice(&200u16.to_le_bytes());
-    kb_payload[6..8].copy_from_slice(&(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
     let mut kb_batch = [0u8; 64];
     let kb_wire = encode_single_push_into(
         &mut kb_batch,
         SERVICE_WINDOW,
-        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_KEYBOARD_INSETS,
         &kb_payload,
     )
     .expect("keyboard batch");
@@ -439,9 +439,9 @@ fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
 
 #[test]
 fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_the_os_scheme() {
-    use nve_abi::{ColorScheme, ContrastLevel, HostServiceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
-    use nve_tables::tables::Visual;
-    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nativeview_abi::{ColorScheme, ContrastLevel, HostServiceId, NV_DIRECT_EVENT_FLAG_RETAINED};
+    use nativeview_tables::tables::Visual;
+    use nativeview_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID};
 
     let os = |scheme, contrast| {
         ThemeSnapshot {
@@ -466,23 +466,23 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
     let light_raw = os(ColorScheme::Light, ContrastLevel::Standard);
     assert!(!module.dispatch_host_events(&light_raw), "raw 12-byte slices without NVHB magic are ignored");
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &light_raw,
     ));
     assert!(
         !module.dispatch_direct_event(
-            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
             EVENT_THEME_CHANGED,
-            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
             &light_raw,
         ),
         "same appearance is a no-op"
     );
     assert!(
         !module.dispatch_direct_event(
-            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
             EVENT_THEME_CHANGED,
             0,
             b"not a theme snapshot",
@@ -500,9 +500,9 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
 
     let hc_dark_raw = os(ColorScheme::Dark, ContrastLevel::High);
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &hc_dark_raw,
     ));
     module.commit_to(FrameId(4), &mut headless).expect("frame 4");
@@ -511,9 +511,9 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
 
     // Auto -> Light -> Dark: a pinned scheme ignores the OS scheme.
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &light_raw,
     ));
     press_test_id(module.surface_mut(), &mut headless, "ks-theme-toggle", 5);
@@ -544,15 +544,15 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     use std::ffi::c_void;
     use std::sync::Arc;
 
-    use nve_abi::{
-        DirectOpsHeader, InterfaceId, NveDirectHostEnv, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    use nativeview_abi::{
+        DirectOpsHeader, InterfaceId, NvDirectHostEnv, SurfaceToken, NV_DIRECT_ABI_VERSION,
     };
-    use nve_desktop_menu::{
+    use nativeview_desktop_menu::{
         box_desktop_menu_backend_host_ops, DesktopMenuCapabilities, MemoryDesktopMenu, MenuEventSource,
-        NveModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED, EVENT_MENU_ACTION,
-        EVENT_TRAY_ACTIVATED, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NvModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED, EVENT_MENU_ACTION,
+        EVENT_TRAY_ACTIVATED, NV_MOD_DESKTOP_MENU_SERVICE_ID,
     };
-    use nve_example_kitchen_sink::{KS_MENU_INCREMENT, KS_MENU_RESET};
+    use nativeview_example_kitchen_sink::{KS_MENU_INCREMENT, KS_MENU_RESET};
 
     unsafe extern "C" fn test_get_ops(
         env_ctx: *mut c_void,
@@ -563,8 +563,8 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
         if env_ctx.is_null() {
             return core::ptr::null();
         }
-        // SAFETY: `env_ctx` points to a pinned `OwnedHostOps<NveModDesktopMenuHostOps>` alive for the test.
-        let ops = unsafe { &*(env_ctx as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>) };
+        // SAFETY: `env_ctx` points to a pinned `OwnedHostOps<NvModDesktopMenuHostOps>` alive for the test.
+        let ops = unsafe { &*(env_ctx as *const nativeview_abi::OwnedHostOps<NvModDesktopMenuHostOps>) };
         if ops.interface_id() == interface_id && ops.schema_hash() == schema_hash {
             let ptr = ops.as_ptr().cast::<c_void>();
             // SAFETY: `ptr` is owned by `ops`.
@@ -579,11 +579,11 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
 
     let mem = Arc::new(MemoryDesktopMenu::new());
     let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
-    let env = NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
         surface: SurfaceToken::new(SurfaceId::ROOT, 1),
-        env_ctx: (&owned_ops as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>)
+        env_ctx: (&owned_ops as *const nativeview_abi::OwnedHostOps<NvModDesktopMenuHostOps>)
             .cast_mut()
             .cast(),
         get_host_ops: Some(test_get_ops),
@@ -631,7 +631,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     payload.extend_from_slice(&0u32.to_le_bytes());
     payload.extend_from_slice(&KS_MENU_INCREMENT.to_le_bytes());
     assert!(module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &payload,
@@ -648,7 +648,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     payload.extend_from_slice(&1u32.to_le_bytes());
     payload.extend_from_slice(&KS_MENU_RESET.to_le_bytes());
     assert!(module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &payload,
@@ -657,7 +657,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
 
     // Emit ContextMenuClosed and TrayActivated events.
     assert!(module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_CONTEXT_MENU_CLOSED,
         0,
         &42u64.to_le_bytes(),
@@ -679,7 +679,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     tray_payload.extend_from_slice(&1u32.to_le_bytes());
     tray_payload.extend_from_slice(&[1u8, 1u8, 0u8, 0u8]);
     assert!(module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_TRAY_ACTIVATED,
         0,
         &tray_payload,
@@ -694,9 +694,9 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
 
 #[test]
 fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_zero() {
-    use nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED;
-    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID};
-    use nve_tables::tables::Typography;
+    use nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED;
+    use nativeview_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nativeview_tables::tables::Typography;
 
     let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
@@ -721,9 +721,9 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
     }
     .to_repr_c_bytes();
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &raw_2x,
     ));
     module.commit_to(FrameId(2), &mut headless).expect("frame 2");
@@ -740,9 +740,9 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
     }
     .to_repr_c_bytes();
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &raw_zero,
     ));
     module.commit_to(FrameId(3), &mut headless).expect("frame 3");
@@ -755,9 +755,9 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
 fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_kitchen_sink_os_theme_apply() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
-    use nve_abi::{ColorScheme, ContrastLevel, NVE_DIRECT_EVENT_FLAG_RETAINED};
-    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID};
-    use nve_tables::tables::{Typography, Visual};
+    use nativeview_abi::{ColorScheme, ContrastLevel, NV_DIRECT_EVENT_FLAG_RETAINED};
+    use nativeview_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nativeview_tables::tables::{Typography, Visual};
 
     let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
@@ -782,7 +782,7 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_kitchen_sink_
     let hits = Arc::new(AtomicUsize::new(0));
     let hits_cb = Arc::clone(&hits);
     let _sub = module.surface().direct_events().subscribe(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         move |_| {
             hits_cb.fetch_add(1, Ordering::AcqRel);
@@ -797,9 +797,9 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_kitchen_sink_
     }
     .to_repr_c_bytes();
     assert!(module.dispatch_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &light_2x,
     ));
     assert_eq!(hits.load(Ordering::Acquire), 1);

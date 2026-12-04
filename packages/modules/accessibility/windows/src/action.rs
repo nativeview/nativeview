@@ -1,11 +1,11 @@
-//! C-ABI action payload types and translation from [`nve_accessibility::ResolvedA11yAction`].
+//! C-ABI action payload types and translation from [`nativeview_accessibility::ResolvedA11yAction`].
 
-use nve_accessibility::{A11yAction, ResolvedA11yAction};
+use nativeview_accessibility::{A11yAction, ResolvedA11yAction};
 
-/// Discriminant mirroring `NveA11yWinActionKind` in `include/nve_a11y_win.h`.
+/// Discriminant mirroring `NvA11yWinActionKind` in `include/nv_a11y_win.h`.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NveA11yWinActionKind {
+pub enum NvA11yWinActionKind {
     Click = 1,
     Focus = 2,
     Blur = 3,
@@ -23,10 +23,10 @@ pub enum NveA11yWinActionKind {
     ShowContextMenu = 15,
 }
 
-/// C-ABI POD struct mirroring `NveA11yWinAction` in `include/nve_a11y_win.h`.
+/// C-ABI POD struct mirroring `NvA11yWinAction` in `include/nv_a11y_win.h`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct NveA11yWinAction {
+pub struct NvA11yWinAction {
     pub node_id: u32,
     pub kind: u32,
     pub x: f32,
@@ -38,9 +38,9 @@ pub struct NveA11yWinAction {
     pub text_len: usize,
 }
 
-impl NveA11yWinAction {
+impl NvA11yWinAction {
     #[inline]
-    const fn blank(node_id: u32, kind: NveA11yWinActionKind) -> Self {
+    const fn blank(node_id: u32, kind: NvA11yWinActionKind) -> Self {
         Self {
             node_id,
             kind: kind as u32,
@@ -55,66 +55,66 @@ impl NveA11yWinAction {
     }
 }
 
-/// Borrows `resolved` into a transient [`NveA11yWinAction`] and passes it to `f` without copying
+/// Borrows `resolved` into a transient [`NvA11yWinAction`] and passes it to `f` without copying
 /// text buffers.
 pub fn with_ffi_action<R>(
     resolved: &ResolvedA11yAction,
-    f: impl FnOnce(&NveA11yWinAction) -> R,
+    f: impl FnOnce(&NvA11yWinAction) -> R,
 ) -> R {
     let id = resolved.target.raw();
     let payload = match &resolved.action {
-        A11yAction::Click => NveA11yWinAction::blank(id, NveA11yWinActionKind::Click),
-        A11yAction::Focus => NveA11yWinAction::blank(id, NveA11yWinActionKind::Focus),
-        A11yAction::Blur => NveA11yWinAction::blank(id, NveA11yWinActionKind::Blur),
-        A11yAction::SetValue(s) => NveA11yWinAction {
+        A11yAction::Click => NvA11yWinAction::blank(id, NvA11yWinActionKind::Click),
+        A11yAction::Focus => NvA11yWinAction::blank(id, NvA11yWinActionKind::Focus),
+        A11yAction::Blur => NvA11yWinAction::blank(id, NvA11yWinActionKind::Blur),
+        A11yAction::SetValue(s) => NvA11yWinAction {
             text_ptr: if s.is_empty() {
                 core::ptr::null()
             } else {
                 s.as_ptr()
             },
             text_len: s.len(),
-            ..NveA11yWinAction::blank(id, NveA11yWinActionKind::SetValue)
+            ..NvA11yWinAction::blank(id, NvA11yWinActionKind::SetValue)
         },
-        A11yAction::SetNumericValue(v) => NveA11yWinAction {
+        A11yAction::SetNumericValue(v) => NvA11yWinAction {
             numeric_value: *v,
-            ..NveA11yWinAction::blank(id, NveA11yWinActionKind::SetNumericValue)
+            ..NvA11yWinAction::blank(id, NvA11yWinActionKind::SetNumericValue)
         },
-        A11yAction::ReplaceSelectedText(s) => NveA11yWinAction {
+        A11yAction::ReplaceSelectedText(s) => NvA11yWinAction {
             text_ptr: if s.is_empty() {
                 core::ptr::null()
             } else {
                 s.as_ptr()
             },
             text_len: s.len(),
-            ..NveA11yWinAction::blank(id, NveA11yWinActionKind::ReplaceSelectedText)
+            ..NvA11yWinAction::blank(id, NvA11yWinActionKind::ReplaceSelectedText)
         },
         A11yAction::SetTextSelection {
             anchor_char,
             focus_char,
-        } => NveA11yWinAction {
+        } => NvA11yWinAction {
             anchor_char: *anchor_char,
             focus_char: *focus_char,
-            ..NveA11yWinAction::blank(id, NveA11yWinActionKind::SetTextSelection)
+            ..NvA11yWinAction::blank(id, NvA11yWinActionKind::SetTextSelection)
         },
         A11yAction::ScrollIntoView => {
-            NveA11yWinAction::blank(id, NveA11yWinActionKind::ScrollIntoView)
+            NvA11yWinAction::blank(id, NvA11yWinActionKind::ScrollIntoView)
         }
-        A11yAction::ScrollBy { dx, dy } => NveA11yWinAction {
+        A11yAction::ScrollBy { dx, dy } => NvA11yWinAction {
             x: *dx,
             y: *dy,
-            ..NveA11yWinAction::blank(id, NveA11yWinActionKind::ScrollBy)
+            ..NvA11yWinAction::blank(id, NvA11yWinActionKind::ScrollBy)
         },
-        A11yAction::SetScrollOffset { x, y } => NveA11yWinAction {
+        A11yAction::SetScrollOffset { x, y } => NvA11yWinAction {
             x: *x,
             y: *y,
-            ..NveA11yWinAction::blank(id, NveA11yWinActionKind::SetScrollOffset)
+            ..NvA11yWinAction::blank(id, NvA11yWinActionKind::SetScrollOffset)
         },
-        A11yAction::Increment => NveA11yWinAction::blank(id, NveA11yWinActionKind::Increment),
-        A11yAction::Decrement => NveA11yWinAction::blank(id, NveA11yWinActionKind::Decrement),
-        A11yAction::Expand => NveA11yWinAction::blank(id, NveA11yWinActionKind::Expand),
-        A11yAction::Collapse => NveA11yWinAction::blank(id, NveA11yWinActionKind::Collapse),
+        A11yAction::Increment => NvA11yWinAction::blank(id, NvA11yWinActionKind::Increment),
+        A11yAction::Decrement => NvA11yWinAction::blank(id, NvA11yWinActionKind::Decrement),
+        A11yAction::Expand => NvA11yWinAction::blank(id, NvA11yWinActionKind::Expand),
+        A11yAction::Collapse => NvA11yWinAction::blank(id, NvA11yWinActionKind::Collapse),
         A11yAction::ShowContextMenu => {
-            NveA11yWinAction::blank(id, NveA11yWinActionKind::ShowContextMenu)
+            NvA11yWinAction::blank(id, NvA11yWinActionKind::ShowContextMenu)
         }
     };
     f(&payload)

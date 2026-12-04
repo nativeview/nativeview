@@ -6,8 +6,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
 
 import 'secure_store_hybrid.generated.dart';
 
@@ -96,20 +96,20 @@ final class DartSecureStoreHost extends HybridSecureStoreHost {
   }
 
   @override
-  Uint8List? getValue(NveSurfaceToken surface, String service, String account) {
+  Uint8List? getValue(NvSurfaceToken surface, String service, String account) {
     validateSecureStoreKey(service, account);
     final raw = _backend.get(service, account);
     return raw == null ? null : Uint8List.fromList(raw);
   }
 
   @override
-  void setValue(NveSurfaceToken surface, String service, String account, Uint8List secret) {
+  void setValue(NvSurfaceToken surface, String service, String account, Uint8List secret) {
     validateSecureStoreKey(service, account);
     _backend.set(service, account, Uint8List.fromList(secret));
   }
 
   @override
-  bool delete(NveSurfaceToken surface, String service, String account) {
+  bool delete(NvSurfaceToken surface, String service, String account) {
     validateSecureStoreKey(service, account);
     return _backend.delete(service, account);
   }

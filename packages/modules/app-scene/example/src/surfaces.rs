@@ -3,15 +3,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_abi::SurfaceId;
-use nve_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
-use nve_app_scene::{
+use nativeview_abi::SurfaceId;
+use nativeview_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
+use nativeview_app_scene::{
     AppPresence, AppSceneEvent, FlyoutChrome, SurfaceLifecycleKind, EVENT_DISPLAYS_CHANGED,
-    EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE, NVE_MOD_APP_SCENE_SERVICE_ID,
+    EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE, NV_MOD_APP_SCENE_SERVICE_ID,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{use_direct_event, use_direct_host, use_shared_atom};
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{use_direct_event, use_direct_host, use_shared_atom};
+use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Col, Row, Separator,
     ThemeProvider,
 };
@@ -54,7 +54,7 @@ pub(crate) fn DemoPopover(surface_id: SurfaceId) -> Element {
 
     // Receive live display/presence updates when `"popover"` runs standalone without `"controller"`.
     use_direct_event(
-        NVE_MOD_APP_SCENE_SERVICE_ID,
+        NV_MOD_APP_SCENE_SERVICE_ID,
         EVENT_DISPLAYS_CHANGED,
         move |payload| {
             if !MONITOR_STATE.get().controller_mounted
@@ -66,7 +66,7 @@ pub(crate) fn DemoPopover(surface_id: SurfaceId) -> Element {
         },
     );
     use_direct_event(
-        NVE_MOD_APP_SCENE_SERVICE_ID,
+        NV_MOD_APP_SCENE_SERVICE_ID,
         EVENT_PRESENCE_CHANGED,
         move |payload| {
             if !MONITOR_STATE.get().controller_mounted
@@ -132,7 +132,7 @@ pub(crate) fn DemoPopover(surface_id: SurfaceId) -> Element {
                     gap: 10.0,
                     Row {
                         gap: 8.0,
-                        text { "NVE App Scene Demo" }
+                        text { "NV App Scene Demo" }
                         Badge { label: status_label, variant: status_variant }
                         Badge { label: presence_label, variant: BadgeVariant::Accent }
                     }
@@ -274,7 +274,7 @@ pub(crate) fn DemoSettings(surface_id: SurfaceId) -> Element {
 
     let host_close = host.clone();
     use_direct_event(
-        NVE_MOD_APP_SCENE_SERVICE_ID,
+        NV_MOD_APP_SCENE_SERVICE_ID,
         EVENT_SURFACE_LIFECYCLE,
         move |payload| {
             let Some(AppSceneEvent::SurfaceLifecycle {

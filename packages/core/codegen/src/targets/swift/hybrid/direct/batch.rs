@@ -33,7 +33,7 @@ pub(crate) fn emit_swift_batch_builder(
             let ok_ty = swift_type(bm.ok_ty);
             writeln!(
                 out,
-                "private func _nveDec_{snake}_{mn}(_ r: inout WireReader) throws(WireCodecError) -> {ok_ty} {{"
+                "private func _nvDec_{snake}_{mn}(_ r: inout WireReader) throws(WireCodecError) -> {ok_ty} {{"
             );
             writeln!(out, "    let _val: {ok_ty}");
             emit_swift_wire_read(out, "    ", "r", "_val", bm.ok_ty, spec, 0);
@@ -90,7 +90,7 @@ pub(crate) fn emit_swift_batch_builder(
             );
             writeln!(out, "        let _ridx = expectedReplies");
             writeln!(out, "        if encodeErr == ModStatus.ok.rawValue {{");
-            writeln!(out, "            if opCount >= nveDirectBatchMaxOps {{");
+            writeln!(out, "            if opCount >= nvDirectBatchMaxOps {{");
             writeln!(out, "                encodeErr = ModStatus.codec.rawValue");
             writeln!(out, "            }} else {{");
             writeln!(out, "                do {{");
@@ -106,7 +106,7 @@ pub(crate) fn emit_swift_batch_builder(
                     0,
                 );
             }
-            writeln!(out, "                    guard writer.bytes.count <= Int(nveDirectBatchMaxBytes) else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "                    guard writer.bytes.count <= Int(nvDirectBatchMaxBytes) else {{ throw WireCodecError.lenOverflow }}");
             writeln!(out, "                    opCount += 1");
             writeln!(out, "                    expectedReplies += 1");
             writeln!(out, "                    try writer.patchU32(at: 4, opCount)");
@@ -117,14 +117,14 @@ pub(crate) fn emit_swift_batch_builder(
             writeln!(out, "        }}");
             writeln!(
                 out,
-                "        return BatchReplyToken<{ok_ty}>(replyIdx: _ridx, batchGen: batchGen, expectedOpcode: {}, decode: _nveDec_{snake}_{mn_snake})",
+                "        return BatchReplyToken<{ok_ty}>(replyIdx: _ridx, batchGen: batchGen, expectedOpcode: {}, decode: _nvDec_{snake}_{mn_snake})",
                 bm.opcode
             );
             writeln!(out, "    }}");
         } else {
             writeln!(out, "    public mutating func {mname}({}) {{", params.join(", "));
             writeln!(out, "        if encodeErr == ModStatus.ok.rawValue {{");
-            writeln!(out, "            if opCount >= nveDirectBatchMaxOps {{");
+            writeln!(out, "            if opCount >= nvDirectBatchMaxOps {{");
             writeln!(out, "                encodeErr = ModStatus.codec.rawValue");
             writeln!(out, "            }} else {{");
             writeln!(out, "                do {{");
@@ -140,7 +140,7 @@ pub(crate) fn emit_swift_batch_builder(
                     0,
                 );
             }
-            writeln!(out, "                    guard writer.bytes.count <= Int(nveDirectBatchMaxBytes) else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "                    guard writer.bytes.count <= Int(nvDirectBatchMaxBytes) else {{ throw WireCodecError.lenOverflow }}");
             writeln!(out, "                    opCount += 1");
             writeln!(out, "                    try writer.patchU32(at: 4, opCount)");
             writeln!(out, "                }} catch {{");
@@ -180,7 +180,7 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
     } else {
         writeln!(out, "        if _cmds.isEmpty {{ return }}");
     }
-    writeln!(out, "        var _failedOp: UInt32 = nveDirectBatchNoOpIndex");
+    writeln!(out, "        var _failedOp: UInt32 = nvDirectBatchNoOpIndex");
     if batch.has_replies {
         writeln!(out, "        let _okSink = DirectBytesSinkCollector()");
     }
@@ -215,7 +215,7 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
     if batch.has_replies {
         writeln!(out, "            if _okSink.called {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"on_ok called on batch error\") }}");
     }
-    writeln!(out, "            let _oi: UInt32? = _failedOp == nveDirectBatchNoOpIndex ? nil : _failedOp");
+    writeln!(out, "            let _oi: UInt32? = _failedOp == nvDirectBatchNoOpIndex ? nil : _failedOp");
     writeln!(out, "            if let _idx = _oi, _idx >= batch.opCount {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"out-of-range failedOp from peer\") }}");
     if batch.uses_err_sink() {
         writeln!(out, "            var _detail: String? = nil");
@@ -243,12 +243,12 @@ pub(crate) fn emit_swift_direct_client_submit_batch(
 
 /// Emits `beginBatch` / `endBatch` / `executeBatch` protocol requirements on `Hybrid<Pascal>Host`.
 pub(crate) fn emit_swift_host_batch_protocol_members(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>) {
-    writeln!(out, "    func beginBatch(surface: NveSurfaceToken) throws");
-    writeln!(out, "    func endBatch(surface: NveSurfaceToken, committed: Bool) throws");
+    writeln!(out, "    func beginBatch(surface: NvSurfaceToken) throws");
+    writeln!(out, "    func endBatch(surface: NvSurfaceToken, committed: Bool) throws");
     if batch.has_replies {
-        writeln!(out, "    func executeBatch(surface: NveSurfaceToken, cmds: [UInt8]) throws -> [UInt8]");
+        writeln!(out, "    func executeBatch(surface: NvSurfaceToken, cmds: [UInt8]) throws -> [UInt8]");
     } else {
-        writeln!(out, "    func executeBatch(surface: NveSurfaceToken, cmds: [UInt8]) throws");
+        writeln!(out, "    func executeBatch(surface: NvSurfaceToken, cmds: [UInt8]) throws");
     }
 }
 
@@ -263,9 +263,9 @@ pub(crate) fn emit_swift_host_batch_extension(
     let ret_part = if batch.has_replies { " -> [UInt8]" } else { "" };
 
     writeln!(out, "extension Hybrid{pascal}Host {{");
-    writeln!(out, "    public func beginBatch(surface: NveSurfaceToken) throws {{}}");
-    writeln!(out, "    public func endBatch(surface: NveSurfaceToken, committed: Bool) throws {{}}");
-    writeln!(out, "    public func executeBatch(surface: NveSurfaceToken, cmds: [UInt8]) throws{ret_part} {{");
+    writeln!(out, "    public func beginBatch(surface: NvSurfaceToken) throws {{}}");
+    writeln!(out, "    public func endBatch(surface: NvSurfaceToken, committed: Bool) throws {{}}");
+    writeln!(out, "    public func executeBatch(surface: NvSurfaceToken, cmds: [UInt8]) throws{ret_part} {{");
     writeln!(out, "        let (_opCount, _r0) = try readBatchHeader(cmds, expectedSchemaHash: {pascal}DirectConstants.schemaHash)");
     if batch.has_replies {
         writeln!(out, "        if _opCount == 0 {{ return [] }}");
@@ -443,14 +443,14 @@ pub(crate) fn emit_swift_host_submit_batch_thunk(out: &mut CodeWriter, batch: &D
     writeln!(out, "        _v.submit_batch = {{ {} in", c_args.join(", "));
     writeln!(out, "            if let _fop = _outFailedOp, (UInt(bitPattern: _fop) & 3) != 0 {{ return ModStatus.invalidArg.rawValue }}");
     writeln!(out, "            let _setFailed: (UInt32) -> Void = {{ _idx in _outFailedOp?.pointee = _idx }}");
-    writeln!(out, "            guard let _ctx else {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.nullHandle.rawValue }}");
+    writeln!(out, "            guard let _ctx else {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.nullHandle.rawValue }}");
     if batch.has_replies {
-        writeln!(out, "            guard let _onOk else {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.invalidArg.rawValue }}");
+        writeln!(out, "            guard let _onOk else {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.invalidArg.rawValue }}");
     }
-    writeln!(out, "            if _cmdsLen < 0 || (_cmdsLen > 0 && _cmdsPtr == nil) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.invalidArg.rawValue }}");
-    writeln!(out, "            if _cmdsLen > Int(nveDirectBatchMaxBytes) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.codec.rawValue }}");
+    writeln!(out, "            if _cmdsLen < 0 || (_cmdsLen > 0 && _cmdsPtr == nil) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.invalidArg.rawValue }}");
+    writeln!(out, "            if _cmdsLen > Int(nvDirectBatchMaxBytes) {{ _setFailed(nvDirectBatchNoOpIndex); return ModStatus.codec.rawValue }}");
     writeln!(out, "            let _cmds: [UInt8] = _cmdsLen > 0 ? Array(UnsafeBufferPointer(start: _cmdsPtr!, count: _cmdsLen)) : []");
-    writeln!(out, "            let _canon = _surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : _surface");
+    writeln!(out, "            let _canon = _surface.surface_id == 0 ? NvSurfaceToken(surface_id: 0, reload_gen: 0) : _surface");
     writeln!(out, "            let _impl = Unmanaged<_Box>.fromOpaque(_ctx).takeUnretainedValue().impl");
     writeln!(out, "            do {{");
     writeln!(out, "                let (_hdrOps, _) = try readBatchHeader(_cmds, expectedSchemaHash: {pascal}DirectConstants.schemaHash)");
@@ -458,7 +458,7 @@ pub(crate) fn emit_swift_host_submit_batch_thunk(out: &mut CodeWriter, batch: &D
     if batch.has_replies {
         writeln!(out, "                    _onOk(_okCtx, nil, 0)");
     }
-    writeln!(out, "                    _setFailed(nveDirectBatchNoOpIndex)");
+    writeln!(out, "                    _setFailed(nvDirectBatchNoOpIndex)");
     writeln!(out, "                    return ModStatus.ok.rawValue");
     writeln!(out, "                }}");
     if batch.has_replies {
@@ -467,24 +467,24 @@ pub(crate) fn emit_swift_host_submit_batch_thunk(out: &mut CodeWriter, batch: &D
     } else {
         writeln!(out, "                try _impl.executeBatch(surface: _canon, cmds: _cmds)");
     }
-    writeln!(out, "                _setFailed(nveDirectBatchNoOpIndex)");
+    writeln!(out, "                _setFailed(nvDirectBatchNoOpIndex)");
     writeln!(out, "                return ModStatus.ok.rawValue");
     writeln!(out, "            }} catch let _be as BatchError {{");
-    writeln!(out, "                _setFailed(_be.opIndex ?? nveDirectBatchNoOpIndex)");
+    writeln!(out, "                _setFailed(_be.opIndex ?? nvDirectBatchNoOpIndex)");
     if batch.uses_err_sink() {
         writeln!(out, "                if let _ef = _onErr, var _msg = _be.detail {{ _msg.withUTF8 {{ _b in _ef(_errCtx, _b.isEmpty ? nil : _b.baseAddress, _b.count) }} }}");
     }
     writeln!(out, "                let _c = _be.statusCode");
     writeln!(out, "                return _c < 0 ? _c : ModStatus.internalError.rawValue");
     writeln!(out, "            }} catch let _de as DirectError {{");
-    writeln!(out, "                _setFailed(nveDirectBatchNoOpIndex)");
+    writeln!(out, "                _setFailed(nvDirectBatchNoOpIndex)");
     if batch.uses_err_sink() {
         writeln!(out, "                if case .remote(var _msg) = _de {{ if let _ef = _onErr {{ _msg.withUTF8 {{ _b in _ef(_errCtx, _b.isEmpty ? nil : _b.baseAddress, _b.count) }} }}; return ModStatus.errMessage.rawValue }}");
     }
     writeln!(out, "                if case .status(let _c) = _de {{ return _c < 0 ? _c : ModStatus.internalError.rawValue }}");
     writeln!(out, "                return ModStatus.internalError.rawValue");
     writeln!(out, "            }} catch let _e {{");
-    writeln!(out, "                _setFailed(nveDirectBatchNoOpIndex)");
+    writeln!(out, "                _setFailed(nvDirectBatchNoOpIndex)");
     if batch.uses_err_sink() {
         writeln!(out, "                if let _ef = _onErr {{ var _msg = String(describing: _e); _msg.withUTF8 {{ _b in _ef(_errCtx, _b.isEmpty ? nil : _b.baseAddress, _b.count) }} }}");
         writeln!(out, "                return ModStatus.errMessage.rawValue");
@@ -496,11 +496,11 @@ pub(crate) fn emit_swift_host_submit_batch_thunk(out: &mut CodeWriter, batch: &D
     writeln!(out, "        }}");
 }
 
-/// Emits `case nveDirectMethodSubmitBatch:` inside Swift `wireToDirect`.
+/// Emits `case nvDirectMethodSubmitBatch:` inside Swift `wireToDirect`.
 pub(crate) fn emit_swift_wire_batch_case(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>) {
-    writeln!(out, "        case nveDirectMethodSubmitBatch:");
+    writeln!(out, "        case nvDirectMethodSubmitBatch:");
     writeln!(out, "            guard let _fn = ops.submit_batch else {{ return ModStatus.unsupported.rawValue }}");
-    writeln!(out, "            var _failedOp: UInt32 = nveDirectBatchNoOpIndex");
+    writeln!(out, "            var _failedOp: UInt32 = nvDirectBatchNoOpIndex");
     if batch.has_replies {
         writeln!(out, "            let _okSink = DirectBytesSinkCollector()");
     }

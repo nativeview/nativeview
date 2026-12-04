@@ -1,7 +1,7 @@
-//! `Overlay` sparse table (`nve.overlay`) plus shared anchor geometry enums
+//! `Overlay` sparse table (`nv.overlay`) plus shared anchor geometry enums
 //! (`OverlayLayer`, `Side`, `Alignment`, `OverlayPlacement`, `OverlayFlags`).
 
-use nve_store::{word_flags, NveTable, Rgba, Str, WordEnum};
+use nativeview_store::{word_flags, NvTable, Rgba, Str, WordEnum};
 
 /// Default modal backdrop scrim (`rgba(15, 23, 42, 140)`), matching the Web `::backdrop` fallback.
 pub const DEFAULT_OVERLAY_BACKDROP: Rgba = Rgba::new(15, 23, 42, 140);
@@ -17,7 +17,7 @@ pub enum OverlayLayer {
     Menu = 3,
 }
 
-/// Per-node top-layer state resolved once per commit by `nve_layout::TopLayerIndex` (dense,
+/// Per-node top-layer state resolved once per commit by `nativeview_layout::TopLayerIndex` (dense,
 /// `#[repr(u8)]` so the whole column can be published zero-copy as `*const u8`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -35,26 +35,26 @@ pub enum TopLayerState {
 
 // The `top_layer_states` scene fact publishes this column as-is: discriminants are the ABI values.
 const _: () = {
-    assert!(TopLayerState::None as u8 == nve_abi::NVE_TOP_LAYER_STATE_NONE);
-    assert!(TopLayerState::Hoisted as u8 == nve_abi::NVE_TOP_LAYER_STATE_HOISTED);
-    assert!(TopLayerState::Hidden as u8 == nve_abi::NVE_TOP_LAYER_STATE_HIDDEN);
+    assert!(TopLayerState::None as u8 == nativeview_abi::NV_TOP_LAYER_STATE_NONE);
+    assert!(TopLayerState::Hoisted as u8 == nativeview_abi::NV_TOP_LAYER_STATE_HOISTED);
+    assert!(TopLayerState::Hidden as u8 == nativeview_abi::NV_TOP_LAYER_STATE_HIDDEN);
     assert!(size_of::<TopLayerState>() == 1);
 };
 
-impl From<OverlayLayer> for nve_abi::NveOverlayLayer {
+impl From<OverlayLayer> for nativeview_abi::NvOverlayLayer {
     #[inline(always)]
     fn from(layer: OverlayLayer) -> Self {
         Self(layer as u8)
     }
 }
 
-// The published `NveOverlayLayer` values are exactly this enum's discriminants.
+// The published `NvOverlayLayer` values are exactly this enum's discriminants.
 const _: () = {
-    assert!(OverlayLayer::Popover as u8 == nve_abi::NveOverlayLayer::POPOVER.raw());
-    assert!(OverlayLayer::Modal as u8 == nve_abi::NveOverlayLayer::MODAL.raw());
-    assert!(OverlayLayer::Tooltip as u8 == nve_abi::NveOverlayLayer::TOOLTIP.raw());
-    assert!(OverlayLayer::Menu as u8 == nve_abi::NveOverlayLayer::MENU.raw());
-    assert!(OverlayLayer::Menu as u8 == nve_abi::NveOverlayLayer::MAX.raw());
+    assert!(OverlayLayer::Popover as u8 == nativeview_abi::NvOverlayLayer::POPOVER.raw());
+    assert!(OverlayLayer::Modal as u8 == nativeview_abi::NvOverlayLayer::MODAL.raw());
+    assert!(OverlayLayer::Tooltip as u8 == nativeview_abi::NvOverlayLayer::TOOLTIP.raw());
+    assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MENU.raw());
+    assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MAX.raw());
 };
 
 /// Primary side relative to an anchor rectangle.
@@ -234,10 +234,10 @@ impl OverlayFlags {
     }
 }
 
-/// Cross-platform floating overlay table (`nve.overlay`) driving top-layer promotion,
+/// Cross-platform floating overlay table (`nv.overlay`) driving top-layer promotion,
 /// anchor-relative positioning, collision flipping/shifting, and modal backdrop scrims.
-#[derive(NveTable)]
-#[nve_table(name = "nve.overlay", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.overlay", storage = "sparse", flags = "publish")]
 pub struct Overlay {
     #[effect(realize, layout, paint)]
     pub layer: OverlayLayer,

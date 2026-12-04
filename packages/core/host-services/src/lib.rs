@@ -1,5 +1,5 @@
-//! Minimal binary `NVE_IFACE_HOST = 5` host-service transport, FFI client, binary codec,
-//! and composable handler registry (`nve-host-services`).
+//! Minimal binary `NV_IFACE_HOST = 5` host-service transport, FFI client, binary codec,
+//! and composable handler registry (`nativeview-host-services`).
 //!
 //! This crate intentionally has **zero** dependencies on any `packages/modules/*` capability
 //! crate. Each standalone capability module implements [`HostServiceHandler`] for its own
@@ -25,7 +25,7 @@ pub use bridge::{dispatch_ffi_channel_publish, dispatch_ffi_invoke, HostCallback
 pub use codec::{MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS};
 pub use completion::{CompletionSink, HandlerReply, DEFAULT_COMPLETION_QUEUE_CAP};
 pub use error::ServiceError;
-pub use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec, NveDecode, NveEncode};
+pub use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvCodec, NvDecode, NvEncode};
 pub use events::{
     TypedAsyncTable, TypedEventBus, TypedEventSubscription, TypedHostEvent,
     DEFAULT_TYPED_EVENT_QUEUE_CAP,

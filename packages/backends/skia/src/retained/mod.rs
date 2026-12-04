@@ -28,12 +28,12 @@ mod oracle;
 #[cfg(test)]
 pub(crate) use oracle::tests as oracle_tests;
 
-use nve_abi::table::effect;
-use nve_abi::NodeId;
-use nve_engine::Viewport;
-use nve_layout::{InspectorHeatTracker, ScopeIdx, StackingPlan, StoreLayoutEngine};
-use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::{DebugId, Overlay, Responsive, Scroll, Transform, Typography};
+use nativeview_abi::table::effect;
+use nativeview_abi::NodeId;
+use nativeview_engine::Viewport;
+use nativeview_layout::{InspectorHeatTracker, ScopeIdx, StackingPlan, StoreLayoutEngine};
+use nativeview_store::{ChangeSet, NodeStore, NvTable};
+use nativeview_tables::tables::{DebugId, Overlay, Responsive, Scroll, Transform, Typography};
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use emit::SceneSyncEnv;
@@ -47,7 +47,7 @@ pub(crate) use replay::skia::paint_scene_onto_skia_canvas;
 use crate::frame_hook::SkiaFrameHooks;
 use crate::DisplayList;
 
-pub use nve_layout::SceneDirtyKind;
+pub use nativeview_layout::SceneDirtyKind;
 
 /// Cumulative diagnostic counters recording which synchronization paths [`CompositorScene`] took.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

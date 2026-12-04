@@ -3,9 +3,9 @@
 //! colors; they ask for a tier's [`Outline`].
 
 use dioxus_signals::ReadableExt;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::TypedStyle;
-use nve_ui::{Theme, use_theme};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::TypedStyle;
+use nativeview_ui::{Theme, use_theme};
 
 use crate::theme::{LayoutMetrics, XRayPalette};
 use crate::ui::store::use_studio;
@@ -184,7 +184,7 @@ impl StudioStyle {
         }
     }
 
-    /// Typed style of a compact `nve-ui` control: base sizing, horizontal padding, corner radius,
+    /// Typed style of a compact `nativeview-ui` control: base sizing, horizontal padding, corner radius,
     /// and an optional selectable paint (`Some(active)`).
     pub fn compact_control(
         &self,
@@ -245,11 +245,11 @@ impl StudioStyle {
 /// `data-*` attributes (`(name, value)` pairs) of a node, for web hosts and test probes.
 pub(crate) fn data_attrs<const N: usize>(
     pairs: [(&'static str, String); N],
-) -> nve_dioxus::TableAttr {
+) -> nativeview_dioxus::TableAttr {
     let pairs: Vec<(String, String)> = pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-    nve_dioxus::table_attr_fn(move |tx, node| {
-        tx.edit::<nve_web_html::HtmlDataAttrs>(node)
-            .entries(Some(nve_web_html::DataAttrList::from_pairs(pairs.clone())));
+    nativeview_dioxus::table_attr_fn(move |tx, node| {
+        tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
+            .entries(Some(nativeview_web_html::DataAttrList::from_pairs(pairs.clone())));
     })
 }
 

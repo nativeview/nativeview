@@ -1,12 +1,12 @@
 //! HTTP response builders, `FormOutcome` / `PreflightError`, and shared reply-header parsing
-//! for `nve-server`.
+//! for `nativeview-server`.
 
 use std::borrow::Cow;
 
 use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
-use nve_rpc::{
+use nativeview_rpc::{
     classify_http_reply, encode_protocol_error_json, format_invalidate_sink, CodecError,
     CodecFormat, Effect, FieldErrors, FormPairs, RawReply, ReplyKind, RpcStatus, TagSink,
     CONTENT_TYPE_ERROR_JSON, ERROR_KIND_DOMAIN, ERROR_KIND_FORM_VALIDATION, ERROR_KIND_PROTOCOL,
@@ -282,9 +282,9 @@ pub(crate) fn outcome_to_raw_reply(
 }
 
 /// Shared HTTP reply metadata parser used by both [`crate::DirectTransport`] and HTTP client
-/// transports (e.g. `nve-http-hyper::HyperTransport`).
+/// transports (e.g. `nativeview-http-hyper::HyperTransport`).
 ///
-/// Any malformed or overflowing `Nve-Invalidate` header safely collapses to `invalidate_all = true`
+/// Any malformed or overflowing `Nv-Invalidate` header safely collapses to `invalidate_all = true`
 /// rather than failing the call, preventing clients from retrying an already-committed mutation.
 pub fn parse_rpc_http_reply(status: StatusCode, headers: &HeaderMap, body: Bytes) -> RawReply {
     let error_kind = headers.get(&HDR_ERROR_KIND).map(HeaderValue::as_bytes);

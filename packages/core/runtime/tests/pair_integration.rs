@@ -1,4 +1,4 @@
-//! End-to-end live loopback integration tests for `SurfaceRuntime` embedded `nve-wire[client]`
+//! End-to-end live loopback integration tests for `SurfaceRuntime` embedded `nativeview-wire[client]`
 //! pairing over both the Rust API and the C ABI (`pair_connect`, `pair_is_connected`, `tick`,
 //! `scene_acquire`, `dispatch_events`, automatic reconnect + `KeyframeRequest` + `SceneKeyframe`
 //! recovery, and `pair_disconnect`).
@@ -17,22 +17,22 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nve_abi::{
-    EventBatchBuf, FrameId, InteractionEvent, NveBufferSlice, NveRuntimeApi, NveRuntimeConfig,
-    NveRuntimeMetrics, NveRuntimeStatus, NveSceneView, NveStrSlice, SurfaceId, TimestampUs,
-    ValidatedEvents, NVE_RUNTIME_ABI_VERSION,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, InteractionEvent, NvBufferSlice, NvRuntimeApi, NvRuntimeConfig,
+    NvRuntimeMetrics, NvRuntimeStatus, NvSceneView, NvStrSlice, SurfaceId, TimestampUs,
+    ValidatedEvents, NV_RUNTIME_ABI_VERSION,
 };
-use nve_engine::Viewport;
-use nve_runtime::{
-    nve_runtime_get_interface, AppFrame, RuntimeApp, RuntimeBuilder, RuntimeError,
+use nativeview_engine::Viewport;
+use nv_runtime::{
+    nv_runtime_get_interface, AppFrame, RuntimeApp, RuntimeBuilder, RuntimeError,
 };
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Interaction, Layout, TextContent, Visual};
-use nve_wire::{NveWireKind, NveWireServer, NveWireServerConfig};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Interaction, Layout, TextContent, Visual};
+use nativeview_wire::{NvWireKind, NvWireServer, NvWireServerConfig};
 
-pub(crate) fn get_api() -> NveRuntimeApi {
-    let ptr = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+pub(crate) fn get_api() -> NvRuntimeApi {
+    let ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
     assert!(!ptr.is_null());
     // SAFETY: Static vtable returned for matching ABI version.
     unsafe { *ptr }
@@ -99,7 +99,7 @@ pub(crate) fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> b
     pred()
 }
 
-pub(crate) fn read_text_slab(view: &NveSceneView) -> String {
+pub(crate) fn read_text_slab(view: &NvSceneView) -> String {
     if view.text_slab.is_null() || view.text_slab_len == 0 {
         return String::new();
     }
@@ -124,7 +124,7 @@ impl RuntimeApp for DummyLocalApp {
 fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
     let api = get_api();
     let token = "rt-pair-live-token";
-    let server1 = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server1 = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("udp addr"),
         "127.0.0.1:0".parse().expect("tcp addr"),
         token,
@@ -134,7 +134,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
     let (mut scene_srv, frame1) = StatefulSceneServer::new("INITIAL_REMOTE_V1");
     let _ = server1.broadcast_scene_keyframe(1, &frame1);
 
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 1,
         width: 400.0,
         height: 300.0,
@@ -161,39 +161,39 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
                 Some(on_pair_wake),
                 (&raw const PAIR_WAKES).cast_mut().cast::<c_void>(),
             ),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
     }
 
     // Invalid UTF-8 & empty URI/token are rejected cleanly with InvalidArg.
     let bad_utf8 = [0xFFu8, 0xFEu8];
-    let bad_slice = NveStrSlice {
+    let bad_slice = NvStrSlice {
         ptr: bad_utf8.as_ptr(),
         len: bad_utf8.len(),
     };
     // SAFETY: Valid handle and slices.
     unsafe {
         assert_eq!(
-            (api.pair_connect)(h, bad_slice, NveStrSlice::EMPTY),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.pair_connect)(h, bad_slice, NvStrSlice::EMPTY),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.pair_connect)(
                 h,
-                NveStrSlice::from_str("ws://127.0.0.1:9999/nve-wire"),
-                NveStrSlice::EMPTY
+                NvStrSlice::from_str("ws://127.0.0.1:9999/nativeview-wire"),
+                NvStrSlice::EMPTY
             ),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
     }
 
     // Connect via C ABI `pair_connect` using `ws://` URI + separate `token` slice.
-    let uri = format!("ws://{wss_addr}/nve-wire");
+    let uri = format!("ws://{wss_addr}/nativeview-wire");
     // SAFETY: Valid handle and stack UTF-8 slices.
     let rc = unsafe {
-        (api.pair_connect)(h, NveStrSlice::from_str(&uri), NveStrSlice::from_str(token))
+        (api.pair_connect)(h, NvStrSlice::from_str(&uri), NvStrSlice::from_str(token))
     };
-    assert_eq!(rc, NveRuntimeStatus::Ok.as_i32());
+    assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
 
     // Wait for background worker handshake and verify cross-thread `pair_is_connected`.
     assert!(
@@ -218,34 +218,34 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
         wait_until(Duration::from_secs(3), || {
             // SAFETY: Owner-thread tick on live handle.
             let tick_rc = unsafe { (api.tick)(h, 0.016, &mut changed) };
-            assert_eq!(tick_rc, NveRuntimeStatus::Ok.as_i32());
+            assert_eq!(tick_rc, NvRuntimeStatus::Ok.as_i32());
             changed == 1
         }),
         "initial paired frame never arrived"
     );
     assert!(PAIR_WAKES.load(Ordering::Acquire) >= 1);
 
-    // Inspect zero-copy view, verify `submit_nve2` rejected while paired (preserving view!),
+    // Inspect zero-copy view, verify `submit_nv02` rejected while paired (preserving view!),
     // and check `get_metrics`.
-    let mut view = NveSceneView::default();
-    let mut metrics = NveRuntimeMetrics::default();
+    let mut view = NvSceneView::default();
+    let mut metrics = NvRuntimeMetrics::default();
     // SAFETY: Valid handle and stack outputs.
     unsafe {
         assert_eq!(
-            (api.submit_nve2)(h, NveBufferSlice::from_slice(&frame1)),
-            NveRuntimeStatus::InvalidArg.as_i32()
+            (api.submit_nv02)(h, NvBufferSlice::from_slice(&frame1)),
+            NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             (api.scene_acquire)(h, &mut view),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(read_text_slab(&view).contains("INITIAL_REMOTE_V1"));
         assert!(view.node_capacity >= 3);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
 
         assert_eq!(
             (api.get_metrics)(h, &mut metrics),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert_eq!(metrics.pair_connected, 1);
         assert!(metrics.wire_bytes_rx > 0);
@@ -258,7 +258,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
     let mut ev_changed = 1u32;
     // SAFETY: Valid handle and stack event batch.
     let drc = unsafe { (api.dispatch_events)(h, ev_buf.as_raw_batch(), &mut ev_changed) };
-    assert_eq!(drc, NveRuntimeStatus::Ok.as_i32());
+    assert_eq!(drc, NvRuntimeStatus::Ok.as_i32());
     assert_eq!(ev_changed, 0);
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -267,7 +267,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
         let inbound = server1
             .recv_inbound_timeout(rem)
             .expect("server1 must receive upstream Press EventBatch");
-        if inbound.frame.kind != NveWireKind::EventBatch {
+        if inbound.frame.kind != NvWireKind::EventBatch {
             continue;
         }
         let decoded =
@@ -287,7 +287,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
             let mut ch = 0u32;
             // SAFETY: Owner-thread tick.
             let tick_rc = unsafe { (api.tick)(h, 0.016, &mut ch) };
-            assert_eq!(tick_rc, NveRuntimeStatus::Ok.as_i32());
+            assert_eq!(tick_rc, NvRuntimeStatus::Ok.as_i32());
             ch == 1
         }),
         "updated paired frame never arrived"
@@ -296,10 +296,10 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
     unsafe {
         assert_eq!(
             (api.scene_acquire)(h, &mut view),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(read_text_slab(&view).contains("CLICKED_REMOTE_V1"));
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // Kill server1 -> client detects disconnect -> restart server2 on SAME TCP port!
@@ -315,7 +315,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
 
     let rebind_deadline = Instant::now() + Duration::from_secs(3);
     let server2 = loop {
-        match NveWireServer::bind_sync(NveWireServerConfig::new(
+        match NvWireServer::bind_sync(NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("udp addr"),
             wss_addr,
             token,
@@ -332,7 +332,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
     let kf_req = server2
         .recv_inbound_timeout(Duration::from_secs(4))
         .expect("server2 must receive KeyframeRequest after reconnect");
-    assert_eq!(kf_req.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(kf_req.frame.kind, NvWireKind::KeyframeRequest);
 
     // Server2 responds with a full `SceneKeyframe` carrying a fresh tree.
     let keyframe = encode_scene("RECOVERED_KEYFRAME_V2");
@@ -342,7 +342,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
             let mut ch = 0u32;
             // SAFETY: Owner-thread tick.
             let tick_rc = unsafe { (api.tick)(h, 0.016, &mut ch) };
-            assert_eq!(tick_rc, NveRuntimeStatus::Ok.as_i32());
+            assert_eq!(tick_rc, NvRuntimeStatus::Ok.as_i32());
             ch == 1
         }),
         "reconnected SceneKeyframe never arrived"
@@ -353,7 +353,7 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
         assert_eq!((api.pair_is_connected)(h), 1);
         assert_eq!(
             (api.scene_acquire)(h, &mut view),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         let text = read_text_slab(&view);
         assert!(
@@ -364,18 +364,18 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
             !text.contains("CLICKED_REMOTE_V1"),
             "SceneKeyframe must reset prior replica text slab"
         );
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
 
         // `pair_disconnect` cleanly stops worker, clears view, and is idempotent.
-        assert_eq!((api.pair_disconnect)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.pair_disconnect)(h), NvRuntimeStatus::Ok.as_i32());
         assert_eq!((api.pair_is_connected)(h), 0);
-        assert_eq!((api.pair_disconnect)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.pair_disconnect)(h), NvRuntimeStatus::Ok.as_i32());
         assert_eq!(
             (api.scene_acquire)(h, &mut view),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         assert!(view.rows.is_null() && view.node_capacity == 0);
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     server2.shutdown();
@@ -403,7 +403,7 @@ impl RuntimeApp for LocalSceneApp {
         false
     }
 
-    fn snapshot_state(&mut self) -> Result<&[u8], nve_runtime::app::CapabilityUnsupported> {
+    fn snapshot_state(&mut self) -> Result<&[u8], nv_runtime::app::CapabilityUnsupported> {
         Ok(b"local-state")
     }
 }
@@ -431,15 +431,15 @@ fn pair_connect_swaps_a_local_app_atomically_and_failed_connects_keep_it() {
         .build();
     let _ = rt.tick(0.016).unwrap();
     let scene_text =
-        |rt: &nve_runtime::SurfaceRuntime| read_text_slab(rt.acquire_scene().unwrap().view());
+        |rt: &nv_runtime::SurfaceRuntime| read_text_slab(rt.acquire_scene().unwrap().view());
     assert!(scene_text(&rt).contains("LOCAL_APP"));
 
     // Rejected connects never touch the running app, its scene, or its state.
     for bad in [
         "",
         "not-a-url",
-        "wss://127.0.0.1:8092/nve-wire",
-        "ws://127.0.0.1:0/nve-wire",
+        "wss://127.0.0.1:8092/nativeview-wire",
+        "ws://127.0.0.1:0/nativeview-wire",
     ] {
         assert!(
             matches!(rt.pair_connect(bad, "tok"), Err(RuntimeError::InvalidArg(_))),
@@ -453,14 +453,14 @@ fn pair_connect_swaps_a_local_app_atomically_and_failed_connects_keep_it() {
 
     // A valid connect replaces the app in one write: dropped, replica reset, pairing installed.
     let token = "app-to-pair-tok";
-    let srv = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let srv = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
     .unwrap();
     let _ = srv.broadcast_scene_keyframe(1, &encode_scene("REMOTE_SCENE"));
-    rt.pair_connect(&format!("ws://{}/nve-wire", srv.wss_addr()), token)
+    rt.pair_connect(&format!("ws://{}/nativeview-wire", srv.wss_addr()), token)
         .expect("pairing replaces the local app");
     assert_eq!(
         DROPS.load(Ordering::Acquire),
@@ -488,19 +488,19 @@ fn pair_connect_swaps_a_local_app_atomically_and_failed_connects_keep_it() {
 
 #[test]
 fn pair_connect_and_disconnect_each_start_a_new_scene_epoch() {
-    let epoch = |rt: &nve_runtime::SurfaceRuntime| rt.acquire_scene().unwrap().view().scene_epoch;
+    let epoch = |rt: &nv_runtime::SurfaceRuntime| rt.acquire_scene().unwrap().view().scene_epoch;
     let mut rt = RuntimeBuilder::new().build();
-    rt.submit_nve2(&encode_scene("LOCAL")).expect("local keyframe");
+    rt.submit_nv02(&encode_scene("LOCAL")).expect("local keyframe");
     let e0 = epoch(&rt);
     let token = "epoch-tok";
-    let srv = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let srv = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
     .unwrap();
     let _ = srv.broadcast_scene_keyframe(1, &encode_scene("REMOTE"));
-    rt.pair_connect(&format!("ws://{}/nve-wire", srv.wss_addr()), token)
+    rt.pair_connect(&format!("ws://{}/nativeview-wire", srv.wss_addr()), token)
         .expect("pair");
     let e1 = epoch(&rt);
     assert_eq!(e1, e0.wrapping_add(1), "pairing discards the local scene");

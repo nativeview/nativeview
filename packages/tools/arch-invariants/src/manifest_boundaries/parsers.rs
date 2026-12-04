@@ -11,8 +11,8 @@ use crate::source_lexer::{lex_spans, strip, Lang, SpanKind, Strip};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManifestRef {
     pub line: usize,
-    /// Canonicalized target (e.g. `hosts/apple-common`, `packages/modules/svg`, `nve::svg_cxx`,
-    /// `dev.nve:compose-kit`).
+    /// Canonicalized target (e.g. `hosts/apple-common`, `packages/modules/svg`, `nv::svg_cxx`,
+    /// `io.github.nativeview:compose-kit`).
     pub target: String,
     /// True when the reference is an explicitly `PRIVATE` CMake `target_link_libraries` edge.
     pub is_private: bool,
@@ -103,8 +103,8 @@ const KNOWN_PATH_VAR_PREFIXES: &[&str] = &[
     "${PODS_TARGET_SRCROOT}/",
 ];
 
-/// Resolves a single path literal that may be repo-root-prefixed (`${NVE_REPO_ROOT}/hosts`,
-/// `${NVE_REPO_ROOT}/hosts/...`, `hosts/...`, `packages/modules/...`) or parent-relative
+/// Resolves a single path literal that may be repo-root-prefixed (`${NV_REPO_ROOT}/hosts`,
+/// `${NV_REPO_ROOT}/hosts/...`, `hosts/...`, `packages/modules/...`) or parent-relative
 /// (`../...`, `${CMAKE_CURRENT_LIST_DIR}/../...`) from `base_dir`. Rejects URLs (`://`).
 pub(super) fn resolve_manifest_path(base_dir: &str, raw: &str) -> Option<String> {
     let cleaned = raw.trim().trim_matches(['"', '\'']).replace('\\', "/");

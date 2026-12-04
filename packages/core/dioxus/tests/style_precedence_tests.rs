@@ -1,4 +1,4 @@
-//! Style precedence on `NveMutationWriter`, written straight into the `NodeStore` tables:
+//! Style precedence on `NvMutationWriter`, written straight into the `NodeStore` tables:
 //! numeric shorthand vs longhand order-independence, `TypedStyle` vs numeric standalone
 //! precedence and layer removal, and per-property text inheritance (explicit vs inherited
 //! `Typography` fields).
@@ -7,9 +7,9 @@
 mod style_scene;
 
 use dioxus_core::AttributeValue;
-use nve_abi::ColorRgba;
-use nve_dioxus::TypedStyle;
-use nve_store::{Length, Rgba};
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::TypedStyle;
+use nativeview_store::{Length, Rgba};
 use style_scene::{Scene, typed};
 
 const RED: Rgba = Rgba::rgb(239, 68, 68);
@@ -90,15 +90,15 @@ fn typed_style_and_standalone_numeric_layer_removal_converge() {
     ]);
     assert_eq!(scene.padding("layered_pad"), padding(8.0, 8.0, 8.0, 8.0));
 
-    // Same frame: clear `nve_style` on `typed_only` while setting standalone `width: 240.0`,
+    // Same frame: clear `nv_style` on `typed_only` while setting standalone `width: 240.0`,
     // and clear standalone `padding` on `layered_pad` so `TypedStyle`'s 14px restores.
     scene.frame(&[
-        ("typed_only", &[("nve_style", AttributeValue::None), ("width", num(Some(240.0)))]),
+        ("typed_only", &[("nv_style", AttributeValue::None), ("width", num(Some(240.0)))]),
         ("layered_pad", &[("padding", AttributeValue::None)]),
     ]);
     assert_eq!(scene.layout("typed_only", |l| l.width()), Some(px(240.0)));
     assert!(
-        !scene.writer.store().has::<nve_tables::tables::Visual>(scene.node("typed_only")),
+        !scene.writer.store().has::<nativeview_tables::tables::Visual>(scene.node("typed_only")),
         "cleared TypedStyle must drop Visual row"
     );
     assert_eq!(scene.padding("layered_pad"), padding(14.0, 14.0, 14.0, 14.0));

@@ -1,4 +1,4 @@
-//! Studio Slice 1 Direct-FFI `nve-filesystem` Markdown import/save: async busy guard, cancellation, size limits, and fallbacks.
+//! Studio Slice 1 Direct-FFI `nativeview-filesystem` Markdown import/save: async busy guard, cancellation, size limits, and fallbacks.
 
 #![cfg(all(
     feature = "filesystem",
@@ -52,15 +52,15 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
         module
             .surface()
             .store()
-            .try_row::<nve_tables::tables::Interaction>(import_id)
+            .try_row::<nativeview_tables::tables::Interaction>(import_id)
             .is_some_and(|i| i.disabled()),
         "doc-import-md must be disabled while fs_busy"
     );
-    let mut dup_press = nve_abi::EventBatchBuf::new();
+    let mut dup_press = nativeview_abi::EventBatchBuf::new();
     dup_press.push_press(
         SurfaceId::ROOT,
         import_id,
-        nve_abi::TimestampUs((frame_no + 1) * 16_000),
+        nativeview_abi::TimestampUs((frame_no + 1) * 16_000),
         10.0,
         10.0,
     );
@@ -218,7 +218,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
 
     // (b) Bridge-owned picker (via Desktop Menu) cancelled on `bind_direct_host(None)`.
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
@@ -232,14 +232,14 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     );
     assert!(module.surface().direct_host().local_async().is_empty());
     assert!(
-        !module.dispatch_direct_completion(1, NveModStatus::Ok.as_i32(), &[]),
+        !module.dispatch_direct_completion(1, NvModStatus::Ok.as_i32(), &[]),
         "stale completion after unbind must return false"
     );
 
     // (c) `try_restore_state` drops old surface (invoking `unbind_for_drop` -> `cancel_async_slot`),
-    // while new surface inherits live `NveDirectHostEnv` WITHOUT re-running the queued launch URL.
+    // while new surface inherits live `NvDirectHostEnv` WITHOUT re-running the queued launch URL.
     host.linking
-        .enqueue_launch_url("nve-studio://channel/engineering")
+        .enqueue_launch_url("nv-studio://channel/engineering")
         .expect("launch url");
     module.bind_direct_host(Some(host.direct_env()));
     assert_eq!(
@@ -252,7 +252,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     press_test_id(&mut module, &mut rep, "nav-board", &mut frame_no);
     let snap = module.snapshot_state().to_vec();
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
@@ -281,7 +281,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     let host_b = FullMockDirectEnv::new(theme_b, locale_b);
     let import_via_menu = |module: &mut StudioWorkspaceModule| {
         module.dispatch_direct_event(
-            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            NV_MOD_DESKTOP_MENU_SERVICE_ID,
             EVENT_MENU_ACTION,
             0,
             &encode_menu_action(MENU_FILE_IMPORT_MD),
@@ -324,7 +324,7 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
 
     // 1. 512 KiB + 1 byte file rejected cleanly.
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
@@ -341,7 +341,7 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
 
     // 2. Android `content://` URI rejected gracefully on both import and save.
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),
@@ -356,7 +356,7 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
     );
 
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_EXPORT_MD),
@@ -372,12 +372,12 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
 
     // 3. `Unsupported` on Save degrades gracefully: copies MD to clipboard + opens preview!
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_EXPORT_MD),
     );
-    assert!(host.fs.complete_next_save(Err(NveModStatus::Unsupported)));
+    assert!(host.fs.complete_next_save(Err(NvModStatus::Unsupported)));
     assert_eq!(drain_completions_into_module(&host, &mut module), 1);
     let snap = module.state_snapshot();
     assert!(snap.current.doc_markdown_preview_open);
@@ -393,12 +393,12 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
     // 4. `Unsupported` on Save when clipboard write ALSO fails reports honestly (P2-2).
     host.clip.set_fail_write(true);
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_EXPORT_MD),
     );
-    assert!(host.fs.complete_next_save(Err(NveModStatus::Unsupported)));
+    assert!(host.fs.complete_next_save(Err(NvModStatus::Unsupported)));
     assert_eq!(drain_completions_into_module(&host, &mut module), 1);
     assert_eq!(
         module.state_snapshot().last_clipboard_notice.as_deref(),
@@ -432,7 +432,7 @@ fn mobile_docs_header_preserves_compact_budget_while_palette_keeps_fs_actions() 
     let mut batch = EventBatchBuf::new();
     batch.push_layout(
         SurfaceId::ROOT,
-        nve_abi::ROOT_NODE_ID,
+        nativeview_abi::ROOT_NODE_ID,
         TimestampUs(1_000),
         0.0,
         0.0,
@@ -455,7 +455,7 @@ fn mobile_docs_header_preserves_compact_budget_while_palette_keeps_fs_actions() 
     );
     // Still reachable via Command Palette / Menu on compact viewports!
     let _ = module.dispatch_direct_event(
-        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        NV_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_MENU_ACTION,
         0,
         &encode_menu_action(MENU_FILE_IMPORT_MD),

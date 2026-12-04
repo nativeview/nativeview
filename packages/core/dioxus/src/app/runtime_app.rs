@@ -1,18 +1,18 @@
-//! Direct zero-serialization [`nve_engine::RuntimeApp`] adapter over [`DioxusSurface`] with
-//! single-bridge coalesced async task wakeup via [`nve_engine::WakeBridge`], embedding-host props
-//! ([`HostProps`]), outbound event emission ([`HostEventEmitter`]), `NVE_SIG1` state snapshots,
-//! and `NVE_IFACE_HOST = 5` host services ([`FfiHostServices`]).
+//! Direct zero-serialization [`nativeview_engine::RuntimeApp`] adapter over [`DioxusSurface`] with
+//! single-bridge coalesced async task wakeup via [`nativeview_engine::WakeBridge`], embedding-host props
+//! ([`HostProps`]), outbound event emission ([`HostEventEmitter`]), `NV_SIG1` state snapshots,
+//! and `NV_IFACE_HOST = 5` host services ([`FfiHostServices`]).
 
 use std::sync::Arc;
 
 use dioxus_core::ScopeId;
-use nve_abi::{
-    EventBatchBuf, FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, NvePropsRef,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, NvPropsRef,
     ValidatedEvents,
 };
-use nve_engine::{AppFrame, AppWake, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
-use nve_host_services::FfiHostServices;
-use nve_store::NodeStore;
+use nativeview_engine::{AppFrame, AppWake, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
+use nativeview_host_services::FfiHostServices;
+use nativeview_store::NodeStore;
 
 use crate::direct_host::{DirectEventBus, DirectHostHandle};
 pub use crate::host_bridge::{HostEventEmitter, HostProps};
@@ -20,9 +20,9 @@ use crate::signal_archive::SignalArchiveError;
 use crate::traits::ReactiveTraitStore;
 use crate::DioxusSurface;
 
-/// Hosts an in-process [`DioxusSurface`] directly inside any `SurfaceRuntime` with zero `NVE2`
+/// Hosts an in-process [`DioxusSurface`] directly inside any `SurfaceRuntime` with zero `NV02`
 /// wire serialization, single-bridge coalesced cross-thread async task wakeups, host props,
-/// outbound event emission, `NVE_SIG1` signal snapshots, and `NVE_IFACE_HOST = 5` host services.
+/// outbound event emission, `NV_SIG1` signal snapshots, and `NV_IFACE_HOST = 5` host services.
 pub struct DioxusRuntimeApp {
     // Declared FIRST so dropping `DioxusRuntimeApp` disables zombie wakers BEFORE `surface` drops.
     wake: AppWake,
@@ -104,13 +104,13 @@ impl DioxusRuntimeApp {
         self.surface.traits()
     }
 
-    /// Root [`DirectHostHandle`] (`NVE_IFACE_DIRECT_HOST = 6`) provided in `ScopeId::ROOT`.
+    /// Root [`DirectHostHandle`] (`NV_IFACE_DIRECT_HOST = 6`) provided in `ScopeId::ROOT`.
     #[inline]
     pub fn direct_host(&self) -> &DirectHostHandle {
         self.surface.direct_host()
     }
 
-    /// Root retained-only [`DirectEventBus`] (`NVE_IFACE_DIRECT_HOST = 6`) provided in `ScopeId::ROOT`.
+    /// Root retained-only [`DirectEventBus`] (`NV_IFACE_DIRECT_HOST = 6`) provided in `ScopeId::ROOT`.
     #[inline]
     pub fn direct_events(&self) -> &DirectEventBus {
         self.surface.direct_events()
@@ -175,7 +175,7 @@ impl RuntimeApp for DioxusRuntimeApp {
         Ok(self.surface.apply_hot_patch(patch))
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
         let host_props = &self.host_props;
         let changed = self
             .surface
@@ -232,7 +232,7 @@ impl RuntimeApp for DioxusRuntimeApp {
         Ok(())
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         let host_services = Arc::clone(&self.host_services);
         // `FfiHostServices::bind` synchronously invokes `Cancelled` callbacks on unbind/rebind,
         // which may mutate live `dioxus_signals::Signal<T>` handles.
@@ -262,7 +262,7 @@ impl RuntimeApp for DioxusRuntimeApp {
         trait_dirtied || other_dirtied
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         self.surface.bind_direct_host(env);
     }
 
@@ -297,9 +297,9 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use dioxus_core::Element;
-    use nve_abi::{SurfaceId, NVE_RUNTIME_SCHEMA_HASH};
-    use nve_engine::Viewport;
-    use nve_runtime::{RuntimeBuilder, RuntimeError};
+    use nativeview_abi::{SurfaceId, NV_RUNTIME_SCHEMA_HASH};
+    use nativeview_engine::Viewport;
+    use nv_runtime::{RuntimeBuilder, RuntimeError};
 
     use super::DioxusRuntimeApp;
     use crate::DioxusSurface;
@@ -308,7 +308,7 @@ mod tests {
     fn sample_app() -> Element {
         rsx! {
             view {
-                nve_style: TypedStyle::new().width_px(240.0).height_px(96.0).flex_col(),
+                nv_style: TypedStyle::new().width_px(240.0).height_px(96.0).flex_col(),
                 text { "Zero-copy DioxusRuntimeApp" }
             }
         }
@@ -359,13 +359,13 @@ mod tests {
         });
         rsx! {
             view {
-                nve_style: TypedStyle::new().width_px(240.0).height_px(96.0),
+                nv_style: TypedStyle::new().width_px(240.0).height_px(96.0),
                 text { "{label}" }
             }
         }
     }
 
-    fn read_text_slab(guard: &nve_runtime::SceneReadGuard<'_>) -> String {
+    fn read_text_slab(guard: &nv_runtime::SceneReadGuard<'_>) -> String {
         let view = guard.view();
         assert!(!view.text_slab.is_null());
         // SAFETY: `guard` holds the reader lock for `text_slab_len` bytes.
@@ -393,7 +393,7 @@ mod tests {
         assert!(!rt.tick(1.0 / 60.0).expect("clean second tick"));
         let guard = rt.acquire_scene().expect("acquire scene");
         let view = guard.view();
-        assert_eq!(view.schema_hash, NVE_RUNTIME_SCHEMA_HASH);
+        assert_eq!(view.schema_hash, NV_RUNTIME_SCHEMA_HASH);
         assert_eq!(view.frame_id, 1);
         assert!(view.node_capacity >= 3);
         assert!(!view.rows.is_null());
@@ -467,21 +467,21 @@ mod tests {
         fn tick_busy_probe(&self) -> Result<bool, RuntimeError>;
     }
 
-    impl BusyProbeExt for nve_runtime::SurfaceRuntime {
+    impl BusyProbeExt for nv_runtime::SurfaceRuntime {
         fn tick_busy_probe(&self) -> Result<bool, RuntimeError> {
             // Exercises the C ABI path (shared `&self`) while a `SceneReadGuard` is alive on stack.
-            let api_ptr = nve_runtime::nve_runtime_get_interface(nve_abi::NVE_RUNTIME_ABI_VERSION);
+            let api_ptr = nv_runtime::nv_runtime_get_interface(nativeview_abi::NV_RUNTIME_ABI_VERSION);
             // SAFETY: Static vtable returned for matching ABI version.
             let api = unsafe { *api_ptr };
             let mut changed = 0u32;
-            let handle = (self as *const nve_runtime::SurfaceRuntime)
+            let handle = (self as *const nv_runtime::SurfaceRuntime)
                 .cast_mut()
                 .cast::<std::ffi::c_void>();
             // SAFETY: `self` is a live `SurfaceRuntime` on the owner thread.
             let rc = unsafe { (api.tick)(handle, 1.0 / 60.0, &mut changed) };
-            match nve_abi::NveRuntimeStatus::from_i32(rc) {
-                nve_abi::NveRuntimeStatus::Ok => Ok(changed != 0),
-                nve_abi::NveRuntimeStatus::Busy => Err(RuntimeError::SceneBusy),
+            match nativeview_abi::NvRuntimeStatus::from_i32(rc) {
+                nativeview_abi::NvRuntimeStatus::Ok => Ok(changed != 0),
+                nativeview_abi::NvRuntimeStatus::Busy => Err(RuntimeError::SceneBusy),
                 _ => Err(RuntimeError::InvalidArg("unexpected status")),
             }
         }

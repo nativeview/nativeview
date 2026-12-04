@@ -108,7 +108,7 @@ fn in_place_claim_rolls_back_on_failed_library_load() {
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("nve-loader-test-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv-loader-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&dir);
     dir
@@ -161,7 +161,7 @@ fn in_place_symlink_repoint_loads_new_target_via_canonical_path() {
             dir.join(format!("lib{name}.{}", std::env::consts::DLL_EXTENSION)),
         );
         let code = format!(
-            "#[unsafe(no_mangle)] pub extern \"C\" fn nve_get_interface(_: u32) -> *const core::ffi::c_void {{ {tag} as *const _ }}"
+            "#[unsafe(no_mangle)] pub extern \"C\" fn nv_get_interface(_: u32) -> *const core::ffi::c_void {{ {tag} as *const _ }}"
         );
         std::fs::write(&src, code).expect("test fs op");
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
@@ -182,14 +182,14 @@ fn in_place_symlink_repoint_loads_new_target_via_canonical_path() {
     let d1 = StagedDylib::load_with_root(&link, None, "mods", "g1").expect("load v1 via symlink");
     assert_eq!(d1.loaded_copy_path(), std::fs::canonicalize(&v1).expect("canon v1"));
     // SAFETY: Test fixture returns its integer tag without dereferencing.
-    assert_eq!(unsafe { (d1.get_interface())(nve_abi::InterfaceId(0)) as usize }, 1);
+    assert_eq!(unsafe { (d1.get_interface())(nativeview_abi::InterfaceId(0)) as usize }, 1);
     std::fs::remove_file(&link).expect("test fs op");
     std::os::unix::fs::symlink(&v2, &link).expect("test fs op");
     let d2 = StagedDylib::load_with_root(&link, None, "mods", "g2")
         .expect("load v2 via repointed symlink");
     assert_eq!(d2.loaded_copy_path(), std::fs::canonicalize(&v2).expect("canon v2"));
     // SAFETY: Test fixture returns its integer tag without dereferencing.
-    assert_eq!(unsafe { (d2.get_interface())(nve_abi::InterfaceId(0)) as usize }, 2);
+    assert_eq!(unsafe { (d2.get_interface())(nativeview_abi::InterfaceId(0)) as usize }, 2);
     drop((d1, d2));
     std::fs::write(&v1, b"overwritten-v1").expect("test fs op");
     assert!(matches!(
@@ -204,29 +204,29 @@ fn detects_macos_app_bundle_frameworks_dylib_paths() {
     use std::path::Path;
 
     assert!(is_macos_app_bundle_frameworks_path(Path::new(
-        "/Applications/MyApp.app/Contents/Frameworks/libnve_app.dylib"
+        "/Applications/MyApp.app/Contents/Frameworks/libnv_app.dylib"
     )));
     assert!(is_macos_app_bundle_frameworks_path(Path::new(
-        "/Applications/MyApp.app/Contents/MacOS/../Frameworks/libnve_app.dylib"
+        "/Applications/MyApp.app/Contents/MacOS/../Frameworks/libnv_app.dylib"
     )));
     assert!(is_macos_app_bundle_frameworks_path(Path::new(
-        "/tmp/Demo.APP/Contents/Frameworks/nested/libnve_app.dylib"
+        "/tmp/Demo.APP/Contents/Frameworks/nested/libnv_app.dylib"
     )));
 
     assert!(!is_macos_app_bundle_frameworks_path(Path::new(
         "target/debug/libfoo.dylib"
     )));
     assert!(!is_macos_app_bundle_frameworks_path(Path::new(
-        "/Applications/.app/Contents/Frameworks/libnve_app.dylib"
+        "/Applications/.app/Contents/Frameworks/libnv_app.dylib"
     )));
     assert!(!is_macos_app_bundle_frameworks_path(Path::new(
-        "/Applications/MyApp.app/Contents/MacOS/libnve_app.dylib"
+        "/Applications/MyApp.app/Contents/MacOS/libnv_app.dylib"
     )));
     assert!(!is_macos_app_bundle_frameworks_path(Path::new(
         "/Applications/MyApp.app/Contents/Frameworks"
     )));
     assert!(!is_macos_app_bundle_frameworks_path(Path::new(
-        "/Applications/MyApp.app/Contents/Frameworks/../MacOS/libnve_app.dylib"
+        "/Applications/MyApp.app/Contents/Frameworks/../MacOS/libnv_app.dylib"
     )));
 }
 
@@ -243,7 +243,7 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
         let src = dir.join(format!("{name}.rs"));
         let out = out_dir.join(format!("lib{name}.dylib"));
         let code = format!(
-            "#[unsafe(no_mangle)] pub extern \"C\" fn nve_get_interface(_: u32) -> *const core::ffi::c_void {{ {tag} as *const _ }}"
+            "#[unsafe(no_mangle)] pub extern \"C\" fn nv_get_interface(_: u32) -> *const core::ffi::c_void {{ {tag} as *const _ }}"
         );
         std::fs::write(&src, code).expect("test fs op");
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
@@ -259,18 +259,18 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
         out
     };
 
-    let bundled = build(&fw_dir, "nve_app", 77);
+    let bundled = build(&fw_dir, "nv_app", 77);
     let dev = build(&dev_dir, "dev_app", 88);
 
     let d_bundled = StagedDylib::load(&bundled, "mods", "g1").expect("load bundled in-place");
     assert_eq!(d_bundled.loaded_copy_path(), std::fs::canonicalize(&bundled).expect("canon"));
     // SAFETY: Test fixture returns its integer tag without dereferencing.
-    assert_eq!(unsafe { (d_bundled.get_interface())(nve_abi::InterfaceId(0)) as usize }, 77);
+    assert_eq!(unsafe { (d_bundled.get_interface())(nativeview_abi::InterfaceId(0)) as usize }, 77);
 
     let d_dev = StagedDylib::load(&dev, "mods", "g1").expect("load dev staged copy");
     assert_ne!(d_dev.loaded_copy_path(), std::fs::canonicalize(&dev).expect("canon"));
     // SAFETY: Test fixture returns its integer tag without dereferencing.
-    assert_eq!(unsafe { (d_dev.get_interface())(nve_abi::InterfaceId(0)) as usize }, 88);
+    assert_eq!(unsafe { (d_dev.get_interface())(nativeview_abi::InterfaceId(0)) as usize }, 88);
 
     // Symlink inside `.app/Contents/Frameworks/` pointing outside to a dev dylib must still stage
     // a private copy (canonical target is outside the bundle).
@@ -279,13 +279,13 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
     let d_link = StagedDylib::load(&link_in_bundle, "mods", "g1").expect("load symlinked dev");
     assert_ne!(d_link.loaded_copy_path(), std::fs::canonicalize(&dev).expect("canon"));
     // SAFETY: Test fixture returns its integer tag without dereferencing.
-    assert_eq!(unsafe { (d_link.get_interface())(nve_abi::InterfaceId(0)) as usize }, 88);
+    assert_eq!(unsafe { (d_link.get_interface())(nativeview_abi::InterfaceId(0)) as usize }, 88);
 
-    // Explicit `NVE_MODULE_STAGE_DIR` override forces private-copy staging even for a bundled dylib.
+    // Explicit `NV_MODULE_STAGE_DIR` override forces private-copy staging even for a bundled dylib.
     let custom_stage = dir.join("custom-stage");
     std::fs::create_dir_all(&custom_stage).expect("test fs op");
     let strategy = super::resolve_load_strategy(&bundled, Some(custom_stage.as_os_str()));
-    let d_override = StagedDylib::load_with_strategy(&bundled, "nve_get_interface", strategy, "mods", "g2")
+    let d_override = StagedDylib::load_with_strategy(&bundled, "nv_get_interface", strategy, "mods", "g2")
         .expect("load bundled with stage-dir override");
     assert!(
         d_override.loaded_copy_path().starts_with(&custom_stage),
@@ -294,21 +294,21 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
         d_override.loaded_copy_path().display()
     );
     // SAFETY: Test fixture returns its integer tag without dereferencing.
-    assert_eq!(unsafe { (d_override.get_interface())(nve_abi::InterfaceId(0)) as usize }, 77);
+    assert_eq!(unsafe { (d_override.get_interface())(nativeview_abi::InterfaceId(0)) as usize }, 77);
 
     drop((d_bundled, d_dev, d_link, d_override));
     std::fs::remove_dir_all(&dir).expect("test fs op");
 }
 
 #[test]
-fn valid_nve_interface_symbol_rejects_arbitrary_and_nul_names() {
-    assert!(super::is_valid_nve_interface_symbol("nve_get_interface"));
-    assert!(super::is_valid_nve_interface_symbol("nve_get_interface_demo"));
-    assert!(super::is_valid_nve_interface_symbol("nve_get_interface_Card_2"));
-    assert!(!super::is_valid_nve_interface_symbol(""));
-    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface_"));
-    assert!(!super::is_valid_nve_interface_symbol("exit"));
-    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface-demo"));
-    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface_a\0b"));
-    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface\0"));
+fn valid_nv_interface_symbol_rejects_arbitrary_and_nul_names() {
+    assert!(super::is_valid_nv_interface_symbol("nv_get_interface"));
+    assert!(super::is_valid_nv_interface_symbol("nv_get_interface_demo"));
+    assert!(super::is_valid_nv_interface_symbol("nv_get_interface_Card_2"));
+    assert!(!super::is_valid_nv_interface_symbol(""));
+    assert!(!super::is_valid_nv_interface_symbol("nv_get_interface_"));
+    assert!(!super::is_valid_nv_interface_symbol("exit"));
+    assert!(!super::is_valid_nv_interface_symbol("nv_get_interface-demo"));
+    assert!(!super::is_valid_nv_interface_symbol("nv_get_interface_a\0b"));
+    assert!(!super::is_valid_nv_interface_symbol("nv_get_interface\0"));
 }

@@ -5,9 +5,9 @@ library;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:nve_camera/nve_camera.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_camera/nativeview_camera.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'camera_texture_registry.dart';
 
@@ -26,14 +26,14 @@ final class _ChannelSessionMeta implements SurfaceOwnedSession {
   bool recordingActive = false;
 }
 
-/// Bridges Flutter's `dev.nve.camera/flutter` MethodChannel to [DartCameraHost] while validating
+/// Bridges Flutter's `io.github.nativeview.camera/flutter` MethodChannel to [DartCameraHost] while validating
 /// synchronous controls against cached session/device/policy state and mapping native
-/// `NVE_<status>` platform errors back to exact [DirectException] codes.
+/// `NV_<status>` platform errors back to exact [DirectException] codes.
 final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   FlutterCameraChannelAdapter({
     required this.textureRegistry,
     MethodChannel? channel,
-  }) : _channel = channel ?? const MethodChannel(nveCameraFlutterChannelName) {
+  }) : _channel = channel ?? const MethodChannel(nvCameraFlutterChannelName) {
     _channel.setMethodCallHandler(_onNativeCallback);
   }
 
@@ -57,10 +57,10 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   final Map<String, List<CameraFormatInfo>> _cachedFormats = <String, List<CameraFormatInfo>>{};
   final Map<int, _ChannelSessionMeta> _sessions = <int, _ChannelSessionMeta>{};
 
-  /// Maps a Flutter [PlatformException] (encoding `NVE_<status>`) back to an exact [DirectException].
+  /// Maps a Flutter [PlatformException] (encoding `NV_<status>`) back to an exact [DirectException].
   static DirectException mapPlatformException(PlatformException e) {
     final msg = e.message ?? e.code;
-    if (e.code.startsWith('NVE_')) {
+    if (e.code.startsWith('NV_')) {
       final parsed = int.tryParse(e.code.substring(4));
       if (parsed != null) return DirectException(parsed, msg);
     }
@@ -89,7 +89,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     }
   }
 
-  Map<String, Object?> _surfaceArgs(NveSurfaceToken surface, [Map<String, Object?> extra = const <String, Object?>{}]) =>
+  Map<String, Object?> _surfaceArgs(NvSurfaceToken surface, [Map<String, Object?> extra = const <String, Object?>{}]) =>
       <String, Object?>{
         'surfaceId': surface.surfaceId,
         'reloadGen': surface.reloadGen,
@@ -98,8 +98,8 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   /// Refreshes cached synchronous discovery metadata (capabilities, permissions, devices, formats)
   /// from the native platform plugin.
-  Future<void> refreshHardwareState({NveSurfaceToken? surface}) async {
-    final tok = surface ?? nveSurfaceToken();
+  Future<void> refreshHardwareState({NvSurfaceToken? surface}) async {
+    final tok = surface ?? nvSurfaceToken();
     final raw = await _invokeMap('refreshState', _surfaceArgs(tok));
     if (raw == null) return;
     if (raw['capabilities'] case final Uint8List bytes) {
@@ -130,7 +130,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   Future<Object?> _onNativeCallback(MethodCall call) async {
     final args = (call.arguments as Map<Object?, Object?>?) ?? const <Object?, Object?>{};
-    final token = nveSurfaceToken(
+    final token = nvSurfaceToken(
       surfaceId: (args['surfaceId'] as int?) ?? 0,
       reloadGen: (args['reloadGen'] as int?) ?? 0,
     );
@@ -178,7 +178,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     return null;
   }
 
-  void _dispatchSyncControl(String method, NveSurfaceToken surface, int sessionId, Map<String, Object?> extra) {
+  void _dispatchSyncControl(String method, NvSurfaceToken surface, int sessionId, Map<String, Object?> extra) {
     unawaited(
       _invoke<void>(method, _surfaceArgs(surface, <String, Object?>{'sessionId': sessionId, ...extra}))
           .catchError((Object err) {
@@ -189,7 +189,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     );
   }
 
-  _ChannelSessionMeta _requireSession(NveSurfaceToken surface, int sessionId) =>
+  _ChannelSessionMeta _requireSession(NvSurfaceToken surface, int sessionId) =>
       requireSurfaceOwnedSession(_sessions, surface, sessionId);
 
   CameraDeviceInfo? _deviceOf(_ChannelSessionMeta meta) {
@@ -219,17 +219,17 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  CameraCapabilities capabilities(NveSurfaceToken surface) => _cachedCapabilities;
+  CameraCapabilities capabilities(NvSurfaceToken surface) => _cachedCapabilities;
 
   @override
-  CameraPermissionState checkPermission(NveSurfaceToken surface, bool includeAudio) {
+  CameraPermissionState checkPermission(NvSurfaceToken surface, bool includeAudio) {
     if (includeAudio && _cachedAudioPerm != CameraPermissionState.granted) return _cachedAudioPerm;
     return _cachedCameraPerm;
   }
 
   @override
   Future<CameraPermissionState> requestPermission(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     bool includeAudio, {
     int requestId = 0,
   }) async {
@@ -248,17 +248,17 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  List<CameraDeviceInfo> listDevices(NveSurfaceToken surface) => _cachedDevices;
+  List<CameraDeviceInfo> listDevices(NvSurfaceToken surface) => _cachedDevices;
 
   @override
-  List<CameraFormatInfo> listFormats(NveSurfaceToken surface, String deviceId) {
+  List<CameraFormatInfo> listFormats(NvSurfaceToken surface, String deviceId) {
     final list = _cachedFormats[deviceId];
     if (list == null) throw DirectException(ModStatus.notFound.code, 'device $deviceId not found');
     return list;
   }
 
   @override
-  Future<int> openSession(NveSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
+  Future<int> openSession(NvSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
     CameraPolicyHelpers.validateSessionConfig(config);
     final w = WireWriter();
     config.encodeWire(w);
@@ -290,7 +290,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   @override
   Future<void> configureSession(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     CameraSessionConfig config, {
     int requestId = 0,
@@ -311,13 +311,13 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setActive(NveSurfaceToken surface, int sessionId, bool active) {
+  void setActive(NvSurfaceToken surface, int sessionId, bool active) {
     _requireSession(surface, sessionId);
     _dispatchSyncControl('setActive', surface, sessionId, <String, Object?>{'active': active});
   }
 
   @override
-  void closeSession(NveSurfaceToken surface, int sessionId) {
+  void closeSession(NvSurfaceToken surface, int sessionId) {
     _requireSession(surface, sessionId);
     _sessions.remove(sessionId);
     textureRegistry.unregister(sessionId);
@@ -325,7 +325,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setZoom(NveSurfaceToken surface, int sessionId, double zoom) {
+  void setZoom(NvSurfaceToken surface, int sessionId, double zoom) {
     if (!zoom.isFinite || zoom <= 0) {
       throw DirectException(ModStatus.invalidArg.code, 'zoom must be finite and > 0');
     }
@@ -334,7 +334,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setTorch(NveSurfaceToken surface, int sessionId, CameraTorchMode mode) {
+  void setTorch(NvSurfaceToken surface, int sessionId, CameraTorchMode mode) {
     final meta = _requireSession(surface, sessionId);
     final dev = _deviceOf(meta);
     if (dev != null && mode != CameraTorchMode.off && !dev.hasTorch) {
@@ -344,7 +344,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void focusPoint(NveSurfaceToken surface, int sessionId, double x, double y) {
+  void focusPoint(NvSurfaceToken surface, int sessionId, double x, double y) {
     if (!x.isFinite || !y.isFinite || x < 0 || x > 1 || y < 0 || y > 1) {
       throw DirectException(ModStatus.invalidArg.code, 'focus point out of [0, 1]');
     }
@@ -353,14 +353,14 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void setExposureBias(NveSurfaceToken surface, int sessionId, double ev) {
+  void setExposureBias(NvSurfaceToken surface, int sessionId, double ev) {
     if (!ev.isFinite) throw DirectException(ModStatus.invalidArg.code, 'exposure bias must be finite');
     _requireSession(surface, sessionId);
     _dispatchSyncControl('setExposureBias', surface, sessionId, <String, Object?>{'ev': ev});
   }
 
   @override
-  void rampZoom(NveSurfaceToken surface, int sessionId, double zoom, double rate) {
+  void rampZoom(NvSurfaceToken surface, int sessionId, double zoom, double rate) {
     if (!zoom.isFinite || zoom <= 0 || !rate.isFinite || rate <= 0) {
       throw DirectException(ModStatus.invalidArg.code, 'zoom ramp target and rate must be finite and > 0');
     }
@@ -372,13 +372,13 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void cancelZoomRamp(NveSurfaceToken surface, int sessionId) {
+  void cancelZoomRamp(NvSurfaceToken surface, int sessionId) {
     _requireSession(surface, sessionId);
     _dispatchSyncControl('cancelZoomRamp', surface, sessionId, const <String, Object?>{});
   }
 
   @override
-  void setManualExposure(NveSurfaceToken surface, int sessionId, double iso, int durationNs) {
+  void setManualExposure(NvSurfaceToken surface, int sessionId, double iso, int durationNs) {
     if (!iso.isFinite || iso <= 0 || durationNs <= 0) {
       throw DirectException(ModStatus.invalidArg.code, 'manual exposure iso and durationNs must be > 0');
     }
@@ -391,7 +391,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   @override
   void setWhiteBalance(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     CameraWhiteBalanceMode mode,
     double temperatureK,
@@ -412,7 +412,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void set3aLock(NveSurfaceToken surface, int sessionId, bool lockAf, bool lockAe, bool lockAwb) {
+  void set3aLock(NvSurfaceToken surface, int sessionId, bool lockAf, bool lockAe, bool lockAwb) {
     _requireSession(surface, sessionId);
     _dispatchSyncControl('set3aLock', surface, sessionId, <String, Object?>{
       'lockAf': lockAf,
@@ -423,7 +423,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   Future<CapturedPhoto> _invokePhotoChannel(
     String method,
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     Uint8List optsWire,
     int requestId,
@@ -446,7 +446,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   @override
   Future<CapturedPhoto> takePhoto(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     PhotoCaptureOptions opts, {
     int requestId = 0,
@@ -461,7 +461,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   @override
   Future<CapturedPhoto> takeSnapshot(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     SnapshotOptions opts, {
     int requestId = 0,
@@ -473,7 +473,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   @override
   Future<void> startRecording(
-    NveSurfaceToken surface,
+    NvSurfaceToken surface,
     int sessionId,
     RecordingOptions opts, {
     int requestId = 0,
@@ -493,21 +493,21 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void pauseRecording(NveSurfaceToken surface, int sessionId) {
+  void pauseRecording(NvSurfaceToken surface, int sessionId) {
     final meta = _requireSession(surface, sessionId);
     if (!meta.recordingActive) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     _dispatchSyncControl('pauseRecording', surface, sessionId, const <String, Object?>{});
   }
 
   @override
-  void resumeRecording(NveSurfaceToken surface, int sessionId) {
+  void resumeRecording(NvSurfaceToken surface, int sessionId) {
     final meta = _requireSession(surface, sessionId);
     if (!meta.recordingActive) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     _dispatchSyncControl('resumeRecording', surface, sessionId, const <String, Object?>{});
   }
 
   @override
-  Future<RecordedVideo> stopRecording(NveSurfaceToken surface, int sessionId, {int requestId = 0}) async {
+  Future<RecordedVideo> stopRecording(NvSurfaceToken surface, int sessionId, {int requestId = 0}) async {
     final meta = _requireSession(surface, sessionId);
     final Uint8List? bytes;
     try {
@@ -526,7 +526,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }
 
   @override
-  void onSurfaceTeardown(NveSurfaceToken surface) {
+  void onSurfaceTeardown(NvSurfaceToken surface) {
     final owned = _sessions.entries
         .where((e) => e.value.ownerSurfaceId == surface.surfaceId && e.value.ownerReloadGen == surface.reloadGen)
         .map((e) => e.key)

@@ -1,15 +1,15 @@
 //! Hard allocation guards (`CountingAlloc`) for steady-state relayout containment boundaries and
 //! subtree-scoped `propagate_inheritance`.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
-use nve_engine::Viewport;
-use nve_layout::TaffyStoreLayout;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nativeview_layout::TaffyStoreLayout;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{
     ContainerType, FlexDirection, Layout, TextContent, Typography, core_realization_order,
 };
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
 const VP: Viewport = Viewport {
     width: 1280.0,

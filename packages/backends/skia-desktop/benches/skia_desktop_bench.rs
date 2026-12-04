@@ -2,14 +2,14 @@ use std::hint::black_box;
 use std::path::Path;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_abi::{ColorRgba, FrameId, NodeId, SurfaceId, SurfaceToken, ValidatedEvents};
-use nve_backend_skia_desktop::{
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_backend_skia_desktop::{
     resolve_surface_token, scale_to_x100, DesktopApp, DesktopHostError, DesktopSession,
 };
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-use nve_tables::tables::{register_core_tables, FlexDirection, Layout, Visual};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_tables::tables::{register_core_tables, FlexDirection, Layout, Visual};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 struct StaticSceneApp {

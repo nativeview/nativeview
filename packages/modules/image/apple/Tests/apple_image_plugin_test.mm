@@ -1,4 +1,4 @@
-// Pixel & lifecycle verification suite for `NveAppleImagePlugin` (`nve_apple_image_plugin_test`):
+// Pixel & lifecycle verification suite for `NvAppleImagePlugin` (`nv_apple_image_plugin_test`):
 // Exercises all 5 `ImageFit` modes (`Cover`, `Contain`, `Fill`, `None`, `ScaleDown`), tint set/clear
 // without mutating shared cached images, `Nearest` vs `Linear` sampling, rounded clips, async
 // decode + resize bucket upgrade + zero waiter storm + stale-seq/detach cancellation,
@@ -7,15 +7,15 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#import "NveAppleComponentHost.h"
-#import "NveAppleImagePlugin.h"
-#import "NveAppleNodePress.h"
-#import "NveAppleSceneReconciler.h"
-#import "RCTNveMacComponentView.h"
+#import "NvAppleComponentHost.h"
+#import "NvAppleImagePlugin.h"
+#import "NvAppleNodePress.h"
+#import "NvAppleSceneReconciler.h"
+#import "RCTNvMacComponentView.h"
 
-#include <nve/host/nve2_writer.hpp>
-#include <nve/image/image_source.hpp>
-#include <nve/image/nve_image_tables.generated.h>
+#include <nv/host/nv02_writer.hpp>
+#include <nv/image/image_source.hpp>
+#include <nv/image/nv_image_tables.generated.h>
 
 #include <algorithm>
 #include <array>
@@ -26,18 +26,18 @@
 #include <string>
 #include <vector>
 
-@interface NveAppleImageView (TestHook)
-@property (nonatomic, weak, nullable) NveAppleComponentHost *nveHost;
-- (void)_nveHandleImagePress:(NveAppleNodePressRecognizer *)recognizer;
+@interface NvAppleImageView (TestHook)
+@property (nonatomic, weak, nullable) NvAppleComponentHost *nvHost;
+- (void)_nvHandleImagePress:(NvAppleNodePressRecognizer *)recognizer;
 @end
 
-@interface NveRecordingPressHost : NveAppleComponentHost
+@interface NvRecordingPressHost : NvAppleComponentHost
 @property (nonatomic, assign) uint32_t lastPressNodeId;
 @property (nonatomic, assign) float lastPressX;
 @property (nonatomic, assign) float lastPressY;
 @end
 
-@implementation NveRecordingPressHost
+@implementation NvRecordingPressHost
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y {
   _lastPressNodeId = nodeId;
   _lastPressX = x;
@@ -45,11 +45,11 @@
 }
 @end
 
-@interface NveFakeClickRecognizer : NveAppleNodePressRecognizer
+@interface NvFakeClickRecognizer : NvAppleNodePressRecognizer
 @property (nonatomic, assign) CGPoint fakeLocation;
 @end
 
-@implementation NveFakeClickRecognizer
+@implementation NvFakeClickRecognizer
 - (NSPoint)locationInView:(NSView *)view { (void)view; return self.fakeLocation; }
 @end
 
@@ -65,9 +65,9 @@ int g_failures = 0;
     }                                                                                      \
   } while (false)
 
-using nve::host::length_points;
-using nve::host::Nve2Writer;
-using nve::host::rgba;
+using nv::host::length_points;
+using nv::host::Nv02Writer;
+using nv::host::rgba;
 
 struct Rgba8 { uint8_t r, g, b, a; };
 
@@ -133,34 +133,34 @@ std::vector<uint8_t> make_alpha_box_png() {
   return encode_png_rgba(16u, 16u, px);
 }
 
-void set_box(Nve2Writer &w, uint32_t nid, float width, float height, bool row_flex = false) {
-  CHECK(w.set(nid, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(width)));
-  CHECK(w.set(nid, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(height)));
-  CHECK(w.set(nid, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_FLEX));
-  if (row_flex) CHECK(w.set(nid, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_DIRECTION, NVE_FLEX_DIRECTION_ROW));
+void set_box(Nv02Writer &w, uint32_t nid, float width, float height, bool row_flex = false) {
+  CHECK(w.set(nid, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(width)));
+  CHECK(w.set(nid, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(height)));
+  CHECK(w.set(nid, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_FLEX));
+  if (row_flex) CHECK(w.set(nid, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_ROW));
 }
 
-void set_image(Nve2Writer &w, uint32_t nid, uint32_t src_id, uint32_t fit,
-               uint32_t sampling = NVE_IMAGE_SAMPLING_AUTO, uint32_t tint_rgba = 0u,
+void set_image(Nv02Writer &w, uint32_t nid, uint32_t src_id, uint32_t fit,
+               uint32_t sampling = NV_IMAGE_SAMPLING_AUTO, uint32_t tint_rgba = 0u,
                std::string_view alt = {}) {
-  CHECK(w.set(nid, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, src_id));
-  CHECK(w.set(nid, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, fit));
-  CHECK(w.set(nid, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SAMPLING, sampling));
-  if (tint_rgba != 0u) CHECK(w.set(nid, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, tint_rgba));
-  else CHECK(w.set_none(nid, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT));
-  CHECK(w.set_str(nid, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_ALT, alt));
+  CHECK(w.set(nid, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SRC, src_id));
+  CHECK(w.set(nid, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_FIT, fit));
+  CHECK(w.set(nid, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SAMPLING, sampling));
+  if (tint_rgba != 0u) CHECK(w.set(nid, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_TINT, tint_rgba));
+  else CHECK(w.set_none(nid, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_TINT));
+  CHECK(w.set_str(nid, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_ALT, alt));
 }
 
-RCTNveMacComponentView *make_host_view(CGFloat w, CGFloat h) {
-  RCTNveMacComponentView *view = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
-  [view registerTablePlugin:nve::image::apple::make_image_view_component()];
-  [view.nveHost updateSurfaceWidth:static_cast<float>(w) height:static_cast<float>(h) scaleFactor:1.0f];
+RCTNvMacComponentView *make_host_view(CGFloat w, CGFloat h) {
+  RCTNvMacComponentView *view = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+  [view registerTablePlugin:nv::image::apple::make_image_view_component()];
+  [view.nvHost updateSurfaceWidth:static_cast<float>(w) height:static_cast<float>(h) scaleFactor:1.0f];
   return view;
 }
 
-BOOL submit(RCTNveMacComponentView *view, Nve2Writer &w, uint64_t &frame) {
+BOOL submit(RCTNvMacComponentView *view, Nv02Writer &w, uint64_t &frame) {
   const std::span<const uint8_t> bytes = w.finish(++frame);
-  return [view.nveHost submitNve2Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]];
+  return [view.nvHost submitNv02Frame:[NSData dataWithBytes:bytes.data() length:bytes.size()]];
 }
 
 NSBitmapImageRep *render_view_1x(NSView *view) {
@@ -197,31 +197,31 @@ void pump_main(int rounds = 20) {
 }
 
 void test_fit_modes_and_rounded_clip() {
-  RCTNveMacComponentView *view = make_host_view(280, 40);
-  const auto band = nve::image::encode_image_bytes(make_band_png(80u, 40u));
-  const auto small = nve::image::encode_image_bytes(make_solid_png(16u, 16u, 240u, 230u, 20u));
-  const auto red = nve::image::encode_image_bytes(make_solid_png(40u, 40u, 235u, 20u, 20u));
+  RCTNvMacComponentView *view = make_host_view(280, 40);
+  const auto band = nv::image::encode_image_bytes(make_band_png(80u, 40u));
+  const auto small = nv::image::encode_image_bytes(make_solid_png(16u, 16u, 240u, 230u, 20u));
+  const auto red = nv::image::encode_image_bytes(make_solid_png(40u, 40u, 235u, 20u, 20u));
 
-  Nve2Writer w;
+  Nv02Writer w;
   uint64_t frame = 0u;
   w.create(1u);
-  w.define_resource(1u, nve::image::kImageSrcKind, band);
-  w.define_resource(2u, nve::image::kImageSrcKind, small);
-  w.define_resource(3u, nve::image::kImageSrcKind, red);
+  w.define_resource(1u, nv::image::kImageSrcKind, band);
+  w.define_resource(2u, nv::image::kImageSrcKind, small);
+  w.define_resource(3u, nv::image::kImageSrcKind, red);
   set_box(w, 1u, 280.0f, 40.0f, true);
-  CHECK(w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(20u, 40u, 230u)));
+  CHECK(w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(20u, 40u, 230u)));
 
   // Nodes 2..8: Cover, Contain, Fill, None(small), ScaleDown(small), ScaleDown(large), RoundedClip.
   const uint32_t fits[7] = {
-      NVE_IMAGE_FIT_COVER, NVE_IMAGE_FIT_CONTAIN, NVE_IMAGE_FIT_FILL,
-      NVE_IMAGE_FIT_NONE, NVE_IMAGE_FIT_SCALE_DOWN, NVE_IMAGE_FIT_SCALE_DOWN, NVE_IMAGE_FIT_FILL};
+      NV_IMAGE_FIT_COVER, NV_IMAGE_FIT_CONTAIN, NV_IMAGE_FIT_FILL,
+      NV_IMAGE_FIT_NONE, NV_IMAGE_FIT_SCALE_DOWN, NV_IMAGE_FIT_SCALE_DOWN, NV_IMAGE_FIT_FILL};
   const uint32_t srcs[7] = {1u, 1u, 1u, 2u, 2u, 1u, 3u};
   const std::array<uint32_t, 7> kids = {2u, 3u, 4u, 5u, 6u, 7u, 8u};
   for (uint32_t i = 0u; i < 7u; ++i) {
     const uint32_t nid = kids[i];
     w.create(nid);
     set_box(w, nid, 40.0f, 40.0f);
-    if (i == 6u) CHECK(w.set_f32(nid, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_RADIUS, 16.0f));
+    if (i == 6u) CHECK(w.set_f32(nid, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 16.0f));
     set_image(w, nid, srcs[i], fits[i]);
   }
   w.set_children(1u, kids);
@@ -252,27 +252,27 @@ void test_fit_modes_and_rounded_clip() {
 }
 
 void test_tint_shared_cache_and_sampling() {
-  RCTNveMacComponentView *view = make_host_view(200, 40);
-  const auto white = nve::image::encode_image_bytes(make_solid_png(16u, 16u, 255u, 255u, 255u));
-  const auto alphaBox = nve::image::encode_image_bytes(make_alpha_box_png());
-  const auto bw = nve::image::encode_image_bytes(make_bw_2x1_png());
+  RCTNvMacComponentView *view = make_host_view(200, 40);
+  const auto white = nv::image::encode_image_bytes(make_solid_png(16u, 16u, 255u, 255u, 255u));
+  const auto alphaBox = nv::image::encode_image_bytes(make_alpha_box_png());
+  const auto bw = nv::image::encode_image_bytes(make_bw_2x1_png());
 
-  Nve2Writer w;
+  Nv02Writer w;
   uint64_t frame = 0u;
   w.create(1u);
-  w.define_resource(1u, nve::image::kImageSrcKind, white);
-  w.define_resource(2u, nve::image::kImageSrcKind, alphaBox);
-  w.define_resource(3u, nve::image::kImageSrcKind, bw);
+  w.define_resource(1u, nv::image::kImageSrcKind, white);
+  w.define_resource(2u, nv::image::kImageSrcKind, alphaBox);
+  w.define_resource(3u, nv::image::kImageSrcKind, bw);
   set_box(w, 1u, 200.0f, 40.0f, true);
-  CHECK(w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(20u, 30u, 220u)));
+  CHECK(w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(20u, 30u, 220u)));
 
   const std::array<uint32_t, 5> kids = {2u, 3u, 4u, 5u, 6u};
   for (uint32_t nid : kids) { w.create(nid); set_box(w, nid, 40.0f, 40.0f); }
-  set_image(w, 2u, 1u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_AUTO, rgba(20u, 220u, 40u));
-  set_image(w, 3u, 1u, NVE_IMAGE_FIT_FILL);
-  set_image(w, 4u, 2u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_AUTO, rgba(235u, 30u, 190u));
-  set_image(w, 5u, 3u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
-  set_image(w, 6u, 3u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_LINEAR);
+  set_image(w, 2u, 1u, NV_IMAGE_FIT_FILL, NV_IMAGE_SAMPLING_AUTO, rgba(20u, 220u, 40u));
+  set_image(w, 3u, 1u, NV_IMAGE_FIT_FILL);
+  set_image(w, 4u, 2u, NV_IMAGE_FIT_FILL, NV_IMAGE_SAMPLING_AUTO, rgba(235u, 30u, 190u));
+  set_image(w, 5u, 3u, NV_IMAGE_FIT_FILL, NV_IMAGE_SAMPLING_NEAREST);
+  set_image(w, 6u, 3u, NV_IMAGE_FIT_FILL, NV_IMAGE_SAMPLING_LINEAR);
   w.set_children(1u, kids);
   CHECK(submit(view, w, frame));
 
@@ -296,7 +296,7 @@ void test_tint_shared_cache_and_sampling() {
   CHECK(linearMidGray > 4);
 
   // Clear tint on node 2 in delta frame -> turns white again.
-  CHECK(w.set_none(2u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT));
+  CHECK(w.set_none(2u, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_TINT));
   CHECK(submit(view, w, frame));
   NSBitmapImageRep *rep2 = render_view_1x(view);
   const Rgba8 cleared = px_at(rep2, 20, 20);
@@ -304,40 +304,40 @@ void test_tint_shared_cache_and_sampling() {
 }
 
 void test_async_no_waiter_storm_resize_and_cancel() {
-  const auto p1 = std::filesystem::temp_directory_path() / ("nve_img_plug_1_" + std::to_string(getpid()) + ".png");
-  const auto p2 = std::filesystem::temp_directory_path() / ("nve_img_plug_2_" + std::to_string(getpid()) + ".png");
+  const auto p1 = std::filesystem::temp_directory_path() / ("nv_img_plug_1_" + std::to_string(getpid()) + ".png");
+  const auto p2 = std::filesystem::temp_directory_path() / ("nv_img_plug_2_" + std::to_string(getpid()) + ".png");
   const auto big1 = make_solid_png(1024u, 768u, 30u, 90u, 220u);
   const auto big2 = make_solid_png(1024u, 768u, 220u, 40u, 40u);
   [[NSData dataWithBytes:big1.data() length:big1.size()] writeToFile:@(p1.c_str()) atomically:YES];
   [[NSData dataWithBytes:big2.data() length:big2.size()] writeToFile:@(p2.c_str()) atomically:YES];
-  const auto url1 = nve::image::encode_image_url("file://" + p1.string());
-  const auto url2 = nve::image::encode_image_url("file://" + p2.string());
+  const auto url1 = nv::image::encode_image_url("file://" + p1.string());
+  const auto url2 = nv::image::encode_image_url("file://" + p2.string());
 
-  nve::image::apple::shared_image_cache().clear();
-  RCTNveMacComponentView *view = make_host_view(600, 450);
+  nv::image::apple::shared_image_cache().clear();
+  RCTNvMacComponentView *view = make_host_view(600, 450);
 
-  Nve2Writer w;
+  Nv02Writer w;
   uint64_t frame = 0u;
   w.create(1u);
-  w.define_resource(10u, nve::image::kImageSrcKind, url1);
+  w.define_resource(10u, nv::image::kImageSrcKind, url1);
   set_box(w, 1u, 600.0f, 450.0f);
   w.create(2u);
   set_box(w, 2u, 100.0f, 75.0f);
-  set_image(w, 2u, 10u, NVE_IMAGE_FIT_CONTAIN);
+  set_image(w, 2u, 10u, NV_IMAGE_FIT_CONTAIN);
   const std::array<uint32_t, 1> kOne = {2u};
   w.set_children(1u, kOne);
   CHECK(submit(view, w, frame));
 
-  NveAppleImageView *iv = (NveAppleImageView *)[view nativeViewForNodeId:2u];
-  CHECK([iv isKindOfClass:[NveAppleImageView class]]);
+  NvAppleImageView *iv = (NvAppleImageView *)[view nativeViewForNodeId:2u];
+  CHECK([iv isKindOfClass:[NvAppleImageView class]]);
 
   // 4 delta updates touching unrelated node chrome (same src, epoch, fit, bucket) while decode is
   // in flight: must NOT invalidate request_seq or trigger a waiter storm.
   for (int i = 0; i < 4; ++i) {
-    CHECK(w.set_f32(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OPACITY, 0.9f + 0.02f * static_cast<float>(i)));
+    CHECK(w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.9f + 0.02f * static_cast<float>(i)));
     CHECK(submit(view, w, frame));
   }
-  nve::image::apple::shared_image_cache().drain();
+  nv::image::apple::shared_image_cache().drain();
   pump_main(30);
   CHECK(iv.image != nil);
   CHECK(max_backing_edge(iv.image) <= 128u);
@@ -345,21 +345,21 @@ void test_async_no_waiter_storm_resize_and_cancel() {
   // Resize box from 100x75 -> 512x384 in delta frame: crosses bucket (128 -> 512) and upgrades decode.
   set_box(w, 2u, 512.0f, 384.0f);
   CHECK(submit(view, w, frame));
-  nve::image::apple::shared_image_cache().drain();
+  nv::image::apple::shared_image_cache().drain();
   pump_main(30);
   CHECK(iv.image != nil && max_backing_edge(iv.image) > 128u && max_backing_edge(iv.image) <= 512u);
 
   // Start async load of url2 then immediately remove node 2 -> destroy_view clears & cancels stale delivery.
-  w.define_resource(11u, nve::image::kImageSrcKind, url2);
-  CHECK(w.set(2u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 11u));
+  w.define_resource(11u, nv::image::kImageSrcKind, url2);
+  CHECK(w.set(2u, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_SRC, 11u));
   CHECK(submit(view, w, frame));
   w.set_children(1u, {});
   w.remove(2u);
   CHECK(submit(view, w, frame));
   CHECK(iv.image == nil);
-  CHECK(iv.nveHost == nil);
-  CHECK(!nve::apple::takes_node_presses(iv));
-  nve::image::apple::shared_image_cache().drain();
+  CHECK(iv.nvHost == nil);
+  CHECK(!nv::apple::takes_node_presses(iv));
+  nv::image::apple::shared_image_cache().drain();
   pump_main(20);
   CHECK(iv.image == nil);
 
@@ -370,79 +370,79 @@ void test_async_no_waiter_storm_resize_and_cancel() {
 
 void test_memory_pressure_press_and_a11y() {
   // 1. Two windows: Background pressure on w1 must NOT wipe w2's caches.
-  RCTNveMacComponentView *w1 = make_host_view(120, 80);
-  RCTNveMacComponentView *w2 = make_host_view(120, 80);
-  const auto bigEnc = nve::image::encode_image_bytes(make_solid_png(300u, 300u, 90u, 150u, 210u));
-  for (RCTNveMacComponentView *win : {w1, w2}) {
-    Nve2Writer w;
+  RCTNvMacComponentView *w1 = make_host_view(120, 80);
+  RCTNvMacComponentView *w2 = make_host_view(120, 80);
+  const auto bigEnc = nv::image::encode_image_bytes(make_solid_png(300u, 300u, 90u, 150u, 210u));
+  for (RCTNvMacComponentView *win : {w1, w2}) {
+    Nv02Writer w;
     uint64_t frame = 0u;
     w.create(1u);
-    w.define_resource(1u, nve::image::kImageSrcKind, bigEnc);
+    w.define_resource(1u, nv::image::kImageSrcKind, bigEnc);
     set_box(w, 1u, 120.0f, 80.0f);
     w.create(2u);
     set_box(w, 2u, 100.0f, 80.0f);
-    set_image(w, 2u, 1u, NVE_IMAGE_FIT_COVER);
+    set_image(w, 2u, 1u, NV_IMAGE_FIT_COVER);
     const std::array<uint32_t, 1> kids = {2u};
     w.set_children(1u, kids);
     CHECK(submit(win, w, frame));
   }
   pump_main(20);
-  [w1.nveHost notifyMemoryPressure:NVE_MEMORY_PRESSURE_BACKGROUND];
-  CHECK(((NveAppleImageView *)[w2 nativeViewForNodeId:2u]).image != nil);
-  [w1.nveHost notifyMemoryPressure:NVE_MEMORY_PRESSURE_CRITICAL];
+  [w1.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND];
+  CHECK(((NvAppleImageView *)[w2 nativeViewForNodeId:2u]).image != nil);
+  [w1.nvHost notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL];
 
   // 2. Interactive press top-down coordinates, alt clear, and aria-hidden.
-  RCTNveMacComponentView *pv = make_host_view(100, 100);
-  const auto icon = nve::image::encode_image_bytes(make_solid_png(16u, 16u, 50u, 200u, 50u));
-  Nve2Writer w;
+  RCTNvMacComponentView *pv = make_host_view(100, 100);
+  const auto icon = nv::image::encode_image_bytes(make_solid_png(16u, 16u, 50u, 200u, 50u));
+  Nv02Writer w;
   uint64_t frame = 0u;
   w.create(1u);
-  w.define_resource(1u, nve::image::kImageSrcKind, icon);
+  w.define_resource(1u, nv::image::kImageSrcKind, icon);
   set_box(w, 1u, 100.0f, 100.0f);
   w.create(2u);
   set_box(w, 2u, 60.0f, 40.0f);
-  set_image(w, 2u, 1u, NVE_IMAGE_FIT_CONTAIN, NVE_IMAGE_SAMPLING_AUTO, 0u, "Hero Banner");
-  CHECK(w.set_events(2u, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD,
-                     NVE_INTERACTION_EVENT_SET_PRESS));
+  set_image(w, 2u, 1u, NV_IMAGE_FIT_CONTAIN, NV_IMAGE_SAMPLING_AUTO, 0u, "Hero Banner");
+  CHECK(w.set_events(2u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+                     NV_INTERACTION_EVENT_SET_PRESS));
   const std::array<uint32_t, 1> kids = {2u};
   w.set_children(1u, kids);
   CHECK(submit(pv, w, frame));
 
-  NveAppleImageView *imgView = (NveAppleImageView *)[pv nativeViewForNodeId:2u];
-  CHECK([imgView isKindOfClass:[NveAppleImageView class]]);
+  NvAppleImageView *imgView = (NvAppleImageView *)[pv nativeViewForNodeId:2u];
+  CHECK([imgView isKindOfClass:[NvAppleImageView class]]);
   CHECK(imgView.isFlipped);
-  CHECK(nve::apple::takes_node_presses(imgView));
+  CHECK(nv::apple::takes_node_presses(imgView));
   CHECK(imgView.accessibilityElement);
   CHECK([imgView.accessibilityRole isEqualToString:NSAccessibilityButtonRole]);
   CHECK([imgView.accessibilityLabel isEqualToString:@"Hero Banner"]);
 
-  NveRecordingPressHost *recHost = [[NveRecordingPressHost alloc] initWithAdapter:pv errorDomain:@"test"];
-  NveAppleComponentHost *origHost = imgView.nveHost;
-  imgView.nveHost = recHost;
-  NveFakeClickRecognizer *fake = [[NveFakeClickRecognizer alloc] init];
+  NvRecordingPressHost *recHost = [[NvRecordingPressHost alloc] initWithAdapter:pv errorDomain:@"test"];
+  NvAppleComponentHost *origHost = imgView.nvHost;
+  imgView.nvHost = recHost;
+  NvFakeClickRecognizer *fake = [[NvFakeClickRecognizer alloc] init];
   fake.fakeLocation = CGPointMake(12.0, 7.0);
-  [imgView _nveHandleImagePress:fake];
+  [imgView _nvHandleImagePress:fake];
   CHECK(recHost.lastPressNodeId == 2u);
   CHECK(std::abs(recHost.lastPressX - 12.0f) < 0.01f && std::abs(recHost.lastPressY - 7.0f) < 0.01f);
-  imgView.nveHost = origHost;
+  imgView.nvHost = origHost;
   CHECK([imgView hitTest:NSMakePoint(12.0, 7.0)] == imgView);
 
   // Delta frame 2: detach interaction -> recognizer removed and role falls back to NSAccessibilityImageRole.
-  w.detach(2u, NVE_TABLE_INTERACTION_DESC);
+  w.detach(2u, NV_TABLE_INTERACTION_DESC);
   CHECK(submit(pv, w, frame));
-  CHECK(!nve::apple::takes_node_presses(imgView));
+  CHECK(!nv::apple::takes_node_presses(imgView));
   CHECK(imgView.accessibilityElement);
   CHECK([imgView.accessibilityRole isEqualToString:NSAccessibilityImageRole]);
   CHECK([imgView.accessibilityLabel isEqualToString:@"Hero Banner"]);
 
   // Delta frame 3: clear alt -> label clears to nil (no stale "Hero Banner").
-  CHECK(w.set_str(2u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_ALT, ""));
+  CHECK(w.set_str(2u, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_ALT, ""));
   CHECK(submit(pv, w, frame));
   CHECK(imgView.accessibilityLabel == nil);
 
   // Delta frame 4: aria-hidden=true must NOT be overridden to accessibilityElement = YES.
-  CHECK(w.set_str(2u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_ALT, "Hidden Alt"));
-  CHECK(w.set_bool(2u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_HIDDEN, true));
+  CHECK(w.set_str(2u, NV_TABLE_IMAGE_DESC, NV_TABLE_IMAGE_ALT, "Hidden Alt"));
+  CHECK(w.set_bool(2u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_HIDDEN, true));
   CHECK(submit(pv, w, frame));
   CHECK(!imgView.accessibilityElement);
 }

@@ -3,7 +3,7 @@
 //! - Hovering or moving keyboard focus previews the normalized range `[min, max]`,
 //! - 2nd click / `Enter` commits the normalized [`DateRange`] (`start <= end`, even if reversed).
 
-use nve_i18n::{format_date, ordered_weekdays, CalendarDate, DateStyle, LocaleId};
+use nativeview_i18n::{format_date, ordered_weekdays, CalendarDate, DateStyle, LocaleId};
 
 use crate::components::date_picker_grid::{
     navigate_grid_date, CalendarMonthGrid, DateConstraints, DisabledDatePredicate,
@@ -334,7 +334,7 @@ impl DateRangePickerState {
         )
     }
 
-    /// Formats the selected range using `nve-i18n` (`"<start> – <end>"`).
+    /// Formats the selected range using `nativeview-i18n` (`"<start> – <end>"`).
     pub fn formatted_selected(&self, style: DateStyle) -> Option<String> {
         self.selected.map(|r| {
             format!(

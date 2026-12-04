@@ -1,17 +1,17 @@
 //! Cached scene geometry (`rects`, `scroll_offsets`, `scroll_content`, focus, scale) implementing
 //! [`A11yGeometryProvider`] for [`crate::WinA11yBridge`].
 
-use nve_abi::{NveLayoutRect, NveOverlayFlags, NveOverlayItem, NveScrollOffset};
-use nve_accessibility::{A11yGeometryProvider, A11yOverlayInfo};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, NveTable};
-use nve_tables::tables::Scroll;
+use nativeview_abi::{NvLayoutRect, NvOverlayFlags, NvOverlayItem, NvScrollOffset};
+use nativeview_accessibility::{A11yGeometryProvider, A11yOverlayInfo};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::Scroll;
 
 pub(crate) struct SceneGeo {
     pub(crate) rects: Vec<LayoutRect>,
-    pub(crate) scroll_offsets: Vec<NveScrollOffset>,
+    pub(crate) scroll_offsets: Vec<NvScrollOffset>,
     pub(crate) scroll_content: Vec<(u32, f32, f32)>,
-    pub(crate) overlays: Vec<NveOverlayItem>,
+    pub(crate) overlays: Vec<NvOverlayItem>,
     pub(crate) focused_node: Option<NodeId>,
     pub(crate) scale_factor: f32,
 }
@@ -31,7 +31,7 @@ impl Default for SceneGeo {
 
 impl SceneGeo {
     #[inline]
-    pub(crate) fn copy_rect(src: &NveLayoutRect) -> LayoutRect {
+    pub(crate) fn copy_rect(src: &NvLayoutRect) -> LayoutRect {
         LayoutRect {
             x: src.x,
             y: src.y,
@@ -40,7 +40,7 @@ impl SceneGeo {
         }
     }
 
-    pub(crate) fn sync_rects_full(&mut self, rects: &[NveLayoutRect]) {
+    pub(crate) fn sync_rects_full(&mut self, rects: &[NvLayoutRect]) {
         self.rects.clear();
         self.rects.reserve(rects.len());
         for r in rects {
@@ -50,7 +50,7 @@ impl SceneGeo {
 
     /// Resizes `self.rects` to match `rects.len()`, initializing newly appended slots directly
     /// from `rects`.
-    pub(crate) fn resize_rects_to(&mut self, rects: &[NveLayoutRect]) {
+    pub(crate) fn resize_rects_to(&mut self, rects: &[NvLayoutRect]) {
         if self.rects.len() < rects.len() {
             let old = self.rects.len();
             self.rects.reserve(rects.len() - old);
@@ -65,7 +65,7 @@ impl SceneGeo {
     /// Updates `self.rects[idx]` from `rects[idx]` and returns `true` when the node's `(x, y)`
     /// absolute origin moved (meaning its descendants' absolute rects may also have shifted).
     #[inline]
-    pub(crate) fn sync_one_rect(&mut self, idx: usize, rects: &[NveLayoutRect]) -> bool {
+    pub(crate) fn sync_one_rect(&mut self, idx: usize, rects: &[NvLayoutRect]) -> bool {
         let (Some(dst), Some(src)) = (self.rects.get_mut(idx), rects.get(idx)) else {
             return false;
         };
@@ -77,10 +77,10 @@ impl SceneGeo {
 
     /// Diffs sorted `next` scroll offsets against cached offsets, appending every changed node to
     /// `dirty_out`. Precondition: `next` is sorted ascending by `node_id` (guaranteed by
-    /// `nve-runtime`).
+    /// `nativeview-runtime`).
     pub(crate) fn sync_scroll_offsets(
         &mut self,
-        next: &[NveScrollOffset],
+        next: &[NvScrollOffset],
         dirty_out: &mut Vec<NodeId>,
     ) {
         let prev = &self.scroll_offsets;
@@ -204,7 +204,7 @@ impl A11yGeometryProvider for SceneGeo {
             origin_y: ov.y,
             width: ov.width,
             height: ov.height,
-            is_modal: ov.flags.contains(NveOverlayFlags::MODAL),
+            is_modal: ov.flags.contains(NvOverlayFlags::MODAL),
         })
     }
 }

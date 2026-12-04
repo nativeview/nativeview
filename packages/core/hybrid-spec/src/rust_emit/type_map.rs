@@ -1,4 +1,4 @@
-//! Rust and C-ABI spellings of hybrid types, and which types cross as `NveBinValue`.
+//! Rust and C-ABI spellings of hybrid types, and which types cross as `NvBinValue`.
 
 use std::collections::BTreeSet;
 
@@ -32,8 +32,8 @@ pub(super) fn rust_owned_type_with_prefix(ty: &HybridType, prefix: &str) -> Stri
         HybridType::F64 => "f64".to_owned(),
         HybridType::String => "::std::string::String".to_owned(),
         HybridType::Bytes => "::std::vec::Vec<u8>".to_owned(),
-        HybridType::Value => format!("{prefix}NveHybridValue"),
-        HybridType::ModStatus => "nve_abi::NveModStatus".to_owned(),
+        HybridType::Value => format!("{prefix}NvHybridValue"),
+        HybridType::ModStatus => "nativeview_abi::NvModStatus".to_owned(),
         HybridType::Optional(inner) => {
             format!("::core::option::Option<{}>", rust_owned_type_with_prefix(inner, prefix))
         }
@@ -86,7 +86,7 @@ pub(super) fn needs_raw(ty: &HybridType, spec: &HybridFileSpec) -> bool {
 }
 
 /// C-ABI carrier of a POD type: `bool` as `u8`, enums as their `u32` discriminant, structs that
-/// hold either as their generated `NveHybridRaw<Name>`.
+/// hold either as their generated `NvHybridRaw<Name>`.
 pub(super) fn raw_c_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     raw_c_type_with_prefix(ty, spec, "")
 }
@@ -103,7 +103,7 @@ pub(super) fn raw_c_type_with_prefix(
             .find_enum(name)
             .map_or("u32", |e| e.repr_str())
             .to_owned(),
-        HybridType::Struct(name) if needs_raw(ty, spec) => format!("{prefix}NveHybridRaw{name}"),
+        HybridType::Struct(name) if needs_raw(ty, spec) => format!("{prefix}NvHybridRaw{name}"),
         HybridType::FixedArray { elem, len } => {
             format!("[{}; {len}]", raw_c_type_with_prefix(elem, spec, prefix))
         }
@@ -112,7 +112,7 @@ pub(super) fn raw_c_type_with_prefix(
 }
 
 /// `Result<T, DecodeError>` expression validating carrier `expr` into its Rust type, or `None`
-/// when the carrier already is the Rust type. 100% wire-free (zero `nve_abi::hybrid` dependency).
+/// when the carrier already is the Rust type. 100% wire-free (zero `nativeview_abi::hybrid` dependency).
 pub(super) fn raw_decode_expr(
     expr: &str,
     ty: &HybridType,
@@ -132,22 +132,22 @@ pub(super) fn raw_decode_expr_with_prefix(
     }
     Some(match ty {
         HybridType::Bool => format!(
-            "match {expr} {{ 0 => {RESULT}::Ok(false), 1 => {RESULT}::Ok(true), _ => {RESULT}::Err(nve_abi::DecodeError::OutOfRange(\"bool\")) }}"
+            "match {expr} {{ 0 => {RESULT}::Ok(false), 1 => {RESULT}::Ok(true), _ => {RESULT}::Err(nativeview_abi::DecodeError::OutOfRange(\"bool\")) }}"
         ),
         HybridType::ModStatus => format!(
-            "nve_abi::NveModStatus::try_from_i32({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"NveModStatus\", ({expr}) as u32))"
+            "nativeview_abi::NvModStatus::try_from_i32({expr}).ok_or(nativeview_abi::DecodeError::InvalidEnum(\"NvModStatus\", ({expr}) as u32))"
         ),
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
             format!(
-                "{prefix}{e}::try_from_{repr}({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
+                "{prefix}{e}::try_from_{repr}({expr}).ok_or(nativeview_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
             )
         }
         HybridType::FixedArray { elem, len } => {
             let elem_def = default_expr(elem);
-            let elem_dec = raw_decode_expr_with_prefix("_nve_e", elem, spec, prefix)?;
+            let elem_dec = raw_decode_expr_with_prefix("_nv_e", elem, spec, prefix)?;
             format!(
-                "{{ let mut _nve_out = [{elem_def}; {len}]; let mut _nve_err: ::core::option::Option<nve_abi::DecodeError> = ::core::option::Option::None; let mut _nve_i = 0usize; while _nve_i < {len} {{ let _nve_e = {expr}[_nve_i]; match {elem_dec} {{ {RESULT}::Ok(_nve_v) => _nve_out[_nve_i] = _nve_v, {RESULT}::Err(_nve_er) => {{ _nve_err = ::core::option::Option::Some(_nve_er); break; }} }} _nve_i += 1; }} match _nve_err {{ ::core::option::Option::Some(_nve_er) => {RESULT}::Err(_nve_er), ::core::option::Option::None => {RESULT}::Ok(_nve_out) }} }}"
+                "{{ let mut _nv_out = [{elem_def}; {len}]; let mut _nv_err: ::core::option::Option<nativeview_abi::DecodeError> = ::core::option::Option::None; let mut _nv_i = 0usize; while _nv_i < {len} {{ let _nv_e = {expr}[_nv_i]; match {elem_dec} {{ {RESULT}::Ok(_nv_v) => _nv_out[_nv_i] = _nv_v, {RESULT}::Err(_nv_er) => {{ _nv_err = ::core::option::Option::Some(_nv_er); break; }} }} _nv_i += 1; }} match _nv_err {{ ::core::option::Option::Some(_nv_er) => {RESULT}::Err(_nv_er), ::core::option::Option::None => {RESULT}::Ok(_nv_out) }} }}"
             )
         }
         _ => format!("{expr}.decode()"),
@@ -176,8 +176,8 @@ pub(super) fn raw_encode_expr_with_prefix(
             format!("{expr}.as_{repr}()")
         }
         HybridType::FixedArray { elem, .. } => format!(
-            "{expr}.map(|_nve_e| {})",
-            raw_encode_expr_with_prefix("_nve_e", elem, spec, prefix)
+            "{expr}.map(|_nv_e| {})",
+            raw_encode_expr_with_prefix("_nv_e", elem, spec, prefix)
         ),
         _ => format!(
             "<{} as {FROM}<{}>>::from({expr})",
@@ -207,43 +207,43 @@ pub(super) fn default_expr(ty: &HybridType) -> String {
 }
 
 /// Crosses a vtable signature by value (scalars, enums, POD structs). A top-level fixed-size array
-/// does not (C passes arrays by pointer), so it crosses as `NveBinValue` like other aggregates.
+/// does not (C passes arrays by pointer), so it crosses as `NvBinValue` like other aggregates.
 pub(super) fn is_by_value(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     ty.is_pod(spec) && !matches!(ty, HybridType::FixedArray { .. })
 }
 
 pub(super) fn c_param_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("NveHybridOpt{suffix}");
+        return format!("NvHybridOpt{suffix}");
     }
     match ty {
         _ if is_by_value(ty, spec) => raw_c_type(ty, spec),
-        HybridType::String => "nve_abi::NveStrSlice".to_owned(),
-        HybridType::Value => "nve_abi::NveValue".to_owned(),
-        _ => "nve_abi::NveBufferSlice".to_owned(),
+        HybridType::String => "nativeview_abi::NvStrSlice".to_owned(),
+        HybridType::Value => "nativeview_abi::NvValue".to_owned(),
+        _ => "nativeview_abi::NvBufferSlice".to_owned(),
     }
 }
 
-/// Whether `ty` returns through an owned `NveHybridOwnedBytes` buffer.
+/// Whether `ty` returns through an owned `NvHybridOwnedBytes` buffer.
 pub(super) fn returns_owned_bytes(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     ty.optional_pod_suffix(spec).is_none() && *ty != HybridType::Void && !is_by_value(ty, spec)
 }
 
 pub(super) fn c_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if let Some(suffix) = ty.optional_pod_suffix(spec) {
-        return format!("NveHybridOpt{suffix}");
+        return format!("NvHybridOpt{suffix}");
     }
     match ty {
         HybridType::Void => "()".to_owned(),
         _ if is_by_value(ty, spec) => raw_c_type(ty, spec),
-        _ => "NveHybridOwnedBytes".to_owned(),
+        _ => "NvHybridOwnedBytes".to_owned(),
     }
 }
 
 /// Value a trampoline returns when it cannot call the implementation (null handle, bad argument).
 pub(super) fn c_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if returns_owned_bytes(ty, spec) {
-        "NveHybridOwnedBytes::EMPTY".to_owned()
+        "NvHybridOwnedBytes::EMPTY".to_owned()
     } else {
         default_expr(ty)
     }
@@ -272,7 +272,7 @@ pub(super) fn rust_prop_default_expr(ty: &HybridType, def: Option<&HybridDefault
     }
 }
 
-/// Which declared types the `nve_abi::hybrid` codec can encode: everything except unions, raw
+/// Which declared types the `nativeview_abi::hybrid` codec can encode: everything except unions, raw
 /// pointers, and handles (C-only), and structs that contain one transitively.
 pub(super) struct CodecSupport<'a> {
     blocked: BTreeSet<&'a str>,
@@ -306,7 +306,7 @@ impl<'a> CodecSupport<'a> {
     }
 
     /// Every prop, event parameter, and method signature of a module or view must cross a Rust
-    /// vtable by value or as `NveBinValue`.
+    /// vtable by value or as `NvBinValue`.
     pub(super) fn check_members(&self, spec: &HybridFileSpec) -> Result<(), SpecError> {
         for m in &spec.modules {
             let owner = format!("module '{}'", m.name);

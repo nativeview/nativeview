@@ -1,5 +1,5 @@
 //! UAX #29 extended grapheme cluster, word-boundary, paragraph-boundary, and line-ending
-//! normalization primitives shared by `nve-backend-skia` and `nve-skia-shell`.
+//! normalization primitives shared by `nativeview-backend-skia` and `nativeview-skia-shell`.
 
 use unicode_segmentation::UnicodeSegmentation;
 

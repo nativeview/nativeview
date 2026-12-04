@@ -1,17 +1,17 @@
 //! Deep unit, repr(C) layout, and breakpoint partition tests for
-//! `nve_tables::media` (zero serialization; CSS `@media` emission tests live in `nve-backend-web`).
+//! `nativeview_tables::media` (zero serialization; CSS `@media` emission tests live in `nativeview-backend-web`).
 
 use std::mem::{align_of, offset_of, size_of};
 
-use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nve_tables::media::{
+use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_tables::media::{
     ColorScheme, FlexWrap, MediaEnv, MediaPointer, MediaQuery, Overflow, ResponsiveRule, RowPatch,
     TextAlign, MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION,
     MEDIA_FLAG_REDUCED_MOTION_VAL,
 };
-use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
-use nve_tables::tables::{Layout, Typography, Visual};
-use nve_tables::StylePatchExt;
+use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_tables::StylePatchExt;
 
 #[test]
 fn media_query_repr_c_8_byte_abi_layout_and_raw_validation() {

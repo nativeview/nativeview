@@ -4,21 +4,21 @@
 library;
 
 import 'package:flutter/rendering.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_painter.dart';
 import 'scene_tree.dart';
 
-final class NveCanvasSemanticsAssembler {
+final class NvCanvasSemanticsAssembler {
   final Map<int, SemanticsNode> _nodes = <int, SemanticsNode>{};
-  final NveTreeWalk _walk = NveTreeWalk();
+  final NvTreeWalk _walk = NvTreeWalk();
 
   void clear() => _nodes.clear();
 
   /// Children of the canvas semantics node in paint order; [onTap] receives the raw `NodeId`
   /// and its on-screen center.
-  List<SemanticsNode> build(NveSceneTree tree, Rect surface, void Function(int nodeId, Offset center) onTap,
-      {List<NveTablePainter> tablePainters = const <NveTablePainter>[], Set<int>? skipNodeIds}) {
+  List<SemanticsNode> build(NvSceneTree tree, Rect surface, void Function(int nodeId, Offset center) onTap,
+      {List<NvTablePainter> tablePainters = const <NvTablePainter>[], Set<int>? skipNodeIds}) {
     final out = <SemanticsNode>[];
     final live = <int>{};
     final collector = _Collector(tree, _nodes, live, out, onTap, tablePainters, skipNodeIds);
@@ -42,25 +42,25 @@ final class NveCanvasSemanticsAssembler {
 }
 
 final class _Collector {
-  _Collector(this.t, this.cache, this.live, this.out, this.onTap, List<NveTablePainter> painters, this.skipNodeIds)
+  _Collector(this.t, this.cache, this.live, this.out, this.onTap, List<NvTablePainter> painters, this.skipNodeIds)
       : a11y = t.s.findTable(AccessibilityTable.key),
         text = t.s.findTable(TextTable.key),
         boundPainters = [for (final p in painters) if (t.s.findTable(p.tableKey) case final tbl?) (p, tbl)];
 
-  final NveSceneTree t;
+  final NvSceneTree t;
   final Map<int, SemanticsNode> cache;
   final Set<int> live;
   final List<SemanticsNode> out;
   final void Function(int nodeId, Offset center) onTap;
   final TableReader? a11y, text;
-  final List<(NveTablePainter, TableReader)> boundPainters;
+  final List<(NvTablePainter, TableReader)> boundPainters;
   final Set<int>? skipNodeIds;
 
   SceneReader get s => t.s;
 
   /// `aria-hidden` prunes the subtree; [invisible] is inherited `visibility: hidden`, which a
   /// descendant's `visibility: visible` overrides (as painted).
-  void visit(NveTreeWalk w, int index, Offset shift, Rect clip, [bool invisible = false]) {
+  void visit(NvTreeWalk w, int index, Offset shift, Rect clip, [bool invisible = false]) {
     if (!w.enter(index) || t.isDisplayNone(index)) {
       return;
     }
@@ -71,8 +71,8 @@ final class _Collector {
     final hidden = vr < 0
         ? invisible
         : switch (t.visual!.enumValue(vr, VisualTable.visibility)) {
-            NveVisibility.visible => false,
-            NveVisibility.hidden => true,
+            NvVisibility.visible => false,
+            NvVisibility.hidden => true,
             _ => invisible,
           };
     final rect = t.rectOf(index).shift(-shift);
@@ -96,13 +96,13 @@ final class _Collector {
       return;
     }
     final role = ar >= 0 ? a11y!.optEnumValue(ar, AccessibilityTable.role) : null;
-    if (role == NveAriaRole.presentation) {
+    if (role == NvAriaRole.presentation) {
       return;
     }
     final tr = s.rowOf(text, index);
-    final pressable = t.eventMask(index) & NveInteractionEventSet.press != 0;
-    var isImage = role == NveAriaRole.image;
-    var isTextField = role == NveAriaRole.textBox || role == NveAriaRole.searchBox;
+    final pressable = t.eventMask(index) & NvInteractionEventSet.press != 0;
+    var isImage = role == NvAriaRole.image;
+    var isTextField = role == NvAriaRole.textBox || role == NvAriaRole.searchBox;
     String a11yStr(FieldSpec f) => ar >= 0 ? s.str(a11y!, ar, f) : '';
     var label = a11yStr(AccessibilityTable.label);
     var value = a11yStr(AccessibilityTable.valueText);
@@ -134,12 +134,12 @@ final class _Collector {
       ..value = value
       ..hint = hint
       ..textDirection = TextDirection.ltr
-      ..isButton = role == NveAriaRole.button || (pressable && !isTextField && role == null)
-      ..isLink = role == NveAriaRole.link
-      ..isHeader = role == NveAriaRole.heading
+      ..isButton = role == NvAriaRole.button || (pressable && !isTextField && role == null)
+      ..isLink = role == NvAriaRole.link
+      ..isHeader = role == NvAriaRole.heading
       ..isImage = isImage
       ..isTextField = isTextField
-      ..isSlider = role == NveAriaRole.slider;
+      ..isSlider = role == NvAriaRole.slider;
     if (ar >= 0) {
       _states(config, ar, role);
     }
@@ -157,31 +157,31 @@ final class _Collector {
     int? opt(FieldSpec f) => a.optEnumValue(row, f);
     final checked = opt(AccessibilityTable.checked);
     if (checked != null) {
-      if (role == NveAriaRole.switchValue) {
-        c.isToggled = checked == NveAriaTriState.trueValue;
+      if (role == NvAriaRole.switchValue) {
+        c.isToggled = checked == NvAriaTriState.trueValue;
       } else {
         c
-          ..isChecked = checked == NveAriaTriState.trueValue
-          ..isCheckStateMixed = checked == NveAriaTriState.mixed;
+          ..isChecked = checked == NvAriaTriState.trueValue
+          ..isCheckStateMixed = checked == NvAriaTriState.mixed;
       }
     }
     final selected = opt(AccessibilityTable.selected);
     if (selected != null) {
-      c.isSelected = selected == NveAriaTriState.trueValue;
+      c.isSelected = selected == NvAriaTriState.trueValue;
     }
     final expanded = opt(AccessibilityTable.expanded);
     if (expanded != null) {
-      c.isExpanded = expanded == NveAriaTriState.trueValue;
+      c.isExpanded = expanded == NvAriaTriState.trueValue;
     }
     final pressed = opt(AccessibilityTable.pressed);
     if (pressed != null) {
-      c.isToggled = pressed == NveAriaTriState.trueValue;
+      c.isToggled = pressed == NvAriaTriState.trueValue;
     }
     if (a.boolean(row, AccessibilityTable.modal)) {
       c.scopesRoute = true;
     }
     final live = opt(AccessibilityTable.live);
-    if (live != null && live >= NveAriaLive.polite) {
+    if (live != null && live >= NvAriaLive.polite) {
       c.liveRegion = true;
     }
   }

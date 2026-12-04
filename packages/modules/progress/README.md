@@ -1,7 +1,7 @@
-# `nve-progress`
+# `nativeview-progress`
 
 Pure-spec capability crate for determinate, indeterminate, and timer-interval progress bars:
-the `Progress` (`nve.progress`) sparse `NveTable`.
+the `Progress` (`nv.progress`) sparse `NvTable`.
 
 ## Role & API
 
@@ -14,11 +14,11 @@ the `Progress` (`nve.progress`) sparse `NveTable`.
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nve-ui`, or platform dependencies.
-- Leaf backend adapters live in `web/` (`nve-progress-web`) and `skia/` (`nve-progress-skia`).
+- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
+- Leaf backend adapters live in `web/` (`nativeview-progress-web`) and `skia/` (`nativeview-progress-skia`).
 
 ## Verification
 
 ```bash
-cargo test -p nve-progress -p nve-progress-web -p nve-progress-skia
+cargo test -p nativeview-progress -p nativeview-progress-web -p nativeview-progress-skia
 ```

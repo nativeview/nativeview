@@ -53,7 +53,7 @@ pub use media::{
     ColorScheme, MediaEnv, MediaPointer, MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH,
     MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
 };
-pub use nve_store::{RowPatch, RowPatchView};
+pub use nativeview_store::{RowPatch, RowPatchView};
 pub use paint::{
     lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
     stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
@@ -75,8 +75,8 @@ pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, T
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::ColorRgba;
-    use nve_store::{ChangeSet, FlatResource, Length, NodeStore, Rgba};
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::{ChangeSet, FlatResource, Length, NodeStore, Rgba};
 
     #[test]
     fn applies_typed_row_patch_directly_to_nodestore_word_tables() {

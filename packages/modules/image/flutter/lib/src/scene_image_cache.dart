@@ -9,8 +9,8 @@ import 'package:flutter/rendering.dart';
 
 /// Bounded-LRU async `ui.Image` decoder & cache supporting `data:image/png;base64,...`,
 /// `data:image/rgba;width=W;height=H;base64,...`, and `file://...` URIs.
-class NveSceneImageCache {
-  NveSceneImageCache({this.maxEntries = 128}) : assert(maxEntries > 0);
+class NvSceneImageCache {
+  NvSceneImageCache({this.maxEntries = 128}) : assert(maxEntries > 0);
 
   static const int maxImageDimension = 16384;
   static const int maxRawRgbaBytes = 64 * 1024 * 1024;

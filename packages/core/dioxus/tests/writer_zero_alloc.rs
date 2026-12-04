@@ -1,17 +1,17 @@
-//! `NveMutationWriter` performs ZERO heap allocations in steady state: same-value and changed
+//! `NvMutationWriter` performs ZERO heap allocations in steady state: same-value and changed
 //! attribute updates (standalone + inline `style`), keyed child reorders, subtree removal, and
 //! template re-instantiation from a warm `NodeStore` slot pool, all driven through
 //! `dioxus_core::WriteMutations`.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[path = "support/writer_list.rs"]
 mod writer_list;
 
-use nve_test_support::count_allocs;
-use nve_abi::SurfaceId;
-use nve_tables::tables::{Layout, Visual};
-use nve_dioxus::NveMutationWriter;
-use nve_store::{Length, NodeId, Rgba};
+use nativeview_test_support::count_allocs;
+use nativeview_abi::SurfaceId;
+use nativeview_tables::tables::{Layout, Visual};
+use nativeview_dioxus::NvMutationWriter;
+use nativeview_store::{Length, NodeId, Rgba};
 use writer_list::{
     ITEMS, TABLE_BORDER, all_side_tables_attributes, changed_attributes, inner, item,
     keyed_reorder, mount_list, remove_and_reinstantiate, same_value_attributes, store_changed,
@@ -20,7 +20,7 @@ use writer_list::{
 
 /// Asserts item `k`'s stored attribute values for value set `pick` of
 /// [`changed_attributes`].
-pub fn assert_item_attributes(writer: &NveMutationWriter, k: usize, pick: usize) {
+pub fn assert_item_attributes(writer: &NvMutationWriter, k: usize, pick: usize) {
     let node = writer.resolve_el(item(k)).expect("item bound");
     let store = writer.store();
     let padding = store.try_row::<Layout>(node).map(|l| l.padding_left());
@@ -46,7 +46,7 @@ pub fn assert_item_attributes(writer: &NveMutationWriter, k: usize, pick: usize)
 
 /// Asserts item `k` is a live 4-node subtree whose inner view is bound to [`inner`] and carries
 /// value set `pick` of its inline style and table attr.
-pub fn assert_item_subtree(writer: &NveMutationWriter, k: usize, pick: usize) {
+pub fn assert_item_subtree(writer: &NvMutationWriter, k: usize, pick: usize) {
     let store = writer.store();
     let node = writer.resolve_el(item(k)).expect("item bound");
     let children = store.children(node);
@@ -85,7 +85,7 @@ pub fn assert_item_subtree(writer: &NveMutationWriter, k: usize, pick: usize) {
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 /// Runs `frame` over monotonic frame numbers from `from`: warm-up (four list cycles) grows every
@@ -94,12 +94,12 @@ fn counting_alloc_probe_fires_on_this_thread_only() {
 /// store (no frame may be elided as a no-op, or be a change where none is expected).
 fn assert_zero_steady_state(
     name: &str,
-    writer: &mut NveMutationWriter,
+    writer: &mut NvMutationWriter,
     from: usize,
     changes: bool,
-    mut frame: impl FnMut(&mut NveMutationWriter, usize),
+    mut frame: impl FnMut(&mut NvMutationWriter, usize),
 ) -> usize {
-    let mut run = |writer: &mut NveMutationWriter, frames: core::ops::Range<usize>| {
+    let mut run = |writer: &mut NvMutationWriter, frames: core::ops::Range<usize>| {
         for i in frames {
             frame(writer, i);
             assert_eq!(
@@ -125,7 +125,7 @@ fn assert_zero_steady_state(
 #[test]
 fn writer_steady_state_mutations_allocate_nothing() {
     let v = values();
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     mount_list(&mut writer, &v);
     for k in 0..ITEMS {
         assert_item_subtree(&writer, k, 0);

@@ -53,11 +53,11 @@ pub(crate) fn emit_batch_op_ref_and_iter(
     writeln!(out);
 
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
-    writeln!(out, "impl<'a> nve_abi::BatchOpDecode<'a> for {op_ref_decl} {{");
+    writeln!(out, "impl<'a> nativeview_abi::BatchOpDecode<'a> for {op_ref_decl} {{");
     writeln!(out, "    #[inline]");
-    writeln!(out, "    fn decode_op(_nve_r: &mut nve_abi::codec::ByteReader<'a>) -> {RESULT}<Self, nve_abi::codec::CodecError> {{");
-    writeln!(out, "        let _nve_opcode = _nve_r.read_u16()?;");
-    writeln!(out, "        match _nve_opcode {{");
+    writeln!(out, "    fn decode_op(_nv_r: &mut nativeview_abi::codec::ByteReader<'a>) -> {RESULT}<Self, nativeview_abi::codec::CodecError> {{");
+    writeln!(out, "        let _nv_opcode = _nv_r.read_u16()?;");
+    writeln!(out, "        match _nv_opcode {{");
     for bm in &batch.methods {
         let vname = to_pascal_case(&bm.method.name);
         if bm.method.params.is_empty() {
@@ -66,7 +66,7 @@ pub(crate) fn emit_batch_op_ref_and_iter(
             writeln!(out, "            {}u16 => {{", bm.opcode);
             for p in &bm.method.params {
                 let pn = rust_ident(&p.name);
-                let dec = wire_decode_expr("_nve_r", &p.ty, true);
+                let dec = wire_decode_expr("_nv_r", &p.ty, true);
                 writeln!(out, "                let {pn} = {dec};");
             }
             let fields: Vec<String> = bm.method.params.iter().map(|p| rust_ident(&p.name)).collect();
@@ -74,14 +74,14 @@ pub(crate) fn emit_batch_op_ref_and_iter(
             writeln!(out, "            }}");
         }
     }
-    writeln!(out, "            _ => {RESULT}::Err(nve_abi::codec::CodecError::BadVersion(_nve_opcode as u32)),");
+    writeln!(out, "            _ => {RESULT}::Err(nativeview_abi::codec::CodecError::BadVersion(_nv_opcode as u32)),");
     writeln!(out, "        }}");
     writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);
 
     writeln!(out, "/// Zero-copy streaming decoder over a `{pascal}` command buffer.");
-    writeln!(out, "pub type {pascal}BatchIter<'a> = nve_abi::DirectBatchIter<'a, {op_ref_decl}, {hash_const}>;");
+    writeln!(out, "pub type {pascal}BatchIter<'a> = nativeview_abi::DirectBatchIter<'a, {op_ref_decl}, {hash_const}>;");
     writeln!(out);
 }
 
@@ -103,28 +103,28 @@ pub(crate) fn emit_default_execute_batch(
         ""
     };
     if is_host {
-        let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
+        let surf_sig = if m.surface_scoped { ", surface: nativeview_abi::SurfaceToken" } else { "" };
         writeln!(
             out,
-            "pub fn default_execute_{snake}_batch<B: {pascal}Backend + ?Sized>(backend: &B{surf_sig}, cmds: &[u8]{reply_sig}) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "pub fn default_execute_{snake}_batch<B: {pascal}Backend + ?Sized>(backend: &B{surf_sig}, cmds: &[u8]{reply_sig}) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
         );
     } else if stateless {
         writeln!(
             out,
-            "pub fn default_execute_{snake}_batch<B: {pascal}Hybrid + ?Sized>(cmds: &[u8]{reply_sig}) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "pub fn default_execute_{snake}_batch<B: {pascal}Hybrid + ?Sized>(cmds: &[u8]{reply_sig}) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
         );
     } else {
         writeln!(
             out,
-            "pub fn default_execute_{snake}_batch<B: {pascal}Hybrid + ?Sized>(backend: &mut B, cmds: &[u8]{reply_sig}) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "pub fn default_execute_{snake}_batch<B: {pascal}Hybrid + ?Sized>(backend: &mut B, cmds: &[u8]{reply_sig}) -> {RESULT}<(), nativeview_abi::BatchError<{err_ty}>> {{"
         );
     }
 
-    writeln!(out, "    let _nve_iter = {pascal}BatchIter::parse(cmds).map_err(nve_abi::BatchError::protocol)?;");
+    writeln!(out, "    let _nv_iter = {pascal}BatchIter::parse(cmds).map_err(nativeview_abi::BatchError::protocol)?;");
     if batch.has_replies {
-        writeln!(out, "    _nve_iter.execute_with_replies(on_replies, |_nve_idx, _nve_op, _nve_rw| match _nve_op {{");
+        writeln!(out, "    _nv_iter.execute_with_replies(on_replies, |_nv_idx, _nv_op, _nv_rw| match _nv_op {{");
     } else {
-        writeln!(out, "    _nve_iter.try_for_each_exact(|_nve_idx, _nve_op| match _nve_op {{");
+        writeln!(out, "    _nv_iter.try_for_each_exact(|_nv_idx, _nv_op| match _nv_op {{");
     }
 
     for bm in &batch.methods {
@@ -154,19 +154,19 @@ pub(crate) fn emit_default_execute_batch(
         if batch.has_replies {
             if bm.has_reply {
                 let ok_stmt = if bm.ret.err == DirectErrKind::None {
-                    format!("let _nve_ok = {call};")
+                    format!("let _nv_ok = {call};")
                 } else {
-                    format!("let _nve_ok = {call}.map_err(|_e| nve_abi::BatchError::op(_nve_idx, _e))?;")
+                    format!("let _nv_ok = {call}.map_err(|_e| nativeview_abi::BatchError::op(_nv_idx, _e))?;")
                 };
                 writeln!(
                     out,
-                    "        {pat} => {{ {ok_stmt} _nve_rw.write_reply({}u16, |_nve_w| nve_abi::codec::NveEncode::encode(&_nve_ok, _nve_w)).map_err(|_| nve_abi::BatchError::protocol_at(_nve_idx, nve_abi::NveModStatus::Codec)) }}",
+                    "        {pat} => {{ {ok_stmt} _nv_rw.write_reply({}u16, |_nv_w| nativeview_abi::codec::NvEncode::encode(&_nv_ok, _nv_w)).map_err(|_| nativeview_abi::BatchError::protocol_at(_nv_idx, nativeview_abi::NvModStatus::Codec)) }}",
                     bm.opcode
                 );
             } else if bm.ret.err == DirectErrKind::None {
                 writeln!(out, "        {pat} => {{ {call}; {RESULT}::Ok(()) }}");
             } else {
-                writeln!(out, "        {pat} => {call}.map_err(|_e| nve_abi::BatchError::op(_nve_idx, _e)),");
+                writeln!(out, "        {pat} => {call}.map_err(|_e| nativeview_abi::BatchError::op(_nv_idx, _e)),");
             }
         } else if bm.ret.err == DirectErrKind::None {
             writeln!(out, "        {pat} => {{ {call}; {RESULT}::Ok(()) }}");

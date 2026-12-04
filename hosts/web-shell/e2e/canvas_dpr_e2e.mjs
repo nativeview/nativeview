@@ -33,15 +33,15 @@ export async function runCanvasLiveDprSuite({
   await evalJs(
     cdp,
     `(() => {
-      if (window.__nveCanvasOrigMatchMedia) return;
+      if (window.__nvCanvasOrigMatchMedia) return;
       const orig = window.matchMedia.bind(window);
-      window.__nveCanvasOrigMatchMedia = orig;
-      window.__nveCanvasCapturedMqls = [];
+      window.__nvCanvasOrigMatchMedia = orig;
+      window.__nvCanvasCapturedMqls = [];
       window.matchMedia = (q) => {
         const mql = orig(q);
         // Only the canvas DPR watcher's exact query (other modules may also query dppx).
         if (typeof q === 'string' && /^\\(resolution: [0-9.]+dppx\\)$/.test(q)) {
-          window.__nveCanvasCapturedMqls.push({ query: q, mql });
+          window.__nvCanvasCapturedMqls.push({ query: q, mql });
         }
         return mql;
       };
@@ -76,8 +76,8 @@ export async function runCanvasLiveDprSuite({
               if (colors.size < 32) colors.add((img[i] << 16) | (img[i + 1] << 8) | img[i + 2]);
             }
           }
-          const counts = typeof window.__nveWasmMod?.canvas_dpr_watcher_counts === 'function'
-            ? Array.from(window.__nveWasmMod.canvas_dpr_watcher_counts())
+          const counts = typeof window.__nvWasmMod?.canvas_dpr_watcher_counts === 'function'
+            ? Array.from(window.__nvWasmMod.canvas_dpr_watcher_counts())
             : null;
           return {
             dpr: window.devicePixelRatio,
@@ -113,8 +113,8 @@ export async function runCanvasLiveDprSuite({
     const mqlResult = await evalJs(
       cdp,
       `(() => {
-        const mod = window.__nveWasmMod;
-        const captured = window.__nveCanvasCapturedMqls || [];
+        const mod = window.__nvWasmMod;
+        const captured = window.__nvCanvasCapturedMqls || [];
         const origDprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
         const setDpr = (v) => Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => v });
         let resizeEvents = 0;
@@ -253,9 +253,9 @@ export async function runCanvasLiveDprSuite({
     const afterUnmount = await evalJs(
       cdp,
       `(() => {
-        const mod = window.__nveWasmMod;
+        const mod = window.__nvWasmMod;
         const countsBefore = Array.from(mod.canvas_dpr_watcher_counts());
-        const captured = window.__nveCanvasCapturedMqls || [];
+        const captured = window.__nvCanvasCapturedMqls || [];
         const last = captured[captured.length - 1];
         if (last) {
           last.mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: last.query }));
@@ -282,10 +282,10 @@ export async function runCanvasLiveDprSuite({
     await evalJs(
       cdp,
       `(() => {
-        if (window.__nveCanvasOrigMatchMedia) {
-          window.matchMedia = window.__nveCanvasOrigMatchMedia;
-          delete window.__nveCanvasOrigMatchMedia;
-          delete window.__nveCanvasCapturedMqls;
+        if (window.__nvCanvasOrigMatchMedia) {
+          window.matchMedia = window.__nvCanvasOrigMatchMedia;
+          delete window.__nvCanvasOrigMatchMedia;
+          delete window.__nvCanvasCapturedMqls;
         }
       })()`
     );

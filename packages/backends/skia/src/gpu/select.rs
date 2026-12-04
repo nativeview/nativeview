@@ -4,7 +4,7 @@
 //! Eliminates duplication across offscreen swapchain, window-attached swapchain, and Skia
 //! `GpuSurface` initialization by running one shared candidate-selection ladder.
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 use super::d3d12;
@@ -276,7 +276,7 @@ impl GpuSwapchain {
 
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
-        slot: nve_store::TableSlot,
+        slot: nativeview_store::TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
         match self {

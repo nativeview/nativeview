@@ -1,12 +1,12 @@
 [package]
-name = "nve-codec"
+name = "nativeview-codec"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives and #[derive(NveCodec)]"
+description = "Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives and #[derive(NvCodec)]"
 
 [dependencies]
-nve-abi-macros = { workspace = true }
+nativeview-abi-macros = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -16,7 +16,7 @@ name = "codec_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

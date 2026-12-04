@@ -1,8 +1,8 @@
 #![cfg(feature = "ssr")]
 //! Single-source HTML attribute / raw-script escaping and tag emitters shared by
-//! `StreamingSsrSession` and `nve-ssr`.
+//! `StreamingSsrSession` and `nativeview-ssr`.
 
-use nve_backend_web::{
+use nativeview_backend_web::{
     push_async_boot_script, push_attr_escaped, push_modulepreload_link, push_query_payload_tag,
     push_script_data_escaped, push_stylesheet_links, StreamingDocumentOptions, StreamingSsrSession,
 };
@@ -93,22 +93,22 @@ fn shared_tag_emitters_trim_skip_blank_and_escape() {
     push_query_payload_tag(3, None, "QQ==<!--</script>", &mut out);
     assert_eq!(
         out,
-        "<script type=\"application/x-nve-query\" data-nve-seq=\"3\">QQ==\\u003c!--\\u003c/script></script><template data-nve-q-ack=\"3\"></template>\n"
+        "<script type=\"application/x-nv-query\" data-nv-seq=\"3\">QQ==\\u003c!--\\u003c/script></script><template data-nv-q-ack=\"3\"></template>\n"
     );
 
     out.clear();
     push_query_payload_tag(4, Some("st\"ats"), "QQ==", &mut out);
     assert_eq!(
         out,
-        "<script type=\"application/x-nve-query\" data-nve-seq=\"4\" data-nve-slot-for=\"st&quot;ats\">QQ==</script><template data-nve-q-ack=\"4\"></template>\n"
+        "<script type=\"application/x-nv-query\" data-nv-seq=\"4\" data-nv-slot-for=\"st&quot;ats\">QQ==</script><template data-nv-q-ack=\"4\"></template>\n"
     );
 }
 
 #[test]
 fn slot_delta_binds_its_payload_and_orders_data_before_markup_before_ack() {
     let mut sess = StreamingSsrSession::new(StreamingDocumentOptions::default(), ["stats"]);
-    sess.begin_shell("<slot name=\"nve-slot-stats\"></slot>").expect("test precondition holds");
-    let delta = nve_backend_web::SsrDeltaChunk {
+    sess.begin_shell("<slot name=\"nv-slot-stats\"></slot>").expect("test precondition holds");
+    let delta = nativeview_backend_web::SsrDeltaChunk {
         html: "<p>42</p>".into(),
         style_css: ".x{color:red}".into(),
         rule_hashes: vec!["h1".into()],
@@ -121,20 +121,20 @@ fn slot_delta_binds_its_payload_and_orders_data_before_markup_before_ack() {
     };
     // The slot id is sanitized once and used for both the payload binding and the chunk.
     let order = [
-        at("data-nve-seq=\"2\" data-nve-slot-for=\"stats\">QQ==</script>"),
-        at("<template data-nve-q-ack=\"2\">"),
-        at("<style data-nve-ssr-chunk=\"stats\""),
-        at("<div slot=\"nve-slot-stats\" data-nve-slot=\"stats\""),
-        at("<template data-nve-slot-ack=\"stats\"></template>"),
+        at("data-nv-seq=\"2\" data-nv-slot-for=\"stats\">QQ==</script>"),
+        at("<template data-nv-q-ack=\"2\">"),
+        at("<style data-nv-ssr-chunk=\"stats\""),
+        at("<div slot=\"nv-slot-stats\" data-nv-slot=\"stats\""),
+        at("<template data-nv-slot-ack=\"stats\"></template>"),
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{chunk}");
-    assert!(chunk.ends_with("<template data-nve-slot-ack=\"stats\"></template>\n"));
+    assert!(chunk.ends_with("<template data-nv-slot-ack=\"stats\"></template>\n"));
 
     // Without a payload the chunk carries no query script at all.
     let mut sess = StreamingSsrSession::new(StreamingDocumentOptions::default(), ["a"]);
-    sess.begin_shell("<slot name=\"nve-slot-a\"></slot>").expect("test precondition holds");
+    sess.begin_shell("<slot name=\"nv-slot-a\"></slot>").expect("test precondition holds");
     let bare = sess.resolve_slot_delta("a", &delta, None).expect("test precondition holds");
-    assert!(!bare.contains("x-nve-query"), "{bare}");
+    assert!(!bare.contains("x-nv-query"), "{bare}");
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn streaming_session_emitters_match_shared_helpers_byte_for_byte() {
         },
         ["a"],
     );
-    let shell = sess.begin_shell("<slot name=\"nve-slot-a\"></slot>").expect("test precondition holds");
+    let shell = sess.begin_shell("<slot name=\"nv-slot-a\"></slot>").expect("test precondition holds");
     let mut links = String::new();
     push_stylesheet_links(&["/x.css?a&b".into()], &mut links);
     assert_eq!(shell.matches(links.as_str()).count(), 2, "head + shadow root");

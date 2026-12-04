@@ -1,5 +1,5 @@
 //! Generated C ABI per data model: a real C11 / C++20 compile of every generated header, record
-//! layouts against `rustc` on ILP32 / i386 / 64-bit targets, and the single `CNveAbi` module.
+//! layouts against `rustc` on ILP32 / i386 / 64-bit targets, and the single `CNvAbi` module.
 
 mod common;
 
@@ -7,54 +7,54 @@ use std::process::Command;
 
 use common::table_desc::table;
 
-use nve_abi::table::TableDesc;
-use nve_codegen::generate_table_files;
+use nativeview_abi::table::TableDesc;
+use nativeview_codegen::generate_table_files;
 
 /// Compiles every generated C header (ABI, tables, XXH64 vectors) strictly as C11 and C++20 for
 /// every data model: the layout asserts are checked by the compiler, not just rendered. A missing
-/// `clang` skips, unless `CI` or `NVE_REQUIRE_CLANG` is set.
+/// `clang` skips, unless `CI` or `NV_REQUIRE_CLANG` is set.
 #[test]
 fn generated_c_headers_compile_on_every_data_model() {
     if !common::tool_available("clang") || !common::tool_available("clang++") {
         assert!(
-            std::env::var_os("CI").is_none() && std::env::var_os("NVE_REQUIRE_CLANG").is_none(),
-            "clang is required (CI / NVE_REQUIRE_CLANG)"
+            std::env::var_os("CI").is_none() && std::env::var_os("NV_REQUIRE_CLANG").is_none(),
+            "clang is required (CI / NV_REQUIRE_CLANG)"
         );
         eprintln!("SKIP: clang not found");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("nve_abi_codegen_matrix_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_abi_codegen_matrix_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     common::write_generated_c_abi_headers(&dir);
     let src = dir.join("check.c");
     std::fs::write(
         &src,
-        "#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n\
+        "#include <nv/generated/nv_abi.generated.h>\n#include <nv/generated/nv_tables.generated.h>\n\
          #include \"hash_vectors.generated.h\"\n\
-         int f(void) { NveModule m = nve_resolve_module(0); return (int)sizeof m + (int)NVE_TABLE_COUNT\n\
-         + (int)NVE_HASH_VECTOR_COUNT + NVE_TABLE_TEXT_TEXT.word; }\n",
+         int f(void) { NvModule m = nv_resolve_module(0); return (int)sizeof m + (int)NV_TABLE_COUNT\n\
+         + (int)NV_HASH_VECTOR_COUNT + NV_TABLE_TEXT_TEXT.word; }\n",
     )
     .expect("write C check");
     // Degenerate table sets render valid C too: no tables at all, and a table without fields.
-    static EMPTY: TableDesc = table("nve.empty", &[0, 0, 0], &[]);
+    static EMPTY: TableDesc = table("nv.empty", &[0, 0, 0], &[]);
     for (name, tables) in [("zero_tables", &[][..]), ("zero_fields", &[&EMPTY][..])] {
         let files = generate_table_files(tables).expect("degenerate table set");
         let header = files
             .iter()
             .find(|f| f.relative_path.ends_with(".h"))
             .expect("tables header");
-        let sub = dir.join(name).join("nve/generated");
+        let sub = dir.join(name).join("nv/generated");
         std::fs::create_dir_all(&sub).expect("degenerate dir");
         // The header includes the runtime relative to itself (`../host/table_word.h`).
         common::copy_tree(
-            &common::workspace_root().join("packages/core/host-cxx/include/nve/host"),
-            &dir.join(name).join("nve/host"),
+            &common::workspace_root().join("packages/core/host-cxx/include/nv/host"),
+            &dir.join(name).join("nv/host"),
         );
-        std::fs::write(sub.join("nve_tables.generated.h"), &header.content)
+        std::fs::write(sub.join("nv_tables.generated.h"), &header.content)
             .expect("degenerate header");
         std::fs::write(
             dir.join(name).join("check.c"),
-            "#include <nve/generated/nve_tables.generated.h>\nint f(void) { return (int)NVE_TABLE_COUNT; }\n",
+            "#include <nv/generated/nv_tables.generated.h>\nint f(void) { return (int)NV_TABLE_COUNT; }\n",
         )
         .expect("degenerate check");
     }
@@ -72,8 +72,8 @@ fn generated_c_headers_compile_on_every_data_model() {
     // The export macro's three spellings: consumer (default), the library itself, and a DLL import.
     let variants: [(&std::path::Path, &[&str]); 5] = [
         (&dir, &[]),
-        (&dir, &["-DNVE_BUILDING_LIBRARY"]),
-        (&dir, &["-DNVE_IMPORTING_LIBRARY"]),
+        (&dir, &["-DNV_BUILDING_LIBRARY"]),
+        (&dir, &["-DNV_IMPORTING_LIBRARY"]),
         (&dir.join("zero_tables"), &[]),
         (&dir.join("zero_fields"), &[]),
     ];
@@ -126,15 +126,15 @@ fn generated_c_headers_compile_on_every_data_model() {
 /// The C layouts codegen computes for every data model are exactly what `rustc` lays out on a
 /// real target of that model: i686 Android (i386 System V), armv7 Android and wasm32 (ILP32), and
 /// the 64-bit host. Each target compiles `const` asserts of every record's size, alignment, and
-/// field offsets against `nve-abi`. A missing Rust target skips that target, unless `CI` or
-/// `NVE_REQUIRE_CROSS` is set.
+/// field offsets against `nativeview-abi`. A missing Rust target skips that target, unless `CI` or
+/// `NV_REQUIRE_CROSS` is set.
 #[test]
 fn record_layouts_match_rustc_on_every_data_model() {
-    use nve_codegen::abi::layout::Model;
-    let model = nve_codegen::abi::abi_model().expect("ABI model");
-    let runtime = nve_codegen::abi::runtime_abi_model(&model).expect("runtime ABI model");
+    use nativeview_codegen::abi::layout::Model;
+    let model = nativeview_codegen::abi::abi_model().expect("ABI model");
+    let runtime = nativeview_codegen::abi::runtime_abi_model(&model).expect("runtime ABI model");
     let required =
-        std::env::var_os("CI").is_some() || std::env::var_os("NVE_REQUIRE_CROSS").is_some();
+        std::env::var_os("CI").is_some() || std::env::var_os("NV_REQUIRE_CROSS").is_some();
     let rustc = Command::new("rustc")
         .arg("-vV")
         .output()
@@ -159,7 +159,7 @@ fn record_layouts_match_rustc_on_every_data_model() {
         .unwrap_or_default();
     let installed = format!("{installed}\n{host}");
     // A per-run crate (parallel runs never share sources) with a shared, incremental target dir.
-    let base = common::workspace_root().join("target/nve-abi-layout-check");
+    let base = common::workspace_root().join("target/nv-abi-layout-check");
     let dir = base.join(format!("run-{}", std::process::id()));
     // Removed however the test ends (a failed assert included), so runs never leave crates behind.
     struct RemoveOnDrop(std::path::PathBuf);
@@ -170,15 +170,15 @@ fn record_layouts_match_rustc_on_every_data_model() {
     }
     let _cleanup = RemoveOnDrop(dir.clone());
     std::fs::create_dir_all(dir.join("src")).expect("check crate dir");
-    // The workspace lockfile pins `nve-abi`'s dependencies to the versions the workspace uses.
+    // The workspace lockfile pins `nativeview-abi`'s dependencies to the versions the workspace uses.
     // (`--locked` cannot apply: Cargo prunes the workspace's other packages from this root's lock.)
     std::fs::copy(common::workspace_root().join("Cargo.lock"), dir.join("Cargo.lock")).expect("copy Cargo.lock");
     let abi = common::workspace_root().join("packages/core/abi");
     std::fs::write(
         dir.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"nve-abi-layout-check\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n\
-             [dependencies]\nnve-abi = {{ path = {:?} }}\n\n[workspace]\n",
+            "[package]\nname = \"nv-abi-layout-check\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [dependencies]\nnativeview-abi = {{ path = {:?} }}\n\n[workspace]\n",
             abi.display().to_string()
         ),
     )
@@ -188,13 +188,13 @@ fn record_layouts_match_rustc_on_every_data_model() {
         if !installed.lines().any(|l| l.trim() == target) {
             assert!(
                 !required,
-                "Rust target {target} is not installed (CI / NVE_REQUIRE_CROSS)"
+                "Rust target {target} is not installed (CI / NV_REQUIRE_CROSS)"
             );
             eprintln!("SKIP: Rust target {target} not installed");
             continue;
         }
         let mut asserts = String::from(
-            "#![no_std]\n#![allow(unused_imports)]\nuse nve_abi::*;\nuse nve_abi::table::NveTableView;\n",
+            "#![no_std]\n#![allow(unused_imports)]\nuse nativeview_abi::*;\nuse nativeview_abi::table::NvTableView;\n",
         );
         for r in model.records.iter().chain(&runtime.records) {
             let rust_align = r.align.at(data_model).max(r.slab_align.unwrap_or(1));
@@ -237,48 +237,48 @@ fn record_layouts_match_rustc_on_every_data_model() {
     assert!(checked > 0 || !required, "no data model was checked");
 }
 
-/// `CNveAbi` is defined once (host-cxx's module map; host-swift's only refers to it), so Swift
+/// `CNvAbi` is defined once (host-cxx's module map; host-swift's only refers to it), so Swift
 /// imports it with both header directories on the search path, as an app linking the SwiftPM
-/// package and an `nve xcframework --xcframework` framework does.
+/// package and an `nv xcframework --xcframework` framework does.
 #[test]
 fn cnveabi_module_is_defined_once() {
     if !common::tool_available("swiftc") {
         assert!(
-            std::env::var_os("NVE_REQUIRE_SWIFT").is_none(),
-            "swiftc is required (NVE_REQUIRE_SWIFT)"
+            std::env::var_os("NV_REQUIRE_SWIFT").is_none(),
+            "swiftc is required (NV_REQUIRE_SWIFT)"
         );
         eprintln!("SKIP: swiftc not found");
         return;
     }
     let cxx = common::workspace_root().join("packages/core/host-cxx/include");
-    let swift = common::workspace_root().join("packages/core/host-swift/Sources/CNveAbi/include");
+    let swift = common::workspace_root().join("packages/core/host-swift/Sources/CNvAbi/include");
     assert!(
-        cxx.join("nve/generated/nve_abi.generated.h").exists(),
-        "run `cargo run --locked -p nve-cli -- codegen abi` first"
+        cxx.join("nv/generated/nv_abi.generated.h").exists(),
+        "run `cargo run --locked -p nativeview-cli -- codegen abi` first"
     );
     for (dir, expected) in [(&cxx, 1), (&swift, 0)] {
         let map = dir.join("module.modulemap");
         let text = std::fs::read_to_string(&map).expect("module map");
         let definitions = text
             .lines()
-            .filter(|l| l.trim_start().starts_with("module CNveAbi"))
+            .filter(|l| l.trim_start().starts_with("module CNvAbi"))
             .count();
         assert_eq!(
             definitions,
             expected,
-            "{} defines `CNveAbi` {definitions} times",
+            "{} defines `CNvAbi` {definitions} times",
             map.display()
         );
     }
-    let scratch = std::env::temp_dir().join(format!("nve_cnveabi_once_{}", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("nv_cnveabi_once_{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("scratch dir");
     let src = scratch.join("m.swift");
     std::fs::write(
         &src,
-        "import CNveAbi\nlet version: UInt32 = NVE_ABI_VERSION\n",
+        "import CNvAbi\nlet version: UInt32 = NV_ABI_VERSION\n",
     )
     .expect("swift source");
-    // The real maps, in both search orders: whichever Clang finds first, `CNveAbi` is one module.
+    // The real maps, in both search orders: whichever Clang finds first, `CNvAbi` is one module.
     for (first, second) in [(&cxx, &swift), (&swift, &cxx)] {
         let out = Command::new("swiftc")
             .args(["-typecheck", "-module-cache-path"])

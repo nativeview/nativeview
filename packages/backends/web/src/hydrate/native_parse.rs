@@ -1,11 +1,11 @@
 //! Arena-backed iterative HTML & Declarative Shadow DOM tree parser + slot promotion for
 //! headless native hydration simulation ([`NativeSsrTree`]).
 
-use nve_abi::hash::HashMap;
-use nve_abi::{NodeId, ROOT_NODE_ID};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{NodeId, ROOT_NODE_ID};
 
 use crate::hydrate::{ssr_select_base_value, SsrSelectOption};
-use crate::streaming::NVE_STREAM_SLOT_PREFIX;
+use crate::streaming::NV_STREAM_SLOT_PREFIX;
 
 /// A parsed `<select>`: its list of options, resolved to the markup base value after parsing.
 struct SelectScratch {
@@ -31,9 +31,9 @@ pub(crate) struct NativeHtmlNode {
     pub(crate) base_control_value: Option<String>,
     pub(crate) live_control_value: Option<String>,
     pub(crate) slot_name: Option<String>,
-    pub(crate) data_nve_slot: Option<String>,
-    pub(crate) data_nve_slot_ack: Option<String>,
-    pub(crate) data_nve_dsd_host: bool,
+    pub(crate) data_nv_slot: Option<String>,
+    pub(crate) data_nv_slot_ack: Option<String>,
+    pub(crate) data_nv_dsd_host: bool,
     pub(crate) is_shadow_template: bool,
     pub(crate) is_app_container: bool,
     pub(crate) ssr_hash: Option<String>,
@@ -54,10 +54,10 @@ pub(crate) struct NativeSsrTree {
 impl NativeSsrTree {
     #[inline]
     pub(crate) fn is_ignored_node(node: &NativeHtmlNode) -> bool {
-        matches!(node.tag.as_str(), "style" | "script" | "template") || node.data_nve_dsd_host
+        matches!(node.tag.as_str(), "style" | "script" | "template") || node.data_nv_dsd_host
     }
 
-    /// Finds the first reachable node under `root_idx` whose `data-nve-id` equals `ssr_id`.
+    /// Finds the first reachable node under `root_idx` whose `data-nv-id` equals `ssr_id`.
     pub(crate) fn find_by_ssr_id(&self, ssr_id: NodeId) -> Option<usize> {
         let root = self.root_idx?;
         let mut stack = vec![root];
@@ -74,7 +74,7 @@ impl NativeSsrTree {
     }
 
     /// Returns the ordered UI element children of `dom_idx`, skipping non-UI siblings
-    /// (`<style>`, `<script>`, `<template>`, `[data-nve-dsd-host]`).
+    /// (`<style>`, `<script>`, `<template>`, `[data-nv-dsd-host]`).
     pub(crate) fn ui_children_of(&self, dom_idx: usize) -> Vec<usize> {
         self.arena.get(dom_idx).map_or_else(Vec::new, |node| {
             node.children
@@ -369,12 +369,12 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
                 close.is_some()
             };
             if tag == "style" {
-                if has_attr(&attrs, "data-nve-base") {
+                if has_attr(&attrs, "data-nv-base") {
                     tree.has_base_style = true;
                 }
                 if complete
-                    && (has_attr(&attrs, "data-nve-ssr") || has_attr(&attrs, "data-nve-ssr-chunk"))
-                    && let Some(csv) = attr_val(&attrs, "data-nve-hashes")
+                    && (has_attr(&attrs, "data-nv-ssr") || has_attr(&attrs, "data-nv-ssr-chunk"))
+                    && let Some(csv) = attr_val(&attrs, "data-nv-hashes")
                 {
                     for tok in csv.split(',') {
                         let t = tok.trim();
@@ -387,8 +387,8 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
             continue;
         }
 
-        let ssr_id = attr_val(&attrs, "data-nve-id").and_then(crate::key_events::parse_dom_node_id);
-        let ssr_hash = attr_val(&attrs, "data-nve-ssr-hash").map(str::to_owned);
+        let ssr_id = attr_val(&attrs, "data-nv-id").and_then(crate::key_events::parse_dom_node_id);
+        let ssr_hash = attr_val(&attrs, "data-nv-ssr-hash").map(str::to_owned);
         let base_control_value = if is_form_control_tag(&tag) {
             Some(if tag == "input" {
                 attr_val(&attrs, "value").unwrap_or("").to_owned()
@@ -413,11 +413,11 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
             slot_name: (tag == "slot")
                 .then(|| attr_val(&attrs, "name").map(str::to_owned))
                 .flatten(),
-            data_nve_slot: attr_val(&attrs, "data-nve-slot").map(str::to_owned),
-            data_nve_slot_ack: (tag == "template")
-                .then(|| attr_val(&attrs, "data-nve-slot-ack").map(str::to_owned))
+            data_nv_slot: attr_val(&attrs, "data-nv-slot").map(str::to_owned),
+            data_nv_slot_ack: (tag == "template")
+                .then(|| attr_val(&attrs, "data-nv-slot-ack").map(str::to_owned))
                 .flatten(),
-            data_nve_dsd_host: has_attr(&attrs, "data-nve-dsd-host"),
+            data_nv_dsd_host: has_attr(&attrs, "data-nv-dsd-host"),
             is_shadow_template: tag == "template" && has_attr(&attrs, "shadowrootmode"),
             is_app_container: attr_val(&attrs, "id") == Some(crate::PAGE_MOUNT_ID),
             ssr_hash,
@@ -494,7 +494,7 @@ fn promote_dsd_in_native_tree(tree: &mut NativeSsrTree, top_level: &[usize]) {
     let host_idx = tree
         .arena
         .iter()
-        .position(|n| n.data_nve_dsd_host)
+        .position(|n| n.data_nv_dsd_host)
         .or_else(|| {
             tree.arena.iter().position(|n| {
                 n.is_app_container
@@ -511,13 +511,13 @@ fn promote_dsd_in_native_tree(tree: &mut NativeSsrTree, top_level: &[usize]) {
             .copied()
             .find(|&c| tree.arena[c].is_shadow_template);
 
-        // Collect acked Light-DOM `[data-nve-slot="{id}"]` chunks (last wins): only a chunk
-        // directly followed by its `data-nve-slot-ack` is complete (mirrors the browser).
+        // Collect acked Light-DOM `[data-nv-slot="{id}"]` chunks (last wins): only a chunk
+        // directly followed by its `data-nv-slot-ack` is complete (mirrors the browser).
         let mut slot_chunks: HashMap<String, usize> = HashMap::default();
         for pair in tree.arena[h_idx].children.windows(2) {
             let (chunk, ack) = (&tree.arena[pair[0]], &tree.arena[pair[1]]);
-            if let Some(ref slot_id) = chunk.data_nve_slot
-                && ack.data_nve_slot_ack.as_ref() == Some(slot_id)
+            if let Some(ref slot_id) = chunk.data_nv_slot
+                && ack.data_nv_slot_ack.as_ref() == Some(slot_id)
             {
                 slot_chunks.insert(slot_id.clone(), pair[0]);
             }
@@ -534,7 +534,7 @@ fn promote_dsd_in_native_tree(tree: &mut NativeSsrTree, top_level: &[usize]) {
                         && let Some(slot_id) = tree.arena[cid]
                             .slot_name
                             .as_deref()
-                            .and_then(|n| n.strip_prefix(NVE_STREAM_SLOT_PREFIX))
+                            .and_then(|n| n.strip_prefix(NV_STREAM_SLOT_PREFIX))
                             .map(str::to_owned)
                     {
                         changed = true;

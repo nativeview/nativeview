@@ -1,15 +1,15 @@
-//! Compact binary navigation packet wire codec (`NVE_NAV\0`) for cross-surface and host
+//! Compact binary navigation packet wire codec (`NV_NAV\0`) for cross-surface and host
 //! navigation messages.
 
 use std::fmt;
 
-use nve_codec::{ByteReader, ByteWriter, CodecError};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 
 use crate::route::Routable;
 use crate::stack::{NavigationAction, NavigationTransition};
 
-/// 8-byte ASCII magic header identifying an NVE binary navigation packet.
-pub const NAV_PACKET_MAGIC: [u8; 8] = *b"NVE_NAV\0";
+/// 8-byte ASCII magic header identifying an NV binary navigation packet.
+pub const NAV_PACKET_MAGIC: [u8; 8] = *b"NV_NAV\0\0";
 /// Current navigation packet wire format version.
 pub const NAV_PACKET_VERSION: u8 = 1;
 /// Minimum packet length (`22`-byte fixed header + `2`-byte `tab_id_len`).

@@ -1,0 +1,64 @@
+---
+title: "Why NV?"
+description: "Why Native View Engine replaces JS bridges, JSON serialization, and per-prop FFI with a single zero-copy binary IR across native views, Skia, and Web WASM."
+order: 1
+---
+
+# Why NV?
+
+Cross-platform UI toolkits force an uncomfortable trade-off between **native platform fidelity**, **runtime efficiency**, and **developer iteration speed**. Native View Engine (`nv`) resolves this triangle by collapsing the boundary between declarative application logic and platform rendering into one flat binary IR.
+
+## The Problem With Traditional Cross-Platform Bridges
+
+### 1. Per-Prop FFI & JS VM Tax (React Native)
+
+React Native renders real native views (`UIView`, `android.view.View`), which gives unmatched OS text editing, IME, VoiceOver/TalkBack, and scroll physics. However, standard React Native executes reconciliation in Hermes/JSC, allocates JS shadow objects, converts props across JSI into `folly::dynamic` maps, and runs string-key `RawProps` lookups in C++ Fabric.
+
+NV deletes the JavaScript VM entirely and runs one Rust runtime (`libnv_runtime`) with a pluggable layout engine (Taffy by default, real React Native Yoga via `nativeview-layout-yoga`):
+
+- No Hermes, no JSI: **0 ms** JS startup, **0 MB** JS heap.
+- Native events are written directly into a compact binary `EventRing` (or zero-copy `NvEventBatch`) and dispatched straight into the Rust app.
+- Existing RN components embed through `nv codegen export --target rn`, which emits a TS spec plus thin iOS / Android / Windows views over the same runtime host.
+- Mutations cross once per frame as a flat `NV02` binary frame instead of thousands of per-prop JSI calls.
+
+### 2. Pixel-Owned Canvas vs. Real Native Views (Flutter)
+
+Flutter achieves consistent 120fps rendering by drawing every widget onto its own Impeller/Skia canvas, but re-implements native scroll physics, platform accessibility semantics, desktop menus, and native controls from scratch — and embeds native views via expensive `PlatformView` synchronization.
+
+NV lets you pick **real platform-native views** (`AppKit`, `UIKit`, `Win32/Direct2D`, `GTK4`, `Qt 6`, `Android`, `Web DOM`) *or* **direct GPU Skia / Impeller canvases** from the exact same `NvApp` binary. You can even embed an NV surface inside an existing Flutter app on Flutter's own `Canvas` via `NvCanvasView` + `dart:ffi` with zero `PlatformView` overhead, or embed a native `<Island>` inside an NV view tree.
+
+### 3. Browser Process Overhead (Electron / WebView Shells)
+
+Electron bundles Chromium and Node.js per application, paying 150–300 MB baseline RSS and hundreds of milliseconds of cold-start latency before the first frame paints.
+
+NV compiles native apps directly to platform machine code (`~15 MB` class binaries, `< 40 MB` RSS) and supports zero-`unsafe` Frame-0 `NV02` boot (`< 2 ms` for 1,000 nested nodes with live responsive Taffy layout) plus crash-atomic `StateFile` persistence. When you *do* want a browser share link or static site, the same Rust crate compiles to a **285.8 KiB gzipped** `wasm-release` bundle with pre-rendered semantic HTML5 SSR and progressive island hydration.
+
+## Measured Architecture Comparison
+
+| Capability | Native View Engine (`nv`) | React Native (Fabric + Hermes) | Flutter (Impeller) | Electron (Chromium) |
+| :--- | :--- | :--- | :--- | :--- |
+| **App Logic Runtime** | Ahead-of-time Rust (zero GC, zero VM) | Hermes JS VM (GC heap) | Dart AOT / JIT (GC heap) | V8 JS + Chromium Blink |
+| **Host Bridge Transport** | 1 batched binary `NV02` frame + one zero-copy `NvSceneView` | JSI + `RawProps` + `folly::dynamic` | Dart FFI / MethodChannel | IPC + DOM serialization |
+| **Real Native OS Views** | Yes (AppKit, UIKit, Win32/RNW, GTK4, Qt, Android, DOM) | Yes (iOS/Android/macOS/Windows) | No (canvas-drawn; `PlatformView` for native) | No (HTML/CSS only) |
+| **GPU Canvas Option** | Yes (Skia Metal/Vulkan/D3D12, Qt Quick, `NV_DRAW1`) | Separate library (`react-native-skia`) | Always Impeller/Skia | WebGL / Canvas2D |
+| **Cold Start (Frame 0)** | **< 2 ms** (1k-node `frame0.nv02` + live Taffy layout) | ~150–400 ms (Hermes + JS bundle eval) | ~100–300 ms (Dart VM + engine init) | ~400–1,200 ms (multi-process) |
+| **Incremental 10-Node Patch** | **1.22 µs** (Web DOM, 10 nodes) | ~0.5–2.0 ms (JS reconciler + JSI) | ~0.2–1.0 ms (Dart widget rebuild) | ~0.5–3.0 ms (VDOM + Blink) |
+| **Web Bundle Size** | **285.8 KiB gzip** (`wasm-release` Studio) | Requires `react-native-web` + JS bundle | ~1.5–3.0 MB CanvasKit / skwasm | Not applicable |
+| **Hot Reload Latency** | **< 50 ms** (Tier-1 `NV_HOT_PATCH`) / **150–400 ms** (Tier-2 `cdylib`) | ~200–600 ms (Metro Fast Refresh) | ~100–400 ms (Dart JIT) | ~200–800 ms (Vite/Webpack HMR) |
+
+## Design Invariants
+
+Every crate in `native-view-engine` obeys four non-negotiable engineering invariants:
+
+1. **Direct typed memory on FFI boundaries, compact binary on wire** — In-process FFI uses direct `#[repr(C)]` structs and slices (`NvDirectEvent` / `NvEventBatch`, `NvMapEntry`, `NvSceneView`) with zero serialization; network and disk persistence use compact binary codecs (`NV02` tables, `nativeview-wire-core`, `Frame0File` / `StateFile`) with strict bounds checks and `XXH64` integrity hashes.
+2. **Framework-agnostic engine core** — `nativeview-engine` has zero dependency on `dioxus-core`. Dioxus (`nativeview-dioxus`) is an adapter, not a hard requirement.
+3. **Single source of truth for ABIs** — Core and Scene ABIs are derived directly from Rust `#[derive(NvAbi)]` descriptors in `packages/core/abi`, locked by compile-time `offset_of!` assertions and 64-bit XXH64 schema hashes, and verified in CI via `cargo nv codegen abi --check`.
+4. **Honest verification over smoke tests** — Every decoder and host boundary ships with truncated-buffer, fuzz/property, layout-parity, and state-preservation tests alongside Criterion and C++ statistical regression baselines.
+
+## Where to Go Next
+
+:::cards
+::card{title="Quickstart" href="/getting-started/quickstart" description="Build and run NV Studio across Skia, Web, macOS, and Windows, and author your first NvApp."}
+::card{title="Workspace Architecture" href="/getting-started/workspace-architecture" description="Explore the 22-member Cargo workspace, crate dependency DAG, and C++/native host layers."}
+::card{title="Benchmarks & Profiling" href="/reference/benchmarks" description="Inspect every Criterion benchmark baseline plus Perfetto trace exports."}
+:::

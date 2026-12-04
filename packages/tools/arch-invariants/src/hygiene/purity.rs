@@ -1,5 +1,5 @@
 //! Track 1B-1d staged debt scanners and permanent Track 1B-1e codegen guards:
-//! - `#[derive(NveTable)]` field hygiene (`#[bits(N)]`, magic sentinel defaults, split bool sentinels)
+//! - `#[derive(NvTable)]` field hygiene (`#[bits(N)]`, magic sentinel defaults, split bool sentinels)
 //! - Hand-rolled `Unset` enum variants, manual `SET_*` masks, Tier-1 `encode_bytes`/`decode_bytes`
 //! - Dioxus numeric `AttributeValue::{Float,Int}` -> `String` round-trips
 //! - Platform purity (`packages/core/*` zero CSS/HTML formatters & zero `motion`/`MotionClock`)
@@ -30,7 +30,7 @@ const MAGIC_SENTINEL_DEFAULTS: &[&str] = &[
 
 /// Retired legacy 4-letter format acronyms enforced at hard zero-tolerance (`0` occurrences).
 const RETIRED_ZERO_TOLERANCE_ACRONYMS: &[&str] = &[
-    "NVT1", "NVD1", "NVC1", "NVERELOC", "NVE_MET1", "NVH1", "NVW1", "NK1", "NVE1", "NWS1", "NVN1",
+    "NVT1", "NVD1", "NVC1", "NV_RELOC", "NV_MET1", "NVH1", "NVW1", "NK1", "NV01", "NWS1", "NVN1",
     "NVS2", "NVNP", "NVNC", "NVK2", "NKCM", "NVWS1", "NVB1", "NVP1",
 ];
 
@@ -53,9 +53,9 @@ const LEGACY_CODEGEN_PATHS: &[&str] = &[
     "packages/core/codegen/src/targets/hash",
 ];
 
-/// Scans production Rust files under `packages/` for `#[derive(NveTable)]` field hygiene,
+/// Scans production Rust files under `packages/` for `#[derive(NvTable)]` field hygiene,
 /// `Unset` sentinel enum variants, manual `SET_*` mask constants, Tier-1 `encode_bytes`/
-/// `decode_bytes` on `#[repr(C)]` files, and numeric RSX -> `String` round-trips in `nve-dioxus`.
+/// `decode_bytes` on `#[repr(C)]` files, and numeric RSX -> `String` round-trips in `nativeview-dioxus`.
 pub fn scan_table_and_codec_hygiene(
     rel: &str,
     raw: &str,
@@ -114,7 +114,7 @@ fn scan_table_items(
             }
             Item::Struct(st)
                 if !is_cfg_test_attr(&st.attrs)
-                    && has_attr_list_ident(&st.attrs, "derive", "NveTable") =>
+                    && has_attr_list_ident(&st.attrs, "derive", "NvTable") =>
             {
                 if let Fields::Named(named) = &st.fields {
                     let all_names: Vec<String> = named
@@ -136,7 +136,7 @@ fn scan_table_items(
                                 ln,
                                 line_at(raw, ln),
                                 format!(
-                                    "Redundant/invalid `#[bits({bits_n})]` on `{fname}: {ty_name}` in #[derive(NveTable)]; only valid when strictly narrowing an integer primitive (`u8`/`u16`/`u32`/`i8`/`i16`/`i32`)"
+                                    "Redundant/invalid `#[bits({bits_n})]` on `{fname}: {ty_name}` in #[derive(NvTable)]; only valid when strictly narrowing an integer primitive (`u8`/`u16`/`u32`/`i8`/`i16`/`i32`)"
                                 ),
                             ));
                         }
@@ -149,7 +149,7 @@ fn scan_table_items(
                                         ln,
                                         line_at(raw, ln),
                                         format!(
-                                            "Magic sentinel `#[{sentinel}]` in NveTable is banned; use `Option<T>`"
+                                            "Magic sentinel `#[{sentinel}]` in NvTable is banned; use `Option<T>`"
                                         ),
                                     ));
                                 }
@@ -161,7 +161,7 @@ fn scan_table_items(
                                 ln,
                                 line_at(raw, ln),
                                 format!(
-                                    "Split boolean presence sentinel `{fname}` in NveTable is banned; fold into `Option<T>`"
+                                    "Split boolean presence sentinel `{fname}` in NvTable is banned; fold into `Option<T>`"
                                 ),
                             ));
                         }
@@ -194,7 +194,7 @@ fn scan_table_items(
                     rel,
                     ln,
                     line_at(raw, ln),
-                    "Manual `SET_*` mask constants are banned; use `#[nve_table(inherited)]`",
+                    "Manual `SET_*` mask constants are banned; use `#[nv_table(inherited)]`",
                 ));
             }
             Item::Fn(f) if !is_cfg_test_attr(&f.attrs) => {
@@ -206,7 +206,7 @@ fn scan_table_items(
                         rel,
                         ln,
                         line_at(raw, ln),
-                        "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NveCodec)]`",
+                        "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NvCodec)]`",
                     ));
                 }
                 if in_dioxus {
@@ -226,7 +226,7 @@ fn scan_table_items(
                                 rel,
                                 ln,
                                 line_at(raw, ln),
-                                "Manual `SET_*` mask constants are banned; use `#[nve_table(inherited)]`",
+                                "Manual `SET_*` mask constants are banned; use `#[nv_table(inherited)]`",
                             ));
                         }
                         ImplItem::Fn(f) if !is_cfg_test_attr(&f.attrs) => {
@@ -241,7 +241,7 @@ fn scan_table_items(
                                     rel,
                                     ln,
                                     line_at(raw, ln),
-                                    "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NveCodec)]`",
+                                    "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NvCodec)]`",
                                 ));
                             }
                             if in_dioxus {
@@ -257,7 +257,7 @@ fn scan_table_items(
     }
 }
 
-/// Scans `packages/core/*` for CSS/HTML formatters/parsers (belonging in `nve-backend-web`) and
+/// Scans `packages/core/*` for CSS/HTML formatters/parsers (belonging in `nativeview-backend-web`) and
 /// stateful `motion`/`MotionClock` references (belonging in `packages/modules/motion/`).
 pub fn scan_platform_purity(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Violation>) {
     if !rel.starts_with("packages/core/") || is_cfg_test_attr(&ast.attrs) {
@@ -287,7 +287,7 @@ pub fn scan_platform_purity(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec
                     self.rel,
                     ln,
                     line_at(self.raw, ln),
-                    "Web CSS/HTML formatters/parsers belong in `nve-backend-web`, never `packages/core/*`",
+                    "Web CSS/HTML formatters/parsers belong in `nativeview-backend-web`, never `packages/core/*`",
                 ));
             }
         }
@@ -575,7 +575,7 @@ fn scan_dioxus_numeric_to_string(
                         self.rel,
                         ln,
                         line_at(self.raw, ln),
-                        "Numeric RSX `f64`/`i64` -> `String` -> parse round-trip in `nve-dioxus` is banned; write typed numeric value directly",
+                        "Numeric RSX `f64`/`i64` -> `String` -> parse round-trip in `nativeview-dioxus` is banned; write typed numeric value directly",
                     ));
                 }
             }

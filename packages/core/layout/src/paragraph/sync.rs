@@ -1,9 +1,9 @@
 //! Incremental `ChangeSet` synchronization, `box <-> inline` transition tracking, and O(runs)
 //! interaction-state recompilation for [`ParagraphStore`].
 
-use nve_abi::{NodeId, NVE_PARAGRAPH_NONE};
-use nve_engine::InteractionTracker;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{ChangeSet, NodeStore};
 
 use crate::measure::ResolvedTextStyle;
 use crate::taffy_store::responsive::text::ResponsiveTextEnv;
@@ -26,11 +26,11 @@ impl ParagraphStore {
             return false;
         }
         let slot = self.node_to_para[idx];
-        if slot == NVE_PARAGRAPH_NONE {
+        if slot == NV_PARAGRAPH_NONE {
             return false;
         }
         let slot_usize = slot as usize;
-        self.node_to_para[idx] = NVE_PARAGRAPH_NONE;
+        self.node_to_para[idx] = NV_PARAGRAPH_NONE;
 
         let old_meta = self.meta[slot_usize];
         let old_run_span = old_meta.run_span;
@@ -102,7 +102,7 @@ impl ParagraphStore {
                     if !self.is_created_this_frame(nid) {
                         self.box_to_inline.push(nid);
                     }
-                    if self.node_to_para[idx] != NVE_PARAGRAPH_NONE {
+                    if self.node_to_para[idx] != NV_PARAGRAPH_NONE {
                         self.unlink_paragraph_span(nid);
                     }
                 } else {
@@ -166,7 +166,7 @@ impl ParagraphStore {
                 }
             } else if store.is_inline_context_root(id) {
                 self.queue_dirty(id, push_list);
-            } else if idx < self.node_to_para.len() && self.node_to_para[idx] != NVE_PARAGRAPH_NONE
+            } else if idx < self.node_to_para.len() && self.node_to_para[idx] != NV_PARAGRAPH_NONE
             {
                 self.remove_paragraph_span(store, id, push_list);
             }
@@ -226,7 +226,7 @@ impl ParagraphStore {
                 self.owner_paragraph[idx] = NodeId::NULL;
                 self.was_inline[idx] = false;
             }
-            if idx < self.node_to_para.len() && self.node_to_para[idx] != NVE_PARAGRAPH_NONE {
+            if idx < self.node_to_para.len() && self.node_to_para[idx] != NV_PARAGRAPH_NONE {
                 self.remove_paragraph_span(store, id, push_list);
             }
         }
@@ -264,7 +264,7 @@ impl ParagraphStore {
             if self.was_inline[idx] != store.is_inline(id) {
                 self.sync_subtree_inline_transitions(store, id, push_list);
             } else if idx < self.node_to_para.len()
-                && self.node_to_para[idx] != NVE_PARAGRAPH_NONE
+                && self.node_to_para[idx] != NV_PARAGRAPH_NONE
                 && !store.is_inline_context_root(id)
             {
                 self.remove_paragraph_span(store, id, push_list);

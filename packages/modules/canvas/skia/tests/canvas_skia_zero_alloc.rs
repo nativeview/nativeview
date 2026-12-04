@@ -1,22 +1,22 @@
 //! Thread-local `CountingAlloc` zero-allocation hot-path guards and plugin picture cache tests
-//! for `nve-canvas-skia` ([INV:plugins-native-skia]).
+//! for `nativeview-canvas-skia` ([INV:plugins-native-skia]).
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaBackend, SkiaTableSystem,
 };
-use nve_canvas::{Canvas, CanvasOp, CanvasPainter, DirectCanvasRegistry, DrawList, MAX_CLIP_DEPTH};
-use nve_canvas_skia::{CanvasSkiaSystem, SkiaCanvasPainter};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::Layout;
+use nativeview_canvas::{Canvas, CanvasOp, CanvasPainter, DirectCanvasRegistry, DrawList, MAX_CLIP_DEPTH};
+use nativeview_canvas_skia::{CanvasSkiaSystem, SkiaCanvasPainter};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::Layout;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

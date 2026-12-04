@@ -1,6 +1,6 @@
 //! Portable cross-platform Rust builder for `hosts/web-shell` WASM dev bundles.
 //!
-//! Replaces Unix-only `./hosts/web-shell/build.sh --dev` spawning inside `nve dev` with direct
+//! Replaces Unix-only `./hosts/web-shell/build.sh --dev` spawning inside `nv dev` with direct
 //! `cargo rustc --target wasm32-unknown-unknown --message-format=json-render-diagnostics` +
 //! `wasm-bindgen` + lock-free content-hashed staging + atomic `manifest.json` publishing so
 //! Windows, macOS, and Linux behave identically without `bash`, `awk`, `find`, `xargs`, or
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_abi::xxh64;
+use nativeview_abi::xxh64;
 
 use crate::cargo_env;
 
@@ -272,7 +272,7 @@ fn collect_files_sorted(
     Ok(())
 }
 
-/// Lock-free stage phase: compiles `nve-web-shell` (`dev` bundle) to `wasm32-unknown-unknown`,
+/// Lock-free stage phase: compiles `nativeview-web-shell` (`dev` bundle) to `wasm32-unknown-unknown`,
 /// runs `wasm-bindgen` into a unique sibling staging directory under `out_dir.parent()`, and
 /// hashes the staged bundle. Never touches live files under `out_dir`.
 pub(crate) fn stage_web_shell_dev_bundle(
@@ -299,7 +299,7 @@ pub(crate) fn stage_web_shell_dev_bundle(
     }
     cmd.args([
         "-p",
-        "nve-web-shell",
+        "nativeview-web-shell",
         "--lib",
         "--crate-type",
         "cdylib",
@@ -310,9 +310,9 @@ pub(crate) fn stage_web_shell_dev_bundle(
         cmd.args(["--features", &extra_features.join(",")]);
     }
 
-    let stdout = cargo_env::run_cargo_json_command(&mut cmd, "cargo rustc -p nve-web-shell")?;
+    let stdout = cargo_env::run_cargo_json_command(&mut cmd, "cargo rustc -p nativeview-web-shell")?;
     let wasm_input =
-        cargo_env::parse_cdylib_artifact_from_json(&stdout, "", "nve_web_shell", ".wasm")?;
+        cargo_env::parse_cdylib_artifact_from_json(&stdout, "", "nativeview_web_shell", ".wasm")?;
     if !wasm_input.is_file() {
         return Err(format!(
             "expected compiled WASM artifact at '{}'",
@@ -395,7 +395,7 @@ pub(crate) fn publish_staged_bundle(
     }
 
     let manifest = format!(
-        "{{\"js\":\"{}/nve_web_shell.js\",\"wasm\":\"{}/nve_web_shell_bg.wasm\"}}\n",
+        "{{\"js\":\"{}/nativeview_web_shell.js\",\"wasm\":\"{}/nativeview_web_shell_bg.wasm\"}}\n",
         staged.hash, staged.hash
     );
     let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);

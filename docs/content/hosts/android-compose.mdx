@@ -1,35 +1,35 @@
 ---
 title: "Android & Jetpack Compose"
-description: "Zero-GC Android JNI DirectByteBuffer slabs over libnve_runtime, SceneReader, NveSceneRenderer Views with TalkBack semantics, zero-Gradle APK launcher, and Jetpack Compose NveSurface."
+description: "Zero-GC Android JNI DirectByteBuffer slabs over libnv_runtime, SceneReader, NvSceneRenderer Views with TalkBack semantics, zero-Gradle APK launcher, and Jetpack Compose NvSurface."
 order: 6
 ---
 
 # Android & Jetpack Compose (`hosts/android-shell` + `packages/backends/{android,compose}`)
 
-Android hosts read the `NveSceneView` that `libnve_runtime` publishes (32-byte `NveNodeRow` rows, 16-byte `NveLayoutRect` rects, text/children slabs, delta indices, tables) straight from native memory into Java/Kotlin via persistent **`DirectByteBuffer`** views — binary, zero per-frame JNI object allocations, and zero GC pressure at 120fps.
+Android hosts read the `NvSceneView` that `libnv_runtime` publishes (32-byte `NvNodeRow` rows, 16-byte `NvLayoutRect` rects, text/children slabs, delta indices, tables) straight from native memory into Java/Kotlin via persistent **`DirectByteBuffer`** views — binary, zero per-frame JNI object allocations, and zero GC pressure at 120fps.
 
 ## Zero-GC JNI Slab Transport (`hosts/android-shell`)
 
-`libnve_android_shell` (`hosts/android-shell`) is the JNI half of `dev.nve.host.NativeRuntime`: it binds Java/Kotlin hosts to `libnve_runtime` through `nve::host::RuntimeSession`.
+`libnv_android_shell` (`hosts/android-shell`) is the JNI half of `io.github.nativeview.host.NativeRuntime`: it binds Java/Kotlin hosts to `libnv_runtime` through `nv::host::RuntimeSession`.
 
-- `NveAndroidSceneJni.cpp` packs each acquired frame in the generated `NveJniFrame` layout: a `long[]` header plus cached `DirectByteBuffer` slabs (rows, rects, `text_slab`, `children_slab`, `dirty_indices`, `moved_indices`, `removed_ids`, `dirty_resources`, `scroll_offsets`, tables), each wrapped in a `GlobalRef` `java.nio.ByteBuffer` via `NewDirectByteBuffer`.
+- `NvAndroidSceneJni.cpp` packs each acquired frame in the generated `NvJniFrame` layout: a `long[]` header plus cached `DirectByteBuffer` slabs (rows, rects, `text_slab`, `children_slab`, `dirty_indices`, `moved_indices`, `removed_ids`, `dirty_resources`, `scroll_offsets`, tables), each wrapped in a `GlobalRef` `java.nio.ByteBuffer` via `NewDirectByteBuffer`.
 - The cached buffer is re-created **only** when a native slab pointer or capacity grows; empty slabs bind to a non-null sentinel with capacity `0` to avoid ART null-address quirks.
-- Generated bindings live in package **`dev.nve.host.generated`** (`packages/core/host-java`): `NveAbi` (constants, `NVE_RUNTIME_SCHEMA_HASH` / `NVE_CORE_ABI_SCHEMA_HASH` as `Key64`, record layouts) and `NveTables` (word-table keys and field specs), read through `dev.nve.host.SceneReader` and the static `dev.nve.host` runtime.
-- `NveAndroidEventsJni.cpp` encodes `EventRing` events into `NveDirectEvent` batches and calls the host text measurer back into Java (`NveTextMeasurer`, `StaticLayout`).
-- **`NveSceneRenderer`** turns scene frames into native Android Views in O(changed) and dispatches pluggable paint/native components (such as `NveCanvasAndroidComponent` and `NveSvgAndroidComponent` from `packages/modules/{canvas,svg}/android`) into `NveAndroidPaintView` and native View hosts.
-- **TalkBack accessibility** — `NveViewStyle` maps the accessibility tables of each node (label, role, hint, states) onto View semantics for Android's `AccessibilityNodeProvider`; there is no separate metadata slab.
-- **Live pairing** — `NveAndroidRuntimeJni.cpp` connects the runtime to `cargo nve pair` without re-pushing `.so` binaries.
+- Generated bindings live in package **`io.github.nativeview.host.generated`** (`packages/core/host-java`): `NvAbi` (constants, `NV_RUNTIME_SCHEMA_HASH` / `NV_CORE_ABI_SCHEMA_HASH` as `Key64`, record layouts) and `NvTables` (word-table keys and field specs), read through `io.github.nativeview.host.SceneReader` and the static `io.github.nativeview.host` runtime.
+- `NvAndroidEventsJni.cpp` encodes `EventRing` events into `NvDirectEvent` batches and calls the host text measurer back into Java (`NvTextMeasurer`, `StaticLayout`).
+- **`NvSceneRenderer`** turns scene frames into native Android Views in O(changed) and dispatches pluggable paint/native components (such as `NvCanvasAndroidComponent` and `NvSvgAndroidComponent` from `packages/modules/{canvas,svg}/android`) into `NvAndroidPaintView` and native View hosts.
+- **TalkBack accessibility** — `NvViewStyle` maps the accessibility tables of each node (label, role, hint, states) onto View semantics for Android's `AccessibilityNodeProvider`; there is no separate metadata slab.
+- **Live pairing** — `NvAndroidRuntimeJni.cpp` connects the runtime to `cargo nv pair` without re-pushing `.so` binaries.
 
 ### Standalone Zero-Gradle APK & Emulator Launcher
 
-`cargo nve build/run -t android --shell view` builds a signed `arm64-v8a` APK directly using `$ANDROID_HOME` (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner` — zero Gradle downloads) and installs/launches it via `adb` (pass `--shell compose` for a cached Jetpack Compose APK):
+`cargo nv build/run -t android --shell view` builds a signed `arm64-v8a` APK directly using `$ANDROID_HOME` (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner` — zero Gradle downloads) and installs/launches it via `adb` (pass `--shell compose` for a cached Jetpack Compose APK):
 
 ```bash title="Build APK, launch on emulator, and run host-side JNI CTest"
 # Build + verify signed zero-Gradle APK only
-cargo nve build -p nve-example-kitchen-sink -t android --shell view
+cargo nv build -p nativeview-example-kitchen-sink -t android --shell view
 
-# Build and launch NVE Studio on an online Android emulator/device
-cargo nve run -p nve-studio-workspace -t android --shell view
+# Build and launch NV Studio on an online Android emulator/device
+cargo nv run -p nativeview-studio-workspace -t android --shell view
 
 # Host-side JNI CTest (runs natively without an emulator)
 cmake -S hosts/android-shell -B hosts/android-shell/build -G Ninja \
@@ -38,31 +38,31 @@ cmake -S hosts/android-shell -B hosts/android-shell/build -G Ninja \
 ```
 
 <Callout kind="warning" title="Avoid Eclipse OpenJ9 with Android build-tools d8">
-On macOS arm64, running Android `build-tools/36.0.0/d8` under Eclipse OpenJ9 triggers a Scavenger GC assertion crash. `cargo nve build/run -t android` automatically detects OpenJ9 and switches `JAVA_HOME` to a HotSpot/JBR JDK (e.g., Android Studio JBR or Temurin 21).
+On macOS arm64, running Android `build-tools/36.0.0/d8` under Eclipse OpenJ9 triggers a Scavenger GC assertion crash. `cargo nv build/run -t android` automatically detects OpenJ9 and switches `JAVA_HOME` to a HotSpot/JBR JDK (e.g., Android Studio JBR or Temurin 21).
 </Callout>
 
 ## Jetpack Compose Backend (`packages/backends/compose` + `packages/packs/standard-android`)
 
-`dev.nve.compose` is a drop-in Android Library Gradle module for embedding NVE Rust surfaces directly inside Jetpack Compose apps:
+`io.github.nativeview.compose` is a drop-in Android Library Gradle module for embedding NV Rust surfaces directly inside Jetpack Compose apps:
 
-- **`NveSurfaceController.kt`** — `NveSurfaceController` over `NativeRuntimeHost` (JVM fakes in tests): app `.so` loading with hot reload, `nve pair` pairing, and input → `EventRing` events (press, text change, submit, focus / blur, scroll).
-- **`NveScene.kt`** — `NveSceneCapture` turns each acquired frame (`dev.nve.host.SceneReader` over the generated `NveTables` specs) into an immutable snapshot in O(changed), driven by `dirty_indices`, `moved_indices`, `removed_ids`, and `dirty_resources`; a new `scene_epoch` rebuilds everything.
-- **`NveSurface.kt` (`@Composable fun NveSurface`)** — Draws the snapshot (`BasicText`, `BasicTextField`, `Image`, `Canvas` + `NveDrawListRenderer` for `NVE_DRAW1`, scroll containers) with Compose semantics (roles, content descriptions) and `requestDisallowInterceptTouchEvent` gesture arbitration.
-- **`NveHostActivity.kt`** — Reusable `ComponentActivity` preserving `surfaceId` across lifecycle transitions and supporting Tier-2 `.so` hot-reload.
+- **`NvSurfaceController.kt`** — `NvSurfaceController` over `NativeRuntimeHost` (JVM fakes in tests): app `.so` loading with hot reload, `nv pair` pairing, and input → `EventRing` events (press, text change, submit, focus / blur, scroll).
+- **`NvScene.kt`** — `NvSceneCapture` turns each acquired frame (`io.github.nativeview.host.SceneReader` over the generated `NvTables` specs) into an immutable snapshot in O(changed), driven by `dirty_indices`, `moved_indices`, `removed_ids`, and `dirty_resources`; a new `scene_epoch` rebuilds everything.
+- **`NvSurface.kt` (`@Composable fun NvSurface`)** — Draws the snapshot (`BasicText`, `BasicTextField`, `Image`, `Canvas` + `NvDrawListRenderer` for `NV_DRAW1`, scroll containers) with Compose semantics (roles, content descriptions) and `requestDisallowInterceptTouchEvent` gesture arbitration.
+- **`NvHostActivity.kt`** — Reusable `ComponentActivity` preserving `surfaceId` across lifecycle transitions and supporting Tier-2 `.so` hot-reload.
 
-```kotlin title="Embedding an NVE app in Jetpack Compose"
+```kotlin title="Embedding an NV app in Jetpack Compose"
 class MainActivity : ComponentActivity() {
-    private lateinit var controller: NveSurfaceController
+    private lateinit var controller: NvSurfaceController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val density = resources.displayMetrics.density
         val main = Handler(Looper.getMainLooper())
-        controller = NveSurfaceController(
+        controller = NvSurfaceController(
             NativeRuntimeHost(1, 360f, 800f, density, Executor { main.post(it) }),
         )
-        controller.start(NveSource.App(applicationInfo.nativeLibraryDir + "/libnve_app.so"))
-        setContent { NveSurface(controller, Modifier.fillMaxSize()) }
+        controller.start(NvSource.App(applicationInfo.nativeLibraryDir + "/libnv_app.so"))
+        setContent { NvSurface(controller, Modifier.fillMaxSize()) }
     }
 
     override fun onDestroy() {

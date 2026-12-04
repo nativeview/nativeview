@@ -1,13 +1,13 @@
-//! Soundness, boundary, `#[no_inherit]`, `WideOpt`, and `NVE2` dynamic/keyframe wire tests
-//! for `#[nve_table(inherited)]` and [`ResolvedRow`].
+//! Soundness, boundary, `#[no_inherit]`, `WideOpt`, and `NV02` dynamic/keyframe wire tests
+//! for `#[nv_table(inherited)]` and [`ResolvedRow`].
 
-use nve_abi::table::{table_flags, Storage};
-use nve_abi::Key64;
+use nativeview_abi::table::{table_flags, Storage};
+use nativeview_abi::Key64;
 
 use crate::span_pool::StrSpan;
 use crate::wire::{WireDecoder, WireEncoder, WireError};
 use crate::{
-    effect, ChangeSet, FlatResource, InheritedTable, NodeId, NodeStore, NveTable, Res, ResolvedRow,
+    effect, ChangeSet, FlatResource, InheritedTable, NodeId, NodeStore, NvTable, Res, ResolvedRow,
     Rgba, Str,
 };
 
@@ -30,8 +30,8 @@ impl FlatResource for EdgeBlob {
 }
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.inherited.edge", storage = "sparse", flags = "publish", inherited)]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.inherited.edge", storage = "sparse", flags = "publish", inherited)]
 struct EdgeInherited {
     #[effect(paint)]
     #[default(Rgba::BLACK)]
@@ -283,8 +283,8 @@ fn sibling_wide_opts_no_inherit_clear_wide_opt_u64_and_node_mut_str_res() {
 #[test]
 fn inherited_32_field_boundary_idx_31() {
     #[allow(dead_code)]
-    #[derive(crate::NveTable)]
-    #[nve_table(name = "test.inherited.fields32", storage = "sparse", inherited)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "test.inherited.fields32", storage = "sparse", inherited)]
     struct Fields32 {
         #[effect(paint)] f0: bool,  #[effect(paint)] f1: bool,  #[effect(paint)] f2: bool,  #[effect(paint)] f3: bool,
         #[effect(paint)] f4: bool,  #[effect(paint)] f5: bool,  #[effect(paint)] f6: bool,  #[effect(paint)] f7: bool,
@@ -329,7 +329,7 @@ fn inherited_32_field_boundary_idx_31() {
 }
 
 #[test]
-fn nve2_wire_clear_flip_string_release_encode_full_and_dynamic_inherited_replica() {
+fn nv02_wire_clear_flip_string_release_encode_full_and_dynamic_inherited_replica() {
     let mut src = NodeStore::new();
     let mut dst = NodeStore::replica();
     let mut changes = ChangeSet::default();

@@ -283,7 +283,7 @@ impl<'ast> Visit<'ast> for HandleHygieneVisitor<'_> {
 }
 
 /// Returns `Some(last_ident)` when `path` directly names the `NodeId` or `SurfaceId` struct
-/// (e.g. `NodeId`, `nve_abi::NodeId`, `crate::id::SurfaceId`), while ignoring enum variants such
+/// (e.g. `NodeId`, `nativeview_abi::NodeId`, `crate::id::SurfaceId`), while ignoring enum variants such
 /// as `MyEnum::NodeId(...)` whose preceding path segment starts with an uppercase type name.
 fn direct_handle_ctor_ident(path: &syn::Path) -> Option<&syn::Ident> {
     let last = path.segments.last()?;
@@ -390,7 +390,7 @@ impl BareHandleParamVisitor<'_> {
                 ln,
                 line_at(self.raw, ln),
                 format!(
-                    "{fn_label} parameter `{pname}` wraps bare `{prim}` instead of the typed `nve_abi` handle newtype"
+                    "{fn_label} parameter `{pname}` wraps bare `{prim}` instead of the typed `nativeview_abi` handle newtype"
                 ),
             ));
         }

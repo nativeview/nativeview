@@ -2,8 +2,8 @@
 //! and runtime scene ABIs, the word-table field specs, and the golden XXH64 vectors. Every file lands
 //! next to the static runtime it plugs into (`packages/core/host-{cxx,swift,java,dart,ts}`).
 //!
-//! Inputs are borrowed: `nve-abi`'s `const` [`AbiFileDescriptor`]s and the `&'static TableDesc`s of
-//! whichever table crate the caller links (`nve-cli` passes `nve_tables::CORE_TABLE_DESCS`), so
+//! Inputs are borrowed: `nativeview-abi`'s `const` [`AbiFileDescriptor`]s and the `&'static TableDesc`s of
+//! whichever table crate the caller links (`nativeview-cli` passes `nativeview_tables::CORE_TABLE_DESCS`), so
 //! this crate never depends on a table crate. Templates are checked by `rustc` at compile time.
 
 pub mod flat_op;
@@ -27,8 +27,8 @@ pub use shared_values::{
 
 
 use askama::Template;
-use nve_abi::schema::{AbiFileDescriptor, core_abi_descriptor, runtime_abi_descriptor};
-use nve_abi::table::{TableDesc, ValueSetDesc};
+use nativeview_abi::schema::{AbiFileDescriptor, core_abi_descriptor, runtime_abi_descriptor};
+use nativeview_abi::table::{TableDesc, ValueSetDesc};
 
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
@@ -45,28 +45,28 @@ const SWIFT: &str = "packages/core/host-swift";
 const JAVA: &str = "packages/core/host-java/src";
 const DART: &str = "packages/core/host-dart";
 const TS: &str = "packages/core/host-ts";
-const C_ABI_HEADER: &str = "packages/core/host-cxx/include/nve/generated/nve_abi.generated.h"; // under `CXX`
+const C_ABI_HEADER: &str = "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h"; // under `CXX`
 const C_RUNTIME_ABI_HEADER: &str =
-    "packages/core/host-cxx/include/nve/generated/nve_runtime_abi.generated.h"; // under `CXX`
+    "packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h"; // under `CXX`
 const C_WIRE_C11_CXX_HEADER: &str =
-    "packages/core/host-cxx/include/nve/generated/nve_wire_c11.generated.h";
+    "packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h";
 
-/// `nve_wire_c11.generated.h`: shared pure-C11 stack-first positional wire codec.
+/// `nv_wire_c11.generated.h`: shared pure-C11 stack-first positional wire codec.
 #[derive(Template)]
-#[template(path = "c/nve_wire_c11.h", escape = "none")]
+#[template(path = "c/nv_wire_c11.h", escape = "none")]
 struct CWireC11;
 
-/// Standalone capability-module C11 / C++20 ABI header generated from `#[derive(NveAbi)]` types.
+/// Standalone capability-module C11 / C++20 ABI header generated from `#[derive(NvAbi)]` types.
 #[derive(Template)]
-#[template(path = "c/nve_module_abi.h", escape = "none")]
+#[template(path = "c/nv_module_abi.h", escape = "none")]
 struct CModuleAbi<'a> {
     m: &'a ModuleAbiModel<'a>,
     guard: String,
 }
 
-/// Standalone capability-module Java ABI constants and enum codes generated from `#[derive(NveAbi)]`.
+/// Standalone capability-module Java ABI constants and enum codes generated from `#[derive(NvAbi)]`.
 #[derive(Template)]
-#[template(path = "java/NveModuleAbi.java", escape = "none")]
+#[template(path = "java/NvModuleAbi.java", escape = "none")]
 struct JavaModuleAbi<'a> {
     package: &'a str,
     class: &'a str,
@@ -85,48 +85,48 @@ macro_rules! templates {
 }
 
 templates! {
-    CAbi: "c/nve_abi.h" => m: AbiModel<'a>;
-    CRuntimeAbi: "c/nve_runtime_abi.h" => m: RuntimeAbiModel<'a>;
+    CAbi: "c/nv_abi.h" => m: AbiModel<'a>;
+    CRuntimeAbi: "c/nv_runtime_abi.h" => m: RuntimeAbiModel<'a>;
     CVectors: "c/hash_vectors.h" => vectors: [HashVector];
     SwiftVectors: "swift/HashVectors.swift" => vectors: [HashVector];
-    JavaAbi: "java/NveAbi.java" => m: AbiModel<'a>;
-    JavaRuntimeAbi: "java/NveRuntimeAbi.java" => m: RuntimeAbiModel<'a>;
-    JavaJniFrame: "java/NveJniFrame.java" => m: JniFrameModel;
-    CxxJniFrame: "c/nve_jni_frame.hpp" => m: JniFrameModel;
+    JavaAbi: "java/NvAbi.java" => m: AbiModel<'a>;
+    JavaRuntimeAbi: "java/NvRuntimeAbi.java" => m: RuntimeAbiModel<'a>;
+    JavaJniFrame: "java/NvJniFrame.java" => m: JniFrameModel;
+    CxxJniFrame: "c/nv_jni_frame.hpp" => m: JniFrameModel;
     JavaVectors: "java/HashVectors.java" => vectors: [HashVector];
-    DartAbiFfi: "dart/nve_abi_ffi.dart" => m: AbiModel<'a>;
-    DartRuntimeAbi: "dart/nve_runtime_abi.dart" => m: RuntimeAbiModel<'a>;
+    DartAbiFfi: "dart/nv_abi_ffi.dart" => m: AbiModel<'a>;
+    DartRuntimeAbi: "dart/nv_runtime_abi.dart" => m: RuntimeAbiModel<'a>;
     DartVectors: "dart/hash_vectors.dart" => vectors: [HashVector];
     TsVectors: "ts/hash_vectors.ts" => vectors: [HashVector];
 }
 
-/// `NveAbiConsts.generated.swift`: the Core and runtime scene constants of the pure-Swift reader.
+/// `NvAbiConsts.generated.swift`: the Core and runtime scene constants of the pure-Swift reader.
 #[derive(Template)]
-#[template(path = "swift/NveAbiConsts.swift", escape = "none")]
+#[template(path = "swift/NvAbiConsts.swift", escape = "none")]
 struct SwiftAbiConsts<'a> {
     m: &'a AbiModel<'a>,
     rt: &'a RuntimeAbiModel<'a>,
 }
 
-/// `nve_abi_const.generated.dart`: the web-safe Core and runtime scene constants (the runtime
+/// `nv_abi_const.generated.dart`: the web-safe Core and runtime scene constants (the runtime
 /// `SceneReader` runs on Dart-web too, so they never live in the `dart:ffi` runtime file).
 #[derive(Template)]
-#[template(path = "dart/nve_abi_const.dart", escape = "none")]
+#[template(path = "dart/nv_abi_const.dart", escape = "none")]
 struct DartAbiConst<'a> {
     m: &'a AbiModel<'a>,
     rt: &'a RuntimeAbiModel<'a>,
 }
 
-/// `nve_abi.generated.ts`: the Core constants and records plus the runtime scene layout
-/// (`NVE_SCENE_LAYOUT_WASM32`) the TypeScript `SceneReader` reads.
+/// `nv_abi.generated.ts`: the Core constants and records plus the runtime scene layout
+/// (`NV_SCENE_LAYOUT_WASM32`) the TypeScript `SceneReader` reads.
 #[derive(Template)]
-#[template(path = "ts/nve_abi.ts", escape = "none")]
+#[template(path = "ts/nativeview_abi.ts", escape = "none")]
 struct TsAbi<'a> {
     m: &'a AbiModel<'a>,
     rt: &'a RuntimeAbiModel<'a>,
 }
 
-/// The Core ABI model of the linked `nve-abi`.
+/// The Core ABI model of the linked `nativeview-abi`.
 pub fn abi_model() -> Result<AbiModel<'static>, CodegenError> {
     AbiModel::new(&CORE)
 }
@@ -166,25 +166,25 @@ fn render_with_cap(
     })
 }
 
-/// `nve_abi.generated.h`: the merged C ABI header every C / C++ / Objective-C / Swift host imports.
+/// `nv_abi.generated.h`: the merged C ABI header every C / C++ / Objective-C / Swift host imports.
 pub fn generate_c_abi_header() -> Result<String, CodegenError> {
     let m = abi_model()?;
     Ok(render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?.content)
 }
 
-/// Renders a standalone capability-module C11 / C++20 ABI header from a `#[derive(NveAbi)]`
-/// [`AbiFileDescriptor`], with cross-data-model `NVE_STATIC_ASSERT` layout locks.
+/// Renders a standalone capability-module C11 / C++20 ABI header from a `#[derive(NvAbi)]`
+/// [`AbiFileDescriptor`], with cross-data-model `NV_STATIC_ASSERT` layout locks.
 pub fn generate_module_c_abi_header(
     desc: &AbiFileDescriptor,
     stem: &str,
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let m = ModuleAbiModel::new(desc)?;
-    let guard = format!("NVE_{}_ABI_GENERATED_H", spell::screaming(stem));
+    let guard = format!("NV_{}_ABI_GENERATED_H", spell::screaming(stem));
     render(&CModuleAbi { m: &m, guard }, relative_path)
 }
 
-/// Renders a standalone capability-module Java ABI constants/enum class from a `#[derive(NveAbi)]`
+/// Renders a standalone capability-module Java ABI constants/enum class from a `#[derive(NvAbi)]`
 /// [`AbiFileDescriptor`].
 pub fn generate_module_java_abi_file(
     package: &str,
@@ -206,7 +206,7 @@ pub fn render_c_runtime_abi(m: &RuntimeAbiModel<'_>) -> Result<String, CodegenEr
 pub fn render_dart_runtime_abi(m: &RuntimeAbiModel<'_>) -> Result<String, CodegenError> {
     Ok(render(
         &DartRuntimeAbi { m },
-        format!("{DART}/lib/src/generated/nve_runtime_abi.generated.dart"),
+        format!("{DART}/lib/src/generated/nv_runtime_abi.generated.dart"),
     )?
     .content)
 }
@@ -223,49 +223,49 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
         render(&CWireC11, C_WIRE_C11_CXX_HEADER.to_owned())?,
         render(
             &SwiftAbiConsts { m: &m, rt: &runtime },
-            format!("{SWIFT}/Sources/NveHost/NveAbiConsts.generated.swift"),
+            format!("{SWIFT}/Sources/NativeViewHost/NvAbiConsts.generated.swift"),
         )?,
         render(
             &JavaAbi { m: &m },
-            format!("{JAVA}/main/java/dev/nve/host/generated/NveAbi.java"),
+            format!("{JAVA}/main/java/io/github/nativeview/host/generated/NvAbi.java"),
         )?,
         render(
             &JavaRuntimeAbi { m: &runtime },
-            format!("{JAVA}/main/java/dev/nve/host/generated/NveRuntimeAbi.java"),
+            format!("{JAVA}/main/java/io/github/nativeview/host/generated/NvRuntimeAbi.java"),
         )?,
         render(
             &JavaJniFrame { m: &jni },
-            format!("{JAVA}/main/java/dev/nve/host/generated/NveJniFrame.java"),
+            format!("{JAVA}/main/java/io/github/nativeview/host/generated/NvJniFrame.java"),
         )?,
         render(
             &CxxJniFrame { m: &jni },
-            format!("{CXX}/include/nve/generated/nve_jni_frame.generated.hpp"),
+            format!("{CXX}/include/nv/generated/nv_jni_frame.generated.hpp"),
         )?,
         render(
             &DartAbiConst { m: &m, rt: &runtime },
-            format!("{DART}/lib/src/generated/nve_abi_const.generated.dart"),
+            format!("{DART}/lib/src/generated/nv_abi_const.generated.dart"),
         )?,
         render(
             &DartAbiFfi { m: &m },
-            format!("{DART}/lib/src/generated/nve_abi_ffi.generated.dart"),
+            format!("{DART}/lib/src/generated/nv_abi_ffi.generated.dart"),
         )?,
         render(
             &DartRuntimeAbi { m: &runtime },
-            format!("{DART}/lib/src/generated/nve_runtime_abi.generated.dart"),
+            format!("{DART}/lib/src/generated/nv_runtime_abi.generated.dart"),
         )?,
         render(
             &TsAbi { m: &m, rt: &runtime },
-            format!("{TS}/src/generated/nve_abi.generated.ts"),
+            format!("{TS}/src/generated/nv_abi.generated.ts"),
         )?,
     ];
     files.extend(scene_facts::generate_scene_fact_files()?);
     Ok(files)
 }
 
-/// The C11 / C++20 table header: the core one (`module: None`, adds `NVE_TABLE_COUNT` /
-/// `NVE_TABLE_LIST`) or a capability module's (`NVE_<MODULE>_TABLES_GENERATED_H`).
+/// The C11 / C++20 table header: the core one (`module: None`, adds `NV_TABLE_COUNT` /
+/// `NV_TABLE_LIST`) or a capability module's (`NV_<MODULE>_TABLES_GENERATED_H`).
 #[derive(Template)]
-#[template(path = "c/nve_tables.h", escape = "none")]
+#[template(path = "c/nv_tables.h", escape = "none")]
 struct CTables<'a> {
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
@@ -281,18 +281,18 @@ impl<'a> CTables<'a> {
         module: Option<&str>,
     ) -> Self {
         let guard = match module {
-            Some(m) => format!("NVE_{}_TABLES_GENERATED_H", spell::screaming(m)),
-            None => "NVE_TABLES_GENERATED_H".to_owned(),
+            Some(m) => format!("NV_{}_TABLES_GENERATED_H", spell::screaming(m)),
+            None => "NV_TABLES_GENERATED_H".to_owned(),
         };
-        let table_word = if module.is_some() { "<nve/host/table_word.h>" } else { "\"../host/table_word.h\"" };
+        let table_word = if module.is_some() { "<nv/host/table_word.h>" } else { "\"../host/table_word.h\"" };
         Self { tables, value_sets, guard, table_word, core: module.is_none() }
     }
 }
 
-/// Swift table mirror: field specs plus one `Nve<Set>` enum (variants) or namespace (flags) per
+/// Swift table mirror: field specs plus one `Nv<Set>` enum (variants) or namespace (flags) per
 /// value set (or nested under `Values` for per-module mirrors).
 #[derive(Template)]
-#[template(path = "swift/NveTables.swift", escape = "none")]
+#[template(path = "swift/NvTables.swift", escape = "none")]
 struct SwiftTables<'a> {
     namespace: &'a str,
     core: bool,
@@ -302,10 +302,10 @@ struct SwiftTables<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
-/// Java word-table mirror (`NveTables`, `NveModuleTables`, or per-module `Nve<Mod>Tables`): field
+/// Java word-table mirror (`NvTables`, `NvModuleTables`, or per-module `Nv<Mod>Tables`): field
 /// specs, default rows, `Info` / `all()`, and one `Values.<Set>` class per value set.
 #[derive(Template)]
-#[template(path = "java/NveTables.java", escape = "none")]
+#[template(path = "java/NvTables.java", escape = "none")]
 pub(crate) struct JavaTables<'a> {
     pub(crate) package: &'a str,
     pub(crate) class: &'a str,
@@ -314,9 +314,9 @@ pub(crate) struct JavaTables<'a> {
     pub(crate) value_sets: &'a [&'static ValueSetDesc],
 }
 
-/// Dart word-table mirror: field specs plus one `Nve<Set>` constant class per value set.
+/// Dart word-table mirror: field specs plus one `Nv<Set>` constant class per value set.
 #[derive(Template)]
-#[template(path = "dart/nve_tables.dart", escape = "none")]
+#[template(path = "dart/nativeview_tables.dart", escape = "none")]
 struct DartTables<'a> {
     core: bool,
     namespace: &'a str,
@@ -327,7 +327,7 @@ struct DartTables<'a> {
 
 /// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nativeview/host`).
 #[derive(Template)]
-#[template(path = "ts/nve_tables.ts", escape = "none")]
+#[template(path = "ts/nativeview_tables.ts", escape = "none")]
 struct TsTables<'a> {
     core: bool,
     list_name: &'a str,
@@ -343,47 +343,47 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
     Ok(vec![
         render(
             &CTables::new(tables, &sets, None),
-            format!("{CXX}/include/nve/generated/nve_tables.generated.h"),
+            format!("{CXX}/include/nv/generated/nv_tables.generated.h"),
         )?,
         render(
             &SwiftTables {
-                namespace: "NveTables",
+                namespace: "NvTables",
                 core: true,
                 import_host: false,
                 nest_value_sets: false,
                 tables,
                 value_sets: &sets,
             },
-            format!("{SWIFT}/Sources/NveHost/NveTables.generated.swift"),
+            format!("{SWIFT}/Sources/NativeViewHost/NvTables.generated.swift"),
         )?,
         render(
             &JavaTables {
-                package: "dev.nve.host.generated",
-                class: "NveTables",
+                package: "io.github.nativeview.host.generated",
+                class: "NvTables",
                 doc: "Word-table keys, schema hashes, default rows, field specs, and value sets for {@code TableReader}.",
                 tables,
                 value_sets: &sets,
             },
-            format!("{JAVA}/main/java/dev/nve/host/generated/NveTables.java"),
+            format!("{JAVA}/main/java/io/github/nativeview/host/generated/NvTables.java"),
         )?,
         render(
             &DartTables {
                 core: true,
                 namespace: "",
-                list_name: "nveTables",
+                list_name: "nvTables",
                 tables,
                 value_sets: &sets,
             },
-            format!("{DART}/lib/src/generated/nve_tables.generated.dart"),
+            format!("{DART}/lib/src/generated/nv_tables.generated.dart"),
         )?,
         render(
             &TsTables {
                 core: true,
-                list_name: "NVE_TABLES",
+                list_name: "NV_TABLES",
                 tables,
                 value_sets: &[],
             },
-            format!("{TS}/src/generated/nve_tables.generated.ts"),
+            format!("{TS}/src/generated/nv_tables.generated.ts"),
         )?,
     ])
 }
@@ -413,7 +413,7 @@ pub(crate) fn module_value_sets(
 }
 
 /// The C11 / C++20 mirror of a capability module's tables (`module` = `canvas` ->
-/// `NVE_CANVAS_TABLES_GENERATED_H`, includes `<nve/host/table_word.h>` from `nve::host_cxx`).
+/// `NV_CANVAS_TABLES_GENERATED_H`, includes `<nv/host/table_word.h>` from `nv::host_cxx`).
 /// The caller links the module and passes its descriptors plus `core_tables` and `shared_sets`
 /// (for cross-check against core and cross-module `WordEnum` value sets), so this crate stays
 /// module-free.
@@ -429,8 +429,8 @@ pub fn generate_module_table_header(
     render(&CTables::new(&t, &sets, Some(module)), relative_path)
 }
 
-/// Per-module Swift table mirror (`Nve<Mod>Tables.generated.swift`) living in the module's own
-/// Swift target (`import NveHost`, value sets nested under `Values` to avoid collisions).
+/// Per-module Swift table mirror (`Nv<Mod>Tables.generated.swift`) living in the module's own
+/// Swift target (`import NativeViewHost`, value sets nested under `Values` to avoid collisions).
 pub fn generate_swift_module_table_file(
     namespace: &str,
     tables: &[&TableDesc],
@@ -453,7 +453,7 @@ pub fn generate_swift_module_table_file(
     )
 }
 
-/// Per-module Java table mirror (`<package>.Nve<Mod>Tables`) living in the module's Android leaf.
+/// Per-module Java table mirror (`<package>.Nv<Mod>Tables`) living in the module's Android leaf.
 pub fn generate_java_module_table_file(
     package: &str,
     class: &str,
@@ -468,7 +468,7 @@ pub fn generate_java_module_table_file(
         &JavaTables {
             package,
             class,
-            doc: "Published capability-module word tables (same shape as {@code NveTables}).",
+            doc: "Published capability-module word tables (same shape as {@code NvTables}).",
             tables: &t,
             value_sets: &sets,
         },
@@ -476,7 +476,7 @@ pub fn generate_java_module_table_file(
     )
 }
 
-/// Per-module Dart table mirror (`nve_<stem>_tables.generated.dart`) importing `package:nve_host`.
+/// Per-module Dart table mirror (`nv_<stem>_tables.generated.dart`) importing `package:nativeview_host`.
 pub fn generate_dart_module_table_file(
     namespace: &str,
     list_name: &str,
@@ -499,7 +499,7 @@ pub fn generate_dart_module_table_file(
     )
 }
 
-/// Per-module TypeScript table mirror (`nve_<stem>_tables.generated.ts`) importing `@nativeview/host`.
+/// Per-module TypeScript table mirror (`nv_<stem>_tables.generated.ts`) importing `@nativeview/host`.
 pub fn generate_ts_module_table_file(
     list_name: &str,
     tables: &[&TableDesc],
@@ -532,11 +532,11 @@ pub fn generate_hash_vector_files() -> Result<Vec<GeneratedFile>, CodegenError> 
         )?,
         render(
             &SwiftVectors { vectors },
-            format!("{SWIFT}/Tests/NveHostTests/HashVectors.generated.swift"),
+            format!("{SWIFT}/Tests/NativeViewHostTests/HashVectors.generated.swift"),
         )?,
         render(
             &JavaVectors { vectors },
-            format!("{JAVA}/test/java/dev/nve/host/generated/HashVectors.java"),
+            format!("{JAVA}/test/java/io/github/nativeview/host/generated/HashVectors.java"),
         )?,
         render(
             &DartVectors { vectors },

@@ -7,8 +7,8 @@
 use core::fmt::Write as _;
 use core::ops::ControlFlow;
 
-use nve_abi::NodeId;
-use nve_store::NodeStore;
+use nativeview_abi::NodeId;
+use nativeview_store::NodeStore;
 
 pub use super::types::{RoleQuery, SemanticQueryError, TextMatch};
 
@@ -232,7 +232,7 @@ fn collect_direct_or_paragraph_text<O: SemanticStyleOracle>(
         scratch.content_dfs.push((child, 1, false));
     }
     while let Some((cur, depth, parent_vis_hidden)) = scratch.content_dfs.pop() {
-        if usize::from(depth) > nve_store::MAX_TREE_DEPTH
+        if usize::from(depth) > nativeview_store::MAX_TREE_DEPTH
             || is_subtree_pruned(store, oracle, cur, false)
         {
             continue;

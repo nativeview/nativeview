@@ -1,4 +1,4 @@
-//! Zero-server compact binary full-text search index (`search.nve-idx`).
+//! Zero-server compact binary full-text search index (`search.nv-idx`).
 
 use std::collections::BTreeMap;
 
@@ -180,7 +180,7 @@ impl SearchIndex {
     }
 
     /// Encode this index into the compact little-endian binary search index format with XXH64 trailer.
-    pub fn encode(&self) -> Result<Vec<u8>, nve_codec::CodecError> {
+    pub fn encode(&self) -> Result<Vec<u8>, nativeview_codec::CodecError> {
         self::codec::encode_index(self)
     }
 

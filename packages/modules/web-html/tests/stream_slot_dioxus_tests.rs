@@ -1,10 +1,10 @@
-//! Integration tests for `NveStreamSlot` / `StreamBoundary` Dioxus table attachment.
+//! Integration tests for `NvStreamSlot` / `StreamBoundary` Dioxus table attachment.
 
-use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_tables::TestIdExt;
-use nve_web_html::{NveStreamSlot, StreamBoundary, StreamSlotRole};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_tables::TestIdExt;
+use nativeview_web_html::{NvStreamSlot, StreamBoundary, StreamSlotRole};
 
 #[component]
 fn SlotRoleApp() -> Element {
@@ -14,11 +14,11 @@ fn SlotRoleApp() -> Element {
         view {
             pressable { test_id: "next", onpress: move |_| phase += 1, text { "next" } }
             if p == 0 {
-                NveStreamSlot { slot_id: "draft", role: StreamSlotRole::Input, test_id: "slot",
+                NvStreamSlot { slot_id: "draft", role: StreamSlotRole::Input, test_id: "slot",
                     text { "form" }
                 }
             } else if p == 1 {
-                NveStreamSlot { slot_id: "draft", test_id: "slot", text { "out" } }
+                NvStreamSlot { slot_id: "draft", test_id: "slot", text { "out" } }
             }
         }
     }

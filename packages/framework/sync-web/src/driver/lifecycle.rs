@@ -1,8 +1,8 @@
 //! Lifecycle tick scheduling, `visibilitychange` / `pagehide` teardown, unexpected drop recovery,
-//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into `nve-sync-dioxus`'s [`RoomHandle`].
+//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into `nativeview-sync-dioxus`'s [`RoomHandle`].
 
-use nve_sync::SyncClient;
-use nve_sync_dioxus::RoomHandle;
+use nativeview_sync::SyncClient;
+use nativeview_sync_dioxus::RoomHandle;
 
 use super::{DriverAction, DriverIngestResult, DriverPhase, WebSyncDriver};
 use crate::config::{ActiveTransportKind, WebSyncError};
@@ -122,7 +122,7 @@ impl WebSyncDriver {
     }
 
     /// Handles browser `window` `pagehide` / explicit shutdown: queues `LeaveRoom` + reliable
-    /// `PresenceOp::PeerLeft` + `NveWireKind::Bye`, flushes all three synchronously, emits
+    /// `PresenceOp::PeerLeft` + `NvWireKind::Bye`, flushes all three synchronously, emits
     /// `CloseTransport` whenever a transport was active (`Connecting` / `Handshaking` / `Ready`),
     /// and enters `DriverPhase::Closed` so no ghost cursors or reconnect loops linger.
     pub fn on_pagehide(
@@ -158,7 +158,7 @@ impl WebSyncDriver {
     }
 
     /// Handles an unexpected transport drop or connect failure, transitioning `client` to
-    /// [`nve_sync::RoomStatus::Offline`], falling back from WebTransport to WebSocket if
+    /// [`nativeview_sync::RoomStatus::Offline`], falling back from WebTransport to WebSocket if
     /// WebTransport failed before `HelloAck`, and scheduling exponential-jitter retry.
     pub fn on_transport_closed(
         &mut self,
@@ -189,7 +189,7 @@ impl WebSyncDriver {
     }
 
     /// Manually pauses networking (simulating offline mode without sending `LeaveRoom`),
-    /// transitioning `client` to [`nve_sync::RoomStatus::Offline`] while preserving all local
+    /// transitioning `client` to [`nativeview_sync::RoomStatus::Offline`] while preserving all local
     /// offline CRDT edits until [`Self::reconnect`] runs `JoinRoom` + `SyncDigest` catch-up.
     ///
     /// Returns `true` when an active or reconnecting session was placed offline.
@@ -240,7 +240,7 @@ impl WebSyncDriver {
     }
 }
 
-/// Target-independent adapter binding a [`WebSyncDriver`] to an `nve-sync-dioxus` [`RoomHandle`],
+/// Target-independent adapter binding a [`WebSyncDriver`] to an `nativeview-sync-dioxus` [`RoomHandle`],
 /// shared by native integration tests and `wasm32` [`crate::BrowserSyncClient`].
 pub struct RoomDriverAdapter {
     pub driver: WebSyncDriver,

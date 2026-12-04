@@ -1,24 +1,24 @@
 [package]
-name = "nve-web-html-web"
+name = "nativeview-web-html-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-tables = { workspace = true }
-nve-store = { workspace = true }
-nve-web-html = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-web-html = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-nve-layout = { workspace = true }
+nativeview-layout = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["DomRect", "HtmlDialogElement", "HtmlElement", "MouseEvent", "PointerEvent"] }
 
 [dev-dependencies]
-nve-backend-web = { workspace = true, features = ["ssr"] }
-nve-engine = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-engine = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

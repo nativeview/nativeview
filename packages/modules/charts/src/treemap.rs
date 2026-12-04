@@ -8,7 +8,7 @@ use crate::palette::ChartColorSlot;
 
 /// Area weighting strategy for treemap tiles.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Sqrt)]
 pub enum TreemapWeighting {
     Raw = 0,

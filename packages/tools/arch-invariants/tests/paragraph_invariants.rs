@@ -7,20 +7,20 @@
 //! - `[INV:inline-hover-zero-relayout]`
 //! - `[INV:bidi-hit-test-no-clamp]`
 
-use nve_abi::{NodeId, SurfaceId};
-use nve_arch_invariants::{assert_no_violations, repo_index, scene_abi_guard};
-use nve_backend_skia::retained::LocalPaintOp;
-use nve_backend_skia::{CosmicTextEngine, CursorKind, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_layout::{
+use nativeview_abi::{NodeId, SurfaceId};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, scene_abi_guard};
+use nativeview_backend_skia::retained::LocalPaintOp;
+use nativeview_backend_skia::{CosmicTextEngine, CursorKind, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_layout::{
     heuristic_hit_test_paragraph, paragraph_runs, paragraph_text_str, ParagraphStore,
     StoreLayoutEngine, TaffyStoreLayout, TextMeasurer,
 };
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Direction, Display, Interaction, Layout, StateRules, TextContent,
     TextDecoration, Typography, Visibility, Visual,
 };
@@ -29,7 +29,7 @@ use nve_tables::tables::{
 #[test]
 fn no_legacy_single_run_text_abi_repo_wide() {
     assert_no_violations(
-        "Zero retired single-run text ABI symbols (`NveRuntimeMeasureTextFn`, `NveRuntimeTextStyle`, `realized_kind`)",
+        "Zero retired single-run text ABI symbols (`NvRuntimeMeasureTextFn`, `NvRuntimeTextStyle`, `realized_kind`)",
         &scene_abi_guard::check_no_legacy_single_run_text_abi(repo_index()),
     );
 }
@@ -138,7 +138,7 @@ fn inline_nodes_create_zero_layout_boxes_and_runs_partition_utf8_text() {
 
 /// Enforces [INV:inline-wire-determinism].
 #[test]
-fn inline_flags_and_paragraph_runs_are_deterministic_across_nve2_wire() {
+fn inline_flags_and_paragraph_runs_are_deterministic_across_nv02_wire() {
     let mut src = NodeStore::new();
     let mut dst = NodeStore::replica();
     let mut src_ch = ChangeSet::default();
@@ -180,11 +180,11 @@ fn inline_flags_and_paragraph_runs_are_deterministic_across_nve2_wire() {
         enc.encode(&src, &src_ch, &mut wire);
         {
             let mut tx = dst.tx();
-            dec.apply(&mut tx, &wire).expect("decode NVE2");
+            dec.apply(&mut tx, &wire).expect("decode NV02");
             tx.commit_into(&mut dst_ch);
         }
-        src_ps.sync_changes(&src, &src_ch, nve_layout::InheritedText::default(), None, false);
-        dst_ps.sync_changes(&dst, &dst_ch, nve_layout::InheritedText::default(), None, false);
+        src_ps.sync_changes(&src, &src_ch, nativeview_layout::InheritedText::default(), None, false);
+        dst_ps.sync_changes(&dst, &dst_ch, nativeview_layout::InheritedText::default(), None, false);
         assert_eq!(src.capacity(), dst.capacity());
         for idx in 0..src.capacity() {
             assert_eq!(
@@ -291,7 +291,7 @@ fn bidi_paragraph_hit_test_never_clamps_trailing_whitespace() {
     };
 
     let mut ps = ParagraphStore::new();
-    ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
+    ps.sync_changes(&store, &changes, nativeview_layout::InheritedText::default(), None, false);
     let view = ps.paragraph_view(&store, para).expect("view");
     let engine = CosmicTextEngine::shared();
 

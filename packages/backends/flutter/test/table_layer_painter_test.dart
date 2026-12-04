@@ -1,14 +1,14 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/test_support.dart';
 
-final class _FakeTextureLayerPainter implements NveTableLayerPainter {
+final class _FakeTextureLayerPainter implements NvTableLayerPainter {
   _FakeTextureLayerPainter({this.repaint});
 
-  static final Key64 key = constId('nve.test.external_layer');
+  static final Key64 key = constId('nv.test.external_layer');
   static final FieldSpec textureIdField = FieldSpec(0, FieldKind.u32);
 
   final List<(int, Rect, double)> painted = <(int, Rect, double)>[];
@@ -23,7 +23,7 @@ final class _FakeTextureLayerPainter implements NveTableLayerPainter {
   @override
   void paintLayer(
     PaintingContext context,
-    NvePaintContext ctx,
+    NvPaintContext ctx,
     TableReader table,
     int row,
     int index,
@@ -63,7 +63,7 @@ List<Layer> _flattenLayers(Layer root) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('NveTableLayerPainter emits TextureLayer in exact Z-order with clips, transforms, opacity, and overlays', () {
+  test('NvTableLayerPainter emits TextureLayer in exact Z-order with clips, transforms, opacity, and overlays', () {
     final b = SceneBuilder();
     final root = b.node(const Rect.fromLTWH(0, 0, 400, 300));
     // Background sibling painted BEFORE external texture
@@ -92,7 +92,7 @@ void main() {
     final repaint = ChangeNotifier();
     final layerPainter = _FakeTextureLayerPainter(repaint: repaint);
     expect(layerPainter.repaint, same(repaint));
-    final painter = NveScenePainter(layerPainters: <NveTableLayerPainter>[layerPainter]);
+    final painter = NvScenePainter(layerPainters: <NvTableLayerPainter>[layerPainter]);
     expect(painter.hasLayerPainters, isTrue);
 
     final container = OffsetLayer();
@@ -124,7 +124,7 @@ void main() {
     b.bits(visualShape, root, VisualTable.background, 0xFF0000FF);
 
     final layerPainter = _FakeTextureLayerPainter();
-    final painter = NveScenePainter(layerPainters: <NveTableLayerPainter>[layerPainter]);
+    final painter = NvScenePainter(layerPainters: <NvTableLayerPainter>[layerPainter]);
 
     final container = OffsetLayer();
     final context = _TestPaintingContext(container, const Rect.fromLTWH(0, 0, 200, 100));

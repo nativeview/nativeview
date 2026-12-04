@@ -1,9 +1,9 @@
-//! Positive & negative unit tests for `nve-arch-invariants` scanners (`guppy` DAG, `syn` AST,
+//! Positive & negative unit tests for `nativeview-arch-invariants` scanners (`guppy` DAG, `syn` AST,
 //! `#[cfg(test)]` soundness, per-node `downcast_ref`, Dart/TypeScript 53-bit, and multi-file benches).
 //! Split by topic into the files below, each under `[INV:max-650-lines]`.
 
 use guppy::graph::PackageGraph;
-use nve_arch_invariants::{
+use nativeview_arch_invariants::{
     ast_enums, ast_layout, bench, codegen_53bit, dag, examples_dag, hot_path, hygiene,
     is_cfg_test_attr, native_build, purity,
 };

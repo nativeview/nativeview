@@ -1,11 +1,11 @@
-/// Semantic color slots and resolved 14-slot packed-RGBA [NveChartPalette] (`nve.res.chart_palette`).
+/// Semantic color slots and resolved 14-slot packed-RGBA [NvChartPalette] (`nv.res.chart_palette`).
 library;
 
 import 'dart:typed_data';
 
 const int chartColorSlotCount = 14;
 
-enum NveChartColorSlot {
+enum NvChartColorSlot {
   series0,
   series1,
   series2,
@@ -21,18 +21,18 @@ enum NveChartColorSlot {
   focus,
   threshold;
 
-  static NveChartColorSlot fromWire(int raw) =>
-      raw >= 0 && raw < values.length ? values[raw] : NveChartColorSlot.series0;
+  static NvChartColorSlot fromWire(int raw) =>
+      raw >= 0 && raw < values.length ? values[raw] : NvChartColorSlot.series0;
 
-  static NveChartColorSlot series(int index) => values[index % 6];
+  static NvChartColorSlot series(int index) => values[index % 6];
 }
 
 int _rgba(int r, int g, int b, [int a = 0xFF]) =>
     (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
 
-/// Resolved 14-slot packed-RGBA chart palette (`nve.res.chart_palette`, 56 bytes).
-final class NveChartPalette {
-  const NveChartPalette({
+/// Resolved 14-slot packed-RGBA chart palette (`nv.res.chart_palette`, 56 bytes).
+final class NvChartPalette {
+  const NvChartPalette({
     required this.bg,
     required this.surface,
     required this.grid,
@@ -57,7 +57,7 @@ final class NveChartPalette {
   final int threshold;
   final List<int> series;
 
-  static final NveChartPalette defaultDark = NveChartPalette(
+  static final NvChartPalette defaultDark = NvChartPalette(
     bg: _rgba(0x09, 0x09, 0x0B),
     surface: _rgba(0x18, 0x18, 0x1B),
     grid: _rgba(0xFA, 0xFA, 0xFA, 0x24),
@@ -76,7 +76,7 @@ final class NveChartPalette {
     ]),
   );
 
-  static final NveChartPalette defaultLight = NveChartPalette(
+  static final NvChartPalette defaultLight = NvChartPalette(
     bg: _rgba(0xFF, 0xFF, 0xFF),
     surface: _rgba(0xF4, 0xF4, 0xF5),
     grid: _rgba(0x18, 0x18, 0x1B, 0x1E),
@@ -95,29 +95,29 @@ final class NveChartPalette {
     ]),
   );
 
-  int colorRgba(NveChartColorSlot slot) => switch (slot) {
-        NveChartColorSlot.series0 => series[0],
-        NveChartColorSlot.series1 => series[1],
-        NveChartColorSlot.series2 => series[2],
-        NveChartColorSlot.series3 => series[3],
-        NveChartColorSlot.series4 => series[4],
-        NveChartColorSlot.series5 => series[5],
-        NveChartColorSlot.bg => bg,
-        NveChartColorSlot.surface => surface,
-        NveChartColorSlot.grid => grid,
-        NveChartColorSlot.axis => axis,
-        NveChartColorSlot.text => text,
-        NveChartColorSlot.textMuted => textMuted,
-        NveChartColorSlot.focus => focus,
-        NveChartColorSlot.threshold => threshold,
+  int colorRgba(NvChartColorSlot slot) => switch (slot) {
+        NvChartColorSlot.series0 => series[0],
+        NvChartColorSlot.series1 => series[1],
+        NvChartColorSlot.series2 => series[2],
+        NvChartColorSlot.series3 => series[3],
+        NvChartColorSlot.series4 => series[4],
+        NvChartColorSlot.series5 => series[5],
+        NvChartColorSlot.bg => bg,
+        NvChartColorSlot.surface => surface,
+        NvChartColorSlot.grid => grid,
+        NvChartColorSlot.axis => axis,
+        NvChartColorSlot.text => text,
+        NvChartColorSlot.textMuted => textMuted,
+        NvChartColorSlot.focus => focus,
+        NvChartColorSlot.threshold => threshold,
       };
 
-  static NveChartPalette? decode(Uint8List bytes) {
+  static NvChartPalette? decode(Uint8List bytes) {
     if (bytes.lengthInBytes != byteCount) {
       return null;
     }
     final bd = ByteData.sublistView(bytes);
-    return NveChartPalette(
+    return NvChartPalette(
       bg: bd.getUint32(0, Endian.little),
       surface: bd.getUint32(4, Endian.little),
       grid: bd.getUint32(8, Endian.little),

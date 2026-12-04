@@ -5,7 +5,7 @@
 //! Single source of truth across Apple, Android, Web, Windows, and Linux backends — zero heap
 //! allocations on every policy evaluation hot path.
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use crate::spec::{
     CameraDeviceInfo, CameraErrorCode, CameraInterruptionReason, CameraSessionState,

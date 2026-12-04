@@ -3,10 +3,10 @@
 //! spacing) and [`Transform2D`] in [`crate::WebBackend`].
 
 use crate::css::{Keyword, WriteCss};
-use nve_abi::Dimension;
-use nve_tables::layout_ext::{LayoutExt, PositionMode};
-use nve_tables::tables::Display;
-use nve_tables::transform::Transform2D;
+use nativeview_abi::Dimension;
+use nativeview_tables::layout_ext::{LayoutExt, PositionMode};
+use nativeview_tables::tables::Display;
+use nativeview_tables::transform::Transform2D;
 
 use crate::css::{canonical_f32, write_compact_dim, write_compact_num};
 

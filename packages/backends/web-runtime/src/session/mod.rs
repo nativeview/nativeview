@@ -1,11 +1,11 @@
 //! Cross-target Web shell session ([`WebAppSession`]), hot-reload dispatch (`HotReloadAction`,
 //! feature `dev`), and canonical 0ms snapshot capture.
 
-use nve_abi::{xxh64, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nve_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
-use nve_dioxus::DioxusSurface;
-use nve_engine::{BackendError, FrameTiming, StoreBackend, Viewport};
-use nve_store::NodeStore;
+use nativeview_abi::{xxh64, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{BackendError, FrameTiming, StoreBackend, Viewport};
+use nativeview_store::NodeStore;
 
 use crate::session_app::{DioxusWebApp, WebSessionApp};
 use crate::session_host::OwnedHostBridge;
@@ -185,8 +185,8 @@ impl WebAppSession {
         Some((state_bytes, hash))
     }
 
-    /// Captures binary state + a **canonical Frame-0 SSR snapshot** whose `data-nve-id`s,
-    /// `data-nve-ssr-hash`, and `rule_hashes` match fresh restored Frame-0 WASM boot bit-for-bit.
+    /// Captures binary state + a **canonical Frame-0 SSR snapshot** whose `data-nv-id`s,
+    /// `data-nv-ssr-hash`, and `rule_hashes` match fresh restored Frame-0 WASM boot bit-for-bit.
     pub fn capture_canonical_snapshot(
         &mut self,
         scroll_offsets: Vec<(u32, u32)>,
@@ -314,7 +314,7 @@ impl WebAppSession {
         })
     }
 
-    fn dispatch_app_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+    fn dispatch_app_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {
         let changed = self.app.dispatch_events(events);
         self.backend
             .report_key_unconsumed(self.app.take_unconsumed_key());

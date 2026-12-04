@@ -1,7 +1,7 @@
-//! X9 inbound C ABI (`nve_linking_queue_*`) for the process-lifetime incoming deep-link queue.
+//! X9 inbound C ABI (`nv_linking_queue_*`) for the process-lifetime incoming deep-link queue.
 //!
 //! Single Rust implementation of the RFC 3986 URL validation and bounded per-surface FIFO queue
-//! (`MAX_PENDING_URLS = 16`, `MAX_URL_BYTES = 8192`), exported by `libnve_runtime` so C++,
+//! (`MAX_PENDING_URLS = 16`, `MAX_URL_BYTES = 8192`), exported by `libnv_runtime` so C++,
 //! Apple/Swift, Android/JNI, and Flutter/Dart hosts share one thread-safe queue with zero
 //! hand-copied state machines.
 
@@ -10,11 +10,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
 /// Maximum number of queued deep links; a full queue evicts its oldest entry.
-pub const NVE_LINKING_MAX_PENDING_URLS: usize = 16;
+pub const NV_LINKING_MAX_PENDING_URLS: usize = 16;
 /// Maximum accepted URL length in UTF-8 bytes (after trimming ASCII whitespace).
-pub const NVE_LINKING_MAX_URL_BYTES: usize = 8 * 1024;
+pub const NV_LINKING_MAX_URL_BYTES: usize = 8 * 1024;
 /// Target surface id addressing every surface.
-pub const NVE_LINKING_BROADCAST_SURFACE: u32 = 0;
+pub const NV_LINKING_BROADCAST_SURFACE: u32 = 0;
 
 #[inline]
 const fn is_trim_byte(b: u8) -> bool {
@@ -27,7 +27,7 @@ pub fn validate_url_range(raw: &[u8]) -> Option<(usize, usize)> {
     let start = raw.iter().position(|&b| !is_trim_byte(b)).unwrap_or(raw.len());
     let end = raw.iter().rposition(|&b| !is_trim_byte(b)).map_or(start, |i| i + 1);
     let url = &raw[start..end];
-    if url.is_empty() || url.len() > NVE_LINKING_MAX_URL_BYTES {
+    if url.is_empty() || url.len() > NV_LINKING_MAX_URL_BYTES {
         return None;
     }
     if std::str::from_utf8(url).is_err() {
@@ -55,14 +55,14 @@ struct Entry {
 }
 
 /// Thread-safe opaque handle to a bounded incoming deep-link FIFO queue.
-pub struct NveLinkingQueue {
+pub struct NvLinkingQueue {
     entries: Mutex<VecDeque<Entry>>,
 }
 
-impl NveLinkingQueue {
+impl NvLinkingQueue {
     pub fn new() -> Self {
         Self {
-            entries: Mutex::new(VecDeque::with_capacity(NVE_LINKING_MAX_PENDING_URLS)),
+            entries: Mutex::new(VecDeque::with_capacity(NV_LINKING_MAX_PENDING_URLS)),
         }
     }
 
@@ -75,7 +75,7 @@ impl NveLinkingQueue {
         if is_launch && q.iter().any(|e| e.target == target && e.url.as_slice() == trimmed) {
             return true;
         }
-        if q.len() >= NVE_LINKING_MAX_PENDING_URLS {
+        if q.len() >= NV_LINKING_MAX_PENDING_URLS {
             q.pop_front();
         }
         q.push_back(Entry {
@@ -89,12 +89,12 @@ impl NveLinkingQueue {
         let mut q = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let idx = q
             .iter()
-            .position(|e| e.target == NVE_LINKING_BROADCAST_SURFACE || e.target == surface_id)?;
+            .position(|e| e.target == NV_LINKING_BROADCAST_SURFACE || e.target == surface_id)?;
         q.remove(idx).map(|e| e.url)
     }
 
     pub fn discard_surface(&self, surface_id: u32) {
-        if surface_id == NVE_LINKING_BROADCAST_SURFACE {
+        if surface_id == NV_LINKING_BROADCAST_SURFACE {
             return;
         }
         let mut q = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
@@ -115,7 +115,7 @@ impl NveLinkingQueue {
     }
 }
 
-impl Default for NveLinkingQueue {
+impl Default for NvLinkingQueue {
     fn default() -> Self {
         Self::new()
     }
@@ -134,24 +134,24 @@ unsafe fn byte_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_linking_queue_create() -> *mut NveLinkingQueue {
-    catch_unwind(AssertUnwindSafe(|| Box::into_raw(Box::new(NveLinkingQueue::new()))))
+pub extern "C" fn nv_linking_queue_create() -> *mut NvLinkingQueue {
+    catch_unwind(AssertUnwindSafe(|| Box::into_raw(Box::new(NvLinkingQueue::new()))))
         .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
-/// `queue` must be null or a pointer returned by [`nve_linking_queue_create`] not yet destroyed.
+/// `queue` must be null or a pointer returned by [`nv_linking_queue_create`] not yet destroyed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_queue_destroy(queue: *mut NveLinkingQueue) {
-    // SAFETY: owned by caller since `nve_linking_queue_create`.
+pub unsafe extern "C" fn nv_linking_queue_destroy(queue: *mut NvLinkingQueue) {
+    // SAFETY: owned by caller since `nv_linking_queue_create`.
     unsafe { crate::destroy_boxed_handle(queue) };
 }
 
 /// # Safety
 /// `queue` must be valid; `url_ptr` must be valid for `url_len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_queue_enqueue(
-    queue: *mut NveLinkingQueue,
+pub unsafe extern "C" fn nv_linking_queue_enqueue(
+    queue: *mut NvLinkingQueue,
     target_surface_id: u32,
     url_ptr: *const u8,
     url_len: usize,
@@ -165,7 +165,7 @@ pub unsafe extern "C" fn nve_linking_queue_enqueue(
         let Some(raw) = (unsafe { byte_slice(url_ptr, url_len) }) else {
             return 0;
         };
-        // SAFETY: `queue` is valid and `NveLinkingQueue` is `Sync`.
+        // SAFETY: `queue` is valid and `NvLinkingQueue` is `Sync`.
         u8::from(unsafe { &*queue }.enqueue(target_surface_id, raw, is_launch != 0))
     }))
     .unwrap_or(0)
@@ -181,8 +181,8 @@ pub unsafe extern "C" fn nve_linking_queue_enqueue(
 /// # Safety
 /// `queue`, `out_buf` (for `out_cap` bytes), and `out_len` must be valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_queue_take(
-    queue: *mut NveLinkingQueue,
+pub unsafe extern "C" fn nv_linking_queue_take(
+    queue: *mut NvLinkingQueue,
     surface_id: u32,
     out_buf: *mut u8,
     out_cap: usize,
@@ -196,11 +196,11 @@ pub unsafe extern "C" fn nve_linking_queue_take(
         if queue.is_null() || out_buf.is_null() || out_len.is_null() {
             return 0;
         }
-        // SAFETY: `queue` is valid and `NveLinkingQueue` is `Sync`.
+        // SAFETY: `queue` is valid and `NvLinkingQueue` is `Sync`.
         let mut q = unsafe { &*queue }.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(idx) = q
             .iter()
-            .position(|e| e.target == NVE_LINKING_BROADCAST_SURFACE || e.target == surface_id)
+            .position(|e| e.target == NV_LINKING_BROADCAST_SURFACE || e.target == surface_id)
         else {
             return 0;
         };
@@ -226,13 +226,13 @@ pub unsafe extern "C" fn nve_linking_queue_take(
 /// # Safety
 /// `queue` must be valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_queue_discard_surface(
-    queue: *mut NveLinkingQueue,
+pub unsafe extern "C" fn nv_linking_queue_discard_surface(
+    queue: *mut NvLinkingQueue,
     surface_id: u32,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !queue.is_null() {
-            // SAFETY: `queue` is valid and `NveLinkingQueue` is `Sync`.
+            // SAFETY: `queue` is valid and `NvLinkingQueue` is `Sync`.
             unsafe { &*queue }.discard_surface(surface_id);
         }
     }));
@@ -243,14 +243,14 @@ pub unsafe extern "C" fn nve_linking_queue_discard_surface(
 /// Returns the number of queued entries (`0` if `queue` is null).
 ///
 /// # Safety
-/// `queue` must be null or a valid pointer returned by [`nve_linking_queue_create`].
+/// `queue` must be null or a valid pointer returned by [`nv_linking_queue_create`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_queue_len(queue: *const NveLinkingQueue) -> usize {
+pub unsafe extern "C" fn nv_linking_queue_len(queue: *const NvLinkingQueue) -> usize {
     catch_unwind(AssertUnwindSafe(|| {
         if queue.is_null() {
             return 0;
         }
-        // SAFETY: `queue` is valid and `NveLinkingQueue` is `Sync`.
+        // SAFETY: `queue` is valid and `NvLinkingQueue` is `Sync`.
         unsafe { &*queue }.len()
     }))
     .unwrap_or(0)
@@ -259,12 +259,12 @@ pub unsafe extern "C" fn nve_linking_queue_len(queue: *const NveLinkingQueue) ->
 /// Clears all queued entries (no-op if `queue` is null).
 ///
 /// # Safety
-/// `queue` must be null or a valid pointer returned by [`nve_linking_queue_create`].
+/// `queue` must be null or a valid pointer returned by [`nv_linking_queue_create`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_queue_clear(queue: *mut NveLinkingQueue) {
+pub unsafe extern "C" fn nv_linking_queue_clear(queue: *mut NvLinkingQueue) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !queue.is_null() {
-            // SAFETY: `queue` is valid and `NveLinkingQueue` is `Sync`.
+            // SAFETY: `queue` is valid and `NvLinkingQueue` is `Sync`.
             unsafe { &*queue }.clear();
         }
     }));
@@ -276,7 +276,7 @@ pub unsafe extern "C" fn nve_linking_queue_clear(queue: *mut NveLinkingQueue) {
 /// # Safety
 /// `url_ptr` must be valid for `url_len` bytes; non-null `out_start`/`out_len` must be writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_linking_validate_url(
+pub unsafe extern "C" fn nv_linking_validate_url(
     url_ptr: *const u8,
     url_len: usize,
     out_start: *mut usize,
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn c_abi_concurrent_producers_and_surface_routing() {
-        let q = Arc::new(NveLinkingQueue::new());
+        let q = Arc::new(NvLinkingQueue::new());
         let mut handles = Vec::new();
         for t in 0..4u32 {
             let q = Arc::clone(&q);
@@ -326,14 +326,14 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        // Bounded to NVE_LINKING_MAX_PENDING_URLS (16) entries total.
+        // Bounded to NV_LINKING_MAX_PENDING_URLS (16) entries total.
         let mut popped = 0usize;
         for s in 1..=4u32 {
             while q.take(s).is_some() {
                 popped += 1;
             }
         }
-        assert_eq!(popped, NVE_LINKING_MAX_PENDING_URLS);
+        assert_eq!(popped, NV_LINKING_MAX_PENDING_URLS);
 
         // Launch dedup + invalid rejection.
         assert!(!q.enqueue(0, b"   ", false));
@@ -346,52 +346,52 @@ mod tests {
 
     #[test]
     fn c_abi_extern_entrypoints_capacity_nulls_and_validate() {
-        let q = nve_linking_queue_create();
+        let q = nv_linking_queue_create();
         assert!(!q.is_null());
-        // SAFETY: `q` is valid until `nve_linking_queue_destroy`.
+        // SAFETY: `q` is valid until `nv_linking_queue_destroy`.
         unsafe {
-            assert_eq!(nve_linking_queue_len(std::ptr::null()), 0);
-            assert_eq!(nve_linking_queue_enqueue(std::ptr::null_mut(), 0, b"a:b".as_ptr(), 3, 0), 0);
-            assert_eq!(nve_linking_queue_enqueue(q, 0, b"a:b".as_ptr(), usize::MAX, 0), 0);
+            assert_eq!(nv_linking_queue_len(std::ptr::null()), 0);
+            assert_eq!(nv_linking_queue_enqueue(std::ptr::null_mut(), 0, b"a:b".as_ptr(), 3, 0), 0);
+            assert_eq!(nv_linking_queue_enqueue(q, 0, b"a:b".as_ptr(), usize::MAX, 0), 0);
 
             let url = b"  myapp://deep/path  ";
             let mut start = 99usize;
             let mut len = 99usize;
-            assert_eq!(nve_linking_validate_url(url.as_ptr(), url.len(), &mut start, &mut len), 1);
+            assert_eq!(nv_linking_validate_url(url.as_ptr(), url.len(), &mut start, &mut len), 1);
             assert_eq!(&url[start..start + len], b"myapp://deep/path");
-            assert_eq!(nve_linking_validate_url(b"bad".as_ptr(), 3, &mut start, &mut len), 0);
+            assert_eq!(nv_linking_validate_url(b"bad".as_ptr(), 3, &mut start, &mut len), 0);
 
-            assert_eq!(nve_linking_queue_enqueue(q, 5, url.as_ptr(), url.len(), 0), 1);
-            assert_eq!(nve_linking_queue_len(q), 1);
+            assert_eq!(nv_linking_queue_enqueue(q, 5, url.as_ptr(), url.len(), 0), 1);
+            assert_eq!(nv_linking_queue_len(q), 1);
 
             // Buffer too small: returns 0, writes required len, leaves entry queued.
             let mut small = [0u8; 4];
             let mut out_len = 0usize;
-            assert_eq!(nve_linking_queue_take(q, 5, small.as_mut_ptr(), small.len(), &mut out_len), 0);
+            assert_eq!(nv_linking_queue_take(q, 5, small.as_mut_ptr(), small.len(), &mut out_len), 0);
             assert_eq!(out_len, b"myapp://deep/path".len());
-            assert_eq!(nve_linking_queue_len(q), 1);
+            assert_eq!(nv_linking_queue_len(q), 1);
 
             // Sufficient buffer: pops cleanly.
             let mut full = [0u8; 64];
-            assert_eq!(nve_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 1);
+            assert_eq!(nv_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 1);
             assert_eq!(&full[..out_len], b"myapp://deep/path");
-            assert_eq!(nve_linking_queue_len(q), 0);
+            assert_eq!(nv_linking_queue_len(q), 0);
 
             // Empty take zeroes out_len.
             out_len = 77;
-            assert_eq!(nve_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 0);
+            assert_eq!(nv_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 0);
             assert_eq!(out_len, 0);
 
             // discard_surface & clear.
-            assert_eq!(nve_linking_queue_enqueue(q, 2, b"app://s2".as_ptr(), 8, 0), 1);
-            assert_eq!(nve_linking_queue_enqueue(q, 0, b"app://all".as_ptr(), 9, 0), 1);
-            nve_linking_queue_discard_surface(q, 2);
-            assert_eq!(nve_linking_queue_len(q), 1);
-            nve_linking_queue_clear(q);
-            assert_eq!(nve_linking_queue_len(q), 0);
+            assert_eq!(nv_linking_queue_enqueue(q, 2, b"app://s2".as_ptr(), 8, 0), 1);
+            assert_eq!(nv_linking_queue_enqueue(q, 0, b"app://all".as_ptr(), 9, 0), 1);
+            nv_linking_queue_discard_surface(q, 2);
+            assert_eq!(nv_linking_queue_len(q), 1);
+            nv_linking_queue_clear(q);
+            assert_eq!(nv_linking_queue_len(q), 0);
 
-            nve_linking_queue_destroy(q);
-            nve_linking_queue_destroy(std::ptr::null_mut());
+            nv_linking_queue_destroy(q);
+            nv_linking_queue_destroy(std::ptr::null_mut());
         }
     }
 }

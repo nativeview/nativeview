@@ -1,9 +1,9 @@
 //! Wheel, trackpad, `Shift+Wheel`, nested chaining, and `overscroll-behavior` input routing for
 //! [`DesktopSession`] and [`DesktopWindowHost`].
 
-use nve_abi::{EventBatchBuf, NodeId, ScrollEvent, TimestampUs};
-use nve_layout::{normalize_shift_wheel, ScrollInputKind, ScrollTouchPhase};
-use nve_tables::tables::Scroll;
+use nativeview_abi::{EventBatchBuf, NodeId, ScrollEvent, TimestampUs};
+use nativeview_layout::{normalize_shift_wheel, ScrollInputKind, ScrollTouchPhase};
+use nativeview_tables::tables::Scroll;
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::ModifiersState;
 use winit::window::WindowId;
@@ -389,7 +389,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             }
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] pointer move error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] pointer move error: {err}"),
                     }
                 }
                 sw.pending_input.swap_wheels(&mut wheel_scratch);
@@ -409,7 +409,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 sw.request_redraw();
                             }
                         }
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] scroll dispatch error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] scroll dispatch error: {err}"),
                     }
                     wheel_scratch.clear();
                 }

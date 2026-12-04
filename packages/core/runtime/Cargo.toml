@@ -1,37 +1,37 @@
 [package]
-name = "nve-runtime"
+name = "nativeview-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Framework-agnostic host runtime for NVE: zero-copy NveSceneView publication, LaidOutScene orchestration, WakeBridge, FrameTickHook, and single-entry C ABI"
+description = "Framework-agnostic host runtime for NV: zero-copy NvSceneView publication, LaidOutScene orchestration, WakeBridge, FrameTickHook, and single-entry C ABI"
 
 [lib]
-name = "nve_runtime"
+name = "nv_runtime"
 # `cdylib` for dynamically loaded hosts (Flutter `dart:ffi`, JNI); CMake builds the staticlib via
 # `cargo rustc --crate-type staticlib`.
 crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["wire"]
-wire = ["dep:nve-wire", "dep:bytes", "dep:tokio"]
+wire = ["dep:nativeview-wire", "dep:bytes", "dep:tokio"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { workspace = true }
-nve-host-services = { workspace = true }
-nve-interop = { workspace = true }
-nve-layout = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bytes = { workspace = true, optional = true }
-nve-wire = { workspace = true, features = ["client"], optional = true }
+nativeview-wire = { workspace = true, features = ["client"], optional = true }
 tokio = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-nve-wire = { workspace = true, features = ["client", "server"] }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
 
 [[bench]]
 name = "runtime_tick_bench"
@@ -46,7 +46,7 @@ name = "input_dispatch_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

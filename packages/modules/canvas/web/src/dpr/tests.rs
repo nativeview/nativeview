@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use super::{DprWatcherCore, WatcherTransition};
 

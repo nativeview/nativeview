@@ -1,4 +1,4 @@
-//! Minimal stdlib static HTTP/1.1 file server shared by `cargo nve docs dev` and `nve dev`
+//! Minimal stdlib static HTTP/1.1 file server shared by `cargo nv docs dev` and `nv dev`
 //! (directory-index resolution, optional `404.html`, `..`-safe paths, `no-store` caching and an
 //! optional redirect hook evaluated per request).
 
@@ -10,7 +10,7 @@ use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::Duration;
 
-use nve_tables::client_hints::{
+use nativeview_tables::client_hints::{
     SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
 

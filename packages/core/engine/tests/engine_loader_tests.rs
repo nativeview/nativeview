@@ -1,18 +1,18 @@
 //! `HotAppInstance` (`AppLoader`) integration tests:
 //! - Error paths (missing file, invalid dylib, missing symbol, null surface interface)
 //! - Optional interface fallback, full dylib lifecycle, and state-preserving hot-swap
-//! - `NVE_IFACE_HOST` rebinding across hot-swap
+//! - `NV_IFACE_HOST` rebinding across hot-swap
 //! - Zero-copy pointer-identity borrowing across `render`, `drain_emitted_events`, and `snapshot_state`
 
 mod loader_common;
 
 use loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
-use nve_abi::{
-    EventBatchBuf, FrameId, NodeId, NveGestureDisposition, NveIntrinsicSize, NveMapEntry,
-    NveSizeConstraints, NveValue, SurfaceId, TimestampUs, ValidatedEvents,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, NodeId, NvGestureDisposition, NvIntrinsicSize, NvMapEntry,
+    NvSizeConstraints, NvValue, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_engine::loader::{HotAppInstance, LoaderError};
-use nve_engine::HotPatchMsg;
+use nativeview_engine::loader::{HotAppInstance, LoaderError};
+use nativeview_engine::HotPatchMsg;
 
 #[test]
 fn loader_reports_io_error_for_missing_dylib_and_load_error_for_invalid_binary() {
@@ -56,7 +56,7 @@ fn loader_rejects_dylib_with_missing_symbol_or_null_surface_interface() {
         r#"
         use std::ffi::c_void;
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(_id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(_id: u32) -> *const c_void {
             std::ptr::null()
         }
         "#,
@@ -81,16 +81,16 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
         unsafe extern "C" fn destroy(h: *mut c_void) {
             if !h.is_null() { unsafe { drop(Box::from_raw(h as *mut MinimalApp)); } }
         }
-        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NveBufferSlice {
+        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut MinimalApp) };
             app.buf = frame_id.to_le_bytes().to_vec();
-            NveBufferSlice { ptr: app.buf.as_ptr(), len: app.buf.len() }
+            NvBufferSlice { ptr: app.buf.as_ptr(), len: app.buf.len() }
         }
-        unsafe extern "C" fn dispatch_events(_h: *mut c_void, ev: NveEventBatch) -> u32 {
+        unsafe extern "C" fn dispatch_events(_h: *mut c_void, ev: NvEventBatch) -> u32 {
             u32::from(ev.event_count > 0)
         }
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi {
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi {
             create,
             destroy,
             render,
@@ -98,9 +98,9 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
         };
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             if id == 1 {
-                &SURFACE_API as *const NveSurfaceApi as *const c_void
+                &SURFACE_API as *const NvSurfaceApi as *const c_void
             } else {
                 std::ptr::null()
             }
@@ -117,11 +117,11 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
     assert!(inst.dispatch_events(tap.as_validated()));
     assert!(!inst.dispatch_events(ValidatedEvents::EMPTY));
 
-    assert_eq!(inst.measure(NveSizeConstraints::loose(300.0, 400.0)), None);
-    assert_eq!(inst.hit_test(10.0, 20.0, 1), NveGestureDisposition::PassThrough);
+    assert_eq!(inst.measure(NvSizeConstraints::loose(300.0, 400.0)), None);
+    assert_eq!(inst.hit_test(10.0, 20.0, 1), NvGestureDisposition::PassThrough);
     assert!(!inst.set_props(&[]));
     assert!(inst.drain_emitted_events().is_empty());
-    assert!(!inst.apply_hot_patch(b"NVE_HOT_PATCH\0\0\0"));
+    assert!(!inst.apply_hot_patch(b"NV_HOT_PATCH\0\0\0\0"));
     assert!(inst.snapshot_state().is_empty());
 }
 
@@ -135,7 +135,7 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             counter: u32,
             render_buf: Vec<u8>,
             state_buf: Vec<u8>,
-            emitted_buf: Vec<NveEvent>,
+            emitted_buf: Vec<NvEvent>,
         }
 
         unsafe extern "C" fn create(_surface_id: u32) -> *mut c_void {
@@ -149,16 +149,16 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
         unsafe extern "C" fn destroy(h: *mut c_void) {
             if !h.is_null() { unsafe { drop(Box::from_raw(h as *mut FullApp)); } }
         }
-        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NveBufferSlice {
+        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut FullApp) };
             app.render_buf = format!("frame={frame_id};counter={}", app.counter).into_bytes();
-            NveBufferSlice { ptr: app.render_buf.as_ptr(), len: app.render_buf.len() }
+            NvBufferSlice { ptr: app.render_buf.as_ptr(), len: app.render_buf.len() }
         }
-        unsafe extern "C" fn dispatch_events(h: *mut c_void, ev: NveEventBatch) -> u32 {
+        unsafe extern "C" fn dispatch_events(h: *mut c_void, ev: NvEventBatch) -> u32 {
             let app = unsafe { &mut *(h as *mut FullApp) };
             if ev.event_count > 0 {
                 app.counter += 1;
-                app.emitted_buf = vec![NveEvent {
+                app.emitted_buf = vec![NvEvent {
                     timestamp_us: 99,
                     table: 0,
                     surface: 1,
@@ -174,13 +174,13 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
                 0
             }
         }
-        unsafe extern "C" fn measure(_h: *mut c_void, c: NveSizeConstraints) -> NveIntrinsicSize {
-            NveIntrinsicSize { width: c.max_w.min(250.0), height: c.max_h.min(120.0) }
+        unsafe extern "C" fn measure(_h: *mut c_void, c: NvSizeConstraints) -> NvIntrinsicSize {
+            NvIntrinsicSize { width: c.max_w.min(250.0), height: c.max_h.min(120.0) }
         }
         unsafe extern "C" fn hit_test(_h: *mut c_void, x: f32, _y: f32, _phase: u8) -> u8 {
             if x >= 0.0 { 1 } else { 3 }
         }
-        unsafe extern "C" fn set_props(h: *mut c_void, entries: *const NveMapEntry, count: u32) -> u32 {
+        unsafe extern "C" fn set_props(h: *mut c_void, entries: *const NvMapEntry, count: u32) -> u32 {
             let app = unsafe { &mut *(h as *mut FullApp) };
             if !entries.is_null() && count > 0 {
                 let first = unsafe { &*entries };
@@ -191,16 +191,16 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             }
             0
         }
-        unsafe extern "C" fn drain_emitted_events(h: *mut c_void) -> NveEventBatch {
+        unsafe extern "C" fn drain_emitted_events(h: *mut c_void) -> NvEventBatch {
             let app = unsafe { &mut *(h as *mut FullApp) };
-            NveEventBatch {
+            NvEventBatch {
                 events: app.emitted_buf.as_ptr(),
                 bytes: std::ptr::null(),
                 event_count: app.emitted_buf.len() as u32,
                 bytes_len: 0,
             }
         }
-        unsafe extern "C" fn apply_hot_patch(h: *mut c_void, patch: NveBufferSlice) -> u32 {
+        unsafe extern "C" fn apply_hot_patch(h: *mut c_void, patch: NvBufferSlice) -> u32 {
             let app = unsafe { &mut *(h as *mut FullApp) };
             if patch.len > 0 {
                 app.counter += 10;
@@ -209,12 +209,12 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
                 0
             }
         }
-        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NveBufferSlice {
+        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut FullApp) };
             app.state_buf = app.counter.to_le_bytes().to_vec();
-            NveBufferSlice { ptr: app.state_buf.as_ptr(), len: app.state_buf.len() }
+            NvBufferSlice { ptr: app.state_buf.as_ptr(), len: app.state_buf.len() }
         }
-        unsafe extern "C" fn restore_state(h: *mut c_void, state: NveBufferSlice) {
+        unsafe extern "C" fn restore_state(h: *mut c_void, state: NvBufferSlice) {
             let app = unsafe { &mut *(h as *mut FullApp) };
             if state.len == 4 {
                 let s = unsafe { std::slice::from_raw_parts(state.ptr, 4) };
@@ -222,18 +222,18 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             }
         }
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-        static LAYOUT_API: NveLayoutApi = NveLayoutApi { measure, hit_test };
-        static COMPONENT_API: NveComponentApi = NveComponentApi { set_props, drain_emitted_events };
-        static DEV_API: NveDevApi = NveDevApi { apply_hot_patch, snapshot_state, restore_state };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static LAYOUT_API: NvLayoutApi = NvLayoutApi { measure, hit_test };
+        static COMPONENT_API: NvComponentApi = NvComponentApi { set_props, drain_emitted_events };
+        static DEV_API: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NveSurfaceApi as *const c_void,
-                2 => &LAYOUT_API as *const NveLayoutApi as *const c_void,
-                3 => &COMPONENT_API as *const NveComponentApi as *const c_void,
-                4 => &DEV_API as *const NveDevApi as *const c_void,
+                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                2 => &LAYOUT_API as *const NvLayoutApi as *const c_void,
+                3 => &COMPONENT_API as *const NvComponentApi as *const c_void,
+                4 => &DEV_API as *const NvDevApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
@@ -249,13 +249,13 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
     assert_eq!(inst.render(FrameId(1)), b"frame=1;counter=0");
 
     assert_eq!(
-        inst.measure(NveSizeConstraints::loose(500.0, 500.0)),
-        Some(NveIntrinsicSize { width: 250.0, height: 120.0 })
+        inst.measure(NvSizeConstraints::loose(500.0, 500.0)),
+        Some(NvIntrinsicSize { width: 250.0, height: 120.0 })
     );
-    assert_eq!(inst.hit_test(10.0, 5.0, 1), NveGestureDisposition::Claim);
-    assert_eq!(inst.hit_test(-1.0, 5.0, 1), NveGestureDisposition::DeferToParent);
+    assert_eq!(inst.hit_test(10.0, 5.0, 1), NvGestureDisposition::Claim);
+    assert_eq!(inst.hit_test(-1.0, 5.0, 1), NvGestureDisposition::DeferToParent);
 
-    let props = [NveMapEntry::new("counter", NveValue::i64(5))];
+    let props = [NvMapEntry::new("counter", NvValue::i64(5))];
     assert!(inst.set_props(&props));
     let mut tap = EventBatchBuf::new();
     tap.push_press(SurfaceId::ROOT, NodeId::new(2, 0), TimestampUs(10), 1.0, 2.0);
@@ -293,14 +293,14 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
     let no_sym_path = compile_test_cdylib(
         dir.path(),
         "reload_no_sym",
-        "#[unsafe(no_mangle)] pub extern \"C\" fn not_nve_get_interface() -> u32 { 1 }",
+        "#[unsafe(no_mangle)] pub extern \"C\" fn not_nv_get_interface() -> u32 { 1 }",
     );
     assert!(matches!(inst.reload(&no_sym_path), Err(LoaderError::MissingEntry(_))));
 
     let no_surface_path = compile_test_cdylib(
         dir.path(),
         "reload_no_surface",
-        "use std::ffi::c_void; #[unsafe(no_mangle)] pub unsafe extern \"C\" fn nve_get_interface(_: u32) -> *const c_void { std::ptr::null() }",
+        "use std::ffi::c_void; #[unsafe(no_mangle)] pub unsafe extern \"C\" fn nv_get_interface(_: u32) -> *const c_void { std::ptr::null() }",
     );
     assert!(matches!(inst.reload(&no_surface_path), Err(LoaderError::MissingSurfaceInterface)));
 
@@ -309,13 +309,13 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
         r#"
         unsafe extern "C" fn create(_: u32) -> *mut c_void { std::ptr::null_mut() }
         unsafe extern "C" fn destroy(_: *mut c_void) {}
-        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NveBufferSlice {
-            NveBufferSlice { ptr: std::ptr::null(), len: 0 }
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {
+            NvBufferSlice { ptr: std::ptr::null(), len: 0 }
         }
-        unsafe extern "C" fn dispatch(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
-        static SURFACE: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events: dispatch };
+        unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
+        static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events: dispatch };
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             if id == 1 { &SURFACE as *const _ as *const c_void } else { std::ptr::null() }
         }
         "#

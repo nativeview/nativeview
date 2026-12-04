@@ -1,12 +1,12 @@
-//! `NveSceneView::scroll_offsets`: per-container visual shifts (minus
+//! `NvSceneView::scroll_offsets`: per-container visual shifts (minus
 //! `Scroll::virtual_top_spacer`), sorted by node, republished on the tick after `scroll_by`.
 
-use nve_abi::NveScrollOffset;
-use nve_tables::tables::{Layout, Scroll};
-use nve_engine::Viewport;
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_abi::NvScrollOffset;
+use nativeview_tables::tables::{Layout, Scroll};
+use nativeview_engine::Viewport;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
 /// Two 200x100 scroll containers (`plain = 2`, `spaced = 3` with a 30pt virtual top spacer),
 /// each with six 50pt rows (max scroll 200).
@@ -41,7 +41,7 @@ fn scroll_frame() -> (Vec<u8>, NodeId, NodeId) {
     (out, plain, spaced)
 }
 
-fn published(rt: &SurfaceRuntime) -> (u64, Vec<NveScrollOffset>) {
+fn published(rt: &SurfaceRuntime) -> (u64, Vec<NvScrollOffset>) {
     let guard = rt.acquire_scene().expect("acquire");
     let v = guard.view();
     let offsets = if v.scroll_count == 0 {
@@ -55,7 +55,7 @@ fn published(rt: &SurfaceRuntime) -> (u64, Vec<NveScrollOffset>) {
     (v.frame_id, offsets)
 }
 
-fn shift(offsets: &[NveScrollOffset], node: u32) -> (f32, f32) {
+fn shift(offsets: &[NvScrollOffset], node: u32) -> (f32, f32) {
     offsets
         .iter()
         .find(|s| s.node_id == node)
@@ -72,7 +72,7 @@ fn scroll_offsets_publish_visual_shift_on_next_tick() {
         })
         .build();
     let (frame, plain, spaced) = scroll_frame();
-    rt.submit_nve2(&frame).expect("submit");
+    rt.submit_nv02(&frame).expect("submit");
     let (frame0, initial) = published(&rt);
     assert!(initial.iter().all(|s| (s.x, s.y) == (0.0, 0.0)), "{initial:?}");
 

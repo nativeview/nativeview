@@ -12,28 +12,28 @@ fn swift_pack_catches_missing_registration_missing_disk_path_and_apple_hybrid_dr
 let osModules: [String] = ["clipboard", "video"]
 let visualModules: [String] = ["svg", "charts"]
 let sharedTargetDeps: [Target.Dependency] = [
-    .product(name: "NveSwiftUI", package: "swiftui"),
-    .product(name: "NveClipboardApple", package: "clipboard"),
+    .product(name: "NativeViewSwiftUI", package: "swiftui"),
+    .product(name: "NativeViewClipboardApple", package: "clipboard"),
     .product(name: "VideoHybridAbi", package: "video"),
-    .product(name: "NveVideoApple", package: "video"),
-    .product(name: "NveSvgSwiftUI", package: "svg"),
-    .product(name: "NveChartsSwiftUI", package: "charts"),
+    .product(name: "NativeViewVideoApple", package: "video"),
+    .product(name: "NativeViewSvgSwiftUI", package: "svg"),
+    .product(name: "NativeViewChartsSwiftUI", package: "charts"),
 ]
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
-    .product(name: "NveSvgApple", package: "svg"),
-    .product(name: "NveChartsApple", package: "charts"),
+    .product(name: "NativeViewSvgApple", package: "svg"),
+    .product(name: "NativeViewChartsApple", package: "charts"),
 ]
 let deps = [
     .package(path: "../../backends/swiftui"),
 ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") }
 "#;
     let reg_ok = r#"
-import NveSwiftUI
-import NveSvgSwiftUI
-import NveChartsSwiftUI
-public enum NveStandardComponents {
-    public static func register(on registry: NveSwiftUIComponentRegistry) {
-        registry.register([NveSvgPaintComponent(), NveChartPaintComponent()])
+import NativeViewSwiftUI
+import NativeViewSvgSwiftUI
+import NativeViewChartsSwiftUI
+public enum NvStandardComponents {
+    public static func register(on registry: NvSwiftUIComponentRegistry) {
+        registry.register([NvSvgPaintComponent(), NvChartPaintComponent()])
     }
 }
 "#;
@@ -50,12 +50,12 @@ public enum NveStandardComponents {
     validate_swift_pack(pkg, reg_ok, &tracked, &mut v);
     assert!(v.is_empty(), "expected clean swift pack, got: {v:#?}");
 
-    // Drop NveChartPaintComponent registration -> flagged.
+    // Drop NvChartPaintComponent registration -> flagged.
     let reg_missing =
-        "import NveSwiftUI\nimport NveSvgSwiftUI\nregistry.register([NveSvgPaintComponent()])\n";
+        "import NativeViewSwiftUI\nimport NativeViewSvgSwiftUI\nregistry.register([NvSvgPaintComponent()])\n";
     let mut v2 = Vec::new();
     validate_swift_pack(pkg, reg_missing, &tracked, &mut v2);
-    assert!(v2.iter().any(|x| x.reason.contains("NveChartsSwiftUI")));
+    assert!(v2.iter().any(|x| x.reason.contains("NativeViewChartsSwiftUI")));
 
     // Missing Package.swift on disk -> flagged.
     let partial: BTreeSet<&str> = ["packages/modules/svg/Package.swift"].into_iter().collect();
@@ -63,10 +63,10 @@ public enum NveStandardComponents {
     validate_swift_pack(pkg, reg_ok, &partial, &mut v3);
     assert!(v3.iter().any(|x| x.reason.contains("clipboard")));
 
-    // Undeclared package referenced by Nve*Apple / *HybridAbi product -> flagged.
+    // Undeclared package referenced by NativeView*Apple / *HybridAbi product -> flagged.
     let pkg_undeclared_hybrid = pkg.replace(
-        r#"    .product(name: "NveVideoApple", package: "video"),"#,
-        "    .product(name: \"NveVideoApple\", package: \"video\"),\n    .product(name: \"CameraHybridAbi\", package: \"camera\"),",
+        r#"    .product(name: "NativeViewVideoApple", package: "video"),"#,
+        "    .product(name: \"NativeViewVideoApple\", package: \"video\"),\n    .product(name: \"CameraHybridAbi\", package: \"camera\"),",
     );
     let mut v4 = Vec::new();
     validate_swift_pack(&pkg_undeclared_hybrid, reg_ok, &tracked, &mut v4);
@@ -75,8 +75,8 @@ public enum NveStandardComponents {
         "expected undeclared HybridAbi package violation: {v4:#?}"
     );
 
-    // Missing Nve*Apple product in testOnlyVisualAppleDeps for visualModules entry -> flagged.
-    let pkg_missing_apple = pkg.replace("    .product(name: \"NveChartsApple\", package: \"charts\"),\n", "");
+    // Missing NativeView*Apple product in testOnlyVisualAppleDeps for visualModules entry -> flagged.
+    let pkg_missing_apple = pkg.replace("    .product(name: \"NativeViewChartsApple\", package: \"charts\"),\n", "");
     let mut v5 = Vec::new();
     validate_swift_pack(&pkg_missing_apple, reg_ok, &tracked, &mut v5);
     assert!(
@@ -98,22 +98,22 @@ public enum NveStandardComponents {
 #[test]
 fn android_pack_catches_unregistered_component_settings_drift_and_mismatched_reg_android() {
     let settings = r#"
-includeBuild("../../modules/svg/android") { name = "nve-svg-android" }
-includeBuild("../../modules/svg/compose") { name = "nve-svg-compose" }
-includeBuild("../../modules/clipboard/android") { name = "nve-clipboard-android" }
+includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }
+includeBuild("../../modules/svg/compose") { name = "nativeview-svg-compose" }
+includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }
 "#;
     let build = r#"
 dependencies {
-    api("dev.nve:nve-host-java")
-    api("dev.nve:nve-svg-android")
-    api("dev.nve:nve-svg-compose")
-    api("dev.nve:nve-clipboard-android")
+    api("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-svg-android")
+    api("io.github.nativeview:nativeview-svg-compose")
+    api("io.github.nativeview:nativeview-clipboard-android")
 }
 "#;
     let reg_ok = r#"
-object NveStandardAndroidComponents {
-    fun composeRegistry() = r.register(NveSvgComposeComponent())
-    fun androidRegistry() = r.register(NveSvgAndroidComponent())
+object NvStandardAndroidComponents {
+    fun composeRegistry() = r.register(NvSvgComposeComponent())
+    fun androidRegistry() = r.register(NvSvgAndroidComponent())
 }
 "#;
     let tracked: BTreeSet<&str> = [
@@ -128,33 +128,33 @@ object NveStandardAndroidComponents {
     validate_android_pack(build, settings, reg_ok, &tracked, &mut v);
     assert!(v.is_empty(), "expected clean android pack, got: {v:#?}");
 
-    let reg_missing = "object NveStandardAndroidComponents { fun composeRegistry() = r.register(NveSvgComposeComponent()) }";
+    let reg_missing = "object NvStandardAndroidComponents { fun composeRegistry() = r.register(NvSvgComposeComponent()) }";
     let mut v2 = Vec::new();
     validate_android_pack(build, settings, reg_missing, &tracked, &mut v2);
     assert!(v2.iter().any(|x| x.reason.contains("androidRegistry")));
 
     let build_extra = r#"
 dependencies {
-    api("dev.nve:nve-svg-android")
-    api("dev.nve:nve-svg-compose")
-    api("dev.nve:nve-canvas-compose")
+    api("io.github.nativeview:nativeview-svg-android")
+    api("io.github.nativeview:nativeview-svg-compose")
+    api("io.github.nativeview:nativeview-canvas-compose")
 }
 "#;
     let mut v3 = Vec::new();
     validate_android_pack(build_extra, settings, reg_ok, &tracked, &mut v3);
-    assert!(v3.iter().any(|x| x.reason.contains("nve-canvas-compose")));
+    assert!(v3.iter().any(|x| x.reason.contains("nativeview-canvas-compose")));
 
-    // Mismatched reg_android: registering an Android component whose nve-*-android dep is absent.
+    // Mismatched reg_android: registering an Android component whose nativeview-*-android dep is absent.
     let reg_extra_android = r#"
-object NveStandardAndroidComponents {
-    fun composeRegistry() = r.register(NveSvgComposeComponent())
-    fun androidRegistry() = r.register(NveSvgAndroidComponent()).register(NveGhostAndroidComponent())
+object NvStandardAndroidComponents {
+    fun composeRegistry() = r.register(NvSvgComposeComponent())
+    fun androidRegistry() = r.register(NvSvgAndroidComponent()).register(NvGhostAndroidComponent())
 }
 "#;
     let mut v4 = Vec::new();
     validate_android_pack(build, settings, reg_extra_android, &tracked, &mut v4);
     assert!(
-        v4.iter().any(|x| x.reason.contains("ghost") && x.reason.contains("nve-*-android")),
+        v4.iter().any(|x| x.reason.contains("ghost") && x.reason.contains("nativeview-*-android")),
         "expected mismatched reg_android violation: {v4:#?}"
     );
 
@@ -175,36 +175,36 @@ fn flutter_pack_catches_unregistered_painter_deleted_overlay_and_missing_export(
 dependencies:
   flutter:
     sdk: flutter
-  nve_flutter:
+  nativeview_flutter:
     path: ../../backends/flutter
-  nve_svg_flutter:
+  nativeview_svg_flutter:
     path: ../../modules/svg/flutter
-  nve_blur_flutter:
+  nativeview_blur_flutter:
     path: ../../modules/blur/flutter
-  nve_text_input_flutter:
+  nativeview_text_input_flutter:
     path: ../../modules/text-input/flutter
-  nve_clipboard_dart:
+  nativeview_clipboard_dart:
     path: ../../modules/clipboard/dart
 dev_dependencies:
   flutter_test:
     sdk: flutter
 "#;
     let lib_ok = r#"
-export 'package:nve_flutter/nve_flutter.dart';
-export 'package:nve_svg_flutter/nve_svg_flutter.dart';
-export 'package:nve_blur_flutter/nve_blur_flutter.dart';
-export 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
-export 'package:nve_clipboard_dart/nve_clipboard_dart.dart';
+export 'package:nativeview_flutter/nativeview_flutter.dart';
+export 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
+export 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
+export 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
+export 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
 "#;
     let painters_ok = r#"
-import 'package:nve_svg_flutter/nve_svg_flutter.dart';
-import 'package:nve_blur_flutter/nve_blur_flutter.dart';
-import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
+import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
+import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
+import 'package:nativeview_text_input_flutter/nativeview_text_input_flutter.dart';
 void register() {
-  target.add(NveSvgTablePainter());
-  target.add(NveTextInputTablePainter());
-  layers.add(NveBlurTableLayerPainter());
-  overlays.add(const NveTextInputFlutterOverlay());
+  target.add(NvSvgTablePainter());
+  target.add(NvTextInputTablePainter());
+  layers.add(NvBlurTableLayerPainter());
+  overlays.add(const NvTextInputFlutterOverlay());
 }
 "#;
     let tracked: BTreeSet<&str> = [
@@ -221,24 +221,24 @@ void register() {
     validate_flutter_pack(pubspec, lib_ok, painters_ok, &tracked, &mut v);
     assert!(v.is_empty(), "expected clean flutter pack, got: {v:#?}");
 
-    // Deleting NveTextInputFlutterOverlay() while keeping NveTextInputTablePainter() must fail!
-    let painters_no_overlay = painters_ok.replace("  overlays.add(const NveTextInputFlutterOverlay());\n", "");
+    // Deleting NvTextInputFlutterOverlay() while keeping NvTextInputTablePainter() must fail!
+    let painters_no_overlay = painters_ok.replace("  overlays.add(const NvTextInputFlutterOverlay());\n", "");
     let mut v_ov = Vec::new();
     validate_flutter_pack(pubspec, lib_ok, &painters_no_overlay, &tracked, &mut v_ov);
     assert!(
         v_ov.iter().any(|x| x.reason.contains("registered_overlays") || x.reason.contains("FlutterOverlay")),
-        "deleting NveTextInputFlutterOverlay must fail: {v_ov:#?}"
+        "deleting NvTextInputFlutterOverlay must fail: {v_ov:#?}"
     );
 
-    let painters_missing = "import 'package:nve_svg_flutter/nve_svg_flutter.dart';\nvoid r() { target.add(NveSvgTablePainter()); }";
+    let painters_missing = "import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';\nvoid r() { target.add(NvSvgTablePainter()); }";
     let mut v2 = Vec::new();
     validate_flutter_pack(pubspec, lib_ok, painters_missing, &tracked, &mut v2);
-    assert!(v2.iter().any(|x| x.reason.contains("nve_blur_flutter")));
+    assert!(v2.iter().any(|x| x.reason.contains("nativeview_blur_flutter")));
 
-    let lib_missing = "export 'package:nve_svg_flutter/nve_svg_flutter.dart';\nexport 'package:nve_blur_flutter/nve_blur_flutter.dart';";
+    let lib_missing = "export 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';\nexport 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';";
     let mut v3 = Vec::new();
     validate_flutter_pack(pubspec, lib_missing, painters_ok, &tracked, &mut v3);
-    assert!(v3.iter().any(|x| x.reason.contains("nve_clipboard_dart")));
+    assert!(v3.iter().any(|x| x.reason.contains("nativeview_clipboard_dart")));
 
     // Empty pubspec/painters must fail every non-empty assertion.
     let mut v4 = Vec::new();

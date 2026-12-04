@@ -4,14 +4,14 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, Key64, SurfaceId};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::{
-    ChangeSet, FlatResource, Length, NodeId, NodeStore, NveTable, Res, Rgba, TableSlot,
+use nativeview_abi::{ColorRgba, Key64, SurfaceId};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_store::{
+    ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, Res, Rgba, TableSlot,
     ValidatedWords,
 };
-use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::tables::Layout;
+use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::tables::Layout;
 
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::*;
@@ -23,7 +23,7 @@ use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend};
 struct TestResPayload(u32);
 
 impl FlatResource for TestResPayload {
-    const KIND: Key64 = Key64::of("nve.test.cache_invalidation.res");
+    const KIND: Key64 = Key64::of("nv.test.cache_invalidation.res");
     type View<'a> = u32;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -40,16 +40,16 @@ impl FlatResource for TestResPayload {
     }
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.static_vector_4b", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.static_vector_4b", storage = "sparse")]
 #[allow(dead_code)]
 struct StaticVectorPlugin {
     #[effect(paint)]
     pub payload: Res<TestResPayload>,
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.anim_canvas_4b", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.anim_canvas_4b", storage = "sparse")]
 #[allow(dead_code)]
 struct AnimCanvasPlugin {
     #[effect(paint)]
@@ -551,7 +551,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
 
 #[test]
 fn plugin_cache_honors_watches_slot_children_invalidation_and_time_varying_bypass() {
-    use nve_tables::tables::Typography;
+    use nativeview_tables::tables::Typography;
 
     struct ReactivePluginSystem {
         calls: Arc<AtomicU32>,
@@ -563,8 +563,8 @@ fn plugin_cache_honors_watches_slot_children_invalidation_and_time_varying_bypas
             ParityPlugin::slot()
         }
 
-        fn watched_slots(&self) -> nve_store::TableSet {
-            nve_store::TableSet(Typography::slot().bit())
+        fn watched_slots(&self) -> nativeview_store::TableSet {
+            nativeview_store::TableSet(Typography::slot().bit())
         }
 
         fn invalidates_on_children(&self) -> bool {

@@ -3,8 +3,8 @@
 //! Unicode-typeahead `Select` (also inside a modal `Dialog`), and `Tooltip` on enabled and
 //! disabled triggers. Test ids are the E2E contract of `core_controls_e2e.mjs`.
 
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_theme, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, CheckboxState,
     Dialog, ListOption, Orientation, RadioGroup, RangeSlider, Select, Slider, Tooltip,
     TooltipTrigger,
@@ -68,7 +68,7 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
             variant: CardVariant::Outlined,
             padding: Some(16.0),
             gap: Some(12.0),
-            text { nve_style: title_style, "{copy(\"Radio, Slider, Select & Tooltip\", pseudo)}" }
+            text { nv_style: title_style, "{copy(\"Radio, Slider, Select & Tooltip\", pseudo)}" }
             Checkbox {
                 test_id: Some("ks-checkbox-all".to_owned()),
                 label: Some(copy("Select all regions", pseudo)),
@@ -112,14 +112,14 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
                 on_change: move |v: f64| thirds.set(v),
             }
             view {
-                nve_style: TypedStyle::new().flex_row().gap(24.0).align_items(FlexAlign::Center),
+                nv_style: TypedStyle::new().flex_row().gap(24.0).align_items(FlexAlign::Center),
                 Slider {
                     test_id: "ks-slider-vertical",
                     label: copy("Gain (vertical)", pseudo),
                     orientation: Orientation::Vertical,
                     value: vertical(),
                     on_change: move |v: f64| vertical.set(v),
-                    nve_style: TypedStyle::new().height_px(140.0),
+                    nv_style: TypedStyle::new().height_px(140.0),
                 }
                 Slider {
                     test_id: "ks-slider-rtl",
@@ -127,7 +127,7 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
                     direction: LayoutDirection::Rtl,
                     value: rtl(),
                     on_change: move |v: f64| rtl.set(v),
-                    nve_style: TypedStyle::new().flex_grow(1.0),
+                    nv_style: TypedStyle::new().flex_grow(1.0),
                 }
             }
             RangeSlider {
@@ -149,7 +149,7 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
                 on_change: move |v: String| lang.set(Some(v)),
             }
             view {
-                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                 Tooltip {
                     test_id: "ks-tooltip-copy",
                     content: copy("Copies the ABI schema hash", pseudo),
@@ -197,7 +197,7 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
             }
             text {
                 test_id: "ks-core-controls-status",
-                nve_style: status_style,
+                nv_style: status_style,
                 "backend={backend_label} volume={volume} opacity={opacity} thirds={thirds} vertical={vertical} rtl={rtl} price={lo}-{hi} lang={lang_label} dlang={dialog_lang_label} all={all_label} dialog={dialog_open} copies={copies}"
             }
         }

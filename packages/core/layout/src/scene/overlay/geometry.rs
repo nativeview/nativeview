@@ -1,9 +1,9 @@
 //! Transform-aware visual-rect and point-containment queries for top-layer [`ResolvedOverlay`]s
 //! and their anchor nodes on [`LaidOutScene`].
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::transform::{Transform2D, affine_map_aabb};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::transform::{Transform2D, affine_map_aabb};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 

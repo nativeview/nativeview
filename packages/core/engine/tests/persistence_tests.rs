@@ -1,32 +1,32 @@
 //! Comprehensive tests and thread-local `CountingAlloc` O(1)-allocation guards for
-//! `Frame0File` (`frame0.nve2`) and atomic `StateFile` (`state.nve`).
+//! `Frame0File` (`frame0.nv02`) and atomic `StateFile` (`state.nv`).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::path::Path;
 
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     EventSet, Interaction, InteractionEvent, Layout, TextContent, Typography, Visual, core_realization_order,
     core_tables_schema_hash,
 };
-use nve_engine::{
+use nativeview_engine::{
     BackendApplyStats, BackendError, FRAME0_FOOTER_SIZE, Frame0File, Frame0Meta, Frame0Miss,
     PersistenceError, STATE_FILE_HEADER_SIZE, StateFile, StoreBackend, StoreWireReplica, Viewport,
     write_file_atomic,
 };
-use nve_store::wire::{MAGIC as NVE2_MAGIC, VERSION as NVE2_VERSION, WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RealizationOrder, Rgba};
+use nativeview_store::wire::{MAGIC as NV02_MAGIC, VERSION as NV02_VERSION, WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RealizationOrder, Rgba};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn temp_file(name: &str) -> PathBuf {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "nve_engine_persist_{}_{}_{}",
+        "nv_engine_persist_{}_{}_{}",
         std::process::id(),
         seq,
         name
@@ -43,7 +43,7 @@ impl StoreBackend for CountingBackend {
         "counting-test"
     }
 
-    fn set_viewport(&mut self, _surface_id: nve_abi::SurfaceId, _viewport: Viewport) {}
+    fn set_viewport(&mut self, _surface_id: nativeview_abi::SurfaceId, _viewport: Viewport) {}
 
     fn commit(
         &mut self,
@@ -98,7 +98,7 @@ fn build_store(node_count: usize) -> NodeStore {
 
 #[test]
 fn state_file_atomic_roundtrip_schema_mismatch_corrupt_recovery_and_reset() {
-    let path = temp_file("state.nve");
+    let path = temp_file("state.nv");
     let _ = std::fs::remove_file(&path);
 
     let mut sf = StateFile::open(&path, 7).expect("open fresh StateFile");
@@ -241,7 +241,7 @@ fn state_file_atomic_roundtrip_schema_mismatch_corrupt_recovery_and_reset() {
     ));
 
     // Direct quarantine_corrupt() resets both generation() and recovery_stats().generation to 0.
-    let q_path = temp_file("state_quarantine.nve");
+    let q_path = temp_file("state_quarantine.nv");
     let q_backup = q_path.with_file_name(format!(
         "{}.corrupt",
         q_path.file_name().unwrap().to_str().unwrap()
@@ -290,7 +290,7 @@ fn frame0_file_roundtrip_mismatches_and_corrupt_auto_delete() {
         env_hash: 0xCAFE_BABE_0000_0001,
     };
 
-    let path = temp_file("frame0.nve2");
+    let path = temp_file("frame0.nv02");
     let _ = std::fs::remove_file(&path);
 
     // NotFound before save.
@@ -361,7 +361,7 @@ fn frame0_file_roundtrip_mismatches_and_corrupt_auto_delete() {
     let flag_off = flagged.len() - FRAME0_FOOTER_SIZE + 4;
     flagged[flag_off..flag_off + 4].copy_from_slice(&1u32.to_le_bytes());
     let hash_off = flagged.len() - 8;
-    let rehash = nve_abi::xxh64(&flagged[..hash_off], 0x4E56_4546_524D_3032);
+    let rehash = nativeview_abi::xxh64(&flagged[..hash_off], 0x4E56_4546_524D_3032);
     flagged[hash_off..].copy_from_slice(&rehash.to_le_bytes());
     assert_eq!(
         Frame0File::validate_bytes(&flagged, meta).unwrap_err(),
@@ -457,29 +457,29 @@ fn frame0_decode_into_presized_store_has_o1_allocations_1k_vs_5k() {
             let mut tx = target.tx();
             decoder
                 .apply(&mut tx, payload)
-                .expect("decode NVE2 into pre-sized NodeStore");
+                .expect("decode NV02 into pre-sized NodeStore");
             tx.commit_into(&mut changes);
             target.stats().live_nodes
         });
         (live, allocs)
     };
 
-    // Sanity-check encode_nve2 helper too.
-    let mut raw_nve2 = Vec::new();
-    WireEncoder::default().encode_full(&store_1k, &mut raw_nve2);
+    // Sanity-check encode_nv02 helper too.
+    let mut raw_nv02 = Vec::new();
+    WireEncoder::default().encode_full(&store_1k, &mut raw_nv02);
     let wrapped =
-        Frame0File::encode_nve2(&raw_nve2, store_1k.stats().live_nodes as u32, meta).expect("wrap");
+        Frame0File::encode_nv02(&raw_nv02, store_1k.stats().live_nodes as u32, meta).expect("wrap");
     assert_eq!(wrapped, bytes_1k);
 
     let (live_1k, allocs_1k) = decode_measure(&bytes_1k);
     let (live_5k, allocs_5k) = decode_measure(&bytes_5k);
-    eprintln!("[persistence_tests] NVE2 decode allocs: 1k={allocs_1k}, 5k={allocs_5k}");
+    eprintln!("[persistence_tests] NV02 decode allocs: 1k={allocs_1k}, 5k={allocs_5k}");
     assert_eq!(live_1k, 1_001);
     assert_eq!(live_5k, 5_001);
     assert!(allocs_1k >= 1);
     assert_eq!(
         allocs_5k, allocs_1k,
-        "Frame-0 NVE2 decode allocations must be strictly constant after pre-sizing: 1k={allocs_1k}, 5k={allocs_5k}"
+        "Frame-0 NV02 decode allocations must be strictly constant after pre-sizing: 1k={allocs_1k}, 5k={allocs_5k}"
     );
 }
 
@@ -492,15 +492,15 @@ fn sign_frame0_payload(payload: &[u8], node_count: u32, meta: Frame0Meta) -> Vec
     out.extend_from_slice(&meta.table_schema_hash.to_le_bytes());
     out.extend_from_slice(&meta.app_build_id.to_le_bytes());
     out.extend_from_slice(&meta.env_hash.to_le_bytes());
-    let hash = nve_abi::xxh64(&out[..start + 32], 0x4E56_4546_524D_3032);
+    let hash = nativeview_abi::xxh64(&out[..start + 32], 0x4E56_4546_524D_3032);
     out.extend_from_slice(&hash.to_le_bytes());
     out
 }
 
-fn minimal_nve2_header(frame: u64, op_count: u32, total_words: u32) -> Vec<u8> {
+fn minimal_nv02_header(frame: u64, op_count: u32, total_words: u32) -> Vec<u8> {
     let mut hdr = Vec::with_capacity(24);
-    hdr.extend_from_slice(&NVE2_MAGIC.to_le_bytes());
-    hdr.extend_from_slice(&NVE2_VERSION.to_le_bytes());
+    hdr.extend_from_slice(&NV02_MAGIC.to_le_bytes());
+    hdr.extend_from_slice(&NV02_VERSION.to_le_bytes());
     hdr.extend_from_slice(&0u16.to_le_bytes());
     hdr.extend_from_slice(&frame.to_le_bytes());
     hdr.extend_from_slice(&op_count.to_le_bytes());
@@ -515,9 +515,9 @@ fn hostile_frame0_u32_max_node_count_rejected_without_oom() {
         app_build_id: 1,
         env_hash: 0,
     };
-    // 24-byte minimal valid NVE2 keyframe + 40-byte signed footer claiming u32::MAX nodes.
-    let min_nve2 = minimal_nve2_header(1, 0, 6);
-    let hostile = sign_frame0_payload(&min_nve2, u32::MAX, meta);
+    // 24-byte minimal valid NV02 keyframe + 40-byte signed footer claiming u32::MAX nodes.
+    let min_nv02 = minimal_nv02_header(1, 0, 6);
+    let hostile = sign_frame0_payload(&min_nv02, u32::MAX, meta);
     assert_eq!(hostile.len(), 64);
 
     assert!(matches!(
@@ -535,10 +535,10 @@ fn hostile_frame0_u32_max_node_count_rejected_without_oom() {
         Frame0File::boot_bytes_into_replica(&hostile, meta, &mut replica),
         Err(Frame0Miss::Corrupt(_))
     ));
-    // Direct StoreWireReplica::submit_nve2_frame_with_hint must ALSO bound hostile hints cleanly.
+    // Direct StoreWireReplica::submit_nv02_frame_with_hint must ALSO bound hostile hints cleanly.
     replica
-        .submit_nve2_frame_with_hint(&min_nve2, u32::MAX as usize)
-        .expect("bounded hint on empty NVE2 must succeed without OOM");
+        .submit_nv02_frame_with_hint(&min_nv02, u32::MAX as usize)
+        .expect("bounded hint on empty NV02 must succeed without OOM");
 }
 
 #[test]
@@ -548,9 +548,9 @@ fn frame0_rejects_delta_frames_and_node_count_mismatch() {
         app_build_id: 5,
         env_hash: 0,
     };
-    let delta_hdr = minimal_nve2_header(2, 0, 6);
+    let delta_hdr = minimal_nv02_header(2, 0, 6);
     assert!(matches!(
-        Frame0File::encode_nve2(&delta_hdr, 0, meta),
+        Frame0File::encode_nv02(&delta_hdr, 0, meta),
         Err(PersistenceError::Corrupt(_))
     ));
     let signed_delta = sign_frame0_payload(&delta_hdr, 0, meta);
@@ -562,10 +562,10 @@ fn frame0_rejects_delta_frames_and_node_count_mismatch() {
     // Valid 10-node keyframe whose footer falsely claims 5 nodes (passes payload.len()/4 check
     // but must fail post-decode live-node verification, reset replica, and delete disk file).
     let store = build_store(10);
-    let mut raw_nve2 = Vec::new();
-    WireEncoder::default().encode_full(&store, &mut raw_nve2);
-    let lying_footer = sign_frame0_payload(&raw_nve2, 5, meta);
-    let path = temp_file("lying_count.nve2");
+    let mut raw_nv02 = Vec::new();
+    WireEncoder::default().encode_full(&store, &mut raw_nv02);
+    let lying_footer = sign_frame0_payload(&raw_nv02, 5, meta);
+    let path = temp_file("lying_count.nv02");
     std::fs::write(&path, &lying_footer).expect("write lying frame0");
 
     let mut replica = StoreWireReplica::new(
@@ -599,7 +599,7 @@ fn frame0_backend_commit_error_preserves_cache_while_corrupt_body_deletes_it() {
         fn name(&self) -> &'static str {
             "failing-commit"
         }
-        fn set_viewport(&mut self, _: nve_abi::SurfaceId, _: Viewport) {}
+        fn set_viewport(&mut self, _: nativeview_abi::SurfaceId, _: Viewport) {}
         fn commit(
             &mut self,
             _: &NodeStore,
@@ -616,7 +616,7 @@ fn frame0_backend_commit_error_preserves_cache_while_corrupt_body_deletes_it() {
         app_build_id: 9,
         env_hash: 0,
     };
-    let path = temp_file("backend_err.nve2");
+    let path = temp_file("backend_err.nv02");
     Frame0File::save(&path, &store, meta).expect("save valid frame0");
 
     let mut failing = StoreWireReplica::new(FailingCommitBackend, core_realization_order());
@@ -632,12 +632,12 @@ fn frame0_backend_commit_error_preserves_cache_while_corrupt_body_deletes_it() {
     assert!(failing.needs_keyframe());
     assert!(
         path.exists(),
-        "transient BackendError::commit failure must NOT delete a valid frame0.nve2"
+        "transient BackendError::commit failure must NOT delete a valid frame0.nv02"
     );
 
-    // Corrupt NVE2 body (valid frame == 1 header claiming 1 op, truncated op payload, valid footer XXH64)
+    // Corrupt NV02 body (valid frame == 1 header claiming 1 op, truncated op payload, valid footer XXH64)
     // MUST return Corrupt and delete the corrupt file.
-    let mut bad_body = minimal_nve2_header(1, 1, 7);
+    let mut bad_body = minimal_nv02_header(1, 1, 7);
     bad_body.extend_from_slice(&(1u32 | (16u32 << 16)).to_le_bytes());
     let signed_bad_body = sign_frame0_payload(&bad_body, 0, meta);
     std::fs::write(&path, &signed_bad_body).expect("write corrupt body frame0");
@@ -654,7 +654,7 @@ fn frame0_backend_commit_error_preserves_cache_while_corrupt_body_deletes_it() {
     ));
     assert!(
         !path.exists(),
-        "corrupt NVE2 decode failure must auto-delete frame0.nve2"
+        "corrupt NV02 decode failure must auto-delete frame0.nv02"
     );
 }
 
@@ -673,16 +673,16 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
     ops_body.extend_from_slice(&600_000u32.to_le_bytes());
 
     let total_words = 6 + (ops_body.len() / 4) as u32;
-    let mut nve2 = minimal_nve2_header(1, 2, total_words);
-    nve2.extend_from_slice(&ops_body);
+    let mut nv02 = minimal_nv02_header(1, 2, total_words);
+    nv02.extend_from_slice(&ops_body);
 
     // Direct bare-NodeStore WireDecoder check BEFORE any StoreWireReplica::reset():
     // proves rejection happens before growing `nodes` capacity.
     let mut bare_node = NodeStore::replica();
     let mut bare_dec = WireDecoder::default();
     assert_eq!(
-        bare_dec.apply(&mut bare_node.tx(), &nve2),
-        Err(nve_store::wire::WireError::Budget)
+        bare_dec.apply(&mut bare_node.tx(), &nv02),
+        Err(nativeview_store::wire::WireError::Budget)
     );
     assert_eq!(
         bare_node.capacity(),
@@ -690,8 +690,8 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
         "direct WireDecoder rejection must not grow bare NodeStore::nodes"
     );
 
-    let hostile = sign_frame0_payload(&nve2, 1, meta);
-    let path = temp_file("hostile_sparse_node.nve2");
+    let hostile = sign_frame0_payload(&nv02, 1, meta);
+    let path = temp_file("hostile_sparse_node.nv02");
     std::fs::write(&path, &hostile).expect("write hostile node frame0");
     let mut replica = StoreWireReplica::new(
         CountingBackend {
@@ -715,13 +715,13 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
     // Hostile padded ResourceId(400_000) (~22.4 MiB > 17 MiB) using a REAL registered codec
     // (`AriaRelations`) on disk via `Frame0File::boot_into_replica` -> rejected by SessionBudget
     // (non-vacuous: same codec/blob at ResourceId(1) succeeds!), slots stay 1, file deleted.
-    use nve_store::FlatResource;
-    use nve_tables::tables::AriaRelations;
+    use nativeview_store::FlatResource;
+    use nativeview_tables::tables::AriaRelations;
     let mut valid_words = Vec::new();
     let sample_rel = AriaRelations { controls: "panel-1".into(), ..Default::default() };
     assert!(sample_rel.write_words(&mut valid_words));
-    let valid_blob = nve_store::words_as_le_bytes(&valid_words).to_vec();
-    let build_res_nve2 = |rid: u32, with_pad: bool| {
+    let valid_blob = nativeview_store::words_as_le_bytes(&valid_words).to_vec();
+    let build_res_nv02 = |rid: u32, with_pad: bool| {
         let mut def = Vec::new();
         def.extend_from_slice(&rid.to_le_bytes());
         def.extend_from_slice(&AriaRelations::KIND.lo().to_le_bytes());
@@ -745,23 +745,23 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
         ops.extend_from_slice(&((def.len() / 4) as u32).to_le_bytes());
         ops.extend_from_slice(&def);
         op_count += 1;
-        let mut nve2 = minimal_nve2_header(1, op_count, 6 + (ops.len() / 4) as u32);
-        nve2.extend_from_slice(&ops);
-        nve2
+        let mut nv02 = minimal_nv02_header(1, op_count, 6 + (ops.len() / 4) as u32);
+        nv02.extend_from_slice(&ops);
+        nv02
     };
     // Sanity check: identical registered AriaRelations payload at ResourceId(1) boots cleanly.
-    let valid_res_frame0 = sign_frame0_payload(&build_res_nve2(1, false), 0, meta);
+    let valid_res_frame0 = sign_frame0_payload(&build_res_nv02(1, false), 0, meta);
     Frame0File::boot_bytes_into_replica(&valid_res_frame0, meta, &mut replica)
         .expect("registered AriaRelations payload at ResourceId(1) must decode cleanly");
 
     // Direct bare-NodeStore WireDecoder check BEFORE any StoreWireReplica::reset():
     // proves neither `nodes` nor `resources` slots grew on the rejected hostile payload.
-    let hostile_res_nve2 = build_res_nve2(400_000, true);
+    let hostile_res_nv02 = build_res_nv02(400_000, true);
     let mut bare_res = NodeStore::replica();
     let mut bare_res_dec = WireDecoder::default();
     assert_eq!(
-        bare_res_dec.apply(&mut bare_res.tx(), &hostile_res_nve2),
-        Err(nve_store::wire::WireError::Budget)
+        bare_res_dec.apply(&mut bare_res.tx(), &hostile_res_nv02),
+        Err(nativeview_store::wire::WireError::Budget)
     );
     assert_eq!(
         bare_res.capacity(),
@@ -774,8 +774,8 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
         "direct WireDecoder resource rejection must keep bare resources() empty"
     );
 
-    let hostile_res = sign_frame0_payload(&hostile_res_nve2, 0, meta);
-    let res_path = temp_file("hostile_sparse_res.nve2");
+    let hostile_res = sign_frame0_payload(&hostile_res_nv02, 0, meta);
+    let res_path = temp_file("hostile_sparse_res.nv02");
     std::fs::write(&res_path, &hostile_res).expect("write hostile resource frame0");
     assert!(matches!(
         Frame0File::boot_into_replica(&res_path, meta, &mut replica),
@@ -794,20 +794,20 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
 
 #[test]
 fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
-    use nve_store::wire::{encode_declare_table_entry, WireDecoder, WireError};
-    use nve_store::NveTable;
+    use nativeview_store::wire::{encode_declare_table_entry, WireDecoder, WireError};
+    use nativeview_store::NvTable;
 
-    let _ = (<Layout as NveTable>::slot(), <Visual as NveTable>::slot());
+    let _ = (<Layout as NvTable>::slot(), <Visual as NvTable>::slot());
     let slot_bytes_per_node =
-        (<Layout as NveTable>::DESC.words() + <Visual as NveTable>::DESC.words() + 4)
+        (<Layout as NvTable>::DESC.words() + <Visual as NvTable>::DESC.words() + 4)
             * size_of::<u32>()
-            + size_of::<nve_store::NodeRow>();
+            + size_of::<nativeview_store::NodeRow>();
     assert!(slot_bytes_per_node > 64);
     let n_nodes: u32 = ((18 * 1024 * 1024) / (slot_bytes_per_node - 64)) as u32;
 
     let mut decls = Vec::new();
-    encode_declare_table_entry(&mut decls, 0, &<Layout as NveTable>::DESC);
-    encode_declare_table_entry(&mut decls, 1, &<Visual as NveTable>::DESC);
+    encode_declare_table_entry(&mut decls, 0, &<Layout as NvTable>::DESC);
+    encode_declare_table_entry(&mut decls, 1, &<Visual as NvTable>::DESC);
 
     let mut ops = Vec::new();
     // Op 1: DeclareTables (opcode=1, count=2)
@@ -829,22 +829,22 @@ fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
         ops.extend_from_slice(&0u32.to_le_bytes());
     }
 
-    let mut nve2 = minimal_nve2_header(1, 4, 6 + (ops.len() / 4) as u32);
-    nve2.extend_from_slice(&ops);
+    let mut nv02 = minimal_nv02_header(1, 4, 6 + (ops.len() / 4) as u32);
+    nv02.extend_from_slice(&ops);
 
     let meta = Frame0Meta::default_core();
-    let envelope = sign_frame0_payload(&nve2, n_nodes, meta);
-    let path = temp_file("budget_overrun.nve2");
+    let envelope = sign_frame0_payload(&nv02, n_nodes, meta);
+    let path = temp_file("budget_overrun.nv02");
     std::fs::write(&path, &envelope).expect("write budget overrun frame0");
 
-    // Prove the raw NVE2 payload fails specifically with `WireError::Budget` (not SchemaMismatch
+    // Prove the raw NV02 payload fails specifically with `WireError::Budget` (not SchemaMismatch
     // or Truncated) so wire format bumps can never silently turn this DoS test vacuous.
     let mut bare = NodeStore::replica();
     let mut bare_dec = WireDecoder::default();
     assert_eq!(
-        bare_dec.apply(&mut bare.tx(), &nve2),
+        bare_dec.apply(&mut bare.tx(), &nv02),
         Err(WireError::Budget),
-        "hostile frame0 NVE2 payload must fail specifically with WireError::Budget"
+        "hostile frame0 NV02 payload must fail specifically with WireError::Budget"
     );
 
     let mut replica = StoreWireReplica::new(
@@ -856,14 +856,14 @@ fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
     );
     assert_eq!(
         Frame0File::boot_into_replica(&path, meta, &mut replica).unwrap_err(),
-        Frame0Miss::Corrupt("NVE2 decode failed")
+        Frame0Miss::Corrupt("NV02 decode failed")
     );
     assert_eq!(replica.store().stats().live_nodes, 0);
     assert_eq!(replica.backend().commits, 0);
     assert!(replica.needs_keyframe());
     assert!(
         !path.exists(),
-        "deterministic WireError::Budget overrun must auto-delete hostile frame0.nve2"
+        "deterministic WireError::Budget overrun must auto-delete hostile frame0.nv02"
     );
 }
 
@@ -894,7 +894,7 @@ fn frame0_churned_keyframe_roundtrips_cleanly() {
     }
 
     let meta = Frame0Meta::default_core();
-    let path = temp_file("churned_keyframe.nve2");
+    let path = temp_file("churned_keyframe.nv02");
     let _ = std::fs::remove_file(&path);
     Frame0File::save(&path, &store, meta).expect("save churned frame0");
 
@@ -931,10 +931,10 @@ fn frame0_keyframe_resets_replica_holding_only_non_root_nodes() {
     ops.extend_from_slice(&(3u32 | (1u32 << 16)).to_le_bytes());
     ops.extend_from_slice(&1u32.to_le_bytes());
     ops.extend_from_slice(&5u32.to_le_bytes());
-    let mut non_root_f1 = minimal_nve2_header(1, 1, 6 + (ops.len() / 4) as u32);
+    let mut non_root_f1 = minimal_nv02_header(1, 1, 6 + (ops.len() / 4) as u32);
     non_root_f1.extend_from_slice(&ops);
     replica
-        .submit_nve2_frame(&non_root_f1)
+        .submit_nv02_frame(&non_root_f1)
         .expect("submit non-root frame 1");
     assert!(replica.store().is_live(NodeId::new(5, 0)));
     assert!(!replica.store().is_live(NodeId::ROOT));
@@ -944,7 +944,7 @@ fn frame0_keyframe_resets_replica_holding_only_non_root_nodes() {
     let mut root_f1 = Vec::new();
     WireEncoder::default().encode_full(&root_store, &mut root_f1);
     replica
-        .submit_nve2_frame(&root_f1)
+        .submit_nv02_frame(&root_f1)
         .expect("fresh keyframe resets non-root live replica");
     assert!(replica.store().is_live(NodeId::ROOT));
     assert!(!replica.store().is_live(NodeId::new(5, 0)));

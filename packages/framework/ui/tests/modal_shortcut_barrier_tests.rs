@@ -6,10 +6,10 @@
 mod common;
 
 use common::UiHarness;
-use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
-use nve_ui::{
+use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
+use nativeview_ui::{
     ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutProvider, ShortcutSpec, use_shortcut,
 };
 

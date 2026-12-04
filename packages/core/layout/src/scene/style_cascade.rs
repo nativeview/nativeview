@@ -5,18 +5,18 @@
 //! [`StyleCascade::effective_box`] with their in-pass envs (`ResponsivePatches` impls), and
 //! `TopLayerIndex` with the committed ones (`DisplayEnv`).
 
-use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore, NveTable, Prop, RowPatchView, ScalarField};
-use nve_tables::interaction::visit_state_rules_in_cascade;
-use nve_tables::media::{ConditionalTier, cascade_display};
-use nve_tables::semantics::SemanticStyleOracle;
-use nve_tables::snapshots::transform_from_patch_view;
-use nve_tables::tables::{
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{NodeId, NodeStore, NvTable, Prop, RowPatchView, ScalarField};
+use nativeview_tables::interaction::visit_state_rules_in_cascade;
+use nativeview_tables::media::{ConditionalTier, cascade_display};
+use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_tables::snapshots::transform_from_patch_view;
+use nativeview_tables::tables::{
     ContainerType, Display, GridItem, GridLayout, Interaction, Isolation, Layout, LayoutRef, Overflow, Position,
     StateRules, StateRulesView, Transform as TransformTable, Typography, Visibility, Visual,
     is_closed_overlay,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
 use crate::scene::OverlayState;
@@ -224,7 +224,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
 
     /// The last cascaded override of `prop` on `id` (`None` = the base row value stands).
     #[inline]
-    pub fn patched<T: NveTable, V: ScalarField>(
+    pub fn patched<T: NvTable, V: ScalarField>(
         &self,
         store: &NodeStore,
         id: NodeId,

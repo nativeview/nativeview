@@ -1,8 +1,8 @@
 //! Unit tests for [`super::inspector`] data model, box-edge derivations, and heat decay.
 
-use nve_engine::{LayoutRect, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::Layout;
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::Layout;
 
 use crate::TaffyStoreLayout;
 

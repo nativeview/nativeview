@@ -54,7 +54,7 @@ pub const METRIC_FAMILY_PREFIXES: &[&str] = &["rust::", "cxx::", "wasm::", "runt
 /// Retired benchmark key substrings that v2 validation strictly rejects.
 pub const RETIRED_KEY_PATTERNS: &[&str] = &["command_buffer_"];
 
-/// Parse, serialization, or comparison error returned by `nve-bench-schema`.
+/// Parse, serialization, or comparison error returned by `nativeview-bench-schema`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SchemaError(pub String);
 

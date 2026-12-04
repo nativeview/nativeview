@@ -2,20 +2,20 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveMediaFit",
+    name: "NativeViewMediaFit",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveMediaFit", targets: ["NveMediaFit"]),
+        .library(name: "NativeViewMediaFit", targets: ["NativeViewMediaFit"]),
     ],
     targets: [
         .target(
-            name: "NveMediaFit",
-            path: "apple/Sources/NveMediaFit"
+            name: "NativeViewMediaFit",
+            path: "apple/Sources/NativeViewMediaFit"
         ),
         .testTarget(
-            name: "NveMediaFitTests",
-            dependencies: ["NveMediaFit"],
-            path: "apple/Tests/NveMediaFitTests"
+            name: "NativeViewMediaFitTests",
+            dependencies: ["NativeViewMediaFit"],
+            path: "apple/Tests/NativeViewMediaFitTests"
         ),
     ],
     swiftLanguageModes: [.v6]

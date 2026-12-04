@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'bin_codec.dart';
 import 'u64_math.dart';
 
-/// Status of a fallible hybrid FFI trampoline (Rust `NveHybridStatus`, `#[repr(i32)]`).
+/// Status of a fallible hybrid FFI trampoline (Rust `NvHybridStatus`, `#[repr(i32)]`).
 enum HybridStatus {
   ok(0),
   err(1),
@@ -28,7 +28,7 @@ enum HybridStatus {
   }
 }
 
-/// Status of `NveHostCallbacks::invoke` / `channel_publish` (Rust `NveHostStatus`, `#[repr(i32)]`).
+/// Status of `NvHostCallbacks::invoke` / `channel_publish` (Rust `NvHostStatus`, `#[repr(i32)]`).
 enum HostStatus {
   ok(0),
   pending(1),
@@ -66,7 +66,7 @@ final class HybridException implements Exception {
   String toString() => 'HybridException(${status.name}): $message';
 }
 
-/// Owned dynamic value in the compact `NveBinValue` encoding; always exactly one valid value.
+/// Owned dynamic value in the compact `NvBinValue` encoding; always exactly one valid value.
 final class DynamicValue {
   /// Validated copy of [bytes]; throws [BinCodecException] when invalid.
   factory DynamicValue(List<int> bytes) {
@@ -75,7 +75,7 @@ final class DynamicValue {
     return DynamicValue._(copy);
   }
 
-  /// Validates and consumes the next `NveBinValue` from [reader], returning an owned copy.
+  /// Validates and consumes the next `NvBinValue` from [reader], returning an owned copy.
   factory DynamicValue.read(BinReader reader) {
     final raw = reader.readCheckedValue();
     return DynamicValue._(Uint8List.fromList(raw));

@@ -1,18 +1,18 @@
 //! CSS/HTML serialization of core value types. Core crates stay format-free; every keyword,
 //! track list, color, gradient, shadow, and transform string is produced here.
 
-use nve_abi::num::{write_f32, write_i64, write_u64};
-use nve_abi::ColorRgba;
-use nve_tables::interaction::CursorKind;
-use nve_tables::layout_ext::{
+use nativeview_abi::num::{write_f32, write_i64, write_u64};
+use nativeview_abi::ColorRgba;
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::layout_ext::{
     GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
     PositionMode,
 };
-use nve_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
-use nve_tables::tables::{
+use nativeview_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
+use nativeview_tables::tables::{
     BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, Overflow, UserSelect,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 /// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
 /// `dir`).

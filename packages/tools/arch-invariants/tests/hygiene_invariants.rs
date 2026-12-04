@@ -1,7 +1,7 @@
 //! Repo hygiene, benchmark / `CountingAlloc` coverage, spec-invariant guard registry, and UI focus
 //! hygiene invariants.
 
-use nve_arch_invariants::{
+use nativeview_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, hot_path, hygiene,
     inline_style_keys, is_self_invariant_file, progress_guard, purity, repo_index,
     scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
@@ -75,7 +75,7 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
 #[test]
 fn one_scene_abi_and_no_cxx_fabric_bridge() {
     assert_no_violations(
-        "Zero retired legacy scene records / readers (NveRenderNode, NveSceneTable, NveSceneBuffer, NveRuntimeSceneView, RuntimeSceneReader, ...) and zero cxx/nve-fabric-bridge references",
+        "Zero retired legacy scene records / readers (NvRenderNode, NvSceneTable, NvSceneBuffer, NvRuntimeSceneView, RuntimeSceneReader, ...) and zero cxx/nv-fabric-bridge references",
         &scene_abi_guard::check_single_scene_abi(repo_index()),
     );
 }
@@ -85,7 +85,7 @@ fn one_scene_abi_and_no_cxx_fabric_bridge() {
 fn no_retired_reloc_mmap_snapshot_paths_symbols_or_memmap2_deps() {
     let idx = repo_index();
     assert_no_violations(
-        "Zero retired legacy persistence paths (mmap_arena / reloc_scene / nve_snapshot / instant_boot / mmap_snapshot / reloc/)",
+        "Zero retired legacy persistence paths (mmap_arena / reloc_scene / nv_snapshot / instant_boot / mmap_snapshot / reloc/)",
         &hygiene::check_banned_legacy_persistence_paths(idx),
     );
     assert_no_violations(
@@ -136,7 +136,7 @@ fn table_hygiene_platform_purity_and_codegen_53bit() {
     }
 
     assert_no_violations(
-        "NveTable field hygiene (#[bits], sentinels, split bools), Unset variants, SET_* masks, Tier-1 encode/decode_bytes, dioxus numeric->String",
+        "NvTable field hygiene (#[bits], sentinels, split bools), Unset variants, SET_* masks, Tier-1 encode/decode_bytes, dioxus numeric->String",
         &v_table,
     );
     assert_no_violations(
@@ -154,7 +154,7 @@ fn table_hygiene_platform_purity_and_codegen_53bit() {
 fn no_banned_legacy_4_letter_acronyms() {
     let idx = repo_index();
     assert_no_violations(
-        "Zero retired legacy 4-letter format acronyms (NVT1/NVD1/NVC1/NVERELOC/NVE_MET1/NVH1/NVW1/NK1/NVE1/NWS1/NVN1/NVS2/NVNP/NVNC/NVK2/NKCM/NVWS1/NVB1/NVP1) outside DOC_EXCLUDES",
+        "Zero retired legacy 4-letter format acronyms (NVT1/NVD1/NVC1/NV_RELOC/NV_MET1/NVH1/NVW1/NK1/NV01/NWS1/NVN1/NVS2/NVNP/NVNC/NVK2/NKCM/NVWS1/NVB1/NVP1) outside DOC_EXCLUDES",
         &purity::check_retired_zero_tolerance_acronyms(idx),
     );
 }
@@ -169,7 +169,7 @@ fn benchmarks_and_counting_alloc_coverage() {
     );
     let report = bench::check_crate_benchmarks_and_alloc_guards(idx);
     assert_no_violations(
-        "nve-store ships colocated bench & nve-store + nve-backend-headless ship CountingAlloc",
+        "nativeview-store ships colocated bench & nativeview-store + nativeview-backend-headless ship CountingAlloc",
         &report.active_nodestore,
     );
     assert_no_violations(
@@ -185,7 +185,7 @@ fn benchmarks_and_counting_alloc_coverage() {
         &report.alloc_guards,
     );
     assert_no_violations(
-        "One counting allocator: nve_test_support::CountingAlloc ([INV:bench-and-alloc-guards])",
+        "One counting allocator: nativeview_test_support::CountingAlloc ([INV:bench-and-alloc-guards])",
         &bench::check_single_counting_allocator(idx),
     );
 }

@@ -1,4 +1,4 @@
 .gradle/
 build/
 local.properties
-src/main/java/dev/nve/mediafit/generated/
+src/main/java/io/github/nativeview/mediafit/generated/

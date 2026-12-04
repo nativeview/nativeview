@@ -1,29 +1,29 @@
-//! Multi-run inline attributed paragraph ABI records (`NveTextRun`, `NveParagraphSpan`,
-//! `NveTextParagraphView`) published zero-copy on [`super::NveSceneView`] and passed to
-//! [`super::NveRuntimeMeasureParagraphFn`] / [`super::NveRuntimeHitTestParagraphFn`].
+//! Multi-run inline attributed paragraph ABI records (`NvTextRun`, `NvParagraphSpan`,
+//! `NvTextParagraphView`) published zero-copy on [`super::NvSceneView`] and passed to
+//! [`super::NvRuntimeMeasureParagraphFn`] / [`super::NvRuntimeHitTestParagraphFn`].
 
 use core::mem::{align_of, size_of};
 use core::ops::{BitOr, BitOrAssign};
 
-use nve_abi_macros::NveAbi;
+use nativeview_abi_macros::NvAbi;
 
 use crate::id::{ArenaOffset, ByteLen, NodeId};
-use crate::value::NveStrSlice;
+use crate::value::NvStrSlice;
 
 use super::{
-    NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_NOWRAP,
+    NV_TEXT_RUN_FLAG_HIDDEN, NV_TEXT_RUN_FLAG_INTERACTIVE, NV_TEXT_RUN_FLAG_NOWRAP,
 };
 
-/// Typed bitflags on one [`NveTextRun`] (`INTERACTIVE`, `NOWRAP`, `HIDDEN`).
+/// Typed bitflags on one [`NvTextRun`] (`INTERACTIVE`, `NOWRAP`, `HIDDEN`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TextRunFlags(pub u8);
 
 impl TextRunFlags {
     pub const EMPTY: Self = Self(0);
-    pub const INTERACTIVE: Self = Self(NVE_TEXT_RUN_FLAG_INTERACTIVE);
-    pub const NOWRAP: Self = Self(NVE_TEXT_RUN_FLAG_NOWRAP);
-    pub const HIDDEN: Self = Self(NVE_TEXT_RUN_FLAG_HIDDEN);
+    pub const INTERACTIVE: Self = Self(NV_TEXT_RUN_FLAG_INTERACTIVE);
+    pub const NOWRAP: Self = Self(NV_TEXT_RUN_FLAG_NOWRAP);
+    pub const HIDDEN: Self = Self(NV_TEXT_RUN_FLAG_HIDDEN);
 
     #[inline(always)]
     pub const fn raw(self) -> u8 {
@@ -57,7 +57,7 @@ impl BitOrAssign for TextRunFlags {
     }
 }
 
-/// Element offset into `NveSceneView::paragraph_runs` (distinct from byte [`ArenaOffset`]).
+/// Element offset into `NvSceneView::paragraph_runs` (distinct from byte [`ArenaOffset`]).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ParagraphRunIndex(pub u32);
@@ -76,7 +76,7 @@ impl ParagraphRunIndex {
     }
 }
 
-/// Element count of [`NveTextRun`]s in a compiled paragraph (distinct from byte [`ByteLen`]).
+/// Element count of [`NvTextRun`]s in a compiled paragraph (distinct from byte [`ByteLen`]).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ParagraphRunCount(pub u32);
@@ -108,145 +108,145 @@ const _: () = {
 /// One styled UTF-8 text run inside a compiled paragraph (48 bytes, `align = 4`, zero pointers,
 /// zero padding).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, NveAbi)]
-#[nve_abi(size = 48)]
-pub struct NveTextRun {
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 48)]
+pub struct NvTextRun {
     /// UTF-8 byte offset within paragraph text.
-    #[nve_abi(offset = 0, c_type = "NveArenaOffset")]
+    #[nativeview_abi(offset = 0, c_type = "NvArenaOffset")]
     pub text_off: ArenaOffset,
     /// UTF-8 byte length (contiguous, monotonic, char-boundary aligned).
-    #[nve_abi(offset = 4, c_type = "NveByteLen")]
+    #[nativeview_abi(offset = 4, c_type = "NvByteLen")]
     pub text_len: ByteLen,
     /// Owning leaf `NodeId` (or paragraph root for single-run paragraphs).
-    #[nve_abi(offset = 8, c_type = "NveNodeId")]
+    #[nativeview_abi(offset = 8, c_type = "NvNodeId")]
     pub node_id: NodeId,
     /// Resolved RGBA8888 text color (including active `:hover`/`:active` state rules).
-    #[nve_abi(offset = 12)]
+    #[nativeview_abi(offset = 12)]
     pub color: u32,
     /// Inline highlight RGBA8888 background (`0` = transparent, e.g. `<code>`).
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub background: u32,
     /// Sanitized logical points (finite, `> 0`).
-    #[nve_abi(offset = 20)]
+    #[nativeview_abi(offset = 20)]
     pub font_size: f32,
     /// Sanitized logical points (finite).
-    #[nve_abi(offset = 24)]
+    #[nativeview_abi(offset = 24)]
     pub letter_spacing: f32,
     /// Value per `line_height_unit` (finite).
-    #[nve_abi(offset = 28)]
+    #[nativeview_abi(offset = 28)]
     pub line_height: f32,
     /// Byte offset into `text_slab` / `font_families_slab`.
-    #[nve_abi(offset = 32, c_type = "NveArenaOffset")]
+    #[nativeview_abi(offset = 32, c_type = "NvArenaOffset")]
     pub font_family_off: ArenaOffset,
     /// Byte length (`0` = host default UI font).
-    #[nve_abi(offset = 36, c_type = "NveByteLen")]
+    #[nativeview_abi(offset = 36, c_type = "NvByteLen")]
     pub font_family_len: ByteLen,
     /// CSS weight clamped `100..=900`.
-    #[nve_abi(offset = 40)]
+    #[nativeview_abi(offset = 40)]
     pub font_weight: u16,
-    /// `NVE_LINE_HEIGHT_{POINTS,PERCENT,AUTO}`.
-    #[nve_abi(offset = 42)]
+    /// `NV_LINE_HEIGHT_{POINTS,PERCENT,AUTO}`.
+    #[nativeview_abi(offset = 42)]
     pub line_height_unit: u8,
-    /// `NVE_FONT_STYLE_*`.
-    #[nve_abi(offset = 43)]
+    /// `NV_FONT_STYLE_*`.
+    #[nativeview_abi(offset = 43)]
     pub font_style: u8,
-    /// `NVE_TEXT_DECORATION_*` bitflags.
-    #[nve_abi(offset = 44)]
+    /// `NV_TEXT_DECORATION_*` bitflags.
+    #[nativeview_abi(offset = 44)]
     pub text_decoration: u8,
-    /// `NVE_VERTICAL_ALIGN_*`.
-    #[nve_abi(offset = 45)]
+    /// `NV_VERTICAL_ALIGN_*`.
+    #[nativeview_abi(offset = 45)]
     pub vertical_align: u8,
-    /// `NVE_TEXT_RUN_FLAG_*` bitflags.
-    #[nve_abi(offset = 46, c_type = "u8")]
+    /// `NV_TEXT_RUN_FLAG_*` bitflags.
+    #[nativeview_abi(offset = 46, c_type = "u8")]
     pub run_flags: TextRunFlags,
     /// Must be `0`.
-    #[nve_abi(offset = 47)]
+    #[nativeview_abi(offset = 47)]
     pub _reserved: u8,
 }
 
 /// Compact published descriptor for one compiled paragraph root (32 bytes, `align = 4`, zero
 /// pointers, zero padding).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NveAbi)]
-#[nve_abi(size = 32)]
-pub struct NveParagraphSpan {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(size = 32)]
+pub struct NvParagraphSpan {
     /// Paragraph root `NodeId` (enables O(1) swap-remove).
-    #[nve_abi(offset = 0, c_type = "NveNodeId")]
+    #[nativeview_abi(offset = 0, c_type = "NvNodeId")]
     pub owner_node_id: NodeId,
-    /// Byte offset in `paragraph_text` (or `text_slab` when `NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB`).
-    #[nve_abi(offset = 4, c_type = "NveArenaOffset")]
+    /// Byte offset in `paragraph_text` (or `text_slab` when `NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB`).
+    #[nativeview_abi(offset = 4, c_type = "NvArenaOffset")]
     pub text_off: ArenaOffset,
     /// Total concatenated UTF-8 byte length.
-    #[nve_abi(offset = 8, c_type = "NveByteLen")]
+    #[nativeview_abi(offset = 8, c_type = "NvByteLen")]
     pub text_len: ByteLen,
     /// Element offset in `paragraph_runs`.
-    #[nve_abi(offset = 12, c_type = "u32")]
+    #[nativeview_abi(offset = 12, c_type = "u32")]
     pub run_off: ParagraphRunIndex,
     /// Element count in `paragraph_runs`.
-    #[nve_abi(offset = 16, c_type = "u32")]
+    #[nativeview_abi(offset = 16, c_type = "u32")]
     pub run_len: ParagraphRunCount,
     /// Maximum painted lines (`0` = unlimited).
-    #[nve_abi(offset = 20)]
+    #[nativeview_abi(offset = 20)]
     pub max_lines: u32,
-    /// `NVE_TEXT_ALIGN_*`.
-    #[nve_abi(offset = 24)]
+    /// `NV_TEXT_ALIGN_*`.
+    #[nativeview_abi(offset = 24)]
     pub text_align: u8,
-    /// `NVE_WHITE_SPACE_*`.
-    #[nve_abi(offset = 25)]
+    /// `NV_WHITE_SPACE_*`.
+    #[nativeview_abi(offset = 25)]
     pub white_space: u8,
-    /// `NVE_WORD_BREAK_*`.
-    #[nve_abi(offset = 26)]
+    /// `NV_WORD_BREAK_*`.
+    #[nativeview_abi(offset = 26)]
     pub word_break: u8,
-    /// `NVE_OVERFLOW_WRAP_*`.
-    #[nve_abi(offset = 27)]
+    /// `NV_OVERFLOW_WRAP_*`.
+    #[nativeview_abi(offset = 27)]
     pub overflow_wrap: u8,
-    /// `NVE_BASE_DIR_{AUTO,LTR,RTL}`.
-    #[nve_abi(offset = 28)]
+    /// `NV_BASE_DIR_{AUTO,LTR,RTL}`.
+    #[nativeview_abi(offset = 28)]
     pub base_direction: u8,
-    /// `NVE_PARAGRAPH_FLAG_*` bitflags.
-    #[nve_abi(offset = 29)]
+    /// `NV_PARAGRAPH_FLAG_*` bitflags.
+    #[nativeview_abi(offset = 29)]
     pub flags: u8,
     /// Must be `0`.
-    #[nve_abi(offset = 30)]
+    #[nativeview_abi(offset = 30)]
     pub _reserved: u16,
 }
 
-/// Borrowed paragraph view handed to `NveRuntimeMeasureParagraphFn` /
-/// `NveRuntimeHitTestParagraphFn` (56 B on 64-bit, 36 B on 32-bit, zero padding).
+/// Borrowed paragraph view handed to `NvRuntimeMeasureParagraphFn` /
+/// `NvRuntimeHitTestParagraphFn` (56 B on 64-bit, 36 B on 32-bit, zero padding).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-pub struct NveTextParagraphView {
+#[derive(Debug, Clone, Copy, NvAbi)]
+pub struct NvTextParagraphView {
     /// Maximum painted lines (`0` = unlimited).
-    #[nve_abi(offset = 0)]
+    #[nativeview_abi(offset = 0)]
     pub max_lines: u32,
-    /// Number of [`NveTextRun`] entries in `runs`.
-    #[nve_abi(offset = 4)]
+    /// Number of [`NvTextRun`] entries in `runs`.
+    #[nativeview_abi(offset = 4)]
     pub run_count: u32,
-    /// `NVE_TEXT_ALIGN_*`.
-    #[nve_abi(offset = 8)]
+    /// `NV_TEXT_ALIGN_*`.
+    #[nativeview_abi(offset = 8)]
     pub text_align: u8,
-    /// `NVE_WHITE_SPACE_*`.
-    #[nve_abi(offset = 9)]
+    /// `NV_WHITE_SPACE_*`.
+    #[nativeview_abi(offset = 9)]
     pub white_space: u8,
-    /// `NVE_WORD_BREAK_*`.
-    #[nve_abi(offset = 10)]
+    /// `NV_WORD_BREAK_*`.
+    #[nativeview_abi(offset = 10)]
     pub word_break: u8,
-    /// `NVE_OVERFLOW_WRAP_*`.
-    #[nve_abi(offset = 11)]
+    /// `NV_OVERFLOW_WRAP_*`.
+    #[nativeview_abi(offset = 11)]
     pub overflow_wrap: u8,
-    /// `NVE_BASE_DIR_{AUTO,LTR,RTL}`.
-    #[nve_abi(offset = 12)]
+    /// `NV_BASE_DIR_{AUTO,LTR,RTL}`.
+    #[nativeview_abi(offset = 12)]
     pub base_direction: u8,
-    /// `NVE_PARAGRAPH_FLAG_*` bitflags.
-    #[nve_abi(offset = 13)]
+    /// `NV_PARAGRAPH_FLAG_*` bitflags.
+    #[nativeview_abi(offset = 13)]
     pub flags: u8,
     /// Must be `0`.
-    #[nve_abi(offset = 14)]
+    #[nativeview_abi(offset = 14)]
     pub _reserved: u16,
     /// Always resolved contiguous UTF-8 paragraph text.
-    pub text: NveStrSlice,
+    pub text: NvStrSlice,
     /// Borrowed `store.text_slab()` for `run.font_family_{off,len}`.
-    pub font_families_slab: NveStrSlice,
-    /// Borrowed slice of `run_count` [`NveTextRun`] entries.
-    pub runs: *const NveTextRun,
+    pub font_families_slab: NvStrSlice,
+    /// Borrowed slice of `run_count` [`NvTextRun`] entries.
+    pub runs: *const NvTextRun,
 }

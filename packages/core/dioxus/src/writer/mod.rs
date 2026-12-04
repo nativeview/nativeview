@@ -1,5 +1,5 @@
-//! `NveMutationWriter` & ephemeral `StoreMutationTx<'_>` — bridges `dioxus_core::WriteMutations`
-//! directly into an owned [`NodeStore`] via [`nve_store::Transaction`] with zero `NodeRecord`
+//! `NvMutationWriter` & ephemeral `StoreMutationTx<'_>` — bridges `dioxus_core::WriteMutations`
+//! directly into an owned [`NodeStore`] via [`nativeview_store::Transaction`] with zero `NodeRecord`
 //! mirroring, zero `Box<NodeExtras>`, zero `ComponentKind`, and zero `set_raw_prop`.
 
 mod aria_attrs;
@@ -21,18 +21,18 @@ mod tests;
 use std::rc::Rc;
 
 use dioxus_core::{AnyValue, ElementId, TemplateAttribute, TemplateNode};
-use nve_abi::SurfaceId;
-use nve_tables::interaction::CursorKind;
-use nve_tables::tables::{
+use nativeview_abi::SurfaceId;
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::tables::{
     self, AriaRole, FontStyle, Interaction, Scroll, TextContent, TextDecoration, Typography,
     VerticalAlign,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
 
 pub use drag_attrs::{DropAccept, DropEffectAttr};
 pub use listeners::{table_listener_attr, TableListenerAttr};
 
-use crate::hot_patch::{HotPatchIndex, NVE_TEMPLATE_ATTR};
+use crate::hot_patch::{HotPatchIndex, NV_TEMPLATE_ATTR};
 use crate::typed_style::TypedStyle;
 use element_map::ElementMap;
 use node_slot_table::NodeSlotTable;
@@ -77,7 +77,7 @@ impl StoredTypedStyle {
 }
 
 /// Bridges Dioxus 0.7 `WriteMutations` straight into a single-owner [`NodeStore`].
-pub struct NveMutationWriter {
+pub struct NvMutationWriter {
     pub(crate) surface_id: SurfaceId,
     pub(crate) store: NodeStore,
     pub(crate) changes: ChangeSet,
@@ -105,13 +105,13 @@ pub struct NveMutationWriter {
     /// Active nodes carrying `Interaction::global_key_target == true` so
     /// [`Self::resolve_shortcuts_listener`] exits in 1 branch O(1) on the common 0-target path.
     pub(crate) global_key_targets: Vec<NodeId>,
-    /// Live template anchor index (`__nve_tpl`) and zero-alloc hot-patch scratch buffers.
+    /// Live template anchor index (`__nv_tpl`) and zero-alloc hot-patch scratch buffers.
     pub(crate) hot_patch: HotPatchIndex,
     #[cfg(test)]
     pub(crate) standalone_replay_count: usize,
 }
 
-impl NveMutationWriter {
+impl NvMutationWriter {
     pub fn new(surface_id: SurfaceId) -> Self {
         tables::register_core_tables();
         let mut store = NodeStore::new();
@@ -253,7 +253,7 @@ impl NveMutationWriter {
 
     /// Applies one Tier-1 hot patch directly in a single [`Transaction`] with zero steady-state
     /// heap allocations.
-    pub fn apply_hot_patch(&mut self, patch: &nve_engine::HotPatchMsg) -> bool {
+    pub fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool {
         self.with_transaction(|mtx| mtx.apply_hot_patch(patch))
     }
 }
@@ -388,13 +388,13 @@ impl StoreMutationTx<'_, '_> {
         if layers == 0 {
             return;
         }
-        if layers & nve_tables::STYLE_LAYER_LAYOUT != 0 {
+        if layers & nativeview_tables::STYLE_LAYER_LAYOUT != 0 {
             self.tx.detach::<tables::Layout>(node);
         }
-        if layers & nve_tables::STYLE_LAYER_VISUAL != 0 {
+        if layers & nativeview_tables::STYLE_LAYER_VISUAL != 0 {
             self.tx.detach::<tables::Visual>(node);
         }
-        if layers & nve_tables::STYLE_LAYER_TYPOGRAPHY != 0 {
+        if layers & nativeview_tables::STYLE_LAYER_TYPOGRAPHY != 0 {
             self.tx.detach::<tables::Typography>(node);
         }
         if let Some(ts) = self.typed_styles.get(node) {
@@ -487,7 +487,7 @@ impl StoreMutationTx<'_, '_> {
                 self.attach_tag_defaults(node, tag);
                 for attr in *attrs {
                     if let TemplateAttribute::Static { name, value, .. } = attr {
-                        if *name == NVE_TEMPLATE_ATTR {
+                        if *name == NV_TEMPLATE_ATTR {
                             self.hot_patch.register_tag(node, value);
                         } else {
                             self.apply_str_attr(node, name, value);

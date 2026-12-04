@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-adaptive-paint`: sparse 4-word `AdaptivePaint` row
+//! Criterion micro-benchmarks for `nativeview-adaptive-paint`: sparse 4-word `AdaptivePaint` row
 //! reads/writes and system-color fallback lookups.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_adaptive_paint::{default_system_fallbacks, AdaptivePaint, SemanticTone, SystemColor};
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_adaptive_paint::{default_system_fallbacks, AdaptivePaint, SemanticTone, SystemColor};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_adaptive_paint(c: &mut Criterion) {
         let mut store = NodeStore::new();

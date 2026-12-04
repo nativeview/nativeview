@@ -1,7 +1,7 @@
-//! Hardened AST-based detector for `#[...nve_hybrid_spec...]` attributes in Rust source files.
+//! Hardened AST-based detector for `#[...nativeview_hybrid_spec...]` attributes in Rust source files.
 //!
-//! Used by `nve codegen abi` discovery and `[INV:direct-ffi-specs-discovered]` guards to find every
-//! Rust file that invokes `nve_hybrid_spec` — including aliased imports, `#[cfg_attr(...)]`, and
+//! Used by `nv codegen abi` discovery and `[INV:direct-ffi-specs-discovered]` guards to find every
+//! Rust file that invokes `nativeview_hybrid_spec` — including aliased imports, `#[cfg_attr(...)]`, and
 //! nested items inside `mod` / `fn` / `impl` / `trait` / `const` / `static` bodies — while ignoring
 //! comments and string literals, and bounding parser recursion via [`super::stack::parse_on_stack`].
 
@@ -18,9 +18,9 @@ use syn::{
 use super::types::syn_error;
 use super::{SPEC_ATTR, all_item_attrs, stack};
 
-/// True if `source` parses as Rust invoking `nve_hybrid_spec` via any direct, qualified, aliased,
+/// True if `source` parses as Rust invoking `nativeview_hybrid_spec` via any direct, qualified, aliased,
 /// or `#[cfg_attr(...)]` attribute on any item (including inside `mod`, `fn`, `impl`, `trait`,
-/// `const`, or `static` bodies), or mentions `nve_hybrid_spec` and fails to parse (so syntax errors
+/// `const`, or `static` bodies), or mentions `nativeview_hybrid_spec` and fails to parse (so syntax errors
 /// or oversized nesting in a spec file surface loudly). Comments and string literals return `false`.
 pub fn source_has_hybrid_spec_attr(source: &str) -> bool {
     if !source.contains(SPEC_ATTR) {
@@ -301,80 +301,80 @@ mod tests {
     #[test]
     fn detects_direct_and_qualified_spec_attrs() {
         assert!(source_has_hybrid_spec_attr(
-            "#[nve_hybrid_spec(namespace = \"demo\")]\npub mod ffi {}\n"
+            "#[nativeview_hybrid_spec(namespace = \"demo\")]\npub mod ffi {}\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "#[nve_hybrid_macros::nve_hybrid_spec(namespace = \"demo\")]\npub mod ffi {}\n"
+            "#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"demo\")]\npub mod ffi {}\n"
         ));
         // Works on non-mod item kinds too (`Impl`, `Const`, `Static`, `Type`, `Union`, `Use`, `Macro`).
         assert!(source_has_hybrid_spec_attr(
-            "#[nve_hybrid_spec]\nconst X: u32 = 1;\n"
+            "#[nativeview_hybrid_spec]\nconst X: u32 = 1;\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "#[nve_hybrid_spec]\ntype Alias = u32;\n"
+            "#[nativeview_hybrid_spec]\ntype Alias = u32;\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "struct S;\n#[nve_hybrid_spec]\nimpl S {}\n"
+            "struct S;\n#[nativeview_hybrid_spec]\nimpl S {}\n"
         ));
     }
 
     #[test]
     fn detects_aliased_imports_including_nested_groups_and_renames() {
         assert!(source_has_hybrid_spec_attr(
-            "use nve_hybrid_macros::nve_hybrid_spec as my_spec;\n#[my_spec(namespace = \"demo\")]\npub mod ffi {}\n"
+            "use nativeview_hybrid_macros::nativeview_hybrid_spec as my_spec;\n#[my_spec(namespace = \"demo\")]\npub mod ffi {}\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "use nve_hybrid_macros::{self, sub::{nve_hybrid_spec as renamed_spec}};\n#[renamed_spec]\npub mod ffi {}\n"
+            "use nativeview_hybrid_macros::{self, sub::{nativeview_hybrid_spec as renamed_spec}};\n#[renamed_spec]\npub mod ffi {}\n"
         ));
         // Order-independent & chained renames.
         assert!(source_has_hybrid_spec_attr(
-            "#[second]\npub mod ffi {}\nuse nve_hybrid_macros::nve_hybrid_spec as first;\nuse self::first as second;\n"
+            "#[second]\npub mod ffi {}\nuse nativeview_hybrid_macros::nativeview_hybrid_spec as first;\nuse self::first as second;\n"
         ));
         // Unused alias without attribute must NOT trigger.
         assert!(!source_has_hybrid_spec_attr(
-            "use nve_hybrid_macros::nve_hybrid_spec as my_spec;\npub fn plain() {}\n"
+            "use nativeview_hybrid_macros::nativeview_hybrid_spec as my_spec;\npub fn plain() {}\n"
         ));
     }
 
     #[test]
     fn detects_cfg_attr_direct_qualified_aliased_and_nested() {
         assert!(source_has_hybrid_spec_attr(
-            "#[cfg_attr(all(), nve_hybrid_spec(namespace = \"demo\"))]\npub mod ffi {}\n"
+            "#[cfg_attr(all(), nativeview_hybrid_spec(namespace = \"demo\"))]\npub mod ffi {}\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "#[cfg_attr(target_os = \"macos\", nve_hybrid_macros::nve_hybrid_spec(namespace = \"demo\"))]\npub mod ffi {}\n"
+            "#[cfg_attr(target_os = \"macos\", nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = \"demo\"))]\npub mod ffi {}\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "use nve_hybrid_macros::nve_hybrid_spec as hidden;\n#[cfg_attr(not(test), cfg_attr(all(), hidden(namespace = \"demo\")))]\npub mod ffi {}\n"
+            "use nativeview_hybrid_macros::nativeview_hybrid_spec as hidden;\n#[cfg_attr(not(test), cfg_attr(all(), hidden(namespace = \"demo\")))]\npub mod ffi {}\n"
         ));
-        // `cfg_attr` whose attribute is `doc = "nve_hybrid_spec"` must NOT trigger.
+        // `cfg_attr` whose attribute is `doc = "nativeview_hybrid_spec"` must NOT trigger.
         assert!(!source_has_hybrid_spec_attr(
-            "#[cfg_attr(all(), doc = \"#[nve_hybrid_spec]\")]\npub mod ffi {}\n"
+            "#[cfg_attr(all(), doc = \"#[nativeview_hybrid_spec]\")]\npub mod ffi {}\n"
         ));
     }
 
     #[test]
     fn detects_nested_mod_inside_fn_and_const_bodies() {
         assert!(source_has_hybrid_spec_attr(
-            "fn wrapper() {\n    #[nve_hybrid_spec(namespace = \"hidden\")]\n    pub mod ffi {}\n}\n"
+            "fn wrapper() {\n    #[nativeview_hybrid_spec(namespace = \"hidden\")]\n    pub mod ffi {}\n}\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "fn wrapper() {\n    use nve_hybrid_macros::nve_hybrid_spec as local_spec;\n    if true {\n        #[local_spec]\n        pub mod ffi {}\n    }\n}\n"
+            "fn wrapper() {\n    use nativeview_hybrid_macros::nativeview_hybrid_spec as local_spec;\n    if true {\n        #[local_spec]\n        pub mod ffi {}\n    }\n}\n"
         ));
         assert!(source_has_hybrid_spec_attr(
-            "const _: () = {\n    #[nve_hybrid_spec]\n    mod hidden {}\n};\n"
+            "const _: () = {\n    #[nativeview_hybrid_spec]\n    mod hidden {}\n};\n"
         ));
     }
 
     #[test]
     fn ignores_comments_doc_comments_and_string_literals() {
         let src = r##"
-// #[nve_hybrid_spec(namespace = "commented")]
-/* #[nve_hybrid_macros::nve_hybrid_spec] pub mod ffi {} */
-/// Mentions `#[nve_hybrid_spec]` in a doc comment.
-pub const SAMPLE: &str = "#[nve_hybrid_spec(namespace = \"literal\")] pub mod ffi {}";
+// #[nativeview_hybrid_spec(namespace = "commented")]
+/* #[nativeview_hybrid_macros::nativeview_hybrid_spec] pub mod ffi {} */
+/// Mentions `#[nativeview_hybrid_spec]` in a doc comment.
+pub const SAMPLE: &str = "#[nativeview_hybrid_spec(namespace = \"literal\")] pub mod ffi {}";
 pub fn raw() -> &'static str {
-    r#"use nve_hybrid_macros::nve_hybrid_spec as s; #[s] mod m {}"#
+    r#"use nativeview_hybrid_macros::nativeview_hybrid_spec as s; #[s] mod m {}"#
 }
 "##;
         assert!(!source_has_hybrid_spec_attr(src));

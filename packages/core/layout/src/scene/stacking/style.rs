@@ -3,12 +3,12 @@
 
 use std::cell::Cell;
 
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
     Display, Interaction, Isolation, Overflow, Position, Scroll, TextContent, is_closed_overlay,
     is_translucent_opacity,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 use crate::MAX_TREE_DEPTH;
 

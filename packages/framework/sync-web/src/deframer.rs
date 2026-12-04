@@ -1,13 +1,13 @@
-//! Bounded zero-copy fast-path stream deframer for `NveWireFrame` v2 over WebTransport bidi
-//! byte streams (matching `nve-wire/src/framing.rs` self-delimiting wire framing).
+//! Bounded zero-copy fast-path stream deframer for `NvWireFrame` v2 over WebTransport bidi
+//! byte streams (matching `nativeview-wire/src/framing.rs` self-delimiting wire framing).
 
-use nve_wire_core::{
-    NveWireHeader, DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES, NVE_WIRE_HEADER_SIZE,
+use nativeview_wire_core::{
+    NvWireHeader, DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES, NV_WIRE_HEADER_SIZE,
 };
 
 use crate::config::WebSyncError;
 
-/// Incremental bounded `NveWireFrame` v2 deframer for byte-oriented streams (WebTransport).
+/// Incremental bounded `NvWireFrame` v2 deframer for byte-oriented streams (WebTransport).
 ///
 /// Enforces `max_frame_bytes` from the 16-byte header BEFORE copying full payloads: the internal
 /// carry buffer stores at most ONE incomplete straddling frame. Once that frame completes, all
@@ -53,15 +53,15 @@ impl WireStreamDeframer {
         // Slow path: complete the single carried partial frame with header-first validation
         // BEFORE copying payload bytes, then drop straight into the zero-copy fast path.
         if !self.buf.is_empty() {
-            if self.buf.len() < NVE_WIRE_HEADER_SIZE {
-                let need_hdr = (NVE_WIRE_HEADER_SIZE - self.buf.len()).min(chunk.len());
+            if self.buf.len() < NV_WIRE_HEADER_SIZE {
+                let need_hdr = (NV_WIRE_HEADER_SIZE - self.buf.len()).min(chunk.len());
                 self.buf.extend_from_slice(&chunk[..need_hdr]);
                 off = need_hdr;
-                if self.buf.len() < NVE_WIRE_HEADER_SIZE {
+                if self.buf.len() < NV_WIRE_HEADER_SIZE {
                     return Ok(0);
                 }
             }
-            let hdr = NveWireHeader::decode(&self.buf, self.max_frame_bytes)?;
+            let hdr = NvWireHeader::decode(&self.buf, self.max_frame_bytes)?;
             let total = hdr.total_wire_len();
             let rem_needed = total.saturating_sub(self.buf.len());
             let avail = chunk.len() - off;
@@ -78,8 +78,8 @@ impl WireStreamDeframer {
         }
 
         // Zero-copy fast path for all complete frames remaining in `chunk[off..]`.
-        while chunk.len() - off >= NVE_WIRE_HEADER_SIZE {
-            let hdr = NveWireHeader::decode(&chunk[off..], self.max_frame_bytes)?;
+        while chunk.len() - off >= NV_WIRE_HEADER_SIZE {
+            let hdr = NvWireHeader::decode(&chunk[off..], self.max_frame_bytes)?;
             let total = hdr.total_wire_len();
             if chunk.len() - off < total {
                 break;

@@ -16,7 +16,7 @@ valid:
     }
   - |
     #[cfg(test)]
-    impl nve_store::WordValue for DirectCfgTest {}
+    impl nativeview_store::WordValue for DirectCfgTest {}
   - |
     #[cfg(all(test, unix))]
     #[allow(dead_code)]
@@ -25,7 +25,7 @@ invalid:
   - |
     impl WordValue for CustomProp {}
   - |
-    impl<T> nve_store::WordValue for GenericProp<T> {}
+    impl<T> nativeview_store::WordValue for GenericProp<T> {}
   - |
     impl crate::WordValue for CratePathProp {}
   - |

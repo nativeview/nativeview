@@ -1,21 +1,21 @@
 //! `wasm32` root-delegated drop-target listeners (`dragenter`, `dragover`, `dragleave`, `drop`)
-//! with synchronous `preventDefault()` + `dropEffect`, zero-recomposition `[data-nve-drag-over]`,
+//! with synchronous `preventDefault()` + `dropEffect`, zero-recomposition `[data-nv-drag-over]`,
 //! non-flickering child-hover diffing, and sandboxed `web_sys::File` handle registration.
 
-use nve_abi::{
+use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
     DragSourceKind, EventFlags, NodeId, MAX_DRAG_FILES,
 };
-use nve_tables::tables::{DragDrop, DropEffect};
+use nativeview_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::JsCast;
 
 use crate::drag_dom::{
     collect_matching_drop_targets, drag_flags, extract_dt_types, on_root, reconcile_drag_entered,
     DragDomState, DRAG_OVER_ATTR,
 };
-use nve_engine::drag::{
+use nativeview_engine::drag::{
     build_internal_drag_payload, drop_effect_web_str, parse_uri_list, resolve_matched_drop_effect,
-    NVE_INTERNAL_DRAG_MIME,
+    NV_INTERNAL_DRAG_MIME,
 };
 use crate::events::{collect_ancestors, owned_target, target_to_element, DomListenerGuard};
 use crate::events_dom::EventSinks;
@@ -56,7 +56,7 @@ fn attach_dragenter(
         let is_internal = active_snap.is_some()
             || type_refs
                 .iter()
-                .any(|t| t.eq_ignore_ascii_case(NVE_INTERNAL_DRAG_MIME));
+                .any(|t| t.eq_ignore_ascii_case(NV_INTERNAL_DRAG_MIME));
 
         let matched = {
             let st = sinks.state.borrow();
@@ -156,7 +156,7 @@ fn attach_dragover(
         let is_internal = active_snap.is_some()
             || type_refs
                 .iter()
-                .any(|t| t.eq_ignore_ascii_case(NVE_INTERNAL_DRAG_MIME));
+                .any(|t| t.eq_ignore_ascii_case(NV_INTERNAL_DRAG_MIME));
 
         let matched = {
             let st = sinks.state.borrow();
@@ -341,7 +341,7 @@ fn attach_drop(
         let is_internal = active_snap.is_some()
             || type_refs
                 .iter()
-                .any(|t| t.eq_ignore_ascii_case(NVE_INTERNAL_DRAG_MIME));
+                .any(|t| t.eq_ignore_ascii_case(NV_INTERNAL_DRAG_MIME));
 
         let matched = {
             let st = sinks.state.borrow();

@@ -1,6 +1,6 @@
-#[nve_hybrid_spec(namespace = "dev.nve.components")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.components")]
 pub mod data_grid {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum GridDensity {
         Compact = 0,
@@ -8,7 +8,7 @@ pub mod data_grid {
         Relaxed = 2,
     }
 
-    #[nve_hybrid_view(name = "DataGrid")]
+    #[nv_hybrid_view(name = "DataGrid")]
     pub trait DataGridSpec {
         #[prop(default = GridDensity::Normal)]
         fn density(&self) -> GridDensity;
@@ -20,10 +20,10 @@ pub mod data_grid {
         fn columns(&self) -> Vec<String>;
 
         #[prop]
-        fn meta(&self) -> NveValue;
+        fn meta(&self) -> NvValue;
 
         #[event]
-        fn on_row_select(&self, row_index: i32, note: Option<String>, extra: NveValue);
+        fn on_row_select(&self, row_index: i32, note: Option<String>, extra: NvValue);
 
         fn scroll_to_row(&self, index: i32, animated: Option<bool>);
     }

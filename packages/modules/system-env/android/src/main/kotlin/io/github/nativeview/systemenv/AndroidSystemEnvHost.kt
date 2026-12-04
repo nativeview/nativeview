@@ -1,0 +1,158 @@
+package io.github.nativeview.systemenv
+
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import android.provider.Settings
+import android.text.TextUtils
+import android.text.format.DateFormat
+import android.util.TypedValue
+import android.view.View
+import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.HybridSystemEnvHost
+import io.github.nativeview.hybrid.LocaleSnapshot
+import io.github.nativeview.hybrid.RawColorScheme
+import io.github.nativeview.hybrid.RawContrastLevel
+import io.github.nativeview.hybrid.RawThemeSnapshot
+import io.github.nativeview.hybrid.SystemEnvHostBridge
+import io.github.nativeview.hybrid.TextDirection
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
+
+/**
+ * Native Android Direct-FFI system-environment leaf (`Configuration`, `DisplayMetrics`,
+ * `UiModeManager`, `DateFormat`, retained `theme_changed` / `locale_changed` push).
+ */
+class AndroidSystemEnvHost(
+    private val context: Context,
+    private val themeEmitter: ((Long, RawThemeSnapshot) -> Int)? = null,
+    private val localeEmitter: ((Long, LocaleSnapshot) -> Int)? = null,
+) : HybridSystemEnvHost {
+    @Volatile private var eventSinkFnPtr: Long = 0L
+
+    fun attachEventSink(sinkFnPtr: Long) {
+        eventSinkFnPtr = sinkFnPtr
+    }
+
+    fun detachEventSink() {
+        eventSinkFnPtr = 0L
+    }
+
+    override fun getTheme(surfaceToken: Long): RawThemeSnapshot =
+        snapshotTheme(context.resources.configuration)
+
+    override fun getLocale(surfaceToken: Long): LocaleSnapshot =
+        snapshotLocale(context.resources.configuration)
+
+    fun snapshotTheme(config: Configuration): RawThemeSnapshot {
+        val scheme = when (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) {
+            Configuration.UI_MODE_NIGHT_YES -> RawColorScheme.Dark
+            Configuration.UI_MODE_NIGHT_NO -> RawColorScheme.Light
+            else -> RawColorScheme.Unspecified
+        }
+        val contrast = if (Build.VERSION.SDK_INT >= 34) {
+            val umm = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            if (umm != null && umm.contrast >= 0.5f) RawContrastLevel.High else RawContrastLevel.Standard
+        } else {
+            RawContrastLevel.Standard
+        }
+        val animScale = try {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f)
+        } catch (_: Throwable) {
+            1.0f
+        }
+        val reducedMotion = animScale == 0.0f
+        val accentRgba = resolveAccentRgba()
+        val fontScale = if (config.fontScale.isFinite() && config.fontScale > 0f) config.fontScale else 1.0f
+        val density = context.resources.displayMetrics.density.let { if (it.isFinite() && it > 0f) it else 1.0f }
+        return RawThemeSnapshot(
+            colorScheme = scheme,
+            contrast = contrast,
+            reducedMotion = reducedMotion,
+            reducedTransparency = false,
+            accentRgba = accentRgba,
+            fontScaleX1000 = (fontScale * 1000f).roundToInt().coerceIn(500, 3500),
+            scaleFactorX100 = (density * 100f).roundToInt().coerceIn(50, 1000),
+        )
+    }
+
+    fun snapshotLocale(config: Configuration): LocaleSnapshot {
+        val locales = config.locales
+        val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        val tag = locale.toLanguageTag().ifEmpty { "en-US" }
+        val lang = locale.language.ifEmpty { "en" }
+        val region = locale.country
+        val dir = if (TextUtils.getLayoutDirectionFromLocale(locale) == View.LAYOUT_DIRECTION_RTL) {
+            TextDirection.Rtl
+        } else {
+            TextDirection.Ltr
+        }
+        val is24h = try {
+            DateFormat.is24HourFormat(context)
+        } catch (_: Throwable) {
+            false
+        }
+        val tz = TimeZone.getDefault().id.ifEmpty { "UTC" }
+        return LocaleSnapshot(
+            tag = tag,
+            language = lang,
+            region = region,
+            textDirection = dir,
+            uses24hClock = is24h,
+            timezone = tz,
+        )
+    }
+
+    fun emitCurrentSnapshots(targetToken: Long = 0L): Int =
+        onConfigurationChanged(context.resources.configuration, targetToken)
+
+    fun onConfigurationChanged(newConfig: Configuration? = null, targetToken: Long = 0L): Int {
+        val cfg = newConfig ?: context.resources.configuration
+        val theme = snapshotTheme(cfg)
+        val locale = snapshotLocale(cfg)
+        val stTheme = emitTheme(targetToken, theme)
+        val stLocale = emitLocale(targetToken, locale)
+        return if (stTheme < 0) stTheme else stLocale
+    }
+
+    private fun emitTheme(targetToken: Long, snapshot: RawThemeSnapshot): Int {
+        themeEmitter?.let { return it(targetToken, snapshot) }
+        val fn = eventSinkFnPtr
+        if (fn == 0L) return WireCodec.ModStatus.OK.code
+        return SystemEnvHostBridge.emitThemeChanged(fn, 0L, targetToken, snapshot)
+    }
+
+    private fun emitLocale(targetToken: Long, locale: LocaleSnapshot): Int {
+        localeEmitter?.let { return it(targetToken, locale) }
+        val fn = eventSinkFnPtr
+        if (fn == 0L) return WireCodec.ModStatus.OK.code
+        return SystemEnvHostBridge.emitLocaleChanged(fn, 0L, targetToken, locale)
+    }
+
+    private fun resolveAccentRgba(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val argb = context.getColor(android.R.color.system_accent1_500)
+                return argbToRgba(argb)
+            } catch (_: Throwable) {
+                // Fall through to theme attribute.
+            }
+        }
+        val tv = TypedValue()
+        if (context.theme?.resolveAttribute(android.R.attr.colorAccent, tv, true) == true &&
+            tv.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT
+        ) {
+            return argbToRgba(tv.data)
+        }
+        return DEFAULT_ACCENT_RGBA
+    }
+
+    companion object {
+        private const val DEFAULT_ACCENT_RGBA = 0x007A_FFFF
+
+        internal fun argbToRgba(argb: Int): Int =
+            ((argb and 0x00FF_FFFF) shl 8) or ((argb ushr 24) and 0xFF)
+    }
+}

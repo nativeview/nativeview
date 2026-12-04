@@ -38,7 +38,7 @@ pub fn bitmap_font_metrics(font_size: f32) -> BitmapFontMetrics {
 /// 5x7 bitmap text layout & faux-bold pass iterator for the fontless Skia canvas fallback
 /// (`gpu::skia_primitives`): alignment, vertical padding, and faux-bold (`+1.0` logical px).
 pub(crate) fn for_each_bitmap_glyph_pass(
-    rect: nve_engine::LayoutRect,
+    rect: nativeview_engine::LayoutRect,
     text: &str,
     font_size: f32,
     font_weight: u16,
@@ -108,15 +108,15 @@ pub(crate) fn for_each_bitmap_cell_in_glyph(
     }
 }
 
-/// [`nve_layout::TextMeasurer`] backed by the embedded 5x7 bitmap font metrics.
+/// [`nativeview_layout::TextMeasurer`] backed by the embedded 5x7 bitmap font metrics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BitmapFontTextMeasurer;
 
-impl nve_layout::TextMeasurer for BitmapFontTextMeasurer {
+impl nativeview_layout::TextMeasurer for BitmapFontTextMeasurer {
     fn measure(
         &self,
         text: &str,
-        style: &nve_layout::TextStyle<&str>,
+        style: &nativeview_layout::TextStyle<&str>,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         self.measure_text(text, style.font_size, max_width.filter(|_| style.wraps()))

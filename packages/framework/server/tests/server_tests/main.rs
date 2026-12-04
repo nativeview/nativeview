@@ -1,4 +1,4 @@
-//! Shared harness, test procedures, and `CountingAlloc` global allocator for `nve-server`
+//! Shared harness, test procedures, and `CountingAlloc` global allocator for `nativeview-server`
 //! integration tests (split across `csrf_auth_tests` and `dispatch_tests` to stay well under
 //! the 650-line file cap).
 
@@ -11,8 +11,8 @@ use core::future::Future;
 use core::task::{Context, Poll, Waker};
 
 use http::HeaderMap;
-use nve_rpc::{procedures, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, Tag64};
-use nve_server::{
+use nativeview_rpc::{procedures, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, Tag64};
+use nativeview_server::{
     extract_cookie_value, extract_credential, AuthCredential, AuthError, AuthResolver, CsrfPolicy,
     Cx, RpcRegistry, Server, ServerConfig,
 };
@@ -28,7 +28,7 @@ pub(crate) fn block_on<F: Future>(fut: F) -> F::Output {
     ready.expect("sans-I/O test future unexpectedly yielded Poll::Pending")
 }
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -104,7 +104,7 @@ impl AuthResolver<(), String> for DemoAuth {
         _state: &(),
         headers: &HeaderMap,
     ) -> Option<Result<String, AuthError>> {
-        Some(match extract_credential(headers, "nve_session") {
+        Some(match extract_credential(headers, "nv_session") {
             AuthCredential::Bearer("native-token") => Ok("native-user".to_owned()),
             AuthCredential::Cookie("web-cookie") => Ok("web-user".to_owned()),
             AuthCredential::None => Err(AuthError::unauthenticated("missing credentials")),
@@ -116,7 +116,7 @@ impl AuthResolver<(), String> for DemoAuth {
         &'a self,
         state: &'a (),
         headers: &'a HeaderMap,
-    ) -> nve_rpc::BoxFuture<'a, Result<String, AuthError>> {
+    ) -> nativeview_rpc::BoxFuture<'a, Result<String, AuthError>> {
         let res = self.try_resolve_sync(state, headers).expect("sync auth");
         Box::pin(async move { res })
     }
@@ -132,8 +132,8 @@ impl AuthResolver<(), String> for CookieFirstBuggyAuth {
         &'a self,
         _state: &'a (),
         headers: &'a HeaderMap,
-    ) -> nve_rpc::BoxFuture<'a, Result<String, AuthError>> {
-        let res = if let Some(c) = extract_cookie_value(headers, "nve_session") {
+    ) -> nativeview_rpc::BoxFuture<'a, Result<String, AuthError>> {
+        let res = if let Some(c) = extract_cookie_value(headers, "nv_session") {
             Ok(format!("cookie:{c}"))
         } else {
             Err(AuthError::unauthenticated("no cookie visible"))

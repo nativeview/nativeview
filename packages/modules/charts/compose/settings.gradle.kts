@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-charts-compose"
+rootProject.name = "nativeview-charts-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-charts-android" }
+    includeBuild("../android") { name = "nativeview-charts-android" }
 }

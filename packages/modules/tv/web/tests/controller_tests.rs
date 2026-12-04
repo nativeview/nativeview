@@ -4,11 +4,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
-use nve_abi::EventBatchBuf;
-use nve_engine::ext::input::{Disposition, InputInterceptor};
-use nve_tv::{NodeId, RemoteAction, SpatialFocusNode, SpatialRect, WebTvPlatform};
-use nve_tv_web::{SelectActivation, WebTvConfig, WebTvController};
+use nativeview_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
+use nativeview_abi::EventBatchBuf;
+use nativeview_engine::ext::input::{Disposition, InputInterceptor};
+use nativeview_tv::{NodeId, RemoteAction, SpatialFocusNode, SpatialRect, WebTvPlatform};
+use nativeview_tv_web::{SelectActivation, WebTvConfig, WebTvController};
 
 const CONSUMED: Disposition = Disposition::ConsumedPreventDefault;
 const PASS: Disposition = Disposition::PassThrough;
@@ -293,7 +293,7 @@ fn text_inputs_ime_and_shortcuts_pass_through_and_back_releases_the_input() {
     };
     assert_eq!(backend.run_key_down(&composing, || Some(true)), PASS);
     let shortcut = WebKeyDown {
-        modifiers: nve_abi::EventFlags::MOD_CTRL,
+        modifiers: nativeview_abi::EventFlags::MOD_CTRL,
         ..key("ArrowRight", 39)
     };
     assert_eq!(backend.run_key_down(&shortcut, || Some(true)), PASS);
@@ -355,7 +355,7 @@ fn widgets_that_own_arrows_receive_them_on_their_axes() {
     assert_eq!(
         backend.run_key_down(&opted_out, || Some(true)),
         PASS,
-        "data-nve-spatial-nav=off"
+        "data-nv-spatial-nav=off"
     );
     // Non-arrow TV keys inside such widgets are still TV keys.
     let enter = WebKeyDown {
@@ -386,7 +386,7 @@ fn unhandled_actions_pass_through_and_handlers_reenter_the_controller() {
         let engine_focus = tv.with_engine(|e| e.focused()).flatten();
         let nested = (action == RemoteAction::ColorGreen).then(|| {
             let mut batch = EventBatchBuf::new();
-            key("ArrowRight", 39).write(nve_abi::SurfaceId::ROOT, &mut batch);
+            key("ArrowRight", 39).write(nativeview_abi::SurfaceId::ROOT, &mut batch);
             let ev = batch.as_validated().get(0).expect("key down");
             InputInterceptor::intercept(&mut tv.clone(), &ev, &mut WebKeyContext::default())
         });
@@ -523,7 +523,7 @@ fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press
 fn earlier_interceptors_win_and_later_ones_see_pass_through_keys() {
     struct ArrowLeftOwner;
     impl InputInterceptor<WebKeyContext> for ArrowLeftOwner {
-        fn intercept(&mut self, ev: &nve_abi::ValidatedEvent<'_>, _: &mut WebKeyContext) -> Disposition {
+        fn intercept(&mut self, ev: &nativeview_abi::ValidatedEvent<'_>, _: &mut WebKeyContext) -> Disposition {
             if ev.key() == "ArrowLeft" {
                 Disposition::Consumed
             } else {
@@ -625,15 +625,15 @@ fn select_activation_is_native_only_for_enter_on_focused_natively_activatable_el
         );
     }
     assert_eq!(
-        nve_tv_web::platform::register_platform_keys(WebTvPlatform::Tizen),
+        nativeview_tv_web::platform::register_platform_keys(WebTvPlatform::Tizen),
         0
     );
-    assert!(!nve_tv_web::platform::exit_to_platform(
+    assert!(!nativeview_tv_web::platform::exit_to_platform(
         WebTvPlatform::WebOs
     ));
-    assert!(!nve_tv_web::platform::set_xbox_gamepad_emulation(false));
+    assert!(!nativeview_tv_web::platform::set_xbox_gamepad_emulation(false));
     assert_eq!(
-        nve_tv_web::platform::detect_platform(),
+        nativeview_tv_web::platform::detect_platform(),
         WebTvPlatform::Standard
     );
 }

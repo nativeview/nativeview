@@ -7,10 +7,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use nve_abi::NveHostEventBatchBuilder;
+use nativeview_abi::NvHostEventBatchBuilder;
 #[cfg(feature = "dev")]
-use nve_backend_web::microtask::debug_microtask_counts;
-use nve_backend_web::microtask::{cancel_owner_microtasks, enqueue_macrotask, enqueue_microtask};
+use nativeview_backend_web::microtask::debug_microtask_counts;
+use nativeview_backend_web::microtask::{cancel_owner_microtasks, enqueue_macrotask, enqueue_microtask};
 
 use crate::host_direct::{WebDirectCompletion, WebDirectEvent};
 use crate::session::WebAppSession;
@@ -53,7 +53,7 @@ pub trait WebHostDrainBackend: 'static {
     fn drain_into_session(
         &self,
         session: &mut WebAppSession,
-        batch_builder: &mut NveHostEventBatchBuilder,
+        batch_builder: &mut NvHostEventBatchBuilder,
         completions: &mut Vec<WebDirectCompletion>,
         events: &mut Vec<WebDirectEvent>,
     ) -> bool;
@@ -77,7 +77,7 @@ impl<B: WebHostDrainBackend> WebHostDrainGuard<B> {
         let active = Rc::new(Cell::new(true));
         let scheduled = Rc::new(Cell::new(false));
         let borrow_retries = Rc::new(Cell::new(0u8));
-        let batch_builder = Rc::new(RefCell::new(NveHostEventBatchBuilder::with_capacity(1024)));
+        let batch_builder = Rc::new(RefCell::new(NvHostEventBatchBuilder::with_capacity(1024)));
         let direct_completions = Rc::new(RefCell::new(Vec::<WebDirectCompletion>::with_capacity(16)));
         let direct_events = Rc::new(RefCell::new(Vec::<WebDirectEvent>::with_capacity(16)));
         let owner_key = backend.owner_key();

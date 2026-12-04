@@ -1,9 +1,9 @@
-//! Browser `wasm32` leaf provider for `nve-clipboard` (`NVE_MOD_CLIPBOARD_SERVICE_ID`).
+//! Browser `wasm32` leaf provider for `nativeview-clipboard` (`NV_MOD_CLIPBOARD_SERVICE_ID`).
 //!
 //! Uses a synchronous shadow buffer + DOM `copy`/`cut`/`paste` listeners alongside asynchronous
 //! `ClipboardAsyncBackend::{read_text_async, write_text_async}` paths for
 //! `navigator.clipboard.{readText, writeText}()` managed through
-//! `nve_host_services::ReentrantSlotSlab` keyed by globally unique atomic tokens (zero
+//! `nativeview_host_services::ReentrantSlotSlab` keyed by globally unique atomic tokens (zero
 //! `unsafe impl Send`, zero cross-surface ID collisions, zero re-entrant closure UAF, zero leaked
 //! closures).
 
@@ -12,15 +12,15 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::NveModStatus;
-use nve_clipboard::spec::{
+use nativeview_abi::NvModStatus;
+use nativeview_clipboard::spec::{
     ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend,
 };
-use nve_clipboard::{has_non_empty_text, validate_clipboard_text, ClipboardBackend};
-use nve_host_services::ServiceError;
+use nativeview_clipboard::{has_non_empty_text, validate_clipboard_text, ClipboardBackend};
+use nativeview_host_services::ServiceError;
 
-pub(crate) type AsyncReadDone = Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>;
-pub(crate) type AsyncWriteDone = Box<dyn FnOnce(Result<(), NveModStatus>) + Send>;
+pub(crate) type AsyncReadDone = Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>;
+pub(crate) type AsyncWriteDone = Box<dyn FnOnce(Result<(), NvModStatus>) + Send>;
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) enum PendingCallback {
@@ -32,8 +32,8 @@ pub(crate) enum PendingCallback {
 impl PendingCallback {
     pub(crate) fn cancel(self) {
         match self {
-            Self::Read(cb) => cb(Err(NveModStatus::Cancelled)),
-            Self::Write(cb) => cb(Err(NveModStatus::Cancelled)),
+            Self::Read(cb) => cb(Err(NvModStatus::Cancelled)),
+            Self::Write(cb) => cb(Err(NvModStatus::Cancelled)),
         }
     }
 }
@@ -52,19 +52,19 @@ pub struct ClipboardSlabCounts {
     pub js_dom_listeners: usize,
 }
 
-/// Maps a browser `DOMException.name` from `navigator.clipboard.writeText()` to [`NveModStatus`].
+/// Maps a browser `DOMException.name` from `navigator.clipboard.writeText()` to [`NvModStatus`].
 #[inline]
-pub fn map_web_write_error_name(name: &str) -> NveModStatus {
+pub fn map_web_write_error_name(name: &str) -> NvModStatus {
     if name.eq_ignore_ascii_case("NotAllowedError") || name.eq_ignore_ascii_case("SecurityError") {
-        NveModStatus::PermissionDenied
+        NvModStatus::PermissionDenied
     } else {
-        NveModStatus::IoError
+        NvModStatus::IoError
     }
 }
 
 /// Browser clipboard [`ClipboardBackend`] & [`ClipboardAsyncBackend`].
 ///
-/// All `!Send` JS closures live in a `thread_local!` [`nve_host_services::ReentrantSlotSlab`]
+/// All `!Send` JS closures live in a `thread_local!` [`nativeview_host_services::ReentrantSlotSlab`]
 /// indexed by `instance_id` / global op `token`, so `WebClipboard` is safely `Send + Sync`
 /// without any `unsafe impl`.
 pub struct WebClipboard {
@@ -140,7 +140,7 @@ impl WebClipboard {
     }
 
     /// Cancels all in-flight browser clipboard `readText()`/`writeText()` Promises owned by this
-    /// instance, completing their callbacks with `NveModStatus::Cancelled` and dropping closures.
+    /// instance, completing their callbacks with `NvModStatus::Cancelled` and dropping closures.
     pub fn cancel_pending(&self) {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::cancel_for_instance(self.instance_id);
@@ -219,23 +219,23 @@ impl ClipboardBackend for WebClipboard {
 
 impl GeneratedClipboardBackend for WebClipboard {
     #[inline]
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-        <Self as ClipboardBackend>::read_text(self).map_err(NveModStatus::from)
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+        <Self as ClipboardBackend>::read_text(self).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
-        <Self as ClipboardBackend>::write_text(self, text).map_err(NveModStatus::from)
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+        <Self as ClipboardBackend>::write_text(self, text).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn has_text(&self) -> Result<bool, NveModStatus> {
-        <Self as ClipboardBackend>::has_text(self).map_err(NveModStatus::from)
+    fn has_text(&self) -> Result<bool, NvModStatus> {
+        <Self as ClipboardBackend>::has_text(self).map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn clear(&self) -> Result<(), NveModStatus> {
-        <Self as ClipboardBackend>::clear(self).map_err(NveModStatus::from)
+    fn clear(&self) -> Result<(), NvModStatus> {
+        <Self as ClipboardBackend>::clear(self).map_err(NvModStatus::from)
     }
 }
 
@@ -283,7 +283,7 @@ impl ClipboardAsyncBackend for WebClipboard {
         let valid = match validate_clipboard_text(text) {
             Ok(v) => v,
             Err(err) => {
-                on_done(Err(NveModStatus::from(err)));
+                on_done(Err(NvModStatus::from(err)));
                 return None;
             }
         };
@@ -346,9 +346,9 @@ mod native_test_slab {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use nve_abi::NveModStatus;
-    use nve_clipboard::spec::ClipboardAsyncBackend;
-    use nve_host_services::ReentrantSlotSlab;
+    use nativeview_abi::NvModStatus;
+    use nativeview_clipboard::spec::ClipboardAsyncBackend;
+    use nativeview_host_services::ReentrantSlotSlab;
 
     use super::{
         map_web_write_error_name, AsyncReadDone, AsyncWriteDone, ClipboardSlabCounts,
@@ -577,7 +577,7 @@ mod native_test_slab {
         assert!(resolve_token(t_denied, Err("NotAllowedError")));
         assert_eq!(
             denied.lock().unwrap().take(),
-            Some(Err(NveModStatus::PermissionDenied))
+            Some(Err(NvModStatus::PermissionDenied))
         );
         assert_eq!(clip.shadow_text().as_deref(), Some("existing"));
 
@@ -598,7 +598,7 @@ mod native_test_slab {
             clip.write_text_async("a\0b", Box::new(move |r| *nul_c.lock().unwrap() = Some(r))),
             None
         );
-        assert_eq!(nul.lock().unwrap().take(), Some(Err(NveModStatus::InvalidArg)));
+        assert_eq!(nul.lock().unwrap().take(), Some(Err(NvModStatus::InvalidArg)));
 
         // 4. Cancel single write token preserves sibling and drop cancels remaining.
         let w1 = Arc::new(Mutex::new(None));
@@ -612,9 +612,9 @@ mod native_test_slab {
             .write_text_async("two", Box::new(move |r| *w2_c.lock().unwrap() = Some(r)))
             .expect("tw2");
         clip.cancel(tw1);
-        assert_eq!(w1.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(w1.lock().unwrap().take(), Some(Err(NvModStatus::Cancelled)));
         drop(clip);
-        assert_eq!(w2.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(w2.lock().unwrap().take(), Some(Err(NvModStatus::Cancelled)));
         assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
     }
 }

@@ -1,19 +1,19 @@
-use nve_tables::semantics::StaticSemanticOracle;
+use nativeview_tables::semantics::StaticSemanticOracle;
 
-use nve_abi::NodeId;
-use nve_engine::{
+use nativeview_abi::NodeId;
+use nativeview_engine::{
     resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor, FocusRecoveryResult,
     InteractionTracker,
 };
-use nve_store::{ChangeSet, NodeStore};
-use nve_tables::interaction::{FocusModality, InteractionState};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::tables::{
     register_core_tables, Accessibility, AriaRole, Display, Interaction, Layout as LayoutTable,
     Overlay, OverlayFlags, OverlayLayer,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_roving_and_zero_alloc() {

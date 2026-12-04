@@ -1,27 +1,27 @@
-//! Tier-2 modular `nve_get_interface` `cdylib` hot-swap loader.
+//! Tier-2 modular `nv_get_interface` `cdylib` hot-swap loader.
 //!
-//! Resolves the single `nve_get_interface` entry point once at load time, caches the small
-//! `const` interface tables (`NveSurfaceApi`, plus optional `NveLayoutApi`, `NveComponentApi`,
-//! `NveDevApi`), and exposes direct zero-cost calls + state-preserving generation reloads.
+//! Resolves the single `nv_get_interface` entry point once at load time, caches the small
+//! `const` interface tables (`NvSurfaceApi`, plus optional `NvLayoutApi`, `NvComponentApi`,
+//! `NvDevApi`), and exposes direct zero-cost calls + state-preserving generation reloads.
 
 mod staging;
 
 use std::path::{Path, PathBuf};
 
-use nve_abi::{
-    slab_ptr, DispatchResult, HostServiceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
-    NveDirectHostApi, NveDirectHostEnv, NveGestureDisposition, NveHostApi, NveHostCallbacks,
-    NveIntrinsicSize, NveLayoutApi, NveMapEntry, NveSizeConstraints, NveSurfaceApi, SurfaceId,
-    ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST,
-    NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+use nativeview_abi::{
+    slab_ptr, DispatchResult, HostServiceId, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
+    NvDirectHostApi, NvDirectHostEnv, NvGestureDisposition, NvHostApi, NvHostCallbacks,
+    NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvSizeConstraints, NvSurfaceApi, SurfaceId,
+    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
+    NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
 
 pub use staging::{
-    MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, is_valid_nve_interface_symbol,
+    MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, is_valid_nv_interface_symbol,
     resolve_in_process_symbol, staging_dir,
 };
 
-use crate::app_module::NveAppModule;
+use crate::app_module::NvAppModule;
 
 #[derive(Debug)]
 pub enum LoaderError {
@@ -29,11 +29,11 @@ pub enum LoaderError {
     Io(std::io::Error),
     /// The OS loader rejected the staged copy (`dlopen` / `LoadLibraryW`).
     Load(libloading::Error),
-    /// The requested symbol does not match `nve_get_interface` or `nve_get_interface_[A-Za-z0-9_]+`.
+    /// The requested symbol does not match `nv_get_interface` or `nv_get_interface_[A-Za-z0-9_]+`.
     InvalidSymbol,
-    /// The library loaded but exports no matching `nve_get_interface` entry point.
+    /// The library loaded but exports no matching `nv_get_interface` entry point.
     MissingEntry(libloading::Error),
-    /// The process image does not export the requested `nve_get_interface*` symbol.
+    /// The process image does not export the requested `nv_get_interface*` symbol.
     MissingSymbol,
     MissingSurfaceInterface,
     NullHandle,
@@ -61,68 +61,68 @@ pub struct ReloadOutcome {
 }
 
 pub struct HotAppInstance {
-    module: Option<NveAppModule>,
-    surface: NveSurfaceApi,
-    layout: Option<NveLayoutApi>,
-    component: Option<NveComponentApi>,
-    dev: Option<NveDevApi>,
-    host: Option<NveHostApi>,
-    direct_host: Option<NveDirectHostApi>,
-    bound_host: Option<NveHostCallbacks>,
-    bound_direct_host: Option<NveDirectHostEnv>,
-    handle: NveAppHandle,
+    module: Option<NvAppModule>,
+    surface: NvSurfaceApi,
+    layout: Option<NvLayoutApi>,
+    component: Option<NvComponentApi>,
+    dev: Option<NvDevApi>,
+    host: Option<NvHostApi>,
+    direct_host: Option<NvDirectHostApi>,
+    bound_host: Option<NvHostCallbacks>,
+    bound_direct_host: Option<NvDirectHostEnv>,
+    handle: NvAppHandle,
     surface_id: SurfaceId,
     generation: u64,
-    /// `NVE_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
+    /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
 }
 
 impl HotAppInstance {
     /// Loads a compiled app `cdylib` via a unique staged filename so `dlopen` never returns
     /// a stale cached image (and Windows never hits DLL lock collisions during hot-swap),
-    /// resolves `nve_get_interface`, and optionally restores state.
+    /// resolves `nv_get_interface`, and optionally restores state.
     pub fn load(
         dylib_path: &Path,
         surface_id: SurfaceId,
         generation: u64,
         prior_state: Option<&[u8]>,
     ) -> Result<Self, LoaderError> {
-        let module = NveAppModule::load_generation(dylib_path, "nve-hotswap", generation)?;
+        let module = NvAppModule::load_generation(dylib_path, "nv-hotswap", generation)?;
         Self::from_module(&module, surface_id, prior_state)
     }
 
-    /// Instantiates a surface handle backed by a shared [`NveAppModule`] without staging or
+    /// Instantiates a surface handle backed by a shared [`NvAppModule`] without staging or
     /// `dlopen`ing the library again (`[INV:multi-surface-shared-dylib]`).
     pub fn from_module(
-        module: &NveAppModule,
+        module: &NvAppModule,
         surface_id: SurfaceId,
         prior_state: Option<&[u8]>,
     ) -> Result<Self, LoaderError> {
         let get_iface = module.get_interface();
 
-        // SAFETY: `get_iface` returns static, properly aligned NVE C-ABI vtable pointers (or null)
+        // SAFETY: `get_iface` returns static, properly aligned NV C-ABI vtable pointers (or null)
         // that remain valid while `module` keeps the dylib loaded; `surface.create` / `restore_state`
-        // obey the NVE surface/dev C ABI contract.
+        // obey the NV surface/dev C ABI contract.
         let (surface, layout, component, dev, host, direct_host, handle) = unsafe {
-            let surface_ptr = get_iface(NVE_IFACE_SURFACE) as *const NveSurfaceApi;
+            let surface_ptr = get_iface(NV_IFACE_SURFACE) as *const NvSurfaceApi;
             if surface_ptr.is_null() {
                 return Err(LoaderError::MissingSurfaceInterface);
             }
             let surface = *surface_ptr;
 
-            let layout_ptr = get_iface(NVE_IFACE_LAYOUT) as *const NveLayoutApi;
+            let layout_ptr = get_iface(NV_IFACE_LAYOUT) as *const NvLayoutApi;
             let layout = (!layout_ptr.is_null()).then(|| *layout_ptr);
 
-            let component_ptr = get_iface(NVE_IFACE_COMPONENT) as *const NveComponentApi;
+            let component_ptr = get_iface(NV_IFACE_COMPONENT) as *const NvComponentApi;
             let component = (!component_ptr.is_null()).then(|| *component_ptr);
 
-            let dev_ptr = get_iface(NVE_IFACE_DEV) as *const NveDevApi;
+            let dev_ptr = get_iface(NV_IFACE_DEV) as *const NvDevApi;
             let dev = (!dev_ptr.is_null()).then(|| *dev_ptr);
 
-            let host_ptr = get_iface(NVE_IFACE_HOST) as *const NveHostApi;
+            let host_ptr = get_iface(NV_IFACE_HOST) as *const NvHostApi;
             let host = (!host_ptr.is_null()).then(|| *host_ptr);
 
-            let direct_host_ptr = get_iface(NVE_IFACE_DIRECT_HOST) as *const NveDirectHostApi;
+            let direct_host_ptr = get_iface(NV_IFACE_DIRECT_HOST) as *const NvDirectHostApi;
             let direct_host = (!direct_host_ptr.is_null()).then(|| *direct_host_ptr);
 
             let handle = (surface.create)(surface_id);
@@ -132,7 +132,7 @@ impl HotAppInstance {
             if let (Some(dev_api), Some(state)) = (dev, prior_state)
                 && !state.is_empty()
             {
-                (dev_api.restore_state)(handle, NveBufferSlice::from_slice(state));
+                (dev_api.restore_state)(handle, NvBufferSlice::from_slice(state));
             }
             (surface, layout, component, dev, host, direct_host, handle)
         };
@@ -154,9 +154,9 @@ impl HotAppInstance {
         })
     }
 
-    /// Borrows the shared [`NveAppModule`] backing this surface instance.
+    /// Borrows the shared [`NvAppModule`] backing this surface instance.
     #[inline]
-    pub fn module(&self) -> Option<&NveAppModule> {
+    pub fn module(&self) -> Option<&NvAppModule> {
         self.module.as_ref()
     }
 
@@ -171,21 +171,21 @@ impl HotAppInstance {
     pub fn loaded_copy_path(&self) -> &Path {
         self.module
             .as_ref()
-            .and_then(NveAppModule::loaded_copy_path)
+            .and_then(NvAppModule::loaded_copy_path)
             .unwrap_or_else(|| Path::new(""))
     }
 
-    /// Renders a frame and borrows the binary `NVE2` wire frame slice directly from the loaded
+    /// Renders a frame and borrows the binary `NV02` wire frame slice directly from the loaded
     /// app module's internal frame buffer (zero heap allocation / zero `.to_vec()` copy per frame).
     ///
     /// The borrowed slice remains valid until the next `&mut self` call on this [`HotAppInstance`].
-    pub fn render(&mut self, frame_id: nve_abi::FrameId) -> &[u8] {
+    pub fn render(&mut self, frame_id: nativeview_abi::FrameId) -> &[u8] {
         // SAFETY: `self.handle` is live while `self` owns it; returned buffer stays valid until next `&mut self` call.
         unsafe { (self.surface.render)(self.handle, frame_id).as_slice() }
     }
 
     /// Forwards a validated zero-copy event batch directly across the C FFI boundary; returns
-    /// `NVE_DISPATCH_RESULT_DIRTY` and latches `NVE_DISPATCH_RESULT_CLOSE_REQUEST` for
+    /// `NV_DISPATCH_RESULT_DIRTY` and latches `NV_DISPATCH_RESULT_CLOSE_REQUEST` for
     /// [`Self::take_close_request`].
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         // SAFETY: `self.handle` is live and `events` stays valid for the synchronous FFI call.
@@ -200,26 +200,26 @@ impl HotAppInstance {
         std::mem::take(&mut self.close_request)
     }
 
-    pub fn measure(&mut self, constraints: NveSizeConstraints) -> Option<NveIntrinsicSize> {
+    pub fn measure(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
         self.layout.map(|api| {
             // SAFETY: `self.handle` is live and `api` was resolved from the same loaded dylib.
             unsafe { (api.measure)(self.handle, constraints) }
         })
     }
 
-    pub fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NveGestureDisposition {
+    pub fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NvGestureDisposition {
         match self.layout {
             Some(api) => {
                 // SAFETY: `self.handle` is live and `api` was resolved from the same loaded dylib.
-                NveGestureDisposition::from_u8(unsafe {
+                NvGestureDisposition::from_u8(unsafe {
                     (api.hit_test)(self.handle, x, y, pointer_phase)
                 })
             }
-            None => NveGestureDisposition::PassThrough,
+            None => NvGestureDisposition::PassThrough,
         }
     }
 
-    pub fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
+    pub fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
         match self.component {
             // SAFETY: `self.handle` is live and `entries` stays valid for the synchronous FFI call.
             Some(api) => unsafe {
@@ -244,12 +244,12 @@ impl HotAppInstance {
         }
     }
 
-    /// Forwards one binary `NVE_HOT_PATCH` frame (as received from `nve dev`) to the module.
+    /// Forwards one binary `NV_HOT_PATCH` frame (as received from `nv dev`) to the module.
     pub fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         match self.dev {
             // SAFETY: `self.handle` is live and `patch` stays valid for the synchronous FFI call.
             Some(api) => unsafe {
-                (api.apply_hot_patch)(self.handle, NveBufferSlice::from_slice(patch)) != 0
+                (api.apply_hot_patch)(self.handle, NvBufferSlice::from_slice(patch)) != 0
             },
             None => false,
         }
@@ -269,16 +269,16 @@ impl HotAppInstance {
         self.host.is_some()
     }
 
-    /// Binds (or unbinds when `None`) host capability callbacks via `NVE_IFACE_HOST = 5`.
-    /// Returns `true` if the loaded module exposes `NveHostApi`.
-    pub fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) -> bool {
+    /// Binds (or unbinds when `None`) host capability callbacks via `NV_IFACE_HOST = 5`.
+    /// Returns `true` if the loaded module exposes `NvHostApi`.
+    pub fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool {
         self.bound_host = callbacks;
         match self.host {
             Some(api) => {
                 let ptr = callbacks
                     .as_ref()
-                    .map_or(std::ptr::null(), |cb| cb as *const NveHostCallbacks);
-                // SAFETY: `self.handle` is live and `ptr` is null or points to the valid `NveHostCallbacks` copy.
+                    .map_or(std::ptr::null(), |cb| cb as *const NvHostCallbacks);
+                // SAFETY: `self.handle` is live and `ptr` is null or points to the valid `NvHostCallbacks` copy.
                 unsafe { (api.bind_host)(self.handle, ptr) };
                 true
             }
@@ -286,32 +286,32 @@ impl HotAppInstance {
         }
     }
 
-    /// Dispatches a host-event payload buffer via `NveHostApi::dispatch_host_events`.
+    /// Dispatches a host-event payload buffer via `NvHostApi::dispatch_host_events`.
     pub fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         match self.host {
             // SAFETY: `self.handle` is live and `batch` stays valid for the synchronous FFI call.
             Some(api) => unsafe {
-                (api.dispatch_host_events)(self.handle, NveBufferSlice::from_slice(batch)) != 0
+                (api.dispatch_host_events)(self.handle, NvBufferSlice::from_slice(batch)) != 0
             },
             None => false,
         }
     }
 
-    /// Returns `true` if the loaded module exports `NVE_IFACE_DIRECT_HOST = 6`.
+    /// Returns `true` if the loaded module exports `NV_IFACE_DIRECT_HOST = 6`.
     pub fn has_direct_host_interface(&self) -> bool {
         self.direct_host.is_some()
     }
 
     /// Binds (or unbinds when `None`) the non-reloaded Direct-First host environment via
-    /// `NVE_IFACE_DIRECT_HOST = 6`. Returns `true` if the loaded module exposes `NveDirectHostApi`.
-    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+    /// `NV_IFACE_DIRECT_HOST = 6`. Returns `true` if the loaded module exposes `NvDirectHostApi`.
+    pub fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool {
         self.bound_direct_host = env;
         match self.direct_host {
             Some(api) => {
                 let ptr = env
                     .as_ref()
-                    .map_or(std::ptr::null(), |e| e as *const NveDirectHostEnv);
-                // SAFETY: `self.handle` is live and `ptr` is null or points to the valid `NveDirectHostEnv`.
+                    .map_or(std::ptr::null(), |e| e as *const NvDirectHostEnv);
+                // SAFETY: `self.handle` is live and `ptr` is null or points to the valid `NvDirectHostEnv`.
                 unsafe { (api.bind_direct_host)(self.handle, ptr) };
                 true
             }
@@ -320,7 +320,7 @@ impl HotAppInstance {
     }
 
     /// Dispatches one completed direct-FFI async reply on the owner thread via
-    /// `NveDirectHostApi::dispatch_direct_completion`.
+    /// `NvDirectHostApi::dispatch_direct_completion`.
     pub fn dispatch_direct_completion(
         &mut self,
         local_req_id: u64,
@@ -343,7 +343,7 @@ impl HotAppInstance {
     }
 
     /// Dispatches one direct-FFI push event on the owner thread via
-    /// `NveDirectHostApi::dispatch_direct_event`.
+    /// `NvDirectHostApi::dispatch_direct_event`.
     pub fn dispatch_direct_event(
         &mut self,
         service_id: HostServiceId,
@@ -371,7 +371,7 @@ impl HotAppInstance {
     /// app state.
     ///
     /// Snapshots state from the live app, then stages (under a unique filename to avoid Windows
-    /// DLL lock collisions), loads, validates (`nve_get_interface` + `NVE_IFACE_SURFACE`),
+    /// DLL lock collisions), loads, validates (`nv_get_interface` + `NV_IFACE_SURFACE`),
     /// instantiates, and restores state on the candidate dylib BEFORE swapping out and unloading
     /// the existing instance. If any step fails, `self` stays 100% alive and untouched.
     pub fn reload(&mut self, new_dylib_path: &Path) -> Result<ReloadOutcome, LoaderError> {
@@ -386,19 +386,19 @@ impl HotAppInstance {
     pub fn reload_with_host(
         &mut self,
         new_dylib_path: &Path,
-        next_host: Option<NveHostCallbacks>,
+        next_host: Option<NvHostCallbacks>,
     ) -> Result<ReloadOutcome, LoaderError> {
         let bound_direct = self.bound_direct_host;
         self.reload_with_hosts(new_dylib_path, next_host, bound_direct)
     }
 
-    /// Transactional reload binding both `next_host` (`NVE_IFACE_HOST = 5`) and `next_direct`
-    /// (`NVE_IFACE_DIRECT_HOST = 6`) onto the candidate dylib once before swapping out old gen.
+    /// Transactional reload binding both `next_host` (`NV_IFACE_HOST = 5`) and `next_direct`
+    /// (`NV_IFACE_DIRECT_HOST = 6`) onto the candidate dylib once before swapping out old gen.
     pub fn reload_with_hosts(
         &mut self,
         new_dylib_path: &Path,
-        next_host: Option<NveHostCallbacks>,
-        next_direct: Option<NveDirectHostEnv>,
+        next_host: Option<NvHostCallbacks>,
+        next_direct: Option<NvDirectHostEnv>,
     ) -> Result<ReloadOutcome, LoaderError> {
         let surface_id = self.surface_id;
         let next_gen = self.generation + 1;
@@ -424,7 +424,7 @@ impl HotAppInstance {
     pub fn reload_with_host_and_state(
         &mut self,
         new_dylib_path: &Path,
-        next_host: Option<NveHostCallbacks>,
+        next_host: Option<NvHostCallbacks>,
         prior_state: Option<&[u8]>,
         on_old_unbound: impl FnOnce(),
     ) -> Result<ReloadOutcome, LoaderError> {
@@ -446,8 +446,8 @@ impl HotAppInstance {
     pub fn reload_with_hosts_and_state(
         &mut self,
         new_dylib_path: &Path,
-        next_host: Option<NveHostCallbacks>,
-        next_direct: Option<NveDirectHostEnv>,
+        next_host: Option<NvHostCallbacks>,
+        next_direct: Option<NvDirectHostEnv>,
         prior_state: Option<&[u8]>,
         on_old_direct_deactivate: impl FnOnce(),
         on_old_unbound: impl FnOnce(),
@@ -468,8 +468,8 @@ impl HotAppInstance {
     fn commit_reloaded_candidate(
         &mut self,
         mut candidate: Self,
-        next_host: Option<NveHostCallbacks>,
-        next_direct: Option<NveDirectHostEnv>,
+        next_host: Option<NvHostCallbacks>,
+        next_direct: Option<NvDirectHostEnv>,
         preserved_state_bytes: usize,
         on_old_direct_deactivate: impl FnOnce(),
         on_old_unbound: impl FnOnce(),

@@ -1,9 +1,9 @@
 //! `SkiaBackend` integration helpers bridging `NodeStore`/`HeadlessBackend`/`SkiaFrameHooks` into
 //! [`super::CompositorScene`].
 
-use nve_abi::NodeId;
-use nve_layout::StoreLayoutEngine;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_abi::NodeId;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_store::{ChangeSet, NodeStore};
 
 use super::emit::SceneSyncEnv;
 use super::{CompositorScene, SceneDirtyKind};

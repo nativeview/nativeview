@@ -5,13 +5,13 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::RwLock;
 
-use nve_resources::external_frame::{ExternalFrameLease, NveVideoFrame};
+use nativeview_resources::external_frame::{ExternalFrameLease, NvVideoFrame};
 
 use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
 
 /// Raw C frame callback signature shared by canonical OS cores.
 pub type RawFrameCallback =
-    unsafe extern "C" fn(ctx: *mut c_void, session_id: u32, frame: *const NveVideoFrame);
+    unsafe extern "C" fn(ctx: *mut c_void, session_id: u32, frame: *const NvVideoFrame);
 
 /// Raw C session-closed callback signature shared by canonical OS cores.
 pub type RawSessionClosedCallback = unsafe extern "C" fn(ctx: *mut c_void, session_id: u32);
@@ -73,19 +73,19 @@ impl NativeFrameBridge {
     }
 }
 
-/// C trampoline adopting an owned `NveVideoFrame` into [`ExternalFrameLease`].
+/// C trampoline adopting an owned `NvVideoFrame` into [`ExternalFrameLease`].
 ///
 /// # Safety
 /// `ctx` must be a live [`NativeFrameBridge`] pointer and `raw_frame` a valid owned frame.
 pub(crate) unsafe extern "C" fn on_native_video_frame(
     ctx: *mut c_void,
     session_id: u32,
-    raw_frame: *const NveVideoFrame,
+    raw_frame: *const NvVideoFrame,
 ) {
     if ctx.is_null() || raw_frame.is_null() {
         return;
     }
-    // SAFETY: `raw_frame` is a non-null pointer to a valid `NveVideoFrame` from C FFI.
+    // SAFETY: `raw_frame` is a non-null pointer to a valid `NvVideoFrame` from C FFI.
     let frame = unsafe { ptr::read(raw_frame) };
     // SAFETY: The canonical C core transferred one lease ownership count to us.
     let Ok(lease) = (unsafe { ExternalFrameLease::from_raw_owned(frame) }) else {

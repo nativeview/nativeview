@@ -1,36 +1,36 @@
 /// Flutter text-input hint mapping (`TextInputType`, `TextInputAction`, `TextCapitalization`,
 /// `autofillHints`), grapheme-safe `maxLength` clamping, and inner-rect padding resolution
-/// consuming generated `NveInputKind`, `NveInputMode`, and `NveAutofillHint` constants.
+/// consuming generated `NvInputKind`, `NvInputMode`, and `NvAutofillHint` constants.
 library;
 
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_text_input_dart/nve_text_input_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 /// Shared Flutter text-input hint mappers and geometry helpers (zero hand-copied discriminants).
-abstract final class NveTextInputFlutterHints {
-  /// Maps all 16 generated [NveAutofillHint] variants to Flutter [AutofillHints] (`null` for
+abstract final class NvTextInputFlutterHints {
+  /// Maps all 16 generated [NvAutofillHint] variants to Flutter [AutofillHints] (`null` for
   /// `off` or absent).
   static Iterable<String>? autofillHints(int? autofill) => switch (autofill) {
-        null || NveAutofillHint.off => null,
-        NveAutofillHint.name => const <String>[AutofillHints.name],
-        NveAutofillHint.givenName => const <String>[AutofillHints.givenName],
-        NveAutofillHint.familyName => const <String>[AutofillHints.familyName],
-        NveAutofillHint.email => const <String>[AutofillHints.email],
-        NveAutofillHint.username => const <String>[AutofillHints.username],
-        NveAutofillHint.currentPassword => const <String>[AutofillHints.password],
-        NveAutofillHint.newPassword => const <String>[AutofillHints.newPassword],
-        NveAutofillHint.oneTimeCode => const <String>[AutofillHints.oneTimeCode],
-        NveAutofillHint.tel => const <String>[AutofillHints.telephoneNumber],
-        NveAutofillHint.streetAddress => const <String>[AutofillHints.streetAddressLine1],
-        NveAutofillHint.postalCode => const <String>[AutofillHints.postalCode],
-        NveAutofillHint.country => const <String>[AutofillHints.countryName],
-        NveAutofillHint.ccNumber => const <String>[AutofillHints.creditCardNumber],
-        NveAutofillHint.ccExp => const <String>[AutofillHints.creditCardExpirationDate],
-        NveAutofillHint.ccCsc => const <String>[AutofillHints.creditCardSecurityCode],
+        null || NvAutofillHint.off => null,
+        NvAutofillHint.name => const <String>[AutofillHints.name],
+        NvAutofillHint.givenName => const <String>[AutofillHints.givenName],
+        NvAutofillHint.familyName => const <String>[AutofillHints.familyName],
+        NvAutofillHint.email => const <String>[AutofillHints.email],
+        NvAutofillHint.username => const <String>[AutofillHints.username],
+        NvAutofillHint.currentPassword => const <String>[AutofillHints.password],
+        NvAutofillHint.newPassword => const <String>[AutofillHints.newPassword],
+        NvAutofillHint.oneTimeCode => const <String>[AutofillHints.oneTimeCode],
+        NvAutofillHint.tel => const <String>[AutofillHints.telephoneNumber],
+        NvAutofillHint.streetAddress => const <String>[AutofillHints.streetAddressLine1],
+        NvAutofillHint.postalCode => const <String>[AutofillHints.postalCode],
+        NvAutofillHint.country => const <String>[AutofillHints.countryName],
+        NvAutofillHint.ccNumber => const <String>[AutofillHints.creditCardNumber],
+        NvAutofillHint.ccExp => const <String>[AutofillHints.creditCardExpirationDate],
+        NvAutofillHint.ccCsc => const <String>[AutofillHints.creditCardSecurityCode],
         _ => null,
       };
 
@@ -47,8 +47,8 @@ abstract final class NveTextInputFlutterHints {
     final masked = isSecureInput(secure, inputKind);
     final effectiveMultiline = multiline && !masked;
     if (masked) {
-      if (mode == NveInputMode.numeric || mode == NveInputMode.decimal || mode == NveInputMode.tel) {
-        return TextInputType.numberWithOptions(decimal: mode == NveInputMode.decimal);
+      if (mode == NvInputMode.numeric || mode == NvInputMode.decimal || mode == NvInputMode.tel) {
+        return TextInputType.numberWithOptions(decimal: mode == NvInputMode.decimal);
       }
       return TextInputType.visiblePassword;
     }
@@ -56,11 +56,11 @@ abstract final class NveTextInputFlutterHints {
       return TextInputType.multiline;
     }
     return switch (mode) {
-      NveInputMode.email => TextInputType.emailAddress,
-      NveInputMode.tel => TextInputType.phone,
-      NveInputMode.url => TextInputType.url,
-      NveInputMode.numeric => TextInputType.number,
-      NveInputMode.decimal => const TextInputType.numberWithOptions(decimal: true),
+      NvInputMode.email => TextInputType.emailAddress,
+      NvInputMode.tel => TextInputType.phone,
+      NvInputMode.url => TextInputType.url,
+      NvInputMode.numeric => TextInputType.number,
+      NvInputMode.decimal => const TextInputType.numberWithOptions(decimal: true),
       _ => TextInputType.text,
     };
   }
@@ -76,7 +76,7 @@ abstract final class NveTextInputFlutterHints {
     final effectiveMultiline = multiline && !isSecureInput(secure, inputKind);
     if (effectiveMultiline) return TextInputAction.newline;
     final mode = effectiveInputMode(inputMode, inputKind);
-    if (mode == NveInputMode.search || inputKind == NveInputKind.search) {
+    if (mode == NvInputMode.search || inputKind == NvInputKind.search) {
       return TextInputAction.search;
     }
     return TextInputAction.done;
@@ -93,29 +93,29 @@ abstract final class NveTextInputFlutterHints {
     final masked = isSecureInput(secure, inputKind);
     if (masked) return TextCapitalization.none;
     return switch (autofill) {
-      NveAutofillHint.name ||
-      NveAutofillHint.givenName ||
-      NveAutofillHint.familyName ||
-      NveAutofillHint.streetAddress ||
-      NveAutofillHint.country =>
+      NvAutofillHint.name ||
+      NvAutofillHint.givenName ||
+      NvAutofillHint.familyName ||
+      NvAutofillHint.streetAddress ||
+      NvAutofillHint.country =>
         TextCapitalization.words,
-      NveAutofillHint.email ||
-      NveAutofillHint.username ||
-      NveAutofillHint.currentPassword ||
-      NveAutofillHint.newPassword ||
-      NveAutofillHint.oneTimeCode ||
-      NveAutofillHint.tel ||
-      NveAutofillHint.postalCode ||
-      NveAutofillHint.ccNumber ||
-      NveAutofillHint.ccExp ||
-      NveAutofillHint.ccCsc =>
+      NvAutofillHint.email ||
+      NvAutofillHint.username ||
+      NvAutofillHint.currentPassword ||
+      NvAutofillHint.newPassword ||
+      NvAutofillHint.oneTimeCode ||
+      NvAutofillHint.tel ||
+      NvAutofillHint.postalCode ||
+      NvAutofillHint.ccNumber ||
+      NvAutofillHint.ccExp ||
+      NvAutofillHint.ccCsc =>
         TextCapitalization.none,
       _ => switch (mode) {
-          NveInputMode.email ||
-          NveInputMode.url ||
-          NveInputMode.tel ||
-          NveInputMode.numeric ||
-          NveInputMode.decimal =>
+          NvInputMode.email ||
+          NvInputMode.url ||
+          NvInputMode.tel ||
+          NvInputMode.numeric ||
+          NvInputMode.decimal =>
             TextCapitalization.none,
           _ => TextCapitalization.sentences,
         },
@@ -131,23 +131,23 @@ abstract final class NveTextInputFlutterHints {
   }) {
     final mode = effectiveInputMode(inputMode, inputKind);
     if (isSecureInput(secure, inputKind)) return false;
-    if (mode == NveInputMode.email ||
-        mode == NveInputMode.url ||
-        mode == NveInputMode.tel ||
-        mode == NveInputMode.numeric ||
-        mode == NveInputMode.decimal) {
+    if (mode == NvInputMode.email ||
+        mode == NvInputMode.url ||
+        mode == NvInputMode.tel ||
+        mode == NvInputMode.numeric ||
+        mode == NvInputMode.decimal) {
       return false;
     }
     return switch (autofill) {
-      NveAutofillHint.email ||
-      NveAutofillHint.username ||
-      NveAutofillHint.currentPassword ||
-      NveAutofillHint.newPassword ||
-      NveAutofillHint.oneTimeCode ||
-      NveAutofillHint.postalCode ||
-      NveAutofillHint.ccNumber ||
-      NveAutofillHint.ccExp ||
-      NveAutofillHint.ccCsc =>
+      NvAutofillHint.email ||
+      NvAutofillHint.username ||
+      NvAutofillHint.currentPassword ||
+      NvAutofillHint.newPassword ||
+      NvAutofillHint.oneTimeCode ||
+      NvAutofillHint.postalCode ||
+      NvAutofillHint.ccNumber ||
+      NvAutofillHint.ccExp ||
+      NvAutofillHint.ccCsc =>
         false,
       _ => true,
     };
@@ -192,7 +192,7 @@ abstract final class NveTextInputFlutterHints {
 
   /// Content insets of a text input: `Layout` point paddings, else vertically centered (matches
   /// the native backends' `compute_text_input_inner_rect`).
-  static EdgeInsets innerPadding(NveSceneTree tree, int index, Rect rect, double fontSize) {
+  static EdgeInsets innerPadding(NvSceneTree tree, int index, Rect rect, double fontSize) {
     final layout = tree.layout;
     final row = tree.s.rowOf(layout, index);
     double pad(FieldSpec f) {
@@ -212,7 +212,7 @@ abstract final class NveTextInputFlutterHints {
   }
 
   /// Content box of a text input inside [rect].
-  static Rect innerRect(NveSceneTree tree, int index, Rect rect, double fontSize) {
+  static Rect innerRect(NvSceneTree tree, int index, Rect rect, double fontSize) {
     final p = innerPadding(tree, index, rect, fontSize);
     return Rect.fromLTWH(
       rect.left + p.left,

@@ -1,9 +1,9 @@
 //! Keyboard shortcut dispatch (`KeyDown`), `Tab`/`Shift+Tab` traversal, and generic
-//! focused-control editing delegation ([`nve_backend_skia::SkiaEditHandler`]) for
+//! focused-control editing delegation ([`nativeview_backend_skia::SkiaEditHandler`]) for
 //! [`DesktopSession`].
 
-use nve_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs, ROOT_NODE_ID};
-use nve_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs, ROOT_NODE_ID};
+use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
 use crate::key_code::{
@@ -37,7 +37,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let store = self.replica.store();
         let mut node_id = target;
         let mut cur = target;
-        for _ in 0..nve_layout::MAX_TREE_DEPTH {
+        for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
             if store.is_live(cur) && has_keydown_listener(store, cur) {
                 node_id = cur;
                 break;
@@ -308,7 +308,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
             }
             EditKeyOutcome::ForwardKeydown => {
-                let fb = if code.is_empty() && key_str == nve_abi::CLOSE_KEY_ESCAPE { nve_abi::CLOSE_KEY_ESCAPE } else { code };
+                let fb = if code.is_empty() && key_str == nativeview_abi::CLOSE_KEY_ESCAPE { nativeview_abi::CLOSE_KEY_ESCAPE } else { code };
                 self.handle_keydown_ex(key_str, fb, meta, ctrl, shift, alt, is_repeat, ime_composing, true)
             }
             EditKeyOutcome::Ignored => Ok(false),

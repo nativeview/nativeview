@@ -11,10 +11,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, ElementId, Template, TemplateNode, WriteMutations};
-use nve_abi::SurfaceId;
-use nve_tables::tables::{Layout, Typography, Visual};
-use nve_dioxus::{NVE_TYPED_STYLE_ATTR, NveMutationWriter, TypedStyle};
-use nve_store::{Length, NodeId, Rgba};
+use nativeview_abi::SurfaceId;
+use nativeview_tables::tables::{Layout, Typography, Visual};
+use nativeview_dioxus::{NV_TYPED_STYLE_ATTR, NvMutationWriter, TypedStyle};
+use nativeview_store::{Length, NodeId, Rgba};
 
 macro_rules! tag_template {
     ($tag:literal) => {
@@ -39,15 +39,15 @@ pub fn txt(value: Option<&str>) -> AttributeValue {
     value.map_or(AttributeValue::None, |s| AttributeValue::Text(s.to_owned()))
 }
 
-/// Typed-style attribute (`nve_style`).
+/// Typed-style attribute (`nv_style`).
 pub fn typed(style: TypedStyle) -> (&'static str, AttributeValue) {
-    (NVE_TYPED_STYLE_ATTR, AttributeValue::Any(Rc::new(style)))
+    (NV_TYPED_STYLE_ATTR, AttributeValue::Any(Rc::new(style)))
 }
 
 pub type Attrs = [(&'static str, AttributeValue)];
 
 pub struct Scene {
-    pub writer: NveMutationWriter,
+    pub writer: NvMutationWriter,
     ids: HashMap<&'static str, ElementId>,
     next: usize,
 }
@@ -56,7 +56,7 @@ impl Scene {
     /// A scene with a `root` view under the surface root.
     pub fn new() -> Self {
         let mut scene = Self {
-            writer: NveMutationWriter::new(SurfaceId::ROOT),
+            writer: NvMutationWriter::new(SurfaceId::ROOT),
             ids: HashMap::new(),
             next: 1,
         };
@@ -144,7 +144,7 @@ impl Scene {
     pub fn layout<R>(
         &self,
         name: &str,
-        f: impl FnOnce(&nve_tables::tables::LayoutRef<'_>) -> R,
+        f: impl FnOnce(&nativeview_tables::tables::LayoutRef<'_>) -> R,
     ) -> Option<R> {
         self.writer
             .store()
@@ -200,6 +200,6 @@ impl Scene {
 
     /// The CSS `currentColor` of `name` (nearest explicit color up the tree, else black).
     pub fn text_color(&self, name: &str) -> Rgba {
-        nve_tables::effective_text_color(self.writer.store(), self.node(name))
+        nativeview_tables::effective_text_color(self.writer.store(), self.node(name))
     }
 }

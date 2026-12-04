@@ -2,7 +2,7 @@
 //! - [`render_standalone_svg`]: pure GitHub-safe standalone SVG (zero `<style>`, zero
 //!   `<foreignObject>`, zero `<script>`, resolved palette colors, inline system sans/mono fonts,
 //!   SVG `<pattern>` hatching).
-//! - [`write_web_svg_inner`]: CSP-safe interactive Web SVG referencing `var(--nve-chart-*)`
+//! - [`write_web_svg_inner`]: CSP-safe interactive Web SVG referencing `var(--nv-chart-*)`
 //!   custom properties (zero baked hex/rgba colors, zero `<style>`) with discrete hover/focus
 //!   crosshair bands (auto-flipped in the rightmost 25% so tooltips never clip) and keyboard-focusable
 //!   treemap/heatmap tiles.
@@ -90,7 +90,7 @@ pub fn render_standalone_svg(
     out
 }
 
-/// Writes an interactive CSP-safe Web `<svg>` referencing `var(--nve-chart-*)` tokens into `out`.
+/// Writes an interactive CSP-safe Web `<svg>` referencing `var(--nv-chart-*)` tokens into `out`.
 pub fn write_web_svg_inner(
     spec: &ChartSpec,
     title: &str,

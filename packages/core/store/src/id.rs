@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 use core::ops::{Index, IndexMut};
 use core::sync::atomic::{AtomicU64, Ordering};
 
-pub use nve_abi::{NodeId, NodeIndex};
+pub use nativeview_abi::{NodeId, NodeIndex};
 
 use crate::table::TableSlot;
 

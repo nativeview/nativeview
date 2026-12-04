@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-widgets-web`:
+//! Criterion micro-benchmarks for `nativeview-widgets-web`:
 //! - `WidgetPreviewSurface::render_preview_matrix` across 7 widget families × Light/Dark/Tinted
 
 #[cfg(target_arch = "wasm32")]
@@ -9,13 +9,13 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::tables::{register_core_tables, TextContent};
-    use nve_widgets::{
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{register_core_tables, TextContent};
+    use nativeview_widgets::{
         register_widget_tables, ImageAccentMode, WidgetActionCodec, WidgetActionRow, WidgetFamily,
         WidgetStyleRow,
     };
-    use nve_widgets_web::{
+    use nativeview_widgets_web::{
         WidgetPreviewAppearance, WidgetPreviewConfig, WidgetPreviewSurface,
     };
 
@@ -44,7 +44,7 @@ mod native {
                     action_id: 0x1000_0000_0000_0000 + i,
                     schema_hash: 0x2000_0000_0000_0000 + i,
                     flags: 0,
-                    codec: WidgetActionCodec::NveCodec,
+                    codec: WidgetActionCodec::NvCodec,
                     route: String::new(),
                     payload: vec![1, 2, 3, 4],
                 },

@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
-use nve_abi::SurfaceToken;
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
-use nve_webview::{
+use nativeview_abi::SurfaceToken;
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_webview::{
     box_web_view_host_ops, validate_webview_url, DirectWebViewClient, MemoryWebView,
     WebViewBackend, WebViewConfig,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_allocator_positive_control() {

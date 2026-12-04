@@ -1,10 +1,10 @@
-//! Left navigation sidebar (`accessibility_role: "navigation"`, `260px` desktop / `nve_ui::Sheet`
+//! Left navigation sidebar (`accessibility_role: "navigation"`, `260px` desktop / `nativeview_ui::Sheet`
 //! mobile slide-over drawer).
 
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_mdx::NavNode;
-use nve_ui::{accent_indicator, with_subtle_nav_states, Orientation, Separator, Sheet, SheetSide};
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::NavNode;
+use nativeview_ui::{accent_indicator, with_subtle_nav_states, Orientation, Separator, Sheet, SheetSide};
 
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
@@ -28,11 +28,11 @@ pub fn route_test_id_slug(route: &str) -> String {
 }
 
 /// Left sidebar rendered inline at `260px` on desktop (`>= 960pt`) or as a left-anchored
-/// [`nve_ui::Sheet`] top-layer modal drawer on mobile.
+/// [`nativeview_ui::Sheet`] top-layer modal drawer on mobile.
 #[component]
 pub fn DocsSidebar(mobile_overlay: bool) -> Element {
     let mut state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let nav_items = snap.site.nav.items.clone();
     let sections = snap.config.sections.clone();
@@ -49,7 +49,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
         // Show section tabs inside mobile drawer
         if mobile_overlay && !sections.is_empty() {
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_col()
                     .gap(4.0)
                     .padding_xy(8.0, 6.0)
@@ -77,13 +77,13 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
                                 key: "mobile-sec-{sec.id}",
                                 test_id: "docs-mobile-section-{sec.id}",
                                 accessibility_role: "link",
-                                nve_table: nve_ui::link_href_attr(sec_href),
-                                nve_style: sec_style,
+                                nv_table: nativeview_ui::link_href_attr(sec_href),
+                                nv_style: sec_style,
                                 onpress: move |_| {
                                     navigate_to(state, sec_route.clone());
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(fg),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(fg),
                                     "{sec.label}"
                                 }
                             }
@@ -122,7 +122,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
                 view {
                     accessibility_role: "navigation",
                     accessibility_label: "Documentation navigation",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .padding(14.0)
@@ -136,10 +136,10 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
     rsx! {
         view {
             test_id: "docs-sidebar-desktop",
-            nve_show_on: ShowOn(MediaQuery::min_width(960)),
+            nv_show_on: ShowOn(MediaQuery::min_width(960)),
             accessibility_role: "navigation",
             accessibility_label: "Documentation sidebar",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_px(260.0)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
@@ -148,7 +148,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
 
             scrollview {
                 test_id: "docs-sidebar-scroll",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_grow(1.0)
                     .flex_shrink(1.0)
                     .min_width_px(0.0)
@@ -161,7 +161,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
 
             Separator {
                 orientation: Orientation::Vertical,
-                nve_style: Some(TypedStyle::new().flex_shrink(0.0)),
+                nv_style: Some(TypedStyle::new().flex_shrink(0.0)),
             }
         }
     }
@@ -170,7 +170,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
 #[component]
 fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
     let mut state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let active_route = snap.active_route.as_str().to_string();
     let config = snap.config.clone();
@@ -182,11 +182,11 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
             drop(snap);
             rsx! {
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).padding_y(6.0).gap(4.0),
+                    nv_style: TypedStyle::new().width_pct(100.0).padding_y(6.0).gap(4.0),
                     Separator {}
                     if let Some(lbl) = title {
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.caption.size)
                                 .font_weight(700)
                                 .color(theme.text.secondary)
@@ -241,13 +241,13 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                     test_id: "{tid}",
                     accessibility_role: "link",
                     aria_selected: if is_active { Some("true".to_string()) } else { None },
-                    nve_table: nve_ui::link_href_attr(href),
-                    nve_style: item_style,
+                    nv_table: nativeview_ui::link_href_attr(href),
+                    nv_style: item_style,
                     onpress: move |_| {
                         navigate_to(state, target.clone());
                     },
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .gap(8.0)
@@ -255,22 +255,22 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                             .min_width_px(0.0)
                             .padding_x(indent_px),
                         view {
-                            nve_style: TypedStyle::new().width_px(2.0).height_px(16.0).radius(2.0).bg(rail_color),
+                            nv_style: TypedStyle::new().width_px(2.0).height_px(16.0).radius(2.0).bg(rail_color),
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(weight).color(fg),
+                            nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(weight).color(fg),
                             "{title}"
                         }
                     }
                     if let Some(badge_text) = badge {
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .padding_xy(6.0, 1.0)
                                 .radius(999.0)
                                 .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{badge_text}"
                             }
                         }
@@ -294,22 +294,22 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                 false,
             );
             rsx! {
-                nve_ui::Link {
+                nativeview_ui::Link {
                     href: href,
-                    nve_style: Some(ext_style),
+                    nv_style: Some(ext_style),
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
+                        nv_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                         "{title} ↗"
                     }
                     if let Some(badge_text) = badge {
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .padding_xy(6.0, 1.0)
                                 .radius(999.0)
                                 .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{badge_text}"
                             }
                         }
@@ -382,10 +382,10 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
 
             rsx! {
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_y(4.0),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_y(4.0),
                     view {
                         test_id: "{folder_tid}",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_pct(100.0)
                             .flex_row()
                             .align_items(FlexAlign::Center)
@@ -396,12 +396,12 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                             accessibility_role: "button",
                             accessibility_label: "Toggle {title} section",
                             aria_expanded: "{expanded_str}",
-                            nve_style: toggle_btn_style,
+                            nv_style: toggle_btn_style,
                             onpress: move |_| {
                                 state.write().toggle_folder(&slug_for_toggle);
                             },
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
+                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                                 "{chevron}"
                             }
                         }
@@ -410,24 +410,24 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                             pressable {
                                 accessibility_role: "link",
                                 aria_selected: if is_index_active { Some("true".to_string()) } else { None },
-                                nve_table: nve_ui::link_href_attr(href),
-                                nve_style: title_btn_style,
+                                nv_table: nativeview_ui::link_href_attr(href),
+                                nv_style: title_btn_style,
                                 onpress: move |_| {
                                     navigate_to(state, route.clone());
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(header_fg),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(header_fg),
                                     "{title}"
                                 }
                                 if let Some(badge_text) = badge {
                                     view {
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .padding_xy(6.0, 1.0)
                                             .radius(999.0)
                                             .bg(theme.surface.subtle)
                                             .border(1.0, theme.border.default),
                                         text {
-                                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                            nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                             "{badge_text}"
                                         }
                                     }
@@ -437,23 +437,23 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                             pressable {
                                 accessibility_role: "button",
                                 aria_expanded: "{expanded_str}",
-                                nve_style: title_btn_style,
+                                nv_style: title_btn_style,
                                 onpress: move |_| {
                                     state.write().toggle_folder(&slug_for_title);
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(header_fg),
+                                    nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(header_fg),
                                     "{title}"
                                 }
                                 if let Some(badge_text) = badge {
                                     view {
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .padding_xy(6.0, 1.0)
                                             .radius(999.0)
                                             .bg(theme.surface.subtle)
                                             .border(1.0, theme.border.default),
                                         text {
-                                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
+                                            nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                             "{badge_text}"
                                         }
                                     }
@@ -464,7 +464,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
 
                     if !is_collapsed {
                         view {
-                            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_x(4.0),
+                            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_x(4.0),
                             for (cidx, child) in children.into_iter().enumerate() {
                                 SidebarNodeView {
                                     key: "{slug}-child-{cidx}",

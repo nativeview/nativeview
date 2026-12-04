@@ -1,16 +1,16 @@
 [package]
-name = "nve-linking-web"
+name = "nativeview-linking-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Linking provider (NVE_MOD_LINKING_SERVICE_ID) with strict scheme allowlist and safe window.open"
+description = "Browser Web Linking provider (NV_MOD_LINKING_SERVICE_ID) with strict scheme allowlist and safe window.open"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-host-services = { workspace = true }
-nve-linking = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -23,9 +23,9 @@ name = "linking_web_bench"
 harness = false
 
 [dev-dependencies]
-nve-engine = { workspace = true }
-nve-tables = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

@@ -4,14 +4,14 @@
 
 use std::hint::black_box;
 
-use nve_interop::{
+use nativeview_interop::{
     compute_flyout_placement, compute_flyout_rect, snap_rect_to_scale, BarEdge, FlyoutEdge,
     ToggleDebounce, WindowRect, DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
     DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS,
 };
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn flyout_geometry_and_toggle_debounce_are_zero_alloc() {

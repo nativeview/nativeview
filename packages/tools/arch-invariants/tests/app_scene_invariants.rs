@@ -8,7 +8,7 @@
 //! - `[INV:popover-dismiss-deterministic]`
 //! - `[INV:cross-surface-reactive-wake]`
 
-use nve_arch_invariants::{assert_no_violations, repo_index, RepoIndex, Violation};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, RepoIndex, Violation};
 
 struct GuardCheck<'a> {
     idx: &'a RepoIndex,
@@ -67,9 +67,9 @@ impl<'a> GuardCheck<'a> {
 
 }
 
-/// Enforces [INV:multi-surface-shared-dylib]: one `NveAppModule` (`Arc<StagedDylib>`) per reload
+/// Enforces [INV:multi-surface-shared-dylib]: one `NvAppModule` (`Arc<StagedDylib>`) per reload
 /// generation shared across surfaces via `rt_module_load`/`rt_attach_module`/`rt_module_reload`,
-/// unified `nve::host::AppModule` in `host-cxx`, and `HotAppSlot::from_module` in `skia-shell`,
+/// unified `nv::host::AppModule` in `host-cxx`, and `HotAppSlot::from_module` in `skia-shell`,
 /// with zero redundant `StagedDylib` loader in `packages/modules/app-scene`.
 #[test]
 fn multi_surface_shares_one_staged_dylib_module() {
@@ -79,11 +79,11 @@ fn multi_surface_shares_one_staged_dylib_module() {
     check.require_tokens(
         "packages/core/engine/src/app/module.rs",
         &[
-            "pub struct NveAppModule",
+            "pub struct NvAppModule",
             "Arc<StagedDylib>",
             "pub fn from_staged_dylib(",
         ],
-        "nve-engine must define ref-counted NveAppModule wrapping Arc<StagedDylib>",
+        "nativeview-engine must define ref-counted NvAppModule wrapping Arc<StagedDylib>",
     );
     check.require_tokens(
         "packages/core/runtime/src/c_api/module.rs",
@@ -92,7 +92,7 @@ fn multi_surface_shares_one_staged_dylib_module() {
             "fn rt_attach_module(",
             "fn rt_module_reload(",
         ],
-        "nve-runtime C ABI must expose module-level load, attach, and atomic reload",
+        "nativeview-runtime C ABI must expose module-level load, attach, and atomic reload",
     );
     check.require_tokens(
         "packages/core/runtime/src/c_api/mod.rs",
@@ -101,17 +101,17 @@ fn multi_surface_shares_one_staged_dylib_module() {
             "attach_module: module::rt_attach_module",
             "module_reload: module::rt_module_reload",
         ],
-        "nve-runtime vtable must wire module_load, attach_module, and module_reload",
+        "nativeview-runtime vtable must wire module_load, attach_module, and module_reload",
     );
     check.require_tokens(
-        "packages/core/host-cxx/include/nve/host/app_module.hpp",
+        "packages/core/host-cxx/include/nv/host/app_module.hpp",
         &["class AppModule"],
         "host-cxx must provide one unified AppModule RAII wrapper",
     );
     check.require_tokens(
         "packages/backends/skia-desktop/src/app/hot_slot.rs",
         &["pub fn from_module(", "HotAppInstance::from_module("],
-        "skia-desktop HotAppSlot must instantiate surfaces from shared NveAppModule",
+        "skia-desktop HotAppSlot must instantiate surfaces from shared NvAppModule",
     );
     check.require_tokens(
         "packages/backends/skia-desktop/src/host/window_host.rs",
@@ -133,14 +133,14 @@ fn multi_surface_shares_one_staged_dylib_module() {
     }
 
     assert_no_violations(
-        "Multi-surface apps share one NveAppModule (Arc<StagedDylib>) per reload generation ([INV:multi-surface-shared-dylib])",
+        "Multi-surface apps share one NvAppModule (Arc<StagedDylib>) per reload generation ([INV:multi-surface-shared-dylib])",
         &check.violations,
     );
 }
 
-/// Enforces [INV:window-manager-single-source]: zero `Nve*WindowManager` duplicate rows in
+/// Enforces [INV:window-manager-single-source]: zero `Nv*WindowManager` duplicate rows in
 /// `dup_functions/baseline.rs`, one `SurfaceId`-keyed `WindowManager` in
-/// `packages/core/interop/src/window/`, `nve_wm_*` C ABI exported by `packages/core/runtime`,
+/// `packages/core/interop/src/window/`, `nv_wm_*` C ABI exported by `packages/core/runtime`,
 /// and native shells delegating via `WindowManagerHost` / `ManagedWindowManagerBase` (with zero
 /// standalone `WindowServiceBackend` in `skia-shell`).
 #[test]
@@ -151,17 +151,17 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
     check.forbid_tokens(
         "packages/tools/arch-invariants/src/dup_functions/baseline.rs",
         &[
-            "NveMacWindowManager",
-            "NveWinWindowManager",
-            "NveGtkWindowManager",
-            "NveQtWindowManager",
+            "NvMacWindowManager",
+            "NvWinWindowManager",
+            "NvGtkWindowManager",
+            "NvQtWindowManager",
         ],
         "all duplicated host WindowManager baseline entries must stay deleted",
     );
     check.require_tokens(
         "packages/core/interop/src/window/manager.rs",
         &["pub struct WindowManager", "SurfaceId"],
-        "nve-interop must own the single SurfaceId-keyed WindowManager",
+        "nativeview-interop must own the single SurfaceId-keyed WindowManager",
     );
     for rel in idx.rs_files_under("packages/core/interop/src/window") {
         check.forbid_tokens(
@@ -173,25 +173,25 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
     check.require_tokens(
         "packages/core/runtime/src/wm_c_api/mod.rs",
         &[
-            "pub extern \"C\" fn nve_wm_create(",
-            "pub unsafe extern \"C\" fn nve_wm_destroy(",
-            "pub unsafe extern \"C\" fn nve_wm_open_window(",
-            "pub unsafe extern \"C\" fn nve_wm_close_window(",
-            "pub unsafe extern \"C\" fn nve_wm_request_close(",
-            "pub unsafe extern \"C\" fn nve_wm_respond_close_request(",
-            "pub unsafe extern \"C\" fn nve_wm_focus_window(",
-            "pub unsafe extern \"C\" fn nve_wm_active_modal_blocker(",
-            "pub unsafe extern \"C\" fn nve_wm_should_exit_on_last_window_closed(",
+            "pub extern \"C\" fn nv_wm_create(",
+            "pub unsafe extern \"C\" fn nv_wm_destroy(",
+            "pub unsafe extern \"C\" fn nv_wm_open_window(",
+            "pub unsafe extern \"C\" fn nv_wm_close_window(",
+            "pub unsafe extern \"C\" fn nv_wm_request_close(",
+            "pub unsafe extern \"C\" fn nv_wm_respond_close_request(",
+            "pub unsafe extern \"C\" fn nv_wm_focus_window(",
+            "pub unsafe extern \"C\" fn nv_wm_active_modal_blocker(",
+            "pub unsafe extern \"C\" fn nv_wm_should_exit_on_last_window_closed(",
         ],
-        "nve-runtime must export the single-source nve_wm_* C ABI",
+        "nativeview-runtime must export the single-source nv_wm_* C ABI",
     );
     check.require_tokens(
-        "packages/core/host-cxx/include/nve/host/window_manager.hpp",
-        &["class WindowManagerHost", "nve_wm_create()"],
-        "host-cxx WindowManagerHost must wrap nve_wm_* directly",
+        "packages/core/host-cxx/include/nv/host/window_manager.hpp",
+        &["class WindowManagerHost", "nv_wm_create()"],
+        "host-cxx WindowManagerHost must wrap nv_wm_* directly",
     );
     check.require_tokens(
-        "hosts/macos-shell/NveMacWindowManager.mm",
+        "hosts/macos-shell/NvMacWindowManager.mm",
         &[
             "_appScene->window_manager()",
             "_appScene->should_exit_on_last_window_closed()",
@@ -199,8 +199,8 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         "macos-shell must delegate window-graph policy to AppleAppSceneHost / WindowManagerHost",
     );
     for rel in [
-        "packages/backends/windows/NveWinWindowManager.hpp",
-        "packages/backends/gtk/NveGtkWindowManager.hpp",
+        "packages/backends/windows/NvWinWindowManager.hpp",
+        "packages/backends/gtk/NvGtkWindowManager.hpp",
     ] {
         check.require_tokens(
             rel,
@@ -209,7 +209,7 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         );
     }
     check.require_tokens(
-        "packages/backends/qt/NveQtWindowManager.hpp",
+        "packages/backends/qt/NvQtWindowManager.hpp",
         &["QtWindowManagerMixin"],
         "qt backend window manager must inherit QtWindowManagerMixin over WindowManagerHost",
     );
@@ -224,7 +224,7 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
     }
 
     assert_no_violations(
-        "WindowManager policy is single-sourced in nve-interop and exposed via nve_wm_* ([INV:window-manager-single-source])",
+        "WindowManager policy is single-sourced in nativeview-interop and exposed via nv_wm_* ([INV:window-manager-single-source])",
         &check.violations,
     );
 }
@@ -250,31 +250,31 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
         "desktop-menu/src/spec.rs must declare the v2 tray anchor, split-click, availability, and multi-DPI spec",
     );
     check.require_tokens(
-        "packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m",
+        "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/nv_desktop_menu_apple_core.m",
         &[
             "convertRectToScreen:",
-            "nve_dm_apple_get_tray_anchor_rect(",
+            "nv_dm_apple_get_tray_anchor_rect(",
             "menu_on_left_click",
             "on_tray_availability_changed",
         ],
         "Apple desktop-menu core must convert status-item bounds to screen coordinates and preserve split clicks",
     );
     check.require_tokens(
-        "packages/modules/desktop-menu/windows/nve_desktop_menu_win_core.c",
+        "packages/modules/desktop-menu/windows/nv_desktop_menu_win_core.c",
         &[
             "Shell_NotifyIconGetRect(",
-            "nve_dm_win_get_tray_anchor_rect(",
+            "nv_dm_win_get_tray_anchor_rect(",
             "menu_on_left_click",
             "dm_emit_tray_availability(",
         ],
         "Win32 desktop-menu core must resolve screen-space TrayAnchorRect and split clicks",
     );
     check.require_tokens(
-        "packages/modules/desktop-menu/linux/nve_desktop_menu_linux_sni_core.c",
+        "packages/modules/desktop-menu/linux/nv_desktop_menu_linux_sni_core.c",
         &[
-            "nve_dm_linux_sni_get_tray_anchor_rect(",
+            "nv_dm_linux_sni_get_tray_anchor_rect(",
             "menu_on_left_click",
-            "NVE_DM_BAR_EDGE_UNKNOWN",
+            "NV_DM_BAR_EDGE_UNKNOWN",
             "com.canonical.dbusmenu",
         ],
         "Linux SNI desktop-menu core must export dbusmenu and honest screen-anchor metadata",
@@ -287,7 +287,7 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
 }
 
 /// Enforces [INV:accessory-zero-window-lifecycle]: `AppPresence::{Standard,Accessory,Adaptive}`,
-/// `SurfacePresentation::Headless`, `NVE_RUNTIME_FLAG_HEADLESS`, headless controller pumping in
+/// `SurfacePresentation::Headless`, `NV_RUNTIME_FLAG_HEADLESS`, headless controller pumping in
 /// `skia-shell`, and resident zero-window lifecycle hooks in `macos-shell`, `windows-shell`,
 /// `gtk-shell`, and `qt-shell`.
 #[test]
@@ -305,7 +305,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
             "pub enum SurfacePresentation",
             "Headless,",
         ],
-        "nve-interop must define AppPresence::{Standard,Accessory,Adaptive} and SurfacePresentation::Headless",
+        "nativeview-interop must define AppPresence::{Standard,Accessory,Adaptive} and SurfacePresentation::Headless",
     );
     check.require_tokens(
         "packages/modules/app-scene/src/spec.rs",
@@ -314,8 +314,8 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
     );
     check.require_tokens(
         "packages/core/abi/src/runtime/mod.rs",
-        &["pub const NVE_RUNTIME_FLAG_HEADLESS: u32"],
-        "nve-abi must define NVE_RUNTIME_FLAG_HEADLESS for zero-GPU controller surfaces",
+        &["pub const NV_RUNTIME_FLAG_HEADLESS: u32"],
+        "nativeview-abi must define NV_RUNTIME_FLAG_HEADLESS for zero-GPU controller surfaces",
     );
     check.require_tokens(
         "packages/backends/skia-desktop/src/host/pump.rs",
@@ -328,14 +328,14 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
     check.require_tokens(
         "hosts/macos-shell/main.mm",
         &[
-            "NVE_RUNTIME_FLAG_HEADLESS",
+            "NV_RUNTIME_FLAG_HEADLESS",
             "NSApplicationActivationPolicyAccessory",
             "should_exit_on_last_window_closed()",
         ],
         "macos-shell must wire headless controller startup and Accessory/Adaptive residency",
     );
     check.require_tokens(
-        "packages/backends/windows/NveWinWindowManager.cpp",
+        "packages/backends/windows/NvWinWindowManager.cpp",
         &[
             "open_headless_controller(",
             "wm_.should_exit_on_last_window_closed()",
@@ -343,17 +343,17 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "windows-shell must support headless controllers and resident loop lifetime",
     );
     check.require_tokens(
-        "packages/modules/app-scene/windows/nve_app_scene_win_core.c",
+        "packages/modules/app-scene/windows/nv_app_scene_win_core.c",
         &["HWND_MESSAGE"],
         "Win32 app-scene core must maintain an HWND_MESSAGE residency/marshaling window",
     );
     check.require_tokens(
-        "packages/modules/app-scene/gtk/NveAppSceneGtk.cpp",
+        "packages/modules/app-scene/gtk/NvAppSceneGtk.cpp",
         &["g_application_hold("],
         "GTK app-scene leaf must hold GApplication while resident",
     );
     check.require_tokens(
-        "packages/backends/gtk/NveGtkWindowManager.cpp",
+        "packages/backends/gtk/NvGtkWindowManager.cpp",
         &[
             "open_headless_controller(",
             "wm_.should_exit_on_last_window_closed()",
@@ -361,12 +361,12 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "gtk-shell must support headless controllers and resident loop lifetime",
     );
     check.require_tokens(
-        "packages/modules/app-scene/qt/NveAppSceneQt.cpp",
+        "packages/modules/app-scene/qt/NvAppSceneQt.cpp",
         &["QApplication::setQuitOnLastWindowClosed("],
         "Qt app-scene leaf must toggle QApplication::setQuitOnLastWindowClosed for residency",
     );
     check.require_tokens(
-        "packages/backends/qt/NveQtWindowManager.cpp",
+        "packages/backends/qt/NvQtWindowManager.cpp",
         &["openHeadlessController("],
         "qt-shell must support headless controller surfaces",
     );
@@ -467,7 +467,7 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
     check.require_tokens(
         "packages/core/interop/src/window/flyout.rs",
         &["pub fn compute_flyout_rect(", "pub struct ToggleDebounce"],
-        "nve-interop window/flyout.rs must own compute_flyout_rect and ToggleDebounce",
+        "nativeview-interop window/flyout.rs must own compute_flyout_rect and ToggleDebounce",
     );
     check.require_tokens(
         "packages/core/interop/tests/flyout_zero_alloc.rs",
@@ -477,7 +477,7 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
             "compute_flyout_rect(",
             "ToggleDebounce",
         ],
-        "nve-interop must guard compute_flyout_rect and ToggleDebounce with CountingAlloc",
+        "nativeview-interop must guard compute_flyout_rect and ToggleDebounce with CountingAlloc",
     );
     check.require_tokens(
         "hosts/macos-shell/main.mm",
@@ -512,12 +512,12 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
             "WakeBridge",
             "METHOD_WINDOW_REQUEST_FRAME",
         ],
-        "nve-dioxus SharedAtom must wake sibling surfaces via WakeBridge / METHOD_WINDOW_REQUEST_FRAME",
+        "nativeview-dioxus SharedAtom must wake sibling surfaces via WakeBridge / METHOD_WINDOW_REQUEST_FRAME",
     );
     check.require_tokens(
         "packages/core/dioxus/src/multi_surface.rs",
         &["pub trait DioxusMultiSurfaceApp"],
-        "nve-dioxus must expose DioxusMultiSurfaceApp",
+        "nativeview-dioxus must expose DioxusMultiSurfaceApp",
     );
     check.require_tokens(
         "packages/core/dioxus/tests/shared_atom_zero_alloc.rs",
@@ -527,7 +527,7 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
             "SharedAtom",
             "WakeBridge",
         ],
-        "nve-dioxus must enforce zero-alloc SharedAtom wake fan-out via CountingAlloc",
+        "nativeview-dioxus must enforce zero-alloc SharedAtom wake fan-out via CountingAlloc",
     );
     check.require_tokens(
         "packages/modules/app-scene/example/src/lib.rs",

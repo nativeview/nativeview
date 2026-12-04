@@ -17,14 +17,14 @@ mod require_yoga;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, FlexDirection, FlexWrap, Layout, Overflow,
     Scroll, ScrollAxes, TextContent, Typography, Visual,
 };
-use nve_engine::Viewport;
-use nve_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_engine::Viewport;
+use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use rect_parity::{PARITY_TOLERANCE_PX, assert_rect_parity};
 use require_yoga::require_yoga_or_skip;
 
@@ -366,11 +366,11 @@ fn yoga_text_reacquires_measure_hook_root_switch_and_panic_retry() {
         fn measure(
             &self,
             text: &str,
-            style: &nve_layout::TextStyle<&str>,
+            style: &nativeview_layout::TextStyle<&str>,
             max_width: Option<f32>,
         ) -> (f32, f32) {
             assert!(!self.0.load(Ordering::Acquire), "simulated measurer panic");
-            nve_layout::HeuristicTextMeasurer.measure(text, style, max_width)
+            nativeview_layout::HeuristicTextMeasurer.measure(text, style, max_width)
         }
     }
     let panic_measurer = Arc::new(PanicOnce(AtomicBool::new(true)));

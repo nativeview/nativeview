@@ -1,53 +1,53 @@
 //! Canonical Linux (PipeWire / XDG Portal / V4L2) pure-C11 camera core FFI wrapper.
 //!
-//! Binds directly to the codegen'd [`NveModCameraHostOps`] vtable exported by
-//! `NveCameraLinuxCore` with zero hand-written per-method marshalling wrappers.
+//! Binds directly to the codegen'd [`NvModCameraHostOps`] vtable exported by
+//! `NvCameraLinuxCore` with zero hand-written per-method marshalling wrappers.
 
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, OwnedHostOps, SurfaceToken};
+use nativeview_abi::{NvDirectEventSink, NvModStatus, OwnedHostOps, SurfaceToken};
 
 pub use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
 use crate::native::bridge::{
     NativeFrameBridge, RawFrameCallback, RawSessionClosedCallback,
 };
-use crate::{NveModCameraHostOps, NVE_MOD_CAMERA_SCHEMA_HASH};
+use crate::{NvModCameraHostOps, NV_MOD_CAMERA_SCHEMA_HASH};
 
 type RawCore = c_void;
 
 unsafe extern "C" {
-    fn nve_camera_linux_rs_core_create() -> *mut RawCore;
-    fn nve_camera_linux_rs_core_destroy(core: *mut RawCore);
-    fn nve_camera_linux_rs_core_get_ops(core: *const RawCore) -> *const NveModCameraHostOps;
-    fn nve_camera_linux_rs_core_set_event_sink(core: *mut RawCore, sink: NveDirectEventSink);
-    fn nve_camera_linux_rs_core_set_frame_callback(
+    fn nv_camera_linux_rs_core_create() -> *mut RawCore;
+    fn nv_camera_linux_rs_core_destroy(core: *mut RawCore);
+    fn nv_camera_linux_rs_core_get_ops(core: *const RawCore) -> *const NvModCameraHostOps;
+    fn nv_camera_linux_rs_core_set_event_sink(core: *mut RawCore, sink: NvDirectEventSink);
+    fn nv_camera_linux_rs_core_set_frame_callback(
         core: *mut RawCore,
         cb: Option<RawFrameCallback>,
         ctx: *mut c_void,
     );
-    fn nve_camera_linux_rs_core_set_session_closed_callback(
+    fn nv_camera_linux_rs_core_set_session_closed_callback(
         core: *mut RawCore,
         cb: Option<RawSessionClosedCallback>,
         ctx: *mut c_void,
     );
-    fn nve_camera_linux_rs_core_cancel_recording(
+    fn nv_camera_linux_rs_core_cancel_recording(
         core: *mut RawCore,
         surface: SurfaceToken,
         session_id: u32,
     ) -> i32;
-    fn nve_camera_linux_rs_core_set_min_disk_bytes(
+    fn nv_camera_linux_rs_core_set_min_disk_bytes(
         core: *mut RawCore,
         min_start_bytes: u64,
         min_stop_bytes: u64,
     );
-    fn nve_camera_linux_rs_core_insert_headless_session(
+    fn nv_camera_linux_rs_core_insert_headless_session(
         core: *mut RawCore,
         surface: SurfaceToken,
     ) -> u32;
-    fn nve_camera_linux_rs_core_submit_synthetic_frame(
+    fn nv_camera_linux_rs_core_submit_synthetic_frame(
         core: *mut RawCore,
         session_id: u32,
         width: u32,
@@ -66,10 +66,10 @@ struct LinuxCameraInner {
     frame_bridge: *mut NativeFrameBridge,
 }
 
-// SAFETY: `NveCameraLinuxCore` synchronizes all internal state behind pthread mutexes and
+// SAFETY: `NvCameraLinuxCore` synchronizes all internal state behind pthread mutexes and
 // atomics; `NativeFrameBridge` is `Send + Sync`.
 unsafe impl Send for LinuxCameraInner {}
-// SAFETY: All FFI entry points on `NveCameraLinuxCore` are thread-safe.
+// SAFETY: All FFI entry points on `NvCameraLinuxCore` are thread-safe.
 unsafe impl Sync for LinuxCameraInner {}
 
 impl Drop for LinuxCameraInner {
@@ -77,14 +77,14 @@ impl Drop for LinuxCameraInner {
         // SAFETY: Clear callbacks, synchronously stop capture/ramp threads inside `core_destroy`,
         // and only then free `frame_bridge`.
         unsafe {
-            nve_camera_linux_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
-            nve_camera_linux_rs_core_set_session_closed_callback(
+            nv_camera_linux_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
+            nv_camera_linux_rs_core_set_session_closed_callback(
                 self.raw.as_ptr(),
                 None,
                 ptr::null_mut(),
             );
-            nve_camera_linux_rs_core_set_event_sink(self.raw.as_ptr(), NveDirectEventSink::EMPTY);
-            nve_camera_linux_rs_core_destroy(self.raw.as_ptr());
+            nv_camera_linux_rs_core_set_event_sink(self.raw.as_ptr(), NvDirectEventSink::EMPTY);
+            nv_camera_linux_rs_core_destroy(self.raw.as_ptr());
             if !self.frame_bridge.is_null() {
                 drop(Box::from_raw(self.frame_bridge));
                 self.frame_bridge = ptr::null_mut();
@@ -100,7 +100,7 @@ unsafe fn drop_linux_inner(ctx: *mut c_void) {
     }
 }
 
-/// Thread-safe handle to the canonical Linux PipeWire/Portal/V4L2 `NveCameraLinuxCore` instance.
+/// Thread-safe handle to the canonical Linux PipeWire/Portal/V4L2 `NvCameraLinuxCore` instance.
 #[derive(Clone)]
 pub struct LinuxCameraCore {
     inner: Arc<LinuxCameraInner>,
@@ -119,12 +119,12 @@ impl Default for LinuxCameraCore {
 }
 
 impl LinuxCameraCore {
-    /// Creates a new `NveCameraLinuxCore` instance.
+    /// Creates a new `NvCameraLinuxCore` instance.
     #[must_use]
     pub fn new() -> Self {
         // SAFETY: Allocates the opaque C11 core.
-        let raw = unsafe { nve_camera_linux_rs_core_create() };
-        let raw = NonNull::new(raw).expect("nve_camera_linux_rs_core_create returned null");
+        let raw = unsafe { nv_camera_linux_rs_core_create() };
+        let raw = NonNull::new(raw).expect("nv_camera_linux_rs_core_create returned null");
         Self {
             inner: Arc::new(LinuxCameraInner {
                 raw,
@@ -135,17 +135,17 @@ impl LinuxCameraCore {
 
     /// Creates a new core pre-wired with `sink` for Direct-FFI push events.
     #[must_use]
-    pub fn with_event_sink(sink: NveDirectEventSink) -> Self {
+    pub fn with_event_sink(sink: NvDirectEventSink) -> Self {
         let this = Self::new();
         this.set_event_sink(Some(sink));
         this
     }
 
     /// Installs or clears the Direct-FFI push event sink.
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
-        let raw_sink = sink.unwrap_or(NveDirectEventSink::EMPTY);
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
+        let raw_sink = sink.unwrap_or(NvDirectEventSink::EMPTY);
         // SAFETY: `self.inner.raw` is live for `&self`.
-        unsafe { nve_camera_linux_rs_core_set_event_sink(self.inner.raw.as_ptr(), raw_sink) };
+        unsafe { nv_camera_linux_rs_core_set_event_sink(self.inner.raw.as_ptr(), raw_sink) };
     }
 
     /// Installs or clears the zero-copy `DMA-BUF` / `CPU_BUFFER` -> `ExternalFrameLease` handler.
@@ -155,7 +155,7 @@ impl LinuxCameraCore {
             NativeFrameBridge::set_frame_handler(self.inner.frame_bridge, handler)
         };
         // SAFETY: `self.inner.raw` is live and `ctx` outlives callbacks.
-        unsafe { nve_camera_linux_rs_core_set_frame_callback(self.inner.raw.as_ptr(), cb, ctx) };
+        unsafe { nv_camera_linux_rs_core_set_frame_callback(self.inner.raw.as_ptr(), cb, ctx) };
     }
 
     /// Installs or clears the callback invoked whenever a camera session closes.
@@ -166,7 +166,7 @@ impl LinuxCameraCore {
         };
         // SAFETY: `self.inner.raw` is live and `ctx` outlives callbacks.
         unsafe {
-            nve_camera_linux_rs_core_set_session_closed_callback(
+            nv_camera_linux_rs_core_set_session_closed_callback(
                 self.inner.raw.as_ptr(),
                 cb,
                 ctx,
@@ -174,16 +174,16 @@ impl LinuxCameraCore {
         }
     }
 
-    /// Returns a lifetime-safe [`OwnedHostOps<NveModCameraHostOps>`] pointing directly at
-    /// `NveCameraLinuxCore`'s codegen'd C ops table.
+    /// Returns a lifetime-safe [`OwnedHostOps<NvModCameraHostOps>`] pointing directly at
+    /// `NvCameraLinuxCore`'s codegen'd C ops table.
     #[must_use]
-    pub fn to_owned_host_ops(&self) -> OwnedHostOps<NveModCameraHostOps> {
-        // SAFETY: `nve_camera_linux_rs_core_get_ops` returns an immutable `NveModCameraHostOps`
+    pub fn to_owned_host_ops(&self) -> OwnedHostOps<NvModCameraHostOps> {
+        // SAFETY: `nv_camera_linux_rs_core_get_ops` returns an immutable `NvModCameraHostOps`
         // kept alive by the cloned `Arc<LinuxCameraInner>`.
-        let ops_ptr = unsafe { nve_camera_linux_rs_core_get_ops(self.inner.raw.as_ptr()) };
+        let ops_ptr = unsafe { nv_camera_linux_rs_core_get_ops(self.inner.raw.as_ptr()) };
         assert!(
             !ops_ptr.is_null(),
-            "nve_camera_linux_rs_core_get_ops returned null"
+            "nv_camera_linux_rs_core_get_ops returned null"
         );
         // SAFETY: `ops_ptr` is non-null, aligned, and points to an immutable `#[repr(C)]` vtable.
         let ops = unsafe { ptr::read(ops_ptr) };
@@ -193,7 +193,7 @@ impl LinuxCameraCore {
             OwnedHostOps::new(
                 ops,
                 ops.interface_id,
-                NVE_MOD_CAMERA_SCHEMA_HASH,
+                NV_MOD_CAMERA_SCHEMA_HASH,
                 keep_alive,
                 drop_linux_inner,
             )
@@ -201,19 +201,19 @@ impl LinuxCameraCore {
     }
 
     /// Cancels an active recording on `session_id` and deletes its partial output file.
-    pub fn cancel_recording(&self, surface: SurfaceToken, session_id: u32) -> NveModStatus {
+    pub fn cancel_recording(&self, surface: SurfaceToken, session_id: u32) -> NvModStatus {
         // SAFETY: `self.inner.raw` is live.
         let rc = unsafe {
-            nve_camera_linux_rs_core_cancel_recording(self.inner.raw.as_ptr(), surface, session_id)
+            nv_camera_linux_rs_core_cancel_recording(self.inner.raw.as_ptr(), surface, session_id)
         };
-        NveModStatus::from_i32(rc)
+        NvModStatus::from_i32(rc)
     }
 
     /// Overrides the start/stop disk-space thresholds (`0` restores policy defaults).
     pub fn set_min_disk_bytes(&self, min_start_bytes: u64, min_stop_bytes: u64) {
         // SAFETY: `self.inner.raw` is live.
         unsafe {
-            nve_camera_linux_rs_core_set_min_disk_bytes(
+            nv_camera_linux_rs_core_set_min_disk_bytes(
                 self.inner.raw.as_ptr(),
                 min_start_bytes,
                 min_stop_bytes,
@@ -225,7 +225,7 @@ impl LinuxCameraCore {
     #[doc(hidden)]
     pub fn insert_headless_session(&self, surface: SurfaceToken) -> u32 {
         // SAFETY: `self.inner.raw` is live.
-        unsafe { nve_camera_linux_rs_core_insert_headless_session(self.inner.raw.as_ptr(), surface) }
+        unsafe { nv_camera_linux_rs_core_insert_headless_session(self.inner.raw.as_ptr(), surface) }
     }
 
     /// Submits a synthetic CPU frame into a headless/live session for deterministic tests.
@@ -241,10 +241,10 @@ impl LinuxCameraCore {
         stride_bytes: u32,
         pts_ns: i64,
         is_mjpeg: bool,
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         // SAFETY: `data` slice pointer and length are valid for the duration of the call.
         let rc = unsafe {
-            nve_camera_linux_rs_core_submit_synthetic_frame(
+            nv_camera_linux_rs_core_submit_synthetic_frame(
                 self.inner.raw.as_ptr(),
                 session_id,
                 width,
@@ -257,6 +257,6 @@ impl LinuxCameraCore {
                 is_mjpeg,
             )
         };
-        NveModStatus::from_i32(rc)
+        NvModStatus::from_i32(rc)
     }
 }

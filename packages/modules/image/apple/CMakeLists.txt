@@ -1,17 +1,17 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_image_apple LANGUAGES C CXX OBJC OBJCXX)
+project(nv_image_apple LANGUAGES C CXX OBJC OBJCXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_apple_view_module(
+nv_define_apple_view_module(
   NAME image
   SOURCES
-    Sources/NveAppleImageCore/nve_apple_image_decoder.m
-    Sources/NveAppleImageCore/nve_apple_image_core.m
-    NveAppleImageCache.mm
-    NveAppleImagePlugin.mm
+    Sources/NativeViewAppleImageCore/nv_apple_image_decoder.m
+    Sources/NativeViewAppleImageCore/nv_apple_image_core.m
+    NvAppleImageCache.mm
+    NvAppleImagePlugin.mm
   PUBLIC_INCLUDES
-    Sources/NveAppleImageCore/include
+    Sources/NativeViewAppleImageCore/include
     ../cxx/include
     ../../media-fit/cxx/include
   FRAMEWORKS CoreGraphics ImageIO QuartzCore

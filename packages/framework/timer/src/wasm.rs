@@ -10,7 +10,7 @@ use js_sys::Function;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
-export function nveStartTimer(ms, cb) {
+export function nvStartTimer(ms, cb) {
   let active = true;
   const id = setTimeout(() => {
     if (!active) return;
@@ -26,8 +26,8 @@ export function nveStartTimer(ms, cb) {
 }
 "#)]
 extern "C" {
-    #[wasm_bindgen(js_name = nveStartTimer)]
-    fn nve_start_timer(ms: u32, cb: &JsValue) -> Function;
+    #[wasm_bindgen(js_name = nvStartTimer)]
+    fn nv_start_timer(ms: u32, cb: &JsValue) -> Function;
 }
 
 #[derive(Default)]
@@ -94,7 +94,7 @@ impl Future for Sleep {
                     w.wake();
                 }
             });
-            self.cancel = Some(nve_start_timer(self.ms, &cb));
+            self.cancel = Some(nv_start_timer(self.ms, &cb));
         }
         Poll::Pending
     }

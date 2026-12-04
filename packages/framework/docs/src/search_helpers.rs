@@ -1,4 +1,4 @@
-//! Pure, zero-allocation scroll-spy and search-match highlighting helpers for `nve-docs`.
+//! Pure, zero-allocation scroll-spy and search-match highlighting helpers for `nativeview-docs`.
 
 /// Determines the active ToC heading ID for the current scroll position without heap allocations.
 ///

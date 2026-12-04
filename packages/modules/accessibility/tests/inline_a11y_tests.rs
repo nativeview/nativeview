@@ -9,10 +9,10 @@
 use std::collections::HashMap;
 
 use accesskit::{Action, Role};
-use nve_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
+use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
 
 #[derive(Default)]
 struct MockInlineGeo {

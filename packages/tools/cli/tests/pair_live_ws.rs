@@ -1,7 +1,7 @@
-//! Integration tests for `nve pair`: ephemeral OS port binding (`--ws-port 0 --udp-port 0`),
-//! machine-parseable `NVE_PAIR_READY` stdout readiness output with 13-day ECDSA P-256 `cert_hash`,
-//! and live QUIC + WSS `NveWireFrame` v2 frame streaming + `EventBatch` round-trips against
-//! `nve-example-kitchen-sink`.
+//! Integration tests for `nv pair`: ephemeral OS port binding (`--ws-port 0 --udp-port 0`),
+//! machine-parseable `NV_PAIR_READY` stdout readiness output with 13-day ECDSA P-256 `cert_hash`,
+//! and live QUIC + WSS `NvWireFrame` v2 frame streaming + `EventBatch` round-trips against
+//! `nativeview-example-kitchen-sink`.
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -10,15 +10,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::{
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::tables::{
     core_realization_order, register_core_tables, Interaction, TextContent,
 };
-use nve_engine::{StoreBackend, StoreWireReplica, Viewport};
-use nve_store::{NodeStore};
-use nve_wire::{
-    parse_cert_hash_hex, parse_wire_uri, NveWireClient, NveWireClientConfig, NveWireTransportError,
+use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::{NodeStore};
+use nativeview_wire::{
+    parse_cert_hash_hex, parse_wire_uri, NvWireClient, NvWireClientConfig, NvWireTransportError,
 };
 
 struct ChildGuard(Child);
@@ -79,15 +79,15 @@ fn kitchen_sink_cdylib_path() -> PathBuf {
             let prefix = if cfg!(target_os = "windows") { "" } else { "lib" };
             let path = target_dir(&root)
                 .join("debug")
-                .join(format!("{prefix}nve_example_kitchen_sink.{ext}"));
+                .join(format!("{prefix}nativeview_example_kitchen_sink.{ext}"));
             let status = Command::new("cargo")
-                .args(["build", "--locked", "-p", "nve-example-kitchen-sink"])
+                .args(["build", "--locked", "-p", "nativeview-example-kitchen-sink"])
                 .current_dir(&root)
                 .status()
-                .expect("invoke cargo build -p nve-example-kitchen-sink");
+                .expect("invoke cargo build -p nativeview-example-kitchen-sink");
             assert!(
                 status.success(),
-                "cargo build --locked -p nve-example-kitchen-sink failed with {status}"
+                "cargo build --locked -p nativeview-example-kitchen-sink failed with {status}"
             );
             assert!(
                 path.exists(),
@@ -100,7 +100,7 @@ fn kitchen_sink_cdylib_path() -> PathBuf {
 }
 
 fn parse_ready_line(line: &str) -> Option<ReadyInfo> {
-    let rest = line.trim().strip_prefix("NVE_PAIR_READY ")?;
+    let rest = line.trim().strip_prefix("NV_PAIR_READY ")?;
     let mut ws_url = None;
     let mut token = None;
     let mut udp_addr = None;
@@ -130,7 +130,7 @@ fn parse_ready_line(line: &str) -> Option<ReadyInfo> {
 
 fn spawn_pair_and_wait_ready(extra_args: &[&str]) -> (ChildGuard, Vec<String>, ReadyInfo) {
     let dylib = kitchen_sink_cdylib_path();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nve"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nv"));
     cmd.arg("pair")
         .arg("--dylib")
         .arg(&dylib)
@@ -141,7 +141,7 @@ fn spawn_pair_and_wait_ready(extra_args: &[&str]) -> (ChildGuard, Vec<String>, R
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().expect("spawn nve pair");
+    let mut child = cmd.spawn().expect("spawn nv pair");
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
 
@@ -186,7 +186,7 @@ fn spawn_pair_and_wait_ready(extra_args: &[&str]) -> (ChildGuard, Vec<String>, R
     #[expect(clippy::panic, reason = "integration test timeout diagnostic")]
     {
         panic!(
-            "nve pair did not emit NVE_PAIR_READY within timeout.\nstdout:\n{}\nstderr:\n{}",
+            "nv pair did not emit NV_PAIR_READY within timeout.\nstdout:\n{}\nstderr:\n{}",
             lines.join("\n"),
             stderr_lines.join("\n")
         );
@@ -228,18 +228,18 @@ fn find_pressable_with_label(store: &NodeStore, label: &str) -> Option<NodeId> {
 }
 
 #[test]
-fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
+fn nv_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
     let (_child, stdout_lines, ready) = spawn_pair_and_wait_ready(&[]);
 
     assert!(ready.udp_addr.port() > 0);
     assert!(ready.tcp_addr.port() > 0);
     assert_eq!(ready.ws_url, format!("ws://127.0.0.1:{}", ready.tcp_addr.port()));
-    assert!(ready.token.starts_with("nve_"));
+    assert!(ready.token.starts_with("nv_"));
     let cert_hash = parse_cert_hash_hex(&ready.cert_hash_hex).expect("valid 64-hex SHA-256");
 
     let full_stdout = stdout_lines.join("\n");
     let expected_uri = format!(
-        "nve://pair?host=127.0.0.1&quic={}&wss={}&token={}",
+        "nv://pair?host=127.0.0.1&quic={}&wss={}&token={}",
         ready.udp_addr.port(),
         ready.tcp_addr.port(),
         ready.token
@@ -250,11 +250,11 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
     );
 
     // Connect over real TLS WSS with SHA-256 cert pinning!
-    let cfg = NveWireClientConfig::new(ready.token.clone(), "cli-live-ws-test")
+    let cfg = NvWireClientConfig::new(ready.token.clone(), "cli-live-ws-test")
         .with_cert_sha256(cert_hash);
-    let wss_uri = parse_wire_uri(&format!("wss://{}/nve-wire", ready.tcp_addr)).unwrap();
-    let ws = NveWireClient::connect_uri_sync(&wss_uri, &cfg)
-        .expect("TLS WSS NveWireFrame v2 handshake");
+    let wss_uri = parse_wire_uri(&format!("wss://{}/nativeview-wire", ready.tcp_addr)).unwrap();
+    let ws = NvWireClient::connect_uri_sync(&wss_uri, &cfg)
+        .expect("TLS WSS NvWireFrame v2 handshake");
 
     let timeout = Duration::from_secs(3);
     let f0 = ws.recv_frame_timeout(timeout).expect("initial keyframe").payload;
@@ -271,10 +271,10 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
     );
     let mut replica = StoreWireReplica::new(headless, core_realization_order());
     replica
-        .submit_nve2_frame(&f0)
+        .submit_nv02_frame(&f0)
         .expect("submit initial Kitchen Sink frame");
     let tree0 = replica.backend().render_ascii_tree(replica.store());
-    assert!(tree0.contains("NVE Kitchen Sink"), "tree0:\n{tree0}");
+    assert!(tree0.contains("NV Kitchen Sink"), "tree0:\n{tree0}");
     assert!(tree0.contains("Count: 0"), "tree0:\n{tree0}");
 
     let inc_node = find_pressable_with_label(replica.store(), "Increment +")
@@ -282,7 +282,7 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
     let reset_node =
         find_pressable_with_label(replica.store(), "Reset").expect("find Reset pressable node");
 
-    let send_press = |client: &NveWireClient, node_id: NodeId, ts: u64| {
+    let send_press = |client: &NvWireClient, node_id: NodeId, ts: u64| {
         let mut batch = EventBatchBuf::new();
         batch.push_press(SurfaceId::ROOT, node_id, TimestampUs(ts), 40.0, 20.0);
         client
@@ -292,7 +292,7 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
 
     send_press(&ws, inc_node, 1_000);
     let f1 = ws.recv_frame_timeout(timeout).expect("frame 1").payload;
-    replica.submit_nve2_frame(&f1).unwrap();
+    replica.submit_nv02_frame(&f1).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -300,7 +300,7 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
 
     send_press(&ws, inc_node, 2_000);
     let f2 = ws.recv_frame_timeout(timeout).expect("frame 2").payload;
-    replica.submit_nve2_frame(&f2).unwrap();
+    replica.submit_nv02_frame(&f2).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -308,7 +308,7 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
 
     send_press(&ws, reset_node, 3_000);
     let f3 = ws.recv_frame_timeout(timeout).expect("frame 3").payload;
-    replica.submit_nve2_frame(&f3).unwrap();
+    replica.submit_nv02_frame(&f3).unwrap();
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())
@@ -318,30 +318,30 @@ fn nve_pair_ephemeral_ports_readiness_and_live_quic_wss_roundtrip() {
 }
 
 #[test]
-fn nve_pair_honors_explicit_token_and_rejects_invalid_bearer_token() {
+fn nv_pair_honors_explicit_token_and_rejects_invalid_bearer_token() {
     let (_child, _lines, ready) = spawn_pair_and_wait_ready(&["--token", "explicit-e2e-secret"]);
 
     assert_eq!(ready.token, "explicit-e2e-secret");
     let cert_hash = parse_cert_hash_hex(&ready.cert_hash_hex).unwrap();
 
-    let wrong_cfg = NveWireClientConfig::new("wrong-secret", "intruder").with_cert_sha256(cert_hash);
+    let wrong_cfg = NvWireClientConfig::new("wrong-secret", "intruder").with_cert_sha256(cert_hash);
     let quic_uri = parse_wire_uri(&format!("quic://{}", ready.udp_addr)).unwrap();
-    let err = NveWireClient::connect_uri_sync(&quic_uri, &wrong_cfg)
+    let err = NvWireClient::connect_uri_sync(&quic_uri, &wrong_cfg)
         .err()
         .expect("invalid token must be rejected");
-    assert!(matches!(err, NveWireTransportError::Auth(_)), "got {err:?}");
+    assert!(matches!(err, NvWireTransportError::Auth(_)), "got {err:?}");
 
-    let ok_cfg = NveWireClientConfig::new("explicit-e2e-secret", "cli-quic")
+    let ok_cfg = NvWireClientConfig::new("explicit-e2e-secret", "cli-quic")
         .with_cert_sha256(cert_hash);
-    let quic = NveWireClient::connect_uri_sync(&quic_uri, &ok_cfg)
-        .expect("valid explicit token connects over QUIC nve-wire-2");
+    let quic = NvWireClient::connect_uri_sync(&quic_uri, &ok_cfg)
+        .expect("valid explicit token connects over QUIC nv-wire-2");
     let f0 = quic
         .recv_frame_timeout(Duration::from_secs(3))
         .expect("recv frame")
         .payload;
     register_core_tables();
     let mut replica = StoreWireReplica::new(HeadlessBackend::new(), core_realization_order());
-    replica.submit_nve2_frame(&f0).expect("submit frame");
+    replica.submit_nv02_frame(&f0).expect("submit frame");
     assert!(replica
         .backend()
         .render_ascii_tree(replica.store())

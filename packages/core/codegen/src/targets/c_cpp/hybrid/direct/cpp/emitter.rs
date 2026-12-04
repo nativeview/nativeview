@@ -74,7 +74,7 @@ pub(crate) fn cpp_direct_async_sig(method: &HybridMethodSpec, with_surface: bool
     };
     let mut params = Vec::new();
     if with_surface {
-        params.push("NveSurfaceToken surface".to_owned());
+        params.push("NvSurfaceToken surface".to_owned());
     }
     params.push("uint64_t request_id".to_owned());
     for p in &method.params {
@@ -118,13 +118,13 @@ fn emit_cpp_direct_rust_client(
     writeln!(out, "  {pascal}DirectClient() {{");
     writeln!(
         out,
-        "    if ({}() != NVE_DIRECT_ABI_VERSION || {}() != kSchemaHash) throw DirectError(NVE_MOD_SCHEMA_MISMATCH, \"direct schema hash mismatch for {pascal}\");",
+        "    if ({}() != NV_DIRECT_ABI_VERSION || {}() != kSchemaHash) throw DirectError(NV_MOD_SCHEMA_MISMATCH, \"direct schema hash mismatch for {pascal}\");",
         mod_c_fn_name(&m.name, "abi_version"),
         mod_c_fn_name(&m.name, "schema_hash")
     );
     if !m.stateless {
         writeln!(out, "    handle_ = {}();", mod_c_fn_name(&m.name, "create"));
-        writeln!(out, "    if (!handle_) throw DirectError(NVE_MOD_NULL_HANDLE, \"failed to create {pascal}\");");
+        writeln!(out, "    if (!handle_) throw DirectError(NV_MOD_NULL_HANDLE, \"failed to create {pascal}\");");
     }
     writeln!(out, "  }}");
     if !m.stateless {
@@ -139,9 +139,9 @@ fn emit_cpp_direct_rust_client(
         emit_cpp_direct_client_submit_batch(out, b);
     }
     if !m.stateless {
-        writeln!(out, "  [[nodiscard]] NveAppHandle rawHandle() const noexcept {{ return handle_; }}");
+        writeln!(out, "  [[nodiscard]] NvAppHandle rawHandle() const noexcept {{ return handle_; }}");
         writeln!(out, " private:");
-        writeln!(out, "  NveAppHandle handle_ = nullptr;");
+        writeln!(out, "  NvAppHandle handle_ = nullptr;");
     }
     writeln!(out, "}};");
     writeln!(out);
@@ -186,7 +186,7 @@ fn emit_cpp_direct_client_method(
             }
             DirectOkKind::OptPod { inner, .. } => {
                 writeln!(out, "    const auto _raw = {c_fn}({});", args.join(", "));
-                writeln!(out, "    if (_raw.is_some > 1u) throw DirectError(NVE_MOD_CODEC, \"invalid OptPod is_some byte\");");
+                writeln!(out, "    if (_raw.is_some > 1u) throw DirectError(NV_MOD_CODEC, \"invalid OptPod is_some byte\");");
                 writeln!(out, "    if (_raw.is_some == 0u) return std::nullopt;");
                 writeln!(out, "    return {};", cpp_from_c11_scalar("_raw.value", inner));
             }
@@ -213,25 +213,25 @@ fn emit_cpp_direct_client_method(
     }
     writeln!(out, "    const int32_t _st = {c_fn}({});", args.join(", "));
     if ret.uses_sync_ok_sink() {
-        writeln!(out, "    if (_ok_sink.violated()) throw DirectError(NVE_MOD_CODEC, \"direct FFI sink protocol violation\");");
+        writeln!(out, "    if (_ok_sink.violated()) throw DirectError(NV_MOD_CODEC, \"direct FFI sink protocol violation\");");
     }
     if ret.uses_sync_err_sink() {
-        writeln!(out, "    if (_err_sink.violated()) throw DirectError(NVE_MOD_CODEC, \"direct FFI err sink protocol violation\");");
+        writeln!(out, "    if (_err_sink.violated()) throw DirectError(NV_MOD_CODEC, \"direct FFI err sink protocol violation\");");
         writeln!(out, "    if (_st < 0) throw DirectError(_st, _err_sink.called() ? _err_sink.take_string() : \"direct FFI error\");");
     } else {
         writeln!(out, "    if (_st < 0) throw DirectError(_st, \"direct FFI status error\");");
     }
     if ret.is_option_ok() {
-        writeln!(out, "    if (_st == NVE_MOD_OK_NONE) {{");
+        writeln!(out, "    if (_st == NV_MOD_OK_NONE) {{");
         if ret.uses_sync_ok_sink() {
-            writeln!(out, "      if (_ok_sink.called()) throw DirectError(NVE_MOD_CODEC, \"OkNone with sink call\");");
+            writeln!(out, "      if (_ok_sink.called()) throw DirectError(NV_MOD_CODEC, \"OkNone with sink call\");");
         }
         writeln!(out, "      return std::nullopt;");
         writeln!(out, "    }}");
     }
-    writeln!(out, "    if (_st != NVE_MOD_OK) throw DirectError(NVE_MOD_CODEC, \"unexpected direct FFI status\");");
+    writeln!(out, "    if (_st != NV_MOD_OK) throw DirectError(NV_MOD_CODEC, \"unexpected direct FFI status\");");
     if ret.uses_sync_ok_sink() {
-        writeln!(out, "    if (!_ok_sink.called()) throw DirectError(NVE_MOD_CODEC, \"Ok without sink call\");");
+        writeln!(out, "    if (!_ok_sink.called()) throw DirectError(NV_MOD_CODEC, \"Ok without sink call\");");
     }
     match &ret.ok {
         DirectOkKind::Void => {}
@@ -244,7 +244,7 @@ fn emit_cpp_direct_client_method(
             writeln!(out, "    WireReader _r(_ok_sink.bytes());");
             writeln!(out, "    {} _val{{}};", cpp_owned_type(ty));
             emit_cpp_wire_read(out, "    ", "_r", "_val", ty, spec);
-            writeln!(out, "    if (!_r.require_end()) throw DirectError(NVE_MOD_CODEC, \"wire decode failed\");");
+            writeln!(out, "    if (!_r.require_end()) throw DirectError(NV_MOD_CODEC, \"wire decode failed\");");
             writeln!(out, "    return _val;");
         }
     }
@@ -272,24 +272,24 @@ fn emit_cpp_direct_async_client_body(
         "    auto _deliver = [cb = std::move(on_done)](uint64_t, int32_t st, const uint8_t* ptr, size_t len) mutable {{"
     );
     writeln!(out, "      if (!cb) return;");
-    writeln!(out, "      if (!nve::host::valid_slice(ptr, len)) {{ st = NVE_MOD_CODEC; len = 0u; ptr = nullptr; }}");
+    writeln!(out, "      if (!nv::host::valid_slice(ptr, len)) {{ st = NV_MOD_CODEC; len = 0u; ptr = nullptr; }}");
     if ok_ty == "void" {
-        writeln!(out, "      if (st == NVE_MOD_OK && len != 0u) {{ st = NVE_MOD_CODEC; }}");
-        writeln!(out, "      else if (st > 0) {{ st = NVE_MOD_CODEC; }}");
+        writeln!(out, "      if (st == NV_MOD_OK && len != 0u) {{ st = NV_MOD_CODEC; }}");
+        writeln!(out, "      else if (st > 0) {{ st = NV_MOD_CODEC; }}");
         writeln!(out, "      cb(st);");
     } else {
         writeln!(out, "      {ok_ty} val{{}};");
         if ret.is_option_ok() {
-            writeln!(out, "      if (st == NVE_MOD_OK_NONE) {{");
-            writeln!(out, "        if (len != 0u) {{ st = NVE_MOD_CODEC; }}");
+            writeln!(out, "      if (st == NV_MOD_OK_NONE) {{");
+            writeln!(out, "        if (len != 0u) {{ st = NV_MOD_CODEC; }}");
             writeln!(out, "        cb(st, std::nullopt);");
             writeln!(out, "        return;");
             writeln!(out, "      }}");
         }
-        writeln!(out, "      if (st == NVE_MOD_OK) {{");
+        writeln!(out, "      if (st == NV_MOD_OK) {{");
         match &ret.ok {
             DirectOkKind::Str | DirectOkKind::OptStr => {
-                writeln!(out, "        if (len > 0u && !nve_utf8_valid(ptr, len)) {{ st = NVE_MOD_CODEC; }} else {{ val = std::string(len ? reinterpret_cast<const char*>(ptr) : \"\", len); }}");
+                writeln!(out, "        if (len > 0u && !nv_utf8_valid(ptr, len)) {{ st = NV_MOD_CODEC; }} else {{ val = std::string(len ? reinterpret_cast<const char*>(ptr) : \"\", len); }}");
             }
             DirectOkKind::Bytes | DirectOkKind::OptBytes => {
                 writeln!(out, "        if (len > 0u) val = std::vector<uint8_t>(ptr, ptr + len);");
@@ -301,12 +301,12 @@ fn emit_cpp_direct_async_client_body(
                 writeln!(out, "        WireReader r(len == 0u ? std::span<const uint8_t>{{}} : std::span<const uint8_t>(ptr, len));");
                 writeln!(out, "        {} inner{{}};", cpp_owned_type(ty));
                 emit_cpp_wire_read(out, "        ", "r", "inner", ty, spec);
-                writeln!(out, "        if (!r.require_end()) {{ st = NVE_MOD_CODEC; }} else {{ val = std::move(inner); }}");
+                writeln!(out, "        if (!r.require_end()) {{ st = NV_MOD_CODEC; }} else {{ val = std::move(inner); }}");
             }
             DirectOkKind::Void => {}
         }
         writeln!(out, "      }} else if (st > 0) {{");
-        writeln!(out, "        st = NVE_MOD_CODEC;");
+        writeln!(out, "        st = NV_MOD_CODEC;");
         writeln!(out, "      }}");
         writeln!(out, "      cb(st, std::move(val));");
     }
@@ -324,17 +324,17 @@ pub(crate) fn c11_pod_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => "uint8_t".to_owned(),
         HybridType::ModStatus => "int32_t".to_owned(),
-        HybridType::Enum(e) => format!("NveHybrid{e}"),
-        HybridType::Struct(s) => format!("NveHybrid{s}"),
+        HybridType::Enum(e) => format!("NvHybrid{e}"),
+        HybridType::Struct(s) => format!("NvHybrid{s}"),
         other => cpp_owned_type(other),
     }
 }
 
 pub(crate) fn cpp_from_c11_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
-        HybridType::Bool => format!("nve::host::decode_bool_abi({expr})"),
+        HybridType::Bool => format!("nv::host::decode_bool_abi({expr})"),
         HybridType::Enum(e) => format!("decode_{e}({expr})"),
-        HybridType::ModStatus => format!("nve::host::decode_mod_status_abi({expr})"),
+        HybridType::ModStatus => format!("nv::host::decode_mod_status_abi({expr})"),
         HybridType::Struct(s) => format!("{s}::from_abi({expr})"),
         _ => expr.to_owned(),
     }
@@ -343,7 +343,7 @@ pub(crate) fn cpp_from_c11_scalar(expr: &str, ty: &HybridType) -> String {
 pub(crate) fn cpp_to_c11_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => format!("static_cast<uint8_t>({expr} ? 1u : 0u)"),
-        HybridType::Enum(e) => format!("static_cast<NveHybrid{e}>({expr})"),
+        HybridType::Enum(e) => format!("static_cast<NvHybrid{e}>({expr})"),
         HybridType::ModStatus => format!("static_cast<int32_t>({expr})"),
         HybridType::Struct(_) => format!("{expr}.to_abi()"),
         _ => expr.to_owned(),
@@ -362,7 +362,7 @@ fn emit_cpp_direct_call_args(
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => args.push(cpp_to_c11_scalar(&pn, &p.ty)),
             DirectParamKind::OptPod { suffix, inner } => {
-                writeln!(out, "{indent}NveHybridOpt{suffix} _opt{idx}{{}};");
+                writeln!(out, "{indent}NvHybridOpt{suffix} _opt{idx}{{}};");
                 writeln!(out, "{indent}if ({pn}.has_value()) {{ _opt{idx}.is_some = 1u; _opt{idx}.value = {}; }}", cpp_to_c11_scalar(&format!("(*{pn})"), &inner));
                 args.push(format!("_opt{idx}"));
             }
@@ -387,7 +387,7 @@ fn emit_cpp_direct_call_args(
             DirectParamKind::WireEncoded => {
                 writeln!(out, "{indent}WireWriter _w{idx};");
                 emit_cpp_wire_write(out, indent, &format!("_w{idx}"), &pn, &p.ty, spec);
-                writeln!(out, "{indent}if (!_w{idx}.ok()) throw DirectError(NVE_MOD_CODEC, \"wire encode failed\");");
+                writeln!(out, "{indent}if (!_w{idx}.ok()) throw DirectError(NV_MOD_CODEC, \"wire encode failed\");");
                 args.push(format!("_w{idx}.bytes().empty() ? nullptr : _w{idx}.bytes().data()"));
                 args.push(format!("_w{idx}.bytes().size()"));
             }

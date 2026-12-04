@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_wire_core::NveWireRejectReason;
+use nativeview_wire_core::NvWireRejectReason;
 use tokio::sync::Notify;
 
 /// Re-exported `http` types used by WebSocket HTTP Upgrade callbacks (`tokio-tungstenite`).
@@ -64,7 +64,7 @@ impl LatestBytesSlot {
 /// Decision returned by [`WsUpgradePolicy::check_upgrade`] inside `accept_hdr_async`.
 pub enum WsUpgradeDecision {
     /// Admit the HTTP WebSocket Upgrade (`101 Switching Protocols`) with optional opaque context
-    /// forwarded to [`WsUpgradePolicy::verify_async`] and [`crate::NveWireServerEvent::PeerConnected`].
+    /// forwarded to [`WsUpgradePolicy::verify_async`] and [`crate::NvWireServerEvent::PeerConnected`].
     Accept(Option<Arc<dyn Any + Send + Sync>>),
     /// Reject the HTTP Upgrade BEFORE `101 Switching Protocols` (e.g. `403 Forbidden` CSWSH or
     /// `401 Unauthorized`).
@@ -75,13 +75,13 @@ pub enum WsUpgradeDecision {
 pub type WsUpgradeVerifyFuture<'a> = Pin<
     Box<
         dyn Future<
-                Output = Result<Option<Arc<dyn Any + Send + Sync>>, (NveWireRejectReason, String)>,
+                Output = Result<Option<Arc<dyn Any + Send + Sync>>, (NvWireRejectReason, String)>,
             > + Send
             + 'a,
     >,
 >;
 
-/// Pluggable WebSocket HTTP Upgrade security policy (e.g. `nve_server::CsrfPolicy` +
+/// Pluggable WebSocket HTTP Upgrade security policy (e.g. `nativeview_server::CsrfPolicy` +
 /// `AuthResolver`) enforced via `tokio_tungstenite::accept_hdr_async` to prevent CSWSH.
 pub trait WsUpgradePolicy: Send + Sync + 'static {
     /// Synchronous check invoked during the HTTP Upgrade handshake before sending `101`.

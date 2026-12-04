@@ -1,12 +1,12 @@
 //! Zero-allocation scroll chaining, `overscroll-behavior`, rubber-band, smooth-wheel, and
-//! momentum physics bridge between [`crate::SkiaBackend`], [`nve_layout::LaidOutScene`], and
+//! momentum physics bridge between [`crate::SkiaBackend`], [`nativeview_layout::LaidOutScene`], and
 //! [`crate::retained::CompositorScene`].
 
-use nve_abi::NodeId;
-use nve_layout::{
+use nativeview_abi::NodeId;
+use nativeview_layout::{
     ScrollChainOutcome, ScrollInputKind, ScrollPhysicsProfile, StoreLayoutEngine,
 };
-use nve_store::NodeStore;
+use nativeview_store::NodeStore;
 
 use crate::SkiaBackend;
 

@@ -1,19 +1,19 @@
-//! Safe `NveApp` module wrapper for Aether Workspace + NVE Studio.
+//! Safe `NvApp` module wrapper for Aether Workspace + NV Studio.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    EventBatchBuf, FrameId, HostServiceId, LayoutEvent, NveDirectHostEnv, NveGestureDisposition,
-    NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, ScrollEvent, SurfaceId,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, HostServiceId, LayoutEvent, NvDirectHostEnv, NvGestureDisposition,
+    NvHostCallbacks, NvIntrinsicSize, NvPropsRef, NvSizeConstraints, ScrollEvent, SurfaceId,
     TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
-use nve_desktop_menu::{ContextMenuRequest, DesktopMenuCapabilities};
-use nve_dioxus::DioxusSurface;
-use nve_engine::{HotPatchMsg, NveApp};
-use nve_host_services::ServiceError;
-use nve_interop::traits::{ColorScheme, HighContrast, Locale, ReducedMotion, TextScale};
-use nve_system_env::SystemEnvEvent;
+use nativeview_desktop_menu::{ContextMenuRequest, DesktopMenuCapabilities};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{HotPatchMsg, NvApp};
+use nativeview_host_services::ServiceError;
+use nativeview_interop::traits::{ColorScheme, HighContrast, Locale, ReducedMotion, TextScale};
+use nativeview_system_env::SystemEnvEvent;
 
 use crate::direct_host;
 use crate::menu::{
@@ -27,7 +27,7 @@ use crate::sdk::{HostEventSyncReport, StudioHostServices};
 use crate::state::{ActiveView, LayoutEngineMode, WorkspaceState};
 use crate::{build_surface, ui};
 
-/// Safe `NveApp` wrapper exported via `nve_get_interface` for native shells & Tier-2 hot-swap.
+/// Safe `NvApp` wrapper exported via `nv_get_interface` for native shells & Tier-2 hot-swap.
 pub struct StudioWorkspaceModule {
     surface_id: SurfaceId,
     store: Arc<Mutex<WorkspaceState>>,
@@ -105,8 +105,8 @@ impl StudioWorkspaceModule {
                 let msg = err.to_string();
                 #[cfg(not(target_arch = "wasm32"))]
                 match env_var {
-                    Some(var) => eprintln!("[nve-studio-workspace] Warning: persistence ({var}): {msg}"),
-                    None => eprintln!("[nve-studio-workspace] Warning: persistence: {msg}"),
+                    Some(var) => eprintln!("[nativeview-studio-workspace] Warning: persistence ({var}): {msg}"),
+                    None => eprintln!("[nativeview-studio-workspace] Warning: persistence: {msg}"),
                 }
                 #[cfg(target_arch = "wasm32")]
                 let _ = env_var;
@@ -147,7 +147,7 @@ impl StudioWorkspaceModule {
         }
     }
 
-    /// Returns the lean `NVE_IFACE_HOST = 5` + `ServiceSlots` handle.
+    /// Returns the lean `NV_IFACE_HOST = 5` + `ServiceSlots` handle.
     pub fn host_services(&self) -> &Arc<StudioHostServices> {
         &self.host_services
     }
@@ -223,22 +223,22 @@ impl StudioWorkspaceModule {
         &mut self.surface
     }
 
-    /// Reconciles and commits the workspace directly into `backend` via [`nve_engine::StoreBackend`].
-    pub fn commit_to<B: nve_engine::StoreBackend>(
+    /// Reconciles and commits the workspace directly into `backend` via [`nativeview_engine::StoreBackend`].
+    pub fn commit_to<B: nativeview_engine::StoreBackend>(
         &mut self,
         frame_id: FrameId,
         backend: &mut B,
-    ) -> Result<nve_engine::BackendApplyStats, nve_engine::BackendError> {
+    ) -> Result<nativeview_engine::BackendApplyStats, nativeview_engine::BackendError> {
         let (_, stats) = self.commit_to_timed(frame_id, backend)?;
         Ok(stats)
     }
 
     /// Timed variant of [`Self::commit_to`] returning `(reconcile_us, stats)`.
-    pub fn commit_to_timed<B: nve_engine::StoreBackend>(
+    pub fn commit_to_timed<B: nativeview_engine::StoreBackend>(
         &mut self,
         frame_id: FrameId,
         backend: &mut B,
-    ) -> Result<(u64, nve_engine::BackendApplyStats), nve_engine::BackendError> {
+    ) -> Result<(u64, nativeview_engine::BackendApplyStats), nativeview_engine::BackendError> {
         self.mounted = true;
         self.surface.commit_to_timed(frame_id, backend)
     }
@@ -274,8 +274,8 @@ impl StudioWorkspaceModule {
         changed || scale_changed || report.non_cancelled_responses > 0
     }
 
-    /// Binds or unbinds lean `NVE_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
-    pub fn bind_host_sync(&mut self, callbacks: Option<NveHostCallbacks>) -> bool {
+    /// Binds or unbinds lean `NV_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
+    pub fn bind_host_sync(&mut self, callbacks: Option<NvHostCallbacks>) -> bool {
         self.host_services.bind_host(callbacks);
         false
     }
@@ -300,10 +300,10 @@ impl StudioWorkspaceModule {
         direct_host::read_clipboard_text(Some(self.surface.direct_host()), Some(self.host_services.slots()))
     }
 
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) on the single root
+    /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` (`NvDirectHostEnv`) on the single root
     /// [`DioxusSurface::direct_host`] and returns `true` only when visible Studio state changed
     /// or a mounted surface transitioned host bindings.
-    pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+    pub fn bind_direct_host_sync(&mut self, env: Option<NvDirectHostEnv>) -> bool {
         if self.surface.direct_host().matches_env(env) {
             return false;
         }
@@ -390,16 +390,16 @@ impl StudioWorkspaceModule {
     }
 }
 
-impl NveApp for StudioWorkspaceModule {
+impl NvApp for StudioWorkspaceModule {
     /// Pure-spec entry point: starts with deterministic Studio defaults; real OS theme and locale
-    /// sync immediately when the host binds `NVE_IFACE_DIRECT_HOST = 6` before Frame 1.
+    /// sync immediately when the host binds `NV_IFACE_DIRECT_HOST = 6` before Frame 1.
     fn create(surface_id: SurfaceId) -> Self {
         Self::with_services(surface_id, Arc::new(StudioHostServices::new()))
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         self.mounted = true;
-        self.surface.render_nve2_slice(frame_id)
+        self.surface.render_nv02_slice(frame_id)
     }
 
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
@@ -447,7 +447,7 @@ impl NveApp for StudioWorkspaceModule {
         self.surface.take_close_request()
     }
 
-    fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let clamp_axis = |min_in: f32, max_in: f32, lo: f32, hi: f32, default: f32| {
             let min_v = min_in.clamp(lo, hi);
             let max_v = if max_in.is_finite() && max_in > 0.0 {
@@ -457,17 +457,17 @@ impl NveApp for StudioWorkspaceModule {
             };
             if max_v < min_v { max_v } else { max_v.clamp(min_v, hi) }
         };
-        NveIntrinsicSize {
+        NvIntrinsicSize {
             width: clamp_axis(constraints.min_w, constraints.max_w, 320.0, 1280.0, 960.0),
             height: clamp_axis(constraints.min_h, constraints.max_h, 240.0, 840.0, 640.0),
         }
     }
 
-    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NveGestureDisposition {
-        NveGestureDisposition::Claim
+    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
+        NvGestureDisposition::Claim
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         let opt_i64 = |k: &str| props.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)));
         let upd = PropUpdates {
             studio_open: props.get("studioOpen").and_then(|v| v.as_bool()),
@@ -525,7 +525,7 @@ impl NveApp for StudioWorkspaceModule {
         let _ = self.try_restore_state(state);
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         let _ = self.bind_host_sync(callbacks);
     }
 
@@ -545,7 +545,7 @@ impl NveApp for StudioWorkspaceModule {
         self.apply_env_report(report)
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         let _ = self.bind_direct_host_sync(env);
     }
 

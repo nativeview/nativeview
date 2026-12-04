@@ -1,6 +1,6 @@
-//! Native top-layer runtime for [`HtmlSemantics`](nve_web_html::HtmlSemantics) overlays:
+//! Native top-layer runtime for [`HtmlSemantics`](nativeview_web_html::HtmlSemantics) overlays:
 //! `<dialog>` `show()` / `showModal()` / `close()` (modality from `Accessibility::modal`),
-//! `[popover]` `showPopover()` / `hidePopover()` driven by `data_nve_open`, the emulated outside
+//! `[popover]` `showPopover()` / `hidePopover()` driven by `data_nv_open`, the emulated outside
 //! press light dismiss for overlays the browser does not dismiss itself, and the native close
 //! bridges (`<dialog>` `close`, `[popover]` `toggle` to `closed`) reported to the app as
 //! `Custom { name: "close" }` events.
@@ -12,12 +12,12 @@
 //! focus change: each tracked overlay the browser closed
 //! reports its `close` there or through its bridge, whichever comes first, exactly once.
 //!
-//! Emulated light dismiss (`data-nve-light-dismiss`): a light-dismiss overlay whose HTML mode has
+//! Emulated light dismiss (`data-nv-light-dismiss`): a light-dismiss overlay whose HTML mode has
 //! no browser light dismiss — a non-escapable popover (`popover="manual"`, no close watcher), a
 //! backdrop-but-not-Escape `<dialog closedby="none">`, or a `closedby="any"` dialog in a browser
 //! without native `closedBy` — gets its outside press here, on primary `pointerdown` (press on
 //! DOWN like every native host; a drag from inside to outside never dismisses), with the one
-//! "hide popovers until" rule, `nve_layout::hide_popovers_until`, over the open overlays in show
+//! "hide popovers until" rule, `nativeview_layout::hide_popovers_until`, over the open overlays in show
 //! order. The `pointerdown` listener exists only while such an overlay is open.
 
 /// An overlay's border box in client (viewport) coordinates.
@@ -47,23 +47,23 @@ pub(crate) use live::{
 mod live {
     use std::cell::{Cell, RefCell};
 
-    use nve_backend_web::NativeEventBridge;
-    use nve_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
-    use nve_store::{NodeId, NodeStore};
-    use nve_web_html::{ClosedBy, HtmlSemantics, PopoverMode};
+    use nativeview_backend_web::NativeEventBridge;
+    use nativeview_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
+    use nativeview_store::{NodeId, NodeStore};
+    use nativeview_web_html::{ClosedBy, HtmlSemantics, PopoverMode};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::wasm_bindgen;
 
-    use nve_layout::{PressOutcome, PressedOverlay, hide_popovers_until};
+    use nativeview_layout::{PressOutcome, PressedOverlay, hide_popovers_until};
 
     use super::ClientRect;
 
     #[wasm_bindgen(inline_js = "
-export function nve_supports_dialog_closedby() {
+export function nv_supports_dialog_closedby() {
   return typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
 }
-export function nve_sync_popover_state(el, open, sourceEl) {
+export function nv_sync_popover_state(el, open, sourceEl) {
   if (!el || !el.isConnected) return;
   try {
     if (open && typeof el.showPopover === 'function' && !el.matches(':popover-open')) {
@@ -79,42 +79,42 @@ export function nve_sync_popover_state(el, open, sourceEl) {
     }
   } catch (_) {}
 }
-export function nve_toggle_event_closed(ev) {
+export function nv_toggle_event_closed(ev) {
   return ev.newState === 'closed';
 }
 ")]
     extern "C" {
-        fn nve_supports_dialog_closedby() -> bool;
-        fn nve_sync_popover_state(
+        fn nv_supports_dialog_closedby() -> bool;
+        fn nv_sync_popover_state(
             el: &web_sys::Element,
             open: bool,
             source_el: Option<&web_sys::Element>,
         );
-        fn nve_toggle_event_closed(ev: &web_sys::Event) -> bool;
+        fn nv_toggle_event_closed(ev: &web_sys::Event) -> bool;
     }
 
-    /// Resolves `raw_id` within `overlay_el`'s owning `[data-nve-root]` (applying `data-nve-scope`
+    /// Resolves `raw_id` within `overlay_el`'s owning `[data-nv-root]` (applying `data-nv-scope`
     /// if set and skipping nested mount roots), falling back to `document.getElementById` only when
-    /// `overlay_el` is outside any NVE mount root.
+    /// `overlay_el` is outside any NV mount root.
     fn find_scoped_in_surface(overlay_el: &web_sys::Element, raw_id: &str) -> Option<web_sys::Element> {
         if raw_id.is_empty() {
             return None;
         }
         if let Some(root) = overlay_el
-            .closest(nve_backend_web::document_host::MOUNT_ROOT_SELECTOR)
+            .closest(nativeview_backend_web::document_host::MOUNT_ROOT_SELECTOR)
             .ok()
             .flatten()
         {
-            let scope = root.get_attribute(nve_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR);
-            let effective = nve_backend_web::id_scope::scope_dom_id(scope.as_deref(), raw_id);
-            return nve_backend_web::find_owned_by_id(&root, &effective);
+            let scope = root.get_attribute(nativeview_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR);
+            let effective = nativeview_backend_web::id_scope::scope_dom_id(scope.as_deref(), raw_id);
+            return nativeview_backend_web::find_owned_by_id(&root, &effective);
         }
         overlay_el.owner_document()?.get_element_by_id(raw_id)
     }
 
     /// Marks an overlay whose outside press the runtime emulates (see the module docs); the value
     /// is its anchor id (a press on the anchor toggles it through the app instead).
-    const LIGHT_DISMISS_ATTR: &str = "data-nve-light-dismiss";
+    const LIGHT_DISMISS_ATTR: &str = "data-nv-light-dismiss";
 
     /// Name of the `Custom` event a user/browser-initiated overlay close reports.
     const CLOSE_EVENT: &str = "close";
@@ -148,7 +148,7 @@ export function nve_toggle_event_closed(ev) {
     /// `<details>` `toggle` or a popover reopened before the task ran is ignored.
     fn popover_closed(ev: &web_sys::Event, el: &web_sys::Element) -> Option<&'static str> {
         (el.has_attribute("popover")
-            && nve_toggle_event_closed(ev)
+            && nv_toggle_event_closed(ev)
             && !el.matches(":popover-open").unwrap_or(false))
         .then(|| take_unreported_close(el))
         .flatten()
@@ -168,7 +168,7 @@ export function nve_toggle_event_closed(ev) {
         })
     }
 
-    /// [`nve_backend_web::NativeEventSweep`]: reports `close` for every tracked overlay inside
+    /// [`nativeview_backend_web::NativeEventSweep`]: reports `close` for every tracked overlay inside
     /// `root` the browser closed whose close is not reported yet (see the module docs). Skipped
     /// while the app's own sync opens or closes overlays ([`app_sync`]): those closes are the
     /// app's, and the focus moves they cause run listeners that sweep. Allocation-free.
@@ -181,7 +181,7 @@ export function nve_toggle_event_closed(ev) {
         }
         TOP_LAYER.with(|cell| {
             for o in &mut cell.borrow_mut().open {
-                if !o.reported && !is_open(&o.el) && nve_backend_web::owned_target(&o.el, root) {
+                if !o.reported && !is_open(&o.el) && nativeview_backend_web::owned_target(&o.el, root) {
                     o.reported = true;
                     report(&o.el, CLOSE_EVENT, false);
                 }
@@ -227,20 +227,20 @@ export function nve_toggle_event_closed(ev) {
                 || overlay
                     .as_ref()
                     .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
-            let emulated = light_dismiss && !(native_any && nve_supports_dialog_closedby());
+            let emulated = light_dismiss && !(native_any && nv_supports_dialog_closedby());
             track(el, open.then_some(OpenMode { light_dismiss, modal, emulated }), "");
         } else if row.popover().is_some() {
             if super::should_preserve_native_auto_popover(
                 overlay.is_some(),
                 row.popover(),
-                row.data_nve_open(),
-                el.has_attribute("data-nve-opened"),
+                row.data_nv_open(),
+                el.has_attribute("data-nv-opened"),
             ) {
                 track(el, None, "");
                 return;
             }
             let anchor_id = overlay.as_ref().map(|ov| ov.anchor_id()).unwrap_or("");
-            let want_open = overlay_open.unwrap_or(row.data_nve_open());
+            let want_open = overlay_open.unwrap_or(row.data_nv_open());
             let was_opened = popover_was_opened(el);
             let active_was_inside = !want_open && focus_within(el);
             let light_dismiss = overlay
@@ -251,13 +251,13 @@ export function nve_toggle_event_closed(ev) {
             let anchor_el = want_open
                 .then(|| find_scoped_in_surface(el, anchor_id))
                 .flatten();
-            nve_sync_popover_state(el, want_open, anchor_el.as_ref());
+            nv_sync_popover_state(el, want_open, anchor_el.as_ref());
             let mode = OpenMode { light_dismiss, modal: false, emulated };
             track(el, want_open.then_some(mode), anchor_id);
             if want_open {
-                let _ = el.set_attribute("data-nve-opened", "true");
+                let _ = el.set_attribute("data-nv-opened", "true");
             } else if was_opened {
-                let _ = el.remove_attribute("data-nve-opened");
+                let _ = el.remove_attribute("data-nv-opened");
                 restore_overlay_focus(el, active_was_inside);
             }
         }
@@ -280,16 +280,16 @@ export function nve_toggle_event_closed(ev) {
             .is_some_and(|a| el.contains(Some(&a)))
     }
 
-    /// Whether a `[popover]` was shown by NVE (or is open in the top layer).
+    /// Whether a `[popover]` was shown by NV (or is open in the top layer).
     fn popover_was_opened(el: &web_sys::Element) -> bool {
-        el.has_attribute("data-nve-opened") || el.matches(":popover-open").unwrap_or(false)
+        el.has_attribute("data-nv-opened") || el.matches(":popover-open").unwrap_or(false)
     }
 
-    /// Restores focus to the element referenced by `data-nve-return-focus` when a `<dialog>` or
+    /// Restores focus to the element referenced by `data-nv-return-focus` when a `<dialog>` or
     /// `[popover]` closes or unmounts, unless focus has already intentionally moved to another
     /// interactive element outside the overlay.
     fn restore_overlay_focus(overlay_el: &web_sys::Element, active_was_inside: bool) {
-        let Some(target_id) = overlay_el.get_attribute("data-nve-return-focus") else {
+        let Some(target_id) = overlay_el.get_attribute("data-nv-return-focus") else {
             return;
         };
         if target_id.is_empty() {
@@ -308,7 +308,7 @@ export function nve_toggle_event_closed(ev) {
             return;
         }
         let mount_root = overlay_el
-            .closest(nve_backend_web::document_host::MOUNT_ROOT_SELECTOR)
+            .closest(nativeview_backend_web::document_host::MOUNT_ROOT_SELECTOR)
             .ok()
             .flatten();
         let target = find_scoped_in_surface(overlay_el, &target_id).or_else(|| {
@@ -323,7 +323,7 @@ export function nve_toggle_event_closed(ev) {
                 let list = root.query_selector_all(&sel).ok()?;
                 for i in 0..list.length() {
                     if let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok())
-                        && nve_backend_web::owned_target(&el, root)
+                        && nativeview_backend_web::owned_target(&el, root)
                     {
                         return Some(el);
                     }
@@ -346,21 +346,21 @@ export function nve_toggle_event_closed(ev) {
     fn close_removed_overlay(el: &web_sys::Element) {
         track(el, None, "");
         if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
-            let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
+            let was_opened = dialog.open() || dialog.has_attribute("data-nv-opened");
             let active_was_inside = focus_within(dialog);
             if dialog.open() {
                 dialog.close();
             }
             if was_opened {
-                let _ = dialog.remove_attribute("data-nve-opened");
+                let _ = dialog.remove_attribute("data-nv-opened");
                 restore_overlay_focus(dialog.as_ref(), active_was_inside);
             }
         } else if el.has_attribute("popover") {
             let was_opened = popover_was_opened(el);
             let active_was_inside = focus_within(el);
             if was_opened {
-                nve_sync_popover_state(el, false, None);
-                let _ = el.remove_attribute("data-nve-opened");
+                nv_sync_popover_state(el, false, None);
+                let _ = el.remove_attribute("data-nv-opened");
                 restore_overlay_focus(el, active_was_inside);
             }
         }
@@ -374,13 +374,13 @@ export function nve_toggle_event_closed(ev) {
             return;
         }
         if !open {
-            let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
+            let was_opened = dialog.open() || dialog.has_attribute("data-nv-opened");
             let active_was_inside = focus_within(dialog);
             if dialog.open() {
                 dialog.close();
             }
             if was_opened {
-                let _ = dialog.remove_attribute("data-nve-opened");
+                let _ = dialog.remove_attribute("data-nv-opened");
                 restore_overlay_focus(dialog.as_ref(), active_was_inside);
             }
             return;
@@ -392,16 +392,16 @@ export function nve_toggle_event_closed(ev) {
                 dialog.close();
             }
             let _ = dialog.show_modal();
-            let _ = dialog.set_attribute("data-nve-opened", "true");
+            let _ = dialog.set_attribute("data-nv-opened", "true");
             focus_dialog_autofocus(dialog);
         } else if !modal && is_modal {
             dialog.close();
             dialog.show();
-            let _ = dialog.set_attribute("data-nve-opened", "true");
+            let _ = dialog.set_attribute("data-nv-opened", "true");
             focus_dialog_autofocus(dialog);
         } else if !dialog.open() {
             dialog.show();
-            let _ = dialog.set_attribute("data-nve-opened", "true");
+            let _ = dialog.set_attribute("data-nv-opened", "true");
             focus_dialog_autofocus(dialog);
         }
     }
@@ -582,14 +582,14 @@ export function nve_toggle_event_closed(ev) {
             if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
                 dialog.close();
             } else {
-                nve_sync_popover_state(&el, false, None);
+                nv_sync_popover_state(&el, false, None);
             }
             EMULATED_DISMISSES.with(|n| n.set(n.get() + 1));
         }
     }
 }
 
-/// Returns `true` when closing `dialog` should restore focus to `data-nve-return-focus`:
+/// Returns `true` when closing `dialog` should restore focus to `data-nv-return-focus`:
 /// only when document focus is absent, fell back to `<body>`/`<html>`, or is still inside `dialog`.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn should_restore_focus_from_active(
@@ -601,22 +601,22 @@ pub(crate) fn should_restore_focus_from_active(
             .is_none_or(|t| t.eq_ignore_ascii_case("BODY") || t.eq_ignore_ascii_case("HTML"))
 }
 
-/// Pure native HTML `[popover]` invoker (`auto`, `manual`, or `hint`, with no `nve.overlay`,
-/// `!data_nve_open`, never opened by NVE): skip `hidePopover()` on connect so pre-hydration
+/// Pure native HTML `[popover]` invoker (`auto`, `manual`, or `hint`, with no `nv.overlay`,
+/// `!data_nv_open`, never opened by NV): skip `hidePopover()` on connect so pre-hydration
 /// user-opened popovers stay open.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn should_preserve_native_auto_popover(
     has_overlay: bool,
-    popover: Option<nve_web_html::PopoverMode>,
-    data_nve_open: bool,
-    had_nve_opened_attr: bool,
+    popover: Option<nativeview_web_html::PopoverMode>,
+    data_nv_open: bool,
+    had_nv_opened_attr: bool,
 ) -> bool {
-    !has_overlay && popover.is_some() && !data_nve_open && !had_nve_opened_attr
+    !has_overlay && popover.is_some() && !data_nv_open && !had_nv_opened_attr
 }
 
 #[cfg(test)]
 mod tests {
-    use nve_web_html::PopoverMode;
+    use nativeview_web_html::PopoverMode;
 
     use super::{should_preserve_native_auto_popover, should_restore_focus_from_active};
 

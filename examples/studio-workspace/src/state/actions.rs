@@ -1,7 +1,7 @@
 //! State transition actions for navigation, Issue Board, chat channels, 100k Stream,
-//! NVE Studio controls, Live Sync telemetry, `Cmd+K` Command Palette, and `<Island>` sandbox.
+//! NV Studio controls, Live Sync telemetry, `Cmd+K` Command Palette, and `<Island>` sandbox.
 
-use nve_interop::traits::SizeClass;
+use nativeview_interop::traits::SizeClass;
 
 use crate::routes::StudioRoute;
 use crate::ui::islands::{
@@ -535,7 +535,7 @@ impl WorkspaceState {
         self.execute_palette_selected_with_effect().0
     }
 
-    // ---- Multi-Host <Island> Sandbox (real nve_interop orchestrator, bus, arbitrator) ----
+    // ---- Multi-Host <Island> Sandbox (real nativeview_interop orchestrator, bus, arbitrator) ----
 
     pub fn toggle_island_lifecycle(&mut self, slug: &str) {
         let mut rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);

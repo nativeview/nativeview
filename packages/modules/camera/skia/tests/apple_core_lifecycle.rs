@@ -1,5 +1,5 @@
 //! Focused macOS lifecycle, recorder edge-state, and `CameraFrameHub` eviction regression tests
-//! for `NveCameraAppleCore` + `CameraFrameHub` + `CameraSkiaSystem`.
+//! for `NativeViewCameraAppleCore` + `CameraFrameHub` + `CameraSkiaSystem`.
 
 #![cfg(target_os = "macos")]
 
@@ -8,13 +8,13 @@ use std::ptr;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
-use nve_backend_skia::SkiaTableSystem;
-use nve_camera::{
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_backend_skia::SkiaTableSystem;
+use nativeview_camera::{
     AppleCameraRecorder, DirectCameraClient, NativeCamera, RecordingOptions,
 };
-use nve_camera_skia::{camera_session_texture_id, CameraFrameHub, CameraSkiaSystem};
-use nve_resources::external_frame::ExternalFrameSource;
+use nativeview_camera_skia::{camera_session_texture_id, CameraFrameHub, CameraSkiaSystem};
+use nativeview_resources::external_frame::ExternalFrameSource;
 
 const PIX_FMT_420F: u32 = u32::from_be_bytes(*b"420f");
 
@@ -102,7 +102,7 @@ fn wait_slot<T: Send + 'static>(slot: &Arc<(Mutex<Option<T>>, Condvar)>, label: 
 
 #[test]
 fn stop_recording_before_first_frame_does_not_deadlock() {
-    let tmp = std::env::temp_dir().join(format!("nve-cam-zero-frame-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-cam-zero-frame-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("mkdir");
 
@@ -121,7 +121,7 @@ fn stop_recording_before_first_frame_does_not_deadlock() {
     assert_eq!(meta.bytes_written, 0);
     assert!(!direct_path.exists(), "0-frame stop must not leave an empty corrupt file");
 
-    // 2. Through DirectCameraClient / NveModCameraHostOps on a headless session:
+    // 2. Through DirectCameraClient / NvModCameraHostOps on a headless session:
     // previously deadlocked (SIGILL) by calling recorder destroy inside obj.queue!
     let ops_path = tmp.join("ops_zero.mp4");
     let camera = NativeCamera::new();
@@ -175,7 +175,7 @@ fn stop_recording_before_first_frame_does_not_deadlock() {
 
 #[test]
 fn recorder_pause_before_first_frame_double_pause_resume_and_cancel_while_paused() {
-    let tmp = std::env::temp_dir().join(format!("nve-cam-edge-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-cam-edge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("mkdir");
 
@@ -207,8 +207,8 @@ fn recorder_pause_before_first_frame_double_pause_resume_and_cancel_while_paused
         );
     }
     let meta = rec.stop().expect("stop after pre-first-frame pause");
-    assert_eq!(rec.pause(), Err(NveModStatus::InvalidArg));
-    assert_eq!(rec.resume(), Err(NveModStatus::InvalidArg));
+    assert_eq!(rec.pause(), Err(NvModStatus::InvalidArg));
+    assert_eq!(rec.resume(), Err(NvModStatus::InvalidArg));
     assert!(out_path.exists());
     assert!(meta.bytes_written > 0);
     assert!(meta.duration_ms < 400, "duration_ms={} must not include pre-start gap", meta.duration_ms);
@@ -227,8 +227,8 @@ fn recorder_pause_before_first_frame_double_pause_resume_and_cancel_while_paused
     assert_eq!(unsafe { rec2.append_video_pixel_buffer(pb, 0) }, Ok(()));
     assert_eq!(rec2.pause(), Ok(()));
     assert_eq!(rec2.cancel(), Ok(()));
-    assert_eq!(rec2.pause(), Err(NveModStatus::InvalidArg));
-    assert_eq!(rec2.resume(), Err(NveModStatus::InvalidArg));
+    assert_eq!(rec2.pause(), Err(NvModStatus::InvalidArg));
+    assert_eq!(rec2.resume(), Err(NvModStatus::InvalidArg));
     assert!(!cancel_path.exists(), "cancel while paused must remove partial file");
 
     // SAFETY: Paired with `CVPixelBufferCreate`.
@@ -270,16 +270,16 @@ fn session_close_evicts_frame_hub_and_skia_reset_preserves_sibling_sessions() {
     unsafe {
         assert_eq!(
             camera.apple_core().emit_cv_pixel_buffer(sid_a, pb_a, 1_000, 0, false),
-            NveModStatus::Ok
+            NvModStatus::Ok
         );
         assert_eq!(
             camera.apple_core().emit_cv_pixel_buffer(sid_b, pb_b, 2_000, 0, false),
-            NveModStatus::Ok
+            NvModStatus::Ok
         );
     }
-    // SAFETY: `CameraFrameHub` + `NveCameraAppleSessionObj._latestPixelBuffer` hold 2 retains on `pb_a`.
+    // SAFETY: `CameraFrameHub` + `NvCameraAppleSessionObj._latestPixelBuffer` hold 2 retains on `pb_a`.
     assert_eq!(unsafe { CFGetRetainCount(pb_a.cast()) }, 3);
-    // SAFETY: `CameraFrameHub` + `NveCameraAppleSessionObj._latestPixelBuffer` hold 2 retains on `pb_b`.
+    // SAFETY: `CameraFrameHub` + `NvCameraAppleSessionObj._latestPixelBuffer` hold 2 retains on `pb_b`.
     assert_eq!(unsafe { CFGetRetainCount(pb_b.cast()) }, 3);
 
     // Resetting a window's `CameraSkiaSystem` MUST NOT wipe live frames in the shared hub!
@@ -301,7 +301,7 @@ fn session_close_evicts_frame_hub_and_skia_reset_preserves_sibling_sessions() {
     // Surface teardown on `surf_b` evicts `sid_b` as well.
     owned_ops.notify_surface_teardown(surf_b);
     assert!(hub.acquire_latest(camera_session_texture_id(sid_b)).is_none());
-    assert_eq!(client_b.close_session(sid_b), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.close_session(sid_b), Err(NvModStatus::NotFound));
     // SAFETY: `pb_b` is held only by this test now.
     assert_eq!(unsafe { CFGetRetainCount(pb_b.cast()) }, 1);
 

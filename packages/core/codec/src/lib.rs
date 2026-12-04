@@ -1,9 +1,9 @@
 //! Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives
-//! (`ByteReader`, `ByteWriter`, `SliceWriter`, `ByteSink`, `ByteBuf`, `CodecError`, `NveEncode`,
-//! `NveDecode`) and `#[derive(NveCodec)]`.
+//! (`ByteReader`, `ByteWriter`, `SliceWriter`, `ByteSink`, `ByteBuf`, `CodecError`, `NvEncode`,
+//! `NvDecode`) and `#[derive(NvCodec)]`.
 //!
-//! Sits strictly below `nve-abi` in the workspace dependency DAG (depends only on zero-dep
-//! `nve-abi-macros`) so every core, framework, backend, and module crate shares one canonical,
+//! Sits strictly below `nativeview-abi` in the workspace dependency DAG (depends only on zero-dep
+//! `nativeview-abi-macros`) so every core, framework, backend, and module crate shares one canonical,
 //! bounds-checked, DoS-hardened Tier-2 codec.
 
 #![forbid(unsafe_code)]
@@ -17,7 +17,7 @@ mod traits;
 pub mod transport;
 mod writer;
 
-pub use traits::{NveDecode, NveEncode};
+pub use traits::{NvDecode, NvEncode};
 
 #[cfg(test)]
 mod tests;
@@ -25,101 +25,101 @@ mod tests;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-/// Derives [`NveEncode`] and [`NveDecode`] for Tier-2 little-endian structs and enums.
+/// Derives [`NvEncode`] and [`NvDecode`] for Tier-2 little-endian structs and enums.
 ///
 /// # Compile-Time Guards
 ///
 /// Generics are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
-/// #[derive(NveCodec)]
-/// struct BadGeneric<T: nve_codec::NveEncode + nve_codec::NveDecode>(T);
+/// use nativeview_codec::NvCodec;
+/// #[derive(NvCodec)]
+/// struct BadGeneric<T: nativeview_codec::NvEncode + nativeview_codec::NvDecode>(T);
 /// ```
 ///
 /// `where` clauses are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
-/// #[derive(NveCodec)]
+/// use nativeview_codec::NvCodec;
+/// #[derive(NvCodec)]
 /// struct BadWhere(u8) where u8: Copy;
 /// ```
 ///
-/// Field-level `#[nve_codec(...)]` attributes are rejected:
+/// Field-level `#[nativeview_codec(...)]` attributes are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
-/// #[derive(NveCodec)]
+/// use nativeview_codec::NvCodec;
+/// #[derive(NvCodec)]
 /// struct BadFieldAttr {
-///     #[nve_codec(skip)]
+///     #[nativeview_codec(skip)]
 ///     a: u8,
 /// }
 /// ```
 ///
-/// Conflicting `#[nve_codec(tag = ...)]` and `= discriminant` are rejected:
+/// Conflicting `#[nativeview_codec(tag = ...)]` and `= discriminant` are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
+/// use nativeview_codec::NvCodec;
 /// #[repr(u8)]
-/// #[derive(NveCodec)]
+/// #[derive(NvCodec)]
 /// enum ConflictingTag {
-///     #[nve_codec(tag = 1)]
+///     #[nativeview_codec(tag = 1)]
 ///     A(u8) = 2,
 /// }
 /// ```
 ///
 /// Duplicate enum tags are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
-/// #[derive(NveCodec)]
+/// use nativeview_codec::NvCodec;
+/// #[derive(NvCodec)]
 /// enum DupTag {
-///     #[nve_codec(tag = 1)]
+///     #[nativeview_codec(tag = 1)]
 ///     A(u8),
-///     #[nve_codec(tag = 1)]
+///     #[nativeview_codec(tag = 1)]
 ///     B(u16),
 /// }
 /// ```
 ///
 /// Out-of-range tags are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
-/// #[derive(NveCodec)]
+/// use nativeview_codec::NvCodec;
+/// #[derive(NvCodec)]
 /// enum OutOfRange {
-///     #[nve_codec(tag = 256)]
+///     #[nativeview_codec(tag = 256)]
 ///     TooBig(u8),
 /// }
 /// ```
 ///
 /// Non-`u8` data-carrying enums are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
+/// use nativeview_codec::NvCodec;
 /// #[repr(u16)]
-/// #[derive(NveCodec)]
+/// #[derive(NvCodec)]
 /// enum BadDataRepr {
 ///     A(u32),
 /// }
 /// ```
 ///
-/// Unknown `#[nve_codec(...)]` keys are rejected:
+/// Unknown `#[nativeview_codec(...)]` keys are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
-/// #[derive(NveCodec)]
-/// #[nve_codec(unknown_key = "x")]
+/// use nativeview_codec::NvCodec;
+/// #[derive(NvCodec)]
+/// #[nativeview_codec(unknown_key = "x")]
 /// struct BadKey(u8);
 /// ```
 ///
-/// Unit-only enums must use Rust discriminants instead of `#[nve_codec(tag = ...)]`:
+/// Unit-only enums must use Rust discriminants instead of `#[nativeview_codec(tag = ...)]`:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
+/// use nativeview_codec::NvCodec;
 /// #[repr(u8)]
-/// #[derive(NveCodec)]
+/// #[derive(NvCodec)]
 /// enum BadUnitTag {
-///     #[nve_codec(tag = 7)]
+///     #[nativeview_codec(tag = 7)]
 ///     A,
 /// }
 /// ```
 ///
 /// Unsupported integer `#[repr(...)]` attributes are rejected:
 /// ```compile_fail
-/// use nve_codec::NveCodec;
+/// use nativeview_codec::NvCodec;
 /// #[repr(i8)]
-/// #[derive(NveCodec)]
+/// #[derive(NvCodec)]
 /// enum BadRepr {
 ///     A = 1,
 /// }
@@ -134,7 +134,7 @@ pub use flat_op_str::{
     read_flat_op_str_words_into, validate_flat_op_str_bytes, validate_flat_op_str_words,
     write_flat_op_bytes_words, write_flat_op_str_bytes, write_flat_op_str_words, FlatOpStrError,
 };
-pub use nve_abi_macros::{NveCodec, ReprEnum};
+pub use nativeview_abi_macros::{NvCodec, ReprEnum};
 pub use reader::{ByteReader, DEFAULT_MAX_DEPTH};
 pub use transport::{
     call_sync_decode, decode_opt_raw_str, encode_f32_stack, encode_f64_stack, encode_opt_raw_str,
@@ -143,10 +143,10 @@ pub use transport::{
 };
 pub use writer::{try_write_fixed, write_fixed, write_fixed_into, ByteSink, ByteWriter, SliceWriter};
 
-/// Default upper bound on element counts encoded/decoded by `NveEncode`/`NveDecode` for `Vec<T>`.
+/// Default upper bound on element counts encoded/decoded by `NvEncode`/`NvDecode` for `Vec<T>`.
 pub const DEFAULT_MAX_ITEMS: usize = 65_536;
 
-/// Default upper bound on byte/string lengths encoded/decoded by `NveEncode`/`NveDecode` (`16 MiB`).
+/// Default upper bound on byte/string lengths encoded/decoded by `NvEncode`/`NvDecode` (`16 MiB`).
 pub const DEFAULT_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Canonical quiet NaN bit pattern for `f32` (IEEE-754 little-endian deterministic encoding).
@@ -191,7 +191,7 @@ pub const fn hex_nibble(b: u8) -> Option<u8> {
 }
 
 /// Typed, allocation-free error produced by [`ByteReader`], [`ByteWriter`], [`SliceWriter`],
-/// and `#[derive(NveCodec)]`.
+/// and `#[derive(NvCodec)]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecError {
     /// Input ended before the required number of bytes could be read (or destination slice was full).

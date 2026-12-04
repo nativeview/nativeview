@@ -1,4 +1,4 @@
-# `nve-mdx`
+# `nativeview-mdx`
 
 Zero-dependency pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter, `_meta.toml` navigation builder, compile-time validator, and binary full-text search index (`packages/framework/mdx`, **Framework layer**).
 
@@ -9,7 +9,7 @@ Zero-dependency pure-Rust Markdown & declarative `.mdx` compiler, syntax highlig
 - `highlight::{highlight_code, Language, TokenKind}`, `nav::{build_navigation, NavTree}`, `search::SearchIndex`, `codegen::generate_rust_module`
 
 ```rust
-use nve_mdx::compile_document;
+use nativeview_mdx::compile_document;
 
 let page = compile_document("/intro", "intro.mdx", "# Hello\n\nBody.");
 assert!(!page.blocks.is_empty());
@@ -23,5 +23,5 @@ assert!(!page.blocks.is_empty());
 ## Verification
 
 ```bash
-cargo test -p nve-mdx
+cargo test -p nativeview-mdx
 ```

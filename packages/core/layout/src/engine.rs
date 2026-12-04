@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-pub use nve_abi::{NveSizeConstraints as SizeConstraints, NveSurfaceMeasure as SurfaceMeasure};
-use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSlot};
-use nve_tables::media::{ConditionalTier, MediaEnv};
+pub use nativeview_abi::{NvSizeConstraints as SizeConstraints, NvSurfaceMeasure as SurfaceMeasure};
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSlot};
+use nativeview_tables::media::{ConditionalTier, MediaEnv};
 
 use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
@@ -80,7 +80,7 @@ pub trait StoreLayoutEngine: Send {
         (&[], &[])
     }
 
-    /// Borrowed compiled [`ParagraphStore`] shared with `nve-runtime`, `SkiaBackend`, and a11y.
+    /// Borrowed compiled [`ParagraphStore`] shared with `nativeview-runtime`, `SkiaBackend`, and a11y.
     fn paragraphs(&self) -> Option<&ParagraphStore> {
         None
     }

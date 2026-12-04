@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveCanvasApple",
+    name: "NativeViewCanvasApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveCanvasAppleCore", targets: ["NveCanvasAppleCore"]),
-        .library(name: "NveCanvasApple", targets: ["NveCanvasApple"]),
-        .library(name: "NveCanvasSwiftUI", targets: ["NveCanvasSwiftUI"]),
+        .library(name: "NativeViewCanvasAppleCore", targets: ["NativeViewCanvasAppleCore"]),
+        .library(name: "NativeViewCanvasApple", targets: ["NativeViewCanvasApple"]),
+        .library(name: "NativeViewCanvasSwiftUI", targets: ["NativeViewCanvasSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,8 +15,8 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveCanvasAppleCore",
-            path: "apple/Sources/NveCanvasAppleCore",
+            name: "NativeViewCanvasAppleCore",
+            path: "apple/Sources/NativeViewCanvasAppleCore",
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("Foundation"),
@@ -24,41 +24,41 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveCanvasApple",
+            name: "NativeViewCanvasApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveCanvasApple"
+            path: "apple/Sources/NativeViewCanvasApple"
         ),
         .target(
-            name: "NveCanvasSwiftUI",
+            name: "NativeViewCanvasSwiftUI",
             dependencies: [
-                "NveCanvasAppleCore",
-                "NveCanvasApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewCanvasAppleCore",
+                "NativeViewCanvasApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveCanvasSwiftUI"
+            path: "swiftui/Sources/NativeViewCanvasSwiftUI"
         ),
         .testTarget(
-            name: "NveCanvasAppleTests",
+            name: "NativeViewCanvasAppleTests",
             dependencies: [
-                "NveCanvasApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewCanvasApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveCanvasAppleTests"
+            path: "apple/Tests/NativeViewCanvasAppleTests"
         ),
         .testTarget(
-            name: "NveCanvasSwiftUITests",
+            name: "NativeViewCanvasSwiftUITests",
             dependencies: [
-                "NveCanvasSwiftUI",
-                "NveCanvasApple",
-                "NveCanvasAppleCore",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewCanvasSwiftUI",
+                "NativeViewCanvasApple",
+                "NativeViewCanvasAppleCore",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NveCanvasSwiftUITests"
+            path: "swiftui/Tests/NativeViewCanvasSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

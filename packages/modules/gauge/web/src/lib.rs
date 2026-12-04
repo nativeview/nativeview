@@ -1,17 +1,17 @@
-//! Web DOM & SSR adapter for `nve-gauge` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-gauge` (`WebTableSystem`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use core::fmt::Write as _;
 
-use nve_abi::num::format_f64;
-use nve_abi::ColorRgba;
-use nve_backend_web::css::WriteCss;
-use nve_backend_web::html::{push_text_escaped, write_attr};
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_gauge::{Gauge, GaugeRef};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSet, TableSlot};
-use nve_tables::tables::Accessibility;
+use nativeview_abi::num::format_f64;
+use nativeview_abi::ColorRgba;
+use nativeview_backend_web::css::WriteCss;
+use nativeview_backend_web::html::{push_text_escaped, write_attr};
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_gauge::{Gauge, GaugeRef};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::Accessibility;
 
 /// Radius of the circular ring inside the `0 0 36 36` SVG viewBox.
 const RING_RADIUS: f32 = 15.0;
@@ -54,7 +54,7 @@ impl CoreGaugeAria {
     }
 }
 
-/// `WebTableSystem` plugin for [`Gauge`] (`nve.gauge`).
+/// `WebTableSystem` plugin for [`Gauge`] (`nv.gauge`).
 ///
 /// Linear gauges realize as native `<meter>` elements; circular gauges realize as an accessible
 /// `<div role="meter">` hosting a crisp inline SVG ring.
@@ -91,12 +91,12 @@ impl GaugeWebSystem {
         );
         let _ = write!(
             out,
-            "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nve-gauge-tint,currentColor)\" stroke-opacity=\"0.2\" stroke-width=\"3.5\"/>"
+            "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nv-gauge-tint,currentColor)\" stroke-opacity=\"0.2\" stroke-width=\"3.5\"/>"
         );
         if frac > 0.0 {
             let _ = write!(
                 out,
-                "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nve-gauge-tint,currentColor)\" stroke-width=\"3.5\" stroke-linecap=\"round\" stroke-dasharray=\"{RING_CIRCUMFERENCE:.2}\" stroke-dashoffset=\"{dash_offset:.2}\" transform=\"rotate(-90 18 18)\"/>"
+                "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nv-gauge-tint,currentColor)\" stroke-width=\"3.5\" stroke-linecap=\"round\" stroke-dasharray=\"{RING_CIRCUMFERENCE:.2}\" stroke-dashoffset=\"{dash_offset:.2}\" transform=\"rotate(-90 18 18)\"/>"
             );
         }
         let vt = row.value_text();
@@ -117,7 +117,7 @@ impl GaugeWebSystem {
         out.push_str(if is_linear {
             "accent-color:"
         } else {
-            "--nve-gauge-tint:"
+            "--nv-gauge-tint:"
         });
         ColorRgba::from(c).write_css(out);
         out.push(';');
@@ -157,7 +157,7 @@ impl WebTableSystem for GaugeWebSystem {
         let core = CoreGaugeAria::resolve(store, node);
         let (min, max, val) = Self::sanitized_bounds(&row);
         let mut num = [0u8; 24];
-        write_attr("data-nve-gauge-style", row.style().as_str(), out);
+        write_attr("data-nv-gauge-style", row.style().as_str(), out);
         if row.style().is_linear() {
             write_attr("min", format_f64(&mut num, f64::from(min)), out);
             write_attr("max", format_f64(&mut num, f64::from(max)), out);
@@ -209,7 +209,7 @@ impl WebTableSystem for GaugeWebSystem {
         let mut decls = String::new();
         Self::write_tint_css(row.tint(), row.style().is_linear(), &mut decls);
         if !decls.is_empty() {
-            out.push_hashed_class_rule("nve-g-", decls);
+            out.push_hashed_class_rule("nv-g-", decls);
         }
     }
 
@@ -226,7 +226,7 @@ impl WebTableSystem for GaugeWebSystem {
         let core = CoreGaugeAria::resolve(store, node);
         let (min, max, val) = Self::sanitized_bounds(&row);
         let mut num = [0u8; 24];
-        ctx.set_attr(node, "data-nve-gauge-style", row.style().as_str());
+        ctx.set_attr(node, "data-nv-gauge-style", row.style().as_str());
 
         if row.style().is_linear() {
             ctx.sync_fallback_attr(node, "role", core.role, None);
@@ -294,10 +294,10 @@ impl WebTableSystem for GaugeWebSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_backend_web::WebBackend;
-    use nve_engine::StoreBackend;
-    use nve_gauge::GaugeStyle;
-    use nve_store::ChangeSet;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_engine::StoreBackend;
+    use nativeview_gauge::GaugeStyle;
+    use nativeview_store::ChangeSet;
 
     #[test]
     fn linear_gauge_renders_meter_and_circular_renders_accessible_svg_ring() {
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn gauge_web_normalizes_neg_zero_and_defers_to_coattached_accessibility() {
-        use nve_tables::tables::AriaRole;
+        use nativeview_tables::tables::AriaRole;
 
         let mut store = NodeStore::new();
         let mut tx = store.tx();
@@ -418,8 +418,8 @@ mod tests {
 
     #[test]
     fn gauge_web_ring_uses_css_var_and_diffs_across_polarities() {
-        use nve_backend_web::ssr_variants::ssr_style_overrides;
-        use nve_backend_web::WebTableRegistry;
+        use nativeview_backend_web::ssr_variants::ssr_style_overrides;
+        use nativeview_backend_web::WebTableRegistry;
 
         let make = |tint: Option<Rgba>| {
             let mut s = NodeStore::new();
@@ -445,24 +445,24 @@ mod tests {
         web.register_table_system(GaugeWebSystem);
         let ssr = web.render_ssr(&dark);
         assert!(
-            ssr.html.contains("stroke=\"var(--nve-gauge-tint,currentColor)\""),
-            "circular ring must read --nve-gauge-tint: {}",
+            ssr.html.contains("stroke=\"var(--nv-gauge-tint,currentColor)\""),
+            "circular ring must read --nv-gauge-tint: {}",
             ssr.html
         );
         assert!(!ssr.html.contains("stroke=\"rgba("), "must not bake literal rgba into SVG: {}", ssr.html);
-        assert!(ssr.style_css.contains("--nve-gauge-tint:#38bdf8;"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("--nv-gauge-tint:#38bdf8;"), "{}", ssr.style_css);
         assert!(ssr.style_css.contains("accent-color:#38bdf8;"), "{}", ssr.style_css);
 
         let mut reg = WebTableRegistry::new();
         reg.register(GaugeWebSystem);
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 2, "{overrides:?}");
-        let expected_prefix = match nve_backend_web::CssClassNaming::default() {
-            nve_backend_web::CssClassNaming::Readable => ".nve-g-",
-            nve_backend_web::CssClassNaming::Compact => "._p",
+        let expected_prefix = match nativeview_backend_web::CssClassNaming::default() {
+            nativeview_backend_web::CssClassNaming::Readable => ".nv-g-",
+            nativeview_backend_web::CssClassNaming::Compact => "._p",
         };
         assert!(
-            overrides.iter().any(|r| r.selector.starts_with(expected_prefix) && r.declarations == "--nve-gauge-tint:#0284c7;"),
+            overrides.iter().any(|r| r.selector.starts_with(expected_prefix) && r.declarations == "--nv-gauge-tint:#0284c7;"),
             "{overrides:?}"
         );
         assert!(

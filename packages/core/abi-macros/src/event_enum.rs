@@ -1,12 +1,12 @@
 //! Zero-dependency `#[derive(EventEnum)]` for table-scoped `#[repr(u8)]` contiguous `0..N`
-//! (`1 <= N <= 32`) event enums paired with `EventSet<E>` and `#[nve_table(events = E)]`.
+//! (`1 <= N <= 32`) event enums paired with `EventSet<E>` and `#[nv_table(events = E)]`.
 
 use proc_macro::TokenStream;
 
 use crate::parse::{parse_i128_literal, parse_string_literal};
 use crate::tok::{attr_name, expect_ident, from_stream, is_ident, is_punct, skip_vis, Delim, Tok};
 
-const DEFAULT_CRATE_PATH: &str = "::nve_abi";
+const DEFAULT_CRATE_PATH: &str = "::nativeview_abi";
 
 struct ParsedEventEnum {
     ident: String,
@@ -258,8 +258,8 @@ impl {id} {{
     }}
 
     #[inline(always)]
-    pub const fn from_event_id(__nve_id: {cp}::EventId) -> ::core::option::Option<Self> {{
-        match __nve_id.raw() {{
+    pub const fn from_event_id(__nv_id: {cp}::EventId) -> ::core::option::Option<Self> {{
+        match __nv_id.raw() {{
             {match_arms}_ => ::core::option::Option::None,
         }}
     }}
@@ -324,7 +324,7 @@ mod tests {
             "#[repr(u8)] pub enum MyEv { Press = 0, Blur = 1 }",
         ))
         .expect("valid EventEnum");
-        assert!(out.contains("impl ::nve_abi::EventEnum for MyEv"));
+        assert!(out.contains("impl ::nativeview_abi::EventEnum for MyEv"));
         assert!(out.contains("pub const COUNT: usize = 2;"));
         assert!(out.contains("0u32 => ::core::option::Option::Some(Self::Press)"));
         assert!(out.contains("impl ::core::ops::BitOr for MyEv"));

@@ -2,30 +2,30 @@
 //!
 //! All three desktop OS targets delegate directly to their single canonical C-ABI cores compiled
 //! by `build.rs` (zero duplicate Rust `objc_msgSend` or raw Win32 FFI):
-//! - **macOS**: canonical ARC Objective-C `NveDesktopMenuAppleCore` (`NSMenu`, `NSStatusItem`).
-//! - **Windows**: canonical C11 `nve_desktop_menu_win_core` (`HMENU`, `HACCEL`, `TrackPopupMenuEx`,
+//! - **macOS**: canonical ARC Objective-C `NativeViewDesktopMenuAppleCore` (`NSMenu`, `NSStatusItem`).
+//! - **Windows**: canonical C11 `nv_desktop_menu_win_core` (`HMENU`, `HACCEL`, `TrackPopupMenuEx`,
 //!   `Shell_NotifyIconW` v4 + `TaskbarCreated` + `Shell_NotifyIconGetRect`, dynamic `comctl32` subclassing).
-//! - **Linux**: canonical pure-GIO `nve_desktop_menu_linux_sni_core` (`org.kde.StatusNotifierItem`
+//! - **Linux**: canonical pure-GIO `nv_desktop_menu_linux_sni_core` (`org.kde.StatusNotifierItem`
 //!   and `com.canonical.dbusmenu` on a dedicated GLib `GMainLoop` when `gio-2.0` is available);
-//!   menu bars & context menus return honest `Unsupported` so `nve-ui` renders portable menus.
+//!   menu bars & context menus return honest `Unsupported` so `nativeview-ui` renders portable menus.
 
-use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, SurfaceId, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec,
     TrayAnchorRect, TrayIconPatch, TrayIconSpec,
 };
 
-#[cfg(any(target_os = "macos", target_os = "windows", all(target_os = "linux", nve_linux_gio)))]
+#[cfg(any(target_os = "macos", target_os = "windows", all(target_os = "linux", nv_linux_gio)))]
 pub(crate) mod c_common;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod platform {
     use std::ffi::c_void;
 
-    use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
-    use nve_host_services::ServiceError;
+    use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+    use nativeview_host_services::ServiceError;
 
     use crate::{
         emit_desktop_menu_context_menu_closed, ContextMenuRequest, DesktopMenuCapabilities,
@@ -92,24 +92,24 @@ mod platform {
     }
 
     unsafe extern "C" {
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_host_create")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_host_create")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_host_create")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_host_create")]
         fn c_host_create(flag: u8, callbacks: RawCallbacks) -> *mut c_void;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_host_set_callbacks")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_host_set_callbacks")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_host_set_callbacks")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_host_set_callbacks")]
         fn c_host_set_callbacks(host: *mut c_void, callbacks: RawCallbacks);
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_host_destroy")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_host_destroy")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_host_destroy")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_host_destroy")]
         fn c_host_destroy(host: *mut c_void);
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_set_app_menu")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_set_app_menu")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_set_app_menu")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_set_app_menu")]
         fn c_set_app_menu(host: *mut c_void, items: *const RawItem, count: usize) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_set_window_menu")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_set_window_menu")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_set_window_menu")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_set_window_menu")]
         fn c_set_window_menu(
             host: *mut c_void,
             surface_id: u32,
@@ -117,28 +117,28 @@ mod platform {
             count: usize,
         ) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_update_item")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_update_item")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_update_item")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_update_item")]
         fn c_update_item(host: *mut c_void, patch: *const RawPatch) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_show_context_menu")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_show_context_menu")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_show_context_menu")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_show_context_menu")]
         fn c_show_context_menu(host: *mut c_void, req: *const RawContextMenuReq) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_set_tray_icon")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_set_tray_icon")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_set_tray_icon")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_set_tray_icon")]
         fn c_set_tray_icon(host: *mut c_void, spec: *const RawTraySpec) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_update_tray_icon")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_update_tray_icon")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_update_tray_icon")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_update_tray_icon")]
         fn c_update_tray_icon(host: *mut c_void, patch: *const RawTrayPatch) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_remove_tray_icon")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_remove_tray_icon")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_remove_tray_icon")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_remove_tray_icon")]
         fn c_remove_tray_icon(host: *mut c_void, tray_id: u32) -> i32;
 
-        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_get_tray_anchor_rect")]
-        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_get_tray_anchor_rect")]
+        #[cfg_attr(target_os = "macos", link_name = "nv_dm_apple_rs_get_tray_anchor_rect")]
+        #[cfg_attr(target_os = "windows", link_name = "nv_dm_win_rs_get_tray_anchor_rect")]
         fn c_get_tray_anchor_rect(
             host: *const c_void,
             tray_id: u32,
@@ -146,14 +146,14 @@ mod platform {
         ) -> i32;
 
         #[cfg(target_os = "macos")]
-        fn nve_dm_apple_rs_capabilities(out: *mut RawCapabilities);
+        fn nv_dm_apple_rs_capabilities(out: *mut RawCapabilities);
 
         #[cfg(target_os = "windows")]
-        fn nve_dm_win_rs_capabilities(host: *const c_void, out: *mut RawCapabilities);
+        fn nv_dm_win_rs_capabilities(host: *const c_void, out: *mut RawCapabilities);
         #[cfg(target_os = "windows")]
-        fn nve_dm_win_rs_bind_window_hwnd(host: *mut c_void, surface_id: u32, hwnd: *mut c_void);
+        fn nv_dm_win_rs_bind_window_hwnd(host: *mut c_void, surface_id: u32, hwnd: *mut c_void);
         #[cfg(target_os = "windows")]
-        fn nve_dm_win_rs_unbind_window_hwnd(host: *mut c_void, surface_id: u32);
+        fn nv_dm_win_rs_unbind_window_hwnd(host: *mut c_void, surface_id: u32);
     }
 
     unsafe extern "C" fn on_menu_action(
@@ -243,7 +243,7 @@ mod platform {
     }
 
     impl PlatformDesktopMenu {
-        pub fn new(event_sink: NveDirectEventSink) -> Self {
+        pub fn new(event_sink: NvDirectEventSink) -> Self {
             let sink_box = new_sink_box(event_sink);
             let ctx = (&*sink_box as *const SinkBox).cast::<c_void>().cast_mut();
             // SAFETY: `ctx` points to heap-allocated `sink_box` kept alive until after `destroy`.
@@ -251,7 +251,7 @@ mod platform {
             Self { core, sink_box }
         }
 
-        pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
+        pub fn set_event_sink(&self, event_sink: NvDirectEventSink) {
             update_sink_box(&self.sink_box, event_sink);
             if event_sink.emit_fn.is_some() && !self.core.is_null() {
                 let ctx = (&*self.sink_box as *const SinkBox)
@@ -265,13 +265,13 @@ mod platform {
         #[cfg(target_os = "windows")]
         pub fn bind_window_hwnd(&self, surface_id: u32, hwnd: *mut c_void) {
             // SAFETY: `self.core` is live; C core validates same-thread ownership before subclassing.
-            unsafe { nve_dm_win_rs_bind_window_hwnd(self.core, surface_id, hwnd) };
+            unsafe { nv_dm_win_rs_bind_window_hwnd(self.core, surface_id, hwnd) };
         }
 
         #[cfg(target_os = "windows")]
         pub fn unbind_window_hwnd(&self, surface_id: u32) {
             // SAFETY: `self.core` is live.
-            unsafe { nve_dm_win_rs_unbind_window_hwnd(self.core, surface_id) };
+            unsafe { nv_dm_win_rs_unbind_window_hwnd(self.core, surface_id) };
         }
 
         pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
@@ -279,12 +279,12 @@ mod platform {
             #[cfg(target_os = "macos")]
             // SAFETY: Out-pointer is valid stack memory.
             unsafe {
-                nve_dm_apple_rs_capabilities(&mut raw);
+                nv_dm_apple_rs_capabilities(&mut raw);
             }
             #[cfg(target_os = "windows")]
             // SAFETY: `self.core` is live and out-pointer is valid stack memory.
             unsafe {
-                nve_dm_win_rs_capabilities(self.core, &mut raw);
+                nv_dm_win_rs_capabilities(self.core, &mut raw);
             }
             Ok(DesktopMenuCapabilities {
                 has_app_menu_bar: raw.has_app_menu_bar != 0,
@@ -384,7 +384,7 @@ mod platform {
             let mut raw = RawTrayAnchorRect::default();
             // SAFETY: `self.core` is live and `raw` is stack-allocated.
             let rc = unsafe { c_get_tray_anchor_rect(self.core, tray_id, &mut raw) };
-            if rc == NveModStatus::OkNone.as_i32() {
+            if rc == NvModStatus::OkNone.as_i32() {
                 return Ok(None);
             }
             status_to_result(rc)?;
@@ -412,22 +412,22 @@ impl Default for NativeDesktopMenu {
 impl NativeDesktopMenu {
     /// Creates a native desktop menu backend with an unbound event sink.
     pub fn new() -> Self {
-        Self::with_event_sink(NveDirectEventSink {
+        Self::with_event_sink(NvDirectEventSink {
             sink_ctx: core::ptr::null_mut(),
             emit_fn: None,
         })
     }
 
     /// Creates a native desktop menu backend dispatching OS menu/tray events into `event_sink`.
-    pub fn with_event_sink(event_sink: NveDirectEventSink) -> Self {
+    pub fn with_event_sink(event_sink: NvDirectEventSink) -> Self {
         Self {
             inner: platform::PlatformDesktopMenu::new(event_sink),
         }
     }
 
-    /// Replaces the [`NveDirectEventSink`] receiving `menu_action`, `context_menu_closed`,
+    /// Replaces the [`NvDirectEventSink`] receiving `menu_action`, `context_menu_closed`,
     /// `tray_activated`, and retained `tray_availability_changed` push events.
-    pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
+    pub fn set_event_sink(&self, event_sink: NvDirectEventSink) {
         self.inner.set_event_sink(event_sink);
     }
 

@@ -1,10 +1,10 @@
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::event::{
-    EventBatchBuf, EventSet, EventValidationError, InteractionEvent, LayoutEvent, NveEvent,
-    NveEventBatch, RawEventBytes, ScrollEvent, ValidatedEvents, NVE_EVENT_ALIGN,
-    NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE, NVE_POINTER_TYPE_PEN, NVE_TABLE_CUSTOM,
-    NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
+    EventBatchBuf, EventSet, EventValidationError, InteractionEvent, LayoutEvent, NvEvent,
+    NvEventBatch, RawEventBytes, ScrollEvent, ValidatedEvents, NV_EVENT_ALIGN,
+    NV_EVENT_INLINE_KEY_CAP, NV_EVENT_SIZE, NV_POINTER_TYPE_PEN, NV_TABLE_CUSTOM,
+    NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 const TEST_TEXT_TABLE: Key64 = Key64::of("test.utf8_event_table");
 use crate::ffi::DecodeError;
@@ -12,20 +12,20 @@ use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, Ti
 use crate::Key64;
 
 #[test]
-fn nve_event_and_batch_layout_contracts() {
+fn nv_event_and_batch_layout_contracts() {
     assert_eq!(size_of::<RawEventBytes>(), 8);
     assert_eq!(align_of::<RawEventBytes>(), 4);
-    assert_eq!(size_of::<NveEvent>(), NVE_EVENT_SIZE);
-    assert_eq!(align_of::<NveEvent>(), NVE_EVENT_ALIGN);
-    assert_eq!(offset_of!(NveEvent, timestamp), 0);
-    assert_eq!(offset_of!(NveEvent, table), 8);
-    assert_eq!(offset_of!(NveEvent, surface), 16);
-    assert_eq!(offset_of!(NveEvent, node), 20);
-    assert_eq!(offset_of!(NveEvent, event), 24);
-    assert_eq!(offset_of!(NveEvent, flags), 28);
-    assert_eq!(offset_of!(NveEvent, payload), 32);
-    assert_eq!(offset_of!(NveEvent, bytes), 56);
-    assert_eq!(NVE_EVENT_INLINE_KEY_CAP, 16);
+    assert_eq!(size_of::<NvEvent>(), NV_EVENT_SIZE);
+    assert_eq!(align_of::<NvEvent>(), NV_EVENT_ALIGN);
+    assert_eq!(offset_of!(NvEvent, timestamp), 0);
+    assert_eq!(offset_of!(NvEvent, table), 8);
+    assert_eq!(offset_of!(NvEvent, surface), 16);
+    assert_eq!(offset_of!(NvEvent, node), 20);
+    assert_eq!(offset_of!(NvEvent, event), 24);
+    assert_eq!(offset_of!(NvEvent, flags), 28);
+    assert_eq!(offset_of!(NvEvent, payload), 32);
+    assert_eq!(offset_of!(NvEvent, bytes), 56);
+    assert_eq!(NV_EVENT_INLINE_KEY_CAP, 16);
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
 #[test]
 fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     // 1. Null pointers with non-zero counts
-    let bad_ev_ptr = NveEventBatch {
+    let bad_ev_ptr = NvEventBatch {
         events: core::ptr::null(),
         bytes: core::ptr::null(),
         event_count: 1,
@@ -237,7 +237,7 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     let err = unsafe { ValidatedEvents::try_from_raw(bad_ev_ptr) }.unwrap_err();
     assert_eq!(err, EventValidationError::NullEventsPointer);
 
-    let bad_bytes_ptr = NveEventBatch {
+    let bad_bytes_ptr = NvEventBatch {
         events: core::ptr::null(),
         bytes: core::ptr::null(),
         event_count: 0,
@@ -248,7 +248,7 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     assert_eq!(err, EventValidationError::NullBytesPointer);
 
     // 2. Span out of bounds & overflow
-    let oob_ev = NveEvent::new(
+    let oob_ev = NvEvent::new(
         TEST_TEXT_TABLE,
         SurfaceId::ROOT,
         NodeId::ROOT,
@@ -263,7 +263,7 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     ));
 
     // 3. Invalid UTF-8 under UTF8_BYTES
-    let bad_utf8 = NveEvent::new(
+    let bad_utf8 = NvEvent::new(
         TEST_TEXT_TABLE,
         SurfaceId::ROOT,
         NodeId::ROOT,
@@ -278,8 +278,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     );
 
     // 4. Inline key len > 16 and invalid inline UTF-8
-    let bad_inline_len = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let bad_inline_len = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
@@ -292,8 +292,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
         EventValidationError::InvalidInlineKeyLen { index: 0, len: 17 }
     );
 
-    let bad_inline_utf8 = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let bad_inline_utf8 = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
@@ -307,8 +307,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     );
 
     // 5. Conflicting framing flags
-    let conflicting = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let conflicting = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
@@ -331,17 +331,17 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
         EventFlags::MOD_META,
         27,
     );
-    let mut unaligned_backing = [0u8; NVE_EVENT_SIZE + 8];
+    let mut unaligned_backing = [0u8; NV_EVENT_SIZE + 8];
     let start_off = if (unaligned_backing.as_ptr() as usize).is_multiple_of(64) {
         8
     } else {
         0
     };
-    unaligned_backing[start_off..start_off + NVE_EVENT_SIZE]
+    unaligned_backing[start_off..start_off + NV_EVENT_SIZE]
         .copy_from_slice(buf.events()[0].as_bytes());
-    let foreign_ptr = unaligned_backing[start_off..].as_ptr().cast::<NveEvent>();
+    let foreign_ptr = unaligned_backing[start_off..].as_ptr().cast::<NvEvent>();
     assert!(!(foreign_ptr as usize).is_multiple_of(64));
-    let raw_batch = NveEventBatch {
+    let raw_batch = NvEventBatch {
         events: foreign_ptr,
         bytes: buf.bytes().as_ptr(),
         event_count: 1,
@@ -357,8 +357,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     assert!(ev.meta());
 
     // 7. Un-canonicalized index-0 C POD handle bits (`0x0500_0000`) are canonicalized inside `get()`.
-    let mut raw_null = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let mut raw_null = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(77),
@@ -368,8 +368,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     // Overwrite `surface` (offset 16..20) and `node` (offset 20..24) with non-canonical index-0 bits.
     raw_bytes[16..20].copy_from_slice(&0x0500_0000u32.to_le_bytes());
     raw_bytes[20..24].copy_from_slice(&0x0500_0000u32.to_le_bytes());
-    // SAFETY: `NveEvent` is `#[repr(C)]`, 64 bytes, valid for all bit patterns.
-    raw_null = unsafe { core::ptr::read_unaligned(raw_bytes.as_ptr().cast::<NveEvent>()) };
+    // SAFETY: `NvEvent` is `#[repr(C)]`, 64 bytes, valid for all bit patterns.
+    raw_null = unsafe { core::ptr::read_unaligned(raw_bytes.as_ptr().cast::<NvEvent>()) };
     let raw_null_arr = [raw_null];
     let v_null = ValidatedEvents::validate(&raw_null_arr, &[]).expect("validate null bits");
     let g_null = v_null.get(0).unwrap();
@@ -379,9 +379,9 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     assert_eq!(g_null.raw().node, NodeId::NULL);
 
     // 8. Wire-level `decode_wire` hostile vectors preserve distinct `DecodeError` variants.
-    let build_wire = |ev: NveEvent, arena: &[u8]| -> Vec<u8> {
-        let mut out = Vec::with_capacity(14 + NVE_EVENT_SIZE + arena.len());
-        out.extend_from_slice(b"NVEV");
+    let build_wire = |ev: NvEvent, arena: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(14 + NV_EVENT_SIZE + arena.len());
+        out.extend_from_slice(b"NV0V");
         out.extend_from_slice(&2u16.to_le_bytes());
         out.extend_from_slice(&1u32.to_le_bytes());
         out.extend_from_slice(&(arena.len() as u32).to_le_bytes());
@@ -405,8 +405,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
         Err(DecodeError::InvalidEvent(EventValidationError::ConflictingFlags { index: 0 }))
     );
     // Split key cutting inside a multi-byte UTF-8 character (`🚀` = 4 bytes, split at byte 2).
-    let split_mid_char = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let split_mid_char = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
@@ -420,8 +420,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
         Err(DecodeError::InvalidUtf8)
     );
     // Custom name length exceeding event bytes slice.
-    let bad_custom_name = NveEvent::new(
-        NVE_TABLE_CUSTOM,
+    let bad_custom_name = NvEvent::new(
+        NV_TABLE_CUSTOM,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
@@ -439,8 +439,8 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
         }))
     );
     // Split key length exceeding event bytes slice.
-    let bad_split_len = NveEvent::new(
-        NVE_TABLE_INTERACTION,
+    let bad_split_len = NvEvent::new(
+        NV_TABLE_INTERACTION,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
@@ -460,10 +460,10 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
 
     // Ensure canonical table keys are non-zero and distinct.
     let keys = [
-        NVE_TABLE_INTERACTION,
-        NVE_TABLE_SCROLL,
-        NVE_TABLE_LAYOUT,
-        NVE_TABLE_CUSTOM,
+        NV_TABLE_INTERACTION,
+        NV_TABLE_SCROLL,
+        NV_TABLE_LAYOUT,
+        NV_TABLE_CUSTOM,
     ];
     for (i, &a) in keys.iter().enumerate() {
         assert_ne!(a.0, 0);
@@ -490,8 +490,8 @@ fn validated_event_text_excludes_inline_key_split_key_and_custom_utf8() {
 
     // 3. Custom named event explicitly flagged with `CUSTOM_NAMED | UTF8_BYTES`: `bytes` holds
     //    `name + payload`; `text()` MUST return "" (never leak `name + payload`).
-    let custom_utf8 = NveEvent::new(
-        NVE_TABLE_CUSTOM,
+    let custom_utf8 = NvEvent::new(
+        NV_TABLE_CUSTOM,
         s,
         n,
         TimestampUs(4),
@@ -535,8 +535,8 @@ fn validated_event_text_excludes_inline_key_split_key_and_custom_utf8() {
 
 #[test]
 fn empty_event_batch_slices_emit_null_pointers() {
-    // 1. Both slices empty (`NveEventBatch::from_parts`, `ValidatedEvents::EMPTY`, `EventBatchBuf::new`).
-    let empty_parts = NveEventBatch::from_parts(&[], &[]);
+    // 1. Both slices empty (`NvEventBatch::from_parts`, `ValidatedEvents::EMPTY`, `EventBatchBuf::new`).
+    let empty_parts = NvEventBatch::from_parts(&[], &[]);
     assert!(empty_parts.events.is_null());
     assert!(empty_parts.bytes.is_null());
     assert_eq!(empty_parts.event_count, 0);
@@ -569,7 +569,7 @@ fn empty_event_batch_slices_emit_null_pointers() {
     assert!(po_val_raw.bytes.is_null());
 
     // 3. Empty events with non-empty bytes -> `events` NULL, `bytes` non-null.
-    let bytes_only = NveEventBatch::from_parts(&[], b"abc");
+    let bytes_only = NvEventBatch::from_parts(&[], b"abc");
     assert!(bytes_only.events.is_null());
     assert!(!bytes_only.bytes.is_null());
     assert_eq!(bytes_only.event_count, 0);
@@ -599,7 +599,7 @@ fn pointer_ex_and_pointer_cancel_roundtrip_payload_and_flags() {
         -34.25,
         99,
         0b101,
-        NVE_POINTER_TYPE_PEN,
+        NV_POINTER_TYPE_PEN,
         flags,
     );
     buf.push_pointer_cancel(
@@ -625,7 +625,7 @@ fn pointer_ex_and_pointer_cancel_roundtrip_payload_and_flags() {
     assert_eq!(mv.pointer_id(), 99);
     assert_eq!(mv.pointer_button(), 2);
     assert_eq!(mv.pointer_buttons(), 0b101);
-    assert_eq!(mv.pointer_type(), NVE_POINTER_TYPE_PEN);
+    assert_eq!(mv.pointer_type(), NV_POINTER_TYPE_PEN);
     assert!(mv.flags().contains(EventFlags::MOD_SHIFT));
     assert!(mv.flags().contains(EventFlags::MOD_CTRL));
     assert!(mv.flags().contains(EventFlags::CAPTURE));

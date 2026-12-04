@@ -13,31 +13,31 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, FlexDirection, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, FlexDirection, SurfaceId};
+use nativeview_backend_skia::{
     CpuSkiaSurface, ExternalTextureBinding, ExternalTextureQuery, GpuSurfaceBackend, PixelBuffer,
     PluginCanvas, SkiaBackend, SkiaPaintPhase, SkiaTableSystem,
 };
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSet, TableSlot};
-use nve_tables::tables::{Layout, Typography, Visual};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::{Layout, Typography, Visual};
 use skia_safe::{Color, Color4f, Paint, Rect};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.plug0", storage = "sparse")] #[allow(dead_code)] struct Plug0 { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.plug1", storage = "sparse")] #[allow(dead_code)] struct Plug1 { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.plug2", storage = "sparse")] #[allow(dead_code)] struct Plug2 { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.plug3", storage = "sparse")] #[allow(dead_code)] struct Plug3 { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.plug4", storage = "sparse")] #[allow(dead_code)] struct Plug4 { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.plug5", storage = "sparse")] #[allow(dead_code)] struct Plug5 { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.before_borders", storage = "sparse")] #[allow(dead_code)] struct PlugBeforeBorders { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.time_capable", storage = "sparse")] #[allow(dead_code)] struct PlugTimeCapable { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.ext_tex", storage = "sparse")] #[allow(dead_code)] struct PlugExtTex { #[effect(paint)] color: u32 }
-#[derive(NveTable)] #[nve_table(name = "nve.test.m1_skia.batch_watch", storage = "sparse")] #[allow(dead_code)] struct PlugBatchWatch { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.plug0", storage = "sparse")] #[allow(dead_code)] struct Plug0 { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.plug1", storage = "sparse")] #[allow(dead_code)] struct Plug1 { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.plug2", storage = "sparse")] #[allow(dead_code)] struct Plug2 { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.plug3", storage = "sparse")] #[allow(dead_code)] struct Plug3 { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.plug4", storage = "sparse")] #[allow(dead_code)] struct Plug4 { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.plug5", storage = "sparse")] #[allow(dead_code)] struct Plug5 { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.before_borders", storage = "sparse")] #[allow(dead_code)] struct PlugBeforeBorders { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.time_capable", storage = "sparse")] #[allow(dead_code)] struct PlugTimeCapable { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.ext_tex", storage = "sparse")] #[allow(dead_code)] struct PlugExtTex { #[effect(paint)] color: u32 }
+#[derive(NvTable)] #[nv_table(name = "nv.test.m1_skia.batch_watch", storage = "sparse")] #[allow(dead_code)] struct PlugBatchWatch { #[effect(paint)] color: u32 }
 
 struct StaticPaintSys {
     slot: TableSlot,
@@ -492,7 +492,7 @@ fn skia_mixed_phase_paint_only_dynamic_attach_detach_matches_oracle_and_evicts_b
 
 #[test]
 fn skia_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
-    use nve_backend_skia::SkiaTableRegistry;
+    use nativeview_backend_skia::SkiaTableRegistry;
 
     let mut reg = SkiaTableRegistry::new();
     assert!(reg.get(TableSlot::NONE).is_none());
@@ -557,6 +557,6 @@ fn skia_registry_register_panics_on_out_of_range_slot() {
         fn slot(&self) -> TableSlot { TableSlot(128) }
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
     }
-    let mut reg = nve_backend_skia::SkiaTableRegistry::new();
+    let mut reg = nativeview_backend_skia::SkiaTableRegistry::new();
     reg.register(BadSlotSys);
 }

@@ -1,13 +1,13 @@
 //! Accessible, locale-aware [`DatePicker`] and [`DateRangePicker`] RSX components built
-//! on `nve-i18n`, `nve_ui::Theme` tokens, WAI-ARIA dialog/grid semantics (`role="dialog"`,
+//! on `nativeview-i18n`, `nativeview_ui::Theme` tokens, WAI-ARIA dialog/grid semantics (`role="dialog"`,
 //! `role="grid"`, `role="gridcell"`, `aria-selected`, `aria-disabled`), and top-layer anchored
 //! `popover="auto"` + `OverlayLayer::Popover` geometry.
 
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_dioxus::prelude::*;
-use nve_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
+use nativeview_dioxus::prelude::*;
+use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
 
 use crate::components::date_picker_calendar::{
     build_trigger_styles, render_calendar_dialog, CalendarCallbacks, DEFAULT_FALLBACK_DATE,
@@ -48,10 +48,10 @@ pub fn DatePicker(
     #[props(default)] on_change: Option<EventHandler<Option<CalendarDate>>>,
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-date-picker", test_id.as_deref());
+    let base_id = use_instance_id("nv-date-picker", test_id.as_deref());
     let mut last_value_prop = use_hook(|| CopyValue::new(value));
     let constraints = DateConstraints {
         min_date,
@@ -109,7 +109,7 @@ pub fn DatePicker(
     );
     let (wrap_style, label_style, trigger_style, trigger_text_style) =
         build_trigger_styles(&theme, disabled, has_value);
-    let wrap_style = wrap_style.merge_opt(nve_style.as_ref());
+    let wrap_style = wrap_style.merge_opt(nv_style.as_ref());
 
     let aria_expanded = if is_open { "true" } else { "false" };
     let aria_dis = if disabled { "true" } else { "false" };
@@ -163,9 +163,9 @@ pub fn DatePicker(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             if let Some(ref lbl) = label {
-                text { id: label_id.clone(), test_id: label_id.clone(), nve_style: label_style, "{lbl}" }
+                text { id: label_id.clone(), test_id: label_id.clone(), nv_style: label_style, "{lbl}" }
             }
             pressable {
                 id: "{trigger_id}",
@@ -177,8 +177,8 @@ pub fn DatePicker(
                 aria_disabled: "{aria_dis}",
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
-                nve_table: crate::components::html_tables::html_data_attrs(vec![("segments".to_owned(), seg_value.clone())]),
-                nve_style: trigger_style,
+                nv_table: crate::components::html_tables::html_data_attrs(vec![("segments".to_owned(), seg_value.clone())]),
+                nv_style: trigger_style,
                 onpress: move |_| {
                     if !disabled {
                         let act = state.write().toggle();
@@ -210,7 +210,7 @@ pub fn DatePicker(
                         }
                     }
                 },
-                text { test_id: format!("{base_id}-value"), nve_style: trigger_text_style, "{display_text}" }
+                text { test_id: format!("{base_id}-value"), nv_style: trigger_text_style, "{display_text}" }
             }
             if is_open {
                 {render_calendar_dialog(&base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
@@ -243,10 +243,10 @@ pub fn DateRangePicker(
     #[props(default)] on_change: Option<EventHandler<Option<DateRange>>>,
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-date-range-picker", test_id.as_deref());
+    let base_id = use_instance_id("nv-date-range-picker", test_id.as_deref());
     let mut last_value_prop = use_hook(|| CopyValue::new(value));
     let constraints = DateConstraints {
         min_date,
@@ -311,7 +311,7 @@ pub fn DateRangePicker(
     );
     let (wrap_style, label_style, trigger_style, trigger_text_style) =
         build_trigger_styles(&theme, disabled, has_value);
-    let wrap_style = wrap_style.merge_opt(nve_style.as_ref());
+    let wrap_style = wrap_style.merge_opt(nv_style.as_ref());
 
     let aria_expanded = if is_open { "true" } else { "false" };
     let aria_dis = if disabled { "true" } else { "false" };
@@ -377,9 +377,9 @@ pub fn DateRangePicker(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             if let Some(ref lbl) = label {
-                text { id: label_id.clone(), test_id: label_id.clone(), nve_style: label_style, "{lbl}" }
+                text { id: label_id.clone(), test_id: label_id.clone(), nv_style: label_style, "{lbl}" }
             }
             pressable {
                 id: "{trigger_id}",
@@ -391,7 +391,7 @@ pub fn DateRangePicker(
                 aria_disabled: "{aria_dis}",
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
-                nve_style: trigger_style,
+                nv_style: trigger_style,
                 onpress: move |_| {
                     if !disabled {
                         let act = state.write().toggle();
@@ -413,7 +413,7 @@ pub fn DateRangePicker(
                         }
                     }
                 },
-                text { test_id: format!("{base_id}-value"), nve_style: trigger_text_style, "{display_text}" }
+                text { test_id: format!("{base_id}-value"), nv_style: trigger_text_style, "{display_text}" }
             }
             if is_open {
                 {render_calendar_dialog(&base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}

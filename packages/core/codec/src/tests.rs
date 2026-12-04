@@ -9,25 +9,25 @@ fn read_u24_is_little_endian_and_bounds_checked() {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 enum Mode {
     Fast = 1,
     Accurate = 4,
 }
 
-#[derive(Debug, PartialEq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 struct Wrapper(u32, Mode);
 
-#[derive(Debug, PartialEq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 enum Packet {
-    #[nve_codec(tag = 1)]
+    #[nativeview_codec(tag = 1)]
     Empty,
-    #[nve_codec(tag = 2)]
+    #[nativeview_codec(tag = 2)]
     Scalar(i32, f32),
-    #[nve_codec(tag = 3)]
+    #[nativeview_codec(tag = 3)]
     Named {
         flag: bool,
         label: String,
@@ -101,20 +101,20 @@ fn derive_roundtrip_and_strict_validation() {
     );
 }
 
-#[derive(Debug, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 struct UnitStruct;
 
-#[derive(Debug, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 struct EmptyBraced {}
 
-#[derive(Debug, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 struct EmptyTuple();
 
-#[derive(Debug, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 struct RectWithShadowedNames {
     x: u32,
     y: u32,
@@ -123,34 +123,34 @@ struct RectWithShadowedNames {
     r: u32,
 }
 
-#[derive(Debug, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 enum EnumWithShadowedFields {
-    #[nve_codec(tag = 1)]
+    #[nativeview_codec(tag = 1)]
     Box { w: u32, r: u16 },
-    #[nve_codec(tag = 2)]
+    #[nativeview_codec(tag = 2)]
     Empty,
 }
 
 #[repr(u16)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 enum WideU16 {
     Low = 0,
     High = 0xFFFF,
 }
 
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 enum WideU32 {
     Zero = 0,
     Max = 0xFFFF_FFFFu32,
 }
 
 #[repr(i32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 enum SignedI32 {
     Min = -2147483648i32,
     NegOne = -1i32,
@@ -250,8 +250,8 @@ fn slice_writer_patch_u32_and_write_zeroes_bounds_are_checked() {
     );
 }
 
-#[derive(Debug, PartialEq, Eq, NveCodec)]
-#[nve_codec(crate_path = "crate")]
+#[derive(Debug, PartialEq, Eq, NvCodec)]
+#[nativeview_codec(crate_path = "crate")]
 struct NestedTree(Vec<NestedTree>);
 
 #[test]
@@ -315,7 +315,7 @@ fn recursion_depth_limit_and_encode_caps_prevent_dos_and_divergence() {
     );
     let oversized_slice: &[u8] = &too_many_bytes;
     assert_eq!(
-        <&[u8] as NveEncode>::encode_to_vec(&oversized_slice),
+        <&[u8] as NvEncode>::encode_to_vec(&oversized_slice),
         Err(CodecError::LenOverflow {
             len: DEFAULT_MAX_BYTES + 1,
             max: DEFAULT_MAX_BYTES,
@@ -500,14 +500,14 @@ fn stack_writer_fits_on_stack_spills_on_overflow_and_pod_helpers_roundtrip() {
     // 5. with_stack_writer + try_with_stack_writer (including encode error and use_bytes error).
     let out = with_stack_writer::<32, _>(
         |w| {
-            w.write_str("nve")?;
+            w.write_str("nv")?;
             w.write_u64(12345)
         },
         |bytes| bytes.to_vec(),
     )
     .unwrap();
     let mut r = ByteReader::new(&out);
-    assert_eq!(r.read_str(16).unwrap(), "nve");
+    assert_eq!(r.read_str(16).unwrap(), "nv");
     assert_eq!(r.read_u64().unwrap(), 12345);
     r.finish().unwrap();
 
@@ -749,9 +749,9 @@ fn slice_writer_and_stack_writer_patch_u32_and_reset() {
 }
 
 #[test]
-fn nve_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
-    #[derive(Debug, PartialEq, NveCodec)]
-    #[nve_codec(crate_path = "crate")]
+fn nv_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
+    #[derive(Debug, PartialEq, NvCodec)]
+    #[nativeview_codec(crate_path = "crate")]
     struct ComplexFixed {
         bounds: [f32; 4],
         labels: [String; 2],
@@ -781,7 +781,7 @@ fn nve_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
     sw.finish().unwrap();
     assert_eq!(exact, via_bw);
 
-    // SliceWriter truncation propagates cleanly from NveEncode.
+    // SliceWriter truncation propagates cleanly from NvEncode.
     let mut short = vec![0u8; via_bw.len() - 1];
     let mut sw_short = SliceWriter::new(&mut short);
     assert!(matches!(sample.encode(&mut sw_short), Err(CodecError::Truncated { .. })));
@@ -796,7 +796,7 @@ fn nve_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
         assert!(ComplexFixed::decode_exact(&via_bw[..cut]).is_err());
     }
 
-    // try_write_fixed works directly with NveEncode on fixed-layout derived types.
+    // try_write_fixed works directly with NvEncode on fixed-layout derived types.
     let w_val = Wrapper(0x0102_0304, Mode::Accurate);
     let fixed = try_write_fixed::<5>(|w| w_val.encode(w)).unwrap();
     assert_eq!(fixed, [0x04, 0x03, 0x02, 0x01, 4]);
@@ -804,10 +804,10 @@ fn nve_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
 }
 
 #[test]
-fn signed_repr_enum_with_nve_codec_and_array_error_boundaries() {
+fn signed_repr_enum_with_nv_codec_and_array_error_boundaries() {
     #[repr(i32)]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi_macros::ReprEnum, NveCodec)]
-    #[nve_codec(crate_path = "crate")]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi_macros::ReprEnum, NvCodec)]
+    #[nativeview_codec(crate_path = "crate")]
     enum SignedStatus {
         Ok = 0,
         Failed = -7,

@@ -1,4 +1,4 @@
-/// Opt-in [NveTablePainter] for `nve.date_text` ([DateTextTable]) formatting live date/timer
+/// Opt-in [NvTablePainter] for `nv.date_text` ([DateTextTable]) formatting live date/timer
 /// strings and painting them via Flutter [TextPainter] honoring full inherited `Typography`.
 library;
 
@@ -7,8 +7,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:flutter/rendering.dart';
-import 'package:nve_date_text_dart/nve_date_text_dart.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_date_text_dart/nativeview_date_text_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 /// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live time-varying node is painted
 /// while a render object is listening, stops naturally once no live node is painted, and cancels
@@ -52,17 +52,17 @@ final class _DateTextRepaintTicker extends ChangeNotifier {
   }
 }
 
-/// `nve.date_text` (`packages/modules/date-text`): formats and paints live date, countdown, timer,
+/// `nv.date_text` (`packages/modules/date-text`): formats and paints live date, countdown, timer,
 /// relative, and offset text using generated [DateTextTable] field specs.
-final class NveDateTextTablePainter extends NveTablePainter {
-  NveDateTextTablePainter({
+final class NvDateTextTablePainter extends NvTablePainter {
+  NvDateTextTablePainter({
     int Function()? nowEpochSeconds,
     Duration tickInterval = const Duration(seconds: 1),
   })  : _nowEpochSeconds = nowEpochSeconds,
         _ticker = _DateTextRepaintTicker(tickInterval);
 
   /// Creates a painter pinned to [epochSeconds] for deterministic rendering and tests (no live timer).
-  NveDateTextTablePainter.fixedNow(int epochSeconds)
+  NvDateTextTablePainter.fixedNow(int epochSeconds)
       : _nowEpochSeconds = (() => epochSeconds),
         _ticker = null;
 
@@ -102,7 +102,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
   }
 
   /// Resolves all inherited `Typography` attributes in a single ancestor walk (plus [defaultFontFamily]).
-  NveTextStyle _resolveTypography(
+  NvTextStyle _resolveTypography(
     SceneReader s,
     int index,
     double fallbackFontSize,
@@ -146,7 +146,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
               remaining &= ~(1 << 2);
             }
             if ((remaining & (1 << 3)) != 0 && TypographyTable.fontStyle.isExplicitIn(mask)) {
-              italic = typo.enumValue(r, TypographyTable.fontStyle) != NveFontStyle.normal;
+              italic = typo.enumValue(r, TypographyTable.fontStyle) != NvFontStyle.normal;
               remaining &= ~(1 << 3);
             }
             if ((remaining & (1 << 4)) != 0 && TypographyTable.textAlign.isExplicitIn(mask)) {
@@ -198,12 +198,12 @@ final class NveDateTextTablePainter extends NveTablePainter {
             LengthUnit.percent => lineHeightLen.value > 0.0 ? resolvedSize * lineHeightLen.value / 100.0 : null,
           };
 
-    return NveTextStyle(
-      color: color ?? nveDefaultTextColor,
+    return NvTextStyle(
+      color: color ?? nvDefaultTextColor,
       fontSize: resolvedSize,
       fontWeight: fontWeight ?? 400,
       italic: italic ?? false,
-      textAlign: textAlign ?? NveTextAlign.start,
+      textAlign: textAlign ?? NvTextAlign.start,
       fontFamily: fontFamilySet ? fontFamily : defaultFontFamily,
       letterSpacing: letterSpacingSet ? letterSpacing : null,
       lineHeight: resolvedLineHeight,
@@ -219,7 +219,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
     final targetBits = table.i64Bits(row, DateTextTable.targetEpochS);
 
     switch (mode) {
-      case NveDateTextMode.timer:
+      case NvDateTextMode.timer:
         if (startBits == Key64.zero && targetBits == Key64.zero) {
           final fb = s.str(table, row, DateTextTable.fallback);
           return fb.isNotEmpty ? fb : '0:00';
@@ -233,7 +233,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
           nowEpochS: _currentEpochS(),
         );
 
-      case NveDateTextMode.boundedCountdown:
+      case NvDateTextMode.boundedCountdown:
         if (startBits == Key64.zero && targetBits == Key64.zero) {
           final fb = s.str(table, row, DateTextTable.fallback);
           return fb.isNotEmpty ? fb : '0:00';
@@ -251,7 +251,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
           nowEpochS: nowS,
         );
 
-      case NveDateTextMode.relative || NveDateTextMode.offset:
+      case NvDateTextMode.relative || NvDateTextMode.offset:
         if (targetBits == Key64.zero) {
           final fb = s.str(table, row, DateTextTable.fallback);
           if (fb.isNotEmpty) {
@@ -275,7 +275,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
           nowEpochS: _currentEpochS(),
         );
 
-      case NveDateTextMode.time || NveDateTextMode.date:
+      case NvDateTextMode.time || NvDateTextMode.date:
         if (targetBits == Key64.zero) {
           final fb = s.str(table, row, DateTextTable.fallback);
           if (fb.isNotEmpty) {
@@ -304,7 +304,7 @@ final class NveDateTextTablePainter extends NveTablePainter {
   }
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }

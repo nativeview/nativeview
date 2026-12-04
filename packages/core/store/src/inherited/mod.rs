@@ -1,10 +1,10 @@
-//! Field-granular branchless inheritance for `#[nve_table(inherited)]` tables.
+//! Field-granular branchless inheritance for `#[nv_table(inherited)]` tables.
 //!
 //! An inherited table reserves hidden word `0` as `__explicit: u32` (`word_effects[0] == 0`),
 //! with bit `i` recording whether field `i` was explicitly written on that row. Resolution blends
 //! each field's words/bits from `own` over `parent` without data-dependent branches.
 
-use nve_abi::table::Word;
+use nativeview_abi::table::Word;
 
 use crate::id::NodeId;
 use crate::row::RowRef;
@@ -16,14 +16,14 @@ mod edge_tests;
 mod tests;
 use crate::span_pool::{StrArena, StrSpan};
 use crate::store::{NodeRef, NodeStore};
-use crate::table::{NveTable, Prop};
+use crate::table::{NvTable, Prop};
 use crate::value::WordValue;
 
-/// Marker and branchless word-resolution contract generated for `#[nve_table(inherited)]` tables.
+/// Marker and branchless word-resolution contract generated for `#[nv_table(inherited)]` tables.
 ///
 /// # Safety
 ///
-/// Implementors (exclusively `#[derive(NveTable)]` with `#[nve_table(inherited)]`) must guarantee:
+/// Implementors (exclusively `#[derive(NvTable)]` with `#[nv_table(inherited)]`) must guarantee:
 /// - `Self::DESC.inherited` is `true` and word `0` is the `__explicit: u32` mask.
 /// - `Self::Words` has length equal to `Self::DESC.words()`.
 /// - `default_words()` matches `Self::DESC.defaults` with word `0 == 0`.
@@ -32,7 +32,7 @@ use crate::value::WordValue;
 ///   introducing invalid string/resource words.
 /// - `resolve_inherited_arrays` blends every field's words/bitfields according to `own[0]`
 ///   without out-of-bounds access or invalid string/resource words.
-pub unsafe trait InheritedTable: NveTable {
+pub unsafe trait InheritedTable: NvTable {
     /// Stack-allocated fixed word array (`[Word; WORD_COUNT]`) for zero-allocation resolution.
     type Words: Copy + AsRef<[Word]> + AsMut<[Word]>;
 
@@ -64,10 +64,10 @@ pub unsafe trait InheritedTable: NveTable {
 /// `Typography`), enabling direct pass-by-value down recursive or iterative tree walks:
 ///
 /// ```
-/// use nve_store::{InheritedTable, NodeId, NodeStore, NveTable, ResolvedRow, Rgba};
+/// use nativeview_store::{InheritedTable, NodeId, NodeStore, NvTable, ResolvedRow, Rgba};
 ///
-/// #[derive(NveTable)]
-/// #[nve_table(name = "doctest.inherited.basic", storage = "sparse", inherited)]
+/// #[derive(NvTable)]
+/// #[nv_table(name = "doctest.inherited.basic", storage = "sparse", inherited)]
 /// struct ThemeText {
 ///     #[effect(paint)]
 ///     #[default(Rgba::BLACK)]

@@ -1,20 +1,20 @@
-//! Crash-atomic binary state persistence (`StateFile` / `state.nve`).
+//! Crash-atomic binary state persistence (`StateFile` / `state.nv`).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::io;
 use std::path::{Path, PathBuf};
 
-use nve_abi::{Xxh64Hasher, xxh64};
-use nve_codec::ByteReader;
+use nativeview_abi::{Xxh64Hasher, xxh64};
+use nativeview_codec::ByteReader;
 
 use super::{PersistenceError, write_file_atomic};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{ReadBoundedError, backup_corrupt_file, backup_rotated_file, read_file_bounded};
 
-pub const DEFAULT_STATE_FILE_NAME: &str = "state.nve";
-pub const STATE_FILE_MAGIC: [u8; 8] = *b"NVESTATE";
+pub const DEFAULT_STATE_FILE_NAME: &str = "state.nv";
+pub const STATE_FILE_MAGIC: [u8; 8] = *b"NV_STATE";
 pub const STATE_FILE_HEADER_SIZE: usize = 24;
-/// Maximum accepted `state.nve` payload size (64 MiB) to bound memory against hostile/corrupt files.
+/// Maximum accepted `state.nv` payload size (64 MiB) to bound memory against hostile/corrupt files.
 pub const MAX_STATE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 const STATE_XXH64_SEED: u64 = 0x4E56_4553_5441_5445;

@@ -1,18 +1,18 @@
 //! Unit, colorimetry, HDR HLG/PQ soft tone-mapping, odd-dimension, OOB, and 0-alloc
-//! (`CountingAlloc`) tests for `nve_resources::external_frame::with_decoded_cpu_frame`
+//! (`CountingAlloc`) tests for `nativeview_resources::external_frame::with_decoded_cpu_frame`
 //! (`P010` and `Yuv420_888`).
 
 use std::ffi::c_void;
 
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     with_decoded_cpu_frame, CpuFrameDesc, CpuPixelLayout, ExternalFrameLease, FrameBackingKind,
-    FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NveFramePlane,
-    NveMappedPlane, NveVideoFrame, NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_VIDEO_FRAME_MAX_PLANES,
-    NVE_VIDEO_FRAME_VERSION,
+    FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NvFramePlane,
+    NvMappedPlane, NvVideoFrame, NV_FRAME_FLAG_CPU_MAPPABLE, NV_VIDEO_FRAME_MAX_PLANES,
+    NV_VIDEO_FRAME_VERSION,
 };
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 fn rgb_to_ycbcr_norm(r: f32, g: f32, b: f32, cs: FrameColorSpace) -> (f32, f32, f32) {
     let (kr, kb) = match cs {
@@ -83,9 +83,9 @@ fn make_p010_solid_lease(
             data[off + 2..off + 4].copy_from_slice(&cr16.to_le_bytes());
         }
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride, pixel_stride: 2, _pad: 0 };
-    planes[1] = NveFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 4, _pad: 0 };
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride, pixel_stride: 2, _pad: 0 };
+    planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 4, _pad: 0 };
     ExternalFrameLease::from_cpu_buffer(
         CpuFrameDesc {
             width: w,
@@ -158,15 +158,15 @@ fn make_yuv420_solid_lease(
             data[y_len + u_len + row * v_stride as usize + col * usize::from(v_pixel_stride)] = cr8;
         }
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride, pixel_stride: 1, _pad: 0 };
-    planes[1] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride, pixel_stride: 1, _pad: 0 };
+    planes[1] = NvFramePlane {
         offset: y_len as u32,
         stride_bytes: u_stride,
         pixel_stride: u_pixel_stride,
         _pad: 0,
     };
-    planes[2] = NveFramePlane {
+    planes[2] = NvFramePlane {
         offset: (y_len + u_len) as u32,
         stride_bytes: v_stride,
         pixel_stride: v_pixel_stride,
@@ -339,7 +339,7 @@ fn p010_and_yuv420_888_reject_truncated_mapped_planes_without_oob() {
     unsafe extern "C" fn noop(_: *mut c_void) {}
     unsafe extern "C" fn short_map(
         ctx: *mut c_void,
-        out_planes: *mut NveMappedPlane,
+        out_planes: *mut NvMappedPlane,
         _max: u32,
         out_count: *mut u32,
     ) -> bool {
@@ -349,7 +349,7 @@ fn p010_and_yuv420_888_reject_truncated_mapped_planes_without_oob() {
         for i in 0..count as usize {
             // SAFETY: `out_planes` has capacity 3.
             unsafe {
-                *out_planes.add(i) = NveMappedPlane {
+                *out_planes.add(i) = NvMappedPlane {
                     data: m.buf.as_ptr(),
                     len: 2, // intentionally too short for 4x4 planes
                     stride_bytes: 16,
@@ -366,9 +366,9 @@ fn p010_and_yuv420_888_reject_truncated_mapped_planes_without_oob() {
     let mut scratch = Vec::new();
     for fmt in [FramePixelFormat::P010, FramePixelFormat::Yuv420_888] {
         let ctx_val = ShortMap { fmt, buf: [0u8; 4] };
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
         for (i, p) in planes.iter_mut().enumerate().take(usize::from(fmt.plane_count())) {
-            *p = NveFramePlane {
+            *p = NvFramePlane {
                 offset: 0,
                 stride_bytes: 16,
                 pixel_stride: if fmt == FramePixelFormat::P010 {
@@ -379,14 +379,14 @@ fn p010_and_yuv420_888_reject_truncated_mapped_planes_without_oob() {
                 _pad: 0,
             };
         }
-        let raw = NveVideoFrame {
-            version: NVE_VIDEO_FRAME_VERSION,
+        let raw = NvVideoFrame {
+            version: NV_VIDEO_FRAME_VERSION,
             plane_count: fmt.plane_count(),
             pixel_format: fmt as u8,
             color_space: FrameColorSpace::Rec709 as u8,
             transfer: FrameTransfer::Srgb as u8,
             color_range: FrameColorRange::Video as u8,
-            flags: NVE_FRAME_FLAG_CPU_MAPPABLE,
+            flags: NV_FRAME_FLAG_CPU_MAPPABLE,
             _pad0: 0,
             width: 4,
             height: 4,
@@ -444,9 +444,9 @@ fn p010_linear_transfer_and_video_range_out_of_gamut_clamping() {
         }
         buf[8..10].copy_from_slice(&(cb10 << 6).to_le_bytes());
         buf[10..12].copy_from_slice(&(cr10 << 6).to_le_bytes());
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-        planes[0] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 2, _pad: 0 };
-        planes[1] = NveFramePlane { offset: 8, stride_bytes: 4, pixel_stride: 4, _pad: 0 };
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+        planes[0] = NvFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 2, _pad: 0 };
+        planes[1] = NvFramePlane { offset: 8, stride_bytes: 4, pixel_stride: 4, _pad: 0 };
         let lease = ExternalFrameLease::from_cpu_buffer(
             CpuFrameDesc {
                 width: 2, height: 2, pixel_format: FramePixelFormat::P010,
@@ -475,7 +475,7 @@ fn decode_rejects_short_strides_and_honors_mapped_pixel_stride_override() {
     unsafe extern "C" fn noop(_: *mut c_void) {}
     unsafe extern "C" fn custom_map(
         ctx: *mut c_void,
-        out_planes: *mut NveMappedPlane,
+        out_planes: *mut NvMappedPlane,
         max: u32,
         out_count: *mut u32,
     ) -> bool {
@@ -485,7 +485,7 @@ fn decode_rejects_short_strides_and_honors_mapped_pixel_stride_override() {
         for i in 0..n as usize {
             // SAFETY: caller provides `out_planes` with capacity `>= n`.
             unsafe {
-                *out_planes.add(i) = NveMappedPlane {
+                *out_planes.add(i) = NvMappedPlane {
                     data: m.planes[i].as_ptr(),
                     len: m.planes[i].len(),
                     stride_bytes: m.strides[i],
@@ -498,12 +498,12 @@ fn decode_rejects_short_strides_and_honors_mapped_pixel_stride_override() {
         unsafe { *out_count = n };
         true
     }
-    let make_raw = |fmt: FramePixelFormat, w: u32, h: u32, ctx: &CustomMap, desc_planes: [NveFramePlane; NVE_VIDEO_FRAME_MAX_PLANES]| {
-        let raw = NveVideoFrame {
-            version: NVE_VIDEO_FRAME_VERSION, plane_count: fmt.plane_count(),
+    let make_raw = |fmt: FramePixelFormat, w: u32, h: u32, ctx: &CustomMap, desc_planes: [NvFramePlane; NV_VIDEO_FRAME_MAX_PLANES]| {
+        let raw = NvVideoFrame {
+            version: NV_VIDEO_FRAME_VERSION, plane_count: fmt.plane_count(),
             pixel_format: fmt as u8, color_space: FrameColorSpace::Rec601 as u8,
             transfer: FrameTransfer::Srgb as u8, color_range: FrameColorRange::Full as u8,
-            flags: NVE_FRAME_FLAG_CPU_MAPPABLE, _pad0: 0, width: w, height: h,
+            flags: NV_FRAME_FLAG_CPU_MAPPABLE, _pad0: 0, width: w, height: h,
             rotation_deg: 0, _pad1: 0, source_id: 4, timestamp_ns: 0, frame_seq: 1,
             planes: desc_planes, backing_kind: FrameBackingKind::CpuBuffer as u8,
             _pad2: [0; 3], raw_handle: 0, aux_handle: 0,
@@ -523,9 +523,9 @@ fn decode_rejects_short_strides_and_honors_mapped_pixel_stride_override() {
         strides: vec![6, 8],
         pixel_strides: vec![2, 4],
     };
-    let mut p010_desc = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    p010_desc[0] = NveFramePlane { offset: 0, stride_bytes: 8, pixel_stride: 2, _pad: 0 };
-    p010_desc[1] = NveFramePlane { offset: 0, stride_bytes: 8, pixel_stride: 4, _pad: 0 };
+    let mut p010_desc = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    p010_desc[0] = NvFramePlane { offset: 0, stride_bytes: 8, pixel_stride: 2, _pad: 0 };
+    p010_desc[1] = NvFramePlane { offset: 0, stride_bytes: 8, pixel_stride: 4, _pad: 0 };
     let lease_short_p010 = make_raw(FramePixelFormat::P010, 4, 4, &short_p010, p010_desc);
     assert!(with_decoded_cpu_frame(&lease_short_p010, &mut scratch, |f| Some(f.bytes.len())).is_none());
 
@@ -536,10 +536,10 @@ fn decode_rejects_short_strides_and_honors_mapped_pixel_stride_override() {
         strides: vec![4, 2, 4],
         pixel_strides: vec![1, 2, 1],
     };
-    let mut yuv_desc = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    yuv_desc[0] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
-    yuv_desc[1] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
-    yuv_desc[2] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
+    let mut yuv_desc = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    yuv_desc[0] = NvFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
+    yuv_desc[1] = NvFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
+    yuv_desc[2] = NvFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
     let lease_short_u = make_raw(FramePixelFormat::Yuv420_888, 4, 4, &short_u, yuv_desc);
     assert!(with_decoded_cpu_frame(&lease_short_u, &mut scratch, |f| Some(f.bytes.len())).is_none());
 

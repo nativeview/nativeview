@@ -32,7 +32,7 @@ impl CapName {
     /// hyphens, starting with a letter, at most 32 bytes.
     ///
     /// # Errors
-    /// Any other shape, a reserved name, or an `nve` prefix.
+    /// Any other shape, a reserved name, or an `nv` prefix.
     pub fn parse(cap: &str) -> Result<Self, ScaffoldError> {
         let words: Vec<&str> = cap.split('-').collect();
         let valid = !cap.is_empty()
@@ -47,8 +47,8 @@ impl CapName {
         if RESERVED.contains(&cap) || Leaf::ALL.iter().any(|l| l.name() == cap) {
             return Err(ScaffoldError(format!("`{cap}` is a reserved leaf, backend or layout name")));
         }
-        if words[0] == "nve" {
-            return Err(ScaffoldError(format!("`{cap}`: drop the `nve` prefix, crates are named `nve-<cap>` already")));
+        if words[0] == "nv" {
+            return Err(ScaffoldError(format!("`{cap}`: drop the `nv` prefix, crates are named `nv-<cap>` already")));
         }
         let pascal = words.iter().map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect();
         Ok(Self {

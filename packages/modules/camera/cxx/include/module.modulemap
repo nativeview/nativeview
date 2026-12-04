@@ -1,5 +1,5 @@
 module CameraHybridAbi [system] {
-  header "nve/camera/CameraHybridAbi.generated.h"
-  header "nve/camera/CameraHybridWire.generated.h"
+  header "nv/camera/CameraHybridAbi.generated.h"
+  header "nv/camera/CameraHybridWire.generated.h"
   export *
 }

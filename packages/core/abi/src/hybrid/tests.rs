@@ -1,7 +1,7 @@
 use std::fmt::Debug;
 
 use crate::DecodeError;
-use crate::value::{BinMapWriter, BinValueView, BinWriter, NveMapEntry, NveValue, NveValueTag};
+use crate::value::{BinMapWriter, BinValueView, BinWriter, NvMapEntry, NvValue, NvValueTag};
 
 use super::*;
 
@@ -20,7 +20,7 @@ struct Record {
     mode: Mode,
     label: Option<String>,
     tags: Vec<Option<Vec<u8>>>,
-    meta: NveHybridValue,
+    meta: NvHybridValue,
 }
 
 impl HybridStruct for Record {
@@ -49,7 +49,7 @@ fn sample_record() -> Record {
         mode: Mode::Busy,
         label: Some("héllo".to_owned()),
         tags: vec![Some(vec![1, 2]), None, Some(vec![])],
-        meta: NveHybridValue::encode(&vec![vec![1i32, -2], vec![]]).expect("encodes"),
+        meta: NvHybridValue::encode(&vec![vec![1i32, -2], vec![]]).expect("encodes"),
     }
 }
 
@@ -104,12 +104,12 @@ fn containers_round_trip_and_bytes_stay_distinct_from_arrays() {
     let bytes = encode_to_vec(&vec![1u8, 2]).expect("encodes");
     assert_eq!(
         BinValueView::parse(&bytes).map(|v| v.tag()),
-        Ok(NveValueTag::Bytes)
+        Ok(NvValueTag::Bytes)
     );
     let array = encode_to_vec(&vec![1u16, 2]).expect("encodes");
     assert_eq!(
         BinValueView::parse(&array).map(|v| v.tag()),
-        Ok(NveValueTag::Array)
+        Ok(NvValueTag::Array)
     );
 }
 
@@ -148,8 +148,8 @@ fn decoding_rejects_out_of_range_mismatched_and_malformed_input() {
     assert_eq!(
         decode_bin_arg::<String>(&big),
         Err(DecodeError::UnexpectedTag {
-            expected: NveValueTag::Str,
-            found: NveValueTag::I64 as u32
+            expected: NvValueTag::Str,
+            found: NvValueTag::I64 as u32
         })
     );
     assert!(matches!(
@@ -198,46 +198,46 @@ fn struct_fields_are_looked_up_by_key() {
 #[test]
 fn c_value_trees_decode_as_maps_arrays_or_encoded_bytes() {
     let record = sample_record();
-    let encoded = NveHybridValue::encode(&record).expect("encodes");
+    let encoded = NvHybridValue::encode(&record).expect("encodes");
     // A struct as a C `Map` tree (no `Bytes` wrapper) decodes losslessly…
     let tree = encoded.to_tree();
-    assert_eq!(tree.root().tag, NveValueTag::Map as u32);
+    assert_eq!(tree.root().tag, NvValueTag::Map as u32);
     assert_eq!(
         Record::decode_value_ref(tree.as_value_ref()),
         Ok(record.clone())
     );
     assert_eq!(
-        NveHybridValue::decode_value_ref(tree.as_value_ref()),
+        NvHybridValue::decode_value_ref(tree.as_value_ref()),
         Ok(encoded.clone())
     );
-    // …and so does its `NveBinValue` encoding wrapped in `Bytes`.
-    let wrapped = NveValue::from_bytes(encoded.as_bytes());
+    // …and so does its `NvBinValue` encoding wrapped in `Bytes`.
+    let wrapped = NvValue::from_bytes(encoded.as_bytes());
     // SAFETY: `wrapped` borrows `encoded`, which outlives every use.
     let wrapped_ref = unsafe { wrapped.as_ref() };
     assert_eq!(Record::decode_value_ref(wrapped_ref), Ok(record));
 
-    let items = [NveValue::i64(4), NveValue::null()];
-    let array = NveValue::array(&items);
+    let items = [NvValue::i64(4), NvValue::null()];
+    let array = NvValue::array(&items);
     // SAFETY: `array` borrows `items`.
     let decoded = Vec::<Option<u8>>::decode_value_ref(unsafe { array.as_ref() });
     assert_eq!(decoded, Ok(vec![Some(4), None]));
     // A `Value` prop keeps `Bytes` as `Bytes` instead of unwrapping it.
-    let dynamic = NveHybridValue::decode_value_ref(wrapped_ref).expect("encodes");
-    assert_eq!(dynamic.as_view().tag(), NveValueTag::Bytes);
+    let dynamic = NvHybridValue::decode_value_ref(wrapped_ref).expect("encodes");
+    assert_eq!(dynamic.as_view().tag(), NvValueTag::Bytes);
 
     // A fixed-size array prop also arrives as `Bytes`-wrapped encoding.
     let array = encode_to_vec(&["x".to_owned(), "y".to_owned()]).expect("encodes");
-    let array_bytes = NveValue::from_bytes(&array);
+    let array_bytes = NvValue::from_bytes(&array);
     // SAFETY: `array_bytes` borrows `array`.
     let decoded = <[String; 2]>::decode_value_ref(unsafe { array_bytes.as_ref() });
     assert_eq!(decoded, Ok(["x".to_owned(), "y".to_owned()]));
 
     // The right tag over invalid contents is reported as such, not as a tag mismatch.
     let bad_utf8 = [0xffu8, 0xfe];
-    let bad_str = NveValue {
-        tag: NveValueTag::Str as u32,
-        data: crate::value::NveValueData {
-            str_val: crate::NveStrSlice {
+    let bad_str = NvValue {
+        tag: NvValueTag::Str as u32,
+        data: crate::value::NvValueData {
+            str_val: crate::NvStrSlice {
                 ptr: bad_utf8.as_ptr(),
                 len: bad_utf8.len(),
             },
@@ -249,10 +249,10 @@ fn c_value_trees_decode_as_maps_arrays_or_encoded_bytes() {
         String::decode_value_ref(bad_str_ref),
         Err(DecodeError::InvalidUtf8)
     );
-    let null_str = NveValue {
-        tag: NveValueTag::Str as u32,
-        data: crate::value::NveValueData {
-            str_val: crate::NveStrSlice {
+    let null_str = NvValue {
+        tag: NvValueTag::Str as u32,
+        data: crate::value::NvValueData {
+            str_val: crate::NvStrSlice {
                 ptr: std::ptr::null(),
                 len: 5,
             },
@@ -264,10 +264,10 @@ fn c_value_trees_decode_as_maps_arrays_or_encoded_bytes() {
         String::decode_value_ref(null_str_ref),
         Err(DecodeError::Truncated)
     );
-    let dangling = NveValue {
-        tag: NveValueTag::Bytes as u32,
-        data: crate::value::NveValueData {
-            bytes_val: crate::NveBufferSlice {
+    let dangling = NvValue {
+        tag: NvValueTag::Bytes as u32,
+        data: crate::value::NvValueData {
+            bytes_val: crate::NvBufferSlice {
                 ptr: std::ptr::null(),
                 len: 9,
             },
@@ -280,14 +280,14 @@ fn c_value_trees_decode_as_maps_arrays_or_encoded_bytes() {
         Err(DecodeError::Truncated)
     );
 
-    let entries = [NveMapEntry::new("id", NveValue::f64(1.0))];
-    let map = NveValue::map(&entries);
+    let entries = [NvMapEntry::new("id", NvValue::f64(1.0))];
+    let map = NvValue::map(&entries);
     // SAFETY: `map` borrows `entries`.
     let wrong = Record::decode_value_ref(unsafe { map.as_ref() });
     assert!(matches!(
         wrong,
         Err(DecodeError::UnexpectedTag {
-            expected: NveValueTag::I64,
+            expected: NvValueTag::I64,
             ..
         })
     ));
@@ -296,20 +296,20 @@ fn c_value_trees_decode_as_maps_arrays_or_encoded_bytes() {
 #[test]
 fn hybrid_values_validate_and_respect_the_depth_limit() {
     assert_eq!(
-        NveHybridValue::default().as_bytes(),
-        &[NveValueTag::Null as u8]
+        NvHybridValue::default().as_bytes(),
+        &[NvValueTag::Null as u8]
     );
     assert_eq!(
-        NveHybridValue::from_bin(vec![]),
+        NvHybridValue::from_bin(vec![]),
         Err(DecodeError::Truncated)
     );
     assert_eq!(
-        NveHybridValue::from_bin(vec![0, 0]),
+        NvHybridValue::from_bin(vec![0, 0]),
         Err(DecodeError::TrailingBytes(1))
     );
     assert_eq!(
-        NveHybridValue::from_bin(vec![1, 2]),
-        Err(DecodeError::InvalidEnum("NveBinBool", 2))
+        NvHybridValue::from_bin(vec![1, 2]),
+        Err(DecodeError::InvalidEnum("NvBinBool", 2))
     );
 
     fn nest(w: &mut BinWriter, levels: usize) {
@@ -320,8 +320,8 @@ fn hybrid_values_validate_and_respect_the_depth_limit() {
         }
     }
     let mut w = BinWriter::new();
-    nest(&mut w, crate::NVE_BIN_VALUE_MAX_DEPTH);
-    let deepest = NveHybridValue::from_bin(w.finish().expect("encodes")).expect("validates");
+    nest(&mut w, crate::NV_BIN_VALUE_MAX_DEPTH);
+    let deepest = NvHybridValue::from_bin(w.finish().expect("encodes")).expect("validates");
     round_trip(deepest.clone());
     // Wrapping it in one more container would exceed what any decoder accepts.
     assert_eq!(
@@ -332,74 +332,74 @@ fn hybrid_values_validate_and_respect_the_depth_limit() {
 
 #[test]
 fn owned_bytes_and_trampoline_helpers_follow_the_c_contract() {
-    let bytes = NveHybridOwnedBytes::from_vec(vec![1, 2, 3]);
+    let bytes = NvHybridOwnedBytes::from_vec(vec![1, 2, 3]);
     // SAFETY: Built by `from_vec` and released exactly once below.
     unsafe {
         assert_eq!(bytes.as_slice(), &[1, 2, 3]);
         assert_eq!(bytes.into_vec(), vec![1, 2, 3]);
     }
     for empty in [
-        NveHybridOwnedBytes::from_vec(Vec::new()),
-        NveHybridOwnedBytes::from_vec(Vec::with_capacity(64)),
-        NveHybridOwnedBytes::from_string(String::with_capacity(8)),
-        nve_hybrid_alloc_bytes(0),
-        nve_hybrid_alloc_bytes(usize::MAX),
-        nve_hybrid_alloc_bytes(isize::MAX as usize + 1),
+        NvHybridOwnedBytes::from_vec(Vec::new()),
+        NvHybridOwnedBytes::from_vec(Vec::with_capacity(64)),
+        NvHybridOwnedBytes::from_string(String::with_capacity(8)),
+        nv_hybrid_alloc_bytes(0),
+        nv_hybrid_alloc_bytes(usize::MAX),
+        nv_hybrid_alloc_bytes(isize::MAX as usize + 1),
     ] {
         assert!(empty.ptr.is_null() && empty.len == 0 && empty.cap == 0);
         // SAFETY: `EMPTY` is always releasable.
-        unsafe { nve_hybrid_free_bytes(empty) };
+        unsafe { nv_hybrid_free_bytes(empty) };
     }
 
-    let zeroed = nve_hybrid_alloc_bytes(5);
-    // SAFETY: Allocated by `nve_hybrid_alloc_bytes`, released once.
+    let zeroed = nv_hybrid_alloc_bytes(5);
+    // SAFETY: Allocated by `nv_hybrid_alloc_bytes`, released once.
     unsafe {
         assert_eq!(zeroed.as_slice(), &[0; 5]);
-        nve_hybrid_free_bytes(zeroed);
+        nv_hybrid_free_bytes(zeroed);
     }
 
-    let mut out_err = NveHybridOwnedBytes::EMPTY;
+    let mut out_err = NvHybridOwnedBytes::EMPTY;
     let mut out_ok = 0u32;
     // SAFETY: Valid out-pointers or null.
     unsafe {
         assert_eq!(
             fail(
                 &mut out_err,
-                NveHybridStatus::InvalidArg,
+                NvHybridStatus::InvalidArg,
                 "bad 😀".to_owned()
             ),
             2
         );
         assert_eq!(std::str::from_utf8(out_err.as_slice()), Ok("bad 😀"));
-        nve_hybrid_free_bytes(std::mem::replace(&mut out_err, NveHybridOwnedBytes::EMPTY));
+        nv_hybrid_free_bytes(std::mem::replace(&mut out_err, NvHybridOwnedBytes::EMPTY));
         store(&mut out_ok, 7);
         store(std::ptr::null_mut(), 8u32);
-        assert_eq!(succeed(&mut out_err), NveHybridStatus::Ok as i32);
+        assert_eq!(succeed(&mut out_err), NvHybridStatus::Ok as i32);
         assert!(out_err.ptr.is_null());
         assert_eq!(succeed(std::ptr::null_mut()), 0);
-        let mut out_bytes = NveHybridOwnedBytes::EMPTY;
-        store_bytes(&mut out_bytes, NveHybridOwnedBytes::from_vec(vec![4, 5]));
+        let mut out_bytes = NvHybridOwnedBytes::EMPTY;
+        store_bytes(&mut out_bytes, NvHybridOwnedBytes::from_vec(vec![4, 5]));
         assert_eq!(out_bytes.as_slice(), &[4, 5]);
-        nve_hybrid_free_bytes(out_bytes);
-        store_bytes(std::ptr::null_mut(), NveHybridOwnedBytes::from_vec(vec![6]));
+        nv_hybrid_free_bytes(out_bytes);
+        store_bytes(std::ptr::null_mut(), NvHybridOwnedBytes::from_vec(vec![6]));
         assert_eq!(
-            fail(std::ptr::null_mut(), NveHybridStatus::Err, String::new()),
+            fail(std::ptr::null_mut(), NvHybridStatus::Err, String::new()),
             1
         );
     }
     assert_eq!(out_ok, 7);
 
-    let encoded = NveHybridOwnedBytes::encode(&sample_record()).expect("encodes");
+    let encoded = NvHybridOwnedBytes::encode(&sample_record()).expect("encodes");
     // SAFETY: Built by `encode`, released once.
     let decoded = unsafe { decode_bin_arg::<Record>(encoded.as_slice()) };
     assert_eq!(decoded, Ok(sample_record()));
     // SAFETY: Same buffer, released exactly once.
-    unsafe { nve_hybrid_free_bytes(encoded) };
+    unsafe { nv_hybrid_free_bytes(encoded) };
 }
 
 #[test]
 fn status_list_matches_the_discriminants() {
-    for (index, status) in NveHybridStatus::ALL.into_iter().enumerate() {
+    for (index, status) in NvHybridStatus::ALL.into_iter().enumerate() {
         assert_eq!(usize::try_from(status as i32), Ok(index));
         assert_eq!(format!("{status:?}"), status.name());
     }
@@ -463,16 +463,16 @@ fn raw_carriers_validate_before_becoming_rust_values() {
     // SAFETY: `bytes` outlives the borrow; the other slices are rejected before any read.
     unsafe {
         assert_eq!(
-            buffer_arg(crate::NveBufferSlice::from_slice(&bytes)),
+            buffer_arg(crate::NvBufferSlice::from_slice(&bytes)),
             Ok(&bytes[..])
         );
-        assert_eq!(buffer_arg(crate::NveBufferSlice::EMPTY), Ok(&[][..]));
-        let null = crate::NveBufferSlice {
+        assert_eq!(buffer_arg(crate::NvBufferSlice::EMPTY), Ok(&[][..]));
+        let null = crate::NvBufferSlice {
             ptr: std::ptr::null(),
             len: 100,
         };
         assert_eq!(buffer_arg(null), Err(DecodeError::Truncated));
-        let huge = crate::NveBufferSlice {
+        let huge = crate::NvBufferSlice {
             ptr: bytes.as_ptr(),
             len: isize::MAX as usize + 1,
         };
@@ -485,17 +485,17 @@ fn raw_carriers_validate_before_becoming_rust_values() {
 fn direct_props_reject_corrupt_keys_instead_of_skipping_them() {
     let bad_key = [0xffu8];
     let entries = [
-        NveMapEntry::new("ok", NveValue::null()),
-        NveMapEntry {
-            key: crate::NveStrSlice {
+        NvMapEntry::new("ok", NvValue::null()),
+        NvMapEntry {
+            key: crate::NvStrSlice {
                 ptr: bad_key.as_ptr(),
                 len: 1,
             },
-            value: NveValue::null(),
+            value: NvValue::null(),
         },
     ];
     // SAFETY: `entries` and `bad_key` outlive the view.
-    let map = unsafe { crate::value::NveMapRef::from_slice(&entries) };
+    let map = unsafe { crate::value::NvMapRef::from_slice(&entries) };
     assert_eq!(map.iter().count(), 1, "`iter` skips the corrupt key");
     let keys: Vec<_> = map.try_iter().map(|e| e.map(|(k, _)| k)).collect();
     assert_eq!(keys, [Ok("ok"), Err(DecodeError::InvalidUtf8)]);
@@ -549,8 +549,8 @@ fn hybrid_enum_codec_handles_u8_u16_and_negative_i32_discriminants() {
     for v in [MixedI32::Ok, MixedI32::Cancelled, MixedI32::Min] {
         let bytes = encode_to_vec(&v).unwrap();
         assert_eq!(MixedI32::decode_bin(BinValueView::parse(&bytes).unwrap()), Ok(v));
-        let ffi_val = NveValue::i64(i64::from(v.as_i32()));
-        // SAFETY: `ffi_val` is an inline integer `NveValue` with no borrowed pointers.
+        let ffi_val = NvValue::i64(i64::from(v.as_i32()));
+        // SAFETY: `ffi_val` is an inline integer `NvValue` with no borrowed pointers.
         assert_eq!(MixedI32::decode_value_ref(unsafe { ffi_val.as_ref() }), Ok(v));
     }
     let unknown_i32 = encode_to_vec(&-42i64).unwrap();
@@ -561,31 +561,31 @@ fn hybrid_enum_codec_handles_u8_u16_and_negative_i32_discriminants() {
 }
 
 #[test]
-fn nve_hybrid_value_and_mod_status_nve_codec_roundtrip() {
-    use crate::codec::{CodecError, NveDecode, NveEncode};
+fn nv_hybrid_value_and_mod_status_nv_codec_roundtrip() {
+    use crate::codec::{CodecError, NvDecode, NvEncode};
 
-    let val = NveHybridValue::encode(&vec![1i32, -2, 3]).unwrap();
+    let val = NvHybridValue::encode(&vec![1i32, -2, 3]).unwrap();
     let encoded = val.encode_to_vec().unwrap();
-    assert_eq!(NveHybridValue::decode_exact(&encoded).unwrap(), val);
+    assert_eq!(NvHybridValue::decode_exact(&encoded).unwrap(), val);
 
-    // Corrupt NveBinValue payload inside a valid length-prefixed slice must fail decode.
+    // Corrupt NvBinValue payload inside a valid length-prefixed slice must fail decode.
     let bad = vec![2u8, 0, 0, 0, 0xFF, 0xFF];
-    assert!(NveHybridValue::decode_exact(&bad).is_err());
+    assert!(NvHybridValue::decode_exact(&bad).is_err());
 
-    // NveModStatus round-trips and strictly rejects unknown discriminants (no fallback).
+    // NvModStatus round-trips and strictly rejects unknown discriminants (no fallback).
     for status in [
-        crate::NveModStatus::Ok,
-        crate::NveModStatus::NotFound,
-        crate::NveModStatus::InternalError,
+        crate::NvModStatus::Ok,
+        crate::NvModStatus::NotFound,
+        crate::NvModStatus::InternalError,
     ] {
         let wire = status.encode_to_vec().unwrap();
-        assert_eq!(crate::NveModStatus::decode_exact(&wire).unwrap(), status);
+        assert_eq!(crate::NvModStatus::decode_exact(&wire).unwrap(), status);
     }
     let unknown = (-99i32).to_le_bytes();
     assert_eq!(
-        crate::NveModStatus::decode_exact(&unknown),
+        crate::NvModStatus::decode_exact(&unknown),
         Err(CodecError::BadEnum {
-            ty: "NveModStatus",
+            ty: "NvModStatus",
             raw: -99,
         })
     );

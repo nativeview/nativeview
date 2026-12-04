@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-svg-compose"
+rootProject.name = "nativeview-svg-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-svg-android" }
+    includeBuild("../android") { name = "nativeview-svg-android" }
 }

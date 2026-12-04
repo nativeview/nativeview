@@ -62,9 +62,9 @@ pub struct RawCall {
     pub body: Bytes,
 }
 
-/// Wire classification derived from `http_status` and the `Nve-Error-Kind` response header.
+/// Wire classification derived from `http_status` and the `Nv-Error-Kind` response header.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_codec::NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::NvCodec)]
 pub enum ReplyKind {
     #[default]
     Ok = 0,
@@ -79,7 +79,7 @@ pub struct RawReply {
     pub http_status: u16,
     pub kind: ReplyKind,
     pub invalidated_tags: Vec<Tag64>,
-    /// True when the server emitted `Nve-Invalidate: *` (or overflowed/malformed the header),
+    /// True when the server emitted `Nv-Invalidate: *` (or overflowed/malformed the header),
     /// instructing client caches to invalidate all entries rather than dropping tags silently.
     pub invalidate_all: bool,
     pub body: Bytes,
@@ -94,16 +94,16 @@ pub struct CallReply<T> {
     pub raw_body: Bytes,
 }
 
-/// Bytes-only RPC transport seam implemented by HTTP clients (`nve-http-hyper`, `nve-http-web`),
-/// in-process `DirectTransport` (SSR/tests), and future `nve-wire` adapters.
+/// Bytes-only RPC transport seam implemented by HTTP clients (`nativeview-http-hyper`, `nativeview-http-web`),
+/// in-process `DirectTransport` (SSR/tests), and future `nativeview-wire` adapters.
 pub trait Transport: MaybeSend + MaybeSync + 'static {
     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>>;
 }
 
 /// Classifies an HTTP RPC response from raw status + header bytes with zero `http` crate
-/// dependency — shared by `nve-server`, `nve-http-hyper`, and `nve-http-web` (`FetchTransport`).
+/// dependency — shared by `nativeview-server`, `nativeview-http-hyper`, and `nativeview-http-web` (`FetchTransport`).
 ///
-/// Any malformed, non-UTF-8, or overflowing `Nve-Invalidate` header safely collapses to
+/// Any malformed, non-UTF-8, or overflowing `Nv-Invalidate` header safely collapses to
 /// `invalidate_all = true` so clients never fail or retry an already-committed server mutation.
 pub fn classify_http_reply<'h, I>(
     http_status: u16,
@@ -224,7 +224,7 @@ where
 {
     match reply.kind {
         // Check `Domain` BEFORE `(200..300)` so a misconfigured server returning HTTP 200
-        // with `Nve-Error-Kind: domain` can never decode `P::Error` bytes as `P::Output`.
+        // with `Nv-Error-Kind: domain` can never decode `P::Error` bytes as `P::Output`.
         ReplyKind::Domain => {
             let error = codec.decode_bounded(&reply.body)?;
             let status = if (200..300).contains(&reply.http_status) {

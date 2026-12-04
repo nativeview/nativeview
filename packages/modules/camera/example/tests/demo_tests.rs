@@ -1,5 +1,5 @@
-//! End-to-end tests for `nve-example-camera-demo`:
-//! - `MemoryCameraBackend` + `CameraDemoNveApp` (`DioxusSurface`) across permissions, session
+//! End-to-end tests for `nativeview-example-camera-demo`:
+//! - `MemoryCameraBackend` + `CameraDemoNvApp` (`DioxusSurface`) across permissions, session
 //!   open/pause/resume/switch/stop, photo capture (formats, flash, EXIF, RAW+JPEG `.dng` path),
 //!   video recording (`start`/`pause`/`resume`/`stop` + `EVENT_RECORDING_PROGRESS` + HDR/Audio),
 //!   L4 optics (zoom presets, zoom ramp/cancel, torch, EV bias, manual exposure, white balance,
@@ -14,8 +14,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
-use nve_camera::{
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
+use nativeview_camera::{
     box_camera_backend_host_ops, emit_camera_device_list_changed, emit_camera_error,
     emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, CameraBackend, CameraCapabilities, CameraDeviceInfo,
@@ -25,21 +25,21 @@ use nve_camera::{
     CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
     MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
 };
-use nve_engine::{NveApp, WakeBridge};
-use nve_host_services::ServiceError;
-use nve_runtime::direct::{
-    next_global_reload_gen, nve_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
+use nativeview_engine::{NvApp, WakeBridge};
+use nativeview_host_services::ServiceError;
+use nv_runtime::direct::{
+    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
 };
-use nve_store::NodeId;
-use nve_tables::tables::TextContent;
-use nve_tables::TestIdExt;
+use nativeview_store::NodeId;
+use nativeview_tables::tables::TextContent;
+use nativeview_tables::TestIdExt;
 
-use nve_camera_demo::{create_camera_demo_app, CameraDemoNveApp};
+use nativeview_camera_demo::{create_camera_demo_app, CameraDemoNvApp};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn drain_and_render(
-    app: &mut CameraDemoNveApp,
+    app: &mut CameraDemoNvApp,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
     frame: &mut u64,
@@ -55,7 +55,7 @@ fn drain_and_render(
 }
 
 fn press_button(
-    app: &mut CameraDemoNveApp,
+    app: &mut CameraDemoNvApp,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
     frame: &mut u64,
@@ -73,7 +73,7 @@ fn press_button(
     drain_and_render(app, binding, scratch, frame);
 }
 
-fn text_of(app: &CameraDemoNveApp, test_id: &str) -> String {
+fn text_of(app: &CameraDemoNvApp, test_id: &str) -> String {
     let store = app.surface().store();
     let node = store
         .get_by_test_id(test_id)
@@ -87,7 +87,7 @@ fn text_of(app: &CameraDemoNveApp, test_id: &str) -> String {
     collect_subtree_text(store, node)
 }
 
-fn collect_subtree_text(store: &nve_store::NodeStore, node: NodeId) -> String {
+fn collect_subtree_text(store: &nativeview_store::NodeStore, node: NodeId) -> String {
     let mut out = String::new();
     let mut stack = vec![node];
     while let Some(cur) = stack.pop() {
@@ -105,7 +105,7 @@ fn collect_subtree_text(store: &nve_store::NodeStore, node: NodeId) -> String {
     out
 }
 
-fn preview_row(app: &CameraDemoNveApp) -> (u32, CameraResizeMode, CameraMirrorMode, CameraOrientationLock) {
+fn preview_row(app: &CameraDemoNvApp) -> (u32, CameraResizeMode, CameraMirrorMode, CameraOrientationLock) {
     let store = app.surface().store();
     let node = store
         .get_by_test_id("cam-preview-surface")
@@ -119,7 +119,7 @@ fn preview_row(app: &CameraDemoNveApp) -> (u32, CameraResizeMode, CameraMirrorMo
 #[test]
 fn full_camera_lifecycle_controls_capture_events_and_drop() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let backend = Arc::new(MemoryCameraBackend::new());
     backend.set_event_sink(Some(sink));
     backend.set_permission(
@@ -289,7 +289,7 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     );
 
     // Honest platform photo format filtering: Android/non-Apple hosts exclude HEIF & AppleProRaw.
-    let non_apple_raw = nve_camera_demo::capture_options::available_photo_formats_for_platform(
+    let non_apple_raw = nativeview_camera_demo::capture_options::available_photo_formats_for_platform(
         Some(&CameraCapabilities {
             supports_photo: true,
             supports_raw: true,
@@ -302,9 +302,9 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     assert_eq!(
         non_apple_raw,
         vec![
-            nve_camera::PhotoCaptureFormat::Jpeg,
-            nve_camera::PhotoCaptureFormat::RawDng,
-            nve_camera::PhotoCaptureFormat::RawPlusJpeg,
+            nativeview_camera::PhotoCaptureFormat::Jpeg,
+            nativeview_camera::PhotoCaptureFormat::RawDng,
+            nativeview_camera::PhotoCaptureFormat::RawPlusJpeg,
         ]
     );
 
@@ -352,7 +352,7 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
             .try_row::<CameraPreviewTable>(preview_node)
             .expect("CameraPreviewTable")
             .sampling(),
-        nve_camera::ImageSampling::High
+        nativeview_camera::ImageSampling::High
     );
 
     // Switch camera device (`configure_session` switches from Back Wide -> Front TrueDepth).
@@ -554,7 +554,7 @@ fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_n
     assert!(
         app.surface()
             .store()
-            .try_row::<nve_tables::tables::Scroll>(root_node)
+            .try_row::<nativeview_tables::tables::Scroll>(root_node)
             .is_some(),
         "cam-demo-root must render as a native scrollview"
     );
@@ -590,7 +590,7 @@ fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_n
 #[test]
 fn lifetime_session_guard_rejects_stale_callbacks_after_stop_or_epoch_bump() {
     use std::sync::atomic::Ordering;
-    let life = nve_camera_demo::state::CameraLifetime::new();
+    let life = nativeview_camera_demo::state::CameraLifetime::new();
     life.set_active_session(7);
     let epoch = life.epoch.load(Ordering::Acquire);
     assert!(life.is_session_current(epoch, 7));
@@ -603,18 +603,18 @@ fn lifetime_session_guard_rejects_stale_callbacks_after_stop_or_epoch_bump() {
 }
 
 #[test]
-fn nve_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions() {
+fn nv_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
-    let raw = std::fs::read_to_string(root.join("nve.toml"))
-        .expect("camera nve.toml must be readable");
-    let doc: toml::Value = toml::from_str(&raw).expect("camera nve.toml must parse as TOML");
+    let raw = std::fs::read_to_string(root.join("nativeview.toml"))
+        .expect("camera nativeview.toml must be readable");
+    let doc: toml::Value = toml::from_str(&raw).expect("camera nativeview.toml must parse as TOML");
     let app = doc
         .get("app")
         .and_then(toml::Value::as_table)
-        .expect("camera nve.toml must define [app]");
-    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("dev.nve.camera.demo"));
-    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NveCameraDemo"));
+        .expect("camera nativeview.toml must define [app]");
+    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("io.github.nativeview.camera.demo"));
+    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NvCameraDemo"));
     assert_eq!(app.get("width").and_then(toml::Value::as_integer), Some(920));
     assert_eq!(app.get("height").and_then(toml::Value::as_integer), Some(860));
     assert_eq!(
@@ -629,14 +629,14 @@ fn nve_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions()
         .get("android")
         .and_then(|a| a.get("permissions"))
         .and_then(toml::Value::as_array)
-        .expect("camera nve.toml must define [android].permissions");
+        .expect("camera nativeview.toml must define [android].permissions");
     assert!(android_perms.iter().any(|p| p.as_str() == Some("android.permission.CAMERA")));
 
     let usage = doc
         .get("apple")
         .and_then(|a| a.get("usage_descriptions"))
         .and_then(toml::Value::as_table)
-        .expect("camera nve.toml must define [apple.usage_descriptions]");
+        .expect("camera nativeview.toml must define [apple.usage_descriptions]");
     assert!(usage.contains_key("NSCameraUsageDescription"));
     assert!(usage.contains_key("NSMicrophoneUsageDescription"));
 
@@ -644,7 +644,7 @@ fn nve_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions()
         .get("apple")
         .and_then(|a| a.get("entitlements"))
         .and_then(toml::Value::as_table)
-        .expect("camera nve.toml must define [apple.entitlements]");
+        .expect("camera nativeview.toml must define [apple.entitlements]");
     assert_eq!(
         entitlements
             .get("com.apple.security.device.camera")

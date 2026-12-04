@@ -1,9 +1,9 @@
-//! `cargo nve docs` subcommand (`check`, `build`, `dev`).
+//! `cargo nv docs` subcommand (`check`, `build`, `dev`).
 //!
-//! Keeps `nve-cli` free of compile-time dependencies on `examples/*`, `nve-docs`, and `nve-ui`:
-//! standalone MDX validation runs directly via `nve-mdx`, while site-specific SSR builds and
+//! Keeps `nativeview-cli` free of compile-time dependencies on `examples/*`, `nativeview-docs`, and `nativeview-ui`:
+//! standalone MDX validation runs directly via `nativeview-mdx`, while site-specific SSR builds and
 //! playground checks delegate to the site crate's native binary (`--site-package`, defaulting to
-//! auto-detecting `nve-docs-site` when present in the active Cargo workspace).
+//! auto-detecting `nativeview-docs-site` when present in the active Cargo workspace).
 
 pub(crate) mod build;
 pub(crate) mod check;
@@ -20,14 +20,14 @@ pub(crate) enum DocsAction {
         /// Path to the documentation content directory.
         #[arg(long, default_value = "docs/content")]
         content: PathBuf,
-        /// Optional Cargo site package exposing a `check` binary (auto-detects `nve-docs-site` in workspace).
+        /// Optional Cargo site package exposing a `check` binary (auto-detects `nativeview-docs-site` in workspace).
         #[arg(long)]
         site_package: Option<String>,
-        /// Force standalone generic `nve-mdx` validation without delegating to a site package.
+        /// Force standalone generic `nativeview-mdx` validation without delegating to a site package.
         #[arg(long, default_value_t = false, conflicts_with = "site_package")]
         generic: bool,
     },
-    /// Build static semantic HTML5 + Option 5 CSS pages, search.nve-idx, sitemap.xml, and WASM hydration bundle.
+    /// Build static semantic HTML5 + Option 5 CSS pages, search.nv-idx, sitemap.xml, and WASM hydration bundle.
     Build {
         /// Path to the documentation content directory.
         #[arg(long, default_value = "docs/content")]
@@ -54,7 +54,7 @@ pub(crate) enum DocsAction {
         /// Automatically build `hosts/web-shell` bundles if no prebuilt bundle is found at `--web-shell-dist`.
         #[arg(long, default_value_t = false)]
         with_examples: bool,
-        /// Cargo site package exposing the static site builder binary (auto-detects `nve-docs-site` in workspace).
+        /// Cargo site package exposing the static site builder binary (auto-detects `nativeview-docs-site` in workspace).
         #[arg(long)]
         site_package: Option<String>,
     },
@@ -69,7 +69,7 @@ pub(crate) enum DocsAction {
         /// Skip compiling the wasm32 progressive hydration bundle.
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
-        /// Cargo site package exposing the static site builder binary (auto-detects `nve-docs-site` in workspace).
+        /// Cargo site package exposing the static site builder binary (auto-detects `nativeview-docs-site` in workspace).
         #[arg(long)]
         site_package: Option<String>,
     },

@@ -1,4 +1,4 @@
-# Standalone analysis for `nve_host` (zero third-party lint packages, so rules are listed here).
+# Standalone analysis for `nativeview_host` (zero third-party lint packages, so rules are listed here).
 analyzer:
   language:
     strict-casts: true

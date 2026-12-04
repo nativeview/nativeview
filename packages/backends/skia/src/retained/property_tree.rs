@@ -7,9 +7,9 @@
 //! fields live in a sparse `scrolls` table addressed by [`ScrollPropIdx`] so hot `TransformNode`
 //! fits within a single 64-byte cache line.
 
-use nve_engine::LayoutRect;
-use nve_store::NodeId;
-use nve_tables::transform::Transform2D;
+use nativeview_engine::LayoutRect;
+use nativeview_store::NodeId;
+use nativeview_tables::transform::Transform2D;
 
 /// Dense index into [`super::CompositorScene::chunks`] and the parallel 1:1 property arrays
 /// (`transforms`, `clips`, `effects`).

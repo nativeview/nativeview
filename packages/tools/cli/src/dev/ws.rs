@@ -1,7 +1,7 @@
-//! Bi-directional WebSocket hub for `nve dev` (`NVE_HOT_PATCH` v2 binary frames).
+//! Bi-directional WebSocket hub for `nv dev` (`NV_HOT_PATCH` v2 binary frames).
 //!
-//! Replaces the write-only `Vec<WebSocket>` in `dev.rs` so `nve dev` receives `ClientHello`,
-//! `ReloadAck`, and clean disconnect events from `nve-skia-shell` and `hosts/web-shell` without
+//! Replaces the write-only `Vec<WebSocket>` in `dev.rs` so `nv dev` receives `ClientHello`,
+//! `ReloadAck`, and clean disconnect events from `nativeview-skia-shell` and `hosts/web-shell` without
 //! blocking broadcasts or accumulating dead sockets.
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::{bounded, Sender, TrySendError};
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 use tungstenite::Message;
 
 const PEER_OUTBOUND_CAP: usize = 64;
@@ -24,7 +24,7 @@ struct PeerSlot {
 
 type PeerMap = Arc<Mutex<HashMap<u64, PeerSlot>>>;
 
-/// Events delivered from the WebSocket hub to the `nve dev` coordinator.
+/// Events delivered from the WebSocket hub to the `nv dev` coordinator.
 #[derive(Debug, Clone)]
 pub(crate) enum WsHubEvent {
     Connected {
@@ -49,7 +49,7 @@ pub(crate) enum WsHubEvent {
     },
 }
 
-/// Bi-directional WebSocket server hub for `nve dev`.
+/// Bi-directional WebSocket server hub for `nv dev`.
 pub(crate) struct DevWsHub {
     local_addr: SocketAddr,
     peers: PeerMap,
@@ -72,7 +72,7 @@ impl DevWsHub {
         let next_peer_id = Arc::new(AtomicU64::new(1));
 
         let _ = std::thread::Builder::new()
-            .name("nve-dev-ws-accept".to_owned())
+            .name("nv-dev-ws-accept".to_owned())
             .spawn(move || {
                 while !stop_accept.load(Ordering::Acquire) {
                     match listener.accept() {
@@ -85,7 +85,7 @@ impl DevWsHub {
                             let stop_ref = Arc::clone(&stop_accept);
                             let ev_tx = event_tx.clone();
                             let _ = std::thread::Builder::new()
-                                .name(format!("nve-dev-ws-peer-{peer_id}"))
+                                .name(format!("nv-dev-ws-peer-{peer_id}"))
                                 .spawn(move || {
                                     run_ws_peer(peer_id, stream, peers_ref, stop_ref, ev_tx);
                                 });

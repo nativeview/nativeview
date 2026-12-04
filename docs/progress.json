@@ -29,31 +29,31 @@
         "id": "abi",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Single-source #[derive(NveAbi)] + abi_{consts,aliases,callbacks}! C ABI, unified Core+Runtime XXH64 schema hashes, nve_get_interface(1..=5) with lean NVE_IFACE_HOST = 5 (SERVICE_CHANNEL/SERVICE_WINDOW), TableDesc (NVE_TABLE_V5), uniform 64 B NveEvent + NVEV v2 EventRing, NveRuntimeApi v14, DirectHostRegistry + Phase 5 #[batchable] runtime, unified #[repr(transparent)] handles, single NveSceneView, and cross-arch offset_of! layout locks."
+        "summary": "Single-source #[derive(NvAbi)] + abi_{consts,aliases,callbacks}! C ABI, unified Core+Runtime XXH64 schema hashes, nv_get_interface(1..=5) with lean NV_IFACE_HOST = 5 (SERVICE_CHANNEL/SERVICE_WINDOW), TableDesc (NV_TABLE_V5), uniform 64 B NvEvent + NV0V v2 EventRing, NvRuntimeApi v14, DirectHostRegistry + Phase 5 #[batchable] runtime, unified #[repr(transparent)] handles, single NvSceneView, and cross-arch offset_of! layout locks."
       },
       {
         "id": "abi-macros",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Proc-macro derives #[derive(NveAbi)], #[derive(ReprEnum)], #[derive(NveTable)] (compile-time first-fit packing, OptWord/WideOpt/Option<T>, inherited tables, EventSet, GridLine), #[derive(WordEnum)], word_flags!, and cross-platform trybuild UI tests."
+        "summary": "Proc-macro derives #[derive(NvAbi)], #[derive(ReprEnum)], #[derive(NvTable)] (compile-time first-fit packing, OptWord/WideOpt/Option<T>, inherited tables, EventSet, GridLine), #[derive(WordEnum)], word_flags!, and cross-platform trybuild UI tests."
       },
       {
         "id": "codec",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Zero-dependency, zero-unsafe ByteReader/ByteWriter/SliceWriter/StackWriter/ByteTransport (with cancellable async hooks), #[derive(NveCodec)], and schema-driven FlatOpStreamDesc with strict validation and CountingAlloc 0-alloc guards."
+        "summary": "Zero-dependency, zero-unsafe ByteReader/ByteWriter/SliceWriter/StackWriter/ByteTransport (with cancellable async hooks), #[derive(NvCodec)], and schema-driven FlatOpStreamDesc with strict validation and CountingAlloc 0-alloc guards."
       },
       {
         "id": "codegen",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Single-source ABI, scene, XXH64, flat-op, nve_policy!, Direct-FFI, and Phase 5 #[batchable] 6-language generator (Rust, C11/C++20, Swift 6, Kotlin/JNI, TypeScript/WASM32, Dart FFI) over Askama templates with automatic packages/modules/*/src/spec.rs discovery and zero serde_json dependency."
+        "summary": "Single-source ABI, scene, XXH64, flat-op, nv_policy!, Direct-FFI, and Phase 5 #[batchable] 6-language generator (Rust, C11/C++20, Swift 6, Kotlin/JNI, TypeScript/WASM32, Dart FFI) over Askama templates with automatic packages/modules/*/src/spec.rs discovery and zero serde_json dependency."
       },
       {
         "id": "dioxus",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "DioxusSurface writing WriteMutations straight into NodeStore via Transaction (zero mirror trees, zero runtime CSS parser), 0-alloc steady-state NodeSlotTable, uniform 64 B NveEvent dispatch, DirectHostHandle + DirectEventBus, DioxusMultiSurfaceApp + SharedAtom<T> cross-surface wake fan-out, TypedStyle, Tier-1 binary RowPatch hot-patching, and ErrorBoundary."
+        "summary": "DioxusSurface writing WriteMutations straight into NodeStore via Transaction (zero mirror trees, zero runtime CSS parser), 0-alloc steady-state NodeSlotTable, uniform 64 B NvEvent dispatch, DirectHostHandle + DirectEventBus, DioxusMultiSurfaceApp + SharedAtom<T> cross-surface wake fan-out, TypedStyle, Tier-1 binary RowPatch hot-patching, and ErrorBoundary."
       },
       {
         "id": "dioxus-macros",
@@ -65,9 +65,9 @@
         "id": "engine",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Framework-agnostic StoreBackend trait (zero dioxus-core), input extension points (InputChain, InputInterceptor, DefaultAction, PointerGeometry), StoreWireReplica, NveApp + export_nve_app!, ref-counted NveAppModule shared across sibling surfaces, transactional reload, FrameProfiler, and zero-unsafe crash-atomic Frame0File (frame0.nve2) + StateFile (state.nve).",
+        "summary": "Framework-agnostic StoreBackend trait (zero dioxus-core), input extension points (InputChain, InputInterceptor, DefaultAction, PointerGeometry), StoreWireReplica, NvApp + export_nv_app!, ref-counted NvAppModule shared across sibling surfaces, transactional reload, FrameProfiler, and zero-unsafe crash-atomic Frame0File (frame0.nv02) + StateFile (state.nv).",
         "gaps": [
-          "Staged hot-swap dylibs under $TMPDIR/nve-hotswap/ can remain on disk after an abrupt process crash."
+          "Staged hot-swap dylibs under $TMPDIR/nv-hotswap/ can remain on disk after an abrupt process crash."
         ]
       },
       {
@@ -80,49 +80,49 @@
         "id": "host-cxx",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Static C++20 host runtime package: XXH64, canonical SceneReader over NveSceneView v14, RetainedTree, NveRuntimeApi wrappers (AppModule, WindowManagerHost over nve_wm_*, DirectHybridHost, RuntimeSession), core/module table readers, NveBinValue, WireCodec, Phase 5 #[batchable] runtime, and nve_host_cxx_bench."
+        "summary": "Static C++20 host runtime package: XXH64, canonical SceneReader over NvSceneView v14, RetainedTree, NvRuntimeApi wrappers (AppModule, WindowManagerHost over nv_wm_*, DirectHybridHost, RuntimeSession), core/module table readers, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and nv_host_cxx_bench."
       },
       {
         "id": "host-dart",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free static Dart host runtime package: XXH64, canonical SceneReader (with O(1) tableSetWord/tableLayoutHash), NveRuntimeApi v15 FFI wrappers, NveBinValue, WireCodec, Phase 5 #[batchable] runtime, and Dart VM + dart2js test suite.",
+        "summary": "Module-free static Dart host runtime package: XXH64, canonical SceneReader (with O(1) tableSetWord/tableLayoutHash), NvRuntimeApi v15 FFI wrappers, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and Dart VM + dart2js test suite.",
         "gaps": [
-          "Dart wasm32 SceneReader is verified on synthetic linear memory until a wasm32 libnve_runtime publisher exists."
+          "Dart wasm32 SceneReader is verified on synthetic linear memory until a wasm32 libnv_runtime publisher exists."
         ]
       },
       {
         "id": "host-java",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Static Java/JVM host runtime package (dev.nve:nve-host-java): XXH64, canonical SceneReader, NativeRuntime/RuntimeSurface v14 wrappers, NveBinValue, WireCodec, Phase 5 #[batchable] runtime, and JVM test suite."
+        "summary": "Static Java/JVM host runtime package (io.github.nativeview:nativeview-host-java): XXH64, canonical SceneReader, NativeRuntime/RuntimeSurface v14 wrappers, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and JVM test suite."
       },
       {
         "id": "host-services",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Lock-free single-binary ServiceSlots, lean NVE_IFACE_HOST = 5 client (SERVICE_CHANNEL/SERVICE_WINDOW), canonical 8-byte-aligned NveHostEventBatch (NVHB v1), async CompletionSink + RequestTable + ReentrantSlotSlab, MemoryHostServices, CountingAlloc 0-alloc guards, and Criterion benches."
+        "summary": "Lock-free single-binary ServiceSlots, lean NV_IFACE_HOST = 5 client (SERVICE_CHANNEL/SERVICE_WINDOW), canonical 8-byte-aligned NvHostEventBatch (NVHB v1), async CompletionSink + RequestTable + ReentrantSlotSlab, MemoryHostServices, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "host-swift",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Static Swift 6 host runtime package split into NveHost + C-ABI NveHostAbi: XXH64, canonical SceneReader, NveRuntimeApi v14 wrappers, WindowManagerHost, DirectHybridHost, NveBinValue, WireCodec, Phase 5 #[batchable] runtime, and Swift 6 XCTest suite."
+        "summary": "Static Swift 6 host runtime package split into NativeViewHost + C-ABI NativeViewHostAbi: XXH64, canonical SceneReader, NvRuntimeApi v14 wrappers, WindowManagerHost, DirectHybridHost, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and Swift 6 XCTest suite."
       },
       {
         "id": "host-ts",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Static TypeScript host runtime package: XXH64, canonical SceneReader, NveBinValue, WireCodec, Phase 5 #[batchable] runtime with WASM memory.grow() safety, and Node test suite.",
+        "summary": "Static TypeScript host runtime package: XXH64, canonical SceneReader, NvBinValue, WireCodec, Phase 5 #[batchable] runtime with WASM memory.grow() safety, and Node test suite.",
         "gaps": [
-          "TypeScript wasm32 SceneReader is verified on synthetic linear memory until a wasm32 libnve_runtime publisher exists."
+          "TypeScript wasm32 SceneReader is verified on synthetic linear memory until a wasm32 libnv_runtime publisher exists."
         ]
       },
       {
         "id": "hybrid-macros",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Proc-macro attribute #[nve_hybrid_spec] expanding inline packages/modules/*/src/spec.rs Direct-FFI specs directly in-crate via nve-hybrid-spec with exact span diagnostics and zero nve-codegen module build dependency."
+        "summary": "Proc-macro attribute #[nativeview_hybrid_spec] expanding inline packages/modules/*/src/spec.rs Direct-FFI specs directly in-crate via nativeview-hybrid-spec with exact span diagnostics and zero nativeview-codegen module build dependency."
       },
       {
         "id": "hybrid-spec",
@@ -134,7 +134,7 @@
         "id": "interop",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "L2 CRDT primitives (HLC/LWW/OR-Set/RGA on nve-codec), 3-way StateReconciler, GestureArbitrator, dense generational SurfaceOrchestrator, and single-source SurfaceId-keyed WindowManager (AppPresence, SurfacePresentation, zero-alloc compute_flyout_rect & ToggleDebounce backing all desktop shells via nve_wm_*).",
+        "summary": "L2 CRDT primitives (HLC/LWW/OR-Set/RGA on nativeview-codec), 3-way StateReconciler, GestureArbitrator, dense generational SurfaceOrchestrator, and single-source SurfaceId-keyed WindowManager (AppPresence, SurfacePresentation, zero-alloc compute_flyout_rect & ToggleDebounce backing all desktop shells via nv_wm_*).",
         "gaps": [
           "Multi-surface foreign-framework <Island> compositor handoff remains deferred."
         ]
@@ -158,25 +158,25 @@
         "id": "resources",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Unified CPU P010 and 3-plane YUV420_888 to BGRA8 video pixel-format conversion, CountingAlloc 0-alloc guards, and Criterion benches (image cache and X9 NveImageCache C ABI evicted to standalone packages/modules/image)."
+        "summary": "Unified CPU P010 and 3-plane YUV420_888 to BGRA8 video pixel-format conversion, CountingAlloc 0-alloc guards, and Criterion benches (image cache and X9 NvImageCache C ABI evicted to standalone packages/modules/image)."
       },
       {
         "id": "runtime",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Framework-agnostic SurfaceRuntime, shared-module C ABI (NveModuleHandle, atomic rt_module_reload, NVE_RUNTIME_FLAG_HEADLESS), single-source nve_wm_* C ABI, zero-alloc scene-fact table publisher, WakeBridge, FrameTickHook, lean RuntimeHostRouter, DirectEventHub, PairHostRpcBridge, Model A measure_surface, Frame0File save/boot, zero-copy NveSceneView v15 publisher, embedded ReconnectingWireClient, and 0-alloc steady-state tick guards."
+        "summary": "Framework-agnostic SurfaceRuntime, shared-module C ABI (NvModuleHandle, atomic rt_module_reload, NV_RUNTIME_FLAG_HEADLESS), single-source nv_wm_* C ABI, zero-alloc scene-fact table publisher, WakeBridge, FrameTickHook, lean RuntimeHostRouter, DirectEventHub, PairHostRpcBridge, Model A measure_surface, Frame0File save/boot, zero-copy NvSceneView v15 publisher, embedded ReconnectingWireClient, and 0-alloc steady-state tick guards."
       },
       {
         "id": "store",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NVE2 v3 codec, TableEventBus, and CountingAlloc + Criterion guards."
+        "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NV02 v3 codec, TableEventBus, and CountingAlloc + Criterion guards."
       },
       {
         "id": "tables",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Pure platform-agnostic #[derive(NveTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nve-accessibility."
+        "summary": "Pure platform-agnostic #[derive(NvTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nativeview-accessibility."
       },
       {
         "id": "wire",
@@ -191,7 +191,7 @@
         "id": "wire-core",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Sans-I/O NveWireFrame v2 framing (Rpc/Push channels, capability flags), canonical LE HostRpcMsg remote host-capability sub-protocol, NveTimelineArchive, NVE2 v3 keyframe framing, and XXH64 integrity unified on nve-codec."
+        "summary": "Sans-I/O NvWireFrame v2 framing (Rpc/Push channels, capability flags), canonical LE HostRpcMsg remote host-capability sub-protocol, NvTimelineArchive, NV02 v3 keyframe framing, and XXH64 integrity unified on nativeview-codec."
       }
     ],
     "backends": [
@@ -199,22 +199,22 @@
         "id": "android",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Android Views backend (dev.nve:nve-backend-android, Java 11) over dev.nve:nve-host-java: O(changed) NveSceneRenderer, NveAndroidViewSurface, pluggable PaintComponent / NativeViewComponent registry, NveTextMeasurer, NveOverlayLayer, NveWindowInsetsBridge, and passing Robolectric suites (Image / NveBitmapCache evicted to packages/modules/image/android)."
+        "summary": "Module-free Android Views backend (io.github.nativeview:nativeview-backend-android, Java 11) over io.github.nativeview:nativeview-host-java: O(changed) NvSceneRenderer, NvAndroidViewSurface, pluggable PaintComponent / NativeViewComponent registry, NvTextMeasurer, NvOverlayLayer, NvWindowInsetsBridge, and passing Robolectric suites (Image / NvBitmapCache evicted to packages/modules/image/android)."
       },
       {
         "id": "apple",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility (image cache/decoder evicted to packages/modules/image/apple).",
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NvUiKitSurfaceView, NvAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NativeViewAppleCore ARC Objective-C library unifying CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility (image cache/decoder evicted to packages/modules/image/apple).",
         "gaps": [
-          "Optional Apple PaintComponent and NativeViewComponent module adapters remain opt-in via -DNVE_MODULES."
+          "Optional Apple PaintComponent and NativeViewComponent module adapters remain opt-in via -DNV_MODULES."
         ]
       },
       {
         "id": "compose",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Jetpack Compose backend (dev.nve:nve-backend-compose) over dev.nve:nve-host-java and dev.nve:nve-backend-android: O(changed) immutable scene snapshots, NveSurfaceController, Compose TextMeasurer, pairing, hot reload, and passing JVM + Robolectric suites; 7 Direct-FFI Android OS modules + NveHostActivity live in packages/packs/standard-android.",
+        "summary": "Module-free Jetpack Compose backend (io.github.nativeview:nativeview-backend-compose) over io.github.nativeview:nativeview-host-java and io.github.nativeview:nativeview-backend-android: O(changed) immutable scene snapshots, NvSurfaceController, Compose TextMeasurer, pairing, hot reload, and passing JVM + Robolectric suites; 7 Direct-FFI Android OS modules + NvHostActivity live in packages/packs/standard-android.",
         "gaps": [
           "No on-device Android Emulator instrumentation run in CI yet."
         ]
@@ -223,7 +223,7 @@
         "id": "flutter",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Flutter backend (package:nve_flutter) over package:nve_host RuntimeSession (libnve_runtime v15): NveCanvasView RenderBox with 128-slot dense bitmask NveTablePainter/NveTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests; svg/canvas painters live in packages/modules/{svg,canvas}/flutter and compose with 6 Direct-FFI OS modules in packages/packs/standard-flutter.",
+        "summary": "Module-free Flutter backend (package:nativeview_flutter) over package:nativeview_host RuntimeSession (libnv_runtime v15): NvCanvasView RenderBox with 128-slot dense bitmask NvTablePainter/NvTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests; svg/canvas painters live in packages/modules/{svg,canvas}/flutter and compose with 6 Direct-FFI OS modules in packages/packs/standard-flutter.",
         "gaps": [
           "No interactive TextInput, keyboard, or IME support yet.",
           "Box shadows and background-fill gradients are not painted yet; transforms are paint-only."
@@ -233,7 +233,7 @@
         "id": "gtk",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, NveGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase; image/svg/canvas live in nve::{image,svg,canvas}_gtk).",
+        "summary": "Reusable module-free GTK4 + Cairo backend (nv::backend_gtk: NvGtkHost, reconciler, NvGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NvGtkWindowManager over host-cxx ManagedWindowManagerBase; image/svg/canvas live in nv::{image,svg,canvas}_gtk).",
         "gaps": [
           "No embedded WebView/Video adapters yet."
         ]
@@ -248,7 +248,7 @@
         "id": "qt",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin; image/svg/canvas live in nve::{image,svg,canvas}_qt).",
+        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nv::backend_qt, nv::backend_qt_quick: QtHost, NvQtWidget, NvQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NvQtSemantics, NvQtWindowManager over QtWindowManagerMixin; image/svg/canvas live in nv::{image,svg,canvas}_qt).",
         "gaps": [
           "No embedded native WebView/Video adapters yet."
         ]
@@ -272,9 +272,9 @@
         "id": "swiftui",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NveSwiftUIPaintComponent registry + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent registry + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
         "gaps": [
-          "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
+          "Typed NvTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
       },
       {
@@ -290,13 +290,13 @@
         "id": "web-runtime",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free reusable browser/SSR/mirror-DOM web runtime extracted from hosts/web-shell with WebAppSession, WebSessionApp, OwnedHostBridge, WebDirectState, WebHostDrainGuard, WakeScheduler, SurfaceRuntimeHooks, WebSurfaceController, multi-window popup sync, NveWireFrame v2 pairing, CountingAlloc 0-alloc guards, and Criterion benches."
+        "summary": "Module-free reusable browser/SSR/mirror-DOM web runtime extracted from hosts/web-shell with WebAppSession, WebSessionApp, OwnedHostBridge, WebDirectState, WebHostDrainGuard, WakeScheduler, SurfaceRuntimeHooks, WebSurfaceController, multi-window popup sync, NvWireFrame v2 pairing, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "windows",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NveWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nve::{image,svg,canvas}_windows).",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nv::backend_windows: portable NvWinVisualTree/NvWinHost/NvWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NvWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nv::{image,svg,canvas}_windows).",
         "gaps": [
           "Live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
         ]
@@ -307,7 +307,7 @@
         "id": "docs",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Complete Fumadocs-inspired documentation shell dogfooded live by nve-docs-site: OKLCH Theme, appearance-correct static SSR, declarative pseudo-states, roving-tabindex theme radiogroup and tabs, top-layer Sheet mobile drawer and Dialog search modal with autofocus + return-focus restoration, Unicode case-folding highlights, 0-alloc CountingAlloc guards, Criterion benches, and live Chrome CDP desktop/mobile E2E.",
+        "summary": "Complete Fumadocs-inspired documentation shell dogfooded live by nativeview-docs-site: OKLCH Theme, appearance-correct static SSR, declarative pseudo-states, roving-tabindex theme radiogroup and tabs, top-layer Sheet mobile drawer and Dialog search modal with autofocus + return-focus restoration, Unicode case-folding highlights, 0-alloc CountingAlloc guards, Criterion benches, and live Chrome CDP desktop/mobile E2E.",
         "gaps": [
           "Scroll-spy and timed copy-reset remain host-driven in the browser glue."
         ]
@@ -316,16 +316,16 @@
         "id": "http-hyper",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Hyper HTTP/1.1 NveHyperService (hyper::Service + tower_service::Service, Axum verified), streaming ChannelBody + disconnect cancellation, zero-alloc single-frame body collection with 408 timeouts, ServeConfig, and client-only HyperTransport.",
+        "summary": "Hyper HTTP/1.1 NvHyperService (hyper::Service + tower_service::Service, Axum verified), streaming ChannelBody + disconnect cancellation, zero-alloc single-frame body collection with 408 timeouts, ServeConfig, and client-only HyperTransport.",
         "gaps": [
-          "Plain HTTP/1.1 only; multiplexed QUIC/WebTransport/WSS RPC lives in nve-rpc-wire."
+          "Plain HTTP/1.1 only; multiplexed QUIC/WebTransport/WSS RPC lives in nativeview-rpc-wire."
         ]
       },
       {
         "id": "http-wasip2",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Thin wasi:http/incoming-handler@0.2.12 edge adapter over sans-I/O nve-server with non-blocking wasi:io/poll reactor (0-alloc 4-slot inline poll fast path), strict RFC 9110 OPTIONS *, per-iteration body deadline enforcement, wasm-tools validated component build, CountingAlloc guards, and Criterion benches.",
+        "summary": "Thin wasi:http/incoming-handler@0.2.12 edge adapter over sans-I/O nativeview-server with non-blocking wasi:io/poll reactor (0-alloc 4-slot inline poll fast path), strict RFC 9110 OPTIONS *, per-iteration body deadline enforcement, wasm-tools validated component build, CountingAlloc guards, and Criterion benches.",
         "gaps": [
           "Live wasmtime serve E2E runs only when wasmtime CLI is installed on the host."
         ]
@@ -334,7 +334,7 @@
         "id": "http-web",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Browser wasm32 FetchTransport (inline JS + js-sys fetch, zero web-sys dep, AbortController timeout/drop abort, ReadableStream byte cap, redirect manual 302 rejection, Nve-Invalidate/Nve-Error-Kind parsing), BrowserClock, cancellation-safe sleep, and lifecycle hooks verified live in Headless Chrome CDP E2E."
+        "summary": "Browser wasm32 FetchTransport (inline JS + js-sys fetch, zero web-sys dep, AbortController timeout/drop abort, ReadableStream byte cap, redirect manual 302 rejection, Nv-Invalidate/Nv-Error-Kind parsing), BrowserClock, cancellation-safe sleep, and lifecycle hooks verified live in Headless Chrome CDP E2E."
       },
       {
         "id": "i18n",
@@ -350,7 +350,7 @@
         "id": "mdx",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Pure-Rust Markdown/MDX parser, YAML frontmatter, _meta.toml navigation, Rust static codegen, and binary SearchIndex (search.nve-idx) with edge-case tests.",
+        "summary": "Pure-Rust Markdown/MDX parser, YAML frontmatter, _meta.toml navigation, Rust static codegen, and binary SearchIndex (search.nv-idx) with edge-case tests.",
         "gaps": [
           "Docs-subset Markdown/MDX rather than full CommonMark/GFM; keyword-level syntax highlighter."
         ]
@@ -359,7 +359,7 @@
         "id": "query",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Sans-I/O flat-SoA QueryClient (64 B QueryMeta, flat TagEdge O(k) tag index, O(1) wildcard epoch), deduplicated cancellation-safe fetches, outside-lock rebaseable optimistic layers, retry backoff, bounded GC, NVEQ v2 streaming/error dehydration + fill-only hydration, wasm32/wasip2 clean, 0-alloc hot paths, and 2,000-step property test.",
+        "summary": "Sans-I/O flat-SoA QueryClient (64 B QueryMeta, flat TagEdge O(k) tag index, O(1) wildcard epoch), deduplicated cancellation-safe fetches, outside-lock rebaseable optimistic layers, retry backoff, bounded GC, NV0Q v2 streaming/error dehydration + fill-only hydration, wasm32/wasip2 clean, 0-alloc hot paths, and 2,000-step property test.",
         "gaps": [
           "Multi-tab BroadcastChannel sync and offline query persistence remain deferred."
         ]
@@ -376,7 +376,7 @@
         "disposition": "keep-and-harden",
         "summary": "Typed Routable, stack/tab navigation, guards, query params, deep-link matching, binary NavPacket codec, and wasm32 web_sys::History + popstate support.",
         "gaps": [
-          "RouterProvider/TabRouterProvider does not yet automatically drain nve-linking pending deep links on mount.",
+          "RouterProvider/TabRouterProvider does not yet automatically drain nativeview-linking pending deep links on mount.",
           "Zero in-crate wasm32 browser tests (web_history_tests exercises MemoryHistoryBackend)."
         ]
       },
@@ -390,7 +390,7 @@
         "id": "rpc-wire",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Multiplexed nve-wire QUIC/WebTransport/WSS RPC transport and server-push tag invalidation: fail-closed TagAuthorizer, coalescing PushMailbox, 0-alloc TagInvalidationHub, ActiveTagTracker, dedicated lossless RpcLane, wasm32/wasip2 clean, live QUIC/WT/WSS E2E, CountingAlloc guards, and Criterion benches.",
+        "summary": "Multiplexed nativeview-wire QUIC/WebTransport/WSS RPC transport and server-push tag invalidation: fail-closed TagAuthorizer, coalescing PushMailbox, 0-alloc TagInvalidationHub, ActiveTagTracker, dedicated lossless RpcLane, wasm32/wasip2 clean, live QUIC/WT/WSS E2E, CountingAlloc guards, and Criterion benches.",
         "gaps": [
           "Multi-node horizontal pub/sub invalidation broker remains deferred."
         ]
@@ -405,7 +405,7 @@
         "id": "ssr",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Dedicated !Send LocalSet worker pool driving DioxusSurface + WebBackend over Hyper HttpBody: adaptive Light-DOM Full fast path, out-of-order DSD streaming with atomic NVEQ v2 + slot deltas, immediate TCP disconnect cancellation, strict zero-inline-JS CSP nonce support, and 9-suite live Chrome CDP E2E.",
+        "summary": "Dedicated !Send LocalSet worker pool driving DioxusSurface + WebBackend over Hyper HttpBody: adaptive Light-DOM Full fast path, out-of-order DSD streaming with atomic NV0Q v2 + slot deltas, immediate TCP disconnect cancellation, strict zero-inline-JS CSP nonce support, and 9-suite live Chrome CDP E2E.",
         "gaps": [
           "Edge wasm32-wasip2 streaming SSR runtime adapter remains deferred."
         ]
@@ -426,7 +426,7 @@
         "id": "sync-server",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Unified SDUI and multiplayer server (zero runtime axum/serde_json): RoomRegistry, SyncWireServer (30 Hz 0-alloc presence ticks, abrupt PeerLeft eviction, O(1)-memory catch-up), SyncWsUpgradePolicy CSWSH rejection, and !Send UiHostPool driving NveWireProjection and HtmlDsdProjection verified via loopback 3-tier QUIC/HTTP2 and live Chrome CDP E2E.",
+        "summary": "Unified SDUI and multiplayer server (zero runtime axum/serde_json): RoomRegistry, SyncWireServer (30 Hz 0-alloc presence ticks, abrupt PeerLeft eviction, O(1)-memory catch-up), SyncWsUpgradePolicy CSWSH rejection, and !Send UiHostPool driving NvWireProjection and HtmlDsdProjection verified via loopback 3-tier QUIC/HTTP2 and live Chrome CDP E2E.",
         "gaps": [
           "Horizontal multi-node pub/sub room broker remains deferred."
         ]
@@ -435,7 +435,7 @@
         "id": "sync-web",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Browser WebTransport + WebSocket binary NveWireFrame v2 sync driver: sans-I/O WebSyncDriver/WireStreamDeframer/ReconnectBackoff (reliable StateSync + datagram presence), pagehide/visibilitychange leave, BrowserSyncClient WT-to-WSS fallback, 0-alloc guards, Criterion benches, and multi-window Chrome CDP E2E.",
+        "summary": "Browser WebTransport + WebSocket binary NvWireFrame v2 sync driver: sans-I/O WebSyncDriver/WireStreamDeframer/ReconnectBackoff (reliable StateSync + datagram presence), pagehide/visibilitychange leave, BrowserSyncClient WT-to-WSS fallback, 0-alloc guards, Criterion benches, and multi-window Chrome CDP E2E.",
         "gaps": [
           "Headless Chrome CI exercises WSS fallback (WebTransport datagrams verified via native QUIC and sans-I/O driver tests)."
         ]
@@ -444,7 +444,7 @@
         "id": "timer",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Executor-agnostic cancel-on-drop sleep_ms(ms) future shared by nve-ui Tooltip delays, nve-query backoff, and nve-http-web: single lazy Condvar timer thread natively, setTimeout/clearTimeout on wasm32, waking through the runtime WakeBridge on every host."
+        "summary": "Executor-agnostic cancel-on-drop sleep_ms(ms) future shared by nativeview-ui Tooltip delays, nativeview-query backoff, and nativeview-http-web: single lazy Condvar timer thread natively, setTimeout/clearTimeout on wasm32, waking through the runtime WakeBridge on every host."
       },
       {
         "id": "ui",
@@ -468,7 +468,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nve-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, standalone sparse nve.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nve-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nve-accessibility-windows UIA C-ABI bridge.",
+        "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nativeview-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, standalone sparse nv.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nativeview-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nativeview-accessibility-windows UIA C-ABI bridge.",
         "gaps": [
           "Live Win32 UIA execution of packages/modules/accessibility/windows pending Windows runner.",
           "Full VoiceOver and TalkBack bidirectional screen-reader action parity remains open."
@@ -485,7 +485,7 @@
           "cxx": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.adaptive_paint sparse 4-word NveTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle StyleExtension integration (dioxus feature), and generated C/C++, Swift, and Java table mirrors consumed by packages/modules/widgets."
+        "summary": "Standalone nv.adaptive_paint sparse 4-word NvTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle StyleExtension integration (dioxus feature), and generated C/C++, Swift, and Java table mirrors consumed by packages/modules/widgets."
       },
       {
         "id": "app-scene",
@@ -507,7 +507,7 @@
           "web"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Platform-universal Direct-FFI multi-surface lifecycle, AppPresence, app badges, anchored flyouts, modal sheets, PiP, and display work-area module (ADR-015, single-source APP_SCENE_POLICY via nve_policy!, HostAppScene/MemoryAppScene backed by WindowManager) with cross-platform leaves across Apple (macOS/iOS/SwiftUI), Windows, Linux/GTK4/Qt6, Web Extension/Document PiP/PWA, Android, and a colocated multi-platform example app.",
+        "summary": "Platform-universal Direct-FFI multi-surface lifecycle, AppPresence, app badges, anchored flyouts, modal sheets, PiP, and display work-area module (ADR-015, single-source APP_SCENE_POLICY via nv_policy!, HostAppScene/MemoryAppScene backed by WindowManager) with cross-platform leaves across Apple (macOS/iOS/SwiftUI), Windows, Linux/GTK4/Qt6, Web Extension/Document PiP/PWA, Android, and a colocated multi-platform example app.",
         "gaps": [
           "Live Windows MSVC /W4 /WX runtime run and native Linux Wayland gtk4-layer-shell runtime verification pending off-machine."
         ]
@@ -524,7 +524,7 @@
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
+        "summary": "Standalone nv.blur_surface NvTable spec with CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
           "Native Apple blur leaf needs full end-to-end pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
         ]
@@ -574,7 +574,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone nve.canvas NveTable + CanvasPainter with flat-word DrawList (nve.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nve-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nve-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nve::canvas_{gtk,qt,windows}), and generated decoders in all host languages.",
+        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), and generated decoders in all host languages.",
         "gaps": [
           "Standalone canvas example app and full cross-host visual parity matrix remain open."
         ]
@@ -598,7 +598,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nve_charts_dart/nve_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nve::charts_apple) + SwiftUI PaintComponent (NveChartsSwiftUI, wired into standard-swift) + Swift Charts (NveChartsApple), Android Views/Compose paint components (dev.nve.modules.charts), zero-copy C++20 (nve_charts_cxx) host leaf, and GTK4/Qt/Windows PaintComponent plugins (nve::charts_{gtk,qt,windows}).",
+        "summary": "Standalone pure-spec nv.chart NvTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nativeview-charts-web leaf, 0-alloc warm-frame nativeview-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nativeview_charts_dart/nativeview_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nv::charts_apple) + SwiftUI PaintComponent (NativeViewChartsSwiftUI, wired into standard-swift) + Swift Charts (NativeViewChartsApple), Android Views/Compose paint components (io.github.nativeview.modules.charts), zero-copy C++20 (nv_charts_cxx) host leaf, and GTK4/Qt/Windows PaintComponent plugins (nv::charts_{gtk,qt,windows}).",
         "gaps": [
           "Cross-host pixel parity goldens remain open for L3-L4."
         ]
@@ -645,7 +645,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nve_date_text_dart/nve_date_text_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::date_text_apple) + SwiftUI PaintComponent (NveDateTextSwiftUI) + WidgetKit leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_date_text_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::date_text_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nv.date_text NvTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nativeview_date_text_dart/nativeview_date_text_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::date_text_apple) + SwiftUI PaintComponent (NativeViewDateTextSwiftUI) + WidgetKit leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_date_text_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::date_text_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "desktop-menu",
@@ -709,7 +709,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nve_gauge_dart/nve_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::gauge_apple) + SwiftUI PaintComponent (NveGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_gauge_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::gauge_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nv.gauge NvTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nativeview_gauge_dart/nativeview_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::gauge_apple) + SwiftUI PaintComponent (NativeViewGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_gauge_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::gauge_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "haptics",
@@ -746,7 +746,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nve-image-skia, nve-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NveAppleImagePlugin, NveImagePaintComponent, NveImageCache in standard-swift), Android Views (NveImageAndroidComponent + NveBitmapCache + JNI), Jetpack Compose (NveImageComposeComponent), Flutter (NveImageTablePainter + NveSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nve::image_{gtk,qt,windows})."
+        "summary": "Standalone nv.image table (7 words), nv.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nv_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nativeview-image-skia, nativeview-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NvAppleImagePlugin, NvImagePaintComponent, NvImageCache in standard-swift), Android Views (NvImageAndroidComponent + NvBitmapCache + JNI), Jetpack Compose (NvImageComposeComponent), Flutter (NvImageTablePainter + NvSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nv::image_{gtk,qt,windows})."
       },
       {
         "id": "inspector",
@@ -758,7 +758,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Live visual layout and recomposition overlay inspector (InspectorFlags, InspectorNodeSnapshot, InspectorHeatTracker, CompactEdges, LayoutWarningFlags) with Skia PaintLayer (nve-inspector-skia, pixel + 0-alloc guards) and Web DomOverlayLayer (nve-inspector-web) leaves."
+        "summary": "Live visual layout and recomposition overlay inspector (InspectorFlags, InspectorNodeSnapshot, InspectorHeatTracker, CompactEdges, LayoutWarningFlags) with Skia PaintLayer (nativeview-inspector-skia, pixel + 0-alloc guards) and Web DomOverlayLayer (nativeview-inspector-web) leaves."
       },
       {
         "id": "island",
@@ -769,7 +769,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Pure-spec nve.island NveTable and permanent-teardown IslandState lifecycle state machine with canonical IslandTrigger (Load/Visible/Idle/Interaction) and lazy browser loader leaf (nve-island-web) shared by nve-docs, nve-mdx, and web-shell."
+        "summary": "Pure-spec nv.island NvTable and permanent-teardown IslandState lifecycle state machine with canonical IslandTrigger (Load/Visible/Idle/Interaction) and lazy browser loader leaf (nativeview-island-web) shared by nativeview-docs, nativeview-mdx, and web-shell."
       },
       {
         "id": "layout-yoga",
@@ -780,7 +780,7 @@
         "disposition": "keep-and-harden",
         "summary": "Opt-in React Native C++20 yogacore StoreLayoutEngine injected via with_layout, with aliasing-sound RawMeasureState -> Rust TextMeasurer, compile-time FFI layout locks, clean-frame self-gating, 0-alloc guards, and Taffy parity tests when RN_REACT_COMMON_DIR is provided.",
         "gaps": [
-          "Stubbed when RN_REACT_COMMON_DIR is unset; cfg(nve_has_rn_yoga) is not yet pinned and run in CI.",
+          "Stubbed when RN_REACT_COMMON_DIR is unset; cfg(nv_has_rn_yoga) is not yet pinned and run in CI.",
           "No position: fixed hoisting, display: contents flattening, or @media/@container evaluation."
         ]
       },
@@ -831,9 +831,9 @@
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nve-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, and 0-alloc nve-motion-skia MotionDriver FrameTickHook.",
+        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, and 0-alloc nativeview-motion-skia MotionDriver FrameTickHook.",
         "gaps": [
-          "Native non-Skia host animation drivers over nve.motion remain to be wired."
+          "Native non-Skia host animation drivers over nv.motion remain to be wired."
         ]
       },
       {
@@ -869,7 +869,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nve_progress_dart/nve_progress_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::progress_apple) + SwiftUI PaintComponent (NveProgressSwiftUI) + Swift 6 ProgressView leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_progress_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::progress_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nv.progress NvTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nativeview_progress_dart/nativeview_progress_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::progress_apple) + SwiftUI PaintComponent (NativeViewProgressSwiftUI) + Swift 6 ProgressView leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_progress_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::progress_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "secure-store",
@@ -900,7 +900,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone sparse 1-word nve.shortcuts NveTable, nve.res.shortcut_bindings FlatResource, zero-alloc priority-scoped ShortcutRegistry (physical vs logical keys, ModFlags::PRIMARY, modal barriers, text-input/IME suppression), ActiveShortcuts matcher, and nve-shortcuts-web WebTableSystem + InputInterceptor leaf."
+        "summary": "Standalone sparse 1-word nv.shortcuts NvTable, nv.res.shortcut_bindings FlatResource, zero-alloc priority-scoped ShortcutRegistry (physical vs logical keys, ModFlags::PRIMARY, modal barriers, text-input/IME suppression), ActiveShortcuts matcher, and nativeview-shortcuts-web WebTableSystem + InputInterceptor leaf."
       },
       {
         "id": "storage",
@@ -912,7 +912,7 @@
           "cxx": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-Rust crash-safe NVE_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, 0-alloc guards, and Criterion benches.",
+        "summary": "Standalone pure-Rust crash-safe NV_STORAGE_WAL disk/in-memory KV library with Phase 5 #[batchable] DirectStorageEngine::execute_batch coalescing same-namespace mutations into one atomic WAL fsync, zero-copy get_ref streaming, 0-alloc guards, and Criterion benches.",
         "gaps": [
           "No top-level app dogfoods it yet; wasm32 backend is in-memory only."
         ]
@@ -936,7 +936,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.svg NveTable + nve.res.svg_picture FlatResource with compile-time svg_picture! macro, CSS currentColor tint, full path + arc support, inline <svg> web leaf, cached native Skia picture leaf (1x/2x goldens), GTK4/Qt/Windows PaintComponent plugins (nve::svg_{gtk,qt,windows}), widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and native vector path rendering across every host.",
+        "summary": "Standalone nv.svg NvTable + nv.res.svg_picture FlatResource with compile-time svg_picture! macro, CSS currentColor tint, full path + arc support, inline <svg> web leaf, cached native Skia picture leaf (1x/2x goldens), GTK4/Qt/Windows PaintComponent plugins (nv::svg_{gtk,qt,windows}), widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and native vector path rendering across every host.",
         "gaps": [
           "mirror_directional awaits resolved per-node direction in the host scene ABI.",
           "Direct2D SVG pixel suite remains to run live on Windows."
@@ -984,7 +984,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nve_ui::TextInput component, and all backend leaves: C++20 nve::text_input_cxx, Apple UIKit/AppKit nve::text_input_apple, SwiftUI NveTextInputSwiftUI, Android View nve-text-input-android, Jetpack Compose nve-text-input-compose, pure-Dart nve_text_input_dart, Flutter nve_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nve-text-input-skia, and Web DOM/SSR/Hydration nve-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends].",
+        "summary": "Standalone nv.text_input table (13-word row with value_gen and inherits_typography), TextInputEvent, InputKind, InputMode, AutofillHint, nativeview_ui::TextInput component, and all backend leaves: C++20 nv::text_input_cxx, Apple UIKit/AppKit nv::text_input_apple, SwiftUI NativeViewTextInputSwiftUI, Android View nativeview-text-input-android, Jetpack Compose nativeview-text-input-compose, pure-Dart nativeview_text_input_dart, Flutter nativeview_text_input_flutter, desktop NativeViewComponent leaves (GTK4, Qt6 Widgets/Quick, Win32 EDIT/IME/UIA), Skia/Desktop nativeview-text-input-skia, and Web DOM/SSR/Hydration nativeview-text-input-web. Core TextInput and SceneFact::ValueGeneration purged and locked by [INV:no-text-input-in-core-or-backends].",
         "gaps": [
           "Live Win32 execution on Windows host pending."
         ]
@@ -1008,7 +1008,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nve_toggle_dart/nve_toggle_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::toggle_apple) + SwiftUI PaintComponent (NveToggleSwiftUI) + Swift 6 Toggle leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nve_toggle_cxx), GTK4/Qt/Windows PaintComponent plugins (nve::toggle_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
+        "summary": "Standalone pure-spec nv.toggle NvTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nativeview_toggle_dart/nativeview_toggle_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::toggle_apple) + SwiftUI PaintComponent (NativeViewToggleSwiftUI) + Swift 6 Toggle leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_toggle_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::toggle_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
       },
       {
         "id": "tv",
@@ -1020,7 +1020,7 @@
           "web": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Dense NodeId-keyed spatial focus engine (overrides, group memory, modal traps, wrap, repeat throttle), 6-vendor zero-alloc web key normalizer, gamepad repeater, nve-tv-web InputInterceptor/DefaultAction leaf, Android TV NveTvInputBridge Kotlin leaf, CountingAlloc + Criterion guards, and live Kitchen Sink Chrome CDP E2E (Standard Gamepad + Tizen/webOS UA).",
+        "summary": "Dense NodeId-keyed spatial focus engine (overrides, group memory, modal traps, wrap, repeat throttle), 6-vendor zero-alloc web key normalizer, gamepad repeater, nativeview-tv-web InputInterceptor/DefaultAction leaf, Android TV NvTvInputBridge Kotlin leaf, CountingAlloc + Criterion guards, and live Kitchen Sink Chrome CDP E2E (Standard Gamepad + Tizen/webOS UA).",
         "gaps": [
           "Physical Tizen/webOS hardware validation, Android TV Activity Back forwarding, and Apple TV tests remain open."
         ]
@@ -1052,7 +1052,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.web_element NveTable + nve.res.web_element_attrs FlatResource for custom web-element tags and attributes in nve-web-element-web."
+        "summary": "Standalone nv.web_element NvTable + nv.res.web_element_attrs FlatResource for custom web-element tags and attributes in nativeview-web-element-web."
       },
       {
         "id": "web-html",
@@ -1063,7 +1063,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.web_html NveTable + nve.res.data_attrs FlatResource + nve.stream_boundary NveTable (NveStreamSlot / StreamSlotRole) for semantic HTML, form attributes, and DSD streaming slots in nve-web-html-web."
+        "summary": "Standalone nv.web_html NvTable + nv.res.data_attrs FlatResource + nv.stream_boundary NvTable (NvStreamSlot / StreamSlotRole) for semantic HTML, form attributes, and DSD streaming slots in nativeview-web-html-web."
       },
       {
         "id": "webview",
@@ -1101,7 +1101,7 @@
           "windows"
         ],
         "disposition": "keep",
-        "summary": "Cross-platform OS widgets stack (Slices 1A-5B + colocated iOS/Android/Windows example app): pure-spec Dioxus-free nve-widgets (Direct-FFI 0x001D, WidgetScenePublisher, sorted WidgetActionRouter, HLC outbox, 0 steady-state allocs), nve-widgets-macros, lean nve-widgets-dioxus, nve-widgets-web, Apple Swift 6 WidgetKit/ActivityKit (18/18 tests + iOS Simulator .appex), zero-AndroidX RemoteViews + JNI (28/28 Gradle + -Xcheck:jni), and Windows 11 Adaptive Cards 1.5 + C++/WinRT verified live under MSVC /W4 /WX.",
+        "summary": "Cross-platform OS widgets stack (Slices 1A-5B + colocated iOS/Android/Windows example app): pure-spec Dioxus-free nativeview-widgets (Direct-FFI 0x001D, WidgetScenePublisher, sorted WidgetActionRouter, HLC outbox, 0 steady-state allocs), nativeview-widgets-macros, lean nativeview-widgets-dioxus, nativeview-widgets-web, Apple Swift 6 WidgetKit/ActivityKit (18/18 tests + iOS Simulator .appex), zero-AndroidX RemoteViews + JNI (28/28 Gradle + -Xcheck:jni), and Windows 11 Adaptive Cards 1.5 + C++/WinRT verified live under MSVC /W4 /WX.",
         "gaps": [
           "Interactive Android Emulator home-screen widget and Windows 11 Widgets Board MSIX pinning runs remain open."
         ]
@@ -1127,13 +1127,13 @@
         "id": "bench-schema",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Shared v2 serde/serde_json benchmark snapshot schema, machine_id-safe regression comparison engine, and JSONL history validator for benchmarks/baseline.json and benchmarks/history.jsonl consumed by nve-cli and nve-docs-site build scripts."
+        "summary": "Shared v2 serde/serde_json benchmark snapshot schema, machine_id-safe regression comparison engine, and JSONL history validator for benchmarks/baseline.json and benchmarks/history.jsonl consumed by nativeview-cli and nativeview-docs-site build scripts."
       },
       {
         "id": "cli",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Developer CLI (nve): codegen abi, dev hot-reload daemon + wait/status, pair remote streaming + host RPC, build/run/xcframework via nve.toml, docs validate/build/serve, new module/scene-fact, prerender Frame-0, progress status/set/snapshot/check, bench, and doctor; decoupled from examples and nve-ui.",
+        "summary": "Developer CLI (nv): codegen abi, dev hot-reload daemon + wait/status, pair remote streaming + host RPC, build/run/xcframework via nativeview.toml, docs validate/build/serve, new module/scene-fact, prerender Frame-0, progress status/set/snapshot/check, bench, and doctor; decoupled from examples and nativeview-ui.",
         "gaps": [
           "docs build --with-examples release pipeline still delegates brotli/terser/wasm-opt sizing to hosts/web-shell/build.sh."
         ]
@@ -1142,7 +1142,7 @@
         "id": "golden",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Dev-only renderer-agnostic pixel golden harness: borrowed RgbaView, strict L-infinity + alpha-aware YIQ delta-E + 3x3 AA detector, MaskRegion exclusion, 0-alloc diff_rgba, assert_golden! with NVE_UPDATE_GOLDENS=1 (refused in CI), and strictly out-of-tree GoldenArtifactDir.",
+        "summary": "Dev-only renderer-agnostic pixel golden harness: borrowed RgbaView, strict L-infinity + alpha-aware YIQ delta-E + 3x3 AA detector, MaskRegion exclusion, 0-alloc diff_rgba, assert_golden! with NV_UPDATE_GOLDENS=1 (refused in CI), and strictly out-of-tree GoldenArtifactDir.",
         "gaps": [
           "Native host screenshot and web CDP bitmap adapters are not wired yet."
         ]
@@ -1151,19 +1151,19 @@
         "id": "host-fixtures",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Deterministic NVE2 v3/NVEV v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnve_runtime v15 for all native host test suites."
+        "summary": "Deterministic NV02 v3/NV0V v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnv_runtime v15 for all native host test suites."
       },
       {
         "id": "progress-schema",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Shared serde/serde_json schema, canonical pretty serializer, derived rollup engine, and tracked-tree validator for docs/progress.json and docs/progress-history.jsonl consumed by nve-scaffold, nve-arch-invariants, nve-cli, and docs build scripts."
+        "summary": "Shared serde/serde_json schema, canonical pretty serializer, derived rollup engine, and tracked-tree validator for docs/progress.json and docs/progress-history.jsonl consumed by nativeview-scaffold, nativeview-arch-invariants, nativeview-cli, and docs build scripts."
       },
       {
         "id": "scaffold",
         "level": "L2",
         "disposition": "keep",
-        "summary": "nve new module and nve new scene-fact generator using embedded include_str! OS-first templates, validated kebab/snake names, next free interface_id discovery, sorted root Cargo.toml edits, canonical docs/progress.json updates, and atomic rollback writes backed by [INV:module-scaffold-roundtrip].",
+        "summary": "nv new module and nv new scene-fact generator using embedded include_str! OS-first templates, validated kebab/snake names, next free interface_id discovery, sorted root Cargo.toml edits, canonical docs/progress.json updates, and atomic rollback writes backed by [INV:module-scaffold-roundtrip].",
         "gaps": [
           "Host-language leaves are structurally validated but not compiled by the roundtrip (Swift/Gradle/CMake/Dart); native hosts still register leaves manually."
         ]
@@ -1180,7 +1180,7 @@
         "id": "android-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "JNI native shell for dev.nve.host.NativeRuntime over libnve_runtime ABI v14: RuntimeSession, Frame-0 save/boot, measure_surface, Direct-FFI bridges (incl. app-scene and camera 4/4 -Xcheck:jni CTest), packed NveJniFrame, NVEV v2 EventRing, Java text measurer, pairing, hot reload, deep links, and NDK arm64 build.",
+        "summary": "JNI native shell for io.github.nativeview.host.NativeRuntime over libnv_runtime ABI v14: RuntimeSession, Frame-0 save/boot, measure_surface, Direct-FFI bridges (incl. app-scene and camera 4/4 -Xcheck:jni CTest), packed NvJniFrame, NV0V v2 EventRing, Java text measurer, pairing, hot reload, deep links, and NDK arm64 build.",
         "gaps": [
           "No Android Emulator or physical-device instrumentation run in CI yet.",
           "Text nodes with child elements render as containers."
@@ -1190,7 +1190,7 @@
         "id": "gtk-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Thin runnable GTK4 app shell linking nve::backend_gtk plus PRIVATE Direct-FFI OS modules (NveAppSceneGtk, desktop-menu v2 pure-GIO SNI + dbusmenu, opt-in Linux camera), wiring flyout hooks and live cdylib ASan/UBSan CTests.",
+        "summary": "Thin runnable GTK4 app shell linking nv::backend_gtk plus PRIVATE Direct-FFI OS modules (NvAppSceneGtk, desktop-menu v2 pure-GIO SNI + dbusmenu, opt-in Linux camera), wiring flyout hooks and live cdylib ASan/UBSan CTests.",
         "gaps": [
           "Live Linux Wayland gtk4-layer-shell and PipeWire/V4L2 camera runtime verification open."
         ]
@@ -1199,7 +1199,7 @@
         "id": "ios-shell",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "UIWindowScene/UIView/UITextField + multiline NveIosTextView host with CoreGraphics DrawList/SVG, ABI v14 Frame-0 boot, pairing, opt-in NveIosOsModules (incl. NveAppSceneUiKit and NveCameraAppleCore), iOS 17+ trait observation, and passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds.",
+        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v14 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, and passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds.",
         "gaps": [
           "Zero automated iOS Simulator or physical-device runtime E2E tests in check-all.sh."
         ]
@@ -1208,7 +1208,7 @@
         "id": "macos-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "CMake -Werror NSWindow/NSPanel/NSView multi-surface host on libnve_runtime v14 + WindowManagerHost: headless controller, Accessory/Adaptive activation policy, NSPanel vibrancy flyouts, transient dismiss, Frame-0 + state restore, unified -DNVE_MODULES build-dir codegen, macOS .app bundle launch, Direct-FFI OS leaves, and real-dylib ASan/UBSan CTests.",
+        "summary": "CMake -Werror NSWindow/NSPanel/NSView multi-surface host on libnv_runtime v14 + WindowManagerHost: headless controller, Accessory/Adaptive activation policy, NSPanel vibrancy flyouts, transient dismiss, Frame-0 + state restore, unified -DNV_MODULES build-dir codegen, macOS .app bundle launch, Direct-FFI OS leaves, and real-dylib ASan/UBSan CTests.",
         "gaps": [
           "Global keyboard shortcuts outside text fields are not yet wired.",
           "RN Fabric RCTViewComponentView path compiles only when React headers are supplied."
@@ -1218,7 +1218,7 @@
         "id": "nitro-ui-kit",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nve/nitro-ui): exports NveHost + NveAppleHost SwiftPM products over dynamic NveRuntime.xcframework, :runtime Android Java/jniLibs wiring, and runnable example app.",
+        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nativeview/nitro-ui): exports NativeViewHost + NativeViewAppleHost SwiftPM products over dynamic NvRuntime.xcframework, :runtime Android Java/jniLibs wiring, and runnable example app.",
         "gaps": [
           "Automated NitroUI iOS Simulator and Android Emulator E2E runs pending."
         ]
@@ -1227,7 +1227,7 @@
         "id": "qt-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Thin runnable Qt 6 Widgets + Quick app shell linking nve::backend_qt / nve::backend_qt_quick plus PRIVATE Direct-FFI OS modules (NveAppSceneQt, OS-unified desktop-menu v2, opt-in camera, QT_NO_KEYWORDS clean), with live cdylib ASan/UBSan CTests.",
+        "summary": "Thin runnable Qt 6 Widgets + Quick app shell linking nv::backend_qt / nv::backend_qt_quick plus PRIVATE Direct-FFI OS modules (NvAppSceneQt, OS-unified desktop-menu v2, opt-in camera, QT_NO_KEYWORDS clean), with live cdylib ASan/UBSan CTests.",
         "gaps": [
           "Live Linux PipeWire/V4L2 camera QA pending."
         ]
@@ -1236,7 +1236,7 @@
         "id": "rn-kit",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Shared React Native Fabric runtime kit (@nve/react-native): NveReactNative CocoaPod over dynamic NveRuntime.xcframework, pure-ViewGroup :nve_react-native Android library (zero Compose), and runnable RN 0.88 example app.",
+        "summary": "Shared React Native Fabric runtime kit (@nativeview/react-native): NativeViewReactNative CocoaPod over dynamic NvRuntime.xcframework, pure-ViewGroup :nativeview_react-native Android library (zero Compose), and runnable RN 0.88 example app.",
         "gaps": [
           "Automated React Native Fabric iOS Simulator and Android Emulator E2E runs pending."
         ]
@@ -1245,7 +1245,7 @@
         "id": "skia-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Binary-only winit multi-surface desktop host: shared NveAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery, macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nve-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
+        "summary": "Binary-only winit multi-surface desktop host: shared NvAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery, macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nativeview-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
         "gaps": [
           "Live Linux/Windows Vulkan and D3D12 driver-reset tests remain open."
         ]
@@ -1254,7 +1254,7 @@
         "id": "web-kit",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Shared browser runtime kit (@nve/web): re-exports packages/core/host-ts binary codecs for thin web-pkg components and ships a runnable React 19 + Vite 6 multi-surface EmbedCard example app.",
+        "summary": "Shared browser runtime kit (@nativeview/web): re-exports packages/core/host-ts binary codecs for thin web-pkg components and ships a runnable React 19 + Vite 6 multi-surface EmbedCard example app.",
         "gaps": [
           "Automated Vite build and browser E2E check for example/ pending."
         ]
@@ -1263,7 +1263,7 @@
         "id": "web-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "wasm32 talc host with real browser DOM/Canvas2D/ARIA, coalesced WebAsyncWakeGuard, nve-abi-only WebDirectHost registering Direct-FFI web modules (app-scene, clipboard, system-env, linking, haptics), Option B NVEQ v2 MutationObserver hydration, localStorage snapshot boot, feature-gated fullstack bundle, and 8-suite live Chrome CDP E2E.",
+        "summary": "wasm32 talc host with real browser DOM/Canvas2D/ARIA, coalesced WebAsyncWakeGuard, nv-abi-only WebDirectHost registering Direct-FFI web modules (app-scene, clipboard, system-env, linking, haptics), Option B NV0Q v2 MutationObserver hydration, localStorage snapshot boot, feature-gated fullstack bundle, and 8-suite live Chrome CDP E2E.",
         "gaps": [
           "Hardcodes workspace demo app entrypoints."
         ]
@@ -1272,7 +1272,7 @@
         "id": "windows-shell",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Thin runnable Win32 CLI + RN-Windows Fabric (nve_rnw_component) shell linking nve::backend_windows plus PRIVATE Direct-FFI OS modules (NveAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nve-accessibility-windows UIA hooks, with portable ASan/UBSan CTests and MinGW-w64 -Werror cross-builds.",
+        "summary": "Thin runnable Win32 CLI + RN-Windows Fabric (nv_rnw_component) shell linking nv::backend_windows plus PRIVATE Direct-FFI OS modules (NvAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nativeview-accessibility-windows UIA hooks, with portable ASan/UBSan CTests and MinGW-w64 -Werror cross-builds.",
         "gaps": [
           "Live Windows MSVC /W4 /WX build and runtime Win32/UIA/app-scene/desktop-menu/camera suite not yet executed on Windows."
         ]
@@ -1283,7 +1283,7 @@
         "id": "embed-card",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Embeddable card example exercising #[nve_hybrid_view] multi-target view export (SwiftUI, Jetpack Compose, Flutter, React Native, Web Component, TypeScript) across headless and web targets.",
+        "summary": "Embeddable card example exercising #[nv_hybrid_view] multi-target view export (SwiftUI, Jetpack Compose, Flutter, React Native, Web Component, TypeScript) across headless and web targets.",
         "gaps": [
           "Cross-platform native device embedding QA beyond Web/headless tests."
         ]
@@ -1292,7 +1292,7 @@
         "id": "fullstack-issues",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "End-to-end fullstack issue tracker (api, server, client, wasip2): integer-keyed CBOR RPC with Tag64 invalidation, 0-JS HTML form fallback, streaming nve-ssr DSD slots with strict zero-inline-JS CSP nonces, optimistic actions, and 9-suite live Chrome CDP E2E.",
+        "summary": "End-to-end fullstack issue tracker (api, server, client, wasip2): integer-keyed CBOR RPC with Tag64 invalidation, 0-JS HTML form fallback, streaming nativeview-ssr DSD slots with strict zero-inline-JS CSP nonces, optimistic actions, and 9-suite live Chrome CDP E2E.",
         "gaps": [
           "Uses an in-memory backend store only."
         ]
@@ -1301,16 +1301,16 @@
         "id": "kitchen-sink",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Multi-section Dioxus interaction testbed on nve-ui covering controls, overlays, SVG vector graphics, Dynamic Type reflow, TV D-Pad/Gamepad navigation, and camera showcase, verified with Skia E2E and live Chrome CDP desktop + mobile behavioral assertions.",
+        "summary": "Multi-section Dioxus interaction testbed on nativeview-ui covering controls, overlays, SVG vector graphics, Dynamic Type reflow, TV D-Pad/Gamepad navigation, and camera showcase, verified with Skia E2E and live Chrome CDP desktop + mobile behavioral assertions.",
         "gaps": [
           "Ongoing visual, mobile form, and inspector dogfooding."
         ]
       },
       {
-        "id": "nve-docs-site",
+        "id": "nativeview-docs-site",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Dogfooded docs site and landing page on OKLCH Theme, appearance-correct static SSR, Direct-First host wiring, async binary search.nve-idx fetch, passive rAF scroll-spy, strict /examples/* bundle checks, and live Chrome CDP desktop/mobile + 4-polarity theme E2E.",
+        "summary": "Dogfooded docs site and landing page on OKLCH Theme, appearance-correct static SSR, Direct-First host wiring, async binary search.nv-idx fetch, passive rAF scroll-spy, strict /examples/* bundle checks, and live Chrome CDP desktop/mobile + 4-polarity theme E2E.",
         "gaps": [
           "Scroll-spy remains browser-only when embedded in desktop skia-shell."
         ]
@@ -1378,28 +1378,28 @@
                 "id": "ime-composition",
                 "name": "Native IME Composition & Dead Keys",
                 "status": "done",
-                "evidence": "Unified CompositionStart/Update/End events (EventMask::COMPOSITION) shipped across nve-abi, nve-codegen, nve-dioxus, C++ hosts, Web, and hosts/skia-shell with live focused_ime_cursor_rect() candidate-popup tracking.",
+                "evidence": "Unified CompositionStart/Update/End events (EventMask::COMPOSITION) shipped across nativeview-abi, nativeview-codegen, nativeview-dioxus, C++ hosts, Web, and hosts/skia-shell with live focused_ime_cursor_rect() candidate-popup tracking.",
                 "edge_cases": "Inline pre-edit without cursor desync, HiDPI candidate popup placement, focus blur/Enter/Backspace mid-composition."
               },
               {
                 "id": "bidi-text-layout",
                 "name": "Bidirectional (BiDi) Text Layout & Logical/Visual Caret Mapping",
                 "status": "done",
-                "evidence": "HarfBuzz + unicode-bidi layout runs (text_bidi.rs), visual click to logical byte hit-testing, disjoint multi-run selection rects, and visual Left/Right caret stepping shipped in nve-backend-skia.",
+                "evidence": "HarfBuzz + unicode-bidi layout runs (text_bidi.rs), visual click to logical byte hit-testing, disjoint multi-run selection rects, and visual Left/Right caret stepping shipped in nativeview-backend-skia.",
                 "edge_cases": "Visual click to logical grapheme offset across mixed RTL/LTR runs; arrow/Backspace across run boundaries."
               },
               {
                 "id": "text-selection-clipboard",
                 "name": "Native Text Selection, Caret Navigation & Clipboard",
                 "status": "done",
-                "evidence": "UAX #29 grapheme-safe editing/selection/hit-testing, word/paragraph selection, CRLF paste normalization, nve-clipboard, and inheritable Typography::user_select wired across Web, iOS, SwiftUI, Android Views, and Compose.",
+                "evidence": "UAX #29 grapheme-safe editing/selection/hit-testing, word/paragraph selection, CRLF paste normalization, nativeview-clipboard, and inheritable Typography::user_select wired across Web, iOS, SwiftUI, Android Views, and Compose.",
                 "edge_cases": "ZWJ/emoji grapheme deletion, auto-scroll while dragging handles, CRLF/rich-text paste normalization."
               },
               {
                 "id": "system-autofill-otp",
                 "name": "System Autofill, Password Managers & OTP SMS Codes",
                 "status": "done",
-                "evidence": "Zero-serialization AutofillHint (16 variants), InputMode (7 variants), and max_length wired into nve-tables, nve-dioxus, nve-ui::Input, Web SSR/DOM, Apple NveAppleTextInputHints, Android Views, and Compose 1.8.",
+                "evidence": "Zero-serialization AutofillHint (16 variants), InputMode (7 variants), and max_length wired into nativeview-tables, nativeview-dioxus, nativeview-ui::Input, Web SSR/DOM, Apple NvAppleTextInputHints, Android Views, and Compose 1.8.",
                 "edge_cases": "Syncing form state when OS autofill mutates the field with zero key events."
               }
             ]
@@ -1440,7 +1440,7 @@
                 "id": "viewport-clipping-portals",
                 "name": "Viewport Clipping, Overflow & Stacking Contexts (Portals / Overlays)",
                 "status": "done",
-                "evidence": "overflow clipping, z_index, native HTML5 top-layer <dialog>/[popover]/<details>, and Runtime ABI top-layer portal reparenting (NveSceneView::overlays, modal isolation, backdrop scrims, close-request single path) shipped across all 9 native hosts + Web.",
+                "evidence": "overflow clipping, z_index, native HTML5 top-layer <dialog>/[popover]/<details>, and Runtime ABI top-layer portal reparenting (NvSceneView::overlays, modal isolation, backdrop scrims, close-request single path) shipped across all 9 native hosts + Web.",
                 "edge_cases": "Visual z-order matching hit-test order; backdrop scroll-lock without horizontal shift."
               }
             ]
@@ -1480,7 +1480,7 @@
                 "id": "native-a11y-tree",
                 "name": "Native OS Accessibility Tree Mapping (Semantics Layer)",
                 "status": "partial",
-                "evidence": "Web ARIA, standalone packages/modules/accessibility (AccessKitTreeBridge, 48-role parity with nve-tables), skia-shell accesskit_winit, and windows UIA bridge shipped; live Windows UIA verification, gtk-shell reuse, and full VoiceOver/TalkBack action parity remain open.",
+                "evidence": "Web ARIA, standalone packages/modules/accessibility (AccessKitTreeBridge, 48-role parity with nativeview-tables), skia-shell accesskit_winit, and windows UIA bridge shipped; live Windows UIA verification, gtk-shell reuse, and full VoiceOver/TalkBack action parity remain open.",
                 "edge_cases": "Bidirectional screen-reader actions (Press, Increment, ScrollIntoView); grouping composite list rows."
               },
               {
@@ -1514,14 +1514,14 @@
                 "id": "zero-idle-cpu-gpu",
                 "name": "Zero Idle CPU/GPU Usage (On-Demand Redraw)",
                 "status": "done",
-                "evidence": "Event-driven mutation and scene diffing across nve-engine, skia-shell, and nve-backend-web redraws strictly on dirty frames.",
+                "evidence": "Event-driven mutation and scene diffing across nativeview-engine, skia-shell, and nativeview-backend-web redraws strictly on dirty frames.",
                 "edge_cases": "Clean display-link stop when animations settle; 0-frame wake lag on input/timer/caret blink."
               },
               {
                 "id": "off-thread-image-caching",
                 "name": "Off-Thread Image Decoding & Bounded Memory Caching",
                 "status": "partial",
-                "evidence": "Byte-budgeted ImageCache in packages/modules/image (X9 C ABI), NveAppleImageCore, and packages/modules/image/android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across remaining Qt/Flutter hosts remain open.",
+                "evidence": "Byte-budgeted ImageCache in packages/modules/image (X9 C ABI), NativeViewAppleImageCore, and packages/modules/image/android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across remaining Qt/Flutter hosts remain open.",
                 "edge_cases": "Decode to target display dimensions (not raw 4000x3000 RGBA); byte-budget LRU eviction."
               },
               {
@@ -1535,7 +1535,7 @@
                 "id": "error-boundaries",
                 "name": "Error Boundaries & Graceful Failure",
                 "status": "done",
-                "evidence": "Subtree ErrorBoundary in nve-dioxus (panic + throw_ui_error isolation, #[track_caller] locations, deduplicated on_error, reset()) and themed nve_ui::UiErrorBoundary shipped.",
+                "evidence": "Subtree ErrorBoundary in nativeview-dioxus (panic + throw_ui_error isolation, #[track_caller] locations, deduplicated on_error, reset()) and themed nativeview_ui::UiErrorBoundary shipped.",
                 "edge_cases": "Isolating subtree render failures with structured telemetry and recovery reset."
               }
             ]
@@ -1548,14 +1548,14 @@
                 "id": "accessible-core-controls",
                 "name": "Accessible Core Control Set",
                 "status": "done",
-                "evidence": "Button, IconButton, Input, tri-state Checkbox, Switch, data-driven RadioGroup, Slider/RangeSlider (AccessKit SetNumericValue, zero AT TextInput), APG typeahead Select, Tooltip (focusable aria-describedby + nve-timer delays), Card, Badge, Tabs, Dialog, Modal, Popover, DropdownMenu, Toast, Separator, and VirtualList shipped with declarative TypedStyle pseudo-states and live E2E.",
+                "evidence": "Button, IconButton, Input, tri-state Checkbox, Switch, data-driven RadioGroup, Slider/RangeSlider (AccessKit SetNumericValue, zero AT TextInput), APG typeahead Select, Tooltip (focusable aria-describedby + nativeview-timer delays), Card, Badge, Tabs, Dialog, Modal, Popover, DropdownMenu, Toast, Separator, and VirtualList shipped with declarative TypedStyle pseudo-states and live E2E.",
                 "edge_cases": "Press-cancel on pointer drag-off; indeterminate state; tooltips on disabled controls; roving tab stops; drift-free numeric steps."
               },
               {
                 "id": "routing-url-sync",
                 "name": "Basic Routing, Back Button & URL Sync",
                 "status": "done",
-                "evidence": "Typed nve-router (define_routes!, stack/tab navigation, deep links, Web History API SPA + native <a href> before hydration) shipped.",
+                "evidence": "Typed nativeview-router (define_routes!, stack/tab navigation, deep links, Web History API SPA + native <a href> before hydration) shipped.",
                 "edge_cases": "Clean path refresh; duplicate push guard on rapid double-tap."
               },
               {
@@ -1569,7 +1569,7 @@
                 "id": "system-dark-light-mode",
                 "name": "System Dark/Light Mode Tracking",
                 "status": "done",
-                "evidence": "Live OS theme tracking via nve-system-env, TraitColorScheme, Sec-CH-Prefers-Color-Scheme, and @media (prefers-color-scheme) shipped.",
+                "evidence": "Live OS theme tracking via nativeview-system-env, TraitColorScheme, Sec-CH-Prefers-Color-Scheme, and @media (prefers-color-scheme) shipped.",
                 "edge_cases": "Instant switch without remounting state or wrong-theme cold-start flash."
               }
             ]
@@ -1589,14 +1589,14 @@
                 "id": "combobox-multiselect",
                 "name": "Production Combobox / Searchable Select & Multi-Select",
                 "status": "done",
-                "evidence": "Shipped in packages/framework/ui/src/components/combobox*.rs with typed ARIA attributes in nve-dioxus.",
+                "evidence": "Shipped in packages/framework/ui/src/components/combobox*.rs with typed ARIA attributes in nativeview-dioxus.",
                 "edge_cases": "Virtual highlight (aria-activedescendant) while input keeps focus, custom filter, multi-select tags, IME-safe suppression."
               },
               {
                 "id": "date-time-pickers",
                 "name": "Locale-Aware Date, Time & Date-Range Pickers",
                 "status": "done",
-                "evidence": "Zero-dep DatePicker and DateRangePicker built on nve-i18n (CalendarDate, CLDR first_day_of_week, DateSegmentOrder, TimeOfDay) and collision-flipping positioning.",
+                "evidence": "Zero-dep DatePicker and DateRangePicker built on nativeview-i18n (CalendarDate, CLDR first_day_of_week, DateSegmentOrder, TimeOfDay) and collision-flipping positioning.",
                 "edge_cases": "Keyboard segment typing (MM/DD/YYYY vs DD.MM.YYYY), localized week start, DST/UTC off-by-one bugs."
               },
               {
@@ -1617,7 +1617,7 @@
                 "id": "virtualized-lists-grids",
                 "name": "Virtualized Lists, Grids & Sticky Headers (Variable-Height)",
                 "status": "partial",
-                "evidence": "VirtualList + FenwickHeightTree (100k variable-height rows) and Layer-2 prepend scroll anchoring shipped in nve-ui; virtualized grids and sticky pushing headers remain open.",
+                "evidence": "VirtualList + FenwickHeightTree (100k variable-height rows) and Layer-2 prepend scroll anchoring shipped in nativeview-ui; virtualized grids and sticky pushing headers remain open.",
                 "edge_cases": "Lazy measurement for unknown heights, preserving focused inputs in recycled rows, bidirectional chat prepend."
               },
               {
@@ -1637,21 +1637,21 @@
                 "id": "css-grid-container-queries",
                 "name": "CSS Grid (minmax, Tracks, Spanning) & Container Queries",
                 "status": "done",
-                "evidence": "Full CSS Grid and @container size queries shipped across LayoutExt, TypedStyle, TaffyStoreLayout (0 added allocs), Web CSS @layer nve-cq, and ScaledRow; named containers and cqw/cqh units remain open follow-ups.",
+                "evidence": "Full CSS Grid and @container size queries shipped across LayoutExt, TypedStyle, TaffyStoreLayout (0 added allocs), Web CSS @layer nv-cq, and ScaledRow; named containers and cqw/cqh units remain open follow-ups.",
                 "edge_cases": "minmax(0, 1fr) blowout protection, nearest-container resolution, no self-query, height queries only under size."
               },
               {
                 "id": "gesture-arena",
                 "name": "Formal Gesture Arena & Cooperative Disambiguation",
                 "status": "partial",
-                "evidence": "GestureArbitrator (vertical/horizontal scroll handoff and orthogonal pass-through) shipped in nve-interop; multi-touch pinch/zoom/rotate around focal midpoint and velocity flick arena remain open.",
+                "evidence": "GestureArbitrator (vertical/horizontal scroll handoff and orthogonal pass-through) shipped in nativeview-interop; multi-touch pinch/zoom/rotate around focal midpoint and velocity flick arena remain open.",
                 "edge_cases": "Swipe-to-delete inside vertical list inside horizontal pager; canceling press highlight on scroll claim."
               },
               {
                 "id": "spring-animations-transitions",
                 "name": "Interruptible Physics-Based Spring Animations & Style Transitions",
                 "status": "done",
-                "evidence": "Standalone packages/modules/motion with analytic SpringSpec/SpringState, sorted-slab MotionClock, CSS linear() transitions + prefers-reduced-motion in nve-motion-web, and 0-idle-CPU MotionDriver in nve-motion-skia.",
+                "evidence": "Standalone packages/modules/motion with analytic SpringSpec/SpringState, sorted-slab MotionClock, CSS linear() transitions + prefers-reduced-motion in nativeview-motion-web, and 0-idle-CPU MotionDriver in nativeview-motion-skia.",
                 "edge_cases": "Velocity-preserving retargeting on mid-flight interruption; compositor-driven 60/120 Hz ticking."
               },
               {
@@ -1665,7 +1665,7 @@
                 "id": "rich-graphics-primitives",
                 "name": "Rich Graphics Primitives (SVG, Gradients, Shadows, Transforms, Clip/Masks)",
                 "status": "partial",
-                "evidence": "Outer & inset box-shadow (CPU/GPU parity), linear/radial gradients, native vector nve.svg across every host, overflow clip, and Transform2D with inverse hit-testing shipped; custom clip-path/masks remain open.",
+                "evidence": "Outer & inset box-shadow (CPU/GPU parity), linear/radial gradients, native vector nv.svg across every host, overflow clip, and Transform2D with inverse hit-testing shipped; custom clip-path/masks remain open.",
                 "edge_cases": "Cached compiled SVG display lists, anti-aliased bezier clipping, GPU-friendly multi-shadows."
               }
             ]
@@ -1699,7 +1699,7 @@
                 "id": "web-ssr-progressive-loading",
                 "name": "Web Integration & SSR / Progressive Loading",
                 "status": "done",
-                "evidence": "Streaming SSR + static SSG (prerender_nve_app_frame0), instant binary snapshot/state restore, zero-CLS @media, pre-hydration event replay, 3-way StateReconciler hydration, Sec-CH-* Client Hints, and immutable hashed bundles shipped.",
+                "evidence": "Streaming SSR + static SSG (prerender_nv_app_frame0), instant binary snapshot/state restore, zero-CLS @media, pre-hydration event replay, 3-way StateReconciler hydration, Sec-CH-* Client Hints, and immutable hashed bundles shipped.",
                 "edge_cases": "Zero hydration mismatches across locale, viewport, and theme."
               }
             ]
@@ -1712,7 +1712,7 @@
                 "id": "rtl-mirroring-logical-layout",
                 "name": "Full RTL Mirroring & Logical Layout Properties",
                 "status": "done",
-                "evidence": "Inheritable LayoutDirection::{Ltr, Rtl}, logical inline padding/margin edges across Taffy, Yoga, and Web CSS, plus selective IconMirrorPolicy in nve-i18n shipped.",
+                "evidence": "Inheritable LayoutDirection::{Ltr, Rtl}, logical inline padding/margin edges across Taffy, Yoga, and Web CSS, plus selective IconMirrorPolicy in nativeview-i18n shipped.",
                 "edge_cases": "Flip directional chevrons/back arrows; never flip checkmarks, clocks, search, close, or logos."
               },
               {
@@ -1726,7 +1726,7 @@
                 "id": "design-tokens-theming",
                 "name": "Design Token Architecture & Adaptive Theming",
                 "status": "done",
-                "evidence": "Compile-time OKLCH nve_ui::Theme (4 polarities, contrast-tested WCAG roles, spacing/radius/typography/elevation/motion/layer tokens), UiDensity, ThemeProvider, and scoped TraitOverrides shipped.",
+                "evidence": "Compile-time OKLCH nativeview_ui::Theme (4 polarities, contrast-tested WCAG roles, spacing/radius/typography/elevation/motion/layer tokens), UiDensity, ThemeProvider, and scoped TraitOverrides shipped.",
                 "edge_cases": "Instant theme switching without state loss; dark subtree inside light app."
               }
             ]
@@ -1739,28 +1739,28 @@
                 "id": "stateful-hot-reload",
                 "name": "Sub-Second Stateful Hot Reload",
                 "status": "done",
-                "evidence": "4-tier hot reload (Tier 1 RSX RowPatch, Tier 2 cdylib + signal_archive 3-way StateReconciler, Tier 3/4 incremental) + nve dev wait/status shipped.",
+                "evidence": "4-tier hot reload (Tier 1 RSX RowPatch, Tier 2 cdylib + signal_archive 3-way StateReconciler, Tier 3/4 incremental) + nv dev wait/status shipped.",
                 "edge_cases": "Preserving inputs, scroll, nav stack, and open dialogs across edits."
               },
               {
                 "id": "layout-recomposition-inspector",
                 "name": "Actionable Layout & Recomposition Diagnostics",
                 "status": "done",
-                "evidence": "Standalone packages/modules/inspector (InspectorFlags, InspectorNodeSnapshot, InspectorHeatTracker, CompactEdges, LayoutWarningFlags) with live Skia PaintLayer (nve-inspector-skia) and Web DomOverlayLayer (nve-inspector-web) overlays shipped alongside HeadlessBackend ASCII rects and Perfetto traces.",
+                "evidence": "Standalone packages/modules/inspector (InspectorFlags, InspectorNodeSnapshot, InspectorHeatTracker, CompactEdges, LayoutWarningFlags) with live Skia PaintLayer (nativeview-inspector-skia) and Web DomOverlayLayer (nativeview-inspector-web) overlays shipped alongside HeadlessBackend ASCII rects and Perfetto traces.",
                 "edge_cases": "Visual overflow badges, zero-size collapse diagnostics, per-phase frame budget attribution."
               },
               {
                 "id": "semantic-golden-testing",
                 "name": "Semantic UI Testing & Deterministic Golden Testing",
                 "status": "done",
-                "evidence": "SemanticTree queries (AccName 1.2, role-parity-locked with nve-accessibility), TestIdExt, and standalone dev-only nve-golden (strict + YIQ/AA diff, MaskRegion, out-of-tree artifacts, CPU/Metal parity) shipped.",
+                "evidence": "SemanticTree queries (AccName 1.2, role-parity-locked with nativeview-accessibility), TestIdExt, and standalone dev-only nativeview-golden (strict + YIQ/AA diff, MaskRegion, out-of-tree artifacts, CPU/Metal parity) shipped.",
                 "edge_cases": "Tolerance masking for dynamic regions; role/label queries resilient to styling refactors."
               },
               {
                 "id": "brownfield-embedding",
                 "name": "Predictable Packaging & Brownfield (Add-to-App) Embedding",
                 "status": "done",
-                "evidence": "nve-codegen multi-target exporters, opt-in modular packages/modules/*, thin native host shells, nve.toml build/run/xcframework pipeline, and nve-island shipped.",
+                "evidence": "nativeview-codegen multi-target exporters, opt-in modular packages/modules/*, thin native host shells, nativeview.toml build/run/xcframework pipeline, and nativeview-island shipped.",
                 "edge_cases": "Shared engine across multiple native ViewControllers/Activities; lazy pre-warming."
               }
             ]
@@ -1804,13 +1804,13 @@
                 "id": "docking-splitpane-treeview",
                 "name": "Docking Layouts, Nested SplitPane & Virtualized TreeView",
                 "status": "partial",
-                "evidence": "SplitPane shipped in nve-ui and dogfooded in studio-workspace; docking layouts and virtualized TreeView remain planned."
+                "evidence": "SplitPane shipped in nativeview-ui and dogfooded in studio-workspace; docking layouts and virtualized TreeView remain planned."
               },
               {
                 "id": "undo-redo-command-palette",
                 "name": "First-Class UndoRedoStack & Cmd+K Command Palette",
                 "status": "partial",
-                "evidence": "Cmd+K Command Palette shipped in nve-docs and studio-workspace; generic framework UndoRedoStack remains open."
+                "evidence": "Cmd+K Command Palette shipped in nativeview-docs and studio-workspace; generic framework UndoRedoStack remains open."
               },
               {
                 "id": "infinite-canvas-code-editor",
@@ -1834,7 +1834,7 @@
                 "id": "tv-watch-spatial-ui",
                 "name": "TV, Watch & Spatial 10-Foot UI",
                 "status": "partial",
-                "evidence": "nve-tv spatial focus engine, web/Android TV leaves, Kitchen Sink E2E, and nve xcframework tvOS/watchOS/visionOS builds shipped; physical TV/spatial device QA remains open."
+                "evidence": "nativeview-tv spatial focus engine, web/Android TV leaves, Kitchen Sink E2E, and nv xcframework tvOS/watchOS/visionOS builds shipped; physical TV/spatial device QA remains open."
               },
               {
                 "id": "pagination-printing-pdf",
@@ -1852,13 +1852,13 @@
                 "id": "fine-grained-signals-ssr",
                 "name": "Fine-Grained Signals & Headless/SSR/Offscreen Pipeline",
                 "status": "done",
-                "evidence": "Shipped across nve-dioxus, nve-backend-headless, and nve-ssr."
+                "evidence": "Shipped across nativeview-dioxus, nativeview-backend-headless, and nativeview-ssr."
               },
               {
                 "id": "compile-time-abi-codegen",
-                "name": "Compile-Time Safety & Zero-Cost #[derive(NveAbi)] / Direct-FFI Codegen",
+                "name": "Compile-Time Safety & Zero-Cost #[derive(NvAbi)] / Direct-FFI Codegen",
                 "status": "done",
-                "evidence": "Shipped across nve-abi, nve-abi-macros, nve-hybrid-macros, and nve-codegen."
+                "evidence": "Shipped across nativeview-abi, nativeview-abi-macros, nativeview-hybrid-macros, and nativeview-codegen."
               },
               {
                 "id": "workbench-time-travel-inspector",
@@ -1882,25 +1882,25 @@
         "id": 2,
         "name": "The Canvas-Only Web Trap",
         "position": "avoided",
-        "summary": "nve-backend-web renders real semantic DOM with content-addressed CSS, zero-CLS SSR/SSG, structural hydration, and pre-hydration event replay (no canvas-only web)."
+        "summary": "nativeview-backend-web renders real semantic DOM with content-addressed CSS, zero-CLS SSR/SSG, structural hydration, and pre-hydration event replay (no canvas-only web)."
       },
       {
         "id": 3,
         "name": "Treating Accessibility as a Bolt-On",
         "position": "partially-avoided",
-        "summary": "Focus management (FocusScope/FocusTrap/RovingFocus, zero-alloc unmount recovery, W3C :focus-visible), declarative shortcuts, ARIA semantics, standalone nve-accessibility, and skia-shell AccessKit sync are built in; live Windows UIA verification, gtk-shell reuse, and cross-host focus-event parity remain open."
+        "summary": "Focus management (FocusScope/FocusTrap/RovingFocus, zero-alloc unmount recovery, W3C :focus-visible), declarative shortcuts, ARIA semantics, standalone nativeview-accessibility, and skia-shell AccessKit sync are built in; live Windows UIA verification, gtk-shell reuse, and cross-host focus-event parity remain open."
       },
       {
         "id": 4,
         "name": "Ignoring Native Escape Hatches",
         "position": "avoided",
-        "summary": "Standalone Direct-FFI capability modules (camera, app-scene, desktop-menu, video, webview, blur, widgets), nve-island, and GestureArbitrator are first-class engine primitives."
+        "summary": "Standalone Direct-FFI capability modules (camera, app-scene, desktop-menu, video, webview, blur, widgets), nativeview-island, and GestureArbitrator are first-class engine primitives."
       },
       {
         "id": 5,
         "name": "Opaque Performance & Layout Diagnostics",
         "position": "avoided",
-        "summary": "Standalone nve-inspector live box-model and recomposition overlay (Skia + Web), headless ASCII/rect dumps, Perfetto traces, CountingAlloc zero-alloc guards, and 4-tier stateful hot reload are built in."
+        "summary": "Standalone nativeview-inspector live box-model and recomposition overlay (Skia + Web), headless ASCII/rect dumps, Perfetto traces, CountingAlloc zero-alloc guards, and 4-tier stateful hot reload are built in."
       }
     ]
   }

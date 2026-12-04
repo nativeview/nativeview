@@ -48,7 +48,7 @@ pub const EXAMPLE_PLATFORM_ALLOWLIST: &[&str] = &[
     "android", "ios", "linux", "macos", "web", "windows",
 ];
 
-/// Parse, serialization, or lookup error returned by `nve-progress-schema`.
+/// Parse, serialization, or lookup error returned by `nativeview-progress-schema`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SchemaError(pub String);
 

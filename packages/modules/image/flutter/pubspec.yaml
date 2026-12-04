@@ -1,7 +1,7 @@
-name: nve_image_flutter
+name: nativeview_image_flutter
 description: >-
-  Flutter nve.image module leaf: NveSceneImageCache and NveImageTablePainter painting
-  nve.res.image_src images via dart:ui Canvas, NveImagePlacement, and generated ImageTable specs.
+  Flutter nv.image module leaf: NvSceneImageCache and NvImageTablePainter painting
+  nv.res.image_src images via dart:ui Canvas, NvImagePlacement, and generated ImageTable specs.
 version: 0.1.0
 publish_to: none
 
@@ -12,17 +12,17 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
-  nve_image_dart:
+  nativeview_image_dart:
     path: ../dart
-  nve_media_fit:
+  nativeview_media_fit:
     path: ../../media-fit/dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

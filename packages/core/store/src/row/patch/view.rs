@@ -1,13 +1,13 @@
 //! Zero-copy borrowed views ([`RowPatchView`], [`TableOpsView`]), iterators, [`prop_written`],
 //! and the [`FlatResource`] implementation for [`RowPatch`].
 
-use nve_abi::table::{TableKey, Word, MAX_TABLE_WORDS};
-use nve_abi::Key64;
+use nativeview_abi::table::{TableKey, Word, MAX_TABLE_WORDS};
+use nativeview_abi::Key64;
 
 use crate::id::ResourceId;
 use crate::resource::FlatResource;
 use crate::resource::ingress::ValidatedWords;
-use crate::table::{NveTable, Prop, ResProp, ScalarField};
+use crate::table::{NvTable, Prop, ResProp, ScalarField};
 
 use super::{RowPatch, WordMask, WordOp, WordOpKind, MAX_PATCH_TABLES, WORD_OP_RESOURCE};
 
@@ -66,13 +66,13 @@ impl<'a> RowPatchView<'a> {
     }
 
     #[inline]
-    pub fn has_table<T: NveTable>(self) -> bool {
+    pub fn has_table<T: NvTable>(self) -> bool {
         self.table_ops(T::DESC.key).is_some()
     }
 
     /// Branchless masked apply onto `out` for table `T`. Returns `true` if `T` was present.
     #[inline]
-    pub fn apply_table<T: NveTable>(self, out: &mut [Word]) -> bool {
+    pub fn apply_table<T: NvTable>(self, out: &mut [Word]) -> bool {
         let Some(t) = self.table_ops(T::DESC.key) else {
             return false;
         };
@@ -82,7 +82,7 @@ impl<'a> RowPatchView<'a> {
 
     /// Masked apply onto `out` for table `T`, also recording every written bit in `written_masks`.
     #[inline]
-    pub fn apply_table_with_mask<T: NveTable>(
+    pub fn apply_table_with_mask<T: NvTable>(
         self,
         out: &mut [Word],
         written_masks: &mut [u32],
@@ -95,7 +95,7 @@ impl<'a> RowPatchView<'a> {
     }
 
     /// Reads `prop` directly from this flat view if all its words/bits are patched.
-    pub fn get_prop<T: NveTable, V: ScalarField>(self, prop: Prop<T, V>) -> Option<V> {
+    pub fn get_prop<T: NvTable, V: ScalarField>(self, prop: Prop<T, V>) -> Option<V> {
         let t = self.table_ops(T::DESC.key)?;
         let mut row = [0u32; MAX_TABLE_WORDS];
         let mut masks = [0u32; MAX_TABLE_WORDS];
@@ -109,7 +109,7 @@ impl<'a> RowPatchView<'a> {
     }
 
     /// Reads the patched [`ResourceId`] for `prop`, if set.
-    pub fn get_res_id<T: NveTable, R: FlatResource>(
+    pub fn get_res_id<T: NvTable, R: FlatResource>(
         self,
         prop: ResProp<T, R>,
     ) -> Option<ResourceId> {
@@ -166,7 +166,7 @@ impl<'a> TableOpsView<'a> {
     }
 
     #[inline]
-    fn apply_checked<T: NveTable>(
+    fn apply_checked<T: NvTable>(
         self,
         out: &mut [Word],
         written_masks: Option<&mut [u32]>,
@@ -242,7 +242,7 @@ impl Iterator for WordOpsIter<'_> {
 }
 
 #[inline]
-fn apply_ops_iter<T: NveTable>(
+fn apply_ops_iter<T: NvTable>(
     ops: impl Iterator<Item = WordOp>,
     out: &mut [Word],
     mut written_masks: Option<&mut [u32]>,
@@ -271,7 +271,7 @@ fn apply_ops_iter<T: NveTable>(
 }
 
 #[inline]
-pub(super) fn apply_ops_checked<T: NveTable>(
+pub(super) fn apply_ops_checked<T: NvTable>(
     ops: &[WordOp],
     out: &mut [Word],
     written_masks: Option<&mut [u32]>,
@@ -281,12 +281,12 @@ pub(super) fn apply_ops_checked<T: NveTable>(
 
 /// Returns `true` iff every word/bit required by `prop` is covered by `written_masks`.
 #[inline]
-pub fn prop_written<T: NveTable, V: ScalarField>(written_masks: &[u32], prop: Prop<T, V>) -> bool {
+pub fn prop_written<T: NvTable, V: ScalarField>(written_masks: &[u32], prop: Prop<T, V>) -> bool {
     let w = prop.word as usize;
     if w >= written_masks.len() || (written_masks[w] & prop.mask) != prop.mask {
         return false;
     }
-    if prop.val_word != nve_abi::table::NO_VAL_WORD {
+    if prop.val_word != nativeview_abi::table::NO_VAL_WORD {
         let vw = prop.val_word as usize;
         return vw < written_masks.len() && written_masks[vw] == u32::MAX;
     }
@@ -297,11 +297,11 @@ pub fn prop_written<T: NveTable, V: ScalarField>(written_masks: &[u32], prop: Pr
     true
 }
 
-/// Computes the safe word-0 explicit-mask `clear_mask` for an `#[nve_table(inherited)]` patch op,
+/// Computes the safe word-0 explicit-mask `clear_mask` for an `#[nv_table(inherited)]` patch op,
 /// masking out undeclared bits, any field with a skipped word, and any set bit whose field's
 /// complete bit/word mask was not written in `applied_masks` (mirroring [`prop_written`]).
 pub(crate) fn effective_inherited_explicit_clear(
-    desc: &nve_abi::table::TableDesc,
+    desc: &nativeview_abi::table::TableDesc,
     op: WordOp,
     skipped_words_mask: u32,
     applied_masks: &[u32; MAX_TABLE_WORDS],
@@ -318,7 +318,7 @@ pub(crate) fn effective_inherited_explicit_clear(
     for (b, f) in desc.fields.iter().take(32).enumerate() {
         let fw = usize::from(f.word);
         let mut field_words = if fw < words_len { 1u32 << fw } else { 0 };
-        if f.val_word != nve_abi::table::NO_VAL_WORD {
+        if f.val_word != nativeview_abi::table::NO_VAL_WORD {
             let vw = usize::from(f.val_word);
             if vw < words_len {
                 field_words |= 1u32 << vw;
@@ -331,7 +331,7 @@ pub(crate) fn effective_inherited_explicit_clear(
         let any_skipped = (skipped_words_mask & field_words) != 0;
         let fully_applied = if f.bits == 64 {
             fw + 1 < words_len && applied_masks[fw] == u32::MAX && applied_masks[fw + 1] == u32::MAX
-        } else if f.val_word != nve_abi::table::NO_VAL_WORD {
+        } else if f.val_word != nativeview_abi::table::NO_VAL_WORD {
             let vw = usize::from(f.val_word);
             fw < words_len
                 && vw < words_len
@@ -356,7 +356,7 @@ pub(crate) fn effective_inherited_explicit_clear(
 }
 
 impl FlatResource for RowPatch {
-    const KIND: Key64 = Key64::of("nve.res.row_patch");
+    const KIND: Key64 = Key64::of("nv.res.row_patch");
     type View<'a> = RowPatchView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

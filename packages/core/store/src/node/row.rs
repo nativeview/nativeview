@@ -1,13 +1,13 @@
 //! Hot 32-byte per-node [`NodeRow`] header and flag bit layout, compile-time locked to
-//! [`nve_abi::NveNodeRow`] for zero-copy FFI publication.
+//! [`nativeview_abi::NvNodeRow`] for zero-copy FFI publication.
 
 use crate::id::{NodeId, TableSet};
 use crate::span_pool::ChildSpan;
 use crate::table::TableSlot;
 
-/// Node is allocated (exported as `nve_abi::NVE_NODE_ROW_FLAG_LIVE`).
+/// Node is allocated (exported as `nativeview_abi::NV_NODE_ROW_FLAG_LIVE`).
 pub const LIVE: u8 = 1 << 0;
-/// Node is an inline descendant inside a paragraph root (exported as `nve_abi::NVE_NODE_ROW_FLAG_INLINE`).
+/// Node is an inline descendant inside a paragraph root (exported as `nativeview_abi::NV_NODE_ROW_FLAG_INLINE`).
 pub const INLINE: u8 = 1 << 1;
 /// Node's child list changed during the current frame (already queued).
 pub(crate) const CHILDREN_DIRTY: u8 = 1 << 2;
@@ -27,8 +27,8 @@ pub(crate) const CHILD_SEEN: u8 = 1 << 6;
 pub(crate) const ANCESTOR_MARK: u8 = 1 << 7;
 
 const _: () = {
-    assert!(LIVE == nve_abi::NVE_NODE_ROW_FLAG_LIVE);
-    assert!(INLINE == nve_abi::NVE_NODE_ROW_FLAG_INLINE);
+    assert!(LIVE == nativeview_abi::NV_NODE_ROW_FLAG_LIVE);
+    assert!(INLINE == nativeview_abi::NV_NODE_ROW_FLAG_INLINE);
     assert!((LIVE & INLINE) == 0);
     assert!(
         ((LIVE | INLINE) & (CHILDREN_DIRTY | DEAD_MASK | CREATED | CHILD_SEEN | ANCESTOR_MARK))
@@ -54,7 +54,7 @@ pub struct NodeRow {
     /// Highest-priority realizing [`TableSlot`] (`TableSlot::NONE` = plain container), see
     /// [`crate::RealizationOrder`].
     pub primary_slot: TableSlot,
-    /// Union of `nve_abi::table::effect` bits changed this frame.
+    /// Union of `nativeview_abi::table::effect` bits changed this frame.
     pub effects: u8,
     pub(crate) flags: u8,
 }
@@ -71,32 +71,32 @@ impl NodeRow {
     }
 }
 
-// Complete compile-time proof that `NodeRow` and `nve_abi::NveNodeRow` are bit-for-bit identical
+// Complete compile-time proof that `NodeRow` and `nativeview_abi::NvNodeRow` are bit-for-bit identical
 // in size, alignment compatibility, little-endian `[u32; 4]` bitset encoding, and EVERY field
 // offset (including `pub(crate)` `flags` and `ChildSpan::{off, len}`) for zero-copy C FFI export.
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
-    use nve_abi::NveNodeRow;
+    use nativeview_abi::NvNodeRow;
     assert!(cfg!(target_endian = "little"));
     assert!(size_of::<NodeRow>() == 32);
     assert!(align_of::<NodeRow>() == 32);
-    assert!(size_of::<NodeRow>() == size_of::<NveNodeRow>());
-    assert!(align_of::<NodeRow>() >= align_of::<NveNodeRow>());
+    assert!(size_of::<NodeRow>() == size_of::<NvNodeRow>());
+    assert!(align_of::<NodeRow>() >= align_of::<NvNodeRow>());
     assert!(size_of::<TableSet>() == size_of::<[u32; 4]>());
-    assert!(offset_of!(NodeRow, tables) == offset_of!(NveNodeRow, table_set));
-    assert!(offset_of!(NodeRow, parent) == offset_of!(NveNodeRow, parent));
+    assert!(offset_of!(NodeRow, tables) == offset_of!(NvNodeRow, table_set));
+    assert!(offset_of!(NodeRow, parent) == offset_of!(NvNodeRow, parent));
     assert!(
         offset_of!(NodeRow, children) + offset_of!(ChildSpan, off)
-            == offset_of!(NveNodeRow, child_off)
+            == offset_of!(NvNodeRow, child_off)
     );
     assert!(
         offset_of!(NodeRow, children) + offset_of!(ChildSpan, len)
-            == offset_of!(NveNodeRow, child_len)
+            == offset_of!(NvNodeRow, child_len)
     );
-    assert!(offset_of!(NodeRow, generation) == offset_of!(NveNodeRow, generation));
-    assert!(offset_of!(NodeRow, primary_slot) == offset_of!(NveNodeRow, primary_slot));
-    assert!(offset_of!(NodeRow, effects) == offset_of!(NveNodeRow, effects));
-    assert!(offset_of!(NodeRow, flags) == offset_of!(NveNodeRow, flags));
-    assert!(LIVE == nve_abi::NVE_NODE_ROW_FLAG_LIVE);
-    assert!(INLINE == nve_abi::NVE_NODE_ROW_FLAG_INLINE);
+    assert!(offset_of!(NodeRow, generation) == offset_of!(NvNodeRow, generation));
+    assert!(offset_of!(NodeRow, primary_slot) == offset_of!(NvNodeRow, primary_slot));
+    assert!(offset_of!(NodeRow, effects) == offset_of!(NvNodeRow, effects));
+    assert!(offset_of!(NodeRow, flags) == offset_of!(NvNodeRow, flags));
+    assert!(LIVE == nativeview_abi::NV_NODE_ROW_FLAG_LIVE);
+    assert!(INLINE == nativeview_abi::NV_NODE_ROW_FLAG_INLINE);
 };

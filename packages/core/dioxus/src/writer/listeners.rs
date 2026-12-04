@@ -4,24 +4,24 @@
 use std::any::Any;
 
 use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue};
-use nve_abi::table::TableKey;
-use nve_abi::{
+use nativeview_abi::table::TableKey;
+use nativeview_abi::{
     DragDropEvent, EventEnum, EventId, EventSet, InteractionEvent, LayoutEvent, ScrollEvent,
 };
-use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll};
-use nve_store::{ChangeSet, HasEvents, NodeId, NodeStore, NveTable, TableSlot, Transaction};
+use nativeview_tables::tables::{DragDrop, Interaction, Layout, Scroll};
+use nativeview_store::{ChangeSet, HasEvents, NodeId, NodeStore, NvTable, TableSlot, Transaction};
 
 use crate::table_attr::{TableAttr, TableWriter};
 
-use super::{NveMutationWriter, StoreMutationTx};
+use super::{NvMutationWriter, StoreMutationTx};
 
-/// [`NveMutationWriter::aux_event_flags`] bit of a generic `ontableevent` handler.
+/// [`NvMutationWriter::aux_event_flags`] bit of a generic `ontableevent` handler.
 const AUX_TABLE_EVENT: u8 = 1 << 0;
-/// [`NveMutationWriter::aux_event_flags`] bit of any custom named (`CustomEvent`) handler.
+/// [`NvMutationWriter::aux_event_flags`] bit of any custom named (`CustomEvent`) handler.
 const AUX_CUSTOM_EVENT: u8 = 1 << 1;
-use nve_store::MAX_TREE_DEPTH;
+use nativeview_store::MAX_TREE_DEPTH;
 
-impl NveMutationWriter {
+impl NvMutationWriter {
     #[inline]
     pub fn has_listener<T: HasEvents>(&self, node_id: NodeId, event: T::Event) -> bool {
         let mask = self.store.node_events_mask(T::slot(), node_id);
@@ -119,7 +119,7 @@ impl NveMutationWriter {
     fn node_has_table_event_listener(
         &self,
         nid: NodeId,
-        slot: Option<nve_store::TableSlot>,
+        slot: Option<nativeview_store::TableSlot>,
         bit: u32,
     ) -> bool {
         if (self.aux_event_flags.get(nid.index()).copied().unwrap_or(0) & AUX_TABLE_EVENT) != 0 {
@@ -160,7 +160,7 @@ impl NveMutationWriter {
         event: EventId,
         bubbles: bool,
     ) -> Option<ElementId> {
-        let slot = nve_store::slot_of(table);
+        let slot = nativeview_store::slot_of(table);
         let bit = if event.raw() < 32 { 1u32 << event.raw() } else { 0 };
         let mut cur = Some(node_id);
         for _ in 0..MAX_TREE_DEPTH {
@@ -239,9 +239,9 @@ impl StoreMutationTx<'_, '_> {
 }
 
 /// Generic [`TableWriter`] subscribing a node to a typed [`EventSet<T::Event>`] on any
-/// [`HasEvents`] table without adding per-table listener arms to `nve-dioxus`.
+/// [`HasEvents`] table without adding per-table listener arms to `nativeview-dioxus`.
 ///
-/// Pass directly to `nve_table` (implements [`IntoAttributeValue`]) or compose with sibling table
+/// Pass directly to `nv_table` (implements [`IntoAttributeValue`]) or compose with sibling table
 /// writers via [`TableListenerAttr::into_attr`] + [`TableAttr::chain`] / [`TableAttr::chain_all`].
 /// Updates touch only `T::LISTENERS` (`events_word`) and removal unsubscribes only its own bits
 /// without detaching `T`, preserving sibling data fields on the same table.
@@ -301,7 +301,7 @@ impl<T: HasEvents> IntoAttributeValue for TableListenerAttr<T> {
     }
 }
 
-/// Incrementally syncs [`NveMutationWriter::global_key_targets`] from the committed `ChangeSet`.
+/// Incrementally syncs [`NvMutationWriter::global_key_targets`] from the committed `ChangeSet`.
 pub(super) fn sync_global_key_targets(
     store: &NodeStore,
     changes: &ChangeSet,
@@ -363,7 +363,7 @@ impl<T: HasEvents> TableWriter for TableListenerAttr<T> {
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "type-erased Dioxus attribute diff: one downcast per changed `nve_table` attribute, after the writer TypeIds matched (never per node)"
+        reason = "type-erased Dioxus attribute diff: one downcast per changed `nv_table` attribute, after the writer TypeIds matched (never per node)"
     )]
     fn writes_same(&self, other: &dyn TableWriter) -> bool {
         (other as &dyn Any)
@@ -392,11 +392,11 @@ pub fn table_listener_attr<T: HasEvents>(events: EventSet<T::Event>) -> TableAtt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::SurfaceId;
+    use nativeview_abi::SurfaceId;
 
     #[test]
     fn global_key_targets_track_o1_empty_skip_and_lifecycle() {
-        let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+        let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
         let mut regular = Vec::new();
         let mut t1 = NodeId::NULL;
         let mut t2 = NodeId::NULL;

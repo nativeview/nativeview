@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.clipboard"
+    namespace = "io.github.nativeview.clipboard"
     compileSdk = 36
 
     defaultConfig {
@@ -30,5 +30,5 @@ android {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
+    api("io.github.nativeview:nativeview-host-java")
 }

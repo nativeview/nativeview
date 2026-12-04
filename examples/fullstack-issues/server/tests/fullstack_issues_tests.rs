@@ -14,21 +14,21 @@ use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use nve_example_issues_api::{
+use nativeview_example_issues_api::{
     AddComment, AddCommentInput, ApiError, CloseIssue, CloseIssueInput, CreateIssue,
     CreateIssueInput, GetIssue, Issue, IssueFilter, IssueId, IssueState, IssueTag, ListComments,
     ListIssues, RenameIssue, RenameIssueInput,
 };
-use nve_example_issues_server::auth::{
+use nativeview_example_issues_server::auth::{
     DEMO_NATIVE_BEARER_TOKEN, DEMO_WEB_COOKIE_TOKEN, SESSION_COOKIE_NAME,
 };
-use nve_example_issues_server::store::IssueStore;
-use nve_example_issues_server::{build_issues_server, IssuesHttpService};
-use nve_http_hyper::{serve_service_with_shutdown, HyperTransport};
-use nve_rpc::{
+use nativeview_example_issues_server::store::IssueStore;
+use nativeview_example_issues_server::{build_issues_server, IssuesHttpService};
+use nativeview_http_hyper::{serve_service_with_shutdown, HyperTransport};
+use nativeview_rpc::{
     call, CacheTag, CborCodec, RpcCodec, RpcError, RpcStatus, CONTENT_TYPE_FORM_URLENCODED,
 };
-use nve_server::DirectTransport;
+use nativeview_server::DirectTransport;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
@@ -414,7 +414,7 @@ async fn fullstack_issues_end_to_end_native_web_0js_and_mobile_skew() {
 #[tokio::test]
 async fn static_wasm_asset_handler_enforces_extension_allowlist_and_nosniff() {
     let tmp = std::env::temp_dir().join(format!(
-        "nve-issues-wasm-asset-test-{}",
+        "nv-issues-wasm-asset-test-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&tmp);

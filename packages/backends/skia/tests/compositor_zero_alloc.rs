@@ -8,18 +8,18 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::paint::{BackgroundFill, GradientStop};
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, ContainerType, Display, FlexDirection, Interaction,
     Isolation, Layout, Overflow, Position, Scroll, TextContent, Transform, Typography, Visual,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 use skia_safe::{Color, Color4f, Paint, Rect};
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
     PluginCanvas, SkiaTableSystem, TargetsOf,
 };
@@ -53,13 +53,13 @@ impl RasterFrame {
     }
 }
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
 /// Lightweight local `SkiaFrameHook` driving composite-only (`opacity` + `transform`) animations
-/// without depending on `nve-motion`.
+/// without depending on `nativeview-motion`.
 struct TestCompositeHook {
     target: NodeId,
     active: bool,
@@ -370,8 +370,8 @@ fn advance_animations_opacity_and_transform_120hz_zero_allocs() {
     assert_eq!(allocs, 0, "10x animation ticks + Skia raster replay must perform 0 allocs, got {allocs}");
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.compositor_zero_alloc.plugin", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.compositor_zero_alloc.plugin", storage = "sparse")]
 #[allow(dead_code)]
 struct RichPluginTable {
     #[effect(paint)]
@@ -703,7 +703,7 @@ fn incremental_layout_delta_1000_nodes_zero_allocs() {
     );
     backend.commit(&store, &changes).expect("init 1k block");
 
-    let mut headless_only = nve_backend_headless::HeadlessBackend::new();
+    let mut headless_only = nativeview_backend_headless::HeadlessBackend::new();
     headless_only.set_viewport(
         SurfaceId::ROOT,
         Viewport { width: 320.0, height: 240.0, scale_factor: 1.0 },

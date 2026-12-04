@@ -1,30 +1,30 @@
-//! End-to-end Frame-0 `NVE2` + live `TaffyStoreLayout` boot verification:
+//! End-to-end Frame-0 `NV02` + live `TaffyStoreLayout` boot verification:
 //! 1. 100% table & layout parity between live rendered `NodeStore` and Frame-0 booted replica.
-//! 2. Responsive viewport recomputation (identical `frame0.nve2` booted at mobile vs desktop).
+//! 2. Responsive viewport recomputation (identical `frame0.nv02` booted at mobile vs desktop).
 //! 3. `CountingAlloc` O(1)-allocation scaling guard comparing 1,000 vs 20,000 nodes after pre-sizing.
 
 #![cfg(not(target_arch = "wasm32"))]
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::{
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::tables::{
     core_realization_order, core_tables_schema_hash, FlexDirection, Interaction, Layout,
     TextContent, Typography, Visual,
 };
-use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
-use nve_abi::{EventSet, InteractionEvent, SurfaceId};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_abi::{EventSet, InteractionEvent, SurfaceId};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn temp_frame0_path(tag: &str) -> PathBuf {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "nve_headless_frame0_{}_{}_{}.nve2",
+        "nv_headless_frame0_{}_{}_{}.nv02",
         std::process::id(),
         seq,
         tag
@@ -150,7 +150,7 @@ fn frame0_boot_table_layout_parity_and_responsive_viewports() {
     };
     let path = temp_frame0_path("parity");
     let _ = std::fs::remove_file(&path);
-    Frame0File::save(&path, &live_store, meta).expect("save frame0.nve2");
+    Frame0File::save(&path, &live_store, meta).expect("save frame0.nv02");
 
     // 1. Boot at identical desktop viewport -> 100% table + layout rect parity.
     let mut desktop_backend = HeadlessBackend::new();
@@ -201,7 +201,7 @@ fn frame0_boot_table_layout_parity_and_responsive_viewports() {
         );
     }
 
-    // 2. Boot the EXACT SAME frame0.nve2 file at mobile viewport -> fresh responsive layout!
+    // 2. Boot the EXACT SAME frame0.nv02 file at mobile viewport -> fresh responsive layout!
     let mut mobile_backend = HeadlessBackend::new();
     mobile_backend.set_viewport(SurfaceId::ROOT, mobile);
     let mut mobile_replica = StoreWireReplica::new(mobile_backend, core_realization_order());
@@ -235,7 +235,7 @@ fn frame0_boot_table_layout_parity_and_responsive_viewports() {
 
 #[test]
 fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 
     let store_1k = build_flat_n_nodes(1_000);
     let store_20k = build_flat_n_nodes(20_000);
@@ -263,7 +263,7 @@ fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
         );
         let mut replica = StoreWireReplica::new(backend, core_realization_order());
         let mut scratch = Vec::with_capacity(4 * 1024 * 1024);
-        let (live, allocs) = nve_test_support::count_allocs(|| {
+        let (live, allocs) = nativeview_test_support::count_allocs(|| {
             let (footer, _) =
                 Frame0File::boot_into_replica_with_buf(path, meta, &mut scratch, &mut replica)
                     .expect("boot frame0");
@@ -277,7 +277,7 @@ fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
     let (live_20k, allocs_20k) = measure_boot(&path_20k);
     let _ = std::fs::remove_file(&path_1k);
     let _ = std::fs::remove_file(&path_20k);
-    eprintln!("[frame0_boot_tests] Full Frame-0 boot (read + validate + NVE2 decode + Taffy layout) allocs: 1k={allocs_1k}, 20k={allocs_20k}");
+    eprintln!("[frame0_boot_tests] Full Frame-0 boot (read + validate + NV02 decode + Taffy layout) allocs: 1k={allocs_1k}, 20k={allocs_20k}");
 
     assert_eq!(live_1k, 1_001);
     assert_eq!(live_20k, 20_001);
@@ -286,6 +286,6 @@ fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
     // pre-sizing (never growing proportionally to node count).
     assert!(
         allocs_20k <= allocs_1k + 16,
-        "Frame-0 full boot (read + validate + NVE2 decode + Taffy layout) must be O(1) allocs: 1k={allocs_1k}, 20k={allocs_20k}"
+        "Frame-0 full boot (read + validate + NV02 decode + Taffy layout) must be O(1) allocs: 1k={allocs_1k}, 20k={allocs_20k}"
     );
 }

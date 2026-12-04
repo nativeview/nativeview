@@ -10,13 +10,13 @@ use std::rc::Rc;
 use dioxus_core::{use_drop, use_hook};
 #[cfg(feature = "secure-store")]
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_dioxus::prelude::*;
+use nativeview_dioxus::prelude::*;
 #[cfg(feature = "secure-store")]
-use nve_dioxus::{DirectHostHandle, use_direct_host};
+use nativeview_dioxus::{DirectHostHandle, use_direct_host};
 #[cfg(feature = "secure-store")]
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 #[cfg(feature = "secure-store")]
-use nve_ui::{Button, ButtonSize, ButtonVariant, Input};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Input};
 
 #[cfg(feature = "secure-store")]
 use crate::collab::{StudioSyncController, try_use_studio_sync};
@@ -102,8 +102,8 @@ pub(crate) fn KeychainSyncRow() -> Element {
         rsx! {
             view {
                 test_id: "sync-keychain-status",
-                nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_row(),
-                text { nve_style: text_style(t.text.secondary, 9.0), "Keychain: Unavailable" }
+                nv_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_row(),
+                text { nv_style: text_style(t.text.secondary, 9.0), "Keychain: Unavailable" }
             }
         }
     }
@@ -164,25 +164,25 @@ pub(crate) fn KeychainSyncRow() -> Element {
         rsx! {
             view {
                 test_id: "sync-keychain-row",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .flex_col()
                     .gap(3.0),
                 text {
                     test_id: "sync-keychain-status",
-                    nve_style: text_style(t.text.secondary, 9.0),
+                    nv_style: text_style(t.text.secondary, 9.0),
                     "{status_text}"
                 }
                 if cur_status != KeychainStatus::Unavailable && !is_editing {
                     view {
-                        nve_style: row_style.clone(),
+                        nv_style: row_style.clone(),
                         if cur_status == KeychainStatus::AvailableUnloaded {
                             Button {
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
                                 test_id: Some("keychain-load-btn".into()),
-                                nve_style: Some(row_btn(Some(false))),
+                                nv_style: Some(row_btn(Some(false))),
                                 on_press: move |_| {
                                     let services = store.services();
                                     match direct_host::secure_store_get(
@@ -224,7 +224,7 @@ pub(crate) fn KeychainSyncRow() -> Element {
                             variant: ButtonVariant::Secondary,
                             size: ButtonSize::Sm,
                             test_id: Some("keychain-edit-btn".into()),
-                            nve_style: Some(row_btn(Some(false))),
+                            nv_style: Some(row_btn(Some(false))),
                             on_press: move |_| {
                                 clear_draft(draft);
                                 editor_open.set(true);
@@ -236,7 +236,7 @@ pub(crate) fn KeychainSyncRow() -> Element {
                                 variant: ButtonVariant::Destructive,
                                 size: ButtonSize::Sm,
                                 test_id: Some("keychain-clear-btn".into()),
-                                nve_style: Some(row_btn(None)),
+                                nv_style: Some(row_btn(None)),
                                 on_press: move |_| {
                                     let services = store.services();
                                     match direct_host::secure_store_delete(
@@ -277,12 +277,12 @@ pub(crate) fn KeychainSyncRow() -> Element {
                         },
                     }
                     view {
-                        nve_style: row_style,
+                        nv_style: row_style,
                         Button {
                             variant: ButtonVariant::Primary,
                             size: ButtonSize::Sm,
                             test_id: Some("keychain-save-btn".into()),
-                            nve_style: Some(row_btn(None)),
+                            nv_style: Some(row_btn(None)),
                             on_press: move |_| {
                                 commit_keychain_save(store, &h_save, sync_ctrl, draft, editor_open, status);
                             },
@@ -292,7 +292,7 @@ pub(crate) fn KeychainSyncRow() -> Element {
                             variant: ButtonVariant::Secondary,
                             size: ButtonSize::Sm,
                             test_id: Some("keychain-cancel-btn".into()),
-                            nve_style: Some(row_btn(Some(false))),
+                            nv_style: Some(row_btn(Some(false))),
                             on_press: move |_| {
                                 clear_draft(draft);
                                 editor_open.set(false);

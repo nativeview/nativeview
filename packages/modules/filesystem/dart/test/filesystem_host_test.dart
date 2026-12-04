@@ -3,9 +3,9 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:nve_filesystem_dart/nve_filesystem_dart.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 import 'package:test/test.dart';
 
 final class _FakePickerDelegate implements FilePickerDelegate {
@@ -27,27 +27,27 @@ final class _FakePickerDelegate implements FilePickerDelegate {
 
 typedef _StandardPathDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   int,
-  ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>,
+  ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>,
   ffi.Pointer<ffi.Void>,
 );
 typedef _PickFilesDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   int,
   ffi.Pointer<ffi.Uint8>,
   int,
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>,
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>,
   ffi.Pointer<ffi.Void>,
 );
 typedef _SaveFileDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   int,
   ffi.Pointer<ffi.Uint8>,
   int,
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>,
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>,
   ffi.Pointer<ffi.Void>,
 );
 
@@ -94,13 +94,13 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     // Live host temp directory must resolve to an existing path.
-    final liveTemp = DartFilesystemHost().standardPath(nveSurfaceToken(), StandardPathKind.temp);
+    final liveTemp = DartFilesystemHost().standardPath(nvSurfaceToken(), StandardPathKind.temp);
     expect(Directory(liveTemp).existsSync(), isTrue);
   });
 
   test('real dart:io file/dir helpers write atomically, read, list, and delete cleanly', () {
     final host = DartFilesystemHost();
-    final root = Directory.systemTemp.createTempSync('nve_fs_dart_test_');
+    final root = Directory.systemTemp.createTempSync('nv_fs_dart_test_');
     try {
       final sub = '${root.path}/nested/sub';
       host.ensureDirectorySync(sub);
@@ -158,30 +158,30 @@ void main() {
 
     // No delegate attached -> honest Unsupported.
     await expectLater(
-      host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 1),
+      host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 1),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     await expectLater(
-      host.saveFile(nveSurfaceToken(), saveOpts, requestId: 2),
+      host.saveFile(nvSurfaceToken(), saveOpts, requestId: 2),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
 
-    // Delegate returns null -> user dismissed dialog -> Ok(vec![]) / Ok(None) per filesystem.nve.rs.
+    // Delegate returns null -> user dismissed dialog -> Ok(vec![]) / Ok(None) per filesystem.nv.rs.
     final delegate = _FakePickerDelegate();
     host.attachPicker(delegate);
-    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 3), isEmpty);
-    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 4), isNull);
+    expect(await host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 3), isEmpty);
+    expect(await host.saveFile(nvSurfaceToken(), saveOpts, requestId: 4), isNull);
 
     // Delegate returns chosen paths -> succeeds.
     delegate.onPick = (opts, _) async => <String>['/tmp/a.txt', '/tmp/b.txt'];
     delegate.onSave = (opts, _) async => '/tmp/${opts.defaultName}';
-    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 5), ['/tmp/a.txt', '/tmp/b.txt']);
-    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 6), '/tmp/note.txt');
+    expect(await host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 5), ['/tmp/a.txt', '/tmp/b.txt']);
+    expect(await host.saveFile(nvSurfaceToken(), saveOpts, requestId: 6), '/tmp/note.txt');
 
     // Explicit cancel(requestId) notifies delegate and cancels pending future.
     final pendingGate = Completer<List<String>?>();
     delegate.onPick = (_, __) => pendingGate.future;
-    final fut = host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 77);
+    final fut = host.pickFiles(nvSurfaceToken(), pickOpts, requestId: 77);
     expect(host.pendingRequestCount, 1);
     host.cancel(77);
     expect(delegate.cancelledIds, [77]);
@@ -198,7 +198,7 @@ void main() {
     final host = DartFilesystemHost(pickerDelegate: delegate);
     final reg = FilesystemHostRegistration(host);
     final replies = <(int, int, Uint8List)>[];
-    final doneCallable = ffi.NativeCallable<NveAsyncBytesDoneNative>.isolateLocal(
+    final doneCallable = ffi.NativeCallable<NvAsyncBytesDoneNative>.isolateLocal(
       (ffi.Pointer<ffi.Void> _, int reqId, int status, ffi.Pointer<ffi.Uint8> ptr, int len) {
         replies.add((reqId, status, directTryReadBorrowedBytes(ptr, len) ?? Uint8List(0)));
       },
@@ -208,7 +208,7 @@ void main() {
       final stdFn = ops.standardPath.asFunction<_StandardPathDart>();
       final pickFn = ops.pickFiles.asFunction<_PickFilesDart>();
       final saveFn = ops.saveFile.asFunction<_SaveFileDart>();
-      final surface = nveSurfaceToken(surfaceId: 2, reloadGen: 1);
+      final surface = nvSurfaceToken(surfaceId: 2, reloadGen: 1);
 
       final sink = DirectBytesSink();
       try {

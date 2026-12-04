@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-date-text`: deterministic countdown/timer/relative/UTC
+//! Criterion micro-benchmarks for `nativeview-date-text`: deterministic countdown/timer/relative/UTC
 //! formatting and ISO-8601 UTC serialization.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,7 +9,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_date_text::{write_iso8601_utc, DateText, DateTextMode};
+    use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode};
 
     fn bench_date_text_format(c: &mut Criterion) {
         let mut buf = String::with_capacity(64);

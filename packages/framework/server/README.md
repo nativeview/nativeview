@@ -1,4 +1,4 @@
-# `nve-server`
+# `nativeview-server`
 
 Runtime-agnostic, sans-I/O HTTP RPC server core for `native-view-engine`.
 
@@ -7,11 +7,11 @@ Runtime-agnostic, sans-I/O HTTP RPC server core for `native-view-engine`.
 - **`RpcRegistry` / `RpcRegistryBuilder`**: registers `Procedure` handlers with by-value `Cx<S, U>`, compiles a sorted `Box<[(ProcId, Entry)]>` table (panicking on startup hash or name collisions), and dispatches with zero heap allocations on lookup.
 - **`CsrfPolicy`**: standalone composable request-security layer enforcing canonical allowed `Origin`s, `Sec-Fetch-Site` fail-closed rules, strict `Content-Type` matching on CBOR RPC, and safe same-origin redirect validation.
 - **`AuthResolver`**: unified principal extraction separating `Authorization: Bearer` (ignoring cookies when present) and `HttpOnly; SameSite=Lax` cookies.
-- **`Server` / `DirectTransport`**: pure sans-I/O `http::Request<Bytes> -> http::Response<Bytes>` handler runnable on Hyper, Axum (`nve-http-hyper`), in-process tests, and `wasm32-wasip2`.
+- **`Server` / `DirectTransport`**: pure sans-I/O `http::Request<Bytes> -> http::Response<Bytes>` handler runnable on Hyper, Axum (`nativeview-http-hyper`), in-process tests, and `wasm32-wasip2`.
 
 ```rust
-use nve_rpc::{procedures, DomainStatus, Procedure};
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
+use nativeview_rpc::{procedures, DomainStatus, Procedure};
+use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -46,7 +46,7 @@ let _server = Server::new(
 ## Verification
 
 ```bash
-cargo test -p nve-server
-cargo check -p nve-server --target wasm32-wasip2
-cargo bench -p nve-server --no-run
+cargo test -p nativeview-server
+cargo check -p nativeview-server --target wasm32-wasip2
+cargo bench -p nativeview-server --no-run
 ```

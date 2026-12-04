@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Real Live 3-Tier Chrome CDP + Native QUIC E2E Suite for Aether Studio (`nve-sync` Slice 4).
+ * Real Live 3-Tier Chrome CDP + Native QUIC E2E Suite for Aether Studio (`nativeview-sync` Slice 4).
  *
  * Drives ALL THREE TIERS simultaneously in ONE live `studio-sync-server` Room:
- * - Tier 1 (Tab 1 & Tab 2): Real Headless Chrome WASM Studio (`nve-sync-web`) over TLS WSS.
+ * - Tier 1 (Tab 1 & Tab 2): Real Headless Chrome WASM Studio (`nativeview-sync-web`) over TLS WSS.
  * - Tier 2 (Native Rust): Real `WireSyncTransport` peer over QUIC (`studio-sync-server --native-peer`).
  * - Tier 3 (Tab 3): Real Headless Chrome tab with JavaScript DISABLED via CDP
  *   (`Emulation.setScriptExecutionDisabled({ value: true })`) streaming HTTP/2 Declarative Shadow DOM
- *   `<slot>` updates and submitting 0-JS `<form method="POST" target="nve-sink">` (`204 No Content`).
+ *   `<slot>` updates and submitting 0-JS `<form method="POST" target="nv-sink">` (`204 No Content`).
  *
  * Usage:
  *   node examples/studio-workspace/e2e/sync_three_tier_e2e.mjs [--rebuild] [--screenshot-dir <dir>]
@@ -54,7 +54,7 @@ function parseArgs(argv) {
 
 function findChromeBinary() {
   const candidates = [
-    process.env.NVE_CHROME_BIN,
+    process.env.NV_CHROME_BIN,
     process.env.CHROME_BIN,
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
@@ -72,19 +72,19 @@ function findChromeBinary() {
     const res = spawnSync("which", [name], { encoding: "utf8" });
     if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
   }
-  throw new Error("Headless Chrome/Chromium binary not found (set NVE_CHROME_BIN).");
+  throw new Error("Headless Chrome/Chromium binary not found (set NV_CHROME_BIN).");
 }
 
 function ensureBuilt(rebuild) {
   if (rebuild || !fs.existsSync(SERVER_BIN)) {
-    console.log("==> Building studio-sync-server (-p nve-studio-sync-server)...");
+    console.log("==> Building studio-sync-server (-p nativeview-studio-sync-server)...");
     const res = spawnSync(
       "cargo",
       [
         "build",
         "--locked",
         "-p",
-        "nve-studio-sync-server",
+        "nativeview-studio-sync-server",
         "--bin",
         "studio-sync-server",
       ],
@@ -175,7 +175,7 @@ function computeSpkiPinFromCertHex(derHex) {
 }
 
 async function launchChrome(chromeBin, spkiPins = []) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nve-studio-sync-cdp-"));
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-studio-sync-cdp-"));
   const chromeArgs = [
     "--headless=new",
     "--remote-debugging-port=0",
@@ -194,8 +194,8 @@ async function launchChrome(chromeBin, spkiPins = []) {
   } else {
     chromeArgs.push("--ignore-certificate-errors", "--allow-insecure-localhost");
   }
-  if (process.env.NVE_CHROME_NETLOG) {
-    chromeArgs.push(`--log-net-log=${process.env.NVE_CHROME_NETLOG}`);
+  if (process.env.NV_CHROME_NETLOG) {
+    chromeArgs.push(`--log-net-log=${process.env.NV_CHROME_NETLOG}`);
   }
   chromeArgs.push("about:blank");
   const proc = spawn(chromeBin, chromeArgs, { stdio: ["ignore", "pipe", "pipe"] });
@@ -435,8 +435,8 @@ async function inspectZeroJsDom(cdp) {
   walkDomNodes(root, (n) => {
     if (n.shadowRootType === "open") hasShadowRoot = true;
     if (n.nodeName === "SCRIPT") hasScriptTag = true;
-    if (n.nodeName === "IFRAME" && getAttr(n, "name") === "nve-sink") hasSinkIframe = true;
-    if (getAttr(n, "data-nve-slot") === "studio-live-output") {
+    if (n.nodeName === "IFRAME" && getAttr(n, "name") === "nv-sink") hasSinkIframe = true;
+    if (getAttr(n, "data-nv-slot") === "studio-live-output") {
       outputSlots.push(n);
     }
     const tid = getAttr(n, "data-testid");
@@ -833,7 +833,7 @@ async function main() {
       `Expected Tab 3 DSD to show 3 online peers, got: ${dsdInitial.latestText}`,
     );
     console.log(
-      `    PASS: Tab 3 loaded over HTTP/2 (${liveRespProtocol}) with JS disabled, DSD shadowroot=open, iframe nve-sink present, 0 <script> tags.`,
+      `    PASS: Tab 3 loaded over HTTP/2 (${liveRespProtocol}) with JS disabled, DSD shadowroot=open, iframe nv-sink present, 0 <script> tags.`,
     );
 
     // 3. Bidirectional 3-tier edits: Tab 1 (WASM) -> Tab 2 (WASM) + Native QUIC + Tab 3 (0-JS DSD), then Native -> All!
@@ -999,7 +999,7 @@ async function main() {
 
     // 30 Hz pointer burst in Tab 1 -> Tab 2 follows smoothly with 0 CSS rule leaks, Tab 3 gets 0 DSD slots!
     await sleep(150);
-    const rulesBeforeBurst = await evalJs(tab2.cdp, `window.__nveController.stylesheet_rule_count()`);
+    const rulesBeforeBurst = await evalJs(tab2.cdp, `window.__nvController.stylesheet_rule_count()`);
     assert(
       typeof rulesBeforeBurst === "number" && rulesBeforeBurst > 0,
       `Expected positive stylesheet_rule_count(), got ${rulesBeforeBurst}`,
@@ -1030,7 +1030,7 @@ async function main() {
       ),
     );
     await sleep(200);
-    const rulesAfterBurst = await evalJs(tab2.cdp, `window.__nveController.stylesheet_rule_count()`);
+    const rulesAfterBurst = await evalJs(tab2.cdp, `window.__nvController.stylesheet_rule_count()`);
     assert(
       rulesAfterBurst === rulesBeforeBurst,
       `30 Hz remote cursor moves leaked dynamic CSS rules: ${rulesBeforeBurst} -> ${rulesAfterBurst}`,
@@ -1044,8 +1044,8 @@ async function main() {
       `    PASS: Cursors matched getBoundingClientRect() <=4px, passed elementFromPoint through, leaked 0 CSS rules (${rulesAfterBurst}), and caused 0 DSD updates on Tab 3 (slots=${dsdAfterBurst.outputSlotCount}).`,
     );
 
-    // 5. Tab 3 zero-JS <form target="nve-sink"> submit -> HTTP 204, 0 reload, CSRF 403, CSWSH 403, HTTP static isolation!
-    console.log(`==> [${dt()}] [5/6] Submitting 0-JS <form target='nve-sink'> in Tab 3 (204, 0 reload, CSRF/CSWSH 403)...`);
+    // 5. Tab 3 zero-JS <form target="nv-sink"> submit -> HTTP 204, 0 reload, CSRF 403, CSWSH 403, HTTP static isolation!
+    console.log(`==> [${dt()}] [5/6] Submitting 0-JS <form target='nv-sink'> in Tab 3 (204, 0 reload, CSRF/CSWSH 403)...`);
     const csrfStatus = await sendCrossOriginCsrfPost(HTTPS_ORIGIN);
     assert(csrfStatus === 403, `Expected cross-origin CSRF POST -> 403 Forbidden, got ${csrfStatus}`);
     const cswshStatus = await sendCrossOriginWssUpgrade(WSS_URL);
@@ -1068,7 +1068,7 @@ async function main() {
     await waitFor("0-JS form POST returns HTTP 204 No Content", () => formPostStatus === 204);
     assert(
       mainFrameNavCount === navBeforeSubmit,
-      `0-JS target='nve-sink' form must NOT reload main frame (navs: ${navBeforeSubmit} -> ${mainFrameNavCount})`,
+      `0-JS target='nv-sink' form must NOT reload main frame (navs: ${navBeforeSubmit} -> ${mainFrameNavCount})`,
     );
     await waitFor("Tab 3 0-JS DSD updates live with ZeroJS Form 204 Title", async () => {
       const snap = await inspectZeroJsDom(tab3.cdp);
@@ -1175,8 +1175,8 @@ async function main() {
       evalJs(
         tabWt.cdp,
         `(() => {
-          const snap = localStorage.getItem("nve:snap:studio:v4");
-          const state = localStorage.getItem("nve:state:studio:v4");
+          const snap = localStorage.getItem("nv:snap:studio:v4");
+          const state = localStorage.getItem("nv:state:studio:v4");
           return snap && state ? { snap, state } : null;
         })()`,
       ),
@@ -1189,9 +1189,9 @@ async function main() {
     const wtCheck = await evalJs(
       tabWt.cdp,
       `({
-        restored: document.getElementById("app")?.dataset?.nveRestored ?? null,
-        snap: localStorage.getItem("nve:snap:studio:v4"),
-        state: localStorage.getItem("nve:state:studio:v4"),
+        restored: document.getElementById("app")?.dataset?.nvRestored ?? null,
+        snap: localStorage.getItem("nv:snap:studio:v4"),
+        state: localStorage.getItem("nv:state:studio:v4"),
       })`,
     );
     assert(

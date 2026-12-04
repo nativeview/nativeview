@@ -1,13 +1,13 @@
 //! Shared types, table-attribute writers, and style builders for [`super::Table`].
 
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{table_attr, TableAttr};
-use nve_store::{NodeId, Transaction};
-use nve_accessibility::{TableSemantics, TableSortDirection};
-use nve_tables::tables::{Overflow, OverflowWrap, TextAlign};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{table_attr, TableAttr};
+use nativeview_store::{NodeId, Transaction};
+use nativeview_accessibility::{TableSemantics, TableSortDirection};
+use nativeview_tables::tables::{Overflow, OverflowWrap, TextAlign};
 #[cfg(feature = "web-html")]
-use nve_web_html::{DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement};
+use nativeview_web_html::{DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement};
 
 use crate::components::interactive::{active_bg, hover_bg};
 use crate::theme::Theme;
@@ -214,13 +214,13 @@ pub(super) fn html_table_cell_attr(
 #[cfg(feature = "web-html")]
 fn write_numeric_data_attr(tx: &mut Transaction<'_>, node: NodeId, _: &()) {
     static NUMERIC_ATTRS: std::sync::LazyLock<DataAttrList> = std::sync::LazyLock::new(|| {
-        DataAttrList::from_pairs(vec![("nve-numeric".to_owned(), "true".to_owned())])
+        DataAttrList::from_pairs(vec![("nv-numeric".to_owned(), "true".to_owned())])
     });
     tx.edit::<HtmlDataAttrs>(node)
         .entries(Some(NUMERIC_ATTRS.clone()));
 }
 
-/// Zero-per-render-allocation `data-nve-numeric="true"` table attribute for numeric cells.
+/// Zero-per-render-allocation `data-nv-numeric="true"` table attribute for numeric cells.
 #[inline]
 pub(super) fn numeric_data_attr() -> Option<TableAttr> {
     #[cfg(feature = "web-html")]
@@ -254,7 +254,7 @@ pub(super) fn table_wrapper_style(theme: &Theme, sticky_header: bool) -> TypedSt
 /// Cell style shared by [`super::TableHeaderCell`] and [`super::TableCell`].
 ///
 /// Uses `flex-basis: 0px` + `flex-grow` (NOT `width: 0px`) so Taffy/Skia distributes column widths
-/// evenly while Web's `:where(th.nve, td.nve) { display: table-cell; width: auto }` remains
+/// evenly while Web's `:where(th.nv, td.nv) { display: table-cell; width: auto }` remains
 /// untouched. Negative top/left 1px margins overlap adjacent borders on Skia/Taffy into crisp
 /// single-edge dividers and are ignored by CSS 2.1 on Web `display: table-cell`.
 pub(super) fn base_cell_style(

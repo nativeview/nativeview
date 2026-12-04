@@ -7,12 +7,12 @@ mod native_bench {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::{CpuSkiaSurface, FramePaintLayers, PaintLayer, SkiaBackend};
-    use nve_inspector_skia::{InspectorFlags, SkiaInspector};
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{FlexDirection, FlexWrap, Layout, Position, Visual};
+    use nativeview_abi::{ColorRgba, SurfaceId};
+    use nativeview_backend_skia::{CpuSkiaSurface, FramePaintLayers, PaintLayer, SkiaBackend};
+    use nativeview_inspector_skia::{InspectorFlags, SkiaInspector};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_tables::tables::{FlexDirection, FlexWrap, Layout, Position, Visual};
 
     /// Builds a 40×25 flex-wrap grid (1,000 cells of 20×24) completely inside the 800×600 viewport
     /// so `LAYOUT_WARNINGS` scans every live node rather than bailing early on offscreen rows.

@@ -3,7 +3,7 @@
 use crate::id::{NodeId, NodeIndex};
 use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, NodeStore};
 use crate::tx::{touch, TxCore};
-use nve_abi::table::effect;
+use nativeview_abi::table::effect;
 
 impl TxCore<'_> {
     #[inline]

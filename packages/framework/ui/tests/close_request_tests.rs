@@ -6,10 +6,10 @@
 mod common;
 
 use common::UiHarness;
-use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
-use nve_ui::{use_shortcut, ModFlags, NamedShortcutKey, ShortcutProvider, ShortcutSpec};
+use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
+use nativeview_ui::{use_shortcut, ModFlags, NamedShortcutKey, ShortcutProvider, ShortcutSpec};
 
 /// Dispatches one `KeyDown` targeting `tid` (as a host does: one batch, then a render).
 fn key(h: &mut UiHarness, tid: &str, key: &str, flags: EventFlags) -> bool {
@@ -142,7 +142,7 @@ fn non_escapable_modal_blocks_close_requests_beneath_it() {
     assert_eq!(h.text_of("state"), "true:0|true:0");
     assert_eq!(
         h.overlay_row(h.find("sticky")).map(|(_, _, f)| f
-            .contains(nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE)),
+            .contains(nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE)),
         Some(false)
     );
 

@@ -3,15 +3,15 @@
 
 #![allow(dead_code)]
 
-use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
-use nve_tables::tables::{Accessibility, AriaRole, TextContent, Typography, Visual};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, Str, TableSlot, Transaction};
+use nativeview_backend_web::html::write_attr as push_attr;
+use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent, Typography, Visual};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, Str, TableSlot, Transaction};
 
 /// 3P semantic tag override (supplies `<table>`/`<tr>`/`<select>`/... without module deps).
-#[derive(NveTable)]
-#[nve_table(name = "test.tag_override", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "test.tag_override", storage = "sparse", flags = "publish")]
 pub struct TagOverride {
     #[effect(realize)]
     tag: Str,
@@ -30,8 +30,8 @@ impl WebTableSystem for TagOverrideSystem {
 }
 
 /// 3P streaming boundary test table exercising `WebTableCaps::SSR_SLOT` without module deps.
-#[derive(NveTable)]
-#[nve_table(name = "test.stream_marker", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "test.stream_marker", storage = "sparse", flags = "publish")]
 pub struct TestStreamMarker {
     #[effect(semantics)]
     stream_slot: Str,
@@ -74,10 +74,10 @@ impl WebTableSystem for TestStreamMarkerSystem {
             return;
         };
         if !row.stream_slot().is_empty() {
-            push_attr("data-nve-stream-slot", row.stream_slot(), out);
+            push_attr("data-nv-stream-slot", row.stream_slot(), out);
         }
         if !row.suspense().is_empty() {
-            push_attr("data-nve-suspense", row.suspense(), out);
+            push_attr("data-nv-suspense", row.suspense(), out);
         }
     }
 }

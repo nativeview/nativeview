@@ -1,10 +1,10 @@
-//! Shared types, error mapping, device/format parsing, and thread-safe state for `nve-camera-web`.
+//! Shared types, error mapping, device/format parsing, and thread-safe state for `nativeview-camera-web`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_camera::{
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_camera::{
     emit_camera_interrupted, emit_camera_session_state_changed, CameraConstraintKind,
     CameraDeviceInfo, CameraDimensions, CameraFormatInfo, CameraInterruptionReason,
     CameraLensKind, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
@@ -42,11 +42,11 @@ impl CancelFilter {
     }
 }
 
-pub(crate) type AsyncPermDone = Box<dyn FnOnce(Result<CameraPermissionState, NveModStatus>) + Send>;
-pub(crate) type AsyncOpenDone = Box<dyn FnOnce(Result<u32, NveModStatus>) + Send>;
-pub(crate) type AsyncUnitDone = Box<dyn FnOnce(Result<(), NveModStatus>) + Send>;
-pub(crate) type AsyncPhotoDone = Box<dyn FnOnce(Result<CapturedPhoto, NveModStatus>) + Send>;
-pub(crate) type AsyncVideoDone = Box<dyn FnOnce(Result<RecordedVideo, NveModStatus>) + Send>;
+pub(crate) type AsyncPermDone = Box<dyn FnOnce(Result<CameraPermissionState, NvModStatus>) + Send>;
+pub(crate) type AsyncOpenDone = Box<dyn FnOnce(Result<u32, NvModStatus>) + Send>;
+pub(crate) type AsyncUnitDone = Box<dyn FnOnce(Result<(), NvModStatus>) + Send>;
+pub(crate) type AsyncPhotoDone = Box<dyn FnOnce(Result<CapturedPhoto, NvModStatus>) + Send>;
+pub(crate) type AsyncVideoDone = Box<dyn FnOnce(Result<RecordedVideo, NvModStatus>) + Send>;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) enum PendingCameraCallback {
@@ -61,11 +61,11 @@ pub(crate) enum PendingCameraCallback {
 impl PendingCameraCallback {
     pub(crate) fn cancel(self) {
         match self {
-            Self::Permission(cb) => cb(Err(NveModStatus::Cancelled)),
-            Self::OpenSession(cb) => cb(Err(NveModStatus::Cancelled)),
-            Self::ConfigureSession(cb) => cb(Err(NveModStatus::Cancelled)),
-            Self::TakePhoto(cb) => cb(Err(NveModStatus::Cancelled)),
-            Self::StopRecording(cb) => cb(Err(NveModStatus::Cancelled)),
+            Self::Permission(cb) => cb(Err(NvModStatus::Cancelled)),
+            Self::OpenSession(cb) => cb(Err(NvModStatus::Cancelled)),
+            Self::ConfigureSession(cb) => cb(Err(NvModStatus::Cancelled)),
+            Self::TakePhoto(cb) => cb(Err(NvModStatus::Cancelled)),
+            Self::StopRecording(cb) => cb(Err(NvModStatus::Cancelled)),
         }
     }
 }
@@ -129,7 +129,7 @@ pub(crate) struct WebCameraShared {
     pub(crate) devices: Mutex<Vec<CameraDeviceInfo>>,
     pub(crate) sessions: Mutex<BTreeMap<u32, WebSessionMeta>>,
     frames: Mutex<BTreeMap<u32, SessionFramePipeline>>,
-    pub(crate) sink: Mutex<Option<NveDirectEventSink>>,
+    pub(crate) sink: Mutex<Option<NvDirectEventSink>>,
 }
 
 impl WebCameraShared {
@@ -142,7 +142,7 @@ impl WebCameraShared {
         }
     }
 
-    pub(crate) fn event_sink(&self) -> Option<NveDirectEventSink> {
+    pub(crate) fn event_sink(&self) -> Option<NvDirectEventSink> {
         *self.sink.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -383,28 +383,28 @@ impl WebCameraShared {
 }
 
 /// Maps a browser `DOMException.name` from `MediaDevices` / `ImageCapture` / `MediaRecorder`
-/// into [`NveModStatus`].
+/// into [`NvModStatus`].
 #[inline]
-pub fn map_web_camera_error_name(name: &str) -> NveModStatus {
+pub fn map_web_camera_error_name(name: &str) -> NvModStatus {
     if name.eq_ignore_ascii_case("NotAllowedError")
         || name.eq_ignore_ascii_case("SecurityError")
         || name.eq_ignore_ascii_case("PermissionDeniedError")
     {
-        NveModStatus::PermissionDenied
+        NvModStatus::PermissionDenied
     } else if name.eq_ignore_ascii_case("NotFoundError")
         || name.eq_ignore_ascii_case("DevicesNotFoundError")
     {
-        NveModStatus::NotFound
+        NvModStatus::NotFound
     } else if name.eq_ignore_ascii_case("OverconstrainedError")
         || name.eq_ignore_ascii_case("TypeError")
     {
-        NveModStatus::InvalidArg
+        NvModStatus::InvalidArg
     } else if name.eq_ignore_ascii_case("NotSupportedError") {
-        NveModStatus::Unsupported
+        NvModStatus::Unsupported
     } else if name.eq_ignore_ascii_case("AbortError") {
-        NveModStatus::Cancelled
+        NvModStatus::Cancelled
     } else {
-        NveModStatus::IoError
+        NvModStatus::IoError
     }
 }
 
@@ -469,11 +469,11 @@ pub struct WebSessionTargets {
 }
 
 /// Validates cross-platform session configuration invariants before opening or reconfiguring a session.
-pub fn validate_web_session_config(config: &CameraSessionConfig) -> Result<(), NveModStatus> {
+pub fn validate_web_session_config(config: &CameraSessionConfig) -> Result<(), NvModStatus> {
     if let Some(dims) = config.max_photo_dimensions
         && (dims.width == 0 || dims.height == 0)
     {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     Ok(())
 }
@@ -515,12 +515,12 @@ pub fn default_browser_formats(active_meta: Option<&WebSessionMeta>) -> Vec<Came
 }
 
 /// Resolves browser `getUserMedia` ideal dimensions/FPS and `ImageCapture` still targets from
-/// `format_id`, `constraints`, and `max_photo_dimensions`. Returns `Err(NveModStatus::NotFound)`
+/// `format_id`, `constraints`, and `max_photo_dimensions`. Returns `Err(NvModStatus::NotFound)`
 /// when an explicit `format_id` does not exist in `default_browser_formats(active_meta)`.
 pub fn resolve_web_session_targets(
     config: &CameraSessionConfig,
     active_meta: Option<&WebSessionMeta>,
-) -> Result<WebSessionTargets, NveModStatus> {
+) -> Result<WebSessionTargets, NvModStatus> {
     validate_web_session_config(config)?;
     let mut video_w = 0u32;
     let mut video_h = 0u32;
@@ -535,7 +535,7 @@ pub fn resolve_web_session_targets(
     if let Some(fid) = config.format_id {
         let fmts = default_browser_formats(active_meta);
         let Some(matched) = fmts.into_iter().find(|f| f.format_id == fid) else {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         };
         video_w = matched.video_width;
         video_h = matched.video_height;

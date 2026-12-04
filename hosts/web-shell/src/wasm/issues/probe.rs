@@ -8,31 +8,31 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
 use bytes::Bytes;
-use nve_example_issues_api::{
+use nativeview_example_issues_api::{
     AddComment, AddCommentInput, ApiError, GetIssue, IssueFilter, IssueId, ListIssues,
 };
-use nve_http_web::{CredentialsMode, FetchConfig, FetchTransport};
-use nve_rpc::{
+use nativeview_http_web::{CredentialsMode, FetchConfig, FetchTransport};
+use nativeview_rpc::{
     CONTENT_TYPE_CBOR, Effect, ProcId, RawCall, RpcError, RpcStatus, Tag64, Transport,
     TransportErrorKind, call,
 };
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen(inline_js = "export function nve_issues_deferred() {
+#[wasm_bindgen(inline_js = "export function nv_issues_deferred() {
   let resolve, reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 }
-export function nve_issues_resolve(d, val) { d.resolve(val); }
-export function nve_issues_reject(d, err) { d.reject(err); }
-export function nve_issues_promise(d) { return d.promise; }
-export function nve_issues_schedule_microtask(cb) { queueMicrotask(cb); }")]
+export function nv_issues_resolve(d, val) { d.resolve(val); }
+export function nv_issues_reject(d, err) { d.reject(err); }
+export function nv_issues_promise(d) { return d.promise; }
+export function nv_issues_schedule_microtask(cb) { queueMicrotask(cb); }")]
 extern "C" {
-    fn nve_issues_deferred() -> JsValue;
-    fn nve_issues_resolve(d: &JsValue, val: &str);
-    fn nve_issues_reject(d: &JsValue, err: &str);
-    fn nve_issues_promise(d: &JsValue) -> JsValue;
-    fn nve_issues_schedule_microtask(cb: &JsValue);
+    fn nv_issues_deferred() -> JsValue;
+    fn nv_issues_resolve(d: &JsValue, val: &str);
+    fn nv_issues_reject(d: &JsValue, err: &str);
+    fn nv_issues_promise(d: &JsValue) -> JsValue;
+    fn nv_issues_schedule_microtask(cb: &JsValue);
 }
 
 struct PendingPromise {
@@ -55,7 +55,7 @@ struct PromiseWaker(u64);
 
 fn schedule_promise_poll(id: u64) {
     let cb = Closure::once_into_js(move || poll_promise_task(id));
-    nve_issues_schedule_microtask(&cb);
+    nv_issues_schedule_microtask(&cb);
 }
 
 fn poll_promise_task(id: u64) {
@@ -80,11 +80,11 @@ fn poll_promise_task(id: u64) {
     match item.fut.as_mut().poll(&mut cx) {
         Poll::Ready(Ok(val)) => {
             PENDING_PROMISES.with(|map| { map.borrow_mut().remove(&id); });
-            nve_issues_resolve(&item.deferred, &val);
+            nv_issues_resolve(&item.deferred, &val);
         }
         Poll::Ready(Err(err)) => {
             PENDING_PROMISES.with(|map| { map.borrow_mut().remove(&id); });
-            nve_issues_reject(&item.deferred, &err);
+            nv_issues_reject(&item.deferred, &err);
         }
         Poll::Pending => {
             let woken = PENDING_PROMISES.with(|map| {
@@ -121,8 +121,8 @@ impl Wake for PromiseWaker {
 }
 
 fn future_to_js_promise(fut: impl Future<Output = Result<String, String>> + 'static) -> JsValue {
-    let deferred = nve_issues_deferred();
-    let promise = nve_issues_promise(&deferred);
+    let deferred = nv_issues_deferred();
+    let promise = nv_issues_promise(&deferred);
     let id = NEXT_PROMISE_ID.with(|c| {
         let next = c.get();
         c.set(next.wrapping_add(1).max(1));
@@ -141,7 +141,7 @@ fn future_to_js_promise(fut: impl Future<Output = Result<String, String>> + 'sta
 /// Real-browser probe exercising `FetchTransport` happy path, streaming `ReadableStream` cap,
 /// `Content-Length` cap, `redirect: "manual"` 302 rejection, timeout, and abort-on-drop.
 #[wasm_bindgen]
-pub fn nve_probe_fetch_transport(probe_origin: String) -> JsValue {
+pub fn nv_probe_fetch_transport(probe_origin: String) -> JsValue {
     future_to_js_promise(async move {
         let base_cfg = || {
             FetchConfig::with_base_url(&probe_origin)
@@ -214,10 +214,10 @@ pub fn nve_probe_fetch_transport(probe_origin: String) -> JsValue {
                     return Err("expected Pending on SlowDrop first poll".to_owned());
                 }
             }
-            nve_timer::sleep_ms(80).await;
+            nativeview_timer::sleep_ms(80).await;
             drop(slow_fut);
         }
-        nve_timer::sleep_ms(150).await;
+        nativeview_timer::sleep_ms(150).await;
 
         Ok("OK:all-6-fetch-probes-passed".to_owned())
     })
@@ -225,7 +225,7 @@ pub fn nve_probe_fetch_transport(probe_origin: String) -> JsValue {
 
 /// Real-browser probe exercising cross-origin CORS preflight (`OPTIONS` + `POST /rpc/*`).
 #[wasm_bindgen]
-pub fn nve_probe_cross_origin_cors(issues_origin: String) -> JsValue {
+pub fn nv_probe_cross_origin_cors(issues_origin: String) -> JsValue {
     future_to_js_promise(async move {
         let cfg = FetchConfig::with_base_url(&issues_origin)
             .with_bearer_token("native-demo-bearer")
@@ -250,7 +250,7 @@ pub fn nve_probe_cross_origin_cors(issues_origin: String) -> JsValue {
         .map_err(|e| format!("CORS AddComment failed: {e}"))?;
         if comment.invalidated_tags.len() != 3 {
             return Err(format!(
-                "expected 3 exposed Nve-Invalidate tags over CORS, got {:?}",
+                "expected 3 exposed Nv-Invalidate tags over CORS, got {:?}",
                 comment.invalidated_tags
             ));
         }
@@ -262,7 +262,7 @@ pub fn nve_probe_cross_origin_cors(issues_origin: String) -> JsValue {
             }) => {}
             other => {
                 return Err(format!(
-                    "expected exposed Nve-Error-Kind:domain NotFound over CORS, got {other:?}"
+                    "expected exposed Nv-Error-Kind:domain NotFound over CORS, got {other:?}"
                 ));
             }
         }

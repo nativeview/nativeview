@@ -1,20 +1,20 @@
-//! Corrupt-wire resync and inbound overflow recovery tests for embedded `nve-wire` pairing.
+//! Corrupt-wire resync and inbound overflow recovery tests for embedded `nativeview-wire` pairing.
 
 use std::time::{Duration, Instant};
 
-use nve_engine::Viewport;
-use nve_runtime::RuntimeBuilder;
-use nve_wire::{NveWireFrame, NveWireKind, NveWireServer, NveWireServerConfig};
+use nativeview_engine::Viewport;
+use nv_runtime::RuntimeBuilder;
+use nativeview_wire::{NvWireFrame, NvWireKind, NvWireServer, NvWireServerConfig};
 
 use super::{encode_scene, read_text_slab, wait_until, StatefulSceneServer};
 
-/// Builds a corrupt mid-frame `NVE2` packet whose 24-byte header and op 1 (`CreateNodes`) are
+/// Builds a corrupt mid-frame `NV02` packet whose 24-byte header and op 1 (`CreateNodes`) are
 /// valid (mutating the open `Transaction`), while op 2 is truncated/malformed so `apply()` fails
 /// mid-transaction.
-fn build_mid_frame_corrupt_nve2(frame_num: u32) -> Vec<u8> {
+fn build_mid_frame_corrupt_nv02(frame_num: u32) -> Vec<u8> {
     let mut out = Vec::new();
     let push_u32 = |buf: &mut Vec<u8>, v: u32| buf.extend_from_slice(&v.to_le_bytes());
-    // 24-byte NVE2 header placeholder (6 words).
+    // 24-byte NV02 header placeholder (6 words).
     for _ in 0..6 {
         push_u32(&mut out, 0);
     }
@@ -28,8 +28,8 @@ fn build_mid_frame_corrupt_nve2(frame_num: u32) -> Vec<u8> {
     push_u32(&mut out, 0xDEAD_BEEF);
 
     let total_words = (out.len() / 4) as u32;
-    out[0..4].copy_from_slice(&nve_store::wire::MAGIC.to_le_bytes()); // "NVE2"
-    out[4..8].copy_from_slice(&u32::from(nve_store::wire::VERSION).to_le_bytes());
+    out[0..4].copy_from_slice(&nativeview_store::wire::MAGIC.to_le_bytes()); // "NV02"
+    out[4..8].copy_from_slice(&u32::from(nativeview_store::wire::VERSION).to_le_bytes());
     out[8..12].copy_from_slice(&frame_num.to_le_bytes());
     out[12..16].copy_from_slice(&0u32.to_le_bytes());
     out[16..20].copy_from_slice(&2u32.to_le_bytes()); // 2 ops
@@ -38,9 +38,9 @@ fn build_mid_frame_corrupt_nve2(frame_num: u32) -> Vec<u8> {
 }
 
 fn recv_non_ack_inbound(
-    server: &NveWireServer,
+    server: &NvWireServer,
     timeout: Duration,
-) -> Option<nve_wire::NveWireInboundMessage> {
+) -> Option<nativeview_wire::NvWireInboundMessage> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -48,7 +48,7 @@ fn recv_non_ack_inbound(
             Some(msg)
                 if matches!(
                     msg.frame.kind,
-                    NveWireKind::FrameAck | NveWireKind::EventBatch
+                    NvWireKind::FrameAck | NvWireKind::EventBatch
                 ) =>
             {
                 continue;
@@ -60,9 +60,9 @@ fn recv_non_ack_inbound(
 }
 
 #[test]
-fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyframe_request() {
+fn corrupt_nv02_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyframe_request() {
     let token = "corrupt-recovery-tok";
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
@@ -78,7 +78,7 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
             scale_factor: 1.0,
         })
         .build();
-    let uri = format!("ws://{}/nve-wire", server.wss_addr());
+    let uri = format!("ws://{}/nativeview-wire", server.wss_addr());
     rt.pair_connect(&uri, token).expect("pair_connect");
     assert!(wait_until(Duration::from_secs(3), || rt.pair_is_connected()));
     assert!(wait_until(Duration::from_secs(3), || rt.tick(0.016).unwrap()));
@@ -88,14 +88,14 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     }
 
     // 1. Mid-frame corrupt delta: `tick()` MUST NOT error, resets cleanly, and sends ONE KeyframeRequest.
-    let bad_f2 = build_mid_frame_corrupt_nve2(2);
+    let bad_f2 = build_mid_frame_corrupt_nv02(2);
     assert_eq!(server.broadcast_command_delta(2, &bad_f2).unwrap(), 1);
     assert!(wait_until(Duration::from_secs(2), || {
         rt.tick(0.016).expect("tick must not abort on corrupt remote wire")
     }));
     let req1 = recv_non_ack_inbound(&server, Duration::from_secs(2))
         .expect("server receives single KeyframeRequest");
-    assert_eq!(req1.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(req1.frame.kind, NvWireKind::KeyframeRequest);
     // Because `broadcast_command_delta` invalidated the server's stale Frame-1 keyframe, the
     // producer explicitly replies to `req1` with a fresh targeted snapshot (no stale rollback!).
     assert!(server
@@ -112,13 +112,13 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     // 2. Server WITHOUT a cached SceneKeyframe: verifies rate-limited single KeyframeRequest,
     // dropping deltas while `waiting_for_keyframe`, AND multi-frame batch (valid F2 + corrupt F3)
     // in one `tick()`!
-    let server_nocache = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server_nocache = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
     .expect("bind server_nocache");
-    let uri2 = format!("ws://{}/nve-wire", server_nocache.wss_addr());
+    let uri2 = format!("ws://{}/nativeview-wire", server_nocache.wss_addr());
     rt.pair_connect(&uri2, token).expect("pair_connect 2");
     assert!(wait_until(Duration::from_secs(3), || rt.pair_is_connected()));
 
@@ -134,7 +134,7 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     // Queue BOTH valid Frame 2 AND mid-frame corrupt Frame 3 BEFORE a single `tick()`!
     let rx_before_batch = rt.metrics().unwrap().wire_bytes_rx;
     let f2_valid = scene_srv2.update_label_delta("BATCH_V2_BEFORE_CORRUPT");
-    let f3_corrupt = build_mid_frame_corrupt_nve2(3);
+    let f3_corrupt = build_mid_frame_corrupt_nv02(3);
     assert_eq!(server_nocache.broadcast_command_delta(2, &f2_valid).unwrap(), 1);
     assert_eq!(server_nocache.broadcast_command_delta(3, &f3_corrupt).unwrap(), 1);
     // Wait deterministically until live transport metrics reflect BOTH frames already enqueued.
@@ -156,15 +156,15 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
 
     let req_batch = recv_non_ack_inbound(&server_nocache, Duration::from_secs(2))
         .expect("server receives KeyframeRequest after corrupt batch");
-    assert_eq!(req_batch.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(req_batch.frame.kind, NvWireKind::KeyframeRequest);
 
     // While `waiting_for_keyframe`: stale delta AND even a corrupt keyframe MUST NOT emit another
     // KeyframeRequest (strictly rate-limited per session/epoch).
     let rx_before_stale = rt.metrics().unwrap().wire_bytes_rx;
     let f4_stale = scene_srv2.update_label_delta("STALE_DELTA_IGNORED");
     assert_eq!(server_nocache.broadcast_command_delta(4, &f4_stale).unwrap(), 1);
-    assert_eq!(server_nocache.broadcast_scene_keyframe(5, b"NOT_NVE2").unwrap(), 1);
-    let expected_stale_bytes = (f4_stale.len() + b"NOT_NVE2".len()) as u64;
+    assert_eq!(server_nocache.broadcast_scene_keyframe(5, b"NOT_NV02").unwrap(), 1);
+    let expected_stale_bytes = (f4_stale.len() + b"NOT_NV02".len()) as u64;
     assert!(wait_until(Duration::from_secs(2), || {
         rt.metrics().unwrap().wire_bytes_rx >= rx_before_stale + expected_stale_bytes
     }));
@@ -194,8 +194,8 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
     let token = "runtime-overflow-tok";
     // Raise server outbound cap above the 320-frame burst so this test specifically exercises
     // client-side `RECONNECT_INBOUND_CAP` (256) overflow rather than server-side backpressure.
-    let server = NveWireServer::bind_sync(
-        NveWireServerConfig::new(
+    let server = NvWireServer::bind_sync(
+        NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             "127.0.0.1:0".parse().unwrap(),
             token,
@@ -213,7 +213,7 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
             scale_factor: 1.0,
         })
         .build();
-    let uri = format!("ws://{}/nve-wire", server.wss_addr());
+    let uri = format!("ws://{}/nativeview-wire", server.wss_addr());
     rt.pair_connect(&uri, token).expect("pair_connect");
     assert!(wait_until(Duration::from_secs(3), || rt.pair_is_connected()));
     assert!(wait_until(Duration::from_secs(3), || rt.tick(0.016).unwrap()));
@@ -242,7 +242,7 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
             "timed out waiting for overflow recovery KeyframeRequest"
         );
     };
-    assert_eq!(req.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(req.frame.kind, NvWireKind::KeyframeRequest);
     assert!(
         recv_non_ack_inbound(&server, Duration::from_millis(150)).is_none(),
         "overflow recovery must emit at most ONE KeyframeRequest"
@@ -268,8 +268,8 @@ fn pair_non_delta_overflow_recovers_from_single_keyframe_request_when_server_cac
     let token = "runtime-cached-overflow-tok";
     // Raise server outbound cap above the 320-frame burst so this test specifically exercises
     // client-side `RECONNECT_INBOUND_CAP` (256) overflow rather than server-side backpressure.
-    let server = NveWireServer::bind_sync(
-        NveWireServerConfig::new(
+    let server = NvWireServer::bind_sync(
+        NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             "127.0.0.1:0".parse().unwrap(),
             token,
@@ -287,7 +287,7 @@ fn pair_non_delta_overflow_recovers_from_single_keyframe_request_when_server_cac
             scale_factor: 1.0,
         })
         .build();
-    let uri = format!("ws://{}/nve-wire", server.wss_addr());
+    let uri = format!("ws://{}/nativeview-wire", server.wss_addr());
     rt.pair_connect(&uri, token).expect("pair_connect");
     assert!(wait_until(Duration::from_secs(3), || rt.pair_is_connected()));
     assert!(wait_until(Duration::from_secs(3), || {
@@ -309,7 +309,7 @@ fn pair_non_delta_overflow_recovers_from_single_keyframe_request_when_server_cac
 
     let rx_before = rt.metrics().unwrap().wire_bytes_rx;
     for seq in 3..=330u32 {
-        let presence = NveWireFrame::new(NveWireKind::Presence, seq, vec![1, 2, 3, 4]);
+        let presence = NvWireFrame::new(NvWireKind::Presence, seq, vec![1, 2, 3, 4]);
         assert_eq!(server.broadcast_frame(&presence).unwrap(), 1);
     }
     assert!(wait_until(Duration::from_secs(4), || {

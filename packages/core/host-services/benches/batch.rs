@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for canonical `NveHostEventBatch` encoding, validation,
+//! Criterion micro-benchmarks for canonical `NvHostEventBatch` encoding, validation,
 //! `FfiHostServices::ingest_batch`, and zero-alloc synchronous `HostCallbackBridge` round-trips.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{
-        encode_single_push_into, NveHostEventBatchBuilder, NveHostEventBatchRef, NveHostStatus,
+    use nativeview_abi::{
+        encode_single_push_into, NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostStatus,
     };
-    use nve_host_services::{
+    use nativeview_host_services::{
         CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceHandler,
         HostServiceProvider, HostServiceRegistry, ResponseBuf, ServiceError,
     };
@@ -51,16 +51,16 @@ mod native {
                     black_box(&theme_bytes),
                 )
                 .expect("encode stack push");
-                let parsed = NveHostEventBatchRef::parse(black_box(slice)).expect("parse");
+                let parsed = NvHostEventBatchRef::parse(black_box(slice)).expect("parse");
                 let rec = parsed.iter().next().expect("one record");
                 black_box((rec.service_id, rec.payload.len()))
             });
         });
 
-        let mut builder = NveHostEventBatchBuilder::with_capacity(512);
+        let mut builder = NvHostEventBatchBuilder::with_capacity(512);
         for i in 0..8u64 {
             builder
-                .push_response(BENCH_SVC_ECHO, 1, i + 1, NveHostStatus::Ok, b"ok-payload")
+                .push_response(BENCH_SVC_ECHO, 1, i + 1, NvHostStatus::Ok, b"ok-payload")
                 .expect("push response");
         }
         builder
@@ -74,7 +74,7 @@ mod native {
         c.bench_function("host_batch_parse_10_records", |b| {
             b.iter(|| {
                 let parsed =
-                    NveHostEventBatchRef::parse(black_box(&sample_batch)).expect("parse batch");
+                    NvHostEventBatchRef::parse(black_box(&sample_batch)).expect("parse batch");
                 let mut total_payload = 0usize;
                 for rec in parsed.iter() {
                     total_payload += rec.payload.len();
@@ -110,9 +110,9 @@ mod native {
             });
         });
 
-        // `CompletionSink::drain_batch_into` reusing a pre-allocated `NveHostEventBatchBuilder`.
+        // `CompletionSink::drain_batch_into` reusing a pre-allocated `NvHostEventBatchBuilder`.
         let sink = CompletionSink::new();
-        let mut reuse_builder = NveHostEventBatchBuilder::with_capacity(512);
+        let mut reuse_builder = NvHostEventBatchBuilder::with_capacity(512);
         c.bench_function("host_sink_drain_batch_into_10_records", |b| {
             b.iter(|| {
                 for i in 0..8u64 {

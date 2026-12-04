@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
-use nve_query::{
+use nativeview_query::{
     DehydrateError, ManualClock, QueryClient, QueryClientConfig, QueryHandle, QueryOptions, Shared,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     BoxFuture, CallReply, CborCodec, RawCall, RawReply, ReplyKind, RpcCodec, Tag64, Transport,
     TransportError,
 };
@@ -321,16 +321,16 @@ fn wildcard_inactive_race_hydration_expiry_overflow_tags_and_dehydrate_errors_wo
     // 5. `DehydrateError` bounds: bad magic, unsupported v1/unknown version, truncated, trailing bytes.
     assert_eq!(c2.hydrate_bytes(b"NOPE12345"), Err(DehydrateError::InvalidMagic));
     assert_eq!(
-        c2.hydrate_bytes(b"NVEQ\x01\x00\x00\x00\x00"),
+        c2.hydrate_bytes(b"NV0Q\x01\x00\x00\x00\x00"),
         Err(DehydrateError::UnsupportedVersion(1))
     );
     assert_eq!(
-        c2.hydrate_bytes(b"NVEQ\x99\x00\x00\x00\x00"),
+        c2.hydrate_bytes(b"NV0Q\x99\x00\x00\x00\x00"),
         Err(DehydrateError::UnsupportedVersion(0x99))
     );
-    assert_eq!(c2.hydrate_bytes(b"NVEQ"), Err(DehydrateError::Truncated));
+    assert_eq!(c2.hydrate_bytes(b"NV0Q"), Err(DehydrateError::Truncated));
     assert_eq!(
-        c2.hydrate_bytes(b"NVEQ\x02\x00\x00\x00\x00EXTRA"),
+        c2.hydrate_bytes(b"NV0Q\x02\x00\x00\x00\x00EXTRA"),
         Err(DehydrateError::TrailingBytes(5))
     );
 }
@@ -396,7 +396,7 @@ fn random_interleaving_property_invariants_and_zero_alloc_hot_paths() {
                 if ver % 5 == 0 {
                     let _ = client.complete_fetch::<GetItem>(
                         ticket,
-                        Err(nve_rpc::RpcError::Transport(TransportError::network(
+                        Err(nativeview_rpc::RpcError::Transport(TransportError::network(
                             "flaky",
                         ))),
                     );
@@ -508,13 +508,13 @@ fn random_interleaving_property_invariants_and_zero_alloc_hot_paths() {
             )
             .unwrap();
 
-        let (snap, read_allocs) = nve_test_support::count_allocs(|| client.read::<GetItem>(h));
+        let (snap, read_allocs) = nativeview_test_support::count_allocs(|| client.read::<GetItem>(h));
         assert_eq!(snap.data.as_ref().unwrap().id, 7);
         assert_eq!(read_allocs, 0, "cache-hit read::<P> must allocate 0 times");
 
         let tags = [Tag64::keyed("item", 7)];
         let mut active_scratch = Vec::with_capacity(8);
-        let (_, inv_allocs) = nve_test_support::count_allocs(|| {
+        let (_, inv_allocs) = nativeview_test_support::count_allocs(|| {
             client.invalidate_tags_into(&tags, &mut active_scratch)
         });
         assert_eq!(active_scratch, vec![h]);
@@ -522,7 +522,7 @@ fn random_interleaving_property_invariants_and_zero_alloc_hot_paths() {
 
         let mut dirty_buf = Vec::with_capacity(8);
         let (_, drain_allocs) =
-            nve_test_support::count_allocs(|| client.drain_dirty_slots(&mut dirty_buf));
+            nativeview_test_support::count_allocs(|| client.drain_dirty_slots(&mut dirty_buf));
         assert!(!dirty_buf.is_empty());
         assert_eq!(drain_allocs, 0);
     }

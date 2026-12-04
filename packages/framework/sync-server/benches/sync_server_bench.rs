@@ -1,22 +1,22 @@
-//! Microbenchmarks comparing `NveWireProjection` vs `HtmlDsdProjection` incremental commit
+//! Microbenchmarks comparing `NvWireProjection` vs `HtmlDsdProjection` incremental commit
 //! latency & wire byte size on a 500-node collaborative board plus 64-peer `RoomRegistry`
 //! zero-alloc presence ticks.
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use nve_backend_web::WebBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_sync::{
+use nativeview_backend_web::WebBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_sync::{
     encode_single_presence_into, PeerId, PeerRole, PresenceEntryHeader, PresenceEntryRef,
     PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_sync_server::{
-    HtmlDsdConfig, HtmlDsdProjection, NveWireProjection, RoomRegistry, SyncPresenceTickScratch,
+use nativeview_sync_server::{
+    HtmlDsdConfig, HtmlDsdProjection, NvWireProjection, RoomRegistry, SyncPresenceTickScratch,
     UiProjection,
 };
-use nve_tables::tables::TextContent;
-use nve_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_tables::tables::TextContent;
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 
 fn build_500_node_board() -> (NodeStore, NodeId, ChangeSet) {
     let mut store = NodeStore::new();
@@ -68,9 +68,9 @@ fn build_500_node_board() -> (NodeStore, NodeId, ChangeSet) {
 fn bench_projections_500_nodes(c: &mut Criterion) {
     let mut group = c.benchmark_group("projection_500_node_board");
 
-    // 1. NveWireProjection incremental commit (1 mutated node out of 500).
+    // 1. NvWireProjection incremental commit (1 mutated node out of 500).
     let (mut wire_store, wire_target, mut wire_changes) = build_500_node_board();
-    let mut wire_proj = NveWireProjection::new();
+    let mut wire_proj = NvWireProjection::new();
     let init_wire = wire_proj.encode_full_slice(&wire_store).len();
     let mut flip = false;
     {
@@ -85,7 +85,7 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
     black_box((init_wire, delta_wire_bytes));
 
     group.bench_function(
-        BenchmarkId::new("nve_wire_emit_commit", format!("{delta_wire_bytes}B")),
+        BenchmarkId::new("nv_wire_emit_commit", format!("{delta_wire_bytes}B")),
         |b| {
             b.iter(|| {
                 flip = !flip;
@@ -108,7 +108,7 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
     );
 
     group.bench_function(
-        BenchmarkId::new("nve_wire_encode_commit_slice", format!("{delta_wire_bytes}B")),
+        BenchmarkId::new("nv_wire_encode_commit_slice", format!("{delta_wire_bytes}B")),
         |b| {
             b.iter(|| {
                 flip = !flip;

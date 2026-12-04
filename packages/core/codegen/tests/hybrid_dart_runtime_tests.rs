@@ -1,6 +1,6 @@
 //! Dedicated verification for the Dart Hybrid FFI codegen target and static `host-dart` runtime:
-//! - Structural invariants (zero `nve_flutter` dependency, zero raw typedef preludes, lossless
-//!   `NveValueTree` / `writeDynamicValue` without `NVE_VAL_BYTES` double-wrapping, zero-arena POD calls)
+//! - Structural invariants (zero `nativeview_flutter` dependency, zero raw typedef preludes, lossless
+//!   `NvValueTree` / `writeDynamicValue` without `NV_VAL_BYTES` double-wrapping, zero-arena POD calls)
 //! - Strict `dart analyze --fatal-infos` with strict lints (`no_leading_underscores_for_local_identifiers`,
 //!   `curly_braces_in_flow_control_structures`, `prefer_final_locals`, `avoid_init_to_null`,
 //!   `unnecessary_this`, `strict-casts`, `strict-inference`, `strict-raw-types`) across realistic,
@@ -11,30 +11,30 @@ mod common;
 
 use std::path::PathBuf;
 
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 
 const MULTI_OPTION_SHADOW_SPEC: &str = r#"
-use nve_abi::NveValue;
+use nativeview_abi::NvValue;
 
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct RawPod {
     pub raw: u32,
 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct ShadowRecord {
     pub w: String,
     pub r: Option<String>,
     pub mark: Option<i32>,
     pub count: Vec<u8>,
-    pub value: NveValue,
+    pub value: NvValue,
 }
 
-#[nve_hybrid_module(name = "MultiOptShadow", binding = "vtable")]
+#[nv_hybrid_module(name = "MultiOptShadow", binding = "vtable")]
 pub trait MultiOptShadowSpec {
     fn collide(
         &self,
@@ -45,12 +45,12 @@ pub trait MultiOptShadowSpec {
         builder: Option<RawPod>,
         props: Option<Vec<i32>>,
         record: Option<ShadowRecord>,
-        dyn_val: NveValue,
+        dyn_val: NvValue,
     ) -> Result<ShadowRecord, String>;
     fn pod_only(&self, a: i64, b: i64) -> i64;
 }
 
-#[nve_hybrid_view(name = "ShadowView")]
+#[nv_hybrid_view(name = "ShadowView")]
 pub trait ShadowViewSpec {
     #[prop]
     fn builder(&self) -> String;
@@ -59,9 +59,9 @@ pub trait ShadowViewSpec {
     #[prop(default = None)]
     fn opt_rec(&self) -> Option<ShadowRecord>;
     #[prop]
-    fn meta(&self) -> NveValue;
+    fn meta(&self) -> NvValue;
     #[method]
-    fn current_meta(&self) -> NveValue;
+    fn current_meta(&self) -> NvValue;
     #[method]
     fn summary(&self) -> String;
 }
@@ -71,7 +71,7 @@ pub trait ShadowViewSpec {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_hybrid_dart_rt_test_{}_{}",
+        "nv_hybrid_dart_rt_test_{}_{}",
         tag,
         std::process::id()
     ));
@@ -89,19 +89,19 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
     let src = &dart_out.files[0].content;
 
     assert!(src.contains("// ignore_for_file: no_leading_underscores_for_local_identifiers"));
-    assert!(src.contains("import 'package:nve_host/nve_host.dart';"));
-    assert!(src.contains("import 'package:nve_host/nve_host_ffi.dart';"));
-    assert!(!src.contains("package:nve_flutter"));
-    assert!(!src.contains("_NveGetInterfaceNative"));
-    assert!(!src.contains("NveHybridDynamicValue"));
-    assert!(!src.contains("NveBinWriter"));
-    assert!(!src.contains("NveBinReader"));
+    assert!(src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
+    assert!(src.contains("import 'package:nativeview_host/nv_host_ffi.dart';"));
+    assert!(!src.contains("package:nativeview_flutter"));
+    assert!(!src.contains("_NvGetInterfaceNative"));
+    assert!(!src.contains("NvHybridDynamicValue"));
+    assert!(!src.contains("NvBinWriter"));
+    assert!(!src.contains("NvBinReader"));
     assert!(
         !src.contains(".tag = 5;"),
-        "HybridType::Value must never be hardcoded to tag = 5 (NVE_VAL_BYTES)"
+        "HybridType::Value must never be hardcoded to tag = 5 (NV_VAL_BYTES)"
     );
-    assert!(src.contains("_nveB.writeDynamicValue('metadata', metadata);"));
-    assert!(src.contains("NveValueTree.fromDynamic(_nveArena, meta).root"));
+    assert!(src.contains("_nvB.writeDynamicValue('metadata', metadata);"));
+    assert!(src.contains("NvValueTree.fromDynamic(_nvArena, meta).root"));
 
     // Pure-POD methods (`add`, `seek`) must not allocate a `HybridArena` or re-lookup `.asFunction`.
     let add_start = src.find("int add(int a, int b)").expect("add method");
@@ -129,37 +129,37 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         "generated client must pass generated abiVersion as named arg into hybridVerifyVtable"
     );
 
-    // Enum-only spec must omit unused `dart:ffi` / `nve_host_ffi.dart` imports.
+    // Enum-only spec must omit unused `dart:ffi` / `nv_host_ffi.dart` imports.
     let enum_only = parse_hybrid_rust_spec(
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_enum]\npub enum OnlyEnum { Alpha = 0, Beta = 1 } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_enum]\npub enum OnlyEnum { Alpha = 0, Beta = 1 } }",
     )
     .expect("parse enum-only spec");
     let enum_src = &generate_hybrid_target(&enum_only, HybridTarget::Dart)
         .expect("generate enum-only dart")
         .files[0]
         .content;
-    assert!(enum_src.contains("import 'package:nve_host/nve_host.dart';"));
+    assert!(enum_src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
     assert!(!enum_src.contains("import 'dart:ffi'"));
-    assert!(!enum_src.contains("nve_host_ffi.dart"));
+    assert!(!enum_src.contains("nv_host_ffi.dart"));
 
-    // Spec-driven import gating: a non-POD struct named `NveValueHolder` with a String field must
-    // NOT trigger unused `dart:ffi`, `dart:typed_data`, or `nve_host_ffi.dart` imports.
+    // Spec-driven import gating: a non-POD struct named `NvValueHolder` with a String field must
+    // NOT trigger unused `dart:ffi`, `dart:typed_data`, or `nv_host_ffi.dart` imports.
     let deceptive_names = parse_hybrid_rust_spec(
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct NvValueHolder { pub ffi_uint8_list: String } }",
     )
     .expect("parse deceptive-names spec");
     let deceptive_src = &generate_hybrid_target(&deceptive_names, HybridTarget::Dart)
         .expect("generate deceptive-names dart")
         .files[0]
         .content;
-    assert!(deceptive_src.contains("import 'package:nve_host/nve_host.dart';"));
+    assert!(deceptive_src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
     assert!(!deceptive_src.contains("import 'dart:ffi'"));
     assert!(!deceptive_src.contains("import 'dart:typed_data'"));
-    assert!(!deceptive_src.contains("nve_host_ffi.dart"));
+    assert!(!deceptive_src.contains("nv_host_ffi.dart"));
 
     // `*const Vec<u8>` maps to `ffi.Pointer<ffi.Void>` and must NOT import unused `dart:typed_data`.
     let raw_buf_ptr = parse_hybrid_rust_spec(
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
     )
     .expect("parse RawBufPtr spec");
     let raw_buf_src = &generate_hybrid_target(&raw_buf_ptr, HybridTarget::Dart)
@@ -168,7 +168,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         .content;
     assert!(raw_buf_src.contains("import 'dart:ffi' as ffi;"));
     assert!(!raw_buf_src.contains("import 'dart:typed_data'"));
-    assert!(!raw_buf_src.contains("nve_host_ffi.dart"));
+    assert!(!raw_buf_src.contains("nv_host_ffi.dart"));
 
     // 1D POD FixedArray across struct, enum, bool, usize, u8 + Option<[u8; 4]> generates cleanly.
     let fixed_arr_spec = parse_hybrid_rust_spec(FIXED_ARRAY_POD_SPEC).expect("parse FixedArray spec");
@@ -176,20 +176,20 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         .expect("generate FixedArray dart")
         .files[0]
         .content;
-    assert!(fixed_src.contains("void _writeAbi(NveHybridFixedPodBundle _nveDst)"));
-    assert!(fixed_src.contains("points[_nveI0]._writeAbi(_nveDst.points[_nveI0]);"));
+    assert!(fixed_src.contains("void _writeAbi(NvHybridFixedPodBundle _nvDst)"));
+    assert!(fixed_src.contains("points[_nvI0]._writeAbi(_nvDst.points[_nvI0]);"));
     assert!(fixed_src.contains("@ffi.Array(2)"));
-    assert!(fixed_src.contains("external ffi.Array<NveHybridFixedPoint> points;"));
+    assert!(fixed_src.contains("external ffi.Array<NvHybridFixedPoint> points;"));
     assert!(fixed_src.contains("external ffi.Array<ffi.Uint32> kinds;"));
     assert!(fixed_src.contains("external ffi.Array<ffi.Bool> flags;"));
     assert!(fixed_src.contains("external ffi.Array<ffi.Size> sizes;"));
     assert!(fixed_src.contains("external ffi.Array<ffi.Uint8> bytes;"));
     assert!(fixed_src.contains("List<FixedPoint>.generate(2,"));
-    assert!(!fixed_src.contains("NveHybridOpt"));
+    assert!(!fixed_src.contains("NvHybridOpt"));
 
     // 2D `[[u8; 2]; 2]` in a POD struct is a nested `ffi.Array` (`@ffi.Array.multi`).
     let nested_fixed = parse_hybrid_rust_spec(
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct Matrix2x2 { pub cells: [[u8; 2]; 2] } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct Matrix2x2 { pub cells: [[u8; 2]; 2] } }",
     )
     .expect("parse 2D FixedArray spec");
     let nested_src = &generate_hybrid_target(&nested_fixed, HybridTarget::Dart)
@@ -197,26 +197,26 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         .files[0]
         .content;
     assert!(nested_src.contains("@ffi.Array.multi([2, 2])\n  external ffi.Array<ffi.Array<ffi.Uint8>> cells;"));
-    assert!(nested_src.contains("if (cells[_nveI0].length != 2) {"), "every row checks its length");
+    assert!(nested_src.contains("if (cells[_nvI0].length != 2) {"), "every row checks its length");
 }
 
 const FIXED_ARRAY_POD_SPEC: &str = r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-#[nve_hybrid_enum]
+#[nv_hybrid_enum]
 pub enum FixedKind {
     Alpha = 0,
     Beta = 1,
     Gamma = 2,
 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct FixedPoint {
     pub x: f32,
     pub y: f32,
 }
 
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct FixedPodBundle {
     pub points: [FixedPoint; 2],
     pub kinds: [FixedKind; 3],
@@ -225,12 +225,12 @@ pub struct FixedPodBundle {
     pub bytes: [u8; 4],
 }
 
-#[nve_hybrid_module(name = "FixedMod", binding = "vtable")]
+#[nv_hybrid_module(name = "FixedMod", binding = "vtable")]
 pub trait FixedModSpec {
     fn take_fixed(&self, buf: FixedPodBundle, opt_arr: Option<[u8; 4]>) -> Option<[u8; 4]>;
 }
 
-#[nve_hybrid_view(name = "FixedView")]
+#[nv_hybrid_view(name = "FixedView")]
 pub trait FixedViewSpec {
     #[prop]
     fn bundle(&self) -> FixedPodBundle;
@@ -249,16 +249,16 @@ fn strict_dart_analyzer_accepts_realistic_enum_only_and_multi_option_shadowing_s
     let dir = temp_test_dir("strict_analyze");
     let lib_dir = dir.join("lib");
     std::fs::create_dir_all(&lib_dir).unwrap();
-    common::dart::setup_offline_dart_pkg(&dir, "nve_strict_dart_check");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_strict_dart_check");
 
     for spec_src in [
         REALISTIC_HYBRID_SPEC,
         MULTI_OPTION_SHADOW_SPEC,
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_enum]\npub enum SoloKind { First = 0, Second = 2 } }",
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String } }",
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_enum]\npub enum SoloKind { First = 0, Second = 2 } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct NvValueHolder { pub ffi_uint8_list: String } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
         FIXED_ARRAY_POD_SPEC,
-        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_module(name = \"HandleShadow\", binding = \"vtable\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; } }",
+        "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_module(name = \"HandleShadow\", binding = \"vtable\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; } }",
     ] {
         let spec = parse_hybrid_rust_spec(spec_src).expect("parse spec");
         generate_hybrid_target(&spec, HybridTarget::Dart)
@@ -290,14 +290,14 @@ fn fixed_array_pod_and_binary_codec_runtime_roundtrip() {
         .write_to_dir(&lib_dir)
         .expect("write FixedArray dart");
 
-    common::dart::setup_offline_dart_pkg(&dir, "nve_fixed_arr_rt");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_fixed_arr_rt");
 
     let driver = bin_dir.join("fixed_rt.dart");
     std::fs::write(
         &driver,
         r#"
-import 'package:nve_fixed_arr_rt/fixed_mod_hybrid.generated.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nv_fixed_arr_rt/fixed_mod_hybrid.generated.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) {
@@ -457,7 +457,7 @@ void main() {
 
 #[test]
 fn real_cross_language_dart_vm_calls_generated_rust_cdylib_end_to_end() {
-    let _touch = nve_abi::NveValue::null();
+    let _touch = nativeview_abi::NvValue::null();
     if !common::require_tool("dart") {
         return;
     }
@@ -497,7 +497,7 @@ fn real_cross_language_dart_vm_calls_generated_rust_cdylib_end_to_end() {
     );
 
     // Build a real Rust cdylib implementing all four interfaces (`Crypto`, `VideoSurface`,
-    // `MultiOptShadow`, `ShadowView`) and exporting `nve_get_interface`.
+    // `MultiOptShadow`, `ShadowView`) and exporting `nv_get_interface`.
     let provider_rs = dir.join("provider.rs");
     std::fs::write(
         &provider_rs,
@@ -510,7 +510,7 @@ use multi_opt_shadow_hybrid as ms;
 struct LiveCrypto;
 
 impl CryptoHybrid for LiveCrypto {
-    fn version(&mut self) -> String { "\u{FEFF}nve-dart-1.0".to_string() }
+    fn version(&mut self) -> String { "\u{FEFF}nv-dart-1.0".to_string() }
     fn add(&mut self, a: i64, b: i64) -> i64 { a + b }
     fn blake3(&mut self, data: &[u8]) -> Vec<u8> { data.iter().map(|b| b ^ 0x5A).collect() }
     fn hash_with(&mut self, algo: HashAlgorithm, data: &[u8]) -> DigestHeader {
@@ -562,7 +562,7 @@ impl CryptoHybrid for LiveCrypto {
             nonce: Some(1),
         }).collect())
     }
-    fn inspect_dynamic(&mut self, meta: NveHybridValue) -> NveHybridValue { meta }
+    fn inspect_dynamic(&mut self, meta: NvHybridValue) -> NvHybridValue { meta }
     fn transpose(&mut self, cursor: Cursor) -> Cursor {
         let cols = cursor.grid.first().map_or(0, Vec::len);
         let grid = (0..cols).map(|c| cursor.grid.iter().map(|row| row[c]).collect()).collect();
@@ -607,7 +607,7 @@ impl VideoSurfaceHybrid for LiveVideo {
         }
         Ok(frame)
     }
-    fn current_metadata(&mut self) -> NveHybridValue { self.props.metadata.clone() }
+    fn current_metadata(&mut self) -> NvHybridValue { self.props.metadata.clone() }
 }
 
 #[derive(Default)]
@@ -623,7 +623,7 @@ impl ms::MultiOptShadowHybrid for LiveMultiOpt {
         builder: Option<ms::RawPod>,
         props: Option<Vec<i32>>,
         record: Option<ms::ShadowRecord>,
-        dyn_val: ms::NveHybridValue,
+        dyn_val: ms::NvHybridValue,
     ) -> Result<ms::ShadowRecord, String> {
         let mut parts = vec![format!("{handle_name}:{}", vtable.raw)];
         if let Some(v) = fn_arg { parts.push(format!("fn={v}")); }
@@ -649,7 +649,7 @@ struct LiveShadowView {
 
 impl ms::ShadowViewHybrid for LiveShadowView {
     fn apply_props(&mut self, props: ms::ShadowViewProps) { self.props = props; }
-    fn current_meta(&mut self) -> ms::NveHybridValue { self.props.meta.clone() }
+    fn current_meta(&mut self) -> ms::NvHybridValue { self.props.meta.clone() }
     fn summary(&mut self) -> String {
         format!(
             "{}|{}|{}",
@@ -660,18 +660,18 @@ impl ms::ShadowViewHybrid for LiveShadowView {
     }
 }
 
-static CRYPTO_VTABLE: NveHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
-static VIDEO_VTABLE: NveHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
-static MULTI_VTABLE: ms::NveHybridMultiOptShadowVTable = ms::build_multi_opt_shadow_vtable::<LiveMultiOpt>();
-static SHADOW_VIEW_VTABLE: ms::NveHybridShadowViewVTable = ms::build_shadow_view_vtable::<LiveShadowView>();
+static CRYPTO_VTABLE: NvHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
+static VIDEO_VTABLE: NvHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
+static MULTI_VTABLE: ms::NvHybridMultiOptShadowVTable = ms::build_multi_opt_shadow_vtable::<LiveMultiOpt>();
+static SHADOW_VIEW_VTABLE: ms::NvHybridShadowViewVTable = ms::build_shadow_view_vtable::<LiveShadowView>();
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
+pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {
     match interface_id {
-        NVE_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NveHybridCryptoVTable).cast(),
-        NVE_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NveHybridVideoSurfaceVTable).cast(),
-        ms::NVE_HYBRID_MULTI_OPT_SHADOW_INTERFACE_ID => (&MULTI_VTABLE as *const ms::NveHybridMultiOptShadowVTable).cast(),
-        ms::NVE_HYBRID_SHADOW_VIEW_INTERFACE_ID => (&SHADOW_VIEW_VTABLE as *const ms::NveHybridShadowViewVTable).cast(),
+        NV_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NvHybridCryptoVTable).cast(),
+        NV_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NvHybridVideoSurfaceVTable).cast(),
+        ms::NV_HYBRID_MULTI_OPT_SHADOW_INTERFACE_ID => (&MULTI_VTABLE as *const ms::NvHybridMultiOptShadowVTable).cast(),
+        ms::NV_HYBRID_SHADOW_VIEW_INTERFACE_ID => (&SHADOW_VIEW_VTABLE as *const ms::NvHybridShadowViewVTable).cast(),
         _ => std::ptr::null(),
     }
 }
@@ -680,7 +680,7 @@ pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
     .unwrap();
 
     let cdylib_name = format!(
-        "{}nve_dart_hybrid_provider{}",
+        "{}nv_dart_hybrid_provider{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
@@ -696,7 +696,7 @@ pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
         &cdylib_path,
     );
 
-    common::dart::setup_offline_dart_pkg(&dir, "nve_dart_e2e");
+    common::dart::setup_offline_dart_pkg(&dir, "nv_dart_e2e");
     // Barrel re-exporting both generated hybrid files must have zero `ambiguous_export` collisions!
     std::fs::write(
         lib_dir.join("all_generated.dart"),

@@ -6,40 +6,40 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    ColorRgba, FrameId, LocalAsyncTable, NveHostStatus, SurfaceId, SurfaceToken,
+use nativeview_abi::{
+    ColorRgba, FrameId, LocalAsyncTable, NvHostStatus, SurfaceId, SurfaceToken,
     METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
 };
-use nve_tables::tables::register_core_tables;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
-use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
-use nve_desktop_menu::{
+use nativeview_tables::tables::register_core_tables;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
+use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
+use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
+use nativeview_desktop_menu::{
     DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MemoryDesktopMenu,
     MenuBuilder, MenuItemPatch,
 };
-use nve_engine::{Viewport, WakeBridge};
-use nve_filesystem::spec::FilesystemBackend as DirectFilesystemOps;
-use nve_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
-use nve_haptics::{
+use nativeview_engine::{Viewport, WakeBridge};
+use nativeview_filesystem::spec::FilesystemBackend as DirectFilesystemOps;
+use nativeview_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
+use nativeview_haptics::{
     DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic,
 };
-use nve_host_services::{
+use nativeview_host_services::{
     FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError, ServiceSlots,
 };
-use nve_interop::{
-    NveChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
+use nativeview_interop::{
+    NvChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
     WindowLifecycleEvent, WindowLifecycleState, WindowRect,
 };
-use nve_linking::spec::LinkingBackend as DirectLinkingOps;
-use nve_linking::{DirectLinkingClient, LinkingBackend, MemoryLinking};
-use nve_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
-use nve_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
-use nve_secure_store::{DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend};
-use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
-use nve_system_env::{
+use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
+use nativeview_linking::{DirectLinkingClient, LinkingBackend, MemoryLinking};
+use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
+use nativeview_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
+use nativeview_secure_store::{DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend};
+use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_system_env::{
     ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
     SystemEnvBackend, SystemEnvBridge, TextDirection, ThemeSnapshot,
 };
@@ -59,13 +59,13 @@ pub(super) struct TestMemoryHandles {
     pub(super) linking: Arc<MemoryLinking>,
     pub(super) haptics: Arc<MemoryHaptics>,
     pub(super) desktop_menu: Arc<MemoryDesktopMenu>,
-    pub(super) channel_bus: Arc<Mutex<NveChannelBus>>,
+    pub(super) channel_bus: Arc<Mutex<NvChannelBus>>,
 }
 
 pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices>) {
     let mem = Arc::new(MemoryHostServices::new());
     let fs = Arc::new(MemoryFilesystem::new());
-    fs.set_standard_path(StandardPathKind::Cache, "/tmp/nve-test-cache");
+    fs.set_standard_path(StandardPathKind::Cache, "/tmp/nv-test-cache");
     let linking = Arc::new(MemoryLinking::new());
     let haptics = Arc::new(MemoryHaptics::new());
     let desktop_menu = Arc::new(MemoryDesktopMenu::new());
@@ -146,7 +146,7 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
 
     // 1. Clipboard round-trip (> 16 KiB single-pass Direct-FFI transfer, zero 4 KiB retry).
     assert!(!clipboard.has_text().unwrap());
-    let large_text = "NVE-DIRECT-CLIPBOARD-".repeat(1200);
+    let large_text = "NV-DIRECT-CLIPBOARD-".repeat(1200);
     clipboard.write_text(&large_text).unwrap();
     assert!(clipboard.has_text().unwrap());
     assert_eq!(
@@ -159,29 +159,29 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
     // 2. Filesystem standard path
     assert_eq!(
         filesystem.standard_path(StandardPathKind::Cache).unwrap(),
-        "/tmp/nve-test-cache"
+        "/tmp/nv-test-cache"
     );
 
     // 3. Secure store set/get/delete
     secure_store
-        .set("nve.studio", "token", b"top-secret-bytes")
+        .set("nv.studio", "token", b"top-secret-bytes")
         .unwrap();
     assert_eq!(
         secure_store
-            .get("nve.studio", "token")
+            .get("nv.studio", "token")
             .unwrap()
             .as_deref(),
         Some(b"top-secret-bytes".as_slice())
     );
-    assert!(secure_store.delete("nve.studio", "token").unwrap());
-    assert_eq!(secure_store.get("nve.studio", "token").unwrap(), None);
+    assert!(secure_store.delete("nv.studio", "token").unwrap());
+    assert_eq!(secure_store.get("nv.studio", "token").unwrap(), None);
 
     // 4. Linking
-    assert!(linking.can_open_url("https://nve.dev").unwrap());
-    linking.open_url("https://nve.dev/docs").unwrap();
+    assert!(linking.can_open_url("https://nv.dev").unwrap());
+    linking.open_url("https://nv.dev/docs").unwrap();
     assert_eq!(
         handles.linking.opened_urls(),
-        vec!["https://nve.dev/docs".to_owned()]
+        vec!["https://nv.dev/docs".to_owned()]
     );
 
     // 5. SystemEnv (direct #[repr(C)] ThemeSnapshot + LocaleSnapshot across Direct C ABI)
@@ -229,7 +229,7 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
     assert_eq!(handles.desktop_menu.app_menu()[1].label, "New File");
     assert!(!handles.desktop_menu.app_menu()[1].enabled);
 
-    // 7. NveChannelBus publish from app through lean NVE_IFACE_HOST = 5 callback
+    // 7. NvChannelBus publish from app through lean NV_IFACE_HOST = 5 callback
     let ffi = FfiHostServices::with_callbacks(services.callbacks());
     let received = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let rx_clone = Arc::clone(&received);
@@ -278,22 +278,22 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
             SERVICE_WINDOW,
             1,
             1,
-            nve_abi::NveBufferSlice::EMPTY,
+            nativeview_abi::NvBufferSlice::EMPTY,
             std::ptr::null_mut(),
             0,
             &mut out_len,
         )
     };
     assert_eq!(
-        NveHostStatus::from_i32(status_null_ctx),
-        NveHostStatus::InvalidArg
+        NvHostStatus::from_i32(status_null_ctx),
+        NvHostStatus::InvalidArg
     );
     // SAFETY: Verifying null `host_ctx` guard on `channel_publish` with empty slice.
     let status_null_pub =
-        unsafe { publish(std::ptr::null_mut(), 1, 0, nve_abi::NveBufferSlice::EMPTY) };
+        unsafe { publish(std::ptr::null_mut(), 1, 0, nativeview_abi::NvBufferSlice::EMPTY) };
     assert_eq!(
-        NveHostStatus::from_i32(status_null_pub),
-        NveHostStatus::InvalidArg
+        NvHostStatus::from_i32(status_null_pub),
+        NvHostStatus::InvalidArg
     );
 
     drop(direct_binding);
@@ -311,17 +311,17 @@ fn app_scene_queues_typed_commands_before_sink_and_flushes_fifo_into_sink() {
             SurfaceId::ROOT,
             "main",
             SurfacePresentation::PrimaryWindow(WindowDescriptor::new("Main", 640.0, 480.0)),
-            nve_app_scene::AppPresence::Standard,
+            nativeview_app_scene::AppPresence::Standard,
         )
         .unwrap();
 
-    use nve_app_scene::AppSceneBackend;
+    use nativeview_app_scene::AppSceneBackend;
     scene
         .set_surface_title(SurfaceId::ROOT, "First".to_string())
         .unwrap();
     scene.focus_surface(SurfaceId::ROOT).unwrap();
 
-    let forwarded = Arc::new(Mutex::new(Vec::<nve_app_scene::AppSceneCommand>::new()));
+    let forwarded = Arc::new(Mutex::new(Vec::<nativeview_app_scene::AppSceneCommand>::new()));
     let fwd_clone = Arc::clone(&forwarded);
     scene.set_command_sink(Arc::new(move |cmd| {
         fwd_clone.lock().unwrap().push(cmd);
@@ -388,7 +388,7 @@ impl DesktopApp for HostAwareMockApp {
         &self.frame_buf
     }
 
-    fn dispatch_events(&mut self, _events: nve_abi::ValidatedEvents<'_>) -> bool {
+    fn dispatch_events(&mut self, _events: nativeview_abi::ValidatedEvents<'_>) -> bool {
         false
     }
 
@@ -522,15 +522,15 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         WindowCommand::OpenWindow {
             surface_id: SurfaceId::new(4, 0),
             presentation: SurfacePresentation::AnchoredFlyout {
-                anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                anchor: nativeview_interop::FlyoutAnchor::SurfaceRect {
                     surface_id: SurfaceId::new(3, 0),
                     rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
                 },
-                sizing: nve_interop::FlyoutSizing::Fixed,
-                preferred_edge: nve_interop::FlyoutEdge::Auto,
-                chrome: nve_interop::FlyoutChrome::FloatingPanel,
-                dismiss: nve_interop::DismissPolicy::Transient,
-                material: nve_interop::SurfaceMaterial::PopoverVibrancy,
+                sizing: nativeview_interop::FlyoutSizing::Fixed,
+                preferred_edge: nativeview_interop::FlyoutEdge::Auto,
+                chrome: nativeview_interop::FlyoutChrome::FloatingPanel,
+                dismiss: nativeview_interop::DismissPolicy::Transient,
+                material: nativeview_interop::SurfaceMaterial::PopoverVibrancy,
                 descriptor: WindowDescriptor::new("Tooltip Popover", 180.0, 120.0),
             },
         },
@@ -773,7 +773,7 @@ fn skia_host_services_refreshes_live_font_scale_on_theme_and_focus_regain() {
         .build();
     let services = SkiaHostServices::with_slots_and_provider(
         slots,
-        Arc::new(nve_host_services::HostServiceRegistry::new()),
+        Arc::new(nativeview_host_services::HostServiceRegistry::new()),
     );
     assert_eq!(services.current_theme().font_scale_x1000, 1000);
 

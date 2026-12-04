@@ -1,19 +1,19 @@
 [package]
-name = "nve-tv-web"
+name = "nativeview-tv-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Web TV D-Pad / remote / gamepad controller for nve-backend-web built on nve-tv"
+description = "Web TV D-Pad / remote / gamepad controller for nativeview-backend-web built on nativeview-tv"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-engine = { workspace = true }
-nve-hash = { workspace = true }
-nve-tv = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-tv = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

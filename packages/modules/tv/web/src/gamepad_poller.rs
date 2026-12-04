@@ -1,11 +1,11 @@
 //! Opt-in W3C Gamepad poller: a `requestAnimationFrame` loop that runs only while a
-//! standard-mapping gamepad is connected (zero idle CPU), feeding [`nve_tv::GamepadRepeater`]
+//! standard-mapping gamepad is connected (zero idle CPU), feeding [`nativeview_tv::GamepadRepeater`]
 //! edges into the controller. Zero Rust heap traffic per frame once warm.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nve_tv::{GamepadFrame, GamepadRepeater, RemoteAction, RemoteInput};
+use nativeview_tv::{GamepadFrame, GamepadRepeater, RemoteAction, RemoteInput};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 

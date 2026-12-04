@@ -1,8 +1,8 @@
-//! `⌘K` instant full-text search dialog built on `nve_ui::Dialog` and `nve_mdx::SearchIndex`.
+//! `⌘K` instant full-text search dialog built on `nativeview_ui::Dialog` and `nativeview_mdx::SearchIndex`.
 
-use nve_abi::{ColorRgba, Dimension};
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_abi::{ColorRgba, Dimension};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     accent_indicator, use_is_apple_platform, use_shortcut, with_input_states,
     with_pressable_states, Dialog, ModFlags, PhysicalKeyCode, Separator, ShortcutSpec, TextInput,
 };
@@ -44,14 +44,14 @@ fn HighlightedSearchText(
     font_weight: u16,
     base_color: ColorRgba,
 ) -> Element {
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
 
     let mut raw_segments = Vec::with_capacity(8);
     search_match_segments(&text_value, &query, &mut raw_segments);
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .display(Display::Block)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
@@ -61,11 +61,11 @@ fn HighlightedSearchText(
                 if is_match {
                     text {
                         key: "seg-{seg_idx}",
-                        nve_table: crate::render::html_data_attrs(vec![(
+                        nv_table: crate::render::html_data_attrs(vec![(
                             "search-match".to_owned(),
                             "true".to_owned(),
                         )]),
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .display(Display::Inline)
                             .font_size(font_size)
                             .font_weight(700)
@@ -78,7 +78,7 @@ fn HighlightedSearchText(
                 } else {
                     text {
                         key: "seg-{seg_idx}",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .display(Display::Inline)
                             .font_size(font_size)
                             .font_weight(font_weight)
@@ -95,7 +95,7 @@ fn HighlightedSearchText(
 #[component]
 pub fn SearchModal() -> Element {
     let mut state = use_docs_state();
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
     let snap = state.read();
     let is_open = snap.search_open;
     let query = snap.search_query.clone();
@@ -172,7 +172,7 @@ pub fn SearchModal() -> Element {
             close_on_escape: true,
             close_on_backdrop: true,
             test_id: Some("docs-search-dialog".to_string()),
-            nve_style: is_open.then(|| {
+            nv_style: is_open.then(|| {
                 TypedStyle::new()
                     .min_width_px(0.0)
                     .width_px(580.0)
@@ -188,11 +188,11 @@ pub fn SearchModal() -> Element {
 
             view {
                 test_id: "docs-search-body",
-                nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(12.0),
+                nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(12.0),
 
                 // Live query input (single source of keyboard navigation truth)
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(8.0),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(8.0),
                     TextInput {
                         id: "docs-search-input".to_owned(),
                         test_id: "docs-search-input".to_owned(),
@@ -203,7 +203,7 @@ pub fn SearchModal() -> Element {
                         autofocus: is_open,
                         placeholder: "Search pages, headings, APIs...".to_owned(),
                         value: query.clone(),
-                        nve_style: input_style,
+                        nv_style: input_style,
                         on_change: move |next: String| {
                             state.write().set_search_query(next);
                         },
@@ -243,12 +243,12 @@ pub fn SearchModal() -> Element {
                         test_id: "docs-search-close",
                         accessibility_role: "button",
                         accessibility_label: "Close search dialog",
-                        nve_style: close_style,
+                        nv_style: close_style,
                         onpress: move |_| {
                             state.write().close_search();
                         },
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
+                            nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                             "Esc"
                         }
                     }
@@ -260,12 +260,12 @@ pub fn SearchModal() -> Element {
                     test_id: "docs-search-results",
                     accessibility_role: "listbox",
                     accessibility_label: "Search results",
-                    nve_style: results_scroll_style,
+                    nv_style: results_scroll_style,
 
                     if hit_count == 0 {
                         view {
                             test_id: "docs-search-empty",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_col()
                                 .gap(6.0)
@@ -274,11 +274,11 @@ pub fn SearchModal() -> Element {
                                 .bg(theme.surface.subtle)
                                 .align_items(FlexAlign::Center),
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(theme.text.primary),
+                                nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(theme.text.primary),
                                 "No matching results for \"{query}\"."
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
+                                nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                                 "Try a shorter keyword like \"button\", \"layout\", or \"ABI\"."
                             }
                         }
@@ -319,20 +319,20 @@ pub fn SearchModal() -> Element {
                                         test_id: "{tid}",
                                         accessibility_role: "option",
                                         aria_selected: "{sel_attr}",
-                                        nve_style: hit_style,
+                                        nv_style: hit_style,
                                         onpress: move |_| {
                                             let anchor = (!hit_anchor.is_empty()).then(|| hit_anchor.clone());
                                             navigate_to_target(state, Some(hit_route.clone()), anchor);
                                         },
                                         view {
-                                            nve_style: TypedStyle::new()
+                                            nv_style: TypedStyle::new()
                                                 .width_pct(100.0)
                                                 .flex_row()
                                                 .justify_content(FlexJustify::SpaceBetween)
                                                 .align_items(FlexAlign::Center)
                                                 .gap(8.0),
                                             view {
-                                                nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
+                                                nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
                                                 HighlightedSearchText {
                                                     text_value: hit.title,
                                                     query: query.clone(),
@@ -342,14 +342,14 @@ pub fn SearchModal() -> Element {
                                                 }
                                             }
                                             view {
-                                                nve_style: TypedStyle::new()
+                                                nv_style: TypedStyle::new()
                                                     .flex_shrink(0.0)
                                                     .padding_xy(6.0, 2.0)
                                                     .radius(4.0)
                                                     .bg(theme.surface.base)
                                                     .border(1.0, theme.border.default),
                                                 text {
-                                                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.status.info.text),
+                                                    nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.status.info.text),
                                                     "{section_badge}"
                                                 }
                                             }
@@ -374,7 +374,7 @@ pub fn SearchModal() -> Element {
                 Separator {}
                 view {
                     test_id: "docs-search-footer",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_row()
                         .justify_content(FlexJustify::SpaceBetween)
@@ -382,11 +382,11 @@ pub fn SearchModal() -> Element {
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
+                        nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                         "↑↓ Navigate · ↵ Open · Esc Close"
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
+                        nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                         "{hit_count} result(s)"
                     }
                 }

@@ -331,7 +331,7 @@ impl<T: Copy + Default> SpanPool<T> {
 /// mutating the arena while any borrowed `&'a str` is alive). Detached [`StrSpan`] lookups use
 /// checked UTF-8 validation (`try_str` / `str`).
 ///
-/// The whole backing slab stays well-formed UTF-8 (it is published as `NveSceneView::text_slab`,
+/// The whole backing slab stays well-formed UTF-8 (it is published as `NvSceneView::text_slab`,
 /// which hosts validate once per scene): every byte belongs to a live string or is `0x00`.
 #[derive(Debug, Clone, Default)]
 pub struct StrArena(SpanPool<u8>);

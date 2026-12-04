@@ -1,8 +1,8 @@
-//! Thin Web WASM host composition (`nve-web-shell`) mounting NVE apps onto browser DOM via
-//! [`nve_backend_web_runtime`] with feature-gated app modules and `wasm_bindgen` entrypoints.
+//! Thin Web WASM host composition (`nativeview-web-shell`) mounting NV apps onto browser DOM via
+//! [`nativeview_backend_web_runtime`] with feature-gated app modules and `wasm_bindgen` entrypoints.
 
 #[cfg(not(any(feature = "app-studio", feature = "app-kitchen-sink", feature = "app-issues")))]
-compile_error!("nve-web-shell bundles at least one app: enable `app-studio`, `app-kitchen-sink`, and/or `app-issues`");
+compile_error!("nativeview-web-shell bundles at least one app: enable `app-studio`, `app-kitchen-sink`, and/or `app-issues`");
 
 #[cfg(target_arch = "wasm32")]
 #[global_allocator]
@@ -44,62 +44,62 @@ pub use wasm::shell as wasm_shell;
 
 pub mod session {
     #[cfg(feature = "dev")]
-    pub use nve_backend_web_runtime::HotReloadAction;
-    pub use nve_backend_web_runtime::{AsyncPumpOutcome, WebAppSession, DEFAULT_SURFACE_ID};
+    pub use nativeview_backend_web_runtime::HotReloadAction;
+    pub use nativeview_backend_web_runtime::{AsyncPumpOutcome, WebAppSession, DEFAULT_SURFACE_ID};
     pub use crate::app_sessions::WebAppSessionExt;
 }
 
 #[cfg(feature = "app-issues")]
-pub use nve_example_issues_client::register_web_systems as register_issues_web_systems;
+pub use nativeview_example_issues_client::register_web_systems as register_issues_web_systems;
 
 #[cfg(feature = "dev")]
-pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
-    nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
-    nve_accessibility_web::register_accessibility_web_tables(backend.table_registry_mut());
-    nve_linking_web::register_linking_web_tables(backend.table_registry_mut());
-    let _ = nve_shortcuts_web::install_shortcuts_web(backend);
+pub fn register_dev_web_systems(backend: &mut nativeview_backend_web::WebBackend) {
+    nativeview_web_html_web::register_web_html_systems(backend.table_registry_mut());
+    nativeview_accessibility_web::register_accessibility_web_tables(backend.table_registry_mut());
+    nativeview_linking_web::register_linking_web_tables(backend.table_registry_mut());
+    let _ = nativeview_shortcuts_web::install_shortcuts_web(backend);
     backend
-        .register_table_system(nve_image_web::ImageWebSystem)
-        .register_table_system(nve_canvas_web::CanvasWebSystem::new())
-        .register_table_system(nve_motion_web::MotionWebSystem::new())
-        .register_table_system(nve_svg_web::SvgWebSystem)
-        .register_table_system(nve_blur_web::BlurWebSystem)
-        .register_table_system(nve_video_web::VideoWebSystem::default())
-        .register_table_system(nve_webview_web::WebViewWebSystem::default())
-        .register_table_system(nve_camera_web::CameraWebSystem::new())
-        .register_table_system(nve_date_text_web::DateTextWebSystem::new())
-        .register_table_system(nve_text_input_web::TextInputWebSystem::new());
+        .register_table_system(nativeview_image_web::ImageWebSystem)
+        .register_table_system(nativeview_canvas_web::CanvasWebSystem::new())
+        .register_table_system(nativeview_motion_web::MotionWebSystem::new())
+        .register_table_system(nativeview_svg_web::SvgWebSystem)
+        .register_table_system(nativeview_blur_web::BlurWebSystem)
+        .register_table_system(nativeview_video_web::VideoWebSystem::default())
+        .register_table_system(nativeview_webview_web::WebViewWebSystem::default())
+        .register_table_system(nativeview_camera_web::CameraWebSystem::new())
+        .register_table_system(nativeview_date_text_web::DateTextWebSystem::new())
+        .register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
 }
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn install_panic_hook() {
-    std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&format!("[NVE Web Panic] {info}").into())));
+    std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&format!("[NV Web Panic] {info}").into())));
 }
 
 pub use app_sessions::WebAppSessionExt;
 #[cfg(feature = "web-host-services")]
 pub use host_services::WebHostServices;
 #[cfg(feature = "dev")]
-pub use nve_backend_web_runtime::{HotReloadAction, PairClientMachine, PairClientState, PairInboundOutcome, PairedWebSession};
+pub use nativeview_backend_web_runtime::{HotReloadAction, PairClientMachine, PairClientState, PairInboundOutcome, PairedWebSession};
 #[cfg(feature = "multi-window")]
-pub use nve_backend_web_runtime::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost, DEFAULT_WINDOW_SYNC_CHANNEL};
-pub use nve_backend_web_runtime::{WebAppSession, DEFAULT_SURFACE_ID};
+pub use nativeview_backend_web_runtime::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost, DEFAULT_WINDOW_SYNC_CHANNEL};
+pub use nativeview_backend_web_runtime::{WebAppSession, DEFAULT_SURFACE_ID};
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub use wasm_shell::NveWebHost;
+pub use wasm_shell::NvWebHost;
 #[cfg(target_arch = "wasm32")]
-pub use nve_backend_web_runtime::SsrRenderResult;
+pub use nativeview_backend_web_runtime::SsrRenderResult;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
-pub use nve_backend_web_runtime::{broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController};
-pub use nve_island::{CapturedInteraction, IslandHydrationScheduler, IslandSpec, IslandTrigger};
+pub use nativeview_backend_web_runtime::{broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController};
+pub use nativeview_island::{CapturedInteraction, IslandHydrationScheduler, IslandSpec, IslandTrigger};
 #[cfg(target_arch = "wasm32")]
-pub use nve_island_web::ProgressiveIslandHost;
+pub use nativeview_island_web::ProgressiveIslandHost;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm_dom_probe::{nve_probe_container_root_hydration, nve_probe_native_overlays};
+pub use wasm_dom_probe::{nv_probe_container_root_hydration, nv_probe_native_overlays};
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
 pub use wasm_issues::start_issues_app;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm_issues_probe::{nve_probe_cross_origin_cors, nve_probe_fetch_transport};
+pub use wasm_issues_probe::{nv_probe_cross_origin_cors, nv_probe_fetch_transport};
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub use wasm_probe::run_semantic_style_hydration_probe;
 #[cfg(target_arch = "wasm32")]

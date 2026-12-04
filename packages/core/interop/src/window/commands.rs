@@ -1,6 +1,6 @@
 //! Typed command dispatch for [`WindowManager`].
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use super::manager::WindowManager;
 use super::{WindowCommand, WindowError};

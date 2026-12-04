@@ -1,9 +1,9 @@
-// Unit tests for `nve_charts_cxx`: recording mock canvas across all 7 chart kinds, Log10/negative/
+// Unit tests for `nv_charts_cxx`: recording mock canvas across all 7 chart kinds, Log10/negative/
 // non-finite/reversed/equal axis bounds, AxisFormat, TreemapWeighting, reference lines, heatmap
 // labels, axis titles, `ChartLayoutCache`, and `ChartPaintState` decode-once caching.
-#include <nve/charts/chart_layout.hpp>
-#include <nve/charts/paint_state.hpp>
-#include <nve/charts/spec_encoder.hpp>
+#include <nv/charts/chart_layout.hpp>
+#include <nv/charts/paint_state.hpp>
+#include <nv/charts/spec_encoder.hpp>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +24,7 @@ int g_failures = 0;
     }                                                                             \
   } while (0)
 
-using namespace nve::charts;
+using namespace nv::charts;
 
 struct RecordedRect {
   float x, y, w, h, r;
@@ -300,24 +300,24 @@ void test_paint_state_decode_once_and_layout_cache() {
   ChartPalette pal = kDefaultDarkPalette;
   std::vector<uint8_t> pal_bytes = encode_palette(pal);
 
-  std::array<NveNodeRow, 2> rows{};
-  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  std::array<NvNodeRow, 2> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
-  std::array<NveLayoutRect, 2> rects{};
-  std::array<uint32_t, NVE_TABLE_CHART_WORDS> words{};
-  words[NVE_TABLE_CHART_SPEC.word] = 10u;
-  words[NVE_TABLE_CHART_PALETTE.word] = 20u;
-  const uint32_t nid = nve::host::make_node_id(1u, 0u);
+  std::array<NvLayoutRect, 2> rects{};
+  std::array<uint32_t, NV_TABLE_CHART_WORDS> words{};
+  words[NV_TABLE_CHART_SPEC.word] = 10u;
+  words[NV_TABLE_CHART_PALETTE.word] = 20u;
+  const uint32_t nid = nv::host::make_node_id(1u, 0u);
   std::array<uint32_t, 1> owners{nid};
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_CHART_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_CHART_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_CHART_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_CHART_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_CHART_WORDS;
+  tbl.words = NV_TABLE_CHART_WORDS;
   tbl.row_count = 1u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -326,20 +326,20 @@ void test_paint_state_decode_once_and_layout_cache() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 2u;
@@ -350,7 +350,7 @@ void test_paint_state_decode_once_and_layout_cache() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const auto scene = nve::host::SceneReader::open(&view);
+  const auto scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   const auto reader = scene->table(0u);
   CHECK(reader.has_value());
@@ -359,19 +359,19 @@ void test_paint_state_decode_once_and_layout_cache() {
     std::vector<uint8_t>* spec;
     std::vector<uint8_t>* pal;
   } ctx{&spec_bytes, &pal_bytes};
-  nve::host::ResourceLookup lookup{
-      [](void* p, uint32_t id, nve::host::Key64 kind) noexcept -> std::span<const uint8_t> {
+  nv::host::ResourceLookup lookup{
+      [](void* p, uint32_t id, nv::host::Key64 kind) noexcept -> std::span<const uint8_t> {
         auto* c = static_cast<LookupCtx*>(p);
         if (id == 10u && kind == kChartSpecKind) return *c->spec;
         if (id == 20u && kind == kChartPaletteKind) return *c->pal;
         return {};
       },
       &ctx};
-  nve::host::ResourceUsers users;
+  nv::host::ResourceUsers users;
   users.reserve_views(4u);
-  nve::host::ResourceBinder binder(users, 0u);
+  nv::host::ResourceBinder binder(users, 0u);
   size_t inv_count = 0u;
-  nve::host::PaintInvalidator inv{[](void* p, uint32_t) noexcept { ++(*static_cast<size_t*>(p)); }, &inv_count};
+  nv::host::PaintInvalidator inv{[](void* p, uint32_t) noexcept { ++(*static_cast<size_t*>(p)); }, &inv_count};
 
   ChartPaintState state;
   const uint32_t dirty[] = {nid};
@@ -394,20 +394,20 @@ void test_paint_state_decode_once_and_layout_cache() {
   CHECK(state.decode_count() == 1u && inv_count == 2u && e->spec_generation == 1u);
 
   // Title/aria-only table mutation (same spec/palette/selection) must NOT re-decode or invalidate!
-  words[NVE_TABLE_CHART_TITLE.word] = 0u;
-  words[NVE_TABLE_CHART_TITLE.word + 1u] = 5u;
+  words[NV_TABLE_CHART_TITLE.word] = 0u;
+  words[NV_TABLE_CHART_TITLE.word + 1u] = 5u;
   state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
   CHECK(state.decode_count() == 1u && inv_count == 2u);
 
   // Selection-only update must invalidate paint WITHOUT re-decoding spec_bytes.
-  const auto set_opt_u16 = [&](NveFieldSpec f, std::optional<uint16_t> val) {
+  const auto set_opt_u16 = [&](NvFieldSpec f, std::optional<uint16_t> val) {
     uint32_t wb = 0u, vw = 0u;
-    CHECK(nve_field_opt_encode(f, val.has_value() ? 1 : 0, val.value_or(0u), &wb, &vw) == 1);
+    CHECK(nv_field_opt_encode(f, val.has_value() ? 1 : 0, val.value_or(0u), &wb, &vw) == 1);
     words[f.word] = wb << f.shift;
   };
   CHECK(!e->selected.has_value());
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_GROUP, 0u);
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, 1u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_GROUP, 0u);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, 1u);
   state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
   CHECK(state.decode_count() == 1u && inv_count == 3u && e->spec_generation == 1u);
   CHECK(e->selected == std::optional<ChartSelection>(ChartSelection{0u, 1u}));
@@ -417,7 +417,7 @@ void test_paint_state_decode_once_and_layout_cache() {
   CHECK(state.decode_count() == 1u && inv_count == 3u);
 
   // Partial selection clears `e->selected` and invalidates without re-decoding.
-  set_opt_u16(NVE_TABLE_CHART_SELECTED_ITEM, std::nullopt);
+  set_opt_u16(NV_TABLE_CHART_SELECTED_ITEM, std::nullopt);
   state.prepare_batch(*scene, *reader, dirty, {}, {}, binder, lookup, inv, false);
   CHECK(state.decode_count() == 1u && inv_count == 4u && !e->selected.has_value());
 }
@@ -553,6 +553,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_chart_layout: ok");
+  std::puts("nv_chart_layout: ok");
   return 0;
 }

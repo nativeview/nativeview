@@ -1,24 +1,24 @@
 [package]
-name = "nve-adaptive-paint"
+name = "nativeview-adaptive-paint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE adaptive paint capability module: nve.adaptive_paint sparse table, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, and optional TypedStyle integration."
+description = "Standalone opt-in NV adaptive paint capability module: nv.adaptive_paint sparse table, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, and optional TypedStyle integration."
 
 [features]
 default = []
-# Enables `AdaptiveStyleExt` and `StyleExtension` integration on `nve_dioxus::TypedStyle`.
-dioxus = ["dep:nve-dioxus"]
+# Enables `AdaptiveStyleExt` and `StyleExtension` integration on `nativeview_dioxus::TypedStyle`.
+dioxus = ["dep:nativeview-dioxus"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-store = { workspace = true }
-nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
 
 [dev-dependencies]
 dioxus-core = { workspace = true }
-nve-tables = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -34,7 +34,7 @@ required-features = ["dioxus"]
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveAdaptivePaintApple"
-java_package = "dev.nve.modules.adaptivepaint"
+[package.metadata.nativeview]
+swift_target = "NativeViewAdaptivePaintApple"
+java_package = "io.github.nativeview.modules.adaptivepaint"
 tables = ["AdaptivePaint"]

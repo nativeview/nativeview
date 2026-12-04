@@ -1,15 +1,15 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_video LANGUAGES C CXX)
+project(nativeview_video LANGUAGES C CXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_os_module(
+nv_define_os_module(
   NAME video
   APPLE_SOURCES
-    apple/Sources/NveVideoAppleCore/nve_video_apple_core.m
-    apple/Sources/NveVideoAppleCore/nve_video_apple_session.m
-    apple/NveVideoApple.mm
-  APPLE_PRIVATE_INCLUDES apple/Sources/NveVideoAppleCore/include
+    apple/Sources/NativeViewVideoAppleCore/nv_video_apple_core.m
+    apple/Sources/NativeViewVideoAppleCore/nv_video_apple_session.m
+    apple/NativeViewVideoApple.mm
+  APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewVideoAppleCore/include
   APPLE_FRAMEWORKS       AVFoundation CoreMedia QuartzCore
   APPLE_FRAMEWORKS_IOS   UIKit
   APPLE_FRAMEWORKS_MACOS AppKit

@@ -1,14 +1,14 @@
-//! Binary container codec (`NVE_SIG1` / `NVE_SGD1`), snapshot/delta types, and typed `SignalCodec`.
+//! Binary container codec (`NV_SIG1` / `NV_SGD1`), snapshot/delta types, and typed `SignalCodec`.
 
 use std::collections::BTreeMap;
 
-use nve_abi::{BinValueView, Xxh64Hasher};
-use nve_codec::{ByteReader, ByteWriter, CodecError};
-use nve_engine::{StateFile, StateSaveOutcome};
+use nativeview_abi::{BinValueView, Xxh64Hasher};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError};
+use nativeview_engine::{StateFile, StateSaveOutcome};
 
 use super::{
-    signal_slot_id, SignalArchiveError, SignalValue, SignalValueTag, NVE_SIGNAL_ARCHIVE_MAGIC,
-    NVE_SIGNAL_ARCHIVE_VERSION, NVE_SIGNAL_DELTA_MAGIC,
+    signal_slot_id, SignalArchiveError, SignalValue, SignalValueTag, NV_SIGNAL_ARCHIVE_MAGIC,
+    NV_SIGNAL_ARCHIVE_VERSION, NV_SIGNAL_DELTA_MAGIC,
 };
 
 pub(super) const HEADER_SIZE: usize = 28;
@@ -192,7 +192,7 @@ fn decode_header<'a>(
         return Err(SignalArchiveError::InvalidMagic(magic));
     }
     let format_version = r.read_u32()?;
-    if format_version != NVE_SIGNAL_ARCHIVE_VERSION {
+    if format_version != NV_SIGNAL_ARCHIVE_VERSION {
         return Err(SignalArchiveError::UnsupportedFormatVersion(format_version));
     }
     let schema_version = r.read_u32()?;
@@ -210,7 +210,7 @@ fn decode_header<'a>(
 
 pub(super) fn write_header(out: &mut [u8], magic: [u8; 8], schema_version: u32, count: u32) {
     out[0..8].copy_from_slice(&magic);
-    out[8..12].copy_from_slice(&NVE_SIGNAL_ARCHIVE_VERSION.to_le_bytes());
+    out[8..12].copy_from_slice(&NV_SIGNAL_ARCHIVE_VERSION.to_le_bytes());
     out[12..16].copy_from_slice(&schema_version.to_le_bytes());
     out[16..20].copy_from_slice(&count.to_le_bytes());
     let checksum = compute_container_checksum(out);
@@ -258,7 +258,7 @@ impl SignalDelta {
         self.ops.is_empty()
     }
 
-    /// Encodes this delta into a checksummed, binary FFI `NVE_SGD1` binary payload.
+    /// Encodes this delta into a checksummed, binary FFI `NV_SGD1` binary payload.
     pub fn encode(&self) -> Result<Vec<u8>, SignalArchiveError> {
         let mut sorted_ops = self.ops.clone();
         sorted_ops.sort_unstable_by_key(SignalDeltaOp::slot_id);
@@ -289,16 +289,16 @@ impl SignalDelta {
         }
         write_header(
             w.as_mut_slice(),
-            NVE_SIGNAL_DELTA_MAGIC,
+            NV_SIGNAL_DELTA_MAGIC,
             self.schema_version,
             op_count,
         );
         Ok(w.into_bytes())
     }
 
-    /// Decodes and validates an `NVE_SGD1` binary delta payload.
+    /// Decodes and validates an `NV_SGD1` binary delta payload.
     pub fn decode(bytes: &[u8]) -> Result<Self, SignalArchiveError> {
-        let (schema_version, op_count, mut r) = decode_header(bytes, NVE_SIGNAL_DELTA_MAGIC)?;
+        let (schema_version, op_count, mut r) = decode_header(bytes, NV_SIGNAL_DELTA_MAGIC)?;
         let mut ops = Vec::with_capacity(op_count.min(r.remaining() / 9));
         let mut prev_slot: Option<u64> = None;
 
@@ -406,8 +406,8 @@ impl SignalTableSnapshot {
         self.slots.iter().map(|(&id, v)| (id, v))
     }
 
-    /// Encodes the full signal table into a checksummed, binary FFI `NVE_SIG1` binary buffer
-    /// suitable for [`nve_engine::StateFile`] persistence.
+    /// Encodes the full signal table into a checksummed, binary FFI `NV_SIG1` binary buffer
+    /// suitable for [`nativeview_engine::StateFile`] persistence.
     pub fn encode(&self) -> Result<Vec<u8>, SignalArchiveError> {
         let slot_count = u32::try_from(self.slots.len())
             .map_err(|_| SignalArchiveError::PayloadTooLarge(self.slots.len()))?;
@@ -420,16 +420,16 @@ impl SignalTableSnapshot {
         }
         write_header(
             w.as_mut_slice(),
-            NVE_SIGNAL_ARCHIVE_MAGIC,
+            NV_SIGNAL_ARCHIVE_MAGIC,
             self.schema_version,
             slot_count,
         );
         Ok(w.into_bytes())
     }
 
-    /// Decodes and validates a full `NVE_SIG1` binary archive.
+    /// Decodes and validates a full `NV_SIG1` binary archive.
     pub fn decode(bytes: &[u8]) -> Result<Self, SignalArchiveError> {
-        let (schema_version, slot_count, mut r) = decode_header(bytes, NVE_SIGNAL_ARCHIVE_MAGIC)?;
+        let (schema_version, slot_count, mut r) = decode_header(bytes, NV_SIGNAL_ARCHIVE_MAGIC)?;
         let mut slots = BTreeMap::new();
         let mut prev_slot: Option<u64> = None;
 
@@ -492,7 +492,7 @@ impl SignalTableSnapshot {
         delta.ops.len()
     }
 
-    /// Decodes an `NVE_SGD1` delta byte slice and applies it to `self`.
+    /// Decodes an `NV_SGD1` delta byte slice and applies it to `self`.
     pub fn apply_delta_bytes(&mut self, bytes: &[u8]) -> Result<usize, SignalArchiveError> {
         let delta = SignalDelta::decode(bytes)?;
         Ok(self.apply_delta(&delta))

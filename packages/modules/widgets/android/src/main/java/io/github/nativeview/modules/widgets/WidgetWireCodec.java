@@ -1,0 +1,350 @@
+package io.github.nativeview.modules.widgets;
+
+import io.github.nativeview.host.WireCodec;
+import io.github.nativeview.host.Xxh64;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * Pure-JVM {@code nativeview-codec} wire encoders/decoders and deterministic {@code PendingIntent} identity
+ * helpers shared across {@code NvWidgetsAndroid} and the JNI test harness.
+ */
+public final class WidgetWireCodec {
+    private static final int TAG_RELOAD_AT_END = 0;
+    private static final int TAG_RELOAD_AFTER_EPOCH_S = 1;
+    private static final int TAG_RELOAD_NEVER = 2;
+
+    private static final int TAG_RESULT_COMPLETED = 0;
+    private static final int TAG_RESULT_SCHEMA_MISMATCH = 1;
+    private static final int TAG_RESULT_PERFORM_HTTP = 2;
+    private static final int TAG_RESULT_OPEN_APP = 3;
+
+    private WidgetWireCodec() {}
+
+    /**
+     * Deterministic {@code PendingIntent} request code {@code hash(widgetId, nodeIdx, actionId)}
+     * (single-family overload).
+     */
+    public static int requestCodeFor(int widgetId, int nodeIdx, long actionId) {
+        return requestCodeFor(widgetId, -1, nodeIdx, actionId);
+    }
+
+    /**
+     * Deterministic {@code PendingIntent} request code {@code hash(widgetId, family, nodeIdx, actionId)}
+     * preventing Android from colliding distinct buttons, widgets, or responsive {@code SizeF} variants.
+     */
+    public static int requestCodeFor(int widgetId, int family, int nodeIdx, long actionId) {
+        final byte[] buf = new byte[20];
+        putLe32(buf, 0, widgetId);
+        putLe32(buf, 4, family);
+        putLe32(buf, 8, nodeIdx);
+        putLe64(buf, 12, actionId);
+        final long h = Xxh64.hash(buf, 0, buf.length, 0x9E37_79B9_7F4A_7C15L);
+        return (int) (h ^ (h >>> 32));
+    }
+
+    /** Unique action data URI {@code nv-widget://action/<widgetId>/<unsignedActionId>/<nodeIdx>}. */
+    public static String actionDataUri(int widgetId, long actionId, int nodeIdx) {
+        return "nv-widget://action/" + widgetId + "/" + Long.toUnsignedString(actionId) + "/" + nodeIdx;
+    }
+
+    /** Family-scoped unique action data URI preventing {@code FLAG_UPDATE_CURRENT} collisions across {@code SizeF} trees. */
+    public static String actionDataUri(int widgetId, int family, long actionId, int nodeIdx) {
+        if (family < 0) return actionDataUri(widgetId, actionId, nodeIdx);
+        return "nv-widget://action/" + widgetId + "/" + family + "/" + Long.toUnsignedString(actionId) + "/" + nodeIdx;
+    }
+
+    /**
+     * Validates a 4-byte-aligned {@code WidgetActionPayload} resource buffer
+     * ({@code [byte_len: u32 LE, payload..., 0-padding]}) and returns the exact unpadded payload.
+     *
+     * @return decoded payload bytes, or {@code null} when malformed, oversized, or non-zero-padded.
+     */
+    public static byte[] decodeCanonicalActionPayload(byte[] rawLeBytes) {
+        if (rawLeBytes == null || rawLeBytes.length < 4 || (rawLeBytes.length & 3) != 0) {
+            return null;
+        }
+        final int byteLen = new WireCodec.Reader(rawLeBytes).readU32();
+        if (byteLen < 0 || byteLen > WidgetTypes.MAX_ACTION_PAYLOAD_BYTES) {
+            return null;
+        }
+        final int expectedTotal = 4 + ((byteLen + 3) & ~3);
+        if (rawLeBytes.length != expectedTotal) {
+            return null;
+        }
+        for (int i = 4 + byteLen; i < rawLeBytes.length; i++) {
+            if (rawLeBytes[i] != 0) {
+                return null;
+            }
+        }
+        return Arrays.copyOfRange(rawLeBytes, 4, 4 + byteLen);
+    }
+
+    /** Encodes a canonical 4-byte-aligned {@code WidgetActionPayload} resource (used in tests & builders). */
+    public static byte[] encodeCanonicalActionPayload(byte[] payload) {
+        final byte[] bytes = payload == null ? new byte[0] : payload;
+        if (bytes.length > WidgetTypes.MAX_ACTION_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("action payload exceeds " + WidgetTypes.MAX_ACTION_PAYLOAD_BYTES);
+        }
+        final int total = 4 + ((bytes.length + 3) & ~3);
+        final byte[] out = new byte[total];
+        putLe32(out, 0, bytes.length);
+        System.arraycopy(bytes, 0, out, 4, bytes.length);
+        return out;
+    }
+
+    public static byte[] encodeTimelineMeta(WidgetTypes.WidgetTimelineMeta meta) {
+        if (meta.entries.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "timeline entries exceed cap: " + meta.entries.size());
+        }
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putU32(meta.entries.size());
+        for (WidgetTypes.WidgetTimelineEntry e : meta.entries) {
+            w.putI64(e.effectiveEpochS);
+            w.putF32(e.relevanceScore);
+            w.putBytes(e.stateBytes());
+        }
+        switch (meta.reloadPolicy.kind) {
+            case AT_END:
+                w.putU8(TAG_RELOAD_AT_END);
+                break;
+            case AFTER_EPOCH_S:
+                w.putU8(TAG_RELOAD_AFTER_EPOCH_S);
+                w.putI64(meta.reloadPolicy.afterEpochS);
+                break;
+            case NEVER:
+                w.putU8(TAG_RELOAD_NEVER);
+                break;
+        }
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.WidgetTimelineMeta decodeTimelineMeta(byte[] bytes) {
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final int count = readBoundedCount(r, 16);
+        final List<WidgetTypes.WidgetTimelineEntry> entries = new ArrayList<>(Math.min(count, 64));
+        for (int i = 0; i < count; i++) {
+            final long epochS = r.readI64();
+            final float relevance = r.readF32();
+            final byte[] state = r.readBytes();
+            entries.add(new WidgetTypes.WidgetTimelineEntry(epochS, relevance, state));
+        }
+        final int tag = r.readU8();
+        final WidgetTypes.WidgetReloadPolicy policy;
+        switch (tag) {
+            case TAG_RELOAD_AT_END:
+                policy = WidgetTypes.WidgetReloadPolicy.atEnd();
+                break;
+            case TAG_RELOAD_AFTER_EPOCH_S:
+                policy = WidgetTypes.WidgetReloadPolicy.afterEpochS(r.readI64());
+                break;
+            case TAG_RELOAD_NEVER:
+                policy = WidgetTypes.WidgetReloadPolicy.never();
+                break;
+            default:
+                throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "invalid reload policy tag " + tag);
+        }
+        r.requireEnd();
+        return new WidgetTypes.WidgetTimelineMeta(entries, policy);
+    }
+
+    public static byte[] encodeConfigOptions(List<WidgetTypes.WidgetConfigOption> options) {
+        if (options.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "config options exceed cap: " + options.size());
+        }
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putU32(options.size());
+        for (WidgetTypes.WidgetConfigOption o : options) {
+            w.putStr(o.id);
+            w.putStr(o.title);
+            if (o.subtitle != null) {
+                w.putBool(true);
+                w.putStr(o.subtitle);
+            } else {
+                w.putBool(false);
+            }
+        }
+        return w.toByteArray();
+    }
+
+    public static List<WidgetTypes.WidgetConfigOption> decodeConfigOptions(byte[] bytes) {
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final int count = readBoundedCount(r, 9);
+        final List<WidgetTypes.WidgetConfigOption> out = new ArrayList<>(Math.min(count, 64));
+        for (int i = 0; i < count; i++) {
+            final String id = r.readStr();
+            final String title = r.readStr();
+            final String subtitle = r.readBool() ? r.readStr() : null;
+            out.add(new WidgetTypes.WidgetConfigOption(id, title, subtitle));
+        }
+        r.requireEnd();
+        return out;
+    }
+
+    public static byte[] encodeActionRequest(WidgetTypes.WidgetActionRequest req) {
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putU64(req.actionId);
+        w.putU64(req.schemaHash);
+        w.putBytes(req.payload());
+        if (req.toggleValue != null) {
+            w.putBool(true);
+            w.putBool(req.toggleValue);
+        } else {
+            w.putBool(false);
+        }
+        w.putU64(req.nowNs);
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.WidgetActionRequest decodeActionRequest(byte[] bytes) {
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final long actionId = r.readU64();
+        final long schemaHash = r.readU64();
+        final byte[] payload = r.readBytes();
+        final Boolean toggleValue = r.readBool() ? r.readBool() : null;
+        final long nowNs = r.readU64();
+        r.requireEnd();
+        return new WidgetTypes.WidgetActionRequest(actionId, schemaHash, payload, toggleValue, nowNs);
+    }
+
+    public static byte[] encodeActionResult(WidgetTypes.WidgetActionResult result) {
+        final WireCodec.Writer w = new WireCodec.Writer();
+        switch (result.kind) {
+            case COMPLETED:
+                w.putU8(TAG_RESULT_COMPLETED);
+                putOptStr(w, result.reloadKind);
+                break;
+            case SCHEMA_MISMATCH:
+                w.putU8(TAG_RESULT_SCHEMA_MISMATCH);
+                putOptStr(w, result.reloadKind);
+                break;
+            case PERFORM_HTTP:
+                w.putU8(TAG_RESULT_PERFORM_HTTP);
+                putOpId(w, result.opId);
+                w.putStr(result.reloadKind);
+                w.putStr(result.method);
+                w.putStr(result.path);
+                w.putStr(result.contentType);
+                w.putBytes(result.body());
+                w.putBool(result.reloadOptimistic);
+                break;
+            case OPEN_APP:
+                w.putU8(TAG_RESULT_OPEN_APP);
+                w.putStr(result.route);
+                break;
+        }
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.WidgetActionResult decodeActionResult(byte[] bytes) {
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final int tag = r.readU8();
+        final WidgetTypes.WidgetActionResult res;
+        switch (tag) {
+            case TAG_RESULT_COMPLETED:
+                res = WidgetTypes.WidgetActionResult.completed(readOptStr(r));
+                break;
+            case TAG_RESULT_SCHEMA_MISMATCH:
+                res = WidgetTypes.WidgetActionResult.schemaMismatch(readOptStr(r));
+                break;
+            case TAG_RESULT_PERFORM_HTTP: {
+                final WidgetTypes.OpId opId = readOpId(r);
+                final String reloadKind = r.readStr();
+                final String method = r.readStr();
+                final String path = r.readStr();
+                final String contentType = r.readStr();
+                final byte[] body = r.readBytes();
+                final boolean reloadOptimistic = r.readBool();
+                res = WidgetTypes.WidgetActionResult.performHttp(
+                        opId, reloadKind, method, path, contentType, body, reloadOptimistic);
+                break;
+            }
+            case TAG_RESULT_OPEN_APP:
+                res = WidgetTypes.WidgetActionResult.openApp(r.readStr());
+                break;
+            default:
+                throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "invalid action result tag " + tag);
+        }
+        r.requireEnd();
+        return res;
+    }
+
+    public static byte[] encodeHttpActionCompletion(WidgetTypes.HttpActionCompletion c) {
+        if (c.errKind < WidgetTypes.HttpCompletionErrorKind.NONE
+                || c.errKind > WidgetTypes.HttpCompletionErrorKind.OTHER) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "invalid HttpCompletionErrorKind " + c.errKind);
+        }
+        final WireCodec.Writer w = new WireCodec.Writer();
+        putOpId(w, c.opId);
+        w.putStr(c.reloadKind);
+        w.putU16(c.httpStatus);
+        w.putU8(c.errKind);
+        w.putBytes(c.body());
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.HttpActionCompletion decodeHttpActionCompletion(byte[] bytes) {
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final WidgetTypes.OpId opId = readOpId(r);
+        final String reloadKind = r.readStr();
+        final int httpStatus = r.readU16();
+        final int errKind = r.readU8();
+        if (errKind > WidgetTypes.HttpCompletionErrorKind.OTHER) {
+            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "invalid HttpCompletionErrorKind " + errKind);
+        }
+        final byte[] body = r.readBytes();
+        r.requireEnd();
+        return new WidgetTypes.HttpActionCompletion(opId, reloadKind, httpStatus, errKind, body);
+    }
+
+    private static void putOpId(WireCodec.Writer w, WidgetTypes.OpId opId) {
+        w.putU64(opId.hlcNs);
+        w.putU32(opId.logicalSeq);
+        w.putU32(opId.writerNonce);
+    }
+
+    private static WidgetTypes.OpId readOpId(WireCodec.Reader r) {
+        final long hlcNs = r.readU64();
+        final int logicalSeq = r.readU32();
+        final int writerNonce = r.readU32();
+        return new WidgetTypes.OpId(hlcNs, logicalSeq, writerNonce);
+    }
+
+    private static void putOptStr(WireCodec.Writer w, String value) {
+        if (value != null) {
+            w.putBool(true);
+            w.putStr(value);
+        } else {
+            w.putBool(false);
+        }
+    }
+
+    private static String readOptStr(WireCodec.Reader r) {
+        return r.readBool() ? r.readStr() : null;
+    }
+
+    private static int readBoundedCount(WireCodec.Reader r, int minElemBytes) {
+        final int count = r.readU32();
+        if (count < 0 || count > WireCodec.DEFAULT_MAX_ITEMS
+                || (minElemBytes > 0 && count > r.remaining() / minElemBytes)) {
+            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "count exceeds cap: " + count);
+        }
+        return count;
+    }
+
+    private static void putLe32(byte[] out, int off, int v) {
+        out[off] = (byte) v;
+        out[off + 1] = (byte) (v >>> 8);
+        out[off + 2] = (byte) (v >>> 16);
+        out[off + 3] = (byte) (v >>> 24);
+    }
+
+    private static void putLe64(byte[] out, int off, long v) {
+        putLe32(out, off, (int) v);
+        putLe32(out, off + 4, (int) (v >>> 32));
+    }
+}

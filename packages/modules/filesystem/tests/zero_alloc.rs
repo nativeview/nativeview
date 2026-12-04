@@ -1,21 +1,21 @@
-//! Per-thread `CountingAlloc` zero-allocation guard for `nve-filesystem` across
+//! Per-thread `CountingAlloc` zero-allocation guard for `nativeview-filesystem` across
 //! `ServiceSlots`, Direct C-ABI (`DirectFilesystemClient`), and Zero-Waste Wire dispatch.
 
 use std::hint::black_box;
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
-use nve_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
-use nve_filesystem::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
+use nativeview_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
+use nativeview_filesystem::{
     box_filesystem_backend_host_ops, DirectFilesystemClient, FilePickerOptions, FilesystemBackend,
     SaveFileOptions, StandardPathKind,
 };
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 struct NoAllocFilesystem;
 
@@ -36,8 +36,8 @@ impl FilesystemBackend for NoAllocFilesystem {
 struct GenAdapter(Arc<NoAllocFilesystem>);
 
 impl GeneratedFilesystemBackend for GenAdapter {
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
-        self.0.standard_path(kind).map_err(NveModStatus::from)
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
+        self.0.standard_path(kind).map_err(NvModStatus::from)
     }
 }
 
@@ -94,11 +94,11 @@ fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
             assert_eq!(
                 direct.standard_path(black_box(StandardPathKind::Cache)),
-                Err(NveModStatus::NotFound)
+                Err(NvModStatus::NotFound)
             );
             assert_eq!(
                 wire.standard_path(black_box(StandardPathKind::Cache)),
-                Err(NveModStatus::NotFound)
+                Err(NvModStatus::NotFound)
             );
         }
     });

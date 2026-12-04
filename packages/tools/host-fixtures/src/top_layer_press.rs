@@ -1,12 +1,12 @@
-//! `top_layer_press.nve2` + `top_layer_press.ids`: the top-layer press host contract on a real
+//! `top_layer_press.nv02` + `top_layer_press.ids`: the top-layer press host contract on a real
 //! scene. An open light-dismiss popover anchored to `anchor`; a focusable `button` outside it; an
 //! open MANUAL toast with `pointer-events: none` painted over the button. A primary press on the
 //! button's center must hit the button (the runtime's `hit_test_painted` skips the toast), so the
 //! popover light-dismisses and the button takes focus; a hit test that ignores `pointer-events`
 //! lands inside the toast instead (an open overlay: nothing closes).
 
-use nve_store::{Length, NodeId, Rgba, Transaction};
-use nve_tables::tables::{
+use nativeview_store::{Length, NodeId, Rgba, Transaction};
+use nativeview_tables::tables::{
     DebugId, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, PointerEvents, Position, Visual,
 };

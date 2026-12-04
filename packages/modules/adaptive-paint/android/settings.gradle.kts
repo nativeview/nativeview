@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-adaptive-paint-android"
+rootProject.name = "nativeview-adaptive-paint-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

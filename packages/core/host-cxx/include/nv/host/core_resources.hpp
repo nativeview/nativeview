@@ -1,0 +1,211 @@
+// NV host runtime: decoders (and encoders, for C++ apps / fixtures) of the core `FlatResource`
+// kinds a native view host renders, word-identical to `nativeview_tables::tables::resources`:
+//
+//   nv.res.box_shadows     u32 count (<= 4096); per shadow 6 u32 words:
+//                           f32 offset_x, offset_y, blur, spread, u32 RGBA, u32 inset (0 | 1)
+//   nv.res.aria_relations  4 u32 byte lengths (controls, labelled_by, described_by, active_descendant)
+//                           followed by concatenated UTF-8 bytes, zero-padded to 4 B
+//
+// Decoders return views into the given bytes (no allocation except the shadow list) and reject
+// unaligned lengths, trailing bytes, over-limit counts, and invalid UTF-8 exactly like Rust.
+#pragma once
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "api.h"
+#include "utf8.h"
+#include "xxh64.hpp"
+
+namespace nv::host {
+
+inline constexpr Key64 kBoxShadowsKind = Key64::of("nv.res.box_shadows");
+inline constexpr Key64 kAriaRelationsKind = Key64::of("nv.res.aria_relations");
+
+namespace detail {
+class ResourceCursor {
+ public:
+  explicit ResourceCursor(std::span<const uint8_t> b) noexcept : b_(b) {}
+  [[nodiscard]] std::optional<std::span<const uint8_t>> take(size_t n) noexcept {
+    if (n > b_.size() - at_) return std::nullopt;
+    const auto s = b_.subspan(at_, n);
+    at_ += n;
+    return s;
+  }
+  [[nodiscard]] std::optional<uint32_t> u32() noexcept {
+    const auto s = take(4u);
+    return s ? std::optional<uint32_t>(nv_load_u32_le(s->data())) : std::nullopt;
+  }
+  [[nodiscard]] std::optional<float> f32() noexcept {
+    const auto v = u32();
+    return v ? std::optional<float>(std::bit_cast<float>(*v)) : std::nullopt;
+  }
+  [[nodiscard]] std::optional<uint32_t> count(uint32_t max) noexcept {
+    const auto n = u32();
+    return n && *n <= max ? n : std::nullopt;
+  }
+  [[nodiscard]] bool done() const noexcept { return at_ == b_.size(); }
+
+ private:
+  std::span<const uint8_t> b_;
+  size_t at_ = 0u;
+};
+
+inline void put_u32(std::vector<uint8_t>& out, uint32_t v) {
+  for (uint32_t s = 0; s < 32u; s += 8u) out.push_back(static_cast<uint8_t>(v >> s));
+}
+
+inline void pad4(std::vector<uint8_t>& out) {
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+}
+}  // namespace detail
+
+struct BoxShadow {
+  float offset_x = 0.0f;
+  float offset_y = 0.0f;
+  float blur_radius = 0.0f;
+  float spread_radius = 0.0f;
+  uint32_t color = 0u;  // packed RGBA8888
+  bool inset = false;
+  friend bool operator==(const BoxShadow&, const BoxShadow&) noexcept = default;
+};
+
+/// CSS Backgrounds 3 `box-shadow`: the blur radius is twice the standard deviation of the
+/// Gaussian that blurs the shadow's edge (`sigma = blur * kBoxShadowSigmaPerBlur`).
+inline constexpr float kBoxShadowSigmaPerBlur = 0.5f;
+/// How far a blur spreads a shadow's edge outwards: 3 sigma (the coverage left beyond is
+/// below 0.14 %), the bound every host paints and damages.
+inline constexpr float kBoxShadowExtentPerBlur = 3.0f * kBoxShadowSigmaPerBlur;
+/// Bounds `decode_box_shadows` seals: an authored `blur(1e6)` or a huge offset / spread stays a
+/// small finite raster and effect (Chromium caps too; sigma 128 is within Direct2D's 250).
+inline constexpr float kMaxBoxShadowBlur = 256.0f;
+inline constexpr float kMaxBoxShadowReach = 4096.0f;  // |offset|, |spread|
+
+/// The shape a shadow casts, relative to its box's origin: the box (for `inset`: the padding box,
+/// the hole) moved by the offset and grown by the spread (shrunk, for `inset`). Corner radii follow
+/// CSS Backgrounds 3 (§ 7.2): grown by the spread, floored at 0, and when the radius is below the
+/// growth the growth first scales by `1 + (r / growth - 1)^3`, so sharp corners stay sharp.
+struct BoxShadowShape {
+  float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f, radius = 0.0f;
+  [[nodiscard]] bool empty() const noexcept { return !(width > 0.0f) || !(height > 0.0f); }
+};
+
+/// `s`'s shape for a `width` x `height` box rounded by `radius` (clamped to half its shorter side).
+[[nodiscard]] inline BoxShadowShape box_shadow_shape(const BoxShadow& s, float width, float height,
+                                                     float radius) noexcept {
+  const float r = std::clamp(radius, 0.0f, 0.5f * std::max(0.0f, std::min(width, height)));
+  const float grow = s.inset ? -s.spread_radius : s.spread_radius;
+  float corner_grow = grow;
+  if (grow > 0.0f && r < grow) {
+    const float t = r / grow - 1.0f;
+    corner_grow *= 1.0f + t * t * t;
+  }
+  return {s.offset_x - grow, s.offset_y - grow, width + 2.0f * grow, height + 2.0f * grow,
+          std::max(0.0f, r + corner_grow)};
+}
+
+[[nodiscard]] inline std::optional<std::vector<BoxShadow>> decode_box_shadows(std::span<const uint8_t> bytes) {
+  if ((bytes.size() & 3u) != 0u) return std::nullopt;
+  detail::ResourceCursor r(bytes);
+  const auto n = r.count(4096u);
+  if (!n) return std::nullopt;
+  std::vector<BoxShadow> out;
+  out.reserve(std::min<uint32_t>(*n, 16u));
+  for (uint32_t i = 0u; i < *n; ++i) {
+    const auto x = r.f32(), y = r.f32(), blur = r.f32(), spread = r.f32();
+    const auto color = r.u32();
+    const auto inset = r.u32();
+    if (!x || !y || !blur || !spread || !color || !inset || *inset > 1u) return std::nullopt;
+    // Sealed like `read_node` floats: NaN / Inf never reach a painter (an infinite D2D geometry
+    // fails the whole frame); blur is a bounded non-negative extent, offset / spread bounded.
+    const auto reach = [](float v) {
+      return std::isfinite(v) ? std::clamp(v, -kMaxBoxShadowReach, kMaxBoxShadowReach) : 0.0f;
+    };
+    const float b = std::isfinite(*blur) ? std::clamp(*blur, 0.0f, kMaxBoxShadowBlur) : 0.0f;
+    out.push_back(BoxShadow{reach(*x), reach(*y), b, reach(*spread), *color, *inset == 1u});
+  }
+  if (!r.done()) return std::nullopt;
+  return out;
+}
+
+[[nodiscard]] inline std::vector<uint8_t> encode_box_shadows(std::span<const BoxShadow> shadows) {
+  std::vector<uint8_t> out;
+  detail::put_u32(out, static_cast<uint32_t>(shadows.size()));
+  for (const BoxShadow& s : shadows) {
+    for (const float f : {s.offset_x, s.offset_y, s.blur_radius, s.spread_radius}) {
+      detail::put_u32(out, std::bit_cast<uint32_t>(f));
+    }
+    detail::put_u32(out, s.color);
+    detail::put_u32(out, s.inset ? 1u : 0u);
+  }
+  return out;
+}
+
+/// Decoded `AriaRelations` (`nv.res.aria_relations`): views into the resource payload bytes.
+/// Each field is a space-separated list of target `debug_id.id` tokens (or a single id for
+/// `active_descendant`), matching ARIA IDREF(S) semantics and `nativeview_tables::AriaRelations`.
+struct AriaRelations {
+  std::string_view controls;
+  std::string_view labelled_by;
+  std::string_view described_by;
+  std::string_view active_descendant;
+
+  [[nodiscard]] constexpr bool empty() const noexcept {
+    return controls.empty() && labelled_by.empty() && described_by.empty() && active_descendant.empty();
+  }
+  friend bool operator==(const AriaRelations&, const AriaRelations&) noexcept = default;
+};
+
+[[nodiscard]] inline std::optional<AriaRelations> decode_aria_relations(std::span<const uint8_t> bytes) noexcept {
+  constexpr uint32_t kMaxString = 256u * 1024u;
+  if ((bytes.size() & 3u) != 0u) return std::nullopt;
+  detail::ResourceCursor r(bytes);
+  const auto n_controls = r.count(kMaxString);
+  const auto n_labelled = r.count(kMaxString);
+  const auto n_described = r.count(kMaxString);
+  const auto n_active = r.count(kMaxString);
+  if (!n_controls || !n_labelled || !n_described || !n_active) return std::nullopt;
+  const size_t total = static_cast<size_t>(*n_controls) + static_cast<size_t>(*n_labelled) +
+                       static_cast<size_t>(*n_described) + static_cast<size_t>(*n_active);
+  const size_t padded = (total + 3u) & ~size_t{3u};
+  const auto raw = r.take(padded);
+  if (!raw || !r.done()) return std::nullopt;
+  for (const uint8_t pad : raw->subspan(total)) {
+    if (pad != 0u) return std::nullopt;
+  }
+  size_t off = 0u;
+  const auto slice = [&](uint32_t len, std::string_view& out) noexcept -> bool {
+    const std::span<const uint8_t> s = raw->subspan(off, len);
+    off += len;
+    if (!s.empty() && nv_utf8_valid(s.data(), s.size()) == 0) return false;
+    out = std::string_view(reinterpret_cast<const char*>(s.data()), s.size());
+    return true;
+  };
+  AriaRelations rel;
+  if (!slice(*n_controls, rel.controls) || !slice(*n_labelled, rel.labelled_by) ||
+      !slice(*n_described, rel.described_by) || !slice(*n_active, rel.active_descendant)) {
+    return std::nullopt;
+  }
+  return rel;
+}
+
+[[nodiscard]] inline std::vector<uint8_t> encode_aria_relations(const AriaRelations& rel) {
+  std::vector<uint8_t> out;
+  detail::put_u32(out, static_cast<uint32_t>(rel.controls.size()));
+  detail::put_u32(out, static_cast<uint32_t>(rel.labelled_by.size()));
+  detail::put_u32(out, static_cast<uint32_t>(rel.described_by.size()));
+  detail::put_u32(out, static_cast<uint32_t>(rel.active_descendant.size()));
+  for (const std::string_view s : {rel.controls, rel.labelled_by, rel.described_by, rel.active_descendant}) {
+    out.insert(out.end(), s.begin(), s.end());
+  }
+  detail::pad4(out);
+  return out;
+}
+
+}  // namespace nv::host

@@ -1,4 +1,4 @@
-//! Behavioral end-to-end tests for `nve bench capture`, `compare`, `record`, `check`,
+//! Behavioral end-to-end tests for `nv bench capture`, `compare`, `record`, `check`,
 //! manifest-driven WASM bundle metrics, and `min_mtime` filtering.
 
 use std::collections::BTreeMap;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use nve_bench_schema::{
+use nativeview_bench_schema::{
     BenchMetric, BenchSnapshot, BenchUnit, CompareOptions, MachineInfo, SCHEMA_VERSION,
     SnapshotKind, parse_history_jsonl, parse_snapshot_json,
 };
@@ -21,7 +21,7 @@ static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(1);
 fn make_temp_dir(tag: &str) -> PathBuf {
     let id = NEXT_TMP_ID.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "nve-cli-bench-behav-{tag}-{}-{id}",
+        "nv-cli-bench-behav-{tag}-{}-{id}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -43,10 +43,10 @@ fn write_wall_snapshot(path: &PathBuf, machine_id: &str, date: &str, ns: f64) {
         },
     );
     snap.metrics.insert(
-        "rust::abi/nve2_wire_encode/1000".to_owned(),
+        "rust::abi/nv02_wire_encode/1000".to_owned(),
         BenchMetric::latency_ns(
-            "abi/nve2_wire_encode/1000",
-            "abi/nve2_wire_encode",
+            "abi/nv02_wire_encode/1000",
+            "abi/nv02_wire_encode",
             ns,
             Some(50.0),
             None,
@@ -62,7 +62,7 @@ fn capture_cmd_deterministic_and_missing_explicit_paths_error() {
     let tmp = make_temp_dir("capture");
     let out_path = tmp.join("det.json");
 
-    // 1. Deterministic capture produces hardware-independent runtime::nve2_wire metrics only.
+    // 1. Deterministic capture produces hardware-independent runtime::nv02_wire metrics only.
     let code = run_capture_cmd(
         Some(&out_path),
         &CaptureOptions {
@@ -76,7 +76,7 @@ fn capture_cmd_deterministic_and_missing_explicit_paths_error() {
     let snap = parse_snapshot_json(&fs::read_to_string(&out_path).expect("read det"))
         .expect("parse det");
     assert_eq!(snap.kind, SnapshotKind::Deterministic);
-    assert!(snap.metrics.contains_key("runtime::nve2_wire/rows_1000_init_bytes"));
+    assert!(snap.metrics.contains_key("runtime::nv02_wire/rows_1000_init_bytes"));
     assert!(
         snap.metrics.keys().all(|k| !k.starts_with("runtime::artifact/")),
         "deterministic capture must not include host-dependent native binaries"
@@ -250,8 +250,8 @@ fn record_cmd_machine_override_upsert_and_baseline_kind_guard() {
         MachineInfo::deterministic(),
     );
     det.metrics.insert(
-        "runtime::nve2_wire/frame0_empty_bytes".to_owned(),
-        BenchMetric::deterministic("nve2_wire/frame0_empty_bytes", "nve2_wire", BenchUnit::Bytes, 36.0, None),
+        "runtime::nv02_wire/frame0_empty_bytes".to_owned(),
+        BenchMetric::deterministic("nv02_wire/frame0_empty_bytes", "nv02_wire", BenchUnit::Bytes, 36.0, None),
     );
     fs::write(&det_snap, det.to_canonical_json_pretty().expect("ser det")).expect("write det");
 
@@ -341,7 +341,7 @@ fn record_cmd_machine_override_upsert_and_baseline_kind_guard() {
 #[test]
 fn check_and_criterion_min_mtime_filtering() {
     let tmp = make_temp_dir("mtime_check");
-    let crit_new = tmp.join("criterion/abi/nve2_wire_encode/100/new");
+    let crit_new = tmp.join("criterion/abi/nv02_wire_encode/100/new");
     fs::create_dir_all(&crit_new).expect("mkdir crit");
     fs::write(
         crit_new.join("estimates.json"),
@@ -350,7 +350,7 @@ fn check_and_criterion_min_mtime_filtering() {
     .expect("write estimates");
     fs::write(
         crit_new.join("benchmark.json"),
-        r#"{"full_id":"abi/nve2_wire_encode/100"}"#,
+        r#"{"full_id":"abi/nv02_wire_encode/100"}"#,
     )
     .expect("write bench");
 

@@ -1,13 +1,13 @@
 //! Evaluates the top-layer policy reference over its conformance cases
-//! (`nve_layout::scene::top_layer_conformance`, [INV:top-layer-policy-conformance]) into the plain
-//! data `nve-codegen` renders for every host suite. Nothing here decides a verdict.
+//! (`nativeview_layout::scene::top_layer_conformance`, [INV:top-layer-policy-conformance]) into the plain
+//! data `nativeview-codegen` renders for every host suite. Nothing here decides a verdict.
 
-use nve_codegen::{PressVector, TopLayerVectors};
-use nve_layout::scene::top_layer_conformance::{CLOSE_KEY_PROBES, press_cases};
+use nativeview_codegen::{PressVector, TopLayerVectors};
+use nativeview_layout::scene::top_layer_conformance::{CLOSE_KEY_PROBES, press_cases};
 
 pub(crate) fn top_layer_vectors() -> TopLayerVectors {
     let mut out = TopLayerVectors {
-        close_keys: CLOSE_KEY_PROBES.iter().map(|&k| (k, nve_abi::is_close_request_key(k))).collect(),
+        close_keys: CLOSE_KEY_PROBES.iter().map(|&k| (k, nativeview_abi::is_close_request_key(k))).collect(),
         ..TopLayerVectors::default()
     };
     for case in press_cases() {

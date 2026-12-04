@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include <nve/toggle/windows/adaptive_card.hpp>
+#include <nv/toggle/windows/adaptive_card.hpp>
 
 namespace {
 
@@ -103,7 +103,7 @@ struct TestJsonWriter {
   }
 };
 
-static_assert(nve::toggle::windows::JsonSink<TestJsonWriter>);
+static_assert(nv::toggle::windows::JsonSink<TestJsonWriter>);
 
 // Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
@@ -251,7 +251,7 @@ void test_json_validator_hardening() {
 }
 
 void test_checked_unchecked_enabled_disabled_and_overloads() {
-  using namespace nve::toggle::windows;
+  using namespace nv::toggle::windows;
 
   // Enabled unchecked toggle -> passes `next_checked = true` to selectAction and emits Action.Execute.
   {
@@ -262,7 +262,7 @@ void test_checked_unchecked_enabled_disabled_and_overloads() {
     write_adaptive_card_toggle(sink, data, ToggleEmitOptions{}, [&](TestJsonWriter& w, bool next_checked) {
       callback_called = true;
       received_next = next_checked;
-      write_execute_select_action(w, "nve.action", data.label, [&](TestJsonWriter& dw) {
+      write_execute_select_action(w, "nv.action", data.label, [&](TestJsonWriter& dw) {
         dw.begin_object();
         dw.key("targetValue");
         dw.boolean(next_checked);
@@ -290,7 +290,7 @@ void test_checked_unchecked_enabled_disabled_and_overloads() {
     ToggleData data{true, false, "Wi-Fi", std::nullopt};
     write_adaptive_card_toggle(sink, data, ToggleEmitOptions{}, [&](TestJsonWriter& w, bool next_checked) {
       received_next = next_checked;
-      write_execute_select_action(w, "nve.action", "Toggle Wi-Fi");
+      write_execute_select_action(w, "nv.action", "Toggle Wi-Fi");
     });
     CHECK(received_next == false);
     CHECK(JsonValidator::valid(sink.out));
@@ -307,7 +307,7 @@ void test_checked_unchecked_enabled_disabled_and_overloads() {
     ToggleData data{true, true, "Airplane Mode", std::nullopt};
     write_adaptive_card_toggle(sink, data, ToggleEmitOptions{}, [&](TestJsonWriter& w, bool) {
       callback_called = true;
-      write_execute_select_action(w, "nve.action");
+      write_execute_select_action(w, "nv.action");
     });
     CHECK(!callback_called);
     CHECK(JsonValidator::valid(sink.out));
@@ -345,11 +345,11 @@ void test_checked_unchecked_enabled_disabled_and_overloads() {
     write_adaptive_card_toggle(sink, ToggleData{false, false, "Bluetooth", std::nullopt}, ToggleEmitOptions{},
                                [&](TestJsonWriter& w) {
                                  one_arg_called = true;
-                                 write_execute_select_action(w, "nve.bt", "Toggle BT", empty_data_fn);
+                                 write_execute_select_action(w, "nv.bt", "Toggle BT", empty_data_fn);
                                });
     CHECK(one_arg_called);
     CHECK(JsonValidator::valid(sink.out));
-    CHECK(sink.out.find("\"verb\":\"nve.bt\"") != std::string::npos);
+    CHECK(sink.out.find("\"verb\":\"nv.bt\"") != std::string::npos);
     CHECK(sink.out.find("\"associatedInputs\":\"none\"") != std::string::npos);
     CHECK(sink.out.find("\"data\":") == std::string::npos);
   }
@@ -367,27 +367,27 @@ void test_checked_unchecked_enabled_disabled_and_overloads() {
 }
 
 void test_scene_table_decode_roundtrip_and_missing_defaults() {
-  using namespace nve::toggle::windows;
+  using namespace nv::toggle::windows;
 
   const std::string text_slab = "Focus Assist";
-  std::array<NveNodeRow, 2> rows{};
-  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  std::array<NvNodeRow, 2> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
-  std::array<NveLayoutRect, 2> rects{};
+  std::array<NvLayoutRect, 2> rects{};
 
   std::array<uint32_t, 4> words{
       (1u << 0u) | (1u << 2u), 0u, static_cast<uint32_t>(text_slab.size()), 0xFF59C734u,
   };
-  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, 1> owners{nv::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_TOGGLE_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_TOGGLE_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_TOGGLE_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_TOGGLE_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_TOGGLE_WORDS;
+  tbl.words = NV_TABLE_TOGGLE_WORDS;
   tbl.row_count = 1u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -396,20 +396,20 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 2u;
@@ -422,7 +422,7 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   if (!scene) return;
 
@@ -439,7 +439,7 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
 
   TestJsonWriter sink;
   write_adaptive_card_toggle(sink, *scene, tt, 1u, ToggleEmitOptions{}, [](TestJsonWriter& w, bool next) {
-    write_execute_select_action(w, "nve.toggle", "Focus Assist", [next](TestJsonWriter& dw) {
+    write_execute_select_action(w, "nv.toggle", "Focus Assist", [next](TestJsonWriter& dw) {
       dw.begin_object();
       dw.key("next");
       dw.boolean(next);
@@ -462,6 +462,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_toggle_windows: ok");
+  std::puts("nv_toggle_windows: ok");
   return 0;
 }

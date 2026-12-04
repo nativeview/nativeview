@@ -3,10 +3,10 @@
 //! Now that all 13 backends and 5 static host runtimes have evicted `TextInput`, `InputKind`,
 //! `InputMode`, `AutofillHint`, `TextInputEvent`, `SceneFact::ValueGeneration`,
 //! `NodeKind::TextInput`, and `host-cxx/controlled_text.hpp` into `packages/modules/text-input/*`,
-//! this guard enforces zero tolerance for NVE text-input symbols, definitions, or table keys in
+//! this guard enforces zero tolerance for NV text-input symbols, definitions, or table keys in
 //! production source under `packages/core/**` and `packages/backends/**` across every language.
 //!
-//! Legitimate non-NVE-text-input identifiers (WAI-ARIA `AriaRole::TextBox` / `SearchBox`,
+//! Legitimate non-NV-text-input identifiers (WAI-ARIA `AriaRole::TextBox` / `SearchBox`,
 //! `ScrollInputKind`, `InputKinds`, Android `softInputMode`, and keyboard-capture
 //! `Interaction::captures_text_keys`) remain allowed without false positives.
 
@@ -42,20 +42,20 @@ const SPEC: EvictionSpec = EvictionSpec {
         "controlled_text",
         "ControlledAnswer",
         "ControlledEdit",
-        "NveControlledText",
-        "NveControlledTextState",
-        "NveTextInputEvent",
-        "NveInputKind",
-        "NveInputMode",
-        "NveAutofillHint",
-        "NveTextInputTables",
-        "NveTextInputValues",
-        "NveTextInputHints",
-        "NveTextInputRow",
-        "NVE_TABLE_TEXT_INPUT",
+        "NvControlledText",
+        "NvControlledTextState",
+        "NvTextInputEvent",
+        "NvInputKind",
+        "NvInputMode",
+        "NvAutofillHint",
+        "NvTextInputTables",
+        "NvTextInputValues",
+        "NvTextInputHints",
+        "NvTextInputRow",
+        "NV_TABLE_TEXT_INPUT",
         "TABLE_TEXT_INPUT",
-        "nveTableTextInput",
-        "nve_text_input",
+        "nvTableTextInput",
+        "nativeview_text_input",
         "text_input_event",
         "push_text_change",
         "pushTextChange",
@@ -65,14 +65,14 @@ const SPEC: EvictionSpec = EvictionSpec {
         "input_hints",
     ],
     ident_prefixes: &[
-        "NVE_TABLE_TEXT_INPUT_",
-        "NVE_TEXT_INPUT_EVENT_",
+        "NV_TABLE_TEXT_INPUT_",
+        "NV_TEXT_INPUT_EVENT_",
         "TEXT_INPUT_EVENT_",
-        "NVE_INPUT_KIND_",
-        "NVE_INPUT_MODE_",
-        "NVE_AUTOFILL_HINT_",
+        "NV_INPUT_KIND_",
+        "NV_INPUT_MODE_",
+        "NV_AUTOFILL_HINT_",
         "SCENE_FACT_VALUE_GENERATION",
-        "nve_text_input_",
+        "nv_text_input_",
     ],
     qualified_spells: &[
         "NodeKind::TextInput",
@@ -85,14 +85,14 @@ const SPEC: EvictionSpec = EvictionSpec {
         "void textChange(",
     ],
     string_keys: &[
-        "\"nve.text_input\"",
-        "'nve.text_input'",
+        "\"nv.text_input\"",
+        "'nv.text_input'",
         "\"value_generation\"",
         "'value_generation'",
-        "nve/text_input/",
+        "nv/text_input/",
         "controlled_text.hpp",
         "text_input_hints.hpp",
-        "nve_text_input_tables.generated.h",
+        "nv_text_input_tables.generated.h",
     ],
     rust_item_names: &[
         "TextInput",
@@ -117,7 +117,7 @@ pub fn check_no_text_input_in_core_or_backends(idx: &RepoIndex) -> Vec<Violation
     run_eviction_check(idx, &SPEC)
 }
 
-/// Scans one production source file (any language supported by `source_lexer`) for evicted NVE
+/// Scans one production source file (any language supported by `source_lexer`) for evicted NV
 /// text-input symbols, table keys, or definitions.
 pub fn scan_text_input_eviction_source(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     scan_eviction_source(&SPEC, rel, raw, out);
@@ -151,23 +151,23 @@ mod tests {
                 "const K: &str = \"value_generation\";",
             ),
             (
-                "packages/core/host-cxx/include/nve/host/scene_nodes.hpp",
+                "packages/core/host-cxx/include/nv/host/scene_nodes.hpp",
                 "enum class NodeKind { View, TextInput }; void f() { auto k = NodeKind::TextInput; }",
             ),
             (
-                "packages/core/host-cxx/include/nve/host/scene_nodes.hpp",
-                "#include <nve/host/controlled_text.hpp>",
+                "packages/core/host-cxx/include/nv/host/scene_nodes.hpp",
+                "#include <nv/host/controlled_text.hpp>",
             ),
             (
-                "packages/core/host-cxx/include/nve/host/scene.hpp",
+                "packages/core/host-cxx/include/nv/host/scene.hpp",
                 "uint32_t g = value_generation();",
             ),
             (
-                "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java",
+                "packages/core/host-java/src/main/java/io/github/nativeview/host/SceneSemantics.java",
                 "public enum Kind { CONTAINER, TEXT, INPUT }",
             ),
             (
-                "packages/core/host-java/src/main/java/dev/nve/host/Scene.java",
+                "packages/core/host-java/src/main/java/io/github/nativeview/host/Scene.java",
                 "int g() { return valueGenerationAt(0); }",
             ),
             (
@@ -180,11 +180,11 @@ mod tests {
             ),
             (
                 "packages/backends/web/src/lib.rs",
-                "const KEY: &str = \"nve.text_input\";",
+                "const KEY: &str = \"nv.text_input\";",
             ),
             (
                 "packages/backends/skia/src/lib.rs",
-                "use nve_text_input::TextInputEvent;",
+                "use nativeview_text_input::TextInputEvent;",
             ),
             (
                 "packages/backends/skia-desktop/src/a11y.rs",
@@ -192,38 +192,38 @@ mod tests {
             ),
             (
                 "packages/backends/gtk/src/a.cpp",
-                "#include <nve/text_input/text_input_hints.hpp>",
+                "#include <nv/text_input/text_input_hints.hpp>",
             ),
             (
-                "packages/backends/apple/NveApple.mm",
-                "NveControlledTextState *s = nil;",
+                "packages/backends/apple/NativeViewApple.mm",
+                "NvControlledTextState *s = nil;",
             ),
             (
-                "packages/core/host-swift/Sources/NveHost/NveTables.swift",
-                "let k = NveInputKind.email",
+                "packages/core/host-swift/Sources/NativeViewHost/NvTables.swift",
+                "let k = NvInputKind.email",
             ),
             (
-                "packages/backends/compose/src/main/kotlin/dev/nve/compose/A.kt",
-                "val k = NveAbi.TABLE_TEXT_INPUT",
+                "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/A.kt",
+                "val k = NvAbi.TABLE_TEXT_INPUT",
             ),
             (
                 "packages/core/host-dart/lib/src/abi.dart",
-                "const int k = nveTableTextInput;",
+                "const int k = nvTableTextInput;",
             ),
             (
-                "packages/core/host-java/src/main/java/dev/nve/host/A.java",
-                "int e = NveAbi.TEXT_INPUT_EVENT_CHANGE;",
+                "packages/core/host-java/src/main/java/io/github/nativeview/host/A.java",
+                "int e = NvAbi.TEXT_INPUT_EVENT_CHANGE;",
             ),
             (
-                "packages/core/host-java/src/main/java/dev/nve/host/EventRingWriter.java",
+                "packages/core/host-java/src/main/java/io/github/nativeview/host/EventRingWriter.java",
                 "public EventRingWriter textChange(int id, long ts, String s) { return this; }",
             ),
             (
-                "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurfaceController.kt",
+                "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/NvSurfaceController.kt",
                 "ring.textChange(id, ts, value)",
             ),
             (
-                "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java",
+                "packages/core/host-java/src/main/java/io/github/nativeview/host/SceneSemantics.java",
                 "class KindHolder { public enum Kind { CONTAINER, INPUT } }",
             ),
         ] {
@@ -250,7 +250,7 @@ mod tests {
                 "pub type InputKinds = EventSet<InteractionEvent>;",
             ),
             (
-                "packages/backends/android/src/main/java/dev/nve/android/NveWindowInsetsBridge.java",
+                "packages/backends/android/src/main/java/io/github/nativeview/android/NvWindowInsetsBridge.java",
                 "static boolean detectOsAdjustsResize(int softInputMode) { return softInputMode != 0; }",
             ),
             (
@@ -258,8 +258,8 @@ mod tests {
                 "let _ = registry.push_submit_replay(store, state, sid, nid, ts, val, out);",
             ),
             (
-                "packages/backends/compose/src/main/kotlin/dev/nve/compose/A.kt",
-                "val textChange = false\nfun onTextChange() {}\nval other = NveAbi.TABLE_INTERACTION\nclass KindHolder { int INPUT = 1; public enum Kind { CONTAINER, TEXT } }",
+                "packages/backends/compose/src/main/kotlin/io/github/nativeview/compose/A.kt",
+                "val textChange = false\nfun onTextChange() {}\nval other = NvAbi.TABLE_INTERACTION\nclass KindHolder { int INPUT = 1; public enum Kind { CONTAINER, TEXT } }",
             ),
         ];
         for (rel, src) in ok_cases {

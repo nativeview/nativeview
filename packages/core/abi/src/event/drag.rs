@@ -1,7 +1,7 @@
-//! Drag-and-drop event constants, packed 64-byte [`NveEvent`] payload helpers, and bounded
-//! `#[derive(NveCodec)]` [`DragPayload`] / [`DragFileEntry`] binary codec.
+//! Drag-and-drop event constants, packed 64-byte [`NvEvent`] payload helpers, and bounded
+//! `#[derive(NvCodec)]` [`DragPayload`] / [`DragFileEntry`] binary codec.
 //!
-//! # `NveEvent` 6-Word Payload Layout (`table == NVE_TABLE_DRAG_DROP`)
+//! # `NvEvent` 6-Word Payload Layout (`table == NV_TABLE_DRAG_DROP`)
 //! - `payload[0]`: `x.to_bits()` (logical surface X)
 //! - `payload[1]`: `y.to_bits()` (logical surface Y)
 //! - `payload[2]`: `drag_session_id: u32` (monotonic per drag gesture)
@@ -12,53 +12,53 @@
 //!   on `DragStart`, `DragEnter`, and `Drop` via [`DragPayload`] bounded by
 //!   [`MAX_DRAG_PAYLOAD_BYTES`] (256 KiB) and [`MAX_DRAG_FILES`] (256).
 
-use nve_abi_macros::ReprEnum;
-use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec, NveEncode};
+use nativeview_abi_macros::ReprEnum;
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvCodec, NvEncode};
 
 use crate::id::{EventFlags, NodeId, SurfaceId, TimestampUs};
 use crate::table::Word;
 
 use super::{
-    DragDropEvent, EventBatchBuf, EventValidationError, NveEvent, ValidatedEvent,
-    NVE_TABLE_DRAG_DROP,
+    DragDropEvent, EventBatchBuf, EventValidationError, NvEvent, ValidatedEvent,
+    NV_TABLE_DRAG_DROP,
 };
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const DRAG_ABI_CONSTS;
 
-    /// Drag gesture originated inside an NVE surface (`source_node != 0`).
-    pub const NVE_DRAG_SOURCE_INTERNAL: u8 = 0;
+    /// Drag gesture originated inside an NV surface (`source_node != 0`).
+    pub const NV_DRAG_SOURCE_INTERNAL: u8 = 0;
     /// Drag gesture originated from an external OS application (e.g. Finder, Explorer, Nautilus).
-    pub const NVE_DRAG_SOURCE_EXTERNAL_OS: u8 = 1;
+    pub const NV_DRAG_SOURCE_EXTERNAL_OS: u8 = 1;
     /// Drop effect: drop disallowed / none (`0`).
-    pub const NVE_DROP_EFFECT_NONE: u8 = 0;
+    pub const NV_DROP_EFFECT_NONE: u8 = 0;
     /// Drop effect: copy data (`1`).
-    pub const NVE_DROP_EFFECT_COPY: u8 = 1;
+    pub const NV_DROP_EFFECT_COPY: u8 = 1;
     /// Drop effect: move data (`2`).
-    pub const NVE_DROP_EFFECT_MOVE: u8 = 2;
+    pub const NV_DROP_EFFECT_MOVE: u8 = 2;
     /// Drop effect: link to data (`3`).
-    pub const NVE_DROP_EFFECT_LINK: u8 = 3;
+    pub const NV_DROP_EFFECT_LINK: u8 = 3;
     /// `DragEnd` outcome bit 0: drag concluded with an accepted drop.
-    #[nve_abi(hex)]
-    pub const NVE_DRAG_OUTCOME_DROPPED: u8 = 1 << 0;
+    #[nativeview_abi(hex)]
+    pub const NV_DRAG_OUTCOME_DROPPED: u8 = 1 << 0;
     /// `DragEnd` outcome bit 1: drag was cancelled (`Escape`, focus loss, or OS abort).
-    #[nve_abi(hex)]
-    pub const NVE_DRAG_OUTCOME_CANCELLED: u8 = 1 << 1;
+    #[nativeview_abi(hex)]
+    pub const NV_DRAG_OUTCOME_CANCELLED: u8 = 1 << 1;
     /// Hard ingress cap on file entries or URI entries inside one [`DragPayload`].
-    pub const NVE_DRAG_MAX_FILES: u32 = 256;
+    pub const NV_DRAG_MAX_FILES: u32 = 256;
     /// Hard ingress cap on serialized [`DragPayload`] byte size (`256 KiB`).
-    pub const NVE_DRAG_MAX_PAYLOAD_BYTES: u32 = 256 * 1024;
+    pub const NV_DRAG_MAX_PAYLOAD_BYTES: u32 = 256 * 1024;
 }
 
 /// Hard ingress cap on [`DragPayload::files`] and [`DragPayload::uris`] counts (`256`).
-pub const MAX_DRAG_FILES: usize = NVE_DRAG_MAX_FILES as usize;
+pub const MAX_DRAG_FILES: usize = NV_DRAG_MAX_FILES as usize;
 
 /// Hard ingress cap on serialized [`DragPayload`] byte length (`256 KiB`).
-pub const MAX_DRAG_PAYLOAD_BYTES: usize = NVE_DRAG_MAX_PAYLOAD_BYTES as usize;
+pub const MAX_DRAG_PAYLOAD_BYTES: usize = NV_DRAG_MAX_PAYLOAD_BYTES as usize;
 
-/// Origin of a drag-and-drop gesture packed into `NveEvent::payload[3]` bits `0..=7`.
+/// Origin of a drag-and-drop gesture packed into `NvEvent::payload[3]` bits `0..=7`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, ReprEnum, NveCodec)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, ReprEnum, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr_enum(fallback = Internal)]
 pub enum DragSourceKind {
@@ -69,7 +69,7 @@ pub enum DragSourceKind {
 
 /// Monotonic per-gesture drag session handle (`0` = none).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DragSessionId(pub u32);
@@ -78,24 +78,24 @@ impl DragSessionId {
     #[inline(always)] pub const fn raw(self) -> u32 { self.0 }
 }
 
-/// Bitmask of `DragEnd`/`Drop` outcome flags (`NVE_DRAG_OUTCOME_*`).
+/// Bitmask of `DragEnd`/`Drop` outcome flags (`NV_DRAG_OUTCOME_*`).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DragOutcomeFlags(pub u8);
 impl DragOutcomeFlags {
     pub const EMPTY: Self = Self(0);
-    pub const DROPPED: Self = Self(NVE_DRAG_OUTCOME_DROPPED);
-    pub const CANCELLED: Self = Self(NVE_DRAG_OUTCOME_CANCELLED);
+    pub const DROPPED: Self = Self(NV_DRAG_OUTCOME_DROPPED);
+    pub const CANCELLED: Self = Self(NV_DRAG_OUTCOME_CANCELLED);
     #[inline(always)] pub const fn raw(self) -> u8 { self.0 }
-    #[inline(always)] pub const fn dropped(self) -> bool { (self.0 & NVE_DRAG_OUTCOME_DROPPED) != 0 }
-    #[inline(always)] pub const fn cancelled(self) -> bool { (self.0 & NVE_DRAG_OUTCOME_CANCELLED) != 0 }
+    #[inline(always)] pub const fn dropped(self) -> bool { (self.0 & NV_DRAG_OUTCOME_DROPPED) != 0 }
+    #[inline(always)] pub const fn cancelled(self) -> bool { (self.0 & NV_DRAG_OUTCOME_CANCELLED) != 0 }
 }
 
 /// Monotonic host handle for sandboxed dropped files (`0` when path-addressed).
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DragFileHandle(pub u64);
@@ -105,7 +105,7 @@ impl DragFileHandle {
     #[inline(always)] pub const fn is_valid(self) -> bool { self.0 != 0 }
 }
 
-/// Compact unpacked POD metadata stored inside `NveEvent::payload[2..=5]` for `DragDropEvent`.
+/// Compact unpacked POD metadata stored inside `NvEvent::payload[2..=5]` for `DragDropEvent`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DragEventMeta {
     pub session_id: DragSessionId,
@@ -160,7 +160,7 @@ impl DragEventMeta {
 }
 
 /// One dropped or hovered OS/browser file entry encoded inside [`DragPayload::files`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DragFileEntry {
     /// Monotonic host handle (`> 0` on sandboxed Web `File` handles, `0` when path-addressed).
@@ -179,7 +179,7 @@ impl DragFileEntry {
     /// Conservative minimum encoded bytes of one [`DragFileEntry`] (`8 + 4 + 1 + 4 + 8 = 25`).
     pub const MIN_WIRE_BYTES: usize = 25;
 
-    /// Exact serialized byte length under `#[derive(NveCodec)]`.
+    /// Exact serialized byte length under `#[derive(NvCodec)]`.
     #[inline]
     pub fn encoded_len(&self) -> usize {
         Self::MIN_WIRE_BYTES
@@ -209,7 +209,7 @@ impl DragFileEntry {
 ///
 /// Never attached to high-frequency `DragMove`, `DragOver`, or `DragLeave` events (enforced at
 /// [`super::ValidatedEvents`] ingress).
-#[derive(Debug, Clone, Default, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DragPayload {
     pub mime: String,
@@ -239,7 +239,7 @@ impl DragPayload {
             && self.files.is_empty()
     }
 
-    /// Exact serialized byte length under `#[derive(NveCodec)]`.
+    /// Exact serialized byte length under `#[derive(NvCodec)]`.
     pub fn encoded_len(&self) -> usize {
         let mut n = 4usize
             .saturating_add(self.mime.len())
@@ -385,7 +385,7 @@ impl EventBatchBuf {
             });
         }
         self.try_push_sealed(
-            NveEvent::new(NVE_TABLE_DRAG_DROP, surface, node, timestamp, event.event_id())
+            NvEvent::new(NV_TABLE_DRAG_DROP, surface, node, timestamp, event.event_id())
                 .with_flags(flags.without_internal_framing())
                 .with_payload(meta.pack_payload(x, y)),
             payload_bytes,
@@ -432,7 +432,7 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NVE_TABLE_DRAG_DROP,
+            NV_TABLE_DRAG_DROP,
             surface,
             node,
             timestamp,
@@ -456,7 +456,7 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NVE_TABLE_DRAG_DROP,
+            NV_TABLE_DRAG_DROP,
             surface,
             node,
             timestamp,
@@ -507,7 +507,7 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NVE_TABLE_DRAG_DROP,
+            NV_TABLE_DRAG_DROP,
             surface,
             node,
             timestamp,
@@ -532,7 +532,7 @@ impl EventBatchBuf {
         flags: EventFlags,
     ) {
         self.push_event(
-            NVE_TABLE_DRAG_DROP,
+            NV_TABLE_DRAG_DROP,
             surface,
             node,
             timestamp,
@@ -573,7 +573,7 @@ impl EventBatchBuf {
 impl ValidatedEvent<'_> {
     #[inline(always)]
     pub fn drag_drop(&self) -> Option<DragDropEvent> {
-        self.as_event(NVE_TABLE_DRAG_DROP)
+        self.as_event(NV_TABLE_DRAG_DROP)
     }
 
     #[inline(always)]

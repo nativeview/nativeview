@@ -1,6 +1,6 @@
-//! `ChangeSet` + `NodeStore` → `NVE2` bytes.
+//! `ChangeSet` + `NodeStore` → `NV02` bytes.
 
-use nve_abi::table::{table_flags, MAX_TABLE_SLOTS};
+use nativeview_abi::table::{table_flags, MAX_TABLE_SLOTS};
 use rustc_hash::FxHashMap;
 
 use crate::changes::ChangeSet;
@@ -12,13 +12,13 @@ use crate::table::TableSlot;
 
 use super::{pad4, Op, HEADER_WORDS, MAGIC, VERSION};
 
-/// Raw descriptor payload for one `NVE2` `Op::DeclareTables` entry.
+/// Raw descriptor payload for one `NV02` `Op::DeclareTables` entry.
 ///
 /// Shared by [`WireEncoder`] and test/tool suites so `Op::DeclareTables` wire framing has a single
 /// source of truth across the workspace.
 #[derive(Debug, Clone, Copy)]
 pub struct DeclareTableWire<'a> {
-    pub key: nve_abi::table::TableKey,
+    pub key: nativeview_abi::table::TableKey,
     pub schema_hash: u64,
     pub wire_slot: u8,
     pub storage: u8,
@@ -33,10 +33,10 @@ pub struct DeclareTableWire<'a> {
 }
 
 impl<'a> DeclareTableWire<'a> {
-    /// Builds a wire entry from a compiled [`nve_abi::table::TableDesc`], stripping process-local
+    /// Builds a wire entry from a compiled [`nativeview_abi::table::TableDesc`], stripping process-local
     /// `HOST_SLOT` bits identically to [`WireEncoder`].
     #[inline]
-    pub fn from_desc(wire_slot: u8, desc: &'a nve_abi::table::TableDesc) -> Self {
+    pub fn from_desc(wire_slot: u8, desc: &'a nativeview_abi::table::TableDesc) -> Self {
         Self {
             key: desc.key,
             schema_hash: desc.schema_hash,
@@ -85,7 +85,7 @@ impl<'a> DeclareTableWire<'a> {
 pub fn encode_declare_table_entry(
     out: &mut Vec<u8>,
     wire_slot: u8,
-    desc: &nve_abi::table::TableDesc,
+    desc: &nativeview_abi::table::TableDesc,
 ) {
     DeclareTableWire::from_desc(wire_slot, desc).encode(out);
 }
@@ -152,13 +152,13 @@ impl WireEncoder {
         self.declared = 0;
     }
 
-    /// Appends a self-contained `NVE2` keyframe (`frame = 1`, `DeclareTables` + all live nodes,
+    /// Appends a self-contained `NV02` keyframe (`frame = 1`, `DeclareTables` + all live nodes,
     /// resources, non-default words, strings, and children) for `store` to `out`.
     pub fn encode_full(&mut self, store: &NodeStore, out: &mut Vec<u8>) {
         self.encode_full_with_labels(store, core::iter::empty(), out);
     }
 
-    /// Appends a self-contained `NVE2` keyframe (`frame = 1`) while preserving an upstream
+    /// Appends a self-contained `NV02` keyframe (`frame = 1`) while preserving an upstream
     /// producer's `(wire_slot, local_slot)` table labels (e.g. from
     /// [`super::WireDecoder::declared_wire_tables`]).
     ///
@@ -260,7 +260,7 @@ impl WireEncoder {
         self.encode_inner(store, &changes, &forced, label_map, out);
     }
 
-    /// Appends one `NVE2` frame for `changes` (read against the post-commit `store`) to `out`.
+    /// Appends one `NV02` frame for `changes` (read against the post-commit `store`) to `out`.
     pub fn encode(&mut self, store: &NodeStore, changes: &ChangeSet, out: &mut Vec<u8>) {
         self.encode_inner(store, changes, &[], None, out);
     }
@@ -435,7 +435,7 @@ impl WireEncoder {
                                 let len = text.len();
                                 assert!(
                                     len <= 0x00FF_FFFF,
-                                    "NVE2 string length {len} exceeds 16 MiB wire limit"
+                                    "NV02 string length {len} exceeds 16 MiB wire limit"
                                 );
                                 w.u32(id.raw());
                                 w.u32((i as u32) | ((len as u32) << 8));

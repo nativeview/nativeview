@@ -4,9 +4,9 @@ library;
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart';
-import 'generated/nve_abi_ffi.generated.dart';
-import 'generated/nve_runtime_abi.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
+import 'generated/nv_abi_ffi.generated.dart';
+import 'generated/nv_runtime_abi.generated.dart';
 import 'generated/scene_facts.generated.dart';
 import 'key64.dart';
 import 'native_heap.dart';
@@ -49,11 +49,11 @@ int encodeUtf8Into(String s, Uint8List out, int o) {
   return o;
 }
 
-/// Wraps a borrowed `NveSceneView` as a validated [SceneReader] (zero copy).
+/// Wraps a borrowed `NvSceneView` as a validated [SceneReader] (zero copy).
 ///
 /// Throws [SceneException] for null slabs with non-zero counts, invalid table word counts, or
 /// any [SceneReader] validation failure.
-SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
+SceneReader readScene(NvSceneView v, {TopLayerTreeScratch? treeScratch}) {
   // A non-empty slab must be non-NULL, aligned for its element type, and its byte size must fit
   // the ABI's 32-bit lengths: a hostile `count * stride` never reaches `asTypedList`.
   ffi.Pointer<T> require<T extends ffi.NativeType>(ffi.Pointer<T> p, int count, int elemBytes, String what,
@@ -80,14 +80,14 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
   Uint32List u32s(ffi.Pointer<ffi.Uint32> p, int n, String what, [int words = 1]) =>
       n == 0 ? Uint32List(0) : require(p, n, words * 4, what).asTypedList(n * words);
 
-  // `NveSceneFact` (`u64` id first) is 8-byte aligned; each entry's bytes are checked here and
+  // `NvSceneFact` (`u64` id first) is 8-byte aligned; each entry's bytes are checked here and
   // its id, stride, count and elements by the generated `SceneFacts.resolve`.
-  if (v.factCount > nveSceneFactMax) {
-    throw SceneException(SceneErrorKind.invalidSceneFact, '${v.factCount} facts > $nveSceneFactMax');
+  if (v.factCount > nvSceneFactMax) {
+    throw SceneException(SceneErrorKind.invalidSceneFact, '${v.factCount} facts > $nvSceneFactMax');
   }
   final factsPtr = v.factCount == 0
-      ? ffi.nullptr.cast<NveSceneFact>()
-      : require(v.facts, v.factCount, ffi.sizeOf<NveSceneFact>(), 'facts', align: 4);
+      ? ffi.nullptr.cast<NvSceneFact>()
+      : require(v.facts, v.factCount, ffi.sizeOf<NvSceneFact>(), 'facts', align: 4);
   final facts = List<SceneFactEntry>.generate(v.factCount, (i) {
     final f = (factsPtr + i).ref;
     final id = key64FromBits(f.factId);
@@ -96,12 +96,12 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
     return SceneFactEntry(id.lo, id.hi, f.stride, f.count, data);
   }, growable: false);
 
-  // `NveTableView` holds 40 bytes of `u32` fields plus 6 pointers, so its ABI alignment is
+  // `NvTableView` holds 40 bytes of `u32` fields plus 6 pointers, so its ABI alignment is
   // `alignof(void*)` (4 on 32-bit targets, 8 on 64-bit targets).
   final tableAlign = ffi.sizeOf<ffi.Pointer<ffi.Void>>();
   final tablesPtr = v.tableCount == 0
-      ? ffi.nullptr.cast<NveTableView>()
-      : require(v.tables, v.tableCount, ffi.sizeOf<NveTableView>(), 'tables', align: tableAlign);
+      ? ffi.nullptr.cast<NvTableView>()
+      : require(v.tables, v.tableCount, ffi.sizeOf<NvTableView>(), 'tables', align: tableAlign);
   final tables = List<TableReader>.generate(v.tableCount, (i) {
     final t = (tablesPtr + i).ref;
     if (t.words < 1 || t.words > maxTableWords) {
@@ -121,7 +121,7 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
         detachedCount: t.detachedCount,
         rowIndexDir: ByteData.sublistView(u32s(t.rowIndexDir, t.rowIndexDirLen, 'table $i rowIndexDir')),
         rowIndexPages: ByteData.sublistView(
-            u32s(t.rowIndexPages, t.rowIndexPageCount, 'table $i rowIndexPages', nveRowIndexPageLen)),
+            u32s(t.rowIndexPages, t.rowIndexPageCount, 'table $i rowIndexPages', nvRowIndexPageLen)),
       );
     } on ArgumentError catch (e) {
       throw SceneException(SceneErrorKind.invalidTable, 'table $i: ${e.message}');
@@ -129,7 +129,7 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
   }, growable: false);
 
   return SceneReader(
-    expectedSchema: nveRuntimeSchemaHash,
+    expectedSchema: nvRuntimeSchemaHash,
     schemaHash: key64FromBits(v.schemaHash),
     frameId: key64FromBits(v.frameId),
     nodeCapacity: cap,

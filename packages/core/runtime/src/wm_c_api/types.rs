@@ -1,43 +1,43 @@
-//! Conversion helpers bridging single-source `nve-abi` `NveWm*` POD types (`packages/core/abi/src/runtime/wm.rs`)
-//! and `nve-interop` domain types.
+//! Conversion helpers bridging single-source `nativeview-abi` `NvWm*` POD types (`packages/core/abi/src/runtime/wm.rs`)
+//! and `nativeview-interop` domain types.
 
-pub use nve_abi::{
-    NveWmEvent, NveWmOpenDesc, NveWmRect, NveWmStatus, NveWmToggleDebounce, NVE_WM_ANCHOR_NONE,
-    NVE_WM_ANCHOR_SCREEN_RECT, NVE_WM_ANCHOR_STATUS_ITEM, NVE_WM_ANCHOR_SURFACE_RECT,
-    NVE_WM_EVENT_CLOSED, NVE_WM_EVENT_CLOSE_REQUESTED, NVE_WM_EVENT_FOCUSED, NVE_WM_EVENT_MOVED,
-    NVE_WM_EVENT_OPENED, NVE_WM_EVENT_RESIZED, NVE_WM_EVENT_SCENE_STATE_CHANGED,
-    NVE_WM_EVENT_STATE_CHANGED, NVE_WM_PRES_ANCHORED_FLYOUT, NVE_WM_PRES_FLOATING_PANEL,
-    NVE_WM_PRES_HEADLESS, NVE_WM_PRES_PIP, NVE_WM_PRES_PRIMARY, NVE_WM_PRES_SECONDARY,
-    NVE_WM_PRES_SHEET,
+pub use nativeview_abi::{
+    NvWmEvent, NvWmOpenDesc, NvWmRect, NvWmStatus, NvWmToggleDebounce, NV_WM_ANCHOR_NONE,
+    NV_WM_ANCHOR_SCREEN_RECT, NV_WM_ANCHOR_STATUS_ITEM, NV_WM_ANCHOR_SURFACE_RECT,
+    NV_WM_EVENT_CLOSED, NV_WM_EVENT_CLOSE_REQUESTED, NV_WM_EVENT_FOCUSED, NV_WM_EVENT_MOVED,
+    NV_WM_EVENT_OPENED, NV_WM_EVENT_RESIZED, NV_WM_EVENT_SCENE_STATE_CHANGED,
+    NV_WM_EVENT_STATE_CHANGED, NV_WM_PRES_ANCHORED_FLYOUT, NV_WM_PRES_FLOATING_PANEL,
+    NV_WM_PRES_HEADLESS, NV_WM_PRES_PIP, NV_WM_PRES_PRIMARY, NV_WM_PRES_SECONDARY,
+    NV_WM_PRES_SHEET,
 };
-use nve_abi::SurfaceId;
-use nve_interop::{
+use nativeview_abi::SurfaceId;
+use nativeview_interop::{
     DismissPolicy, FlyoutAnchor, FlyoutChrome, FlyoutEdge, FlyoutSizing, SurfaceMaterial,
     SurfacePresentation, WindowDescriptor, WindowError, WindowFlags, WindowLifecycleEvent,
     WindowRect, WindowState,
 };
 
 #[inline]
-pub(crate) fn status_from_error(err: &WindowError) -> NveWmStatus {
+pub(crate) fn status_from_error(err: &WindowError) -> NvWmStatus {
     match err {
-        WindowError::WindowNotFound(_) => NveWmStatus::NotFound,
-        WindowError::SurfaceAlreadyHasWindow(_) => NveWmStatus::AlreadyExists,
-        WindowError::ParentSurfaceNotWindow(_) => NveWmStatus::ParentNotFound,
-        WindowError::InvalidDescriptor(_) => NveWmStatus::InvalidArg,
-        WindowError::BlockedByModalChild { .. } => NveWmStatus::BlockedByModal,
-        WindowError::NotClosePending(_) => NveWmStatus::NotClosePending,
-        WindowError::WindowAlreadyClosed(_) => NveWmStatus::AlreadyClosed,
+        WindowError::WindowNotFound(_) => NvWmStatus::NotFound,
+        WindowError::SurfaceAlreadyHasWindow(_) => NvWmStatus::AlreadyExists,
+        WindowError::ParentSurfaceNotWindow(_) => NvWmStatus::ParentNotFound,
+        WindowError::InvalidDescriptor(_) => NvWmStatus::InvalidArg,
+        WindowError::BlockedByModalChild { .. } => NvWmStatus::BlockedByModal,
+        WindowError::NotClosePending(_) => NvWmStatus::NotClosePending,
+        WindowError::WindowAlreadyClosed(_) => NvWmStatus::AlreadyClosed,
     }
 }
 
 #[inline]
-pub(crate) fn wm_rect_to_interop(r: NveWmRect) -> WindowRect {
+pub(crate) fn wm_rect_to_interop(r: NvWmRect) -> WindowRect {
     WindowRect::new(r.x, r.y, r.width, r.height)
 }
 
 #[inline]
-pub(crate) fn interop_rect_to_wm(r: WindowRect) -> NveWmRect {
-    NveWmRect {
+pub(crate) fn interop_rect_to_wm(r: WindowRect) -> NvWmRect {
+    NvWmRect {
         x: r.x,
         y: r.y,
         width: r.width,
@@ -45,14 +45,14 @@ pub(crate) fn interop_rect_to_wm(r: WindowRect) -> NveWmRect {
     }
 }
 
-pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NveWmEvent {
+pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NvWmEvent {
     match ev {
         WindowLifecycleEvent::Opened {
             surface_id,
             bounds,
             state,
-        } => NveWmEvent {
-            kind: NVE_WM_EVENT_OPENED,
+        } => NvWmEvent {
+            kind: NV_WM_EVENT_OPENED,
             state: state as u8,
             _reserved: [0; 2],
             surface_id: surface_id.raw(),
@@ -62,56 +62,56 @@ pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NveWmEvent {
             height: bounds.height,
             scale_factor: 1.0,
         },
-        WindowLifecycleEvent::CloseRequested { surface_id } => NveWmEvent {
-            kind: NVE_WM_EVENT_CLOSE_REQUESTED,
+        WindowLifecycleEvent::CloseRequested { surface_id } => NvWmEvent {
+            kind: NV_WM_EVENT_CLOSE_REQUESTED,
             surface_id: surface_id.raw(),
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
-        WindowLifecycleEvent::Closed { surface_id } => NveWmEvent {
-            kind: NVE_WM_EVENT_CLOSED,
+        WindowLifecycleEvent::Closed { surface_id } => NvWmEvent {
+            kind: NV_WM_EVENT_CLOSED,
             surface_id: surface_id.raw(),
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
         WindowLifecycleEvent::Focused {
             surface_id,
             focused,
-        } => NveWmEvent {
-            kind: NVE_WM_EVENT_FOCUSED,
+        } => NvWmEvent {
+            kind: NV_WM_EVENT_FOCUSED,
             state: u8::from(focused),
             surface_id: surface_id.raw(),
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
-        WindowLifecycleEvent::Moved { surface_id, x, y } => NveWmEvent {
-            kind: NVE_WM_EVENT_MOVED,
+        WindowLifecycleEvent::Moved { surface_id, x, y } => NvWmEvent {
+            kind: NV_WM_EVENT_MOVED,
             surface_id: surface_id.raw(),
             x,
             y,
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
         WindowLifecycleEvent::Resized {
             surface_id,
             width,
             height,
             scale_factor,
-        } => NveWmEvent {
-            kind: NVE_WM_EVENT_RESIZED,
+        } => NvWmEvent {
+            kind: NV_WM_EVENT_RESIZED,
             surface_id: surface_id.raw(),
             width,
             height,
             scale_factor,
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
-        WindowLifecycleEvent::StateChanged { surface_id, state } => NveWmEvent {
-            kind: NVE_WM_EVENT_STATE_CHANGED,
+        WindowLifecycleEvent::StateChanged { surface_id, state } => NvWmEvent {
+            kind: NV_WM_EVENT_STATE_CHANGED,
             state: state as u8,
             surface_id: surface_id.raw(),
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
-        WindowLifecycleEvent::SceneStateChanged { surface_id, state } => NveWmEvent {
-            kind: NVE_WM_EVENT_SCENE_STATE_CHANGED,
+        WindowLifecycleEvent::SceneStateChanged { surface_id, state } => NvWmEvent {
+            kind: NV_WM_EVENT_SCENE_STATE_CHANGED,
             state: state as u8,
             surface_id: surface_id.raw(),
-            ..NveWmEvent::default()
+            ..NvWmEvent::default()
         },
     }
 }
@@ -129,13 +129,13 @@ pub(crate) unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> Option<&'a 
 }
 
 pub(crate) fn build_presentation(
-    desc: &NveWmOpenDesc,
+    desc: &NvWmOpenDesc,
     title: &str,
-) -> Result<SurfacePresentation, NveWmStatus> {
-    if desc.presentation_kind == NVE_WM_PRES_HEADLESS {
+) -> Result<SurfacePresentation, NvWmStatus> {
+    if desc.presentation_kind == NV_WM_PRES_HEADLESS {
         return Ok(SurfacePresentation::Headless);
     }
-    let state = WindowState::try_from_u8(desc.state).ok_or(NveWmStatus::InvalidArg)?;
+    let state = WindowState::try_from_u8(desc.state).ok_or(NvWmStatus::InvalidArg)?;
     let win_desc = WindowDescriptor {
         title: title.to_owned(),
         bounds: wm_rect_to_interop(desc.bounds),
@@ -146,49 +146,49 @@ pub(crate) fn build_presentation(
     };
     let parent = SurfaceId::from_raw(desc.parent_surface_id);
     match desc.presentation_kind {
-        NVE_WM_PRES_PRIMARY => Ok(SurfacePresentation::PrimaryWindow(win_desc)),
-        NVE_WM_PRES_SECONDARY => Ok(SurfacePresentation::SecondaryWindow {
+        NV_WM_PRES_PRIMARY => Ok(SurfacePresentation::PrimaryWindow(win_desc)),
+        NV_WM_PRES_SECONDARY => Ok(SurfacePresentation::SecondaryWindow {
             parent,
             modal: desc.modal != 0,
             descriptor: win_desc,
         }),
-        NVE_WM_PRES_FLOATING_PANEL => Ok(SurfacePresentation::FloatingPanel {
+        NV_WM_PRES_FLOATING_PANEL => Ok(SurfacePresentation::FloatingPanel {
             parent,
             always_on_top: desc.always_on_top != 0,
             follow_active_space: desc.follow_active_space != 0,
             descriptor: win_desc,
         }),
-        NVE_WM_PRES_PIP => Ok(SurfacePresentation::PictureInPicture {
+        NV_WM_PRES_PIP => Ok(SurfacePresentation::PictureInPicture {
             parent,
             descriptor: win_desc,
         }),
-        NVE_WM_PRES_ANCHORED_FLYOUT => {
+        NV_WM_PRES_ANCHORED_FLYOUT => {
             let anchor = match desc.anchor_kind {
-                NVE_WM_ANCHOR_STATUS_ITEM => FlyoutAnchor::StatusItem {
+                NV_WM_ANCHOR_STATUS_ITEM => FlyoutAnchor::StatusItem {
                     item_id: desc.anchor_id,
                     fallback_rect: (desc.has_anchor_rect != 0)
                         .then(|| wm_rect_to_interop(desc.anchor_rect)),
                 },
-                NVE_WM_ANCHOR_SURFACE_RECT => {
-                    let parent_id = parent.ok_or(NveWmStatus::InvalidArg)?;
+                NV_WM_ANCHOR_SURFACE_RECT => {
+                    let parent_id = parent.ok_or(NvWmStatus::InvalidArg)?;
                     FlyoutAnchor::SurfaceRect {
                         surface_id: parent_id,
                         rect: wm_rect_to_interop(desc.anchor_rect),
                     }
                 }
-                NVE_WM_ANCHOR_SCREEN_RECT => {
+                NV_WM_ANCHOR_SCREEN_RECT => {
                     FlyoutAnchor::ScreenRect(wm_rect_to_interop(desc.anchor_rect))
                 }
-                _ => return Err(NveWmStatus::InvalidArg),
+                _ => return Err(NvWmStatus::InvalidArg),
             };
             let preferred_edge =
-                FlyoutEdge::try_from_u8(desc.preferred_edge).ok_or(NveWmStatus::InvalidArg)?;
-            let chrome = FlyoutChrome::try_from_u8(desc.chrome).ok_or(NveWmStatus::InvalidArg)?;
-            let sizing = FlyoutSizing::try_from_u8(desc.sizing).ok_or(NveWmStatus::InvalidArg)?;
+                FlyoutEdge::try_from_u8(desc.preferred_edge).ok_or(NvWmStatus::InvalidArg)?;
+            let chrome = FlyoutChrome::try_from_u8(desc.chrome).ok_or(NvWmStatus::InvalidArg)?;
+            let sizing = FlyoutSizing::try_from_u8(desc.sizing).ok_or(NvWmStatus::InvalidArg)?;
             let dismiss =
-                DismissPolicy::try_from_u8(desc.dismiss).ok_or(NveWmStatus::InvalidArg)?;
+                DismissPolicy::try_from_u8(desc.dismiss).ok_or(NvWmStatus::InvalidArg)?;
             let material =
-                SurfaceMaterial::try_from_u8(desc.material).ok_or(NveWmStatus::InvalidArg)?;
+                SurfaceMaterial::try_from_u8(desc.material).ok_or(NvWmStatus::InvalidArg)?;
             Ok(SurfacePresentation::AnchoredFlyout {
                 anchor,
                 sizing,
@@ -199,14 +199,14 @@ pub(crate) fn build_presentation(
                 descriptor: win_desc,
             })
         }
-        NVE_WM_PRES_SHEET => {
-            let parent_id = parent.ok_or(NveWmStatus::InvalidArg)?;
+        NV_WM_PRES_SHEET => {
+            let parent_id = parent.ok_or(NvWmStatus::InvalidArg)?;
             Ok(SurfacePresentation::Sheet {
                 parent: parent_id,
                 descriptor: win_desc,
             })
         }
-        _ => Err(NveWmStatus::InvalidArg),
+        _ => Err(NvWmStatus::InvalidArg),
     }
 }
 

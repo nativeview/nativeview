@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveSecureStoreApple",
+    name: "NativeViewSecureStoreApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveSecureStoreApple", targets: ["NveSecureStoreApple"]),
+        .library(name: "NativeViewSecureStoreApple", targets: ["NativeViewSecureStoreApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -14,13 +14,13 @@ let package = Package(
         .target(
             name: "SecureStoreHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/SecureStoreHybridAbi"
         ),
         .target(
-            name: "NveSecureStoreAppleCore",
-            path: "apple/Sources/NveSecureStoreAppleCore",
+            name: "NativeViewSecureStoreAppleCore",
+            path: "apple/Sources/NativeViewSecureStoreAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreFoundation"),
@@ -28,24 +28,24 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveSecureStoreApple",
+            name: "NativeViewSecureStoreApple",
             dependencies: [
                 "SecureStoreHybridAbi",
-                "NveSecureStoreAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewSecureStoreAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveSecureStoreApple"
+            path: "apple/Sources/NativeViewSecureStoreApple"
         ),
         .testTarget(
-            name: "NveSecureStoreAppleTests",
+            name: "NativeViewSecureStoreAppleTests",
             dependencies: [
-                "NveSecureStoreApple",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewSecureStoreApple",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveSecureStoreAppleTests"
+            path: "apple/Tests/NativeViewSecureStoreAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

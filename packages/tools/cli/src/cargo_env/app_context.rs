@@ -1,4 +1,4 @@
-//! `AppContext` & `NveSdkRoot` resolution for `nve build` / `nve run` / `nve dev`.
+//! `AppContext` & `NvSdkRoot` resolution for `nv build` / `nv run` / `nv dev`.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
@@ -10,26 +10,26 @@ use super::{
     CargoMetadata, CargoPackageInfo,
 };
 
-const DEFAULT_ROOT_WORKSPACE_APP: &str = "nve-studio-workspace";
+const DEFAULT_ROOT_WORKSPACE_APP: &str = "nativeview-studio-workspace";
 
-/// Selector identifying which NVE app crate to build, run, or watch.
+/// Selector identifying which NV app crate to build, run, or watch.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct AppSelector {
     pub app_path: Option<PathBuf>,
     pub package: Option<String>,
 }
 
-/// Resolved NVE SDK checkout root (containing `hosts/` and `packages/core/abi`).
+/// Resolved NV SDK checkout root (containing `hosts/` and `packages/core/abi`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NveSdkRoot(pub PathBuf);
+pub(crate) struct NvSdkRoot(pub PathBuf);
 
-impl NveSdkRoot {
+impl NvSdkRoot {
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
 
-/// Resolved NVE app crate metadata including transitive `[package.metadata.nve] host_module` names
+/// Resolved NV app crate metadata including transitive `[package.metadata.nativeview] host_module` names
 /// and transitive non-dev path-dependency package directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppContext {
@@ -48,19 +48,19 @@ pub(crate) struct AppContext {
 }
 
 impl AppContext {
-    pub(crate) fn manifest_app_info(&self) -> nve_cli::manifest::ManifestAppInfo {
-        nve_cli::manifest::ManifestAppInfo {
+    pub(crate) fn manifest_app_info(&self) -> nativeview_cli::manifest::ManifestAppInfo {
+        nativeview_cli::manifest::ManifestAppInfo {
             package_name: self.package_name.clone(),
             package_version: self.package_version.clone(),
             lib_name: self.lib_name.clone(),
         }
     }
 
-    /// Root directory used for worktree-scoped `nve dev` session discovery (`session.json`):
+    /// Root directory used for worktree-scoped `nv dev` session discovery (`session.json`):
     /// shares `sdk_root` for in-SDK apps (including standalone `[workspace]` examples) so
-    /// `nve dev wait` / `nve dev status` find the session from either the repo root or example dir,
+    /// `nv dev wait` / `nv dev status` find the session from either the repo root or example dir,
     /// while external user projects stay scoped to their own `workspace_root`.
-    pub(crate) fn dev_session_root(&self, sdk_root: &NveSdkRoot) -> PathBuf {
+    pub(crate) fn dev_session_root(&self, sdk_root: &NvSdkRoot) -> PathBuf {
         if path_starts_with_or_canonical(&self.manifest_dir, sdk_root.path()) {
             sdk_root.path().to_path_buf()
         } else {
@@ -112,17 +112,17 @@ pub(crate) fn collect_transitive_path_deps(
     deps
 }
 
-/// Returns `true` when `dir` looks like a valid NVE SDK checkout root.
-pub(crate) fn is_nve_sdk_root(dir: &Path) -> bool {
+/// Returns `true` when `dir` looks like a valid NV SDK checkout root.
+pub(crate) fn is_nv_sdk_root(dir: &Path) -> bool {
     dir.join("hosts").is_dir() && dir.join("packages").join("core").join("abi").is_dir()
 }
 
 fn find_sdk_ancestor(start: &Path) -> Option<PathBuf> {
-    start.ancestors().find(|d| is_nve_sdk_root(d)).map(Path::to_path_buf)
+    start.ancestors().find(|d| is_nv_sdk_root(d)).map(Path::to_path_buf)
 }
 
 /// Walks the resolved Cargo dependency graph from `root_pkg_id` and collects all unique sorted
-/// `[package.metadata.nve] host_module` tokens across reachable packages.
+/// `[package.metadata.nativeview] host_module` tokens across reachable packages.
 pub(crate) fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
     let by_id: HashMap<&str, &CargoPackageInfo> =
         meta.packages.iter().map(|p| (p.id.as_str(), p)).collect();
@@ -151,9 +151,9 @@ pub(crate) fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> V
     modules.into_iter().collect()
 }
 
-/// Resolves `NveSdkRoot` via the 5-step precedence:
-/// 1. Explicit `--sdk-root` or `$NVE_SDK_ROOT`
-/// 2. Ancestor of resolved `nve-abi` dependency's `manifest_path`
+/// Resolves `NvSdkRoot` via the 5-step precedence:
+/// 1. Explicit `--sdk-root` or `$NV_SDK_ROOT`
+/// 2. Ancestor of resolved `nativeview-abi` dependency's `manifest_path`
 /// 3. Ancestor walk from `app_manifest_dir`
 /// 4. Compile-time `CARGO_MANIFEST_DIR/../../..` if valid on disk
 /// 5. Actionable error
@@ -163,45 +163,45 @@ pub(crate) fn resolve_sdk_root(
     meta: &CargoMetadata,
     app_manifest_dir: &Path,
     cwd: &Path,
-) -> Result<NveSdkRoot, String> {
+) -> Result<NvSdkRoot, String> {
     if let Some(explicit) = sdk_override {
         let abs = absolutize_path_from(explicit, cwd);
-        return if is_nve_sdk_root(&abs) {
-            Ok(NveSdkRoot(abs))
+        return if is_nv_sdk_root(&abs) {
+            Ok(NvSdkRoot(abs))
         } else {
             Err(format!(
-                "--sdk-root '{}' is not a valid NVE SDK root (expected hosts/ and packages/core/abi)",
+                "--sdk-root '{}' is not a valid NV SDK root (expected hosts/ and packages/core/abi)",
                 abs.display()
             ))
         };
     }
     if let Some(env_val) = env_sdk_root.map(str::trim).filter(|s| !s.is_empty()) {
         let abs = absolutize_path_from(Path::new(env_val), cwd);
-        return if is_nve_sdk_root(&abs) {
-            Ok(NveSdkRoot(abs))
+        return if is_nv_sdk_root(&abs) {
+            Ok(NvSdkRoot(abs))
         } else {
             Err(format!(
-                "NVE_SDK_ROOT '{}' is not a valid NVE SDK root (expected hosts/ and packages/core/abi)",
+                "NV_SDK_ROOT '{}' is not a valid NV SDK root (expected hosts/ and packages/core/abi)",
                 abs.display()
             ))
         };
     }
-    if let Some(abi_pkg) = meta.packages.iter().find(|p| p.name == "nve-abi")
+    if let Some(abi_pkg) = meta.packages.iter().find(|p| p.name == "nativeview-abi")
         && let Some(root) = find_sdk_ancestor(&abi_pkg.manifest_path)
     {
-        return Ok(NveSdkRoot(root));
+        return Ok(NvSdkRoot(root));
     }
     if let Some(root) = find_sdk_ancestor(app_manifest_dir) {
-        return Ok(NveSdkRoot(root));
+        return Ok(NvSdkRoot(root));
     }
     let compile_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("..");
     if let Ok(canon) = std::fs::canonicalize(&compile_root)
-        && is_nve_sdk_root(&canon)
+        && is_nv_sdk_root(&canon)
     {
-        return Ok(NveSdkRoot(canon));
+        return Ok(NvSdkRoot(canon));
     }
     Err(
-        "could not locate NVE SDK root (hosts/ + packages/core/abi); pass --sdk-root <DIR> or set NVE_SDK_ROOT"
+        "could not locate NV SDK root (hosts/ + packages/core/abi); pass --sdk-root <DIR> or set NV_SDK_ROOT"
             .to_owned(),
     )
 }
@@ -261,14 +261,14 @@ fn resolve_manifest_path_from_app_path(app_path: &Path, cwd: &Path) -> Result<Pa
     Err(format!("app path does not exist: '{}'", app_path.display()))
 }
 
-/// Resolves both [`AppContext`] and [`NveSdkRoot`] from CLI selector, optional `--sdk-root`, `cwd`,
+/// Resolves both [`AppContext`] and [`NvSdkRoot`] from CLI selector, optional `--sdk-root`, `cwd`,
 /// and optional `--filter-platform` triple.
 pub(crate) fn resolve_app_and_sdk(
     selector: &AppSelector,
     sdk_override: Option<&Path>,
     cwd: &Path,
     filter_platform: Option<&str>,
-) -> Result<(AppContext, NveSdkRoot), String> {
+) -> Result<(AppContext, NvSdkRoot), String> {
     let explicit_manifest = match selector.app_path.as_deref() {
         Some(p) => Some(resolve_manifest_path_from_app_path(p, cwd)?),
         None => None,
@@ -290,7 +290,7 @@ pub(crate) fn resolve_app_and_sdk(
         .clone()
         .ok_or_else(|| format!("package '{}' has no `cdylib` library target", pkg.name))?;
 
-    let env_sdk = env::var("NVE_SDK_ROOT").ok();
+    let env_sdk = env::var("NV_SDK_ROOT").ok();
     let sdk_root = resolve_sdk_root(sdk_override, env_sdk.as_deref(), &meta, &manifest_dir, cwd)?;
 
     let env_target = env::var_os("CARGO_TARGET_DIR");

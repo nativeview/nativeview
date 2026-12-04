@@ -1,4 +1,4 @@
-//! Live `nve-sync-dioxus` multiplayer UI components for Aether Studio:
+//! Live `nativeview-sync-dioxus` multiplayer UI components for Aether Studio:
 //! - [`OnlineRoster`]: reads ONLY `presence_meta_signal` (`online_count` / `peers_meta`) + `use_room_status`.
 //! - [`LiveCollabBar`]: live collaborative title & shared notes bound to `use_synced_state`,
 //!   `use_synced_list`, `use_synced_counter`, `<LiveSlot>`, and `<LiveInputSlot>`.
@@ -6,13 +6,13 @@
 //!   (`use_presence_reader`), so 30 Hz remote cursor moves never re-render the main Studio shell.
 
 use dioxus_signals::{ReadableExt, WritableExt};
-use nve_dioxus::prelude::*;
-use nve_sync::RoomStatus;
-use nve_sync_dioxus::{
+use nativeview_dioxus::prelude::*;
+use nativeview_sync::RoomStatus;
+use nativeview_sync_dioxus::{
     LiveInputSlot, LiveSlot, use_presence_reader, use_room_status, use_synced_counter,
     use_synced_list, use_synced_state,
 };
-use nve_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Input};
+use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Input};
 
 use crate::collab::{
     DEFAULT_WORKSPACE_TITLE, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY, StudioPeerMeta,
@@ -38,7 +38,7 @@ fn status_display(status: RoomStatus) -> (&'static str, &'static str, BadgeVaria
 /// **0 re-renders on 30 Hz remote cursor moves**.
 #[component]
 pub(crate) fn OnlineRoster(compact: bool) -> Element {
-    nve_dioxus::render_probe::record_render("OnlineRoster");
+    nativeview_dioxus::render_probe::record_render("OnlineRoster");
     let s = use_studio_style();
     let status = use_room_status();
     let presence = use_presence_reader::<StudioPeerMeta>();
@@ -53,17 +53,17 @@ pub(crate) fn OnlineRoster(compact: bool) -> Element {
     rsx! {
         view {
             test_id: "collab-online-roster",
-            nve_table: data_attrs([
+            nv_table: data_attrs([
                 ("room-status", status_slug.to_owned()),
                 ("online-count", online_count.to_string()),
             ]),
-            nve_style: row_center(4.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0),
+            nv_style: row_center(4.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0),
 
             Badge {
                 test_id: Some("collab-room-status".into()),
                 label: status_text.to_owned(),
                 variant: status_variant,
-                nve_style: Some(s.compact_control(
+                nv_style: Some(s.compact_control(
                     badge_dims(badge_min_w(status_text) as f32, 20.0),
                     4,
                     s.m.pill_radius,
@@ -75,7 +75,7 @@ pub(crate) fn OnlineRoster(compact: bool) -> Element {
                 test_id: Some("collab-online-count".into()),
                 label: online_label.clone(),
                 variant: BadgeVariant::Neutral,
-                nve_style: Some(s.compact_control(
+                nv_style: Some(s.compact_control(
                     badge_dims(badge_min_w(&online_label) as f32, 20.0),
                     4,
                     s.m.pill_radius,
@@ -86,7 +86,7 @@ pub(crate) fn OnlineRoster(compact: bool) -> Element {
             if !compact && !peers_meta.is_empty() {
                 view {
                     test_id: "collab-peer-roster",
-                    nve_style: row_center(3.0).flex_shrink(0.0),
+                    nv_style: row_center(3.0).flex_shrink(0.0),
                     for peer in peers_meta.iter().take(visible_limit) {
                         {
                             let raw_pid = peer.peer_id.0;
@@ -115,9 +115,9 @@ pub(crate) fn OnlineRoster(compact: bool) -> Element {
                                 view {
                                     key: "roster-peer-{raw_pid}",
                                     test_id: "collab-peer-{raw_pid}",
-                                    nve_style: chip_style,
+                                    nv_style: chip_style,
                                     text {
-                                        nve_style: text_style(tone.on_solid, 10.0),
+                                        nv_style: text_style(tone.on_solid, 10.0),
                                         "{chip_label}"
                                     }
                                 }
@@ -131,7 +131,7 @@ pub(crate) fn OnlineRoster(compact: bool) -> Element {
                                 Badge {
                                     label: more.clone(),
                                     variant: BadgeVariant::Neutral,
-                                    nve_style: Some(s.compact_control(
+                                    nv_style: Some(s.compact_control(
                                         badge_dims(badge_min_w(&more) as f32, 20.0),
                                         3,
                                         s.m.pill_radius,
@@ -147,13 +147,13 @@ pub(crate) fn OnlineRoster(compact: bool) -> Element {
     }
 }
 
-/// Collaborative synced room headline & shared notes bar powered directly by `nve-sync-dioxus`
+/// Collaborative synced room headline & shared notes bar powered directly by `nativeview-sync-dioxus`
 /// (`use_synced_state`, `use_synced_list`, `use_synced_counter`, `<LiveSlot>`, `<LiveInputSlot>`).
 ///
 /// Subscribes ONLY to its own CRDT slots — never re-renders on Studio local drafts or 30 Hz cursors.
 #[component]
 pub(crate) fn LiveCollabBar(compact: bool) -> Element {
-    nve_dioxus::render_probe::record_render("LiveCollabBar");
+    nativeview_dioxus::render_probe::record_render("LiveCollabBar");
     let s = use_studio_style();
     let title = use_synced_state(WORKSPACE_TITLE_KEY, || DEFAULT_WORKSPACE_TITLE.to_owned());
     let notes = use_synced_list::<String>(SHARED_NOTES_KEY);
@@ -213,12 +213,12 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
             test_id: Some("collab-live-bar".into()),
             padding: Some(6.0),
             gap: Some(5.0),
-            nve_style: Some(card_style),
+            nv_style: Some(card_style),
 
             LiveSlot {
                 id: "studio-collab-output".to_owned(),
                 test_id: Some("collab-live-output".into()),
-                nve_style: Some(
+                nv_style: Some(
                     TypedStyle::new()
                         .width_pct(100.0)
                         .min_width_px(0.0)
@@ -227,13 +227,13 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                 ),
 
                 view {
-                    nve_style: row_between().flex_wrap(FlexWrap::Wrap).min_width_px(0.0).gap(6.0),
+                    nv_style: row_between().flex_wrap(FlexWrap::Wrap).min_width_px(0.0).gap(6.0),
                     view {
-                        nve_style: row_center(6.0).flex_1().min_width_px(0.0),
+                        nv_style: row_center(6.0).flex_1().min_width_px(0.0),
                         Badge {
                             label: "SYNC ROOM".to_owned(),
                             variant: BadgeVariant::Accent,
-                            nve_style: Some(s.compact_control(
+                            nv_style: Some(s.compact_control(
                                 badge_dims(badge_min_w("SYNC ROOM") as f32, 18.0),
                                 4,
                                 s.m.pill_radius,
@@ -242,7 +242,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                         }
                         text {
                             test_id: "collab-title-value",
-                            nve_style: text_style(s.t.text.primary, 11.0).flex_shrink(1.0).min_width_px(0.0),
+                            nv_style: text_style(s.t.text.primary, 11.0).flex_shrink(1.0).min_width_px(0.0),
                             "{current_title}"
                         }
                     }
@@ -250,7 +250,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                         test_id: Some("collab-edits-count".into()),
                         label: edits_label.clone(),
                         variant: BadgeVariant::Neutral,
-                        nve_style: Some(s.compact_control(
+                        nv_style: Some(s.compact_control(
                             badge_dims(badge_min_w(&edits_label) as f32, 18.0),
                             4,
                             s.m.pill_radius,
@@ -261,7 +261,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
 
                 view {
                     test_id: "collab-notes-list",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
@@ -269,7 +269,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                         .gap(4.0),
                     if note_items.is_empty() {
                         text {
-                            nve_style: text_style(s.t.text.tertiary, 10.0),
+                            nv_style: text_style(s.t.text.tertiary, 10.0),
                             "Shared notes sync live across Browser WASM, Native QUIC, and 0-JS HTTP/2 DSD"
                         }
                     } else {
@@ -289,9 +289,9 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                                     view {
                                         key: "collab-note-{item_id:?}",
                                         test_id: "collab-note-{idx}",
-                                        nve_style: chip_style,
+                                        nv_style: chip_style,
                                         text {
-                                            nve_style: text_style(s.t.text.primary, 10.0),
+                                            nv_style: text_style(s.t.text.primary, 10.0),
                                             "{item_text}"
                                         }
                                         Button {
@@ -299,7 +299,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                                             size: ButtonSize::Sm,
                                             test_id: Some(format!("collab-note-del-{idx}")),
                                             accessibility_label: Some("Remove shared note".into()),
-                                            nve_style: Some(s.compact_control(
+                                            nv_style: Some(s.compact_control(
                                                 badge_dims(16.0, 16.0),
                                                 0,
                                                 s.m.pill_radius,
@@ -322,7 +322,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
             LiveInputSlot {
                 id: "studio-collab-input".to_owned(),
                 test_id: Some("collab-live-input".into()),
-                nve_style: Some(
+                nv_style: Some(
                     TypedStyle::new()
                         .width_pct(100.0)
                         .min_width_px(0.0)
@@ -331,9 +331,9 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                 ),
 
                 view {
-                    nve_style: row_center(4.0).flex_1().min_width_px(0.0),
+                    nv_style: row_center(4.0).flex_1().min_width_px(0.0),
                     view {
-                        nve_style: TypedStyle::new().flex_1().min_width_px(0.0),
+                        nv_style: TypedStyle::new().flex_1().min_width_px(0.0),
                         Input {
                             test_id: Some("collab-title-input".into()),
                             placeholder: Some("Update synced room title...".into()),
@@ -347,16 +347,16 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some("collab-title-save".into()),
-                        nve_style: Some(save_btn_style),
+                        nv_style: Some(save_btn_style),
                         on_press: move |_| commit_title(),
                         "Set Title"
                     }
                 }
 
                 view {
-                    nve_style: row_center(4.0).flex_1().min_width_px(0.0),
+                    nv_style: row_center(4.0).flex_1().min_width_px(0.0),
                     view {
-                        nve_style: TypedStyle::new().flex_1().min_width_px(0.0),
+                        nv_style: TypedStyle::new().flex_1().min_width_px(0.0),
                         Input {
                             test_id: Some("collab-note-input".into()),
                             placeholder: Some("Add synced collaborative note...".into()),
@@ -370,7 +370,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Sm,
                         test_id: Some("collab-note-add".into()),
-                        nve_style: Some(add_btn_style),
+                        nv_style: Some(add_btn_style),
                         on_press: move |_| commit_note(),
                         "+ Note"
                     }
@@ -386,7 +386,7 @@ pub(crate) fn LiveCollabBar(compact: bool) -> Element {
 /// updates completely from `StudioShell`, `WorkspaceHeader`, `OnlineRoster`, and all workspace views.
 #[component]
 pub(crate) fn RemoteCursorsOverlay() -> Element {
-    nve_dioxus::render_probe::record_render("RemoteCursorsOverlay");
+    nativeview_dioxus::render_probe::record_render("RemoteCursorsOverlay");
     let s = use_studio_style();
     let presence = use_presence_reader::<StudioPeerMeta>();
     let others = presence.others();
@@ -403,7 +403,7 @@ pub(crate) fn RemoteCursorsOverlay() -> Element {
     rsx! {
         view {
             test_id: "remote-cursors-overlay",
-            nve_style: overlay_style,
+            nv_style: overlay_style,
             for peer in others.iter() {
                 if let Some((cx, cy)) = peer.cursor {
                     {
@@ -442,10 +442,10 @@ pub(crate) fn RemoteCursorsOverlay() -> Element {
                             view {
                                 key: "remote-cursor-{raw_pid}",
                                 test_id: "remote-cursor-{raw_pid}",
-                                nve_table: attrs,
-                                nve_style: cursor_box_style,
+                                nv_table: attrs,
+                                nv_style: cursor_box_style,
                                 text {
-                                    nve_style: text_style(tone.on_solid, 10.0),
+                                    nv_style: text_style(tone.on_solid, 10.0),
                                     "> {label}"
                                 }
                             }

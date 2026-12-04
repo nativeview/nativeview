@@ -1,5 +1,5 @@
 //! 13-day ECDSA P-256 self-signed TLS dev certificates, SHA-256 DER pinning, and dual-ALPN
-//! (`h3` + `nve-wire-2`) QUIC/WSS `rustls` configuration.
+//! (`h3` + `nv-wire-2`) QUIC/WSS `rustls` configuration.
 
 use std::sync::{Arc, Once};
 use std::time::Duration;
@@ -27,17 +27,17 @@ use rustls::{DigitallySignedStruct, Error as RustlsError, SignatureScheme};
 use subtle::ConstantTimeEq;
 
 #[cfg(feature = "server")]
-use nve_wire_core::format_cert_hash_hex;
-use nve_wire_core::DEFAULT_WIRE_QUIC_ALPN;
+use nativeview_wire_core::format_cert_hash_hex;
+use nativeview_wire_core::DEFAULT_WIRE_QUIC_ALPN;
 
 #[cfg(any(feature = "client", feature = "server"))]
-use crate::NveWireTransportError;
+use crate::NvWireTransportError;
 
 /// HTTP/3 WebTransport ALPN identifier.
 pub const WEBTRANSPORT_ALPN: &[u8] = b"h3";
 
-/// Native raw QUIC ALPN identifier (`"nve-wire-2"`).
-pub const NVE_WIRE_QUIC_ALPN_BYTES: &[u8] = DEFAULT_WIRE_QUIC_ALPN.as_bytes();
+/// Native raw QUIC ALPN identifier (`"nv-wire-2"`).
+pub const NV_WIRE_QUIC_ALPN_BYTES: &[u8] = DEFAULT_WIRE_QUIC_ALPN.as_bytes();
 
 /// Validity window for browser `WebTransport` `serverCertificateHashes` (`<= 14 days` mandated by
 /// Chrome, Firefox, and Safari 26.4+; we use 13 days for safe clock-skew margin).
@@ -58,17 +58,17 @@ pub fn ensure_crypto_provider() -> Arc<CryptoProvider> {
 /// Generated 13-day ECDSA P-256 TLS certificate with precomputed SHA-256 DER fingerprint.
 #[cfg(feature = "server")]
 #[derive(Clone)]
-pub struct NveDevCertificate {
+pub struct NvDevCertificate {
     pub cert_der: CertificateDer<'static>,
     pub key_der: Vec<u8>,
     pub sha256: [u8; 32],
 }
 
 #[cfg(feature = "server")]
-impl NveDevCertificate {
+impl NvDevCertificate {
     /// Generates a fresh 13-day ECDSA P-256 self-signed certificate covering `localhost`,
     /// `127.0.0.1`, `::1`, and any additional `extra_sans` hostnames/IPs.
-    pub fn generate(extra_sans: &[String]) -> Result<Self, NveWireTransportError> {
+    pub fn generate(extra_sans: &[String]) -> Result<Self, NvWireTransportError> {
         let provider = ensure_crypto_provider();
         let mut sans = vec![
             "localhost".to_owned(),
@@ -87,22 +87,22 @@ impl NveDevCertificate {
         }
 
         let mut params = CertificateParams::new(sans)
-            .map_err(|e| NveWireTransportError::Tls(format!("rcgen params failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Tls(format!("rcgen params failed: {e}")))?;
         // Backdate slightly (-1h) for clock skew, expire strictly within 13 days (< 14-day W3C cap).
         let now = SystemTime::now();
         params.not_before = (now - Duration::from_secs(3600)).into();
         params.not_after = (now + Duration::from_secs(DEV_CERT_VALIDITY_DAYS * 86_400)).into();
 
         let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
-            .map_err(|e| NveWireTransportError::Tls(format!("ECDSA P-256 keygen failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Tls(format!("ECDSA P-256 keygen failed: {e}")))?;
         let cert = params
             .self_signed(&key_pair)
-            .map_err(|e| NveWireTransportError::Tls(format!("self-signed cert failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Tls(format!("self-signed cert failed: {e}")))?;
 
         let cert_der = CertificateDer::from(cert.der().to_vec());
         let key_der = key_pair.serialize_der();
         let digest = web_transport_quinn::crypto::sha256(&provider, &cert_der)
-            .map_err(|e| NveWireTransportError::Tls(format!("cert SHA-256 failed: {e}")))?;
+            .map_err(|e| NvWireTransportError::Tls(format!("cert SHA-256 failed: {e}")))?;
         let mut sha256 = [0u8; 32];
         sha256.copy_from_slice(digest.as_ref());
 
@@ -138,27 +138,27 @@ pub fn build_quic_transport_config() -> Arc<quinn::TransportConfig> {
     Arc::new(cfg)
 }
 
-/// Builds a dual-ALPN (`h3` WebTransport + `nve-wire-2` raw QUIC) `quinn::ServerConfig`.
+/// Builds a dual-ALPN (`h3` WebTransport + `nv-wire-2` raw QUIC) `quinn::ServerConfig`.
 #[cfg(feature = "server")]
 pub fn build_dual_alpn_quic_server_config(
-    cert: &NveDevCertificate,
-) -> Result<quinn::ServerConfig, NveWireTransportError> {
+    cert: &NvDevCertificate,
+) -> Result<quinn::ServerConfig, NvWireTransportError> {
     let provider = ensure_crypto_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| NveWireTransportError::Tls(e.to_string()))?
+        .map_err(|e| NvWireTransportError::Tls(e.to_string()))?
         .with_no_client_auth()
         .with_single_cert(vec![cert.cert_der.clone()], cert.private_key())
-        .map_err(|e| NveWireTransportError::Tls(e.to_string()))?;
+        .map_err(|e| NvWireTransportError::Tls(e.to_string()))?;
     tls.alpn_protocols = vec![
         WEBTRANSPORT_ALPN.to_vec(),
-        NVE_WIRE_QUIC_ALPN_BYTES.to_vec(),
+        NV_WIRE_QUIC_ALPN_BYTES.to_vec(),
     ];
 
     let quic_crypto = web_transport_quinn::crypto::QuicServerConfig::try_from(tls)
-        .map_err(|e| NveWireTransportError::Tls(format!("QUIC server crypto failed: {e}")))?;
+        .map_err(|e| NvWireTransportError::Tls(format!("QUIC server crypto failed: {e}")))?;
     let mut server_cfg = web_transport_quinn::crypto::server_config(Arc::new(quic_crypto))
-        .map_err(|e| NveWireTransportError::Tls(format!("QUIC server config failed: {e}")))?;
+        .map_err(|e| NvWireTransportError::Tls(format!("QUIC server config failed: {e}")))?;
     server_cfg.transport_config(build_quic_transport_config());
     Ok(server_cfg)
 }
@@ -166,15 +166,15 @@ pub fn build_dual_alpn_quic_server_config(
 /// Builds a TLS 1.3 `rustls::ServerConfig` for `wss://` WebSocket fallback.
 #[cfg(feature = "server")]
 pub fn build_wss_server_config(
-    cert: &NveDevCertificate,
-) -> Result<Arc<rustls::ServerConfig>, NveWireTransportError> {
+    cert: &NvDevCertificate,
+) -> Result<Arc<rustls::ServerConfig>, NvWireTransportError> {
     let provider = ensure_crypto_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-        .map_err(|e| NveWireTransportError::Tls(e.to_string()))?
+        .map_err(|e| NvWireTransportError::Tls(e.to_string()))?
         .with_no_client_auth()
         .with_single_cert(vec![cert.cert_der.clone()], cert.private_key())
-        .map_err(|e| NveWireTransportError::Tls(e.to_string()))?;
+        .map_err(|e| NvWireTransportError::Tls(e.to_string()))?;
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(tls))
 }
@@ -184,7 +184,7 @@ pub fn build_wss_server_config(
 pub fn build_pinned_client_tls_config(
     expected_sha256: [u8; 32],
     alpn_protocols: Vec<Vec<u8>>,
-) -> Result<rustls::ClientConfig, NveWireTransportError> {
+) -> Result<rustls::ClientConfig, NvWireTransportError> {
     let provider = ensure_crypto_provider();
     let verifier = Arc::new(PinnedCertSha256Verifier {
         provider: provider.clone(),
@@ -192,7 +192,7 @@ pub fn build_pinned_client_tls_config(
     });
     let mut tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|e| NveWireTransportError::Tls(e.to_string()))?
+        .map_err(|e| NvWireTransportError::Tls(e.to_string()))?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
@@ -200,17 +200,17 @@ pub fn build_pinned_client_tls_config(
     Ok(tls)
 }
 
-/// Builds a raw QUIC (`nve-wire-2`) `quinn::ClientConfig` pinned to `expected_sha256`.
+/// Builds a raw QUIC (`nv-wire-2`) `quinn::ClientConfig` pinned to `expected_sha256`.
 #[cfg(feature = "client")]
 pub fn build_quic_client_config(
     expected_sha256: [u8; 32],
-) -> Result<quinn::ClientConfig, NveWireTransportError> {
+) -> Result<quinn::ClientConfig, NvWireTransportError> {
     let tls = build_pinned_client_tls_config(
         expected_sha256,
-        vec![NVE_WIRE_QUIC_ALPN_BYTES.to_vec()],
+        vec![NV_WIRE_QUIC_ALPN_BYTES.to_vec()],
     )?;
     let quic_crypto = web_transport_quinn::crypto::QuicClientConfig::try_from(tls)
-        .map_err(|e| NveWireTransportError::Tls(format!("QUIC client crypto failed: {e}")))?;
+        .map_err(|e| NvWireTransportError::Tls(format!("QUIC client crypto failed: {e}")))?;
     let mut cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
     cfg.transport_config(build_quic_transport_config());
     Ok(cfg)

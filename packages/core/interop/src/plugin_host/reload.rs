@@ -1,8 +1,8 @@
-use nve_abi::hash::HashMap;
+use nativeview_abi::hash::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
-use nve_abi::{NveGetInterfaceFn, SurfaceId};
+use nativeview_abi::{NvGetInterfaceFn, SurfaceId};
 
 use crate::error::InteropError;
 use crate::surface::{FrameworkKind, SurfaceEnvironment, SurfaceOrchestrator};
@@ -11,22 +11,22 @@ use super::manifest::{
     resolve_and_validate_tables, PluginError, PluginId, PluginMetadata, PluginRequirement,
     PluginSourceKind,
 };
-use super::sandbox::NvePluginSlot;
+use super::sandbox::NvPluginSlot;
 
-/// Safe, typed registry hosting isolated `nve_get_interface` plugin slots with transactional
+/// Safe, typed registry hosting isolated `nv_get_interface` plugin slots with transactional
 /// zero-downtime hot-swapping over [`crate::InteropRuntime`]'s shared [`SurfaceOrchestrator`].
 ///
 /// Mutating lifecycle operations (`register`, `load`, `hot_swap`, `unload`) are intentionally
 /// routed exclusively through [`crate::InteropRuntime`] so plugins always share a single
 /// [`SurfaceOrchestrator`] and cascade teardown stays strictly synchronized.
-pub struct NvePluginHost {
+pub struct NvPluginHost {
     next_plugin_id: PluginId,
-    slots: HashMap<PluginId, NvePluginSlot>,
+    slots: HashMap<PluginId, NvPluginSlot>,
     name_index: HashMap<String, PluginId>,
     surface_index: HashMap<SurfaceId, PluginId>,
 }
 
-impl NvePluginHost {
+impl NvPluginHost {
     pub(crate) fn new() -> Self {
         Self {
             next_plugin_id: 1,
@@ -51,14 +51,14 @@ impl NvePluginHost {
         name: &str,
     ) -> Result<SurfaceId, PluginError> {
         surfaces
-            .register_root(FrameworkKind::Nve, name, SurfaceEnvironment::default())
+            .register_root(FrameworkKind::Nv, name, SurfaceEnvironment::default())
             .map_err(|err| match err {
                 InteropError::SurfaceSlotsExhausted => PluginError::SurfaceSlotsExhausted,
                 other => PluginError::SurfaceAllocationFailed(other.to_string()),
             })
     }
 
-    /// Registers an in-process `nve_get_interface` plugin onto the shared `surfaces` orchestrator.
+    /// Registers an in-process `nv_get_interface` plugin onto the shared `surfaces` orchestrator.
     ///
     /// Interface resolution and capability checks run BEFORE allocating a surface slot, so
     /// pre-create failures burn 0 surface slots/generations and emit 0 orchestrator events.
@@ -66,7 +66,7 @@ impl NvePluginHost {
         &mut self,
         surfaces: &mut SurfaceOrchestrator,
         name: impl Into<String>,
-        get_interface: NveGetInterfaceFn,
+        get_interface: NvGetInterfaceFn,
         req: PluginRequirement,
     ) -> Result<PluginId, PluginError> {
         let name = name.into();
@@ -80,7 +80,7 @@ impl NvePluginHost {
         let tables = resolve_and_validate_tables(get_interface, req)?;
         let surface_id = Self::alloc_surface(surfaces, &name)?;
 
-        let slot = match NvePluginSlot::from_resolved_tables(
+        let slot = match NvPluginSlot::from_resolved_tables(
             plugin_id,
             name.clone(),
             surface_id,
@@ -108,7 +108,7 @@ impl NvePluginHost {
         Ok(plugin_id)
     }
 
-    /// Loads a dynamic library (`cdylib`) exporting `nve_get_interface` into an isolated slot
+    /// Loads a dynamic library (`cdylib`) exporting `nv_get_interface` into an isolated slot
     /// backed by the shared `surfaces` orchestrator.
     ///
     /// Library loading, symbol lookup, and capability checks run BEFORE allocating a surface slot,
@@ -130,10 +130,10 @@ impl NvePluginHost {
 
         // Open dylib and validate ABI tables BEFORE reserving a generational SurfaceId.
         let (staged, tables) =
-            NvePluginSlot::open_and_validate_dylib(plugin_id, 1, dylib_path, req)?;
+            NvPluginSlot::open_and_validate_dylib(plugin_id, 1, dylib_path, req)?;
         let surface_id = Self::alloc_surface(surfaces, &name)?;
 
-        let slot = match NvePluginSlot::from_resolved_tables(
+        let slot = match NvPluginSlot::from_resolved_tables(
             plugin_id,
             name.clone(),
             surface_id,
@@ -183,19 +183,19 @@ impl NvePluginHost {
         Ok((name, surface_id, next_gen, state))
     }
 
-    /// Transactionally hot-swaps an existing plugin slot to a new in-process `nve_get_interface`
+    /// Transactionally hot-swaps an existing plugin slot to a new in-process `nv_get_interface`
     /// implementation while verifying its surface is still live and preserving snapshotted state.
     pub(crate) fn hot_swap_in_process(
         &mut self,
         surfaces: &SurfaceOrchestrator,
         plugin_id: PluginId,
-        new_get_interface: NveGetInterfaceFn,
+        new_get_interface: NvGetInterfaceFn,
         req: PluginRequirement,
     ) -> Result<u64, PluginError> {
         let (name, surface_id, next_gen, saved_state) =
             self.prepare_hot_swap(surfaces, plugin_id)?;
 
-        let replacement = NvePluginSlot::from_in_process(
+        let replacement = NvPluginSlot::from_in_process(
             plugin_id,
             name,
             surface_id,
@@ -223,7 +223,7 @@ impl NvePluginHost {
         let (name, surface_id, next_gen, saved_state) =
             self.prepare_hot_swap(surfaces, plugin_id)?;
 
-        let replacement = NvePluginSlot::from_dylib(
+        let replacement = NvPluginSlot::from_dylib(
             plugin_id,
             name,
             surface_id,
@@ -263,11 +263,11 @@ impl NvePluginHost {
         }
     }
 
-    pub fn get(&self, plugin_id: PluginId) -> Option<&NvePluginSlot> {
+    pub fn get(&self, plugin_id: PluginId) -> Option<&NvPluginSlot> {
         self.slots.get(&plugin_id)
     }
 
-    pub(crate) fn get_mut(&mut self, plugin_id: PluginId) -> Option<&mut NvePluginSlot> {
+    pub(crate) fn get_mut(&mut self, plugin_id: PluginId) -> Option<&mut NvPluginSlot> {
         self.slots.get_mut(&plugin_id)
     }
 

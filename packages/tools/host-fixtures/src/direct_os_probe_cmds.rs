@@ -3,22 +3,22 @@
 
 use std::sync::Arc;
 
-use nve_abi::{BinWriter, NveModStatus, NvePropsRef};
-use nve_clipboard::spec::ClipboardBackend as _;
-use nve_clipboard::{ClipboardAsyncBackend as _, DirectClipboardClient};
-use nve_filesystem::spec::FilesystemBackend as _;
-use nve_filesystem::{
+use nativeview_abi::{BinWriter, NvModStatus, NvPropsRef};
+use nativeview_clipboard::spec::ClipboardBackend as _;
+use nativeview_clipboard::{ClipboardAsyncBackend as _, DirectClipboardClient};
+use nativeview_filesystem::spec::FilesystemBackend as _;
+use nativeview_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend as _,
     SaveFileOptions, StandardPathKind,
 };
-use nve_haptics::spec::HapticsBackend as _;
-use nve_haptics::{DirectHapticsClient, ImpactStyle, NotificationHaptic};
-use nve_linking::spec::LinkingBackend as _;
-use nve_linking::DirectLinkingClient;
-use nve_secure_store::spec::SecureStoreBackend as _;
-use nve_secure_store::DirectSecureStoreClient;
-use nve_system_env::spec::SystemEnvBackend as _;
-use nve_system_env::DirectSystemEnvClient;
+use nativeview_haptics::spec::HapticsBackend as _;
+use nativeview_haptics::{DirectHapticsClient, ImpactStyle, NotificationHaptic};
+use nativeview_linking::spec::LinkingBackend as _;
+use nativeview_linking::DirectLinkingClient;
+use nativeview_secure_store::spec::SecureStoreBackend as _;
+use nativeview_secure_store::DirectSecureStoreClient;
+use nativeview_system_env::spec::SystemEnvBackend as _;
+use nativeview_system_env::DirectSystemEnvClient;
 
 use super::{status_code, status_code_val, text_direction_u8, AsyncModuleKind, DirectOsProbeApp};
 
@@ -26,7 +26,7 @@ impl DirectOsProbeApp {
     pub(super) fn cmd_ops_presence(&mut self) {
         let (clip, fs, hap, lnk, sec, env_ok) = match self.direct_env {
             Some(env) => {
-                // SAFETY: `env` was bound by `libnve_runtime` and remains valid for this call.
+                // SAFETY: `env` was bound by `libnv_runtime` and remains valid for this call.
                 unsafe {
                     (
                         DirectClipboardClient::from_env(env, Arc::clone(&self.local_async))
@@ -58,13 +58,13 @@ impl DirectOsProbeApp {
         self.push_event("ops_presence", &payload);
     }
 
-    pub(super) fn cmd_clipboard_sync(&mut self, props: NvePropsRef<'_>) {
+    pub(super) fn cmd_clipboard_sync(&mut self, props: NvPropsRef<'_>) {
         let Some(env) = self.direct_env else { return };
         // SAFETY: `env` is live for this synchronous owner-thread call.
         let Some(client) =
             (unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("clipboard_sync", NveModStatus::Unsupported);
+            self.push_status("clipboard_sync", NvModStatus::Unsupported);
             return;
         };
         let text = props.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -73,14 +73,14 @@ impl DirectOsProbeApp {
         let write_status = if do_write {
             status_code(client.write_text(text))
         } else {
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         };
         let has_res = client.has_text();
         let read_res = client.read_text();
         let clear_status = if do_clear {
             status_code(client.clear())
         } else {
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         };
         let after_clear = if do_clear {
             client.has_text().unwrap_or(false)
@@ -116,7 +116,7 @@ impl DirectOsProbeApp {
         let Some(client) =
             (unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("clipboard_async_done", NveModStatus::Unsupported);
+            self.push_status("clipboard_async_done", NvModStatus::Unsupported);
             return;
         };
         let queue = Arc::clone(&self.async_events);
@@ -149,13 +149,13 @@ impl DirectOsProbeApp {
         self.flush_async_events();
     }
 
-    pub(super) fn cmd_filesystem_std_path(&mut self, props: NvePropsRef<'_>) {
+    pub(super) fn cmd_filesystem_std_path(&mut self, props: NvPropsRef<'_>) {
         let Some(env) = self.direct_env else { return };
         // SAFETY: `env` is live for this synchronous owner-thread call.
         let Some(client) =
             (unsafe { DirectFilesystemClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("filesystem_std_path", NveModStatus::Unsupported);
+            self.push_status("filesystem_std_path", NvModStatus::Unsupported);
             return;
         };
         let raw_kind = props.get("kind").and_then(|v| v.as_i64()).unwrap_or(3) as u8;
@@ -176,13 +176,13 @@ impl DirectOsProbeApp {
         self.push_event("filesystem_std_path", &payload);
     }
 
-    pub(super) fn cmd_filesystem_pick_files(&mut self, props: NvePropsRef<'_>) {
+    pub(super) fn cmd_filesystem_pick_files(&mut self, props: NvPropsRef<'_>) {
         let Some(env) = self.direct_env else { return };
         // SAFETY: `env` is live for this synchronous owner-thread call.
         let Some(client) =
             (unsafe { DirectFilesystemClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("filesystem_pick_done", NveModStatus::Unsupported);
+            self.push_status("filesystem_pick_done", NvModStatus::Unsupported);
             return;
         };
         let opts = FilePickerOptions {
@@ -227,13 +227,13 @@ impl DirectOsProbeApp {
         self.flush_async_events();
     }
 
-    pub(super) fn cmd_filesystem_save_file(&mut self, props: NvePropsRef<'_>) {
+    pub(super) fn cmd_filesystem_save_file(&mut self, props: NvPropsRef<'_>) {
         let Some(env) = self.direct_env else { return };
         // SAFETY: `env` is live for this synchronous owner-thread call.
         let Some(client) =
             (unsafe { DirectFilesystemClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("filesystem_save_done", NveModStatus::Unsupported);
+            self.push_status("filesystem_save_done", NvModStatus::Unsupported);
             return;
         };
         let opts = SaveFileOptions {
@@ -324,7 +324,7 @@ impl DirectOsProbeApp {
         let Some(client) =
             (unsafe { DirectHapticsClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("haptics_all", NveModStatus::Unsupported);
+            self.push_status("haptics_all", NvModStatus::Unsupported);
             return;
         };
         let statuses = [
@@ -348,16 +348,16 @@ impl DirectOsProbeApp {
         self.push_event("haptics_all", &payload);
     }
 
-    pub(super) fn cmd_linking_probe(&mut self, props: NvePropsRef<'_>) {
+    pub(super) fn cmd_linking_probe(&mut self, props: NvPropsRef<'_>) {
         let Some(env) = self.direct_env else { return };
         // SAFETY: `env` is live for this synchronous owner-thread call.
         let Some(client) =
             (unsafe { DirectLinkingClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("linking_probe", NveModStatus::Unsupported);
+            self.push_status("linking_probe", NvModStatus::Unsupported);
             return;
         };
-        let url = props.get("url").and_then(|v| v.as_str()).unwrap_or("https://nve.dev");
+        let url = props.get("url").and_then(|v| v.as_str()).unwrap_or("https://nv.dev");
         let do_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
         let pending_res = client.take_pending_url();
         let can_res = client.can_open_url(url);
@@ -389,16 +389,16 @@ impl DirectOsProbeApp {
         self.push_event("linking_probe", &payload);
     }
 
-    pub(super) fn cmd_secure_store_probe(&mut self, props: NvePropsRef<'_>) {
+    pub(super) fn cmd_secure_store_probe(&mut self, props: NvPropsRef<'_>) {
         let Some(env) = self.direct_env else { return };
         // SAFETY: `env` is live for this synchronous owner-thread call.
         let Some(client) =
             (unsafe { DirectSecureStoreClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("secure_store_probe", NveModStatus::Unsupported);
+            self.push_status("secure_store_probe", NvModStatus::Unsupported);
             return;
         };
-        let service = props.get("service").and_then(|v| v.as_str()).unwrap_or("dev.nve.probe");
+        let service = props.get("service").and_then(|v| v.as_str()).unwrap_or("io.github.nativeview.probe");
         let account = props.get("account").and_then(|v| v.as_str()).unwrap_or("token");
         let repeat = props.get("repeat").and_then(|v| v.as_i64()).unwrap_or(1).max(0) as usize;
         let base = props.get("secret").and_then(|v| v.as_str()).unwrap_or("s3cr3t");
@@ -448,7 +448,7 @@ impl DirectOsProbeApp {
         let Some(client) =
             (unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(&self.local_async)) })
         else {
-            self.push_status("system_env_probe", NveModStatus::Unsupported);
+            self.push_status("system_env_probe", NvModStatus::Unsupported);
             return;
         };
         let theme_res = client.get_theme();

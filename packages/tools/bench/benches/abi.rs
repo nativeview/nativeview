@@ -1,19 +1,19 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
-use nve_abi::{
-    encode_bin_value_to_vec, BinValueView, EventBatchBuf, FrameId, NveLayoutApi, NveMapEntry,
-    NveSizeConstraints, NveSurfaceApi, NveValue, SurfaceId, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+use nativeview_abi::{
+    encode_bin_value_to_vec, BinValueView, EventBatchBuf, FrameId, NvLayoutApi, NvMapEntry,
+    NvSizeConstraints, NvSurfaceApi, NvValue, SurfaceId, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
-use nve_bench::{build_event_batch, build_node_tree_cmd, nve_bench_get_interface};
-use nve_tables::tables::register_core_tables;
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_bench::{build_event_batch, build_node_tree_cmd, nv_bench_get_interface};
+use nativeview_tables::tables::register_core_tables;
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, NodeStore};
 
-fn bench_nve2_wire_codec(c: &mut Criterion) {
+fn bench_nv02_wire_codec(c: &mut Criterion) {
     register_core_tables();
 
-    let mut encode_group = c.benchmark_group("abi/nve2_wire_encode");
+    let mut encode_group = c.benchmark_group("abi/nv02_wire_encode");
     for &nodes in &[100usize, 1_000, 10_000] {
         encode_group.throughput(Throughput::Elements(nodes as u64));
         encode_group.bench_with_input(BenchmarkId::from_parameter(nodes), &nodes, |b, &n| {
@@ -22,7 +22,7 @@ fn bench_nve2_wire_codec(c: &mut Criterion) {
     }
     encode_group.finish();
 
-    let mut decode_group = c.benchmark_group("abi/nve2_wire_decode");
+    let mut decode_group = c.benchmark_group("abi/nv02_wire_decode");
     for &nodes in &[100usize, 1_000, 10_000] {
         let encoded = build_node_tree_cmd(nodes, FrameId(1));
         decode_group.throughput(Throughput::Bytes(encoded.len() as u64));
@@ -65,17 +65,17 @@ fn bench_event_ring_codec(c: &mut Criterion) {
 }
 
 fn bench_ffi_interface_overhead(c: &mut Criterion) {
-    let mut group = c.benchmark_group("abi/nve_get_interface");
+    let mut group = c.benchmark_group("abi/nv_get_interface");
 
-    // SAFETY: `nve_bench_get_interface` is exported by `nve_engine::export_nve_app!` in `nve-bench`.
+    // SAFETY: `nv_bench_get_interface` is exported by `nativeview_engine::export_nv_app!` in `nativeview-bench`.
     let surface_api = unsafe {
-        let ptr = nve_bench_get_interface(NVE_IFACE_SURFACE) as *const NveSurfaceApi;
+        let ptr = nv_bench_get_interface(NV_IFACE_SURFACE) as *const NvSurfaceApi;
         assert!(!ptr.is_null());
         *ptr
     };
-    // SAFETY: `nve_bench_get_interface` exports a static `NveLayoutApi` table for `NVE_IFACE_LAYOUT`.
+    // SAFETY: `nv_bench_get_interface` exports a static `NvLayoutApi` table for `NV_IFACE_LAYOUT`.
     let layout_api = unsafe {
-        let ptr = nve_bench_get_interface(NVE_IFACE_LAYOUT) as *const NveLayoutApi;
+        let ptr = nv_bench_get_interface(NV_IFACE_LAYOUT) as *const NvLayoutApi;
         assert!(!ptr.is_null());
         *ptr
     };
@@ -85,11 +85,11 @@ fn bench_ffi_interface_overhead(c: &mut Criterion) {
     group.bench_function("lookup_interface", |b| {
         b.iter(|| {
             // SAFETY: Static C ABI interface lookup with a valid interface id.
-            unsafe { black_box(nve_bench_get_interface(black_box(NVE_IFACE_LAYOUT))) }
+            unsafe { black_box(nv_bench_get_interface(black_box(NV_IFACE_LAYOUT))) }
         });
     });
 
-    let constraints = NveSizeConstraints::loose(393.0, 852.0);
+    let constraints = NvSizeConstraints::loose(393.0, 852.0);
     group.bench_function("scalar_measure", |b| {
         b.iter(|| {
             // SAFETY: `handle` is live until destroyed after this benchmark group.
@@ -133,18 +133,18 @@ fn bench_ffi_interface_overhead(c: &mut Criterion) {
 fn bench_zero_copy_value_read(c: &mut Criterion) {
     let mut group = c.benchmark_group("abi/value");
 
-    let velocity = [NveValue::f64(12.5), NveValue::f64(-4.25)];
+    let velocity = [NvValue::f64(12.5), NvValue::f64(-4.25)];
     let entries = [
-        NveMapEntry::new("event", NveValue::from_str("onGestureUpdate")),
-        NveMapEntry::new("x", NveValue::f64(142.25)),
-        NveMapEntry::new("y", NveValue::f64(84.5)),
-        NveMapEntry::new("active", NveValue::bool(true)),
-        NveMapEntry::new("velocity", NveValue::array(&velocity)),
+        NvMapEntry::new("event", NvValue::from_str("onGestureUpdate")),
+        NvMapEntry::new("x", NvValue::f64(142.25)),
+        NvMapEntry::new("y", NvValue::f64(84.5)),
+        NvMapEntry::new("active", NvValue::bool(true)),
+        NvMapEntry::new("velocity", NvValue::array(&velocity)),
     ];
-    let root = NveValue::map(&entries);
+    let root = NvValue::map(&entries);
     // SAFETY: `entries` and `velocity` outlive `root` for this entire function.
     let encoded = encode_bin_value_to_vec(unsafe { root.as_ref() })
-        .expect("encode valid bench NveValue");
+        .expect("encode valid bench NvValue");
 
     group.bench_function("value_direct_ffi_read", |b| {
         b.iter(|| {
@@ -183,7 +183,7 @@ fn bench_zero_copy_value_read(c: &mut Criterion) {
 
 criterion_group!(
     abi_benches,
-    bench_nve2_wire_codec,
+    bench_nv02_wire_codec,
     bench_event_ring_codec,
     bench_ffi_interface_overhead,
     bench_zero_copy_value_read

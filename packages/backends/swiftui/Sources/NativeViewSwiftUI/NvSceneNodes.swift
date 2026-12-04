@@ -1,0 +1,376 @@
+import CoreGraphics
+import Foundation
+import NativeViewHost
+
+/// Packed `RGBA8888` (`r | g<<8 | b<<16 | a<<24`) as a `CGColor`-ready tuple; `nil` when transparent.
+public struct NvColor: Equatable, Sendable {
+    public let red: Double, green: Double, blue: Double, alpha: Double
+
+    public init?(_ rgba: Rgba?) {
+        guard let rgba, rgba.a > 0 else { return nil }
+        red = Double(rgba.r) / 255
+        green = Double(rgba.g) / 255
+        blue = Double(rgba.b) / 255
+        alpha = Double(rgba.a) / 255
+    }
+}
+
+/// Inherited text style resolved from `nv.typography` rows along the parent chain.
+public struct NvTextStyle: Equatable, Sendable {
+    public var color: NvColor?
+    public var fontSize: CGFloat
+    public var fontWeight: UInt16
+    public var italic: Bool
+    public var align: NvTextAlign
+    public var maxLines: Int
+    public var decoration: UInt32
+    public var fontFamily: String
+    public var letterSpacing: CGFloat
+    public var lineHeight: LengthValue
+    public var whiteSpace: NvWhiteSpace
+    public var wordBreak: NvWordBreak
+    public var overflowWrap: NvOverflowWrap
+    public var userSelect: NvUserSelect
+
+    public init(
+        color: NvColor?,
+        fontSize: CGFloat,
+        fontWeight: UInt16,
+        italic: Bool,
+        align: NvTextAlign,
+        maxLines: Int,
+        decoration: UInt32,
+        fontFamily: String = "",
+        letterSpacing: CGFloat = 0,
+        lineHeight: LengthValue = LengthValue(unit: .auto, value: 0),
+        whiteSpace: NvWhiteSpace = .normal,
+        wordBreak: NvWordBreak = .normal,
+        overflowWrap: NvOverflowWrap = .normal,
+        userSelect: NvUserSelect = .auto
+    ) {
+        self.color = color
+        self.fontSize = fontSize
+        self.fontWeight = fontWeight
+        self.italic = italic
+        self.align = align
+        self.maxLines = maxLines
+        self.decoration = decoration
+        self.fontFamily = fontFamily
+        self.letterSpacing = letterSpacing
+        self.lineHeight = lineHeight
+        self.whiteSpace = whiteSpace
+        self.wordBreak = wordBreak
+        self.overflowWrap = overflowWrap
+        self.userSelect = userSelect
+    }
+}
+
+/// The published core tables of one borrowed scene, read through `NvTables`, plus an optional
+/// immutable per-scene `BoundComponentSlots` snapshot for modular paint & overlay component leaves.
+public struct NvRuntimeTables {
+    public let scene: NvScene
+    public let layout, visual, typography, text, scroll, accessibility, interaction: TableReader?
+    public let boundComponents: BoundComponentSlots?
+
+    public init(scene: NvScene, boundComponents: BoundComponentSlots? = nil) {
+        self.scene = scene
+        self.boundComponents = boundComponents
+        layout = scene.table(key: NvTables.Layout.key)
+        visual = scene.table(key: NvTables.Visual.key)
+        typography = scene.table(key: NvTables.Typography.key)
+        text = scene.table(key: NvTables.Text.key)
+        scroll = scene.table(key: NvTables.Scroll.key)
+        accessibility = scene.table(key: NvTables.Accessibility.key)
+        interaction = scene.table(key: NvTables.Interaction.key)
+    }
+
+    public init(scene: NvScene, components: NvSwiftUIComponentRegistry?) {
+        self.init(scene: scene, boundComponents: components?.bind(scene: scene))
+    }
+
+    /// Single bitmask check whether node `index` is realized by a registered `PaintComponent`.
+    @inline(__always)
+    public func hasRegisteredPaintComponent(_ index: Int) -> Bool {
+        guard let boundComponents, let row = scene.row(index) else { return false }
+        return boundComponents.hasSlot(row.primary_slot)
+    }
+
+    /// O(1) `primary_slot` lookup returning the registered `PaintComponent`, its `TableReader`,
+    /// and its row index for node `index` (1 bitmask test on plain nodes, zero linear scans).
+    @inline(__always)
+    public func registeredPaintComponent(
+        at index: Int
+    ) -> (component: any NvSwiftUIPaintComponent, table: TableReader, row: Int)? {
+        guard let boundComponents, let nodeRow = scene.row(index) else { return nil }
+        let slot = nodeRow.primary_slot
+        guard boundComponents.hasSlot(slot),
+              let entry = boundComponents.entry(forSlot: slot),
+              let table = scene.table(entry.tableIndex),
+              let row = scene.tableRow(table, forNode: index)
+        else { return nil }
+        return (entry.component, table, row)
+    }
+
+    /// Single bitmask check whether node `index` is realized by a registered `OverlayComponent`.
+    @inline(__always)
+    public func hasRegisteredOverlayComponent(_ index: Int) -> Bool {
+        guard let boundComponents, let row = scene.row(index) else { return false }
+        return boundComponents.hasOverlaySlot(row.primary_slot)
+    }
+
+    /// O(1) `primary_slot` lookup returning the registered `OverlayComponent`, its `TableReader`,
+    /// and its row index for node `index`.
+    @inline(__always)
+    public func registeredOverlayComponent(
+        at index: Int
+    ) -> (component: any NvSwiftUIOverlayComponent, table: TableReader, row: Int)? {
+        guard let boundComponents, let nodeRow = scene.row(index) else { return nil }
+        let slot = nodeRow.primary_slot
+        guard boundComponents.hasOverlaySlot(slot),
+              let entry = boundComponents.overlayEntry(forSlot: slot),
+              let table = scene.table(entry.tableIndex),
+              let row = scene.tableRow(table, forNode: index)
+        else { return nil }
+        return (entry.component, table, row)
+    }
+
+    /// Row of node slot `index` in `table`, O(1): only when the node's `table_set` holds the table
+    /// (unattached dense rows are zeros, not defaults); sparse rows via the published row index.
+    public func row(_ table: TableReader?, _ index: Int) -> Int? {
+        table.flatMap { scene.tableRow($0, forNode: index) }
+    }
+
+    public func string(_ table: TableReader?, _ index: Int, _ field: FieldSpec) -> String? {
+        guard let r = row(table, index), let span = table?.str(r, field) else { return nil }
+        return scene.text(span)
+    }
+
+    public func rect(_ index: Int) -> CGRect {
+        guard let r = scene.rect(index) else { return .zero }
+        return CGRect(x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height))
+    }
+
+    /// Border + layout padding content box inside border-box `rect` for node slot `index`.
+    public func contentRect(_ index: Int, borderBox rect: CGRect) -> CGRect {
+        let bw = borderWidth(index)
+        var top = bw, right = bw, bottom = bw, left = bw
+        if let layout, let r = row(layout, index) {
+            func resolve(_ field: FieldSpec, basis: CGFloat) -> CGFloat {
+                guard let len = layout.length(r, field), len.value.isFinite, len.value > 0 else { return 0 }
+                switch len.unit {
+                case .points: return CGFloat(len.value)
+                case .percent: return CGFloat(len.value) / 100.0 * basis
+                case .auto: return 0
+                }
+            }
+            top += resolve(NvTables.Layout.paddingTop, basis: rect.width)
+            right += resolve(NvTables.Layout.paddingRight, basis: rect.width)
+            bottom += resolve(NvTables.Layout.paddingBottom, basis: rect.width)
+            left += resolve(NvTables.Layout.paddingLeft, basis: rect.width)
+        }
+        let w = max(0, rect.width - left - right)
+        let h = max(0, rect.height - top - bottom)
+        return CGRect(x: rect.minX + left, y: rect.minY + top, width: w, height: h)
+    }
+
+    // MARK: Visual
+
+    public func background(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.background) }) }
+    public func borderColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.borderColor) }) }
+    public func borderWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderWidth) } ?? 0)) }
+    public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }
+    public func opacity(_ i: Int) -> Double { Double(min(1, max(0, visualField(i) { $0.f32($1, NvTables.Visual.opacity) } ?? 1))) }
+    public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NvTables.Visual.zIndex) } ?? 0 }
+
+    /// True when the node is effectively `display: none` (the runtime's `box_kinds` fact: the full
+    /// cascade incl. `show_on`, `@media`, `@container`, state rules, a closed `nv.overlay`), never
+    /// the raw `nv.layout.display` base row.
+    public func isDisplayNone(_ i: Int) -> Bool {
+        i >= 0 && UInt32(scene.facts.boxKindsAt(UInt32(i))) == nvBoxKindNone
+    }
+
+    public func visibility(_ i: Int) -> NvVisibility {
+        if isDisplayNone(i) { return .hidden }
+        return NvVisibility(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.visibility) } ?? 0) ?? .inherit
+    }
+
+    /// `overflow != visible` on either axis, or a scroll container.
+    public func clipsChildren(_ i: Int) -> Bool {
+        if isScroll(i) { return true }
+        let x = visualField(i) { $0.enumValue($1, NvTables.Visual.overflowX) } ?? 0
+        let y = visualField(i) { $0.enumValue($1, NvTables.Visual.overflowY) } ?? 0
+        return x != NvOverflow.visible.rawValue || y != NvOverflow.visible.rawValue
+    }
+
+    private func visualField<T>(_ i: Int, _ read: (TableReader, Int) -> T?) -> T? {
+        guard let visual, let r = row(visual, i) else { return nil }
+        return read(visual, r)
+    }
+
+    // MARK: Content
+
+    public func text(_ i: Int) -> String? {
+        if let span = scene.paragraphSpan(forNode: i) {
+            return scene.paragraphTextString(for: span)
+        }
+        return string(text, i, NvTables.Text.text)
+    }
+    public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
+    /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
+    /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
+    /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.
+    public func isHoisted(_ i: Int) -> Bool {
+        scene.nodeId(at: i).map { scene.topLayerState(for: $0) == .hoisted } ?? false
+    }
+    public func isInteractive(_ i: Int) -> Bool { row(interaction, i) != nil }
+
+    public func isDisabled(_ i: Int) -> Bool {
+        guard let interaction, let r = row(interaction, i) else { return false }
+        return interaction.bool(r, NvTables.Interaction.disabled) == true
+    }
+
+    public func interactionEvents(_ i: Int) -> UInt32 {
+        interaction.map { scene.eventSet($0, forNode: i, eventsWord: NvTables.Interaction.eventsWord) } ?? 0
+    }
+
+    public func hasInteractionEvent(_ i: Int, bit: UInt32) -> Bool {
+        interaction.map { scene.hasEvent($0, forNode: i, eventsWord: NvTables.Interaction.eventsWord, bit: bit) } ?? false
+    }
+
+    // MARK: Typography (inherited)
+
+    /// Resolves every typography field from the nearest ancestor that sets a valid value explicitly.
+    public func textStyle(_ i: Int) -> NvTextStyle {
+        let defaults = NvTables.Typography.defaults
+        let fallback = { (f: FieldSpec) in f.decodeBits(from: defaults) ?? 0 }
+        var style = NvTextStyle(
+            color: NvColor(Rgba(packed: fallback(NvTables.Typography.color))),
+            fontSize: CGFloat(Float(bitPattern: fallback(NvTables.Typography.fontSize))),
+            fontWeight: UInt16(truncatingIfNeeded: fallback(NvTables.Typography.fontWeight)),
+            italic: false, align: .start, maxLines: 0, decoration: 0)
+        guard let typography else { return style }
+        var resolved: UInt32 = 0
+        var current = i
+        var depth = 0
+        while scene.isLive(current), depth < scene.nodeCapacity {
+            if let r = scene.tableRow(typography, forNode: current) {
+                let fresh = typography.explicitMask(r) & ~resolved
+                if fresh != 0 {
+                    func take(_ field: FieldSpec, _ apply: () -> Bool) {
+                        guard fresh & field.explicitMask != 0 else { return }
+                        if apply() { resolved |= field.explicitMask }
+                    }
+                    take(NvTables.Typography.color) {
+                        style.color = NvColor(typography.color(r, NvTables.Typography.color))
+                        return true
+                    }
+                    take(NvTables.Typography.fontSize) {
+                        guard let s = typography.f32(r, NvTables.Typography.fontSize), s.isFinite, s > 0 else { return false }
+                        style.fontSize = CGFloat(s)
+                        return true
+                    }
+                    take(NvTables.Typography.lineHeight) {
+                        guard let lh = typography.length(r, NvTables.Typography.lineHeight) else { return false }
+                        if lh.unit == .auto {
+                            style.lineHeight = LengthValue(unit: .auto, value: 0)
+                            return true
+                        }
+                        guard lh.value.isFinite, lh.value >= 0 else { return false }
+                        style.lineHeight = lh
+                        return true
+                    }
+                    take(NvTables.Typography.letterSpacing) {
+                        guard let ls = typography.f32(r, NvTables.Typography.letterSpacing), ls.isFinite else { return false }
+                        style.letterSpacing = CGFloat(ls)
+                        return true
+                    }
+                    take(NvTables.Typography.fontFamily) {
+                        guard let span = typography.str(r, NvTables.Typography.fontFamily) else { return false }
+                        style.fontFamily = scene.text(span) ?? ""
+                        return true
+                    }
+                    take(NvTables.Typography.fontWeight) {
+                        style.fontWeight = UInt16(truncatingIfNeeded: typography.u32(r, NvTables.Typography.fontWeight) ?? 400)
+                        return true
+                    }
+                    take(NvTables.Typography.fontStyle) {
+                        style.italic = (typography.enumValue(r, NvTables.Typography.fontStyle) ?? 0) != NvFontStyle.normal.rawValue
+                        return true
+                    }
+                    take(NvTables.Typography.whiteSpace) {
+                        style.whiteSpace = NvWhiteSpace(rawValue: typography.enumValue(r, NvTables.Typography.whiteSpace) ?? 0) ?? .normal
+                        return true
+                    }
+                    take(NvTables.Typography.wordBreak) {
+                        style.wordBreak = NvWordBreak(rawValue: typography.enumValue(r, NvTables.Typography.wordBreak) ?? 0) ?? .normal
+                        return true
+                    }
+                    take(NvTables.Typography.overflowWrap) {
+                        style.overflowWrap = NvOverflowWrap(rawValue: typography.enumValue(r, NvTables.Typography.overflowWrap) ?? 0) ?? .normal
+                        return true
+                    }
+                    take(NvTables.Typography.textAlign) {
+                        style.align = NvTextAlign(rawValue: typography.enumValue(r, NvTables.Typography.textAlign) ?? 0) ?? .start
+                        return true
+                    }
+                    take(NvTables.Typography.maxLines) {
+                        style.maxLines = Int(typography.u32(r, NvTables.Typography.maxLines) ?? 0)
+                        return true
+                    }
+                    take(NvTables.Typography.textDecoration) {
+                        style.decoration = typography.u32(r, NvTables.Typography.textDecoration) ?? 0
+                        return true
+                    }
+                    take(NvTables.Typography.userSelect) {
+                        style.userSelect = NvUserSelect(rawValue: typography.enumValue(r, NvTables.Typography.userSelect) ?? 0) ?? .auto
+                        return true
+                    }
+                }
+            }
+            guard let parent = scene.row(current)?.parentId, let next = scene.index(of: parent), next != current else {
+                break
+            }
+            current = next
+            depth += 1
+        }
+        return style
+    }
+
+    // MARK: Accessibility
+
+    public func accessibility(_ i: Int) -> (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool)? {
+        guard let accessibility, let r = row(accessibility, i) else { return nil }
+        return (
+            accessibility.enumValue(r, NvTables.Accessibility.role).flatMap(NvAriaRole.init(rawValue:)),
+            Int(accessibility.u32(r, NvTables.Accessibility.level) ?? 0),
+            string(accessibility, i, NvTables.Accessibility.label),
+            string(accessibility, i, NvTables.Accessibility.hint),
+            string(accessibility, i, NvTables.Accessibility.valueText),
+            accessibility.bool(r, NvTables.Accessibility.hidden) == true
+        )
+    }
+
+    // MARK: Tree
+
+    /// Live non-inline child slots of `i` in paint order (stable by `z_index`).
+    /// Paragraph roots own their inline descendants as compiled runs and return no box children.
+    public func paintOrderedChildren(_ i: Int) -> [Int] {
+        if scene.paragraphSpan(forNode: i) != nil { return [] }
+        guard let ids = scene.children(of: i) else { return [] }
+        var out: [Int] = []
+        out.reserveCapacity(ids.count)
+        var needsSort = false
+        var lastZ: Int32 = .min
+        for raw in ids {
+            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c), !isHoisted(c) else { continue }
+            let z = zIndex(c)
+            needsSort = needsSort || z < lastZ
+            lastZ = max(lastZ, z)
+            out.append(c)
+        }
+        if needsSort {
+            out = out.enumerated().sorted { (zIndex($0.element), $0.offset) < (zIndex($1.element), $1.offset) }.map(\.element)
+        }
+        return out
+    }
+}

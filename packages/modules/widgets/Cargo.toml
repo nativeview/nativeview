@@ -1,29 +1,29 @@
 [package]
-name = "nve-widgets"
+name = "nativeview-widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Pure-spec, Dioxus-free NVE cross-platform widgets core: WidgetsHost Direct-FFI (0x001D), stateless NveWidgetBatch scene ABI, WidgetStyle/WidgetAction tables, zero-Taffy WidgetScenePublisher, sorted-slice WidgetActionRouter, and crash-safe HLC outbox"
+description = "Pure-spec, Dioxus-free NV cross-platform widgets core: WidgetsHost Direct-FFI (0x001D), stateless NvWidgetBatch scene ABI, WidgetStyle/WidgetAction tables, zero-Taffy WidgetScenePublisher, sorted-slice WidgetActionRouter, and crash-safe HLC outbox"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-adaptive-paint = { workspace = true }
-nve-codec = { workspace = true }
-nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
-nve-hash = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-rpc = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-widgets-macros = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-adaptive-paint = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-hash = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-widgets-macros = { workspace = true }
 
 [dev-dependencies]
 minicbor = { workspace = true }
-nve-image = { workspace = true }
-nve-svg = { workspace = true }
-nve-test-support = { workspace = true }
-nve-toggle = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-toggle = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -35,9 +35,9 @@ harness = false
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveWidgetsHostApple"
-swift_tables_target = "NveWidgetsProviderApple"
-java_package = "dev.nve.modules.widgets"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewWidgetsHostApple"
+swift_tables_target = "NativeViewWidgetsProviderApple"
+java_package = "io.github.nativeview.modules.widgets"
 tables = ["WidgetStyle", "WidgetAction"]

@@ -13,7 +13,7 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../tests/support/cq_harness.rs"]
 mod cq_harness;
@@ -23,9 +23,9 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_engine::Viewport;
+    use nativeview_engine::Viewport;
 
-    use nve_test_support::count_allocs;
+    use nativeview_test_support::count_allocs;
     use crate::cq_harness::{CardGrid, Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
 
     #[derive(Clone, Copy)]
@@ -112,7 +112,7 @@ mod native {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     native::benches();
     criterion::Criterion::default()
         .configure_from_args()

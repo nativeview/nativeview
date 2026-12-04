@@ -1,7 +1,7 @@
 //! Pure const evaluator for `rsx!` attribute value token spans, plus the shape check that limits
 //! Tier-1 edits to literal leaves.
 //!
-//! Accepted forms are literals and real NVE constructors/constants only (compile-checked below):
+//! Accepted forms are literals and real NV constructors/constants only (compile-checked below):
 //! number / `bool` / static string literals, `Length::{points, percent, AUTO, ZERO}`,
 //! `Dimension::{Points, Percent, Auto}`, `Rgba::{rgb, new}`, `ColorRgba::{rgb, rgba}`, their
 //! `WHITE`/`BLACK`/`TRANSPARENT` constants, `Type::Variant` keywords and `theme` token paths.
@@ -16,27 +16,27 @@ use super::strings::{has_interpolation_braces, unescape_format_braces, unescape_
 
 // Every accepted constructor and constant exists with the evaluated signature.
 const _: () = {
-    let _: nve_store::Length = nve_store::Length::points(1.0);
-    let _: nve_store::Length = nve_store::Length::percent(1.0);
-    let _: [nve_store::Length; 2] = [nve_store::Length::AUTO, nve_store::Length::ZERO];
-    let _: [nve_abi::Dimension; 3] = [
-        nve_abi::Dimension::Points(1.0),
-        nve_abi::Dimension::Percent(1.0),
-        nve_abi::Dimension::Auto,
+    let _: nativeview_store::Length = nativeview_store::Length::points(1.0);
+    let _: nativeview_store::Length = nativeview_store::Length::percent(1.0);
+    let _: [nativeview_store::Length; 2] = [nativeview_store::Length::AUTO, nativeview_store::Length::ZERO];
+    let _: [nativeview_abi::Dimension; 3] = [
+        nativeview_abi::Dimension::Points(1.0),
+        nativeview_abi::Dimension::Percent(1.0),
+        nativeview_abi::Dimension::Auto,
     ];
-    let _: [nve_store::Rgba; 5] = [
-        nve_store::Rgba::rgb(1, 2, 3),
-        nve_store::Rgba::new(1, 2, 3, 4),
-        nve_store::Rgba::WHITE,
-        nve_store::Rgba::BLACK,
-        nve_store::Rgba::TRANSPARENT,
+    let _: [nativeview_store::Rgba; 5] = [
+        nativeview_store::Rgba::rgb(1, 2, 3),
+        nativeview_store::Rgba::new(1, 2, 3, 4),
+        nativeview_store::Rgba::WHITE,
+        nativeview_store::Rgba::BLACK,
+        nativeview_store::Rgba::TRANSPARENT,
     ];
-    let _: [nve_abi::ColorRgba; 5] = [
-        nve_abi::ColorRgba::rgb(1, 2, 3),
-        nve_abi::ColorRgba::rgba(1, 2, 3, 4),
-        nve_abi::ColorRgba::WHITE,
-        nve_abi::ColorRgba::BLACK,
-        nve_abi::ColorRgba::TRANSPARENT,
+    let _: [nativeview_abi::ColorRgba; 5] = [
+        nativeview_abi::ColorRgba::rgb(1, 2, 3),
+        nativeview_abi::ColorRgba::rgba(1, 2, 3, 4),
+        nativeview_abi::ColorRgba::WHITE,
+        nativeview_abi::ColorRgba::BLACK,
+        nativeview_abi::ColorRgba::TRANSPARENT,
     ];
 };
 

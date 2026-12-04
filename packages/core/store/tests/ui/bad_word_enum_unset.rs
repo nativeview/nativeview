@@ -1,4 +1,4 @@
-use nve_store::WordEnum;
+use nativeview_store::WordEnum;
 
 #[repr(u8)]
 #[derive(Clone, Copy, WordEnum)]

@@ -5,14 +5,14 @@ import {
   FieldKind,
   Key64,
   sceneFactEntries,
-  NVE_LAYOUT_RECT_LAYOUT,
-  NVE_NODE_ROW_LAYOUT,
-  NVE_PRIMARY_SLOT_NONE,
-  NVE_ROW_INDEX_NO_PAGE,
-  NVE_ROW_INDEX_PAGE_LEN,
-  NVE_SCENE_LAYOUT_WASM32,
-  NVE_SCENE_VIEW_LAYOUT,
-  NVE_SCROLL_OFFSET_LAYOUT,
+  NV_LAYOUT_RECT_LAYOUT,
+  NV_NODE_ROW_LAYOUT,
+  NV_PRIMARY_SLOT_NONE,
+  NV_ROW_INDEX_NO_PAGE,
+  NV_ROW_INDEX_PAGE_LEN,
+  NV_SCENE_LAYOUT_WASM32,
+  NV_SCENE_VIEW_LAYOUT,
+  NV_SCROLL_OFFSET_LAYOUT,
   SceneError,
   SceneReader,
   field,
@@ -20,7 +20,7 @@ import {
 import type { SceneErrorKind, SceneLayout, SceneSlabs } from '../src/index.ts';
 
 export const SCHEMA = new Key64(0xc0ff_ee11, 0xf00d_face); // high bit set on purpose
-export const VISUAL = Key64.of('nve.visual');
+export const VISUAL = Key64.of('nv.visual');
 export const OPACITY = field(0, FieldKind.U32, 0, 8);
 export const Z = field(0, FieldKind.I32, 8, 12);
 export const VISIBLE = field(0, FieldKind.Bool, 20, 1);
@@ -38,18 +38,18 @@ export function words(w: readonly number[]): DataView {
   return d;
 }
 
-/** wasm32 layout generated from the Rust `NveSceneView` / `NveTableView` `#[nve_abi]` structs. */
-export const WASM32 = NVE_SCENE_LAYOUT_WASM32;
-export const NODE_ROW_BYTES = NVE_NODE_ROW_LAYOUT.size;
-export const LAYOUT_RECT_BYTES = NVE_LAYOUT_RECT_LAYOUT.size;
-export const SCROLL_OFFSET_BYTES = NVE_SCROLL_OFFSET_LAYOUT.size;
-export const PRIMARY_SLOT_NONE = NVE_PRIMARY_SLOT_NONE;
+/** wasm32 layout generated from the Rust `NvSceneView` / `NvTableView` `#[nativeview_abi]` structs. */
+export const WASM32 = NV_SCENE_LAYOUT_WASM32;
+export const NODE_ROW_BYTES = NV_NODE_ROW_LAYOUT.size;
+export const LAYOUT_RECT_BYTES = NV_LAYOUT_RECT_LAYOUT.size;
+export const SCROLL_OFFSET_BYTES = NV_SCROLL_OFFSET_LAYOUT.size;
+export const PRIMARY_SLOT_NONE = NV_PRIMARY_SLOT_NONE;
 export const CAP = 4; // slot 0 is the null node
 export const MEMORY_BYTES = 8192;
 export const NODE_ID = (index: number, generation: number): number => ((generation << 24) | index) >>> 0;
 export const DENSE_SLOT = 3;
 export const SPARSE_SLOT = 5;
-export const NO_PAGE = NVE_ROW_INDEX_NO_PAGE;
+export const NO_PAGE = NV_ROW_INDEX_NO_PAGE;
 
 export interface NodeRow {
   tableSet?: readonly number[];
@@ -62,7 +62,7 @@ export interface NodeRow {
   flags?: number;
 }
 
-/** Writes one real 32-byte `NveNodeRow`. */
+/** Writes one real 32-byte `NvNodeRow`. */
 export function nodeRow(r: NodeRow): Uint8Array {
   const d = new DataView(new ArrayBuffer(NODE_ROW_BYTES));
   (r.tableSet ?? [0, 0, 0, 0]).forEach((w, i) => d.setUint32(i * 4, w, true));
@@ -147,7 +147,7 @@ export function linearMemory(tableWords = 6): Frame {
   place('removed', asBytes(words([42])));
   place('scroll', scrollOffsets([[NODE_ID(1, 1), 1.5, -2], [NODE_ID(2, 2), 3, 4]]));
   place('resources', asBytes(words([10, 20])));
-  // Scene facts: the entries' bytes, then the `NveSceneFact` table pointing at them.
+  // Scene facts: the entries' bytes, then the `NvSceneFact` table pointing at them.
   const fl = WASM32.sceneFact;
   const entries = sceneFactEntries({ topLayerStates: new Uint8Array(CAP), boxKinds: new Uint8Array(CAP) });
   const factTable = new Uint8Array(entries.length * fl.size);
@@ -167,7 +167,7 @@ export function linearMemory(tableWords = 6): Frame {
   const sparseRows = place('sparseRows', asBytes(words([1, 2, 3, 4])));
   place('sparseOwners', asBytes(words([NODE_ID(3, 1), NODE_ID(1, 1)])));
   place('dir', asBytes(words([0, NO_PAGE])));
-  const page = new Array<number>(NVE_ROW_INDEX_PAGE_LEN).fill(0);
+  const page = new Array<number>(NV_ROW_INDEX_PAGE_LEN).fill(0);
   page[3] = 1; // node 3 -> row 0
   page[1] = 2; // node 1 -> row 1
   place('pages', asBytes(words(page)));
@@ -185,7 +185,7 @@ export function linearMemory(tableWords = 6): Frame {
     [tl.keyLo, 1], [tl.keyHi, 2], [tl.slot, SPARSE_SLOT], [tl.words, 2], [tl.rowCount, 2], [tl.rows, sparseRows],
     [tl.owners, at.sparseOwners!], [tl.rowIndexDirLen, 2], [tl.rowIndexPageCount, 1], [tl.rowIndexDir, at.dir!], [tl.rowIndexPages, at.pages!],
   ]);
-  const view = place('view', new Uint8Array(NVE_SCENE_VIEW_LAYOUT.size));
+  const view = place('view', new Uint8Array(NV_SCENE_VIEW_LAYOUT.size));
   SCHEMA.writeLE(bytes, view + WASM32.schemaHash);
   new Key64(7, 0xffff_0000).writeLE(bytes, view + WASM32.frameId); // above 2^53
   for (const [off, v] of [

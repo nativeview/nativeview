@@ -1,36 +1,36 @@
 //! Thin `hosts/web-shell` composition wiring the 9 browser capability modules through
-//! Direct-First Hybrid FFI (`NVE_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`]) and lean
-//! `NVE_IFACE_HOST = 5`, backed by [`nve_backend_web_runtime`].
+//! Direct-First Hybrid FFI (`NV_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`]) and lean
+//! `NV_IFACE_HOST = 5`, backed by [`nativeview_backend_web_runtime`].
 
 use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, NveDirectEventSink, NveDirectHostEnv, SERVICE_WINDOW, SurfaceId, SurfaceToken};
-use nve_app_scene::{AppSceneBackend, box_app_scene_backend_host_ops};
-use nve_app_scene_web::WebAppScene;
-use nve_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
-use nve_camera::{CameraBackend, box_camera_host_ops};
-use nve_camera_web::WebCamera;
-use nve_clipboard::{ClipboardBackend, box_clipboard_host_ops};
-use nve_clipboard_web::WebClipboard;
-use nve_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
-use nve_desktop_menu_web::WebDesktopMenu;
-use nve_haptics::{HapticsBackend, box_haptics_host_ops};
-use nve_haptics_web::WebHaptics;
-use nve_host_services::{CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult, ServiceError, ServiceSlots, TypedEventBus};
+use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, NvDirectEventSink, NvDirectHostEnv, SERVICE_WINDOW, SurfaceId, SurfaceToken};
+use nativeview_app_scene::{AppSceneBackend, box_app_scene_backend_host_ops};
+use nativeview_app_scene_web::WebAppScene;
+use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
+use nativeview_camera::{CameraBackend, box_camera_host_ops};
+use nativeview_camera_web::WebCamera;
+use nativeview_clipboard::{ClipboardBackend, box_clipboard_host_ops};
+use nativeview_clipboard_web::WebClipboard;
+use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
+use nativeview_desktop_menu_web::WebDesktopMenu;
+use nativeview_haptics::{HapticsBackend, box_haptics_host_ops};
+use nativeview_haptics_web::WebHaptics;
+use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult, ServiceError, ServiceSlots, TypedEventBus};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-use nve_linking::{LinkingBackend, box_linking_backend_host_ops};
-use nve_linking_web::WebLinking;
-use nve_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
-use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
-use nve_video::{VideoBackend, box_video_host_ops};
-use nve_video_web::WebVideo;
-use nve_webview::{WebViewBackend, box_web_view_host_ops};
-use nve_webview_web::WebWebView;
+use nativeview_linking::{LinkingBackend, box_linking_backend_host_ops};
+use nativeview_linking_web::WebLinking;
+use nativeview_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
+use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
+use nativeview_video::{VideoBackend, box_video_host_ops};
+use nativeview_video_web::WebVideo;
+use nativeview_webview::{WebViewBackend, box_web_view_host_ops};
+use nativeview_webview_web::WebWebView;
 
-/// Composite browser host-capability service bound to web-hosted NVE apps.
+/// Composite browser host-capability service bound to web-hosted NV apps.
 pub struct WebHostServices {
     registry: HostServiceRegistry,
     direct: Arc<WebDirectState>,
@@ -99,8 +99,8 @@ impl WebHostServices {
     }
 
     pub fn into_bridge(self: &Arc<Self>) -> HostCallbackBridge<Arc<Self>> { HostCallbackBridge::new(Arc::clone(self)) }
-    pub fn direct_env(&self) -> NveDirectHostEnv { self.direct.direct_env() }
-    pub fn direct_event_sink(&self) -> NveDirectEventSink { self.direct.event_sink() }
+    pub fn direct_env(&self) -> NvDirectHostEnv { self.direct.direct_env() }
+    pub fn direct_event_sink(&self) -> NvDirectEventSink { self.direct.event_sink() }
     pub fn service_slots(&self) -> &ServiceSlots { &self.slots }
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn direct_state(&self) -> &Arc<WebDirectState> { &self.direct }
@@ -183,7 +183,7 @@ impl WebHostBridgeOwner {
 
 impl OwnedHostBridge for WebHostBridgeOwner {
     fn cancel_before_drop(&mut self) { let _ = self.services.cancel_pending(); self.services.notify_surface_teardown(); }
-    fn register_web_systems(&self, backend: &mut nve_backend_web::WebBackend) {
+    fn register_web_systems(&self, backend: &mut nativeview_backend_web::WebBackend) {
         backend.table_registry_mut().register(self.services.webview().table_system());
         backend.table_registry_mut().register(self.services.video().table_system());
     }
@@ -196,9 +196,9 @@ pub(crate) mod wasm_drain {
     use std::rc::{Rc, Weak};
     use std::sync::Arc;
 
-    use nve_abi::{NveHostEventBatchBuilder, SurfaceId};
-    use nve_backend_web_runtime::{WebAppSession, WebDirectCompletion, WebDirectEvent, WebHostDrainBackend, WebHostDrainGuard};
-    use nve_system_env_web::WebThemeWatcher;
+    use nativeview_abi::{NvHostEventBatchBuilder, SurfaceId};
+    use nativeview_backend_web_runtime::{WebAppSession, WebDirectCompletion, WebDirectEvent, WebHostDrainBackend, WebHostDrainGuard};
+    use nativeview_system_env_web::WebThemeWatcher;
 
     use super::WebHostServices;
     use crate::wasm_appearance::{HostThemeOverride, apply_host_theme_override_to_events};
@@ -217,10 +217,10 @@ pub(crate) mod wasm_drain {
 
     impl WebHostDrainBackend for WebShellDrainBackend {
         fn owner_key(&self) -> usize { Arc::as_ptr(&self.services) as usize }
-        fn drain_into_session(&self, session: &mut WebAppSession, batch_builder: &mut NveHostEventBatchBuilder, completions: &mut Vec<WebDirectCompletion>, events: &mut Vec<WebDirectEvent>) -> bool {
+        fn drain_into_session(&self, session: &mut WebAppSession, batch_builder: &mut NvHostEventBatchBuilder, completions: &mut Vec<WebDirectCompletion>, events: &mut Vec<WebDirectEvent>) -> bool {
             if let Some(cmd) = self.services.take_pending_inspector() {
                 match cmd {
-                    Some(bits) => { let _ = set_inspector_flags_synced(session, nve_inspector_web::InspectorFlags::from_bits_truncate(bits)); }
+                    Some(bits) => { let _ = set_inspector_flags_synced(session, nativeview_inspector_web::InspectorFlags::from_bits_truncate(bits)); }
                     None => { let _ = toggle_inspector_synced(session); }
                 }
             }

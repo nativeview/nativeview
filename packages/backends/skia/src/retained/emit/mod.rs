@@ -1,18 +1,18 @@
 //! Node-local paint-chunk emission and property-node population for [`super::CompositorScene`].
 
-use nve_abi::{xxh64, ColorRgba, NodeId};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::LayoutRect;
-use nve_layout::{
+use nativeview_abi::{xxh64, ColorRgba, NodeId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{
     paragraph_content_insets, paragraph_runs, paragraph_text_str, StackingStyleSource,
     StoreLayoutEngine,
 };
-use nve_store::{NodeStore, Rgba};
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{
+use nativeview_store::{NodeStore, Rgba};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, Position, Scroll, TextContent, Visual,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 pub(crate) mod helpers;
 

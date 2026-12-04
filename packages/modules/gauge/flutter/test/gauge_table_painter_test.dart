@@ -1,16 +1,16 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_gauge_flutter/nve_gauge_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
 
 final _gaugeShape = TableShape(GaugeTable.key, GaugeTable.words, !GaugeTable.dense, GaugeTable.defaults);
 
-NveSceneTree _gaugeScene({
+NvSceneTree _gaugeScene({
   required double value,
   double min = 0.0,
   double max = 100.0,
-  int style = NveGaugeStyle.linear,
+  int style = NvGaugeStyle.linear,
   int? tint,
   int? ancestorTextColor,
   String valueText = '',
@@ -46,12 +46,12 @@ NveSceneTree _gaugeScene({
 
 void main() {
   test('linear gauge reflects fill fraction, custom tint, and inherited ancestor Typography color fallback', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveGaugeTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvGaugeTablePainter()]);
     final tint = packRgba(16, 185, 129);
 
     final quarterPx = await rasterize(100, 100, (c) {
       final saves = c.getSaveCount();
-      painter.paint(c, _gaugeScene(value: 25, style: NveGaugeStyle.linear, tint: tint), Offset.zero);
+      painter.paint(c, _gaugeScene(value: 25, style: NvGaugeStyle.linear, tint: tint), Offset.zero);
       expect(c.getSaveCount(), saves);
     });
     expect(pixelAt(quarterPx, 100, 12, 50), (16, 185, 129, 255), reason: '25% filled region');
@@ -60,7 +60,7 @@ void main() {
     final inheritedPx = await rasterize(100, 100, (c) {
       painter.paint(
         c,
-        _gaugeScene(value: 75, style: NveGaugeStyle.linearCapacity, ancestorTextColor: packRgba(234, 88, 12)),
+        _gaugeScene(value: 75, style: NvGaugeStyle.linearCapacity, ancestorTextColor: packRgba(234, 88, 12)),
         Offset.zero,
       );
     });
@@ -71,7 +71,7 @@ void main() {
   });
 
   test('circular gauge paints arc sweep and centered valueText honoring ancestor Typography color', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveGaugeTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvGaugeTablePainter()]);
     final tint = packRgba(59, 130, 246);
 
     final halfPx = await rasterize(100, 100, (c) {
@@ -79,7 +79,7 @@ void main() {
         c,
         _gaugeScene(
           value: 50,
-          style: NveGaugeStyle.circular,
+          style: NvGaugeStyle.circular,
           tint: tint,
           ancestorTextColor: packRgba(220, 38, 38),
           valueText: '50',
@@ -104,11 +104,11 @@ void main() {
   });
 
   test('degenerate bounds, rounded clip, and empty rects are safe', () async {
-    final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveGaugeTablePainter()]);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvGaugeTablePainter()]);
     final tint = packRgba(239, 68, 68);
 
     final badRangePx = await rasterize(100, 100, (c) {
-      painter.paint(c, _gaugeScene(value: 50, min: 100, max: 50, style: NveGaugeStyle.linear, tint: tint), Offset.zero);
+      painter.paint(c, _gaugeScene(value: 50, min: 100, max: 50, style: NvGaugeStyle.linear, tint: tint), Offset.zero);
     });
     expect(pixelAt(badRangePx, 100, 10, 50).$4, lessThan(80), reason: 'degenerate range paints 0% fill');
 
@@ -117,7 +117,7 @@ void main() {
         c,
         _gaugeScene(
           value: 100,
-          style: NveGaugeStyle.linear,
+          style: NvGaugeStyle.linear,
           tint: tint,
           borderRadius: 20.0,
           gaugeRect: const Rect.fromLTWH(0, 0, 100, 12),

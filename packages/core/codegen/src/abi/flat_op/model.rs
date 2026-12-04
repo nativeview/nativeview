@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nve_codec::{FlatOpFieldType, FlatOpStreamDesc};
-use nve_hash::Key64;
+use nativeview_codec::{FlatOpFieldType, FlatOpStreamDesc};
+use nativeview_hash::Key64;
 
 use super::{
     FlatOpArg, FlatOpArgKind, FlatOpModel, FlatOpPointSliceField, FlatOpScalarField,

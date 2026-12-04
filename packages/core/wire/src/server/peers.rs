@@ -1,4 +1,4 @@
-//! Per-connection peer handlers for dual-ALPN QUIC (`nve-wire-2` + `h3` WebTransport) and
+//! Per-connection peer handlers for dual-ALPN QUIC (`nv-wire-2` + `h3` WebTransport) and
 //! TLS WebSocket (`wss://` + loopback `ws://`) peers, enforcing bounded outbound backpressure,
 //! 1-slot coalesced WSS presence mailboxes, `slow_peer_timeout` writer eviction, and optional
 //! `accept_hdr_async` [`crate::WsUpgradePolicy`] CSWSH protection.
@@ -20,9 +20,9 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 };
 use tokio_tungstenite::WebSocketStream;
 
-use nve_wire_core::{
-    NveWireFrame, NveWireHello, NveWireKind, NveWireRejectReason, NveWireTransportKind,
-    NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
+use nativeview_wire_core::{
+    NvWireFrame, NvWireHello, NvWireKind, NvWireRejectReason, NvWireTransportKind,
+    NV_WIRE_CAP_DEDICATED_RPC_STREAM,
 };
 
 use crate::io::{
@@ -33,7 +33,7 @@ use super::policy::{ws_http, LatestBytesSlot, WsUpgradeDecision, WsUpgradePolicy
 use super::state::{
     PeerDatagramSink, RegisteredPeer, SharedServerState, SERVER_CAPABILITIES,
 };
-use crate::tls::{NVE_WIRE_QUIC_ALPN_BYTES, WEBTRANSPORT_ALPN};
+use crate::tls::{NV_WIRE_QUIC_ALPN_BYTES, WEBTRANSPORT_ALPN};
 
 /// Upper bound on every pre-authenticated handshake step (TLS, WS/WT upgrade, async auth, `Hello`).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -89,7 +89,7 @@ pub(crate) async fn handle_quic_or_wt_connection(
                         Ok(Ok(final_ctx)) => (final_ctx, true),
                         Ok(Err((reason, _))) => {
                             state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
-                            let code = if reason == NveWireRejectReason::Unauthorized {
+                            let code = if reason == NvWireRejectReason::Unauthorized {
                                 ws_http::StatusCode::UNAUTHORIZED
                             } else {
                                 ws_http::StatusCode::FORBIDDEN
@@ -118,16 +118,16 @@ pub(crate) async fn handle_quic_or_wt_connection(
         let sink = PeerDatagramSink::WebTransport(Arc::new(session.clone()));
         serve_quic_peer(
             session,
-            NveWireTransportKind::WebTransport,
+            NvWireTransportKind::WebTransport,
             sink,
             upgrade_ctx,
             upgrade_authed,
             state,
         )
         .await;
-    } else if alpn.as_deref() == Some(NVE_WIRE_QUIC_ALPN_BYTES) {
+    } else if alpn.as_deref() == Some(NV_WIRE_QUIC_ALPN_BYTES) {
         let sink = PeerDatagramSink::Quic(conn.clone());
-        serve_quic_peer(conn, NveWireTransportKind::Quic, sink, None, false, state).await;
+        serve_quic_peer(conn, NvWireTransportKind::Quic, sink, None, false, state).await;
     } else {
         conn.close(1u32.into(), b"unsupported ALPN");
     }
@@ -139,16 +139,16 @@ async fn accept_hello<R: FrameReader, W: FrameWriter>(
     writer: &mut W,
     state: &SharedServerState,
     ws_upgrade_authenticated: bool,
-) -> Option<NveWireHello> {
+) -> Option<NvWireHello> {
     let first = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.read_frame(state.max_frame_bytes))
         .await
         .ok()?
         .ok()??;
-    let verdict = if first.kind != NveWireKind::Hello {
-        Err((NveWireRejectReason::Unauthorized, "expected Hello"))
+    let verdict = if first.kind != NvWireKind::Hello {
+        Err((NvWireRejectReason::Unauthorized, "expected Hello"))
     } else {
-        NveWireHello::decode(&first.payload)
-            .map_err(|_| (NveWireRejectReason::Unauthorized, "malformed Hello"))
+        NvWireHello::decode(&first.payload)
+            .map_err(|_| (NvWireRejectReason::Unauthorized, "malformed Hello"))
             .and_then(|hello| state.verify_hello(&hello, ws_upgrade_authenticated).map(|()| hello))
     };
     match verdict {
@@ -167,13 +167,13 @@ async fn accept_hello<R: FrameReader, W: FrameWriter>(
 
 /// Reserves a unique non-zero `session_id`, writes `HelloAck`, activates the peer in `table.active`
 /// BEFORE emitting `PeerConnected` (so immediate `evict_peer`, `send_scene_keyframe_to_peer`, and
-/// `NveWireRpcHandle::send_to_peer` on `PeerConnected` never race `table.active`), and only emits
+/// `NvWireRpcHandle::send_to_peer` on `PeerConnected` never race `table.active`), and only emits
 /// synthetic join `KeyframeRequest` / starts readers AFTER `PeerConnected` (guaranteeing no `Frame`
 /// precedes `PeerConnected`).
 async fn admit_peer<W: FrameWriter>(
     writer: &mut W,
-    hello: NveWireHello,
-    transport: NveWireTransportKind,
+    hello: NvWireHello,
+    transport: NvWireTransportKind,
     datagram_sink: PeerDatagramSink,
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     state: &SharedServerState,
@@ -205,7 +205,7 @@ async fn admit_peer<W: FrameWriter>(
         state.forward_inbound_sync(
             peer.session_id,
             transport,
-            NveWireFrame::new(NveWireKind::KeyframeRequest, 0, Vec::new()),
+            NvWireFrame::new(NvWireKind::KeyframeRequest, 0, Vec::new()),
         );
     }
     Some(peer)
@@ -262,7 +262,7 @@ async fn run_peer_writer<W: FrameWriter>(
 async fn run_peer_reader<R: FrameReader>(
     mut reader: R,
     session_id: u32,
-    transport: NveWireTransportKind,
+    transport: NvWireTransportKind,
     reply_tx: mpsc::Sender<Bytes>,
     state: Arc<SharedServerState>,
 ) {
@@ -320,7 +320,7 @@ async fn accept_rpc_stream<Q: QuicConn>(
 
 async fn serve_quic_peer<Q: QuicConn>(
     conn: Q,
-    transport: NveWireTransportKind,
+    transport: NvWireTransportKind,
     datagram_sink: PeerDatagramSink,
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     upgrade_authenticated: bool,
@@ -337,7 +337,7 @@ async fn serve_quic_peer<Q: QuicConn>(
         let _ = tokio::time::timeout(REJECT_LINGER, conn.closed()).await;
         return;
     };
-    let dedicated = hello.capabilities & SERVER_CAPABILITIES & NVE_WIRE_CAP_DEDICATED_RPC_STREAM != 0;
+    let dedicated = hello.capabilities & SERVER_CAPABILITIES & NV_WIRE_CAP_DEDICATED_RPC_STREAM != 0;
     let Some(peer) = admit_peer(
         &mut writer,
         hello,
@@ -390,7 +390,7 @@ async fn serve_quic_peer<Q: QuicConn>(
     let reply_d = peer.reply_tx.clone();
     tasks.push(tokio::spawn(async move {
         while let Some(raw) = conn_d.read_datagram().await {
-            if let Ok(frame) = NveWireFrame::decode(&raw, st_d.max_frame_bytes)
+            if let Ok(frame) = NvWireFrame::decode(&raw, st_d.max_frame_bytes)
                 && !frame.channel.is_rpc_lane()
                 && !st_d.route_inbound(session_id, transport, frame, &reply_d).await
             {
@@ -540,18 +540,18 @@ pub(crate) async fn handle_tcp_ws_connection(
         let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(tls_stream, &state).await else {
             return;
         };
-        serve_ws_peer(ws, NveWireTransportKind::Wss, upgrade_ctx, ws_authed, state).await;
+        serve_ws_peer(ws, NvWireTransportKind::Wss, upgrade_ctx, ws_authed, state).await;
     } else if allow_plain_loopback_ws && peer_addr.ip().is_loopback() {
         let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(stream, &state).await else {
             return;
         };
-        serve_ws_peer(ws, NveWireTransportKind::Ws, upgrade_ctx, ws_authed, state).await;
+        serve_ws_peer(ws, NvWireTransportKind::Ws, upgrade_ctx, ws_authed, state).await;
     }
 }
 
 async fn serve_ws_peer<S>(
     ws: WebSocketStream<S>,
-    transport: NveWireTransportKind,
+    transport: NvWireTransportKind,
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     ws_upgrade_authenticated: bool,
     state: Arc<SharedServerState>,

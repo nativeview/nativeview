@@ -1,16 +1,16 @@
-//! Positive-controlled `CountingAlloc` zero-allocation guards for `nve-storage` `StorageBatch`
+//! Positive-controlled `CountingAlloc` zero-allocation guards for `nativeview-storage` `StorageBatch`
 //! (verifying 0 framing/lookup/reply-writer allocations on stack & reusable batches).
 
 use std::sync::Mutex;
 use std::hint::black_box;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::BatchReplyTable;
-use nve_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
-use nve_storage::{DirectStorageEngine, StorageBatch, StorageHybrid};
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::BatchReplyTable;
+use nativeview_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
+use nativeview_storage::{DirectStorageEngine, StorageBatch, StorageHybrid};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 struct InlineStorageTransport(Mutex<DirectStorageEngine>);
 

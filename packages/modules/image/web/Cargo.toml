@@ -1,19 +1,19 @@
 [package]
-name = "nve-image-web"
+name = "nativeview-image-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Web DOM & SSR WebTableSystem leaf adapter for nve.image (<img>, src/alt sanitization, object-fit, and image-rendering)."
+description = "Web DOM & SSR WebTableSystem leaf adapter for nv.image (<img>, src/alt sanitization, object-fit, and image-rendering)."
 
 [dependencies]
-nve-backend-web = { workspace = true }
-nve-image = { workspace = true }
-nve-store = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-backend-web = { workspace = true, features = ["ssr"] }
-nve-engine = { workspace = true }
-nve-tables = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

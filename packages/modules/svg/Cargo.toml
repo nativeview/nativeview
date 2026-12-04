@@ -1,24 +1,24 @@
 [package]
-name = "nve-svg"
+name = "nativeview-svg"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [features]
 # `SvgPicture::from_markup`: the runtime SVG markup parser (`roxmltree`). Apps bake their icon
-# files at compile time with `nve_svg_macros::svg_picture!` and leave this off, so their bundles
+# files at compile time with `nativeview_svg_macros::svg_picture!` and leave this off, so their bundles
 # carry only the encoded pictures.
 markup = ["dep:roxmltree"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-store = { workspace = true }
 roxmltree = { workspace = true, optional = true }
 
 [dev-dependencies]
-nve-svg = { workspace = true, features = ["markup"] }
+nativeview-svg = { workspace = true, features = ["markup"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -30,40 +30,40 @@ harness = false
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveSvgApple"
-java_package = "dev.nve.modules.svg"
+[package.metadata.nativeview]
+swift_target = "NativeViewSvgApple"
+java_package = "io.github.nativeview.modules.svg"
 tables = ["Svg"]
 codecs = ["SVG_PICTURE_CODEC_DESC"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "svg/apple"
-target = "nve::svg_apple"
-raw_targets = ["nve_svg_apple"]
-header = "\"NveAppleSvgPlugin.h\""
+target = "nv::svg_apple"
+raw_targets = ["nv_svg_apple"]
+header = "\"NvAppleSvgPlugin.h\""
 objc = true
-factory = "nve::svg::apple::make_svg_paint_component"
+factory = "nv::svg::apple::make_svg_paint_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "svg/gtk"
-target = "nve::svg_gtk"
-raw_targets = ["nve_svg_gtk"]
-header = "<nve/svg/gtk/svg_paint_component.hpp>"
-factory = "nve::svg_gtk::make_svg_paint_component"
+target = "nv::svg_gtk"
+raw_targets = ["nv_svg_gtk"]
+header = "<nv/svg/gtk/svg_paint_component.hpp>"
+factory = "nv::svg_gtk::make_svg_paint_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "svg/qt"
-target = "nve::svg_qt"
-raw_targets = ["nve_svg_qt"]
-header = "<nve/svg/qt/svg_paint_component.hpp>"
-factory = "nve::svg_qt::make_svg_paint_component"
+target = "nv::svg_qt"
+raw_targets = ["nv_svg_qt"]
+header = "<nv/svg/qt/svg_paint_component.hpp>"
+factory = "nv::svg_qt::make_svg_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "svg/windows"
-target = "nve::svg_windows"
-raw_targets = ["nve_svg_windows"]
-header = "<nve/svg/windows/svg_paint_component.hpp>"
-factory = "nve::svg_windows::make_svg_paint_component"
+target = "nv::svg_windows"
+raw_targets = ["nv_svg_windows"]
+header = "<nv/svg/windows/svg_paint_component.hpp>"
+factory = "nv::svg_windows::make_svg_paint_component"

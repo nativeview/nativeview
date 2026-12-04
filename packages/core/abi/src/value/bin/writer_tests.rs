@@ -5,17 +5,17 @@ use super::super::*;
 /// `{"a": [1, "x"], "b": null}` spelled out byte by byte from the wire layout in `bin_codec.rs`.
 fn expected_sample_bytes() -> Vec<u8> {
     let mut array = vec![2u8, 0, 0, 0]; // count
-    array.push(NveValueTag::I64 as u8);
+    array.push(NvValueTag::I64 as u8);
     array.extend_from_slice(&1i64.to_le_bytes());
-    array.extend_from_slice(&[NveValueTag::Str as u8, 1, 0, 0, 0, b'x']);
+    array.extend_from_slice(&[NvValueTag::Str as u8, 1, 0, 0, 0, b'x']);
 
     let mut map = vec![2u8, 0, 0, 0]; // count
-    map.extend_from_slice(&[1, 0, 0, 0, b'a', NveValueTag::Array as u8]);
+    map.extend_from_slice(&[1, 0, 0, 0, b'a', NvValueTag::Array as u8]);
     map.extend_from_slice(&(array.len() as u32).to_le_bytes());
     map.extend_from_slice(&array);
-    map.extend_from_slice(&[1, 0, 0, 0, b'b', NveValueTag::Null as u8]);
+    map.extend_from_slice(&[1, 0, 0, 0, b'b', NvValueTag::Null as u8]);
 
-    let mut out = vec![NveValueTag::Map as u8];
+    let mut out = vec![NvValueTag::Map as u8];
     out.extend_from_slice(&(map.len() as u32).to_le_bytes());
     out.extend_from_slice(&map);
     out
@@ -78,12 +78,12 @@ fn writer_appends_after_existing_bytes_and_encodes_every_scalar() {
 #[test]
 fn writer_enforces_the_decoder_depth_limit_and_keeps_the_first_error() {
     let mut ok = BinWriter::new();
-    nested_arrays(&mut ok, NVE_BIN_VALUE_MAX_DEPTH);
+    nested_arrays(&mut ok, NV_BIN_VALUE_MAX_DEPTH);
     let deepest = ok.finish().expect("64 nested containers are allowed");
     BinValueView::parse(&deepest).expect("and the decoder accepts them");
 
     let mut too_deep = BinWriter::new();
-    nested_arrays(&mut too_deep, NVE_BIN_VALUE_MAX_DEPTH + 1);
+    nested_arrays(&mut too_deep, NV_BIN_VALUE_MAX_DEPTH + 1);
     assert!(!too_deep.is_ok());
     too_deep.fail(DecodeError::TooLarge);
     assert_eq!(too_deep.finish(), Err(DecodeError::MaxDepthExceeded));
@@ -100,27 +100,27 @@ fn writer_enforces_the_decoder_depth_limit_and_keeps_the_first_error() {
 
 #[test]
 fn encode_bin_value_of_c_trees_uses_the_writer_layout() {
-    let items = [NveValue::i64(1), NveValue::from_str("x")];
+    let items = [NvValue::i64(1), NvValue::from_str("x")];
     let entries = [
-        NveMapEntry::new("a", NveValue::array(&items)),
-        NveMapEntry::new("b", NveValue::null()),
+        NvMapEntry::new("a", NvValue::array(&items)),
+        NvMapEntry::new("b", NvValue::null()),
     ];
-    let root = NveValue::map(&entries);
+    let root = NvValue::map(&entries);
     // SAFETY: Every pointer in `root` borrows the locals above.
     let encoded = encode_bin_value_to_vec(unsafe { root.as_ref() }).expect("encodes");
     assert_eq!(encoded, expected_sample_bytes());
 
-    let bad_tag = NveValue {
+    let bad_tag = NvValue {
         tag: 99,
-        data: NveValue::null().data,
+        data: NvValue::null().data,
     };
     // SAFETY: A scalar with no nested pointers.
     let err = encode_bin_value_to_vec(unsafe { bad_tag.as_ref() });
-    assert_eq!(err, Err(DecodeError::InvalidEnum("NveValueTag", 99)));
+    assert_eq!(err, Err(DecodeError::InvalidEnum("NvValueTag", 99)));
 }
 
-fn build_tree(bytes: &[u8]) -> NveValueTree<'_> {
-    NveValueTree::new(BinValueView::parse(bytes).expect("validates"))
+fn build_tree(bytes: &[u8]) -> NvValueTree<'_> {
+    NvValueTree::new(BinValueView::parse(bytes).expect("validates"))
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn empty_containers_own_no_arena_block() {
         // SAFETY: Reads the union field selected by each item's tag.
         let ptr = unsafe {
             match item.tag() {
-                Some(NveValueTag::Array) => item.raw().data.array_val.ptr.cast::<u8>(),
+                Some(NvValueTag::Array) => item.raw().data.array_val.ptr.cast::<u8>(),
                 _ => item.raw().data.map_val.ptr.cast::<u8>(),
             }
         };

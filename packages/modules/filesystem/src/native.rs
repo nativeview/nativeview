@@ -1,13 +1,13 @@
 //! Native OS standard paths & file picker backends delegating to canonical per-OS C cores:
 //! - Apple (macOS `NSFileManager`/`NSOpenPanel`/`NSSavePanel` & iOS `NSFileManager`):
-//!   `nve_filesystem_apple_core.m`
+//!   `nv_filesystem_apple_core.m`
 //! - Windows (`SHGetKnownFolderPath`/`GetTempPathW` & COM STA `IFileOpenDialog`/`IFileSaveDialog`):
-//!   `nve_filesystem_win_core.c`
+//!   `nv_filesystem_win_core.c`
 //! - Linux (XDG paths + `org.freedesktop.portal.FileChooser` over pure GIO GDBus):
-//!   `nve_filesystem_linux_core.c` (with pure-Rust XDG standard-path fallback when GIO is absent)
+//!   `nv_filesystem_linux_core.c` (with pure-Rust XDG standard-path fallback when GIO is absent)
 //! - WebAssembly (`wasm32`): honest [`ServiceError::Unsupported`].
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use crate::{FilePickerOptions, FilesystemBackend, SaveFileOptions, StandardPathKind};
 
@@ -44,12 +44,12 @@ impl FilesystemBackend for NativeFilesystem {
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    all(target_os = "linux", nve_linux_gio)
+    all(target_os = "linux", nv_linux_gio)
 ))]
 mod c_core {
     use core::ffi::{c_char, c_void};
-    use nve_abi::NveModStatus;
-    use nve_host_services::ServiceError;
+    use nativeview_abi::NvModStatus;
+    use nativeview_host_services::ServiceError;
 
     use crate::{FileFilter, FilePickerOptions, SaveFileOptions, StandardPathKind};
 
@@ -112,12 +112,12 @@ mod c_core {
 
     pub fn map_status(rc: i32, op: &str) -> ServiceError {
         match rc {
-            x if x == NveModStatus::Unsupported.as_i32() => ServiceError::Unsupported,
-            x if x == NveModStatus::PermissionDenied.as_i32() => ServiceError::PermissionDenied,
-            x if x == NveModStatus::InvalidArg.as_i32() => {
+            x if x == NvModStatus::Unsupported.as_i32() => ServiceError::Unsupported,
+            x if x == NvModStatus::PermissionDenied.as_i32() => ServiceError::PermissionDenied,
+            x if x == NvModStatus::InvalidArg.as_i32() => {
                 ServiceError::InvalidArg(format!("{op}: invalid argument"))
             }
-            x if x == NveModStatus::Cancelled.as_i32() => ServiceError::Cancelled,
+            x if x == NvModStatus::Cancelled.as_i32() => ServiceError::Cancelled,
             _ => ServiceError::IoError(format!("{op} failed (status {rc})")),
         }
     }
@@ -152,7 +152,7 @@ mod c_core {
         let out = unsafe { &mut *ctx.cast::<PickCollect>() };
         out.status = status;
         out.paths.clear();
-        if status == NveModStatus::Ok.as_i32() && !paths.is_null() && !lens.is_null() && count > 0 {
+        if status == NvModStatus::Ok.as_i32() && !paths.is_null() && !lens.is_null() && count > 0 {
             out.paths.reserve(count);
             for i in 0..count {
                 // SAFETY: `paths` points to `count` valid pointer entries for the duration of the callback.
@@ -186,7 +186,7 @@ mod c_core {
         // SAFETY: `ctx` is `&mut SaveCollect`; `path..path+path_len` is valid UTF-8 when `has_path != 0`.
         let out = unsafe { &mut *ctx.cast::<SaveCollect>() };
         out.status = status;
-        out.path = if status == NveModStatus::Ok.as_i32()
+        out.path = if status == NvModStatus::Ok.as_i32()
             && has_path != 0
             && !path.is_null()
             && path_len > 0
@@ -206,7 +206,7 @@ mod c_core {
     ) -> Result<String, ServiceError> {
         let mut out = String::new();
         let rc = call(kind as u8, collect_str, (&raw mut out).cast());
-        if rc == NveModStatus::Ok.as_i32() && !out.is_empty() {
+        if rc == NvModStatus::Ok.as_i32() && !out.is_empty() {
             Ok(out)
         } else {
             Err(map_status(rc, op))
@@ -219,7 +219,7 @@ mod c_core {
         call: impl FnOnce(&PackedFilters, (*const c_char, usize), (*const c_char, usize), PickCb, *mut c_void) -> i32,
     ) -> Result<Vec<String>, ServiceError> {
         let pf = PackedFilters::new(&opts.filters);
-        let mut collected = PickCollect { status: NveModStatus::IoError.as_i32(), paths: Vec::new() };
+        let mut collected = PickCollect { status: NvModStatus::IoError.as_i32(), paths: Vec::new() };
         let rc = call(
             &pf,
             opt_str_parts(&opts.title),
@@ -227,8 +227,8 @@ mod c_core {
             collect_pick,
             (&raw mut collected).cast(),
         );
-        let final_rc = if rc != NveModStatus::Ok.as_i32() { rc } else { collected.status };
-        if final_rc == NveModStatus::Ok.as_i32() {
+        let final_rc = if rc != NvModStatus::Ok.as_i32() { rc } else { collected.status };
+        if final_rc == NvModStatus::Ok.as_i32() {
             Ok(collected.paths)
         } else {
             Err(map_status(final_rc, op))
@@ -248,7 +248,7 @@ mod c_core {
         ) -> i32,
     ) -> Result<Option<String>, ServiceError> {
         let pf = PackedFilters::new(&opts.filters);
-        let mut collected = SaveCollect { status: NveModStatus::IoError.as_i32(), path: None };
+        let mut collected = SaveCollect { status: NvModStatus::IoError.as_i32(), path: None };
         let rc = call(
             &pf,
             opt_str_parts(&opts.title),
@@ -257,8 +257,8 @@ mod c_core {
             collect_save,
             (&raw mut collected).cast(),
         );
-        let final_rc = if rc != NveModStatus::Ok.as_i32() { rc } else { collected.status };
-        if final_rc == NveModStatus::Ok.as_i32() {
+        let final_rc = if rc != NvModStatus::Ok.as_i32() { rc } else { collected.status };
+        if final_rc == NvModStatus::Ok.as_i32() {
             Ok(collected.path)
         } else {
             Err(map_status(final_rc, op))
@@ -269,7 +269,7 @@ mod c_core {
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 mod platform {
     use core::ffi::{c_char, c_void};
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::c_core::{
         run_pick_files, run_save_file, run_standard_path, CFilter, PickCb, SaveCb, StrCb,
@@ -304,13 +304,13 @@ mod platform {
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     unsafe extern "C" {
-        fn nve_fs_apple_rs_standard_path(kind: u8, on_path: StrCb, ctx: *mut c_void) -> i32;
-        fn nve_fs_apple_rs_pick_files_sync(
+        fn nv_fs_apple_rs_standard_path(kind: u8, on_path: StrCb, ctx: *mut c_void) -> i32;
+        fn nv_fs_apple_rs_pick_files_sync(
             opts: *const NativePickOpts,
             on_done: PickCb,
             ctx: *mut c_void,
         ) -> i32;
-        fn nve_fs_apple_rs_save_file_sync(
+        fn nv_fs_apple_rs_save_file_sync(
             opts: *const NativeSaveOpts,
             on_done: SaveCb,
             ctx: *mut c_void,
@@ -319,14 +319,14 @@ mod platform {
 
     #[cfg(target_os = "windows")]
     unsafe extern "C" {
-        fn nve_fs_win_rs_standard_path(kind: u8, on_path: StrCb, ctx: *mut c_void) -> i32;
-        fn nve_fs_win_rs_pick_files(
+        fn nv_fs_win_rs_standard_path(kind: u8, on_path: StrCb, ctx: *mut c_void) -> i32;
+        fn nv_fs_win_rs_pick_files(
             opts: *const NativePickOpts,
             cancel: *mut c_void,
             on_done: PickCb,
             ctx: *mut c_void,
         ) -> i32;
-        fn nve_fs_win_rs_save_file(
+        fn nv_fs_win_rs_save_file(
             opts: *const NativeSaveOpts,
             cancel: *mut c_void,
             on_done: SaveCb,
@@ -338,10 +338,10 @@ mod platform {
         run_standard_path(kind, "native standard_path", |k, cb, ctx| {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             // SAFETY: `ctx` stays valid for the synchronous C callback.
-            unsafe { nve_fs_apple_rs_standard_path(k, cb, ctx) }
+            unsafe { nv_fs_apple_rs_standard_path(k, cb, ctx) }
             #[cfg(target_os = "windows")]
             // SAFETY: `ctx` stays valid for the synchronous C callback.
-            unsafe { nve_fs_win_rs_standard_path(k, cb, ctx) }
+            unsafe { nv_fs_win_rs_standard_path(k, cb, ctx) }
         })
     }
 
@@ -360,10 +360,10 @@ mod platform {
             };
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             // SAFETY: `c_opts`, `pf`, and `ctx` remain valid for the synchronous C call.
-            unsafe { nve_fs_apple_rs_pick_files_sync(&c_opts, cb, ctx) }
+            unsafe { nv_fs_apple_rs_pick_files_sync(&c_opts, cb, ctx) }
             #[cfg(target_os = "windows")]
             // SAFETY: `c_opts`, `pf`, and `ctx` remain valid for the synchronous C call.
-            unsafe { nve_fs_win_rs_pick_files(&c_opts, core::ptr::null_mut(), cb, ctx) }
+            unsafe { nv_fs_win_rs_pick_files(&c_opts, core::ptr::null_mut(), cb, ctx) }
         })
     }
 
@@ -382,18 +382,18 @@ mod platform {
             };
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             // SAFETY: `c_opts`, `pf`, and `ctx` remain valid for the synchronous C call.
-            unsafe { nve_fs_apple_rs_save_file_sync(&c_opts, cb, ctx) }
+            unsafe { nv_fs_apple_rs_save_file_sync(&c_opts, cb, ctx) }
             #[cfg(target_os = "windows")]
             // SAFETY: `c_opts`, `pf`, and `ctx` remain valid for the synchronous C call.
-            unsafe { nve_fs_win_rs_save_file(&c_opts, core::ptr::null_mut(), cb, ctx) }
+            unsafe { nv_fs_win_rs_save_file(&c_opts, core::ptr::null_mut(), cb, ctx) }
         })
     }
 }
 
-#[cfg(all(target_os = "linux", nve_linux_gio))]
+#[cfg(all(target_os = "linux", nv_linux_gio))]
 mod platform {
     use core::ffi::{c_char, c_void};
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use super::c_core::{
         run_pick_files, run_save_file, run_standard_path, CFilter, PickCb, SaveCb, StrCb,
@@ -429,14 +429,14 @@ mod platform {
     }
 
     unsafe extern "C" {
-        fn nve_fs_linux_rs_standard_path(kind: u8, on_path: StrCb, ctx: *mut c_void) -> i32;
-        fn nve_fs_linux_rs_pick_files(
+        fn nv_fs_linux_rs_standard_path(kind: u8, on_path: StrCb, ctx: *mut c_void) -> i32;
+        fn nv_fs_linux_rs_pick_files(
             opts: *const LinuxPickOpts,
             cancel: *mut c_void,
             on_done: PickCb,
             ctx: *mut c_void,
         ) -> i32;
-        fn nve_fs_linux_rs_save_file(
+        fn nv_fs_linux_rs_save_file(
             opts: *const LinuxSaveOpts,
             cancel: *mut c_void,
             on_done: SaveCb,
@@ -447,7 +447,7 @@ mod platform {
     pub fn standard_path(kind: StandardPathKind) -> Result<String, ServiceError> {
         run_standard_path(kind, "linux standard_path", |k, cb, ctx| {
             // SAFETY: `ctx` stays valid for the synchronous C callback.
-            unsafe { nve_fs_linux_rs_standard_path(k, cb, ctx) }
+            unsafe { nv_fs_linux_rs_standard_path(k, cb, ctx) }
         })
     }
 
@@ -466,7 +466,7 @@ mod platform {
                 parent_window_len: 0,
             };
             // SAFETY: `c_opts`, `pf`, and `ctx` remain valid for the synchronous C call.
-            unsafe { nve_fs_linux_rs_pick_files(&c_opts, core::ptr::null_mut(), cb, ctx) }
+            unsafe { nv_fs_linux_rs_pick_files(&c_opts, core::ptr::null_mut(), cb, ctx) }
         })
     }
 
@@ -485,20 +485,20 @@ mod platform {
                 parent_window_len: 0,
             };
             // SAFETY: `c_opts`, `pf`, and `ctx` remain valid for the synchronous C call.
-            unsafe { nve_fs_linux_rs_save_file(&c_opts, core::ptr::null_mut(), cb, ctx) }
+            unsafe { nv_fs_linux_rs_save_file(&c_opts, core::ptr::null_mut(), cb, ctx) }
         })
     }
 }
 
 #[cfg(all(
     not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
-    not(all(target_os = "linux", nve_linux_gio)),
+    not(all(target_os = "linux", nv_linux_gio)),
     not(target_arch = "wasm32")
 ))]
 mod platform {
     use std::path::PathBuf;
 
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{FilePickerOptions, SaveFileOptions, StandardPathKind};
 
@@ -544,7 +544,7 @@ mod platform {
 
 #[cfg(target_arch = "wasm32")]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nativeview_host_services::ServiceError;
 
     use crate::{FilePickerOptions, SaveFileOptions, StandardPathKind};
 

@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-haptics-android"
+rootProject.name = "nativeview-haptics-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

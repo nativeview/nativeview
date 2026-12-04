@@ -1,11 +1,11 @@
 //! Change-set synchronization, invalidation, and box-tree inheritance propagation for
 //! [`TaffyStoreLayout`].
 
-use nve_abi::table::effect;
-use nve_engine::InteractionTracker;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{
-    Direction as NveDirection, Interaction, Layout as NveLayout, Overlay, Responsive,
+use nativeview_abi::table::effect;
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{
+    Direction as NvDirection, Interaction, Layout as NvLayout, Overlay, Responsive,
     Transform as TransformTable, Typography, is_display_contents,
 };
 use taffy::tree::ClearState;
@@ -57,8 +57,8 @@ impl TaffyStoreLayout {
             self.top_layer.invalidate();
         }
         let flag_words =
-            (1u32 << NveLayout::CONTAINER_TYPE.word()) | (1u32 << NveLayout::POSITION.word());
-        if let Some(layout_td) = changes.table(NveLayout::slot()) {
+            (1u32 << NvLayout::CONTAINER_TYPE.word()) | (1u32 << NvLayout::POSITION.word());
+        if let Some(layout_td) = changes.table(NvLayout::slot()) {
             for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
                 if (m & flag_words) != 0 && store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
@@ -87,10 +87,10 @@ impl TaffyStoreLayout {
                 .sync(store, changes, &display_env!(self, interaction));
 
         let root_id = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
-        let dir_bit = 1u32 << NveLayout::DIRECTION.word();
-        let disp_bit = 1u32 << NveLayout::DISPLAY.word();
+        let dir_bit = 1u32 << NvLayout::DIRECTION.word();
+        let disp_bit = 1u32 << NvLayout::DISPLAY.word();
         let layout_bits = dir_bit | disp_bit;
-        if let Some(td) = changes.table(NveLayout::slot()) {
+        if let Some(td) = changes.table(NvLayout::slot()) {
             for &id in &td.detached {
                 if !store.is_inline(id) {
                     self.enqueue_inherit_root(store, id, true, interaction);
@@ -231,7 +231,7 @@ impl TaffyStoreLayout {
                 if self.capture_box_edges && idx < self.box_edges.len() {
                     self.box_edges[idx] = ResolvedBoxEdges::default();
                 }
-                self.rects[idx] = nve_engine::LayoutRect::default();
+                self.rects[idx] = nativeview_engine::LayoutRect::default();
                 self.rect_gen[idx] = 0;
                 self.node_gens[idx] = 0;
                 self.resolved_rtl[idx] = false;
@@ -259,7 +259,7 @@ impl TaffyStoreLayout {
             if self.capture_box_edges && idx < self.box_edges.len() {
                 self.box_edges[idx] = ResolvedBoxEdges::default();
             }
-            self.rects[idx] = nve_engine::LayoutRect::default();
+            self.rects[idx] = nativeview_engine::LayoutRect::default();
             self.rect_gen[idx] = 0;
             // Leave `node_gens[idx] = 0` (unvisited) until `propagate_inheritance` /
             // `commit_round_walk` resolves this node, so `resolve_inherit_roots` detects unvisited
@@ -340,7 +340,7 @@ impl TaffyStoreLayout {
             if idx < self.caches.len() {
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
-                self.rects[idx] = nve_engine::LayoutRect::default();
+                self.rects[idx] = nativeview_engine::LayoutRect::default();
                 self.rect_gen[idx] = 0;
                 self.container_records.clear_slot(idx);
                 self.boundary_records.clear_slot(idx);
@@ -518,9 +518,9 @@ impl TaffyStoreLayout {
         let parent_rtl = store
             .parent(id)
             .is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false));
-        let rtl = match store.try_row::<NveLayout>(id).map(|l| l.direction()) {
-            Some(NveDirection::Ltr) => false,
-            Some(NveDirection::Rtl) => true,
+        let rtl = match store.try_row::<NvLayout>(id).map(|l| l.direction()) {
+            Some(NvDirection::Ltr) => false,
+            Some(NvDirection::Rtl) => true,
             _ => parent_rtl,
         };
         self.resolved_rtl.get(id.index()).copied() != Some(rtl)

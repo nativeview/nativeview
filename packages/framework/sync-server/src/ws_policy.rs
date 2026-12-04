@@ -1,5 +1,5 @@
-//! WebSocket HTTP Upgrade security policy wiring `nve_server::CsrfPolicy` + `AuthResolver`
-//! into `nve_wire::WsUpgradePolicy` (`accept_hdr_async`), blocking CSWSH on cookie-authenticated
+//! WebSocket HTTP Upgrade security policy wiring `nativeview_server::CsrfPolicy` + `AuthResolver`
+//! into `nativeview_wire::WsUpgradePolicy` (`accept_hdr_async`), blocking CSWSH on cookie-authenticated
 //! browser rooms BEFORE `101 Switching Protocols`.
 
 use core::marker::PhantomData;
@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use http::header::COOKIE;
 use http::Method;
-use nve_server::{AuthResolver, CsrfPolicy};
-use nve_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVerifyFuture};
-use nve_wire_core::NveWireRejectReason;
+use nativeview_server::{AuthResolver, CsrfPolicy};
+use nativeview_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVerifyFuture};
+use nativeview_wire_core::NvWireRejectReason;
 
-/// Authenticated principal attached to [`nve_wire::NveWireServerEvent::PeerConnected::upgrade_context`]
+/// Authenticated principal attached to [`nativeview_wire::NvWireServerEvent::PeerConnected::upgrade_context`]
 /// after [`SyncWsUpgradePolicy`] admits a WebSocket upgrade.
 #[derive(Debug, Clone)]
 pub struct UpgradePrincipal<U> {
@@ -38,7 +38,7 @@ pub fn extract_upgrade_principal<U: 'static>(
         .map(|up| &up.principal)
 }
 
-/// Bridges [`nve_server::CsrfPolicy`] + [`nve_server::AuthResolver`] into `nve-wire`'s
+/// Bridges [`nativeview_server::CsrfPolicy`] + [`nativeview_server::AuthResolver`] into `nativeview-wire`'s
 /// `accept_hdr_async` WebSocket upgrade hook.
 ///
 /// Security invariants:
@@ -160,7 +160,7 @@ where
                     principal,
                     bypassed_via_bearer: pending.bypassed_via_bearer,
                 }) as Arc<dyn Any + Send + Sync>)),
-                Err(err) => Err((NveWireRejectReason::Unauthorized, err.message)),
+                Err(err) => Err((NvWireRejectReason::Unauthorized, err.message)),
             }
         })
     }

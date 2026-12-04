@@ -10,7 +10,7 @@ use super::session::CompilerDiagnostic;
 
 pub(crate) const WEB_RELOAD_GRACE: Duration = Duration::from_secs(6);
 
-/// Wait mode for `nve dev wait`.
+/// Wait mode for `nv dev wait`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WaitForMode {
@@ -143,7 +143,7 @@ pub(crate) fn build_status_response(st: &CoordinatorState) -> ControlResponse {
                 .values()
                 .filter(|p| {
                     p.last_acked_seq >= target
-                        && p.last_ack_status == nve_wire::FRAME_ACK_STATUS_APPLIED
+                        && p.last_ack_status == nativeview_wire::FRAME_ACK_STATUS_APPLIED
                 })
                 .count(),
             None if c.pair_done && c.pair_error.is_none() => st.pair_hosts.len(),
@@ -305,7 +305,7 @@ pub(crate) fn evaluate_settled(
                 hosts,
                 watched_roots,
                 "build succeeded, but no host is connected to acknowledge it".to_owned(),
-                Some("Connect Skia (`--skia`), Web (`http://127.0.0.1:<web_port>`), or iOS Simulator (`cargo nve run -t ios-sim --pair-dev`), or pass `--wait-for build`.".to_owned()),
+                Some("Connect Skia (`--skia`), Web (`http://127.0.0.1:<web_port>`), or iOS Simulator (`cargo nv run -t ios-sim --pair-dev`), or pass `--wait-for build`.".to_owned()),
             ));
         }
         return Some(ControlResponse {
@@ -357,7 +357,7 @@ pub(crate) fn evaluate_settled(
             if p.last_acked_seq < target_seq {
                 return None;
             }
-            if p.last_ack_status != nve_wire::FRAME_ACK_STATUS_APPLIED {
+            if p.last_ack_status != nativeview_wire::FRAME_ACK_STATUS_APPLIED {
                 return Some(make_error_resp(
                     "host_error",
                     &cycle.tier,
@@ -419,7 +419,7 @@ pub(crate) fn build_timeout_response(st: &CoordinatorState) -> ControlResponse {
         build_ms,
         hosts,
         watched_roots,
-        "timed out waiting for `nve dev` to settle".to_owned(),
+        "timed out waiting for `nv dev` to settle".to_owned(),
         Some(hint.to_owned()),
     )
 }

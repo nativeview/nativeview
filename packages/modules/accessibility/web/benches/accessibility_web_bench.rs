@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-accessibility-web` SSR attribute emission and dirty-word
+//! Criterion micro-benchmarks for `nativeview-accessibility-web` SSR attribute emission and dirty-word
 //! live-DOM `commit` dispatch.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,11 +9,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_accessibility::{AriaSortDirection, TableSemantics};
-    use nve_accessibility_web::{install_accessibility_web, TableSemanticsWebSystem};
-    use nve_backend_web::{WebBackend, WebTableSystem};
-    use nve_engine::StoreBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_accessibility::{AriaSortDirection, TableSemantics};
+    use nativeview_accessibility_web::{install_accessibility_web, TableSemanticsWebSystem};
+    use nativeview_backend_web::{WebBackend, WebTableSystem};
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_table_semantics_web(c: &mut Criterion) {
         let mut store = NodeStore::new();

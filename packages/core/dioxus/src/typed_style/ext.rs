@@ -1,12 +1,12 @@
 //! Generic, table-agnostic [`TypedStyle`] extension hook (`StyleExtension`).
 //!
-//! Capability modules (such as `nve-adaptive-paint`) attach sparse table metadata onto
+//! Capability modules (such as `nativeview-adaptive-paint`) attach sparse table metadata onto
 //! [`TypedStyle`] through this trait while keeping `packages/core/dioxus` 100% free of module
 //! dependencies and preserving 0 heap allocations on plain fixed-color styles.
 
 use std::any::Any;
 
-use nve_store::{NodeId, Transaction};
+use nativeview_store::{NodeId, Transaction};
 
 use super::merge::{S_BG, S_BORDER_COLOR, S_TEXT_COLOR};
 use super::TypedStyle;

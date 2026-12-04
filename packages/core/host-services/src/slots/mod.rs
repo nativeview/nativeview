@@ -16,7 +16,7 @@
 //! pointers, and Rust trait object vtables. They are **strictly single-binary / statically linked
 //! Rust-only** and MUST NEVER be passed across `HotAppInstance` `cdylib` / `dlopen` boundaries
 //! (where `TypeId` hashes, allocator instances, and trait vtables are not ABI-stable).
-//! Cross-dylib / foreign host calls must cross the C ABI (`NVE_IFACE_HOST = 5` / `NveBytesSink`).
+//! Cross-dylib / foreign host calls must cross the C ABI (`NV_IFACE_HOST = 5` / `NvBytesSink`).
 
 mod table;
 

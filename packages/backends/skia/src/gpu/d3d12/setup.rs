@@ -158,7 +158,7 @@ impl D3D12FenceTracker {
             };
             let wake_evt = Arc::clone(&event);
             self.worker = AsyncRetirementWorker::spawn(
-                "nve-d3d12-retire",
+                "nv-d3d12-retire",
                 D3D12FenceDriver {
                     fence: self.fence.clone(),
                     event,

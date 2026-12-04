@@ -1,11 +1,11 @@
-//! `cargo nve docs check` — standalone generic `nve-mdx` validation plus optional site-package
+//! `cargo nv docs check` — standalone generic `nativeview-mdx` validation plus optional site-package
 //! delegation (so custom `PlaygroundRegistry` `<LiveDemo>` IDs are verified without linking any
-//! example crate into `nve-cli`).
+//! example crate into `nativeview-cli`).
 
 use std::path::Path;
 use std::process::Command;
 
-use nve_mdx::{
+use nativeview_mdx::{
     CompileOptions, ComponentRegistry, DiagnosticSeverity, DocsDiagnostic, SiteSource,
     compile_site_with_validation, validate_meta_manifests,
 };
@@ -13,7 +13,7 @@ use nve_mdx::{
 use crate::cargo_env;
 use crate::docs::build::resolve_site_package_bin;
 
-/// CLI entrypoint for `cargo nve docs check`.
+/// CLI entrypoint for `cargo nv docs check`.
 pub(crate) fn run_check(
     content_dir: &Path,
     site_package: Option<&str>,
@@ -45,7 +45,7 @@ pub(crate) fn run_check(
     run_generic_check(content_dir)
 }
 
-/// Standalone `nve-mdx` validation for any external documentation directory.
+/// Standalone `nativeview-mdx` validation for any external documentation directory.
 pub(crate) fn run_generic_check(content_dir: &Path) -> Result<(), String> {
     if !content_dir.is_dir() {
         return Err(format!(
@@ -95,14 +95,14 @@ pub(crate) fn run_generic_check(content_dir: &Path) -> Result<(), String> {
     let search_bytes = site
         .search_index
         .encode()
-        .map_err(|e| format!("failed to encode {}: {e}", nve_mdx::SEARCH_INDEX_FILE_NAME))?
+        .map_err(|e| format!("failed to encode {}: {e}", nativeview_mdx::SEARCH_INDEX_FILE_NAME))?
         .len();
 
     println!(
         "✓ docs check passed: {} pages, {} _meta.toml manifests, {} ({:.1} KiB)",
         site.pages.len(),
         meta_count,
-        nve_mdx::SEARCH_INDEX_FILE_NAME,
+        nativeview_mdx::SEARCH_INDEX_FILE_NAME,
         search_bytes as f64 / 1024.0
     );
     Ok(())

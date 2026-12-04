@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 use serde::{Deserialize, Serialize};
 
 use crate::error::InteropError;
@@ -9,7 +9,7 @@ use crate::error::InteropError;
 /// C-friendly numeric channel identifier avoiding repeated string hashing across FFI boundaries.
 pub type ChannelId = u32;
 
-/// Unique identifier for an active subscription on [`NveChannelBus`].
+/// Unique identifier for an active subscription on [`NvChannelBus`].
 pub use crate::error::SubscriptionId;
 
 /// Built-in well-known cross-framework topics and stable numeric channel IDs.
@@ -67,7 +67,7 @@ impl ChannelPayload {
     }
 }
 
-/// Message published on [`NveChannelBus`].
+/// Message published on [`NvChannelBus`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelMessage {
     pub channel_id: ChannelId,
@@ -104,7 +104,7 @@ struct ChannelState {
 ///
 /// Replaces O(N^2) ad-hoc framework bridges with a single O(N) bus shared across
 /// Rust, React Native, Flutter, SwiftUI, Jetpack Compose, and Web WASM.
-pub struct NveChannelBus {
+pub struct NvChannelBus {
     next_custom_id: ChannelId,
     next_sub_id: SubscriptionId,
     topic_to_id: BTreeMap<String, ChannelId>,
@@ -112,13 +112,13 @@ pub struct NveChannelBus {
     sub_to_channel: BTreeMap<SubscriptionId, ChannelId>,
 }
 
-impl Default for NveChannelBus {
+impl Default for NvChannelBus {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl NveChannelBus {
+impl NvChannelBus {
     pub fn new() -> Self {
         let mut bus = Self {
             next_custom_id: FIRST_CUSTOM_CHANNEL_ID,

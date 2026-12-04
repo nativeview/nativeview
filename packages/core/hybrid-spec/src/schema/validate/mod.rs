@@ -15,7 +15,7 @@ use types::validate_type;
 use super::*;
 
 /// Validates a hybrid spec `namespace` identifier (single identifier or dot-separated package
-/// path such as `"dev.nve.components"`) in isolation so frontends can anchor namespace errors
+/// path such as `"io.github.nativeview.components"`) in isolation so frontends can anchor namespace errors
 /// directly to the `namespace = "..."` span.
 pub(crate) fn validate_namespace(ns: &str) -> Result<(), SpecError> {
     if ns.is_empty() {
@@ -195,7 +195,7 @@ impl HybridFileSpec {
                     )));
                 }
             } else {
-                assert!(iface_id.raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
+                assert!(iface_id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
             }
             if let Some(prev) = iface_ids.insert(iface_id, format!("module '{}'", m.name)) {
                 return Err(SpecError::validation(format!(
@@ -315,8 +315,8 @@ impl HybridFileSpec {
             validate_top_level_ident("view", &v.name)?;
             validate_ident("view trait", &v.trait_name)?;
             if let Some(sym) = &v.symbol {
-                let ok = sym == "nve_get_interface"
-                    || sym.strip_prefix("nve_get_interface_").is_some_and(|s| {
+                let ok = sym == "nv_get_interface"
+                    || sym.strip_prefix("nv_get_interface_").is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     });
                 if !ok {
@@ -351,7 +351,7 @@ impl HybridFileSpec {
                     )));
                 }
             } else {
-                assert!(iface_id.raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
+                assert!(iface_id.raw() >= NV_HYBRID_INTERFACE_ID_BASE);
             }
             if let Some(prev) = iface_ids.insert(iface_id, format!("view '{}'", v.name)) {
                 return Err(SpecError::validation(format!(

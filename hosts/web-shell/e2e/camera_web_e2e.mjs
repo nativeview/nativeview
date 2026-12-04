@@ -1,13 +1,13 @@
 /**
- * Real headless Chromium CDP E2E suite for `nve-camera-web` + Kitchen Sink Camera showcase.
+ * Real headless Chromium CDP E2E suite for `nativeview-camera-web` + Kitchen Sink Camera showcase.
  *
  * Requires Chromium launched with:
  *   --use-fake-ui-for-media-stream --use-fake-device-for-media-stream
  *
  * Verifies:
- *  1. Live `getUserMedia` stream bound to `<video data-nve-camera="1">` (`videoWidth > 0`,
+ *  1. Live `getUserMedia` stream bound to `<video data-nv-camera="1">` (`videoWidth > 0`,
  *     `readyState >= 2`, non-uniform & advancing frame pixels via 2D canvas readback).
- *  2. Translucent NVE overlay badge (`ks-camera-overlay-badge`) renders strictly above `<video>`
+ *  2. Translucent NV overlay badge (`ks-camera-overlay-badge`) renders strictly above `<video>`
  *     (`getBoundingClientRect` overlap + `document.elementFromPoint` hits the badge).
  *  3. Declarative `fit` (`cover`/`contain`) and `mirror` (`always` -> `scale: -1 1`, `never` -> `none`)
  *     live DOM & computed CSS updates without clobbering `transform`.
@@ -16,7 +16,7 @@
  *  5. Real `MediaRecorder` `start_recording` / `stop_recording` delivering live
  *     `EVENT_RECORDING_PROGRESS` UI updates, returning `duration_ms > 0`, `bytes_written > 0`,
  *     and a valid `blob:` URL whose `fetchedBytes === reportedBytes`.
- *  6. Clean Stop Camera teardown: `video.srcObject === null`, `data-nve-camera-session === "0"`,
+ *  6. Clean Stop Camera teardown: `video.srcObject === null`, `data-nv-camera-session === "0"`,
  *     every acquired `MediaStreamTrack` has `readyState === "ended"`, and Rust+JS slab counts are 0.
  *  7. Unmount-while-active (switching section away from Motion while camera is live):
  *     all tracks end (`readyState === "ended"`) and ALL Rust+JS camera slabs + previews + blob URLs are 0.
@@ -30,7 +30,7 @@ async function readCameraSlabCounts(cdp, evalJs, requireProbe) {
   const counts = await evalJs(
     cdp,
     `(() => {
-      const fn = window.__nveWasmMod?.nve_camera_debug_slab_counts;
+      const fn = window.__nvWasmMod?.nv_camera_debug_slab_counts;
       if (typeof fn !== 'function') return null;
       const a = Array.from(fn());
       return {
@@ -47,7 +47,7 @@ async function readCameraSlabCounts(cdp, evalJs, requireProbe) {
     })()`
   );
   if (!counts && requireProbe) {
-    throw new Error("Expected dev probe window.__nveWasmMod.nve_camera_debug_slab_counts() to be exported");
+    throw new Error("Expected dev probe window.__nvWasmMod.nv_camera_debug_slab_counts() to be exported");
   }
   return counts;
 }
@@ -57,7 +57,7 @@ export async function runCameraWebSuite({
   evalJs,
   waitForCondition,
   clickElement,
-  qaDir = process.env.NVE_KS_QA_DIR || "",
+  qaDir = process.env.NV_KS_QA_DIR || "",
 }) {
   const requireSlabProbe = process.argv.includes("--dev");
 
@@ -75,7 +75,7 @@ export async function runCameraWebSuite({
     );
   }
 
-  // Initial state: <video data-nve-camera="1"> mounted with unbound session 0 & srcObject === null.
+  // Initial state: <video data-nv-camera="1"> mounted with unbound session 0 & srcObject === null.
   const initialVideo = await evalJs(
     cdp,
     `(() => {
@@ -83,8 +83,8 @@ export async function runCameraWebSuite({
       if (!v) return null;
       return {
         tag: v.tagName,
-        marker: v.getAttribute('data-nve-camera'),
-        session: v.getAttribute('data-nve-camera-session'),
+        marker: v.getAttribute('data-nv-camera'),
+        session: v.getAttribute('data-nv-camera-session'),
         hasSrcObject: Boolean(v.srcObject),
       };
     })()`
@@ -125,14 +125,14 @@ export async function runCameraWebSuite({
     `(() => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
       const tracks = v && v.srcObject ? v.srcObject.getTracks() : [];
-      window.__nveCameraTestTracks = tracks;
+      window.__nvCameraTestTracks = tracks;
       return {
         trackCount: tracks.length,
         liveCount: tracks.filter((t) => t.readyState === 'live').length,
         videoWidth: v.videoWidth,
         videoHeight: v.videoHeight,
         readyState: v.readyState,
-        sessionAttr: v.getAttribute('data-nve-camera-session'),
+        sessionAttr: v.getAttribute('data-nv-camera-session'),
       };
     })()`
   );
@@ -174,7 +174,7 @@ export async function runCameraWebSuite({
     throw new Error(`Expected live non-uniform changing camera frames, got ${JSON.stringify(frameCheck)}`);
   }
 
-  // 3. Verify translucent NVE overlay badge renders strictly above <video>.
+  // 3. Verify translucent NV overlay badge renders strictly above <video>.
   const overlayCheck = await evalJs(
     cdp,
     `(() => {
@@ -210,7 +210,7 @@ export async function runCameraWebSuite({
     "Camera fit updated to contain in DOM and computed CSS",
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
-      return v?.getAttribute("data-nve-camera-fit") === "contain" && getComputedStyle(v).objectFit === "contain";
+      return v?.getAttribute("data-nv-camera-fit") === "contain" && getComputedStyle(v).objectFit === "contain";
     }
   );
   await clickElement(cdp, findByTestId("ks-camera-fit"), "Toggle Camera Fit to fill");
@@ -220,7 +220,7 @@ export async function runCameraWebSuite({
     "Camera fit returned to cover in computed CSS",
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
-      return v?.getAttribute("data-nve-camera-fit") === "cover" && getComputedStyle(v).objectFit === "cover";
+      return v?.getAttribute("data-nv-camera-fit") === "cover" && getComputedStyle(v).objectFit === "cover";
     }
   );
 
@@ -231,7 +231,7 @@ export async function runCameraWebSuite({
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
       const cs = v ? getComputedStyle(v) : null;
-      return v?.getAttribute("data-nve-camera-mirror") === "always" && cs?.scale === "-1 1";
+      return v?.getAttribute("data-nv-camera-mirror") === "always" && cs?.scale === "-1 1";
     }
   );
   await clickElement(cdp, findByTestId("ks-camera-mirror"), "Toggle Camera Mirror to never");
@@ -240,7 +240,7 @@ export async function runCameraWebSuite({
     "Camera mirror=never cleared computed scale",
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
-      return v?.getAttribute("data-nve-camera-mirror") === "never" && getComputedStyle(v).scale === "none";
+      return v?.getAttribute("data-nv-camera-mirror") === "never" && getComputedStyle(v).scale === "none";
     }
   );
 
@@ -345,16 +345,16 @@ export async function runCameraWebSuite({
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
       const st = document.querySelector('#app [data-testid="ks-camera-status"]')?.textContent || "";
-      return Boolean(v && v.srcObject === null && v.getAttribute("data-nve-camera-session") === "0" && st.includes("Stopped"));
+      return Boolean(v && v.srcObject === null && v.getAttribute("data-nv-camera-session") === "0" && st.includes("Stopped"));
     },
     10000
   );
   const teardownCheck = await evalJs(
     cdp,
     `(() => {
-      const tracks = window.__nveCameraTestTracks || [];
+      const tracks = window.__nvCameraTestTracks || [];
       const states = tracks.map((t) => ({ kind: t.kind, readyState: t.readyState }));
-      delete window.__nveCameraTestTracks;
+      delete window.__nvCameraTestTracks;
       return {
         count: states.length,
         allEnded: states.length > 0 && states.every((t) => t.readyState === 'ended'),
@@ -392,7 +392,7 @@ export async function runCameraWebSuite({
     cdp,
     `(() => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
-      window.__nveCameraUnmountTracks = v && v.srcObject ? v.srcObject.getTracks() : [];
+      window.__nvCameraUnmountTracks = v && v.srcObject ? v.srcObject.getTracks() : [];
     })()`
   );
   await clickElement(cdp, findByTestId("ks-nav-overview"), "Navigate away from Motion while camera is live");
@@ -405,9 +405,9 @@ export async function runCameraWebSuite({
   const unmountCheck = await evalJs(
     cdp,
     `(() => {
-      const tracks = window.__nveCameraUnmountTracks || [];
+      const tracks = window.__nvCameraUnmountTracks || [];
       const states = tracks.map((t) => ({ kind: t.kind, readyState: t.readyState }));
-      delete window.__nveCameraUnmountTracks;
+      delete window.__nvCameraUnmountTracks;
       return {
         count: states.length,
         allEnded: states.length > 0 && states.every((t) => t.readyState === 'ended'),

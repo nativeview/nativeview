@@ -1,4 +1,4 @@
-//! Notion-class Block-Doc Editor view (`ActiveView::Docs`) built on shared `nve-ui` components
+//! Notion-class Block-Doc Editor view (`ActiveView::Docs`) built on shared `nativeview-ui` components
 //! (`TabsRoot`, `TabList`, `TabTrigger`, `Card`, `Button`, `Input`, `Separator`).
 //!
 //! Supports document switching, typed blocks (`H1`, `H2`, `Paragraph`, `Checklist`, `Code`,
@@ -10,10 +10,10 @@
 
 #[cfg(feature = "filesystem")]
 use dioxus_core::use_drop;
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_dioxus::use_direct_host;
-use nve_ui::{
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::use_direct_host;
+use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator, TabList, TabTrigger,
     TabsRoot, Theme,
 };
@@ -71,7 +71,7 @@ fn short_title(title: &str, compact: bool) -> String {
 
 #[component]
 pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
-    nve_dioxus::render_probe::record_render("DocsView");
+    nativeview_dioxus::render_probe::record_render("DocsView");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -135,9 +135,9 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
             test_id: Some("docs-header".into()),
             padding: Some(8.0),
             gap: Some(6.0),
-            nve_style: Some(header_card),
+            nv_style: Some(header_card),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_shrink(0.0)
                     .flex_direction(tab_bar_dir)
@@ -146,11 +146,11 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                     .gap(6.0)
                     .outline(s.row()),
                 view {
-                    nve_style: TypedStyle::new().flex_1().width_pct(100.0),
+                    nv_style: TypedStyle::new().flex_1().width_pct(100.0),
                     TabsRoot {
                         value: active_id.map(|id| id.to_string()),
                         id_prefix: Some("docs-tabs".into()),
-                        nve_style: Some(TypedStyle::new().width_pct(100.0).gap(0.0)),
+                        nv_style: Some(TypedStyle::new().width_pct(100.0).gap(0.0)),
                         on_change: move |next: String| {
                             if let Ok(doc_id) = next.parse::<u32>() {
                                 store.update(|st| st.select_doc(doc_id));
@@ -158,7 +158,7 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                         },
                         TabList {
                             accessibility_label: Some("Workspace documents".into()),
-                            nve_style: Some(
+                            nv_style: Some(
                                 row_center(5.0)
                                     .padding(0.0)
                                     .bg(ColorRgba::TRANSPARENT)
@@ -170,7 +170,7 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                                     key: "doc-tab-{doc_id}",
                                     value: doc_id.to_string(),
                                     test_id: Some(format!("doc-tab-{doc_id}")),
-                                    nve_style: Some(pill(&title, active_id == Some(doc_id))),
+                                    nv_style: Some(pill(&title, active_id == Some(doc_id))),
                                     "{title}"
                                 }
                             }
@@ -178,12 +178,12 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                     }
                 }
                 view {
-                    nve_style: row_center(5.0).flex_shrink(0.0).flex_wrap(FlexWrap::Wrap),
+                    nv_style: row_center(5.0).flex_shrink(0.0).flex_wrap(FlexWrap::Wrap),
                     Button {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some("doc-new-btn".into()),
-                        nve_style: Some(pill("+ Doc", true)),
+                        nv_style: Some(pill("+ Doc", true)),
                         on_press: move |_| store.update(|st| {
                             let _ = st.create_new_doc();
                         }),
@@ -193,7 +193,7 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some("doc-export-md".into()),
-                        nve_style: Some(pill(md_btn_lbl, md_open)),
+                        nv_style: Some(pill(md_btn_lbl, md_open)),
                         on_press: move |_| store.update(|st| st.toggle_doc_markdown_preview()),
                         "{md_btn_lbl}"
                     }
@@ -202,7 +202,7 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                         size: ButtonSize::Sm,
                         test_id: Some("doc-copy-md".into()),
                         accessibility_label: Some("Copy active document Markdown to clipboard".into()),
-                        nve_style: Some(pill("Copy MD", false)),
+                        nv_style: Some(pill("Copy MD", false)),
                         on_press: move |_| {
                             let services = store.services();
                             let ok = store.update(|st| {
@@ -220,7 +220,7 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                 }
             }
             Separator {}
-            text { nve_style: text_style(s.t.text.tertiary, 10.0), "{meta_summary}" }
+            text { nv_style: text_style(s.t.text.tertiary, 10.0), "{meta_summary}" }
         }
 
         if md_open {
@@ -229,7 +229,7 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                 test_id: Some("doc-markdown-preview".into()),
                 padding: Some(8.0),
                 gap: Some(4.0),
-                nve_style: Some(
+                nv_style: Some(
                     TypedStyle::new()
                         .width_pct(100.0)
                         .flex_shrink(0.0)
@@ -239,14 +239,14 @@ pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
                         .radius(s.m.button_radius as f32)
                         .outline(s.control(true)),
                 ),
-                text { nve_style: text_style(s.t.text.link, 9.0), "MARKDOWN EXPORT" }
-                text { nve_style: text_style(s.t.text.secondary, 10.0), "{md_preview}" }
+                text { nv_style: text_style(s.t.text.link, 9.0), "MARKDOWN EXPORT" }
+                text { nv_style: text_style(s.t.text.secondary, 10.0), "{md_preview}" }
             }
         }
 
         scrollview {
             test_id: "docs-blocks-list",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_1()
                 .flex_col()
@@ -317,7 +317,7 @@ fn DocsFileActions() -> Element {
                 disabled: busy,
                 test_id: Some("doc-import-md".into()),
                 accessibility_label: Some("Import Markdown file from disk".into()),
-                nve_style: Some(btn_style("Import .md")),
+                nv_style: Some(btn_style("Import .md")),
                 on_press: move |_| {
                     if let Some(ctrl) = import_ctrl.as_ref() {
                         let services = store.services();
@@ -337,7 +337,7 @@ fn DocsFileActions() -> Element {
                 disabled: busy,
                 test_id: Some("doc-save-md".into()),
                 accessibility_label: Some("Save active document as Markdown file".into()),
-                nve_style: Some(btn_style("Save .md")),
+                nv_style: Some(btn_style("Save .md")),
                 on_press: move |_| {
                     if let Some(ctrl) = save_ctrl.as_ref() {
                         let services = store.services();
@@ -358,7 +358,7 @@ fn DocsFileActions() -> Element {
 /// New-block composer: the only docs part subscribed to `doc_drafts` (besides the open editor).
 #[component]
 fn DocComposer(card_style: TypedStyle) -> Element {
-    nve_dioxus::render_probe::record_render("DocComposer");
+    nativeview_dioxus::render_probe::record_render("DocComposer");
     let store = use_studio();
     let s = use_studio_style();
     let drafts = store.doc_drafts.read();
@@ -373,17 +373,17 @@ fn DocComposer(card_style: TypedStyle) -> Element {
             test_id: Some("docs-composer".into()),
             padding: Some(8.0),
             gap: Some(5.0),
-            nve_style: Some(card_style),
+            nv_style: Some(card_style),
             Button {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: Some("doc-new-block-kind".into()),
-                nve_style: Some(s.compact_control(fixed_dims(54.0, 34.0), 2, s.m.button_radius, Some(false))),
+                nv_style: Some(s.compact_control(fixed_dims(54.0, 34.0), 2, s.m.button_radius, Some(false))),
                 on_press: move |_| store.update(|st| st.cycle_doc_new_block_kind()),
                 "{new_kind_lbl}"
             }
             view {
-                nve_style: TypedStyle::new().flex_1(),
+                nv_style: TypedStyle::new().flex_1(),
                 Input {
                     test_id: Some("doc-new-block-input".into()),
                     placeholder: Some("Add block text (Enter to append)...".into()),
@@ -399,7 +399,7 @@ fn DocComposer(card_style: TypedStyle) -> Element {
                 variant: ButtonVariant::Primary,
                 size: ButtonSize::Sm,
                 test_id: Some("doc-new-block-submit".into()),
-                nve_style: Some(s.compact_control(fixed_dims(58.0, 34.0), 2, s.m.button_radius, None)),
+                nv_style: Some(s.compact_control(fixed_dims(58.0, 34.0), 2, s.m.button_radius, None)),
                 on_press: move |_| store.update(|st| {
                     let _ = st.submit_new_doc_block_draft();
                 }),
@@ -412,7 +412,7 @@ fn DocComposer(card_style: TypedStyle) -> Element {
 /// In-place editor of block `bid`: the only docs part subscribed to `doc_edit_draft`.
 #[component]
 fn DocBlockEditor(bid: u32) -> Element {
-    nve_dioxus::render_probe::record_render("DocBlockEditor");
+    nativeview_dioxus::render_probe::record_render("DocBlockEditor");
     let store = use_studio();
     let s = use_studio_style();
     let draft = store.doc_edit_draft.read().text.clone();
@@ -421,9 +421,9 @@ fn DocBlockEditor(bid: u32) -> Element {
     };
     rsx! {
         view {
-            nve_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
+            nv_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
             view {
-                nve_style: TypedStyle::new().flex_1(),
+                nv_style: TypedStyle::new().flex_1(),
                 Input {
                     test_id: Some(format!("doc-block-input-{bid}")),
                     placeholder: Some("Edit block text...".into()),
@@ -439,7 +439,7 @@ fn DocBlockEditor(bid: u32) -> Element {
                 variant: ButtonVariant::Primary,
                 size: ButtonSize::Sm,
                 test_id: Some(format!("doc-block-save-{bid}")),
-                nve_style: Some(field_btn(46.0, None)),
+                nv_style: Some(field_btn(46.0, None)),
                 on_press: move |_| store.update(|st| {
                     let _ = st.commit_doc_block_edit();
                 }),
@@ -449,7 +449,7 @@ fn DocBlockEditor(bid: u32) -> Element {
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
                 test_id: Some(format!("doc-block-cancel-{bid}")),
-                nve_style: Some(field_btn(50.0, Some(false))),
+                nv_style: Some(field_btn(50.0, Some(false))),
                 on_press: move |_| store.update(|st| st.cancel_edit_doc_block()),
                 "Cancel"
             }
@@ -460,7 +460,7 @@ fn DocBlockEditor(bid: u32) -> Element {
 /// One document block with its micro-toolbar; `editing` while its in-place editor is open.
 #[component]
 fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) -> Element {
-    nve_dioxus::render_probe::record_render("DocBlockCard");
+    nativeview_dioxus::render_probe::record_render("DocBlockCard");
     let store = use_studio();
     let s = use_studio_style();
     let bid = block.id;
@@ -495,9 +495,9 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
             test_id: Some(format!("doc-block-{bid}")),
             padding: Some(s.m.card_pad as f32),
             gap: Some(s.m.card_gap as f32),
-            nve_style: Some(card_style),
+            nv_style: Some(card_style),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_shrink(0.0)
                     .flex_row()
@@ -508,7 +508,7 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some(format!("doc-block-kind-{bid}")),
-                    nve_style: Some(s.compact_control(
+                    nv_style: Some(s.compact_control(
                         min_w_dims(badge_min_w(kind_lbl) as f32, 18.0),
                         4,
                         s.m.pill_radius,
@@ -520,12 +520,12 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                     "{kind_lbl}"
                 }
                 view {
-                    nve_style: row_center(4.0).flex_shrink(0.0),
+                    nv_style: row_center(4.0).flex_shrink(0.0),
                     Button {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some(format!("doc-block-up-{bid}")),
-                        nve_style: Some(tool(fixed_dims(22.0, 18.0), can_up)),
+                        nv_style: Some(tool(fixed_dims(22.0, 18.0), can_up)),
                         on_press: move |_| store.update(|st| {
                             let _ = st.move_doc_block(bid, -1);
                         }),
@@ -535,7 +535,7 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some(format!("doc-block-down-{bid}")),
-                        nve_style: Some(tool(fixed_dims(22.0, 18.0), can_down)),
+                        nv_style: Some(tool(fixed_dims(22.0, 18.0), can_down)),
                         on_press: move |_| store.update(|st| {
                             let _ = st.move_doc_block(bid, 1);
                         }),
@@ -545,7 +545,7 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some(format!("doc-block-edit-{bid}")),
-                        nve_style: Some(tool(min_w_dims(34.0, 18.0), true)),
+                        nv_style: Some(tool(min_w_dims(34.0, 18.0), true)),
                         on_press: move |_| store.update(|st| {
                             let _ = st.begin_edit_doc_block(bid);
                         }),
@@ -555,7 +555,7 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                         variant: ButtonVariant::Destructive,
                         size: ButtonSize::Sm,
                         test_id: Some(format!("doc-block-del-{bid}")),
-                        nve_style: Some(s.compact_control(fixed_dims(22.0, 18.0), 0, radius_sm, None)),
+                        nv_style: Some(s.compact_control(fixed_dims(22.0, 18.0), 0, radius_sm, None)),
                         on_press: move |_| store.update(|st| {
                             let _ = st.delete_doc_block(bid);
                         }),
@@ -568,13 +568,13 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                 DocBlockEditor { bid }
             } else if let DocBlockKind::Checklist { checked } = block.kind {
                 view {
-                    nve_style: row_center(8.0).width_pct(100.0).flex_shrink(0.0),
+                    nv_style: row_center(8.0).width_pct(100.0).flex_shrink(0.0),
                     Button {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
                         test_id: Some(format!("doc-check-{bid}")),
                         accessibility_label: Some("Toggle checklist item".into()),
-                        nve_style: Some(
+                        nv_style: Some(
                             s.compact_control(fixed_dims(30.0, 22.0), 0, s.m.pill_radius, None)
                                 .bg(if checked {
                                     s.t.status.success.subtle
@@ -595,10 +595,10 @@ fn DocBlockCard(block: DocBlock, can_up: bool, can_down: bool, editing: bool) ->
                         }),
                         if checked { "[x]" } else { "[ ]" }
                     }
-                    text { nve_style: text_style(fg, font_sz).flex_1(), "{block.text}" }
+                    text { nv_style: text_style(fg, font_sz).flex_1(), "{block.text}" }
                 }
             } else {
-                text { nve_style: text_style(fg, font_sz), "{block.text}" }
+                text { nv_style: text_style(fg, font_sz), "{block.text}" }
             }
         }
     }

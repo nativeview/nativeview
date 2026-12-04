@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use nve_island::{IslandAction, IslandCommand, IslandConfig, IslandState};
+use nativeview_island::{IslandAction, IslandCommand, IslandConfig, IslandState};
 use wasm_bindgen::prelude::*;
 
 /// Host-supplied surface controller operations driven by [`IslandController`].

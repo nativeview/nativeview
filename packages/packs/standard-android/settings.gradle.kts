@@ -14,36 +14,36 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-standard-android"
+rootProject.name = "nativeview-standard-android"
 
 if (gradle.parent == null) {
-    includeBuild("../../core/host-java") { name = "nve-host-java" }
-    includeBuild("../../backends/android") { name = "nve-backend-android" }
-    includeBuild("../../backends/compose") { name = "nve-backend-compose" }
-    includeBuild("../../modules/app-scene/android") { name = "nve-app-scene-android" }
-    includeBuild("../../modules/canvas/android") { name = "nve-canvas-android" }
-    includeBuild("../../modules/canvas/compose") { name = "nve-canvas-compose" }
-    includeBuild("../../modules/charts/android") { name = "nve-charts-android" }
-    includeBuild("../../modules/charts/compose") { name = "nve-charts-compose" }
-    includeBuild("../../modules/clipboard/android") { name = "nve-clipboard-android" }
-    includeBuild("../../modules/date-text/android") { name = "nve-date-text-android" }
-    includeBuild("../../modules/date-text/compose") { name = "nve-date-text-compose" }
-    includeBuild("../../modules/filesystem/android") { name = "nve-filesystem-android" }
-    includeBuild("../../modules/gauge/android") { name = "nve-gauge-android" }
-    includeBuild("../../modules/gauge/compose") { name = "nve-gauge-compose" }
-    includeBuild("../../modules/haptics/android") { name = "nve-haptics-android" }
-    includeBuild("../../modules/image/android") { name = "nve-image-android" }
-    includeBuild("../../modules/image/compose") { name = "nve-image-compose" }
-    includeBuild("../../modules/linking/android") { name = "nve-linking-android" }
-    includeBuild("../../modules/media-fit/android") { name = "nve-media-fit-android" }
-    includeBuild("../../modules/progress/android") { name = "nve-progress-android" }
-    includeBuild("../../modules/progress/compose") { name = "nve-progress-compose" }
-    includeBuild("../../modules/secure-store/android") { name = "nve-secure-store-android" }
-    includeBuild("../../modules/svg/android") { name = "nve-svg-android" }
-    includeBuild("../../modules/svg/compose") { name = "nve-svg-compose" }
-    includeBuild("../../modules/system-env/android") { name = "nve-system-env-android" }
-    includeBuild("../../modules/text-input/android") { name = "nve-text-input-android" }
-    includeBuild("../../modules/text-input/compose") { name = "nve-text-input-compose" }
-    includeBuild("../../modules/toggle/android") { name = "nve-toggle-android" }
-    includeBuild("../../modules/toggle/compose") { name = "nve-toggle-compose" }
+    includeBuild("../../core/host-java") { name = "nativeview-host-java" }
+    includeBuild("../../backends/android") { name = "nativeview-backend-android" }
+    includeBuild("../../backends/compose") { name = "nativeview-backend-compose" }
+    includeBuild("../../modules/app-scene/android") { name = "nativeview-app-scene-android" }
+    includeBuild("../../modules/canvas/android") { name = "nativeview-canvas-android" }
+    includeBuild("../../modules/canvas/compose") { name = "nativeview-canvas-compose" }
+    includeBuild("../../modules/charts/android") { name = "nativeview-charts-android" }
+    includeBuild("../../modules/charts/compose") { name = "nativeview-charts-compose" }
+    includeBuild("../../modules/clipboard/android") { name = "nativeview-clipboard-android" }
+    includeBuild("../../modules/date-text/android") { name = "nativeview-date-text-android" }
+    includeBuild("../../modules/date-text/compose") { name = "nativeview-date-text-compose" }
+    includeBuild("../../modules/filesystem/android") { name = "nativeview-filesystem-android" }
+    includeBuild("../../modules/gauge/android") { name = "nativeview-gauge-android" }
+    includeBuild("../../modules/gauge/compose") { name = "nativeview-gauge-compose" }
+    includeBuild("../../modules/haptics/android") { name = "nativeview-haptics-android" }
+    includeBuild("../../modules/image/android") { name = "nativeview-image-android" }
+    includeBuild("../../modules/image/compose") { name = "nativeview-image-compose" }
+    includeBuild("../../modules/linking/android") { name = "nativeview-linking-android" }
+    includeBuild("../../modules/media-fit/android") { name = "nativeview-media-fit-android" }
+    includeBuild("../../modules/progress/android") { name = "nativeview-progress-android" }
+    includeBuild("../../modules/progress/compose") { name = "nativeview-progress-compose" }
+    includeBuild("../../modules/secure-store/android") { name = "nativeview-secure-store-android" }
+    includeBuild("../../modules/svg/android") { name = "nativeview-svg-android" }
+    includeBuild("../../modules/svg/compose") { name = "nativeview-svg-compose" }
+    includeBuild("../../modules/system-env/android") { name = "nativeview-system-env-android" }
+    includeBuild("../../modules/text-input/android") { name = "nativeview-text-input-android" }
+    includeBuild("../../modules/text-input/compose") { name = "nativeview-text-input-compose" }
+    includeBuild("../../modules/toggle/android") { name = "nativeview-toggle-android" }
+    includeBuild("../../modules/toggle/compose") { name = "nativeview-toggle-compose" }
 }

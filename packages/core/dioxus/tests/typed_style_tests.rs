@@ -4,12 +4,12 @@
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, ElementId, Template, TemplateNode, WriteMutations};
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_dioxus::{NveMutationWriter, TypedStyle, NVE_TYPED_STYLE_ATTR};
-use nve_store::{ChangeSet, GridLine, Length, NodeId, NodeStore};
-use nve_tables::interaction::CursorKind;
-use nve_tables::layout_ext::GridTrack;
-use nve_tables::tables::{Display, GridItem, GridLayout, Interaction, Layout, Overflow, Position, Visual};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_dioxus::{NvMutationWriter, TypedStyle, NV_TYPED_STYLE_ATTR};
+use nativeview_store::{ChangeSet, GridLine, Length, NodeId, NodeStore};
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::tables::{Display, GridItem, GridLayout, Interaction, Layout, Overflow, Position, Visual};
 
 #[test]
 fn merge_into_none_layout_ext_and_overflow_preserves_exact_masks_without_clobbering() {
@@ -102,7 +102,7 @@ fn merge_into_none_layout_ext_and_overflow_preserves_exact_masks_without_clobber
 
 #[test]
 fn clear_layout_diff_resets_inline_logical_gaps_and_grid_tables_when_next_still_has_layout_ext() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     let initial = TypedStyle::new()
         .position_absolute()
         .padding_inline_start(14.0)
@@ -119,7 +119,7 @@ fn clear_layout_diff_resets_inline_logical_gaps_and_grid_tables_when_next_still_
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(initial)),
             ElementId(1),
@@ -151,7 +151,7 @@ fn clear_layout_diff_resets_inline_logical_gaps_and_grid_tables_when_next_still_
         .grid_row_span(3);
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(partial)),
             ElementId(1),
@@ -180,7 +180,7 @@ fn clear_layout_diff_resets_inline_logical_gaps_and_grid_tables_when_next_still_
     let only_pos = TypedStyle::new().position_absolute();
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(only_pos)),
             ElementId(1),
@@ -223,7 +223,7 @@ static PRESSABLE_AND_VIEW_TEMPLATE: Template = Template {
 
 #[test]
 fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 0, ElementId(1));
         mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 1, ElementId(2));
@@ -244,7 +244,7 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
     writer.with_transaction(|mtx| {
         for el in [ElementId(1), ElementId(2), ElementId(3)] {
             mtx.set_attribute(
-                NVE_TYPED_STYLE_ATTR,
+                NV_TYPED_STYLE_ATTR,
                 None,
                 &AttributeValue::Any(Rc::new(disabled_style.clone())),
                 el,
@@ -260,9 +260,9 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
 
     let resting_style = TypedStyle::new().opacity(1.0);
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::Any(Rc::new(resting_style.clone())), ElementId(1));
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(2));
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::Any(Rc::new(resting_style)), ElementId(3));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::Any(Rc::new(resting_style.clone())), ElementId(1));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(2));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::Any(Rc::new(resting_style)), ElementId(3));
     });
     assert_eq!(
         writer.store().try_row::<Interaction>(btn).unwrap().cursor(),
@@ -272,7 +272,7 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
     assert_eq!(
         writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
         CursorKind::Pointer,
-        "clearing nve_style on <pressable> must restore CursorKind::Pointer"
+        "clearing nv_style on <pressable> must restore CursorKind::Pointer"
     );
     assert_eq!(
         writer.store().try_row::<Interaction>(view).unwrap().cursor(),
@@ -283,7 +283,7 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
 
 #[test]
 fn typed_style_and_rsx_attribute_write_and_clear_user_select() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 2, ElementId(1));
         mtx.append_children(ElementId(0), 1);
@@ -293,50 +293,50 @@ fn typed_style_and_rsx_attribute_write_and_clear_user_select() {
     // 1. TypedStyle sets user_select = Text alongside font_size; dropping user_select resets it.
     let selectable = TypedStyle::new()
         .font_size(14.0)
-        .user_select(nve_dioxus::UserSelect::Text);
+        .user_select(nativeview_dioxus::UserSelect::Text);
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(selectable)),
             ElementId(1),
         );
     });
-    let typo = writer.store().try_row::<nve_tables::tables::Typography>(node).unwrap();
+    let typo = writer.store().try_row::<nativeview_tables::tables::Typography>(node).unwrap();
     assert!(typo.is_user_select_explicit());
-    assert_eq!(typo.user_select(), nve_dioxus::UserSelect::Text);
+    assert_eq!(typo.user_select(), nativeview_dioxus::UserSelect::Text);
 
     let plain = TypedStyle::new().font_size(14.0);
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(plain)),
             ElementId(1),
         );
     });
-    let typo = writer.store().try_row::<nve_tables::tables::Typography>(node).unwrap();
+    let typo = writer.store().try_row::<nativeview_tables::tables::Typography>(node).unwrap();
     assert!(!typo.is_user_select_explicit());
-    assert_eq!(typo.user_select(), nve_dioxus::UserSelect::Auto);
+    assert_eq!(typo.user_select(), nativeview_dioxus::UserSelect::Auto);
 
     // Clearing TypedStyle completely detaches the sparse Typography row.
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(1));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(1));
     });
-    assert!(writer.store().try_row::<nve_tables::tables::Typography>(node).is_none());
+    assert!(writer.store().try_row::<nativeview_tables::tables::Typography>(node).is_none());
 
     // 2. Standalone RSX attribute `"user-select"` parses all four CSS keywords.
     for (kw, expected) in [
-        ("all", nve_dioxus::UserSelect::All),
-        ("none", nve_dioxus::UserSelect::None),
-        ("text", nve_dioxus::UserSelect::Text),
-        ("auto", nve_dioxus::UserSelect::Auto),
+        ("all", nativeview_dioxus::UserSelect::All),
+        ("none", nativeview_dioxus::UserSelect::None),
+        ("text", nativeview_dioxus::UserSelect::Text),
+        ("auto", nativeview_dioxus::UserSelect::Auto),
     ] {
         writer.with_transaction(|mtx| {
             mtx.set_attribute("user-select", None, &AttributeValue::Text(kw.to_string()), ElementId(1));
         });
         assert_eq!(
-            writer.store().try_row::<nve_tables::tables::Typography>(node).unwrap().user_select(),
+            writer.store().try_row::<nativeview_tables::tables::Typography>(node).unwrap().user_select(),
             expected,
             "user-select={kw}"
         );
@@ -364,9 +364,9 @@ static VIEW_AND_SCROLL_TEMPLATE: Template = Template {
 
 #[test]
 fn scroll_behavior_attrs_preserve_non_scroll_views_and_derive_axes_from_overflow() {
-    use nve_tables::tables::{Overflow, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes};
+    use nativeview_tables::tables::{Overflow, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes};
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.load_template(VIEW_AND_SCROLL_TEMPLATE, 0, ElementId(1)); // plain view
         mtx.load_template(VIEW_AND_SCROLL_TEMPLATE, 0, ElementId(2)); // horizontal overflow view
@@ -390,7 +390,7 @@ fn scroll_behavior_attrs_preserve_non_scroll_views_and_derive_axes_from_overflow
         .overflow_anchor(OverflowAnchor::None);
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(plain_style)),
             ElementId(1),
@@ -402,13 +402,13 @@ fn scroll_behavior_attrs_preserve_non_scroll_views_and_derive_axes_from_overflow
             ElementId(1),
         );
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(horiz_style)),
             ElementId(2),
         );
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(scroll_style)),
             ElementId(3),
@@ -438,20 +438,20 @@ fn clear_diff_from_detaches_previous_extension_when_concrete_type_changes() {
     use std::cell::Cell;
 
     use dioxus_core::IntoAttributeValue;
-    use nve_dioxus::typed_style::StyleExtension;
-    use nve_store::{NveTable, Transaction};
+    use nativeview_dioxus::typed_style::StyleExtension;
+    use nativeview_store::{NvTable, Transaction};
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "dioxus.test.ext_a", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "dioxus.test.ext_a", storage = "sparse")]
     struct TestExtTableA {
         #[effect(paint)]
         val: u32,
     }
 
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "dioxus.test.ext_b", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "dioxus.test.ext_b", storage = "sparse")]
     struct TestExtTableB {
         #[effect(paint)]
         val: u32,
@@ -558,10 +558,10 @@ fn clear_diff_from_detaches_previous_extension_when_concrete_type_changes() {
         clears: Rc::clone(&clears_b),
     };
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &style_a.into_value(), ElementId(1));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &style_a.into_value(), ElementId(1));
         mtx.append_children(ElementId(0), 1);
     });
     let node = writer.resolve_el(ElementId(1)).unwrap();
@@ -570,7 +570,7 @@ fn clear_diff_from_detaches_previous_extension_when_concrete_type_changes() {
 
     // ExtA -> ExtB: `clear_diff_from` MUST detach `TestExtTableA` and NOT leak it.
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &style_b1.into_value(), ElementId(1));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &style_b1.into_value(), ElementId(1));
     });
     assert_eq!(clears_a.get(), 1);
     assert!(!writer.store().has::<TestExtTableA>(node), "ExtA sparse table must not leak");
@@ -578,7 +578,7 @@ fn clear_diff_from_detaches_previous_extension_when_concrete_type_changes() {
 
     // ExtB -> ExtB (same concrete TypeId): must update in place without spurious `clear_from`.
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &style_b2.into_value(), ElementId(1));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &style_b2.into_value(), ElementId(1));
     });
     assert_eq!(clears_b.get(), 0);
     assert_eq!(writer.store().try_row::<TestExtTableB>(node).unwrap().val(), 33);
@@ -586,7 +586,7 @@ fn clear_diff_from_detaches_previous_extension_when_concrete_type_changes() {
     // ExtB -> None: detaches `TestExtTableB`.
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &TypedStyle::new().into_value(),
             ElementId(1),

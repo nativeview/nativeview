@@ -1,11 +1,11 @@
 //! `Scroll` table content bounds, O(1) clamped offset updates, `scroll_into_view`, and
 //! virtualized scroll reconciliation for [`crate::SkiaBackend`], backed directly by
-//! [`nve_layout::LaidOutScene`].
+//! [`nativeview_layout::LaidOutScene`].
 
-use nve_abi::NodeId;
-use nve_engine::LayoutRect;
-use nve_layout::StoreLayoutEngine;
-use nve_store::NodeStore;
+use nativeview_abi::NodeId;
+use nativeview_engine::LayoutRect;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_store::NodeStore;
 
 use crate::display_list::is_subtree_display_none_effective;
 use crate::{SkiaBackend, MAX_HIT_TEST_DEPTH};
@@ -103,7 +103,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 return false;
             };
             let (cl, ct, cr, _) =
-                nve_layout::paragraph_content_insets(store, owner_id, para_rect.width);
+                nativeview_layout::paragraph_content_insets(store, owner_id, para_rect.width);
             let content_w = (para_rect.width - cl - cr).max(0.0);
             let rect = self
                 .layout_tree

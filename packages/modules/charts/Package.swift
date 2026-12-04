@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveChartsApple",
+    name: "NativeViewChartsApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveChartsApple", targets: ["NveChartsApple"]),
-        .library(name: "NveChartsSwiftUI", targets: ["NveChartsSwiftUI"]),
+        .library(name: "NativeViewChartsApple", targets: ["NativeViewChartsApple"]),
+        .library(name: "NativeViewChartsSwiftUI", targets: ["NativeViewChartsSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,40 +15,40 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveChartsApple",
+            name: "NativeViewChartsApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveChartsApple"
+            path: "apple/Sources/NativeViewChartsApple"
         ),
         .target(
-            name: "NveChartsSwiftUI",
+            name: "NativeViewChartsSwiftUI",
             dependencies: [
-                "NveChartsApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewChartsApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveChartsSwiftUI"
+            path: "swiftui/Sources/NativeViewChartsSwiftUI"
         ),
         .testTarget(
-            name: "NveChartsAppleTests",
+            name: "NativeViewChartsAppleTests",
             dependencies: [
-                "NveChartsApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewChartsApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveChartsAppleTests"
+            path: "apple/Tests/NativeViewChartsAppleTests"
         ),
         .testTarget(
-            name: "NveChartsSwiftUITests",
+            name: "NativeViewChartsSwiftUITests",
             dependencies: [
-                "NveChartsSwiftUI",
-                "NveChartsApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewChartsSwiftUI",
+                "NativeViewChartsApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NveChartsSwiftUITests"
+            path: "swiftui/Tests/NativeViewChartsSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

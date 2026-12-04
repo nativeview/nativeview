@@ -1,4 +1,4 @@
-//! Zero-allocation guards for `nve-accessibility-windows` (`WinA11yBridge` + C ABI):
+//! Zero-allocation guards for `nativeview-accessibility-windows` (`WinA11yBridge` + C ABI):
 //! - Inactive mirrors perform 0 heap allocations per `sync_scene` / `mirror_only` / FFI call.
 //! - Active mirrors on an unchanged `(scene_epoch, frame_id, focus, scale, title)` perform 0 heap
 //!   allocations (including with `scroll_offsets` and `AriaRelations` present).
@@ -7,18 +7,18 @@ use core::ffi::c_char;
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_abi::{NveLayoutRect, NveSceneView, NveScrollOffset};
-use nve_accessibility_windows::ffi::{
-    nve_a11y_win_activate, nve_a11y_win_create, nve_a11y_win_destroy, nve_a11y_win_sync_scene,
+use nativeview_abi::{NvLayoutRect, NvSceneView, NvScrollOffset};
+use nativeview_accessibility_windows::ffi::{
+    nv_a11y_win_activate, nv_a11y_win_create, nv_a11y_win_destroy, nv_a11y_win_sync_scene,
 };
-use nve_accessibility_windows::{NoopResources, WinA11yBridge};
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_accessibility_windows::{NoopResources, WinA11yBridge};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{
     core_realization_order, Accessibility, AriaRelations, AriaRole, DebugId, Scroll, ScrollAxes,
 };
 
-use nve_test_support::{AllocStats, measure_process_allocs};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{AllocStats, measure_process_allocs};
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
@@ -69,7 +69,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
     store.publish_table_views(&changes, &mut tables, &mut dirty_buf);
     let rows = store.node_rows();
     let rects = vec![
-        NveLayoutRect {
+        NvLayoutRect {
             x: 0.0,
             y: 0.0,
             width: 200.0,
@@ -77,12 +77,12 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
         };
         rows.len()
     ];
-    let scrolls = [NveScrollOffset {
+    let scrolls = [NvScrollOffset {
         node_id: scroller.raw(),
         x: 0.0,
         y: 16.0,
     }];
-    let scene = NveSceneView {
+    let scene = NvSceneView {
         frame_id: 1,
         scene_epoch: 1,
         node_capacity: rows.len() as u32,
@@ -96,7 +96,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
         table_count: tables.len() as u32,
         scroll_offsets: scrolls.as_ptr(),
         scroll_count: scrolls.len() as u32,
-        ..NveSceneView::default()
+        ..NvSceneView::default()
     };
 
     let mut inactive = WinA11yBridge::new();
@@ -139,16 +139,16 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
         "unchanged active WinA11yBridge frame must allocate 0 times"
     );
 
-    // C-ABI entry point (`nve_a11y_win_sync_scene`) zero-alloc check for both inactive & warm unchanged.
+    // C-ABI entry point (`nv_a11y_win_sync_scene`) zero-alloc check for both inactive & warm unchanged.
     let title = b"ZeroAlloc\0";
     // SAFETY: portable test handle creation.
-    let handle = unsafe { nve_a11y_win_create(core::ptr::null_mut(), 1, None, core::ptr::null_mut()) };
+    let handle = unsafe { nv_a11y_win_create(core::ptr::null_mut(), 1, None, core::ptr::null_mut()) };
     assert!(!handle.is_null());
     let ((), AllocStats { allocs: ffi_inactive_allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..50 {
             // SAFETY: `handle` and `scene` are live.
             let r = unsafe {
-                nve_a11y_win_sync_scene(
+                nv_a11y_win_sync_scene(
                     handle,
                     &scene,
                     None,
@@ -165,8 +165,8 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
 
     // SAFETY: `handle` and `scene` are live.
     unsafe {
-        nve_a11y_win_activate(handle);
-        let _ = nve_a11y_win_sync_scene(
+        nv_a11y_win_activate(handle);
+        let _ = nv_a11y_win_sync_scene(
             handle,
             &scene,
             None,
@@ -180,7 +180,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
         for _ in 0..50 {
             // SAFETY: `handle` and `scene` are live.
             let r = unsafe {
-                nve_a11y_win_sync_scene(
+                nv_a11y_win_sync_scene(
                     handle,
                     &scene,
                     None,
@@ -198,5 +198,5 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
         "warm unchanged C-ABI sync must allocate 0 times"
     );
     // SAFETY: `handle` is owned and destroyed once.
-    unsafe { nve_a11y_win_destroy(handle) };
+    unsafe { nv_a11y_win_destroy(handle) };
 }

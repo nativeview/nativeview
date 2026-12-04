@@ -1,14 +1,14 @@
 //! Pure, zero-allocation focusability, modal-overlay, and subtree query helpers over `&NodeStore`.
 
-use nve_abi::NodeId;
-use nve_store::NodeStore;
-use nve_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
-pub use nve_tables::semantics::{
+use nativeview_abi::NodeId;
+use nativeview_store::NodeStore;
+use nativeview_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
+pub use nativeview_tables::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
 };
-use nve_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, OverlayFlags};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, OverlayFlags};
 
-pub(crate) use nve_store::MAX_TREE_DEPTH;
+pub(crate) use nativeview_store::MAX_TREE_DEPTH;
 
 /// Returns `true` when `id` is a live text-entry / text-key-capturing control
 /// (`Interaction::captures_text_keys`).
@@ -103,8 +103,8 @@ pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
         let l = i.listeners();
         i.focusable()
             || i.tab_index().is_some()
-            || l.contains(nve_abi::InteractionEvent::Focus)
-            || l.contains(nve_abi::InteractionEvent::Blur)
+            || l.contains(nativeview_abi::InteractionEvent::Focus)
+            || l.contains(nativeview_abi::InteractionEvent::Blur)
     })
 }
 
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn interaction_flags_drive_text_entry_and_roving_group_without_capability_tables() {
         let mut store = NodeStore::new();
-        let mut changes = nve_store::ChangeSet::default();
+        let mut changes = nativeview_store::ChangeSet::default();
         let mut tx = store.tx();
         let plain = tx.create();
         let text_host = tx.create();

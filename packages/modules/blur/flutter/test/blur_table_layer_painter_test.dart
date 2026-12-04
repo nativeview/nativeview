@@ -1,8 +1,8 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_blur_flutter/nve_blur_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
+import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 
 final _blurShape = TableShape(
   BlurSurfaceTable.key,
@@ -13,8 +13,8 @@ final _blurShape = TableShape(
 
 /// Builds a 100x100 scene with a sharp red (x=0..50) / blue (x=50..100) split backdrop and a
 /// `BlurSurface` overlay node centered at `blurRect`.
-NveSceneTree _blurScene({
-  int material = NveBlurMaterial.regular,
+NvSceneTree _blurScene({
+  int material = NvBlurMaterial.regular,
   double intensity = 1.0,
   int? tint,
   double borderRadius = 0.0,
@@ -44,8 +44,8 @@ NveSceneTree _blurScene({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('NveBlurTableLayerPainter blurs backdrop across sharp split and applies tint overlay', () async {
-    final painter = NveScenePainter(layerPainters: <NveTableLayerPainter>[NveBlurTableLayerPainter()]);
+  test('NvBlurTableLayerPainter blurs backdrop across sharp split and applies tint overlay', () async {
+    final painter = NvScenePainter(layerPainters: <NvTableLayerPainter>[NvBlurTableLayerPainter()]);
 
     final blurredPx = await rasterizeWithContext(
       100,
@@ -84,8 +84,8 @@ void main() {
     painter.dispose();
   });
 
-  test('borderRadius clips blur corners, empty rect is safe, and bare NveScenePainter does not blur', () async {
-    final painter = NveScenePainter(layerPainters: <NveTableLayerPainter>[NveBlurTableLayerPainter()]);
+  test('borderRadius clips blur corners, empty rect is safe, and bare NvScenePainter does not blur', () async {
+    final painter = NvScenePainter(layerPainters: <NvTableLayerPainter>[NvBlurTableLayerPainter()]);
 
     final clippedPx = await rasterizeWithContext(
       100,
@@ -112,7 +112,7 @@ void main() {
     );
     expect(pixelAt(emptyPx, 100, 48, 50), (255, 0, 0, 255));
 
-    final bare = NveScenePainter();
+    final bare = NvScenePainter();
     final barePx = await rasterizeWithContext(
       100,
       100,

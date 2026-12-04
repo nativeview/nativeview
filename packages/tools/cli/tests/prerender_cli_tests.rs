@@ -1,12 +1,12 @@
-//! End-to-end integration tests for generic `nve prerender`:
-//! 1. Builds and prerenders an external standalone temp-dir `NveApp` `cdylib` outside the NVE
+//! End-to-end integration tests for generic `nv prerender`:
+//! 1. Builds and prerenders an external standalone temp-dir `NvApp` `cdylib` outside the NV
 //!    workspace from an unrelated `cwd` (verifying external `.cargo/config.toml` resolution),
 //!    via direct `--dylib`, AND with an explicit isolated custom `CARGO_TARGET_DIR` + `--release`.
-//! 2. Verifies failure paths against REAL compiled `cdylib`s: missing `nve_get_interface` entry
-//!    (`MissingEntry`) and an `NveApp::render()` panic (empty Frame-0 payload rejected).
-//! 3. Prerenders workspace example apps (`nve-example-kitchen-sink`, `nve-studio-workspace`) via
-//!    `--package` with zero compile-time dependency from `nve-cli` on `examples/*`.
-//! 4. Validates every emitted `frame0.nve2` via `Frame0File::read_and_validate_bytes` and a cold
+//! 2. Verifies failure paths against REAL compiled `cdylib`s: missing `nv_get_interface` entry
+//!    (`MissingEntry`) and an `NvApp::render()` panic (empty Frame-0 payload rejected).
+//! 3. Prerenders workspace example apps (`nativeview-example-kitchen-sink`, `nativeview-studio-workspace`) via
+//!    `--package` with zero compile-time dependency from `nativeview-cli` on `examples/*`.
+//! 4. Validates every emitted `frame0.nv02` via `Frame0File::read_and_validate_bytes` and a cold
 //!    `SkiaBackend` `Frame0File::boot_into_replica` DisplayList round-trip (including both
 //!    `PaintOp::DrawText` and `PaintOp::DrawParagraph`).
 
@@ -14,13 +14,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_abi::SurfaceId;
-use nve_backend_skia::{PaintOp, SkiaBackend};
-use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
-use nve_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::{PaintOp, SkiaBackend};
+use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
 
-fn nve_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_nve")
+fn nv_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_nv")
 }
 
 fn repo_root() -> PathBuf {
@@ -34,7 +34,7 @@ fn repo_root() -> PathBuf {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve-prerender-cli-test-{tag}-{}",
+        "nv-prerender-cli-test-{tag}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -71,7 +71,7 @@ fn verify_frame0_boots_into_skia(
     expected_text: &str,
 ) {
     register_core_tables();
-    let raw = fs::read(path).expect("read prerendered frame0.nve2");
+    let raw = fs::read(path).expect("read prerendered frame0.nv02");
     let (footer, payload) = Frame0File::read_and_validate_bytes(
         &raw,
         core_tables_schema_hash(),
@@ -130,7 +130,7 @@ fn verify_frame0_boots_into_skia(
     );
 }
 
-fn write_external_nve_app_manifest(root: &Path, dir: &Path, pkg_name: &str, lib_name: &str) {
+fn write_external_nv_app_manifest(root: &Path, dir: &Path, pkg_name: &str, lib_name: &str) {
     let abi_path = root.join("packages/core/abi").display().to_string().replace('\\', "/");
     let store_path = root.join("packages/core/store").display().to_string().replace('\\', "/");
     let tables_path = root.join("packages/core/tables").display().to_string().replace('\\', "/");
@@ -149,10 +149,10 @@ name = "{lib_name}"
 crate-type = ["cdylib"]
 
 [dependencies]
-nve-abi = {{ path = "{abi_path}" }}
-nve-store = {{ path = "{store_path}" }}
-nve-tables = {{ path = "{tables_path}" }}
-nve-engine = {{ path = "{engine_path}" }}
+nativeview-abi = {{ path = "{abi_path}" }}
+nativeview-store = {{ path = "{store_path}" }}
+nativeview-tables = {{ path = "{tables_path}" }}
+nativeview-engine = {{ path = "{engine_path}" }}
 
 [profile.dev]
 opt-level = 0
@@ -180,25 +180,25 @@ fn prerender_external_cdylib_from_outside_cwd_config_toml_isolated_target_releas
     let outside_cwd = temp_test_dir("outside-cwd");
     fs::create_dir_all(ext_dir.join("src")).unwrap();
     fs::create_dir_all(ext_dir.join(".cargo")).unwrap();
-    write_external_nve_app_manifest(
+    write_external_nv_app_manifest(
         &root,
         &ext_dir,
-        "ext-nve-prerender-fixture",
+        "ext-nv-prerender-fixture",
         "ext_prerender_fixture_lib",
     );
     // External project `.cargo/config.toml` redirects target-dir to `cfg-target`; invoking from
-    // `outside_cwd` proves `nve prerender --manifest-path` sets `.current_dir(manifest_dir)`.
+    // `outside_cwd` proves `nv prerender --manifest-path` sets `.current_dir(manifest_dir)`.
     fs::write(
         ext_dir.join(".cargo/config.toml"),
         "[build]\ntarget-dir = \"cfg-target\"\n",
     )
     .unwrap();
 
-    let lib_rs = r#"use nve_abi::{FrameId, LayoutEvent, SurfaceId, ValidatedEvents, ROOT_NODE_ID};
-use nve_engine::NveApp;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{register_core_tables, Layout, TextContent, Visual};
+    let lib_rs = r#"use nativeview_abi::{FrameId, LayoutEvent, SurfaceId, ValidatedEvents, ROOT_NODE_ID};
+use nativeview_engine::NvApp;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{register_core_tables, Layout, TextContent, Visual};
 
 pub struct ExternalFixtureApp {
     viewport_w: u32,
@@ -206,7 +206,7 @@ pub struct ExternalFixtureApp {
     frame_buf: Vec<u8>,
 }
 
-impl NveApp for ExternalFixtureApp {
+impl NvApp for ExternalFixtureApp {
     fn create(_surface_id: SurfaceId) -> Self {
         register_core_tables();
         Self {
@@ -261,16 +261,16 @@ impl NveApp for ExternalFixtureApp {
     }
 }
 
-nve_engine::export_nve_app!(ExternalFixtureApp);
+nativeview_engine::export_nv_app!(ExternalFixtureApp);
 "#;
     fs::write(ext_dir.join("src/lib.rs"), lib_rs).unwrap();
 
     let manifest_path = ext_dir.join("Cargo.toml");
-    let out_config = outside_cwd.join("frame0-outside-cwd.nve2");
+    let out_config = outside_cwd.join("frame0-outside-cwd.nv02");
 
     // 1. Invoke `--manifest-path` from `outside_cwd` (outside the external project!) with
     //    `CARGO_TARGET_DIR` unset so `<ext_dir>/.cargo/config.toml` (`cfg-target`) must apply.
-    let output = Command::new(nve_bin())
+    let output = Command::new(nv_bin())
         .current_dir(&outside_cwd)
         .env_remove("CARGO_TARGET_DIR")
         .args(["prerender", "--manifest-path"])
@@ -290,12 +290,12 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
             "99",
         ])
         .output()
-        .expect("run nve prerender --manifest-path from outside cwd");
+        .expect("run nv prerender --manifest-path from outside cwd");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "nve prerender --manifest-path from outside cwd failed:\nstdout: {stdout}\nstderr: {stderr}"
+        "nv prerender --manifest-path from outside cwd failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
     let cfg_dylib = ext_dir
         .join("cfg-target")
@@ -316,8 +316,8 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
     );
 
     // 2. Direct `--dylib` against the built external cdylib (zero Cargo build).
-    let out_direct = outside_cwd.join("frame0-direct.nve2");
-    let output2 = Command::new(nve_bin())
+    let out_direct = outside_cwd.join("frame0-direct.nv02");
+    let output2 = Command::new(nv_bin())
         .current_dir(&outside_cwd)
         .args(["prerender", "--dylib"])
         .arg(&cfg_dylib)
@@ -330,10 +330,10 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
             "852",
         ])
         .output()
-        .expect("run nve prerender --dylib");
+        .expect("run nv prerender --dylib");
     assert!(
         output2.status.success(),
-        "nve prerender --dylib failed:\nstderr: {}",
+        "nv prerender --dylib failed:\nstderr: {}",
         String::from_utf8_lossy(&output2.stderr)
     );
     verify_frame0_boots_into_skia(
@@ -347,8 +347,8 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
 
     // 3. Explicit isolated custom `CARGO_TARGET_DIR` (distinct from workspace target dir) + `--release`.
     let isolated_target = outside_cwd.join("isolated-release-target");
-    let out_release = outside_cwd.join("frame0-release.nve2");
-    let output3 = Command::new(nve_bin())
+    let out_release = outside_cwd.join("frame0-release.nv02");
+    let output3 = Command::new(nv_bin())
         .current_dir(&outside_cwd)
         .env("CARGO_TARGET_DIR", &isolated_target)
         .args(["prerender", "--manifest-path"])
@@ -367,12 +367,12 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
             "84",
         ])
         .output()
-        .expect("run nve prerender --release with isolated CARGO_TARGET_DIR");
+        .expect("run nv prerender --release with isolated CARGO_TARGET_DIR");
     let stdout3 = String::from_utf8_lossy(&output3.stdout);
     let stderr3 = String::from_utf8_lossy(&output3.stderr);
     assert!(
         output3.status.success(),
-        "nve prerender --release with isolated CARGO_TARGET_DIR failed:\nstdout: {stdout3}\nstderr: {stderr3}"
+        "nv prerender --release with isolated CARGO_TARGET_DIR failed:\nstdout: {stdout3}\nstderr: {stderr3}"
     );
     let release_dylib = isolated_target
         .join("release")
@@ -400,7 +400,7 @@ fn prerender_rejects_cdylib_missing_entry_and_panicking_render_cleanly() {
     let root = repo_root();
     let shared_target = active_target_dir(&root);
 
-    // (c) Real cdylib missing `nve_get_interface` (`MissingEntry`).
+    // (c) Real cdylib missing `nv_get_interface` (`MissingEntry`).
     let no_entry_dir = temp_test_dir("missing-entry");
     fs::create_dir_all(no_entry_dir.join("src")).unwrap();
     fs::write(
@@ -424,8 +424,8 @@ crate-type = ["cdylib"]
     )
     .unwrap();
 
-    let out_missing = no_entry_dir.join("should-not-exist.nve2");
-    let missing_out = Command::new(nve_bin())
+    let out_missing = no_entry_dir.join("should-not-exist.nv02");
+    let missing_out = Command::new(nv_bin())
         .current_dir(&no_entry_dir)
         .env("CARGO_TARGET_DIR", &shared_target)
         .args(["prerender", "--manifest-path"])
@@ -436,19 +436,19 @@ crate-type = ["cdylib"]
     let missing_stderr = String::from_utf8_lossy(&missing_out.stderr);
     assert!(
         !missing_out.status.success(),
-        "cdylib without nve_get_interface must fail"
+        "cdylib without nv_get_interface must fail"
     );
     assert!(
         missing_stderr.contains("failed to load cdylib")
-            && missing_stderr.contains("nve_get_interface"),
-        "expected MissingEntry / nve_get_interface diagnostic, got:\n{missing_stderr}"
+            && missing_stderr.contains("nv_get_interface"),
+        "expected MissingEntry / nv_get_interface diagnostic, got:\n{missing_stderr}"
     );
     assert!(!out_missing.exists(), "failed prerender must not write output");
 
-    // (d) Real cdylib that panics inside `NveApp::render()` (caught at FFI -> empty payload -> Err).
+    // (d) Real cdylib that panics inside `NvApp::render()` (caught at FFI -> empty payload -> Err).
     let panic_dir = temp_test_dir("panic-render");
     fs::create_dir_all(panic_dir.join("src")).unwrap();
-    write_external_nve_app_manifest(
+    write_external_nv_app_manifest(
         &root,
         &panic_dir,
         "ext-panic-render",
@@ -456,12 +456,12 @@ crate-type = ["cdylib"]
     );
     fs::write(
         panic_dir.join("src/lib.rs"),
-        r#"use nve_abi::{FrameId, SurfaceId, ValidatedEvents};
-use nve_engine::NveApp;
+        r#"use nativeview_abi::{FrameId, SurfaceId, ValidatedEvents};
+use nativeview_engine::NvApp;
 
 pub struct PanickingApp;
 
-impl NveApp for PanickingApp {
+impl NvApp for PanickingApp {
     fn create(_surface_id: SurfaceId) -> Self {
         Self
     }
@@ -475,13 +475,13 @@ impl NveApp for PanickingApp {
     }
 }
 
-nve_engine::export_nve_app!(PanickingApp);
+nativeview_engine::export_nv_app!(PanickingApp);
 "#,
     )
     .unwrap();
 
-    let out_panic = panic_dir.join("panic-out.nve2");
-    let panic_out = Command::new(nve_bin())
+    let out_panic = panic_dir.join("panic-out.nv02");
+    let panic_out = Command::new(nv_bin())
         .current_dir(&panic_dir)
         .env("CARGO_TARGET_DIR", &shared_target)
         .args(["prerender", "--manifest-path"])
@@ -510,11 +510,11 @@ fn prerender_workspace_example_packages_dynamically_via_package_flag() {
     let out_dir = temp_test_dir("workspace-examples");
 
     for (pkg, expected_text) in [
-        ("nve-example-kitchen-sink", "NVE Kitchen Sink"),
-        ("nve-studio-workspace", "AETHER"),
+        ("nativeview-example-kitchen-sink", "NV Kitchen Sink"),
+        ("nativeview-studio-workspace", "AETHER"),
     ] {
-        let out_file = out_dir.join(format!("{pkg}.nve2"));
-        let output = Command::new(nve_bin())
+        let out_file = out_dir.join(format!("{pkg}.nv02"));
+        let output = Command::new(nv_bin())
             .current_dir(&root)
             .args([
                 "prerender",
@@ -528,12 +528,12 @@ fn prerender_workspace_example_packages_dynamically_via_package_flag() {
                 "800",
             ])
             .output()
-            .expect("run nve prerender --package");
+            .expect("run nv prerender --package");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success(),
-            "nve prerender --package {pkg} failed:\nstdout: {stdout}\nstderr: {stderr}"
+            "nv prerender --package {pkg} failed:\nstdout: {stdout}\nstderr: {stderr}"
         );
         verify_frame0_boots_into_skia(&out_file, 1280.0, 800.0, 0, 0, expected_text);
     }

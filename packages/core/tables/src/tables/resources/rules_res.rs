@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
 
 use crate::interaction::{InteractionState, StateStyleRule};
 use crate::media::{
@@ -109,7 +109,7 @@ impl<'a> Iterator for ResponsiveRulesIter<'a> {
 }
 
 impl FlatResource for ResponsiveRules {
-    const KIND: Key64 = Key64::of("nve.res.responsive_rules");
+    const KIND: Key64 = Key64::of("nv.res.responsive_rules");
     type View<'a> = ResponsiveRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -263,7 +263,7 @@ impl<'a> Iterator for StateRulesIter<'a> {
 }
 
 impl FlatResource for StateRules {
-    const KIND: Key64 = Key64::of("nve.res.state_rules");
+    const KIND: Key64 = Key64::of("nv.res.state_rules");
     type View<'a> = StateRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {

@@ -5,22 +5,22 @@ import PackageDescription
 // Generated Direct-FFI bindings are gitignored: fail fast with the fix on a fresh clone.
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
-    "cxx/include/nve/widgets/WidgetsHybridAbi.generated.h",
-    "apple/Sources/NveWidgetsHostApple/WidgetsHybridSpec.generated.swift",
-    "apple/Sources/NveWidgetsProviderApple/NveWidgetsTables.generated.swift",
+    "cxx/include/nv/widgets/WidgetsHybridAbi.generated.h",
+    "apple/Sources/NativeViewWidgetsHostApple/WidgetsHybridSpec.generated.swift",
+    "apple/Sources/NativeViewWidgetsProviderApple/NvWidgetsTables.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
-    fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
+    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
 }
 
-// Two distinct Apple library products so Main Apps (`NveWidgetsHostApple`) and WidgetKit `.appex`
-// extensions (`NveWidgetsProviderApple`) never collide at link time and extensions never pull in
-// `libnve_runtime` or `WidgetsHost` control-plane symbols.
+// Two distinct Apple library products so Main Apps (`NativeViewWidgetsHostApple`) and WidgetKit `.appex`
+// extensions (`NativeViewWidgetsProviderApple`) never collide at link time and extensions never pull in
+// `libnv_runtime` or `WidgetsHost` control-plane symbols.
 let package = Package(
-    name: "NveWidgetsApple",
+    name: "NativeViewWidgetsApple",
     platforms: [.iOS(.v17), .macOS(.v14), .watchOS(.v10), .visionOS(.v2)],
     products: [
-        .library(name: "NveWidgetsHostApple", targets: ["NveWidgetsHostApple"]),
-        .library(name: "NveWidgetsProviderApple", targets: ["NveWidgetsProviderApple"]),
+        .library(name: "NativeViewWidgetsHostApple", targets: ["NativeViewWidgetsHostApple"]),
+        .library(name: "NativeViewWidgetsProviderApple", targets: ["NativeViewWidgetsProviderApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -37,62 +37,62 @@ let package = Package(
         .target(
             name: "WidgetsHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/WidgetsHybridAbi"
         ),
         .target(
-            name: "CNveWidgetsScene",
+            name: "CNvWidgetsScene",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/CNveWidgetsScene"
+            path: "apple/Sources/CNvWidgetsScene"
         ),
         .target(
-            name: "NveWidgetsHostApple",
+            name: "NativeViewWidgetsHostApple",
             dependencies: [
                 "WidgetsHybridAbi",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveWidgetsHostApple"
+            path: "apple/Sources/NativeViewWidgetsHostApple"
         ),
         .target(
-            name: "NveWidgetsProviderApple",
+            name: "NativeViewWidgetsProviderApple",
             dependencies: [
-                "CNveWidgetsScene",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveAdaptivePaintApple", package: "adaptive-paint"),
-                .product(name: "NveMediaFit", package: "media-fit"),
-                .product(name: "NveImageApple", package: "image"),
-                .product(name: "NveSvgApple", package: "svg"),
-                .product(name: "NveGaugeApple", package: "gauge"),
-                .product(name: "NveProgressApple", package: "progress"),
-                .product(name: "NveDateTextApple", package: "date-text"),
-                .product(name: "NveToggleApple", package: "toggle"),
+                "CNvWidgetsScene",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewImageApple", package: "image"),
+                .product(name: "NativeViewSvgApple", package: "svg"),
+                .product(name: "NativeViewGaugeApple", package: "gauge"),
+                .product(name: "NativeViewProgressApple", package: "progress"),
+                .product(name: "NativeViewDateTextApple", package: "date-text"),
+                .product(name: "NativeViewToggleApple", package: "toggle"),
             ],
-            path: "apple/Sources/NveWidgetsProviderApple"
+            path: "apple/Sources/NativeViewWidgetsProviderApple"
         ),
         .testTarget(
-            name: "NveWidgetsAppleTests",
+            name: "NativeViewWidgetsAppleTests",
             dependencies: [
-                "NveWidgetsHostApple",
-                "NveWidgetsProviderApple",
-                "CNveWidgetsScene",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveAdaptivePaintApple", package: "adaptive-paint"),
-                .product(name: "NveMediaFit", package: "media-fit"),
-                .product(name: "NveImageApple", package: "image"),
-                .product(name: "NveSvgApple", package: "svg"),
-                .product(name: "NveGaugeApple", package: "gauge"),
-                .product(name: "NveProgressApple", package: "progress"),
-                .product(name: "NveDateTextApple", package: "date-text"),
-                .product(name: "NveToggleApple", package: "toggle"),
+                "NativeViewWidgetsHostApple",
+                "NativeViewWidgetsProviderApple",
+                "CNvWidgetsScene",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewImageApple", package: "image"),
+                .product(name: "NativeViewSvgApple", package: "svg"),
+                .product(name: "NativeViewGaugeApple", package: "gauge"),
+                .product(name: "NativeViewProgressApple", package: "progress"),
+                .product(name: "NativeViewDateTextApple", package: "date-text"),
+                .product(name: "NativeViewToggleApple", package: "toggle"),
             ],
-            path: "apple/Tests/NveWidgetsAppleTests"
+            path: "apple/Tests/NativeViewWidgetsAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

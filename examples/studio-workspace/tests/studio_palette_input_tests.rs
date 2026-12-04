@@ -1,22 +1,22 @@
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::path::PathBuf;
 
 use common::{MultiBackendHarness, register_studio_tables};
-use nve_abi::{
-    EventBatchBuf, EventFlags, FrameId, NveMapEntry, NvePropsRef, NveSizeConstraints, NveValue,
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, FrameId, NvMapEntry, NvPropsRef, NvSizeConstraints, NvValue,
     SurfaceId, TimestampUs, ROOT_NODE_ID,
 };
-use nve_text_input::TextInputEventBufExt;
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_interop::PluginRequirement;
-use nve_studio_workspace::{
+use nativeview_text_input::TextInputEventBufExt;
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_interop::PluginRequirement;
+use nativeview_studio_workspace::{
     AccentTheme, ActiveView, LayoutEngineMode, MOBILE_BREAKPOINT_PT, StudioWorkspaceModule,
     fuzzy_score,
 };
-use nve_wire::{DEFAULT_MAX_WIRE_FRAME_BYTES, NveWireFrame, NveWireFrameRef, NveWireKind};
+use nativeview_wire::{DEFAULT_MAX_WIRE_FRAME_BYTES, NvWireFrame, NvWireFrameRef, NvWireKind};
 
 #[test]
 fn responsive_mobile_portrait_layout_at_393pt_collapses_drawers_without_crushing_center() {
@@ -116,16 +116,16 @@ fn responsive_mobile_portrait_layout_at_393pt_collapses_drawers_without_crushing
             scale_factor: 3.0,
         },
     );
-    let mut rep = StoreWireReplica::new(host, nve_tables::tables::core_realization_order());
-    rep.submit_nve2_frame(&first_frame).expect("frame 1");
-    rep.submit_nve2_frame(&mobile_frame).expect("frame 2");
+    let mut rep = StoreWireReplica::new(host, nativeview_tables::tables::core_realization_order());
+    rep.submit_nv02_frame(&first_frame).expect("frame 1");
+    rep.submit_nv02_frame(&mobile_frame).expect("frame 2");
     assert!(
         rep.backend()
             .render_ascii_tree(rep.store())
             .contains("Studio OFF")
     );
 
-    let measured_mobile = app.measure(NveSizeConstraints {
+    let measured_mobile = app.measure(NvSizeConstraints {
         min_w: 0.0,
         max_w: 393.0,
         min_h: 0.0,
@@ -140,10 +140,10 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
 
     let mut snap_app = common::headless_module(SurfaceId::ROOT);
     let f1 = snap_app.render(FrameId(1)).to_vec();
-    let p1 = NveWireFrame::new(NveWireKind::CommandDelta, 1, f1.clone())
+    let p1 = NvWireFrame::new(NvWireKind::CommandDelta, 1, f1.clone())
         .encode()
         .unwrap();
-    let r1 = NveWireFrameRef::decode(&p1, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let r1 = NvWireFrameRef::decode(&p1, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     assert_eq!(r1.payload, f1.as_slice());
 
     let nid = h.find_by_test_id("task-status-2").unwrap();
@@ -159,19 +159,19 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
     assert!(snap_app.dispatch_events(ev.as_validated()));
     let f2_incremental = snap_app.render(FrameId(2)).to_vec();
 
-    let p2 = NveWireFrame::new(NveWireKind::CommandDelta, 2, f2_incremental.clone())
+    let p2 = NvWireFrame::new(NvWireKind::CommandDelta, 2, f2_incremental.clone())
         .encode()
         .unwrap();
-    let r2 = NveWireFrameRef::decode(&p2, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let r2 = NvWireFrameRef::decode(&p2, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     assert_eq!(r2.header.sequence, 2);
     assert_eq!(r2.payload, f2_incremental.as_slice());
 
     assert!(snap_app.dispatch_events(ev.as_validated()));
     let f3_incremental = snap_app.render(FrameId(3)).to_vec();
-    let p3 = NveWireFrame::new(NveWireKind::CommandDelta, 3, f3_incremental.clone())
+    let p3 = NvWireFrame::new(NvWireKind::CommandDelta, 3, f3_incremental.clone())
         .encode()
         .unwrap();
-    let r3 = NveWireFrameRef::decode(&p3, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+    let r3 = NvWireFrameRef::decode(&p3, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     assert_eq!(r3.payload, f3_incremental.as_slice());
 
     let delta_bytes = p3.len();
@@ -197,7 +197,7 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
     let dylib_path = workspace_root.join(format!(
-        "target/debug/{}nve_studio_workspace.{}",
+        "target/debug/{}nativeview_studio_workspace.{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
@@ -211,14 +211,14 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
         .is_none_or(|d_mtime| test_mtime.is_some_and(|t_mtime| d_mtime < t_mtime));
     if dylib_stale {
         let status = std::process::Command::new("cargo")
-            .args(["build", "--locked", "-p", "nve-studio-workspace"])
+            .args(["build", "--locked", "-p", "nativeview-studio-workspace"])
             .current_dir(workspace_root)
             .status()
-            .expect("build nve-studio-workspace cdylib");
+            .expect("build nativeview-studio-workspace cdylib");
         assert!(status.success());
     }
 
-    let mut runtime = nve_interop::InteropRuntime::new();
+    let mut runtime = nativeview_interop::InteropRuntime::new();
     let pid = runtime
         .load_plugin_dynamic("aether-studio", &dylib_path, PluginRequirement::EMBEDDED_COMPONENT)
         .expect("load studio cdylib as plugin");
@@ -231,9 +231,9 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
     assert!(slot.capabilities().dev);
 
     let plugin_entries = [
-        NveMapEntry::new("accent", NveValue::from_str("green")),
-        NveMapEntry::new("layoutEngine", NveValue::from_str("yoga")),
-        NveMapEntry::new("view", NveValue::from_str("stream")),
+        NvMapEntry::new("accent", NvValue::from_str("green")),
+        NvMapEntry::new("layoutEngine", NvValue::from_str("yoga")),
+        NvMapEntry::new("view", NvValue::from_str("stream")),
     ];
     assert!(slot.set_props(&plugin_entries).unwrap());
     let pf1 = slot.render(FrameId(1)).unwrap().to_vec();
@@ -258,8 +258,8 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
         },
     );
     let mut verify_rep =
-        StoreWireReplica::new(verify_host, nve_tables::tables::core_realization_order());
-    verify_rep.submit_nve2_frame(&pf2).unwrap();
+        StoreWireReplica::new(verify_host, nativeview_tables::tables::core_realization_order());
+    verify_rep.submit_nv02_frame(&pf2).unwrap();
     let tree = verify_rep.backend().render_ascii_tree(verify_rep.store());
     assert!(tree.contains("100k Stream"));
     assert!(tree.contains("Active: Yoga (C++20)"));
@@ -285,9 +285,9 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     let mut app = common::headless_module(SurfaceId::ROOT);
     let mut backend = HeadlessBackend::new();
     backend.set_viewport(SurfaceId::ROOT, vp);
-    let mut host = StoreWireReplica::new(backend, nve_tables::tables::core_realization_order());
+    let mut host = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
     let f1 = app.render(FrameId(1)).to_vec();
-    host.submit_nve2_frame(&f1).unwrap();
+    host.submit_nv02_frame(&f1).unwrap();
     assert!(!app.state_snapshot().palette.open);
 
     let send_keydown = |app: &mut StudioWorkspaceModule,
@@ -310,11 +310,11 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
         let handled = host.backend().scene().dispatch_routing_close_request(
             ev.as_validated(),
             &mut close_batch,
-            |batch| nve_abi::DispatchResult::new(app.dispatch_events(batch), app.take_close_request()),
+            |batch| nativeview_abi::DispatchResult::new(app.dispatch_events(batch), app.take_close_request()),
         );
         assert!(handled, "keydown {key:?} not handled");
         let frame = app.render(FrameId(fid)).to_vec();
-        host.submit_nve2_frame(&frame).unwrap();
+        host.submit_nv02_frame(&frame).unwrap();
     };
 
     let type_in = |app: &mut StudioWorkspaceModule,
@@ -328,7 +328,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
         ev.push_text_change(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), text);
         assert!(app.dispatch_events(ev.as_validated()), "text change on '{tid}' not handled");
         let frame = app.render(FrameId(fid)).to_vec();
-        host.submit_nve2_frame(&frame).unwrap();
+        host.submit_nv02_frame(&frame).unwrap();
     };
 
     send_keydown(&mut app, &mut host, "k", true, false, 2);
@@ -366,7 +366,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
         ev.push_submit(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), value);
         assert!(app.dispatch_events(ev.as_validated()), "submit on '{tid}' not handled");
         let frame = app.render(FrameId(fid)).to_vec();
-        host.submit_nve2_frame(&frame).unwrap();
+        host.submit_nv02_frame(&frame).unwrap();
     };
 
     submit_in(&mut app, &mut host, "palette-input", "Accent:", 9);
@@ -410,7 +410,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     );
     assert!(app.dispatch_events(close_enter.as_validated()));
     let frame = app.render(FrameId(18)).to_vec();
-    host.submit_nve2_frame(&frame).unwrap();
+    host.submit_nv02_frame(&frame).unwrap();
     assert!(!app.state_snapshot().palette.open);
     assert_eq!(
         app.state_snapshot().current.studio.accent,
@@ -439,25 +439,25 @@ fn text_input_chat_composer_board_search_create_time_travel_and_snapshot_roundtr
     h.press("board-search-clear");
     assert!(h.ascii().contains("AET-101"));
 
-    h.type_text("board-new-task-input", "Ship NVE_DRAW1 binary vector IR");
+    h.type_text("board-new-task-input", "Ship NV_DRAW1 binary vector IR");
     h.press("board-new-task-submit");
     assert!(h.ascii().contains("AET-105"));
-    assert!(h.ascii().contains("Ship NVE_DRAW1 binary vector IR"));
+    assert!(h.ascii().contains("Ship NV_DRAW1 binary vector IR"));
 
     h.press("tt-undo");
-    assert!(!h.ascii().contains("Ship NVE_DRAW1 binary vector IR"));
+    assert!(!h.ascii().contains("Ship NV_DRAW1 binary vector IR"));
     h.press("tt-redo");
-    assert!(h.ascii().contains("Ship NVE_DRAW1 binary vector IR"));
+    assert!(h.ascii().contains("Ship NV_DRAW1 binary vector IR"));
 
     h.press("nav-engineering");
-    h.type_text("chat-composer-input", "Binary NVE_DRAW1 sparkline is live!");
+    h.type_text("chat-composer-input", "Binary NV_DRAW1 sparkline is live!");
     h.press("chat-composer-send");
-    assert!(h.ascii().contains("Binary NVE_DRAW1 sparkline is live!"));
+    assert!(h.ascii().contains("Binary NV_DRAW1 sparkline is live!"));
 
     h.press("tt-undo");
-    assert!(!h.ascii().contains("Binary NVE_DRAW1 sparkline is live!"));
+    assert!(!h.ascii().contains("Binary NV_DRAW1 sparkline is live!"));
     h.press("tt-redo");
-    assert!(h.ascii().contains("Binary NVE_DRAW1 sparkline is live!"));
+    assert!(h.ascii().contains("Binary NV_DRAW1 sparkline is live!"));
 
     h.press("nav-design");
     h.type_text(
@@ -481,9 +481,9 @@ fn text_input_chat_composer_board_search_create_time_travel_and_snapshot_roundtr
             scale_factor: 1.0,
         },
     );
-    let mut host = StoreWireReplica::new(backend, nve_tables::tables::core_realization_order());
+    let mut host = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
     let f1 = app.render(FrameId(1)).to_vec();
-    host.submit_nve2_frame(&f1).unwrap();
+    host.submit_nv02_frame(&f1).unwrap();
 
     let new_task_nid = host.store().find_by_test_id("board-new-task-input").unwrap();
     let mut ev_type = EventBatchBuf::new();
@@ -495,18 +495,18 @@ fn text_input_chat_composer_board_search_create_time_travel_and_snapshot_roundtr
     );
     assert!(app.dispatch_events(ev_type.as_validated()));
     let f2 = app.render(FrameId(2)).to_vec();
-    host.submit_nve2_frame(&f2).unwrap();
+    host.submit_nv02_frame(&f2).unwrap();
 
     let mut ev_submit = EventBatchBuf::new();
     ev_submit.push_submit(SurfaceId::ROOT, new_task_nid, TimestampUs(32_000), "");
     assert!(app.dispatch_events(ev_submit.as_validated()));
     let _ = app.render(FrameId(3));
 
-    let eng_entries = [NveMapEntry::new("view", NveValue::from_str("engineering"))];
+    let eng_entries = [NvMapEntry::new("view", NvValue::from_str("engineering"))];
     // SAFETY: `eng_entries` outlives the synchronous `set_props` call.
-    assert!(app.set_props(unsafe { NvePropsRef::from_slice(&eng_entries) }));
+    assert!(app.set_props(unsafe { NvPropsRef::from_slice(&eng_entries) }));
     let f4 = app.render(FrameId(4)).to_vec();
-    host.submit_nve2_frame(&f4).unwrap();
+    host.submit_nv02_frame(&f4).unwrap();
     let chat_nid = host.store().find_by_test_id("chat-composer-input").unwrap();
     let mut ev_chat = EventBatchBuf::new();
     ev_chat.push_text_change(

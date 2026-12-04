@@ -3,9 +3,9 @@
 
 use std::cell::Ref;
 
-use nve_store::NodeId;
-use nve_tables::container::ContainerEnv;
-use nve_tables::tables::{ContainerType, Display as NveDisplay};
+use nativeview_store::NodeId;
+use nativeview_tables::container::ContainerEnv;
+use nativeview_tables::tables::{ContainerType, Display as NvDisplay};
 use taffy::geometry::Size;
 use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
@@ -125,7 +125,7 @@ impl<'s> LayoutView<'s> {
             }
             let display = p_style.effective_display();
             let p_ct = p_style.effective_container_type();
-            let is_contents = ix(n) as u32 != tree.root_index && display == NveDisplay::Contents;
+            let is_contents = ix(n) as u32 != tree.root_index && display == NvDisplay::Contents;
             let has_children = !tree.box_children(n).is_empty();
             let boundary_definite = if p_ct == ContainerType::Size
                 && !is_contents
@@ -197,11 +197,11 @@ impl<'s> LayoutView<'s> {
             }
 
             let mut out = match (display, has_children) {
-                (NveDisplay::None, _) => {
+                (NvDisplay::None, _) => {
                     tree.clear_hoisted_children(n);
                     compute_hidden_layout(tree, n)
                 }
-                (NveDisplay::Grid, true) => {
+                (NvDisplay::Grid, true) => {
                     drop(p_style);
                     compute_grid_layout(tree, n, inputs)
                 }

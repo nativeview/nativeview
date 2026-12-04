@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-haptics-web` vibration pattern resolution.
+//! Criterion micro-benchmark for `nativeview-haptics-web` vibration pattern resolution.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,8 +8,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_haptics::{ImpactStyle, NotificationHaptic};
-    use nve_haptics_web::{impact_pattern_ms, notification_pattern_ms};
+    use nativeview_haptics::{ImpactStyle, NotificationHaptic};
+    use nativeview_haptics_web::{impact_pattern_ms, notification_pattern_ms};
 
     fn bench_haptics_web(c: &mut Criterion) {
         let styles = [

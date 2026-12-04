@@ -11,15 +11,15 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_abi::SurfaceId;
-use nve_backend_skia::SkiaBackend;
-use nve_inspector_skia::{InspectorFlags, InspectorState, SkiaInspector};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{FlexDirection, Layout, Position, Visual};
+use nativeview_abi::SurfaceId;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_inspector_skia::{InspectorFlags, InspectorState, SkiaInspector};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{FlexDirection, Layout, Position, Visual};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 

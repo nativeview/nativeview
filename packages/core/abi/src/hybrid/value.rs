@@ -1,35 +1,35 @@
 use crate::DecodeError;
 use crate::value::{
-    BinValueView, BinWriter, NveValueRef, NveValueTag, NveValueTree, encode_bin_value,
+    BinValueView, BinWriter, NvValueRef, NvValueTag, NvValueTree, encode_bin_value,
 };
 
 use super::codec::{HybridCodec, encode_to_vec};
 
-/// Owned dynamic value (`NveValue` in a hybrid spec), held as one validated `NveBinValue`.
+/// Owned dynamic value (`NvValue` in a hybrid spec), held as one validated `NvBinValue`.
 ///
 /// Every constructor validates (or produces) exactly one well-formed value, so encoders embed the
 /// bytes verbatim and [`as_view`](Self::as_view) never re-validates. The default is `null`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NveHybridValue {
+pub struct NvHybridValue {
     bytes: Vec<u8>,
 }
 
-impl Default for NveHybridValue {
+impl Default for NvHybridValue {
     #[inline]
     fn default() -> Self {
         Self::null()
     }
 }
 
-impl NveHybridValue {
+impl NvHybridValue {
     #[inline]
     pub fn null() -> Self {
         Self {
-            bytes: vec![NveValueTag::Null as u8],
+            bytes: vec![NvValueTag::Null as u8],
         }
     }
 
-    /// Validates `bytes` as exactly one `NveBinValue`.
+    /// Validates `bytes` as exactly one `NvBinValue`.
     pub fn from_bin(bytes: Vec<u8>) -> Result<Self, DecodeError> {
         BinValueView::parse(&bytes)?;
         Ok(Self { bytes })
@@ -42,9 +42,9 @@ impl NveHybridValue {
         }
     }
 
-    /// Encodes a C `NveValue` tree. `encode_bin_value` checks the tree as it walks it (tags,
+    /// Encodes a C `NvValue` tree. `encode_bin_value` checks the tree as it walks it (tags,
     /// UTF-8, pointers, depth), so its output is one well-formed value without a re-parse.
-    pub fn from_ffi_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    pub fn from_ffi_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         let mut w = BinWriter::with_capacity(64);
         encode_bin_value(value, &mut w);
         Ok(Self { bytes: w.finish()? })
@@ -70,14 +70,14 @@ impl NveHybridValue {
         self.bytes
     }
 
-    /// The value as a C `NveValue` tree borrowing `self`.
+    /// The value as a C `NvValue` tree borrowing `self`.
     #[inline]
-    pub fn to_tree(&self) -> NveValueTree<'_> {
-        NveValueTree::new(self.as_view())
+    pub fn to_tree(&self) -> NvValueTree<'_> {
+        NvValueTree::new(self.as_view())
     }
 }
 
-impl crate::codec::NveEncode for NveHybridValue {
+impl crate::codec::NvEncode for NvHybridValue {
     #[inline]
     fn encode<W: crate::codec::ByteSink + ?Sized>(
         &self,
@@ -87,7 +87,7 @@ impl crate::codec::NveEncode for NveHybridValue {
     }
 }
 
-impl crate::codec::NveDecode for NveHybridValue {
+impl crate::codec::NvDecode for NvHybridValue {
     const MIN_ENCODED_BYTES: usize = 5;
 
     #[inline]

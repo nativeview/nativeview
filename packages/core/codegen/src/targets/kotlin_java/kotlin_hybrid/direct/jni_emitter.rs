@@ -1,7 +1,7 @@
 //! Android C++20 Direct-First JNI glue (`<Stem>HybridJni.generated.cpp` additions):
-//! - `impl = "rust"`: `Java_dev_nve_hybrid_<Pascal>DirectClient_native*` calling `<Pascal>DirectClient` directly
+//! - `impl = "rust"`: `Java_io_github_nativeview_hybrid_<Pascal>DirectClient_native*` calling `<Pascal>DirectClient` directly
 //! - `impl = "host"`: `<Pascal>JniHostBridge` caching `JavaVM*`, `GlobalRef`, and `jmethodID`s, attaching
-//!   arbitrary OS threads via `nve::host::jni::JniEnvGuard`, registering `NveMod<Pascal>HostOps`, and
+//!   arbitrary OS threads via `nv::host::jni::JniEnvGuard`, registering `NvMod<Pascal>HostOps`, and
 //!   routing async completions and typed events cleanly.
 
 use crate::naming::{c_field_ident, cpp_ident, to_camel_case, to_pascal_case, to_snake_case};
@@ -81,31 +81,31 @@ fn emit_jni_direct_rust_client(
         };
         if method.is_async {
             let is_opt = matches!(eff_ret, HybridType::Optional(_));
-            writeln!(out, "    static std::atomic<uint64_t> _nve_next_req_id{{1u}};");
-            writeln!(out, "    const uint64_t _req_id = _nve_next_req_id.fetch_add(1u, std::memory_order_relaxed);");
+            writeln!(out, "    static std::atomic<uint64_t> _nv_next_req_id{{1u}};");
+            writeln!(out, "    const uint64_t _req_id = _nv_next_req_id.fetch_add(1u, std::memory_order_relaxed);");
             let mut async_args = vec!["_req_id".to_owned()];
             async_args.extend(call_args);
             writeln!(out, "    std::mutex _amu;");
             writeln!(out, "    std::condition_variable _acv;");
             writeln!(out, "    bool _adone = false;");
-            writeln!(out, "    int32_t _ast = NVE_MOD_INTERNAL_ERROR;");
+            writeln!(out, "    int32_t _ast = NV_MOD_INTERNAL_ERROR;");
             if matches!(eff_ret, HybridType::Void) {
                 async_args.push("[&](int32_t _st) { { std::lock_guard<std::mutex> _lk(_amu); _ast = _st; _adone = true; } _acv.notify_one(); }".to_owned());
                 writeln!(out, "    client->{cpp_mname}({});", async_args.join(", "));
                 writeln!(out, "    {{ std::unique_lock<std::mutex> _lk(_amu); _acv.wait(_lk, [&] {{ return _adone; }}); }}");
-                writeln!(out, "    if (_ast < 0) throw nve::host::DirectError(_ast, \"direct async call failed\");");
-                writeln!(out, "    if (_ast != NVE_MOD_OK) throw nve::host::DirectError(NVE_MOD_CODEC, \"unexpected direct async status\");");
+                writeln!(out, "    if (_ast < 0) throw nv::host::DirectError(_ast, \"direct async call failed\");");
+                writeln!(out, "    if (_ast != NV_MOD_OK) throw nv::host::DirectError(NV_MOD_CODEC, \"unexpected direct async status\");");
             } else {
                 let cpp_ret = cpp_owned_type(eff_ret);
                 writeln!(out, "    {cpp_ret} _aval{{}};");
                 async_args.push(format!("[&](int32_t _st, {cpp_ret} _v) {{ {{ std::lock_guard<std::mutex> _lk(_amu); _ast = _st; _aval = std::move(_v); _adone = true; }} _acv.notify_one(); }}"));
                 writeln!(out, "    client->{cpp_mname}({});", async_args.join(", "));
                 writeln!(out, "    {{ std::unique_lock<std::mutex> _lk(_amu); _acv.wait(_lk, [&] {{ return _adone; }}); }}");
-                writeln!(out, "    if (_ast < 0) throw nve::host::DirectError(_ast, \"direct async call failed\");");
+                writeln!(out, "    if (_ast < 0) throw nv::host::DirectError(_ast, \"direct async call failed\");");
                 if is_opt {
-                    writeln!(out, "    if (_ast != NVE_MOD_OK && _ast != NVE_MOD_OK_NONE) throw nve::host::DirectError(NVE_MOD_CODEC, \"unexpected direct async status\");");
+                    writeln!(out, "    if (_ast != NV_MOD_OK && _ast != NV_MOD_OK_NONE) throw nv::host::DirectError(NV_MOD_CODEC, \"unexpected direct async status\");");
                 } else {
-                    writeln!(out, "    if (_ast != NVE_MOD_OK) throw nve::host::DirectError(NVE_MOD_CODEC, \"unexpected direct async status\");");
+                    writeln!(out, "    if (_ast != NV_MOD_OK) throw nv::host::DirectError(NV_MOD_CODEC, \"unexpected direct async status\");");
                 }
                 emit_jni_return(out, "_aval", eff_ret, spec, true);
             }
@@ -137,7 +137,7 @@ fn emit_jni_direct_arg(
         HybridType::U16 => format!("static_cast<uint16_t>({arg})"),
         HybridType::Usize => format!("static_cast<size_t>({arg})"),
         HybridType::I32 => format!("static_cast<int32_t>({arg})"),
-        HybridType::ModStatus => format!("static_cast<NveModStatus>({arg})"),
+        HybridType::ModStatus => format!("static_cast<NvModStatus>({arg})"),
         HybridType::U32 => format!("static_cast<uint32_t>({arg})"),
         HybridType::I64 => format!("static_cast<int64_t>({arg})"),
         HybridType::U64 => format!("static_cast<uint64_t>({arg})"),
@@ -183,7 +183,7 @@ fn emit_jni_direct_host_bridge(
     writeln!(out, "struct {bridge} {{");
     writeln!(out, "  JavaVM* vm = nullptr;");
     writeln!(out, "  jobject reg_obj = nullptr;");
-    writeln!(out, "  NveDirectUnregisterOpsFn unreg_fn = nullptr;");
+    writeln!(out, "  NvDirectUnregisterOpsFn unreg_fn = nullptr;");
     writeln!(out, "  bool registered = false;");
     for method in &m.methods {
         writeln!(out, "  jmethodID mid_{} = nullptr;", c_field_ident(&method.name));
@@ -194,7 +194,7 @@ fn emit_jni_direct_host_bridge(
     if has_async {
         writeln!(out, "  jmethodID mid_cancel = nullptr;");
         writeln!(out, "  std::mutex async_mu;");
-        writeln!(out, "  std::unordered_map<uint64_t, std::pair<NveAsyncBytesDone, void*>> pending;");
+        writeln!(out, "  std::unordered_map<uint64_t, std::pair<NvAsyncBytesDone, void*>> pending;");
     }
     if batch.is_some() {
         writeln!(out, "  jmethodID mid_submit_batch = nullptr;");
@@ -214,8 +214,8 @@ fn emit_jni_direct_host_bridge(
     writeln!(out, "    return it == registry_map().end() ? nullptr : it->second;");
     writeln!(out, "  }}");
     writeln!(out);
-    writeln!(out, "  static uint64_t pack_surface(NveSurfaceToken t) noexcept {{");
-    writeln!(out, "    const NveSurfaceToken c = nve::host::canonicalize_surface_token(t);");
+    writeln!(out, "  static uint64_t pack_surface(NvSurfaceToken t) noexcept {{");
+    writeln!(out, "    const NvSurfaceToken c = nv::host::canonicalize_surface_token(t);");
     writeln!(out, "    return static_cast<uint64_t>(c.surface_id) | (static_cast<uint64_t>(c.reload_gen) << 32u);");
     writeln!(out, "  }}");
     writeln!(out);
@@ -224,7 +224,7 @@ fn emit_jni_direct_host_bridge(
         emit_jni_host_thunk(out, &bridge, method, spec);
     }
     if m.surface_scoped {
-        writeln!(out, "  static void thunk_on_surface_teardown(void* host_ctx, NveSurfaceToken surface) noexcept {{");
+        writeln!(out, "  static void thunk_on_surface_teardown(void* host_ctx, NvSurfaceToken surface) noexcept {{");
         writeln!(out, "    auto* b = static_cast<{bridge}*>(host_ctx);");
         writeln!(out, "    if (!b || !b->vm || !b->reg_obj || !b->mid_on_surface_teardown) return;");
         writeln!(out, "    JniEnvGuard guard(b->vm);");
@@ -234,7 +234,7 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "  }}");
     }
     if has_async {
-        writeln!(out, "  static void thunk_cancel(void* host_ctx, NveSurfaceToken surface, uint64_t request_id) noexcept {{");
+        writeln!(out, "  static void thunk_cancel(void* host_ctx, NvSurfaceToken surface, uint64_t request_id) noexcept {{");
         writeln!(out, "    auto* b = static_cast<{bridge}*>(host_ctx);");
         writeln!(out, "    if (!b || !b->vm || !b->reg_obj || !b->mid_cancel) return;");
         writeln!(out, "    {{ std::lock_guard<std::mutex> lk(b->async_mu); b->pending.erase(request_id); }}");
@@ -256,7 +256,7 @@ fn emit_jni_direct_host_bridge(
     writeln!(out, "  if (!reg_obj) {{ throw_java_exception(env, \"null host registration\"); return 0; }}");
     writeln!(out, "  JavaVM* vm = nullptr;");
     writeln!(out, "  if (env->GetJavaVM(&vm) != JNI_OK || !vm) {{ throw_java_exception(env, \"GetJavaVM failed\"); return 0; }}");
-    writeln!(out, "  nve::host::jni::JniLocalRef<jclass> cls(env, env->GetObjectClass(reg_obj));");
+    writeln!(out, "  nv::host::jni::JniLocalRef<jclass> cls(env, env->GetObjectClass(reg_obj));");
     writeln!(out, "  if (!cls || env->ExceptionCheck()) return 0;");
     writeln!(out, "  auto b = std::make_shared<{bridge}>();");
     writeln!(out, "  b->vm = vm;");
@@ -278,22 +278,22 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "  if (!b->mid_{f} || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
     }
     if m.surface_scoped {
-        writeln!(out, "  b->mid_on_surface_teardown = env->GetMethodID(cls.get(), \"_nveDispatchSurfaceTeardown\", \"(J)V\");");
+        writeln!(out, "  b->mid_on_surface_teardown = env->GetMethodID(cls.get(), \"_nvDispatchSurfaceTeardown\", \"(J)V\");");
         writeln!(out, "  if (!b->mid_on_surface_teardown || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
     }
     if has_async {
-        writeln!(out, "  b->mid_cancel = env->GetMethodID(cls.get(), \"_nveDispatchCancel\", \"(JJ)V\");");
+        writeln!(out, "  b->mid_cancel = env->GetMethodID(cls.get(), \"_nvDispatchCancel\", \"(JJ)V\");");
         writeln!(out, "  if (!b->mid_cancel || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
     }
     if batch.is_some() {
-        writeln!(out, "  b->mid_submit_batch = env->GetMethodID(cls.get(), \"_nveDispatchBatch\", \"(J[B)[B\");");
+        writeln!(out, "  b->mid_submit_batch = env->GetMethodID(cls.get(), \"_nvDispatchBatch\", \"(J[B)[B\");");
         writeln!(out, "  if (!b->mid_submit_batch || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
     }
-    writeln!(out, "  b->ops.abi_version = NVE_DIRECT_ABI_VERSION;");
+    writeln!(out, "  b->ops.abi_version = NV_DIRECT_ABI_VERSION;");
     writeln!(out, "  b->ops.struct_size = static_cast<uint32_t>(sizeof({ops}));");
     writeln!(out, "  b->ops.interface_id = {svc_const};");
     let reserved_val = if m.surface_scoped {
-        "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+        "NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"
     } else {
         "0u"
     };
@@ -327,11 +327,11 @@ fn emit_jni_direct_host_bridge(
 
     writeln!(out, "JNIEXPORT jint JNICALL {cls_jni}_nativeRegisterHost(JNIEnv*, jclass, jlong reg_fn_ptr, jlong unreg_fn_ptr, jlong wire_reg_fn_ptr, jlong bridge_ptr) {{");
     writeln!(out, "  auto b = {bridge}::lookup(bridge_ptr);");
-    writeln!(out, "  auto reg_fn = reinterpret_cast<NveDirectRegisterOpsFn>(reg_fn_ptr);");
-    writeln!(out, "  auto unreg_fn = reinterpret_cast<NveDirectUnregisterOpsFn>(unreg_fn_ptr);");
-    writeln!(out, "  auto wire_reg_fn = reinterpret_cast<NveDirectRegisterWireBridgeFn>(wire_reg_fn_ptr);");
-    writeln!(out, "  if (!b || !reg_fn) return NVE_MOD_NULL_HANDLE;");
-    writeln!(out, "  const int32_t rc = nve_mod_{snake}_register(reg_fn, &b->ops);");
+    writeln!(out, "  auto reg_fn = reinterpret_cast<NvDirectRegisterOpsFn>(reg_fn_ptr);");
+    writeln!(out, "  auto unreg_fn = reinterpret_cast<NvDirectUnregisterOpsFn>(unreg_fn_ptr);");
+    writeln!(out, "  auto wire_reg_fn = reinterpret_cast<NvDirectRegisterWireBridgeFn>(wire_reg_fn_ptr);");
+    writeln!(out, "  if (!b || !reg_fn) return NV_MOD_NULL_HANDLE;");
+    writeln!(out, "  const int32_t rc = nv_mod_{snake}_register(reg_fn, &b->ops);");
     if m.emit_wire {
         writeln!(out, "  if (rc >= 0) {{ b->unreg_fn = unreg_fn; b->registered = true; if (wire_reg_fn != nullptr) {{ (void)wire_reg_fn({svc_const}, {hash_const}, &{pascal}HostRegistration::wire_to_direct_{snake}); }} }}");
     } else {
@@ -346,7 +346,7 @@ fn emit_jni_direct_host_bridge(
     writeln!(out, "  std::shared_ptr<{bridge}> b;");
     writeln!(out, "  {{ std::lock_guard<std::mutex> lk({bridge}::registry_mu()); auto it = {bridge}::registry_map().find(bridge_ptr); if (it != {bridge}::registry_map().end()) {{ b = std::move(it->second); {bridge}::registry_map().erase(it); }} }}");
     writeln!(out, "  if (!b) return;");
-    writeln!(out, "  if (b->registered && b->unreg_fn) {{ (void)nve_mod_{snake}_unregister(b->unreg_fn, &b->ops); b->registered = false; }}");
+    writeln!(out, "  if (b->registered && b->unreg_fn) {{ (void)nv_mod_{snake}_unregister(b->unreg_fn, &b->ops); b->registered = false; }}");
     if has_async {
         writeln!(out, "  {{ std::lock_guard<std::mutex> lk(b->async_mu); b->pending.clear(); }}");
     }
@@ -358,24 +358,24 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "JNIEXPORT void JNICALL {cls_jni}_nativeCompleteAsync(JNIEnv* env, jclass, jlong bridge_ptr, jlong req_id, jint status, jbyteArray payload) {{");
         writeln!(out, "  auto b = {bridge}::lookup(bridge_ptr);");
         writeln!(out, "  if (!b) return;");
-        writeln!(out, "  NveAsyncBytesDone done_fn = nullptr; void* done_ctx = nullptr;");
+        writeln!(out, "  NvAsyncBytesDone done_fn = nullptr; void* done_ctx = nullptr;");
         writeln!(out, "  {{ std::lock_guard<std::mutex> lk(b->async_mu); auto it = b->pending.find(static_cast<uint64_t>(req_id)); if (it == b->pending.end()) return; done_fn = it->second.first; done_ctx = it->second.second; b->pending.erase(it); }}");
         writeln!(out, "  std::vector<uint8_t> bytes;");
         writeln!(out, "  int32_t eff_status = static_cast<int32_t>(status);");
-        writeln!(out, "  if (payload != nullptr) {{ const jsize n = env->GetArrayLength(payload); if (n > 0) {{ bytes.resize(static_cast<size_t>(n)); env->GetByteArrayRegion(payload, 0, n, reinterpret_cast<jbyte*>(bytes.data())); if (env->ExceptionCheck()) {{ env->ExceptionClear(); bytes.clear(); eff_status = NVE_MOD_INTERNAL_ERROR; }} }} }}");
-        writeln!(out, "  nve::host::invoke_async_done(done_fn, done_ctx, static_cast<uint64_t>(req_id), eff_status, bytes);");
+        writeln!(out, "  if (payload != nullptr) {{ const jsize n = env->GetArrayLength(payload); if (n > 0) {{ bytes.resize(static_cast<size_t>(n)); env->GetByteArrayRegion(payload, 0, n, reinterpret_cast<jbyte*>(bytes.data())); if (env->ExceptionCheck()) {{ env->ExceptionClear(); bytes.clear(); eff_status = NV_MOD_INTERNAL_ERROR; }} }} }}");
+        writeln!(out, "  nv::host::invoke_async_done(done_fn, done_ctx, static_cast<uint64_t>(req_id), eff_status, bytes);");
         writeln!(out, "}}");
         writeln!(out);
     }
 
     if !m.events.is_empty() {
         writeln!(out, "JNIEXPORT jint JNICALL {cls_jni}_nativeEmitEvent(JNIEnv* env, jclass, jlong sink_fn_ptr, jlong sink_ctx_ptr, jlong target_token, jint event_id, jboolean retained, jbyteArray payload) {{");
-        writeln!(out, "  NveDirectEventSink sink{{reinterpret_cast<void*>(sink_ctx_ptr), reinterpret_cast<NveDirectEventSinkFn>(sink_fn_ptr)}};");
+        writeln!(out, "  NvDirectEventSink sink{{reinterpret_cast<void*>(sink_ctx_ptr), reinterpret_cast<NvDirectEventSinkFn>(sink_fn_ptr)}};");
         writeln!(out, "  const uint64_t raw = static_cast<uint64_t>(target_token);");
-        writeln!(out, "  NveSurfaceToken target{{static_cast<uint32_t>(raw & 0xFFFFFFFFu), static_cast<uint32_t>(raw >> 32u)}};");
+        writeln!(out, "  NvSurfaceToken target{{static_cast<uint32_t>(raw & 0xFFFFFFFFu), static_cast<uint32_t>(raw >> 32u)}};");
         writeln!(out, "  std::vector<uint8_t> bytes;");
-        writeln!(out, "  if (payload != nullptr) {{ const jsize n = env->GetArrayLength(payload); if (n > 0) {{ bytes.resize(static_cast<size_t>(n)); env->GetByteArrayRegion(payload, 0, n, reinterpret_cast<jbyte*>(bytes.data())); if (env->ExceptionCheck()) {{ env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }} }} }}");
-        writeln!(out, "  return static_cast<jint>(nve::host::push_direct_event(sink, target, {svc_const}, static_cast<uint32_t>(event_id), retained != JNI_FALSE, bytes));");
+        writeln!(out, "  if (payload != nullptr) {{ const jsize n = env->GetArrayLength(payload); if (n > 0) {{ bytes.resize(static_cast<size_t>(n)); env->GetByteArrayRegion(payload, 0, n, reinterpret_cast<jbyte*>(bytes.data())); if (env->ExceptionCheck()) {{ env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }} }} }}");
+        writeln!(out, "  return static_cast<jint>(nv::host::push_direct_event(sink, target, {svc_const}, static_cast<uint32_t>(event_id), retained != JNI_FALSE, bytes));");
         writeln!(out, "}}");
         writeln!(out);
     }
@@ -392,7 +392,7 @@ fn emit_jni_host_thunk(
 ) {
     let f = c_field_ident(&method.name);
     let ret = DirectReturnSpec::classify(method, spec);
-    let mut params = vec!["void* host_ctx".to_owned(), "NveSurfaceToken surface".to_owned()];
+    let mut params = vec!["void* host_ctx".to_owned(), "NvSurfaceToken surface".to_owned()];
     if method.is_async {
         params.push("uint64_t request_id".to_owned());
     }
@@ -400,32 +400,32 @@ fn emit_jni_host_thunk(
         push_c11_direct_params(&mut params, &p.name, &p.ty, spec);
     }
     if method.is_async {
-        params.push("NveAsyncBytesDone on_done".to_owned());
+        params.push("NvAsyncBytesDone on_done".to_owned());
         params.push("void* done_ctx".to_owned());
     } else {
         if let Some(pod) = ret.sync_out_pod() {
             params.push(format!("{}* out_ok", c11_pod_type(pod)));
         }
         if ret.uses_sync_ok_sink() {
-            params.push("NveBytesSink on_ok".to_owned());
+            params.push("NvBytesSink on_ok".to_owned());
             params.push("void* ok_ctx".to_owned());
         }
         if ret.uses_sync_err_sink() {
-            params.push("NveBytesSink on_err".to_owned());
+            params.push("NvBytesSink on_err".to_owned());
             params.push("void* err_ctx".to_owned());
         }
     }
 
     writeln!(out, "  static int32_t thunk_{f}({}) noexcept {{", params.join(", "));
     writeln!(out, "    auto* b = static_cast<{bridge}*>(host_ctx);");
-    writeln!(out, "    if (!b || !b->vm || !b->reg_obj || !b->mid_{f}) return NVE_MOD_NULL_HANDLE;");
+    writeln!(out, "    if (!b || !b->vm || !b->reg_obj || !b->mid_{f}) return NV_MOD_NULL_HANDLE;");
     writeln!(out, "    JniEnvGuard guard(b->vm);");
-    writeln!(out, "    if (!guard) return NVE_MOD_INTERNAL_ERROR;");
+    writeln!(out, "    if (!guard) return NV_MOD_INTERNAL_ERROR;");
     writeln!(out, "    JNIEnv* env = guard.env();");
     writeln!(out, "    try {{");
     let mut jargs = vec!["static_cast<jlong>(pack_surface(surface))".to_owned()];
     if method.is_async {
-        writeln!(out, "      if (!on_done) return NVE_MOD_INVALID_ARG;");
+        writeln!(out, "      if (!on_done) return NV_MOD_INVALID_ARG;");
         jargs.push("static_cast<jlong>(request_id)".to_owned());
     }
     for (idx, p) in method.params.iter().enumerate() {
@@ -433,15 +433,15 @@ fn emit_jni_host_thunk(
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => match &p.ty {
                 HybridType::Bool => {
-                    writeln!(out, "      if ({pn} > 1u) return NVE_MOD_INVALID_ARG;");
+                    writeln!(out, "      if ({pn} > 1u) return NV_MOD_INVALID_ARG;");
                     jargs.push(format!("static_cast<jboolean>({pn} ? JNI_TRUE : JNI_FALSE)"));
                 }
                 HybridType::Enum(e) => {
-                    writeln!(out, "      if (!is_valid_{e}({pn})) return NVE_MOD_INVALID_ARG;");
+                    writeln!(out, "      if (!is_valid_{e}({pn})) return NV_MOD_INVALID_ARG;");
                     jargs.push(format!("static_cast<jint>({pn})"));
                 }
                 HybridType::ModStatus => {
-                    writeln!(out, "      if (!nve::host::is_valid_mod_status({pn})) return NVE_MOD_INVALID_ARG;");
+                    writeln!(out, "      if (!nv::host::is_valid_mod_status({pn})) return NV_MOD_INVALID_ARG;");
                     jargs.push(format!("static_cast<jint>({pn})"));
                 }
                 HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 => {
@@ -453,58 +453,58 @@ fn emit_jni_host_thunk(
                 HybridType::Struct(s) => {
                     writeln!(out, "      WireWriter _w{idx};");
                     writeln!(out, "      {s}::from_abi({pn}).encode_wire(_w{idx});");
-                    writeln!(out, "      if (!_w{idx}.ok()) return NVE_MOD_CODEC;");
-                    writeln!(out, "      nve::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, to_jbyte_array(env, _w{idx}.bytes()));");
-                    writeln!(out, "      if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }}");
+                    writeln!(out, "      if (!_w{idx}.ok()) return NV_MOD_CODEC;");
+                    writeln!(out, "      nv::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, to_jbyte_array(env, _w{idx}.bytes()));");
+                    writeln!(out, "      if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }}");
                     jargs.push(format!("_j{idx}.get()"));
                 }
                 _ => {}
             },
             DirectParamKind::Str => {
-                writeln!(out, "      if (!nve::host::valid_slice({pn}_ptr, {pn}_len) || ({pn}_len > 0u && !nve_utf8_valid({pn}_ptr, {pn}_len))) return NVE_MOD_INVALID_ARG;");
-                writeln!(out, "      nve::host::jni::JniLocalRef<jstring> _j{idx}(env, java_string(env, std::string_view({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len)));");
-                writeln!(out, "      if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }}");
+                writeln!(out, "      if (!nv::host::valid_slice({pn}_ptr, {pn}_len) || ({pn}_len > 0u && !nv_utf8_valid({pn}_ptr, {pn}_len))) return NV_MOD_INVALID_ARG;");
+                writeln!(out, "      nv::host::jni::JniLocalRef<jstring> _j{idx}(env, java_string(env, std::string_view({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len)));");
+                writeln!(out, "      if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }}");
                 jargs.push(format!("_j{idx}.get()"));
             }
             DirectParamKind::Bytes | DirectParamKind::WireEncoded => {
-                writeln!(out, "      if (!nve::host::valid_slice({pn}_ptr, {pn}_len)) return NVE_MOD_INVALID_ARG;");
-                writeln!(out, "      nve::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, to_jbyte_array(env, {pn}_len ? std::span<const uint8_t>({pn}_ptr, {pn}_len) : std::span<const uint8_t>{{}}));");
-                writeln!(out, "      if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }}");
+                writeln!(out, "      if (!nv::host::valid_slice({pn}_ptr, {pn}_len)) return NV_MOD_INVALID_ARG;");
+                writeln!(out, "      nv::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, to_jbyte_array(env, {pn}_len ? std::span<const uint8_t>({pn}_ptr, {pn}_len) : std::span<const uint8_t>{{}}));");
+                writeln!(out, "      if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }}");
                 jargs.push(format!("_j{idx}.get()"));
             }
             DirectParamKind::OptStr => {
-                writeln!(out, "      if ({pn}_is_some > 1u) return NVE_MOD_INVALID_ARG;");
-                writeln!(out, "      nve::host::jni::JniLocalRef<jstring> _j{idx}(env, nullptr);");
-                writeln!(out, "      if ({pn}_is_some) {{ if (!nve::host::valid_slice({pn}_ptr, {pn}_len) || ({pn}_len > 0u && !nve_utf8_valid({pn}_ptr, {pn}_len))) return NVE_MOD_INVALID_ARG; _j{idx}.reset(java_string(env, std::string_view({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len))); if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }} }}");
+                writeln!(out, "      if ({pn}_is_some > 1u) return NV_MOD_INVALID_ARG;");
+                writeln!(out, "      nv::host::jni::JniLocalRef<jstring> _j{idx}(env, nullptr);");
+                writeln!(out, "      if ({pn}_is_some) {{ if (!nv::host::valid_slice({pn}_ptr, {pn}_len) || ({pn}_len > 0u && !nv_utf8_valid({pn}_ptr, {pn}_len))) return NV_MOD_INVALID_ARG; _j{idx}.reset(java_string(env, std::string_view({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len))); if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }} }}");
                 jargs.push(format!("_j{idx}.get()"));
             }
             DirectParamKind::OptBytes => {
-                writeln!(out, "      if ({pn}_is_some > 1u) return NVE_MOD_INVALID_ARG;");
-                writeln!(out, "      nve::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, nullptr);");
-                writeln!(out, "      if ({pn}_is_some) {{ if (!nve::host::valid_slice({pn}_ptr, {pn}_len)) return NVE_MOD_INVALID_ARG; _j{idx}.reset(to_jbyte_array(env, {pn}_len ? std::span<const uint8_t>({pn}_ptr, {pn}_len) : std::span<const uint8_t>{{}})); if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }} }}");
+                writeln!(out, "      if ({pn}_is_some > 1u) return NV_MOD_INVALID_ARG;");
+                writeln!(out, "      nv::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, nullptr);");
+                writeln!(out, "      if ({pn}_is_some) {{ if (!nv::host::valid_slice({pn}_ptr, {pn}_len)) return NV_MOD_INVALID_ARG; _j{idx}.reset(to_jbyte_array(env, {pn}_len ? std::span<const uint8_t>({pn}_ptr, {pn}_len) : std::span<const uint8_t>{{}})); if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }} }}");
                 jargs.push(format!("_j{idx}.get()"));
             }
             DirectParamKind::OptPod { inner, .. } => {
-                writeln!(out, "      if ({pn}.is_some > 1u) return NVE_MOD_INVALID_ARG;");
-                writeln!(out, "      nve::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, nullptr);");
+                writeln!(out, "      if ({pn}.is_some > 1u) return NV_MOD_INVALID_ARG;");
+                writeln!(out, "      nv::host::jni::JniLocalRef<jbyteArray> _j{idx}(env, nullptr);");
                 writeln!(out, "      if ({pn}.is_some) {{");
                 match &inner {
-                    HybridType::Bool => writeln!(out, "        if ({pn}.value > 1u) return NVE_MOD_INVALID_ARG;"),
-                    HybridType::Enum(e) => writeln!(out, "        if (!is_valid_{e}({pn}.value)) return NVE_MOD_INVALID_ARG;"),
-                    HybridType::ModStatus => writeln!(out, "        if (!nve::host::is_valid_mod_status({pn}.value)) return NVE_MOD_INVALID_ARG;"),
+                    HybridType::Bool => writeln!(out, "        if ({pn}.value > 1u) return NV_MOD_INVALID_ARG;"),
+                    HybridType::Enum(e) => writeln!(out, "        if (!is_valid_{e}({pn}.value)) return NV_MOD_INVALID_ARG;"),
+                    HybridType::ModStatus => writeln!(out, "        if (!nv::host::is_valid_mod_status({pn}.value)) return NV_MOD_INVALID_ARG;"),
                     _ => {}
                 }
                 writeln!(out, "        WireWriter _w{idx}; auto _v = {};", match &inner {
                     HybridType::Bool => format!("({pn}.value != 0u)"),
                     HybridType::Enum(e) => format!("decode_{e}({pn}.value)"),
-                    HybridType::ModStatus => format!("nve::host::decode_mod_status_abi({pn}.value)"),
+                    HybridType::ModStatus => format!("nv::host::decode_mod_status_abi({pn}.value)"),
                     HybridType::Struct(s) => format!("{s}::from_abi({pn}.value)"),
                     _ => format!("{pn}.value"),
                 });
                 emit_cpp_wire_write(out, "        ", &format!("_w{idx}"), "_v", &inner, spec);
-                writeln!(out, "        if (!_w{idx}.ok()) return NVE_MOD_CODEC;");
+                writeln!(out, "        if (!_w{idx}.ok()) return NV_MOD_CODEC;");
                 writeln!(out, "        _j{idx}.reset(to_jbyte_array(env, _w{idx}.bytes()));");
-                writeln!(out, "        if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }}");
+                writeln!(out, "        if (!_j{idx} || env->ExceptionCheck()) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }}");
                 writeln!(out, "      }}");
                 jargs.push(format!("_j{idx}.get()"));
             }
@@ -515,38 +515,38 @@ fn emit_jni_host_thunk(
         // Insert pending entry ONLY after all arguments converted cleanly (zero leak on invalid arg / OOM).
         writeln!(out, "      {{ std::lock_guard<std::mutex> lk(b->async_mu); b->pending[request_id] = {{on_done, done_ctx}}; }}");
         writeln!(out, "      const jint _rc = env->CallIntMethod(b->reg_obj, b->mid_{f}, {});", jargs.join(", "));
-        writeln!(out, "      if (env->ExceptionCheck()) {{ env->ExceptionClear(); std::lock_guard<std::mutex> lk(b->async_mu); b->pending.erase(request_id); return NVE_MOD_INTERNAL_ERROR; }}");
-        writeln!(out, "      if (_rc != NVE_MOD_OK) {{ std::lock_guard<std::mutex> lk(b->async_mu); b->pending.erase(request_id); return _rc < 0 ? static_cast<int32_t>(_rc) : NVE_MOD_CODEC; }}");
-        writeln!(out, "      return NVE_MOD_OK;");
+        writeln!(out, "      if (env->ExceptionCheck()) {{ env->ExceptionClear(); std::lock_guard<std::mutex> lk(b->async_mu); b->pending.erase(request_id); return NV_MOD_INTERNAL_ERROR; }}");
+        writeln!(out, "      if (_rc != NV_MOD_OK) {{ std::lock_guard<std::mutex> lk(b->async_mu); b->pending.erase(request_id); return _rc < 0 ? static_cast<int32_t>(_rc) : NV_MOD_CODEC; }}");
+        writeln!(out, "      return NV_MOD_OK;");
     } else {
-        writeln!(out, "      nve::host::jni::JniLocalRef<jbyteArray> _resp(env, static_cast<jbyteArray>(env->CallObjectMethod(b->reg_obj, b->mid_{f}, {})));", jargs.join(", "));
-        writeln!(out, "      if (env->ExceptionCheck() || !_resp) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }}");
+        writeln!(out, "      nv::host::jni::JniLocalRef<jbyteArray> _resp(env, static_cast<jbyteArray>(env->CallObjectMethod(b->reg_obj, b->mid_{f}, {})));", jargs.join(", "));
+        writeln!(out, "      if (env->ExceptionCheck() || !_resp) {{ if (env->ExceptionCheck()) env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }}");
         writeln!(out, "      const jsize _len = env->GetArrayLength(_resp.get());");
         writeln!(out, "      std::vector<uint8_t> _buf(_len > 0 ? static_cast<size_t>(_len) : 0u);");
-        writeln!(out, "      if (_len > 0) {{ env->GetByteArrayRegion(_resp.get(), 0, _len, reinterpret_cast<jbyte*>(_buf.data())); if (env->ExceptionCheck()) {{ env->ExceptionClear(); return NVE_MOD_INTERNAL_ERROR; }} }}");
-        writeln!(out, "      if (_buf.size() < 4u) return NVE_MOD_CODEC;");
+        writeln!(out, "      if (_len > 0) {{ env->GetByteArrayRegion(_resp.get(), 0, _len, reinterpret_cast<jbyte*>(_buf.data())); if (env->ExceptionCheck()) {{ env->ExceptionClear(); return NV_MOD_INTERNAL_ERROR; }} }}");
+        writeln!(out, "      if (_buf.size() < 4u) return NV_MOD_CODEC;");
         writeln!(out, "      WireReader _rr(_buf);");
         writeln!(out, "      const int32_t _st = _rr.read_i32();");
         writeln!(out, "      [[maybe_unused]] const std::span<const uint8_t> _pay(_buf.data() + 4u, _buf.size() - 4u);");
         writeln!(out, "      if (_st < 0) {{");
         if ret.err == DirectErrKind::String {
-            writeln!(out, "        (void)nve::host::invoke_bytes_sink(on_err, err_ctx, _pay);");
+            writeln!(out, "        (void)nv::host::invoke_bytes_sink(on_err, err_ctx, _pay);");
         }
         writeln!(out, "        return _st;");
         writeln!(out, "      }}");
         if ret.is_option_ok() {
-            writeln!(out, "      if (_st == NVE_MOD_OK_NONE) {{ return _pay.empty() ? NVE_MOD_OK_NONE : NVE_MOD_CODEC; }}");
+            writeln!(out, "      if (_st == NV_MOD_OK_NONE) {{ return _pay.empty() ? NV_MOD_OK_NONE : NV_MOD_CODEC; }}");
         }
-        writeln!(out, "      if (_st != NVE_MOD_OK) return NVE_MOD_CODEC;");
+        writeln!(out, "      if (_st != NV_MOD_OK) return NV_MOD_CODEC;");
         match &ret.ok {
-            DirectOkKind::Void => writeln!(out, "      return _pay.empty() ? NVE_MOD_OK : NVE_MOD_CODEC;"),
+            DirectOkKind::Void => writeln!(out, "      return _pay.empty() ? NV_MOD_OK : NV_MOD_CODEC;"),
             DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
-                writeln!(out, "      if (!out_ok) return NVE_MOD_INVALID_ARG;");
+                writeln!(out, "      if (!out_ok) return NV_MOD_INVALID_ARG;");
                 writeln!(out, "      {} _val{{}};", cpp_owned_type(ty));
                 emit_cpp_wire_read(out, "      ", "_rr", "_val", ty, spec);
-                writeln!(out, "      if (!_rr.require_end()) return NVE_MOD_CODEC;");
+                writeln!(out, "      if (!_rr.require_end()) return NV_MOD_CODEC;");
                 writeln!(out, "      *out_ok = {};", cpp_to_c11_scalar("_val", ty));
-                writeln!(out, "      return NVE_MOD_OK;");
+                writeln!(out, "      return NV_MOD_OK;");
             }
             DirectOkKind::Str
             | DirectOkKind::OptStr
@@ -554,13 +554,13 @@ fn emit_jni_host_thunk(
             | DirectOkKind::OptBytes
             | DirectOkKind::WireEncoded(_)
             | DirectOkKind::OptWireEncoded(_) => {
-                writeln!(out, "      return nve::host::invoke_bytes_sink(on_ok, ok_ctx, _pay);");
+                writeln!(out, "      return nv::host::invoke_bytes_sink(on_ok, ok_ctx, _pay);");
             }
         }
     }
     writeln!(out, "    }} catch (...) {{");
     writeln!(out, "      if (env->ExceptionCheck()) env->ExceptionClear();");
-    writeln!(out, "      return NVE_MOD_INTERNAL_ERROR;");
+    writeln!(out, "      return NV_MOD_INTERNAL_ERROR;");
     writeln!(out, "    }}");
     writeln!(out, "  }}");
 }

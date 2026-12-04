@@ -1,12 +1,12 @@
-// Host-side unit tests for `UiKitAppSceneHost` (`NveAppSceneUiKit.mm`), exercising
+// Host-side unit tests for `UiKitAppSceneHost` (`NvAppSceneUiKit.mm`), exercising
 // ingress validation against single-source `APP_SCENE_SURFACE_POLICY`, honest capabilities,
 // hibernated singleton re-presentation, outside-dismiss handling, reanchor checks, and
 // host-scoped teardown UAF safety.
 
-#include "NveAppSceneUiKit.h"
-#include "nve_app_scene_uikit_core.h"
+#include "NvAppSceneUiKit.h"
+#include "nv_app_scene_uikit_core.h"
 
-#include <nve/app_scene/app_scene_policy.h>
+#include <nv/app_scene/app_scene_policy.h>
 
 #include <cassert>
 #include <cstdio>
@@ -15,10 +15,10 @@
 #include <unordered_map>
 #include <vector>
 
-struct NveAppSceneUiKitHost {
+struct NvAppSceneUiKitHost {
   bool destroyed{false};
   struct ActivePresentation {
-    nve_app_scene_uikit_dismiss_cb cb{nullptr};
+    nv_app_scene_uikit_dismiss_cb cb{nullptr};
     void* ctx{nullptr};
   };
   std::unordered_map<uint32_t, ActivePresentation> active;
@@ -34,7 +34,7 @@ struct FakeCoreState {
   int destroys{0};
   std::string last_badge;
   bool badge_cleared{false};
-  std::vector<NveAppSceneUiKitHost*> hosts;
+  std::vector<NvAppSceneUiKitHost*> hosts;
 };
 
 FakeCoreState g_fake;
@@ -43,13 +43,13 @@ FakeCoreState g_fake;
 
 extern "C" {
 
-NveAppSceneUiKitHost* nve_app_scene_uikit_host_create(void) {
-  auto* h = new NveAppSceneUiKitHost();
+NvAppSceneUiKitHost* nv_app_scene_uikit_host_create(void) {
+  auto* h = new NvAppSceneUiKitHost();
   g_fake.hosts.push_back(h);
   return h;
 }
 
-void nve_app_scene_uikit_host_destroy(NveAppSceneUiKitHost* host) {
+void nv_app_scene_uikit_host_destroy(NvAppSceneUiKitHost* host) {
   if (host == nullptr) return;
   host->destroyed = true;
   for (auto& kv : host->active) {
@@ -60,7 +60,7 @@ void nve_app_scene_uikit_host_destroy(NveAppSceneUiKitHost* host) {
   g_fake.destroys += 1;
 }
 
-void nve_app_scene_uikit_capabilities(NveAppSceneUiKitCapabilities* out_caps) {
+void nv_app_scene_uikit_capabilities(NvAppSceneUiKitCapabilities* out_caps) {
   memset(out_caps, 0, sizeof(*out_caps));
   out_caps->supports_multi_surface = true;
   out_caps->supports_anchored_flyout = true;
@@ -70,7 +70,7 @@ void nve_app_scene_uikit_capabilities(NveAppSceneUiKitCapabilities* out_caps) {
   out_caps->supports_app_badge = true;
 }
 
-int32_t nve_app_scene_uikit_set_badge(const char* label_utf8, size_t label_len) {
+int32_t nv_app_scene_uikit_set_badge(const char* label_utf8, size_t label_len) {
   if (label_utf8 == nullptr || label_len == 0u) {
     g_fake.last_badge.clear();
     g_fake.badge_cleared = true;
@@ -78,11 +78,11 @@ int32_t nve_app_scene_uikit_set_badge(const char* label_utf8, size_t label_len) 
     g_fake.last_badge.assign(label_utf8, label_len);
     g_fake.badge_cleared = false;
   }
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_list_displays(
-    NveAppSceneUiKitDisplayInfo* out_buf, size_t cap, size_t* out_count) {
+int32_t nv_app_scene_uikit_list_displays(
+    NvAppSceneUiKitDisplayInfo* out_buf, size_t cap, size_t* out_count) {
   if (cap > 0u && out_buf != nullptr) {
     memset(&out_buf[0], 0, sizeof(out_buf[0]));
     out_buf[0].display_id = 1u;
@@ -97,56 +97,56 @@ int32_t nve_app_scene_uikit_list_displays(
   } else {
     *out_count = 0u;
   }
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_request_secondary_scene(
+int32_t nv_app_scene_uikit_request_secondary_scene(
     const char* /*key*/, size_t /*len*/, uint32_t /*sid*/) {
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_present_popover(
-    NveAppSceneUiKitHost* host, uint32_t surface_id, NveAppSceneUiKitRect /*anchor*/,
+int32_t nv_app_scene_uikit_present_popover(
+    NvAppSceneUiKitHost* host, uint32_t surface_id, NvAppSceneUiKitRect /*anchor*/,
     float /*w*/, float /*h*/, uint8_t /*edge*/, bool /*transient*/,
-    nve_app_scene_uikit_dismiss_cb on_dismiss, void* dismiss_ctx) {
+    nv_app_scene_uikit_dismiss_cb on_dismiss, void* dismiss_ctx) {
   g_fake.popover_presents += 1;
   host->active[surface_id] = {on_dismiss, dismiss_ctx};
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_reanchor_popover(
-    NveAppSceneUiKitHost* host, uint32_t surface_id, NveAppSceneUiKitRect /*anchor*/,
+int32_t nv_app_scene_uikit_reanchor_popover(
+    NvAppSceneUiKitHost* host, uint32_t surface_id, NvAppSceneUiKitRect /*anchor*/,
     uint8_t /*edge*/) {
-  if (host->active.find(surface_id) == host->active.end()) return NVE_APP_SCENE_UIKIT_NOT_FOUND;
+  if (host->active.find(surface_id) == host->active.end()) return NV_APP_SCENE_UIKIT_NOT_FOUND;
   g_fake.reanchors += 1;
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_present_sheet(
-    NveAppSceneUiKitHost* host, uint32_t surface_id, const char* /*title*/, size_t /*len*/,
+int32_t nv_app_scene_uikit_present_sheet(
+    NvAppSceneUiKitHost* host, uint32_t surface_id, const char* /*title*/, size_t /*len*/,
     float /*w*/, float /*h*/, bool /*transient*/,
-    nve_app_scene_uikit_dismiss_cb on_dismiss, void* dismiss_ctx) {
+    nv_app_scene_uikit_dismiss_cb on_dismiss, void* dismiss_ctx) {
   g_fake.sheet_presents += 1;
   host->active[surface_id] = {on_dismiss, dismiss_ctx};
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_dismiss_presented(NveAppSceneUiKitHost* host, uint32_t surface_id) {
+int32_t nv_app_scene_uikit_dismiss_presented(NvAppSceneUiKitHost* host, uint32_t surface_id) {
   g_fake.dismisses += 1;
   host->active.erase(surface_id);
-  return NVE_APP_SCENE_UIKIT_OK;
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
-int32_t nve_app_scene_uikit_focus_surface(uint32_t /*surface_id*/) {
-  return NVE_APP_SCENE_UIKIT_OK;
+int32_t nv_app_scene_uikit_focus_surface(uint32_t /*surface_id*/) {
+  return NV_APP_SCENE_UIKIT_OK;
 }
 
 }  // extern "C"
 
 int main() {
-  using namespace nve::app_scene::apple;
-  using namespace nve::hybrid;
-  const NveSurfaceToken tok{1u, 1u};
+  using namespace nv::app_scene::apple;
+  using namespace nv::hybrid;
+  const NvSurfaceToken tok{1u, 1u};
 
   {
     UiKitAppSceneHost host;
@@ -160,11 +160,11 @@ int main() {
     bool caught = false;
     try {
       SurfaceOpenSpec bad{};
-      bad.surfaceKey = std::string(NVE_MAX_SURFACE_KEY_BYTES + 1u, 'a');
+      bad.surfaceKey = std::string(NV_MAX_SURFACE_KEY_BYTES + 1u, 'a');
       bad.initialBounds = ScreenRect{0.0f, 0.0f, 300.0f, 200.0f};
       host.openSurface(tok, bad);
-    } catch (const nve::host::DirectError& e) {
-      caught = (e.code() == NVE_MOD_INVALID_ARG);
+    } catch (const nv::host::DirectError& e) {
+      caught = (e.code() == NV_MOD_INVALID_ARG);
     }
     assert(caught);
 
@@ -175,8 +175,8 @@ int main() {
       bad.flags = 0x1000u;  // unknown WindowFlags bit
       bad.initialBounds = ScreenRect{0.0f, 0.0f, 300.0f, 200.0f};
       host.openSurface(tok, bad);
-    } catch (const nve::host::DirectError& e) {
-      caught = (e.code() == NVE_MOD_INVALID_ARG);
+    } catch (const nv::host::DirectError& e) {
+      caught = (e.code() == NV_MOD_INVALID_ARG);
     }
     assert(caught);
 
@@ -211,7 +211,7 @@ int main() {
     assert(g_fake.reanchors == 1);
 
     // Simulate native outside dismissal -> must hibernate (not delete), and reopen re-presents (B7).
-    NveAppSceneUiKitHost* core = g_fake.hosts.back();
+    NvAppSceneUiKitHost* core = g_fake.hosts.back();
     auto cb = core->active[fid].cb;
     void* ctx = core->active[fid].ctx;
     core->active.erase(fid);
@@ -230,8 +230,8 @@ int main() {
     caught = false;
     try {
       host.setSurfaceTitle(tok, fid, std::string_view("a\0b", 3u));
-    } catch (const nve::host::DirectError& e) {
-      caught = (e.code() == NVE_MOD_INVALID_ARG);
+    } catch (const nv::host::DirectError& e) {
+      caught = (e.code() == NV_MOD_INVALID_ARG);
     }
     assert(caught);
   }

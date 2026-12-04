@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nve_abi::schema::{AbiFileDescriptor, AbiVtableDescriptor};
+use nativeview_abi::schema::{AbiFileDescriptor, AbiVtableDescriptor};
 
 use super::{
     FieldLayout, Model, RecordLayout, Shape, Ty, Width, round_up, shape_of,

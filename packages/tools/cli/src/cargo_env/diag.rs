@@ -1,4 +1,4 @@
-//! Structured Cargo compiler diagnostics (`--message-format=json-render-diagnostics`) for `nve dev`.
+//! Structured Cargo compiler diagnostics (`--message-format=json-render-diagnostics`) for `nv dev`.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -155,7 +155,7 @@ pub(crate) fn parse_compiler_diagnostics_from_json(stdout: &[u8]) -> Vec<Compile
     if errors.is_empty() { others } else { errors }
 }
 
-/// Builds an NVE app's `cdylib` using its resolved [`AppContext`] (`manifest_path`,
+/// Builds an NV app's `cdylib` using its resolved [`AppContext`] (`manifest_path`,
 /// `has_lockfile`, `target_directory`, `package_name`, `package_id`, `lib_name`), returning either
 /// its authoritative path or `(summary_message, structured_diagnostics)` (falling back to stderr
 /// tail for linker/manifest errors).

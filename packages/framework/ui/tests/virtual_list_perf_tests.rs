@@ -1,5 +1,5 @@
 //! Zero-allocation performance guards for `RowHeights`, `VirtualListState`, and real mounted
-//! `VirtualList` (`DioxusSurface` + `HeadlessBackend`) using `nve_test_support`'s process-wide
+//! `VirtualList` (`DioxusSurface` + `HeadlessBackend`) using `nativeview_test_support`'s process-wide
 //! `measure_process_allocs` (allocation count and allocated bytes).
 //!
 //! All checks execute sequentially inside a single `#[test]` entry point so no concurrent libtest
@@ -11,12 +11,12 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::UiHarness;
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
-use nve_test_support::measure_process_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::measure_process_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static LAST_LIVE_MUTATE_ALLOCS: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LAST_LIVE_MUTATE_BYTES: AtomicUsize = AtomicUsize::new(usize::MAX);

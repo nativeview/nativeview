@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-linking-web` URL allowlist validation.
+//! Criterion micro-benchmark for `nativeview-linking-web` URL allowlist validation.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,13 +8,13 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_linking_web::{is_allowed_web_url_scheme, validate_web_url};
+    use nativeview_linking_web::{is_allowed_web_url_scheme, validate_web_url};
 
     fn bench_linking_web(c: &mut Criterion) {
         let urls = [
-            "https://nve.dev/docs",
+            "https://nv.dev/docs",
             "http://localhost:8080",
-            "mailto:dev@nve.dev",
+            "mailto:dev@nv.dev",
             "tel:+15551234567",
             "javascript:alert(1)",
             "data:text/html,hi",

@@ -1,5 +1,5 @@
 {
-  "name": "nve-web-kit-example",
+  "name": "nativeview-web-kit-example",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@nativeview/embed-card": "file:../../../target/embed-card-web-pkg",
-    "@nve/web": "file:..",
+    "@nativeview/web": "file:..",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

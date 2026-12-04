@@ -1,4 +1,4 @@
-//! Shared Cargo metadata, `AppContext`, `NveSdkRoot`, target-directory, and artifact build helpers.
+//! Shared Cargo metadata, `AppContext`, `NvSdkRoot`, target-directory, and artifact build helpers.
 
 pub(crate) mod app_context;
 pub(crate) mod artifact;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::OnceLock;
 
-pub(crate) use app_context::{resolve_app_and_sdk, AppContext, AppSelector, NveSdkRoot};
+pub(crate) use app_context::{resolve_app_and_sdk, AppContext, AppSelector, NvSdkRoot};
 pub(crate) use artifact::{
     build_artifact, build_artifact_with_rustc_args, build_artifact_with_siblings,
     build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
@@ -31,7 +31,7 @@ pub(crate) struct CargoMetadata {
     pub resolve_deps: HashMap<String, Vec<String>>,
 }
 
-/// Package metadata relevant to `nve` (`cdylib` / `bin` targets, features, `[package.metadata.nve]`).
+/// Package metadata relevant to `nv` (`cdylib` / `bin` targets, features, `[package.metadata.nativeview]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CargoPackageInfo {
     pub id: String,
@@ -214,7 +214,7 @@ pub(crate) fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, Strin
                 .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
                 .collect();
             let host_module = pkg
-                .pointer("/metadata/nve/host_module")
+                .pointer("/metadata/nativeview/host_module")
                 .and_then(serde_json::Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())

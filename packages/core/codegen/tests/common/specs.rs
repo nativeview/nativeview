@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use nve_codegen::{parse_hybrid_rust_spec, HybridFileSpec};
+use nativeview_codegen::{parse_hybrid_rust_spec, HybridFileSpec};
 
 pub const EMBEDDED_SWITCH_SPEC: &str = r#"
 /**
@@ -134,9 +134,9 @@ pub fn assert_balanced_delimiters(label: &str, code: &str) {
 }
 
 pub const COUNTER_CARD_HYBRID_SPEC: &str = r#"
-#[nve_hybrid_spec(namespace = "dev.nve.components")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.components")]
 pub mod counter_card {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum CounterVariant {
         Solid = 0,
@@ -144,15 +144,15 @@ pub mod counter_card {
         Ghost = 2,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct CounterBadge {
         pub label: String,
         pub priority: i32,
     }
 
-    /// Interactive counter card rendered natively by NVE.
-    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_get_interface_counter_card")]
-    pub trait NveCounterCardSpec {
+    /// Interactive counter card rendered natively by NV.
+    #[nv_hybrid_view(name = "NvCounterCard", symbol = "nv_get_interface_counter_card")]
+    pub trait NvCounterCardSpec {
         /// Initial counter value.
         #[prop(default = 0)]
         fn initial_count(&self) -> i32;

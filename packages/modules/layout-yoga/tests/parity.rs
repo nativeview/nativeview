@@ -14,15 +14,15 @@ mod require_yoga;
 
 use std::sync::Arc;
 
-use nve_abi::{EventSet, InteractionEvent, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::{
+use nativeview_abi::{EventSet, InteractionEvent, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::tables::{
     AlignItems, FlexDirection, Interaction, JustifyContent, Layout, TextContent, Typography,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_layout::{StoreLayoutEngine, TextMeasurer};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_layout::{StoreLayoutEngine, TextMeasurer};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use rect_parity::assert_rect_parity;
 use require_yoga::require_yoga_or_skip;
 
@@ -242,7 +242,7 @@ fn parity_custom_text_measurer_wrapping_and_dynamic_text_updates() {
     };
 
     let measurer: Arc<dyn TextMeasurer> =
-        Arc::new(|text: &str, style: &nve_layout::TextStyle<&str>, max_width: Option<f32>| {
+        Arc::new(|text: &str, style: &nativeview_layout::TextStyle<&str>, max_width: Option<f32>| {
             if text.is_empty() {
                 return (0.0, 0.0);
             }

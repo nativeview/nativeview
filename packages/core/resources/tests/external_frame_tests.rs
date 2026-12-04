@@ -1,20 +1,20 @@
 //! Unit, zero-allocation (`CountingAlloc`), and multi-threaded refcount/backpressure stress tests
-//! for `nve_resources::external_frame`.
+//! for `nativeview_resources::external_frame`.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameError, ExternalFrameLease, ExternalTextureId, FrameBackingKind,
     FrameBackpressureGate, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
-    LatestFrameSlot, NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_FRAME_FLAG_CPU_MAPPABLE,
-    NVE_FRAME_FLAG_GPU_BACKED, NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_VERSION,
+    LatestFrameSlot, NvFramePlane, NvMappedPlane, NvVideoFrame, NV_FRAME_FLAG_CPU_MAPPABLE,
+    NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED, NV_VIDEO_FRAME_VERSION,
 };
-use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 struct RefCounters {
     retains: AtomicUsize,
@@ -37,15 +37,15 @@ unsafe extern "C" fn test_release(ctx: *mut c_void) {
     assert!(prev > 0, "double-release detected!");
 }
 
-fn make_raw_frame(counters: &RefCounters, seq: u64) -> NveVideoFrame {
-    NveVideoFrame {
-        version: NVE_VIDEO_FRAME_VERSION,
+fn make_raw_frame(counters: &RefCounters, seq: u64) -> NvVideoFrame {
+    NvVideoFrame {
+        version: NV_VIDEO_FRAME_VERSION,
         plane_count: 2,
         pixel_format: FramePixelFormat::Nv12 as u8,
         color_space: FrameColorSpace::Rec709 as u8,
         transfer: FrameTransfer::Srgb as u8,
         color_range: FrameColorRange::Video as u8,
-        flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_MIRRORED,
+        flags: NV_FRAME_FLAG_GPU_BACKED | NV_FRAME_FLAG_MIRRORED,
         _pad0: 0,
         width: 1920,
         height: 1080,
@@ -55,19 +55,19 @@ fn make_raw_frame(counters: &RefCounters, seq: u64) -> NveVideoFrame {
         timestamp_ns: seq * 16_666_666,
         frame_seq: seq,
         planes: [
-            NveFramePlane {
+            NvFramePlane {
                 offset: 0,
                 stride_bytes: 1920,
                 pixel_stride: 1,
                 _pad: 0,
             },
-            NveFramePlane {
+            NvFramePlane {
                 offset: 1920 * 1080,
                 stride_bytes: 1920,
                 pixel_stride: 2,
                 _pad: 0,
             },
-            NveFramePlane::default(),
+            NvFramePlane::default(),
         ],
         backing_kind: FrameBackingKind::Iosurface as u8,
         _pad2: [0; 3],
@@ -115,19 +115,19 @@ fn external_texture_id_and_cpu_frame_mapping_work() {
         timestamp_ns: 1_000,
         frame_seq: 9,
         planes: [
-            NveFramePlane {
+            NvFramePlane {
                 offset: 0,
                 stride_bytes: 4,
                 pixel_stride: 1,
                 _pad: 0,
             },
-            NveFramePlane {
+            NvFramePlane {
                 offset: 8,
                 stride_bytes: 4,
                 pixel_stride: 2,
                 _pad: 0,
             },
-            NveFramePlane::default(),
+            NvFramePlane::default(),
         ],
     };
     let lease = ExternalFrameLease::from_cpu_buffer(desc, buf).unwrap();
@@ -276,7 +276,7 @@ fn multithreaded_refcount_and_backpressure_stress_zero_leaks() {
         consumers.push(thread::spawn(move || {
             while !done.load(Ordering::Acquire) || slot.has_frame() {
                 if let Some(peeked) = slot.peek_latest() {
-                    assert_eq!(peeked.frame().flags & NVE_FRAME_FLAG_CPU_MAPPABLE, 0);
+                    assert_eq!(peeked.frame().flags & NV_FRAME_FLAG_CPU_MAPPABLE, 0);
                     drop(peeked);
                 }
                 if let Some(taken) = slot.take_latest() {
@@ -356,7 +356,7 @@ fn raw_borrowed_and_owned_safety_and_cpu_mappable_flag_guards() {
 
     // CPU_MAPPABLE flag without `map_cpu_fn` is rejected at validate().
     let mut bad_cpu = make_raw_frame(&counters, 14);
-    bad_cpu.flags |= NVE_FRAME_FLAG_CPU_MAPPABLE;
+    bad_cpu.flags |= NV_FRAME_FLAG_CPU_MAPPABLE;
     bad_cpu.map_cpu_fn = None;
     assert_eq!(
         bad_cpu.validate(),
@@ -400,14 +400,14 @@ fn odd_dimensions_and_per_plane_chroma_stride_validation() {
                 timestamp_ns: 1,
                 frame_seq: 1,
                 planes: [
-                    NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 },
-                    NveFramePlane {
+                    NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 },
+                    NvFramePlane {
                         offset: y_bytes as u32,
                         stride_bytes: uv_stride,
                         pixel_stride: 2,
                         _pad: 0,
                     },
-                    NveFramePlane::default(),
+                    NvFramePlane::default(),
                 ],
             },
             vec![0xABu8; y_bytes + uv_bytes].into_boxed_slice(),
@@ -435,14 +435,14 @@ fn odd_dimensions_and_per_plane_chroma_stride_validation() {
                 timestamp_ns: 2,
                 frame_seq: 2,
                 planes: [
-                    NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 },
-                    NveFramePlane {
+                    NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 },
+                    NvFramePlane {
                         offset: y_bytes as u32,
                         stride_bytes: yuv_c_stride,
                         pixel_stride: 2,
                         _pad: 0,
                     },
-                    NveFramePlane {
+                    NvFramePlane {
                         offset: (y_bytes + c_bytes) as u32,
                         stride_bytes: yuv_c_stride,
                         pixel_stride: 2,
@@ -488,9 +488,9 @@ fn odd_dimensions_and_per_plane_chroma_stride_validation() {
     yuv_bad.plane_count = 3;
     yuv_bad.width = 3;
     yuv_bad.height = 3;
-    yuv_bad.planes[0] = NveFramePlane { offset: 0, stride_bytes: 3, pixel_stride: 1, _pad: 0 };
-    yuv_bad.planes[1] = NveFramePlane { offset: 9, stride_bytes: 3, pixel_stride: 2, _pad: 0 };
-    yuv_bad.planes[2] = NveFramePlane { offset: 15, stride_bytes: 2, pixel_stride: 2, _pad: 0 }; // min is 3
+    yuv_bad.planes[0] = NvFramePlane { offset: 0, stride_bytes: 3, pixel_stride: 1, _pad: 0 };
+    yuv_bad.planes[1] = NvFramePlane { offset: 9, stride_bytes: 3, pixel_stride: 2, _pad: 0 };
+    yuv_bad.planes[2] = NvFramePlane { offset: 15, stride_bytes: 2, pixel_stride: 2, _pad: 0 }; // min is 3
     assert_eq!(
         yuv_bad.validate(),
         Err(ExternalFrameError::InvalidStride { plane: 2, stride: 2 })
@@ -514,7 +514,7 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
     }
     unsafe extern "C" fn h_map(
         ctx: *mut c_void,
-        out_planes: *mut NveMappedPlane,
+        out_planes: *mut NvMappedPlane,
         _max_planes: u32,
         out_count: *mut u32,
     ) -> bool {
@@ -525,7 +525,7 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
             match h.mode {
                 0 => {
                     // Wrong plane count (1 != frame.plane_count == 2)
-                    *out_planes = NveMappedPlane {
+                    *out_planes = NvMappedPlane {
                         data: h.buf.as_ptr(),
                         len: 4,
                         stride_bytes: 4,
@@ -536,14 +536,14 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
                 }
                 1 => {
                     // Null data pointer with non-zero length
-                    *out_planes = NveMappedPlane {
+                    *out_planes = NvMappedPlane {
                         data: std::ptr::null(),
                         len: 4,
                         stride_bytes: 4,
                         pixel_stride: 1,
                         _pad: 0,
                     };
-                    *out_planes.add(1) = NveMappedPlane {
+                    *out_planes.add(1) = NvMappedPlane {
                         data: h.buf.as_ptr(),
                         len: 4,
                         stride_bytes: 4,
@@ -554,14 +554,14 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
                 }
                 2 => {
                     // Oversized len (> isize::MAX)
-                    *out_planes = NveMappedPlane {
+                    *out_planes = NvMappedPlane {
                         data: h.buf.as_ptr(),
                         len: (isize::MAX as usize) + 1,
                         stride_bytes: 4,
                         pixel_stride: 1,
                         _pad: 0,
                     };
-                    *out_planes.add(1) = NveMappedPlane {
+                    *out_planes.add(1) = NvMappedPlane {
                         data: h.buf.as_ptr(),
                         len: 4,
                         stride_bytes: 4,
@@ -572,14 +572,14 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
                 }
                 _ => {
                     // Valid: plane 0 empty (null allowed when len == 0), plane 1 normal
-                    *out_planes = NveMappedPlane {
+                    *out_planes = NvMappedPlane {
                         data: std::ptr::null(),
                         len: 0,
                         stride_bytes: 4,
                         pixel_stride: 1,
                         _pad: 0,
                     };
-                    *out_planes.add(1) = NveMappedPlane {
+                    *out_planes.add(1) = NvMappedPlane {
                         data: h.buf.as_ptr(),
                         len: 4,
                         stride_bytes: 4,
@@ -599,14 +599,14 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
             unmaps: AtomicUsize::new(0),
             buf: [7u8; 8],
         };
-        let raw = NveVideoFrame {
-            version: NVE_VIDEO_FRAME_VERSION,
+        let raw = NvVideoFrame {
+            version: NV_VIDEO_FRAME_VERSION,
             plane_count: 2,
             pixel_format: FramePixelFormat::Nv12 as u8,
             color_space: FrameColorSpace::Rec709 as u8,
             transfer: FrameTransfer::Srgb as u8,
             color_range: FrameColorRange::Video as u8,
-            flags: NVE_FRAME_FLAG_CPU_MAPPABLE,
+            flags: NV_FRAME_FLAG_CPU_MAPPABLE,
             _pad0: 0,
             width: 4,
             height: 2,
@@ -616,9 +616,9 @@ fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
             timestamp_ns: 0,
             frame_seq: u64::from(mode),
             planes: [
-                NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 },
-                NveFramePlane { offset: 8, stride_bytes: 4, pixel_stride: 2, _pad: 0 },
-                NveFramePlane::default(),
+                NvFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 },
+                NvFramePlane { offset: 8, stride_bytes: 4, pixel_stride: 2, _pad: 0 },
+                NvFramePlane::default(),
             ],
             backing_kind: FrameBackingKind::CpuBuffer as u8,
             _pad2: [0; 3],
@@ -667,9 +667,9 @@ fn multithreaded_cpu_frame_backing_clone_map_and_drop_stress() {
             timestamp_ns: 42,
             frame_seq: 77,
             planes: [
-                NveFramePlane { offset: 0, stride_bytes: 64, pixel_stride: 4, _pad: 0 },
-                NveFramePlane::default(),
-                NveFramePlane::default(),
+                NvFramePlane { offset: 0, stride_bytes: 64, pixel_stride: 4, _pad: 0 },
+                NvFramePlane::default(),
+                NvFramePlane::default(),
             ],
         },
         vec![0x5Au8; 16 * 64].into_boxed_slice(),

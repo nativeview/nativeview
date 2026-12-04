@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-  namespace = "dev.nve.nitroui.example"
+  namespace = "io.github.nativeview.nitroui.example"
   compileSdk = 36
   ndkVersion = "29.0.14206865"
   defaultConfig {
-    applicationId = "dev.nve.nitroui.example"
+    applicationId = "io.github.nativeview.nitroui.example"
     minSdk = 26
     targetSdk = 36
     versionCode = 1

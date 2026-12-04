@@ -1,7 +1,7 @@
 //! Accessible [`Tooltip`] component with `accessibilityRole="tooltip"`, `aria-describedby`
 //! delivered onto the real focusable control via [`TooltipTriggerContext`], live pointer hover
 //! (350ms delay, 0ms warm-group skip, 100ms hover-grace bridge over tooltip content) timed by
-//! [`nve_timer`] on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
+//! [`nativeview_timer`] on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
 //! and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
 use dioxus_core::{try_consume_context, EventHandler};
@@ -12,11 +12,11 @@ use dioxus_core_macro::Props;
 #[cfg(feature = "overlays")]
 use dioxus_signals::CopyValue;
 #[cfg(feature = "overlays")]
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_tables::tables::PointerEvents;
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::tables::PointerEvents;
 #[cfg(feature = "overlays")]
-use nve_tables::tables::OverlayLayer;
+use nativeview_tables::tables::OverlayLayer;
 
 #[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
@@ -159,11 +159,11 @@ pub fn Tooltip(
     #[props(default)] viewport: Option<Viewport>,
     #[props(default)] position_options: Option<PositionOptions>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let base_id = use_instance_id("nve-tooltip", test_id.as_deref());
+    let base_id = use_instance_id("nv-tooltip", test_id.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let bubble_id = format!("{base_id}-bubble");
 
@@ -245,7 +245,7 @@ pub fn Tooltip(
             TooltipDelayAction::ScheduleClose(ms) => (ms, false),
         };
         let task = spawn(async move {
-            nve_timer::sleep_ms(delay_ms).await;
+            nativeview_timer::sleep_ms(delay_ms).await;
             pending.write_unchecked().take();
             let mut st = delay_state.write_unchecked();
             let fired = if opening { st.on_open_timer() } else { st.on_close_timer() };
@@ -290,7 +290,7 @@ pub fn Tooltip(
     let wrap_style = TypedStyle::new()
         .flex_col()
         .gap(theme.spacing.xs)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let focus_border = theme.border.focus;
     let trigger_style = if wrapper_trigger {
@@ -355,13 +355,13 @@ pub fn Tooltip(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             view {
                 id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 tab_index: wrapper_tab_index,
                 aria_describedby: wrapper_described_by,
-                nve_style: trigger_style,
+                nv_style: trigger_style,
                 onpointerenter: move |_| {
                     let act = delay_state
                         .write_unchecked()
@@ -424,8 +424,8 @@ pub fn Tooltip(
                             id: "{bubble_id}",
                             test_id: "{bubble_id}",
                             accessibility_role: "tooltip",
-                            nve_table: tip_table,
-                            nve_style: tip_style,
+                            nv_table: tip_table,
+                            nv_style: tip_style,
                             onpointerenter: move |_| {
                                 let act = delay_state.write_unchecked().on_bubble_enter();
                                 apply_action(act);
@@ -439,7 +439,7 @@ pub fn Tooltip(
                                 apply_action(act);
                             },
                             text {
-                                nve_style: tip_text_style,
+                                nv_style: tip_text_style,
                                 "{content}"
                             }
                         }

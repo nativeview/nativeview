@@ -1,4 +1,4 @@
-// Unit tests for `nve::host::ComponentRegistry` (`SlotMask128`, `PaintComponent`,
+// Unit tests for `nv::host::ComponentRegistry` (`SlotMask128`, `PaintComponent`,
 // `NativeViewComponent`, O(1) `primary_slot` dispatch, precedence, zero-plugin fast path,
 // resource-dirty routing, and epoch-change cleanup).
 #include <array>
@@ -10,67 +10,67 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/component_registry.hpp"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/component_registry.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 
 constexpr uint8_t kPubFlag = 1u << 1u;
 constexpr uint32_t kPaintADefaults[2] = {0u, 0u};
 constexpr uint8_t kPaintAEffects[2] = {0x02u, 0x02u};
-constexpr char kPaintAName[] = "nve.test.paint_a";
-constexpr NveTableDesc kPaintADesc = {
-    xxh64(kPaintAName), xxh64("schema:nve.test.paint_a:v1"), kPaintAName,
+constexpr char kPaintAName[] = "nv.test.paint_a";
+constexpr NvTableDesc kPaintADesc = {
+    xxh64(kPaintAName), xxh64("schema:nv.test.paint_a:v1"), kPaintAName,
     static_cast<uint32_t>(sizeof(kPaintAName) - 1u), 1u, kPubFlag, 2u, 110u, 0u, 0x01u,
     kPaintADefaults, kPaintAEffects,
 };
-constexpr FieldSpec kPaintARes = field(0u, 0u, 32u, NVE_FIELD_RESOURCE);
+constexpr FieldSpec kPaintARes = field(0u, 0u, 32u, NV_FIELD_RESOURCE);
 
 constexpr uint32_t kPaintBDefaults[1] = {0u};
 constexpr uint8_t kPaintBEffects[1] = {0x02u};
-constexpr char kPaintBName[] = "nve.test.paint_b";
-constexpr NveTableDesc kPaintBDesc = {
-    xxh64(kPaintBName), xxh64("schema:nve.test.paint_b:v1"), kPaintBName,
+constexpr char kPaintBName[] = "nv.test.paint_b";
+constexpr NvTableDesc kPaintBDesc = {
+    xxh64(kPaintBName), xxh64("schema:nv.test.paint_b:v1"), kPaintBName,
     static_cast<uint32_t>(sizeof(kPaintBName) - 1u), 1u, kPubFlag, 1u, 115u, 0u, 0x01u,
     kPaintBDefaults, kPaintBEffects,
 };
-constexpr FieldSpec kPaintBRes = field(0u, 0u, 32u, NVE_FIELD_RESOURCE);
+constexpr FieldSpec kPaintBRes = field(0u, 0u, 32u, NV_FIELD_RESOURCE);
 
 constexpr uint32_t kNativeDefaults[1] = {0u};
 constexpr uint8_t kNativeEffects[1] = {0x02u};
-constexpr char kNativeName[] = "nve.test.native_view";
-constexpr NveTableDesc kNativeDesc = {
-    xxh64(kNativeName), xxh64("schema:nve.test.native_view:v1"), kNativeName,
+constexpr char kNativeName[] = "nv.test.native_view";
+constexpr NvTableDesc kNativeDesc = {
+    xxh64(kNativeName), xxh64("schema:nv.test.native_view:v1"), kNativeName,
     static_cast<uint32_t>(sizeof(kNativeName) - 1u), 1u, kPubFlag, 1u, 120u, 0u, 0u,
     kNativeDefaults, kNativeEffects,
 };
-constexpr FieldSpec kNativeVal = field(0u, 0u, 32u, NVE_FIELD_U32);
+constexpr FieldSpec kNativeVal = field(0u, 0u, 32u, NV_FIELD_U32);
 
 constexpr uint32_t kModDefaults[1] = {0u};
 constexpr uint8_t kModEffects[1] = {0x02u};
-constexpr char kModLowName[] = "nve.test.mod_low";
-constexpr NveTableDesc kModLowDesc = {
-    xxh64(kModLowName), xxh64("schema:nve.test.mod_low:v1"), kModLowName,
+constexpr char kModLowName[] = "nv.test.mod_low";
+constexpr NvTableDesc kModLowDesc = {
+    xxh64(kModLowName), xxh64("schema:nv.test.mod_low:v1"), kModLowName,
     static_cast<uint32_t>(sizeof(kModLowName) - 1u), 1u, kPubFlag, 1u, 0u, 0u, 0u,
     kModDefaults, kModEffects,
 };
-constexpr char kModHighName[] = "nve.test.mod_high";
-constexpr NveTableDesc kModHighDesc = {
-    xxh64(kModHighName), xxh64("schema:nve.test.mod_high:v1"), kModHighName,
+constexpr char kModHighName[] = "nv.test.mod_high";
+constexpr NvTableDesc kModHighDesc = {
+    xxh64(kModHighName), xxh64("schema:nv.test.mod_high:v1"), kModHighName,
     static_cast<uint32_t>(sizeof(kModHighName) - 1u), 1u, kPubFlag, 1u, 0u, 0u, 0u,
     kModDefaults, kModEffects,
 };
-constexpr char kFgModName[] = "nve.test.mod_fg";
-constexpr NveTableDesc kFgModDesc = {
-    xxh64(kFgModName), xxh64("schema:nve.test.mod_fg:v1"), kFgModName,
+constexpr char kFgModName[] = "nv.test.mod_fg";
+constexpr NvTableDesc kFgModDesc = {
+    xxh64(kFgModName), xxh64("schema:nv.test.mod_fg:v1"), kFgModName,
     static_cast<uint32_t>(sizeof(kFgModName) - 1u), 1u, kPubFlag, 1u, 0u, 0u, 0u,
     kModDefaults, kModEffects,
 };
-constexpr FieldSpec kModRes = field(0u, 0u, 32u, NVE_FIELD_RESOURCE);
+constexpr FieldSpec kModRes = field(0u, 0u, 32u, NV_FIELD_RESOURCE);
 
-constexpr Key64 kTestPayloadKind = Key64::of("nve.test.payload");
+constexpr Key64 kTestPayloadKind = Key64::of("nv.test.payload");
 
 struct PaintLog {
   std::vector<std::pair<char, uint32_t>> painted;
@@ -138,7 +138,7 @@ struct FakePaintComp final : PaintComponent<PaintLog> {
     for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_one);
   }
 
-  bool paint(PaintLog& ctx, uint32_t node_id, const NveLayoutRect&) override {
+  bool paint(PaintLog& ctx, uint32_t node_id, const NvLayoutRect&) override {
     ++paint_calls;
     const auto it = payloads.find(node_id);
     if (it == payloads.end() || it->second.second.empty()) return false;
@@ -204,7 +204,7 @@ struct DefaultFocusNativeComp final : NativeViewComponent<uint32_t, std::vector<
 
 struct TestNode {
   uint32_t id = 0u;
-  uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
+  uint8_t primary_slot = NV_PRIMARY_SLOT_NONE;
   SlotMask128 active_paint{};
   uint32_t native_handle = 0u;
   uint64_t redraws = 0u;
@@ -227,7 +227,7 @@ struct RegistryAdapter {
   void finish_sync() {}
 
   uint16_t subtag(const SceneReader& scene, const SceneTables& tables, uint32_t index) const noexcept {
-    const NveNodeRow* row = scene.row(index);
+    const NvNodeRow* row = scene.row(index);
     if (row != nullptr) {
       if (auto* n = reg.native_for_slot(row->primary_slot)) return n->subtag(scene, tables, index);
     }
@@ -278,9 +278,9 @@ struct RegistryAdapter {
       n->sync_batch(native_mounted, scene, tables, table, sub, detached);
     }
   }
-  Handle create(const NodeData& n) { return Handle{n.id, NVE_PRIMARY_SLOT_NONE, {}, 0u, 0u}; }
+  Handle create(const NodeData& n) { return Handle{n.id, NV_PRIMARY_SLOT_NONE, {}, 0u, 0u}; }
   void update(Handle& h, const NodeData& n) {
-    if (const NveNodeRow* r = guard != nullptr ? guard->reader().row(n.index) : nullptr) {
+    if (const NvNodeRow* r = guard != nullptr ? guard->reader().row(n.index) : nullptr) {
       h.primary_slot = r->primary_slot;
       h.active_paint = reg.active_paint_mask(*r);
     }
@@ -342,7 +342,7 @@ void test_component_registry_end_to_end() {
 
   // Plain node 2 has zero active paint mask and incurs zero paint calls.
   PaintLog log;
-  const NveLayoutRect box{0.0f, 0.0f, 50.0f, 50.0f};
+  const NvLayoutRect box{0.0f, 0.0f, 50.0f, 50.0f};
   const auto* n2 = h.tree.find(2u);
   const auto* n3 = h.tree.find(3u);
   const auto* n4 = h.tree.find(4u);
@@ -400,9 +400,9 @@ void test_component_registry_end_to_end() {
 
   // Epoch change clears all registered paint + native plugins.
   CHECK(pa_raw->clear_calls == 0u && pb_raw->clear_calls == 0u && nv_raw->clear_calls == 0u);
-  NveSceneView next_epoch{};
+  NvSceneView next_epoch{};
   SceneFactsTable next_facts{};
-  next_epoch.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  next_epoch.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   next_epoch.scene_epoch = 999u;
   next_facts.bind(next_epoch);
   const auto next_scene = SceneReader::open(&next_epoch);
@@ -430,8 +430,8 @@ void test_modifiers_foreground_and_order() {
   h.w.set(2u, kPaintADesc, kPaintARes, 20u);
   CHECK(h.submit());
 
-  const NveTableDesc* low_desc = &kModLowDesc;
-  const NveTableDesc* high_desc = &kModHighDesc;
+  const NvTableDesc* low_desc = &kModLowDesc;
+  const NvTableDesc* high_desc = &kModHighDesc;
   {
     auto g0 = h.host->runtime().acquire_scene();
     CHECK(g0.has_value());
@@ -467,7 +467,7 @@ void test_modifiers_foreground_and_order() {
   h.rec.guard = nullptr;
 
   PaintLog log;
-  const NveLayoutRect box{0.0f, 0.0f, 40.0f, 40.0f};
+  const NvLayoutRect box{0.0f, 0.0f, 40.0f, 40.0f};
   const auto* n2 = h.tree.find(2u);
   const auto* n3 = h.tree.find(3u);
   CHECK(n2 != nullptr && n3 != nullptr);
@@ -495,7 +495,7 @@ void test_same_epoch_slot_swap_and_overlap_dedup() {
   CHECK(reg.register_paint(std::move(pb)));
 
   // Two scenes with IDENTICAL scene_epoch and table_count, but swapped table slots.
-  NveTableView tv1[2]{};
+  NvTableView tv1[2]{};
   tv1[0].key_lo = static_cast<uint32_t>(kPaintADesc.key & 0xFFFFFFFFu);
   tv1[0].key_hi = static_cast<uint32_t>(kPaintADesc.key >> 32u);
   tv1[0].slot = 0u;
@@ -504,16 +504,16 @@ void test_same_epoch_slot_swap_and_overlap_dedup() {
   tv1[1].key_hi = static_cast<uint32_t>(kPaintBDesc.key >> 32u);
   tv1[1].slot = 1u;
   tv1[1].words = 1u;
-  NveSceneView s1{};
+  NvSceneView s1{};
   SceneFactsTable f1{};
-  s1.schema_hash = NVE_RUNTIME_SCHEMA_HASH; s1.scene_epoch = 7u; s1.tables = tv1; s1.table_count = 2u;
+  s1.schema_hash = NV_RUNTIME_SCHEMA_HASH; s1.scene_epoch = 7u; s1.tables = tv1; s1.table_count = 2u;
   f1.bind(s1);
   const auto r1 = SceneReader::open(&s1);
   CHECK(r1.has_value());
   if (r1) reg.bind(*r1, true);
   CHECK(reg.paint_for_slot(0u) == pa_raw && reg.paint_for_slot(1u) == pb_raw);
 
-  NveTableView tv2[2]{};
+  NvTableView tv2[2]{};
   tv2[0].key_lo = static_cast<uint32_t>(kPaintBDesc.key & 0xFFFFFFFFu);
   tv2[0].key_hi = static_cast<uint32_t>(kPaintBDesc.key >> 32u);
   tv2[0].slot = 0u;
@@ -522,9 +522,9 @@ void test_same_epoch_slot_swap_and_overlap_dedup() {
   tv2[1].key_hi = static_cast<uint32_t>(kPaintADesc.key >> 32u);
   tv2[1].slot = 1u;
   tv2[1].words = 1u;
-  NveSceneView s2{};
+  NvSceneView s2{};
   SceneFactsTable f2{};
-  s2.schema_hash = NVE_RUNTIME_SCHEMA_HASH; s2.scene_epoch = 7u; s2.tables = tv2; s2.table_count = 2u;
+  s2.schema_hash = NV_RUNTIME_SCHEMA_HASH; s2.scene_epoch = 7u; s2.tables = tv2; s2.table_count = 2u;
   f2.bind(s2);
   const auto r2 = SceneReader::open(&s2);
   CHECK(r2.has_value());
@@ -579,7 +579,7 @@ void test_native_view_focus_and_blur() {
   CHECK(reg.register_native(std::move(nv)));
   CHECK(reg.register_native(std::move(def_nv)));
 
-  NveTableView tv[2]{};
+  NvTableView tv[2]{};
   tv[0].key_lo = static_cast<uint32_t>(kNativeDesc.key & 0xFFFFFFFFu);
   tv[0].key_hi = static_cast<uint32_t>(kNativeDesc.key >> 32u);
   tv[0].slot = 3u;
@@ -588,9 +588,9 @@ void test_native_view_focus_and_blur() {
   tv[1].key_hi = static_cast<uint32_t>(kPaintBDesc.key >> 32u);
   tv[1].slot = 4u;
   tv[1].words = 1u;
-  NveSceneView s{};
+  NvSceneView s{};
   SceneFactsTable f{};
-  s.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  s.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   s.scene_epoch = 1u;
   s.tables = tv;
   s.table_count = 2u;
@@ -617,13 +617,13 @@ void test_native_view_focus_and_blur() {
   reg.blur_native(4u, log, handle);
   CHECK(log.size() == 3u);
 
-  // Plain/unbound slots (including NVE_PRIMARY_SLOT_NONE) return false and do not crash.
+  // Plain/unbound slots (including NV_PRIMARY_SLOT_NONE) return false and do not crash.
   CHECK(!reg.focus_native(0u, log, handle));
-  CHECK(!reg.focus_native(NVE_PRIMARY_SLOT_NONE, log, handle));
+  CHECK(!reg.focus_native(NV_PRIMARY_SLOT_NONE, log, handle));
   reg.on_before_key(0u, log, handle);
-  reg.on_before_key(NVE_PRIMARY_SLOT_NONE, log, handle);
+  reg.on_before_key(NV_PRIMARY_SLOT_NONE, log, handle);
   reg.blur_native(0u, log, handle);
-  reg.blur_native(NVE_PRIMARY_SLOT_NONE, log, handle);
+  reg.blur_native(NV_PRIMARY_SLOT_NONE, log, handle);
   CHECK(nv_raw->focus_calls == 1u && nv_raw->blur_calls == 1u && nv_raw->before_key_calls == 1u);
 }
 

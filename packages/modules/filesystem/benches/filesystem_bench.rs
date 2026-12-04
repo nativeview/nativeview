@@ -1,6 +1,6 @@
 //! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
 //! (`DirectFilesystemClient`), and fenced Zero-Waste Wire (`WireFilesystemClient` +
-//! `dispatch_filesystem_wire`) for `nve-filesystem`.
+//! `dispatch_filesystem_wire`) for `nativeview-filesystem`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -11,15 +11,15 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
-    use nve_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
-    use nve_filesystem::{
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
+    use nativeview_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
+    use nativeview_filesystem::{
         box_filesystem_backend_host_ops, DirectFilesystemClient, FilePickerOptions,
         FilesystemBackend, SaveFileOptions, StandardPathKind,
     };
-    use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
     #[derive(Default)]
     struct BenchFilesystem;
@@ -28,12 +28,12 @@ mod native {
         #[inline(never)]
         fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
             Ok(match kind {
-                StandardPathKind::Data => "/nve/data".to_owned(),
-                StandardPathKind::Cache => "/nve/cache".to_owned(),
-                StandardPathKind::Config => "/nve/config".to_owned(),
-                StandardPathKind::Temp => "/nve/tmp".to_owned(),
-                StandardPathKind::Documents => "/nve/docs".to_owned(),
-                StandardPathKind::Downloads => "/nve/downloads".to_owned(),
+                StandardPathKind::Data => "/nv/data".to_owned(),
+                StandardPathKind::Cache => "/nv/cache".to_owned(),
+                StandardPathKind::Config => "/nv/config".to_owned(),
+                StandardPathKind::Temp => "/nv/tmp".to_owned(),
+                StandardPathKind::Documents => "/nv/docs".to_owned(),
+                StandardPathKind::Downloads => "/nv/downloads".to_owned(),
             })
         }
 
@@ -51,8 +51,8 @@ mod native {
     struct GenAdapter(Arc<BenchFilesystem>);
 
     impl GeneratedFilesystemBackend for GenAdapter {
-        fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
-            self.0.standard_path(kind).map_err(NveModStatus::from)
+        fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
+            self.0.standard_path(kind).map_err(NvModStatus::from)
         }
     }
 

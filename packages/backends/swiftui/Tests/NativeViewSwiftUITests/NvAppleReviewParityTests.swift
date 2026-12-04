@@ -1,0 +1,529 @@
+import CNvAbi
+import CoreGraphics
+import CoreText
+import Foundation
+import NativeViewHost
+import SwiftUI
+import XCTest
+@testable import NativeViewSwiftUI
+
+#if os(macOS)
+import AppKit
+#endif
+
+private func noApp(_ id: UInt32) -> UnsafeRawPointer? { nil }
+
+private func rgbaPixel(_ image: CGImage, x: Int, y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
+    var px = [UInt8](repeating: 0, count: 4)
+    let ctx = CGContext(
+        data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    )!
+    ctx.draw(
+        image,
+        in: CGRect(x: -CGFloat(x), y: -CGFloat(image.height - 1 - y), width: CGFloat(image.width), height: CGFloat(image.height))
+    )
+    return (px[0], px[1], px[2], px[3])
+}
+
+private func countDark(_ image: CGImage, in rect: CGRect, threshold: UInt8 = 150) -> Int {
+    let x0 = max(0, Int(rect.minX)), x1 = min(image.width, Int(rect.maxX))
+    let y0 = max(0, Int(rect.minY)), y1 = min(image.height, Int(rect.maxY))
+    var count = 0
+    for y in y0..<y1 {
+        for x in x0..<x1 {
+            let p = rgbaPixel(image, x: x, y: y)
+            if p.3 > 20 && p.0 < threshold && p.1 < threshold && p.2 < threshold { count += 1 }
+        }
+    }
+    return count
+}
+
+/// Deep Apple parity tests closing every Lens 4 gap from the Track 1B.2 Slice 3 review:
+/// off-thread deinit callback safety, atomic detach, single-hop coalescing, Model A baselines &
+/// edge proposals, live `NvSurfaceRepresentable` dedup/onDisappear, hit-test clipping, typography
+/// fidelity, and all 8 Canvas DrawList opcodes + transparent clear + bounded cache eviction.
+final class NvAppleReviewParityTests: XCTestCase {
+    private var m: MockRuntime { MockRuntime.shared }
+
+    override func setUp() {
+        super.setUp()
+        MockRuntime.shared.reset()
+    }
+
+    // MARK: 1. Off-thread Deinit Safety, Exact Coalescing & Atomic Detach (P0 #1, P2 #12)
+
+    func testOffThreadDeinitDoesNotUseAfterFreeWhenCallbacksFireLater() throws {
+        var savedWake: (NvRuntimeWakeFn?, UnsafeMutableRawPointer?) = (nil, nil)
+        var savedMeasurer: (NvRuntimeMeasureParagraphFn?, NvRuntimeHitTestParagraphFn?, UnsafeMutableRawPointer?) = (nil, nil, nil)
+        var savedIntrinsic: (NvRuntimeIntrinsicSizeInvalidatedFn?, UnsafeMutableRawPointer?) = (nil, nil)
+
+        weak var weakController: NvSurfaceController?
+        do {
+            let controller = try NvSurfaceController(surfaceId: 41, getInterface: noApp, runtimeApi: MockRuntime.api)
+            weakController = controller
+            savedWake = m.wake
+            savedMeasurer = m.measurer
+            savedIntrinsic = m.intrinsicInvalidated
+            XCTAssertNotNil(savedWake.0)
+            XCTAssertNotNil(savedMeasurer.0)
+            XCTAssertNotNil(savedIntrinsic.0)
+
+            // Simulate runtime rejecting callback unregister from another thread (`NV_RUNTIME_BUSY`).
+            m.failCallbackClearWith = Int32(NV_RUNTIME_BUSY.rawValue)
+        }
+
+        // Controller & session are gone, yet boxes were intentionally retained (not freed) on error.
+        XCTAssertNil(weakController)
+        savedIntrinsic.0?(savedIntrinsic.1)
+        savedWake.0?(savedWake.1)
+        var outW: Float = -1, outH: Float = -1
+        var text = "Safe"
+        text.withUTF8 { buf in
+            var run = NvTextRun.sized(textLen: UInt32(buf.count), size: 14)
+            run.line_height_unit = UInt8(NV_LINE_HEIGHT_AUTO)
+            withUnsafePointer(to: &run) { rptr in
+                var pv = NvTextParagraphView()
+                pv.text = NvStrSlice(ptr: buf.baseAddress, len: buf.count)
+                pv.runs = rptr
+                pv.run_count = 1
+                savedMeasurer.0?(savedMeasurer.2, &pv, 100, &outW, &outH)
+            }
+        }
+        XCTAssertGreaterThan(outW, 0)
+        XCTAssertGreaterThan(outH, 0)
+
+        // Drain main queue to verify delayed wake/intrinsic dispatches hit weak nil cleanly.
+        let exp = expectation(description: "drained")
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1)
+    }
+
+    func testIntrinsicSizeInvalidationCoalescesBurstIntoExactSingleHopAndAtomicDetach() throws {
+        let controller = try NvSurfaceController(surfaceId: 42, getInterface: noApp, runtimeApi: MockRuntime.api)
+        XCTAssertEqual(controller.intrinsicSizeRevision, 0)
+
+        let (fn, ctx) = m.intrinsicInvalidated
+        for _ in 0..<5 { fn?(ctx) }
+
+        let exp = expectation(description: "single-hop coalesced revision")
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1)
+        XCTAssertEqual(controller.intrinsicSizeRevision, 1, "burst of 5 synchronous invalidations coalesces into exactly 1 revision bump")
+
+        // Failed detach (BUSY) MUST leave slot 29 registered atomically.
+        m.failNextWith = Int32(NV_RUNTIME_BUSY.rawValue)
+        XCTAssertThrowsError(try controller.detach())
+        XCTAssertNotNil(m.intrinsicInvalidated.0, "slot 29 stays registered when attachApp(nil) fails")
+
+        // Successful detach clears slot 29.
+        try controller.detach()
+        XCTAssertNil(m.intrinsicInvalidated.0)
+    }
+
+    // MARK: 2. Model A Baselines, Edge Proposals, 0x0 Collapsed Surface & Live Representable (P2 #12)
+
+    @MainActor
+    func testModelABaselinesEdgeProposalsCollapsedSurfaceAndFrameIdCacheInvalidation() throws {
+        // Before first published frame (frameId == 0), a 0x0 measure falls back to fallbackIntrinsicSize.
+        m.tickChanged = false
+        m.frameId = 0
+        m.measureHandler = { _, _ in NvSurfaceMeasure(width: 0, height: 0, first_baseline: .nan, last_baseline: .nan) }
+        let controller = try NvSurfaceController(surfaceId: 43, getInterface: noApp, runtimeApi: MockRuntime.api)
+        XCTAssertEqual(controller.store.frameId, 0)
+        XCTAssertEqual(controller.measureSurface(proposal: .unspecified).size, controller.fallbackIntrinsicSize)
+
+        // After first published frame (frameId > 0), an intentionally collapsed 0x0 surface returns 0x0.
+        m.frameId = 1
+        m.tickChanged = true
+        controller.pump()
+        XCTAssertEqual(controller.store.frameId, 1)
+        XCTAssertEqual(controller.measureSurface(proposal: .unspecified).size, .zero)
+
+        // Edge proposals: .zero, .infinity, negative, and NaN never pass invalid constraints.
+        m.measureCalls.removeAll()
+        m.measureHandler = { c, _ in
+            NvSurfaceMeasure(width: min(100, c.max_w), height: min(40, c.max_h), first_baseline: 12, last_baseline: 32)
+        }
+        let zeroM = controller.measureSurface(proposal: .zero)
+        XCTAssertEqual(zeroM.size, .zero)
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_w, 0)
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_h, 0)
+
+        let infM = controller.measureSurface(proposal: .infinity)
+        XCTAssertEqual(infM.size, CGSize(width: 100, height: 40))
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_w, .infinity)
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_h, .infinity)
+
+        let negM = controller.measureSurface(proposal: ProposedViewSize(width: -20, height: -10))
+        XCTAssertEqual(negM.size, .zero)
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_w, 0)
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_h, 0)
+
+        let nanM = controller.measureSurface(proposal: ProposedViewSize(width: .nan, height: .nan))
+        XCTAssertEqual(nanM.size, CGSize(width: 100, height: 40))
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_w, .infinity)
+        XCTAssertEqual(m.measureCalls.last?.constraints.max_h, .infinity)
+
+        // explicitAlignment baselineCoordinate respects bounds.minY, nil on non-baseline guides, and frameId cache invalidation.
+        m.measureCalls.removeAll()
+        let bounds = CGRect(x: 10, y: 25, width: 100, height: 40)
+        var cache = NvIntrinsicLayout.Cache()
+        let layout1 = NvIntrinsicLayout(controller: controller, intrinsicRevision: 0, frameId: 1)
+        XCTAssertEqual(layout1.baselineCoordinate(for: .firstTextBaseline, in: bounds, proposal: .unspecified, cache: &cache), 37)
+        XCTAssertEqual(layout1.baselineCoordinate(for: .lastTextBaseline, in: bounds, proposal: .unspecified, cache: &cache), 57)
+        XCTAssertNil(layout1.baselineCoordinate(for: .center, in: bounds, proposal: .unspecified, cache: &cache))
+        XCTAssertEqual(m.measureCalls.count, 1, "first/last baseline share one cached FFI measure")
+
+        let layout2 = NvIntrinsicLayout(controller: controller, intrinsicRevision: 0, frameId: 2)
+        _ = layout2.measure(proposal: .unspecified, cache: &cache)
+        XCTAssertEqual(m.measureCalls.count, 2, "frameId change invalidates layout cache")
+
+        // Real SwiftUI HStack(alignment: .firstTextBaseline) exercises explicitAlignment inside ImageRenderer.
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 40, height: 40))
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(220, 20, 20)) }
+        m.scene = s
+        m.frameId = 3
+        controller.pump()
+
+        func renderTopRedY(baseline: Float) throws -> Int {
+            m.measureHandler = { _, _ in
+                NvSurfaceMeasure(width: 40, height: 40, first_baseline: baseline, last_baseline: baseline)
+            }
+            let view = HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("Hi").font(.system(size: 16))
+                NvIntrinsicLayout(controller: controller, intrinsicRevision: UInt64(baseline), frameId: 3) {
+                    Color(.sRGB, red: 1, green: 0, blue: 0, opacity: 1)
+                }
+            }
+            .frame(width: 120, height: 100, alignment: .topLeading)
+            .background(Color.white)
+            let r = ImageRenderer(content: view)
+            r.scale = 1
+            let cg = try XCTUnwrap(r.cgImage)
+            for y in 0..<cg.height {
+                for x in 0..<cg.width {
+                    let p = rgbaPixel(cg, x: x, y: y)
+                    if p.0 > 200 && p.1 < 50 && p.2 < 50 { return y }
+                }
+            }
+            return -1
+        }
+        let lowBaseY = try renderTopRedY(baseline: 6)
+        let highBaseY = try renderTopRedY(baseline: 36)
+        XCTAssertGreaterThanOrEqual(lowBaseY, 0)
+        XCTAssertGreaterThanOrEqual(highBaseY, 0)
+        XCTAssertGreaterThan(lowBaseY, highBaseY, "larger firstTextBaseline shifts the NV box higher to align baselines")
+    }
+
+    #if os(macOS)
+    @MainActor
+    func testLiveSurfaceRepresentableDeduplicatesPropsAndClearsOnEventOnDisappear() throws {
+        final class HostModel: ObservableObject {
+            @Published var props: [String: Any]
+            init(_ props: [String: Any]) { self.props = props }
+        }
+        struct HostWrapper: View {
+            @ObservedObject var model: HostModel
+            let controller: NvSurfaceController
+            let onEvent: (NativeViewSwiftUI.NvEvent) -> Void
+            var body: some View {
+                NvSurfaceRepresentable(componentName: "Card", props: model.props, controller: controller, onEvent: onEvent)
+            }
+        }
+
+        let controller = try NvSurfaceController(surfaceId: 44, getInterface: noApp, runtimeApi: MockRuntime.api)
+        var received: [NativeViewSwiftUI.NvEvent] = []
+        let model = HostModel(["a": 1, "b": "hi"])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 80), styleMask: [.borderless], backing: .buffered, defer: false)
+        let hosting = NSHostingView(rootView: HostWrapper(model: model, controller: controller, onEvent: { received.append($0) }))
+        hosting.frame = NSRect(x: 0, y: 0, width: 160, height: 80)
+        func tickLayout() {
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        window.contentView = hosting; tickLayout()
+        XCTAssertEqual(m.propCounts.count, 1, "initial mount pushes props once")
+
+        model.props = ["b": "hi", "a": 1]; tickLayout()
+        XCTAssertEqual(m.propCounts.count, 1, "equal canonical props skip redundant set_props")
+
+        model.props = ["a": 2, "b": "hi"]; tickLayout()
+        XCTAssertEqual(m.propCounts.count, 2, "changed props push once")
+
+        window.contentView = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertNil(controller.onEvent, "onDisappear clears controller.onEvent to avoid stale callback leaks")
+        _ = received
+    }
+    #endif
+
+
+    // MARK: 4. Typography Deep Parity (P1 #5, P1 #6, P2 #14)
+
+    @MainActor
+    func testTypographyNamedBoldPercentLineHeightEllipsisOverlineCrlfAndInvalidLocalFallback() throws {
+        let measurer = NvCoreTextMeasurer()
+
+        // Named family bold weight actually resolves Menlo-Bold (not Menlo-Regular!).
+        let reg = try XCTUnwrap(measurer.font(size: 16, weight: 400, italic: false, family: "Menlo"))
+        let bold = try XCTUnwrap(measurer.font(size: 16, weight: 700, italic: false, family: "Menlo"))
+        XCTAssertTrue(CTFontGetSymbolicTraits(bold).contains(.traitBold), "Menlo weight 700 resolves bold trait")
+        XCTAssertNotEqual(CTFontCopyPostScriptName(bold) as String, CTFontCopyPostScriptName(reg) as String)
+
+        func measureOne(
+            _ text: String,
+            size: Float,
+            maxWidth: CGFloat,
+            configure: (inout NvTextParagraphView, inout NvTextRun) -> Void = { _, _ in }
+        ) -> CGSize {
+            var s = text
+            return s.withUTF8 { tb in
+                var run = NvTextRun.sized(textLen: UInt32(tb.count), size: size)
+                run.line_height_unit = UInt8(NV_LINE_HEIGHT_AUTO)
+                var pv = NvTextParagraphView()
+                pv.text = NvStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.run_count = 1
+                configure(&pv, &run)
+                return withUnsafePointer(to: &run) { rptr in
+                    pv.runs = rptr
+                    return measurer.measure(paragraph: pv, maxWidth: maxWidth)
+                }
+            }
+        }
+
+        // NV_LINE_HEIGHT_PERCENT (250% of 16pt == 40pt points).
+        let pctH = measureOne("One\nTwo\nThree", size: 16, maxWidth: .infinity) { _, r in
+            r.line_height_unit = UInt8(NV_LINE_HEIGHT_PERCENT)
+            r.line_height = 250.0
+        }.height
+        let ptH = measureOne("One\nTwo\nThree", size: 16, maxWidth: .infinity) { _, r in
+            r.line_height_unit = UInt8(NV_LINE_HEIGHT_POINTS)
+            r.line_height = 40.0
+        }.height
+        XCTAssertEqual(pctH, ptH, accuracy: 0.5)
+
+        // CRLF with max_lines = 1 produces single-line height (no spurious blank line from \r).
+        let singleH = measureOne("Line 1", size: 14, maxWidth: .infinity) { pv, _ in pv.max_lines = 1 }.height
+        let crlfH = measureOne("Line 1\r\nLine 2", size: 14, maxWidth: .infinity) { pv, _ in pv.max_lines = 1 }.height
+        XCTAssertEqual(crlfH, singleH, accuracy: 0.5)
+
+        // Mixed LTR + RTL BiDi hit-test: right half of the first RTL character MUST hit the RTL run (20),
+        // never shift left into the preceding LTR run (10).
+        var bidi = "ABC שלום"
+        bidi.withUTF8 { tb in
+            var r0 = NvTextRun.sized(textLen: 4, size: 18)
+            r0.text_off = 0
+            r0.node_id = 10
+            r0.line_height_unit = UInt8(NV_LINE_HEIGHT_AUTO)
+            var r1 = NvTextRun.sized(textLen: UInt32(tb.count - 4), size: 18)
+            r1.text_off = 4
+            r1.node_id = 20
+            r1.line_height_unit = UInt8(NV_LINE_HEIGHT_AUTO)
+            let runs = [r0, r1]
+            runs.withUnsafeBufferPointer { rbuf in
+                var pv = NvTextParagraphView()
+                pv.text = NvStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.runs = rbuf.baseAddress
+                pv.run_count = 2
+                pv.base_direction = UInt8(NV_BASE_DIR_LTR)
+                let sz = measurer.measure(paragraph: pv, maxWidth: 300)
+                XCTAssertGreaterThan(sz.width, 40)
+                let midY = sz.height * 0.5
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 4, y: midY)), 10)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: sz.width - 2, y: midY)), 20)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: sz.width + 20, y: midY)), 0)
+            }
+        }
+
+        // P1-B: Explicit RTL `START` aligns right and `END` aligns left in CoreText hit-test & painting.
+        var rtlOnly = "שלום"
+        rtlOnly.withUTF8 { tb in
+            var r0 = NvTextRun.sized(textLen: UInt32(tb.count), size: 18)
+            r0.text_off = 0
+            r0.node_id = 30
+            r0.line_height_unit = UInt8(NV_LINE_HEIGHT_AUTO)
+            let runs = [r0]
+            runs.withUnsafeBufferPointer { rbuf in
+                var pv = NvTextParagraphView()
+                pv.text = NvStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.runs = rbuf.baseAddress
+                pv.run_count = 1
+                pv.base_direction = UInt8(NV_BASE_DIR_RTL)
+                pv.text_align = UInt8(NV_TEXT_ALIGN_START)
+                let sz = measurer.measure(paragraph: pv, maxWidth: 300)
+                let midY = sz.height * 0.5
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 290, y: midY)), 30)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 4, y: midY)), 0)
+                pv.text_align = UInt8(NV_TEXT_ALIGN_END)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 4, y: midY)), 30)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 290, y: midY)), 0)
+            }
+        }
+
+        // Helper to paint one text node into a white CGImage.
+        func paintText(_ text: String, width: CGFloat, height: CGFloat, spec: NvTypographySpec) throws -> CGImage {
+            let black = NvColor(Rgba(packed: Rgba.pack(0, 0, 0)))!
+            let view = Canvas { ctx, size in
+                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+                ctx.withCGContext { cg in
+                    NvTypographyEngine.shared.draw(
+                        text: text,
+                        spec: spec,
+                        color: black,
+                        in: CGRect(x: 0, y: 0, width: width, height: height),
+                        into: cg
+                    )
+                }
+            }.frame(width: width, height: height)
+            let r = ImageRenderer(content: view)
+            r.scale = 1
+            return try XCTUnwrap(r.cgImage)
+        }
+
+        // Wrapped overflow maxLines = 1 truncates with ellipsis (differs from un-truncated clip).
+        var truncSpec = NvTypographySpec(fontFamily: "Menlo", fontSize: 14, maxLines: 1)
+        let truncImg = try paintText("The quick brown fox jumps over the lazy dog", width: 80, height: 24, spec: truncSpec)
+        truncSpec.maxLines = 0
+        let clipImg = try paintText("The quick brown fox jumps over the lazy dog", width: 80, height: 24, spec: truncSpec)
+        var diffPixels = 0
+        for y in 0..<24 {
+            for x in 55..<80 {
+                if rgbaPixel(truncImg, x: x, y: y) != rgbaPixel(clipImg, x: x, y: y) { diffPixels += 1 }
+            }
+        }
+        XCTAssertGreaterThan(diffPixels, 5, "maxLines=1 wrapped overflow draws ellipsis distinct from raw clip")
+
+        // Hard-newline (LF & CRLF grapheme) overflow maxLines = 1 paints "First…" without drawing "Second".
+        let nlSpec = NvTypographySpec(fontFamily: "Menlo", fontSize: 14, maxLines: 1)
+        let nlImg = try paintText("First\nSecond", width: 140, height: 24, spec: nlSpec)
+        let crlfImg = try paintText("First\r\nSecond", width: 140, height: 24, spec: nlSpec)
+        let plainImg = try paintText("First", width: 140, height: 24, spec: nlSpec)
+        var nlDiff = 0, crlfDiff = 0
+        for y in 0..<24 {
+            for x in 35..<80 {
+                if rgbaPixel(nlImg, x: x, y: y) != rgbaPixel(plainImg, x: x, y: y) { nlDiff += 1 }
+                if rgbaPixel(crlfImg, x: x, y: y) != rgbaPixel(plainImg, x: x, y: y) { crlfDiff += 1 }
+            }
+        }
+        XCTAssertGreaterThan(nlDiff, 3, "LF hard-newline overflow paints ellipsis after first line")
+        XCTAssertGreaterThan(crlfDiff, 3, "CRLF grapheme hard-newline overflow paints ellipsis after first line")
+        XCTAssertEqual(countDark(crlfImg, in: CGRect(x: 75, y: 0, width: 65, height: 24)), 0, "CRLF must not bleed Second onto line 1")
+
+        // Overline paints visible ink in the top band (y in 0..<4) without clipping off-canvas.
+        let plainTop = try paintText("aaaa", width: 80, height: 24, spec: NvTypographySpec(fontFamily: "Menlo", fontSize: 16))
+        let overTop = try paintText(
+            "aaaa", width: 80, height: 24,
+            spec: NvTypographySpec(fontFamily: "Menlo", fontSize: 16, decoration: NvTextDecoration.overline)
+        )
+        XCTAssertEqual(countDark(plainTop, in: CGRect(x: 0, y: 0, width: 60, height: 4)), 0)
+        XCTAssertGreaterThan(countDark(overTop, in: CGRect(x: 0, y: 0, width: 60, height: 4)), 10, "overline renders cleanly inside top band")
+
+        // P1-B: Explicit RTL `START` paints on the right edge, `END` paints on the left edge.
+        let rtlStartImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NvTypographySpec(fontSize: 18, align: .start, baseDirection: UInt8(NV_BASE_DIR_RTL))
+        )
+        XCTAssertEqual(countDark(rtlStartImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 0, "RTL START must not paint on left")
+        XCTAssertGreaterThan(countDark(rtlStartImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 10, "RTL START must paint on right")
+        let rtlEndImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NvTypographySpec(fontSize: 18, align: .end, baseDirection: UInt8(NV_BASE_DIR_RTL))
+        )
+        XCTAssertGreaterThan(countDark(rtlEndImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 10, "RTL END must paint on left")
+        XCTAssertEqual(countDark(rtlEndImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 0, "RTL END must not paint on right")
+
+        // Round-4 P2-1: Explicit RTL under `whiteSpace: .noWrap` must also resolve START -> right and END -> left.
+        let rtlNoWrapStartImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NvTypographySpec(
+                fontSize: 18, align: .start, baseDirection: UInt8(NV_BASE_DIR_RTL), whiteSpace: .noWrap
+            )
+        )
+        XCTAssertEqual(countDark(rtlNoWrapStartImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 0, "noWrap RTL START must not paint on left")
+        XCTAssertGreaterThan(countDark(rtlNoWrapStartImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 10, "noWrap RTL START must paint on right")
+        let rtlNoWrapEndImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NvTypographySpec(
+                fontSize: 18, align: .end, baseDirection: UInt8(NV_BASE_DIR_RTL), whiteSpace: .noWrap
+            )
+        )
+        XCTAssertGreaterThan(countDark(rtlNoWrapEndImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 10, "noWrap RTL END must paint on left")
+        XCTAssertEqual(countDark(rtlNoWrapEndImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 0, "noWrap RTL END must not paint on right")
+
+        // P1-A: Single-run compiled paragraph with inline-child red color + underline overrides root black textStyle.
+        var oneRunScene = SceneBuilder()
+        let oneRoot = oneRunScene.node(rect: CGRect(x: 0, y: 0, width: 160, height: 36))
+        oneRunScene.typography(oneRoot) {
+            SceneBuilder.setExplicit(&$0, NvTables.Typography.color)
+            SceneBuilder.put(&$0, NvTables.Typography.color, Rgba.pack(0, 0, 0))
+        }
+        var redRun = NvTextRun.sized(textLen: 8, size: 20)
+        redRun.node_id = 99
+        redRun.color = Rgba.pack(240, 20, 20)
+        redRun.font_weight = 700
+        redRun.text_decoration = UInt8(NvTextDecoration.underline)
+        redRun.line_height_unit = UInt8(NV_LINE_HEIGHT_AUTO)
+        oneRunScene.setParagraph(oneRoot, text: "RedLink!", runs: [redRun])
+        m.scene = oneRunScene
+        let oneRunController = try NvSurfaceController(surfaceId: 47, getInterface: noApp, runtimeApi: MockRuntime.api)
+        oneRunController.store.sync()
+        let oneRunView = Canvas { ctx, size in
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            NvSceneRenderer.draw(store: oneRunController.store, into: &ctx)
+        }.frame(width: 160, height: 36)
+        let oneRunRenderer = ImageRenderer(content: oneRunView)
+        oneRunRenderer.scale = 1
+        let oneRunCg = try XCTUnwrap(oneRunRenderer.cgImage)
+        var redInk = 0
+        for y in 0..<36 {
+            for x in 0..<160 {
+                let px = rgbaPixel(oneRunCg, x: x, y: y)
+                if px.0 > 180 && px.1 < 80 && px.2 < 80 { redInk += 1 }
+            }
+        }
+        XCTAssertGreaterThan(redInk, 20, "1-run compiled paragraph must paint run's red inline style, not root black")
+
+        // Invalid local fontSize (0) must inherit valid parent fontSize (24) instead of default 16.
+        var s = SceneBuilder()
+        let parent = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 50))
+        let child = s.node(parent: parent, rect: CGRect(x: 0, y: 0, width: 100, height: 50))
+        s.setChildren(parent, [child])
+        s.typography(parent) {
+            SceneBuilder.setExplicit(&$0, NvTables.Typography.fontSize)
+            SceneBuilder.put(&$0, NvTables.Typography.fontSize, Float(24))
+        }
+        s.typography(child) {
+            SceneBuilder.setExplicit(&$0, NvTables.Typography.fontSize)
+            SceneBuilder.put(&$0, NvTables.Typography.fontSize, Float(0))
+        }
+        m.scene = s
+        let controller = try NvSurfaceController(surfaceId: 46, getInterface: noApp, runtimeApi: MockRuntime.api)
+        controller.store.sync()
+        let style = try XCTUnwrap(controller.store.withTables { $0.textStyle(child.index) })
+        XCTAssertEqual(style.fontSize, 24, accuracy: 0.01)
+    }
+
+    // MARK: 5. Bounded FlatResource Cache Eviction in NvSceneStore
+
+    func testSceneStoreFlatResourceBoundedCacheEviction() throws {
+        let testKind = Key64.of("nv.test.flat_blob")
+        var s = SceneBuilder()
+        _ = s.node(rect: CGRect(x: 0, y: 0, width: 40, height: 40))
+        m.scene = s
+        let payload: [UInt8] = [1, 2, 3, 4]
+        for id: UInt32 in 1...300 {
+            m.resources[id] = payload
+            m.resourceKinds[id] = testKind.value
+        }
+        let controller = try NvSurfaceController(surfaceId: 47, getInterface: noApp, runtimeApi: MockRuntime.api)
+        controller.store.sync()
+        for id: UInt32 in 1...300 {
+            XCTAssertEqual(controller.store.flatResource(id, kind: testKind), payload)
+            XCTAssertLessThanOrEqual(controller.store.cachedFlatResourceCount, NvSceneStore.maxCachedResources)
+        }
+        XCTAssertEqual(controller.store.flatResource(1, kind: testKind), payload, "evicted IDs re-fetch cleanly on demand")
+    }
+}

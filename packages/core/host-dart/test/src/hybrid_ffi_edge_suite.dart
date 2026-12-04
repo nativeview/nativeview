@@ -1,9 +1,9 @@
-// VM-only FFI edge-case and negative-path tests for `HybridArena`, `NveValueTree.toDynamicValue`,
+// VM-only FFI edge-case and negative-path tests for `HybridArena`, `NvValueTree.toDynamicValue`,
 // `hybridVerifyVtable`, `hybridTake*`, and `HybridPropsBuilder`.
 import 'dart:ffi' as ffi;
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'check.dart';
 
@@ -51,7 +51,7 @@ void _testArenaBoundsAndZeroAllocEmptySlices(Check c) {
       c.throwsA<RangeError>(() => arena.allocBytes(8, align: badAlign), 'allocBytes invalid align $badAlign');
     }
     c.throwsA<RangeError>(() => arena.allocBytes(-1), 'allocBytes negative byteCount');
-    c.throwsA<RangeError>(() => arena.allocStructArray<NveValue>(ffi.sizeOf<NveValue>(), -1), 'negative array count');
+    c.throwsA<RangeError>(() => arena.allocStructArray<NvValue>(ffi.sizeOf<NvValue>(), -1), 'negative array count');
 
     for (final goodAlign in const <int>[1, 2, 4, 8]) {
       final p = arena.allocBytes(5, align: goodAlign);
@@ -72,7 +72,7 @@ void _testArenaUnwindMidTree(Check c) {
   final err1 = c.throwsA<BinCodecException>(
     () => HybridArena.using<void>((arena) {
       arena1 = arena;
-      NveValueTree.fromObject(arena, <String, Object?>{
+      NvValueTree.fromObject(arena, <String, Object?>{
         'ok': 'allocated-before-throw',
         'bad': '\uD800',
       });
@@ -95,7 +95,7 @@ void _testArenaUnwindMidTree(Check c) {
   final err2 = c.throwsA<BinCodecException>(
     () => HybridArena.using<void>((arena) {
       arena2 = arena;
-      NveValueTree.fromObject(arena, deep(binValueMaxDepth + 1));
+      NvValueTree.fromObject(arena, deep(binValueMaxDepth + 1));
     }),
     'mid-tree maxDepth throws',
   );
@@ -239,7 +239,7 @@ void _testOwnedBytesNullAndSignedSizeBounds(Check c) {
 }
 
 void _testToDynamicValueErrorPathsAndSpecialNumbers(Check c) {
-  // Special floats (`NaN`, `+-infinity`) and `u64 > i64::MAX` bit-pattern round-trip through NveValueTree.
+  // Special floats (`NaN`, `+-infinity`) and `u64 > i64::MAX` bit-pattern round-trip through NvValueTree.
   final u64MaxAsI64 = const Key64(0xFFFFFFFF, 0xFFFFFFFF).toSignedInt();
   final u64HighBitAsI64 = const Key64(0x00000001, 0x80000000).toSignedInt();
   HybridArena.using<void>((arena) {
@@ -250,29 +250,29 @@ void _testToDynamicValueErrorPathsAndSpecialNumbers(Check c) {
       'u64Max': u64MaxAsI64,
       'u64High': u64HighBitAsI64,
     });
-    final tree = NveValueTree.fromDynamic(arena, special);
-    final rt = NveValueTree.toDynamicValue(tree.root);
+    final tree = NvValueTree.fromDynamic(arena, special);
+    final rt = NvValueTree.toDynamicValue(tree.root);
     final map = rt.toObject() as Map<String, Object?>;
-    c.that((map['nan'] as double).isNaN, 'NveValueTree preserves NaN');
-    c.eq(map['inf'], double.infinity, 'NveValueTree preserves +inf');
-    c.eq(map['ninf'], double.negativeInfinity, 'NveValueTree preserves -inf');
-    c.eq(map['u64Max'], u64MaxAsI64, 'NveValueTree preserves u64::MAX bits');
-    c.eq(map['u64High'], u64HighBitAsI64, 'NveValueTree preserves 2^63 + 1 bits');
+    c.that((map['nan'] as double).isNaN, 'NvValueTree preserves NaN');
+    c.eq(map['inf'], double.infinity, 'NvValueTree preserves +inf');
+    c.eq(map['ninf'], double.negativeInfinity, 'NvValueTree preserves -inf');
+    c.eq(map['u64Max'], u64MaxAsI64, 'NvValueTree preserves u64::MAX bits');
+    c.eq(map['u64High'], u64HighBitAsI64, 'NvValueTree preserves 2^63 + 1 bits');
 
     // Invalid tag.
-    final badTag = ffi.Struct.create<NveValue>()..tag = 99;
+    final badTag = ffi.Struct.create<NvValue>()..tag = 99;
     c.eq(
-      c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badTag), 'invalid tag')?.kind,
+      c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badTag), 'invalid tag')?.kind,
       BinErrorKind.invalidTag,
       'invalidTag error kind',
     );
 
     // Invalid boolVal > 1.
-    final badBool = ffi.Struct.create<NveValue>()
-      ..tag = NveValueTag.boolValue.code
+    final badBool = ffi.Struct.create<NvValue>()
+      ..tag = NvValueTag.boolValue.code
       ..data.boolVal = 2;
     c.eq(
-      c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badBool), 'boolVal=2')?.kind,
+      c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badBool), 'boolVal=2')?.kind,
       BinErrorKind.invalidBool,
       'invalidBool error kind',
     );
@@ -280,61 +280,61 @@ void _testToDynamicValueErrorPathsAndSpecialNumbers(Check c) {
     // Negative & >u32::MAX len on str / bytes / array / map.
     final dummy = arena.allocBytes(8);
     for (final badLen in const <int>[-1, 0x100000000]) {
-      final badStr = ffi.Struct.create<NveValue>()
-        ..tag = NveValueTag.str.code
+      final badStr = ffi.Struct.create<NvValue>()
+        ..tag = NvValueTag.str.code
         ..data.strVal.ptr = dummy
         ..data.strVal.len = badLen;
       c.eq(
-        c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badStr), 'str len=$badLen')?.kind,
+        c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badStr), 'str len=$badLen')?.kind,
         BinErrorKind.tooLarge,
         'str badLen=$badLen tooLarge',
       );
-      final badBytes = ffi.Struct.create<NveValue>()
-        ..tag = NveValueTag.bytes.code
+      final badBytes = ffi.Struct.create<NvValue>()
+        ..tag = NvValueTag.bytes.code
         ..data.bytesVal.ptr = dummy
         ..data.bytesVal.len = badLen;
       c.eq(
-        c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badBytes), 'bytes len=$badLen')?.kind,
+        c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badBytes), 'bytes len=$badLen')?.kind,
         BinErrorKind.tooLarge,
         'bytes badLen=$badLen tooLarge',
       );
-      final badArr = ffi.Struct.create<NveValue>()
-        ..tag = NveValueTag.array.code
-        ..data.arrayVal.ptr = dummy.cast<NveValue>()
+      final badArr = ffi.Struct.create<NvValue>()
+        ..tag = NvValueTag.array.code
+        ..data.arrayVal.ptr = dummy.cast<NvValue>()
         ..data.arrayVal.len = badLen;
       c.eq(
-        c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badArr), 'array len=$badLen')?.kind,
+        c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badArr), 'array len=$badLen')?.kind,
         BinErrorKind.tooLarge,
         'array badLen=$badLen tooLarge',
       );
-      final badMap = ffi.Struct.create<NveValue>()
-        ..tag = NveValueTag.map.code
-        ..data.mapVal.ptr = dummy.cast<NveMapEntry>()
+      final badMap = ffi.Struct.create<NvValue>()
+        ..tag = NvValueTag.map.code
+        ..data.mapVal.ptr = dummy.cast<NvMapEntry>()
         ..data.mapVal.len = badLen;
       c.eq(
-        c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badMap), 'map len=$badLen')?.kind,
+        c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badMap), 'map len=$badLen')?.kind,
         BinErrorKind.tooLarge,
         'map badLen=$badLen tooLarge',
       );
     }
 
     // (nullptr, len > 0) on str / bytes / array / map.
-    for (final tag in const <NveValueTag>[NveValueTag.str, NveValueTag.bytes, NveValueTag.array, NveValueTag.map]) {
-      final v = ffi.Struct.create<NveValue>()..tag = tag.code;
+    for (final tag in const <NvValueTag>[NvValueTag.str, NvValueTag.bytes, NvValueTag.array, NvValueTag.map]) {
+      final v = ffi.Struct.create<NvValue>()..tag = tag.code;
       switch (tag) {
-        case NveValueTag.str:
+        case NvValueTag.str:
           v.data.strVal.len = 2;
-        case NveValueTag.bytes:
+        case NvValueTag.bytes:
           v.data.bytesVal.len = 2;
-        case NveValueTag.array:
+        case NvValueTag.array:
           v.data.arrayVal.len = 1;
-        case NveValueTag.map:
+        case NvValueTag.map:
           v.data.mapVal.len = 1;
         default:
           break;
       }
       c.eq(
-        c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(v), 'null ${tag.name} len>0')?.kind,
+        c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(v), 'null ${tag.name} len>0')?.kind,
         BinErrorKind.truncated,
         'null ${tag.name} truncated',
       );
@@ -342,55 +342,55 @@ void _testToDynamicValueErrorPathsAndSpecialNumbers(Check c) {
 
     // Unaligned non-empty array / map pointers rejected with BinCodecException(invalidAlignment).
     final unalignedAddr = arena.allocBytes(64, align: 8).address + 1;
-    final unalignedArr = ffi.Struct.create<NveValue>()
-      ..tag = NveValueTag.array.code
-      ..data.arrayVal.ptr = ffi.Pointer<NveValue>.fromAddress(unalignedAddr)
+    final unalignedArr = ffi.Struct.create<NvValue>()
+      ..tag = NvValueTag.array.code
+      ..data.arrayVal.ptr = ffi.Pointer<NvValue>.fromAddress(unalignedAddr)
       ..data.arrayVal.len = 1;
     c.eq(
-      c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(unalignedArr), 'unaligned array pointer')?.kind,
+      c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(unalignedArr), 'unaligned array pointer')?.kind,
       BinErrorKind.invalidAlignment,
       'unaligned array error kind',
     );
 
-    final unalignedMap = ffi.Struct.create<NveValue>()
-      ..tag = NveValueTag.map.code
-      ..data.mapVal.ptr = ffi.Pointer<NveMapEntry>.fromAddress(unalignedAddr)
+    final unalignedMap = ffi.Struct.create<NvValue>()
+      ..tag = NvValueTag.map.code
+      ..data.mapVal.ptr = ffi.Pointer<NvMapEntry>.fromAddress(unalignedAddr)
       ..data.mapVal.len = 1;
     c.eq(
-      c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(unalignedMap), 'unaligned map pointer')?.kind,
+      c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(unalignedMap), 'unaligned map pointer')?.kind,
       BinErrorKind.invalidAlignment,
       'unaligned map error kind',
     );
 
-    // Invalid UTF-8 in NveStrSlice and NveMapEntry key.
+    // Invalid UTF-8 in NvStrSlice and NvMapEntry key.
     final invalidUtf8 = arena.allocBytes(2, align: 1);
     invalidUtf8.asTypedList(2).setAll(0, const <int>[0xC0, 0xAF]);
-    final badUtf8Str = ffi.Struct.create<NveValue>()
-      ..tag = NveValueTag.str.code
+    final badUtf8Str = ffi.Struct.create<NvValue>()
+      ..tag = NvValueTag.str.code
       ..data.strVal.ptr = invalidUtf8
       ..data.strVal.len = 2;
     c.eq(
-      c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badUtf8Str), 'invalid UTF-8 str')?.kind,
+      c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badUtf8Str), 'invalid UTF-8 str')?.kind,
       BinErrorKind.invalidUtf8,
       'invalid UTF-8 str kind',
     );
-    final badEntry = arena.allocStruct<NveMapEntry>(ffi.sizeOf<NveMapEntry>());
+    final badEntry = arena.allocStruct<NvMapEntry>(ffi.sizeOf<NvMapEntry>());
     badEntry.ref.key
       ..ptr = invalidUtf8
       ..len = 2;
-    final badUtf8Map = ffi.Struct.create<NveValue>()
-      ..tag = NveValueTag.map.code
+    final badUtf8Map = ffi.Struct.create<NvValue>()
+      ..tag = NvValueTag.map.code
       ..data.mapVal.ptr = badEntry
       ..data.mapVal.len = 1;
     c.eq(
-      c.throwsA<BinCodecException>(() => NveValueTree.toDynamicValue(badUtf8Map), 'invalid UTF-8 map key')?.kind,
+      c.throwsA<BinCodecException>(() => NvValueTree.toDynamicValue(badUtf8Map), 'invalid UTF-8 map key')?.kind,
       BinErrorKind.invalidUtf8,
       'invalid UTF-8 map key kind',
     );
     // App-emitted values decode lossily: the bad string / key becomes U+FFFD, nothing throws.
-    c.eq(NveValueTree.toDynamicValue(badUtf8Str, lossyUtf8: true).toObject(), '\uFFFD\uFFFD', 'lossy str');
+    c.eq(NvValueTree.toDynamicValue(badUtf8Str, lossyUtf8: true).toObject(), '\uFFFD\uFFFD', 'lossy str');
     c.eq(
-      (NveValueTree.toDynamicValue(badUtf8Map, lossyUtf8: true).toObject()! as Map<String, Object?>).keys.single,
+      (NvValueTree.toDynamicValue(badUtf8Map, lossyUtf8: true).toObject()! as Map<String, Object?>).keys.single,
       '\uFFFD\uFFFD',
       'lossy map key',
     );

@@ -3,19 +3,19 @@
 //! - `[INV:container-query-zero-alloc-layout]`
 //! - `[INV:single-style-cascade]`
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[path = "../../../core/layout/tests/support/cq_harness.rs"]
 mod cq_harness;
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 use cq_harness::{Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
-use nve_arch_invariants::repo_index;
-use nve_engine::Viewport;
-use nve_layout::TaffyStoreLayout;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, RowPatch};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::tables::{
+use nativeview_arch_invariants::repo_index;
+use nativeview_engine::Viewport;
+use nativeview_layout::TaffyStoreLayout;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, RowPatch};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::tables::{
     AlignItems, ContainerType, FlexDirection, Layout, Responsive, core_realization_order,
 };
 
@@ -90,11 +90,11 @@ fn container_only_resize_allocs(containers: bool, leaves: Leaves) -> Vec<usize> 
 /// Enforces [INV:container-query-zero-alloc-layout]: measured, not name-matched. Query machinery
 /// (containment + rule evaluation + cache keys + memo) adds zero allocations to a container-only
 /// resize over the same tree without queries, flipping rules allocate like their unqueried twin,
-/// and clean frames allocate nothing. (`nve-layout`'s `container_query_zero_alloc` covers the
+/// and clean frames allocate nothing. (`nativeview-layout`'s `container_query_zero_alloc` covers the
 /// full stimulus x fixture matrix.)
 #[test]
 fn container_query_layout_adds_zero_allocations() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     let plain = container_only_resize_allocs(false, Leaves::Unqueried);
     assert_eq!(
         container_only_resize_allocs(true, Leaves::Identical),
@@ -185,7 +185,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     ];
     const BASE_ROW_READS: &[&str] = &[
         "try_row::<Layout>",
-        "try_row::<NveLayout>",
+        "try_row::<NvLayout>",
         "try_row::<LayoutTable>",
         "try_row::<Visual>",
     ];

@@ -1,12 +1,12 @@
 [package]
-name = "nve-sync-server"
+name = "nativeview-sync-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Live multiplayer & unified SDUI server (`SyncWireServer`, `RoomRegistry`, `UiHostSession`, `NveWireProjection`, `HtmlDsdProjection`, and `WireSyncTransport`)"
+description = "Live multiplayer & unified SDUI server (`SyncWireServer`, `RoomRegistry`, `UiHostSession`, `NvWireProjection`, `HtmlDsdProjection`, and `WireSyncTransport`)"
 
 [lib]
-name = "nve_sync_server"
+name = "nativeview_sync_server"
 crate-type = ["rlib"]
 
 [dependencies]
@@ -14,27 +14,27 @@ bytes = { workspace = true }
 dioxus-core = { workspace = true }
 http = { workspace = true }
 hyper = { workspace = true, features = ["server", "http1", "http2"] }
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true, features = ["ssr"] }
-nve-codec = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
-nve-http-hyper = { workspace = true, features = ["server"] }
-nve-interop = { workspace = true }
-nve-rpc = { workspace = true }
-nve-server = { workspace = true }
-nve-store = { workspace = true }
-nve-sync = { workspace = true }
-nve-sync-dioxus = { workspace = true }
-nve-tables = { workspace = true }
-nve-web-html = { workspace = true }
-nve-web-html-web = { workspace = true }
-nve-wire = { workspace = true, features = ["client", "server"] }
-nve-wire-core = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+nativeview-codec = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-http-hyper = { workspace = true, features = ["server"] }
+nativeview-interop = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-server = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-sync = { workspace = true }
+nativeview-sync-dioxus = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-web-html = { workspace = true }
+nativeview-web-html-web = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
+nativeview-wire-core = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 futures-util = { workspace = true }
@@ -42,8 +42,8 @@ http-body-util = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio", "http1", "http2", "client-legacy"] }
 minicbor = { workspace = true }
-nve-backend-headless = { workspace = true }
-nve-http-hyper = { workspace = true, features = ["server", "client"] }
+nativeview-backend-headless = { workspace = true }
+nativeview-http-hyper = { workspace = true, features = ["server", "client"] }
 tokio-tungstenite = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

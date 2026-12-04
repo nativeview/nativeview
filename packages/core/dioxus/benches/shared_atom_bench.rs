@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use nve_abi::SurfaceId;
-use nve_dioxus::{SharedAtom, SharedAtomBridge};
-use nve_engine::WakeBridge;
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::{SharedAtom, SharedAtomBridge};
+use nativeview_engine::WakeBridge;
 
 fn bench_shared_atom_wake(c: &mut Criterion) {
     let mut group = c.benchmark_group("shared_atom/cross_surface_wake");

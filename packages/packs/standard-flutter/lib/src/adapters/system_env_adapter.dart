@@ -4,8 +4,8 @@ library;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
-import 'package:nve_host/nve_host_ffi.dart';
-import 'package:nve_system_env_dart/nve_system_env_dart.dart' as sys_env;
+import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as sys_env;
 
 import 'common.dart';
 
@@ -38,7 +38,7 @@ final class FlutterSystemEnvObserver
   int get accentRgba => _accentRgba;
 
   /// Updates the reported accent color and emits a retained `theme_changed` snapshot if observing.
-  void setAccentRgba(int rgba, {NveSurfaceToken? target}) {
+  void setAccentRgba(int rgba, {NvSurfaceToken? target}) {
     if (_accentRgba == rgba) {
       return;
     }
@@ -47,7 +47,7 @@ final class FlutterSystemEnvObserver
   }
 
   /// Updates the reported `reducedTransparency` preference and emits `theme_changed` if changed.
-  void setReducedTransparency(bool value, {NveSurfaceToken? target}) {
+  void setReducedTransparency(bool value, {NvSurfaceToken? target}) {
     if (_reducedTransparency == value) {
       return;
     }
@@ -125,7 +125,7 @@ final class FlutterSystemEnvObserver
     );
   }
 
-  void _emitThemeIfChanged({NveSurfaceToken? target}) {
+  void _emitThemeIfChanged({NvSurfaceToken? target}) {
     final host = _host;
     if (host == null) {
       return;
@@ -139,7 +139,7 @@ final class FlutterSystemEnvObserver
     host.notifyThemeChanged(snapshot: next, target: target);
   }
 
-  void _emitLocaleIfChanged({NveSurfaceToken? target}) {
+  void _emitLocaleIfChanged({NvSurfaceToken? target}) {
     final host = _host;
     if (host == null) {
       return;

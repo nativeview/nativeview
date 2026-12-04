@@ -3,7 +3,7 @@
 //! & item placement, RTL logical layout (`LayoutDirection` + `LogicalInlineEdges`), and
 //! deterministic `position: sticky` clamping math shared across native backends.
 
-use nve_abi::{Dimension, EdgeInsets};
+use nativeview_abi::{Dimension, EdgeInsets};
 
 use crate::tables::{ContainerType, Display};
 
@@ -226,7 +226,7 @@ impl GridTrack {
 }
 
 /// Strictly typed CSS Grid line endpoint (`auto`, signed 1-based line index, or `span N`).
-pub use nve_store::GridLine;
+pub use nativeview_store::GridLine;
 
 /// Start/end placement along a single CSS Grid axis (`grid-column` or `grid-row`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

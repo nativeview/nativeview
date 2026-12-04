@@ -1,6 +1,6 @@
 use super::*;
-use nve_abi::Xxh64Hasher;
-use nve_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
+use nativeview_abi::Xxh64Hasher;
+use nativeview_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
 
 fn sign_words(words: &mut [u32]) {
     let mut h = Xxh64Hasher::new(0);
@@ -14,7 +14,7 @@ fn sign_words(words: &mut [u32]) {
 
 #[test]
 fn codec_desc_matches_flat_resource_and_roundtrips_all_seven_chart_kinds() {
-    assert_eq!(nve_abi::Key64::of(CHART_SPEC_CODEC_DESC.kind_name), ChartSpec::KIND);
+    assert_eq!(nativeview_abi::Key64::of(CHART_SPEC_CODEC_DESC.kind_name), ChartSpec::KIND);
     assert_eq!(CHART_SPEC_CODEC_DESC.max_ops as usize, MAX_CHART_OPS);
     assert_eq!(CHART_SPEC_CODEC_DESC.header.len(), 9);
     assert_eq!(CHART_SPEC_CODEC_DESC.ops.len(), 7);
@@ -355,7 +355,7 @@ fn svg_escapes_all_strings_scopes_hatch_ids_and_emits_midpoint_and_horizontal_ba
     // Verify midpoint hover bands partition plot cleanly (zero overlap, zero dead zones)
     let frame = geometry::compute_chart_frame(&line, 640.0, 280.0);
     let band_rects: Vec<(f32, f32)> = web
-        .split("<g class=\"nve-ch-band\"")
+        .split("<g class=\"nv-ch-band\"")
         .skip(1)
         .map(|chunk| {
             let r = chunk.split("<rect ").nth(1).unwrap();
@@ -381,7 +381,7 @@ fn svg_escapes_all_strings_scopes_hatch_ids_and_emits_midpoint_and_horizontal_ba
         .series(ChartSeries::from_ys("FPS", ChartColorSlot::Series1, [60.0, 120.0]));
     let mut hweb = String::new();
     write_web_svg_inner(&hbar, "Perf", "Perf", 640.0, 220.0, &mut hweb);
-    assert!(hweb.contains("<g class=\"nve-ch-band\" tabindex=\"0\"><title>Web — FPS: 60</title>"), "{hweb}");
+    assert!(hweb.contains("<g class=\"nv-ch-band\" tabindex=\"0\"><title>Web — FPS: 60</title>"), "{hweb}");
     assert!(hweb.contains("Throughput") && hweb.contains("Target"));
 
     // 3. Multi-chart unique hatch IDs + non-series color slot (> 5) + XML escaping in treemap & heatmap
@@ -401,8 +401,8 @@ fn svg_escapes_all_strings_scopes_hatch_ids_and_emits_midpoint_and_horizontal_ba
     );
     let svg1 = render_standalone_svg(&tm1, &ChartPalette::DEFAULT_DARK, 400.0, 240.0);
     let svg2 = render_standalone_svg(&tm2, &ChartPalette::DEFAULT_DARK, 400.0, 240.0);
-    let id1 = format!("nve-ch-{:016x}-h{}", tm1.content_hash(), ChartColorSlot::Threshold as u8);
-    let id2 = format!("nve-ch-{:016x}-h{}", tm2.content_hash(), ChartColorSlot::Threshold as u8);
+    let id1 = format!("nv-ch-{:016x}-h{}", tm1.content_hash(), ChartColorSlot::Threshold as u8);
+    let id2 = format!("nv-ch-{:016x}-h{}", tm2.content_hash(), ChartColorSlot::Threshold as u8);
     assert_ne!(id1, id2);
     assert!(svg1.contains(&format!("id=\"{id1}\"")) && svg1.contains(&format!("url(#{id1})")));
     assert!(svg2.contains(&format!("id=\"{id2}\"")) && svg2.contains(&format!("url(#{id2})")));
@@ -447,11 +447,11 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
     assert_eq!(spec_view.to_owned(), row.spec);
 
     // ChartEvent::Select roundtrip through EventBatchBuf & ValidatedEvents.
-    let mut buf = nve_abi::EventBatchBuf::new();
+    let mut buf = nativeview_abi::EventBatchBuf::new();
     buf.push_chart_select(
-        nve_abi::SurfaceId::ROOT,
+        nativeview_abi::SurfaceId::ROOT,
         n,
-        nve_abi::TimestampUs(42),
+        nativeview_abi::TimestampUs(42),
         ChartSelection::new(2, 7),
     );
     let view = buf.as_validated();
@@ -480,8 +480,8 @@ fn interactive_web_svg_and_hit_test_chart_cover_treemap_and_heatmap() {
         },
         &mut svg,
     );
-    assert!(svg.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"0\" role=\"button\" aria-pressed=\"false\""), "{svg}");
-    assert!(svg.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg}");
+    assert!(svg.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"0\" role=\"button\" aria-pressed=\"false\""), "{svg}");
+    assert!(svg.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg}");
     assert!(svg.contains("data-selected=\"true\""), "{svg}");
 
     // Hit-test the center of every laid-out treemap tile.

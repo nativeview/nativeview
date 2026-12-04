@@ -1,16 +1,16 @@
-use nve_tables::semantics::StaticSemanticOracle;
+use nativeview_tables::semantics::StaticSemanticOracle;
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
-use nve_abi::NodeId;
-use nve_engine::{resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor};
-use nve_shortcuts::{
+use nativeview_abi::NodeId;
+use nativeview_engine::{resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor};
+use nativeview_shortcuts::{
     ActiveShortcuts, ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings, ShortcutInput,
     ShortcutRegistry, ShortcutSpec, Shortcuts,
 };
-use nve_store::{ChangeSet, NodeStore};
-use nve_tables::interaction::FocusModality;
-use nve_tables::tables::{register_core_tables, Interaction};
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_tables::interaction::FocusModality;
+use nativeview_tables::tables::{register_core_tables, Interaction};
 
 fn build_registry(count: usize) -> ShortcutRegistry {
     let mut reg = ShortcutRegistry::new();

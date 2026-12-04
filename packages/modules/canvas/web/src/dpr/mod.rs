@@ -4,7 +4,7 @@
 //! listener per [`CanvasWebSystem`] instance strictly while at least one `<canvas>` is mounted
 //! (zero idle listeners on pages with zero canvases), repaints all connected canvases on DPR
 //! change without holding any `RefCell` borrow across user paint callbacks, and reuses
-//! [`nve_host_services::ReentrantSlotSlab`] so active JS `Closure` generations are never dropped
+//! [`nativeview_host_services::ReentrantSlotSlab`] so active JS `Closure` generations are never dropped
 //! while on the call stack even across re-entrant unmount + synchronous remount sequences.
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(any(target_arch = "wasm32", test))]
-use nve_host_services::ReentrantSlotSlab;
+use nativeview_host_services::ReentrantSlotSlab;
 #[cfg(any(target_arch = "wasm32", test))]
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 static NEXT_TRACKER_ID: AtomicU64 = AtomicU64::new(1);
 

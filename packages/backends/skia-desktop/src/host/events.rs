@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use nve_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
-use nve_interop::WindowRect;
+use nativeview_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
+use nativeview_interop::WindowRect;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
@@ -31,7 +31,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             if let Some(reason) = err.context_loss_reason() {
                 lost_reason = Some(reason);
             } else {
-                eprintln!("[nve-backend-skia-desktop] hardware swapchain {label} error: {err}");
+                eprintln!("[nativeview-backend-skia-desktop] hardware swapchain {label} error: {err}");
             }
         }
         if let Some(reason) = lost_reason {
@@ -58,7 +58,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             extent,
             scale,
         ) {
-            eprintln!("[nve-backend-skia-desktop] {label} error: {err}");
+            eprintln!("[nativeview-backend-skia-desktop] {label} error: {err}");
         }
         sw.sync_ime_state();
         sw.sync_a11y_state(true);
@@ -145,7 +145,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] window unfocus error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] window unfocus error: {err}"),
                     }
                 }
                 if let Some(sid) = unfocused_sid {
@@ -281,7 +281,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] pointer down error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] pointer down error: {err}"),
                     }
                 }
                 if reschedule {
@@ -316,7 +316,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] pointer up error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] pointer up error: {err}"),
                     }
                 }
                 if reschedule {
@@ -367,7 +367,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 dismiss_escape_sid = Some(sw.surface_id);
                             }
                         }
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] keyboard dispatch error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] keyboard dispatch error: {err}"),
                     }
                 }
                 if let Some(sid) = dismiss_escape_sid
@@ -397,7 +397,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => {}
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] IME dispatch error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] IME dispatch error: {err}"),
                     }
                 }
                 if reschedule {
@@ -428,7 +428,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-backend-skia-desktop] hovered file cancel error: {err}"),
+                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] hovered file cancel error: {err}"),
                     }
                 }
                 if reschedule {

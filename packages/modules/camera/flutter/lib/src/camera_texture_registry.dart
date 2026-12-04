@@ -4,8 +4,8 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Platform MethodChannel name shared by `NveCameraFlutterPlugin` on Android and Darwin.
-const String nveCameraFlutterChannelName = 'dev.nve.camera/flutter';
+/// Platform MethodChannel name shared by `NvCameraFlutterPlugin` on Android and Darwin.
+const String nvCameraFlutterChannelName = 'io.github.nativeview.camera/flutter';
 
 /// Metadata for one registered external Flutter camera texture.
 @immutable
@@ -56,13 +56,13 @@ final class CameraTextureEntry {
   int get hashCode => Object.hash(sessionId, textureId, width, height, orientationDeg, isMirrored);
 }
 
-/// Observable mapping from NVE camera `sessionId` to Flutter GPU `textureId`.
+/// Observable mapping from NV camera `sessionId` to Flutter GPU `textureId`.
 ///
 /// Works both with platform plugins (`acquireTexture` / `releaseTexture` over [MethodChannel]) and
 /// direct local registration (`register` / `unregister` for FFI bridges or widget tests).
 final class FlutterCameraTextureRegistry extends ChangeNotifier {
   FlutterCameraTextureRegistry({MethodChannel? channel})
-      : _channel = channel ?? const MethodChannel(nveCameraFlutterChannelName);
+      : _channel = channel ?? const MethodChannel(nvCameraFlutterChannelName);
 
   final MethodChannel _channel;
   final Map<int, CameraTextureEntry> _entries = <int, CameraTextureEntry>{};

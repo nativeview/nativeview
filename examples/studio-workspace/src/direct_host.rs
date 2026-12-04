@@ -1,4 +1,4 @@
-//! Unified Direct-First FFI (`NVE_IFACE_DIRECT_HOST = 6`) host facade and zero-render root
+//! Unified Direct-First FFI (`NV_IFACE_DIRECT_HOST = 6`) host facade and zero-render root
 //! bridge for **Aether Studio Workspace**.
 
 use std::cell::Cell;
@@ -6,32 +6,32 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dioxus_core::{Element, provide_root_context, try_consume_context, use_hook};
-use nve_abi::HostServiceId;
-use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
-use nve_clipboard::{ClipboardBackend, DirectClipboardClient};
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
-use nve_desktop_menu::{
+use nativeview_abi::HostServiceId;
+use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
+use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
+use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
+use nativeview_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
     DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
-    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DirectHostHandle, use_direct_event, use_direct_host};
-use nve_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
-use nve_host_services::{ServiceError, ServiceSlots};
-use nve_linking::spec::LinkingBackend as DirectLinkingOps;
-use nve_linking::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DirectHostHandle, use_direct_event, use_direct_host};
+use nativeview_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
+use nativeview_host_services::{ServiceError, ServiceSlots};
+use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
+use nativeview_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
-    NVE_MOD_LINKING_SERVICE_ID, validate_linking_url,
+    NV_MOD_LINKING_SERVICE_ID, validate_linking_url,
 };
 #[cfg(feature = "secure-store")]
-use nve_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
+use nativeview_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
 #[cfg(feature = "secure-store")]
-use nve_secure_store::{DirectSecureStoreClient, SecureStoreBackend};
-use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
-use nve_system_env::{
+use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend};
+use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_system_env::{
     DirectSystemEnvClient, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
-    NVE_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvBackend, ThemeSnapshot,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvBackend, ThemeSnapshot,
     decode_system_env_locale_changed, decode_system_env_theme_changed,
 };
 
@@ -48,12 +48,12 @@ use crate::state::WorkspaceState;
 use crate::ui::store::{StudioStore, use_studio};
 use crate::ui::palette::PaletteHostEffect;
 
-/// Canonical external documentation URL opened via `nve-linking` (`Open NVE Docs`).
+/// Canonical external documentation URL opened via `nativeview-linking` (`Open NV Docs`).
 pub const STUDIO_EXTERNAL_DOCS_URL: &str = "https://github.com/nativeview/nativeview";
 
 /// OS Keychain / Credential Manager namespace for Studio sync credentials.
 #[cfg(feature = "secure-store")]
-pub const STUDIO_KEYCHAIN_SERVICE: &str = "dev.nve.studio";
+pub const STUDIO_KEYCHAIN_SERVICE: &str = "io.github.nativeview.studio";
 /// OS Keychain / Credential Manager account key for the optional sync bearer token.
 #[cfg(feature = "secure-store")]
 pub const STUDIO_KEYCHAIN_ACCOUNT: &str = "sync.bearer_token";
@@ -228,7 +228,7 @@ pub fn drain_pending_urls(host: Option<&DirectHostHandle>, slots: Option<&Servic
             Ok(Some(url)) => urls.push(url),
             Ok(None) | Err(ServiceError::Unsupported) => break,
             Err(e) => {
-                eprintln!("[nve-studio-workspace] Warning: take_pending_url failed: {e}");
+                eprintln!("[nativeview-studio-workspace] Warning: take_pending_url failed: {e}");
                 break;
             }
         }
@@ -276,7 +276,7 @@ pub fn haptic_confirm_batch(host: Option<&DirectHostHandle>, slots: Option<&Serv
 // ---- Optional `secure-store` Capability (Patch F) ----
 
 /// `ServiceSlots` usable for secrets: none while a Direct host is bound, so a host without
-/// `nve-secure-store` reports `Unsupported` instead of silently using an in-memory fake.
+/// `nativeview-secure-store` reports `Unsupported` instead of silently using an in-memory fake.
 #[cfg(feature = "secure-store")]
 fn secret_slots<'a>(
     host: Option<&DirectHostHandle>,
@@ -338,10 +338,10 @@ pub(crate) const fn is_studio_builtin_direct_event(
     service_id: HostServiceId,
     event_id: u32,
 ) -> bool {
-    (service_id.0 == NVE_MOD_SYSTEM_ENV_SERVICE_ID.0
+    (service_id.0 == NV_MOD_SYSTEM_ENV_SERVICE_ID.0
         && (event_id == EVENT_THEME_CHANGED || event_id == EVENT_LOCALE_CHANGED))
-        || (service_id.0 == NVE_MOD_DESKTOP_MENU_SERVICE_ID.0 && event_id == EVENT_MENU_ACTION)
-        || (service_id.0 == NVE_MOD_LINKING_SERVICE_ID.0 && event_id == EVENT_URL_RECEIVED)
+        || (service_id.0 == NV_MOD_DESKTOP_MENU_SERVICE_ID.0 && event_id == EVENT_MENU_ACTION)
+        || (service_id.0 == NV_MOD_LINKING_SERVICE_ID.0 && event_id == EVENT_URL_RECEIVED)
 }
 
 /// Applies a queued launch URL silently (Patch G): ignores unmatched URLs and no-op routes.
@@ -358,7 +358,7 @@ pub(crate) fn apply_direct_event_to_state(
     payload: &[u8],
 ) -> DirectEventOutcome {
     let mut out = DirectEventOutcome::default();
-    if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID {
+    if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID {
         if event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
@@ -374,7 +374,7 @@ pub(crate) fn apply_direct_event_to_state(
             next.locale = ev.locale;
             out.mutated = state.apply_system_env(next);
         }
-    } else if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID
+    } else if service_id == NV_MOD_DESKTOP_MENU_SERVICE_ID
         && event_id == EVENT_MENU_ACTION
         && let Some(DesktopMenuEvent::MenuAction { item_id, .. }) =
             DesktopMenuEvent::read_direct(event_id, payload)
@@ -385,7 +385,7 @@ pub(crate) fn apply_direct_event_to_state(
             out.mutated = apply_studio_menu_action(state, item_id);
             out.haptic_select = out.mutated;
         }
-    } else if service_id == NVE_MOD_LINKING_SERVICE_ID && event_id == EVENT_URL_RECEIVED {
+    } else if service_id == NV_MOD_LINKING_SERVICE_ID && event_id == EVENT_URL_RECEIVED {
         for url in drain_pending_urls(host, slots) {
             if state.navigate_uri(&url) {
                 let path = state.current_route_path();
@@ -408,7 +408,7 @@ pub(crate) fn run_palette_host_effect(
         PaletteHostEffect::OpenExternalUrl(url) => {
             match open_external_url(host, Some(services.slots()), url) {
                 Ok(()) => {
-                    store.update(|st| st.set_status_notice("Opened NVE Docs"));
+                    store.update(|st| st.set_status_notice("Opened NV Docs"));
                     haptic_selection(host, Some(services.slots()));
                 }
                 Err(ServiceError::Unsupported) => {
@@ -470,7 +470,7 @@ pub(crate) fn release_host_bound_state() {
     }
 }
 
-/// Zero-render root hook component subscribing to `NVE_IFACE_DIRECT_HOST = 6` events and
+/// Zero-render root hook component subscribing to `NV_IFACE_DIRECT_HOST = 6` events and
 /// coordinating `binding_revision()` cleanup without subscribing `StudioShell` or views.
 #[component]
 pub(crate) fn StudioDirectHostBridge() -> Element {
@@ -516,10 +516,10 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
     };
 
     for (svc, ev_id) in [
-        (NVE_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED),
-        (NVE_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_LOCALE_CHANGED),
-        (NVE_MOD_DESKTOP_MENU_SERVICE_ID, EVENT_MENU_ACTION),
-        (NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED),
+        (NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED),
+        (NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_LOCALE_CHANGED),
+        (NV_MOD_DESKTOP_MENU_SERVICE_ID, EVENT_MENU_ACTION),
+        (NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED),
     ] {
         let d = dispatch.clone();
         use_direct_event(svc, ev_id, move |payload| d(svc, ev_id, payload));

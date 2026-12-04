@@ -1,22 +1,22 @@
-//! `CountingAlloc` zero-allocation steady-state guards for `nve-sync-server`.
+//! `CountingAlloc` zero-allocation steady-state guards for `nativeview-sync-server`.
 //!
-//! Run with `cargo test --locked -p nve-sync-server --test zero_alloc -- --test-threads=1`.
+//! Run with `cargo test --locked -p nativeview-sync-server --test zero_alloc -- --test-threads=1`.
 
 
-use nve_backend_web::WebBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_sync::{
+use nativeview_backend_web::WebBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_sync::{
     encode_single_presence_into, PeerId, PeerRole, PresenceEntryHeader, PresenceEntryRef,
     PresenceOp, RoomConfig, RoomId, SessionId, SyncBody, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_sync_server::{
+use nativeview_sync_server::{
     HtmlDsdConfig, HtmlDsdProjection, RoomRegistry, SyncPresenceTickScratch, UiProjection,
 };
-use nve_tables::tables::TextContent;
-use nve_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_tables::tables::TextContent;
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_detects_heap_allocations() {

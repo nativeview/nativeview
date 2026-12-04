@@ -1,6 +1,6 @@
 //! One table's storage: dense (row = node index) or paged-sparse (packed rows + owners).
 
-use nve_abi::table::{NVE_ROW_INDEX_NO_PAGE, NVE_ROW_INDEX_PAGE_BITS, Storage, Word};
+use nativeview_abi::table::{NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, Storage, Word};
 
 use crate::id::{NodeId, NodeIndex};
 use crate::row::DirtyList;
@@ -8,10 +8,10 @@ use crate::table::TableMeta;
 use crate::wire::WireError;
 use crate::wire::budget::SessionBudget;
 
-/// Published verbatim as `NveTableView::row_index_*`, so the page geometry is the ABI's.
-const PAGE_BITS: u32 = NVE_ROW_INDEX_PAGE_BITS;
+/// Published verbatim as `NvTableView::row_index_*`, so the page geometry is the ABI's.
+const PAGE_BITS: u32 = NV_ROW_INDEX_PAGE_BITS;
 const PAGE: usize = 1 << PAGE_BITS;
-const NO_PAGE: u32 = NVE_ROW_INDEX_NO_PAGE;
+const NO_PAGE: u32 = NV_ROW_INDEX_NO_PAGE;
 
 #[derive(Clone, Copy)]
 struct PagedPlan {
@@ -548,7 +548,7 @@ impl Column {
         self.index.set(node_index, 0);
     }
 
-    /// Rows published in `NveTableView`: dense tables stop at the store's node capacity (the
+    /// Rows published in `NvTableView`: dense tables stop at the store's node capacity (the
     /// power-of-two growth tail belongs to no node) and publish no owners (row = node index).
     pub(crate) fn published_row_count(&self, capacity: usize) -> usize {
         if self.is_dense() { self.row_count().min(capacity) } else { self.row_count() }

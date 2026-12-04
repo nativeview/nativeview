@@ -15,7 +15,7 @@ fn emits_fallible_by_default_even_with_default_attr() {
     assert!(out.contains("pub const COUNT: usize = 2;"));
     assert!(out.contains("pub const ALL: [Self; 2] = [Self::Standard, Self::High];"));
     assert!(out.contains("pub const fn as_u8(self) -> u8"));
-    assert!(out.contains("pub const fn try_from_u8(__nve_raw: u8) -> ::core::option::Option<Self>"));
+    assert!(out.contains("pub const fn try_from_u8(__nv_raw: u8) -> ::core::option::Option<Self>"));
     assert!(!out.contains("pub const fn from_u8"), "must NOT emit total converter from #[default]");
 }
 
@@ -33,7 +33,7 @@ fn emits_total_fallback_signed_min_and_raw_idents() {
     .expect("valid SignedEdge");
     assert!(out.contains("-2147483648_i32 => ::core::option::Option::Some(Self::Min)"));
     assert!(out.contains("7_i32 => ::core::option::Option::Some(Self::r#Match)"));
-    assert!(out.contains("pub const fn from_i32(__nve_raw: i32) -> Self"));
+    assert!(out.contains("pub const fn from_i32(__nv_raw: i32) -> Self"));
     assert!(out.contains("::core::option::Option::None => Self::r#Match"));
 
     let out_i8 = derive_tokens(&lex(r#"

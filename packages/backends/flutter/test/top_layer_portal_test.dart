@@ -1,12 +1,12 @@
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/test_support.dart';
 
 /// The top-layer policy on a fixture press at [p]: the hit is the deepest node under it (these
 /// fixtures carry no `pointer-events`, `visibility` or transforms; live hosts ask the runtime).
-TopLayerPress _press(NveSceneTree t, Offset p) {
+TopLayerPress _press(NvSceneTree t, Offset p) {
   final i = t.deepestAt(p, (_) => true);
   return t.topLayerPress(p, i == null ? 0 : t.s.nodeId(i));
 }
@@ -19,8 +19,8 @@ void main() {
 
     // Narrow overflow:hidden ancestor at (0, 0, 20, 20).
     final clipCard = b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: root);
-    b.bits(visualShape, clipCard, VisualTable.overflowX, NveOverflow.hidden);
-    b.bits(visualShape, clipCard, VisualTable.overflowY, NveOverflow.hidden);
+    b.bits(visualShape, clipCard, VisualTable.overflowX, NvOverflow.hidden);
+    b.bits(visualShape, clipCard, VisualTable.overflowY, NvOverflow.hidden);
 
     // Closed overlay inside clipCard (must not paint anywhere).
     final closedOv = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: clipCard);
@@ -33,10 +33,10 @@ void main() {
     b.bits(visualShape, openOv, VisualTable.background, packRgba(0, 200, 0));
     // Scrim color comes from the item (RGBA8888 rgba(15, 23, 42, 0.55)); no host default exists.
     b.overlay(openOv, const Rect.fromLTWH(40, 40, 30, 30),
-        flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim, backdropColor: packRgba(15, 23, 42, 140));
+        flags: nvOverlayFlagModal | nvOverlayFlagBackdropScrim, backdropColor: packRgba(15, 23, 42, 140));
 
     final tree = b.tree();
-    final painter = NveScenePainter();
+    final painter = NvScenePainter();
     final rgba = await rasterize(100, 100, (canvas) => painter.paint(canvas, tree, Offset.zero));
     painter.dispose();
 
@@ -50,7 +50,7 @@ void main() {
     final ovPx = pixelAt(rgba, 100, 50, 50);
     expect(ovPx, (0, 200, 0, 255));
     // The closed overlay is HIDDEN: alive in the scene, omitted from hit-testing.
-    expect(tree.s.overlays.topLayerState(closedOv), nveTopLayerStateHidden);
+    expect(tree.s.overlays.topLayerState(closedOv), nvTopLayerStateHidden);
     expect(tree.deepestAt(const Offset(10, 10), (i) => i == closedOv), isNull);
   });
 
@@ -61,8 +61,8 @@ void main() {
     final ov = b.node(const Rect.fromLTWH(0, 0, 10, 10), parent: root);
     b.attach(overlayShape, ov);
     b.overlay(ov, const Rect.fromLTWH(90, 90, 10, 10),
-        flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim, backdropColor: packRgba(255, 0, 0, 255));
-    final painter = NveScenePainter();
+        flags: nvOverlayFlagModal | nvOverlayFlagBackdropScrim, backdropColor: packRgba(255, 0, 0, 255));
+    final painter = NvScenePainter();
     final rgba = await rasterize(100, 100, (canvas) => painter.paint(canvas, b.tree(), Offset.zero));
     painter.dispose();
     expect(pixelAt(rgba, 100, 10, 10), (255, 0, 0, 255));
@@ -74,7 +74,7 @@ void main() {
     final anchor = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: root);
     final pop = b.node(const Rect.fromLTWH(0, 0, 60, 40), parent: root);
     b.attach(overlayShape, pop);
-    b.overlay(pop, const Rect.fromLTWH(10, 40, 60, 40), flags: nveOverlayFlagLightDismiss, layer: 0, anchor: anchor);
+    b.overlay(pop, const Rect.fromLTWH(10, 40, 60, 40), flags: nvOverlayFlagLightDismiss, layer: 0, anchor: anchor);
     final t = b.tree();
     expect(_press(t, const Offset(20, 20)).outcome, OverlayPress.inside, reason: 'the anchor toggles the popover itself');
     expect(_press(t, const Offset(30, 50)).outcome, OverlayPress.inside);
@@ -87,19 +87,19 @@ void main() {
     final scroller = b.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root);
     b.attach(scrollShape, scroller);
     final bgBtn = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: scroller);
-    b.events(interactionShape, bgBtn, InteractionTable.eventsWord, NveInteractionEventSet.press);
+    b.events(interactionShape, bgBtn, InteractionTable.eventsWord, NvInteractionEventSet.press);
     b.str(textShape, bgBtn, TextTable.text, 'Background');
 
     // Open modal overlay with light-dismiss at (60, 60, 80, 60) with a child button.
     final modal = b.node(const Rect.fromLTWH(0, 0, 80, 60), parent: scroller);
     b.attach(overlayShape, modal);
     final modalBtn = b.node(const Rect.fromLTWH(10, 10, 60, 20), parent: modal);
-    b.events(interactionShape, modalBtn, InteractionTable.eventsWord, NveInteractionEventSet.press);
+    b.events(interactionShape, modalBtn, InteractionTable.eventsWord, NvInteractionEventSet.press);
     b.str(textShape, modalBtn, TextTable.text, 'Confirm');
     b.overlay(
       modal,
       const Rect.fromLTWH(60, 60, 80, 60),
-      flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagLightDismiss | nveOverlayFlagCloseOnEscape,
+      flags: nvOverlayFlagModal | nvOverlayFlagBackdropScrim | nvOverlayFlagLightDismiss | nvOverlayFlagCloseOnEscape,
     );
 
     // MANUAL toast above modal at (150, 150, 40, 30): flags == 0.
@@ -132,7 +132,7 @@ void main() {
     expect(_press(tree, const Offset(160, 160)), (outcome: OverlayPress.lightDismiss, target: modal, modalBarrier: false));
 
     // Semantics omits background button behind modal, exposes modal + toast above it.
-    final sem = NveCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 200, 200), (_, __) {});
+    final sem = NvCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 200, 200), (_, __) {});
     final labels = [for (final n in sem) n.label];
     expect(labels, isNot(contains('Background')));
     expect(labels, containsAll(<String>['Confirm', 'Saved']));
@@ -144,7 +144,7 @@ void main() {
     final root1 = b1.node(const Rect.fromLTWH(0, 0, 200, 200));
     final alert = b1.node(const Rect.fromLTWH(0, 0, 80, 40), parent: root1);
     b1.attach(overlayShape, alert);
-    b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
+    b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nvOverlayFlagModal | nvOverlayFlagBackdropScrim);
     b1.topmostModal = alert; // the fact the runtime publishes; the press never reads the MODAL flag
     final t1 = b1.tree();
     expect(_press(t1, const Offset(10, 10)), (outcome: OverlayPress.blockedByModal, target: 0, modalBarrier: true));
@@ -171,9 +171,9 @@ void main() {
     final dlg = b.node(const Rect.fromLTWH(0, 0, 80, 40), parent: root);
     b.attach(overlayShape, dlg);
     b.str(textShape, dlg, TextTable.text, 'Dialog');
-    b.overlay(dlg, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal);
+    b.overlay(dlg, const Rect.fromLTWH(60, 60, 80, 40), flags: nvOverlayFlagModal);
     List<String?> labels() =>
-        [for (final n in NveCanvasSemanticsAssembler().build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (_, __) {})) n.label];
+        [for (final n in NvCanvasSemanticsAssembler().build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (_, __) {})) n.label];
     expect(labels(), containsAll(<String>['Background', 'Dialog']), reason: 'no topmost_modal fact: nothing inert');
     b.topmostModal = dlg;
     expect(labels(), isNot(contains('Background')));

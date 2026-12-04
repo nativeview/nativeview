@@ -1,7 +1,7 @@
-/// Deterministic pure-Dart date/timer/ISO-8601 formatter matching `nve-date-text` Rust spec.
+/// Deterministic pure-Dart date/timer/ISO-8601 formatter matching `nativeview-date-text` Rust spec.
 library;
 
-import 'nve_date_text_tables.generated.dart';
+import 'nv_date_text_tables.generated.dart';
 
 final BigInt _secPerDay = BigInt.from(86400);
 final BigInt _secPerHour = BigInt.from(3600);
@@ -88,7 +88,7 @@ String _formatCompactDuration(BigInt totalSecs) {
   return hours == BigInt.zero ? '${days}d' : '${days}d ${hours}h';
 }
 
-/// Formats an `nve.date_text` row deterministically at [nowEpochS], matching `DateText::format_into`.
+/// Formats an `nv.date_text` row deterministically at [nowEpochS], matching `DateText::format_into`.
 String formatDateText({
   required BigInt startEpochS,
   required BigInt targetEpochS,
@@ -97,7 +97,7 @@ String formatDateText({
   required BigInt nowEpochS,
 }) {
   switch (mode) {
-    case NveDateTextMode.timer:
+    case NvDateTextMode.timer:
       if (targetEpochS != BigInt.zero) {
         return _formatHms((targetEpochS - nowEpochS).abs());
       }
@@ -107,7 +107,7 @@ String formatDateText({
       }
       return fallback.isNotEmpty ? fallback : '0:00';
 
-    case NveDateTextMode.boundedCountdown:
+    case NvDateTextMode.boundedCountdown:
       if (targetEpochS == BigInt.zero && startEpochS == BigInt.zero) {
         return fallback.isNotEmpty ? fallback : '0:00';
       }
@@ -116,13 +116,13 @@ String formatDateText({
       final remaining = targetEpochS - effectiveNow;
       return _formatHms(remaining.isNegative ? BigInt.zero : remaining);
 
-    case NveDateTextMode.relative:
+    case NvDateTextMode.relative:
       if (targetEpochS == BigInt.zero && fallback.isNotEmpty) {
         return fallback;
       }
       return _formatCompactDuration((targetEpochS - nowEpochS).abs());
 
-    case NveDateTextMode.offset:
+    case NvDateTextMode.offset:
       if (targetEpochS == BigInt.zero && fallback.isNotEmpty) {
         return fallback;
       }
@@ -132,14 +132,14 @@ String formatDateText({
       }
       return '${diff > BigInt.zero ? '+' : '-'}${_formatCompactDuration(diff.abs())}';
 
-    case NveDateTextMode.time:
+    case NvDateTextMode.time:
       if (targetEpochS == BigInt.zero && fallback.isNotEmpty) {
         return fallback;
       }
       final c = utcComponents(targetEpochS);
       return '${_pad2(c.hour)}:${_pad2(c.minute)}';
 
-    case NveDateTextMode.date:
+    case NvDateTextMode.date:
       if (targetEpochS == BigInt.zero && fallback.isNotEmpty) {
         return fallback;
       }

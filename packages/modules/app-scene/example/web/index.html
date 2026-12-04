@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NVE App Scene Demo · Web PWA</title>
+    <title>NV App Scene Demo · Web PWA</title>
     <style>
       html, body {
         margin: 0;
@@ -32,19 +32,19 @@
   </head>
   <body>
     <header class="bar">
-      <strong>NVE App Scene Demo · Web PWA (DOM [popover] / Document PiP / Primary Fallback)</strong>
+      <strong>NV App Scene Demo · Web PWA (DOM [popover] / Document PiP / Primary Fallback)</strong>
       <span id="status">Booting WASM…</span>
     </header>
-    <main id="app">Loading NVE App Scene Demo…</main>
+    <main id="app">Loading NV App Scene Demo…</main>
     <script type="module">
-      import init, { start_app_scene_demo } from "./pkg/nve_app_scene_demo.js";
+      import init, { start_app_scene_demo } from "./pkg/nativeview_app_scene_demo.js";
       async function boot() {
         const status = document.getElementById("status");
         try {
           await init();
           const params = new URLSearchParams(window.location.search);
           const surfaceKey = params.get("surface") || "popover";
-          window.__nveAppSceneDemo = start_app_scene_demo("app", surfaceKey);
+          window.__nvAppSceneDemo = start_app_scene_demo("app", surfaceKey);
           status.textContent = `Mounted (${surfaceKey})`;
         } catch (err) {
           status.textContent = "Boot error";

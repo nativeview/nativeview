@@ -10,12 +10,12 @@
 use std::any::TypeId;
 use std::ptr::NonNull;
 
-use nve_engine::LayoutRect;
-pub use nve_resources::external_frame::ExternalMirrorMode;
-use nve_resources::external_frame::{
+use nativeview_engine::LayoutRect;
+pub use nativeview_resources::external_frame::ExternalMirrorMode;
+use nativeview_resources::external_frame::{
     ExternalFrameLease, ExternalFrameRegistry, ExternalTextureId,
 };
-use nve_store::{NodeId, Rgba, TableSlot};
+use nativeview_store::{NodeId, Rgba, TableSlot};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr, Paint};
@@ -41,7 +41,7 @@ pub struct TextureRects {
 
 /// Skia GPU resampling filter policy for live external textures.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Auto)]
 pub enum TextureFilter {
     /// Automatic: nearest at exact 1:1 device pixels, linear + mipmaps when minifying, linear when magnifying.

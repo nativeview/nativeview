@@ -1,4 +1,4 @@
-//! Studio Slice 1 Direct-FFI `nve-secure-store` Keychain row: zero startup probe, save/load/clear, and error paths.
+//! Studio Slice 1 Direct-FFI `nativeview-secure-store` Keychain row: zero startup probe, save/load/clear, and error paths.
 
 #![cfg(all(
     feature = "filesystem",

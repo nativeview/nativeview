@@ -1,14 +1,14 @@
 [package]
-name = "nve-system-env-web"
+name = "nativeview-system-env-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web SystemEnv provider (NVE_MOD_SYSTEM_ENV_SERVICE_ID) with matchMedia/Intl queries and live WebThemeWatcher push events"
+description = "Browser Web SystemEnv provider (NV_MOD_SYSTEM_ENV_SERVICE_ID) with matchMedia/Intl queries and live WebThemeWatcher push events"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-host-services = { workspace = true }
-nve-system-env = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-system-env = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -21,7 +21,7 @@ name = "system_env_web_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

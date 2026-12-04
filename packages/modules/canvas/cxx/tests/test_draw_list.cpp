@@ -1,4 +1,4 @@
-// Canonical 4-byte-aligned `FlatResource` (`nve.res.draw_list`) C++ codec: golden word layouts
+// Canonical 4-byte-aligned `FlatResource` (`nv.res.draw_list`) C++ codec: golden word layouts
 // (byte-identical to `packages/modules/canvas/src/flat.rs`), full encode -> decode round trip of
 // every opcode, unaligned-pointer safety, and strict rejection of every malformed input.
 #include <cmath>
@@ -7,8 +7,8 @@
 #include <limits>
 #include <vector>
 
-#include <nve/canvas/canvas.hpp>
-#include <nve/canvas/draw_list_encoder.hpp>
+#include <nv/canvas/canvas.hpp>
+#include <nv/canvas/draw_list_encoder.hpp>
 
 namespace {
 
@@ -21,7 +21,7 @@ int g_failures = 0;
     }                                                                             \
   } while (0)
 
-using namespace nve::canvas;
+using namespace nv::canvas;
 
 void patch_u32(std::vector<uint8_t>& buf, size_t word_index, uint32_t value) {
   const size_t offset = word_index * 4u;
@@ -80,7 +80,7 @@ void test_golden_bytes() {
   const std::vector<uint8_t> got = e.finish();
   const std::vector<uint8_t> want = {1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 4};
   CHECK(got == want);
-  CHECK(kDrawListKind.value == nve::host::Key64::of("nve.res.draw_list").value);
+  CHECK(kDrawListKind.value == nv::host::Key64::of("nv.res.draw_list").value);
 
   // Word counts match `packages/modules/canvas/src/flat.rs` exactly:
   // 1 (header) + 2 + 6 + 7 + 5 + 7 + (4 + 2*3) + 5 + 1 = 44 words = 176 bytes.
@@ -166,7 +166,7 @@ void test_rejections() {
   patch_u32(v, 0u, 1u);
   CHECK(validate_draw_list(v).error == DrawListError::Truncated);
 
-  // Retired NVE_DRAW1 payload is rejected (no backwards-compatibility shim).
+  // Retired NV_DRAW1 payload is rejected (no backwards-compatibility shim).
   const std::vector<uint8_t> legacy = {
       'N', 'V', 'E', '_', 'D', 'R', 'A', 'W', '1', 1, 0, 1, 0, 0, 0, 1, 1, 2, 3, 4};
   CHECK(!validate_draw_list(legacy).ok());
@@ -338,9 +338,9 @@ int main() {
   test_rejections();
   test_clip_depth_cap_and_unwind();
   if (g_failures != 0) {
-    std::fprintf(stderr, "nve_canvas_draw_list_test: %d failure(s)\n", g_failures);
+    std::fprintf(stderr, "nv_canvas_draw_list_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  std::printf("nve_canvas_draw_list_test: ok\n");
+  std::printf("nv_canvas_draw_list_test: ok\n");
   return 0;
 }

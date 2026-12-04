@@ -1,32 +1,32 @@
 [package]
-name = "nve-example-issues-client"
+name = "nativeview-example-issues-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Cross-platform Dioxus issue-tracker UI shared across Web WASM, Native Skia, and Headless tests via nve-query-dioxus and nve-ui."
+description = "Cross-platform Dioxus issue-tracker UI shared across Web WASM, Native Skia, and Headless tests via nativeview-query-dioxus and nativeview-ui."
 
 [features]
 # The issues family's web table plugins (`register_web_systems`), shared by the SSR server and
 # the browser shell so both resolve identical tags.
-web = ["dep:nve-accessibility-web", "dep:nve-backend-web", "dep:nve-image-web", "dep:nve-linking-web", "dep:nve-text-input-web", "dep:nve-web-html-web"]
+web = ["dep:nativeview-accessibility-web", "dep:nativeview-backend-web", "dep:nativeview-image-web", "dep:nativeview-linking-web", "dep:nativeview-text-input-web", "dep:nativeview-web-html-web"]
 # Browser wasm32 streaming query hydration & `BrowserIssuesRoot` entrypoint.
-browser = ["web", "dep:base64", "dep:nve-http-web", "dep:wasm-bindgen", "dep:web-sys"]
+browser = ["web", "dep:base64", "dep:nativeview-http-web", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
-nve-accessibility-web = { workspace = true, optional = true }
-nve-backend-web = { workspace = true, optional = true }
-nve-http-web = { workspace = true, optional = true }
-nve-image-web = { workspace = true, optional = true }
-nve-linking-web = { workspace = true, optional = true }
-nve-text-input-web = { workspace = true, optional = true }
-nve-web-html-web = { workspace = true, optional = true }
-nve-example-issues-api = { workspace = true }
-nve-rpc = { workspace = true }
-nve-query = { workspace = true }
-nve-query-dioxus = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-ui = { workspace = true }
+nativeview-accessibility-web = { workspace = true, optional = true }
+nativeview-backend-web = { workspace = true, optional = true }
+nativeview-http-web = { workspace = true, optional = true }
+nativeview-image-web = { workspace = true, optional = true }
+nativeview-linking-web = { workspace = true, optional = true }
+nativeview-text-input-web = { workspace = true, optional = true }
+nativeview-web-html-web = { workspace = true, optional = true }
+nativeview-example-issues-api = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-query = { workspace = true }
+nativeview-query-dioxus = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-ui = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }

@@ -1,14 +1,14 @@
 [package]
-name = "nve-date-text"
+name = "nativeview-date-text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-store = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -20,39 +20,39 @@ harness = false
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveDateTextApple"
-java_package = "dev.nve.modules.datetext"
+[package.metadata.nativeview]
+swift_target = "NativeViewDateTextApple"
+java_package = "io.github.nativeview.modules.datetext"
 tables = ["DateText"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "date-text/apple"
-target = "nve::date_text_apple"
-raw_targets = ["nve_date_text_apple"]
-header = "\"NveAppleDateTextPlugin.h\""
+target = "nv::date_text_apple"
+raw_targets = ["nv_date_text_apple"]
+header = "\"NvAppleDateTextPlugin.h\""
 objc = true
-factory = "nve::date_text::apple::make_date_text_paint_component"
+factory = "nv::date_text::apple::make_date_text_paint_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "date-text/gtk"
-target = "nve::date_text_gtk"
-raw_targets = ["nve_date_text_gtk"]
-header = "<nve/date_text/gtk/date_text_paint_component.hpp>"
-factory = "nve::date_text_gtk::make_date_text_paint_component"
+target = "nv::date_text_gtk"
+raw_targets = ["nv_date_text_gtk"]
+header = "<nv/date_text/gtk/date_text_paint_component.hpp>"
+factory = "nv::date_text_gtk::make_date_text_paint_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "date-text/qt"
-target = "nve::date_text_qt"
-raw_targets = ["nve_date_text_qt"]
-header = "<nve/date_text/qt/date_text_paint_component.hpp>"
-factory = "nve::date_text_qt::make_date_text_paint_component"
+target = "nv::date_text_qt"
+raw_targets = ["nv_date_text_qt"]
+header = "<nv/date_text/qt/date_text_paint_component.hpp>"
+factory = "nv::date_text_qt::make_date_text_paint_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "date-text/windows"
-target = "nve::date_text_windows"
-raw_targets = ["nve_date_text_windows"]
-header = "<nve/date_text/windows/date_text_paint_component.hpp>"
-factory = "nve::date_text_windows::make_date_text_paint_component"
+target = "nv::date_text_windows"
+raw_targets = ["nv_date_text_windows"]
+header = "<nv/date_text/windows/date_text_paint_component.hpp>"
+factory = "nv::date_text_windows::make_date_text_paint_component"

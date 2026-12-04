@@ -1,26 +1,26 @@
 //! Zero-allocation `CountingAlloc` and Direct-FFI `WebThemeWatcher` event-sink tests for
-//! `nve-system-env-web`.
+//! `nativeview-system-env-web`.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    ColorScheme, ContrastLevel, HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    ColorScheme, ContrastLevel, HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
-use nve_system_env::{
+use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
+use nativeview_system_env::{
     box_system_env_backend_host_ops, decode_locale_changed_event, DirectSystemEnvClient,
     SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
-    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-use nve_system_env_web::{
+use nativeview_system_env_web::{
     locale_from_browser_fields, theme_from_media_flag_bits, theme_from_media_flags, WebSystemEnv,
     WebThemeWatcher, MEDIA_FLAG_CONTRAST_MORE, MEDIA_FLAG_DARK, MEDIA_FLAG_FORCED_COLORS,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_events() {
@@ -84,11 +84,11 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
             .lock()
             .unwrap()
             .push((service_id.0, event_id, flags, payload));
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
 
     let recorded = Box::new(RecordedSink::default());
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*recorded as *const RecordedSink).cast_mut().cast(),
         emit_fn: Some(record_emit),
     };
@@ -108,9 +108,9 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
 
     let evs = recorded.events.lock().unwrap();
     assert_eq!(evs.len(), 3);
-    assert_eq!(evs[0].0, NVE_MOD_SYSTEM_ENV_SERVICE_ID.0);
+    assert_eq!(evs[0].0, NV_MOD_SYSTEM_ENV_SERVICE_ID.0);
     assert_eq!(evs[0].1, EVENT_THEME_CHANGED);
-    assert_ne!(evs[0].2 & NVE_DIRECT_EVENT_FLAG_RETAINED, 0);
+    assert_ne!(evs[0].2 & NV_DIRECT_EVENT_FLAG_RETAINED, 0);
     assert_eq!(ThemeSnapshot::from_repr_c_bytes(&evs[0].3).unwrap(), next);
 
     assert_eq!(evs[1].1, EVENT_THEME_CHANGED);
@@ -121,9 +121,9 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
         300
     );
 
-    assert_eq!(evs[2].0, NVE_MOD_SYSTEM_ENV_SERVICE_ID.0);
+    assert_eq!(evs[2].0, NV_MOD_SYSTEM_ENV_SERVICE_ID.0);
     assert_eq!(evs[2].1, EVENT_LOCALE_CHANGED);
-    assert_ne!(evs[2].2 & NVE_DIRECT_EVENT_FLAG_RETAINED, 0);
+    assert_ne!(evs[2].2 & NV_DIRECT_EVENT_FLAG_RETAINED, 0);
     assert_eq!(decode_locale_changed_event(&evs[2].3).unwrap(), de_locale);
 }
 

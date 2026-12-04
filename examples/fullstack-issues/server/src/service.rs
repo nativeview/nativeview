@@ -1,5 +1,5 @@
 //! Composite [`IssuesHttpService`]: streaming SSR `GET /issues`, the external boot module,
-//! static `/pkg/issues/*` assets, opt-in `/_test/*` hooks, and [`NveHyperService`] for the rest.
+//! static `/pkg/issues/*` assets, opt-in `/_test/*` hooks, and [`NvHyperService`] for the rest.
 
 use core::convert::Infallible;
 use core::future::Future;
@@ -11,10 +11,10 @@ use bytes::Bytes;
 use http::header::{CACHE_CONTROL, LOCATION, SET_COOKIE, X_CONTENT_TYPE_OPTIONS};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Body;
-use nve_http_hyper::{HttpBody, NveHyperService};
-use nve_rpc::RpcStatus;
-use nve_server::{build_session_cookie, AuthResolver};
-use nve_ssr::SsrLocalPool;
+use nativeview_http_hyper::{HttpBody, NvHyperService};
+use nativeview_rpc::RpcStatus;
+use nativeview_server::{build_session_cookie, AuthResolver};
+use nativeview_ssr::SsrLocalPool;
 
 use crate::assets::{boot_js_response, error_response, read_wasm_asset_sync, BOOT_JS_PATH};
 use crate::auth::{Actor, IssuesAuth, DEMO_WEB_COOKIE_TOKEN, SESSION_COOKIE_NAME};
@@ -50,7 +50,7 @@ fn see_other_redirect(location: &'static str, set_cookie: Option<&str>) -> Respo
 /// Thin composite HTTP service (cheap `Clone`) usable from Hyper and Tower/Axum.
 #[derive(Clone)]
 pub struct IssuesHttpService {
-    rpc: NveHyperService<IssueStore, Actor, IssuesAuth>,
+    rpc: NvHyperService<IssueStore, Actor, IssuesAuth>,
     ssr_pool: SsrLocalPool,
     wasm_dir: Option<PathBuf>,
     enable_test_hooks: bool,
@@ -64,13 +64,13 @@ impl IssuesHttpService {
     pub fn new(server: IssuesServer) -> Self {
         Self::with_ssr_pool(
             server,
-            SsrLocalPool::new().expect("spawn nve-ssr LocalSet worker pool"),
+            SsrLocalPool::new().expect("spawn nativeview-ssr LocalSet worker pool"),
         )
     }
 
     pub fn with_ssr_pool(server: IssuesServer, ssr_pool: SsrLocalPool) -> Self {
         Self {
-            rpc: NveHyperService::new(server),
+            rpc: NvHyperService::new(server),
             ssr_pool,
             wasm_dir: None,
             enable_test_hooks: false,

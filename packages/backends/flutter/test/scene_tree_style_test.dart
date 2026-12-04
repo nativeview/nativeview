@@ -2,12 +2,12 @@ import 'dart:ui' show PictureRecorder;
 
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/test_support.dart';
 
 void main() {
-  group('NveSceneTree', () {
+  group('NvSceneTree', () {
     late SceneBuilder b;
     late int root, scroller, inner, deep, sibling, hiddenNode;
 
@@ -21,11 +21,11 @@ void main() {
       hiddenNode = b.node(const Rect.fromLTWH(100, 0, 100, 100), parent: root);
       b
         ..attach(scrollShape, scroller)
-        ..bits(visualShape, scroller, VisualTable.overflowY, NveOverflow.scroll)
+        ..bits(visualShape, scroller, VisualTable.overflowY, NvOverflow.scroll)
         ..scrollOffset(scroller, 0, 100)
-        ..boxKind(hiddenNode, nveBoxKindNone)
-        ..events(interactionShape, deep, InteractionTable.eventsWord, NveInteractionEventSet.press)
-        ..events(interactionShape, sibling, InteractionTable.eventsWord, NveInteractionEventSet.press);
+        ..boxKind(hiddenNode, nvBoxKindNone)
+        ..events(interactionShape, deep, InteractionTable.eventsWord, NvInteractionEventSet.press)
+        ..events(interactionShape, sibling, InteractionTable.eventsWord, NvInteractionEventSet.press);
     });
 
     test('visual rects subtract every ancestor scroll shift; published rects stay pre-scroll', () {
@@ -65,7 +65,7 @@ void main() {
       b.bits(interactionShape, deep, InteractionTable.disabled, 1);
       final t = b.tree();
       expect(t.eventMask(deep), 0);
-      expect(t.eventMask(sibling), NveInteractionEventSet.press);
+      expect(t.eventMask(sibling), NvInteractionEventSet.press);
       expect(t.eventMask(root), 0);
     });
 
@@ -101,20 +101,20 @@ void main() {
       expect(t.visualRect(a).isFinite, isTrue);
       expect(t.deepestAt(const Offset(10, 10), (_) => true), isNotNull, reason: 'hit test terminates');
       final recorder = PictureRecorder();
-      NveScenePainter().paint(Canvas(recorder), t, Offset.zero);
+      NvScenePainter().paint(Canvas(recorder), t, Offset.zero);
       recorder.endRecording().dispose();
       expect(
-          NveCanvasSemanticsAssembler().build(t, const Rect.fromLTWH(0, 0, 100, 100), (_, __) {}), isA<List<Object>>());
+          NvCanvasSemanticsAssembler().build(t, const Rect.fromLTWH(0, 0, 100, 100), (_, __) {}), isA<List<Object>>());
     });
 
     test('empty scene has no root', () {
-      final t = NveSceneTree(SceneBuilder().build());
+      final t = NvSceneTree(SceneBuilder().build());
       expect(t.root, -1);
       expect(t.deepestAt(Offset.zero, (_) => true), isNull);
     });
   });
 
-  group('NveTextStyle', () {
+  group('NvTextStyle', () {
     test('inherits unset fields and overrides exactly the set ones', () {
       final b = SceneBuilder();
       final parent = b.node(const Rect.fromLTWH(0, 0, 10, 10));
@@ -135,18 +135,18 @@ void main() {
         ..str(typographyShape, parent, TypographyTable.fontFamily, 'Inter')
         ..length(typographyShape, parent, TypographyTable.lineHeight, 150, percent: true)
         ..bits(typographyShape, parent, TypographyTable.textDecoration,
-            NveTextDecoration.underline | NveTextDecoration.lineThrough)
+            NvTextDecoration.underline | NvTextDecoration.lineThrough)
         ..explicit(typographyShape, child, [
           TypographyTable.fontStyle,
           TypographyTable.maxLines,
           TypographyTable.textAlign,
         ])
-        ..bits(typographyShape, child, TypographyTable.fontStyle, NveFontStyle.italic)
+        ..bits(typographyShape, child, TypographyTable.fontStyle, NvFontStyle.italic)
         ..optBits(typographyShape, child, TypographyTable.maxLines, 2)
-        ..bits(typographyShape, child, TypographyTable.textAlign, NveTextAlign.center);
+        ..bits(typographyShape, child, TypographyTable.textAlign, NvTextAlign.center);
       final s = b.build();
       final typo = s.findTable(TypographyTable.key);
-      final p = const NveTextStyle().resolve(s, typo, parent);
+      final p = const NvTextStyle().resolve(s, typo, parent);
       expect(p.color, packRgba(255, 0, 0));
       expect(p.fontSize, 20);
       expect(p.fontWeight, 700);
@@ -186,7 +186,7 @@ void main() {
         ..bits(typographyShape, unset, TypographyTable.color, packRgba(0, 255, 0))
         ..f32(typographyShape, unset, TypographyTable.fontSize, 40)
         ..bits(typographyShape, unset, TypographyTable.fontWeight, 900)
-        ..bits(typographyShape, unset, TypographyTable.textAlign, NveTextAlign.center)
+        ..bits(typographyShape, unset, TypographyTable.textAlign, NvTextAlign.center)
         ..explicit(typographyShape, unset, [TypographyTable.maxLines])
         ..optBits(typographyShape, unset, TypographyTable.maxLines, 3)
         ..explicit(typographyShape, cleared, [TypographyTable.maxLines])
@@ -209,10 +209,10 @@ void main() {
       final s = b.build();
       final typo = s.findTable(TypographyTable.key);
       const inherited =
-          NveTextStyle(color: 7, fontSize: 13, fontWeight: 300, letterSpacing: 1.5, lineHeight: 24, maxLines: 5);
+          NvTextStyle(color: 7, fontSize: 13, fontWeight: 300, letterSpacing: 1.5, lineHeight: 24, maxLines: 5);
       final u = inherited.resolve(s, typo, unset);
       expect((u.color, u.fontSize, u.fontWeight, u.textAlign, u.letterSpacing, u.lineHeight),
-          (7, 13, 300, NveTextAlign.start, 1.5, 24));
+          (7, 13, 300, NvTextAlign.start, 1.5, 24));
       expect(u.maxLines, 3, reason: 'only the explicit field applies');
       expect(inherited.resolve(s, typo, cleared).maxLines, isNull, reason: 'explicit zeroNiche null clears inherited maxLines');
       final z = inherited.resolve(s, typo, zero);
@@ -249,7 +249,7 @@ void main() {
         ..length(typographyShape, ptsZero, TypographyTable.lineHeight, 0);
       final s = b.build();
       final typo = s.findTable(TypographyTable.key);
-      const inherited = NveTextStyle(fontSize: 20, lineHeight: 24);
+      const inherited = NvTextStyle(fontSize: 20, lineHeight: 24);
       expect(inherited.resolve(s, typo, pctValid).lineHeight, 30, reason: '150% of inherited 20pt');
       expect(inherited.resolve(s, typo, pctWithSize).lineHeight, 12, reason: '120% of overridden 10pt');
       expect(inherited.resolve(s, typo, pctNeg).lineHeight, 24, reason: 'negative percent inherits parent');
@@ -259,11 +259,11 @@ void main() {
     });
 
     test('weight maps onto the nearest Flutter weight and colors unpack RGBA', () {
-      expect(const NveTextStyle(fontWeight: 0).toTextStyle().fontWeight, FontWeight.w100);
-      expect(const NveTextStyle(fontWeight: 449).toTextStyle().fontWeight, FontWeight.w400);
-      expect(const NveTextStyle(fontWeight: 450).toTextStyle().fontWeight, FontWeight.w500);
-      expect(const NveTextStyle(fontWeight: 1000).toTextStyle().fontWeight, FontWeight.w900);
-      expect(nveColor(packRgba(1, 2, 3, 4)), const Color.fromARGB(4, 1, 2, 3));
+      expect(const NvTextStyle(fontWeight: 0).toTextStyle().fontWeight, FontWeight.w100);
+      expect(const NvTextStyle(fontWeight: 449).toTextStyle().fontWeight, FontWeight.w400);
+      expect(const NvTextStyle(fontWeight: 450).toTextStyle().fontWeight, FontWeight.w500);
+      expect(const NvTextStyle(fontWeight: 1000).toTextStyle().fontWeight, FontWeight.w900);
+      expect(nvColor(packRgba(1, 2, 3, 4)), const Color.fromARGB(4, 1, 2, 3));
     });
   });
 }

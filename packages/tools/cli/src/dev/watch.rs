@@ -1,9 +1,9 @@
-//! Source-watch helper utilities and RSX change classification for `nve dev`.
+//! Source-watch helper utilities and RSX change classification for `nv dev`.
 
 use std::path::{Component, Path, PathBuf};
 
 use crossbeam_channel::Receiver;
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 
 use crate::cargo_env::{self, AppContext};
 use crate::rsx_diff;
@@ -12,7 +12,7 @@ pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> Pat
     cargo_env::dylib_path_in(target_dir, package, false)
 }
 
-/// Resolves canonicalized, deduplicated watch roots for `nve dev`:
+/// Resolves canonicalized, deduplicated watch roots for `nv dev`:
 /// - Uses explicit `--watch` directories when provided.
 /// - Otherwise watches `app.manifest_dir/src` (falling back to `app.manifest_dir` if `src/` does
 ///   not exist), every transitive non-dev `app.path_deps` crate's `src/` directory, and any
@@ -59,7 +59,7 @@ pub(crate) fn ws_bind_addr(host: &str, port: u16) -> String {
     crate::pair::format::format_bind_addr(host, port)
 }
 
-/// `nve dev` serves `hosts/web-shell`. A bare `/` or `/index.html` (no `ws`, `dev`, `pair` or
+/// `nv dev` serves `hosts/web-shell`. A bare `/` or `/index.html` (no `ws`, `dev`, `pair` or
 /// `bundle` parameter) redirects to itself plus `ws=ws://<request host>:<ws_port>`, which makes
 /// `index.html` load the dev bundle connected to this daemon: the dev loop needs no URL flags,
 /// and production bundles stay free of hot-reload code.
@@ -98,7 +98,7 @@ pub(crate) fn should_trigger_rebuild(kind: &notify::EventKind) -> bool {
 }
 
 /// Returns `true` for build-output / VCS / hidden directory components that must never trigger
-/// `nve dev` rebuild loops.
+/// `nv dev` rebuild loops.
 pub(crate) fn is_ignored_dir_component(name: &str) -> bool {
     matches!(name, "target" | ".git" | "dist" | "node_modules" | "pkg") || name.starts_with('.')
 }

@@ -7,10 +7,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::NodeId;
-use nve_engine::LayoutRect;
-use nve_layout::{margin_edge_bands, ring_bands, CompactEdges, InspectorFlags};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::NodeId;
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{margin_edge_bands, ring_bands, CompactEdges, InspectorFlags};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -190,7 +190,7 @@ fn parent_is_flex_or_grid(win: &web_sys::Window, el: &web_sys::Element) -> bool 
     )
 }
 
-pub(super) fn find_nve_element(
+pub(super) fn find_nv_element(
     target: Option<web_sys::EventTarget>,
     mount_root: &web_sys::Element,
 ) -> Option<web_sys::Element> {
@@ -201,7 +201,7 @@ pub(super) fn find_nve_element(
         if !mount_root.contains(Some(&el)) {
             return None;
         }
-        if el.has_attribute("data-nve-id") {
+        if el.has_attribute("data-nv-id") {
             return Some(el);
         }
         cur = el.parent_element();
@@ -220,7 +220,7 @@ pub(super) fn element_at_point(
         if !mount_root.contains(Some(&el)) {
             return None;
         }
-        if el.has_attribute("data-nve-id") {
+        if el.has_attribute("data-nv-id") {
             return Some(el);
         }
         cur = el.parent_element();
@@ -310,7 +310,7 @@ impl SharedOverlay {
             margin,
             border,
             padding,
-            nid: el.get_attribute("data-nve-id").unwrap_or_default(),
+            nid: el.get_attribute("data-nv-id").unwrap_or_default(),
             tid: el.get_attribute("data-testid").unwrap_or_default(),
             z_tag,
             vw,
@@ -321,7 +321,7 @@ impl SharedOverlay {
     /// Pure DOM write phase for box-model bands & clamped callout tooltip (zero DOM reads).
     pub(super) fn write_box_model(&self, d: &BoxModelRead, flushes: Option<u64>) {
         let bb = d.border_box;
-        let edges = nve_layout::ResolvedBoxEdges {
+        let edges = nativeview_layout::ResolvedBoxEdges {
             margin: d.margin,
             border: d.border,
             padding: d.padding,
@@ -363,7 +363,7 @@ impl SharedOverlay {
             &format!("{:.2},{:.2},{:.2},{:.2}", cb.x, cb.y, cb.width, cb.height),
         );
 
-        let display_idx = nve_backend_web::key_events::parse_dom_node_id(&d.nid)
+        let display_idx = nativeview_backend_web::key_events::parse_dom_node_id(&d.nid)
             .map(|n| n.index().to_string())
             .unwrap_or_else(|| d.nid.clone());
         let sc_tag = d.z_tag.as_ref().map(|z| format!(" · SC(z={z})")).unwrap_or_default();

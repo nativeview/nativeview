@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-camera-web`: `CameraWebSystem` SSR emission.
+//! Criterion micro-benchmarks for `nativeview-camera-web`: `CameraWebSystem` SSR emission.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,12 +8,12 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_camera::{
+    use nativeview_backend_web::WebBackend;
+    use nativeview_camera::{
         CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
     };
-    use nve_camera_web::CameraWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_camera_web::CameraWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_camera_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

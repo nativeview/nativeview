@@ -1,5 +1,5 @@
-//! Integration tests for [`nve_ui::Link`], [`nve_ui::open_external_url`], and
-//! [`nve_ui::provide_linking_backend`].
+//! Integration tests for [`nativeview_ui::Link`], [`nativeview_ui::open_external_url`], and
+//! [`nativeview_ui::provide_linking_backend`].
 
 mod common;
 
@@ -7,24 +7,24 @@ use std::sync::{Arc, Mutex};
 
 use common::UiHarness;
 use dioxus_signals::WritableExt;
-use nve_abi::{InteractionEvent, TextRunFlags, NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS};
-use nve_dioxus::prelude::*;
-use nve_linking::{Link as LinkTable, LinkRel, LinkTarget, LinkingBackend, MemoryLinking};
-use nve_tables::interaction::CursorKind;
-use nve_tables::tables::{Accessibility, AriaRole, Interaction};
-use nve_ui::{provide_linking_backend, Link, Theme, ThemeProvider};
+use nativeview_abi::{InteractionEvent, TextRunFlags, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS};
+use nativeview_dioxus::prelude::*;
+use nativeview_linking::{Link as LinkTable, LinkRel, LinkTarget, LinkingBackend, MemoryLinking};
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction};
+use nativeview_ui::{provide_linking_backend, Link, Theme, ThemeProvider};
 
 #[test]
-fn link_sets_aria_role_interaction_defaults_and_chains_nve_table_without_wrapper() {
+fn link_sets_aria_role_interaction_defaults_and_chains_nv_table_without_wrapper() {
     #[component]
     fn App() -> Element {
-        let extra = table_attr::<nve_image::Image, _>(
-            nve_image::ImageRow {
-                src: Some(nve_image::ImageSrc::Url("https://cdn.example/icon.png".into())),
+        let extra = table_attr::<nativeview_image::Image, _>(
+            nativeview_image::ImageRow {
+                src: Some(nativeview_image::ImageSrc::Url("https://cdn.example/icon.png".into())),
                 alt: "icon".into(),
                 ..Default::default()
             },
-            nve_image::ImageRow::write,
+            nativeview_image::ImageRow::write,
         );
         rsx! {
             ThemeProvider {
@@ -36,7 +36,7 @@ fn link_sets_aria_role_interaction_defaults_and_chains_nve_table_without_wrapper
                     rel: LinkRel::NOFOLLOW,
                     accessibility_label: Some("Read documentation".to_owned()),
                     accessibility_hint: Some("Opens in browser".to_owned()),
-                    nve_table: Some(extra),
+                    nv_table: Some(extra),
                     text { "Docs" }
                 }
             }
@@ -60,13 +60,13 @@ fn link_sets_aria_role_interaction_defaults_and_chains_nve_table_without_wrapper
         "native external Link must subscribe InteractionEvent::Press"
     );
 
-    let link = store.try_row::<LinkTable>(id).expect("nve.link row");
+    let link = store.try_row::<LinkTable>(id).expect("nv.link row");
     assert_eq!(link.href(), "https://example.com/docs");
     assert_eq!(link.target(), LinkTarget::Blank);
     assert_eq!(link.rel(), LinkRel::NOFOLLOW);
 
-    // Chained caller nve_table lands on the exact same node with zero wrapper views.
-    let img = store.try_row::<nve_image::Image>(id).expect("chained nve.image row on same node");
+    // Chained caller nv_table lands on the exact same node with zero wrapper views.
+    let img = store.try_row::<nativeview_image::Image>(id).expect("chained nv.image row on same node");
     assert_eq!(img.alt(), "icon");
 }
 
@@ -127,12 +127,12 @@ fn link_native_default_onpress_opens_safe_external_urls_and_ignores_unsafe_or_mi
                 theme: Theme::default(),
                 Link {
                     test_id: Some("ext-https".to_owned()),
-                    href: "https://nve.dev/guide",
+                    href: "https://nv.dev/guide",
                     text { "Guide" }
                 }
                 Link {
                     test_id: Some("ext-mailto".to_owned()),
-                    href: "mailto:hello@nve.dev",
+                    href: "mailto:hello@nv.dev",
                     text { "Email" }
                 }
                 Link {
@@ -154,7 +154,7 @@ fn link_native_default_onpress_opens_safe_external_urls_and_ignores_unsafe_or_mi
     h.press("ext-mailto");
     assert_eq!(
         mem.opened_urls(),
-        vec!["https://nve.dev/guide".to_owned(), "mailto:hello@nve.dev".to_owned()]
+        vec!["https://nv.dev/guide".to_owned(), "mailto:hello@nv.dev".to_owned()]
     );
 
     // Relative and unsafe links without explicit onpress must not subscribe Press or open URLs.
@@ -290,7 +290,7 @@ fn inline_link_inside_text_compiles_interactive_text_run() {
                     Link {
                         test_id: Some("inline-link".to_owned()),
                         href: "/docs",
-                        nve_style: Some(TypedStyle::new().display(Display::Inline)),
+                        nv_style: Some(TypedStyle::new().display(Display::Inline)),
                         "docs"
                     }
                     " now."
@@ -312,9 +312,9 @@ fn inline_link_inside_text_compiles_interactive_text_run() {
         .paragraph_of(para_id)
         .expect("rich-para must compile as an inline paragraph");
     assert_ne!(
-        span.flags & NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS,
+        span.flags & NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS,
         0,
-        "paragraph containing inline Link must set NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS"
+        "paragraph containing inline Link must set NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS"
     );
 
     let store = h.surface.store();
@@ -329,6 +329,6 @@ fn inline_link_inside_text_compiles_interactive_text_run() {
                 && &text_slab[start..end] == b"docs"
                 && r.run_flags.contains(TextRunFlags::INTERACTIVE)
         }),
-        "inline Link must compile an interactive `docs` NveTextRun under {link_id:?}; got runs={runs:?}"
+        "inline Link must compile an interactive `docs` NvTextRun under {link_id:?}; got runs={runs:?}"
     );
 }

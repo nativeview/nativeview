@@ -449,14 +449,14 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   let allocCount = 0;
   const wasm: HybridWasmExports = {
     memory,
-    nve_hybrid_alloc(len: number): number {
+    nv_hybrid_alloc(len: number): number {
       allocCount += 1;
       const ptr = bump;
       bump += (len + 7) & ~7;
       live.set(ptr, len);
       return ptr;
     },
-    nve_hybrid_free(ptr: number, len: number): void {
+    nv_hybrid_free(ptr: number, len: number): void {
       freedPtrs.push(ptr);
       assert.equal(live.get(ptr), len, `free mismatch at ${ptr}`);
       live.delete(ptr);
@@ -485,7 +485,7 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
     assert.deepEqual(new Uint8Array(wasm.memory.buffer, reqPtr, reqLen), Uint8Array.of(1, 2, 3));
     wasm.memory.grow(1);
     const out = Uint8Array.of(9, 8, 7, 6);
-    const respPtr = wasm.nve_hybrid_alloc(out.length);
+    const respPtr = wasm.nv_hybrid_alloc(out.length);
     new Uint8Array(wasm.memory.buffer, respPtr, out.length).set(out);
     new DataView(wasm.memory.buffer).setUint32(outLenPtr, out.length, true);
     return respPtr;
@@ -499,15 +499,15 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   const aliasedView = new Uint8Array(wasm.memory.buffer, aliasedOffset, 4);
   const growOnAllocWasm: HybridWasmExports = {
     memory: wasm.memory,
-    nve_hybrid_alloc(len: number): number {
+    nv_hybrid_alloc(len: number): number {
       wasm.memory.grow(1); // detaches aliasedView's underlying ArrayBuffer!
-      return wasm.nve_hybrid_alloc(len);
+      return wasm.nv_hybrid_alloc(len);
     },
-    nve_hybrid_free: wasm.nve_hybrid_free,
+    nv_hybrid_free: wasm.nv_hybrid_free,
   };
   const copiedPtr = wasmCopyIn(growOnAllocWasm, aliasedView);
   assert.deepEqual(new Uint8Array(wasm.memory.buffer, copiedPtr, 4), Uint8Array.of(0xaa, 0xbb, 0xcc, 0xdd));
-  wasm.nve_hybrid_free(copiedPtr, 4);
+  wasm.nv_hybrid_free(copiedPtr, 4);
   assert.equal(live.size, 0);
 
   // wasmSetPropsBin with an aliased wasm.memory.buffer view across memory.grow():
@@ -546,7 +546,7 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
         Uint8Array.of(0x55, 0x66, 0x77, 0x88),
       );
       const out = Uint8Array.of(0xfe, 0xed);
-      const rp = wasm.nve_hybrid_alloc(out.length);
+      const rp = wasm.nv_hybrid_alloc(out.length);
       new Uint8Array(wasm.memory.buffer, rp, out.length).set(out);
       new DataView(wasm.memory.buffer).setUint32(outLenPtr, out.length, true);
       return rp;
@@ -560,11 +560,11 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   let allocCalled = false;
   const neverAllocWasm: HybridWasmExports = {
     memory: wasm.memory,
-    nve_hybrid_alloc: () => {
+    nv_hybrid_alloc: () => {
       allocCalled = true;
       return 16;
     },
-    nve_hybrid_free: () => {},
+    nv_hybrid_free: () => {},
   };
   assert.throws(() => wasmCopyIn(neverAllocWasm, { byteLength: 0x1_0000_0000 } as Uint8Array), RangeError);
   assert.equal(allocCalled, false);
@@ -573,8 +573,8 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   let badFreeCalls = 0;
   const oobAllocWasm: HybridWasmExports = {
     memory: new WebAssembly.Memory({ initial: 1 }),
-    nve_hybrid_alloc: () => 0x0fff_0000,
-    nve_hybrid_free: () => {
+    nv_hybrid_alloc: () => 0x0fff_0000,
+    nv_hybrid_free: () => {
       badFreeCalls += 1;
     },
   };
@@ -588,7 +588,7 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   const allocsBefore = allocCount;
   const freesBefore = freedPtrs.length;
   assert.throws(() => wasmCopyIn(wasm, detached), TypeError);
-  assert.equal(allocCount, allocsBefore + 1, 'must reach nve_hybrid_alloc before .set(src) throws');
+  assert.equal(allocCount, allocsBefore + 1, 'must reach nv_hybrid_alloc before .set(src) throws');
   assert.equal(freedPtrs.length, freesBefore + 1, 'must free allocated ptr when .set(src) throws');
   assert.equal(live.size, 0, 'wasmCopyIn freed valid ptr after .set() threw');
 
@@ -635,17 +635,17 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   let invalidFreeCount = 0;
   const badOutLenWasm: HybridWasmExports = {
     memory: wasm.memory,
-    nve_hybrid_alloc(len: number): number {
+    nv_hybrid_alloc(len: number): number {
       allocStep += 1;
-      if (allocStep % 2 === 1) return wasm.nve_hybrid_alloc(len);
+      if (allocStep % 2 === 1) return wasm.nv_hybrid_alloc(len);
       return outLenMode === 'oom' ? 0 : 0x0fff_0000;
     },
-    nve_hybrid_free(ptr: number, len: number): void {
+    nv_hybrid_free(ptr: number, len: number): void {
       if (ptr === 0 || ptr === 0x0fff_0000) {
         invalidFreeCount += 1;
         return;
       }
-      wasm.nve_hybrid_free(ptr, len);
+      wasm.nv_hybrid_free(ptr, len);
     },
   };
   expectHybridStatus(
@@ -677,8 +677,8 @@ test('hybrid_runtime: DynamicValue.read/writeTo, checked ints, readResultOk, and
   // OOM copyIn throws HybridError without corrupting memory[0]
   const oomWasm: HybridWasmExports = {
     memory: new WebAssembly.Memory({ initial: 1 }),
-    nve_hybrid_alloc: () => 0,
-    nve_hybrid_free: () => {},
+    nv_hybrid_alloc: () => 0,
+    nv_hybrid_free: () => {},
   };
   expectHybridStatus(HybridStatus.Err, () => wasmCopyIn(oomWasm, Uint8Array.of(1)), 'OOM copyIn');
 

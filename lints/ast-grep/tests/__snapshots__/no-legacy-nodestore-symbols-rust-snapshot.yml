@@ -18,9 +18,9 @@ snapshots:
       style: primary
       start: 47
       end: 60
-  "pub const VIEW: u32 = NVE_HOST_CLASS_VIEW;\n":
+  "pub const VIEW: u32 = NV_HOST_CLASS_VIEW;\n":
     labels:
-    - source: NVE_HOST_CLASS_VIEW
+    - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 22
       end: 41

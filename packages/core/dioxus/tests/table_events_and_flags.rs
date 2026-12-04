@@ -5,15 +5,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use dioxus_core::ScopeId;
-use nve_abi::table::TableKey;
-use nve_abi::{
+use nativeview_abi::table::TableKey;
+use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, EventId, EventSet, FrameId, InteractionEvent, NodeId,
     SurfaceId, TimestampUs,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{table_attr, table_attr_fn, table_listener_attr, DioxusSurface, TableListenerAttr};
-use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::Interaction;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{table_attr, table_attr_fn, table_listener_attr, DioxusSurface, TableListenerAttr};
+use nativeview_store::{ChangeSet, NodeStore, NvTable};
+use nativeview_tables::tables::Interaction;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,7 +26,7 @@ enum CustomWidgetEvent {
 impl EventEnum for CustomWidgetEvent {
     const COUNT: usize = 3;
     const ALL: &'static [Self] = &[Self::Loaded, Self::Progress, Self::Error];
-    const EVENT_SET: nve_abi::table::ValueSetDesc = nve_abi::table::ValueSetDesc {
+    const EVENT_SET: nativeview_abi::table::ValueSetDesc = nativeview_abi::table::ValueSetDesc {
         name: "CustomWidgetEventSet",
         flags: true,
         values: &[
@@ -51,9 +51,9 @@ impl EventEnum for CustomWidgetEvent {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.test.custom_widget",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.test.custom_widget",
     storage = "sparse",
     flags = "publish",
     events = CustomWidgetEvent
@@ -70,7 +70,7 @@ fn global_key_app() -> Element {
     });
     rsx! {
         view {
-            nve_table: global_attr,
+            nv_table: global_attr,
             onkeydown: move |ev: KeyEvent| {
                 log.borrow_mut().push(ev.data().key.clone());
             },
@@ -85,7 +85,7 @@ fn table_event_app() -> Element {
         .with(CustomWidgetEvent::Error);
     rsx! {
         view {
-            nve_table: sub,
+            nv_table: sub,
             ontableevent: move |ev: TableEvent| {
                 log.borrow_mut().push((*ev.data()).clone());
             },
@@ -230,7 +230,7 @@ fn diff_table_listener_app() -> Element {
     let merged = TableAttr::chain_opt(attr, interaction_attr);
     rsx! {
         view {
-            nve_table: merged,
+            nv_table: merged,
             onclick: |_| {},
             onkeydown: |_| {},
         }
@@ -349,22 +349,22 @@ fn multi_global_key_app() -> Element {
                 button { key: "{i}", onclick: |_| {}, "btn" }
             }
             if phase == 1 {
-                view { nve_table: t1_global }
+                view { nv_table: t1_global }
                 view {
-                    nve_table: t2_global,
+                    nv_table: t2_global,
                     onkeydown: move |ev: KeyEvent| {
                         hits2.borrow_mut().push(format!("t2:{}", ev.data().key));
                     },
                 }
             } else if phase == 2 || phase == 3 {
                 view {
-                    nve_table: t1_global,
+                    nv_table: t1_global,
                     onkeydown: move |ev: KeyEvent| {
                         hits1.borrow_mut().push(format!("t1:{}", ev.data().key));
                     },
                 }
                 view {
-                    nve_table: t2_global,
+                    nv_table: t2_global,
                     onkeydown: move |ev: KeyEvent| {
                         hits2.borrow_mut().push(format!("t2:{}", ev.data().key));
                     },
@@ -494,9 +494,9 @@ fn table_event_data_round_trips_words_flags_and_utf8_text_across_abi() {
         "",
     );
 
-    // Round-trip through the NVEV v2 wire bytes and ingress validation.
+    // Round-trip through the NV0V v2 wire bytes and ingress validation.
     let wire = batch.to_wire_bytes();
-    let decoded = EventBatchBuf::decode_wire(&wire).expect("valid NVEV v2 wire");
+    let decoded = EventBatchBuf::decode_wire(&wire).expect("valid NV0V v2 wire");
     let validated = decoded.as_validated();
     assert!(surface.dispatch_events(validated));
 

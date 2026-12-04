@@ -2,7 +2,7 @@
     <application
         android:name=".DemoWidgetsApplication"
         android:allowBackup="false"
-        android:label="NVE Widgets Demo"
+        android:label="NV Widgets Demo"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
 
         <activity
@@ -17,7 +17,7 @@
         <receiver
             android:name=".DemoWidgetProviders$TodosWidgetProvider"
             android:exported="true"
-            android:label="NVE Tasks">
+            android:label="NV Tasks">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -29,7 +29,7 @@
         <receiver
             android:name=".DemoWidgetProviders$FocusWidgetProvider"
             android:exported="true"
-            android:label="NVE Deep Focus">
+            android:label="NV Deep Focus">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -41,7 +41,7 @@
         <receiver
             android:name=".DemoWidgetProviders$StatusWidgetProvider"
             android:exported="true"
-            android:label="NVE Status">
+            android:label="NV Status">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

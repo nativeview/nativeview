@@ -6,8 +6,8 @@
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_abi::FlexAlign;
-use nve_dioxus::prelude::*;
+use nativeview_abi::FlexAlign;
+use nativeview_dioxus::prelude::*;
 
 pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
@@ -36,7 +36,7 @@ pub fn Combobox(
     #[props(default)] on_change: Option<EventHandler<Vec<String>>>,
     #[props(default)] on_query_change: Option<EventHandler<String>>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let mut last_selected_prop = use_hook(|| CopyValue::new(selected.clone()));
@@ -63,7 +63,7 @@ pub fn Combobox(
         s.set_composing(composing);
     }
 
-    let base_id = use_instance_id("nve-combobox", test_id.as_deref());
+    let base_id = use_instance_id("nv-combobox", test_id.as_deref());
     let input_id = format!("{base_id}-input");
     let listbox_id = format!("{base_id}-listbox");
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
@@ -95,7 +95,7 @@ pub fn Combobox(
         .gap(theme.spacing.xs)
         .width_pct(100.0)
         .min_width_px(0.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
 
     let input_bg = if disabled {
         theme.surface.subtle
@@ -214,7 +214,7 @@ pub fn Combobox(
                         accessibility_role: "button",
                         accessibility_label: format!("Remove {tag_label}"),
                         disabled: disabled,
-                        nve_style: tag_style.clone(),
+                        nv_style: tag_style.clone(),
                         onpress: move |_| {
                             if !disabled {
                                 let removed = state.write().remove_selected(&remove_val);
@@ -224,7 +224,7 @@ pub fn Combobox(
                             }
                         },
                         text {
-                            nve_style: tag_text_style.clone(),
+                            nv_style: tag_text_style.clone(),
                             "{tag_label} ×"
                         }
                     }
@@ -257,7 +257,7 @@ pub fn Combobox(
                     aria_selected: "{aria_sel}",
                     disabled: opt_disabled,
                     keep_focus_on_press: true,
-                    nve_style: opt_style,
+                    nv_style: opt_style,
                     onpress: move |_| {
                         if !disabled && !opt_disabled {
                             let act = state.write().select_value(&opt_val);
@@ -274,7 +274,7 @@ pub fn Combobox(
                         }
                     },
                     text {
-                        nve_style: opt_text_style,
+                        nv_style: opt_text_style,
                         "{opt_label}"
                     }
                 }
@@ -289,19 +289,19 @@ pub fn Combobox(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             if let Some(ref lbl) = label {
                 text {
                     id: label_id.clone(),
                     test_id: label_id.clone(),
-                    nve_style: label_style,
+                    nv_style: label_style,
                     "{lbl}"
                 }
             }
             if !rendered_tags.is_empty() {
                 view {
                     test_id: format!("{base_id}-tags"),
-                    nve_style: tags_row_style,
+                    nv_style: tags_row_style,
                     {rendered_tags.into_iter()}
                 }
             }
@@ -319,7 +319,7 @@ pub fn Combobox(
                 aria_autocomplete: "list".to_owned(),
                 aria_activedescendant: active_desc,
                 aria_labelledby: label_id,
-                nve_style: input_style,
+                nv_style: input_style,
                 on_pointer_down: move |_| {
                     if !disabled {
                         pointer_down_on_input.set(true);
@@ -384,11 +384,11 @@ pub fn Combobox(
                 view {
                     id: "{listbox_id}",
                     test_id: "{listbox_id}",
-                    nve_table: listbox_table,
+                    nv_table: listbox_table,
                     accessibility_role: "listbox",
                     aria_multiselectable: "{aria_multi}",
                     tab_index: -1,
-                    nve_style: listbox_style,
+                    nv_style: listbox_style,
                     onclose: move |_: CustomEvent| {
                         state.write().close();
                     },
@@ -396,14 +396,14 @@ pub fn Combobox(
                         text {
                             test_id: format!("{base_id}-loading"),
                             aria_live: "polite",
-                            nve_style: muted_style,
+                            nv_style: muted_style,
                             "{loading_message}"
                         }
                     } else if is_empty {
                         text {
                             test_id: format!("{base_id}-empty"),
                             aria_live: "polite",
-                            nve_style: muted_style,
+                            nv_style: muted_style,
                             "{empty_message}"
                         }
                     } else {

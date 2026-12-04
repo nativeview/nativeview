@@ -1,6 +1,6 @@
-# `nve-gauge`
+# `nativeview-gauge`
 
-Pure-spec capability crate for bounded value gauges: the `Gauge` (`nve.gauge`) sparse `NveTable`
+Pure-spec capability crate for bounded value gauges: the `Gauge` (`nv.gauge`) sparse `NvTable`
 and `GaugeStyle` (`Circular`, `CircularCapacity`, `Linear`, `LinearCapacity`) word enum.
 
 ## Role & API
@@ -13,11 +13,11 @@ and `GaugeStyle` (`Circular`, `CircularCapacity`, `Linear`, `LinearCapacity`) wo
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nve-ui`, or platform dependencies.
-- Leaf backend adapters live in `web/` (`nve-gauge-web`) and `skia/` (`nve-gauge-skia`).
+- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
+- Leaf backend adapters live in `web/` (`nativeview-gauge-web`) and `skia/` (`nativeview-gauge-skia`).
 
 ## Verification
 
 ```bash
-cargo test -p nve-gauge -p nve-gauge-web -p nve-gauge-skia
+cargo test -p nativeview-gauge -p nativeview-gauge-web -p nativeview-gauge-skia
 ```

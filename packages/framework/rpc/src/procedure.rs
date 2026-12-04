@@ -1,7 +1,7 @@
 //! Composable `Procedure` contracts, type-level `EffectKind` markers (`Query` / `Action`),
 //! compile-time wire-name validation, and optional zero-proc-macro `procedures!` sugar.
 
-use nve_hash::xxh64;
+use nativeview_hash::xxh64;
 
 use crate::status::DomainStatus;
 use crate::tag::TagSink;
@@ -119,7 +119,7 @@ impl EffectKind for Action {
 /// Composable Layer-0 RPC procedure contract.
 ///
 /// Implemented manually, via [`crate::procedures!`], or emitted by any future user or framework macro
-/// (`#[nve::service]`, `#[nve::query]`, etc.).
+/// (`#[nv::service]`, `#[nv::query]`, etc.).
 pub trait Procedure: 'static {
     /// Explicit stable wire path segment (e.g. `"issues.v1.Issues/List"`). Never derive from
     /// `module_path!()` so refactoring modules cannot break installed mobile binaries.
@@ -139,7 +139,7 @@ pub trait Procedure: 'static {
     /// Successful response payload.
     type Output: MaybeSend + MaybeSync + 'static;
 
-    /// Typed domain error payload (returned with HTTP 4xx + `Nve-Error-Kind: domain`).
+    /// Typed domain error payload (returned with HTTP 4xx + `Nv-Error-Kind: domain`).
     type Error: DomainStatus + MaybeSend + MaybeSync + 'static;
 
     /// Optional stack-allocated cache tags this query depends on.
@@ -156,7 +156,7 @@ pub trait Procedure: 'static {
 ///
 /// # Example
 /// ```rust
-/// use nve_rpc::{procedures, DomainStatus, Procedure, Tag64};
+/// use nativeview_rpc::{procedures, DomainStatus, Procedure, Tag64};
 ///
 /// #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 /// #[cbor(map)]

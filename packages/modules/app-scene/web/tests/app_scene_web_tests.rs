@@ -1,28 +1,28 @@
-//! Comprehensive unit tests for `nve-app-scene-web`:
+//! Comprehensive unit tests for `nativeview-app-scene-web`:
 //! - SSR / headless zero-panic all-false capability & `Unsupported` contract
 //! - Browser Extension mode (`chrome.action` badge, status-item anchor, `800×600` intrinsic sizing)
 //! - Document Picture-in-Picture (`supports_pip` true vs false)
 //! - Standard Web / PWA (`window.open` popup-blocker rollback, DOM `[popover]`, `navigator.setAppBadge`, `list_displays`)
-//! - Direct-FFI `NveModAppSceneHostOps` / `DirectAppSceneClient` roundtrip + zero-alloc `capabilities()`
+//! - Direct-FFI `NvModAppSceneHostOps` / `DirectAppSceneClient` roundtrip + zero-alloc `capabilities()`
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
-use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
-use nve_app_scene::{
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
+use nativeview_app_scene::{
     AppPresence, AppSceneBackend, DirectAppSceneClient, DismissPolicy, DisplayInfo,
     FlyoutAnchorKind, FlyoutEdge, FlyoutReanchorSpec, SceneState, ScreenRect, Size2f,
     SurfaceOpenSpec, SurfaceRole,
 };
-use nve_app_scene_web::{
+use nativeview_app_scene_web::{
     clamp_extension_popup_size, display_info_from_web_metrics, parse_navigator_badge_count,
     WebAppScene, WebEnvironmentCaps, WebSceneDriver, EXTENSION_POPUP_MAX_HEIGHT_PX,
     EXTENSION_POPUP_MAX_WIDTH_PX, WEB_CAP_BACKDROP_FILTER, WEB_CAP_BROWSER, WEB_CAP_DOCUMENT_PIP,
     WEB_CAP_EXTENSION_ACTION, WEB_CAP_EXTENSION_POPUP, WEB_CAP_NAVIGATOR_BADGE,
     WEB_CAP_POPOVER_API,
 };
-use nve_host_services::ServiceError;
-use nve_test_support::{install_counting_allocator, measure_allocs};
+use nativeview_host_services::ServiceError;
+use nativeview_test_support::{install_counting_allocator, measure_allocs};
 
 install_counting_allocator!();
 
@@ -533,5 +533,5 @@ fn direct_ffi_host_ops_roundtrip_and_dismiss_policy() {
     // Invalid empty surface key rejected at ingress with InvalidArg.
     let mut bad = SurfaceOpenSpec::primary("", "Bad", 300.0, 200.0);
     bad.surface_key.clear();
-    assert_eq!(client.open_surface(bad), Err(NveModStatus::InvalidArg));
+    assert_eq!(client.open_surface(bad), Err(NvModStatus::InvalidArg));
 }

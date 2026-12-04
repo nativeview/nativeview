@@ -2,12 +2,12 @@
 
 use core::fmt;
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 /// Strict monotonically ordered OS memory-pressure severity levels.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, ReprEnum, NveAbi)]
-#[nve_abi(name = "NveMemoryPressureLevel", c_prefix = "NVE_MEMORY_PRESSURE_")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, ReprEnum, NvAbi)]
+#[nativeview_abi(name = "NvMemoryPressureLevel", c_prefix = "NV_MEMORY_PRESSURE_")]
 pub enum MemoryPressureLevel {
     /// Trim ~50% of caches and perform deferred GPU scratch cleanup.
     Moderate = 1,

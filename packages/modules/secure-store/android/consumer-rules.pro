@@ -1,4 +1,4 @@
-# Keep NVE secure-store Android adapters and JNI Direct-FFI bridge intact under R8/ProGuard.
--keep class dev.nve.securestore.** { *; }
--keep class dev.nve.hybrid.SecureStoreHostBridge { native <methods>; }
--keep class dev.nve.hybrid.SecureStoreHostRegistration { *; }
+# Keep NV secure-store Android adapters and JNI Direct-FFI bridge intact under R8/ProGuard.
+-keep class io.github.nativeview.securestore.** { *; }
+-keep class io.github.nativeview.hybrid.SecureStoreHostBridge { native <methods>; }
+-keep class io.github.nativeview.hybrid.SecureStoreHostRegistration { *; }

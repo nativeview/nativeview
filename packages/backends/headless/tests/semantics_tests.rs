@@ -1,15 +1,15 @@
 //! Integration tests for live `InteractionTracker` + `StateRules`-aware semantic UI queries on
 //! [`HeadlessBackend`].
 
-use nve_abi::SurfaceId;
-use nve_backend_headless::{
+use nativeview_abi::SurfaceId;
+use nativeview_backend_headless::{
     AriaRole, HeadlessBackend, InteractionState, RoleQuery, RowPatch, StateStyleRule,
     StylePatchExt, TextMatch,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::TestIdExt;
-use nve_tables::tables::{
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{
     Accessibility, AriaRelations, DebugId, Display, Interaction, Layout, Overlay, OverlayFlags,
     OverlayLayer, StateRules, TextContent, Visibility, Visual, register_core_tables,
 };

@@ -2,7 +2,7 @@
 //! decoding, bounded X11 `INCR` chunk assembly, and Wayland serial tracking.
 //! Compiled and unit-tested on every OS.
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 /// Maximum clipboard payload accepted from a remote Wayland/X11 peer (64 MiB).
 pub const MAX_REMOTE_CLIPBOARD_BYTES: usize = 64 * 1024 * 1024;
@@ -23,7 +23,7 @@ pub fn select_preferred_text_mime(offered: &[String]) -> Option<&'static str> {
         .find(|&preferred| offered.iter().any(|m| m.eq_ignore_ascii_case(preferred)))
 }
 
-/// Returns `true` if `mime` is one of the plain-text MIME types offered by NVE.
+/// Returns `true` if `mime` is one of the plain-text MIME types offered by NV.
 #[must_use]
 pub fn is_supported_text_mime(mime: &str) -> bool {
     PREFERRED_TEXT_MIMES

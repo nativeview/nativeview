@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-video-web`: `VideoWebSystem` SSR emission.
+//! Criterion micro-benchmarks for `nativeview-video-web`: `VideoWebSystem` SSR emission.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_video::{VideoPlayer, VideoResizeMode};
-    use nve_video_web::VideoWebSystem;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_video::{VideoPlayer, VideoResizeMode};
+    use nativeview_video_web::VideoWebSystem;
 
     fn bench_video_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();
@@ -23,8 +23,8 @@ mod native {
                 .session_id(0)
                 .fit(VideoResizeMode::Contain)
                 .controls(true)
-                .poster_uri("https://cdn.nve.dev/poster.jpg")
-                .initial_src("https://cdn.nve.dev/demo.mp4");
+                .poster_uri("https://cdn.nv.dev/poster.jpg")
+                .initial_src("https://cdn.nv.dev/demo.mp4");
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);

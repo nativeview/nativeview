@@ -1,9 +1,9 @@
 //! `InteractionTracker` hover / press-drag-cancel / touch / focus-modality / disabled / unmount
-//! transitions (moved with the tracker from `nve-tables`).
+//! transitions (moved with the tracker from `nativeview-tables`).
 
-use nve_abi::NodeId;
-use nve_tables::interaction::{FocusModality, InteractionState};
-use nve_engine::InteractionTracker;
+use nativeview_abi::NodeId;
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_engine::InteractionTracker;
 
 #[test]
 fn interaction_tracker_handles_hover_drag_cancel_touch_focus_modality_disabled_and_unmount() {

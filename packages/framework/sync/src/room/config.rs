@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
+use nativeview_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
 
 use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS};
 use crate::handles::{RoomId, SessionId};
@@ -170,11 +170,11 @@ impl RoomPolicy for AllowAllPolicy {}
 /// Transport delivery class for outbound room packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboundChannel {
-    /// Reliable `NveWireChannel::StateSync` payload (`SyncFrame`).
+    /// Reliable `NvWireChannel::StateSync` payload (`SyncFrame`).
     ReliableSync,
-    /// Reliable `NveWireChannel::Presence` payload (`BatchSnapshot`, `PeerLeft`).
+    /// Reliable `NvWireChannel::Presence` payload (`BatchSnapshot`, `PeerLeft`).
     ReliablePresence,
-    /// Ephemeral RFC 9221 datagram `NveWireChannel::Presence` payload (`Update`).
+    /// Ephemeral RFC 9221 datagram `NvWireChannel::Presence` payload (`Update`).
     PresenceDatagram,
 }
 

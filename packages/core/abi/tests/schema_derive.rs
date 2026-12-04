@@ -1,37 +1,37 @@
-//! Integration tests verifying `#[derive(NveAbi)]` on real compiled types (both built-in
-//! `nve-abi` descriptors and downstream structs, unions, and signed/unsigned enums).
+//! Integration tests verifying `#[derive(NvAbi)]` on real compiled types (both built-in
+//! `nativeview-abi` descriptors and downstream structs, unions, and signed/unsigned enums).
 
 use core::mem::{offset_of, size_of};
 
-use nve_abi::host::NveHostStatus;
-use nve_abi::schema::{
+use nativeview_abi::host::NvHostStatus;
+use nativeview_abi::schema::{
     core_abi_descriptor, runtime_abi_descriptor, AbiItemDescriptor, AbiRecordDescriptor,
-    NveAliasSchema, NveEnumSchema, NveSchema, NveStructSchema, NveUnionSchema, NveVtableSchema,
+    NvAliasSchema, NvEnumSchema, NvSchema, NvStructSchema, NvUnionSchema, NvVtableSchema,
 };
-use nve_abi::{
-    InteractionEvent, NodeId, NveAbi, NveBufferSlice, NveEvent, NveRuntimeApi, NveSceneView,
-    NveSurfaceApi, NveValueData, ReprEnum,
+use nativeview_abi::{
+    InteractionEvent, NodeId, NvAbi, NvBufferSlice, NvEvent, NvRuntimeApi, NvSceneView,
+    NvSurfaceApi, NvValueData, ReprEnum,
 };
 
-/// Custom aligned POD struct exercising all `#[nve_abi(...)]` struct & field options.
+/// Custom aligned POD struct exercising all `#[nativeview_abi(...)]` struct & field options.
 /// Line 2 with "quotes" and `backticks`.
 #[repr(C, align(16))]
-#[derive(Clone, Copy, NveAbi)]
-#[nve_abi(name = "CustomAlignedPod", size = 32, align = 16)]
+#[derive(Clone, Copy, NvAbi)]
+#[nativeview_abi(name = "CustomAlignedPod", size = 32, align = 16)]
 struct LocalPod {
-    #[nve_abi(offset = 0, doc = "Explicit doc override")]
+    #[nativeview_abi(offset = 0, doc = "Explicit doc override")]
     pub tag: u32,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub pad: [u8; 4],
-    #[nve_abi(offset = 8, c_type = "const void*")]
+    #[nativeview_abi(offset = 8, c_type = "const void*")]
     pub raw_ptr: *const core::ffi::c_void,
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub payload: [u64; 2],
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, NveAbi)]
-#[nve_abi(size = 8)]
+#[derive(Clone, Copy, NvAbi)]
+#[nativeview_abi(size = 8)]
 union LocalUnion {
     pub as_u64: u64,
     pub as_f64: f64,
@@ -39,8 +39,8 @@ union LocalUnion {
 }
 
 #[repr(i32)]
-#[derive(Clone, Copy, PartialEq, Eq, NveAbi)]
-#[nve_abi(name = "LocalSignedCode", c_prefix = "LOCAL_ERR_", dart_fallback = "Unknown")]
+#[derive(Clone, Copy, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(name = "LocalSignedCode", c_prefix = "LOCAL_ERR_", dart_fallback = "Unknown")]
 enum LocalSigned {
     Ok = 0,
     Unknown = -1,
@@ -48,8 +48,8 @@ enum LocalSigned {
 }
 
 #[test]
-fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
-    let s = <LocalPod as NveStructSchema>::SCHEMA;
+fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
+    let s = <LocalPod as NvStructSchema>::SCHEMA;
     assert_eq!(s.name, "CustomAlignedPod");
     assert_eq!(s.size, size_of::<LocalPod>());
     assert_eq!(s.align, 16);
@@ -65,13 +65,13 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
     assert_eq!(s.fields[2].abi_type(), "const void*");
     assert_eq!(s.fields[3].offset, offset_of!(LocalPod, payload));
 
-    let u = <LocalUnion as NveUnionSchema>::SCHEMA;
+    let u = <LocalUnion as NvUnionSchema>::SCHEMA;
     assert_eq!(u.name, "LocalUnion");
     assert_eq!(u.size, 8);
     assert_eq!(u.fields.len(), 3);
     assert!(u.fields.iter().all(|f| f.offset == 0));
 
-    let e = <LocalSigned as NveEnumSchema>::SCHEMA;
+    let e = <LocalSigned as NvEnumSchema>::SCHEMA;
     assert_eq!(e.name, "LocalSignedCode");
     assert_eq!(e.repr, "i32");
     assert_eq!(e.c_prefix, Some("LOCAL_ERR_"));
@@ -81,55 +81,55 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
     assert_eq!(e.variants[1].value, -1);
     assert_eq!(e.variants[2].value, 256);
 
-    assert_eq!(<LocalPod as NveSchema>::ITEM, AbiItemDescriptor::Struct(s));
-    assert_eq!(<LocalUnion as NveSchema>::ITEM, AbiItemDescriptor::Union(u));
-    assert_eq!(<LocalSigned as NveSchema>::ITEM, AbiItemDescriptor::Enum(e));
+    assert_eq!(<LocalPod as NvSchema>::ITEM, AbiItemDescriptor::Struct(s));
+    assert_eq!(<LocalUnion as NvSchema>::ITEM, AbiItemDescriptor::Union(u));
+    assert_eq!(<LocalSigned as NvSchema>::ITEM, AbiItemDescriptor::Enum(e));
 }
 
 #[test]
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
-    assert_eq!(core.namespace, Some("NveCoreAbi"));
+    assert_eq!(core.namespace, Some("NvCoreAbi"));
     assert_eq!(core.consts.len(), 68);
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED" && c.value == 1));
+        .any(|c| c.name == "NV_DIRECT_OPS_FLAG_SURFACE_SCOPED" && c.value == 1));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_DIRECT_BATCH_VERSION" && c.value == 1));
+        .any(|c| c.name == "NV_DIRECT_BATCH_VERSION" && c.value == 1));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_DIRECT_METHOD_SUBMIT_BATCH" && c.value == 0x0001_0000));
+        .any(|c| c.name == "NV_DIRECT_METHOD_SUBMIT_BATCH" && c.value == 0x0001_0000));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_EVENT_FLAG_FOCUS_VISIBLE"));
+        .any(|c| c.name == "NV_EVENT_FLAG_FOCUS_VISIBLE"));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_EVENT_FLAG_IN_TEXT_INPUT"));
+        .any(|c| c.name == "NV_EVENT_FLAG_IN_TEXT_INPUT"));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_EVENT_FLAG_TARGET_LOCAL_NORM"));
+        .any(|c| c.name == "NV_EVENT_FLAG_TARGET_LOCAL_NORM"));
     assert_eq!(core.aliases.len(), 15);
-    assert_eq!(core.aliases[0].name, "NveNodeId");
+    assert_eq!(core.aliases[0].name, "NvNodeId");
     assert_eq!(core.aliases[0].rust_name, Some("NodeId"));
-    assert_eq!(core.aliases[1].name, "NveSurfaceId");
-    assert_eq!(core.aliases[3].name, "NveTableKey");
-    assert_eq!(core.aliases[5].name, "NveDurationUs");
-    assert_eq!(core.aliases[10].name, "NveInterfaceId");
-    assert_eq!(core.aliases[11].name, "NveHostServiceId");
-    assert_eq!(core.aliases[12].name, "NveHostRequestId");
-    assert_eq!(core.aliases[13].name, "NveExternalTextureId");
+    assert_eq!(core.aliases[1].name, "NvSurfaceId");
+    assert_eq!(core.aliases[3].name, "NvTableKey");
+    assert_eq!(core.aliases[5].name, "NvDurationUs");
+    assert_eq!(core.aliases[10].name, "NvInterfaceId");
+    assert_eq!(core.aliases[11].name, "NvHostServiceId");
+    assert_eq!(core.aliases[12].name, "NvHostRequestId");
+    assert_eq!(core.aliases[13].name, "NvExternalTextureId");
     assert_eq!(core.callbacks.len(), 20);
     assert!(core
         .callbacks
         .iter()
-        .any(|cb| cb.name == "NveDirectSurfaceTeardownFn"));
+        .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
     assert_eq!(core.enums.len(), 14);
     assert_eq!(core.records.len(), 21);
     assert_eq!(core.vtables.len(), 6);
@@ -137,145 +137,145 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert!(core
         .enums
         .iter()
-        .any(|e| e.name == "NveDragDropEvent" && e.repr == "u8" && e.variants.len() == 7));
+        .any(|e| e.name == "NvDragDropEvent" && e.repr == "u8" && e.variants.len() == 7));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_TABLE_DRAG_DROP"));
+        .any(|c| c.name == "NV_TABLE_DRAG_DROP"));
     assert!(core
         .enums
         .iter()
-        .any(|e| e.name == "NveModStatus" && e.repr == "i32"));
+        .any(|e| e.name == "NvModStatus" && e.repr == "i32"));
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveDirectOpsHeader" && s.size == 24)));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvDirectOpsHeader" && s.size == 24)));
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveDirectEventSink")));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvDirectEventSink")));
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveDirectHostEnv")));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvDirectHostEnv")));
     assert!(core
         .consts
         .iter()
-        .any(|c| c.name == "NVE_VIDEO_FRAME_VERSION" && c.value == 1));
+        .any(|c| c.name == "NV_VIDEO_FRAME_VERSION" && c.value == 1));
     assert!(core
         .enums
         .iter()
-        .any(|e| e.name == "NveFramePixelFormat" && e.repr == "u8" && e.variants.len() == 5));
+        .any(|e| e.name == "NvFramePixelFormat" && e.repr == "u8" && e.variants.len() == 5));
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveFramePlane" && s.size == 12)));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvFramePlane" && s.size == 12)));
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveMappedPlane")));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvMappedPlane")));
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveVideoFrame")));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvVideoFrame")));
     assert!(core
         .vtables
         .iter()
-        .any(|v| v.name == "NveDirectHostApi" && v.methods.len() == 3));
+        .any(|v| v.name == "NvDirectHostApi" && v.methods.len() == 3));
 
     let rt = runtime_abi_descriptor();
-    assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
+    assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
     assert_eq!(rt.consts.len(), 60);
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
     assert_eq!(
         alias_names,
-        ["NveRuntimeHandle", "NveModuleHandle", "NveOverlayFlags", "NveOverlayLayer"]
+        ["NvRuntimeHandle", "NvModuleHandle", "NvOverlayFlags", "NvOverlayLayer"]
     );
     assert_eq!(rt.callbacks.len(), 5);
     assert_eq!(rt.enums.len(), 2);
     assert_eq!(rt.records.len(), 16);
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 32
+        AbiRecordDescriptor::Struct(s) if s.name == "NvOverlayItem" && s.size == 32
     )));
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NveWmOpenDesc" && s.size == 76
+        AbiRecordDescriptor::Struct(s) if s.name == "NvWmOpenDesc" && s.size == 76
     )));
     assert_eq!(rt.vtables.len(), 1);
-    assert_eq!(rt.vtables[0].name, "NveRuntimeApi");
+    assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
     assert_eq!(rt.vtables[0].methods.len(), 50);
 
     assert_eq!(
-        <NodeId as NveSchema>::ITEM,
-        AbiItemDescriptor::Alias(<NodeId as NveAliasSchema>::SCHEMA)
+        <NodeId as NvSchema>::ITEM,
+        AbiItemDescriptor::Alias(<NodeId as NvAliasSchema>::SCHEMA)
     );
     assert_eq!(
-        <NveSurfaceApi as NveSchema>::ITEM,
-        AbiItemDescriptor::Vtable(<NveSurfaceApi as NveVtableSchema>::SCHEMA)
+        <NvSurfaceApi as NvSchema>::ITEM,
+        AbiItemDescriptor::Vtable(<NvSurfaceApi as NvVtableSchema>::SCHEMA)
     );
     assert_eq!(
-        <NveRuntimeApi as NveSchema>::ITEM,
-        AbiItemDescriptor::Vtable(<NveRuntimeApi as NveVtableSchema>::SCHEMA)
+        <NvRuntimeApi as NvSchema>::ITEM,
+        AbiItemDescriptor::Vtable(<NvRuntimeApi as NvVtableSchema>::SCHEMA)
     );
 
-    let tok_schema = <nve_abi::SurfaceToken as NveStructSchema>::SCHEMA;
-    assert_eq!(tok_schema.name, "NveSurfaceToken");
+    let tok_schema = <nativeview_abi::SurfaceToken as NvStructSchema>::SCHEMA;
+    assert_eq!(tok_schema.name, "NvSurfaceToken");
     assert_eq!(tok_schema.size, 8);
     assert_eq!(tok_schema.fields.len(), 2);
-    assert_eq!(tok_schema.fields[0].abi_type(), "NveSurfaceId");
+    assert_eq!(tok_schema.fields[0].abi_type(), "NvSurfaceId");
     assert_eq!(tok_schema.fields[1].offset, 4);
     assert!(core
         .records
         .iter()
-        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveSurfaceToken")));
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvSurfaceToken")));
 
-    let ev_schema = <NveEvent as NveStructSchema>::SCHEMA;
+    let ev_schema = <NvEvent as NvStructSchema>::SCHEMA;
     assert_eq!(ev_schema.size, 64);
     assert_eq!(ev_schema.align, 64);
     assert_eq!(ev_schema.explicit_align, Some(64));
     assert_eq!(ev_schema.fields.len(), 8);
 
-    // Union NveValueData stays in exact declaration slot 4 between NveValueMap and NveValue
+    // Union NvValueData stays in exact declaration slot 4 between NvValueMap and NvValue
     assert!(matches!(
         core.records[4],
-        AbiRecordDescriptor::Union(u) if u.name == "NveValueData"
+        AbiRecordDescriptor::Union(u) if u.name == "NvValueData"
     ));
 
-    let table = <nve_abi::table::NveTableView as NveStructSchema>::SCHEMA;
-    assert!(core.records.iter().any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveTableView")));
-    assert_eq!(table.size, size_of::<nve_abi::table::NveTableView>());
+    let table = <nativeview_abi::table::NvTableView as NvStructSchema>::SCHEMA;
+    assert!(core.records.iter().any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvTableView")));
+    assert_eq!(table.size, size_of::<nativeview_abi::table::NvTableView>());
 
-    let view = <NveSceneView as NveStructSchema>::SCHEMA;
-    assert_eq!(view.size, size_of::<NveSceneView>());
+    let view = <NvSceneView as NvStructSchema>::SCHEMA;
+    assert_eq!(view.size, size_of::<NvSceneView>());
     assert_eq!(view.fields[16].name, "rows");
-    assert_eq!(view.fields[16].offset, offset_of!(NveSceneView, rows));
+    assert_eq!(view.fields[16].offset, offset_of!(NvSceneView, rows));
     assert_eq!(view.fields[16].expected_offset, None);
 
-    let union_desc = <NveValueData as NveUnionSchema>::SCHEMA;
-    assert_eq!(union_desc.size, size_of::<NveValueData>());
+    let union_desc = <NvValueData as NvUnionSchema>::SCHEMA;
+    assert_eq!(union_desc.size, size_of::<NvValueData>());
     assert_eq!(union_desc.fields.len(), 7);
     assert!(union_desc.fields.iter().all(|f| f.offset == 0));
 
-    let status = <NveHostStatus as NveEnumSchema>::SCHEMA;
+    let status = <NvHostStatus as NvEnumSchema>::SCHEMA;
     assert_eq!(status.repr, "i32");
     assert_eq!(status.variants[0].value, 0);
     assert_eq!(status.variants[2].value, -1);
     assert_eq!(status.variants[9].value, -8);
 
     assert_eq!(
-        <NveBufferSlice as NveSchema>::ITEM,
-        AbiItemDescriptor::Struct(<NveBufferSlice as NveStructSchema>::SCHEMA)
+        <NvBufferSlice as NvSchema>::ITEM,
+        AbiItemDescriptor::Struct(<NvBufferSlice as NvStructSchema>::SCHEMA)
     );
     assert_eq!(
-        <NveValueData as NveSchema>::ITEM,
-        AbiItemDescriptor::Union(<NveValueData as NveUnionSchema>::SCHEMA)
+        <NvValueData as NvSchema>::ITEM,
+        AbiItemDescriptor::Union(<NvValueData as NvUnionSchema>::SCHEMA)
     );
     assert_eq!(
-        <InteractionEvent as NveSchema>::ITEM,
-        AbiItemDescriptor::Enum(<InteractionEvent as NveEnumSchema>::SCHEMA)
+        <InteractionEvent as NvSchema>::ITEM,
+        AbiItemDescriptor::Enum(<InteractionEvent as NvEnumSchema>::SCHEMA)
     );
 }
 
@@ -306,8 +306,8 @@ enum MinI64Raw {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, NveAbi)]
-#[nve_abi(vtable)]
+#[derive(Clone, Copy, NvAbi)]
+#[nativeview_abi(vtable)]
 struct RawIdentVtable {
     pub r#match: Option<unsafe extern "C" fn(r#type: u32, r#fn: *const u8) -> i32>,
 }
@@ -339,7 +339,7 @@ fn repr_enum_signed_min_boundaries_and_raw_idents_round_trip() {
     assert_eq!(MinI64Raw::try_from_i64(99), None);
     assert_eq!(MinI64Raw::from_i64(99), MinI64Raw::r#type);
 
-    let vt = <RawIdentVtable as NveVtableSchema>::SCHEMA;
+    let vt = <RawIdentVtable as NvVtableSchema>::SCHEMA;
     assert_eq!(vt.methods.len(), 1);
     assert_eq!(vt.methods[0].name, "match");
     assert!(vt.methods[0].optional);
@@ -353,12 +353,12 @@ fn repr_enum_signed_min_boundaries_and_raw_idents_round_trip() {
 
 #[test]
 fn schema_hash_is_sensitive_to_every_abi_category_mutation() {
-    use nve_abi::schema::{
+    use nativeview_abi::schema::{
         hash_abi_descriptor_into, AbiAliasDescriptor, AbiCallbackDescriptor, AbiConstDescriptor,
         AbiEnumDescriptor, AbiEnumVariantDescriptor, AbiFieldDescriptor, AbiFileDescriptor,
         AbiMethodDescriptor, AbiParamDescriptor, AbiStructDescriptor, AbiVtableDescriptor,
     };
-    use nve_abi::Xxh64Hasher;
+    use nativeview_abi::Xxh64Hasher;
 
     let hash_desc = |d: &AbiFileDescriptor| -> u64 {
         let mut h = Xxh64Hasher::new(0);
@@ -552,29 +552,29 @@ fn schema_hash_is_sensitive_to_every_abi_category_mutation() {
         "vtable slot signature must affect hash"
     );
 
-    // 8. Core hash chained into Runtime hash (reconstructs exact `NVE_RUNTIME_SCHEMA_HASH`)
-    let rt_tag = "nve.runtime_abi.v2";
+    // 8. Core hash chained into Runtime hash (reconstructs exact `NV_RUNTIME_SCHEMA_HASH`)
+    let rt_tag = "nv.runtime_abi.v2";
     let mut rt_hasher_actual = Xxh64Hasher::new(0);
     rt_hasher_actual.update_u64(rt_tag.len() as u64);
     rt_hasher_actual.update(rt_tag.as_bytes());
-    rt_hasher_actual.update_u64(nve_abi::NVE_CORE_ABI_SCHEMA_HASH);
+    rt_hasher_actual.update_u64(nativeview_abi::NV_CORE_ABI_SCHEMA_HASH);
     hash_abi_descriptor_into(&mut rt_hasher_actual, &rt);
-    nve_abi::SceneFact::hash_registry_into(&mut rt_hasher_actual);
+    nativeview_abi::SceneFact::hash_registry_into(&mut rt_hasher_actual);
     assert_eq!(
         rt_hasher_actual.digest(),
-        nve_abi::NVE_RUNTIME_SCHEMA_HASH,
-        "reconstructed runtime hash must match NVE_RUNTIME_SCHEMA_HASH"
+        nativeview_abi::NV_RUNTIME_SCHEMA_HASH,
+        "reconstructed runtime hash must match NV_RUNTIME_SCHEMA_HASH"
     );
 
     let mut rt_hasher_perturbed = Xxh64Hasher::new(0);
     rt_hasher_perturbed.update_u64(rt_tag.len() as u64);
     rt_hasher_perturbed.update(rt_tag.as_bytes());
-    rt_hasher_perturbed.update_u64(nve_abi::NVE_CORE_ABI_SCHEMA_HASH ^ 1);
+    rt_hasher_perturbed.update_u64(nativeview_abi::NV_CORE_ABI_SCHEMA_HASH ^ 1);
     hash_abi_descriptor_into(&mut rt_hasher_perturbed, &rt);
-    nve_abi::SceneFact::hash_registry_into(&mut rt_hasher_perturbed);
+    nativeview_abi::SceneFact::hash_registry_into(&mut rt_hasher_perturbed);
     assert_ne!(
         rt_hasher_perturbed.digest(),
-        nve_abi::NVE_RUNTIME_SCHEMA_HASH,
-        "perturbing NVE_CORE_ABI_SCHEMA_HASH must change NVE_RUNTIME_SCHEMA_HASH"
+        nativeview_abi::NV_RUNTIME_SCHEMA_HASH,
+        "perturbing NV_CORE_ABI_SCHEMA_HASH must change NV_RUNTIME_SCHEMA_HASH"
     );
 }

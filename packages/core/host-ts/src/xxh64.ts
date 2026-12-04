@@ -61,7 +61,7 @@ function mergeRound(acc: Key64, lane: Key64, p: Xxh64Primes): Key64 {
   return add(mul(xor(acc, round(Key64.ZERO, lane, p)), p[0]), p[3]);
 }
 
-/** Streaming canonical XXH64 (bit-identical to Rust `nve_hash::xxh64` for any chunking). */
+/** Streaming canonical XXH64 (bit-identical to Rust `nativeview_hash::xxh64` for any chunking). */
 export class Xxh64Hasher {
   private readonly p = xxh64Primes();
   private readonly seed: Key64;
@@ -164,13 +164,13 @@ export class Xxh64Hasher {
   }
 }
 
-/** One-shot canonical XXH64 (bit-identical to Rust `nve_hash::xxh64`). */
+/** One-shot canonical XXH64 (bit-identical to Rust `nativeview_hash::xxh64`). */
 export function xxh64(bytes: Uint8Array, seed: Key64 = Key64.ZERO): Key64 {
   return new Xxh64Hasher(seed).update(bytes).digest();
 }
 
 /**
- * Identity of a UTF-8 name: `xxh64(name, 0)` (Rust `nve_hash::const_id`); throws
+ * Identity of a UTF-8 name: `xxh64(name, 0)` (Rust `nativeview_hash::const_id`); throws
  * `BinCodecError('invalidUtf8')` for a name with a lone surrogate.
  */
 export function constId(name: string): Key64 {

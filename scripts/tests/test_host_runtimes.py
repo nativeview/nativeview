@@ -49,7 +49,7 @@ class HostRuntimesScriptTest(unittest.TestCase):
         result = _run(["cxx", "bogus"], env)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("unknown suite 'bogus'", result.stderr)
-        self.assertEqual([p.name for p in self.tmp.glob("nve-host-runtimes.*")], [], "temp dir leaked")
+        self.assertEqual([p.name for p in self.tmp.glob("nv-host-runtimes.*")], [], "temp dir leaked")
 
     def test_suite_names_match_exactly(self) -> None:
         env = dict(os.environ, TMPDIR=str(self.tmp))
@@ -80,10 +80,10 @@ class HostRuntimesScriptTest(unittest.TestCase):
         result = _run(["java"], env)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("needs 'java'", result.stderr)
-        self.assertEqual([p.name for p in self.tmp.glob("nve-host-runtimes.*")], [], "temp dir leaked")
+        self.assertEqual([p.name for p in self.tmp.glob("nv-host-runtimes.*")], [], "temp dir leaked")
 
     def test_java_sources_survive_spaces_in_paths(self) -> None:
-        root = self.tmp / "src dir" / "dev nve"
+        root = self.tmp / "src dir" / "dev nv"
         root.mkdir(parents=True)
         for name in ("A.java", "B C.java"):
             (root / name).write_text("class X {}\n")

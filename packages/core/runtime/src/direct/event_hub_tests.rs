@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{HostServiceId, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_abi::{HostServiceId, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED};
 
 use super::{DirectDrainScratch, DirectEventHub, DirectSurfaceQueue, MAX_QUEUED_EVENTS};
 use crate::app::{AppFrame, RuntimeApp};
@@ -9,10 +9,10 @@ use crate::wake::WakeBridge;
 
 struct EventCollector(Vec<(u32, Vec<u8>)>);
 impl RuntimeApp for EventCollector {
-    fn render_frame(&mut self, _: nve_abi::FrameId) -> AppFrame<'_> {
+    fn render_frame(&mut self, _: nativeview_abi::FrameId) -> AppFrame<'_> {
         AppFrame::Clean
     }
-    fn dispatch_events(&mut self, _: nve_abi::ValidatedEvents<'_>) -> bool {
+    fn dispatch_events(&mut self, _: nativeview_abi::ValidatedEvents<'_>) -> bool {
         false
     }
     fn dispatch_direct_event(&mut self, _: HostServiceId, event_id: u32, _: u32, payload: &[u8]) -> bool {
@@ -29,8 +29,8 @@ fn surface_scoped_retained_events_do_not_leak_across_surfaces() {
     let tok_b = SurfaceToken::new(SurfaceId::new(3, 1), 11);
 
     // Broadcast retained event + Surface-A-scoped retained event.
-    hub.emit(SurfaceToken::NULL, svc, 1, NVE_DIRECT_EVENT_FLAG_RETAINED, b"global");
-    hub.emit(tok_a, svc, 2, NVE_DIRECT_EVENT_FLAG_RETAINED, b"only-a");
+    hub.emit(SurfaceToken::NULL, svc, 1, NV_DIRECT_EVENT_FLAG_RETAINED, b"global");
+    hub.emit(tok_a, svc, 2, NV_DIRECT_EVENT_FLAG_RETAINED, b"only-a");
 
     let qa = Arc::new(DirectSurfaceQueue::new(Arc::new(WakeBridge::new())));
     let qb = Arc::new(DirectSurfaceQueue::new(Arc::new(WakeBridge::new())));
@@ -53,14 +53,14 @@ fn stale_retained_version_is_dropped_and_queue_stays_bounded() {
     assert!(q.push_event_no_wake(super::DirectEvent {
         service_id: svc,
         event_id: 1,
-        flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+        flags: NV_DIRECT_EVENT_FLAG_RETAINED,
         retained_version: 5,
         payload: crate::direct::small_bytes::SmallBytes::from_slice(b"v5"),
     }));
     assert!(!q.push_event_no_wake(super::DirectEvent {
         service_id: svc,
         event_id: 1,
-        flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+        flags: NV_DIRECT_EVENT_FLAG_RETAINED,
         retained_version: 4,
         payload: crate::direct::small_bytes::SmallBytes::from_slice(b"v4-stale"),
     }));
@@ -81,7 +81,7 @@ fn stale_retained_version_is_dropped_and_queue_stays_bounded() {
 fn observer_replays_retained_snapshots_and_receives_live_events_until_removed() {
     let hub = DirectEventHub::new();
     let svc = HostServiceId(0x10AA_0003);
-    hub.emit(SurfaceToken::NULL, svc, 1, NVE_DIRECT_EVENT_FLAG_RETAINED, b"initial");
+    hub.emit(SurfaceToken::NULL, svc, 1, NV_DIRECT_EVENT_FLAG_RETAINED, b"initial");
 
     let seen = Arc::new(AtomicUsize::new(0));
     let seen_cb = Arc::clone(&seen);
@@ -112,7 +112,7 @@ fn observer_replay_never_overwrites_newer_concurrent_retained_emit() {
         SurfaceToken::NULL,
         svc,
         1,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &1u32.to_le_bytes(),
     );
 
@@ -128,7 +128,7 @@ fn observer_replay_never_overwrites_newer_concurrent_retained_emit() {
                 SurfaceToken::NULL,
                 svc,
                 1,
-                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
                 &v.to_le_bytes(),
             );
         }

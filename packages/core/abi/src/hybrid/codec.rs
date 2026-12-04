@@ -1,19 +1,19 @@
-// `NveBinValue` codec of every hybrid type, shared by all generated Rust hybrid bindings.
+// `NvBinValue` codec of every hybrid type, shared by all generated Rust hybrid bindings.
 //
 // Integers cross as `I64` (`u64` bit-cast, so it round-trips), floats as `F64`, `Vec<u8>` (a
 // spec's `Bytes`) as `Bytes`, other `Vec<T>` / `[T; N]` as `Array`, structs as `Map` keyed by
 // field name, and `None` as `Null`.
 
 use crate::DecodeError;
-use crate::value::{BinMapWriter, BinValueView, BinWriter, NveMapRef, NveValueRef, NveValueTag};
+use crate::value::{BinMapWriter, BinValueView, BinWriter, NvMapRef, NvValueRef, NvValueTag};
 
-use super::NveHybridValue;
+use super::NvHybridValue;
 
-/// Binary encoding of one hybrid type, plus its decoding from a C `NveValue` (direct props).
+/// Binary encoding of one hybrid type, plus its decoding from a C `NvValue` (direct props).
 pub trait HybridCodec: Sized {
     fn encode_bin(&self, w: &mut BinWriter);
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError>;
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError>;
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError>;
 
     /// Value of an absent struct field: an error unless the type is optional.
     #[inline]
@@ -38,14 +38,14 @@ pub trait HybridStruct: Sized {
     fn decode_fields(fields: &impl HybridFields) -> Result<Self, DecodeError>;
 }
 
-/// `value` encoded as one `NveBinValue`.
+/// `value` encoded as one `NvBinValue`.
 pub fn encode_to_vec<T: HybridCodec>(value: &T) -> Result<Vec<u8>, DecodeError> {
     let mut w = BinWriter::with_capacity(64);
     value.encode_bin(&mut w);
     w.finish()
 }
 
-/// Decodes a non-POD trampoline argument passed as one `NveBinValue` buffer.
+/// Decodes a non-POD trampoline argument passed as one `NvBinValue` buffer.
 #[inline]
 pub fn decode_bin_arg<T: HybridCodec>(bytes: &[u8]) -> Result<T, DecodeError> {
     T::decode_bin(BinValueView::parse(bytes)?)
@@ -58,18 +58,18 @@ pub fn encode_struct<S: HybridStruct>(s: &S, w: &mut BinWriter) {
 
 #[inline]
 pub fn decode_struct_bin<S: HybridStruct>(view: BinValueView<'_>) -> Result<S, DecodeError> {
-    expect_bin(view, NveValueTag::Map)?;
+    expect_bin(view, NvValueTag::Map)?;
     S::decode_fields(&view)
 }
 
-/// A struct prop arrives as a C `Map`, or as `Bytes` holding its `NveBinValue` encoding.
-pub fn decode_struct_value_ref<S: HybridStruct>(value: NveValueRef<'_>) -> Result<S, DecodeError> {
+/// A struct prop arrives as a C `Map`, or as `Bytes` holding its `NvBinValue` encoding.
+pub fn decode_struct_value_ref<S: HybridStruct>(value: NvValueRef<'_>) -> Result<S, DecodeError> {
     if let Some(bytes) = value.as_bytes() {
         return decode_struct_bin(BinValueView::parse(bytes)?);
     }
     let map = value
         .as_map()
-        .ok_or_else(|| ref_mismatch(value, NveValueTag::Map))?;
+        .ok_or_else(|| ref_mismatch(value, NvValueTag::Map))?;
     S::decode_fields(&map)
 }
 
@@ -109,7 +109,7 @@ impl HybridFields for BinValueView<'_> {
     }
 }
 
-impl HybridFields for NveMapRef<'_> {
+impl HybridFields for NvMapRef<'_> {
     #[inline]
     fn field<T: HybridCodec>(&self, key: &'static str) -> Result<T, DecodeError> {
         match self.get(key) {
@@ -120,7 +120,7 @@ impl HybridFields for NveMapRef<'_> {
 }
 
 #[inline]
-fn expect_bin(view: BinValueView<'_>, expected: NveValueTag) -> Result<(), DecodeError> {
+fn expect_bin(view: BinValueView<'_>, expected: NvValueTag) -> Result<(), DecodeError> {
     if view.tag() == expected {
         Ok(())
     } else {
@@ -129,17 +129,17 @@ fn expect_bin(view: BinValueView<'_>, expected: NveValueTag) -> Result<(), Decod
 }
 
 #[inline]
-fn bin_mismatch(view: BinValueView<'_>, expected: NveValueTag) -> DecodeError {
+fn bin_mismatch(view: BinValueView<'_>, expected: NvValueTag) -> DecodeError {
     DecodeError::UnexpectedTag {
         expected,
         found: view.tag() as u32,
     }
 }
 
-/// Why a C `NveValue` did not yield the `expected` container or bytes: the wrong tag, or the right
+/// Why a C `NvValue` did not yield the `expected` container or bytes: the wrong tag, or the right
 /// tag over a null or oversized pointer.
 #[inline]
-fn ref_mismatch(value: NveValueRef<'_>, expected: NveValueTag) -> DecodeError {
+fn ref_mismatch(value: NvValueRef<'_>, expected: NvValueTag) -> DecodeError {
     let found = value.raw().tag;
     if found == expected as u32 {
         DecodeError::Truncated
@@ -182,13 +182,13 @@ impl HybridCodec for bool {
     #[inline]
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         view.as_bool()
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::Bool))
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::Bool))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         value
             .as_bool()
-            .ok_or_else(|| ref_mismatch(value, NveValueTag::Bool))
+            .ok_or_else(|| ref_mismatch(value, NvValueTag::Bool))
     }
 }
 
@@ -200,13 +200,13 @@ impl HybridCodec for i64 {
     #[inline]
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         view.as_i64()
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::I64))
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::I64))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         value
             .as_i64()
-            .ok_or_else(|| ref_mismatch(value, NveValueTag::I64))
+            .ok_or_else(|| ref_mismatch(value, NvValueTag::I64))
     }
 }
 
@@ -223,7 +223,7 @@ macro_rules! narrow_int_codec {
                 narrow(i64::decode_bin(view)?, stringify!($t))
             }
             #[inline]
-            fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+            fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
                 narrow(i64::decode_value_ref(value)?, stringify!($t))
             }
         }
@@ -244,7 +244,7 @@ impl HybridCodec for usize {
         narrow(i64::decode_bin(view)?, "usize")
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         narrow(i64::decode_value_ref(value)?, "usize")
     }
 }
@@ -259,7 +259,7 @@ impl HybridCodec for u64 {
         i64::decode_bin(view).map(|v| u64::from_ne_bytes(v.to_ne_bytes()))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         i64::decode_value_ref(value).map(|v| u64::from_ne_bytes(v.to_ne_bytes()))
     }
 }
@@ -273,13 +273,13 @@ impl HybridCodec for f64 {
     #[inline]
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         view.as_number()
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::F64))
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::F64))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         value
             .as_number()
-            .ok_or_else(|| ref_mismatch(value, NveValueTag::F64))
+            .ok_or_else(|| ref_mismatch(value, NvValueTag::F64))
     }
 }
 
@@ -293,7 +293,7 @@ impl HybridCodec for f32 {
         f64::decode_bin(view).map(|v| v as f32)
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         f64::decode_value_ref(value).map(|v| v as f32)
     }
 }
@@ -307,10 +307,10 @@ impl HybridCodec for String {
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         view.as_str()
             .map(str::to_owned)
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::Str))
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::Str))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         value.try_as_str().map(str::to_owned)
     }
 }
@@ -324,14 +324,14 @@ impl HybridCodec for Vec<u8> {
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         view.as_bytes()
             .map(<[u8]>::to_vec)
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::Bytes))
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::Bytes))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         value
             .as_bytes()
             .map(<[u8]>::to_vec)
-            .ok_or_else(|| ref_mismatch(value, NveValueTag::Bytes))
+            .ok_or_else(|| ref_mismatch(value, NvValueTag::Bytes))
     }
 }
 
@@ -352,7 +352,7 @@ impl<T: HybridCodec> HybridCodec for Option<T> {
         }
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         if value.is_null() {
             Ok(None)
         } else {
@@ -365,7 +365,7 @@ impl<T: HybridCodec> HybridCodec for Option<T> {
     }
 }
 
-/// A `Vec` prop arrives as a C `Array`, or as `Bytes` holding its `NveBinValue` encoding.
+/// A `Vec` prop arrives as a C `Array`, or as `Bytes` holding its `NvBinValue` encoding.
 impl<T: HybridElem> HybridCodec for Vec<T> {
     fn encode_bin(&self, w: &mut BinWriter) {
         w.array(|a| self.iter().for_each(|item| item.encode_bin(a.item())));
@@ -373,21 +373,21 @@ impl<T: HybridElem> HybridCodec for Vec<T> {
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         let items = view
             .as_array()
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::Array))?;
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::Array))?;
         collect_exact(items.map(T::decode_bin))
     }
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         if let Some(bytes) = value.as_bytes() {
             return Self::decode_bin(BinValueView::parse(bytes)?);
         }
         let items = value
             .as_array()
-            .ok_or_else(|| ref_mismatch(value, NveValueTag::Array))?;
+            .ok_or_else(|| ref_mismatch(value, NvValueTag::Array))?;
         collect_exact(items.iter().map(T::decode_value_ref))
     }
 }
 
-/// A fixed-size array prop arrives as a C `Array`, or as `Bytes` holding its `NveBinValue`
+/// A fixed-size array prop arrives as a C `Array`, or as `Bytes` holding its `NvBinValue`
 /// encoding; any element type and length decode (no `Copy` / `Default` / `N <= 32` bound).
 impl<T: HybridCodec, const N: usize> HybridCodec for [T; N] {
     fn encode_bin(&self, w: &mut BinWriter) {
@@ -396,16 +396,16 @@ impl<T: HybridCodec, const N: usize> HybridCodec for [T; N] {
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError> {
         let items = view
             .as_array()
-            .ok_or_else(|| bin_mismatch(view, NveValueTag::Array))?;
+            .ok_or_else(|| bin_mismatch(view, NvValueTag::Array))?;
         fixed_array(items.map(T::decode_bin))
     }
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         if let Some(bytes) = value.as_bytes() {
             return Self::decode_bin(BinValueView::parse(bytes)?);
         }
         let items = value
             .as_array()
-            .ok_or_else(|| ref_mismatch(value, NveValueTag::Array))?;
+            .ok_or_else(|| ref_mismatch(value, NvValueTag::Array))?;
         fixed_array(items.iter().map(T::decode_value_ref))
     }
 }
@@ -420,7 +420,7 @@ fn fixed_array<T, const N: usize>(
         .map_err(|_| DecodeError::OutOfRange("fixed-size array length"))
 }
 
-impl HybridCodec for NveHybridValue {
+impl HybridCodec for NvHybridValue {
     #[inline]
     fn encode_bin(&self, w: &mut BinWriter) {
         w.value(self.as_view());
@@ -430,7 +430,7 @@ impl HybridCodec for NveHybridValue {
         Ok(Self::from_view(view))
     }
     #[inline]
-    fn decode_value_ref(value: NveValueRef<'_>) -> Result<Self, DecodeError> {
+    fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError> {
         Self::from_ffi_ref(value)
     }
 }
@@ -446,7 +446,7 @@ impl HybridElem for f32 {}
 impl HybridElem for f64 {}
 impl HybridElem for String {}
 impl HybridElem for Vec<u8> {}
-impl HybridElem for NveHybridValue {}
+impl HybridElem for NvHybridValue {}
 impl<T: HybridCodec> HybridElem for Option<T> {}
 impl<T: HybridElem> HybridElem for Vec<T> {}
 impl<T: HybridCodec, const N: usize> HybridElem for [T; N] {}
@@ -468,7 +468,7 @@ macro_rules! hybrid_struct_codec {
             }
             #[inline]
             fn decode_value_ref(
-                value: $crate::NveValueRef<'_>,
+                value: $crate::NvValueRef<'_>,
             ) -> ::core::result::Result<Self, $crate::DecodeError> {
                 $crate::hybrid::decode_struct_value_ref(value)
             }
@@ -502,7 +502,7 @@ macro_rules! hybrid_enum_codec {
             }
             #[inline]
             fn decode_value_ref(
-                value: $crate::NveValueRef<'_>,
+                value: $crate::NvValueRef<'_>,
             ) -> ::core::result::Result<Self, $crate::DecodeError> {
                 let raw = <i64 as $crate::hybrid::HybridCodec>::decode_value_ref(value)?;
                 $crate::hybrid::decode_enum_repr::<$repr, Self>(

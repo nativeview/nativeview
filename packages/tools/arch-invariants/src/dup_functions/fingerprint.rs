@@ -1,6 +1,6 @@
 //! Type-2 body fingerprints and the two duplicate rules.
 //!
-//! A body (outer braces included) hashes its tokens verbatim with `nve_hash::xxh64`, except that
+//! A body (outer braces included) hashes its tokens verbatim with `nativeview_hash::xxh64`, except that
 //! every declared name ([`super::bindings`]) not read as a member (`.x`, C `->x`, `::x`) becomes
 //! its first-use index, so consistently renamed parameters and locals hash alike.
 //!
@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use nve_hash::xxh64;
+use nativeview_hash::xxh64;
 
 use crate::source_lexer::Lang;
 

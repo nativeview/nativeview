@@ -10,7 +10,7 @@ use crate::source_lexer::{strip, Lang, Strip};
 /// How one language spells a `(name, value)` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Syntax {
-    /// `Name = 1` (C / C++ / Swift / Java fields), names optionally carrying a C prefix (`NVE_FIELD_`).
+    /// `Name = 1` (C / C++ / Swift / Java fields), names optionally carrying a C prefix (`NV_FIELD_`).
     Assign,
     /// `NAME(1)` (Java / Dart enhanced enums).
     Call,
@@ -142,7 +142,7 @@ pub fn declarations(body: &str, syntax: Syntax) -> Vec<(String, i64)> {
 
 /// Differences between the mirror `body` and the Rust `expected` set (empty when identical).
 ///
-/// `prefix` is stripped from declared names (e.g. `nve_field_`), `renames` map Rust variant names
+/// `prefix` is stripped from declared names (e.g. `nv_field_`), `renames` map Rust variant names
 /// to the language's spelling, and every expected entry must appear exactly once with its value —
 /// a missing, mismatched, duplicated, or stale extra declaration is reported.
 pub fn check_block(

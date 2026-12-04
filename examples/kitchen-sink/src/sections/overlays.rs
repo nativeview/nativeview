@@ -2,9 +2,9 @@
 //! placement switcher), `DropdownMenu`, `Tooltip`, `ToastProvider`/`ToastViewport` triggers,
 //! and multi-detent `BottomSheet` (`Peek` / `Half` / `Full`).
 
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_ui::{
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{
     use_theme, use_toast, Alignment, Badge, BadgeVariant, BottomSheet, Button, ButtonSize,
     ButtonVariant, Card, CardVariant, Dialog, DropdownMenu, MenuItem, Modal, Placement, Popover,
     PositionOptions, Separator, SheetDetent, Side, ToastOptions, ToastVariant, Tooltip, TooltipTrigger,
@@ -73,7 +73,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
     rsx! {
         view {
             test_id: "section-overlays",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
 
             SectionHeader {
                 title: copy("Overlays & Feedback", pseudo),
@@ -88,14 +88,14 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"ToastProvider & ToastViewport\", pseudo)}"
                     }
                     Badge {
@@ -104,8 +104,8 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
-                    nve_table: crate::sections::tv_focus_group("ks-toasts-shelf"),
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                    nv_table: crate::sections::tv_focus_group("ks-toasts-shelf"),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                     Button {
                         test_id: Some("ks-toast-info".to_owned()),
                         variant: ButtonVariant::Secondary,
@@ -170,26 +170,26 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
 
             // Dialog, Modal & BottomSheet Row
             view {
-                nve_style: responsive_two_col(scale),
+                nv_style: responsive_two_col(scale),
 
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-dialog-modal-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                            nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Dialog & Modal\", pseudo)}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "Both trap keyboard focus and dismiss via Escape or backdrop click."
                         }
                         view {
-                            nve_table: crate::sections::tv_focus_group("ks-dialog-shelf"),
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                            nv_table: crate::sections::tv_focus_group("ks-dialog-shelf"),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                             Button {
                                 id: Some("ks-open-dialog".to_owned()),
                                 test_id: Some("ks-open-dialog".to_owned()),
@@ -210,21 +210,21 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 }
 
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-sheet-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"Multi-Detent BottomSheet\", pseudo)}"
                             }
                             Badge {
@@ -233,8 +233,8 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             }
                         }
                         view {
-                            nve_table: crate::sections::tv_focus_group("ks-sheet-shelf"),
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                            nv_table: crate::sections::tv_focus_group("ks-sheet-shelf"),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                             Button {
                                 test_id: Some("ks-sheet-peek".to_owned()),
                                 variant: if sheet_detent_idx() == 0 {
@@ -292,11 +292,11 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                    nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"Popover (positioning.rs), DropdownMenu & Tooltip\", pseudo)}"
                 }
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(6.0)
@@ -318,12 +318,12 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 }
                 text {
                     test_id: "ks-positioning-readout",
-                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                     "Live anchored placement: {active_placement.0} (top-layer CSS Anchor Positioning / Skia overlay with flip & shift)"
                 }
                 Separator {}
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(12.0)
@@ -335,13 +335,13 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         position_options: Some(pos_opts),
                         on_open_change: move |next: bool| popover_open.set(next),
                         view {
-                            nve_style: TypedStyle::new().flex_col().gap(6.0),
+                            nv_style: TypedStyle::new().flex_col().gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
                                 "Anchored Popover ({active_placement.0})"
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                 "Anchored live to the trigger with collision flip & shift."
                             }
                         }
@@ -369,13 +369,13 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         // Static content: the wrapper is the keyboard-focusable trigger.
                         trigger: TooltipTrigger::Wrapper,
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .padding_xy(theme.spacing.md, theme.spacing.sm)
                                 .radius(theme.radius.md)
                                 .bg(theme.surface.base)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .font_size(theme.typography.body.size)
                                     .font_weight(500)
                                     .color(text_primary),
@@ -393,14 +393,14 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Top-Layer Portal Reparenting\", pseudo)}"
                     }
                     Badge {
@@ -409,15 +409,15 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     }
                 }
                 text {
-                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                     "Overlays declared inside this narrow overflow: hidden box hoist into the root top layer across Skia, Web, and all native hosts."
                 }
                 view {
                     test_id: "ks-portal-clip-box",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_px(280.0)
                         .min_height_px(104.0)
-                        .overflow(nve_dioxus::Overflow::Hidden)
+                        .overflow(nativeview_dioxus::Overflow::Hidden)
                         .padding(10.0)
                         .radius(theme.radius.md)
                         .bg(theme.surface.sunken)
@@ -440,13 +440,13 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         }),
                         on_open_change: move |next: bool| clipped_popover_open.set(next),
                         view {
-                            nve_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
+                            nv_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
                                 "Escaped overflow: hidden"
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                 "This anchored popover renders unclipped above its narrow overflow: hidden parent and stays interactive outside the parent clip box."
                             }
                             Button {
@@ -465,13 +465,13 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         trigger_label: "Sticky Popover".to_owned(),
                         on_open_change: move |next: bool| sticky_popover_open.set(next),
                         view {
-                            nve_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
+                            nv_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
                                 "Ignores Escape"
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                 "close_on_escape: false. Escape passes to the overlay beneath; an outside press still dismisses it."
                             }
                         }
@@ -492,7 +492,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         description: Some("close_on_escape: false, close_on_backdrop: true. Escape keeps it open; a backdrop press closes it on every host.".to_owned()),
                         on_open_change: move |next: bool| sticky_dialog_open.set(next),
                         view {
-                            nve_style: TypedStyle::new().flex_row().padding_top(8.0),
+                            nv_style: TypedStyle::new().flex_row().padding_top(8.0),
                             Button {
                                 test_id: Some("ks-sticky-dialog-close".to_owned()),
                                 variant: ButtonVariant::Secondary,
@@ -530,7 +530,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         on_open_change: move |next: bool| clipped_dialog_open.set(next),
                         on_close: move |_| clipped_dialog_open.set(false),
                         view {
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
                             Button {
                                 test_id: Some("ks-portal-clipped-dialog-close".to_owned()),
                                 variant: ButtonVariant::Primary,
@@ -554,7 +554,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 on_open_change: move |next: bool| dialog_open.set(next),
                 on_close: move |_| dialog_open.set(false),
                 view {
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
                     Button {
                         test_id: Some("ks-dialog-close".to_owned()),
                         variant: ButtonVariant::Primary,
@@ -568,12 +568,12 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
             Modal {
                 test_id: Some("ks-modal".to_owned()),
                 open: modal_open(),
-                title: Some(copy("Inspect NVE Surface", pseudo)),
+                title: Some(copy("Inspect NV Surface", pseudo)),
                 description: Some(copy("Modal alias shares the same focus-trapped Dialog surface.", pseudo)),
                 on_open_change: move |next: bool| modal_open.set(next),
                 on_close: move |_| modal_open.set(false),
                 view {
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
                     Button {
                         test_id: Some("ks-modal-close".to_owned()),
                         variant: ButtonVariant::Secondary,
@@ -605,12 +605,12 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     sheet_detent_label.set(lbl.to_owned());
                 },
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_col()
                         .align_items(FlexAlign::FlexStart)
                         .gap(10.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
+                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                         "Active detent: {sheet_detent_label}"
                     }
                     Button {

@@ -172,16 +172,16 @@ fn dylib_and_exe_paths_cover_profiles_and_hyphens() {
     assert_eq!(dbg, PathBuf::from("/cache/target/debug").join(&expected_name));
     assert_eq!(rel, PathBuf::from("/cache/target/release").join(&expected_name));
     assert_eq!(
-        exe_filename("nve-skia-shell"),
-        format!("nve-skia-shell{}", std::env::consts::EXE_SUFFIX)
+        exe_filename("nativeview-skia-shell"),
+        format!("nativeview-skia-shell{}", std::env::consts::EXE_SUFFIX)
     );
 }
 
 #[test]
 fn collects_transitive_host_modules_deduped_and_sorted() {
     let raw = br#"{
-        "target_directory": "/opt/nve/target",
-        "workspace_root": "/opt/nve",
+        "target_directory": "/opt/nv/target",
+        "workspace_root": "/opt/nv",
         "workspace_members": ["app@0.1.0"],
         "packages": [
             {
@@ -196,45 +196,45 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "id": "mid@0.1.0",
                 "name": "mid-kit",
                 "version": "0.1.0",
-                "manifest_path": "/opt/nve/mid/Cargo.toml",
+                "manifest_path": "/opt/nv/mid/Cargo.toml",
                 "features": {},
                 "targets": [{ "name": "mid_kit", "kind": ["rlib"] }]
             },
             {
                 "id": "cam@0.1.0",
-                "name": "nve-camera",
+                "name": "nativeview-camera",
                 "version": "0.1.0",
-                "manifest_path": "/opt/nve/packages/modules/camera/Cargo.toml",
-                "metadata": { "nve": { "host_module": "camera" } },
+                "manifest_path": "/opt/nv/packages/modules/camera/Cargo.toml",
+                "metadata": { "nativeview": { "host_module": "camera" } },
                 "features": {},
-                "targets": [{ "name": "nve_camera", "kind": ["rlib"] }]
+                "targets": [{ "name": "nativeview_camera", "kind": ["rlib"] }]
             },
             {
                 "id": "blur@0.1.0",
-                "name": "nve-blur",
+                "name": "nativeview-blur",
                 "version": "0.1.0",
-                "manifest_path": "/opt/nve/packages/modules/blur/Cargo.toml",
-                "metadata": { "nve": { "host_module": "Blur" } },
+                "manifest_path": "/opt/nv/packages/modules/blur/Cargo.toml",
+                "metadata": { "nativeview": { "host_module": "Blur" } },
                 "features": {},
-                "targets": [{ "name": "nve_blur", "kind": ["rlib"] }]
+                "targets": [{ "name": "nativeview_blur", "kind": ["rlib"] }]
             },
             {
                 "id": "unused-vid@0.1.0",
-                "name": "nve-video",
+                "name": "nativeview-video",
                 "version": "0.1.0",
-                "manifest_path": "/opt/nve/packages/modules/video/Cargo.toml",
-                "metadata": { "nve": { "host_module": "video" } },
+                "manifest_path": "/opt/nv/packages/modules/video/Cargo.toml",
+                "metadata": { "nativeview": { "host_module": "video" } },
                 "features": {},
-                "targets": [{ "name": "nve_video", "kind": ["rlib"] }]
+                "targets": [{ "name": "nativeview_video", "kind": ["rlib"] }]
             },
             {
                 "id": "dev-webview@0.1.0",
-                "name": "nve-webview",
+                "name": "nativeview-webview",
                 "version": "0.1.0",
-                "manifest_path": "/opt/nve/packages/modules/webview/Cargo.toml",
-                "metadata": { "nve": { "host_module": "webview" } },
+                "manifest_path": "/opt/nv/packages/modules/webview/Cargo.toml",
+                "metadata": { "nativeview": { "host_module": "webview" } },
                 "features": {},
-                "targets": [{ "name": "nve_webview", "kind": ["rlib"] }]
+                "targets": [{ "name": "nativeview_webview", "kind": ["rlib"] }]
             }
         ],
         "resolve": {
@@ -275,7 +275,7 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
 
 #[test]
 fn sdk_root_precedence_and_external_app_target_directory_preservation() {
-    let tmp = std::env::temp_dir().join(format!("nve-sdk-root-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-sdk-root-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let sdk_a = tmp.join("sdk-a");
     let sdk_b = tmp.join("sdk-b");
@@ -291,8 +291,8 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
         workspace_root: ext_app.clone(),
         workspace_members: Vec::new(),
         packages: vec![CargoPackageInfo {
-            id: "nve-abi@0.1.0".into(),
-            name: "nve-abi".into(),
+            id: "nativeview-abi@0.1.0".into(),
+            name: "nativeview-abi".into(),
             version: "0.1.0".into(),
             manifest_path: sdk_b.join("packages/core/abi/Cargo.toml"),
             cdylib_name: None,
@@ -304,7 +304,7 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
         resolve_deps: std::collections::HashMap::new(),
     };
 
-    // 1. Explicit `--sdk-root` beats `NVE_SDK_ROOT` and `nve-abi` dependency.
+    // 1. Explicit `--sdk-root` beats `NV_SDK_ROOT` and `nativeview-abi` dependency.
     assert_eq!(
         app_context::resolve_sdk_root(
             Some(Path::new("sdk-a")),
@@ -317,12 +317,12 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
         .0,
         sdk_a
     );
-    // 2. `NVE_SDK_ROOT` beats `nve-abi` dependency.
+    // 2. `NV_SDK_ROOT` beats `nativeview-abi` dependency.
     assert_eq!(
         app_context::resolve_sdk_root(None, Some("sdk-a"), &meta, &ext_app, &tmp).unwrap().0,
         sdk_a
     );
-    // 3. `nve-abi` dependency ancestor wins when explicit & env are unset.
+    // 3. `nativeview-abi` dependency ancestor wins when explicit & env are unset.
     assert_eq!(
         app_context::resolve_sdk_root(None, None, &meta, &ext_app, &tmp).unwrap().0,
         sdk_b
@@ -379,11 +379,11 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
 #[test]
 fn build_artifact_spec_formats_cargo_args_for_cdylib_staticlib_and_wasm() {
     let staticlib = BuildArtifactSpec {
-        manifest_path: Some(PathBuf::from("/opt/nve/Cargo.toml")),
-        working_dir: PathBuf::from("/opt/nve"),
-        package: "nve-runtime".into(),
+        manifest_path: Some(PathBuf::from("/opt/nv/Cargo.toml")),
+        working_dir: PathBuf::from("/opt/nv"),
+        package: "nativeview-runtime".into(),
         package_id: String::new(),
-        artifact_name: "nve_runtime".into(),
+        artifact_name: "nv_runtime".into(),
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
         target_triple: None,
@@ -391,7 +391,7 @@ fn build_artifact_spec_formats_cargo_args_for_cdylib_staticlib_and_wasm() {
         features: Vec::new(),
         release: true,
         locked: true,
-        target_dir: Some(PathBuf::from("/opt/nve/target")),
+        target_dir: Some(PathBuf::from("/opt/nv/target")),
         env: std::collections::BTreeMap::new(),
         expected_suffix: ".a".into(),
     };
@@ -400,11 +400,11 @@ fn build_artifact_spec_formats_cargo_args_for_cdylib_staticlib_and_wasm() {
         vec![
             "rustc",
             "--manifest-path",
-            "/opt/nve/Cargo.toml",
+            "/opt/nv/Cargo.toml",
             "--locked",
             "--release",
             "-p",
-            "nve-runtime",
+            "nativeview-runtime",
             "--lib",
             "--crate-type",
             "staticlib",

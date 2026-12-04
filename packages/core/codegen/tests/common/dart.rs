@@ -1,4 +1,4 @@
-//! Offline Dart packages for generated `dart:ffi` bindings: `package:nve_host` from this checkout,
+//! Offline Dart packages for generated `dart:ffi` bindings: `package:nativeview_host` from this checkout,
 //! strict analysis options, `dart analyze --fatal-infos`, and running a driver on the Dart VM.
 
 use std::path::Path;
@@ -38,17 +38,17 @@ fn to_file_uri(p: &Path) -> String {
     }
 }
 
-/// Makes `dir` the offline package `pkg_name` depending on `package:nve_host` (copied into
-/// `dir/nve_host_pkg`), with its `.dart_tool/package_config.json` and strict analysis options.
+/// Makes `dir` the offline package `pkg_name` depending on `package:nativeview_host` (copied into
+/// `dir/nv_host_pkg`), with its `.dart_tool/package_config.json` and strict analysis options.
 pub fn setup_offline_dart_pkg(dir: &Path, pkg_name: &str) {
-    let host_root = super::prepare_offline_nve_host_pkg(dir);
+    let host_root = super::prepare_offline_nv_host_pkg(dir);
     std::fs::write(dir.join("analysis_options.yaml"), STRICT_ANALYSIS_OPTIONS).expect("write analysis_options.yaml");
     let dart_tool = dir.join(".dart_tool");
     std::fs::create_dir_all(&dart_tool).expect("create .dart_tool");
     std::fs::write(
         dir.join("pubspec.yaml"),
         format!(
-            "name: {pkg_name}\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\ndependencies:\n  nve_host:\n    path: nve_host_pkg\n"
+            "name: {pkg_name}\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\ndependencies:\n  nativeview_host:\n    path: nv_host_pkg\n"
         ),
     )
     .expect("write pubspec.yaml");
@@ -63,7 +63,7 @@ pub fn setup_offline_dart_pkg(dir: &Path, pkg_name: &str) {
       "languageVersion": "3.4"
     }},
     {{
-      "name": "nve_host",
+      "name": "nativeview_host",
       "rootUri": "{}",
       "packageUri": "lib/",
       "languageVersion": "3.4"

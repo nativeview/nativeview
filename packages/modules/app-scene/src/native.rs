@@ -1,15 +1,15 @@
 //! Canonical native OS `app-scene` primitives compiled via `build.rs` (`[INV:os-module-single-source]`).
 //!
 //! - **macOS / iOS**: delegates directly to the single canonical ARC Objective-C core
-//!   (`apple/Sources/NveAppSceneAppleCore/nve_app_scene_apple_core.m`, symbols namespaced under
-//!   `NVE_APP_SCENE_APPLE_RUST_BUILD=1`).
+//!   (`apple/Sources/NativeViewAppSceneAppleCore/nv_app_scene_apple_core.m`, symbols namespaced under
+//!   `NV_APP_SCENE_APPLE_RUST_BUILD=1`).
 //! - **Other targets**: honest portable fallback until their Slice 3/4/5 OS cores land.
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
+use nativeview_abi::{NvDirectEventSink, SurfaceToken};
 
 use crate::AppSceneCapabilities;
 
-const NULL_DIRECT_EVENT_SINK: NveDirectEventSink = NveDirectEventSink {
+const NULL_DIRECT_EVENT_SINK: NvDirectEventSink = NvDirectEventSink {
     sink_ctx: core::ptr::null_mut(),
     emit_fn: None,
 };
@@ -20,8 +20,8 @@ mod platform {
     use std::ffi::c_void;
     use std::sync::Mutex;
 
-    use nve_abi::{NveDirectEventSink, SurfaceToken};
-    use nve_host_services::ServiceError;
+    use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+    use nativeview_host_services::ServiceError;
 
     use crate::{
         emit_app_scene_displays_changed, AppPresence, AppSceneCapabilities, DisplayInfo,
@@ -94,55 +94,55 @@ mod platform {
     }
 
     unsafe extern "C" {
-        fn nve_as_apple_rs_capabilities(out: *mut RawCapabilities);
-        fn nve_as_apple_rs_core_create(callbacks: RawCallbacks) -> *mut c_void;
-        fn nve_as_apple_rs_core_set_callbacks(core: *mut c_void, callbacks: RawCallbacks);
-        fn nve_as_apple_rs_core_destroy(core: *mut c_void);
-        fn nve_as_apple_rs_set_presence(
+        fn nv_as_apple_rs_capabilities(out: *mut RawCapabilities);
+        fn nv_as_apple_rs_core_create(callbacks: RawCallbacks) -> *mut c_void;
+        fn nv_as_apple_rs_core_set_callbacks(core: *mut c_void, callbacks: RawCallbacks);
+        fn nv_as_apple_rs_core_destroy(core: *mut c_void);
+        fn nv_as_apple_rs_set_presence(
             core: *mut c_void,
             presence: u8,
             has_promoting_window: u8,
         ) -> i32;
-        fn nve_as_apple_rs_activation_policy() -> u8;
-        fn nve_as_apple_rs_set_badge(
+        fn nv_as_apple_rs_activation_policy() -> u8;
+        fn nv_as_apple_rs_set_badge(
             core: *mut c_void,
             has_label: u8,
             label: *const u8,
             label_len: usize,
         ) -> i32;
-        fn nve_as_apple_rs_get_badge(
+        fn nv_as_apple_rs_get_badge(
             cb: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>,
             ctx: *mut c_void,
         ) -> u8;
-        fn nve_as_apple_rs_list_displays(out_buf: *mut RawDisplayInfo, cap: usize) -> usize;
-        fn nve_as_apple_rs_configure_nswindow_for_flyout(
+        fn nv_as_apple_rs_list_displays(out_buf: *mut RawDisplayInfo, cap: usize) -> usize;
+        fn nv_as_apple_rs_configure_nswindow_for_flyout(
             ns_window: *mut c_void,
             material: u8,
             follow_active_space: u8,
             is_floating_panel: u8,
         );
-        fn nve_as_apple_rs_set_nswindow_position_top_left(
+        fn nv_as_apple_rs_set_nswindow_position_top_left(
             ns_window: *mut c_void,
             x: f32,
             y: f32,
             width: f32,
             height: f32,
         );
-        fn nve_as_apple_rs_nswindow_from_nsview(ns_view: *mut c_void) -> *mut c_void;
+        fn nv_as_apple_rs_nswindow_from_nsview(ns_view: *mut c_void) -> *mut c_void;
     }
 
     struct SinkBox {
-        mu: Mutex<(bool, NveDirectEventSink)>,
+        mu: Mutex<(bool, NvDirectEventSink)>,
     }
 
     impl SinkBox {
-        fn new(sink: NveDirectEventSink) -> Box<Self> {
+        fn new(sink: NvDirectEventSink) -> Box<Self> {
             Box::new(Self {
                 mu: Mutex::new((true, sink)),
             })
         }
 
-        fn set(&self, next: NveDirectEventSink) {
+        fn set(&self, next: NvDirectEventSink) {
             let mut g = self.mu.lock().unwrap_or_else(|e| e.into_inner());
             if g.0 {
                 g.1 = next;
@@ -155,7 +155,7 @@ mod platform {
             g.1 = super::NULL_DIRECT_EVENT_SINK;
         }
 
-        fn snapshot(&self) -> Option<NveDirectEventSink> {
+        fn snapshot(&self) -> Option<NvDirectEventSink> {
             let g = self.mu.lock().unwrap_or_else(|e| e.into_inner());
             (g.0 && g.1.emit_fn.is_some()).then_some(g.1)
         }
@@ -169,7 +169,7 @@ mod platform {
         if ctx.is_null() {
             return;
         }
-        // SAFETY: `ctx` is a live `SinkBox` until `nve_as_apple_rs_core_destroy` finishes.
+        // SAFETY: `ctx` is a live `SinkBox` until `nv_as_apple_rs_core_destroy` finishes.
         let sink_box = unsafe { &*(ctx as *const SinkBox) };
         let Some(sink) = sink_box.snapshot() else {
             return;
@@ -224,34 +224,34 @@ mod platform {
             self.sink_box.invalidate();
             if !self.core.is_null() {
                 // SAFETY: Stops observers and clears callbacks before `sink_box` drops.
-                unsafe { nve_as_apple_rs_core_destroy(self.core) };
+                unsafe { nv_as_apple_rs_core_destroy(self.core) };
                 self.core = core::ptr::null_mut();
             }
         }
     }
 
     impl NativeAppScenePlatform {
-        pub fn new(event_sink: NveDirectEventSink) -> Self {
+        pub fn new(event_sink: NvDirectEventSink) -> Self {
             let sink_box = SinkBox::new(event_sink);
             let ctx = (&*sink_box as *const SinkBox).cast::<c_void>().cast_mut();
             // SAFETY: `ctx` points to heap-allocated `sink_box` kept alive until after destroy.
-            let core = unsafe { nve_as_apple_rs_core_create(make_callbacks(ctx)) };
+            let core = unsafe { nv_as_apple_rs_core_create(make_callbacks(ctx)) };
             Self { core, sink_box }
         }
 
-        pub fn set_event_sink(&self, sink: NveDirectEventSink) {
+        pub fn set_event_sink(&self, sink: NvDirectEventSink) {
             self.sink_box.set(sink);
             if !self.core.is_null() {
                 let ctx = (&*self.sink_box as *const SinkBox).cast::<c_void>().cast_mut();
                 // SAFETY: `self.core` and `self.sink_box` are live.
-                unsafe { nve_as_apple_rs_core_set_callbacks(self.core, make_callbacks(ctx)) };
+                unsafe { nv_as_apple_rs_core_set_callbacks(self.core, make_callbacks(ctx)) };
             }
         }
 
         pub fn capabilities(&self) -> AppSceneCapabilities {
             let mut raw = RawCapabilities::default();
             // SAFETY: Valid mutable pointer to POD struct.
-            unsafe { nve_as_apple_rs_capabilities(&mut raw) };
+            unsafe { nv_as_apple_rs_capabilities(&mut raw) };
             AppSceneCapabilities {
                 supports_multi_surface: raw.supports_multi_surface != 0,
                 supports_accessory_mode: raw.supports_accessory_mode != 0,
@@ -275,7 +275,7 @@ mod platform {
         ) -> Result<(), ServiceError> {
             // SAFETY: `self.core` is valid (or null-safe in core).
             let rc = unsafe {
-                nve_as_apple_rs_set_presence(
+                nv_as_apple_rs_set_presence(
                     self.core,
                     presence as u8,
                     u8::from(has_promoting_window),
@@ -286,7 +286,7 @@ mod platform {
 
         pub fn activation_policy(&self) -> u8 {
             // SAFETY: Queries `NSApp.activationPolicy` on main thread.
-            unsafe { nve_as_apple_rs_activation_policy() }
+            unsafe { nv_as_apple_rs_activation_policy() }
         }
 
         pub fn set_app_badge(&self, label: Option<&str>) -> Result<(), ServiceError> {
@@ -295,7 +295,7 @@ mod platform {
                 None => (0u8, core::ptr::null(), 0usize),
             };
             // SAFETY: `ptr` is valid for `len` bytes for the synchronous call.
-            let rc = unsafe { nve_as_apple_rs_set_badge(self.core, has, ptr, len) };
+            let rc = unsafe { nv_as_apple_rs_set_badge(self.core, has, ptr, len) };
             status_to_result(rc)
         }
 
@@ -313,7 +313,7 @@ mod platform {
             let mut buf = String::new();
             // SAFETY: Synchronous callback writing into `buf`.
             let present = unsafe {
-                nve_as_apple_rs_get_badge(Some(collect), (&mut buf as *mut String).cast())
+                nv_as_apple_rs_get_badge(Some(collect), (&mut buf as *mut String).cast())
             };
             (present != 0 && !buf.is_empty()).then_some(buf)
         }
@@ -321,7 +321,7 @@ mod platform {
         pub fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError> {
             let mut buf = [RawDisplayInfo::default(); 16];
             // SAFETY: Valid writable buffer of 16 elements.
-            let total = unsafe { nve_as_apple_rs_list_displays(buf.as_mut_ptr(), buf.len()) };
+            let total = unsafe { nv_as_apple_rs_list_displays(buf.as_mut_ptr(), buf.len()) };
             if total == 0 {
                 return Ok(Vec::new());
             }
@@ -330,7 +330,7 @@ mod platform {
             }
             let mut heap = vec![RawDisplayInfo::default(); total];
             // SAFETY: Valid writable heap buffer of `total` elements.
-            let n = unsafe { nve_as_apple_rs_list_displays(heap.as_mut_ptr(), heap.len()) };
+            let n = unsafe { nv_as_apple_rs_list_displays(heap.as_mut_ptr(), heap.len()) };
             let count = n.min(heap.len());
             Ok(heap[..count].iter().map(|r| r.into_display_info()).collect())
         }
@@ -351,7 +351,7 @@ mod platform {
             }
             // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
             unsafe {
-                nve_as_apple_rs_configure_nswindow_for_flyout(
+                nv_as_apple_rs_configure_nswindow_for_flyout(
                     ns_window,
                     material as u8,
                     u8::from(follow_active_space),
@@ -360,7 +360,7 @@ mod platform {
             }
         }
 
-        /// Moves and resizes a live `NSWindow*` using NVE top-left logical screen coordinates.
+        /// Moves and resizes a live `NSWindow*` using NV top-left logical screen coordinates.
         ///
         /// # Safety
         /// `ns_window` must be null or a live Objective-C `NSWindow*` pointer.
@@ -377,7 +377,7 @@ mod platform {
             }
             // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
             unsafe {
-                nve_as_apple_rs_set_nswindow_position_top_left(ns_window, x, y, width, height);
+                nv_as_apple_rs_set_nswindow_position_top_left(ns_window, x, y, width, height);
             }
         }
 
@@ -390,7 +390,7 @@ mod platform {
                 return core::ptr::null_mut();
             }
             // SAFETY: Caller guarantees `ns_view` is a valid `NSView*`.
-            unsafe { nve_as_apple_rs_nswindow_from_nsview(ns_view) }
+            unsafe { nv_as_apple_rs_nswindow_from_nsview(ns_view) }
         }
     }
 }
@@ -399,8 +399,8 @@ mod platform {
 mod platform {
     use std::ffi::c_void;
 
-    use nve_abi::NveDirectEventSink;
-    use nve_host_services::ServiceError;
+    use nativeview_abi::NvDirectEventSink;
+    use nativeview_host_services::ServiceError;
 
     use crate::{AppPresence, AppSceneCapabilities, DisplayInfo, SurfaceMaterial};
 
@@ -408,11 +408,11 @@ mod platform {
     pub struct NativeAppScenePlatform;
 
     impl NativeAppScenePlatform {
-        pub fn new(_event_sink: NveDirectEventSink) -> Self {
+        pub fn new(_event_sink: NvDirectEventSink) -> Self {
             Self
         }
 
-        pub fn set_event_sink(&self, _sink: NveDirectEventSink) {}
+        pub fn set_event_sink(&self, _sink: NvDirectEventSink) {}
 
         pub fn capabilities(&self) -> AppSceneCapabilities {
             AppSceneCapabilities {

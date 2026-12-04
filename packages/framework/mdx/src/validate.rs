@@ -123,7 +123,7 @@ impl ComponentRegistry {
         self.components.get(name)
     }
 
-    /// Pre-populated registry with standard `nve-docs` MDX components.
+    /// Pre-populated registry with standard `nativeview-docs` MDX components.
     pub fn with_default_docs_components() -> Self {
         let mut reg = Self::new();
         reg.register(

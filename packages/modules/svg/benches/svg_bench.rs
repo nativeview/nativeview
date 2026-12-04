@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-svg`: SVG path parsing, `FlatResource` flat-word
+//! Criterion micro-benchmarks for `nativeview-svg`: SVG path parsing, `FlatResource` flat-word
 //! encoding/validation/view iteration, and inline SVG emission.
 
 #[cfg(target_arch = "wasm32")]
@@ -10,8 +10,8 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_store::{FlatResource, ValidatedWords};
-    use nve_svg::{
+    use nativeview_store::{FlatResource, ValidatedWords};
+    use nativeview_svg::{
         compute_svg_content_hash, parse_svg_path_data, ColorRgba, FillRule, Paint, SvgPicture,
         VectorShape,
     };

@@ -1,6 +1,6 @@
 //! Shared Direct-First Hybrid FFI lowering model used across all 7 target emitters (Rust, C11,
 //! C++20, Swift 6, Kotlin/JNI, TypeScript/WASM, and Dart) so every language agrees on C ABI
-//! signatures, enum widths, `NveBytesSink` / `NveAsyncBytesDone` calling conventions, and
+//! signatures, enum widths, `NvBytesSink` / `NvAsyncBytesDone` calling conventions, and
 //! zero-waste `wire` payload shapes.
 
 use crate::naming::{to_pascal_case, to_snake_case};
@@ -71,7 +71,7 @@ pub fn enum_repr<'a>(spec: &'a HybridFileSpec, name: &str) -> &'a str {
         .map_or("u32", HybridEnumSpec::repr_str)
 }
 
-/// Positional `nve-codec` wire byte size if `ty` has a fixed, statically known encoded size.
+/// Positional `nativeview-codec` wire byte size if `ty` has a fixed, statically known encoded size.
 pub fn fixed_wire_size(ty: &HybridType, spec: &HybridFileSpec) -> Option<usize> {
     match ty {
         HybridType::Bool | HybridType::U8 => Some(1),
@@ -99,7 +99,7 @@ pub fn fixed_wire_size(ty: &HybridType, spec: &HybridFileSpec) -> Option<usize> 
     }
 }
 
-/// Conservative minimum encoded byte size of `ty` on the positional `nve-codec` wire
+/// Conservative minimum encoded byte size of `ty` on the positional `nativeview-codec` wire
 /// (used across Rust and foreign hosts to bound `Vec<T>` pre-allocation against DoS).
 pub fn wire_min_bytes(ty: &HybridType, spec: &HybridFileSpec) -> usize {
     if let Some(fixed) = fixed_wire_size(ty, spec) {
@@ -120,9 +120,9 @@ pub fn wire_min_bytes(ty: &HybridType, spec: &HybridFileSpec) -> usize {
 /// How one method parameter crosses a Direct-First C ABI boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectParamKind {
-    /// Fixed scalar, bool (`u8`), enum (repr int), `NveModStatus` (`i32`), or POD struct by value.
+    /// Fixed scalar, bool (`u8`), enum (repr int), `NvModStatus` (`i32`), or POD struct by value.
     Scalar,
-    /// `Option<POD>` passed by value as `NveHybridOpt<Suffix>`.
+    /// `Option<POD>` passed by value as `NvHybridOpt<Suffix>`.
     OptPod { suffix: String, inner: HybridType },
     /// Borrowed UTF-8 `&str` / `String` passed as `(ptr, len)` (2 registers, zero framing).
     Str,
@@ -132,7 +132,7 @@ pub enum DirectParamKind {
     OptStr,
     /// `Option<Vec<u8>>` passed as `(is_some: u8, ptr, len)` (3 registers, distinguishes `Some(&[])`).
     OptBytes,
-    /// Non-POD struct / `Vec<T>` / `[T; N]` / `Option<NonPod>` passed as positional `nve-codec` `(ptr, len)`.
+    /// Non-POD struct / `Vec<T>` / `[T; N]` / `Option<NonPod>` passed as positional `nativeview-codec` `(ptr, len)`.
     WireEncoded,
 }
 
@@ -167,11 +167,11 @@ pub fn classify_direct_param(ty: &HybridType, spec: &HybridFileSpec) -> DirectPa
 pub enum DirectErrKind {
     /// Bare infallible return (`impl = "rust"` only).
     None,
-    /// `Result<_, NveModStatus>` (negative `i32` return code).
+    /// `Result<_, NvModStatus>` (negative `i32` return code).
     ModStatus,
     /// `Result<_, CustomNegEnum>` (negative `i32` `#[repr(i32)]` error enum).
     CustomEnum(String),
-    /// `Result<_, String>` (negative `i32` return code + `on_err: NveBytesSink` UTF-8 detail).
+    /// `Result<_, String>` (negative `i32` return code + `on_err: NvBytesSink` UTF-8 detail).
     String,
 }
 
@@ -179,19 +179,19 @@ pub enum DirectErrKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectOkKind {
     Void,
-    /// By-value scalar / enum / `NveModStatus` / POD struct (direct return if infallible; `*mut Raw` out-ptr if fallible).
+    /// By-value scalar / enum / `NvModStatus` / POD struct (direct return if infallible; `*mut Raw` out-ptr if fallible).
     Scalar(HybridType),
-    /// `Option<POD>` (direct `NveHybridOpt*` return if infallible; `*mut Raw` + `status == 0/1` if fallible).
+    /// `Option<POD>` (direct `NvHybridOpt*` return if infallible; `*mut Raw` + `status == 0/1` if fallible).
     OptPod { suffix: String, inner: HybridType },
-    /// Raw UTF-8 bytes delivered via `NveBytesSink` / `NveAsyncBytesDone`.
+    /// Raw UTF-8 bytes delivered via `NvBytesSink` / `NvAsyncBytesDone`.
     Str,
-    /// Raw bytes delivered via `NveBytesSink` / `NveAsyncBytesDone`.
+    /// Raw bytes delivered via `NvBytesSink` / `NvAsyncBytesDone`.
     Bytes,
     /// `Option<String>`: `status == 0` + sink(raw UTF-8), `status == 1` (`OkNone`) + 0 calls.
     OptStr,
     /// `Option<Vec<u8>>`: `status == 0` + sink(raw bytes), `status == 1` (`OkNone`) + 0 calls.
     OptBytes,
-    /// Non-POD `T` delivered as positional `nve-codec` bytes via `NveBytesSink` / `NveAsyncBytesDone`.
+    /// Non-POD `T` delivered as positional `nativeview-codec` bytes via `NvBytesSink` / `NvAsyncBytesDone`.
     WireEncoded(HybridType),
     /// `Option<NonPod>`: `status == 0` + sink(positional `T`), `status == 1` (`OkNone`) + 0 calls.
     OptWireEncoded(HybridType),
@@ -227,7 +227,7 @@ impl DirectReturnSpec {
         }
     }
 
-    /// True when the Ok payload crosses via a byte-sink callback (`NveBytesSink`).
+    /// True when the Ok payload crosses via a byte-sink callback (`NvBytesSink`).
     pub fn ok_uses_sink(&self) -> bool {
         matches!(
             self.ok,
@@ -240,17 +240,17 @@ impl DirectReturnSpec {
         )
     }
 
-    /// True when the C function returns `i32` (`NveModStatus` / negative custom error code).
+    /// True when the C function returns `i32` (`NvModStatus` / negative custom error code).
     pub fn returns_status_i32(&self) -> bool {
         self.is_async || self.err != DirectErrKind::None || self.ok_uses_sink()
     }
 
-    /// True when a synchronous call takes an `(on_ok: NveBytesSink, ok_ctx: *mut c_void)` pair.
+    /// True when a synchronous call takes an `(on_ok: NvBytesSink, ok_ctx: *mut c_void)` pair.
     pub fn uses_sync_ok_sink(&self) -> bool {
         !self.is_async && self.ok_uses_sink()
     }
 
-    /// True when a synchronous call takes an `(on_err: NveBytesSink, err_ctx: *mut c_void)` pair.
+    /// True when a synchronous call takes an `(on_err: NvBytesSink, err_ctx: *mut c_void)` pair.
     pub fn uses_sync_err_sink(&self) -> bool {
         !self.is_async && self.err == DirectErrKind::String
     }
@@ -267,7 +267,7 @@ impl DirectReturnSpec {
         }
     }
 
-    /// True when `status == 1` (`NVE_MOD_OK_NONE`) encodes `Ok(None)`.
+    /// True when `status == 1` (`NV_MOD_OK_NONE`) encodes `Ok(None)`.
     pub fn is_option_ok(&self) -> bool {
         matches!(
             self.ok,
@@ -364,7 +364,7 @@ pub enum WirePayloadShape {
     FixedScalar(HybridType),
     /// Single fixed-size struct encoded into a stack `[u8; N]` (`N <= 512`).
     FixedStruct { name: String, size: usize },
-    /// General positional `nve-codec` stream (uses `try_with_stack_writer::<512>`).
+    /// General positional `nativeview-codec` stream (uses `try_with_stack_writer::<512>`).
     Positional,
 }
 
@@ -412,7 +412,7 @@ pub fn classify_wire_params(params: &[HybridParamSpec], spec: &HybridFileSpec) -
 }
 
 /// Returns `true` iff any module uses `binding = "vtable"`, any view is present (views use
-/// `nve_abi::hybrid` props/events), or any signature references `HybridType::Value`.
+/// `nativeview_abi::hybrid` props/events), or any signature references `HybridType::Value`.
 pub fn spec_uses_legacy_hybrid_runtime(spec: &HybridFileSpec) -> bool {
     if spec.modules.iter().any(|m| m.binding == HybridBinding::Vtable) || !spec.views.is_empty() {
         return true;
@@ -476,16 +476,16 @@ pub fn mod_upper(mod_name: &str) -> String {
 }
 
 pub fn mod_service_id_const(mod_name: &str) -> String {
-    format!("NVE_MOD_{}_SERVICE_ID", mod_upper(mod_name))
+    format!("NV_MOD_{}_SERVICE_ID", mod_upper(mod_name))
 }
 
 pub fn mod_schema_hash_const(mod_name: &str) -> String {
-    format!("NVE_MOD_{}_SCHEMA_HASH", mod_upper(mod_name))
+    format!("NV_MOD_{}_SCHEMA_HASH", mod_upper(mod_name))
 }
 
 pub fn mod_method_id_const(mod_name: &str, method_name: &str) -> String {
     format!(
-        "NVE_MOD_{}_METHOD_{}",
+        "NV_MOD_{}_METHOD_{}",
         mod_upper(mod_name),
         to_snake_case(method_name).to_ascii_uppercase()
     )
@@ -493,18 +493,18 @@ pub fn mod_method_id_const(mod_name: &str, method_name: &str) -> String {
 
 pub fn mod_event_id_const(mod_name: &str, event_name: &str) -> String {
     format!(
-        "NVE_MOD_{}_EVENT_{}",
+        "NV_MOD_{}_EVENT_{}",
         mod_upper(mod_name),
         to_snake_case(event_name).to_ascii_uppercase()
     )
 }
 
 pub fn mod_c_fn_name(mod_name: &str, fn_name: &str) -> String {
-    format!("nve_mod_{}_{}", to_snake_case(mod_name), to_snake_case(fn_name))
+    format!("nv_mod_{}_{}", to_snake_case(mod_name), to_snake_case(fn_name))
 }
 
 pub fn mod_host_ops_name(mod_name: &str) -> String {
-    format!("NveMod{}HostOps", to_pascal_case(mod_name))
+    format!("NvMod{}HostOps", to_pascal_case(mod_name))
 }
 
 /// Canonical camelCase `WireWriter` scalar/string/bytes method name shared across

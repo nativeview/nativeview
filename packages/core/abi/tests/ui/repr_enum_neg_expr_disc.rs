@@ -1,4 +1,4 @@
-use nve_abi::ReprEnum;
+use nativeview_abi::ReprEnum;
 
 #[repr(i32)]
 #[derive(ReprEnum)]

@@ -1,4 +1,4 @@
-//! Live macOS end-to-end verification of `NveCameraAppleCore` instant preview-frame capture
+//! Live macOS end-to-end verification of `NativeViewCameraAppleCore` instant preview-frame capture
 //! (`take_snapshot`): real `420f` NV12 & `BGRA` `CVPixelBuffer` -> `VTCreateCGImageFromCVPixelBuffer`
 //! -> `ImageIO` JPEG/HEIF decoding, EXIF orientation tag, quality effect, `NOT_FOUND` before first
 //! frame & after `set_active(false)`, `UNSUPPORTED` for RAW, surface isolation, and zero-leak
@@ -11,8 +11,8 @@ use std::ptr;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
-use nve_camera::{
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_camera::{
     CapturedPhoto, DirectCameraClient, NativeCamera, PhotoCaptureFormat, SnapshotOptions,
     DEFAULT_SNAPSHOT_QUALITY,
 };
@@ -39,7 +39,7 @@ struct RawApplePhotoExif {
 }
 
 unsafe extern "C" {
-    fn nve_camera_apple_rs_extract_photo_exif(
+    fn nv_camera_apple_rs_extract_photo_exif(
         data_ptr: *const u8,
         data_len: usize,
         out_exif: *mut RawApplePhotoExif,
@@ -261,8 +261,8 @@ fn run_snapshot_sync(
     client: &DirectCameraClient,
     sid: u32,
     opts: SnapshotOptions,
-) -> Result<CapturedPhoto, NveModStatus> {
-    let pair = Arc::new((Mutex::new(None::<Result<CapturedPhoto, NveModStatus>>), Condvar::new()));
+) -> Result<CapturedPhoto, NvModStatus> {
+    let pair = Arc::new((Mutex::new(None::<Result<CapturedPhoto, NvModStatus>>), Condvar::new()));
     let pair_cb = Arc::clone(&pair);
     let _ = client.take_snapshot(
         sid,
@@ -315,7 +315,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
             format: PhotoCaptureFormat::Jpeg,
         },
     );
-    assert_eq!(res_empty, Err(NveModStatus::NotFound));
+    assert_eq!(res_empty, Err(NvModStatus::NotFound));
 
     // 2. RAW / ProRAW / RAW+JPEG are rejected with UNSUPPORTED.
     for fmt in [
@@ -333,7 +333,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
             },
         )
         .unwrap_err();
-        assert_eq!(err, NveModStatus::Unsupported, "must reject {fmt:?}");
+        assert_eq!(err, NvModStatus::Unsupported, "must reject {fmt:?}");
     }
 
     // 3. Emit real 420f NV12 64x64 4-quadrant CVPixelBuffer with rotation 90° & mirrored = true.
@@ -343,7 +343,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
     assert_eq!(
         // SAFETY: `pb_nv12` is valid for the duration of this call.
         unsafe { core.emit_cv_pixel_buffer(sid, pb_nv12, 42_000_000, 90, true) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     // Session holds exactly 1 latest-frame retain count (no frame callback attached).
     // SAFETY: `pb_nv12` is still alive.
@@ -360,11 +360,11 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
                 format: PhotoCaptureFormat::Jpeg,
             },
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
 
     // 5. High-quality JPEG (q=95) vs low-quality JPEG (q=15) + decoded pixel & EXIF verification.
-    let tmp = std::env::temp_dir().join(format!("nve-cam-snap-e2e-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-cam-snap-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let q_hi_path = tmp.join("snap_hi.jpg");
     let q_lo_path = tmp.join("snap_lo.jpg");
@@ -395,7 +395,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
     assert_eq!(&hi_bytes[..2], &[0xFF, 0xD8], "must have JPEG SOI header");
     let mut exif = RawApplePhotoExif::default();
     // SAFETY: `hi_bytes` is valid and `exif` is writable.
-    unsafe { nve_camera_apple_rs_extract_photo_exif(hi_bytes.as_ptr(), hi_bytes.len(), &mut exif) };
+    unsafe { nv_camera_apple_rs_extract_photo_exif(hi_bytes.as_ptr(), hi_bytes.len(), &mut exif) };
     assert_eq!(exif.width, 64);
     assert_eq!(exif.height, 64);
     assert!(exif.has_orientation);
@@ -437,7 +437,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
     assert_eq!(
         // SAFETY: `pb_bgra` is valid.
         unsafe { core.emit_cv_pixel_buffer(sid, pb_bgra, 84_000_000, 180, false) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     // Replacing latest frame released `pb_nv12` back to retain count 1!
     // SAFETY: `pb_nv12` is live.
@@ -462,7 +462,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
     let mut heif_exif = RawApplePhotoExif::default();
     // SAFETY: `heif_bytes` is valid.
     unsafe {
-        nve_camera_apple_rs_extract_photo_exif(
+        nv_camera_apple_rs_extract_photo_exif(
             heif_bytes.as_ptr(),
             heif_bytes.len(),
             &mut heif_exif,
@@ -488,7 +488,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
                 format: PhotoCaptureFormat::Jpeg,
             },
         ),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
 
     // 8. Emitting while paused must NOT cache stale frames; resuming + re-emitting caches again,
@@ -496,7 +496,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
     assert_eq!(
         // SAFETY: `pb_bgra` is valid.
         unsafe { core.emit_cv_pixel_buffer(sid, pb_bgra, 98_000_000, 270, false) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     // SAFETY: `pb_bgra` is live; paused session must not retain it.
     assert_eq!(unsafe { CFGetRetainCount(pb_bgra) }, 1);
@@ -504,7 +504,7 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
     assert_eq!(
         // SAFETY: `pb_bgra` is valid.
         unsafe { core.emit_cv_pixel_buffer(sid, pb_bgra, 99_000_000, 270, false) },
-        NveModStatus::Ok
+        NvModStatus::Ok
     );
     // SAFETY: `pb_bgra` is live.
     assert_eq!(unsafe { CFGetRetainCount(pb_bgra) }, 2);

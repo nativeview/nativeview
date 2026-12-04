@@ -17,7 +17,7 @@ use std::process::Command;
 
 use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift};
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
@@ -27,7 +27,7 @@ fn workspace_root() -> PathBuf {
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_batch_six_lang_{tag}_{}",
+        "nv_batch_six_lang_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -195,42 +195,42 @@ static void print_hex(const char* key, std::span<const uint8_t> b) {
   std::printf("\n");
 }
 
-struct Vault final : nve::hybrid::HybridNoteVaultHost {
+struct Vault final : nv::hybrid::HybridNoteVaultHost {
   std::map<std::string, std::string> m;
-  void putNote(NveSurfaceToken, std::string_view k, std::string_view v) override {
+  void putNote(NvSurfaceToken, std::string_view k, std::string_view v) override {
     m[std::string(k)] = std::string(v);
   }
-  std::optional<std::string> getNote(NveSurfaceToken, std::string_view k) override {
+  std::optional<std::string> getNote(NvSurfaceToken, std::string_view k) override {
     auto it = m.find(std::string(k));
     return it == m.end() ? std::nullopt : std::optional<std::string>(it->second);
   }
-  bool deleteNote(NveSurfaceToken, std::string_view k) override {
+  bool deleteNote(NvSurfaceToken, std::string_view k) override {
     return m.erase(std::string(k)) > 0;
   }
-  nve::hybrid::BatchRecord echoRecord(NveSurfaceToken, const nve::hybrid::BatchRecord& rec) override {
+  nv::hybrid::BatchRecord echoRecord(NvSurfaceToken, const nv::hybrid::BatchRecord& rec) override {
     return rec;
   }
-  void flushSync(NveSurfaceToken) override {}
-  void syncRemote(NveSurfaceToken, uint64_t, std::string_view, std::function<void(int32_t, uint32_t)> done) override {
-    done(NVE_MOD_OK, 0u);
+  void flushSync(NvSurfaceToken) override {}
+  void syncRemote(NvSurfaceToken, uint64_t, std::string_view, std::function<void(int32_t, uint32_t)> done) override {
+    done(NV_MOD_OK, 0u);
   }
 };
 
 int main() {
-  nve::hybrid::DesktopMenuBatch mb;
+  nv::hybrid::DesktopMenuBatch mb;
   mb.createSubmenu(0u, 10u, "File")
-    .addItem(10u, 11u, nve::hybrid::MenuItemKind::Checkable, "Save ✓")
+    .addItem(10u, 11u, nv::hybrid::MenuItemKind::Checkable, "Save ✓")
     .setItemChecked(11u, true)
-    .setRect(10u, nve::hybrid::MenuRect{{1.0f, 2.5f, 100.0f, 200.0f}, 7u});
+    .setRect(10u, nv::hybrid::MenuRect{{1.0f, 2.5f, 100.0f, 200.0f}, 7u});
 
-  nve::hybrid::BatchRecord rec{"rec", {10u, 20u, 30u}, std::string("hi 🌍"), {1u, 2u, 3u, 4u}};
-  nve::hybrid::NoteVaultBatch vb;
+  nv::hybrid::BatchRecord rec{"rec", {10u, 20u, 30u}, std::string("hi 🌍"), {1u, 2u, 3u, 4u}};
+  nv::hybrid::NoteVaultBatch vb;
   vb.putNote("k1", "val1");
   (void)vb.getNote("k1");
   (void)vb.deleteNote("missing");
   (void)vb.echoRecord(rec);
 
-  nve::hybrid::BatchKvBatch kb;
+  nv::hybrid::BatchKvBatch kb;
   const uint8_t dead[2] = {0xDEu, 0xADu};
   kb.put("a", dead);
   (void)kb.get("a");
@@ -239,16 +239,16 @@ int main() {
   (void)kb.echoRecord(rec);
 
   Vault vault;
-  nve::hybrid::NoteVaultHostRegistration reg(vault);
-  nve::host::BytesSinkCollector ok_sink;
-  nve::host::BytesSinkCollector err_sink;
+  nv::hybrid::NoteVaultHostRegistration reg(vault);
+  nv::host::BytesSinkCollector ok_sink;
+  nv::host::BytesSinkCollector err_sink;
   uint32_t fop = 0;
   const auto vb_bytes = vb.batchBytes();
   const int32_t rc = reg.ops()->submit_batch(
-      reg.ops()->host_ctx, NveSurfaceToken{0u, 0u}, vb_bytes.data(), vb_bytes.size(), &fop,
-      &nve::host::BytesSinkCollector::callback, &ok_sink,
-      &nve::host::BytesSinkCollector::callback, &err_sink);
-  if (rc != NVE_MOD_OK) return 1;
+      reg.ops()->host_ctx, NvSurfaceToken{0u, 0u}, vb_bytes.data(), vb_bytes.size(), &fop,
+      &nv::host::BytesSinkCollector::callback, &ok_sink,
+      &nv::host::BytesSinkCollector::callback, &err_sink);
+  if (rc != NV_MOD_OK) return 1;
 
   print_hex("MENU_REQ", mb.batchBytes());
   print_hex("VAULT_REQ", vb.batchBytes());
@@ -260,7 +260,7 @@ int main() {
 
 const SWIFT_PARITY_SWIFT: &str = r#"
 import Foundation
-import NveHost
+import NativeViewHost
 
 func hex(_ b: [UInt8]) -> String {
     b.map { String(format: "%02x", $0) }.joined()
@@ -268,12 +268,12 @@ func hex(_ b: [UInt8]) -> String {
 
 final class Vault: HybridNoteVaultHost, @unchecked Sendable {
     var m: [String: String] = [:]
-    func putNote(surface: NveSurfaceToken, key: String, body: String) throws { m[key] = body }
-    func getNote(surface: NveSurfaceToken, key: String) throws -> String? { m[key] }
-    func deleteNote(surface: NveSurfaceToken, key: String) throws -> Bool { m.removeValue(forKey: key) != nil }
-    func echoRecord(surface: NveSurfaceToken, rec: BatchRecord) throws -> BatchRecord { rec }
-    func flushSync(surface: NveSurfaceToken) throws {}
-    func syncRemote(surface: NveSurfaceToken, requestId: UInt64, token: String, completion: @escaping @Sendable (Result<UInt32, DirectError>) -> Void) {
+    func putNote(surface: NvSurfaceToken, key: String, body: String) throws { m[key] = body }
+    func getNote(surface: NvSurfaceToken, key: String) throws -> String? { m[key] }
+    func deleteNote(surface: NvSurfaceToken, key: String) throws -> Bool { m.removeValue(forKey: key) != nil }
+    func echoRecord(surface: NvSurfaceToken, rec: BatchRecord) throws -> BatchRecord { rec }
+    func flushSync(surface: NvSurfaceToken) throws {}
+    func syncRemote(surface: NvSurfaceToken, requestId: UInt64, token: String, completion: @escaping @Sendable (Result<UInt32, DirectError>) -> Void) {
         completion(.success(0))
     }
 }
@@ -299,7 +299,7 @@ _ = kb.sumVec(xs: [1, 2, 3], fixed: [10, 20, 30, 40])
 _ = kb.echoRecord(rec: rec)
 
 let vault = Vault()
-let rep = try vault.executeBatch(surface: NveSurfaceToken(surface_id: 0, reload_gen: 0), cmds: try vb.batchBytes())
+let rep = try vault.executeBatch(surface: NvSurfaceToken(surface_id: 0, reload_gen: 0), cmds: try vb.batchBytes())
 
 print("MENU_REQ=\(hex(try mb.batchBytes()))")
 print("VAULT_REQ=\(hex(try vb.batchBytes()))")
@@ -308,7 +308,7 @@ print("VAULT_REP=\(hex(rep))")
 "#;
 
 const KOTLIN_PARITY_KT: &str = r#"
-package dev.nve.hybrid
+package io.github.nativeview.hybrid
 
 fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
@@ -354,7 +354,7 @@ fun main() {
 "#;
 
 const TS_PARITY_TS: &str = r#"
-import * as _nve from '@nativeview/host';
+import * as _nv from '@nativeview/host';
 import {
   BatchKvBatch,
   DesktopMenuBatch,
@@ -399,8 +399,8 @@ const vault: HybridNoteVaultHost = {
   syncRemote() { return 0; },
 };
 const disp = createNoteVaultHostWireDispatcher(vault);
-const framed = disp.dispatchSync(_nve.NVE_DIRECT_METHOD_SUBMIT_BATCH, vb.batchBytes());
-const rep = _nve.decodeWireBatchReply(framed, true);
+const framed = disp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, vb.batchBytes());
+const rep = _nv.decodeWireBatchReply(framed, true);
 
 console.log(`MENU_REQ=${hex(mb.batchBytes())}`);
 console.log(`VAULT_REQ=${hex(vb.batchBytes())}`);
@@ -410,23 +410,23 @@ console.log(`VAULT_REP=${hex(rep)}`);
 
 const DART_PARITY_DART: &str = r#"
 import 'dart:typed_data';
-import 'package:nve_batch_six_parity/batch_services_hybrid.generated.dart';
-import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken, nveSurfaceToken;
+import 'package:nv_batch_six_parity/batch_services_hybrid.generated.dart';
+import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken, nvSurfaceToken;
 
 String hex(Uint8List b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
 
 final class _Vault extends HybridNoteVaultHost {
   final Map<String, String> _m = <String, String>{};
   @override
-  void putNote(NveSurfaceToken surface, String key, String body) => _m[key] = body;
+  void putNote(NvSurfaceToken surface, String key, String body) => _m[key] = body;
   @override
-  String? getNote(NveSurfaceToken surface, String key) => _m[key];
+  String? getNote(NvSurfaceToken surface, String key) => _m[key];
   @override
-  bool deleteNote(NveSurfaceToken surface, String key) => _m.remove(key) != null;
+  bool deleteNote(NvSurfaceToken surface, String key) => _m.remove(key) != null;
   @override
-  BatchRecord echoRecord(NveSurfaceToken surface, BatchRecord rec) => rec;
+  BatchRecord echoRecord(NvSurfaceToken surface, BatchRecord rec) => rec;
   @override
-  Future<int> syncRemote(NveSurfaceToken surface, String token, {int requestId = 0}) async => 0;
+  Future<int> syncRemote(NvSurfaceToken surface, String token, {int requestId = 0}) async => 0;
 }
 
 void main() {
@@ -450,7 +450,7 @@ void main() {
   kb.sumVec(<int>[1, 2, 3], <int>[10, 20, 30, 40]);
   kb.echoRecord(rec);
 
-  final rep = _Vault().executeBatch(nveSurfaceToken(), vb.batchBytes());
+  final rep = _Vault().executeBatch(nvSurfaceToken(), vb.batchBytes());
   print('MENU_REQ=${hex(mb.batchBytes())}');
   print('VAULT_REQ=${hex(vb.batchBytes())}');
   print('KV_REQ=${hex(kb.batchBytes())}');
@@ -524,13 +524,13 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         let provider_rs = dir.join("stub_provider.rs");
         std::fs::write(
             &provider_rs,
-            "use batch_services::{BatchKvHybrid, BatchRecord}; use nve_abi::NveModStatus;\n\
+            "use batch_services::{BatchKvHybrid, BatchRecord}; use nativeview_abi::NvModStatus;\n\
              #[derive(Default)] struct S; impl BatchKvHybrid for S {\n\
-             fn put(&mut self, _: &str, _: &[u8]) -> Result<(), NveModStatus> { Ok(()) }\n\
-             fn get(&mut self, _: &str) -> Result<Option<Vec<u8>>, NveModStatus> { Ok(None) }\n\
+             fn put(&mut self, _: &str, _: &[u8]) -> Result<(), NvModStatus> { Ok(()) }\n\
+             fn get(&mut self, _: &str) -> Result<Option<Vec<u8>>, NvModStatus> { Ok(None) }\n\
              fn inc_counter(&mut self, _: u64) -> u64 { 0 }\n\
              fn sum_vec(&mut self, _: Vec<u32>, _: [u16; 4]) -> u64 { 0 }\n\
-             fn echo_record(&mut self, r: BatchRecord) -> Result<BatchRecord, NveModStatus> { Ok(r) }\n\
+             fn echo_record(&mut self, r: BatchRecord) -> Result<BatchRecord, NvModStatus> { Ok(r) }\n\
              fn non_batch_ping(&mut self) -> u32 { 0 }\n\
              } batch_services::export_batch_kv_direct!(S);\n",
         )
@@ -581,7 +581,7 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         assert!(kc.status.success(), "kotlinc failed:\n{}", String::from_utf8_lossy(&kc.stderr));
         let cp = format!("{}{}{}", jar.display(), if cfg!(windows) { ";" } else { ":" }, host_classes.display());
         let jr = Command::new("java")
-            .args(["-cp", &cp, "dev.nve.hybrid.ParityMainKt"])
+            .args(["-cp", &cp, "io.github.nativeview.hybrid.ParityMainKt"])
             .output()
             .expect("java");
         assert!(jr.status.success(), "java parity failed:\n{}", String::from_utf8_lossy(&jr.stderr));
@@ -609,7 +609,7 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         let bin_dir = dart_dir.join("bin");
         std::fs::create_dir_all(&lib_dir).unwrap();
         std::fs::create_dir_all(&bin_dir).unwrap();
-        common::dart::setup_offline_dart_pkg(&dart_dir, "nve_batch_six_parity");
+        common::dart::setup_offline_dart_pkg(&dart_dir, "nv_batch_six_parity");
         generate_hybrid_target(&spec, HybridTarget::Dart)
             .expect("generate Dart")
             .write_to_dir(&lib_dir)
@@ -632,21 +632,21 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
 
 const BENCH_RUST_PROVIDER_RS: &str = r#"
 use batch_services::{BatchKvHybrid, BatchRecord};
-use nve_abi::NveModStatus;
+use nativeview_abi::NvModStatus;
 
 #[cfg(target_arch = "wasm32")]
-nve_abi::export_wasm_direct_alloc!();
+nativeview_abi::export_wasm_direct_alloc!();
 
 #[derive(Default)]
 struct FastKv {
     counter: u64,
 }
 impl BatchKvHybrid for FastKv {
-    fn put(&mut self, _key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, _key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         self.counter = self.counter.wrapping_add(value.len() as u64);
         Ok(())
     }
-    fn get(&mut self, _key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, _key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         self.counter = self.counter.wrapping_add(1);
         Ok(Some(vec![1, 2, 3, 4, 5, 6, 7, 8]))
     }
@@ -657,7 +657,7 @@ impl BatchKvHybrid for FastKv {
     fn sum_vec(&mut self, xs: Vec<u32>, fixed: [u16; 4]) -> u64 {
         xs.into_iter().map(u64::from).sum::<u64>() + fixed.into_iter().map(u64::from).sum::<u64>()
     }
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         Ok(rec)
     }
     fn non_batch_ping(&mut self) -> u32 {
@@ -669,7 +669,7 @@ batch_services::export_batch_kv_direct!(FastKv);
 
 /// Release-optimized live cross-boundary benchmarks (`N = 1, 16, 64, 256` individual `put` calls vs
 /// single `submitBatch` crossing) across Swift 6, Kotlin/JVM JNI, TypeScript/WASM32, and Dart FFI.
-/// Run via: `cargo test --locked -p nve-codegen --test hybrid_batch_six_lang_parity_tests -- --ignored --nocapture`
+/// Run via: `cargo test --locked -p nativeview-codegen --test hybrid_batch_six_lang_parity_tests -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn six_language_live_boundary_benchmarks() {
@@ -732,7 +732,7 @@ fn six_language_live_boundary_benchmarks() {
             &main_s,
             r#"
 import Foundation
-import NveHost
+import NativeViewHost
 let kv = try BatchKvDirectClient()
 let payload: [UInt8] = [1, 2, 3, 4, 5, 6, 7, 8]
 var batch = BatchKvBatch(capacity: 8192)
@@ -852,8 +852,8 @@ guard ping == UInt32(truncatingIfNeeded: expectedCounter), replyBytes > 0 else {
         std::fs::write(
             &kt_src,
             r#"
-package dev.nve.hybrid
-import dev.nve.host.BatchRuntime
+package io.github.nativeview.hybrid
+import io.github.nativeview.host.BatchRuntime
 
 fun main(args: Array<String>) {
     System.load(args[0])
@@ -930,7 +930,7 @@ fun main(args: Array<String>) {
         let jar = dir.join("bench-kt.jar");
         assert!(Command::new("kotlinc").args(["-jvm-target", "11", "-cp"]).arg(&host_classes).arg(dir.join("BatchServicesHybridSpec.generated.kt")).arg(&kt_src).args(["-include-runtime", "-d"]).arg(&jar).output().unwrap().status.success());
         let cp = format!("{}{}{}", jar.display(), if cfg!(windows) { ";" } else { ":" }, host_classes.display());
-        let out = Command::new("java").args(["-cp", &cp, "dev.nve.hybrid.BenchKtKt"]).arg(&jni_dylib).output().unwrap();
+        let out = Command::new("java").args(["-cp", &cp, "io.github.nativeview.hybrid.BenchKtKt"]).arg(&jni_dylib).output().unwrap();
         assert!(out.status.success(), "kt bench failed:\n{}", String::from_utf8_lossy(&out.stderr));
         print!("{}", String::from_utf8_lossy(&out.stdout));
     }
@@ -961,11 +961,11 @@ fun main(args: Array<String>) {
         std::fs::write(
             &ts_bench,
             r#"
-import * as _nve from '@nativeview/host';
+import * as _nv from '@nativeview/host';
 import { W } from './bench_wasm.ts';
 import { BatchKvBatch, BatchKvDirectWasmClient, type BatchKvDirectWasmExports } from './batch_services_hybrid.generated.ts';
 
-const sinks = new _nve.DirectWasmSinkTable();
+const sinks = new _nv.DirectWasmSinkTable();
 const { instance } = await WebAssembly.instantiate(W.slice(), sinks.imports());
 const kv = new BatchKvDirectWasmClient(instance.exports as unknown as BatchKvDirectWasmExports, sinks);
 const payload = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
@@ -1000,7 +1000,7 @@ for (const n of [1, 16, 64, 256]) {
   );
 
   const getIters = n <= 16 ? 5000 : n <= 64 ? 2000 : 800;
-  const toks: Array<_nve.BatchReplyToken<Uint8Array | null>> = [];
+  const toks: Array<_nv.BatchReplyToken<Uint8Array | null>> = [];
   for (let w = 0; w < 200; w++) {
     batch.resetBatch();
     toks.length = 0;
@@ -1049,7 +1049,7 @@ kv.dispose();
         let bin_dir = dart_dir.join("bin");
         std::fs::create_dir_all(&lib_dir).unwrap();
         std::fs::create_dir_all(&bin_dir).unwrap();
-        common::dart::setup_offline_dart_pkg(&dart_dir, "nve_batch_dart_bench");
+        common::dart::setup_offline_dart_pkg(&dart_dir, "nv_batch_dart_bench");
         generate_hybrid_target(&spec, HybridTarget::Dart).unwrap().write_to_dir(&lib_dir).unwrap();
         let dart_bench = bin_dir.join("bench.dart");
         std::fs::write(
@@ -1057,8 +1057,8 @@ kv.dispose();
             r#"
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_batch_dart_bench/batch_services_hybrid.generated.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nv_batch_dart_bench/batch_services_hybrid.generated.dart';
 
 void main(List<String> args) {
   final lib = ffi.DynamicLibrary.open(args[0]);

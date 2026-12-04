@@ -1,4 +1,4 @@
-//! Uniform pointer-free 64-byte [`NveEvent`], [`NveEventBatch`], [`EventEnum`], [`EventSet`],
+//! Uniform pointer-free 64-byte [`NvEvent`], [`NvEventBatch`], [`EventEnum`], [`EventSet`],
 //! ingress-validated [`ValidatedEvents`], and reusable [`EventBatchBuf`].
 
 mod buf;
@@ -10,8 +10,8 @@ mod tests;
 mod validated;
 mod wire;
 
-use nve_abi_macros::{EventEnum, NveAbi};
-use nve_hash::Key64;
+use nativeview_abi_macros::{EventEnum, NvAbi};
+use nativeview_hash::Key64;
 
 use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 use crate::table::{TableKey, Word};
@@ -21,13 +21,13 @@ pub use buf_builders::target_local_norm;
 pub use drag::{
     drag_event_forbids_payload_bytes, DragEventMeta, DragFileEntry, DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, MAX_DRAG_FILES,
-    MAX_DRAG_PAYLOAD_BYTES, NVE_DRAG_MAX_FILES, NVE_DRAG_MAX_PAYLOAD_BYTES,
-    NVE_DRAG_OUTCOME_CANCELLED, NVE_DRAG_OUTCOME_DROPPED, NVE_DRAG_SOURCE_EXTERNAL_OS,
-    NVE_DRAG_SOURCE_INTERNAL, NVE_DROP_EFFECT_COPY, NVE_DROP_EFFECT_LINK, NVE_DROP_EFFECT_MOVE,
-    NVE_DROP_EFFECT_NONE,
+    MAX_DRAG_PAYLOAD_BYTES, NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES,
+    NV_DRAG_OUTCOME_CANCELLED, NV_DRAG_OUTCOME_DROPPED, NV_DRAG_SOURCE_EXTERNAL_OS,
+    NV_DRAG_SOURCE_INTERNAL, NV_DROP_EFFECT_COPY, NV_DROP_EFFECT_LINK, NV_DROP_EFFECT_MOVE,
+    NV_DROP_EFFECT_NONE,
 };
 pub(crate) use drag::DRAG_ABI_CONSTS;
-pub use wire::{NVE_EVENT_WIRE_HEADER_SIZE, NVE_EVENT_WIRE_MAGIC, NVE_EVENT_WIRE_VERSION};
+pub use wire::{NV_EVENT_WIRE_HEADER_SIZE, NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION};
 pub use set::{EventEnum, EventSet, EventSetIter};
 pub use validated::{
     EventValidationError, ValidatedEvent, ValidatedEvents, ValidatedEventsIter,
@@ -35,95 +35,95 @@ pub use validated::{
 
 const _: () = assert!(
     cfg!(target_endian = "little"),
-    "NveEvent inline UTF-8 packing and cross-language ABI require little-endian byte order"
+    "NvEvent inline UTF-8 packing and cross-language ABI require little-endian byte order"
 );
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const EVENT_ABI_CONSTS;
 
-    /// Exact byte size of one uniform [`NveEvent`] record (one 64-byte cache line).
-    pub const NVE_EVENT_SIZE: usize = 64;
-    /// Cache-line alignment of [`NveEvent`] in Rust slabs.
-    pub const NVE_EVENT_ALIGN: usize = 64;
-    /// Maximum inline UTF-8 key byte length stored inside [`NveEvent::payload`]`[2..6]`.
-    pub const NVE_EVENT_INLINE_KEY_CAP: usize = 16;
+    /// Exact byte size of one uniform [`NvEvent`] record (one 64-byte cache line).
+    pub const NV_EVENT_SIZE: usize = 64;
+    /// Cache-line alignment of [`NvEvent`] in Rust slabs.
+    pub const NV_EVENT_ALIGN: usize = 64;
+    /// Maximum inline UTF-8 key byte length stored inside [`NvEvent::payload`]`[2..6]`.
+    pub const NV_EVENT_INLINE_KEY_CAP: usize = 16;
 }
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const EVENT_TABLE_ABI_CONSTS;
 
-    /// Canonical compile-time table key for `Interaction` (`nve.interaction`).
-    #[nve_abi(hex)]
-    pub const NVE_TABLE_INTERACTION: TableKey = Key64::of("nve.interaction");
-    /// Canonical compile-time table key for `Scroll` (`nve.scroll`).
-    #[nve_abi(hex)]
-    pub const NVE_TABLE_SCROLL: TableKey = Key64::of("nve.scroll");
-    /// Canonical compile-time table key for `Layout` (`nve.layout`).
-    #[nve_abi(hex)]
-    pub const NVE_TABLE_LAYOUT: TableKey = Key64::of("nve.layout");
-    /// Canonical compile-time table key for `DragDrop` (`nve.drag_drop`).
-    #[nve_abi(hex)]
-    pub const NVE_TABLE_DRAG_DROP: TableKey = Key64::of("nve.drag_drop");
-    /// Canonical compile-time table key for ad-hoc named custom host events (`nve.custom`).
-    #[nve_abi(hex)]
-    pub const NVE_TABLE_CUSTOM: TableKey = Key64::of("nve.custom");
+    /// Canonical compile-time table key for `Interaction` (`nv.interaction`).
+    #[nativeview_abi(hex)]
+    pub const NV_TABLE_INTERACTION: TableKey = Key64::of("nv.interaction");
+    /// Canonical compile-time table key for `Scroll` (`nv.scroll`).
+    #[nativeview_abi(hex)]
+    pub const NV_TABLE_SCROLL: TableKey = Key64::of("nv.scroll");
+    /// Canonical compile-time table key for `Layout` (`nv.layout`).
+    #[nativeview_abi(hex)]
+    pub const NV_TABLE_LAYOUT: TableKey = Key64::of("nv.layout");
+    /// Canonical compile-time table key for `DragDrop` (`nv.drag_drop`).
+    #[nativeview_abi(hex)]
+    pub const NV_TABLE_DRAG_DROP: TableKey = Key64::of("nv.drag_drop");
+    /// Canonical compile-time table key for ad-hoc named custom host events (`nv.custom`).
+    #[nativeview_abi(hex)]
+    pub const NV_TABLE_CUSTOM: TableKey = Key64::of("nv.custom");
 }
 
-nve_abi_macros::abi_consts! {
-    pub(crate) const EVENT_FLAG_ABI_CONSTS (impl EventFlags, prefix = "NVE_EVENT_FLAG_");
+nativeview_abi_macros::abi_consts! {
+    pub(crate) const EVENT_FLAG_ABI_CONSTS (impl EventFlags, prefix = "NV_EVENT_FLAG_");
 
     /// Meta / Command modifier flag (bit 0).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const MOD_META: Self = Self(1 << 0);
     /// Control modifier flag (bit 1).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const MOD_CTRL: Self = Self(1 << 1);
     /// Shift modifier flag (bit 2).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const MOD_SHIFT: Self = Self(1 << 2);
     /// Alt / Option modifier flag (bit 3).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const MOD_ALT: Self = Self(1 << 3);
     /// Key auto-repeat flag (bit 4).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const MOD_REPEAT: Self = Self(1 << 4);
     /// Combined keyboard/pointer modifier bitmask (`bits 0..=4`).
-    #[nve_abi(skip)]
+    #[nativeview_abi(skip)]
     pub const MOD_MASK: Self = Self(0x1F);
     /// Bit shift for pointer button index (`bits 8..=10`).
     pub const BUTTON_SHIFT: u32 = 8;
     /// Bitmask for pointer button index (`bits 8..=10`).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const BUTTON_MASK: Self = Self(0x07 << 8);
     /// Pointer capture active flag (bit 11).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const CAPTURE: Self = Self(1 << 11);
     /// IME composition active flag (bit 12).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const COMPOSING: Self = Self(1 << 12);
     /// Target-only (non-bubbling) dispatch flag (bit 13, e.g. DOM `close` / `toggle`).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const NO_BUBBLE: Self = Self(1 << 13);
     /// Visible keyboard/text-entry focus modality flag (`:focus-visible`, bit 14).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const FOCUS_VISIBLE: Self = Self(1 << 14);
     /// Key event originated while focus was inside an editable text control (bit 15).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const IN_TEXT_INPUT: Self = Self(1 << 15);
-    /// Ingress-validated flag: `NveEvent::bytes` slice is valid UTF-8 (bit 16).
-    #[nve_abi(hex)]
+    /// Ingress-validated flag: `NvEvent::bytes` slice is valid UTF-8 (bit 16).
+    #[nativeview_abi(hex)]
     pub const UTF8_BYTES: Self = Self(1 << 16);
     /// Ingress-validated flag: `payload[1]` holds `0..=16` inline UTF-8 key length in `payload[2..6]` (bit 17).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const INLINE_KEY_UTF8: Self = Self(1 << 17);
     /// Ingress-validated flag: `payload[0]` holds custom event name byte length prefixing `bytes` (bit 18).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const CUSTOM_NAMED: Self = Self(1 << 18);
     /// Ingress-validated flag: `payload[1]` splits `bytes` into UTF-8 `[key, code]` for keys `> 16 B` (bit 19).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const KEY_SPLIT_BYTES: Self = Self(1 << 19);
     /// Pointer event `payload[4..6]` carries target-local normalized `(norm_x, norm_y)` (bit 20).
-    #[nve_abi(hex)]
+    #[nativeview_abi(hex)]
     pub const TARGET_LOCAL_NORM: Self = Self(1 << 20);
 }
 
@@ -147,7 +147,7 @@ const _: () = {
     assert!((EventFlags::FOCUS_VISIBLE.0 & EventFlags::IN_TEXT_INPUT.0) == 0);
     assert!((EventFlags::FOCUS_VISIBLE.0 & EventFlags::TARGET_LOCAL_NORM.0) == 0);
     assert!((EventFlags::IN_TEXT_INPUT.0 & EventFlags::TARGET_LOCAL_NORM.0) == 0);
-    assert!(core::mem::size_of::<NveEvent>() == NVE_EVENT_SIZE);
+    assert!(core::mem::size_of::<NvEvent>() == NV_EVENT_SIZE);
 };
 
 impl EventFlags {
@@ -267,17 +267,17 @@ impl EventFlags {
     }
 }
 
-/// Pointer device types packed into the high half of `NveEvent::payload[3]`
+/// Pointer device types packed into the high half of `NvEvent::payload[3]`
 /// (`payload[3] = (buttons as u32) | ((pointer_type as u32) << 16)`).
-pub const NVE_POINTER_TYPE_MOUSE: u8 = 0;
-pub const NVE_POINTER_TYPE_PEN: u8 = 1;
-pub const NVE_POINTER_TYPE_TOUCH: u8 = 2;
+pub const NV_POINTER_TYPE_MOUSE: u8 = 0;
+pub const NV_POINTER_TYPE_PEN: u8 = 1;
+pub const NV_POINTER_TYPE_TOUCH: u8 = 2;
 
-/// Events emitted by the `Interaction` table (`nve.interaction`).
+/// Events emitted by the `Interaction` table (`nv.interaction`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[nve_abi(name = "NveInteractionEvent", c_prefix = "NVE_INTERACTION_EVENT_")]
+#[nativeview_abi(name = "NvInteractionEvent", c_prefix = "NV_INTERACTION_EVENT_")]
 pub enum InteractionEvent {
     Press = 0,
     LongPress = 1,
@@ -294,29 +294,29 @@ pub enum InteractionEvent {
     PointerCancel = 12,
 }
 
-/// Events emitted by the `Scroll` table (`nve.scroll`).
+/// Events emitted by the `Scroll` table (`nv.scroll`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[nve_abi(name = "NveScrollEvent", c_prefix = "NVE_SCROLL_EVENT_")]
+#[nativeview_abi(name = "NvScrollEvent", c_prefix = "NV_SCROLL_EVENT_")]
 pub enum ScrollEvent {
     Scroll = 0,
 }
 
-/// Events emitted by the `Layout` table (`nve.layout`).
+/// Events emitted by the `Layout` table (`nv.layout`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[nve_abi(name = "NveLayoutEvent", c_prefix = "NVE_LAYOUT_EVENT_")]
+#[nativeview_abi(name = "NvLayoutEvent", c_prefix = "NV_LAYOUT_EVENT_")]
 pub enum LayoutEvent {
     Layout = 0,
 }
 
-/// Events emitted by the `DragDrop` table (`nve.drag_drop`).
+/// Events emitted by the `DragDrop` table (`nv.drag_drop`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[nve_abi(name = "NveDragDropEvent", c_prefix = "NVE_DRAG_DROP_EVENT_")]
+#[nativeview_abi(name = "NvDragDropEvent", c_prefix = "NV_DRAG_DROP_EVENT_")]
 pub enum DragDropEvent {
     DragStart = 0,
     DragMove = 1,
@@ -327,14 +327,14 @@ pub enum DragDropEvent {
     Drop = 6,
 }
 
-/// Byte span inside an [`NveEventBatch`] byte arena (8 bytes, pointer-free).
+/// Byte span inside an [`NvEventBatch`] byte arena (8 bytes, pointer-free).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NveAbi)]
-#[nve_abi(size = 8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
+#[nativeview_abi(size = 8)]
 pub struct RawEventBytes {
-    #[nve_abi(offset = 0)]
+    #[nativeview_abi(offset = 0)]
     pub offset: ArenaOffset,
-    #[nve_abi(offset = 4)]
+    #[nativeview_abi(offset = 4)]
     pub len: ByteLen,
 }
 
@@ -358,28 +358,28 @@ impl RawEventBytes {
 /// Uniform, pointer-free 64-byte event record (one CPU cache line; identical field offsets on
 /// 64-bit, 32-bit ARMv7/i686, and `wasm32`).
 #[repr(C, align(64))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NveAbi)]
-#[nve_abi(size = 64)]
-pub struct NveEvent {
-    #[nve_abi(offset = 0)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
+#[nativeview_abi(size = 64)]
+pub struct NvEvent {
+    #[nativeview_abi(offset = 0)]
     pub timestamp: TimestampUs,
-    #[nve_abi(offset = 8)]
+    #[nativeview_abi(offset = 8)]
     pub table: TableKey,
-    #[nve_abi(offset = 16)]
+    #[nativeview_abi(offset = 16)]
     pub surface: SurfaceId,
-    #[nve_abi(offset = 20)]
+    #[nativeview_abi(offset = 20)]
     pub node: NodeId,
-    #[nve_abi(offset = 24)]
+    #[nativeview_abi(offset = 24)]
     pub event: EventId,
-    #[nve_abi(offset = 28)]
+    #[nativeview_abi(offset = 28)]
     pub flags: EventFlags,
-    #[nve_abi(offset = 32)]
+    #[nativeview_abi(offset = 32)]
     pub payload: [Word; 6],
-    #[nve_abi(offset = 56)]
+    #[nativeview_abi(offset = 56)]
     pub bytes: RawEventBytes,
 }
 
-impl NveEvent {
+impl NvEvent {
     #[inline(always)]
     pub const fn new(
         table: TableKey,
@@ -452,10 +452,10 @@ impl NveEvent {
     #[inline]
     pub fn pack_inline_key(payload: &mut [Word; 6], key: &str) -> bool {
         let bytes = key.as_bytes();
-        if bytes.len() > NVE_EVENT_INLINE_KEY_CAP {
+        if bytes.len() > NV_EVENT_INLINE_KEY_CAP {
             return false;
         }
-        let mut buf = [0u8; NVE_EVENT_INLINE_KEY_CAP];
+        let mut buf = [0u8; NV_EVENT_INLINE_KEY_CAP];
         buf[..bytes.len()].copy_from_slice(bytes);
         payload[1] = bytes.len() as u32;
         payload[2] = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
@@ -466,30 +466,30 @@ impl NveEvent {
     }
 
     #[inline(always)]
-    pub const fn as_bytes(&self) -> &[u8; NVE_EVENT_SIZE] {
-        // SAFETY: `NveEvent` is `#[repr(C, align(64))]`, exactly 64 bytes with zero uninitialized
+    pub const fn as_bytes(&self) -> &[u8; NV_EVENT_SIZE] {
+        // SAFETY: `NvEvent` is `#[repr(C, align(64))]`, exactly 64 bytes with zero uninitialized
         // padding bytes (8+8+4+4+4+4+24+8 = 64), and alignment 64 >= 1.
-        unsafe { &*(self as *const Self).cast::<[u8; NVE_EVENT_SIZE]>() }
+        unsafe { &*(self as *const Self).cast::<[u8; NV_EVENT_SIZE]>() }
     }
 }
 
-/// Zero-copy FFI event batch pairing a contiguous [`NveEvent`] array with its shared byte arena
+/// Zero-copy FFI event batch pairing a contiguous [`NvEvent`] array with its shared byte arena
 /// (24 bytes on 64-bit, 16 bytes on 32-bit, zero implicit padding).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 24)]
-pub struct NveEventBatch {
-    #[nve_abi(offset = 0)]
-    pub events: *const NveEvent,
-    #[nve_abi(offset64 = 8)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 24)]
+pub struct NvEventBatch {
+    #[nativeview_abi(offset = 0)]
+    pub events: *const NvEvent,
+    #[nativeview_abi(offset64 = 8)]
     pub bytes: *const u8,
-    #[nve_abi(offset64 = 16)]
+    #[nativeview_abi(offset64 = 16)]
     pub event_count: u32,
-    #[nve_abi(offset64 = 20)]
+    #[nativeview_abi(offset64 = 20)]
     pub bytes_len: ByteLen,
 }
 
-impl NveEventBatch {
+impl NvEventBatch {
     pub const EMPTY: Self = Self {
         events: core::ptr::null(),
         bytes: core::ptr::null(),
@@ -498,7 +498,7 @@ impl NveEventBatch {
     };
 
     #[inline]
-    pub const fn from_parts(events: &[NveEvent], bytes: &[u8]) -> Self {
+    pub const fn from_parts(events: &[NvEvent], bytes: &[u8]) -> Self {
         let event_count = if events.len() > u32::MAX as usize {
             u32::MAX
         } else {
@@ -526,7 +526,7 @@ impl NveEventBatch {
     }
 }
 
-impl Default for NveEventBatch {
+impl Default for NvEventBatch {
     #[inline(always)]
     fn default() -> Self {
         Self::EMPTY

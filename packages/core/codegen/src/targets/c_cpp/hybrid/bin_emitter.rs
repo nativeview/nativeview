@@ -1,4 +1,4 @@
-//! C++20 `NveBinValue` encoders / decoders over the static `nve::host` `BinWriter` / `BinReader`.
+//! C++20 `NvBinValue` encoders / decoders over the static `nv::host` `BinWriter` / `BinReader`.
 //!
 //! Decoders are sticky-error and never throw: every read after a failure is a no-op, containers
 //! are closed with `end(mark)` (so a crafted entry cannot read its parent's bytes), and the ABI
@@ -46,7 +46,7 @@ pub(crate) fn emit_cpp_bin_write(
         HybridType::Enum(e) => {
             writeln!(
                 out,
-                "{indent}{w}.write_i64(static_cast<int64_t>(static_cast<NveHybrid{e}>({expr})));"
+                "{indent}{w}.write_i64(static_cast<int64_t>(static_cast<NvHybrid{e}>({expr})));"
             );
         }
         HybridType::String => writeln!(out, "{indent}{w}.write_str({expr});"),
@@ -125,13 +125,13 @@ pub(crate) fn emit_cpp_bin_read(
         HybridType::ModStatus => {
             writeln!(
                 out,
-                "{indent}{dst} = static_cast<NveModStatus>(static_cast<int32_t>({r}.read_i64()));"
+                "{indent}{dst} = static_cast<NvModStatus>(static_cast<int32_t>({r}.read_i64()));"
             );
         }
         HybridType::Enum(e) => {
             writeln!(
                 out,
-                "{indent}{dst} = static_cast<{e}>(static_cast<NveHybrid{e}>({r}.read_i64()));"
+                "{indent}{dst} = static_cast<{e}>(static_cast<NvHybrid{e}>({r}.read_i64()));"
             );
         }
         HybridType::String => writeln!(out, "{indent}{dst} = std::string({r}.read_str());"),

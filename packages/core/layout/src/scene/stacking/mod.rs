@@ -4,9 +4,9 @@
 //! Every node/item/scope/clip record is a strictly `Copy` POD stored in flat, capacity-retaining
 //! `Vec`s so rebuilding or in-place z-resorting performs **0 heap allocations** in steady state.
 
-use nve_abi::ColorRgba;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::Display;
+use nativeview_abi::ColorRgba;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::Display;
 
 mod build;
 mod style;

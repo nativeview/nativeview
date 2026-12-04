@@ -2,11 +2,11 @@
 import { BIN_VALUE_MAX_DEPTH, BinCodecError, BinReader, BinTag, BinWriter } from './bin_codec.ts';
 import { Key64 } from './key64.ts';
 
-/** Status of a fallible hybrid FFI trampoline (Rust `NveHybridStatus`, `#[repr(i32)]`). */
+/** Status of a fallible hybrid FFI trampoline (Rust `NvHybridStatus`, `#[repr(i32)]`). */
 export const HybridStatus = { Ok: 0, Err: 1, InvalidArg: 2, SchemaMismatch: 3, NullHandle: 4 } as const;
 export type HybridStatus = (typeof HybridStatus)[keyof typeof HybridStatus];
 
-/** Status of `NveHostCallbacks::invoke` / `channel_publish` (Rust `NveHostStatus`, `#[repr(i32)]`). */
+/** Status of `NvHostCallbacks::invoke` / `channel_publish` (Rust `NvHostStatus`, `#[repr(i32)]`). */
 export const HostStatus = {
   Ok: 0,
   Pending: 1,
@@ -37,7 +37,7 @@ export class HybridError extends Error {
   }
 }
 
-/** Owned dynamic value in the compact `NveBinValue` encoding; always exactly one valid value. */
+/** Owned dynamic value in the compact `NvBinValue` encoding; always exactly one valid value. */
 export class DynamicValue {
   static readonly NULL = new DynamicValue(Uint8Array.of(BinTag.Null), 0);
 
@@ -85,7 +85,7 @@ export class DynamicValue {
   }
 
   /**
-   * Writes this already-validated `NveBinValue` directly into `w` without copying.
+   * Writes this already-validated `NvBinValue` directly into `w` without copying.
    * Rejects writes whose combined nesting depth would exceed `BIN_VALUE_MAX_DEPTH`.
    */
   writeTo(w: BinWriter): void {
@@ -103,13 +103,13 @@ export class DynamicValue {
 /** Base linear-memory exports every hybrid WASM module provides. */
 export interface HybridWasmExports {
   readonly memory: WebAssembly.Memory;
-  nve_hybrid_alloc(len: number): number;
-  nve_hybrid_free(ptr: number, len: number): void;
+  nv_hybrid_alloc(len: number): number;
+  nv_hybrid_free(ptr: number, len: number): void;
 }
 
 const U64_MAX = 2n ** 64n - 1n;
 
-/** Writes a safe integer checked against `[min, max]` as an `NveBinValue` `i64`. */
+/** Writes a safe integer checked against `[min, max]` as an `NvBinValue` `i64`. */
 export function writeIntInRange(w: BinWriter, value: number, min: number, max: number): void {
   if (!(Number.isSafeInteger(min) && Number.isSafeInteger(max) && min <= max)) {
     throw new RangeError(`invalid safe-integer bounds [${min}, ${max}]`);
@@ -184,7 +184,7 @@ export function wasmCopyIn(wasm: HybridWasmExports, bytes: Uint8Array): number {
   if (len === 0) return 0;
   if (len > 0xffff_ffff) throw new RangeError(`wasm payload length ${len} exceeds u32`);
   const src = bytes.buffer === wasm.memory.buffer ? bytes.slice() : bytes;
-  const ptr = wasm.nve_hybrid_alloc(len) >>> 0;
+  const ptr = wasm.nv_hybrid_alloc(len) >>> 0;
   if (ptr === 0) throw new HybridError(HybridStatus.Err, `wasm alloc(${len}) returned null`);
   const mem = wasm.memory.buffer;
   if (ptr + len > mem.byteLength) {
@@ -193,7 +193,7 @@ export function wasmCopyIn(wasm: HybridWasmExports, bytes: Uint8Array): number {
   try {
     new Uint8Array(mem, ptr, len).set(src);
   } catch (e) {
-    wasm.nve_hybrid_free(ptr, len);
+    wasm.nv_hybrid_free(ptr, len);
     throw e;
   }
   return ptr;
@@ -217,7 +217,7 @@ export function wasmSetPropsBin(
       throw new HybridError(toHybridStatus(status), `setProps failed on ${name} (status ${status})`);
     }
   } finally {
-    if (ptr !== 0) wasm.nve_hybrid_free(ptr, payloadLen);
+    if (ptr !== 0) wasm.nv_hybrid_free(ptr, payloadLen);
   }
 }
 
@@ -235,7 +235,7 @@ export function wasmCallBin(
   const reqPtr = wasmCopyIn(wasm, req);
   let outLenPtr = 0;
   try {
-    const rawOutLenPtr = wasm.nve_hybrid_alloc(4) >>> 0;
+    const rawOutLenPtr = wasm.nv_hybrid_alloc(4) >>> 0;
     if (rawOutLenPtr === 0 || rawOutLenPtr + 4 > wasm.memory.buffer.byteLength) {
       throw new HybridError(
         HybridStatus.Err,
@@ -265,7 +265,7 @@ export function wasmCallBin(
       }
       return new Uint8Array(0);
     }
-    // Validate bounds BEFORE entering `finally` so corrupt pointers are never passed to `nve_hybrid_free`.
+    // Validate bounds BEFORE entering `finally` so corrupt pointers are never passed to `nv_hybrid_free`.
     if (respPtr + respLen > mem.byteLength) {
       throw new HybridError(
         HybridStatus.Err,
@@ -275,10 +275,10 @@ export function wasmCallBin(
     try {
       return new Uint8Array(mem, respPtr, respLen).slice();
     } finally {
-      wasm.nve_hybrid_free(respPtr, respLen);
+      wasm.nv_hybrid_free(respPtr, respLen);
     }
   } finally {
-    if (reqPtr !== 0) wasm.nve_hybrid_free(reqPtr, reqLen);
-    if (outLenPtr !== 0) wasm.nve_hybrid_free(outLenPtr, 4);
+    if (reqPtr !== 0) wasm.nv_hybrid_free(reqPtr, reqLen);
+    if (outLenPtr !== 0) wasm.nv_hybrid_free(outLenPtr, 4);
   }
 }

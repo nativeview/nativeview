@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-image-web`: `ImageWebSystem` SSR `<img>` tag, sanitized
+//! Criterion micro-benchmarks for `nativeview-image-web`: `ImageWebSystem` SSR `<img>` tag, sanitized
 //! `src`/`alt` attribute, and `object-fit`/`image-rendering` emission across a 32-image `NodeStore`.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_image::{Image, ImageFit, ImageSampling, ImageSrc};
-    use nve_image_web::ImageWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_image::{Image, ImageFit, ImageSampling, ImageSrc};
+    use nativeview_image_web::ImageWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_image_web_ssr(c: &mut Criterion) {
         let fits = [
@@ -36,7 +36,7 @@ mod native {
             let n = tx.create();
             let alt = format!("Gallery image #{i} & preview");
             tx.edit::<Image>(n)
-                .src(Some(ImageSrc::Url(format!("https://cdn.nve.dev/img_{i}.png"))))
+                .src(Some(ImageSrc::Url(format!("https://cdn.nv.dev/img_{i}.png"))))
                 .alt(&alt)
                 .fit(fits[i % fits.len()])
                 .sampling(samplings[i % samplings.len()]);

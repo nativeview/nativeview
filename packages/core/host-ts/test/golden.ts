@@ -7,7 +7,7 @@ export function seq(n: number): Uint8Array {
   return Uint8Array.from({ length: n }, (_, i) => (i * 31 + 7) & 0xff);
 }
 
-/** Golden vectors generated from Rust `nve_hash::xxh64` (`hash_vectors.generated.ts`). */
+/** Golden vectors generated from Rust `nativeview_hash::xxh64` (`hash_vectors.generated.ts`). */
 export const VECTORS: ReadonlyArray<readonly [string, Uint8Array, Key64, Key64]> = HASH_VECTORS.map(
   (v) => [v.label, fromHex(v.hex), v.seed, v.expected] as const,
 );

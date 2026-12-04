@@ -1,13 +1,13 @@
 [package]
-name = "nve-mdx"
+name = "nativeview-mdx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-island = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-island = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -17,7 +17,7 @@ name = "mdx_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

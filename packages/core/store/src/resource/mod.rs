@@ -4,14 +4,14 @@
 //!
 //! Zero `Arc<dyn Any>`, zero `downcast_ref`, zero global `CODECS` registry, zero `Box<[u8]>`.
 //! In-process readers borrow typed zero-copy `View<'a>` handles directly over the `u32` slab;
-//! `NVE2` wire framing copies the exact slab words verbatim.
+//! `NV02` wire framing copies the exact slab words verbatim.
 
 use std::any::TypeId;
 use std::collections::VecDeque;
 use std::sync::OnceLock;
 
-use nve_abi::Key64;
-use nve_hash::xxh64;
+use nativeview_abi::Key64;
+use nativeview_hash::xxh64;
 use rustc_hash::FxHashMap;
 
 use crate::id::ResourceId;
@@ -23,11 +23,11 @@ use crate::span_pool::{Span, SpanPool, MAX_SPAN_LEN};
 
 const _: () = assert!(
     cfg!(target_endian = "little"),
-    "nve-store flat u32 ResourceStore requires a little-endian target"
+    "nativeview-store flat u32 ResourceStore requires a little-endian target"
 );
 
 /// Maximum `u32` words permitted in a single flat resource payload (`64 MiB`, well below
-/// `u32::MAX / 4` so `NVE2` `u32` byte-length framing can never overflow).
+/// `u32::MAX / 4` so `NV02` `u32` byte-length framing can never overflow).
 pub const MAX_RESOURCE_WORDS: usize = 16 * 1024 * 1024;
 
 const _: () = assert!(MAX_RESOURCE_WORDS <= (MAX_SPAN_LEN as usize) / 4);
@@ -64,7 +64,7 @@ pub fn words_as_le_bytes(words: &[u32]) -> &[u8] {
 /// verifies every child [`ResourceId`] reported by [`Self::child_resources`] is tracked in the
 /// entry's refcounted child span before returning `Some(Self::view(words))`.
 pub trait FlatResource: 'static {
-    /// Stable kind identity (`Key64::of("nve.res.box_shadows")`).
+    /// Stable kind identity (`Key64::of("nv.res.box_shadows")`).
     const KIND: Key64;
 
     /// Zero-copy borrowed view directly over the flat `u32` slab words.
@@ -81,7 +81,7 @@ pub trait FlatResource: 'static {
     fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a>;
 
     /// Visits every non-none nested [`ResourceId`] embedded in `words` so [`ResourceStore`] can
-    /// retain/release transitive dependencies and topologically order `NVE2` `DefineResources`.
+    /// retain/release transitive dependencies and topologically order `NV02` `DefineResources`.
     #[inline]
     fn child_resources(_words: &[u32], _visit: &mut dyn FnMut(ResourceId)) {}
 }
@@ -575,7 +575,7 @@ impl ResourceStore {
         Some(self.words.get(e.span))
     }
 
-    /// Little-endian byte view of `id`'s flat words: the exact payload an `NVE2`
+    /// Little-endian byte view of `id`'s flat words: the exact payload an `NV02`
     /// `DefineResources` entry carries and foreign hosts borrow (zero-copy; `None` for
     /// `ResourceId::NONE`, released, recycled, or stale-generation ids). Valid until the store is
     /// next mutated.

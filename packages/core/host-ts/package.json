@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/host",
   "version": "0.1.0",
-  "description": "Zero-dependency NVE host runtime: 53-bit-safe XXH64 / Key64, NveBinValue codec, word-table and scene readers.",
+  "description": "Zero-dependency NV host runtime: 53-bit-safe XXH64 / Key64, NvBinValue codec, word-table and scene readers.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,7 +13,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./codecs": "./src/codecs.ts",
-    "./draw-list": "./src/generated/nve_draw_list.generated.ts"
+    "./draw-list": "./src/generated/nv_draw_list.generated.ts"
   },
   "files": [
     "src"

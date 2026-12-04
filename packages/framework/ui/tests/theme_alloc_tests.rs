@@ -8,17 +8,17 @@ use std::hint::black_box;
 
 use dioxus_core::{Element, VirtualDom};
 use dioxus_core_macro::component;
-use nve_dioxus::rsx;
+use nativeview_dioxus::rsx;
 use dioxus_signals::{Signal, WritableExt};
-use nve_abi::{ColorScheme, ContrastLevel};
-use nve_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
-use nve_ui::{
+use nativeview_abi::{ColorScheme, ContrastLevel};
+use nativeview_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
+use nativeview_ui::{
     use_theme, Accent, AppBrand, Appearance, ColorHex, Polarity, Theme,
     ThemeConfig, ThemeProvider, Typography,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_allocator_detects_allocations() {
@@ -103,7 +103,7 @@ thread_local! {
 
 #[component]
 fn ThemedApp() -> Element {
-    let dark = nve_dioxus::prelude::use_signal(|| false);
+    let dark = nativeview_dioxus::prelude::use_signal(|| false);
     DARK.with(|d| d.set(Some(dark)));
     let theme = if dark() { Theme::DARK } else { Theme::LIGHT };
     rsx! {

@@ -1,4 +1,4 @@
-//! Shared harness for the Studio Slice 1 Direct-FFI (`NVE_IFACE_DIRECT_HOST = 6`) integration
+//! Shared harness for the Studio Slice 1 Direct-FFI (`NV_IFACE_DIRECT_HOST = 6`) integration
 //! tests: a controllable async slab, a full mock OS host env (`FullMockDirectEnv`), headless
 //! render/press/type helpers, and a prelude of the imports every area test needs.
 
@@ -11,69 +11,69 @@ pub use std::sync::{Arc, Mutex, OnceLock};
 
 
 pub use crate::common::{headless_module, register_studio_tables, unique_test_dir};
-pub use nve_tables::TestIdExt;
-pub use nve_abi::{
-    EventBatchBuf, FrameId, InterfaceId, LocalAsyncTable, NveDirectCancelFn, NveDirectEventSink,
-    NveDirectHostEnv, NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken, TimestampUs,
-    NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+pub use nativeview_tables::TestIdExt;
+pub use nativeview_abi::{
+    EventBatchBuf, FrameId, InterfaceId, LocalAsyncTable, NvDirectCancelFn, NvDirectEventSink,
+    NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken, TimestampUs,
+    NV_DIRECT_ABI_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-pub use nve_backend_headless::HeadlessBackend;
-pub use nve_clipboard::{
-    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NveModClipboardHostOps,
-    NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
+pub use nativeview_backend_headless::HeadlessBackend;
+pub use nativeview_clipboard::{
+    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NvModClipboardHostOps,
+    NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
 };
-pub use nve_desktop_menu::spec::emit_desktop_menu_menu_action;
-pub use nve_desktop_menu::{
+pub use nativeview_desktop_menu::spec::emit_desktop_menu_menu_action;
+pub use nativeview_desktop_menu::{
     box_desktop_menu_backend_host_ops, box_desktop_menu_host_ops, MemoryDesktopMenu,
-    MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
-    NVE_MOD_DESKTOP_MENU_SCHEMA_HASH, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    MenuEventSource, NvModDesktopMenuHostOps, EVENT_MENU_ACTION,
+    NV_MOD_DESKTOP_MENU_SCHEMA_HASH, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-pub use nve_engine::{AppFrame, NveApp, StoreBackend, StoreWireReplica, Viewport};
-pub use nve_filesystem::spec::{
+pub use nativeview_engine::{AppFrame, NvApp, StoreBackend, StoreWireReplica, Viewport};
+pub use nativeview_filesystem::spec::{
     FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
 };
-pub use nve_filesystem::{
+pub use nativeview_filesystem::{
     box_filesystem_backend_host_ops, box_filesystem_host_ops, FilePickerOptions,
-    FilesystemBackend, MemoryFilesystem, NveModFilesystemHostOps, SaveFileOptions,
-    StandardPathKind, NVE_MOD_FILESYSTEM_SCHEMA_HASH, NVE_MOD_FILESYSTEM_SERVICE_ID,
+    FilesystemBackend, MemoryFilesystem, NvModFilesystemHostOps, SaveFileOptions,
+    StandardPathKind, NV_MOD_FILESYSTEM_SCHEMA_HASH, NV_MOD_FILESYSTEM_SERVICE_ID,
 };
-pub use nve_haptics::{
-    box_haptics_host_ops, MemoryHaptics, NotificationHaptic, NveModHapticsHostOps, RecordedHaptic,
-    NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID,
+pub use nativeview_haptics::{
+    box_haptics_host_ops, MemoryHaptics, NotificationHaptic, NvModHapticsHostOps, RecordedHaptic,
+    NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID,
 };
-pub use nve_host_services::{ServiceError, ServiceSlots};
-pub use nve_interop::traits::ColorScheme;
-pub use nve_linking::{
+pub use nativeview_host_services::{ServiceError, ServiceSlots};
+pub use nativeview_interop::traits::ColorScheme;
+pub use nativeview_linking::{
     box_linking_backend_host_ops, LinkingBackend, MemoryLinking,
-    NveModLinkingHostOps, EVENT_URL_RECEIVED, MAX_PENDING_URLS, NVE_MOD_LINKING_SCHEMA_HASH,
-    NVE_MOD_LINKING_SERVICE_ID,
+    NvModLinkingHostOps, EVENT_URL_RECEIVED, MAX_PENDING_URLS, NV_MOD_LINKING_SCHEMA_HASH,
+    NV_MOD_LINKING_SERVICE_ID,
 };
-pub use nve_runtime::{CAbiAppAdapter, RuntimeApp};
-pub use nve_secure_store::{
-    box_secure_store_backend_host_ops, MemorySecureStore, NveModSecureStoreHostOps,
-    SecureStoreBackend, NVE_MOD_SECURE_STORE_SCHEMA_HASH, NVE_MOD_SECURE_STORE_SERVICE_ID,
+pub use nv_runtime::{CAbiAppAdapter, RuntimeApp};
+pub use nativeview_secure_store::{
+    box_secure_store_backend_host_ops, MemorySecureStore, NvModSecureStoreHostOps,
+    SecureStoreBackend, NV_MOD_SECURE_STORE_SCHEMA_HASH, NV_MOD_SECURE_STORE_SERVICE_ID,
 };
-pub use nve_studio_workspace::collab::try_use_studio_sync;
-pub use nve_studio_workspace::direct_host::{
+pub use nativeview_studio_workspace::collab::try_use_studio_sync;
+pub use nativeview_studio_workspace::direct_host::{
     self, STUDIO_EXTERNAL_DOCS_URL, STUDIO_KEYCHAIN_ACCOUNT, STUDIO_KEYCHAIN_SERVICE,
 };
-pub use nve_studio_workspace::menu::{
+pub use nativeview_studio_workspace::menu::{
     MENU_FILE_EXPORT_MD, MENU_FILE_IMPORT_MD, MENU_VIEW_WORKBENCH,
 };
-pub use nve_studio_workspace::{
+pub use nativeview_studio_workspace::{
     ActiveView, DocBlockKind, StudioHostServices, StudioWorkspaceModule,
 };
-pub use nve_system_env::{
+pub use nativeview_system_env::{
     box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
-    MemorySystemEnv, NveModSystemEnvHostOps, TextDirection, ThemeSnapshot, EVENT_LOCALE_CHANGED,
-    EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    MemorySystemEnv, NvModSystemEnvHostOps, TextDirection, ThemeSnapshot, EVENT_LOCALE_CHANGED,
+    EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SCHEMA_HASH, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-pub use nve_text_input::TextInput;
+pub use nativeview_text_input::TextInput;
 
 // ---- Test Async Slab + Controllable OS Host Harness ----
 
-pub type PickDoneCb = Box<dyn FnOnce(Result<Vec<String>, NveModStatus>) + Send>;
-pub type SaveDoneCb = Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>;
+pub type PickDoneCb = Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>;
+pub type SaveDoneCb = Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>;
 
 #[derive(Default)]
 pub struct AsyncHostRecord {
@@ -99,7 +99,7 @@ impl AsyncHostRecord {
 pub struct SlabSlotEntry {
     pub local_req_id: u64,
     pub surface: SurfaceToken,
-    pub host_cancel_fn: Option<NveDirectCancelFn>,
+    pub host_cancel_fn: Option<NvDirectCancelFn>,
     pub host_cancel_ctx: *mut c_void,
     pub host: Arc<AsyncHostRecord>,
 }
@@ -117,8 +117,8 @@ pub static NEXT_SLAB_ID: AtomicU64 = AtomicU64::new(100);
 
 pub enum FsDispatchMode {
     Deferred,
-    InlinePick(Result<Vec<String>, NveModStatus>),
-    InlineSave(Result<Option<String>, NveModStatus>),
+    InlinePick(Result<Vec<String>, NvModStatus>),
+    InlineSave(Result<Option<String>, NvModStatus>),
 }
 
 pub struct ControllableAsyncFs {
@@ -148,7 +148,7 @@ impl ControllableAsyncFs {
         *self.mode.lock().expect("fs mode lock") = mode;
     }
 
-    pub fn complete_next_pick(&self, res: Result<Vec<String>, NveModStatus>) -> bool {
+    pub fn complete_next_pick(&self, res: Result<Vec<String>, NvModStatus>) -> bool {
         let cb = {
             let mut q = self.pending_picks.lock().expect("picks lock");
             if q.is_empty() { None } else { Some(q.remove(0)) }
@@ -161,7 +161,7 @@ impl ControllableAsyncFs {
         }
     }
 
-    pub fn complete_next_save(&self, res: Result<Option<String>, NveModStatus>) -> bool {
+    pub fn complete_next_save(&self, res: Result<Option<String>, NvModStatus>) -> bool {
         let cb = {
             let mut q = self.pending_saves.lock().expect("saves lock");
             if q.is_empty() { None } else { Some(q.remove(0)) }
@@ -176,7 +176,7 @@ impl ControllableAsyncFs {
 }
 
 impl GeneratedFilesystemBackend for ControllableAsyncFs {
-    fn standard_path(&self, _kind: StandardPathKind) -> Result<String, NveModStatus> {
+    fn standard_path(&self, _kind: StandardPathKind) -> Result<String, NvModStatus> {
         Ok(std::env::temp_dir().to_string_lossy().into_owned())
     }
 }
@@ -315,13 +315,13 @@ pub struct FullMockDirectEnv {
     pub secure: Arc<CountingSecureStore>,
     pub async_host: Arc<AsyncHostRecord>,
     pub expose_secure: bool,
-    pub clip_ops: OwnedHostOps<NveModClipboardHostOps>,
-    pub env_ops: OwnedHostOps<NveModSystemEnvHostOps>,
-    pub menu_ops: OwnedHostOps<NveModDesktopMenuHostOps>,
-    pub linking_ops: OwnedHostOps<NveModLinkingHostOps>,
-    pub haptics_ops: OwnedHostOps<NveModHapticsHostOps>,
-    pub fs_ops: OwnedHostOps<NveModFilesystemHostOps>,
-    pub secure_ops: OwnedHostOps<NveModSecureStoreHostOps>,
+    pub clip_ops: OwnedHostOps<NvModClipboardHostOps>,
+    pub env_ops: OwnedHostOps<NvModSystemEnvHostOps>,
+    pub menu_ops: OwnedHostOps<NvModDesktopMenuHostOps>,
+    pub linking_ops: OwnedHostOps<NvModLinkingHostOps>,
+    pub haptics_ops: OwnedHostOps<NvModHapticsHostOps>,
+    pub fs_ops: OwnedHostOps<NvModFilesystemHostOps>,
+    pub secure_ops: OwnedHostOps<NvModSecureStoreHostOps>,
 }
 
 impl FullMockDirectEnv {
@@ -352,10 +352,10 @@ impl FullMockDirectEnv {
         })
     }
 
-    pub fn direct_env(&self) -> NveDirectHostEnv {
-        NveDirectHostEnv {
-            abi_version: NVE_DIRECT_ABI_VERSION,
-            struct_size: std::mem::size_of::<NveDirectHostEnv>() as u32,
+    pub fn direct_env(&self) -> NvDirectHostEnv {
+        NvDirectHostEnv {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: std::mem::size_of::<NvDirectHostEnv>() as u32,
             surface: SurfaceToken::new(SurfaceId::ROOT, 1),
             env_ctx: (self as *const Self).cast_mut().cast(),
             get_host_ops: Some(full_get_host_ops),
@@ -378,46 +378,46 @@ pub unsafe extern "C" fn full_get_host_ops(
     }
     // SAFETY: `env_ctx` points to a pinned `Box<FullMockDirectEnv>` outliving the binding.
     let ctx = unsafe { &*(env_ctx as *const FullMockDirectEnv) };
-    if interface_id == InterfaceId(NVE_MOD_CLIPBOARD_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_CLIPBOARD_SCHEMA_HASH
-        && std::mem::size_of::<NveModClipboardHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_CLIPBOARD_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_CLIPBOARD_SCHEMA_HASH
+        && std::mem::size_of::<NvModClipboardHostOps>() >= expected_size
     {
         return ctx.clip_ops.as_ptr().cast();
     }
-    if interface_id == InterfaceId(NVE_MOD_SYSTEM_ENV_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_SYSTEM_ENV_SCHEMA_HASH
-        && std::mem::size_of::<NveModSystemEnvHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_SYSTEM_ENV_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_SYSTEM_ENV_SCHEMA_HASH
+        && std::mem::size_of::<NvModSystemEnvHostOps>() >= expected_size
     {
         return ctx.env_ops.as_ptr().cast();
     }
-    if interface_id == InterfaceId(NVE_MOD_DESKTOP_MENU_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_DESKTOP_MENU_SCHEMA_HASH
-        && std::mem::size_of::<NveModDesktopMenuHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_DESKTOP_MENU_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_DESKTOP_MENU_SCHEMA_HASH
+        && std::mem::size_of::<NvModDesktopMenuHostOps>() >= expected_size
     {
         return ctx.menu_ops.as_ptr().cast();
     }
-    if interface_id == InterfaceId(NVE_MOD_LINKING_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_LINKING_SCHEMA_HASH
-        && std::mem::size_of::<NveModLinkingHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_LINKING_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_LINKING_SCHEMA_HASH
+        && std::mem::size_of::<NvModLinkingHostOps>() >= expected_size
     {
         return ctx.linking_ops.as_ptr().cast();
     }
-    if interface_id == InterfaceId(NVE_MOD_HAPTICS_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_HAPTICS_SCHEMA_HASH
-        && std::mem::size_of::<NveModHapticsHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_HAPTICS_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_HAPTICS_SCHEMA_HASH
+        && std::mem::size_of::<NvModHapticsHostOps>() >= expected_size
     {
         return ctx.haptics_ops.as_ptr().cast();
     }
-    if interface_id == InterfaceId(NVE_MOD_FILESYSTEM_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_FILESYSTEM_SCHEMA_HASH
-        && std::mem::size_of::<NveModFilesystemHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_FILESYSTEM_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_FILESYSTEM_SCHEMA_HASH
+        && std::mem::size_of::<NvModFilesystemHostOps>() >= expected_size
     {
         return ctx.fs_ops.as_ptr().cast();
     }
     if ctx.expose_secure
-        && interface_id == InterfaceId(NVE_MOD_SECURE_STORE_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_SECURE_STORE_SCHEMA_HASH
-        && std::mem::size_of::<NveModSecureStoreHostOps>() >= expected_size
+        && interface_id == InterfaceId(NV_MOD_SECURE_STORE_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_SECURE_STORE_SCHEMA_HASH
+        && std::mem::size_of::<NvModSecureStoreHostOps>() >= expected_size
     {
         return ctx.secure_ops.as_ptr().cast();
     }
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn full_alloc_async_slot(
     env_ctx: *mut c_void,
     surface: SurfaceToken,
     local_req_id: u64,
-    host_cancel_fn: Option<NveDirectCancelFn>,
+    host_cancel_fn: Option<NvDirectCancelFn>,
     host_cancel_ctx: *mut c_void,
 ) -> u64 {
     if env_ctx.is_null() {
@@ -452,7 +452,7 @@ pub unsafe extern "C" fn full_alloc_async_slot(
 
 pub unsafe extern "C" fn full_cancel_async_slot(env_ctx: *mut c_void, slab_id: u64) -> i32 {
     if env_ctx.is_null() {
-        return NveModStatus::InvalidArg.as_i32();
+        return NvModStatus::InvalidArg.as_i32();
     }
     // SAFETY: `env_ctx` points to a pinned `Box<FullMockDirectEnv>` outliving the binding.
     let ctx = unsafe { &*(env_ctx as *const FullMockDirectEnv) };
@@ -468,7 +468,7 @@ pub unsafe extern "C" fn full_cancel_async_slot(env_ctx: *mut c_void, slab_id: u
         // SAFETY: `host_cancel_ctx` belongs to the live `OwnedHostOps` for this test.
         unsafe { cancel_fn(slot.host_cancel_ctx, slot.surface, slab_id) };
     }
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 pub unsafe extern "C" fn full_async_done(
@@ -509,7 +509,7 @@ pub fn encode_menu_action(item_id: u32) -> Vec<u8> {
     unsafe extern "C" fn capture(
         ctx: *mut c_void,
         _target: SurfaceToken,
-        _service: nve_abi::HostServiceId,
+        _service: nativeview_abi::HostServiceId,
         _event_id: u32,
         _flags: u32,
         ptr: *const u8,
@@ -524,9 +524,9 @@ pub fn encode_menu_action(item_id: u32) -> Vec<u8> {
             unsafe { std::slice::from_raw_parts(ptr, len) }
         };
         *target.lock().expect("capture lock") = slice.to_vec();
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     }
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&buf as *const Mutex<Vec<u8>>).cast_mut().cast(),
         emit_fn: Some(capture),
     };
@@ -537,7 +537,7 @@ pub fn encode_menu_action(item_id: u32) -> Vec<u8> {
         0,
         item_id,
     );
-    assert_eq!(st, NveModStatus::Ok);
+    assert_eq!(st, NvModStatus::Ok);
     buf.into_inner().expect("capture inner")
 }
 
@@ -551,7 +551,7 @@ pub fn make_replica(width: f32, height: f32) -> StoreWireReplica<HeadlessBackend
             scale_factor: 1.0,
         },
     );
-    StoreWireReplica::new(headless, nve_tables::tables::core_realization_order())
+    StoreWireReplica::new(headless, nativeview_tables::tables::core_realization_order())
 }
 
 pub fn render_module_frame(
@@ -560,7 +560,7 @@ pub fn render_module_frame(
     frame_no: u64,
 ) {
     let bytes = module.render(FrameId(frame_no)).to_vec();
-    rep.submit_nve2_frame(&bytes).expect("submit frame");
+    rep.submit_nv02_frame(&bytes).expect("submit frame");
 }
 
 pub fn press_test_id(
@@ -602,7 +602,7 @@ pub fn type_test_id(
     let node_id = module.surface().store().find_by_test_id(test_id);
     assert!(node_id.is_some(), "missing textinput testID='{test_id}'");
     let node_id = node_id.expect("checked above");
-    use nve_text_input::TextInputEventBufExt;
+    use nativeview_text_input::TextInputEventBufExt;
     let mut batch = EventBatchBuf::new();
     batch.push_text_change(
         SurfaceId::ROOT,

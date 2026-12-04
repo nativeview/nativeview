@@ -1,20 +1,20 @@
 [package]
-name = "nve-date-text-skia"
+name = "nativeview-date-text-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-skia = { workspace = true }
-nve-date-text = { workspace = true }
-nve-engine = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-date-text = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 skia-safe = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

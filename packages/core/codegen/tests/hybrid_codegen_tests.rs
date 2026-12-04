@@ -1,4 +1,4 @@
-//! Deep unit, validation, determinism, and real-compiler verification tests for NVE's
+//! Deep unit, validation, determinism, and real-compiler verification tests for NV's
 //! Nitro-inspired Rust-first 6-target Hybrid FFI code generator.
 
 mod common;
@@ -6,21 +6,21 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::{
+use nativeview_codegen::{
     CodegenError, HybridDefaultValue, HybridEnumSpec, HybridEnumVariant, HybridEventSpec,
     HybridFieldSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
     HybridPropSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
-    NVE_HYBRID_INTERFACE_ID_BASE, generate_hybrid_all, generate_hybrid_target,
+    NV_HYBRID_INTERFACE_ID_BASE, generate_hybrid_all, generate_hybrid_target,
     parse_hybrid_rust_spec,
 };
 
 /// Realistic multi-item declarative Rust spec exercising every supported feature:
-/// - `#[nve_hybrid_enum]` with explicit and auto-incremented discriminants
-/// - `#[nve_hybrid_struct]` for both scalar-only POD structs (including nested POD) and owned/non-POD structs
-/// - `#[nve_hybrid_module(name = "Crypto")]` covering primitives, strings, byte slices,
+/// - `#[nv_hybrid_enum]` with explicit and auto-incremented discriminants
+/// - `#[nv_hybrid_struct]` for both scalar-only POD structs (including nested POD) and owned/non-POD structs
+/// - `#[nv_hybrid_module(name = "Crypto")]` covering primitives, strings, byte slices,
 ///   `Option<T>` (POD and non-POD), `Vec<T>`, `Result<T, String>`, `Result<(), String>`,
-///   nested structs, enums, and `NveValue`
-/// - `#[nve_hybrid_view(name = "VideoSurface")]` covering typed `#[prop]` with defaults,
+///   nested structs, enums, and `NvValue`
+/// - `#[nv_hybrid_view(name = "VideoSurface")]` covering typed `#[prop]` with defaults,
 ///   typed `#[event]`, and imperative `#[method]`
 const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 /// A functional fake `<jni.h>` (`JNIEnv` records thrown exceptions), so JNI glue compiles and runs.
@@ -28,7 +28,7 @@ const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_hybrid_codegen_test_{}_{}",
+        "nv_hybrid_codegen_test_{}_{}",
         tag,
         std::process::id()
     ));
@@ -60,7 +60,7 @@ fn parses_realistic_multi_item_rust_spec_accurately() {
     assert_eq!(crypto.name, "Crypto");
     assert_eq!(crypto.trait_name, "CryptoSpec");
     assert_eq!(crypto.methods.len(), 11);
-    assert!(crypto.interface_id().raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
+    assert!(crypto.interface_id().raw() >= NV_HYBRID_INTERFACE_ID_BASE);
 
     assert_eq!(spec.views.len(), 1);
     let video = &spec.views[0];
@@ -69,7 +69,7 @@ fn parses_realistic_multi_item_rust_spec_accurately() {
     assert_eq!(video.props.len(), 9);
     assert_eq!(video.events.len(), 2);
     assert_eq!(video.methods.len(), 3);
-    assert!(video.interface_id().raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
+    assert!(video.interface_id().raw() >= NV_HYBRID_INTERFACE_ID_BASE);
     assert_ne!(crypto.interface_id(), video.interface_id());
     assert_ne!(crypto.schema_hash(&spec), video.schema_hash(&spec));
 }
@@ -126,7 +126,7 @@ fn generates_all_6_targets_deterministically_with_zero_json() {
     }
 }
 
-/// `#[prop] fn metadata(&self) -> NveValue` (`HybridType::Value`) keeps its true `NveValue` tags on
+/// `#[prop] fn metadata(&self) -> NvValue` (`HybridType::Value`) keeps its true `NvValue` tags on
 /// every target's `setProps` path: never encoded through a scratch `BinWriter` into a `Bytes` value.
 #[test]
 fn value_direct_props_keep_true_tags_on_all_6_targets() {
@@ -145,45 +145,45 @@ fn value_direct_props_keep_true_tags_on_all_6_targets() {
             start: "pub fn decode_props(",
             end: "Ok(props)",
             bind: None,
-            lines: &[r#""metadata" => props.metadata = nve_abi::hybrid::HybridCodec::decode_value_ref(value)?,"#],
+            lines: &[r#""metadata" => props.metadata = nativeview_abi::hybrid::HybridCodec::decode_value_ref(value)?,"#],
         },
         Direct {
             target: HybridTarget::Cpp,
             start: "void setProps(const VideoSurfaceProps& props) override {",
             end: "set_props_direct(",
-            bind: Some(("const ::nve::host::NveValueTree ", "(props.metadata);")),
+            bind: Some(("const ::nv::host::NvValueTree ", "(props.metadata);")),
             lines: &[
-                r#"entry.key = NveStrSlice{reinterpret_cast<const uint8_t*>("metadata"), 8u};"#,
+                r#"entry.key = NvStrSlice{reinterpret_cast<const uint8_t*>("metadata"), 8u};"#,
                 "entry.value = {v}.root();",
             ],
         },
         Direct {
             target: HybridTarget::Swift,
             start: "public func setProps(_ props: VideoSurfaceProps) throws {",
-            end: "HybridStatus.check(_nveStatus)",
-            bind: Some(("let ", " = try _nveTree.value(props.metadata)")),
-            lines: &[r#"_nveTree.entry("metadata", {v}),"#],
+            end: "HybridStatus.check(_nvStatus)",
+            bind: Some(("let ", " = try _nvTree.value(props.metadata)")),
+            lines: &[r#"_nvTree.entry("metadata", {v}),"#],
         },
         Direct {
             target: HybridTarget::Kotlin,
             start: "override fun setProps(props: VideoSurfaceProps) {",
             end: "nativeSetProps(",
             bind: None,
-            lines: &["_nveW.writeMapKey(\"metadata\")", "props.metadata.writeTo(_nveW)"],
+            lines: &["_nvW.writeMapKey(\"metadata\")", "props.metadata.writeTo(_nvW)"],
         },
         Direct {
             target: HybridTarget::Dart,
-            start: "void encodeDirect(HybridPropsBuilder _nveB) {",
+            start: "void encodeDirect(HybridPropsBuilder _nvB) {",
             end: "\n  }\n",
             bind: None,
-            lines: &["_nveB.writeDynamicValue('metadata', metadata);"],
+            lines: &["_nvB.writeDynamicValue('metadata', metadata);"],
         },
         Direct {
             target: HybridTarget::TypeScript,
             start: "setProps(props: VideoSurfaceProps): void {",
             end: "wasmSetPropsBin(",
             bind: None,
-            lines: &["_nve_w.writeMapKey('metadata');", "props.metadata.writeTo(_nve_w);"],
+            lines: &["_nv_w.writeMapKey('metadata');", "props.metadata.writeTo(_nv_w);"],
         },
     ];
     let spec = parse_hybrid_rust_spec(REALISTIC_HYBRID_SPEC).expect("parse spec");
@@ -212,7 +212,7 @@ fn value_direct_props_keep_true_tags_on_all_6_targets() {
             d.target
         );
         for line in lines.iter().filter(|l| l.contains("metadata") || var.is_some_and(|v| l.contains(v))) {
-            for banned in ["Bytes", "bytes(", "encoded", "_prop_bin_", "_nveBw", "BinWriter"] {
+            for banned in ["Bytes", "bytes(", "encoded", "_prop_bin_", "_nvBw", "BinWriter"] {
                 assert!(
                     !line.contains(banned),
                     "{:?}: `metadata` (HybridType::Value) routed through `{banned}`: {line}",
@@ -221,7 +221,7 @@ fn value_direct_props_keep_true_tags_on_all_6_targets() {
             }
         }
     }
-    // Kotlin's JNI glue rebuilds C `NveValue`s from the props buffer: `metadata` must not be among
+    // Kotlin's JNI glue rebuilds C `NvValue`s from the props buffer: `metadata` must not be among
     // the props it re-wraps as one encoded `Bytes` value.
     let kotlin = outputs.iter().find(|o| o.target == HybridTarget::Kotlin).expect("Kotlin output");
     let jni = kotlin.files.iter().find(|f| f.relative_path.ends_with(".cpp")).expect("JNI glue");
@@ -371,9 +371,9 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
 
 #[test]
 fn rejects_negative_and_malformed_specs() {
-    let wrap = |body: &str| format!("#[nve_hybrid_spec]\npub mod ffi {{\n{body}\n}}\n");
+    let wrap = |body: &str| format!("#[nativeview_hybrid_spec]\npub mod ffi {{\n{body}\n}}\n");
 
-    // 1. Empty spec (both bare file and empty `#[nve_hybrid_spec]` module)
+    // 1. Empty spec (both bare file and empty `#[nativeview_hybrid_spec]` module)
     assert!(matches!(
         parse_hybrid_rust_spec("   // nothing here "),
         Err(CodegenError::Parse { .. })
@@ -387,7 +387,7 @@ fn rejects_negative_and_malformed_specs() {
     assert!(matches!(
         parse_hybrid_rust_spec(&wrap(
             r#"
-            #[nve_hybrid_module(name = "Broken)]
+            #[nv_hybrid_module(name = "Broken)]
             pub trait BrokenSpec {}
             "#
         )),
@@ -404,9 +404,9 @@ fn rejects_negative_and_malformed_specs() {
     assert!(matches!(
         parse_hybrid_rust_spec(&wrap(
             r#"
-            #[nve_hybrid_enum]
+            #[nv_hybrid_enum]
             pub enum Dup { A = 0 }
-            #[nve_hybrid_struct]
+            #[nv_hybrid_struct]
             pub struct Dup { pub x: i32 }
             "#
         )),
@@ -417,7 +417,7 @@ fn rejects_negative_and_malformed_specs() {
     assert!(matches!(
         parse_hybrid_rust_spec(&wrap(
             r#"
-            #[nve_hybrid_module(name = "BadRef")]
+            #[nv_hybrid_module(name = "BadRef")]
             pub trait BadRefSpec {
                 fn go(&self, x: DoesNotExist) -> i32;
             }
@@ -429,9 +429,9 @@ fn rejects_negative_and_malformed_specs() {
     // 6. Recursive infinite-size value struct (direct cycle A -> B -> A)
     let cyc = parse_hybrid_rust_spec(&wrap(
         r#"
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct NodeA { pub b: NodeB }
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct NodeB { pub a: NodeA }
         "#,
     ));
@@ -443,7 +443,7 @@ fn rejects_negative_and_malformed_specs() {
     // 7. Recursive infinite-size value struct through Option<Self>
     let opt_cyc = parse_hybrid_rust_spec(&wrap(
         r#"
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct SelfOpt { pub next: Option<SelfOpt> }
         "#,
     ));
@@ -455,7 +455,7 @@ fn rejects_negative_and_malformed_specs() {
     // 8. Heap-indirected Vec<Self> breaks value-size cycle and IS allowed
     let tree_ok = parse_hybrid_rust_spec(&wrap(
         r#"
-        #[nve_hybrid_struct]
+        #[nv_hybrid_struct]
         pub struct TreeNode {
             pub label: String,
             pub children: Vec<TreeNode>,
@@ -471,7 +471,7 @@ fn rejects_negative_and_malformed_specs() {
     assert!(matches!(
         parse_hybrid_rust_spec(&wrap(
             r#"
-            #[nve_hybrid_view(name = "BadView")]
+            #[nv_hybrid_view(name = "BadView")]
             pub trait BadViewSpec {
                 #[prop(default = "wrong")]
                 fn count(&self) -> i32;
@@ -503,17 +503,17 @@ fn rejects_negative_and_malformed_specs() {
         "BinReader",
         "BinWriter",
         "DynamicValue",
-        "NveValueTree",
+        "NvValueTree",
         "OwnedBytes",
     ] {
-        let src = wrap(&format!("#[nve_hybrid_struct]\npub struct {reserved} {{ pub x: u32 }}"));
+        let src = wrap(&format!("#[nv_hybrid_struct]\npub struct {reserved} {{ pub x: u32 }}"));
         assert!(
             matches!(parse_hybrid_rust_spec(&src), Err(CodegenError::Validation(ref m)) if m.contains("reserved")),
             "expected reserved error for struct {reserved}"
         );
     }
     for reserved in ["checked_bytes", "to_slice", "require_done"] {
-        let src = wrap(&format!("#[nve_hybrid_c_fn]\npub extern \"C\" fn {reserved}() -> u32;"));
+        let src = wrap(&format!("#[nv_hybrid_c_fn]\npub extern \"C\" fn {reserved}() -> u32;"));
         assert!(
             matches!(parse_hybrid_rust_spec(&src), Err(CodegenError::Validation(ref m)) if m.contains("reserved")),
             "expected reserved error for c_fn {reserved}"
@@ -541,10 +541,10 @@ fn real_compiler_verifies_c11_and_cpp20_headers() {
         &c_driver,
         r#"
 #include "CryptoHybridAbi.generated.h"
-int _check_c11(const NveHybridCryptoVTable* vt) {
-  return vt && vt->abi_version == NVE_HYBRID_ABI_VERSION
-      && vt->interface_id == NVE_HYBRID_CRYPTO_INTERFACE_ID
-      && vt->schema_hash == NVE_HYBRID_CRYPTO_SCHEMA_HASH;
+int _check_c11(const NvHybridCryptoVTable* vt) {
+  return vt && vt->abi_version == NV_HYBRID_ABI_VERSION
+      && vt->interface_id == NV_HYBRID_CRYPTO_INTERFACE_ID
+      && vt->schema_hash == NV_HYBRID_CRYPTO_SCHEMA_HASH;
 }
 "#,
     )
@@ -590,11 +590,11 @@ int _check_c11(const NveHybridCryptoVTable* vt) {
         &cpp_driver,
         r#"
 #include "CryptoHybridSpec.generated.hpp"
-void _check_instantiation(const NveHybridCryptoVTable* cvt, const NveHybridVideoSurfaceVTable* vvt) {
-  nve::hybrid::CryptoClient crypto(cvt);
+void _check_instantiation(const NvHybridCryptoVTable* cvt, const NvHybridVideoSurfaceVTable* vvt) {
+  nv::hybrid::CryptoClient crypto(cvt);
   (void)crypto.add(1, 2);
-  nve::hybrid::VideoSurfaceClient video(vvt);
-  nve::hybrid::VideoSurfaceProps props;
+  nv::hybrid::VideoSurfaceClient video(vvt);
+  nv::hybrid::VideoSurfaceProps props;
   props.sourceUrl = "https://example.com/video.mp4";
   props.muted = true;
   video.setProps(props);
@@ -639,14 +639,14 @@ void _check_instantiation(const NveHybridCryptoVTable* cvt, const NveHybridVideo
     //    `vtable_`/`handle_`/`own`/`take_string`/`take_bytes` as method parameters).
     let shadow_spec = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct RawPod {
         pub raw: u32,
     }
 
-    #[nve_hybrid_module(name = "Shadow", binding = "vtable")]
+    #[nv_hybrid_module(name = "Shadow", binding = "vtable")]
     pub trait ShadowSpec {
         fn collide(
             &self,
@@ -654,9 +654,9 @@ pub mod ffi {
             handle: String,
             own: Vec<u8>,
             take_string: Vec<i32>,
-            take_bytes: NveValue,
+            take_bytes: NvValue,
         ) -> Result<String, String>;
-        fn echo_val(&self, own: Vec<u8>) -> NveValue;
+        fn echo_val(&self, own: Vec<u8>) -> NvValue;
     }
 }
 "#,
@@ -671,10 +671,10 @@ pub mod ffi {
         &shadow_driver,
         r#"
 #include "ShadowHybridSpec.generated.hpp"
-std::string _check_shadow(const NveHybridShadowVTable* vt) {
-  nve::hybrid::ShadowClient c(vt);
+std::string _check_shadow(const NvHybridShadowVTable* vt) {
+  nv::hybrid::ShadowClient c(vt);
   (void)c.echoVal({});
-  return c.collide(nve::hybrid::RawPod{1u}, "a", {}, {1}, nve::hybrid::DynamicValue{});
+  return c.collide(nv::hybrid::RawPod{1u}, "a", {}, {1}, nv::hybrid::DynamicValue{});
 }
 "#,
     )
@@ -695,7 +695,7 @@ std::string _check_shadow(const NveHybridShadowVTable* vt) {
 }
 
 fn write_offline_dart_package_config(dir: &Path, pkg_name: &str) {
-    let host_root = common::prepare_offline_nve_host_pkg(dir);
+    let host_root = common::prepare_offline_nv_host_pkg(dir);
     let canonical_host = std::fs::canonicalize(&host_root).unwrap_or(host_root);
     let canonical_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let to_file_uri = |p: &Path| {
@@ -719,7 +719,7 @@ fn write_offline_dart_package_config(dir: &Path, pkg_name: &str) {
       "languageVersion": "3.4"
     }},
     {{
-      "name": "nve_host",
+      "name": "nativeview_host",
       "rootUri": "{}",
       "packageUri": "lib/",
       "languageVersion": "3.4"
@@ -740,32 +740,32 @@ fn real_analyzer_verifies_generated_dart_ffi_bindings() {
     let dart_out = generate_hybrid_target(&spec, HybridTarget::Dart).unwrap();
     let dart_src = &dart_out.files[0].content;
 
-    // Verify generated Dart reuses the static `package:nve_host` runtime instead of duplicating codecs/structs.
-    assert!(dart_src.contains("import 'package:nve_host/nve_host.dart';"));
-    assert!(dart_src.contains("import 'package:nve_host/nve_host_ffi.dart';"));
+    // Verify generated Dart reuses the static `package:nativeview_host` runtime instead of duplicating codecs/structs.
+    assert!(dart_src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
+    assert!(dart_src.contains("import 'package:nativeview_host/nv_host_ffi.dart';"));
     assert!(
-        !dart_src.contains("package:nve_flutter"),
-        "generated Dart hybrid client must depend on package:nve_host, not package:nve_flutter"
+        !dart_src.contains("package:nativeview_flutter"),
+        "generated Dart hybrid client must depend on package:nativeview_host, not package:nativeview_flutter"
     );
     assert!(dart_src.contains("implements HybridPropsEncodable"));
     assert!(dart_src.contains("HybridPropsWriter.withEncodedProps"));
-    assert!(dart_src.contains("NveValueTree.fromDynamic"));
+    assert!(dart_src.contains("NvValueTree.fromDynamic"));
     assert!(dart_src.contains("writeDynamicValue('metadata', metadata)"));
     assert!(
-        !dart_src.contains("class NveBinWriter"),
-        "generated Dart must not duplicate NveBinWriter"
+        !dart_src.contains("class NvBinWriter"),
+        "generated Dart must not duplicate NvBinWriter"
     );
     assert!(
-        !dart_src.contains("class NveBinReader"),
-        "generated Dart must not duplicate NveBinReader"
+        !dart_src.contains("class NvBinReader"),
+        "generated Dart must not duplicate NvBinReader"
     );
     assert!(
-        !dart_src.contains("final class NveMapEntry"),
+        !dart_src.contains("final class NvMapEntry"),
         "generated Dart must not duplicate core ABI FFI structs"
     );
     assert!(
-        !dart_src.contains("_NveGetInterfaceNative"),
-        "generated Dart must reuse static FFI typedefs from package:nve_host"
+        !dart_src.contains("_NvGetInterfaceNative"),
+        "generated Dart must reuse static FFI typedefs from package:nativeview_host"
     );
 
     if !common::require_tool("dart") {
@@ -777,13 +777,13 @@ fn real_analyzer_verifies_generated_dart_ffi_bindings() {
     std::fs::create_dir_all(&lib_dir).unwrap();
     dart_out.write_to_dir(&lib_dir).unwrap();
 
-    // Minimal pubspec + offline package_config.json resolving `package:nve_host/` to disk.
+    // Minimal pubspec + offline package_config.json resolving `package:nativeview_host/` to disk.
     std::fs::write(
         dir.join("pubspec.yaml"),
-        "name: nve_hybrid_check\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\n",
+        "name: nv_hybrid_check\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\n",
     )
     .unwrap();
-    write_offline_dart_package_config(&dir, "nve_hybrid_check");
+    write_offline_dart_package_config(&dir, "nv_hybrid_check");
 
     let dart_check = Command::new("dart")
         .args(["analyze", "--fatal-infos"])
@@ -802,11 +802,11 @@ fn real_analyzer_verifies_generated_dart_ffi_bindings() {
 }
 
 #[test]
-fn rust_offset_of_matches_c_offsetof_in_nve_abi_header() {
+fn rust_offset_of_matches_c_offsetof_in_nv_abi_header() {
     use core::mem::{align_of, offset_of, size_of};
-    use nve_abi::{
-        NveBufferSlice, NveEvent, NveEventBatch, NveMapEntry, NveStrSlice, NveValue, NveValueArray,
-        NveValueData, NveValueMap, RawEventBytes,
+    use nativeview_abi::{
+        NvBufferSlice, NvEvent, NvEventBatch, NvMapEntry, NvStrSlice, NvValue, NvValueArray,
+        NvValueData, NvValueMap, RawEventBytes,
     };
 
     if !common::require_tool("clang") {
@@ -814,7 +814,7 @@ fn rust_offset_of_matches_c_offsetof_in_nve_abi_header() {
     }
 
     let mut c_src = String::from(
-        "#include <stddef.h>\n#include <stdalign.h>\n#include <nve/generated/nve_abi.generated.h>\n\n",
+        "#include <stddef.h>\n#include <stdalign.h>\n#include <nv/generated/nv_abi.generated.h>\n\n",
     );
 
     let mut check_layout = |c_ty: &str, sz: usize, al: usize, fields: &[(&str, usize)]| {
@@ -832,71 +832,71 @@ fn rust_offset_of_matches_c_offsetof_in_nve_abi_header() {
     };
 
     check_layout(
-        "NveBufferSlice",
-        size_of::<NveBufferSlice>(),
-        align_of::<NveBufferSlice>(),
+        "NvBufferSlice",
+        size_of::<NvBufferSlice>(),
+        align_of::<NvBufferSlice>(),
         &[
-            ("ptr", offset_of!(NveBufferSlice, ptr)),
-            ("len", offset_of!(NveBufferSlice, len)),
+            ("ptr", offset_of!(NvBufferSlice, ptr)),
+            ("len", offset_of!(NvBufferSlice, len)),
         ],
     );
     check_layout(
-        "NveStrSlice",
-        size_of::<NveStrSlice>(),
-        align_of::<NveStrSlice>(),
+        "NvStrSlice",
+        size_of::<NvStrSlice>(),
+        align_of::<NvStrSlice>(),
         &[
-            ("ptr", offset_of!(NveStrSlice, ptr)),
-            ("len", offset_of!(NveStrSlice, len)),
+            ("ptr", offset_of!(NvStrSlice, ptr)),
+            ("len", offset_of!(NvStrSlice, len)),
         ],
     );
     check_layout(
-        "NveValueArray",
-        size_of::<NveValueArray>(),
-        align_of::<NveValueArray>(),
+        "NvValueArray",
+        size_of::<NvValueArray>(),
+        align_of::<NvValueArray>(),
         &[
-            ("ptr", offset_of!(NveValueArray, ptr)),
-            ("len", offset_of!(NveValueArray, len)),
+            ("ptr", offset_of!(NvValueArray, ptr)),
+            ("len", offset_of!(NvValueArray, len)),
         ],
     );
     check_layout(
-        "NveValueMap",
-        size_of::<NveValueMap>(),
-        align_of::<NveValueMap>(),
+        "NvValueMap",
+        size_of::<NvValueMap>(),
+        align_of::<NvValueMap>(),
         &[
-            ("ptr", offset_of!(NveValueMap, ptr)),
-            ("len", offset_of!(NveValueMap, len)),
+            ("ptr", offset_of!(NvValueMap, ptr)),
+            ("len", offset_of!(NvValueMap, len)),
         ],
     );
     check_layout(
-        "NveValueData",
-        size_of::<NveValueData>(),
-        align_of::<NveValueData>(),
+        "NvValueData",
+        size_of::<NvValueData>(),
+        align_of::<NvValueData>(),
         &[
-            ("bool_val", offset_of!(NveValueData, bool_val)),
-            ("i64_val", offset_of!(NveValueData, i64_val)),
-            ("f64_val", offset_of!(NveValueData, f64_val)),
-            ("str_val", offset_of!(NveValueData, str_val)),
-            ("bytes_val", offset_of!(NveValueData, bytes_val)),
-            ("array_val", offset_of!(NveValueData, array_val)),
-            ("map_val", offset_of!(NveValueData, map_val)),
+            ("bool_val", offset_of!(NvValueData, bool_val)),
+            ("i64_val", offset_of!(NvValueData, i64_val)),
+            ("f64_val", offset_of!(NvValueData, f64_val)),
+            ("str_val", offset_of!(NvValueData, str_val)),
+            ("bytes_val", offset_of!(NvValueData, bytes_val)),
+            ("array_val", offset_of!(NvValueData, array_val)),
+            ("map_val", offset_of!(NvValueData, map_val)),
         ],
     );
     check_layout(
-        "NveValue",
-        size_of::<NveValue>(),
-        align_of::<NveValue>(),
+        "NvValue",
+        size_of::<NvValue>(),
+        align_of::<NvValue>(),
         &[
-            ("tag", offset_of!(NveValue, tag)),
-            ("data", offset_of!(NveValue, data)),
+            ("tag", offset_of!(NvValue, tag)),
+            ("data", offset_of!(NvValue, data)),
         ],
     );
     check_layout(
-        "NveMapEntry",
-        size_of::<NveMapEntry>(),
-        align_of::<NveMapEntry>(),
+        "NvMapEntry",
+        size_of::<NvMapEntry>(),
+        align_of::<NvMapEntry>(),
         &[
-            ("key", offset_of!(NveMapEntry, key)),
-            ("value", offset_of!(NveMapEntry, value)),
+            ("key", offset_of!(NvMapEntry, key)),
+            ("value", offset_of!(NvMapEntry, value)),
         ],
     );
     check_layout(
@@ -908,32 +908,32 @@ fn rust_offset_of_matches_c_offsetof_in_nve_abi_header() {
             ("len", offset_of!(RawEventBytes, len)),
         ],
     );
-    // C keeps `NveEvent` naturally aligned (`alignof(uint64_t)`) for Swift ClangImporter
+    // C keeps `NvEvent` naturally aligned (`alignof(uint64_t)`) for Swift ClangImporter
     // compatibility while Rust slabs are 64-byte cache-line aligned; size and every field offset match.
     check_layout(
-        "NveEvent",
-        size_of::<NveEvent>(),
+        "NvEvent",
+        size_of::<NvEvent>(),
         align_of::<u64>(),
         &[
-            ("timestamp", offset_of!(NveEvent, timestamp)),
-            ("table", offset_of!(NveEvent, table)),
-            ("surface", offset_of!(NveEvent, surface)),
-            ("node", offset_of!(NveEvent, node)),
-            ("event", offset_of!(NveEvent, event)),
-            ("flags", offset_of!(NveEvent, flags)),
-            ("payload", offset_of!(NveEvent, payload)),
-            ("bytes", offset_of!(NveEvent, bytes)),
+            ("timestamp", offset_of!(NvEvent, timestamp)),
+            ("table", offset_of!(NvEvent, table)),
+            ("surface", offset_of!(NvEvent, surface)),
+            ("node", offset_of!(NvEvent, node)),
+            ("event", offset_of!(NvEvent, event)),
+            ("flags", offset_of!(NvEvent, flags)),
+            ("payload", offset_of!(NvEvent, payload)),
+            ("bytes", offset_of!(NvEvent, bytes)),
         ],
     );
     check_layout(
-        "NveEventBatch",
-        size_of::<NveEventBatch>(),
-        align_of::<NveEventBatch>(),
+        "NvEventBatch",
+        size_of::<NvEventBatch>(),
+        align_of::<NvEventBatch>(),
         &[
-            ("events", offset_of!(NveEventBatch, events)),
-            ("bytes", offset_of!(NveEventBatch, bytes)),
-            ("event_count", offset_of!(NveEventBatch, event_count)),
-            ("bytes_len", offset_of!(NveEventBatch, bytes_len)),
+            ("events", offset_of!(NvEventBatch, events)),
+            ("bytes", offset_of!(NvEventBatch, bytes)),
+            ("event_count", offset_of!(NvEventBatch, event_count)),
+            ("bytes_len", offset_of!(NvEventBatch, bytes_len)),
         ],
     );
 
@@ -947,10 +947,10 @@ fn rust_offset_of_matches_c_offsetof_in_nve_abi_header() {
         .arg(format!("-I{}", dir.display()))
         .arg(&c_file)
         .output()
-        .expect("run clang to verify Rust offset_of! matches C offsetof in nve_abi.generated.h");
+        .expect("run clang to verify Rust offset_of! matches C offsetof in nv_abi.generated.h");
     assert!(
         check.status.success(),
-        "Rust offset_of! vs C nve_abi.generated.h offsetof mismatch:\nstdout:\n{}\nstderr:\n{}\nC source:\n{}",
+        "Rust offset_of! vs C nv_abi.generated.h offsetof mismatch:\nstdout:\n{}\nstderr:\n{}\nC source:\n{}",
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr),
         c_src
@@ -978,7 +978,7 @@ fn real_cross_language_cpp20_calls_generated_rust_vtable_end_to_end() {
     // 1. Compile generated `crypto_hybrid.generated.rs` as an rlib
     let hybrid_rlib = rustc.build_lib(&dir, "crypto_hybrid", &dir.join("crypto_hybrid.generated.rs"));
 
-    // 2. Compile a Rust staticlib exporting `nve_get_interface` backed by `build_crypto_vtable` & `build_video_surface_vtable`
+    // 2. Compile a Rust staticlib exporting `nv_get_interface` backed by `build_crypto_vtable` & `build_video_surface_vtable`
     let provider_rs = dir.join("provider.rs");
     std::fs::write(
         &provider_rs,
@@ -990,7 +990,7 @@ use crypto_hybrid::*;
 struct LiveCrypto;
 
 impl CryptoHybrid for LiveCrypto {
-    fn version(&mut self) -> String { "nve-hybrid-1.0".to_string() }
+    fn version(&mut self) -> String { "nv-hybrid-1.0".to_string() }
     fn add(&mut self, a: i64, b: i64) -> i64 { a + b }
     fn blake3(&mut self, data: &[u8]) -> Vec<u8> { data.iter().map(|b| b ^ 0x5A).collect() }
     fn hash_with(&mut self, algo: HashAlgorithm, data: &[u8]) -> DigestHeader {
@@ -1042,7 +1042,7 @@ impl CryptoHybrid for LiveCrypto {
             nonce: Some(1),
         }).collect())
     }
-    fn inspect_dynamic(&mut self, meta: NveHybridValue) -> NveHybridValue { meta }
+    fn inspect_dynamic(&mut self, meta: NvHybridValue) -> NvHybridValue { meta }
     fn transpose(&mut self, cursor: Cursor) -> Cursor {
         let cols = cursor.grid.first().map_or(0, Vec::len);
         let grid = (0..cols).map(|c| cursor.grid.iter().map(|row| row[c]).collect()).collect();
@@ -1087,17 +1087,17 @@ impl VideoSurfaceHybrid for LiveVideo {
         }
         Ok(frame)
     }
-    fn current_metadata(&mut self) -> NveHybridValue { self.props.metadata.clone() }
+    fn current_metadata(&mut self) -> NvHybridValue { self.props.metadata.clone() }
 }
 
-static CRYPTO_VTABLE: NveHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
-static VIDEO_VTABLE: NveHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
+static CRYPTO_VTABLE: NvHybridCryptoVTable = build_crypto_vtable::<LiveCrypto>();
+static VIDEO_VTABLE: NvHybridVideoSurfaceVTable = build_video_surface_vtable::<LiveVideo>();
 
 #[unsafe(no_mangle)]
-pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
+pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {
     match interface_id {
-        NVE_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NveHybridCryptoVTable).cast(),
-        NVE_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NveHybridVideoSurfaceVTable).cast(),
+        NV_HYBRID_CRYPTO_INTERFACE_ID => (&CRYPTO_VTABLE as *const NvHybridCryptoVTable).cast(),
+        NV_HYBRID_VIDEO_SURFACE_INTERFACE_ID => (&VIDEO_VTABLE as *const NvHybridVideoSurfaceVTable).cast(),
         _ => std::ptr::null(),
     }
 }
@@ -1124,9 +1124,9 @@ pub extern "C" fn nve_get_interface(interface_id: u32) -> *const c_void {
 #include "CryptoHybridSpec.generated.hpp"
 
 int main() {
-  using namespace nve::hybrid;
-  auto crypto = CryptoClient::resolve(&nve_get_interface);
-  assert(crypto.version() == "nve-hybrid-1.0");
+  using namespace nv::hybrid;
+  auto crypto = CryptoClient::resolve(&nv_get_interface);
+  assert(crypto.version() == "nv-hybrid-1.0");
   assert(crypto.add(19, 23) == 42);
 
   std::vector<uint8_t> input{0x10, 0x20, 0x30};
@@ -1174,16 +1174,16 @@ int main() {
   assert(batch.size() == 2 && batch[0].label == "one" && batch[1].label == "two");
   crypto.resetCache();
 
-  auto video = VideoSurfaceClient::resolve(&nve_get_interface);
+  auto video = VideoSurfaceClient::resolve(&nv_get_interface);
   VideoSurfaceProps props;
-  props.sourceUrl = "https://nve.dev/clip.mp4";
+  props.sourceUrl = "https://nv.dev/clips.mp4";
   props.muted = true;
   props.quality = VideoQuality::Uhd4k;
   video.setProps(props);
   video.seek(9876u);
   auto frame = video.captureFrame(FramePoint{5.0f, 9.0f});
   assert(frame.size() == 3 && frame[0] == 5 && frame[1] == 9 && frame[2] == 24);
-  // A dynamic value crosses as an `NveValue` tree and comes back byte-identical.
+  // A dynamic value crosses as an `NvValue` tree and comes back byte-identical.
   BinWriter dw;
   const auto dmap = dw.begin_map(2);
   dw.write_map_key("k");
@@ -1199,8 +1199,8 @@ int main() {
   assert(meta.has_value());
   assert(crypto.inspectDynamic(*meta) == *meta);
 
-  // Absent non-direct options cross as `Null`; present ones, `Bytes`, `Vec`, and `NveValue`
-  // props round-trip losslessly (nested `NveValue` is never double-wrapped as `Bytes`).
+  // Absent non-direct options cross as `Null`; present ones, `Bytes`, `Vec`, and `NvValue`
+  // props round-trip losslessly (nested `NvValue` is never double-wrapped as `Bytes`).
   props.posterUrl = "p.png";
   props.focusPoint = FramePoint{7.0f, 0.0f};
   props.drmKey = {0xAA, 0xBB};
@@ -1325,10 +1325,10 @@ const JNI_TEST_SUPPORT_H: &str = include_str!("fixtures/jni_test_support.h");
 #[test]
 fn explicit_interface_id_and_fixed_layout_static_asserts_work_in_hybrid_pipeline() {
     let spec_src = r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
     #[repr(C, align(16))]
-    #[nve_hybrid_struct(size = 16)]
+    #[nv_hybrid_struct(size = 16)]
     pub struct AlignedRect {
         #[offset(0)]
         pub x: f32,
@@ -1340,12 +1340,12 @@ pub mod ffi {
         pub h: f32,
     }
 
-    #[nve_hybrid_module(name = "FixedSurface", binding = "vtable", interface_id = 1)]
+    #[nv_hybrid_module(name = "FixedSurface", binding = "vtable", interface_id = 1)]
     pub trait FixedSurfaceSpec {
         fn bounds(&self) -> AlignedRect;
     }
 
-    #[nve_hybrid_module(name = "UserAnalytics")]
+    #[nv_hybrid_module(name = "UserAnalytics")]
     pub trait UserAnalyticsSpec {
         fn track(&self, code: u32) -> bool;
     }
@@ -1353,24 +1353,24 @@ pub mod ffi {
 "#;
 
     let spec = parse_hybrid_rust_spec(spec_src).expect("parse fixed interface_id + layout spec");
-    assert_eq!(spec.modules[0].interface_id(), nve_codegen::schema::hybrid::InterfaceId(1));
-    assert!(spec.modules[1].interface_id().raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
+    assert_eq!(spec.modules[0].interface_id(), nativeview_codegen::schema::hybrid::InterfaceId(1));
+    assert!(spec.modules[1].interface_id().raw() >= NV_HYBRID_INTERFACE_ID_BASE);
     assert_eq!(spec.structs[0].align, Some(16));
     assert_eq!(spec.structs[0].expected_size, Some(16));
     assert_eq!(spec.structs[0].fields[3].offset, Some(12));
 
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).unwrap();
     let abi_h = &cpp_out.files[0].content;
-    assert!(abi_h.contains("#define NVE_HYBRID_FIXED_SURFACE_INTERFACE_ID UINT32_C(0x00000001)"));
-    assert!(abi_h.contains("NVE_STATIC_ASSERT(sizeof(NveHybridAlignedRect) == 16u"));
-    assert!(abi_h.contains("NVE_STATIC_ASSERT(offsetof(NveHybridAlignedRect, h) == 12u"));
+    assert!(abi_h.contains("#define NV_HYBRID_FIXED_SURFACE_INTERFACE_ID UINT32_C(0x00000001)"));
+    assert!(abi_h.contains("NV_STATIC_ASSERT(sizeof(NvHybridAlignedRect) == 16u"));
+    assert!(abi_h.contains("NV_STATIC_ASSERT(offsetof(NvHybridAlignedRect, h) == 12u"));
 
     // Explicit interface_id = 0 must be rejected.
     let zero_id = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nve_hybrid_module(name = "InvalidZero", interface_id = 0)]
+    #[nv_hybrid_module(name = "InvalidZero", interface_id = 0)]
     pub trait InvalidZeroSpec {
         fn ping(&self) -> u32;
     }
@@ -1382,13 +1382,13 @@ pub mod ffi {
     // Duplicate explicit interface_id must be rejected.
     let dup_id = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nve_hybrid_module(name = "ModA", interface_id = 7)]
+    #[nv_hybrid_module(name = "ModA", interface_id = 7)]
     pub trait ModASpec {
         fn a(&self) -> u32;
     }
-    #[nve_hybrid_module(name = "ModB", interface_id = 7)]
+    #[nv_hybrid_module(name = "ModB", interface_id = 7)]
     pub trait ModBSpec {
         fn b(&self) -> u32;
     }
@@ -1401,11 +1401,11 @@ pub mod ffi {
 #[test]
 fn hybrid_emitters_escape_interpolation_quotes_and_newlines_across_all_6_targets() {
     let adversarial_spec = r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
     /// Doc line 1
     /// Doc line 2
-    #[nve_hybrid_view(name = "SafeBanner")]
+    #[nv_hybrid_view(name = "SafeBanner")]
     pub trait SafeBannerSpec {
         #[prop(default = "$HOME/${USER}")]
         fn env_template(&self) -> String;
@@ -1471,7 +1471,7 @@ pub mod ffi {
 #include <cassert>
 #include "SafeBannerHybridSpec.generated.hpp"
 void check() {
-  nve::hybrid::SafeBannerProps p;
+  nv::hybrid::SafeBannerProps p;
   assert(p.envTemplate == "$HOME/${USER}");
 }
 "#,
@@ -1513,10 +1513,10 @@ void check() {
         dart_out.write_to_dir(&lib_dir).unwrap();
         std::fs::write(
             dir.join("pubspec.yaml"),
-            "name: nve_adv_check\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\n",
+            "name: nv_adv_check\nenvironment:\n  sdk: '>=3.4.0 <4.0.0'\n",
         )
         .unwrap();
-        write_offline_dart_package_config(&dir, "nve_adv_check");
+        write_offline_dart_package_config(&dir, "nv_adv_check");
         let out = Command::new("dart")
             .args(["analyze", "--fatal-infos"])
             .arg(&dir)
@@ -1554,22 +1554,22 @@ fn fuzz_hybrid_parser_never_panics_on_adversarial_and_truncated_inputs() {
     // 2. Deep nesting & numeric edge cases (must return Err cleanly, never panic/stack overflow)
     let edge_cases = [
         format!(
-            "#[nve_hybrid_module(name = \"Deep\")] pub trait DeepSpec {{ fn f(&self) -> {}u32{}; }}",
+            "#[nv_hybrid_module(name = \"Deep\")] pub trait DeepSpec {{ fn f(&self) -> {}u32{}; }}",
             "Option<".repeat(256),
             ">".repeat(256)
         ),
         format!(
-            "#[nve_hybrid_module(name = \"Ptr\")] pub trait PtrSpec {{ fn f(&self) -> {}u8; }}",
+            "#[nv_hybrid_module(name = \"Ptr\")] pub trait PtrSpec {{ fn f(&self) -> {}u8; }}",
             "*const ".repeat(256)
         ),
         format!(
-            "#[nve_hybrid_module(name = \"Ref\")] pub trait RefSpec {{ fn f(&self) -> {}u8; }}",
+            "#[nv_hybrid_module(name = \"Ref\")] pub trait RefSpec {{ fn f(&self) -> {}u8; }}",
             "&".repeat(256)
         ),
-        "#[nve_hybrid_view(name = \"V\")] pub trait VSpec { #[prop(default = -999999999999999999999999)] fn x(&self) -> i64; }".to_owned(),
-        "#[nve_hybrid_enum] pub enum E { A = 4294967295, B }".to_owned(),
-        "#[nve_hybrid_enum] pub enum E { A = 9999999999999999999999999 }".to_owned(),
-        "#[nve_hybrid_module(name = \"M\")] #[nve_hybrid_view(name = \"V\")] pub trait Dual {}".to_owned(),
+        "#[nv_hybrid_view(name = \"V\")] pub trait VSpec { #[prop(default = -999999999999999999999999)] fn x(&self) -> i64; }".to_owned(),
+        "#[nv_hybrid_enum] pub enum E { A = 4294967295, B }".to_owned(),
+        "#[nv_hybrid_enum] pub enum E { A = 9999999999999999999999999 }".to_owned(),
+        "#[nv_hybrid_module(name = \"M\")] #[nv_hybrid_view(name = \"V\")] pub trait Dual {}".to_owned(),
         "\"\\".to_owned(),
         "/* /* nested unclosed".to_owned(),
         "0x".to_owned(),
@@ -1587,14 +1587,14 @@ fn fuzz_hybrid_parser_never_panics_on_adversarial_and_truncated_inputs() {
 
     // 3. 1,200 deterministic PRNG adversarial token streams
     let tokens: &[&str] = &[
-        "#[nve_hybrid_enum]",
-        "#[nve_hybrid_struct]",
-        "#[nve_hybrid_union]",
-        "#[nve_hybrid_module(name = \"M\")]",
-        "#[nve_hybrid_view(name = \"V\")]",
-        "#[nve_hybrid_const]",
-        "#[nve_hybrid_alias]",
-        "#[nve_hybrid_c_fn]",
+        "#[nv_hybrid_enum]",
+        "#[nv_hybrid_struct]",
+        "#[nv_hybrid_union]",
+        "#[nv_hybrid_module(name = \"M\")]",
+        "#[nv_hybrid_view(name = \"V\")]",
+        "#[nv_hybrid_const]",
+        "#[nv_hybrid_alias]",
+        "#[nv_hybrid_c_fn]",
         "#[prop(default = \"$HOME/${x}\")]",
         "#[prop(default = -1)]",
         "#[event]",
@@ -1620,7 +1620,7 @@ fn fuzz_hybrid_parser_never_panics_on_adversarial_and_truncated_inputs() {
         "u64",
         "f32",
         "String",
-        "NveValue",
+        "NvValue",
         "{",
         "}",
         "(",

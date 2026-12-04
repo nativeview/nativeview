@@ -1,19 +1,19 @@
 [package]
-name = "nve-video"
+name = "nativeview-video"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE cross-platform video player module: Direct-FFI control plane (0x001C), slim SSR-bootstrap VideoPlayer table, URI validation policy, and MemoryVideo backend"
+description = "Standalone opt-in NV cross-platform video player module: Direct-FFI control plane (0x001C), slim SSR-bootstrap VideoPlayer table, URI validation policy, and MemoryVideo backend"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-media-fit = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -25,34 +25,34 @@ harness = false
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveVideoApple"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewVideoApple"
 host_module = "video"
 tables = ["VideoPlayer"]
 
-[package.metadata.nve.direct_host]
+[package.metadata.nativeview.direct_host]
 optional = true
 
-[package.metadata.nve.direct_host.apple]
+[package.metadata.nativeview.direct_host.apple]
 subdir = "video/apple"
-guard_target = "nve::video_view_apple"
-target = "nve::video_view_apple"
-raw_targets = ["nve_video_apple", "nve_video_view_apple"]
-include = "\"NveVideoApple.h\""
-members = "  nve::video::apple::AppleVideoHost video_;\n  nve::hybrid::VideoHostRegistration video_reg_{video_};\n"
+guard_target = "nv::video_view_apple"
+target = "nv::video_view_apple"
+raw_targets = ["nv_video_apple", "nv_video_view_apple"]
+include = "\"NativeViewVideoApple.h\""
+members = "  nv::video::apple::AppleVideoHost video_;\n  nv::hybrid::VideoHostRegistration video_reg_{video_};\n"
 register = "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 activate = "    video_.setEventSink(sink);\n"
-unregister = "    video_.setEventSink(NveDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
+unregister = "    video_.setEventSink(NvDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
 apple_host_only = true
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "video/apple"
-target = "nve::video_view_apple"
-raw_targets = ["nve_video_apple", "nve_video_view_apple"]
-header = "\"NveAppleVideoPlayerView.h\""
+target = "nv::video_view_apple"
+raw_targets = ["nv_video_apple", "nv_video_view_apple"]
+header = "\"NvAppleVideoPlayerView.h\""
 objc = true
-factory = "nve::video::apple::make_video_table_plugin"
+factory = "nv::video::apple::make_video_table_plugin"

@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 use wayland_client::protocol::{
     wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard, wl_pointer,
     wl_registry, wl_seat,
@@ -344,7 +344,7 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandState {
                         // Large payloads write on a detached helper thread so a slow consumer never
                         // stalls our Wayland dispatch loop.
                         let _ = thread::Builder::new()
-                            .name("nve-wl-clip-send".into())
+                            .name("nv-wl-clip-send".into())
                             .spawn(move || {
                                 let mut file = File::from(fd);
                                 let _ = file.write_all(&bytes);
@@ -406,7 +406,7 @@ impl WaylandClipboard {
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), ServiceError>>(1);
 
         let handle = thread::Builder::new()
-            .name("nve-wl-clipboard".into())
+            .name("nv-wl-clipboard".into())
             .spawn(move || {
                 run_wayland_worker(conn, wake_read, worker_queue, ready_tx);
             })

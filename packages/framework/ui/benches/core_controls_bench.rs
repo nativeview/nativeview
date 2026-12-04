@@ -15,7 +15,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::Criterion;
-    use nve_ui::{radio_nav_index, ListOption, SliderRange, TypeaheadBuffer};
+    use nativeview_ui::{radio_nav_index, ListOption, SliderRange, TypeaheadBuffer};
 
     /// 1k labels mixing Latin, Greek, Cyrillic and CJK so case folding is exercised.
     pub fn unicode_options(n: usize) -> Vec<ListOption> {

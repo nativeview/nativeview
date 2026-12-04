@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
-use nve_app_scene::{
+use nativeview_abi::SurfaceId;
+use nativeview_app_scene::{
     AppPresence, AppSceneCapabilities, DirectAppSceneClient, DisplayInfo, FlyoutChrome,
     FlyoutSizing, ScreenRect, Size2f, SurfaceMaterial, SurfaceOpenSpec,
 };
-use nve_desktop_menu::{DirectDesktopMenuClient, TrayAnchorRect};
-use nve_dioxus::{DirectHostHandle, SharedAtom};
+use nativeview_desktop_menu::{DirectDesktopMenuClient, TrayAnchorRect};
+use nativeview_dioxus::{DirectHostHandle, SharedAtom};
 
 pub const TRAY_ID: u32 = 1;
 pub const MENU_ITEM_OPEN_FLYOUT: u32 = 100;
@@ -18,7 +18,7 @@ pub const MENU_ITEM_SEPARATOR: u32 = 103;
 pub const MENU_ITEM_QUIT: u32 = 104;
 
 /// Reactive cross-surface state shared across `"controller"`, `"popover"`, `"settings"`,
-/// `"sheet"`, and `"pip"` inside the same `NveAppModule`.
+/// `"sheet"`, and `"pip"` inside the same `NvAppModule`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorMetrics {
     pub cpu_pct: u8,
@@ -121,7 +121,7 @@ impl MonitorMetrics {
     }
 }
 
-/// Process-wide reactive state shared across all surfaces in the same `NveAppModule`.
+/// Process-wide reactive state shared across all surfaces in the same `NvAppModule`.
 pub static MONITOR_STATE: SharedAtom<MonitorMetrics> = SharedAtom::new(MonitorMetrics::default);
 
 /// Cycles `AppPresence` deterministically: `Adaptive` -> `Accessory` -> `Standard` -> `Adaptive`.
@@ -153,7 +153,7 @@ pub fn popover_flyout_spec(
 
 #[must_use]
 pub fn popover_primary_fallback_spec() -> SurfaceOpenSpec {
-    SurfaceOpenSpec::primary("popover", "NVE App Scene Demo", 380.0, 420.0)
+    SurfaceOpenSpec::primary("popover", "NV App Scene Demo", 380.0, 420.0)
 }
 
 #[must_use]

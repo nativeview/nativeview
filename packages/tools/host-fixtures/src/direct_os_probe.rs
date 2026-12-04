@@ -1,7 +1,7 @@
-//! `nve_direct_os_probe_get_interface`: live `NVE_IFACE_DIRECT_HOST` probe app exported by
-//! `libnve_host_fixture_app` so foreign host suites (Dart/Flutter, Swift, JNI, C++) can exercise
+//! `nv_direct_os_probe_get_interface`: live `NV_IFACE_DIRECT_HOST` probe app exported by
+//! `libnativeview_host_fixture_app` so foreign host suites (Dart/Flutter, Swift, JNI, C++) can exercise
 //! every Direct-FFI OS module (`clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`,
-//! `system-env`) end-to-end across `libnve_runtime` v8, including async completion, explicit
+//! `system-env`) end-to-end across `libnv_runtime` v8, including async completion, explicit
 //! cancellation, retained `DirectEventHub` snapshot replay, and `unregister_host_ops`.
 
 #[path = "direct_os_probe_cmds.rs"]
@@ -9,18 +9,18 @@ mod cmds;
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    BinWriter, EventBatchBuf, FrameId, HostServiceId, LocalAsyncTable, NodeId, NveDirectHostEnv,
-    NveModStatus, NvePropsRef, SurfaceId, TimestampUs, ValidatedEvents,
+use nativeview_abi::{
+    BinWriter, EventBatchBuf, FrameId, HostServiceId, LocalAsyncTable, NodeId, NvDirectHostEnv,
+    NvModStatus, NvPropsRef, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_engine::NveApp;
-use nve_linking::spec::LinkingBackend as _;
-use nve_linking::{
-    DirectLinkingClient, EVENT_URL_RECEIVED, NVE_MOD_LINKING_SERVICE_ID,
+use nativeview_engine::NvApp;
+use nativeview_linking::spec::LinkingBackend as _;
+use nativeview_linking::{
+    DirectLinkingClient, EVENT_URL_RECEIVED, NV_MOD_LINKING_SERVICE_ID,
 };
-use nve_system_env::{
+use nativeview_system_env::{
     decode_system_env_locale_changed, decode_system_env_theme_changed, TextDirection,
-    EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub(super) type PendingEventQueue = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
 pub(super) struct DirectOsProbeApp {
     pub(super) surface_id: SurfaceId,
-    pub(super) direct_env: Option<NveDirectHostEnv>,
+    pub(super) direct_env: Option<NvDirectHostEnv>,
     pub(super) local_async: Arc<LocalAsyncTable>,
     pub(super) async_events: PendingEventQueue,
     pub(super) last_async: Option<(AsyncModuleKind, u64)>,
@@ -59,7 +59,7 @@ impl DirectOsProbeApp {
         had
     }
 
-    pub(super) fn push_status(&mut self, name: &str, status: NveModStatus) {
+    pub(super) fn push_status(&mut self, name: &str, status: NvModStatus) {
         let mut w = BinWriter::with_capacity(32);
         w.map(|m| {
             m.key("status").i64(i64::from(status.as_i32()));
@@ -79,16 +79,16 @@ impl DirectOsProbeApp {
     }
 }
 
-pub(super) fn status_code(res: Result<(), NveModStatus>) -> i32 {
+pub(super) fn status_code(res: Result<(), NvModStatus>) -> i32 {
     match res {
-        Ok(()) => NveModStatus::Ok.as_i32(),
+        Ok(()) => NvModStatus::Ok.as_i32(),
         Err(st) => st.as_i32(),
     }
 }
 
-pub(super) fn status_code_val<T>(res: &Result<T, NveModStatus>) -> i32 {
+pub(super) fn status_code_val<T>(res: &Result<T, NvModStatus>) -> i32 {
     match res {
-        Ok(_) => NveModStatus::Ok.as_i32(),
+        Ok(_) => NvModStatus::Ok.as_i32(),
         Err(st) => st.as_i32(),
     }
 }
@@ -97,7 +97,7 @@ pub(super) fn text_direction_u8(v: TextDirection) -> u8 {
     v as u8
 }
 
-impl NveApp for DirectOsProbeApp {
+impl NvApp for DirectOsProbeApp {
     fn create(surface_id: SurfaceId) -> Self {
         Self {
             surface_id,
@@ -118,7 +118,7 @@ impl NveApp for DirectOsProbeApp {
         false
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         if env.is_none() {
             self.local_async.clear();
             self.last_async = None;
@@ -144,7 +144,7 @@ impl NveApp for DirectOsProbeApp {
         flags: u32,
         payload: &[u8],
     ) -> bool {
-        if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+        if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
@@ -163,7 +163,7 @@ impl NveApp for DirectOsProbeApp {
             let out = w.finish().unwrap_or_default();
             self.push_event("direct_theme", &out);
             return true;
-        } else if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+        } else if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_LOCALE_CHANGED
             && let Ok(ev) = decode_system_env_locale_changed(payload)
         {
@@ -182,7 +182,7 @@ impl NveApp for DirectOsProbeApp {
             let out = w.finish().unwrap_or_default();
             self.push_event("direct_locale", &out);
             return true;
-        } else if service_id == NVE_MOD_LINKING_SERVICE_ID
+        } else if service_id == NV_MOD_LINKING_SERVICE_ID
             && event_id == EVENT_URL_RECEIVED
             && payload.is_empty()
         {
@@ -210,7 +210,7 @@ impl NveApp for DirectOsProbeApp {
         false
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         let Some(cmd) = props.get("cmd").and_then(|v| v.as_str()) else {
             return false;
         };
@@ -239,4 +239,4 @@ impl NveApp for DirectOsProbeApp {
     }
 }
 
-nve_engine::export_nve_app!(DirectOsProbeApp, symbol = nve_direct_os_probe_get_interface);
+nativeview_engine::export_nv_app!(DirectOsProbeApp, symbol = nv_direct_os_probe_get_interface);

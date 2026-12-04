@@ -13,26 +13,26 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_abi::InteractionEvent;
-    use nve_engine::Viewport;
-    use nve_layout::{
+    use nativeview_abi::InteractionEvent;
+    use nativeview_engine::Viewport;
+    use nativeview_layout::{
         DisplayEnv, LaidOutScene, PressOutcome, PressedOverlay, TaffyStoreLayout, TopLayerIndex,
         hide_popovers_until,
     };
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
         Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Visual,
         core_realization_order,
     };
 
-    use nve_test_support::count_allocs;
+    use nativeview_test_support::count_allocs;
 
     const VIEWPORT: Viewport = Viewport {
         width: 1280.0,
@@ -109,7 +109,7 @@ mod native {
         let list = tx.create();
         let rows: Vec<NodeId> = (0..10_000).map(|_| tx.create()).collect();
         let outside = tx.create();
-        let open_in = |tx: &mut nve_store::Transaction<'_>, parent: NodeId| {
+        let open_in = |tx: &mut nativeview_store::Transaction<'_>, parent: NodeId| {
             let ov = tx.create();
             tx.edit::<Overlay>(ov)
                 .layer(OverlayLayer::Popover)
@@ -244,7 +244,7 @@ mod native {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     native::benches();
     criterion::Criterion::default()
         .configure_from_args()

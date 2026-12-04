@@ -4,10 +4,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
-use nve_query::{
+use nativeview_query::{
     ManualClock, QueryClient, QueryClientConfig, QueryMode, QueryOptions, Shared,
 };
-use nve_rpc::{CallReply, CborCodec, RpcCodec, RpcError, RpcStatus, Tag64};
+use nativeview_rpc::{CallReply, CborCodec, RpcCodec, RpcError, RpcStatus, Tag64};
 
 use crate::{block_on, DemoErr, Item, ListItems, RenameInput, RenameItem, ScriptedTransport};
 

@@ -3,12 +3,12 @@
  * `DirectWasmSinkTable`, `DirectByteTransport`, `DirectEventBus`, and strict codec/slice helpers).
  */
 import {
-  NVE_DIRECT_BATCH_HEADER_SIZE,
-  NVE_DIRECT_BATCH_MAX_BYTES,
-  NVE_DIRECT_BATCH_MAX_OPS,
-  NVE_DIRECT_BATCH_NO_OP_INDEX,
-  NVE_DIRECT_BATCH_VERSION,
-} from './generated/nve_abi.generated.ts';
+  NV_DIRECT_BATCH_HEADER_SIZE,
+  NV_DIRECT_BATCH_MAX_BYTES,
+  NV_DIRECT_BATCH_MAX_OPS,
+  NV_DIRECT_BATCH_NO_OP_INDEX,
+  NV_DIRECT_BATCH_VERSION,
+} from './generated/nv_abi.generated.ts';
 import { Key64 } from './key64.ts';
 import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
 import { WireCodecError, WireReader, WireWriter } from './wire_codec.ts';
@@ -110,8 +110,8 @@ export type WasmSyncSinkFn = (ptr: number, len: number) => void;
 export type WasmAsyncDoneFn = (requestId: bigint, status: number, ptr: number, len: number) => void;
 
 /**
- * Callback table bridging real `wasm32` `"nve_direct"` imported trampolines (`nve_wasm_bytes_sink`
- * and `nve_wasm_async_done`) to generated `<Pascal>DirectWasmClient` calls via integer `u32` IDs.
+ * Callback table bridging real `wasm32` `"nv_direct"` imported trampolines (`nv_wasm_bytes_sink`
+ * and `nv_wasm_async_done`) to generated `<Pascal>DirectWasmClient` calls via integer `u32` IDs.
  */
 export class DirectWasmSinkTable {
   private nextId = 1;
@@ -134,20 +134,20 @@ export class DirectWasmSinkTable {
   }
 
   imports(): {
-    nve_direct: {
-      nve_wasm_bytes_sink: (cbId: number, ptr: number, len: number) => void;
-      nve_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number) => void;
+    nv_direct: {
+      nv_wasm_bytes_sink: (cbId: number, ptr: number, len: number) => void;
+      nv_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number) => void;
     };
   } {
     return {
-      nve_direct: {
-        nve_wasm_bytes_sink: (cbId: number, ptr: number, len: number): void => {
+      nv_direct: {
+        nv_wasm_bytes_sink: (cbId: number, ptr: number, len: number): void => {
           const fn = this.syncSinks.get(cbId >>> 0);
           if (fn !== void 0) {
             fn(ptr >>> 0, len >>> 0);
           }
         },
-        nve_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number): void => {
+        nv_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number): void => {
           const id = cbId >>> 0;
           const fn = this.asyncSinks.get(id);
           if (fn !== void 0) {
@@ -293,7 +293,7 @@ export class BatchReplyTable {
   }
 
   static parse(bytes: Uint8Array, batchGen: number, expectedReplies: number): BatchReplyTable {
-    if (bytes.byteLength > NVE_DIRECT_BATCH_MAX_BYTES) {
+    if (bytes.byteLength > NV_DIRECT_BATCH_MAX_BYTES) {
       throw new BatchError(ModStatus.Codec, null, 'batch reply buffer exceeds max bytes');
     }
     if (bytes.byteLength === 0) {
@@ -304,7 +304,7 @@ export class BatchReplyTable {
       throw new BatchError(ModStatus.Codec, null, 'unexpected or truncated batch reply buffer');
     }
     const replyCount = readLeU32At(bytes, bytes.byteLength - 4);
-    if (replyCount === 0 || replyCount > NVE_DIRECT_BATCH_MAX_OPS || replyCount !== expectedReplies) {
+    if (replyCount === 0 || replyCount > NV_DIRECT_BATCH_MAX_OPS || replyCount !== expectedReplies) {
       throw new BatchError(ModStatus.Codec, null, 'batch reply count mismatch');
     }
     const trailerBytes = (replyCount + 2) * 4;
@@ -405,12 +405,12 @@ export class BatchReplyWriter {
   }
 
   writeReply(opcode: number, encode: (w: WireWriter) => void): void {
-    if (this.failed || this.finished || this.offsets.length >= NVE_DIRECT_BATCH_MAX_OPS) {
+    if (this.failed || this.finished || this.offsets.length >= NV_DIRECT_BATCH_MAX_OPS) {
       this.failed = true;
       throw new BatchError(ModStatus.Codec, null, 'batch reply overflow');
     }
     const payloadOff = this.writer.size - this.prefixLen;
-    if (payloadOff > NVE_DIRECT_BATCH_MAX_BYTES) {
+    if (payloadOff > NV_DIRECT_BATCH_MAX_BYTES) {
       this.failed = true;
       throw new BatchError(ModStatus.Codec, null, 'batch reply exceeds max bytes');
     }
@@ -422,7 +422,7 @@ export class BatchReplyWriter {
       this.failed = true;
       throw err;
     }
-    if (this.writer.size - this.prefixLen > NVE_DIRECT_BATCH_MAX_BYTES) {
+    if (this.writer.size - this.prefixLen > NV_DIRECT_BATCH_MAX_BYTES) {
       this.failed = true;
       throw new BatchError(ModStatus.Codec, null, 'batch reply exceeds max bytes');
     }
@@ -437,7 +437,7 @@ export class BatchReplyWriter {
       if (this.offsets.length > 0) {
         const trailerStart = this.writer.size - this.prefixLen;
         const trailerBytes = (this.offsets.length + 2) * 4;
-        if (trailerStart > NVE_DIRECT_BATCH_MAX_BYTES || trailerBytes > NVE_DIRECT_BATCH_MAX_BYTES - trailerStart) {
+        if (trailerStart > NV_DIRECT_BATCH_MAX_BYTES || trailerBytes > NV_DIRECT_BATCH_MAX_BYTES - trailerStart) {
           this.failed = true;
           throw new BatchError(ModStatus.Codec, null, 'batch reply trailer exceeds max bytes');
         }
@@ -454,7 +454,7 @@ export class BatchReplyWriter {
 
 /** Writes the 16-byte `#[batchable]` command-buffer header using 53-bit-safe `Key64` halves. */
 export function writeBatchHeader(w: WireWriter, opCount: number, schemaHash: Key64): void {
-  w.putU8(NVE_DIRECT_BATCH_VERSION);
+  w.putU8(NV_DIRECT_BATCH_VERSION);
   w.putU8(0);
   w.putU16(0);
   w.putU32(opCount);
@@ -467,13 +467,13 @@ export function readBatchHeader(
   cmds: Uint8Array,
   expectedSchemaHash: Key64,
 ): { opCount: number; reader: WireReader } {
-  if (cmds.byteLength > NVE_DIRECT_BATCH_MAX_BYTES) {
+  if (cmds.byteLength > NV_DIRECT_BATCH_MAX_BYTES) {
     throw new BatchError(ModStatus.Codec, null, 'batch exceeds max bytes');
   }
   if (cmds.byteLength === 0) {
     return { opCount: 0, reader: new WireReader(new Uint8Array(0)) };
   }
-  if (cmds.byteLength < NVE_DIRECT_BATCH_HEADER_SIZE) {
+  if (cmds.byteLength < NV_DIRECT_BATCH_HEADER_SIZE) {
     throw new BatchError(ModStatus.Codec, null, 'truncated batch header');
   }
   const r = new WireReader(cmds);
@@ -483,13 +483,13 @@ export function readBatchHeader(
   const opCount = r.readU32();
   const hashLo = r.readU32();
   const hashHi = r.readU32();
-  if (version !== NVE_DIRECT_BATCH_VERSION || flags !== 0 || reserved !== 0) {
+  if (version !== NV_DIRECT_BATCH_VERSION || flags !== 0 || reserved !== 0) {
     throw new BatchError(ModStatus.Codec, null, 'invalid batch header');
   }
   if (hashLo !== expectedSchemaHash.lo || hashHi !== expectedSchemaHash.hi) {
     throw new BatchError(ModStatus.SchemaMismatch, null, 'batch schema hash mismatch');
   }
-  if (opCount > NVE_DIRECT_BATCH_MAX_OPS || opCount * 2 > r.remaining) {
+  if (opCount > NV_DIRECT_BATCH_MAX_OPS || opCount * 2 > r.remaining) {
     throw new BatchError(ModStatus.Codec, null, 'invalid batch op count');
   }
   if (opCount === 0 && r.remaining !== 0) {
@@ -539,7 +539,7 @@ export function decodeWireBatchReply(reply: Uint8Array, hasStringErr: boolean): 
     if (status >= 0) {
       throw new BatchError(ModStatus.Codec, null, 'invalid non-negative batch error status');
     }
-    const opIndex = failedOp === NVE_DIRECT_BATCH_NO_OP_INDEX ? null : failedOp;
+    const opIndex = failedOp === NV_DIRECT_BATCH_NO_OP_INDEX ? null : failedOp;
     throw new BatchError(status, opIndex, detail);
   }
   throw new BatchError(ModStatus.Codec, null, `invalid batch reply frame tag ${tag}`);

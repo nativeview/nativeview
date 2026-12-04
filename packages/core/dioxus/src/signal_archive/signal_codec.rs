@@ -1,4 +1,4 @@
-//! Typed `SignalCodec` trait and primitive implementations for `nve-dioxus::signal_archive`.
+//! Typed `SignalCodec` trait and primitive implementations for `nativeview-dioxus::signal_archive`.
 
 use super::SignalValue;
 
@@ -8,7 +8,7 @@ pub trait SignalCodec: Sized {
     fn from_signal_value(value: &SignalValue) -> Option<Self>;
 }
 
-/// Wrapper type for storing validated `NveBinValue` bytes inside a [`super::SignalRegistry`] slot.
+/// Wrapper type for storing validated `NvBinValue` bytes inside a [`super::SignalRegistry`] slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinValueSlot(pub Vec<u8>);
 

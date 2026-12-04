@@ -3,7 +3,7 @@ import 'package:test/test.dart';
 import 'src/blur_suite.dart';
 
 void main() {
-  test('BlurSurfaceTable mirror and nveBlurSigma suite', () {
+  test('BlurSurfaceTable mirror and nvBlurSigma suite', () {
     final c = BlurCheck();
     runBlurSuite(c);
     expect(c.failed, 0, reason: c.failures.join('\n'));

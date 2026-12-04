@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NVE_POINTER_TYPE_MOUSE, NodeId, SurfaceId,
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, InteractionEvent, NV_POINTER_TYPE_MOUSE, NodeId, SurfaceId,
     TimestampUs,
 };
 
@@ -66,11 +66,11 @@ fn kind_mask_skips_hooks_and_non_interaction_events_reach_none() {
 
     let mut text = EventBatchBuf::new();
     text.push_table_event_text(
-        nve_abi::Key64::of("test.non_interaction"),
+        nativeview_abi::Key64::of("test.non_interaction"),
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
-        nve_abi::EventId(1),
+        nativeview_abi::EventId(1),
         EventFlags::EMPTY,
         [0; 6],
         "x",
@@ -83,7 +83,7 @@ fn kind_mask_skips_hooks_and_non_interaction_events_reach_none() {
     let mut moves = EventBatchBuf::new();
     moves.push_pointer_ex(
         SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1,
-        0, NVE_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+        0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
     );
     let ev = moves.as_validated().get(0).expect("event");
     let mut chain = InterceptorChain::<u32>::new();

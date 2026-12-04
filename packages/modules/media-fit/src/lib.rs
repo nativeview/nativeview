@@ -1,11 +1,11 @@
 //! Zero-platform-dependency shared [`ImageFit`], [`ImageSampling`], and pure placement/sampling
-//! math consumed by `nve-image`, `nve-video`, `nve-camera`, and native hosts.
+//! math consumed by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and native hosts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod place;
 
-use nve_store::WordEnum;
+use nativeview_store::WordEnum;
 
 pub use place::{
     compute_matrix_sampling_flags, compute_placement, compute_placement_scaled,
@@ -13,7 +13,7 @@ pub use place::{
     ResolvedSampling,
 };
 
-/// Aspect-preserving media fit mode shared across `nve.image`, video, and camera surfaces.
+/// Aspect-preserving media fit mode shared across `nv.image`, video, and camera surfaces.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -27,7 +27,7 @@ pub enum ImageFit {
 }
 
 impl ImageFit {
-    /// Parses a CSS/NVE `object-fit` / `fit` string token.
+    /// Parses a CSS/NV `object-fit` / `fit` string token.
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("cover") {
@@ -59,7 +59,7 @@ pub enum ImageSampling {
 }
 
 impl ImageSampling {
-    /// Parses a CSS/NVE `image-rendering` / `sampling` string token.
+    /// Parses a CSS/NV `image-rendering` / `sampling` string token.
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("auto") {

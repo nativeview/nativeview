@@ -1,10 +1,10 @@
-//! Span-based typed attribute & `nve_style: TypedStyle::...` builder chain diffs:
+//! Span-based typed attribute & `nv_style: TypedStyle::...` builder chain diffs:
 //! literal-leaf edits, shape guards, grouping, overlap protection, coordinates, and binary
 //! `RowPatch` lowering (including untagged elements without `test_id`).
 
-use nve_engine::hot_patch_template_key;
-use nve_store::{Length, Rgba};
-use nve_tables::tables::{
+use nativeview_engine::hot_patch_template_key;
+use nativeview_store::{Length, Rgba};
+use nativeview_tables::tables::{
     AlignItems, CursorKind, Display, FlexDirection, Interaction, JustifyContent, Layout, Overflow,
     Position, TextAlign, TextDecoration, Typography, Visual, WhiteSpace,
 };
@@ -23,7 +23,7 @@ fn enum_v(ty: &str, variant: &str) -> V {
 }
 
 #[test]
-fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
+fn standalone_numeric_and_nv_style_chain_edits_lower_to_binary_row_patch() {
     let check = |old_attr: &str, new_attr: &str, name: &str, typed: V| {
         let (old, new) = (element_with(old_attr), element_with(new_attr));
         let (patch, mut messages) = expect_tier1(diff_rsx_source("demo.rs", &old, &new, 7));
@@ -42,7 +42,7 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
         msg
     };
 
-    // Standalone numeric attrs handled directly by `NveMutationWriter`.
+    // Standalone numeric attrs handled directly by `NvMutationWriter`.
     assert_eq!(
         check("margin: 8.0,", "margin: -8.0,", "margin", V::Float(-8.0)).prop(Layout::MARGIN_TOP),
         Some(Length::points(-8.0))
@@ -107,11 +107,11 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
         Some(Length::points(15.0))
     );
 
-    // `nve_style: TypedStyle::...` literal builder chains.
+    // `nv_style: TypedStyle::...` literal builder chains.
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().width(Dimension::Points(8.0)),",
-            "nve_style: TypedStyle::new().width(Dimension::Points(12.0)),",
+            "nv_style: TypedStyle::new().width(Dimension::Points(8.0)),",
+            "nv_style: TypedStyle::new().width(Dimension::Points(12.0)),",
             "width",
             V::LengthPx(12.0)
         )
@@ -120,8 +120,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().width_pct(25.0),",
-            "nve_style: TypedStyle::new().width_pct(50.0),",
+            "nv_style: TypedStyle::new().width_pct(25.0),",
+            "nv_style: TypedStyle::new().width_pct(50.0),",
             "width",
             V::Float(50.0)
         )
@@ -130,8 +130,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().padding_xy(10.0, 6.0),",
-            "nve_style: TypedStyle::new().padding_xy(18.0, 6.0),",
+            "nv_style: TypedStyle::new().padding_xy(10.0, 6.0),",
+            "nv_style: TypedStyle::new().padding_xy(18.0, 6.0),",
             "padding-horizontal",
             V::Float(18.0)
         )
@@ -140,8 +140,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().margin_xy(4.0, 8.0),",
-            "nve_style: TypedStyle::new().margin_xy(4.0, -2.0),",
+            "nv_style: TypedStyle::new().margin_xy(4.0, 8.0),",
+            "nv_style: TypedStyle::new().margin_xy(4.0, -2.0),",
             "margin-vertical",
             V::Float(-2.0)
         )
@@ -150,8 +150,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().bg(ColorRgba::rgb(10, 20, 30)),",
-            "nve_style: TypedStyle::new().bg(ColorRgba::rgb(255, 0, 128)),",
+            "nv_style: TypedStyle::new().bg(ColorRgba::rgb(10, 20, 30)),",
+            "nv_style: TypedStyle::new().bg(ColorRgba::rgb(255, 0, 128)),",
             "background-color",
             V::Rgba {
                 r: 255,
@@ -165,8 +165,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().border(1.0, ColorRgba::rgb(1, 2, 3)),",
-            "nve_style: TypedStyle::new().border(1.0, ColorRgba::rgb(4, 5, 6)),",
+            "nv_style: TypedStyle::new().border(1.0, ColorRgba::rgb(1, 2, 3)),",
+            "nv_style: TypedStyle::new().border(1.0, ColorRgba::rgb(4, 5, 6)),",
             "border-color",
             V::Rgba { r: 4, g: 5, b: 6, a: 255 }
         )
@@ -175,8 +175,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().color(ColorRgba::rgba(0, 0, 0, 0)),",
-            "nve_style: TypedStyle::new().color(ColorRgba::rgba(0, 0, 0, 128)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgba(0, 0, 0, 0)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgba(0, 0, 0, 128)),",
             "color",
             V::Rgba { r: 0, g: 0, b: 0, a: 128 }
         )
@@ -185,8 +185,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().font_weight(400),",
-            "nve_style: TypedStyle::new().font_weight(600),",
+            "nv_style: TypedStyle::new().font_weight(400),",
+            "nv_style: TypedStyle::new().font_weight(600),",
             "font-weight",
             V::Int(600)
         )
@@ -195,8 +195,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Column),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Column),",
             "flex-direction",
             enum_v("FlexDirection", "Column")
         )
@@ -205,8 +205,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().justify(FlexJustify::FlexStart),",
-            "nve_style: TypedStyle::new().justify(FlexJustify::SpaceBetween),",
+            "nv_style: TypedStyle::new().justify(FlexJustify::FlexStart),",
+            "nv_style: TypedStyle::new().justify(FlexJustify::SpaceBetween),",
             "justify-content",
             enum_v("FlexJustify", "SpaceBetween")
         )
@@ -215,8 +215,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().align(FlexAlign::Center),",
-            "nve_style: TypedStyle::new().align(FlexAlign::FlexEnd),",
+            "nv_style: TypedStyle::new().align(FlexAlign::Center),",
+            "nv_style: TypedStyle::new().align(FlexAlign::FlexEnd),",
             "align-items",
             enum_v("FlexAlign", "FlexEnd")
         )
@@ -225,8 +225,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().position(PositionMode::Relative),",
-            "nve_style: TypedStyle::new().position(PositionMode::Absolute),",
+            "nv_style: TypedStyle::new().position(PositionMode::Relative),",
+            "nv_style: TypedStyle::new().position(PositionMode::Absolute),",
             "position",
             enum_v("PositionMode", "Absolute")
         )
@@ -235,8 +235,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().display(Display::Flex),",
-            "nve_style: TypedStyle::new().display(Display::None),",
+            "nv_style: TypedStyle::new().display(Display::Flex),",
+            "nv_style: TypedStyle::new().display(Display::None),",
             "display",
             enum_v("Display", "None")
         )
@@ -245,8 +245,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().white_space(WhiteSpace::Normal),",
-            "nve_style: TypedStyle::new().white_space(WhiteSpace::NoWrap),",
+            "nv_style: TypedStyle::new().white_space(WhiteSpace::Normal),",
+            "nv_style: TypedStyle::new().white_space(WhiteSpace::NoWrap),",
             "white-space",
             enum_v("WhiteSpace", "NoWrap")
         )
@@ -255,8 +255,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().overflow_x(Overflow::Visible),",
-            "nve_style: TypedStyle::new().overflow_x(Overflow::Hidden),",
+            "nv_style: TypedStyle::new().overflow_x(Overflow::Visible),",
+            "nv_style: TypedStyle::new().overflow_x(Overflow::Hidden),",
             "overflow-x",
             enum_v("Overflow", "Hidden")
         )
@@ -265,8 +265,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().text_decoration(TextDecoration::EMPTY),",
-            "nve_style: TypedStyle::new().text_decoration(TextDecoration::UNDERLINE),",
+            "nv_style: TypedStyle::new().text_decoration(TextDecoration::EMPTY),",
+            "nv_style: TypedStyle::new().text_decoration(TextDecoration::UNDERLINE),",
             "text-decoration",
             enum_v("TextDecoration", "UNDERLINE")
         )
@@ -275,8 +275,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().inset_top_px(4.0),",
-            "nve_style: TypedStyle::new().inset_top_px(-6.5),",
+            "nv_style: TypedStyle::new().inset_top_px(4.0),",
+            "nv_style: TypedStyle::new().inset_top_px(-6.5),",
             "top",
             V::Float(-6.5)
         )
@@ -285,8 +285,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().inset_top(Dimension::Points(4.0)),",
-            "nve_style: TypedStyle::new().inset_top(Dimension::Points(-8.0)),",
+            "nv_style: TypedStyle::new().inset_top(Dimension::Points(4.0)),",
+            "nv_style: TypedStyle::new().inset_top(Dimension::Points(-8.0)),",
             "top",
             V::LengthPx(-8.0)
         )
@@ -295,8 +295,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().cursor(CursorKind::Pointer),",
-            "nve_style: TypedStyle::new().cursor(CursorKind::NotAllowed),",
+            "nv_style: TypedStyle::new().cursor(CursorKind::Pointer),",
+            "nv_style: TypedStyle::new().cursor(CursorKind::NotAllowed),",
             "cursor",
             enum_v("CursorKind", "NotAllowed")
         )
@@ -305,8 +305,8 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check(
-            "nve_style: TypedStyle::new().text_align(TextAlign::Left),",
-            "nve_style: TypedStyle::new().text_align(TextAlign::Start),",
+            "nv_style: TypedStyle::new().text_align(TextAlign::Left),",
+            "nv_style: TypedStyle::new().text_align(TextAlign::Start),",
             "text-align",
             enum_v("TextAlign", "Start")
         )
@@ -316,11 +316,11 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
 }
 
 #[test]
-fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_overrides() {
+fn nv_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_overrides() {
     // 1. Editing `.padding(8.0)` -> `.padding(16.0)` in a chain that ALSO uses `theme.surface.base`
     //    succeeds at Tier-1 because the `theme.*` argument is untouched!
     let base = element_with(
-        "nve_style: TypedStyle::col().bg(theme.surface.base).padding(8.0).radius(6.0),",
+        "nv_style: TypedStyle::col().bg(theme.surface.base).padding(8.0).radius(6.0),",
     );
     let edited = base.replace(".padding(8.0)", ".padding(16.0)");
     let msg = expect_patch(diff_rsx_source("demo.rs", &base, &edited, 2));
@@ -330,10 +330,10 @@ fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_ov
     let theme_edit = base.replace("theme.surface.base", "theme.surface.raised");
     assert_tier2_reason(&base, &theme_edit, "theme token `theme.surface.raised`");
 
-    // 3. Editing a call BEFORE `.merge_opt(nve_style.as_ref())` must NOT falsely Tier-1 patch
-    //    (because caller's `nve_style` may override it -> falls back to Tier-2).
+    // 3. Editing a call BEFORE `.merge_opt(nv_style.as_ref())` must NOT falsely Tier-1 patch
+    //    (because caller's `nv_style` may override it -> falls back to Tier-2).
     let merged = element_with(
-        "nve_style: TypedStyle::col().padding(8.0).merge_opt(nve_style.as_ref()),",
+        "nv_style: TypedStyle::col().padding(8.0).merge_opt(nv_style.as_ref()),",
     );
     assert_tier2_reason(
         &merged,
@@ -345,7 +345,7 @@ fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_ov
     //    must NOT clobber `.padding_left(4.0)` -> falls back to Tier-2; editing `.padding_left(4.0)`
     //    itself IS Tier-1!
     let shadowed_chain = element_with(
-        "nve_style: TypedStyle::new().padding(8.0).padding_left(4.0),",
+        "nv_style: TypedStyle::new().padding(8.0).padding_left(4.0),",
     );
     assert_tier2_reason(
         &shadowed_chain,
@@ -360,10 +360,10 @@ fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_ov
     ));
     assert_eq!(leaf_msg.prop(Layout::PADDING_LEFT), Some(Length::points(10.0)));
 
-    // 5. Standalone `width: 240.0` shadows `nve_style: TypedStyle::new().width_px(100.0)` ->
+    // 5. Standalone `width: 240.0` shadows `nv_style: TypedStyle::new().width_px(100.0)` ->
     //    editing `.width_px(100.0)` falls back to Tier-2 while `.radius(4.0)` & `width: 240.0` stay Tier-1!
     let with_standalone = element_with(
-        "nve_style: TypedStyle::new().width_px(100.0).radius(4.0),\n            width: 240.0,",
+        "nv_style: TypedStyle::new().width_px(100.0).radius(4.0),\n            width: 240.0,",
     );
     assert_tier2_reason(
         &with_standalone,
@@ -382,27 +382,27 @@ fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_ov
     //    regardless of position; allowlisted disjoint `TypedStyle` methods remain Tier-1.
     for (chain, from, to) in [
         (
-            "nve_style: TypedStyle::new().padding(8.0).outline(1.0, ColorRgba::WHITE),",
+            "nv_style: TypedStyle::new().padding(8.0).outline(1.0, ColorRgba::WHITE),",
             ".padding(8.0)",
             ".padding(12.0)",
         ),
         (
-            "nve_style: TypedStyle::new().stretch_col().padding(8.0),",
+            "nv_style: TypedStyle::new().stretch_col().padding(8.0),",
             ".padding(8.0)",
             ".padding(12.0)",
         ),
         (
-            "nve_style: TypedStyle::new().padding_inline_start(8.0).padding_left(12.0),",
+            "nv_style: TypedStyle::new().padding_inline_start(8.0).padding_left(12.0),",
             ".padding_left(12.0)",
             ".padding_left(20.0)",
         ),
         (
-            "nve_style: TypedStyle::new().margin_inline_end(8.0).margin_right(12.0),",
+            "nv_style: TypedStyle::new().margin_inline_end(8.0).margin_right(12.0),",
             ".margin_right(12.0)",
             ".margin_right(20.0)",
         ),
         (
-            "nve_style: TypedStyle::new().row_gap(4.0).gap(12.0),",
+            "nv_style: TypedStyle::new().row_gap(4.0).gap(12.0),",
             ".gap(12.0)",
             ".gap(20.0)",
         ),
@@ -411,7 +411,7 @@ fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_ov
         assert_tier2_reason(&src, &src.replace(from, to), "structural or logic edit");
     }
     let allowlisted = element_with(
-        "nve_style: TypedStyle::new().font_family(\"Inter\").rtl().translate(2.0, 4.0).padding_inline_start(8.0).padding_top(6.0).on_hover_with(|s| s.opacity(0.8)),",
+        "nv_style: TypedStyle::new().font_family(\"Inter\").rtl().translate(2.0, 4.0).padding_inline_start(8.0).padding_top(6.0).on_hover_with(|s| s.opacity(0.8)),",
     );
     let ok_msg = expect_patch(diff_rsx_source(
         "demo.rs",
@@ -424,7 +424,7 @@ fn nve_style_chain_patches_literals_beside_theme_tokens_and_guards_merges_and_ov
 
 #[test]
 fn dead_standalone_attrs_are_rejected_as_tier2() {
-    // Standalone attrs that `dioxus_elements` / `NveMutationWriter` do NOT handle must NOT match Tier-1.
+    // Standalone attrs that `dioxus_elements` / `NvMutationWriter` do NOT handle must NOT match Tier-1.
     for (old_attr, new_attr) in [
         ("background_color: \"#fff\",", "background_color: \"#000\","),
         ("color: Rgba::WHITE,", "color: Rgba::BLACK,"),
@@ -445,35 +445,35 @@ fn dead_standalone_attrs_are_rejected_as_tier2() {
 fn shape_changing_edits_rebuild_and_keep_the_baseline() {
     let cases = [
         (
-            "nve_style: TypedStyle::new().font_weight(400),",
-            "nve_style: TypedStyle::new().font_weight(FontWeight::Bold),",
+            "nv_style: TypedStyle::new().font_weight(400),",
+            "nv_style: TypedStyle::new().font_weight(FontWeight::Bold),",
         ),
         (
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
-            "nve_style: TypedStyle::new().flex_direction(Hidden),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
+            "nv_style: TypedStyle::new().flex_direction(Hidden),",
         ),
         (
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
-            "nve_style: TypedStyle::new().flex_direction(Display::Row),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
+            "nv_style: TypedStyle::new().flex_direction(Display::Row),",
         ),
         ("padding: 8.0,", "padding: 8,"),
         ("padding: 8.0,", "padding: 8.0f32,"),
         ("z_index: 1,", "z_index: 1i32,"),
         (
-            "nve_style: TypedStyle::new().color(Rgba::rgb(1, 2, 3)),",
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 3)),",
+            "nv_style: TypedStyle::new().color(Rgba::rgb(1, 2, 3)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 3)),",
         ),
         (
-            "nve_style: TypedStyle::new().color(ColorRgba::WHITE),",
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(255, 255, 255)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::WHITE),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(255, 255, 255)),",
         ),
         (
-            "nve_style: TypedStyle::new().width(Dimension::Points(8.0)),",
-            "nve_style: TypedStyle::new().width(Dimension::Percent(8.0)),",
+            "nv_style: TypedStyle::new().width(Dimension::Points(8.0)),",
+            "nv_style: TypedStyle::new().width(Dimension::Percent(8.0)),",
         ),
         (
-            "nve_style: TypedStyle::new().bg(theme.surface.base),",
-            "nve_style: TypedStyle::new().bg(theme.radius),",
+            "nv_style: TypedStyle::new().bg(theme.surface.base),",
+            "nv_style: TypedStyle::new().bg(theme.radius),",
         ),
     ];
     for (old_attr, new_attr) in cases {
@@ -489,16 +489,16 @@ fn shape_changing_edits_rebuild_and_keep_the_baseline() {
 fn semantically_identical_rewrites_are_noop() {
     let pairs = [
         (
-            "nve_style: TypedStyle::new().width(Dimension::Points( 8.0 )),",
-            "nve_style: TypedStyle::new().width(Dimension::Points(8.0)),",
+            "nv_style: TypedStyle::new().width(Dimension::Points( 8.0 )),",
+            "nv_style: TypedStyle::new().width(Dimension::Points(8.0)),",
         ),
         ("padding: 8.0,", "padding: 8.000 /* same */,"),
         ("padding: /* a */ 8.0,", "padding: 8.0 // b\n,"),
         ("z_index: 0x0F,", "z_index: 15,"),
         ("z_index: 1_000,", "z_index: 1000,"),
         (
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(0xff, 0, 0)),",
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(255, 0, 0)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(0xff, 0, 0)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(255, 0, 0)),",
         ),
         ("margin: -0.0,", "margin: 0.0,"),
     ];
@@ -589,7 +589,7 @@ fn template_targets_and_untagged_elements_carry_exact_coordinates() {
     );
 
     // Untagged elements without `test_id` lower cleanly to Tier-1 via `(template_key, node_path)`.
-    let no_id = "fn a() -> Element {\n    rsx! { view { nve_style: TypedStyle::new().padding(1.0) } }\n}\n";
+    let no_id = "fn a() -> Element {\n    rsx! { view { nv_style: TypedStyle::new().padding(1.0) } }\n}\n";
     let no_id_msg = expect_patch(diff_rsx_source(
         "a.rs",
         no_id,
@@ -611,18 +611,18 @@ fn ill_typed_values_and_unhonoured_integers_rebuild() {
         ("padding: 12,", "padding: 16,", "`padding` does not accept 16"),
         ("opacity: true,", "opacity: false,", "`opacity` does not accept false"),
         (
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Diagonal),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Diagonal),",
             "does not accept FlexDirection::Diagonal",
         ),
         (
-            "nve_style: TypedStyle::new().display(Overflow::Hidden),",
-            "nve_style: TypedStyle::new().display(Overflow::Auto),",
+            "nv_style: TypedStyle::new().display(Overflow::Hidden),",
+            "nv_style: TypedStyle::new().display(Overflow::Auto),",
             "does not accept Overflow::Auto",
         ),
         (
-            "nve_style: TypedStyle::new().position(PositionMode::Relative),",
-            "nve_style: TypedStyle::new().position(PositionMode::Fixed),",
+            "nv_style: TypedStyle::new().position(PositionMode::Relative),",
+            "nv_style: TypedStyle::new().position(PositionMode::Fixed),",
             "does not accept PositionMode::Fixed",
         ),
     ];

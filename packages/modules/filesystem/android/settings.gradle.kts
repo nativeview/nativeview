@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-filesystem-android"
+rootProject.name = "nativeview-filesystem-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

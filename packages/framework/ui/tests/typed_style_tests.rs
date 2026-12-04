@@ -1,6 +1,6 @@
-//! Deep tests for `nve-ui` direct `TypedStyle` emission:
+//! Deep tests for `nativeview-ui` direct `TypedStyle` emission:
 //! - `SurfaceStyleExt` full-surface/full-text helpers & `TypedStyle::merge`/`merge_opt`
-//! - `nve-ui` components merging user `nve_style: Option<TypedStyle>` overrides deterministically
+//! - `nativeview-ui` components merging user `nv_style: Option<TypedStyle>` overrides deterministically
 //!   on top of base component styles, plus state-transition resets (`disabled`, `focused`,
 //!   `checked`, `error`) with zero stale styles and zero leaked `"style"` raw props.
 
@@ -8,9 +8,9 @@
 mod common;
 
 use common::UiHarness;
-use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_ui::prelude::*;
+use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
 
 #[test]
 fn typed_style_surface_and_merge_preserve_unset_base_fields() {
@@ -31,11 +31,11 @@ fn typed_style_surface_and_merge_preserve_unset_base_fields() {
             border_color: ColorRgba::rgb(0x60, 0xa5, 0xfa),
             border_radius: 10.0,
             opacity: 0.75,
-            box_shadow: Some(nve_tables::tables::BoxShadow::new(
+            box_shadow: Some(nativeview_tables::tables::BoxShadow::new(
                 0.0,
                 4.0,
                 12.0,
-                nve_store::Rgba::new(0, 0, 0, 89),
+                nativeview_store::Rgba::new(0, 0, 0, 89),
             )),
         })
         .text_style(TypedTextStyle {
@@ -111,7 +111,7 @@ fn OverrideAndStateResetApp() -> Element {
                     test_id: "styled-btn",
                     variant: ButtonVariant::Primary,
                     disabled: disabled(),
-                    nve_style: btn_override,
+                    nv_style: btn_override,
                     "Action"
                 }
                 Checkbox {
@@ -137,10 +137,10 @@ fn OverrideAndStateResetApp() -> Element {
 }
 
 #[test]
-fn nve_ui_components_merge_style_overrides_and_reset_all_state_transitions_cleanly() {
+fn nv_ui_components_merge_style_overrides_and_reset_all_state_transitions_cleanly() {
     let mut h = UiHarness::new(OverrideAndStateResetApp);
 
-    // 1. User `style` override merges onto `Button`'s `nve_style` cleanly.
+    // 1. User `style` override merges onto `Button`'s `nv_style` cleanly.
     let btn = h.find("styled-btn");
     assert_eq!(h.padding(btn), EdgeInsets::all(20.0));
     assert_eq!(h.border_radius(btn), 22.0);
@@ -148,12 +148,12 @@ fn nve_ui_components_merge_style_overrides_and_reset_all_state_transitions_clean
     assert_eq!(h.raw_str(btn, "style"), None);
 
     // 2. Declarative StateRules + CursorKind attach alongside user override padding=20 & radius=22.
-    assert_eq!(h.cursor(btn), Some(nve_tables::interaction::CursorKind::Pointer));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::HOVER));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::ACTIVE));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::FOCUS_VISIBLE));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::DISABLED));
-    let resting = nve_ui::button_colors(&Theme::LIGHT, ButtonVariant::Primary, false, false);
+    assert_eq!(h.cursor(btn), Some(nativeview_tables::interaction::CursorKind::Pointer));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::HOVER));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::ACTIVE));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::DISABLED));
+    let resting = nativeview_ui::button_colors(&Theme::LIGHT, ButtonVariant::Primary, false, false);
     assert_eq!(h.border_width(btn), resting.border_width);
     assert_eq!(h.border_color(btn), resting.border);
     assert_eq!(h.padding(btn), EdgeInsets::all(20.0));
@@ -187,7 +187,7 @@ fn nve_ui_components_merge_style_overrides_and_reset_all_state_transitions_clean
     assert_eq!(h.border_color(inp), Theme::LIGHT.border.strong);
     h.press("toggle-error");
     assert_eq!(h.border_width(inp), 1.0);
-    assert_eq!(h.border_color(inp), nve_ui::error_indicator(&Theme::LIGHT));
+    assert_eq!(h.border_color(inp), nativeview_ui::error_indicator(&Theme::LIGHT));
     h.press("toggle-error");
     assert_eq!(h.border_width(inp), 1.0);
     assert_eq!(h.border_color(inp), Theme::LIGHT.border.strong);

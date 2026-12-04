@@ -3,8 +3,8 @@
 //! `Transaction::apply_row_patch` onto a live `NodeStore` node, and rejects out-of-domain scalars
 //! (`font-size < 1.0`, `line-height` ratio overflowing `MAX_STYLE_SCALAR` after `* 100.0`).
 
-use nve_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, Rgba, RowPatch, RowPatchView};
-use nve_tables::tables::{
+use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, Rgba, RowPatch, RowPatchView};
+use nativeview_tables::tables::{
     self, AlignItems, AlignSelf, CursorKind, JustifyContent, Layout, Position, TextAlign,
     TextDecoration, Typography, Visual, WhiteSpace,
 };

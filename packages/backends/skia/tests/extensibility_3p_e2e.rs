@@ -1,16 +1,16 @@
-//! Out-of-tree 3P extensibility E2E test for `nve-backend-skia` (`SkiaTableSystem`).
+//! Out-of-tree 3P extensibility E2E test for `nativeview-backend-skia` (`SkiaTableSystem`).
 //!
-//! Proves that an external crate can define a custom `#[derive(NveTable)]` capability, paint onto
-//! `PixelBuffer` via `SkiaTableRegistry`, emit zero-serialization uniform 64-byte `NveEvent`
-//! records via `EventBatchBuf`, and round-trip over `NVE2` with zero modifications to `nve-backend-skia`.
+//! Proves that an external crate can define a custom `#[derive(NvTable)]` capability, paint onto
+//! `PixelBuffer` via `SkiaTableRegistry`, emit zero-serialization uniform 64-byte `NvEvent`
+//! records via `EventBatchBuf`, and round-trip over `NV02` with zero modifications to `nativeview-backend-skia`.
 
-use nve_abi::{ColorRgba, EventBatchBuf, EventEnum, EventFlags, SurfaceId, TimestampUs};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, EventBatchBuf, EventEnum, EventFlags, SurfaceId, TimestampUs};
+use nativeview_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
 };
 use skia_safe::{Color, Color4f, Paint, Rect};
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, TableSlot};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EventEnum)]
@@ -19,8 +19,8 @@ enum MockMapEvent {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
+#[derive(NvTable)]
+#[nv_table(
     name = "acme.skia_map",
     storage = "sparse",
     flags = "publish",
@@ -55,7 +55,7 @@ impl SkiaTableSystem for MockSkiaMapSystem {
 }
 
 #[test]
-fn third_party_skia_table_system_paints_emits_events_and_roundtrips_nve2() {
+fn third_party_skia_table_system_paints_emits_events_and_roundtrips_nv02() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let node;
@@ -70,7 +70,7 @@ fn third_party_skia_table_system_paints_emits_events_and_roundtrips_nve2() {
         tx.commit_into(&mut changes);
     }
 
-    // Round-trip over NVE2 into a replica store.
+    // Round-trip over NV02 into a replica store.
     let mut enc = WireEncoder::default();
     let mut bytes = Vec::new();
     enc.encode(&store, &changes, &mut bytes);

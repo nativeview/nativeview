@@ -9,12 +9,12 @@
 //! 5. `VirtualList` controlled `scroll_seq` ("Jump #500" -> wheel scroll -> "Jump #0" -> wheel ->
 //!    repeat "Jump #0") syncing `LaidOutScene` scroll offsets cleanly without lock-in.
 
-use nve_tables::TestIdExt;
-use nve_abi::{ColorRgba, NodeId, SurfaceId};
-use nve_backend_skia::{CursorKind, FocusModality, InteractionState};
-use nve_dioxus::DioxusRuntimeApp;
-use nve_engine::{LayoutRect, Viewport};
-use nve_tables::tables::Scroll;
+use nativeview_tables::TestIdExt;
+use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
+use nativeview_backend_skia::{CursorKind, FocusModality, InteractionState};
+use nativeview_dioxus::DioxusRuntimeApp;
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_tables::tables::Scroll;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{DesktopSession, RuntimeAppDesktopBridge};
@@ -107,7 +107,7 @@ fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
 }
 
 /// Drives async work the way a woken host loop does (poll + render) until `done` holds; real
-/// `nve-timer` delays (tooltip open/close) elapse in wall-clock time.
+/// `nativeview-timer` delays (tooltip open/close) elapse in wall-clock time.
 fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(&KitchenSinkSession) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !done(session) {
@@ -122,7 +122,7 @@ fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(
 
 #[test]
 fn kitchen_sink_desktop_session_behavioral_e2e() {
-    let surface = nve_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(surface)),
         SurfaceId::ROOT,
@@ -376,7 +376,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .scene()
         .resolved_overlay(tip_id)
         .expect("Tooltip bubble must resolve in top-layer overlays");
-    assert_eq!(ro_tip.layer, nve_tables::tables::OverlayLayer::Tooltip);
+    assert_eq!(ro_tip.layer, nativeview_tables::tables::OverlayLayer::Tooltip);
     session
         .handle_pointer_move_logical(8.0, 8.0)
         .expect("leave tooltip trigger");
@@ -562,7 +562,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
 
     // MANUAL Toast: non-blocking, stays open on outside click and Escape.
     click_test_id(&mut session, "ks-portal-clipped-toast-trigger");
-    let toast_vp = session.store().find_by_test_id("nve-toast-viewport")
+    let toast_vp = session.store().find_by_test_id("nv-toast-viewport")
         .expect("MANUAL toast viewport must open");
     let ro_toast = session
         .backend()
@@ -581,7 +581,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
         .expect("Escape with MANUAL toast open");
     assert!(
-        session.store().find_by_test_id("nve-toast-viewport").is_some(),
+        session.store().find_by_test_id("nv-toast-viewport").is_some(),
         "MANUAL toast must stay open across outside clicks and Escape"
     );
     click_test_id(&mut session, "ks-toast-clear");

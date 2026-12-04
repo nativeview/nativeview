@@ -1,9 +1,9 @@
-//! Comprehensive tests for `nve-mdx`: Markdown/GFM/MDX parsing, frontmatter, `_meta.toml`,
+//! Comprehensive tests for `nativeview-mdx`: Markdown/GFM/MDX parsing, frontmatter, `_meta.toml`,
 //! directives, compile-time validation, syntax highlighting, binary search index, codegen, and fuzzing.
 
 use std::time::Instant;
 
-use nve_mdx::{
+use nativeview_mdx::{
     Block, CalloutKind, CompileOptions, ComponentRegistry, ComponentSchema, DiagnosticKind,
     DirectiveBlock, Inline, IslandTrigger, NavNode, PropSchema, PropType, PropValue,
     SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteCodegenOptions,
@@ -14,16 +14,16 @@ use nve_mdx::{
 
 #[test]
 fn frontmatter_parses_yaml_and_toml_subsets_with_exact_body_line() {
-    let src = "\u{feff}---\ntitle: \"NVE Architecture\"\ndescription: Zero-copy binary IR\norder = 10\nbadge: \"Stable\"\nicon: cpu\ntoc: false\ndraft = false\ncanonical: https://nve.dev/arch\ntags: [rust, fabric, skia]\nauthor = \"Core Team\"\nplatforms:\n  - macOS\n  - iOS\n  - Android\n---\n\n# Heading on line 18\n";
+    let src = "\u{feff}---\ntitle: \"NV Architecture\"\ndescription: Zero-copy binary IR\norder = 10\nbadge: \"Stable\"\nicon: cpu\ntoc: false\ndraft = false\ncanonical: https://nv.dev/arch\ntags: [rust, fabric, skia]\nauthor = \"Core Team\"\nplatforms:\n  - macOS\n  - iOS\n  - Android\n---\n\n# Heading on line 18\n";
     let (fm, body, body_line) = parse_frontmatter(src);
-    assert_eq!(fm.title.as_deref(), Some("NVE Architecture"));
+    assert_eq!(fm.title.as_deref(), Some("NV Architecture"));
     assert_eq!(fm.description.as_deref(), Some("Zero-copy binary IR"));
     assert_eq!(fm.order, Some(10));
     assert_eq!(fm.badge.as_deref(), Some("Stable"));
     assert_eq!(fm.icon.as_deref(), Some("cpu"));
     assert!(!fm.toc);
     assert!(!fm.draft);
-    assert_eq!(fm.canonical.as_deref(), Some("https://nve.dev/arch"));
+    assert_eq!(fm.canonical.as_deref(), Some("https://nv.dev/arch"));
     assert_eq!(fm.tags, vec!["rust", "fabric", "skia"]);
     assert_eq!(fm.meta.get("author").map(String::as_str), Some("Core Team"));
     assert_eq!(
@@ -47,7 +47,7 @@ custom_owner: Runtime Team
 # CommandBuffer Guide
 
 Welcome to **{frontmatter.title}** by _{frontmatter.custom_owner}_ with ~~legacy JSON~~ and ``code `tick` ``!
-See [Routing](/guides/routing "Router") and ![Diagram](/img/ir.png) and <https://nve.dev> or https://example.org/docs.
+See [Routing](/guides/routing "Router") and ![Diagram](/img/ir.png) and <https://nv.dev> or https://example.org/docs.
 
 ## Heading Duplicate
 
@@ -89,16 +89,16 @@ Never cross FFI per-prop!
 
 :::tabs
 ::tab{label="Rust"}
-Use `nve-engine`.
+Use `nativeview-engine`.
 ::tab{label="Swift"}
-Use `NveSwiftUIKit`.
+Use `NvSwiftUIKit`.
 :::
 
 :::steps
 ::step{title="Install"}
 Run `cargo build`.
 ::step{title="Run"}
-Run `cargo nve bench`.
+Run `cargo nv bench`.
 :::
 
 :::cards
@@ -286,7 +286,7 @@ Inside **paired** tag!
     let has_autolink = page.blocks.iter().any(|b| match b {
         Block::Paragraph { content, .. } => content
             .iter()
-            .any(|i| matches!(i, Inline::Autolink { url, .. } if url == "https://nve.dev")),
+            .any(|i| matches!(i, Inline::Autolink { url, .. } if url == "https://nv.dev")),
         _ => false,
     });
     assert!(has_autolink);
@@ -298,14 +298,14 @@ fn meta_toml_nav_tree_prev_next_and_from_dir() {
 index = "Welcome"
 "---" = "Core Guides"
 guides = { title = "Guides", badge = "New", collapsed = true, icon = "book" }
-github = { title = "GitHub", href = "https://github.com/nve/nve", badge = "OSS" }
+github = { title = "GitHub", href = "https://github.com/nv/nv", badge = "OSS" }
 "#;
     let parsed = parse_meta_toml(meta);
     assert_eq!(parsed.len(), 4);
     assert!(parsed[1].separator);
     assert_eq!(parsed[1].title.as_deref(), Some("Core Guides"));
     assert!(parsed[2].collapsed);
-    assert_eq!(parsed[3].href.as_deref(), Some("https://github.com/nve/nve"));
+    assert_eq!(parsed[3].href.as_deref(), Some("https://github.com/nv/nv"));
 
     let mut src = SiteSource::new();
     src.insert("_meta.toml", meta);
@@ -339,7 +339,7 @@ github = { title = "GitHub", href = "https://github.com/nve/nve", badge = "OSS" 
     assert_eq!(pn_start.next.as_ref().unwrap().route, "/guides/advanced");
 
     // Verify filesystem SiteSource::from_dir on a temporary directory.
-    let tmp = std::env::temp_dir().join(format!("nve-mdx-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-mdx-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(tmp.join("sub")).unwrap();
     std::fs::write(tmp.join("_meta.toml"), "index = \"Root\"\n").unwrap();
@@ -410,9 +410,9 @@ fn syntax_highlighter_covers_all_required_languages() {
         ("dart", "@override Widget build(BuildContext ctx) => 'ok';", TokenKind::TypeName),
         ("tsx", "export const App = (): Promise<void> => `hi`;", TokenKind::StringLit),
         ("bash", "# comment\nexport FOO=\"bar\"\necho $FOO", TokenKind::Macro),
-        ("toml", "[package]\nname = \"nve-mdx\"\nedition = 2024 # ok", TokenKind::Attribute),
+        ("toml", "[package]\nname = \"nativeview-mdx\"\nedition = 2024 # ok", TokenKind::Attribute),
         ("json", "{\"count\": 12, \"ok\": true}", TokenKind::Number),
-        ("cmake", "add_library(nve STATIC ${SRCS})", TokenKind::Function),
+        ("cmake", "add_library(nv STATIC ${SRCS})", TokenKind::Function),
         ("diff", "@@ -1,2 +1,2 @@\n-old\n+new", TokenKind::DiffAdd),
     ];
 
@@ -497,11 +497,11 @@ fn search_index_roundtrip_ranking_trigrams_speed_and_fuzzing() {
     let mut bad_reserved = encoded.clone();
     bad_reserved[magic_len + 2] = 0x55;
     let payload_len = bad_reserved.len() - 8;
-    let new_ck = nve_hash::xxh64(&bad_reserved[..payload_len], 0);
+    let new_ck = nativeview_hash::xxh64(&bad_reserved[..payload_len], 0);
     bad_reserved[payload_len..].copy_from_slice(&new_ck.to_le_bytes());
     assert!(matches!(
         SearchIndex::decode(&bad_reserved),
-        Err(nve_mdx::SearchIndexError::NonZeroReserved(0x55))
+        Err(nativeview_mdx::SearchIndexError::NonZeroReserved(0x55))
     ));
 
     // Adversarial decoding: every truncation length must return Err without panicking.
@@ -528,7 +528,7 @@ fn search_index_roundtrip_ranking_trigrams_speed_and_fuzzing() {
     forged.extend_from_slice(&u32::MAX.to_le_bytes()); // doc_count
     forged.extend_from_slice(&0u32.to_le_bytes()); // token_count
     forged.extend_from_slice(&0u32.to_le_bytes()); // trigram_count
-    let ck = nve_hash::xxh64(&forged, 0);
+    let ck = nativeview_hash::xxh64(&forged, 0);
     forged.extend_from_slice(&ck.to_le_bytes());
     assert_eq!(
         SearchIndex::decode(&forged),

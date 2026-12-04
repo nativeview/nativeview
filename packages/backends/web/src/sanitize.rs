@@ -157,7 +157,7 @@ fn is_safe_srcset(value: &str) -> bool {
 }
 
 /// Security helper: validates an HTML attribute name/value pair (strict untrimmed attribute name;
-/// blocks `on*` event handlers, `is`, `srcdoc`, `style`, `class`, all engine-internal `data-nve-*`
+/// blocks `on*` event handlers, `is`, `srcdoc`, `style`, `class`, all engine-internal `data-nv-*`
 /// attributes outside the explicit public allowlist, SVG animation attributes, and unsafe URLs on
 /// all URL-bearing attributes including multi-URL `ping` and `data:`-aware `srcset`).
 pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
@@ -173,24 +173,24 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
     {
         return false;
     }
-    const ALLOWED_NVE_ATTRS: &[&str] = &[
-        "data-nve-island",
-        "data-nve-hydrate",
-        "data-nve-hard-nav",
-        "data-nve-stream-slot",
-        "data-nve-dirty",
-        "data-nve-draft-restored",
-        "data-nve-focus-group",
-        "data-nve-focus-trap",
-        "data-nve-spatial-nav",
-        "data-nve-next-up",
-        "data-nve-next-down",
-        "data-nve-next-left",
-        "data-nve-next-right", "data-nve-numeric",
+    const ALLOWED_NV_ATTRS: &[&str] = &[
+        "data-nv-island",
+        "data-nv-hydrate",
+        "data-nv-hard-nav",
+        "data-nv-stream-slot",
+        "data-nv-dirty",
+        "data-nv-draft-restored",
+        "data-nv-focus-group",
+        "data-nv-focus-trap",
+        "data-nv-spatial-nav",
+        "data-nv-next-up",
+        "data-nv-next-down",
+        "data-nv-next-left",
+        "data-nv-next-right", "data-nv-numeric",
     ];
     if name.len() >= 9
-        && name.as_bytes()[..9].eq_ignore_ascii_case(b"data-nve-")
-        && !ALLOWED_NVE_ATTRS.iter().any(|a| name.eq_ignore_ascii_case(a))
+        && name.as_bytes()[..9].eq_ignore_ascii_case(b"data-nv-")
+        && !ALLOWED_NV_ATTRS.iter().any(|a| name.eq_ignore_ascii_case(a))
     {
         return false;
     }

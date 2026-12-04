@@ -2,16 +2,16 @@
 //!
 //! Pure-spec root crate owning strictly HTML5/Web tables so `packages/core/tables` stays 100%
 //! cross-platform:
-//! - [`WebHtml`] (`nve.web_html`): raw/sanitized HTML fragments
-//! - [`HtmlSemantics`] (`nve.html.semantics`): HTML5 tag overrides (`<dialog>`, `<details>`, `<nav>`,
+//! - [`WebHtml`] (`nv.web_html`): raw/sanitized HTML fragments
+//! - [`HtmlSemantics`] (`nv.html.semantics`): HTML5 tag overrides (`<dialog>`, `<details>`, `<nav>`,
 //!   `<table>`, etc.), `open`, `closedby`, and `[popover]`
-//! - [`HtmlInvoker`] (`nve.html.invoker`): HTML5 Invoker Commands (`command`, `commandfor`, `popovertarget`)
-//! - [`HtmlForm`] (`nve.html.form`): `<form>` metadata (`action`, `method`, `enctype`, `novalidate`, `target`, `name`)
-//! - [`HtmlFormControl`] (`nve.html.form_control`): form-associated control attributes (`name`, `form`, `value`, `formaction`, `type`, `formmethod`)
-//! - [`HtmlDataAttrs`] (`nve.html.data_attrs`): custom `data-*` DOM attributes via [`DataAttrList`]
+//! - [`HtmlInvoker`] (`nv.html.invoker`): HTML5 Invoker Commands (`command`, `commandfor`, `popovertarget`)
+//! - [`HtmlForm`] (`nv.html.form`): `<form>` metadata (`action`, `method`, `enctype`, `novalidate`, `target`, `name`)
+//! - [`HtmlFormControl`] (`nv.html.form_control`): form-associated control attributes (`name`, `form`, `value`, `formaction`, `type`, `formmethod`)
+//! - [`HtmlDataAttrs`] (`nv.html.data_attrs`): custom `data-*` DOM attributes via [`DataAttrList`]
 //!
-//! Its leaf web adapter (`nve-web-html-web`) implements BOTH live DOM and SSR hooks uniformly via
-//! `WebTableSystem`, with zero special-casing inside `nve-backend-web`.
+//! Its leaf web adapter (`nativeview-web-html-web`) implements BOTH live DOM and SSR hooks uniformly via
+//! `WebTableSystem`, with zero special-casing inside `nativeview-backend-web`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -20,31 +20,31 @@ pub mod stream_boundary;
 pub mod stream_slot;
 
 pub use stream_boundary::{
-    StreamBoundary, StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole, NVE_STREAM_SLOT_ATTR,
-    NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
+    StreamBoundary, StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole, NV_STREAM_SLOT_ATTR,
+    NV_STREAM_SLOT_ROLE_ATTR, NV_SUSPENSE_ATTR,
 };
 #[cfg(feature = "dioxus")]
 pub use stream_slot::{
-    suspense_boundary_attr, NveStreamSlot, NveStreamSlotProps, SuspenseSlot, SuspenseSlotProps,
+    suspense_boundary_attr, NvStreamSlot, NvStreamSlotProps, SuspenseSlot, SuspenseSlotProps,
 };
 
 use std::sync::Arc;
 
-use nve_abi::{EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
-use nve_store::{
-    read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, NveTable, Res,
+use nativeview_abi::{EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
+use nativeview_store::{
+    read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, NvTable, Res,
     Str, ValidatedWords, WordEnum,
 };
 
-/// Trusted HTML fragment node table (`nve.web_html`).
+/// Trusted HTML fragment node table (`nv.web_html`).
 ///
 /// # Security Contract
 ///
 /// `html` is an explicit trusted-HTML escape hatch emitted verbatim into SSR output and live DOM
 /// `innerHTML`. Callers MUST only supply trusted static/author-controlled markup or HTML sanitized
 /// with an allow-list HTML sanitizer; never write untrusted user input directly into `WebHtml::html`.
-#[derive(NveTable)]
-#[nve_table(name = "nve.web_html", storage = "sparse", flags = "publish", priority = 118)]
+#[derive(NvTable)]
+#[nv_table(name = "nv.web_html", storage = "sparse", flags = "publish", priority = 118)]
 pub struct WebHtml {
     /// Wrapper HTML tag (empty = `"div"`). Validated against `is_safe_custom_tag` on web.
     #[effect(realize)]
@@ -204,8 +204,8 @@ impl PopoverAction {
 }
 
 /// HTML5 structural semantics, `<dialog>`/`<details>` `open` state, and `[popover]`.
-#[derive(NveTable)]
-#[nve_table(name = "nve.html.semantics", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.html.semantics", storage = "sparse", flags = "publish")]
 pub struct HtmlSemantics {
     #[effect(realize, semantics)]
     pub element: Option<SemanticElement>,
@@ -218,12 +218,12 @@ pub struct HtmlSemantics {
     #[effect(semantics)]
     pub popover_action: Option<PopoverAction>,
     #[effect(semantics)]
-    pub data_nve_open: bool,
+    pub data_nv_open: bool,
 }
 
 /// HTML5 Declarative Invoker Commands (`command`, `commandfor`, `popovertarget`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.html.invoker", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.html.invoker", storage = "sparse", flags = "publish")]
 pub struct HtmlInvoker {
     #[effect(semantics)]
     pub popover_target: Str,
@@ -273,7 +273,7 @@ impl FormEnctype {
     }
 }
 
-/// Events emitted by the [`HtmlForm`] table (`nve.html.form`).
+/// Events emitted by the [`HtmlForm`] table (`nv.html.form`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum)]
 pub enum HtmlFormEvent {
@@ -281,9 +281,9 @@ pub enum HtmlFormEvent {
 }
 
 /// HTML `<form>` container metadata.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.html.form",
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.html.form",
     storage = "sparse",
     flags = "publish",
     events = HtmlFormEvent
@@ -363,8 +363,8 @@ impl ButtonType {
 }
 
 /// HTML form-associated button/control attributes (`name`, `form`, `type`, `value`, `formaction`, `formmethod`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.html.form_control", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.html.form_control", storage = "sparse", flags = "publish")]
 pub struct HtmlFormControl {
     #[effect(semantics)]
     pub name: Str,
@@ -446,7 +446,7 @@ impl<'a> Iterator for DataAttrListIter<'a> {
 }
 
 impl FlatResource for DataAttrList {
-    const KIND: Key64 = Key64::of("nve.res.data_attrs");
+    const KIND: Key64 = Key64::of("nv.res.data_attrs");
     type View<'a> = DataAttrListView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -493,8 +493,8 @@ impl FlatResource for DataAttrList {
 
 /// HTML `<th scope="...">` attribute value; wrap in `Option<HtmlCellScope>` for unset.
 ///
-/// Named `HtmlCellScope` (not `Table*`) so generated `NVE_HTML_CELL_SCOPE_*` constants stay
-/// outside the `NVE_TABLE_*` key namespace; aliased as [`TableCellScope`] in Rust.
+/// Named `HtmlCellScope` (not `Table*`) so generated `NV_HTML_CELL_SCOPE_*` constants stay
+/// outside the `NV_TABLE_*` key namespace; aliased as [`TableCellScope`] in Rust.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
 pub enum HtmlCellScope {
@@ -519,10 +519,10 @@ impl HtmlCellScope {
     }
 }
 
-/// Sparse HTML `<th>`/`<td>` table-cell attributes (`nve.html.table_cell`).
+/// Sparse HTML `<th>`/`<td>` table-cell attributes (`nv.html.table_cell`).
 /// Kept separate from [`HtmlSemantics`] so non-table elements stay compact.
-#[derive(NveTable)]
-#[nve_table(name = "nve.html.table_cell", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.html.table_cell", storage = "sparse", flags = "publish")]
 pub struct HtmlTableCell {
     #[effect(semantics)]
     pub scope: Option<HtmlCellScope>,
@@ -538,15 +538,15 @@ pub struct HtmlTableCell {
     pub abbr: Str,
 }
 
-/// Custom `data-*` attribute table (`nve.html.data_attrs`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.html.data_attrs", storage = "sparse", flags = "publish")]
+/// Custom `data-*` attribute table (`nv.html.data_attrs`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.html.data_attrs", storage = "sparse", flags = "publish")]
 pub struct HtmlDataAttrs {
     #[effect(semantics)]
     pub entries: Res<DataAttrList>,
 }
 
-/// Registers every `nve-web-html` table in the process-global registry.
+/// Registers every `nativeview-web-html` table in the process-global registry.
 pub fn register_web_html_tables() {
     let _ = WebHtml::slot();
     let _ = HtmlSemantics::slot();

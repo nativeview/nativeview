@@ -1,7 +1,7 @@
 //! Apple Metal device/queue/`DirectContext` creation and `CAMetalLayer` attachment helpers
 //! (`--features skia-metal`).
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 use objc2::{
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,

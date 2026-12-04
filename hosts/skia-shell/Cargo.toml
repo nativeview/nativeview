@@ -1,81 +1,81 @@
 [package]
-name = "nve-skia-shell"
+name = "nativeview-skia-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "nve-skia-shell"
+name = "nativeview-skia-shell"
 path = "src/main.rs"
 
 [features]
 default = []
 # Apple Metal hardware GPU swapchain & offscreen context (macOS / iOS)
-skia-metal = ["nve-backend-skia/skia-metal", "nve-backend-skia-desktop/skia-metal"]
+skia-metal = ["nativeview-backend-skia/skia-metal", "nativeview-backend-skia-desktop/skia-metal"]
 # Cross-platform Vulkan hardware GPU swapchain & offscreen context (Linux / Android / Windows / MoltenVK)
-skia-vulkan = ["nve-backend-skia/skia-vulkan", "nve-backend-skia-desktop/skia-vulkan"]
+skia-vulkan = ["nativeview-backend-skia/skia-vulkan", "nativeview-backend-skia-desktop/skia-vulkan"]
 # Windows Direct3D 12 + DXGI hardware GPU swapchain & offscreen context
-skia-d3d = ["nve-backend-skia/skia-d3d", "nve-backend-skia-desktop/skia-d3d"]
+skia-d3d = ["nativeview-backend-skia/skia-d3d", "nativeview-backend-skia-desktop/skia-d3d"]
 # Opt-in Yoga layout engine (`--layout yoga`)
-yoga = ["dep:nve-layout-yoga"]
+yoga = ["dep:nativeview-layout-yoga"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-canvas-skia = { workspace = true }
-nve-charts-skia = { workspace = true }
-nve-gauge-skia = { workspace = true }
-nve-image-skia = { workspace = true }
-nve-motion-skia = { workspace = true }
-nve-progress-skia = { workspace = true }
-nve-svg-skia = { workspace = true }
-nve-text-input-skia = { workspace = true }
-nve-engine = { workspace = true }
-nve-runtime = { workspace = true }
-nve-layout = { workspace = true }
-nve-layout-yoga = { workspace = true, optional = true }
-nve-backend-skia = { workspace = true }
-nve-backend-skia-desktop = { workspace = true }
-nve-inspector-skia = { workspace = true }
-nve-interop = { workspace = true }
-nve-wire = { workspace = true, features = ["client"] }
-nve-host-services = { workspace = true }
-nve-clipboard = { workspace = true, features = ["native"] }
-nve-filesystem = { workspace = true, features = ["native"] }
-nve-secure-store = { workspace = true, features = ["native"] }
-nve-linking = { workspace = true, features = ["native"] }
-nve-system-env = { workspace = true, features = ["native"] }
-nve-haptics = { workspace = true, features = ["native"] }
-nve-desktop-menu = { workspace = true, features = ["native"] }
-nve-app-scene = { workspace = true, features = ["native"] }
-nve-camera = { workspace = true, features = ["native"] }
-nve-camera-skia = { workspace = true }
-nve-accessibility = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-canvas-skia = { workspace = true }
+nativeview-charts-skia = { workspace = true }
+nativeview-gauge-skia = { workspace = true }
+nativeview-image-skia = { workspace = true }
+nativeview-motion-skia = { workspace = true }
+nativeview-progress-skia = { workspace = true }
+nativeview-svg-skia = { workspace = true }
+nativeview-text-input-skia = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-runtime = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-layout-yoga = { workspace = true, optional = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-skia-desktop = { workspace = true }
+nativeview-inspector-skia = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client"] }
+nativeview-host-services = { workspace = true }
+nativeview-clipboard = { workspace = true, features = ["native"] }
+nativeview-filesystem = { workspace = true, features = ["native"] }
+nativeview-secure-store = { workspace = true, features = ["native"] }
+nativeview-linking = { workspace = true, features = ["native"] }
+nativeview-system-env = { workspace = true, features = ["native"] }
+nativeview-haptics = { workspace = true, features = ["native"] }
+nativeview-desktop-menu = { workspace = true, features = ["native"] }
+nativeview-app-scene = { workspace = true, features = ["native"] }
+nativeview-camera = { workspace = true, features = ["native"] }
+nativeview-camera-skia = { workspace = true }
+nativeview-accessibility = { workspace = true }
 accesskit = { workspace = true }
 accesskit_winit = { workspace = true }
 winit = { workspace = true }
 
 # Enable each host OS's native hardware GPU backend by default (use `--backend cpu` at runtime
-# for CPU/softbuffer; `nve-backend-skia` itself stays pure-CPU by default).
+# for CPU/softbuffer; `nativeview-backend-skia` itself stays pure-CPU by default).
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-nve-backend-skia = { workspace = true, features = ["skia-metal"] }
-nve-backend-skia-desktop = { workspace = true, features = ["skia-metal"] }
+nativeview-backend-skia = { workspace = true, features = ["skia-metal"] }
+nativeview-backend-skia-desktop = { workspace = true, features = ["skia-metal"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nve-backend-skia = { workspace = true, features = ["skia-d3d"] }
-nve-backend-skia-desktop = { workspace = true, features = ["skia-d3d"] }
+nativeview-backend-skia = { workspace = true, features = ["skia-d3d"] }
+nativeview-backend-skia-desktop = { workspace = true, features = ["skia-d3d"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-nve-backend-skia = { workspace = true, features = ["skia-vulkan"] }
-nve-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"] }
+nativeview-backend-skia = { workspace = true, features = ["skia-vulkan"] }
+nativeview-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"] }
 
 [dev-dependencies]
-nve-canvas = { workspace = true }
-nve-text-input = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-example-kitchen-sink = { path = "../../examples/kitchen-sink" }
-nve-wire = { workspace = true, features = ["client", "server"] }
+nativeview-canvas = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-dioxus = { workspace = true }
+nativeview-example-kitchen-sink = { path = "../../examples/kitchen-sink" }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
 
 [lints]

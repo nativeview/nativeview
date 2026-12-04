@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use nve_codec::NveEncode;
-use nve_widgets::{WidgetEntryInput, WidgetFamily, WidgetProducer, WidgetTimelineMeta};
-use nve_widgets_dioxus::{DioxusWidgetProducer, WidgetLocalWorker, WidgetWorkerConfig};
+use nativeview_codec::NvEncode;
+use nativeview_widgets::{WidgetEntryInput, WidgetFamily, WidgetProducer, WidgetTimelineMeta};
+use nativeview_widgets_dioxus::{DioxusWidgetProducer, WidgetLocalWorker, WidgetWorkerConfig};
 
 use common::{make_todo_producer, RustSceneReader, TodoState};
 
@@ -131,7 +131,7 @@ impl WidgetProducer for FlakyProducer {
         kind: &str,
         family: WidgetFamily,
         config: &[u8],
-    ) -> Result<WidgetTimelineMeta, nve_widgets::WidgetError> {
+    ) -> Result<WidgetTimelineMeta, nativeview_widgets::WidgetError> {
         if SHOULD_PANIC.load(Ordering::SeqCst) {
             #[expect(
                 clippy::panic,
@@ -149,7 +149,7 @@ impl WidgetProducer for FlakyProducer {
         kind: &str,
         family: WidgetFamily,
         config: &[u8],
-    ) -> Result<Box<dyn nve_widgets::WidgetBatchSession>, nve_widgets::WidgetError> {
+    ) -> Result<Box<dyn nativeview_widgets::WidgetBatchSession>, nativeview_widgets::WidgetError> {
         if SHOULD_PANIC.load(Ordering::SeqCst) {
             #[expect(
                 clippy::panic,

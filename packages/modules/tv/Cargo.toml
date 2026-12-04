@@ -1,5 +1,5 @@
 [package]
-name = "nve-tv"
+name = "nativeview-tv"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ description = "Standalone opt-in TV spatial focus engine, remote/web key normali
 default = []
 
 [dependencies]
-nve-store = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -19,7 +19,7 @@ name = "tv_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

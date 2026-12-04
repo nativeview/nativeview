@@ -7,9 +7,9 @@
 use std::fmt;
 use std::path::Path;
 
-use nve_abi::ReprEnum;
-use nve_codec::{NveCodec, NveEncode};
-use nve_rpc::{CborCodec, CodecFormat, Procedure, RpcCodec};
+use nativeview_abi::ReprEnum;
+use nativeview_codec::{NvCodec, NvEncode};
+use nativeview_rpc::{CborCodec, CodecFormat, Procedure, RpcCodec};
 
 use crate::domain::{
     IntoRpcIntent, WidgetActionDescriptor, WidgetActionSpec, WidgetDomain, WidgetRpcDescriptor,
@@ -21,7 +21,7 @@ use crate::tables::WIDGET_ACTION_OPENS_APP;
 
 /// Binary-encoded action request sent by an OS widget host (`AppIntent`, `BroadcastReceiver`,
 /// `IWidgetProvider::OnActionInvoked`).
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct WidgetActionRequest {
     pub action_id: u64,
     pub schema_hash: u64,
@@ -32,7 +32,7 @@ pub struct WidgetActionRequest {
 }
 
 /// Binary-encoded action dispatch outcome returned to the OS widget host.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub enum WidgetActionResult {
     /// Action completed locally (or HTTP completion settled); reload `reload_kind` if `Some`.
     Completed { reload_kind: Option<String> },
@@ -40,7 +40,7 @@ pub enum WidgetActionResult {
     /// trigger an immediate timeline reload.
     SchemaMismatch { reload_kind: Option<String> },
     /// Host should execute an OS-native HTTP request (`URLSession` / `HttpURLConnection` /
-    /// WinRT `HttpClient`) and pass the response to `nve_widget_complete_http_action`.
+    /// WinRT `HttpClient`) and pass the response to `nv_widget_complete_http_action`.
     PerformHttp {
         op_id: OpId,
         reload_kind: String,
@@ -54,9 +54,9 @@ pub enum WidgetActionResult {
     OpenApp { route: String },
 }
 
-/// Categorized transport outcome reported back to `nve_widget_complete_http_action`.
+/// Categorized transport outcome reported back to `nv_widget_complete_http_action`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NvCodec)]
 pub enum HttpCompletionErrorKind {
     #[default]
     None = 0,
@@ -67,8 +67,8 @@ pub enum HttpCompletionErrorKind {
     Other = 5,
 }
 
-/// Binary-encoded OS HTTP completion passed into `nve_widget_complete_http_action`.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+/// Binary-encoded OS HTTP completion passed into `nv_widget_complete_http_action`.
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct HttpActionCompletion {
     pub op_id: OpId,
     pub reload_kind: String,

@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_engine::{LayoutRect, Viewport};
-use nve_layout::{HeuristicTextMeasurer, TaffyStoreLayout, TextMeasurer};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::StylePatchExt;
-use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_layout::{HeuristicTextMeasurer, TaffyStoreLayout, TextMeasurer};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::tables::{
     ContainerType, Direction, Display, FlexDirection, Layout, Overflow, Overlay, OverlayFlags,
     OverlayLayer, Position, Responsive, ResponsiveRules, TextContent, Typography, Visual,
     core_realization_order,
@@ -136,7 +136,7 @@ impl TextMeasurer for CountingMeasurer {
     fn measure(
         &self,
         text: &str,
-        style: &nve_layout::TextStyle<&str>,
+        style: &nativeview_layout::TextStyle<&str>,
         max_width: Option<f32>,
     ) -> (f32, f32) {
         self.calls.fetch_add(1, Ordering::Relaxed);
@@ -524,7 +524,7 @@ fn boundary_envs_changed_with_open_overlay_and_panic_unwind_retry() {
         fn measure(
             &self,
             text: &str,
-            style: &nve_layout::TextStyle<&str>,
+            style: &nativeview_layout::TextStyle<&str>,
             max_width: Option<f32>,
         ) -> (f32, f32) {
             HeuristicTextMeasurer.measure(text, style, max_width)
@@ -532,7 +532,7 @@ fn boundary_envs_changed_with_open_overlay_and_panic_unwind_retry() {
 
         fn measure_paragraph(
             &self,
-            paragraph: &nve_abi::NveTextParagraphView,
+            paragraph: &nativeview_abi::NvTextParagraphView,
             max_width: Option<f32>,
         ) -> (f32, f32) {
             if self.0.fetch_add(1, Ordering::Relaxed) == 0 {

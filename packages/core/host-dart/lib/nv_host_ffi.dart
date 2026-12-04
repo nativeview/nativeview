@@ -1,0 +1,12 @@
+/// Native-only `dart:ffi` structs, hybrid vtable typedefs, bump arena, and `NvValueTree` builder
+/// for the NV C ABI. Import [nativeview_host.dart] for everything that also runs on Dart-web.
+library;
+
+export 'src/event_batch.dart';
+export 'src/generated/nv_abi_ffi.generated.dart';
+export 'src/generated/nv_runtime_abi.generated.dart';
+export 'src/hybrid_ffi.dart' hide checkedNativeBytes;
+export 'src/native_heap.dart';
+export 'src/runtime_api.dart';
+export 'src/runtime_session.dart';
+export 'src/value_tree.dart';

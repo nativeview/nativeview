@@ -1,5 +1,5 @@
 //! Direct zero-serialization in-process typed event bus ([`TypedEventBus`]) and typed async
-//! request completion table ([`TypedAsyncTable`]) for `nve-host-services`.
+//! request completion table ([`TypedAsyncTable`]) for `nativeview-host-services`.
 //!
 //! Replaces in-process binary byte batch encoding/decoding with direct `TypeId`-indexed
 //! `Arc<E>` fan-out, retained snapshots, selective typed queue draining, and typed async

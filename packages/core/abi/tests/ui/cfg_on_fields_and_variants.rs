@@ -1,14 +1,14 @@
-use nve_abi::{NveAbi, ReprEnum};
+use nativeview_abi::{NvAbi, ReprEnum};
 
 #[repr(C)]
-#[derive(NveAbi)]
+#[derive(NvAbi)]
 struct CfgField {
     #[cfg(all())]
     pub x: u32,
 }
 
 #[repr(u8)]
-#[derive(NveAbi)]
+#[derive(NvAbi)]
 enum CfgAbiVariant {
     #[cfg(all())]
     A = 0,

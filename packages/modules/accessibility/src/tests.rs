@@ -5,15 +5,15 @@ use accesskit::{
     Action, ActionData, ActionRequest, Affine, AutoComplete, HasPopup, Invalid, Live, Orientation,
     Point, Rect, Role, ScrollUnit, TextPosition, TextSelection, Toggled, TreeId,
 };
-use nve_abi::InteractionEvent;
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_abi::InteractionEvent;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
     AriaRole, AriaTriState, DebugId, Display, Interaction, Layout, Position, Scroll,
     ScrollAxes, TextContent, Transform, Visual,
 };
-use nve_text_input::{InputKind, TextInput};
+use nativeview_text_input::{InputKind, TextInput};
 
 use crate::{
     aria_role_to_accesskit, byte_offset_to_char_index, char_index_to_byte_offset,
@@ -73,13 +73,13 @@ impl A11yGeometryProvider for MapGeo {
         self.display_none
             .get(&id)
             .copied()
-            .unwrap_or_else(|| nve_tables::tables::is_node_display_none(store, id))
+            .unwrap_or_else(|| nativeview_tables::tables::is_node_display_none(store, id))
     }
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         self.display_contents
             .get(&id)
             .copied()
-            .unwrap_or_else(|| nve_tables::tables::is_display_contents(store, id))
+            .unwrap_or_else(|| nativeview_tables::tables::is_display_contents(store, id))
     }
 }
 
@@ -145,7 +145,7 @@ fn all_aria_roles_map_exhaustively_and_deterministically() {
 
 #[test]
 fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_roles() {
-    use nve_tables::semantics::resolve_semantic_role;
+    use nativeview_tables::semantics::resolve_semantic_role;
 
     // Explicit expectations: (`accesskit::Role` emitted, ARIA role seen by semantic queries).
     let explicit: [(AriaRole, Role, Option<AriaRole>); 50] = [

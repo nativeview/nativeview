@@ -1,18 +1,18 @@
-//! `CountingAlloc` guard: steady-state `nve-{{cap}}` calls make zero heap allocations.
+//! `CountingAlloc` guard: steady-state `nativeview-{{cap}}` calls make zero heap allocations.
 
 mod support;
 
 use std::hint::black_box;
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 {{#table}}
-use nve_{{snake}}::{{pascal}};
+use nativeview_{{snake}}::{{pascal}};
 {{/table}}
 {{#direct}}
-use nve_{{snake}}::{{pascal}}Backend as _;
+use nativeview_{{snake}}::{{pascal}}Backend as _;
 {{/direct}}
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn {{snake}}_steady_state_is_zero_alloc() {

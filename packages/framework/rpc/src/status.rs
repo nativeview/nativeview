@@ -5,7 +5,7 @@ use core::fmt;
 
 /// Standard HTTP header distinguishing typed domain errors (`"domain"`), form validation errors
 /// (`"form-validation"`), and protocol errors (`"protocol"`).
-pub const HEADER_ERROR_KIND: &str = "nve-error-kind";
+pub const HEADER_ERROR_KIND: &str = "nv-error-kind";
 pub const ERROR_KIND_DOMAIN: &str = "domain";
 pub const ERROR_KIND_FORM_VALIDATION: &str = "form-validation";
 pub const ERROR_KIND_PROTOCOL: &str = "protocol";

@@ -1,17 +1,17 @@
-//! `libnve_host_fixture_app`: a minimal `nve_get_interface` app for host FFI suites (Dart,
+//! `libnativeview_host_fixture_app`: a minimal `nv_get_interface` app for host FFI suites (Dart,
 //! Swift, Java, C++) that must see real app-emitted events cross the runtime C ABI.
 //!
 //! `set_props` returns `true` whenever the prop keys or values differ from the previous call and
-//! queues one `Custom` event named `props` (node 1) whose `NveBinValue` payload is the structured
+//! queues one `Custom` event named `props` (node 1) whose `NvBinValue` payload is the structured
 //! map `{count: i64, keys: [str…], ok: true, ratio: 0.5}`. A truthy `malformed` prop first queues
-//! a `Custom` event named `malformed` whose `NveBinValue` payload is invalid (`[0xFF]`), so hosts
+//! a `Custom` event named `malformed` whose `NvBinValue` payload is invalid (`[0xFF]`), so hosts
 //! prove one malformed custom event payload never drops the rest of the drained batch.
 
-use nve_abi::{
-    BinWriter, EventBatchBuf, FrameId, NodeId, NvePropsRef, SurfaceId, TimestampUs,
+use nativeview_abi::{
+    BinWriter, EventBatchBuf, FrameId, NodeId, NvPropsRef, SurfaceId, TimestampUs,
     ValidatedEvents,
 };
-use nve_engine::NveApp;
+use nativeview_engine::NvApp;
 
 static MALFORMED_PAYLOAD: &[u8] = &[0xFF];
 
@@ -24,7 +24,7 @@ struct EchoApp {
     drained: EventBatchBuf,
 }
 
-impl NveApp for EchoApp {
+impl NvApp for EchoApp {
     fn create(surface_id: SurfaceId) -> Self {
         Self {
             surface_id,
@@ -40,8 +40,8 @@ impl NveApp for EchoApp {
         false
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
-        // `NveValueRef`'s `Debug` prints the whole value (nested elements and entries), so equal
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
+        // `NvValueRef`'s `Debug` prints the whole value (nested elements and entries), so equal
         // signatures mean equal props, not only equal lengths.
         let signature = format!(
             "{:?}",
@@ -96,14 +96,14 @@ impl NveApp for EchoApp {
     }
 }
 
-nve_engine::export_nve_app!(EchoApp);
+nativeview_engine::export_nv_app!(EchoApp);
 
 mod direct_os_probe;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::{BinValueView, NveMapEntry, NveValue};
+    use nativeview_abi::{BinValueView, NvMapEntry, NvValue};
 
     #[test]
     fn echo_app_dedupes_props_and_emits_bin_value_and_malformed_events() {
@@ -111,11 +111,11 @@ mod tests {
         assert!(app.drain_emitted_events().is_empty());
 
         let entries = [
-            NveMapEntry::new("count", NveValue::i64(3)),
-            NveMapEntry::new("label", NveValue::from_str("hi")),
+            NvMapEntry::new("count", NvValue::i64(3)),
+            NvMapEntry::new("label", NvValue::from_str("hi")),
         ];
         // SAFETY: `entries` stays live for the duration of `set_props`.
-        let props = unsafe { NvePropsRef::from_raw_parts(entries.as_ptr(), entries.len() as u32) };
+        let props = unsafe { NvPropsRef::from_raw_parts(entries.as_ptr(), entries.len() as u32) };
         assert!(app.set_props(props));
         assert!(!app.set_props(props), "identical props are deduplicated");
 
@@ -139,10 +139,10 @@ mod tests {
         assert_eq!(keys, vec!["count", "label"]);
         assert!(app.drain_emitted_events().is_empty(), "drain is destructive");
 
-        let malformed_entries = [NveMapEntry::new("malformed", NveValue::bool(true))];
+        let malformed_entries = [NvMapEntry::new("malformed", NvValue::bool(true))];
         // SAFETY: `malformed_entries` stays live for the duration of `set_props`.
         let malformed_props = unsafe {
-            NvePropsRef::from_raw_parts(malformed_entries.as_ptr(), malformed_entries.len() as u32)
+            NvPropsRef::from_raw_parts(malformed_entries.as_ptr(), malformed_entries.len() as u32)
         };
         assert!(app.set_props(malformed_props));
         let mixed = app.drain_emitted_events();

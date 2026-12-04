@@ -1,25 +1,25 @@
 //! Microbenchmarks comparing direct single-owner `DioxusSurface::commit_to(&mut backend)`
-//! (zero wire encode/decode, zero duplicate tree) against cross-boundary `NVE2` wire encode +
-//! `StoreWireReplica::submit_nve2_frame` decode across 10-node incremental patches, 100-node and
+//! (zero wire encode/decode, zero duplicate tree) against cross-boundary `NV02` wire encode +
+//! `StoreWireReplica::submit_nv02_frame` decode across 10-node incremental patches, 100-node and
 //! 1,000-node mounts, and rich extended props (CSS Grid, gradients, `:hover` state rules,
 //! transitions, `@media` queries, `Transform2D`).
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, Throughput};
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs,
 };
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::SkiaBackend;
-use nve_backend_web::WebBackend;
-use nve_bench::DEFAULT_VIEWPORT;
-use nve_tables::tables::{core_realization_order, Interaction};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::{StoreBackend, StoreWireReplica};
-use nve_motion::{write_transitions, EasingCurve, Motion, TransitionProperty, TransitionSpec};
-use nve_store::NodeStore;
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_backend_web::WebBackend;
+use nativeview_bench::DEFAULT_VIEWPORT;
+use nativeview_tables::tables::{core_realization_order, Interaction};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{StoreBackend, StoreWireReplica};
+use nativeview_motion::{write_transitions, EasingCurve, Motion, TransitionProperty, TransitionSpec};
+use nativeview_store::NodeStore;
 
 #[derive(Clone, PartialEq)]
 struct RowListProps {
@@ -42,7 +42,7 @@ fn row_list_app(props: RowListProps) -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(4.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(4.0),
             pressable {
                 test_id: "bench-tick",
                 onpress: move |_| tick += 1,
@@ -51,9 +51,9 @@ fn row_list_app(props: RowListProps) -> Element {
             for i in 0..rows {
                 view {
                     key: "{i}",
-                    nve_style: row_style.clone(),
+                    nv_style: row_style.clone(),
                     text {
-                        nve_style: txt_style.clone(),
+                        nv_style: txt_style.clone(),
                         if i < 10 {
                             "Row #{i} · frame {t}"
                         } else {
@@ -99,18 +99,18 @@ fn rich_extended_app() -> Element {
 
     rsx! {
         view {
-            nve_style: grid_style,
+            nv_style: grid_style,
             for i in 0..24usize {
                 pressable {
                     key: "{i}",
-                    nve_style: card_style.clone(),
-                    nve_table: nve_dioxus::table_attr::<Motion, _>(
+                    nv_style: card_style.clone(),
+                    nv_table: nativeview_dioxus::table_attr::<Motion, _>(
                         [TransitionSpec::new(TransitionProperty::BackgroundColor, 160)
                             .easing(EasingCurve::EaseOut)],
                         |tx, node, specs| write_transitions(tx, node, specs),
                     ),
                     view {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .width_px(20.0)
                             .height_px(20.0)
                             .radius(4.0)
@@ -172,22 +172,22 @@ fn bench_handoff_patch_10_nodes(c: &mut Criterion) {
         });
     });
 
-    // 2. Cross-boundary NVE2 wire encode + StoreWireReplica<WebBackend> decode
+    // 2. Cross-boundary NV02 wire encode + StoreWireReplica<WebBackend> decode
     let mut wire_surface =
         DioxusSurface::new_with_props(SurfaceId::ROOT, row_list_app, RowListProps { rows: 50 });
     let mut wire_web = StoreWireReplica::new(WebBackend::new(), core_realization_order());
     wire_web.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     {
-        let init = wire_surface.render_nve2_slice(FrameId(1));
+        let init = wire_surface.render_nv02_slice(FrameId(1));
         wire_web
-            .submit_nve2_frame(init)
+            .submit_nv02_frame(init)
             .expect("initial wire commit to web");
     }
     let wire_btn = find_tick_node_id(wire_web.store());
     let mut wire_frame = FrameId(1);
 
     let mut wire_ev = EventBatchBuf::with_capacity(1, 0);
-    group.bench_function("nve2_wire_encode_decode_web", |b| {
+    group.bench_function("nv02_wire_encode_decode_web", |b| {
         b.iter(|| {
             wire_frame = wire_frame.next();
             wire_ev.clear();
@@ -199,10 +199,10 @@ fn bench_handoff_patch_10_nodes(c: &mut Criterion) {
                 10.0,
             );
             wire_surface.dispatch_events(wire_ev.as_validated());
-            let bytes = wire_surface.render_nve2_slice(wire_frame);
+            let bytes = wire_surface.render_nv02_slice(wire_frame);
             black_box(
                 wire_web
-                    .submit_nve2_frame(black_box(bytes))
+                    .submit_nv02_frame(black_box(bytes))
                     .expect("incremental wire commit to web"),
             )
         });
@@ -235,7 +235,7 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
             );
         });
 
-        group.bench_function("nve2_wire_encode_decode_web", |b| {
+        group.bench_function("nv02_wire_encode_decode_web", |b| {
             b.iter_batched(
                 || {
                     let surface = DioxusSurface::new_with_props(
@@ -249,9 +249,9 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
                     (surface, web)
                 },
                 |(mut surface, mut web)| {
-                    let bytes = surface.render_nve2_slice(FrameId(1));
+                    let bytes = surface.render_nv02_slice(FrameId(1));
                     black_box(
-                        web.submit_nve2_frame(black_box(bytes))
+                        web.submit_nv02_frame(black_box(bytes))
                             .expect("mount wire web"),
                     )
                 },
@@ -282,7 +282,7 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
             );
         });
 
-        group.bench_function("nve2_wire_encode_decode_headless", |b| {
+        group.bench_function("nv02_wire_encode_decode_headless", |b| {
             b.iter_batched(
                 || {
                     let surface = DioxusSurface::new_with_props(
@@ -298,10 +298,10 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
                     (surface, headless)
                 },
                 |(mut surface, mut headless)| {
-                    let bytes = surface.render_nve2_slice(FrameId(1));
+                    let bytes = surface.render_nv02_slice(FrameId(1));
                     black_box(
                         headless
-                            .submit_nve2_frame(black_box(bytes))
+                            .submit_nv02_frame(black_box(bytes))
                             .expect("mount wire headless"),
                     )
                 },
@@ -332,7 +332,7 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
         );
     });
 
-    group.bench_function("nve2_wire_encode_decode_web", |b| {
+    group.bench_function("nv02_wire_encode_decode_web", |b| {
         b.iter_batched(
             || {
                 let surface = DioxusSurface::new(SurfaceId::ROOT, rich_extended_app);
@@ -341,9 +341,9 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
                 (surface, web)
             },
             |(mut surface, mut web)| {
-                let bytes = surface.render_nve2_slice(FrameId(1));
+                let bytes = surface.render_nv02_slice(FrameId(1));
                 black_box(
-                    web.submit_nve2_frame(black_box(bytes))
+                    web.submit_nv02_frame(black_box(bytes))
                         .expect("rich wire web"),
                 )
             },
@@ -366,7 +366,7 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
         );
     });
 
-    group.bench_function("nve2_wire_encode_decode_skia", |b| {
+    group.bench_function("nv02_wire_encode_decode_skia", |b| {
         b.iter_batched(
             || {
                 let surface = DioxusSurface::new(SurfaceId::ROOT, rich_extended_app);
@@ -375,9 +375,9 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
                 (surface, skia)
             },
             |(mut surface, mut skia)| {
-                let bytes = surface.render_nve2_slice(FrameId(1));
+                let bytes = surface.render_nv02_slice(FrameId(1));
                 black_box(
-                    skia.submit_nve2_frame(black_box(bytes))
+                    skia.submit_nv02_frame(black_box(bytes))
                         .expect("rich wire skia"),
                 )
             },

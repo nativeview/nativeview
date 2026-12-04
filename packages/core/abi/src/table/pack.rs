@@ -1,4 +1,4 @@
-//! Compile-time first-fit word packer behind `#[derive(NveTable)]`: turns per-field
+//! Compile-time first-fit word packer behind `#[derive(NvTable)]`: turns per-field
 //! [`PackInput`]s into row words, defaults, effects, and [`FieldDesc`]s.
 
 use super::{FieldDesc, FieldKind, OptEncoding, ValueSetDesc, Word, effect, table_flags, MAX_TABLE_WORDS, NO_VAL_WORD};
@@ -59,12 +59,12 @@ pub const fn pack_table<const N: usize>(
 ) -> PackLayout<N> {
     assert!(
         !(inherited && has_events),
-        "NveTable cannot combine `inherited` and `events`"
+        "NvTable cannot combine `inherited` and `events`"
     );
     if inherited {
         assert!(
             N <= MAX_TABLE_WORDS,
-            "inherited NveTable supports at most 32 fields (u32 explicit mask)"
+            "inherited NvTable supports at most 32 fields (u32 explicit mask)"
         );
     }
 

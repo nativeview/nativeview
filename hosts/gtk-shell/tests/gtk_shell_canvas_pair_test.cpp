@@ -1,23 +1,23 @@
-// GTK host: cairo flat draw-list rendering (pixels, clips, corrupt payloads), `nve.canvas` nodes
+// GTK host: cairo flat draw-list rendering (pixels, clips, corrupt payloads), `nv.canvas` nodes
 // (`GtkDrawingArea`, resource bytes, generation-driven redraws, table detach), native scroll views
 // (content extents, user scroll -> event + runtime offset, programmatic scroll, overflow views),
 // and paired thin-client lifecycle.
 #include "gtk_test_helpers.hpp"
-#include "nve_host_modules.generated.h"
+#include "nv_host_modules.generated.h"
 
-#include <nve/canvas/canvas.hpp>
-#include <nve/canvas/draw_list_encoder.hpp>
+#include <nv/canvas/canvas.hpp>
+#include <nv/canvas/draw_list_encoder.hpp>
 
 #include <vector>
 
 namespace {
 
-using namespace nve::gtk;
-using namespace nve::gtk::test;
-using namespace nve::canvas;
-namespace h = nve::host;
+using namespace nv::gtk;
+using namespace nv::gtk::test;
+using namespace nv::canvas;
+namespace h = nv::host;
 
-#if NVE_MOD_CANVAS
+#if NV_MOD_CANVAS
 uint32_t pixel(cairo_surface_t* s, int x, int y) {
   cairo_surface_flush(s);
   const unsigned char* data = cairo_image_surface_get_data(s);
@@ -35,29 +35,29 @@ std::vector<uint8_t> solid_canvas(DrawColorRgba bg) {
 void test_canvas_zero_plugin_noop() {
   constexpr uint32_t kCanvas = 2u;
   ScriptedApp app;
-  h::Nve2Writer& w = app.w;
+  h::Nv02Writer& w = app.w;
   w.create(1u);
   w.create(kCanvas);
-  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
-  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
+  w.set(kCanvas, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
+  w.set(kCanvas, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
   w.define_resource(5u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(255, 0, 0)));
-  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 5u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_DRAW_LIST, 5u);
   const uint32_t kids[] = {kCanvas};
   w.set_children(1u, kids);
 
-  NveGtkHost host;  // zero plugins registered
-  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NvGtkHost host;  // zero plugins registered
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* widget = host.widget_for_node_id(kCanvas);
-  NVE_CHECK(widget != nullptr && GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
-  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 0u);
+  NV_CHECK(widget != nullptr && GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
+  NV_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 0u);
   cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 120, 40);
   cairo_t* cr = cairo_create(s);
-  NVE_CHECK(!host.paint_node_to_cairo(kCanvas, cr, 120.0, 40.0));
+  NV_CHECK(!host.paint_node_to_cairo(kCanvas, cr, 120.0, 40.0));
   cairo_destroy(cr);
   cairo_surface_destroy(s);
 }
 
-#if NVE_MOD_CANVAS
+#if NV_MOD_CANVAS
 void test_cairo_renderer() {
   const DrawPoint line[] = {{0.0f, 18.0f}, {39.0f, 18.0f}};
   DrawListEncoder e;
@@ -71,13 +71,13 @@ void test_cairo_renderer() {
   const std::vector<uint8_t> bytes = e.finish();
   cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 40, 20);
   cairo_t* cr = cairo_create(s);
-  const DrawListDecodeResult res = nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, bytes);
-  NVE_CHECK(res.ok() && res.ops_decoded == 7u);
-  NVE_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);    // red rect
-  NVE_CHECK(pixel(s, 17, 5) == 0xFFFFFFFFu);   // blue clipped away
-  NVE_CHECK(pixel(s, 25, 5) == 0xFF0000FFu);   // blue inside the clip
-  NVE_CHECK(pixel(s, 35, 5) == 0xFF00FF00u);   // circle centre
-  NVE_CHECK(pixel(s, 20, 18) == 0xFF000000u);  // polyline
+  const DrawListDecodeResult res = nv::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, bytes);
+  NV_CHECK(res.ok() && res.ops_decoded == 7u);
+  NV_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);    // red rect
+  NV_CHECK(pixel(s, 17, 5) == 0xFFFFFFFFu);   // blue clipped away
+  NV_CHECK(pixel(s, 25, 5) == 0xFF0000FFu);   // blue inside the clip
+  NV_CHECK(pixel(s, 35, 5) == 0xFF00FF00u);   // circle centre
+  NV_CHECK(pixel(s, 20, 18) == 0xFF000000u);  // polyline
 
   // Corrupt payloads (truncated word stream & unaligned bytes): rejected before painting, cairo state stays balanced.
   std::vector<uint8_t> bad = bytes;
@@ -85,18 +85,18 @@ void test_cairo_renderer() {
   std::vector<uint8_t> unaligned = bytes;
   unaligned.pop_back();
   cairo_save(cr);
-  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, bad).error == DrawListError::Truncated);
-  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, unaligned).error == DrawListError::Unaligned);
+  NV_CHECK(nv::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, bad).error == DrawListError::Truncated);
+  NV_CHECK(nv::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, unaligned).error == DrawListError::Unaligned);
   cairo_restore(cr);
-  NVE_CHECK(cairo_status(cr) == CAIRO_STATUS_SUCCESS);
+  NV_CHECK(cairo_status(cr) == CAIRO_STATUS_SUCCESS);
   // An unbalanced clip stack is unwound: drawing afterwards is unclipped.
   DrawListEncoder unbalanced;
   unbalanced.clip_rect(0.0f, 0.0f, 1.0f, 1.0f);
-  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, unbalanced.finish()).ok());
+  NV_CHECK(nv::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, unbalanced.finish()).ok());
   cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
   cairo_paint(cr);
-  NVE_CHECK(pixel(s, 30, 15) == 0xFF00FF00u);
-  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 0.0, 20.0, bytes).ok());  // zero-size: no-op
+  NV_CHECK(pixel(s, 30, 15) == 0xFF00FF00u);
+  NV_CHECK(nv::canvas_gtk::render_draw_list_to_cairo(cr, 0.0, 20.0, bytes).ok());  // zero-size: no-op
 
   // 66 nested clips + 2 restores: overflow absorbs clips #65/#66 so clip #64 stays active.
   DrawListEncoder deep;
@@ -110,16 +110,16 @@ void test_cairo_renderer() {
       .fill_rect(0.0f, 0.0f, 40.0f, 20.0f, DrawColorRgba::rgb(255, 0, 0))
       .restore_clip()
       .fill_rect(20.0f, 5.0f, 10.0f, 10.0f, DrawColorRgba::rgb(0, 0, 255));
-  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, deep.finish()).ok());
-  NVE_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);
-  NVE_CHECK(pixel(s, 35, 5) == 0xFF000000u);
-  NVE_CHECK(pixel(s, 25, 10) == 0xFF0000FFu);
+  NV_CHECK(nv::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, deep.finish()).ok());
+  NV_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);
+  NV_CHECK(pixel(s, 35, 5) == 0xFF000000u);
+  NV_CHECK(pixel(s, 25, 10) == 0xFF0000FFu);
 
   cairo_destroy(cr);
   cairo_surface_destroy(s);
 }
 
-uint32_t sample_canvas_node(const NveGtkHost& host, uint32_t node_id, bool* out_drawn = nullptr) {
+uint32_t sample_canvas_node(const NvGtkHost& host, uint32_t node_id, bool* out_drawn = nullptr) {
   cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 120, 40);
   cairo_t* cr = cairo_create(s);
   const bool drawn = host.paint_node_to_cairo(node_id, cr, 120.0, 40.0);
@@ -134,172 +134,172 @@ void test_canvas_nodes() {
   constexpr uint32_t kCanvas = 2u;
   constexpr uint32_t kPlain = 3u;
   ScriptedApp app;
-  h::Nve2Writer& w = app.w;
+  h::Nv02Writer& w = app.w;
   w.create(1u);
   w.create(kCanvas);
   w.create(kPlain);
-  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
-  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
+  w.set(kCanvas, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
+  w.set(kCanvas, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
   w.define_resource(5u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(255, 0, 0)));
-  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 5u);
-  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 1u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_DRAW_LIST, 5u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_GENERATION, 1u);
   const uint32_t kids[] = {kCanvas, kPlain};
   w.set_children(1u, kids);
 
-  NveGtkHost host;
-  nve::host_modules::register_component_plugins(host);
-  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  NVE_CHECK(app.renders == 1u);  // module resource kinds (`nve.res.draw_list`) reach the replica
+  NvGtkHost host;
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NV_CHECK(app.renders == 1u);  // module resource kinds (`nv.res.draw_list`) reach the replica
   GtkWidget* area = host.widget_for_node_id(kCanvas);
-  NVE_CHECK(area != nullptr && GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
-  NVE_CHECK(request_width(area) == 120 && request_height(area) == 40);
+  NV_CHECK(area != nullptr && GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
+  NV_CHECK(request_width(area) == 120 && request_height(area) == 40);
   bool drawn = false;
-  NVE_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFFFF0000u && drawn);
-  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 1u);
+  NV_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFFFF0000u && drawn);
+  NV_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 1u);
   // Plain node has zero active paint and zero redraws.
-  NVE_CHECK(!sample_canvas_node(host, kPlain, &drawn) || !drawn);
-  NVE_CHECK(!drawn && host.component_redraw_count_for_node_id(kPlain) == 0u);
+  NV_CHECK(!sample_canvas_node(host, kPlain, &drawn) || !drawn);
+  NV_CHECK(!drawn && host.component_redraw_count_for_node_id(kPlain) == 0u);
 
   // New frame with an unrelated change: no redraw.
-  w.set(kCanvas, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(1, 1, 1));
+  w.set(kCanvas, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(1, 1, 1));
   flush(host);
-  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 1u);
+  NV_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 1u);
   // New draw list + generation: one redraw with the new bytes.
   w.define_resource(6u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(0, 255, 0)));
-  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 6u);
-  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 2u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_DRAW_LIST, 6u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_GENERATION, 2u);
   w.release_resource(5u);
   flush(host);
-  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 2u);
-  NVE_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFF00FF00u && drawn);
-  NVE_CHECK(host.widget_for_node_id(kCanvas) == area);
+  NV_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 2u);
+  NV_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFF00FF00u && drawn);
+  NV_CHECK(host.widget_for_node_id(kCanvas) == area);
   // The same draw list id republished with new bytes (node row untouched): `dirty_resources`
   // re-applies the canvas, which redraws with the new bytes.
   w.define_resource(6u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(0, 0, 255)));
   flush(host);
-  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 3u);
-  NVE_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFF0000FFu && drawn);
+  NV_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 3u);
+  NV_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFF0000FFu && drawn);
   // Detaching the canvas row keeps the GtkFixed widget and clears active paint.
-  w.detach(kCanvas, NVE_TABLE_CANVAS_DESC);
+  w.detach(kCanvas, NV_TABLE_CANVAS_DESC);
   flush(host);
-  NVE_CHECK(host.widget_for_node_id(kCanvas) == area && GTK_IS_FIXED(area));
+  NV_CHECK(host.widget_for_node_id(kCanvas) == area && GTK_IS_FIXED(area));
   (void)sample_canvas_node(host, kCanvas, &drawn);
-  NVE_CHECK(!drawn);
+  NV_CHECK(!drawn);
 }
 #endif
 
 void test_scroll_views() {
   constexpr uint32_t kScroll = 2u, kTall = 3u, kOverflow = 4u, kWide = 5u;
   ScriptedApp app;
-  h::Nve2Writer& w = app.w;
+  h::Nv02Writer& w = app.w;
   w.create(1u);
   w.create(kScroll);
-  w.attach(kScroll, NVE_TABLE_SCROLL_DESC);
-  w.set(kScroll, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
-  w.set_f32(kScroll, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
-  w.set_events(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_EVENTS_WORD, NVE_SCROLL_EVENT_SET_SCROLL);
+  w.attach(kScroll, NV_TABLE_SCROLL_DESC);
+  w.set(kScroll, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
+  w.set_f32(kScroll, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
+  w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, NV_SCROLL_EVENT_SET_SCROLL);
   w.create(kTall);
-  w.set(kTall, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(300.0f));
-  w.set_f32(kTall, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
+  w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(300.0f));
+  w.set_f32(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_SHRINK, 0.0f);
   const uint32_t tall[] = {kTall};
   w.set_children(kScroll, tall);
   w.create(kOverflow);  // a plain view with overflow: scroll is a scroll view too
-  w.set(kOverflow, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_SCROLL);
-  w.set(kOverflow, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
+  w.set(kOverflow, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_SCROLL);
+  w.set(kOverflow, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
   w.create(kWide);
-  w.set(kWide, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(900.0f));
-  w.set(kWide, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(10.0f));
+  w.set(kWide, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(900.0f));
+  w.set(kWide, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(10.0f));
   const uint32_t wide[] = {kWide};
   w.set_children(kOverflow, wide);
   const uint32_t kids[] = {kScroll, kOverflow};
   w.set_children(1u, kids);
 
-  NveGtkHost host(GtkHostConfig{.width = 320.0f, .height = 240.0f});
-  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NvGtkHost host(GtkHostConfig{.width = 320.0f, .height = 240.0f});
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* window = present(host, 320, 240);
   GtkWidget* scroll = host.widget_for_node_id(kScroll);
-  NVE_CHECK(GTK_IS_SCROLLED_WINDOW(scroll) && GTK_IS_SCROLLED_WINDOW(host.widget_for_node_id(kOverflow)));
+  NV_CHECK(GTK_IS_SCROLLED_WINDOW(scroll) && GTK_IS_SCROLLED_WINDOW(host.widget_for_node_id(kOverflow)));
   GtkWidget* content = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scroll));
   if (GTK_IS_VIEWPORT(content)) content = gtk_viewport_get_child(GTK_VIEWPORT(content));
-  NVE_CHECK(gtk_widget_get_parent(host.widget_for_node_id(kTall)) == content);
-  NVE_CHECK(request_height(content) == 300);  // content extent = tallest child
+  NV_CHECK(gtk_widget_get_parent(host.widget_for_node_id(kTall)) == content);
+  NV_CHECK(request_height(content) == 300);  // content extent = tallest child
   GtkPolicyType hp, vp;
   gtk_scrolled_window_get_policy(GTK_SCROLLED_WINDOW(scroll), &hp, &vp);
-  NVE_CHECK(hp == GTK_POLICY_NEVER && vp == GTK_POLICY_AUTOMATIC);
+  NV_CHECK(hp == GTK_POLICY_NEVER && vp == GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_get_policy(GTK_SCROLLED_WINDOW(host.widget_for_node_id(kOverflow)), &hp, &vp);
-  NVE_CHECK(hp == GTK_POLICY_AUTOMATIC && vp == GTK_POLICY_NEVER);
+  NV_CHECK(hp == GTK_POLICY_AUTOMATIC && vp == GTK_POLICY_NEVER);
   spin();
 
   // User scroll -> Scroll event with offset + content size, and the runtime offset follows.
   GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
-  NVE_CHECK(gtk_adjustment_get_upper(vadj) >= 299.0);
+  NV_CHECK(gtk_adjustment_get_upper(vadj) >= 299.0);
   gtk_adjustment_set_value(vadj, 50.0);
-  NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) >= 1u);
-  const auto* ev = app.last(NVE_SCROLL_EVENT_SCROLL);
-  NVE_CHECK(approx(h::event_payload_f32(ev->ev, 1u), 50.0, 0.5) &&
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) >= 1u);
+  const auto* ev = app.last(NV_SCROLL_EVENT_SCROLL);
+  NV_CHECK(approx(h::event_payload_f32(ev->ev, 1u), 50.0, 0.5) &&
             approx(h::event_payload_f32(ev->ev, 3u), 300.0, 1.0));
   float rx = -1.0f, ry = -1.0f;
-  NVE_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &rx, &ry) == NVE_RUNTIME_OK);
-  NVE_CHECK(approx(ry, 50.0, 0.5) && approx(rx, 0.0, 0.01));
+  NV_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &rx, &ry) == NV_RUNTIME_OK);
+  NV_CHECK(approx(ry, 50.0, 0.5) && approx(rx, 0.0, 0.01));
 
   // Programmatic scroll is sequence-gated, applied once, supports repeat-jump & 1->0->1 reset,
   // and is not echoed back as a user scroll.
-  const size_t scrolls = app.count(NVE_SCROLL_EVENT_SCROLL, kScroll);
-  w.set_f32(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 120.0f);
-  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  const size_t scrolls = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
+  w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 120.0f);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
   flush(host);
-  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
-  NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == scrolls);
+  NV_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls);
   gtk_adjustment_set_value(vadj, 10.0);  // the user scrolls away; an unrelated frame keeps it
-  w.set(kTall, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(9, 9, 9));
+  w.set(kTall, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(9, 9, 9));
   flush(host);
-  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 10.0, 0.5));
+  NV_CHECK(approx(gtk_adjustment_get_value(vadj), 10.0, 0.5));
   // Repeat jump to same value via new seq (`2`), then reset `0 -> 1` re-triggers jump again.
-  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
   flush(host);
-  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
+  NV_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
   gtk_adjustment_set_value(vadj, 15.0);
-  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 0u);
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 0u);
   flush(host);
-  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 15.0, 0.5));
-  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  NV_CHECK(approx(gtk_adjustment_get_value(vadj), 15.0, 0.5));
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
   flush(host);
-  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
+  NV_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
 
   // A growing child grows the scroll extent without touching the scroll node.
-  w.set(kTall, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));
+  w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));
   flush(host);
-  NVE_CHECK(request_height(content) == 500);
+  NV_CHECK(request_height(content) == 500);
   gtk_window_destroy(GTK_WINDOW(window));
   spin();
 }
 
 void test_paired_lifecycle() {
-  NveGtkHost host;
+  NvGtkHost host;
   std::string error;
-  NVE_CHECK(!host.connect_paired("not a uri", "token", &error) && !error.empty());
-  NVE_CHECK(!host.is_paired() && !host.is_loaded());
+  NV_CHECK(!host.connect_paired("not a uri", "token", &error) && !error.empty());
+  NV_CHECK(!host.is_paired() && !host.is_loaded());
   // A well-formed endpoint connects in the background; nothing listens, so it never pairs.
   error.clear();
-  if (host.connect_paired("nve://127.0.0.1:9", "token", &error)) {
-    NVE_CHECK(!host.is_paired());
+  if (host.connect_paired("nv://127.0.0.1:9", "token", &error)) {
+    NV_CHECK(!host.is_paired());
     host.disconnect_paired();
   }
-  NVE_CHECK(!host.is_paired());
+  NV_CHECK(!host.is_paired());
   ScriptedApp app;
   app.w.create(1u);
   text_node(app.w, 2u, "local again");
   const uint32_t kids[] = {2u};
   app.w.set_children(1u, kids);
-  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  NVE_CHECK(label_text(host.widget_for_node_id(2u)) == "local again");
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NV_CHECK(label_text(host.widget_for_node_id(2u)) == "local again");
 }
 
 }  // namespace
 
-void nve_test_gtk_canvas_scroll_and_pair() {
+void nv_test_gtk_canvas_scroll_and_pair() {
   test_canvas_zero_plugin_noop();
-#if NVE_MOD_CANVAS
+#if NV_MOD_CANVAS
   test_cairo_renderer();
   test_canvas_nodes();
 #endif

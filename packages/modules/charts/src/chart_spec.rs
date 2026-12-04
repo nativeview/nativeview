@@ -1,4 +1,4 @@
-//! Ergonomic [`ChartSpec`] data model and builders (`nve.res.chart_spec`).
+//! Ergonomic [`ChartSpec`] data model and builders (`nv.res.chart_spec`).
 
 use crate::axes::{AxisFormat, AxisScale};
 use crate::desc::{
@@ -192,7 +192,7 @@ impl ChartHeatmapCell {
     }
 }
 
-/// Complete declarative chart specification stored as a [`nve_store::FlatResource`] (`nve.res.chart_spec`).
+/// Complete declarative chart specification stored as a [`nativeview_store::FlatResource`] (`nv.res.chart_spec`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartSpec {
     pub kind: ChartKind,

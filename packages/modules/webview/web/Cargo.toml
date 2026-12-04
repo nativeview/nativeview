@@ -1,16 +1,16 @@
 [package]
-name = "nve-webview-web"
+name = "nativeview-webview-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser wasm32 Direct-FFI provider (WebWebView) and SSR-bootstrap WebTableSystem (WebViewWebSystem) for nve-webview"
+description = "Browser wasm32 Direct-FFI provider (WebWebView) and SSR-bootstrap WebTableSystem (WebViewWebSystem) for nativeview-webview"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-host-services = { workspace = true }
-nve-store = { workspace = true }
-nve-webview = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-webview = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -18,8 +18,8 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Document", "Element", "Event", "EventTarget", "HtmlElement", "HtmlIFrameElement", "Location", "MessageEvent", "Window"] }
 
 [dev-dependencies]
-nve-engine = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -1,4 +1,4 @@
-// Manifest V3 service worker for NVE App Scene Demo browser extension.
+// Manifest V3 service worker for NV App Scene Demo browser extension.
 // Configures default action badge styling on extension installation.
 
 const ext = typeof chrome !== "undefined" ? chrome : globalThis.browser;

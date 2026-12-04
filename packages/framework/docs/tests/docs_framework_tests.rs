@@ -1,26 +1,26 @@
-//! Deep headless + SSR integration tests for `nve-docs`.
+//! Deep headless + SSR integration tests for `nativeview-docs`.
 
 mod common;
 
 use std::sync::Arc;
 
 use common::{DocsHarness, RUST_SNIPPET, build_config, build_fixture_site, build_playgrounds};
-use nve_abi::ColorRgba;
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_web::WebBackend;
-use nve_web_html_web::register_web_html_systems;
-use nve_docs::{
+use nativeview_abi::ColorRgba;
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_web::WebBackend;
+use nativeview_web_html_web::register_web_html_systems;
+use nativeview_docs::{
     DocsAppState, DocsHostServices, DocsRoute, DocsViewport, callout_tone, docs_theme_config,
     syntax_color, system_appearance, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT, create_docs_surface,
     create_docs_surface_at_route,
 };
-use nve_clipboard::ClipboardBackend;
-use nve_host_services::ServiceSlots;
-use nve_interop::ContrastLevel;
-use nve_mdx::{CalloutKind, TokenKind};
-use nve_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
-use nve_router::Routable;
-use nve_system_env::{ColorScheme, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_clipboard::ClipboardBackend;
+use nativeview_host_services::ServiceSlots;
+use nativeview_interop::ContrastLevel;
+use nativeview_mdx::{CalloutKind, TokenKind};
+use nativeview_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
+use nativeview_router::Routable;
+use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
 
 #[test]
 fn route_normalization_and_routable_roundtrip() {
@@ -151,7 +151,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
 
 #[test]
 fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
-    use nve_dioxus::prelude::MediaQuery;
+    use nativeview_dioxus::prelude::MediaQuery;
 
     assert_eq!(MOBILE_BREAKPOINT_PT, 960.0);
     assert_eq!(TOC_BREAKPOINT_PT, 1200.0);
@@ -272,7 +272,7 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     // Verify SSR emits exact zero-flicker `@media` hide rules & mobile article padding.
     let ssr_services = DocsHostServices::new();
     let mut ssr_surface = create_docs_surface_at_route(
-        nve_abi::SurfaceId::new(99, 0),
+        nativeview_abi::SurfaceId::new(99, 0),
         "/",
         build_config(),
         build_fixture_site(),
@@ -281,13 +281,13 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     );
     let mut ssr_web = WebBackend::new();
     register_web_html_systems(ssr_web.table_registry_mut());
-    nve_accessibility_web::register_accessibility_web_tables(ssr_web.table_registry_mut());
-    nve_linking_web::register_linking_web_tables(ssr_web.table_registry_mut());
-    ssr_surface.commit_to(nve_abi::FrameId(1), &mut ssr_web).expect("ssr commit_to");
+    nativeview_accessibility_web::register_accessibility_web_tables(ssr_web.table_registry_mut());
+    nativeview_linking_web::register_linking_web_tables(ssr_web.table_registry_mut());
+    ssr_surface.commit_to(nativeview_abi::FrameId(1), &mut ssr_web).expect("ssr commit_to");
     let ssr = ssr_web.render_ssr(ssr_surface.store());
-    let m_prefix = match nve_backend_web::CssClassNaming::default() {
-        nve_backend_web::CssClassNaming::Readable => "nve-m-",
-        nve_backend_web::CssClassNaming::Compact => "_m",
+    let m_prefix = match nativeview_backend_web::CssClassNaming::default() {
+        nativeview_backend_web::CssClassNaming::Readable => "nv-m-",
+        nativeview_backend_web::CssClassNaming::Compact => "_m",
     };
     assert!(
         ssr.style_css.contains(&format!("@media (width < 960px){{.{m_prefix}")),
@@ -396,7 +396,7 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some("light"));
 
-    // OS switches after mount: the live nve-system-env subscription re-resolves System mode.
+    // OS switches after mount: the live nativeview-system-env subscription re-resolves System mode.
     for (scheme, contrast, polarity, attr) in [
         (ColorScheme::Dark, ContrastLevel::Standard, Polarity::Dark, "dark"),
         (ColorScheme::Dark, ContrastLevel::High, Polarity::HighContrastDark, "dark"),
@@ -540,28 +540,28 @@ fn search_arrow_navigation_is_single_step_and_binary_index_loads_cleanly() {
         harness
             .surface
             .store()
-            .try_row::<nve_tables::tables::Accessibility>(id)
+            .try_row::<nativeview_tables::tables::Accessibility>(id)
             .and_then(|a| a.selected())
     };
-    assert_eq!(sel_of(&h, hit0), Some(nve_tables::tables::AriaTriState::True));
-    assert_eq!(sel_of(&h, hit1), Some(nve_tables::tables::AriaTriState::False));
+    assert_eq!(sel_of(&h, hit0), Some(nativeview_tables::tables::AriaTriState::True));
+    assert_eq!(sel_of(&h, hit1), Some(nativeview_tables::tables::AriaTriState::False));
 
     h.keydown("docs-search-input", "ArrowDown", false, false, false, false);
     let hit0 = h.find("docs-search-hit-0");
     let hit1 = h.find("docs-search-hit-1");
-    assert_eq!(sel_of(&h, hit0), Some(nve_tables::tables::AriaTriState::False));
-    assert_eq!(sel_of(&h, hit1), Some(nve_tables::tables::AriaTriState::True));
+    assert_eq!(sel_of(&h, hit0), Some(nativeview_tables::tables::AriaTriState::False));
+    assert_eq!(sel_of(&h, hit1), Some(nativeview_tables::tables::AriaTriState::True));
 
     h.keydown("docs-search-input", "ArrowUp", false, false, false, false);
     let hit0 = h.find("docs-search-hit-0");
-    assert_eq!(sel_of(&h, hit0), Some(nve_tables::tables::AriaTriState::True));
+    assert_eq!(sel_of(&h, hit0), Some(nativeview_tables::tables::AriaTriState::True));
 
     // Autofocus bit is set on docs-search-input while open.
     let input_id = h.find("docs-search-input");
     assert!(
         h.surface
             .store()
-            .try_row::<nve_tables::tables::Interaction>(input_id)
+            .try_row::<nativeview_tables::tables::Interaction>(input_id)
             .is_some_and(|i| i.autofocus())
     );
 
@@ -577,10 +577,10 @@ fn search_arrow_navigation_is_single_step_and_binary_index_loads_cleanly() {
         DocsRoute::root(),
         DocsViewport::desktop_default(),
     );
-    assert_eq!(st.search_index_source(), nve_docs::SearchIndexSource::Embedded);
-    let count = st.load_search_index_bytes(&encoded).expect("decode search.nve-idx");
+    assert_eq!(st.search_index_source(), nativeview_docs::SearchIndexSource::Embedded);
+    let count = st.load_search_index_bytes(&encoded).expect("decode search.nv-idx");
     assert_eq!(count, site.search_index.docs.len());
-    assert_eq!(st.search_index_source(), nve_docs::SearchIndexSource::BinaryFetched);
+    assert_eq!(st.search_index_source(), nativeview_docs::SearchIndexSource::BinaryFetched);
     assert!(st.load_search_index_bytes(&[0u8; 8]).is_err());
 
     // Scroll-spy anchor update does NOT bump anchor_nav_seq, whereas navigate_with_anchor does.
@@ -623,14 +623,14 @@ fn sidebar_folder_chevron_toggles_and_theme_and_tabs_support_arrow_keys() {
     h.keydown("docs-theme-mode-system", "ArrowLeft", false, false, false, false);
     assert_eq!(h.aria_checked(h.find("docs-theme-mode-light")), Some(true));
 
-    // :::tabs uses nve_ui::TabsRoot and switches panels via ArrowRight.
+    // :::tabs uses nativeview_ui::TabsRoot and switches panels via ArrowRight.
     let first_tab = h
         .find_matching(|s| s.starts_with("docs-tab-") && s.ends_with("-0"))
         .expect("first tab trigger");
     let first_tid = h
         .surface
         .store()
-        .try_row::<nve_tables::tables::DebugId>(first_tab)
+        .try_row::<nativeview_tables::tables::DebugId>(first_tab)
         .expect("tid")
         .test_id()
         .to_owned();
@@ -670,11 +670,11 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
     // 2. Verify LiveDemo island attributes & interactive Dioxus counter state
     let demo_frame = h.find("docs-demo-counter");
     assert_eq!(
-        h.raw_str(demo_frame, "data-nve-island").as_deref(),
+        h.raw_str(demo_frame, "data-nv-island").as_deref(),
         Some("counter")
     );
     assert_eq!(
-        h.raw_str(demo_frame, "data-nve-hydrate").as_deref(),
+        h.raw_str(demo_frame, "data-nv-hydrate").as_deref(),
         Some("interaction")
     );
     assert_eq!(h.text_of("demo-counter-value"), "Count: 0");
@@ -697,7 +697,7 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
 fn create_docs_surface_at_route_renders_target_page_for_ssr() {
     let services = DocsHostServices::new();
     let mut surface = create_docs_surface_at_route(
-        nve_abi::SurfaceId::ROOT,
+        nativeview_abi::SurfaceId::ROOT,
         "/guides/components",
         build_config(),
         build_fixture_site(),
@@ -706,9 +706,9 @@ fn create_docs_surface_at_route_renders_target_page_for_ssr() {
     );
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
-    nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
-    nve_linking_web::register_linking_web_tables(web.table_registry_mut());
-    surface.commit_to(nve_abi::FrameId(1), &mut web).expect("web commit_to");
+    nativeview_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
+    nativeview_linking_web::register_linking_web_tables(web.table_registry_mut());
+    surface.commit_to(nativeview_abi::FrameId(1), &mut web).expect("web commit_to");
     let html = web.render_html(surface.store());
     assert!(
         html.contains("Interactive Components"),
@@ -723,7 +723,7 @@ fn create_docs_surface_at_route_renders_target_page_for_ssr() {
 
     // Also verify default root entrypoint compiles & mounts cleanly
     let mut root_surface = create_docs_surface(
-        nve_abi::SurfaceId::new(2, 0),
+        nativeview_abi::SurfaceId::new(2, 0),
         build_config(),
         build_fixture_site(),
         build_playgrounds(),
@@ -731,7 +731,7 @@ fn create_docs_surface_at_route_renders_target_page_for_ssr() {
     );
     let mut headless = HeadlessBackend::new();
     root_surface
-        .commit_to(nve_abi::FrameId(1), &mut headless)
+        .commit_to(nativeview_abi::FrameId(1), &mut headless)
         .expect("root commit_to");
     assert!(
         headless
@@ -742,8 +742,8 @@ fn create_docs_surface_at_route_renders_target_page_for_ssr() {
 
 #[test]
 fn docs_prefix_and_custom_pages_coexist_cleanly() {
-    use nve_dioxus::prelude::*;
-    use nve_docs::{CustomPageRegistry, create_docs_surface_with_pages};
+    use nativeview_dioxus::prelude::*;
+    use nativeview_docs::{CustomPageRegistry, create_docs_surface_with_pages};
 
     let cfg = build_config()
         .with_base_path("/repo")
@@ -783,7 +783,7 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
 
     // Render custom landing at "/"
     let mut landing_surface = create_docs_surface_with_pages(
-        nve_abi::SurfaceId::new(10, 0),
+        nativeview_abi::SurfaceId::new(10, 0),
         "/",
         DocsViewport::desktop_default(),
         cfg.clone(),
@@ -794,10 +794,10 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
     );
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
-    nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
-    nve_linking_web::register_linking_web_tables(web.table_registry_mut());
+    nativeview_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
+    nativeview_linking_web::register_linking_web_tables(web.table_registry_mut());
     landing_surface
-        .commit_to(nve_abi::FrameId(1), &mut web)
+        .commit_to(nativeview_abi::FrameId(1), &mut web)
         .expect("landing commit");
     let landing_html = web.render_ssr(landing_surface.store()).html;
     assert!(landing_html.contains("Custom Landing Hero"));
@@ -805,7 +805,7 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
 
     // Render prefixed docs page at "/docs/guides/quickstart"
     let mut docs_surface = create_docs_surface_with_pages(
-        nve_abi::SurfaceId::new(11, 0),
+        nativeview_abi::SurfaceId::new(11, 0),
         "/docs/guides/quickstart",
         DocsViewport::desktop_default(),
         cfg,
@@ -816,9 +816,9 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
     );
     let mut web_docs = WebBackend::new();
     register_web_html_systems(web_docs.table_registry_mut());
-    nve_accessibility_web::register_accessibility_web_tables(web_docs.table_registry_mut());
-    nve_linking_web::register_linking_web_tables(web_docs.table_registry_mut());
-    docs_surface.commit_to(nve_abi::FrameId(1), &mut web_docs).expect("docs commit");
+    nativeview_accessibility_web::register_accessibility_web_tables(web_docs.table_registry_mut());
+    nativeview_linking_web::register_linking_web_tables(web_docs.table_registry_mut());
+    docs_surface.commit_to(nativeview_abi::FrameId(1), &mut web_docs).expect("docs commit");
     let docs_html = web_docs.render_ssr(docs_surface.store()).html;
     assert!(docs_html.contains("Quickstart"));
     assert!(docs_html.contains("docs-sidebar-desktop"));
@@ -827,35 +827,35 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
 
 #[test]
 fn docs_text_scale_returns_to_100_percent_without_split_brain() {
-    use nve_system_env::{MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot};
-    use nve_tables::TestIdExt;
-    use nve_tables::tables::Typography as TypographyTable;
+    use nativeview_system_env::{MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot};
+    use nativeview_tables::TestIdExt;
+    use nativeview_tables::tables::Typography as TypographyTable;
 
     let mem_env = Arc::new(MemorySystemEnv::new());
     mem_env.set_theme(ThemeSnapshot {
         font_scale_x1000: 2000,
         ..ThemeSnapshot::default()
     });
-    let bus = Arc::new(nve_host_services::TypedEventBus::new());
-    let slots = nve_host_services::ServiceSlots::builder()
+    let bus = Arc::new(nativeview_host_services::TypedEventBus::new());
+    let slots = nativeview_host_services::ServiceSlots::builder()
         .set::<dyn SystemEnvBackend>(Arc::clone(&mem_env) as _)
         .build();
     let services = DocsHostServices::from_parts(slots, Arc::clone(&bus));
     SystemEnvBridge::publish_theme(&bus, mem_env.get_theme().unwrap());
 
     let mut surface = create_docs_surface(
-        nve_abi::SurfaceId::new(20, 0),
-        nve_docs::DocsSiteConfig::new("Scale Test"),
+        nativeview_abi::SurfaceId::new(20, 0),
+        nativeview_docs::DocsSiteConfig::new("Scale Test"),
         build_fixture_site(),
         build_playgrounds(),
         services,
     );
-    let mut headless = nve_backend_headless::HeadlessBackend::new();
+    let mut headless = nativeview_backend_headless::HeadlessBackend::new();
     surface
-        .commit_to(nve_abi::FrameId(1), &mut headless)
+        .commit_to(nativeview_abi::FrameId(1), &mut headless)
         .expect("commit 200%");
 
-    let font_size_of = |store: &nve_store::NodeStore, tid: &str| -> f32 {
+    let font_size_of = |store: &nativeview_store::NodeStore, tid: &str| -> f32 {
         let id = store.get_by_test_id(tid)
             .unwrap_or_else(|e| panic!("{e}"));
         std::iter::once(id)
@@ -877,7 +877,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
     );
 
     // Browser / OS returns to 100% via TypedEventBus ONLY (simulating WebThemeWatcher):
-    // BOTH docs views AND nve-ui controls MUST drop cleanly back to 100% (zero split-brain).
+    // BOTH docs views AND nativeview-ui controls MUST drop cleanly back to 100% (zero split-brain).
     let snap_100 = ThemeSnapshot {
         font_scale_x1000: 1000,
         ..ThemeSnapshot::default()
@@ -885,10 +885,10 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
     mem_env.set_theme(snap_100);
     SystemEnvBridge::publish_theme(&bus, snap_100);
     surface
-        .commit_to(nve_abi::FrameId(2), &mut headless)
+        .commit_to(nativeview_abi::FrameId(2), &mut headless)
         .expect("commit 100%");
     surface
-        .commit_to(nve_abi::FrameId(3), &mut headless)
+        .commit_to(nativeview_abi::FrameId(3), &mut headless)
         .expect("commit 100% settled");
 
     let desc_100 = font_size_of(surface.store(), "docs-page-description");

@@ -1,21 +1,21 @@
-//! Criterion micro-benchmarks for `SurfaceRuntime`: steady-state clean tick, dirty NVE2 frame
+//! Criterion micro-benchmarks for `SurfaceRuntime`: steady-state clean tick, dirty NV02 frame
 //! publish, and `scene_acquire`/`scene_release` + `hit_test`.
 
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_abi::{
-    FrameId, HostServiceId, InteractionEvent, NveHostEventBatchRef, SceneFact,
-    NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+use nativeview_abi::{
+    FrameId, HostServiceId, InteractionEvent, NvHostEventBatchRef, SceneFact,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     ContainerType, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
     TextContent, Visual,
 };
-use nve_engine::{AppFrame, RuntimeApp, Viewport};
-use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 struct BenchWindowInsetsApp {
     dispatched: u64,
@@ -26,12 +26,12 @@ impl RuntimeApp for BenchWindowInsetsApp {
         AppFrame::Clean
     }
 
-    fn dispatch_events(&mut self, _events: nve_abi::ValidatedEvents<'_>) -> bool {
+    fn dispatch_events(&mut self, _events: nativeview_abi::ValidatedEvents<'_>) -> bool {
         false
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        if let Ok(parsed) = NveHostEventBatchRef::parse(batch) {
+        if let Ok(parsed) = NvHostEventBatchRef::parse(batch) {
             for rec in parsed.iter() {
                 self.dispatched = self.dispatched.wrapping_add(rec.payload.len() as u64);
             }
@@ -45,7 +45,7 @@ impl RuntimeApp for BenchWindowInsetsApp {
 fn push_keyboard_insets_once(rt: &SurfaceRuntime, payload: &[u8; 8]) {
     rt.push_host_event(
         HostServiceId(SERVICE_WINDOW),
-        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_KEYBOARD_INSETS,
         payload,
     )
     .expect("push keyboard insets");
@@ -55,7 +55,7 @@ fn push_keyboard_insets_once(rt: &SurfaceRuntime, payload: &[u8; 8]) {
 fn push_and_tick_keyboard_insets_once(rt: &mut SurfaceRuntime, payload: &[u8; 8]) -> bool {
     rt.push_host_event(
         HostServiceId(SERVICE_WINDOW),
-        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NV_EVENT_WINDOW_KEYBOARD_INSETS,
         payload,
     )
     .expect("push keyboard insets");
@@ -135,9 +135,9 @@ fn bench_runtime(c: &mut Criterion) {
             scale_factor: 1.0,
         })
         .build();
-    rt.submit_nve2(&frame).expect("initial submit");
+    rt.submit_nv02(&frame).expect("initial submit");
 
-    let mut group = c.benchmark_group("nve_runtime");
+    let mut group = c.benchmark_group("nv_runtime");
     group.bench_function("clean_tick_and_scene_acquire_400_nodes", |b| {
         b.iter(|| {
             let changed = rt.tick(black_box(1.0 / 60.0)).expect("tick");
@@ -147,11 +147,11 @@ fn bench_runtime(c: &mut Criterion) {
     });
 
     let mut toggle = false;
-    group.bench_function("dirty_nve2_publish_400_nodes", |b| {
+    group.bench_function("dirty_nv02_publish_400_nodes", |b| {
         b.iter(|| {
             toggle = !toggle;
             let payload = if toggle { &delta_a } else { &delta_b };
-            rt.submit_nve2(black_box(payload)).expect("dirty submit");
+            rt.submit_nv02(black_box(payload)).expect("dirty submit");
             let guard = rt.acquire_scene().expect("acquire");
             black_box((guard.view().frame_id, guard.view().dirty_count));
         });
@@ -186,8 +186,8 @@ fn bench_runtime(c: &mut Criterion) {
     kb_rt
         .attach_app(Box::new(BenchWindowInsetsApp { dispatched: 0 }))
         .expect("attach bench insets app");
-    let kb_a = encode_kb(260.0, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
-    let kb_b = encode_kb(292.0, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+    let kb_a = encode_kb(260.0, 0, NV_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+    let kb_b = encode_kb(292.0, 0, NV_KEYBOARD_INSET_FLAG_VISIBLE as u16);
     push_and_tick_keyboard_insets_once(&mut kb_rt, &kb_a);
 
     let mut kb_toggle = false;
@@ -270,24 +270,24 @@ fn bench_runtime(c: &mut Criterion) {
             scale_factor: 1.0,
         })
         .build();
-    ov_rt.submit_nve2(&ov_init).expect("initial overlay submit");
+    ov_rt.submit_nv02(&ov_init).expect("initial overlay submit");
     let mut ov_toggle = false;
     group.bench_function("runtime_publish_overlays", |b| {
         b.iter(|| {
             ov_toggle = !ov_toggle;
             let payload = if ov_toggle { &ov_a } else { &ov_b };
-            ov_rt.submit_nve2(black_box(payload)).expect("ov submit");
+            ov_rt.submit_nv02(black_box(payload)).expect("ov submit");
             let guard = ov_rt.acquire_scene().expect("ov acquire");
             black_box((guard.view().frame_id, guard.view().overlay_count));
         });
     });
 
     struct IdleBenchHook;
-    impl nve_engine::FrameTickHook for IdleBenchHook {
+    impl nativeview_engine::FrameTickHook for IdleBenchHook {
         fn is_active(&self) -> bool {
             false
         }
-        fn tick(&mut self, _tx: &mut nve_store::Transaction<'_>, _dt_s: f32) -> bool {
+        fn tick(&mut self, _tx: &mut nativeview_store::Transaction<'_>, _dt_s: f32) -> bool {
             false
         }
     }
@@ -369,13 +369,13 @@ fn bench_runtime(c: &mut Criterion) {
             scale_factor: 1.0,
         })
         .build();
-    rt_10k.submit_nve2(&init_10k).expect("init 10k");
+    rt_10k.submit_nv02(&init_10k).expect("init 10k");
     let mut toggle_10k = false;
     group.bench_function("localized_1_leaf_layout_edit_10k_nodes", |b| {
         b.iter(|| {
             toggle_10k = !toggle_10k;
             let payload = if toggle_10k { &edit_a_10k } else { &edit_b_10k };
-            rt_10k.submit_nve2(black_box(payload)).expect("edit 10k");
+            rt_10k.submit_nv02(black_box(payload)).expect("edit 10k");
             let guard = rt_10k.acquire_scene().expect("acquire 10k");
             black_box((guard.view().frame_id, guard.view().dirty_count, guard.view().moved_count));
         });

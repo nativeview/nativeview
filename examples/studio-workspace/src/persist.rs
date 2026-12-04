@@ -1,28 +1,28 @@
 //! Crash-atomic local-first binary persistence (`StateFile` + `Frame0File`) for **Aether Workspace**.
 //!
-//! On native targets, [`WorkspaceStore`] wraps [`nve_engine::StateFile`] (`state.nve`, atomic
-//! temp-file + rename + XXH64 checksum) and [`nve_engine::Frame0File`] (`frame0.nve2`).
+//! On native targets, [`WorkspaceStore`] wraps [`nativeview_engine::StateFile`] (`state.nv`, atomic
+//! temp-file + rename + XXH64 checksum) and [`nativeview_engine::Frame0File`] (`frame0.nv02`).
 //! On `wasm32`, [`WorkspaceStore`] compiles to a zero-cost no-op stub with identical API.
 
 use std::fmt;
 
-use nve_engine::{DEFAULT_FRAME0_FILE_NAME, DEFAULT_STATE_FILE_NAME, PersistenceError};
-pub use nve_engine::{
+use nativeview_engine::{DEFAULT_FRAME0_FILE_NAME, DEFAULT_STATE_FILE_NAME, PersistenceError};
+pub use nativeview_engine::{
     StateRecoveryStats as PersistRecoveryStats, StateSaveOutcome as PersistOutcome,
 };
 
 use crate::state::WORKSPACE_SNAPSHOT_VERSION;
 
 /// Opt-in environment variable enabling local-first persistence for `StudioWorkspaceModule`.
-pub const STUDIO_PERSIST_ENV_VAR: &str = "NVE_STUDIO_DATA_DIR";
+pub const STUDIO_PERSIST_ENV_VAR: &str = "NV_STUDIO_DATA_DIR";
 
 /// Crash-atomic `StateFile` name inside a workspace data directory.
 pub const STATE_FILE_NAME: &str = DEFAULT_STATE_FILE_NAME;
 
-/// Per-user Frame-0 `NVE2` keyframe file name inside a workspace data directory.
+/// Per-user Frame-0 `NV02` keyframe file name inside a workspace data directory.
 pub const USER_FRAME0_FILE_NAME: &str = DEFAULT_FRAME0_FILE_NAME;
 
-/// Application schema version embedded in Studio `state.nve` and `frame0.nve2` headers.
+/// Application schema version embedded in Studio `state.nv` and `frame0.nv02` headers.
 pub const STUDIO_SNAPSHOT_SCHEMA_VERSION: u32 = WORKSPACE_SNAPSHOT_VERSION as u32;
 
 /// Durability configuration for [`WorkspaceStore`] (durable `sync_on_save: true` by default).
@@ -73,8 +73,8 @@ impl From<PersistenceError> for PersistError {
 mod imp {
     use std::path::{Path, PathBuf};
 
-    use nve_engine::{Frame0File, Frame0Footer, Frame0Meta, Frame0Miss, StateFile};
-    use nve_store::NodeStore;
+    use nativeview_engine::{Frame0File, Frame0Footer, Frame0Meta, Frame0Miss, StateFile};
+    use nativeview_store::NodeStore;
 
     use crate::state::WorkspaceState;
 
@@ -83,8 +83,8 @@ mod imp {
         STUDIO_PERSIST_ENV_VAR, STUDIO_SNAPSHOT_SCHEMA_VERSION, USER_FRAME0_FILE_NAME,
     };
 
-    /// Crash-atomic local-first binary store backed by [`StateFile`] (`state.nve`) and
-    /// [`Frame0File`] (`frame0.nve2`).
+    /// Crash-atomic local-first binary store backed by [`StateFile`] (`state.nv`) and
+    /// [`Frame0File`] (`frame0.nv02`).
     pub struct WorkspaceStore {
         dir: PathBuf,
         state_file: StateFile,
@@ -180,12 +180,12 @@ mod imp {
             self.state_file.generation()
         }
 
-        /// Crash-atomically persists `state` into `state.nve`.
+        /// Crash-atomically persists `state` into `state.nv`.
         pub fn save(&mut self, state: &WorkspaceState) -> Result<PersistOutcome, PersistError> {
             Ok(self.state_file.save(&state.to_bytes())?)
         }
 
-        /// Crash-atomically persists both `state` (`state.nve`) and a Frame-0 `NVE2` keyframe (`frame0.nve2`).
+        /// Crash-atomically persists both `state` (`state.nv`) and a Frame-0 `NV02` keyframe (`frame0.nv02`).
         pub fn save_checkpoint(
             &mut self,
             state: &WorkspaceState,
@@ -197,7 +197,7 @@ mod imp {
             Ok((outcome, footer))
         }
 
-        /// Reads and validates the cached `frame0.nve2` keyframe if present.
+        /// Reads and validates the cached `frame0.nv02` keyframe if present.
         pub fn load_frame0(
             &self,
             expected: Frame0Meta,
@@ -214,7 +214,7 @@ mod imp {
                 .ok_or(PersistError::CorruptState("WorkspaceState snapshot v3 decode failed"))
         }
 
-        /// Resets persisted state and deletes any cached `frame0.nve2`.
+        /// Resets persisted state and deletes any cached `frame0.nv02`.
         pub fn reset(&mut self) -> Result<(), PersistError> {
             self.state_file.reset()?;
             match std::fs::remove_file(&self.frame0_path) {
@@ -232,8 +232,8 @@ mod imp {
 mod imp {
     use std::path::{Path, PathBuf};
 
-    use nve_engine::{Frame0Footer, Frame0Meta, Frame0Miss};
-    use nve_store::NodeStore;
+    use nativeview_engine::{Frame0Footer, Frame0Meta, Frame0Miss};
+    use nativeview_store::NodeStore;
 
     use crate::state::WorkspaceState;
 

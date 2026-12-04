@@ -4,18 +4,18 @@
 //! - In-place resource redefinition (gradient, box-shadow) + `SkiaFrameHook` composite & paint ticks
 //! - Recycled `NodeId` generation ABA safety.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::paint::{BackgroundFill, GradientStop};
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, DebugId, FlexDirection, Layout, Overflow, Overlay,
     OverlayFlags, OverlayLayer, OverlayPlacement, Position, TextContent, Typography, Visibility,
     Visual,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 use super::edge_tests::build_redefine_resource_frame;
 use super::tests::{assert_scene_matches_fresh_display_list, physical_dims};
@@ -24,9 +24,9 @@ use crate::frame_hook::{SkiaFrameHook, TargetsOf};
 use crate::table_system::fill_test_rect;
 use crate::{PluginCanvas, SkiaBackend, SkiaTableSystem};
 
-#[derive(nve_store::NveTable)]
-#[nve_table(
-    name = "nve.test.oracle_edge.plugin",
+#[derive(nativeview_store::NvTable)]
+#[nv_table(
+    name = "nv.test.oracle_edge.plugin",
     storage = "sparse",
     flags = "publish"
 )]
@@ -54,7 +54,7 @@ impl SkiaTableSystem for EdgePluginSystem {
 }
 
 /// Minimal `SkiaFrameHook` exercising both paint (bg + text color) and composite (opacity +
-/// transform) dirty collection + `set_reduced_motion` without depending on `nve-motion`.
+/// transform) dirty collection + `set_reduced_motion` without depending on `nativeview-motion`.
 struct TestAnimHook<const COMPOSITE: bool> {
     node: NodeId,
     phase: f32,

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_storage::{
+use nativeview_storage::{
     KvStore, MemoryStorage, NativeStorage, StorageBackend, StorageEntry, StorageError,
     StorageWriteOp, MAX_BATCH_OPS, MAX_KEY_LEN, MAX_NAMESPACE_LEN, MAX_VALUE_LEN,
     STORAGE_WAL_COMMIT_MARKER, STORAGE_WAL_FILE_EXT, STORAGE_WAL_HEADER_LEN, STORAGE_WAL_MAGIC,
@@ -15,7 +15,7 @@ static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 fn unique_temp_dir(label: &str) -> PathBuf {
     let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "nve_storage_test_{label}_{}_{id}",
+        "nv_storage_test_{label}_{}_{id}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
@@ -272,7 +272,7 @@ fn wal_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
         // 3. Non-zero header reserved bytes (even with recomputed header CRC) must error.
         let mut bad_hdr_res = good.clone();
         bad_hdr_res[18] = 1;
-        let crc = nve_hash::xxh64(&bad_hdr_res[0..24], 0);
+        let crc = nativeview_hash::xxh64(&bad_hdr_res[0..24], 0);
         bad_hdr_res[24..32].copy_from_slice(&crc.to_le_bytes());
         assert!(matches!(
             KvStore::open_from_memory_log(bad_hdr_res),
@@ -284,7 +284,7 @@ fn wal_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
         bad_rec_res[STORAGE_WAL_HEADER_LEN + 1] = 0x55;
         // Record 1: 32B file hdr + 16B rec hdr + (4+2 + 4+5 = 15B payload) => payload_end = 63.
         let payload_end = STORAGE_WAL_HEADER_LEN + 16 + 15;
-        let rec1_crc = nve_hash::xxh64(&bad_rec_res[STORAGE_WAL_HEADER_LEN..payload_end], 0);
+        let rec1_crc = nativeview_hash::xxh64(&bad_rec_res[STORAGE_WAL_HEADER_LEN..payload_end], 0);
         bad_rec_res[payload_end..payload_end + 8].copy_from_slice(&rec1_crc.to_le_bytes());
         assert!(matches!(
             KvStore::open_from_memory_log(bad_rec_res),
@@ -375,7 +375,7 @@ fn wal_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
             buf.extend_from_slice(&1u64.to_le_bytes());
             buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
             buf.extend_from_slice(payload);
-            let crc = nve_hash::xxh64(&buf[start..], 0);
+            let crc = nativeview_hash::xxh64(&buf[start..], 0);
             buf.extend_from_slice(&crc.to_le_bytes());
             buf.extend_from_slice(&STORAGE_WAL_COMMIT_MARKER);
             buf

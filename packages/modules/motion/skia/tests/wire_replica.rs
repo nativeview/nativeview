@@ -4,16 +4,16 @@
 
 use std::process::Command;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::SkiaBackend;
-use nve_engine::{StoreBackend, StoreWireReplica, Viewport};
-use nve_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
-use nve_motion_skia::MotionDriver;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{core_realization_order, Layout, Visual};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
+use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
+use nativeview_motion_skia::MotionDriver;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{core_realization_order, Layout, Visual};
 
-const OUT_ENV: &str = "NVE_MOTION_WIRE_FRAMES_OUT";
+const OUT_ENV: &str = "NV_MOTION_WIRE_FRAMES_OUT";
 
 /// Child side: encodes an initial frame (button with a background transition) and a second
 /// frame changing the background. A no-op unless spawned by the parent test.
@@ -60,7 +60,7 @@ fn replica_without_prior_motion_registration_animates_wire_transitions() {
     if std::env::var(OUT_ENV).is_ok() {
         return;
     }
-    let out = std::env::temp_dir().join(format!("nve-motion-wire-{}.bin", std::process::id()));
+    let out = std::env::temp_dir().join(format!("nv-motion-wire-{}.bin", std::process::id()));
     let status = Command::new(std::env::current_exe().expect("test binary"))
         .args(["--exact", "child_encodes_frames", "--test-threads", "1"])
         .env(OUT_ENV, &out)
@@ -78,7 +78,7 @@ fn replica_without_prior_motion_registration_animates_wire_transitions() {
     let mut rest = frames.as_slice();
     while let Some((len, tail)) = rest.split_first_chunk::<4>() {
         let len = u32::from_le_bytes(*len) as usize;
-        replica.submit_nve2_frame(&tail[..len]).expect("apply frame");
+        replica.submit_nv02_frame(&tail[..len]).expect("apply frame");
         rest = &tail[len..];
     }
 

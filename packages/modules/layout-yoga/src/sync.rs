@@ -1,14 +1,14 @@
 //! Incremental `ChangeSet` synchronization, Yoga node sync, and box-tree typography propagation
 //! for [`YogaLayoutEngine`].
 
-use nve_engine::InteractionTracker;
-use nve_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{Direction, Layout, Overlay, Responsive, Scroll, Typography, Visual};
+use nativeview_engine::InteractionTracker;
+use nativeview_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{Direction, Layout, Overlay, Responsive, Scroll, Typography, Visual};
 
 use crate::ffi::{
-    NveYogaLayoutExt, NveYogaLayoutProps, nve_yg_node_apply_layout, nve_yg_node_apply_layout_ext,
-    nve_yg_node_mark_dirty, nve_yg_node_new_with_config, nve_yg_node_set_children,
+    NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout, nv_yg_node_apply_layout_ext,
+    nv_yg_node_mark_dirty, nv_yg_node_new_with_config, nv_yg_node_set_children,
 };
 use crate::measure::{
     YogaNodeEntry, node_depth_within_limit, preserve_scroll_child_intrinsic_size,
@@ -45,7 +45,7 @@ impl YogaLayoutEngine {
             }
         } else {
             // SAFETY: `self.config` is a live `YGConfigRef` owned by `self`.
-            let yg_node = unsafe { nve_yg_node_new_with_config(self.config) };
+            let yg_node = unsafe { nv_yg_node_new_with_config(self.config) };
             if yg_node.is_null() {
                 self.layout_dirty = true;
                 return false;
@@ -67,16 +67,16 @@ impl YogaLayoutEngine {
         // `refresh_state_display` for nodes whose `StateRules` patch `display`.
         let hidden_node = entry
             .state_display
-            .unwrap_or_else(|| nve_layout::DisplayEnv::default().display(store, id))
-            == nve_tables::tables::Display::None;
+            .unwrap_or_else(|| nativeview_layout::DisplayEnv::default().display(store, id))
+            == nativeview_tables::tables::Display::None;
         let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
         entry.is_hoisted_overlay = hoisted_overlay;
         let layout = store.try_row::<Layout>(id);
         let visual = store.try_row::<Visual>(id);
         let mut props = if let Some(ref l) = layout {
-            NveYogaLayoutProps::from_store_layout(l)
+            NvYogaLayoutProps::from_store_layout(l)
         } else {
-            NveYogaLayoutProps {
+            NvYogaLayoutProps {
                 flex_shrink: 1.0,
                 ..Default::default()
             }
@@ -87,28 +87,28 @@ impl YogaLayoutEngine {
         if props.flex_shrink > 0.0 && preserve {
             props.flex_shrink = 0.0;
         }
-        let mut ext = NveYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
+        let mut ext = NvYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
         ext.display = u8::from(hidden_node);
         if !hidden_node && hoisted_overlay {
             ext.position_mode = 1;
         }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.
         unsafe {
-            nve_yg_node_apply_layout(entry.yg_node, &props);
-            nve_yg_node_apply_layout_ext(entry.yg_node, &ext);
+            nv_yg_node_apply_layout(entry.yg_node, &props);
+            nv_yg_node_apply_layout_ext(entry.yg_node, &ext);
         }
 
         let is_para = store.is_inline_context_root(id);
         if is_para {
             if !entry.is_paragraph {
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nve_yg_node_set_children(entry.yg_node, std::ptr::null(), 0) };
+                unsafe { nv_yg_node_set_children(entry.yg_node, std::ptr::null(), 0) };
                 entry.is_paragraph = true;
             }
             if !entry.measure_attached {
                 entry.attach_measure_hook(id);
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nve_yg_node_mark_dirty(entry.yg_node) };
+                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
             }
         } else if entry.is_paragraph || entry.measure_hook.is_some() {
             entry.is_paragraph = false;
@@ -273,7 +273,7 @@ impl YogaLayoutEngine {
         let has_children = !self.child_scratch.is_empty();
         // SAFETY: `parent_yg` and every handle in `self.child_scratch` are live owned Yoga nodes.
         unsafe {
-            nve_yg_node_set_children(
+            nv_yg_node_set_children(
                 parent_yg,
                 self.child_scratch.as_ptr(),
                 self.child_scratch.len(),
@@ -289,7 +289,7 @@ impl YogaLayoutEngine {
                 entry.is_paragraph = true;
                 entry.attach_measure_hook(parent);
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nve_yg_node_mark_dirty(entry.yg_node) };
+                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
                 self.typo_dirty = true;
             }
         }
@@ -340,8 +340,8 @@ impl YogaLayoutEngine {
         if !store.is_live(id) || store.is_inline(id) {
             return false;
         }
-        let display = nve_layout::state_rules_patch_box(store, id).then(|| {
-            nve_layout::DisplayEnv::with_interaction(Some(interaction))
+        let display = nativeview_layout::state_rules_patch_box(store, id).then(|| {
+            nativeview_layout::DisplayEnv::with_interaction(Some(interaction))
             .display(store, id)
         });
         let Some(entry) = self.nodes.get_mut(&id) else {
@@ -362,7 +362,7 @@ impl YogaLayoutEngine {
         {
             self.layout_dirty = true;
             // SAFETY: `entry.yg_node` is a live owned Yoga node.
-            unsafe { nve_yg_node_mark_dirty(entry.yg_node) };
+            unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
         }
     }
 
@@ -379,24 +379,24 @@ impl YogaLayoutEngine {
         {
             self.warned_responsive = true;
             eprintln!(
-                "nve-layout-yoga: `@media` / `@container` rules (`Responsive` rows) are ignored by \
+                "nativeview-layout-yoga: `@media` / `@container` rules (`Responsive` rows) are ignored by \
                  the Yoga engine; use the default `TaffyStoreLayout` for responsive styles"
             );
         }
         // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
         // structural change touched an overlay owner's ancestor chain. Yoga has no `@media` /
         // `@container` support, so its effective display is the static rows plus `StateRules`.
-        let env = nve_layout::DisplayEnv::with_interaction(interaction);
+        let env = nativeview_layout::DisplayEnv::with_interaction(interaction);
         let top_layer_changed = self.top_layer.sync(store, changes, &env);
         // Committed `StateRules` edits on a node in an active pseudo-state re-resolve its display.
         if let (Some(interaction), Some(td)) =
-            (interaction, changes.table(nve_tables::tables::Interaction::slot()))
+            (interaction, changes.table(nativeview_tables::tables::Interaction::slot()))
         {
             for &id in td.nodes.iter().chain(&td.detached) {
                 let _ = self.refresh_state_display(store, id, interaction);
             }
         }
-        let layout_effect = nve_store::effect::LAYOUT | nve_store::effect::MEASURE;
+        let layout_effect = nativeview_store::effect::LAYOUT | nativeview_store::effect::MEASURE;
         let box_typo_changed = changes.table(Typography::slot()).is_some_and(|td| {
             td.nodes
                 .iter()
@@ -459,8 +459,8 @@ impl YogaLayoutEngine {
                 .zip(&changes.effects)
                 .any(|(&id, &fx)| {
                     !store.is_inline(id)
-                        && (fx & nve_store::effect::LAYOUT != 0
-                            || (fx & nve_store::effect::MEASURE != 0
+                        && (fx & nativeview_store::effect::LAYOUT != 0
+                            || (fx & nativeview_store::effect::MEASURE != 0
                                 && !store.is_inline_context_root(id)))
                 });
         let para_status_changed = changes.touched.iter().any(|&id| {

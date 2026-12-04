@@ -1,5 +1,5 @@
 //! Unified [`UiProjection`] trait and its two server-side projections over one `DioxusSurface`:
-//! - [`NveWireProjection`]: direct `NVE2` `SceneKeyframe` / `CommandDelta` via `WireEncoder` (zero `mirror_store`).
+//! - [`NvWireProjection`]: direct `NV02` `SceneKeyframe` / `CommandDelta` via `WireEncoder` (zero `mirror_store`).
 //! - [`HtmlDsdProjection`]: zero-JS HTTP/2+ Declarative Shadow DOM `<slot>` streaming walking ONLY
 //!   dirty `StreamBoundary { slot_role: Some(Output) }` slots with zero allocations on clean frames.
 
@@ -9,29 +9,29 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use nve_backend_web::{
+use nativeview_backend_web::{
     format_light_dom_slot_chunk, sanitize_stream_slot_id, scoped_slot_hiding_css,
     write_document_head, write_shared_styles, FormActionResponse, SsrStyleTracker,
     StreamingDocumentOptions, StreamingError, StreamingMode, WebBackend, DEFAULT_MAX_LIVE_UPDATES,
-    NVE_LIVE_SINK_IFRAME_HTML, NVE_LIVE_SINK_IFRAME_NAME, NVE_STREAM_END_TRAILER,
-    NVE_STREAM_KEEPALIVE_COMMENT,
+    NV_LIVE_SINK_IFRAME_HTML, NV_LIVE_SINK_IFRAME_NAME, NV_STREAM_END_TRAILER,
+    NV_STREAM_KEEPALIVE_COMMENT,
 };
-use nve_server::validate_same_origin_redirect;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable as _};
-use nve_web_html::{StreamBoundary, StreamSlotRole};
-use nve_web_html_web::StreamBoundaryWebSystem;
+use nativeview_server::validate_same_origin_redirect;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable as _};
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_web_html_web::StreamBoundaryWebSystem;
 
 use crate::SyncServerError;
 
 /// Encoded output emitted by a [`UiProjection`] for delivery to its transport sink.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectionOutput {
-    /// Complete initial snapshot (`NVE2` `SceneKeyframe` or live HTML DSD shell).
+    /// Complete initial snapshot (`NV02` `SceneKeyframe` or live HTML DSD shell).
     Initial(Bytes),
-    /// Incremental commit delta (`NVE2` `CommandDelta` or Light DOM `<div slot>` delta).
+    /// Incremental commit delta (`NV02` `CommandDelta` or Light DOM `<div slot>` delta).
     Commit(Bytes),
-    /// Targeted full resync snapshot (`NVE2` `SceneKeyframe` on `KeyframeRequest`).
+    /// Targeted full resync snapshot (`NV02` `SceneKeyframe` on `KeyframeRequest`).
     Resync(Bytes),
     /// Final chunk closing the stream (HTTP/1.1 PRG fallback or `max_live_updates` compaction).
     Final(Bytes),
@@ -81,17 +81,17 @@ pub trait UiProjection {
 }
 
 // ============================================================================
-// NveWireProjection (`NVE2` binary wire over QUIC / WebTransport / WSS)
+// NvWireProjection (`NV02` binary wire over QUIC / WebTransport / WSS)
 // ============================================================================
 
-/// Native `NVE2` wire projection wrapping [`WireEncoder`] with zero `mirror_store`.
+/// Native `NV02` wire projection wrapping [`WireEncoder`] with zero `mirror_store`.
 #[derive(Debug, Default)]
-pub struct NveWireProjection {
+pub struct NvWireProjection {
     encoder: WireEncoder,
     buf: Vec<u8>,
 }
 
-impl NveWireProjection {
+impl NvWireProjection {
     pub fn new() -> Self {
         Self {
             encoder: WireEncoder::default(),
@@ -99,7 +99,7 @@ impl NveWireProjection {
         }
     }
 
-    /// Encodes a full `NVE2` keyframe directly into the projection's reusable buffer and returns
+    /// Encodes a full `NV02` keyframe directly into the projection's reusable buffer and returns
     /// its slice (useful for zero-copy benchmarking).
     pub fn encode_full_slice(&mut self, store: &NodeStore) -> &[u8] {
         self.buf.clear();
@@ -107,7 +107,7 @@ impl NveWireProjection {
         &self.buf
     }
 
-    /// Encodes an incremental `NVE2` delta directly into the projection's reusable buffer and
+    /// Encodes an incremental `NV02` delta directly into the projection's reusable buffer and
     /// returns its slice (`&[]` when `changes.is_empty()`).
     pub fn encode_commit_slice(&mut self, store: &NodeStore, changes: &ChangeSet) -> &[u8] {
         self.buf.clear();
@@ -119,7 +119,7 @@ impl NveWireProjection {
     }
 }
 
-impl UiProjection for NveWireProjection {
+impl UiProjection for NvWireProjection {
     type Error = SyncServerError;
 
     fn emit_initial(&mut self, store: &NodeStore) -> Result<Option<ProjectionOutput>, Self::Error> {
@@ -237,7 +237,7 @@ impl HtmlDsdConfig {
 ///    scratch buffers (**0 heap allocations** on clean frames) and emit updates ONLY for
 ///    `StreamBoundary { slot_role: Some(StreamSlotRole::Output) }` nodes — **NEVER** overwriting
 ///    `StreamSlotRole::Input` slots!
-/// 3. Crossing `max_live_updates` appends [`NVE_STREAM_END_TRAILER`], marks the projection closed,
+/// 3. Crossing `max_live_updates` appends [`NV_STREAM_END_TRAILER`], marks the projection closed,
 ///    and flips `live_active` to `false` so the paired `FormRoute` returns `303 See Other`.
 pub struct HtmlDsdProjection {
     backend: WebBackend,
@@ -312,10 +312,10 @@ impl HtmlDsdProjection {
 
     #[inline]
     pub const fn keepalive_comment(&self) -> &'static str {
-        NVE_STREAM_KEEPALIVE_COMMENT
+        NV_STREAM_KEEPALIVE_COMMENT
     }
 
-    /// Returns `Some("nve-sink")` while the live stream is active below `max_live_updates`, or
+    /// Returns `Some("nv-sink")` while the live stream is active below `max_live_updates`, or
     /// `None` when degraded to HTTP/1.1 or after compaction.
     #[inline]
     pub fn form_target_attr(&self) -> Option<&'static str> {
@@ -323,7 +323,7 @@ impl HtmlDsdProjection {
             && !self.closed
             && !self.compaction_required
         {
-            Some(NVE_LIVE_SINK_IFRAME_NAME)
+            Some(NV_LIVE_SINK_IFRAME_NAME)
         } else {
             None
         }
@@ -407,7 +407,7 @@ impl HtmlDsdProjection {
         }
         self.closed = true;
         self.live_active.store(false, Ordering::Release);
-        Some(Bytes::from_static(NVE_STREAM_END_TRAILER.as_bytes()))
+        Some(Bytes::from_static(NV_STREAM_END_TRAILER.as_bytes()))
     }
 }
 
@@ -454,10 +454,10 @@ impl UiProjection for HtmlDsdProjection {
         write_document_head(&self.config.doc_opts, &live_css, None, &mut out);
 
         if self.config.mode == StreamingMode::ZeroJsLiveStream {
-            out.push_str(NVE_LIVE_SINK_IFRAME_HTML);
+            out.push_str(NV_LIVE_SINK_IFRAME_HTML);
             out.push('\n');
             out.push_str(
-                "<div id=\"app\" data-nve-stream-host=\"live\">\n<div data-nve-dsd-host>\n<template shadowrootmode=\"open\">\n",
+                "<div id=\"app\" data-nv-stream-host=\"live\">\n<div data-nv-dsd-host>\n<template shadowrootmode=\"open\">\n",
             );
             write_shared_styles(&self.config.doc_opts, &mut out);
             out.push_str(&shell_out.ssr.html);
@@ -466,12 +466,12 @@ impl UiProjection for HtmlDsdProjection {
             Ok(Some(ProjectionOutput::Initial(Bytes::from(out))))
         } else {
             out.push_str(
-                "<div id=\"app\" data-nve-stream-host=\"prg-fallback\">\n<div data-nve-dsd-host>\n<template shadowrootmode=\"open\">\n",
+                "<div id=\"app\" data-nv-stream-host=\"prg-fallback\">\n<div data-nv-dsd-host>\n<template shadowrootmode=\"open\">\n",
             );
             write_shared_styles(&self.config.doc_opts, &mut out);
             out.push_str(&shell_out.ssr.html);
             out.push_str("\n</template>\n");
-            out.push_str(NVE_STREAM_END_TRAILER);
+            out.push_str(NV_STREAM_END_TRAILER);
             self.closed = true;
             self.live_active.store(false, Ordering::Release);
             Ok(Some(ProjectionOutput::Final(Bytes::from(out))))
@@ -529,7 +529,7 @@ impl UiProjection for HtmlDsdProjection {
                 self.compaction_required = true;
                 self.closed = true;
                 self.live_active.store(false, Ordering::Release);
-                out.push_str(NVE_STREAM_END_TRAILER);
+                out.push_str(NV_STREAM_END_TRAILER);
                 hit_cap = true;
                 break;
             }
@@ -590,7 +590,7 @@ impl UiProjection for HtmlDsdProjection {
                 self.compaction_required = true;
                 self.closed = true;
                 self.live_active.store(false, Ordering::Release);
-                out.push_str(NVE_STREAM_END_TRAILER);
+                out.push_str(NV_STREAM_END_TRAILER);
                 hit_cap = true;
                 break;
             }

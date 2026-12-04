@@ -1,9 +1,9 @@
-//! Uniform, zero-module-coupling table attachment for Dioxus RSX (`nve_table`).
+//! Uniform, zero-module-coupling table attachment for Dioxus RSX (`nv_table`).
 //!
-//! Capability modules (`nve-svg`, `nve-canvas`, `nve-blur`, `nve-webview`, `nve-video`,
-//! `nve-camera`, `nve-web-element`, `nve-web-html`, or any 3rd-party crate) implement
-//! [`TableWriter`] or wrap a closure with [`table_attr_fn`] and pass it via `nve_table: ...`.
-//! `NveMutationWriter` performs a single downcast to [`TableAttr`] and invokes
+//! Capability modules (`nativeview-svg`, `nativeview-canvas`, `nativeview-blur`, `nativeview-webview`, `nativeview-video`,
+//! `nativeview-camera`, `nativeview-web-element`, `nativeview-web-html`, or any 3rd-party crate) implement
+//! [`TableWriter`] or wrap a closure with [`table_attr_fn`] and pass it via `nv_table: ...`.
+//! `NvMutationWriter` performs a single downcast to [`TableAttr`] and invokes
 //! `TableWriter::write_to(tx, node_id)` directly on the live `NodeStore` transaction.
 
 use std::any::Any;
@@ -11,10 +11,10 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, IntoAttributeValue};
-use nve_store::{NodeId, NveTable, TableSet, TableSlot, Transaction};
+use nativeview_store::{NodeId, NvTable, TableSet, TableSlot, Transaction};
 
-/// Attribute wire name recognized by [`crate::NveMutationWriter`] for extensible [`TableAttr`]s.
-pub const NVE_TABLE_ATTR: &str = "nve_table";
+/// Attribute wire name recognized by [`crate::NvMutationWriter`] for extensible [`TableAttr`]s.
+pub const NV_TABLE_ATTR: &str = "nv_table";
 
 /// Trait implemented by capability crates and 3rd-party components to attach/update typed
 /// `NodeStore` word tables directly inside a Dioxus commit transaction.
@@ -69,7 +69,7 @@ enum TableAttrRepr {
 }
 
 /// Dioxus `IntoAttributeValue` payload carrying one or more composed [`TableWriter`] leaves into
-/// RSX (`nve_table`).
+/// RSX (`nv_table`).
 #[derive(Clone)]
 pub struct TableAttr {
     inner: TableAttrRepr,
@@ -89,7 +89,7 @@ impl TableAttr {
     /// Composes two [`TableAttr`] values into one flat leaf sequence (flattening nested `Many`s).
     ///
     /// Composed leaves with distinct concrete [`TableWriter`] types must target disjoint
-    /// `NveTable`s so leaf-by-leaf diffing can retain unchanged leaves without overwriting or
+    /// `NvTable`s so leaf-by-leaf diffing can retain unchanged leaves without overwriting or
     /// detaching a sibling leaf's table.
     pub fn chain(a: Self, b: Self) -> Self {
         Self::chain_non_empty(a, b, core::iter::empty())
@@ -395,7 +395,7 @@ struct ValueTableWriter<T, V> {
     table: PhantomData<fn() -> T>,
 }
 
-impl<T: NveTable, V: PartialEq + 'static> TableWriter for ValueTableWriter<T, V> {
+impl<T: NvTable, V: PartialEq + 'static> TableWriter for ValueTableWriter<T, V> {
     #[inline]
     fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
         (self.write)(tx, node, &self.value);
@@ -408,7 +408,7 @@ impl<T: NveTable, V: PartialEq + 'static> TableWriter for ValueTableWriter<T, V>
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "type-erased Dioxus attribute diff: one downcast per changed `nve_table` attribute, after the writer TypeIds matched (never per node)"
+        reason = "type-erased Dioxus attribute diff: one downcast per changed `nv_table` attribute, after the writer TypeIds matched (never per node)"
     )]
     fn writes_same(&self, other: &dyn TableWriter) -> bool {
         (other as &dyn Any)
@@ -424,9 +424,9 @@ impl<T: NveTable, V: PartialEq + 'static> TableWriter for ValueTableWriter<T, V>
 
 /// RSX-ready [`TableAttr`] writing `value` into table `T` via `write`. Unlike closure writers it
 /// is compared by value (no rewrite when unchanged) and detaches `T` when the attribute is
-/// removed, e.g. `nve_table: table_attr::<Motion, _>(specs, |tx, n, s| write_transitions(tx, n, s))`.
+/// removed, e.g. `nv_table: table_attr::<Motion, _>(specs, |tx, n, s| write_transitions(tx, n, s))`.
 #[inline]
-pub fn table_attr<T: NveTable, V: PartialEq + 'static>(
+pub fn table_attr<T: NvTable, V: PartialEq + 'static>(
     value: V,
     write: fn(&mut Transaction<'_>, NodeId, &V),
 ) -> TableAttr {
@@ -477,7 +477,7 @@ mod tests {
         let spilled = TableAttr::chain_all(many).expect("11 leaves");
         assert_eq!(spilled.leaves().len(), 11);
 
-        let mut store = nve_store::NodeStore::new();
+        let mut store = nativeview_store::NodeStore::new();
         let mut tx = store.tx();
         let n = tx.create();
         spilled.write_to(&mut tx, n);

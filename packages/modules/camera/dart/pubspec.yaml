@@ -1,4 +1,4 @@
-name: nve_camera
+name: nativeview_camera
 description: >-
   Pure-Dart Direct-First Hybrid FFI Camera control-plane leaf (serviceId 0x0019)
   and CameraPreviewTable scene reader.
@@ -9,9 +9,9 @@ environment:
   sdk: ">=3.4.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
-  nve_media_fit:
+  nativeview_media_fit:
     path: ../../media-fit/dart
 
 dev_dependencies:

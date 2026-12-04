@@ -1,27 +1,27 @@
-//! Shared fixture site and headless test harness for `nve-docs` integration tests.
+//! Shared fixture site and headless test harness for `nativeview-docs` integration tests.
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::sync::Arc;
 
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs,
 };
-use nve_backend_headless::HeadlessBackend;
-use nve_linking::Link;
-use nve_tables::tables::{Accessibility, DebugId, TextContent, Visual};
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
-use nve_dioxus::prelude::*;
-use nve_web_html::{DataAttrList, HtmlDataAttrs};
-use nve_docs::{
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_linking::Link;
+use nativeview_tables::tables::{Accessibility, DebugId, TextContent, Visual};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
+use nativeview_dioxus::prelude::*;
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
+use nativeview_docs::{
     DocsHostServices, DocsNavSection, DocsSiteConfig, DocsViewport, PlaygroundMeta,
     PlaygroundRegistry, create_docs_surface_with_viewport, default_component_registry,
 };
-use nve_clipboard::{ClipboardBackend, MemoryClipboard};
-use nve_host_services::ServiceSlots;
-use nve_mdx::{CompileOptions, CompiledSite, SiteSource, compile_site_with_validation};
-use nve_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
-use nve_ui::audit::{indicator_contrast_violations, text_contrast_violations};
+use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_host_services::ServiceSlots;
+use nativeview_mdx::{CompileOptions, CompiledSite, SiteSource, compile_site_with_validation};
+use nativeview_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_ui::audit::{indicator_contrast_violations, text_contrast_violations};
 
 pub const RUST_SNIPPET: &str =
     "fn main() {\n    let surface = create_docs_surface();\n    println!(\"ready\");\n}";
@@ -32,7 +32,7 @@ fn LiveCounterDemo() -> Element {
     rsx! {
         view {
             test_id: "demo-counter-root",
-            nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(12.0),
+            nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(12.0),
             text {
                 test_id: "demo-counter-value",
                 "Count: {count}"
@@ -111,7 +111,7 @@ Run `ctest --test-dir cxx/build` for the C++20 native host suites.
         "guides/quickstart.mdx",
         r#"---
 title: "Quickstart"
-description: "Launch your first cross-platform NVE surface in 60 seconds."
+description: "Launch your first cross-platform NV surface in 60 seconds."
 ---
 
 # Quickstart
@@ -124,7 +124,7 @@ Follow the steps below to boot a surface and jump to [Interactive Components](/g
 ::step{title="Build workspace"}
 Run `cargo build --workspace`.
 ::step{title="Run Skia shell"}
-Execute `cargo run -p nve-skia-shell`.
+Execute `cargo run -p nativeview-skia-shell`.
 :::
 
 ## Next Steps
@@ -166,9 +166,9 @@ All props are validated by `default_component_registry()`.
 }
 
 pub fn build_config() -> DocsSiteConfig {
-    DocsSiteConfig::new("NVE Docs")
+    DocsSiteConfig::new("NV Docs")
         .with_tagline("Zero-copy native & web UI engine")
-        .with_brand_mark("NVE")
+        .with_brand_mark("NV")
         .with_github_repo("https://github.com/example/native-view-engine")
         .with_edit_base_url("https://github.com/example/native-view-engine/edit/main/docs")
         .with_sections(vec![
@@ -250,7 +250,7 @@ impl DocsHarness {
         self.render();
     }
 
-    /// [`nve_ui::audit::text_contrast_violations`] on the mounted tree, formatted.
+    /// [`nativeview_ui::audit::text_contrast_violations`] on the mounted tree, formatted.
     /// Checked/selected controls (theme segments, tabs, selected search result) whose visible
     /// boundary is below `min` (WCAG 1.4.11).
     pub fn indicator_contrast_violations(&self, min: f64) -> Vec<String> {
@@ -266,7 +266,7 @@ impl DocsHarness {
 
     /// `aria-checked` of a node (`None` when the node does not declare it).
     pub fn aria_checked(&self, id: NodeId) -> Option<bool> {
-        use nve_tables::tables::AriaTriState;
+        use nativeview_tables::tables::AriaTriState;
         match self.surface.store().try_row::<Accessibility>(id)?.checked()? {
             AriaTriState::True => Some(true),
             AriaTriState::False => Some(false),
@@ -409,7 +409,7 @@ impl DocsHarness {
     }
 
     pub fn type_text(&mut self, tid: &str, value: &str) {
-        use nve_text_input::TextInputEventBufExt;
+        use nativeview_text_input::TextInputEventBufExt;
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();

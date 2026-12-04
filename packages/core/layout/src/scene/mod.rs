@@ -1,10 +1,10 @@
 //! [`LaidOutScene`]: one surface's laid-out view of a `NodeStore` shared by every native backend
-//! and `nve-runtime` — the layout engine, viewport, text measurer, interaction pseudo-state
+//! and `nativeview-runtime` — the layout engine, viewport, text measurer, interaction pseudo-state
 //! ([`InteractionTracker`]), scroll offsets, and reusable zero-alloc hit-walk scratch.
 //!
 //! Backends keep only what is theirs: `HeadlessBackend` adds mutation tracking and Frame-0
-//! export, `SkiaBackend` adds painting, text focus, and motion, and `nve-runtime` adds the
-//! zero-copy `NveSceneView` publisher (the only one) and C ABI.
+//! export, `SkiaBackend` adds painting, text focus, and motion, and `nativeview-runtime` adds the
+//! zero-copy `NvSceneView` publisher (the only one) and C ABI.
 
 mod close_request;
 mod commit;
@@ -29,10 +29,10 @@ pub use style_cascade::{
 use std::cell::Cell;
 use std::sync::Arc;
 
-use nve_engine::InteractionTracker;
-use nve_engine::{LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{Interaction, Scroll};
+use nativeview_engine::InteractionTracker;
+use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{Interaction, Scroll};
 
 use crate::{
     HeuristicTextMeasurer, ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
@@ -183,7 +183,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Sets the `@media` environment (color scheme, reduced motion, pointer; the viewport size
     /// comes from [`Self::set_viewport`]). Returns `true` when it changed (the next pass
     /// re-resolves `@media` / `@container` rules).
-    pub fn set_media_env(&mut self, env: nve_tables::media::MediaEnv) -> bool {
+    pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> bool {
         self.layout.set_media_env(env)
     }
 

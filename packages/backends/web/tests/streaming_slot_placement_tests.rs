@@ -1,15 +1,15 @@
 #![cfg(all(feature = "ssr", feature = "hydrate"))]
-//! `<QuerySuspense>` wrapper placement (`data-nve-suspense` > `data-nve-stream-slot`) must never
+//! `<QuerySuspense>` wrapper placement (`data-nv-suspense` > `data-nv-stream-slot`) must never
 //! hide an HTML foster-parent / `<select>` / `<form>` trap, and a TCP-truncated chunk `<style>`
 //! must never seed its rule hashes (a closed one does).
 
 mod support;
 
-use nve_backend_web::{
+use nativeview_backend_web::{
     StreamingDocumentOptions, StreamingError, StreamingSsrSession, WebBackend,
 };
-use nve_tables::tables::{Accessibility, AriaRole};
-use nve_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole};
+use nativeview_store::{NodeId, NodeStore};
 
 use support::*;
 
@@ -87,7 +87,7 @@ fn query_suspense_wrapper_never_hides_foster_parent_or_select_traps() {
     for tags in [&["table", "tbody", "tr", "td"][..], &["div", "p"][..], &[][..]] {
         let html = shell_with_suspense_under(tags)
             .unwrap_or_else(|err| panic!("{tags:?} must be a valid placement: {err}"));
-        assert!(html.contains("<slot name=\"nve-slot-qs\">"), "{html}");
+        assert!(html.contains("<slot name=\"nv-slot-qs\">"), "{html}");
     }
 }
 
@@ -95,19 +95,19 @@ fn query_suspense_wrapper_never_hides_foster_parent_or_select_traps() {
 fn truncated_chunk_style_never_seeds_its_hashes_but_a_closed_one_does() {
     let mut sess = StreamingSsrSession::new(StreamingDocumentOptions::default(), ["feed"]);
     let shell = sess
-        .begin_shell("<div data-nve-id=\"1\" class=\"nve\"><slot name=\"nve-slot-feed\"><div data-nve-id=\"3\" data-nve-stream-slot=\"feed\"></div></slot></div>")
+        .begin_shell("<div data-nv-id=\"1\" class=\"nv\"><slot name=\"nv-slot-feed\"><div data-nv-id=\"3\" data-nv-stream-slot=\"feed\"></div></slot></div>")
         .expect("shell");
-    let hashes = ["nve-feed-a".to_owned(), "nve-feed-b".to_owned()];
+    let hashes = ["nv-feed-a".to_owned(), "nv-feed-b".to_owned()];
     let chunk = sess
         .resolve_slot_with_hashes(
             "feed",
-            "<span data-nve-id=\"10\">done</span>",
-            Some(".nve-feed-a{color:red}.nve-feed-b{padding:4px 8px}"),
+            "<span data-nv-id=\"10\">done</span>",
+            Some(".nv-feed-a{color:red}.nv-feed-b{padding:4px 8px}"),
             &hashes,
         )
         .expect("chunk");
     let style_end = chunk.find("</style>").expect("chunk CSS precedes the slot markup");
-    assert!(chunk[style_end..].contains("<div slot=\"nve-slot-feed\""));
+    assert!(chunk[style_end..].contains("<div slot=\"nv-slot-feed\""));
 
     let baseline = WebBackend::hydrate_from_streaming_html(&shell);
     let base_seeded = baseline.hydration_report().reused_css_rules;

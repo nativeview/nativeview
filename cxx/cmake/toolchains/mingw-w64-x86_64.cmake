@@ -5,7 +5,7 @@
 #   cmake -S hosts/windows-shell -B build/windows-mingw -G Ninja \
 #     -DCMAKE_TOOLCHAIN_FILE=cxx/cmake/toolchains/mingw-w64-x86_64.cmake
 #
-# `libnve_runtime` and the UIA cdylib are built by Cargo for `x86_64-pc-windows-gnu`
+# `libnv_runtime` and the UIA cdylib are built by Cargo for `x86_64-pc-windows-gnu`
 # (`rustup target add x86_64-pc-windows-gnu`).
 
 set(CMAKE_SYSTEM_NAME Windows)
@@ -21,4 +21,4 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
-set(NVE_RUNTIME_CARGO_TARGET x86_64-pc-windows-gnu CACHE STRING "Rust target for libnve_runtime")
+set(NV_RUNTIME_CARGO_TARGET x86_64-pc-windows-gnu CACHE STRING "Rust target for libnv_runtime")

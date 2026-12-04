@@ -158,13 +158,13 @@ export async function runForcedColorsBehavioralSuite({
     );
     const hasContrastProbe = await evalJs(
       cdp,
-      `typeof window.__nveWasmMod?.host_services_cached_contrast_high === 'function'`
+      `typeof window.__nvWasmMod?.host_services_cached_contrast_high === 'function'`
     );
     if (hasContrastProbe) {
       await waitForCondition(
         cdp,
         "WebSystemEnv cached contrast flipped to High on forced-colors:active alone",
-        () => window.__nveWasmMod.host_services_cached_contrast_high(1) === true
+        () => window.__nvWasmMod.host_services_cached_contrast_high(1) === true
       );
     }
 
@@ -268,13 +268,13 @@ export async function runForcedColorsBehavioralSuite({
         const probe = document.createElement('div');
         probe.style.cssText = 'position:fixed;left:-9999px;top:0;';
         probe.innerHTML = [
-          '<button class="nve" disabled id="p-dis-btn">D</button>',
-          '<div class="nve" role="switch" aria-checked="true"><div class="nve" id="p-en-sw" style="border:1px solid transparent"></div></div>',
-          '<div class="nve" role="switch" aria-checked="true" aria-disabled="true"><div class="nve" id="p-dis-sw" style="border:1px solid transparent"></div></div>',
-          '<button class="nve" role="tab" aria-selected="true" id="p-en-tab">T</button>',
-          '<button class="nve" role="tab" aria-selected="true" aria-disabled="true" id="p-dis-tab">T</button>',
-          '<input class="nve" aria-invalid="true" id="p-en-inv">',
-          '<input class="nve" aria-invalid="true" disabled id="p-dis-inv">',
+          '<button class="nv" disabled id="p-dis-btn">D</button>',
+          '<div class="nv" role="switch" aria-checked="true"><div class="nv" id="p-en-sw" style="border:1px solid transparent"></div></div>',
+          '<div class="nv" role="switch" aria-checked="true" aria-disabled="true"><div class="nv" id="p-dis-sw" style="border:1px solid transparent"></div></div>',
+          '<button class="nv" role="tab" aria-selected="true" id="p-en-tab">T</button>',
+          '<button class="nv" role="tab" aria-selected="true" aria-disabled="true" id="p-dis-tab">T</button>',
+          '<input class="nv" aria-invalid="true" id="p-en-inv">',
+          '<input class="nv" aria-invalid="true" disabled id="p-dis-inv">',
         ].join('');
         document.body.appendChild(probe);
         let cascade = null;
@@ -349,12 +349,12 @@ export async function runForcedColorsBehavioralSuite({
     await waitForCondition(
       cdp,
       "Dialog open under forced-colors",
-      () => Boolean(document.querySelector("dialog.nve[open]"))
+      () => Boolean(document.querySelector("dialog.nv[open]"))
     );
     const fcDialog = await evalJs(
       cdp,
       `(() => {
-        const dlg = document.querySelector('dialog.nve[open]');
+        const dlg = document.querySelector('dialog.nv[open]');
         const cs = getComputedStyle(dlg);
         return {
           borderW: parseFloat(cs.borderTopWidth) || 0,
@@ -372,7 +372,7 @@ export async function runForcedColorsBehavioralSuite({
     await waitForCondition(
       cdp,
       "Dialog closed after Escape",
-      () => !document.querySelector("dialog.nve[open]")
+      () => !document.querySelector("dialog.nv[open]")
     );
 
     // Open DropdownMenu: the menu and EVERY menuitem must keep a painted forced-colors edge

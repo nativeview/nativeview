@@ -1,31 +1,31 @@
-//! Adapters bridging in-process [`NveApp`] and C ABI `nve_get_interface` modules to the
-//! framework-agnostic [`RuntimeApp`] contract defined in `nve-engine`.
+//! Adapters bridging in-process [`NvApp`] and C ABI `nv_get_interface` modules to the
+//! framework-agnostic [`RuntimeApp`] contract defined in `nativeview-engine`.
 
-use nve_abi::{
-    slab_ptr, DispatchResult, FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi,
-    NveDevApi, NveDirectHostApi, NveDirectHostEnv, NveGetInterfaceFn, NveHostApi, NveHostCallbacks,
-    NveLayoutApi, NvePropsRef, NveSizeConstraints, NveSurfaceApi, NveSurfaceMeasure, SurfaceId,
-    ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST,
-    NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE, NVE_MEASURE_FLAG_IDEAL,
+use nativeview_abi::{
+    slab_ptr, DispatchResult, FrameId, HostServiceId, InterfaceId, NvAppHandle, NvBufferSlice, NvComponentApi,
+    NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvGetInterfaceFn, NvHostApi, NvHostCallbacks,
+    NvLayoutApi, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure, SurfaceId,
+    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
+    NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use nve_engine::loader::StagedDylib;
+use nativeview_engine::loader::StagedDylib;
 use std::sync::Arc;
 
-use nve_engine::{AppWake, HotPatchMsg, NveApp, NveAppModule, WakeBridge};
+use nativeview_engine::{AppWake, HotPatchMsg, NvApp, NvAppModule, WakeBridge};
 
 use crate::builder::RuntimeError;
 
-pub use nve_engine::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
+pub use nativeview_engine::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
 
-/// Adapts any Rust [`NveApp`] implementation to [`RuntimeApp`].
-pub struct NveAppAdapter<A: NveApp> {
+/// Adapts any Rust [`NvApp`] implementation to [`RuntimeApp`].
+pub struct NvAppAdapter<A: NvApp> {
     // Declared FIRST so zombie wakers go silent before the app drops.
     wake: AppWake,
     app: A,
 }
 
-impl<A: NveApp> NveAppAdapter<A> {
+impl<A: NvApp> NvAppAdapter<A> {
     pub fn new(app: A) -> Self {
         Self {
             wake: AppWake::new(),
@@ -48,7 +48,7 @@ impl<A: NveApp> NveAppAdapter<A> {
     }
 }
 
-impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
+impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
     fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
         let bytes = self.app.render(frame_id);
         if bytes.is_empty() {
@@ -78,7 +78,7 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
         Ok(self.app.apply_hot_patch(patch))
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
         Ok(self.app.set_props(props))
     }
 
@@ -99,7 +99,7 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
         Ok(())
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.app.bind_host(callbacks);
     }
 
@@ -107,7 +107,7 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
         self.app.dispatch_host_events(batch)
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         self.app.bind_direct_host(env);
     }
 
@@ -126,36 +126,36 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
     }
 }
 
-/// Adapts a foreign or statically linked C ABI `nve_get_interface` module to [`RuntimeApp`].
+/// Adapts a foreign or statically linked C ABI `nv_get_interface` module to [`RuntimeApp`].
 pub struct CAbiAppAdapter {
-    handle: NveAppHandle,
-    surface_api: NveSurfaceApi,
-    layout_api: Option<NveLayoutApi>,
-    component_api: Option<NveComponentApi>,
-    dev_api: Option<NveDevApi>,
-    host_api: Option<NveHostApi>,
-    direct_host_api: Option<NveDirectHostApi>,
+    handle: NvAppHandle,
+    surface_api: NvSurfaceApi,
+    layout_api: Option<NvLayoutApi>,
+    component_api: Option<NvComponentApi>,
+    dev_api: Option<NvDevApi>,
+    host_api: Option<NvHostApi>,
+    direct_host_api: Option<NvDirectHostApi>,
     patch_scratch: Vec<u8>,
-    /// `NVE_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
+    /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
-    /// Shared module handle (`Arc<StagedDylib>` or static `NveGetInterfaceFn`) backing every
+    /// Shared module handle (`Arc<StagedDylib>` or static `NvGetInterfaceFn`) backing every
     /// pointer above; declared last so it unloads only after `Drop` destroyed the app handle.
-    module: Option<NveAppModule>,
+    module: Option<NvAppModule>,
 }
 
 /// Copies the interface table `T` that `get_iface(id)` returns, or `None` when the module returns
-/// NULL OR leaves any slot NULL. Every `NveXxxApi` is a struct of non-nullable Rust fn pointers,
+/// NULL OR leaves any slot NULL. Every `NvXxxApi` is a struct of non-nullable Rust fn pointers,
 /// so copying a vtable with a NULL slot would be undefined behaviour (and, through the
 /// `Option<T>` niche, silently read as "interface absent"). A C module must fill every slot of an
 /// interface it returns (returning 0 / empty for unsupported operations).
 ///
 /// # Safety
-/// `get_iface` follows the NVE modular C ABI: a non-null result points to a static `T`, and `T`
+/// `get_iface` follows the NV modular C ABI: a non-null result points to a static `T`, and `T`
 /// consists solely of function pointers.
-unsafe fn query_interface<T: Copy>(get_iface: NveGetInterfaceFn, id: InterfaceId) -> Option<T> {
+unsafe fn query_interface<T: Copy>(get_iface: NvGetInterfaceFn, id: InterfaceId) -> Option<T> {
     const PTR: usize = core::mem::size_of::<*const ()>();
     const { assert!(core::mem::size_of::<T>().is_multiple_of(PTR)) };
-    // SAFETY: Caller guarantees the `nve_get_interface` contract for `id`.
+    // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
     let ptr = unsafe { get_iface(id) };
     if ptr.is_null() {
         return None;
@@ -175,38 +175,38 @@ unsafe fn query_interface<T: Copy>(get_iface: NveGetInterfaceFn, id: InterfaceId
 }
 
 impl CAbiAppAdapter {
-    /// Instantiates an app handle by querying `NVE_IFACE_SURFACE` (required) plus the optional
-    /// `NVE_IFACE_COMPONENT` and `NVE_IFACE_DEV` tables from `get_iface`.
+    /// Instantiates an app handle by querying `NV_IFACE_SURFACE` (required) plus the optional
+    /// `NV_IFACE_COMPONENT` and `NV_IFACE_DEV` tables from `get_iface`.
     ///
     /// Fails with [`RuntimeError::Unsupported`] when the surface table is missing or partial, and
     /// [`RuntimeError::InvalidArg`] when `create` returns a NULL app handle.
     ///
     /// # Safety
-    /// `get_iface` must conform to the NVE modular C ABI (`nve_get_interface`) and the backing
+    /// `get_iface` must conform to the NV modular C ABI (`nv_get_interface`) and the backing
     /// binary/module must remain loaded for the entire lifetime of the returned adapter.
     pub unsafe fn from_get_interface(
-        get_iface: NveGetInterfaceFn,
+        get_iface: NvGetInterfaceFn,
         surface_id: SurfaceId,
     ) -> Result<Self, RuntimeError> {
-        // SAFETY: Caller guarantees `get_iface` follows the NVE modular C ABI.
+        // SAFETY: Caller guarantees `get_iface` follows the NV modular C ABI.
         let surface_api =
-            unsafe { query_interface::<NveSurfaceApi>(get_iface, NVE_IFACE_SURFACE) }.ok_or(
+            unsafe { query_interface::<NvSurfaceApi>(get_iface, NV_IFACE_SURFACE) }.ok_or(
                 RuntimeError::Unsupported(
-                    "app exports no complete NVE_IFACE_SURFACE (missing table or NULL slot)",
+                    "app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)",
                 ),
             )?;
         // SAFETY: As above.
-        let layout_api = unsafe { query_interface::<NveLayoutApi>(get_iface, NVE_IFACE_LAYOUT) };
+        let layout_api = unsafe { query_interface::<NvLayoutApi>(get_iface, NV_IFACE_LAYOUT) };
         // SAFETY: As above.
         let component_api =
-            unsafe { query_interface::<NveComponentApi>(get_iface, NVE_IFACE_COMPONENT) };
+            unsafe { query_interface::<NvComponentApi>(get_iface, NV_IFACE_COMPONENT) };
         // SAFETY: As above.
-        let dev_api = unsafe { query_interface::<NveDevApi>(get_iface, NVE_IFACE_DEV) };
+        let dev_api = unsafe { query_interface::<NvDevApi>(get_iface, NV_IFACE_DEV) };
         // SAFETY: As above.
-        let host_api = unsafe { query_interface::<NveHostApi>(get_iface, NVE_IFACE_HOST) };
+        let host_api = unsafe { query_interface::<NvHostApi>(get_iface, NV_IFACE_HOST) };
         // SAFETY: As above.
         let direct_host_api =
-            unsafe { query_interface::<NveDirectHostApi>(get_iface, NVE_IFACE_DIRECT_HOST) };
+            unsafe { query_interface::<NvDirectHostApi>(get_iface, NV_IFACE_DIRECT_HOST) };
 
         // SAFETY: `surface_api.create` returns a freshly allocated opaque app handle or null.
         let handle = unsafe { (surface_api.create)(surface_id) };
@@ -227,10 +227,10 @@ impl CAbiAppAdapter {
         })
     }
 
-    /// Instantiates the app of a shared [`NveAppModule`] without staging or `dlopen`ing the
+    /// Instantiates the app of a shared [`NvAppModule`] without staging or `dlopen`ing the
     /// library again (`[INV:multi-surface-shared-dylib]`).
-    pub fn from_app_module(module: NveAppModule, surface_id: SurfaceId) -> Result<Self, RuntimeError> {
-        // SAFETY: `NveAppModule` resolved `nve_get_interface` per the NVE modular C ABI, and the
+    pub fn from_app_module(module: NvAppModule, surface_id: SurfaceId) -> Result<Self, RuntimeError> {
+        // SAFETY: `NvAppModule` resolved `nv_get_interface` per the NV modular C ABI, and the
         // adapter keeps `module` alive for its whole lifetime.
         let mut adapter = unsafe { Self::from_get_interface(module.get_interface(), surface_id) }?;
         adapter.module = Some(module);
@@ -241,7 +241,7 @@ impl CAbiAppAdapter {
     /// owns the library and unloads it (removing the staged copy) after destroying the app.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_staged_dylib(module: StagedDylib, surface_id: SurfaceId) -> Result<Self, RuntimeError> {
-        Self::from_app_module(NveAppModule::from_staged_dylib(Arc::new(module), 1), surface_id)
+        Self::from_app_module(NvAppModule::from_staged_dylib(Arc::new(module), 1), surface_id)
     }
 }
 
@@ -282,14 +282,14 @@ impl RuntimeApp for CAbiAppAdapter {
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
         let dev = self.dev_api.ok_or(CapabilityUnsupported)?;
-        // A patch over the `NVE_HOT_PATCH` wire limits cannot cross the C ABI at all.
+        // A patch over the `NV_HOT_PATCH` wire limits cannot cross the C ABI at all.
         self.patch_scratch = patch.to_bytes().map_err(|_| CapabilityUnsupported)?;
-        let slice = NveBufferSlice::from_slice(&self.patch_scratch);
+        let slice = NvBufferSlice::from_slice(&self.patch_scratch);
         // SAFETY: `self.handle` is live and `slice` points into `self.patch_scratch`.
         Ok(unsafe { (dev.apply_hot_patch)(self.handle, slice) != 0 })
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
         let component = self.component_api.ok_or(CapabilityUnsupported)?;
         let entries = props.entries();
         let count = u32::try_from(entries.len()).map_err(|_| CapabilityUnsupported)?;
@@ -327,19 +327,19 @@ impl RuntimeApp for CAbiAppAdapter {
     fn restore_state(&mut self, state: &[u8]) -> Result<(), CapabilityUnsupported> {
         let dev = self.dev_api.ok_or(CapabilityUnsupported)?;
         // SAFETY: `self.handle` is live and `state` stays borrowed for the synchronous call.
-        unsafe { (dev.restore_state)(self.handle, NveBufferSlice::from_slice(state)) };
+        unsafe { (dev.restore_state)(self.handle, NvBufferSlice::from_slice(state)) };
         Ok(())
     }
 
     fn measure_surface(
         &mut self,
-        constraints: NveSizeConstraints,
+        constraints: NvSizeConstraints,
         flags: u32,
-    ) -> Option<NveSurfaceMeasure> {
+    ) -> Option<NvSurfaceMeasure> {
         let layout = self.layout_api?;
-        let ideal = (flags & NVE_MEASURE_FLAG_IDEAL) != 0;
+        let ideal = (flags & NV_MEASURE_FLAG_IDEAL) != 0;
         let effective = if ideal {
-            NveSizeConstraints::loose(f32::INFINITY, f32::INFINITY)
+            NvSizeConstraints::loose(f32::INFINITY, f32::INFINITY)
         } else {
             constraints
         };
@@ -354,7 +354,7 @@ impl RuntimeApp for CAbiAppAdapter {
                 capped.max(min_v)
             }
         };
-        Some(NveSurfaceMeasure {
+        Some(NvSurfaceMeasure {
             width: clamp(sz.width, constraints.min_w, constraints.max_w),
             height: clamp(sz.height, constraints.min_h, constraints.max_h),
             first_baseline: f32::NAN,
@@ -362,7 +362,7 @@ impl RuntimeApp for CAbiAppAdapter {
         })
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         let Some(host) = self.host_api else {
             return;
         };
@@ -386,10 +386,10 @@ impl RuntimeApp for CAbiAppAdapter {
             return false;
         }
         // SAFETY: `self.handle` is live and `batch` stays borrowed for the synchronous call.
-        unsafe { (host.dispatch_host_events)(self.handle, NveBufferSlice::from_slice(batch)) != 0 }
+        unsafe { (host.dispatch_host_events)(self.handle, NvBufferSlice::from_slice(batch)) != 0 }
     }
 
-    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
         let Some(direct) = self.direct_host_api else {
             return;
         };

@@ -3,11 +3,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_backend_web_runtime::{DEFAULT_SURFACE_ID, MountHook, MountMode, MountedSurface, WebAppSession};
-use nve_dioxus::DioxusSurface;
-use nve_example_issues_api::parse_comments_issue_query;
-use nve_example_issues_client::browser::{BrowserIssuesRoot, IssuesBootConfig, browser_query_client};
-use nve_example_issues_client::wasm_query_stream::{QueryStreamGuard, SeedHashesFn, attach_nve_query_stream};
+use nativeview_backend_web_runtime::{DEFAULT_SURFACE_ID, MountHook, MountMode, MountedSurface, WebAppSession};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_example_issues_api::parse_comments_issue_query;
+use nativeview_example_issues_client::browser::{BrowserIssuesRoot, IssuesBootConfig, browser_query_client};
+use nativeview_example_issues_client::wasm_query_stream::{QueryStreamGuard, SeedHashesFn, attach_nv_query_stream};
 use wasm_bindgen::prelude::*;
 
 use crate::wasm_shell::{WebAppController, start_shell_surface};
@@ -20,7 +20,7 @@ pub mod probe;
 pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebAppController, JsValue> {
     let window = web_sys::window();
     let has_ssr = window.as_ref().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(mount_id))
-        .is_some_and(|el| el.has_attribute("data-nve-id") || el.query_selector("[data-nve-id], [data-nve-dsd-host]").ok().flatten().is_some());
+        .is_some_and(|el| el.has_attribute("data-nv-id") || el.query_selector("[data-nv-id], [data-nv-dsd-host]").ok().flatten().is_some());
     let featured_issue_id = parse_comments_issue_query(window.as_ref().and_then(|w| w.location().search().ok()).as_deref());
     let client = browser_query_client(&api_base.unwrap_or_default());
     let stream_guard: Rc<RefCell<Option<QueryStreamGuard>>> = Rc::default();
@@ -31,7 +31,7 @@ pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebA
             let seed: SeedHashesFn = Rc::new(move |hashes: &str| {
                 if let Some(s) = weak.upgrade() && let Ok(mut g) = s.try_borrow_mut() { g.backend_mut().seed_ssr_hashes(hashes); }
             });
-            *slot.borrow_mut() = attach_nve_query_stream(mounted.container(), seed, client);
+            *slot.borrow_mut() = attach_nv_query_stream(mounted.container(), seed, client);
         }) as MountHook
     });
     start_shell_surface(

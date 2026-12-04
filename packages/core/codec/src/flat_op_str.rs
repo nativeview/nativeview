@@ -1,7 +1,7 @@
 //! Canonical 4-byte-aligned (`u32`-word) UTF-8 string encoding, validation, and decoding helpers
 //! for [`crate::FlatOpFieldType::StrSlice`].
 //!
-//! Wire layout (byte-for-byte identical to `nve_store::write_str_words` / `validate_str_words`):
+//! Wire layout (byte-for-byte identical to `nativeview_store::write_str_words` / `validate_str_words`):
 //! ```text
 //! [byte_len: u32] [utf8_bytes: byte_len] [zero_pad: (4 - (byte_len & 3)) & 3]
 //! ```

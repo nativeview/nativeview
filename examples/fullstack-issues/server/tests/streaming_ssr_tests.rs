@@ -1,7 +1,7 @@
 //! Streaming SSR `GET /issues` integration tests over real loopback HTTP/1.1:
 //! - DSD shell + out-of-order `stats` / `comments` slots (both delay orders) + strict per-request
 //!   nonce CSP with zero inline executable `<script>`
-//! - pre-headers `404` for unknown `?issue=`, post-headers `<ErrorBoundary>` + `DomainErr` `NVEQ`
+//! - pre-headers `404` for unknown `?issue=`, post-headers `<ErrorBoundary>` + `DomainErr` `NV0Q`
 //!   chunk for unknown `?comments_issue=`
 //! - external `/pkg/issues/boot.js` and opt-in `/_test/*` stream-control hooks
 
@@ -16,15 +16,15 @@ use http_body_util::{BodyExt as _, Empty};
 use hyper::body::Incoming;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use nve_example_issues_api::{ApiError, IssueId, ListComments};
-use nve_example_issues_server::auth::{DEMO_WEB_COOKIE_TOKEN, SESSION_COOKIE_NAME};
-use nve_example_issues_server::store::IssueStore;
-use nve_example_issues_server::{build_issues_server, IssuesHttpService};
-use nve_http_hyper::serve_service_with_shutdown;
-use nve_query::QueryOptions;
-use nve_query_dioxus::erased_query_client;
-use nve_rpc::{RpcError, RpcStatus};
-use nve_server::DirectTransport;
+use nativeview_example_issues_api::{ApiError, IssueId, ListComments};
+use nativeview_example_issues_server::auth::{DEMO_WEB_COOKIE_TOKEN, SESSION_COOKIE_NAME};
+use nativeview_example_issues_server::store::IssueStore;
+use nativeview_example_issues_server::{build_issues_server, IssuesHttpService};
+use nativeview_http_hyper::serve_service_with_shutdown;
+use nativeview_query::QueryOptions;
+use nativeview_query_dioxus::erased_query_client;
+use nativeview_rpc::{RpcError, RpcStatus};
+use nativeview_server::DirectTransport;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -161,7 +161,7 @@ fn assert_strict_csp(resp: &Response<()>, html: &str) -> String {
     for (pos, _) in html.match_indices("<script") {
         let tag = &html[pos..pos + html[pos..].find('>').expect("script tag is closed")];
         assert!(
-            tag.contains("type=\"application/x-nve-query\"")
+            tag.contains("type=\"application/x-nv-query\"")
                 || (tag.contains(" src=\"") && tag.contains("type=\"module\"")),
             "inline executable script found: {tag}"
         );
@@ -169,19 +169,19 @@ fn assert_strict_csp(resp: &Response<()>, html: &str) -> String {
     nonce
 }
 
-/// Decodes every `<script type="application/x-nve-query" data-nve-seq>` payload in order.
-fn nveq_chunks(html: &str) -> Vec<(u64, Vec<u8>)> {
-    const MARKER: &str = "<script type=\"application/x-nve-query\" data-nve-seq=\"";
+/// Decodes every `<script type="application/x-nv-query" data-nv-seq>` payload in order.
+fn nv0q_chunks(html: &str) -> Vec<(u64, Vec<u8>)> {
+    const MARKER: &str = "<script type=\"application/x-nv-query\" data-nv-seq=\"";
     html.match_indices(MARKER)
         .map(|(pos, _)| {
             let rest = &html[pos + MARKER.len()..];
-            let (seq, rest) = rest.split_once('"').expect("nveq seq attribute is closed");
-            // Skip the optional slot binding (`data-nve-slot-for="{id}"`).
-            let rest = &rest[rest.find('>').expect("nveq script tag is closed") + 1..];
-            let b64 = &rest[..rest.find("</script>").expect("nveq script is closed")];
+            let (seq, rest) = rest.split_once('"').expect("nv0q seq attribute is closed");
+            // Skip the optional slot binding (`data-nv-slot-for="{id}"`).
+            let rest = &rest[rest.find('>').expect("nv0q script tag is closed") + 1..];
+            let b64 = &rest[..rest.find("</script>").expect("nv0q script is closed")];
             (
-                seq.parse().expect("nveq seq is a u64"),
-                BASE64_STANDARD.decode(b64).expect("nveq payload is valid base64"),
+                seq.parse().expect("nv0q seq is a u64"),
+                BASE64_STANDARD.decode(b64).expect("nv0q payload is valid base64"),
             )
         })
         .collect()
@@ -203,23 +203,23 @@ async fn issues_page_streams_out_of_order_slots_with_strict_nonce_csp() {
     let list = index_of(&html, "testid=\"issues-list\"");
     let stats_fallback = index_of(&html, "testid=\"stats-skeleton\"");
     let comments_fallback = index_of(&html, "testid=\"comments-skeleton\"");
-    let stats_slot = index_of(&html, "<div slot=\"nve-slot-stats\"");
-    let comments_slot = index_of(&html, "<div slot=\"nve-slot-comments\"");
+    let stats_slot = index_of(&html, "<div slot=\"nv-slot-stats\"");
+    let comments_slot = index_of(&html, "<div slot=\"nv-slot-comments\"");
     assert!(host < list && host < stats_fallback && stats_fallback < comments_fallback);
     assert!(comments_fallback < stats_slot && stats_slot < comments_slot);
-    // seq=0 (issue list) precedes the async boot module; each slot's NVEQ precedes its delta.
-    let seq0 = index_of(&html, "data-nve-seq=\"0\"");
+    // seq=0 (issue list) precedes the async boot module; each slot's NV0Q precedes its delta.
+    let seq0 = index_of(&html, "data-nv-seq=\"0\"");
     let boot = index_of(
         &html,
         "<script type=\"module\" async src=\"/pkg/issues/boot.js\"></script>",
     );
     assert!(seq0 < boot && boot < stats_slot);
     // Each slot's payload is bound to its own markup so clients ingest both together.
-    assert!(index_of(&html, "data-nve-seq=\"1\" data-nve-slot-for=\"stats\"") < stats_slot);
-    let seq2 = index_of(&html, "data-nve-seq=\"2\" data-nve-slot-for=\"comments\"");
+    assert!(index_of(&html, "data-nv-seq=\"1\" data-nv-slot-for=\"stats\"") < stats_slot);
+    let seq2 = index_of(&html, "data-nv-seq=\"2\" data-nv-slot-for=\"comments\"");
     assert!(stats_slot < seq2 && seq2 < comments_slot && comments_slot > seq0);
     assert!(html.contains("<link rel=\"modulepreload\" href=\"/pkg/issues/boot.js\">"));
-    assert_eq!(nveq_chunks(&html).len(), 3);
+    assert_eq!(nv0q_chunks(&html).len(), 3);
 
     // Reversed delays -> comments slot streams first (true out-of-order, not document order).
     srv.store.set_stats_delay_ms(60);
@@ -227,8 +227,8 @@ async fn issues_page_streams_out_of_order_slots_with_strict_nonce_csp() {
     let (resp_b, html_b) = srv.page("/issues").await;
     let nonce_b = assert_strict_csp(&resp_b, &html_b);
     assert!(
-        index_of(&html_b, "<div slot=\"nve-slot-comments\"")
-            < index_of(&html_b, "<div slot=\"nve-slot-stats\"")
+        index_of(&html_b, "<div slot=\"nv-slot-comments\"")
+            < index_of(&html_b, "<div slot=\"nv-slot-stats\"")
     );
     assert_ne!(nonce_a, nonce_b, "CSP nonce must be fresh per request");
 
@@ -263,13 +263,13 @@ async fn unknown_focus_issue_is_404_before_headers_and_known_focus_is_200() {
 }
 
 #[tokio::test]
-async fn unknown_comments_issue_streams_error_boundary_and_domain_err_nveq() {
+async fn unknown_comments_issue_streams_error_boundary_and_domain_err_nv0q() {
     let srv = TestServer::start(|svc| svc).await;
     srv.store.set_comments_delay_ms(20);
     let (resp, html) = srv.page("/issues?comments_issue=999").await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_strict_csp(&resp, &html);
-    let slot = index_of(&html, "<div slot=\"nve-slot-comments\"");
+    let slot = index_of(&html, "<div slot=\"nv-slot-comments\"");
     assert!(index_of(&html, "testid=\"comments-error-boundary\"") > slot);
 
     // Hydrating every streamed chunk yields the typed `ApiError::NotFound(999)` without any RPC.
@@ -277,7 +277,7 @@ async fn unknown_comments_issue_streams_error_boundary_and_domain_err_nveq() {
         IssueStore::seeded(),
         ["http://unused"],
     )));
-    for (seq, bytes) in nveq_chunks(&html) {
+    for (seq, bytes) in nv0q_chunks(&html) {
         if seq == 0 {
             verify.hydrate_bytes(&bytes).unwrap();
         } else {
@@ -290,7 +290,7 @@ async fn unknown_comments_issue_streams_error_boundary_and_domain_err_nveq() {
     let snap = verify.read::<ListComments>(handle);
     assert!(snap.data.is_none() && !snap.is_fetching && !snap.is_stream_pending);
     assert_eq!(
-        *snap.error.expect("DomainErr hydrated from NVEQ"),
+        *snap.error.expect("DomainErr hydrated from NV0Q"),
         RpcError::Domain {
             status: RpcStatus::NotFound,
             error: ApiError::NotFound(IssueId(999)),
@@ -301,7 +301,7 @@ async fn unknown_comments_issue_streams_error_boundary_and_domain_err_nveq() {
 
 #[tokio::test]
 async fn boot_js_is_external_nosniff_module_only_with_wasm_dir() {
-    let empty_dir = std::env::temp_dir().join(format!("nve-issues-boot-{}", std::process::id()));
+    let empty_dir = std::env::temp_dir().join(format!("nv-issues-boot-{}", std::process::id()));
     std::fs::create_dir_all(&empty_dir).unwrap();
     let srv = TestServer::start(|svc| svc.with_wasm_dir(&empty_dir)).await;
     let resp = srv.request(Method::GET, "/pkg/issues/boot.js", false).await;
@@ -358,7 +358,7 @@ async fn test_hooks_hold_comments_slot_open_until_released() {
     assert_eq!(resp.status(), StatusCode::OK);
     let mut body = resp.into_body();
     let mut html = String::new();
-    while !html.contains("testid=\"stats-panel\"") || !html.contains("data-nve-q-ack=\"0\"") {
+    while !html.contains("testid=\"stats-panel\"") || !html.contains("data-nv-q-ack=\"0\"") {
         let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
             .await
             .expect("stats slot streams while comments are held")
@@ -370,7 +370,7 @@ async fn test_hooks_hold_comments_slot_open_until_released() {
     }
     assert_eq!(srv.stream_status().await, "comments_waiting=1");
     assert!(html.contains("testid=\"comments-skeleton\""));
-    assert!(!html.contains("<div slot=\"nve-slot-comments\""));
+    assert!(!html.contains("<div slot=\"nv-slot-comments\""));
     assert!(
         tokio::time::timeout(Duration::from_millis(150), body.frame())
             .await
@@ -384,13 +384,13 @@ async fn test_hooks_hold_comments_slot_open_until_released() {
     assert_eq!(release.status(), StatusCode::OK);
     let rest = body.collect().await.unwrap().to_bytes();
     html.push_str(core::str::from_utf8(&rest).unwrap());
-    assert!(html.contains("<div slot=\"nve-slot-comments\""));
+    assert!(html.contains("<div slot=\"nv-slot-comments\""));
     assert!(html.contains("testid=\"featured-comments-panel\""));
     assert_eq!(srv.stream_status().await, "comments_waiting=0");
     srv.stop().await;
 }
 
-async fn error_body(resp: Response<nve_http_hyper::HttpBody>) -> (StatusCode, String) {
+async fn error_body(resp: Response<nativeview_http_hyper::HttpBody>) -> (StatusCode, String) {
     let (parts, body) = resp.into_parts();
     let bytes = body.collect().await.expect("error body").to_bytes();
     (parts.status, String::from_utf8(bytes.to_vec()).expect("utf-8 error body"))
@@ -398,8 +398,8 @@ async fn error_body(resp: Response<nve_http_hyper::HttpBody>) -> (StatusCode, St
 
 #[tokio::test]
 async fn server_error_pages_never_leak_upstream_or_internal_detail() {
-    use nve_example_issues_server::ssr::{critical_error_response, ssr_error_response};
-    use nve_ssr::SsrError;
+    use nativeview_example_issues_server::ssr::{critical_error_response, ssr_error_response};
+    use nativeview_ssr::SsrError;
 
     const SECRET: &str = "db=postgres://admin:hunter2@10.0.0.7 stack=panicked at store.rs:42";
     let cases: [(RpcError<ApiError>, StatusCode, &str); 4] = [
@@ -414,7 +414,7 @@ async fn server_error_pages_never_leak_upstream_or_internal_detail() {
             "unavailable",
         ),
         (
-            RpcError::Transport(nve_rpc::TransportError::network(SECRET)),
+            RpcError::Transport(nativeview_rpc::TransportError::network(SECRET)),
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
         ),
@@ -444,7 +444,7 @@ async fn server_error_pages_never_leak_upstream_or_internal_detail() {
 
 #[tokio::test]
 async fn stalled_critical_prefetch_answers_503_before_headers() {
-    use nve_example_issues_server::ssr::{bounded_critical_prefetch, CRITICAL_PREFETCH_TIMEOUT};
+    use nativeview_example_issues_server::ssr::{bounded_critical_prefetch, CRITICAL_PREFETCH_TIMEOUT};
 
     assert_eq!(CRITICAL_PREFETCH_TIMEOUT, Duration::from_secs(5));
     let started = std::time::Instant::now();

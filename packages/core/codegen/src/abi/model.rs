@@ -1,12 +1,12 @@
 //! Borrowed view-models the ABI templates render: the Core ABI, the runtime ABI, the word tables,
 //! and the golden XXH64 vectors. No owned intermediate spec: every name, type, and doc string
-//! is a `&'a str` into the `nve-abi` descriptors.
+//! is a `&'a str` into the `nativeview-abi` descriptors.
 
-use nve_abi::schema::{
+use nativeview_abi::schema::{
     AbiAliasDescriptor, AbiConstDescriptor, AbiEnumDescriptor, AbiEnumVariantDescriptor,
     AbiFileDescriptor, AbiMethodDescriptor, AbiVtableDescriptor,
 };
-use nve_hash::{PRIME1, xxh64};
+use nativeview_hash::{PRIME1, xxh64};
 
 use super::layout::{
     FieldLayout, RecordLayout, VtableHeaderLayout, Width, layout_records, layout_records_on,
@@ -73,7 +73,7 @@ impl std::fmt::Display for HexLiteral {
     }
 }
 
-/// The Core ABI (`nve_abi.generated.h`): app-module vtables, values, events, and the word-table
+/// The Core ABI (`nv_abi.generated.h`): app-module vtables, values, events, and the word-table
 /// view every scene reader indexes.
 #[derive(Debug)]
 pub struct AbiModel<'a> {
@@ -81,9 +81,9 @@ pub struct AbiModel<'a> {
     pub core_hash: U64Split,
     /// Core records with their 32-bit and 64-bit C layouts.
     pub records: Vec<RecordLayout<'a>>,
-    /// Declared Core callback typedef names (`NveHostInvokeFn`, `NveHostChannelPublishFn`, `NveGetInterfaceFn`).
+    /// Declared Core callback typedef names (`NvHostInvokeFn`, `NvHostChannelPublishFn`, `NvGetInterfaceFn`).
     callbacks: Vec<&'a str>,
-    /// Index into `records` of `NveTableView` (the scene readers' table descriptor).
+    /// Index into `records` of `NvTableView` (the scene readers' table descriptor).
     table_view: usize,
 }
 
@@ -92,11 +92,11 @@ impl<'a> AbiModel<'a> {
         let records = layout_records(&[core])?;
         let _ = layout_vtable_headers_on(&[], &[], &[core], &records)?;
         super::validate::abi(&[core], &records)?;
-        let table_view = find_record(&records, "NveTableView")?;
+        let table_view = find_record(&records, "NvTableView")?;
         let callbacks = core.callbacks.iter().map(|c| c.name).collect();
         Ok(Self {
             core,
-            core_hash: U64Split::new(nve_abi::NVE_CORE_ABI_SCHEMA_HASH),
+            core_hash: U64Split::new(nativeview_abi::NV_CORE_ABI_SCHEMA_HASH),
             records,
             callbacks,
             table_view,
@@ -123,7 +123,7 @@ impl<'a> AbiModel<'a> {
         &self.callbacks
     }
 
-    /// Modular `nve_get_interface` vtables (`NveSurfaceApi..NveHostApi`).
+    /// Modular `nv_get_interface` vtables (`NvSurfaceApi..NvHostApi`).
     pub fn modules(&self) -> impl Iterator<Item = &'a AbiVtableDescriptor> + use<'a> {
         self.core
             .vtables
@@ -132,7 +132,7 @@ impl<'a> AbiModel<'a> {
     }
 }
 
-/// Standalone capability-module C ABI descriptor (`nve_<stem>_abi.generated.h`), validated with
+/// Standalone capability-module C ABI descriptor (`nv_<stem>_abi.generated.h`), validated with
 /// the same cross-data-model layout engine as [`AbiModel`] and [`RuntimeAbiModel`].
 #[derive(Debug)]
 pub struct ModuleAbiModel<'a> {
@@ -161,7 +161,7 @@ impl<'a> ModuleAbiModel<'a> {
     }
 }
 
-/// The embedding-host runtime ABI (`nve_runtime_abi.generated.h`), rendered on top of the Core
+/// The embedding-host runtime ABI (`nv_runtime_abi.generated.h`), rendered on top of the Core
 /// header it includes: its records must not redeclare any record of `base`.
 #[derive(Debug)]
 pub struct RuntimeAbiModel<'a> {
@@ -174,9 +174,9 @@ pub struct RuntimeAbiModel<'a> {
     all_callbacks: Vec<&'a str>,
     /// Validated target-independent / cross-model layouts of runtime vtable header fields.
     vtable_headers: Vec<VtableHeaderLayout<'a>>,
-    /// Index into `file.vtables` of `NveRuntimeApi`.
+    /// Index into `file.vtables` of `NvRuntimeApi`.
     vtable: usize,
-    /// Index into `records` of `NveSceneView` (the scene every host reads).
+    /// Index into `records` of `NvSceneView` (the scene every host reads).
     scene_view: usize,
     scene_fact: usize,
 }
@@ -193,19 +193,19 @@ impl<'a> RuntimeAbiModel<'a> {
             .find(|r| base.records.iter().any(|b| b.name == r.name))
         {
             return Err(CodegenError::validation(format!(
-                "the runtime ABI redeclares `{}`, which `nve_abi.generated.h` already declares",
+                "the runtime ABI redeclares `{}`, which `nv_abi.generated.h` already declares",
                 r.name
             )));
         }
         let vtable = file
             .vtables
             .iter()
-            .position(|v| v.name == "NveRuntimeApi")
+            .position(|v| v.name == "NvRuntimeApi")
             .ok_or_else(|| {
-                CodegenError::validation("the runtime ABI declares no `NveRuntimeApi` vtable")
+                CodegenError::validation("the runtime ABI declares no `NvRuntimeApi` vtable")
             })?;
-        let scene_view = find_record(&records, "NveSceneView")?;
-        let scene_fact = find_record(&records, "NveSceneFact")?;
+        let scene_view = find_record(&records, "NvSceneView")?;
+        let scene_fact = find_record(&records, "NvSceneFact")?;
         let mut all_aliases = Vec::with_capacity(base.core.aliases.len() + file.aliases.len());
         all_aliases.extend_from_slice(base.core.aliases);
         all_aliases.extend_from_slice(file.aliases);
@@ -218,7 +218,7 @@ impl<'a> RuntimeAbiModel<'a> {
             .collect();
         Ok(Self {
             file,
-            hash: U64Split::new(nve_abi::NVE_RUNTIME_SCHEMA_HASH),
+            hash: U64Split::new(nativeview_abi::NV_RUNTIME_SCHEMA_HASH),
             records,
             all_aliases,
             all_callbacks,
@@ -289,10 +289,10 @@ pub fn is_dart_fallback(e: &AbiEnumDescriptor, v: &AbiEnumVariantDescriptor) -> 
     e.dart_fallback == Some(v.name)
 }
 
-/// [`c_enum_prefix`] without the `NVE_` namespace (`NVE_VAL_` -> `VAL_`).
+/// [`c_enum_prefix`] without the `NV_` namespace (`NV_VAL_` -> `VAL_`).
 pub fn bare_enum_prefix(e: &AbiEnumDescriptor) -> String {
     let prefix = c_enum_prefix(e);
-    prefix.strip_prefix("NVE_").unwrap_or(&prefix).to_owned()
+    prefix.strip_prefix("NV_").unwrap_or(&prefix).to_owned()
 }
 
 /// One golden XXH64 vector: every host suite hashes `bytes` with `seed` and expects `expected`.
@@ -322,7 +322,7 @@ pub fn max_len(vectors: &[HashVector]) -> usize {
     vectors.iter().map(|v| v.bytes.len()).max().unwrap_or(0)
 }
 
-/// `NveWireFrame` v2 trailer seed (`"NVEWIRE2"`).
+/// `NvWireFrame` v2 trailer seed (`"NV_WIRE2"`).
 const WIRE_SEED: u64 = 0x4E56_4557_4952_4532;
 /// `PRIME32_1`, as a 64-bit seed.
 const PRIME32_SEED: u64 = 0x9E37_79B1;
@@ -346,7 +346,7 @@ pub fn hash_vectors() -> Vec<HashVector> {
         ("empty", Vec::new(), 0),
         ("a", text("a"), 0),
         ("abc", text("abc"), 0),
-        ("nve.visual", text("nve.visual"), 0),
+        ("nv.visual", text("nv.visual"), 0),
         ("high_bits", vec![0x00, 0x01, 0x7F, 0x80, 0xFF], 0),
         ("utf8", text("héllo wörld — 日本語 🚀"), 0),
         ("seq101", seq(101), 0),

@@ -1,12 +1,12 @@
-//! Zero-copy [`NveSceneView`] publication from the active `NodeStore`: invalidation,
+//! Zero-copy [`NvSceneView`] publication from the active `NodeStore`: invalidation,
 //! pointer-drift validation, and per-frame publish of rows, rects, slabs, tables, and resources.
 
-use nve_abi::table::NVE_ROW_INDEX_PAGE_LEN;
-use nve_abi::{
-    slab_ptr, NveNodeRow, NveSceneView, NveScrollOffset, NVE_RUNTIME_SCHEMA_HASH,
+use nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN;
+use nativeview_abi::{
+    slab_ptr, NvNodeRow, NvSceneView, NvScrollOffset, NV_RUNTIME_SCHEMA_HASH,
 };
-use nve_layout::ScrollOffsets;
-use nve_store::{ChangeSet, NodeStore, TableSlot};
+use nativeview_layout::ScrollOffsets;
+use nativeview_store::{ChangeSet, NodeStore, TableSlot};
 
 use crate::builder::Timer;
 use crate::state::{PublishedResources, SurfaceState};
@@ -67,13 +67,13 @@ impl SurfaceState {
     /// app detach/swap, or unwind can never expose dangling pointers to `scene_acquire`.
     pub(crate) fn invalidate_published_view(&mut self) {
         let (facts, fact_count) = self.published_facts.publish(None, true, 0);
-        self.published_view = NveSceneView {
-            schema_hash: NVE_RUNTIME_SCHEMA_HASH,
+        self.published_view = NvSceneView {
+            schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: self.frame_id.raw(),
             scene_epoch: self.scene_epoch,
             facts,
             fact_count,
-            ..NveSceneView::default()
+            ..NvSceneView::default()
         };
         self.published_resources = PublishedResources::None;
         self.published_tables.clear();
@@ -85,7 +85,7 @@ impl SurfaceState {
         self.metrics.dirty_nodes = 0;
     }
 
-    /// Verifies that every borrowed slab pointer and every published `NveTableView` column pointer
+    /// Verifies that every borrowed slab pointer and every published `NvTableView` column pointer
     /// and row count in `published_view` still matches `store` (whose resources are `resources`).
     pub(crate) fn published_view_matches_store(
         &self,
@@ -125,7 +125,7 @@ impl SurfaceState {
         let text = store.text_slab();
         let children = store.children_slab();
         let rows_ok = v.node_capacity as usize == rows.len()
-            && v.rows == slab_ptr(rows).cast::<NveNodeRow>();
+            && v.rows == slab_ptr(rows).cast::<NvNodeRow>();
         let text_ok = v.text_slab_len as usize == text.len() && v.text_slab == slab_ptr(text);
         let children_ok = v.children_slab_len as usize == children.len()
             && v.children_slab == slab_ptr(children).cast::<u32>();
@@ -176,7 +176,7 @@ impl SurfaceState {
                 )
                 || tv.row_index_dir_len as usize != t.row_index_dir.len()
                 || tv.row_index_dir != slab_ptr(t.row_index_dir)
-                || tv.row_index_page_count as usize * NVE_ROW_INDEX_PAGE_LEN as usize
+                || tv.row_index_page_count as usize * NV_ROW_INDEX_PAGE_LEN as usize
                     != t.row_index_pages.len()
                 || tv.row_index_pages != slab_ptr(t.row_index_pages)
             {
@@ -187,7 +187,7 @@ impl SurfaceState {
     }
 
     /// Synchronizes the published rects, the exact disjoint dirty / moved / removed sets
-    /// ([`crate::delta::SceneDelta`]), and `NveTableView`s directly from `store` and `self.scene`
+    /// ([`crate::delta::SceneDelta`]), and `NvTableView`s directly from `store` and `self.scene`
     /// with zero heap allocations once capacities warm.
     pub(crate) fn publish_scene(
         &mut self,
@@ -213,7 +213,7 @@ impl SurfaceState {
         let scroll = scene.scroll_offsets();
         for (node_id, (sx, sy)) in scroll.iter() {
             let (x, y) = ScrollOffsets::visual_shift_with(store, node_id, sx, sy);
-            self.published_scroll.push(NveScrollOffset {
+            self.published_scroll.push(NvScrollOffset {
                 node_id: node_id.raw(),
                 x,
                 y,
@@ -263,8 +263,8 @@ impl SurfaceState {
         };
         let node_to_paragraph = slab_ptr(node_to_para);
 
-        self.published_view = NveSceneView {
-            schema_hash: NVE_RUNTIME_SCHEMA_HASH,
+        self.published_view = NvSceneView {
+            schema_hash: NV_RUNTIME_SCHEMA_HASH,
             frame_id: self.frame_id.raw(),
             node_capacity: rows_slice.len() as u32,
             dirty_count: self.delta.dirty.len() as u32,
@@ -278,10 +278,10 @@ impl SurfaceState {
             moved_count: self.delta.moved.len() as u32,
             paragraph_count: para_spans.len() as u32,
             paragraph_run_count: para_runs.len() as u32,
-            paragraph_text_len: nve_abi::ByteLen(para_text.len() as u32),
+            paragraph_text_len: nativeview_abi::ByteLen(para_text.len() as u32),
             overlay_count: self.published_overlays.len() as u32,
-            // `NodeRow` and `NveNodeRow` are locked bit-for-bit identical in `nve_store::node_row`.
-            rows: slab_ptr(rows_slice).cast::<NveNodeRow>(),
+            // `NodeRow` and `NvNodeRow` are locked bit-for-bit identical in `nativeview_store::node_row`.
+            rows: slab_ptr(rows_slice).cast::<NvNodeRow>(),
             rects: slab_ptr(&self.delta.rects),
             text_slab: slab_ptr(text_slab),
             // `NodeId` is `#[repr(transparent)]` over `u32`.
@@ -315,10 +315,10 @@ impl SurfaceState {
 #[cfg(test)]
 mod publish_guard_tests {
     use crate::RuntimeBuilder;
-    use nve_engine::Viewport;
-    use nve_store::wire::WireEncoder;
-    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-    use nve_tables::tables::{Layout, Visual};
+    use nativeview_engine::Viewport;
+    use nativeview_store::wire::WireEncoder;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+    use nativeview_tables::tables::{Layout, Visual};
 
     #[test]
     fn published_view_matches_store_rejects_drifted_dirty_and_detached_owner_pointers() {
@@ -338,12 +338,12 @@ mod publish_guard_tests {
             let a = tx.create();
             let b = tx.create();
             tx.set_children(NodeId::ROOT, &[a, b]);
-            tx.edit::<Layout>(a).width(nve_store::Length::points(20.0));
+            tx.edit::<Layout>(a).width(nativeview_store::Length::points(20.0));
             tx.edit::<Visual>(a).opacity(0.5);
             tx.edit::<Visual>(b).opacity(0.8);
             tx.commit_into(&mut changes);
             enc.encode(&src, &changes, &mut buf);
-            rt.submit_nve2(&buf).expect("frame 1");
+            rt.submit_nv02(&buf).expect("frame 1");
             (a, b)
         };
         // Frame 2: edit `a` (dirty) and detach `b` (detached) on Visual.
@@ -354,7 +354,7 @@ mod publish_guard_tests {
             tx.commit_into(&mut changes);
             buf.clear();
             enc.encode(&src, &changes, &mut buf);
-            rt.submit_nve2(&buf).expect("frame 2");
+            rt.submit_nv02(&buf).expect("frame 2");
         }
         rt.with_write(|inner| {
             assert!(inner.published_view_is_current());

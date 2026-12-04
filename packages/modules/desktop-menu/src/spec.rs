@@ -1,8 +1,8 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "desktop_menu")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "desktop_menu")]
 pub mod ffi {
     /// Kind of an entry in a flat parent-indexed desktop menu table.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum MenuItemKind {
         Action = 1,
         Submenu = 2,
@@ -14,7 +14,7 @@ pub mod ffi {
 
     /// Standard OS menu role mapped onto native platform actions (e.g. AppKit selectors).
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum PredefinedMenuRole {
         None = 0,
         About = 1,
@@ -36,7 +36,7 @@ pub mod ffi {
 
     /// Originating menu surface for a `menu_action` event.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum MenuEventSource {
         AppMenuBar = 1,
         WindowMenuBar = 2,
@@ -46,7 +46,7 @@ pub mod ffi {
 
     /// User gesture triggering a `tray_activated` event.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum TrayTrigger {
         LeftClick = 1,
         DoubleClick = 2,
@@ -56,7 +56,7 @@ pub mod ffi {
 
     /// Screen edge hosting the OS menu bar / taskbar / panel where a status item lives.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum BarEdge {
         Unknown = 0,
         Top = 1,
@@ -67,7 +67,7 @@ pub mod ffi {
 
     /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 8)]
+    #[nv_hybrid_struct(size = 8)]
     pub struct DesktopMenuCapabilities {
         #[offset(0)]
         pub has_app_menu_bar: bool,
@@ -89,7 +89,7 @@ pub mod ffi {
 
     /// 28-byte POD anchor rect in top-left logical screen coordinates (`is_exact == false` on Wayland).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 28)]
+    #[nv_hybrid_struct(size = 28)]
     pub struct TrayAnchorRect {
         #[offset(0)]
         pub x: f32,
@@ -114,7 +114,7 @@ pub mod ffi {
     }
 
     /// Flat parent-indexed menu item (`parent_id == 0` attaches to menu root).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct MenuItemSpec {
         pub id: u32,
         pub parent_id: u32,
@@ -129,7 +129,7 @@ pub mod ffi {
     }
 
     /// O(1) incremental patch to a live menu item without rebuilding the full OS menu.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct MenuItemPatch {
         pub item_id: u32,
         pub label: Option<String>,
@@ -138,7 +138,7 @@ pub mod ffi {
     }
 
     /// Non-blocking native context menu popup request positioned in logical surface coordinates.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct ContextMenuRequest {
         pub request_id: u64,
         /// Target surface ID (`0` = anchor at current pointer / active status window).
@@ -149,7 +149,7 @@ pub mod ffi {
     }
 
     /// One rasterized icon representation (up to 4 frames per status item, <= 256x256 RGBA8 each).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct TrayIconFrame {
         pub width: u32,
         pub height: u32,
@@ -159,7 +159,7 @@ pub mod ffi {
     }
 
     /// System tray / menu-bar status item descriptor.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct TrayIconSpec {
         pub tray_id: u32,
         /// Optional short live text next to the icon (macOS `button.title`, Linux `X-Ayatana-Label`).
@@ -177,7 +177,7 @@ pub mod ffi {
     }
 
     /// Fast O(1) incremental patch for live tray text / tooltip / visibility without rebuilding menus.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct TrayIconPatch {
         pub tray_id: u32,
         pub title: Option<String>,
@@ -186,7 +186,7 @@ pub mod ffi {
     }
 
     /// Native desktop menu bar, context menu, and system tray capability (`interface_id = 0x0017`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "DesktopMenu",
         binding = "direct",
         impl = "host",
@@ -194,23 +194,23 @@ pub mod ffi {
     )]
     pub trait DesktopMenuSpec {
         /// Returns the host's native desktop menu / tray capability flags (8-byte POD, 0-alloc).
-        fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus>;
+        fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus>;
         /// Replaces the global application menu bar (macOS menu bar / app-scoped menu).
-        fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus>;
+        fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus>;
         /// Replaces the per-window menu bar for `surface_id` (Win32 / GTK4 / Qt 6).
-        fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus>;
+        fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus>;
         /// Patches label / enabled / checked state of an existing live menu item in O(1).
-        fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus>;
+        fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus>;
         /// Displays a non-blocking native popup context menu at `(req.x, req.y)`.
-        fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus>;
+        fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus>;
         /// Creates or updates a system tray / status bar icon and its optional menu.
-        fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus>;
+        fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus>;
         /// Patches live tray title / tooltip / visibility in O(1) without rebuilding menus.
-        fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NveModStatus>;
+        fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus>;
         /// Removes a previously created system tray / status bar icon.
-        fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus>;
+        fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus>;
         /// Returns the live top-left logical screen anchor rect for `tray_id`, if available.
-        fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NveModStatus>;
+        fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus>;
 
         /// Fired when the user activates an item in an app menu, window menu, context menu, or tray menu.
         #[event]

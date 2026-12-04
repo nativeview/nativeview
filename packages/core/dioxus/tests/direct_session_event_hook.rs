@@ -6,9 +6,9 @@
 use std::sync::{Arc, Mutex};
 
 use dioxus_core::Element;
-use nve_abi::{FrameId, HostServiceId, SurfaceId};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{use_direct_session_event, DioxusSurface};
+use nativeview_abi::{FrameId, HostServiceId, SurfaceId};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{use_direct_session_event, DioxusSurface};
 
 const SVC_CAM: HostServiceId = HostServiceId(0x7300_0019);
 const EV_STATE: u32 = 2;

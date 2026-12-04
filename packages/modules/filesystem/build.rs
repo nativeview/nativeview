@@ -1,4 +1,4 @@
-use nve_module_build::{
+use nativeview_module_build::{
     AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
     compile_linux_pkg_core, compile_win_core, native_feature_enabled, rerun_if_changed,
 };
@@ -7,39 +7,39 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nve/filesystem/filesystem_helpers_c.h"]);
+    rerun_if_changed(&["cxx/include/nv/filesystem/filesystem_helpers_c.h"]);
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NveFilesystemAppleCore/nve_filesystem_apple_core.m",
-        header: "apple/Sources/NveFilesystemAppleCore/include/nve_filesystem_apple_core.h",
-        include_dir: "apple/Sources/NveFilesystemAppleCore/include",
+        source: "apple/Sources/NativeViewFilesystemAppleCore/nv_filesystem_apple_core.m",
+        header: "apple/Sources/NativeViewFilesystemAppleCore/include/nv_filesystem_apple_core.h",
+        include_dir: "apple/Sources/NativeViewFilesystemAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
-        defines: &[("NVE_FILESYSTEM_APPLE_RUST_BUILD", "1")],
-        lib_name: "nve_filesystem_apple_core",
+        defines: &[("NV_FILESYSTEM_APPLE_RUST_BUILD", "1")],
+        lib_name: "nv_filesystem_apple_core",
         frameworks: &["Foundation", "UniformTypeIdentifiers"],
         macos_frameworks: &["AppKit"],
         ios_frameworks: &["UIKit"],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nve_filesystem_win_core.c",
-        header: "windows/nve_filesystem_win_core.h",
+        source: "windows/nv_filesystem_win_core.c",
+        header: "windows/nv_filesystem_win_core.h",
         include_dir: "windows",
         extra_includes: &[],
-        defines: &[("NVE_FILESYSTEM_WIN_RUST_BUILD", "1")],
-        lib_name: "nve_filesystem_win_core",
+        defines: &[("NV_FILESYSTEM_WIN_RUST_BUILD", "1")],
+        lib_name: "nv_filesystem_win_core",
         link_libs: &["shell32", "ole32", "uuid", "user32"],
     });
     compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",
-        rustc_cfg: "nve_linux_gio",
-        source: "linux/nve_filesystem_linux_core.c",
-        header: "linux/nve_filesystem_linux_core.h",
+        rustc_cfg: "nv_linux_gio",
+        source: "linux/nv_filesystem_linux_core.c",
+        header: "linux/nv_filesystem_linux_core.h",
         include_dir: "linux",
         extra_includes: &[],
         defines: &[
-            ("NVE_FILESYSTEM_LINUX_HAS_GIO", "1"),
-            ("NVE_FILESYSTEM_LINUX_RUST_BUILD", "1"),
+            ("NV_FILESYSTEM_LINUX_HAS_GIO", "1"),
+            ("NV_FILESYSTEM_LINUX_RUST_BUILD", "1"),
         ],
-        lib_name: "nve_filesystem_linux_core",
+        lib_name: "nv_filesystem_linux_core",
     });
 }

@@ -1,11 +1,11 @@
-//! Zero-copy `#[repr(C)]` raw-memory ABI (`nve_get_interface`, `nve_runtime_get_interface`,
-//! `NveSceneView`, `NveTableView`,
-//! `NveValue`, `NveEventBatch`), plus optional binary wire
-//! codecs (`EventRing`, `NveBinValue`) gated behind `feature = "wire"`.
+//! Zero-copy `#[repr(C)]` raw-memory ABI (`nv_get_interface`, `nv_runtime_get_interface`,
+//! `NvSceneView`, `NvTableView`,
+//! `NvValue`, `NvEventBatch`), plus optional binary wire
+//! codecs (`EventRing`, `NvBinValue`) gated behind `feature = "wire"`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-extern crate self as nve_abi;
+extern crate self as nativeview_abi;
 
 pub mod appearance;
 pub mod bitflags;
@@ -34,84 +34,84 @@ pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf, EventEnum,
     EventSet, EventSetIter, EventValidationError,
-    InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes, ScrollEvent,
+    InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes, ScrollEvent,
     ValidatedEvent, ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES,
-    MAX_DRAG_PAYLOAD_BYTES, NVE_DRAG_MAX_FILES, NVE_DRAG_MAX_PAYLOAD_BYTES,
-    NVE_DRAG_OUTCOME_CANCELLED, NVE_DRAG_OUTCOME_DROPPED, NVE_DRAG_SOURCE_EXTERNAL_OS,
-    NVE_DRAG_SOURCE_INTERNAL, NVE_DROP_EFFECT_COPY, NVE_DROP_EFFECT_LINK, NVE_DROP_EFFECT_MOVE,
-    NVE_DROP_EFFECT_NONE, NVE_EVENT_ALIGN, NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE,
-    NVE_EVENT_WIRE_HEADER_SIZE, NVE_EVENT_WIRE_MAGIC, NVE_EVENT_WIRE_VERSION,
-    NVE_POINTER_TYPE_MOUSE, NVE_POINTER_TYPE_PEN, NVE_POINTER_TYPE_TOUCH, NVE_TABLE_CUSTOM,
-    NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
+    MAX_DRAG_PAYLOAD_BYTES, NV_DRAG_MAX_FILES, NV_DRAG_MAX_PAYLOAD_BYTES,
+    NV_DRAG_OUTCOME_CANCELLED, NV_DRAG_OUTCOME_DROPPED, NV_DRAG_SOURCE_EXTERNAL_OS,
+    NV_DRAG_SOURCE_INTERNAL, NV_DROP_EFFECT_COPY, NV_DROP_EFFECT_LINK, NV_DROP_EFFECT_MOVE,
+    NV_DROP_EFFECT_NONE, NV_EVENT_ALIGN, NV_EVENT_INLINE_KEY_CAP, NV_EVENT_SIZE,
+    NV_EVENT_WIRE_HEADER_SIZE, NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION,
+    NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH, NV_TABLE_CUSTOM,
+    NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
     target_local_norm,
 };
 pub use memory_pressure::MemoryPressureLevel;
-pub use nve_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NveAbi, NveCodec, ReprEnum};
+pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
 pub use num::finite_non_neg_f32;
-pub use nve_codec as codec;
-pub use nve_codec::hex_nibble;
-pub use nve_hash::{const_id, xxh64, Key64, Xxh64Hasher};
+pub use nativeview_codec as codec;
+pub use nativeview_codec::hex_nibble;
+pub use nativeview_hash::{const_id, xxh64, Key64, Xxh64Hasher};
 
 pub use external_frame::{
     ExternalFrameError, ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace,
-    FramePixelFormat, FrameTransfer, NveFrameMapCpuFn, NveFramePlane, NveFrameReleaseFn,
-    NveFrameRetainFn, NveFrameUnmapCpuFn, NveMappedPlane, NveVideoFrame,
-    NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED, NVE_FRAME_FLAG_MIRRORED,
-    NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE, NVE_VIDEO_FRAME_VERSION,
+    FramePixelFormat, FrameTransfer, NvFrameMapCpuFn, NvFramePlane, NvFrameReleaseFn,
+    NvFrameRetainFn, NvFrameUnmapCpuFn, NvMappedPlane, NvVideoFrame,
+    NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED,
+    NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE, NV_VIDEO_FRAME_VERSION,
 };
 pub use ffi::{
-    slab_ptr, DecodeError, DispatchResult, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
-    NveGestureDisposition, NveGetInterfaceFn, NveIntrinsicSize, NveLayoutApi, NveSizeConstraints,
-    NveSurfaceApi, NVE_ABI_MAGIC, NVE_ABI_VERSION, NVE_CORE_ABI_SCHEMA_HASH,
-    NVE_DISPATCH_RESULT_CLOSE_REQUEST, NVE_DISPATCH_RESULT_DIRTY, NVE_IFACE_COMPONENT,
-    NVE_IFACE_DEV, NVE_IFACE_HOST, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+    slab_ptr, DecodeError, DispatchResult, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
+    NvGestureDisposition, NvGetInterfaceFn, NvIntrinsicSize, NvLayoutApi, NvSizeConstraints,
+    NvSurfaceApi, NV_ABI_MAGIC, NV_ABI_VERSION, NV_CORE_ABI_SCHEMA_HASH,
+    NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_IFACE_COMPONENT,
+    NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
 pub use host::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,
-    single_record_batch_len, HostRequestId, HostServiceId, NveHostApi, NveHostBatchError,
-    NveHostCallbacks,
-    NveHostChannelPublishFn, NveHostEventBatchBuilder, NveHostEventBatchHeader,
-    NveHostEventBatchIter, NveHostEventBatchRef, NveHostEventKind, NveHostEventRecord,
-    NveHostEventRecordHeader, NveHostInvokeFn, NveHostStatus, METHOD_WINDOW_REQUEST_FRAME,
+    single_record_batch_len, HostRequestId, HostServiceId, NvHostApi, NvHostBatchError,
+    NvHostCallbacks,
+    NvHostChannelPublishFn, NvHostEventBatchBuilder, NvHostEventBatchHeader,
+    NvHostEventBatchIter, NvHostEventBatchRef, NvHostEventKind, NvHostEventRecord,
+    NvHostEventRecordHeader, NvHostInvokeFn, NvHostStatus, METHOD_WINDOW_REQUEST_FRAME,
     METHOD_WINDOW_SET_INSPECTOR,
-    NVE_CHANNEL_FLAG_RETAIN, NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
-    NVE_HOST_BATCH_ALIGN, NVE_HOST_BATCH_HEADER_LEN, NVE_HOST_BATCH_MAGIC,
-    NVE_HOST_BATCH_MAX_BYTES, NVE_HOST_BATCH_MAX_PAYLOAD, NVE_HOST_BATCH_VERSION,
-    NVE_HOST_RECORD_FLAG_RETAIN, NVE_HOST_RECORD_HEADER_LEN,
-    NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
-    NVE_KEYBOARD_INSET_FLAG_VISIBLE, NVE_SERVICE_WINDOW, NVE_WINDOW_KEYBOARD_INSETS_BYTES,
-    NVE_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_CHANNEL, SERVICE_WINDOW,
+    NV_CHANNEL_FLAG_RETAIN, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_HOST_BATCH_ALIGN, NV_HOST_BATCH_HEADER_LEN, NV_HOST_BATCH_MAGIC,
+    NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD, NV_HOST_BATCH_VERSION,
+    NV_HOST_RECORD_FLAG_RETAIN, NV_HOST_RECORD_HEADER_LEN,
+    NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
+    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_SERVICE_WINDOW, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_CHANNEL, SERVICE_WINDOW,
 };
-pub use table::NVE_PRIMARY_SLOT_NONE;
+pub use table::NV_PRIMARY_SLOT_NONE;
 pub use runtime::{
-    NveLayoutRect, NveModuleHandle, NveNodeRow, NveOverlayItem, NveParagraphSpan, NveRuntimeApi,
-    NveRuntimeConfig, NveRuntimeGetInterfaceFn, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
-    NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
-    NveRuntimeStatus, NveRuntimeWakeFn, NveSceneFact, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
-    SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NVE_SCENE_FACT_MAX,
+    NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeApi,
+    NvRuntimeConfig, NvRuntimeGetInterfaceFn, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
+    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
+    NvRuntimeStatus, NvRuntimeWakeFn, NvSceneFact, NvSceneView, NvScrollOffset, NvSurfaceMeasure,
+    SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NV_SCENE_FACT_MAX,
     is_close_request_key, CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
-    NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
-    TextRunFlags, NVE_BASE_DIR_AUTO, NVE_BASE_DIR_LTR, NVE_BASE_DIR_RTL, NVE_LAYOUT_RECT_SIZE,
-    NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
-    NVE_MEASURE_FLAG_DRY_RUN, NVE_MEASURE_FLAG_IDEAL, NVE_NODE_ROW_FLAG_INLINE,
-    NVE_NODE_ROW_FLAG_LIVE, NVE_NODE_ROW_SIZE, NVE_OVERLAY_FLAG_BACKDROP_SCRIM,
-    NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE, NVE_OVERLAY_FLAG_LIGHT_DISMISS, NVE_OVERLAY_FLAG_MASK,
-    NVE_OVERLAY_FLAG_MODAL, NVE_OVERLAY_ITEM_SIZE, NVE_OVERLAY_LAYER_MAX,
-    NVE_OVERLAY_LAYER_MENU, NVE_OVERLAY_LAYER_MODAL, NVE_OVERLAY_LAYER_POPOVER,
-    NVE_OVERLAY_LAYER_TOOLTIP, NveOverlayFlags, NveOverlayLayer,
-    NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NVE_PARAGRAPH_FLAG_MULTI_STYLE,
-    NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NVE_PARAGRAPH_NONE, NVE_PARAGRAPH_SPAN_SIZE,
-    NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_FLAG_HEADLESS, NVE_RUNTIME_SCHEMA_HASH,
-    NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_NOWRAP,
-    NVE_TEXT_RUN_SIZE, NVE_TOP_LAYER_STATE_HIDDEN,
-    NVE_TOP_LAYER_STATE_HOISTED, NVE_TOP_LAYER_STATE_NONE, NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS,
-    NVE_BOX_KIND_NONE, NveWmEvent, NveWmOpenDesc, NveWmRect, NveWmStatus, NveWmToggleDebounce,
-    NVE_WM_ANCHOR_NONE, NVE_WM_ANCHOR_SCREEN_RECT, NVE_WM_ANCHOR_STATUS_ITEM,
-    NVE_WM_ANCHOR_SURFACE_RECT, NVE_WM_EVENT_CLOSED, NVE_WM_EVENT_CLOSE_REQUESTED,
-    NVE_WM_EVENT_FOCUSED, NVE_WM_EVENT_MOVED, NVE_WM_EVENT_OPENED, NVE_WM_EVENT_RESIZED,
-    NVE_WM_EVENT_SCENE_STATE_CHANGED, NVE_WM_EVENT_STATE_CHANGED, NVE_WM_PRES_ANCHORED_FLYOUT,
-    NVE_WM_PRES_FLOATING_PANEL, NVE_WM_PRES_HEADLESS, NVE_WM_PRES_PIP, NVE_WM_PRES_PRIMARY,
-    NVE_WM_PRES_SECONDARY, NVE_WM_PRES_SHEET,
+    NvTextParagraphView, NvTextRun, ParagraphRunCount, ParagraphRunIndex,
+    TextRunFlags, NV_BASE_DIR_AUTO, NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LAYOUT_RECT_SIZE,
+    NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
+    NV_MEASURE_FLAG_DRY_RUN, NV_MEASURE_FLAG_IDEAL, NV_NODE_ROW_FLAG_INLINE,
+    NV_NODE_ROW_FLAG_LIVE, NV_NODE_ROW_SIZE, NV_OVERLAY_FLAG_BACKDROP_SCRIM,
+    NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE, NV_OVERLAY_FLAG_LIGHT_DISMISS, NV_OVERLAY_FLAG_MASK,
+    NV_OVERLAY_FLAG_MODAL, NV_OVERLAY_ITEM_SIZE, NV_OVERLAY_LAYER_MAX,
+    NV_OVERLAY_LAYER_MENU, NV_OVERLAY_LAYER_MODAL, NV_OVERLAY_LAYER_POPOVER,
+    NV_OVERLAY_LAYER_TOOLTIP, NvOverlayFlags, NvOverlayLayer,
+    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
+    NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE, NV_PARAGRAPH_SPAN_SIZE,
+    NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
+    NV_TEXT_RUN_FLAG_HIDDEN, NV_TEXT_RUN_FLAG_INTERACTIVE, NV_TEXT_RUN_FLAG_NOWRAP,
+    NV_TEXT_RUN_SIZE, NV_TOP_LAYER_STATE_HIDDEN,
+    NV_TOP_LAYER_STATE_HOISTED, NV_TOP_LAYER_STATE_NONE, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS,
+    NV_BOX_KIND_NONE, NvWmEvent, NvWmOpenDesc, NvWmRect, NvWmStatus, NvWmToggleDebounce,
+    NV_WM_ANCHOR_NONE, NV_WM_ANCHOR_SCREEN_RECT, NV_WM_ANCHOR_STATUS_ITEM,
+    NV_WM_ANCHOR_SURFACE_RECT, NV_WM_EVENT_CLOSED, NV_WM_EVENT_CLOSE_REQUESTED,
+    NV_WM_EVENT_FOCUSED, NV_WM_EVENT_MOVED, NV_WM_EVENT_OPENED, NV_WM_EVENT_RESIZED,
+    NV_WM_EVENT_SCENE_STATE_CHANGED, NV_WM_EVENT_STATE_CHANGED, NV_WM_PRES_ANCHORED_FLYOUT,
+    NV_WM_PRES_FLOATING_PANEL, NV_WM_PRES_HEADLESS, NV_WM_PRES_PIP, NV_WM_PRES_PRIMARY,
+    NV_WM_PRES_SECONDARY, NV_WM_PRES_SHEET,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use sink::{
@@ -158,28 +158,28 @@ pub use sink::{
     BatchOpDecode, BatchReadError, BatchReplyTable, BatchReplyToken, BatchReplyWriter,
     BoxedAsyncHost, BytesSinkError, DirectAsyncRoute, DirectAsyncSender, DirectAsyncStartScope,
     DirectBatchBuf, DirectBatchIter, DirectClientCore, DirectEvent, DirectHostOps,
-    DirectHostRegistry, DirectOpsHeader, DirectOpsHeader as NveDirectOpsHeader,
+    DirectHostRegistry, DirectOpsHeader, DirectOpsHeader as NvDirectOpsHeader,
     DirectStaticAsyncHub, DirectWireBridgeRegistry, HostOpsKeepAlive, HostOpsLease,
-    LocalAsyncCallback, LocalAsyncTable, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
-    NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
-    NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
-    NveDirectRegisterWireBridgeFn, NveDirectSurfaceTeardownFn, NveDirectUnregisterOpsFn,
-    NveDirectWakeFn, NveDirectWireBridgeFn, NveModStatus, OwnedBatchReplies, OwnedHostOps,
-    StaticAsyncCallback, SurfaceToken, SurfaceToken as NveSurfaceToken, WireClientCore,
-    NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_BATCH_HEADER_SIZE, NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS,
-    NVE_DIRECT_BATCH_NO_OP_INDEX, NVE_DIRECT_BATCH_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
-    NVE_DIRECT_METHOD_SUBMIT_BATCH, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED, NVE_IFACE_DIRECT_HOST,
+    LocalAsyncCallback, LocalAsyncTable, NvAsyncBytesDone, NvBytesSink, NvDirectAllocAsyncFn,
+    NvDirectCancelAsyncFn, NvDirectCancelFn, NvDirectEventSink, NvDirectEventSinkFn,
+    NvDirectGetHostOpsFn, NvDirectHostApi, NvDirectHostEnv, NvDirectRegisterOpsFn,
+    NvDirectRegisterWireBridgeFn, NvDirectSurfaceTeardownFn, NvDirectUnregisterOpsFn,
+    NvDirectWakeFn, NvDirectWireBridgeFn, NvModStatus, OwnedBatchReplies, OwnedHostOps,
+    StaticAsyncCallback, SurfaceToken, SurfaceToken as NvSurfaceToken, WireClientCore,
+    NV_DIRECT_ABI_VERSION,
+    NV_DIRECT_BATCH_HEADER_SIZE, NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS,
+    NV_DIRECT_BATCH_NO_OP_INDEX, NV_DIRECT_BATCH_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
+    NV_DIRECT_METHOD_SUBMIT_BATCH, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED, NV_IFACE_DIRECT_HOST,
 };
 pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
 #[cfg(feature = "wire")]
 pub use value::{
     encode_bin_value, encode_bin_value_to_vec, BinArrayIter, BinArrayWriter, BinMapIter,
-    BinMapWriter, BinValueView, BinWriter, NveValueTree,
+    BinMapWriter, BinValueView, BinWriter, NvValueTree,
 };
 pub use value::{
-    NveArrayRef, NveMapEntry, NveMapRef, NvePropsRef, NveStrSlice, NveValue, NveValueArray,
-    NveValueData, NveValueMap, NveValueRef, NveValueTag, NVE_BIN_VALUE_MAX_DEPTH,
+    NvArrayRef, NvMapEntry, NvMapRef, NvPropsRef, NvStrSlice, NvValue, NvValueArray,
+    NvValueData, NvValueMap, NvValueRef, NvValueTag, NV_BIN_VALUE_MAX_DEPTH,
 };
 
 pub use id::{

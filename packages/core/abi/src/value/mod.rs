@@ -1,5 +1,5 @@
 //! Zero-copy `#[repr(C)]` FFI value & direct event ABI types,
-//! plus optional compact binary `NveBinValue` codec (`feature = "wire"`).
+//! plus optional compact binary `NvBinValue` codec (`feature = "wire"`).
 
 #[cfg(feature = "wire")]
 mod bin;
@@ -10,11 +10,11 @@ mod tests;
 #[cfg(feature = "wire")]
 mod value_tree;
 
-nve_abi_macros::abi_consts! {
+nativeview_abi_macros::abi_consts! {
     pub(crate) const VALUE_ABI_CONSTS;
 
-    /// Maximum permitted container nesting depth for `NveBinValue` encoding & decoding.
-    pub const NVE_BIN_VALUE_MAX_DEPTH: usize = 64;
+    /// Maximum permitted container nesting depth for `NvBinValue` encoding & decoding.
+    pub const NV_BIN_VALUE_MAX_DEPTH: usize = 64;
 }
 
 #[cfg(feature = "wire")]
@@ -24,9 +24,9 @@ pub use bin::view::{BinArrayIter, BinMapIter, BinValueView};
 #[cfg(feature = "wire")]
 pub use bin::writer::{BinArrayWriter, BinMapWriter, BinWriter};
 #[cfg(feature = "wire")]
-pub use value_tree::NveValueTree;
+pub use value_tree::NvValueTree;
 pub(crate) use ffi_types::guarded_slice;
 pub use ffi_types::{
-    NveMapEntry, NveStrSlice, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
+    NvMapEntry, NvStrSlice, NvValue, NvValueArray, NvValueData, NvValueMap, NvValueTag,
 };
-pub use ffi_views::{NveArrayRef, NveMapRef, NvePropsRef, NveValueRef};
+pub use ffi_views::{NvArrayRef, NvMapRef, NvPropsRef, NvValueRef};

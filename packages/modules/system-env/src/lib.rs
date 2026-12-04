@@ -1,8 +1,8 @@
 //! Live System Theme ([`ThemeSnapshot`]) and Locale ([`LocaleSnapshot`]) capability
-//! (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `src/spec.rs`.
+//! (`NV_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `src/spec.rs`.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
-//! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NveModSystemEnvHostOps`] /
+//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
+//! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NvModSystemEnvHostOps`] /
 //! [`DirectSystemEnvClient`]), generated retained snapshot events (`theme_changed`,
 //! `locale_changed`), and direct typed in-process delivery ([`SystemEnvEvent`] / [`SystemEnvBridge`]).
 
@@ -19,13 +19,13 @@ use std::sync::{Arc, Mutex};
 pub use spec::{
     box_system_env_host_ops, decode_system_env_locale_changed, decode_system_env_theme_changed,
     emit_system_env_locale_changed, emit_system_env_theme_changed, DirectSystemEnvClient,
-    LocaleSnapshot, NveModSystemEnvHostOps, RawColorScheme, RawContrastLevel, RawThemeSnapshot,
+    LocaleSnapshot, NvModSystemEnvHostOps, RawColorScheme, RawContrastLevel, RawThemeSnapshot,
     SystemEnvLocaleChangedEvent, SystemEnvThemeChangedEvent, TextDirection,
-    NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    NV_MOD_SYSTEM_ENV_SCHEMA_HASH, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-pub use nve_abi::{ColorScheme, ContrastLevel};
-use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{
+pub use nativeview_abi::{ColorScheme, ContrastLevel};
+use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_host_services::{
     ServiceError, ServiceSlot, ServiceSlotId, TypedEventBus, TypedEventSubscription,
     SLOT_SYSTEM_ENV,
 };
@@ -51,11 +51,11 @@ pub fn clamp_font_scale_x1000(factor: f64) -> u16 {
     (factor.clamp(0.5, 3.5) * 1000.0).round() as u16
 }
 
-pub const METHOD_GET_THEME: u32 = spec::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
-pub const METHOD_GET_LOCALE: u32 = spec::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
+pub const METHOD_GET_THEME: u32 = spec::NV_MOD_SYSTEM_ENV_METHOD_GET_THEME;
+pub const METHOD_GET_LOCALE: u32 = spec::NV_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
 
-pub const EVENT_THEME_CHANGED: u32 = spec::NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
-pub const EVENT_LOCALE_CHANGED: u32 = spec::NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
+pub const EVENT_THEME_CHANGED: u32 = spec::NV_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
+pub const EVENT_LOCALE_CHANGED: u32 = spec::NV_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
 
 /// Exact C-ABI POD size in bytes of [`ThemeSnapshot`] and [`RawThemeSnapshot`].
 pub const THEME_SNAPSHOT_REPR_C_LEN: usize = 12;
@@ -176,7 +176,7 @@ impl ThemeSnapshot {
     }
 
     /// Encodes this 12-byte POD snapshot into its canonical little-endian byte layout
-    /// (byte-identical to `<RawThemeSnapshot as nve_abi::codec::NveEncode>::encode`) with zero heap allocation.
+    /// (byte-identical to `<RawThemeSnapshot as nativeview_abi::codec::NvEncode>::encode`) with zero heap allocation.
     #[inline]
     pub const fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
         let raw = RawThemeSnapshot::from_theme(*self);
@@ -227,8 +227,8 @@ impl Default for LocaleSnapshot {
 /// Encodes a [`LocaleSnapshot`] push-event payload via the generated wire codec (stack-first).
 #[inline]
 pub fn encode_locale_changed_event(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
-    nve_abi::codec::with_stack_writer::<512, _>(
-        |w| nve_abi::codec::NveEncode::encode(locale, w),
+    nativeview_abi::codec::with_stack_writer::<512, _>(
+        |w| nativeview_abi::codec::NvEncode::encode(locale, w),
         |b| b.to_vec(),
     )
     .map_err(ServiceError::from)
@@ -261,23 +261,23 @@ struct OwnedBackendAdapter<B: SystemEnvBackend + ?Sized>(Arc<B>);
 
 impl<B: SystemEnvBackend + ?Sized> spec::SystemEnvBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
         self.0
             .get_theme()
             .map(RawThemeSnapshot::from)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
 
     #[inline]
-    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
-        self.0.get_locale().map_err(NveModStatus::from)
+    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
+        self.0.get_locale().map_err(NvModStatus::from)
     }
 }
 
-/// Boxes any [`SystemEnvBackend`] into a Direct-First C-ABI [`NveModSystemEnvHostOps`] table.
+/// Boxes any [`SystemEnvBackend`] into a Direct-First C-ABI [`NvModSystemEnvHostOps`] table.
 pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + ?Sized + 'static>(
     backend: Arc<B>,
-) -> OwnedHostOps<NveModSystemEnvHostOps> {
+) -> OwnedHostOps<NvModSystemEnvHostOps> {
     box_system_env_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 

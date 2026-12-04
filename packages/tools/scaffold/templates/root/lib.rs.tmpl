@@ -3,23 +3,23 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 {{#direct}}
 
-/// Direct-FFI Rust bindings expanded from `src/spec.rs` via `#[nve_hybrid_spec]`.
+/// Direct-FFI Rust bindings expanded from `src/spec.rs` via `#[nativeview_hybrid_spec]`.
 pub mod spec;
 
 pub use spec::{
-    box_{{snake}}_host_ops, Direct{{pascal}}Client, NveMod{{pascal}}HostOps, {{pascal}}Backend,
-    NVE_MOD_{{upper}}_SERVICE_ID,
+    box_{{snake}}_host_ops, Direct{{pascal}}Client, NvMod{{pascal}}HostOps, {{pascal}}Backend,
+    NV_MOD_{{upper}}_SERVICE_ID,
 };
 {{/direct}}
 {{#table}}
 
-/// `nve.{{snake}}` node table: the per-node state the `{{cap}}` leaves render.
-#[derive(nve_store::NveTable)]
+/// `nv.{{snake}}` node table: the per-node state the `{{cap}}` leaves render.
+#[derive(nativeview_store::NvTable)]
 {{#component}}
-#[nve_table(name = "nve.{{snake}}", storage = "sparse", realization_priority = 100)]
+#[nv_table(name = "nv.{{snake}}", storage = "sparse", realization_priority = 100)]
 {{/component}}
 {{^component}}
-#[nve_table(name = "nve.{{snake}}", storage = "sparse")]
+#[nv_table(name = "nv.{{snake}}", storage = "sparse")]
 {{/component}}
 pub struct {{pascal}} {
     #[effect(paint)]

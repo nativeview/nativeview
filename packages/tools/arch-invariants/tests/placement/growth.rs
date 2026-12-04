@@ -3,11 +3,11 @@
 use std::path::Path;
 use std::process::Command;
 
-use nve_arch_invariants::placement::growth::{
+use nativeview_arch_invariants::placement::growth::{
     check_growth, growth_violations, parse_table, scan_growth, table_growth, table_rows,
     trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
 };
-use nve_arch_invariants::{assert_no_violations, repo_index};
+use nativeview_arch_invariants::{assert_no_violations, repo_index};
 
 use super::fixture::Fixture;
 use super::reasons;
@@ -111,10 +111,10 @@ fn growth_is_detected_and_needs_a_justification() {
 
     let rule_b = |rows: &str| format!("pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[{rows}];");
     assert_eq!(
-        growth_keys("RULE_B_LEGACY_MIRRORS", &rule_b(r#"("a.h", "NveA")"#), &rule_b(r#"("a.h", "NveA"), ("b.h", "NveB")"#)),
-        ["RULE_B_LEGACY_MIRRORS b.h NveB (new row)"]
+        growth_keys("RULE_B_LEGACY_MIRRORS", &rule_b(r#"("a.h", "NvA")"#), &rule_b(r#"("a.h", "NvA"), ("b.h", "NvB")"#)),
+        ["RULE_B_LEGACY_MIRRORS b.h NvB (new row)"]
     );
-    assert!(growth_keys("RULE_B_LEGACY_MIRRORS", &rule_b(r#"("a.h", "NveA"), ("b.h", "NveB")"#), &rule_b(r#"("a.h", "NveA")"#)).is_empty());
+    assert!(growth_keys("RULE_B_LEGACY_MIRRORS", &rule_b(r#"("a.h", "NvA"), ("b.h", "NvB")"#), &rule_b(r#"("a.h", "NvA")"#)).is_empty());
 
     let rule_c = |rows: &str| format!("pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[{rows}];");
     assert_eq!(
@@ -136,8 +136,8 @@ fn growth_is_detected_and_needs_a_justification() {
     assert_eq!(
         growth_keys(
             "HOST_SDK_TARGETS_BASELINE",
-            &hsdk(r#"row("hosts/apple-common/Package.swift", "NveAppleCore", BoundarySlice::M3b1, "why")"#),
-            &hsdk(r#"row("hosts/apple-common/Package.swift", "NveAppleCore", BoundarySlice::M3b1, "why"), row("hosts/new-kit/Package.swift", "NewKit", BoundarySlice::M3b1, "why")"#),
+            &hsdk(r#"row("hosts/apple-common/Package.swift", "NativeViewAppleCore", BoundarySlice::M3b1, "why")"#),
+            &hsdk(r#"row("hosts/apple-common/Package.swift", "NativeViewAppleCore", BoundarySlice::M3b1, "why"), row("hosts/new-kit/Package.swift", "NewKit", BoundarySlice::M3b1, "why")"#),
         ),
         ["HOST_SDK_TARGETS_BASELINE hosts/new-kit/Package.swift NewKit (new row)"]
     );
@@ -146,28 +146,28 @@ fn growth_is_detected_and_needs_a_justification() {
         growth_keys(
             "TRANSITIONAL_BACKEND_MODULE_DEPS",
             &trans(""),
-            &trans(r#"row("packages/backends/apple/CMakeLists.txt", "nve::svg_cxx", BoundarySlice::M4_1, "why")"#),
+            &trans(r#"row("packages/backends/apple/CMakeLists.txt", "nv::svg_cxx", BoundarySlice::M4_1, "why")"#),
         ),
-        ["TRANSITIONAL_BACKEND_MODULE_DEPS packages/backends/apple/CMakeLists.txt nve::svg_cxx (new row)"]
+        ["TRANSITIONAL_BACKEND_MODULE_DEPS packages/backends/apple/CMakeLists.txt nv::svg_cxx (new row)"]
     );
     let approved_cmake = |rows: &str| format!("pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[{rows}];");
     assert_eq!(
         growth_keys(
             "APPROVED_HOST_CMAKE_TARGETS",
-            &approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nve_android_shell")"#),
-            &approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nve_android_shell"), ("hosts/qt-shell/CMakeLists.txt", "nve_qt_lib")"#),
+            &approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nv_android_shell")"#),
+            &approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nv_android_shell"), ("hosts/qt-shell/CMakeLists.txt", "nv_qt_lib")"#),
         ),
-        ["APPROVED_HOST_CMAKE_TARGETS hosts/qt-shell/CMakeLists.txt nve_qt_lib (new row)"]
+        ["APPROVED_HOST_CMAKE_TARGETS hosts/qt-shell/CMakeLists.txt nv_qt_lib (new row)"]
     );
-    let core_cmake = |rows: &str| format!("pub const CORE_CMAKE_NVE_TARGETS: &[&str] = &[{rows}];");
+    let core_cmake = |rows: &str| format!("pub const CORE_CMAKE_NV_TARGETS: &[&str] = &[{rows}];");
     assert_eq!(
-        growth_keys("CORE_CMAKE_NVE_TARGETS", &core_cmake(r#""nve::host_cxx""#), &core_cmake(r#""nve::host_cxx", "nve::camera_apple""#)),
-        ["CORE_CMAKE_NVE_TARGETS nve::camera_apple (new row)"]
+        growth_keys("CORE_CMAKE_NV_TARGETS", &core_cmake(r#""nv::host_cxx""#), &core_cmake(r#""nv::host_cxx", "nv::camera_apple""#)),
+        ["CORE_CMAKE_NV_TARGETS nv::camera_apple (new row)"]
     );
     let trans_allowed = |rows: &str| format!("pub const TRANSITIONAL_ALLOWED_TARGETS: &[&str] = &[{rows}];");
     assert_eq!(
-        growth_keys("TRANSITIONAL_ALLOWED_TARGETS", &trans_allowed(r#""nve::svg_cxx""#), &trans_allowed(r#""nve::svg_cxx", "nve::camera_apple""#)),
-        ["TRANSITIONAL_ALLOWED_TARGETS nve::camera_apple (new row)"]
+        growth_keys("TRANSITIONAL_ALLOWED_TARGETS", &trans_allowed(r#""nv::svg_cxx""#), &trans_allowed(r#""nv::svg_cxx", "nv::camera_apple""#)),
+        ["TRANSITIONAL_ALLOWED_TARGETS nv::camera_apple (new row)"]
     );
 
     // An unparseable element inside a ratcheted table is reported instead of silently skipped.

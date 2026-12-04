@@ -1,4 +1,4 @@
-//! Cloneable per-peer lossless `Rpc | Push` sender handle ([`NveWireRpcHandle`]).
+//! Cloneable per-peer lossless `Rpc | Push` sender handle ([`NvWireRpcHandle`]).
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -7,17 +7,17 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use super::state::SharedServerState;
-use crate::NveWireTransportError;
+use crate::NvWireTransportError;
 
 /// Cloneable handle for sending lossless `Rpc | Push` frames to individual peers from any task
 /// (each peer owns a bounded `PEER_RPC_OUTBOUND_CAP` queue; no mutex is held across `.await`).
 #[derive(Clone)]
-pub struct NveWireRpcHandle {
+pub struct NvWireRpcHandle {
     state: Arc<SharedServerState>,
     runtime: tokio::runtime::Handle,
 }
 
-impl NveWireRpcHandle {
+impl NvWireRpcHandle {
     pub(crate) fn new(state: Arc<SharedServerState>, runtime: tokio::runtime::Handle) -> Self {
         Self { state, runtime }
     }
@@ -28,12 +28,12 @@ impl NveWireRpcHandle {
         &self,
         session_id: u32,
         frame: Bytes,
-    ) -> Result<(), NveWireTransportError> {
+    ) -> Result<(), NvWireTransportError> {
         let tx = self.peer_sender(session_id)?;
         let len = frame.len() as u64;
         tx.try_send(frame).map_err(|e| match e {
             mpsc::error::TrySendError::Full(_) => {
-                NveWireTransportError::Backpressure("peer RPC outbound queue full".to_owned())
+                NvWireTransportError::Backpressure("peer RPC outbound queue full".to_owned())
             }
             mpsc::error::TrySendError::Closed(_) => peer_gone(),
         })?;
@@ -46,7 +46,7 @@ impl NveWireRpcHandle {
         &self,
         session_id: u32,
         frame: Bytes,
-    ) -> Result<(), NveWireTransportError> {
+    ) -> Result<(), NvWireTransportError> {
         let tx = self.peer_sender(session_id)?;
         let len = frame.len() as u64;
         tx.send(frame).await.map_err(|_| peer_gone())?;
@@ -66,7 +66,7 @@ impl NveWireRpcHandle {
         self.state.max_frame_bytes
     }
 
-    fn peer_sender(&self, session_id: u32) -> Result<mpsc::Sender<Bytes>, NveWireTransportError> {
+    fn peer_sender(&self, session_id: u32) -> Result<mpsc::Sender<Bytes>, NvWireTransportError> {
         self.state.peer_rpc_sender(session_id).ok_or_else(peer_gone)
     }
 
@@ -76,6 +76,6 @@ impl NveWireRpcHandle {
     }
 }
 
-fn peer_gone() -> NveWireTransportError {
-    NveWireTransportError::Io("wire peer disconnected".to_owned())
+fn peer_gone() -> NvWireTransportError {
+    NvWireTransportError::Io("wire peer disconnected".to_owned())
 }

@@ -1,11 +1,11 @@
 //! `[INV:scene-facts-registered]` over sources (so it also judges scaffold overlays): every scene
 //! fact is declared once in the `scene_facts!` registry, the runtime derives each one in exactly
 //! one arm of its `source` match (no wildcard), nothing else spells a fact identity (no
-//! `nve.fact.*` string literal outside the registry in any language, no fact-id literal in a
-//! hand-written host source), `NveSceneView`'s field set is pinned (a new slab pointer needs a
+//! `nv.fact.*` string literal outside the registry in any language, no fact-id literal in a
+//! hand-written host source), `NvSceneView`'s field set is pinned (a new slab pointer needs a
 //! reasoned row), and every hand-written host `SceneReader` validates
 //! the table through its generated resolver. The generated accessors themselves are checked
-//! against `nve codegen abi` in `tests/scene_facts_invariants.rs`.
+//! against `nv codegen abi` in `tests/scene_facts_invariants.rs`.
 
 use std::collections::BTreeSet;
 
@@ -21,17 +21,17 @@ pub const SCENE_VIEW: &str = "packages/core/abi/src/runtime/scene_view.rs";
 
 /// The hand-written reader of each host language and the generated resolver it must call.
 pub const RESOLVER_CALLS: [(&str, &str); 5] = [
-    ("packages/core/host-cxx/include/nve/host/scene_reader.hpp", "SceneFacts::resolve("),
-    ("packages/core/host-swift/Sources/NveHost/SceneReader.swift", "SceneFacts.resolve("),
-    ("packages/core/host-java/src/main/java/dev/nve/host/SceneReader.java", "facts.resolve("),
+    ("packages/core/host-cxx/include/nv/host/scene_reader.hpp", "SceneFacts::resolve("),
+    ("packages/core/host-swift/Sources/NativeViewHost/SceneReader.swift", "SceneFacts.resolve("),
+    ("packages/core/host-java/src/main/java/io/github/nativeview/host/SceneReader.java", "facts.resolve("),
     ("packages/core/host-dart/lib/src/scene_reader.dart", "SceneFacts.resolve("),
     ("packages/core/host-ts/src/scene_reader.ts", "resolveSceneFacts("),
 ];
 
-/// Trees that may spell `"nve.fact.*"`: the registry's docs and codegen's templates, and this guard.
+/// Trees that may spell `"nv.fact.*"`: the registry's docs and codegen's templates, and this guard.
 const FACT_STRING_ALLOWED: [&str; 3] = ["docs/", "packages/core/codegen/templates/", "packages/tools/arch-invariants/"];
 
-/// `NveSceneView`'s scalar fields (counts, lengths, identity): pinned, so the view cannot grow a
+/// `NvSceneView`'s scalar fields (counts, lengths, identity): pinned, so the view cannot grow a
 /// per-frame answer outside the fact table.
 pub const SCENE_VIEW_SCALARS: [&str; 17] = [
     "schema_hash", "frame_id", "node_capacity", "dirty_count", "removed_count", "text_slab_len",
@@ -39,8 +39,8 @@ pub const SCENE_VIEW_SCALARS: [&str; 17] = [
     "paragraph_count", "paragraph_run_count", "paragraph_text_len", "overlay_count", "fact_count",
 ];
 
-/// `NveSceneView`'s borrowed slabs and why each is a view field rather than a [`SceneFact`]
-/// (`nve_abi::SceneFact`): a new pointer needs a row here, a per-frame fact goes in the registry.
+/// `NvSceneView`'s borrowed slabs and why each is a view field rather than a [`SceneFact`]
+/// (`nativeview_abi::SceneFact`): a new pointer needs a row here, a per-frame fact goes in the registry.
 pub const SCENE_VIEW_POINTERS: [(&str, &str); 16] = [
     ("rows", "the node rows every reader walks (the scene itself)"),
     ("rects", "layout rects, one per node row"),
@@ -79,9 +79,9 @@ pub struct RegisteredFact {
 }
 
 impl RegisteredFact {
-    /// `const_id("nve.fact.<name>")`.
+    /// `const_id("nv.fact.<name>")`.
     pub fn id(&self) -> u64 {
-        nve_hash::const_id(&format!("nve.fact.{}", self.name))
+        nativeview_hash::const_id(&format!("nv.fact.{}", self.name))
     }
 }
 
@@ -242,7 +242,7 @@ pub fn host_fact_literal_violations(rel: &str, text: &str, entries: &[Registered
 }
 
 /// Lines of `rel` where a string literal (any language, any quote form the lexer knows: raw,
-/// triple-quoted, template, backtick) spells `nve.fact.`; comments and docs are ignored.
+/// triple-quoted, template, backtick) spells `nv.fact.`; comments and docs are ignored.
 pub fn fact_identity_literal_lines(rel: &str, text: &str) -> Vec<usize> {
     let (Some(code), Some(bare)) = (
         source_lexer::strip_path(rel, text, Strip::Comments),
@@ -250,20 +250,20 @@ pub fn fact_identity_literal_lines(rel: &str, text: &str) -> Vec<usize> {
     ) else {
         return Vec::new();
     };
-    code.match_indices("nve.fact.")
+    code.match_indices("nv.fact.")
         .filter(|&(at, _)| bare.as_bytes()[at] == b' ')
         .map(|(at, _)| code[..at].bytes().filter(|&b| b == b'\n').count() + 1)
         .collect()
 }
 
-/// `NveSceneView` fields outside the pinned [`SCENE_VIEW_SCALARS`] / [`SCENE_VIEW_POINTERS`]
+/// `NvSceneView` fields outside the pinned [`SCENE_VIEW_SCALARS`] / [`SCENE_VIEW_POINTERS`]
 /// sets, pointer fields without a reason row, and stale rows.
 pub fn scene_view_violations(ast: &syn::File) -> Vec<String> {
     let Some(fields) = ast.items.iter().find_map(|item| match item {
-        syn::Item::Struct(s) if s.ident == "NveSceneView" => Some(&s.fields),
+        syn::Item::Struct(s) if s.ident == "NvSceneView" => Some(&s.fields),
         _ => None,
     }) else {
-        return vec!["no `NveSceneView` struct".into()];
+        return vec!["no `NvSceneView` struct".into()];
     };
     let mut v = Vec::new();
     let mut seen = BTreeSet::new();
@@ -277,14 +277,14 @@ pub fn scene_view_violations(ast: &syn::File) -> Vec<String> {
         };
         if !pinned {
             v.push(format!(
-                "`NveSceneView::{name}` is not pinned: a per-frame host answer is a `SceneFact`; a new slab pointer needs a `SCENE_VIEW_POINTERS` row with its reason"
+                "`NvSceneView::{name}` is not pinned: a per-frame host answer is a `SceneFact`; a new slab pointer needs a `SCENE_VIEW_POINTERS` row with its reason"
             ));
         }
         seen.insert(name);
     }
     for name in SCENE_VIEW_SCALARS.iter().copied().chain(SCENE_VIEW_POINTERS.iter().map(|(p, _)| *p)) {
         if !seen.contains(name) {
-            v.push(format!("stale pinned `NveSceneView` field `{name}`: delete its row"));
+            v.push(format!("stale pinned `NvSceneView` field `{name}`: delete its row"));
         }
     }
     v
@@ -315,7 +315,7 @@ pub fn check_scene_facts_registered(idx: &RepoIndex) -> Vec<Violation> {
     }
     match idx.parse_rust(SCENE_VIEW) {
         Some(view) => v.extend(scene_view_violations(&view.ast).into_iter().map(|r| at(SCENE_VIEW, r))),
-        None => v.push(at(SCENE_VIEW, "`NveSceneView` is missing".into())),
+        None => v.push(at(SCENE_VIEW, "`NvSceneView` is missing".into())),
     }
     for (reader, call) in RESOLVER_CALLS {
         if !idx.read_text(reader).is_some_and(|t| t.contains(call)) {
@@ -327,7 +327,7 @@ pub fn check_scene_facts_registered(idx: &RepoIndex) -> Vec<Violation> {
             continue;
         }
         let Some(text) = idx.read_text(rel) else { continue };
-        if text.contains("nve.fact.") {
+        if text.contains("nv.fact.") {
             for line in fact_identity_literal_lines(rel, &text) {
                 v.push(Violation::new(
                     rel,

@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
-use nve_interop::{BarEdge, SurfacePresentation};
+use nativeview_abi::SurfaceId;
+use nativeview_interop::{BarEdge, SurfacePresentation};
 
 use crate::spec::{AppPresence, SceneState, ScreenRect, SurfaceOpenSpec};
 

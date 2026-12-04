@@ -1,12 +1,12 @@
 //! Root-scoped, re-entrancy-safe, retained-only push-event bus ([`DirectEventBus`]) and
-//! Dioxus hooks (`use_direct_event`, `use_direct_event_bus`) for `NVE_IFACE_DIRECT_HOST = 6`.
+//! Dioxus hooks (`use_direct_event`, `use_direct_event_bus`) for `NV_IFACE_DIRECT_HOST = 6`.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 
 use dioxus_core::{try_consume_context, use_drop, use_hook};
-use nve_abi::{HostServiceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_abi::{HostServiceId, NV_DIRECT_EVENT_FLAG_RETAINED};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionFilter {
@@ -68,10 +68,10 @@ struct DirectEventBusInner {
     dispatch_scratch: Vec<Rc<SubscriberSlot>>,
 }
 
-/// Root-scoped, re-entrancy-safe `NVE_IFACE_DIRECT_HOST = 6` push-event bus with retained-only
+/// Root-scoped, re-entrancy-safe `NV_IFACE_DIRECT_HOST = 6` push-event bus with retained-only
 /// snapshot caching.
 ///
-/// - Retained events (`flags & NVE_DIRECT_EVENT_FLAG_RETAINED != 0`) update an in-place snapshot
+/// - Retained events (`flags & NV_DIRECT_EVENT_FLAG_RETAINED != 0`) update an in-place snapshot
 ///   so late-mounting components immediately receive the latest value on subscribe (solving tick-0
 ///   ordering where `RuntimeInner::tick` drains seeded `DirectEventHub` snapshots before mount).
 /// - Non-retained events carry zero pre-subscription ring (host-owned queues such as
@@ -184,7 +184,7 @@ impl DirectEventBus {
 
     /// Subscribes `callback` to `(service_id, event_id)`.
     ///
-    /// If a retained snapshot (`NVE_DIRECT_EVENT_FLAG_RETAINED`) already exists for
+    /// If a retained snapshot (`NV_DIRECT_EVENT_FLAG_RETAINED`) already exists for
     /// `(service_id, event_id)`, `callback` is invoked immediately strictly *outside* the bus's
     /// internal `RefCell` borrow so the callback may safely subscribe/unsubscribe or dispatch
     /// re-entrantly. If `callback` unwinds during retained delivery, the subscription is
@@ -311,7 +311,7 @@ impl DirectEventBus {
 
     /// Dispatches one direct-FFI push event to all active subscribers of `(service_id, event_id)`.
     ///
-    /// When `(flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0`, updates the retained snapshot in
+    /// When `(flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0`, updates the retained snapshot in
     /// place (0 heap allocations once the existing entry's capacity fits `payload`). Returns `true`
     /// when at least one active subscriber was invoked.
     pub fn dispatch(
@@ -323,7 +323,7 @@ impl DirectEventBus {
     ) -> bool {
         let mut scratch = {
             let mut guard = self.inner.borrow_mut();
-            if (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0 {
+            if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
                 if let Some(entry) = guard
                     .retained
                     .iter_mut()
@@ -485,7 +485,7 @@ struct DirectEventHookState {
     key: (HostServiceId, u32),
 }
 
-/// Subscribes the current component to Direct-FFI push events (`NVE_IFACE_DIRECT_HOST = 6`) for
+/// Subscribes the current component to Direct-FFI push events (`NV_IFACE_DIRECT_HOST = 6`) for
 /// `(service_id, event_id)`, automatically delivering any retained snapshot on mount, refreshing
 /// callback captures across re-renders without re-firing retained snapshots, and unsubscribing on
 /// unmount.

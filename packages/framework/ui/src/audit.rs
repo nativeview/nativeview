@@ -1,11 +1,11 @@
 //! Rendered-tree accessibility audits over a committed [`NodeStore`].
 
-use nve_abi::ColorRgba;
-use nve_tables::effective_text_color;
-use nve_tables::tables::{
+use nativeview_abi::ColorRgba;
+use nativeview_tables::effective_text_color;
+use nativeview_tables::tables::{
     is_subtree_display_none, Accessibility, AriaTriState, TextContent, Visual,
 };
-use nve_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::theme::{composite, wcag_contrast};
 

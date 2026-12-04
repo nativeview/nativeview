@@ -6,7 +6,7 @@
 //! - <https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Client_hints>
 //! - <https://www.rfc-editor.org/rfc/rfc8941.html>
 
-use nve_abi::num::parse_f32;
+use nativeview_abi::num::parse_f32;
 
 use crate::media::MediaEnv;
 

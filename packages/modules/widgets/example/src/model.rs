@@ -1,9 +1,9 @@
-//! Shared domain model and `#[widget_action]` handlers for `nve-example-widgets-demo`.
+//! Shared domain model and `#[widget_action]` handlers for `nativeview-example-widgets-demo`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nve_codec::NveCodec;
-use nve_widgets::{
+use nativeview_codec::NvCodec;
+use nativeview_widgets::{
     current_wall_ns, widget_action, WidgetDomain, WidgetOutboxStore, WidgetRuntime,
     WidgetStateSnapshot,
 };
@@ -13,15 +13,15 @@ pub const KIND_FOCUS: &str = "focus";
 pub const KIND_STATUS: &str = "status";
 
 /// One checklist item rendered in the `"todos"` widget.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct DemoTodo {
     pub id: u32,
     pub title: String,
     pub done: bool,
 }
 
-/// Canonical domain state folded across `widget-state.nve` + `outbox/*.nve-op`.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+/// Canonical domain state folded across `widget-state.nv` + `outbox/*.nv-op`.
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct DemoDomain {
     pub todos: Vec<DemoTodo>,
     pub focus_start_s: i64,
@@ -62,7 +62,7 @@ impl Default for DemoDomain {
 }
 
 /// Deterministic local widget mutations persisted in the HLC outbox.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub enum DemoWidgetOp {
     ToggleTodo { id: u32, done: bool },
     ResetTodos,
@@ -135,8 +135,8 @@ pub fn current_epoch_s() -> i64 {
 
 /// Folds and drains the current domain state from the configured shared container.
 ///
-/// Seeds `widget-state.nve` once on first access and drains committed `outbox/*.nve-op` files
-/// into `widget-state.nve` so `ExtendFocus` evaluates wall time once without drifting on later
+/// Seeds `widget-state.nv` once on first access and drains committed `outbox/*.nv-op` files
+/// into `widget-state.nv` so `ExtendFocus` evaluates wall time once without drifting on later
 /// reads and `outbox/` never fills past `MAX_PENDING_OPS`.
 pub fn load_current_domain() -> DemoDomain {
     let Some(dir) = WidgetRuntime::container_dir() else {

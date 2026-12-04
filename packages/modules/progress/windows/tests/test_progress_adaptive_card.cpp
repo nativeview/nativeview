@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include <nve/progress/windows/adaptive_card.hpp>
+#include <nv/progress/windows/adaptive_card.hpp>
 
 namespace {
 
@@ -105,7 +105,7 @@ struct TestJsonWriter {
   }
 };
 
-static_assert(nve::progress::windows::JsonSink<TestJsonWriter>);
+static_assert(nv::progress::windows::JsonSink<TestJsonWriter>);
 
 // Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
@@ -253,7 +253,7 @@ void test_json_validator_hardening() {
 }
 
 void test_compute_fraction_parity() {
-  using namespace nve::progress::windows;
+  using namespace nv::progress::windows;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
 
@@ -300,7 +300,7 @@ void test_compute_fraction_parity() {
 }
 
 void test_adaptive_card_emission_and_scene_decode() {
-  using namespace nve::progress::windows;
+  using namespace nv::progress::windows;
 
   // Determinate 2-column weighted ColumnSet emits `"spacing":"none"` on column 1.
   {
@@ -357,10 +357,10 @@ void test_adaptive_card_emission_and_scene_decode() {
   }
 
   // End-to-end SceneReader + ProgressTable decode + missing-row defaults (`total = 1.0f`).
-  std::array<NveNodeRow, 2> rows{};
-  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  std::array<NvNodeRow, 2> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
-  std::array<NveLayoutRect, 2> rects{};
+  std::array<NvLayoutRect, 2> rects{};
 
   auto f32_bits = [](float v) {
     uint32_t bits = 0u;
@@ -375,16 +375,16 @@ void test_adaptive_card_emission_and_scene_decode() {
       static_cast<uint32_t>(t_end & 0xFFFFFFFFULL), static_cast<uint32_t>(t_end >> 32u),
       0xFFFF7A00u,
   };
-  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, 1> owners{nv::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_PROGRESS_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_PROGRESS_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_PROGRESS_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_PROGRESS_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_PROGRESS_WORDS;
+  tbl.words = NV_TABLE_PROGRESS_WORDS;
   tbl.row_count = 1u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -393,20 +393,20 @@ void test_adaptive_card_emission_and_scene_decode() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 2u;
@@ -417,7 +417,7 @@ void test_adaptive_card_emission_and_scene_decode() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   if (!scene) return;
 
@@ -451,6 +451,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_progress_windows: ok");
+  std::puts("nv_progress_windows: ok");
   return 0;
 }

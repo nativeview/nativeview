@@ -19,12 +19,12 @@ fn emit_tooltip_card(
 ) {
     let _ = write!(
         out,
-        "<g class=\"nve-ch-tip\"><rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"5\" fill=\"var(--nve-chart-surface)\" stroke=\"var(--nve-chart-axis)\" stroke-width=\"1\"/>",
+        "<g class=\"nv-ch-tip\"><rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"5\" fill=\"var(--nv-chart-surface)\" stroke=\"var(--nv-chart-axis)\" stroke-width=\"1\"/>",
         tip.x, tip.y, tip.w, tip.h
     );
     let _ = write!(
         out,
-        "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"var(--nve-chart-text)\">",
+        "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"var(--nv-chart-text)\">",
         tip.x + 8.0,
         tip.y + 14.0
     );
@@ -47,7 +47,7 @@ fn emit_tooltip_card(
         );
         let _ = write!(
             out,
-            "<text x=\"{:.1}\" y=\"{ry:.1}\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"var(--nve-chart-muted)\">",
+            "<text x=\"{:.1}\" y=\"{ry:.1}\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"var(--nv-chart-muted)\">",
             tip.x + 18.0
         );
         let line = if s.name.is_empty() {
@@ -100,7 +100,7 @@ pub(crate) fn emit_horizontal_bar_bands(spec: &ChartSpec, plot: PlotRect, out: &
             .unwrap_or_else(|| format!("#{}", i + 1));
         let tip_y = (cy - tip_h * 0.5).clamp(plot.y + 2.0, (plot.bottom() - tip_h - 2.0).max(plot.y + 2.0));
 
-        out.push_str("<g class=\"nve-ch-band\" tabindex=\"0\">");
+        out.push_str("<g class=\"nv-ch-band\" tabindex=\"0\">");
         emit_band_title(spec, i, &header, out);
         let _ = write!(
             out,
@@ -109,7 +109,7 @@ pub(crate) fn emit_horizontal_bar_bands(spec: &ChartSpec, plot: PlotRect, out: &
         );
         let _ = write!(
             out,
-            "<line class=\"nve-ch-rule\" x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"var(--nve-chart-focus)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>",
+            "<line class=\"nv-ch-rule\" x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"var(--nv-chart-focus)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>",
             plot.x, plot.right()
         );
         emit_tooltip_card(spec, i, &header, PlotRect::new(tip_x, tip_y, tip_w, tip_h), rows, out);
@@ -161,7 +161,7 @@ pub(crate) fn emit_interactive_bands(spec: &ChartSpec, plot: PlotRect, is_bar: b
         };
         let tip_y = plot.y + 6.0;
 
-        out.push_str("<g class=\"nve-ch-band\" tabindex=\"0\"");
+        out.push_str("<g class=\"nv-ch-band\" tabindex=\"0\"");
         if flip_left {
             out.push_str(" data-flip=\"left\"");
         }
@@ -174,7 +174,7 @@ pub(crate) fn emit_interactive_bands(spec: &ChartSpec, plot: PlotRect, is_bar: b
         );
         let _ = write!(
             out,
-            "<line class=\"nve-ch-rule\" x1=\"{cx:.1}\" y1=\"{:.1}\" x2=\"{cx:.1}\" y2=\"{:.1}\" stroke=\"var(--nve-chart-focus)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>",
+            "<line class=\"nv-ch-rule\" x1=\"{cx:.1}\" y1=\"{:.1}\" x2=\"{cx:.1}\" y2=\"{:.1}\" stroke=\"var(--nv-chart-focus)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>",
             plot.y, plot.bottom()
         );
         emit_tooltip_card(spec, i, &header, PlotRect::new(tip_x, tip_y, tip_w, tip_h), rows, out);

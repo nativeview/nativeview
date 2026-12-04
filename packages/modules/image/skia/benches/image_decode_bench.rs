@@ -6,16 +6,16 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{CpuSkiaSurface, MemoryPressureLevel, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_image::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{CpuSkiaSurface, MemoryPressureLevel, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_image::{
     decode_image_uri, decode_png, decode_png_scaled, encode_rgb_png, DecodeMode, Image,
     ImageCache, ImageFit, ImageLookup, ImageSrc,
 };
-use nve_image_skia::{ImagePresenterCache, ImageSkiaSystem};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable};
-use nve_tables::tables::Layout;
+use nativeview_image_skia::{ImagePresenterCache, ImageSkiaSystem};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::Layout;
 
 const SAMPLE_PNG_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJElEQVR42mOQ07T+jw8zgAgerzysGEWBxd4fKHggFOB1JD4MAKjRfBnTmv6zAAAAAElFTkSuQmCC";
 
@@ -121,8 +121,8 @@ fn bench_quantized_cache_and_skia_draw(c: &mut Criterion) {
     });
 
     // Warm ImageSkiaSystem draw cost (16 B vs 16 KiB URI): both hit lock-free fast path.
-    let short_uri = "nve-b://short16!".to_owned();
-    let long_uri = format!("nve-b://{}", "x".repeat(16 * 1024));
+    let short_uri = "nv-b://short16!".to_owned();
+    let long_uri = format!("nv-b://{}", "x".repeat(16 * 1024));
     cache
         .insert_raw_rgba(&short_uri, 16, 16, vec![180u8; 16 * 16 * 4])
         .expect("insert short uri");

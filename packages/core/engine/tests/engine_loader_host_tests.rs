@@ -3,8 +3,8 @@ mod loader_common;
 use std::ffi::c_void;
 
 use loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
-use nve_abi::{FrameId, NveHostCallbacks, SurfaceId};
-use nve_engine::loader::HotAppInstance;
+use nativeview_abi::{FrameId, NvHostCallbacks, SurfaceId};
+use nativeview_engine::loader::HotAppInstance;
 
 #[test]
 fn loader_resolves_host_interface_and_rebinds_across_hotswap() {
@@ -20,30 +20,30 @@ fn loader_resolves_host_interface_and_rebinds_across_hotswap() {
         unsafe extern "C" fn destroy(h: *mut c_void) {
             if !h.is_null() { unsafe { drop(Box::from_raw(h as *mut HostDylibApp)); } }
         }
-        unsafe extern "C" fn render(h: *mut c_void, _: u64) -> NveBufferSlice {
+        unsafe extern "C" fn render(h: *mut c_void, _: u64) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut HostDylibApp) };
             app.buf = format!("ctx={};ev={}", app.host_ctx, app.event_bytes).into_bytes();
-            NveBufferSlice { ptr: app.buf.as_ptr(), len: app.buf.len() }
+            NvBufferSlice { ptr: app.buf.as_ptr(), len: app.buf.len() }
         }
-        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
-        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
+        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
+        unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NvHostCallbacks) {
             let app = unsafe { &mut *(h as *mut HostDylibApp) };
             app.host_ctx = if cb.is_null() { 0 } else { unsafe { (*cb).host_ctx as usize } };
         }
-        unsafe extern "C" fn dispatch_host_events(h: *mut c_void, batch: NveBufferSlice) -> u32 {
+        unsafe extern "C" fn dispatch_host_events(h: *mut c_void, batch: NvBufferSlice) -> u32 {
             let app = unsafe { &mut *(h as *mut HostDylibApp) };
             app.event_bytes += batch.len;
             u32::from(batch.len > 0)
         }
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-        static HOST_API: NveHostApi = NveHostApi { bind_host, dispatch_host_events };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static HOST_API: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NveSurfaceApi as *const c_void,
-                5 => &HOST_API as *const NveHostApi as *const c_void,
+                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                5 => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
@@ -53,7 +53,7 @@ fn loader_resolves_host_interface_and_rebinds_across_hotswap() {
     let mut inst = HotAppInstance::load(&dylib, SurfaceId::ROOT, 1, None).expect("load host-capable dylib");
     assert!(inst.has_host_interface());
 
-    let cb = NveHostCallbacks {
+    let cb = NvHostCallbacks {
         host_ctx: 0xBEEFusize as *mut c_void,
         invoke: None,
         channel_publish: None,
@@ -75,7 +75,7 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
         r#"
         struct ZeroCopyApp {
             frame_buf: Box<[u8; 16]>,
-            emitted_buf: Box<[NveEvent; 1]>,
+            emitted_buf: Box<[NvEvent; 1]>,
             state_buf: Box<[u8; 16]>,
             mode: u64,
         }
@@ -83,7 +83,7 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
         unsafe extern "C" fn create(_: u32) -> *mut c_void {
             let mut app = Box::new(ZeroCopyApp {
                 frame_buf: Box::new([0u8; 16]),
-                emitted_buf: Box::new([NveEvent {
+                emitted_buf: Box::new([NvEvent {
                     timestamp_us: 0,
                     table: 0,
                     surface: 1,
@@ -110,57 +110,57 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
             if !h.is_null() { unsafe { drop(Box::from_raw(h as *mut ZeroCopyApp)); } }
         }
 
-        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NveBufferSlice {
+        unsafe extern "C" fn render(h: *mut c_void, frame_id: u64) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut ZeroCopyApp) };
             app.mode = frame_id;
             match frame_id {
-                0 => NveBufferSlice { ptr: std::ptr::null(), len: 0 },
-                99 => NveBufferSlice { ptr: std::ptr::null(), len: 128 },
-                100 => NveBufferSlice { ptr: app.frame_buf.as_ptr(), len: 0 },
+                0 => NvBufferSlice { ptr: std::ptr::null(), len: 0 },
+                99 => NvBufferSlice { ptr: std::ptr::null(), len: 128 },
+                100 => NvBufferSlice { ptr: app.frame_buf.as_ptr(), len: 0 },
                 _ => {
                     app.frame_buf[8..16].copy_from_slice(&frame_id.to_le_bytes());
-                    NveBufferSlice { ptr: app.frame_buf.as_ptr(), len: 16 }
+                    NvBufferSlice { ptr: app.frame_buf.as_ptr(), len: 16 }
                 }
             }
         }
 
-        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
-        unsafe extern "C" fn set_props(_: *mut c_void, _: *const NveMapEntry, _: u32) -> u32 { 0 }
+        unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
+        unsafe extern "C" fn set_props(_: *mut c_void, _: *const NvMapEntry, _: u32) -> u32 { 0 }
 
-        unsafe extern "C" fn drain_emitted_events(h: *mut c_void) -> NveEventBatch {
+        unsafe extern "C" fn drain_emitted_events(h: *mut c_void) -> NvEventBatch {
             let app = unsafe { &mut *(h as *mut ZeroCopyApp) };
             match app.mode {
-                0 => NveEventBatch { events: std::ptr::null(), bytes: std::ptr::null(), event_count: 0, bytes_len: 0 },
-                99 => NveEventBatch { events: std::ptr::null(), bytes: std::ptr::null(), event_count: 64, bytes_len: 0 },
-                100 => NveEventBatch { events: app.emitted_buf.as_ptr(), bytes: std::ptr::null(), event_count: 0, bytes_len: 0 },
-                _ => NveEventBatch { events: app.emitted_buf.as_ptr(), bytes: std::ptr::null(), event_count: 1, bytes_len: 0 },
+                0 => NvEventBatch { events: std::ptr::null(), bytes: std::ptr::null(), event_count: 0, bytes_len: 0 },
+                99 => NvEventBatch { events: std::ptr::null(), bytes: std::ptr::null(), event_count: 64, bytes_len: 0 },
+                100 => NvEventBatch { events: app.emitted_buf.as_ptr(), bytes: std::ptr::null(), event_count: 0, bytes_len: 0 },
+                _ => NvEventBatch { events: app.emitted_buf.as_ptr(), bytes: std::ptr::null(), event_count: 1, bytes_len: 0 },
             }
         }
 
-        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NveBufferSlice) -> u32 { 0 }
+        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NvBufferSlice) -> u32 { 0 }
 
-        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NveBufferSlice {
+        unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {
             let app = unsafe { &mut *(h as *mut ZeroCopyApp) };
             match app.mode {
-                0 => NveBufferSlice { ptr: std::ptr::null(), len: 0 },
-                99 => NveBufferSlice { ptr: std::ptr::null(), len: 32 },
-                100 => NveBufferSlice { ptr: app.state_buf.as_ptr(), len: 0 },
-                _ => NveBufferSlice { ptr: app.state_buf.as_ptr(), len: 16 },
+                0 => NvBufferSlice { ptr: std::ptr::null(), len: 0 },
+                99 => NvBufferSlice { ptr: std::ptr::null(), len: 32 },
+                100 => NvBufferSlice { ptr: app.state_buf.as_ptr(), len: 0 },
+                _ => NvBufferSlice { ptr: app.state_buf.as_ptr(), len: 16 },
             }
         }
 
-        unsafe extern "C" fn restore_state(_: *mut c_void, _: NveBufferSlice) {}
+        unsafe extern "C" fn restore_state(_: *mut c_void, _: NvBufferSlice) {}
 
-        static SURFACE_API: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-        static COMPONENT_API: NveComponentApi = NveComponentApi { set_props, drain_emitted_events };
-        static DEV_API: NveDevApi = NveDevApi { apply_hot_patch, snapshot_state, restore_state };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static COMPONENT_API: NvComponentApi = NvComponentApi { set_props, drain_emitted_events };
+        static DEV_API: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
 
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NveSurfaceApi as *const c_void,
-                3 => &COMPONENT_API as *const NveComponentApi as *const c_void,
-                4 => &DEV_API as *const NveDevApi as *const c_void,
+                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                3 => &COMPONENT_API as *const NvComponentApi as *const c_void,
+                4 => &DEV_API as *const NvDevApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }

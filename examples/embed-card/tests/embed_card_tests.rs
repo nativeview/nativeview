@@ -1,19 +1,19 @@
-//! Headless end-to-end integration tests for `nve-embed-card`:
-//! binary `set_props` decode, `nve.svg` vector row presence, button/tag presses ->
+//! Headless end-to-end integration tests for `nativeview-embed-card`:
+//! binary `set_props` decode, `nv.svg` vector row presence, button/tag presses ->
 //! `drain_emitted_events` binary round-trip, imperative `reset_count` command, and
 //! `measure_surface` intrinsic sizing.
 
 use embed_card::{
     create_embed_card_app, EmbedCardOnIncrementEvent, EmbedCardOnTagSelectEvent, ThemeTone,
 };
-use nve_abi::hybrid::decode_bin_arg;
-use nve_abi::{BinWriter, EventBatchBuf, FrameId, NveSizeConstraints, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{NveApp, StoreBackend, Viewport};
-use nve_store::NodeStore;
-use nve_svg::{Svg, SvgPicture};
-use nve_tables::tables::TextContent;
-use nve_tables::TestIdExt;
+use nativeview_abi::hybrid::decode_bin_arg;
+use nativeview_abi::{BinWriter, EventBatchBuf, FrameId, NvSizeConstraints, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{NvApp, StoreBackend, Viewport};
+use nativeview_store::NodeStore;
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_tables::tables::TextContent;
+use nativeview_tables::TestIdExt;
 
 fn collect_all_text(store: &NodeStore) -> String {
     let mut out = Vec::new();
@@ -52,7 +52,7 @@ fn encode_card_props(
             });
         }
     });
-    w.finish().expect("valid NveBinValue map")
+    w.finish().expect("valid NvBinValue map")
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
 
     // 1. Default render + intrinsic size without tags.
     app.commit_to(FrameId(1), &mut backend).expect("frame 1");
-    let base_size = app.measure(NveSizeConstraints {
+    let base_size = app.measure(NvSizeConstraints {
         min_w: 0.0,
         min_h: 0.0,
         max_w: 500.0,
@@ -75,7 +75,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
     assert_eq!(base_size.width, 340.0);
     assert_eq!(base_size.height, 136.0);
 
-    // Inline `nve.svg` row + `SvgPicture` resource exist on the icon node.
+    // Inline `nv.svg` row + `SvgPicture` resource exist on the icon node.
     let icon_node = app
         .surface()
         .store()
@@ -85,7 +85,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
         .surface()
         .store()
         .try_row::<Svg>(icon_node)
-        .expect("embed-card-icon must carry a native nve.svg table row");
+        .expect("embed-card-icon must carry a native nv.svg table row");
     assert!(
         app.surface()
             .store()
@@ -94,7 +94,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
         "embed-card-icon must resolve a live SvgPicture resource"
     );
 
-    // 2. Apply binary `NveBinValue` props (title, count, enum tone, Vec<String> tags, struct badge).
+    // 2. Apply binary `NvBinValue` props (title, count, enum tone, Vec<String> tags, struct badge).
     let props_bytes = encode_card_props(
         "Revenue Pulse",
         7,
@@ -112,7 +112,7 @@ fn binary_props_svg_events_command_and_intrinsic_measure_roundtrip() {
     assert!(rendered_text.contains("#rust"), "text: {rendered_text}");
 
     // Intrinsic height grows once tags are present and respects max_w clamping.
-    let with_tags_size = app.measure(NveSizeConstraints {
+    let with_tags_size = app.measure(NvSizeConstraints {
         min_w: 0.0,
         min_h: 0.0,
         max_w: 300.0,

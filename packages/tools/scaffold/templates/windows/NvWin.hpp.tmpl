@@ -1,0 +1,17 @@
+// Windows Direct-FFI `{{cap}}` host leaf delegating to `nv_{{snake}}_win_core`.
+#pragma once
+
+#include <nv/{{snake}}/{{pascal}}HybridSpec.generated.hpp>
+
+namespace nv::{{snake}}_win {
+
+/// Windows `Hybrid{{pascal}}Host` delegating to `nv_{{snake}}_win_core.c`.
+class Win{{pascal}}Host final : public nv::hybrid::Hybrid{{pascal}}Host {
+ public:
+  Win{{pascal}}Host() = default;
+  ~Win{{pascal}}Host() override = default;
+
+  bool isSupported(NvSurfaceToken surface) override;
+};
+
+}  // namespace nv::{{snake}}_win

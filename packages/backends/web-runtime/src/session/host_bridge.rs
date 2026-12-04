@@ -1,13 +1,13 @@
-//! Owned host-callback bridge slot & `NVE_IFACE_HOST = 5` / `NVE_IFACE_DIRECT_HOST = 6`
+//! Owned host-callback bridge slot & `NV_IFACE_HOST = 5` / `NV_IFACE_DIRECT_HOST = 6`
 //! binding methods for [`WebAppSession`].
 //!
 //! Enforces strict teardown ordering: `WebSessionApp::bind_host(None)` ALWAYS runs before the
 //! pinned [`HostCallbackBridge`] is dropped, preventing any dangling `host_ctx` window.
 
-use nve_abi::{HostServiceId, NveDirectHostEnv, NveHostCallbacks};
-use nve_backend_web::WebBackend;
-use nve_engine::{BackendError, FrameTiming};
-use nve_host_services::{HostCallbackBridge, HostServiceProvider};
+use nativeview_abi::{HostServiceId, NvDirectHostEnv, NvHostCallbacks};
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::{BackendError, FrameTiming};
+use nativeview_host_services::{HostCallbackBridge, HostServiceProvider};
 
 use crate::host_direct::{WebDirectCompletion, WebDirectEvent};
 use crate::session::WebAppSession;
@@ -37,9 +37,9 @@ pub fn defer_session_unbind_host(
         }
     };
     if attempt < 4 {
-        nve_backend_web::microtask::enqueue_microtask(owner_key, task);
+        nativeview_backend_web::microtask::enqueue_microtask(owner_key, task);
     } else {
-        nve_backend_web::microtask::enqueue_macrotask(owner_key, task);
+        nativeview_backend_web::microtask::enqueue_macrotask(owner_key, task);
     }
 }
 
@@ -57,8 +57,8 @@ struct GenericBridgeOwner<P: HostServiceProvider> {
 impl<P: HostServiceProvider + 'static> OwnedHostBridge for GenericBridgeOwner<P> {}
 
 impl WebAppSession {
-    /// Binds or unbinds raw `NVE_IFACE_HOST = 5` C-ABI callbacks onto the active app.
-    pub fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) -> bool {
+    /// Binds or unbinds raw `NV_IFACE_HOST = 5` C-ABI callbacks onto the active app.
+    pub fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool {
         let _ = self.app.bind_direct_host(None);
         let dirty = self.app.bind_host(callbacks);
         if let Some(mut bridge) = self.host_bridge.take() {
@@ -67,12 +67,12 @@ impl WebAppSession {
         dirty
     }
 
-    /// Binds or unbinds raw `NVE_IFACE_DIRECT_HOST = 6` onto the active app.
-    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+    /// Binds or unbinds raw `NV_IFACE_DIRECT_HOST = 6` onto the active app.
+    pub fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool {
         self.app.bind_direct_host(env)
     }
 
-    /// Binds an owned [`HostCallbackBridge`] onto this session via `NVE_IFACE_HOST = 5`,
+    /// Binds an owned [`HostCallbackBridge`] onto this session via `NV_IFACE_HOST = 5`,
     /// guaranteeing the app is unbound before the bridge drops.
     pub fn bind_host_bridge<P: HostServiceProvider + 'static>(
         &mut self,
@@ -90,12 +90,12 @@ impl WebAppSession {
         dirty
     }
 
-    /// Binds both `NVE_IFACE_HOST = 5` callbacks and `NVE_IFACE_DIRECT_HOST = 6` env backed by
+    /// Binds both `NV_IFACE_HOST = 5` callbacks and `NV_IFACE_DIRECT_HOST = 6` env backed by
     /// a custom [`OwnedHostBridge`], registering its web table systems onto `self.backend`.
     pub fn bind_owned_host_bridge(
         &mut self,
-        callbacks: NveHostCallbacks,
-        direct_env: NveDirectHostEnv,
+        callbacks: NvHostCallbacks,
+        direct_env: NvDirectHostEnv,
         owner: Box<dyn OwnedHostBridge>,
     ) -> bool {
         owner.register_web_systems(&mut self.backend);
@@ -107,7 +107,7 @@ impl WebAppSession {
         dirty_host || dirty_direct
     }
 
-    /// Unbinds `NVE_IFACE_DIRECT_HOST = 6` and `NVE_IFACE_HOST = 5` from the app, runs any
+    /// Unbinds `NV_IFACE_DIRECT_HOST = 6` and `NV_IFACE_HOST = 5` from the app, runs any
     /// installed cleanup hook, cancels pending async host calls, and drops the owned bridge.
     pub fn unbind_host(&mut self) {
         if let Some(hook) = self.on_unbind.as_mut() {
@@ -120,8 +120,8 @@ impl WebAppSession {
         }
     }
 
-    /// Dispatches a canonical `NveHostEventBatch` (`NVHB` v1) byte buffer to the app via
-    /// `NVE_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
+    /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via
+    /// `NV_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
     pub fn dispatch_host_events(
         &mut self,
         batch: &[u8],
@@ -132,7 +132,7 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
-    /// Delivers one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`) to the app, rendering an
+    /// Delivers one Direct-FFI push event (`NV_IFACE_DIRECT_HOST = 6`) to the app, rendering an
     /// incremental frame if the app updated state.
     pub fn dispatch_direct_event(
         &mut self,

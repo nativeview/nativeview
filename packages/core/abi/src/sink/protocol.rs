@@ -6,19 +6,19 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use super::direct::NveModStatus;
-use super::{with_bytes_sink_once, BytesSinkError, NveBytesSink};
+use super::direct::NvModStatus;
+use super::{with_bytes_sink_once, BytesSinkError, NvBytesSink};
 
 /// Invokes a synchronous direct-FFI function returning `Result<T, E>` via a single-shot
-/// [`NveBytesSink`], enforcing the complete Delta 2.1 protocol matrix:
+/// [`NvBytesSink`], enforcing the complete Delta 2.1 protocol matrix:
 /// - Any [`BytesSinkError`] (`CorruptSlice`, `Reentrant`, `DuplicateCall`) -> `Err(codec_err)`
 /// - `status < 0` -> `Err(map_status(status))`
 /// - `status == 0` with `1` sink call -> `decode(bytes)`
 /// - `status == 0` with `0` sink calls -> `Err(codec_err)`
-/// - `status > 0` (including `NVE_MOD_OK_NONE` on non-`Option`) -> `Err(codec_err)`
+/// - `status > 0` (including `NV_MOD_OK_NONE` on non-`Option`) -> `Err(codec_err)`
 #[inline]
 pub fn direct_call_bytes_sink<T, E>(
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> i32,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> i32,
     decode: impl FnOnce(&[u8]) -> Result<T, E>,
     map_status: impl FnOnce(i32) -> E,
     codec_err: impl FnOnce() -> E,
@@ -39,7 +39,7 @@ pub fn direct_call_bytes_sink<T, E>(
     if status < 0 {
         return Err(map_status(status));
     }
-    if status != NveModStatus::Ok.as_i32() {
+    if status != NvModStatus::Ok.as_i32() {
         return Err(codec_err());
     }
     match decoded {
@@ -49,7 +49,7 @@ pub fn direct_call_bytes_sink<T, E>(
 }
 
 /// Invokes a synchronous direct-FFI function returning `Result<Option<T>, E>` via a single-shot
-/// [`NveBytesSink`], enforcing the complete Delta 2.1 protocol matrix:
+/// [`NvBytesSink`], enforcing the complete Delta 2.1 protocol matrix:
 /// - Any [`BytesSinkError`] (`CorruptSlice`, `Reentrant`, `DuplicateCall`) -> `Err(codec_err)`
 /// - `status < 0` -> `Err(map_status(status))`
 /// - `status == 0` (`Ok`) with `1` sink call -> `decode(bytes).map(Some)` (including `Some("")`
@@ -60,7 +60,7 @@ pub fn direct_call_bytes_sink<T, E>(
 /// - Any other `status > 1` -> `Err(codec_err)`
 #[inline]
 pub fn direct_call_opt_bytes_sink<T, E>(
-    call: impl FnOnce(NveBytesSink, *mut c_void) -> i32,
+    call: impl FnOnce(NvBytesSink, *mut c_void) -> i32,
     decode: impl FnOnce(&[u8]) -> Result<T, E>,
     map_status: impl FnOnce(i32) -> E,
     codec_err: impl FnOnce() -> E,
@@ -81,14 +81,14 @@ pub fn direct_call_opt_bytes_sink<T, E>(
     if status < 0 {
         return Err(map_status(status));
     }
-    if status == NveModStatus::OkNone.as_i32() {
+    if status == NvModStatus::OkNone.as_i32() {
         return if decoded.is_none() {
             Ok(None)
         } else {
             Err(codec_err())
         };
     }
-    if status != NveModStatus::Ok.as_i32() {
+    if status != NvModStatus::Ok.as_i32() {
         return Err(codec_err());
     }
     match decoded {
@@ -106,7 +106,7 @@ pub fn direct_check_status<E>(
     map_status: impl FnOnce(i32) -> E,
     codec_err: impl FnOnce() -> E,
 ) -> Result<(), E> {
-    if status == NveModStatus::Ok.as_i32() {
+    if status == NvModStatus::Ok.as_i32() {
         Ok(())
     } else if status < 0 {
         Err(map_status(status))
@@ -123,9 +123,9 @@ pub fn direct_check_opt_status<E>(
     map_status: impl FnOnce(i32) -> E,
     codec_err: impl FnOnce() -> E,
 ) -> Result<bool, E> {
-    if status == NveModStatus::Ok.as_i32() {
+    if status == NvModStatus::Ok.as_i32() {
         Ok(true)
-    } else if status == NveModStatus::OkNone.as_i32() {
+    } else if status == NvModStatus::OkNone.as_i32() {
         Ok(false)
     } else if status < 0 {
         Err(map_status(status))
@@ -135,10 +135,10 @@ pub fn direct_check_opt_status<E>(
 }
 
 /// Invokes a synchronous direct-FFI function returning `Result<T, String>` via paired single-shot
-/// `(on_ok, on_err)` [`NveBytesSink`] callbacks.
+/// `(on_ok, on_err)` [`NvBytesSink`] callbacks.
 #[inline]
 pub fn direct_call_string_err_bytes_sink<T>(
-    call: impl FnOnce(NveBytesSink, *mut c_void, NveBytesSink, *mut c_void) -> i32,
+    call: impl FnOnce(NvBytesSink, *mut c_void, NvBytesSink, *mut c_void) -> i32,
     decode: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut decode = Some(decode);
@@ -167,10 +167,10 @@ pub fn direct_call_string_err_bytes_sink<T>(
     };
     if status < 0 {
         return Err(
-            err_msg.unwrap_or_else(|| NveModStatus::from_i32(status).or_codec_err().to_string()),
+            err_msg.unwrap_or_else(|| NvModStatus::from_i32(status).or_codec_err().to_string()),
         );
     }
-    if status != NveModStatus::Ok.as_i32() {
+    if status != NvModStatus::Ok.as_i32() {
         return Err(format!("unexpected direct FFI status {status}"));
     }
     match decoded {
@@ -180,10 +180,10 @@ pub fn direct_call_string_err_bytes_sink<T>(
 }
 
 /// Invokes a synchronous direct-FFI function returning `Result<Option<T>, String>` via paired
-/// single-shot `(on_ok, on_err)` [`NveBytesSink`] callbacks.
+/// single-shot `(on_ok, on_err)` [`NvBytesSink`] callbacks.
 #[inline]
 pub fn direct_call_opt_string_err_bytes_sink<T>(
-    call: impl FnOnce(NveBytesSink, *mut c_void, NveBytesSink, *mut c_void) -> i32,
+    call: impl FnOnce(NvBytesSink, *mut c_void, NvBytesSink, *mut c_void) -> i32,
     decode: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
     let mut decode = Some(decode);
@@ -212,17 +212,17 @@ pub fn direct_call_opt_string_err_bytes_sink<T>(
     };
     if status < 0 {
         return Err(
-            err_msg.unwrap_or_else(|| NveModStatus::from_i32(status).or_codec_err().to_string()),
+            err_msg.unwrap_or_else(|| NvModStatus::from_i32(status).or_codec_err().to_string()),
         );
     }
-    if status == NveModStatus::OkNone.as_i32() {
+    if status == NvModStatus::OkNone.as_i32() {
         return if decoded.is_none() {
             Ok(None)
         } else {
             Err("direct FFI host returned OkNone after invoking bytes sink".to_owned())
         };
     }
-    if status != NveModStatus::Ok.as_i32() {
+    if status != NvModStatus::Ok.as_i32() {
         return Err(format!("unexpected direct FFI status {status}"));
     }
     match decoded {
@@ -232,39 +232,39 @@ pub fn direct_call_opt_string_err_bytes_sink<T>(
 }
 
 /// Validates a borrowed `(ptr, len)` C slice into `&str` (empty `(NULL, 0)` -> `""`; corrupt slice
-/// or invalid UTF-8 -> [`NveModStatus::InvalidArg`]).
+/// or invalid UTF-8 -> [`NvModStatus::InvalidArg`]).
 ///
 /// # Safety
 /// Same as [`super::sink_bytes`].
 #[inline]
-pub unsafe fn direct_str_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, NveModStatus> {
+pub unsafe fn direct_str_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, NvModStatus> {
     // SAFETY: Forwarded caller contract.
-    let bytes = unsafe { super::sink_bytes(ptr, len) }.ok_or(NveModStatus::InvalidArg)?;
-    core::str::from_utf8(bytes).map_err(|_| NveModStatus::InvalidArg)
+    let bytes = unsafe { super::sink_bytes(ptr, len) }.ok_or(NvModStatus::InvalidArg)?;
+    core::str::from_utf8(bytes).map_err(|_| NvModStatus::InvalidArg)
 }
 
 /// Validates a borrowed `(ptr, len)` C slice into `&[u8]` (empty `(NULL, 0)` -> `&[]`; corrupt
-/// slice -> [`NveModStatus::InvalidArg`]).
+/// slice -> [`NvModStatus::InvalidArg`]).
 ///
 /// # Safety
 /// Same as [`super::sink_bytes`].
 #[inline]
-pub unsafe fn direct_bytes_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], NveModStatus> {
+pub unsafe fn direct_bytes_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], NvModStatus> {
     // SAFETY: Forwarded caller contract.
-    unsafe { super::sink_bytes(ptr, len) }.ok_or(NveModStatus::InvalidArg)
+    unsafe { super::sink_bytes(ptr, len) }.ok_or(NvModStatus::InvalidArg)
 }
 
 /// Validates a `u8` boolean across direct C FFI (`0 => false`, `1 => true`, else `InvalidArg`).
 #[inline]
-pub const fn direct_bool_arg(raw: u8) -> Result<bool, NveModStatus> {
+pub const fn direct_bool_arg(raw: u8) -> Result<bool, NvModStatus> {
     match raw {
         0 => Ok(false),
         1 => Ok(true),
-        _ => Err(NveModStatus::InvalidArg),
+        _ => Err(NvModStatus::InvalidArg),
     }
 }
 
-/// Maps an [`NveAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery into a decoded
+/// Maps an [`NvAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery into a decoded
 /// `Result<T, E>` enforcing Delta 2.2 corrupt-slice surfacing.
 #[inline]
 pub fn decode_async_payload<T, E>(
@@ -281,13 +281,13 @@ pub fn decode_async_payload<T, E>(
     if status < 0 {
         return Err(map_status(status));
     }
-    if status != NveModStatus::Ok.as_i32() {
+    if status != NvModStatus::Ok.as_i32() {
         return Err(codec_err());
     }
     decode(bytes)
 }
 
-/// Maps an [`NveAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery for
+/// Maps an [`NvAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery for
 /// `Result<Option<T>, E>`.
 #[inline]
 pub fn decode_async_opt_payload<T, E>(
@@ -304,14 +304,14 @@ pub fn decode_async_opt_payload<T, E>(
     if status < 0 {
         return Err(map_status(status));
     }
-    if status == NveModStatus::OkNone.as_i32() {
+    if status == NvModStatus::OkNone.as_i32() {
         return if bytes.is_empty() {
             Ok(None)
         } else {
             Err(codec_err())
         };
     }
-    if status != NveModStatus::Ok.as_i32() {
+    if status != NvModStatus::Ok.as_i32() {
         return Err(codec_err());
     }
     decode(bytes).map(Some)
@@ -423,7 +423,7 @@ impl LocalAsyncTable {
     }
 
     /// Drains and returns all runtime `slab_req_id`s currently bound to pending continuations so
-    /// callers can invoke `NveDirectHostEnv::cancel_async_slot` strictly outside table locks.
+    /// callers can invoke `NvDirectHostEnv::cancel_async_slot` strictly outside table locks.
     pub fn drain_slab_ids(&self) -> Vec<u64> {
         let mut guard = self
             .slab_to_local

@@ -5,20 +5,20 @@
 //! - Zero runtime CSS string parsing, zero `set_raw_prop`, zero `ComponentKind`, zero module-specific downcasts.
 
 use dioxus_core::{AttributeValue, ElementId};
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{
     Interaction, Responsive, Scroll, Typography, UserSelect, Visual,
 };
-use nve_store::{NodeId, TableSet};
+use nativeview_store::{NodeId, TableSet};
 
 use crate::table_attr::TableAttr;
-use crate::typed_style::{pack_media_query, TypedStyle, NVE_SHOW_ON_ATTR, NVE_TYPED_STYLE_ATTR};
+use crate::typed_style::{pack_media_query, TypedStyle, NV_SHOW_ON_ATTR, NV_TYPED_STYLE_ATTR};
 
 use super::attributes_num::apply_numeric_attr_untracked;
 use super::standalone_style::numeric_attr_layer;
 use super::{StandaloneStyleVal, StoreMutationTx, StoredTypedStyle};
 
-const NVE_SHOW_ON_KEBAB_ATTR: &str = "nve-show-on";
+const NV_SHOW_ON_KEBAB_ATTR: &str = "nv-show-on";
 
 impl StoreMutationTx<'_, '_> {
     pub(super) fn set_attribute_impl(
@@ -37,7 +37,7 @@ impl StoreMutationTx<'_, '_> {
                 reason = "Dioxus AttributeValue::Any boundary unpacks typed RSX attributes"
             )]
             AttributeValue::Any(any) => {
-                if name == NVE_TYPED_STYLE_ATTR
+                if name == NV_TYPED_STYLE_ATTR
                     && let Some(ts) = any.as_any().downcast_ref::<TypedStyle>()
                 {
                     let dropped_cursor = if let Some(prev) = self.typed_styles.get_mut(node) {
@@ -63,10 +63,10 @@ impl StoreMutationTx<'_, '_> {
                     if dropped_cursor {
                         self.restore_tag_default_cursor(node);
                     }
-                    self.replay_standalone_styles(node, nve_tables::STYLE_LAYER_ALL);
+                    self.replay_standalone_styles(node, nativeview_tables::STYLE_LAYER_ALL);
                     return;
                 }
-                if (name == NVE_SHOW_ON_ATTR || name == NVE_SHOW_ON_KEBAB_ATTR)
+                if (name == NV_SHOW_ON_ATTR || name == NV_SHOW_ON_KEBAB_ATTR)
                     && let Some(&q) = any.as_any().downcast_ref::<MediaQuery>()
                 {
                     let (w, env) = pack_media_query(q);
@@ -250,7 +250,7 @@ impl StoreMutationTx<'_, '_> {
             return;
         }
         match name {
-            NVE_TYPED_STYLE_ATTR => {
+            NV_TYPED_STYLE_ATTR => {
                 if let Some(prev) = self.typed_styles.remove(node) {
                     let prev_style = prev.as_style();
                     let dropped_cursor = prev_style.cursor.is_some();
@@ -259,9 +259,9 @@ impl StoreMutationTx<'_, '_> {
                         self.restore_tag_default_cursor(node);
                     }
                 }
-                self.replay_standalone_styles(node, nve_tables::STYLE_LAYER_ALL);
+                self.replay_standalone_styles(node, nativeview_tables::STYLE_LAYER_ALL);
             }
-            NVE_SHOW_ON_ATTR | NVE_SHOW_ON_KEBAB_ATTR => {
+            NV_SHOW_ON_ATTR | NV_SHOW_ON_KEBAB_ATTR => {
                 if self.tx.store().has::<Responsive>(node) {
                     self.tx
                         .edit::<Responsive>(node)

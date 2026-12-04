@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-media-fit-android"
+rootProject.name = "nativeview-media-fit-android"

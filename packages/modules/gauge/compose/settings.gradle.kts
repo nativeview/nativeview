@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-gauge-compose"
+rootProject.name = "nativeview-gauge-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../android") { name = "nve-gauge-android" }
+    includeBuild("../android") { name = "nativeview-gauge-android" }
 }

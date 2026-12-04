@@ -5,8 +5,8 @@
 //! with zero pointer indirection) and allocates the cold `MAX_TABLE_SLOTS` slot/order/watcher
 //! tables on the heap on the first [`SlotRegistry::register`] call.
 
-use nve_abi::table::MAX_TABLE_SLOTS;
-use nve_store::{TableSet, TableSlot};
+use nativeview_abi::table::MAX_TABLE_SLOTS;
+use nativeview_store::{TableSet, TableSlot};
 
 const _: () = assert!(MAX_TABLE_SLOTS == 128, "SlotRegistry bitmasks assume 128 table slots");
 

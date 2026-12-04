@@ -1,9 +1,9 @@
 //! Diff-clearing of dropped [`TypedStyle`] properties and tables from `NodeStore`.
 
-use nve_abi::FlexDirection;
-use nve_store::{GridLine, Length, NodeId, Rgba, Transaction};
-use nve_tables::interaction::CursorKind;
-use nve_tables::tables::{
+use nativeview_abi::FlexDirection;
+use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::tables::{
     AlignItems, AlignSelf, ContainerType, Direction, Display, FlexWrap, GridItem, GridLayout,
     Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
     PointerCaptureMode, Position, Responsive, Scroll, Transform, Typography, Visual,

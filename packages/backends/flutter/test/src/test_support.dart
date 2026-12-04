@@ -2,4 +2,4 @@
 /// `InMemorySceneResources`, `rasterize`, `pixelAt`, `packRgba`, `makeSolidPngBytes`).
 library;
 
-export 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
+export 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';

@@ -1,1 +1,1 @@
-rootProject.name = "nve-host-java"
+rootProject.name = "nativeview-host-java"

@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_interop::{
+use nativeview_interop::{
     compute_flyout_placement, snap_rect_to_scale, BarEdge, FlyoutEdge, ToggleDebounce, WindowRect,
     DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX, DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS,
 };

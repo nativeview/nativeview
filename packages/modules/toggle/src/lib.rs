@@ -1,16 +1,16 @@
 //! Standalone semantic toggle switch capability (`packages/modules/toggle`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nve-ui` dependencies: defines [`Toggle`]
-//! (`#[derive(NveTable)]`, `nve.toggle`) and [`ToggleRow`]. Carrying `label: Str` directly on the
+//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`Toggle`]
+//! (`#[derive(NvTable)]`, `nv.toggle`) and [`ToggleRow`]. Carrying `label: Str` directly on the
 //! table lets widget lowerers read all toggle data in O(1) and skip fallback visual children.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_store::{NodeId, NveTable, Rgba, Str, Transaction};
+use nativeview_store::{NodeId, NvTable, Rgba, Str, Transaction};
 
-/// Semantic toggle switch node table (`nve.toggle`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.toggle", storage = "sparse", flags = "publish", priority = 95)]
+/// Semantic toggle switch node table (`nv.toggle`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.toggle", storage = "sparse", flags = "publish", priority = 95)]
 pub struct Toggle {
     #[effect(paint)]
     pub checked: bool,
@@ -45,7 +45,7 @@ impl ToggleRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeStore};
 
     #[test]
     fn toggle_table_defaults_and_row_roundtrip() {

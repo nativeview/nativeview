@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the nve-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/.
+# Build the nativeview-web-shell browser bundles into hosts/web-shell/pkg/<bundle>/.
 #
 # Each bundle is published as pkg/<bundle>/<content-hash>/ (JS glue, wasm, wasm-bindgen snippets,
 # precompressed .br/.gz) plus pkg/<bundle>/manifest.json naming the entry files in it. Everything
@@ -8,7 +8,7 @@
 #
 #   studio        `--no-default-features --features app-studio`        production Studio Workspace
 #   kitchen-sink  `--no-default-features --features app-kitchen-sink`  production Kitchen Sink
-#   dev           default features: both apps, NVE_HOT_PATCH hot reload, pairing, popups, scene view, probes
+#   dev           default features: both apps, NV_HOT_PATCH hot reload, pairing, popups, scene view, probes
 #
 # index.html loads pkg/<app> for `?app=<app>` and pkg/dev for `?dev`, `?ws=<url>`, `?pair=...`
 # (or an explicit `?bundle=<name>`). Usage: build.sh [--release | --dev] [studio|kitchen-sink|dev ...]
@@ -17,12 +17,12 @@
 # Release (default) is a size pipeline tuned for the *brotli* bytes users download, measured in
 # docs/research/wasm-size/toolchain.md:
 #   1. pinned nightly + -Zbuild-std (std rebuilt with optimize_for_size), panic = "abort" with
-#      messages and locations kept: production panics print `[NVE Web Panic] <message> at file:line`
+#      messages and locations kept: production panics print `[NV Web Panic] <message> at file:line`
 #   2. wasm-bindgen (names kept for step 3; `target_features` kept so externref glue is used)
 #   3. sort functions by size (function order alone is worth ~1 KB brotli / ~22 KB gzip)
 #   4. wasm-opt with a compression-friendly pass list (NOT -Oz: -Oz grows the brotli size)
 #   5. minify the JS glue, precompress .br/.gz next to every shipped file
-# --dev keeps the fast stable debug build without post-processing (what `nve dev` and the E2E use).
+# --dev keeps the fast stable debug build without post-processing (what `nv dev` and the E2E use).
 # Both profiles publish through the same content-hashed layout.
 # Each release bundle is checked against its own brotli budget (wasm + JS); over budget fails.
 set -euo pipefail
@@ -51,7 +51,7 @@ bundle_features() {
     studio) echo "--no-default-features --features app-studio" ;;
     kitchen-sink) echo "--no-default-features --features app-kitchen-sink" ;;
     issues)
-      if [[ "${NVE_ISSUES_PROBES:-0}" == "1" ]]; then
+      if [[ "${NV_ISSUES_PROBES:-0}" == "1" ]]; then
         echo "--no-default-features --features app-issues,issues-probes"
       else
         echo "--no-default-features --features app-issues"
@@ -111,7 +111,7 @@ publish_bundle() {
   rm -rf "${out_dir}"
   mkdir -p "${out_dir}"
   mv "${stage_dir}" "${out_dir}/${PUBLISHED_HASH}"
-  printf '{"js":"%s/nve_web_shell.js","wasm":"%s/nve_web_shell_bg.wasm"}\n' \
+  printf '{"js":"%s/nativeview_web_shell.js","wasm":"%s/nativeview_web_shell_bg.wasm"}\n' \
     "${PUBLISHED_HASH}" "${PUBLISHED_HASH}" > "${out_dir}/manifest.json"
 }
 
@@ -119,13 +119,13 @@ if [[ "${PROFILE}" == "debug" ]]; then
   rustup target list --installed | grep -qx "${TARGET}" || rustup target add "${TARGET}"
   for bundle in "${BUNDLES[@]}"; do
     out_dir="${PKG_ROOT}/${bundle}"
-    echo "==> Building nve-web-shell [${bundle}] (debug, stable, ${TARGET})"
+    echo "==> Building nativeview-web-shell [${bundle}] (debug, stable, ${TARGET})"
     # shellcheck disable=SC2046 # feature flags are intentionally word-split
     (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo rustc --locked \
-      -p nve-web-shell $(bundle_features "${bundle}") --lib --crate-type cdylib --target "${TARGET}")
+      -p nativeview-web-shell $(bundle_features "${bundle}") --lib --crate-type cdylib --target "${TARGET}")
     stage_dir="$(new_stage_dir "${bundle}")"
     "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
-      "${TARGET_DIR}/${TARGET}/debug/nve_web_shell.wasm"
+      "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm"
     publish_bundle "${stage_dir}" "${out_dir}"
     echo "==> Built ${out_dir}/${PUBLISHED_HASH} (debug)"
   done
@@ -138,10 +138,10 @@ require brotli "Install with: brew install brotli"
 
 # --- 1. Compile: pinned nightly, std rebuilt for size (optimize_for_size), panic = "abort". ------
 # Panic messages, `{:?}` formatting and file:line locations are kept on purpose: a production panic
-# must be diagnosable from the console (`[NVE Web Panic] ...`). Stripping them with
+# must be diagnosable from the console (`[NV Web Panic] ...`). Stripping them with
 # -Cpanic=immediate-abort -Zfmt-debug=shallow -Zlocation-detail=none saved ~23 KB brotli; see
 # docs/research/wasm-size/toolchain.md for the decision.
-WASM_TOOLCHAIN="${NVE_WASM_TOOLCHAIN:-nightly-2026-10-20}"
+WASM_TOOLCHAIN="${NV_WASM_TOOLCHAIN:-nightly-2026-10-20}"
 if ! rustup run "${WASM_TOOLCHAIN}" rustc --version >/dev/null 2>&1; then
   rustup toolchain install "${WASM_TOOLCHAIN}" --profile minimal --component rust-src
 fi
@@ -153,23 +153,23 @@ bytes() { wc -c < "$1" | tr -d ' '; }
 build_release_bundle() {
   local bundle="$1" out_dir="${PKG_ROOT}/$1"
   local WASM_INPUT WASM_OUT JS_OUT WASM_BR JS_BR TOTAL_BR BUDGET STATUS stage_dir
-  echo "==> Building nve-web-shell [${bundle}] (wasm-release, ${WASM_TOOLCHAIN}, -Zbuild-std, ${TARGET})"
+  echo "==> Building nativeview-web-shell [${bundle}] (wasm-release, ${WASM_TOOLCHAIN}, -Zbuild-std, ${TARGET})"
   # shellcheck disable=SC2046 # feature flags are intentionally word-split
   (
     cd "${REPO_ROOT}"
     CARGO_TARGET_DIR="${TARGET_DIR}" \
     cargo "+${WASM_TOOLCHAIN}" rustc --locked \
-      -p nve-web-shell $(bundle_features "${bundle}") --lib --crate-type cdylib --target "${TARGET}" \
+      -p nativeview-web-shell $(bundle_features "${bundle}") --lib --crate-type cdylib --target "${TARGET}" \
       --profile wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size
   )
-  WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nve_web_shell.wasm"
+  WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nativeview_web_shell.wasm"
 
   # --- 2. Bindings. The name section is kept for step 3 and dropped by wasm-opt in step 4. ---------
   stage_dir="$(new_stage_dir "${bundle}")"
   "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
     --remove-producers-section "${WASM_INPUT}"
-  WASM_OUT="${stage_dir}/nve_web_shell_bg.wasm"
-  JS_OUT="${stage_dir}/nve_web_shell.js"
+  WASM_OUT="${stage_dir}/nativeview_web_shell_bg.wasm"
+  JS_OUT="${stage_dir}/nativeview_web_shell.js"
 
   # --- 3. Order functions by size. -------------------------------------------------------------------
   # Step 4 must not run --reorder-functions (or -O2+/-Os/-Oz, which include it) after this.
@@ -203,8 +203,8 @@ build_release_bundle() {
   done < <(find "${stage_dir}" -type f \( -name '*.wasm' -o -name '*.js' \))
 
   publish_bundle "${stage_dir}" "${out_dir}"
-  WASM_OUT="${out_dir}/${PUBLISHED_HASH}/nve_web_shell_bg.wasm"
-  JS_OUT="${out_dir}/${PUBLISHED_HASH}/nve_web_shell.js"
+  WASM_OUT="${out_dir}/${PUBLISHED_HASH}/nativeview_web_shell_bg.wasm"
+  JS_OUT="${out_dir}/${PUBLISHED_HASH}/nativeview_web_shell.js"
   WASM_BR=$(bytes "${WASM_OUT}.br")
   JS_BR=0
   while IFS= read -r f; do JS_BR=$((JS_BR + $(bytes "${f}"))); done < <(find "${out_dir}" -name '*.js.br')

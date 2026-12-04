@@ -4,13 +4,13 @@
 
 use std::collections::HashSet;
 
-use nve_layout::{
+use nativeview_layout::{
     resolve_node_sc_state, InspectorHeatTracker, StackingStyleSource,
     StoreLayoutEngine,
 };
-use nve_store::{ChangeSet, NodeId, NveTable, ResourceId};
-use nve_tables::semantics::is_subtree_closed_overlay;
-use nve_tables::tables::{Interaction, Position, TextContent, Visual};
+use nativeview_store::{ChangeSet, NodeId, NvTable, ResourceId};
+use nativeview_tables::semantics::is_subtree_closed_overlay;
+use nativeview_tables::tables::{Interaction, Position, TextContent, Visual};
 
 use super::SkiaStackingStyleSource;
 use crate::retained::{
@@ -25,7 +25,7 @@ use crate::display_list::{
     resolve_node_text_style,
 };
 use crate::table_system::SkiaPaintPhase;
-use nve_store::lru::FastBuildHasher;
+use nativeview_store::lru::FastBuildHasher;
 
 impl CompositorScene {
     /// Updates top-layer overlay positions after scroll, `DebugId`, or `Transform` changes, and

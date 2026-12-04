@@ -1,9 +1,9 @@
 //! Standalone vector SVG capability (`packages/modules/svg`).
 //!
-//! Pure-spec root crate with zero backend dependencies: defines [`Svg`] (`#[derive(NveTable)]`),
-//! [`SvgPicture`] (`nve_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), the path
+//! Pure-spec root crate with zero backend dependencies: defines [`Svg`] (`#[derive(NvTable)]`),
+//! [`SvgPicture`] (`nativeview_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), the path
 //! data parser (arcs become cubics), the static icon markup parser (`SvgPicture::from_markup`,
-//! feature `markup`; apps bake icon files at compile time with `nve_svg_macros::svg_picture!`
+//! feature `markup`; apps bake icon files at compile time with `nativeview_svg_macros::svg_picture!`
 //! instead, so their bundles never link an XML parser), and the deterministic inline SVG
 //! formatter.
 
@@ -33,12 +33,12 @@ pub use picture::{
     VectorPathCmd, VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
-pub use nve_abi::ColorRgba;
-use nve_store::{NodeId, NveTable, Res, Rgba, Transaction};
+pub use nativeview_abi::ColorRgba;
+use nativeview_store::{NodeId, NvTable, Res, Rgba, Transaction};
 
-/// Vector SVG node table (`nve.svg`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.svg", storage = "sparse", flags = "publish", priority = 110)]
+/// Vector SVG node table (`nv.svg`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.svg", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Svg {
     #[effect(realize, paint)]
     pub picture: Res<SvgPicture>,
@@ -82,12 +82,12 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use nve_store::wire::{WireDecoder, WireEncoder};
-    use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
+    use nativeview_store::wire::{WireDecoder, WireEncoder};
+    use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
 
     #[test]
     fn codec_desc_matches_flat_resource() {
-        assert_eq!(nve_abi::Key64::of(SVG_PICTURE_CODEC_DESC.kind_name), SvgPicture::KIND);
+        assert_eq!(nativeview_abi::Key64::of(SVG_PICTURE_CODEC_DESC.kind_name), SvgPicture::KIND);
         assert_eq!(SVG_PICTURE_CODEC_DESC.max_ops as usize, MAX_SVG_OPS);
         assert_eq!(SVG_PICTURE_CODEC_DESC.header.len(), 6, "hash lo/hi + viewBox");
         let names: Vec<_> = SVG_PICTURE_CODEC_DESC.ops.iter().map(|o| (o.name, o.opcode)).collect();
@@ -294,7 +294,7 @@ mod tests {
         // Bad paint flags, paints without their flag, unknown opcodes, and dangling (never
         // painted) commands are rejected, each with a correctly recomputed hash.
         let rehash = |mut w: Vec<u32>| {
-            let mut h = nve_abi::Xxh64Hasher::new(0);
+            let mut h = nativeview_abi::Xxh64Hasher::new(0);
             w[3..].iter().for_each(|&x| h.update_u32(x));
             let d = h.digest();
             (w[1], w[2]) = (d as u32, (d >> 32) as u32);

@@ -1,15 +1,15 @@
 [package]
-name = "nve-text-input-web"
+name = "nativeview-text-input-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Web DOM & SSR WebTableSystem leaf adapter for nve.text_input (<input>/<textarea>, attributes, IME composition guard, InputSyncTracker, and 3-way hydration)."
+description = "Web DOM & SSR WebTableSystem leaf adapter for nv.text_input (<input>/<textarea>, attributes, IME composition guard, InputSyncTracker, and 3-way hydration)."
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-store = { workspace = true }
-nve-text-input = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-text-input = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -23,9 +23,9 @@ web-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-nve-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
-nve-engine = { workspace = true }
-nve-tables = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

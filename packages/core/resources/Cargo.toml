@@ -1,16 +1,16 @@
 [package]
-name = "nve-resources"
+name = "nativeview-resources"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Zero-copy external-frame lease/hub primitives and OS memory-pressure types for Native View Engine."
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

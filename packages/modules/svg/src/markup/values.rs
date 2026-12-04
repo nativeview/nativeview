@@ -1,7 +1,7 @@
 //! Attribute value grammars of the static icon subset: numbers, lengths, number lists, paints,
 //! opacities, and `transform` lists.
 
-use nve_abi::num::parse_f32;
+use nativeview_abi::num::parse_f32;
 
 use super::named_colors::NAMED_COLORS;
 use super::SvgMarkupError;

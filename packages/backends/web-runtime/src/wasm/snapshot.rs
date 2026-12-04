@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nve_backend_web::{query_has_reset_param, WebSnapshotStore};
+use nativeview_backend_web::{query_has_reset_param, WebSnapshotStore};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -62,7 +62,7 @@ pub fn clear_persisted_snapshot(app_slug: &str, schema_version: u32) {
 
 pub fn collect_scroll_offsets(container: &web_sys::Element) -> Vec<(u32, u32)> {
     let mut offsets = Vec::new();
-    let Ok(list) = container.query_selector_all(".nve-s") else {
+    let Ok(list) = container.query_selector_all(".nv-s") else {
         return offsets;
     };
     let len = list.length();

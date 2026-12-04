@@ -2,8 +2,8 @@
 //!
 //! Owns the [`StoreLayoutEngine`] / [`TextMeasurer`] traits, the deterministic
 //! [`HeuristicTextMeasurer`], and the default [`TaffyStoreLayout`] engine (direct Taffy 0.16
-//! low-level layout over `NodeStore` word columns). `nve-backend-headless`, `nve-backend-skia`,
-//! `nve-runtime`, and opt-in engines such as `packages/modules/layout-yoga` all depend on this
+//! low-level layout over `NodeStore` word columns). `nativeview-backend-headless`, `nativeview-backend-skia`,
+//! `nativeview-runtime`, and opt-in engines such as `packages/modules/layout-yoga` all depend on this
 //! crate, so no core crate ever depends on a backend to lay out a tree.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -59,4 +59,4 @@ pub use top::TopLayerIndex;
 pub use scene::state_rules_patch_box;
 pub use top::display::DisplayEnv;
 
-pub use nve_store::MAX_TREE_DEPTH;
+pub use nativeview_store::MAX_TREE_DEPTH;

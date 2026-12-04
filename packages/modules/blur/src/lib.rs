@@ -2,12 +2,12 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_store::{NveTable, Rgba, WordEnum};
+use nativeview_store::{NvTable, Rgba, WordEnum};
 
 /// Platform-native backdrop blur material style (AppKit `NSVisualEffectView`,
 /// UIKit `UIBlurEffect`, WinUI Acrylic/Mica, Flutter `BackdropFilter`, CSS `backdrop-filter`).
 ///
-/// Wire discriminants `0..=5` match `nve::blur::apple::BlurMaterial` and Dart `NveBlurMaterial`.
+/// Wire discriminants `0..=5` match `nv::blur::apple::BlurMaterial` and Dart `NvBlurMaterial`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum BlurMaterial {
@@ -35,10 +35,10 @@ impl BlurMaterial {
     }
 }
 
-/// Backdrop blur surface table (`nve.blur_surface`).
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.blur_surface",
+/// Backdrop blur surface table (`nv.blur_surface`).
+#[derive(NvTable)]
+#[nv_table(
+    name = "nv.blur_surface",
     storage = "sparse",
     flags = "publish | stacking_context"
 )]
@@ -56,7 +56,7 @@ pub struct BlurSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn blur_material_wire_discriminants_match_cross_platform_adapters() {
@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(row.intensity(), 0.8);
         assert_eq!(row.tint(), Some(Rgba::new(255, 255, 255, 48)));
         assert_ne!(
-            BlurSurface::DESC.flags & nve_abi::table::table_flags::STACKING_CONTEXT,
+            BlurSurface::DESC.flags & nativeview_abi::table::table_flags::STACKING_CONTEXT,
             0,
             "BlurSurface must declare table_flags::STACKING_CONTEXT"
         );

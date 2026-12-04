@@ -1,5 +1,5 @@
 [package]
-name = "nve-dioxus-macros"
+name = "nativeview-dioxus-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

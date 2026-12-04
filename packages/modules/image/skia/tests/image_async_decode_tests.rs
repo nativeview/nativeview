@@ -8,23 +8,23 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, PixelBuffer, SkiaBackend,
     SkiaTableRegistry,
 };
-use nve_image::{
+use nativeview_image::{
     compute_placement_scaled, decode_png_scaled, DecodeMode, Image, ImageCache, ImageFit,
     ImageLookup, ImageSrc,
 };
-use nve_image_skia::ImageSkiaSystem;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_image_skia::ImageSkiaSystem;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 #[path = "support/png_fixtures.rs"]
 mod png_fixtures;
 use png_fixtures::make_split_png;
 
-use nve_test_support::{measure_allocs, AllocStats};
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::{measure_allocs, AllocStats};
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
@@ -94,7 +94,7 @@ fn adam7_bounded_memory_box_filter_and_point_sample_oom_guard() {
 #[test]
 fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("nve_img_skia_hyst_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_img_skia_hyst_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("photo_1024x768.png");
     std::fs::write(&path, make_split_png(1024, 768, false)).expect("write temp PNG");
@@ -178,7 +178,7 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
 
 #[test]
 fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
-    let dir = std::env::temp_dir().join(format!("nve_img_skia_gen_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_img_skia_gen_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let png = make_split_png(512, 384, false);
     let mut uris = Vec::with_capacity(64);
@@ -268,9 +268,9 @@ fn registry_wake_sink_and_trim_propagate_into_image_skia_system() {
 
 #[test]
 fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
-    use nve_abi::{ColorRgba, SurfaceId};
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_tables::tables::{Layout, Visual};
+    use nativeview_abi::{ColorRgba, SurfaceId};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_tables::tables::{Layout, Visual};
 
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let local_cache = Arc::new(ImageCache::new(32, 16 * 1024 * 1024));

@@ -1,6 +1,6 @@
-//! Binary automatic form draft persistence (`NVE_FORM_DRAFT_V1`), pluggable
+//! Binary automatic form draft persistence (`NV_FORM_DRAFT_V1`), pluggable
 //! [`FormDraftStorage`] backends (crash-atomic [`NativeFileFormDraftStorage`] over
-//! [`nve_engine::StateFile`], Web [`StringKeyValueFormDraftStorage`] /
+//! [`nativeview_engine::StateFile`], Web [`StringKeyValueFormDraftStorage`] /
 //! `localStorage`, and deterministic [`MemoryFormDraftStorage`]), and [`FormController`].
 
 use std::collections::BTreeMap;
@@ -9,27 +9,27 @@ use std::path::Path;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use nve_abi::xxh64;
-use nve_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS};
-use nve_engine::StateFile;
+use nativeview_abi::xxh64;
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS};
+use nativeview_engine::StateFile;
 
 pub use crate::form_controller::FormController;
 
 /// Self-documenting binary envelope header for persisted unsaved form drafts.
-pub const FORM_DRAFT_MAGIC: &[u8; 17] = b"NVE_FORM_DRAFT_V1";
+pub const FORM_DRAFT_MAGIC: &[u8; 17] = b"NV_FORM_DRAFT_V01";
 
 /// Binary envelope schema version.
 pub const FORM_DRAFT_SCHEMA_VERSION: u32 = 1;
 
 /// Binary table header used by [`NativeFileFormDraftStorage`] to store multiple keyed drafts
 /// crash-atomically inside one [`StateFile`].
-const FORM_DRAFT_TABLE_MAGIC: &[u8; 23] = b"NVE_FORM_DRAFT_TABLE_V1";
+const FORM_DRAFT_TABLE_MAGIC: &[u8; 23] = b"NV_FORM_DRAFT_TABLE_V01";
 
 /// Storage key prefix used by string key-value backends (`localStorage`, `WebSnapshotStore`).
-pub const FORM_DRAFT_KEY_PREFIX: &str = "nve:form-draft:";
+pub const FORM_DRAFT_KEY_PREFIX: &str = "nv:form-draft:";
 
-/// Text framing prefix used when storing binary `NVE_FORM_DRAFT_V1` inside string KV stores.
-const FORM_DRAFT_TEXT_PREFIX: &str = "NVE_FORM_DRAFT_V1|";
+/// Text framing prefix used when storing binary `NV_FORM_DRAFT_V1` inside string KV stores.
+const FORM_DRAFT_TEXT_PREFIX: &str = "NV_FORM_DRAFT_V1|";
 
 /// Default maximum size (128 KiB) for one serialized form draft payload.
 pub const DEFAULT_MAX_FORM_DRAFT_BYTES: usize = 128 * 1024;
@@ -58,7 +58,7 @@ impl fmt::Display for FormDraftError {
 
 impl std::error::Error for FormDraftError {}
 
-/// Encodes `fields` into a compact, binary FFI, XXH64-checksummed `NVE_FORM_DRAFT_V1` binary blob.
+/// Encodes `fields` into a compact, binary FFI, XXH64-checksummed `NV_FORM_DRAFT_V1` binary blob.
 pub fn encode_form_draft(fields: &BTreeMap<String, String>) -> Result<Vec<u8>, CodecError> {
     let payload_hint: usize = fields.iter().map(|(k, v)| 8 + k.len() + v.len()).sum();
     let mut w = ByteWriter::with_capacity(FORM_DRAFT_MAGIC.len() + 8 + payload_hint + 8);
@@ -74,7 +74,7 @@ pub fn encode_form_draft(fields: &BTreeMap<String, String>) -> Result<Vec<u8>, C
     Ok(w.into_bytes())
 }
 
-/// Strictly decodes and verifies an `NVE_FORM_DRAFT_V1` binary draft blob.
+/// Strictly decodes and verifies an `NV_FORM_DRAFT_V1` binary draft blob.
 pub fn decode_form_draft(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
     let min_len = FORM_DRAFT_MAGIC.len() + 8 + 8;
     if bytes.len() < min_len {
@@ -318,7 +318,7 @@ fn decode_draft_table(bytes: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
     Some(table)
 }
 
-/// High-level typed draft store enforcing size guards and `NVE_FORM_DRAFT_V1` encoding.
+/// High-level typed draft store enforcing size guards and `NV_FORM_DRAFT_V1` encoding.
 pub struct FormDraftStore<S: FormDraftStorage> {
     storage: S,
     max_bytes: usize,

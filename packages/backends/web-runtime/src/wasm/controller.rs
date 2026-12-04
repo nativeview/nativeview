@@ -3,8 +3,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::SurfaceId;
-use nve_engine::Viewport;
+use nativeview_abi::SurfaceId;
+use nativeview_engine::Viewport;
 use wasm_bindgen::JsValue;
 
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};

@@ -1,23 +1,23 @@
-//! Typed error model for `nve-sync` codecs, CRDT slot operations, presence ingestion,
+//! Typed error model for `nativeview-sync` codecs, CRDT slot operations, presence ingestion,
 //! and room policy / security enforcement.
 
 use core::fmt;
 
-use nve_codec::CodecError;
-use nve_interop::crdt::{CrdtWireError, PeerId};
-use nve_wire_core::NveWireError;
+use nativeview_codec::CodecError;
+use nativeview_interop::crdt::{CrdtWireError, PeerId};
+use nativeview_wire_core::NvWireError;
 
 use crate::doc::SyncSlotKind;
 use crate::handles::{RoomId, SessionId, StateKey};
 use crate::wire::SyncRejectReason;
 
-/// Unified error type returned by `nve-sync` codecs, [`crate::SyncDoc`],
+/// Unified error type returned by `nativeview-sync` codecs, [`crate::SyncDoc`],
 /// [`crate::PresenceTable`], [`crate::Room`], and [`crate::SyncClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncError {
     Codec(CodecError),
     CrdtWire(CrdtWireError),
-    Wire(NveWireError),
+    Wire(NvWireError),
     CborEncode(String),
     CborDecode(String),
     UnsupportedVersion(u8),
@@ -88,9 +88,9 @@ impl From<CrdtWireError> for SyncError {
     }
 }
 
-impl From<NveWireError> for SyncError {
+impl From<NvWireError> for SyncError {
     #[inline]
-    fn from(err: NveWireError) -> Self {
+    fn from(err: NvWireError) -> Self {
         Self::Wire(err)
     }
 }

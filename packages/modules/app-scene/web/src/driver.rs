@@ -1,8 +1,8 @@
-//! Platform driver abstraction and pure Web geometry/capability helpers for `nve-app-scene-web`.
+//! Platform driver abstraction and pure Web geometry/capability helpers for `nativeview-app-scene-web`.
 
-use nve_abi::SurfaceId;
-use nve_app_scene::{AppSceneCapabilities, DisplayInfo, ScreenRect, Size2f, SurfaceRole};
-use nve_host_services::ServiceError;
+use nativeview_abi::SurfaceId;
+use nativeview_app_scene::{AppSceneCapabilities, DisplayInfo, ScreenRect, Size2f, SurfaceRole};
+use nativeview_host_services::ServiceError;
 
 /// Maximum logical width (CSS px) permitted by Chromium/Firefox/Safari extension popups.
 pub const EXTENSION_POPUP_MAX_WIDTH_PX: f32 = 800.0;

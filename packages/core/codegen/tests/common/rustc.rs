@@ -1,29 +1,29 @@
-//! Real `rustc` builds of generated Rust against this workspace's `nve_abi` rlib.
+//! Real `rustc` builds of generated Rust against this workspace's `nativeview_abi` rlib.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-/// The `nve_abi` rlib and dependency search directories of the running test binary's profile.
+/// The `nativeview_abi` rlib and dependency search directories of the running test binary's profile.
 pub struct Rustc {
-    nve_abi_rlib: PathBuf,
+    nv_abi_rlib: PathBuf,
     dep_dirs: Vec<PathBuf>,
 }
 
 impl Rustc {
-    /// Locates `libnve_abi-*.rlib` across both the classic `target/<profile>/deps/` and the Cargo
+    /// Locates `libnativeview_abi-*.rlib` across both the classic `target/<profile>/deps/` and the Cargo
     /// 1.100+ per-unit `target/<profile>/build/<pkg>/<hash>/out/` layouts.
     pub fn locate() -> Self {
-        // Linking `nve_abi` into the test binary makes Cargo build its rlib.
-        std::hint::black_box(nve_abi::NveValue::null());
-        let (nve_abi_rlib, dep_dirs) = locate_nve_abi_and_dep_dirs();
+        // Linking `nativeview_abi` into the test binary makes Cargo build its rlib.
+        std::hint::black_box(nativeview_abi::NvValue::null());
+        let (nv_abi_rlib, dep_dirs) = locate_nv_abi_and_dep_dirs();
         Self {
-            nve_abi_rlib,
+            nv_abi_rlib,
             dep_dirs,
         }
     }
 
-    /// `rustc --edition=2024 -D warnings <args> --extern nve_abi=… <externs> <src> -o <out>`,
+    /// `rustc --edition=2024 -D warnings <args> --extern nativeview_abi=… <externs> <src> -o <out>`,
     /// failing the test with rustc's diagnostics.
     pub fn build(
         &self,
@@ -37,7 +37,7 @@ impl Rustc {
         cmd.args(["--edition=2024", "-D", "warnings"]).args(args);
         add_dep_search_dirs(&mut cmd, work_dir, &self.dep_dirs);
         cmd.arg("--extern")
-            .arg(format!("nve_abi={}", self.nve_abi_rlib.display()));
+            .arg(format!("nativeview_abi={}", self.nv_abi_rlib.display()));
         for (name, rlib) in externs {
             cmd.arg("--extern")
                 .arg(format!("{name}={}", rlib.display()));
@@ -84,7 +84,7 @@ impl Rustc {
         rlib
     }
 
-    /// Ensures `nve-abi` is built for `wasm32-unknown-unknown` in a dedicated cache target dir
+    /// Ensures `nativeview-abi` is built for `wasm32-unknown-unknown` in a dedicated cache target dir
     /// (avoiding Cargo lock contention with the enclosing `cargo test` process) and locates its
     /// rlib + dependency dirs.
     #[allow(dead_code)]
@@ -95,26 +95,26 @@ impl Rustc {
             .and_then(|p| p.parent())
             .and_then(|p| p.parent())
             .expect("workspace root");
-        let wasm_target_dir = std::env::temp_dir().join("nve_codegen_wasm32_abi_target");
+        let wasm_target_dir = std::env::temp_dir().join("nv_codegen_wasm32_abi_target");
         let output = Command::new("cargo")
             .current_dir(workspace_root)
             .args([
                 "build",
                 "--locked",
                 "-p",
-                "nve-abi",
+                "nativeview-abi",
                 "--target",
                 "wasm32-unknown-unknown",
                 "--target-dir",
             ])
             .arg(&wasm_target_dir)
             .output()
-            .expect("run cargo build -p nve-abi --target wasm32-unknown-unknown");
+            .expect("run cargo build -p nativeview-abi --target wasm32-unknown-unknown");
         if !output.status.success() {
             return None;
         }
         let wasm_profile = wasm_target_dir.join("wasm32-unknown-unknown").join("debug");
-        let (nve_abi_rlib, mut dep_dirs) = locate_nve_abi_in_profile(&wasm_profile);
+        let (nv_abi_rlib, mut dep_dirs) = locate_nv_abi_in_profile(&wasm_profile);
         let host_deps = wasm_target_dir.join("debug").join("deps");
         if host_deps.is_dir() {
             dep_dirs.push(host_deps);
@@ -129,16 +129,16 @@ impl Rustc {
             }
         }
         Some(Self {
-            nve_abi_rlib,
+            nv_abi_rlib,
             dep_dirs,
         })
     }
 }
 
 #[allow(dead_code)]
-fn locate_nve_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
+fn locate_nv_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
     let deps = profile_dir.join("deps");
-    let classic = nve_abi_rlibs_in(&deps);
+    let classic = nv_abi_rlibs_in(&deps);
     if !classic.is_empty() {
         return (newest_wire_rlib(classic, &deps), vec![deps]);
     }
@@ -147,14 +147,14 @@ fn locate_nve_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
     let mut dep_dirs = Vec::new();
     for pkg_entry in std::fs::read_dir(&build_root).into_iter().flatten().flatten() {
         let pkg_path = pkg_entry.path();
-        let is_nve_abi = pkg_entry.file_name() == "nve-abi";
+        let is_nv_abi = pkg_entry.file_name() == "nativeview-abi";
         for hash_entry in std::fs::read_dir(&pkg_path).into_iter().flatten().flatten() {
             let out_dir = hash_entry.path().join("out");
             if !out_dir.is_dir() {
                 continue;
             }
-            if is_nve_abi {
-                candidates.extend(nve_abi_rlibs_in(&out_dir));
+            if is_nv_abi {
+                candidates.extend(nv_abi_rlibs_in(&out_dir));
             }
             let has_lib = std::fs::read_dir(&out_dir).into_iter().flatten().flatten().any(|e| {
                 e.path()
@@ -170,14 +170,14 @@ fn locate_nve_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
     (newest_wire_rlib(candidates, &build_root), dep_dirs)
 }
 
-/// One `libnve_abi-*.rlib`: whether it was built with the `wire` feature, its mtime, its path.
-type NveAbiRlib = (bool, SystemTime, PathBuf);
+/// One `libnativeview_abi-*.rlib`: whether it was built with the `wire` feature, its mtime, its path.
+type NvAbiRlib = (bool, SystemTime, PathBuf);
 
-/// Every `libnve_abi-*.rlib` in `dir`, each read once to detect the `wire` feature.
-fn nve_abi_rlibs_in(dir: &Path) -> Vec<NveAbiRlib> {
-    // `nve_hybrid_free_bytes` is a `#[cfg(feature = "wire")]` `extern "C"` symbol in
-    // `nve_abi::hybrid`, absent from `--no-default-features` and pre-1B-1e rlibs.
-    const NEEDLE: &[u8] = b"nve_hybrid_free_bytes";
+/// Every `libnativeview_abi-*.rlib` in `dir`, each read once to detect the `wire` feature.
+fn nv_abi_rlibs_in(dir: &Path) -> Vec<NvAbiRlib> {
+    // `nv_hybrid_free_bytes` is a `#[cfg(feature = "wire")]` `extern "C"` symbol in
+    // `nativeview_abi::hybrid`, absent from `--no-default-features` and pre-1B-1e rlibs.
+    const NEEDLE: &[u8] = b"nv_hybrid_free_bytes";
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -187,7 +187,7 @@ fn nve_abi_rlibs_in(dir: &Path) -> Vec<NveAbiRlib> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("libnve_abi-") && n.ends_with(".rlib"))
+                .is_some_and(|n| n.starts_with("libnativeview_abi-") && n.ends_with(".rlib"))
         })
         .map(|p| {
             let has_wire = std::fs::read(&p)
@@ -201,7 +201,7 @@ fn nve_abi_rlibs_in(dir: &Path) -> Vec<NveAbiRlib> {
 }
 
 /// The newest wire-enabled rlib among `candidates`, found under `searched`.
-fn newest_wire_rlib(candidates: Vec<NveAbiRlib>, searched: &Path) -> PathBuf {
+fn newest_wire_rlib(candidates: Vec<NvAbiRlib>, searched: &Path) -> PathBuf {
     let newest = candidates
         .into_iter()
         .filter(|(has_wire, _, _)| *has_wire)
@@ -209,21 +209,21 @@ fn newest_wire_rlib(candidates: Vec<NveAbiRlib>, searched: &Path) -> PathBuf {
         .map(|(_, _, path)| path);
     assert!(
         newest.is_some(),
-        "wire-enabled libnve_abi-*.rlib must exist in {}",
+        "wire-enabled libnativeview_abi-*.rlib must exist in {}",
         searched.display()
     );
     newest.expect("asserted above")
 }
 
-/// Locates `libnve_abi-*.rlib` and all Cargo dependency search directories across both classic
+/// Locates `libnativeview_abi-*.rlib` and all Cargo dependency search directories across both classic
 /// `target/<profile>/deps/` and Cargo 1.100+ per-unit `target/<profile>/build/<pkg>/<hash>/out/`
 /// layouts.
-fn locate_nve_abi_and_dep_dirs() -> (PathBuf, Vec<PathBuf>) {
+fn locate_nv_abi_and_dep_dirs() -> (PathBuf, Vec<PathBuf>) {
     let current_exe = std::env::current_exe().expect("current_exe");
     let exe_dir = current_exe.parent().expect("test executable parent dir");
 
-    // 1. Classic Cargo layout (`target/<profile>/deps/`): any `nve_abi` rlib here decides.
-    let classic = nve_abi_rlibs_in(exe_dir);
+    // 1. Classic Cargo layout (`target/<profile>/deps/`): any `nativeview_abi` rlib here decides.
+    let classic = nv_abi_rlibs_in(exe_dir);
     if !classic.is_empty() {
         return (newest_wire_rlib(classic, exe_dir), vec![exe_dir.to_path_buf()]);
     }
@@ -238,14 +238,14 @@ fn locate_nve_abi_and_dep_dirs() -> (PathBuf, Vec<PathBuf>) {
     let mut dep_dirs = Vec::new();
     for pkg_entry in std::fs::read_dir(build_root).into_iter().flatten().flatten() {
         let pkg_path = pkg_entry.path();
-        let is_nve_abi = pkg_entry.file_name() == "nve-abi";
+        let is_nv_abi = pkg_entry.file_name() == "nativeview-abi";
         for hash_entry in std::fs::read_dir(&pkg_path).into_iter().flatten().flatten() {
             let out_dir = hash_entry.path().join("out");
             if !out_dir.is_dir() {
                 continue;
             }
-            if is_nve_abi {
-                candidates.extend(nve_abi_rlibs_in(&out_dir));
+            if is_nv_abi {
+                candidates.extend(nv_abi_rlibs_in(&out_dir));
             }
             let has_lib = std::fs::read_dir(&out_dir).into_iter().flatten().flatten().any(|e| {
                 e.path()

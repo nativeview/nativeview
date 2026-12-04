@@ -1,5 +1,5 @@
 //! Intermediate Representation (IR), deterministic XXH64 schema hashing, interface ID
-//! assignment, and strict semantic validation for NVE's Nitro-inspired Rust-first Hybrid FFI
+//! assignment, and strict semantic validation for NV's Nitro-inspired Rust-first Hybrid FFI
 //! code generator.
 
 mod file_spec;
@@ -12,7 +12,7 @@ pub use types::{DefaultLiteral, HybridDefaultValue, HybridType};
 use std::collections::BTreeSet;
 use std::fmt;
 
-use nve_hash::{Key64, Xxh64Hasher};
+use nativeview_hash::{Key64, Xxh64Hasher};
 
 use crate::error::SpecError;
 use crate::naming::{to_pascal_case, to_snake_case};
@@ -45,18 +45,18 @@ impl fmt::UpperHex for InterfaceId {
 }
 
 /// Base interface ID for generated hybrid vtables (`>= 0x1000_0000`), keeping the low range
-/// (`1..=4`) permanently reserved for core NVE interfaces (`NVE_IFACE_SURFACE..NVE_IFACE_DEV`).
-pub const NVE_HYBRID_INTERFACE_ID_BASE: u32 = 0x1000_0000;
+/// (`1..=4`) permanently reserved for core NV interfaces (`NV_IFACE_SURFACE..NV_IFACE_DEV`).
+pub const NV_HYBRID_INTERFACE_ID_BASE: u32 = 0x1000_0000;
 
 /// Bitmask for the 28-bit deterministic hash payload inside a hybrid `interface_id`.
-pub const NVE_HYBRID_INTERFACE_ID_MASK: u32 = 0x0FFF_FFFF;
+pub const NV_HYBRID_INTERFACE_ID_MASK: u32 = 0x0FFF_FFFF;
 
 /// Current Hybrid FFI vtable ABI version stamped into every generated vtable (compile-time locked
-/// against `nve_abi::hybrid::NVE_HYBRID_ABI_VERSION` in `nve-codegen`).
-pub const NVE_HYBRID_ABI_VERSION: u32 = 1;
+/// against `nativeview_abi::hybrid::NV_HYBRID_ABI_VERSION` in `nativeview-codegen`).
+pub const NV_HYBRID_ABI_VERSION: u32 = 1;
 
-/// Reserved `NveModStatus` protocol error codes that custom `#[batchable]` error enums cannot reuse
-/// (compile-time locked against `nve_abi::NveModStatus::ALL` + `is_batch_protocol_status` in `nve-codegen`).
+/// Reserved `NvModStatus` protocol error codes that custom `#[batchable]` error enums cannot reuse
+/// (compile-time locked against `nativeview_abi::NvModStatus::ALL` + `is_batch_protocol_status` in `nativeview-codegen`).
 pub const RESERVED_BATCH_PROTOCOL_STATUSES: &[(i32, &str)] = &[
     (-8, "InternalError"),
     (-9, "SchemaMismatch"),
@@ -64,7 +64,7 @@ pub const RESERVED_BATCH_PROTOCOL_STATUSES: &[(i32, &str)] = &[
     (-11, "Codec"),
 ];
 
-/// Returns the `NveModStatus` variant name if `code` is a reserved batch protocol status.
+/// Returns the `NvModStatus` variant name if `code` is a reserved batch protocol status.
 #[inline]
 pub const fn reserved_batch_protocol_status_name(code: i32) -> Option<&'static str> {
     let mut i = 0;
@@ -81,13 +81,13 @@ pub const fn reserved_batch_protocol_status_name(code: i32) -> Option<&'static s
 /// Computes a deterministic hybrid `interface_id >= 0x1000_0000` for a module or view.
 pub fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
     let mut h = Xxh64Hasher::new(0);
-    h.update(b"nve.hybrid.iface.v1:");
+    h.update(b"nv.hybrid.iface.v1:");
     h.update(kind.as_bytes());
     h.update(b":");
     h.update(name.as_bytes());
     let k = Key64(h.digest());
-    let folded = (k.lo() ^ k.hi()) & NVE_HYBRID_INTERFACE_ID_MASK;
-    InterfaceId(NVE_HYBRID_INTERFACE_ID_BASE | folded)
+    let folded = (k.lo() ^ k.hi()) & NV_HYBRID_INTERFACE_ID_MASK;
+    InterfaceId(NV_HYBRID_INTERFACE_ID_BASE | folded)
 }
 
 /// Target languages emitted by the Hybrid FFI generator.
@@ -104,10 +104,10 @@ pub enum HybridTarget {
 /// FFI binding mechanism for a hybrid module or view (`binding = "direct"` default, or `"vtable"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HybridBinding {
-    /// Direct C-ABI exports (`impl = "rust"`) or `NveMod<Name>HostOps` table (`impl = "host"`).
+    /// Direct C-ABI exports (`impl = "rust"`) or `NvMod<Name>HostOps` table (`impl = "host"`).
     #[default]
     Direct,
-    /// Legacy `nve_get_interface` vtable with `NveBinValue` payloads.
+    /// Legacy `nv_get_interface` vtable with `NvBinValue` payloads.
     Vtable,
 }
 
@@ -123,10 +123,10 @@ impl HybridBinding {
 /// Which side implements a `binding = "direct"` module (`impl = "rust"` default, or `"host"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HybridImpl {
-    /// Rust implements the module trait; foreign hosts invoke direct `nve_mod_<snake>_*` C exports.
+    /// Rust implements the module trait; foreign hosts invoke direct `nv_mod_<snake>_*` C exports.
     #[default]
     Rust,
-    /// Foreign or Rust host registers `NveMod<Name>HostOps`; Rust invokes it directly.
+    /// Foreign or Rust host registers `NvMod<Name>HostOps`; Rust invokes it directly.
     Host,
 }
 
@@ -192,7 +192,7 @@ impl HybridTarget {
     }
 }
 
-/// Named constant declared with `#[nve_hybrid_const] pub const ...`.
+/// Named constant declared with `#[nv_hybrid_const] pub const ...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridConstSpec {
     pub name: String,
@@ -202,7 +202,7 @@ pub struct HybridConstSpec {
     pub doc: Option<String>,
 }
 
-/// Opaque handle or typedef alias declared with `#[nve_hybrid_alias] pub type ... = ...;`.
+/// Opaque handle or typedef alias declared with `#[nv_hybrid_alias] pub type ... = ...;`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridAliasSpec {
     pub name: String,
@@ -210,7 +210,7 @@ pub struct HybridAliasSpec {
     pub doc: Option<String>,
 }
 
-/// One variant of a `#[repr(u8|u16|u32|i32)] #[nve_hybrid_enum]`.
+/// One variant of a `#[repr(u8|u16|u32|i32)] #[nv_hybrid_enum]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridEnumVariant {
     pub name: String,
@@ -218,13 +218,13 @@ pub struct HybridEnumVariant {
     pub doc: Option<String>,
 }
 
-/// C-ABI enum declared with `#[nve_hybrid_enum]`.
+/// C-ABI enum declared with `#[nv_hybrid_enum]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HybridEnumSpec {
     pub name: String,
     pub variants: Vec<HybridEnumVariant>,
     pub doc: Option<String>,
-    /// Optional explicit C enumerator prefix (e.g. `"NVE_OP_"`).
+    /// Optional explicit C enumerator prefix (e.g. `"NV_OP_"`).
     pub c_prefix: Option<String>,
     /// Optional explicit Rust `#[repr(...)]` width (`"u8"`, `"u16"`, `"u32"`, `"i32"`).
     pub repr: Option<String>,
@@ -249,33 +249,33 @@ impl HybridEnumSpec {
     }
 }
 
-/// Named field of a `#[nve_hybrid_struct]` or `#[nve_hybrid_union]`.
+/// Named field of a `#[nv_hybrid_struct]` or `#[nv_hybrid_union]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridFieldSpec {
     pub name: String,
     pub ty: HybridType,
     pub doc: Option<String>,
-    /// Optional fixed byte offset across all targets (`#[offset(N)]` -> `NVE_STATIC_ASSERT`).
+    /// Optional fixed byte offset across all targets (`#[offset(N)]` -> `NV_STATIC_ASSERT`).
     pub offset: Option<usize>,
     /// Optional fixed byte offset on 64-bit targets (`#[offset64(N)]` -> `sizeof(void*) != 8 || offsetof(...) == N`).
     pub offset_64: Option<usize>,
 }
 
-/// Structured record declared with `#[nve_hybrid_struct]` or `#[nve_hybrid_union]`.
+/// Structured record declared with `#[nv_hybrid_struct]` or `#[nv_hybrid_union]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HybridStructSpec {
     pub name: String,
     pub fields: Vec<HybridFieldSpec>,
     pub doc: Option<String>,
-    /// True when declared as `#[nve_hybrid_union] pub union ...`.
+    /// True when declared as `#[nv_hybrid_union] pub union ...`.
     pub is_union: bool,
     /// Optional explicit `#[repr(C, align(N))]` alignment descriptor.
     pub align: Option<usize>,
-    /// Optional exact target-independent byte size (`#[nve_hybrid_struct(size = N)]`).
+    /// Optional exact target-independent byte size (`#[nv_hybrid_struct(size = N)]`).
     pub expected_size: Option<usize>,
-    /// Optional exact 64-bit byte size (`#[nve_hybrid_struct(size_64 = N)]`).
+    /// Optional exact 64-bit byte size (`#[nv_hybrid_struct(size_64 = N)]`).
     pub expected_size_64: Option<usize>,
-    /// When true (`#[nve_hybrid_struct(default = false)]`), omit Rust `Default` derive/impl so
+    /// When true (`#[nv_hybrid_struct(default = false)]`), omit Rust `Default` derive/impl so
     /// the owning crate can supply a domain-specific `Default` implementation.
     pub no_default: bool,
 }
@@ -316,7 +316,7 @@ impl HybridStructSpec {
 
     /// Returns true if this struct and every transitive field type support Rust `Default`
     /// generation (i.e. neither this struct nor any transitive nested struct sets `default = false`,
-    /// and no field is a union, `NveModStatus`, `Result`, raw pointer, or handle).
+    /// and no field is a union, `NvModStatus`, `Result`, raw pointer, or handle).
     pub fn supports_default(&self, file: &HybridFileSpec) -> bool {
         if self.is_union || self.no_default {
             return false;
@@ -424,7 +424,7 @@ pub struct HybridEventSpec {
     pub retained: bool,
 }
 
-/// Nitro-style native module declared with `#[nve_hybrid_module(name = "...")]`.
+/// Nitro-style native module declared with `#[nv_hybrid_module(name = "...")]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HybridModuleSpec {
     pub name: String,
@@ -438,10 +438,10 @@ pub struct HybridModuleSpec {
     pub events: Vec<HybridEventSpec>,
     pub doc: Option<String>,
     /// Optional explicit fixed interface ID override (e.g. `interface_id = 1` for core engine
-    /// interfaces `NVE_IFACE_SURFACE..NVE_IFACE_DEV`). When `None`, defaults to deterministic
+    /// interfaces `NV_IFACE_SURFACE..NV_IFACE_DEV`). When `None`, defaults to deterministic
     /// XXH64 ID `>= 0x1000_0000`.
     pub explicit_interface_id: Option<InterfaceId>,
-    /// Optional explicit C vtable struct name (e.g. `"NveSurfaceApi"`, `binding = "vtable"` only).
+    /// Optional explicit C vtable struct name (e.g. `"NvSurfaceApi"`, `binding = "vtable"` only).
     pub c_name: Option<String>,
 }
 
@@ -490,7 +490,7 @@ impl HybridModuleSpec {
     /// events, and all transitively referenced structs and enums.
     pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
         let mut h = Xxh64Hasher::new(0);
-        hash_str(&mut h, "nve.hybrid.module.v2");
+        hash_str(&mut h, "nv.hybrid.module.v2");
         hash_str(&mut h, &self.name);
         hash_str(&mut h, self.binding.as_str());
         hash_str(&mut h, self.implementation.as_str());
@@ -525,7 +525,7 @@ impl HybridModuleSpec {
     }
 }
 
-/// Nitro-style native view component declared with `#[nve_hybrid_view(name = "...")]`.
+/// Nitro-style native view component declared with `#[nv_hybrid_view(name = "...")]`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HybridViewSpec {
     pub name: String,
@@ -538,8 +538,8 @@ pub struct HybridViewSpec {
     /// Optional explicit fixed interface ID override. Defaults to deterministic XXH64 ID
     /// `>= 0x1000_0000` when `None`.
     pub explicit_interface_id: Option<InterfaceId>,
-    /// Optional explicit C entry-point symbol (`#[nve_hybrid_view(symbol = "...")]`).
-    /// Defaults to `"nve_get_interface"` for single-view specs or `"nve_get_interface_<snake>"`
+    /// Optional explicit C entry-point symbol (`#[nv_hybrid_view(symbol = "...")]`).
+    /// Defaults to `"nv_get_interface"` for single-view specs or `"nv_get_interface_<snake>"`
     /// when a spec file exports multiple views.
     pub symbol: Option<String>,
 }

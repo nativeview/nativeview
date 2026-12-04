@@ -1,4 +1,4 @@
-// Generated flat `u32`-word `nve.res.draw_list` codec (`nve_draw_list.generated.hpp`) test suite:
+// Generated flat `u32`-word `nv.res.draw_list` codec (`nv_draw_list.generated.hpp`) test suite:
 // golden word layout, all 8 opcodes, unaligned pointer safety, strict rejection of malformed
 // payloads (including NegativeFloat), and `kMaxClipDepth = 64` overflow balancing + RAII unwind.
 #include <cstdio>
@@ -6,8 +6,8 @@
 #include <limits>
 #include <vector>
 
-#include <nve/generated/nve_draw_list.generated.hpp>
-#include <nve/host/xxh64.hpp>
+#include <nv/generated/nv_draw_list.generated.hpp>
+#include <nv/host/xxh64.hpp>
 
 namespace {
 
@@ -20,7 +20,7 @@ int g_failures = 0;
     }                                                                             \
   } while (0)
 
-namespace dl = nve::generated::draw_list;
+namespace dl = nv::generated::draw_list;
 
 void push_u32(std::vector<uint8_t>& out, uint32_t v) {
   out.push_back(static_cast<uint8_t>(v & 0xFFu));
@@ -138,7 +138,7 @@ std::vector<uint8_t> build_all_8_ops() {
 }
 
 void test_golden_vectors() {
-  CHECK(dl::kKind == nve::host::Key64::of("nve.res.draw_list").value);
+  CHECK(dl::kKind == nv::host::Key64::of("nv.res.draw_list").value);
   CHECK(dl::kHeaderSize == 4u);
   CHECK(dl::kMaxDrawOps == 65536u);
   CHECK(dl::kMaxPolylinePoints == 16384u);
@@ -269,9 +269,9 @@ int main() {
   test_golden_vectors();
   test_clip_balance_66_clips_2_restores();
   if (g_failures != 0) {
-    std::fprintf(stderr, "nve_host_draw_list_test: %d failure(s)\n", g_failures);
+    std::fprintf(stderr, "nv_host_draw_list_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  std::printf("nve_host_draw_list_test: ok\n");
+  std::printf("nv_host_draw_list_test: ok\n");
   return 0;
 }

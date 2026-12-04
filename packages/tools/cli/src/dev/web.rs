@@ -1,26 +1,26 @@
 //! Web topology resolution (`hosts/web-shell` vs standalone `[features] web` PWA), static HTTP
-//! server startup, and lock-free incremental web rebuilds for `nve dev`.
+//! server startup, and lock-free incremental web rebuilds for `nv dev`.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use nve_cli::manifest::NveManifest;
+use nativeview_cli::manifest::NvManifest;
 
 use crate::build::pipeline::{resolved_out_dir, BuildTarget};
 use crate::build::web_bundle;
-use crate::cargo_env::{AppContext, NveSdkRoot};
+use crate::cargo_env::{AppContext, NvSdkRoot};
 use crate::static_http;
 use crate::web_shell::{self, WebShellToolchain};
 
 use super::watch::{web_dev_redirect, ws_bind_addr};
 
-/// Resolved Web dev topology for a `nve dev` session.
+/// Resolved Web dev topology for a `nv dev` session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DevWebTopology {
     /// Web builds disabled (`--no-web`, `--skia`/`--pair` default, or app without web support).
     Disabled,
-    /// Workspace app hosted by `hosts/web-shell` (fast incremental `nve-web-shell` dev bundle).
+    /// Workspace app hosted by `hosts/web-shell` (fast incremental `nativeview-web-shell` dev bundle).
     WorkspaceWebShell {
         web_shell_dir: PathBuf,
         web_out_dir: PathBuf,
@@ -55,22 +55,22 @@ impl DevWebTopology {
 
 /// Returns `Some(extra_features)` when `package_name` is hosted by `hosts/web-shell`.
 ///
-/// - `nve-studio-workspace` and `nve-example-kitchen-sink` are included in `nve-web-shell`'s
+/// - `nativeview-studio-workspace` and `nativeview-example-kitchen-sink` are included in `nativeview-web-shell`'s
 ///   default feature set (`extra_features = &[]`).
-/// - `nve-example-issues-client` requires opt-in `--features app-issues`.
+/// - `nativeview-example-issues-client` requires opt-in `--features app-issues`.
 pub(crate) fn web_shell_extra_features_for_package(
     package_name: &str,
 ) -> Option<&'static [&'static str]> {
     match package_name {
-        "nve-studio-workspace" | "nve-example-kitchen-sink" => Some(&[]),
-        "nve-example-issues-client" => Some(&["app-issues"]),
+        "nativeview-studio-workspace" | "nativeview-example-kitchen-sink" => Some(&[]),
+        "nativeview-example-issues-client" => Some(&["app-issues"]),
         _ => None,
     }
 }
 
 /// Returns `true` when Tier-1 RSX edits should be promoted directly to Tier-2 so a pure standalone
 /// Web PWA dev session (no `--skia` / `--pair` native preview) rebuilds `<out_dir>/pwa/`
-/// atomically and reports accurate `web_bundle_hash` / build errors to `nve dev wait`.
+/// atomically and reports accurate `web_bundle_hash` / build errors to `nv dev wait`.
 pub(crate) fn should_force_tier2_for_web(
     topology: &DevWebTopology,
     skia: bool,
@@ -79,11 +79,11 @@ pub(crate) fn should_force_tier2_for_web(
     topology.is_standalone() && !skia && !pair
 }
 
-/// Resolves which Web topology `nve dev` should run (if any).
+/// Resolves which Web topology `nv dev` should run (if any).
 pub(crate) fn resolve_dev_web_topology(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     web: bool,
     no_web: bool,
     skia: bool,
@@ -147,7 +147,7 @@ pub(crate) fn resolve_dev_web_topology(
 pub(crate) fn web_asset_watch_paths(
     topology: &DevWebTopology,
     app: &AppContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
 ) -> Vec<PathBuf> {
     if !topology.is_standalone() {
         return Vec::new();
@@ -188,7 +188,7 @@ pub(crate) fn format_standalone_web_url(host: &str, port: u16) -> String {
     }
 }
 
-/// Started static HTTP server details for `nve dev`.
+/// Started static HTTP server details for `nv dev`.
 pub(crate) struct StartedDevWebServer {
     pub port: u16,
     pub url: String,
@@ -259,8 +259,8 @@ fn get_or_prepare_toolchain(
 pub(crate) fn rebuild_dev_web(
     topology: &DevWebTopology,
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     web_toolchain_slot: &Mutex<Option<WebShellToolchain>>,
     web_lock: &RwLock<()>,
 ) -> Result<Option<String>, String> {

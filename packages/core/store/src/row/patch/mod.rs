@@ -1,7 +1,7 @@
 //! Table-generic, 4-byte-aligned sparse word-patch format ([`RowPatch`] / [`RowPatchView`]).
 //!
 //! Replaces bespoke hand-maintained patch structs (`StylePatch`) with a single uniform word-level
-//! override representation that works for **every** `#[derive(NveTable)]` table (built-in or 3P
+//! override representation that works for **every** `#[derive(NvTable)]` table (built-in or 3P
 //! module), preserves packed bitfield siblings via `(clear_mask, set_bits)`, sets inherited
 //! word-0 explicit bits automatically, and tracks embedded `ResourceId` overrides as refcounted
 //! child dependencies in [`crate::ResourceStore`].
@@ -20,11 +20,11 @@
 //!         set_bits: u32        // invariant: (set_bits & !clear_mask) == 0
 //! ```
 
-use nve_abi::table::{TableKey, Word, MAX_TABLE_WORDS};
+use nativeview_abi::table::{TableKey, Word, MAX_TABLE_WORDS};
 
 use crate::id::ResourceId;
 use crate::resource::FlatResource;
-use crate::table::{NveTable, Prop, ResProp, ScalarField};
+use crate::table::{NvTable, Prop, ResProp, ScalarField};
 
 mod view;
 
@@ -37,7 +37,7 @@ use view::apply_ops_checked;
 /// Maximum distinct tables allowed in a single [`RowPatch`].
 pub const MAX_PATCH_TABLES: usize = 32;
 
-/// Non-zero bitmask of modified bits inside a single `NveTable` word.
+/// Non-zero bitmask of modified bits inside a single `NvTable` word.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WordMask(pub u32);
@@ -70,7 +70,7 @@ pub const WORD_OP_SCALAR: u16 = WordOpKind::Scalar as u16;
 /// `ResourceId` word op wire tag (`clear_mask == WordMask::ALL`; `set_bits` is a `ResourceId`).
 pub const WORD_OP_RESOURCE: u16 = WordOpKind::Resource as u16;
 
-/// One validated masked word update targeting a single word inside an `NveTable` row.
+/// One validated masked word update targeting a single word inside an `NvTable` row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WordOp {
     word: u8,
@@ -183,7 +183,7 @@ impl RowPatch {
     }
 
     #[inline]
-    pub fn has_table<T: NveTable>(&self) -> bool {
+    pub fn has_table<T: NvTable>(&self) -> bool {
         self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0).is_ok()
     }
 
@@ -238,9 +238,9 @@ impl RowPatch {
 
     /// Records a typed scalar, narrow-optional, wide-optional, or 64-bit property override for
     /// table `T`, coalescing packed sibling fields cleanly and setting word-0's explicit bit on
-    /// `#[nve_table(inherited)]` tables.
+    /// `#[nv_table(inherited)]` tables.
     #[inline]
-    pub fn set<T: NveTable, V: ScalarField>(&mut self, prop: Prop<T, V>, value: V) -> &mut Self {
+    pub fn set<T: NvTable, V: ScalarField>(&mut self, prop: Prop<T, V>, value: V) -> &mut Self {
         let key = T::DESC.key;
         value.encode_patch_ops(
             prop.word as usize,
@@ -266,7 +266,7 @@ impl RowPatch {
 
     /// Fluent by-value counterpart to [`Self::set`].
     #[inline]
-    pub fn with<T: NveTable, V: ScalarField>(mut self, prop: Prop<T, V>, value: V) -> Self {
+    pub fn with<T: NvTable, V: ScalarField>(mut self, prop: Prop<T, V>, value: V) -> Self {
         self.set(prop, value);
         self
     }
@@ -274,7 +274,7 @@ impl RowPatch {
     /// Records a [`ResourceId`] override for a `Res<R>` field of table `T` (marking it as a
     /// refcounted child resource edge when `id != ResourceId::NONE`).
     #[inline]
-    pub fn set_res_id<T: NveTable, R: FlatResource>(
+    pub fn set_res_id<T: NvTable, R: FlatResource>(
         &mut self,
         prop: ResProp<T, R>,
         id: ResourceId,
@@ -290,7 +290,7 @@ impl RowPatch {
 
     /// Fluent by-value counterpart to [`Self::set_res_id`].
     #[inline]
-    pub fn with_res_id<T: NveTable, R: FlatResource>(
+    pub fn with_res_id<T: NvTable, R: FlatResource>(
         mut self,
         prop: ResProp<T, R>,
         id: ResourceId,
@@ -320,7 +320,7 @@ impl RowPatch {
 
     /// Applies every op targeting table `T` onto `out` (skipping string words and mismatched
     /// resource/scalar flags). Returns `true` if `T` was present in this patch.
-    pub fn apply_table<T: NveTable>(&self, out: &mut [Word]) -> bool {
+    pub fn apply_table<T: NvTable>(&self, out: &mut [Word]) -> bool {
         let Ok(idx) = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0) else {
             return false;
         };
@@ -330,7 +330,7 @@ impl RowPatch {
 
     /// Applies ops targeting table `T` onto `out` and ORs each op's `clear_mask` into
     /// `written_masks[w]` so backends (e.g. Web CSS) know exactly which packed bits were patched.
-    pub fn apply_table_with_mask<T: NveTable>(
+    pub fn apply_table_with_mask<T: NvTable>(
         &self,
         out: &mut [Word],
         written_masks: &mut [u32],
@@ -343,7 +343,7 @@ impl RowPatch {
     }
 
     /// Reads `prop` if all bits/words belonging to `prop` were set in this patch.
-    pub fn get_prop<T: NveTable, V: ScalarField>(&self, prop: Prop<T, V>) -> Option<V> {
+    pub fn get_prop<T: NvTable, V: ScalarField>(&self, prop: Prop<T, V>) -> Option<V> {
         let idx = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0).ok()?;
         let mut row = [0u32; MAX_TABLE_WORDS];
         let mut masks = [0u32; MAX_TABLE_WORDS];
@@ -357,7 +357,7 @@ impl RowPatch {
     }
 
     /// Reads the patched [`ResourceId`] for `prop`, if set in this patch.
-    pub fn get_res_id<T: NveTable, R: FlatResource>(
+    pub fn get_res_id<T: NvTable, R: FlatResource>(
         &self,
         prop: ResProp<T, R>,
     ) -> Option<ResourceId> {

@@ -1,9 +1,9 @@
 [package]
-name = "nve-camera"
+name = "nativeview-camera"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE cross-platform camera module: Direct-FFI control-plane spec (0x0019), slim CameraPreviewTable, format negotiation, orientation policy, and zero-copy NveVideoFrame leases"
+description = "Standalone opt-in NV cross-platform camera module: Direct-FFI control-plane spec (0x0019), slim CameraPreviewTable, format negotiation, orientation policy, and zero-copy NvVideoFrame leases"
 
 [features]
 default = ["spec"]
@@ -12,23 +12,23 @@ spec = []
 # wrappers (`NativeCamera`, `AppleCameraCore`, `WinCameraCore`, `LinuxCameraCore`). Leave disabled
 # on pure-spec clients and dynamically loaded app dylibs so only the host process links the OS core.
 native = []
-serde = ["dep:serde", "nve-media-fit/serde"]
+serde = ["dep:serde", "nativeview-media-fit/serde"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-media-fit = { workspace = true }
-nve-resources = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [build-dependencies]
 cc = { workspace = true }
-nve-module-build = { workspace = true }
+nativeview-module-build = { workspace = true }
 [dev-dependencies]
-nve-camera = { workspace = true, features = ["native"] }
-nve-test-support = { workspace = true }
+nativeview-camera = { workspace = true, features = ["native"] }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -40,66 +40,66 @@ harness = false
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
-[package.metadata.nve]
-swift_target = "NveCameraApple"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewCameraApple"
 host_module = "camera"
 tables = ["CameraPreviewTable"]
-java_package = "dev.nve.camera"
+java_package = "io.github.nativeview.camera"
 
-[package.metadata.nve.direct_host]
+[package.metadata.nativeview.direct_host]
 apple_extra_subdir = true
-apple_extra_guard = "nve_camera_apple_core"
+apple_extra_guard = "nv_camera_apple_core"
 optional = true
 core_accessor_name = "camera_core"
 
-[package.metadata.nve.direct_host.apple]
+[package.metadata.nativeview.direct_host.apple]
 subdir = "camera"
-guard_target = "nve_camera_cxx"
-target = "nve::camera_apple_core"
-raw_targets = ["nve_camera_apple_core"]
-include = "\"NveAppleCameraHost.hpp\""
-members = "  nve::camera::apple::AppleCameraRegistration camera_reg_;\n"
+guard_target = "nv_camera_cxx"
+target = "nv::camera_apple_core"
+raw_targets = ["nv_camera_apple_core"]
+include = "\"NvAppleCameraHost.hpp\""
+members = "  nv::camera::apple::AppleCameraRegistration camera_reg_;\n"
 set_sink = "    camera_reg_.setEventSink(sink);\n"
 register = "    rc = camera_reg_.registerWith(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 unregister = "    camera_reg_.unregister();\n"
-core_accessor_type = "NveCameraAppleCore*"
+core_accessor_type = "NativeViewCameraAppleCore*"
 core_accessor_expr = "camera_reg_.core()"
 
-[package.metadata.nve.direct_host.linux]
+[package.metadata.nativeview.direct_host.linux]
 subdir = "camera"
-guard_target = "nve_camera_cxx"
-target = "nve::camera_linux_core"
-raw_targets = ["nve_camera_linux_core"]
-include = "<linux/NveLinuxCameraHost.hpp>"
-members = "  nve::camera::linux_cam::LinuxCameraRegistration camera_reg_;\n"
+guard_target = "nv_camera_cxx"
+target = "nv::camera_linux_core"
+raw_targets = ["nv_camera_linux_core"]
+include = "<linux/NvLinuxCameraHost.hpp>"
+members = "  nv::camera::linux_cam::LinuxCameraRegistration camera_reg_;\n"
 set_sink = "    camera_reg_.set_event_sink(sink);\n"
 register = "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 unregister = "    camera_reg_.unregister();\n"
-core_accessor_type = "NveCameraLinuxCore*"
+core_accessor_type = "NvCameraLinuxCore*"
 core_accessor_expr = "camera_reg_.core()"
 
-[package.metadata.nve.direct_host.windows]
+[package.metadata.nativeview.direct_host.windows]
 subdir = "camera"
-guard_target = "nve_camera_cxx"
-target = "nve::camera_win_core"
-raw_targets = ["nve_camera_win_core"]
-include = "<nve/camera/NveWinCameraHost.hpp>"
-members = "  nve::camera::win::WinCameraRegistration camera_reg_;\n"
+guard_target = "nv_camera_cxx"
+target = "nv::camera_win_core"
+raw_targets = ["nv_camera_win_core"]
+include = "<nv/camera/NvWinCameraHost.hpp>"
+members = "  nv::camera::win::WinCameraRegistration camera_reg_;\n"
 set_sink = "    camera_reg_.set_event_sink(sink);\n"
 register = "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 unregister = "    camera_reg_.unregister();\n"
-core_accessor_type = "NveCameraWinCore*"
+core_accessor_type = "NvCameraWinCore*"
 core_accessor_expr = "camera_reg_.core()"
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "camera/apple"
-target = "nve::camera_apple"
-raw_targets = ["nve_camera_apple_core", "nve_camera_apple"]
-header = "\"NveAppleCamera.h\""
+target = "nv::camera_apple"
+raw_targets = ["nv_camera_apple_core", "nv_camera_apple"]
+header = "\"NvAppleCamera.h\""
 objc = true
-factory = "nve::apple::make_camera_table_plugin"
+factory = "nv::apple::make_camera_table_plugin"
 direct_host_arg = "camera_core"

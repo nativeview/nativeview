@@ -5,12 +5,12 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_abi::SurfaceId;
-use nve_dioxus::{SharedAtom, SharedAtomBridge};
-use nve_engine::WakeBridge;
-use nve_test_support::count_allocs;
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::{SharedAtom, SharedAtomBridge};
+use nativeview_engine::WakeBridge;
+use nativeview_test_support::count_allocs;
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 static HOT_ATOM: SharedAtom<u64> = SharedAtom::new(|| 0);
 

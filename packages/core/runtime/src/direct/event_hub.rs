@@ -3,8 +3,8 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use nve_abi::{
-    HostServiceId, NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    HostServiceId, NvModStatus, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 use crate::direct::small_bytes::SmallBytes;
@@ -28,7 +28,7 @@ struct RetainedSnapshot {
     payload: SmallBytes<64>,
 }
 
-/// Outbound observer invoked for every event emitted into [`DirectEventHub`] (e.g. `nve pair`
+/// Outbound observer invoked for every event emitted into [`DirectEventHub`] (e.g. `nv pair`
 /// thin-client `EventPush` forwarding).
 pub type DirectEventObserver =
     Arc<dyn Fn(SurfaceToken, HostServiceId, u32, u32, &[u8]) + Send + Sync>;
@@ -57,7 +57,7 @@ impl ObserverSlot {
             .retained_versions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0 && retained_version != 0 {
+        if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 && retained_version != 0 {
             let scope = if target.is_null() {
                 None
             } else {
@@ -92,7 +92,7 @@ pub struct DirectEventHub {
 }
 
 impl DirectEventHub {
-    /// Process-global non-reloaded event hub used by `SurfaceRuntime` and `nve_runtime_direct_event_*`.
+    /// Process-global non-reloaded event hub used by `SurfaceRuntime` and `nv_runtime_direct_event_*`.
     #[inline]
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<DirectEventHub> = OnceLock::new();
@@ -155,7 +155,7 @@ impl DirectEventHub {
                 tok,
                 service_id,
                 event_id,
-                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
                 version,
                 payload.as_slice(),
             );
@@ -223,7 +223,7 @@ impl DirectEventHub {
                 if queue.push_event_no_wake(DirectEvent {
                     service_id: r.service_id,
                     event_id: r.event_id,
-                    flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    flags: NV_DIRECT_EVENT_FLAG_RETAINED,
                     retained_version: r.version,
                     payload: r.payload.clone(),
                 }) {
@@ -253,7 +253,7 @@ impl DirectEventHub {
     ///
     /// - `target` is canonicalized at ingress (`SurfaceToken::NULL` broadcasts to all live
     ///   surfaces; non-null targets the exact `(surface_id, reload_gen)`).
-    /// - When `flags & NVE_DIRECT_EVENT_FLAG_RETAINED != 0`, updates the retained snapshot keyed
+    /// - When `flags & NV_DIRECT_EVENT_FLAG_RETAINED != 0`, updates the retained snapshot keyed
     ///   by `(Option<SurfaceId>, service_id, event_id)` with a monotonic version and captures
     ///   matching target queues atomically under canonical `retained -> surfaces` lock order.
     /// - Enqueues into matching surface queues strictly outside the hub locks (0 heap allocations
@@ -265,10 +265,10 @@ impl DirectEventHub {
         event_id: u32,
         flags: u32,
         payload: &[u8],
-    ) -> NveModStatus {
+    ) -> NvModStatus {
         let target = target.canonicalize();
         let small = SmallBytes::<64>::from_slice(payload);
-        let is_retained = (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0;
+        let is_retained = (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0;
 
         // Collect target queues on the stack for up to 8 surfaces so steady-state emit is 0-alloc.
         let mut inline_targets: [Option<Arc<DirectSurfaceQueue>>; 8] =
@@ -374,7 +374,7 @@ impl DirectEventHub {
                 small.as_slice(),
             );
         }
-        NveModStatus::Ok
+        NvModStatus::Ok
     }
 
     /// Replays every matching stored `#[event(retained)]` snapshot (`None` broadcast or
@@ -408,7 +408,7 @@ impl DirectEventHub {
                 if queue.push_event_no_wake(DirectEvent {
                     service_id: r.service_id,
                     event_id: r.event_id,
-                    flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    flags: NV_DIRECT_EVENT_FLAG_RETAINED,
                     retained_version: r.version,
                     payload: r.payload.clone(),
                 }) {

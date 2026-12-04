@@ -1,16 +1,16 @@
 [package]
-name = "nve-text-input"
+name = "nativeview-text-input"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE text-input capability module: nve.text_input table, TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language host foundations."
+description = "Standalone opt-in NV text-input capability module: nv.text_input table, TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language host foundations."
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -22,40 +22,40 @@ harness = false
 [lints]
 workspace = true
 
-[package.metadata.nve]
-swift_target = "NveTextInputApple"
-java_package = "dev.nve.modules.textinput"
+[package.metadata.nativeview]
+swift_target = "NativeViewTextInputApple"
+java_package = "io.github.nativeview.modules.textinput"
 tables = ["TextInput"]
 shared_value_sets = ["InputKind", "InputMode", "AutofillHint"]
 
-[package.metadata.nve.component]
+[package.metadata.nativeview.component]
 optional = true
 
-[package.metadata.nve.component.apple]
+[package.metadata.nativeview.component.apple]
 subdir = "text-input/apple"
-target = "nve::text_input_apple"
-raw_targets = ["nve_text_input_apple"]
-header = "\"NveAppleTextInputPlugin.h\""
+target = "nv::text_input_apple"
+raw_targets = ["nv_text_input_apple"]
+header = "\"NvAppleTextInputPlugin.h\""
 objc = true
-factory = "nve::text_input::apple::make_text_input_view_component"
+factory = "nv::text_input::apple::make_text_input_view_component"
 
-[package.metadata.nve.component.gtk]
+[package.metadata.nativeview.component.gtk]
 subdir = "text-input/gtk"
-target = "nve::text_input_gtk"
-raw_targets = ["nve_text_input_gtk"]
-header = "<nve/text_input/gtk/text_input_component.hpp>"
-factory = "nve::text_input_gtk::make_text_input_component"
+target = "nv::text_input_gtk"
+raw_targets = ["nv_text_input_gtk"]
+header = "<nv/text_input/gtk/text_input_component.hpp>"
+factory = "nv::text_input_gtk::make_text_input_component"
 
-[package.metadata.nve.component.qt]
+[package.metadata.nativeview.component.qt]
 subdir = "text-input/qt"
-target = "nve::text_input_qt"
-raw_targets = ["nve_text_input_qt"]
-header = "<nve/text_input/qt/text_input_component.hpp>"
-factory = "nve::text_input_qt::make_text_input_component"
+target = "nv::text_input_qt"
+raw_targets = ["nv_text_input_qt"]
+header = "<nv/text_input/qt/text_input_component.hpp>"
+factory = "nv::text_input_qt::make_text_input_component"
 
-[package.metadata.nve.component.windows]
+[package.metadata.nativeview.component.windows]
 subdir = "text-input/windows"
-target = "nve::text_input_windows"
-raw_targets = ["nve_text_input_windows"]
-header = "<nve/text_input/windows/text_input_component.hpp>"
-factory = "nve::text_input_windows::make_text_input_component"
+target = "nv::text_input_windows"
+raw_targets = ["nv_text_input_windows"]
+header = "<nv/text_input/windows/text_input_component.hpp>"
+factory = "nv::text_input_windows::make_text_input_component"

@@ -15,7 +15,7 @@ export default function App() {
   return (
     <SafeAreaView style={styles.root}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.heading}>NVE React Native Fabric Example</Text>
+        <Text style={styles.heading}>NV React Native Fabric Example</Text>
         <View style={styles.row}>
           <Button title="Ocean" onPress={() => setTone(TONE.Ocean)} />
           <Button title="Sunset" onPress={() => setTone(TONE.Sunset)} />
@@ -26,7 +26,7 @@ export default function App() {
         <EmbedCard
           ref={cardRef}
           style={styles.card}
-          title="Embedded NVE Card"
+          title="Embedded NV Card"
           count={count}
           tone={tone}
           tags={TAGS}

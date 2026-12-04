@@ -1,9 +1,9 @@
 //! Native contract tests for `FetchConfig`, URL formatting, bearer token validation,
 //! `CredentialsMode`, and `BrowserClock` monotonicity.
 
-use nve_http_web::{BrowserClock, CredentialsMode, FetchConfig, FetchTransport};
-use nve_query::Clock;
-use nve_rpc::{call, procedures, RpcError, TransportErrorKind};
+use nativeview_http_web::{BrowserClock, CredentialsMode, FetchConfig, FetchTransport};
+use nativeview_query::Clock;
+use nativeview_rpc::{call, procedures, RpcError, TransportErrorKind};
 
 procedures! {
     query Ping = "demo.v1.Health/Ping" (u64) -> u64, ();

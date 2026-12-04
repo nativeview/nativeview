@@ -1,20 +1,20 @@
-//! Dioxus widget components showcasing `nve-widgets` + all 5 widget primitives
-//! (`nve-toggle`, `nve-progress`, `nve-date-text`, `nve-gauge`, `nve-svg`).
+//! Dioxus widget components showcasing `nativeview-widgets` + all 5 widget primitives
+//! (`nativeview-toggle`, `nativeview-progress`, `nativeview-date-text`, `nativeview-gauge`, `nativeview-svg`).
 
 use std::sync::LazyLock;
 
 use dioxus_core::Element;
 use dioxus_core_macro::{component, rsx};
 use dioxus_signals::ReadableExt;
-use nve_abi::ColorRgba;
-use nve_date_text::DateTextMode;
-use nve_dioxus::prelude::*;
-use nve_gauge::GaugeStyle;
-use nve_svg::{Svg, SvgPicture, SvgRow};
-use nve_svg_macros::svg_picture;
-use nve_ui::{Button, ButtonSize, ButtonVariant, Card, DateText, Gauge, Progress, Switch};
-use nve_widgets::WidgetFamily;
-use nve_widgets_dioxus::{
+use nativeview_abi::ColorRgba;
+use nativeview_date_text::DateTextMode;
+use nativeview_dioxus::prelude::*;
+use nativeview_gauge::GaugeStyle;
+use nativeview_svg::{Svg, SvgPicture, SvgRow};
+use nativeview_svg_macros::svg_picture;
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, DateText, Gauge, Progress, Switch};
+use nativeview_widgets::WidgetFamily;
+use nativeview_widgets_dioxus::{
     press_action_for_domain, toggle_action_for_domain, use_widget_entry, widget_style,
 };
 
@@ -53,33 +53,33 @@ pub fn TodosWidget() -> Element {
 
     rsx! {
         Card {
-            nve_table: Some(widget_style().container_relative_shape().into()),
-            nve_style: TypedStyle::new()
+            nv_table: Some(widget_style().container_relative_shape().into()),
+            nv_style: TypedStyle::new()
                 .flex_col()
                 .gap(if compact { 6.0 } else { 4.0 })
                 .padding(10.0)
                 .width_pct(100.0)
                 .height_pct(100.0),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(6.0),
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .gap(6.0),
                     text {
-                        nve_table: widget_style().accentable(),
-                        nve_style: TypedStyle::new()
+                        nv_table: widget_style().accentable(),
+                        nv_style: TypedStyle::new()
                             .font_size(14.0)
                             .font_weight(700),
-                        "NVE Tasks"
+                        "NV Tasks"
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(12.0),
+                        nv_style: TypedStyle::new().font_size(12.0),
                         "{done_count}/{domain.todos.len()}"
                     }
                 }
@@ -96,15 +96,15 @@ pub fn TodosWidget() -> Element {
                 value: fraction,
                 total: 1.0,
                 accessibility_label: Some("Task completion".to_owned()),
-                nve_table: Some(widget_style().accentable().into()),
+                nv_table: Some(widget_style().accentable().into()),
             }
             view {
-                nve_table: widget_style().privacy_sensitive(),
-                nve_style: TypedStyle::new().flex_col().gap(4.0).width_pct(100.0),
+                nv_table: widget_style().privacy_sensitive(),
+                nv_style: TypedStyle::new().flex_col().gap(4.0).width_pct(100.0),
                 for item in domain.todos.iter().take(max_items) {
                     view {
                         key: "{item.id}",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .width_pct(100.0),
@@ -131,28 +131,28 @@ pub fn FocusWidget() -> Element {
 
     rsx! {
         Card {
-            nve_table: Some(widget_style().container_relative_shape().into()),
-            nve_style: TypedStyle::new()
+            nv_table: Some(widget_style().container_relative_shape().into()),
+            nv_style: TypedStyle::new()
                 .flex_col()
                 .gap(8.0)
                 .padding(12.0)
                 .width_pct(100.0)
                 .height_pct(100.0),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .align_items(FlexAlign::Center)
                     .gap(6.0),
                 view {
-                    nve_table: TableAttr::chain(
+                    nv_table: TableAttr::chain(
                         svg_icon_attr(CLOCK_ICON.clone(), accent),
                         widget_style().accentable().into(),
                     ),
-                    nve_style: TypedStyle::new().width_px(18.0).height_px(18.0),
+                    nv_style: TypedStyle::new().width_px(18.0).height_px(18.0),
                 }
                 text {
-                    nve_table: widget_style().accentable(),
-                    nve_style: TypedStyle::new().font_size(14.0).font_weight(700),
+                    nv_table: widget_style().accentable(),
+                    nv_style: TypedStyle::new().font_size(14.0).font_weight(700),
                     "Deep Focus"
                 }
             }
@@ -161,7 +161,7 @@ pub fn FocusWidget() -> Element {
                 target_epoch_s: domain.focus_end_s,
                 mode: DateTextMode::BoundedCountdown,
                 fallback: Some(format!("{remaining_m}m left")),
-                nve_style: TypedStyle::new().font_size(22.0).font_weight(700),
+                nv_style: TypedStyle::new().font_size(22.0).font_weight(700),
             }
             Progress {
                 counts_down: true,
@@ -169,7 +169,7 @@ pub fn FocusWidget() -> Element {
                 timer_end_s: domain.focus_end_s,
                 tint: Some(accent),
                 accessibility_label: Some("Focus timer".to_owned()),
-                nve_table: Some(widget_style().accentable().into()),
+                nv_table: Some(widget_style().accentable().into()),
             }
             Button {
                 variant: ButtonVariant::Primary,
@@ -191,38 +191,38 @@ pub fn StatusWidget() -> Element {
         snap.family,
         WidgetFamily::SystemSmall | WidgetFamily::AccessoryRectangular
     );
-    let title = if compact { "Status" } else { "NVE Status" };
+    let title = if compact { "Status" } else { "NV Status" };
     let accent = ColorRgba::rgba(16, 185, 129, 255);
     let cpu_frac = f32::from(domain.cpu_pct.min(100)) / 100.0;
     let bat_frac = f32::from(domain.battery_pct.min(100)) / 100.0;
 
     rsx! {
         Card {
-            nve_table: Some(widget_style().container_relative_shape().into()),
-            nve_style: TypedStyle::new()
+            nv_table: Some(widget_style().container_relative_shape().into()),
+            nv_style: TypedStyle::new()
                 .flex_col()
                 .gap(8.0)
                 .padding(12.0)
                 .width_pct(100.0)
                 .height_pct(100.0),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(6.0),
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0),
+                    nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0),
                     view {
-                        nve_table: TableAttr::chain(
+                        nv_table: TableAttr::chain(
                             svg_icon_attr(PULSE_ICON.clone(), accent),
                             widget_style().accentable().into(),
                         ),
-                        nve_style: TypedStyle::new().width_px(16.0).height_px(16.0),
+                        nv_style: TypedStyle::new().width_px(16.0).height_px(16.0),
                     }
                     text {
-                        nve_table: widget_style().accentable(),
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(700),
+                        nv_table: widget_style().accentable(),
+                        nv_style: TypedStyle::new().font_size(13.0).font_weight(700),
                         "{title}"
                     }
                 }
@@ -236,7 +236,7 @@ pub fn StatusWidget() -> Element {
                 }
             }
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceAround)
@@ -249,7 +249,7 @@ pub fn StatusWidget() -> Element {
                     label: Some("CPU".to_owned()),
                     value_text: Some(format!("{}%", domain.cpu_pct)),
                     tint: Some(accent),
-                    nve_table: Some(widget_style().accentable().into()),
+                    nv_table: Some(widget_style().accentable().into()),
                 }
                 Gauge {
                     value: bat_frac,
@@ -258,7 +258,7 @@ pub fn StatusWidget() -> Element {
                     style: GaugeStyle::CircularCapacity,
                     label: Some("Battery".to_owned()),
                     value_text: Some(format!("{}%", domain.battery_pct)),
-                    nve_table: Some(widget_style().accentable().into()),
+                    nv_table: Some(widget_style().accentable().into()),
                 }
             }
         }

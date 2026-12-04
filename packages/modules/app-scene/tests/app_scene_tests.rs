@@ -1,13 +1,13 @@
-//! Integration tests for `nve-app-scene`: `MemoryAppScene`, `ServiceSlots` (`SLOT_APP_SCENE`),
+//! Integration tests for `nativeview-app-scene`: `MemoryAppScene`, `ServiceSlots` (`SLOT_APP_SCENE`),
 //! Direct-FFI ops/client round-trip, event decoding, ingress validation, and debounce suppression.
 
 use std::sync::Arc;
 
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
-use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
-use nve_app_scene::{
+use nativeview_abi::{NvDirectEventSink, SurfaceId, SurfaceToken};
+use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
+use nativeview_app_scene::{
     box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
     decode_app_scene_surface_lifecycle, validate_badge, validate_flyout_reanchor_spec,
     validate_surface_key, validate_surface_open_spec, validate_title, AppPresence, AppSceneBackend,
@@ -16,9 +16,9 @@ use nve_app_scene::{
     SceneState, ScreenRect, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec, EVENT_PRESENCE_CHANGED,
     EVENT_SURFACE_LIFECYCLE, MAX_SURFACE_KEY_BYTES, MAX_WINDOW_TITLE_BYTES,
 };
-use nve_interop::SurfacePresentation;
-use nve_codec::{ByteWriter, NveEncode};
-use nve_host_services::{ServiceSlotsBuilder, SLOT_APP_SCENE};
+use nativeview_interop::SurfacePresentation;
+use nativeview_codec::{ByteWriter, NvEncode};
+use nativeview_host_services::{ServiceSlotsBuilder, SLOT_APP_SCENE};
 
 #[test]
 fn service_slots_and_direct_client_roundtrip() {
@@ -311,7 +311,7 @@ fn direct_event_decode_roundtrip() {
 
 #[test]
 fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: core::ptr::null_mut(),
         emit_fn: None,
     };
@@ -346,7 +346,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
         Size2f::new(320.0, 220.0),
     );
     assert_ne!(
-        flyout_spec.flags & nve_interop::WindowFlags::TRANSPARENT.bits(),
+        flyout_spec.flags & nativeview_interop::WindowFlags::TRANSPARENT.bits(),
         0
     );
 

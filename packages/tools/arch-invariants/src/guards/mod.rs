@@ -1,12 +1,12 @@
 //! Every repository guard, as one registry over a [`RepoIndex`].
 //!
 //! The invariant tests call the guards one by one with their own labels and ratchets; the
-//! registry runs all of them on any index, so a check over planned files (the `nve new module`
+//! registry runs all of them on any index, so a check over planned files (the `nv new module`
 //! round trip, `[INV:module-scaffold-roundtrip]`, on [`RepoIndex::overlaid`]) covers each guard
 //! automatically. A unit test keeps it complete: every `pub fn check_*` taking a `&RepoIndex` or a
 //! `&PackageGraph` must be registered.
 
-use nve_abi::policy::Policy;
+use nativeview_abi::policy::Policy;
 
 pub mod close_request;
 pub mod core_controls;
@@ -25,8 +25,8 @@ use crate::{
     RepoIndex, Violation,
 };
 
-/// Registry inputs the guard crate cannot name itself (the `nve_policy!` registry lives in
-/// `nve-cli`, above every module).
+/// Registry inputs the guard crate cannot name itself (the `nv_policy!` registry lives in
+/// `nativeview-cli`, above every module).
 pub struct GuardInputs<'a> {
     pub policies: &'a [&'a Policy],
 }

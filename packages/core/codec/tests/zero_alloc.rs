@@ -1,28 +1,28 @@
 //! Global-allocator verification proving `0` steady-state heap allocations for reused
-//! `ByteWriter` + `ByteReader` + `#[derive(NveCodec)]` encode/decode round-trips, thread-local
+//! `ByteWriter` + `ByteReader` + `#[derive(NvCodec)]` encode/decode round-trips, thread-local
 //! allocator isolation under background allocation noise, and bounded zero-byte DoS budgets.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nve_codec::{
+use nativeview_codec::{
     call_sync_decode, encode_f32_stack, read_flat_op_str_bytes, read_flat_op_str_words_into,
     try_with_stack_writer, validate_flat_op_str_words, with_stack_writer, write_flat_op_str_bytes,
-    write_flat_op_str_words, ByteReader, ByteTransport, ByteWriter, CodecError, NveCodec,
-    NveDecode, NveEncode, TransportError, DEFAULT_MAX_ITEMS,
+    write_flat_op_str_words, ByteReader, ByteTransport, ByteWriter, CodecError, NvCodec,
+    NvDecode, NvEncode, TransportError, DEFAULT_MAX_ITEMS,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NvCodec)]
 enum Kind {
     Ping = 1,
     Pong = 2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, NvCodec)]
 struct Header {
     kind: Kind,
     seq: u64,
@@ -57,7 +57,7 @@ fn steady_state_reused_codec_allocates_zero_bytes_under_background_alloc_noise()
     // Warm buffer once.
     writer.clear();
     hdr.encode(&mut writer).unwrap();
-    writer.write_str("nve-steady-state").unwrap();
+    writer.write_str("nv-steady-state").unwrap();
 
     let (decoded, allocs) = count_allocs(|| {
         let mut last = hdr;
@@ -65,12 +65,12 @@ fn steady_state_reused_codec_allocates_zero_bytes_under_background_alloc_noise()
             writer.clear();
             let cur = Header { seq: i, ..hdr };
             cur.encode(&mut writer).unwrap();
-            writer.write_str("nve-steady-state").unwrap();
+            writer.write_str("nv-steady-state").unwrap();
 
             let mut r = ByteReader::new(writer.as_slice());
             last = Header::decode(&mut r).unwrap();
             let label = r.read_str(64).unwrap();
-            assert_eq!(label, "nve-steady-state");
+            assert_eq!(label, "nv-steady-state");
             r.finish().unwrap();
         }
         last
@@ -176,7 +176,7 @@ fn counting_alloc_positive_probe_and_stack_writer_byte_transport_zero_alloc() {
             _service_id: u32,
             _method_id: u32,
             req: &[u8],
-            on_done: nve_codec::TransportDoneFn,
+            on_done: nativeview_codec::TransportDoneFn,
         ) {
             on_done(Ok(req));
         }

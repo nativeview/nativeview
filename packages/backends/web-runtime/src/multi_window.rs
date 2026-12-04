@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use nve_abi::SurfaceId;
-use nve_interop::{
+use nativeview_abi::SurfaceId;
+use nativeview_interop::{
     SurfacePresentation, WindowCommand, WindowDescriptor, WindowError, WindowLifecycleEvent,
     WindowManager,
 };
@@ -16,7 +16,7 @@ use nve_interop::{
 use crate::session::WebAppSession;
 
 /// Default `BroadcastChannel` name used to synchronize window state across browser windows.
-pub const DEFAULT_WINDOW_SYNC_CHANNEL: &str = "nve-window-sync-v1";
+pub const DEFAULT_WINDOW_SYNC_CHANNEL: &str = "nv-window-sync-v1";
 
 /// Validated specification for opening a secondary browser popup window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,11 +51,11 @@ impl PopupWindowSpec {
     }
 
     pub fn target_name(&self) -> String {
-        format!("nve-surface-{}", self.surface_id.raw())
+        format!("nv-surface-{}", self.surface_id.raw())
     }
 
     pub fn mount_root_id(&self) -> String {
-        format!("nve-popup-root-{}", self.surface_id.raw())
+        format!("nv-popup-root-{}", self.surface_id.raw())
     }
 
     pub fn format_window_features(&self) -> String {
@@ -308,8 +308,8 @@ mod tests {
         );
 
         let spec = PopupWindowSpec::new(SurfaceId::new(7, 0), "Panel", 480, 640).unwrap();
-        assert_eq!(spec.target_name(), "nve-surface-7");
-        assert_eq!(spec.mount_root_id(), "nve-popup-root-7");
+        assert_eq!(spec.target_name(), "nv-surface-7");
+        assert_eq!(spec.mount_root_id(), "nv-popup-root-7");
         assert_eq!(
             spec.format_window_features(),
             "popup=yes,width=480,height=640,resizable=yes,scrollbars=yes"

@@ -1,24 +1,24 @@
 //! Verification tests for:
 //! 1. Full 21-field Web ARIA parity (`visit_accessibility_attrs` == SSR HTML).
-//! 2. Declarative pointer capture (`data-nve-capture="primary"`, `WebEventState::capture_count`,
+//! 2. Declarative pointer capture (`data-nv-capture="primary"`, `WebEventState::capture_count`,
 //!    CSS touch-action/user-select reset) & disabled cursor CSS reset.
 //! 3. CSS Anchor Positioning (`anchor-name`, `position-anchor`, `position-area`,
 //!    `position-try-fallbacks`, UA popover/dialog reset, and JS fallback gating).
 
 use std::collections::BTreeMap;
 
-use nve_abi::{EventFlags, EventSet, InteractionEvent};
-use nve_backend_web::overlay_anchor::{
+use nativeview_abi::{EventFlags, EventSet, InteractionEvent};
+use nativeview_backend_web::overlay_anchor::{
     css_position_area, needs_js_anchor_fallback, should_reposition_overlay_anchors, write_overlay_anchor_css,
 };
-use nve_backend_web::{
+use nativeview_backend_web::{
     find_capture_target_in_chain, is_ancestor_disabled, resolve_pointerdown_dispatch,
     visit_accessibility_attrs, write_compositor_css, write_store_node_css, WebBackend,
-    WebEventState, ALL_ACCESSIBILITY_ATTRS, NVE_BASE_RESET_CSS,
+    WebEventState, ALL_ACCESSIBILITY_ATTRS, NV_BASE_RESET_CSS,
 };
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, RowPatch};
-use nve_tables::tables::{
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
+use nativeview_tables::tables::{
     register_core_tables, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
     AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Isolation, Layout, Overlay,
     OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position, Transform, Visual,
@@ -126,13 +126,13 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
 
 #[test]
 fn base_reset_css_pointer_capture_and_css_anchor_positioning_parity() {
-    assert!(NVE_BASE_RESET_CSS.contains(
-        ":where(button.nve:disabled,.nve[aria-disabled=\"true\"]){cursor:not-allowed}"
+    assert!(NV_BASE_RESET_CSS.contains(
+        ":where(button.nv:disabled,.nv[aria-disabled=\"true\"]){cursor:not-allowed}"
     ));
-    assert!(NVE_BASE_RESET_CSS.contains(
-        ":where([data-nve-capture=\"primary\"]){touch-action:none;user-select:none}"
+    assert!(NV_BASE_RESET_CSS.contains(
+        ":where([data-nv-capture=\"primary\"]){touch-action:none;user-select:none}"
     ));
-    assert!(NVE_BASE_RESET_CSS.contains(":where(dialog.nve,.nve[popover]){"));
+    assert!(NV_BASE_RESET_CSS.contains(":where(dialog.nv,.nv[popover]){"));
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -164,8 +164,8 @@ fn base_reset_css_pointer_capture_and_css_anchor_positioning_parity() {
     let mut web = WebBackend::new();
     web.commit(&store, &changes).unwrap();
     let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
-    assert!(ssr.contains("data-nve-capture=\"primary\""));
-    assert!(ssr.contains("data-nve-overlay=\"open\""));
+    assert!(ssr.contains("data-nv-capture=\"primary\""));
+    assert!(ssr.contains("data-nv-overlay=\"open\""));
 
     let mut unref_css = String::new();
     write_overlay_anchor_css(&store, unreferenced, &mut unref_css);
@@ -176,12 +176,12 @@ fn base_reset_css_pointer_capture_and_css_anchor_positioning_parity() {
 
     let mut anchor_css = String::new();
     write_overlay_anchor_css(&store, anchor, &mut anchor_css);
-    assert_eq!(anchor_css, "anchor-name:--nve-a-menu_trigger_1;");
+    assert_eq!(anchor_css, "anchor-name:--nv-a-menu_trigger_1;");
 
     let mut ov_css = String::new();
     write_overlay_anchor_css(&store, overlay, &mut ov_css);
     assert!(ov_css.contains("position:fixed;"));
-    assert!(ov_css.contains("position-anchor:--nve-a-menu_trigger_1;"));
+    assert!(ov_css.contains("position-anchor:--nv-a-menu_trigger_1;"));
     assert!(ov_css.contains("position-area:bottom span-right;"));
     // Centered placements span the whole track so narrow anchors never squeeze content.
     for (p, area) in [
@@ -241,7 +241,7 @@ fn disabled_capture_is_excluded_and_accessibility_escaping_clearing_and_root_mat
         (disabled_slider, escaped)
     };
 
-    // 1. Disabled capture target excluded from WebEventState and SSR `data-nve-capture`.
+    // 1. Disabled capture target excluded from WebEventState and SSR `data-nv-capture`.
     let mut ev_state = WebEventState::new();
     ev_state.sync(&store, &changes, |_, _, _| {});
     assert!(!ev_state.has_capture_primary(disabled_slider));
@@ -251,8 +251,8 @@ fn disabled_capture_is_excluded_and_accessibility_escaping_clearing_and_root_mat
     web.commit(&store, &changes).unwrap();
     let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
     assert!(
-        !ssr.contains("data-nve-capture=\"primary\""),
-        "disabled capture target must not emit data-nve-capture: {ssr}"
+        !ssr.contains("data-nv-capture=\"primary\""),
+        "disabled capture target must not emit data-nv-capture: {ssr}"
     );
     assert!(
         !ssr.contains("role=\"navigation\"") && !ssr.contains("aria-label=\"root-nav\""),
@@ -294,7 +294,7 @@ fn disabled_capture_is_excluded_and_accessibility_escaping_clearing_and_root_mat
 
     web.commit(&store, &changes).unwrap();
     let ssr2 = web.renderer().render_ssr(&store, NodeId::ROOT);
-    assert!(ssr2.contains("data-nve-capture=\"primary\""));
+    assert!(ssr2.contains("data-nv-capture=\"primary\""));
     assert!(!ssr2.contains("aria-label=\"Save"));
     assert!(!ssr2.contains("aria-controls="));
 }
@@ -393,7 +393,7 @@ fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_s
         tx.commit_into(&mut changes);
         (anchor_parent, anchor, overlay, unrelated)
     };
-    let mut targets = nve_abi::hash::HashMap::default();
+    let mut targets = nativeview_abi::hash::HashMap::default();
     targets.insert(overlay, anchor);
 
     // 1. Unrelated 120 Hz opacity / z_index / Transform MUST NOT force reflow!
@@ -439,9 +439,9 @@ fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_s
         false, true, true, &store, &changes, &targets
     ));
 
-    // 4. Web CSS stacking parity: no `position:relative` in `:where(.nve)`, `Position::Static` omitted,
+    // 4. Web CSS stacking parity: no `position:relative` in `:where(.nv)`, `Position::Static` omitted,
     //    `z_index: Some(0)` emitted, `z_index: None` omitted, `Isolation::Isolate` emitted, RowPatch `auto`/`static`.
-    assert!(!NVE_BASE_RESET_CSS.contains("position:relative"));
+    assert!(!NV_BASE_RESET_CSS.contains("position:relative"));
     {
         let mut tx = store.tx();
         tx.edit::<Layout>(unrelated).position(Position::Static);
@@ -463,10 +463,10 @@ fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_s
     patch.set(Visual::Z_INDEX, None);
     patch.set(Visual::ISOLATION, Isolation::Auto);
     let mut words = Vec::new();
-    nve_store::FlatResource::write_words(&patch, &mut words);
-    let view = nve_store::RowPatchView::from_words(&words).unwrap();
+    nativeview_store::FlatResource::write_words(&patch, &mut words);
+    let view = nativeview_store::RowPatchView::from_words(&words).unwrap();
     let mut pcss = String::new();
-    nve_backend_web::patch_css::write_row_patch_view_decls(view, Some(&store), &mut pcss);
+    nativeview_backend_web::patch_css::write_row_patch_view_decls(view, Some(&store), &mut pcss);
     assert!(pcss.contains("position:static;"), "patch static: {pcss}");
     assert!(pcss.contains("z-index:auto;"), "patch z-index:auto: {pcss}");
     assert!(pcss.contains("isolation:auto;"), "patch isolation:auto: {pcss}");
@@ -476,7 +476,7 @@ fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_s
 fn p1_1_overlay_exit_preserves_author_inline_styles() {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
-    use nve_backend_web::overlay_anchor::{
+    use nativeview_backend_web::overlay_anchor::{
         FALLBACK_STYLE_PROPS, apply_overlay_and_inline_style, needs_js_anchor_fallback,
     };
 
@@ -606,7 +606,7 @@ fn p1_1_overlay_exit_preserves_author_inline_styles() {
     assert_eq!(attr, Some("open"));
     assert_author_preserved(&style_map.borrow(), "clear anchor_id");
 
-    // 4. Detaching Overlay table preserves author inline styles and removes data-nve-overlay.
+    // 4. Detaching Overlay table preserves author inline styles and removes data-nv-overlay.
     fallback_active = true;
     seed_fallback(&mut style_map.borrow_mut());
     {
@@ -622,7 +622,7 @@ fn p1_1_overlay_exit_preserves_author_inline_styles() {
 
 #[test]
 fn unanchored_modal_emits_centered_inset_unless_explicit_insets_are_set() {
-    use nve_store::Length;
+    use nativeview_store::Length;
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

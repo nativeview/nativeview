@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-progress-web`: `ProgressWebSystem` SSR emission across
+//! Criterion micro-benchmarks for `nativeview-progress-web`: `ProgressWebSystem` SSR emission across
 //! 32 progress bars.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_progress::Progress;
-    use nve_progress_web::ProgressWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_progress::Progress;
+    use nativeview_progress_web::ProgressWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_progress_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

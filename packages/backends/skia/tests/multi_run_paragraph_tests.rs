@@ -5,14 +5,14 @@
 //! - Mixed LTR/RTL BiDi hit-testing (`"See مرحبا docs"`) and trailing-whitespace no-clamp.
 //! - Inherited `Typography`, `:hover` `StateRules`, inline `Link` click/cursor/focus ring.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{
     CursorKind, FocusModality, PixelBuffer, SkiaBackend, FOCUS_RING_COLOR,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, FontStyle, Interaction, Layout, StateRules, TextContent,
     TextDecoration, Typography, Visibility, Visual,
 };
@@ -122,8 +122,8 @@ fn multi_run_rich_paragraph_renders_colors_bg_decorations_and_hidden_space() {
     }
 
     {
-        use nve_backend_skia::gpu::GpuSurfaceBackend;
-        use nve_backend_skia::CpuSkiaSurface;
+        use nativeview_backend_skia::gpu::GpuSurfaceBackend;
+        use nativeview_backend_skia::CpuSkiaSurface;
         let mut surface = CpuSkiaSurface::new(520, 120).expect("cpu skia surface");
         surface
             .render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::WHITE, None)
@@ -457,7 +457,7 @@ fn explicit_rtl_base_direction_orders_mixed_latin_and_arabic_in_rtl_order() {
         tx.set_children(p, &[l, a]);
         tx.edit::<Layout>(p)
             .width(Length::points(280.0))
-            .direction(nve_tables::tables::Direction::Rtl);
+            .direction(nativeview_tables::tables::Direction::Rtl);
         tx.edit::<Typography>(p).font_size(16.0);
         tx.edit::<TextContent>(p).text("");
         tx.edit::<TextContent>(l).text("Hello ");
@@ -482,7 +482,7 @@ fn explicit_rtl_base_direction_orders_mixed_latin_and_arabic_in_rtl_order() {
 
 #[test]
 fn scroll_into_view_scrolls_ancestor_for_inline_link_and_supports_over_128_focused_runs() {
-    use nve_tables::tables::{Scroll, ScrollAxes};
+    use nativeview_tables::tables::{Scroll, ScrollAxes};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -584,7 +584,7 @@ fn scroll_into_view_scrolls_ancestor_for_inline_link_and_supports_over_128_focus
 
 #[test]
 fn in_place_paragraph_fast_path_handles_shadow_removal_concurrent_transform_and_clip_radius() {
-    use nve_tables::tables::{BoxShadow, BoxShadows, Overflow, Transform};
+    use nativeview_tables::tables::{BoxShadow, BoxShadows, Overflow, Transform};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -724,7 +724,7 @@ fn in_place_paragraph_fast_path_handles_shadow_removal_concurrent_transform_and_
 
 #[test]
 fn scroll_into_view_on_inline_target_uses_paragraph_box_as_transform_origin() {
-    use nve_tables::tables::{FlexDirection, Overflow, Scroll, ScrollAxes, Transform};
+    use nativeview_tables::tables::{FlexDirection, Overflow, Scroll, ScrollAxes, Transform};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -798,7 +798,7 @@ fn scroll_into_view_on_inline_target_uses_paragraph_box_as_transform_origin() {
 
 #[test]
 fn in_place_paragraph_z_index_change_resorts_stacking_context_without_dropping_resort() {
-    use nve_tables::tables::Position;
+    use nativeview_tables::tables::Position;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

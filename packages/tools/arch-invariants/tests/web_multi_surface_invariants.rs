@@ -4,10 +4,10 @@
 //! - `[INV:web-surface-event-ownership]`
 //! - `[INV:web-multi-surface-isolation]`
 
-use nve_arch_invariants::{assert_no_violations, repo_index, Violation};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, Violation};
 
 fn require_contains(
-    idx: &nve_arch_invariants::RepoIndex,
+    idx: &nativeview_arch_invariants::RepoIndex,
     rel: &str,
     needles: &[&str],
     reason: &str,
@@ -30,7 +30,7 @@ fn require_contains(
 }
 
 fn forbid_contains(
-    idx: &nve_arch_invariants::RepoIndex,
+    idx: &nativeview_arch_invariants::RepoIndex,
     rel: &str,
     needles: &[&str],
     reason: &str,
@@ -52,7 +52,7 @@ fn forbid_contains(
 }
 
 /// Enforces [INV:web-document-host]: multi-surface web documents coordinate through one
-/// `document.__nveHost` rendezvous record (`DOCUMENT_HOST_PROTOCOL`, shared append-only cascade,
+/// `document.__nvHost` rendezvous record (`DOCUMENT_HOST_PROTOCOL`, shared append-only cascade,
 /// typed byte channels, zero JSON).
 #[test]
 fn web_document_host_is_single_sourced_versioned_and_json_free() {
@@ -63,9 +63,9 @@ fn web_document_host_is_single_sourced_versioned_and_json_free() {
         "packages/backends/web/src/document_host/mod.rs",
         &[
             "pub const DOCUMENT_HOST_PROTOCOL: u32",
-            "pub const MOUNT_ROOT_ATTR: &str = \"data-nve-root\"",
-            "pub const MOUNT_ROOT_SELECTOR: &str = \"[data-nve-root]\"",
-            "pub const MOUNT_ROOT_SCOPE_ATTR: &str = \"data-nve-scope\"",
+            "pub const MOUNT_ROOT_ATTR: &str = \"data-nv-root\"",
+            "pub const MOUNT_ROOT_SELECTOR: &str = \"[data-nv-root]\"",
+            "pub const MOUNT_ROOT_SCOPE_ATTR: &str = \"data-nv-scope\"",
             "pub mod scope;",
         ],
         "[INV:web-document-host] document_host/mod.rs must define the versioned rendezvous protocol",
@@ -75,14 +75,14 @@ fn web_document_host_is_single_sourced_versioned_and_json_free() {
         idx,
         "packages/backends/web/src/document_host/wasm.rs",
         &[
-            "__nveHost",
-            "nve_document_host",
-            "nve_publish",
-            "nve_subscribe",
+            "__nvHost",
+            "nv_document_host",
+            "nv_publish",
+            "nv_subscribe",
             "fallbackStyles",
             "styleNonce",
         ],
-        "[INV:web-document-host] document_host/wasm.rs must coordinate via document.__nveHost typed byte channels",
+        "[INV:web-document-host] document_host/wasm.rs must coordinate via document.__nvHost typed byte channels",
         &mut violations,
     );
     require_contains(
@@ -108,7 +108,7 @@ fn web_document_host_is_single_sourced_versioned_and_json_free() {
         );
     }
     assert_no_violations(
-        "Multi-surface web documents coordinate via document.__nveHost ([INV:web-document-host])",
+        "Multi-surface web documents coordinate via document.__nvHost ([INV:web-document-host])",
         &violations,
     );
 }
@@ -168,7 +168,7 @@ fn web_key_arbitration_is_child_first_and_reentrancy_safe() {
 }
 
 /// Enforces [INV:web-surface-event-ownership]: every root listener and DOM lookup checks
-/// `[data-nve-root]` ownership (`owned_target`, `find_owned_by_id`, `MOUNT_ROOT_SELECTOR`).
+/// `[data-nv-root]` ownership (`owned_target`, `find_owned_by_id`, `MOUNT_ROOT_SELECTOR`).
 #[test]
 fn web_surface_event_ownership_enforces_mount_root_boundaries() {
     let idx = repo_index();
@@ -210,7 +210,7 @@ fn web_surface_event_ownership_enforces_mount_root_boundaries() {
         &mut violations,
     );
     assert_no_violations(
-        "Every root listener and lookup enforces [data-nve-root] target ownership ([INV:web-surface-event-ownership])",
+        "Every root listener and lookup enforces [data-nv-root] target ownership ([INV:web-surface-event-ownership])",
         &violations,
     );
 }
@@ -264,14 +264,14 @@ fn web_multi_surface_isolation_scopes_ids_anchors_and_persistence() {
         idx,
         "packages/modules/island/src/lib.rs",
         &["pub fn island_storage_key(", "pub enum IslandState"],
-        "[INV:web-multi-surface-isolation] nve-island must isolate storage keys and lifecycle transitions",
+        "[INV:web-multi-surface-isolation] nativeview-island must isolate storage keys and lifecycle transitions",
         &mut violations,
     );
     require_contains(
         idx,
         "packages/modules/island/web/src/lib.rs",
-        &["MOUNT_ROOT_SCOPE_ATTR", "data-nve-island-host"],
-        "[INV:web-multi-surface-isolation] nve-island-web must stamp MOUNT_ROOT_SCOPE_ATTR and non-colliding host attr",
+        &["MOUNT_ROOT_SCOPE_ATTR", "data-nv-island-host"],
+        "[INV:web-multi-surface-isolation] nativeview-island-web must stamp MOUNT_ROOT_SCOPE_ATTR and non-colliding host attr",
         &mut violations,
     );
     require_contains(

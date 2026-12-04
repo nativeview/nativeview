@@ -1,16 +1,16 @@
-//! Hostile `NVE2` resource ingress: first-patch static-table kind checks on fresh replicas and
+//! Hostile `NV02` resource ingress: first-patch static-table kind checks on fresh replicas and
 //! per-edge cycle-check budgeting over dense resource DAGs.
 
 use crate::wire::{Op, WireDecoder, WireEncoder, WireError, MAGIC, VERSION};
 use crate::{
-    ChangeSet, FlatResource, NodeId, NodeStore, NveTable, Res, ResourceId, ValidatedWords,
+    ChangeSet, FlatResource, NodeId, NodeStore, NvTable, Res, ResourceId, ValidatedWords,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WireBlob(u32);
 
 impl FlatResource for WireBlob {
-    const KIND: nve_abi::Key64 = nve_abi::Key64::of("test.wire_res.blob");
+    const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.wire_res.blob");
     type View<'a> = u32;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -25,11 +25,11 @@ impl FlatResource for WireBlob {
     }
 }
 
-const OTHER_KIND: nve_abi::Key64 = nve_abi::Key64::of("test.wire_res.other");
+const OTHER_KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("test.wire_res.other");
 
 #[allow(dead_code)]
-#[derive(crate::NveTable)]
-#[nve_table(name = "test.wire_res.holder", storage = "sparse", flags = "publish")]
+#[derive(crate::NvTable)]
+#[nv_table(name = "test.wire_res.holder", storage = "sparse", flags = "publish")]
 struct BlobHolder {
     #[effect(paint)]
     blob: Res<WireBlob>,

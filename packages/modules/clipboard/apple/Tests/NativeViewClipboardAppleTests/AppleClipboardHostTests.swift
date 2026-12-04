@@ -1,0 +1,96 @@
+import CNvAbi
+import Darwin
+import Foundation
+import NativeViewClipboardApple
+import NativeViewHost
+import XCTest
+
+final class AppleClipboardHostTests: XCTestCase {
+    private let surface = NvSurfaceToken(surface_id: 1, reload_gen: 1)
+
+    func testNamedPasteboardRoundTripLargeUtf8EmptyNulAndAsync() throws {
+        let pbName = "io.github.nativeview.test.clipboard.apple.\(getpid()).\(UUID().uuidString)"
+        let host = AppleClipboardHost(pasteboardName: pbName)
+
+        try host.clear(surface: surface)
+        XCTAssertFalse(try host.hasText(surface: surface))
+        XCTAssertNil(try host.readText(surface: surface))
+
+        // >20 KiB UTF-8 + emoji + BOM round-trip through the canonical C/ObjC core.
+        let large = String(repeating: "A", count: 20_480) + "-apple-core-🚀-\u{FEFF}"
+        try host.writeText(surface: surface, text: large)
+        XCTAssertTrue(try host.hasText(surface: surface))
+        XCTAssertEqual(try host.readText(surface: surface), large)
+
+        // Empty string: readText returns Some(""), hasText returns false on macOS.
+        try host.writeText(surface: surface, text: "")
+        XCTAssertEqual(try host.readText(surface: surface), "")
+        #if os(macOS)
+        XCTAssertFalse(try host.hasText(surface: surface))
+        #endif
+
+        // Embedded NUL byte rejected with ModStatus.invalidArg.
+        XCTAssertThrowsError(try host.writeText(surface: surface, text: "abc\0def")) { err in
+            guard case DirectError.status(let code) = err else {
+                XCTFail("Expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+
+        // Async writeTextAsync + readTextAsync round-trip.
+        final class WriteBox: @unchecked Sendable { var result: Result<Void, DirectError>? }
+        final class ReadBox: @unchecked Sendable { var result: Result<String?, DirectError>? }
+        let writeBox = WriteBox()
+        let writeExp = expectation(description: "writeTextAsync")
+        host.writeTextAsync(surface: surface, requestId: 10, text: "async-write-ok-🚀") { res in
+            writeBox.result = res
+            writeExp.fulfill()
+        }
+        wait(for: [writeExp], timeout: 2.0)
+        if case .failure(let err) = writeBox.result {
+            XCTFail("writeTextAsync failed: \(err)")
+        }
+
+        let readBox = ReadBox()
+        let readExp = expectation(description: "readTextAsync")
+        host.readTextAsync(surface: surface, requestId: 11) { res in
+            readBox.result = res
+            readExp.fulfill()
+        }
+        wait(for: [readExp], timeout: 2.0)
+        if case .success(let got) = readBox.result {
+            XCTAssertEqual(got, "async-write-ok-🚀")
+        } else {
+            XCTFail("readTextAsync failed: \(String(describing: readBox.result))")
+        }
+
+        // Async writeTextAsync rejects embedded NUL via completion(.failure(.status(invalidArg))).
+        let badWriteBox = WriteBox()
+        let badWriteExp = expectation(description: "writeTextAsync NUL")
+        host.writeTextAsync(surface: surface, requestId: 12, text: "bad\0nul") { res in
+            badWriteBox.result = res
+            badWriteExp.fulfill()
+        }
+        wait(for: [badWriteExp], timeout: 2.0)
+        if case .failure(.status(let code)) = badWriteBox.result {
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        } else {
+            XCTFail("Expected invalidArg, got \(String(describing: badWriteBox.result))")
+        }
+
+        // Tombstone cancellation suppresses both readTextAsync and writeTextAsync.
+        final class FlagBox: @unchecked Sendable { var called = false }
+        let flag = FlagBox()
+        host.cancel(surface: surface, requestId: 77)
+        host.writeTextAsync(surface: surface, requestId: 77, text: "cancelled") { _ in flag.called = true }
+        host.cancel(surface: surface, requestId: 78)
+        host.readTextAsync(surface: surface, requestId: 78) { _ in flag.called = true }
+        XCTAssertFalse(flag.called)
+        XCTAssertEqual(try host.readText(surface: surface), "async-write-ok-🚀")
+
+        try host.clear(surface: surface)
+        XCTAssertFalse(try host.hasText(surface: surface))
+        XCTAssertNil(try host.readText(surface: surface))
+    }
+}

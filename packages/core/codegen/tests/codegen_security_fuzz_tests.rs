@@ -1,14 +1,14 @@
 mod common;
 
 use common::specs::{assert_balanced_delimiters, EMBEDDED_SWITCH_SPEC};
-use nve_codegen::{
+use nativeview_codegen::{
     export_compose, export_flutter, export_nitro_ui, export_rn, export_swiftui,
     export_web_component, import_rn_source, parse_hybrid_rust_spec, parse_rn_spec,
 };
 
 #[test]
 fn naming_escapers_neutralize_interpolation_quotes_and_comment_breakout() {
-    use nve_codegen::naming::{
+    use nativeview_codegen::naming::{
         escape_c_like_string, escape_dart_single_quoted_string, escape_kotlin_string,
         escape_ts_single_quoted, format_float_literal, sanitize_block_comment,
         sanitize_single_line_comment,
@@ -50,16 +50,16 @@ fn naming_escapers_neutralize_interpolation_quotes_and_comment_breakout() {
 fn export_and_import_neutralize_string_interpolation_and_comment_breakout() {
     let mut file = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "dev.nve.components")]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.components")]
 pub mod adversarial {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum Mode {
         Alpha = 0,
         Beta = 1,
     }
 
-    #[nve_hybrid_view(name = "AdversarialWidget")]
+    #[nv_hybrid_view(name = "AdversarialWidget")]
     pub trait AdversarialWidgetSpec {
         #[prop(default = "$HOME/${System.exit(1)} it's \\ \"quoted\" \\(swift)\nnext\r\tline")]
         fn template_text(&self) -> String;
@@ -171,7 +171,7 @@ pub mod adversarial {
         .output()
         .is_ok_and(|o| o.status.success())
     {
-        let tmp = std::env::temp_dir().join(format!("nve_codegen_adversarial_tm_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("nv_codegen_adversarial_tm_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         tm.write_to_dir(&tmp).unwrap();
         let out = std::process::Command::new("clang++")
@@ -190,7 +190,7 @@ pub mod adversarial {
 
 #[test]
 fn fuzz_rn_lexer_and_parser_never_panic_on_adversarial_and_truncated_inputs() {
-    use nve_codegen::frontend::rn_spec::lexer::tokenize;
+    use nativeview_codegen::frontend::rn_spec::lexer::tokenize;
 
     for (byte_idx, _) in EMBEDDED_SWITCH_SPEC.char_indices() {
         let prefix = &EMBEDDED_SWITCH_SPEC[..byte_idx];

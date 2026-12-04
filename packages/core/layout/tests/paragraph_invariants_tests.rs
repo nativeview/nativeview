@@ -1,15 +1,15 @@
 //! Core layout & store invariants for multi-run inline attributed paragraphs:
 //! - `[INV:inline-zero-boxes]`: Inline nodes have zero Taffy boxes and zero layout rects.
-//! - `[INV:inline-wire-determinism]`: Direct vs `NVE2` wire replay produces bit-identical
-//!   `NodeRow::flags`, `NveParagraphSpan`s, and `NveTextRun`s across `box <-> inline` reparenting.
+//! - `[INV:inline-wire-determinism]`: Direct vs `NV02` wire replay produces bit-identical
+//!   `NodeRow::flags`, `NvParagraphSpan`s, and `NvTextRun`s across `box <-> inline` reparenting.
 //! - `[INV:paragraph-run-partition]`: Every live paragraph's runs partition `0..text_len` on UTF-8
 //!   char boundaries with live `node_id`s and valid `font_family` ranges.
 
-use nve_engine::Viewport;
-use nve_layout::{paragraph_runs, paragraph_text_str, InheritedText, ParagraphStore, TaffyStoreLayout};
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nativeview_layout::{paragraph_runs, paragraph_text_str, InheritedText, ParagraphStore, TaffyStoreLayout};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, CursorKind, Display, Interaction, Layout, TextContent, Typography,
     Visibility, Visual,
 };
@@ -147,7 +147,7 @@ fn inline_wire_determinism_across_box_and_inline_reparenting() {
         enc.encode(src_store, src_changes, &mut wire_buf);
         {
             let mut tx = dst_store.tx();
-            dec.apply(&mut tx, &wire_buf).expect("NVE2 decode");
+            dec.apply(&mut tx, &wire_buf).expect("NV02 decode");
             tx.commit_into(dst_changes);
         }
         src_paras.sync_changes(src_store, src_changes, InheritedText::default(), None, false);
@@ -158,7 +158,7 @@ fn inline_wire_determinism_across_box_and_inline_reparenting() {
             assert_eq!(
                 src_store.id_at(idx).is_some_and(|id| src_store.is_inline(id)),
                 dst_store.id_at(idx).is_some_and(|id| dst_store.is_inline(id)),
-                "frame {frame} slot {idx} INLINE flag diverged across NVE2"
+                "frame {frame} slot {idx} INLINE flag diverged across NV02"
             );
         }
         assert_eq!(src_paras.spans(), dst_paras.spans());
@@ -318,18 +318,18 @@ fn compile_paragraph_refreshes_relocated_str_arena_offsets_when_hashes_match() {
     assert_eq!(paragraph_text_str(&view), "a");
     let runs = paragraph_runs(&view);
     assert_eq!(runs.len(), 1);
-    assert_eq!(nve_layout::run_font_family(&view, &runs[0]), "Mono");
+    assert_eq!(nativeview_layout::run_font_family(&view, &runs[0]), "Mono");
     assert_run_partition_invariant(&store, &paras);
 }
 
 #[test]
 fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
     let mut store = NodeStore::new();
-    store.set_realization_order(nve_tables::tables::core_realization_order());
+    store.set_realization_order(nativeview_tables::tables::core_realization_order());
     let mut changes = ChangeSet::default();
 
-    #[derive(nve_store::NveTable)]
-    #[nve_table(
+    #[derive(nativeview_store::NvTable)]
+    #[nv_table(
         name = "test.no_inline_replaced_host",
         storage = "sparse",
         flags = "publish | no_inline_context"

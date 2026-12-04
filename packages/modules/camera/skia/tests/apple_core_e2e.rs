@@ -1,5 +1,5 @@
-//! Live macOS end-to-end verification of `NveCameraAppleCore` (`nve-camera`) + `CameraFrameHub` +
-//! `CameraSkiaSystem` + real `skia-metal` Ganesh rendering + Direct-FFI `NveModCameraHostOps`
+//! Live macOS end-to-end verification of `NativeViewCameraAppleCore` (`nativeview-camera`) + `CameraFrameHub` +
+//! `CameraSkiaSystem` + real `skia-metal` Ganesh rendering + Direct-FFI `NvModCameraHostOps`
 //! round-trips + `AVAssetWriter` pause/resume MP4 recording & cancel cleanup.
 
 #![cfg(target_os = "macos")]
@@ -9,24 +9,24 @@ use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    ColorRgba, DirectHostRegistry, HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId,
-    SurfaceToken, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+use nativeview_abi::{
+    ColorRgba, DirectHostRegistry, HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId,
+    SurfaceToken, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
-use nve_backend_skia::{
+use nativeview_backend_skia::{
     CpuSkiaSurface, GpuBackendKind, GpuContextLossReason, GpuSurface, GpuSurfaceBackend,
     GpuSurfaceConfig, PixelBuffer, SkiaBackend,
 };
-use nve_camera::{
+use nativeview_camera::{
     decode_camera_session_state_changed, AppleCameraRecorder, CameraFrameProcessor,
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
     CameraSessionState, CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient, FrameLease,
-    NativeCamera, EVENT_SESSION_STATE_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
+    NativeCamera, EVENT_SESSION_STATE_CHANGED, NV_MOD_CAMERA_SERVICE_ID,
 };
-use nve_camera_skia::{register_camera_skia, CameraFrameHub};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, Position, Visual};
+use nativeview_camera_skia::{register_camera_skia, CameraFrameHub};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Position, Visual};
 
 const PIX_FMT_32_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 const PIX_FMT_420F: u32 = u32::from_be_bytes(*b"420f");
@@ -280,7 +280,7 @@ fn apple_core_zero_copy_cvpixelbuffer_metal_preview_and_exact_refcount_teardown(
                 .apple_core()
                 .emit_cv_pixel_buffer(5, pb, 16_666_667, 0, false)
         };
-        assert_eq!(rc, NveModStatus::Ok, "{label} emit_cv_pixel_buffer");
+        assert_eq!(rc, NvModStatus::Ok, "{label} emit_cv_pixel_buffer");
         assert!(
             wakes.load(Ordering::Relaxed) > wakes_before,
             "{label} FrameWaker must fire on frame publish"
@@ -379,42 +379,42 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
 
     assert_eq!(
         client.list_formats("nonexistent-device-404"),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
-    assert_eq!(client.set_zoom(999_999, 2.0), Err(NveModStatus::NotFound));
+    assert_eq!(client.set_zoom(999_999, 2.0), Err(NvModStatus::NotFound));
     assert_eq!(
         client.set_torch(999_999, CameraTorchMode::On),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
-    assert_eq!(client.focus_point(999_999, 1.5, 0.5), Err(NveModStatus::InvalidArg));
-    assert_eq!(client.focus_point(999_999, 0.5, 0.5), Err(NveModStatus::NotFound));
-    assert_eq!(client.set_exposure_bias(999_999, 0.5), Err(NveModStatus::NotFound));
-    assert_eq!(client.ramp_zoom(999_999, 2.0, 1.5), Err(NveModStatus::NotFound));
-    assert_eq!(client.ramp_zoom(999_999, 0.0, 1.5), Err(NveModStatus::InvalidArg));
-    assert_eq!(client.cancel_zoom_ramp(999_999), Err(NveModStatus::NotFound));
+    assert_eq!(client.focus_point(999_999, 1.5, 0.5), Err(NvModStatus::InvalidArg));
+    assert_eq!(client.focus_point(999_999, 0.5, 0.5), Err(NvModStatus::NotFound));
+    assert_eq!(client.set_exposure_bias(999_999, 0.5), Err(NvModStatus::NotFound));
+    assert_eq!(client.ramp_zoom(999_999, 2.0, 1.5), Err(NvModStatus::NotFound));
+    assert_eq!(client.ramp_zoom(999_999, 0.0, 1.5), Err(NvModStatus::InvalidArg));
+    assert_eq!(client.cancel_zoom_ramp(999_999), Err(NvModStatus::NotFound));
     assert_eq!(
         client.set_manual_exposure(999_999, 200.0, 10_000_000),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         client.set_manual_exposure(999_999, 0.0, 10_000_000),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         client.set_white_balance(999_999, CameraWhiteBalanceMode::Auto, 5500.0, 0.0),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
     assert_eq!(
         client.set_white_balance(999_999, CameraWhiteBalanceMode::Manual, -1.0, 0.0),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         client.set_3a_lock(999_999, true, true, false),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
-    assert_eq!(client.pause_recording(999_999), Err(NveModStatus::NotFound));
-    assert_eq!(client.resume_recording(999_999), Err(NveModStatus::NotFound));
-    assert_eq!(client.close_session(999_999), Err(NveModStatus::NotFound));
+    assert_eq!(client.pause_recording(999_999), Err(NvModStatus::NotFound));
+    assert_eq!(client.resume_recording(999_999), Err(NvModStatus::NotFound));
+    assert_eq!(client.close_session(999_999), Err(NvModStatus::NotFound));
 
     // Verify AppleCameraRecorder checked volume free-space query & NativeCamera FrameProcessor wiring.
     let avail = AppleCameraRecorder::volume_available_bytes(
@@ -439,7 +439,7 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
     let pb = create_quadrant_cv_pixel_buffer(64, 64, PIX_FMT_420F);
     // SAFETY: `pb` is a live `CVPixelBufferRef`.
     let rc = unsafe { camera.apple_core().emit_cv_pixel_buffer(7, pb, 1_000_000, 0, false) };
-    assert_eq!(rc, NveModStatus::Ok);
+    assert_eq!(rc, NvModStatus::Ok);
     assert_eq!(seen.load(Ordering::Relaxed), 1);
     assert_eq!(camera.processed_frames(), 1);
     assert_eq!(camera.in_flight_frames(), 0);
@@ -450,7 +450,7 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
 
 #[test]
 fn apple_core_avassetwriter_pause_resume_pts_offset_and_cancel_cleanup() {
-    let tmp = std::env::temp_dir().join(format!("nve-cam-rs-rec-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-cam-rs-rec-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("mkdir");
     let out_path = tmp.join("pause_resume.mp4");
@@ -532,12 +532,12 @@ unsafe extern "C" fn capture_direct_event(
     len: usize,
 ) -> i32 {
     if ctx.is_null() {
-        return NveModStatus::InvalidArg.as_i32();
+        return NvModStatus::InvalidArg.as_i32();
     }
     // SAFETY: `ctx` is a pinned `Mutex<Vec<CapturedCameraEvent>>` live for the test.
     let log = unsafe { &*(ctx as *const Mutex<Vec<CapturedCameraEvent>>) };
     let payload = if len > 0 && !ptr.is_null() {
-        // SAFETY: Valid read-only byte slice from `NveCameraAppleCore`.
+        // SAFETY: Valid read-only byte slice from `NativeViewCameraAppleCore`.
         unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec()
     } else {
         Vec::new()
@@ -550,13 +550,13 @@ unsafe extern "C" fn capture_direct_event(
             event_id,
             payload,
         });
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 #[test]
 fn apple_core_surface_scoped_teardown_and_per_surface_event_routing() {
     let events = Box::new(Mutex::new(Vec::<CapturedCameraEvent>::new()));
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*events as *const Mutex<Vec<CapturedCameraEvent>>)
             .cast_mut()
             .cast(),
@@ -565,10 +565,10 @@ fn apple_core_surface_scoped_teardown_and_per_surface_event_routing() {
 
     let camera = NativeCamera::with_event_sink(sink);
     let owned_ops = camera.to_owned_host_ops();
-    assert_eq!(owned_ops.ops().reserved, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED);
+    assert_eq!(owned_ops.ops().reserved, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED);
     assert!(
         owned_ops.ops().on_surface_teardown.is_some(),
-        "NveCameraAppleCore must wire on_surface_teardown"
+        "NativeViewCameraAppleCore must wire on_surface_teardown"
     );
 
     let surf_a = SurfaceToken::new(SurfaceId::new(101, 0), 1);
@@ -583,9 +583,9 @@ fn apple_core_surface_scoped_teardown_and_per_surface_event_routing() {
     assert_ne!(sid_a, sid_b);
 
     // Cross-surface isolation: surface B cannot mutate or close surface A's session.
-    assert_eq!(client_b.set_active(sid_a, true), Err(NveModStatus::NotFound));
-    assert_eq!(client_b.close_session(sid_a), Err(NveModStatus::NotFound));
-    assert_eq!(client_a.set_active(sid_b, true), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.set_active(sid_a, true), Err(NvModStatus::NotFound));
+    assert_eq!(client_b.close_session(sid_a), Err(NvModStatus::NotFound));
+    assert_eq!(client_a.set_active(sid_b, true), Err(NvModStatus::NotFound));
 
     // Null surface teardown must be a no-op and leave both sessions alive.
     owned_ops.notify_surface_teardown(SurfaceToken::NULL);
@@ -594,16 +594,16 @@ fn apple_core_surface_scoped_teardown_and_per_surface_event_routing() {
 
     // Tearing down `surf_a` closes ONLY `sid_a` and leaves `sid_b` untouched.
     owned_ops.notify_surface_teardown(surf_a);
-    assert_eq!(client_a.set_active(sid_a, false), Err(NveModStatus::NotFound));
-    assert_eq!(client_a.close_session(sid_a), Err(NveModStatus::NotFound));
+    assert_eq!(client_a.set_active(sid_a, false), Err(NvModStatus::NotFound));
+    assert_eq!(client_a.close_session(sid_a), Err(NvModStatus::NotFound));
     assert_eq!(client_b.set_active(sid_b, false), Ok(()));
 
     // Verify global `DirectHostRegistry::notify_surface_teardown(surf_b)` tears down `sid_b`.
     let reg_status = owned_ops.register_global();
-    assert_eq!(reg_status, NveModStatus::Ok);
+    assert_eq!(reg_status, NvModStatus::Ok);
     DirectHostRegistry::global().notify_surface_teardown(surf_b);
     owned_ops.unregister_global();
-    assert_eq!(client_b.close_session(sid_b), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.close_session(sid_b), Err(NvModStatus::NotFound));
 
     // Clear sink before dropping `events` so core teardown never touches freed test state.
     camera.set_event_sink(None);
@@ -612,7 +612,7 @@ fn apple_core_surface_scoped_teardown_and_per_surface_event_routing() {
     let state_events: Vec<(SurfaceToken, u32, CameraSessionState)> = captured
         .iter()
         .filter(|e| {
-            e.service_id == NVE_MOD_CAMERA_SERVICE_ID && e.event_id == EVENT_SESSION_STATE_CHANGED
+            e.service_id == NV_MOD_CAMERA_SERVICE_ID && e.event_id == EVENT_SESSION_STATE_CHANGED
         })
         .map(|e| {
             let ev = decode_camera_session_state_changed(&e.payload).expect("decode state");

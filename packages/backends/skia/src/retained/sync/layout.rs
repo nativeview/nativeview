@@ -1,9 +1,9 @@
 //! O(changed) subtree-scoped incremental `LAYOUT` delta sync for [`super::CompositorScene`].
 
-use nve_abi::NodeId;
-use nve_layout::{InspectorHeatTracker, StackingNodeRole, StoreLayoutEngine};
-use nve_store::ChangeSet;
-use nve_tables::semantics::is_subtree_closed_overlay;
+use nativeview_abi::NodeId;
+use nativeview_layout::{InspectorHeatTracker, StackingNodeRole, StoreLayoutEngine};
+use nativeview_store::ChangeSet;
+use nativeview_tables::semantics::is_subtree_closed_overlay;
 
 use super::SkiaStackingStyleSource;
 use crate::retained::{

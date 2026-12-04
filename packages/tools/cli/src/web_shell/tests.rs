@@ -34,7 +34,7 @@ version = "0.2.130"
 #[test]
 fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_manifest() {
     let root = std::env::temp_dir().join(format!(
-        "nve-cli-web-shell-stage-test-{}",
+        "nv-cli-web-shell-stage-test-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&root);
@@ -43,13 +43,13 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     let stage_dropped = root.join(".dev.staging-dropped");
     for stage in [&stage1, &stage2, &stage_dropped] {
         fs::create_dir_all(stage.join("snippets/s1")).unwrap();
-        fs::write(stage.join("nve_web_shell.js"), "export default 1;\n").unwrap();
-        fs::write(stage.join("nve_web_shell_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        fs::write(stage.join("nativeview_web_shell.js"), "export default 1;\n").unwrap();
+        fs::write(stage.join("nativeview_web_shell_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
         fs::write(stage.join("snippets/s1/a.js"), "export const x = 2;\n").unwrap();
     }
     // Precompressed derivatives must not alter the bundle hash.
-    fs::write(stage2.join("nve_web_shell_bg.wasm.br"), b"compressed").unwrap();
-    fs::write(stage2.join("nve_web_shell_bg.wasm.gz"), b"gzipped").unwrap();
+    fs::write(stage2.join("nativeview_web_shell_bg.wasm.br"), b"compressed").unwrap();
+    fs::write(stage2.join("nativeview_web_shell_bg.wasm.gz"), b"gzipped").unwrap();
 
     let h1 = hash_staged_bundle_dir(&stage1).unwrap();
     let h2 = hash_staged_bundle_dir(&stage2).unwrap();
@@ -74,13 +74,13 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     let published1 = publish_staged_bundle(staged1, &out_dir).unwrap();
     assert_eq!(published1, out_dir.join(&h1));
     assert!(!stage1.exists(), "staging dir moved into out_dir/<hash>");
-    assert!(published1.join("nve_web_shell.js").is_file());
-    assert!(published1.join("nve_web_shell_bg.wasm").is_file());
+    assert!(published1.join("nativeview_web_shell.js").is_file());
+    assert!(published1.join("nativeview_web_shell_bg.wasm").is_file());
     let manifest1: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(
         manifest1["js"].as_str(),
-        Some(format!("{h1}/nve_web_shell.js").as_str())
+        Some(format!("{h1}/nativeview_web_shell.js").as_str())
     );
 
     // Re-publishing an identical hash is idempotent and removes the duplicate stage dir.
@@ -92,8 +92,8 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
     // Publishing a new hash atomically updates manifest.json and prunes the old hash dir.
     let stage3 = root.join(".dev.staging-3");
     fs::create_dir_all(stage3.join("snippets/s1")).unwrap();
-    fs::write(stage3.join("nve_web_shell.js"), "export default 2;\n").unwrap();
-    fs::write(stage3.join("nve_web_shell_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    fs::write(stage3.join("nativeview_web_shell.js"), "export default 2;\n").unwrap();
+    fs::write(stage3.join("nativeview_web_shell_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
     fs::write(stage3.join("snippets/s1/a.js"), "export const x = 3;\n").unwrap();
     let staged3 = StagedWebShellBundle::from_existing_stage_dir(stage3.clone()).unwrap();
     let h3 = staged3.hash().to_owned();
@@ -101,7 +101,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
 
     let published3 = publish_staged_bundle(staged3, &out_dir).unwrap();
     assert_eq!(published3, out_dir.join(&h3));
-    assert!(published3.join("nve_web_shell.js").is_file());
+    assert!(published3.join("nativeview_web_shell.js").is_file());
     assert!(
         !out_dir.join(&h1).exists(),
         "stale hash dir must be pruned after manifest.json update"
@@ -110,7 +110,7 @@ fn publish_staged_bundle_is_atomic_cleans_dropped_stages_and_prunes_stale_after_
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(
         manifest3["wasm"].as_str(),
-        Some(format!("{h3}/nve_web_shell_bg.wasm").as_str())
+        Some(format!("{h3}/nativeview_web_shell_bg.wasm").as_str())
     );
 
     let _ = fs::remove_dir_all(&root);
@@ -139,7 +139,7 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
 
     let meta = cargo_env::load_cargo_metadata(None).expect("load workspace metadata");
     let temp_root = std::env::temp_dir().join(format!(
-        "nve-cli-real-web-shell-dev-{}",
+        "nv-cli-real-web-shell-dev-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&temp_root);
@@ -162,12 +162,12 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
         publish_staged_bundle(staged, &out_dir).expect("publish_staged_bundle must succeed");
     assert_eq!(published, out_dir.join(&expected_hash));
     assert!(
-        published.join("nve_web_shell.js").is_file(),
+        published.join("nativeview_web_shell.js").is_file(),
         "expected JS glue in {}",
         published.display()
     );
-    let wasm_bytes = fs::read(published.join("nve_web_shell_bg.wasm"))
-        .expect("read published nve_web_shell_bg.wasm");
+    let wasm_bytes = fs::read(published.join("nativeview_web_shell_bg.wasm"))
+        .expect("read published nativeview_web_shell_bg.wasm");
     assert!(
         wasm_bytes.starts_with(b"\0asm"),
         "published WASM artifact must carry valid WebAssembly magic header"
@@ -179,11 +179,11 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
         serde_json::from_str(&manifest_raw).expect("parse manifest.json");
     assert_eq!(
         manifest["js"].as_str(),
-        Some(format!("{expected_hash}/nve_web_shell.js").as_str())
+        Some(format!("{expected_hash}/nativeview_web_shell.js").as_str())
     );
     assert_eq!(
         manifest["wasm"].as_str(),
-        Some(format!("{expected_hash}/nve_web_shell_bg.wasm").as_str())
+        Some(format!("{expected_hash}/nativeview_web_shell_bg.wasm").as_str())
     );
     assert!(
         !stale_dir.exists(),

@@ -6,12 +6,12 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::{
+use nativeview_codegen::{
     HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec, parse_hybrid_rust_spec_file,
 };
 
 fn scratch_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nve_c11_edge_{label}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_c11_edge_{label}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     dir
@@ -93,7 +93,7 @@ fn multi_module_c11_rust_runtime_parity() {
         let rust_dir = dir.join("rs").join(stem);
         std::fs::create_dir_all(&rust_dir).expect("mkdir rs");
         rust_out.write_to_dir(&rust_dir).expect("write rust");
-        let hdr_dir = mod_inc.join("nve").join(stem);
+        let hdr_dir = mod_inc.join("nv").join(stem);
         std::fs::create_dir_all(&hdr_dir).expect("mkdir hdr");
         cpp_out.write_to_dir(&hdr_dir).expect("write c/cpp");
         let rlib = rustc.build_lib(&dir, crate_name, &rust_dir.join(format!("{crate_name}.generated.rs")));
@@ -139,9 +139,9 @@ fn synthetic_edge_cases_c11_rust_runtime_parity() {
         !wire_hdr.contains("push_opt_fixed_event("),
         "Option<[u32; 4]> event push helper must be omitted cleanly"
     );
-    assert!(wire_hdr.contains("nve_mod_edge_case_init_host_ops("));
-    assert!(wire_hdr.contains("nve_mod_edge_case_sync_str_err_reply_err("));
-    assert!(wire_hdr.contains("nve_mod_edge_case_async_str_err_complete_err_msg("));
+    assert!(wire_hdr.contains("nv_mod_edge_case_init_host_ops("));
+    assert!(wire_hdr.contains("nv_mod_edge_case_sync_str_err_reply_err("));
+    assert!(wire_hdr.contains("nv_mod_edge_case_async_str_err_complete_err_msg("));
 
     let rustc = common::rustc::Rustc::locate();
     let edge_rlib = rustc.build_lib(&dir, "edge_case_hybrid", &dir.join("edge_case_hybrid.generated.rs"));
@@ -163,7 +163,7 @@ fn synthetic_edge_cases_c11_rust_runtime_parity() {
 const MULTI_MOD_RUST_BRIDGE: &str = r#"
 use desktop_menu_hybrid as dm;
 use filesystem_hybrid as fs;
-use nve_abi::codec::{ByteReader, ByteSink, ByteWriter, NveDecode, NveEncode};
+use nativeview_abi::codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode};
 use system_env_hybrid as se;
 
 fn write_out(src: &[u8], out_ptr: *mut u8, cap: usize) -> usize {
@@ -188,9 +188,9 @@ fn sample_menu_items() -> Vec<dm::MenuItemSpec> {
 fn sample_tray_icon() -> dm::TrayIconSpec {
     dm::TrayIconSpec {
         tray_id: 7,
-        title: "NVE".to_owned(),
-        tooltip: "NVE Status".to_owned(),
-        accessible_label: "NVE Status Icon".to_owned(),
+        title: "NV".to_owned(),
+        tooltip: "NV Status".to_owned(),
+        accessible_label: "NV Status Icon".to_owned(),
         icon_frames: vec![dm::TrayIconFrame {
             width: 1,
             height: 1,
@@ -260,15 +260,15 @@ pub extern "C" fn rust_multi_encode(case_id: u32, out_ptr: *mut u8, cap: usize) 
         5 | 6 => {
             let mut captured = Vec::<u8>::new();
             unsafe extern "C" fn cap_fn(
-                ctx: *mut core::ffi::c_void, _t: nve_abi::SurfaceToken, _s: nve_abi::HostServiceId,
+                ctx: *mut core::ffi::c_void, _t: nativeview_abi::SurfaceToken, _s: nativeview_abi::HostServiceId,
                 _e: u32, _f: u32, ptr: *const u8, len: usize,
             ) -> i32 {
                 let v = unsafe { &mut *(ctx as *mut Vec<u8>) };
                 if len > 0 { v.extend_from_slice(unsafe { core::slice::from_raw_parts(ptr, len) }); }
                 0
             }
-            let sink = nve_abi::NveDirectEventSink { sink_ctx: (&mut captured as *mut Vec<u8>).cast(), emit_fn: Some(cap_fn) };
-            let tok = nve_abi::SurfaceToken { surface_id: nve_abi::SurfaceId::from_raw_or_null(1), reload_gen: 1 };
+            let sink = nativeview_abi::NvDirectEventSink { sink_ctx: (&mut captured as *mut Vec<u8>).cast(), emit_fn: Some(cap_fn) };
+            let tok = nativeview_abi::SurfaceToken { surface_id: nativeview_abi::SurfaceId::from_raw_or_null(1), reload_gen: 1 };
             if case_id == 5 {
                 se::emit_system_env_theme_changed(sink, tok, sample_theme());
             } else {
@@ -295,7 +295,7 @@ pub extern "C" fn rust_multi_verify(case_id: u32, ptr: *const u8, len: usize) ->
         }
         3 => {
             let mut r = ByteReader::new(bytes);
-            r.read_vec(65536, 4, |rr| rr.read_str(nve_abi::codec::DEFAULT_MAX_BYTES).map(str::to_owned))
+            r.read_vec(65536, 4, |rr| rr.read_str(nativeview_abi::codec::DEFAULT_MAX_BYTES).map(str::to_owned))
                 .ok()
                 .filter(|v| *v == vec!["/a/one.rs".to_owned(), "/b/two.png".to_owned()] && r.finish().is_ok())
                 .is_some()
@@ -313,11 +313,11 @@ pub extern "C" fn rust_multi_verify(case_id: u32, ptr: *const u8, len: usize) ->
 "#;
 
 const MULTI_MOD_C11_DRIVER: &str = r#"
-#include <nve/desktop_menu/DesktopMenuHybridWire.generated.h>
-#include <nve/clipboard/ClipboardHybridWire.generated.h>
-#include <nve/secure_store/SecureStoreHybridWire.generated.h>
-#include <nve/filesystem/FilesystemHybridWire.generated.h>
-#include <nve/system_env/SystemEnvHybridWire.generated.h>
+#include <nv/desktop_menu/DesktopMenuHybridWire.generated.h>
+#include <nv/clipboard/ClipboardHybridWire.generated.h>
+#include <nv/secure_store/SecureStoreHybridWire.generated.h>
+#include <nv/filesystem/FilesystemHybridWire.generated.h>
+#include <nv/system_env/SystemEnvHybridWire.generated.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -345,13 +345,13 @@ static void async_cb(void* ctx, uint64_t req_id, int32_t status, const uint8_t* 
   if (len > 0u) memcpy(b->data, ptr, len);
 }
 
-static int32_t ev_cb(void* ctx, NveSurfaceToken t, NveHostServiceId s, uint32_t e, uint32_t f, const uint8_t* ptr, size_t len) {
+static int32_t ev_cb(void* ctx, NvSurfaceToken t, NvHostServiceId s, uint32_t e, uint32_t f, const uint8_t* ptr, size_t len) {
   (void)t; (void)s; (void)e; (void)f;
   sink_cb(ctx, ptr, len);
-  return NVE_MOD_OK;
+  return NV_MOD_OK;
 }
 
-static bool str_eq(NveC11StrView s, const char* exp) {
+static bool str_eq(NvC11StrView s, const char* exp) {
   const size_t n = strlen(exp);
   return s.len == n && (n == 0u || (s.ptr != NULL && memcmp(s.ptr, exp, n) == 0));
 }
@@ -367,32 +367,32 @@ static void assert_parity(uint32_t case_id, const uint8_t* ptr, size_t len) {
 int main(void) {
   uint8_t rust_buf[4096];
   Buf cap = {0};
-  NveC11WireWriter w;
-  nve_c11_writer_init(&w);
+  NvC11WireWriter w;
+  nv_c11_writer_init(&w);
 
-  /* 1. desktop_menu: init_host_ops + Vec param decoder (_decode_items + _next) + TrayIconSpec (NveC11BytesView) */
-  NveModDesktopMenuHostOps dm_ops;
-  nve_mod_desktop_menu_init_host_ops(&dm_ops, &cap);
-  CHECK(dm_ops.interface_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID && dm_ops.host_ctx == &cap);
+  /* 1. desktop_menu: init_host_ops + Vec param decoder (_decode_items + _next) + TrayIconSpec (NvC11BytesView) */
+  NvModDesktopMenuHostOps dm_ops;
+  nv_mod_desktop_menu_init_host_ops(&dm_ops, &cap);
+  CHECK(dm_ops.interface_id == NV_MOD_DESKTOP_MENU_SERVICE_ID && dm_ops.host_ctx == &cap);
 
   const size_t items_len = rust_multi_encode(0u, rust_buf, sizeof(rust_buf));
-  NveC11WireReader mr;
+  NvC11WireReader mr;
   uint32_t mcnt = 0u;
-  CHECK(nve_mod_desktop_menu_set_app_menu_decode_items(rust_buf, items_len, &mr, &mcnt) && mcnt == 2u);
-  NveHybridMenuItemSpecView it0, it1;
-  CHECK(nve_mod_desktop_menu_set_app_menu_decode_items_next(&mr, &it0));
-  CHECK(nve_mod_desktop_menu_set_app_menu_decode_items_next(&mr, &it1));
-  CHECK(nve_c11_reader_finish(&mr));
+  CHECK(nv_mod_desktop_menu_set_app_menu_decode_items(rust_buf, items_len, &mr, &mcnt) && mcnt == 2u);
+  NvHybridMenuItemSpecView it0, it1;
+  CHECK(nv_mod_desktop_menu_set_app_menu_decode_items_next(&mr, &it0));
+  CHECK(nv_mod_desktop_menu_set_app_menu_decode_items_next(&mr, &it1));
+  CHECK(nv_c11_reader_finish(&mr));
   CHECK(it0.id == 1u && str_eq(it0.label, "File") && it1.id == 2u && str_eq(it1.accelerator, "CmdOrCtrl+S"));
 
   const uint8_t rgba[4] = {0xFFu, 0x00u, 0x80u, 0xFFu};
-  const NveHybridTrayIconFrameView frames[1] = {{1u, 1u, 200u, nve_c11_bytes_view(rgba, sizeof(rgba))}};
-  const NveHybridMenuItemSpecView items[2] = {it0, it1};
-  const NveHybridTrayIconSpecEncodeView tray = {
+  const NvHybridTrayIconFrameView frames[1] = {{1u, 1u, 200u, nv_c11_bytes_view(rgba, sizeof(rgba))}};
+  const NvHybridMenuItemSpecView items[2] = {it0, it1};
+  const NvHybridTrayIconSpecEncodeView tray = {
       7u,
-      nve_c11_str_view("NVE"),
-      nve_c11_str_view("NVE Status"),
-      nve_c11_str_view("NVE Status Icon"),
+      nv_c11_str_view("NV"),
+      nv_c11_str_view("NV Status"),
+      nv_c11_str_view("NV Status Icon"),
       frames,
       1u,
       true,
@@ -400,100 +400,100 @@ int main(void) {
       false,
       items,
       2u};
-  CHECK(nve_hybrid_desktop_menu_encode_tray_icon_spec(&w, &tray));
-  assert_parity(1u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
-  NveHybridTrayIconSpecDecodeView tray_dec;
-  CHECK(nve_hybrid_desktop_menu_decode_tray_icon_spec_exact(nve_c11_writer_data(&w), nve_c11_writer_len(&w), &tray_dec));
-  CHECK(tray_dec.tray_id == 7u && str_eq(tray_dec.title, "NVE") && tray_dec.visible && !tray_dec.menu_on_left_click);
+  CHECK(nv_hybrid_desktop_menu_encode_tray_icon_spec(&w, &tray));
+  assert_parity(1u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
+  NvHybridTrayIconSpecDecodeView tray_dec;
+  CHECK(nv_hybrid_desktop_menu_decode_tray_icon_spec_exact(nv_c11_writer_data(&w), nv_c11_writer_len(&w), &tray_dec));
+  CHECK(tray_dec.tray_id == 7u && str_eq(tray_dec.title, "NV") && tray_dec.visible && !tray_dec.menu_on_left_click);
 
   /* 2. clipboard & secure_store: OptStr / OptBytes _reply, _reply_none, _complete_ok */
-  CHECK(nve_mod_clipboard_read_text_reply(&sink_cb, &cap, nve_c11_str_view("hello")) == NVE_MOD_OK);
+  CHECK(nv_mod_clipboard_read_text_reply(&sink_cb, &cap, nv_c11_str_view("hello")) == NV_MOD_OK);
   CHECK(cap.len == 5u && memcmp(cap.data, "hello", 5u) == 0);
-  CHECK(nve_mod_clipboard_read_text_reply_none() == NVE_MOD_OK_NONE);
+  CHECK(nv_mod_clipboard_read_text_reply_none() == NV_MOD_OK_NONE);
   const uint8_t bad_u8[2] = {0xC0u, 0xAFu};
-  CHECK(nve_mod_clipboard_read_text_reply(&sink_cb, &cap, (NveC11StrView){bad_u8, 2u}) == NVE_MOD_CODEC);
-  nve_mod_clipboard_read_text_async_complete_ok(&async_cb, &cap, 11ull, nve_c11_str_view("clip"));
-  CHECK(cap.status == NVE_MOD_OK && cap.req_id == 11ull && cap.len == 4u);
+  CHECK(nv_mod_clipboard_read_text_reply(&sink_cb, &cap, (NvC11StrView){bad_u8, 2u}) == NV_MOD_CODEC);
+  nv_mod_clipboard_read_text_async_complete_ok(&async_cb, &cap, 11ull, nv_c11_str_view("clip"));
+  CHECK(cap.status == NV_MOD_OK && cap.req_id == 11ull && cap.len == 4u);
 
   const uint8_t secret[3] = {0x00u, 0xFEu, 0xFFu};
-  CHECK(nve_mod_secure_store_get_reply(&sink_cb, &cap, nve_c11_bytes_view(secret, sizeof(secret))) == NVE_MOD_OK);
+  CHECK(nv_mod_secure_store_get_reply(&sink_cb, &cap, nv_c11_bytes_view(secret, sizeof(secret))) == NV_MOD_OK);
   CHECK(cap.len == 3u && memcmp(cap.data, secret, 3u) == 0);
-  CHECK(nve_mod_secure_store_get_reply_none() == NVE_MOD_OK_NONE);
-  CHECK(nve_mod_secure_store_get_reply(&sink_cb, &cap, (NveC11BytesView){NULL, 1u}) == NVE_MOD_CODEC);
+  CHECK(nv_mod_secure_store_get_reply_none() == NV_MOD_OK_NONE);
+  CHECK(nv_mod_secure_store_get_reply(&sink_cb, &cap, (NvC11BytesView){NULL, 1u}) == NV_MOD_CODEC);
 
   /* 3. filesystem: 2-level nested Vec<FileFilter> (each containing Vec<String>) + _complete_ok_writer */
-  const NveC11StrView img_exts[2] = {nve_c11_str_view("png"), nve_c11_str_view("jpg")};
-  const NveC11StrView rs_exts[1] = {nve_c11_str_view("rs")};
-  const NveHybridFileFilterEncodeView filters[2] = {
-      {nve_c11_str_view("Images"), img_exts, 2u},
-      {nve_c11_str_view("Rust"), rs_exts, 1u},
+  const NvC11StrView img_exts[2] = {nv_c11_str_view("png"), nv_c11_str_view("jpg")};
+  const NvC11StrView rs_exts[1] = {nv_c11_str_view("rs")};
+  const NvHybridFileFilterEncodeView filters[2] = {
+      {nv_c11_str_view("Images"), img_exts, 2u},
+      {nv_c11_str_view("Rust"), rs_exts, 1u},
   };
-  const NveHybridFilePickerOptionsEncodeView popts = {
-      true, nve_c11_str_view("Open Project"), false, {NULL, 0u}, filters, 2u, true, false};
-  nve_c11_writer_reset(&w);
-  CHECK(nve_hybrid_filesystem_encode_file_picker_options(&w, &popts));
-  assert_parity(2u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
-  NveHybridFilePickerOptionsDecodeView pdec;
-  CHECK(nve_hybrid_filesystem_decode_file_picker_options_exact(nve_c11_writer_data(&w), nve_c11_writer_len(&w), &pdec));
-  NveC11WireReader fr; uint32_t fc = 0u;
-  CHECK(nve_hybrid_filesystem_file_picker_options_filters_iter_init(&pdec, &fr, &fc) && fc == 2u);
-  NveHybridFileFilterDecodeView f0, f1;
-  CHECK(nve_hybrid_filesystem_file_picker_options_filters_iter_next(&fr, &f0));
-  CHECK(nve_hybrid_filesystem_file_picker_options_filters_iter_next(&fr, &f1));
-  CHECK(nve_c11_reader_finish(&fr));
-  NveC11WireReader er; uint32_t ec = 0u;
-  CHECK(nve_hybrid_filesystem_file_filter_extensions_iter_init(&f0, &er, &ec) && ec == 2u);
-  NveC11StrView e0, e1;
-  CHECK(nve_hybrid_filesystem_file_filter_extensions_iter_next(&er, &e0) && str_eq(e0, "png"));
-  CHECK(nve_hybrid_filesystem_file_filter_extensions_iter_next(&er, &e1) && str_eq(e1, "jpg"));
-  CHECK(nve_c11_reader_finish(&er));
+  const NvHybridFilePickerOptionsEncodeView popts = {
+      true, nv_c11_str_view("Open Project"), false, {NULL, 0u}, filters, 2u, true, false};
+  nv_c11_writer_reset(&w);
+  CHECK(nv_hybrid_filesystem_encode_file_picker_options(&w, &popts));
+  assert_parity(2u, nv_c11_writer_data(&w), nv_c11_writer_len(&w));
+  NvHybridFilePickerOptionsDecodeView pdec;
+  CHECK(nv_hybrid_filesystem_decode_file_picker_options_exact(nv_c11_writer_data(&w), nv_c11_writer_len(&w), &pdec));
+  NvC11WireReader fr; uint32_t fc = 0u;
+  CHECK(nv_hybrid_filesystem_file_picker_options_filters_iter_init(&pdec, &fr, &fc) && fc == 2u);
+  NvHybridFileFilterDecodeView f0, f1;
+  CHECK(nv_hybrid_filesystem_file_picker_options_filters_iter_next(&fr, &f0));
+  CHECK(nv_hybrid_filesystem_file_picker_options_filters_iter_next(&fr, &f1));
+  CHECK(nv_c11_reader_finish(&fr));
+  NvC11WireReader er; uint32_t ec = 0u;
+  CHECK(nv_hybrid_filesystem_file_filter_extensions_iter_init(&f0, &er, &ec) && ec == 2u);
+  NvC11StrView e0, e1;
+  CHECK(nv_hybrid_filesystem_file_filter_extensions_iter_next(&er, &e0) && str_eq(e0, "png"));
+  CHECK(nv_hybrid_filesystem_file_filter_extensions_iter_next(&er, &e1) && str_eq(e1, "jpg"));
+  CHECK(nv_c11_reader_finish(&er));
 
-  nve_c11_writer_reset(&w);
-  CHECK(nve_c11_writer_write_len_max(&w, 2u, NVE_C11_WIRE_MAX_ITEMS));
-  CHECK(nve_c11_writer_write_str(&w, nve_c11_str_view("/a/one.rs")));
-  CHECK(nve_c11_writer_write_str(&w, nve_c11_str_view("/b/two.png")));
-  nve_mod_filesystem_pick_files_complete_ok_writer(&async_cb, &cap, 22ull, &w);
-  CHECK(cap.status == NVE_MOD_OK && cap.req_id == 22ull);
+  nv_c11_writer_reset(&w);
+  CHECK(nv_c11_writer_write_len_max(&w, 2u, NV_C11_WIRE_MAX_ITEMS));
+  CHECK(nv_c11_writer_write_str(&w, nv_c11_str_view("/a/one.rs")));
+  CHECK(nv_c11_writer_write_str(&w, nv_c11_str_view("/b/two.png")));
+  nv_mod_filesystem_pick_files_complete_ok_writer(&async_cb, &cap, 22ull, &w);
+  CHECK(cap.status == NV_MOD_OK && cap.req_id == 22ull);
   assert_parity(3u, cap.data, cap.len);
 
   /* 4. system_env: get_locale_reply + POD & non-POD struct-payload events */
-  const NveHybridLocaleSnapshotView loc = {
-      nve_c11_str_view("de-DE"), nve_c11_str_view("de"), nve_c11_str_view("DE"),
-      NVE_HYBRID_TEXT_DIRECTION_LTR, true, nve_c11_str_view("Europe/Berlin")};
-  CHECK(nve_mod_system_env_get_locale_reply(&sink_cb, &cap, &loc) == NVE_MOD_OK);
+  const NvHybridLocaleSnapshotView loc = {
+      nv_c11_str_view("de-DE"), nv_c11_str_view("de"), nv_c11_str_view("DE"),
+      NV_HYBRID_TEXT_DIRECTION_LTR, true, nv_c11_str_view("Europe/Berlin")};
+  CHECK(nv_mod_system_env_get_locale_reply(&sink_cb, &cap, &loc) == NV_MOD_OK);
   assert_parity(4u, cap.data, cap.len);
 
-  const NveHybridRawThemeSnapshot theme = {
-      NVE_HYBRID_RAW_COLOR_SCHEME_DARK, NVE_HYBRID_RAW_CONTRAST_LEVEL_HIGH, true, false, 0x112233FFu, 1250u, 200u};
-  NveDirectEventSink sink = {&cap, &ev_cb};
-  NveSurfaceToken tok = {1u, 1u};
-  CHECK(nve_mod_system_env_push_theme_changed(sink, tok, &theme) == NVE_MOD_OK);
+  const NvHybridRawThemeSnapshot theme = {
+      NV_HYBRID_RAW_COLOR_SCHEME_DARK, NV_HYBRID_RAW_CONTRAST_LEVEL_HIGH, true, false, 0x112233FFu, 1250u, 200u};
+  NvDirectEventSink sink = {&cap, &ev_cb};
+  NvSurfaceToken tok = {1u, 1u};
+  CHECK(nv_mod_system_env_push_theme_changed(sink, tok, &theme) == NV_MOD_OK);
   assert_parity(5u, cap.data, cap.len);
-  CHECK(nve_mod_system_env_push_locale_changed(sink, tok, &loc) == NVE_MOD_OK);
+  CHECK(nv_mod_system_env_push_locale_changed(sink, tok, &loc) == NV_MOD_OK);
   assert_parity(6u, cap.data, cap.len);
 
-  nve_c11_writer_free(&w);
+  nv_c11_writer_free(&w);
   return 0;
 }
 "#;
 
 const SYNTHETIC_EDGE_SPEC: &str = r#"
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "edge_case")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "edge_case")]
 pub mod edge_case {
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct InnerItem {
         pub flag: bool,
         pub label: String,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct StatusBox {
-        pub status: NveModStatus,
+        pub status: NvModStatus,
         pub opt_val: Option<InnerItem>,
         pub items: Vec<InnerItem>,
     }
 
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "EdgeCase",
         binding = "direct",
         impl = "host",
@@ -553,68 +553,68 @@ static void async_cb(void* ctx, uint64_t req_id, int32_t status, const uint8_t* 
   if (len > 0u) memcpy(b->data, ptr, len);
 }
 
-static int32_t ev_cb(void* ctx, NveSurfaceToken t, NveHostServiceId s, uint32_t e, uint32_t f, const uint8_t* ptr, size_t len) {
+static int32_t ev_cb(void* ctx, NvSurfaceToken t, NvHostServiceId s, uint32_t e, uint32_t f, const uint8_t* ptr, size_t len) {
   (void)t; (void)s; (void)e; (void)f;
   sink_cb(ctx, ptr, len);
-  return NVE_MOD_OK;
+  return NV_MOD_OK;
 }
 
 int main(void) {
-  NveC11WireWriter w;
-  nve_c11_writer_init(&w);
+  NvC11WireWriter w;
+  nv_c11_writer_init(&w);
   Buf cap = {0};
 
   /* 1. DoS guard on Vec<InnerItem> + reader zero_byte_budget initialization */
   const uint8_t dos_vec[4] = {0xE8u, 0x03u, 0x00u, 0x00u}; /* count = 1000 in 4 bytes */
-  NveC11WireReader r;
+  NvC11WireReader r;
   uint32_t cnt = 0u;
-  CHECK(!nve_mod_edge_case_sync_str_err_decode_items(dos_vec, sizeof(dos_vec), &r, &cnt));
-  CHECK(nve_c11_reader_init(&r, dos_vec, sizeof(dos_vec)));
+  CHECK(!nv_mod_edge_case_sync_str_err_decode_items(dos_vec, sizeof(dos_vec), &r, &cnt));
+  CHECK(nv_c11_reader_init(&r, dos_vec, sizeof(dos_vec)));
   CHECK(r.zero_byte_budget == sizeof(dos_vec) + 64u);
-  CHECK(nve_c11_reader_read_len(&r, NVE_C11_WIRE_MAX_ITEMS, 0u, &cnt) && cnt == 1000u);
+  CHECK(nv_c11_reader_read_len(&r, NV_C11_WIRE_MAX_ITEMS, 0u, &cnt) && cnt == 1000u);
   CHECK(cnt > r.zero_byte_budget);
 
   /* 2. ModStatus encode rejection + balanced r->depth on Option<InnerItem> and Vec<InnerItem> decode failures */
-  NveHybridStatusBoxEncodeView bad_sb = {999, false, {false, {NULL, 0u}}, NULL, 0u};
-  CHECK(!nve_hybrid_edge_case_encode_status_box(&w, &bad_sb) && w.failed);
-  CHECK(nve_c11_writer_data(&w) == NULL && nve_c11_writer_len(&w) == 0u);
+  NvHybridStatusBoxEncodeView bad_sb = {999, false, {false, {NULL, 0u}}, NULL, 0u};
+  CHECK(!nv_hybrid_edge_case_encode_status_box(&w, &bad_sb) && w.failed);
+  CHECK(nv_c11_writer_data(&w) == NULL && nv_c11_writer_len(&w) == 0u);
 
-  nve_c11_writer_reset(&w);
-  CHECK(nve_c11_encode_mod_status(&w, NVE_MOD_OK));
-  CHECK(nve_c11_writer_write_bool(&w, true)); /* opt_val = Some(...) */
-  CHECK(nve_c11_writer_write_u8(&w, 2u));     /* invalid bool inside Option<InnerItem> */
-  NveHybridStatusBoxDecodeView sb_out;
-  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
-  CHECK(!nve_hybrid_edge_case_decode_status_box(&r, &sb_out));
+  nv_c11_writer_reset(&w);
+  CHECK(nv_c11_encode_mod_status(&w, NV_MOD_OK));
+  CHECK(nv_c11_writer_write_bool(&w, true)); /* opt_val = Some(...) */
+  CHECK(nv_c11_writer_write_u8(&w, 2u));     /* invalid bool inside Option<InnerItem> */
+  NvHybridStatusBoxDecodeView sb_out;
+  CHECK(nv_c11_reader_init(&r, nv_c11_writer_data(&w), nv_c11_writer_len(&w)));
+  CHECK(!nv_hybrid_edge_case_decode_status_box(&r, &sb_out));
   CHECK(r.depth == 0u);
 
-  nve_c11_writer_reset(&w);
-  CHECK(nve_c11_encode_mod_status(&w, NVE_MOD_OK));
-  CHECK(nve_c11_writer_write_bool(&w, false)); /* opt_val = None */
-  CHECK(nve_c11_writer_write_u32(&w, 1u));     /* items.len = 1 */
-  CHECK(nve_c11_writer_write_bool(&w, true));
-  CHECK(nve_c11_writer_write_u32(&w, 2u));
+  nv_c11_writer_reset(&w);
+  CHECK(nv_c11_encode_mod_status(&w, NV_MOD_OK));
+  CHECK(nv_c11_writer_write_bool(&w, false)); /* opt_val = None */
+  CHECK(nv_c11_writer_write_u32(&w, 1u));     /* items.len = 1 */
+  CHECK(nv_c11_writer_write_bool(&w, true));
+  CHECK(nv_c11_writer_write_u32(&w, 2u));
   const uint8_t bad_u8[2] = {0xE0u, 0x80u};    /* invalid UTF-8 inside Vec<InnerItem> */
-  CHECK(nve_c11_writer_write_raw(&w, bad_u8, sizeof(bad_u8)));
-  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
-  CHECK(!nve_hybrid_edge_case_decode_status_box(&r, &sb_out));
+  CHECK(nv_c11_writer_write_raw(&w, bad_u8, sizeof(bad_u8)));
+  CHECK(nv_c11_reader_init(&r, nv_c11_writer_data(&w), nv_c11_writer_len(&w)));
+  CHECK(!nv_hybrid_edge_case_decode_status_box(&r, &sb_out));
   CHECK(r.depth == 0u);
 
   /* 3. DirectErrKind::String sync _reply_err and async _complete_err_msg */
-  CHECK(nve_mod_edge_case_sync_str_err_reply_err(&sink_cb, &cap, 0, nve_c11_str_view("boom")) == NVE_MOD_ERR_MESSAGE);
+  CHECK(nv_mod_edge_case_sync_str_err_reply_err(&sink_cb, &cap, 0, nv_c11_str_view("boom")) == NV_MOD_ERR_MESSAGE);
   CHECK(cap.len == 4u && memcmp(cap.data, "boom", 4u) == 0);
-  CHECK(nve_mod_edge_case_sync_str_err_reply_err(&sink_cb, &cap, NVE_MOD_PERMISSION_DENIED, nve_c11_str_view("denied")) == NVE_MOD_PERMISSION_DENIED);
+  CHECK(nv_mod_edge_case_sync_str_err_reply_err(&sink_cb, &cap, NV_MOD_PERMISSION_DENIED, nv_c11_str_view("denied")) == NV_MOD_PERMISSION_DENIED);
   CHECK(cap.len == 6u && memcmp(cap.data, "denied", 6u) == 0);
-  nve_mod_edge_case_async_str_err_complete_err_msg(&async_cb, &cap, 55ull, 0, nve_c11_str_view("async boom"));
-  CHECK(cap.status == NVE_MOD_ERR_MESSAGE && cap.req_id == 55ull && cap.len == 10u);
+  nv_mod_edge_case_async_str_err_complete_err_msg(&async_cb, &cap, 55ull, 0, nv_c11_str_view("async boom"));
+  CHECK(cap.status == NV_MOD_ERR_MESSAGE && cap.req_id == 55ull && cap.len == 10u);
 
   /* 4. Shadowed parameter names event (w, ok, rc, sink, target) compiles under -Wshadow -Werror & matches Rust */
-  NveDirectEventSink sink = {&cap, &ev_cb};
-  NveSurfaceToken tok = {1u, 1u};
-  CHECK(nve_mod_edge_case_push_shadowed_event(sink, tok, 11u, true, -7, nve_c11_str_view("shadow-ok"), 999ull) == NVE_MOD_OK);
+  NvDirectEventSink sink = {&cap, &ev_cb};
+  NvSurfaceToken tok = {1u, 1u};
+  CHECK(nv_mod_edge_case_push_shadowed_event(sink, tok, 11u, true, -7, nv_c11_str_view("shadow-ok"), 999ull) == NV_MOD_OK);
   CHECK(rust_verify_shadowed_event(cap.data, cap.len) == 1);
 
-  nve_c11_writer_free(&w);
+  nv_c11_writer_free(&w);
   return 0;
 }
 "#;

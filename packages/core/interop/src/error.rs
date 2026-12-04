@@ -1,10 +1,10 @@
 use std::fmt;
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use crate::surface::LifecycleState;
 
-/// Monotonic subscription identifier for `NveChannelBus` listeners.
+/// Monotonic subscription identifier for `NvChannelBus` listeners.
 pub type SubscriptionId = u64;
 
 /// Unified error type for cross-framework surface orchestration, layout, gesture,

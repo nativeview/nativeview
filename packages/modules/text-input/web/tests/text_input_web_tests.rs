@@ -1,21 +1,21 @@
-//! Integration tests for `nve-text-input-web` (`TextInputWebSystem`):
+//! Integration tests for `nativeview-text-input-web` (`TextInputWebSystem`):
 //! - SSR `<input>` / `<textarea>` tags, attributes, escaping, and `maxlength` edge cases.
 //! - `InputSyncTracker` echo suppression, composition gating, and hydration deferral.
 //! - `ImeCompositionGuard` & `web_composition_*` lifecycle (including blur cancellation & keyCode 229).
 //! - 3-way SSR hydration reconciliation with shifted `NodeId`s, echo baseline sync, and Submit replay.
 
-use nve_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
-use nve_backend_web::{
+use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
+use nativeview_backend_web::{
     CapturedPreHydrationEvent, SsrDocumentOptions, WebBackend,
 };
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
-use nve_text_input::{
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
+use nativeview_text_input::{
     effective_multiline, text_input_event, AutofillHint, InputKind, InputMode, TextInput,
     TextInputEvent,
 };
-use nve_text_input_web::{
+use nativeview_text_input_web::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
     web_composition_update, ImeCompositionGuard, InputSyncTracker, TextInputWebSystem,
     IME_PROCESS_KEY_CODE,

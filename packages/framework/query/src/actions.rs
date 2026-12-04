@@ -1,10 +1,10 @@
 //! Optimistic patch transactions, action execution with automatic invalidation, O(k) tag & O(1)
-//! wildcard invalidation, focus/reconnect hooks, bounded GC, and `NVEQ` dehydration/hydration.
+//! wildcard invalidation, focus/reconnect hooks, bounded GC, and `NV0Q` dehydration/hydration.
 
 use core::future::{poll_fn, Future};
 use core::task::Poll;
 
-use nve_rpc::{
+use nativeview_rpc::{
     call_with_codec, decode_reply, Action, CallReply, MaybeSend, MaybeSync, Procedure, Query,
     ReplyKind, RpcCodec, RpcError, Tag64, TagSink, Transport,
 };
@@ -260,7 +260,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         match res {
             Ok(Some(val)) => Ok(val),
             Ok(None) => Err(Shared::new(RpcError::Transport(
-                nve_rpc::TransportError::new("prefetched query completed without data"),
+                nativeview_rpc::TransportError::new("prefetched query completed without data"),
             ))),
             Err(err) => Err(err),
         }
@@ -505,7 +505,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         to_refetch
     }
 
-    /// Executes action `P`, applying server `Nve-Invalidate` + static `P::invalidates(args)` on
+    /// Executes action `P`, applying server `Nv-Invalidate` + static `P::invalidates(args)` on
     /// success and invalidating static tags on ambiguous transport errors.
     pub async fn execute_action<P>(
         &self,

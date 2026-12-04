@@ -1,6 +1,6 @@
-# `nve-camera-web`
+# `nativeview-camera-web`
 
-Browser `wasm32` leaf provider (`WebCamera`) and `WebTableSystem` DOM/SSR adapter (`CameraWebSystem`) for `nve-camera` (`NVE_MOD_CAMERA_SERVICE_ID = 0x0019`, `nve.camera.preview`).
+Browser `wasm32` leaf provider (`WebCamera`) and `WebTableSystem` DOM/SSR adapter (`CameraWebSystem`) for `nativeview-camera` (`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `nv.camera.preview`).
 
 ## Role & API
 
@@ -9,13 +9,13 @@ Browser `wasm32` leaf provider (`WebCamera`) and `WebTableSystem` DOM/SSR adapte
 
 ## Invariants
 
-- Leaf backend adapter only; keeps browser camera glue completely out of `nve-backend-web`.
+- Leaf backend adapter only; keeps browser camera glue completely out of `nativeview-backend-web`.
 - All `!Send` JS closures and `MediaStream` handles stay inside `thread_local!` `ReentrantSlotSlab`s (zero `unsafe impl Send`, zero closure or track leaks).
 
 ## Verification
 
 ```bash
-cargo test --locked -p nve-camera-web
-cargo check --locked --target wasm32-unknown-unknown -p nve-camera-web
-NVE_E2E_ONLY=camera node hosts/web-shell/e2e/run_e2e.mjs --rebuild --dev
+cargo test --locked -p nativeview-camera-web
+cargo check --locked --target wasm32-unknown-unknown -p nativeview-camera-web
+NV_E2E_ONLY=camera node hosts/web-shell/e2e/run_e2e.mjs --rebuild --dev
 ```

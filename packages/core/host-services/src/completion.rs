@@ -3,15 +3,15 @@
 //! Enforces the **exactly-once** resolution invariant for every `HandlerReply::Pending` call,
 //! maintains an 8-slot inline fast table so synchronous calls stay zero-allocation even while
 //! multiple async `Pending` requests remain in flight, bounds outbound queue depth, and enforces
-//! [`NVE_HOST_BATCH_MAX_BYTES`] per drained batch.
+//! [`NV_HOST_BATCH_MAX_BYTES`] per drained batch.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    host_batch_padded_record_len, NveHostBatchError, NveHostEventBatchBuilder, NveHostEventKind,
-    NveHostStatus, NVE_HOST_BATCH_MAX_BYTES, NVE_HOST_BATCH_MAX_PAYLOAD,
-    NVE_HOST_RECORD_FLAG_RETAIN, SERVICE_CHANNEL,
+use nativeview_abi::{
+    host_batch_padded_record_len, NvHostBatchError, NvHostEventBatchBuilder, NvHostEventKind,
+    NvHostStatus, NV_HOST_BATCH_MAX_BYTES, NV_HOST_BATCH_MAX_PAYLOAD,
+    NV_HOST_RECORD_FLAG_RETAIN, SERVICE_CHANNEL,
 };
 
 use crate::error::ServiceError;
@@ -65,9 +65,9 @@ struct PendingMeta {
 struct QueuedRecord {
     owner_tag: u64,
     host_request_id: u64,
-    kind: NveHostEventKind,
+    kind: NvHostEventKind,
     flags: u8,
-    status: NveHostStatus,
+    status: NvHostStatus,
     service_id: u32,
     method_or_event_or_channel: u32,
     request_id: u64,
@@ -76,11 +76,11 @@ struct QueuedRecord {
 
 impl QueuedRecord {
     #[inline]
-    fn response(host_request_id: u64, meta: PendingMeta, status: NveHostStatus, payload: Vec<u8>) -> Self {
+    fn response(host_request_id: u64, meta: PendingMeta, status: NvHostStatus, payload: Vec<u8>) -> Self {
         Self {
             owner_tag: meta.owner_tag,
             host_request_id,
-            kind: NveHostEventKind::Response,
+            kind: NvHostEventKind::Response,
             flags: 0,
             status,
             service_id: meta.service_id,
@@ -139,7 +139,7 @@ impl CompletionSinkState {
             || self
                 .records
                 .iter()
-                .any(|r| r.kind == NveHostEventKind::Response && r.host_request_id == host_id)
+                .any(|r| r.kind == NvHostEventKind::Response && r.host_request_id == host_id)
     }
 
     #[inline]
@@ -221,7 +221,7 @@ impl CompletionSinkState {
             if let Some(pos) = self
                 .records
                 .iter()
-                .position(|r| r.kind != NveHostEventKind::Response)
+                .position(|r| r.kind != NvHostEventKind::Response)
             {
                 let _ = self.records.remove(pos);
             } else {
@@ -234,7 +234,7 @@ impl CompletionSinkState {
 }
 
 /// Thread-safe completion sink collecting async [`HandlerReply::Pending`] responses, host push
-/// events, and channel messages to drain into a canonical `NveHostEventBatch`.
+/// events, and channel messages to drain into a canonical `NvHostEventBatch`.
 #[derive(Clone)]
 pub struct CompletionSink {
     inner: Arc<Mutex<CompletionSinkState>>,
@@ -329,21 +329,21 @@ impl CompletionSink {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if st.remove_in_flight(host_request_id).is_none() {
             st.records.retain(|r| {
-                !(r.kind == NveHostEventKind::Response && r.host_request_id == host_request_id)
+                !(r.kind == NvHostEventKind::Response && r.host_request_id == host_request_id)
             });
         }
     }
 
     /// Resolves an in-flight `request_id` with `(status, payload)` **at most once**.
-    pub fn complete(&self, request_id: u64, status: NveHostStatus, payload: Vec<u8>) -> bool {
+    pub fn complete(&self, request_id: u64, status: NvHostStatus, payload: Vec<u8>) -> bool {
         let wake = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(meta) = st.remove_in_flight(request_id) else {
                 return false;
             };
-            let (final_status, final_payload) = if payload.len() > NVE_HOST_BATCH_MAX_PAYLOAD {
+            let (final_status, final_payload) = if payload.len() > NV_HOST_BATCH_MAX_PAYLOAD {
                 st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
-                (NveHostStatus::InternalError, Vec::new())
+                (NvHostStatus::InternalError, Vec::new())
             } else {
                 (status, payload)
             };
@@ -358,7 +358,7 @@ impl CompletionSink {
 
     #[inline]
     pub fn complete_ok(&self, request_id: u64, payload: Vec<u8>) -> bool {
-        self.complete(request_id, NveHostStatus::Ok, payload)
+        self.complete(request_id, NvHostStatus::Ok, payload)
     }
 
     #[inline]
@@ -366,10 +366,10 @@ impl CompletionSink {
         self.complete(request_id, err.to_status(), Vec::new())
     }
 
-    fn push_unscoped(&self, kind: NveHostEventKind, flags: u8, service_id: u32, event_or_chan: u32, payload: Vec<u8>) {
+    fn push_unscoped(&self, kind: NvHostEventKind, flags: u8, service_id: u32, event_or_chan: u32, payload: Vec<u8>) {
         let wake = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if payload.len() > NVE_HOST_BATCH_MAX_PAYLOAD {
+            if payload.len() > NV_HOST_BATCH_MAX_PAYLOAD {
                 st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
                 return;
             }
@@ -378,7 +378,7 @@ impl CompletionSink {
                 host_request_id: 0,
                 kind,
                 flags,
-                status: NveHostStatus::Ok,
+                status: NvHostStatus::Ok,
                 service_id,
                 method_or_event_or_channel: event_or_chan,
                 request_id: 0,
@@ -393,13 +393,13 @@ impl CompletionSink {
 
     /// Enqueues an unsolicited host-to-app `Push` record into the next drained batch.
     pub fn push_event(&self, service_id: u32, event_id: u32, payload: Vec<u8>) {
-        self.push_unscoped(NveHostEventKind::Push, 0, service_id, event_id, payload);
+        self.push_unscoped(NvHostEventKind::Push, 0, service_id, event_id, payload);
     }
 
     /// Enqueues an inbound `Channel` record into the next drained batch.
     pub fn push_channel(&self, channel_id: u32, retain: bool, payload: Vec<u8>) {
-        let flags = if retain { NVE_HOST_RECORD_FLAG_RETAIN } else { 0 };
-        self.push_unscoped(NveHostEventKind::Channel, flags, SERVICE_CHANNEL, channel_id, payload);
+        let flags = if retain { NV_HOST_RECORD_FLAG_RETAIN } else { 0 };
+        self.push_unscoped(NvHostEventKind::Channel, flags, SERVICE_CHANNEL, channel_id, payload);
     }
 
     /// Drains all queued `Push` and `Channel` records as [`HostEvent`]s in-place, leaving
@@ -413,17 +413,17 @@ impl CompletionSink {
                 break;
             };
             match rec.kind {
-                NveHostEventKind::Push => events.push(HostEvent::Push(HostPushEvent {
+                NvHostEventKind::Push => events.push(HostEvent::Push(HostPushEvent {
                     service_id: rec.service_id,
                     event_id: rec.method_or_event_or_channel,
                     payload: rec.payload,
                 })),
-                NveHostEventKind::Channel => events.push(HostEvent::Channel(HostChannelEvent {
+                NvHostEventKind::Channel => events.push(HostEvent::Channel(HostChannelEvent {
                     channel_id: rec.method_or_event_or_channel,
-                    retain: (rec.flags & NVE_HOST_RECORD_FLAG_RETAIN) != 0,
+                    retain: (rec.flags & NV_HOST_RECORD_FLAG_RETAIN) != 0,
                     payload: rec.payload,
                 })),
-                NveHostEventKind::Response => st.records.push_back(rec),
+                NvHostEventKind::Response => st.records.push_back(rec),
             }
         }
         events
@@ -437,7 +437,7 @@ impl CompletionSink {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).dropped_overflow_records
     }
 
-    /// Flushes every currently in-flight `Pending` request as a [`NveHostStatus::Cancelled`]
+    /// Flushes every currently in-flight `Pending` request as a [`NvHostStatus::Cancelled`]
     /// response record so callers still alive never hang.
     pub fn cancel_all_pending(&self) -> usize {
         let (cancelled, wake) = {
@@ -445,13 +445,13 @@ impl CompletionSink {
             let mut count = 0usize;
             for idx in 0..INLINE_IN_FLIGHT_SLOTS {
                 if let Some((host_id, meta)) = st.inline_in_flight[idx].take() {
-                    st.push_record_bounded(QueuedRecord::response(host_id, meta, NveHostStatus::Cancelled, Vec::new()));
+                    st.push_record_bounded(QueuedRecord::response(host_id, meta, NvHostStatus::Cancelled, Vec::new()));
                     count += 1;
                 }
             }
             if !st.overflow_in_flight.is_empty() {
                 for (host_id, meta) in std::mem::take(&mut st.overflow_in_flight) {
-                    st.push_record_bounded(QueuedRecord::response(host_id, meta, NveHostStatus::Cancelled, Vec::new()));
+                    st.push_record_bounded(QueuedRecord::response(host_id, meta, NvHostStatus::Cancelled, Vec::new()));
                     count += 1;
                 }
             }
@@ -476,7 +476,7 @@ impl CompletionSink {
         }
         discarded += st.overflow_in_flight.len();
         st.overflow_in_flight.clear();
-        st.records.retain(|r| r.kind != NveHostEventKind::Response);
+        st.records.retain(|r| r.kind != NvHostEventKind::Response);
         discarded
     }
 
@@ -497,7 +497,7 @@ impl CompletionSink {
         st.overflow_in_flight.retain(|_, meta| meta.owner_tag != owner_tag);
         discarded += before - st.overflow_in_flight.len();
         st.records
-            .retain(|r| !(r.kind == NveHostEventKind::Response && r.owner_tag == owner_tag));
+            .retain(|r| !(r.kind == NvHostEventKind::Response && r.owner_tag == owner_tag));
         discarded
     }
 
@@ -505,10 +505,10 @@ impl CompletionSink {
     /// and `max_bytes` caps and re-arming `on_ready` outside the lock when matching records remain.
     fn drain_filtered_into_with_budget(
         &self,
-        builder: &mut NveHostEventBatchBuilder,
+        builder: &mut NvHostEventBatchBuilder,
         max_bytes: usize,
         mut matches: impl FnMut(&QueuedRecord) -> bool,
-    ) -> Result<usize, NveHostBatchError> {
+    ) -> Result<usize, NvHostBatchError> {
         let (written, remaining_wake) = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut written = 0usize;
@@ -538,7 +538,7 @@ impl CompletionSink {
                     &rec.payload,
                 ) {
                     Ok(()) => written += 1,
-                    Err(NveHostBatchError::PayloadTooLarge(_)) => {
+                    Err(NvHostBatchError::PayloadTooLarge(_)) => {
                         st.dropped_oversized_records =
                             st.dropped_oversized_records.saturating_add(1);
                     }
@@ -564,10 +564,10 @@ impl CompletionSink {
     /// open window without sibling drops.
     pub fn drain_broadcasts_into(
         &self,
-        builder: &mut NveHostEventBatchBuilder,
-    ) -> Result<usize, NveHostBatchError> {
-        self.drain_filtered_into_with_budget(builder, NVE_HOST_BATCH_MAX_BYTES, |r| {
-            r.kind != NveHostEventKind::Response
+        builder: &mut NvHostEventBatchBuilder,
+    ) -> Result<usize, NvHostBatchError> {
+        self.drain_filtered_into_with_budget(builder, NV_HOST_BATCH_MAX_BYTES, |r| {
+            r.kind != NvHostEventKind::Response
         })
     }
 
@@ -575,17 +575,17 @@ impl CompletionSink {
     pub fn drain_batch_for_owner_into(
         &self,
         owner_tag: u64,
-        builder: &mut NveHostEventBatchBuilder,
-    ) -> Result<usize, NveHostBatchError> {
-        self.drain_filtered_into_with_budget(builder, NVE_HOST_BATCH_MAX_BYTES, |r| {
-            r.kind == NveHostEventKind::Response && r.owner_tag == owner_tag
+        builder: &mut NvHostEventBatchBuilder,
+    ) -> Result<usize, NvHostBatchError> {
+        self.drain_filtered_into_with_budget(builder, NV_HOST_BATCH_MAX_BYTES, |r| {
+            r.kind == NvHostEventKind::Response && r.owner_tag == owner_tag
         })
     }
 
     /// Drains unscoped `Push`/`Channel` records and `owner_tag`'s `Response` records in FIFO order.
-    pub fn drain_owner_and_broadcasts_into(&self, owner_tag: u64, builder: &mut NveHostEventBatchBuilder) -> Result<usize, NveHostBatchError> {
-        self.drain_filtered_into_with_budget(builder, NVE_HOST_BATCH_MAX_BYTES, |r| {
-            r.kind != NveHostEventKind::Response || r.owner_tag == owner_tag
+    pub fn drain_owner_and_broadcasts_into(&self, owner_tag: u64, builder: &mut NvHostEventBatchBuilder) -> Result<usize, NvHostBatchError> {
+        self.drain_filtered_into_with_budget(builder, NV_HOST_BATCH_MAX_BYTES, |r| {
+            r.kind != NvHostEventKind::Response || r.owner_tag == owner_tag
         })
     }
 
@@ -605,7 +605,7 @@ impl CompletionSink {
         let pos = st
             .records
             .iter()
-            .position(|r| r.kind == NveHostEventKind::Response && r.request_id == request_id)?;
+            .position(|r| r.kind == NvHostEventKind::Response && r.request_id == request_id)?;
         let rec = st.records.remove(pos)?;
         if rec.status.is_ok() {
             Some(Ok(rec.payload))
@@ -614,30 +614,30 @@ impl CompletionSink {
         }
     }
 
-    /// Drains queued records into `builder` up to `u16::MAX` records and [`NVE_HOST_BATCH_MAX_BYTES`]
+    /// Drains queued records into `builder` up to `u16::MAX` records and [`NV_HOST_BATCH_MAX_BYTES`]
     /// total bytes, re-firing `on_ready` outside the lock when records remain.
     pub fn drain_batch_into(
         &self,
-        builder: &mut NveHostEventBatchBuilder,
-    ) -> Result<usize, NveHostBatchError> {
-        self.drain_batch_into_with_budget(builder, NVE_HOST_BATCH_MAX_BYTES)
+        builder: &mut NvHostEventBatchBuilder,
+    ) -> Result<usize, NvHostBatchError> {
+        self.drain_batch_into_with_budget(builder, NV_HOST_BATCH_MAX_BYTES)
     }
 
     /// Drains queued records into `builder` respecting both `u16::MAX` record count and `max_bytes`.
     pub fn drain_batch_into_with_budget(
         &self,
-        builder: &mut NveHostEventBatchBuilder,
+        builder: &mut NvHostEventBatchBuilder,
         max_bytes: usize,
-    ) -> Result<usize, NveHostBatchError> {
+    ) -> Result<usize, NvHostBatchError> {
         self.drain_filtered_into_with_budget(builder, max_bytes, |_| true)
     }
 
-    /// Drains queued records into a canonical `NveHostEventBatch` byte buffer (`None` when empty).
+    /// Drains queued records into a canonical `NvHostEventBatch` byte buffer (`None` when empty).
     pub fn drain_batch(&self) -> Option<Vec<u8>> {
         if self.queued_count() == 0 {
             return None;
         }
-        let mut builder = NveHostEventBatchBuilder::new();
+        let mut builder = NvHostEventBatchBuilder::new();
         let _ = self.drain_batch_into(&mut builder);
         (!builder.is_empty()).then(|| builder.into_bytes())
     }

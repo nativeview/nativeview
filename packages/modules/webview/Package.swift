@@ -6,19 +6,19 @@ import PackageDescription
 // "cannot find '…' in scope" on a fresh clone.
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
-    "apple/Sources/NveWebViewApple/WebviewHybridSpec.generated.swift",
-    "cxx/include/nve/webview/nve_webview_policy.generated.h",
+    "apple/Sources/NativeViewWebViewApple/WebviewHybridSpec.generated.swift",
+    "cxx/include/nv/webview/nv_webview_policy.generated.h",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
-    fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
+    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
 }
 
 let package = Package(
-    name: "NveWebViewApple",
+    name: "NativeViewWebViewApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "WebviewHybridAbi", targets: ["WebviewHybridAbi"]),
-        .library(name: "NveWebViewAppleCore", targets: ["NveWebViewAppleCore"]),
-        .library(name: "NveWebViewApple", targets: ["NveWebViewApple"]),
+        .library(name: "NativeViewWebViewAppleCore", targets: ["NativeViewWebViewAppleCore"]),
+        .library(name: "NativeViewWebViewApple", targets: ["NativeViewWebViewApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -27,14 +27,14 @@ let package = Package(
         .target(
             name: "WebviewHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/WebViewHybridAbi",
             publicHeadersPath: "include"
         ),
         .target(
-            name: "NveWebViewAppleCore",
-            path: "apple/Sources/NveWebViewAppleCore",
+            name: "NativeViewWebViewAppleCore",
+            path: "apple/Sources/NativeViewWebViewAppleCore",
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("Foundation"),
@@ -44,15 +44,15 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveWebViewApple",
+            name: "NativeViewWebViewApple",
             dependencies: [
                 "WebviewHybridAbi",
-                "NveWebViewAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewWebViewAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveWebViewApple"
+            path: "apple/Sources/NativeViewWebViewApple"
         ),
     ],
     swiftLanguageModes: [.v6]

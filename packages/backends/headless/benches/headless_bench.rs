@@ -1,5 +1,5 @@
-//! Criterion benchmarks for `nve-backend-headless`: 256-node `HeadlessBackend::commit`
-//! (Taffy flexbox layout + `NveSceneView` publication), coordinate `hit_test`, and hit testing
+//! Criterion benchmarks for `nativeview-backend-headless`: 256-node `HeadlessBackend::commit`
+//! (Taffy flexbox layout + `NvSceneView` publication), coordinate `hit_test`, and hit testing
 //! through wide sibling lists with one shared or many distinct `z_index` levels.
 
 #[cfg(target_arch = "wasm32")]
@@ -14,11 +14,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_headless::HeadlessBackend;
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_layout::{SceneStackingStyleSource, StackingPlan};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_layout::{SceneStackingStyleSource, StackingPlan};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_tables::tables::{
         Display, Isolation, Layout, Position, TextContent, Visual,
     };
 
@@ -49,7 +49,7 @@ mod native {
 
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(
-            nve_abi::SurfaceId::ROOT,
+            nativeview_abi::SurfaceId::ROOT,
             Viewport {
                 width: 1280.0,
                 height: 720.0,
@@ -136,9 +136,9 @@ mod native {
                 tx.set_children(NodeId::ROOT, &groups);
                 tx.commit_into(&mut changes);
             }
-            let interaction = nve_engine::InteractionTracker::new();
-            let style = SceneStackingStyleSource::new(nve_layout::StyleCascade {
-                    responsive: &nve_layout::NoResponsivePatches,
+            let interaction = nativeview_engine::InteractionTracker::new();
+            let style = SceneStackingStyleSource::new(nativeview_layout::StyleCascade {
+                    responsive: &nativeview_layout::NoResponsivePatches,
                     interaction: Some(&interaction),
                     inert: None,
                 }, |_, base| base);

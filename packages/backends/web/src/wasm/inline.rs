@@ -1,12 +1,12 @@
 //! Live `wasm32` DOM inline-paragraph text node and `box <-> inline` subtree reconciliation.
 //!
 //! Keeps leading own `TextContent` synchronized alongside inline element children (matching
-//! `ssr.rs` and `ParagraphStore::compile_paragraph`) and re-syncs `.nve-p`/`.nve-i` classes and
+//! `ssr.rs` and `ParagraphStore::compile_paragraph`) and re-syncs `.nv-p`/`.nv-i` classes and
 //! `div <-> span` tags across deep `box <-> inline` transitions (including `TextContent`
 //! attach/detach without child-list edits).
 
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::TextContent;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::TextContent;
 use wasm_bindgen::JsCast;
 
 use crate::html::is_void_html_tag;
@@ -81,7 +81,7 @@ impl WebBackend {
         }
     }
 
-    /// Walks `root` and descendants whenever an inline-context flag (`nve-i` / `nve-p`) or
+    /// Walks `root` and descendants whenever an inline-context flag (`nv-i` / `nv-p`) or
     /// resolved tag (`div <-> span`/`br`) changed, retagging and re-syncing every flipped node.
     pub(crate) fn resync_inline_subtree(
         &mut self,
@@ -103,8 +103,8 @@ impl WebBackend {
             };
             let want_inline = store.is_inline(nid);
             let want_para = store.is_inline_context_root(nid);
-            let has_inline = has_css_class(&existing, "nve-i");
-            let has_para = has_css_class(&existing, "nve-p");
+            let has_inline = has_css_class(&existing, "nv-i");
+            let has_para = has_css_class(&existing, "nv-p");
             let (tag, ns) = if nid == NodeId::ROOT {
                 ("div", None)
             } else {
@@ -132,8 +132,8 @@ impl WebBackend {
                 for &child in store.children(nid) {
                     if store.is_live(child)
                         && let Some(cel) = self.live_elements.get(&child)
-                        && (has_css_class(cel, "nve-i") != store.is_inline(child)
-                            || has_css_class(cel, "nve-p") != store.is_inline_context_root(child))
+                        && (has_css_class(cel, "nv-i") != store.is_inline(child)
+                            || has_css_class(cel, "nv-p") != store.is_inline_context_root(child))
                     {
                         stack.push(child);
                     }

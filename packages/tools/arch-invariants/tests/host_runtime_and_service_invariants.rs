@@ -1,24 +1,24 @@
 //! Static host runtime mirrors and in-place validators, and the single-binary service boundary
 //! (`ServiceSlots`, no legacy OS service ids, no oversized retry cache).
 
-use nve_arch_invariants::{
+use nativeview_arch_invariants::{
     assert_no_violations, dag, direct_ffi_guard, host_runtimes, repo_index,
     Violation,
 };
 
 /// The static host runtimes (`packages/core/host-*`) mirror status codes, `FieldKind`, value tags,
 /// limits, and `Length` tags by hand: every copy must match the Rust source. (Golden XXH64 vectors
-/// are generated from `nve_hash` by `nve codegen abi`.)
+/// are generated from `nativeview_hash` by `nv codegen abi`.)
 #[test]
 fn host_runtime_mirrors_match_rust_sources() {
     let idx = repo_index();
     assert_no_violations(
-        "Host runtime mirrors match nve_abi / nve_store",
+        "Host runtime mirrors match nativeview_abi / nativeview_store",
         &host_runtimes::check_host_runtime_mirrors(idx),
     );
 }
 
-/// The `NveBinValue` validators of every managed host runtime check strings and skip bytes in place:
+/// The `NvBinValue` validators of every managed host runtime check strings and skip bytes in place:
 /// no view, slice, copy, or decoded string (allocation-free validation, enforced mechanically).
 #[test]
 fn host_runtime_validators_stay_in_place() {
@@ -51,7 +51,7 @@ fn service_slots_stay_single_binary_only() {
                 self.out.push(Violation::new(
                     self.rel,
                     ln,
-                    nve_arch_invariants::line_at(self.raw, ln),
+                    nativeview_arch_invariants::line_at(self.raw, ln),
                     format!(
                         "`{name}` is single-binary only and must never appear in C-ABI/dlopen boundary file `{}`",
                         self.rel
@@ -95,7 +95,7 @@ fn service_slots_stay_single_binary_only() {
 
 /// Enforces [INV:no-legacy-os-service-ids]: retired `SERVICE_CLIPBOARD..SERVICE_HAPTICS` and
 /// `SERVICE_NOTIFICATIONS` must never be re-introduced (only lean `SERVICE_CHANNEL` and
-/// `SERVICE_WINDOW` remain on `NVE_IFACE_HOST = 5`).
+/// `SERVICE_WINDOW` remain on `NV_IFACE_HOST = 5`).
 #[test]
 fn no_legacy_os_service_ids() {
     let idx = repo_index();
@@ -117,14 +117,14 @@ fn no_oversized_retry_cache() {
     );
 }
 
-/// Enforces [INV:direct-ffi-specs-discovered]: zero legacy `.nve.rs` files, every
-/// `#[nve_hybrid_spec]` under `packages/modules` lives at `packages/modules/<cap>/src/spec.rs`
-/// with its Swift target metadata, and zero capability modules depend on `nve-codegen`.
+/// Enforces [INV:direct-ffi-specs-discovered]: zero legacy `.nv.rs` files, every
+/// `#[nativeview_hybrid_spec]` under `packages/modules` lives at `packages/modules/<cap>/src/spec.rs`
+/// with its Swift target metadata, and zero capability modules depend on `nativeview-codegen`.
 #[test]
 fn direct_ffi_specs_discovered() {
     let idx = repo_index();
     assert_no_violations(
-        "Every module `src/spec.rs` Direct-FFI spec is discovered by `nve codegen abi` with zero `nve-codegen` deps",
+        "Every module `src/spec.rs` Direct-FFI spec is discovered by `nv codegen abi` with zero `nativeview-codegen` deps",
         &direct_ffi_guard::check_direct_ffi_specs_discovered(idx),
     );
 }

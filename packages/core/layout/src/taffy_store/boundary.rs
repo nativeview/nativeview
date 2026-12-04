@@ -11,8 +11,8 @@
 //! `root` and sibling caches completely warm. Any OOF escape, unexpected border-box size delta, or
 //! top-layer/container-env interaction transparently falls back to a full-root pass.
 
-use nve_engine::{InteractionTracker, Viewport};
-use nve_store::{NodeId, NodeStore};
+use nativeview_engine::{InteractionTracker, Viewport};
+use nativeview_store::{NodeId, NodeStore};
 use taffy::LayoutPartialTree;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;

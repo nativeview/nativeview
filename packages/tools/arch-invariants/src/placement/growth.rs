@@ -1,6 +1,6 @@
 //! Shrink-only, mechanically: every placement table is compared with its own source at the base
 //! commit, and growth fails unless a commit trailer since the base (or, for an uncommitted run,
-//! the `NVE_PLACEMENT_GROWTH` environment variable, `;`-separated) justifies it:
+//! the `NV_PLACEMENT_GROWTH` environment variable, `;`-separated) justifies it:
 //!
 //! ```text
 //! Placement-Growth: <CONSTANT> <row key>: <reason of at least 24 characters>
@@ -25,10 +25,10 @@
 //!   `before` commit (fetched when missing; the merge-base or `HEAD~1` with a warning otherwise);
 //! - the CI Linux job on pull requests: base = the PR base commit.
 //!
-//! Without `NVE_PLACEMENT_BASE` the base is `git merge-base HEAD origin/main`; the head is the
-//! working tree unless `NVE_PLACEMENT_HEAD` names a commit. A missing git checkout, `origin/main`
+//! Without `NV_PLACEMENT_BASE` the base is `git merge-base HEAD origin/main`; the head is the
+//! working tree unless `NV_PLACEMENT_HEAD` names a commit. A missing git checkout, `origin/main`
 //! or base commit skips the check with a note, and the skip is a failure when
-//! `NVE_PLACEMENT_BASE` is set or `CI` is truthy (the macOS and Windows CI jobs, shallow clones,
+//! `NV_PLACEMENT_BASE` is set or `CI` is truthy (the macOS and Windows CI jobs, shallow clones,
 //! exclude the test instead).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,7 +133,7 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_BACKEND_MODULE_DEPS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_CMAKE_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_KIT_TARGETS", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "CORE_CMAKE_NVE_TARGETS", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "CORE_CMAKE_NV_TARGETS", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_ALLOWED_TARGETS", Direction::ShrinkOnly, first_str_row),
 ];
 
@@ -282,7 +282,7 @@ pub fn check_growth(growths: &[Growth], justifications: &[String]) -> Vec<Violat
                 g.file,
                 0,
                 format!("{}: {}", g.key, g.what),
-                format!("placement tables are shrink-only: justify with a commit trailer `Placement-Growth: {}: <reason>` (or NVE_PLACEMENT_GROWTH for an uncommitted run)", g.key),
+                format!("placement tables are shrink-only: justify with a commit trailer `Placement-Growth: {}: <reason>` (or NV_PLACEMENT_GROWTH for an uncommitted run)", g.key),
             )
         })
         .collect()
@@ -359,15 +359,15 @@ pub struct GrowthInputs {
 }
 
 impl GrowthInputs {
-    /// `NVE_PLACEMENT_BASE`, `NVE_PLACEMENT_HEAD`, `NVE_PLACEMENT_GROWTH` (`;`-separated) and `CI`.
+    /// `NV_PLACEMENT_BASE`, `NV_PLACEMENT_HEAD`, `NV_PLACEMENT_GROWTH` (`;`-separated) and `CI`.
     pub fn from_env() -> Self {
-        let base = env_var("NVE_PLACEMENT_BASE");
+        let base = env_var("NV_PLACEMENT_BASE");
         let ci = env_var("CI").is_some_and(|v| !matches!(v.as_str(), "0" | "false"));
         Self {
             required: base.is_some() || ci,
             base,
-            head: env_var("NVE_PLACEMENT_HEAD"),
-            extra_justifications: std::env::var("NVE_PLACEMENT_GROWTH")
+            head: env_var("NV_PLACEMENT_HEAD"),
+            extra_justifications: std::env::var("NV_PLACEMENT_GROWTH")
                 .unwrap_or_default()
                 .split([';', '\n'])
                 .map(str::trim)
@@ -384,7 +384,7 @@ pub fn growth_violations(root: &Path, inputs: GrowthInputs) -> (String, Vec<Viol
     match scan_growth(root, inputs) {
         GrowthScan::Skipped { reason, required: true } => (
             "placement growth".into(),
-            vec![Violation::new(".", 0, "", format!("the check could not run although NVE_PLACEMENT_BASE or CI asks for it: {reason}"))],
+            vec![Violation::new(".", 0, "", format!("the check could not run although NV_PLACEMENT_BASE or CI asks for it: {reason}"))],
         ),
         GrowthScan::Skipped { reason, required: false } => {
             eprintln!("placement growth check skipped: {reason}");

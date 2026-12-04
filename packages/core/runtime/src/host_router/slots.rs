@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
 
-use nve_abi::NveHostCallbacks;
+use nativeview_abi::NvHostCallbacks;
 
 use super::HostRouterShared;
 
@@ -32,8 +32,8 @@ static OWNER_BINDINGS: LazyLock<RwLock<Vec<BindingSlot>>> = LazyLock::new(|| {
 
 /// Per-attach owner binding stored in the generational [`OWNER_BINDINGS`] table.
 ///
-/// `NveHostCallbacks::host_ctx` carries only the opaque non-zero generational `token` (never a raw
-/// pointer to heap memory), so even a stale worker thread invoking a copied `NveHostCallbacks`
+/// `NvHostCallbacks::host_ctx` carries only the opaque non-zero generational `token` (never a raw
+/// pointer to heap memory), so even a stale worker thread invoking a copied `NvHostCallbacks`
 /// after `detach_app` or `SurfaceRuntime::drop` can never cause use-after-free.
 pub(crate) struct OwnerBinding {
     pub(super) owner_tag: u64,
@@ -98,9 +98,9 @@ impl OwnerBindingHandle {
         unregister_owner_binding(self.inner.token);
     }
 
-    /// Returns the C-ABI [`NveHostCallbacks`] carrying the opaque non-zero generational token.
-    pub(crate) fn callbacks(&self) -> NveHostCallbacks {
-        NveHostCallbacks {
+    /// Returns the C-ABI [`NvHostCallbacks`] carrying the opaque non-zero generational token.
+    pub(crate) fn callbacks(&self) -> NvHostCallbacks {
+        NvHostCallbacks {
             host_ctx: std::ptr::without_provenance_mut(self.inner.token),
             invoke: Some(super::router_invoke),
             channel_publish: Some(super::router_channel_publish),
@@ -229,7 +229,7 @@ fn current_thread_slot_count(addr: usize) -> usize {
 /// `set_callbacks` replacement without self-deadlock, and synchronous cross-thread drain on
 /// `set_callbacks(None)` / `destroy` so hosts can safely free `callbacks.host_ctx`.
 pub(super) struct CallbacksSlot {
-    callbacks: NveHostCallbacks,
+    callbacks: NvHostCallbacks,
     in_flight: AtomicUsize,
     waiters: AtomicUsize,
     drain_mu: Mutex<()>,
@@ -237,7 +237,7 @@ pub(super) struct CallbacksSlot {
 }
 
 impl CallbacksSlot {
-    pub(super) fn new(callbacks: NveHostCallbacks) -> Arc<Self> {
+    pub(super) fn new(callbacks: NvHostCallbacks) -> Arc<Self> {
         Arc::new(Self {
             callbacks,
             in_flight: AtomicUsize::new(0),
@@ -287,7 +287,7 @@ pub(super) struct SlotCallGuard {
 
 impl SlotCallGuard {
     #[inline]
-    pub(super) fn callbacks(&self) -> NveHostCallbacks {
+    pub(super) fn callbacks(&self) -> NvHostCallbacks {
         self.slot.callbacks
     }
 }

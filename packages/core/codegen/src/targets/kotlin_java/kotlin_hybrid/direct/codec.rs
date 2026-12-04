@@ -1,4 +1,4 @@
-//! Positional `nve-codec` wire encoder/decoder codegen for Android Kotlin (`dev.nve.host.WireCodec`).
+//! Positional `nativeview-codec` wire encoder/decoder codegen for Android Kotlin (`io.github.nativeview.host.WireCodec`).
 
 use crate::naming::to_pascal_case;
 use crate::schema::hybrid::{HybridFileSpec, HybridType};
@@ -31,21 +31,21 @@ pub(crate) fn emit_kotlin_wire_write(
         HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encodeWire({w})"),
         HybridType::Value => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveBw{depth} = BinWriter()");
-            writeln!(out, "{indent}    {expr}.writeTo(_nveBw{depth})");
-            writeln!(out, "{indent}    {w}.putBytes(_nveBw{depth}.toByteArray())");
+            writeln!(out, "{indent}    val _nvBw{depth} = BinWriter()");
+            writeln!(out, "{indent}    {expr}.writeTo(_nvBw{depth})");
+            writeln!(out, "{indent}    {w}.putBytes(_nvBw{depth}.toByteArray())");
             writeln!(out, "{indent}}}");
         }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveOv{depth} = {expr}");
-            writeln!(out, "{indent}    if (_nveOv{depth} != null) {{");
+            writeln!(out, "{indent}    val _nvOv{depth} = {expr}");
+            writeln!(out, "{indent}    if (_nvOv{depth} != null) {{");
             writeln!(out, "{indent}        {w}.putBool(true)");
             emit_kotlin_wire_write(
                 out,
                 &format!("{indent}        "),
                 w,
-                &format!("_nveOv{depth}"),
+                &format!("_nvOv{depth}"),
                 inner,
                 spec,
                 depth + 1,
@@ -57,14 +57,14 @@ pub(crate) fn emit_kotlin_wire_write(
         }
         HybridType::Vec(inner) => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveSeq{depth} = {expr}");
-            writeln!(out, "{indent}    {w}.putU32(_nveSeq{depth}.size)");
-            writeln!(out, "{indent}    for (_nveEl{depth} in _nveSeq{depth}) {{");
+            writeln!(out, "{indent}    val _nvSeq{depth} = {expr}");
+            writeln!(out, "{indent}    {w}.putU32(_nvSeq{depth}.size)");
+            writeln!(out, "{indent}    for (_nvEl{depth} in _nvSeq{depth}) {{");
             emit_kotlin_wire_write(
                 out,
                 &format!("{indent}        "),
                 w,
-                &format!("_nveEl{depth}"),
+                &format!("_nvEl{depth}"),
                 inner,
                 spec,
                 depth + 1,
@@ -74,17 +74,17 @@ pub(crate) fn emit_kotlin_wire_write(
         }
         HybridType::FixedArray { elem, len } => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveArr{depth} = {expr}");
+            writeln!(out, "{indent}    val _nvArr{depth} = {expr}");
             writeln!(
                 out,
-                "{indent}    if (_nveArr{depth}.size != {len}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"fixed array length mismatch\")"
+                "{indent}    if (_nvArr{depth}.size != {len}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"fixed array length mismatch\")"
             );
-            writeln!(out, "{indent}    for (_nveEl{depth} in _nveArr{depth}) {{");
+            writeln!(out, "{indent}    for (_nvEl{depth} in _nvArr{depth}) {{");
             emit_kotlin_wire_write(
                 out,
                 &format!("{indent}        "),
                 w,
-                &format!("_nveEl{depth}"),
+                &format!("_nvEl{depth}"),
                 elem,
                 spec,
                 depth + 1,
@@ -138,17 +138,17 @@ pub(crate) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}{r}.enterDepth()");
             writeln!(out, "{indent}try {{");
             writeln!(out, "{indent}    {dst} = if (!{r}.readBool()) null else {{");
-            writeln!(out, "{indent}        val _nveOv{depth}: {}", kotlin_type(inner));
+            writeln!(out, "{indent}        val _nvOv{depth}: {}", kotlin_type(inner));
             emit_kotlin_wire_read(
                 out,
                 &format!("{indent}        "),
                 r,
-                &format!("_nveOv{depth}"),
+                &format!("_nvOv{depth}"),
                 inner,
                 spec,
                 depth + 1,
             );
-            writeln!(out, "{indent}        _nveOv{depth}");
+            writeln!(out, "{indent}        _nvOv{depth}");
             writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}}} finally {{");
             writeln!(out, "{indent}    {r}.leaveDepth()");
@@ -159,38 +159,38 @@ pub(crate) fn emit_kotlin_wire_read(
             let min_elem = wire_min_bytes(inner, spec);
             writeln!(out, "{indent}{r}.enterDepth()");
             writeln!(out, "{indent}try {{");
-            writeln!(out, "{indent}    val _nveN{depth} = {r}.readU32()");
+            writeln!(out, "{indent}    val _nvN{depth} = {r}.readU32()");
             writeln!(
                 out,
-                "{indent}    if (_nveN{depth} < 0 || _nveN{depth} > WireCodec.DEFAULT_MAX_ITEMS) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"list length out of bounds\")"
+                "{indent}    if (_nvN{depth} < 0 || _nvN{depth} > WireCodec.DEFAULT_MAX_ITEMS) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"list length out of bounds\")"
             );
             if min_elem > 0 {
-                writeln!(out, "{indent}    val _nveMaxFit{depth} = {r}.remaining() / {min_elem}");
+                writeln!(out, "{indent}    val _nvMaxFit{depth} = {r}.remaining() / {min_elem}");
                 writeln!(
                     out,
-                    "{indent}    if (_nveN{depth} > _nveMaxFit{depth}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"truncated list\")"
+                    "{indent}    if (_nvN{depth} > _nvMaxFit{depth}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"truncated list\")"
                 );
                 writeln!(
                     out,
-                    "{indent}    val _nveList{depth} = ArrayList<{elem}>(minOf(_nveN{depth}, _nveMaxFit{depth}))"
+                    "{indent}    val _nvList{depth} = ArrayList<{elem}>(minOf(_nvN{depth}, _nvMaxFit{depth}))"
                 );
             } else {
-                writeln!(out, "{indent}    val _nveList{depth} = ArrayList<{elem}>()");
+                writeln!(out, "{indent}    val _nvList{depth} = ArrayList<{elem}>()");
             }
-            writeln!(out, "{indent}    repeat(_nveN{depth}) {{");
-            writeln!(out, "{indent}        val _nveEl{depth}: {elem}");
+            writeln!(out, "{indent}    repeat(_nvN{depth}) {{");
+            writeln!(out, "{indent}        val _nvEl{depth}: {elem}");
             emit_kotlin_wire_read(
                 out,
                 &format!("{indent}        "),
                 r,
-                &format!("_nveEl{depth}"),
+                &format!("_nvEl{depth}"),
                 inner,
                 spec,
                 depth + 1,
             );
-            writeln!(out, "{indent}        _nveList{depth}.add(_nveEl{depth})");
+            writeln!(out, "{indent}        _nvList{depth}.add(_nvEl{depth})");
             writeln!(out, "{indent}    }}");
-            writeln!(out, "{indent}    {dst} = _nveList{depth}");
+            writeln!(out, "{indent}    {dst} = _nvList{depth}");
             writeln!(out, "{indent}}} finally {{");
             writeln!(out, "{indent}    {r}.leaveDepth()");
             writeln!(out, "{indent}}}");
@@ -198,21 +198,21 @@ pub(crate) fn emit_kotlin_wire_read(
         HybridType::FixedArray { elem, len } => {
             let elem_kt = kotlin_type(elem);
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveList{depth} = ArrayList<{elem_kt}>({len})");
+            writeln!(out, "{indent}    val _nvList{depth} = ArrayList<{elem_kt}>({len})");
             writeln!(out, "{indent}    repeat({len}) {{");
-            writeln!(out, "{indent}        val _nveEl{depth}: {elem_kt}");
+            writeln!(out, "{indent}        val _nvEl{depth}: {elem_kt}");
             emit_kotlin_wire_read(
                 out,
                 &format!("{indent}        "),
                 r,
-                &format!("_nveEl{depth}"),
+                &format!("_nvEl{depth}"),
                 elem,
                 spec,
                 depth + 1,
             );
-            writeln!(out, "{indent}        _nveList{depth}.add(_nveEl{depth})");
+            writeln!(out, "{indent}        _nvList{depth}.add(_nvEl{depth})");
             writeln!(out, "{indent}    }}");
-            writeln!(out, "{indent}    {dst} = _nveList{depth}");
+            writeln!(out, "{indent}    {dst} = _nvList{depth}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Void
@@ -249,7 +249,7 @@ pub(crate) fn jni_sig_direct_host_param(ty: &HybridType, spec: &HybridFileSpec) 
     }
 }
 
-/// Kotlin type of a direct-host `_nveDispatch*` parameter (matching `jni_sig_direct_host_param`).
+/// Kotlin type of a direct-host `_nvDispatch*` parameter (matching `jni_sig_direct_host_param`).
 pub(crate) fn kt_direct_host_param_type(ty: &HybridType, spec: &HybridFileSpec) -> &'static str {
     use crate::targets::direct_model::{DirectParamKind, classify_direct_param};
     match classify_direct_param(ty, spec) {
@@ -264,7 +264,7 @@ pub(crate) fn kt_direct_host_param_type(ty: &HybridType, spec: &HybridFileSpec) 
     }
 }
 
-/// Method name of the internal Kotlin host dispatcher (`_nveDispatch<Pascal>`).
+/// Method name of the internal Kotlin host dispatcher (`_nvDispatch<Pascal>`).
 pub(crate) fn kt_dispatch_method_name(method_name: &str) -> String {
-    format!("_nveDispatch{}", to_pascal_case(method_name))
+    format!("_nvDispatch{}", to_pascal_case(method_name))
 }

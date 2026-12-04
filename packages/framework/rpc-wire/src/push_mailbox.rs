@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use nve_wire_core::NveWireFrame;
+use nativeview_wire_core::NvWireFrame;
 use tokio::sync::Notify;
 
 use crate::wire_codec::PushInvalidateView;
@@ -18,7 +18,7 @@ pub(crate) const PUSH_MAILBOX_CAP: usize = 1024;
 
 pub(crate) enum PushBridgeEvent {
     Connected { epoch: u64 },
-    Frame(NveWireFrame),
+    Frame(NvWireFrame),
     OverflowInvalidateAll { watermark: Option<(u64, u64)> },
     Disconnected { epoch: u64 },
 }
@@ -26,7 +26,7 @@ pub(crate) enum PushBridgeEvent {
 struct MailboxState {
     pending_connected: Option<u64>,
     pending_disconnected: Option<u64>,
-    frames: VecDeque<NveWireFrame>,
+    frames: VecDeque<NvWireFrame>,
     overflow_invalidate_all: bool,
     overflow_watermark: Option<(u64, u64)>,
     closed: bool,
@@ -99,7 +99,7 @@ impl PushMailbox {
         self.notify.notify_one();
     }
 
-    pub(crate) fn push_frame(&self, frame: NveWireFrame) {
+    pub(crate) fn push_frame(&self, frame: NvWireFrame) {
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.overflow_invalidate_all {

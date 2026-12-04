@@ -1,10 +1,10 @@
 //! Opt-in deterministic streaming E2E control routes (`/_test/*`), mounted only when
-//! [`crate::IssuesHttpService::with_test_hooks`] is enabled (`NVE_ISSUES_TEST_HOOKS=1`).
+//! [`crate::IssuesHttpService::with_test_hooks`] is enabled (`NV_ISSUES_TEST_HOOKS=1`).
 
 use http::{Method, Response};
-use nve_example_issues_api::parse_u64_query_param;
-use nve_http_hyper::HttpBody;
-use nve_rpc::RpcStatus;
+use nativeview_example_issues_api::parse_u64_query_param;
+use nativeview_http_hyper::HttpBody;
+use nativeview_rpc::RpcStatus;
 
 use crate::assets::{error_response, static_response};
 use crate::store::IssueStore;

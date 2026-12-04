@@ -1,4 +1,4 @@
-//! `nve pair` — Unified dual-ALPN QUIC (`nve-wire-2`) + HTTP/3 WebTransport (`h3`) + TLS
+//! `nv pair` — Unified dual-ALPN QUIC (`nv-wire-2`) + HTTP/3 WebTransport (`h3`) + TLS
 //! WebSocket (`wss://`) device pairing server with 13-day ECDSA P-256 cert pinning, targeted
 //! `KeyframeRequest` snapshot recovery, and binary bidirectional `EventBatch` ingestion.
 
@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nve_cli::pair_host::{PairByteTransport, PairHostRegistration};
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::NodeStore;
-use nve_tables::tables::{core_realization_order, register_core_tables};
-use nve_wire::{
-    decode_frame_ack_payload, NveWireKind, NveWireServer, NveWireServerConfig, NveWireServerEvent,
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_cli::pair_host::{PairByteTransport, PairHostRegistration};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{core_realization_order, register_core_tables};
+use nativeview_wire::{
+    decode_frame_ack_payload, NvWireKind, NvWireServer, NvWireServerConfig, NvWireServerEvent,
 };
 
 #[cfg(test)]
@@ -26,9 +26,9 @@ use std::borrow::Cow;
 #[cfg(test)]
 use std::path::Path;
 #[cfg(test)]
-use nve_abi::{DispatchResult, NveMapEntry};
+use nativeview_abi::{DispatchResult, NvMapEntry};
 #[cfg(test)]
-use nve_dioxus::DioxusSurface;
+use nativeview_dioxus::DioxusSurface;
 
 pub(crate) use app::{PairedApp, PairedHotApp};
 pub(crate) use format::*;
@@ -52,7 +52,7 @@ pub(crate) enum PairControlMsg {
     Shutdown,
 }
 
-/// Events emitted by a live [`PairSession`] back to `nve dev` for race-free `nve dev wait`.
+/// Events emitted by a live [`PairSession`] back to `nv dev` for race-free `nv dev wait`.
 #[derive(Debug, Clone)]
 pub(crate) enum PairDaemonEvent {
     PeerConnected { session_id: u32 },
@@ -86,14 +86,14 @@ pub(crate) struct PairSession<A: PairedApp> {
     // Field drop order: `app` drops before `_host_reg` so any app unbind sees live host ops.
     app: A,
     _host_reg: Option<PairHostRegistration>,
-    server: NveWireServer,
-    server_events: Option<tokio::sync::mpsc::Receiver<NveWireServerEvent>>,
+    server: NvWireServer,
+    server_events: Option<tokio::sync::mpsc::Receiver<NvWireServerEvent>>,
     daemon_tx: Option<Sender<PairDaemonEvent>>,
     frame_id: FrameId,
     last_frame: Vec<u8>,
     mirror_store: NodeStore,
     mirror_decoder: WireDecoder,
-    mirror_changes: nve_store::ChangeSet,
+    mirror_changes: nativeview_store::ChangeSet,
     mirror_has_state: bool,
     token: String,
     started_at: Instant,
@@ -123,15 +123,15 @@ impl<A: PairedApp> PairSession<A> {
             .next()
             .ok_or_else(|| "no WSS bind address resolved".to_owned())?;
 
-        let mut cfg = NveWireServerConfig::new(quic_bind, wss_bind, token.clone());
+        let mut cfg = NvWireServerConfig::new(quic_bind, wss_bind, token.clone());
         cfg.cert_sans.push(host.to_owned());
-        let server = NveWireServer::bind_sync(cfg)
-            .map_err(|e| format!("bind NveWireServer on quic={quic_bind} wss={wss_bind}: {e}"))?;
+        let server = NvWireServer::bind_sync(cfg)
+            .map_err(|e| format!("bind NvWireServer on quic={quic_bind} wss={wss_bind}: {e}"))?;
         let server_events = server.take_server_events();
         let host_reg = PairByteTransport::attach(&server).map(|transport| {
             let reg = PairHostRegistration::new(transport);
             if let Err(errs) = reg.register_global() {
-                eprintln!("[nve pair] warning: failed to register pair host ops: {errs:?}");
+                eprintln!("[nv pair] warning: failed to register pair host ops: {errs:?}");
             }
             reg
         });
@@ -164,7 +164,7 @@ impl<A: PairedApp> PairSession<A> {
             last_frame: Vec::new(),
             mirror_store,
             mirror_decoder: WireDecoder::default(),
-            mirror_changes: nve_store::ChangeSet::default(),
+            mirror_changes: nativeview_store::ChangeSet::default(),
             mirror_has_state: false,
             token,
             started_at: now,
@@ -285,11 +285,11 @@ impl<A: PairedApp> PairSession<A> {
         if is_keyframe {
             self.server
                 .broadcast_scene_keyframe(self.frame_id.raw() as u32, &frame)
-                .map_err(|e| format!("NveWireServer broadcast failed: {e}"))?;
+                .map_err(|e| format!("NvWireServer broadcast failed: {e}"))?;
         } else {
             self.server
                 .broadcast_command_delta(self.frame_id.raw() as u32, &frame)
-                .map_err(|e| format!("NveWireServer broadcast failed: {e}"))?;
+                .map_err(|e| format!("NvWireServer broadcast failed: {e}"))?;
         }
         // Apply to mirror BEFORE moving/storing into `self.last_frame` (avoids per-frame clone).
         let frame_owned = frame.into_owned();
@@ -401,18 +401,18 @@ impl<A: PairedApp> PairSession<A> {
         }
         for ev in pending_events {
             match ev {
-                NveWireServerEvent::PeerConnected { session_id, .. } => {
+                NvWireServerEvent::PeerConnected { session_id, .. } => {
                     if let Some(ref tx) = self.daemon_tx {
                         let _ = tx.send(PairDaemonEvent::PeerConnected { session_id });
                     }
                 }
-                NveWireServerEvent::PeerDisconnected { session_id } => {
+                NvWireServerEvent::PeerDisconnected { session_id } => {
                     if let Some(ref tx) = self.daemon_tx {
                         let _ = tx.send(PairDaemonEvent::PeerDisconnected { session_id });
                     }
                 }
-                NveWireServerEvent::Frame { session_id, frame, .. } => match frame.kind {
-                    NveWireKind::EventBatch => {
+                NvWireServerEvent::Frame { session_id, frame, .. } => match frame.kind {
+                    NvWireKind::EventBatch => {
                         let handled = EventBatchBuf::decode_wire(&frame.payload)
                             .is_ok_and(|decoded| {
                                 self.app.dispatch_events(decoded.as_validated()).is_dirty()
@@ -422,10 +422,10 @@ impl<A: PairedApp> PairSession<A> {
                             outcome.frames_broadcast += 1;
                         }
                     }
-                    NveWireKind::KeyframeRequest => {
+                    NvWireKind::KeyframeRequest => {
                         self.send_fresh_keyframe_to_peer(session_id);
                     }
-                    NveWireKind::FrameAck => {
+                    NvWireKind::FrameAck => {
                         if let Ok((acked_seq, status)) = decode_frame_ack_payload(&frame.payload)
                             && let Some(ref tx) = self.daemon_tx
                         {
@@ -489,7 +489,7 @@ pub(crate) fn spawn_dylib_pair_thread(
 
     let ctrl_tx_ret = ctrl_tx.clone();
     std::thread::Builder::new()
-        .name("nve-cli-pair-session".into())
+        .name("nv-cli-pair-session".into())
         .spawn(move || {
             let app = match PairedHotApp::load(&dylib_path, SurfaceId::ROOT) {
                 Ok(a) => a,
@@ -607,7 +607,7 @@ pub(crate) fn cmd_pair(opts: PairOptions) {
             &cert_hash_hex
         )
     );
-    println!("Streaming live NveWireFrame v2 frames & listening for remote EventBatch (Ctrl-C to stop)...");
+    println!("Streaming live NvWireFrame v2 frames & listening for remote EventBatch (Ctrl-C to stop)...");
     let _ = std::io::stdout().flush();
     session.run_until(opts.fps, &AtomicBool::new(false), None);
 }

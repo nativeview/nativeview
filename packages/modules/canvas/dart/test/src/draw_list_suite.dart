@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:nve_canvas_dart/nve_canvas_dart.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_canvas_dart/nativeview_canvas_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 /// Minimal zero-dependency assertion recorder (runs on both Dart VM and `dart2js`).
 final class CanvasCheck {
@@ -36,7 +36,7 @@ int _f32(double v) => (ByteData(4)..setFloat32(0, v, Endian.little)).getUint32(0
 int _rgba(int r, int g, int b, [int a = 255]) =>
     (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
 
-class _LogSink implements NveDrawListSink {
+class _LogSink implements NvDrawListSink {
   final List<String> ops = <String>[];
 
   @override
@@ -95,26 +95,26 @@ Uint8List _all8Ops() {
   final int white = _rgba(255, 255, 255, 255);
   return _words(<int>[
     8,
-    NveDrawList.opClear, c1,
-    NveDrawList.opFillRect, _f32(1.0), _f32(2.0), _f32(3.0), _f32(4.0), white,
-    NveDrawList.opFillRoundedRect, _f32(0.0), _f32(0.0), _f32(10.0), _f32(10.0), _f32(2.5), white,
-    NveDrawList.opFillCircle, _f32(5.0), _f32(6.0), _f32(3.0), white,
-    NveDrawList.opStrokeLine, _f32(0.0), _f32(0.0), _f32(3.0), _f32(4.0), _f32(2.0), white,
-    NveDrawList.opStrokePolyline, _f32(1.5), white, 3,
+    NvDrawList.opClear, c1,
+    NvDrawList.opFillRect, _f32(1.0), _f32(2.0), _f32(3.0), _f32(4.0), white,
+    NvDrawList.opFillRoundedRect, _f32(0.0), _f32(0.0), _f32(10.0), _f32(10.0), _f32(2.5), white,
+    NvDrawList.opFillCircle, _f32(5.0), _f32(6.0), _f32(3.0), white,
+    NvDrawList.opStrokeLine, _f32(0.0), _f32(0.0), _f32(3.0), _f32(4.0), _f32(2.0), white,
+    NvDrawList.opStrokePolyline, _f32(1.5), white, 3,
     _f32(0.0), _f32(0.0), _f32(5.0), _f32(7.5), _f32(-2.0), _f32(12.0),
-    NveDrawList.opClipRect, _f32(1.0), _f32(2.0), _f32(30.0), _f32(40.0),
-    NveDrawList.opRestoreClip,
+    NvDrawList.opClipRect, _f32(1.0), _f32(2.0), _f32(30.0), _f32(40.0),
+    NvDrawList.opRestoreClip,
   ]);
 }
 
 /// Golden vector parity, `CanvasTable` metadata, and `MAX_CLIP_DEPTH = 64` balancing (VM + JS).
 void runDrawListSuite(CanvasCheck c) {
-  c.eq(NveCanvasTables.all.length, 1, 'NveCanvasTables.all length');
-  c.eq(nveCanvasTables.single.name, 'nve.canvas', 'canvas table name');
-  c.eq(CanvasTable.key, Key64.of('nve.canvas'), 'CanvasTable.key');
-  c.eq(CanvasTable.drawListResourceKind, NveDrawList.kind, 'CanvasTable.drawListResourceKind');
-  c.eq(drawListResourceKind, NveDrawList.kind, 'drawListResourceKind');
-  for (final f in nveCanvasTables.single.fields) {
+  c.eq(NvCanvasTables.all.length, 1, 'NvCanvasTables.all length');
+  c.eq(nvCanvasTables.single.name, 'nv.canvas', 'canvas table name');
+  c.eq(CanvasTable.key, Key64.of('nv.canvas'), 'CanvasTable.key');
+  c.eq(CanvasTable.drawListResourceKind, NvDrawList.kind, 'CanvasTable.drawListResourceKind');
+  c.eq(drawListResourceKind, NvDrawList.kind, 'drawListResourceKind');
+  for (final f in nvCanvasTables.single.fields) {
     c.that(f.fits(CanvasTable.words), 'canvas field fits');
   }
 
@@ -129,16 +129,16 @@ void runDrawListSuite(CanvasCheck c) {
   c.eq(reader.resource(0, CanvasTable.drawList), 11, 'CanvasTable.drawList read');
   c.eq(reader.u32(0, CanvasTable.generation), 3, 'CanvasTable.generation read');
 
-  final emptyRes = validateNveDrawList(Uint8List(4));
-  c.that(emptyRes.isOk, 'validateNveDrawList empty ok');
-  c.eq(emptyRes.opCount, 0, 'validateNveDrawList empty opCount');
-  c.eq(validateNveDrawList(Uint8List(2)).errorCode, NveDrawListErrorCode.truncated, 'validateNveDrawList truncated');
+  final emptyRes = validateNvDrawList(Uint8List(4));
+  c.that(emptyRes.isOk, 'validateNvDrawList empty ok');
+  c.eq(emptyRes.opCount, 0, 'validateNvDrawList empty opCount');
+  c.eq(validateNvDrawList(Uint8List(2)).errorCode, NvDrawListErrorCode.truncated, 'validateNvDrawList truncated');
 
-  c.that(NveDrawList.kind == Key64.of('nve.res.draw_list'), 'draw list kind key');
-  c.eq(NveDrawList.headerSize, 4, 'header size');
-  c.eq(NveDrawList.maxDrawOps, 65536, 'maxDrawOps');
-  c.eq(NveDrawList.maxPolylinePoints, 16384, 'maxPolylinePoints');
-  c.eq(NveDrawList.maxClipDepth, 64, 'maxClipDepth');
+  c.that(NvDrawList.kind == Key64.of('nv.res.draw_list'), 'draw list kind key');
+  c.eq(NvDrawList.headerSize, 4, 'header size');
+  c.eq(NvDrawList.maxDrawOps, 65536, 'maxDrawOps');
+  c.eq(NvDrawList.maxPolylinePoints, 16384, 'maxPolylinePoints');
+  c.eq(NvDrawList.maxClipDepth, 64, 'maxClipDepth');
 
   final Uint8List all8 = _all8Ops();
   c.eq(all8.lengthInBytes, 44 * 4, 'exact 44-word FlatResource byte length');
@@ -148,104 +148,104 @@ void runDrawListSuite(CanvasCheck c) {
   padded.setRange(3, 3 + all8.length, all8);
   final Uint8List sliced = Uint8List.sublistView(padded, 3, 3 + all8.length);
   final _LogSink log = _LogSink();
-  c.that(NveDrawList.decode(sliced, log) == null, 'all 8 ops decode from offset subview');
-  c.eq(NveDrawList.opCount(sliced), 8, 'opCount');
+  c.that(NvDrawList.decode(sliced, log) == null, 'all 8 ops decode from offset subview');
+  c.eq(NvDrawList.opCount(sliced), 8, 'opCount');
   c.eq(log.ops.length, 12, '8 ops + 3 polyline points + polyEnd');
   c.that(log.ops[5] == 'poly:3,1.5,${_rgba(255, 255, 255, 255)}', 'polyline header');
   c.that(log.ops[7] == 'pt1:5.0,7.5' || log.ops[7] == 'pt1:5,7.5', 'polyline vertex 1');
   c.that(log.ops[11] == 'restore', 'trailing restore');
 
   // Empty stream, 0-pt polyline, and -0.0 non-negative float are valid.
-  c.that(NveDrawList.validate(_words(<int>[0])) == null, 'empty stream valid');
+  c.that(NvDrawList.validate(_words(<int>[0])) == null, 'empty stream valid');
   c.that(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opStrokePolyline, _f32(-0.0), 0, 0])) == null,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opStrokePolyline, _f32(-0.0), 0, 0])) == null,
     '0-pt polyline with -0.0 width valid',
   );
   c.that(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opFillRect, _f32(-1.0), _f32(-2.0), _f32(-3.0), _f32(-4.0), 0])) == null,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opFillRect, _f32(-1.0), _f32(-2.0), _f32(-3.0), _f32(-4.0), 0])) == null,
     'negative rect coords valid',
   );
 
   // Truncation, trailing, non-4B lengths, limits, unknown opcodes, non-finite & negative floats.
   for (int cut = 0; cut < all8.length; cut++) {
-    c.eq(NveDrawList.validate(Uint8List.sublistView(all8, 0, cut)), NveDrawListError.truncated, 'cut $cut');
+    c.eq(NvDrawList.validate(Uint8List.sublistView(all8, 0, cut)), NvDrawListError.truncated, 'cut $cut');
   }
   for (int extra = 1; extra <= 4; extra++) {
     final Uint8List withExtra = Uint8List(all8.length + extra)..setRange(0, all8.length, all8);
-    c.eq(NveDrawList.validate(withExtra), NveDrawListError.trailingBytes, 'trailing $extra');
+    c.eq(NvDrawList.validate(withExtra), NvDrawListError.trailingBytes, 'trailing $extra');
   }
-  c.eq(NveDrawList.validate(_words(<int>[NveDrawList.maxDrawOps + 1])), NveDrawListError.opCountExceedsLimit, 'op limit');
-  c.eq(NveDrawList.validate(_words(<int>[0xFFFFFFFF])), NveDrawListError.opCountExceedsLimit, 'u32 max op limit');
-  c.eq(NveDrawList.validate(_words(<int>[1, 0])), NveDrawListError.unknownOpcode, 'opcode 0');
-  c.eq(NveDrawList.validate(_words(<int>[1, 9])), NveDrawListError.unknownOpcode, 'opcode 9');
-  c.eq(NveDrawList.validate(_words(<int>[1, 0x00010001])), NveDrawListError.unknownOpcode, 'high-bit opcode');
+  c.eq(NvDrawList.validate(_words(<int>[NvDrawList.maxDrawOps + 1])), NvDrawListError.opCountExceedsLimit, 'op limit');
+  c.eq(NvDrawList.validate(_words(<int>[0xFFFFFFFF])), NvDrawListError.opCountExceedsLimit, 'u32 max op limit');
+  c.eq(NvDrawList.validate(_words(<int>[1, 0])), NvDrawListError.unknownOpcode, 'opcode 0');
+  c.eq(NvDrawList.validate(_words(<int>[1, 9])), NvDrawListError.unknownOpcode, 'opcode 9');
+  c.eq(NvDrawList.validate(_words(<int>[1, 0x00010001])), NvDrawListError.unknownOpcode, 'high-bit opcode');
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opStrokePolyline, _f32(1.0), 0, NveDrawList.maxPolylinePoints + 1])),
-    NveDrawListError.sliceLenExceedsLimit,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opStrokePolyline, _f32(1.0), 0, NvDrawList.maxPolylinePoints + 1])),
+    NvDrawListError.sliceLenExceedsLimit,
     'polyline limit',
   );
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opFillRect, _f32(double.nan), 0, 0, 0, 0])),
-    NveDrawListError.nonFiniteFloat,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opFillRect, _f32(double.nan), 0, 0, 0, 0])),
+    NvDrawListError.nonFiniteFloat,
     'NaN rect',
   );
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opFillCircle, 0, 0, _f32(double.negativeInfinity), 0])),
-    NveDrawListError.nonFiniteFloat,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opFillCircle, 0, 0, _f32(double.negativeInfinity), 0])),
+    NvDrawListError.nonFiniteFloat,
     '-Inf radius is nonFiniteFloat',
   );
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opFillRoundedRect, 0, 0, _f32(10.0), _f32(10.0), _f32(-0.5), 0])),
-    NveDrawListError.negativeFloat,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opFillRoundedRect, 0, 0, _f32(10.0), _f32(10.0), _f32(-0.5), 0])),
+    NvDrawListError.negativeFloat,
     'negative rounded rect radius',
   );
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opFillCircle, 0, 0, _f32(-1.0), 0])),
-    NveDrawListError.negativeFloat,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opFillCircle, 0, 0, _f32(-1.0), 0])),
+    NvDrawListError.negativeFloat,
     'negative circle radius',
   );
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opStrokeLine, 0, 0, _f32(1.0), _f32(1.0), _f32(-0.25), 0])),
-    NveDrawListError.negativeFloat,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opStrokeLine, 0, 0, _f32(1.0), _f32(1.0), _f32(-0.25), 0])),
+    NvDrawListError.negativeFloat,
     'negative line width',
   );
   c.eq(
-    NveDrawList.validate(_words(<int>[1, NveDrawList.opStrokePolyline, _f32(-2.0), 0, 0])),
-    NveDrawListError.negativeFloat,
+    NvDrawList.validate(_words(<int>[1, NvDrawList.opStrokePolyline, _f32(-2.0), 0, 0])),
+    NvDrawListError.negativeFloat,
     'negative polyline width',
   );
 
   // Malformed second op triggers zero callbacks.
   final _LogSink zero = _LogSink();
   c.eq(
-    NveDrawList.decode(_words(<int>[2, NveDrawList.opClear, 1, NveDrawList.opFillCircle, 0, 0, _f32(-1.0), 0]), zero),
-    NveDrawListError.negativeFloat,
+    NvDrawList.decode(_words(<int>[2, NvDrawList.opClear, 1, NvDrawList.opFillCircle, 0, 0, _f32(-1.0), 0]), zero),
+    NvDrawListError.negativeFloat,
     'bad second op rejected',
   );
   c.eq(zero.ops.length, 0, 'zero callbacks on malformed stream');
 
   // 66 nested clips + 2 restores + clear: 2 restores absorb overflow, 64 unwind after clear.
-  final List<int> deepWords = <int>[NveDrawList.maxClipDepth + 2 + 2 + 1];
-  for (int i = 0; i < NveDrawList.maxClipDepth + 2; i++) {
-    deepWords.addAll(<int>[NveDrawList.opClipRect, _f32(0.0), _f32(0.0), _f32(10.0), _f32(10.0)]);
+  final List<int> deepWords = <int>[NvDrawList.maxClipDepth + 2 + 2 + 1];
+  for (int i = 0; i < NvDrawList.maxClipDepth + 2; i++) {
+    deepWords.addAll(<int>[NvDrawList.opClipRect, _f32(0.0), _f32(0.0), _f32(10.0), _f32(10.0)]);
   }
-  deepWords.addAll(<int>[NveDrawList.opRestoreClip, NveDrawList.opRestoreClip, NveDrawList.opClear, 7]);
+  deepWords.addAll(<int>[NvDrawList.opRestoreClip, NvDrawList.opRestoreClip, NvDrawList.opClear, 7]);
   final _LogSink deepLog = _LogSink();
-  c.that(NveDrawList.decode(_words(deepWords), deepLog) == null, '66 clips + 2 restores valid');
-  c.eq(deepLog.ops.length, NveDrawList.maxClipDepth * 2 + 1, '64 clips + 1 clear + 64 unwind restores');
-  c.eq(deepLog.ops[NveDrawList.maxClipDepth], 'clear:7', '2 overflow restores do not pop clip #64');
+  c.that(NvDrawList.decode(_words(deepWords), deepLog) == null, '66 clips + 2 restores valid');
+  c.eq(deepLog.ops.length, NvDrawList.maxClipDepth * 2 + 1, '64 clips + 1 clear + 64 unwind restores');
+  c.eq(deepLog.ops[NvDrawList.maxClipDepth], 'clear:7', '2 overflow restores do not pop clip #64');
 
   // Throwing sink still unwinds all already-opened clips via finally.
   final Uint8List twoClips = _words(<int>[
     3,
-    NveDrawList.opRestoreClip,
-    NveDrawList.opClipRect, _f32(1.0), _f32(2.0), _f32(3.0), _f32(4.0),
-    NveDrawList.opClipRect, _f32(1.0), _f32(2.0), _f32(3.0), _f32(4.0),
+    NvDrawList.opRestoreClip,
+    NvDrawList.opClipRect, _f32(1.0), _f32(2.0), _f32(3.0), _f32(4.0),
+    NvDrawList.opClipRect, _f32(1.0), _f32(2.0), _f32(3.0), _f32(4.0),
   ]);
   final _ThrowingClipSink throwing = _ThrowingClipSink();
   bool caught = false;
   try {
-    NveDrawList.decode(twoClips, throwing);
+    NvDrawList.decode(twoClips, throwing);
   } on StateError {
     caught = true;
   }
@@ -255,27 +255,27 @@ void runDrawListSuite(CanvasCheck c) {
   c.eq(throwing.ops[3], 'restore', 'second unwind restore');
 
   // Throw while overflowed (depth == 64, overflow == 2): exactly 64 restores unwind, NOT 66.
-  final List<int> overflowThrowWords = <int>[NveDrawList.maxClipDepth + 2 + 1];
-  for (int i = 0; i < NveDrawList.maxClipDepth + 2; i++) {
-    overflowThrowWords.addAll(<int>[NveDrawList.opClipRect, _f32(0.0), _f32(0.0), _f32(10.0), _f32(10.0)]);
+  final List<int> overflowThrowWords = <int>[NvDrawList.maxClipDepth + 2 + 1];
+  for (int i = 0; i < NvDrawList.maxClipDepth + 2; i++) {
+    overflowThrowWords.addAll(<int>[NvDrawList.opClipRect, _f32(0.0), _f32(0.0), _f32(10.0), _f32(10.0)]);
   }
-  overflowThrowWords.addAll(<int>[NveDrawList.opClear, 99]);
+  overflowThrowWords.addAll(<int>[NvDrawList.opClear, 99]);
   final _ThrowingClearSink overflowSink = _ThrowingClearSink();
   bool overflowCaught = false;
   try {
-    NveDrawList.decode(_words(overflowThrowWords), overflowSink);
+    NvDrawList.decode(_words(overflowThrowWords), overflowSink);
   } on StateError {
     overflowCaught = true;
   }
   c.that(overflowCaught, 'overflowed clear exception propagates');
-  c.eq(overflowSink.ops.length, NveDrawList.maxClipDepth + 1 + NveDrawList.maxClipDepth,
+  c.eq(overflowSink.ops.length, NvDrawList.maxClipDepth + 1 + NvDrawList.maxClipDepth,
       '64 clips + 1 clear + exact 64 unwind restores (not 66)');
-  c.eq(overflowSink.ops[NveDrawList.maxClipDepth], 'clear:99', 'clear ran at live depth 64');
+  c.eq(overflowSink.ops[NvDrawList.maxClipDepth], 'clear:99', 'clear ran at live depth 64');
   int unwindRestores = 0;
-  for (int i = NveDrawList.maxClipDepth + 1; i < overflowSink.ops.length; i++) {
+  for (int i = NvDrawList.maxClipDepth + 1; i < overflowSink.ops.length; i++) {
     if (overflowSink.ops[i] == 'restore') {
       unwindRestores++;
     }
   }
-  c.eq(unwindRestores, NveDrawList.maxClipDepth, 'exact 64 restores unwound while overflow == 2');
+  c.eq(unwindRestores, NvDrawList.maxClipDepth, 'exact 64 restores unwound while overflow == 2');
 }

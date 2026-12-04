@@ -101,7 +101,7 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
         // Skip descendants clipped inside an explicit horizontal scroller (e.g. DatePicker 3x grid).
-        const sx = el.closest('.nve-sx');
+        const sx = el.closest('.nv-sx');
         if (sx && sx !== el) continue;
         const r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) continue;
@@ -345,17 +345,17 @@ export async function runDynamicTypeBehavioralSuite({
   await evalJs(cdp, `document.querySelector('[data-testid="ks-chat-composer"]')?.scrollIntoView({ block: 'center' })`);
   await capturePng(cdp, qaDir, "desktop-dt-100-layout");
 
-  // Verify nested span.nve inside `.nve-sx` horizontal scroller resolves `max-width: none`.
+  // Verify nested span.nv inside `.nv-sx` horizontal scroller resolves `max-width: none`.
   const sxProbe = await evalJs(
     cdp,
     `(() => {
       const wrap = document.createElement('div');
-      wrap.className = 'nve nve-sx';
+      wrap.className = 'nv nv-sx';
       wrap.style.cssText = 'position:fixed;left:-9999px;top:0;width:120px;overflow-x:auto;';
       const inner = document.createElement('div');
-      inner.className = 'nve';
+      inner.className = 'nv';
       const span = document.createElement('span');
-      span.className = 'nve';
+      span.className = 'nv';
       span.style.whiteSpace = 'pre';
       span.textContent = 'a_very_long_unbroken_preformatted_code_token_exceeding_120px';
       inner.appendChild(span);
@@ -367,7 +367,7 @@ export async function runDynamicTypeBehavioralSuite({
     })()`
   );
   if (sxProbe !== 'none') {
-    throw new Error(`Expected nested span.nve inside .nve-sx to have maxWidth='none', got '${sxProbe}'`);
+    throw new Error(`Expected nested span.nv inside .nv-sx to have maxWidth='none', got '${sxProbe}'`);
   }
 
   // Switch back to Desktop 300% and audit ALL 5 sections + open overlays!
@@ -498,8 +498,8 @@ export async function runDynamicTypeBehavioralSuite({
   await waitForCondition(cdp, "Mobile Overlays mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
   await auditLayoutHealth(evalJs, cdp, "section-overlays", "mobile-300-overlays");
   await clickElement(cdp, findByTestId("ks-toast-info"), "Push Toast on Mobile 300%");
-  await waitForCondition(cdp, "Toast viewport visible on Mobile 300%", () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')));
-  await auditOpenOverlay(evalJs, cdp, "nve-toast-viewport", "mobile-300-toast");
+  await waitForCondition(cdp, "Toast viewport visible on Mobile 300%", () => Boolean(document.querySelector('[data-testid="nv-toast-viewport"]')));
+  await auditOpenOverlay(evalJs, cdp, "nv-toast-viewport", "mobile-300-toast");
   await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Dialog on Mobile 300%");
   await waitForCondition(cdp, "Dialog open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-dialog"][open]')));
   await auditOpenOverlay(evalJs, cdp, "ks-dialog", "mobile-300-dialog");
@@ -532,11 +532,11 @@ export async function runDynamicTypeBehavioralSuite({
   await waitForCondition(cdp, "WCAG 320px Overlays mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
   await auditLayoutHealth(evalJs, cdp, "section-overlays", "wcag320-300-overlays");
   await clickElement(cdp, findByTestId("ks-toast-info"), "Push Toast at WCAG 320px 300%");
-  await waitForCondition(cdp, "Toast viewport visible at 320px", () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')));
-  await auditOpenOverlay(evalJs, cdp, "nve-toast-viewport", "wcag320-300-toast");
+  await waitForCondition(cdp, "Toast viewport visible at 320px", () => Boolean(document.querySelector('[data-testid="nv-toast-viewport"]')));
+  await auditOpenOverlay(evalJs, cdp, "nv-toast-viewport", "wcag320-300-toast");
   await capturePng(cdp, qaDir, "wcag320-dt-300-toast");
-  await clickElement(cdp, `document.querySelector('[data-testid="nve-toast-viewport"] button')`, "Dismiss Toast directly at WCAG 320px 300%");
-  await waitForCondition(cdp, "Toast dismissed at 320px", () => !document.querySelector('[data-testid="nve-toast-viewport"]'));
+  await clickElement(cdp, `document.querySelector('[data-testid="nv-toast-viewport"] button')`, "Dismiss Toast directly at WCAG 320px 300%");
+  await waitForCondition(cdp, "Toast dismissed at 320px", () => !document.querySelector('[data-testid="nv-toast-viewport"]'));
   await evalJs(cdp, `document.querySelector('[data-testid="ks-open-dialog"]')?.scrollIntoView({ block: 'center' })`);
   await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Dialog at WCAG 320px 300%");
   await waitForCondition(cdp, "Dialog open at 320px", () => Boolean(document.querySelector('[data-testid="ks-dialog"][open]')));
@@ -576,10 +576,10 @@ export async function runDynamicTypeBehavioralSuite({
     await evalJs(
       cdp,
       `(() => {
-        let s = document.getElementById('nve-dt-625');
+        let s = document.getElementById('nv-dt-625');
         if (!s) {
           s = document.createElement('style');
-          s.id = 'nve-dt-625';
+          s.id = 'nv-dt-625';
           s.textContent = 'html { font-size: 62.5% !important; }';
           document.head.appendChild(s);
         }
@@ -608,7 +608,7 @@ export async function runDynamicTypeBehavioralSuite({
     }
   } finally {
     await cdp.send("Page.setFontSizes", { fontSizes: { standard: 16 } });
-    await evalJs(cdp, `document.getElementById('nve-dt-625')?.remove();`);
+    await evalJs(cdp, `document.getElementById('nv-dt-625')?.remove();`);
     await waitForCondition(
       cdp,
       "WebThemeWatcher restored 100% after Page.setFontSizes(16)",

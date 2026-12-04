@@ -1,5 +1,5 @@
 /// Pure-Dart nice-tick linear/log10 axis layout, unit formatters, X-tick thinning, and plot-frame
-/// geometry matching `nve_charts::axes` and `nve_charts::geometry::compute_chart_frame`.
+/// geometry matching `nativeview_charts::axes` and `nativeview_charts::geometry::compute_chart_frame`.
 library;
 
 import 'dart:math' as math;
@@ -47,12 +47,12 @@ final class ChartAxisLayout {
   });
   final double min;
   final double max;
-  final NveChartAxisScale scale;
+  final NvChartAxisScale scale;
   final List<ChartAxisTick> ticks;
 
   double map(double value) {
     if (!value.isFinite) return 0.0;
-    if (scale == NveChartAxisScale.log10) {
+    if (scale == NvChartAxisScale.log10) {
       final lo = _log10(math.max(min, 1e-12));
       final hi = _log10(math.max(max, 1e-12));
       final span = hi - lo;
@@ -74,16 +74,16 @@ double _clampFiniteF32(double v) => v.clamp(_f32Min, _f32Max);
 
 double _log10(double x) => math.log(x) / math.ln10;
 
-bool isHorizontalBarChart(NveChartSpecData spec) =>
-    spec.horizontal && (spec.kind == NveChartKind.bar || spec.kind == NveChartKind.stackedBar);
+bool isHorizontalBarChart(NvChartSpecData spec) =>
+    spec.horizontal && (spec.kind == NvChartKind.bar || spec.kind == NvChartKind.stackedBar);
 
-bool isCartesianChart(NveChartSpecData spec) =>
-    spec.kind == NveChartKind.bar ||
-    spec.kind == NveChartKind.stackedBar ||
-    spec.kind == NveChartKind.line ||
-    spec.kind == NveChartKind.area;
+bool isCartesianChart(NvChartSpecData spec) =>
+    spec.kind == NvChartKind.bar ||
+    spec.kind == NvChartKind.stackedBar ||
+    spec.kind == NvChartKind.line ||
+    spec.kind == NvChartKind.area;
 
-int chartCategoryCount(NveChartSpecData spec) {
+int chartCategoryCount(NvChartSpecData spec) {
   var count = spec.xLabels.length;
   for (final s in spec.series) {
     if (s.points.length > count) count = s.points.length;
@@ -136,13 +136,13 @@ String _compactDecimal(double value, int maxDecimals) {
   return s.substring(0, end);
 }
 
-String formatChartAxisValue(double value, NveChartAxisFormat format) {
+String formatChartAxisValue(double value, NvChartAxisFormat format) {
   if (!value.isFinite) return '0';
   final v = value.abs() < 1e-15 ? 0.0 : value;
   final av = v.abs();
   return switch (format) {
-    NveChartAxisFormat.percent => '${_compactDecimal(v, 1)}%',
-    NveChartAxisFormat.durationNs => av > 0.0 && av < 1.0
+    NvChartAxisFormat.percent => '${_compactDecimal(v, 1)}%',
+    NvChartAxisFormat.durationNs => av > 0.0 && av < 1.0
         ? '${_compactDecimal(v, 2)}ns'
         : av < 1000.0
             ? '${_compactDecimal(v, 0)}ns'
@@ -151,14 +151,14 @@ String formatChartAxisValue(double value, NveChartAxisFormat format) {
                 : av < 1000000000.0
                     ? '${_compactDecimal(v / 1000000.0, 1)}ms'
                     : '${_compactDecimal(v / 1000000000.0, 2)}s',
-    NveChartAxisFormat.bytes => av < 1024.0
+    NvChartAxisFormat.bytes => av < 1024.0
         ? '${_compactDecimal(v, 0)}B'
         : av < 1048576.0
             ? '${_compactDecimal(v / 1024.0, 1)}KB'
             : av < 1073741824.0
                 ? '${_compactDecimal(v / 1048576.0, 1)}MB'
                 : '${_compactDecimal(v / 1073741824.0, 2)}GB',
-    NveChartAxisFormat.number || NveChartAxisFormat.auto => av >= 1.0e15
+    NvChartAxisFormat.number || NvChartAxisFormat.auto => av >= 1.0e15
         ? v.toStringAsExponential(2)
         : av >= 1000000.0
             ? '${_compactDecimal(v / 1000000.0, 1)}M'
@@ -202,10 +202,10 @@ List<int> selectChartXTickIndices(int count, double availableWidth, double minSl
   return out;
 }
 
-ChartFrame computeChartFrame(NveChartSpecData spec, double width, double height) {
+ChartFrame computeChartFrame(NvChartSpecData spec, double width, double height) {
   final w = width.isFinite && width > 1.0 ? width : 640.0;
   final h = height.isFinite && height > 1.0 ? height : 320.0;
-  if (spec.kind == NveChartKind.sparkline) {
+  if (spec.kind == NvChartKind.sparkline) {
     final pad = math.min(2.0, math.min(w * 0.1, h * 0.1));
     return ChartFrame(
       width: w,
@@ -218,11 +218,11 @@ ChartFrame computeChartFrame(NveChartSpecData spec, double width, double height)
   final double left;
   final double right;
   final double bottom;
-  if (spec.kind == NveChartKind.treemap) {
+  if (spec.kind == NvChartKind.treemap) {
     left = 4.0;
     right = 4.0;
     bottom = 4.0;
-  } else if (spec.kind == NveChartKind.heatmap) {
+  } else if (spec.kind == NvChartKind.heatmap) {
     left = (spec.yLabels.isEmpty ? 12.0 : 72.0) + (spec.yTitle.isNotEmpty ? 14.0 : 0.0);
     right = 12.0;
     bottom = (spec.xLabels.isEmpty ? 12.0 : 26.0) + (spec.xTitle.isNotEmpty ? 14.0 : 0.0);
@@ -244,13 +244,13 @@ ChartFrame computeChartFrame(NveChartSpecData spec, double width, double height)
   );
 }
 
-ChartAxisLayout computeChartValueAxis(NveChartSpecData spec, [int maxTicks = 5]) {
+ChartAxisLayout computeChartValueAxis(NvChartSpecData spec, [int maxTicks = 5]) {
   final target = maxTicks.clamp(2, 12);
-  final isLog = spec.yScale == NveChartAxisScale.log10;
+  final isLog = spec.yScale == NvChartAxisScale.log10;
   var lo = double.infinity;
   var hi = double.negativeInfinity;
 
-  if (spec.kind == NveChartKind.stackedBar) {
+  if (spec.kind == NvChartKind.stackedBar) {
     final count = chartCategoryCount(spec);
     for (var i = 0; i < count; i++) {
       var pos = 0.0;
@@ -331,13 +331,13 @@ ChartAxisLayout computeChartValueAxis(NveChartSpecData spec, [int maxTicks = 5])
         label: formatChartAxisValue(niceMax, spec.yFormat),
       ));
     }
-    return ChartAxisLayout(min: niceMin, max: niceMax, scale: NveChartAxisScale.log10, ticks: ticks);
+    return ChartAxisLayout(min: niceMin, max: niceMax, scale: NvChartAxisScale.log10, ticks: ticks);
   }
 
   if (forcedMin == null && lo > 0.0) lo = 0.0;
   if ((hi - lo).abs() < 1e-9) {
     if (hi == 0.0) {
-      hi = spec.yFormat == NveChartAxisFormat.percent ? 100.0 : 1.0;
+      hi = spec.yFormat == NvChartAxisFormat.percent ? 100.0 : 1.0;
     } else {
       final pad = hi.abs() * 0.2;
       lo -= pad;
@@ -368,7 +368,7 @@ ChartAxisLayout computeChartValueAxis(NveChartSpecData spec, [int maxTicks = 5])
         label: formatChartAxisValue(val, spec.yFormat),
       ));
     }
-    return ChartAxisLayout(min: niceMin, max: niceMax, scale: NveChartAxisScale.linear, ticks: ticks);
+    return ChartAxisLayout(min: niceMin, max: niceMax, scale: NvChartAxisScale.linear, ticks: ticks);
   }
   final startIdx = startIdxD.toInt();
   final endIdx = endIdxD.toInt();
@@ -403,5 +403,5 @@ ChartAxisLayout computeChartValueAxis(NveChartSpecData spec, [int maxTicks = 5])
       ));
     }
   }
-  return ChartAxisLayout(min: niceMin, max: niceMax, scale: NveChartAxisScale.linear, ticks: ticks);
+  return ChartAxisLayout(min: niceMin, max: niceMax, scale: NvChartAxisScale.linear, ticks: ticks);
 }

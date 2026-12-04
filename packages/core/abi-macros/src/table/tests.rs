@@ -2,46 +2,46 @@ use super::derive_tokens;
 use crate::tok::lex;
 
 #[test]
-fn derive_nve_table_rejects_invalid_bits_and_effects_cleanly() {
+fn derive_nv_table_rejects_invalid_bits_and_effects_cleanly() {
     let cases = [
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(8)] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(8)] x: u8 }",
             "redundant or wider",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(16)] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(16)] x: u8 }",
             "redundant or wider",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(1)] x: bool }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(1)] x: bool }",
             "narrowing integer primitives",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(4)] x: Option<u8> }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(4)] x: Option<u8> }",
             "narrowing integer primitives",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(8)] x: f32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(8)] x: f32 }",
             "narrowing integer primitives",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(8)] x: u64 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(8)] x: u64 }",
             "narrowing integer primitives",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(4294967297)] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[bits(4294967297)] x: u8 }",
             "strictly narrowing integer primitives",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect()] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect()] x: u8 }",
             "at least one effect",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint layout)] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint layout)] x: u8 }",
             "expected `,` between effect names",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default()] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default()] x: u8 }",
             "requires a constant expression",
         ),
     ];
@@ -55,9 +55,9 @@ fn derive_nve_table_rejects_invalid_bits_and_effects_cleanly() {
 }
 
 #[test]
-fn derive_nve_table_parses_option_defaults_on_tokens_and_emits_opt_to_word() {
+fn derive_nv_table_parses_option_defaults_on_tokens_and_emits_opt_to_word() {
     let src = r#"
-        #[nve_table(name = "t.opts", storage = "sparse")]
+        #[nv_table(name = "t.opts", storage = "sparse")]
         pub struct Opts {
             #[effect(paint)] #[default(Some(1.5))] pub wf: Option<f32>,
             #[effect(paint)] #[default(::core::option::Option::None)] pub wn: Option<u32>,
@@ -68,126 +68,126 @@ fn derive_nve_table_parses_option_defaults_on_tokens_and_emits_opt_to_word() {
     "#;
     let out = derive_tokens(&lex(src)).expect("valid Opts table");
     assert!(
-        out.contains("const __NVE_DEF_0_WF: Option < f32 > = (Some (1.5));"),
+        out.contains("const __NV_DEF_0_WF: Option < f32 > = (Some (1.5));"),
         "unexpected output:\n{out}"
     );
-    assert!(out.contains("default_present: ::core::option::Option::is_some(&__NVE_DEF_0_WF)"));
+    assert!(out.contains("default_present: ::core::option::Option::is_some(&__NV_DEF_0_WF)"));
     assert!(
-        out.contains("const __NVE_DEF_1_WN: Option < u32 > = (:: core :: option :: Option :: None);"),
+        out.contains("const __NV_DEF_1_WN: Option < u32 > = (:: core :: option :: Option :: None);"),
         "unexpected output:\n{out}"
     );
-    assert!(out.contains("opt_bool_to_word(__NVE_DEF_2_OB)"));
-    assert!(out.contains("<Dir>::opt_to_word(__NVE_DEF_3_OE)"));
-    assert!(out.contains("const __NVE_DEF_4_NARROW_I: i8 = (- 3i8);"));
+    assert!(out.contains("opt_bool_to_word(__NV_DEF_2_OB)"));
+    assert!(out.contains("<Dir>::opt_to_word(__NV_DEF_3_OE)"));
+    assert!(out.contains("const __NV_DEF_4_NARROW_I: i8 = (- 3i8);"));
     assert!(out.contains("default for `narrow_i` overflows #[bits(4)] signed range"));
     assert!(out.contains("bits: 4u8"));
 }
 
 #[test]
-fn derive_nve_table_rejects_magic_sentinels_split_bools_and_inherited_conflicts() {
+fn derive_nv_table_rejects_magic_sentinels_split_bools_and_inherited_conflicts() {
     let cases = [
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(f32::NAN)] x: f32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(f32::NAN)] x: f32 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(::core::f64::INFINITY)] x: f64 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(::core::f64::INFINITY)] x: f64 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(-f32::INFINITY)] x: f32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(-f32::INFINITY)] x: f32 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(f32::NEG_INFINITY)] x: f32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(f32::NEG_INFINITY)] x: f32 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default((u32::MAX))] x: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default((u32::MAX))] x: u32 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(u8::MAX)] x: u8 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(u8::MAX)] x: u8 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(i32::MIN)] x: i32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(i32::MIN)] x: i32 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(i64::MIN)] x: i64 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(i64::MIN)] x: i64 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] color_enabled: bool, #[effect(paint)] color: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] color_enabled: bool, #[effect(paint)] color: u32 }",
             "split-bool sentinel pair",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] color_set: bool, #[effect(paint)] color: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] color_set: bool, #[effect(paint)] color: u32 }",
             "split-bool sentinel pair",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] color_present: bool, #[effect(paint)] color: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] color_present: bool, #[effect(paint)] color: u32 }",
             "split-bool sentinel pair",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] color_specified: bool, #[effect(paint)] color: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] color_specified: bool, #[effect(paint)] color: u32 }",
             "split-bool sentinel pair",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] has_color: bool, #[effect(paint)] color: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] has_color: bool, #[effect(paint)] color: u32 }",
             "split-bool sentinel pair",
         ),
         (
-            "#[nve_table(name = \"t.a\", inherited, events = MyEvent)] struct T { #[effect(paint)] x: u32 }",
+            "#[nv_table(name = \"t.a\", inherited, events = MyEvent)] struct T { #[effect(paint)] x: u32 }",
             "cannot combine `inherited` and `events`",
         ),
         (
-            "#[nve_table(name = \"t.a\", inherited = \"true\")] struct T { #[effect(paint)] x: u32 }",
+            "#[nv_table(name = \"t.a\", inherited = \"true\")] struct T { #[effect(paint)] x: u32 }",
             "bare flag",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(-f32::NAN)] x: f32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(-f32::NAN)] x: f32 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(-f64::NEG_INFINITY)] x: f64 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[default(-f64::NEG_INFINITY)] x: f64 }",
             "magic sentinel default",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] has_foo_set: bool, #[effect(paint)] foo_set: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] has_foo_set: bool, #[effect(paint)] foo_set: u32 }",
             "split-bool sentinel pair",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] #[no_inherit] x: u32 }",
-            "only valid on `#[nve_table(inherited)]`",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] #[no_inherit] x: u32 }",
+            "only valid on `#[nv_table(inherited)]`",
         ),
         (
-            "#[nve_table(name = \"t.a\", inherited)] struct T { #[effect(paint)] explicit_mask: u32 }",
+            "#[nv_table(name = \"t.a\", inherited)] struct T { #[effect(paint)] explicit_mask: u32 }",
             "collides with generated `*Ref::explicit_mask()`",
         ),
         (
-            "#[nve_table(name = \"t.a\", inherited)] struct T { #[effect(paint)] color: u32, #[effect(paint)] clear_color: u32 }",
+            "#[nv_table(name = \"t.a\", inherited)] struct T { #[effect(paint)] color: u32, #[effect(paint)] clear_color: u32 }",
             "collides with generated `clear_color()`",
         ),
         (
-            "#[nve_table(name = \"t.a\", inherited)] struct T { #[effect(paint)] color: u32, #[effect(paint)] is_color_explicit: bool }",
+            "#[nv_table(name = \"t.a\", inherited)] struct T { #[effect(paint)] color: u32, #[effect(paint)] is_color_explicit: bool }",
             "collides with generated `is_color_explicit()`",
         ),
         (
-            "#[nve_table(name = \"t.a\")] struct T { #[effect(paint)] get: u32 }",
+            "#[nv_table(name = \"t.a\")] struct T { #[effect(paint)] get: u32 }",
             "collides with generated `*Mut::get()`",
         ),
         (
-            "#[nve_table(name = \"t.a\", events = MyEv)] struct T { #[effect(paint)] listeners: u32 }",
+            "#[nv_table(name = \"t.a\", events = MyEv)] struct T { #[effect(paint)] listeners: u32 }",
             "collides with generated `listeners()`",
         ),
         (
-            "#[nve_table(name = \"t.a\", events = MyEv)] struct T { #[effect(paint)] listen: bool }",
+            "#[nv_table(name = \"t.a\", events = MyEv)] struct T { #[effect(paint)] listen: bool }",
             "collides with generated `listen()`",
         ),
         (
-            "#[nve_table(name = \"t.a\", events = MyEv)] struct T { #[effect(paint)] unlisten: bool }",
+            "#[nv_table(name = \"t.a\", events = MyEv)] struct T { #[effect(paint)] unlisten: bool }",
             "collides with generated `unlisten()`",
         ),
     ];
@@ -204,15 +204,15 @@ fn derive_nve_table_rejects_magic_sentinels_split_bools_and_inherited_conflicts(
     for i in 0..33 {
         fields.push_str(&format!("#[effect(paint)] f{i}: bool, "));
     }
-    let too_many = format!("#[nve_table(name = \"t.many\", inherited)] struct Many {{ {fields} }}");
+    let too_many = format!("#[nv_table(name = \"t.many\", inherited)] struct Many {{ {fields} }}");
     let err = derive_tokens(&lex(&too_many)).expect_err("expected >32 inherited fields error");
     assert!(err.contains("at most 32 fields"), "got: {err}");
 }
 
 #[test]
-fn derive_nve_table_emits_inherited_table_explicit_helpers_and_branchless_resolve() {
+fn derive_nv_table_emits_inherited_table_explicit_helpers_and_branchless_resolve() {
     let src = r#"
-        #[nve_table(name = "t.typo", storage = "sparse", flags = "publish", inherited)]
+        #[nv_table(name = "t.typo", storage = "sparse", flags = "publish", inherited)]
         pub struct Typo {
             #[effect(paint)] #[default(Rgba::BLACK)] pub color: Rgba,
             #[effect(measure)] pub family: Str,
@@ -221,7 +221,7 @@ fn derive_nve_table_emits_inherited_table_explicit_helpers_and_branchless_resolv
     "#;
     let out = derive_tokens(&lex(src)).expect("valid inherited table");
     assert!(out.contains("inherited: true"), "missing inherited: true");
-    assert!(out.contains("unsafe impl ::nve_store::InheritedTable for Typo"));
+    assert!(out.contains("unsafe impl ::nativeview_store::InheritedTable for Typo"));
     assert!(out.contains("pub fn explicit_mask(&self) -> u32"));
     assert!(out.contains("pub fn is_color_explicit(&self) -> bool"));
     assert!(out.contains("pub fn is_family_explicit(&self) -> bool"));
@@ -236,7 +236,7 @@ fn derive_nve_table_emits_inherited_table_explicit_helpers_and_branchless_resolv
 }
 
 #[test]
-fn derive_nve_table_emits_no_inherit_mask_nonzero_generic_and_delim_none_paths() {
+fn derive_nv_table_emits_no_inherit_mask_nonzero_generic_and_delim_none_paths() {
     use crate::tok::{render_expr_tokens, Delim, Tok};
 
     // Delim::None around `$t::CONST`, `$p::new(3)`, `Enum::$VAR` must NOT emit `(T)::CONST`.
@@ -336,7 +336,7 @@ fn derive_nve_table_emits_no_inherit_mask_nonzero_generic_and_delim_none_paths()
 
     // `#[no_inherit]` + `Option<core::num::NonZero<u16>>` + const finiteness check for f32.
     let src = r#"
-        #[nve_table(name = "t.no_inh", storage = "sparse", inherited)]
+        #[nv_table(name = "t.no_inh", storage = "sparse", inherited)]
         pub struct NoInh {
             #[effect(paint)] #[default(1.0)] pub scale: f32,
             #[effect(measure)] #[no_inherit] #[default(core::num::NonZero::new(2))] pub lines: Option<core::num::NonZero<u16>>,
@@ -345,15 +345,15 @@ fn derive_nve_table_emits_no_inherit_mask_nonzero_generic_and_delim_none_paths()
     let out = derive_tokens(&lex(src)).expect("valid #[no_inherit] table");
     assert!(out.contains("INHERITED_FIELD_MASK: u32 = 0x00000001u32"), "got:\n{out}");
     assert!(out.contains("no_inherit: true"), "got:\n{out}");
-    assert!(out.contains("opt_nz_u16_to_word(__NVE_DEF_1_LINES)"), "got:\n{out}");
+    assert!(out.contains("opt_nz_u16_to_word(__NV_DEF_1_LINES)"), "got:\n{out}");
     assert!(out.contains("0x7F80_0000"), "missing const finiteness guard:\n{out}");
 }
 
 #[test]
-fn derive_nve_table_priority_attribute_validates_bounds_syntax_and_duplicates() {
+fn derive_nv_table_priority_attribute_validates_bounds_syntax_and_duplicates() {
     for p in [0u8, 10, 110, 255] {
         let src = format!(
-            r#"#[nve_table(name = "t.prio_{p}", storage = "sparse", priority = {p})]
+            r#"#[nv_table(name = "t.prio_{p}", storage = "sparse", priority = {p})]
                pub struct P {{ #[effect(paint)] pub x: u32 }}"#
         );
         let out = derive_tokens(&lex(&src)).unwrap_or_else(|e| panic!("priority={p} failed: {e}"));
@@ -365,23 +365,23 @@ fn derive_nve_table_priority_attribute_validates_bounds_syntax_and_duplicates() 
 
     let invalid_cases = [
         (
-            r#"#[nve_table(name = "t.oob", priority = 256)] struct T { #[effect(paint)] x: u32 }"#,
+            r#"#[nv_table(name = "t.oob", priority = 256)] struct T { #[effect(paint)] x: u32 }"#,
             "0..=255",
         ),
         (
-            r#"#[nve_table(name = "t.str", priority = "high")] struct T { #[effect(paint)] x: u32 }"#,
+            r#"#[nv_table(name = "t.str", priority = "high")] struct T { #[effect(paint)] x: u32 }"#,
             "invalid integer",
         ),
         (
-            r#"#[nve_table(name = "t.ident", priority = foo)] struct T { #[effect(paint)] x: u32 }"#,
+            r#"#[nv_table(name = "t.ident", priority = foo)] struct T { #[effect(paint)] x: u32 }"#,
             "integer literal",
         ),
         (
-            r#"#[nve_table(name = "t.dup", priority = 10, priority = 20)] struct T { #[effect(paint)] x: u32 }"#,
+            r#"#[nv_table(name = "t.dup", priority = 10, priority = 20)] struct T { #[effect(paint)] x: u32 }"#,
             "duplicate `priority` key",
         ),
         (
-            r#"#[nve_table(name = "t.eq", priority 10)] struct T { #[effect(paint)] x: u32 }"#,
+            r#"#[nv_table(name = "t.eq", priority 10)] struct T { #[effect(paint)] x: u32 }"#,
             "expected `=`",
         ),
     ];

@@ -1,15 +1,15 @@
 [package]
-name = "nve-camera-web"
+name = "nativeview-camera-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-camera = { workspace = true }
-nve-host-services = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -20,8 +20,8 @@ web-sys = { workspace = true, features = ["Element"] }
 criterion = { workspace = true }
 
 [dev-dependencies]
-nve-engine = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [[bench]]
 name = "camera_web_bench"

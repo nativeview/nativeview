@@ -1,9 +1,9 @@
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    use nve_abi::NveValue;
+    use nativeview_abi::NvValue;
 
     /// Supported cryptographic hash algorithms.
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum HashAlgorithm {
         Blake3 = 0,
@@ -12,7 +12,7 @@ pub mod ffi {
     }
 
     /// Video playback quality tier.
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum VideoQuality {
         Auto = 0,
@@ -22,14 +22,14 @@ pub mod ffi {
     }
 
     /// Scalar-only POD point struct (passed directly by value across C ABI).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FramePoint {
         pub x: f32,
         pub y: f32,
     }
 
     /// Nested POD struct embedding another POD struct and an enum.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct DigestHeader {
         pub algorithm: HashAlgorithm,
         pub byte_len: u32,
@@ -38,7 +38,7 @@ pub mod ffi {
     }
 
     /// Non-POD owned record containing strings, bytes, options, vectors, and nested structs.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct SignedPayload {
         pub header: DigestHeader,
         pub label: String,
@@ -49,7 +49,7 @@ pub mod ffi {
 
     /// A record whose field names shadow the generated codec's parameters and locals (`w`, `mark`,
     /// `r`, `count`), with two `Option` fields and a nested sequence.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct Cursor {
         pub mark: u32,
         pub w: Vec<u8>,
@@ -60,7 +60,7 @@ pub mod ffi {
     }
 
     /// High-performance binary native crypto module.
-    #[nve_hybrid_module(name = "Crypto", binding = "vtable")]
+    #[nv_hybrid_module(name = "Crypto", binding = "vtable")]
     pub trait CryptoSpec {
         fn version(&self) -> String;
         fn add(&self, a: i64, b: i64) -> i64;
@@ -74,13 +74,13 @@ pub mod ffi {
             inputs: Vec<String>,
             algo: HashAlgorithm,
         ) -> Result<Vec<SignedPayload>, String>;
-        fn inspect_dynamic(&self, meta: NveValue) -> NveValue;
+        fn inspect_dynamic(&self, meta: NvValue) -> NvValue;
         fn transpose(&self, cursor: Cursor) -> Cursor;
         fn reset_cache(&mut self) -> Result<(), String>;
     }
 
     /// Native hardware-accelerated video surface view.
-    #[nve_hybrid_view(name = "VideoSurface", binding = "vtable")]
+    #[nv_hybrid_view(name = "VideoSurface", binding = "vtable")]
     pub trait VideoSurfaceSpec {
         #[prop]
         fn source_url(&self) -> String;
@@ -107,7 +107,7 @@ pub mod ffi {
         fn chapters(&self) -> Vec<i32>;
 
         #[prop]
-        fn metadata(&self) -> NveValue;
+        fn metadata(&self) -> NvValue;
 
         #[event]
         fn on_progress(&self, position_ms: u64, duration_ms: u64);
@@ -122,7 +122,7 @@ pub mod ffi {
         fn capture_frame(&self, at_point: FramePoint) -> Result<Vec<u8>, String>;
 
         #[method]
-        fn current_metadata(&self) -> NveValue;
+        fn current_metadata(&self) -> NvValue;
     }
 }
 pub use ffi::*;

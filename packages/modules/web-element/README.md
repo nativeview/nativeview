@@ -1,10 +1,10 @@
-# `nve-web-element`
+# `nativeview-web-element`
 
-Pure-spec capability crate defining the `WebElement` (`nve.web_element`) word table for custom HTML/Web Component tag interop.
+Pure-spec capability crate defining the `WebElement` (`nv.web_element`) word table for custom HTML/Web Component tag interop.
 
 ## Role & API
 
-- Exposes `WebElement` (`#[derive(NveTable)]`) with validated tag name and attribute list resource (`WebAttrList`).
+- Exposes `WebElement` (`#[derive(NvTable)]`) with validated tag name and attribute list resource (`WebAttrList`).
 - Web leaf adapter lives in `web/`.
 
 ## Invariants
@@ -15,5 +15,5 @@ Pure-spec capability crate defining the `WebElement` (`nve.web_element`) word ta
 ## Verification
 
 ```bash
-cargo test -p nve-web-element
+cargo test -p nativeview-web-element
 ```

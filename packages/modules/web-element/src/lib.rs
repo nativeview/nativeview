@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_store::{
-    read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, NveTable, Res,
+use nativeview_abi::Key64;
+use nativeview_store::{
+    read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, NvTable, Res,
     Str, ValidatedWords,
 };
 
@@ -76,7 +76,7 @@ impl<'a> Iterator for WebElementAttrsIter<'a> {
 }
 
 impl FlatResource for WebElementAttrs {
-    const KIND: Key64 = Key64::of("nve.res.web_element_attrs");
+    const KIND: Key64 = Key64::of("nv.res.web_element_attrs");
     type View<'a> = WebElementAttrsView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -119,9 +119,9 @@ impl FlatResource for WebElementAttrs {
     }
 }
 
-/// Arbitrary custom Web Element table (`nve.web_element`).
-#[derive(NveTable)]
-#[nve_table(name = "nve.web_element", storage = "sparse", flags = "publish", priority = 118)]
+/// Arbitrary custom Web Element table (`nv.web_element`).
+#[derive(NvTable)]
+#[nv_table(name = "nv.web_element", storage = "sparse", flags = "publish", priority = 118)]
 pub struct WebElement {
     #[effect(realize)]
     pub tag: Str,
@@ -132,7 +132,7 @@ pub struct WebElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn web_element_table_and_attrs_roundtrip() {
@@ -161,7 +161,7 @@ mod tests {
         ]);
         let mut words = Vec::new();
         assert!(orig.write_words(&mut words));
-        let vw = nve_store::ValidatedWords::<WebElementAttrs>::try_new(&words).unwrap();
+        let vw = nativeview_store::ValidatedWords::<WebElementAttrs>::try_new(&words).unwrap();
         let rebuilt = WebElementAttrs::from_pairs(
             WebElementAttrs::view(vw)
                 .iter()

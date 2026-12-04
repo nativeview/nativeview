@@ -14,37 +14,37 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, OnceLock};
 
 use loader_common::{compile_test_cdylib, dylib_ext, SHARED_ABI_DEFS};
-use nve_abi::{
-    EventBatchBuf, FrameId, HostRequestId, HostServiceId, NodeId, NveBufferSlice,
-    NveHostCallbacks, NveHostEventBatchRef, NveHostStatus, NveRuntimeApi, NveRuntimeConfig,
-    NveRuntimeHandle, NveRuntimeStatus, NveSceneView, NveStrSlice, SurfaceId, TimestampUs,
-    ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, NVE_CHANNEL_FLAG_RETAIN,
-    NVE_RUNTIME_ABI_VERSION, SERVICE_WINDOW,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, HostRequestId, HostServiceId, NodeId, NvBufferSlice,
+    NvHostCallbacks, NvHostEventBatchRef, NvHostStatus, NvRuntimeApi, NvRuntimeConfig,
+    NvRuntimeHandle, NvRuntimeStatus, NvSceneView, NvStrSlice, SurfaceId, TimestampUs,
+    ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, NV_CHANNEL_FLAG_RETAIN,
+    NV_RUNTIME_ABI_VERSION, SERVICE_WINDOW,
 };
-use nve_engine::{AppFrame, RuntimeApp, Viewport, WakeBridge};
-use nve_host_services::{
+use nativeview_engine::{AppFrame, RuntimeApp, Viewport, WakeBridge};
+use nativeview_host_services::{
     HostCallbackBridge, HostEvent, HostServiceProvider, InvokeResult, ResponseBuf, ServiceError,
 };
-use nve_runtime::{nve_runtime_get_interface, RuntimeBuilder, SurfaceRuntime};
+use nv_runtime::{nv_runtime_get_interface, RuntimeBuilder, SurfaceRuntime};
 
-const OK: i32 = NveRuntimeStatus::Ok as i32;
+const OK: i32 = NvRuntimeStatus::Ok as i32;
 
-fn get_api() -> NveRuntimeApi {
-    let ptr = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+fn get_api() -> NvRuntimeApi {
+    let ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
     assert!(!ptr.is_null());
     // SAFETY: Static vtable for matching Runtime ABI v6.
     unsafe { *ptr }
 }
 
-fn str_slice(path: &Path) -> NveStrSlice {
-    NveStrSlice::from_str(path.to_str().expect("UTF-8 test path"))
+fn str_slice(path: &Path) -> NvStrSlice {
+    NvStrSlice::from_str(path.to_str().expect("UTF-8 test path"))
 }
 
 struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("nve-v6-host-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nv-v6-host-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         Self(dir)
@@ -63,7 +63,7 @@ const METHOD_ASYNC: u32 = 7;
 const METHOD_UNBIND_MARKER: u32 = 99;
 
 struct App {
-    host: Option<NveHostCallbacks>,
+    host: Option<NvHostCallbacks>,
     unbound_before_destroy: bool,
     log: Vec<u8>,
 }
@@ -77,13 +77,13 @@ unsafe extern "C" fn destroy(h: *mut c_void) {
     assert!(app.unbound_before_destroy, "bind_host(None) must run before destroy");
 }
 
-unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NveBufferSlice {
-    NveBufferSlice { ptr: std::ptr::null(), len: 0 }
+unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {
+    NvBufferSlice { ptr: std::ptr::null(), len: 0 }
 }
 
-unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NveEventBatch) -> u32 { 0 }
+unsafe extern "C" fn dispatch_events(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
 
-unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
+unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NvHostCallbacks) {
     let app = unsafe { &mut *h.cast::<App>() };
     if cb.is_null() {
         if let Some(prev) = app.host.take()
@@ -96,7 +96,7 @@ unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
                     SERVICE_TEST,
                     METHOD_UNBIND_MARKER,
                     99,
-                    NveBufferSlice { ptr: std::ptr::null(), len: 0 },
+                    NvBufferSlice { ptr: std::ptr::null(), len: 0 },
                     std::ptr::null_mut(),
                     0,
                     &mut out_len,
@@ -116,7 +116,7 @@ unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
                 SERVICE_WINDOW,
                 METHOD_WINDOW_REQUEST_FRAME,
                 0,
-                NveBufferSlice { ptr: std::ptr::null(), len: 0 },
+                NvBufferSlice { ptr: std::ptr::null(), len: 0 },
                 std::ptr::null_mut(),
                 0,
                 &mut out_len,
@@ -128,7 +128,7 @@ unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
                 SERVICE_TEST,
                 METHOD_ASYNC,
                 1,
-                NveBufferSlice { ptr: GEN_TAG.as_ptr(), len: GEN_TAG.len() },
+                NvBufferSlice { ptr: GEN_TAG.as_ptr(), len: GEN_TAG.len() },
                 std::ptr::null_mut(),
                 0,
                 &mut out_len,
@@ -137,7 +137,7 @@ unsafe extern "C" fn bind_host(h: *mut c_void, cb: *const NveHostCallbacks) {
     }
 }
 
-unsafe extern "C" fn dispatch_host_events(h: *mut c_void, batch: NveBufferSlice) -> u32 {
+unsafe extern "C" fn dispatch_host_events(h: *mut c_void, batch: NvBufferSlice) -> u32 {
     let app = unsafe { &mut *h.cast::<App>() };
     if batch.len == 0 || batch.ptr.is_null() {
         return 0;
@@ -149,19 +149,19 @@ unsafe extern "C" fn dispatch_host_events(h: *mut c_void, batch: NveBufferSlice)
     1
 }
 
-unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NveBufferSlice) -> u32 { 0 }
-unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NveBufferSlice {
+unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NvBufferSlice) -> u32 { 0 }
+unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {
     let app = unsafe { &*h.cast::<App>() };
-    NveBufferSlice { ptr: app.log.as_ptr(), len: app.log.len() }
+    NvBufferSlice { ptr: app.log.as_ptr(), len: app.log.len() }
 }
-unsafe extern "C" fn restore_state(_: *mut c_void, _: NveBufferSlice) {}
+unsafe extern "C" fn restore_state(_: *mut c_void, _: NvBufferSlice) {}
 
-static SURFACE: NveSurfaceApi = NveSurfaceApi { create, destroy, render, dispatch_events };
-static DEV: NveDevApi = NveDevApi { apply_hot_patch, snapshot_state, restore_state };
-static HOST: NveHostApi = NveHostApi { bind_host, dispatch_host_events };
+static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static DEV: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
+static HOST: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nve_get_interface(id: u32) -> *const c_void {
+pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
     match id {
         1 => (&raw const SURFACE).cast(),
         4 => (&raw const DEV).cast(),
@@ -179,19 +179,19 @@ struct HostCdylibFixtures {
 fn host_fixtures() -> &'static HostCdylibFixtures {
     static FIX: OnceLock<HostCdylibFixtures> = OnceLock::new();
     FIX.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nve-runtime-v6-host-cdylib");
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nv-runtime-v6-host-cdylib");
         std::fs::create_dir_all(&dir).expect("host fixture dir");
         let build = |name: &str, tag: &str| {
             let src = format!(
                 "{SHARED_ABI_DEFS}\nconst SERVICE_WINDOW: u32 = {};\nconst METHOD_WINDOW_REQUEST_FRAME: u32 = {};\nconst GEN_TAG: &[u8] = b\"{tag}\";\n{HOST_CDYLIB_BODY}",
-                nve_abi::SERVICE_WINDOW,
-                nve_abi::METHOD_WINDOW_REQUEST_FRAME,
+                nativeview_abi::SERVICE_WINDOW,
+                nativeview_abi::METHOD_WINDOW_REQUEST_FRAME,
             );
             compile_test_cdylib(&dir, name, &src)
         };
         HostCdylibFixtures {
-            gen1: build("nve_host_gen1", "GEN1"),
-            gen2: build("nve_host_gen2", "GEN2"),
+            gen1: build("nv_host_gen1", "GEN1"),
+            gen2: build("nv_host_gen2", "GEN2"),
         }
     })
 }
@@ -220,7 +220,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
         service_id: u32,
         method_id: u32,
         host_req_id: u64,
-        request: NveBufferSlice,
+        request: NvBufferSlice,
         _out_buf: *mut u8,
         _out_cap: usize,
         out_len: *mut usize,
@@ -233,23 +233,23 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
         }
         if service_id == SERVICE_WINDOW {
             p.window_invoke_hits.fetch_add(1, Ordering::Release);
-            return NveHostStatus::Ok.as_i32();
+            return NvHostStatus::Ok.as_i32();
         }
         if method_id == 99 {
             p.unbind_marker_hits.fetch_add(1, Ordering::Release);
-            return NveHostStatus::Ok.as_i32();
+            return NvHostStatus::Ok.as_i32();
         }
         // SAFETY: Valid slice for sync invoke call.
         let tag = String::from_utf8_lossy(unsafe { request.as_slice() }).into_owned();
         p.captured.lock().expect("captured lock").push((tag, host_req_id));
-        NveHostStatus::Pending.as_i32()
+        NvHostStatus::Pending.as_i32()
     }
 
     let fx = host_fixtures();
     let dir = Scratch::new("reload");
     let module_path = dir.0.join(format!("libhost_app.{}", dylib_ext()));
     let api = get_api();
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 1,
         width: 400.0,
         height: 300.0,
@@ -265,7 +265,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
     // SAFETY: Owner thread, `probe` outlives runtime destruction.
     unsafe {
         assert_eq!((api.set_wake_callback)(h, Some(on_wake), probe_ptr), OK);
-        let cbs = NveHostCallbacks {
+        let cbs = NvHostCallbacks {
             host_ctx: probe_ptr,
             invoke: Some(on_invoke),
             channel_publish: None,
@@ -298,14 +298,14 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
         //    from a BACKGROUND worker thread!
         let h_addr = h as usize;
         std::thread::spawn(move || {
-            let h_bg = h_addr as NveRuntimeHandle;
+            let h_bg = h_addr as NvRuntimeHandle;
             let api_bg = get_api();
             assert_eq!(
                 (api_bg.complete_host_request)(
                     h_bg,
                     gen1_req,
-                    NveHostStatus::Ok.as_i32(),
-                    NveBufferSlice::from_slice(b"STALE-GEN1"),
+                    NvHostStatus::Ok.as_i32(),
+                    NvBufferSlice::from_slice(b"STALE-GEN1"),
                 ),
                 OK
             );
@@ -313,8 +313,8 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
                 (api_bg.complete_host_request)(
                     h_bg,
                     gen2_req,
-                    NveHostStatus::Ok.as_i32(),
-                    NveBufferSlice::from_slice(b"FRESH-GEN2"),
+                    NvHostStatus::Ok.as_i32(),
+                    NvBufferSlice::from_slice(b"FRESH-GEN2"),
                 ),
                 OK
             );
@@ -323,7 +323,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
                     h_bg,
                     HostServiceId(0x2002),
                     9,
-                    NveBufferSlice::from_slice(b"PUSH-DATA"),
+                    NvBufferSlice::from_slice(b"PUSH-DATA"),
                 ),
                 OK
             );
@@ -331,8 +331,8 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
                 (api_bg.publish_host_channel)(
                     h_bg,
                     77,
-                    NVE_CHANNEL_FLAG_RETAIN,
-                    NveBufferSlice::from_slice(b"CHAN-DATA"),
+                    NV_CHANNEL_FLAG_RETAIN,
+                    NvBufferSlice::from_slice(b"CHAN-DATA"),
                 ),
                 OK
             );
@@ -344,7 +344,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
         let mut changed = 0u32;
         assert_eq!((api.tick)(h, 0.016, &mut changed), OK);
 
-        let mut snap = NveBufferSlice::EMPTY;
+        let mut snap = NvBufferSlice::EMPTY;
         assert_eq!((api.snapshot_state)(h, &mut snap), OK);
         let raw = snap.try_as_slice().unwrap_or(&[]);
         assert!(raw.starts_with(b"GEN2|"), "expected GEN2 log prefix");
@@ -353,7 +353,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
             !nvhb.windows(b"STALE-GEN1".len()).any(|w| w == b"STALE-GEN1"),
             "Gen 2 must NEVER receive Gen 1 stale response"
         );
-        let view = NveHostEventBatchRef::parse(nvhb).expect("valid NVHB v1 batch");
+        let view = NvHostEventBatchRef::parse(nvhb).expect("valid NVHB v1 batch");
         assert_eq!(view.count(), 3, "expected Response + Push + Channel");
         let records: Vec<_> = view.iter().collect();
         assert_eq!(records[0].request_id, HostRequestId(1));
@@ -369,7 +369,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
 }
 
 struct SharedCallbackApp {
-    slot: Arc<Mutex<Option<NveHostCallbacks>>>,
+    slot: Arc<Mutex<Option<NvHostCallbacks>>>,
     received_batches: Arc<Mutex<Vec<Vec<u8>>>>,
     request_frame_on_render: Arc<AtomicBool>,
     request_frame_on_event: Arc<AtomicBool>,
@@ -378,7 +378,7 @@ struct SharedCallbackApp {
 }
 
 impl SharedCallbackApp {
-    fn new(slot: Arc<Mutex<Option<NveHostCallbacks>>>) -> Self {
+    fn new(slot: Arc<Mutex<Option<NvHostCallbacks>>>) -> Self {
         Self {
             slot,
             received_batches: Arc::new(Mutex::new(Vec::new())),
@@ -401,7 +401,7 @@ impl SharedCallbackApp {
                     SERVICE_WINDOW,
                     METHOD_WINDOW_REQUEST_FRAME,
                     0,
-                    NveBufferSlice::EMPTY,
+                    NvBufferSlice::EMPTY,
                     std::ptr::null_mut(),
                     0,
                     &mut out_len,
@@ -427,7 +427,7 @@ impl RuntimeApp for SharedCallbackApp {
         false
     }
 
-    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         *self.slot.lock().expect("slot lock") = callbacks;
         if callbacks.is_some() && self.request_frame_on_bind.swap(false, Ordering::AcqRel) {
             self.trigger_request_frame();
@@ -530,7 +530,7 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
         _service_id: u32,
         _method_id: u32,
         _host_req_id: u64,
-        _request: NveBufferSlice,
+        _request: NvBufferSlice,
         _out_buf: *mut u8,
         _out_cap: usize,
         out_len: *mut usize,
@@ -539,15 +539,15 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
             // SAFETY: Caller supplied writable `out_len`.
             unsafe { *out_len = 0 };
         }
-        NveHostStatus::Ok.as_i32()
+        NvHostStatus::Ok.as_i32()
     }
     unsafe extern "C" fn fast_publish(
         _ctx: *mut c_void,
         _channel_id: u32,
         _flags: u32,
-        _payload: NveBufferSlice,
+        _payload: NvBufferSlice,
     ) -> i32 {
-        NveHostStatus::Ok.as_i32()
+        NvHostStatus::Ok.as_i32()
     }
 
     let slot = Arc::new(Mutex::new(None));
@@ -559,7 +559,7 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
         })
         .app(Box::new(SharedCallbackApp::new(Arc::clone(&slot))))
         .build();
-    let host_cb = NveHostCallbacks {
+    let host_cb = NvHostCallbacks {
         host_ctx: std::ptr::null_mut(),
         invoke: Some(fast_invoke),
         channel_publish: Some(fast_publish),
@@ -594,7 +594,7 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
                             0x3001,
                             1,
                             (iters as u64) + 1,
-                            NveBufferSlice::from_slice(&req),
+                            NvBufferSlice::from_slice(&req),
                             out_buf.as_mut_ptr(),
                             out_buf.len(),
                             &mut out_len,
@@ -604,7 +604,7 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
                             SERVICE_WINDOW,
                             METHOD_WINDOW_REQUEST_FRAME,
                             0,
-                            NveBufferSlice::EMPTY,
+                            NvBufferSlice::EMPTY,
                             std::ptr::null_mut(),
                             0,
                             &mut out_len,
@@ -614,7 +614,7 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
                 if let Some(pub_fn) = cb.channel_publish {
                     // SAFETY: Generational `host_ctx` token is safe concurrently with teardown.
                     unsafe {
-                        let _ = pub_fn(cb.host_ctx, 5, 0, NveBufferSlice::from_slice(b"msg"));
+                        let _ = pub_fn(cb.host_ctx, 5, 0, NvBufferSlice::from_slice(b"msg"));
                     }
                 }
                 iters += 1;
@@ -658,19 +658,19 @@ fn host_router_concurrent_invoke_vs_detach_attach_callbacks_and_destroy_zero_uaf
             0x3001,
             1,
             1,
-            NveBufferSlice::EMPTY,
+            NvBufferSlice::EMPTY,
             std::ptr::null_mut(),
             0,
             &mut out_len,
         )
     };
-    assert_eq!(post_rc, NveHostStatus::Cancelled.as_i32());
+    assert_eq!(post_rc, NvHostStatus::Cancelled.as_i32());
 }
 
 #[test]
 fn builder_unwind_in_install_wake_bridge_unbinds_before_drop_zero_uaf() {
     struct PanickingWakeApp {
-        bound: Option<NveHostCallbacks>,
+        bound: Option<NvHostCallbacks>,
         unbound_in_drop: Arc<AtomicBool>,
         drop_invoke_status: Arc<Mutex<Option<i32>>>,
     }
@@ -682,7 +682,7 @@ fn builder_unwind_in_install_wake_bridge_unbinds_before_drop_zero_uaf() {
         fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
             false
         }
-        fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
             if callbacks.is_none() {
                 self.unbound_in_drop.store(true, Ordering::Release);
             } else {
@@ -707,7 +707,7 @@ fn builder_unwind_in_install_wake_bridge_unbinds_before_drop_zero_uaf() {
                         0x3002,
                         1,
                         1,
-                        NveBufferSlice::EMPTY,
+                        NvBufferSlice::EMPTY,
                         std::ptr::null_mut(),
                         0,
                         &mut out_len,
@@ -736,7 +736,7 @@ fn builder_unwind_in_install_wake_bridge_unbinds_before_drop_zero_uaf() {
     );
     assert_eq!(
         *drop_rc.lock().expect("status lock"),
-        Some(NveHostStatus::Cancelled.as_i32()),
+        Some(NvHostStatus::Cancelled.as_i32()),
         "stale host_ctx invoke during app::drop must return Cancelled with zero UAF"
     );
 }
@@ -757,7 +757,7 @@ fn host_router_reentrant_set_callbacks_and_provider_no_deadlock() {
         _service_id: u32,
         _method_id: u32,
         _host_req_id: u64,
-        _request: NveBufferSlice,
+        _request: NvBufferSlice,
         _out_buf: *mut u8,
         _out_cap: usize,
         out_len: *mut usize,
@@ -774,7 +774,7 @@ fn host_router_reentrant_set_callbacks_and_provider_no_deadlock() {
         rt.host_router().set_callbacks(None);
         rt.host_router().set_provider(Some(Arc::new(MockProvider::new())));
         rctx.reentered.store(true, Ordering::Release);
-        NveHostStatus::Ok.as_i32()
+        NvHostStatus::Ok.as_i32()
     }
 
     let slot = Arc::new(Mutex::new(None));
@@ -785,7 +785,7 @@ fn host_router_reentrant_set_callbacks_and_provider_no_deadlock() {
         rt_ptr: &rt,
         reentered: AtomicBool::new(false),
     });
-    rt.set_host_callbacks(Some(NveHostCallbacks {
+    rt.set_host_callbacks(Some(NvHostCallbacks {
         host_ctx: (&*rctx as *const ReentrantCtx).cast_mut().cast(),
         invoke: Some(reentrant_invoke),
         channel_publish: None,
@@ -801,25 +801,25 @@ fn host_router_reentrant_set_callbacks_and_provider_no_deadlock() {
             0x3003,
             1,
             1,
-            NveBufferSlice::EMPTY,
+            NvBufferSlice::EMPTY,
             std::ptr::null_mut(),
             0,
             &mut out_len,
         )
     };
-    assert_eq!(rc, NveHostStatus::Ok.as_i32());
+    assert_eq!(rc, NvHostStatus::Ok.as_i32());
     assert!(rctx.reentered.load(Ordering::Acquire));
 
     // Also test re-entrant `set_provider(None)` from INSIDE `HostServiceProvider::invoke_raw_with_id`.
     let provider_reentered = Arc::new(AtomicBool::new(false));
     let pr_flag = Arc::clone(&provider_reentered);
-    let router_addr = (rt.host_router() as *const nve_runtime::RuntimeHostRouter) as usize;
+    let router_addr = (rt.host_router() as *const nv_runtime::RuntimeHostRouter) as usize;
     let mut p = MockProvider::new();
     p.reentrant_on_method = Some((
         1,
         Arc::new(move || {
             // SAFETY: `rt` outlives this synchronous call on the owner thread.
-            let router = unsafe { &*(router_addr as *const nve_runtime::RuntimeHostRouter) };
+            let router = unsafe { &*(router_addr as *const nv_runtime::RuntimeHostRouter) };
             router.set_provider(None);
             pr_flag.store(true, Ordering::Release);
         }),
@@ -832,21 +832,21 @@ fn host_router_reentrant_set_callbacks_and_provider_no_deadlock() {
             0x3003,
             1,
             2,
-            NveBufferSlice::EMPTY,
+            NvBufferSlice::EMPTY,
             std::ptr::null_mut(),
             0,
             &mut out_len,
         )
     };
-    assert_eq!(rc2, NveHostStatus::Ok.as_i32());
+    assert_eq!(rc2, NvHostStatus::Ok.as_i32());
     assert!(provider_reentered.load(Ordering::Acquire));
 }
 
 #[test]
 fn wake_deferral_proves_scene_acquire_succeeds_inside_wake_callback() {
     struct WakeProbe {
-        api: NveRuntimeApi,
-        handle: NveRuntimeHandle,
+        api: NvRuntimeApi,
+        handle: NvRuntimeHandle,
         wakes: AtomicUsize,
         busy_hits: AtomicUsize,
     }
@@ -859,10 +859,10 @@ fn wake_deferral_proves_scene_acquire_succeeds_inside_wake_callback() {
         // SAFETY: `ctx` points to live `WakeProbe`.
         let p = unsafe { &*ctx.cast::<WakeProbe>() };
         p.wakes.fetch_add(1, Ordering::AcqRel);
-        let mut view = NveSceneView::default();
+        let mut view = NvSceneView::default();
         // SAFETY: Valid runtime handle; wake MUST run OUTSIDE `with_write` so `scene_acquire` returns OK!
         let rc = unsafe { (p.api.scene_acquire)(p.handle, &mut view) };
-        if rc == NveRuntimeStatus::Busy as i32 {
+        if rc == NvRuntimeStatus::Busy as i32 {
             p.busy_hits.fetch_add(1, Ordering::AcqRel);
         } else if rc == OK {
             // SAFETY: Balanced with `scene_acquire`.
@@ -873,7 +873,7 @@ fn wake_deferral_proves_scene_acquire_succeeds_inside_wake_callback() {
     }
 
     let api = get_api();
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 1,
         width: 300.0,
         height: 200.0,
@@ -905,10 +905,10 @@ fn wake_deferral_proves_scene_acquire_succeeds_inside_wake_callback() {
         app.on_host_events = Some(Arc::new(move || {
             // Synchronous push inside `dispatch_host_events` MUST defer wake until `with_write` drops!
             let _ = (api.push_host_event)(
-                h_addr as NveRuntimeHandle,
+                h_addr as NvRuntimeHandle,
                 HostServiceId(0x4001),
                 9,
-                NveBufferSlice::from_slice(b"nested"),
+                NvBufferSlice::from_slice(b"nested"),
             );
         }));
 
@@ -938,7 +938,7 @@ fn wake_deferral_proves_scene_acquire_succeeds_inside_wake_callback() {
 
         // 4. Wake from synchronous `push_host_event` inside `dispatch_host_events` during `tick`.
         assert_eq!(
-            (api.push_host_event)(h, HostServiceId(0x4001), 1, NveBufferSlice::from_slice(b"go")),
+            (api.push_host_event)(h, HostServiceId(0x4001), 1, NvBufferSlice::from_slice(b"go")),
             OK
         );
         let before_wakes = probe.wakes.load(Ordering::Acquire);
@@ -964,7 +964,7 @@ fn attach_app_replacing_pair_preserves_bind_host_request_frame_wake() {
     rt.set_wake_callback(Arc::new(move || {
         w.fetch_add(1, Ordering::AcqRel);
     }));
-    rt.pair_connect("ws://127.0.0.1:9/nve-wire", "tok")
+    rt.pair_connect("ws://127.0.0.1:9/nativeview-wire", "tok")
         .expect("pair_connect");
 
     let slot = Arc::new(Mutex::new(None));
@@ -994,20 +994,20 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
     let channel_publish = cb.channel_publish.expect("channel_publish");
 
     // 1. Malformed `(null, len>0)` slice rejected with `InvalidArg` on both entrypoints.
-    let bad_slice = NveBufferSlice {
+    let bad_slice = NvBufferSlice {
         ptr: std::ptr::null(),
         len: 8,
     };
     let mut out_len = 0usize;
-    // SAFETY: Router validates `NveBufferSlice` before dereferencing.
+    // SAFETY: Router validates `NvBufferSlice` before dereferencing.
     unsafe {
         assert_eq!(
             invoke(cb.host_ctx, 0x5001, 1, 1, bad_slice, std::ptr::null_mut(), 0, &mut out_len),
-            NveHostStatus::InvalidArg.as_i32()
+            NvHostStatus::InvalidArg.as_i32()
         );
         assert_eq!(
             channel_publish(cb.host_ctx, 1, 0, bad_slice),
-            NveHostStatus::InvalidArg.as_i32()
+            NvHostStatus::InvalidArg.as_i32()
         );
     }
 
@@ -1029,12 +1029,12 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
                 0x5001,
                 1,
                 10,
-                NveBufferSlice::from_slice(b"echo"),
+                NvBufferSlice::from_slice(b"echo"),
                 small.as_mut_ptr(),
                 small.len(),
                 &mut out_len,
             ),
-            NveHostStatus::Ok.as_i32()
+            NvHostStatus::Ok.as_i32()
         );
         assert_eq!(&small[..out_len], b"echo");
 
@@ -1046,12 +1046,12 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
                 0x5001,
                 2,
                 11,
-                NveBufferSlice::from_slice(&[0xAB]),
+                NvBufferSlice::from_slice(&[0xAB]),
                 small.as_mut_ptr(),
                 small.len(),
                 &mut out_len,
             ),
-            NveHostStatus::BufferTooSmall.as_i32()
+            NvHostStatus::BufferTooSmall.as_i32()
         );
         assert_eq!(out_len, 8192);
         assert_eq!(provider.exec_count.load(Ordering::Acquire) - before_execs, 1);
@@ -1063,22 +1063,22 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
                 0x5001,
                 3,
                 12,
-                NveBufferSlice::EMPTY,
+                NvBufferSlice::EMPTY,
                 std::ptr::null_mut(),
                 0,
                 &mut out_len,
             ),
-            NveHostStatus::Pending.as_i32()
+            NvHostStatus::Pending.as_i32()
         );
         assert_eq!(rt.host_router().in_flight_count(), 1);
         let host_id = provider.pending_ids.lock().expect("pending lock").pop().expect("host id");
         assert!(rt
-            .complete_host_request(HostRequestId(host_id), NveHostStatus::Ok, b"async-provider")
+            .complete_host_request(HostRequestId(host_id), NvHostStatus::Ok, b"async-provider")
             .expect("complete"));
         let _ = rt.tick(1.0 / 60.0).expect("tick");
         assert_eq!(rt.host_router().in_flight_count(), 0);
         let b = batches.lock().expect("batches lock");
-        let parsed = NveHostEventBatchRef::parse(b.last().expect("batch")).expect("valid NVHB");
+        let parsed = NvHostEventBatchRef::parse(b.last().expect("batch")).expect("valid NVHB");
         let rec = parsed.iter().next().expect("record");
         assert_eq!(rec.request_id, HostRequestId(12));
         assert_eq!(rec.payload, b"async-provider");
@@ -1086,18 +1086,18 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
 
         // Error mapping
         assert_eq!(
-            invoke(cb.host_ctx, 0x5001, 4, 13, NveBufferSlice::EMPTY, std::ptr::null_mut(), 0, &mut out_len),
-            NveHostStatus::NotFound.as_i32()
+            invoke(cb.host_ctx, 0x5001, 4, 13, NvBufferSlice::EMPTY, std::ptr::null_mut(), 0, &mut out_len),
+            NvHostStatus::NotFound.as_i32()
         );
 
         // Outbound channel_publish (both retain=false and retain=true)
         assert_eq!(
-            channel_publish(cb.host_ctx, 7, 0, NveBufferSlice::from_slice(b"c0")),
-            NveHostStatus::Ok.as_i32()
+            channel_publish(cb.host_ctx, 7, 0, NvBufferSlice::from_slice(b"c0")),
+            NvHostStatus::Ok.as_i32()
         );
         assert_eq!(
-            channel_publish(cb.host_ctx, 8, NVE_CHANNEL_FLAG_RETAIN, NveBufferSlice::from_slice(b"c1")),
-            NveHostStatus::Ok.as_i32()
+            channel_publish(cb.host_ctx, 8, NV_CHANNEL_FLAG_RETAIN, NvBufferSlice::from_slice(b"c1")),
+            NvHostStatus::Ok.as_i32()
         );
         assert_eq!(
             *provider.channels.lock().expect("channels lock"),
@@ -1106,8 +1106,8 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
 
         // Panic inside Provider -> InternalError AND 0 in-flight slot leak!
         assert_eq!(
-            invoke(cb.host_ctx, 0x5001, 99, 14, NveBufferSlice::EMPTY, std::ptr::null_mut(), 0, &mut out_len),
-            NveHostStatus::InternalError.as_i32()
+            invoke(cb.host_ctx, 0x5001, 99, 14, NvBufferSlice::EMPTY, std::ptr::null_mut(), 0, &mut out_len),
+            NvHostStatus::InternalError.as_i32()
         );
         assert_eq!(
             rt.host_router().in_flight_count(),
@@ -1130,20 +1130,20 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
                 0x5002,
                 2,
                 21,
-                NveBufferSlice::from_slice(&[0xCD]),
+                NvBufferSlice::from_slice(&[0xCD]),
                 small.as_mut_ptr(),
                 small.len(),
                 &mut out_len,
             ),
-            NveHostStatus::BufferTooSmall.as_i32()
+            NvHostStatus::BufferTooSmall.as_i32()
         );
         assert_eq!(out_len, 8192);
         assert_eq!(bridge.provider().exec_count.load(Ordering::Acquire) - before_execs, 1);
 
         // Outbound channel_publish through Callbacks backend
         assert_eq!(
-            channel_publish(cb.host_ctx, 33, NVE_CHANNEL_FLAG_RETAIN, NveBufferSlice::from_slice(b"cb-ch")),
-            NveHostStatus::Ok.as_i32()
+            channel_publish(cb.host_ctx, 33, NV_CHANNEL_FLAG_RETAIN, NvBufferSlice::from_slice(b"cb-ch")),
+            NvHostStatus::Ok.as_i32()
         );
         assert_eq!(
             *bridge.provider().channels.lock().expect("channels lock"),
@@ -1161,8 +1161,8 @@ fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_cha
     // SAFETY: `panic_bridge` outlives `set_host_callbacks(None)` below.
     unsafe {
         assert_eq!(
-            invoke(cb.host_ctx, 0x5003, 99, 30, NveBufferSlice::EMPTY, std::ptr::null_mut(), 0, &mut out_len),
-            NveHostStatus::InternalError.as_i32()
+            invoke(cb.host_ctx, 0x5003, 99, 30, NvBufferSlice::EMPTY, std::ptr::null_mut(), 0, &mut out_len),
+            NvHostStatus::InternalError.as_i32()
         );
     }
     assert_eq!(
@@ -1180,7 +1180,7 @@ fn host_router_batch_max_bytes_multi_tick_deferral() {
     let batches = Arc::clone(&app.received_batches);
     let mut rt = RuntimeBuilder::new().app(Box::new(app)).build();
 
-    // Push 5 × 1 MiB (= 5 MiB > 4 MiB `NVE_HOST_BATCH_MAX_BYTES`) so drain splits across >= 2 ticks.
+    // Push 5 × 1 MiB (= 5 MiB > 4 MiB `NV_HOST_BATCH_MAX_BYTES`) so drain splits across >= 2 ticks.
     const PAYLOAD_LEN: usize = 1024 * 1024;
     for i in 0..5u32 {
         let payload = vec![(i as u8) + 1; PAYLOAD_LEN];
@@ -1193,11 +1193,11 @@ fn host_router_batch_max_bytes_multi_tick_deferral() {
         .lock()
         .expect("batches lock")
         .iter()
-        .map(|b| NveHostEventBatchRef::parse(b).expect("NVHB").count() as usize)
+        .map(|b| NvHostEventBatchRef::parse(b).expect("NVHB").count() as usize)
         .sum();
     assert!(
         (1..5).contains(&first_count),
-        "tick 1 must partially drain capped at NVE_HOST_BATCH_MAX_BYTES, got {first_count}"
+        "tick 1 must partially drain capped at NV_HOST_BATCH_MAX_BYTES, got {first_count}"
     );
     assert!(
         rt.wake_bridge().is_pending(),
@@ -1215,7 +1215,7 @@ fn host_router_batch_max_bytes_multi_tick_deferral() {
 
     let mut seen = Vec::new();
     for raw in batches.lock().expect("batches lock").iter() {
-        let view = NveHostEventBatchRef::parse(raw).expect("valid NVHB");
+        let view = NvHostEventBatchRef::parse(raw).expect("valid NVHB");
         for rec in view.iter() {
             assert_eq!(rec.payload.len(), PAYLOAD_LEN);
             assert_eq!(rec.payload[0], (rec.method_or_event_or_channel as u8) + 1);

@@ -4,19 +4,19 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::transform::Transform2D;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::transform::Transform2D;
 
 use super::super::*;
 use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer};
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.cache_plugin_4b", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.cache_plugin_4b", storage = "sparse")]
 #[allow(dead_code)]
 pub(super) struct ParityPlugin {
     #[effect(paint)]
@@ -316,11 +316,11 @@ fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
     let mut cpu_buf = PixelBuffer::new(360, 250);
     cpu.copy_to_pixel_buffer(&mut cpu_buf).expect("readback");
 
-    let allow_no_fonts = std::env::var("NVE_ALLOW_NO_SYSTEM_FONTS").as_deref() == Ok("1");
+    let allow_no_fonts = std::env::var("NV_ALLOW_NO_SYSTEM_FONTS").as_deref() == Ok("1");
     if !allow_no_fonts {
         assert!(
             CosmicTextEngine::shared().has_system_fonts(),
-            "system fonts required for bold weight ink verification (set NVE_ALLOW_NO_SYSTEM_FONTS=1 on headless fontless CI)"
+            "system fonts required for bold weight ink verification (set NV_ALLOW_NO_SYSTEM_FONTS=1 on headless fontless CI)"
         );
         let skia_reg = count_lit_ink(&cpu_buf, 16, 178, 166, 206);
         let skia_bold = count_lit_ink(&cpu_buf, 16, 208, 166, 236);
@@ -436,8 +436,8 @@ fn vulkan_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
     let vk_sw = match GpuSwapchain::new_offscreen(cfg) {
         Ok(sw) => sw,
         Err(err) => {
-            if std::env::var("NVE_REQUIRE_VULKAN_PARITY").as_deref() == Ok("1") {
-                panic!("NVE_REQUIRE_VULKAN_PARITY=1 set but Vulkan init failed: {err}");
+            if std::env::var("NV_REQUIRE_VULKAN_PARITY").as_deref() == Ok("1") {
+                panic!("NV_REQUIRE_VULKAN_PARITY=1 set but Vulkan init failed: {err}");
             }
             return;
         }

@@ -1,8 +1,8 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "app_scene")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "app_scene")]
 pub mod ffi {
     /// Process presence in OS app switchers, Dock, taskbar, and 0-window lifetime.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum AppPresence {
         /// Normal foreground app (Dock/taskbar/app-switcher entry; standard primary scene).
         Standard = 1,
@@ -15,7 +15,7 @@ pub mod ffi {
 
     /// Semantic role of a host-managed scene/surface across desktop, mobile, tablet, spatial, and web.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum SurfaceRole {
         /// Main app window / root mobile scene.
         Primary = 1,
@@ -32,7 +32,7 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum FlyoutAnchorKind {
         None = 0,
         /// Opaque `tray_id` / extension action item resolved host-side against `DesktopMenu` or browser action.
@@ -44,7 +44,7 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum FlyoutEdge {
         Auto = 0,
         Top = 1,
@@ -54,7 +54,7 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum FlyoutChrome {
         /// Borderless floating panel (macOS `NSPanel` / Win32 DWM-rounded `WS_POPUP` / GTK/Qt frameless).
         FloatingPanel = 1,
@@ -63,16 +63,16 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum FlyoutSizing {
         /// Fixed logical bounds from `initial_bounds`.
         Fixed = 1,
-        /// Auto-sized via `NVE_IFACE_LAYOUT` (`measure_surface`) clamped to `[min_size, max_size]` and display work area.
+        /// Auto-sized via `NV_IFACE_LAYOUT` (`measure_surface`) clamped to `[min_size, max_size]` and display work area.
         Intrinsic = 2,
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum DismissPolicy {
         /// Manual close only (pinned panel / regular window / non-dismissible sheet).
         Manual = 0,
@@ -81,7 +81,7 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum SurfaceMaterial {
         Opaque = 0,
         Transparent = 1,
@@ -92,7 +92,7 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum SceneState {
         Normal = 0,
         Minimized = 1,
@@ -103,7 +103,7 @@ pub mod ffi {
     }
 
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum SurfaceLifecycleKind {
         Opened = 1,
         Shown = 2,
@@ -118,7 +118,7 @@ pub mod ffi {
 
     /// 12-byte C-ABI POD capability advertisement (zero heap allocation).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 12)]
+    #[nv_hybrid_struct(size = 12)]
     pub struct AppSceneCapabilities {
         #[offset(0)]
         pub supports_multi_surface: bool,
@@ -148,7 +148,7 @@ pub mod ffi {
 
     /// 16-byte POD logical rectangle.
     #[repr(C)]
-    #[nve_hybrid_struct(size = 16)]
+    #[nv_hybrid_struct(size = 16)]
     pub struct ScreenRect {
         #[offset(0)]
         pub x: f32,
@@ -162,7 +162,7 @@ pub mod ffi {
 
     /// 8-byte POD 2D logical size.
     #[repr(C)]
-    #[nve_hybrid_struct(size = 8)]
+    #[nv_hybrid_struct(size = 8)]
     pub struct Size2f {
         #[offset(0)]
         pub width: f32,
@@ -172,7 +172,7 @@ pub mod ffi {
 
     /// 44-byte POD monitor / display work-area snapshot.
     #[repr(C)]
-    #[nve_hybrid_struct(size = 44)]
+    #[nv_hybrid_struct(size = 44)]
     pub struct DisplayInfo {
         #[offset(0)]
         pub display_id: u32,
@@ -206,7 +206,7 @@ pub mod ffi {
 
     /// 24-byte POD geometry update payload.
     #[repr(C)]
-    #[nve_hybrid_struct(size = 24)]
+    #[nv_hybrid_struct(size = 24)]
     pub struct SurfaceBoundsUpdate {
         #[offset(0)]
         pub surface_id: u32,
@@ -223,7 +223,7 @@ pub mod ffi {
     }
 
     /// Declarative scene/surface open or toggle request.
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct SurfaceOpenSpec {
         /// Stable logical key (e.g. `"popover"`, `"settings"`, `"player_pip"`). With `singleton == true`,
         /// `open_surface` focuses/shows the existing surface instead of spawning a duplicate.
@@ -231,12 +231,12 @@ pub mod ffi {
         pub singleton: bool,
         pub role: SurfaceRole,
         pub title: String,
-        /// Optional binary initial props forwarded to the new surface via `NveComponentApi::set_props`.
+        /// Optional binary initial props forwarded to the new surface via `NvComponentApi::set_props`.
         pub initial_props: Vec<u8>,
         pub initial_bounds: ScreenRect,
         pub min_size: Option<Size2f>,
         pub max_size: Option<Size2f>,
-        /// Bitflags matching `nve_interop::window::WindowFlags` (`RESIZABLE`, `DECORATED`, `ALWAYS_ON_TOP`, `MODAL`, ...).
+        /// Bitflags matching `nativeview_interop::window::WindowFlags` (`RESIZABLE`, `DECORATED`, `ALWAYS_ON_TOP`, `MODAL`, ...).
         pub flags: u32,
         /// Parent `surface_id` for `Secondary` / `Sheet` / `SurfaceRect` anchor (`0` = none).
         pub parent_surface_id: u32,
@@ -256,7 +256,7 @@ pub mod ffi {
     }
 
     /// Re-anchor a visible flyout without closing it (e.g. status item moved or DPI changed).
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FlyoutReanchorSpec {
         pub surface_id: u32,
         pub anchor_kind: FlyoutAnchorKind,
@@ -265,34 +265,34 @@ pub mod ffi {
         pub preferred_edge: FlyoutEdge,
     }
 
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "AppScene",
         binding = "direct",
         impl = "host",
         interface_id = 0x001A
     )]
     pub trait AppSceneSpec {
-        fn capabilities(&self) -> Result<AppSceneCapabilities, NveModStatus>;
-        fn set_app_presence(&self, presence: AppPresence) -> Result<(), NveModStatus>;
+        fn capabilities(&self) -> Result<AppSceneCapabilities, NvModStatus>;
+        fn set_app_presence(&self, presence: AppPresence) -> Result<(), NvModStatus>;
         /// Updates the platform app badge (macOS Dock, Win taskbar, Linux launcher, iOS/iPadOS Home Screen, Web extension icon).
-        fn set_app_badge(&self, label: Option<String>) -> Result<(), NveModStatus>;
-        fn request_app_quit(&self) -> Result<(), NveModStatus>;
+        fn set_app_badge(&self, label: Option<String>) -> Result<(), NvModStatus>;
+        fn request_app_quit(&self) -> Result<(), NvModStatus>;
 
         /// Validates, allocates/reuses `surface_id` synchronously via `WindowManager`, and queues OS realization.
-        fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NveModStatus>;
+        fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NvModStatus>;
         /// Atomically toggles a singleton flyout/panel/window (respecting `ToggleDebounce` on status-item clicks).
         /// Returns `Some(surface_id)` if opened/shown, `None` (`OkNone`) if closed/hibernated or debounced.
-        fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NveModStatus>;
+        fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus>;
         /// Closes or hibernates `surface_id` (`force == true` skips close veto).
-        fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NveModStatus>;
-        fn focus_surface(&self, surface_id: u32) -> Result<(), NveModStatus>;
-        fn set_surface_title(&self, surface_id: u32, title: String) -> Result<(), NveModStatus>;
-        fn set_surface_bounds(&self, surface_id: u32, bounds: ScreenRect) -> Result<(), NveModStatus>;
-        fn set_surface_state(&self, surface_id: u32, state: SceneState) -> Result<(), NveModStatus>;
-        fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), NveModStatus>;
-        fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), NveModStatus>;
+        fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NvModStatus>;
+        fn focus_surface(&self, surface_id: u32) -> Result<(), NvModStatus>;
+        fn set_surface_title(&self, surface_id: u32, title: String) -> Result<(), NvModStatus>;
+        fn set_surface_bounds(&self, surface_id: u32, bounds: ScreenRect) -> Result<(), NvModStatus>;
+        fn set_surface_state(&self, surface_id: u32, state: SceneState) -> Result<(), NvModStatus>;
+        fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), NvModStatus>;
+        fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), NvModStatus>;
 
-        fn list_displays(&self) -> Result<Vec<DisplayInfo>, NveModStatus>;
+        fn list_displays(&self) -> Result<Vec<DisplayInfo>, NvModStatus>;
 
         #[event]
         fn surface_lifecycle(&self, surface_id: u32, kind: SurfaceLifecycleKind);

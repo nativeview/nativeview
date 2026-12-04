@@ -5,8 +5,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 
 use super::cache_parity_tests::count_lit_ink;
 use super::super::*;
@@ -18,8 +18,8 @@ fn base_typeface_cache_loads_face_once_with_exact_bytes_across_three_weights() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -57,8 +57,8 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     let engine = Arc::new(CosmicTextEngine::new());
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -152,8 +152,8 @@ fn hud_banner_bypasses_text_blob_cache_and_paints_visible_ink() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -185,8 +185,8 @@ fn small_typeface_byte_cap_still_caches_failed_typeface_once() {
     let engine = Arc::new(CosmicTextEngine::new());
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -220,10 +220,10 @@ fn small_typeface_byte_cap_still_caches_failed_typeface_once() {
 #[test]
 fn opacity_wrapped_plugin_without_plugins_preserves_siblings_and_skips_plugin_draw() {
     use std::sync::atomic::AtomicU32;
-    use nve_abi::SurfaceId;
-    use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{FlexDirection, Layout, Visual};
+    use nativeview_abi::SurfaceId;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nativeview_tables::tables::{FlexDirection, Layout, Visual};
 
     use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 
@@ -280,8 +280,8 @@ fn opacity_wrapped_plugin_without_plugins_preserves_siblings_and_skips_plugin_dr
 #[test]
 fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pictures() {
     use std::sync::atomic::AtomicU32;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-    use nve_tables::tables::Layout;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSlot};
+    use nativeview_tables::tables::Layout;
     use objc2::rc::Retained;
     use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
     use skia_safe::gpu::{direct_contexts, mtl};
@@ -292,8 +292,8 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
     use crate::{DirectPaintCtx, DirectPluginCache};
     use crate::table_system::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 
-    #[derive(NveTable)]
-    #[nve_table(name = "nve.test.gpu_evict_spy_direct", storage = "sparse")]
+    #[derive(NvTable)]
+    #[nv_table(name = "nv.test.gpu_evict_spy_direct", storage = "sparse")]
     #[allow(dead_code)]
     struct SpyDirectPlugin {
         #[effect(paint)]

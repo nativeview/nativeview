@@ -1,14 +1,14 @@
 //! Canonical little-endian binary sub-protocol for forwarding remote host capability calls
-//! (`ByteTransport`) and host push events (`DirectEventHub`) over `NveWireKind::Rpc` (`16`) and
-//! `NveWireKind::Push` (`17`) frames during `nve pair` sessions.
+//! (`ByteTransport`) and host push events (`DirectEventHub`) over `NvWireKind::Rpc` (`16`) and
+//! `NvWireKind::Push` (`17`) frames during `nv pair` sessions.
 //!
 //! Zero `unsafe`, 100% `wasm32`-clean, and DoS-hardened with bounded payload lengths and trailing
 //! byte rejection.
 
-use nve_codec::{ByteReader, ByteWriter, NveCodec, NveDecode, NveEncode};
+use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
 
 use crate::frame::{
-    NveWireError, NveWireFrame, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES,
+    NvWireError, NvWireFrame, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES,
 };
 
 /// Default maximum payload length carried inside a single [`HostRpcMsg`] (`DEFAULT_MAX_WIRE_FRAME_BYTES - 64`).
@@ -17,13 +17,13 @@ pub const MAX_HOST_RPC_PAYLOAD_BYTES: usize = DEFAULT_MAX_WIRE_FRAME_BYTES - 64;
 /// Absolute maximum payload length accepted for a [`HostRpcMsg`] (`MAX_WIRE_FRAME_BYTES - 64`).
 pub const ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES: usize = MAX_WIRE_FRAME_BYTES - 64;
 
-/// 1-byte sub-protocol discriminator inside `NveWireKind::Rpc` / `NveWireKind::Push` payloads.
+/// 1-byte sub-protocol discriminator inside `NvWireKind::Rpc` / `NvWireKind::Push` payloads.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum HostRpcTag {
     /// Dev machine -> paired device: invoke `(service_id, method_id)` with `req` bytes.
     CallReq = 1,
-    /// Paired device -> dev machine: complete `call_id` with `NveModStatus` (`i32`) + reply bytes.
+    /// Paired device -> dev machine: complete `call_id` with `NvModStatus` (`i32`) + reply bytes.
     CallResp = 2,
     /// Dev machine -> paired device: cancel an in-flight async `call_id`.
     CallCancel = 3,
@@ -31,7 +31,7 @@ pub enum HostRpcTag {
     EventPush = 4,
 }
 
-/// Decoded remote host-capability RPC / event message transported inside `NveWireFrame`.
+/// Decoded remote host-capability RPC / event message transported inside `NvWireFrame`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostRpcMsg {
     /// Tag `1`: `[1u8][call_id: u64 LE][service_id: u32 LE][method_id: u32 LE][req_len: u32 LE][req]`
@@ -59,28 +59,28 @@ pub enum HostRpcMsg {
 }
 
 impl HostRpcMsg {
-    /// Returns the `NveWireKind` carrying this message (`Push` for `EventPush`, `Rpc` otherwise).
+    /// Returns the `NvWireKind` carrying this message (`Push` for `EventPush`, `Rpc` otherwise).
     #[must_use]
     #[inline]
-    pub const fn wire_kind(&self) -> NveWireKind {
+    pub const fn wire_kind(&self) -> NvWireKind {
         if matches!(self, Self::EventPush { .. }) {
-            NveWireKind::Push
+            NvWireKind::Push
         } else {
-            NveWireKind::Rpc
+            NvWireKind::Rpc
         }
     }
 }
 
-fn check_payload_len(len: usize, max: usize) -> Result<u32, NveWireError> {
+fn check_payload_len(len: usize, max: usize) -> Result<u32, NvWireError> {
     let cap = max.min(ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES);
     if len > cap {
-        return Err(NveWireError::FrameTooLarge { len, max: cap });
+        return Err(NvWireError::FrameTooLarge { len, max: cap });
     }
-    u32::try_from(len).map_err(|_| NveWireError::FrameTooLarge { len, max: cap })
+    u32::try_from(len).map_err(|_| NvWireError::FrameTooLarge { len, max: cap })
 }
 
 /// Encodes one [`HostRpcMsg`] into its canonical little-endian binary payload.
-pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NveWireError> {
+pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NvWireError> {
     let mut w = ByteWriter::with_capacity(match msg {
         HostRpcMsg::CallReq { req, .. } => 21 + req.len(),
         HostRpcMsg::CallResp { payload, .. } => 17 + payload.len(),
@@ -136,19 +136,19 @@ pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NveWireError> {
     Ok(w.into_bytes())
 }
 
-/// Encodes one [`HostRpcMsg`] directly into a complete wire-framed `NveWireFrame` v2 packet
-/// (`NveWireKind::Push` for `EventPush`, `NveWireKind::Rpc` for call requests/replies/cancels).
-pub fn encode_host_rpc_frame(msg: &HostRpcMsg, sequence: u32) -> Result<Vec<u8>, NveWireError> {
+/// Encodes one [`HostRpcMsg`] directly into a complete wire-framed `NvWireFrame` v2 packet
+/// (`NvWireKind::Push` for `EventPush`, `NvWireKind::Rpc` for call requests/replies/cancels).
+pub fn encode_host_rpc_frame(msg: &HostRpcMsg, sequence: u32) -> Result<Vec<u8>, NvWireError> {
     let payload = encode_host_rpc_msg(msg)?;
-    NveWireFrame::new(msg.wire_kind(), sequence, payload).encode()
+    NvWireFrame::new(msg.wire_kind(), sequence, payload).encode()
 }
 
-/// Decodes one [`HostRpcMsg`] from raw `NveWireKind::Rpc` / `NveWireKind::Push` payload bytes,
+/// Decodes one [`HostRpcMsg`] from raw `NvWireKind::Rpc` / `NvWireKind::Push` payload bytes,
 /// enforcing `max_payload_bytes` and zero trailing bytes.
 pub fn decode_host_rpc_msg(
     bytes: &[u8],
     max_payload_bytes: usize,
-) -> Result<HostRpcMsg, NveWireError> {
+) -> Result<HostRpcMsg, NvWireError> {
     let cap = max_payload_bytes.min(ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES);
     let mut r = ByteReader::new(bytes);
     let tag = HostRpcTag::decode(&mut r)?;
@@ -159,7 +159,7 @@ pub fn decode_host_rpc_msg(
             let method_id = r.read_u32()?;
             let len = r.read_u32()? as usize;
             if len > cap {
-                return Err(NveWireError::FrameTooLarge { len, max: cap });
+                return Err(NvWireError::FrameTooLarge { len, max: cap });
             }
             let req = r.read_exact(len)?.to_vec();
             HostRpcMsg::CallReq {
@@ -174,7 +174,7 @@ pub fn decode_host_rpc_msg(
             let status = r.read_i32()?;
             let len = r.read_u32()? as usize;
             if len > cap {
-                return Err(NveWireError::FrameTooLarge { len, max: cap });
+                return Err(NvWireError::FrameTooLarge { len, max: cap });
             }
             let payload = r.read_exact(len)?.to_vec();
             HostRpcMsg::CallResp {
@@ -193,7 +193,7 @@ pub fn decode_host_rpc_msg(
             let flags = r.read_u32()?;
             let len = r.read_u32()? as usize;
             if len > cap {
-                return Err(NveWireError::FrameTooLarge { len, max: cap });
+                return Err(NvWireError::FrameTooLarge { len, max: cap });
             }
             let payload = r.read_exact(len)?.to_vec();
             HostRpcMsg::EventPush {
@@ -242,7 +242,7 @@ mod tests {
             assert_eq!(decoded, msg);
 
             let wire = encode_host_rpc_frame(&msg, 7).expect("encode wire frame");
-            let frame = NveWireFrame::decode(&wire, DEFAULT_MAX_WIRE_FRAME_BYTES)
+            let frame = NvWireFrame::decode(&wire, DEFAULT_MAX_WIRE_FRAME_BYTES)
                 .expect("decode wire frame");
             assert_eq!(frame.kind, msg.wire_kind());
             assert_eq!(
@@ -266,7 +266,7 @@ mod tests {
         cancel.push(0xFF);
         assert!(matches!(
             decode_host_rpc_msg(&cancel, MAX_HOST_RPC_PAYLOAD_BYTES),
-            Err(NveWireError::TrailingBytes(1))
+            Err(NvWireError::TrailingBytes(1))
         ));
 
         // Oversized payload cap enforcement.
@@ -279,7 +279,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             decode_host_rpc_msg(&req, 64),
-            Err(NveWireError::FrameTooLarge { len: 256, max: 64 })
+            Err(NvWireError::FrameTooLarge { len: 256, max: 64 })
         ));
     }
 }

@@ -1,8 +1,8 @@
-//! Canonical `nve-codec` schema descriptor ([`CHART_SPEC_CODEC_DESC`]) for flat
-//! `nve.res.chart_spec` streams: `nve-cli codegen abi` renders it into zero-allocation C++20,
+//! Canonical `nativeview-codec` schema descriptor ([`CHART_SPEC_CODEC_DESC`]) for flat
+//! `nv.res.chart_spec` streams: `nativeview-cli codegen abi` renders it into zero-allocation C++20,
 //! Swift 6, Java 11, Dart 3, and TypeScript decoders automatically.
 
-use nve_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
+use nativeview_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
 
 /// Maximum number of flat operations in one [`crate::ChartSpec`] stream.
 pub const MAX_CHART_OPS: usize = 65_536;
@@ -63,7 +63,7 @@ pub(crate) const ALL_TILE_FLAGS: u32 = TILE_FLAG_HATCHED;
 
 /// Supported chart visualization kinds.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 #[repr_enum(fallback = Bar)]
 pub enum ChartKind {
     #[default]
@@ -92,13 +92,13 @@ impl ChartKind {
     }
 }
 
-/// Canonical `nve-codec` descriptor for `nve.res.chart_spec`.
+/// Canonical `nativeview-codec` descriptor for `nv.res.chart_spec`.
 ///
 /// Header words after `op_count`:
 /// `[content_hash_lo, content_hash_hi, kind, flags, y_scale, y_format, weighting, y_min, y_max]`.
 pub const CHART_SPEC_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "ChartSpec",
-    kind_name: "nve.res.chart_spec",
+    kind_name: "nv.res.chart_spec",
     max_ops_const_name: "MAX_CHART_OPS",
     max_ops: MAX_CHART_OPS as u32,
     header: &[

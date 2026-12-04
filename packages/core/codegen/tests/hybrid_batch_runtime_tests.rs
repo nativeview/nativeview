@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_hybrid_batch_runtime_{tag}_{}",
+        "nv_hybrid_batch_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -51,19 +51,19 @@ use std::sync::{Arc, Mutex};
 use batch_services::{
     BatchKvBatch, BatchKvHybrid, BatchRecord, DesktopMenuBackend, DesktopMenuBatch,
     DirectDesktopMenuClient, DirectNoteVaultClient, MenuError, MenuItemKind, MenuRect,
-    NoteVaultAsyncBackend, NoteVaultBackend, NoteVaultBatch, NveModDesktopMenuHostOps,
-    NveModNoteVaultHostOps, box_desktop_menu_host_ops, box_note_vault_host_ops,
+    NoteVaultAsyncBackend, NoteVaultBackend, NoteVaultBatch, NvModDesktopMenuHostOps,
+    NvModNoteVaultHostOps, box_desktop_menu_host_ops, box_note_vault_host_ops,
     wire::{
         WireDesktopMenuClient, WireNoteVaultClient, dispatch_desktop_menu_wire,
         dispatch_note_vault_wire,
     },
     wire_to_direct_desktop_menu, wire_to_direct_note_vault,
 };
-use nve_abi::codec::{ByteTransport, ByteWriter, TransportDoneFn, TransportError};
-use nve_abi::{
-    BatchError, BatchReadError, BatchReplyTable, NveBytesSink, NveModStatus, SurfaceId,
-    SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_BATCH_NO_OP_INDEX,
-    NVE_DIRECT_METHOD_SUBMIT_BATCH,
+use nativeview_abi::codec::{ByteTransport, ByteWriter, TransportDoneFn, TransportError};
+use nativeview_abi::{
+    BatchError, BatchReadError, BatchReplyTable, NvBytesSink, NvModStatus, SurfaceId,
+    SurfaceToken, NV_DIRECT_ABI_VERSION, NV_DIRECT_BATCH_NO_OP_INDEX,
+    NV_DIRECT_METHOD_SUBMIT_BATCH,
 };
 
 #[derive(Default)]
@@ -155,14 +155,14 @@ struct KvImpl {
     counter: u64,
 }
 impl BatchKvHybrid for KvImpl {
-    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         if key.is_empty() {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         self.map.insert(key.to_owned(), value.to_vec());
         Ok(())
     }
-    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         Ok(self.map.get(key).cloned())
     }
     fn inc_counter(&mut self, delta: u64) -> u64 {
@@ -172,15 +172,15 @@ impl BatchKvHybrid for KvImpl {
     fn sum_vec(&mut self, xs: Vec<u32>, fixed: [u16; 4]) -> u64 {
         xs.iter().map(|&v| v as u64).sum::<u64>() + fixed.iter().map(|&v| v as u64).sum::<u64>()
     }
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         Ok(rec)
     }
     fn non_batch_ping(&mut self) -> u32 { 42 }
 }
 
 struct BridgeTransport {
-    menu_ops: *const NveModDesktopMenuHostOps,
-    vault_ops: *const NveModNoteVaultHostOps,
+    menu_ops: *const NvModDesktopMenuHostOps,
+    vault_ops: *const NvModNoteVaultHostOps,
     surface: SurfaceToken,
 }
 unsafe impl Send for BridgeTransport {}
@@ -203,21 +203,21 @@ impl ByteTransport for BridgeTransport {
             len: usize,
         ) {
             let cap = unsafe { &mut *ctx.cast::<Cap<'_>>() };
-            if status == NveModStatus::Ok.as_i32() {
-                let slice = unsafe { nve_abi::sink_bytes(ptr, len) }.unwrap_or(&[]);
+            if status == NvModStatus::Ok.as_i32() {
+                let slice = unsafe { nativeview_abi::sink_bytes(ptr, len) }.unwrap_or(&[]);
                 (cap.0)(slice);
                 cap.1 = true;
             }
         }
         let mut cap = Cap(on_reply, false);
-        let rc = if service_id == batch_services::NVE_MOD_DESKTOP_MENU_SERVICE_ID.0 {
+        let rc = if service_id == batch_services::NV_MOD_DESKTOP_MENU_SERVICE_ID.0 {
             unsafe {
                 wire_to_direct_desktop_menu(
                     self.menu_ops.cast(),
                     self.surface,
                     1u64,
                     method_id,
-                    nve_abi::slab_ptr(req),
+                    nativeview_abi::slab_ptr(req),
                     req.len(),
                     done,
                     (&mut cap as *mut Cap<'_>).cast(),
@@ -230,7 +230,7 @@ impl ByteTransport for BridgeTransport {
                     self.surface,
                     2u64,
                     method_id,
-                    nve_abi::slab_ptr(req),
+                    nativeview_abi::slab_ptr(req),
                     req.len(),
                     done,
                     (&mut cap as *mut Cap<'_>).cast(),
@@ -286,16 +286,16 @@ fn main() {
                 .create_submenu(0, 32, "AfterPanic");
         })
         .expect_err("panic at op 1");
-    assert_eq!(panic_err, BatchError::protocol_at(1, NveModStatus::InternalError));
+    assert_eq!(panic_err, BatchError::protocol_at(1, NvModStatus::InternalError));
     assert!(!menu.ids.lock().unwrap().contains(&32));
 
     // Null submit_batch slot -> Protocol { op_index: None, status: Unsupported }
-    let mut null_ops: NveModDesktopMenuHostOps = unsafe { *owned_menu.as_ptr() };
+    let mut null_ops: NvModDesktopMenuHostOps = unsafe { *owned_menu.as_ptr() };
     null_ops.submit_batch = None;
     let null_client = unsafe { DirectDesktopMenuClient::from_static_ops(&null_ops, surface) }.unwrap();
     assert_eq!(
         null_client.batch(|b| { b.create_submenu(0, 99, "X"); }),
-        Err(BatchError::protocol(NveModStatus::Unsupported))
+        Err(BatchError::protocol(NvModStatus::Unsupported))
     );
 
     // 2. Mixed value-returning NoteVault with String error + wire_to_direct bridge!
@@ -379,39 +379,39 @@ fn main() {
     {
         unsafe extern "C" fn hostile_missing_on_ok(
             _: *mut core::ffi::c_void, _: SurfaceToken, _: *const u8, _: usize,
-            out_fop: *mut u32, _: Option<NveBytesSink>, _: *mut core::ffi::c_void,
-            _: Option<NveBytesSink>, _: *mut core::ffi::c_void,
+            out_fop: *mut u32, _: Option<NvBytesSink>, _: *mut core::ffi::c_void,
+            _: Option<NvBytesSink>, _: *mut core::ffi::c_void,
         ) -> i32 {
-            if !out_fop.is_null() { unsafe { out_fop.write(NVE_DIRECT_BATCH_NO_OP_INDEX); } }
+            if !out_fop.is_null() { unsafe { out_fop.write(NV_DIRECT_BATCH_NO_OP_INDEX); } }
             0
         }
         unsafe extern "C" fn hostile_dup_on_ok(
             _: *mut core::ffi::c_void, _: SurfaceToken, _: *const u8, _: usize,
-            out_fop: *mut u32, on_ok: Option<NveBytesSink>, ok_ctx: *mut core::ffi::c_void,
-            _: Option<NveBytesSink>, _: *mut core::ffi::c_void,
+            out_fop: *mut u32, on_ok: Option<NvBytesSink>, ok_ctx: *mut core::ffi::c_void,
+            _: Option<NvBytesSink>, _: *mut core::ffi::c_void,
         ) -> i32 {
-            if !out_fop.is_null() { unsafe { out_fop.write(NVE_DIRECT_BATCH_NO_OP_INDEX); } }
+            if !out_fop.is_null() { unsafe { out_fop.write(NV_DIRECT_BATCH_NO_OP_INDEX); } }
             unsafe {
-                nve_abi::invoke_bytes_sink(on_ok, ok_ctx, &[]);
-                nve_abi::invoke_bytes_sink(on_ok, ok_ctx, &[]);
+                nativeview_abi::invoke_bytes_sink(on_ok, ok_ctx, &[]);
+                nativeview_abi::invoke_bytes_sink(on_ok, ok_ctx, &[]);
             }
             0
         }
         unsafe extern "C" fn hostile_on_ok_then_err(
             _: *mut core::ffi::c_void, _: SurfaceToken, _: *const u8, _: usize,
-            out_fop: *mut u32, on_ok: Option<NveBytesSink>, ok_ctx: *mut core::ffi::c_void,
-            _: Option<NveBytesSink>, _: *mut core::ffi::c_void,
+            out_fop: *mut u32, on_ok: Option<NvBytesSink>, ok_ctx: *mut core::ffi::c_void,
+            _: Option<NvBytesSink>, _: *mut core::ffi::c_void,
         ) -> i32 {
             if !out_fop.is_null() { unsafe { out_fop.write(0); } }
-            unsafe { nve_abi::invoke_bytes_sink(on_ok, ok_ctx, &[]); }
-            NveModStatus::InvalidArg.as_i32()
+            unsafe { nativeview_abi::invoke_bytes_sink(on_ok, ok_ctx, &[]); }
+            NvModStatus::InvalidArg.as_i32()
         }
         for bad_fn in [hostile_missing_on_ok, hostile_dup_on_ok, hostile_on_ok_then_err] {
-            let mut ops: NveModNoteVaultHostOps = unsafe { *owned_vault.as_ptr() };
+            let mut ops: NvModNoteVaultHostOps = unsafe { *owned_vault.as_ptr() };
             ops.submit_batch = Some(bad_fn);
             let hc = unsafe { DirectNoteVaultClient::from_static_ops(&ops, surface) }.unwrap();
             let err = hc.batch_with(|b| b.get_note("a"), |t, tok| Ok(t.read(tok)?)).unwrap_err();
-            assert_eq!(err, BatchError::protocol(NveModStatus::Codec));
+            assert_eq!(err, BatchError::protocol(NvModStatus::Codec));
             // Also prove `DirectNoteVaultClient::execute_batch` never delivers premature `on_replies`.
             let mut hb = NoteVaultBatch::new();
             let _ = hb.get_note("a");
@@ -419,7 +419,7 @@ fn main() {
             let exec_err = hc
                 .execute_batch(hb.batch_bytes().unwrap(), &mut |_| { reply_calls += 1; })
                 .unwrap_err();
-            assert_eq!(exec_err, BatchError::protocol(NveModStatus::Codec));
+            assert_eq!(exec_err, BatchError::protocol(NvModStatus::Codec));
             assert_eq!(reply_calls, 0, "hostile host must never trigger premature on_replies");
         }
     }
@@ -434,7 +434,7 @@ fn main() {
     let unaligned = core::ptr::without_provenance_mut::<u32>(1);
     assert_eq!(
         unsafe { raw_submit_menu(menu_ctx, surface, core::ptr::null(), 0, unaligned) },
-        NveModStatus::InvalidArg.as_i32()
+        NvModStatus::InvalidArg.as_i32()
     );
     // (b) Null on_ok on reply-bearing module rejected BEFORE ops execute
     let mut fop = 99u32;
@@ -448,19 +448,19 @@ fn main() {
                 None, core::ptr::null_mut(), None, core::ptr::null_mut(),
             )
         },
-        NveModStatus::InvalidArg.as_i32()
+        NvModStatus::InvalidArg.as_i32()
     );
-    assert_eq!(fop, NVE_DIRECT_BATCH_NO_OP_INDEX);
+    assert_eq!(fop, NV_DIRECT_BATCH_NO_OP_INDEX);
     assert!(!vault.map.lock().unwrap().contains_key("must_not_run"));
 
     // (c) (NULL, 0) -> Ok; (NULL, 16) -> InvalidArg
     assert_eq!(
         unsafe { raw_submit_menu(menu_ctx, surface, core::ptr::null(), 0, &mut fop) },
-        NveModStatus::Ok.as_i32()
+        NvModStatus::Ok.as_i32()
     );
     assert_eq!(
         unsafe { raw_submit_menu(menu_ctx, surface, core::ptr::null(), 16, &mut fop) },
-        NveModStatus::InvalidArg.as_i32()
+        NvModStatus::InvalidArg.as_i32()
     );
 
     // (d) Valid reference batch for truncation/mutation tests
@@ -474,21 +474,21 @@ fn main() {
     for cut in 1..valid_menu_bytes.len() {
         let fresh = MemMenu::default();
         let err = fresh.execute_batch(&valid_menu_bytes[..cut]).unwrap_err();
-        assert!(matches!(err, BatchError::Protocol { status: NveModStatus::Codec, .. }), "cut={cut}: {err:?}");
+        assert!(matches!(err, BatchError::Protocol { status: NvModStatus::Codec, .. }), "cut={cut}: {err:?}");
     }
     // Trailing bytes -> Codec with op_index == None
     let mut with_trail = valid_menu_bytes.clone();
     with_trail.push(0xAA);
     assert_eq!(
         MemMenu::default().execute_batch(&with_trail),
-        Err(BatchError::protocol(NveModStatus::Codec))
+        Err(BatchError::protocol(NvModStatus::Codec))
     );
     // Bad version / flags / reserved -> Codec, 0 ops executed
     for (idx, val) in [(0usize, 0u8), (0, 2), (0, 255), (1, 1), (2, 1), (3, 1)] {
         let mut m = valid_menu_bytes.clone();
         m[idx] = val;
         let fresh = MemMenu::default();
-        assert_eq!(fresh.execute_batch(&m), Err(BatchError::protocol(NveModStatus::Codec)));
+        assert_eq!(fresh.execute_batch(&m), Err(BatchError::protocol(NvModStatus::Codec)));
         assert!(fresh.ops.lock().unwrap().is_empty());
     }
     // Flipped schema_hash bit in low & high 32-bit halves -> SchemaMismatch, 0 ops executed
@@ -496,7 +496,7 @@ fn main() {
         let mut m = valid_menu_bytes.clone();
         m[bit_byte] ^= 1;
         let fresh = MemMenu::default();
-        assert_eq!(fresh.execute_batch(&m), Err(BatchError::protocol(NveModStatus::SchemaMismatch)));
+        assert_eq!(fresh.execute_batch(&m), Err(BatchError::protocol(NvModStatus::SchemaMismatch)));
         assert!(fresh.ops.lock().unwrap().is_empty());
     }
     // Lying op_count -> Codec, 0 ops executed
@@ -504,7 +504,7 @@ fn main() {
         let mut m = valid_menu_bytes[..20].to_vec();
         m[4..8].copy_from_slice(&lying_cnt.to_le_bytes());
         let fresh = MemMenu::default();
-        assert_eq!(fresh.execute_batch(&m), Err(BatchError::protocol(NveModStatus::Codec)));
+        assert_eq!(fresh.execute_batch(&m), Err(BatchError::protocol(NvModStatus::Codec)));
         assert!(fresh.ops.lock().unwrap().is_empty());
     }
 
@@ -523,7 +523,7 @@ fn main() {
     // Craft batch with valid op 0 + bad op 1 for each fault class
     let build_two_op = |op1_bytes: &[u8]| -> Vec<u8> {
         let mut w = ByteWriter::new();
-        nve_abi::write_batch_header(&mut w, 2, batch_services::NVE_MOD_BATCH_KV_SCHEMA_HASH).unwrap();
+        nativeview_abi::write_batch_header(&mut w, 2, batch_services::NV_MOD_BATCH_KV_SCHEMA_HASH).unwrap();
         // op 0: inc_counter(1) -> opcode 3, u64(1)
         w.write_u16(3);
         w.write_u64(1);
@@ -536,7 +536,7 @@ fn main() {
         op1.write_u16(bad_op);
         assert_eq!(
             kv.execute_batch(&build_two_op(op1.as_slice()), &mut |_| {}),
-            Err(BatchError::protocol_at(1, NveModStatus::Codec))
+            Err(BatchError::protocol_at(1, NvModStatus::Codec))
         );
     }
     // Invalid UTF-8 at op 1 (put = opcode 1)
@@ -548,7 +548,7 @@ fn main() {
         op1.write_u32(0);
         assert_eq!(
             kv.execute_batch(&build_two_op(op1.as_slice()), &mut |_| {}),
-            Err(BatchError::protocol_at(1, NveModStatus::Codec))
+            Err(BatchError::protocol_at(1, NvModStatus::Codec))
         );
     }
     // Oversized Vec len > 65_536 at op 1 (sum_vec = opcode 4)
@@ -558,7 +558,7 @@ fn main() {
         op1.write_u32(65_537);
         assert_eq!(
             kv.execute_batch(&build_two_op(op1.as_slice()), &mut |_| {}),
-            Err(BatchError::protocol_at(1, NveModStatus::Codec))
+            Err(BatchError::protocol_at(1, NvModStatus::Codec))
         );
     }
     // Oversized String len > 16 MiB at op 1 (put = opcode 1)
@@ -568,29 +568,29 @@ fn main() {
         op1.write_u32(16 * 1024 * 1024 + 1);
         assert_eq!(
             kv.execute_batch(&build_two_op(op1.as_slice()), &mut |_| {}),
-            Err(BatchError::protocol_at(1, NveModStatus::Codec))
+            Err(BatchError::protocol_at(1, NvModStatus::Codec))
         );
     }
     // Invalid bool byte (2, 255) on DesktopMenu::set_item_checked (opcode 3) at op 1
     for bad_bool in [2u8, 255u8] {
         let mut w = ByteWriter::new();
-        nve_abi::write_batch_header(&mut w, 2, batch_services::NVE_MOD_DESKTOP_MENU_SCHEMA_HASH).unwrap();
+        nativeview_abi::write_batch_header(&mut w, 2, batch_services::NV_MOD_DESKTOP_MENU_SCHEMA_HASH).unwrap();
         w.write_u16(1); w.write_u32(0); w.write_u32(1); w.write_str("ok").unwrap();
         w.write_u16(3); w.write_u32(1); w.write_u8(bad_bool);
         assert_eq!(
             MemMenu::default().execute_batch(w.as_slice()),
-            Err(BatchError::protocol_at(1, NveModStatus::Codec))
+            Err(BatchError::protocol_at(1, NvModStatus::Codec))
         );
     }
     // Invalid enum discriminant (0, 99) on DesktopMenu::add_item (opcode 2) at op 1
     for bad_enum in [0u8, 99u8] {
         let mut w = ByteWriter::new();
-        nve_abi::write_batch_header(&mut w, 2, batch_services::NVE_MOD_DESKTOP_MENU_SCHEMA_HASH).unwrap();
+        nativeview_abi::write_batch_header(&mut w, 2, batch_services::NV_MOD_DESKTOP_MENU_SCHEMA_HASH).unwrap();
         w.write_u16(1); w.write_u32(0); w.write_u32(1); w.write_str("ok").unwrap();
         w.write_u16(2); w.write_u32(1); w.write_u32(2); w.write_u8(bad_enum); w.write_str("x").unwrap();
         assert_eq!(
             MemMenu::default().execute_batch(w.as_slice()),
-            Err(BatchError::protocol_at(1, NveModStatus::Codec))
+            Err(BatchError::protocol_at(1, NvModStatus::Codec))
         );
     }
 
@@ -605,12 +605,12 @@ fn main() {
     for i in 0..256usize {
         let len = (i * 7) % 96;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
-        let _ = dispatch_desktop_menu_wire(&*menu, NVE_DIRECT_METHOD_SUBMIT_BATCH, &buf, |_| {});
-        let _ = dispatch_note_vault_wire(&*vault, NVE_DIRECT_METHOD_SUBMIT_BATCH, &buf, |_| {});
+        let _ = dispatch_desktop_menu_wire(&*menu, NV_DIRECT_METHOD_SUBMIT_BATCH, &buf, |_| {});
+        let _ = dispatch_note_vault_wire(&*vault, NV_DIRECT_METHOD_SUBMIT_BATCH, &buf, |_| {});
         let _ = kv.execute_batch(&buf, &mut |_| {});
     }
 
-    let _ = NVE_DIRECT_ABI_VERSION;
+    let _ = NV_DIRECT_ABI_VERSION;
     println!("RUST_BATCH_ADVERSARIAL_OK");
 }
 "#;
@@ -619,10 +619,10 @@ const RUST_CPP_BRIDGE_STATICLIB_RS: &str = r#"
 use std::collections::HashMap;
 use batch_services::{
     BatchKvHybrid, BatchRecord, DirectDesktopMenuClient, DirectNoteVaultClient,
-    MenuError, MenuItemKind, MenuRect, NoteVaultBatch, NveModDesktopMenuHostOps,
-    NveModNoteVaultHostOps,
+    MenuError, MenuItemKind, MenuRect, NoteVaultBatch, NvModDesktopMenuHostOps,
+    NvModNoteVaultHostOps,
 };
-use nve_abi::{BatchError, BatchReadError, NveModStatus, SurfaceId, SurfaceToken};
+use nativeview_abi::{BatchError, BatchReadError, NvModStatus, SurfaceId, SurfaceToken};
 
 #[derive(Default)]
 struct KvServer {
@@ -631,17 +631,17 @@ struct KvServer {
 }
 
 impl BatchKvHybrid for KvServer {
-    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         if key == "PANIC" {
             panic!("rust kv panic");
         }
         if key.is_empty() {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         self.map.insert(key.to_owned(), value.to_vec());
         Ok(())
     }
-    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         Ok(self.map.get(key).cloned())
     }
     fn inc_counter(&mut self, delta: u64) -> u64 {
@@ -651,7 +651,7 @@ impl BatchKvHybrid for KvServer {
     fn sum_vec(&mut self, xs: Vec<u32>, fixed: [u16; 4]) -> u64 {
         xs.iter().map(|&v| v as u64).sum::<u64>() + fixed.iter().map(|&v| v as u64).sum::<u64>()
     }
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         Ok(rec)
     }
     fn non_batch_ping(&mut self) -> u32 { 77 }
@@ -662,8 +662,8 @@ batch_services::export_batch_kv_direct!(KvServer);
 /// Called from C++20 test harness to drive Rust Direct*Client against C++20 HostRegistrations.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_drive_cpp_hosts(
-    menu_ops: *const NveModDesktopMenuHostOps,
-    vault_ops: *const NveModNoteVaultHostOps,
+    menu_ops: *const NvModDesktopMenuHostOps,
+    vault_ops: *const NvModNoteVaultHostOps,
 ) -> i32 {
     let surface = SurfaceToken::new(SurfaceId::new(2, 1), 9);
     let menu = unsafe { DirectDesktopMenuClient::from_static_ops(menu_ops, surface) }
@@ -748,10 +748,10 @@ const CPP20_BATCH_MAIN_CPP: &str = r#"
 #include "BatchServicesHybridSpec.generated.hpp"
 
 extern "C" int32_t rust_drive_cpp_hosts(
-    const NveModDesktopMenuHostOps* menu_ops,
-    const NveModNoteVaultHostOps* vault_ops);
+    const NvModDesktopMenuHostOps* menu_ops,
+    const NvModNoteVaultHostOps* vault_ops);
 
-using namespace nve::hybrid;
+using namespace nv::hybrid;
 
 class TestMenuHost final : public HybridDesktopMenuHost {
  public:
@@ -761,25 +761,25 @@ class TestMenuHost final : public HybridDesktopMenuHost {
   bool fail_commit = false;
   bool throw_in_abort = false;
 
-  void beginBatch(NveSurfaceToken) override {
+  void beginBatch(NvSurfaceToken) override {
     lifecycle.push_back("begin");
-    if (fail_begin) throw DirectError(NVE_MOD_IO_ERROR, "begin-failed");
+    if (fail_begin) throw DirectError(NV_MOD_IO_ERROR, "begin-failed");
   }
-  void endBatch(NveSurfaceToken, bool committed) override {
+  void endBatch(NvSurfaceToken, bool committed) override {
     lifecycle.push_back(committed ? "commit" : "abort");
-    if (committed && fail_commit) throw DirectError(NVE_MOD_IO_ERROR, "commit-failed");
+    if (committed && fail_commit) throw DirectError(NV_MOD_IO_ERROR, "commit-failed");
     if (!committed && throw_in_abort) throw std::runtime_error("abort-throw-must-be-swallowed");
   }
-  void createSubmenu(NveSurfaceToken, uint32_t, uint32_t id, std::string_view) override {
-    if (!ids.insert(id).second) throw DirectError(NVE_HYBRID_MENU_ERROR_DUPLICATE_ID, "dup");
+  void createSubmenu(NvSurfaceToken, uint32_t, uint32_t id, std::string_view) override {
+    if (!ids.insert(id).second) throw DirectError(NV_HYBRID_MENU_ERROR_DUPLICATE_ID, "dup");
   }
-  void addItem(NveSurfaceToken, uint32_t, uint32_t id, MenuItemKind, std::string_view) override {
-    if (!ids.insert(id).second) throw DirectError(NVE_HYBRID_MENU_ERROR_DUPLICATE_ID, "dup");
+  void addItem(NvSurfaceToken, uint32_t, uint32_t id, MenuItemKind, std::string_view) override {
+    if (!ids.insert(id).second) throw DirectError(NV_HYBRID_MENU_ERROR_DUPLICATE_ID, "dup");
   }
-  void setItemChecked(NveSurfaceToken, uint32_t id, bool) override {
-    if (!ids.contains(id)) throw DirectError(NVE_HYBRID_MENU_ERROR_NOT_FOUND, "missing");
+  void setItemChecked(NvSurfaceToken, uint32_t id, bool) override {
+    if (!ids.contains(id)) throw DirectError(NV_HYBRID_MENU_ERROR_NOT_FOUND, "missing");
   }
-  void setRect(NveSurfaceToken, uint32_t, const MenuRect&) override {}
+  void setRect(NvSurfaceToken, uint32_t, const MenuRect&) override {}
 };
 
 class TestVaultHost final : public HybridNoteVaultHost {
@@ -788,27 +788,27 @@ class TestVaultHost final : public HybridNoteVaultHost {
   std::vector<std::string> events;
   bool fail_commit = false;
 
-  void beginBatch(NveSurfaceToken) override { events.push_back("begin"); }
-  void endBatch(NveSurfaceToken, bool committed) override {
+  void beginBatch(NvSurfaceToken) override { events.push_back("begin"); }
+  void endBatch(NvSurfaceToken, bool committed) override {
     events.push_back(committed ? "commit" : "abort");
-    if (committed && fail_commit) throw DirectError(NVE_MOD_IO_ERROR, "vault-commit-fail");
+    if (committed && fail_commit) throw DirectError(NV_MOD_IO_ERROR, "vault-commit-fail");
   }
-  void putNote(NveSurfaceToken, std::string_view key, std::string_view body) override {
-    if (key == "THROW_STR") throw DirectError(NVE_MOD_ERR_MESSAGE, std::string(body));
+  void putNote(NvSurfaceToken, std::string_view key, std::string_view body) override {
+    if (key == "THROW_STR") throw DirectError(NV_MOD_ERR_MESSAGE, std::string(body));
     map[std::string(key)] = std::string(body);
   }
-  std::optional<std::string> getNote(NveSurfaceToken, std::string_view key) override {
+  std::optional<std::string> getNote(NvSurfaceToken, std::string_view key) override {
     auto it = map.find(std::string(key));
     if (it == map.end()) return std::nullopt;
     return it->second;
   }
-  bool deleteNote(NveSurfaceToken, std::string_view key) override {
+  bool deleteNote(NvSurfaceToken, std::string_view key) override {
     return map.erase(std::string(key)) > 0u;
   }
-  BatchRecord echoRecord(NveSurfaceToken, const BatchRecord& rec) override { return rec; }
-  void flushSync(NveSurfaceToken) override {}
-  void syncRemote(NveSurfaceToken, uint64_t, std::string_view, std::function<void(int32_t, uint32_t)> on_done) override {
-    on_done(NVE_MOD_OK, 1u);
+  BatchRecord echoRecord(NvSurfaceToken, const BatchRecord& rec) override { return rec; }
+  void flushSync(NvSurfaceToken) override {}
+  void syncRemote(NvSurfaceToken, uint64_t, std::string_view, std::function<void(int32_t, uint32_t)> on_done) override {
+    on_done(NV_MOD_OK, 1u);
   }
 };
 
@@ -853,7 +853,7 @@ int main() {
   kb.put("", val_a);
   bool caught_op1 = false;
   try { (void)kv.submitBatch(kb); } catch (const BatchError& e) {
-    caught_op1 = (e.code() == NVE_MOD_INVALID_ARG && e.op_index() == std::optional<uint32_t>(1u));
+    caught_op1 = (e.code() == NV_MOD_INVALID_ARG && e.op_index() == std::optional<uint32_t>(1u));
   }
   assert(caught_op1);
 
@@ -862,7 +862,7 @@ int main() {
   kb.put("PANIC", val_a);
   bool caught_panic = false;
   try { (void)kv.submitBatch(kb); } catch (const BatchError& e) {
-    caught_panic = (e.code() == NVE_MOD_INTERNAL_ERROR && e.op_index() == std::optional<uint32_t>(1u));
+    caught_panic = (e.code() == NV_MOD_INTERNAL_ERROR && e.op_index() == std::optional<uint32_t>(1u));
   }
   assert(caught_panic);
 
@@ -874,23 +874,23 @@ int main() {
   assert(rust_drive_cpp_hosts(menu_reg.ops(), vault_reg.ops()) == 0);
 
   // 3. Patch D.2 strict 4-step lifecycle verification on C++ host thunk
-  NveSurfaceToken surf{1u, 1u};
+  NvSurfaceToken surf{1u, 1u};
   // (a) Bad header -> beginBatch NOT called!
   menu_host.lifecycle.clear();
   uint32_t fop = 77u;
   uint8_t bad_hdr[4] = {1, 0, 0, 0};
-  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, bad_hdr, 4u, &fop) == NVE_MOD_CODEC);
-  assert(fop == NVE_DIRECT_BATCH_NO_OP_INDEX && menu_host.lifecycle.empty());
+  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, bad_hdr, 4u, &fop) == NV_MOD_CODEC);
+  assert(fop == NV_DIRECT_BATCH_NO_OP_INDEX && menu_host.lifecycle.empty());
 
   // (b) Unaligned out_failed_op rejected without writing
-  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, nullptr, 0u, reinterpret_cast<uint32_t*>(1)) == NVE_MOD_INVALID_ARG);
+  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, nullptr, 0u, reinterpret_cast<uint32_t*>(1)) == NV_MOD_INVALID_ARG);
 
   // (c) beginBatch throws -> endBatch NOT called
   DesktopMenuBatch mb;
   mb.setRect(1u, MenuRect{{0.f, 0.f, 1.f, 1.f}, 0u});
   menu_host.fail_begin = true;
-  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, mb.batchBytes().data(), mb.batchBytes().size(), &fop) == NVE_MOD_IO_ERROR);
-  assert(fop == NVE_DIRECT_BATCH_NO_OP_INDEX);
+  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, mb.batchBytes().data(), mb.batchBytes().size(), &fop) == NV_MOD_IO_ERROR);
+  assert(fop == NV_DIRECT_BATCH_NO_OP_INDEX);
   assert(menu_host.lifecycle.size() == 1u && menu_host.lifecycle[0] == "begin");
   menu_host.fail_begin = false;
 
@@ -899,7 +899,7 @@ int main() {
   menu_host.throw_in_abort = true;
   DesktopMenuBatch mb_err;
   mb_err.setItemChecked(999999u, true);
-  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, mb_err.batchBytes().data(), mb_err.batchBytes().size(), &fop) == NVE_HYBRID_MENU_ERROR_NOT_FOUND);
+  assert(menu_reg.ops()->submit_batch(menu_reg.ops()->host_ctx, surf, mb_err.batchBytes().data(), mb_err.batchBytes().size(), &fop) == NV_HYBRID_MENU_ERROR_NOT_FOUND);
   assert(fop == 0u && menu_host.lifecycle.size() == 2u && menu_host.lifecycle[1] == "abort");
   menu_host.throw_in_abort = false;
 
@@ -910,7 +910,7 @@ int main() {
   OnOkOrderTracker tracker{&vault_host.events, 0};
   assert(vault_reg.ops()->submit_batch(
       vault_reg.ops()->host_ctx, surf, vb.batchBytes().data(), vb.batchBytes().size(),
-      &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr) == NVE_MOD_OK);
+      &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr) == NV_MOD_OK);
   assert(tracker.calls == 1 && vault_host.events.size() == 3u);
   assert(vault_host.events[0] == "begin" && vault_host.events[1] == "commit" && vault_host.events[2] == "on_ok");
 
@@ -919,8 +919,8 @@ int main() {
   tracker.calls = 0;
   assert(vault_reg.ops()->submit_batch(
       vault_reg.ops()->host_ctx, surf, vb.batchBytes().data(), vb.batchBytes().size(),
-      &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr) == NVE_MOD_IO_ERROR);
-  assert(fop == NVE_DIRECT_BATCH_NO_OP_INDEX && tracker.calls == 0);
+      &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr) == NV_MOD_IO_ERROR);
+  assert(fop == NV_DIRECT_BATCH_NO_OP_INDEX && tracker.calls == 0);
   vault_host.fail_commit = false;
 
   // (f) Truncation at every byte offset + Vec OOM DoS probe under ASan/UBSan
@@ -932,21 +932,21 @@ int main() {
     const int32_t rc = vault_reg.ops()->submit_batch(
         vault_reg.ops()->host_ctx, surf, valid_v.data(), cut,
         &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr);
-    assert(rc == NVE_MOD_CODEC && tracker.calls == 0);
+    assert(rc == NV_MOD_CODEC && tracker.calls == 0);
   }
   // Lying Vec len = 65536 inside truncated BatchRecord (op 0) -> Codec, 0 OOM!
   WireWriter dos;
-  nve::host::write_batch_header(dos, 1u, NVE_MOD_NOTE_VAULT_SCHEMA_HASH);
+  nv::host::write_batch_header(dos, 1u, NV_MOD_NOTE_VAULT_SCHEMA_HASH);
   dos.put_u16(4u);       // echo_record
   dos.put_str("dos");
   dos.put_u32(65536u);   // lying tags Vec length with 0 remaining bytes!
   tracker.calls = 0;
   assert(vault_reg.ops()->submit_batch(
       vault_reg.ops()->host_ctx, surf, dos.bytes().data(), dos.bytes().size(),
-      &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr) == NVE_MOD_CODEC);
+      &fop, &OnOkOrderTracker::cb, &tracker, nullptr, nullptr) == NV_MOD_CODEC);
   assert(fop == 0u && tracker.calls == 0);
 
-  // (g) C++20 wire_to_direct_note_vault with NVE_DIRECT_METHOD_SUBMIT_BATCH
+  // (g) C++20 wire_to_direct_note_vault with NV_DIRECT_METHOD_SUBMIT_BATCH
   struct WireCap { std::vector<uint8_t> bytes; int32_t st = -999; uint64_t req_id = 0u; };
   WireCap wcap;
   auto wdone = [](void* ctx, uint64_t req_id, int32_t st, const uint8_t* p, size_t n) noexcept {
@@ -957,24 +957,24 @@ int main() {
   };
   const uint64_t kBatchWireReqId = 0xBADC0FFE12345678ULL;
   assert(NoteVaultHostRegistration::wire_to_direct_note_vault(
-      vault_reg.ops(), surf, kBatchWireReqId, NVE_DIRECT_METHOD_SUBMIT_BATCH,
-      vb.batchBytes().data(), vb.batchBytes().size(), wdone, &wcap) == NVE_MOD_OK);
-  assert(wcap.st == NVE_MOD_OK && wcap.req_id == kBatchWireReqId && !wcap.bytes.empty() && wcap.bytes[0] == 0u);
+      vault_reg.ops(), surf, kBatchWireReqId, NV_DIRECT_METHOD_SUBMIT_BATCH,
+      vb.batchBytes().data(), vb.batchBytes().size(), wdone, &wcap) == NV_MOD_OK);
+  assert(wcap.st == NV_MOD_OK && wcap.req_id == kBatchWireReqId && !wcap.bytes.empty() && wcap.bytes[0] == 0u);
 
-  // Hostile C host calling on_err while returning NVE_MOD_OK must fail wire_to_direct with NVE_MOD_CODEC
+  // Hostile C host calling on_err while returning NV_MOD_OK must fail wire_to_direct with NV_MOD_CODEC
   {
-    NveModNoteVaultHostOps hostile_ops = *vault_reg.ops();
-    hostile_ops.submit_batch = +[](void*, NveSurfaceToken, const uint8_t*, size_t, uint32_t* fop,
-                                   NveBytesSink on_ok, void* ok_ctx, NveBytesSink on_err, void* err_ctx) noexcept -> int32_t {
-      if (fop) *fop = NVE_DIRECT_BATCH_NO_OP_INDEX;
-      nve::host::invoke_bytes_sink(on_ok, ok_ctx, {});
-      nve::host::invoke_str_sink(on_err, err_ctx, "bogus-err-on-ok");
-      return NVE_MOD_OK;
+    NvModNoteVaultHostOps hostile_ops = *vault_reg.ops();
+    hostile_ops.submit_batch = +[](void*, NvSurfaceToken, const uint8_t*, size_t, uint32_t* fop,
+                                   NvBytesSink on_ok, void* ok_ctx, NvBytesSink on_err, void* err_ctx) noexcept -> int32_t {
+      if (fop) *fop = NV_DIRECT_BATCH_NO_OP_INDEX;
+      nv::host::invoke_bytes_sink(on_ok, ok_ctx, {});
+      nv::host::invoke_str_sink(on_err, err_ctx, "bogus-err-on-ok");
+      return NV_MOD_OK;
     };
     WireCap hostile_cap;
     assert(NoteVaultHostRegistration::wire_to_direct_note_vault(
-        &hostile_ops, surf, kBatchWireReqId, NVE_DIRECT_METHOD_SUBMIT_BATCH,
-        vb.batchBytes().data(), vb.batchBytes().size(), wdone, &hostile_cap) == NVE_MOD_CODEC);
+        &hostile_ops, surf, kBatchWireReqId, NV_DIRECT_METHOD_SUBMIT_BATCH,
+        vb.batchBytes().data(), vb.batchBytes().size(), wdone, &hostile_cap) == NV_MOD_CODEC);
     assert(hostile_cap.st == -999);
   }
 

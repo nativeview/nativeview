@@ -1,8 +1,8 @@
-//! macOS `.app` bundle auto-discovery and `Info.plist` launch defaults for `nve-skia-shell`.
+//! macOS `.app` bundle auto-discovery and `Info.plist` launch defaults for `nativeview-skia-shell`.
 
 use std::path::{Path, PathBuf};
 
-use nve_interop::AppPresence;
+use nativeview_interop::AppPresence;
 
 /// Launch defaults discovered when running inside a `<Name>.app/Contents/MacOS/<exe>` bundle.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -14,7 +14,7 @@ pub struct BundleDefaults {
     pub height: Option<f32>,
 }
 
-/// Parses an `--presence` / `NvePresence` mode string (`standard`, `accessory`, `adaptive`).
+/// Parses an `--presence` / `NvPresence` mode string (`standard`, `accessory`, `adaptive`).
 pub fn parse_presence_str(raw: &str) -> Result<AppPresence, String> {
     let s = raw.trim();
     if s.eq_ignore_ascii_case("standard") { Ok(AppPresence::Standard) }
@@ -23,17 +23,17 @@ pub fn parse_presence_str(raw: &str) -> Result<AppPresence, String> {
     else { Err(format!("invalid --presence '{s}' (expected one of: standard, accessory, adaptive)")) }
 }
 
-/// Maps `<...>/<Name>.app/Contents/MacOS/<exe>` to `<...>/<Name>.app/Contents/Frameworks/libnve_app.dylib`.
+/// Maps `<...>/<Name>.app/Contents/MacOS/<exe>` to `<...>/<Name>.app/Contents/Frameworks/libnv_app.dylib`.
 pub fn bundled_dylib_for_exe(exe_path: &Path) -> Option<PathBuf> {
     let macos_dir = exe_path.parent().filter(|p| p.file_name() == Some("MacOS".as_ref()))?;
     let contents_dir = macos_dir.parent().filter(|p| p.file_name() == Some("Contents".as_ref()))?;
     let app_name = contents_dir.parent()?.file_name()?.to_str()?;
     (app_name.len() > 4 && app_name.as_bytes()[app_name.len() - 4..].eq_ignore_ascii_case(b".app"))
-        .then(|| contents_dir.join("Frameworks").join("libnve_app.dylib"))
+        .then(|| contents_dir.join("Frameworks").join("libnv_app.dylib"))
 }
 
 /// Detects whether the current executable lives inside a macOS `.app` bundle (even when
-/// `Contents/Frameworks/libnve_app.dylib` is absent, e.g. paired launches) and reads optional
+/// `Contents/Frameworks/libnv_app.dylib` is absent, e.g. paired launches) and reads optional
 /// `Info.plist` defaults.
 #[cfg(target_os = "macos")]
 pub fn detect_macos_bundle() -> Option<BundleDefaults> {
@@ -102,9 +102,9 @@ unsafe fn read_info_dict_defaults(info: crate::macos_objc::Id, out: &mut BundleD
                 .filter(|v| v.is_finite())
         };
         out.title = dict_str("CFBundleDisplayName").or_else(|| dict_str("CFBundleName"));
-        out.presence = dict_str("NvePresence").and_then(|raw| parse_presence_str(&raw).ok());
-        out.width = dict_pos("NveWindowWidth");
-        out.height = dict_pos("NveWindowHeight");
+        out.presence = dict_str("NvPresence").and_then(|raw| parse_presence_str(&raw).ok());
+        out.width = dict_pos("NvWindowWidth");
+        out.height = dict_pos("NvWindowHeight");
     }
 }
 
@@ -116,14 +116,14 @@ mod tests {
     fn resolves_bundled_dylib_only_for_valid_macos_app_bundle_exe() {
         assert_eq!(
             bundled_dylib_for_exe(Path::new("/Applications/Demo.app/Contents/MacOS/Demo")),
-            Some(PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnve_app.dylib"))
+            Some(PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnv_app.dylib"))
         );
         assert_eq!(
-            bundled_dylib_for_exe(Path::new("/tmp/Cam.APP/Contents/MacOS/nve-skia-shell")),
-            Some(PathBuf::from("/tmp/Cam.APP/Contents/Frameworks/libnve_app.dylib"))
+            bundled_dylib_for_exe(Path::new("/tmp/Cam.APP/Contents/MacOS/nativeview-skia-shell")),
+            Some(PathBuf::from("/tmp/Cam.APP/Contents/Frameworks/libnv_app.dylib"))
         );
         assert_eq!(
-            bundled_dylib_for_exe(Path::new("/opt/nve/target/debug/nve-skia-shell")),
+            bundled_dylib_for_exe(Path::new("/opt/nv/target/debug/nativeview-skia-shell")),
             None
         );
         assert_eq!(
@@ -165,9 +165,9 @@ mod tests {
                 ];
                 for (label, val) in malformed_cases {
                     let dict = msg_id0(dict_cls, s_dict);
-                    set_fn(dict, s_set, val, nsstring_from_str("NveWindowWidth"));
-                    set_fn(dict, s_set, val, nsstring_from_str("NveWindowHeight"));
-                    set_fn(dict, s_set, nsstring_from_str("bogus"), nsstring_from_str("NvePresence"));
+                    set_fn(dict, s_set, val, nsstring_from_str("NvWindowWidth"));
+                    set_fn(dict, s_set, val, nsstring_from_str("NvWindowHeight"));
+                    set_fn(dict, s_set, nsstring_from_str("bogus"), nsstring_from_str("NvPresence"));
                     let mut out = BundleDefaults::default();
                     read_info_dict_defaults(dict, &mut out);
                     assert_eq!(out.width, None, "malformed width ({label}) must be rejected");
@@ -177,9 +177,9 @@ mod tests {
 
                 let valid = msg_id0(dict_cls, s_dict);
                 set_fn(valid, s_set, nsstring_from_str("Camera"), nsstring_from_str("CFBundleDisplayName"));
-                set_fn(valid, s_set, nsstring_from_str("  Adaptive "), nsstring_from_str("NvePresence"));
-                set_fn(valid, s_set, dbl_fn(num_cls, s_dbl, 920.0), nsstring_from_str("NveWindowWidth"));
-                set_fn(valid, s_set, dbl_fn(num_cls, s_dbl, 860.0), nsstring_from_str("NveWindowHeight"));
+                set_fn(valid, s_set, nsstring_from_str("  Adaptive "), nsstring_from_str("NvPresence"));
+                set_fn(valid, s_set, dbl_fn(num_cls, s_dbl, 920.0), nsstring_from_str("NvWindowWidth"));
+                set_fn(valid, s_set, dbl_fn(num_cls, s_dbl, 860.0), nsstring_from_str("NvWindowHeight"));
                 let mut out = BundleDefaults::default();
                 read_info_dict_defaults(valid, &mut out);
                 assert_eq!(out.title.as_deref(), Some("Camera"));

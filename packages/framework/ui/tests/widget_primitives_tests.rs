@@ -1,5 +1,5 @@
-//! Integration tests for Slice 1C (`nve-ui` widget primitives, `nve_table` passthrough,
-//! `PressAction`/`ToggleAction` wiring, inert `EVENT_CLICK` guarding, `nve.toggle` attachment,
+//! Integration tests for Slice 1C (`nativeview-ui` widget primitives, `nv_table` passthrough,
+//! `PressAction`/`ToggleAction` wiring, inert `EVENT_CLICK` guarding, `nv.toggle` attachment,
 //! and `AdaptiveColor` support in `TypedSurfaceStyle`/`TypedTextStyle`).
 
 #[allow(dead_code)]
@@ -10,20 +10,20 @@ use std::cell::RefCell;
 use common::UiHarness;
 use dioxus_core::Element;
 use dioxus_core_macro::component;
-use nve_abi::{ColorRgba, EventBatchBuf, InteractionEvent};
-use nve_date_text::DateText as DateTextTable;
-use nve_dioxus::prelude::*;
-use nve_gauge::Gauge as GaugeTable;
-use nve_progress::Progress as ProgressTable;
-use nve_store::{Length, NodeId, Rgba, Transaction};
-use nve_linking::Link;
-use nve_tables::tables::{
+use nativeview_abi::{ColorRgba, EventBatchBuf, InteractionEvent};
+use nativeview_date_text::DateText as DateTextTable;
+use nativeview_dioxus::prelude::*;
+use nativeview_gauge::Gauge as GaugeTable;
+use nativeview_progress::Progress as ProgressTable;
+use nativeview_store::{Length, NodeId, Rgba, Transaction};
+use nativeview_linking::Link;
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Interaction, Layout, Position, Typography, Visual,
 };
-use nve_toggle::Toggle as ToggleTable;
+use nativeview_toggle::Toggle as ToggleTable;
 #[cfg(feature = "overlays")]
-use nve_ui::Tooltip;
-use nve_ui::{
+use nativeview_ui::Tooltip;
+use nativeview_ui::{
     AdaptiveColor, AdaptivePaint, AdaptiveStyleExt, Badge, Button, Card, Col, DateText,
     DateTextMode, Gauge, GaugeStyle, IconButton, Progress, Row, SemanticTone, Separator, Spacer,
     Stack, SurfaceStyleExt, Switch, SystemColor, Theme, ThemeProvider, TypedSurfaceStyle,
@@ -57,7 +57,7 @@ fn has_keydown_listener(h: &UiHarness, id: NodeId) -> bool {
 }
 
 #[test]
-fn zstack_spacer_and_layout_nve_table_passthrough_work_without_wrapper_views() {
+fn zstack_spacer_and_layout_nv_table_passthrough_work_without_wrapper_views() {
     #[component]
     fn App() -> Element {
         rsx! {
@@ -65,42 +65,42 @@ fn zstack_spacer_and_layout_nve_table_passthrough_work_without_wrapper_views() {
                 theme: Theme::default(),
                 Card {
                     test_id: Some("card".to_owned()),
-                    nve_table: Some(link_table("nve://card")),
+                    nv_table: Some(link_table("nv://card")),
                     Col {
                         test_id: Some("col".to_owned()),
-                        nve_table: Some(link_table("nve://col")),
+                        nv_table: Some(link_table("nv://col")),
                         Row {
                             test_id: Some("row".to_owned()),
-                            nve_table: Some(link_table("nve://row")),
+                            nv_table: Some(link_table("nv://row")),
                             text { "Left" }
                             Spacer {
                                 test_id: Some("spacer".to_owned()),
                                 min_len_px: Some(12.0),
-                                nve_table: Some(link_table("nve://spacer")),
+                                nv_table: Some(link_table("nv://spacer")),
                             }
                             text { "Right" }
                         }
                         Stack {
                             test_id: Some("stack".to_owned()),
-                            nve_table: Some(link_table("nve://stack")),
+                            nv_table: Some(link_table("nv://stack")),
                             Separator {
                                 test_id: Some("sep".to_owned()),
-                                nve_table: Some(link_table("nve://sep")),
+                                nv_table: Some(link_table("nv://sep")),
                             }
                         }
                         ZStack {
                             test_id: Some("zstack".to_owned()),
-                            nve_table: Some(link_table("nve://zstack")),
+                            nv_table: Some(link_table("nv://zstack")),
                             view { test_id: Some("z-base".to_owned()) }
                             view {
                                 test_id: Some("z-overlay".to_owned()),
-                                nve_style: TypedStyle::new().position_absolute().inset_top_px(4.0).inset_right_px(4.0),
+                                nv_style: TypedStyle::new().position_absolute().inset_top_px(4.0).inset_right_px(4.0),
                             }
                         }
                         Badge {
                             label: "Live".to_owned(),
                             test_id: Some("badge".to_owned()),
-                            nve_table: Some(link_table("nve://badge")),
+                            nv_table: Some(link_table("nv://badge")),
                         }
                     }
                 }
@@ -112,20 +112,20 @@ fn zstack_spacer_and_layout_nve_table_passthrough_work_without_wrapper_views() {
     let store = h.surface.store();
 
     for (tid, expected_href) in [
-        ("card", "nve://card"),
-        ("col", "nve://col"),
-        ("row", "nve://row"),
-        ("spacer", "nve://spacer"),
-        ("stack", "nve://stack"),
-        ("sep", "nve://sep"),
-        ("zstack", "nve://zstack"),
-        ("badge", "nve://badge"),
+        ("card", "nv://card"),
+        ("col", "nv://col"),
+        ("row", "nv://row"),
+        ("spacer", "nv://spacer"),
+        ("stack", "nv://stack"),
+        ("sep", "nv://sep"),
+        ("zstack", "nv://zstack"),
+        ("badge", "nv://badge"),
     ] {
         let id = h.find(tid);
         let link = store
             .try_row::<Link>(id)
             .unwrap_or_else(|| panic!("missing Link table on {tid}"));
-        assert_eq!(link.href(), expected_href, "nve_table passthrough on {tid}");
+        assert_eq!(link.href(), expected_href, "nv_table passthrough on {tid}");
     }
 
     let zstack_id = h.find("zstack");
@@ -148,7 +148,7 @@ fn zstack_spacer_and_layout_nve_table_passthrough_work_without_wrapper_views() {
 }
 
 #[test]
-fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
+fn gauge_progress_and_date_text_attach_tables_and_compose_nv_table() {
     #[component]
     fn App() -> Element {
         let tint = ColorRgba::rgb(52, 199, 89);
@@ -164,14 +164,14 @@ fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
                     label: Some("Battery".to_owned()),
                     value_text: Some("72%".to_owned()),
                     tint: Some(tint),
-                    nve_table: Some(link_table("nve://gauge")),
+                    nv_table: Some(link_table("nv://gauge")),
                 }
                 Progress {
                     test_id: Some("progress-det".to_owned()),
                     value: 40.0,
                     total: 100.0,
                     tint: Some(tint),
-                    nve_table: Some(link_table("nve://progress")),
+                    nv_table: Some(link_table("nv://progress")),
                 }
                 Progress {
                     test_id: Some("progress-timer".to_owned()),
@@ -185,7 +185,7 @@ fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
                     target_epoch_s: 1_700_000_125,
                     mode: DateTextMode::BoundedCountdown,
                     fallback: Some("0:00".to_owned()),
-                    nve_table: Some(link_table("nve://date")),
+                    nv_table: Some(link_table("nv://date")),
                 }
             }
         }
@@ -196,7 +196,7 @@ fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
     let expected_tint = Some(Rgba::rgb(52, 199, 89));
 
     let gauge_id = h.find("gauge");
-    let g = store.try_row::<GaugeTable>(gauge_id).expect("nve.gauge attached");
+    let g = store.try_row::<GaugeTable>(gauge_id).expect("nv.gauge attached");
     assert_eq!(g.value(), 72.0);
     assert_eq!(g.min(), 0.0);
     assert_eq!(g.max(), 100.0);
@@ -209,33 +209,33 @@ fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
         Some(AriaRole::Meter),
         "Gauge must expose a canonical accessibility_role"
     );
-    assert_eq!(store.try_row::<Link>(gauge_id).expect("chained Link").href(), "nve://gauge");
+    assert_eq!(store.try_row::<Link>(gauge_id).expect("chained Link").href(), "nv://gauge");
 
     let prog_id = h.find("progress-det");
-    let p = store.try_row::<ProgressTable>(prog_id).expect("nve.progress attached");
+    let p = store.try_row::<ProgressTable>(prog_id).expect("nv.progress attached");
     assert_eq!(p.value(), 40.0);
     assert_eq!(p.total(), 100.0);
     assert!(!p.indeterminate());
     assert_eq!(p.tint(), expected_tint);
-    assert_eq!(store.try_row::<Link>(prog_id).expect("chained Link").href(), "nve://progress");
+    assert_eq!(store.try_row::<Link>(prog_id).expect("chained Link").href(), "nv://progress");
 
     let timer_id = h.find("progress-timer");
-    let pt = store.try_row::<ProgressTable>(timer_id).expect("timer nve.progress");
+    let pt = store.try_row::<ProgressTable>(timer_id).expect("timer nv.progress");
     assert_eq!(pt.timer_start_s(), 1_700_000_000);
     assert_eq!(pt.timer_end_s(), 1_700_000_600);
 
     let date_id = h.find("date-text");
-    let dt = store.try_row::<DateTextTable>(date_id).expect("nve.date_text attached");
+    let dt = store.try_row::<DateTextTable>(date_id).expect("nv.date_text attached");
     assert_eq!(dt.start_epoch_s(), 1_700_000_000);
     assert_eq!(dt.target_epoch_s(), 1_700_000_125);
     assert_eq!(dt.mode(), DateTextMode::BoundedCountdown);
     assert_eq!(dt.fallback(), "0:00");
     assert!(store.try_row::<Typography>(date_id).is_some(), "DateText carries themed Typography");
-    assert_eq!(store.try_row::<Link>(date_id).expect("chained Link").href(), "nve://date");
+    assert_eq!(store.try_row::<Link>(date_id).expect("chained Link").href(), "nv://date");
 }
 
 #[test]
-fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
+fn button_guards_inert_event_click_and_composes_press_action_with_nv_table() {
     thread_local! {
         static LOG: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     }
@@ -243,11 +243,11 @@ fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
 
     #[component]
     fn App() -> Element {
-        let action_both = PressAction::new(link_table("nve://action-both"), || {
+        let action_both = PressAction::new(link_table("nv://action-both"), || {
             LOG.with(|l| l.borrow_mut().push("action-both"));
         });
-        let action_table_only = PressAction::table_only(link_table("nve://table-only"));
-        let icon_action = PressAction::new(link_table("nve://icon-action"), || {
+        let action_table_only = PressAction::table_only(link_table("nv://table-only"));
+        let icon_action = PressAction::new(link_table("nv://icon-action"), || {
             LOG.with(|l| l.borrow_mut().push("icon-action"));
         });
 
@@ -261,20 +261,20 @@ fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
                 Button {
                     test_id: Some("btn-table-only".to_owned()),
                     action: Some(action_table_only),
-                    nve_table: Some(z_index_table(7)),
+                    nv_table: Some(z_index_table(7)),
                     "Declarative"
                 }
                 Button {
                     test_id: Some("btn-both".to_owned()),
                     on_press: move |_| LOG.with(|l| l.borrow_mut().push("on-press")),
                     action: Some(action_both),
-                    nve_table: Some(z_index_table(9)),
+                    nv_table: Some(z_index_table(9)),
                     "Run"
                 }
                 Button {
                     test_id: Some("btn-disabled".to_owned()),
                     disabled: true,
-                    action: Some(PressAction::new(link_table("nve://disabled"), || {
+                    action: Some(PressAction::new(link_table("nv://disabled"), || {
                         LOG.with(|l| l.borrow_mut().push("disabled"));
                     })),
                     "Disabled"
@@ -284,7 +284,7 @@ fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
                     accessibility_label: "Refresh".to_owned(),
                     icon: "R".to_owned(),
                     action: Some(icon_action),
-                    nve_table: Some(z_index_table(5)),
+                    nv_table: Some(z_index_table(5)),
                 }
             }
         }
@@ -305,22 +305,22 @@ fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
     assert!(!has_keydown_listener(&h, table_only_id));
     assert_eq!(
         h.surface.store().try_row::<Link>(table_only_id).expect("action table").href(),
-        "nve://table-only"
+        "nv://table-only"
     );
     assert_eq!(
-        h.surface.store().try_row::<Visual>(table_only_id).expect("caller nve_table").z_index(),
+        h.surface.store().try_row::<Visual>(table_only_id).expect("caller nv_table").z_index(),
         Some(7)
     );
 
-    // Dual-mode Button composes action.table_attr + nve_table and invokes both on_press & action.
+    // Dual-mode Button composes action.table_attr + nv_table and invokes both on_press & action.
     let both_id = h.find("btn-both");
     assert!(has_click_listener(&h, both_id), "interactive Button must have EVENT_CLICK == true");
     assert_eq!(
         h.surface.store().try_row::<Link>(both_id).expect("action table").href(),
-        "nve://action-both"
+        "nv://action-both"
     );
     assert_eq!(
-        h.surface.store().try_row::<Visual>(both_id).expect("caller nve_table").z_index(),
+        h.surface.store().try_row::<Visual>(both_id).expect("caller nv_table").z_index(),
         Some(9)
     );
 
@@ -363,10 +363,10 @@ fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
     let icon_id = h.find("icon-btn");
     assert_eq!(
         h.surface.store().try_row::<Link>(icon_id).expect("IconButton action table").href(),
-        "nve://icon-action"
+        "nv://icon-action"
     );
     assert_eq!(
-        h.surface.store().try_row::<Visual>(icon_id).expect("IconButton nve_table").z_index(),
+        h.surface.store().try_row::<Visual>(icon_id).expect("IconButton nv_table").z_index(),
         Some(5)
     );
 }
@@ -383,10 +383,10 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
         let mut checked = use_signal(|| false);
         let toggle_tint = ColorRgba::rgb(52, 199, 89);
 
-        let dual_action = ToggleAction::new(link_table("nve://toggle-dual"), move |next| {
+        let dual_action = ToggleAction::new(link_table("nv://toggle-dual"), move |next| {
             TOGGLES.with(|t| t.borrow_mut().push(("action", next)));
         });
-        let table_only_action = ToggleAction::table_only(link_table("nve://toggle-only"));
+        let table_only_action = ToggleAction::table_only(link_table("nv://toggle-only"));
 
         #[cfg(feature = "overlays")]
         let dual_switch = rsx! {
@@ -404,7 +404,7 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
                         checked.set(next);
                     },
                     action: Some(dual_action),
-                    nve_table: Some(z_index_table(11)),
+                    nv_table: Some(z_index_table(11)),
                 }
             }
         };
@@ -420,7 +420,7 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
                     checked.set(next);
                 },
                 action: Some(dual_action),
-                nve_table: Some(z_index_table(11)),
+                nv_table: Some(z_index_table(11)),
             }
         };
 
@@ -442,7 +442,7 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
                         TOGGLES.with(|t| t.borrow_mut().push(("disabled-switch", next)));
                     },
                     action: Some(table_only_action),
-                    nve_table: Some(z_index_table(4)),
+                    nv_table: Some(z_index_table(4)),
                 }
             }
         }
@@ -450,10 +450,10 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
 
     let mut h = UiHarness::new(App);
 
-    // Inert & table-only switches keep EVENT_CLICK == false while still attaching nve.toggle.
+    // Inert & table-only switches keep EVENT_CLICK == false while still attaching nv.toggle.
     let inert_id = h.find("sw-inert");
     assert!(!has_click_listener(&h, inert_id), "inert Switch must have EVENT_CLICK == false");
-    let inert_row = h.surface.store().try_row::<ToggleTable>(inert_id).expect("nve.toggle on inert");
+    let inert_row = h.surface.store().try_row::<ToggleTable>(inert_id).expect("nv.toggle on inert");
     assert!(inert_row.checked());
     assert!(!inert_row.disabled());
     assert_eq!(inert_row.label(), "Read only");
@@ -467,20 +467,20 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
         !has_keydown_listener(&h, table_only_id),
         "disabled Switch must not register InteractionEvent::KeyDown"
     );
-    let to_row = h.surface.store().try_row::<ToggleTable>(table_only_id).expect("nve.toggle");
+    let to_row = h.surface.store().try_row::<ToggleTable>(table_only_id).expect("nv.toggle");
     assert!(to_row.checked());
     assert!(to_row.disabled());
     assert_eq!(to_row.label(), "Widget toggle");
     assert_eq!(
         h.surface.store().try_row::<Link>(table_only_id).expect("ToggleAction table").href(),
-        "nve://toggle-only"
+        "nv://toggle-only"
     );
     assert_eq!(
-        h.surface.store().try_row::<Visual>(table_only_id).expect("caller nve_table").z_index(),
+        h.surface.store().try_row::<Visual>(table_only_id).expect("caller nv_table").z_index(),
         Some(4)
     );
 
-    // Interactive switch: nve.toggle + action.table_attr + nve_table + fallback children + tooltip aria-describedby.
+    // Interactive switch: nv.toggle + action.table_attr + nv_table + fallback children + tooltip aria-describedby.
     let sw_id = h.find("sw-dual");
     assert!(has_click_listener(&h, sw_id));
     assert!(has_keydown_listener(&h, sw_id));
@@ -498,24 +498,24 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
     #[cfg(feature = "overlays")]
     assert_eq!(h.raw_str(sw_id, "ariaDescribedBy"), Some("sw-tip-bubble"));
 
-    let sw_row = h.surface.store().try_row::<ToggleTable>(sw_id).expect("nve.toggle on sw-dual");
+    let sw_row = h.surface.store().try_row::<ToggleTable>(sw_id).expect("nv.toggle on sw-dual");
     assert!(!sw_row.checked());
     assert_eq!(sw_row.label(), "Airplane Mode");
     assert_eq!(sw_row.tint(), Some(Rgba::rgb(52, 199, 89)));
     assert_eq!(
         h.surface.store().try_row::<Link>(sw_id).expect("action table").href(),
-        "nve://toggle-dual"
+        "nv://toggle-dual"
     );
     assert_eq!(
-        h.surface.store().try_row::<Visual>(sw_id).expect("caller nve_table").z_index(),
+        h.surface.store().try_row::<Visual>(sw_id).expect("caller nv_table").z_index(),
         Some(11)
     );
 
     // Press toggles false -> true and invokes both on_change and action.invoke; checked fallback track uses tint.
     h.press("sw-dual");
     assert!(
-        h.surface.store().try_row::<ToggleTable>(sw_id).expect("updated nve.toggle").checked(),
-        "nve.toggle checked updates reactively"
+        h.surface.store().try_row::<ToggleTable>(sw_id).expect("updated nv.toggle").checked(),
+        "nv.toggle checked updates reactively"
     );
     assert_eq!(
         h.surface.store().try_row::<Visual>(track_id).expect("checked track Visual").background(),
@@ -526,7 +526,7 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
     // Space key toggles true -> false.
     h.keydown("sw-dual", " ", false);
     assert!(
-        !h.surface.store().try_row::<ToggleTable>(sw_id).expect("updated nve.toggle").checked(),
+        !h.surface.store().try_row::<ToggleTable>(sw_id).expect("updated nv.toggle").checked(),
         "Space toggles back to false"
     );
 
@@ -617,7 +617,7 @@ fn typed_surface_and_text_style_support_adaptive_colors_with_zero_overhead_for_f
                 theme: Theme::default(),
                 text {
                     test_id: Some("adaptive-node".to_owned()),
-                    nve_style: style,
+                    nv_style: style,
                     "Hello"
                 }
             }

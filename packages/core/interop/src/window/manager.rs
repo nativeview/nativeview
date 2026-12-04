@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use nve_abi::SurfaceId;
+use nativeview_abi::SurfaceId;
 
 use super::{
     validate_constraints, AppPresence, FlyoutAnchor, FlyoutEdge, ManagedWindow, SceneState,

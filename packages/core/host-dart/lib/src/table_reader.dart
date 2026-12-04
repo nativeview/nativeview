@@ -1,4 +1,4 @@
-/// Zero-copy reader over one published word table (`NveTableView`).
+/// Zero-copy reader over one published word table (`NvTableView`).
 ///
 /// Dense tables: row `i` belongs to node index `i` (`owners == null`). Sparse tables: row `r`
 /// belongs to raw `NodeId` `owners[r]` (unsorted), found in O(1) through the published paged
@@ -7,19 +7,19 @@ library;
 
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart' show nveRowIndexNoPage, nveRowIndexPageBits, nveRowIndexPageLen;
+import 'generated/nv_abi_const.generated.dart' show nvRowIndexNoPage, nvRowIndexPageBits, nvRowIndexPageLen;
 import 'key64.dart';
 
 /// Low bits of a raw `NodeId` holding its slot index (`index: 24 | generation: 8`).
 const int nodeIndexMask = 0xFFFFFF;
 
-/// Sentinel for `FieldSpec.valWord`, `FieldSpec.explicitBit`, and `NveTableInfo.eventsWord` ("none").
+/// Sentinel for `FieldSpec.valWord`, `FieldSpec.explicitBit`, and `NvTableInfo.eventsWord` ("none").
 const int noFieldSlot = 0xFF;
 
-/// How a field's bits are interpreted (Rust `nve_abi::table::FieldKind`; `index` is the wire value).
+/// How a field's bits are interpreted (Rust `nativeview_abi::table::FieldKind`; `index` is the wire value).
 enum FieldKind { u32, i32, f32, boolean, enumeration, color, length, str, resource, node, u64, i64, f64, gridLine }
 
-/// Optionality and wire-bit encoding strategy (Rust `nve_abi::table::OptEncoding`; `index` is the wire value).
+/// Optionality and wire-bit encoding strategy (Rust `nativeview_abi::table::OptEncoding`; `index` is the wire value).
 enum OptEncoding { required, zeroNiche, bit0Present, plusOne, tagXor, wideBit }
 
 /// One field of a table row: [bits] wide at [shift] inside [word] (`str`, `u64`, `i64`, `f64` span
@@ -127,7 +127,7 @@ int _signExtend(int raw, int width) {
   return raw >= sign ? raw - span : raw;
 }
 
-/// Decoded `nve_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits).
+/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits).
 enum LengthUnit { points, percent, auto }
 
 final class LengthValue {
@@ -161,10 +161,10 @@ final class LengthValue {
   String toString() => 'LengthValue(${unit.name}, $value)';
 }
 
-/// Discriminant of a packed 16-bit CSS Grid line placement (`nve_store::GridLine`).
+/// Discriminant of a packed 16-bit CSS Grid line placement (`nativeview_store::GridLine`).
 enum GridLineKind { auto, line, span }
 
-/// Decoded `nve_store::GridLine`: 2-bit tag in bits 14..15 (`00` auto, `01` signed 14-bit line,
+/// Decoded `nativeview_store::GridLine`: 2-bit tag in bits 14..15 (`00` auto, `01` signed 14-bit line,
 /// `10` unsigned 14-bit span; `11` unused niche normalizing to `auto`).
 final class GridLineValue {
   const GridLineValue(this.kind, [this.value = 0]);
@@ -261,7 +261,7 @@ final class TableReader {
         _detached = detachedOwners ?? ByteData(0),
         _dir = rowIndexDir ?? ByteData(0),
         // Whole pages only (like C++ `TableReader::make`): a partial tail page is unreachable.
-        _pageCount = (rowIndexPages?.lengthInBytes ?? 0) ~/ (4 * nveRowIndexPageLen),
+        _pageCount = (rowIndexPages?.lengthInBytes ?? 0) ~/ (4 * nvRowIndexPageLen),
         _pages = rowIndexPages ?? ByteData(0) {
     if (words < 1 || words > maxTableWords) {
       throw ArgumentError.value(words, 'words', 'must be in 1..=$maxTableWords');
@@ -325,24 +325,24 @@ final class TableReader {
     final pages = <Uint32List>[];
     for (var r = 0; r < owners.length; r++) {
       final index = owners[r] & nodeIndexMask;
-      final dirSlot = index >> nveRowIndexPageBits;
+      final dirSlot = index >> nvRowIndexPageBits;
       while (dir.length <= dirSlot) {
-        dir.add(nveRowIndexNoPage);
+        dir.add(nvRowIndexNoPage);
       }
-      if (dir[dirSlot] == nveRowIndexNoPage) {
+      if (dir[dirSlot] == nvRowIndexNoPage) {
         dir[dirSlot] = pages.length;
-        pages.add(Uint32List(nveRowIndexPageLen));
+        pages.add(Uint32List(nvRowIndexPageLen));
       }
       final page = pages[dir[dirSlot]];
-      final entry = index & (nveRowIndexPageLen - 1);
+      final entry = index & (nvRowIndexPageLen - 1);
       if (page[entry] != 0) {
         throw ArgumentError('rows ${page[entry] - 1} and $r share node index $index');
       }
       page[entry] = r + 1;
     }
-    final flat = Uint32List(pages.length * nveRowIndexPageLen);
+    final flat = Uint32List(pages.length * nvRowIndexPageLen);
     for (var p = 0; p < pages.length; p++) {
-      flat.setAll(p * nveRowIndexPageLen, pages[p]);
+      flat.setAll(p * nvRowIndexPageLen, pages[p]);
     }
     return TableReader(
       key: key,
@@ -540,15 +540,15 @@ final class TableReader {
     if (_owners == null) {
       return index < rowCount ? index : null;
     }
-    final dirSlot = index >> nveRowIndexPageBits;
+    final dirSlot = index >> nvRowIndexPageBits;
     if (dirSlot >= _dir.lengthInBytes ~/ 4) {
       return null;
     }
     final page = _dir.getUint32(dirSlot * 4, Endian.little);
-    if (page == nveRowIndexNoPage || page >= _pageCount) {
+    if (page == nvRowIndexNoPage || page >= _pageCount) {
       return null;
     }
-    final rowPlusOne = _pages.getUint32((page * nveRowIndexPageLen + (index & (nveRowIndexPageLen - 1))) * 4, Endian.little);
+    final rowPlusOne = _pages.getUint32((page * nvRowIndexPageLen + (index & (nvRowIndexPageLen - 1))) * 4, Endian.little);
     return rowPlusOne == 0 || rowPlusOne > rowCount ? null : rowPlusOne - 1;
   }
 

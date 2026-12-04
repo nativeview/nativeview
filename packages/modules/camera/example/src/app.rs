@@ -5,24 +5,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
-use nve_abi::{ColorScheme, ContrastLevel};
-use nve_camera::{
+use nativeview_abi::{ColorScheme, ContrastLevel};
+use nativeview_camera::{
     decode_camera_error, decode_camera_interrupted, decode_camera_recording_progress,
     decode_camera_session_state_changed, decode_camera_thermal_state_changed,
     decode_camera_video_effects_changed, CameraPermissionState, CameraPreviewTable,
     CameraSessionState, CameraThermalState, EVENT_DEVICE_LIST_CHANGED, EVENT_ERROR,
     EVENT_INTERRUPTED, EVENT_RECORDING_PROGRESS, EVENT_SESSION_STATE_CHANGED,
-    EVENT_THERMAL_STATE_CHANGED, EVENT_VIDEO_EFFECTS_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
+    EVENT_THERMAL_STATE_CHANGED, EVENT_VIDEO_EFFECTS_CHANGED, NV_MOD_CAMERA_SERVICE_ID,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{use_trait_store, HighContrast, TextScale};
-use nve_dioxus::{table_attr_fn, use_direct_event, use_direct_session_event};
-use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
-use nve_system_env::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::{use_trait_store, HighContrast, TextScale};
+use nativeview_dioxus::{table_attr_fn, use_direct_event, use_direct_session_event};
+use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
-    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-use nve_ui::{
+use nativeview_ui::{
     use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, ThemeConfig, ThemeMode, ThemeProvider,
 };
@@ -89,7 +89,7 @@ pub fn CameraDemoApp() -> Element {
     let mut theme_ev_sig = host_theme;
     let ev_trait_store = trait_store;
     use_direct_event(
-        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         move |payload| {
             if let Ok(ev) = decode_system_env_theme_changed(payload) {
@@ -144,7 +144,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     // Subscribe to live per-session recording progress telemetry.
     let mut rec_prog_sig = signals;
     use_direct_session_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_RECORDING_PROGRESS,
         active_filter,
         move |payload| {
@@ -164,7 +164,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     let state_life = life.clone();
     let state_host = host.clone();
     use_direct_session_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_SESSION_STATE_CHANGED,
         active_filter,
         move |payload| {
@@ -196,7 +196,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     // Subscribe to OS interruptions (backgrounded, hardware in use, system pressure).
     let mut int_sig = signals;
     use_direct_session_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_INTERRUPTED,
         active_filter,
         move |payload| {
@@ -217,7 +217,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     // Subscribe to device thermal state changes.
     let mut therm_sig = signals;
     use_direct_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_THERMAL_STATE_CHANGED,
         move |payload| {
             if let Ok(ev) = decode_camera_thermal_state_changed(payload) {
@@ -229,7 +229,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
 
     // Subscribe to structured pipeline errors (`CameraErrorCode::DiskFull = 1001`, etc.).
     let mut err_sig = signals;
-    use_direct_event(NVE_MOD_CAMERA_SERVICE_ID, EVENT_ERROR, move |payload| {
+    use_direct_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_ERROR, move |payload| {
         if let Ok(ev) = decode_camera_error(payload) {
             let formatted = format_camera_error(ev.session_id, ev.code, &ev.message);
             err_sig.set_event(formatted.clone());
@@ -240,7 +240,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     // Subscribe to live OS / Control Center Video Effects state changes.
     let mut fx_sig = signals;
     use_direct_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_VIDEO_EFFECTS_CHANGED,
         move |payload| {
             if let Ok(ev) = decode_camera_video_effects_changed(payload) {
@@ -258,7 +258,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     let dev_host = host.clone();
     let mut dev_sig = signals;
     use_direct_event(
-        NVE_MOD_CAMERA_SERVICE_ID,
+        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_DEVICE_LIST_CHANGED,
         move |_| {
             if refresh_host_inventory(&dev_host, dev_sig) {
@@ -344,13 +344,13 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     rsx! {
         scrollview {
             test_id: "cam-demo-root",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .bg(theme.surface.canvas),
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_col()
                     .align_items(FlexAlign::Center)
@@ -358,7 +358,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                     .padding_insets(content_insets),
 
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .max_width_px(920.0)
                         .flex_col()
@@ -367,33 +367,33 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
 
                 // Header bar
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     view {
-                        nve_style: TypedStyle::new().flex_col().gap(2.0),
+                        nv_style: TypedStyle::new().flex_col().gap(2.0),
                         text {
                             test_id: "cam-app-title",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.title.size)
                                 .line_height_ratio(theme.typography.title.line_height)
                                 .font_weight(700)
                                 .color(theme.text.primary),
-                            "NVE Camera Studio"
+                            "NV Camera Studio"
                         }
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.caption.size)
                                 .line_height_ratio(theme.typography.caption.line_height)
                                 .color(theme.text.tertiary),
-                            "Direct-FFI Control Plane (0x0019) + nve.camera.preview"
+                            "Direct-FFI Control Plane (0x0019) + nv.camera.preview"
                         }
                     }
                     view {
-                        nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                        nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                         Badge {
                             test_id: Some("cam-permission-badge".to_owned()),
                             label: format!("Perm: {}", permission_label(perm)),
@@ -445,7 +445,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                         padding: Some(12.0),
                         gap: Some(4.0),
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.ui.size)
                                 .line_height_ratio(theme.typography.ui.line_height)
                                 .font_weight(700)
@@ -453,7 +453,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                             "No Virtual Camera Hardware Detected (e.g., iOS Simulator)"
                         }
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.caption.size)
                                 .line_height_ratio(theme.typography.caption.line_height)
                                 .color(theme.text.secondary)
@@ -465,7 +465,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
 
                 // Live camera preview viewport with HUD overlay badges
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .position_relative()
                         .width_pct(100.0)
                         .height_px(300.0)
@@ -477,14 +477,14 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                     view {
                         test_id: "cam-preview-surface",
                         accessibility_label: "Live camera video preview",
-                        nve_table: preview_table,
-                        nve_style: TypedStyle::new().width_pct(100.0).height_pct(100.0),
+                        nv_table: preview_table,
+                        nv_style: TypedStyle::new().width_pct(100.0).height_pct(100.0),
                     }
 
                     // Top-left live status HUD badge
                     view {
                         test_id: "cam-hud-badge",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .position_absolute()
                             .inset_top_px(10.0)
                             .inset_left_px(10.0)
@@ -498,7 +498,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                             })
                             .border(1.0, ColorRgba::rgba(255, 255, 255, 64)),
                         text {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .font_size(theme.typography.caption.size)
                                 .line_height_ratio(theme.typography.caption.line_height)
                                 .font_weight(700)
@@ -511,7 +511,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                     if recording {
                         view {
                             test_id: "cam-rec-hud-pill",
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .position_absolute()
                                 .inset_bottom_px(10.0)
                                 .inset_left_px(10.0)
@@ -521,7 +521,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                                 .bg(ColorRgba::rgba(12, 16, 24, 212))
                                 .border(1.0, ColorRgba::rgba(248, 113, 113, 160)),
                             text {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .font_size(theme.typography.caption.size)
                                     .line_height_ratio(theme.typography.caption.line_height)
                                     .color(ColorRgba::WHITE),
@@ -539,7 +539,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                     gap: Some(4.0),
                     text {
                         test_id: "cam-status-line",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.ui.size)
                             .line_height_ratio(theme.typography.ui.line_height)
                             .color(theme.text.primary)
@@ -549,7 +549,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                     }
                     text {
                         test_id: "cam-event-line",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .font_size(theme.typography.caption.size)
                             .line_height_ratio(theme.typography.caption.line_height)
                             .color(theme.text.secondary)

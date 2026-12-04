@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-date-text-android"
+rootProject.name = "nativeview-date-text-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

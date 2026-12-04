@@ -7,15 +7,15 @@ library;
 import 'dart:typed_data' show Uint32List;
 import 'dart:ui' show Offset, Rect, Size;
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 /// Visit marks of one recursive tree walk: [enter] admits each live slot once, so a corrupt frame
 /// whose children slab forms a cycle (or lists one child twice) ends after at most
 /// `nodeCapacity` visits instead of hanging the UI isolate.
-final class NveTreeWalk {
+final class NvTreeWalk {
   /// Reusable marks: keep one per walker (painter, semantics, hit testing) and pass it to
-  /// [NveSceneTree.walk]; each walk bumps an epoch instead of allocating or clearing.
-  NveTreeWalk();
+  /// [NvSceneTree.walk]; each walk bumps an epoch instead of allocating or clearing.
+  NvTreeWalk();
 
   Uint32List _seen = Uint32List(0);
   int _capacity = 0;
@@ -43,8 +43,8 @@ final class NveTreeWalk {
   }
 }
 
-final class NveSceneTree {
-  NveSceneTree(this.s)
+final class NvSceneTree {
+  NvSceneTree(this.s)
       : visual = s.findTable(VisualTable.key),
         layout = s.findTable(LayoutTable.key),
         scroll = s.findTable(ScrollTable.key),
@@ -61,7 +61,7 @@ final class NveSceneTree {
 
   /// Visit marks for one recursive walk over this frame: [reuse] (re-armed in O(1), no
   /// allocation once sized) or a fresh one.
-  NveTreeWalk walk([NveTreeWalk? reuse]) => (reuse ?? NveTreeWalk()).._begin(s.nodeCapacity);
+  NvTreeWalk walk([NvTreeWalk? reuse]) => (reuse ?? NvTreeWalk()).._begin(s.nodeCapacity);
 
   /// Published (pre-scroll) rect of [index].
   Rect rectOf(int index) => Rect.fromLTWH(s.x(index), s.y(index), s.width(index), s.height(index));
@@ -81,23 +81,23 @@ final class NveSceneTree {
 
   /// `true` when [index] is a top-layer root: open overlays paint in their own pass; closed ones
   /// (`HIDDEN`) stay alive in the runtime but are omitted from paint, hit-testing, and semantics.
-  bool isTopLayerRoot(int index) => s.overlays.topLayerState(s.nodeId(index)) != nveTopLayerStateNone;
+  bool isTopLayerRoot(int index) => s.overlays.topLayerState(s.nodeId(index)) != nvTopLayerStateNone;
 
   /// Effectively `display: none`: the runtime's `box_kinds` fact (the full cascade incl. `show_on`,
   /// `@media`, `@container`, state rules, a closed overlay), never the raw `layout.display` row.
-  bool isDisplayNone(int index) => s.facts.boxKindsAt(index) == nveBoxKindNone;
+  bool isDisplayNone(int index) => s.facts.boxKindsAt(index) == nvBoxKindNone;
 
   /// `Visual.overflow_x / overflow_y` clips children.
   bool clipsChildren(int index) {
     final row = s.rowOf(visual, index);
     return row >= 0 &&
-        (visual!.enumValue(row, VisualTable.overflowX) != NveOverflow.visible ||
-            visual!.enumValue(row, VisualTable.overflowY) != NveOverflow.visible);
+        (visual!.enumValue(row, VisualTable.overflowX) != NvOverflow.visible ||
+            visual!.enumValue(row, VisualTable.overflowY) != NvOverflow.visible);
   }
 
   bool isScrollContainer(int index) => s.rowOf(scroll, index) >= 0;
 
-  /// `Interaction` listener bitmask (`NveInteractionEventSet`) of [index] (`0` when absent or disabled).
+  /// `Interaction` listener bitmask (`NvInteractionEventSet`) of [index] (`0` when absent or disabled).
   int eventMask(int index) {
     final row = s.rowOf(interaction, index);
     if (row < 0 || interaction!.boolean(row, InteractionTable.disabled)) {
@@ -142,7 +142,7 @@ final class NveSceneTree {
   /// Deepest node under [point] (surface coordinates) for which [accept] holds, honoring
   /// top-layer overlay z-order, modal/scrim isolation, `display: none`, child clipping, scroll
   /// shifts, and reverse paint order.
-  int? deepestAt(Offset point, bool Function(int index) accept, {NveTreeWalk? walk}) {
+  int? deepestAt(Offset point, bool Function(int index) accept, {NvTreeWalk? walk}) {
     final w = this.walk(walk);
     final ov = s.overlays;
     for (var k = ov.count - 1; k >= 0; k--) {
@@ -167,7 +167,7 @@ final class NveSceneTree {
       s.overlays.pressOutcome(point.dx, point.dy, hit, dismiss);
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scroll.
-  bool isBlockedByModalBackdrop(Offset point, {NveTreeWalk? walk}) {
+  bool isBlockedByModalBackdrop(Offset point, {NvTreeWalk? walk}) {
     final ov = s.overlays;
     for (var k = ov.count - 1; k >= 0; k--) {
       final ovIdx = s.indexOf(ov.nodeId(k));
@@ -190,7 +190,7 @@ final class NveSceneTree {
     return Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k));
   }
 
-  int? _deepestAt(NveTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept) {
+  int? _deepestAt(NvTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept) {
     if (!w.enter(index) || isDisplayNone(index)) {
       return null;
     }

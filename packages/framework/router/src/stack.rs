@@ -7,7 +7,7 @@ use crate::route::Routable;
 
 /// Wire-compatible navigation transition kind (matches navigation packet byte `[9]`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_codec::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
 pub enum NavigationAction {
     Snapshot = 0,
     Push = 1,

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use ash::vk as ash_vk;
 #[cfg(any(unix, target_os = "android"))]
 use ash::vk::Handle as AshHandle;
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     ExternalFrame, ExternalFrameLease, FrameBackingKind, FrameColorRange, FrameColorSpace,
 };
 #[cfg(any(unix, target_os = "android"))]
@@ -299,9 +299,9 @@ pub(crate) fn import_vulkan_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_resources::external_frame::{
-        FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NveFramePlane,
-        NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_VERSION,
+    use nativeview_resources::external_frame::{
+        FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NvFramePlane,
+        NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_VERSION,
     };
 
     fn make_ext_prop(name: &CStr) -> ash_vk::ExtensionProperties {
@@ -315,11 +315,11 @@ mod tests {
     #[test]
     fn vk_ycbcr_memory_and_extension_dependency_gates_work() {
         let make = |cs: FrameColorSpace, range: FrameColorRange| ExternalFrame {
-            version: NVE_VIDEO_FRAME_VERSION, plane_count: 2,
+            version: NV_VIDEO_FRAME_VERSION, plane_count: 2,
             pixel_format: FramePixelFormat::Nv12 as u8, color_space: cs as u8,
             transfer: FrameTransfer::Srgb as u8, color_range: range as u8, flags: 0, _pad0: 0,
             width: 16, height: 16, rotation_deg: 0, _pad1: 0, source_id: 1, timestamp_ns: 0,
-            frame_seq: 1, planes: [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES],
+            frame_seq: 1, planes: [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES],
             backing_kind: FrameBackingKind::DmaBuf as u8, _pad2: [0; 3], raw_handle: 0,
             aux_handle: 0, lease_ctx: std::ptr::null_mut(), retain_fn: None, release_fn: None,
             map_cpu_fn: None, unmap_cpu_fn: None, _reserved_ptr: std::ptr::null_mut(),

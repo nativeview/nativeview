@@ -1,4 +1,4 @@
-# `nve-{{cap}}`
+# `nativeview-{{cap}}`
 
 {{summary}}. Spec-only root crate of `packages/modules/{{cap}}`: it declares what the leaves
 implement and depends on no backend or host.
@@ -6,12 +6,12 @@ implement and depends on no backend or host.
 ## Key Public API
 
 {{#table}}
-- `{{pascal}}`: the `nve.{{snake}}` node table the Rust leaves render.
+- `{{pascal}}`: the `nv.{{snake}}` node table the Rust leaves render.
 {{/table}}
 {{#direct}}
 - `src/spec.rs`: the Direct-FFI host interface (`interface_id = {{iid}}`), expanded at compile
-  time by `#[nve_hybrid_macros::nve_hybrid_spec]` into `spec::{{pascal}}Backend`,
-  `Direct{{pascal}}Client` and `box_{{snake}}_host_ops`; `nve codegen abi` generates the host
+  time by `#[nativeview_hybrid_macros::nativeview_hybrid_spec]` into `spec::{{pascal}}Backend`,
+  `Direct{{pascal}}Client` and `box_{{snake}}_host_ops`; `nv codegen abi` generates the host
   bindings the language leaves implement.
 {{/direct}}
 
@@ -22,15 +22,15 @@ implement and depends on no backend or host.
 ## Dependency Invariants
 
 {{#table}}
-- **Depends on**: `nve-abi`, `nve-store`.
+- **Depends on**: `nativeview-abi`, `nativeview-store`.
 {{/table}}
 {{^table}}
-- **Depends on**: `nve-abi`.
+- **Depends on**: `nativeview-abi`.
 {{/table}}
-- **Must NOT depend on**: `nve-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, or `hosts/*`.
+- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, or `hosts/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-{{cap}}
+cargo test -p nativeview-{{cap}}
 ```

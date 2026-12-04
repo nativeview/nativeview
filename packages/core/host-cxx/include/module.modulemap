@@ -1,12 +1,12 @@
-// Clang module of the generated NVE C ABI, so an `.xcframework` built with this directory as its
-// headers (`nve xcframework --xcframework`) imports from Swift as `CNveAbi`. The headers are generated
-// next to it by `nve codegen abi`. This is the only definition: host-swift's `CNveAbi` target refers
+// Clang module of the generated NV C ABI, so an `.xcframework` built with this directory as its
+// headers (`nv xcframework --xcframework`) imports from Swift as `CNvAbi`. The headers are generated
+// next to it by `nv codegen abi`. This is the only definition: host-swift's `CNvAbi` target refers
 // to it (`extern module`), so both may be on one search path.
-module CNveAbi [system] {
-    header "nve/generated/nve_abi.generated.h"
-    header "nve/generated/nve_tables.generated.h"
-    header "nve/generated/nve_runtime_abi.generated.h"
-    header "nve/generated/nve_wire_c11.generated.h"
-    header "nve/generated/nve_app_scene_policy.generated.h"
+module CNvAbi [system] {
+    header "nv/generated/nv_abi.generated.h"
+    header "nv/generated/nv_tables.generated.h"
+    header "nv/generated/nv_runtime_abi.generated.h"
+    header "nv/generated/nv_wire_c11.generated.h"
+    header "nv/generated/nv_app_scene_policy.generated.h"
     export *
 }

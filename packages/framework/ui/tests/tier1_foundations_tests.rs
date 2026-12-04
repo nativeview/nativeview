@@ -2,26 +2,26 @@
 //! UI foundations:
 //! 1. Subtree `ErrorBoundary` (structured `Result` errors, `throw_ui_error`, real panics,
 //!    sibling isolation, telemetry deduplication, and `reset()` recovery).
-//! 2. Cross-platform `AutofillHint` / `InputMode` (`<input>`, `<text_input>`, `nve_ui::Input`,
+//! 2. Cross-platform `AutofillHint` / `InputMode` (`<input>`, `<text_input>`, `nativeview_ui::Input`,
 //!    SSR + live DOM attribute emission, and zero-keydown programmatic autofill sync).
 //! 3. Cross-platform `KeyboardInsets` trait + `KeyboardAvoidingView` + Web `visualViewport`
 //!    avoidance geometry (zero double-padding & `max(safe_area, keyboard)`).
 
 mod common;
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::cell::{Cell, RefCell};
 
-use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_web::WebBackend;
-use nve_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
-use nve_text_input_web::{InputSyncTracker, TextInputWebSystem};
-use nve_tables::tables::TextContent;
-use nve_dioxus::elements::backend::{StoreBackend, Viewport};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_ui::prelude::*;
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_web::WebBackend;
+use nativeview_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
+use nativeview_text_input_web::{InputSyncTracker, TextInputWebSystem};
+use nativeview_tables::tables::TextContent;
+use nativeview_dioxus::elements::backend::{StoreBackend, Viewport};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_ui::prelude::*;
 
 use common::UiHarness;
 
@@ -306,7 +306,7 @@ fn error_boundary_catches_real_subtree_panic_and_recovers_via_default_themed_ret
     clear_logs();
     let mut h = DualHarness::new(ErrorBoundaryPanicApp);
 
-    // Default themed nve_ui::ErrorBoundary fallback is mounted; panicking child is isolated.
+    // Default themed nativeview_ui::ErrorBoundary fallback is mounted; panicking child is isolated.
     assert!(h.maybe_find("panic-child-ok").is_none());
     assert!(h.maybe_find("eb-panic").is_some());
     assert!(h.text_of("eb-panic-message").contains("Encountered panic"));
@@ -386,7 +386,7 @@ fn AutofillFormApp() -> Element {
 fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keydown() {
     let mut h = DualHarness::new(AutofillFormApp);
 
-    // 1. Verify canonical typed TextInput autofill/input_mode across nve_ui::Input, <text_input>, <input>.
+    // 1. Verify canonical typed TextInput autofill/input_mode across nativeview_ui::Input, <text_input>, <input>.
     let check_raw = |tid: &str, expected_ac: &str, expected_im: Option<&str>| {
         let id = h.find(tid);
         let ti = h
@@ -426,7 +426,7 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
     }
 
     // 3. Simulate programmatic OS/password-manager autofill firing `change` / `input` with ZERO
-    // preceding `keydown` events via InputSyncTracker -> TextChange -> NVE state!
+    // preceding `keydown` events via InputSyncTracker -> TextChange -> NV state!
     let mut sync_tracker = InputSyncTracker::new();
     let email_id = h.find("field-email");
     let pw_id = h.find("field-password");
@@ -435,7 +435,7 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
 
     // Password manager fills email via `change`-only event (zero keydown, zero input).
     let email_val = sync_tracker
-        .on_change_event(email_id, "sam@nve.dev".into())
+        .on_change_event(email_id, "sam@nv.dev".into())
         .expect("change-only autofill emits TextChange");
     h.text_change("field-email", &email_val);
 
@@ -463,7 +463,7 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
 
     assert_eq!(
         h.text_of("state-summary"),
-        "sam@nve.dev|s3cr3t!|492817|+14155550199"
+        "sam@nv.dev|s3cr3t!|492817|+14155550199"
     );
 }
 

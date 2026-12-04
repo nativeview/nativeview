@@ -4,11 +4,11 @@
 
 use std::cell::RefCell;
 
-use nve_abi::define_bitflags;
-use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::media::{ConditionalTier, MediaEnv};
-use nve_tables::tables::{Layout as NveLayout, Responsive};
+use nativeview_abi::define_bitflags;
+use nativeview_engine::InteractionTracker;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::tables::{Layout as NvLayout, Responsive};
 
 use crate::scene::state_rules_patch_box;
 
@@ -98,7 +98,7 @@ impl TaffyStoreLayout {
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, nve_store::RowPatchView<'a>),
+        f: &mut dyn FnMut(ConditionalTier, nativeview_store::RowPatchView<'a>),
     ) {
         if self.responsive_node_count == 0 || !store.has::<Responsive>(id) {
             return;
@@ -250,7 +250,7 @@ impl TaffyStoreLayout {
                 self.has_responsive_typo[idx] = true;
             }
             self.media_reshapes_boxes |= responsive_rules_any(store, id, RuleLists::Media, |pv| {
-                pv.get_prop(NveLayout::DISPLAY).is_some()
+                pv.get_prop(NvLayout::DISPLAY).is_some()
             });
             if store.has::<Responsive>(id) {
                 if self.resp_memo_slot.len() < cap {

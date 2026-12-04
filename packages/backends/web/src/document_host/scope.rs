@@ -1,10 +1,10 @@
-//! Per-surface DOM `id`, WAI-ARIA IDREF, and CSS `--nve-a-*` anchor-name scoping
+//! Per-surface DOM `id`, WAI-ARIA IDREF, and CSS `--nv-a-*` anchor-name scoping
 //! ([INV:web-multi-surface-isolation]).
 //!
-//! A page root surface (`id="app"`, absent `data-nve-scope`) has `scope = None` and emits raw
-//! author IDs unchanged. A scoped island surface (`data-nve-scope="<instance>"`) prefixes its DOM
+//! A page root surface (`id="app"`, absent `data-nv-scope`) has `scope = None` and emits raw
+//! author IDs unchanged. A scoped island surface (`data-nv-scope="<instance>"`) prefixes its DOM
 //! `id`s, ARIA IDREF attributes (`aria-controls`, `aria-labelledby`, `aria-describedby`,
-//! `aria-activedescendant`), and CSS anchor names (`--nve-a-<scope>--<id>`) so two surfaces
+//! `aria-activedescendant`), and CSS anchor names (`--nv-a-<scope>--<id>`) so two surfaces
 //! rendering identical component IDs never collide in the browser's document-wide ID / anchor
 //! namespaces (including browsers without CSS `anchor-scope`).
 
@@ -70,10 +70,10 @@ pub fn scope_idref_list<'a>(scope: Option<&str>, raw: &'a str) -> Cow<'a, str> {
     Cow::Owned(out)
 }
 
-/// Writes a valid CSS `<dashed-ident>` (`--nve-a-<ident>` or `--nve-a-<scope>--<ident>`) for
+/// Writes a valid CSS `<dashed-ident>` (`--nv-a-<ident>` or `--nv-a-<scope>--<ident>`) for
 /// CSS Anchor Positioning (`anchor-name` / `position-anchor`).
 pub fn write_scoped_anchor_ident(scope: Option<&str>, raw_id: &str, out: &mut String) {
-    out.push_str("--nve-a-");
+    out.push_str("--nv-a-");
     if let Some(scope) = normalize_scope(scope) {
         push_sanitized_ident(scope, MAX_SCOPE_LEN, out);
         out.push_str("--");
@@ -92,7 +92,7 @@ mod tests {
         assert!(matches!(scope_idref_list(None, "a b"), Cow::Borrowed("a b")));
         let mut anchor = String::new();
         write_scoped_anchor_ident(None, "menu_trigger_1", &mut anchor);
-        assert_eq!(anchor, "--nve-a-menu_trigger_1");
+        assert_eq!(anchor, "--nv-a-menu_trigger_1");
     }
 
     #[test]
@@ -107,8 +107,8 @@ mod tests {
         let mut a2 = String::new();
         write_scoped_anchor_ident(Some("island-studio"), "trigger", &mut a1);
         write_scoped_anchor_ident(Some("island-ks"), "trigger", &mut a2);
-        assert_eq!(a1, "--nve-a-island-studio--trigger");
-        assert_eq!(a2, "--nve-a-island-ks--trigger");
+        assert_eq!(a1, "--nv-a-island-studio--trigger");
+        assert_eq!(a2, "--nv-a-island-ks--trigger");
         assert_ne!(a1, a2);
     }
 }

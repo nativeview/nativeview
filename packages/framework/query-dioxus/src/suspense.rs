@@ -9,17 +9,17 @@ use dioxus_core::{
     SuspenseContext,
 };
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::rsx;
-use nve_dioxus::prelude::dioxus_elements;
-use nve_dioxus::{ErrorBoundary, ErrorFallback, UiErrorReport};
-use nve_query::{QueryHandle, QueryMode};
-pub use nve_web_html::NVE_SUSPENSE_ATTR;
-use nve_web_html::{suspense_boundary_attr, NveStreamSlot};
+use nativeview_dioxus::rsx;
+use nativeview_dioxus::prelude::dioxus_elements;
+use nativeview_dioxus::{ErrorBoundary, ErrorFallback, UiErrorReport};
+use nativeview_query::{QueryHandle, QueryMode};
+pub use nativeview_web_html::NV_SUSPENSE_ATTR;
+use nativeview_web_html::{suspense_boundary_attr, NvStreamSlot};
 
 use crate::bridge::DioxusQueryBridge;
 
 /// Sanitizes an explicit boundary `id` to safe ASCII `[A-Za-z0-9_-]` characters matching
-/// `nve-backend-web`'s Declarative Shadow DOM `<slot>` naming contract, stripping leading `_`
+/// `nativeview-backend-web`'s Declarative Shadow DOM `<slot>` naming contract, stripping leading `_`
 /// (reserved for auto IDs, see [`SuspenseIdAllocator`]).
 pub(crate) fn sanitize_slot_id(raw: Option<&str>) -> Option<String> {
     let clean: String = raw?
@@ -31,7 +31,7 @@ pub(crate) fn sanitize_slot_id(raw: Option<&str>) -> Option<String> {
 }
 
 /// The one `<QuerySuspense>` ID allocator shared by the server ([`SsrBoundaryRegistry`]) and the
-/// client ([`DioxusQueryBridge`]), so both assign identical `data-nve-suspense` IDs in render
+/// client ([`DioxusQueryBridge`]), so both assign identical `data-nv-suspense` IDs in render
 /// order. Auto IDs (`_s0`, `_s1`, ...) start with `_`, which sanitized explicit IDs never do, so
 /// the two namespaces are disjoint by construction whatever the render order.
 #[derive(Debug, Default)]
@@ -158,7 +158,7 @@ impl BoundaryQuerySet {
 pub struct BoundaryKey(u32);
 
 /// Context set to `true` inside an enclosing SSR [`QuerySuspense`] boundary so nested
-/// [`QuerySuspense`] boundaries never emit unprojectable nested [`fn@NveStreamSlot`] markers inside
+/// [`QuerySuspense`] boundaries never emit unprojectable nested [`fn@NvStreamSlot`] markers inside
 /// Declarative Shadow DOM; the outer boundary resolves atomically once its full subtree settles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct InDeferredSuspense(pub bool);
@@ -232,7 +232,7 @@ impl SsrBoundaryRegistryInner {
     }
 }
 
-/// Optional server-only context injected on `ScopeId::ROOT` by `nve-ssr` to coordinate
+/// Optional server-only context injected on `ScopeId::ROOT` by `nativeview-ssr` to coordinate
 /// out-of-order streaming `<QuerySuspense>` boundaries (`None` on client/desktop).
 #[derive(Clone, Default)]
 pub struct SsrBoundaryRegistry {
@@ -323,7 +323,7 @@ impl SsrBoundaryRegistry {
 }
 
 /// Portable query suspense + error boundary uniting Declarative Shadow DOM SSR streaming
-/// ([`NveStreamSlot`]), per-boundary `NVEQ` v2 handle attribution ([`BoundaryQuerySet`]), and
+/// ([`NvStreamSlot`]), per-boundary `NV0Q` v2 handle attribution ([`BoundaryQuerySet`]), and
 /// client/native interactive suspense + [`ErrorBoundary`] recovery.
 #[component]
 pub fn QuerySuspense(
@@ -376,14 +376,14 @@ pub fn QuerySuspense(
     let handles_for_err = boundary_handles.clone();
     let handles_for_reset = boundary_handles.clone();
 
-    // Nested `<QuerySuspense>` during SSR: NEVER emit a nested `NveStreamSlot` (unprojectable in
+    // Nested `<QuerySuspense>` during SSR: NEVER emit a nested `NvStreamSlot` (unprojectable in
     // Declarative Shadow DOM). Suspension bubbles directly to the outer boundary's
     // `SuspenseContext` so the outer boundary resolves atomically once its entire subtree settles
     // while preserving local error isolation.
     if nested_ssr {
         return rsx! {
             view {
-                nve_table: suspense_boundary_attr(slot_id.clone()),
+                nv_table: suspense_boundary_attr(slot_id.clone()),
                 ErrorBoundary {
                     fallback: error_fallback,
                     on_error: move |report: UiErrorReport| {
@@ -409,14 +409,14 @@ pub fn QuerySuspense(
 
     rsx! {
         view {
-            nve_table: suspense_boundary_attr(slot_id.clone()),
+            nv_table: suspense_boundary_attr(slot_id.clone()),
             SuspenseBoundary {
                 fallback: move |ctx: SuspenseContext| {
                     if let (Some(reg), Some(key)) = (&registry_for_fb, boundary_key) {
                         reg.attach_suspense_context(key, ctx);
                     }
                     rsx! {
-                        NveStreamSlot {
+                        NvStreamSlot {
                             slot_id: slot_id_for_fb.clone(),
                             {fallback.clone()}
                         }

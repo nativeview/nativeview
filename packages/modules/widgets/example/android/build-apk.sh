@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEMO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$DEMO_DIR/../../../.." && pwd)"
 
-BUILD_DIR="${NVE_WIDGETS_ANDROID_BUILD_DIR:-$SCRIPT_DIR/build-native}"
+BUILD_DIR="${NV_WIDGETS_ANDROID_BUILD_DIR:-$SCRIPT_DIR/build-native}"
 JNI_LIBS_DIR="$BUILD_DIR/jniLibs"
 RUST_TARGET="aarch64-linux-android"
 PROFILE="release"
@@ -19,7 +19,7 @@ for arg in "$@"; do
       ;;
     -h|--help)
       echo "Usage: $0 [--debug]"
-      echo "Cross-compiles libnve_widgets_demo.so (arm64-v8a) and assembles the zero-AndroidX debug APK."
+      echo "Cross-compiles libnativeview_widgets_demo.so (arm64-v8a) and assembles the zero-AndroidX debug APK."
       exit 0
       ;;
     *)
@@ -57,23 +57,23 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_CLANG_AA64"
 export CC_aarch64_linux_android="$NDK_CLANG_AA64"
 export AR_aarch64_linux_android="$NDK_AR"
 
-echo "==> [1/4] Generating NVE ABI / Java / C++ headers..."
-(cd "$REPO_ROOT" && cargo run --locked -q -p nve-cli -- codegen abi >/dev/null)
+echo "==> [1/4] Generating NV ABI / Java / C++ headers..."
+(cd "$REPO_ROOT" && cargo run --locked -q -p nativeview-cli -- codegen abi >/dev/null)
 
-echo "==> [2/4] Cross-compiling nve-example-widgets-demo ($RUST_TARGET, $PROFILE)..."
+echo "==> [2/4] Cross-compiling nativeview-example-widgets-demo ($RUST_TARGET, $PROFILE)..."
 cargo build \
   --manifest-path "$DEMO_DIR/Cargo.toml" \
   --lib \
   --target "$RUST_TARGET" \
   "${CARGO_FLAGS[@]}"
 
-RUST_STATICLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE/libnve_widgets_demo.a"
+RUST_STATICLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE/libnativeview_widgets_demo.a"
 if [[ ! -f "$RUST_STATICLIB" ]]; then
   echo "error: missing Rust staticlib at $RUST_STATICLIB" >&2
   exit 1
 fi
 
-echo "==> [3/4] Compiling libnve_widgets_demo.so (arm64-v8a) via Android NDK CMake..."
+echo "==> [3/4] Compiling libnativeview_widgets_demo.so (arm64-v8a) via Android NDK CMake..."
 CMAKE_BUILD="$BUILD_DIR/cmake-arm64-v8a"
 cmake -S "$SCRIPT_DIR/jni" -B "$CMAKE_BUILD" \
   -G Ninja \
@@ -81,18 +81,18 @@ cmake -S "$SCRIPT_DIR/jni" -B "$CMAKE_BUILD" \
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-24 \
   -DCMAKE_BUILD_TYPE=Release \
-  -DNVE_WIDGETS_DEMO_STATICLIB="$RUST_STATICLIB"
+  -DNV_WIDGETS_DEMO_STATICLIB="$RUST_STATICLIB"
 cmake --build "$CMAKE_BUILD" -j
 
 mkdir -p "$JNI_LIBS_DIR/arm64-v8a"
-cp "$CMAKE_BUILD/libnve_widgets_demo.so" "$JNI_LIBS_DIR/arm64-v8a/libnve_widgets_demo.so"
+cp "$CMAKE_BUILD/libnativeview_widgets_demo.so" "$JNI_LIBS_DIR/arm64-v8a/libnativeview_widgets_demo.so"
 
 echo "==> [4/4] Assembling zero-AndroidX Android APK via Gradle..."
 GRADLEW="$REPO_ROOT/packages/backends/compose/gradlew"
 "$GRADLEW" -p "$SCRIPT_DIR" \
   -Pandroid.useAndroidX=false \
-  "-PnveJniLibsDir=$JNI_LIBS_DIR" \
+  "-PnvJniLibsDir=$JNI_LIBS_DIR" \
   assembleDebug --no-daemon
 
-APK_PATH="$SCRIPT_DIR/build/outputs/apk/debug/nve-widgets-demo-android-debug.apk"
+APK_PATH="$SCRIPT_DIR/build/outputs/apk/debug/nv-widgets-demo-android-debug.apk"
 echo "Built Android demo APK: $APK_PATH"

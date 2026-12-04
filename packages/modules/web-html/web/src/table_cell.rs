@@ -1,13 +1,13 @@
 //! [`HtmlTableCellWebSystem`]: HTML `<th>`/`<td>` attributes (`scope`, `colspan`, `rowspan`,
 //! `headers`, `abbr`) emitted identically on SSR and live DOM commits.
 
-use nve_abi::num::format_u64;
-use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_web_html::HtmlTableCell;
+use nativeview_abi::num::format_u64;
+use nativeview_backend_web::html::write_attr as push_attr;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_web_html::HtmlTableCell;
 
-/// `WebTableSystem` plugin for [`HtmlTableCell`] (`nve.html.table_cell`).
+/// `WebTableSystem` plugin for [`HtmlTableCell`] (`nv.html.table_cell`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlTableCellWebSystem;
 
@@ -90,10 +90,10 @@ impl WebTableSystem for HtmlTableCellWebSystem {
 
 #[cfg(test)]
 mod tests {
-    use nve_backend_web::WebStoreRenderer;
-    use nve_engine::StoreBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_web_html::{HtmlCellScope, HtmlSemantics, HtmlTableCell, SemanticElement};
+    use nativeview_backend_web::WebStoreRenderer;
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_web_html::{HtmlCellScope, HtmlSemantics, HtmlTableCell, SemanticElement};
 
     use crate::register_web_html_systems;
 

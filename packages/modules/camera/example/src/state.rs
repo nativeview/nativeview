@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
-use nve_abi::{LocalAsyncTable, NveDirectHostEnv};
-use nve_camera::{
+use nativeview_abi::{LocalAsyncTable, NvDirectHostEnv};
+use nativeview_camera::{
     CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraErrorCode, CameraFlashMode,
     CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraMirrorMode,
     CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
@@ -14,7 +14,7 @@ use nve_camera::{
     CameraWhiteBalanceMode, CapturedPhoto, DirectCameraClient, ImageSampling, PhotoCaptureFormat,
     RecordedVideo,
 };
-use nve_dioxus::DirectHostHandle;
+use nativeview_dioxus::DirectHostHandle;
 
 static OUTPUT_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -78,7 +78,7 @@ pub fn cycle_in_ring<T: Copy + PartialEq>(cur: T, ring: &[T]) -> T {
     ring[(idx + 1) % ring.len()]
 }
 
-type SavedDirectEnv = (NveDirectHostEnv, Arc<LocalAsyncTable>);
+type SavedDirectEnv = (NvDirectHostEnv, Arc<LocalAsyncTable>);
 
 /// Shared lifecycle guards owned across async camera callbacks and `use_drop` teardown.
 #[derive(Clone)]
@@ -340,7 +340,7 @@ pub fn swap_blob_slot(slot: &Mutex<Option<String>>, next_url: Option<String>) {
 
 pub fn release_web_url(url: &str) {
     #[cfg(feature = "web")]
-    nve_camera_web::revoke_object_url(url);
+    nativeview_camera_web::revoke_object_url(url);
     #[cfg(not(feature = "web"))]
     let _ = url;
 }
@@ -521,7 +521,7 @@ pub fn next_photo_output_path(fmt: PhotoCaptureFormat) -> Option<String> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         let path = std::env::temp_dir()
-            .join(format!("nve-camera-photo-{ts}-{seq}.{}", photo_extension(fmt)));
+            .join(format!("nv-camera-photo-{ts}-{seq}.{}", photo_extension(fmt)));
         Some(path.to_string_lossy().into_owned())
     }
 }
@@ -530,7 +530,7 @@ pub fn next_video_output_path() -> String {
     #[cfg(target_arch = "wasm32")]
     {
         let seq = OUTPUT_SEQ.fetch_add(1, Ordering::Relaxed);
-        format!("nve-camera-demo-{seq}.webm")
+        format!("nv-camera-demo-{seq}.webm")
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -539,7 +539,7 @@ pub fn next_video_output_path() -> String {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         std::env::temp_dir()
-            .join(format!("nve-camera-demo-{ts}-{seq}.mp4"))
+            .join(format!("nv-camera-demo-{ts}-{seq}.mp4"))
             .to_string_lossy()
             .into_owned()
     }

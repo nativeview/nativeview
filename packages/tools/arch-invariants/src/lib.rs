@@ -72,7 +72,7 @@ impl Stage {
     }
 
     pub fn is_enforced(self) -> bool {
-        let Ok(raw) = std::env::var("NVE_STRICT_INVARIANTS") else {
+        let Ok(raw) = std::env::var("NV_STRICT_INVARIANTS") else {
             return false;
         };
         let trimmed = raw.trim();
@@ -262,7 +262,7 @@ pub fn violations_report(invariant: &str, violations: &[Violation]) -> String {
 }
 
 /// Enforces a shrink-only monotonic ratchet on a staged architectural invariant:
-/// - Under `NVE_STRICT_INVARIANTS=1` (or the stage name), requires **0** violations.
+/// - Under `NV_STRICT_INVARIANTS=1` (or the stage name), requires **0** violations.
 /// - By default, FAILS if `violations.len() > max_violations` (regression) AND FAILS if
 ///   `violations.len() < max_violations` (stale ceiling: lower `max_violations` immediately so
 ///   fixed debt can never silently regress back in).
@@ -277,10 +277,10 @@ pub fn assert_staged_ratchet(
         assert_no_violations(&format!("{invariant} [{}]", stage.label()), violations);
         return;
     }
-    let report = std::env::var("NVE_REPORT_INVARIANTS").is_ok_and(|raw| is_truthy_env(raw.trim()));
+    let report = std::env::var("NV_REPORT_INVARIANTS").is_ok_and(|raw| is_truthy_env(raw.trim()));
     if report {
         eprintln!(
-            "\n[NVE_REPORT_INVARIANTS][{}] {} — {}/{} violation(s):",
+            "\n[NV_REPORT_INVARIANTS][{}] {} — {}/{} violation(s):",
             stage.label(),
             invariant,
             violations.len(),
@@ -333,7 +333,7 @@ pub fn walk_files_no_symlinks(dir: &Path, out: &mut Vec<PathBuf>) {
         ".kotlin",
         ".vite",
         "Pods",
-        "nve-host",
+        "nv-host",
         "pkg",
         "dist",
     ];

@@ -1,12 +1,12 @@
-// Live E2E test for `libnve_os_modules` C-ABI bundle loaded via `dart:ffi` into
-// `NveDirectOsModules` and exercised by the real Rust `DirectOsProbeApp` (`libnve_host_fixture_app`)
-// across `libnve_runtime` v8 (zero Dart `NativeCallable` hops for all 6 core OS modules:
+// Live E2E test for `libnv_os_modules` C-ABI bundle loaded via `dart:ffi` into
+// `NvDirectOsModules` and exercised by the real Rust `DirectOsProbeApp` (`libnativeview_host_fixture_app`)
+// across `libnv_runtime` v8 (zero Dart `NativeCallable` hops for all 6 core OS modules:
 // clipboard, filesystem, haptics, linking, secure-store, and system-env).
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_standard_flutter/nve_standard_flutter.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
 String _lib(String env, String stem) {
   final fromEnv = Platform.environment[env];
@@ -14,19 +14,19 @@ String _lib(String env, String stem) {
   final name = Platform.isWindows ? '$stem.dll' : Platform.isMacOS ? 'lib$stem.dylib' : 'lib$stem.so';
   final path = '${Directory.current.path}/../../../target/debug/$name';
   if (!File(path).existsSync()) {
-    throw StateError('$name not found: set $env or run `cargo build -p nve-runtime -p nve-host-fixtures`');
+    throw StateError('$name not found: set $env or run `cargo build -p nativeview-runtime -p nativeview-host-fixtures`');
   }
   return path;
 }
 
 String _osModulesLibPath() {
-  final fromEnv = Platform.environment['NVE_OS_MODULES_LIB'];
+  final fromEnv = Platform.environment['NV_OS_MODULES_LIB'];
   if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
   final name = Platform.isWindows
-      ? 'nve_os_modules.dll'
+      ? 'nv_os_modules.dll'
       : Platform.isMacOS
-          ? 'libnve_os_modules.dylib'
-          : 'libnve_os_modules.so';
+          ? 'libnv_os_modules.dylib'
+          : 'libnv_os_modules.so';
   final candidates = <String>[
     '${Directory.current.path}/../../../cxx/os-modules/build/$name',
     '${Directory.current.path}/../../../target/os-modules/$name',
@@ -34,7 +34,7 @@ String _osModulesLibPath() {
   for (final c in candidates) {
     if (File(c).existsSync()) return c;
   }
-  throw StateError('$name not found: set NVE_OS_MODULES_LIB or build cxx/os-modules');
+  throw StateError('$name not found: set NV_OS_MODULES_LIB or build cxx/os-modules');
 }
 
 List<RuntimeEvent> _probe(RuntimeSession session, Map<String, Object?> props) {
@@ -53,14 +53,14 @@ Map<Object?, Object?> _eventMap(List<RuntimeEvent> events, String name) {
 
 void main() {
   testWidgets(
-      'libnve_os_modules dart:ffi registers all 6 native OS modules onto libnve_runtime',
+      'libnv_os_modules dart:ffi registers all 6 native OS modules onto libnv_runtime',
       (tester) async {
     final osLibPath = _osModulesLibPath();
-    final api = RuntimeApi.open(_lib('NVE_RUNTIME_LIB', 'nve_runtime'));
-    final fixtureLib = ffi.DynamicLibrary.open(_lib('NVE_HOST_FIXTURE_APP_LIB', 'nve_host_fixture_app'));
+    final api = RuntimeApi.open(_lib('NV_RUNTIME_LIB', 'nv_runtime'));
+    final fixtureLib = ffi.DynamicLibrary.open(_lib('NV_HOST_FIXTURE_APP_LIB', 'nativeview_host_fixture_app'));
     final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 2);
-    final pbName = 'dev.nve.flutter.native_os_modules.test.$pid';
-    final modules = NveDirectOsModules(
+    final pbName = 'io.github.nativeview.flutter.native_os_modules.test.$pid';
+    final modules = NvDirectOsModules(
       bindFlutterAdapters: false,
       osModulesLibraryPath: osLibPath,
       nativeClipboardPasteboardName: pbName,
@@ -72,7 +72,7 @@ void main() {
     expect(modules.usesNativeSecureStore, isTrue);
     expect(modules.usesNativeSystemEnv, isTrue);
 
-    final secSvc = 'dev.nve.flutter.native_sec.test.$pid';
+    final secSvc = 'io.github.nativeview.flutter.native_sec.test.$pid';
     const secAcct = 'probe';
     addTearDown(() {
       session.dispose();
@@ -80,7 +80,7 @@ void main() {
     });
 
     expect(modules.registerOnSession(session), ModStatus.ok.code);
-    session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
+    session.attachAppLibrary(fixtureLib, symbol: 'nv_direct_os_probe_get_interface');
     session.tick(0);
     final initialEvents = session.drainEmittedEvents();
 
@@ -92,7 +92,7 @@ void main() {
     expect((seededLocale['tag']! as String).isNotEmpty, isTrue);
     expect((seededLocale['timezone']! as String).isNotEmpty, isTrue);
 
-    // 1. All 6 Direct*Client ops tables resolve in Rust (all 6 backed by native C++ `libnve_os_modules`).
+    // 1. All 6 Direct*Client ops tables resolve in Rust (all 6 backed by native C++ `libnv_os_modules`).
     final presence = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(presence['bound'], isTrue);
     expect(presence['clipboard'], isTrue);
@@ -104,7 +104,7 @@ void main() {
 
     // 2. Native OS clipboard (>20 KiB UTF-8 sync + async round-trip on isolated named pasteboard).
     if (Platform.isMacOS || Platform.isWindows) {
-      final largeText = 'NVE-NATIVE-OS-MOD-CLIP-é🚀-' * 800;
+      final largeText = 'NV-NATIVE-OS-MOD-CLIP-é🚀-' * 800;
       final clipSync = _eventMap(
         _probe(session, <String, Object?>{'cmd': 'clipboard_sync', 'text': largeText, 'write': true, 'clear': false}),
         'clipboard_sync',
@@ -179,18 +179,18 @@ void main() {
       expect(linkHttps['can_open'], isTrue);
 
       final linkBogus = _eventMap(
-        _probe(session, const {'cmd': 'linking_probe', 'url': 'nve-bogus-scheme-fl-xyz://open', 'open': false}),
+        _probe(session, const {'cmd': 'linking_probe', 'url': 'nv-bogus-scheme-fl-xyz://open', 'open': false}),
         'linking_probe',
       );
       expect(linkBogus['can_open_status'], 0);
       expect(linkBogus['can_open'], isFalse);
     }
     expect(modules.onUrlOpened('not a url'), ModStatus.invalidArg.code);
-    expect(modules.onUrlOpened('  nve://flutter/native-link?ok=1\n'), ModStatus.ok.code);
+    expect(modules.onUrlOpened('  nv://flutter/native-link?ok=1\n'), ModStatus.ok.code);
     session.tick(0);
     final urlEv = _eventMap(session.drainEmittedEvents(), 'direct_url');
     expect(urlEv['count'], 1);
-    expect(urlEv['url'], 'nve://flutter/native-link?ok=1');
+    expect(urlEv['url'], 'nv://flutter/native-link?ok=1');
 
     // 5. Native OS system-env: live `get_theme` + `get_locale`.
     final sysEv = _eventMap(_probe(session, const {'cmd': 'system_env_probe'}), 'system_env_probe');
@@ -226,7 +226,7 @@ void main() {
     }
 
     // 7. Explicit custom Dart adapters override native ops selectively while others stay native.
-    final customModules = NveDirectOsModules(
+    final customModules = NvDirectOsModules(
       bindFlutterAdapters: false,
       osModulesLibraryPath: osLibPath,
       clipboardAdapter: InMemoryClipboardAdapter(),
@@ -245,7 +245,7 @@ void main() {
     session.detachApp();
     modules.dispose();
     expect(modules.isDisposed, isTrue);
-    session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
+    session.attachAppLibrary(fixtureLib, symbol: 'nv_direct_os_probe_get_interface');
     final afterDispose = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(afterDispose['clipboard'], isFalse);
     expect(afterDispose['filesystem'], isFalse);

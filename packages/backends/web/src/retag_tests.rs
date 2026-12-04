@@ -4,9 +4,9 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nve_abi::hash::{HashMap, HashSet};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSet, TableSlot};
+use nativeview_abi::hash::{HashMap, HashSet};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSet, TableSlot};
 
 use crate::table_system::{needs_connected_sync_on_place, RetagElementSink};
 use crate::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
@@ -28,8 +28,8 @@ impl RetagElementSink for MockEl {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "web.test.disclosure", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "web.test.disclosure", storage = "sparse")]
 struct Disclosure {
     #[effect(paint)]
     imperative: bool,
@@ -38,8 +38,8 @@ struct Disclosure {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "web.test.modality", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "web.test.modality", storage = "sparse")]
 struct Modality {
     #[effect(paint)]
     modal: bool,
@@ -87,7 +87,7 @@ impl WebTableSystem for DisclosureSys {
     }
 }
 
-fn frame(store: &mut NodeStore, build: impl FnOnce(&mut nve_store::Transaction<'_>)) -> ChangeSet {
+fn frame(store: &mut NodeStore, build: impl FnOnce(&mut nativeview_store::Transaction<'_>)) -> ChangeSet {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     build(&mut tx);
@@ -247,8 +247,8 @@ fn detaching_a_watched_table_recommits_watchers_on_live_nodes_only() {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "web.test.open_hint", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "web.test.open_hint", storage = "sparse")]
 struct OpenHint {
     #[effect(paint)]
     value: u32,
@@ -415,7 +415,7 @@ fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
         *live[&a].attrs.borrow(),
         [
             ("open".to_owned(), "hint".to_owned()),
-            ("data-nve-mod-style".to_owned(), "--v:10;".to_owned()),
+            ("data-nv-mod-style".to_owned(), "--v:10;".to_owned()),
         ],
         "older attr and inline_css replay once on retag"
     );
@@ -435,7 +435,7 @@ fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
     );
 }
 
-/// Top-down `NVE2` mounts call `queue_connected_sync_subtree` at every parent->child level along a
+/// Top-down `NV02` mounts call `queue_connected_sync_subtree` at every parent->child level along a
 /// deep chain: the per-commit `connected_visited` set must cap total visits at $O(N)$ (each node
 /// visited once, never $O(N^2)$), childless newly created leaves are skipped at placement, and
 /// previously detached subtrees (and subsequent commits after drain) still sync every plugin node.
@@ -632,7 +632,7 @@ fn set_attr_short_circuits_only_newest_data_attrs_and_never_skips_open_or_retag(
 
 #[test]
 fn non_realize_tag_transitions_update_mirror_and_step5_inline_retag_replays_plugins() {
-    use nve_tables::tables::{register_core_tables, TextContent};
+    use nativeview_tables::tables::{register_core_tables, TextContent};
 
     register_core_tables();
     let mut renderer = WebStoreRenderer::new().with_table_system(DataAttrSys {

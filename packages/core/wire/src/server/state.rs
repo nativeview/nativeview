@@ -1,4 +1,4 @@
-//! Shared per-server state for [`crate::NveWireServer`]: peer table with bounded reliable queues,
+//! Shared per-server state for [`crate::NvWireServer`]: peer table with bounded reliable queues,
 //! direct QUIC/WebTransport datagrams + 1-slot coalesced WSS presence mailboxes, slow-peer
 //! eviction tracking, cached keyframe, handshake verification, and lifecycle + inbound routing.
 
@@ -12,16 +12,16 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use tokio::sync::{mpsc, Notify};
 
-use nve_wire_core::{
-    NveWireFrame, NveWireHello, NveWireHelloAck, NveWireKind, NveWireRejectReason,
-    NveWireTransportKind, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
-    NVE_WIRE_CAP_PUSH, NVE_WIRE_CAP_RPC, NVE_WIRE_CAP_SCENE_ARCHIVE,
+use nativeview_wire_core::{
+    NvWireFrame, NvWireHello, NvWireHelloAck, NvWireKind, NvWireRejectReason,
+    NvWireTransportKind, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_CAP_DEDICATED_RPC_STREAM,
+    NV_WIRE_CAP_PUSH, NV_WIRE_CAP_RPC, NV_WIRE_CAP_SCENE_ARCHIVE,
 };
 
 use crate::auth::verify_bearer_token;
 use super::policy::{LatestBytesSlot, WsUpgradePolicy};
 use crate::{
-    NveWireInboundMessage, NveWirePeerEvent, NveWireServerEvent, TokenVerifier,
+    NvWireInboundMessage, NvWirePeerEvent, NvWireServerEvent, TokenVerifier,
     KEYFRAME_REQ_RECONNECT_INIT,
 };
 
@@ -31,17 +31,17 @@ pub const DEFAULT_PEER_OUTBOUND_CAP: usize = 256;
 pub const DEFAULT_SLOW_PEER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bounded per-peer outbound `Rpc | Push` queue (`try_send` reports `Backpressure` when full).
 pub const PEER_RPC_OUTBOUND_CAP: usize = 512;
-/// Bounded server-wide lossless `NveWirePeerEvent` (`Rpc | Push`) lane.
+/// Bounded server-wide lossless `NvWirePeerEvent` (`Rpc | Push`) lane.
 pub const PEER_EVENTS_CAP: usize = 4096;
-/// Bounded server-wide `NveWireServerEvent` (lifecycle + UI/Sync/Presence) lane.
+/// Bounded server-wide `NvWireServerEvent` (lifecycle + UI/Sync/Presence) lane.
 pub const SERVER_EVENTS_CAP: usize = 4096;
 
 /// Capabilities advertised in every server `HelloAck`.
-pub(crate) const SERVER_CAPABILITIES: u32 = NVE_WIRE_CAP_SCENE_ARCHIVE
-    | NVE_WIRE_CAP_DATAGRAMS
-    | NVE_WIRE_CAP_RPC
-    | NVE_WIRE_CAP_PUSH
-    | NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+pub(crate) const SERVER_CAPABILITIES: u32 = NV_WIRE_CAP_SCENE_ARCHIVE
+    | NV_WIRE_CAP_DATAGRAMS
+    | NV_WIRE_CAP_RPC
+    | NV_WIRE_CAP_PUSH
+    | NV_WIRE_CAP_DEDICATED_RPC_STREAM;
 
 /// Per-peer datagram delivery sink: direct RFC 9221 datagram send on QUIC/WebTransport, or a
 /// 1-slot overwrite-latest coalescing mailbox on WSS/WS fallback peers.
@@ -100,7 +100,7 @@ pub(crate) struct PeerTable {
 }
 
 pub(crate) struct PeerEntry {
-    pub(crate) transport: NveWireTransportKind,
+    pub(crate) transport: NvWireTransportKind,
     /// Bounded reliable outbound lane (default cap `256`).
     pub(crate) reliable_tx: mpsc::Sender<Bytes>,
     /// Bounded lossless `Rpc | Push` lane (dedicated stream 1 or biased-first on stream 0).
@@ -134,12 +134,12 @@ impl PeerEntry {
     /// `slow_peer_timeout` eviction.
     pub(crate) fn try_enqueue_reliable(
         &mut self,
-        kind: NveWireKind,
+        kind: NvWireKind,
         encoded: Bytes,
         slow_peer_timeout: Duration,
         now: Instant,
     ) -> PeerSendStatus {
-        if kind == NveWireKind::CommandDelta && self.needs_keyframe {
+        if kind == NvWireKind::CommandDelta && self.needs_keyframe {
             if self.reliable_tx.capacity() == 0 {
                 let since = *self.stalled_since.get_or_insert(now);
                 if now.duration_since(since) >= slow_peer_timeout {
@@ -158,11 +158,11 @@ impl PeerEntry {
         match self.reliable_tx.try_send(encoded) {
             Ok(()) => {
                 self.stalled_since = None;
-                if kind == NveWireKind::SceneKeyframe {
+                if kind == NvWireKind::SceneKeyframe {
                     self.needs_keyframe = false;
                     self.pending_kf_request = false;
                     self.join_sent_kf_seq = 0;
-                } else if kind == NveWireKind::CommandDelta {
+                } else if kind == NvWireKind::CommandDelta {
                     self.join_sent_kf_seq = 0;
                 }
                 PeerSendStatus::Sent
@@ -176,7 +176,7 @@ impl PeerEntry {
                     };
                 }
                 match kind {
-                    NveWireKind::CommandDelta => {
+                    NvWireKind::CommandDelta => {
                         self.needs_keyframe = true;
                         let emit_kf_request = !self.pending_kf_request;
                         if emit_kf_request {
@@ -186,13 +186,13 @@ impl PeerEntry {
                     }
                     // Never immediately re-trigger a `KeyframeRequest` in response to a dropped
                     // `SceneKeyframe` itself (prevents 100% CPU resync spin loops while full).
-                    NveWireKind::SceneKeyframe => {
+                    NvWireKind::SceneKeyframe => {
                         self.needs_keyframe = true;
                         PeerSendStatus::DroppedNeedsKeyframe {
                             emit_kf_request: false,
                         }
                     }
-                    NveWireKind::CrdtDelta => {
+                    NvWireKind::CrdtDelta => {
                         self.needs_digest = true;
                         PeerSendStatus::DroppedNeedsDigest
                     }
@@ -229,12 +229,12 @@ pub(crate) struct SharedServerState {
     // Lock ordering invariant: ALWAYS acquire `latest_keyframe` BEFORE `peers`.
     pub(crate) latest_keyframe: Mutex<Option<CachedKeyframe>>,
     pub(crate) peers: Mutex<PeerTable>,
-    pub(crate) inbound_tx: Sender<NveWireInboundMessage>,
+    pub(crate) inbound_tx: Sender<NvWireInboundMessage>,
     pub(crate) inbound_notify: Arc<Notify>,
     /// Lossless lifecycle + `Rpc | Push` event lane (`take_peer_events`).
-    pub(crate) peer_events: OnceLock<mpsc::Sender<NveWirePeerEvent>>,
+    pub(crate) peer_events: OnceLock<mpsc::Sender<NvWirePeerEvent>>,
     /// Unified lifecycle + non-RPC frame event lane (`take_server_events`).
-    pub(crate) server_events: OnceLock<mpsc::Sender<NveWireServerEvent>>,
+    pub(crate) server_events: OnceLock<mpsc::Sender<NvWireServerEvent>>,
     pub(crate) frames_sent: AtomicU64,
     pub(crate) datagrams_sent: AtomicU64,
     pub(crate) frames_received: AtomicU64,
@@ -251,9 +251,9 @@ pub(crate) struct SharedServerState {
 impl SharedServerState {
     pub(crate) fn verify_hello(
         &self,
-        hello: &NveWireHello,
+        hello: &NvWireHello,
         ws_upgrade_authenticated: bool,
-    ) -> Result<(), (NveWireRejectReason, &'static str)> {
+    ) -> Result<(), (NvWireRejectReason, &'static str)> {
         let authorized = if let Some(verify) = &self.token_verifier {
             verify(&hello.bearer_token)
         } else if !self.bearer_token.trim().is_empty() {
@@ -263,39 +263,39 @@ impl SharedServerState {
         };
         if !authorized {
             self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
-            return Err((NveWireRejectReason::Unauthorized, "invalid bearer token"));
+            return Err((NvWireRejectReason::Unauthorized, "invalid bearer token"));
         }
         if hello.schema_version != self.schema_version {
             self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
             return Err((
-                NveWireRejectReason::SchemaVersionMismatch,
+                NvWireRejectReason::SchemaVersionMismatch,
                 "wire schema version mismatch",
             ));
         }
         Ok(())
     }
 
-    pub(crate) fn make_hello_ack(&self, session_id: u32, transport: NveWireTransportKind) -> Bytes {
+    pub(crate) fn make_hello_ack(&self, session_id: u32, transport: NvWireTransportKind) -> Bytes {
         let mut caps = SERVER_CAPABILITIES;
         if !matches!(
             transport,
-            NveWireTransportKind::Quic | NveWireTransportKind::WebTransport
+            NvWireTransportKind::Quic | NvWireTransportKind::WebTransport
         ) {
-            caps &= !NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+            caps &= !NV_WIRE_CAP_DEDICATED_RPC_STREAM;
         }
-        let ack = NveWireHelloAck {
+        let ack = NvWireHelloAck {
             session_id,
             schema_version: self.schema_version,
             server_capabilities: caps,
         };
-        let bytes = NveWireFrame::new(NveWireKind::HelloAck, 1, ack.encode().to_vec())
+        let bytes = NvWireFrame::new(NvWireKind::HelloAck, 1, ack.encode().to_vec())
             .encode()
             .unwrap_or_default();
         Bytes::from(bytes)
     }
 
-    pub(crate) fn make_reject(reason: NveWireRejectReason, detail: &str) -> Bytes {
-        let bytes = NveWireFrame::new(NveWireKind::Reject, 1, reason.encode(detail))
+    pub(crate) fn make_reject(reason: NvWireRejectReason, detail: &str) -> Bytes {
+        let bytes = NvWireFrame::new(NvWireKind::Reject, 1, reason.encode(detail))
             .encode()
             .unwrap_or_default();
         Bytes::from(bytes)
@@ -329,7 +329,7 @@ impl SharedServerState {
     pub(crate) fn activate_peer(
         &self,
         session_id: u32,
-        transport: NveWireTransportKind,
+        transport: NvWireTransportKind,
         datagram_sink: PeerDatagramSink,
     ) -> RegisteredPeer {
         let (reliable_tx, reliable_rx) = mpsc::channel(self.peer_outbound_cap.max(1));
@@ -431,14 +431,14 @@ impl SharedServerState {
     pub(crate) async fn emit_peer_connected(
         &self,
         session_id: u32,
-        transport: NveWireTransportKind,
+        transport: NvWireTransportKind,
         bearer_token: String,
         client_capabilities: u32,
         upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     ) {
         if let Some(tx) = self.peer_events.get() {
             let _ = tx
-                .send(NveWirePeerEvent::PeerConnected {
+                .send(NvWirePeerEvent::PeerConnected {
                     session_id,
                     transport,
                     bearer_token: bearer_token.clone(),
@@ -448,7 +448,7 @@ impl SharedServerState {
         }
         if let Some(tx) = self.server_events.get() {
             let _ = tx
-                .send(NveWireServerEvent::PeerConnected {
+                .send(NvWireServerEvent::PeerConnected {
                     session_id,
                     transport,
                     bearer_token,
@@ -463,12 +463,12 @@ impl SharedServerState {
     pub(crate) async fn emit_peer_disconnected(&self, session_id: u32) {
         if let Some(tx) = self.peer_events.get() {
             let _ = tx
-                .send(NveWirePeerEvent::PeerDisconnected { session_id })
+                .send(NvWirePeerEvent::PeerDisconnected { session_id })
                 .await;
         }
         if let Some(tx) = self.server_events.get() {
             let _ = tx
-                .send(NveWireServerEvent::PeerDisconnected { session_id })
+                .send(NvWireServerEvent::PeerDisconnected { session_id })
                 .await;
         }
     }
@@ -477,18 +477,18 @@ impl SharedServerState {
     pub(crate) fn forward_inbound_sync(
         &self,
         session_id: u32,
-        transport: NveWireTransportKind,
-        frame: NveWireFrame,
+        transport: NvWireTransportKind,
+        frame: NvWireFrame,
     ) {
         if let Some(tx) = self.server_events.get() {
-            let _ = tx.try_send(NveWireServerEvent::Frame {
+            let _ = tx.try_send(NvWireServerEvent::Frame {
                 session_id,
                 transport,
                 frame,
             });
             return;
         }
-        let _ = self.inbound_tx.send(NveWireInboundMessage {
+        let _ = self.inbound_tx.send(NvWireInboundMessage {
             session_id,
             transport,
             frame,
@@ -499,13 +499,13 @@ impl SharedServerState {
     async fn forward_inbound_async(
         &self,
         session_id: u32,
-        transport: NveWireTransportKind,
-        frame: NveWireFrame,
+        transport: NvWireTransportKind,
+        frame: NvWireFrame,
     ) {
         if let Some(tx) = self.server_events.get() {
             let is_ephemeral_presence =
-                frame.kind == NveWireKind::Presence && frame.header().is_ok_and(|h| h.is_datagram());
-            let ev = NveWireServerEvent::Frame {
+                frame.kind == NvWireKind::Presence && frame.header().is_ok_and(|h| h.is_datagram());
+            let ev = NvWireServerEvent::Frame {
                 session_id,
                 transport,
                 frame,
@@ -517,7 +517,7 @@ impl SharedServerState {
             }
             return;
         }
-        let _ = self.inbound_tx.send(NveWireInboundMessage {
+        let _ = self.inbound_tx.send(NvWireInboundMessage {
             session_id,
             transport,
             frame,
@@ -530,8 +530,8 @@ impl SharedServerState {
     pub(crate) async fn route_inbound(
         &self,
         session_id: u32,
-        transport: NveWireTransportKind,
-        frame: NveWireFrame,
+        transport: NvWireTransportKind,
+        frame: NvWireFrame,
         reply_tx: &mpsc::Sender<Bytes>,
     ) -> bool {
         self.frames_received.fetch_add(1, Ordering::Relaxed);
@@ -541,23 +541,23 @@ impl SharedServerState {
         if frame.channel.is_rpc_lane() {
             if let Some(tx) = self.peer_events.get() {
                 let _ = tx
-                    .send(NveWirePeerEvent::Frame { session_id, frame })
+                    .send(NvWirePeerEvent::Frame { session_id, frame })
                     .await;
             }
             return true;
         }
 
         match frame.kind {
-            NveWireKind::Ping => {
+            NvWireKind::Ping => {
                 if let Ok(pong) =
-                    NveWireFrame::new(NveWireKind::Pong, frame.sequence, frame.payload).encode()
+                    NvWireFrame::new(NvWireKind::Pong, frame.sequence, frame.payload).encode()
                 {
                     let _ = reply_tx.try_send(Bytes::from(pong));
                 }
                 true
             }
-            NveWireKind::Bye => false,
-            NveWireKind::KeyframeRequest => {
+            NvWireKind::Bye => false,
+            NvWireKind::KeyframeRequest => {
                 if self.serve_keyframe_request(session_id, &frame, reply_tx) {
                     self.forward_inbound_async(session_id, transport, frame)
                         .await;
@@ -577,7 +577,7 @@ impl SharedServerState {
     fn serve_keyframe_request(
         &self,
         session_id: u32,
-        frame: &NveWireFrame,
+        frame: &NvWireFrame,
         reply_tx: &mpsc::Sender<Bytes>,
     ) -> bool {
         let is_reconnect_init = frame.payload.as_slice() == [KEYFRAME_REQ_RECONNECT_INIT];

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-svg-skia`: recording an SVG into a Skia picture, the warm
+//! Criterion micro-benchmarks for `nativeview-svg-skia`: recording an SVG into a Skia picture, the warm
 //! `SvgCache` lookup, and replaying the picture onto a CPU Skia raster.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,9 +9,9 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_store::{FlatResource, ValidatedWords};
-    use nve_svg::{ColorRgba, SvgPicture};
-    use nve_svg_skia::{SvgCache, record_svg_picture};
+    use nativeview_store::{FlatResource, ValidatedWords};
+    use nativeview_svg::{ColorRgba, SvgPicture};
+    use nativeview_svg_skia::{SvgCache, record_svg_picture};
     use skia_safe::surfaces;
 
     const STAR_PATH: &str = "M12 2 L15.09 8.26 L22 9.27 L17 14.14 L18.18 21.02 L12 17.77 L5.82 21.02 L7 14.14 L2 9.27 L8.91 8.26 Z";

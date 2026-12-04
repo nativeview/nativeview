@@ -1,17 +1,17 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
-use nve_abi::{ColorRgba, FrameId, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::{PixelBuffer, SkiaBackend};
-use nve_backend_web::WebBackend;
-use nve_bench::{
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_backend_web::WebBackend;
+use nativeview_bench::{
     build_card_scene_cmd, build_row_tree_cmd, RowFeedFixture, DEFAULT_VIEWPORT,
 };
-use nve_engine::{StoreBackend, StoreWireReplica};
-use nve_layout::{StoreLayoutEngine, TaffyStoreLayout};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_tables::tables::core_realization_order;
+use nativeview_engine::{StoreBackend, StoreWireReplica};
+use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_tables::tables::core_realization_order;
 
 fn bench_headless_backend(c: &mut Criterion) {
     let mut layout_group = c.benchmark_group("backend_headless/taffy_layout");
@@ -29,7 +29,7 @@ fn bench_headless_backend(c: &mut Criterion) {
                 |mut replica| {
                     black_box(
                         replica
-                            .submit_nve2_frame(black_box(bytes))
+                            .submit_nv02_frame(black_box(bytes))
                             .expect("submit headless bench frame"),
                     )
                 },
@@ -45,7 +45,7 @@ fn bench_headless_backend(c: &mut Criterion) {
         let mut replica = StoreWireReplica::new(HeadlessBackend::new(), core_realization_order());
         replica.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
         replica
-            .submit_nve2_frame(&init_bytes)
+            .submit_nv02_frame(&init_bytes)
             .expect("submit hit-test bench frame");
 
         hit_group.bench_with_input(BenchmarkId::new("rows", rows), &rows, |b, _| {
@@ -78,7 +78,7 @@ fn bench_skia_backend(c: &mut Criterion) {
             },
             |mut replica| {
                 let stats = replica
-                    .submit_nve2_frame(black_box(&card_cmd))
+                    .submit_nv02_frame(black_box(&card_cmd))
                     .expect("submit skia card frame");
                 black_box((stats, replica.backend().scene().live_op_count()))
             },
@@ -89,7 +89,7 @@ fn bench_skia_backend(c: &mut Criterion) {
     let mut skia_card = StoreWireReplica::new(SkiaBackend::new(), core_realization_order());
     skia_card.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     skia_card
-        .submit_nve2_frame(&card_cmd)
+        .submit_nv02_frame(&card_cmd)
         .expect("submit skia card fixture");
     let mut card_buf = PixelBuffer::new(393, 852);
     group.bench_function("rasterize_card_393x852", |b| {
@@ -113,7 +113,7 @@ fn bench_skia_backend(c: &mut Criterion) {
             },
             |mut replica| {
                 let stats = replica
-                    .submit_nve2_frame(black_box(&tree_cmd))
+                    .submit_nv02_frame(black_box(&tree_cmd))
                     .expect("submit skia tree frame");
                 black_box((stats, replica.backend().scene().live_op_count()))
             },
@@ -124,7 +124,7 @@ fn bench_skia_backend(c: &mut Criterion) {
     let mut skia_tree = StoreWireReplica::new(SkiaBackend::new(), core_realization_order());
     skia_tree.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     skia_tree
-        .submit_nve2_frame(&tree_cmd)
+        .submit_nv02_frame(&tree_cmd)
         .expect("submit skia tree fixture");
     let mut tree_buf = PixelBuffer::new(393, 852);
     group.bench_function("rasterize_1000_nodes_393x852", |b| {
@@ -148,7 +148,7 @@ fn bench_web_backend(c: &mut Criterion) {
     let mut web_100 = StoreWireReplica::new(WebBackend::new(), core_realization_order());
     web_100.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     web_100
-        .submit_nve2_frame(&frame_buf)
+        .submit_nv02_frame(&frame_buf)
         .expect("submit initial web_100 frame");
 
     let mut frame_id = FrameId(2);
@@ -158,7 +158,7 @@ fn bench_web_backend(c: &mut Criterion) {
             feed_100.encode_patch(frame_id, 10, &mut frame_buf);
             black_box(
                 web_100
-                    .submit_nve2_frame(black_box(&frame_buf))
+                    .submit_nv02_frame(black_box(&frame_buf))
                     .expect("submit incremental web patch"),
             )
         });
@@ -172,7 +172,7 @@ fn bench_web_backend(c: &mut Criterion) {
     let mut web_500 = StoreWireReplica::new(WebBackend::new(), core_realization_order());
     web_500.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     web_500
-        .submit_nve2_frame(&init_500)
+        .submit_nv02_frame(&init_500)
         .expect("submit initial web_500 frame");
 
     group.bench_function("render_html_500_rows", |b| {
@@ -199,7 +199,7 @@ fn bench_taffy_vs_yoga(c: &mut Criterion) {
                 |mut replica| {
                     black_box(
                         replica
-                            .submit_nve2_frame(black_box(bytes))
+                            .submit_nv02_frame(black_box(bytes))
                             .expect("submit taffy_static frame"),
                     )
                 },
@@ -221,7 +221,7 @@ fn bench_taffy_vs_yoga(c: &mut Criterion) {
                 |mut replica| {
                     black_box(
                         replica
-                            .submit_nve2_frame(black_box(bytes))
+                            .submit_nv02_frame(black_box(bytes))
                             .expect("submit taffy_dyn_box frame"),
                     )
                 },
@@ -247,7 +247,7 @@ fn bench_taffy_vs_yoga(c: &mut Criterion) {
                         |mut replica| {
                             black_box(
                                 replica
-                                    .submit_nve2_frame(black_box(bytes))
+                                    .submit_nv02_frame(black_box(bytes))
                                     .expect("submit yoga bench frame"),
                             )
                         },

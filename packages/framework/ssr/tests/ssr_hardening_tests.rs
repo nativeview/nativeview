@@ -1,6 +1,6 @@
-//! Round-1 review hardening guards for `nve-ssr`:
-//! 1. Streaming `enable_event_replay` emits `<script data-nve-replay>` only after `<div id="app">`.
-//! 2. `<QuerySuspense>` (not just raw `NveStreamSlot`) under `<table>` / `<tbody>` / `<tr>` /
+//! Round-1 review hardening guards for `nativeview-ssr`:
+//! 1. Streaming `enable_event_replay` emits `<script data-nv-replay>` only after `<div id="app">`.
+//! 2. `<QuerySuspense>` (not just raw `NvStreamSlot`) under `<table>` / `<tbody>` / `<tr>` /
 //!    `<select>` fails with `InvalidSlotPlacement` before headers.
 //! 3. Real active-render backpressure: N held streaming renders saturate a worker, the N+1th gets
 //!    `PoolOverloaded`, and a render slot frees as soon as one stream disconnects or finishes.
@@ -16,14 +16,14 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use http::Response;
-use nve_abi::{FrameId, SurfaceId};
-use nve_backend_web::StreamingError;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_http_hyper::HttpBody;
-use nve_query_dioxus::prelude::*;
-use nve_ssr::{SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
-use nve_web_html::{HtmlSemantics, SemanticElement};
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_web::StreamingError;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ssr::{SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_web_html::{HtmlSemantics, SemanticElement};
 use tokio::sync::oneshot;
 
 mod support;
@@ -88,20 +88,20 @@ async fn streaming_event_replay_script_runs_only_after_app_container_opens() {
 
     let head_end = initial.find("</head>").expect("</head>");
     let app = initial.find("<div id=\"app\"").expect("#app");
-    let replay = initial.find("<script data-nve-replay>").expect("replay script");
-    assert_eq!(initial.matches("<script data-nve-replay>").count(), 1, "{initial}");
+    let replay = initial.find("<script data-nv-replay>").expect("replay script");
+    assert_eq!(initial.matches("<script data-nv-replay>").count(), 1, "{initial}");
     assert!(
         head_end < app && app < replay,
         "replay must follow the opened <div id=\"app\"> (getElementById('app') is null in <head>): {initial}"
     );
     let seq0 = initial
-        .find("data-nve-seq=\"0\"")
+        .find("data-nv-seq=\"0\"")
         .expect("seq=0 payload");
     assert!(replay < seq0, "replay installs before the boot payload: {initial}");
 
     transport.release("slow");
     let html = collect_all_html(resp.into_body()).await;
-    assert!(html.contains("data-nve-stream-end"), "{html}");
+    assert!(html.contains("data-nv-stream-end"), "{html}");
 }
 
 #[tokio::test]
@@ -122,7 +122,7 @@ async fn query_suspense_under_table_rows_or_select_fails_before_headers() {
                 let tag = *tag;
                 rsx! {
                     view {
-                        nve_table: table_attr_fn(move |tx, node| match tag {
+                        nv_table: table_attr_fn(move |tx, node| match tag {
                             Tag::Html(el) => {
                                 tx.edit::<HtmlSemantics>(node).element(Some(el));
                             }
@@ -232,7 +232,7 @@ async fn active_streaming_renders_hold_worker_capacity_until_disconnect_or_finis
     transport.release("slow");
     for resp in held {
         let html = collect_all_html(resp.into_body()).await;
-        assert!(html.contains("data-nve-stream-end"), "{html}");
+        assert!(html.contains("data-nv-stream-end"), "{html}");
     }
     let after = render_once_slot_frees(&pool, &transport).await;
     let html = collect_all_html(after.into_body()).await;
@@ -298,7 +298,7 @@ async fn suspense_parent_unmounting_mid_stream_ends_stream_without_waiting_for_d
         .await
         .expect("streaming response");
     let shell = read_next_chunk(resp.body_mut()).await.expect("shell");
-    assert!(shell.contains("<slot name=\"nve-slot-vanishing\">"), "{shell}");
+    assert!(shell.contains("<slot name=\"nv-slot-vanishing\">"), "{shell}");
 
     let t0 = Instant::now();
     unmount_tx.send(()).expect("app awaits the unmount signal");
@@ -310,8 +310,8 @@ async fn suspense_parent_unmounting_mid_stream_ends_stream_without_waiting_for_d
         "stream waited {:?} on an unmounted slot",
         t0.elapsed()
     );
-    assert!(rest.contains("<template data-nve-stream-end></template>"), "{rest}");
-    assert!(!rest.contains("data-nve-slot=\"vanishing\""), "{rest}");
+    assert!(rest.contains("<template data-nv-stream-end></template>"), "{rest}");
+    assert!(!rest.contains("data-nv-slot=\"vanishing\""), "{rest}");
 }
 
 #[tokio::test]
@@ -339,12 +339,12 @@ async fn panicking_render_task_is_a_render_error_not_pool_closed() {
 }
 
 #[tokio::test]
-async fn duplicate_explicit_id_with_first_settled_pre_headers_still_streams_second_nveq_delta() {
+async fn duplicate_explicit_id_with_first_settled_pre_headers_still_streams_second_nv0q_delta() {
     #[component]
     fn PanelFor(panel_key: String) -> Element {
         let q = use_query_with::<GetPanel>(
             panel_key,
-            nve_query::QueryOptions::default().max_retries(0),
+            nativeview_query::QueryOptions::default().max_retries(0),
         );
         let data = q.suspend()?;
         rsx! { text { "{data.body}" } }
@@ -391,22 +391,22 @@ async fn duplicate_explicit_id_with_first_settled_pre_headers_still_streams_seco
         .await
         .expect("streaming response");
     let shell = read_next_chunk(resp.body_mut()).await.expect("shell");
-    assert!(shell.contains("<slot name=\"nve-slot-dup\">"), "{shell}");
+    assert!(shell.contains("<slot name=\"nv-slot-dup\">"), "{shell}");
     assert!(shell.contains("panel:fast"), "first boundary settled pre-headers: {shell}");
 
     transport.release("slow");
     let rest = collect_all_html(resp.into_body()).await;
     let full = format!("{shell}{rest}");
-    assert!(rest.contains("data-nve-slot-for=\"dup\""), "second boundary must emit NVEQ delta: {rest}");
+    assert!(rest.contains("data-nv-slot-for=\"dup\""), "second boundary must emit NV0Q delta: {rest}");
     assert!(rest.contains("panel:slow"), "second boundary markup must stream: {rest}");
 
-    // Hydrate all NVEQ chunks into a fresh client and prove `slow` settled with zero RPCs.
+    // Hydrate all NV0Q chunks into a fresh client and prove `slow` settled with zero RPCs.
     let client_transport = ControlledTransport::default();
     let client = erased_query_client(client_transport.clone());
     let stats = hydrate_client_from_html(&client, &full);
-    assert!(stats.len() >= 2, "expected seq=0 and seq=1 NVEQ chunks, got {stats:?}");
+    assert!(stats.len() >= 2, "expected seq=0 and seq=1 NV0Q chunks, got {stats:?}");
     let slow_h = client
-        .subscribe::<GetPanel>(&"slow".to_owned(), nve_query::QueryOptions::default())
+        .subscribe::<GetPanel>(&"slow".to_owned(), nativeview_query::QueryOptions::default())
         .unwrap();
     let snap = client.read::<GetPanel>(slow_h);
     assert_eq!(
@@ -423,12 +423,12 @@ async fn streaming_error_boundary_dehydrates_preceding_ok_waterfall_and_non_quer
     fn WaterfallFailChild() -> Element {
         let q1 = use_query_with::<GetPanel>(
             "wf_ok".to_owned(),
-            nve_query::QueryOptions::default().max_retries(0),
+            nativeview_query::QueryOptions::default().max_retries(0),
         );
         let d1 = q1.suspend()?;
         let q2 = use_query_with::<GetPanel>(
             "wf_err".to_owned(),
-            nve_query::QueryOptions::default().max_retries(0),
+            nativeview_query::QueryOptions::default().max_retries(0),
         );
         let d2 = q2.suspend()?;
         rsx! { text { "{d1.body}:{d2.body}" } }
@@ -438,7 +438,7 @@ async fn streaming_error_boundary_dehydrates_preceding_ok_waterfall_and_non_quer
     fn NonQueryFailChild() -> Element {
         let q = use_query_with::<GetPanel>(
             "nq_ok".to_owned(),
-            nve_query::QueryOptions::default().max_retries(0),
+            nativeview_query::QueryOptions::default().max_retries(0),
         );
         let _d = q.suspend()?;
         Err(dioxus_core::RenderError::Error(
@@ -493,8 +493,8 @@ async fn streaming_error_boundary_dehydrates_preceding_ok_waterfall_and_non_quer
         .await
         .expect("streaming response");
     let shell = read_next_chunk(resp.body_mut()).await.expect("shell");
-    assert!(shell.contains("<slot name=\"nve-slot-wf\">"), "{shell}");
-    assert!(shell.contains("<slot name=\"nve-slot-nq\">"), "{shell}");
+    assert!(shell.contains("<slot name=\"nv-slot-wf\">"), "{shell}");
+    assert!(shell.contains("<slot name=\"nv-slot-nq\">"), "{shell}");
 
     transport.release("wf_ok");
     transport.release("wf_err");

@@ -1,48 +1,48 @@
-//! Ergonomic `nve-ui` & Dioxus integration for `nve.widget.style` and `nve.widget.action`.
+//! Ergonomic `nativeview-ui` & Dioxus integration for `nv.widget.style` and `nv.widget.action`.
 //!
 //! - [`widget_style()`] / [`WidgetStyleBuilder`] / [`widget_style_attr`]: zero-wrapper attachment
-//!   of `nve.widget.style` hints onto any `nve-ui` component (`Card { nve_table: widget_style().accentable().into(), ... }`).
+//!   of `nv.widget.style` hints onto any `nativeview-ui` component (`Card { nv_table: widget_style().accentable().into(), ... }`).
 //! - [`PressAction`] / [`ToggleAction`] adapters converting `#[widget_action]` and `#[widget_rpc]`
-//!   handles into `nve_dioxus::PressAction` and `nve_dioxus::ToggleAction`, attaching
-//!   `nve.widget.action` with canonical [`nve_widgets::WidgetActionPayload`] resources plus
+//!   handles into `nativeview_dioxus::PressAction` and `nativeview_dioxus::ToggleAction`, attaching
+//!   `nv.widget.action` with canonical [`nativeview_widgets::WidgetActionPayload`] resources plus
 //!   optional app-mode [`WidgetDomain::apply`] or (`app-rpc` feature) `DioxusQueryBridge` dispatch.
 
 use std::rc::Rc;
 
 use dioxus_core::{AttributeValue, IntoAttributeValue};
 use dioxus_signals::{Signal, WritableExt};
-use nve_dioxus::{table_attr, PressAction, TableAttr, ToggleAction};
-use nve_store::{NodeId, Transaction};
-use nve_widgets::{
+use nativeview_dioxus::{table_attr, PressAction, TableAttr, ToggleAction};
+use nativeview_store::{NodeId, Transaction};
+use nativeview_widgets::{
     ImageAccentMode, IntoRpcIntent, RpcWidgetIntent, WidgetAction, WidgetActionCall,
     WidgetActionRow, WidgetActionSpec, WidgetDomain, WidgetRpcCall, WidgetStyle, WidgetStyleRow,
     WidgetToggleActionCall, WidgetToggleRpcCall,
 };
 
 #[cfg(feature = "app-rpc")]
-use nve_query::OptimisticTx;
+use nativeview_query::OptimisticTx;
 #[cfg(feature = "app-rpc")]
-use nve_query_dioxus::DioxusQueryBridge;
+use nativeview_query_dioxus::DioxusQueryBridge;
 #[cfg(feature = "app-rpc")]
-use nve_rpc::{Action as RpcAction, CborCodec, Procedure, RpcCodec};
+use nativeview_rpc::{Action as RpcAction, CborCodec, Procedure, RpcCodec};
 
 use crate::producer::try_use_widget_entry;
 
-/// Converts a [`WidgetStyleRow`] into a value-diffing [`TableAttr`] for `nve.widget.style`.
+/// Converts a [`WidgetStyleRow`] into a value-diffing [`TableAttr`] for `nv.widget.style`.
 ///
-/// Equal rows across renders skip rewriting; removing the attribute detaches `nve.widget.style`.
+/// Equal rows across renders skip rewriting; removing the attribute detaches `nv.widget.style`.
 #[inline]
 pub fn widget_style_attr(row: WidgetStyleRow) -> TableAttr {
     table_attr::<WidgetStyle, WidgetStyleRow>(row, WidgetStyleRow::write)
 }
 
-/// Fluent builder for `nve.widget.style` (`nve_table: widget_style().accentable().into()`).
+/// Fluent builder for `nv.widget.style` (`nv_table: widget_style().accentable().into()`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WidgetStyleBuilder {
     row: WidgetStyleRow,
 }
 
-/// Starts a fluent [`WidgetStyleBuilder`] for attaching `nve.widget.style` onto any `nve-ui`
+/// Starts a fluent [`WidgetStyleBuilder`] for attaching `nv.widget.style` onto any `nativeview-ui`
 /// component or raw RSX element without wrapper views.
 #[inline]
 pub const fn widget_style() -> WidgetStyleBuilder {
@@ -177,8 +177,8 @@ fn write_widget_action_row(tx: &mut Transaction<'_>, node: NodeId, row: &WidgetA
     }
 }
 
-/// Converts a [`WidgetActionRow`] into a value-diffing [`TableAttr`] writing `nve.widget.action`
-/// and its canonical [`nve_widgets::WidgetActionPayload`] resource onto `NodeStore`.
+/// Converts a [`WidgetActionRow`] into a value-diffing [`TableAttr`] writing `nv.widget.action`
+/// and its canonical [`nativeview_widgets::WidgetActionPayload`] resource onto `NodeStore`.
 #[inline]
 pub fn widget_action_attr(row: WidgetActionRow) -> TableAttr {
     table_attr::<WidgetAction, WidgetActionRow>(row, write_widget_action_row)
@@ -284,7 +284,7 @@ pub fn press_action_with<Op: 'static>(
 }
 
 /// Converts a local `#[widget_action]` press handle into a [`PressAction`] that attaches
-/// `nve.widget.action` AND dispatches into a contextual [`WidgetDomainDispatcher<D>`] in app mode
+/// `nv.widget.action` AND dispatches into a contextual [`WidgetDomainDispatcher<D>`] in app mode
 /// via non-hook `try_consume_context` inside the invoke closure (safe inside loops).
 #[inline]
 pub fn press_action_for_domain<D: WidgetDomain>(call: WidgetActionCall<D::Op>) -> PressAction {
@@ -336,7 +336,7 @@ pub fn toggle_action_with<Op: 'static>(
 }
 
 /// Converts a local `#[widget_action]` toggle handle into a [`ToggleAction`] that attaches
-/// `nve.widget.action` AND dispatches into a contextual [`WidgetDomainDispatcher<D>`] in app mode
+/// `nv.widget.action` AND dispatches into a contextual [`WidgetDomainDispatcher<D>`] in app mode
 /// via non-hook `try_consume_context` inside the invoke closure (safe inside loops).
 #[inline]
 pub fn toggle_action_for_domain<D: WidgetDomain>(
@@ -363,7 +363,7 @@ pub fn toggle_action_for_domain<D: WidgetDomain>(
 }
 
 /// Converts a `#[widget_rpc]` press handle into a table-only [`PressAction`] (widget mode, zero
-/// `nve-query` / `tokio` dependency).
+/// `nativeview-query` / `tokio` dependency).
 #[inline]
 pub fn rpc_press_action<I: IntoRpcIntent>(call: WidgetRpcCall<I>) -> PressAction {
     let (spec, payload, _) = call.into_parts();

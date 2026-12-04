@@ -1,20 +1,20 @@
-//! Thin `accesskit_winit` + `nve-accessibility` adapter implementing
-//! [`nve_backend_skia_desktop::A11yWindowAdapter`] for `hosts/skia-shell`.
+//! Thin `accesskit_winit` + `nativeview-accessibility` adapter implementing
+//! [`nativeview_backend_skia_desktop::A11yWindowAdapter`] for `hosts/skia-shell`.
 
 use std::any::Any;
 use std::borrow::Cow;
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, Affine, DeactivationHandler, TreeUpdate};
-use nve_abi::NodeId;
-use nve_accessibility::{
+use nativeview_abi::NodeId;
+use nativeview_accessibility::{
     transform_2d_to_affine, A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge,
 };
-use nve_backend_skia_desktop::{
+use nativeview_backend_skia_desktop::{
     A11yEventOutcome, A11yWindowAdapter, HostWakeEvent, ShellSkiaBackend,
 };
-use nve_engine::LayoutRect;
-use nve_layout::ResolvedOverlay;
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_engine::LayoutRect;
+use nativeview_layout::ResolvedOverlay;
+use nativeview_store::{ChangeSet, NodeStore};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};

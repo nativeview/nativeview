@@ -8,28 +8,28 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    FrameId, HostServiceId, InterfaceId, NveDirectHostEnv, NveModStatus, OwnedHostOps, SurfaceId,
-    SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    FrameId, HostServiceId, InterfaceId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId,
+    SurfaceToken, NV_DIRECT_ABI_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_haptics::{
-    HapticsBackend, ImpactStyle, NotificationHaptic, NveModHapticsHostOps,
-    NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID, box_haptics_host_ops,
+use nativeview_haptics::{
+    HapticsBackend, ImpactStyle, NotificationHaptic, NvModHapticsHostOps,
+    NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID, box_haptics_host_ops,
 };
-use nve_studio_workspace::direct_host;
-use nve_studio_workspace::theme::{
+use nativeview_studio_workspace::direct_host;
+use nativeview_studio_workspace::theme::{
     LayoutMetrics, XRayPalette, author_tone, studio_theme, task_status_tone,
 };
-use nve_studio_workspace::ui::store::{DomainMask, StudioStore};
-use nve_studio_workspace::{
+use nativeview_studio_workspace::ui::store::{DomainMask, StudioStore};
+use nativeview_studio_workspace::{
     AccentTheme, ChannelKind, ChatMessage, StudioConfig, TaskStatus, WorkspaceState,
     create_surface_with_store,
 };
-use nve_system_env::{ColorScheme, ContrastLevel};
-use nve_ui::Appearance;
+use nativeview_system_env::{ColorScheme, ContrastLevel};
+use nativeview_ui::Appearance;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_allocator_detects_allocations() {
@@ -125,24 +125,24 @@ struct NoAllocHaptics {
 }
 
 impl HapticsBackend for NoAllocHaptics {
-    fn impact(&self, _style: ImpactStyle) -> Result<(), NveModStatus> {
+    fn impact(&self, _style: ImpactStyle) -> Result<(), NvModStatus> {
         self.impacts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    fn notification(&self, _kind: NotificationHaptic) -> Result<(), NveModStatus> {
+    fn notification(&self, _kind: NotificationHaptic) -> Result<(), NvModStatus> {
         self.notifications.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    fn selection(&self) -> Result<(), NveModStatus> {
+    fn selection(&self) -> Result<(), NvModStatus> {
         self.selections.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }
 
 struct HapticsOnlyDirectEnv {
-    haptics_ops: OwnedHostOps<NveModHapticsHostOps>,
+    haptics_ops: OwnedHostOps<NvModHapticsHostOps>,
 }
 
 unsafe extern "C" fn haptics_only_get_ops(
@@ -156,9 +156,9 @@ unsafe extern "C" fn haptics_only_get_ops(
     }
     // SAFETY: `env_ctx` points to a pinned `Box<HapticsOnlyDirectEnv>` outliving the binding.
     let ctx = unsafe { &*(env_ctx as *const HapticsOnlyDirectEnv) };
-    if interface_id == InterfaceId(NVE_MOD_HAPTICS_SERVICE_ID.raw())
-        && schema_hash == NVE_MOD_HAPTICS_SCHEMA_HASH
-        && std::mem::size_of::<NveModHapticsHostOps>() >= expected_size
+    if interface_id == InterfaceId(NV_MOD_HAPTICS_SERVICE_ID.raw())
+        && schema_hash == NV_MOD_HAPTICS_SCHEMA_HASH
+        && std::mem::size_of::<NvModHapticsHostOps>() >= expected_size
     {
         return ctx.haptics_ops.as_ptr().cast();
     }
@@ -171,9 +171,9 @@ fn direct_haptics_batch_and_direct_event_dispatch_zero_alloc() {
     let ctx = Box::new(HapticsOnlyDirectEnv {
         haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),
     });
-    let env = NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: std::mem::size_of::<NveDirectHostEnv>() as u32,
+    let env = NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<NvDirectHostEnv>() as u32,
         surface: SurfaceToken::new(SurfaceId::ROOT, 1),
         env_ctx: (&*ctx as *const HapticsOnlyDirectEnv).cast_mut().cast(),
         get_host_ops: Some(haptics_only_get_ops),
@@ -225,7 +225,7 @@ fn direct_haptics_batch_and_direct_event_dispatch_zero_alloc() {
     assert!(surface.dispatch_direct_event(
         custom_svc,
         1,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         &payload,
     ));
     let (handled, bus_allocs) = count_allocs(|| {
@@ -233,7 +233,7 @@ fn direct_haptics_batch_and_direct_event_dispatch_zero_alloc() {
         let b = surface.dispatch_direct_event(
             custom_svc,
             1,
-            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            NV_DIRECT_EVENT_FLAG_RETAINED,
             &payload,
         );
         a && b

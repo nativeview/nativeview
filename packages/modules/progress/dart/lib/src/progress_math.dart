@@ -1,10 +1,10 @@
-/// Deterministic progress fraction evaluation matching `nve-progress` Rust spec (web-safe 64-bit).
+/// Deterministic progress fraction evaluation matching `nativeview-progress` Rust spec (web-safe 64-bit).
 library;
 
 /// Computes the resolved progress fraction in `[0.0, 1.0]` at [nowEpochS], or `null` when
 /// [indeterminate] is `true`.
 ///
-/// Matches `nve_progress::Progress::compute_fraction`:
+/// Matches `nativeview_progress::Progress::compute_fraction`:
 /// 1. `indeterminate == true` returns `null`.
 /// 2. `timerEndS > timerStartS` interpolates `(now - start) / (end - start)` clamped to `[0.0, 1.0]`.
 /// 3. Otherwise computes `value / total` clamped to `[0.0, 1.0]` (`0.0` on non-finite or `total <= 0`).

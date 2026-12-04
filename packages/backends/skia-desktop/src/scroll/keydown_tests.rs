@@ -1,14 +1,14 @@
 use std::path::Path;
 
-use nve_abi::{
+use nativeview_abi::{
     ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, Overflow, Scroll, Visual,
 };
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 
 use crate::input::format_keydown_shorthand;
 use crate::{DesktopApp, DesktopHostError, DesktopSession};

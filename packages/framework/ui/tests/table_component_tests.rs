@@ -1,4 +1,4 @@
-//! Verification tests for `nve_ui::Table` across Web SSR/DOM, Headless/Taffy layout,
+//! Verification tests for `nativeview_ui::Table` across Web SSR/DOM, Headless/Taffy layout,
 //! Dynamic Type scaling, real pointer/keyboard dispatch, reactive TableContext, AccessKit
 //! projection, SkiaBackend commit, and `--no-default-features` builds.
 
@@ -6,21 +6,21 @@ mod common;
 
 use common::UiHarness;
 use dioxus_signals::WritableExt;
-use nve_abi::{ColorRgba, FrameId, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_web::{WebBackend, NVE_BASE_RESET_CSS};
-use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
-use nve_dioxus::prelude::*;
-use nve_store::{Length, NodeId};
-use nve_accessibility::{TableSemantics, TableSortDirection};
-use nve_accessibility_web::register_accessibility_web_tables;
-use nve_tables::tables::{Layout, Overflow, Position, Visual};
-use nve_tables::TestIdExt;
-use nve_ui::{
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_web::{WebBackend, NV_BASE_RESET_CSS};
+use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
+use nativeview_dioxus::prelude::*;
+use nativeview_store::{Length, NodeId};
+use nativeview_accessibility::{TableSemantics, TableSortDirection};
+use nativeview_accessibility_web::register_accessibility_web_tables;
+use nativeview_tables::tables::{Layout, Overflow, Position, Visual};
+use nativeview_tables::TestIdExt;
+use nativeview_ui::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
     TableHeaderScope, TableRow, Theme, ThemeProvider,
 };
-use nve_web_html_web::register_web_html_systems;
+use nativeview_web_html_web::register_web_html_systems;
 
 fn render_surface(app: fn() -> Element) -> (DioxusSurface, HeadlessBackend, WebBackend) {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, app);
@@ -189,7 +189,7 @@ fn table_emits_semantic_html5_aria_and_aligns_columns_without_width_zero() {
             "headers=\"th-q1\"",
             "colspan=\"2\"",
             "type=\"button\"",
-            "data-nve-numeric=\"true\"",
+            "data-nv-numeric=\"true\"",
         ] {
             assert!(
                 ssr.html.contains(expected),
@@ -213,10 +213,10 @@ fn table_emits_semantic_html5_aria_and_aligns_columns_without_width_zero() {
         );
     }
 
-    assert!(NVE_BASE_RESET_CSS.contains(":where(tfoot.nve){display:table-footer-group}"));
-    assert!(NVE_BASE_RESET_CSS.contains(":where(caption.nve){display:table-caption;"));
-    assert!(NVE_BASE_RESET_CSS.contains(":where(colgroup.nve){display:table-column-group}"));
-    assert!(NVE_BASE_RESET_CSS.contains(":where(col.nve){display:table-column}"));
+    assert!(NV_BASE_RESET_CSS.contains(":where(tfoot.nv){display:table-footer-group}"));
+    assert!(NV_BASE_RESET_CSS.contains(":where(caption.nv){display:table-caption;"));
+    assert!(NV_BASE_RESET_CSS.contains(":where(colgroup.nv){display:table-column-group}"));
+    assert!(NV_BASE_RESET_CSS.contains(":where(col.nv){display:table-column}"));
 
     // 2. Zero width:0px override in Web SSR CSS; sticky_header omits overflow-x:auto on wrapper.
     assert!(
@@ -375,8 +375,8 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
 
     // 1. Click (Press) on sort button -> Descending.
     let btn = sort_btn_id(&h);
-    let mut batch = nve_abi::EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs(h.next_ts()), 4.0, 4.0);
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, btn, nativeview_abi::TimestampUs(h.next_ts()), 4.0, 4.0);
     h.dispatch(&batch);
     assert_eq!(h.text_of("state"), "1,0");
     assert_eq!(
@@ -388,14 +388,14 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
 
     // 2. Enter keydown on sort button -> None (aria-sort completely removed!).
     let btn = sort_btn_id(&h);
-    let mut batch = nve_abi::EventBatchBuf::new();
+    let mut batch = nativeview_abi::EventBatchBuf::new();
     batch.push_key_down(
         SurfaceId::ROOT,
         btn,
-        nve_abi::TimestampUs(h.next_ts()),
+        nativeview_abi::TimestampUs(h.next_ts()),
         "Enter",
         "",
-        nve_abi::EventFlags::EMPTY,
+        nativeview_abi::EventFlags::EMPTY,
         0,
     );
     h.dispatch(&batch);
@@ -413,14 +413,14 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
 
     // 3. Space keydown on sort button -> cycles back to Ascending.
     let btn = sort_btn_id(&h);
-    let mut batch = nve_abi::EventBatchBuf::new();
+    let mut batch = nativeview_abi::EventBatchBuf::new();
     batch.push_key_down(
         SurfaceId::ROOT,
         btn,
-        nve_abi::TimestampUs(h.next_ts()),
+        nativeview_abi::TimestampUs(h.next_ts()),
         " ",
         "",
-        nve_abi::EventFlags::EMPTY,
+        nativeview_abi::EventFlags::EMPTY,
         0,
     );
     h.dispatch(&batch);
@@ -573,12 +573,12 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
 #[test]
 fn table_projects_into_accesskit_bridge_and_commits_on_skia_backend() {
     use accesskit::{Role, SortDirection};
-    use nve_accessibility::{encode_store_node_id, A11yGeometryProvider, AccessKitTreeBridge, StoreEpoch};
-    use nve_backend_skia::SkiaBackend;
+    use nativeview_accessibility::{encode_store_node_id, A11yGeometryProvider, AccessKitTreeBridge, StoreEpoch};
+    use nativeview_backend_skia::SkiaBackend;
 
     struct BackendGeo<'a>(&'a HeadlessBackend);
     impl A11yGeometryProvider for BackendGeo<'_> {
-        fn layout_rect(&self, id: NodeId) -> Option<nve_engine::LayoutRect> {
+        fn layout_rect(&self, id: NodeId) -> Option<nativeview_engine::LayoutRect> {
             self.0.layout_of(id)
         }
     }
@@ -691,8 +691,8 @@ fn table_projects_into_accesskit_bridge_and_commits_on_skia_backend() {
 
     // 3. Press sort button -> incremental AccessKit update reflects Descending, then None.
     let btn = h.surface.store().children(h.find("ak-th1"))[0];
-    let mut batch = nve_abi::EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs(h.next_ts()), 4.0, 4.0);
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, btn, nativeview_abi::TimestampUs(h.next_ts()), 4.0, 4.0);
     h.dispatch(&batch);
     let upd2 = bridge
         .sync_changes(h.surface.store(), h.surface.last_changes(), &BackendGeo(&h.backend), "Table", false)
@@ -700,8 +700,8 @@ fn table_projects_into_accesskit_bridge_and_commits_on_skia_backend() {
     assert_eq!(find_ak(&upd2, epoch, h.find("ak-th1")).sort_direction(), Some(SortDirection::Descending));
 
     let btn = h.surface.store().children(h.find("ak-th1"))[0];
-    let mut batch = nve_abi::EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs(h.next_ts()), 4.0, 4.0);
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, btn, nativeview_abi::TimestampUs(h.next_ts()), 4.0, 4.0);
     h.dispatch(&batch);
     let upd3 = bridge
         .sync_changes(h.surface.store(), h.surface.last_changes(), &BackendGeo(&h.backend), "Table", false)

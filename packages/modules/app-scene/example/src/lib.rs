@@ -1,4 +1,4 @@
-//! Multi-platform reference app for `nve-app-scene` (`0x001A`) and `nve-desktop-menu` v2.
+//! Multi-platform reference app for `nativeview-app-scene` (`0x001A`) and `nativeview-desktop-menu` v2.
 //!
 //! Routes `"controller"`, `"popover"`, `"settings"`, `"sheet"`, and `"pip"` inside one shared
 //! `DioxusMultiSurfaceApp` cdylib (`[INV:multi-surface-shared-dylib]`) with zero-alloc
@@ -13,10 +13,10 @@ pub mod surfaces;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod web_mount;
 
-use nve_abi::SurfaceId;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusMultiSurfaceApp, DioxusMultiSurfaceNveApp, SurfaceMountCtx};
-use nve_engine::NveApp;
+use nativeview_abi::SurfaceId;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusMultiSurfaceApp, DioxusMultiSurfaceNvApp, SurfaceMountCtx};
+use nativeview_engine::NvApp;
 
 use controller::DemoController;
 pub use icons::build_tray_icon_frames;
@@ -27,7 +27,7 @@ pub use model::{
 };
 use surfaces::{DemoPip, DemoPopover, DemoSettings, DemoSheet};
 
-/// Multi-surface NVE application routing `"controller"`, `"popover"`, `"settings"`, `"sheet"`,
+/// Multi-surface NV application routing `"controller"`, `"popover"`, `"settings"`, `"sheet"`,
 /// and `"pip"`.
 pub struct AppSceneDemoApp;
 
@@ -51,11 +51,11 @@ impl DioxusMultiSurfaceApp for AppSceneDemoApp {
     }
 }
 
-/// Convenience helper creating a `DioxusMultiSurfaceNveApp` for tests and static hosts.
+/// Convenience helper creating a `DioxusMultiSurfaceNvApp` for tests and static hosts.
 #[must_use]
-pub fn create_multi_surface_app(surface_id: SurfaceId) -> DioxusMultiSurfaceNveApp<AppSceneDemoApp> {
-    DioxusMultiSurfaceNveApp::create(surface_id)
+pub fn create_multi_surface_app(surface_id: SurfaceId) -> DioxusMultiSurfaceNvApp<AppSceneDemoApp> {
+    DioxusMultiSurfaceNvApp::create(surface_id)
 }
 
 #[cfg(feature = "cdylib-export")]
-nve_engine::export_nve_app!(DioxusMultiSurfaceNveApp<AppSceneDemoApp>);
+nativeview_engine::export_nv_app!(DioxusMultiSurfaceNvApp<AppSceneDemoApp>);

@@ -1,5 +1,5 @@
 //! Fine-grained reactive Studio store: one Dioxus `Signal` per UI domain projected from the
-//! authoritative `Arc<Mutex<WorkspaceState>>` (shared with the `NveApp` module for persistence,
+//! authoritative `Arc<Mutex<WorkspaceState>>` (shared with the `NvApp` module for persistence,
 //! host events, and time travel).
 //!
 //! [`StudioStore::update`] mutates the backing state, then republishes only the domains whose
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_core::{consume_context, provide_root_context, try_consume_context};
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_dioxus::traits::{ReactiveTraitStore, use_trait_store};
+use nativeview_dioxus::traits::{ReactiveTraitStore, use_trait_store};
 
 use crate::routes::StudioRoute;
 use crate::sdk::StudioHostServices;
@@ -303,7 +303,7 @@ impl StudioStore {
     /// when present so host `SERVICE_WINDOW` insets (`KeyboardInsets`, `SafeAreaInsets`) flow
     /// unshadowed into mounted Studio components.
     pub fn mount(backing: SharedWorkspace, services: Arc<StudioHostServices>) -> Self {
-        let direct_host = nve_dioxus::try_use_direct_host();
+        let direct_host = nativeview_dioxus::try_use_direct_host();
         let (traits, owns_traits) = {
             let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
             guard.sync_system_env(direct_host.as_ref(), &services);
@@ -347,7 +347,7 @@ impl StudioStore {
         f(&guard)
     }
 
-    /// Host capability services (`nve-clipboard`, `nve-system-env`).
+    /// Host capability services (`nativeview-clipboard`, `nativeview-system-env`).
     pub fn services(&self) -> Arc<StudioHostServices> {
         self.services.cloned()
     }

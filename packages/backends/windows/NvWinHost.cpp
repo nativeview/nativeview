@@ -1,0 +1,620 @@
+#include "NvWinHost.hpp"
+
+#include <nv/host/drag_events.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace nv::win {
+
+namespace {
+
+float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
+
+bool hover_target(const WinNodeVisual& v) noexcept {
+  return v.wants(NV_INTERACTION_EVENT_POINTER_ENTER) || v.wants(NV_INTERACTION_EVENT_POINTER_LEAVE);
+}
+
+bool is_click_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
+  if (v.interaction.disabled) return false;
+  return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
+         v.interaction.tab_index.has_value() || v.wants(NV_INTERACTION_EVENT_PRESS) ||
+         v.wants(NV_INTERACTION_EVENT_FOCUS) || v.wants(NV_INTERACTION_EVENT_KEY_DOWN) ||
+         v.wants(NV_INTERACTION_EVENT_KEY_UP);
+}
+
+}  // namespace
+
+std::unique_ptr<NvWinHost> NvWinHost::create(WinHostConfig config, std::string* error) {
+  config.surface_id = config.surface_id != 0u ? config.surface_id : 1u;
+  config.width = positive_or(config.width, 640.0f);
+  config.height = positive_or(config.height, 420.0f);
+  config.scale_factor = positive_or(config.scale_factor, 1.0f);
+  NvRuntimeConfig rc = host::RuntimeSession::default_config(config.surface_id, config.width, config.height);
+  rc.scale_factor = config.scale_factor;
+  std::unique_ptr<host::HostSession> session = host::HostSession::create(rc, error);
+  if (!session) return nullptr;
+  std::unique_ptr<NvWinHost> host(new NvWinHost(config, std::move(session)));
+#if defined(_WIN32)
+  if (!host->measurer_.valid()) {
+    if (error != nullptr) *error = "DirectWrite is unavailable (DWriteCreateFactory failed)";
+    return nullptr;
+  }
+  (void)host->session_->runtime().set_paragraph_measurer(&DirectWriteTextMeasurer::measure_trampoline,
+                                                         &DirectWriteTextMeasurer::hit_test_trampoline, &host->measurer_);
+#endif
+  return host;
+}
+
+NvWinHost::NvWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> session)
+    : config_(config), session_(std::move(session)) {
+  tree_.set_native_context(WinNativeSyncContext{nullptr, this, config_.scale_factor, nullptr, nullptr, nullptr});
+}
+
+NvWinHost::~NvWinHost() {
+  alive_->store(false, std::memory_order_release);
+  session_->set_wake_poster({});
+  session_->set_event_sink({});
+  on_change_ = {};
+  on_scene_sync_ = {};
+  syncing_ = true;
+  tree_.clear();
+  (void)session_->runtime().clear_paragraph_measurer();
+  session_.reset();
+}
+
+// --- App sources -------------------------------------------------------------------------------
+
+void NvWinHost::source_changed() {
+  hovered_ = pressed_ = focused_ = 0u;  // hover / press / focus targets belong to the previous source's nodes
+  active_drop_node_ = active_drag_session_ = 0u;
+  active_drag_files_.clear();
+  active_drag_text_.clear();
+  (void)pump();
+}
+
+bool NvWinHost::attach_interface(NvGetInterfaceFn get_interface) {
+  if (!session_->attach(get_interface)) return false;
+  source_changed();
+  return true;
+}
+
+bool NvWinHost::load_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
+  if (!session_->load_module(path, out_error, out_message)) return false;
+  source_changed();
+  return true;
+}
+
+bool NvWinHost::reload_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
+  if (!session_->reload_module(path, out_error, out_message)) return false;
+  source_changed();
+  return true;
+}
+
+bool NvWinHost::attach_shared_module(NvModuleHandle module, std::string_view surface_key,
+                                      std::span<const uint8_t> props_bytes, host::ModuleError* out_error,
+                                      std::string* out_message) {
+  if (!session_->attach_shared_module(module, surface_key, props_bytes, out_error, out_message)) return false;
+  source_changed();
+  return true;
+}
+
+bool NvWinHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
+  if (!session_->pair(uri, token, out_error)) return false;
+  source_changed();
+  return true;
+}
+
+void NvWinHost::disconnect_paired() {
+  session_->unpair();
+  source_changed();
+}
+
+bool NvWinHost::is_paired() const noexcept { return session_->runtime().pair_is_connected(); }
+
+bool NvWinHost::submit_frame(std::span<const uint8_t> nv02) {
+  if (session_->runtime().submit_nv02(nv02) != NV_RUNTIME_OK) return false;
+  (void)pump();
+  return true;
+}
+
+// --- App state & dev loop ----------------------------------------------------------------------
+
+bool NvWinHost::save_state(std::string_view path, uint32_t schema_version) {
+  return session_->save_state(path, schema_version);
+}
+
+bool NvWinHost::restore_state(std::string_view path, uint32_t schema_version) {
+  if (!session_->restore_state_file(path, schema_version)) return false;
+  (void)pump();
+  return true;
+}
+
+bool NvWinHost::clear_state(std::string_view path) { return session_->clear_state_file(path); }
+
+bool NvWinHost::save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
+  return session_->save_frame0_file(path, app_build_id, env_hash);
+}
+
+bool NvWinHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
+  if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
+  hovered_ = pressed_ = focused_ = 0u;
+  active_drop_node_ = active_drag_session_ = 0u;
+  active_drag_files_.clear();
+  active_drag_text_.clear();
+  sync_views();
+  return true;
+}
+
+bool NvWinHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
+  if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
+  hovered_ = pressed_ = focused_ = 0u;
+  active_drop_node_ = active_drag_session_ = 0u;
+  active_drag_files_.clear();
+  active_drag_text_.clear();
+  sync_views();
+  return true;
+}
+
+bool NvWinHost::apply_props(std::span<const NvMapEntry> props) {
+  const bool ok = session_->set_props(props);
+  sync_views();
+  return ok;
+}
+
+bool NvWinHost::apply_hot_patch(std::span<const uint8_t> patch) {
+  const bool changed = session_->apply_hot_patch(patch);
+  sync_views();
+  return changed;
+}
+
+void NvWinHost::set_event_callback(EventCallback callback) { session_->set_event_sink(std::move(callback)); }
+
+void NvWinHost::set_wake_poster(host::HostSession::WakePoster poster) { session_->set_wake_poster(std::move(poster)); }
+
+bool NvWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
+  return tree_.register_paint_component(std::move(component));
+}
+
+bool NvWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
+  return tree_.register_native_view_component(std::move(component));
+}
+
+bool NvWinHost::tick_live_paint() {
+  const uint64_t before = tree_.revision();
+  const bool active = tree_.tick_live_paint();
+  notify_if_changed(before);
+  return active;
+}
+
+size_t NvWinHost::pump() {
+  if (syncing_) return 0u;  // re-entrant wake raised while mirroring
+  const auto alive = alive_;  // the event sink may destroy this host during the pump
+  (void)session_->pump();
+  if (!alive->load(std::memory_order_acquire)) return 0u;
+  const uint64_t before = tree_.updated_count() + tree_.created_count();
+  sync_views();
+  return static_cast<size_t>(tree_.updated_count() + tree_.created_count() - before);
+}
+
+void NvWinHost::sync_views() {
+  if (syncing_) return;
+  syncing_ = true;
+  const uint64_t before = tree_.revision();
+  bool synced = false;
+  {
+    auto guard = session_->runtime().acquire_scene();
+    if (guard) {
+      (void)tree_.sync(*guard);
+      if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
+      modal_focus_.update(tree_.top_layer(), focused_);
+      synced = true;
+      if (on_scene_sync_) on_scene_sync_(*guard);
+    }
+  }
+  syncing_ = false;
+  const auto alive = alive_;  // the change callback may destroy this host
+  notify_if_changed(before);
+  if (synced && alive->load(std::memory_order_acquire)) settle_overlay_focus();
+}
+
+void NvWinHost::notify_if_changed(uint64_t before) {
+  if (tree_.revision() != before && on_change_) on_change_();
+}
+
+// --- Input -------------------------------------------------------------------------------------
+
+bool NvWinHost::dispatch(const NvEvent& ev) {
+  if (syncing_) return false;
+  const auto alive = alive_;  // the event sink may destroy this host during the dispatch
+  const bool changed = session_->dispatch(ev);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return changed;
+}
+
+bool NvWinHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
+                                           std::string_view text, uint32_t flags) {
+  if (syncing_) return false;
+  const auto alive = alive_;  // the event sink may destroy this host during the dispatch
+  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return changed;
+}
+
+bool NvWinHost::dispatch_pointer(uint32_t node, NvInteractionEvent kind, float x, float y) {
+  const auto frame = tree_.frame_of(node);
+  const float lx = frame ? x - frame->rect.x : x, ly = frame ? y - frame->rect.y : y;
+  return dispatch(session_->events().pointer(node, kind, lx, ly));
+}
+
+bool NvWinHost::simulate_press(uint32_t node_id, float x, float y) {
+  return dispatch(session_->events().press(node_id, x, y));
+}
+
+uint32_t NvWinHost::press_target(float x, float y) const {
+  uint32_t target = 0u;
+  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
+    if (v->interaction.disabled) return 0u;  // disables itself and everything inside it
+    if (target == 0u && v->wants(NV_INTERACTION_EVENT_PRESS)) target = v->id;
+  }
+  return target;
+}
+
+uint32_t NvWinHost::focus_target(float x, float y) const {
+  uint32_t target = 0u;
+  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
+    if (v->interaction.disabled) return 0u;
+    if (target == 0u && is_click_focusable(tree_, *v)) target = v->id;
+  }
+  return target;
+}
+
+bool NvWinHost::scroll_into_view(uint32_t node_id) {
+  if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
+  const auto alive = alive_;
+  std::vector<uint32_t> ancestors;
+  for (const WinNodeVisual* cur = tree_.find(node_id); cur != nullptr; cur = tree_.parent_in_layer(cur)) {
+    if (const WinNodeVisual* p = tree_.parent_in_layer(cur); p != nullptr && p->scrollable()) {
+      ancestors.push_back(p->id);
+    }
+  }
+  bool any_scrolled = false;
+  for (const uint32_t sc_id : ancestors) {
+    if (!alive->load(std::memory_order_acquire)) return any_scrolled;
+    const WinNodeVisual* sc = tree_.find(sc_id);
+    const auto sc_frame = tree_.frame_of(sc_id);
+    const auto tgt_frame = tree_.frame_of(node_id);
+    if (sc == nullptr || !sc_frame || !tgt_frame) continue;
+    const Rect& vp = sc_frame->rect;
+    const Rect& tr = tgt_frame->rect;
+    float dx = 0.0f, dy = 0.0f;
+    if (tr.x < vp.x) {
+      dx = tr.x - vp.x;
+    } else if (tr.right() > vp.right()) {
+      dx = std::min(tr.right() - vp.right(), tr.x - vp.x);
+    }
+    if (tr.y < vp.y) {
+      dy = tr.y - vp.y;
+    } else if (tr.bottom() > vp.bottom()) {
+      dy = std::min(tr.bottom() - vp.bottom(), tr.y - vp.y);
+    }
+    if (std::abs(dx) > 1e-3f || std::abs(dy) > 1e-3f) {
+      const float prev_x = sc->scroll_x, prev_y = sc->scroll_y;
+      if (dispatch_scroll(sc_id, prev_x + dx, prev_y + dy)) {
+        if (!alive->load(std::memory_order_acquire)) return true;
+        if (const WinNodeVisual* after = tree_.find(sc_id);
+            after != nullptr &&
+            (std::abs(after->scroll_x - prev_x) > 1e-4f || std::abs(after->scroll_y - prev_y) > 1e-4f)) {
+          any_scrolled = true;
+        }
+      }
+    }
+  }
+  return any_scrolled;
+}
+
+uint32_t NvWinHost::pointer_down(float x, float y) {
+  if (press_top_layer(x, y)) {
+    pressed_ = 0u;
+    return 0u;
+  }
+  pressed_ = press_target(x, y);  // a non-modal light dismiss lets the press through
+  return pressed_;
+}
+
+PressResult NvWinHost::pointer_up(float x, float y) {
+  PressResult r;
+  const uint32_t down = std::exchange(pressed_, 0u);
+  const uint32_t id = press_target(x, y);
+  const WinNodeVisual* target = id != 0u && id == down ? tree_.find(id) : nullptr;
+  if (target == nullptr || syncing_) return r;
+  r.node_id = id;
+  if (!target->wants(NV_INTERACTION_EVENT_PRESS)) return r;
+  r.dispatched = true;
+  r.changed = dispatch_pointer(id, NV_INTERACTION_EVENT_PRESS, x, y);  // may destroy `target`
+  return r;
+}
+
+PressResult NvWinHost::press_at(float x, float y) {
+  (void)pointer_down(x, y);
+  return pointer_up(x, y);
+}
+
+bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
+  const uint32_t id = node.id;
+  const auto [cw, ch] = tree_.content_size(node);
+  const bool report = node.wants(NV_SCROLL_EVENT_SCROLL);
+  const uint64_t before = tree_.revision();
+  tree_.set_scroll_offset(id, x, y);
+  notify_if_changed(before);
+  if (report) {
+    (void)dispatch(session_->events().scroll(id, x, y, cw, ch));
+  } else {
+    (void)pump();  // republish the runtime's offset
+  }
+  return true;
+}
+
+bool NvWinHost::wheel_at(float x, float y, float dx, float dy) {
+  if (syncing_ || !std::isfinite(dx) || !std::isfinite(dy)) return false;
+  const auto scrollable = [](const WinNodeVisual& v) { return v.scrollable(); };
+  float rem_x = dx;
+  float rem_y = dy;
+  bool any_moved = false;  // `hit_test` already stops at a modal / scrim barrier
+  for (const WinNodeVisual* c = tree_.nearest(tree_.hit_test(x, y), scrollable); c != nullptr;
+       c = tree_.nearest(tree_.parent_in_layer(c), scrollable)) {
+    if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
+    const uint8_t axes = (c->has_scroll || c->kind == host::NodeKind::Scroll) ? c->scroll.axes
+                         : (c->visual.overflow_x >= NV_OVERFLOW_SCROLL && c->visual.overflow_y >= NV_OVERFLOW_SCROLL)
+                             ? NV_SCROLL_AXES_BOTH
+                         : c->visual.overflow_x >= NV_OVERFLOW_SCROLL ? NV_SCROLL_AXES_HORIZONTAL
+                                                                       : NV_SCROLL_AXES_VERTICAL;
+    const bool allow_x = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
+    const bool allow_y = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
+    const float try_x = allow_x ? rem_x : 0.0f;
+    const float try_y = allow_y ? rem_y : 0.0f;
+    if (std::abs(try_x) > 1e-4f || std::abs(try_y) > 1e-4f) {
+      host::RuntimeSession& rt = session_->runtime();
+      float bx = 0.0f, by = 0.0f, nx = 0.0f, ny = 0.0f;
+      if (rt.scroll_by(c->id, 0.0f, 0.0f, &bx, &by) == NV_RUNTIME_OK &&
+          rt.scroll_by(c->id, try_x, try_y, &nx, &ny) == NV_RUNTIME_OK && (nx != bx || ny != by)) {
+        if (nx != bx) rem_x = 0.0f;
+        if (ny != by) rem_y = 0.0f;
+        const uint32_t cid = c->id;
+        any_moved = scrolled(*c, nx, ny) || any_moved;
+        c = tree_.find(cid);
+        if (c == nullptr) break;
+      }
+    }
+    if (allow_x && c->scroll.overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_AUTO) rem_x = 0.0f;
+    if (allow_y && c->scroll.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_AUTO) rem_y = 0.0f;
+  }
+  return any_moved;
+}
+
+bool NvWinHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y) {
+  const WinNodeVisual* node = tree_.find(node_id);
+  if (node == nullptr || syncing_) return false;
+  float x = 0.0f, y = 0.0f;
+  if (session_->runtime().scroll_to(node_id, offset_x, offset_y, &x, &y) != NV_RUNTIME_OK) return false;
+  return scrolled(*node, x, y);
+}
+
+uint32_t NvWinHost::drop_target(float x, float y, bool has_files, bool has_text, bool has_uris,
+                                 uint8_t* out_effect) const {
+  uint32_t target = 0u;
+  uint8_t effect = NV_DROP_EFFECT_NONE;
+  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
+    if (v->interaction.disabled) return 0u;
+    if (target == 0u &&
+        host::drag_accepts_external_drop(v->drag_accept, v->drag_events, has_files, has_text, has_uris)) {
+      target = v->id;
+      effect = host::effective_drop_effect(v->drop_effect);
+    }
+  }
+  if (out_effect != nullptr) *out_effect = target != 0u ? effect : static_cast<uint8_t>(NV_DROP_EFFECT_NONE);
+  return target;
+}
+
+uint8_t NvWinHost::external_drag_enter(float x, float y, std::span<const std::string> file_paths,
+                                        std::string_view text) {
+  if (syncing_) return NV_DROP_EFFECT_NONE;
+  const auto alive = alive_;
+  if (active_drop_node_ != 0u) {
+    const uint32_t prev = std::exchange(active_drop_node_, 0u);
+    const uint32_t prev_sid = std::exchange(active_drag_session_, 0u);
+    const NvEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                             NV_DRAG_DROP_EVENT_DRAG_LEAVE, x, y, prev_sid,
+                                                             NV_DROP_EFFECT_NONE);
+    (void)session_->dispatch_ok(leave_ev);
+    if (!alive->load(std::memory_order_acquire)) return NV_DROP_EFFECT_NONE;
+    sync_views();
+  }
+  active_drag_files_.assign(file_paths.begin(), file_paths.end());
+  active_drag_text_.assign(text);
+  active_drag_session_ = ++drag_session_seq_;
+  return external_drag_over(x, y);
+}
+
+uint8_t NvWinHost::external_drag_over(float x, float y) {
+  if (syncing_) return NV_DROP_EFFECT_NONE;
+  const bool has_files = !active_drag_files_.empty();
+  const bool has_text = !active_drag_text_.empty();
+  uint8_t effect = NV_DROP_EFFECT_NONE;
+  uint32_t next = drop_target(x, y, has_files, has_text, has_files, &effect);
+  const auto alive = alive_;
+  if (next != active_drop_node_) {
+    const uint32_t prev = std::exchange(active_drop_node_, 0u);
+    if (prev != 0u) {
+      const NvEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                               NV_DRAG_DROP_EVENT_DRAG_LEAVE, x, y,
+                                                               active_drag_session_, NV_DROP_EFFECT_NONE);
+      (void)session_->dispatch_ok(leave_ev);
+      if (!alive->load(std::memory_order_acquire)) return NV_DROP_EFFECT_NONE;
+      sync_views();
+    }
+    if (next != 0u) {
+      // Re-validate `next` after `DRAG_LEAVE`'s `sync_views()` in case it was removed or disabled.
+      const WinNodeVisual* next_view = tree_.find(next);
+      if (next_view == nullptr || is_node_disabled(next) ||
+          !host::drag_accepts_external_drop(next_view->drag_accept, next_view->drag_events, has_files, has_text,
+                                            has_files)) {
+        return NV_DROP_EFFECT_NONE;
+      }
+      effect = host::effective_drop_effect(next_view->drop_effect);
+      if (active_drag_session_ == 0u) active_drag_session_ = ++drag_session_seq_;
+      active_drop_node_ = next;
+      host::OwnedEvents enter_evs;
+      if (host::push_external_drag_event(enter_evs, config_.surface_id, next, host::EventFactory::now_us(),
+                                         NV_DRAG_DROP_EVENT_DRAG_ENTER, x, y, active_drag_session_, effect,
+                                         active_drag_files_, active_drag_text_)) {
+        (void)session_->dispatch_ok(enter_evs.batch());
+        if (!alive->load(std::memory_order_acquire)) return NV_DROP_EFFECT_NONE;
+        sync_views();
+      }
+    }
+  } else if (next != 0u) {
+    const uint32_t count =
+        has_files ? static_cast<uint32_t>(std::min<size_t>(active_drag_files_.size(), size_t{NV_DRAG_MAX_FILES}))
+                  : (has_text ? 1u : 0u);
+    const NvEvent over_ev = host::make_external_drag_event(config_.surface_id, next, host::EventFactory::now_us(),
+                                                            NV_DRAG_DROP_EVENT_DRAG_OVER, x, y, active_drag_session_,
+                                                            effect, count);
+    (void)session_->dispatch_ok(over_ev);
+    if (!alive->load(std::memory_order_acquire)) return NV_DROP_EFFECT_NONE;
+    sync_views();
+  }
+  return next != 0u ? effect : static_cast<uint8_t>(NV_DROP_EFFECT_NONE);
+}
+
+void NvWinHost::external_drag_leave() {
+  const uint32_t prev = std::exchange(active_drop_node_, 0u);
+  const uint32_t sid = std::exchange(active_drag_session_, 0u);
+  active_drag_files_.clear();
+  active_drag_text_.clear();
+  if (syncing_ || prev == 0u) return;
+  const NvEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                           NV_DRAG_DROP_EVENT_DRAG_LEAVE, -1.0f, -1.0f, sid,
+                                                           NV_DROP_EFFECT_NONE);
+  const auto alive = alive_;
+  (void)session_->dispatch_ok(leave_ev);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+}
+
+uint8_t NvWinHost::external_drop(float x, float y, std::span<const std::string> file_paths, std::string_view text) {
+  const uint32_t prev = std::exchange(active_drop_node_, 0u);
+  const uint32_t sid = active_drag_session_ != 0u ? std::exchange(active_drag_session_, 0u) : ++drag_session_seq_;
+  active_drag_files_.clear();
+  active_drag_text_.clear();
+  if (syncing_) return NV_DROP_EFFECT_NONE;
+  const bool has_files = !file_paths.empty();
+  const bool has_text = !text.empty();
+  uint8_t effect = NV_DROP_EFFECT_NONE;
+  uint32_t target = drop_target(x, y, has_files, has_text, has_files, &effect);
+  const auto alive = alive_;
+  if (prev != 0u && target != prev) {
+    const NvEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                             NV_DRAG_DROP_EVENT_DRAG_LEAVE, x, y, sid,
+                                                             NV_DROP_EFFECT_NONE);
+    (void)session_->dispatch_ok(leave_ev);
+    if (!alive->load(std::memory_order_acquire)) return NV_DROP_EFFECT_NONE;
+    sync_views();
+    if (target != 0u) {
+      const WinNodeVisual* tv = tree_.find(target);
+      if (tv == nullptr || is_node_disabled(target) ||
+          !host::drag_accepts_external_drop(tv->drag_accept, tv->drag_events, has_files, has_text, has_files)) {
+        return NV_DROP_EFFECT_NONE;
+      }
+      effect = host::effective_drop_effect(tv->drop_effect);
+    }
+  }
+  if (target == 0u) return NV_DROP_EFFECT_NONE;
+  host::OwnedEvents evs;
+  if (!host::push_external_drag_event(evs, config_.surface_id, target, host::EventFactory::now_us(),
+                                      NV_DRAG_DROP_EVENT_DROP, x, y, sid, effect, file_paths, text)) {
+    return NV_DROP_EFFECT_NONE;
+  }
+  const bool ok = session_->dispatch_ok(evs.batch());
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return ok ? effect : static_cast<uint8_t>(NV_DROP_EFFECT_NONE);
+}
+
+void NvWinHost::pointer_move(float x, float y) {
+  if (syncing_) return;
+  const WinNodeVisual* hit = tree_.hit_test(x, y);
+  const WinNodeVisual* target = tree_.nearest(hit, hover_target);
+  const uint32_t next = target != nullptr ? target->id : 0u;
+  const auto wants = [this](uint32_t id, NvInteractionEvent k) {
+    const WinNodeVisual* v = tree_.find(id);
+    return v != nullptr && v->wants(k);
+  };
+  const uint32_t mover = [&] {
+    const WinNodeVisual* m =
+        tree_.nearest(hit, [](const WinNodeVisual& v) { return v.wants(NV_INTERACTION_EVENT_POINTER_MOVE); });
+    return m != nullptr ? m->id : 0u;
+  }();
+  if (next != hovered_) {
+    const uint32_t prev = std::exchange(hovered_, next);
+    if (prev != 0u && wants(prev, NV_INTERACTION_EVENT_POINTER_LEAVE)) {
+      (void)dispatch_pointer(prev, NV_INTERACTION_EVENT_POINTER_LEAVE, x, y);
+    }
+    if (next != 0u && wants(next, NV_INTERACTION_EVENT_POINTER_ENTER)) {
+      (void)dispatch_pointer(next, NV_INTERACTION_EVENT_POINTER_ENTER, x, y);
+    }
+  }
+  if (mover != 0u && wants(mover, NV_INTERACTION_EVENT_POINTER_MOVE)) {
+    (void)dispatch_pointer(mover, NV_INTERACTION_EVENT_POINTER_MOVE, x, y);
+  }
+}
+
+void NvWinHost::pointer_leave() {
+  const uint32_t prev = std::exchange(hovered_, 0u);
+  const WinNodeVisual* v = tree_.find(prev);
+  if (v != nullptr && v->wants(NV_INTERACTION_EVENT_POINTER_LEAVE)) {
+    (void)dispatch(session_->events().pointer(prev, NV_INTERACTION_EVENT_POINTER_LEAVE, -1.0f, -1.0f));
+  }
+}
+
+uint8_t NvWinHost::cursor_at(float x, float y) const {
+  const WinNodeVisual* hit = tree_.hit_test(x, y);
+  if (const WinNodeVisual* c = tree_.nearest(hit, [](const WinNodeVisual& v) {
+        return v.interaction.cursor != NV_CURSOR_KIND_AUTO;
+      })) {
+    return c->interaction.cursor;
+  }
+  return static_cast<uint8_t>(NV_CURSOR_KIND_AUTO);
+}
+
+
+bool NvWinHost::dispatch_focus(uint32_t node_id, bool focused) {
+  if (syncing_) return false;
+  const auto alive = alive_;
+  bool changed = false;
+  if (focused) {
+    const uint32_t prev = std::exchange(focused_, node_id);
+    if (prev != 0u && prev != node_id) {
+      if (const WinNodeVisual* pv = tree_.find(prev); pv != nullptr && pv->wants(NV_INTERACTION_EVENT_BLUR)) {
+        changed |= dispatch(session_->events().focus(prev, false));
+        if (!alive->load(std::memory_order_acquire)) return changed;
+      }
+    }
+  } else if (focused_ == node_id) {
+    focused_ = 0u;
+  }
+  return dispatch(session_->events().focus(node_id, focused)) || changed;
+}
+
+// --- Surface -----------------------------------------------------------------------------------
+
+void NvWinHost::set_surface_size(float width, float height, float scale_factor) {
+  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) return;
+  config_.width = width;
+  config_.height = height;
+  config_.scale_factor = positive_or(scale_factor, config_.scale_factor);
+  (void)session_->runtime().set_viewport(config_.width, config_.height, config_.scale_factor);
+  (void)pump();
+}
+
+}  // namespace nv::win

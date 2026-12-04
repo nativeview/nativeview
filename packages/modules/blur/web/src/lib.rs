@@ -1,14 +1,14 @@
-//! Web DOM & SSR adapter for `nve-blur` (`WebTableSystem`).
+//! Web DOM & SSR adapter for `nativeview-blur` (`WebTableSystem`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use core::fmt::Write as _;
 
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_blur::BlurSurface;
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_blur::BlurSurface;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
-/// `WebTableSystem` plugin for [`BlurSurface`] (`nve.blur_surface`).
+/// `WebTableSystem` plugin for [`BlurSurface`] (`nv.blur_surface`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct BlurWebSystem;
 

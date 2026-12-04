@@ -1,16 +1,16 @@
-//! Dev-only browser WebSocket client for binary `NVE_HOT_PATCH` hot-reload patches (`feature = "dev"`).
+//! Dev-only browser WebSocket client for binary `NV_HOT_PATCH` hot-reload patches (`feature = "dev"`).
 
 use std::cell::RefCell;
 use std::rc::Weak;
 
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::session_hot_reload::HotReloadAction;
 use crate::session::WebAppSession;
-use crate::wasm_api::{nve_extract_binary_message, set_hud_status};
+use crate::wasm_api::{nv_extract_binary_message, set_hud_status};
 
 /// Detaches every WebSocket callback and closes `socket` quietly during RAII teardown.
 pub(crate) fn close_socket_quiet(socket: &web_sys::WebSocket) {
@@ -57,10 +57,10 @@ pub(crate) fn connect_hot_reload(
     socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
     set_hud_status("connecting", &format!("Hot reload: connecting ({ws_url})"));
 
-    let gen_key = format!("nve:dev:pending_gen:{ws_url}");
+    let gen_key = format!("nv:dev:pending_gen:{ws_url}");
     let (url_open, ws_open, key_open) = (ws_url.to_string(), socket.clone(), gen_key.clone());
     let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-        web_sys::console::log_1(&JsValue::from_str(&format!("[NVE Web] Connected: {url_open}")));
+        web_sys::console::log_1(&JsValue::from_str(&format!("[NV Web] Connected: {url_open}")));
         set_hud_status("connected", "Hot reload: connected");
         let win = web_sys::window();
         let reloaded_generation = win
@@ -77,7 +77,7 @@ pub(crate) fn connect_hot_reload(
             })
             .unwrap_or(0);
         let bundle_hash = win
-            .and_then(|w| js_sys::Reflect::get(&w, &JsValue::from_str("__nveBundleHash")).ok())
+            .and_then(|w| js_sys::Reflect::get(&w, &JsValue::from_str("__nvBundleHash")).ok())
             .and_then(|v| v.as_string())
             .unwrap_or_default();
         send_msg(
@@ -94,7 +94,7 @@ pub(crate) fn connect_hot_reload(
     let on_message =
         Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
             let t0 = browser_now_ms();
-            let bytes = nve_extract_binary_message(&ev.data());
+            let bytes = nv_extract_binary_message(&ev.data());
             let Some(session) = (!bytes.is_empty()).then(|| session.upgrade()).flatten() else {
                 return;
             };
@@ -110,7 +110,7 @@ pub(crate) fn connect_hot_reload(
                         Err(_) => (g, Err("web session busy (re-entrant hot patch)".into())),
                     }
                 }
-                Err(e) => (0, Err(format!("invalid NVE_HOT_PATCH frame: {e}"))),
+                Err(e) => (0, Err(format!("invalid NV_HOT_PATCH frame: {e}"))),
             };
             let applied_ms = (browser_now_ms() - t0).max(0.0).round() as u64;
             match res {
@@ -120,7 +120,7 @@ pub(crate) fn connect_hot_reload(
                     ..
                 }) => {
                     let mut ms = String::new();
-                    nve_abi::num::write_f64(&mut ms, (browser_now_ms() - t0).max(0.0));
+                    nativeview_abi::num::write_f64(&mut ms, (browser_now_ms() - t0).max(0.0));
                     set_hud_status("patched", &format!("Patched gen {generation} ({ms}ms)"));
                     send_msg(
                         &ws_msg,
@@ -158,7 +158,7 @@ pub(crate) fn connect_hot_reload(
                 Ok(HotReloadAction::DevStatus { .. }) => {}
                 Err(detail) => {
                     web_sys::console::warn_1(&JsValue::from_str(&format!(
-                        "[NVE HotReload] {detail}"
+                        "[NV HotReload] {detail}"
                     )));
                     send_msg(
                         &ws_msg,

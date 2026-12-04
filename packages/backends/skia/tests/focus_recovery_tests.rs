@@ -1,9 +1,9 @@
-use nve_abi::NodeId;
-use nve_backend_skia::{FocusModality, SkiaBackend};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::interaction::InteractionState;
-use nve_tables::tables::{
+use nativeview_abi::NodeId;
+use nativeview_backend_skia::{FocusModality, SkiaBackend};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::tables::{
     register_core_tables, Accessibility, AriaRole, Display, Interaction, Layout, Overlay,
     OverlayFlags, OverlayLayer,
 };

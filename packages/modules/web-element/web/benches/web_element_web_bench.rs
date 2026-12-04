@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-web-element-web`: `WebElementWebSystem` SSR emission.
+//! Criterion micro-benchmarks for `nativeview-web-element-web`: `WebElementWebSystem` SSR emission.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_web_element::{WebElement, WebElementAttrs};
-    use nve_web_element_web::WebElementWebSystem;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_web_element::{WebElement, WebElementAttrs};
+    use nativeview_web_element_web::WebElementWebSystem;
 
     fn bench_web_element_web_ssr(c: &mut Criterion) {
         let attrs = WebElementAttrs::from_pairs(vec![
@@ -25,7 +25,7 @@ mod native {
         for _ in 0..32 {
             let n = tx.create();
             tx.edit::<WebElement>(n)
-                .tag("nve-card")
+                .tag("nv-card")
                 .attrs(Some(attrs.clone()));
             children.push(n);
         }

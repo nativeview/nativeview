@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-canvas-web`: `CanvasWebSystem` SSR attribute emission for
+//! Criterion micro-benchmarks for `nativeview-canvas-web`: `CanvasWebSystem` SSR attribute emission for
 //! recorded `DrawList` canvases and `DirectCanvasRegistry`-backed canvases.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,11 +9,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::ColorRgba;
-    use nve_backend_web::WebBackend;
-    use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList};
-    use nve_canvas_web::CanvasWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList};
+    use nativeview_canvas_web::CanvasWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_canvas_web_ssr(c: &mut Criterion) {
         let draw_list = DrawList::record(|p| {

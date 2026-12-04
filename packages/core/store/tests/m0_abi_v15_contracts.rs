@@ -1,26 +1,26 @@
 //! Slice M0 contract tests:
-//! - Declarative `realization_priority: u8` on `TableDesc` and `NVE2` v3 `Op::DeclareTables`
-//! - Dynamic `cdylib` slots (`96..127`) driving `NveNodeRow::primary_slot` automatically
-//! - Swap-remove NOT polluting `NveTableView::dirty_owners`
-//! - `NveTableView::detached_owners` firing on table detach from live nodes (and cancelling cleanly
+//! - Declarative `realization_priority: u8` on `TableDesc` and `NV02` v3 `Op::DeclareTables`
+//! - Dynamic `cdylib` slots (`96..127`) driving `NvNodeRow::primary_slot` automatically
+//! - Swap-remove NOT polluting `NvTableView::dirty_owners`
+//! - `NvTableView::detached_owners` firing on table detach from live nodes (and cancelling cleanly
 //!   on node removal or detach + re-attach)
 
-use nve_abi::table::{table_flags, Storage};
-use nve_abi::Key64;
-use nve_store::wire::{Op, WireDecoder, WireEncoder, WireError, MAGIC, VERSION};
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, RealizationOrder, TableSlot};
+use nativeview_abi::table::{table_flags, Storage};
+use nativeview_abi::Key64;
+use nativeview_store::wire::{Op, WireDecoder, WireEncoder, WireError, MAGIC, VERSION};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, RealizationOrder, TableSlot};
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "m0.test.modifier", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "m0.test.modifier", storage = "sparse", flags = "publish")]
 struct TestModifier {
     #[effect(paint)]
     flag: u32,
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
+#[derive(NvTable)]
+#[nv_table(
     name = "m0.test.text",
     storage = "sparse",
     flags = "publish",
@@ -32,8 +32,8 @@ struct TestText {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
+#[derive(NvTable)]
+#[nv_table(
     name = "m0.test.image",
     storage = "sparse",
     flags = "publish",
@@ -45,8 +45,8 @@ struct TestImage {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(
+#[derive(NvTable)]
+#[nv_table(
     name = "m0.test.canvas",
     storage = "sparse",
     flags = "publish",
@@ -57,7 +57,7 @@ struct TestCanvas {
     rev: u32,
 }
 
-fn build_nve2_frame(frame: u64, ops: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
+fn build_nv02_frame(frame: u64, ops: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC.to_le_bytes());
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -86,7 +86,7 @@ fn build_nve2_frame(frame: u64, ops: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
 
 fn build_dynamic_decl(wire_slot: u8, name: &str, priority_word: u32) -> Vec<u8> {
     let mut b = Vec::new();
-    nve_store::wire::DeclareTableWire {
+    nativeview_store::wire::DeclareTableWire {
         key: Key64::of(name),
         schema_hash: Key64::of(&format!("{name}.schema")).0,
         wire_slot,
@@ -97,7 +97,7 @@ fn build_dynamic_decl(wire_slot: u8, name: &str, priority_word: u32) -> Vec<u8> 
         resource_words: 0,
         realization_priority: priority_word,
         defaults: &[0],
-        word_effects: &[nve_abi::table::effect::PAINT],
+        word_effects: &[nativeview_abi::table::effect::PAINT],
         name,
     }
     .encode(&mut b);
@@ -189,7 +189,7 @@ fn declarative_priority_and_dynamic_cdylib_slot_drive_primary_slot() {
     patch_body.extend_from_slice(&n2.raw().to_le_bytes());
     patch_body.extend_from_slice(&1u32.to_le_bytes()); // word 0 mask
     patch_body.extend_from_slice(&42u32.to_le_bytes());
-    let f2 = build_nve2_frame(
+    let f2 = build_nv02_frame(
         2,
         &[
             (Op::DeclareTables as u8, 0, 1, &dyn_decl),
@@ -210,7 +210,7 @@ fn declarative_priority_and_dynamic_cdylib_slot_drive_primary_slot() {
 
     // A priority-0 dynamic modifier declared mid-session must NOT displace the realizing dynamic slot.
     let dyn_mod = build_dynamic_decl(81, "cdylib.m0.blur_mod", 0);
-    let f3 = build_nve2_frame(
+    let f3 = build_nv02_frame(
         3,
         &[
             (Op::DeclareTables as u8, 0, 1, &dyn_mod),
@@ -226,7 +226,7 @@ fn declarative_priority_and_dynamic_cdylib_slot_drive_primary_slot() {
 
     // Detaching the dynamic cdylib table falls back cleanly to static TestImage(50).
     let detach_body = n2.raw().to_le_bytes();
-    let f4 = build_nve2_frame(4, &[(Op::Detach as u8, 80, 1, &detach_body)]);
+    let f4 = build_nv02_frame(4, &[(Op::Detach as u8, 80, 1, &detach_body)]);
     {
         let mut tx = replica.tx();
         dec.apply(&mut tx, &f4).expect("detach dynamic table");
@@ -234,11 +234,11 @@ fn declarative_priority_and_dynamic_cdylib_slot_drive_primary_slot() {
     }
     assert_eq!(replica.primary_slot(n2), TestImage::slot());
 
-    // 3. NVE2 v7 packs u8 priority [0..8] + u8 flags_hi [8..16], rejects non-zero upper bits [16..32],
+    // 3. NV02 v7 packs u8 priority [0..8] + u8 flags_hi [8..16], rejects non-zero upper bits [16..32],
     //    and rejects re-declaring an existing table with wrong priority.
     let bad_prio_key = Key64::of("cdylib.m0.bad_prio").0;
     let bad_prio_decl = build_dynamic_decl(82, "cdylib.m0.bad_prio", 1 << 16);
-    let f_bad = build_nve2_frame(5, &[(Op::DeclareTables as u8, 0, 1, &bad_prio_decl)]);
+    let f_bad = build_nv02_frame(5, &[(Op::DeclareTables as u8, 0, 1, &bad_prio_decl)]);
     {
         let mut tx = replica.tx();
         assert_eq!(
@@ -248,7 +248,7 @@ fn declarative_priority_and_dynamic_cdylib_slot_drive_primary_slot() {
     }
     let wrong_prio_key = Key64::of("cdylib.m0.video").0;
     let wrong_prio_decl = build_dynamic_decl(83, "cdylib.m0.video", 99);
-    let f_wrong = build_nve2_frame(5, &[(Op::DeclareTables as u8, 0, 1, &wrong_prio_decl)]);
+    let f_wrong = build_nv02_frame(5, &[(Op::DeclareTables as u8, 0, 1, &wrong_prio_decl)]);
     {
         let mut tx = replica.tx();
         assert_eq!(
@@ -373,22 +373,22 @@ fn swap_remove_does_not_pollute_dirty_owners_and_detached_owners_fires_only_for_
 #[test]
 fn equal_priority_tie_breaks_by_ascending_table_key_and_custom_order_stays_intact() {
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "m0.test.tie.alpha", storage = "sparse", flags = "publish", priority = 50)]
+    #[derive(NvTable)]
+    #[nv_table(name = "m0.test.tie.alpha", storage = "sparse", flags = "publish", priority = 50)]
     struct TieAlpha {
         #[effect(paint)]
         v: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "m0.test.tie.beta", storage = "sparse", flags = "publish", priority = 50)]
+    #[derive(NvTable)]
+    #[nv_table(name = "m0.test.tie.beta", storage = "sparse", flags = "publish", priority = 50)]
     struct TieBeta {
         #[effect(paint)]
         v: u32,
     }
     #[allow(dead_code)]
-    #[derive(NveTable)]
-    #[nve_table(name = "m0.test.custom.mid", storage = "sparse", flags = "publish", priority = 30)]
+    #[derive(NvTable)]
+    #[nv_table(name = "m0.test.custom.mid", storage = "sparse", flags = "publish", priority = 30)]
     struct CustomMid {
         #[effect(paint)]
         v: u32,
@@ -486,7 +486,7 @@ fn equal_priority_tie_breaks_by_ascending_table_key_and_custom_order_stays_intac
 }
 
 #[test]
-fn same_frame_attach_then_detach_on_existing_node_direct_and_nve2_replica() {
+fn same_frame_attach_then_detach_on_existing_node_direct_and_nv02_replica() {
     let mut src = NodeStore::new();
     let mut replica = NodeStore::replica();
     let mut enc = WireEncoder::default();
@@ -549,7 +549,7 @@ fn same_frame_attach_then_detach_on_existing_node_direct_and_nve2_replica() {
     };
     assert_eq!(src_detached, &[n]);
 
-    // NVE2 replica never observed the transient attach, so its Op::Detach is a clean no-op.
+    // NV02 replica never observed the transient attach, so its Op::Detach is a clean no-op.
     replica.publish_table_views(&rep_changes, &mut views, &mut owners);
     let rep_view = views
         .iter()

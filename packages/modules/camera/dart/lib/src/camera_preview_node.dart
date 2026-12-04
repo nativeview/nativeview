@@ -1,12 +1,12 @@
-/// Pure-Dart reader for published `nve.camera.preview` ([CameraPreviewTable]) scene nodes.
+/// Pure-Dart reader for published `nv.camera.preview` ([CameraPreviewTable]) scene nodes.
 library;
 
-import 'package:nve_host/nve_host.dart' show SceneReader, TableReader;
-import 'package:nve_media_fit/nve_media_fit.dart' show NveImageSampling;
+import 'package:nativeview_host/nativeview_host.dart' show SceneReader, TableReader;
+import 'package:nativeview_media_fit/nativeview_media_fit.dart' show NvImageSampling;
 
-import 'nve_camera_tables.generated.dart';
+import 'nv_camera_tables.generated.dart';
 
-/// Decoded presentation row of one `nve.camera.preview` node from a published [SceneReader].
+/// Decoded presentation row of one `nv.camera.preview` node from a published [SceneReader].
 final class CameraPreviewNode {
   const CameraPreviewNode({
     required this.nodeIndex,
@@ -14,7 +14,7 @@ final class CameraPreviewNode {
     required this.fit,
     required this.mirror,
     required this.orientationLock,
-    this.sampling = NveImageSampling.auto,
+    this.sampling = NvImageSampling.auto,
   });
 
   final int nodeIndex;

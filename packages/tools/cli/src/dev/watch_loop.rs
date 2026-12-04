@@ -1,5 +1,5 @@
 //! File-watcher event loop, Tier-1/Tier-2 classification dispatch, and shutdown signal cleanup
-//! for `nve dev`.
+//! for `nv dev`.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{select, unbounded, Receiver, Sender};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
-use nve_engine::HotPatchMsg;
+use nativeview_engine::HotPatchMsg;
 
 use crate::pair::PairControlMsg;
 use crate::rsx_diff;
@@ -34,7 +34,7 @@ pub(crate) struct WatchLoopState {
     pub skia_ready_tx: Sender<()>,
 }
 
-/// Runs the blocking `notify` + `ForceScan` watch loop for `nve dev`, dispatching Tier-1 RSX
+/// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 RSX
 /// hot-patches or Tier-2 incremental rebuilds.
 pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     state: WatchLoopState,
@@ -247,7 +247,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
 /// Cleans up `session.json` on Ctrl-C / SIGTERM so killed daemons leave zero stale discovery files.
 pub(crate) fn spawn_shutdown_signal_cleaner(session_files: Arc<DevSessionFiles>) {
     let _ = std::thread::Builder::new()
-        .name("nve-dev-signal".to_owned())
+        .name("nv-dev-signal".to_owned())
         .spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

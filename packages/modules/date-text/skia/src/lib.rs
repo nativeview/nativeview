@@ -1,21 +1,21 @@
-//! Skia adapter for `nve-date-text` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-date-text` (`SkiaTableSystem`).
 //!
 //! Formats [`DateText`] rows into a fixed stack buffer (zero heap allocations) and paints glyphs
-//! via `nve_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia`, honoring `Typography`
+//! via `nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia`, honoring `Typography`
 //! font size, weight, alignment, and color when attached.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_abi::ColorRgba;
-use nve_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
-use nve_backend_skia::{PluginCanvas, SkiaTableSystem, TextAlign};
-use nve_date_text::{DateText, StackTextBuf};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{TextAlign as TableTextAlign, Typography};
+use nativeview_abi::ColorRgba;
+use nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem, TextAlign};
+use nativeview_date_text::{DateText, StackTextBuf};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{TextAlign as TableTextAlign, Typography};
 use skia_safe::Paint;
 
-/// `SkiaTableSystem` plugin painting [`DateText`] (`nve.date_text`) strings natively via Skia.
+/// `SkiaTableSystem` plugin painting [`DateText`] (`nv.date_text`) strings natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DateTextSkiaSystem {
     pinned_epoch_s: Option<i64>,
@@ -48,8 +48,8 @@ impl SkiaTableSystem for DateTextSkiaSystem {
         true
     }
 
-    fn watched_slots(&self) -> nve_store::TableSet {
-        nve_store::TableSet(Typography::slot().bit())
+    fn watched_slots(&self) -> nativeview_store::TableSet {
+        nativeview_store::TableSet(Typography::slot().bit())
     }
 
     fn may_be_time_varying(&self) -> bool {

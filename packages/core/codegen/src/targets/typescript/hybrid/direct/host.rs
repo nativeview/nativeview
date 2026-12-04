@@ -79,8 +79,8 @@ pub(crate) fn emit_ts_module_event(
         param_refs.iter().map(|(s, t)| (s.as_str(), *t)).collect();
     let val_param = if ev.params.is_empty() { "_value" } else { "value" };
     writeln!(out, "export function encode{ev_name}({val_param}: {ev_name}): Uint8Array {{");
-    emit_ts_encode_shape(out, "  ", "_nveOut", &shape, &item_slices, spec);
-    writeln!(out, "  return _nveOut;");
+    emit_ts_encode_shape(out, "  ", "_nvOut", &shape, &item_slices, spec);
+    writeln!(out, "  return _nvOut;");
     writeln!(out, "}}");
     writeln!(out);
 
@@ -162,16 +162,16 @@ pub(crate) fn emit_ts_direct_host_dispatcher(
             writeln!(out, "        impl.{mname}({});", locals.join(", "));
             writeln!(out, "        return new Uint8Array(0);");
         } else {
-            writeln!(out, "        const _nveRes = impl.{mname}({});", locals.join(", "));
-            emit_ts_encode_shape(out, "        ", "_nveReply", &reply_shape, &[("_nveRes", ok_ty)], spec);
-            writeln!(out, "        return _nveReply;");
+            writeln!(out, "        const _nvRes = impl.{mname}({});", locals.join(", "));
+            emit_ts_encode_shape(out, "        ", "_nvReply", &reply_shape, &[("_nvRes", ok_ty)], spec);
+            writeln!(out, "        return _nvReply;");
         }
         writeln!(out, "      }}");
     }
     if let Some(ref b) = batch {
         emit_ts_host_wire_batch_case(out, imports, b, spec);
     }
-    writeln!(out, "      default: throw new _nve.DirectError(_nve.ModStatus.Unsupported, `unknown sync method ${{methodId}}`);");
+    writeln!(out, "      default: throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown sync method ${{methodId}}`);");
     writeln!(out, "    }}");
     writeln!(out, "  }};");
 
@@ -191,9 +191,9 @@ pub(crate) fn emit_ts_direct_host_dispatcher(
             writeln!(out, "        await impl.{mname}({});", locals.join(", "));
             writeln!(out, "        return new Uint8Array(0);");
         } else {
-            writeln!(out, "        const _nveRes = await impl.{mname}({});", locals.join(", "));
-            emit_ts_encode_shape(out, "        ", "_nveReply", &reply_shape, &[("_nveRes", ok_ty)], spec);
-            writeln!(out, "        return _nveReply;");
+            writeln!(out, "        const _nvRes = await impl.{mname}({});", locals.join(", "));
+            emit_ts_encode_shape(out, "        ", "_nvReply", &reply_shape, &[("_nvRes", ok_ty)], spec);
+            writeln!(out, "        return _nvReply;");
         }
         writeln!(out, "      }}");
     }
@@ -233,19 +233,19 @@ pub(crate) fn emit_ts_wire_client(
             .collect();
         let item_slices: Vec<(&str, &HybridType)> =
             param_refs.iter().map(|(s, t)| (s.as_str(), *t)).collect();
-        emit_ts_encode_shape(out, "    ", "_nveReq", &req_shape, &item_slices, spec);
+        emit_ts_encode_shape(out, "    ", "_nvReq", &req_shape, &item_slices, spec);
         if method.is_async {
-            writeln!(out, "    if (!this.transport.callAsync) throw new _nve.DirectError(_nve.ModStatus.Unsupported, 'transport has no callAsync');");
-            writeln!(out, "    const _nveResp = await this.transport.callAsync({svc_const}, {mconst}, _nveReq);");
+            writeln!(out, "    if (!this.transport.callAsync) throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'transport has no callAsync');");
+            writeln!(out, "    const _nvResp = await this.transport.callAsync({svc_const}, {mconst}, _nvReq);");
         } else {
-            writeln!(out, "    const _nveResp = this.transport.callSync({svc_const}, {mconst}, _nveReq);");
+            writeln!(out, "    const _nvResp = this.transport.callSync({svc_const}, {mconst}, _nvReq);");
         }
         if matches!(ok_ty, HybridType::Void) {
-            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveVoid", ok_ty, spec);
+            emit_ts_decode_single_shape(out, imports, "    ", "_nvResp", "_nvVoid", ok_ty, spec);
         } else {
-            writeln!(out, "    let _nveOut!: {};", ts_type(ok_ty, imports));
-            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveOut", ok_ty, spec);
-            writeln!(out, "    return _nveOut;");
+            writeln!(out, "    let _nvOut!: {};", ts_type(ok_ty, imports));
+            emit_ts_decode_single_shape(out, imports, "    ", "_nvResp", "_nvOut", ok_ty, spec);
+            writeln!(out, "    return _nvOut;");
         }
         writeln!(out, "  }}");
     }

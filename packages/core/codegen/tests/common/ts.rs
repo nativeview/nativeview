@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::generate_all_abi_files;
+use nativeview_codegen::generate_all_abi_files;
 
 /// The strict `tsconfig.json` compiler options of `host-ts`, over every `.ts` file in the directory.
 pub const STRICT_TSCONFIG: &str = r#"{
@@ -36,12 +36,12 @@ pub const STRICT_TSCONFIG: &str = r#"{
 /// hook (`dir/resolve_host.mjs`) mapping `'@nativeview/host'` to `dir/host_ts_pkg/src/index.ts`.
 pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
     let src = super::workspace_root().join("packages/core/host-ts");
-    let abi_files = generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
+    let abi_files = generate_all_abi_files(nativeview_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host ABI files");
 
     for dst in [
         dir.join("node_modules/@nativeview/host"),
-        dir.join("node_modules/@nve/web"),
+        dir.join("node_modules/@nativeview/web"),
         dir.join("host_ts_pkg"),
     ] {
         super::copy_tree(&src.join("src"), &dst.join("src"));
@@ -65,7 +65,7 @@ pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
 const target = new URL('./host_ts_pkg/src/index.ts', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === '@nativeview/host' || specifier === '@nve/web') {
+    if (specifier === '@nativeview/host' || specifier === '@nativeview/web') {
       return { url: target, shortCircuit: true };
     }
     return nextResolve(specifier, context);
@@ -90,8 +90,8 @@ pub fn run_tsc_no_emit(tsconfig: &Path) {
         c
     } else {
         assert!(
-            std::env::var_os("NVE_REQUIRE_TSC").is_none() && std::env::var_os("CI").is_none(),
-            "`tsc` (or `npx`) is required (NVE_REQUIRE_TSC / CI) but neither was found"
+            std::env::var_os("NV_REQUIRE_TSC").is_none() && std::env::var_os("CI").is_none(),
+            "`tsc` (or `npx`) is required (NV_REQUIRE_TSC / CI) but neither was found"
         );
         eprintln!("SKIP: neither `tsc` nor `npx` found");
         return;

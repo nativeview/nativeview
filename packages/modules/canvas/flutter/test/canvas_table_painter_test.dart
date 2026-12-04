@@ -4,9 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_canvas_flutter/nve_canvas_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
+import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 
 Uint8List _wordsToBytes(List<int> words) {
   final out = Uint8List(words.length * 4);
@@ -33,41 +33,41 @@ class _DrawListEncoder {
   void _f32(double v) => _bytes.add((ByteData(4)..setFloat32(0, v, Endian.little)).buffer.asUint8List());
 
   void clear(int rgba) {
-    _u32(NveDrawOpcode.clear);
+    _u32(NvDrawOpcode.clear);
     _u32(rgba);
     _opCount++;
   }
 
   void fillRect(double x, double y, double w, double h, int rgba) {
-    _u32(NveDrawOpcode.fillRect);
+    _u32(NvDrawOpcode.fillRect);
     _f32(x); _f32(y); _f32(w); _f32(h);
     _u32(rgba);
     _opCount++;
   }
 
   void fillRoundedRect(double x, double y, double w, double h, double radius, int rgba) {
-    _u32(NveDrawOpcode.fillRoundedRect);
+    _u32(NvDrawOpcode.fillRoundedRect);
     _f32(x); _f32(y); _f32(w); _f32(h); _f32(radius);
     _u32(rgba);
     _opCount++;
   }
 
   void fillCircle(double cx, double cy, double radius, int rgba) {
-    _u32(NveDrawOpcode.fillCircle);
+    _u32(NvDrawOpcode.fillCircle);
     _f32(cx); _f32(cy); _f32(radius);
     _u32(rgba);
     _opCount++;
   }
 
   void strokeLine(double x0, double y0, double x1, double y1, double width, int rgba) {
-    _u32(NveDrawOpcode.strokeLine);
+    _u32(NvDrawOpcode.strokeLine);
     _f32(x0); _f32(y0); _f32(x1); _f32(y1); _f32(width);
     _u32(rgba);
     _opCount++;
   }
 
   void strokePolyline(List<(double, double)> points, double width, int rgba) {
-    _u32(NveDrawOpcode.strokePolyline);
+    _u32(NvDrawOpcode.strokePolyline);
     _f32(width);
     _u32(rgba);
     _u32(points.length);
@@ -78,13 +78,13 @@ class _DrawListEncoder {
   }
 
   void clipRect(double x, double y, double w, double h) {
-    _u32(NveDrawOpcode.clipRect);
+    _u32(NvDrawOpcode.clipRect);
     _f32(x); _f32(y); _f32(w); _f32(h);
     _opCount++;
   }
 
   void restoreClip() {
-    _u32(NveDrawOpcode.restoreClip);
+    _u32(NvDrawOpcode.restoreClip);
     _opCount++;
   }
 
@@ -95,7 +95,7 @@ class _DrawListEncoder {
   }
 }
 
-NveSceneTree _canvasScene({required int resourceId, int slot = 18, bool setPrimary = true}) {
+NvSceneTree _canvasScene({required int resourceId, int slot = 18, bool setPrimary = true}) {
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
   final canvasNode = b.node(const Rect.fromLTWH(10, 10, 50, 50), parent: root);
@@ -109,7 +109,7 @@ NveSceneTree _canvasScene({required int resourceId, int slot = 18, bool setPrima
 }
 
 void main() {
-  group('NveDrawListPainter & NveCanvasTablePainter', () {
+  group('NvDrawListPainter & NvCanvasTablePainter', () {
     test('paints all 8 opcodes accurately onto Flutter Canvas from flat word payloads', () async {
       final enc = _DrawListEncoder()
         ..clear(packRgba(10, 20, 30, 255))
@@ -125,9 +125,9 @@ void main() {
 
       final bytes = enc.finish();
       expect(bytes.length, 56 * 4);
-      final painter = NveDrawListPainter();
+      final painter = NvDrawListPainter();
 
-      final validation = NveDrawListPainter.validate(bytes);
+      final validation = NvDrawListPainter.validate(bytes);
       expect(validation.isOk, isTrue);
       expect(validation.opCount, 10);
 
@@ -150,12 +150,12 @@ void main() {
       expect(pixelAt(rgba, 96, 55, 80), (10, 20, 30, 255));
       expect(pixelAt(rgba, 96, 78, 80), (56, 189, 248, 255));
 
-      final retiredAttrBytes = Uint8List.fromList(utf8.encode('nve-draw1;b64,${base64.encode(bytes)}'));
-      expect(NveDrawListPainter.validate(retiredAttrBytes).isOk, isFalse);
+      final retiredAttrBytes = Uint8List.fromList(utf8.encode('nv-draw1;b64,${base64.encode(bytes)}'));
+      expect(NvDrawListPainter.validate(retiredAttrBytes).isOk, isFalse);
 
       final padded = Uint8List(bytes.length + 6)..setRange(3, 3 + bytes.length, bytes);
       final sliced = Uint8List.sublistView(padded, 3, 3 + bytes.length);
-      expect(NveDrawListPainter.validate(sliced).opCount, 10);
+      expect(NvDrawListPainter.validate(sliced).opCount, 10);
       final rgbaSliced = await rasterize(96, 96, (Canvas canvas) {
         expect(painter.paint(canvas, const Rect.fromLTWH(0, 0, 96, 96), sliced).isOk, isTrue);
       });
@@ -175,54 +175,54 @@ void main() {
 
       final expected = _wordsToBytes(<int>[
         4,
-        NveDrawOpcode.clear, red,
-        NveDrawOpcode.fillRect, _f32Bits(1.5), _f32Bits(2.5), _f32Bits(10.0), _f32Bits(20.0), blue,
-        NveDrawOpcode.strokePolyline, _f32Bits(2.0), green, 1, _f32Bits(3.0), _f32Bits(4.0),
-        NveDrawOpcode.restoreClip,
+        NvDrawOpcode.clear, red,
+        NvDrawOpcode.fillRect, _f32Bits(1.5), _f32Bits(2.5), _f32Bits(10.0), _f32Bits(20.0), blue,
+        NvDrawOpcode.strokePolyline, _f32Bits(2.0), green, 1, _f32Bits(3.0), _f32Bits(4.0),
+        NvDrawOpcode.restoreClip,
       ]);
       expect(encoded, equals(expected));
 
       final empty = _DrawListEncoder().finish();
       expect(empty, equals(Uint8List(4)));
-      expect(NveDrawListPainter.validate(empty).isOk, isTrue);
-      expect(NveDrawListPainter.validate((_DrawListEncoder()..strokePolyline(const [], 2.0, red)).finish()).isOk, isTrue);
+      expect(NvDrawListPainter.validate(empty).isOk, isTrue);
+      expect(NvDrawListPainter.validate((_DrawListEncoder()..strokePolyline(const [], 2.0, red)).finish()).isOk, isTrue);
     });
 
     test('rejects truncated, unaligned, legacy, non-finite, negative, oversized, and trailing buffers', () {
       for (var n = 0; n < 4; n++) {
-        expect(NveDrawListPainter.validate(Uint8List(n)).errorCode, NveDrawListErrorCode.truncated);
+        expect(NvDrawListPainter.validate(Uint8List(n)).errorCode, NvDrawListErrorCode.truncated);
       }
-      final legacy = Uint8List.fromList(<int>[...ascii.encode('NVE_DRAW1'), 1, 0, 0, 0, 0, 0]);
-      expect(NveDrawListPainter.validate(legacy).errorCode, NveDrawListErrorCode.opCountExceedsLimit);
-      expect(NveDrawListPainter.validate(_wordsToBytes(<int>[nveDrawMaxOps + 1])).errorCode, NveDrawListErrorCode.opCountExceedsLimit);
-      expect(NveDrawListPainter.validate(_wordsToBytes(<int>[100])).errorCode, NveDrawListErrorCode.truncated);
-      expect(NveDrawListPainter.validate(Uint8List.fromList(<int>[1, 0, 0, 0, 8, 0])).errorCode, NveDrawListErrorCode.truncated);
+      final legacy = Uint8List.fromList(<int>[...ascii.encode('NV_DRAW1'), 1, 0, 0, 0, 0, 0]);
+      expect(NvDrawListPainter.validate(legacy).errorCode, NvDrawListErrorCode.opCountExceedsLimit);
+      expect(NvDrawListPainter.validate(_wordsToBytes(<int>[nvDrawMaxOps + 1])).errorCode, NvDrawListErrorCode.opCountExceedsLimit);
+      expect(NvDrawListPainter.validate(_wordsToBytes(<int>[100])).errorCode, NvDrawListErrorCode.truncated);
+      expect(NvDrawListPainter.validate(Uint8List.fromList(<int>[1, 0, 0, 0, 8, 0])).errorCode, NvDrawListErrorCode.truncated);
 
       for (final badOp in <int>[0, 9, 99, 0x00010001]) {
-        expect(NveDrawListPainter.validate(_wordsToBytes(<int>[1, badOp])).errorCode, NveDrawListErrorCode.unknownOpcode);
+        expect(NvDrawListPainter.validate(_wordsToBytes(<int>[1, badOp])).errorCode, NvDrawListErrorCode.unknownOpcode);
       }
-      expect(NveDrawListPainter.validate(_wordsToBytes(<int>[1, NveDrawOpcode.clear])).errorCode, NveDrawListErrorCode.truncated);
-      expect(NveDrawListPainter.validate((_DrawListEncoder()..fillRect(double.nan, 0, 10, 10, packRgba(255, 0, 0))).finish()).errorCode,
-          NveDrawListErrorCode.nonFiniteFloat);
-      expect(NveDrawListPainter.validate((_DrawListEncoder()..fillRoundedRect(0, 0, 10, 10, double.infinity, packRgba(255, 0, 0))).finish()).errorCode,
-          NveDrawListErrorCode.nonFiniteFloat);
-      expect(NveDrawListPainter.validate((_DrawListEncoder()..fillCircle(0, double.negativeInfinity, 5, packRgba(255, 0, 0))).finish()).errorCode,
-          NveDrawListErrorCode.nonFiniteFloat);
-      expect(NveDrawListPainter.validate((_DrawListEncoder()..fillCircle(0, 0, -1.0, packRgba(255, 0, 0))).finish()).errorCode,
-          NveDrawListErrorCode.negativeFloat);
-      expect(NveDrawListPainter.validate((_DrawListEncoder()..fillCircle(0, 0, -0.0, packRgba(255, 0, 0))).finish()).isOk, isTrue);
+      expect(NvDrawListPainter.validate(_wordsToBytes(<int>[1, NvDrawOpcode.clear])).errorCode, NvDrawListErrorCode.truncated);
+      expect(NvDrawListPainter.validate((_DrawListEncoder()..fillRect(double.nan, 0, 10, 10, packRgba(255, 0, 0))).finish()).errorCode,
+          NvDrawListErrorCode.nonFiniteFloat);
+      expect(NvDrawListPainter.validate((_DrawListEncoder()..fillRoundedRect(0, 0, 10, 10, double.infinity, packRgba(255, 0, 0))).finish()).errorCode,
+          NvDrawListErrorCode.nonFiniteFloat);
+      expect(NvDrawListPainter.validate((_DrawListEncoder()..fillCircle(0, double.negativeInfinity, 5, packRgba(255, 0, 0))).finish()).errorCode,
+          NvDrawListErrorCode.nonFiniteFloat);
+      expect(NvDrawListPainter.validate((_DrawListEncoder()..fillCircle(0, 0, -1.0, packRgba(255, 0, 0))).finish()).errorCode,
+          NvDrawListErrorCode.negativeFloat);
+      expect(NvDrawListPainter.validate((_DrawListEncoder()..fillCircle(0, 0, -0.0, packRgba(255, 0, 0))).finish()).isOk, isTrue);
 
-      final badPoly = _wordsToBytes(<int>[1, NveDrawOpcode.strokePolyline, _f32Bits(2.0), packRgba(255, 255, 255), nveDrawMaxPolylinePoints + 1]);
-      expect(NveDrawListPainter.validate(badPoly).errorCode, NveDrawListErrorCode.polylinePointCountExceedsLimit);
+      final badPoly = _wordsToBytes(<int>[1, NvDrawOpcode.strokePolyline, _f32Bits(2.0), packRgba(255, 255, 255), nvDrawMaxPolylinePoints + 1]);
+      expect(NvDrawListPainter.validate(badPoly).errorCode, NvDrawListErrorCode.polylinePointCountExceedsLimit);
 
       final valid = (_DrawListEncoder()..clear(packRgba(0, 0, 0))).finish();
-      expect(NveDrawListPainter.validate(Uint8List.fromList(<int>[...valid, 0xAA, 0xBB])).errorCode, NveDrawListErrorCode.trailingBytes);
+      expect(NvDrawListPainter.validate(Uint8List.fromList(<int>[...valid, 0xAA, 0xBB])).errorCode, NvDrawListErrorCode.trailingBytes);
 
-      final painter = NveDrawListPainter();
+      final painter = NvDrawListPainter();
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
       final unbalancedEnc = _DrawListEncoder()..restoreClip();
-      for (var i = 0; i < nveDrawMaxClipDepth + 5; i++) {
+      for (var i = 0; i < nvDrawMaxClipDepth + 5; i++) {
         unbalancedEnc.clipRect(0, 0, 10, 10);
       }
       final beforeCount = canvas.getSaveCount();
@@ -233,7 +233,7 @@ void main() {
 
     test('tracks overflowClipDepth past 64 nested clips', () async {
       final enc = _DrawListEncoder()..clear(packRgba(0, 0, 0, 255));
-      for (var i = 0; i < nveDrawMaxClipDepth - 1; i++) {
+      for (var i = 0; i < nvDrawMaxClipDepth - 1; i++) {
         enc.clipRect(0, 0, 96, 96);
       }
       enc
@@ -246,7 +246,7 @@ void main() {
         ..restoreClip()
         ..fillRect(30, 30, 20, 20, packRgba(0, 0, 255, 255));
 
-      final painter = NveDrawListPainter();
+      final painter = NvDrawListPainter();
       final rgba = await rasterize(96, 96, (Canvas canvas) {
         final before = canvas.getSaveCount();
         expect(painter.paint(canvas, const Rect.fromLTWH(0, 0, 96, 96), enc.finish()).isOk, isTrue);
@@ -257,9 +257,9 @@ void main() {
       expect(pixelAt(rgba, 96, 40, 40), (0, 0, 255, 255));
     });
 
-    test('NveCanvasTablePainter draws the draw-list payload through NveScenePainter', () async {
+    test('NvCanvasTablePainter draws the draw-list payload through NvScenePainter', () async {
       final payload = (_DrawListEncoder()..fillRect(0, 0, 50, 50, packRgba(255, 0, 0))).finish();
-      final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[NveCanvasTablePainter()]);
+      final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[NvCanvasTablePainter()]);
       final resources = InMemorySceneResources({7: (CanvasTable.drawListResourceKind, payload)});
 
       final px = await rasterize(
@@ -284,9 +284,9 @@ void main() {
       final bare = await rasterize(
         100,
         100,
-        (c) => NveScenePainter().paint(c, _canvasScene(resourceId: 7), Offset.zero, resources: resources),
+        (c) => NvScenePainter().paint(c, _canvasScene(resourceId: 7), Offset.zero, resources: resources),
       );
-      expect(pixelAt(bare, 100, 30, 30).$4, 0, reason: 'bare NveScenePainter has zero built-in canvas knowledge');
+      expect(pixelAt(bare, 100, 30, 30).$4, 0, reason: 'bare NvScenePainter has zero built-in canvas knowledge');
       scenePainter.dispose();
     });
   });

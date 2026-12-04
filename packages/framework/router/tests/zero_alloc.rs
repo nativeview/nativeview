@@ -1,16 +1,16 @@
-//! Zero-allocation heap-guard suite for `nve-router` hot paths.
+//! Zero-allocation heap-guard suite for `nativeview-router` hot paths.
 
 use std::borrow::Cow;
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_router::{
+use nativeview_router::{
     decode_nav_packet_ref, encode_nav_packet_into, is_unreserved, percent_decode, percent_encode,
     percent_encode_into, split_uri, NavDecodeError, NavPacketRef, NavigationAction, RawQueryIter,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

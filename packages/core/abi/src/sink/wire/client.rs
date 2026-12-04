@@ -1,18 +1,18 @@
 //! Generic zero-waste `ByteTransport` client core ([`WireClientCore`]) and wire dispatcher
 //! encode/decode helpers lifted out of generated `pub mod wire` modules.
 
-use nve_codec::{
+use nativeview_codec::{
     call_sync_decode, try_with_stack_writer, try_write_fixed, with_stack_writer, ByteSink,
-    ByteTransport, CodecError, NveDecode, SliceWriter, StackWriter, TransportDoneFn,
+    ByteTransport, CodecError, NvDecode, SliceWriter, StackWriter, TransportDoneFn,
     TransportError,
 };
 
 use super::super::batch::{
-    BatchError, NVE_DIRECT_BATCH_NO_OP_INDEX, NVE_DIRECT_METHOD_SUBMIT_BATCH,
+    BatchError, NV_DIRECT_BATCH_NO_OP_INDEX, NV_DIRECT_METHOD_SUBMIT_BATCH,
 };
 use super::super::batch::call::{decode_wire_batch_reply, write_wire_batch_err};
 use super::super::batch::replies::BatchReplyTable;
-use super::super::direct::NveModStatus;
+use super::super::direct::NvModStatus;
 
 /// Generic core of every generated `wire::Wire<Name>Client<T>`.
 pub struct WireClientCore<T: ByteTransport, const SERVICE_ID: u32> {
@@ -213,7 +213,7 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
         match call_sync_decode(
             &self.transport,
             SERVICE_ID,
-            NVE_DIRECT_METHOD_SUBMIT_BATCH,
+            NV_DIRECT_METHOD_SUBMIT_BATCH,
             cmds,
             move |reply| {
                 Ok(decode_wire_batch_reply(
@@ -225,7 +225,7 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
             },
         ) {
             Ok(inner) => inner,
-            Err(te) => Err(BatchError::protocol(NveModStatus::from(te))),
+            Err(te) => Err(BatchError::protocol(NvModStatus::from(te))),
         }
     }
 
@@ -233,7 +233,7 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
     #[inline]
     pub fn submit_batch_with<R, E>(
         &self,
-        cmds: Result<&[u8], NveModStatus>,
+        cmds: Result<&[u8], NvModStatus>,
         batch_gen: u32,
         expected_replies: u32,
         has_string_err: bool,
@@ -255,7 +255,7 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
     #[inline]
     pub fn submit_batch_void<E>(
         &self,
-        cmds: Result<&[u8], NveModStatus>,
+        cmds: Result<&[u8], NvModStatus>,
         has_string_err: bool,
         map_op_err: impl FnOnce(i32, Option<String>) -> Option<E>,
     ) -> Result<(), BatchError<E>> {
@@ -267,7 +267,7 @@ impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
             if ok_bytes.is_empty() {
                 Ok(())
             } else {
-                Err(BatchError::protocol(NveModStatus::Codec))
+                Err(BatchError::protocol(NvModStatus::Codec))
             }
         })
     }
@@ -312,9 +312,9 @@ pub fn wire_decode_opt_raw_bytes(slice: &[u8]) -> Result<Option<Vec<u8>>, Transp
         .map_err(TransportError::Codec)
 }
 
-/// Decodes one `T: NveDecode` consuming the entire slice.
+/// Decodes one `T: NvDecode` consuming the entire slice.
 #[inline]
-pub fn wire_decode_exact<T: NveDecode>(slice: &[u8]) -> Result<T, TransportError> {
+pub fn wire_decode_exact<T: NvDecode>(slice: &[u8]) -> Result<T, TransportError> {
     T::decode_exact(slice).map_err(TransportError::Codec)
 }
 
@@ -449,7 +449,7 @@ fn write_batch_err_frame<E>(
 ) -> Result<(), TransportError> {
     match err {
         BatchError::Protocol { op_index, status } => write_wire_batch_err(
-            op_index.unwrap_or(NVE_DIRECT_BATCH_NO_OP_INDEX),
+            op_index.unwrap_or(NV_DIRECT_BATCH_NO_OP_INDEX),
             status.as_i32(),
             None,
             on_reply,
@@ -459,15 +459,15 @@ fn write_batch_err_frame<E>(
             write_wire_batch_err(index, code, msg, on_reply)
         }
         BatchError::WrongBatch => write_wire_batch_err(
-            NVE_DIRECT_BATCH_NO_OP_INDEX,
-            NveModStatus::Codec.as_i32(),
+            NV_DIRECT_BATCH_NO_OP_INDEX,
+            NvModStatus::Codec.as_i32(),
             None,
             on_reply,
         ),
     }
 }
 
-/// Dispatches a reply-bearing `NVE_DIRECT_METHOD_SUBMIT_BATCH` wire frame (`[0, replies...]` vs `[1, ...]`).
+/// Dispatches a reply-bearing `NV_DIRECT_METHOD_SUBMIT_BATCH` wire frame (`[0, replies...]` vs `[1, ...]`).
 #[inline]
 pub fn wire_dispatch_batch_replies<E>(
     on_reply: impl FnOnce(&[u8]),
@@ -519,7 +519,7 @@ pub fn wire_dispatch_batch_replies<E>(
     }
 }
 
-/// Dispatches a void-only `NVE_DIRECT_METHOD_SUBMIT_BATCH` wire frame (`[0]` vs `[1, ...]`).
+/// Dispatches a void-only `NV_DIRECT_METHOD_SUBMIT_BATCH` wire frame (`[0]` vs `[1, ...]`).
 #[inline]
 pub fn wire_dispatch_batch_void<E>(
     on_reply: impl FnOnce(&[u8]),

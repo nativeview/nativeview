@@ -1,7 +1,7 @@
-name: nve_svg_flutter
+name: nativeview_svg_flutter
 description: >-
-  Flutter nve.svg module leaf: NveSvgTablePainter and NveSvgPicturePainter painting
-  nve.res.svg_picture vector paths via dart:ui Canvas and generated SvgTable specs.
+  Flutter nv.svg module leaf: NvSvgTablePainter and NvSvgPicturePainter painting
+  nv.res.svg_picture vector paths via dart:ui Canvas and generated SvgTable specs.
 version: 0.1.0
 publish_to: none
 
@@ -12,15 +12,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
-  nve_svg_dart:
+  nativeview_svg_dart:
     path: ../dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

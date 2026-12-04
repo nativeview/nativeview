@@ -1,12 +1,12 @@
 //! End to end on a real `DioxusSurface`: lowered Tier-1 messages must leave the store exactly as
 //! a fresh render of the edited source does, touching only the targeted node.
 
-use nve_tables::TestIdExt;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify, FrameId, SurfaceId};
-use nve_tables::interaction::CursorKind;
-use nve_tables::tables::{Interaction, Layout, TextContent, Typography, Visual};
-use nve_dioxus::prelude::*;
-use nve_store::{NodeId, NodeStore};
+use nativeview_tables::TestIdExt;
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, FrameId, SurfaceId};
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::tables::{Interaction, Layout, TextContent, Typography, Visual};
+use nativeview_dioxus::prelude::*;
+use nativeview_store::{NodeId, NodeStore};
 
 use super::super::DiffOutcome;
 use super::diff_rsx_source;
@@ -174,18 +174,18 @@ fn end_to_end_rsx_diff_binary_row_patch_hits_untagged_element_and_for_loop() {
     let footer = kids[4];
     assert_eq!(
         surface.store().try_row::<Layout>(header).unwrap().padding_top(),
-        nve_store::Length::points(22.0)
+        nativeview_store::Length::points(22.0)
     );
     assert!((surface.store().try_row::<Visual>(header).unwrap().opacity() - 0.6).abs() < 1e-5);
     for &loop_item in &kids[1..4] {
         assert_eq!(
             surface.store().try_row::<Layout>(loop_item).unwrap().padding_top(),
-            nve_store::Length::points(16.0)
+            nativeview_store::Length::points(16.0)
         );
     }
     assert_eq!(
         surface.store().try_row::<Layout>(footer).unwrap().padding_top(),
-        nve_store::Length::points(28.0)
+        nativeview_store::Length::points(28.0)
     );
     let header_text_el = surface.store().children(header)[0];
     let header_text_leaf = surface.store().children(header_text_el)[0];
@@ -199,7 +199,7 @@ app_with_source!(typed_style_before, TYPED_BEFORE, {
     view {
         view {
             test_id: "card",
-            nve_style: TypedStyle::col()
+            nv_style: TypedStyle::col()
                 .width_pct(50.0)
                 .padding_xy(10.0, 6.0)
                 .bg(ColorRgba::rgb(15, 23, 42))
@@ -210,7 +210,7 @@ app_with_source!(typed_style_before, TYPED_BEFORE, {
                 .cursor(CursorKind::Pointer),
             text {
                 test_id: "card-text",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .color(ColorRgba::rgb(248, 250, 252))
                     .font_size(14.0)
                     .font_weight(500),
@@ -224,7 +224,7 @@ app_with_source!(typed_style_after, TYPED_AFTER, {
     view {
         view {
             test_id: "card",
-            nve_style: TypedStyle::col()
+            nv_style: TypedStyle::col()
                 .width_pct(80.0)
                 .padding_xy(20.0, 12.0)
                 .bg(ColorRgba::rgb(37, 99, 235))
@@ -235,7 +235,7 @@ app_with_source!(typed_style_after, TYPED_AFTER, {
                 .cursor(CursorKind::Grab),
             text {
                 test_id: "card-text",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .color(ColorRgba::rgb(255, 255, 255))
                     .font_size(18.0)
                     .font_weight(700),
@@ -246,11 +246,11 @@ app_with_source!(typed_style_after, TYPED_AFTER, {
 });
 
 #[test]
-fn nve_style_builder_chain_tier1_patch_matches_fresh_render_on_dioxus_surface() {
+fn nv_style_builder_chain_tier1_patch_matches_fresh_render_on_dioxus_surface() {
     let DiffOutcome::Tier1Patch { patch, messages } =
         diff_rsx_source("typed_card.rs", TYPED_BEFORE, TYPED_AFTER, 2)
     else {
-        panic!("expected Tier1Patch for real nve_style TypedStyle builder chain edit");
+        panic!("expected Tier1Patch for real nv_style TypedStyle builder chain edit");
     };
     assert_eq!(patch.attr_changes.len(), 13);
     assert_eq!(patch.text_changes.len(), 1);

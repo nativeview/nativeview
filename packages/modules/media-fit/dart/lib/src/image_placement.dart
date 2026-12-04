@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
-import 'nve_media_fit_values.generated.dart';
+import 'nv_media_fit_values.generated.dart';
 
 /// Pure-Dart axis-aligned rectangle (zero `dart:ui` / Flutter dependency).
-final class NveMediaRect {
-  const NveMediaRect.fromLTWH(this.left, this.top, this.width, this.height);
+final class NvMediaRect {
+  const NvMediaRect.fromLTWH(this.left, this.top, this.width, this.height);
 
   final double left;
   final double top;
@@ -16,7 +16,7 @@ final class NveMediaRect {
 
   @override
   bool operator ==(Object other) =>
-      other is NveMediaRect &&
+      other is NvMediaRect &&
       other.left == left &&
       other.top == top &&
       other.width == width &&
@@ -26,7 +26,7 @@ final class NveMediaRect {
   int get hashCode => Object.hash(left, top, width, height);
 
   @override
-  String toString() => 'NveMediaRect($left, $top, $width, $height)';
+  String toString() => 'NvMediaRect($left, $top, $width, $height)';
 }
 
 /// Computes aspect-preserving target dimensions for scaling `(natW, natH)` down to `maxEdge`
@@ -56,35 +56,35 @@ final class NveMediaRect {
   return (scaleAxis(natW, natH), maxEdge);
 }
 
-/// Resolved sampling mode matching Rust `nve_media_fit::ResolvedSampling`.
-enum NveResolvedSampling { nearest, linear, trilinear, cubic }
+/// Resolved sampling mode matching Rust `nativeview_media_fit::ResolvedSampling`.
+enum NvResolvedSampling { nearest, linear, trilinear, cubic }
 
-/// Resolves semantic [NveImageSampling] intent into a concrete sampling mode.
-NveResolvedSampling resolveSamplingMode(
+/// Resolves semantic [NvImageSampling] intent into a concrete sampling mode.
+NvResolvedSampling resolveSamplingMode(
   int sampling, {
   required bool isExact,
   required bool isMinifying,
 }) {
-  if (sampling == NveImageSampling.nearest) return NveResolvedSampling.nearest;
-  if (sampling == NveImageSampling.linear) return NveResolvedSampling.linear;
-  if (isExact) return NveResolvedSampling.nearest;
-  if (isMinifying) return NveResolvedSampling.trilinear;
-  return sampling == NveImageSampling.high
-      ? NveResolvedSampling.cubic
-      : NveResolvedSampling.linear;
+  if (sampling == NvImageSampling.nearest) return NvResolvedSampling.nearest;
+  if (sampling == NvImageSampling.linear) return NvResolvedSampling.linear;
+  if (isExact) return NvResolvedSampling.nearest;
+  if (isMinifying) return NvResolvedSampling.trilinear;
+  return sampling == NvImageSampling.high
+      ? NvResolvedSampling.cubic
+      : NvResolvedSampling.linear;
 }
 
 /// Exact source-crop and destination placement for painting an image into a box.
-final class NveImagePlacement {
-  const NveImagePlacement({required this.srcRect, required this.dstRect});
+final class NvImagePlacement {
+  const NvImagePlacement({required this.srcRect, required this.dstRect});
 
-  final NveMediaRect srcRect;
-  final NveMediaRect dstRect;
+  final NvMediaRect srcRect;
+  final NvMediaRect dstRect;
 
   /// Computes source and destination rectangles for `(imgW, imgH)` inside `dstBounds`
-  /// under a generated [NveImageFit] constant (`cover`, `contain`, `fill`, `none`, `scaleDown`).
-  static NveImagePlacement? compute(
-    NveMediaRect dstBounds,
+  /// under a generated [NvImageFit] constant (`cover`, `contain`, `fill`, `none`, `scaleDown`).
+  static NvImagePlacement? compute(
+    NvMediaRect dstBounds,
     double imgW,
     double imgH,
     int fit,
@@ -103,31 +103,31 @@ final class NveImagePlacement {
     }
     final dw = dstBounds.width;
     final dh = dstBounds.height;
-    final effectiveFit = fit == NveImageFit.scaleDown
-        ? (imgW > dw || imgH > dh ? NveImageFit.contain : NveImageFit.none)
+    final effectiveFit = fit == NvImageFit.scaleDown
+        ? (imgW > dw || imgH > dh ? NvImageFit.contain : NvImageFit.none)
         : fit;
 
-    final NveImagePlacement candidate;
+    final NvImagePlacement candidate;
     switch (effectiveFit) {
-      case NveImageFit.fill:
-        candidate = NveImagePlacement(
-          srcRect: NveMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
+      case NvImageFit.fill:
+        candidate = NvImagePlacement(
+          srcRect: NvMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
           dstRect: dstBounds,
         );
-      case NveImageFit.contain:
+      case NvImageFit.contain:
         final scale = math.min(dw / imgW, dh / imgH);
         final outW = math.max(0.0, imgW * scale);
         final outH = math.max(0.0, imgH * scale);
-        candidate = NveImagePlacement(
-          srcRect: NveMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
-          dstRect: NveMediaRect.fromLTWH(
+        candidate = NvImagePlacement(
+          srcRect: NvMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
+          dstRect: NvMediaRect.fromLTWH(
             dstBounds.left + (dw - outW) * 0.5,
             dstBounds.top + (dh - outH) * 0.5,
             outW,
             outH,
           ),
         );
-      case NveImageFit.none:
+      case NvImageFit.none:
         final unclippedLeft = dstBounds.left + (dw - imgW) * 0.5;
         final unclippedTop = dstBounds.top + (dh - imgH) * 0.5;
         final clipLeft = math.max(unclippedLeft, dstBounds.left);
@@ -135,23 +135,23 @@ final class NveImagePlacement {
         final visW = math.min(unclippedLeft + imgW, dstBounds.right) - clipLeft;
         final visH = math.min(unclippedTop + imgH, dstBounds.bottom) - clipTop;
         if (!(visW > 0.0 && visH > 0.0) || !visW.isFinite || !visH.isFinite) return null;
-        candidate = NveImagePlacement(
-          srcRect: NveMediaRect.fromLTWH(
+        candidate = NvImagePlacement(
+          srcRect: NvMediaRect.fromLTWH(
             (clipLeft - unclippedLeft).clamp(0.0, imgW).toDouble(),
             (clipTop - unclippedTop).clamp(0.0, imgH).toDouble(),
             math.min(visW, imgW),
             math.min(visH, imgH),
           ),
-          dstRect: NveMediaRect.fromLTWH(clipLeft, clipTop, visW, visH),
+          dstRect: NvMediaRect.fromLTWH(clipLeft, clipTop, visW, visH),
         );
-      case NveImageFit.cover:
+      case NvImageFit.cover:
       default:
         final scale = math.max(dw / imgW, dh / imgH);
         if (!scale.isFinite || scale <= 0.0) return null;
         final srcW = (dw / scale).clamp(0.0, imgW).toDouble();
         final srcH = (dh / scale).clamp(0.0, imgH).toDouble();
-        candidate = NveImagePlacement(
-          srcRect: NveMediaRect.fromLTWH((imgW - srcW) * 0.5, (imgH - srcH) * 0.5, srcW, srcH),
+        candidate = NvImagePlacement(
+          srcRect: NvMediaRect.fromLTWH((imgW - srcW) * 0.5, (imgH - srcH) * 0.5, srcW, srcH),
           dstRect: dstBounds,
         );
     }
@@ -171,7 +171,7 @@ final class NveImagePlacement {
   }
 
   /// Computes unclipped destination rect relative to `(0, 0, dw, dh)` for natural `(nw, nh)`.
-  static NveMediaRect? unclippedDestRect(
+  static NvMediaRect? unclippedDestRect(
     double dw,
     double dh,
     double nw,
@@ -189,13 +189,13 @@ final class NveImagePlacement {
       return null;
     }
     final (double w, double h) = switch (fit) {
-      NveImageFit.fill => (dw, dh),
-      NveImageFit.contain => () {
+      NvImageFit.fill => (dw, dh),
+      NvImageFit.contain => () {
           final s = math.min(dw / nw, dh / nh);
           return (nw * s, nh * s);
         }(),
-      NveImageFit.none => (nw, nh),
-      NveImageFit.scaleDown => () {
+      NvImageFit.none => (nw, nh),
+      NvImageFit.scaleDown => () {
           final s = math.min(math.min(dw / nw, dh / nh), 1.0);
           return (nw * s, nh * s);
         }(),
@@ -207,6 +207,6 @@ final class NveImagePlacement {
     final x = (dw - w) * 0.5;
     final y = (dh - h) * 0.5;
     if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite) return null;
-    return NveMediaRect.fromLTWH(x, y, w, h);
+    return NvMediaRect.fromLTWH(x, y, w, h);
   }
 }

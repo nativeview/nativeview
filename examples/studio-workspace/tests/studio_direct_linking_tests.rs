@@ -1,4 +1,4 @@
-//! Studio Slice 1 Direct-FFI `nve-linking`: the queued launch URL, live URL events, and the external URL guard.
+//! Studio Slice 1 Direct-FFI `nativeview-linking`: the queued launch URL, live URL events, and the external URL guard.
 
 #![cfg(all(
     feature = "filesystem",
@@ -14,15 +14,15 @@ use direct_services::*;
 #[test]
 fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_without_duplicates() {
     register_studio_tables();
-    let default_env = nve_studio_workspace::StudioSystemEnv::default();
+    let default_env = nativeview_studio_workspace::StudioSystemEnv::default();
     let host = FullMockDirectEnv::new(default_env.theme, default_env.locale);
     let view = |m: &StudioWorkspaceModule| m.state_snapshot().current.active_view;
     let queue_empty = |h: &FullMockDirectEnv| h.linking.take_pending_url().unwrap().is_none();
 
     // Cold start: launch URL plus a second URL arrive before any binding; bind drains both FIFO.
-    host.linking.enqueue_launch_url("nve-studio://doc/2")
+    host.linking.enqueue_launch_url("nv-studio://doc/2")
         .expect("launch url");
-    host.linking.enqueue_url("nve-studio://channel/engineering").expect("enqueue");
+    host.linking.enqueue_url("nv-studio://channel/engineering").expect("enqueue");
     let mut module = headless_module(SurfaceId::ROOT);
     module.bind_direct_host(Some(host.direct_env()));
     assert_eq!(view(&module), ActiveView::ChannelEngineering, "both URLs applied in order");
@@ -32,27 +32,27 @@ fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_witho
     render_module_frame(&mut module, &mut rep, 1);
 
     // Two URLs coalesce into one drain; the second wake-up finds nothing (no duplicate routing).
-    host.linking.enqueue_url("nve-studio://channel/design").expect("enqueue");
-    host.linking.enqueue_url("nve-studio://doc/2").expect("enqueue");
-    assert!(module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
+    host.linking.enqueue_url("nv-studio://channel/design").expect("enqueue");
+    host.linking.enqueue_url("nv-studio://doc/2").expect("enqueue");
+    assert!(module.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
     assert_eq!(view(&module), ActiveView::Docs);
-    assert!(!module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
-    assert!(!module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
+    assert!(!module.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
+    assert!(!module.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
     assert_eq!(view(&module), ActiveView::Docs, "stale payloads must never re-route");
 
     // URLs queued while unbound survive and are applied exactly once on rebind.
     module.bind_direct_host(None);
-    host.linking.enqueue_url("nve-studio://channel/design").expect("enqueue");
+    host.linking.enqueue_url("nv-studio://channel/design").expect("enqueue");
     module.bind_direct_host(Some(host.direct_env()));
     assert_eq!(view(&module), ActiveView::ChannelDesign);
     assert!(queue_empty(&host));
 
     // Overflowing burst: the host keeps the newest MAX_PENDING_URLS; one bounded drain empties it.
     for _ in 0..MAX_PENDING_URLS {
-        host.linking.enqueue_url("nve-studio://doc/2").expect("enqueue");
+        host.linking.enqueue_url("nv-studio://doc/2").expect("enqueue");
     }
-    host.linking.enqueue_url("nve-studio://channel/engineering").expect("enqueue");
-    assert!(module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
+    host.linking.enqueue_url("nv-studio://channel/engineering").expect("enqueue");
+    assert!(module.dispatch_direct_event(NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
     assert_eq!(view(&module), ActiveView::ChannelEngineering, "newest URL wins after overflow");
     assert!(queue_empty(&host));
 }
@@ -60,7 +60,7 @@ fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_witho
 #[test]
 fn linking_launch_url_silent_ignore_live_events_and_external_url_scheme_guard() {
     register_studio_tables();
-    let default_env = nve_studio_workspace::StudioSystemEnv::default();
+    let default_env = nativeview_studio_workspace::StudioSystemEnv::default();
     let host = FullMockDirectEnv::new(default_env.theme, default_env.locale);
     // Cold-start with non-Studio web shell URL must be ignored silently!
     host.linking
@@ -78,9 +78,9 @@ fn linking_launch_url_silent_ignore_live_events_and_external_url_scheme_guard() 
     render_module_frame(&mut module, &mut rep, 1);
 
     // Live `EVENT_URL_RECEIVED` routes once, sets notice, and rejects duplicates & non-Studio URLs.
-    host.linking.enqueue_url("nve-studio://channel/engineering").expect("enqueue");
+    host.linking.enqueue_url("nv-studio://channel/engineering").expect("enqueue");
     assert!(module.dispatch_direct_event(
-        NVE_MOD_LINKING_SERVICE_ID,
+        NV_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
         &[],
@@ -92,14 +92,14 @@ fn linking_launch_url_silent_ignore_live_events_and_external_url_scheme_guard() 
         Some("Link -> /channels")
     );
     assert!(!module.dispatch_direct_event(
-        NVE_MOD_LINKING_SERVICE_ID,
+        NV_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
         &[],
     ));
     host.linking.enqueue_url("javascript:alert(1)").expect("enqueue");
     assert!(!module.dispatch_direct_event(
-        NVE_MOD_LINKING_SERVICE_ID,
+        NV_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
         &[],

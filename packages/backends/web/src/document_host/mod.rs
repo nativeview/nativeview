@@ -1,8 +1,8 @@
-//! Per-document coordination of every NVE surface mounted into one browser document, whichever
+//! Per-document coordination of every NV surface mounted into one browser document, whichever
 //! wasm module (docs host, lazily loaded island bundle) owns it ([INV:web-document-host]).
 //!
 //! The only shared state is a tiny versioned rendezvous record stored on the `Document` itself
-//! (`document.__nveHost`, protocol [`DOCUMENT_HOST_PROTOCOL`]): plain JS values and functions, no
+//! (`document.__nvHost`, protocol [`DOCUMENT_HOST_PROTOCOL`]): plain JS values and functions, no
 //! JSON. All behavior lives in this crate, compiled into every module, so it is single-sourced:
 //!
 //! - **Stylesheets** (`cascade`): one cascade (`base -> structural -> media -> state tiers`) per
@@ -24,23 +24,23 @@
 //!   only inside its own tree ([INV:web-surface-event-ownership]).
 //! - **Isolation**: a scoped mount root carries [`MOUNT_ROOT_SCOPE_ATTR`]; its DOM ids, IDREFs and
 //!   anchor names are prefixed with it ([`crate::id_scope`], [INV:web-multi-surface-isolation]).
-//! - **Pre-hydration replay**: `<script data-nve-replay>` registers one drain per mount id
-//!   (`__nveHost.replay[mountId]`).
-//! - **Channels**: retained typed byte channels (`__nveHost.channels`, ids of
-//!   `nve_interop::channel`, e.g. `CHANNEL_ID_THEME` carrying a 12-byte `RawThemeSnapshot`): the
+//! - **Pre-hydration replay**: `<script data-nv-replay>` registers one drain per mount id
+//!   (`__nvHost.replay[mountId]`).
+//! - **Channels**: retained typed byte channels (`__nvHost.channels`, ids of
+//!   `nativeview_interop::channel`, e.g. `CHANNEL_ID_THEME` carrying a 12-byte `RawThemeSnapshot`): the
 //!   host page publishes, islands subscribe; payloads are copied across modules, never JSON.
 
-/// Version of the `document.__nveHost` rendezvous record. Bump on any field or signature change.
+/// Version of the `document.__nvHost` rendezvous record. Bump on any field or signature change.
 pub const DOCUMENT_HOST_PROTOCOL: u32 = 2;
 
-/// Attribute stamped (empty value) on every NVE mount root. Event walks from a target stop at the
+/// Attribute stamped (empty value) on every NV mount root. Event walks from a target stop at the
 /// first one they meet, so a parent never sees a nested surface's nodes.
-pub const MOUNT_ROOT_ATTR: &str = "data-nve-root";
+pub const MOUNT_ROOT_ATTR: &str = "data-nv-root";
 /// CSS selector matching any mount root ([`MOUNT_ROOT_ATTR`]).
-pub const MOUNT_ROOT_SELECTOR: &str = "[data-nve-root]";
+pub const MOUNT_ROOT_SELECTOR: &str = "[data-nv-root]";
 /// Mount-root attribute naming the surface's DOM id prefix ([`crate::id_scope`]); absent on the
 /// page surface, whose ids stay document-global.
-pub const MOUNT_ROOT_SCOPE_ATTR: &str = "data-nve-scope";
+pub const MOUNT_ROOT_SCOPE_ATTR: &str = "data-nv-scope";
 
 /// Key handler disposition returned to the document key dispatcher: bubble to the parent surface.
 pub const KEY_UNCONSUMED: u8 = 0;
@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn sibling_roots_never_receive_each_others_keys() {
-        // Two top-level apps side by side (no common NVE ancestor).
+        // Two top-level apps side by side (no common NV ancestor).
         let tree = [(None, false), (None, true)];
         assert_eq!(route(&tree, Some(0)), [1]);
     }

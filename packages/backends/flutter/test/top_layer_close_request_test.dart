@@ -6,12 +6,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
 /// Raw `NodeId` of the live node whose `DebugId.test_id` is [testId], or `0`.
-int _byTestId(NveCanvasController c, String testId) => c.withTree((t) {
+int _byTestId(NvCanvasController c, String testId) => c.withTree((t) {
       final table = t.s.findTable(DebugIdTable.key);
       for (var i = 1; i < t.s.nodeCapacity; i++) {
         final r = t.s.rowOf(table, i);
@@ -23,7 +23,7 @@ int _byTestId(NveCanvasController c, String testId) => c.withTree((t) {
     });
 
 void main() {
-  late NveCanvasController c;
+  late NvCanvasController c;
   final seen = <RuntimeEvent>[];
 
   setUp(() {
@@ -37,10 +37,10 @@ void main() {
     }
   });
 
-  Iterable<String> keyDowns() => seen.where((e) => e.interaction == NveInteractionEvent.keyDown).map((e) => e.key);
-  Iterable<String> keyUps() => seen.where((e) => e.interaction == NveInteractionEvent.keyUp).map((e) => e.key);
+  Iterable<String> keyDowns() => seen.where((e) => e.interaction == NvInteractionEvent.keyDown).map((e) => e.key);
+  Iterable<String> keyUps() => seen.where((e) => e.interaction == NvInteractionEvent.keyUp).map((e) => e.key);
   Iterable<int> keyTargets() => seen
-      .where((e) => e.interaction == NveInteractionEvent.keyDown || e.interaction == NveInteractionEvent.keyUp)
+      .where((e) => e.interaction == NvInteractionEvent.keyDown || e.interaction == NvInteractionEvent.keyUp)
       .map((e) => e.nodeId);
   bool sentClose() => seen.any((e) => e.isCustom && e.name == 'close');
 
@@ -70,7 +70,7 @@ void main() {
     expect(keyDowns(), ['Escape']);
     expect(sentClose(), isFalse, reason: 'the host never sends close; the runtime routes the request');
     expect(c.closeRequestTarget.value, 0, reason: 'the runtime closed modal ${modal.toRadixString(16)}');
-    expect(c.withTree((t) => t.s.overlays.topLayerState(modal)), nveTopLayerStateHidden,
+    expect(c.withTree((t) => t.s.overlays.topLayerState(modal)), nvTopLayerStateHidden,
         reason: 'keep_mounted: the closed modal stays alive, hidden');
   });
 
@@ -93,13 +93,13 @@ void main() {
     expect(keyUps(), ['GoBack'], reason: 'as a whole press');
     expect(sentClose(), isFalse);
     expect(c.closeRequestTarget.value, 0, reason: 'the runtime closed the modal');
-    expect(find.byType(NveCanvasView), findsOneWidget, reason: 'the route stayed');
+    expect(find.byType(NvCanvasView), findsOneWidget, reason: 'the route stayed');
 
     seen.clear();
     await navigator.currentState!.maybePop(); // what `WidgetsApp.didPopRoute` does for system Back
     await tester.pumpAndSettle();
     expect(keyDowns(), isEmpty, reason: 'nothing open: the system handles Back');
-    expect(find.byType(NveCanvasView), findsNothing, reason: 'the route popped');
+    expect(find.byType(NvCanvasView), findsNothing, reason: 'the route popped');
   });
 
   testWidgets('a primary press focuses its node, which then gets the close keys first', (tester) async {
@@ -116,8 +116,8 @@ void main() {
     await secondary.up();
     await settle(tester, c);
     expect(c.focusedNodeId, 0, reason: 'only a primary press moves focus');
-    expect(seen.where((e) => e.interaction == NveInteractionEvent.focus), isEmpty);
-    expect(seen.where((e) => e.interaction == NveInteractionEvent.press), isEmpty, reason: 'a click is button 0 only');
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.focus), isEmpty);
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.press), isEmpty, reason: 'a click is button 0 only');
     expect(c.closeRequestTarget.value, isNot(0), reason: 'the modal stays open');
 
     // A primary DOWN focuses the button (cancelled: no press, the modal stays open).
@@ -125,7 +125,7 @@ void main() {
     await press.cancel();
     await settle(tester, c);
     expect(c.focusedNodeId, button, reason: 'the nearest focusable ancestor-or-self of the hit');
-    expect(seen.where((e) => e.interaction == NveInteractionEvent.focus).map((e) => e.nodeId), [button]);
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.focus).map((e) => e.nodeId), [button]);
     expect(c.closeRequestTarget.value, isNot(0));
 
     // Escape DOWN reaches the focused button, not the root; the press stays consumed through its

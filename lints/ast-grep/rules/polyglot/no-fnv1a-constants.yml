@@ -1,5 +1,5 @@
 # Polyglot FNV-1a magic constant bans (32-bit and 64-bit hex + decimal offset basis & prime).
-# Standardize on `const fn xxh64` (`nve-hash` / `nve-abi`).
+# Standardize on `const fn xxh64` (`nativeview-hash` / `nativeview-abi`).
 #
 # Constants banned:
 #   32-bit: 0x811c9dc5 (2166136261), 0x01000193 (16777619)
@@ -8,7 +8,7 @@
 id: no-fnv1a-constants-rust
 language: rust
 severity: error
-message: "FNV-1a magic constant is banned; standardize on `const fn xxh64` (`nve-hash` / `nve-abi`)."
+message: "FNV-1a magic constant is banned; standardize on `const fn xxh64` (`nativeview-hash` / `nativeview-abi`)."
 note: "Matches 32-bit and 64-bit hex/decimal FNV-1a constants in Rust sources."
 ignores:
   - "packages/tools/arch-invariants/**"
@@ -28,8 +28,8 @@ rule:
 id: no-fnv1a-constants-cpp
 language: cpp
 severity: warning
-message: "FNV-1a magic constant is banned [stage: PostNodeStore]; standardize on `xxh64` (`nve-abi` / generated schema hashes)."
-note: "[stage: PostNodeStore] Staged as `warning` while `hosts/qt-shell/NveQtCommon.hpp` still carries pre-migration decimal FNV-1a constants. Flip to `error` once migrated."
+message: "FNV-1a magic constant is banned [stage: PostNodeStore]; standardize on `xxh64` (`nativeview-abi` / generated schema hashes)."
+note: "[stage: PostNodeStore] Staged as `warning` while `hosts/qt-shell/NvQtCommon.hpp` still carries pre-migration decimal FNV-1a constants. Flip to `error` once migrated."
 ignores:
   - "**/*.generated.*"
   - "**/tests/**"
@@ -42,7 +42,7 @@ rule:
 id: no-fnv1a-constants-c
 language: c
 severity: error
-message: "FNV-1a magic constant is banned; standardize on `xxh64` (`nve-abi` / generated schema hashes)."
+message: "FNV-1a magic constant is banned; standardize on `xxh64` (`nativeview-abi` / generated schema hashes)."
 note: "Matches 32-bit and 64-bit hex/decimal FNV-1a constants in C sources."
 ignores:
   - "**/*.generated.*"
@@ -142,7 +142,7 @@ message: "FNV-1a magic constant is banned; standardize on `xxh64`."
 note: "Matches 32-bit and 64-bit hex/decimal FNV-1a constants in Java hosts."
 ignores:
   - "**/*.generated.*"
-  - "**/dev/nve/host/generated/**"
+  - "**/io/github/nativeview/host/generated/**"
   - "**/src/test/**"
   - "**/src/androidTest/**"
 rule:

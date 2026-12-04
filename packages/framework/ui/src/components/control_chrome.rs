@@ -3,10 +3,10 @@
 //! the track / rail / fill / thumb geometry shared by [`super::slider::Slider`] and
 //! [`super::range_slider::RangeSlider`].
 
-use nve_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{use_trait, Locale};
-use nve_tables::LayoutDirection;
+use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::{use_trait, Locale};
+use nativeview_tables::LayoutDirection;
 
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{error_text, slider_colors};

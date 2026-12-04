@@ -1,19 +1,19 @@
 //! Thread-local global-allocator verification proving `0` steady-state heap allocations across
 //! `NodeStore` hot paths: `tx.set` / `tx.edit` / `NodeMut` (scalars, `OptWord`, `WideOpt`,
 //! `Wide64`, `GridLine`, strings), `tx.set_children`, `tx.remove`, `tx.commit_into`, `NodeRef`
-//! multi-reads, `StrArena::str`, `publish_table_views`, and `NVE2` `WireEncoder::encode` +
+//! multi-reads, `StrArena::str`, `publish_table_views`, and `NV02` `WireEncoder::encode` +
 //! `WireDecoder::apply` into reused buffers.
 
 
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{
     ChangeSet, EventBatchBuf, EventEnum, EventFlags, FlatResource, GridLine, Length, NodeId,
-    NodeStore, NveTable, Res, ResolvedRow, Rgba, RowPatch, RowPatchView, Str, SurfaceEventTracker,
+    NodeStore, NvTable, Res, ResolvedRow, Rgba, RowPatch, RowPatchView, Str, SurfaceEventTracker,
     SurfaceId, TimestampUs, ValidatedWords, WordEnum,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocation() {
@@ -36,8 +36,8 @@ enum BenchAlign {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.box", storage = "dense", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "bench.box", storage = "dense", flags = "publish")]
 struct BenchBox {
     #[effect(layout)]
     width: Length,
@@ -64,7 +64,7 @@ struct BenchBox {
 struct BenchBlob;
 
 impl FlatResource for BenchBlob {
-    const KIND: nve_abi::Key64 = nve_abi::Key64::of("bench.blob");
+    const KIND: nativeview_abi::Key64 = nativeview_abi::Key64::of("bench.blob");
     type View<'a> = &'a [u32];
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
         out.push(1);
@@ -79,8 +79,8 @@ impl FlatResource for BenchBlob {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.label", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "bench.label", storage = "sparse", flags = "publish")]
 struct BenchLabel {
     #[effect(measure, paint)]
     text: Str,
@@ -98,16 +98,16 @@ enum BenchEvent {
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.events", storage = "sparse", flags = "publish", events = BenchEvent)]
+#[derive(NvTable)]
+#[nv_table(name = "bench.events", storage = "sparse", flags = "publish", events = BenchEvent)]
 struct BenchEvents {
     #[effect(semantics)]
     disabled: bool,
 }
 
 #[allow(dead_code)]
-#[derive(NveTable)]
-#[nve_table(name = "bench.typo", storage = "sparse", flags = "publish", inherited)]
+#[derive(NvTable)]
+#[nv_table(name = "bench.typo", storage = "sparse", flags = "publish", inherited)]
 struct BenchTypo {
     #[effect(paint)]
     #[default(Rgba::BLACK)]
@@ -271,7 +271,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     assert_eq!(allocs_pub, 0, "publish_table_views must allocate 0 bytes");
     assert!(table_views.len() >= 2);
 
-    // 4. Steady-state NVE2 wire encode + decode covering SetWords + SetStrings + SetChildren + Detach.
+    // 4. Steady-state NV02 wire encode + decode covering SetWords + SetStrings + SetChildren + Detach.
     {
         let mut tx = store.tx();
         tx.set(nodes[0], BenchBox::OPACITY, 0.66);
@@ -318,7 +318,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     });
     assert_eq!(
         allocs_wire, 0,
-        "steady-state NVE2 encode + decode (OptWord/WideOpt/Wide64/GridLine + strings + children + detach) must allocate 0 bytes"
+        "steady-state NV02 encode + decode (OptWord/WideOpt/Wide64/GridLine + strings + children + detach) must allocate 0 bytes"
     );
 
     // 5. Steady-state set_children reorder + subtree remove + commit_into.
@@ -461,7 +461,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
                 BenchLabel::KEY.lo(),
                 BenchLabel::KEY.hi(),
                 1,
-                u32::from(BenchLabel::BLOB.word()) | (u32::from(nve_store::WORD_OP_RESOURCE) << 16),
+                u32::from(BenchLabel::BLOB.word()) | (u32::from(nativeview_store::WORD_OP_RESOURCE) << 16),
                 u32::MAX,
                 child_id.0,
             ]);
@@ -523,7 +523,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
                     BenchLabel::KEY.lo(),
                     BenchLabel::KEY.hi(),
                     1,
-                    u32::from(BenchLabel::BLOB.word()) | (u32::from(nve_store::WORD_OP_RESOURCE) << 16),
+                    u32::from(BenchLabel::BLOB.word()) | (u32::from(nativeview_store::WORD_OP_RESOURCE) << 16),
                     u32::MAX,
                     synced_child_id.0,
                 ]);

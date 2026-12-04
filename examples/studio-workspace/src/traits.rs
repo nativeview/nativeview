@@ -4,17 +4,17 @@
 //! Replaces ad-hoc manual pixel width checks with [`SizeClass`], [`ColorScheme`], [`UiDensity`],
 //! [`Locale`], and Studio custom [`TraitKey`]s ([`StudioAccentTrait`], [`StudioCompactModeTrait`]).
 
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{ReactiveTraitStore, use_environment, use_trait};
-use nve_interop::traits::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::{ReactiveTraitStore, use_environment, use_trait};
+use nativeview_interop::traits::{
     ColorScheme, HighContrast, Locale, ReducedMotion, ScaleFactor, SizeClass, TextScale,
     TraitEnvironment, TraitKey, TraitOverrides, TraitStore, UiDensity, ViewportChangeMask,
 };
-use nve_system_env::{ContrastLevel, LocaleSnapshot, ThemeSnapshot};
+use nativeview_system_env::{ContrastLevel, LocaleSnapshot, ThemeSnapshot};
 
 use crate::sdk::StudioSystemEnv;
 use crate::state::{AccentTheme, DensityMode, WorkspaceSnapshot};
-use nve_ui::use_theme;
+use nativeview_ui::use_theme;
 
 use crate::theme::LayoutMetrics;
 use crate::ui::style::data_attrs;
@@ -52,7 +52,7 @@ pub const fn studio_density_to_trait(density: DensityMode) -> UiDensity {
     }
 }
 
-/// Maps an `nve-system-env` `Option<ColorScheme>` onto Studio's resolved [`ColorScheme`] trait
+/// Maps an `nativeview-system-env` `Option<ColorScheme>` onto Studio's resolved [`ColorScheme`] trait
 /// (defaulting to Dark when the host reports `None`).
 pub const fn sdk_color_scheme_to_trait(scheme: Option<ColorScheme>) -> ColorScheme {
     match scheme {
@@ -61,7 +61,7 @@ pub const fn sdk_color_scheme_to_trait(scheme: Option<ColorScheme>) -> ColorSche
     }
 }
 
-/// Maps an `nve-system-env` [`LocaleSnapshot`] onto the inline zero-allocation [`Locale`] trait.
+/// Maps an `nativeview-system-env` [`LocaleSnapshot`] onto the inline zero-allocation [`Locale`] trait.
 pub fn sdk_locale_to_trait(locale: &LocaleSnapshot) -> Locale {
     Locale::new(&locale.tag)
 }
@@ -117,7 +117,7 @@ pub fn resolve_studio_layout(env: &TraitEnvironment, m: LayoutMetrics) -> Resolv
     }
 }
 
-/// Applies Studio snapshot + `nve-system-env` [`ThemeSnapshot`] / [`LocaleSnapshot`] onto a [`TraitStore`].
+/// Applies Studio snapshot + `nativeview-system-env` [`ThemeSnapshot`] / [`LocaleSnapshot`] onto a [`TraitStore`].
 pub fn apply_studio_traits(
     store: &mut TraitStore,
     snapshot: &WorkspaceSnapshot,
@@ -212,7 +212,7 @@ pub const fn color_scheme_label(cs: ColorScheme) -> &'static str {
 /// Works both inside the docked Studio panel and inside `<TraitScope>` override subtrees.
 #[component]
 pub fn StudioTraitPreviewChip(#[props(default)] test_id: Option<String>) -> Element {
-    nve_dioxus::render_probe::record_render("StudioTraitPreviewChip");
+    nativeview_dioxus::render_probe::record_render("StudioTraitPreviewChip");
     let size_class = use_trait::<SizeClass>();
     let color_scheme = use_trait::<ColorScheme>();
     let locale = use_trait::<Locale>();
@@ -240,13 +240,13 @@ pub fn StudioTraitPreviewChip(#[props(default)] test_id: Option<String>) -> Elem
     rsx! {
         view {
             test_id: "{tid}",
-            nve_table: data_attrs([
+            nv_table: data_attrs([
                 ("trait-size-class", sc_lbl.to_owned()),
                 ("trait-mode", mode_tag.to_owned()),
                 ("trait-accent", accent_lbl.to_owned()),
                 ("trait-compact-scope", compact_attr.to_owned()),
             ]),
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_row()
@@ -258,7 +258,7 @@ pub fn StudioTraitPreviewChip(#[props(default)] test_id: Option<String>) -> Elem
                 .radius(theme.radius.sm)
                 .border(1.0, theme.border.default),
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_shrink(1.0)
                     .min_width_px(0.0)
                     .color(theme.text.link)
@@ -266,7 +266,7 @@ pub fn StudioTraitPreviewChip(#[props(default)] test_id: Option<String>) -> Elem
                 "{summary}"
             }
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_shrink(0.0)
                     .white_space(WhiteSpace::NoWrap)
                     .color(theme.text.tertiary)

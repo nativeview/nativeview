@@ -1,16 +1,16 @@
 //! CSS declaration emission for zero-copy table-generic [`RowPatchView`]s.
 
 use crate::css::{Keyword, WriteCss};
-use nve_abi::num::{write_i64, write_u64};
-use nve_abi::{ColorRgba, EdgeInsets};
-use nve_tables::tables::{
+use nativeview_abi::num::{write_i64, write_u64};
+use nativeview_abi::{ColorRgba, EdgeInsets};
+use nativeview_tables::tables::{
     AlignItems, BackgroundFillRes, Direction, FlexDirection, FlexWrap, GridItem, GridLayout,
     GridTracks, Interaction, Isolation, JustifyContent, Layout, TextAlign, Transform, Typography,
     Visual,
 };
-use nve_tables::transform::Transform2D;
-use nve_store::{
-    prop_written, GridLine, NodeStore, NveTable, ResourceId, RowPatchView, Word,
+use nativeview_tables::transform::Transform2D;
+use nativeview_store::{
+    prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, Word,
 };
 
 use crate::css::{

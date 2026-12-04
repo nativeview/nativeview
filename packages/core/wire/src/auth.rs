@@ -13,14 +13,14 @@ pub fn verify_bearer_token(expected: &str, provided: &str) -> bool {
     bool::from(a.ct_eq(b))
 }
 
-/// Generates a 128-bit cryptographically random Bearer token (`nve_<32 lowercase hex chars>`).
+/// Generates a 128-bit cryptographically random Bearer token (`nv_<32 lowercase hex chars>`).
 #[cfg(feature = "server")]
 pub fn generate_bearer_token() -> String {
     let mut entropy = [0u8; 16];
     getrandom::fill(&mut entropy).expect("OS CSPRNG unavailable for Bearer token generation");
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(4 + 32);
-    out.push_str("nve_");
+    out.push_str("nv_");
     for byte in entropy {
         out.push(HEX[(byte >> 4) as usize] as char);
         out.push(HEX[(byte & 0x0F) as usize] as char);

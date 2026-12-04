@@ -1,15 +1,15 @@
 [package]
-name = "nve-layout"
+name = "nativeview-layout"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Shared NodeStore layout layer: StoreLayoutEngine / TextMeasurer traits and the default direct Taffy engine"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { version = "0.1.0", path = "../engine", default-features = false }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-store = { workspace = true }
 taffy = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -36,7 +36,7 @@ name = "layout_incremental_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

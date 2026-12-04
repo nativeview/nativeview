@@ -1,13 +1,13 @@
 //! Cross-platform opt-in camera capability module (`packages/modules/camera`,
-//! `NVE_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`).
+//! `NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`).
 //!
 //! Splits the camera into:
 //! - **Control plane** (`src/spec.rs`, `0x0019`): Direct-FFI OS service (`DirectCameraClient`,
-//!   `NveModCameraHostOps`, [`CameraBackend`], [`MemoryCameraBackend`]).
-//! - **Render plane** (`table::CameraPreviewTable`, `"nve.camera.preview"`, 0 commands): lean
+//!   `NvModCameraHostOps`, [`CameraBackend`], [`MemoryCameraBackend`]).
+//! - **Render plane** (`table::CameraPreviewTable`, `"nv.camera.preview"`, 0 commands): lean
 //!   presentation table (`session_id`, `fit`, `mirror`, `orientation_lock`).
 //! - **Single-source pure-Rust policy** (`negotiate`, `orientation`).
-//! - **Lifetime-safe zero-copy frames** (`frame`: re-exported `NveVideoFrame`, `FrameLease`,
+//! - **Lifetime-safe zero-copy frames** (`frame`: re-exported `NvVideoFrame`, `FrameLease`,
 //!   `FrameBackpressureGate`, `LatestFrameSlot`, plus [`CameraFrameProcessor`]).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -37,11 +37,11 @@ pub use frame::{
     CameraFrameProcessor, CpuFrameDesc, CpuPlanesGuard, ExternalFrameError, ExternalFrameLease,
     ExternalTextureId, FrameBackingKind, FrameBackpressureGate, FrameColorRange, FrameColorSpace,
     FrameLease, FramePermit, FramePixelFormat, FrameTransfer, FrameWakeFn, LatestFrameSlot,
-    NveFrameMapCpuFn, NveFramePlane, NveFrameReleaseFn, NveFrameRetainFn, NveFrameUnmapCpuFn,
-    NveMappedPlane, NveVideoFrame, OwnedFramePermit, DEFAULT_MAX_IN_FLIGHT_FRAMES,
-    MAX_IN_FLIGHT_FRAMES, NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED,
-    NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE,
-    NVE_VIDEO_FRAME_VERSION,
+    NvFrameMapCpuFn, NvFramePlane, NvFrameReleaseFn, NvFrameRetainFn, NvFrameUnmapCpuFn,
+    NvMappedPlane, NvVideoFrame, OwnedFramePermit, DEFAULT_MAX_IN_FLIGHT_FRAMES,
+    MAX_IN_FLIGHT_FRAMES, NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED,
+    NV_FRAME_FLAG_MIRRORED, NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE,
+    NV_VIDEO_FRAME_VERSION,
 };
 pub use backend::{box_camera_backend_host_ops, CameraBackend};
 pub use spec::{
@@ -60,9 +60,9 @@ pub use spec::{
     CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
     CameraThermalStateChangedEvent, CameraTorchMode, CameraVideoEffectKind,
     CameraVideoEffectsChangedEvent, CameraVideoEffectsState, CameraWhiteBalanceMode, CapturedPhoto,
-    DirectCameraClient, NveModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
-    RecordedVideo, RecordingOptions, SnapshotOptions, NVE_MOD_CAMERA_SCHEMA_HASH,
-    NVE_MOD_CAMERA_SERVICE_ID,
+    DirectCameraClient, NvModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
+    RecordedVideo, RecordingOptions, SnapshotOptions, NV_MOD_CAMERA_SCHEMA_HASH,
+    NV_MOD_CAMERA_SERVICE_ID,
 };
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
@@ -97,13 +97,13 @@ pub use table::{
     CameraResizeMode, ImageSampling,
 };
 
-pub const EVENT_DEVICE_LIST_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
-pub const EVENT_SESSION_STATE_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
-pub const EVENT_INTERRUPTED: u32 = spec::NVE_MOD_CAMERA_EVENT_INTERRUPTED;
-pub const EVENT_THERMAL_STATE_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
-pub const EVENT_RECORDING_PROGRESS: u32 = spec::NVE_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
-pub const EVENT_ERROR: u32 = spec::NVE_MOD_CAMERA_EVENT_ERROR;
-pub const EVENT_VIDEO_EFFECTS_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_VIDEO_EFFECTS_CHANGED;
+pub const EVENT_DEVICE_LIST_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
+pub const EVENT_SESSION_STATE_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
+pub const EVENT_INTERRUPTED: u32 = spec::NV_MOD_CAMERA_EVENT_INTERRUPTED;
+pub const EVENT_THERMAL_STATE_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
+pub const EVENT_RECORDING_PROGRESS: u32 = spec::NV_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
+pub const EVENT_ERROR: u32 = spec::NV_MOD_CAMERA_EVENT_ERROR;
+pub const EVENT_VIDEO_EFFECTS_CHANGED: u32 = spec::NV_MOD_CAMERA_EVENT_VIDEO_EFFECTS_CHANGED;
 
 const _: () = {
     assert!(CameraPixelFormatKind::Bgra8 as u8 == FramePixelFormat::Bgra8 as u8);
@@ -142,9 +142,9 @@ const _: () = {
     assert!(offset_of!(CameraCapabilities, max_concurrent_sessions) == 7);
 };
 
-/// Typed discriminant for `NVE_MOD_CAMERA_SERVICE_ID` push events.
+/// Typed discriminant for `NV_MOD_CAMERA_SERVICE_ID` push events.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum CameraEventKind {
     DeviceListChanged = 1,
     SessionStateChanged = 2,
@@ -197,7 +197,7 @@ pub enum CameraEvent {
 }
 
 impl CameraEvent {
-    /// Parses a `NVE_MOD_CAMERA_SERVICE_ID` Direct-FFI push event into [`CameraEvent`].
+    /// Parses a `NV_MOD_CAMERA_SERVICE_ID` Direct-FFI push event into [`CameraEvent`].
     #[inline]
     pub fn read_direct(event_id: u32, payload: &[u8]) -> Option<Self> {
         match CameraEventKind::try_from_u32(event_id)? {

@@ -1,16 +1,16 @@
-//! Focused unit tests for `NveMutationWriter` numeric/bool attributes, child mutations,
+//! Focused unit tests for `NvMutationWriter` numeric/bool attributes, child mutations,
 //! `primary_slot` realization, dense side-table generation isolation, and writer reset.
 
 use dioxus_core::{AttributeValue, ElementId, WriteMutations};
-use nve_abi::SurfaceId;
-use nve_store::{Length, NodeId, NveTable};
-use nve_tables::tables::{DebugId, Interaction, Layout, TextContent, Visual};
+use nativeview_abi::SurfaceId;
+use nativeview_store::{Length, NodeId, NvTable};
+use nativeview_tables::tables::{DebugId, Interaction, Layout, TextContent, Visual};
 
-use super::NveMutationWriter;
+use super::NvMutationWriter;
 
 #[test]
 fn direct_numeric_and_bool_attributes_avoid_string_roundtrip() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute("width", None, &AttributeValue::Float(240.0), ElementId(1));
@@ -39,12 +39,12 @@ fn direct_numeric_and_bool_attributes_avoid_string_roundtrip() {
     assert!(store.has::<DebugId>(node));
     assert_eq!(store.try_row::<DebugId>(node).unwrap().test_id(), "card-primary");
     // `DebugId` is a priority-0 container modifier and does not claim `primary_slot`.
-    assert_eq!(store.primary_slot(node), nve_store::TableSlot::NONE);
+    assert_eq!(store.primary_slot(node), nativeview_store::TableSlot::NONE);
 }
 
 #[test]
 fn remove_node_cleans_up_subtree_and_id_maps() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.create_text_node("hello", ElementId(2));
@@ -71,17 +71,17 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     use std::rc::Rc;
 
     use crate::table_attr::{TableAttr, TableWriter};
-    use crate::typed_style::{TypedStyle, NVE_TYPED_STYLE_ATTR};
+    use crate::typed_style::{TypedStyle, NV_TYPED_STYLE_ATTR};
 
     struct WriterA {
         val: u32,
         clears: Rc<Cell<u32>>,
     }
     impl TableWriter for WriterA {
-        fn write_to(&self, tx: &mut nve_store::Transaction<'_>, node: NodeId) {
+        fn write_to(&self, tx: &mut nativeview_store::Transaction<'_>, node: NodeId) {
             tx.edit::<Visual>(node).z_index(Some(self.val as i32));
         }
-        fn clear_from(&self, tx: &mut nve_store::Transaction<'_>, node: NodeId) {
+        fn clear_from(&self, tx: &mut nativeview_store::Transaction<'_>, node: NodeId) {
             self.clears.set(self.clears.get() + 1);
             tx.detach::<Visual>(node);
         }
@@ -89,17 +89,17 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
 
     struct WriterB;
     impl TableWriter for WriterB {
-        fn write_to(&self, tx: &mut nve_store::Transaction<'_>, node: NodeId) {
+        fn write_to(&self, tx: &mut nativeview_store::Transaction<'_>, node: NodeId) {
             tx.edit::<DebugId>(node).test_id("writer-b");
         }
     }
 
     let clears = Rc::new(Cell::new(0));
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute(
-            "nve_table",
+            "nv_table",
             None,
             &AttributeValue::Any(Rc::new(TableAttr::new(WriterA {
                 val: 1,
@@ -114,7 +114,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     // Re-rendering with the same TableWriter type must NOT invoke clear_from.
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            "nve_table",
+            "nv_table",
             None,
             &AttributeValue::Any(Rc::new(TableAttr::new(WriterA {
                 val: 2,
@@ -130,7 +130,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     // Switching to a different TableWriter type DOES call clear_from on the previous writer.
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            "nve_table",
+            "nv_table",
             None,
             &AttributeValue::Any(Rc::new(TableAttr::new(WriterB))),
             ElementId(1),
@@ -144,7 +144,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(2));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(ext_only)),
             ElementId(2),
@@ -154,14 +154,14 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     let node2 = writer.resolve_el(ElementId(2)).unwrap();
     assert!(writer.store().has::<Layout>(node2));
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(2));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(2));
     });
     assert!(
         !writer.store().has::<Layout>(node2),
         "clearing layout_ext-only TypedStyle must detach Layout"
     );
 
-    // Standalone `width: 240.0` must survive `nve_style` update/clear, while non-style numeric
+    // Standalone `width: 240.0` must survive `nv_style` update/clear, while non-style numeric
     // attributes (`unknown_num`, `ariaValueNow`) are NOT recorded.
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(3));
@@ -169,7 +169,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
         mtx.set_attribute("unknown_num", None, &AttributeValue::Float(99.0), ElementId(3));
         mtx.set_attribute("ariaValueNow", None, &AttributeValue::Float(50.0), ElementId(3));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().width_px(100.0).height_px(50.0))),
             ElementId(3),
@@ -192,28 +192,28 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     assert_eq!(
         writer.store().try_row::<Layout>(node3).unwrap().width(),
         Length::points(240.0),
-        "standalone width must be replayed on nve_style apply/update"
+        "standalone width must be replayed on nv_style apply/update"
     );
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
-            &AttributeValue::Any(Rc::new(TypedStyle::new().bg(nve_abi::ColorRgba::rgb(10, 20, 30)))),
+            &AttributeValue::Any(Rc::new(TypedStyle::new().bg(nativeview_abi::ColorRgba::rgb(10, 20, 30)))),
             ElementId(3),
         );
     });
     assert_eq!(
         writer.store().try_row::<Layout>(node3).unwrap().width(),
         Length::points(240.0),
-        "standalone width must survive nve_style update that drops typed layout"
+        "standalone width must survive nv_style update that drops typed layout"
     );
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(3));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(3));
     });
     assert_eq!(
         writer.store().try_row::<Layout>(node3).unwrap().width(),
         Length::points(240.0),
-        "standalone width must survive nve_style clear"
+        "standalone width must survive nv_style clear"
     );
 }
 
@@ -221,10 +221,10 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
 fn typed_style_update_clears_dropped_fields_and_skips_identical_dirtying() {
     use std::rc::Rc;
 
-    use crate::typed_style::{TypedStyle, NVE_TYPED_STYLE_ATTR};
-    use nve_abi::ColorRgba;
+    use crate::typed_style::{TypedStyle, NV_TYPED_STYLE_ATTR};
+    use nativeview_abi::ColorRgba;
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
     let initial = TypedStyle::new()
         .width_px(300.0)
         .bg(ColorRgba::rgb(0, 255, 0));
@@ -232,7 +232,7 @@ fn typed_style_update_clears_dropped_fields_and_skips_identical_dirtying() {
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(initial.clone())),
             ElementId(1),
@@ -252,7 +252,7 @@ fn typed_style_update_clears_dropped_fields_and_skips_identical_dirtying() {
     // Re-applying the exact same TypedStyle is a no-op (zero dirtying).
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(initial)),
             ElementId(1),
@@ -270,7 +270,7 @@ fn typed_style_update_clears_dropped_fields_and_skips_identical_dirtying() {
     // Updating to opacity-only must clear dropped width and background-color.
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().opacity(0.5))),
             ElementId(1),
@@ -281,7 +281,7 @@ fn typed_style_update_clears_dropped_fields_and_skips_identical_dirtying() {
         "dropped width must detach Layout when no standalone layout exists"
     );
     let vis_a = writer.store().try_row::<Visual>(node_a).unwrap();
-    assert_eq!(vis_a.background(), nve_store::Rgba::TRANSPARENT);
+    assert_eq!(vis_a.background(), nativeview_store::Rgba::TRANSPARENT);
     assert!((vis_a.opacity() - 0.5).abs() < 1e-6);
 }
 
@@ -290,24 +290,24 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use crate::table_attr::{table_attr_fn_with_clear, NVE_TABLE_ATTR};
-    use crate::typed_style::{TypedStyle, NVE_TYPED_STYLE_ATTR};
+    use crate::table_attr::{table_attr_fn_with_clear, NV_TABLE_ATTR};
+    use crate::typed_style::{TypedStyle, NV_TYPED_STYLE_ATTR};
 
     let clears = Rc::new(Cell::new(0u32));
     let clears_cb = Rc::clone(&clears);
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
 
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().width_px(120.0).opacity(0.4))),
             ElementId(1),
         );
         mtx.set_attribute("padding", None, &AttributeValue::Float(10.0), ElementId(1));
         mtx.set_attribute(
-            NVE_TABLE_ATTR,
+            NV_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(table_attr_fn_with_clear(
                 |tx, n| {
@@ -355,7 +355,7 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
     writer.attached_tables.insert(
         gen0,
         vec![(
-            NVE_TABLE_ATTR,
+            NV_TABLE_ATTR,
             table_attr_fn_with_clear(
                 |_, _| {},
                 {
@@ -367,8 +367,8 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
     );
 
     writer.with_transaction(|mtx| {
-        mtx.set_attribute(NVE_TABLE_ATTR, None, &AttributeValue::None, ElementId(1));
-        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(1));
+        mtx.set_attribute(NV_TABLE_ATTR, None, &AttributeValue::None, ElementId(1));
+        mtx.set_attribute(NV_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(1));
         mtx.set_attribute("padding", None, &AttributeValue::None, ElementId(1));
     });
     assert_eq!(clears.get(), 0, "clearing gen1 must not invoke gen0 table clear");
@@ -379,14 +379,14 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
     // Writing fresh side-table entries onto gen1 cleanly overwrites stale gen0 slots in place.
     writer.with_transaction(|mtx| {
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().width_px(42.0).opacity(0.8))),
             ElementId(1),
         );
         mtx.set_attribute("padding", None, &AttributeValue::Float(6.0), ElementId(1));
         mtx.set_attribute(
-            NVE_TABLE_ATTR,
+            NV_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(crate::table_attr::table_attr_fn(|tx, n| {
                 tx.edit::<Visual>(n).z_index(Some(15));
@@ -409,22 +409,22 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
 fn writer_reset_clears_side_tables_and_same_frame_multi_mutations_converge() {
     use std::rc::Rc;
 
-    use crate::table_attr::{table_attr_fn, NVE_TABLE_ATTR};
-    use crate::typed_style::{TypedStyle, NVE_TYPED_STYLE_ATTR};
+    use crate::table_attr::{table_attr_fn, NV_TABLE_ATTR};
+    use crate::typed_style::{TypedStyle, NV_TYPED_STYLE_ATTR};
 
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    let mut writer = NvMutationWriter::new(SurfaceId::ROOT);
 
     // Multiple mutations on the same node in one transaction across all side tables.
     writer.with_transaction(|mtx| {
         mtx.create_placeholder(ElementId(1));
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().width_px(50.0).height_px(60.0).opacity(0.2))),
             ElementId(1),
         );
         mtx.set_attribute(
-            NVE_TYPED_STYLE_ATTR,
+            NV_TYPED_STYLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(TypedStyle::new().width_px(70.0).height_px(80.0).opacity(0.9))),
             ElementId(1),
@@ -432,7 +432,7 @@ fn writer_reset_clears_side_tables_and_same_frame_multi_mutations_converge() {
         mtx.set_attribute("width", None, &AttributeValue::Float(100.0), ElementId(1));
         mtx.set_attribute("width", None, &AttributeValue::Float(150.0), ElementId(1));
         mtx.set_attribute(
-            NVE_TABLE_ATTR,
+            NV_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(table_attr_fn(|tx, n| {
                 tx.edit::<Visual>(n).z_index(Some(1));
@@ -440,7 +440,7 @@ fn writer_reset_clears_side_tables_and_same_frame_multi_mutations_converge() {
             ElementId(1),
         );
         mtx.set_attribute(
-            NVE_TABLE_ATTR,
+            NV_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(table_attr_fn(|tx, n| {
                 tx.edit::<Visual>(n).z_index(Some(9));

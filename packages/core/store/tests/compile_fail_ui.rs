@@ -1,4 +1,4 @@
-//! Snapshot-verified compile-fail UI tests (`trybuild`) for `#[derive(NveTable)]` and
+//! Snapshot-verified compile-fail UI tests (`trybuild`) for `#[derive(NvTable)]` and
 //! `#[derive(WordEnum)]` diagnostics on stable `rustc` (exact error codes & messages).
 
 #[cfg(not(target_arch = "wasm32"))]

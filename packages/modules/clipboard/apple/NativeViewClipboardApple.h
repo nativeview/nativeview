@@ -1,0 +1,44 @@
+#pragma once
+
+#include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
+#include <nv/clipboard/clipboard_host_helpers.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace nv::clipboard::apple {
+
+/// Apple (macOS `NSPasteboard` / iOS & visionOS `UIPasteboard`) Direct-FFI Clipboard host leaf,
+/// delegating all pasteboard operations to the canonical `nv_clipboard_apple_core` C/ObjC core.
+class AppleClipboardHost final : public nv::hybrid::HybridClipboardHost {
+ public:
+  /// When `pasteboard_name` is set, uses a named pasteboard (for isolated tests) instead of the
+  /// system general pasteboard; on macOS, releases the named pasteboard globally on destruction.
+  explicit AppleClipboardHost(std::optional<std::string> pasteboard_name = std::nullopt);
+  ~AppleClipboardHost() override;
+
+  AppleClipboardHost(const AppleClipboardHost&) = delete;
+  AppleClipboardHost& operator=(const AppleClipboardHost&) = delete;
+
+  std::optional<std::string> readText(NvSurfaceToken surface) override;
+  void writeText(NvSurfaceToken surface, std::string_view text) override;
+  bool hasText(NvSurfaceToken surface) override;
+  void clear(NvSurfaceToken surface) override;
+  void readTextAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, std::optional<std::string>)> on_done) override;
+  void writeTextAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::string_view text,
+      std::function<void(int32_t)> on_done) override;
+  void cancel(NvSurfaceToken surface, uint64_t request_id) override;
+
+ private:
+  std::optional<std::string> pasteboard_name_;
+  nv::clipboard_detail::CancelTombstones tombstones_;
+};
+
+}  // namespace nv::clipboard::apple

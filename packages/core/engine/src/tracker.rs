@@ -5,9 +5,9 @@
 //! (`(pointer_id, node)`), `:focus` + [`FocusModality`] (`:focus-visible`), and `:disabled`.
 //! All steady-state transitions reuse internal scratch buffers with zero heap allocations.
 
-use nve_abi::hash::HashSet;
-use nve_abi::NodeId;
-use nve_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
+use nativeview_abi::hash::HashSet;
+use nativeview_abi::NodeId;
+use nativeview_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
 
 use crate::focus::FocusAnchor;
 

@@ -1,16 +1,16 @@
 //! Live Multi-Surface Orchestration Sandbox view (`ActiveView::Islands`).
 //!
-//! Backed directly by `nve_interop::{SurfaceOrchestrator, NveChannelBus, GestureArbitrator}`
-//! showcasing surface lifecycle transitions, binary `NveChannelBus` broadcasts, and
+//! Backed directly by `nativeview_interop::{SurfaceOrchestrator, NvChannelBus, GestureArbitrator}`
+//! showcasing surface lifecycle transitions, binary `NvChannelBus` broadcasts, and
 //! cross-surface `GestureArbitrator` claim / pass-through / defer-to-parent simulation.
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::SurfaceId;
-use nve_interop::{
+use nativeview_abi::SurfaceId;
+use nativeview_interop::{
     ArbitrationDecision, ArbitrationReason, ChannelPayload, ColorScheme, ContrastLevel,
     FrameworkKind, GestureArbitrator, GestureCapabilities, GestureDisposition, InteropError,
-    LifecycleState, NveChannelBus, PointerPhase, PointerSample, ScrollEdgeState, SurfaceDescriptor,
+    LifecycleState, NvChannelBus, PointerPhase, PointerSample, ScrollEdgeState, SurfaceDescriptor,
     SurfaceEnvironment, SurfaceOrchestrator, TOPIC_THEME, ThemeContext,
 };
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ use crate::state::AccentTheme;
 pub const TOPIC_WORKSPACE_SYNC: &str = "workspace.sync";
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, nativeview_abi::ReprEnum)]
 pub enum IslandHostKind {
     ReactNative = 0,
     Flutter = 1,
@@ -110,10 +110,10 @@ impl Default for IslandsSnapshot {
 type DeliveryLogEntry = (SurfaceId, String, u64, usize);
 
 /// Multi-surface orchestration runtime coordinating `SurfaceOrchestrator`,
-/// `NveChannelBus`, and `GestureArbitrator`.
+/// `NvChannelBus`, and `GestureArbitrator`.
 pub struct IslandSandboxRuntime {
     pub orchestrator: SurfaceOrchestrator,
-    pub bus: NveChannelBus,
+    pub bus: NvChannelBus,
     pub arbitrator: GestureArbitrator,
     pub root_id: SurfaceId,
     pub rail_id: SurfaceId,
@@ -134,7 +134,7 @@ impl IslandSandboxRuntime {
     /// Propagates any orchestrator / bus registration failure.
     pub fn new() -> Result<Self, InteropError> {
         let mut orchestrator = SurfaceOrchestrator::new();
-        let mut bus = NveChannelBus::new();
+        let mut bus = NvChannelBus::new();
         let mut arbitrator = GestureArbitrator::new();
         let delivery_log = Arc::new(Mutex::new(Vec::<DeliveryLogEntry>::new()));
 
@@ -150,20 +150,20 @@ impl IslandSandboxRuntime {
         };
 
         let root_id =
-            orchestrator.register_root(FrameworkKind::Nve, "AetherWorkspaceRoot", root_env)?;
+            orchestrator.register_root(FrameworkKind::Nv, "AetherWorkspaceRoot", root_env)?;
         let rail_id = orchestrator.register_child(
             root_id,
-            FrameworkKind::Nve,
+            FrameworkKind::Nv,
             "AetherIslandHorizontalRail",
         )?;
 
         arbitrator.set_capabilities(
             root_id,
-            GestureCapabilities::vertical_scroll(FrameworkKind::Nve),
+            GestureCapabilities::vertical_scroll(FrameworkKind::Nv),
         );
         arbitrator.set_capabilities(
             rail_id,
-            GestureCapabilities::horizontal_scroll(FrameworkKind::Nve),
+            GestureCapabilities::horizontal_scroll(FrameworkKind::Nv),
         );
 
         let specs: Vec<(
@@ -253,7 +253,7 @@ impl IslandSandboxRuntime {
     fn boot(root_id: SurfaceId, rail_id: SurfaceId) -> Self {
         Self::new().unwrap_or_else(|_| Self {
             orchestrator: SurfaceOrchestrator::new(),
-            bus: NveChannelBus::new(),
+            bus: NvChannelBus::new(),
             arbitrator: GestureArbitrator::new(),
             root_id,
             rail_id,
@@ -353,7 +353,7 @@ impl IslandSandboxRuntime {
         Some((sid, next))
     }
 
-    /// Broadcasts the active theme across all subscribed surfaces over `NveChannelBus` (`TOPIC_THEME`)
+    /// Broadcasts the active theme across all subscribed surfaces over `NvChannelBus` (`TOPIC_THEME`)
     /// using a compact binary payload (version 2: `scheme=dark`, accent label, big-endian RGBA).
     pub fn broadcast_theme(&mut self, accent: AccentTheme) -> usize {
         let label = accent.label().as_bytes();
@@ -373,7 +373,7 @@ impl IslandSandboxRuntime {
             .unwrap_or(0)
     }
 
-    /// Broadcasts a zero-copy binary workspace sync packet over `NveChannelBus` (`TOPIC_WORKSPACE_SYNC`).
+    /// Broadcasts a zero-copy binary workspace sync packet over `NvChannelBus` (`TOPIC_WORKSPACE_SYNC`).
     pub fn broadcast_sync(&mut self, frame_count: u64, task_count: usize) -> usize {
         let mut bytes = Vec::with_capacity(12);
         bytes.extend_from_slice(&frame_count.to_le_bytes());
@@ -389,7 +389,7 @@ impl IslandSandboxRuntime {
     }
 
     /// Runs a real pointer arbitration sequence (`Down -> Move -> Up`) on the React Native
-    /// island ancestor chain `[rn_island, horizontal_rail, root_nve]` via `GestureArbitrator`.
+    /// island ancestor chain `[rn_island, horizontal_rail, root_nv]` via `GestureArbitrator`.
     pub fn simulate_gesture(&mut self, mode: GestureSimMode) -> ArbitrationDecision {
         // No React Native island (detached runtime) or destroyed island => `NoEligibleSurface`.
         let Some(rn_id) = self.rn_surface_id() else {
@@ -437,7 +437,7 @@ impl IslandSandboxRuntime {
                 y: 220.0,
                 delta_x: 0.0,
                 delta_y: 0.0,
-                timestamp_us: nve_abi::TimestampUs(1_000),
+                timestamp_us: nativeview_abi::TimestampUs(1_000),
             },
         );
 
@@ -450,7 +450,7 @@ impl IslandSandboxRuntime {
                 y: 220.0 + dy,
                 delta_x: dx,
                 delta_y: dy,
-                timestamp_us: nve_abi::TimestampUs(2_000),
+                timestamp_us: nativeview_abi::TimestampUs(2_000),
             },
         );
 
@@ -463,7 +463,7 @@ impl IslandSandboxRuntime {
                 y: 220.0 + dy,
                 delta_x: 0.0,
                 delta_y: 0.0,
-                timestamp_us: nve_abi::TimestampUs(3_000),
+                timestamp_us: nativeview_abi::TimestampUs(3_000),
             },
         );
 

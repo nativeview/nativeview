@@ -1,7 +1,7 @@
-name: nve_text_input_dart
+name: nativeview_text_input_dart
 description: >-
-  Pure-Dart nve.text_input table mirror (TextInputTable), generated input hint
-  value sets (NveInputKind, NveInputMode, NveAutofillHint), and controlled-text
+  Pure-Dart nv.text_input table mirror (TextInputTable), generated input hint
+  value sets (NvInputKind, NvInputMode, NvAutofillHint), and controlled-text
   sync helpers (VM and dart2js).
 version: 0.1.0
 publish_to: none
@@ -10,7 +10,7 @@ environment:
   sdk: ">=3.5.0 <4.0.0"
 
 dependencies:
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:

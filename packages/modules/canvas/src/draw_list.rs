@@ -1,15 +1,15 @@
 //! Single-pass flat-word immutable vector draw list (`DrawList`, backed directly by `Arc<[u32]>`)
 //! and fluent [`DrawListRecorder`] backed by [`GuardedPainter`].
 //!
-//! `DrawListSink` writes canonical 4-byte-aligned `nve.res.draw_list` words (`[op_count,
+//! `DrawListSink` writes canonical 4-byte-aligned `nv.res.draw_list` words (`[op_count,
 //! (opcode, args...)*]`) directly with zero intermediate `Vec<CanvasOp>` or per-polyline heap
-//! allocations, so [`nve_store::FlatResource::write_words`] is a single `memcpy` and
+//! allocations, so [`nativeview_store::FlatResource::write_words`] is a single `memcpy` and
 //! [`DrawList::record_into_words`] writes straight into `ResourceStore`'s reused scratch buffer.
 
 use std::sync::{Arc, OnceLock};
 
-use nve_abi::ColorRgba;
-use nve_store::FlatResource;
+use nativeview_abi::ColorRgba;
+use nativeview_store::FlatResource;
 
 use crate::desc::{
     OP_CLEAR, OP_CLIP_RECT, OP_FILL_CIRCLE, OP_FILL_RECT, OP_FILL_ROUNDED_RECT, OP_RESTORE_CLIP,
@@ -28,7 +28,7 @@ static EMPTY_DRAW_LIST_WORDS: OnceLock<Arc<[u32]>> = OnceLock::new();
 
 /// Immutable, `O(1)`-clonable flat 4-byte-aligned vector draw list (`Arc<[u32]>`).
 ///
-/// Every non-empty `words` slice is sealed-valid canonical `nve.res.draw_list` wire format
+/// Every non-empty `words` slice is sealed-valid canonical `nv.res.draw_list` wire format
 /// (`[op_count, (opcode, args...)*]`); an empty 0-word slice represents an invalid raw
 /// [`Self::from_ops`] payload rejected by [`FlatResource::write_words`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +85,7 @@ impl DrawList {
         rec.finish()
     }
 
-    /// Records flat `nve.res.draw_list` `u32` words directly into `out`, reusing `out`'s existing
+    /// Records flat `nv.res.draw_list` `u32` words directly into `out`, reusing `out`'s existing
     /// capacity with zero `Arc` or intermediate `DrawList` allocation.
     ///
     /// Designed for `tx.edit::<Canvas>(node).draw_list_ephemeral_with(|out| { ...; true })`.
@@ -139,7 +139,7 @@ impl DrawList {
         }
     }
 
-    /// Validates a flat `nve.res.draw_list` word slice and copies it into an immutable [`DrawList`].
+    /// Validates a flat `nv.res.draw_list` word slice and copies it into an immutable [`DrawList`].
     pub fn try_from_words(words: &[u32]) -> Option<Self> {
         <Self as FlatResource>::validate(words).then(|| Self::from_validated_words(words))
     }

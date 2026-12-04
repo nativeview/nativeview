@@ -1,4 +1,4 @@
-//! Zero-dependency, binary CRDT primitives and `NveCrdtDelta` (`XXH64`) wire protocol.
+//! Zero-dependency, binary CRDT primitives and `NvCrdtDelta` (`XXH64`) wire protocol.
 
 pub mod hlc;
 pub mod lww;
@@ -14,6 +14,6 @@ pub use orset::{OrSet, OrSetDelta};
 pub use rga::{RgaBatch, RgaDelta, RgaList, RgaNode};
 pub use wire::{
     CrdtRecord, CrdtValue, CrdtWireError, MAX_FIELD_BYTES, MAX_RECORDS, MAX_VV_ENTRIES,
-    MAX_WIRE_BYTES, NVE_CRDT_DELTA_MAGIC, NVE_CRDT_DELTA_MIN_LEN, NVE_CRDT_DELTA_VERSION,
-    NVE_CRDT_XXH64_SEED, NveCrdtDelta, crdt_xxh64,
+    MAX_WIRE_BYTES, NV_CRDT_DELTA_MAGIC, NV_CRDT_DELTA_MIN_LEN, NV_CRDT_DELTA_VERSION,
+    NV_CRDT_XXH64_SEED, NvCrdtDelta, crdt_xxh64,
 };

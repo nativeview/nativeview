@@ -1,5 +1,5 @@
 // `[T; N]` (Dart `List<T>`) over the generated `dart:ffi` bindings, against the live Rust provider
-// (`args.first` is its cdylib): the `NveBinValue` codec (lossless; wrong lengths rejected on encode
+// (`args.first` is its cdylib): the `NvBinValue` codec (lossless; wrong lengths rejected on encode
 // with `RangeError` and on decode with `truncated` / `tooLarge`, inner rows too), POD
 // `ffi.Array`s (nested ones via `@ffi.Array.multi`, `N = 1` too) through `toAbi` / `fromAbi`,
 // `Option<[T; N]>` arguments and returns, `Option<PodStruct>`, `Result<Option<[T; N]>, String>`,
@@ -7,8 +7,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_fixed_array/fixed_codec_hybrid.generated.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nv_fixed_array/fixed_codec_hybrid.generated.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 void expect(bool cond, String what) {
   if (!cond) {

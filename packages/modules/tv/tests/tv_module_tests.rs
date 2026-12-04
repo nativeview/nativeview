@@ -1,4 +1,4 @@
-use nve_tv::{
+use nativeview_tv::{
     FocusDirection, NodeId, RemoteAction, ScrollRegion, SpatialFocusEngine, SpatialFocusGroupId,
     SpatialFocusNode, SpatialRect, TvOverscanInsets,
 };

@@ -1,26 +1,26 @@
-//! End-to-end tests for OS Video Effects & Reactions (`VideoEffectsCard`) in `nve-example-camera-demo`.
+//! End-to-end tests for OS Video Effects & Reactions (`VideoEffectsCard`) in `nativeview-example-camera-demo`.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
-use nve_camera::{
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
+use nativeview_camera::{
     box_camera_backend_host_ops, CameraBackend, CameraPermissionState, CameraReactionKind,
-    MemoryCameraBackend, NveModCameraHostOps,
+    MemoryCameraBackend, NvModCameraHostOps,
 };
-use nve_engine::{NveApp, WakeBridge};
-use nve_runtime::direct::{
-    next_global_reload_gen, nve_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
+use nativeview_engine::{NvApp, WakeBridge};
+use nv_runtime::direct::{
+    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
 };
-use nve_tables::tables::TextContent;
-use nve_tables::TestIdExt;
+use nativeview_tables::tables::TextContent;
+use nativeview_tables::TestIdExt;
 
-use nve_camera_demo::{create_camera_demo_app, CameraDemoNveApp};
+use nativeview_camera_demo::{create_camera_demo_app, CameraDemoNvApp};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-struct RegisteredCamera(nve_abi::OwnedHostOps<NveModCameraHostOps>);
+struct RegisteredCamera(nativeview_abi::OwnedHostOps<NvModCameraHostOps>);
 
 impl RegisteredCamera {
     fn new(backend: Arc<MemoryCameraBackend>) -> Self {
@@ -37,7 +37,7 @@ impl Drop for RegisteredCamera {
 }
 
 fn drain_and_render(
-    app: &mut CameraDemoNveApp,
+    app: &mut CameraDemoNvApp,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
     frame: &mut u64,
@@ -53,7 +53,7 @@ fn drain_and_render(
 }
 
 fn press_button(
-    app: &mut CameraDemoNveApp,
+    app: &mut CameraDemoNvApp,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
     frame: &mut u64,
@@ -73,7 +73,7 @@ fn press_button(
     drain_and_render(app, binding, scratch, frame);
 }
 
-fn text_of(app: &CameraDemoNveApp, test_id: &str) -> String {
+fn text_of(app: &CameraDemoNvApp, test_id: &str) -> String {
     let store = app.surface().store();
     let node = store.get_by_test_id(test_id).expect("expected test_id");
     let mut out = String::new();
@@ -95,7 +95,7 @@ fn text_of(app: &CameraDemoNveApp, test_id: &str) -> String {
 #[test]
 fn video_effects_card_controls_toggles_intensities_presets_reactions_and_system_ui() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let sink = nve_runtime_direct_event_sink();
+    let sink = nv_runtime_direct_event_sink();
     let backend = Arc::new(MemoryCameraBackend::new());
     backend.set_event_sink(Some(sink));
     backend.set_permission(CameraPermissionState::Granted, CameraPermissionState::Granted);

@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
-use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSet, TableSlot};
-use nve_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSet, TableSlot};
+use nativeview_tables::media::{ConditionalTier, MediaEnv};
 
 use crate::{
     LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
@@ -18,7 +18,7 @@ use crate::{
 use super::container::scope::committed_container_env;
 use super::dry_run::InheritView;
 use super::{TaffyStoreLayout, gen_tag};
-use nve_tables::container::ContainerEnv;
+use nativeview_tables::container::ContainerEnv;
 
 impl TaffyStoreLayout {
     #[inline]

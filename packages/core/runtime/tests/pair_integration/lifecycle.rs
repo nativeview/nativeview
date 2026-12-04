@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nve_abi::{NveRuntimeConfig, NveRuntimeStatus, NveSceneView, NveStrSlice};
-use nve_engine::Viewport;
-use nve_runtime::{RuntimeBuilder, RuntimeError};
-use nve_wire::{NveWireServer, NveWireServerConfig};
+use nativeview_abi::{NvRuntimeConfig, NvRuntimeStatus, NvSceneView, NvStrSlice};
+use nativeview_engine::Viewport;
+use nv_runtime::{RuntimeBuilder, RuntimeError};
+use nativeview_wire::{NvWireServer, NvWireServerConfig};
 
 use super::{
     encode_scene, get_api, read_text_slab, wait_until, DummyLocalApp, StatefulSceneServer,
@@ -29,12 +29,12 @@ fn pair_disconnect_then_pair_connect_preserves_wakes_and_validates_uri_synchrono
         "",
         "not-a-url",
         "http://127.0.0.1:8092",
-        "ws://bad host:8092/nve-wire",
-        "ws://127.0.0.1:0/nve-wire",
-        "ws://http::8092/nve-wire",
-        "wss://127.0.0.1:8092/nve-wire",
+        "ws://bad host:8092/nativeview-wire",
+        "ws://127.0.0.1:0/nativeview-wire",
+        "ws://http::8092/nativeview-wire",
+        "wss://127.0.0.1:8092/nativeview-wire",
         "quic://127.0.0.1:8091",
-        "https://127.0.0.1:8091/nve-wire",
+        "https://127.0.0.1:8091/nativeview-wire",
         "127.0.0.1:8092",
     ] {
         let err = rt
@@ -51,14 +51,14 @@ fn pair_disconnect_then_pair_connect_preserves_wakes_and_validates_uri_synchrono
 
     // Session 1: receive a wake WITHOUT calling `tick()`, leaving WakeBridge.pending == true.
     let token = "wake-preserve-tok";
-    let srv1 = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let srv1 = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
     .unwrap();
     let _ = srv1.broadcast_scene_keyframe(1, &encode_scene("SESSION_ONE"));
-    rt.pair_connect(&format!("ws://{}/nve-wire", srv1.wss_addr()), token)
+    rt.pair_connect(&format!("ws://{}/nativeview-wire", srv1.wss_addr()), token)
         .unwrap();
     assert!(wait_until(Duration::from_secs(3), || {
         wakes.load(Ordering::Acquire) >= 1
@@ -68,14 +68,14 @@ fn pair_disconnect_then_pair_connect_preserves_wakes_and_validates_uri_synchrono
     rt.pair_disconnect().unwrap();
     let wakes_after_disconnect = wakes.load(Ordering::Acquire);
 
-    let srv2 = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let srv2 = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
     ))
     .unwrap();
     let _ = srv2.broadcast_scene_keyframe(1, &encode_scene("SESSION_TWO"));
-    rt.pair_connect(&format!("ws://{}/nve-wire", srv2.wss_addr()), token)
+    rt.pair_connect(&format!("ws://{}/nativeview-wire", srv2.wss_addr()), token)
         .unwrap();
 
     // Session 2 MUST fire a fresh wake (never silenced by Session 1's unconsumed wake latch!).
@@ -118,7 +118,7 @@ fn pair_disconnect_then_pair_connect_preserves_wakes_and_validates_uri_synchrono
 fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
     let api = get_api();
     let token = "lifecycle-edge-tok";
-    let srv1 = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let srv1 = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
@@ -127,7 +127,7 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
     let (mut scene1, f1) = StatefulSceneServer::new("EDGE_SRV1_V1");
     let _ = srv1.broadcast_scene_keyframe(1, &f1);
 
-    let srv2 = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let srv2 = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token,
@@ -135,7 +135,7 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
     .unwrap();
     let _ = srv2.broadcast_scene_keyframe(1, &encode_scene("EDGE_SRV2_V1"));
 
-    let cfg = NveRuntimeConfig {
+    let cfg = NvRuntimeConfig {
         surface_id: 1,
         width: 320.0,
         height: 240.0,
@@ -149,55 +149,55 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
 
     // 1. Non-owner thread `pair_connect` fails with InvalidArg.
     let h_addr = h as usize;
-    let uri1 = format!("ws://{}/nve-wire", srv1.wss_addr());
+    let uri1 = format!("ws://{}/nativeview-wire", srv1.wss_addr());
     let uri1_bg = uri1.clone();
     let bg_rc = std::thread::spawn(move || {
         // SAFETY: Handle stays alive until thread joins.
         unsafe {
             (api.pair_connect)(
                 h_addr as *mut c_void,
-                NveStrSlice::from_str(&uri1_bg),
-                NveStrSlice::from_str(token),
+                NvStrSlice::from_str(&uri1_bg),
+                NvStrSlice::from_str(token),
             )
         }
     })
     .join()
     .unwrap();
-    assert_eq!(bg_rc, NveRuntimeStatus::InvalidArg.as_i32());
+    assert_eq!(bg_rc, NvRuntimeStatus::InvalidArg.as_i32());
 
     // 2. `pair_connect` while `scene_acquire` is held returns Busy.
-    let mut view = NveSceneView::default();
+    let mut view = NvSceneView::default();
     // SAFETY: Valid handle.
     unsafe {
-        assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
         assert_eq!(
-            (api.pair_connect)(h, NveStrSlice::from_str(&uri1), NveStrSlice::from_str(token)),
-            NveRuntimeStatus::Busy.as_i32()
+            (api.pair_connect)(h, NvStrSlice::from_str(&uri1), NvStrSlice::from_str(token)),
+            NvRuntimeStatus::Busy.as_i32()
         );
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
 
     // 3. Connect to srv1 and receive initial frame.
     // SAFETY: Valid handle.
     unsafe {
         assert_eq!(
-            (api.pair_connect)(h, NveStrSlice::from_str(&uri1), NveStrSlice::from_str(token)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.pair_connect)(h, NvStrSlice::from_str(&uri1), NvStrSlice::from_str(token)),
+            NvRuntimeStatus::Ok.as_i32()
         );
     }
     assert!(wait_until(Duration::from_secs(3), || {
         let mut ch = 0u32;
         // SAFETY: Owner thread.
-        unsafe { (api.tick)(h, 0.016, &mut ch) == NveRuntimeStatus::Ok.as_i32() && ch == 1 }
+        unsafe { (api.tick)(h, 0.016, &mut ch) == NvRuntimeStatus::Ok.as_i32() && ch == 1 }
     }));
 
     // 4. `attach_app_interface(h, NULL)` while paired MUST be a no-op (does NOT wipe paired replica!).
     // SAFETY: Valid handle.
     unsafe {
-        assert_eq!((api.attach_app_interface)(h, None), NveRuntimeStatus::Ok.as_i32());
-        assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.attach_app_interface)(h, None), NvRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
         assert!(read_text_slab(&view).contains("EDGE_SRV1_V1"));
-        assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+        assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
     }
     // Subsequent delta on srv1 MUST still apply cleanly!
     let f2 = scene1.update_label_delta("EDGE_SRV1_DELTA2");
@@ -209,9 +209,9 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
         if ch == 1 {
             // SAFETY: Valid handle.
             unsafe {
-                assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+                assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
                 let ok = read_text_slab(&view).contains("EDGE_SRV1_DELTA2");
-                assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+                assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
                 ok
             }
         } else {
@@ -220,12 +220,12 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
     }));
 
     // 5. `pair_connect` while ALREADY paired cleanly replaces srv1 with srv2!
-    let uri2 = format!("ws://{}/nve-wire", srv2.wss_addr());
+    let uri2 = format!("ws://{}/nativeview-wire", srv2.wss_addr());
     // SAFETY: Valid handle.
     unsafe {
         assert_eq!(
-            (api.pair_connect)(h, NveStrSlice::from_str(&uri2), NveStrSlice::from_str(token)),
-            NveRuntimeStatus::Ok.as_i32()
+            (api.pair_connect)(h, NvStrSlice::from_str(&uri2), NvStrSlice::from_str(token)),
+            NvRuntimeStatus::Ok.as_i32()
         );
     }
     assert!(wait_until(Duration::from_secs(3), || {
@@ -235,9 +235,9 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
         if ch == 1 {
             // SAFETY: Valid handle.
             unsafe {
-                assert_eq!((api.scene_acquire)(h, &mut view), NveRuntimeStatus::Ok.as_i32());
+                assert_eq!((api.scene_acquire)(h, &mut view), NvRuntimeStatus::Ok.as_i32());
                 let ok = read_text_slab(&view).contains("EDGE_SRV2_V1");
-                assert_eq!((api.scene_release)(h), NveRuntimeStatus::Ok.as_i32());
+                assert_eq!((api.scene_release)(h), NvRuntimeStatus::Ok.as_i32());
                 ok
             }
         } else {
@@ -260,7 +260,7 @@ fn pair_lifecycle_edge_cases_busy_rebind_detach_null_non_owner_and_destroy() {
                 Some(on_destroy_wake),
                 (&raw const AFTER_DESTROY_WAKES).cast_mut().cast::<c_void>(),
             ),
-            NveRuntimeStatus::Ok.as_i32()
+            NvRuntimeStatus::Ok.as_i32()
         );
         (api.destroy)(h);
     }

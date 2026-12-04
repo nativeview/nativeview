@@ -3,18 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
-use nve_abi::{
+use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
     DragSourceKind, EventFlags, NodeId, TimestampUs, MAX_DRAG_FILES,
 };
-use nve_store::NodeStore;
-use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
 
 use crate::drag::{
     drag_flags, drag_node_accepts, find_drag_listener_ancestor, has_drag_listener,
     resolve_drop_target, DragPhase,
 };
-use nve_engine::focus_query::is_subtree_disabled;
+use nativeview_engine::focus_query::is_subtree_disabled;
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
 
@@ -377,7 +377,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 }
 
-/// Post-scene [`nve_backend_skia::PaintLayer`] for the active drag-and-drop ghost pill.
+/// Post-scene [`nativeview_backend_skia::PaintLayer`] for the active drag-and-drop ghost pill.
 #[derive(Default)]
 pub(crate) struct DragGhostLayer {
     visible: bool,
@@ -388,9 +388,9 @@ pub(crate) struct DragGhostLayer {
 }
 
 impl DragGhostLayer {
-    pub(crate) fn as_paint_layer(&self) -> Option<&dyn nve_backend_skia::PaintLayer> {
+    pub(crate) fn as_paint_layer(&self) -> Option<&dyn nativeview_backend_skia::PaintLayer> {
         self.visible
-            .then_some(self as &dyn nve_backend_skia::PaintLayer)
+            .then_some(self as &dyn nativeview_backend_skia::PaintLayer)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -414,12 +414,12 @@ pub(crate) fn write_ghost_overlay(
     overlay.label.push_str(label);
 }
 
-impl nve_backend_skia::PaintLayer for DragGhostLayer {
-    fn paint(&self, skia_surface: &nve_backend_skia::SkiaCanvas, scale_factor: f32) {
-        use nve_abi::ColorRgba;
-        use nve_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
-        use nve_backend_skia::TextAlign;
-        use nve_engine::LayoutRect;
+impl nativeview_backend_skia::PaintLayer for DragGhostLayer {
+    fn paint(&self, skia_surface: &nativeview_backend_skia::SkiaCanvas, scale_factor: f32) {
+        use nativeview_abi::ColorRgba;
+        use nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+        use nativeview_backend_skia::TextAlign;
+        use nativeview_engine::LayoutRect;
         use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 
         if !self.visible {

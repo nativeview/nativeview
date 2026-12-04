@@ -1,29 +1,29 @@
 [package]
-name = "nve-camera-skia"
+name = "nativeview-camera-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [features]
 default = []
-skia-metal = ["nve-backend-skia/skia-metal"]
+skia-metal = ["nativeview-backend-skia/skia-metal"]
 
 [dependencies]
-nve-backend-skia = { workspace = true }
-nve-camera = { workspace = true }
-nve-engine = { workspace = true }
-nve-media-fit = { workspace = true }
-nve-resources = { workspace = true }
-nve-store = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
 
 [dev-dependencies]
-nve-abi = { workspace = true }
-nve-camera = { workspace = true, features = ["native"] }
-nve-tables = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-camera = { workspace = true, features = ["native"] }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-nve-backend-skia = { workspace = true, features = ["skia-metal"] }
+nativeview-backend-skia = { workspace = true, features = ["skia-metal"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

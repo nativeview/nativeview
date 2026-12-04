@@ -1,6 +1,6 @@
-# `nve-canvas-web`
+# `nativeview-canvas-web`
 
-Thin Web (`nve-backend-web`) leaf adapter rendering direct `DirectCanvasRegistry` callbacks and flat `nve.res.draw_list` (`FlatResource`) draw lists to HTML5 `<canvas>` 2D contexts and SSR attributes.
+Thin Web (`nativeview-backend-web`) leaf adapter rendering direct `DirectCanvasRegistry` callbacks and flat `nv.res.draw_list` (`FlatResource`) draw lists to HTML5 `<canvas>` 2D contexts and SSR attributes.
 
 ## Role & API
 
@@ -9,11 +9,11 @@ Thin Web (`nve-backend-web`) leaf adapter rendering direct `DirectCanvasRegistry
 
 ## Invariants
 
-- Leaf backend adapter only; `nve-backend-web` has zero compile-time dependency on `nve-canvas`.
+- Leaf backend adapter only; `nativeview-backend-web` has zero compile-time dependency on `nativeview-canvas`.
 - Emits deterministic `<canvas>` markup for zero-mismatch SSR hydration and repaints in Step 6 (`sync_connected`) with true connected layout dimensions.
 
 ## Verification
 
 ```bash
-cargo test -p nve-canvas-web
+cargo test -p nativeview-canvas-web
 ```

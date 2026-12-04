@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use dioxus_core::Element;
-use nve_abi::{FrameId, SurfaceId};
-use nve_dioxus::prelude::*;
-use nve_dioxus::{
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{
     DioxusAppSpec, DioxusRuntimeApp, DioxusSurface, DioxusSurfaceApp, SignalTableSnapshot,
     SignalValue,
 };
-use nve_engine::{RuntimeApp, Viewport};
-use nve_runtime::{CAbiAppAdapter, RuntimeBuilder, SceneReadGuard};
+use nativeview_engine::{RuntimeApp, Viewport};
+use nv_runtime::{CAbiAppAdapter, RuntimeBuilder, SceneReadGuard};
 
 fn read_text_slab(guard: &SceneReadGuard<'_>) -> String {
     let view = guard.view();
@@ -27,7 +27,7 @@ fn read_text_slab(guard: &SceneReadGuard<'_>) -> String {
     std::str::from_utf8(bytes).expect("UTF-8 text slab").to_owned()
 }
 
-fn new_runtime() -> nve_runtime::SurfaceRuntime {
+fn new_runtime() -> nv_runtime::SurfaceRuntime {
     RuntimeBuilder::new()
         .surface_id(SurfaceId::ROOT)
         .viewport(Viewport {
@@ -66,7 +66,7 @@ impl DioxusAppSpec for CabiPersistedSpec {
         DioxusSurface::new(surface_id, || {
             rsx! {
                 view {
-                    nve_style: TypedStyle::col().width_px(320.0).height_px(80.0),
+                    nv_style: TypedStyle::col().width_px(320.0).height_px(80.0),
                     PersistedChild {}
                 }
             }
@@ -75,14 +75,14 @@ impl DioxusAppSpec for CabiPersistedSpec {
 }
 
 type CabiPersistedApp = DioxusSurfaceApp<CabiPersistedSpec>;
-nve_engine::export_nve_app!(
+nativeview_engine::export_nv_app!(
     CabiPersistedApp,
-    symbol = nve_dioxus_test_persisted_cabi_get_interface
+    symbol = nv_dioxus_test_persisted_cabi_get_interface
 );
 
 unsafe extern "C" {
-    fn nve_dioxus_test_persisted_cabi_get_interface(
-        interface_id: nve_abi::InterfaceId,
+    fn nv_dioxus_test_persisted_cabi_get_interface(
+        interface_id: nativeview_abi::InterfaceId,
     ) -> *const c_void;
 }
 
@@ -92,7 +92,7 @@ fn persisted_router_app() -> Element {
     let show_late = *ctrl.show_late.read();
     rsx! {
         view {
-            nve_style: TypedStyle::col().width_px(320.0).height_px(100.0),
+            nv_style: TypedStyle::col().width_px(320.0).height_px(100.0),
             if show {
                 PersistedChild {}
             }
@@ -195,10 +195,10 @@ fn root_signal_registry_hydrates_pre_mount_slots_clears_after_mount_and_unregist
 
     // Also verify `CAbiAppAdapter` (`DioxusSurfaceApp`) pre-mount `restore_state` + `snapshot_state`!
     let mut rt_cabi = new_runtime();
-    // SAFETY: Exported by `export_nve_app!`.
+    // SAFETY: Exported by `export_nv_app!`.
     let cabi = unsafe {
         CAbiAppAdapter::from_get_interface(
-            nve_dioxus_test_persisted_cabi_get_interface,
+            nv_dioxus_test_persisted_cabi_get_interface,
             SurfaceId::ROOT,
         )
     }
@@ -410,7 +410,7 @@ fn pre_mount_restore_then_snapshot_before_tick0_preserves_restored_state() {
     let surface1 = DioxusSurface::new(SurfaceId::ROOT, || {
         rsx! {
             view {
-                nve_style: TypedStyle::col().width_px(320.0).height_px(80.0),
+                nv_style: TypedStyle::col().width_px(320.0).height_px(80.0),
                 PersistedChild {}
             }
         }
@@ -436,10 +436,10 @@ fn pre_mount_restore_then_snapshot_before_tick0_preserves_restored_state() {
 
     // 2) CAbiAppAdapter (`DioxusSurfaceApp`): restore -> snapshot BEFORE tick 0 -> fresh CAbiAppAdapter
     let mut rt_cabi1 = new_runtime();
-    // SAFETY: Exported by `export_nve_app!`.
+    // SAFETY: Exported by `export_nv_app!`.
     let cabi1 = unsafe {
         CAbiAppAdapter::from_get_interface(
-            nve_dioxus_test_persisted_cabi_get_interface,
+            nv_dioxus_test_persisted_cabi_get_interface,
             SurfaceId::ROOT,
         )
     }
@@ -456,10 +456,10 @@ fn pre_mount_restore_then_snapshot_before_tick0_preserves_restored_state() {
 
     // Restore `cabi_preserved` onto a brand-new runtime and mount tick 0!
     let mut rt_cabi2 = new_runtime();
-    // SAFETY: Exported by `export_nve_app!`.
+    // SAFETY: Exported by `export_nv_app!`.
     let cabi2 = unsafe {
         CAbiAppAdapter::from_get_interface(
-            nve_dioxus_test_persisted_cabi_get_interface,
+            nv_dioxus_test_persisted_cabi_get_interface,
             SurfaceId::ROOT,
         )
     }

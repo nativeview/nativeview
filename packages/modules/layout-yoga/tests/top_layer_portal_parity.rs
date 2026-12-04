@@ -5,11 +5,11 @@ mod rect_parity;
 #[path = "support/require_yoga.rs"]
 mod require_yoga;
 
-use nve_engine::Viewport;
-use nve_layout::{LaidOutScene, SizeConstraints, StoreLayoutEngine, TaffyStoreLayout};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_engine::Viewport;
+use nativeview_layout::{LaidOutScene, SizeConstraints, StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
     Display, FlexDirection, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Position, Visual,
 };
 use rect_parity::assert_rect_parity;

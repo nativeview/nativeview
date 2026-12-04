@@ -1,8 +1,8 @@
-//! Dioxus 0.7 `rsx!` shell for **Aether Workspace** + docked **NVE Studio** meta-workbench.
+//! Dioxus 0.7 `rsx!` shell for **Aether Workspace** + docked **NV Studio** meta-workbench.
 //!
-//! Powered by shared `nve-ui` components on the unified OKLCH [`nve_ui::Theme`] (Studio brand,
-//! OS-following polarity, per-workspace accent), `nve-router` typed navigation, `nve-host-services`
-//! capability modules (`nve-clipboard`, `nve-system-env`), the Environment [`TraitProvider`], and a
+//! Powered by shared `nativeview-ui` components on the unified OKLCH [`nativeview_ui::Theme`] (Studio brand,
+//! OS-following polarity, per-workspace accent), `nativeview-router` typed navigation, `nativeview-host-services`
+//! capability modules (`nativeview-clipboard`, `nativeview-system-env`), the Environment [`TraitProvider`], and a
 //! fine-grained [`StudioStore`] of per-domain signals: every view is a component that subscribes
 //! only to the domains it reads.
 
@@ -25,15 +25,15 @@ pub mod workbench;
 use std::sync::{Arc, Mutex};
 
 use dioxus_core::{provide_root_context, try_consume_context, use_drop};
-use nve_abi::ColorRgba;
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{TraitProvider, use_environment, use_trait};
-use nve_dioxus::use_direct_host;
-use nve_interop::ContrastLevel;
-use nve_interop::traits::{ColorScheme, HighContrast, SizeClass};
-use nve_router::Routable;
-use nve_sync_dioxus::{RoomProvider, use_presence};
-use nve_ui::{
+use nativeview_abi::ColorRgba;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::{TraitProvider, use_environment, use_trait};
+use nativeview_dioxus::use_direct_host;
+use nativeview_interop::ContrastLevel;
+use nativeview_interop::traits::{ColorScheme, HighContrast, SizeClass};
+use nativeview_router::Routable;
+use nativeview_sync_dioxus::{RoomProvider, use_presence};
+use nativeview_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
     ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutProvider, ShortcutSpec,
     ThemeProvider, use_platform_key_style, use_shortcut,
@@ -63,7 +63,7 @@ use workbench::WorkbenchView;
 
 #[component]
 pub fn StudioWorkspaceApp() -> Element {
-    nve_dioxus::render_probe::record_render("StudioWorkspaceApp");
+    nativeview_dioxus::render_probe::record_render("StudioWorkspaceApp");
     let store = dioxus_core::use_hook(|| {
         let backing = try_consume_context::<SharedWorkspace>()
             .unwrap_or_else(|| Arc::new(Mutex::new(WorkspaceState::default())));
@@ -135,7 +135,7 @@ fn StudioGlobalShortcuts() -> Element {
 /// panes. Subscribes to `nav`, `route`, `style`, and `chrome` only (never presence signals).
 #[component]
 fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> Element {
-    nve_dioxus::render_probe::record_render("StudioShell");
+    nativeview_dioxus::render_probe::record_render("StudioShell");
     let store = use_studio();
     let presence = use_presence(move || local_meta);
     let size_class = use_trait::<SizeClass>();
@@ -221,8 +221,8 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> Element {
                     view {
                         test_id: "workspace-root",
                         accessibility_label: "Aether Studio Workspace",
-                        nve_table: root_attrs,
-                        nve_style: root_style,
+                        nv_table: root_attrs,
+                        nv_style: root_style,
                         onpointermove: move |ev| {
                             presence.set_cursor(ev.data.x, ev.data.y);
                         },
@@ -243,8 +243,8 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> Element {
                     view {
                         test_id: "workspace-root",
                         accessibility_label: "Aether Studio Workspace",
-                        nve_table: root_attrs,
-                        nve_style: root_style,
+                        nv_table: root_attrs,
+                        nv_style: root_style,
                         {workspace_content}
                     }
                 }
@@ -261,7 +261,7 @@ fn CenterWorkspace(
     active_view: ActiveView,
     palette_open: bool,
 ) -> Element {
-    nve_dioxus::render_probe::record_render("CenterWorkspace");
+    nativeview_dioxus::render_probe::record_render("CenterWorkspace");
     let s = use_studio_style();
     let base = if is_mobile {
         TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_1()
@@ -278,7 +278,7 @@ fn CenterWorkspace(
     rsx! {
         view {
             test_id: "center-workspace",
-            nve_style: center_style,
+            nv_style: center_style,
 
             WorkspaceHeader { title: active_view.title(), compact_header }
             RouteNavBar { compact_header }
@@ -286,7 +286,7 @@ fn CenterWorkspace(
 
             if palette_open {
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_1().flex_col(),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_1().flex_col(),
                     CommandPalette {}
                 }
             } else {
@@ -309,7 +309,7 @@ fn CenterWorkspace(
 /// the `inspector` domain (which changes on every action).
 #[component]
 fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
-    nve_dioxus::render_probe::record_render("WorkspaceHeader");
+    nativeview_dioxus::render_probe::record_render("WorkspaceHeader");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -362,17 +362,17 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
             variant: CardVariant::Outlined,
             padding: Some(6.0),
             gap: Some(6.0),
-            nve_style: Some(header_card_style),
-            text { nve_style: text_style(s.t.text.primary, 12.0), "{title}" }
+            nv_style: Some(header_card_style),
+            text { nv_style: text_style(s.t.text.primary, 12.0), "{title}" }
             view {
-                nve_style: row_center(5.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0),
+                nv_style: row_center(5.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0),
                 OnlineRoster { compact: compact_header }
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("btn-command-palette".into()),
                     accessibility_label: Some("Open Cmd+K Command Palette".into()),
-                    nve_style: Some(cmdk_btn_style),
+                    nv_style: Some(cmdk_btn_style),
                     on_press: move |_| {
                         store.update(|st| st.toggle_palette());
                         let services = store.services();
@@ -380,7 +380,7 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
                     },
                     ShortcutHint {
                         spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
-                        nve_style: Some(
+                        nv_style: Some(
                             TypedStyle::new()
                                 .bg(ColorRgba::TRANSPARENT)
                                 .border(0.0, ColorRgba::TRANSPARENT)
@@ -393,7 +393,7 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
                 Badge {
                     label: status_pill_label,
                     variant: BadgeVariant::Neutral,
-                    nve_style: Some(status_pill_style),
+                    nv_style: Some(status_pill_style),
                 }
             }
         }

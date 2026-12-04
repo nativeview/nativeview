@@ -1,0 +1,458 @@
+// NV host runtime: decoded per-node view of a runtime scene for retained-view hosts.
+//
+// `SceneTables` binds every core table a native view host renders (generated `NvTableDesc`s,
+// no hand-written layouts). `read_node` decodes one node into `NodeData`: kind (from
+// `NvNodeRow::primary_slot`), absolute and parent-relative rects, visual style, inherited
+// typography (via `#[nv_table(inherited)]` word 0 `explicit_bit` checks), text,
+// scroll, interaction, and accessibility fields. String views borrow the scene and
+// are valid only while its `RuntimeSceneGuard` is held.
+//
+// Floats are sealed here, once, for every host: app-written NaN / Inf / negative extents become
+// the field's neutral value (sizes 0, opacity 1, inherited typography, "no request" NaN for
+// programmatic scroll and absent a11y values), so no native setter ever sees them and `NodeData`
+// equality stays reflexive.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+
+#include "../generated/nv_abi.generated.h"
+#include "../generated/nv_tables.generated.h"
+#include "bound_table.hpp"
+#include "runtime_session.hpp"
+#include "text_style.hpp"
+
+namespace nv::host {
+
+/// Realized view kind: the node's `primary_slot` table (`RealizationOrder`), else `View`.
+/// Inline descendants inside a `Text` paragraph root have `NV_NODE_ROW_FLAG_INLINE` set and are
+/// compiled into the parent's `NodeData::paragraph` instead of separate views.
+enum class NodeKind : uint8_t { View, Text, Scroll };
+
+/// Listener bit of one per-table event in its table's `EventSet` word (`1u << event_id`).
+[[nodiscard]] constexpr uint32_t event_set_bit(NvInteractionEvent ev) noexcept {
+  const auto id = static_cast<uint32_t>(ev);
+  return id <= static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_CANCEL) ? (uint32_t{1} << id) : 0u;
+}
+[[nodiscard]] constexpr uint32_t event_set_bit(NvScrollEvent ev) noexcept {
+  const auto id = static_cast<uint32_t>(ev);
+  return id <= static_cast<uint32_t>(NV_SCROLL_EVENT_SCROLL) ? (uint32_t{1} << id) : 0u;
+}
+[[nodiscard]] constexpr uint32_t event_set_bit(NvLayoutEvent ev) noexcept {
+  const auto id = static_cast<uint32_t>(ev);
+  return id <= static_cast<uint32_t>(NV_LAYOUT_EVENT_LAYOUT) ? (uint32_t{1} << id) : 0u;
+}
+[[nodiscard]] constexpr uint32_t event_set_bit(NvDragDropEvent ev) noexcept {
+  const auto id = static_cast<uint32_t>(ev);
+  return id <= static_cast<uint32_t>(NV_DRAG_DROP_EVENT_DROP) ? (uint32_t{1} << id) : 0u;
+}
+
+/// `v` when finite, else `fallback`.
+[[nodiscard]] inline float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
+/// A size / thickness: finite and non-negative, else 0.
+[[nodiscard]] inline float extent(float v) noexcept { return std::isfinite(v) && v > 0.0f ? v : 0.0f; }
+[[nodiscard]] inline NvLayoutRect sealed_rect(NvLayoutRect r) noexcept {
+  return NvLayoutRect{finite_or(r.x, 0.0f), finite_or(r.y, 0.0f), extent(r.width), extent(r.height)};
+}
+
+struct VisualStyle {
+  uint32_t background = 0u;
+  uint32_t border_color = 0u;
+  float border_width = 0.0f;
+  float border_radius = 0.0f;
+  float opacity = 1.0f;
+  int32_t z_index = 0;
+  uint8_t overflow_x = NV_OVERFLOW_VISIBLE;
+  uint8_t overflow_y = NV_OVERFLOW_VISIBLE;
+  uint8_t visibility = NV_VISIBILITY_INHERIT;
+  uint32_t box_shadows = 0u;      // `ResourceId` (`nv.res.box_shadows`), 0 = none
+  uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
+};
+
+struct ScrollData {
+  uint32_t events = 0u;  // `NV_SCROLL_EVENT_SET_*` bits
+  uint8_t axes = NV_SCROLL_AXES_VERTICAL;
+  uint8_t scrollbars = NV_SCROLLBARS_AUTO;
+  uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overflow_anchor = NV_OVERFLOW_ANCHOR_AUTO;
+  bool paging = false;
+  bool bounce = false;
+  float requested_x = NAN;  // programmatic target, NaN = unchanged
+  float requested_y = NAN;
+  uint32_t requested_seq = 0u;
+};
+
+struct InteractionData {
+  uint32_t events = 0u;  // `NV_INTERACTION_EVENT_SET_*` bits
+  uint8_t cursor = 0u;
+  bool disabled = false;
+  bool focusable = false;
+  std::optional<int16_t> tab_index;
+  bool captures_text_keys = false;
+};
+
+struct DragDropData {
+  uint32_t events = 0u;  // `NV_DRAG_DROP_EVENT_SET_*` bits
+  bool draggable = false;
+  uint8_t accept = 0u;       // `NV_DRAG_ACCEPT_MASK_*` bits
+  uint8_t drop_effect = 0u;  // `NV_DROP_EFFECT_*`
+  std::string_view drag_mime;
+  std::string_view drag_data;
+};
+
+struct AccessibilityData {
+  bool present = false;
+  std::optional<uint8_t> role;  // `NV_ARIA_ROLE_*` when set
+  uint8_t level = 0u;
+  bool hidden = false;
+  std::optional<uint8_t> checked;   // `NV_ARIA_TRI_STATE_*` when set
+  std::optional<uint8_t> selected;  // `NV_ARIA_TRI_STATE_*` when set
+  std::optional<uint8_t> expanded;  // `NV_ARIA_TRI_STATE_*` when set
+  std::optional<uint8_t> pressed;   // `NV_ARIA_TRI_STATE_*` when set
+  std::string_view label;
+  std::string_view hint;
+  std::string_view value_text;
+  float value_now = NAN;
+  float value_min = NAN;
+  float value_max = NAN;
+  bool modal = false;
+  std::optional<uint8_t> live;          // `NV_ARIA_LIVE_*` when set
+  std::optional<uint8_t> orientation;   // `NV_ARIA_ORIENTATION_*` when set
+  std::optional<uint8_t> autocomplete;  // `NV_ARIA_AUTO_COMPLETE_*` when set
+  std::optional<uint8_t> has_popup;     // `NV_ARIA_HAS_POPUP_*` when set
+  bool invalid = false;
+  bool multiselectable = false;
+  bool busy = false;
+  uint32_t relations = 0u;  // `ResourceId` (`nv.res.aria_relations`), 0 = none
+};
+
+struct DebugIdData {
+  std::string_view test_id;
+  std::string_view id;
+  std::string_view slot_name;
+};
+
+/// Identity and geometry of one live node: all a geometry-only `move` needs.
+struct NodeGeometry {
+  uint32_t id = 0u;  // packed `NodeId`
+  uint32_t index = 0u;
+  /// Packed `NodeId` of the nearest box-generating ancestor: the scene parent, skipping
+  /// `display: contents` ancestors (which get no native view). 0 for the root.
+  uint32_t parent = 0u;
+  NodeKind kind = NodeKind::View;
+  NvLayoutRect rect{};   // absolute (not scroll-shifted)
+  NvLayoutRect local{};  // relative to `parent`'s rect
+  /// Content box (inside border and padding) relative to `rect`'s origin: where a host draws
+  /// text, inputs, and component leaves (layout rects are border boxes).
+  NvLayoutRect content{};
+};
+
+/// Everything a view shows for one live node.
+struct NodeData : NodeGeometry {
+  std::span<const uint32_t> children;  // packed `NodeId`s
+  uint32_t layout_events = 0u;         // `NV_LAYOUT_EVENT_SET_*` bits
+  VisualStyle visual;
+  TextStyle text_style;
+  std::string_view text;
+  std::optional<NvTextParagraphView> paragraph;
+  ScrollData scroll;
+  InteractionData interaction;
+  DragDropData drag_drop;
+  AccessibilityData a11y;
+  DebugIdData debug_id;
+  /// `true` when `nv.text` is attached.
+  bool has_text = false;
+  /// `true` when `nv.scroll` is attached (priority-0 container modifier).
+  bool has_scroll = false;
+  /// `is_display_none`: effectively `display: none` under the runtime's cascade.
+  bool display_none = false;
+
+  [[nodiscard]] bool is_root() const noexcept { return index == kRootIndex; }
+  [[nodiscard]] bool hidden() const noexcept {
+    return display_none || visual.visibility == NV_VISIBILITY_HIDDEN || visual.opacity <= 0.001f;
+  }
+  [[nodiscard]] bool wants(NvInteractionEvent ev) const noexcept {
+    return !interaction.disabled && (interaction.events & event_set_bit(ev)) != 0u;
+  }
+  [[nodiscard]] bool wants(NvScrollEvent ev) const noexcept {
+    return !interaction.disabled && (scroll.events & event_set_bit(ev)) != 0u;
+  }
+  [[nodiscard]] bool wants(NvLayoutEvent ev) const noexcept {
+    return !interaction.disabled && (layout_events & event_set_bit(ev)) != 0u;
+  }
+  [[nodiscard]] bool wants(NvDragDropEvent ev) const noexcept {
+    return !interaction.disabled && (drag_drop.events & event_set_bit(ev)) != 0u;
+  }
+  [[nodiscard]] bool scrollable() const noexcept {
+    return has_scroll || kind == NodeKind::Scroll || visual.overflow_x >= NV_OVERFLOW_SCROLL ||
+           visual.overflow_y >= NV_OVERFLOW_SCROLL;
+  }
+};
+
+/// `NV_ARIA_ROLE_*` of `node`: its explicit `nv.accessibility.role`, else canonical precedence
+/// matching Rust `nativeview_tables::semantics::resolve_node_role`
+/// (`Scroll > TextContent > Press(Button) > None`).
+[[nodiscard]] inline std::optional<uint8_t> aria_role(const NodeData& node) noexcept {
+  if (node.a11y.present && node.a11y.role.has_value()) return node.a11y.role;
+  if (node.has_scroll || node.kind == NodeKind::Scroll) return static_cast<uint8_t>(NV_ARIA_ROLE_SCROLL_AREA);
+  if (node.has_text || node.kind == NodeKind::Text) return static_cast<uint8_t>(NV_ARIA_ROLE_TEXT);
+  return node.wants(NV_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(static_cast<uint8_t>(NV_ARIA_ROLE_BUTTON)) : std::nullopt;
+}
+
+/// Accessible name of `node`: its explicit label, else its text (Text / paragraph).
+[[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
+  if (!node.a11y.label.empty()) return node.a11y.label;
+  if (node.kind == NodeKind::Text || node.paragraph.has_value()) return node.text;
+  return {};
+}
+
+/// Every core table a retained-view host renders, bound to one scene.
+struct SceneTables {
+  BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop,
+      debug_id, overlay;
+
+  void bind(const SceneReader& scene) {
+    layout.bind(scene, NV_TABLE_LAYOUT_DESC);
+    visual.bind(scene, NV_TABLE_VISUAL_DESC);
+    typography.bind(scene, NV_TABLE_TYPOGRAPHY_DESC);
+    text.bind(scene, NV_TABLE_TEXT_DESC);
+    scroll.bind(scene, NV_TABLE_SCROLL_DESC);
+    accessibility.bind(scene, NV_TABLE_ACCESSIBILITY_DESC);
+    interaction.bind(scene, NV_TABLE_INTERACTION_DESC);
+    drag_drop.bind(scene, NV_TABLE_DRAG_DROP_DESC);
+    debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+    overlay.bind(scene, NV_TABLE_OVERLAY_DESC);
+  }
+
+  [[nodiscard]] NodeKind kind_of(const NvNodeRow& row, uint32_t index) const noexcept {
+    const auto is = [p = row.primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(p); };
+    if (is(text)) return NodeKind::Text;
+    if (row.primary_slot == NV_PRIMARY_SLOT_NONE) {
+      if (scroll.row_of(index, row)) return NodeKind::Scroll;
+    }
+    return NodeKind::View;
+  }
+};
+
+/// `parent` with node `index`'s explicit `nv.typography` applied.
+[[nodiscard]] inline TextStyle inherit_text_style(const TextStyle& parent, const SceneTables& t,
+                                                  const SceneReader& scene, uint32_t index) noexcept {
+  return inherit_text_style(parent, t.typography, scene, index);
+}
+
+/// Zero-allocation bottom-up resolution of all inherited `nv.typography` fields for node `idx`.
+[[nodiscard]] inline TextStyle resolve_inherited_text_style(const SceneReader& scene, const SceneTables& t,
+                                                            uint32_t idx) noexcept {
+  return resolve_inherited_text_style(scene, t.typography, idx);
+}
+
+/// Node `index` is effectively `display: none` (`box_kinds` fact `NONE`) under the runtime's
+/// cascade (`show_on`, `@media`, `@container`, state rules, a closed `nv.overlay`); its hidden
+/// native view hides its subtree.
+[[nodiscard]] inline bool is_display_none(const SceneReader& scene, uint32_t index) noexcept {
+  return scene.box_kind(index) == NV_BOX_KIND_NONE;
+}
+
+/// Non-root node `index` is effectively `display: contents` (`box_kinds` fact `CONTENTS`): it
+/// generates no box and gets no native view; its children are laid out, painted, hit-tested and
+/// attached as children of its nearest box-generating ancestor. The root always generates the
+/// viewport box.
+[[nodiscard]] inline bool is_display_contents(const SceneReader& scene, uint32_t index) noexcept {
+  return index != kRootIndex && scene.box_kind(index) == NV_BOX_KIND_CONTENTS;
+}
+
+/// Packed `NodeId` of the nearest box-generating ancestor of live node `index` whose row is
+/// `row` (`NodeGeometry::parent`), 0 for the root.
+[[nodiscard]] inline uint32_t box_parent(const SceneReader& scene, uint32_t index, const NvNodeRow& row) noexcept {
+  if (index == kRootIndex) return 0u;
+  uint32_t parent = row.parent;
+  // Bounded: a malformed parent cycle cannot spin.
+  for (uint32_t hops = 0u; parent != 0u && hops < scene.node_capacity(); ++hops) {
+    const uint32_t p = node_index(parent);
+    const NvNodeRow* prow = is_display_contents(scene, p) ? scene.row(p) : nullptr;
+    if (prow == nullptr) return parent;
+    parent = prow->parent;
+  }
+  return parent;
+}
+
+namespace detail {
+/// Fills `g` from `row` of node `index` (`kind` before the text-wrapper rule).
+inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, uint32_t index,
+                              const NvNodeRow& row, const RowRef& l, const RowRef& v, NodeGeometry& g) noexcept {
+  g.index = index;
+  g.id = make_node_id(index, row.generation);
+  g.kind = t.kind_of(row, index);
+  const NvOverlayItem* ov =
+      scene.top_layer_state(g.id) == NV_TOP_LAYER_STATE_HOISTED ? scene.top_layer().find(g.id) : nullptr;
+  const NvLayoutRect* parent_rect = nullptr;
+  if (ov != nullptr) {
+    g.parent = 0u;
+    g.rect = sealed_rect(NvLayoutRect{ov->x, ov->y, ov->width, ov->height});
+    g.local = g.rect;
+    parent_rect = scene.rect(kRootIndex);
+  } else {
+    g.parent = box_parent(scene, index, row);
+    g.rect = sealed_rect(*scene.rect(index));
+    g.local = g.rect;
+    parent_rect = g.parent != 0u ? scene.rect(node_index(g.parent)) : nullptr;
+    if (parent_rect != nullptr) {
+      const NvLayoutRect parent = sealed_rect(*parent_rect);
+      g.local.x = finite_or(g.local.x - parent.x, 0.0f);  // FLT_MAX - -FLT_MAX overflows
+      g.local.y = finite_or(g.local.y - parent.y, 0.0f);
+    }
+  }
+  // Content box: border (`nv.visual.border_width`, all sides) + padding. Percent padding resolves
+  // against the containing block's width on every side, as in CSS and the runtime's layout.
+  const float basis = parent_rect != nullptr ? sealed_rect(*parent_rect).width : g.rect.width;  // root: viewport
+  const auto pad = [&](NvFieldSpec f) {
+    const LengthValue len = l.length(f);
+    return extent(len.unit == NV_LENGTH_POINTS ? len.value : len.unit == NV_LENGTH_PERCENT ? basis * len.value / 100.0f : 0.0f);
+  };
+  const float border = extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH));
+  const float left = border + pad(NV_TABLE_LAYOUT_PADDING_LEFT);
+  const float top = border + pad(NV_TABLE_LAYOUT_PADDING_TOP);
+  const float right = border + pad(NV_TABLE_LAYOUT_PADDING_RIGHT);
+  const float bottom = border + pad(NV_TABLE_LAYOUT_PADDING_BOTTOM);
+  g.content = NvLayoutRect{left, top, std::max(0.0f, g.rect.width - left - right),
+                            std::max(0.0f, g.rect.height - top - bottom)};
+}
+
+[[nodiscard]] inline std::optional<uint8_t> opt_u8(const RowRef& r, FieldSpec f) noexcept {
+  const std::optional<uint32_t> v = r.opt_bits(f);
+  return v ? std::optional<uint8_t>(static_cast<uint8_t>(*v)) : std::nullopt;
+}
+
+[[nodiscard]] inline float opt_finite_or_nan(const RowRef& r, FieldSpec f) noexcept {
+  const std::optional<float> v = r.opt_f32(f);
+  return v ? finite_or(*v, NAN) : NAN;
+}
+}  // namespace detail
+
+/// Identity and geometry of live node `index` (`std::nullopt` when it has no row).
+[[nodiscard]] inline std::optional<NodeGeometry> read_geometry(const SceneReader& scene, const SceneTables& t,
+                                                               uint32_t index) noexcept {
+  const NvNodeRow* row = scene.row(index);
+  if (row == nullptr) return std::nullopt;
+  NodeGeometry g;
+  detail::read_geometry_row(scene, t, index, *row, t.layout.at(index, *row), t.visual.at(index, *row), g);
+  return g;
+}
+
+/// Decodes only the 5 chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`,
+/// `DragDrop`, plus `link` presence bit) for component-managed nodes, skipping text/input/scroll.
+[[nodiscard]] inline NodeData read_node_chrome(const SceneReader& scene, const SceneTables& t, uint32_t index) noexcept {
+  NodeData n;
+  const NvNodeRow* row = scene.row(index);
+  if (row == nullptr) return n;
+  const RowRef l = t.layout.at(index, *row);
+  const RowRef v = t.visual.at(index, *row);
+  detail::read_geometry_row(scene, t, index, *row, l, v, n);
+  n.kind = NodeKind::View;
+  n.layout_events = l.events(NV_TABLE_LAYOUT_EVENTS_WORD);
+  n.display_none = is_display_none(scene, index);
+  n.visual = VisualStyle{v.bits(NV_TABLE_VISUAL_BACKGROUND),
+                         v.bits(NV_TABLE_VISUAL_BORDER_COLOR),
+                         extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH)),
+                         extent(v.f32(NV_TABLE_VISUAL_BORDER_RADIUS)),
+                         std::clamp(finite_or(v.f32(NV_TABLE_VISUAL_OPACITY), 1.0f), 0.0f, 1.0f),
+                         v.i32(NV_TABLE_VISUAL_Z_INDEX),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OVERFLOW_X)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OVERFLOW_Y)),
+                         n.display_none ? static_cast<uint8_t>(NV_VISIBILITY_HIDDEN)
+                                        : static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_VISIBILITY)),
+                         v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
+                         v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL)};
+  if (const RowRef r = t.interaction.at(index, *row); r.present()) {
+    const std::optional<int32_t> tab = r.opt_i32(NV_TABLE_INTERACTION_TAB_INDEX);
+    n.interaction = InteractionData{r.events(NV_TABLE_INTERACTION_EVENTS_WORD),
+                                    static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_CURSOR)),
+                                    r.boolean(NV_TABLE_INTERACTION_DISABLED),
+                                    r.boolean(NV_TABLE_INTERACTION_FOCUSABLE),
+                                    tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
+                                    r.boolean(NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS)};
+  }
+  if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
+    n.drag_drop = DragDropData{r.events(NV_TABLE_DRAG_DROP_EVENTS_WORD),
+                               r.boolean(NV_TABLE_DRAG_DROP_DRAGGABLE),
+                               static_cast<uint8_t>(r.bits(NV_TABLE_DRAG_DROP_ACCEPT)),
+                               static_cast<uint8_t>(r.bits(NV_TABLE_DRAG_DROP_DROP_EFFECT)),
+                               r.str(NV_TABLE_DRAG_DROP_DRAG_MIME, scene),
+                               r.str(NV_TABLE_DRAG_DROP_DRAG_DATA, scene)};
+  }
+  if (const RowRef r = t.accessibility.at(index, *row); r.present()) {
+    n.a11y = AccessibilityData{true,
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_ROLE),
+                               static_cast<uint8_t>(r.opt_u32(NV_TABLE_ACCESSIBILITY_LEVEL).value_or(0u)),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_HIDDEN),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_CHECKED),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_SELECTED),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_EXPANDED),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_PRESSED),
+                               r.str(NV_TABLE_ACCESSIBILITY_LABEL, scene),
+                               r.str(NV_TABLE_ACCESSIBILITY_HINT, scene),
+                               r.str(NV_TABLE_ACCESSIBILITY_VALUE_TEXT, scene),
+                               detail::opt_finite_or_nan(r, NV_TABLE_ACCESSIBILITY_VALUE_NOW),
+                               detail::opt_finite_or_nan(r, NV_TABLE_ACCESSIBILITY_VALUE_MIN),
+                               detail::opt_finite_or_nan(r, NV_TABLE_ACCESSIBILITY_VALUE_MAX),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_MODAL),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_LIVE),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_ORIENTATION),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_AUTOCOMPLETE),
+                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_HAS_POPUP),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_INVALID),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_MULTISELECTABLE),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_BUSY),
+                               r.bits(NV_TABLE_ACCESSIBILITY_RELATIONS)};
+  }
+  return n;
+}
+
+/// Decodes live node `index` (a default `NodeData` when it has no row). `text_style` is its
+/// resolved (inherited) style.
+[[nodiscard]] inline NodeData read_node(const SceneReader& scene, const SceneTables& t, uint32_t index,
+                                        const TextStyle& text_style) noexcept {
+  NodeData n = read_node_chrome(scene, t, index);
+  const NvNodeRow* row = scene.row(index);
+  if (row == nullptr) return n;
+  n.kind = t.kind_of(*row, index);
+  n.children = scene.node_children(index).value_or(std::span<const uint32_t>());
+  n.paragraph = scene.paragraph_view(index);
+  const RowRef tr = t.text.at(index, *row);
+  n.has_text = tr.present();
+  n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NV_TABLE_TEXT_TEXT, scene);
+  n.text_style = text_style;
+
+  if (const RowRef r = t.scroll.at(index, *row); r.present()) {
+    n.has_scroll = true;
+    n.scroll = ScrollData{r.events(NV_TABLE_SCROLL_EVENTS_WORD),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_AXES)),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_SCROLLBARS)),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_X)),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y)),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERFLOW_ANCHOR)),
+                          r.boolean(NV_TABLE_SCROLL_PAGING),
+                          r.boolean(NV_TABLE_SCROLL_BOUNCE),
+                          detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_X),
+                          detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y),
+                          r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ)};
+  }
+  if (const RowRef r = t.debug_id.at(index, *row); r.present()) {
+    n.debug_id = DebugIdData{r.str(NV_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NV_TABLE_DEBUG_ID_ID, scene),
+                             r.str(NV_TABLE_DEBUG_ID_SLOT, scene)};
+  }
+  return n;
+}
+
+/// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.
+[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t,
+                                                           uint32_t idx) noexcept {
+  return resolve_inherited_text_color(scene, t.typography, idx);
+}
+
+}  // namespace nv::host

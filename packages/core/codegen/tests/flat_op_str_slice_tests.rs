@@ -8,15 +8,15 @@ mod common;
 
 use std::path::Path;
 
-use nve_codec::{
+use nativeview_codec::{
     FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
     FloatConstraint, write_flat_op_str_bytes,
 };
-use nve_codegen::{CodegenError, generate_flat_op_codec_files};
+use nativeview_codegen::{CodegenError, generate_flat_op_codec_files};
 
 const TEXT_STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "TextScene",
-    kind_name: "nve.res.text_scene",
+    kind_name: "nv.res.text_scene",
     max_ops_const_name: "MAX_TEXT_OPS",
     max_ops: 256,
     header: &[],
@@ -218,9 +218,9 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     }
 
     assert!(cxx.content.contains("#include <string_view>"));
-    assert!(cxx.content.contains("#include \"nve_wire_c11.generated.h\""));
+    assert!(cxx.content.contains("#include \"nv_wire_c11.generated.h\""));
     assert!(cxx.content.contains("std::string_view text{};"));
-    assert!(cxx.content.contains("nve_c11_utf8_valid("));
+    assert!(cxx.content.contains("nv_c11_utf8_valid("));
     assert!(cxx.content.contains("InvalidUtf8,"));
     assert!(cxx.content.contains("NonZeroPadding,"));
 
@@ -230,7 +230,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     assert!(swift.content.contains("onDrawText(x: Float, size: Float, color: UInt32, text: String)"));
     assert!(swift.content.contains("onDualText(font: String, body: String, weight: UInt32)"));
 
-    assert!(java.content.contains("import dev.nve.host.Utf8;"));
+    assert!(java.content.contains("import io.github.nativeview.host.Utf8;"));
     assert!(java.content.contains("INVALID_UTF8,"));
     assert!(java.content.contains("NON_ZERO_PADDING,"));
     assert!(java.content.contains("void onDualText(String font, String body, int weight);"));
@@ -238,7 +238,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     assert!(java.content.contains("ByteBuffer dup = null;"));
     assert!(java.content.contains("byte[] scratch = null;"));
 
-    assert!(dart.content.contains("import 'package:nve_host/nve_host.dart' show Key64, decodeUtf8PreserveBom, isValidUtf8;"));
+    assert!(dart.content.contains("import 'package:nativeview_host/nativeview_host.dart' show Key64, decodeUtf8PreserveBom, isValidUtf8;"));
     assert!(dart.content.contains("invalidUtf8,"));
     assert!(dart.content.contains("nonZeroPadding,"));
     assert!(dart.content.contains("void onDualText(String font, String body, int weight);"));
@@ -321,7 +321,7 @@ fn str_slice_runtime_parity_across_all_five_host_languages() {
     let [cxx, swift, java, dart, ts] = &files[..] else {
         unreachable!();
     };
-    let dir = std::env::temp_dir().join(format!("nve_flat_op_str_e2e_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nv_flat_op_str_e2e_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let vec_dir = dir.join("vectors");
     write_vectors(&vec_dir);

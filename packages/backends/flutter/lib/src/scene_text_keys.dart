@@ -1,16 +1,16 @@
-/// Internal text/paragraph layout cache keys for [NveScenePainter].
+/// Internal text/paragraph layout cache keys for [NvScenePainter].
 library;
 
 import 'package:flutter/painting.dart';
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
 
-typedef NveRunKey = (String, int, int, double, int, bool, String?, double, double, int, int, bool);
+typedef NvRunKey = (String, int, int, double, int, bool, String?, double, double, int, int, bool);
 
-typedef NveTextKey = (String, NveTextStyle, double, int?, int?);
+typedef NvTextKey = (String, NvTextStyle, double, int?, int?);
 
-extension NveRunKeySpan on NveRunKey {
+extension NvRunKeySpan on NvRunKey {
   TextSpan toSpan() {
     final (text, color, bg, size, weight, italic, family, letter, lh, lhUnit, dec, hidden) = this;
     final lhPts = switch (lhUnit) {
@@ -21,8 +21,8 @@ extension NveRunKeySpan on NveRunKey {
     return TextSpan(
       text: text,
       style: TextStyle(
-        color: hidden ? const Color(0x00000000) : nveColor(color),
-        backgroundColor: !hidden && (bg >>> 24) != 0 ? nveColor(bg) : null,
+        color: hidden ? const Color(0x00000000) : nvColor(color),
+        backgroundColor: !hidden && (bg >>> 24) != 0 ? nvColor(bg) : null,
         fontSize: size,
         fontWeight: FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
@@ -30,18 +30,18 @@ extension NveRunKeySpan on NveRunKey {
         letterSpacing: letter != 0.0 ? letter : null,
         height: lhPts != null && size > 0 ? lhPts / size : null,
         decoration: TextDecoration.combine([
-          if (dec & NveTextDecoration.underline != 0) TextDecoration.underline,
-          if (dec & NveTextDecoration.overline != 0) TextDecoration.overline,
-          if (dec & NveTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
+          if (dec & NvTextDecoration.underline != 0) TextDecoration.underline,
+          if (dec & NvTextDecoration.overline != 0) TextDecoration.overline,
+          if (dec & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
         ]),
       ),
     );
   }
 }
 
-final class NveParagraphKey {
-  NveParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width);
-  final List<NveRunKey> runs;
+final class NvParagraphKey {
+  NvParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width);
+  final List<NvRunKey> runs;
   final TextAlign align;
   final TextDirection textDirection;
   final int? maxLines;
@@ -49,7 +49,7 @@ final class NveParagraphKey {
 
   @override
   bool operator ==(Object other) {
-    if (other is! NveParagraphKey || other.align != align || other.textDirection != textDirection ||
+    if (other is! NvParagraphKey || other.align != align || other.textDirection != textDirection ||
         other.maxLines != maxLines || other.width != width || other.runs.length != runs.length) {
       return false;
     }

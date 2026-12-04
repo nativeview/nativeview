@@ -1,6 +1,6 @@
 //! `diff_rgba` semantics: strict/YIQ modes, alpha, anti-aliasing, masks, budgets, strided views.
 
-use nve_golden::{GoldenDiffConfig, GoldenDiffError, MaskRegion, RgbaImage, RgbaView, diff_rgba};
+use nativeview_golden::{GoldenDiffConfig, GoldenDiffError, MaskRegion, RgbaImage, RgbaView, diff_rgba};
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 const WHITE: [u8; 4] = [255, 255, 255, 255];
@@ -9,7 +9,7 @@ fn solid(w: u32, h: u32, px: [u8; 4]) -> RgbaImage {
     RgbaImage::new(w, h, px)
 }
 
-fn diff(e: &RgbaImage, a: &RgbaImage, cfg: &GoldenDiffConfig) -> nve_golden::GoldenDiffReport {
+fn diff(e: &RgbaImage, a: &RgbaImage, cfg: &GoldenDiffConfig) -> nativeview_golden::GoldenDiffReport {
     diff_rgba(e.view(), a.view(), cfg, None).expect("diff")
 }
 

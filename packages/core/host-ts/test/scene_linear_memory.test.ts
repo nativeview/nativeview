@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import {
   Key64,
-  NVE_OVERLAY_ITEM_LAYOUT,
-  NVE_ROW_INDEX_PAGE_LEN,
-  NVE_SCENE_VIEW_LAYOUT,
-  NVE_SCROLL_OFFSET_LAYOUT,
+  NV_OVERLAY_ITEM_LAYOUT,
+  NV_ROW_INDEX_PAGE_LEN,
+  NV_SCENE_VIEW_LAYOUT,
+  NV_SCROLL_OFFSET_LAYOUT,
   SceneReader,
 } from '../src/index.ts';
 import {
@@ -58,11 +58,11 @@ test('wasm32 scene layout offsets are locked', () => {
   assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [64, 40, 60]);
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
-  assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
-  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 32);
-  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
-  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
-  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 144);
+  assert.equal(NV_SCROLL_OFFSET_LAYOUT.size, 12);
+  assert.equal(NV_OVERLAY_ITEM_LAYOUT.size, 32);
+  assert.equal(NV_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
+  assert.equal(NV_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
+  assert.equal(NV_SCENE_VIEW_LAYOUT.size, 144);
 });
 
 test('scene from wasm32 linear memory', () => {
@@ -138,9 +138,9 @@ test('scene from wasm32 linear memory', () => {
   assert.equal(s.rowOf(sparse, 1), 1);
   assert.equal(s.rowOf(sparse, 2), -1, 'node 2 has no sparse table');
   assert.equal(sparse.word(s.rowOf(sparse, 1), 0), 3);
-  assert.equal(sparse.rowOfNode(NVE_ROW_INDEX_PAGE_LEN), null, 'directory entry is NVE_ROW_INDEX_NO_PAGE');
+  assert.equal(sparse.rowOfNode(NV_ROW_INDEX_PAGE_LEN), null, 'directory entry is NV_ROW_INDEX_NO_PAGE');
   assert.equal(sparse.rowOfNode(2), null, 'empty entry in a present page');
-  assert.equal(sparse.rowOfNode(2 * NVE_ROW_INDEX_PAGE_LEN), null, 'past the directory');
+  assert.equal(sparse.rowOfNode(2 * NV_ROW_INDEX_PAGE_LEN), null, 'past the directory');
   assert.equal(s.rowOf(null, 1), -1);
   assert.equal(s.findTable(new Key64(3, 0)), null);
   assert.equal(s.tableAtSlot(4), null);

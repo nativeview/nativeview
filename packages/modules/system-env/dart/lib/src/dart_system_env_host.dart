@@ -5,8 +5,8 @@ library;
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'system_env_hybrid.generated.dart';
 
@@ -197,13 +197,13 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
   }) : _provider = provider ?? const PlatformSystemEnvProvider();
 
   SystemEnvSnapshotProvider _provider;
-  NveDirectEventSink? _eventSink;
+  NvDirectEventSink? _eventSink;
 
   /// Optional test hook intercepting outgoing `theme_changed` events before native emission.
-  int Function(NveSurfaceToken target, RawThemeSnapshot snapshot)? themeEmitter;
+  int Function(NvSurfaceToken target, RawThemeSnapshot snapshot)? themeEmitter;
 
   /// Optional test hook intercepting outgoing `locale_changed` events before native emission.
-  int Function(NveSurfaceToken target, LocaleSnapshot locale)? localeEmitter;
+  int Function(NvSurfaceToken target, LocaleSnapshot locale)? localeEmitter;
 
   SystemEnvSnapshotProvider get provider => _provider;
 
@@ -213,9 +213,9 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
 
   /// Attaches a `DirectEventHub` sink and optionally seeds retained theme/locale snapshots immediately.
   int attachEventSink(
-    NveDirectEventSink sink, {
+    NvDirectEventSink sink, {
     bool seedRetained = true,
-    NveSurfaceToken? target,
+    NvSurfaceToken? target,
   }) {
     _eventSink = sink;
     if (!seedRetained) {
@@ -230,21 +230,21 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
   }
 
   @override
-  RawThemeSnapshot getTheme(NveSurfaceToken surface) => _provider.readTheme();
+  RawThemeSnapshot getTheme(NvSurfaceToken surface) => _provider.readTheme();
 
   @override
-  LocaleSnapshot getLocale(NveSurfaceToken surface) => _provider.readLocale();
+  LocaleSnapshot getLocale(NvSurfaceToken surface) => _provider.readLocale();
 
   /// Emits both current retained `theme_changed` and `locale_changed` snapshots.
-  int emitCurrentSnapshots({NveSurfaceToken? target}) {
+  int emitCurrentSnapshots({NvSurfaceToken? target}) {
     final stTheme = notifyThemeChanged(target: target);
     final stLocale = notifyLocaleChanged(target: target);
     return stTheme < 0 ? stTheme : stLocale;
   }
 
   /// Pushes a retained `theme_changed` event into `DirectEventHub`.
-  int notifyThemeChanged({RawThemeSnapshot? snapshot, NveSurfaceToken? target}) {
-    final dest = target ?? nveSurfaceToken();
+  int notifyThemeChanged({RawThemeSnapshot? snapshot, NvSurfaceToken? target}) {
+    final dest = target ?? nvSurfaceToken();
     final snap = snapshot ?? getTheme(dest);
     final hook = themeEmitter;
     if (hook != null) {
@@ -258,8 +258,8 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
   }
 
   /// Pushes a retained `locale_changed` event into `DirectEventHub`.
-  int notifyLocaleChanged({LocaleSnapshot? locale, NveSurfaceToken? target}) {
-    final dest = target ?? nveSurfaceToken();
+  int notifyLocaleChanged({LocaleSnapshot? locale, NvSurfaceToken? target}) {
+    final dest = target ?? nvSurfaceToken();
     final snap = locale ?? getLocale(dest);
     final hook = localeEmitter;
     if (hook != null) {

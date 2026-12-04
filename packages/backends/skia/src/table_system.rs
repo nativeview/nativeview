@@ -1,7 +1,7 @@
-//! Uniform plugin system (`SkiaTableSystem` + `SkiaTableRegistry`) for `nve-backend-skia`.
+//! Uniform plugin system (`SkiaTableSystem` + `SkiaTableRegistry`) for `nativeview-backend-skia`.
 //!
-//! `nve-backend-skia` has **zero dependencies** on any capability module (`svg`, `canvas`, or 3P
-//! plugins). Thin leaf crates (`nve-svg-skia`, `nve-canvas-skia`, 3P crates) implement
+//! `nativeview-backend-skia` has **zero dependencies** on any capability module (`svg`, `canvas`, or 3P
+//! plugins). Thin leaf crates (`nativeview-svg-skia`, `nativeview-canvas-skia`, 3P crates) implement
 //! [`SkiaTableSystem`] and register onto a [`SkiaTableRegistry`].
 //!
 //! Plugins draw only through the Skia API ([INV:plugins-native-skia]): the renderer hands each
@@ -11,14 +11,14 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use nve_abi::ColorRgba;
-use nve_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistry, SlotRegistryIter};
-use nve_engine::LayoutRect;
-use nve_resources::external_frame::{
+use nativeview_abi::ColorRgba;
+use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistry, SlotRegistryIter};
+use nativeview_engine::LayoutRect;
+use nativeview_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
 };
-use nve_store::lru::{FastBuildHasher, SlabLru};
-use nve_store::{NodeId, NodeStore, Rgba, TableSet, TableSlot};
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
+use nativeview_store::{NodeId, NodeStore, Rgba, TableSet, TableSlot};
 use skia_safe::{Canvas, Color, FontMgr, Paint, PaintStyle, Path, Picture};
 
 pub use crate::gpu::plugin::direct::{
@@ -631,7 +631,7 @@ impl<'a> FramePaintLayers<'a> {
 pub(crate) fn fill_test_rect(
     target: &PluginCanvas<'_>,
     (x, y, w, h): (f32, f32, f32, f32),
-    color: nve_abi::ColorRgba,
+    color: nativeview_abi::ColorRgba,
 ) {
     let skia_color = skia_safe::Color::from_argb(color.a, color.r, color.g, color.b);
     let paint = skia_safe::Paint::new(skia_safe::Color4f::from(skia_color), None);

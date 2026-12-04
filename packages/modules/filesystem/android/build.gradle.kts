@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.filesystem"
+    namespace = "io.github.nativeview.filesystem"
     compileSdk = 36
 
     defaultConfig {
@@ -30,6 +30,6 @@ android {
 }
 
 dependencies {
-    api("dev.nve:nve-host-java")
+    api("io.github.nativeview:nativeview-host-java")
     implementation("androidx.activity:activity:1.10.0")
 }

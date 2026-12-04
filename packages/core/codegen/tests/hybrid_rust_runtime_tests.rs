@@ -1,13 +1,13 @@
 //! Real-`rustc` compile-and-run tests of generated Rust hybrid bindings over the static
-//! `nve_abi::hybrid` runtime: vtable trampolines (success, error, invalid-argument, null-handle
-//! paths), the `NveBinValue` codec of every type, direct props, and direct events.
+//! `nativeview_abi::hybrid` runtime: vtable trampolines (success, error, invalid-argument, null-handle
+//! paths), the `NvBinValue` codec of every type, direct props, and direct events.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 
@@ -19,7 +19,7 @@ const REALISTIC_MAIN_RS: &str = include_str!("fixtures/hybrid_rust/realistic_mai
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_hybrid_rust_runtime_{tag}_{}",
+        "nv_hybrid_rust_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -83,11 +83,11 @@ fn generated_rust_reuses_the_static_runtime_instead_of_embedding_it() {
     for spec in [REALISTIC_HYBRID_SPEC, EDGE_HYBRID_SPEC] {
         let src = generated_rust(spec);
         for embedded in [
-            "pub mod nve_bin_codec",
-            "pub struct NveHybridOwnedBytes",
-            "pub enum NveHybridStatus",
-            "pub struct NveHybridValue",
-            "fn nve_hybrid_alloc_bytes",
+            "pub mod nv_bin_codec",
+            "pub struct NvHybridOwnedBytes",
+            "pub enum NvHybridStatus",
+            "pub struct NvHybridValue",
+            "fn nv_hybrid_alloc_bytes",
             "Vec::from_raw_parts",
             "to_le_bytes",
         ] {
@@ -96,10 +96,10 @@ fn generated_rust_reuses_the_static_runtime_instead_of_embedding_it() {
                 "generated Rust embeds runtime code `{embedded}`"
             );
         }
-        assert!(src.contains("pub use nve_abi::hybrid::{"));
+        assert!(src.contains("pub use nativeview_abi::hybrid::{"));
         assert!(
             !src.lines().any(|line| line.starts_with("use ")),
-            "generated Rust names `nve_abi` items by path and imports nothing"
+            "generated Rust names `nativeview_abi` items by path and imports nothing"
         );
         // Prelude types and traits are named by path too, so a spec type `Result` / `String` /
         // `Default` / ... can never shadow them. (Derives live in the macro namespace.)
@@ -123,11 +123,11 @@ fn generated_rust_reuses_the_static_runtime_instead_of_embedding_it() {
                 }
             }
         }
-        assert!(src.contains("nve_abi::hybrid_struct_codec!("));
-        assert!(src.contains("nve_abi::hybrid_enum_codec!("));
+        assert!(src.contains("nativeview_abi::hybrid_struct_codec!("));
+        assert!(src.contains("nativeview_abi::hybrid_enum_codec!("));
         // `Value` props decode via the codec, which keeps the C tree's structure.
         assert!(
-            !src.contains("NveValue::from_bytes(_"),
+            !src.contains("NvValue::from_bytes(_"),
             "composite event params must not be wrapped in bytes"
         );
         assert!(!src.contains("unwrap()") && !src.contains(".expect(") && !src.contains("panic!"));
@@ -137,15 +137,15 @@ fn generated_rust_reuses_the_static_runtime_instead_of_embedding_it() {
 #[test]
 fn rust_target_rejects_members_that_cannot_cross_a_vtable() {
     let spec_src = r#"
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-#[nve_hybrid_struct]
+#[nv_hybrid_struct]
 pub struct Packet {
     pub data: *const u8,
     pub len: usize,
 }
 
-#[nve_hybrid_module(name = "Net")]
+#[nv_hybrid_module(name = "Net")]
 pub trait NetSpec {
     fn send(&self, packets: Vec<Packet>);
 }
@@ -162,7 +162,7 @@ pub trait NetSpec {
     assert!(message.contains("raw pointer"), "{message}");
 }
 
-/// Small specs that exercise few `nve_abi` items, plus forms that once broke `-D warnings`: a
+/// Small specs that exercise few `nativeview_abi` items, plus forms that once broke `-D warnings`: a
 /// string default naming runtime symbols, C-only records (union, raw pointer, handle alias), and
 /// a method named `default`. Each must compile cleanly.
 #[test]
@@ -170,39 +170,39 @@ fn minimal_and_unusual_specs_compile_cleanly() {
     let specs = [
         (
             "enum_only",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_enum]\n#[repr(u32)]\npub enum Mode { A = 0, B = 1 }\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_enum]\n#[repr(u32)]\npub enum Mode { A = 0, B = 1 }\n}\n",
         ),
         (
             "pod_struct_only",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_struct]\npub struct P { pub x: f32 }\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_struct]\npub struct P { pub x: f32 }\n}\n",
         ),
         (
             "scalar_module",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_module(name = \"Calc\")]\npub trait CalcSpec { fn add(&self, a: i64, b: i64) -> i64; fn ping(&self); }\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_module(name = \"Calc\")]\npub trait CalcSpec { fn add(&self, a: i64, b: i64) -> i64; fn ping(&self); }\n}\n",
         ),
         (
             "string_module",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_module(name = \"Echo\")]\npub trait EchoSpec { fn echo(&self, s: &str) -> Result<String, String>; }\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_module(name = \"Echo\")]\npub trait EchoSpec { fn echo(&self, s: &str) -> Result<String, String>; }\n}\n",
         ),
         (
             "eventless_view",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_view(name = \"Label\")]\npub trait LabelSpec {\n    #[prop]\n    fn text(&self) -> String;\n    #[prop(default = 1.0)]\n    fn scale(&self) -> f32;\n}\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_view(name = \"Label\")]\npub trait LabelSpec {\n    #[prop]\n    fn text(&self) -> String;\n    #[prop(default = 1.0)]\n    fn scale(&self) -> f32;\n}\n}\n",
         ),
         (
             "empty_view",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_view(name = \"Spacer\")]\npub trait SpacerSpec {\n    #[method]\n    fn reset(&mut self);\n}\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_view(name = \"Spacer\")]\npub trait SpacerSpec {\n    #[method]\n    fn reset(&mut self);\n}\n}\n",
         ),
         (
             "runtime_names_in_strings",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_view(name = \"Note\")]\npub trait NoteSpec {\n    #[prop(default = \"mentions NveValue, DecodeError and NveMapRef\")]\n    fn text(&self) -> String;\n}\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_view(name = \"Note\")]\npub trait NoteSpec {\n    #[prop(default = \"mentions NvValue, DecodeError and NvMapRef\")]\n    fn text(&self) -> String;\n}\n}\n",
         ),
         (
             "c_only_records",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_alias]\npub type Cam = u64;\n#[nve_hybrid_union]\n#[repr(C)]\npub union Num { pub i: i64, pub f: f64 }\n#[nve_hybrid_struct]\npub struct Packet { pub data: *const u8, pub len: usize }\n#[nve_hybrid_module(name = \"Tick\")]\npub trait TickSpec { fn now(&self) -> u64; }\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_alias]\npub type Cam = u64;\n#[nv_hybrid_union]\n#[repr(C)]\npub union Num { pub i: i64, pub f: f64 }\n#[nv_hybrid_struct]\npub struct Packet { pub data: *const u8, pub len: usize }\n#[nv_hybrid_module(name = \"Tick\")]\npub trait TickSpec { fn now(&self) -> u64; }\n}\n",
         ),
         (
             "default_method_and_wide_arrays",
-            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_struct]\npub struct Big { pub on: [bool; 33], pub names: [String; 2] }\n#[nve_hybrid_module(name = \"Wide\")]\npub trait WideSpec { fn default(&self) -> [u8; 64]; fn take(&self, big: Big) -> Big; }\n}\n",
+            "#[nativeview_hybrid_spec]\npub mod ffi {\n#[nv_hybrid_struct]\npub struct Big { pub on: [bool; 33], pub names: [String; 2] }\n#[nv_hybrid_module(name = \"Wide\")]\npub trait WideSpec { fn default(&self) -> [u8; 64]; fn take(&self, big: Big) -> Big; }\n}\n",
         ),
     ];
     let rustc = common::rustc::Rustc::locate();
@@ -218,13 +218,13 @@ fn minimal_and_unusual_specs_compile_cleanly() {
 }
 
 #[test]
-fn shared_rustc_helper_finds_nve_abi() {
+fn shared_rustc_helper_finds_nv_abi() {
     let rustc = common::rustc::Rustc::locate();
     let dir = temp_test_dir("probe");
     let src = dir.join("probe.rs");
     std::fs::write(
         &src,
-        "pub fn probe() -> u32 { nve_abi::hybrid::NVE_HYBRID_ABI_VERSION }\n",
+        "pub fn probe() -> u32 { nativeview_abi::hybrid::NV_HYBRID_ABI_VERSION }\n",
     )
     .expect("write probe");
     let rlib = rustc.build_lib(&dir, "probe", &src);

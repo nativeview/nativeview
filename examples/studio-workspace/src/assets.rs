@@ -1,8 +1,8 @@
-//! Embedded compact PNG avatar data URIs and `NVE_DRAW1` telemetry sparkline builder
-//! for **Aether Workspace** + **NVE Studio**.
+//! Embedded compact PNG avatar data URIs and `NV_DRAW1` telemetry sparkline builder
+//! for **Aether Workspace** + **NV Studio**.
 
-use nve_abi::ColorRgba;
-use nve_canvas::DrawList;
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::DrawList;
 
 /// Valid 8x8 RGBA PNG data-URI avatar for `@maya` (cyan ring/core).
 pub const AVATAR_MAYA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJElEQVR42mOQ07T+jw8zgAgerzysGEWBxd4fKHggFOB1JD4MAKjRfBnTmv6zAAAAAElFTkSuQmCC";

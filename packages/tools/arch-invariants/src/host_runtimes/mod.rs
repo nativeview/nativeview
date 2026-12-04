@@ -1,17 +1,17 @@
 //! Drift guard for the static host runtimes (`packages/core/host-{cxx,swift,java,dart,ts}`).
 //!
 //! Every constant those packages mirror by hand — host / hybrid status codes, `FieldKind`, the
-//! `NveBinValue` tags, max nesting depth, max table words, and `Length` unit tags — is rendered
-//! here from the Rust source of truth (`nve_abi`, including `nve_abi::hybrid::NveHybridStatus::ALL`,
-//! and `nve_store`) and must appear verbatim in each language. Their golden XXH64 vectors are
-//! generated from `nve_hash` by `nve codegen abi` instead, so no host carries a hand-copied
+//! `NvBinValue` tags, max nesting depth, max table words, and `Length` unit tags — is rendered
+//! here from the Rust source of truth (`nativeview_abi`, including `nativeview_abi::hybrid::NvHybridStatus::ALL`,
+//! and `nativeview_store`) and must appear verbatim in each language. Their golden XXH64 vectors are
+//! generated from `nativeview_hash` by `nv codegen abi` instead, so no host carries a hand-copied
 //! digest. Matching ignores case, whitespace, and `_`, so `InternalError = -8`,
 //! `INTERNAL_ERROR(-8)`, and `internalError(-8)` are the same entry.
 
-use nve_abi::hybrid::NveHybridStatus;
-use nve_abi::table::{FieldKind, MAX_TABLE_WORDS};
-use nve_abi::{NVE_BIN_VALUE_MAX_DEPTH, NveHostStatus, NveValueTag};
-use nve_store::Length;
+use nativeview_abi::hybrid::NvHybridStatus;
+use nativeview_abi::table::{FieldKind, MAX_TABLE_WORDS};
+use nativeview_abi::{NV_BIN_VALUE_MAX_DEPTH, NvHostStatus, NvValueTag};
+use nativeview_store::Length;
 
 use crate::{RepoIndex, Violation};
 
@@ -19,9 +19,9 @@ pub mod decl;
 
 use decl::Syntax;
 
-const CXX: &str = "packages/core/host-cxx/include/nve/host/";
-const SWIFT: &str = "packages/core/host-swift/Sources/NveHost/";
-const JAVA: &str = "packages/core/host-java/src/main/java/dev/nve/host/";
+const CXX: &str = "packages/core/host-cxx/include/nv/host/";
+const SWIFT: &str = "packages/core/host-swift/Sources/NativeViewHost/";
+const JAVA: &str = "packages/core/host-java/src/main/java/io/github/nativeview/host/";
 const DART: &str = "packages/core/host-dart/lib/src/";
 const TS: &str = "packages/core/host-ts/src/";
 
@@ -83,18 +83,18 @@ fn check_set(
     }
 }
 
-const fn host_status_name(s: NveHostStatus) -> &'static str {
+const fn host_status_name(s: NvHostStatus) -> &'static str {
     match s {
-        NveHostStatus::Ok => "Ok",
-        NveHostStatus::Pending => "Pending",
-        NveHostStatus::BufferTooSmall => "BufferTooSmall",
-        NveHostStatus::Unsupported => "Unsupported",
-        NveHostStatus::PermissionDenied => "PermissionDenied",
-        NveHostStatus::InvalidArg => "InvalidArg",
-        NveHostStatus::NotFound => "NotFound",
-        NveHostStatus::Cancelled => "Cancelled",
-        NveHostStatus::IoError => "IoError",
-        NveHostStatus::InternalError => "InternalError",
+        NvHostStatus::Ok => "Ok",
+        NvHostStatus::Pending => "Pending",
+        NvHostStatus::BufferTooSmall => "BufferTooSmall",
+        NvHostStatus::Unsupported => "Unsupported",
+        NvHostStatus::PermissionDenied => "PermissionDenied",
+        NvHostStatus::InvalidArg => "InvalidArg",
+        NvHostStatus::NotFound => "NotFound",
+        NvHostStatus::Cancelled => "Cancelled",
+        NvHostStatus::IoError => "IoError",
+        NvHostStatus::InternalError => "InternalError",
     }
 }
 
@@ -117,37 +117,37 @@ const fn field_kind_name(k: FieldKind) -> &'static str {
     }
 }
 
-const fn value_tag_name(t: NveValueTag) -> &'static str {
+const fn value_tag_name(t: NvValueTag) -> &'static str {
     match t {
-        NveValueTag::Null => "Null",
-        NveValueTag::Bool => "Bool",
-        NveValueTag::I64 => "I64",
-        NveValueTag::F64 => "F64",
-        NveValueTag::Str => "Str",
-        NveValueTag::Bytes => "Bytes",
-        NveValueTag::Array => "Array",
-        NveValueTag::Map => "Map",
+        NvValueTag::Null => "Null",
+        NvValueTag::Bool => "Bool",
+        NvValueTag::I64 => "I64",
+        NvValueTag::F64 => "F64",
+        NvValueTag::Str => "Str",
+        NvValueTag::Bytes => "Bytes",
+        NvValueTag::Array => "Array",
+        NvValueTag::Map => "Map",
     }
 }
 
-/// Every `NveHostStatus` (adding a variant fails `host_status_name`'s exhaustive match first).
+/// Every `NvHostStatus` (adding a variant fails `host_status_name`'s exhaustive match first).
 fn host_status_entries() -> Vec<(String, i64)> {
-    NveHostStatus::ALL
+    NvHostStatus::ALL
         .into_iter()
         .map(|s| (host_status_name(s).to_owned(), i64::from(s.as_i32())))
         .collect()
 }
 
-/// Every `nve_abi::hybrid::NveHybridStatus`, by name and code.
+/// Every `nativeview_abi::hybrid::NvHybridStatus`, by name and code.
 fn hybrid_status_entries() -> Vec<(String, i64)> {
-    NveHybridStatus::ALL
+    NvHybridStatus::ALL
         .into_iter()
         .map(|s| (s.name().to_owned(), i64::from(s as i32)))
         .collect()
 }
 
 /// Checks every hand-mirrored constant in the five host runtimes. (Golden XXH64 vectors are
-/// generated from `nve_hash` by `nve codegen abi`, so no host carries a hand-copied digest.)
+/// generated from `nativeview_hash` by `nv codegen abi`, so no host carries a hand-copied digest.)
 pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
     use Syntax::{Assign, Call, Colon, Ordered};
     let mut out = Vec::new();
@@ -167,7 +167,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
     };
     check_set(
         idx,
-        "NveHostStatus",
+        "NvHostStatus",
         &host_status_entries(),
         &statuses(
             "export const HostStatus",
@@ -181,7 +181,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
     let hybrid = hybrid_status_entries();
     check_set(
         idx,
-        "NveHybridStatus",
+        "NvHybridStatus",
         &hybrid,
         &statuses(
             "export const HybridStatus",
@@ -218,8 +218,8 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
         &kinds,
         &[
             Site {
-                prefix: "nve_field_",
-                ..site(CXX, "table_word.h", "typedef enum NveFieldKind", Assign)
+                prefix: "nv_field_",
+                ..site(CXX, "table_word.h", "typedef enum NvFieldKind", Assign)
             },
             Site {
                 renames: &[("Enum", "enumeration")],
@@ -235,13 +235,13 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
         &mut out,
     );
 
-    let tags: Vec<(String, i64)> = NveValueTag::ALL
+    let tags: Vec<(String, i64)> = NvValueTag::ALL
         .into_iter()
         .map(|t| (value_tag_name(t).to_owned(), t as i64))
         .collect();
     check_set(
         idx,
-        "NveValueTag",
+        "NvValueTag",
         &tags,
         &[
             site(CXX, "bin_codec.hpp", "enum class BinTag", Assign),
@@ -268,8 +268,8 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
         &units,
         &[
             Site {
-                prefix: "nve_length_",
-                ..site(CXX, "table_word.h", "typedef enum NveLengthUnit", Assign)
+                prefix: "nv_length_",
+                ..site(CXX, "table_word.h", "typedef enum NvLengthUnit", Assign)
             },
             site(SWIFT, "TableReader.swift", "public enum Unit", Assign),
             site(JAVA, "Length.java", "public final class Length", Assign),
@@ -282,7 +282,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
     let limits = [
         (
             "max depth",
-            NVE_BIN_VALUE_MAX_DEPTH as i64,
+            NV_BIN_VALUE_MAX_DEPTH as i64,
             [
                 "kBinValueMaxDepth",
                 "binValueMaxDepth",
@@ -302,7 +302,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
             "max table words",
             MAX_TABLE_WORDS as i64,
             [
-                "NVE_MAX_TABLE_WORDS",
+                "NV_MAX_TABLE_WORDS",
                 "maxTableWords",
                 "MAX_WORDS",
                 "maxTableWords",
@@ -340,7 +340,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
     out
 }
 
-/// The in-place `NveBinValue` validators: `(file, function signature, identifiers they must never use)`.
+/// The in-place `NvBinValue` validators: `(file, function signature, identifiers they must never use)`.
 /// They check strings and skip bytes inside the input buffer; any view, slice, copy, or decode here
 /// would allocate once per value (measured guards exist for Java and Swift; this makes the
 /// guarantee mechanical for every runtime, including Dart and TS which have no allocation counter).
@@ -404,7 +404,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-java/src/main/java/dev/nve/host/BinReader.java",
+        "packages/core/host-java/src/main/java/io/github/nativeview/host/BinReader.java",
         "private void checkUtf8Run()",
         &[
             "String",
@@ -419,7 +419,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-java/src/main/java/dev/nve/host/BinReader.java",
+        "packages/core/host-java/src/main/java/io/github/nativeview/host/BinReader.java",
         "private void checkValue(int depth)",
         &[
             "String",
@@ -434,7 +434,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-swift/Sources/NveHost/BinCodec.swift",
+        "packages/core/host-swift/Sources/NativeViewHost/BinCodec.swift",
         "private mutating func checkUtf8(_ count: Int)",
         &[
             "String",
@@ -448,7 +448,7 @@ const IN_PLACE_VALIDATORS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
-        "packages/core/host-swift/Sources/NveHost/BinCodec.swift",
+        "packages/core/host-swift/Sources/NativeViewHost/BinCodec.swift",
         "private mutating func checkValue(depth: Int)",
         &[
             "String",

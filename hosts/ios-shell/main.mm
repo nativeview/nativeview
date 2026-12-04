@@ -1,62 +1,62 @@
 #import <UIKit/UIKit.h>
 
-#import "NveIosOsModules.h"
-#import "RCTNveComponentView.h"
+#import "NvIosOsModules.h"
+#import "RCTNvComponentView.h"
 
 #include <atomic>
 #include <cstdint>
 
 namespace {
 
-void register_opted_in_plugins(RCTNveComponentView *componentView) {
+void register_opted_in_plugins(RCTNvComponentView *componentView) {
   (void)componentView;
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
-  nve::ios::register_view_plugins(componentView);
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  nv::ios::register_view_plugins(componentView);
 #endif
 }
 
 std::atomic<uint32_t> gNextIosSurfaceId{1u};
 
-uint32_t NveAllocateIosSurfaceId(void) {
+uint32_t NvAllocateIosSurfaceId(void) {
   return gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
 }
 
-NSString * _Nullable NveResolveAppDylibPath(void) {
-  NSString *envOverride = NSProcessInfo.processInfo.environment[@"NVE_APP_DYLIB"];
+NSString * _Nullable NvResolveAppDylibPath(void) {
+  NSString *envOverride = NSProcessInfo.processInfo.environment[@"NV_APP_DYLIB"];
   if (envOverride.length > 0) {
     return envOverride;
   }
-  return [[NSBundle mainBundle] pathForResource:@"libnve_app" ofType:@"dylib"];
+  return [[NSBundle mainBundle] pathForResource:@"libnv_app" ofType:@"dylib"];
 }
 
-struct NveIosPairConfig {
+struct NvIosPairConfig {
   NSString * _Nullable endpoint;
   NSString * _Nullable token;
   NSString * _Nullable transport;
 };
 
-NveIosPairConfig NveParsePairURL(NSURL * _Nullable url) {
-  NveIosPairConfig cfg{};
+NvIosPairConfig NvParsePairURL(NSURL * _Nullable url) {
+  NvIosPairConfig cfg{};
   if (url == nil) return cfg;
-  const auto parsed = nve::apple::parse_pair_url(url.absoluteString.UTF8String ?: "");
+  const auto parsed = nv::apple::parse_pair_url(url.absoluteString.UTF8String ?: "");
   if (!parsed) return cfg;
-  cfg.endpoint = nve::apple::nsstring_or_nil_from_utf8(parsed->endpoint);
-  cfg.token = nve::apple::nsstring_or_nil_from_utf8(parsed->token);
-  cfg.transport = nve::apple::nsstring_or_nil_from_utf8(parsed->transport);
+  cfg.endpoint = nv::apple::nsstring_or_nil_from_utf8(parsed->endpoint);
+  cfg.token = nv::apple::nsstring_or_nil_from_utf8(parsed->token);
+  cfg.transport = nv::apple::nsstring_or_nil_from_utf8(parsed->transport);
   return cfg;
 }
 
-NveIosPairConfig NveResolveLaunchPairConfig(void) {
-  NveIosPairConfig cfg{};
+NvIosPairConfig NvResolveLaunchPairConfig(void) {
+  NvIosPairConfig cfg{};
   NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
-  if (env[@"NVE_PAIR_CONNECT"].length > 0) {
-    cfg.endpoint = env[@"NVE_PAIR_CONNECT"];
+  if (env[@"NV_PAIR_CONNECT"].length > 0) {
+    cfg.endpoint = env[@"NV_PAIR_CONNECT"];
   }
-  if (env[@"NVE_PAIR_TOKEN"].length > 0) {
-    cfg.token = env[@"NVE_PAIR_TOKEN"];
+  if (env[@"NV_PAIR_TOKEN"].length > 0) {
+    cfg.token = env[@"NV_PAIR_TOKEN"];
   }
-  if (env[@"NVE_PAIR_TRANSPORT"].length > 0) {
-    cfg.transport = env[@"NVE_PAIR_TRANSPORT"];
+  if (env[@"NV_PAIR_TRANSPORT"].length > 0) {
+    cfg.transport = env[@"NV_PAIR_TRANSPORT"];
   }
   NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
   for (NSUInteger i = 1; i < args.count; ++i) {
@@ -76,9 +76,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 }  // namespace
 
-@interface NveIosRootViewController : UIViewController
+@interface NvIosRootViewController : UIViewController
 @property (nonatomic, assign) uint32_t surfaceId;
-@property (nonatomic, strong) RCTNveComponentView *componentView;
+@property (nonatomic, strong) RCTNvComponentView *componentView;
 @property (nonatomic, strong, nullable) UILabel *errorLabel;
 @property (nonatomic, copy, nullable) NSString *pairEndpoint;
 @property (nonatomic, copy, nullable) NSString *pairToken;
@@ -90,12 +90,12 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 - (void)teardownSurface;
 @end
 
-@implementation NveIosRootViewController
+@implementation NvIosRootViewController
 
 - (instancetype)initWithSurfaceId:(uint32_t)surfaceId {
   self = [super initWithNibName:nil bundle:nil];
   if (self) {
-    _surfaceId = surfaceId > 0u ? surfaceId : NveAllocateIosSurfaceId();
+    _surfaceId = surfaceId > 0u ? surfaceId : NvAllocateIosSurfaceId();
   }
   return self;
 }
@@ -106,11 +106,11 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 - (void)viewDidLoad {
   [super viewDidLoad];
   if (self.surfaceId == 0u) {
-    self.surfaceId = NveAllocateIosSurfaceId();
+    self.surfaceId = NvAllocateIosSurfaceId();
   }
   self.view.backgroundColor = UIColor.systemBackgroundColor;
   if (self.pairEndpoint.length == 0) {
-    const NveIosPairConfig launchPair = NveResolveLaunchPairConfig();
+    const NvIosPairConfig launchPair = NvResolveLaunchPairConfig();
     self.pairEndpoint = launchPair.endpoint;
     self.pairToken = launchPair.token;
     if (self.pairTransport.length == 0) {
@@ -118,7 +118,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     }
   }
 
-  RCTNveComponentView *componentView = [[RCTNveComponentView alloc] initWithFrame:CGRectZero];
+  RCTNvComponentView *componentView = [[RCTNvComponentView alloc] initWithFrame:CGRectZero];
   register_opted_in_plugins(componentView);
   componentView.translatesAutoresizingMaskIntoConstraints = NO;
   componentView.backgroundColor = UIColor.systemBackgroundColor;
@@ -126,7 +126,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   self.componentView = componentView;
 
   // Full-bleed edge-to-edge root bounds: safe-area & keyboard insets are pushed dynamically to the
-  // runtime via `NVE_SERVICE_WINDOW` so backgrounds bleed behind system bars while chrome avoids them.
+  // runtime via `NV_SERVICE_WINDOW` so backgrounds bleed behind system bars while chrome avoids them.
   [NSLayoutConstraint activateConstraints:@[
     [componentView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
     [componentView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
@@ -150,7 +150,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 }
 
 - (void)applyPairURL:(NSURL *)url {
-  const NveIosPairConfig parsed = NveParsePairURL(url);
+  const NvIosPairConfig parsed = NvParsePairURL(url);
   if (parsed.endpoint.length == 0) {
     return;
   }
@@ -168,17 +168,17 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 }
 
 - (void)teardownSurface {
-  [self.componentView teardownNveSession];
+  [self.componentView teardownNvSession];
 }
 
 - (void)_connectPairedHost {
   NSString *resolvedEndpoint = self.pairEndpoint;
   if (self.pairTransport.length > 0) {
-    const auto rewritten = nve::apple::apply_pair_transport(
+    const auto rewritten = nv::apple::apply_pair_transport(
         resolvedEndpoint.UTF8String ?: "", self.pairTransport.UTF8String ?: "");
     if (!rewritten.has_value()) {
       NSString *msg = [NSString
-          stringWithFormat:@"NveIosShell: Invalid --pair-transport '%@' (expected auto|quic|wt|wss|ws)",
+          stringWithFormat:@"NvIosShell: Invalid --pair-transport '%@' (expected auto|quic|wt|wss|ws)",
                            self.pairTransport];
       NSLog(@"%@", msg);
       [self _showErrorMessage:msg];
@@ -193,7 +193,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
                                            error:&err]) {
     NSString *detail = err.localizedDescription ?: @"unknown error";
     NSString *msg =
-        [NSString stringWithFormat:@"NveIosShell: Failed to connect paired host %@: %@",
+        [NSString stringWithFormat:@"NvIosShell: Failed to connect paired host %@: %@",
                                    resolvedEndpoint,
                                    detail];
     NSLog(@"%@", msg);
@@ -201,9 +201,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     return;
   }
   self.errorLabel.hidden = YES;
-  NSLog(@"NveIosShell: Connected paired host %@ (nodes=%u)",
+  NSLog(@"NvIosShell: Connected paired host %@ (nodes=%u)",
         resolvedEndpoint,
-        self.componentView.nveNodeCount);
+        self.componentView.nvNodeCount);
 }
 
 - (void)_loadBundledApp {
@@ -212,20 +212,20 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     return;
   }
 
-  NSString *dylibPath = NveResolveAppDylibPath();
+  NSString *dylibPath = NvResolveAppDylibPath();
   if (dylibPath.length == 0) {
     NSString *msg =
-        @"NveIosShell: No app dylib found. Pass --pair-connect / NVE_PAIR_CONNECT or bundle libnve_app.dylib.";
+        @"NvIosShell: No app dylib found. Pass --pair-connect / NV_PAIR_CONNECT or bundle libnv_app.dylib.";
     NSLog(@"%@", msg);
     [self _showErrorMessage:msg];
     return;
   }
 
   NSError *err = nil;
-  if (![self.componentView loadNveDylibAtPath:dylibPath surfaceId:self.surfaceId error:&err]) {
+  if (![self.componentView loadNvDylibAtPath:dylibPath surfaceId:self.surfaceId error:&err]) {
     NSString *detail = err.localizedDescription ?: @"unknown error";
     NSString *msg =
-        [NSString stringWithFormat:@"NveIosShell: Failed to load NVE dylib at %@: %@",
+        [NSString stringWithFormat:@"NvIosShell: Failed to load NV dylib at %@: %@",
                                    dylibPath,
                                    detail];
     NSLog(@"%@", msg);
@@ -234,9 +234,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   }
 
   self.errorLabel.hidden = YES;
-  NSLog(@"NveIosShell: Loaded NVE app dylib %@ (nodes=%u)",
+  NSLog(@"NvIosShell: Loaded NV app dylib %@ (nodes=%u)",
         dylibPath,
-        self.componentView.nveNodeCount);
+        self.componentView.nvNodeCount);
 }
 
 - (void)_showErrorMessage:(NSString *)message {
@@ -262,52 +262,52 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 @end
 
-@class NveIosSceneDelegate;
+@class NvIosSceneDelegate;
 
-@interface NveIosAppDelegate : UIResponder <UIApplicationDelegate>
+@interface NvIosAppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, readonly) NSUInteger activeSceneCount;
-- (uint32_t)registerSceneDelegate:(NveIosSceneDelegate *)sceneDelegate
+- (uint32_t)registerSceneDelegate:(NvIosSceneDelegate *)sceneDelegate
                        forSession:(UISceneSession *)session;
 - (void)unregisterSceneForSurfaceId:(uint32_t)surfaceId session:(UISceneSession *)session;
-- (nullable NveIosSceneDelegate *)sceneDelegateForSurfaceId:(uint32_t)surfaceId;
+- (nullable NvIosSceneDelegate *)sceneDelegateForSurfaceId:(uint32_t)surfaceId;
 - (NSArray<NSNumber *> *)activeSurfaceIds;
 @end
 
-@interface NveIosSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@interface NvIosSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong, nullable) UIWindow *window;
 @property (nonatomic, assign, readonly) uint32_t surfaceId;
 @end
 
-@implementation NveIosSceneDelegate
+@implementation NvIosSceneDelegate
 
-- (void)_handleIncomingURL:(nullable NSURL *)url rootVC:(nullable NveIosRootViewController *)rootVC {
+- (void)_handleIncomingURL:(nullable NSURL *)url rootVC:(nullable NvIosRootViewController *)rootVC {
   if (url == nil) {
     return;
   }
-  // `nve://pair?...` configures the thin-client pairing session; it is never an app deep link.
-  if (NveParsePairURL(url).endpoint.length > 0) {
+  // `nv://pair?...` configures the thin-client pairing session; it is never an app deep link.
+  if (NvParsePairURL(url).endpoint.length > 0) {
     [rootVC applyPairURL:url];
     return;
   }
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
   const uint32_t targetSurfaceId =
       (rootVC != nil && rootVC.surfaceId != 0u) ? rootVC.surfaceId : _surfaceId;
-  nve::ios::notify_incoming_url(url.absoluteString, NveSurfaceToken{targetSurfaceId, 0u});
+  nv::ios::notify_incoming_url(url.absoluteString, NvSurfaceToken{targetSurfaceId, 0u});
 #endif
 }
 
 - (void)_handleUserActivity:(nullable NSUserActivity *)activity
-                     rootVC:(nullable NveIosRootViewController *)rootVC {
+                     rootVC:(nullable NvIosRootViewController *)rootVC {
   if (activity == nil || ![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb]) {
     return;
   }
   [self _handleIncomingURL:activity.webpageURL rootVC:rootVC];
 }
 
-- (nullable NveIosRootViewController *)_currentRootViewController {
+- (nullable NvIosRootViewController *)_currentRootViewController {
   UIViewController *root = self.window.rootViewController;
-  return [root isKindOfClass:[NveIosRootViewController class]]
-             ? (NveIosRootViewController *)root
+  return [root isKindOfClass:[NvIosRootViewController class]]
+             ? (NvIosRootViewController *)root
              : nil;
 }
 
@@ -319,16 +319,16 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   }
 
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
-  if ([appDelegate isKindOfClass:[NveIosAppDelegate class]]) {
-    _surfaceId = [(NveIosAppDelegate *)appDelegate registerSceneDelegate:self forSession:session];
+  if ([appDelegate isKindOfClass:[NvIosAppDelegate class]]) {
+    _surfaceId = [(NvIosAppDelegate *)appDelegate registerSceneDelegate:self forSession:session];
   } else {
-    _surfaceId = NveAllocateIosSurfaceId();
+    _surfaceId = NvAllocateIosSurfaceId();
   }
 
   UIWindowScene *windowScene = (UIWindowScene *)scene;
   UIWindow *window = [[UIWindow alloc] initWithWindowScene:windowScene];
   window.backgroundColor = UIColor.systemBackgroundColor;
-  NveIosRootViewController *rootVC = [[NveIosRootViewController alloc] initWithSurfaceId:_surfaceId];
+  NvIosRootViewController *rootVC = [[NvIosRootViewController alloc] initWithSurfaceId:_surfaceId];
   for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
     [self _handleIncomingURL:ctx.URL rootVC:rootVC];
   }
@@ -343,25 +343,25 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 - (void)sceneDidDisconnect:(UIScene *)scene {
   @autoreleasepool {
     UIViewController *root = self.window.rootViewController;
-    if ([root isKindOfClass:[NveIosRootViewController class]]) {
-      [(NveIosRootViewController *)root teardownSurface];
+    if ([root isKindOfClass:[NvIosRootViewController class]]) {
+      [(NvIosRootViewController *)root teardownSurface];
     }
     self.window.rootViewController = nil;
     self.window = nil;
   }
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
   // Undrained deep links targeted at this scene's surface can never be delivered.
-  nve::ios::discard_surface_urls(_surfaceId);
+  nv::ios::discard_surface_urls(_surfaceId);
 #endif
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
-  if ([appDelegate isKindOfClass:[NveIosAppDelegate class]] && _surfaceId != 0u) {
-    [(NveIosAppDelegate *)appDelegate unregisterSceneForSurfaceId:_surfaceId session:scene.session];
+  if ([appDelegate isKindOfClass:[NvIosAppDelegate class]] && _surfaceId != 0u) {
+    [(NvIosAppDelegate *)appDelegate unregisterSceneForSurfaceId:_surfaceId session:scene.session];
   }
 }
 
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
   (void)scene;
-  NveIosRootViewController *rootVC = [self _currentRootViewController];
+  NvIosRootViewController *rootVC = [self _currentRootViewController];
   for (UIOpenURLContext *ctx in URLContexts) {
     [self _handleIncomingURL:ctx.URL rootVC:rootVC];
   }
@@ -374,8 +374,8 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 @end
 
-@implementation NveIosAppDelegate {
-  NSMutableDictionary<NSNumber *, NveIosSceneDelegate *> *_activeScenes;
+@implementation NvIosAppDelegate {
+  NSMutableDictionary<NSNumber *, NvIosSceneDelegate *> *_activeScenes;
   NSMutableDictionary<NSString *, NSNumber *> *_sessionSurfaceIds;
 }
 
@@ -392,12 +392,12 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   return _activeScenes.count;
 }
 
-- (uint32_t)registerSceneDelegate:(NveIosSceneDelegate *)sceneDelegate
+- (uint32_t)registerSceneDelegate:(NvIosSceneDelegate *)sceneDelegate
                        forSession:(UISceneSession *)session {
   NSString *persistentId = session.persistentIdentifier;
   NSNumber *existing = persistentId.length > 0 ? _sessionSurfaceIds[persistentId] : nil;
   const uint32_t surfaceId =
-      existing != nil ? existing.unsignedIntValue : NveAllocateIosSurfaceId();
+      existing != nil ? existing.unsignedIntValue : NvAllocateIosSurfaceId();
   if (persistentId.length > 0) {
     _sessionSurfaceIds[persistentId] = @(surfaceId);
   }
@@ -412,7 +412,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   }
 }
 
-- (nullable NveIosSceneDelegate *)sceneDelegateForSurfaceId:(uint32_t)surfaceId {
+- (nullable NvIosSceneDelegate *)sceneDelegateForSurfaceId:(uint32_t)surfaceId {
   return _activeScenes[@(surfaceId)];
 }
 
@@ -424,8 +424,8 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     didFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey, id> *)launchOptions {
   (void)application;
   (void)launchOptions;
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
-  (void)nve::ios::register_os_modules(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  (void)nv::ios::register_os_modules(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION));
 #endif
   return YES;
 }
@@ -454,8 +454,8 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
       UIWindowScene *windowScene = (UIWindowScene *)scene;
       for (UIWindow *window in windowScene.windows) {
         UIViewController *root = window.rootViewController;
-        if ([root isKindOfClass:[NveIosRootViewController class]]) {
-          [(NveIosRootViewController *)root teardownSurface];
+        if ([root isKindOfClass:[NvIosRootViewController class]]) {
+          [(NvIosRootViewController *)root teardownSurface];
         }
         window.rootViewController = nil;
       }
@@ -463,8 +463,8 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     [_activeScenes removeAllObjects];
     [_sessionSurfaceIds removeAllObjects];
   }
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
-  nve::ios::unregister_os_modules();
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  nv::ios::unregister_os_modules();
 #endif
 }
 
@@ -476,7 +476,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   UISceneConfiguration *config =
       [[UISceneConfiguration alloc] initWithName:@"Default Configuration"
                                      sessionRole:connectingSceneSession.role];
-  config.delegateClass = [NveIosSceneDelegate class];
+  config.delegateClass = [NvIosSceneDelegate class];
   return config;
 }
 
@@ -484,6 +484,6 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 int main(int argc, char *argv[]) {
   @autoreleasepool {
-    return UIApplicationMain(argc, argv, nil, NSStringFromClass([NveIosAppDelegate class]));
+    return UIApplicationMain(argc, argv, nil, NSStringFromClass([NvIosAppDelegate class]));
   }
 }

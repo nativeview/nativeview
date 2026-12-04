@@ -1,6 +1,6 @@
 //! Contiguous `0x00RRGGBB` pixel image (+ optional alpha) read back from Skia surfaces.
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 /// Contiguous `0x00RRGGBB` pixel buffer suitable for direct blitting into `softbuffer`,
 /// with an optional alpha channel (`has_alpha == true` only for offscreen RGBA compositing).

@@ -1,5 +1,5 @@
-/// Opt-in [NveTablePainter] for `nve.image` ([ImageTable]) painting `nve.res.image_src`
-/// payloads through [NveSceneImageCache] and shared [NveImagePlacement] / [resolveSamplingMode]
+/// Opt-in [NvTablePainter] for `nv.image` ([ImageTable]) painting `nv.res.image_src`
+/// payloads through [NvSceneImageCache] and shared [NvImagePlacement] / [resolveSamplingMode]
 /// with zero `imageDestRectAt` `SceneFact` dependency.
 library;
 
@@ -7,30 +7,30 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_image_dart/nve_image_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_image_dart/nativeview_image_dart.dart';
 
 import 'scene_image_cache.dart';
 
-/// Paints `nve.image` nodes onto Flutter's [Canvas], firing [repaint] whenever an async `dart:ui`
-/// image decode completes so `RenderNveCanvas` schedules a repaint automatically.
-final class NveImageTablePainter extends NveTablePainter {
-  NveImageTablePainter([NveSceneImageCache? imageCache])
-      : imageCache = imageCache ?? NveSceneImageCache(),
+/// Paints `nv.image` nodes onto Flutter's [Canvas], firing [repaint] whenever an async `dart:ui`
+/// image decode completes so `RenderNvCanvas` schedules a repaint automatically.
+final class NvImageTablePainter extends NvTablePainter {
+  NvImageTablePainter([NvSceneImageCache? imageCache])
+      : imageCache = imageCache ?? NvSceneImageCache(),
         _ownsCache = imageCache == null;
 
   static const Key64 key = ImageTable.key;
 
-  final NveSceneImageCache imageCache;
+  final NvSceneImageCache imageCache;
   final bool _ownsCache;
   final ChangeNotifier _repaint = ChangeNotifier();
   final Paint _paint = Paint()..isAntiAlias = true;
-  final Expando<ResourceVersions> _versionsByResources = Expando<ResourceVersions>('NveImageTablePainter.versions');
+  final Expando<ResourceVersions> _versionsByResources = Expando<ResourceVersions>('NvImageTablePainter.versions');
   bool _disposed = false;
 
-  static String _inlineKey(int version) => 'nve-res:$version';
+  static String _inlineKey(int version) => 'nv-res:$version';
 
-  ResourceVersions _versionsFor(NveSceneResources resources) =>
+  ResourceVersions _versionsFor(NvSceneResources resources) =>
       _versionsByResources[resources] ??= ResourceVersions();
 
   @override
@@ -40,7 +40,7 @@ final class NveImageTablePainter extends NveTablePainter {
   Listenable get repaint => _repaint;
 
   @override
-  void onFrame(NveSceneTree tree, NveSceneResources? resources) {
+  void onFrame(NvSceneTree tree, NvSceneResources? resources) {
     if (resources == null) return;
     final s = tree.s;
     _versionsFor(resources).observe(
@@ -67,7 +67,7 @@ final class NveImageTablePainter extends NveTablePainter {
     }
   }
 
-  /// Maps shared `NveImageSampling` + scale geometry to Flutter [FilterQuality].
+  /// Maps shared `NvImageSampling` + scale geometry to Flutter [FilterQuality].
   static FilterQuality resolveFilterQuality(
     int sampling, {
     required double srcW,
@@ -78,15 +78,15 @@ final class NveImageTablePainter extends NveTablePainter {
     final isExact = (srcW - dstW).abs() < 0.5 && (srcH - dstH).abs() < 0.5;
     final isMinifying = dstW < srcW || dstH < srcH;
     return switch (resolveSamplingMode(sampling, isExact: isExact, isMinifying: isMinifying)) {
-      NveResolvedSampling.nearest => FilterQuality.none,
-      NveResolvedSampling.linear => FilterQuality.low,
-      NveResolvedSampling.trilinear => FilterQuality.medium,
-      NveResolvedSampling.cubic => FilterQuality.high,
+      NvResolvedSampling.nearest => FilterQuality.none,
+      NvResolvedSampling.linear => FilterQuality.low,
+      NvResolvedSampling.trilinear => FilterQuality.medium,
+      NvResolvedSampling.cubic => FilterQuality.high,
     };
   }
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final resources = ctx.resources;
     if (resources == null || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
@@ -102,12 +102,12 @@ final class NveImageTablePainter extends NveTablePainter {
     final id = table.resource(row, ImageTable.src);
     final payload = resources.payload(id, expectedKind: ImageTable.srcResourceKind);
     final img = switch (payload == null ? null : decodeImageSource(payload)) {
-      NveImageUrl(:final uri) => imageCache.resolveOrRequest(uri, onDecoded: _notifyDecoded),
-      NveImageBytes(:final bytes) when bytes.isEmpty => null,
-      NveImageBytes(:final bytes) => imageCache.resolveOrRequest(
+      NvImageUrl(:final uri) => imageCache.resolveOrRequest(uri, onDecoded: _notifyDecoded),
+      NvImageBytes(:final bytes) when bytes.isEmpty => null,
+      NvImageBytes(:final bytes) => imageCache.resolveOrRequest(
           _inlineKey(versions.versionOf(id)),
           onDecoded: _notifyDecoded,
-          decode: () => NveSceneImageCache.decodeEncodedBytes(Uint8List.fromList(bytes)),
+          decode: () => NvSceneImageCache.decodeEncodedBytes(Uint8List.fromList(bytes)),
         ),
       null => null,
     };
@@ -117,8 +117,8 @@ final class NveImageTablePainter extends NveTablePainter {
     final w = img.width.toDouble();
     final h = img.height.toDouble();
     final fit = table.enumValue(row, ImageTable.fit);
-    final placement = NveImagePlacement.compute(
-      NveMediaRect.fromLTWH(rect.left, rect.top, rect.width, rect.height),
+    final placement = NvImagePlacement.compute(
+      NvMediaRect.fromLTWH(rect.left, rect.top, rect.width, rect.height),
       w,
       h,
       fit,
@@ -147,7 +147,7 @@ final class NveImageTablePainter extends NveTablePainter {
         dstH: dstRect.height,
       )
       ..colorFilter = switch (table.optColor(row, ImageTable.tint)) {
-        final tint? => ColorFilter.mode(nveColor(tint.packed), BlendMode.srcIn),
+        final tint? => ColorFilter.mode(nvColor(tint.packed), BlendMode.srcIn),
         null => null,
       };
     ctx.canvas.save();
@@ -160,7 +160,7 @@ final class NveImageTablePainter extends NveTablePainter {
     ctx.canvas.restore();
   }
 
-  /// Releases the owned [NveSceneImageCache] (when not caller-supplied) and repaint notifier.
+  /// Releases the owned [NvSceneImageCache] (when not caller-supplied) and repaint notifier.
   @override
   void dispose() {
     if (_disposed) return;

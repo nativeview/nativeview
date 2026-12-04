@@ -1,19 +1,19 @@
-# `nve-blur`
+# `nativeview-blur`
 
-Pure-spec capability crate defining the `BlurSurface` (`nve.blur_surface`) word table and `BlurMaterial` enum.
+Pure-spec capability crate defining the `BlurSurface` (`nv.blur_surface`) word table and `BlurMaterial` enum.
 
 ## Role & API
 
-- Exposes `BlurSurface` (`#[derive(NveTable)]`) with `material`, `intensity`, and optional `tint_rgba`.
+- Exposes `BlurSurface` (`#[derive(NvTable)]`) with `material`, `intensity`, and optional `tint_rgba`.
 - Platform leaf adapters live in sibling subdirectories (`web/`, `apple/`, `flutter/`).
 
 ## Invariants
 
 - Pure specification crate with zero backend or platform crate dependencies (`web-sys`, `skia-safe`, etc.).
-- Optional module: core crates and backends never depend on `nve-blur`.
+- Optional module: core crates and backends never depend on `nativeview-blur`.
 
 ## Verification
 
 ```bash
-cargo test -p nve-blur
+cargo test -p nativeview-blur
 ```

@@ -1,5 +1,5 @@
 [package]
-name = "nve-interop"
+name = "nativeview-interop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,22 +18,22 @@ default = [
 crdt = []
 traits = []
 window = []
-plugin-host = ["nve-engine/dynamic-loader"]
+plugin-host = ["nativeview-engine/dynamic-loader"]
 gesture = []
 channel = []
 layout = []
 reconcile = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-tables = { workspace = true }
-nve-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
 serde = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
-nve-store = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

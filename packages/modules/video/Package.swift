@@ -5,18 +5,18 @@ import PackageDescription
 // Generated Direct-FFI bindings are gitignored: fail with the exact fix on a fresh clone.
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
-    "apple/Sources/NveVideoApple/VideoHybridSpec.generated.swift",
+    "apple/Sources/NativeViewVideoApple/VideoHybridSpec.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
-    fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
+    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
 }
 
 let package = Package(
-    name: "NveVideoApple",
+    name: "NativeViewVideoApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "VideoHybridAbi", targets: ["VideoHybridAbi"]),
-        .library(name: "NveVideoAppleCore", targets: ["NveVideoAppleCore"]),
-        .library(name: "NveVideoApple", targets: ["NveVideoApple"]),
+        .library(name: "NativeViewVideoAppleCore", targets: ["NativeViewVideoAppleCore"]),
+        .library(name: "NativeViewVideoApple", targets: ["NativeViewVideoApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -25,14 +25,14 @@ let package = Package(
         .target(
             name: "VideoHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/VideoHybridAbi",
             publicHeadersPath: "include"
         ),
         .target(
-            name: "NveVideoAppleCore",
-            path: "apple/Sources/NveVideoAppleCore",
+            name: "NativeViewVideoAppleCore",
+            path: "apple/Sources/NativeViewVideoAppleCore",
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("Foundation"),
@@ -44,27 +44,27 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveVideoApple",
+            name: "NativeViewVideoApple",
             dependencies: [
                 "VideoHybridAbi",
-                "NveVideoAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewVideoAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveVideoApple"
+            path: "apple/Sources/NativeViewVideoApple"
         ),
         .testTarget(
-            name: "NveVideoAppleTests",
+            name: "NativeViewVideoAppleTests",
             dependencies: [
-                "NveVideoApple",
+                "NativeViewVideoApple",
                 "VideoHybridAbi",
-                "NveVideoAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewVideoAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Tests/NveVideoAppleTests"
+            path: "apple/Tests/NativeViewVideoAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

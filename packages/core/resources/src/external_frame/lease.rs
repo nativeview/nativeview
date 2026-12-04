@@ -8,19 +8,19 @@ use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use super::{
     ExternalFrameError, FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat,
-    FrameTransfer, NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_FRAME_FLAG_CPU_MAPPABLE,
-    NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_VERSION,
+    FrameTransfer, NvFramePlane, NvMappedPlane, NvVideoFrame, NV_FRAME_FLAG_CPU_MAPPABLE,
+    NV_FRAME_FLAG_MIRRORED, NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_VERSION,
 };
 
-/// RAII lifetime-safe handle owning one retain count on an [`NveVideoFrame`].
+/// RAII lifetime-safe handle owning one retain count on an [`NvVideoFrame`].
 ///
 /// `!Copy`, `Send + Sync`. `Clone` invokes `retain_fn` with zero heap allocations; `Drop`
 /// deterministically invokes `release_fn` (even during stack unwinding).
 pub struct ExternalFrameLease {
-    frame: NveVideoFrame,
+    frame: NvVideoFrame,
 }
 
-// SAFETY: `NveVideoFrame` callbacks (`retain_fn`, `release_fn`, `map_cpu_fn`, `unmap_cpu_fn`) are
+// SAFETY: `NvVideoFrame` callbacks (`retain_fn`, `release_fn`, `map_cpu_fn`, `unmap_cpu_fn`) are
 // contracted to be thread-safe refcount/mapping operations on the immutable underlying frame.
 unsafe impl Send for ExternalFrameLease {}
 // SAFETY: concurrent shared access only reads immutable frame metadata or invokes thread-safe
@@ -62,8 +62,8 @@ impl Drop for ExternalFrameLease {
 
 /// Scoped CPU read mapping of an [`ExternalFrameLease`]; unmaps deterministically on drop.
 pub struct CpuPlanesGuard<'a> {
-    frame: &'a NveVideoFrame,
-    planes: [NveMappedPlane; NVE_VIDEO_FRAME_MAX_PLANES],
+    frame: &'a NvVideoFrame,
+    planes: [NvMappedPlane; NV_VIDEO_FRAME_MAX_PLANES],
     plane_count: usize,
 }
 
@@ -118,7 +118,7 @@ struct CpuFrameBacking {
     refs: AtomicUsize,
     data: Box<[u8]>,
     plane_count: usize,
-    planes: [CpuPlaneSpan; NVE_VIDEO_FRAME_MAX_PLANES],
+    planes: [CpuPlaneSpan; NV_VIDEO_FRAME_MAX_PLANES],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -149,7 +149,7 @@ unsafe extern "C" fn cpu_backing_release(ctx: *mut c_void) {
 
 unsafe extern "C" fn cpu_backing_map(
     ctx: *mut c_void,
-    out_planes: *mut NveMappedPlane,
+    out_planes: *mut NvMappedPlane,
     max_planes: u32,
     out_plane_count: *mut u32,
 ) -> bool {
@@ -163,7 +163,7 @@ unsafe extern "C" fn cpu_backing_map(
     for (i, &sp) in backing.planes.iter().take(count).enumerate() {
         // SAFETY: `out_planes` has capacity `max_planes >= count`; `sp.offset + sp.len <= data.len()`.
         unsafe {
-            *out_planes.add(i) = NveMappedPlane {
+            *out_planes.add(i) = NvMappedPlane {
                 data: base.add(sp.offset),
                 len: sp.len,
                 stride_bytes: sp.stride_bytes,
@@ -193,11 +193,11 @@ pub struct CpuFrameDesc {
     pub source_id: u32,
     pub timestamp_ns: u64,
     pub frame_seq: u64,
-    pub planes: [NveFramePlane; NVE_VIDEO_FRAME_MAX_PLANES],
+    pub planes: [NvFramePlane; NV_VIDEO_FRAME_MAX_PLANES],
 }
 
 impl ExternalFrameLease {
-    /// Wraps an already-retained `NveVideoFrame` from C/ObjC/JNI FFI.
+    /// Wraps an already-retained `NvVideoFrame` from C/ObjC/JNI FFI.
     ///
     /// If validation fails, invokes `frame.release_fn` only when `version` matches and both
     /// `retain_fn` and `release_fn` are present, so invalid ingress descriptors cannot leak
@@ -207,9 +207,9 @@ impl ExternalFrameLease {
     /// The caller must transfer ownership of exactly one retain count of `frame` (matching
     /// `release_fn`), and all non-null callbacks (`retain_fn`, `release_fn`, `map_cpu_fn`,
     /// `unmap_cpu_fn`) must be thread-safe and valid for `frame.lease_ctx`.
-    pub unsafe fn from_raw_owned(frame: NveVideoFrame) -> Result<Self, ExternalFrameError> {
+    pub unsafe fn from_raw_owned(frame: NvVideoFrame) -> Result<Self, ExternalFrameError> {
         if let Err(err) = frame.validate() {
-            if frame.version == NVE_VIDEO_FRAME_VERSION
+            if frame.version == NV_VIDEO_FRAME_VERSION
                 && frame.retain_fn.is_some()
                 && let Some(release) = frame.release_fn
             {
@@ -221,7 +221,7 @@ impl ExternalFrameLease {
         Ok(Self { frame })
     }
 
-    /// Validates and retains a borrowed `NveVideoFrame` from FFI.
+    /// Validates and retains a borrowed `NvVideoFrame` from FFI.
     ///
     /// Rejects descriptors without `retain_fn` / `release_fn` ([`ExternalFrameError::MissingLeaseCallbacks`])
     /// so a `'static` lease can never outlive an unretained backing buffer.
@@ -229,7 +229,7 @@ impl ExternalFrameLease {
     /// # Safety
     /// `frame` must remain live for the duration of this call, and all non-null callbacks must be
     /// thread-safe and valid for `frame.lease_ctx`.
-    pub unsafe fn from_raw_borrowed(frame: NveVideoFrame) -> Result<Self, ExternalFrameError> {
+    pub unsafe fn from_raw_borrowed(frame: NvVideoFrame) -> Result<Self, ExternalFrameError> {
         frame.validate()?;
         let (Some(retain), Some(_)) = (frame.retain_fn, frame.release_fn) else {
             return Err(ExternalFrameError::MissingLeaseCallbacks);
@@ -245,12 +245,12 @@ impl ExternalFrameLease {
         data: Box<[u8]>,
     ) -> Result<Self, ExternalFrameError> {
         let plane_count = desc.pixel_format.plane_count();
-        let mut flags = NVE_FRAME_FLAG_CPU_MAPPABLE;
+        let mut flags = NV_FRAME_FLAG_CPU_MAPPABLE;
         if desc.mirrored {
-            flags |= NVE_FRAME_FLAG_MIRRORED;
+            flags |= NV_FRAME_FLAG_MIRRORED;
         }
-        let mut frame = NveVideoFrame {
-            version: NVE_VIDEO_FRAME_VERSION,
+        let mut frame = NvVideoFrame {
+            version: NV_VIDEO_FRAME_VERSION,
             plane_count,
             pixel_format: desc.pixel_format as u8,
             color_space: desc.color_space as u8,
@@ -279,7 +279,7 @@ impl ExternalFrameLease {
         };
         frame.validate()?;
 
-        let mut spans = [CpuPlaneSpan::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut spans = [CpuPlaneSpan::default(); NV_VIDEO_FRAME_MAX_PLANES];
         for (i, sp) in spans.iter_mut().enumerate().take(usize::from(plane_count)) {
             let p = desc.planes[i];
             let rows = if i == 0 {
@@ -321,7 +321,7 @@ impl ExternalFrameLease {
 
     #[must_use]
     #[inline]
-    pub const fn frame(&self) -> &NveVideoFrame {
+    pub const fn frame(&self) -> &NvVideoFrame {
         &self.frame
     }
 
@@ -329,14 +329,14 @@ impl ExternalFrameLease {
     #[must_use]
     pub fn map_cpu(&self) -> Option<CpuPlanesGuard<'_>> {
         let map_fn = self.frame.map_cpu_fn?;
-        let mut planes = [NveMappedPlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut planes = [NvMappedPlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
         let mut count = 0u32;
-        // SAFETY: `planes` has capacity `NVE_VIDEO_FRAME_MAX_PLANES`, `self` holds a live lease.
+        // SAFETY: `planes` has capacity `NV_VIDEO_FRAME_MAX_PLANES`, `self` holds a live lease.
         let ok = unsafe {
             map_fn(
                 self.frame.lease_ctx,
                 planes.as_mut_ptr(),
-                NVE_VIDEO_FRAME_MAX_PLANES as u32,
+                NV_VIDEO_FRAME_MAX_PLANES as u32,
                 &mut count,
             )
         };

@@ -4,19 +4,19 @@ library;
 
 import 'package:flutter/services.dart' as services;
 import 'package:flutter/widgets.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_linking_dart/nve_linking_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_linking_dart/nativeview_linking_dart.dart';
 
 import 'common.dart';
 
 /// Flutter [LinkingPlatformAdapter] bridging `WidgetsBindingObserver.didPushRouteInformation`,
-/// `PlatformDispatcher.defaultRouteName`, inbound `MethodChannel('dev.nve.linking')` notifications,
+/// `PlatformDispatcher.defaultRouteName`, inbound `MethodChannel('io.github.nativeview.linking')` notifications,
 /// and opt-in external URL launching onto [DartLinkingHost].
 ///
-/// Because `nve_flutter` is pure Dart without bundled native platform plugin code, external URL
+/// Because `nativeview_flutter` is pure Dart without bundled native platform plugin code, external URL
 /// launching (`canOpenUrl` / `openUrl`) honestly returns `false` / [ModStatus.unsupported] by
 /// default unless the embedding app explicitly supplies [openUrlHandler] / [canOpenUrlHandler]
-/// or sets [enableChannelLauncher] to `true` after registering a native `dev.nve.linking` handler.
+/// or sets [enableChannelLauncher] to `true` after registering a native `io.github.nativeview.linking` handler.
 final class FlutterLinkingAdapter with WidgetsBindingObserver implements LinkingPlatformAdapter {
   FlutterLinkingAdapter({
     services.MethodChannel? channel,
@@ -31,7 +31,7 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
           for (final s in supportedSchemes ?? defaultSupportedSchemes) s.toLowerCase(),
         };
 
-  static const services.MethodChannel defaultChannel = services.MethodChannel('dev.nve.linking');
+  static const services.MethodChannel defaultChannel = services.MethodChannel('io.github.nativeview.linking');
 
   static const Set<String> defaultSupportedSchemes = <String>{
     'http',
@@ -45,19 +45,19 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
   final services.MethodChannel channel;
   final Set<String> _supportedSchemes;
 
-  /// Optional synchronous launcher hook overriding `MethodChannel('dev.nve.linking').openUrl`.
+  /// Optional synchronous launcher hook overriding `MethodChannel('io.github.nativeview.linking').openUrl`.
   final void Function(Uri uri)? openUrlHandler;
 
   /// Optional synchronous scheme/handler check overriding [supportedSchemes].
   final bool Function(Uri uri)? canOpenUrlHandler;
 
-  /// When `true`, allows [canOpenUrl] / [openUrl] to dispatch to `MethodChannel('dev.nve.linking')`.
+  /// When `true`, allows [canOpenUrl] / [openUrl] to dispatch to `MethodChannel('io.github.nativeview.linking')`.
   ///
-  /// Defaults to `false` so apps without a native `dev.nve.linking` handler never receive a fake
+  /// Defaults to `false` so apps without a native `io.github.nativeview.linking` handler never receive a fake
   /// `Ok(())` when nothing opened.
   final bool enableChannelLauncher;
 
-  /// When `true`, [startListening] also queries `MethodChannel('dev.nve.linking').launchUrl`.
+  /// When `true`, [startListening] also queries `MethodChannel('io.github.nativeview.linking').launchUrl`.
   ///
   /// Defaults to `false` so hosts without a custom native plugin channel rely on Flutter's
   /// synchronous `PlatformDispatcher.defaultRouteName` and never leave pending platform messages
@@ -79,7 +79,7 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
   /// Waits for all in-flight asynchronous channel calls (`openUrl`, `launchUrl`) to settle.
   Future<void> flushPending() => drainPendingAdapterOps(_pendingOps);
 
-  /// Explicitly queries the native `dev.nve.linking` channel for the cold-start `launchUrl` and
+  /// Explicitly queries the native `io.github.nativeview.linking` channel for the cold-start `launchUrl` and
   /// replays it into the attached [DartLinkingHost] (idempotent while still undrained).
   Future<String?> fetchLaunchUrl() async {
     if (!isFlutterServicesBindingInitialized()) {
@@ -187,7 +187,7 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
     if (!enableChannelLauncher) {
       throw DirectException(
         ModStatus.unsupported.code,
-        'no platform URL launcher bound; supply openUrlHandler or set enableChannelLauncher: true with a native dev.nve.linking handler',
+        'no platform URL launcher bound; supply openUrlHandler or set enableChannelLauncher: true with a native io.github.nativeview.linking handler',
       );
     }
     if (!isFlutterServicesBindingInitialized()) {

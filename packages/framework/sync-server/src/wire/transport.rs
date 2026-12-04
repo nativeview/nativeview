@@ -1,16 +1,16 @@
 //! Native `ReconnectingWireClient` transport adapter ([`WireSyncTransport`]) binding an
-//! `nve-sync-dioxus` [`RoomHandle`] to a live QUIC / WebTransport / WSS [`crate::SyncWireServer`].
+//! `nativeview-sync-dioxus` [`RoomHandle`] to a live QUIC / WebTransport / WSS [`crate::SyncWireServer`].
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use nve_interop::crdt::MAX_WIRE_BYTES;
-use nve_sync::{PresenceOp, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
-use nve_sync_dioxus::{OutboundWakeKind, RoomHandle};
-use nve_wire::{
-    NveWireClientConfig, NveWireTransportKind, ReconnectConfig, ReconnectingWireClient,
+use nativeview_interop::crdt::MAX_WIRE_BYTES;
+use nativeview_sync::{PresenceOp, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
+use nativeview_sync_dioxus::{OutboundWakeKind, RoomHandle};
+use nativeview_wire::{
+    NvWireClientConfig, NvWireTransportKind, ReconnectConfig, ReconnectingWireClient,
     WireInboundItem, WireWakeCallback,
 };
-use nve_wire_core::{NveWireChannel, NveWireFrame, NveWireKind, NveWireUri};
+use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireKind, NvWireUri};
 
 use crate::SyncServerError;
 
@@ -42,8 +42,8 @@ impl WireSyncTransport {
     /// prepares the room for immediate `JoinRoom` exchange on [`Self::pump`].
     pub fn connect_sync(
         room: RoomHandle,
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<Self, SyncServerError> {
@@ -61,8 +61,8 @@ impl WireSyncTransport {
     /// Spawns a non-blocking auto-reconnecting transport bound to `room`.
     pub fn spawn(
         room: RoomHandle,
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<Self, SyncServerError> {
@@ -107,10 +107,10 @@ impl WireSyncTransport {
     }
 
     #[inline]
-    pub fn transport_kind(&self) -> NveWireTransportKind {
+    pub fn transport_kind(&self) -> NvWireTransportKind {
         self.client
             .as_ref()
-            .map_or(NveWireTransportKind::Auto, ReconnectingWireClient::transport_kind)
+            .map_or(NvWireTransportKind::Auto, ReconnectingWireClient::transport_kind)
     }
 
     #[inline]
@@ -166,7 +166,7 @@ impl WireSyncTransport {
                     let _ = self.room.with_client_mut(|c| c.enqueue_digest());
                 }
                 WireInboundItem::Frame { frame, .. } => match frame.kind {
-                    NveWireKind::CrdtDelta => {
+                    NvWireKind::CrdtDelta => {
                         match SyncFrame::decode(&frame.payload, MAX_WIRE_BYTES)
                             .and_then(|sf| self.room.ingest_sync_frame(sf, now_ms))
                         {
@@ -174,7 +174,7 @@ impl WireSyncTransport {
                             Err(_) => stats.malformed_in += 1,
                         }
                     }
-                    NveWireKind::Presence => {
+                    NvWireKind::Presence => {
                         match self.room.ingest_presence_bytes(&frame.payload, now_ms) {
                             Ok(_) => stats.presence_in += 1,
                             Err(_) => stats.malformed_in += 1,
@@ -192,8 +192,8 @@ impl WireSyncTransport {
         while let Some(sf) = self.room.pop_sync_outbound() {
             sf.encode_into(&mut self.sync_buf)?;
             let seq = self.wire_seq.fetch_add(1, Ordering::Relaxed);
-            let wf = NveWireFrame::new(NveWireKind::CrdtDelta, seq, self.sync_buf.clone())
-                .with_channel(NveWireChannel::StateSync);
+            let wf = NvWireFrame::new(NvWireKind::CrdtDelta, seq, self.sync_buf.clone())
+                .with_channel(NvWireChannel::StateSync);
             if client.send_frame(wf).is_err() {
                 // Re-queue unsent `JoinRoom` / `SyncDelta` at the front so transient backpressure
                 // never drops room joins or deltas silently.
@@ -207,8 +207,8 @@ impl WireSyncTransport {
             let payload = &self.presence_buf[..plen];
             let is_leaving = payload.get(1).copied() == Some(PresenceOp::PeerLeft as u8);
             let seq = self.wire_seq.fetch_add(1, Ordering::Relaxed);
-            let wf = NveWireFrame::new(NveWireKind::Presence, seq, payload.to_vec())
-                .with_channel(NveWireChannel::Presence);
+            let wf = NvWireFrame::new(NvWireKind::Presence, seq, payload.to_vec())
+                .with_channel(NvWireChannel::Presence);
             let send_res = if is_leaving {
                 client.send_frame(wf)
             } else {
@@ -247,8 +247,8 @@ impl WireSyncTransport {
     /// CRDT edits accumulated while disconnected; anti-entropy catch-up runs on the next [`Self::pump`].
     pub fn reconnect_sync(
         &mut self,
-        uri: NveWireUri,
-        client_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<(), SyncServerError> {

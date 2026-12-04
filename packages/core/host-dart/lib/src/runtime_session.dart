@@ -1,4 +1,4 @@
-/// Owned `libnve_runtime` surface: lifecycle, viewport, app attach / NVE2 replay / pairing,
+/// Owned `libnv_runtime` surface: lifecycle, viewport, app attach / NV02 replay / pairing,
 /// ticks, input events, hit-testing, scrolling, metrics, and scoped zero-copy scene reads.
 ///
 /// Owner-thread affinity: create, use, and dispose a session on one isolate whose thread never
@@ -10,23 +10,23 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'event_batch.dart';
-import 'generated/nve_abi_const.generated.dart';
-import 'generated/nve_abi_ffi.generated.dart';
-import 'generated/nve_runtime_abi.generated.dart';
-import 'hybrid_ffi.dart' show HybridArena, checkedNativeBytes, nveSurfaceToken;
+import 'generated/nv_abi_const.generated.dart';
+import 'generated/nv_abi_ffi.generated.dart';
+import 'generated/nv_runtime_abi.generated.dart';
+import 'hybrid_ffi.dart' show HybridArena, checkedNativeBytes, nvSurfaceToken;
 import 'key64.dart';
 import 'native_heap.dart';
 import 'runtime_api.dart';
 import 'scene_reader.dart';
 import 'scene_view_ffi.dart';
 import 'utf8.dart' show utf8EncodedLength;
-import 'value_tree.dart' show NveValueTree;
+import 'value_tree.dart' show NvValueTree;
 
 export 'scene_view_ffi.dart' show readScene;
 
 part 'runtime_session_host.dart';
 
-/// Snapshot of `NveRuntimeMetrics`.
+/// Snapshot of `NvRuntimeMetrics`.
 final class RuntimeMetrics {
   const RuntimeMetrics({
     required this.frameId,
@@ -45,7 +45,7 @@ final class RuntimeMetrics {
   final bool pairConnected;
 }
 
-/// Snapshot of `NveSurfaceMeasure` returned by `RuntimeSession.measureSurface`.
+/// Snapshot of `NvSurfaceMeasure` returned by `RuntimeSession.measureSurface`.
 final class SurfaceMeasure {
   const SurfaceMeasure({
     required this.width,
@@ -68,7 +68,7 @@ final class RuntimeSession {
     double scaleFactor = 1,
     int flags = 0,
   }) {
-    final config = NativeHeap.zeroed<NveRuntimeConfig>(ffi.sizeOf<NveRuntimeConfig>());
+    final config = NativeHeap.zeroed<NvRuntimeConfig>(ffi.sizeOf<NvRuntimeConfig>());
     try {
       config.ref
         ..surfaceId = surfaceId
@@ -78,7 +78,7 @@ final class RuntimeSession {
         ..flags = flags;
       final handle = api.create(config);
       if (handle.address == 0) {
-        throw RuntimeException(NveRuntimeStatus.error, 'create: ${api.lastError()}');
+        throw RuntimeException(NvRuntimeStatus.error, 'create: ${api.lastError()}');
       }
       return RuntimeSession._(api, handle, surfaceId);
     } finally {
@@ -90,35 +90,35 @@ final class RuntimeSession {
 
   final RuntimeApi api;
   final int surfaceId;
-  NveRuntimeHandle _handle;
-  ffi.NativeCallable<NveRuntimeWakeNative>? _wake;
-  ffi.NativeCallable<NveRuntimeIntrinsicSizeInvalidatedNative>? _intrinsicSize;
+  NvRuntimeHandle _handle;
+  ffi.NativeCallable<NvRuntimeWakeNative>? _wake;
+  ffi.NativeCallable<NvRuntimeIntrinsicSizeInvalidatedNative>? _intrinsicSize;
   ffi.DynamicLibrary? _appLibrary;
 
   // One zeroed scratch block holds every fixed-size out-parameter / argument record (8-byte
   // aligned sub-blocks): one allocation per session, one free in [dispose].
   static int _align8(int n) => (n + 7) & ~7;
-  static final int _atMetrics = _align8(ffi.sizeOf<NveSceneView>());
-  static final int _atStrs = _atMetrics + _align8(ffi.sizeOf<NveRuntimeMetrics>());
-  static final int _atBuffer = _atStrs + _align8(2 * ffi.sizeOf<NveStrSlice>());
-  static final int _atBatch = _atBuffer + _align8(ffi.sizeOf<NveBufferSlice>());
-  static final int _atConstraints = _atBatch + _align8(ffi.sizeOf<NveEventBatch>());
-  static final int _atMeasure = _atConstraints + _align8(ffi.sizeOf<NveSizeConstraints>());
-  static final int _atSurfaceToken = _atMeasure + _align8(ffi.sizeOf<NveSurfaceMeasure>());
-  static final int _atU64 = _atSurfaceToken + _align8(ffi.sizeOf<NveSurfaceToken>());
+  static final int _atMetrics = _align8(ffi.sizeOf<NvSceneView>());
+  static final int _atStrs = _atMetrics + _align8(ffi.sizeOf<NvRuntimeMetrics>());
+  static final int _atBuffer = _atStrs + _align8(2 * ffi.sizeOf<NvStrSlice>());
+  static final int _atBatch = _atBuffer + _align8(ffi.sizeOf<NvBufferSlice>());
+  static final int _atConstraints = _atBatch + _align8(ffi.sizeOf<NvEventBatch>());
+  static final int _atMeasure = _atConstraints + _align8(ffi.sizeOf<NvSizeConstraints>());
+  static final int _atSurfaceToken = _atMeasure + _align8(ffi.sizeOf<NvSurfaceMeasure>());
+  static final int _atU64 = _atSurfaceToken + _align8(ffi.sizeOf<NvSurfaceToken>());
   static final int _atF32 = _atU64 + 8;
   static final int _atU32 = _atF32 + 8;
   static final int _scratchBytes = _atU32 + 8;
 
   final ffi.Pointer<ffi.Uint8> _scratch = NativeHeap.zeroed<ffi.Uint8>(_scratchBytes);
-  late final ffi.Pointer<NveSceneView> _view = _scratch.cast();
-  late final ffi.Pointer<NveRuntimeMetrics> _metrics = (_scratch + _atMetrics).cast();
-  late final ffi.Pointer<NveStrSlice> _strs = (_scratch + _atStrs).cast();
-  late final ffi.Pointer<NveBufferSlice> _buffer = (_scratch + _atBuffer).cast();
-  late final ffi.Pointer<NveEventBatch> _batch = (_scratch + _atBatch).cast();
-  late final ffi.Pointer<NveSizeConstraints> _constraints = (_scratch + _atConstraints).cast();
-  late final ffi.Pointer<NveSurfaceMeasure> _measure = (_scratch + _atMeasure).cast();
-  late final ffi.Pointer<NveSurfaceToken> _surfaceToken = (_scratch + _atSurfaceToken).cast();
+  late final ffi.Pointer<NvSceneView> _view = _scratch.cast();
+  late final ffi.Pointer<NvRuntimeMetrics> _metrics = (_scratch + _atMetrics).cast();
+  late final ffi.Pointer<NvStrSlice> _strs = (_scratch + _atStrs).cast();
+  late final ffi.Pointer<NvBufferSlice> _buffer = (_scratch + _atBuffer).cast();
+  late final ffi.Pointer<NvEventBatch> _batch = (_scratch + _atBatch).cast();
+  late final ffi.Pointer<NvSizeConstraints> _constraints = (_scratch + _atConstraints).cast();
+  late final ffi.Pointer<NvSurfaceMeasure> _measure = (_scratch + _atMeasure).cast();
+  late final ffi.Pointer<NvSurfaceToken> _surfaceToken = (_scratch + _atSurfaceToken).cast();
   late final ffi.Pointer<ffi.Uint64> _outU64 = (_scratch + _atU64).cast();
   late final ffi.Pointer<ffi.Float> _outF32 = (_scratch + _atF32).cast();
   late final ffi.Pointer<ffi.Uint32> _outU32 = (_scratch + _atU32).cast();
@@ -130,14 +130,14 @@ final class RuntimeSession {
   /// unchanged publication (same frame id, slab pointers, and counts) reuses it, so repeated
   /// paints / hit tests of one frame validate and allocate nothing.
   SceneReader? _reader;
-  final Uint8List _readerView = Uint8List(ffi.sizeOf<NveSceneView>());
+  final Uint8List _readerView = Uint8List(ffi.sizeOf<NvSceneView>());
 
   /// Reused by every frame's overlay tree capture (grow-only; no per-frame allocation).
   final TopLayerTreeScratch _treeScratch = TopLayerTreeScratch();
 
   bool get isDisposed => _handle.address == 0;
 
-  NveRuntimeHandle get _live {
+  NvRuntimeHandle get _live {
     if (_handle.address == 0) {
       throw StateError('RuntimeSession($surfaceId) is disposed');
     }
@@ -151,7 +151,7 @@ final class RuntimeSession {
   void setWakeListener(void Function()? onWake) {
     final handle = _live;
     final next =
-        onWake == null ? null : ffi.NativeCallable<NveRuntimeWakeNative>.listener((ffi.Pointer<ffi.Void> _) => onWake());
+        onWake == null ? null : ffi.NativeCallable<NvRuntimeWakeNative>.listener((ffi.Pointer<ffi.Void> _) => onWake());
     try {
       api.check(api.setWakeCallback(handle, next?.nativeFunction ?? ffi.nullptr, ffi.nullptr), 'set_wake_callback');
     } on Object {
@@ -165,14 +165,14 @@ final class RuntimeSession {
   void setViewport(double width, double height, double scaleFactor) =>
       api.check(api.setViewport(_live, width, height, scaleFactor), 'set_viewport');
 
-  /// Attaches the module behind [getInterface] (a `nve_get_interface` symbol); replaces any app.
-  void attachApp(ffi.Pointer<ffi.NativeFunction<NveGetInterfaceNative>> getInterface, {ffi.DynamicLibrary? keepAlive}) {
+  /// Attaches the module behind [getInterface] (a `nv_get_interface` symbol); replaces any app.
+  void attachApp(ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> getInterface, {ffi.DynamicLibrary? keepAlive}) {
     api.check(api.attachAppInterface(_live, getInterface), 'attach_app_interface');
     _appLibrary = keepAlive;
   }
 
-  /// Attaches `nve_get_interface` (or [symbol]) exported by [module].
-  void attachAppLibrary(ffi.DynamicLibrary module, {String symbol = 'nve_get_interface'}) =>
+  /// Attaches `nv_get_interface` (or [symbol]) exported by [module].
+  void attachAppLibrary(ffi.DynamicLibrary module, {String symbol = 'nv_get_interface'}) =>
       attachApp(lookupAppInterface(module, symbol: symbol), keepAlive: module);
 
   /// Loads the app cdylib at [path] from a private staged copy and attaches it (`load_app_module`;
@@ -193,24 +193,24 @@ final class RuntimeSession {
   /// Library kept alive for the attached app, if any.
   ffi.DynamicLibrary? get appLibrary => _appLibrary;
 
-  /// Applies one `NVE2` store wire frame (replay / custom transports; rejected while an app or
+  /// Applies one `NV02` store wire frame (replay / custom transports; rejected while an app or
   /// pair session is attached).
-  void submitNve2(Uint8List frame) => api.check(api.submitNve2(_live, _borrow(frame)), 'submit_nve2');
+  void submitNv02(Uint8List frame) => api.check(api.submitNv02(_live, _borrow(frame)), 'submit_nv02');
 
-  /// Forwards embedding-host [props] to the attached app (`set_props`, one `NveMapEntry` per
+  /// Forwards embedding-host [props] to the attached app (`set_props`, one `NvMapEntry` per
   /// key); `true` when the app re-renders. Throws [RuntimeException] with
-  /// [NveRuntimeStatus.unsupported] when the app exposes no component interface.
+  /// [NvRuntimeStatus.unsupported] when the app exposes no component interface.
   bool setProps(Map<String, Object?> props) {
     final handle = _live;
     return HybridArena.using((arena) {
       final entries = props.isEmpty
-          ? ffi.Pointer<NveMapEntry>.fromAddress(0)
-          : arena.allocStructArray<NveMapEntry>(ffi.sizeOf<NveMapEntry>(), props.length);
+          ? ffi.Pointer<NvMapEntry>.fromAddress(0)
+          : arena.allocStructArray<NvMapEntry>(ffi.sizeOf<NvMapEntry>(), props.length);
       var i = 0;
       for (final MapEntry(:key, :value) in props.entries) {
         final entry = entries[i++];
         arena.writeStrSlice(entry.key, key);
-        NveValueTree.writeObject(arena, entry.value, value);
+        NvValueTree.writeObject(arena, entry.value, value);
       }
       api.check(api.setProps(handle, entries, props.length, _outU32), 'set_props');
       return _outU32.value != 0;
@@ -221,7 +221,7 @@ final class RuntimeSession {
   /// into owned [RuntimeEvent]s. Empty when the app exposes no component interface.
   List<RuntimeEvent> drainEmittedEvents() {
     final status = api.drainEmittedEvents(_live, _batch);
-    if (status == NveRuntimeStatus.unsupported.code) {
+    if (status == NvRuntimeStatus.unsupported.code) {
       return const <RuntimeEvent>[];
     }
     api.check(status, 'drain_emitted_events');
@@ -230,12 +230,12 @@ final class RuntimeSession {
       return const <RuntimeEvent>[];
     }
     if (batch.events.address == 0) {
-      throw RuntimeException(NveRuntimeStatus.error, 'drain_emitted_events: NULL batch with ${batch.eventCount} events');
+      throw RuntimeException(NvRuntimeStatus.error, 'drain_emitted_events: NULL batch with ${batch.eventCount} events');
     }
-    if (batch.eventCount > 0xFFFFFFFF ~/ nveEventSize) {
-      throw RuntimeException(NveRuntimeStatus.error, 'drain_emitted_events: eventCount ${batch.eventCount} overflows 32 bits');
+    if (batch.eventCount > 0xFFFFFFFF ~/ nvEventSize) {
+      throw RuntimeException(NvRuntimeStatus.error, 'drain_emitted_events: eventCount ${batch.eventCount} overflows 32 bits');
     }
-    final records = batch.events.cast<ffi.Uint8>().asTypedList(batch.eventCount * nveEventSize);
+    final records = batch.events.cast<ffi.Uint8>().asTypedList(batch.eventCount * nvEventSize);
     final arena = checkedNativeBytes(batch.bytes, batch.bytesLen);
     return EventBatch.validateAndDecode(records, arena);
   }
@@ -251,7 +251,7 @@ final class RuntimeSession {
       return null;
     }
     final status = api.resourcePayload(_handle, resourceId, _outU64, _buffer);
-    if (status == NveRuntimeStatus.notFound.code) {
+    if (status == NvRuntimeStatus.notFound.code) {
       return null;
     }
     api.check(status, 'resource_payload');
@@ -280,14 +280,14 @@ final class RuntimeSession {
   /// Deletes a state file for a cold start (`clear_state_file`; already absent is fine).
   void clearStateFile(String path) => api.check(api.clearStateFile(_live, _utf8Args(path).$1), 'clear_state_file');
 
-  /// Measures the surface under `[minW..maxW] x [minH..maxH]` and `NVE_MEASURE_FLAG_*` bits
+  /// Measures the surface under `[minW..maxW] x [minH..maxH]` and `NV_MEASURE_FLAG_*` bits
   /// without mutating committed viewport, layout rects, or published scene state.
   SurfaceMeasure measureSurface({
     double minW = 0,
     double minH = 0,
     double maxW = double.infinity,
     double maxH = double.infinity,
-    int flags = nveMeasureFlagDryRun,
+    int flags = nvMeasureFlagDryRun,
   }) {
     _constraints.ref
       ..minW = minW
@@ -310,7 +310,7 @@ final class RuntimeSession {
     final handle = _live;
     final next = onInvalidated == null
         ? null
-        : ffi.NativeCallable<NveRuntimeIntrinsicSizeInvalidatedNative>.listener(
+        : ffi.NativeCallable<NvRuntimeIntrinsicSizeInvalidatedNative>.listener(
             (ffi.Pointer<ffi.Void> _) => onInvalidated(),
           );
     try {
@@ -326,34 +326,34 @@ final class RuntimeSession {
     _intrinsicSize = next;
   }
 
-  /// Atomically persists the active scene as a Frame-0 `frame0.nve2` file (`false` when empty).
+  /// Atomically persists the active scene as a Frame-0 `frame0.nv02` file (`false` when empty).
   bool saveFrame0File(String path, {int appBuildId = 0, int envHash = 0}) =>
       _found(api.saveFrame0File(_live, _utf8Args(path).$1, appBuildId, envHash), 'save_frame0_file');
 
-  /// Validates and boots a persisted `frame0.nve2` file (`false` on missing, corrupt, or mismatch).
+  /// Validates and boots a persisted `frame0.nv02` file (`false` on missing, corrupt, or mismatch).
   bool bootFrame0File(String path, {int appBuildId = 0, int envHash = 0}) =>
       _found(api.bootFrame0File(_live, _utf8Args(path).$1, appBuildId, envHash), 'boot_frame0_file');
 
-  /// Validates and boots an in-memory `frame0.nve2` envelope buffer (`false` on corrupt/mismatch).
+  /// Validates and boots an in-memory `frame0.nv02` envelope buffer (`false` on corrupt/mismatch).
   bool bootFrame0Bytes(Uint8List envelope, {int appBuildId = 0, int envHash = 0}) =>
       _found(api.bootFrame0Bytes(_live, _borrow(envelope), appBuildId, envHash), 'boot_frame0_bytes');
 
   bool _found(int status, String what) {
-    if (status == NveRuntimeStatus.notFound.code) {
+    if (status == NvRuntimeStatus.notFound.code) {
       return false;
     }
     api.check(status, what);
     return true;
   }
 
-  /// Validates and forwards one `NVE_HOT_PATCH` hot patch (`apply_hot_patch`); `true` when it changed the app.
+  /// Validates and forwards one `NV_HOT_PATCH` hot patch (`apply_hot_patch`); `true` when it changed the app.
   bool applyHotPatch(Uint8List patch) {
     api.check(api.applyHotPatch(_live, _borrow(patch), _outU32), 'apply_hot_patch');
     return _outU32.value != 0;
   }
 
   /// Copies [bytes] into the reusable native block, described by [_buffer].
-  NveBufferSlice _borrow(Uint8List bytes) {
+  NvBufferSlice _borrow(Uint8List bytes) {
     if (bytes.isEmpty) {
       return _buffer.ref
         ..ptr = ffi.nullptr
@@ -373,7 +373,7 @@ final class RuntimeSession {
     return _outU32.value != 0;
   }
 
-  /// Dispatches [events] in order as one uniform 64-byte `NveEventBatch`; `true` when the app
+  /// Dispatches [events] in order as one uniform 64-byte `NvEventBatch`; `true` when the app
   /// requested a re-render.
   bool dispatchEvents(List<RuntimeEvent> events) {
     final handle = _live;
@@ -386,7 +386,7 @@ final class RuntimeSession {
   /// Dispatches an already-encoded [EventBatch] directly across `dispatch_events`.
   bool dispatchEventBatch(EventBatch batch) => _dispatchBatch(_live, batch);
 
-  bool _dispatchBatch(NveRuntimeHandle handle, EventBatch batch) {
+  bool _dispatchBatch(NvRuntimeHandle handle, EventBatch batch) {
     if (batch.eventCount == 0) {
       return false;
     }
@@ -397,7 +397,7 @@ final class RuntimeSession {
       byteBuf.asTypedList(batch.bytes.length).setAll(0, batch.bytes);
     }
     _batch.ref
-      ..events = evBuf.cast<NveEvent>()
+      ..events = evBuf.cast<NvEvent>()
       ..bytes = byteBuf
       ..eventCount = batch.eventCount
       ..bytesLen = batch.bytes.length;
@@ -413,7 +413,7 @@ final class RuntimeSession {
   }
 
   /// Raw `NodeId` of the deepest painted node under `(x, y)` (`0`: none): the press hit of the
-  /// top-layer policy and press focus (the `nve_layout::top_layer_press` host contract; it honors
+  /// top-layer policy and press focus (the `nativeview_layout::top_layer_press` host contract; it honors
   /// `pointer-events: none`, `visibility: hidden`, transforms, clips and paragraph runs). Throws
   /// [RuntimeException] when the runtime cannot answer (e.g. `busy` inside [withScene]).
   int hitTestPainted(double x, double y) {
@@ -443,7 +443,7 @@ final class RuntimeSession {
     );
   }
 
-  /// Connects the embedded pairing client to [uri] (`nve://host:port` / `quic://…`). On success
+  /// Connects the embedded pairing client to [uri] (`nv://host:port` / `quic://…`). On success
   /// the runtime has atomically replaced (and dropped) any attached local app, so its library is
   /// released too; a failure leaves the app running.
   void pairConnect(String uri, {String token = ''}) {
@@ -453,9 +453,9 @@ final class RuntimeSession {
     _appLibrary = null;
   }
 
-  /// UTF-8 copies of [a] and [b] in the reusable byte block, as the two scratch `NveStrSlice`s
+  /// UTF-8 copies of [a] and [b] in the reusable byte block, as the two scratch `NvStrSlice`s
   /// (valid until the next call that reuses the block).
-  (NveStrSlice, NveStrSlice) _utf8Args(String a, [String b = '']) {
+  (NvStrSlice, NvStrSlice) _utf8Args(String a, [String b = '']) {
     final la = utf8EncodedLength(a);
     final lb = utf8EncodedLength(b);
     final bytes = _bytes.reserve(la + lb);

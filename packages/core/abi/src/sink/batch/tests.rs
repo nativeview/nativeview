@@ -1,7 +1,7 @@
 use super::call::{run_direct_batch_ffi, set_current_batch_op};
 use super::replies::{BatchReplyTable, BatchReplyWriter};
 use super::*;
-use nve_codec::{ByteWriter, StackWriter, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteWriter, StackWriter, DEFAULT_MAX_BYTES};
 
 fn dec_u32(r: &mut ByteReader<'_>) -> Result<u32, CodecError> {
     r.read_u32()
@@ -33,13 +33,13 @@ fn header_roundtrip_and_rejection_cases() {
     // Truncated header
     assert_eq!(
         read_batch_header(&[1u8; 15], 0x1122_3344_5566_7788).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
 
     // Wrong schema hash -> SchemaMismatch
     assert_eq!(
         read_batch_header(w.as_slice(), 0x1122_3344_5566_7789).unwrap_err(),
-        NveModStatus::SchemaMismatch
+        NvModStatus::SchemaMismatch
     );
 
     // Bad version / flags / reserved -> Codec
@@ -48,7 +48,7 @@ fn header_roundtrip_and_rejection_cases() {
         mutated[idx] ^= 1;
         assert_eq!(
             read_batch_header(&mutated, 0x1122_3344_5566_7788).unwrap_err(),
-            NveModStatus::Codec
+            NvModStatus::Codec
         );
     }
 
@@ -57,7 +57,7 @@ fn header_roundtrip_and_rejection_cases() {
     lying[4..8].copy_from_slice(&3u32.to_le_bytes());
     assert_eq!(
         read_batch_header(&lying, 0x1122_3344_5566_7788).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
 
     // 0 ops with trailing bytes -> Codec
@@ -65,7 +65,7 @@ fn header_roundtrip_and_rejection_cases() {
     zero_trailing[4..8].copy_from_slice(&0u32.to_le_bytes());
     assert_eq!(
         read_batch_header(&zero_trailing, 0x1122_3344_5566_7788).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
 }
 
@@ -97,11 +97,11 @@ fn reply_writer_and_table_inline_spill_and_adversarial_rejection() {
     // Expected reply count mismatch rejected
     assert_eq!(
         BatchReplyTable::parse(bytes, batch_gen, 1).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
     assert_eq!(
         BatchReplyTable::parse(bytes, batch_gen, 3).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
 
     // Owned roundtrip
@@ -128,7 +128,7 @@ fn reply_writer_and_table_inline_spill_and_adversarial_rejection() {
     bad[bad_len - 4..].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(
         BatchReplyTable::parse(&bad, batch_gen, u32::MAX).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
 
     let mut non_mono = ByteWriter::new();
@@ -140,7 +140,7 @@ fn reply_writer_and_table_inline_spill_and_adversarial_rejection() {
     non_mono.write_u32(2); // reply_count
     assert_eq!(
         BatchReplyTable::parse(non_mono.as_slice(), batch_gen, 2).unwrap_err(),
-        NveModStatus::Codec
+        NvModStatus::Codec
     );
 }
 
@@ -151,7 +151,7 @@ fn run_direct_batch_ffi_handles_unaligned_out_ptr_null_on_ok_and_mid_batch_panic
     // SAFETY: `run_direct_batch_ffi` checks pointer alignment before ever writing `out_failed_op`.
     let rc =
         unsafe { run_direct_batch_ffi(true, core::ptr::null(), 0, unaligned, false, None, |_| 0) };
-    assert_eq!(rc, NveModStatus::InvalidArg.as_i32());
+    assert_eq!(rc, NvModStatus::InvalidArg.as_i32());
 
     // 2. Null on_ok rejected BEFORE closure runs
     let mut failed_op = 77u32;
@@ -163,12 +163,12 @@ fn run_direct_batch_ffi_handles_unaligned_out_ptr_null_on_ok_and_mid_batch_panic
             0
         })
     };
-    assert_eq!(rc, NveModStatus::InvalidArg.as_i32());
-    assert_eq!(failed_op, NVE_DIRECT_BATCH_NO_OP_INDEX);
+    assert_eq!(rc, NvModStatus::InvalidArg.as_i32());
+    assert_eq!(failed_op, NV_DIRECT_BATCH_NO_OP_INDEX);
     assert!(!ran);
 
     // 3. Panic at op 3 reports failed_op == 3 + InternalError
-    let mut failed_op = NVE_DIRECT_BATCH_NO_OP_INDEX;
+    let mut failed_op = NV_DIRECT_BATCH_NO_OP_INDEX;
     // SAFETY: `failed_op` is a valid, aligned stack `u32`; `cmds_ptr` is null with len 0.
     let rc = unsafe {
         run_direct_batch_ffi(
@@ -184,7 +184,7 @@ fn run_direct_batch_ffi_handles_unaligned_out_ptr_null_on_ok_and_mid_batch_panic
             },
         )
     };
-    assert_eq!(rc, NveModStatus::InternalError.as_i32());
+    assert_eq!(rc, NvModStatus::InternalError.as_i32());
     assert_eq!(failed_op, 3);
 }
 
@@ -208,7 +208,7 @@ fn reply_writer_latches_failed_on_write_and_finish_errors() {
     //    `failed` BEFORE `finished` so a second `finish()` still returns `Err`.
     let mut stack2 = [0u8; 64];
     let mut rw2 = BatchReplyWriter::new(&mut stack2);
-    let near_cap = vec![0xAAu8; NVE_DIRECT_BATCH_MAX_BYTES - 2];
+    let near_cap = vec![0xAAu8; NV_DIRECT_BATCH_MAX_BYTES - 2];
     rw2.write_reply(1, |w| w.put_raw(&near_cap)).unwrap();
     assert!(matches!(rw2.finish(), Err(CodecError::LenOverflow { .. })));
     assert!(rw2.finish().is_err());

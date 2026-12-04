@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-tv-android"
+rootProject.name = "nativeview-tv-android"

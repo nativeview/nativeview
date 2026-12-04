@@ -1,16 +1,16 @@
-//! Sans-I/O little-endian binary sub-protocols for `NveWireChannel::Rpc` and
-//! `NveWireChannel::Push`, with zero-allocation borrowed views (`RpcCallView`, `RpcReplyView`,
+//! Sans-I/O little-endian binary sub-protocols for `NvWireChannel::Rpc` and
+//! `NvWireChannel::Push`, with zero-allocation borrowed views (`RpcCallView`, `RpcReplyView`,
 //! `PushInvalidateView`) and strict pre-allocation bounds.
 //!
 //! Compiles with `--no-default-features` on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
 
 use core::fmt;
 
-use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec};
-use nve_rpc::{Tag64, MAX_INVALIDATE_HEADER_TAGS};
-use nve_wire_core::{
-    NveWireChannel, NveWireError, NveWireFrame, NveWireHeader, NveWireKind, NVE_WIRE_FLAG_XXH64,
-    NVE_WIRE_HEADER_SIZE, NVE_WIRE_TRAILER_SIZE, NVE_WIRE_XXH64_SEED,
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvCodec};
+use nativeview_rpc::{Tag64, MAX_INVALIDATE_HEADER_TAGS};
+use nativeview_wire_core::{
+    NvWireChannel, NvWireError, NvWireFrame, NvWireHeader, NvWireKind, NV_WIRE_FLAG_XXH64,
+    NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE, NV_WIRE_XXH64_SEED,
 };
 
 pub use crate::wire_codec_rpc::{
@@ -58,18 +58,18 @@ pub const PUSH_SYNC_FLAG_SUBSCRIBE_ALL: u8 = 1 << 0;
 /// `PushOp::Invalidate` flag: fail-closed wildcard invalidation (clear/refetch all cached queries).
 pub const PUSH_INVALIDATE_FLAG_ALL: u8 = 1 << 0;
 
-/// Opcode discriminator for `NveWireChannel::Rpc` payloads.
+/// Opcode discriminator for `NvWireChannel::Rpc` payloads.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum RpcOp {
     Call = 1,
     Reply = 2,
     Cancel = 3,
 }
 
-/// Opcode discriminator for `NveWireChannel::Push` payloads.
+/// Opcode discriminator for `NvWireChannel::Push` payloads.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum PushOp {
     Subscribe = 1,
     Unsubscribe = 2,
@@ -252,7 +252,7 @@ impl<'a> PushInvalidateView<'a> {
     }
 }
 
-/// Zero-copy decoded message from `NveWireChannel::Push`.
+/// Zero-copy decoded message from `NvWireChannel::Push`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PushMessageView<'a> {
     Subscribe(TagSliceView<'a>),
@@ -441,69 +441,69 @@ pub fn encode_push_invalidate_into(
 }
 
 fn frame_payload_limited_into(
-    channel: NveWireChannel,
-    kind: NveWireKind,
+    channel: NvWireChannel,
+    kind: NvWireKind,
     sequence: u32,
     payload: &[u8],
     max_payload_bytes: usize,
     out: &mut Vec<u8>,
-) -> Result<(), NveWireError> {
-    let limit = max_payload_bytes.min(nve_wire_core::MAX_WIRE_FRAME_BYTES);
-    let payload_len = u32::try_from(payload.len()).map_err(|_| NveWireError::FrameTooLarge {
+) -> Result<(), NvWireError> {
+    let limit = max_payload_bytes.min(nativeview_wire_core::MAX_WIRE_FRAME_BYTES);
+    let payload_len = u32::try_from(payload.len()).map_err(|_| NvWireError::FrameTooLarge {
         len: payload.len(),
         max: limit,
     })?;
     if payload.len() > limit {
-        return Err(NveWireError::FrameTooLarge {
+        return Err(NvWireError::FrameTooLarge {
             len: payload.len(),
             max: limit,
         });
     }
-    let header = NveWireHeader {
+    let header = NvWireHeader {
         channel,
         kind,
-        flags: NVE_WIRE_FLAG_XXH64,
+        flags: NV_WIRE_FLAG_XXH64,
         sequence,
         payload_len,
     };
-    let total = NVE_WIRE_HEADER_SIZE + payload.len() + NVE_WIRE_TRAILER_SIZE;
+    let total = NV_WIRE_HEADER_SIZE + payload.len() + NV_WIRE_TRAILER_SIZE;
     out.clear();
     out.reserve(total);
     out.extend_from_slice(&header.to_bytes());
     out.extend_from_slice(payload);
-    let digest = nve_hash::xxh64(out, NVE_WIRE_XXH64_SEED);
+    let digest = nativeview_hash::xxh64(out, NV_WIRE_XXH64_SEED);
     out.extend_from_slice(&digest.to_le_bytes());
     Ok(())
 }
 
-/// Wraps an already-encoded `RpcOp` payload into a complete `NveWireFrame` (`NveWireChannel::Rpc`,
-/// `NveWireKind::Rpc`, `XXH64`) inside `out` with zero intermediate allocation.
+/// Wraps an already-encoded `RpcOp` payload into a complete `NvWireFrame` (`NvWireChannel::Rpc`,
+/// `NvWireKind::Rpc`, `XXH64`) inside `out` with zero intermediate allocation.
 pub fn frame_rpc_payload_into(
     sequence: u32,
     payload: &[u8],
     out: &mut Vec<u8>,
-) -> Result<(), NveWireError> {
+) -> Result<(), NvWireError> {
     frame_payload_limited_into(
-        NveWireChannel::Rpc,
-        NveWireKind::Rpc,
+        NvWireChannel::Rpc,
+        NvWireKind::Rpc,
         sequence,
         payload,
-        nve_wire_core::MAX_WIRE_FRAME_BYTES,
+        nativeview_wire_core::MAX_WIRE_FRAME_BYTES,
         out,
     )
 }
 
-/// Wraps an already-encoded `RpcOp` payload into an `NveWireFrame`, enforcing `max_payload_bytes`
+/// Wraps an already-encoded `RpcOp` payload into an `NvWireFrame`, enforcing `max_payload_bytes`
 /// (clamped to `MAX_WIRE_FRAME_BYTES`) before writing `out`.
 pub fn frame_rpc_payload_limited_into(
     sequence: u32,
     payload: &[u8],
     max_payload_bytes: usize,
     out: &mut Vec<u8>,
-) -> Result<(), NveWireError> {
+) -> Result<(), NvWireError> {
     frame_payload_limited_into(
-        NveWireChannel::Rpc,
-        NveWireKind::Rpc,
+        NvWireChannel::Rpc,
+        NvWireKind::Rpc,
         sequence,
         payload,
         max_payload_bytes,
@@ -511,31 +511,31 @@ pub fn frame_rpc_payload_limited_into(
     )
 }
 
-/// Wraps an already-encoded `PushOp` payload into a complete `NveWireFrame` (`NveWireChannel::Push`,
-/// `NveWireKind::Push`, `XXH64`) inside `out` with zero intermediate allocation.
+/// Wraps an already-encoded `PushOp` payload into a complete `NvWireFrame` (`NvWireChannel::Push`,
+/// `NvWireKind::Push`, `XXH64`) inside `out` with zero intermediate allocation.
 pub fn frame_push_payload_into(
     sequence: u32,
     payload: &[u8],
     out: &mut Vec<u8>,
-) -> Result<(), NveWireError> {
+) -> Result<(), NvWireError> {
     frame_payload_limited_into(
-        NveWireChannel::Push,
-        NveWireKind::Push,
+        NvWireChannel::Push,
+        NvWireKind::Push,
         sequence,
         payload,
-        nve_wire_core::MAX_WIRE_FRAME_BYTES,
+        nativeview_wire_core::MAX_WIRE_FRAME_BYTES,
         out,
     )
 }
 
-/// Convenience helper for wrapping an owned payload into an [`NveWireFrame`].
+/// Convenience helper for wrapping an owned payload into an [`NvWireFrame`].
 #[inline]
-pub fn make_rpc_frame(sequence: u32, payload: Vec<u8>) -> NveWireFrame {
-    NveWireFrame::new(NveWireKind::Rpc, sequence, payload).with_channel(NveWireChannel::Rpc)
+pub fn make_rpc_frame(sequence: u32, payload: Vec<u8>) -> NvWireFrame {
+    NvWireFrame::new(NvWireKind::Rpc, sequence, payload).with_channel(NvWireChannel::Rpc)
 }
 
-/// Convenience helper for wrapping an owned push payload into an [`NveWireFrame`].
+/// Convenience helper for wrapping an owned push payload into an [`NvWireFrame`].
 #[inline]
-pub fn make_push_frame(sequence: u32, payload: Vec<u8>) -> NveWireFrame {
-    NveWireFrame::new(NveWireKind::Push, sequence, payload).with_channel(NveWireChannel::Push)
+pub fn make_push_frame(sequence: u32, payload: Vec<u8>) -> NvWireFrame {
+    NvWireFrame::new(NvWireKind::Push, sequence, payload).with_channel(NvWireChannel::Push)
 }

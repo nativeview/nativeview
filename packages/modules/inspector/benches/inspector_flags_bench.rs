@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_inspector::{InspectorFlags, InspectorHeatTracker};
+use nativeview_inspector::{InspectorFlags, InspectorHeatTracker};
 
 fn bench_inspector_flags(c: &mut Criterion) {
     let mut group = c.benchmark_group("inspector_spec");

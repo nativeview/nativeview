@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 use dioxus_core::{Element, ScopeId};
 use dioxus_signals::{Signal, WritableExt};
-use nve_abi::{FrameId, SurfaceId};
-use nve_codec::{ByteReader, CodecError, NveDecode};
-use nve_dioxus::DioxusSurface;
-use nve_store::NodeStore;
-use nve_tables::tables::register_core_tables;
-use nve_widgets::{
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_codec::{ByteReader, CodecError, NvDecode};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::register_core_tables;
+use nativeview_widgets::{
     register_widget_tables, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetError,
     WidgetFamily, WidgetProducer, WidgetTimelineMeta,
 };
@@ -80,18 +80,18 @@ impl WidgetEntryState {
         }
     }
 
-    /// Decodes `self.state_bytes` using canonical `nve-codec` (rejecting trailing bytes).
-    pub fn decode_state<T: NveDecode>(&self) -> Result<T, CodecError> {
+    /// Decodes `self.state_bytes` using canonical `nativeview-codec` (rejecting trailing bytes).
+    pub fn decode_state<T: NvDecode>(&self) -> Result<T, CodecError> {
         decode_canonical(&self.state_bytes)
     }
 
-    /// Decodes `self.config` using canonical `nve-codec` (rejecting trailing bytes).
-    pub fn decode_config<T: NveDecode>(&self) -> Result<T, CodecError> {
+    /// Decodes `self.config` using canonical `nativeview-codec` (rejecting trailing bytes).
+    pub fn decode_config<T: NvDecode>(&self) -> Result<T, CodecError> {
         decode_canonical(&self.config)
     }
 }
 
-fn decode_canonical<T: NveDecode>(bytes: &[u8]) -> Result<T, CodecError> {
+fn decode_canonical<T: NvDecode>(bytes: &[u8]) -> Result<T, CodecError> {
     let mut reader = ByteReader::new(bytes);
     let value = T::decode(&mut reader)?;
     if reader.remaining() != 0 {

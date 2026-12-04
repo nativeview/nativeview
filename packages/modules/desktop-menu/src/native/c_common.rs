@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_host_services::ServiceError;
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
+use nativeview_host_services::ServiceError;
 
 use crate::{
     emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
@@ -12,7 +12,7 @@ use crate::{
     MenuItemSpec, TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayTrigger,
 };
 
-pub type SinkBox = Mutex<Option<NveDirectEventSink>>;
+pub type SinkBox = Mutex<Option<NvDirectEventSink>>;
 
 #[repr(C)]
 pub struct RawItem {
@@ -167,11 +167,11 @@ pub fn pack_tray_patch(patch: &TrayIconPatch) -> RawTrayPatch {
     }
 }
 
-pub fn new_sink_box(sink: NveDirectEventSink) -> Box<SinkBox> {
+pub fn new_sink_box(sink: NvDirectEventSink) -> Box<SinkBox> {
     Box::new(Mutex::new(sink.emit_fn.map(|_| sink)))
 }
 
-pub fn update_sink_box(slot: &SinkBox, sink: NveDirectEventSink) {
+pub fn update_sink_box(slot: &SinkBox, sink: NvDirectEventSink) {
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = sink.emit_fn.map(|_| sink);
 }
 
@@ -179,7 +179,7 @@ pub fn clear_sink_box(slot: &SinkBox) {
     *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-pub fn snapshot_sink(ctx: *mut c_void) -> Option<NveDirectEventSink> {
+pub fn snapshot_sink(ctx: *mut c_void) -> Option<NvDirectEventSink> {
     if ctx.is_null() {
         return None;
     }
@@ -192,12 +192,12 @@ pub fn status_to_result(rc: i32) -> Result<(), ServiceError> {
     if rc == 0 {
         return Ok(());
     }
-    Err(match NveModStatus::from_i32(rc) {
-        NveModStatus::Unsupported => ServiceError::Unsupported,
-        NveModStatus::NotFound => ServiceError::NotFound,
-        NveModStatus::Cancelled => ServiceError::Cancelled,
-        NveModStatus::InvalidArg => ServiceError::InvalidArg(String::new()),
-        NveModStatus::PermissionDenied => ServiceError::PermissionDenied,
+    Err(match NvModStatus::from_i32(rc) {
+        NvModStatus::Unsupported => ServiceError::Unsupported,
+        NvModStatus::NotFound => ServiceError::NotFound,
+        NvModStatus::Cancelled => ServiceError::Cancelled,
+        NvModStatus::InvalidArg => ServiceError::InvalidArg(String::new()),
+        NvModStatus::PermissionDenied => ServiceError::PermissionDenied,
         _ => ServiceError::InternalError(format!("desktop-menu core error {rc}")),
     })
 }

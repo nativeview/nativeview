@@ -1,9 +1,9 @@
-//! End-to-end contract & race-matrix tests for the agentic `nve dev` loop:
+//! End-to-end contract & race-matrix tests for the agentic `nv dev` loop:
 //! - structured Cargo JSON compiler diagnostics + stderr fallback
 //! - transitive workspace path-dep watch roots
 //! - `RsxWatchCache::disk_changed_paths`
 //! - worktree-scoped `session.json` / `events.jsonl` + concurrent `:0` isolation
-//! - `DevWsHub` + `DevCoordinator` + `DevControlServer` + `nve dev wait` race matrix
+//! - `DevWsHub` + `DevCoordinator` + `DevControlServer` + `nv dev wait` race matrix
 
 use std::fs;
 use std::net::TcpStream;
@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::unbounded;
-use nve_engine::HotPatchMsg;
-use nve_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
+use nativeview_engine::HotPatchMsg;
+use nativeview_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 use tungstenite::Message;
 
 use crate::cargo_env::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
@@ -27,7 +27,7 @@ use crate::rsx_diff::RsxWatchCache;
 
 fn make_temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve-dev-agent-test-{label}-{}-{}",
+        "nv-dev-agent-test-{label}-{}-{}",
         std::process::id(),
         now_unix_ms()
     ));

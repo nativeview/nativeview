@@ -3,7 +3,7 @@
  * Real Headless Chrome CDP E2E suite for `examples/fullstack-issues` streaming SSR + WASM.
  *
  * Zero npm dependencies: Node built-ins + local Chrome/Chromium `--headless=new`. The issues
- * server runs with `NVE_ISSUES_TEST_HOOKS=1` (deterministic `/_test/stream-control` barrier).
+ * server runs with `NV_ISSUES_TEST_HOOKS=1` (deterministic `/_test/stream-control` barrier).
  * Every suite requires 0 console errors and 0 CSP violations on all three CSP channels (Audits
  * issues, in-page `securitypolicyviolation` listener, `Log.entryAdded`), each proven live by a
  * deliberate canary violation first.
@@ -11,7 +11,7 @@
  *  1. Post-stream streaming SSR hydration (strict nonce CSP, 0 mismatches/replacements, 0 RPCs).
  *  2. True mid-stream async WASM boot behind a server barrier (+ interaction while the stream is
  *     open, reactive comments slot after release, still 0 Comments/Stats RPCs).
- *  3. Mid-slot TCP splits: a same-origin proxy pauses the `stats` slot chunk inside its NVEQ
+ *  3. Mid-slot TCP splits: a same-origin proxy pauses the `stats` slot chunk inside its NV0Q
  *     payload, its chunk `<style>`, its `<div slot>`, and between `</div>` and its ack while WASM
  *     boots, then releases it (0 mismatches, exactly one styled `stats-total`, 0 RPCs each).
  *  4. Truncated streams (no stream-end, comments barrier held): after `seq=0` + `boot.js`, inside
@@ -20,14 +20,14 @@
  *  (Suites 3 + 4 live in `stream_split_suites.mjs`.)
  *  5. Pre-headers `404` (`?issue=999`) + post-headers `<ErrorBoundary>` hydration
  *     (`?comments_issue=999`) with 0 RPCs.
- *  6. Full interactive app flows (FormDecode, 422 FieldErrors, CreateIssue + Nve-Invalidate incl.
+ *  6. Full interactive app flows (FormDecode, 422 FieldErrors, CreateIssue + Nv-Invalidate incl.
  *     live stats, CDP-paused optimistic CloseIssue, filters, RenameIssue, AddComment) + screenshots.
  *  7. Live `FetchTransport` 6-probe browser matrix + live-DOM probes: native `<dialog>` /
  *     `[popover]` top layer (modality flips, moves + ancestor moves/retags with and without
  *     `moveBefore`), target-only `close` / `toggle` bridges (0 events for modality flips), a real
- *     nve-ui `Dialog` closed by a TRUSTED backdrop click (native `closedBy`) and by SYNTHETIC
+ *     nativeview-ui `Dialog` closed by a TRUSTED backdrop click (native `closedBy`) and by SYNTHETIC
  *     clicks through the counted `closedby` fallback (`closedBy` deleted), container-root hydration,
- *     `<select>` SSR base-value parity, and a live `nve-tv-web` `WebTvController` driven by
+ *     `<select>` SSR base-value parity, and a live `nativeview-tv-web` `WebTvController` driven by
  *     TRUSTED key presses (explicit neighbors, arrow-owning widgets, modal trap, Select, re-entrancy).
  *  8. Real cross-origin CORS preflight.
  *  9. True 0-JS mode: DSD slots, ErrorBoundary slot, native `<form>` POST -> 303 -> GET /issues.
@@ -65,26 +65,26 @@ import {
 import { runStreamSplitSuites } from "./stream_split_suites.mjs";
 import { startStreamProxy } from "./stream_proxy.mjs";
 
-const SESSION_COOKIE = "nve_issues_session=web-demo-session";
+const SESSION_COOKIE = "nv_issues_session=web-demo-session";
 const TV_KEY_CODES = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Select: 41 };
 
 /**
- * Live `nve-tv-web` `WebTvController` on a mounted `WebBackend` (`wasm_tv_probe.rs`): TRUSTED CDP
+ * Live `nativeview-tv-web` `WebTvController` on a mounted `WebBackend` (`wasm_tv_probe.rs`): TRUSTED CDP
  * keys run the backend's window keydown listener, the controller, and its real DOM layer.
  */
 async function runTvControllerProbe(cdp, probeCall) {
-  await probeCall("nve_probe_tv_mount");
+  await probeCall("nv_probe_tv_mount");
   await evalJs(
     cdp,
     `(() => {
-      window.__nveTvKeys = [];
-      window.__nveTvClicks = { open: 0, cancel: 0 };
-      addEventListener("keydown", (e) => window.__nveTvKeys.push({ key: e.key, prevented: e.defaultPrevented, trusted: e.isTrusted }));
+      window.__nvTvKeys = [];
+      window.__nvTvClicks = { open: 0, cancel: 0 };
+      addEventListener("keydown", (e) => window.__nvTvKeys.push({ key: e.key, prevented: e.defaultPrevented, trusted: e.isTrusted }));
       document.getElementById("tv-open").addEventListener("click", () => {
-        window.__nveTvClicks.open += 1;
+        window.__nvTvClicks.open += 1;
         document.getElementById("tv-dialog").showModal();
       });
-      document.getElementById("tv-cancel").addEventListener("click", () => { window.__nveTvClicks.cancel += 1; });
+      document.getElementById("tv-cancel").addEventListener("click", () => { window.__nvTvClicks.cancel += 1; });
       return true;
     })()`
   );
@@ -97,7 +97,7 @@ async function runTvControllerProbe(cdp, probeCall) {
     const keyDown = key === "Enter" ? { type: "keyDown", text: "\r", unmodifiedText: "\r" } : { type: "rawKeyDown" };
     await cdp.send("Input.dispatchKeyEvent", { ...keyDown, ...down });
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...down });
-    const s = await evalJs(cdp, `({ active: document.activeElement?.id ?? "", last: window.__nveTvKeys.at(-1) })`);
+    const s = await evalJs(cdp, `({ active: document.activeElement?.id ?? "", last: window.__nvTvKeys.at(-1) })`);
     assert(s.last?.key === key && s.last.trusted, `TV ${key}: trusted keydown not observed: ${JSON.stringify(s)}`);
     return s;
   };
@@ -106,7 +106,7 @@ async function runTvControllerProbe(cdp, probeCall) {
     assert(s.active === expectActive, `TV ${key}: expected focus #${expectActive}, got #${s.active}`);
     assert(s.last.prevented === expectPrevented, `TV ${key}: defaultPrevented ${s.last.prevented}, expected ${expectPrevented}`);
   };
-  // Click / programmatic focus, then the DOM-focused node's own `data-nve-next-down` wins.
+  // Click / programmatic focus, then the DOM-focused node's own `data-nv-next-down` wins.
   await focusId("tv-b");
   await press("ArrowDown", "tv-f", true);
   await press("ArrowLeft", "tv-e", true);
@@ -125,7 +125,7 @@ async function runTvControllerProbe(cdp, probeCall) {
   const enter = await sendKey("Enter");
   const opened = await evalJs(
     cdp,
-    `({ modal: document.getElementById("tv-dialog").matches(":modal"), clicks: window.__nveTvClicks.open })`
+    `({ modal: document.getElementById("tv-dialog").matches(":modal"), clicks: window.__nvTvClicks.open })`
   );
   assert(opened.modal && opened.clicks === 1 && !enter.last.prevented, `TV Enter: native activation failed: ${JSON.stringify({ opened, enter })}`);
   // The modal dialog traps focus.
@@ -135,13 +135,13 @@ async function runTvControllerProbe(cdp, probeCall) {
   await press("ArrowUp", "tv-cancel", true);
   // A remote OK key (`Select`) synthesizes the click; Escape (Back, unhandled) closes natively.
   await press("Select", "tv-cancel", true);
-  const clicks = await evalJs(cdp, "window.__nveTvClicks.cancel");
+  const clicks = await evalJs(cdp, "window.__nvTvClicks.cancel");
   assert(clicks === 1, `TV Select: expected 1 synthetic click, got ${clicks}`);
   const escape = await sendKey("Escape");
   const open = await evalJs(cdp, `document.getElementById("tv-dialog").open`);
   assert(!open && !escape.last.prevented, `TV Escape must close the dialog natively: ${JSON.stringify({ open, escape })}`);
-  await probeCall("nve_probe_tv_reentrancy");
-  await probeCall("nve_probe_tv_unmount");
+  await probeCall("nv_probe_tv_reentrancy");
+  await probeCall("nv_probe_tv_unmount");
   console.log("  PASS: live WebTvController (next-* after click focus, skips, tablist/select arrows, native Enter, modal trap, Select click, Escape, re-entrancy, uninstall).");
 }
 
@@ -156,11 +156,11 @@ function assertStrictCsp(headers, where) {
 async function main() {
   const { screenshotDir, skipBuild, releaseWasm } = parseArgs(process.argv.slice(2));
   if (!skipBuild) {
-    runChecked("cargo", ["build", "--locked", "-p", "nve-example-issues-server"]);
+    runChecked("cargo", ["build", "--locked", "-p", "nativeview-example-issues-server"]);
     const wasmArgs = releaseWasm ? ["--release", "issues"] : ["--dev", "issues"];
-    runChecked(path.join(WEB_SHELL_DIR, "build.sh"), wasmArgs, REPO_ROOT, { NVE_ISSUES_PROBES: "1" });
+    runChecked(path.join(WEB_SHELL_DIR, "build.sh"), wasmArgs, REPO_ROOT, { NV_ISSUES_PROBES: "1" });
   }
-  const serverBin = path.join(REPO_ROOT, "target/debug/nve-example-issues-server");
+  const serverBin = path.join(REPO_ROOT, "target/debug/nativeview-example-issues-server");
   assert(fs.existsSync(serverBin), `Missing server binary: ${serverBin}`);
   assert(
     fs.existsSync(path.join(ISSUES_PKG_DIR, "manifest.json")),
@@ -211,7 +211,7 @@ async function main() {
       if (p.request.url.includes("/rpc/")) rpcRequests.push(p.request.url);
     });
     await cdp.send("Network.setCookie", {
-      name: "nve_issues_session",
+      name: "nv_issues_session",
       value: "web-demo-session",
       domain: "127.0.0.1",
       path: "/",
@@ -222,12 +222,12 @@ async function main() {
     const controller = () =>
       evalJs(
         cdp,
-        `(() => { const c = window.__nveIssuesController; return {
+        `(() => { const c = window.__nvIssuesController; return {
           hydrated: c.is_hydrated(), mismatches: c.hydration_mismatch_count(),
           replaced: c.hydration_replaced_count(), adopted: c.hydration_adopted_count() }; })()`
       );
     const waitMounted = (desc, timeoutMs = 20000) =>
-      waitFor(cdp, desc, `() => Boolean(window.__nveIssuesController && window.__nveIssuesController.is_hydrated())`, timeoutMs);
+      waitFor(cdp, desc, `() => Boolean(window.__nvIssuesController && window.__nvIssuesController.is_hydrated())`, timeoutMs);
     const assertCleanHydration = (h, where) => {
       assert(h.hydrated === true, `${where}: not hydrated ${JSON.stringify(h)}`);
       assert(h.mismatches === 0, `${where}: hydration mismatches ${JSON.stringify(h)}`);
@@ -245,7 +245,7 @@ async function main() {
     assertStrictCsp(doc1.headers, "suite 1");
     assert((await evalJs(cdp, "document.cookie")) === "", "HttpOnly cookie leaked into document.cookie");
     await waitMounted("WASM mounted after post-stream SSR");
-    await waitFor(cdp, "DSD host removed post-stream", `() => document.querySelector('[data-nve-dsd-host]') === null`);
+    await waitFor(cdp, "DSD host removed post-stream", `() => document.querySelector('[data-nv-dsd-host]') === null`);
     const h1 = await controller();
     assertCleanHydration(h1, "suite 1");
     assert(h1.adopted > 20, `suite 1: expected > 20 adopted nodes, got ${h1.adopted}`);
@@ -258,13 +258,13 @@ async function main() {
     // CSP canary: one deliberate inline-script violation must reach all three channels, so the
     // final "0 CSP violations" assertion cannot pass because a channel went deaf.
     assert(Object.values(csp.counts()).every((n) => n === 0), `CSP before canary: ${JSON.stringify(csp.counts())}`);
-    await evalJs(cdp, `(() => { const s = document.createElement("script"); s.textContent = "window.__nveCanary = 1"; document.body.append(s); })()`);
+    await evalJs(cdp, `(() => { const s = document.createElement("script"); s.textContent = "window.__nvCanary = 1"; document.body.append(s); })()`);
     await waitUntil(
       `CSP canary on all channels (${JSON.stringify(csp.counts())})`,
       () => Object.values(csp.counts()).every((n) => n >= 1),
       5000
     );
-    assert((await evalJs(cdp, "window.__nveCanary")) === undefined, "CSP canary inline script executed");
+    assert((await evalJs(cdp, "window.__nvCanary")) === undefined, "CSP canary inline script executed");
     console.log(`  PASS: CSP canary blocked and seen on every channel ${JSON.stringify(csp.counts())}.`);
     csp.clear();
 
@@ -300,7 +300,7 @@ async function main() {
     assert((await commentsWaiting()) >= 1, "suite 2: stream closed before release (deadline?)");
     await control("hold_comments=0");
     await waitFor(cdp, "featured comments render reactively after release", visibleJs('[data-testid="featured-comments-panel"]'));
-    await waitFor(cdp, "DSD host removed after stream end", `() => document.querySelector('[data-nve-dsd-host]') === null`);
+    await waitFor(cdp, "DSD host removed after stream end", `() => document.querySelector('[data-nv-dsd-host]') === null`);
     await sleep(300);
     assert(rpcSince(mark, COMMENTS_RPC) === 0, `suite 2: ${rpcSince(mark, COMMENTS_RPC)} Comments/List RPCs`);
     assert(rpcSince(mark, STATS_RPC) === 0, `suite 2: ${rpcSince(mark, STATS_RPC)} Stats/Get RPCs`);
@@ -379,24 +379,24 @@ async function main() {
     assert(createCount() - before === 1, `expected 1 CreateIssue RPC on 422, saw ${createCount() - before}`);
     const draft = await evalJs(
       cdp,
-      `({ val: document.querySelector('[data-testid="create-title-input"]')?.value, dirty: document.querySelector('[data-testid="create-issue-form"]')?.getAttribute("data-nve-dirty") })`
+      `({ val: document.querySelector('[data-testid="create-title-input"]')?.value, dirty: document.querySelector('[data-testid="create-issue-form"]')?.getAttribute("data-nv-dirty") })`
     );
     assert(draft.val === dupTitle && draft.dirty === "true", `draft not preserved: ${JSON.stringify(draft)}`);
 
-    // 4c. Valid CreateIssue -> Nve-Invalidate refetch of list AND live stats 3 -> 4.
+    // 4c. Valid CreateIssue -> Nv-Invalidate refetch of list AND live stats 3 -> 4.
     before = createCount();
     await setInputValue(cdp, '[data-testid="create-title-input"]', "Live Chrome WASM Issue");
     await evalJs(cdp, `document.querySelector('[data-testid="create-submit-btn"]').click()`);
     await waitFor(
       cdp,
-      "created #4 via Nve-Invalidate refetch",
+      "created #4 via Nv-Invalidate refetch",
       `() => document.querySelector('[data-testid="issue-title-4"]')?.textContent?.includes("Live Chrome WASM Issue")`
     );
     await waitFor(cdp, "stats-total updates live 3 -> 4", `() => ${statsTotal}() === "4"`);
     assert(createCount() - before === 1, `expected 1 CreateIssue RPC, saw ${createCount() - before}`);
     const reset = await evalJs(
       cdp,
-      `({ val: document.querySelector('[data-testid="create-title-input"]')?.value, dirty: document.querySelector('[data-testid="create-issue-form"]')?.getAttribute("data-nve-dirty") })`
+      `({ val: document.querySelector('[data-testid="create-title-input"]')?.value, dirty: document.querySelector('[data-testid="create-issue-form"]')?.getAttribute("data-nv-dirty") })`
     );
     assert(reset.val === "" && reset.dirty === "false", `form not reset: ${JSON.stringify(reset)}`);
 
@@ -472,10 +472,10 @@ async function main() {
         const manifest = await (await fetch("/pkg/issues/manifest.json")).json();
         const mod = await import("/pkg/issues/" + manifest.js);
         await mod.default({ module_or_path: "/pkg/issues/" + manifest.wasm });
-        window.__nveProbeMod = mod;
+        window.__nvProbeMod = mod;
       })()`
     );
-    const probeReport = await evalJs(cdp, `window.__nveProbeMod.nve_probe_fetch_transport(${JSON.stringify(probeOrigin)})`);
+    const probeReport = await evalJs(cdp, `window.__nvProbeMod.nv_probe_fetch_transport(${JSON.stringify(probeOrigin)})`);
     console.log("  FetchTransport probe result:", probeReport);
     assert(String(probeReport).startsWith("OK:"), `FetchTransport probe failed: ${probeReport}`);
     assert(
@@ -486,18 +486,18 @@ async function main() {
 
     // Live-DOM probes on the same bundle: native top-layer overlays and container-as-root mounts.
     const probeCall = async (probeFn) => {
-      const report = await evalJs(cdp, `window.__nveProbeMod.${probeFn}()`);
+      const report = await evalJs(cdp, `window.__nvProbeMod.${probeFn}()`);
       console.log(`  ${probeFn}:`, report);
       assert(String(report).startsWith("OK:"), `${probeFn} failed: ${report}`);
     };
     for (const probeFn of [
-      "nve_probe_native_overlays",
-      "nve_probe_container_root_hydration",
-      "nve_probe_select_hydration",
+      "nv_probe_native_overlays",
+      "nv_probe_container_root_hydration",
+      "nv_probe_select_hydration",
     ]) {
       await probeCall(probeFn);
     }
-    // Real nve-ui Dialog: a TRUSTED click on the ::backdrop (viewport corner, outside the centered
+    // Real nativeview-ui Dialog: a TRUSTED click on the ::backdrop (viewport corner, outside the centered
     // dialog box) must close it and reach app state through the bridged native `close` event.
     const trustedClick = async (x, y) => {
       for (const type of ["mousePressed", "mouseReleased"]) {
@@ -509,37 +509,37 @@ async function main() {
     const runTask = () => evalJs(cdp, "new Promise((r) => setTimeout(r, 50))");
     // Native close / toggle bridges: phases separated by a task so queued `close` events run.
     for (const phase of ["arm", "check", "finish"]) {
-      await probeCall(`nve_probe_close_bridge_${phase}`);
+      await probeCall(`nv_probe_close_bridge_${phase}`);
       await runTask();
     }
-    await probeCall("nve_probe_dialog_mount");
+    await probeCall("nv_probe_dialog_mount");
     await trustedClick(4, 4);
-    await probeCall("nve_probe_dialog_after_backdrop_click");
+    await probeCall("nv_probe_dialog_after_backdrop_click");
     // Synthetic clicks never trigger Blink's native light dismiss: with native `closedBy` the
     // fallback stays passive; with `closedBy` deleted only the (counted) fallback can close.
-    await probeCall("nve_probe_dialog_synthetic_backdrop");
+    await probeCall("nv_probe_dialog_synthetic_backdrop");
     const hadClosedBy = await evalJs(
       cdp,
       `(() => { const d = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "closedBy");
-        window.__nveClosedBy = d; delete HTMLDialogElement.prototype.closedBy; return Boolean(d); })()`
+        window.__nvClosedBy = d; delete HTMLDialogElement.prototype.closedBy; return Boolean(d); })()`
     );
     assert(hadClosedBy === true, "Chrome must support native HTMLDialogElement.closedBy");
     try {
       // Browser support is read when an overlay opens (a real browser never gains or loses
       // `closedBy` at runtime), so open a fresh Dialog under the emulated old browser.
-      await evalJs(cdp, "window.__nveProbeMod.nve_probe_dialog_unmount()");
-      await probeCall("nve_probe_dialog_mount");
-      await probeCall("nve_probe_dialog_synthetic_backdrop");
+      await evalJs(cdp, "window.__nvProbeMod.nv_probe_dialog_unmount()");
+      await probeCall("nv_probe_dialog_mount");
+      await probeCall("nv_probe_dialog_synthetic_backdrop");
       await runTask();
-      await probeCall("nve_probe_dialog_after_backdrop_click");
+      await probeCall("nv_probe_dialog_after_backdrop_click");
     } finally {
       await evalJs(
         cdp,
-        `(() => { Object.defineProperty(HTMLDialogElement.prototype, "closedBy", window.__nveClosedBy);
-          delete window.__nveClosedBy; })()`
+        `(() => { Object.defineProperty(HTMLDialogElement.prototype, "closedBy", window.__nvClosedBy);
+          delete window.__nvClosedBy; })()`
       );
     }
-    await evalJs(cdp, "window.__nveProbeMod.nve_probe_dialog_unmount()");
+    await evalJs(cdp, "window.__nvProbeMod.nv_probe_dialog_unmount()");
     console.log("  PASS: top layer (flips/moves/ancestor moves+retags), target-only close bridges, Dialog close (trusted native + counted synthetic fallback), container-root + <select> hydration.");
 
     await runTvControllerProbe(cdp, probeCall);
@@ -548,10 +548,10 @@ async function main() {
     // 8. Real cross-origin CORS preflight
     // -------------------------------------------------------------------------
     console.log("==> [8/9] Real cross-origin CORS preflight");
-    const corsResult = await evalJs(cdp, `window.__nveProbeMod.nve_probe_cross_origin_cors(${JSON.stringify(origin)})`);
+    const corsResult = await evalJs(cdp, `window.__nvProbeMod.nv_probe_cross_origin_cors(${JSON.stringify(origin)})`);
     console.log("  Cross-origin CORS probe result:", corsResult);
     assert(String(corsResult).startsWith("OK:"), `CORS probe failed: ${corsResult}`);
-    console.log("  PASS: CORS preflight + CBOR RPC + exposed Nve-Invalidate.");
+    console.log("  PASS: CORS preflight + CBOR RPC + exposed Nv-Invalidate.");
 
     // -------------------------------------------------------------------------
     // 9. True 0-JS browser mode
@@ -563,7 +563,7 @@ async function main() {
     const boxHeightJs = `const boxHeight = (el) => !el ? 0 : getComputedStyle(el).display === "contents"
       ? Math.max(0, ...Array.from(el.children, boxHeight)) : el.getBoundingClientRect().height;`;
     const slotState = (slotName) => `(() => { ${boxHeightJs}
-      const host = document.querySelector('[data-nve-dsd-host]');
+      const host = document.querySelector('[data-nv-dsd-host]');
       const slot = host?.shadowRoot?.querySelector('slot[name="${slotName}"]');
       const assigned = slot ? slot.assignedElements() : [];
       return { count: assigned.length, height: boxHeight(assigned[0]) };
@@ -572,13 +572,13 @@ async function main() {
     assert(doc7.status === 200, `0-JS GET /issues -> ${doc7.status}`);
     const zeroJs = await evalJs(
       cdp,
-      `({ live: document.getElementById("app")?.hasAttribute("data-nve-live"),
-          shadow: document.querySelector('[data-nve-dsd-host]')?.shadowRoot?.mode ?? null,
-          mounted: Boolean(window.__nveIssuesController) })`
+      `({ live: document.getElementById("app")?.hasAttribute("data-nv-live"),
+          shadow: document.querySelector('[data-nv-dsd-host]')?.shadowRoot?.mode ?? null,
+          mounted: Boolean(window.__nvIssuesController) })`
     );
     assert(!zeroJs.live && !zeroJs.mounted, `0-JS: WASM must not mount: ${JSON.stringify(zeroJs)}`);
     assert(zeroJs.shadow === "open", `0-JS: expected open DSD shadowRoot, got ${zeroJs.shadow}`);
-    for (const name of ["nve-slot-stats", "nve-slot-comments"]) {
+    for (const name of ["nv-slot-stats", "nv-slot-comments"]) {
       const s = await evalJs(cdp, slotState(name));
       assert(s.count === 1 && s.height > 0, `0-JS: ${name} not slotted/visible: ${JSON.stringify(s)}`);
     }
@@ -588,13 +588,13 @@ async function main() {
     const boundary = await evalJs(
       cdp,
       `(() => { ${boxHeightJs}
-        const el = document.querySelector('[data-nve-dsd-host] > [slot="nve-slot-comments"] [data-testid="comments-error-boundary"]');
+        const el = document.querySelector('[data-nv-dsd-host] > [slot="nv-slot-comments"] [data-testid="comments-error-boundary"]');
         return { slotted: Boolean(el?.closest('[slot]')?.assignedSlot), height: boxHeight(el) }; })()`
     );
     assert(boundary.slotted && boundary.height > 0, `0-JS ErrorBoundary not slotted/visible: ${JSON.stringify(boundary)}`);
 
     await navigateDocument(cdp, `${origin}/issues`);
-    const shadowText = `(() => { const h = document.querySelector('[data-nve-dsd-host]'); return (h?.shadowRoot?.textContent ?? "") + (h?.textContent ?? ""); })`;
+    const shadowText = `(() => { const h = document.querySelector('[data-nv-dsd-host]'); return (h?.shadowRoot?.textContent ?? "") + (h?.textContent ?? ""); })`;
     assert(
       await evalJs(cdp, `${shadowText}().includes("Live Chrome WASM Issue")`),
       "0-JS page missing the issue created in suite 6"
@@ -604,7 +604,7 @@ async function main() {
       await evalJs(
         cdp,
         `(() => {
-          const form = document.querySelector('[data-nve-dsd-host]').shadowRoot
+          const form = document.querySelector('[data-nv-dsd-host]').shadowRoot
             .querySelector('form[action="/issues/create"][method="post"]');
           form.querySelector('input[name="title"]').value = "Created via 0-JS HTML Form";
           form.requestSubmit();
@@ -618,7 +618,7 @@ async function main() {
     const after = await evalJs(
       cdp,
       `({ path: location.pathname, created: ${shadowText}().includes("Created via 0-JS HTML Form"),
-          live: document.getElementById("app")?.hasAttribute("data-nve-live") })`
+          live: document.getElementById("app")?.hasAttribute("data-nv-live") })`
     );
     assert(after.path === "/issues" && after.created && !after.live, `0-JS PRG failed: ${JSON.stringify(after)}`);
     await cdp.send("Emulation.setScriptExecutionDisabled", { value: false });

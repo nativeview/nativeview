@@ -1,4 +1,4 @@
-//! Criterion micro- and macro-benchmarks for `nve-http-wasip2` measuring latency and
+//! Criterion micro- and macro-benchmarks for `nativeview-http-wasip2` measuring latency and
 //! steady-state allocations/sizes via `iter_batched` (so `MockWasiExchange` setup is excluded
 //! from timed and counted regions) across ready-path `block_on`, request metadata translation,
 //! `OPTIONS` CORS preflight, small CBOR RPC queries, and 64 KiB+ chunked outgoing writes over
@@ -12,17 +12,17 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, BatchSize, Criterion, Throughput};
-    use nve_http_wasip2::testing::MockWasiExchange;
-    use nve_http_wasip2::{
+    use nativeview_http_wasip2::testing::MockWasiExchange;
+    use nativeview_http_wasip2::{
         block_on, handle_exchange, translate_request_parts, WasiHttpConfig, WasiMethod,
     };
-    use nve_rpc::{procedures, CborCodec, RpcCodec, CONTENT_TYPE_CBOR};
-    use nve_test_support::{measure_process_allocs, AllocStats};
-    use nve_server::{
+    use nativeview_rpc::{procedures, CborCodec, RpcCodec, CONTENT_TYPE_CBOR};
+    use nativeview_test_support::{measure_process_allocs, AllocStats};
+    use nativeview_server::{
         AnonymousAuth, CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
     };
 
-    nve_test_support::install_counting_allocator!();
+    nativeview_test_support::install_counting_allocator!();
 
     procedures! {
         query BenchPing = "bench.v1.Wasi/Ping" (u64) -> u64, ();
@@ -49,7 +49,7 @@ mod native {
 
     fn measure_one(label: &str, f: impl FnOnce()) {
         let ((), AllocStats { allocs, bytes, .. }) = measure_process_allocs(f);
-        eprintln!("[nve-http-wasip2 bench] {label}: allocs={allocs}, bytes={bytes}");
+        eprintln!("[nativeview-http-wasip2 bench] {label}: allocs={allocs}, bytes={bytes}");
     }
 
     fn encode_cbor<T: minicbor::Encode<()> + for<'b> minicbor::Decode<'b, ()>>(val: &T) -> Vec<u8> {

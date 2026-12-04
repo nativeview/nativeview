@@ -1,8 +1,8 @@
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "video")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "video")]
 pub mod ffi {
     /// Lifecycle playback state of a video player session.
     #[repr(u8)]
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     pub enum VideoPlaybackState {
         Idle = 0,
         Loading = 1,
@@ -16,7 +16,7 @@ pub mod ffi {
 
     /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 8)]
+    #[nv_hybrid_struct(size = 8)]
     pub struct VideoCapabilities {
         #[offset(0)]
         pub supported: bool,
@@ -38,7 +38,7 @@ pub mod ffi {
 
     /// 48-byte C-ABI POD snapshot of a video session's live playback state (zero heap allocation).
     #[repr(C)]
-    #[nve_hybrid_struct(size = 48)]
+    #[nv_hybrid_struct(size = 48)]
     pub struct VideoPlaybackSnapshot {
         #[offset(0)]
         pub position_ms: u64,
@@ -67,7 +67,7 @@ pub mod ffi {
     }
 
     /// Initial session configuration for [`VideoSpec::create_session`].
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct VideoPlayerConfig {
         pub source_uri: String,
         pub autoplay: bool,
@@ -80,7 +80,7 @@ pub mod ffi {
     }
 
     /// Cross-platform hardware-accelerated video playback control-plane service (`interface_id = 0x001C`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "Video",
         binding = "direct",
         impl = "host",
@@ -89,33 +89,33 @@ pub mod ffi {
     )]
     pub trait VideoSpec {
         /// Returns the host's native video capability flags (8-byte POD, 0-alloc).
-        fn capabilities(&self) -> Result<VideoCapabilities, NveModStatus>;
+        fn capabilities(&self) -> Result<VideoCapabilities, NvModStatus>;
         /// Synchronously allocates a playback session and returns its non-zero `session_id`.
-        fn create_session(&self, config: VideoPlayerConfig) -> Result<u32, NveModStatus>;
+        fn create_session(&self, config: VideoPlayerConfig) -> Result<u32, NvModStatus>;
         /// Tears down and releases a playback session.
-        fn close_session(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn close_session(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Replaces the active media source URI for `session_id`.
-        fn set_source(&self, session_id: u32, uri: String) -> Result<(), NveModStatus>;
+        fn set_source(&self, session_id: u32, uri: String) -> Result<(), NvModStatus>;
         /// Starts or resumes playback for `session_id`.
-        fn play(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn play(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Pauses playback for `session_id`.
-        fn pause(&self, session_id: u32) -> Result<(), NveModStatus>;
+        fn pause(&self, session_id: u32) -> Result<(), NvModStatus>;
         /// Seeks `session_id` to `position_ms` (0-alloc POD for continuous scrubber drags).
-        fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), NveModStatus>;
+        fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), NvModStatus>;
         /// Sets linear audio output volume (`0.0..=1.0`) for `session_id`.
-        fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), NveModStatus>;
+        fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), NvModStatus>;
         /// Sets mute state for `session_id`.
-        fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), NveModStatus>;
+        fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), NvModStatus>;
         /// Enables or disables seamless looping at end-of-item for `session_id`.
-        fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), NveModStatus>;
+        fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), NvModStatus>;
         /// Sets playback speed multiplier (`> 0.0`, finite) for `session_id`.
-        fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), NveModStatus>;
+        fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), NvModStatus>;
         /// Controls whether `session_id` continues playing when its presentation view detaches.
-        fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), NveModStatus>;
+        fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), NvModStatus>;
         /// Sets periodic `progress` event interval in milliseconds (`0` disables timers completely).
-        fn set_progress_interval_ms(&self, session_id: u32, interval_ms: u32) -> Result<(), NveModStatus>;
+        fn set_progress_interval_ms(&self, session_id: u32, interval_ms: u32) -> Result<(), NvModStatus>;
         /// Returns a 48-byte POD snapshot of `session_id`'s current playback state (0-alloc).
-        fn playback_state(&self, session_id: u32) -> Result<VideoPlaybackSnapshot, NveModStatus>;
+        fn playback_state(&self, session_id: u32) -> Result<VideoPlaybackSnapshot, NvModStatus>;
 
         /// Fired when media metadata (duration and natural dimensions) becomes available.
         #[event]

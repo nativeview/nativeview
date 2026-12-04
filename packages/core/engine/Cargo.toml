@@ -1,5 +1,5 @@
 [package]
-name = "nve-engine"
+name = "nativeview-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,10 @@ default = ["dynamic-loader"]
 dynamic-loader = ["dep:libloading"]
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-tables = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-store = { workspace = true }
 serde = { workspace = true }
 unicode-segmentation = { workspace = true }
 
@@ -23,7 +23,7 @@ libloading = { workspace = true, optional = true }
 libc = { workspace = true }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -5,23 +5,23 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use nve_abi::{EventFlags, NodeId};
-use nve_app_scene::{
+use nativeview_abi::{EventFlags, NodeId};
+use nativeview_app_scene::{
     AppPresence as ModAppPresence, AppSceneCommand, DismissPolicy as ModDismissPolicy,
     FlyoutSizing as ModFlyoutSizing, SceneState, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
     SurfaceOpenSpec, SurfaceRole,
 };
-use nve_backend_skia::PaintLayer;
-use nve_backend_skia_desktop::{
+use nativeview_backend_skia::PaintLayer;
+use nativeview_backend_skia_desktop::{
     DebugOverlayHost, DesktopSceneCommand, DesktopSurfaceRole, ShellSkiaBackend,
     SurfaceOpenRequest, TextExchange,
 };
-use nve_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
-use nve_inspector_skia::{InspectorFlags, SkiaInspector};
-use nve_interop::{
+use nativeview_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
+use nativeview_inspector_skia::{InspectorFlags, SkiaInspector};
+use nativeview_interop::{
     AppPresence, BarEdge, DismissPolicy, FlyoutSizing, SurfaceMaterial, WindowRect, WindowState,
 };
-use nve_store::{ChangeSet, NodeStore};
+use nativeview_store::{ChangeSet, NodeStore};
 
 pub(crate) fn screen_to_window_rect(r: ScreenRect) -> WindowRect { WindowRect::new(r.x, r.y, r.width, r.height) }
 
@@ -49,11 +49,11 @@ fn map_material_from_mod(m: ModSurfaceMaterial) -> SurfaceMaterial {
     MATERIAL_PAIRS.iter().find(|&&(mm, _)| mm == m).map_or(SurfaceMaterial::Opaque, |&(_, s)| s)
 }
 
-pub(crate) fn map_bar_edge(edge: nve_desktop_menu::BarEdge) -> BarEdge {
+pub(crate) fn map_bar_edge(edge: nativeview_desktop_menu::BarEdge) -> BarEdge {
     match edge {
-        nve_desktop_menu::BarEdge::Unknown => BarEdge::Unknown, nve_desktop_menu::BarEdge::Top => BarEdge::Top,
-        nve_desktop_menu::BarEdge::Bottom => BarEdge::Bottom, nve_desktop_menu::BarEdge::Left => BarEdge::Left,
-        nve_desktop_menu::BarEdge::Right => BarEdge::Right,
+        nativeview_desktop_menu::BarEdge::Unknown => BarEdge::Unknown, nativeview_desktop_menu::BarEdge::Top => BarEdge::Top,
+        nativeview_desktop_menu::BarEdge::Bottom => BarEdge::Bottom, nativeview_desktop_menu::BarEdge::Left => BarEdge::Left,
+        nativeview_desktop_menu::BarEdge::Right => BarEdge::Right,
     }
 }
 

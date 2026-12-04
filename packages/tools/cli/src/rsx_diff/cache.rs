@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use nve_abi::xxh64;
+use nativeview_abi::xxh64;
 
 use super::DiffOutcome;
 use super::lexer::{Lex, Tokens, tokenize};
@@ -91,7 +91,7 @@ impl Baseline {
     /// Classifies `new_src` and, on [`DiffOutcome::NoOp`] / [`DiffOutcome::Tier1Patch`], makes it
     /// the new baseline (reusing its tokens). [`DiffOutcome::RequireTier2Rebuild`] keeps the old
     /// baseline so broken intermediate syntax never poisons it.
-    #[allow(dead_code)] // Used by rsx_diff_bench and unit tests; `nve` binary uses two-phase `classify_batch`.
+    #[allow(dead_code)] // Used by rsx_diff_bench and unit tests; `nv` binary uses two-phase `classify_batch`.
     pub fn diff(&mut self, template_id: &str, new_src: &str, generation: u64) -> DiffOutcome {
         let (outcome, new_tokens) = self.classify(template_id, new_src, generation);
         if matches!(outcome, DiffOutcome::NoOp | DiffOutcome::Tier1Patch { .. }) {
@@ -272,7 +272,7 @@ impl RsxWatchCache {
     }
 
     /// Records the exact content hashes attempted in a failed Tier-2 build (without clobbering the
-    /// last good Tier-1 RSX baselines) so repeated `nve dev wait` calls don't re-run Cargo on the
+    /// last good Tier-1 RSX baselines) so repeated `nv dev wait` calls don't re-run Cargo on the
     /// same unchanged broken file.
     pub fn record_attempted_snapshot(&mut self, snap: &RsxSnapshot, extra_paths: &[PathBuf]) {
         for (key, src) in &snap.rs_files {
@@ -420,12 +420,12 @@ impl RsxWatchCache {
         &mut self,
         paths: &[PathBuf],
         generation: u64,
-    ) -> Result<Vec<(PathBuf, super::patch::TypedRsxPatch, Vec<nve_engine::HotPatchMsg>)>, String> {
+    ) -> Result<Vec<(PathBuf, super::patch::TypedRsxPatch, Vec<nativeview_engine::HotPatchMsg>)>, String> {
         struct StagedClassification {
             key: PathBuf,
             new_src: String,
             new_tokens: Option<Tokens>,
-            patch: Option<(super::patch::TypedRsxPatch, Vec<nve_engine::HotPatchMsg>)>,
+            patch: Option<(super::patch::TypedRsxPatch, Vec<nativeview_engine::HotPatchMsg>)>,
         }
         let mut staged: Vec<StagedClassification> = Vec::with_capacity(paths.len());
 
@@ -501,8 +501,8 @@ fn normalize_cache_key(path: &Path) -> PathBuf {
 }
 
 /// Normalizes `path` to a workspace-relative POSIX path matching `Span::call_site().file()` in
-/// `nve-dioxus-macros` so `hot_patch_template_key(rel_file, ordinal)` hashes identically in
-/// `nve dev` (which receives absolute paths from `notify`) and the compiled app.
+/// `nativeview-dioxus-macros` so `hot_patch_template_key(rel_file, ordinal)` hashes identically in
+/// `nv dev` (which receives absolute paths from `notify`) and the compiled app.
 fn workspace_relative_path(path: &Path) -> String {
     let canon = normalize_cache_key(path);
     let candidate = if let Some(root) = find_workspace_root(&canon)

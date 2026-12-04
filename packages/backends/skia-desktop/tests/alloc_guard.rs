@@ -1,19 +1,19 @@
-//! Hot-path allocation guard (`[INV:bench-and-alloc-guards]`) for `nve-backend-skia-desktop`.
+//! Hot-path allocation guard (`[INV:bench-and-alloc-guards]`) for `nativeview-backend-skia-desktop`.
 
 use std::path::Path;
 
-use nve_abi::{ColorRgba, FrameId, NodeId, SurfaceId, SurfaceToken, ValidatedEvents};
-use nve_backend_skia_desktop::physical_size::{scale_change_extent, Extent, ScaleReconcile};
-use nve_backend_skia_desktop::{
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, SurfaceToken, ValidatedEvents};
+use nativeview_backend_skia_desktop::physical_size::{scale_change_extent, Extent, ScaleReconcile};
+use nativeview_backend_skia_desktop::{
     resolve_surface_token, scale_to_x100, DesktopApp, DesktopHostError, DesktopSession,
 };
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
-use nve_tables::tables::{register_core_tables, FlexDirection, Layout, Visual};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_tables::tables::{register_core_tables, FlexDirection, Layout, Visual};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 struct CleanSceneApp {
     wire: Vec<u8>,
@@ -92,7 +92,7 @@ fn hot_path_helpers_and_warm_keydown_dispatch_zero_alloc() {
         .expect("warm pointer move");
     let _ = session.sync_a11y_with(false, false, |_, _, _, _, _, _| ());
 
-    let ((), stats) = nve_test_support::measure_allocs(|| {
+    let ((), stats) = nativeview_test_support::measure_allocs(|| {
         let _ = scale_to_x100(2.0);
         let _ = resolve_surface_token(SurfaceId::ROOT, SurfaceToken::NULL);
         let mut r = ScaleReconcile::armed();

@@ -448,7 +448,7 @@ impl ProgressDoc {
     /// is passed for a non-module area.
     #[expect(
         clippy::too_many_arguments,
-        reason = "mirrors the atomic fields of one `nve progress set` mutation"
+        reason = "mirrors the atomic fields of one `nv progress set` mutation"
     )]
     pub fn update_entry(
         &mut self,

@@ -8,18 +8,18 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{CpuSkiaSurface, MemoryPressureLevel, SkiaBackend, SkiaTableSystem};
-use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList, DrawListRecorder};
-use nve_canvas_skia::CanvasSkiaSystem;
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, TxCore};
-use nve_svg::{FillRule, Svg, SvgPicture, VectorPathCmd, VectorShape};
-use nve_svg_skia::SvgSkiaSystem;
-use nve_tables::tables::{FlexWrap, Layout as LayoutTable};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{CpuSkiaSurface, MemoryPressureLevel, SkiaBackend, SkiaTableSystem};
+use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList, DrawListRecorder};
+use nativeview_canvas_skia::CanvasSkiaSystem;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, TxCore};
+use nativeview_svg::{FillRule, Svg, SvgPicture, VectorPathCmd, VectorShape};
+use nativeview_svg_skia::SvgSkiaSystem;
+use nativeview_tables::tables::{FlexWrap, Layout as LayoutTable};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 const ALLOC_SAMPLE_FRAMES: usize = 16;
 const ZOOM_SCALES: [f32; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];

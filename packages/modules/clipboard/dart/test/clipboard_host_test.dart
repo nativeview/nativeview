@@ -2,72 +2,72 @@ import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_clipboard_dart/nve_clipboard_dart.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 import 'package:test/test.dart';
 
 typedef _WriteTextDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   ffi.Pointer<ffi.Uint8>,
   int,
 );
 typedef _ReadTextDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
-  ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>,
+  NvSurfaceToken,
+  ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>,
   ffi.Pointer<ffi.Void>,
 );
 typedef _HasTextDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   ffi.Pointer<ffi.Uint8>,
 );
-typedef _ClearDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken);
+typedef _ClearDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken);
 typedef _ReadTextAsyncDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   int,
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>,
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>,
   ffi.Pointer<ffi.Void>,
 );
 typedef _WriteTextAsyncDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   int,
   ffi.Pointer<ffi.Uint8>,
   int,
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>,
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>>,
   ffi.Pointer<ffi.Void>,
 );
-typedef _CancelDart = void Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int);
+typedef _CancelDart = void Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
 
 void main() {
   test('default DartClipboardHost reports honest Unsupported when no adapter is bound', () async {
     final host = DartClipboardHost();
     expect(
-      () => host.readText(nveSurfaceToken()),
+      () => host.readText(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.writeText(nveSurfaceToken(), 'hi'),
+      () => host.writeText(nvSurfaceToken(), 'hi'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.hasText(nveSurfaceToken()),
+      () => host.hasText(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.clear(nveSurfaceToken()),
+      () => host.clear(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     await expectLater(
-      host.readTextAsync(nveSurfaceToken()),
+      host.readTextAsync(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     await expectLater(
-      host.writeTextAsync(nveSurfaceToken(), 'hi'),
+      host.writeTextAsync(nvSurfaceToken(), 'hi'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
   });
@@ -79,44 +79,44 @@ void main() {
     final adapter = InMemoryClipboardAdapter();
     final host = DartClipboardHost(adapter: adapter);
 
-    expect(host.hasText(nveSurfaceToken()), isFalse);
-    expect(host.readText(nveSurfaceToken()), isNull);
+    expect(host.hasText(nvSurfaceToken()), isFalse);
+    expect(host.readText(nvSurfaceToken()), isNull);
 
     expect(
-      () => host.writeText(nveSurfaceToken(), 'bad\u0000nul'),
+      () => host.writeText(nvSurfaceToken(), 'bad\u0000nul'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     await expectLater(
-      host.writeTextAsync(nveSurfaceToken(), 'bad\u0000nul', requestId: 9),
+      host.writeTextAsync(nvSurfaceToken(), 'bad\u0000nul', requestId: 9),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
     final big = '${'A' * 20480}-dart-🚀-\uFEFF';
-    host.writeText(nveSurfaceToken(), big);
-    expect(host.hasText(nveSurfaceToken()), isTrue);
-    expect(host.readText(nveSurfaceToken()), big);
-    expect(await host.readTextAsync(nveSurfaceToken(), requestId: 10), big);
+    host.writeText(nvSurfaceToken(), big);
+    expect(host.hasText(nvSurfaceToken()), isTrue);
+    expect(host.readText(nvSurfaceToken()), big);
+    expect(await host.readTextAsync(nvSurfaceToken(), requestId: 10), big);
     expect(host.pendingRequestCount, 0);
 
-    await host.writeTextAsync(nveSurfaceToken(), 'async-written-🚀', requestId: 11);
-    expect(host.readText(nveSurfaceToken()), 'async-written-🚀');
+    await host.writeTextAsync(nvSurfaceToken(), 'async-written-🚀', requestId: 11);
+    expect(host.readText(nvSurfaceToken()), 'async-written-🚀');
     expect(host.pendingRequestCount, 0);
 
     // Pre-arrival cancel tombstone rejects immediately when read/write starts.
     host.cancel(99);
     await expectLater(
-      host.readTextAsync(nveSurfaceToken(), requestId: 99),
+      host.readTextAsync(nvSurfaceToken(), requestId: 99),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
     );
     host.cancel(98);
     await expectLater(
-      host.writeTextAsync(nveSurfaceToken(), 'never', requestId: 98),
+      host.writeTextAsync(nvSurfaceToken(), 'never', requestId: 98),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
     );
 
     // Mid-flight cancel rejects pending future and suppresses late adapter resolution.
     adapter.asyncReadHook = (_) => gate.future;
-    final inFlight = host.readTextAsync(nveSurfaceToken(), requestId: 55);
+    final inFlight = host.readTextAsync(nvSurfaceToken(), requestId: 55);
     expect(host.pendingRequestCount, 1);
     host.cancel(55);
     expect(host.pendingRequestCount, 0);
@@ -128,7 +128,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 5));
 
     adapter.asyncWriteHook = (_) => writeGate.future;
-    final inFlightWrite = host.writeTextAsync(nveSurfaceToken(), 'late-write', requestId: 56);
+    final inFlightWrite = host.writeTextAsync(nvSurfaceToken(), 'late-write', requestId: 56);
     expect(host.pendingRequestCount, 1);
     host.cancel(56);
     expect(host.pendingRequestCount, 0);
@@ -139,9 +139,9 @@ void main() {
     writeGate.complete();
     await Future<void>.delayed(const Duration(milliseconds: 5));
 
-    host.clear(nveSurfaceToken());
-    expect(host.hasText(nveSurfaceToken()), isFalse);
-    expect(host.readText(nveSurfaceToken()), isNull);
+    host.clear(nvSurfaceToken());
+    expect(host.hasText(nvSurfaceToken()), isFalse);
+    expect(host.readText(nvSurfaceToken()), isNull);
   });
 
   test('ClipboardHostRegistration FFI thunks, async completion, and post-close suppression', () async {
@@ -151,7 +151,7 @@ void main() {
     final reg = ClipboardHostRegistration(host);
 
     final doneCalls = <(int, int, String)>[];
-    final doneCallable = ffi.NativeCallable<NveAsyncBytesDoneNative>.isolateLocal(
+    final doneCallable = ffi.NativeCallable<NvAsyncBytesDoneNative>.isolateLocal(
       (ffi.Pointer<ffi.Void> _, int reqId, int status, ffi.Pointer<ffi.Uint8> ptr, int len) {
         final bytes = directTryReadBorrowedBytes(ptr, len) ?? Uint8List(0);
         doneCalls.add((reqId, status, bytes.isEmpty ? '' : decodeUtf8PreserveBom(bytes)));
@@ -160,7 +160,7 @@ void main() {
 
     try {
       final ops = reg.opsPointer.ref;
-      expect(ops.header.abiVersion, nveDirectAbiVersion);
+      expect(ops.header.abiVersion, nvDirectAbiVersion);
       expect(ops.header.interfaceId, ClipboardHostRegistration.serviceId);
       expect(Key64.fromInt(ops.header.schemaHash), ClipboardHostRegistration.schemaHash);
 
@@ -171,7 +171,7 @@ void main() {
       final readAsyncFn = ops.readTextAsync.asFunction<_ReadTextAsyncDart>();
       final writeAsyncFn = ops.writeTextAsync.asFunction<_WriteTextAsyncDart>();
       final cancelFn = ops.cancel.asFunction<_CancelDart>();
-      final surface = nveSurfaceToken(surfaceId: 1, reloadGen: 1);
+      final surface = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
 
       // Sync write/has/read round-trip through real C-ABI function pointers.
       HybridArena.using<void>((arena) {

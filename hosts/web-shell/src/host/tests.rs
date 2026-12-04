@@ -1,4 +1,4 @@
-//! End-to-end Direct-First (`NVE_IFACE_DIRECT_HOST = 6`) and lean `NVE_IFACE_HOST = 5` tests for
+//! End-to-end Direct-First (`NV_IFACE_DIRECT_HOST = 6`) and lean `NV_IFACE_HOST = 5` tests for
 //! `hosts/web-shell`: `WebHostServices`, `WebThemeWatcher` retained Direct-FFI events reaching
 //! Studio & KitchenSink, Direct-FFI `DirectClipboardClient`/`DirectLinkingClient`/
 //! `DirectHapticsClient`, async `Pending` cancellation on unbind, and `WebAppSession` drop-order
@@ -9,29 +9,29 @@ mod suite {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use nve_abi::{
-        ColorScheme, HostServiceId, LocalAsyncTable, NveHostCallbacks, NveHostEventBatchBuilder,
-        NveHostStatus, NveModStatus, NVE_DIRECT_EVENT_FLAG_RETAINED,
+    use nativeview_abi::{
+        ColorScheme, HostServiceId, LocalAsyncTable, NvHostCallbacks, NvHostEventBatchBuilder,
+        NvHostStatus, NvModStatus, NV_DIRECT_EVENT_FLAG_RETAINED,
     };
-    use nve_backend_web::WebBackend;
-    use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
-    use nve_clipboard::DirectClipboardClient;
-    use nve_clipboard_web::WebClipboard;
-    use nve_engine::{NveApp, Viewport};
-    use nve_example_kitchen_sink::KitchenSinkModule;
-    use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
-    use nve_haptics::DirectHapticsClient;
-    use nve_host_services::{
+    use nativeview_backend_web::WebBackend;
+    use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
+    use nativeview_clipboard::DirectClipboardClient;
+    use nativeview_clipboard_web::WebClipboard;
+    use nativeview_engine::{NvApp, Viewport};
+    use nativeview_example_kitchen_sink::KitchenSinkModule;
+    use nativeview_haptics::spec::HapticsBackend as DirectHapticsOps;
+    use nativeview_haptics::DirectHapticsClient;
+    use nativeview_host_services::{
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
-    use nve_linking::spec::LinkingBackend as DirectLinkingOps;
-    use nve_linking::DirectLinkingClient;
-    use nve_studio_workspace::StudioWorkspaceModule;
-    use nve_system_env::{
-        RawThemeSnapshot, SystemEnvThemeChangedEvent, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
+    use nativeview_linking::DirectLinkingClient;
+    use nativeview_studio_workspace::StudioWorkspaceModule;
+    use nativeview_system_env::{
+        RawThemeSnapshot, SystemEnvThemeChangedEvent, NV_MOD_SYSTEM_ENV_SERVICE_ID,
     };
-    use nve_system_env_web::{
+    use nativeview_system_env_web::{
         locale_from_browser_fields, theme_from_media_flags, LocaleSnapshot, ThemeSnapshot,
         WebSystemEnv, EVENT_THEME_CHANGED,
     };
@@ -115,7 +115,7 @@ mod suite {
             !session.bind_web_host_services(Arc::clone(&web_host)),
             "binding matching env must not dirty Studio"
         );
-        let raw_noop = NveHostCallbacks {
+        let raw_noop = NvHostCallbacks {
             host_ctx: std::ptr::null_mut(),
             invoke: None,
             channel_publish: None,
@@ -135,7 +135,7 @@ mod suite {
 
     #[test]
     fn web_host_services_direct_clipboard_linking_haptics_and_drop_order() {
-        use nve_host_services::{
+        use nativeview_host_services::{
             CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry,
         };
 
@@ -148,7 +148,7 @@ mod suite {
         let direct_env = web_host.direct_env();
         let local_async = Arc::new(LocalAsyncTable::new());
 
-        // Clipboard round-trip over Direct-FFI (`NVE_IFACE_DIRECT_HOST = 6`).
+        // Clipboard round-trip over Direct-FFI (`NV_IFACE_DIRECT_HOST = 6`).
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let clip_client = unsafe {
             DirectClipboardClient::from_env(direct_env, Arc::clone(&local_async))
@@ -169,11 +169,11 @@ mod suite {
             DirectLinkingClient::from_env(direct_env, Arc::clone(&local_async))
                 .expect("resolve DirectLinkingClient")
         };
-        assert!(linking.can_open_url("https://nve.dev").unwrap());
+        assert!(linking.can_open_url("https://nv.dev").unwrap());
         assert!(!linking.can_open_url("javascript:alert(1)").unwrap());
         assert_eq!(
             linking.open_url("file:///etc/passwd"),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
 
         // Haptics returns Unsupported cleanly on non-browser host over Direct-FFI.
@@ -182,11 +182,11 @@ mod suite {
             DirectHapticsClient::from_env(direct_env, Arc::clone(&local_async))
                 .expect("resolve DirectHapticsClient")
         };
-        assert_eq!(haptics.selection(), Err(NveModStatus::Unsupported));
+        assert_eq!(haptics.selection(), Err(NvModStatus::Unsupported));
 
         // Desktop menu resolves over Direct-FFI and honestly reports all-false Web capabilities.
-        use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
-        use nve_desktop_menu::{DesktopMenuCapabilities, DirectDesktopMenuClient};
+        use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
+        use nativeview_desktop_menu::{DesktopMenuCapabilities, DirectDesktopMenuClient};
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let desktop_menu = unsafe {
             DirectDesktopMenuClient::from_env(direct_env, Arc::clone(&local_async))
@@ -198,10 +198,10 @@ mod suite {
         );
         assert_eq!(
             desktop_menu.remove_tray_icon(1),
-            Err(NveModStatus::Unsupported)
+            Err(NvModStatus::Unsupported)
         );
 
-        // Async Pending handler over lean C ABI bridge (`NVE_IFACE_HOST = 5`) + cancellation.
+        // Async Pending handler over lean C ABI bridge (`NV_IFACE_HOST = 5`) + cancellation.
         struct PendingCustomHandler;
         impl HostServiceHandler for PendingCustomHandler {
             fn service_id(&self) -> u32 {
@@ -341,27 +341,27 @@ mod suite {
                 false, false, false, false, 2.0, 1.0,
             )),
         };
-        let dark = nve_abi::codec::try_write_fixed::<12>(|w| {
-            nve_abi::codec::NveEncode::encode(&dark_ev, w)
+        let dark = nativeview_abi::codec::try_write_fixed::<12>(|w| {
+            nativeview_abi::codec::NvEncode::encode(&dark_ev, w)
         })
         .unwrap();
-        let light = nve_abi::codec::try_write_fixed::<12>(|w| {
-            nve_abi::codec::NveEncode::encode(&light_ev, w)
+        let light = nativeview_abi::codec::try_write_fixed::<12>(|w| {
+            nativeview_abi::codec::NvEncode::encode(&light_ev, w)
         })
         .unwrap();
 
         for i in 0..1_000usize {
             let payload = if i % 2 == 0 { &dark } else { &light };
             let _ = ks.dispatch_direct_event(
-                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                NV_MOD_SYSTEM_ENV_SERVICE_ID,
                 EVENT_THEME_CHANGED,
-                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
                 payload,
             );
             let _ = studio.dispatch_direct_event(
-                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                NV_MOD_SYSTEM_ENV_SERVICE_ID,
                 EVENT_THEME_CHANGED,
-                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                NV_DIRECT_EVENT_FLAG_RETAINED,
                 payload,
             );
         }
@@ -380,9 +380,9 @@ mod suite {
         assert!(studio.host_services().poll_host_events().is_empty());
 
         // Cancelled response MUST return false from KitchenSinkModule::dispatch_host_events.
-        let mut cancel_b = NveHostEventBatchBuilder::new();
+        let mut cancel_b = NvHostEventBatchBuilder::new();
         cancel_b
-            .push_response(TEST_CUSTOM_SERVICE_A, 1, 999, NveHostStatus::Cancelled, &[])
+            .push_response(TEST_CUSTOM_SERVICE_A, 1, 999, NvHostStatus::Cancelled, &[])
             .unwrap();
         assert!(
             !ks.dispatch_host_events(&cancel_b.into_bytes()),
@@ -403,7 +403,7 @@ mod suite {
             HostServiceId(TEST_CUSTOM_SERVICE_B),
             1,
             0,
-            b"https://nve.dev/deep/link",
+            b"https://nv.dev/deep/link",
         ));
         let received = received_direct.lock().unwrap();
         assert_eq!(
@@ -411,14 +411,14 @@ mod suite {
             1,
             "non-system-env direct push must deliver via Studio DirectEventBus"
         );
-        assert_eq!(received[0], b"https://nve.dev/deep/link");
+        assert_eq!(received[0], b"https://nv.dev/deep/link");
         drop(received);
         drop(_custom_sub);
 
         // 10,000 undrained custom pushes stay strictly bounded by DEFAULT_TYPED_EVENT_QUEUE_CAP.
         for i in 0..10_000u32 {
-            let mut lb = NveHostEventBatchBuilder::new();
-            let url = format!("https://nve.dev/deep/{i}");
+            let mut lb = NvHostEventBatchBuilder::new();
+            let url = format!("https://nv.dev/deep/{i}");
             lb.push_push(TEST_CUSTOM_SERVICE_B, 1, url.as_bytes())
                 .unwrap();
             let _ = studio
@@ -428,7 +428,7 @@ mod suite {
         }
         let studio_bus = studio.host_services().typed_event_bus().unwrap();
         assert!(
-            studio_bus.queued_len() <= nve_host_services::DEFAULT_TYPED_EVENT_QUEUE_CAP,
+            studio_bus.queued_len() <= nativeview_host_services::DEFAULT_TYPED_EVENT_QUEUE_CAP,
             "10k undrained custom pushes must remain bounded (got {})",
             studio_bus.queued_len()
         );
@@ -436,12 +436,12 @@ mod suite {
         let drained_links = studio_bus.drain_typed::<HostPushEvent>();
         assert_eq!(
             drained_links.last().unwrap().payload,
-            b"https://nve.dev/deep/9999"
+            b"https://nv.dev/deep/9999"
         );
 
         // dispatch_system_env_events + drain_system_env_events leaves typed_event_bus empty.
         let _ = studio.host_services().dispatch_system_env_events(&[
-            nve_system_env_web::SystemEnvEvent::ThemeChanged(ThemeSnapshot::default()),
+            nativeview_system_env_web::SystemEnvEvent::ThemeChanged(ThemeSnapshot::default()),
         ]);
         let _ = studio.host_services().drain_system_env_events();
         assert_eq!(studio_bus.queued_len(), 0);
@@ -457,7 +457,7 @@ mod suite {
         let mem = Arc::new(MemoryHostServices::new());
         mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
         mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
-        let studio_svc = nve_studio_workspace::StudioHostServices::with_memory(Arc::clone(&mem));
+        let studio_svc = nativeview_studio_workspace::StudioHostServices::with_memory(Arc::clone(&mem));
         let r1 = studio_svc
             .invoke_raw_with_id(TEST_CUSTOM_SERVICE_A, 1, 701, &[])
             .unwrap();
@@ -466,8 +466,8 @@ mod suite {
             .unwrap();
         assert_eq!(r1, InvokeResult::Pending { request_id: 701 });
         assert_eq!(r2, InvokeResult::Pending { request_id: 702 });
-        mem.complete_async(701, NveHostStatus::Ok, b"alpha".to_vec());
-        mem.complete_async(702, NveHostStatus::Ok, b"beta".to_vec());
+        mem.complete_async(701, NvHostStatus::Ok, b"alpha".to_vec());
+        mem.complete_async(702, NvHostStatus::Ok, b"beta".to_vec());
         assert_eq!(
             studio_svc.take_async_response(701),
             Some(Ok(b"alpha".to_vec()))
@@ -515,9 +515,9 @@ mod suite {
         assert!(!sink.complete_ok(host_a, b"stale-a".to_vec()));
         assert!(sink.complete_ok(host_b, b"alive-b".to_vec()));
 
-        let mut b = NveHostEventBatchBuilder::new();
+        let mut b = NvHostEventBatchBuilder::new();
         assert_eq!(sink.drain_batch_for_owner_into(202, &mut b).unwrap(), 1);
-        let parsed = nve_abi::NveHostEventBatchRef::parse(b.as_bytes()).unwrap();
+        let parsed = nativeview_abi::NvHostEventBatchRef::parse(b.as_bytes()).unwrap();
         let rec = parsed.iter().next().unwrap();
         assert_eq!(rec.request_id.raw(), 1);
         assert_eq!(rec.payload, b"alive-b");
@@ -527,8 +527,8 @@ mod suite {
     fn direct_async_completion_supports_synchronous_reentrant_teardown_without_deadlock() {
         use std::sync::{Arc, Mutex};
 
-        use nve_abi::{LocalAsyncTable, NveModStatus};
-        use nve_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
+        use nativeview_abi::{LocalAsyncTable, NvModStatus};
+        use nativeview_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
 
         let clip = Arc::new(WebClipboard::headless());
         clip.set_shadow_text(Some("reentrant-payload".to_owned()));
@@ -562,7 +562,7 @@ mod suite {
         // Drop local `web_host` so `holder` owns the last external `Arc<WebHostServices>`.
         drop(web_host);
 
-        type ReadRes = Result<Option<String>, NveModStatus>;
+        type ReadRes = Result<Option<String>, NvModStatus>;
         // SAFETY: `holder` keeps `WebHostServices` alive until `on_ready` drops it mid-completion.
         let client = unsafe { DirectClipboardClient::from_env(direct_env, Arc::clone(&async_table)) }
             .expect("clipboard direct client");
@@ -584,7 +584,7 @@ mod suite {
         use core::ffi::c_void;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
+        use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
 
         unsafe extern "C" fn count_cancel(
             ctx: *mut c_void,
@@ -622,13 +622,13 @@ mod suite {
         assert_eq!(
             // SAFETY: `direct_env.env_ctx` is live.
             unsafe { cancel_fn(direct_env.env_ctx, req1) },
-            NveModStatus::Ok.as_i32()
+            NvModStatus::Ok.as_i32()
         );
         assert_eq!(live_cancels.load(Ordering::Relaxed), 1);
         assert_eq!(
             // SAFETY: duplicate cancel on same id must return NotFound without re-invoking callback.
             unsafe { cancel_fn(direct_env.env_ctx, req1) },
-            NveModStatus::NotFound.as_i32()
+            NvModStatus::NotFound.as_i32()
         );
         assert_eq!(live_cancels.load(Ordering::Relaxed), 1);
 
@@ -651,15 +651,15 @@ mod suite {
         assert_eq!(
             // SAFETY: `env_ctx` is a generation/table integer ID; stale lookup returns NotFound.
             unsafe { cancel_fn(direct_env.env_ctx, req2) },
-            NveModStatus::NotFound.as_i32()
+            NvModStatus::NotFound.as_i32()
         );
         assert_eq!(drop_cancels.load(Ordering::Relaxed), 1);
     }
 
     #[test]
     fn web_host_services_resolves_direct_camera_and_validates_window_inspector() {
-        use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
-        use nve_camera::DirectCameraClient;
+        use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+        use nativeview_camera::DirectCameraClient;
 
         let services = WebHostServices::new();
         let direct_env = services.direct_env();
@@ -670,7 +670,7 @@ mod suite {
                 .expect("resolve DirectCameraClient")
         };
         assert!(!camera.capabilities().expect("web camera caps").has_camera);
-        assert_eq!(camera.close_session(42), Err(NveModStatus::NotFound));
+        assert_eq!(camera.close_session(42), Err(NvModStatus::NotFound));
 
         assert!(matches!(
             services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]),
@@ -691,9 +691,9 @@ mod suite {
 
     #[test]
     fn web_host_services_stamps_real_surface_token_filters_events_and_runs_generic_teardown() {
-        use nve_abi::{SurfaceId, SurfaceToken};
-        use nve_camera::{CameraPosition, CameraSessionState, DirectCameraClient};
-        use nve_camera_web::WebSessionMeta;
+        use nativeview_abi::{SurfaceId, SurfaceToken};
+        use nativeview_camera::{CameraPosition, CameraSessionState, DirectCameraClient};
+        use nativeview_camera_web::WebSessionMeta;
 
         let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(10), 7);
         let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(20), 8);
@@ -711,27 +711,27 @@ mod suite {
         let emit_fn = sink.emit_fn.expect("emit_fn");
         // SAFETY: `sink` belongs to live `services_a` and payload slices stay valid for the call.
         let st_mismatch = unsafe {
-            emit_fn(sink.sink_ctx, surf_b, NVE_MOD_SYSTEM_ENV_SERVICE_ID, 1, 0, b"x".as_ptr(), 1)
+            emit_fn(sink.sink_ctx, surf_b, NV_MOD_SYSTEM_ENV_SERVICE_ID, 1, 0, b"x".as_ptr(), 1)
         };
-        assert_eq!(st_mismatch, NveModStatus::NotFound.as_i32());
+        assert_eq!(st_mismatch, NvModStatus::NotFound.as_i32());
         // SAFETY: `sink` belongs to live `services_a` and payload slices stay valid for the call.
         let st_match = unsafe {
-            emit_fn(sink.sink_ctx, surf_a, NVE_MOD_SYSTEM_ENV_SERVICE_ID, 1, 0, b"a".as_ptr(), 1)
+            emit_fn(sink.sink_ctx, surf_a, NV_MOD_SYSTEM_ENV_SERVICE_ID, 1, 0, b"a".as_ptr(), 1)
         };
-        assert_eq!(st_match, NveModStatus::Ok.as_i32());
+        assert_eq!(st_match, NvModStatus::Ok.as_i32());
         // SAFETY: `sink` belongs to live `services_a` and payload slices stay valid for the call.
         let st_bcast = unsafe {
             emit_fn(
                 sink.sink_ctx,
                 SurfaceToken::NULL,
-                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                NV_MOD_SYSTEM_ENV_SERVICE_ID,
                 2,
                 0,
                 b"b".as_ptr(),
                 1,
             )
         };
-        assert_eq!(st_bcast, NveModStatus::Ok.as_i32());
+        assert_eq!(st_bcast, NvModStatus::Ok.as_i32());
 
         let (mut comps, mut evs) = (Vec::new(), Vec::new());
         services_a.drain_direct_into(&mut comps, &mut evs);
@@ -767,20 +767,20 @@ mod suite {
                 .expect("DirectCameraClient")
         };
         services_a.notify_surface_teardown();
-        assert_eq!(cam_client.set_active(1, false), Err(NveModStatus::NotFound));
+        assert_eq!(cam_client.set_active(1, false), Err(NvModStatus::NotFound));
         // Surface isolation: `surf_a`'s client cannot mutate `surf_b`'s surviving session,
         // while `surf_b` itself still owns session 2 after `surf_a` tore down.
-        assert_eq!(cam_client.set_active(2, false), Err(NveModStatus::NotFound));
+        assert_eq!(cam_client.set_active(2, false), Err(NvModStatus::NotFound));
         assert_eq!(
-            nve_camera::spec::CameraBackend::set_active(&cam_client, surf_b, 2, false),
+            nativeview_camera::spec::CameraBackend::set_active(&cam_client, surf_b, 2, false),
             Ok(())
         );
     }
 
     #[test]
     fn web_host_services_wires_app_scene_slot_and_direct_ops() {
-        use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
-        use nve_app_scene::{AppPresence, AppSceneBackend, DirectAppSceneClient};
+        use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
+        use nativeview_app_scene::{AppPresence, AppSceneBackend, DirectAppSceneClient};
 
         let services = WebHostServices::new();
         let slot_backend = services
@@ -800,7 +800,7 @@ mod suite {
         assert_eq!(direct_caps, slot_caps);
         assert_eq!(
             scene_client.set_app_presence(AppPresence::Accessory),
-            Err(NveModStatus::Unsupported)
+            Err(NvModStatus::Unsupported)
         );
     }
 }

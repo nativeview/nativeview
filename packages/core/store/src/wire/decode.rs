@@ -1,9 +1,9 @@
-//! `NVE2` bytes → replica `NodeStore` mutations (inside a [`Transaction`]).
+//! `NV02` bytes → replica `NodeStore` mutations (inside a [`Transaction`]).
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
-use nve_abi::table::{MAX_TABLE_SLOTS, Storage, table_flags};
+use nativeview_abi::Key64;
+use nativeview_abi::table::{MAX_TABLE_SLOTS, Storage, table_flags};
 
 use crate::id::{NodeId, ResourceId};
 use crate::store::NodeStore;
@@ -131,7 +131,7 @@ impl WireDecoder {
         }
     }
 
-    /// Validates the `NVE2` 24-byte header (alignment, magic, version, flags == 0, exact word
+    /// Validates the `NV02` 24-byte header (alignment, magic, version, flags == 0, exact word
     /// length) and returns `(frame, op_count)` without mutating any state.
     pub fn validate_header(bytes: &[u8]) -> Result<(u64, u32), WireError> {
         if !bytes.len().is_multiple_of(4) {
@@ -160,7 +160,7 @@ impl WireDecoder {
         Ok((frame, ops))
     }
 
-    /// Applies one `NVE2` frame to the replica behind `tx`; returns the frame number.
+    /// Applies one `NV02` frame to the replica behind `tx`; returns the frame number.
     pub fn apply(&mut self, tx: &mut Transaction<'_>, bytes: &[u8]) -> Result<u64, WireError> {
         let (frame, ops) = Self::validate_header(bytes)?;
         let fresh_store = tx.store().frame() == 0

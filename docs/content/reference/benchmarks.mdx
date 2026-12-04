@@ -6,7 +6,7 @@ order: 2
 
 # Benchmarks & Profiling
 
-Performance is continuously verified against `benchmarks/baseline.json` (v2 schema, `nve-bench-schema`) via `cargo nve bench capture|compare|record|check` with strict `machine_id` isolation and a default **15% regression tolerance** (`25%` for sub-50 ns microbenchmarks) across Rust Criterion (`packages/tools/bench`), C++ `SceneReader` (`nve_host_cxx_bench --json`), WASM bundle sizes, and deterministic `NVE2` wire/runtime metrics.
+Performance is continuously verified against `benchmarks/baseline.json` (v2 schema, `nativeview-bench-schema`) via `cargo nv bench capture|compare|record|check` with strict `machine_id` isolation and a default **15% regression tolerance** (`25%` for sub-50 ns microbenchmarks) across Rust Criterion (`packages/tools/bench`), C++ `SceneReader` (`nv_host_cxx_bench --json`), WASM bundle sizes, and deterministic `NV02` wire/runtime metrics.
 
 All numbers below are real measured medians from `benchmarks/baseline.json` recorded on **Apple Silicon (`arm64`, Darwin, Apple M1 Ultra)**.
 
@@ -14,19 +14,19 @@ All numbers below are real measured medians from `benchmarks/baseline.json` reco
 
 | Benchmark | Median | Mean | Notes |
 | :--- | ---: | ---: | :--- |
-| `abi/nve_get_interface/lookup_interface` | **0.98 ns** | 0.98 ns | Single-symbol interface table lookup |
-| `abi/nve_get_interface/surface_render_slice` | **1.33 ns** | 1.63 ns | Panic-safe `extern "C"` render slice return |
-| `abi/nve_get_interface/scalar_measure` | **3.55 ns** | 3.56 ns | Register-only `NveSizeConstraints -> NveIntrinsicSize` |
-| `abi/nve_get_interface/scalar_hit_test` | **8.72 ns** | 8.73 ns | Register-only `NveGestureDisposition` hit-test |
-| `abi/value/value_direct_ffi_read` | **17.09 ns** | 17.09 ns | Zero-copy `NveValueRef` nested field read |
+| `abi/nv_get_interface/lookup_interface` | **0.98 ns** | 0.98 ns | Single-symbol interface table lookup |
+| `abi/nv_get_interface/surface_render_slice` | **1.33 ns** | 1.63 ns | Panic-safe `extern "C"` render slice return |
+| `abi/nv_get_interface/scalar_measure` | **3.55 ns** | 3.56 ns | Register-only `NvSizeConstraints -> NvIntrinsicSize` |
+| `abi/nv_get_interface/scalar_hit_test` | **8.72 ns** | 8.73 ns | Register-only `NvGestureDisposition` hit-test |
+| `abi/value/value_direct_ffi_read` | **17.09 ns** | 17.09 ns | Zero-copy `NvValueRef` nested field read |
 | `abi/value/value_binary_view_read` | **109.20 ns** | 109.46 ns | Zero-copy `BinValueView` wire read |
 
-## `NVE2` Wire & `EventRing` Throughput
+## `NV02` Wire & `EventRing` Throughput
 
 | Benchmark | 100 Nodes / 16 Events | 1,000 Nodes / 256 Events | 10,000 Nodes |
 | :--- | ---: | ---: | ---: |
-| `abi/nve2_wire_encode` | **39.46 µs** | **403.16 µs** | **3.34 ms** |
-| `abi/nve2_wire_decode` | **51.52 µs** | **467.12 µs** | **3.81 ms** |
+| `abi/nv02_wire_encode` | **39.46 µs** | **403.16 µs** | **3.34 ms** |
+| `abi/nv02_wire_decode` | **51.52 µs** | **467.12 µs** | **3.81 ms** |
 | `abi/event_ring/encode` | **137.15 ns** (16) | **1.82 µs** (256) | — |
 | `abi/event_ring/decode` | **346.73 ns** (16) | **5.10 µs** (256) | — |
 
@@ -42,33 +42,33 @@ All numbers below are real measured medians from `benchmarks/baseline.json` reco
 
 | Benchmark / Metric | Measured Value | Context |
 | :--- | ---: | :--- |
-| `dioxus/initial_frame_render` | **6.83 µs** | Full `VirtualDom` mount → `NodeStore` / `NVE2` |
-| `dioxus/incremental_state_update_diff` | **931 ns** | Fine-grained signal mutation → `NodeStore` / `NVE2` |
-| `dioxus/tier1_hot_patch_apply` | **1.33 µs** | In-place `NVE_HOT_PATCH` template patch |
+| `dioxus/initial_frame_render` | **6.83 µs** | Full `VirtualDom` mount → `NodeStore` / `NV02` |
+| `dioxus/incremental_state_update_diff` | **931 ns** | Fine-grained signal mutation → `NodeStore` / `NV02` |
+| `dioxus/tier1_hot_patch_apply` | **1.33 µs** | In-place `NV_HOT_PATCH` template patch |
 | `backend_skia/display_list_card` / `rasterize_card_393x852` | **6.42 µs** / **136.6 µs** | Software `PixelBuffer` + `CosmicText` |
 | `backend_skia/display_list_1000_nodes` / `rasterize_1000_nodes_393x852` | **961.7 µs** / **982.0 µs** | Full 1,000-node frame |
 | `backend_web/incremental_dom_patch_10_nodes` | **1.22 µs** | Keyed DOM mutation batch |
 | `backend_web/render_html_100_rows` / `500_rows` | **12.45 µs** / **65.05 µs** | Semantic HTML5 SSR |
 | `interop/gesture_arbitration/nested_scroll_sequence` | **64.51 ns** | Zero-alloc ancestor chain arbitration |
-| `interop/channel_bus/publish_subscribers/1` / `8` / `64` | **47.5 ns** / **66.7 ns** / **385.8 ns** | `NveChannelBus` binary fan-out |
+| `interop/channel_bus/publish_subscribers/1` / `8` / `64` | **47.5 ns** / **66.7 ns** / **385.8 ns** | `NvChannelBus` binary fan-out |
 | **Studio WASM bundle size (`wasm-release` + `wasm-opt -Oz`)** | **285.8 KiB gzipped** | `hosts/web-shell/build.sh` |
-| **Frame-0 `NVE2` boot + live Taffy layout (1,000 nodes)** | **< 2 ms** | Cold replica + page-cached `frame0.nve2` read, O(1) allocs |
+| **Frame-0 `NV02` boot + live Taffy layout (1,000 nodes)** | **< 2 ms** | Cold replica + page-cached `frame0.nv02` read, O(1) allocs |
 | **Native flagship app RSS budget** | **< 40 MB RAM** | ~15 MB native binary vs 150–300 MB Electron |
 
 ## Running Benchmarks & Capturing Traces
 
 ```bash title="Run Criterion, C++ SceneReader benchmarks, and Perfetto trace capture"
 # 1. Full Rust Criterion suite
-cargo bench -p nve-bench
+cargo bench -p nativeview-bench
 
 # 2. Multi-backend CLI bench with Perfetto / Chrome trace export
-cargo nve bench --rows 1000 --frames 50 --trace /tmp/nve.perfetto.json
+cargo nv bench --rows 1000 --frames 50 --trace /tmp/nv.perfetto.json
 
 # 3. Release C++20 SceneReader benchmark (JSON output)
 cmake -S packages/core/host-cxx -B packages/core/host-cxx/build -G Ninja \
-  -DNVE_HOST_CXX_BUILD_BENCH=ON -DCMAKE_BUILD_TYPE=Release
+  -DNV_HOST_CXX_BUILD_BENCH=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build packages/core/host-cxx/build
-./packages/core/host-cxx/build/nve_host_cxx_bench --json
+./packages/core/host-cxx/build/nv_host_cxx_bench --json
 ```
 
-Open `/tmp/nve.perfetto.json` in `https://ui.perfetto.dev` or `chrome://tracing` to inspect per-frame `reconcile_us`, `encode_us`, `decode_us`, `layout_us`, `diff_us`, and `mount_us` spans.
+Open `/tmp/nv.perfetto.json` in `https://ui.perfetto.dev` or `chrome://tracing` to inspect per-frame `reconcile_us`, `encode_us`, `decode_us`, `layout_us`, `diff_us`, and `mount_us` spans.

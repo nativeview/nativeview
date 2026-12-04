@@ -1,18 +1,18 @@
 [package]
-name = "nve-hybrid-spec"
+name = "nativeview-hybrid-spec"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Lean declarative Direct-FFI / Hybrid FFI specification IR, syn frontend, shared lowering model, and Rust code emitter."
 
 [dependencies]
-nve-hash = { workspace = true }
+nativeview-hash = { workspace = true }
 proc-macro2 = { workspace = true }
 syn = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [[bench]]
 name = "hybrid_spec_bench"

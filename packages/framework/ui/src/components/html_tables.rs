@@ -1,31 +1,31 @@
-//! Reusable `nve-web-html` [`TableAttr`] builders for HTML5 semantic components
+//! Reusable `nativeview-web-html` [`TableAttr`] builders for HTML5 semantic components
 //! (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands, `data-*`).
 
 #[cfg(feature = "web-html")]
-use nve_dioxus::table_attr;
+use nativeview_dioxus::table_attr;
 #[cfg(any(feature = "overlays", feature = "web-html"))]
-use nve_dioxus::table_attr_fn;
-use nve_dioxus::TableAttr;
+use nativeview_dioxus::table_attr_fn;
+use nativeview_dioxus::TableAttr;
 #[cfg(feature = "overlays")]
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 #[cfg(feature = "overlays")]
-use nve_store::Rgba;
+use nativeview_store::Rgba;
 #[cfg(feature = "overlays")]
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, DEFAULT_OVERLAY_BACKDROP,
 };
 #[cfg(feature = "web-html")]
-use nve_web_html::{
+use nativeview_web_html::{
     ButtonType, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker,
     HtmlSemantics, PopoverAction, SemanticElement,
 };
 #[cfg(all(feature = "overlays", feature = "web-html"))]
-use nve_web_html::{ClosedBy, PopoverMode};
+use nativeview_web_html::{ClosedBy, PopoverMode};
 
 #[cfg(feature = "overlays")]
 use crate::positioning::PositionOptions;
 
-/// Typed `nve.overlay` configuration paired with native HTML5 `<dialog>` / `[popover]` tables so
+/// Typed `nv.overlay` configuration paired with native HTML5 `<dialog>` / `[popover]` tables so
 /// both Web CSS Anchor Positioning / Top-Layer and Skia `LaidOutScene::overlays` stay in sync.
 #[cfg(feature = "overlays")]
 #[derive(Clone)]
@@ -128,7 +128,7 @@ impl OverlaySpec {
     /// and menus); every other one is `manual` (no close watcher, so the browser's `Escape` passes
     /// it to the overlay beneath, exactly as `LaidOutScene::close_request_target` skips it). A
     /// `manual` overlay that still light-dismisses (a non-escapable popover) gets its outside
-    /// press from the Web overlay runtime (`data-nve-light-dismiss`).
+    /// press from the Web overlay runtime (`data-nv-light-dismiss`).
     #[cfg(feature = "web-html")]
     pub(crate) fn html_popover_mode(&self) -> PopoverMode {
         let light_dismiss = self.options.light_dismiss_on(self.layer);
@@ -144,7 +144,7 @@ impl OverlaySpec {
     /// close request, `closerequest` when it only closes on a close request, `none` when a close
     /// request never closes it (it still owns the request, so nothing beneath closes). `none` +
     /// light dismiss (backdrop but not Escape) gets its backdrop press from the Web overlay
-    /// runtime's emulation (`data-nve-light-dismiss`), as a non-escapable popover does.
+    /// runtime's emulation (`data-nv-light-dismiss`), as a non-escapable popover does.
     #[cfg(feature = "web-html")]
     pub(crate) fn html_closed_by(&self) -> ClosedBy {
         match (self.options.closes_on_escape(), self.options.light_dismiss_on(self.layer)) {
@@ -154,7 +154,7 @@ impl OverlaySpec {
         }
     }
 
-    fn apply(&self, tx: &mut nve_store::Transaction<'_>, node: nve_store::NodeId) {
+    fn apply(&self, tx: &mut nativeview_store::Transaction<'_>, node: nativeview_store::NodeId) {
         tx.edit::<Overlay>(node)
             .layer(self.layer)
             .anchor_id(&self.anchor_id)
@@ -176,8 +176,8 @@ struct HtmlInvokerValue {
 
 #[cfg(feature = "web-html")]
 fn write_html_invoker(
-    tx: &mut nve_store::Transaction<'_>,
-    node: nve_store::NodeId,
+    tx: &mut nativeview_store::Transaction<'_>,
+    node: nativeview_store::NodeId,
     val: &HtmlInvokerValue,
 ) {
     tx.edit::<HtmlInvoker>(node)
@@ -188,8 +188,8 @@ fn write_html_invoker(
 
 #[cfg(feature = "web-html")]
 fn write_popover_action(
-    tx: &mut nve_store::Transaction<'_>,
-    node: nve_store::NodeId,
+    tx: &mut nativeview_store::Transaction<'_>,
+    node: nativeview_store::NodeId,
     action: &PopoverAction,
 ) {
     tx.edit::<HtmlSemantics>(node).popover_action(Some(*action));
@@ -205,8 +205,8 @@ struct HtmlFormControlValue {
 
 #[cfg(feature = "web-html")]
 fn write_html_form_control(
-    tx: &mut nve_store::Transaction<'_>,
-    node: nve_store::NodeId,
+    tx: &mut nativeview_store::Transaction<'_>,
+    node: nativeview_store::NodeId,
     val: &HtmlFormControlValue,
 ) {
     tx.edit::<HtmlFormControl>(node)
@@ -367,11 +367,11 @@ pub(crate) fn html_form_table(
         let _ = f;
         let attrs = DataAttrList::from_pairs(vec![
             (
-                "nve-dirty".to_owned(),
+                "nv-dirty".to_owned(),
                 if dirty { "true" } else { "false" }.to_owned(),
             ),
             (
-                "nve-draft-restored".to_owned(),
+                "nv-draft-restored".to_owned(),
                 if restored { "true" } else { "false" }.to_owned(),
             ),
         ]);
@@ -398,8 +398,8 @@ struct HtmlFormControlName(String);
 
 #[cfg(feature = "web-html")]
 fn write_form_control_name(
-    tx: &mut nve_store::Transaction<'_>,
-    node: nve_store::NodeId,
+    tx: &mut nativeview_store::Transaction<'_>,
+    node: nativeview_store::NodeId,
     name: &HtmlFormControlName,
 ) {
     tx.edit::<HtmlFormControl>(node).name(&name.0);
@@ -422,8 +422,8 @@ pub(crate) fn html_form_control_name(_name: Option<String>) -> Option<TableAttr>
 
 #[cfg(feature = "web-html")]
 fn write_html_data_attrs(
-    tx: &mut nve_store::Transaction<'_>,
-    node: nve_store::NodeId,
+    tx: &mut nativeview_store::Transaction<'_>,
+    node: nativeview_store::NodeId,
     list: &DataAttrList,
 ) {
     tx.edit::<HtmlDataAttrs>(node).entries(Some(list.clone()));
@@ -463,7 +463,7 @@ pub(crate) fn html_popover_table(
         {
             tx.edit::<HtmlSemantics>(node)
                 .popover(Some(mode))
-                .data_nve_open(open);
+                .data_nv_open(open);
         }
         overlay.apply(tx, node);
         #[cfg(feature = "web-html")]
@@ -478,8 +478,8 @@ pub(crate) fn html_popover_table(
 
 #[cfg(all(test, feature = "overlays", feature = "web-html"))]
 mod tests {
-    use nve_tables::tables::OverlayLayer;
-    use nve_web_html::{ClosedBy, PopoverMode};
+    use nativeview_tables::tables::OverlayLayer;
+    use nativeview_web_html::{ClosedBy, PopoverMode};
 
     use super::OverlaySpec;
     use crate::positioning::{Placement, PositionOptions};

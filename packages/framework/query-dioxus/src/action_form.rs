@@ -7,15 +7,15 @@ use std::rc::Rc;
 
 use dioxus_core::{use_drop, use_hook, Element, EventHandler};
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::rsx;
+use nativeview_dioxus::rsx;
 use dioxus_signals::{Signal, WritableExt};
-use nve_dioxus::{use_signal, TypedStyle};
-use nve_query::Shared;
-use nve_rpc::{
+use nativeview_dioxus::{use_signal, TypedStyle};
+use nativeview_query::Shared;
+use nativeview_rpc::{
     Action, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure, RpcCodec,
     RpcError,
 };
-use nve_ui::{Form, FormController, FormMethod, FormSubmitPayload};
+use nativeview_ui::{Form, FormController, FormMethod, FormSubmitPayload};
 
 use crate::action_hooks::use_action;
 
@@ -27,7 +27,7 @@ fn field_errors_to_pairs(errs: &FieldErrors) -> Vec<(String, String)> {
 }
 
 /// Progressive typed form bound to RPC [`Action`] procedure `P`:
-/// - On 0-JS browsers: renders semantic `<form method="post" action="...">` hitting `nve-server`'s
+/// - On 0-JS browsers: renders semantic `<form method="post" action="...">` hitting `nativeview-server`'s
 ///   `FormRoute` (`303 See Other` / `422 text/plain`).
 /// - On hydrated Web WASM and Native (Skia/iOS/Android/Headless): validates locally via
 ///   `P::Args::from_form(&pairs)` (0ms inline field errors, zero network round-trip), submits typed
@@ -44,7 +44,7 @@ pub fn ActionForm<P>(
     #[props(default)] on_error: Option<EventHandler<Shared<RpcError<P::Error>>>>,
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
     children: Element,
     #[props(default)] _marker: PhantomData<fn() -> P>,
 ) -> Element
@@ -86,7 +86,7 @@ where
             persist_key: persist_key,
             controller: Some(active_ctrl),
             clear_draft_on_submit: false,
-            nve_style: nve_style,
+            nv_style: nv_style,
             on_submit: move |payload: FormSubmitPayload| {
                 if action_hook.is_pending() {
                     return;

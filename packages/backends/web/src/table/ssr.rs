@@ -2,11 +2,11 @@
 
 use core::fmt::Write as _;
 
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     DebugId, DragDrop, Interaction, Layout, Overlay, OverlayFlags, PointerCaptureMode,
     PointerEvents, Scroll, TextContent, Transform, Typography, Visibility, Visual,
 };
-use nve_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore};
 
 use super::{write_transform_css, WebStoreRenderer};
 use crate::html::{
@@ -96,10 +96,10 @@ pub(crate) fn write_core_ssr_attrs(
             let _ = write!(out, " tabindex=\"{ti_idx}\"");
         }
         if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
-            write_attr("data-nve-capture", "primary", out);
+            write_attr("data-nv-capture", "primary", out);
         }
         if inter.keep_focus_on_press() {
-            write_attr("data-nve-keep-focus", "", out);
+            write_attr("data-nv-keep-focus", "", out);
         }
     }
     let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
@@ -112,7 +112,7 @@ pub(crate) fn write_core_ssr_attrs(
         } else {
             "closed"
         };
-        write_attr("data-nve-overlay", state, out);
+        write_attr("data-nv-overlay", state, out);
     }
     if id != NodeId::ROOT {
         crate::aria::visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
@@ -142,7 +142,7 @@ impl WebStoreRenderer {
         let (tag, _ns) = self.registry.resolve_tag_with_active(store, node, active);
         out.push('<');
         out.push_str(tag);
-        let _ = write!(out, " data-nve-id=\"{}\"", node.raw());
+        let _ = write!(out, " data-nv-id=\"{}\"", node.raw());
 
         // Uniform plugin SSR attributes (emitted before core attrs so `effective_tab_index` sees
         // plugin-supplied `href="..."` on `<a>` with zero module coupling).
@@ -189,7 +189,7 @@ impl WebStoreRenderer {
             style.push_str("overflow:auto;");
         }
         if let Some(l) = store.try_row::<Layout>(node)
-            && l.display() == nve_tables::tables::Display::None
+            && l.display() == nativeview_tables::tables::Display::None
         {
             style.push_str("display:none;");
         }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::line_at;
 
-use super::baseline::CORE_CMAKE_NVE_TARGETS;
+use super::baseline::CORE_CMAKE_NV_TARGETS;
 use super::parsers::{manifest_dir, resolve_manifest_path, HostLibraryTarget, ManifestRef};
 
 /// Parsed CMake command invocation `(start_line, lowercase_name, args)`.
@@ -162,8 +162,8 @@ fn split_top_level(s: &str, sep: u8) -> Vec<&str> {
     out
 }
 
-/// Unwraps nested CMake generator expressions (`$<LINK_ONLY:nve::svg_cxx>`,
-/// `$<$<BOOL:ON>:nve::camera_apple>`, `$<IF:cond,a,b>`) and splits `;`-separated CMake lists.
+/// Unwraps nested CMake generator expressions (`$<LINK_ONLY:nv::svg_cxx>`,
+/// `$<$<BOOL:ON>:nv::camera_apple>`, `$<IF:cond,a,b>`) and splits `;`-separated CMake lists.
 pub(super) fn unwrap_cmake_genex_tokens(arg: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut stack = vec![arg.trim()];
@@ -223,20 +223,20 @@ pub fn extract_cmake_declared_module_targets(raw: &str) -> BTreeSet<String> {
             "add_library" => {
                 if let Some(name) = cmd.args.first()
                     && !name.contains('$')
-                    && !name.starts_with("nve_test_")
-                    && !name.starts_with("nve_mock_")
+                    && !name.starts_with("nv_test_")
+                    && !name.starts_with("nv_mock_")
                 {
                     out.insert(name.clone());
                 }
             }
-            "nve_define_os_module" | "nve_define_cxx_abi_target" | "nve_define_apple_view_module" => {
+            "nv_define_os_module" | "nv_define_cxx_abi_target" | "nv_define_apple_view_module" => {
                 if let Some(pos) = cmd.args.iter().position(|a| a == "NAME")
                     && let Some(name) = cmd.args.get(pos + 1)
                     && !name.contains('$')
                 {
                     for suffix in ["cxx", "win", "linux", "gtk", "qt", "apple"] {
-                        out.insert(format!("nve_{name}_{suffix}"));
-                        out.insert(format!("nve::{name}_{suffix}"));
+                        out.insert(format!("nv_{name}_{suffix}"));
+                        out.insert(format!("nv::{name}_{suffix}"));
                     }
                 }
             }
@@ -247,25 +247,25 @@ pub fn extract_cmake_declared_module_targets(raw: &str) -> BTreeSet<String> {
 }
 
 fn is_core_unaliased_target(tok: &str) -> bool {
-    let Some(rest) = tok.strip_prefix("nve_") else {
+    let Some(rest) = tok.strip_prefix("nv_") else {
         return false;
     };
-    CORE_CMAKE_NVE_TARGETS
+    CORE_CMAKE_NV_TARGETS
         .iter()
-        .any(|c| c.strip_prefix("nve::") == Some(rest))
+        .any(|c| c.strip_prefix("nv::") == Some(rest))
 }
 
 fn is_cmake_module_wiring_helper(name: &str) -> bool {
-    (name.starts_with("nve_link_") && name.ends_with("_os_modules"))
+    (name.starts_with("nv_link_") && name.ends_with("_os_modules"))
         || matches!(
             name,
-            "nve_link_app_scene_module"
-                | "nve_configure_host_modules"
-                | "nve_add_apple_os_modules"
-                | "nve_add_os_module_specs"
-                | "nve_add_apple_optional_modules"
-                | "_nve_link_os_module_leaves"
-                | "_nve_ensure_apple_opt_module"
+            "nv_link_app_scene_module"
+                | "nv_configure_host_modules"
+                | "nv_add_apple_os_modules"
+                | "nv_add_os_module_specs"
+                | "nv_add_apple_optional_modules"
+                | "_nv_link_os_module_leaves"
+                | "_nv_ensure_apple_opt_module"
         )
 }
 
@@ -330,22 +330,22 @@ pub fn extract_cmake_backend_module_refs(
                     _ => {}
                 }
                 for tok in unwrap_cmake_genex_tokens(arg) {
-                    let is_nve_alias = tok.starts_with("nve::");
-                    let is_nve_bare = tok.starts_with("nve_");
+                    let is_nv_alias = tok.starts_with("nv::");
+                    let is_nv_bare = tok.starts_with("nv_");
                     let is_known_mod = known_cmake_module_targets.contains(tok);
-                    if !is_nve_alias && !is_nve_bare && !is_known_mod {
+                    if !is_nv_alias && !is_nv_bare && !is_known_mod {
                         continue;
                     }
-                    let allowed = if is_nve_alias {
-                        CORE_CMAKE_NVE_TARGETS.contains(&tok)
-                            || tok.starts_with("nve::backend_")
+                    let allowed = if is_nv_alias {
+                        CORE_CMAKE_NV_TARGETS.contains(&tok)
+                            || tok.starts_with("nv::backend_")
                             || (is_test_target && tok.ends_with("_fixture"))
                             || (local_targets.contains(tok) && !is_known_mod)
-                    } else if is_nve_bare {
+                    } else if is_nv_bare {
                         is_core_unaliased_target(tok)
-                            || tok.starts_with("nve_backend_")
-                            || tok.starts_with("nve_test_")
-                            || tok.starts_with("nve_mock_")
+                            || tok.starts_with("nv_backend_")
+                            || tok.starts_with("nv_test_")
+                            || tok.starts_with("nv_mock_")
                             || (is_test_target && tok.ends_with("_fixture"))
                             || (local_targets.contains(tok) && !is_known_mod)
                     } else {
@@ -402,8 +402,8 @@ pub fn extract_cmake_host_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
         if rest.iter().any(|a| matches!(a.as_str(), "IMPORTED" | "ALIAS")) {
             continue;
         }
-        let is_test_fixture = name.starts_with("nve_test_")
-            || name.starts_with("nve_mock_")
+        let is_test_fixture = name.starts_with("nv_test_")
+            || name.starts_with("nv_mock_")
             || rest.iter().any(|a| a.starts_with("tests/") || a.contains("/tests/"));
         if is_test_fixture {
             continue;

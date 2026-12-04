@@ -1,19 +1,19 @@
-//! Cross-platform fullstack issue-tracker UI (`IssuesApp`) built purely on `nve-query-dioxus`
-//! and `nve-ui` with zero platform-specific code.
+//! Cross-platform fullstack issue-tracker UI (`IssuesApp`) built purely on `nativeview-query-dioxus`
+//! and `nativeview-ui` with zero platform-specific code.
 //!
-//! Runs identically over `nve-http-web::FetchTransport` (Web WASM cookie auth),
-//! `nve-http-hyper::HyperTransport::with_background_runtime()` (Native Skia Bearer auth),
-//! and `nve-server::DirectTransport` (SSR / headless tests).
+//! Runs identically over `nativeview-http-web::FetchTransport` (Web WASM cookie auth),
+//! `nativeview-http-hyper::HyperTransport::with_background_runtime()` (Native Skia Bearer auth),
+//! and `nativeview-server::DirectTransport` (SSR / headless tests).
 
-/// The issues family's web table plugins (`nve-web-html` only: no canvas), registered identically
+/// The issues family's web table plugins (`nativeview-web-html` only: no canvas), registered identically
 /// by the SSR server and the browser shell so Frame-0 tags and placement checks match.
 #[cfg(feature = "web")]
-pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
-    nve_web_html_web::register_web_html_systems(registry);
-    nve_accessibility_web::register_accessibility_web_tables(registry);
-    nve_linking_web::register_linking_web_tables(registry);
-    registry.register(nve_image_web::ImageWebSystem);
-    registry.register(nve_text_input_web::TextInputWebSystem::new());
+pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    nativeview_web_html_web::register_web_html_systems(registry);
+    nativeview_accessibility_web::register_accessibility_web_tables(registry);
+    nativeview_linking_web::register_linking_web_tables(registry);
+    registry.register(nativeview_image_web::ImageWebSystem);
+    registry.register(nativeview_text_input_web::TextInputWebSystem::new());
 }
 
 mod detail;
@@ -25,14 +25,14 @@ pub mod wasm_query_stream;
 pub mod browser;
 
 use dioxus_core::EventHandler;
-use nve_dioxus::prelude::*;
-use nve_example_issues_api::{
+use nativeview_dioxus::prelude::*;
+use nativeview_example_issues_api::{
     CloseIssue, CloseIssueInput, CreateIssue, Issue, IssueFilter, IssueId, IssueState, ListIssues,
 };
-use nve_query::QueryOptions;
-use nve_query_dioxus::prelude::*;
-use nve_ui::prelude::*;
-use nve_ui::with_alpha;
+use nativeview_query::QueryOptions;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_ui::prelude::*;
+use nativeview_ui::with_alpha;
 
 use crate::detail::IssueDetailPanel;
 use crate::panels::{FeaturedCommentsSection, WorkspaceStatsSection};
@@ -159,7 +159,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
     rsx! {
         scrollview {
             test_id: "issues-root",
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .flex_1()
                 .width_pct(100.0)
                 .height_pct(100.0)
@@ -168,7 +168,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 .padding(16.0)
                 .align_items(FlexAlign::Center),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .max_width_px(880.0)
                     .flex_col()
@@ -178,12 +178,12 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 // Header row
                 Row {
                     justify: Some("space-between".to_owned()),
-                    nve_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap).gap(12.0)),
+                    nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap).gap(12.0)),
                     Row {
                         gap: Some(10.0),
                         text {
                             test_id: "issues-heading",
-                            nve_style: TypedStyle::new().font_size(22.0).font_weight(700).color(fg),
+                            nv_style: TypedStyle::new().font_size(22.0).font_weight(700).color(fg),
                             "Issue Tracker"
                         }
                         Badge {
@@ -218,7 +218,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 // Filter tabs
                 Row {
                     gap: Some(8.0),
-                    nve_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap)),
+                    nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap)),
                     for tab in FilterTab::ALL {
                         Button {
                             key: "{tab.test_id()}",
@@ -243,13 +243,13 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                     padding: Some(16.0),
                     gap: Some(10.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
+                        nv_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
                         "Create Issue"
                     }
                     ActionForm::<CreateIssue> {
                         test_id: "create-issue-form".to_owned(),
                         action: "/issues/create".to_owned(),
-                        persist_key: Some("nve-issues-create-draft".to_owned()),
+                        persist_key: Some("nv-issues-create-draft".to_owned()),
                         reset_on_success: true,
                         on_success: move |created: Issue| {
                             status_banner.set(Some(format!(
@@ -261,13 +261,13 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                         Row {
                             gap: Some(10.0),
                             align: Some("flex-start".to_owned()),
-                            nve_style: Some(
+                            nv_style: Some(
                                 TypedStyle::new()
                                     .flex_wrap(FlexWrap::Wrap)
                                     .width_pct(100.0),
                             ),
                             view {
-                                nve_style: TypedStyle::new()
+                                nv_style: TypedStyle::new()
                                     .flex_grow(1.0)
                                     .flex_shrink(1.0)
                                     .flex_basis_px(280.0)
@@ -277,7 +277,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                                     test_id: "create-title-input".to_owned(),
                                     placeholder: "New issue title...".to_owned(),
                                     required: true,
-                                    nve_style: Some(TypedStyle::new().width_pct(100.0)),
+                                    nv_style: Some(TypedStyle::new().width_pct(100.0)),
                                 }
                             }
                             FormSubmitButton {
@@ -293,13 +293,13 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 if let Some(ref banner) = status_banner() {
                     view {
                         test_id: "issues-status-banner",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .padding(12.0)
                             .radius(8.0)
                             .border(1.0, border)
                             .bg(surface),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(fg),
+                            nv_style: TypedStyle::new().font_size(13.0).color(fg),
                             "{banner}"
                         }
                     }
@@ -308,7 +308,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 if let Some(ref err_msg) = query_err_text {
                     view {
                         test_id: "issues-query-error",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .padding(12.0)
                             .radius(8.0)
                             .border(1.0, danger)
@@ -318,7 +318,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                             .align_items(FlexAlign::Center)
                             .gap(12.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(danger),
+                            nv_style: TypedStyle::new().font_size(13.0).color(danger),
                             "Failed to load issues: {err_msg}"
                         }
                         Button {
@@ -334,13 +334,13 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 if let Some(ref err_msg) = close_err_text {
                     view {
                         test_id: "issues-close-error",
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .padding(12.0)
                             .radius(8.0)
                             .border(1.0, danger)
                             .bg(surface),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(danger),
+                            nv_style: TypedStyle::new().font_size(13.0).color(danger),
                             "Close failed (rolled back): {err_msg}"
                         }
                     }
@@ -349,7 +349,7 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                 // Issue list surface
                 view {
                     test_id: "issues-list",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .align_items(FlexAlign::Stretch)
@@ -360,18 +360,18 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                     if issues_query.is_loading() {
                         view {
                             test_id: "issues-loading",
-                            nve_style: TypedStyle::new().padding(24.0),
+                            nv_style: TypedStyle::new().padding(24.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(14.0).color(muted),
+                                nv_style: TypedStyle::new().font_size(14.0).color(muted),
                                 "Loading issues..."
                             }
                         }
                     } else if issues_list.is_empty() {
                         view {
                             test_id: "issues-empty",
-                            nve_style: TypedStyle::new().padding(24.0),
+                            nv_style: TypedStyle::new().padding(24.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(14.0).color(muted),
+                                nv_style: TypedStyle::new().font_size(14.0).color(muted),
                                 "No issues match this filter."
                             }
                         }
@@ -463,7 +463,7 @@ fn IssueRowItem(
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_col()
                 .align_items(FlexAlign::Stretch),
@@ -472,7 +472,7 @@ fn IssueRowItem(
             }
             view {
                 test_id: "issue-row-{id_num}",
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
@@ -484,7 +484,7 @@ fn IssueRowItem(
             Col {
                 gap: Some(6.0),
                 align: Some("flex-start".to_owned()),
-                nve_style: Some(
+                nv_style: Some(
                     TypedStyle::new()
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
@@ -493,14 +493,14 @@ fn IssueRowItem(
                 ),
                 Row {
                     gap: Some(8.0),
-                    nve_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap)),
+                    nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap)),
                     text {
-                        nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
+                        nv_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
                         "#{id_num}"
                     }
                     text {
                         test_id: "issue-title-{id_num}",
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(600).color(fg),
+                        nv_style: TypedStyle::new().font_size(15.0).font_weight(600).color(fg),
                         "{issue.title}"
                     }
                 }
@@ -513,7 +513,7 @@ fn IssueRowItem(
                     }
                     text {
                         test_id: "issue-comments-count-{id_num}",
-                        nve_style: TypedStyle::new().font_size(12.0).color(muted),
+                        nv_style: TypedStyle::new().font_size(12.0).color(muted),
                         "{comments_label}"
                     }
                 }

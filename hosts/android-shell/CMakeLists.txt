@@ -1,253 +1,253 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_android_shell LANGUAGES C CXX)
+project(nv_android_shell LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# `nve::runtime` (`libnve_runtime` staticlib) + `nve/host/*` headers (`RuntimeSession`, generated ABI).
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveRuntime.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx/NveImageCacheCAbi.cmake")
+# `nv::runtime` (`libnv_runtime` staticlib) + `nv/host/*` headers (`RuntimeSession`, generated ABI).
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvRuntime.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx/NvImageCacheCAbi.cmake")
 
-get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-set(NVE_HOST_JAVA_SRC "${NVE_REPO_ROOT}/packages/core/host-java/src/main/java")
+get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
 
 # Lock the Java half of the JNI contract at compile time: every `STATUS_*` and the runtime schema
-# hash of the generated `NveRuntimeAbi.java`, and the packed-frame `LAYOUT_HASH` of the generated
-# `NveJniFrame.java` (both written by the `NveRuntime.cmake` codegen step above), become
-# `static_assert`s against the C / C++ halves in `nve_java_contract.generated.hpp`.
-set(_nve_java_generated "${NVE_HOST_JAVA_SRC}/dev/nve/host/generated")
-file(READ "${_nve_java_generated}/NveRuntimeAbi.java" _nve_runtime_abi_java)
-file(READ "${_nve_java_generated}/NveJniFrame.java" _nve_jni_frame_java)
+# hash of the generated `NvRuntimeAbi.java`, and the packed-frame `LAYOUT_HASH` of the generated
+# `NvJniFrame.java` (both written by the `NvRuntime.cmake` codegen step above), become
+# `static_assert`s against the C / C++ halves in `nv_java_contract.generated.hpp`.
+set(_nv_java_generated "${NV_HOST_JAVA_SRC}/io/github/nativeview/host/generated")
+file(READ "${_nv_java_generated}/NvRuntimeAbi.java" _nv_runtime_abi_java)
+file(READ "${_nv_java_generated}/NvJniFrame.java" _nv_jni_frame_java)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${_nve_java_generated}/NveRuntimeAbi.java" "${_nve_java_generated}/NveJniFrame.java")
-if(NOT _nve_runtime_abi_java MATCHES "RUNTIME_SCHEMA_HASH = (0x[0-9A-Fa-f]+)L;")
-  message(FATAL_ERROR "android-shell: RUNTIME_SCHEMA_HASH missing from NveRuntimeAbi.java")
+  "${_nv_java_generated}/NvRuntimeAbi.java" "${_nv_java_generated}/NvJniFrame.java")
+if(NOT _nv_runtime_abi_java MATCHES "RUNTIME_SCHEMA_HASH = (0x[0-9A-Fa-f]+)L;")
+  message(FATAL_ERROR "android-shell: RUNTIME_SCHEMA_HASH missing from NvRuntimeAbi.java")
 endif()
-set(_nve_contract "static_assert(${CMAKE_MATCH_1}ULL == NVE_RUNTIME_SCHEMA_HASH, \"NveRuntimeAbi.java is stale: rerun nve codegen abi\");\n")
-if(NOT _nve_jni_frame_java MATCHES "LAYOUT_HASH = (0x[0-9A-Fa-f]+)L;")
-  message(FATAL_ERROR "android-shell: LAYOUT_HASH missing from NveJniFrame.java")
+set(_nv_contract "static_assert(${CMAKE_MATCH_1}ULL == NV_RUNTIME_SCHEMA_HASH, \"NvRuntimeAbi.java is stale: rerun nv codegen abi\");\n")
+if(NOT _nv_jni_frame_java MATCHES "LAYOUT_HASH = (0x[0-9A-Fa-f]+)L;")
+  message(FATAL_ERROR "android-shell: LAYOUT_HASH missing from NvJniFrame.java")
 endif()
-string(APPEND _nve_contract "static_assert(${CMAKE_MATCH_1}ULL == nve::jni_frame::LAYOUT_HASH, \"NveJniFrame.java is stale: rerun nve codegen abi\");\n")
+string(APPEND _nv_contract "static_assert(${CMAKE_MATCH_1}ULL == nv::jni_frame::LAYOUT_HASH, \"NvJniFrame.java is stale: rerun nv codegen abi\");\n")
 # (No `;` in the pattern: it is the CMake list separator.)
-string(REGEX MATCHALL "int STATUS_[A-Z_]+ = [0-9]+" _nve_statuses "${_nve_runtime_abi_java}")
-list(LENGTH _nve_statuses _nve_status_count)
-if(_nve_status_count LESS 8)
-  message(FATAL_ERROR "android-shell: NveRuntimeAbi.java lists ${_nve_status_count} STATUS_* constants")
+string(REGEX MATCHALL "int STATUS_[A-Z_]+ = [0-9]+" _nv_statuses "${_nv_runtime_abi_java}")
+list(LENGTH _nv_statuses _nv_status_count)
+if(_nv_status_count LESS 8)
+  message(FATAL_ERROR "android-shell: NvRuntimeAbi.java lists ${_nv_status_count} STATUS_* constants")
 endif()
-foreach(_nve_status IN LISTS _nve_statuses)
-  if(NOT _nve_status MATCHES "^int STATUS_([A-Z_]+) = ([0-9]+)$")
-    message(FATAL_ERROR "android-shell: cannot parse `${_nve_status}`")
+foreach(_nv_status IN LISTS _nv_statuses)
+  if(NOT _nv_status MATCHES "^int STATUS_([A-Z_]+) = ([0-9]+)$")
+    message(FATAL_ERROR "android-shell: cannot parse `${_nv_status}`")
   endif()
-  string(APPEND _nve_contract "static_assert(${CMAKE_MATCH_2} == NVE_RUNTIME_${CMAKE_MATCH_1}, \"NveRuntimeAbi.STATUS_${CMAKE_MATCH_1} drifted\");\n")
+  string(APPEND _nv_contract "static_assert(${CMAKE_MATCH_2} == NV_RUNTIME_${CMAKE_MATCH_1}, \"NvRuntimeAbi.STATUS_${CMAKE_MATCH_1} drifted\");\n")
 endforeach()
-string(REGEX MATCHALL "MEASURE_FLAG_[A-Z_]+ = [0-9]+" _nve_measure_flags "${_nve_runtime_abi_java}")
-list(LENGTH _nve_measure_flags _nve_measure_flag_count)
-if(_nve_measure_flag_count LESS 2)
-  message(FATAL_ERROR "android-shell: NveRuntimeAbi.java lists ${_nve_measure_flag_count} MEASURE_FLAG_* constants")
+string(REGEX MATCHALL "MEASURE_FLAG_[A-Z_]+ = [0-9]+" _nv_measure_flags "${_nv_runtime_abi_java}")
+list(LENGTH _nv_measure_flags _nv_measure_flag_count)
+if(_nv_measure_flag_count LESS 2)
+  message(FATAL_ERROR "android-shell: NvRuntimeAbi.java lists ${_nv_measure_flag_count} MEASURE_FLAG_* constants")
 endif()
-foreach(_nve_flag IN LISTS _nve_measure_flags)
-  if(NOT _nve_flag MATCHES "^MEASURE_FLAG_([A-Z_]+) = ([0-9]+)$")
-    message(FATAL_ERROR "android-shell: cannot parse `${_nve_flag}`")
+foreach(_nv_flag IN LISTS _nv_measure_flags)
+  if(NOT _nv_flag MATCHES "^MEASURE_FLAG_([A-Z_]+) = ([0-9]+)$")
+    message(FATAL_ERROR "android-shell: cannot parse `${_nv_flag}`")
   endif()
-  string(APPEND _nve_contract "static_assert(${CMAKE_MATCH_2}u == NVE_MEASURE_FLAG_${CMAKE_MATCH_1}, \"NveRuntimeAbi.MEASURE_FLAG_${CMAKE_MATCH_1} drifted\");\n")
+  string(APPEND _nv_contract "static_assert(${CMAKE_MATCH_2}u == NV_MEASURE_FLAG_${CMAKE_MATCH_1}, \"NvRuntimeAbi.MEASURE_FLAG_${CMAKE_MATCH_1} drifted\");\n")
 endforeach()
-set(NVE_JAVA_CONTRACT_DIR "${CMAKE_CURRENT_BINARY_DIR}/java-contract")
-file(CONFIGURE OUTPUT "${NVE_JAVA_CONTRACT_DIR}/nve_java_contract.generated.hpp"
-  CONTENT "// @generated by hosts/android-shell/CMakeLists.txt from the generated Java sources. DO NOT EDIT.\n#pragma once\n\n${_nve_contract}")
+set(NV_JAVA_CONTRACT_DIR "${CMAKE_CURRENT_BINARY_DIR}/java-contract")
+file(CONFIGURE OUTPUT "${NV_JAVA_CONTRACT_DIR}/nv_java_contract.generated.hpp"
+  CONTENT "// @generated by hosts/android-shell/CMakeLists.txt from the generated Java sources. DO NOT EDIT.\n#pragma once\n\n${_nv_contract}")
 
-set(_nve_direct_jni_sources
-  "${NVE_REPO_ROOT}/packages/modules/app-scene/android/jni/AppSceneHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/camera/android/jni/CameraHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/filesystem/android/jni/FilesystemHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/secure-store/android/jni/SecureStoreHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/linking/android/jni/LinkingHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/system-env/android/jni/SystemEnvHybridJni.generated.cpp"
-  "${NVE_REPO_ROOT}/packages/modules/haptics/android/jni/HapticsHybridJni.generated.cpp"
+set(_nv_direct_jni_sources
+  "${NV_REPO_ROOT}/packages/modules/app-scene/android/jni/AppSceneHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/camera/android/jni/CameraHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/filesystem/android/jni/FilesystemHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/secure-store/android/jni/SecureStoreHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/linking/android/jni/LinkingHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/system-env/android/jni/SystemEnvHybridJni.generated.cpp"
+  "${NV_REPO_ROOT}/packages/modules/haptics/android/jni/HapticsHybridJni.generated.cpp"
 )
-set(_nve_direct_module_includes
-  "${NVE_REPO_ROOT}/packages/modules/app-scene/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/app-scene/cxx/include/nve/app_scene"
-  "${NVE_REPO_ROOT}/packages/modules/camera/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/camera/cxx/include/nve/camera"
-  "${NVE_REPO_ROOT}/packages/modules/clipboard/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/clipboard/cxx/include/nve/clipboard"
-  "${NVE_REPO_ROOT}/packages/modules/filesystem/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/filesystem/cxx/include/nve/filesystem"
-  "${NVE_REPO_ROOT}/packages/modules/secure-store/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/secure-store/cxx/include/nve/secure_store"
-  "${NVE_REPO_ROOT}/packages/modules/linking/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/linking/cxx/include/nve/linking"
-  "${NVE_REPO_ROOT}/packages/modules/system-env/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/system-env/cxx/include/nve/system_env"
-  "${NVE_REPO_ROOT}/packages/modules/haptics/cxx/include"
-  "${NVE_REPO_ROOT}/packages/modules/haptics/cxx/include/nve/haptics"
-  "${NVE_REPO_ROOT}/packages/modules/image/cxx/include"
+set(_nv_direct_module_includes
+  "${NV_REPO_ROOT}/packages/modules/app-scene/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/app-scene/cxx/include/nv/app_scene"
+  "${NV_REPO_ROOT}/packages/modules/camera/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/camera/cxx/include/nv/camera"
+  "${NV_REPO_ROOT}/packages/modules/clipboard/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/clipboard/cxx/include/nv/clipboard"
+  "${NV_REPO_ROOT}/packages/modules/filesystem/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/filesystem/cxx/include/nv/filesystem"
+  "${NV_REPO_ROOT}/packages/modules/secure-store/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/secure-store/cxx/include/nv/secure_store"
+  "${NV_REPO_ROOT}/packages/modules/linking/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/linking/cxx/include/nv/linking"
+  "${NV_REPO_ROOT}/packages/modules/system-env/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/system-env/cxx/include/nv/system_env"
+  "${NV_REPO_ROOT}/packages/modules/haptics/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/haptics/cxx/include/nv/haptics"
+  "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
 )
 
-add_library(nve_android_shell SHARED
-  NveAndroidRuntimeJni.cpp
-  NveAndroidSceneJni.cpp
-  NveAndroidEventsJni.cpp
-  NveAndroidDirectHostJni.cpp
-  "${NVE_REPO_ROOT}/packages/modules/image/android/jni/NveAndroidImageCacheJni.cpp"
-  ${_nve_direct_jni_sources}
-  # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `packages/packs/standard-android`.
-  "${NVE_REPO_ROOT}/packages/modules/linking/android/jni/NveLinkingAndroid.cpp"
+add_library(nv_android_shell SHARED
+  NvAndroidRuntimeJni.cpp
+  NvAndroidSceneJni.cpp
+  NvAndroidEventsJni.cpp
+  NvAndroidDirectHostJni.cpp
+  "${NV_REPO_ROOT}/packages/modules/image/android/jni/NvAndroidImageCacheJni.cpp"
+  ${_nv_direct_jni_sources}
+  # The Android Linking leaf (`io.github.nativeview.linking.LinkingNative`), shared with `packages/packs/standard-android`.
+  "${NV_REPO_ROOT}/packages/modules/linking/android/jni/NvLinkingAndroid.cpp"
 )
-target_include_directories(nve_android_shell PRIVATE
-  "${NVE_JAVA_CONTRACT_DIR}"
-  "${NVE_REPO_ROOT}/packages/modules/image/cxx/include"
-  ${_nve_direct_module_includes}
+target_include_directories(nv_android_shell PRIVATE
+  "${NV_JAVA_CONTRACT_DIR}"
+  "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
+  ${_nv_direct_module_includes}
 )
 if(NOT MSVC)
-  target_compile_options(nve_android_shell PRIVATE -Wall -Wextra -Werror)
+  target_compile_options(nv_android_shell PRIVATE -Wall -Wextra -Werror)
 endif()
-target_link_libraries(nve_android_shell PRIVATE nve::runtime nve::image_cache_cabi)
-if(NOT NVE_RUNTIME_SKIP_CARGO)
-  add_custom_command(TARGET nve_android_shell POST_BUILD
+target_link_libraries(nv_android_shell PRIVATE nv::runtime nv::image_cache_cabi)
+if(NOT NV_RUNTIME_SKIP_CARGO)
+  add_custom_command(TARGET nv_android_shell POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-      "$<TARGET_FILE:nve::image_cache_cabi>"
-      "$<TARGET_FILE_DIR:nve_android_shell>/$<TARGET_FILE_NAME:nve::image_cache_cabi>"
-    COMMENT "Copying libnve_image alongside nve_android_shell")
+      "$<TARGET_FILE:nv::image_cache_cabi>"
+      "$<TARGET_FILE_DIR:nv_android_shell>/$<TARGET_FILE_NAME:nv::image_cache_cabi>"
+    COMMENT "Copying libnativeview_image alongside nv_android_shell")
 endif()
 
 if(NOT ANDROID)
   # Desktop build: the same JNI library runs under a real JVM for the end-to-end suites.
   find_package(JNI REQUIRED)
-  target_include_directories(nve_android_shell PRIVATE ${JNI_INCLUDE_DIRS})
+  target_include_directories(nv_android_shell PRIVATE ${JNI_INCLUDE_DIRS})
 
   include(CTest)
   if(BUILD_TESTING)
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
-    find_program(NVE_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+    find_program(NV_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
 
-    # Real NVE2 frames from the production `NodeStore` + standard tables.
-    set(NVE_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
-    set(_nve_fixture_files
-      "${NVE_FIXTURES}/showcase_1.nve2" "${NVE_FIXTURES}/showcase_2.nve2"
-      "${NVE_FIXTURES}/showcase_3.nve2" "${NVE_FIXTURES}/showcase_4.nve2"
-      "${NVE_FIXTURES}/hot_v1.nve2" "${NVE_FIXTURES}/hot_v2.nve2" "${NVE_FIXTURES}/showcase.ids")
+    # Real NV02 frames from the production `NodeStore` + standard tables.
+    set(NV_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+    set(_nv_fixture_files
+      "${NV_FIXTURES}/showcase_1.nv02" "${NV_FIXTURES}/showcase_2.nv02"
+      "${NV_FIXTURES}/showcase_3.nv02" "${NV_FIXTURES}/showcase_4.nv02"
+      "${NV_FIXTURES}/hot_v1.nv02" "${NV_FIXTURES}/hot_v2.nv02" "${NV_FIXTURES}/showcase.ids")
     add_custom_command(
-      OUTPUT ${_nve_fixture_files}
-      COMMAND "${NVE_CARGO}" run --locked -q -p nve-host-fixtures -- "${NVE_FIXTURES}"
-      WORKING_DIRECTORY "${NVE_REPO_ROOT}"
-      DEPENDS "${NVE_REPO_ROOT}/packages/tools/host-fixtures/src/main.rs"
-      COMMENT "Writing NVE2 host fixtures"
+      OUTPUT ${_nv_fixture_files}
+      COMMAND "${NV_CARGO}" run --locked -q -p nativeview-host-fixtures -- "${NV_FIXTURES}"
+      WORKING_DIRECTORY "${NV_REPO_ROOT}"
+      DEPENDS "${NV_REPO_ROOT}/packages/tools/host-fixtures/src/main.rs"
+      COMMENT "Writing NV02 host fixtures"
       VERBATIM)
-    add_custom_target(nve_host_fixtures ALL DEPENDS ${_nve_fixture_files})
+    add_custom_target(nativeview_host_fixtures ALL DEPENDS ${_nv_fixture_files})
 
-    function(nve_mock_app name)
+    function(nv_mock_app name)
       add_library(${name} MODULE tests/mock_app.cpp)
-      target_include_directories(${name} PRIVATE "${NVE_REPO_ROOT}/packages/core/host-cxx/include")
+      target_include_directories(${name} PRIVATE "${NV_REPO_ROOT}/packages/core/host-cxx/include")
       target_compile_definitions(${name} PRIVATE ${ARGN})
       target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
-      add_dependencies(${name} nve_host_fixtures)
+      add_dependencies(${name} nativeview_host_fixtures)
     endfunction()
-    nve_mock_app(nve_mock_showcase
-      NVE_MOCK_FRAME="${NVE_FIXTURES}/showcase_1.nve2" NVE_MOCK_NEXT_FRAME="${NVE_FIXTURES}/showcase_2.nve2")
-    nve_mock_app(nve_mock_layout_only
-      NVE_MOCK_FRAME="${NVE_FIXTURES}/showcase_1.nve2" NVE_MOCK_WITH_LAYOUT=1 NVE_MOCK_NO_COMPONENT=1)
-    nve_mock_app(nve_mock_hot_v1 NVE_MOCK_FRAME="${NVE_FIXTURES}/hot_v1.nve2")
-    nve_mock_app(nve_mock_hot_v2 NVE_MOCK_FRAME="${NVE_FIXTURES}/hot_v2.nve2")
-    nve_mock_app(nve_mock_bad_iface NVE_MOCK_BAD_IFACE=1)
+    nv_mock_app(nv_mock_showcase
+      NV_MOCK_FRAME="${NV_FIXTURES}/showcase_1.nv02" NV_MOCK_NEXT_FRAME="${NV_FIXTURES}/showcase_2.nv02")
+    nv_mock_app(nv_mock_layout_only
+      NV_MOCK_FRAME="${NV_FIXTURES}/showcase_1.nv02" NV_MOCK_WITH_LAYOUT=1 NV_MOCK_NO_COMPONENT=1)
+    nv_mock_app(nv_mock_hot_v1 NV_MOCK_FRAME="${NV_FIXTURES}/hot_v1.nv02")
+    nv_mock_app(nv_mock_hot_v2 NV_MOCK_FRAME="${NV_FIXTURES}/hot_v2.nv02")
+    nv_mock_app(nv_mock_bad_iface NV_MOCK_BAD_IFACE=1)
 
-    # JVM suites: `dev.nve.host` + generated tables/ABI + the tests, compiled with `javac`.
-    file(GLOB_RECURSE _nve_jvm_sources CONFIGURE_DEPENDS
-      "${NVE_HOST_JAVA_SRC}/*.java"
+    # JVM suites: `io.github.nativeview.host` + generated tables/ABI + the tests, compiled with `javac`.
+    file(GLOB_RECURSE _nv_jvm_sources CONFIGURE_DEPENDS
+      "${NV_HOST_JAVA_SRC}/*.java"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/*.java")
-    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nve.linking`, `nve.canvas`, `nve.image`, `nve.media_fit`).
-    list(APPEND _nve_jvm_sources
-      "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java"
-      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/DrawList.java"
-      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveDrawList.java"
-      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java"
-      "${NVE_REPO_ROOT}/packages/modules/media-fit/android/src/main/java/dev/nve/mediafit/generated/NveMediaFitValues.java"
-      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/ImageSource.java"
-      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/NveNativeImageCache.java"
-      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCacheAbi.java"
-      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java"
-      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java"
-      "${NVE_REPO_ROOT}/packages/modules/text-input/android/src/main/java/dev/nve/modules/textinput/generated/NveTextInputTables.java")
-    set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
+    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nv.linking`, `nv.canvas`, `nv.image`, `nv.media_fit`).
+    list(APPEND _nv_jvm_sources
+      "${NV_REPO_ROOT}/packages/modules/linking/android/src/main/java/io/github/nativeview/linking/LinkingNative.java"
+      "${NV_REPO_ROOT}/packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/DrawList.java"
+      "${NV_REPO_ROOT}/packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/generated/NvDrawList.java"
+      "${NV_REPO_ROOT}/packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/generated/NvCanvasTables.java"
+      "${NV_REPO_ROOT}/packages/modules/media-fit/android/src/main/java/io/github/nativeview/mediafit/generated/NvMediaFitValues.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/ImageSource.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/NvNativeImageCache.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCacheAbi.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageCachePolicy.java"
+      "${NV_REPO_ROOT}/packages/modules/image/android/src/main/java/io/github/nativeview/modules/image/generated/NvImageTables.java"
+      "${NV_REPO_ROOT}/packages/modules/text-input/android/src/main/java/io/github/nativeview/modules/textinput/generated/NvTextInputTables.java")
+    set(NV_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
-      OUTPUT "${NVE_JVM_CLASSES}/.stamp"
-      COMMAND "${CMAKE_COMMAND}" -E rm -rf "${NVE_JVM_CLASSES}"
-      COMMAND "${Java_JAVAC_EXECUTABLE}" --release 11 -Xlint:all -Werror -d "${NVE_JVM_CLASSES}" ${_nve_jvm_sources}
-      COMMAND "${CMAKE_COMMAND}" -E touch "${NVE_JVM_CLASSES}/.stamp"
-      DEPENDS ${_nve_jvm_sources}
+      OUTPUT "${NV_JVM_CLASSES}/.stamp"
+      COMMAND "${CMAKE_COMMAND}" -E rm -rf "${NV_JVM_CLASSES}"
+      COMMAND "${Java_JAVAC_EXECUTABLE}" --release 11 -Xlint:all -Werror -d "${NV_JVM_CLASSES}" ${_nv_jvm_sources}
+      COMMAND "${CMAKE_COMMAND}" -E touch "${NV_JVM_CLASSES}/.stamp"
+      DEPENDS ${_nv_jvm_sources}
       COMMENT "Compiling the JVM JNI suites"
       VERBATIM)
-    add_custom_target(nve_jvm_suites ALL DEPENDS "${NVE_JVM_CLASSES}/.stamp")
+    add_custom_target(nv_jvm_suites ALL DEPENDS "${NV_JVM_CLASSES}/.stamp")
 
     # `-Xcheck:jni`: the JVM validates every JNI call (pending exceptions, ref kinds, array types)
     # and aborts on misuse, so the suites prove the JNI layer clean, not just its results.
-    set(_nve_java -Xcheck:jni -Djava.library.path=$<TARGET_FILE_DIR:nve_android_shell> -cp "${NVE_JVM_CLASSES}")
+    set(_nv_java -Xcheck:jni -Djava.library.path=$<TARGET_FILE_DIR:nv_android_shell> -cp "${NV_JVM_CLASSES}")
     add_test(NAME android_scene_jni_test
-      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.android.jni.SceneJniTest "${NVE_FIXTURES}"
-        $<TARGET_FILE:nve_mock_hot_v1> $<TARGET_FILE:nve_mock_hot_v2> $<TARGET_FILE:nve_mock_bad_iface>)
-    set(_nve_event_log "${CMAKE_CURRENT_BINARY_DIR}/mock_events.log")
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.SceneJniTest "${NV_FIXTURES}"
+        $<TARGET_FILE:nv_mock_hot_v1> $<TARGET_FILE:nv_mock_hot_v2> $<TARGET_FILE:nv_mock_bad_iface>)
+    set(_nv_event_log "${CMAKE_CURRENT_BINARY_DIR}/mock_events.log")
     add_test(NAME android_events_jni_test
-      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.android.jni.EventsJniTest "${NVE_FIXTURES}"
-        $<TARGET_FILE:nve_mock_showcase> "${_nve_event_log}" $<TARGET_FILE:nve_mock_layout_only>)
-    set_tests_properties(android_events_jni_test PROPERTIES ENVIRONMENT "NVE_MOCK_EVENT_LOG=${_nve_event_log}")
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.EventsJniTest "${NV_FIXTURES}"
+        $<TARGET_FILE:nv_mock_showcase> "${_nv_event_log}" $<TARGET_FILE:nv_mock_layout_only>)
+    set_tests_properties(android_events_jni_test PROPERTIES ENVIRONMENT "NV_MOCK_EVENT_LOG=${_nv_event_log}")
     add_test(NAME android_pair_jni_test
-      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.android.jni.PairJniTest "${NVE_FIXTURES}")
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.PairJniTest "${NV_FIXTURES}")
     add_test(NAME android_image_cache_jni_test
-      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.modules.image.ImageCacheJniTest)
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.modules.image.ImageCacheJniTest)
     set_tests_properties(
       android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test
       PROPERTIES TIMEOUT 60)
 
-    # Direct-FFI Kotlin JNI suite against live `libnve_runtime` v8 (`-Xcheck:jni`).
-    add_library(nve_mock_direct_ffi MODULE tests/mock_direct_ffi_app.cpp)
-    target_include_directories(nve_mock_direct_ffi PRIVATE
-      "${NVE_REPO_ROOT}/packages/core/host-cxx/include"
-      ${_nve_direct_module_includes}
+    # Direct-FFI Kotlin JNI suite against live `libnv_runtime` v8 (`-Xcheck:jni`).
+    add_library(nv_mock_direct_ffi MODULE tests/mock_direct_ffi_app.cpp)
+    target_include_directories(nv_mock_direct_ffi PRIVATE
+      "${NV_REPO_ROOT}/packages/core/host-cxx/include"
+      ${_nv_direct_module_includes}
     )
-    target_compile_options(nve_mock_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
-    add_dependencies(nve_mock_direct_ffi nve_runtime)
+    target_compile_options(nv_mock_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+    add_dependencies(nv_mock_direct_ffi nv_runtime)
 
-    find_program(NVE_KOTLINC kotlinc)
-    if(NVE_KOTLINC)
-      file(REAL_PATH "${NVE_KOTLINC}" _nve_kotlinc_real)
-      get_filename_component(_nve_kotlinc_bin "${_nve_kotlinc_real}" DIRECTORY)
-      get_filename_component(_nve_kotlin_home "${_nve_kotlinc_bin}" DIRECTORY)
-      find_file(NVE_KOTLIN_STDLIB_JAR kotlin-stdlib.jar
-        HINTS "${_nve_kotlin_home}/lib" "${_nve_kotlin_home}/libexec/lib"
+    find_program(NV_KOTLINC kotlinc)
+    if(NV_KOTLINC)
+      file(REAL_PATH "${NV_KOTLINC}" _nv_kotlinc_real)
+      get_filename_component(_nv_kotlinc_bin "${_nv_kotlinc_real}" DIRECTORY)
+      get_filename_component(_nv_kotlin_home "${_nv_kotlinc_bin}" DIRECTORY)
+      find_file(NV_KOTLIN_STDLIB_JAR kotlin-stdlib.jar
+        HINTS "${_nv_kotlin_home}/lib" "${_nv_kotlin_home}/libexec/lib"
         NO_DEFAULT_PATH)
-      if(NVE_KOTLIN_STDLIB_JAR)
-        set(_nve_kotlin_direct_sources
-          "${NVE_REPO_ROOT}/packages/modules/app-scene/android/src/main/kotlin/dev/nve/hybrid/AppSceneHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/camera/android/src/main/kotlin/dev/nve/hybrid/CameraHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/filesystem/android/src/main/kotlin/dev/nve/hybrid/FilesystemHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/secure-store/android/src/main/kotlin/dev/nve/hybrid/SecureStoreHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/kotlin/dev/nve/hybrid/LinkingHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/system-env/android/src/main/kotlin/dev/nve/hybrid/SystemEnvHybridSpec.generated.kt"
-          "${NVE_REPO_ROOT}/packages/modules/haptics/android/src/main/kotlin/dev/nve/hybrid/HapticsHybridSpec.generated.kt"
-          "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/dev/nve/android/jni/DirectFfiJniTest.kt"
+      if(NV_KOTLIN_STDLIB_JAR)
+        set(_nv_kotlin_direct_sources
+          "${NV_REPO_ROOT}/packages/modules/app-scene/android/src/main/kotlin/io/github/nativeview/hybrid/AppSceneHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/camera/android/src/main/kotlin/io/github/nativeview/hybrid/CameraHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/clipboard/android/src/main/kotlin/io/github/nativeview/hybrid/ClipboardHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/filesystem/android/src/main/kotlin/io/github/nativeview/hybrid/FilesystemHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/secure-store/android/src/main/kotlin/io/github/nativeview/hybrid/SecureStoreHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/linking/android/src/main/kotlin/io/github/nativeview/hybrid/LinkingHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/system-env/android/src/main/kotlin/io/github/nativeview/hybrid/SystemEnvHybridSpec.generated.kt"
+          "${NV_REPO_ROOT}/packages/modules/haptics/android/src/main/kotlin/io/github/nativeview/hybrid/HapticsHybridSpec.generated.kt"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectFfiJniTest.kt"
         )
-        set(NVE_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nve-direct-ffi-jni-test.jar")
+        set(NV_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nv-direct-ffi-jni-test.jar")
         add_custom_command(
-          OUTPUT "${NVE_KOTLIN_JAR}"
-          COMMAND "${NVE_KOTLINC}" -jvm-target 11 -cp "${NVE_JVM_CLASSES}" ${_nve_kotlin_direct_sources} -d "${NVE_KOTLIN_JAR}"
-          DEPENDS nve_jvm_suites ${_nve_kotlin_direct_sources}
+          OUTPUT "${NV_KOTLIN_JAR}"
+          COMMAND "${NV_KOTLINC}" -jvm-target 11 -cp "${NV_JVM_CLASSES}" ${_nv_kotlin_direct_sources} -d "${NV_KOTLIN_JAR}"
+          DEPENDS nv_jvm_suites ${_nv_kotlin_direct_sources}
           COMMENT "Compiling the Kotlin Direct-FFI JNI suite"
           VERBATIM)
-        add_custom_target(nve_kotlin_direct_ffi_suite ALL DEPENDS "${NVE_KOTLIN_JAR}")
+        add_custom_target(nv_kotlin_direct_ffi_suite ALL DEPENDS "${NV_KOTLIN_JAR}")
         if(WIN32)
-          set(_nve_cp_sep ";")
+          set(_nv_cp_sep ";")
         else()
-          set(_nve_cp_sep ":")
+          set(_nv_cp_sep ":")
         endif()
         add_test(NAME android_direct_ffi_jni_test
           COMMAND "${Java_JAVA_EXECUTABLE}" -Xcheck:jni
-            -Djava.library.path=$<TARGET_FILE_DIR:nve_android_shell>
-            -cp "${NVE_KOTLIN_JAR}${_nve_cp_sep}${NVE_JVM_CLASSES}${_nve_cp_sep}${NVE_KOTLIN_STDLIB_JAR}"
-            dev.nve.android.jni.DirectFfiJniTestKt
-            $<TARGET_FILE:nve_mock_direct_ffi>)
+            -Djava.library.path=$<TARGET_FILE_DIR:nv_android_shell>
+            -cp "${NV_KOTLIN_JAR}${_nv_cp_sep}${NV_JVM_CLASSES}${_nv_cp_sep}${NV_KOTLIN_STDLIB_JAR}"
+            io.github.nativeview.android.jni.DirectFfiJniTestKt
+            $<TARGET_FILE:nv_mock_direct_ffi>)
         set_tests_properties(android_direct_ffi_jni_test PROPERTIES TIMEOUT 60)
       endif()
     endif()

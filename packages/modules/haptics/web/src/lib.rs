@@ -1,10 +1,10 @@
-//! Browser `wasm32` leaf provider for `nve-haptics` (`NVE_MOD_HAPTICS_SERVICE_ID`) via
+//! Browser `wasm32` leaf provider for `nativeview-haptics` (`NV_MOD_HAPTICS_SERVICE_ID`) via
 //! `navigator.vibrate`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_abi::NveModStatus;
-use nve_haptics::{HapticsBackend, ImpactStyle, NotificationHaptic};
+use nativeview_abi::NvModStatus;
+use nativeview_haptics::{HapticsBackend, ImpactStyle, NotificationHaptic};
 
 /// Static vibration pattern (in milliseconds) for selection tick feedback.
 pub const SELECTION_PATTERN_MS: &[u32] = &[6];
@@ -40,33 +40,33 @@ impl WebHaptics {
         Self
     }
 
-    fn trigger_pattern(pattern: &[u32]) -> Result<(), NveModStatus> {
+    fn trigger_pattern(pattern: &[u32]) -> Result<(), NvModStatus> {
         #[cfg(target_arch = "wasm32")]
         {
             if wasm_impl::vibrate(pattern) {
                 Ok(())
             } else {
-                Err(NveModStatus::Unsupported)
+                Err(NvModStatus::Unsupported)
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = pattern;
-            Err(NveModStatus::Unsupported)
+            Err(NvModStatus::Unsupported)
         }
     }
 }
 
 impl HapticsBackend for WebHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus> {
         Self::trigger_pattern(impact_pattern_ms(style))
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus> {
         Self::trigger_pattern(notification_pattern_ms(kind))
     }
 
-    fn selection(&self) -> Result<(), NveModStatus> {
+    fn selection(&self) -> Result<(), NvModStatus> {
         Self::trigger_pattern(SELECTION_PATTERN_MS)
     }
 }
@@ -76,7 +76,7 @@ mod wasm_impl {
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(inline_js = "
-export function nve_web_vibrate(pattern) {
+export function nv_web_vibrate(pattern) {
   try {
     if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
     return Boolean(navigator.vibrate(Array.from(pattern)));
@@ -86,10 +86,10 @@ export function nve_web_vibrate(pattern) {
 }
 ")]
     extern "C" {
-        fn nve_web_vibrate(pattern: &[u32]) -> bool;
+        fn nv_web_vibrate(pattern: &[u32]) -> bool;
     }
 
     pub(super) fn vibrate(pattern: &[u32]) -> bool {
-        nve_web_vibrate(pattern)
+        nv_web_vibrate(pattern)
     }
 }

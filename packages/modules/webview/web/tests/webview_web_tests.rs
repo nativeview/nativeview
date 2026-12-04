@@ -1,4 +1,4 @@
-//! Unit & integration tests for `nve-webview-web`: SSR bootstrap emission, zero-reload `commit_node`,
+//! Unit & integration tests for `nativeview-webview-web`: SSR bootstrap emission, zero-reload `commit_node`,
 //! SSR `src` adoption, URL rejection, sandbox/unmounted status codes, `on_surface_teardown`, and
 //! multi-surface isolation (`[INV:web-multi-surface-isolation]`).
 
@@ -6,12 +6,12 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
-use nve_backend_web::{WebBackend, WebStoreRenderer};
-use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_webview::{WebView, WebViewAsyncBackend, WebViewBackend, WebViewConfig};
-use nve_webview_web::{should_apply_iframe_src, WebWebView, WEBVIEW_SANDBOX_ATTR};
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_backend_web::{WebBackend, WebStoreRenderer};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_webview::{WebView, WebViewAsyncBackend, WebViewBackend, WebViewConfig};
+use nativeview_webview_web::{should_apply_iframe_src, WebWebView, WEBVIEW_SANDBOX_ATTR};
 
 unsafe extern "C" fn count_events_cb(
     sink_ctx: *mut c_void,
@@ -27,7 +27,7 @@ unsafe extern "C" fn count_events_cb(
         let counter = unsafe { &*(sink_ctx as *const AtomicUsize) };
         counter.fetch_add(1, Ordering::Relaxed);
     }
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 #[test]
@@ -42,13 +42,13 @@ fn ssr_emits_sandbox_and_initial_url_only_when_session_zero_and_commit_never_wri
     tx.edit::<WebView>(n_ssr)
         .session_id(0)
         .scrollable(false)
-        .initial_url("https://nve.dev/embed");
+        .initial_url("https://nv.dev/embed");
     tx.edit::<WebView>(n_bad)
         .session_id(0)
         .initial_url("javascript:alert(1)");
     tx.edit::<WebView>(n_live)
         .session_id(7)
-        .initial_url("https://nve.dev/should-not-appear-in-ssr");
+        .initial_url("https://nv.dev/should-not-appear-in-ssr");
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -58,11 +58,11 @@ fn ssr_emits_sandbox_and_initial_url_only_when_session_zero_and_commit_never_wri
 
     assert!(html.contains(&format!("sandbox=\"{WEBVIEW_SANDBOX_ATTR}\"")));
     assert!(html.contains("referrerpolicy=\"no-referrer\""));
-    assert!(html.contains("src=\"https://nve.dev/embed\""));
+    assert!(html.contains("src=\"https://nv.dev/embed\""));
     assert!(html.contains("scrolling=\"no\""));
     assert!(!html.contains("javascript:alert"));
     assert!(!html.contains("should-not-appear-in-ssr"));
-    assert!(html.contains("data-nve-webview-session=\"7\""));
+    assert!(html.contains("data-nv-webview-session=\"7\""));
 
     // Mirror commit: `commit_node` MUST NEVER call `ctx.set_attr(node, "src", ...)`!
     let mut renderer = WebStoreRenderer::new().with_table_system(webview.table_system());
@@ -78,13 +78,13 @@ fn ssr_emits_sandbox_and_initial_url_only_when_session_zero_and_commit_never_wri
 
 #[test]
 fn ssr_src_adoption_skips_redundant_writes() {
-    assert!(!should_apply_iframe_src(Some("https://nve.dev/docs"), "https://nve.dev/docs"));
+    assert!(!should_apply_iframe_src(Some("https://nv.dev/docs"), "https://nv.dev/docs"));
     assert!(!should_apply_iframe_src(None, ""));
-    assert!(!should_apply_iframe_src(Some("https://nve.dev/docs"), ""));
-    assert!(should_apply_iframe_src(None, "https://nve.dev/docs"));
+    assert!(!should_apply_iframe_src(Some("https://nv.dev/docs"), ""));
+    assert!(should_apply_iframe_src(None, "https://nv.dev/docs"));
     assert!(should_apply_iframe_src(
-        Some("https://nve.dev/old"),
-        "https://nve.dev/new"
+        Some("https://nv.dev/old"),
+        "https://nv.dev/new"
     ));
 }
 
@@ -115,7 +115,7 @@ fn web_webview_sandbox_errors_url_rejection_teardown_and_multi_surface_isolation
                 user_agent: None,
             },
         ),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
 
     let sid1 = wv1
@@ -154,20 +154,20 @@ fn web_webview_sandbox_errors_url_rejection_teardown_and_multi_surface_isolation
 
     assert_eq!(
         wv1.navigate(s1, sid1, "vbscript:msgbox(1)"),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
     assert_eq!(
         wv1.navigate(s1, sid1, "//evil.example/x"),
-        Err(NveModStatus::InvalidArg)
+        Err(NvModStatus::InvalidArg)
     );
 
     // Unmounted session returns explicit NotFound for post_message, history ops, and evaluate_script.
     assert_eq!(
         wv1.post_message(s1, sid1, "hello"),
-        Err(NveModStatus::NotFound)
+        Err(NvModStatus::NotFound)
     );
-    assert_eq!(wv1.go_back(s1, sid1), Err(NveModStatus::NotFound));
-    assert_eq!(wv1.go_forward(s1, sid1), Err(NveModStatus::NotFound));
+    assert_eq!(wv1.go_back(s1, sid1), Err(NvModStatus::NotFound));
+    assert_eq!(wv1.go_forward(s1, sid1), Err(NvModStatus::NotFound));
     let eval_res = Arc::new(Mutex::new(None));
     let eval_cb = Arc::clone(&eval_res);
     wv1.evaluate_script(
@@ -178,7 +178,7 @@ fn web_webview_sandbox_errors_url_rejection_teardown_and_multi_surface_isolation
     );
     assert_eq!(
         eval_res.lock().expect("lock").take(),
-        Some(Err(NveModStatus::NotFound))
+        Some(Err(NvModStatus::NotFound))
     );
 
     // Mount session on NodeId::ROOT: 1-to-1 lock blocks a rival node, post_message succeeds, and
@@ -193,8 +193,8 @@ fn web_webview_sandbox_errors_url_rejection_teardown_and_multi_surface_isolation
     assert!(wv1.registry().attach_node(n2, sid1).is_none());
     assert!(wv1.navigation_state(s1, sid1).expect("nav").attached);
     assert_eq!(wv1.post_message(s1, sid1, "hello"), Ok(()));
-    assert_eq!(wv1.go_back(s1, sid1), Err(NveModStatus::PermissionDenied));
-    assert_eq!(wv1.go_forward(s1, sid1), Err(NveModStatus::PermissionDenied));
+    assert_eq!(wv1.go_back(s1, sid1), Err(NvModStatus::PermissionDenied));
+    assert_eq!(wv1.go_forward(s1, sid1), Err(NvModStatus::PermissionDenied));
     let eval_cb2 = Arc::clone(&eval_res);
     wv1.evaluate_script(
         s1,
@@ -204,13 +204,13 @@ fn web_webview_sandbox_errors_url_rejection_teardown_and_multi_surface_isolation
     );
     assert_eq!(
         eval_res.lock().expect("lock").take(),
-        Some(Err(NveModStatus::PermissionDenied))
+        Some(Err(NvModStatus::PermissionDenied))
     );
 
     // Surface teardown on wv1 closes only s1's session, leaving s2 on wv1 and s1 on wv2 untouched!
     wv1.on_surface_teardown(s1);
     assert_eq!(wv1.session_count(), 1);
-    assert_eq!(wv1.current_url(s1, sid1), Err(NveModStatus::NotFound));
+    assert_eq!(wv1.current_url(s1, sid1), Err(NvModStatus::NotFound));
     assert_eq!(
         wv1.current_url(s2, sid1_other_surface).expect("s2 alive"),
         "https://example.com/b"
@@ -225,7 +225,7 @@ fn web_webview_sandbox_errors_url_rejection_teardown_and_multi_surface_isolation
 #[test]
 fn web_webview_no_premature_load_start_null_owner_suppressed_and_node_switch_detach() {
     let event_count = Box::new(AtomicUsize::new(0));
-    let sink = NveDirectEventSink {
+    let sink = NvDirectEventSink {
         sink_ctx: (&*event_count as *const AtomicUsize) as *mut c_void,
         emit_fn: Some(count_events_cb),
     };

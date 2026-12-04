@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-mdx`: `compile_document`, `SearchIndex::encode`,
+//! Criterion benchmarks for `nativeview-mdx`: `compile_document`, `SearchIndex::encode`,
 //! `SearchIndex::decode`, `SearchIndex::query`, and warm `SearchIndex::query_refs_into`.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,7 +9,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_mdx::{
+    use nativeview_mdx::{
         CompileOptions, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
         compile_document, compile_site,
     };
@@ -23,7 +23,7 @@ badge: v2
 
 # CommandBuffer Architecture
 
-Welcome to **{frontmatter.title}**. See [Routing](/guides/routing) and `NveSceneView`.
+Welcome to **{frontmatter.title}**. See [Routing](/guides/routing) and `NvSceneView`.
 
 ## Binary Scene Layout
 
@@ -52,7 +52,7 @@ Cross FFI boundaries via flat binary scenes only.
             src.insert(
                 format!("guides/page-{i:03}.mdx"),
                 format!(
-                    "---\ntitle: Rendering Pipeline Module {i}\n---\n# Rendering Pipeline Module {i}\n\n## CommandBuffer Layout {i}\n\nUses `SurfaceOrchestrator`, `QuantumLayout`, and `NveSceneView` for batching frame {i}.\n"
+                    "---\ntitle: Rendering Pipeline Module {i}\n---\n# Rendering Pipeline Module {i}\n\n## CommandBuffer Layout {i}\n\nUses `SurfaceOrchestrator`, `QuantumLayout`, and `NvSceneView` for batching frame {i}.\n"
                 ),
             );
         }

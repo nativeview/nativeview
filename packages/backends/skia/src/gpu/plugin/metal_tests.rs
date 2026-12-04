@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 use super::super::{
     GpuBackendKind, GpuContextLossReason, GpuSurface, GpuSurfaceBackend, GpuSurfaceConfig,

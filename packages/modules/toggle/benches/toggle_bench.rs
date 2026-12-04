@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-toggle`: sparse `NodeStore` row writes and O(1) reads.
+//! Criterion micro-benchmarks for `nativeview-toggle`: sparse `NodeStore` row writes and O(1) reads.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,8 +8,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-    use nve_toggle::Toggle;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_toggle::Toggle;
 
     fn bench_toggle_hot_paths(c: &mut Criterion) {
         let mut store = NodeStore::new();

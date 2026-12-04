@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-text-input-web`: `TextInputWebSystem` SSR emission across
+//! Criterion micro-benchmarks for `nativeview-text-input-web`: `TextInputWebSystem` SSR emission across
 //! 32 `<input>` / `<textarea>` nodes and `InputSyncTracker` / `ImeCompositionGuard` hot paths.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_text_input::{AutofillHint, InputKind, InputMode, TextInput};
-    use nve_text_input_web::{ImeCompositionGuard, InputSyncTracker, TextInputWebSystem};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_text_input::{AutofillHint, InputKind, InputMode, TextInput};
+    use nativeview_text_input_web::{ImeCompositionGuard, InputSyncTracker, TextInputWebSystem};
 
     fn bench_text_input_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

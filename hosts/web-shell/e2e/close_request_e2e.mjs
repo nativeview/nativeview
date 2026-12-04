@@ -7,7 +7,7 @@
  *    app saw the close (the next trigger press opens it again).
  * 2. Non-escapable `Popover` (`ks-sticky-popover`, `close_on_escape: false`) is
  *    `popover="manual"`: a real `Escape` keeps it open.
- * 3. Its outside press still light-dismisses it (Web overlay runtime, `data-nve-light-dismiss`),
+ * 3. Its outside press still light-dismisses it (Web overlay runtime, `data-nv-light-dismiss`),
  *    and a press on its own trigger closes it exactly once (no dismiss-then-reopen).
  * 4. A backdrop-but-not-Escape `Dialog` (`ks-sticky-dialog`) renders `closedby="none"` derived from
  *    its flags (`OverlaySpec::html_closed_by`): a real `Escape` keeps it open, a real backdrop
@@ -49,10 +49,10 @@ export async function runCloseRequestSuite({ cdp, evalJs, waitForCondition, clic
   await expectMode("ks-sticky-popover", "manual");
   const lightDismissAnchor = await evalJs(
     cdp,
-    `${q("ks-sticky-popover-content")}?.getAttribute('data-nve-light-dismiss')`
+    `${q("ks-sticky-popover-content")}?.getAttribute('data-nv-light-dismiss')`
   );
   if (lightDismissAnchor !== "ks-sticky-popover-trigger") {
-    throw new Error(`sticky popover data-nve-light-dismiss="${lightDismissAnchor}"`);
+    throw new Error(`sticky popover data-nv-light-dismiss="${lightDismissAnchor}"`);
   }
   await escape();
   await settle();
@@ -112,9 +112,9 @@ export async function runCloseRequestSuite({ cdp, evalJs, waitForCondition, clic
     await waitForCondition(cdp, "sticky dialog open", `() => ${dlgOpen} && ${dlg}.matches(':modal')`);
   };
   await openDialog();
-  const attrs = await evalJs(cdp, `[${dlg}.getAttribute('closedby'), ${dlg}.hasAttribute('data-nve-light-dismiss')]`);
+  const attrs = await evalJs(cdp, `[${dlg}.getAttribute('closedby'), ${dlg}.hasAttribute('data-nv-light-dismiss')]`);
   if (attrs[0] !== "none" || attrs[1] !== true) {
-    throw new Error(`sticky dialog closedby="${attrs[0]}", data-nve-light-dismiss=${attrs[1]}`);
+    throw new Error(`sticky dialog closedby="${attrs[0]}", data-nv-light-dismiss=${attrs[1]}`);
   }
   await escape();
   await settle();

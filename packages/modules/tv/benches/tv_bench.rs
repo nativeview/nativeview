@@ -6,7 +6,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_tv::{
+use nativeview_tv::{
     FocusDirection, NodeId, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
     TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key,
 };

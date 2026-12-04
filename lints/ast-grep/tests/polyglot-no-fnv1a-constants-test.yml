@@ -3,7 +3,7 @@ valid:
   - |
     const XXH64_PRIME1: u64 = 0x9E37_79B1_85EB_CA87;
   - |
-    const MAGIC: u32 = 0x3145_564E;
+    const MAGIC: u32 = 0x3130_564E;
   - |
     // Historical comment: 0xcbf29ce484222325 14695981039346656037
     const DOC: &str = "0x811c9dc5";
@@ -168,7 +168,7 @@ invalid:
 id: no-fnv1a-constants-dart
 valid:
   - |
-    const int magic = 0x3145564E;
+    const int magic = 0x3130564E;
   - |
     // 0xcbf29ce484222325
     const String s = '0x811c9dc5';

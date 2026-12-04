@@ -7,13 +7,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use nve_media_fit::ImageFit;
+use nativeview_media_fit::ImageFit;
 
 use super::cache_state::ImageCacheCore;
 use super::clock::{ImageCacheClock, MonotonicClock};
 use super::data_uri::{decode_bytes_with_fit, decode_image_uri_with_fit};
 use super::{DecodeGeneration, ImageKeyHash};
-use nve_store::lru::IdentityU64BuildHasher;
+use nativeview_store::lru::IdentityU64BuildHasher;
 
 /// Maximum pending off-thread decode requests; when full, the oldest `frame_epoch` request
 /// (queued or incoming) is dropped, so scrolling back immediately re-enqueues it.
@@ -218,7 +218,7 @@ impl ImageDecoderPool {
         for idx in 0..worker_count {
             let worker_core = Arc::clone(core);
             if let Ok(handle) = thread::Builder::new()
-                .name(format!("nve-img-decode-{idx}"))
+                .name(format!("nv-img-decode-{idx}"))
                 .spawn(move || worker_loop(worker_core))
             {
                 handles.push(handle);

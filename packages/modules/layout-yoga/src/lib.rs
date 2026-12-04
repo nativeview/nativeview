@@ -11,22 +11,22 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 mod ffi;
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 mod measure;
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 mod measure_root;
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 mod overlay_sync;
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 mod real;
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 mod sync;
 
 use std::fmt;
 
-/// Error returned by [`YogaLayoutEngine::new`] when `nve-layout-yoga` was compiled without
+/// Error returned by [`YogaLayoutEngine::new`] when `nativeview-layout-yoga` was compiled without
 /// `RN_REACT_COMMON_DIR` pointing to a React Native `ReactCommon/yoga` checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YogaUnavailableError {
@@ -36,11 +36,11 @@ pub struct YogaUnavailableError {
 impl YogaUnavailableError {
     pub const fn new() -> Self {
         Self {
-            message: "React Native Yoga was not compiled into nve-layout-yoga; set RN_REACT_COMMON_DIR=/path/to/react-native/packages/react-native/ReactCommon and rebuild",
+            message: "React Native Yoga was not compiled into nativeview-layout-yoga; set RN_REACT_COMMON_DIR=/path/to/react-native/packages/react-native/ReactCommon and rebuild",
         }
     }
 
-    #[cfg(nve_has_rn_yoga)]
+    #[cfg(nv_has_rn_yoga)]
     pub(crate) const fn with_message(message: &'static str) -> Self {
         Self { message }
     }
@@ -64,15 +64,15 @@ impl fmt::Display for YogaUnavailableError {
 
 impl std::error::Error for YogaUnavailableError {}
 
-#[cfg(not(nve_has_rn_yoga))]
+#[cfg(not(nv_has_rn_yoga))]
 mod unavailable_impl {
     use std::sync::Arc;
 
-    use nve_engine::{LayoutRect, Viewport};
-    use nve_layout::{
+    use nativeview_engine::{LayoutRect, Viewport};
+    use nativeview_layout::{
         SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
     };
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     use crate::YogaUnavailableError;
 
@@ -151,15 +151,15 @@ mod unavailable_impl {
     }
 }
 
-#[cfg(nve_has_rn_yoga)]
+#[cfg(nv_has_rn_yoga)]
 pub use real::YogaLayoutEngine;
-#[cfg(not(nve_has_rn_yoga))]
+#[cfg(not(nv_has_rn_yoga))]
 pub use unavailable_impl::YogaLayoutEngine;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_layout::StoreLayoutEngine;
+    use nativeview_layout::StoreLayoutEngine;
 
     #[test]
     fn availability_matches_constructor() {

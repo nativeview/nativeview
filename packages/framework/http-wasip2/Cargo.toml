@@ -1,13 +1,13 @@
 [package]
-name = "nve-http-wasip2"
+name = "nativeview-http-wasip2"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Thin wasi:http/incoming-handler edge/serverless adapter and compact wasi:io/poll reactor for nve-server."
+description = "Thin wasi:http/incoming-handler edge/serverless adapter and compact wasi:io/poll reactor for nativeview-server."
 
 [dependencies]
-nve-rpc = { workspace = true }
-nve-server = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-server = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }
 
@@ -23,7 +23,7 @@ name = "http_wasip2_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

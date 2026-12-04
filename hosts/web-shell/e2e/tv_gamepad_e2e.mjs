@@ -1,7 +1,7 @@
 /**
  * Live Chrome CDP E2E suite for:
- *   A. Kitchen Sink TV D-Pad Dogfood (`?tv=1` + live `#nve-tv-toggle`, real `data-nve-focus-group`
- *      shelves, `data-nve-next-right` directional hints, text-input safety, zero-leak uninstall)
+ *   A. Kitchen Sink TV D-Pad Dogfood (`?tv=1` + live `#nv-tv-toggle`, real `data-nv-focus-group`
+ *      shelves, `data-nv-next-right` directional hints, text-input safety, zero-leak uninstall)
  *   B. Live Gamepad E2E via injected Standard Gamepad `navigator.getGamepads()` harness
  *      (D-Pad 12..15, A=0, B=1, LB/RB=4/5, left stick axes 0/1 deadzone + strong tilt + hold-repeat,
  *      modal dialog trapping + B dismissal, and zero polling / zero leaks after disable & disconnect)
@@ -176,21 +176,21 @@ export async function runTvGamepadE2eSuite({
     cdp,
     "Kitchen Sink mounted with TV D-Pad mode active via ?tv=1",
     () =>
-      window.__nveController?.app_name === "KitchenSinkApp" &&
-      window.__nveController?.tv_mode_enabled?.() === true &&
-      document.getElementById("app")?.getAttribute("data-nve-tv-mode") === "1" &&
-      document.getElementById("nve-tv-toggle")?.dataset.active === "true"
+      window.__nvController?.app_name === "KitchenSinkApp" &&
+      window.__nvController?.tv_mode_enabled?.() === true &&
+      document.getElementById("app")?.getAttribute("data-nv-tv-mode") === "1" &&
+      document.getElementById("nv-tv-toggle")?.dataset.active === "true"
   );
 
-  // Verify real NVE HtmlDataAttrs rendered shelves & directional hints into the DOM.
+  // Verify real NV HtmlDataAttrs rendered shelves & directional hints into the DOM.
   const domHints = await evalJs(
     cdp,
     `({
-      toolbar: Boolean(document.querySelector('[data-testid="ks-toolbar"][data-nve-focus-group="ks-toolbar"]')),
-      sidebar: Boolean(document.querySelector('[data-testid="ks-desktop-sidebar"][data-nve-focus-group="ks-sidebar"]')),
-      counterShelf: Boolean(document.querySelector('[data-nve-focus-group="ks-counter-shelf"]')),
-      buttonsShelf: Boolean(document.querySelector('[data-nve-focus-group="ks-buttons-shelf"]')),
-      nextRight: document.getElementById("ks-nav-overview")?.getAttribute("data-nve-next-right") || "",
+      toolbar: Boolean(document.querySelector('[data-testid="ks-toolbar"][data-nv-focus-group="ks-toolbar"]')),
+      sidebar: Boolean(document.querySelector('[data-testid="ks-desktop-sidebar"][data-nv-focus-group="ks-sidebar"]')),
+      counterShelf: Boolean(document.querySelector('[data-nv-focus-group="ks-counter-shelf"]')),
+      buttonsShelf: Boolean(document.querySelector('[data-nv-focus-group="ks-buttons-shelf"]')),
+      nextRight: document.getElementById("ks-nav-overview")?.getAttribute("data-nv-next-right") || "",
     })`
   );
   assert(
@@ -202,7 +202,7 @@ export async function runTvGamepadE2eSuite({
     `Kitchen Sink missing real TV shelf/hint attributes: ${JSON.stringify(domHints)}`
   );
 
-  // Focus sidebar Overview item -> trusted CDP ArrowRight follows `data-nve-next-right` to `#ks-counter-inc`.
+  // Focus sidebar Overview item -> trusted CDP ArrowRight follows `data-nv-next-right` to `#ks-counter-inc`.
   await evalJs(cdp, `document.getElementById("ks-nav-overview").focus()`);
   await pressKey(cdp, { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
   assert((await activeTid()) === "ks-counter-inc", `Expected ArrowRight -> ks-counter-inc, got ${await activeTid()}`);
@@ -225,17 +225,17 @@ export async function runTvGamepadE2eSuite({
     cdp,
     `({
       tag: document.activeElement?.tagName || "",
-      nveId: document.activeElement?.getAttribute("data-nve-id") || "",
+      nvId: document.activeElement?.getAttribute("data-nv-id") || "",
       tid: document.activeElement?.getAttribute("data-testid") || document.activeElement?.id || "",
       text: (document.activeElement?.textContent || "").trim(),
       disabled: Boolean(document.activeElement?.matches?.(":disabled")),
-      inButtonsShelf: Boolean(document.activeElement?.closest('[data-nve-focus-group="ks-buttons-shelf"]')),
+      inButtonsShelf: Boolean(document.activeElement?.closest('[data-nv-focus-group="ks-buttons-shelf"]')),
     })`
   );
   assert(
     belowCounter.inButtonsShelf &&
       belowCounter.tag === "BUTTON" &&
-      belowCounter.nveId.length > 0 &&
+      belowCounter.nvId.length > 0 &&
       belowCounter.text.length > 0 &&
       !belowCounter.disabled &&
       belowCounter.tid !== "ks-counter-reset" &&
@@ -328,14 +328,14 @@ export async function runTvGamepadE2eSuite({
   );
 
   // Live topbar toggle OFF -> releases WebTvController cleanly (zero Rc leak) and stops intercepting ArrowRight.
-  await clickElement(cdp, `document.getElementById("nve-tv-toggle")`, "Toggle TV D-Pad OFF");
+  await clickElement(cdp, `document.getElementById("nv-tv-toggle")`, "Toggle TV D-Pad OFF");
   await waitForCondition(
     cdp,
     "TV mode disabled and controller freed",
     () =>
-      window.__nveController.tv_mode_enabled() === false &&
-      window.__nveController.tv_controller_released() === true &&
-      document.getElementById("nve-tv-toggle")?.dataset.active === "false"
+      window.__nvController.tv_mode_enabled() === false &&
+      window.__nvController.tv_controller_released() === true &&
+      document.getElementById("nv-tv-toggle")?.dataset.active === "false"
   );
   await evalJs(cdp, `document.getElementById("ks-nav-overview").focus()`);
   await pressKey(cdp, { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
@@ -345,11 +345,11 @@ export async function runTvGamepadE2eSuite({
   );
 
   // Toggle TV D-Pad back ON for live Gamepad E2E!
-  await clickElement(cdp, `document.getElementById("nve-tv-toggle")`, "Toggle TV D-Pad ON");
+  await clickElement(cdp, `document.getElementById("nv-tv-toggle")`, "Toggle TV D-Pad ON");
   await waitForCondition(
     cdp,
     "TV mode re-enabled via live toggle",
-    () => window.__nveController.tv_mode_enabled() === true
+    () => window.__nvController.tv_mode_enabled() === true
   );
   console.log("    PASS Kitchen Sink TV Dogfood (?tv=1, shelves, next-right, Enter, text-input blur, live toggle + 0-leak uninstall)");
 
@@ -536,9 +536,9 @@ export async function runTvGamepadE2eSuite({
 
     // 7. Cleanup verification: disable TV mode -> rAF stops immediately (0 polls), controller freed,
     //    and `gamepadconnected` does NOT restart polling while disabled!
-    await evalJs(cdp, `window.__nveController.set_tv_mode(false)`);
+    await evalJs(cdp, `window.__nvController.set_tv_mode(false)`);
     assert(
-      await evalJs(cdp, `window.__nveController.tv_controller_released() === true`),
+      await evalJs(cdp, `window.__nvController.tv_controller_released() === true`),
       "Expected WebTvController freed on disable"
     );
     await nextFrames(cdp, evalJs, 2);
@@ -552,7 +552,7 @@ export async function runTvGamepadE2eSuite({
     );
 
     // Re-enable -> disconnect pad -> verify zero idle CPU polling when disconnected.
-    await evalJs(cdp, `window.__nveController.set_tv_mode(true)`);
+    await evalJs(cdp, `window.__nvController.set_tv_mode(true)`);
     await nextFrames(cdp, evalJs, 2);
     await evalJs(cdp, `window.__mockGamepad.disconnect()`);
     await nextFrames(cdp, evalJs, 2);
@@ -608,12 +608,12 @@ export async function runTvGamepadE2eSuite({
       cdp,
       "Kitchen Sink auto-detected Tizen platform and registered keys",
       () =>
-        window.__nveController?.app_name === "KitchenSinkApp" &&
-        window.__nveController?.tv_mode_enabled?.() === true &&
-        window.__nveController?.tv_platform?.() === "Tizen" &&
+        window.__nvController?.app_name === "KitchenSinkApp" &&
+        window.__nvController?.tv_mode_enabled?.() === true &&
+        window.__nvController?.tv_platform?.() === "Tizen" &&
         (window.__tizenRegisteredKeys?.length || 0) === 28
     );
-    await evalJs(cdp, `window.__nveController.tv_clear_action_log()`);
+    await evalJs(cdp, `window.__nvController.tv_clear_action_log()`);
 
     // Dispatch all Tizen remote legacy keyCodes (`key: "Unidentified"`) and verify real effects + log.
     const tizenMediaAndInfo = [
@@ -627,7 +627,7 @@ export async function runTvGamepadE2eSuite({
     ];
     for (const [keyCode, expectedName] of tizenMediaAndInfo) {
       const res = await sendTvRemoteKey(cdp, evalJs, { key: "Unidentified", keyCode });
-      const last = await evalJs(cdp, `window.__nveController.tv_last_action()`);
+      const last = await evalJs(cdp, `window.__nvController.tv_last_action()`);
       assert(
         res.prevented && last === expectedName,
         `Tizen keyCode ${keyCode} expected ${expectedName} (prevented=true), got last=${last} res=${JSON.stringify(res)}`
@@ -642,7 +642,7 @@ export async function runTvGamepadE2eSuite({
       [406, "ColorBlue"],
     ]) {
       const res = await sendTvRemoteKey(cdp, evalJs, { key: "Unidentified", keyCode });
-      const last = await evalJs(cdp, `window.__nveController.tv_last_action()`);
+      const last = await evalJs(cdp, `window.__nvController.tv_last_action()`);
       assert(res.prevented && last === expectedName, `Tizen color ${keyCode}: got ${last}`);
     }
     await waitForCondition(
@@ -703,7 +703,7 @@ export async function runTvGamepadE2eSuite({
     // Tizen 10182 Exit triggers `tizen.application.getCurrentApplication().exit()`.
     const tizenExit = await sendTvRemoteKey(cdp, evalJs, { key: "Unidentified", keyCode: 10182 });
     const exitCalls = await evalJs(cdp, `window.__tizenExitCalls`);
-    const lastExit = await evalJs(cdp, `window.__nveController.tv_last_action()`);
+    const lastExit = await evalJs(cdp, `window.__nvController.tv_last_action()`);
     assert(
       tizenExit.prevented && lastExit === "Exit" && exitCalls === 1,
       `Tizen 10182 Exit failed: last=${lastExit} exitCalls=${exitCalls} res=${JSON.stringify(tizenExit)}`
@@ -729,11 +729,11 @@ export async function runTvGamepadE2eSuite({
       cdp,
       "Kitchen Sink auto-detected WebOs platform",
       () =>
-        window.__nveController?.app_name === "KitchenSinkApp" &&
-        window.__nveController?.tv_mode_enabled?.() === true &&
-        window.__nveController?.tv_platform?.() === "WebOs"
+        window.__nvController?.app_name === "KitchenSinkApp" &&
+        window.__nvController?.tv_mode_enabled?.() === true &&
+        window.__nvController?.tv_platform?.() === "WebOs"
     );
-    await evalJs(cdp, `window.__nveController.tv_clear_action_log()`);
+    await evalJs(cdp, `window.__nvController.tv_clear_action_log()`);
 
     // webOS ChannelUp (33 / PageUp) & ChannelDown (34 / PageDown).
     const chUp = await sendTvRemoteKey(cdp, evalJs, { key: "PageUp", code: "PageUp", keyCode: 33 });
@@ -761,7 +761,7 @@ export async function runTvGamepadE2eSuite({
       [457, "Info"],
     ]) {
       const res = await sendTvRemoteKey(cdp, evalJs, { key: "Unidentified", keyCode });
-      const last = await evalJs(cdp, `window.__nveController.tv_last_action()`);
+      const last = await evalJs(cdp, `window.__nvController.tv_last_action()`);
       assert(
         res.prevented && last === expectedName,
         `webOS keyCode ${keyCode} expected ${expectedName}, got ${last}`

@@ -1,40 +1,40 @@
-//! Compiles the canonical OS-native capability core(s) for `nve-{{cap}}`.
+//! Compiles the canonical OS-native capability core(s) for `nativeview-{{cap}}`.
 
 fn main() {
-    if !nve_module_build::native_feature_enabled() {
+    if !nativeview_module_build::native_feature_enabled() {
         return;
     }
 {{#apple}}
-    nve_module_build::compile_apple_core(&nve_module_build::AppleCoreConfig {
-        source: "apple/Sources/Nve{{pascal}}AppleCore/nve_{{snake}}_apple_core.m",
-        header: "apple/Sources/Nve{{pascal}}AppleCore/include/nve_{{snake}}_apple_core.h",
-        include_dir: "apple/Sources/Nve{{pascal}}AppleCore/include",
+    nativeview_module_build::compile_apple_core(&nativeview_module_build::AppleCoreConfig {
+        source: "apple/Sources/NativeView{{pascal}}AppleCore/nv_{{snake}}_apple_core.m",
+        header: "apple/Sources/NativeView{{pascal}}AppleCore/include/nv_{{snake}}_apple_core.h",
+        include_dir: "apple/Sources/NativeView{{pascal}}AppleCore/include",
         extra_files: &[],
         extra_includes: &[],
-        defines: &[("NVE_{{upper}}_APPLE_RUST_BUILD", "1")],
-        lib_name: "nve_{{snake}}_apple_core",
+        defines: &[("NV_{{upper}}_APPLE_RUST_BUILD", "1")],
+        lib_name: "nv_{{snake}}_apple_core",
         frameworks: &["Foundation"],
         macos_frameworks: &[],
         ios_frameworks: &[],
     });
 {{/apple}}
 {{#cxx}}
-    nve_module_build::compile_win_core(&nve_module_build::WinCoreConfig {
-        source: "windows/nve_{{snake}}_win_core.c",
-        header: "windows/nve_{{snake}}_win_core.h",
+    nativeview_module_build::compile_win_core(&nativeview_module_build::WinCoreConfig {
+        source: "windows/nv_{{snake}}_win_core.c",
+        header: "windows/nv_{{snake}}_win_core.h",
         include_dir: "windows",
         extra_includes: &[],
-        defines: &[("NVE_{{upper}}_WIN_RUST_BUILD", "1")],
-        lib_name: "nve_{{snake}}_win_core",
+        defines: &[("NV_{{upper}}_WIN_RUST_BUILD", "1")],
+        lib_name: "nv_{{snake}}_win_core",
         link_libs: &[],
     });
-    nve_module_build::compile_linux_core(&nve_module_build::LinuxCoreConfig {
-        source: "linux/nve_{{snake}}_linux_core.c",
-        header: "linux/nve_{{snake}}_linux_core.h",
+    nativeview_module_build::compile_linux_core(&nativeview_module_build::LinuxCoreConfig {
+        source: "linux/nv_{{snake}}_linux_core.c",
+        header: "linux/nv_{{snake}}_linux_core.h",
         include_dir: "linux",
         extra_includes: &[],
-        defines: &[("NVE_{{upper}}_LINUX_RUST_BUILD", "1")],
-        lib_name: "nve_{{snake}}_linux_core",
+        defines: &[("NV_{{upper}}_LINUX_RUST_BUILD", "1")],
+        lib_name: "nv_{{snake}}_linux_core",
     });
 {{/cxx}}
 }

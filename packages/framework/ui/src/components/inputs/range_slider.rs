@@ -6,8 +6,8 @@
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
-use nve_dioxus::prelude::*;
-use nve_tables::LayoutDirection;
+use nativeview_dioxus::prelude::*;
+use nativeview_tables::LayoutDirection;
 
 use crate::components::control_chrome::{
     control_label_style, control_value_style, slider_fill_style, slider_rail_style,
@@ -100,7 +100,7 @@ pub fn RangeSlider(
     #[props(default)] disabled: bool,
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nv_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
@@ -109,7 +109,7 @@ pub fn RangeSlider(
     let pair = RangePair::new(range, min_gap);
 
     let base_id = use_instance_id(
-        "nve-range-slider",
+        "nv-range-slider",
         id.as_deref()
             .filter(|s| !s.is_empty())
             .or(test_id.as_deref()),
@@ -138,7 +138,7 @@ pub fn RangeSlider(
         .gap(theme.spacing.xs)
         .width_pct(100.0)
         .min_width_px(0.0)
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nv_style.as_ref());
     // Stacked at the top end, the low thumb must paint (and hit-test) above the high thumb so it
     // stays reachable; everywhere else the high thumb is on top.
     let low_on_top = low_pct >= 50.0;
@@ -169,21 +169,21 @@ pub fn RangeSlider(
     rsx! {
         view {
             test_id: "{base_id}",
-            nve_style: wrap_style,
+            nv_style: wrap_style,
             if label.is_some() || show_value {
                 ScaledRow {
                     if let Some(ref lbl) = label {
                         text {
                             id: label_id.clone(),
                             test_id: label_id.clone(),
-                            nve_style: control_label_style(&theme, disabled),
+                            nv_style: control_label_style(&theme, disabled),
                             "{lbl}"
                         }
                     }
                     if show_value {
                         text {
                             test_id: format!("{base_id}-value"),
-                            nve_style: control_value_style(&theme, disabled),
+                            nv_style: control_value_style(&theme, disabled),
                             "{fmt_low} – {fmt_high}"
                         }
                     }
@@ -191,7 +191,7 @@ pub fn RangeSlider(
             }
             view {
                 test_id: format!("{base_id}-track"),
-                nve_style: slider_track_style(&theme, m, false, disabled, tip_ctx),
+                nv_style: slider_track_style(&theme, m, false, disabled, tip_ctx),
                 onpointerdown: move |ev: PointerEvent| {
                     let data = ev.data();
                     if disabled || data.button != 0 {
@@ -226,8 +226,8 @@ pub fn RangeSlider(
                 onpointerup: move |_| active_thumb.set(None),
                 onpointercancel: move |_| active_thumb.set(None),
                 view {
-                    nve_style: slider_rail_style(&theme, m, false),
-                    view { nve_style: slider_fill_style(&theme, low_pct, (high_pct - low_pct).max(0.0), false, is_rtl) }
+                    nv_style: slider_rail_style(&theme, m, false),
+                    view { nv_style: slider_fill_style(&theme, low_pct, (high_pct - low_pct).max(0.0), false, is_rtl) }
                 }
                 pressable {
                     test_id: format!("{base_id}-low"),
@@ -241,7 +241,7 @@ pub fn RangeSlider(
                     aria_valuenow: cur_low,
                     disabled: disabled,
                     tab_index: if disabled { -1 } else { 0 },
-                    nve_style: thumb_style(low_pct, low_on_top),
+                    nv_style: thumb_style(low_pct, low_on_top),
                     onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
                     onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
                     onsetnumericvalue: move |ev: CustomEvent| {
@@ -263,7 +263,7 @@ pub fn RangeSlider(
                     aria_valuenow: cur_high,
                     disabled: disabled,
                     tab_index: if disabled { -1 } else { 0 },
-                    nve_style: thumb_style(high_pct, !low_on_top),
+                    nv_style: thumb_style(high_pct, !low_on_top),
                     onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
                     onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
                     onsetnumericvalue: move |ev: CustomEvent| {

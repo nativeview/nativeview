@@ -2,7 +2,7 @@
 //! no listener consumed closes the topmost open overlay that owns close requests.
 //!
 //! Walking the [`crate::TopLayerIndex::hoisted`] roots front-to-back (reverse paint order, the
-//! published `NveOverlayItem` order) with their resolved flags, the first overlay that is modal
+//! published `NvOverlayItem` order) with their resolved flags, the first overlay that is modal
 //! or has `CLOSE_ON_ESCAPE` owns the request. It receives a target-only
 //! `Custom { name: "close" }` only when it has `CLOSE_ON_ESCAPE`; a non-escapable modal
 //! (`closedby="none"`) swallows the request, so nothing beneath it closes — HTML close-watcher
@@ -17,9 +17,9 @@
 
 use std::convert::Infallible;
 
-use nve_abi::DispatchResult;
-use nve_engine::ext::input::{DefaultAction, Disposition};
-use nve_store::{EventBatchBuf, EventFlags, NodeId, ValidatedEvent, ValidatedEvents};
+use nativeview_abi::DispatchResult;
+use nativeview_engine::ext::input::{DefaultAction, Disposition};
+use nativeview_store::{EventBatchBuf, EventFlags, NodeId, ValidatedEvent, ValidatedEvents};
 
 use super::{LaidOutScene, close_request_owner};
 use crate::StoreLayoutEngine;

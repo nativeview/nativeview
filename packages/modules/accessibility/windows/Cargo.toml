@@ -1,9 +1,9 @@
 [package]
-name = "nve-accessibility-windows"
+name = "nativeview-accessibility-windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Windows UI Automation (AccessKit) C-ABI bridge and NveSceneView mirror for hosts/windows-shell"
+description = "Windows UI Automation (AccessKit) C-ABI bridge and NvSceneView mirror for hosts/windows-shell"
 
 [lib]
 crate-type = ["rlib", "cdylib"]
@@ -12,14 +12,14 @@ crate-type = ["rlib", "cdylib"]
 default = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
-nve-store = { workspace = true }
-nve-tables = { workspace = true }
-nve-text-input = { workspace = true }
-nve-engine = { workspace = true }
-nve-accessibility = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-accessibility = { workspace = true }
 accesskit = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -33,7 +33,7 @@ name = "win_a11y_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

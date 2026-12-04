@@ -1,4 +1,4 @@
-//! `nve-ssr` streams real `<ActionForm>` markup only through the app's `web_backend` builder:
+//! `nativeview-ssr` streams real `<ActionForm>` markup only through the app's `web_backend` builder:
 //! 1. A settled page renders `<form action method>` (the 0-JS progressive-enhancement fallback).
 //! 2. A pending `<QuerySuspense>` slot inside `<ActionForm>` fails closed with
 //!    `InvalidSlotPlacement(<form>)` BEFORE headers (a DSD `<slot>` cannot live inside `<form>`).
@@ -9,14 +9,14 @@
 mod support;
 
 use minicbor::{Decode, Encode};
-use nve_abi::SurfaceId;
-use nve_backend_web::{StreamingError, WebBackend};
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_query_dioxus::prelude::*;
-use nve_rpc::{FieldErrors, FormDecode, FormPairs, procedures};
-use nve_ssr::{SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
-use nve_web_html::{NveStreamSlot, StreamSlotRole};
+use nativeview_abi::SurfaceId;
+use nativeview_backend_web::{StreamingError, WebBackend};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::{FieldErrors, FormDecode, FormPairs, procedures};
+use nativeview_ssr::{SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_web_html::{NvStreamSlot, StreamSlotRole};
 
 use support::*;
 
@@ -79,7 +79,7 @@ async fn render(
     let resp = pool
         .render_streaming(
             SsrPageOptions::new("Forms", web_backend),
-            // Bare `NveStreamSlot`s stay pending until the deadline by contract.
+            // Bare `NvStreamSlot`s stay pending until the deadline by contract.
             StreamPlan::default().with_total_deadline(core::time::Duration::from_millis(50)),
             erased_ssr_query_client(transport),
             move |c| DioxusSurface::new(SurfaceId::ROOT, app).with_context(c),
@@ -129,7 +129,7 @@ fn InputSlotFormApp() -> Element {
     rsx! {
         QueryClientProvider {
             client: client,
-            NveStreamSlot {
+            NvStreamSlot {
                 slot_id: "draft",
                 role: StreamSlotRole::Input,
                 ActionForm::<SaveNote> {
@@ -137,7 +137,7 @@ fn InputSlotFormApp() -> Element {
                     text { "Save note" }
                 }
             }
-            NveStreamSlot { slot_id: "feed", text { "Feed" } }
+            NvStreamSlot { slot_id: "feed", text { "Feed" } }
         }
     }
 }
@@ -149,9 +149,9 @@ async fn input_stream_slot_role_reaches_ssr_html() {
     let html = render(&pool, web_backend, InputSlotFormApp, ControlledTransport::default())
         .await
         .expect("input slot page renders");
-    assert_eq!(html.matches("data-nve-slot-role=\"input\"").count(), 1, "{html}");
-    assert_eq!(html.matches("data-nve-slot-role=\"output\"").count(), 1, "{html}");
-    let input_at = html.find("data-nve-slot-role=\"input\"").expect("input role");
+    assert_eq!(html.matches("data-nv-slot-role=\"input\"").count(), 1, "{html}");
+    assert_eq!(html.matches("data-nv-slot-role=\"output\"").count(), 1, "{html}");
+    let input_at = html.find("data-nv-slot-role=\"input\"").expect("input role");
     let form_at = html.find("<form ").expect("form");
     assert!(input_at < form_at, "the input slot wraps the form: {html}");
 }

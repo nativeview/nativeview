@@ -240,7 +240,7 @@ fn render_default_fallback(
     reset: ErrorBoundaryReset,
     test_id: Option<String>,
 ) -> Element {
-    let container_id = test_id.unwrap_or_else(|| "nve-error-boundary".to_owned());
+    let container_id = test_id.unwrap_or_else(|| "nv-error-boundary".to_owned());
     let message_id = format!("{container_id}-message");
     let retry_id = format!("{container_id}-retry");
     let msg = report.message;

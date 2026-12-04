@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveProgressApple",
+    name: "NativeViewProgressApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NveProgressApple", targets: ["NveProgressApple"]),
-        .library(name: "NveProgressSwiftUI", targets: ["NveProgressSwiftUI"]),
+        .library(name: "NativeViewProgressApple", targets: ["NativeViewProgressApple"]),
+        .library(name: "NativeViewProgressSwiftUI", targets: ["NativeViewProgressSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,40 +15,40 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "NveProgressApple",
+            name: "NativeViewProgressApple",
             dependencies: [
-                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Sources/NveProgressApple"
+            path: "apple/Sources/NativeViewProgressApple"
         ),
         .target(
-            name: "NveProgressSwiftUI",
+            name: "NativeViewProgressSwiftUI",
             dependencies: [
-                "NveProgressApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewProgressApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NveProgressSwiftUI"
+            path: "swiftui/Sources/NativeViewProgressSwiftUI"
         ),
         .testTarget(
-            name: "NveProgressAppleTests",
+            name: "NativeViewProgressAppleTests",
             dependencies: [
-                "NveProgressApple",
-                .product(name: "NveHost", package: "host-swift"),
+                "NativeViewProgressApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "apple/Tests/NveProgressAppleTests"
+            path: "apple/Tests/NativeViewProgressAppleTests"
         ),
         .testTarget(
-            name: "NveProgressSwiftUITests",
+            name: "NativeViewProgressSwiftUITests",
             dependencies: [
-                "NveProgressSwiftUI",
-                "NveProgressApple",
-                .product(name: "NveSwiftUI", package: "swiftui"),
-                .product(name: "NveSwiftUITestSupport", package: "swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "CNveAbi", package: "host-swift"),
+                "NativeViewProgressSwiftUI",
+                "NativeViewProgressApple",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NveProgressSwiftUITests"
+            path: "swiftui/Tests/NativeViewProgressSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

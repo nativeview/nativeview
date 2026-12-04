@@ -1,5 +1,5 @@
 //! Zero-dependency proc-macro wrapper around `dioxus_core_macro::rsx!` that stamps debug-only
-//! template anchors (`"__nve_tpl": "<rel_file>#<ordinal>@<path>"`) onto native RSX elements for
+//! template anchors (`"__nv_tpl": "<rel_file>#<ordinal>@<path>"`) onto native RSX elements for
 //! collision-free Tier-1 binary `RowPatch` hot reload without requiring `test_id`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -13,12 +13,12 @@ use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenSt
 
 use scanner::{is_native_tag, is_rust_keyword, templates_for_file, FileTemplates, LineCol};
 
-/// Attribute name injected in debug builds and stripped by `NveMutationWriter::instantiate_template_node`.
-const NVE_TEMPLATE_ATTR: &str = "__nve_tpl";
+/// Attribute name injected in debug builds and stripped by `NvMutationWriter::instantiate_template_node`.
+const NV_TEMPLATE_ATTR: &str = "__nv_tpl";
 
-/// NVE's `rsx!` proc macro.
+/// NV's `rsx!` proc macro.
 ///
-/// In debug builds (`#[cfg(debug_assertions)]` at the call site), injects static `"__nve_tpl"`
+/// In debug builds (`#[cfg(debug_assertions)]` at the call site), injects static `"__nv_tpl"`
 /// coordinates on native element roots, component-wrapped native elements, and native siblings
 /// following dynamic children so Tier-1 hot reload patches any element (including `for`-loop
 /// instances and un-tagged nodes) directly via binary `RowPatch`. In release builds
@@ -115,7 +115,7 @@ fn push_cfg_attr(out: &mut Vec<TokenTree>, negated: bool, span: Span) {
 fn push_macro_call(out: &mut Vec<TokenTree>, body: TokenStream, span: Span) {
     out.push(TokenTree::Punct(spanned_punct(':', Spacing::Joint, span)));
     out.push(TokenTree::Punct(spanned_punct(':', Spacing::Alone, span)));
-    out.push(TokenTree::Ident(Ident::new("nve_dioxus", span)));
+    out.push(TokenTree::Ident(Ident::new("nativeview_dioxus", span)));
     out.push(TokenTree::Punct(spanned_punct(':', Spacing::Joint, span)));
     out.push(TokenTree::Punct(spanned_punct(':', Spacing::Alone, span)));
     out.push(TokenTree::Ident(Ident::new("__dioxus_rsx", span)));
@@ -296,7 +296,7 @@ fn rewrite_element_body(
         }
         if let Some((attr_is_key, next)) = parse_attr_tt(tokens, pos) {
             if attr_is_key {
-                // Keep `key:` first when written first, then insert `"__nve_tpl"` immediately after.
+                // Keep `key:` first when written first, then insert `"__nv_tpl"` immediately after.
                 out.extend_from_slice(&tokens[pos..next]);
                 if let Some(tag) = tag_value
                     && !inserted_tag
@@ -456,7 +456,7 @@ fn format_anchor_tag(rel_file: &str, ordinal: u32, path: &[u16]) -> String {
 }
 
 fn push_template_attr(out: &mut Vec<TokenTree>, tag_value: &str, span: Span) {
-    let mut key = Literal::string(NVE_TEMPLATE_ATTR);
+    let mut key = Literal::string(NV_TEMPLATE_ATTR);
     key.set_span(span);
     let mut val = Literal::string(tag_value);
     val.set_span(span);

@@ -2,14 +2,14 @@
 //! zeros included) with `NonPositiveFloat`, in headers, op fields, and slice coordinates, and emits
 //! no `NegativeFloat` check for it.
 
-use nve_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
-use nve_codegen::generate_flat_op_codec_files;
+use nativeview_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
+use nativeview_codegen::generate_flat_op_codec_files;
 
 const POSITIVE: FlatOpFieldType = FlatOpFieldType::F32(FloatConstraint::Positive);
 
 const STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "PosStream",
-    kind_name: "nve.res.pos_stream",
+    kind_name: "nv.res.pos_stream",
     max_ops_const_name: "MAX_POS_OPS",
     max_ops: 1024,
     header: &[FlatOpFieldDesc { name: "extent", ty: POSITIVE }],
@@ -52,13 +52,13 @@ fn positive_fields_reject_zero_and_negative_in_every_language() {
         "if (px <= 0.0f || py <= 0.0f) return Error.NON_POSITIVE_FLOAT;",
         // Dart
         "nonPositiveFloat,",
-        "if (v <= 0.0) {\n        return NvePosStreamError.nonPositiveFloat;",
-        "if (px <= 0.0 || py <= 0.0) {\n              return NvePosStreamError.nonPositiveFloat;",
+        "if (v <= 0.0) {\n        return NvPosStreamError.nonPositiveFloat;",
+        "if (px <= 0.0 || py <= 0.0) {\n              return NvPosStreamError.nonPositiveFloat;",
         // TypeScript
         "NonPositiveFloat: 'non_positive_float',",
-        "if (v <= 0) {\n      return NvePosStreamError.NonPositiveFloat;",
-        "if (_f_scale <= 0) {\n          return NvePosStreamError.NonPositiveFloat;",
-        "if (px <= 0 || py <= 0) {\n            return NvePosStreamError.NonPositiveFloat;",
+        "if (v <= 0) {\n      return NvPosStreamError.NonPositiveFloat;",
+        "if (_f_scale <= 0) {\n          return NvPosStreamError.NonPositiveFloat;",
+        "if (px <= 0 || py <= 0) {\n            return NvPosStreamError.NonPositiveFloat;",
     ] {
         assert!(all.contains(needle), "generated readers lack `{needle}`");
     }

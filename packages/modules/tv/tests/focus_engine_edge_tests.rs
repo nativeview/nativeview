@@ -2,7 +2,7 @@
 //! replacement, bounded group memory, viewport-first initial focus, non-repeating actions, and
 //! gamepad stick dominance / hysteresis.
 
-use nve_tv::{
+use nativeview_tv::{
     DecimalDigit, FocusDirection, FocusOutcome, GROUP_MEMORY_CAPACITY, GamepadFrame,
     GamepadRepeater, NodeId, RemoteAction, RemoteInput, RepeatThrottle, SpatialFocusEngine,
     SpatialFocusGroupId, SpatialFocusNode, SpatialRect,

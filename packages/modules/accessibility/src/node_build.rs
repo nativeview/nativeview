@@ -8,14 +8,14 @@ use accesskit::{
     Action, Affine, AutoComplete, HasPopup, Invalid, Live, Node, NodeId as AccessKitNodeId,
     Orientation, Rect, Role, TextPosition, TextSelection, Toggled,
 };
-use nve_abi::InteractionEvent;
-use nve_hash::Xxh64Hasher;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
+use nativeview_abi::InteractionEvent;
+use nativeview_hash::Xxh64Hasher;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{
     node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
     AriaRelations, AriaTriState, DebugId, Interaction, Scroll, ScrollAxes,
 };
-use nve_text_input::{InputKind, TextInput};
+use nativeview_text_input::{InputKind, TextInput};
 
 use crate::action::byte_offset_to_char_index;
 use crate::geometry::{A11yGeometryProvider, A11yNodeHash};

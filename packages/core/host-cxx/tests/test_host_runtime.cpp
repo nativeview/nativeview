@@ -1,4 +1,4 @@
-// Live `libnve_runtime` tests of the retained-view host stack: `Nve2Writer` frames through the real
+// Live `libnv_runtime` tests of the retained-view host stack: `Nv02Writer` frames through the real
 // runtime decoder, `RetainedTree` + `SceneTables` decoding (kinds, styles, inherited typography,
 // resources, removal, slot reuse, relayout), `HostSession` with the built-in counter app, and the
 // core resource codecs. App modules, state files, and event-sink re-entrancy:
@@ -12,16 +12,16 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/core_resources.hpp"
-#include "nve/host/demo_counter_app.hpp"
-#include "nve/host/host_session.hpp"
-#include "nve/host/nve2_writer.hpp"
-#include "nve/host/retained_tree.hpp"
-#include "nve/host/testing/recorder.hpp"
+#include "nv/host/core_resources.hpp"
+#include "nv/host/demo_counter_app.hpp"
+#include "nv/host/host_session.hpp"
+#include "nv/host/nv02_writer.hpp"
+#include "nv/host/retained_tree.hpp"
+#include "nv/host/testing/recorder.hpp"
 
 namespace {
 
-using namespace nve::host;
+using namespace nv::host;
 using testing::Recorder;
 using Harness = testing::TreeHarness<Recorder>;
 
@@ -29,34 +29,34 @@ void test_writer_round_trip_and_retained_tree() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   w.create(1u);
   for (uint32_t id = 2u; id <= 6u; ++id) w.create(id);
   // 2: column with inherited typography; 3: text; 4: view+relations; 5: styled view; 6: scroll.
-  w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
-  w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
+  w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(200.0f));
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
   // overflow_x / overflow_y share word 6: both must survive.
-  w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN);
-  w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_SCROLL);
-  w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
-  w.set(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, rgba(9, 9, 9));
-  w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "héllo");
-  w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
-  w.set(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u);
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_X, NV_OVERFLOW_HIDDEN);
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OVERFLOW_Y, NV_OVERFLOW_SCROLL);
+  w.set_f32(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
+  w.set(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_COLOR, rgba(9, 9, 9));
+  w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "héllo");
+  w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
+  w.set(3u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u);
   const std::vector<uint8_t> rel = encode_aria_relations(AriaRelations{"panel-a", {}, {}, {}});
   w.define_resource(7u, kAriaRelationsKind, rel);
-  w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
-  w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
-  w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(40.0f));
-  w.set_str(5u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Name");
+  w.set(4u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_LINK);
+  w.set(4u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_RELATIONS, 7u);
+  w.set(4u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(40.0f));
+  w.set_str(5u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Name");
   // Content box: 2px border + 10px left / 25%-of-parent-width (50px) top / 4px right padding.
-  w.set_f32(5u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_WIDTH, 2.0f);
-  w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, length_points(10.0f));
-  w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_TOP, length_percent(25.0f));
-  w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_RIGHT, length_points(4.0f));
-  w.attach(6u, NVE_TABLE_SCROLL_DESC);  // defaults-only row
-  CHECK(!w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, std::string_view("\xFF", 1)));  // invalid UTF-8
-  CHECK(!w.set(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, 1u));  // `Str` needs set_str
+  w.set_f32(5u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_WIDTH, 2.0f);
+  w.set(5u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_LEFT, length_points(10.0f));
+  w.set(5u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_TOP, length_percent(25.0f));
+  w.set(5u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_PADDING_RIGHT, length_points(4.0f));
+  w.attach(6u, NV_TABLE_SCROLL_DESC);  // defaults-only row
+  CHECK(!w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, std::string_view("\xFF", 1)));  // invalid UTF-8
+  CHECK(!w.set(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, 1u));  // `Str` needs set_str
   const uint32_t kids[] = {3u, 4u, 5u, 6u};
   w.set_children(2u, kids);
   const uint32_t root_kids[] = {2u};
@@ -81,10 +81,10 @@ void test_writer_round_trip_and_retained_tree() {
     CHECK(guard.has_value());
     if (guard) {
       const NodeData col = read_node(guard->reader(), h.tables, 2u, TextStyle{});
-      CHECK(col.visual.overflow_x == NVE_OVERFLOW_HIDDEN && col.visual.overflow_y == NVE_OVERFLOW_SCROLL);
-      CHECK(col.scrollable() && !col.wants(NVE_INTERACTION_EVENT_PRESS));
+      CHECK(col.visual.overflow_x == NV_OVERFLOW_HIDDEN && col.visual.overflow_y == NV_OVERFLOW_SCROLL);
+      CHECK(col.scrollable() && !col.wants(NV_INTERACTION_EVENT_PRESS));
       const NodeData lnk = read_node(guard->reader(), h.tables, 4u, TextStyle{});
-      CHECK(aria_role(lnk) == NVE_ARIA_ROLE_LINK);
+      CHECK(aria_role(lnk) == NV_ARIA_ROLE_LINK);
       const auto res = guard->resource(lnk.a11y.relations);
       CHECK(res && res->kind == kAriaRelationsKind);
       const auto decoded = res ? decode_aria_relations(res->bytes) : std::nullopt;
@@ -109,14 +109,14 @@ void test_writer_round_trip_and_retained_tree() {
   // Parent typography change cascades to the (untouched) text child only.
   const int text_updates = r.views[3].updates;
   const int link_updates = r.views[4].updates;
-  w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 24.0f);
+  w.set_f32(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 24.0f);
   CHECK(h.submit());
   CHECK(h.sync() >= 2u);
   CHECK(r.views[3].style.font_size == 24.0f && r.views[3].updates == text_updates + 1);
   CHECK(r.views[4].style.font_size == 24.0f);  // every descendant inherits
 
   // Relayout moves the untouched link when the text above grows.
-  w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(50.0f));
+  w.set(3u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(50.0f));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(r.views[4].local.y == 50.0f && r.views[4].updates > link_updates);
@@ -125,8 +125,8 @@ void test_writer_round_trip_and_retained_tree() {
   w.remove(6u);
   const uint32_t reordered[] = {5u, 3u, 4u};
   w.set_children(2u, reordered);
-  w.detach(3u, NVE_TABLE_TEXT_DESC);
-  w.attach(3u, NVE_TABLE_SCROLL_DESC);
+  w.detach(3u, NV_TABLE_TEXT_DESC);
+  w.attach(3u, NV_TABLE_SCROLL_DESC);
   CHECK(h.submit());
   const int destroys = r.destroys;
   (void)h.sync();
@@ -137,7 +137,7 @@ void test_writer_round_trip_and_retained_tree() {
 
   // A recycled slot (new generation) recreates its view.
   w.create(make_node_id(6u, 1u));
-  w.set_str(make_node_id(6u, 1u), NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "reborn");
+  w.set_str(make_node_id(6u, 1u), NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "reborn");
   const uint32_t with_new[] = {5u, 3u, 4u, make_node_id(6u, 1u)};
   w.set_children(2u, with_new);
   if (h.submit()) {
@@ -147,7 +147,7 @@ void test_writer_round_trip_and_retained_tree() {
   }
 
   // Kind change under a CLEAN parent: attaching Scroll transitions View -> Scroll, relinking the new view.
-  w.attach(5u, NVE_TABLE_SCROLL_DESC);
+  w.attach(5u, NV_TABLE_SCROLL_DESC);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(r.views[5].kind == NodeKind::Scroll);
@@ -155,7 +155,7 @@ void test_writer_round_trip_and_retained_tree() {
   CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u, make_node_id(6u, 1u)}));
 
   // Detach Scroll: falls back to View.
-  w.detach(5u, NVE_TABLE_SCROLL_DESC);
+  w.detach(5u, NV_TABLE_SCROLL_DESC);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(r.views[5].kind == NodeKind::View);
@@ -178,13 +178,13 @@ void test_font_family_survives_text_slab_growth() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   const std::string family = "Inter Display Variable Family";  // beyond any SSO buffer
   w.create(1u);
   w.create(2u);
   w.create(3u);
-  CHECK(w.set_str(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_FAMILY, family));
-  CHECK(w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "child"));
+  CHECK(w.set_str(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, family));
+  CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "child"));
   w.set_children(2u, std::vector<uint32_t>{3u});
   w.set_children(1u, std::vector<uint32_t>{2u});
   CHECK(h.submit());
@@ -199,17 +199,17 @@ void test_font_family_survives_text_slab_growth() {
   const std::string filler(4096, 'x');
   for (uint32_t id = 10u; id < 74u; ++id) {
     w.create(id);
-    CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, filler + std::to_string(id)));
+    CHECK(w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, filler + std::to_string(id)));
   }
   CHECK(h.submit());
   CHECK(slab() != slab_before);  // the scenario under test: the slab really moved
   (void)h.sync();
-  CHECK(w.set_str(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_FAMILY, family));
+  CHECK(w.set_str(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, family));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.views[3].family == family);
   // A real change still cascades to the untouched child.
-  CHECK(w.set_str(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_FAMILY, "Mono"));
+  CHECK(w.set_str(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, "Mono"));
   CHECK(h.submit());
   CHECK(h.sync() >= 2u);
   CHECK(h.rec.views[3].family == "Mono");
@@ -218,14 +218,14 @@ void test_font_family_survives_text_slab_growth() {
 /// Attaching another app replaces the scene without removals: the session's source generation
 /// makes the next sync a full pass that destroys the old app's extra views and refreshes the rest.
 void test_source_change_runs_a_full_pass() {
-  using nve::host::demo::CounterApp;
+  using nv::host::demo::CounterApp;
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 3u; ++id) w.create(id);
   w.create(40u);
-  CHECK(w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "old"));
+  CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "old"));
   w.set_children(2u, std::vector<uint32_t>{3u, 40u});
   w.set_children(1u, std::vector<uint32_t>{2u});
   CHECK(h.submit());
@@ -237,24 +237,24 @@ void test_source_change_runs_a_full_pass() {
   CHECK(epoch != before && epoch != UINT32_MAX);
   CHECK(h.sync() > 0u);
   CHECK(h.rec.views.count(40u) == 0u);  // only the old app had node 40
-  CHECK(h.rec.views[CounterApp::kTitle].text == "NVE native host");
+  CHECK(h.rec.views[CounterApp::kTitle].text == "NV native host");
   CHECK(h.rec.views[CounterApp::kTitle].attached_to == CounterApp::kColumn);  // relinked
   // A failed attach leaves the running app (and its scene) untouched.
   CHECK(!h.host->attach(nullptr));
   CHECK(testing::published_scene_epoch(*h.host) == epoch && h.host->has_app());
 }
 
-/// A dense table (`nve.visual`) stores a zeroed row at every index: nodes without the table must
+/// A dense table (`nv.visual`) stores a zeroed row at every index: nodes without the table must
 /// read the table defaults (opacity 1), not that row (opacity 0 hid every text node).
 void test_dense_table_rows_follow_table_set() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 3u; ++id) w.create(id);
-  w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
-  w.set_f32(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OPACITY, 0.25f);
-  CHECK(w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "no visual row"));
+  w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
+  w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.25f);
+  CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "no visual row"));
   w.set_children(1u, std::vector<uint32_t>{2u, 3u});
   CHECK(h.submit());
   auto guard = h.host->runtime().acquire_scene();
@@ -263,7 +263,7 @@ void test_dense_table_rows_follow_table_set() {
   t.bind(guard->reader());
   CHECK(t.visual.has(2u) && t.visual.at(2u).present());
   CHECK(!t.visual.has(3u) && !t.visual.at(3u).present());
-  CHECK(t.visual.at(3u).f32(NVE_TABLE_VISUAL_OPACITY) == 1.0f);
+  CHECK(t.visual.at(3u).f32(NV_TABLE_VISUAL_OPACITY) == 1.0f);
   const NodeData with = read_node(guard->reader(), t, 2u, TextStyle{});
   const NodeData without = read_node(guard->reader(), t, 3u, TextStyle{});
   CHECK(with.visual.opacity == 0.25f && with.visual.background == rgba(1, 2, 3));
@@ -276,31 +276,31 @@ void test_read_node_seals_floats() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
   for (uint32_t id = 1u; id <= 4u; ++id) w.create(id);
-  w.set_f32(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OPACITY, nan);
-  w.set_f32(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_WIDTH, -inf);
-  w.set_f32(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_RADIUS, inf);
-  const auto points = [](float v) { return std::bit_cast<uint32_t>(v) & ~uint32_t{NVE_LENGTH_TAG_MASK}; };
-  w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, nan);
-  w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_LETTER_SPACING, inf);
-  w.set(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT, points(nan));
+  w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, nan);
+  w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_WIDTH, -inf);
+  w.set_f32(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, inf);
+  const auto points = [](float v) { return std::bit_cast<uint32_t>(v) & ~uint32_t{NV_LENGTH_TAG_MASK}; };
+  w.set_f32(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, nan);
+  w.set_f32(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_LETTER_SPACING, inf);
+  w.set(2u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_LINE_HEIGHT, points(nan));
   // Control: valid values on the same fields are taken.
-  w.set_f32(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 30.0f);
-  w.set_f32(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_LETTER_SPACING, 2.0f);
-  w.set(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT, points(40.0f));
-  w.set_f32(2u, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_X, inf);
-  w.set_f32(2u, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 12.0f);
-  w.set_f32(2u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_VALUE_NOW, -inf);
-  w.set_f32(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OPACITY, 7.0f);
+  w.set_f32(3u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 30.0f);
+  w.set_f32(3u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_LETTER_SPACING, 2.0f);
+  w.set(3u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_LINE_HEIGHT, points(40.0f));
+  w.set_f32(2u, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_X, inf);
+  w.set_f32(2u, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 12.0f);
+  w.set_f32(2u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_VALUE_NOW, -inf);
+  w.set_f32(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 7.0f);
   // As the runtime resolves typography: size 0 is valid, an explicit `auto` line height resets
   // the inherited one; `word-break` / `overflow-wrap` are inherited text style.
-  w.set_f32(4u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 0.0f);
-  w.set(4u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT, kLengthAuto);
-  w.set(4u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_WORD_BREAK, NVE_WORD_BREAK_BREAK_ALL);
-  w.set(4u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_OVERFLOW_WRAP, NVE_OVERFLOW_WRAP_ANYWHERE);
+  w.set_f32(4u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 0.0f);
+  w.set(4u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_LINE_HEIGHT, kLengthAuto);
+  w.set(4u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_WORD_BREAK, NV_WORD_BREAK_BREAK_ALL);
+  w.set(4u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_OVERFLOW_WRAP, NV_OVERFLOW_WRAP_ANYWHERE);
   w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u});
   CHECK(h.submit());
   auto guard = h.host->runtime().acquire_scene();
@@ -310,7 +310,7 @@ void test_read_node_seals_floats() {
   TextStyle parent;
   parent.font_size = 18.0f;
   parent.letter_spacing = 0.5f;
-  parent.line_height = LengthValue{NVE_LENGTH_POINTS, 22.0f};
+  parent.line_height = LengthValue{NV_LENGTH_POINTS, 22.0f};
   const NodeData n = read_node(guard->reader(), t, 2u, inherit_text_style(parent, t, guard->reader(), 2u));
   CHECK(n.visual.opacity == 1.0f && n.visual.border_width == 0.0f && n.visual.border_radius == 0.0f);
   CHECK(n.text_style.font_size == 18.0f && n.text_style.letter_spacing == 0.5f);
@@ -321,12 +321,12 @@ void test_read_node_seals_floats() {
   const NodeData ok = read_node(guard->reader(), t, 3u, inherit_text_style(parent, t, guard->reader(), 3u));
   CHECK(ok.visual.opacity == 1.0f);  // 7 clamped
   CHECK(ok.text_style.font_size == 30.0f && ok.text_style.letter_spacing == 2.0f);
-  CHECK(ok.text_style.line_height == (LengthValue{NVE_LENGTH_POINTS, 40.0f}));
+  CHECK(ok.text_style.line_height == (LengthValue{NV_LENGTH_POINTS, 40.0f}));
   CHECK(ok.text_style.wrap() == TextWrap::Word);
   const NodeData four = read_node(guard->reader(), t, 4u, inherit_text_style(parent, t, guard->reader(), 4u));
-  CHECK(four.text_style.font_size == 0.0f && four.text_style.line_height.unit == NVE_LENGTH_AUTO);
-  CHECK(four.text_style.word_break == NVE_WORD_BREAK_BREAK_ALL &&
-        four.text_style.overflow_wrap == NVE_OVERFLOW_WRAP_ANYWHERE && four.text_style.wrap() == TextWrap::BreakAll);
+  CHECK(four.text_style.font_size == 0.0f && four.text_style.line_height.unit == NV_LENGTH_AUTO);
+  CHECK(four.text_style.word_break == NV_WORD_BREAK_BREAK_ALL &&
+        four.text_style.overflow_wrap == NV_OVERFLOW_WRAP_ANYWHERE && four.text_style.wrap() == TextWrap::BreakAll);
 
   // Box-shadow resources are sealed the same way.
   const BoxShadow bad[] = {{nan, inf, -inf, -2.0f, 7u, false}};
@@ -355,16 +355,16 @@ void test_read_node_seals_floats() {
 
 /// A text node with inline text children (Dioxus `text { "Count: " {b} }`) compiles into one
 /// multi-run paragraph on the root (`NodeKind::Text`), while its inline children carry
-/// `NVE_NODE_ROW_FLAG_INLINE` and own zero layout boxes.
+/// `NV_NODE_ROW_FLAG_INLINE` and own zero layout boxes.
 void test_text_wrappers_are_containers() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 4u; ++id) w.create(id);
-  CHECK(w.set_str(2u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, ""));
-  CHECK(w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "Count: "));
-  CHECK(w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "3"));
+  CHECK(w.set_str(2u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, ""));
+  CHECK(w.set_str(3u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Count: "));
+  CHECK(w.set_str(4u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "3"));
   w.set_children(1u, std::vector<uint32_t>{2u});
   w.set_children(2u, std::vector<uint32_t>{3u, 4u});
   CHECK(h.submit());
@@ -390,7 +390,7 @@ void test_text_wrappers_are_containers() {
   CHECK(h.submit());
   CHECK(node2().first == NodeKind::Text);
   // Own text plus inline child: stays text, its text is not dropped.
-  CHECK(w.set_str(2u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "own"));
+  CHECK(w.set_str(2u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "own"));
   w.create(5u);
   w.set_children(2u, std::vector<uint32_t>{5u});
   CHECK(h.submit());
@@ -404,8 +404,8 @@ void test_host_session_counter() {
   if (!host) return;
   CHECK(!host->has_app());
   std::vector<int64_t> emitted;
-  host->set_event_sink([&emitted](NveEventBatch batch) {
-    for (const NveEvent& ev : batch_events(batch)) {
+  host->set_event_sink([&emitted](NvEventBatch batch) {
+    for (const NvEvent& ev : batch_events(batch)) {
       if (is_custom_event(ev) && event_custom_name(ev, batch) == CounterApp::kCountEventName) {
         BinReader r(event_custom_data(ev, batch));
         const int64_t val = r.read_i64();
@@ -423,11 +423,11 @@ void test_host_session_counter() {
   CHECK((emitted == std::vector<int64_t>{1, 2}));  // outbound component events reach the sink
   CHECK(!host->dispatch(host->events().press(CounterApp::kTitle, 0.0f, 0.0f)));  // not a button
   const std::string title = "Retitled";
-  NveMapEntry prop{};
-  prop.key = NveStrSlice{reinterpret_cast<const uint8_t*>("title"), 5u};
-  prop.value.tag = NVE_VAL_STR;
-  prop.value.data.str_val = NveStrSlice{reinterpret_cast<const uint8_t*>(title.data()), title.size()};
-  CHECK(host->set_props(std::span<const NveMapEntry>(&prop, 1u)));
+  NvMapEntry prop{};
+  prop.key = NvStrSlice{reinterpret_cast<const uint8_t*>("title"), 5u};
+  prop.value.tag = NV_VAL_STR;
+  prop.value.data.str_val = NvStrSlice{reinterpret_cast<const uint8_t*>(title.data()), title.size()};
+  CHECK(host->set_props(std::span<const NvMapEntry>(&prop, 1u)));
   CHECK(scene_text(*host, CounterApp::kTitle) == "Retitled");
   CHECK(host->events().press(9u, 0, 0).surface == 3u);
 
@@ -436,12 +436,12 @@ void test_host_session_counter() {
   int wakes = 0;
   host->set_wake_poster([&wakes] { ++wakes; });
   const std::vector<uint8_t> snap = host->snapshot_state();
-  CHECK(!snap.empty() && host->runtime().restore_state(snap) == NVE_RUNTIME_OK);
+  CHECK(!snap.empty() && host->runtime().restore_state(snap) == NV_RUNTIME_OK);
   CHECK(wakes >= 1);
   (void)host->pump();
   const int seen = wakes;
   host->set_wake_poster({});
-  CHECK(host->runtime().restore_state(snap) == NVE_RUNTIME_OK);
+  CHECK(host->runtime().restore_state(snap) == NV_RUNTIME_OK);
   CHECK(wakes == seen);
 }
 
@@ -472,19 +472,19 @@ void test_resource_codecs() {
 
 }  // namespace
 
-/// Per-table `event_set_bit` matches generated `NVE_*_EVENT_SET_*` masks for every event enum.
+/// Per-table `event_set_bit` matches generated `NV_*_EVENT_SET_*` masks for every event enum.
 void test_event_bits() {
-  static_assert(event_set_bit(NVE_INTERACTION_EVENT_PRESS) == NVE_INTERACTION_EVENT_SET_PRESS);
-  static_assert(event_set_bit(NVE_INTERACTION_EVENT_WHEEL) == NVE_INTERACTION_EVENT_SET_WHEEL);
-  static_assert(event_set_bit(NVE_INTERACTION_EVENT_POINTER_CANCEL) == NVE_INTERACTION_EVENT_SET_POINTER_CANCEL);
-  static_assert(event_set_bit(NVE_SCROLL_EVENT_SCROLL) == NVE_SCROLL_EVENT_SET_SCROLL);
-  static_assert(event_set_bit(NVE_LAYOUT_EVENT_LAYOUT) == NVE_LAYOUT_EVENT_SET_LAYOUT);
-  CHECK(event_set_bit(static_cast<NveInteractionEvent>(13)) == 0u);
-  CHECK(event_set_bit(static_cast<NveScrollEvent>(1)) == 0u);
-  CHECK(event_set_bit(static_cast<NveLayoutEvent>(1)) == 0u);
+  static_assert(event_set_bit(NV_INTERACTION_EVENT_PRESS) == NV_INTERACTION_EVENT_SET_PRESS);
+  static_assert(event_set_bit(NV_INTERACTION_EVENT_WHEEL) == NV_INTERACTION_EVENT_SET_WHEEL);
+  static_assert(event_set_bit(NV_INTERACTION_EVENT_POINTER_CANCEL) == NV_INTERACTION_EVENT_SET_POINTER_CANCEL);
+  static_assert(event_set_bit(NV_SCROLL_EVENT_SCROLL) == NV_SCROLL_EVENT_SET_SCROLL);
+  static_assert(event_set_bit(NV_LAYOUT_EVENT_LAYOUT) == NV_LAYOUT_EVENT_SET_LAYOUT);
+  CHECK(event_set_bit(static_cast<NvInteractionEvent>(13)) == 0u);
+  CHECK(event_set_bit(static_cast<NvScrollEvent>(1)) == 0u);
+  CHECK(event_set_bit(static_cast<NvLayoutEvent>(1)) == 0u);
   uint32_t all_int = 0u;
-  for (uint32_t k = 0u; k <= static_cast<uint32_t>(NVE_INTERACTION_EVENT_POINTER_CANCEL); ++k) {
-    const uint32_t bit = event_set_bit(static_cast<NveInteractionEvent>(k));
+  for (uint32_t k = 0u; k <= static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_CANCEL); ++k) {
+    const uint32_t bit = event_set_bit(static_cast<NvInteractionEvent>(k));
     CHECK(bit != 0u && (bit & (bit - 1u)) == 0u);
     all_int |= bit;
   }
@@ -495,11 +495,11 @@ void test_display_none_and_closed_overlay_are_hidden() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 3u; ++id) w.create(id);
-  CHECK(w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_NONE));
-  CHECK(w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL));
-  CHECK(w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u));
+  CHECK(w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE));
+  CHECK(w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_LAYER, NV_OVERLAY_LAYER_MODAL));
+  CHECK(w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, 0u));
   w.set_children(1u, std::vector<uint32_t>{2u, 3u});
   CHECK(h.submit());
   {
@@ -509,10 +509,10 @@ void test_display_none_and_closed_overlay_are_hidden() {
     t.bind(g->reader());
     const NodeData dn = read_node(g->reader(), t, 2u, TextStyle{});
     const NodeData ov = read_node(g->reader(), t, 3u, TextStyle{});
-    CHECK(dn.display_none && dn.hidden() && dn.visual.visibility == NVE_VISIBILITY_HIDDEN);
-    CHECK(ov.display_none && ov.hidden() && ov.visual.visibility == NVE_VISIBILITY_HIDDEN);
+    CHECK(dn.display_none && dn.hidden() && dn.visual.visibility == NV_VISIBILITY_HIDDEN);
+    CHECK(ov.display_none && ov.hidden() && ov.visual.visibility == NV_VISIBILITY_HIDDEN);
   }
-  CHECK(w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN));
+  CHECK(w.set(3u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_OPTIONS, NV_OVERLAY_FLAGS_OPEN));
   CHECK(h.submit());
   {
     auto g = h.host->runtime().acquire_scene();
@@ -520,7 +520,7 @@ void test_display_none_and_closed_overlay_are_hidden() {
     SceneTables t;
     t.bind(g->reader());
     const NodeData ov = read_node(g->reader(), t, 3u, TextStyle{});
-    CHECK(!ov.display_none && !ov.hidden() && ov.visual.visibility == NVE_VISIBILITY_INHERIT);
+    CHECK(!ov.display_none && !ov.hidden() && ov.visual.visibility == NV_VISIBILITY_INHERIT);
   }
 }
 
@@ -528,19 +528,19 @@ void test_scroll_priority_zero_modifier() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
   // 2: plain Scroll container
-  w.attach(2u, NVE_TABLE_SCROLL_DESC);
-  CHECK(w.set(2u, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_AXES, NVE_SCROLL_AXES_HORIZONTAL));
+  w.attach(2u, NV_TABLE_SCROLL_DESC);
+  CHECK(w.set(2u, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL));
   // 3: explicit AriaRole::Link View container
-  CHECK(w.set(3u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK));
+  CHECK(w.set(3u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_LINK));
   // 4: AriaRole::Link + TextContent (TextContent priority 10)
-  CHECK(w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK));
-  CHECK(w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "Docs"));
+  CHECK(w.set(4u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_LINK));
+  CHECK(w.set_str(4u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "Docs"));
   // 5: Scroll + TextContent (TextContent priority 10 > Scroll priority 0)
-  w.attach(5u, NVE_TABLE_SCROLL_DESC);
-  CHECK(w.set_str(5u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+  w.attach(5u, NV_TABLE_SCROLL_DESC);
+  CHECK(w.set_str(5u, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "hello"));
 
   w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u, 5u});
   CHECK(h.submit());
@@ -551,22 +551,22 @@ void test_scroll_priority_zero_modifier() {
   SceneTables t;
   t.bind(scene);
 
-  CHECK(scene.row(2u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
-  CHECK(scene.row(3u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
+  CHECK(scene.row(2u)->primary_slot == NV_PRIMARY_SLOT_NONE);
+  CHECK(scene.row(3u)->primary_slot == NV_PRIMARY_SLOT_NONE);
   CHECK(scene.row(4u)->primary_slot == t.text.slot().value());
   CHECK(scene.row(5u)->primary_slot == t.text.slot().value());
 
   const NodeData scroll_only = read_node(scene, t, 2u, TextStyle{});
   CHECK(scroll_only.kind == NodeKind::Scroll && scroll_only.has_scroll);
-  CHECK(scroll_only.scrollable() && aria_role(scroll_only) == NVE_ARIA_ROLE_SCROLL_AREA);
+  CHECK(scroll_only.scrollable() && aria_role(scroll_only) == NV_ARIA_ROLE_SCROLL_AREA);
 
   const NodeData link_only = read_node(scene, t, 3u, TextStyle{});
   CHECK(link_only.kind == NodeKind::View && !link_only.has_scroll);
-  CHECK(aria_role(link_only) == NVE_ARIA_ROLE_LINK);
+  CHECK(aria_role(link_only) == NV_ARIA_ROLE_LINK);
 
   const NodeData link_text = read_node(scene, t, 4u, TextStyle{});
   CHECK(link_text.kind == NodeKind::Text && link_text.text == "Docs");
-  CHECK(aria_role(link_text) == NVE_ARIA_ROLE_LINK);
+  CHECK(aria_role(link_text) == NV_ARIA_ROLE_LINK);
 
   const NodeData scroll_text = read_node(scene, t, 5u, TextStyle{});
   CHECK(scroll_text.kind == NodeKind::Text && scroll_text.has_scroll && scroll_text.scrollable());
@@ -574,12 +574,12 @@ void test_scroll_priority_zero_modifier() {
 }
 
 void test_aria_role_precedence_all_combinations() {
-  // Exhaustive 2^3 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
+  // Exhaustive 2^3 parity test matching canonical Rust `nativeview_tables::semantics::resolve_node_role`:
   // Scroll > TextContent > Press(Button) > None.
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
-  Nve2Writer& w = h.w;
+  Nv02Writer& w = h.w;
   w.create(1u);
   std::vector<uint32_t> kids;
   // Nodes 2..9 cover all 8 bitmasks of (bit0=Scroll, bit1=TextContent, bit2=Press).
@@ -587,15 +587,15 @@ void test_aria_role_precedence_all_combinations() {
     const uint32_t id = 2u + mask;
     w.create(id);
     kids.push_back(id);
-    if ((mask & 1u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
-    if ((mask & 2u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
-    if ((mask & 4u) != 0u) w.set_events(id, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, NVE_INTERACTION_EVENT_SET_PRESS);
+    if ((mask & 1u) != 0u) w.attach(id, NV_TABLE_SCROLL_DESC);
+    if ((mask & 2u) != 0u) CHECK(w.set_str(id, NV_TABLE_TEXT_DESC, NV_TABLE_TEXT_TEXT, "hello"));
+    if ((mask & 4u) != 0u) w.set_events(id, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD, NV_INTERACTION_EVENT_SET_PRESS);
   }
   // Node 35: Explicit ARIA role beats everything (Scroll + explicit CHECKBOX -> CHECKBOX).
   w.create(35u);
   kids.push_back(35u);
-  w.attach(35u, NVE_TABLE_SCROLL_DESC);
-  CHECK(w.set(35u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_CHECKBOX));
+  w.attach(35u, NV_TABLE_SCROLL_DESC);
+  CHECK(w.set(35u, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_CHECKBOX));
 
   w.set_children(1u, kids);
   CHECK(h.submit());
@@ -609,12 +609,12 @@ void test_aria_role_precedence_all_combinations() {
   for (uint32_t mask = 0u; mask < 8u; ++mask) {
     const NodeData n = read_node(scene, t, 2u + mask, TextStyle{});
     std::optional<uint8_t> expected;
-    if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
-    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
-    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON);
+    if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NV_ARIA_ROLE_SCROLL_AREA);
+    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NV_ARIA_ROLE_TEXT);
+    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NV_ARIA_ROLE_BUTTON);
     CHECK(aria_role(n) == expected);
   }
-  CHECK(aria_role(read_node(scene, t, 35u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_CHECKBOX));
+  CHECK(aria_role(read_node(scene, t, 35u, TextStyle{})) == static_cast<uint8_t>(NV_ARIA_ROLE_CHECKBOX));
 }
 
 int main() {
@@ -631,9 +631,9 @@ int main() {
   test_dense_table_rows_follow_table_set();
   test_host_session_counter();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_runtime_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_runtime_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_runtime_test: ok\n");
+  printf("nv_host_runtime_test: ok\n");
   return 0;
 }

@@ -6,7 +6,7 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../tests/support/hoisted_tree.rs"]
 mod hoisted_tree;
@@ -16,11 +16,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nve_layout::TaffyStoreLayout;
-    use nve_tables::tables::core_realization_order;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_layout::TaffyStoreLayout;
+    use nativeview_tables::tables::core_realization_order;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
-    use nve_test_support::count_allocs;
+    use nativeview_test_support::count_allocs;
     use crate::hoisted_tree::{
         HoistedTree, VIEWPORT, build_hoisted_tree, commit_badge_frame, commit_paint_frame,
     };
@@ -139,7 +139,7 @@ mod native {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // The per-frame allocation counts below are only meaningful if the counter is thread-scoped.
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
     native::benches();
     criterion::Criterion::default()
         .configure_from_args()

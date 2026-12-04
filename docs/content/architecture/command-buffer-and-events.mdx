@@ -1,32 +1,32 @@
 ---
-title: "NodeStore, NVE2 & EventRing"
-description: "Binary wire specification of NVE2 v3 NodeStore frames, bit-packed word tables, uniform 64-byte NveEvent records, and NVEV v2 EventRing batches."
+title: "NodeStore, NV02 & EventRing"
+description: "Binary wire specification of NV02 v3 NodeStore frames, bit-packed word tables, uniform 64-byte NvEvent records, and NV0V v2 EventRing batches."
 order: 1
 ---
 
-# `NodeStore`, `NVE2` Frames & `EventRing`
+# `NodeStore`, `NV02` Frames & `EventRing`
 
-In-process UI mutations in Native View Engine write directly into a single-owner **`NodeStore`** via zero-alloc `Transaction` / `RowPatch` word tables — zero mirror trees and zero in-process serialization. Across C ABI (`cdylib`), network pairing (`nve-wire`), and Frame-0 persistence (`frame0.nve2`), deltas and keyframes travel in the compact **`NVE2`** v3 binary wire format, while native host inputs return in uniform, pointer-free 64-byte **`NveEvent`** records packed in **`NVEV`** v2 `EventRing` batches. No per-property FFI calls, no `folly::dynamic`, and no JSON parsing ever touch the render loop.
+In-process UI mutations in Native View Engine write directly into a single-owner **`NodeStore`** via zero-alloc `Transaction` / `RowPatch` word tables — zero mirror trees and zero in-process serialization. Across C ABI (`cdylib`), network pairing (`nativeview-wire`), and Frame-0 persistence (`frame0.nv02`), deltas and keyframes travel in the compact **`NV02`** v3 binary wire format, while native host inputs return in uniform, pointer-free 64-byte **`NvEvent`** records packed in **`NV0V`** v2 `EventRing` batches. No per-property FFI calls, no `folly::dynamic`, and no JSON parsing ever touch the render loop.
 
-## `NVE2` v3 Wire Frame Layout
+## `NV02` v3 Wire Frame Layout
 
-Defined in `packages/core/store/src/wire/` (`NVE2` v3):
+Defined in `packages/core/store/src/wire/` (`NV02` v3):
 
-- **Header**: `magic = b"NVE2"`, `version: u16 = 3`, `flags: u16`, `frame: u64`, `op_count: u32`, `words: u32`, followed by compact little-endian table-delta and structural opcodes (`DeclareTables` carries declarative `realization_priority`).
-- **Bit-packed word tables (`#[derive(NveTable)]`)**: Every UI domain (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`, plus opt-in module tables such as `nve.canvas`, `nve.svg`, `nve.blur`, `nve.motion`) packs into dense `u32` word rows with compile-time first-fit bit packing and per-table `EventSet<E>` subscriptions.
+- **Header**: `magic = b"NV02"`, `version: u16 = 3`, `flags: u16`, `frame: u64`, `op_count: u32`, `words: u32`, followed by compact little-endian table-delta and structural opcodes (`DeclareTables` carries declarative `realization_priority`).
+- **Bit-packed word tables (`#[derive(NvTable)]`)**: Every UI domain (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`, plus opt-in module tables such as `nv.canvas`, `nv.svg`, `nv.blur`, `nv.motion`) packs into dense `u32` word rows with compile-time first-fit bit packing and per-table `EventSet<E>` subscriptions.
 - **Flat resources (`FlatResource` / `ResourceStore`)**: Variable-length structured payloads (`ImageSrc`, `DrawList`, `BoxShadows`, `BackgroundFill`, `SvgPicture`, `AriaRelations`) live in flat 4-byte-aligned arenas indexed by generational `ResourceId` (`24-bit slot | 8-bit gen`).
 
-```rust title="Direct Transaction write + NVE2 v3 wire encode/decode" highlight="4-14,17-19"
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_tables::tables::{Layout, TextContent, Typography};
+```rust title="Direct Transaction write + NV02 v3 wire encode/decode" highlight="4-14,17-19"
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_tables::tables::{Layout, TextContent, Typography};
 
 let mut store = NodeStore::new();
 let mut tx = store.tx();
 let label = tx.create();
 tx.edit::<Layout>(label).width(240.0).height(32.0);
 tx.edit::<Typography>(label).font_size(18.0);
-tx.edit::<TextContent>(label).text("Zero-copy NVE2");
+tx.edit::<TextContent>(label).text("Zero-copy NV02");
 tx.set_children(NodeId::ROOT, &[label]);
 let mut changes = ChangeSet::default();
 tx.commit_into(&mut changes);
@@ -40,11 +40,11 @@ WireDecoder::apply(&wire, &mut replica)?;
 The Yoga layout engine (`packages/modules/layout-yoga`) maps non-finite layout results to `0.0f` (`sanitize_finite` in `yoga_shim.cpp`) and only forwards finite, non-negative sizes into Yoga setters. Huge style scalars (`|v| >= 2^31`) can still trigger float-cast-overflow UB inside Yoga's `StyleValuePool` until the upstream fix ships; see [Upstream Notes](/reference/upstream-notes).
 </Callout>
 
-## Uniform 64-Byte `NveEvent` & `NVEV` v2 `EventRing`
+## Uniform 64-Byte `NvEvent` & `NV0V` v2 `EventRing`
 
-Every host input event (`NveEvent`, `#[repr(C)]`, locked at exactly **64 bytes** with zero embedded pointers) carries its target `NodeId`, `NveEventKind`, `TimestampUs`, packed scalar fields (`a..d`, `modifiers`, `flags`, `key_code`), and slice offsets (`text_off`/`text_len`, `name_off`/`name_len`) into one shared UTF-8/byte blob inside `NveEventBatch` (`NVEV` v2 `EventRing`).
+Every host input event (`NvEvent`, `#[repr(C)]`, locked at exactly **64 bytes** with zero embedded pointers) carries its target `NodeId`, `NvEventKind`, `TimestampUs`, packed scalar fields (`a..d`, `modifiers`, `flags`, `key_code`), and slice offsets (`text_off`/`text_len`, `name_off`/`name_len`) into one shared UTF-8/byte blob inside `NvEventBatch` (`NV0V` v2 `EventRing`).
 
-### Per-Table Event Subscriptions (`EventSet<E>`) & `NveEventKind`
+### Per-Table Event Subscriptions (`EventSet<E>`) & `NvEventKind`
 
 | Table / Domain | Event Kinds | Payload Fields |
 | :--- | :--- | :--- |
@@ -53,12 +53,12 @@ Every host input event (`NveEvent`, `#[repr(C)]`, locked at exactly **64 bytes**
 | `TextInput` | `TextChange`, `Submit`, `CompositionStart`, `CompositionUpdate`, `CompositionEnd`, `SelectionChange` | UTF-8 text span in shared `EventRing` blob + selection/composition offsets |
 | `Layout` / `Custom` | `Layout`, `Custom` | `x`, `y`, `width`, `height` or custom event name + binary payload slice |
 
-Because `NveEvent` is pointer-free and exactly 64 bytes on both 32-bit and 64-bit targets, C++, Swift, Java/JNI, Dart, TypeScript, and Rust all read and write the exact same `EventRing` layout (`ValidatedEvents` validates all offsets and UTF-8 once at ingress).
+Because `NvEvent` is pointer-free and exactly 64 bytes on both 32-bit and 64-bit targets, C++, Swift, Java/JNI, Dart, TypeScript, and Rust all read and write the exact same `EventRing` layout (`ValidatedEvents` validates all offsets and UTF-8 once at ingress).
 
 Modifier bits in `modifiers: u8`:
 
-- `0x01` (`NVE_KEY_MOD_META`) — Command / Meta / Super
-- `0x02` (`NVE_KEY_MOD_CTRL`) — Control
-- `0x04` (`NVE_KEY_MOD_SHIFT`) — Shift
-- `0x08` (`NVE_KEY_MOD_ALT`) — Alt / Option
-- `0x10` (`NVE_KEY_MOD_REPEAT`) — Auto-repeat keydown
+- `0x01` (`NV_KEY_MOD_META`) — Command / Meta / Super
+- `0x02` (`NV_KEY_MOD_CTRL`) — Control
+- `0x04` (`NV_KEY_MOD_SHIFT`) — Shift
+- `0x08` (`NV_KEY_MOD_ALT`) — Alt / Option
+- `0x10` (`NV_KEY_MOD_REPEAT`) — Auto-repeat keydown

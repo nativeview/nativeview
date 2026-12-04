@@ -5,11 +5,11 @@ use wasm_bindgen::prelude::*;
 
 use crate::wasm_controller::WebSurfaceController;
 
-#[wasm_bindgen(inline_js = "export function nve_promise_to_uint8_array(promise) {
+#[wasm_bindgen(inline_js = "export function nv_promise_to_uint8_array(promise) {
   return promise.then((buf) => new Uint8Array(buf));
 }")]
 extern "C" {
-    fn nve_promise_to_uint8_array(promise: js_sys::Promise) -> js_sys::Promise;
+    fn nv_promise_to_uint8_array(promise: js_sys::Promise) -> js_sys::Promise;
 }
 
 impl WebSurfaceController {
@@ -23,7 +23,7 @@ impl WebSurfaceController {
             .ok_or_else(|| {
                 JsValue::from_str(&format!("unknown or evicted dropped file handle {handle_id}"))
             })?;
-        Ok(nve_promise_to_uint8_array(promise))
+        Ok(nv_promise_to_uint8_array(promise))
     }
 
     /// Number of live sandboxed dropped `File` handles cached in this surface's registry.

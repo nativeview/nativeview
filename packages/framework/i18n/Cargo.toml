@@ -1,5 +1,5 @@
 [package]
-name = "nve-i18n"
+name = "nativeview-i18n"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,7 +23,7 @@ name = "i18n_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

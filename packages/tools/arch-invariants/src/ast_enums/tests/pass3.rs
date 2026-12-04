@@ -252,14 +252,14 @@ fn self_imports_local_globs_reverse_globs_inline_mod_and_sdk_shadowing() {
         fn l_a(t: Theme) -> u8 { match t { Theme::Light => 0, Theme::Dark => 1, Theme::High => 2, Theme::Auto => 3, Theme::System => 4 } }
     "#;
     assert!(
-        scan_with_crates(&[("w.rs", sdk_self_5, Some("nve_host")), ("l.rs", local_theme_5, Some("nve_ui"))]).is_empty(),
+        scan_with_crates(&[("w.rs", sdk_self_5, Some("nativeview_host")), ("l.rs", local_theme_5, Some("nativeview_ui"))]).is_empty(),
         "negative 5-arm (4 `Theme::*`) `use winit::window::Theme::{{self, Light}};` must NOT collide with local `Theme`"
     );
 
     // 2. Module `{self}` mirror + single-segment `use Foo::*;` cross-crate isolation + `use self::Al::*;`.
     let mod_self_a = r#"
-        use nve_tables::tables::{self, AlignItems};
-        use nve_abi::FlexDirection::{self, Column};
+        use nativeview_tables::tables::{self, AlignItems};
+        use nativeview_abi::FlexDirection::{self, Column};
         pub fn to_abi(d: tables::FlexDirection) -> FlexDirection {
             match d {
                 tables::FlexDirection::Column => Column, tables::FlexDirection::Row => FlexDirection::Row,
@@ -268,16 +268,16 @@ fn self_imports_local_globs_reverse_globs_inline_mod_and_sdk_shadowing() {
         }
     "#;
     let mod_self_b = r#"
-        use nve_abi::{self, FlexDirection};
-        use nve_tables::tables::FlexDirection as TableFlexDir;
-        pub fn from_abi(d: nve_abi::FlexDirection) -> TableFlexDir {
+        use nativeview_abi::{self, FlexDirection};
+        use nativeview_tables::tables::FlexDirection as TableFlexDir;
+        pub fn from_abi(d: nativeview_abi::FlexDirection) -> TableFlexDir {
             match d {
                 FlexDirection::Column => TableFlexDir::Column, FlexDirection::Row => TableFlexDir::Row,
                 FlexDirection::ColumnReverse => TableFlexDir::ColumnReverse, FlexDirection::RowReverse => TableFlexDir::RowReverse,
             }
         }
     "#;
-    let mir = scan_with_crates(&[("a.rs", mod_self_a, Some("nve_backend_headless")), ("b.rs", mod_self_b, Some("nve_dioxus"))]);
+    let mir = scan_with_crates(&[("a.rs", mod_self_a, Some("nativeview_backend_headless")), ("b.rs", mod_self_b, Some("nativeview_dioxus"))]);
     assert_eq!(mir.len(), 1);
     assert_eq!(mir[0].kind, DuplicateKind::Mirrored);
 
@@ -317,16 +317,16 @@ fn self_imports_local_globs_reverse_globs_inline_mod_and_sdk_shadowing() {
             fn inner(t: Theme) -> u8 { match t { Theme::Light => 1, Theme::Dark => 2, Theme::High => 3, Theme::Auto => 4 } }
         }
     "#;
-    assert!(scan_with_crates(&[("a.rs", inline_mod, Some("nve_ui"))]).is_empty());
+    assert!(scan_with_crates(&[("a.rs", inline_mod, Some("nativeview_ui"))]).is_empty());
 
-    let prelude_a = "use nve_dioxus::prelude::*;\nfn fa(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
-    let explicit_b = "use nve_abi::FlexAlign;\nfn fb(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
+    let prelude_a = "use nativeview_dioxus::prelude::*;\nfn fa(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
+    let explicit_b = "use nativeview_abi::FlexAlign;\nfn fb(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
     assert_eq!(scan_with_crates(&[("a.rs", prelude_a, Some("app")), ("b.rs", explicit_b, Some("web"))]).len(), 1);
 
     let local_win_mod = "use crate::platform::windows;\nfn f(m: windows::WinMode) -> u8 { match m { windows::WinMode::A => 1, windows::WinMode::B => 2, windows::WinMode::C => 3, windows::WinMode::D => 4 } }";
     let ext_win_sdk = "fn g(m: windows::WinMode) -> u8 { match m { windows::WinMode::A => 1, windows::WinMode::B => 2, windows::WinMode::C => 3, windows::WinMode::D => 4 } }";
     assert!(
-        scan_with_crates(&[("a.rs", local_win_mod, Some("nve_host")), ("b.rs", ext_win_sdk, Some("nve_win"))]).is_empty(),
+        scan_with_crates(&[("a.rs", local_win_mod, Some("nativeview_host")), ("b.rs", ext_win_sdk, Some("nv_win"))]).is_empty(),
         "local `use crate::platform::windows;` must shadow `EXTERNAL_SDK_ROOTS` and not collide with external `windows`"
     );
 
@@ -335,10 +335,10 @@ fn self_imports_local_globs_reverse_globs_inline_mod_and_sdk_shadowing() {
         use taffy::AlignItems;
         use crate::FlexAlign as Fa;
         use crate::platform::windows;
-        pub fn convert_internal(a: nve_tables::tables::AlignItems) -> Fa {
+        pub fn convert_internal(a: nativeview_tables::tables::AlignItems) -> Fa {
             match a {
-                nve_tables::tables::AlignItems::Stretch => Fa::Stretch, nve_tables::tables::AlignItems::FlexStart => Fa::FlexStart,
-                nve_tables::tables::AlignItems::Center => Fa::Center, nve_tables::tables::AlignItems::FlexEnd => Fa::FlexEnd,
+                nativeview_tables::tables::AlignItems::Stretch => Fa::Stretch, nativeview_tables::tables::AlignItems::FlexStart => Fa::FlexStart,
+                nativeview_tables::tables::AlignItems::Center => Fa::Center, nativeview_tables::tables::AlignItems::FlexEnd => Fa::FlexEnd,
             }
         }
         pub fn convert_win_mod(a: windows::WinMode) -> Fa {

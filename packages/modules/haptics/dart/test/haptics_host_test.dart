@@ -1,8 +1,8 @@
 import 'dart:ffi' as ffi;
 
-import 'package:nve_haptics_dart/nve_haptics_dart.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 import 'package:test/test.dart';
 
 final class _RecordingHapticsAdapter implements HapticsPlatformAdapter {
@@ -18,23 +18,23 @@ final class _RecordingHapticsAdapter implements HapticsPlatformAdapter {
   void selection() => calls.add('selection');
 }
 
-typedef _ImpactDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int);
-typedef _NotificationDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int);
-typedef _SelectionDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken);
+typedef _ImpactDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
+typedef _NotificationDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
+typedef _SelectionDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken);
 
 void main() {
   test('default DartHapticsHost reports honest Unsupported when unbound', () {
     final host = DartHapticsHost();
     expect(
-      () => host.impact(nveSurfaceToken(), ImpactStyle.light),
+      () => host.impact(nvSurfaceToken(), ImpactStyle.light),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.notification(nveSurfaceToken(), NotificationHaptic.success),
+      () => host.notification(nvSurfaceToken(), NotificationHaptic.success),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.selection(nveSurfaceToken()),
+      () => host.selection(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
   });
@@ -47,7 +47,7 @@ void main() {
       final impactFn = ops.impact.asFunction<_ImpactDart>();
       final notifFn = ops.notification.asFunction<_NotificationDart>();
       final selectFn = ops.selection.asFunction<_SelectionDart>();
-      final surface = nveSurfaceToken(surfaceId: 3, reloadGen: 1);
+      final surface = nvSurfaceToken(surfaceId: 3, reloadGen: 1);
 
       for (final style in ImpactStyle.values) {
         expect(impactFn(ops.hostCtx, surface, style.rawValue), ModStatus.ok.code);

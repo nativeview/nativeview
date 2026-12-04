@@ -1,13 +1,13 @@
 //! Generic per-frame animation hook ([`SkiaFrameHook`]) letting capability modules (e.g.
-//! `nve-motion-skia`) override paint values on the Skia frame clock without `nve-backend-skia`
+//! `nativeview-motion-skia`) override paint values on the Skia frame clock without `nativeview-backend-skia`
 //! depending on them.
 
 use std::any::TypeId;
 
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::transform::Transform2D;
-use nve_layout::{CommitHooks, LaidOutScene, StackingOverrides, StoreLayoutEngine};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::transform::Transform2D;
+use nativeview_layout::{CommitHooks, LaidOutScene, StackingOverrides, StoreLayoutEngine};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::SkiaBackend;
 
@@ -210,7 +210,7 @@ impl StackingOverrides for &SkiaFrameHooks {
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
-    /// Installs a per-frame animation hook (e.g. `nve_motion_skia::MotionDriver`).
+    /// Installs a per-frame animation hook (e.g. `nativeview_motion_skia::MotionDriver`).
     pub fn register_frame_hook<H: SkiaFrameHook>(&mut self, hook: H) -> &mut Self {
         hook.register_tables();
         self.frame_hooks.register(hook);

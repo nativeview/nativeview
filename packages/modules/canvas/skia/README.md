@@ -1,6 +1,6 @@
-# `nve-canvas-skia`
+# `nativeview-canvas-skia`
 
-Thin Skia (`nve-backend-skia`) leaf adapter drawing `Canvas` nodes — direct `DirectCanvasRegistry` closures and flat `nve.res.draw_list` (`FlatResource`) draw lists — through one `SkiaCanvasPainter` (`GuardedPainter<SkiaCanvasSink>`) onto the renderer's `PluginCanvas`.
+Thin Skia (`nativeview-backend-skia`) leaf adapter drawing `Canvas` nodes — direct `DirectCanvasRegistry` closures and flat `nv.res.draw_list` (`FlatResource`) draw lists — through one `SkiaCanvasPainter` (`GuardedPainter<SkiaCanvasSink>`) onto the renderer's `PluginCanvas`.
 
 ## Role & API
 
@@ -10,7 +10,7 @@ Thin Skia (`nve-backend-skia`) leaf adapter drawing `Canvas` nodes — direct `D
 
 ## Invariants
 
-- Leaf backend adapter only; `nve-backend-skia` has zero compile-time dependency on `nve-canvas`.
+- Leaf backend adapter only; `nativeview-backend-skia` has zero compile-time dependency on `nativeview-canvas`.
 - Draws only through the Skia API: no pixel buffer, no CPU rasterization, no texture upload.
 - `clear` replaces only the canvas's own pixels: before any draw it composites as `SrcOver`; afterwards a non-opaque clear isolates the picture into its own layer.
 - Validates and sanitizes all geometry and clip stacks identically across direct and recorded paths with zero Rust allocations on steady-state painting.
@@ -18,5 +18,5 @@ Thin Skia (`nve-backend-skia`) leaf adapter drawing `Canvas` nodes — direct `D
 ## Verification
 
 ```bash
-cargo test -p nve-canvas-skia
+cargo test -p nativeview-canvas-skia
 ```

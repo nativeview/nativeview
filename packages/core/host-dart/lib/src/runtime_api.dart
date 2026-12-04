@@ -1,22 +1,22 @@
-/// Validated `dart:ffi` binding of the single `NveRuntimeApi` vtable exported by `libnve_runtime`
-/// (`nve_runtime_get_interface`), plus the error type shared by sessions.
+/// Validated `dart:ffi` binding of the single `NvRuntimeApi` vtable exported by `libnv_runtime`
+/// (`nv_runtime_get_interface`), plus the error type shared by sessions.
 library;
 
 import 'dart:convert' show utf8;
 import 'dart:ffi' as ffi;
 import 'dart:io' show Platform;
 
-import 'generated/nve_abi_const.generated.dart';
-import 'generated/nve_abi_ffi.generated.dart';
-import 'generated/nve_runtime_abi.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
+import 'generated/nv_abi_ffi.generated.dart';
+import 'generated/nv_runtime_abi.generated.dart';
 import 'key64.dart';
 import 'native_heap.dart';
 
-/// Status-carrying failure of one `NveRuntimeApi` call (`message` includes `last_error`).
+/// Status-carrying failure of one `NvRuntimeApi` call (`message` includes `last_error`).
 final class RuntimeException implements Exception {
   const RuntimeException(this.status, this.message);
 
-  final NveRuntimeStatus status;
+  final NvRuntimeStatus status;
   final String message;
 
   @override
@@ -26,7 +26,7 @@ final class RuntimeException implements Exception {
 /// Splits a VM `int` holding raw `u64` bits into exact `Key64` halves.
 Key64 key64FromBits(int bits) => Key64(bits & 0xFFFFFFFF, (bits >>> 32) & 0xFFFFFFFF);
 
-/// One loaded, version- and schema-checked `NveRuntimeApi` with every slot bound once.
+/// One loaded, version- and schema-checked `NvRuntimeApi` with every slot bound once.
 final class RuntimeApi {
   RuntimeApi._(this.library, this.vtable)
       : create = vtable.ref.create.asFunction(),
@@ -45,7 +45,7 @@ final class RuntimeApi {
         clearStateFile = vtable.ref.clearStateFile.asFunction(),
         applyHotPatch = vtable.ref.applyHotPatch.asFunction(),
         resourcePayload = vtable.ref.resourcePayload.asFunction(),
-        submitNve2 = vtable.ref.submitNve2.asFunction(),
+        submitNv02 = vtable.ref.submitNv02.asFunction(),
         tick = vtable.ref.tick.asFunction(),
         dispatchEvents = vtable.ref.dispatchEvents.asFunction(),
         hitTest = vtable.ref.hitTest.asFunction(),
@@ -74,107 +74,107 @@ final class RuntimeApi {
         directEventEmit = vtable.ref.directEventEmit.asFunction(),
         directSurfaceToken = vtable.ref.directSurfaceToken.asFunction();
 
-  /// Resolves `nve_runtime_get_interface` from [library] and validates the returned vtable.
+  /// Resolves `nv_runtime_get_interface` from [library] and validates the returned vtable.
   ///
   /// Throws [ArgumentError] when the symbol is missing and [StateError] when the library speaks a
   /// different ABI version, vtable size, or schema hash, or leaves any slot NULL.
   factory RuntimeApi.fromLibrary(ffi.DynamicLibrary library) {
-    final getInterface = library.lookupFunction<NveRuntimeGetInterfaceNative, NveRuntimeGetInterfaceDart>(
-      'nve_runtime_get_interface',
+    final getInterface = library.lookupFunction<NvRuntimeGetInterfaceNative, NvRuntimeGetInterfaceDart>(
+      'nv_runtime_get_interface',
     );
-    final vtable = getInterface(nveRuntimeAbiVersion);
+    final vtable = getInterface(nvRuntimeAbiVersion);
     if (vtable.address == 0) {
-      throw StateError('nve_runtime_get_interface($nveRuntimeAbiVersion) returned NULL (ABI version mismatch)');
+      throw StateError('nv_runtime_get_interface($nvRuntimeAbiVersion) returned NULL (ABI version mismatch)');
     }
     final api = vtable.ref;
-    if (api.abiVersion != nveRuntimeAbiVersion) {
-      throw StateError('runtime ABI version ${api.abiVersion} != $nveRuntimeAbiVersion');
+    if (api.abiVersion != nvRuntimeAbiVersion) {
+      throw StateError('runtime ABI version ${api.abiVersion} != $nvRuntimeAbiVersion');
     }
-    if (api.structSize != ffi.sizeOf<NveRuntimeApi>()) {
-      throw StateError('runtime vtable is ${api.structSize} bytes, binding expects ${ffi.sizeOf<NveRuntimeApi>()}');
+    if (api.structSize != ffi.sizeOf<NvRuntimeApi>()) {
+      throw StateError('runtime vtable is ${api.structSize} bytes, binding expects ${ffi.sizeOf<NvRuntimeApi>()}');
     }
     final schema = key64FromBits(api.schemaHash);
-    if (schema != nveRuntimeSchemaHash) {
-      throw StateError('runtime schema $schema != $nveRuntimeSchemaHash (regenerate bindings)');
+    if (schema != nvRuntimeSchemaHash) {
+      throw StateError('runtime schema $schema != $nvRuntimeSchemaHash (regenerate bindings)');
     }
     if (!runtimeApiSlotsComplete(vtable)) {
-      throw StateError('runtime vtable leaves a slot NULL (of $nveRuntimeApiSlotCount)');
+      throw StateError('runtime vtable leaves a slot NULL (of $nvRuntimeApiSlotCount)');
     }
     return RuntimeApi._(library, vtable);
   }
 
-  /// Opens `libnve_runtime` at [path]; without one, the platform library name on the loader path,
-  /// or the process image on iOS (where `libnve_runtime` is always statically linked).
+  /// Opens `libnv_runtime` at [path]; without one, the platform library name on the loader path,
+  /// or the process image on iOS (where `libnv_runtime` is always statically linked).
   factory RuntimeApi.open([String? path]) => path == null && Platform.isIOS
       ? RuntimeApi.process()
       : RuntimeApi.fromLibrary(ffi.DynamicLibrary.open(path ?? defaultLibraryName));
 
-  /// Uses a `libnve_runtime` statically linked into the running process (iOS, CMake hosts).
+  /// Uses a `libnv_runtime` statically linked into the running process (iOS, CMake hosts).
   factory RuntimeApi.process() => RuntimeApi.fromLibrary(ffi.DynamicLibrary.process());
 
-  /// `libnve_runtime.dylib` / `libnve_runtime.so` / `nve_runtime.dll`.
+  /// `libnv_runtime.dylib` / `libnv_runtime.so` / `nv_runtime.dll`.
   static String get defaultLibraryName => Platform.isWindows
-      ? 'nve_runtime.dll'
+      ? 'nv_runtime.dll'
       : Platform.isMacOS || Platform.isIOS
-          ? 'libnve_runtime.dylib'
-          : 'libnve_runtime.so';
+          ? 'libnv_runtime.dylib'
+          : 'libnv_runtime.so';
 
   final ffi.DynamicLibrary library;
-  final ffi.Pointer<NveRuntimeApi> vtable;
+  final ffi.Pointer<NvRuntimeApi> vtable;
 
-  final NveRuntimeCreateDart create;
-  final NveRuntimeDestroyDart destroy;
-  final NveRuntimeSetWakeCallbackDart setWakeCallback;
-  final NveRuntimeSetViewportDart setViewport;
-  final NveRuntimeSetParagraphMeasurerDart setParagraphMeasurer;
-  final NveRuntimeAttachAppInterfaceDart attachAppInterface;
-  final NveRuntimeLoadAppModuleDart loadAppModule;
-  final NveRuntimeSetPropsDart setProps;
-  final NveRuntimeDrainEmittedEventsDart drainEmittedEvents;
-  final NveRuntimeSnapshotStateDart snapshotState;
-  final NveRuntimeRestoreStateDart restoreState;
-  final NveRuntimeSaveStateFileDart saveStateFile;
-  final NveRuntimeRestoreStateFileDart restoreStateFile;
-  final NveRuntimeClearStateFileDart clearStateFile;
-  final NveRuntimeApplyHotPatchDart applyHotPatch;
-  final NveRuntimeResourcePayloadDart resourcePayload;
-  final NveRuntimeSubmitNve2Dart submitNve2;
-  final NveRuntimeTickDart tick;
-  final NveRuntimeDispatchEventsDart dispatchEvents;
-  final NveRuntimeHitTestDart hitTest;
-  final NveRuntimeHitTestPaintedDart hitTestPainted;
-  final NveRuntimeScrollByDart scrollBy;
-  final NveRuntimeSceneAcquireDart sceneAcquire;
-  final NveRuntimeSceneReleaseDart sceneRelease;
-  final NveRuntimeGetMetricsDart getMetrics;
-  final NveRuntimePairConnectDart pairConnect;
-  final NveRuntimePairDisconnectDart pairDisconnect;
-  final NveRuntimePairIsConnectedDart pairIsConnected;
-  final NveRuntimeLastErrorDart _lastError;
-  final NveRuntimeMeasureSurfaceDart measureSurface;
-  final NveRuntimeSetIntrinsicSizeInvalidatedCallbackDart setIntrinsicSizeInvalidatedCallback;
-  final NveRuntimeSaveFrame0FileDart saveFrame0File;
-  final NveRuntimeBootFrame0FileDart bootFrame0File;
-  final NveRuntimeBootFrame0BytesDart bootFrame0Bytes;
-  final NveRuntimeSetHostCallbacksDart setHostCallbacks;
-  final NveRuntimeCompleteHostRequestDart completeHostRequest;
-  final NveRuntimePushHostEventDart pushHostEvent;
-  final NveRuntimePublishHostChannelDart publishHostChannel;
-  final NveRuntimeRegisterHostOpsDart registerHostOps;
-  final NveRuntimeUnregisterHostOpsDart unregisterHostOps;
-  final NveRuntimeGetHostOpsDart getHostOps;
-  final NveRuntimeDirectAsyncDoneDart directAsyncDone;
-  final NveRuntimeDirectEventEmitDart directEventEmit;
-  final NveRuntimeDirectSurfaceTokenDart directSurfaceToken;
+  final NvRuntimeCreateDart create;
+  final NvRuntimeDestroyDart destroy;
+  final NvRuntimeSetWakeCallbackDart setWakeCallback;
+  final NvRuntimeSetViewportDart setViewport;
+  final NvRuntimeSetParagraphMeasurerDart setParagraphMeasurer;
+  final NvRuntimeAttachAppInterfaceDart attachAppInterface;
+  final NvRuntimeLoadAppModuleDart loadAppModule;
+  final NvRuntimeSetPropsDart setProps;
+  final NvRuntimeDrainEmittedEventsDart drainEmittedEvents;
+  final NvRuntimeSnapshotStateDart snapshotState;
+  final NvRuntimeRestoreStateDart restoreState;
+  final NvRuntimeSaveStateFileDart saveStateFile;
+  final NvRuntimeRestoreStateFileDart restoreStateFile;
+  final NvRuntimeClearStateFileDart clearStateFile;
+  final NvRuntimeApplyHotPatchDart applyHotPatch;
+  final NvRuntimeResourcePayloadDart resourcePayload;
+  final NvRuntimeSubmitNv02Dart submitNv02;
+  final NvRuntimeTickDart tick;
+  final NvRuntimeDispatchEventsDart dispatchEvents;
+  final NvRuntimeHitTestDart hitTest;
+  final NvRuntimeHitTestPaintedDart hitTestPainted;
+  final NvRuntimeScrollByDart scrollBy;
+  final NvRuntimeSceneAcquireDart sceneAcquire;
+  final NvRuntimeSceneReleaseDart sceneRelease;
+  final NvRuntimeGetMetricsDart getMetrics;
+  final NvRuntimePairConnectDart pairConnect;
+  final NvRuntimePairDisconnectDart pairDisconnect;
+  final NvRuntimePairIsConnectedDart pairIsConnected;
+  final NvRuntimeLastErrorDart _lastError;
+  final NvRuntimeMeasureSurfaceDart measureSurface;
+  final NvRuntimeSetIntrinsicSizeInvalidatedCallbackDart setIntrinsicSizeInvalidatedCallback;
+  final NvRuntimeSaveFrame0FileDart saveFrame0File;
+  final NvRuntimeBootFrame0FileDart bootFrame0File;
+  final NvRuntimeBootFrame0BytesDart bootFrame0Bytes;
+  final NvRuntimeSetHostCallbacksDart setHostCallbacks;
+  final NvRuntimeCompleteHostRequestDart completeHostRequest;
+  final NvRuntimePushHostEventDart pushHostEvent;
+  final NvRuntimePublishHostChannelDart publishHostChannel;
+  final NvRuntimeRegisterHostOpsDart registerHostOps;
+  final NvRuntimeUnregisterHostOpsDart unregisterHostOps;
+  final NvRuntimeGetHostOpsDart getHostOps;
+  final NvRuntimeDirectAsyncDoneDart directAsyncDone;
+  final NvRuntimeDirectEventEmitDart directEventEmit;
+  final NvRuntimeDirectSurfaceTokenDart directSurfaceToken;
 
   /// Non-reloaded `DirectEventHub` push-event sink backed by `vtable.ref.directEventEmit`.
-  NveDirectEventSink get directEventSink => ffi.Struct.create<NveDirectEventSink>()
+  NvDirectEventSink get directEventSink => ffi.Struct.create<NvDirectEventSink>()
     ..sinkCtx = ffi.nullptr
-    ..emitFn = vtable.ref.directEventEmit.cast<ffi.NativeFunction<NveDirectEventSinkNative>>();
+    ..emitFn = vtable.ref.directEventEmit.cast<ffi.NativeFunction<NvDirectEventSinkNative>>();
 
   /// Raw C function pointer of `vtable.ref.directAsyncDone` for direct-FFI async completions.
-  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> get directAsyncDonePtr =>
-      vtable.ref.directAsyncDone.cast<ffi.NativeFunction<NveAsyncBytesDoneNative>>();
+  ffi.Pointer<ffi.NativeFunction<NvAsyncBytesDoneNative>> get directAsyncDonePtr =>
+      vtable.ref.directAsyncDone.cast<ffi.NativeFunction<NvAsyncBytesDoneNative>>();
 
   /// Thread-local diagnostic text of the last failing call on this thread (`''` when none).
   String lastError() {
@@ -192,17 +192,17 @@ final class RuntimeApi {
     }
   }
 
-  /// Throws [RuntimeException] unless [status] is `NVE_RUNTIME_OK`.
+  /// Throws [RuntimeException] unless [status] is `NV_RUNTIME_OK`.
   void check(int status, String what) {
-    if (status != NveRuntimeStatus.ok.code) {
-      throw RuntimeException(NveRuntimeStatus.fromCode(status) ?? NveRuntimeStatus.error, '$what: ${lastError()}');
+    if (status != NvRuntimeStatus.ok.code) {
+      throw RuntimeException(NvRuntimeStatus.fromCode(status) ?? NvRuntimeStatus.error, '$what: ${lastError()}');
     }
   }
 }
 
-/// Resolves a module's `nve_get_interface` (or [symbol]) for `RuntimeSession.attachApp`.
-ffi.Pointer<ffi.NativeFunction<NveGetInterfaceNative>> lookupAppInterface(
+/// Resolves a module's `nv_get_interface` (or [symbol]) for `RuntimeSession.attachApp`.
+ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> lookupAppInterface(
   ffi.DynamicLibrary module, {
-  String symbol = 'nve_get_interface',
+  String symbol = 'nv_get_interface',
 }) =>
-    module.lookup<ffi.NativeFunction<NveGetInterfaceNative>>(symbol);
+    module.lookup<ffi.NativeFunction<NvGetInterfaceNative>>(symbol);

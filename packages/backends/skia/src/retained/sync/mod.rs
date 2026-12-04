@@ -1,13 +1,13 @@
 //! Incremental `COMPOSITE` and structural `LAYOUT` sync passes for [`super::CompositorScene`]
-//! backed by [`nve_layout::StackingPlan`]. Dirty-only `PAINT` sync lives in `sync_dirty.rs`.
+//! backed by [`nativeview_layout::StackingPlan`]. Dirty-only `PAINT` sync lives in `sync_dirty.rs`.
 
-use nve_backend_headless::HeadlessBackend;
-use nve_layout::{
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_layout::{
     resolve_node_sc_state, InspectorHeatTracker, SceneStackingStyleSource,
     ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
-use nve_store::{ChangeSet, NodeId};
-use nve_tables::tables::{is_closed_overlay, TextContent};
+use nativeview_store::{ChangeSet, NodeId};
+use nativeview_tables::tables::{is_closed_overlay, TextContent};
 
 mod dirty;
 mod layout;

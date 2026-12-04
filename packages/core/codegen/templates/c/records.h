@@ -3,8 +3,8 @@
 {%- if let Some(doc) = e.doc %}
 /* {{ spell::one_line(doc) }} */
 {%- endif %}
-#ifndef NVE_ENUM_{{ spell::screaming(e.name) }}_DEFINED
-#define NVE_ENUM_{{ spell::screaming(e.name) }}_DEFINED
+#ifndef NV_ENUM_{{ spell::screaming(e.name) }}_DEFINED
+#define NV_ENUM_{{ spell::screaming(e.name) }}_DEFINED
 typedef enum {{ e.name }} {
 {%- for v in e.variants %}
   {{ model::c_enum_prefix(e) }}{{ spell::screaming(v.name) }} = {{ spell::int(v.value) }},
@@ -32,21 +32,21 @@ typedef {% if r.is_union %}union{% else %}struct{% endif %} {{ r.name }} {{ r.na
 {%- endif %}
 {% if r.is_union %}union{% else %}struct{% endif %} {{ r.name }} {
 {%- for f in r.fields %}
-  {% if loop.first %}{% if let Some(n) = r.alignas %}NVE_ALIGNAS({{ n }}) {% endif %}{% endif %}{{ c::field_decl(aliases, f) }};
+  {% if loop.first %}{% if let Some(n) = r.alignas %}NV_ALIGNAS({{ n }}) {% endif %}{% endif %}{{ c::field_decl(aliases, f) }};
 {%- endfor %}
 };
 {% endfor %}
 {%- endmacro -%}
 
-{#- Layout locks; `NveDetailU64AlignProbe` (declared by `nve_abi.generated.h`) tells i386 System V apart. -#}
+{#- Layout locks; `NvDetailU64AlignProbe` (declared by `nv_abi.generated.h`) tells i386 System V apart. -#}
 {%- macro asserts(records) %}
-#define NVE_ABI_U64_FIELD_ALIGN offsetof(NveDetailU64AlignProbe, value)
+#define NV_ABI_U64_FIELD_ALIGN offsetof(NvDetailU64AlignProbe, value)
 {%- for r in records %}
-NVE_STATIC_ASSERT(sizeof({{ r.name }}) == {{ c::width(r.size) }}, "{{ r.name }} size");
-NVE_STATIC_ASSERT(NVE_ALIGNOF({{ r.name }}) == {{ c::width(r.align) }}, "{{ r.name }} alignment");
+NV_STATIC_ASSERT(sizeof({{ r.name }}) == {{ c::width(r.size) }}, "{{ r.name }} size");
+NV_STATIC_ASSERT(NV_ALIGNOF({{ r.name }}) == {{ c::width(r.align) }}, "{{ r.name }} alignment");
 {%- for f in r.fields %}
-NVE_STATIC_ASSERT(offsetof({{ r.name }}, {{ f.name() }}) == {{ c::width(f.offset) }}, "{{ r.name }}.{{ f.name() }} offset");
+NV_STATIC_ASSERT(offsetof({{ r.name }}, {{ f.name() }}) == {{ c::width(f.offset) }}, "{{ r.name }}.{{ f.name() }} offset");
 {%- endfor %}
 {%- endfor %}
-#undef NVE_ABI_U64_FIELD_ALIGN
+#undef NV_ABI_U64_FIELD_ALIGN
 {%- endmacro -%}

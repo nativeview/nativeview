@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-hash` (`xxh64`, `Xxh64Hasher`, `Key64`).
+//! Criterion micro-benchmarks for `nativeview-hash` (`xxh64`, `Xxh64Hasher`, `Key64`).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,10 +8,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_hash::{xxh64, Key64, Xxh64Hasher};
+    use nativeview_hash::{xxh64, Key64, Xxh64Hasher};
 
     fn bench_xxh64(c: &mut Criterion) {
-        let small = b"nve.table.layout";
+        let small = b"nv.table.layout";
         let medium = [0xA5u8; 256];
         let large = vec![0x5Au8; 4096];
 
@@ -34,7 +34,7 @@ mod native {
             });
         });
         c.bench_function("key64_of_ident", |b| {
-            b.iter(|| black_box(Key64::of(black_box("nve.components.typography"))));
+            b.iter(|| black_box(Key64::of(black_box("nv.components.typography"))));
         });
     }
 

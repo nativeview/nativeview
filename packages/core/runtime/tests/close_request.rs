@@ -4,17 +4,17 @@
 //! that owns close requests, in the same `dispatch_events` call, with zero steady-state
 //! allocations.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_test_support::count_allocs;
-use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ValidatedEvents};
-use nve_engine::Viewport;
-use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer};
+use nativeview_test_support::count_allocs;
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_engine::Viewport;
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer};
 
 /// What the app saw: `close` targets, close-request keys, and every event's node.
 #[derive(Default)]

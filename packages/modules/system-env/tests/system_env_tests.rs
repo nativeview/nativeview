@@ -1,30 +1,30 @@
 use std::sync::{Arc, Mutex};
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{ServiceSlotsBuilder, TypedEventBus};
-use nve_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
-use nve_system_env::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::{ServiceSlotsBuilder, TypedEventBus};
+use nativeview_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
+use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
+use nativeview_system_env::{
     box_system_env_backend_host_ops, clamp_font_scale_x1000, decode_locale_changed_event,
     encode_locale_changed_event, parse_linux_text_scale, parse_locale_tag, ColorScheme,
     ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv,
     RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvEvent, TextDirection,
-    ThemeSnapshot, NVE_MOD_SYSTEM_ENV_SERVICE_ID, THEME_SNAPSHOT_REPR_C_LEN,
+    ThemeSnapshot, NV_MOD_SYSTEM_ENV_SERVICE_ID, THEME_SNAPSHOT_REPR_C_LEN,
 };
 
 struct GenAdapter(Arc<MemorySystemEnv>);
 
 impl GeneratedSystemEnvBackend for GenAdapter {
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
         self.0
             .get_theme()
             .map(RawThemeSnapshot::from)
-            .map_err(NveModStatus::from)
+            .map_err(NvModStatus::from)
     }
 
-    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
-        self.0.get_locale().map_err(NveModStatus::from)
+    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
+        self.0.get_locale().map_err(NvModStatus::from)
     }
 }
 
@@ -38,7 +38,7 @@ impl ByteTransport for DirectWireLoopback {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if service_id != NVE_MOD_SYSTEM_ENV_SERVICE_ID.0 {
+        if service_id != NV_MOD_SYSTEM_ENV_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
         dispatch_system_env_wire(&self.0, method_id, req, on_reply)
@@ -221,8 +221,8 @@ fn theme_snapshot_const_to_repr_c_bytes_matches_generated_wire_codec() {
                 ..CONST_SNAP
             };
             let raw = RawThemeSnapshot::from(snap);
-            let wire_bytes = nve_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| {
-                nve_abi::codec::NveEncode::encode(&raw, w)
+            let wire_bytes = nativeview_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| {
+                nativeview_abi::codec::NvEncode::encode(&raw, w)
             })
             .unwrap();
             assert_eq!(snap.to_repr_c_bytes(), wire_bytes);
@@ -257,7 +257,7 @@ fn font_scale_clamping_linux_parser_and_native_query_are_sanitized() {
     };
     assert_eq!(extreme_snap.font_scale(), 3.5);
 
-    // Pure Linux parser priority: NVE_TEXT_SCALE > GTK_TEXT_SCALE > gtk-xft-dpi > default 1000.
+    // Pure Linux parser priority: NV_TEXT_SCALE > GTK_TEXT_SCALE > gtk-xft-dpi > default 1000.
     assert_eq!(parse_linux_text_scale(Some("2.0"), Some("1.5"), None), 2000);
     assert_eq!(parse_linux_text_scale(Some("bad"), Some("1.25"), None), 1250);
     let ini = "[Settings]\n# comment\ngtk-xft-dpi = 147456\n";

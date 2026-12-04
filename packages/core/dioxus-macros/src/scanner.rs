@@ -1,4 +1,4 @@
-//! Source-file scanner assigning file-order template ordinals matching `nve-cli`'s `rsx_diff`
+//! Source-file scanner assigning file-order template ordinals matching `nativeview-cli`'s `rsx_diff`
 //! parser 1-to-1 across every `rsx!`, `if`, `else if`, `else`, and `for` body.
 
 use std::collections::HashMap;
@@ -492,6 +492,6 @@ mod tests {
 
     #[test]
     fn a_is_not_a_builtin_native_tag() {
-        assert!(!is_native_tag("a"), "`a` is a standalone `nve-linking` component (`Link`), not a native tag");
+        assert!(!is_native_tag("a"), "`a` is a standalone `nativeview-linking` component (`Link`), not a native tag");
     }
 }

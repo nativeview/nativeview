@@ -1,13 +1,13 @@
-//! Bidirectional [`RouterChannelBridge`] synchronizing `nve-router` with
-//! `nve-interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via binary navigation packets.
+//! Bidirectional [`RouterChannelBridge`] synchronizing `nativeview-router` with
+//! `nativeview-interop::NvChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via binary navigation packets.
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_interop::{
-    ChannelMessage, ChannelPayload, InteropError, NveChannelBus, PayloadEncoding, SubscriptionId,
+use nativeview_interop::{
+    ChannelMessage, ChannelPayload, InteropError, NvChannelBus, PayloadEncoding, SubscriptionId,
     SurfaceId, CHANNEL_ID_NAVIGATION,
 };
 
@@ -33,7 +33,7 @@ impl fmt::Display for BridgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Encode(e) => write!(f, "navigation packet encode error: {e}"),
-            Self::Interop(e) => write!(f, "NveChannelBus error: {e}"),
+            Self::Interop(e) => write!(f, "NvChannelBus error: {e}"),
         }
     }
 }
@@ -117,7 +117,7 @@ impl BridgeInbox {
     }
 }
 
-/// Bidirectional bridge between `nve-router` state machines and `nve-interop::NveChannelBus` on
+/// Bidirectional bridge between `nativeview-router` state machines and `nativeview-interop::NvChannelBus` on
 /// `CHANNEL_ID_NAVIGATION (4)` (`TOPIC_NAVIGATION`).
 ///
 /// Publishes every committed transition with `retain = true` and consumes external navigation
@@ -132,7 +132,7 @@ pub struct RouterChannelBridge {
 impl RouterChannelBridge {
     /// Subscribes to `CHANNEL_ID_NAVIGATION` on `bus` for `surface_id`.
     pub fn attach(
-        bus: &mut NveChannelBus,
+        bus: &mut NvChannelBus,
         surface_id: SurfaceId,
         replay_retained: bool,
     ) -> Result<Self, InteropError> {
@@ -158,7 +158,7 @@ impl RouterChannelBridge {
     }
 
     /// Unsubscribes this bridge from `bus`.
-    pub fn detach(&mut self, bus: &mut NveChannelBus) -> Result<(), InteropError> {
+    pub fn detach(&mut self, bus: &mut NvChannelBus) -> Result<(), InteropError> {
         if let Some(id) = self.subscription_id.take() {
             bus.unsubscribe(id)?;
         }
@@ -193,7 +193,7 @@ impl RouterChannelBridge {
     /// Encodes `transition` as a binary [`NavPacket`] and publishes it on `CHANNEL_ID_NAVIGATION` with `retain = true`.
     pub fn publish_transition<R: Routable>(
         &mut self,
-        bus: &mut NveChannelBus,
+        bus: &mut NvChannelBus,
         transition: &NavigationTransition<R>,
     ) -> Result<usize, BridgeError> {
         let packet = NavPacket::from_transition(transition);
@@ -203,7 +203,7 @@ impl RouterChannelBridge {
     /// Encodes `packet` as a binary [`NavPacket`] and publishes it on `CHANNEL_ID_NAVIGATION` with `retain = true`.
     pub fn publish_packet(
         &mut self,
-        bus: &mut NveChannelBus,
+        bus: &mut NvChannelBus,
         packet: &NavPacket,
     ) -> Result<usize, BridgeError> {
         let bytes = packet.encode()?;

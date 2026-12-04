@@ -3,13 +3,13 @@
 //! 2. `set_focused_node_with_modality` (`:focus` vs `:focus-visible`).
 //! 3. Top-layer `Overlay` escaping `overflow: hidden` ancestors + modal scrim & hit-blocking.
 
-use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
+use nativeview_backend_skia::{
     FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend, StateStyleRule,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nve_tables::tables::{
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::tables::{
     DebugId, FlexDirection, Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, Position, Scroll, StateRules, Transform, Visual, register_core_tables,
 };

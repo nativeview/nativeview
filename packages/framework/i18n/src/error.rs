@@ -1,4 +1,4 @@
-//! Error types for `nve-i18n`.
+//! Error types for `nativeview-i18n`.
 
 use std::fmt;
 

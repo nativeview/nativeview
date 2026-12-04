@@ -378,7 +378,7 @@ fn validate_metric(
             line,
             key,
             format!(
-                "Rust benchmark `{}` does not match any live `nve-bench` group/function prefix",
+                "Rust benchmark `{}` does not match any live `nativeview-bench` group/function prefix",
                 metric.name
             ),
         );

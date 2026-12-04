@@ -1,16 +1,16 @@
 //! Zero-allocation thread-local `CountingAlloc` and Direct-FFI scheme-allowlist security tests for
-//! `nve-linking-web`.
+//! `nativeview-linking-web`.
 
 use std::sync::Arc;
 
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::ServiceError;
-use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
-use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, LinkingBackend};
-use nve_linking_web::{is_allowed_web_url_scheme, validate_web_url, WebLinking};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::ServiceError;
+use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+use nativeview_linking::{box_linking_backend_host_ops, DirectLinkingClient, LinkingBackend};
+use nativeview_linking_web::{is_allowed_web_url_scheme, validate_web_url, WebLinking};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocations() {
@@ -27,9 +27,9 @@ fn counting_alloc_positive_probe_detects_heap_allocations() {
 #[test]
 fn web_linking_allowlist_and_direct_ops_are_zero_alloc_and_reject_dangerous_schemes() {
     let allowed = [
-        "https://nve.dev/docs",
+        "https://nv.dev/docs",
         "HTTP://example.com",
-        "mailto:team@nve.dev",
+        "mailto:team@nv.dev",
         "tel:+15551234567",
     ];
     let denied = [
@@ -67,7 +67,7 @@ fn web_linking_allowlist_and_direct_ops_are_zero_alloc_and_reject_dangerous_sche
 
     for u in allowed {
         assert!(linking.can_open_url(u).unwrap());
-        assert_eq!(direct.open_url(u), Err(NveModStatus::Unsupported));
+        assert_eq!(direct.open_url(u), Err(NvModStatus::Unsupported));
     }
     for u in denied {
         assert!(!linking.can_open_url(u).unwrap());
@@ -75,6 +75,6 @@ fn web_linking_allowlist_and_direct_ops_are_zero_alloc_and_reject_dangerous_sche
             linking.open_url(u),
             Err(ServiceError::InvalidArg(_))
         ));
-        assert_eq!(direct.open_url(u), Err(NveModStatus::InvalidArg));
+        assert_eq!(direct.open_url(u), Err(NvModStatus::InvalidArg));
     }
 }

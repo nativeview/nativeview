@@ -1,6 +1,6 @@
-//! Deep unit, edge-case, and randomized property tests for `nve_interop::reconcile`.
+//! Deep unit, edge-case, and randomized property tests for `nativeview_interop::reconcile`.
 
-use nve_interop::reconcile::{
+use nativeview_interop::reconcile::{
     reconcile_three_way, ConflictPolicy, DivergenceKind, LogicalClock, StateReconciler,
     ThreeWayEntry,
 };

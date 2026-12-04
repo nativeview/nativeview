@@ -1,16 +1,16 @@
-//! Skia adapter for `nve-progress` (`SkiaTableSystem`).
+//! Skia adapter for `nativeview-progress` (`SkiaTableSystem`).
 //!
 //! Paints a rounded track + filled progress bar (or centered indeterminate capsule) directly onto
 //! a Skia `Canvas` with zero heap allocations on the paint hot path.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
-use nve_progress::Progress;
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+use nativeview_progress::Progress;
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
-/// `SkiaTableSystem` plugin painting [`Progress`] (`nve.progress`) bars natively via Skia.
+/// `SkiaTableSystem` plugin painting [`Progress`] (`nv.progress`) bars natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProgressSkiaSystem {
     fixed_now_s: Option<i64>,

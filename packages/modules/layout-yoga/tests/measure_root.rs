@@ -12,11 +12,11 @@ mod require_yoga;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nve_engine::Viewport;
-use nve_layout::{SizeConstraints, StoreLayoutEngine, TextMeasurer, TextStyle};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{FlexDirection, Layout, TextContent};
+use nativeview_engine::Viewport;
+use nativeview_layout::{SizeConstraints, StoreLayoutEngine, TextMeasurer, TextStyle};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{FlexDirection, Layout, TextContent};
 use require_yoga::require_yoga_or_skip;
 
 const VP: Viewport = Viewport {

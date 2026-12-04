@@ -1,26 +1,26 @@
-//! `nve prerender` — Generic build-time Frame-0 `frame0.nve2` pre-baker for any native NVE `cdylib`.
+//! `nv prerender` — Generic build-time Frame-0 `frame0.nv02` pre-baker for any native NV `cdylib`.
 //!
-//! Loads **any** `NveApp` `cdylib` exporting `nve_get_interface` — either directly via `--dylib`
+//! Loads **any** `NvApp` `cdylib` exporting `nv_get_interface` — either directly via `--dylib`
 //! or built via Cargo (`--package` / `--manifest-path`) — dispatches the target viewport layout,
-//! renders Frame 0 (`FrameId(1)`), encodes its `NodeStore` into a `Frame0File` (`frame0.nve2` =
-//! `NVE2` keyframe + 40-byte footer), validates it via both `Frame0File::read_and_validate_bytes`
+//! renders Frame 0 (`FrameId(1)`), encodes its `NodeStore` into a `Frame0File` (`frame0.nv02` =
+//! `NV02` keyframe + 40-byte footer), validates it via both `Frame0File::read_and_validate_bytes`
 //! and a cold `StoreWireReplica<HeadlessBackend>` boot, and writes it atomically.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nve_backend_headless::HeadlessBackend;
-use nve_backend_skia::CosmicTextEngine;
-use nve_engine::loader::HotAppInstance;
-use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
-use nve_layout::TextMeasurer;
-use nve_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::CosmicTextEngine;
+use nativeview_engine::loader::HotAppInstance;
+use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_layout::TextMeasurer;
+use nativeview_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
 
 use crate::cargo_env;
 
-/// Options passed to `nve prerender`.
+/// Options passed to `nv prerender`.
 #[derive(Debug, Clone)]
 pub struct PrerenderOptions {
     pub dylib: Option<PathBuf>,
@@ -35,7 +35,7 @@ pub struct PrerenderOptions {
     pub env_hash: u64,
 }
 
-/// Summary returned after pre-baking a `frame0.nve2` file.
+/// Summary returned after pre-baking a `frame0.nv02` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrerenderReport {
     pub source: String,
@@ -115,12 +115,12 @@ pub fn prerender_dylib_bytes(
         ));
     }
     replica
-        .submit_nve2_frame(frame1)
-        .map_err(|e| format!("failed to render Frame-0 NVE2: {e}"))?;
+        .submit_nv02_frame(frame1)
+        .map_err(|e| format!("failed to render Frame-0 NV02: {e}"))?;
 
     let expected_live_nodes = replica.store().stats().live_nodes;
     let buf = Frame0File::encode(replica.store(), meta)
-        .map_err(|e| format!("failed to encode Frame-0 NVE2: {e}"))?;
+        .map_err(|e| format!("failed to encode Frame-0 NV02: {e}"))?;
 
     // Single-pass XXH64 + envelope validation and cold replica boot before writing to disk.
     let mut verify_backend = HeadlessBackend::new();
@@ -128,7 +128,7 @@ pub fn prerender_dylib_bytes(
     verify_backend.set_viewport(SurfaceId::ROOT, viewport);
     let mut verify_replica = StoreWireReplica::new(verify_backend, core_realization_order());
     let (boot_footer, _) = Frame0File::boot_bytes_into_replica(&buf, meta, &mut verify_replica)
-        .map_err(|e| format!("generated frame0.nve2 failed cold replica boot: {e}"))?;
+        .map_err(|e| format!("generated frame0.nv02 failed cold replica boot: {e}"))?;
     let booted_live_nodes = verify_replica.store().stats().live_nodes;
     if boot_footer.node_count as usize != booted_live_nodes
         || boot_footer.node_count as usize != expected_live_nodes
@@ -142,9 +142,9 @@ pub fn prerender_dylib_bytes(
     Ok((buf, booted_live_nodes))
 }
 
-/// Prerenders Frame 0 for any native NVE `cdylib` (`--dylib`, `--package`, or `--manifest-path`),
+/// Prerenders Frame 0 for any native NV `cdylib` (`--dylib`, `--package`, or `--manifest-path`),
 /// validates it via `Frame0File::read_and_validate_bytes` + cold replica boot, and atomically
-/// writes `frame0.nve2` to `opts.out`.
+/// writes `frame0.nv02` to `opts.out`.
 pub fn prerender_app_to_file(opts: &PrerenderOptions) -> Result<PrerenderReport, String> {
     if !opts.width.is_finite() || opts.width <= 0.0 {
         return Err(format!("invalid --width: {}", opts.width));
@@ -191,7 +191,7 @@ pub fn cmd_prerender(opts: PrerenderOptions) {
     match prerender_app_to_file(&opts) {
         Ok(report) => {
             println!(
-                "Prerendered {} ({}) Frame-0 NVE2 -> {} ({} nodes, {} bytes, build_id={}, env_hash={}, {} us)",
+                "Prerendered {} ({}) Frame-0 NV02 -> {} ({} nodes, {} bytes, build_id={}, env_hash={}, {} us)",
                 report.source,
                 report.dylib_path.display(),
                 opts.out.display(),
@@ -220,7 +220,7 @@ mod tests {
             manifest_path: None,
             release: false,
             out: std::env::temp_dir().join(format!(
-                "nve_cli_prerender_unit_{}.nve2",
+                "nv_cli_prerender_unit_{}.nv02",
                 std::process::id()
             )),
             width: 1280.0,
@@ -256,7 +256,7 @@ mod tests {
 
         // Missing dylib file.
         let mut missing_dylib = base_opts();
-        missing_dylib.dylib = Some(PathBuf::from("/nonexistent/libfake_nve_app.dylib"));
+        missing_dylib.dylib = Some(PathBuf::from("/nonexistent/libfake_nv_app.dylib"));
         let err = prerender_app_to_file(&missing_dylib).unwrap_err();
         assert!(err.contains("does not exist"), "{err}");
 
@@ -269,7 +269,7 @@ mod tests {
 
         // Existing file that is not a valid shared library returns a clean load error.
         let bogus = std::env::temp_dir().join(format!(
-            "nve_cli_prerender_bogus_{}.dylib",
+            "nv_cli_prerender_bogus_{}.dylib",
             std::process::id()
         ));
         std::fs::write(&bogus, b"not a real shared library").unwrap();

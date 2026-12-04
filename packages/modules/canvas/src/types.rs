@@ -1,9 +1,9 @@
 //! Core types, bounds constants, and zero-alloc stack-buffered sparkline painter for
-//! `nve.res.draw_list` draw lists and [`CanvasPainter`] streams.
+//! `nv.res.draw_list` draw lists and [`CanvasPainter`] streams.
 
 use std::fmt;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 
 use crate::draw_list::DrawListRecorder;
 use crate::painter::CanvasPainter;
@@ -23,7 +23,7 @@ const SPARKLINE_STACK_POINTS: usize = 256;
 
 /// Cross-platform image scaling mode for `ComponentKind::Image` (`resizeMode` prop).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_codec::NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::NvCodec)]
 pub enum ImageResizeMode {
     #[default]
     Cover = 0,
@@ -68,7 +68,7 @@ impl fmt::Display for ImageResizeMode {
     }
 }
 
-/// Typed vector drawing operation encoded inside a flat `nve.res.draw_list` stream.
+/// Typed vector drawing operation encoded inside a flat `nv.res.draw_list` stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasOp {
     Clear {
@@ -160,7 +160,7 @@ impl CanvasOp {
     /// subtle horizontal reference guides, vector polyline curve, and highlighted terminal dot).
     ///
     /// Non-finite sample values are safely skipped so the resulting stream always passes
-    /// strict [`nve_store::FlatResource::validate`] checks.
+    /// strict [`nativeview_store::FlatResource::validate`] checks.
     pub fn sparkline(
         samples: &[f32],
         width: f32,

@@ -2,11 +2,11 @@ plugins {
     id("com.android.library") version "8.8.2"
 }
 
-group = "dev.nve"
+group = "io.github.nativeview"
 version = "0.1.0"
 
 android {
-    namespace = "dev.nve.modules.widgets"
+    namespace = "io.github.nativeview.modules.widgets"
     compileSdk = 35
 
     defaultConfig {
@@ -39,18 +39,18 @@ android {
 }
 
 dependencies {
-    implementation("dev.nve:nve-host-java")
-    implementation("dev.nve:nve-adaptive-paint-android")
-    implementation("dev.nve:nve-media-fit-android")
-    implementation("dev.nve:nve-image-android")
-    implementation("dev.nve:nve-linking-android")
-    implementation("dev.nve:nve-svg-android")
-    implementation("dev.nve:nve-gauge-android")
-    implementation("dev.nve:nve-progress-android")
-    implementation("dev.nve:nve-date-text-android")
-    implementation("dev.nve:nve-toggle-android")
+    implementation("io.github.nativeview:nativeview-host-java")
+    implementation("io.github.nativeview:nativeview-adaptive-paint-android")
+    implementation("io.github.nativeview:nativeview-media-fit-android")
+    implementation("io.github.nativeview:nativeview-image-android")
+    implementation("io.github.nativeview:nativeview-linking-android")
+    implementation("io.github.nativeview:nativeview-svg-android")
+    implementation("io.github.nativeview:nativeview-gauge-android")
+    implementation("io.github.nativeview:nativeview-progress-android")
+    implementation("io.github.nativeview:nativeview-date-text-android")
+    implementation("io.github.nativeview:nativeview-toggle-android")
 
-    testImplementation(testFixtures("dev.nve:nve-host-java"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

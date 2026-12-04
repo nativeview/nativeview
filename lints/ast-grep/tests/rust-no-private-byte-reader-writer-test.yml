@@ -86,7 +86,7 @@ invalid:
 id: rust-no-private-slice-byte-readers
 valid:
   - |
-    fn read_u32(r: &mut nve_codec::ByteReader<'_>) -> Result<u32, nve_codec::CodecError> {
+    fn read_u32(r: &mut nativeview_codec::ByteReader<'_>) -> Result<u32, nativeview_codec::CodecError> {
         r.read_u32()
     }
   - |
@@ -164,7 +164,7 @@ invalid:
         w.write_u32(42).ok();
     }
   - |
-    fn encode(v: &impl NveEncode, w: &mut ByteWriter) {
+    fn encode(v: &impl NvEncode, w: &mut ByteWriter) {
         let _ = v.encode(w);
     }
   - |

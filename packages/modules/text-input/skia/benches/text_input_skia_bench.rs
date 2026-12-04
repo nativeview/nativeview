@@ -1,16 +1,16 @@
-//! Criterion micro-benchmarks for `nve-text-input-skia`: warm direct-paint `TextInputSkiaSystem`
+//! Criterion micro-benchmarks for `nativeview-text-input-skia`: warm direct-paint `TextInputSkiaSystem`
 //! rendering onto `CpuSkiaSurface` and BiDi caret / selection geometry calculation.
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{CpuSkiaSurface, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Layout, Typography};
-use nve_text_input::{InputKind, TextInput};
-use nve_text_input_skia::TextInputSkiaSystem;
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{CpuSkiaSurface, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{Layout, Typography};
+use nativeview_text_input::{InputKind, TextInput};
+use nativeview_text_input_skia::TextInputSkiaSystem;
 
 fn bench_text_input_skia_direct_paint(c: &mut Criterion) {
     let mut store = NodeStore::new();

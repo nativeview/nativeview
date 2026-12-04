@@ -1,42 +1,42 @@
 ---
 title: "Host Capabilities (packages/modules)"
-description: "Modular zero-serialization host capabilities on nve-host-services (Clipboard, Filesystem, Secure Store, Linking, live Theme/Locale NVT2/NVL1, Haptics) plus standalone pure-Rust nve-storage, CameraPreview VisionCamera adapter, and TV spatial focus."
+description: "Modular zero-serialization host capabilities on nativeview-host-services (Clipboard, Filesystem, Secure Store, Linking, live Theme/Locale NVT2/NVL1, Haptics) plus standalone pure-Rust nativeview-storage, CameraPreview VisionCamera adapter, and TV spatial focus."
 order: 4
 ---
 
-# Host Capabilities (`nve-host-services` + `packages/modules/*`)
+# Host Capabilities (`nativeview-host-services` + `packages/modules/*`)
 
 Native platform capabilities are decomposed into a tiny shared core (`packages/core/host-services`) plus standalone opt-in capability crates under `packages/modules/<name>/`. Apps depend only on the exact modules they use — zero umbrella bloat.
 
-- **In-process Rust-to-Rust (`HostServiceRegistry`, `MemoryHostServices`, `SkiaHostServices`)**: Clients resolve each module's typed `*Backend` trait directly via `nve_host_services::resolve_typed` — **zero serialization, zero wire encoding, zero extra allocations**.
-- **Cross-language FFI (`FfiHostServices` over `NVE_IFACE_HOST = 5`)**: When a Rust module runs inside a C++/Swift/Kotlin/Dart host, clients fall back seamlessly to the compact binary wire protocol over `NVE_IFACE_HOST = 5` and `NveChannelBus`.
+- **In-process Rust-to-Rust (`HostServiceRegistry`, `MemoryHostServices`, `SkiaHostServices`)**: Clients resolve each module's typed `*Backend` trait directly via `nativeview_host_services::resolve_typed` — **zero serialization, zero wire encoding, zero extra allocations**.
+- **Cross-language FFI (`FfiHostServices` over `NV_IFACE_HOST = 5`)**: When a Rust module runs inside a C++/Swift/Kotlin/Dart host, clients fall back seamlessly to the compact binary wire protocol over `NV_IFACE_HOST = 5` and `NvChannelBus`.
 
 ## Capability Matrix & Service IDs
 
 | Crate | Client | Service ID | Operations |
 | :--- | :--- | :--- | :--- |
-| `nve-clipboard` | `ClipboardClient` | `0x0010` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()` |
-| `nve-filesystem` | `FilesystemClient` | `0x0011` | `pick_open_files(...)`, `pick_save_file(...)`, `standard_path(StandardPathKind)` |
-| `nve-secure-store` | `SecureStoreClient` | `0x0012` | `get(service, account)`, `set(...)`, `delete(...)` |
-| `nve-linking` | `LinkingClient` | `0x0013` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
-| `nve-system-env` | `SystemEnvClient` | `0x0014` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
-| `nve-haptics` | `HapticsClient` | `0x0016` | `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)` |
-| `nve-storage` | `KvStore` / `StorageBackend` | — | Standalone pure-Rust crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |
-| `nve-camera` | `CameraPreview` spec | — | Optional VisionCamera v5 adapter + typed `CameraPreview` `NativeViewSpec` (`NVE_VIEW_PROPS`/`NVE_VIEW_COMMAND`/`NVCF`) |
+| `nativeview-clipboard` | `ClipboardClient` | `0x0010` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()` |
+| `nativeview-filesystem` | `FilesystemClient` | `0x0011` | `pick_open_files(...)`, `pick_save_file(...)`, `standard_path(StandardPathKind)` |
+| `nativeview-secure-store` | `SecureStoreClient` | `0x0012` | `get(service, account)`, `set(...)`, `delete(...)` |
+| `nativeview-linking` | `LinkingClient` | `0x0013` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
+| `nativeview-system-env` | `SystemEnvClient` | `0x0014` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
+| `nativeview-haptics` | `HapticsClient` | `0x0016` | `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)` |
+| `nativeview-storage` | `KvStore` / `StorageBackend` | — | Standalone pure-Rust crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |
+| `nativeview-camera` | `CameraPreview` spec | — | Optional VisionCamera v5 adapter + typed `CameraPreview` `NativeViewSpec` (`NV_VIEW_PROPS`/`NV_VIEW_COMMAND`/`NVCF`) |
 
 ## Composing Only What You Need
 
-Each host-service module's client (`nve-clipboard` .. `nve-haptics`) borrows `&dyn HostServiceProvider` — backed by `FfiHostServices` in hosted `NveApp` modules, `HostServiceRegistry` on desktop, or `MemoryHostServices` in tests (while `nve-storage` is used directly via `KvStore` / `StorageBackend` with zero `nve-host-services` dependency):
+Each host-service module's client (`nativeview-clipboard` .. `nativeview-haptics`) borrows `&dyn HostServiceProvider` — backed by `FfiHostServices` in hosted `NvApp` modules, `HostServiceRegistry` on desktop, or `MemoryHostServices` in tests (while `nativeview-storage` is used directly via `KvStore` / `StorageBackend` with zero `nativeview-host-services` dependency):
 
 ```rust title="Direct typed clients from standalone capability crates" highlight="1-5,8-18"
-use nve_clipboard::ClipboardClient;
-use nve_filesystem::{FileFilter, FilePickerOptions, FilesystemClient, StandardPathKind};
-use nve_haptics::{HapticsClient, ImpactStyle};
-use nve_host_services::{HostServiceProvider, ServiceError};
-use nve_secure_store::SecureStoreClient;
+use nativeview_clipboard::ClipboardClient;
+use nativeview_filesystem::{FileFilter, FilePickerOptions, FilesystemClient, StandardPathKind};
+use nativeview_haptics::{HapticsClient, ImpactStyle};
+use nativeview_host_services::{HostServiceProvider, ServiceError};
+use nativeview_secure_store::SecureStoreClient;
 
 pub fn export_workspace_token(host: &dyn HostServiceProvider) -> Result<(), ServiceError> {
-    if let Some(secret) = SecureStoreClient::new(host).get_string("nve.studio", "sync_token")? {
+    if let Some(secret) = SecureStoreClient::new(host).get_string("nv.studio", "sync_token")? {
         ClipboardClient::new(host).write_text(&secret)?;
         HapticsClient::new(host).impact(ImpactStyle::Medium)?;
     }
@@ -46,7 +46,7 @@ pub fn export_workspace_token(host: &dyn HostServiceProvider) -> Result<(), Serv
     let _picked = fs.pick_open_files(&FilePickerOptions {
         title: Some("Import Snapshot".into()),
         multiple: false,
-        filters: vec![FileFilter::new("NVE Snapshot", &["nvesnap", "nvewal"])],
+        filters: vec![FileFilter::new("NV Snapshot", &["nvsnap", "nvwal"])],
         ..Default::default()
     })?;
     println!("AppData: {data_dir}");
@@ -54,9 +54,9 @@ pub fn export_workspace_token(host: &dyn HostServiceProvider) -> Result<(), Serv
 }
 ```
 
-## Live Theme (`NVT2`) & Locale (`NVL1`) on `NveChannelBus`
+## Live Theme (`NVT2`) & Locale (`NVL1`) on `NvChannelBus`
 
-System appearance and locale snapshots bypass JSON completely and publish directly onto `NveChannelBus` (`CHANNEL_ID_THEME = 1`, `CHANNEL_ID_LOCALE = 2`) with `NVE_CHANNEL_FLAG_RETAIN` so late-mounting surfaces receive the latest state immediately.
+System appearance and locale snapshots bypass JSON completely and publish directly onto `NvChannelBus` (`CHANNEL_ID_THEME = 1`, `CHANNEL_ID_LOCALE = 2`) with `NV_CHANNEL_FLAG_RETAIN` so late-mounting surfaces receive the latest state immediately.
 
 ### Fixed 16-Byte `NVT2` Theme Snapshot (`ThemeWireLayout`)
 

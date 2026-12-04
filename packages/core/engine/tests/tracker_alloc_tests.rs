@@ -3,12 +3,12 @@
 //! and `:focus-visible` modality tests for [`InteractionTracker`].
 
 
-use nve_abi::NodeId;
-use nve_engine::InteractionTracker;
-use nve_tables::interaction::{FocusModality, InteractionState};
+use nativeview_abi::NodeId;
+use nativeview_engine::InteractionTracker;
+use nativeview_tables::interaction::{FocusModality, InteractionState};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn interaction_tracker_ancestor_chains_capture_and_zero_alloc_steady_state() {

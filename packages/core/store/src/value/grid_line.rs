@@ -1,7 +1,7 @@
 //! Packed 16-bit CSS Grid line placement (`Auto`, `Line(i16)`, `Span(u16)`) with a free `0b11`
 //! tag niche so `Option<GridLine>` also packs into 16 bits with `0 = None`.
 
-use nve_abi::table::{FieldKind, OptEncoding};
+use nativeview_abi::table::{FieldKind, OptEncoding};
 
 use super::{OptWord, WordValue};
 

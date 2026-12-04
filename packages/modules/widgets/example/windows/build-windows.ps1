@@ -11,15 +11,15 @@ $Profile = if ($DebugBuild) { "debug" } else { "release" }
 $CmakeCfg = if ($DebugBuild) { "Debug" } else { "Release" }
 $BuildDir = Join-Path $ScriptDir "build"
 
-Write-Host "==> [1/4] Generating NVE ABI / C++ headers..."
+Write-Host "==> [1/4] Generating NV ABI / C++ headers..."
 Push-Location $RepoRoot
 try {
-    cargo run --locked -q -p nve-cli -- codegen abi
+    cargo run --locked -q -p nativeview-cli -- codegen abi
 } finally {
     Pop-Location
 }
 
-Write-Host "==> [2/4] Building nve-example-widgets-demo staticlib ($Profile)..."
+Write-Host "==> [2/4] Building nativeview-example-widgets-demo staticlib ($Profile)..."
 $CargoArgs = @("build", "--manifest-path", (Join-Path $DemoDir "Cargo.toml"), "--lib")
 if (-not $DebugBuild) { $CargoArgs += "--release" }
 & cargo @CargoArgs
@@ -31,9 +31,9 @@ if (-not (Test-Path $StaticLib)) {
     throw "Missing Rust staticlib at $StaticLib"
 }
 
-Write-Host "==> [3/4] Configuring & building nve_widgets_demo_windows (MSVC /W4 /WX)..."
+Write-Host "==> [3/4] Configuring & building nv_widgets_demo_windows (MSVC /W4 /WX)..."
 cmake -S $ScriptDir -B $BuildDir `
-    "-DNVE_WIDGETS_DEMO_STATICLIB=$StaticLib"
+    "-DNV_WIDGETS_DEMO_STATICLIB=$StaticLib"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 cmake --build $BuildDir --config $CmakeCfg --parallel
@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $Exe = Join-Path $BuildDir "$CmakeCfg\nve_widgets_demo_windows.exe"
 if (-not (Test-Path $Exe)) {
-    $Exe = Join-Path $BuildDir "nve_widgets_demo_windows.exe"
+    $Exe = Join-Path $BuildDir "nv_widgets_demo_windows.exe"
 }
 
 if (-not $SkipPreview) {

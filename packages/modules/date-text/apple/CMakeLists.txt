@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_date_text_apple LANGUAGES C CXX OBJC OBJCXX)
+project(nv_date_text_apple LANGUAGES C CXX OBJC OBJCXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
-nve_define_apple_view_module(
+nv_define_apple_view_module(
   NAME date_text
   CAP_DIR date-text
   SOURCES
-    NveAppleDateTextPlugin.mm
+    NvAppleDateTextPlugin.mm
   FRAMEWORKS CoreGraphics CoreText QuartzCore
 )

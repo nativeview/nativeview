@@ -1,6 +1,6 @@
-name: nve_gauge_flutter
+name: nativeview_gauge_flutter
 description: >-
-  Flutter nve.gauge module leaf: NveGaugeTablePainter painting circular and linear gauges
+  Flutter nv.gauge module leaf: NvGaugeTablePainter painting circular and linear gauges
   via dart:ui Canvas and the generated GaugeTable mirror.
 version: 0.1.0
 publish_to: none
@@ -12,15 +12,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_flutter:
+  nativeview_flutter:
     path: ../../../backends/flutter
-  nve_gauge_dart:
+  nativeview_gauge_dart:
     path: ../dart
-  nve_host:
+  nativeview_host:
     path: ../../../core/host-dart
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../../tools/test-support/flutter

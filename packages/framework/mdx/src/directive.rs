@@ -1,4 +1,4 @@
-//! Fenced directive (`:::` container and `::` sub-item) parser for `nve-mdx`.
+//! Fenced directive (`:::` container and `::` sub-item) parser for `nativeview-mdx`.
 
 use crate::ast::{
     Block, CalloutKind, CardItem, DirectiveBlock, IslandTrigger, StepItem, TabItem,

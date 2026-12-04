@@ -1,9 +1,9 @@
 //! Scroll content extents: the union of a scroll container's in-flow box children (flattening
 //! `display: contents`) and its virtualized totals.
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Display, Scroll};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Display, Scroll};
 
 use crate::MAX_TREE_DEPTH;
 

@@ -1,8 +1,8 @@
 //! Unit tests for `define_routes!`, `QueryParams`, `RouterState`, `TabRouterState`,
 //! `NavigationGuard`, and `DeepLinkConfig`.
 
-use nve_router::prelude::*;
-use nve_router::{percent_decode, percent_encode, PercentDecodeError};
+use nativeview_router::prelude::*;
+use nativeview_router::{percent_decode, percent_encode, PercentDecodeError};
 
 define_routes! {
     pub enum AppRoute {
@@ -323,14 +323,14 @@ fn navigation_guards_allow_redirect_chain_cycle_cap_and_block() {
 #[test]
 fn deeplink_custom_scheme_universal_link_prefix_strip_and_rejections() {
     let cfg = DeepLinkConfig::new()
-        .with_scheme("nve")
+        .with_scheme("nv")
         .with_universal_host("app.example.com")
         .with_base_prefix("/app");
 
     let m1 = cfg
-        .match_uri::<AppRoute>("nve://app/issues/42?tab=comments#top")
+        .match_uri::<AppRoute>("nv://app/issues/42?tab=comments#top")
         .unwrap();
-    assert_eq!(m1.origin, DeepLinkOrigin::CustomScheme("nve".into()));
+    assert_eq!(m1.origin, DeepLinkOrigin::CustomScheme("nv".into()));
     assert_eq!(m1.normalized_path, "/issues/42");
     assert_eq!(
         m1.route,
@@ -399,7 +399,7 @@ fn deeplink_custom_scheme_universal_link_prefix_strip_and_rejections() {
         Err(DeepLinkError::InvalidUri(_))
     ));
     assert!(matches!(
-        cfg.match_uri::<AppRoute>("nve://app/issues/42?tab=%ZZ"),
+        cfg.match_uri::<AppRoute>("nv://app/issues/42?tab=%ZZ"),
         Err(DeepLinkError::InvalidPercentEncoding(_))
     ));
 }

@@ -1,16 +1,16 @@
 //! Pooled, zero-allocation steady-state [`ParagraphStore`] compiling every paragraph root
-//! (`text {}` with 1 or N inline runs) into flat publishable `NveParagraphSpan` / `NveTextRun` /
+//! (`text {}` with 1 or N inline runs) into flat publishable `NvParagraphSpan` / `NvTextRun` /
 //! UTF-8 text slabs with O(1) `owner_paragraph` lift and split `layout_hash` / `paint_hash`.
 
 mod compile;
 pub mod measure;
 mod sync;
 
-use nve_abi::{
-    NodeId, NveParagraphSpan, NveStrSlice, NveTextParagraphView, NveTextRun,
-    NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NVE_PARAGRAPH_NONE,
+use nativeview_abi::{
+    NodeId, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
+    NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE,
 };
-use nve_store::{NodeStore, Rgba, Span, SpanPool};
+use nativeview_store::{NodeStore, Rgba, Span, SpanPool};
 
 use crate::measure::ResolvedTextStyle;
 use crate::taffy_store::responsive::text::ResponsiveTextEnv;
@@ -40,7 +40,7 @@ pub(super) struct InlineDfsFrame {
 /// (reduces heap allocations and cache misses vs. 5 separate parallel `Vec`s).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ParagraphMeta {
-    pub(super) run_span: Span<NveTextRun>,
+    pub(super) run_span: Span<NvTextRun>,
     pub(super) text_span: Span<u8>,
     pub(super) layout_hash: u64,
     pub(super) paint_hash: u64,
@@ -50,22 +50,22 @@ pub(super) struct ParagraphMeta {
 
 /// Compact flat store of all compiled paragraphs for a surface.
 ///
-/// Shared by `TaffyStoreLayout`, `YogaLayoutEngine`, `SkiaBackend`, and `nve-runtime`.
+/// Shared by `TaffyStoreLayout`, `YogaLayoutEngine`, `SkiaBackend`, and `nativeview-runtime`.
 #[derive(Debug, Clone, Default)]
 pub struct ParagraphStore {
-    /// Dense `NodeIndex -> paragraph slot` (`NVE_PARAGRAPH_NONE` = not a paragraph root).
+    /// Dense `NodeIndex -> paragraph slot` (`NV_PARAGRAPH_NONE` = not a paragraph root).
     pub(super) node_to_para: Vec<u32>,
     /// Dense `NodeIndex -> owning paragraph root NodeId` (`NodeId::NULL` for non-inline nodes).
     pub(super) owner_paragraph: Vec<NodeId>,
     /// Dense `NodeIndex -> was inline on previous sync` (detects `box <-> inline` transitions).
     pub(super) was_inline: Vec<bool>,
-    /// Compact live paragraph spans published in `NveSceneView::paragraphs`.
-    pub(super) spans: Vec<NveParagraphSpan>,
+    /// Compact live paragraph spans published in `NvSceneView::paragraphs`.
+    pub(super) spans: Vec<NvParagraphSpan>,
     /// Parallel internal metadata (`run_span`, `text_span`, hashes, cached inherited base style).
     pub(super) meta: Vec<ParagraphMeta>,
-    /// Pooled flat `NveTextRun` slab (`NveSceneView::paragraph_runs`).
-    pub(super) runs: SpanPool<NveTextRun>,
-    /// Pooled flat UTF-8 text slab (`NveSceneView::paragraph_text`).
+    /// Pooled flat `NvTextRun` slab (`NvSceneView::paragraph_runs`).
+    pub(super) runs: SpanPool<NvTextRun>,
+    /// Pooled flat UTF-8 text slab (`NvSceneView::paragraph_text`).
     pub(super) text: SpanPool<u8>,
     /// Per-sync delta outputs (cleared on next `sync_changes` / `sync_interaction_dirty`).
     pub(super) dirty_layout_paras: Vec<NodeId>,
@@ -83,7 +83,7 @@ pub struct ParagraphStore {
     pub(super) created_stamp: Vec<u32>,
     pub(super) created_epoch: u32,
     pub(super) scratch_text: Vec<u8>,
-    pub(super) scratch_runs: Vec<NveTextRun>,
+    pub(super) scratch_runs: Vec<NvTextRun>,
     pub(super) dfs_stack: Vec<InlineDfsFrame>,
     pub(super) subtree_stack: Vec<NodeId>,
 }
@@ -122,7 +122,7 @@ impl ParagraphStore {
 
     pub fn ensure_capacity(&mut self, cap: usize) {
         if self.node_to_para.len() < cap {
-            self.node_to_para.resize(cap, NVE_PARAGRAPH_NONE);
+            self.node_to_para.resize(cap, NV_PARAGRAPH_NONE);
             self.owner_paragraph.resize(cap, NodeId::NULL);
             self.was_inline.resize(cap, false);
             self.dirty_stamp.resize(cap, 0);
@@ -138,12 +138,12 @@ impl ParagraphStore {
     }
 
     #[inline(always)]
-    pub fn spans(&self) -> &[NveParagraphSpan] {
+    pub fn spans(&self) -> &[NvParagraphSpan] {
         &self.spans
     }
 
     #[inline(always)]
-    pub fn runs_slab(&self) -> &[NveTextRun] {
+    pub fn runs_slab(&self) -> &[NvTextRun] {
         self.runs.data()
     }
 
@@ -156,16 +156,16 @@ impl ParagraphStore {
     #[inline(always)]
     pub fn paragraph_slot(&self, id: NodeId) -> Option<u32> {
         let slot = *self.node_to_para.get(id.index())?;
-        if slot == NVE_PARAGRAPH_NONE {
+        if slot == NV_PARAGRAPH_NONE {
             return None;
         }
         let span = self.spans.get(slot as usize)?;
         (span.owner_node_id == id).then_some(slot)
     }
 
-    /// O(1) indexed lookup returning the compact [`NveParagraphSpan`] for paragraph root `id`.
+    /// O(1) indexed lookup returning the compact [`NvParagraphSpan`] for paragraph root `id`.
     #[inline(always)]
-    pub fn paragraph_of(&self, id: NodeId) -> Option<&NveParagraphSpan> {
+    pub fn paragraph_of(&self, id: NodeId) -> Option<&NvParagraphSpan> {
         let slot = self.paragraph_slot(id)?;
         self.spans.get(slot as usize)
     }
@@ -191,7 +191,7 @@ impl ParagraphStore {
     }
 
     #[inline]
-    pub fn paragraph_runs_slice(&self, id: NodeId) -> &[NveTextRun] {
+    pub fn paragraph_runs_slice(&self, id: NodeId) -> &[NvTextRun] {
         let Some(slot) = self.paragraph_slot(id) else {
             return &[];
         };
@@ -208,7 +208,7 @@ impl ParagraphStore {
     }
 
     #[inline]
-    fn span_text_bytes<'a>(&'a self, store: &'a NodeStore, span: &NveParagraphSpan) -> &'a [u8] {
+    fn span_text_bytes<'a>(&'a self, store: &'a NodeStore, span: &NvParagraphSpan) -> &'a [u8] {
         let len = span.text_len.as_usize();
         if len == 0 {
             return &[];
@@ -217,7 +217,7 @@ impl ParagraphStore {
         let Some(end) = off.checked_add(len) else {
             return &[];
         };
-        let slab = if (span.flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0 {
+        let slab = if (span.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0 {
             store.text_slab()
         } else {
             self.text.data()
@@ -225,29 +225,29 @@ impl ParagraphStore {
         slab.get(off..end).unwrap_or(&[])
     }
 
-    /// Builds a zero-copy [`NveTextParagraphView`] for paragraph root `id`.
+    /// Builds a zero-copy [`NvTextParagraphView`] for paragraph root `id`.
     #[inline]
     pub fn paragraph_view<'a>(
         &'a self,
         store: &'a NodeStore,
         id: NodeId,
-    ) -> Option<NveTextParagraphView> {
+    ) -> Option<NvTextParagraphView> {
         let slot = self.paragraph_slot(id)?;
         self.paragraph_view_by_slot(store, slot)
     }
 
-    /// Builds a zero-copy [`NveTextParagraphView`] directly from compact `slot`.
+    /// Builds a zero-copy [`NvTextParagraphView`] directly from compact `slot`.
     #[inline]
     pub fn paragraph_view_by_slot<'a>(
         &'a self,
         store: &'a NodeStore,
         slot: u32,
-    ) -> Option<NveTextParagraphView> {
+    ) -> Option<NvTextParagraphView> {
         let span = self.spans.get(slot as usize)?;
         let text_bytes = self.span_text_bytes(store, span);
         let families = store.text_slab();
         let runs = self.runs.get(self.meta[slot as usize].run_span);
-        Some(NveTextParagraphView {
+        Some(NvTextParagraphView {
             max_lines: span.max_lines,
             run_count: runs.len() as u32,
             text_align: span.text_align,
@@ -257,15 +257,15 @@ impl ParagraphStore {
             base_direction: span.base_direction,
             flags: span.flags,
             _reserved: 0,
-            text: NveStrSlice {
-                ptr: nve_abi::slab_ptr(text_bytes),
+            text: NvStrSlice {
+                ptr: nativeview_abi::slab_ptr(text_bytes),
                 len: text_bytes.len(),
             },
-            font_families_slab: NveStrSlice {
-                ptr: nve_abi::slab_ptr(families),
+            font_families_slab: NvStrSlice {
+                ptr: nativeview_abi::slab_ptr(families),
                 len: families.len(),
             },
-            runs: nve_abi::slab_ptr(runs),
+            runs: nativeview_abi::slab_ptr(runs),
         })
     }
 

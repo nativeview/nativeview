@@ -1,8 +1,8 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_backend_web::WebBackend;
-use nve_inspector_web::{InspectorFlags, WebBackendInspectorExt};
+use nativeview_backend_web::WebBackend;
+use nativeview_inspector_web::{InspectorFlags, WebBackendInspectorExt};
 
 fn bench_inspector_web_idle(c: &mut Criterion) {
     let mut group = c.benchmark_group("inspector_web");

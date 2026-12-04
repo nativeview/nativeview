@@ -76,7 +76,7 @@
 				letter-spacing: 0.02em;
 			}
 
-			#nve-brand-title {
+			#nv-brand-title {
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
@@ -186,34 +186,34 @@
 			<header class="topbar">
 				<div class="brand">
 					<span class="brand-dot"></span>
-					<span id="nve-brand-title">Aether Workspace + NVE Studio · Web WASM</span>
+					<span id="nv-brand-title">Aether Workspace + NV Studio · Web WASM</span>
 				</div>
 				<div class="topbar-right">
-					<nav class="app-switcher" aria-label="NVE Web Demo App">
+					<nav class="app-switcher" aria-label="NV Web Demo App">
 						<a id="tab-studio" class="app-tab" href="?app=studio" data-active="true">Studio</a>
 						<a id="tab-kitchen-sink" class="app-tab" href="?app=kitchen-sink" data-active="false">Kitchen Sink</a>
 					</nav>
-					<button id="nve-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
-					<a id="nve-reset-btn" class="app-tab" data-testid="shell-reset-btn" href="?reset=1" title="Clear persisted workspace snapshot & state">Reset</a>
-					<div id="nve-status" class="status-pill" data-state="booting">Booting WASM…</div>
+					<button id="nv-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
+					<a id="nv-reset-btn" class="app-tab" data-testid="shell-reset-btn" href="?reset=1" title="Clear persisted workspace snapshot & state">Reset</a>
+					<div id="nv-status" class="status-pill" data-state="booting">Booting WASM…</div>
 				</div>
 			</header>
 			<main id="app">
-				<div class="boot-fallback">Loading the NVE Web WASM bundle…</div>
+				<div class="boot-fallback">Loading the NV Web WASM bundle…</div>
 			</main>
 		</div>
 
-		<script data-nve-app-select>(()=>{let a=document.getElementById("app"),p=(new URL(location).searchParams.get("app")||"studio").toLowerCase();a&&(a.dataset.nveApp=p,a.dataset.nveSchema=p=="kitchen-sink"?2:4)})();</script>
-		<script data-nve-snapshot-boot>(()=>{try{let L=localStorage,D=document,a=D.getElementById('app');if(!a)return;let q=new URL(location).searchParams,g=x=>q.get(x),P=a.dataset.nveApp,V=a.dataset.nveSchema,Z=':'+P+':v'+V,k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;if(g('reset')==1)return delete L[k],delete L[s];if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));if(f!='NVE_WEB_SNAPSHOT'||u!=V||n.length-4||!M||o!=r.length)return;S=(t,c,h)=>{t='data-nve-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c};S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;z&&(e=a.querySelectorAll('.nve-s'),z.replace(/(\d+):(\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))}catch{}})()</script>
-		<script data-nve-replay>(()=>{let W=window,K='keydown',D=document,a=D.getElementById('app'),q=[],d=0;if(a){let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,I=t=>(t=t?.closest('[data-nve-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nveId:0,P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},L=[['click',e=>{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);(!h||h=='#')&&n&&P({k:'p',id:n,x:e.clientX||0,y:e.clientY||0})}],[K,e=>R(e,I(G(e))||1,1)],['submit',e=>{e.preventDefault();e=G(e);P({k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''})}],['change',e=>{e=G(e)?.dataset;e&&(e.nveDirty=1)}],[K,e=>!e.__n&&R(e,1),W]],T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));T('add');((D.__nveHost??={}).replay??={})['app']=()=>d?[]:(d=1,T('remove'),q.splice(0))}})();</script>
+		<script data-nv-app-select>(()=>{let a=document.getElementById("app"),p=(new URL(location).searchParams.get("app")||"studio").toLowerCase();a&&(a.dataset.nvApp=p,a.dataset.nvSchema=p=="kitchen-sink"?2:4)})();</script>
+		<script data-nv-snapshot-boot>(()=>{try{let L=localStorage,D=document,a=D.getElementById('app');if(!a)return;let q=new URL(location).searchParams,g=x=>q.get(x),P=a.dataset.nvApp,V=a.dataset.nvSchema,Z=':'+P+':v'+V,k='nv:snap'+Z,s='nv:state'+Z,e,r,i,S;if(g('reset')==1)return delete L[k],delete L[s];if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));if(f!='NV_WEB_SNAPSHOT'||u!=V||n.length-4||!M||o!=r.length)return;S=(t,c,h)=>{t='data-nv-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));e.setAttribute(t,'');h&&(e.dataset.nvHashes=h);e.textContent=c};S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nvRestored=1;z&&(e=a.querySelectorAll('.nv-s'),z.replace(/(\d+):(\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))}catch{}})()</script>
+		<script data-nv-replay>(()=>{let W=window,K='keydown',D=document,a=D.getElementById('app'),q=[],d=0;if(a){let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},L=[['click',e=>{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);(!h||h=='#')&&n&&P({k:'p',id:n,x:e.clientX||0,y:e.clientY||0})}],[K,e=>R(e,I(G(e))||1,1)],['submit',e=>{e.preventDefault();e=G(e);P({k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''})}],['change',e=>{e=G(e)?.dataset;e&&(e.nvDirty=1)}],[K,e=>!e.__n&&R(e,1),W]],T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));T('add');((D.__nvHost??={}).replay??={})['app']=()=>d?[]:(d=1,T('remove'),q.splice(0))}})();</script>
 		<script type="module">
-			const statusEl = document.getElementById("nve-status");
+			const statusEl = document.getElementById("nv-status");
 			const appEl = document.getElementById("app");
-			const brandTitleEl = document.getElementById("nve-brand-title");
+			const brandTitleEl = document.getElementById("nv-brand-title");
 			const tabStudio = document.getElementById("tab-studio");
 			const tabKitchenSink = document.getElementById("tab-kitchen-sink");
-			const tvToggleBtn = document.getElementById("nve-tv-toggle");
-			const resetBtn = document.getElementById("nve-reset-btn");
+			const tvToggleBtn = document.getElementById("nv-tv-toggle");
+			const resetBtn = document.getElementById("nv-reset-btn");
 
 			const params = new URLSearchParams(window.location.search);
 			const appParam = (params.get("app") || "studio").trim().toLowerCase();
@@ -221,7 +221,7 @@
 			const pairParam = (params.get("pair") || "").trim();
 			const pairToken = (params.get("token") || params.get("pair_token") || "").trim();
 			const isPaired = pairParam.length > 0;
-			// `nve dev` hot reload: `?ws=<url>`, or `?dev` for the default `ws://<host>:8089`.
+			// `nv dev` hot reload: `?ws=<url>`, or `?dev` for the default `ws://<host>:8089`.
 			const wsParam = (params.get("ws") || "").trim();
 			const hotReloadWsUrl =
 				wsParam === "off" || wsParam === "none"
@@ -238,7 +238,7 @@
 					: isKitchenSink
 						? "kitchen-sink"
 						: "studio";
-			window.__nveBundle = bundle;
+			window.__nvBundle = bundle;
 
 			// Preserve any `?ws=...` setting when switching apps via the topbar links.
 			const buildAppHref = (appName) => {
@@ -279,7 +279,7 @@
 				resetBtn.href = buildResetHref();
 				if (isPaired) resetBtn.style.display = "none";
 			}
-			if (statusEl && appEl && appEl.dataset.nveRestored === "1") {
+			if (statusEl && appEl && appEl.dataset.nvRestored === "1") {
 				statusEl.textContent = "Instant snapshot · booting…";
 				statusEl.dataset.state = "connecting";
 			}
@@ -309,21 +309,21 @@
 				const pageParams = new URLSearchParams(window.location.search);
 				const explicitCertHash = (pageParams.get("cert_hash") || "").trim();
 				const explicitWtUrl = (pageParams.get("wt") || "").trim();
-				if (/^nve:\/\/pair/i.test(rawPair)) {
-					const parsed = new URL(rawPair.replace(/^nve:\/\//i, "http://"));
+				if (/^nv:\/\/pair/i.test(rawPair)) {
+					const parsed = new URL(rawPair.replace(/^nv:\/\//i, "http://"));
 					const host = (parsed.searchParams.get("host") || window.location.hostname || "127.0.0.1").trim();
 					const wsPort = (parsed.searchParams.get("wss") || parsed.searchParams.get("ws") || "").trim();
 					const quicPort = (parsed.searchParams.get("quic") || parsed.searchParams.get("udp") || "").trim();
 					const uriToken = (parsed.searchParams.get("token") || "").trim();
 					const certHash = (parsed.searchParams.get("cert_hash") || explicitCertHash).trim();
 					if (!wsPort && !quicPort) {
-						throw new Error("nve://pair URI is missing quic=<port> or wss=<port> parameter.");
+						throw new Error("nv://pair URI is missing quic=<port> or wss=<port> parameter.");
 					}
 					const proto = window.location.protocol === "https:" ? "wss://" : "ws://";
 					const hostPart = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 					return {
-						wsUrl: wsPort ? `${proto}${hostPart}:${wsPort}/nve-wire` : "",
-						wtUrl: quicPort ? `https://${hostPart}:${quicPort}/nve-wire` : explicitWtUrl,
+						wsUrl: wsPort ? `${proto}${hostPart}:${wsPort}/nativeview-wire` : "",
+						wtUrl: quicPort ? `https://${hostPart}:${quicPort}/nativeview-wire` : explicitWtUrl,
 						certHash,
 						token: explicitToken || uriToken,
 					};
@@ -344,7 +344,7 @@
 					if (extra.frames !== undefined) statusEl.dataset.pairFrames = String(extra.frames);
 				}
 				if (appEl) {
-					appEl.dataset.nveMode = "paired";
+					appEl.dataset.nvMode = "paired";
 					appEl.dataset.pairState = state;
 					appEl.dataset.pairConnected = String(Boolean(connected));
 					if (extra.frames !== undefined) appEl.dataset.pairFrames = String(extra.frames);
@@ -380,11 +380,11 @@
 					statusEl.textContent = "Pair: connecting…";
 					statusEl.dataset.state = "connecting";
 				}
-				const host = wasmMod.NveWebHost.create_paired("app", token);
-				window.__nvePairHost = host;
+				const host = wasmMod.NvWebHost.create_paired("app", token);
+				window.__nvPairHost = host;
 				if (wtUrl && certHash && typeof window.WebTransport === "function" && !wsUrl) {
 					tryWebTransportConnect(host, wtUrl, certHash).catch((err) => {
-						console.warn("[NVE Pair] WebTransport connect failed:", err);
+						console.warn("[NV Pair] WebTransport connect failed:", err);
 					});
 					return host;
 				}
@@ -429,7 +429,7 @@
 							frames: host.frames_received(),
 						});
 					} catch (err) {
-						console.error("[NVE Pair] Binary frame error:", err);
+						console.error("[NV Pair] Binary frame error:", err);
 						setPairConnectionAttrs("error", false, {
 							url: wsUrl,
 							sessionId: host.session_id(),
@@ -476,8 +476,8 @@
 					{ once: true }
 				);
 
-				window.__nvePairHost = host;
-				window.__nvePairSocket = ws;
+				window.__nvPairHost = host;
+				window.__nvPairSocket = ws;
 				return host;
 			}
 
@@ -490,12 +490,12 @@
 					const manifestRes = await fetch(new URL("manifest.json", pkgUrl), { cache: "no-cache" });
 					if (!manifestRes.ok) throw new Error(`pkg/${bundle}/manifest.json: HTTP ${manifestRes.status}`);
 					const manifest = await manifestRes.json();
-					window.__nveBundleHash = typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "";
+					window.__nvBundleHash = typeof manifest.wasm === "string" ? manifest.wasm.split("/")[0] || "" : "";
 					const wasmResponse = fetch(new URL(manifest.wasm, pkgUrl));
 					wasmResponse.catch(() => {});
 					const wasmMod = await import(new URL(manifest.js, pkgUrl).href);
 					await wasmMod.default({ module_or_path: wasmResponse });
-					window.__nveWasmMod = wasmMod;
+					window.__nvWasmMod = wasmMod;
 
 					if (isPaired) {
 						bootPairedClient(wasmMod, pairParam, pairToken);
@@ -504,23 +504,23 @@
 						const ssrParam = params.get("ssr");
 						const wantSsrDemo = ssrParam === "1" || ssrParam === "true";
 						if (statusEl) statusEl.dataset.mode = mode;
-						if (appEl) appEl.dataset.nveMode = mode;
+						if (appEl) appEl.dataset.nvMode = mode;
 
 						if (wantSsrDemo && appEl) {
 							const ssr = isKitchenSink
 								? wasmMod.render_kitchen_sink_ssr_bundle()
 								: wasmMod.render_studio_ssr_bundle();
 							const baseStyle = document.createElement("style");
-							baseStyle.setAttribute("data-nve-base", "");
+							baseStyle.setAttribute("data-nv-base", "");
 							baseStyle.textContent = ssr.base_css;
 							const ssrStyle = document.createElement("style");
-							ssrStyle.setAttribute("data-nve-ssr", "");
-							ssrStyle.setAttribute("data-nve-hashes", ssr.rule_hashes_csv);
+							ssrStyle.setAttribute("data-nv-ssr", "");
+							ssrStyle.setAttribute("data-nv-hashes", ssr.rule_hashes_csv);
 							ssrStyle.textContent = ssr.style_css;
 							document.head.append(baseStyle, ssrStyle);
 							appEl.innerHTML = ssr.html;
-							window.__nveSsrPreHydrate = {
-								rootEl: appEl.querySelector('[data-nve-id="1"]'),
+							window.__nvSsrPreHydrate = {
+								rootEl: appEl.querySelector('[data-nv-id="1"]'),
 								searchInput: appEl.querySelector('[data-testid="board-search-input"]'),
 								statusBtn: appEl.querySelector('[data-testid="task-status-1"]'),
 								ruleCount: ssr.rule_count,
@@ -530,7 +530,7 @@
 							};
 						}
 
-						const hasPreRenderedSsr = Boolean(appEl && appEl.querySelector("[data-nve-ssr-hash]"));
+						const hasPreRenderedSsr = Boolean(appEl && appEl.querySelector("[data-nv-ssr-hash]"));
 						const controller = hasPreRenderedSsr
 							? isKitchenSink
 								? wasmMod.hydrate_kitchen_sink_app("app", hotReloadWsUrl)
@@ -538,7 +538,7 @@
 							: isKitchenSink
 								? wasmMod.start_kitchen_sink_app("app", hotReloadWsUrl)
 								: wasmMod.start_studio_workspace_app("app", hotReloadWsUrl);
-						window.__nveController = controller;
+						window.__nvController = controller;
 						if (tvToggleBtn && isKitchenSink && typeof controller.set_tv_mode === "function") {
 							tvToggleBtn.style.display = "";
 							tvToggleBtn.dataset.active = String(Boolean(controller.tv_mode_enabled()));
@@ -547,14 +547,14 @@
 								tvToggleBtn.dataset.active = String(Boolean(controller.set_tv_mode(next)));
 							});
 						}
-						if (appEl && appEl.querySelector("[data-nve-island]")) {
-							window.__nveIslandHost = wasmMod.ProgressiveIslandHost.attach("app");
+						if (appEl && appEl.querySelector("[data-nv-island]")) {
+							window.__nvIslandHost = wasmMod.ProgressiveIslandHost.attach("app");
 						}
 					}
 				} catch (err) {
-					console.error("[NVE Web] Boot failed:", err);
+					console.error("[NV Web] Boot failed:", err);
 					const hasInstantPaint = Boolean(
-						appEl && (appEl.dataset.nveRestored === "1" || appEl.querySelector("[data-nve-ssr-hash]"))
+						appEl && (appEl.dataset.nvRestored === "1" || appEl.querySelector("[data-nv-ssr-hash]"))
 					);
 					if (statusEl) {
 						statusEl.textContent = hasInstantPaint ? "Snapshot (offline)" : "Boot error";
@@ -563,7 +563,7 @@
 					if (appEl && !hasInstantPaint) {
 						appEl.innerHTML = `
               <div class="boot-fallback">
-                <strong>Failed to load the <code>${bundle}</code> NVE Web WASM bundle.</strong><br />
+                <strong>Failed to load the <code>${bundle}</code> NV Web WASM bundle.</strong><br />
                 Run <code>./hosts/web-shell/build.sh</code> (or <code>--dev</code>) from the repository root, then serve
                 <code>hosts/web-shell</code> over HTTP.<br /><br />
                 <code>${String(err)}</code>

@@ -1,19 +1,19 @@
-//! Per-thread `CountingAlloc` zero-allocation guard for `nve-clipboard` across
+//! Per-thread `CountingAlloc` zero-allocation guard for `nativeview-clipboard` across
 //! `ServiceSlots`, Direct C-ABI (`DirectClipboardClient`), and Zero-Waste Wire dispatch.
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_clipboard::spec::wire::{dispatch_clipboard_wire, WireClipboardClient};
-use nve_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
-use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient};
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_clipboard::spec::wire::{dispatch_clipboard_wire, WireClipboardClient};
+use nativeview_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
+use nativeview_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[derive(Default)]
 struct NoAllocClipboard {
@@ -43,17 +43,17 @@ impl ClipboardBackend for NoAllocClipboard {
 struct GenAdapter(Arc<NoAllocClipboard>);
 
 impl GeneratedClipboardBackend for GenAdapter {
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.read_text().map_err(NveModStatus::from)
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+        self.0.read_text().map_err(NvModStatus::from)
     }
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
-        self.0.write_text(text).map_err(NveModStatus::from)
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+        self.0.write_text(text).map_err(NvModStatus::from)
     }
-    fn has_text(&self) -> Result<bool, NveModStatus> {
-        self.0.has_text().map_err(NveModStatus::from)
+    fn has_text(&self) -> Result<bool, NvModStatus> {
+        self.0.has_text().map_err(NvModStatus::from)
     }
-    fn clear(&self) -> Result<(), NveModStatus> {
-        self.0.clear().map_err(NveModStatus::from)
+    fn clear(&self) -> Result<(), NvModStatus> {
+        self.0.clear().map_err(NvModStatus::from)
     }
 }
 

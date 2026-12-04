@@ -1,5 +1,5 @@
 //! Core framework-agnostic runtime: `StoreBackend` trait, `SurfaceRunner`
-//! coordinator, `StoreWireReplica` for cross-boundary `NVE2` frames, 6-stage `FrameProfiler` with
+//! coordinator, `StoreWireReplica` for cross-boundary `NV02` frames, 6-stage `FrameProfiler` with
 //! Perfetto/Chrome trace export, and 2-tier hot-reload spine.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -21,14 +21,14 @@ pub mod store_backend;
 pub mod wake;
 pub mod tracker;
 
-pub use nve_abi as abi;
-use nve_abi::{DecodeError, FrameId, NodeId, SurfaceId};
-use nve_store::{ChangeSet, NodeStore};
+pub use nativeview_abi as abi;
+use nativeview_abi::{DecodeError, FrameId, NodeId, SurfaceId};
+use nativeview_store::{ChangeSet, NodeStore};
 
 pub use app::{
-    clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NveApp,
+    clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
-pub use app_module::NveAppModule;
+pub use app_module::NvAppModule;
 pub use runtime_app::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
@@ -91,9 +91,9 @@ pub struct BackendApplyStats {
 #[derive(Debug)]
 pub enum BackendError {
     Decode(DecodeError),
-    Wire(nve_store::wire::WireError),
+    Wire(nativeview_store::wire::WireError),
     /// Replica hit a mid-frame wire failure and reset; deltas are rejected until a `frame == 1` keyframe arrives.
-    NeedsKeyframe(Option<nve_store::wire::WireError>),
+    NeedsKeyframe(Option<nativeview_store::wire::WireError>),
     InvalidNode(NodeId),
     Internal(String),
 }
@@ -104,8 +104,8 @@ impl From<DecodeError> for BackendError {
     }
 }
 
-impl From<nve_store::wire::WireError> for BackendError {
-    fn from(e: nve_store::wire::WireError) -> Self {
+impl From<nativeview_store::wire::WireError> for BackendError {
+    fn from(e: nativeview_store::wire::WireError) -> Self {
         Self::Wire(e)
     }
 }

@@ -1,4 +1,4 @@
-//! Shared Intermediate Representation (IR) for bi-directional React Native <-> NVE codegen.
+//! Shared Intermediate Representation (IR) for bi-directional React Native <-> NV codegen.
 
 use std::path::{Path, PathBuf};
 
@@ -181,7 +181,7 @@ pub struct GeneratedFile {
     pub content: String,
 }
 
-/// Output bundle for Direction 1 (`import_rn`: RN -> NVE).
+/// Output bundle for Direction 1 (`import_rn`: RN -> NV).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImportRnOutput {
     pub spec: ParsedRnSpec,
@@ -202,7 +202,7 @@ impl ImportRnOutput {
     }
 }
 
-/// Target framework for multi-target export from `#[nve_hybrid_spec]` / `#[nve_hybrid_view]`.
+/// Target framework for multi-target export from `#[nativeview_hybrid_spec]` / `#[nv_hybrid_view]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExportTarget {
@@ -278,7 +278,7 @@ impl ExportTarget {
     }
 }
 
-/// Output bundle for `export_rn` (NVE -> React Native Fabric NativeComponent).
+/// Output bundle for `export_rn` (NV -> React Native Fabric NativeComponent).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportRnOutput {
     pub view_name: String,
@@ -333,7 +333,7 @@ impl ExportNitroUiOutput {
 }
 
 /// Output bundle for `export_flutter`: typed Dart `StatefulWidget` using `dart:ffi`
-/// + `package:nve_flutter/nve_flutter.dart`.
+/// + `package:nativeview_flutter/nativeview_flutter.dart`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportFlutterOutput {
     pub view_name: String,
@@ -350,7 +350,7 @@ impl ExportFlutterOutput {
     }
 }
 
-/// Output bundle for `export_swiftui`: typed SwiftUI `View` wrapping `NveSwiftUI.NveSurfaceRepresentable`.
+/// Output bundle for `export_swiftui`: typed SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportSwiftUiOutput {
     pub view_name: String,
@@ -367,7 +367,7 @@ impl ExportSwiftUiOutput {
     }
 }
 
-/// Output bundle for `export_compose`: typed Kotlin `@Composable` wrapping `dev.nve.compose.NveSurface`.
+/// Output bundle for `export_compose`: typed Kotlin `@Composable` wrapping `io.github.nativeview.compose.NvSurface`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportComposeOutput {
     pub view_name: String,
@@ -384,7 +384,7 @@ impl ExportComposeOutput {
     }
 }
 
-/// Output bundle for `export_web_component`: Light-DOM Custom Element `<nve-...>` + `.d.ts` + typed React `.tsx`.
+/// Output bundle for `export_web_component`: Light-DOM Custom Element `<nv-...>` + `.d.ts` + typed React `.tsx`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportWebComponentOutput {
     pub view_name: String,

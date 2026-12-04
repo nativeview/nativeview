@@ -1,4 +1,4 @@
-//! `NveSceneView::facts` publication ([INV:scene-facts-registered]): [`source`] is the one
+//! `NvSceneView::facts` publication ([INV:scene-facts-registered]): [`source`] is the one
 //! exhaustive `match` over [`SceneFact`] that says where each fact's value comes from; publishing
 //! and the published view's drift check both read it, so every registered fact is published every
 //! frame and an unpublished fact cannot exist. Scalar facts live in a boxed array whose address
@@ -8,9 +8,9 @@
 //! ([`DeriveInputs`] or a store commit): scrolling, animation and relayout of a stable scene
 //! republish them untouched.
 
-use nve_abi::{slab_ptr, NodeId, NveSceneFact, SceneFact, SceneFactShape};
-use nve_layout::{DynLayoutEngine, LaidOutScene};
-use nve_store::NodeStore;
+use nativeview_abi::{slab_ptr, NodeId, NvSceneFact, SceneFact, SceneFactShape};
+use nativeview_layout::{DynLayoutEngine, LaidOutScene};
+use nativeview_store::NodeStore;
 
 const FACTS: usize = SceneFact::ALL.len();
 
@@ -89,7 +89,7 @@ fn column_bytes<T>(column: &[T]) -> &[u8] {
 
 /// The published fact table, the scalar facts and the derived per-node columns it borrows.
 pub(crate) struct PublishedFacts {
-    table: Box<[NveSceneFact; FACTS]>,
+    table: Box<[NvSceneFact; FACTS]>,
     scalars: Box<[u32; FACTS]>,
     /// One grow-only buffer per fact slot (empty, unallocated, for every non-derived fact).
     derived: [DerivedColumn; FACTS],
@@ -98,7 +98,7 @@ pub(crate) struct PublishedFacts {
 impl PublishedFacts {
     pub(crate) fn new() -> Self {
         Self {
-            table: Box::new([NveSceneFact::default(); FACTS]),
+            table: Box::new([NvSceneFact::default(); FACTS]),
             scalars: Box::new([0; FACTS]),
             derived: core::array::from_fn(|_| DerivedColumn::default()),
         }
@@ -113,13 +113,13 @@ impl PublishedFacts {
     /// Rewrites every fact from `frame` for a store of `capacity` node slots (`None`: the empty
     /// view of an invalidated, zero-capacity frame, which still carries every fact); `committed`:
     /// the frame's store commit changed anything (derived columns re-derive). Returns the table
-    /// pointer and entry count for `NveSceneView::{facts, fact_count}`.
+    /// pointer and entry count for `NvSceneView::{facts, fact_count}`.
     pub(crate) fn publish(
         &mut self,
         frame: Option<FactFrame<'_>>,
         committed: bool,
         capacity: usize,
-    ) -> (*const NveSceneFact, u32) {
+    ) -> (*const NvSceneFact, u32) {
         for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
             self.table[slot] = match frame.map(|frame| (frame, source(fact, frame))) {
                 Some((_, FactSource::Scalar(node))) => self.scalar(slot, fact, node),
@@ -141,20 +141,20 @@ impl PublishedFacts {
         (self.table.as_ptr(), FACTS as u32)
     }
 
-    fn scalar(&mut self, slot: usize, fact: SceneFact, node: Option<NodeId>) -> NveSceneFact {
+    fn scalar(&mut self, slot: usize, fact: SceneFact, node: Option<NodeId>) -> NvSceneFact {
         self.scalars[slot] = node.map_or(0, NodeId::raw);
         fact.entry(1, (&raw const self.scalars[slot]).cast::<u8>())
     }
 
     #[inline]
-    pub(crate) fn matches_empty(&self, facts: *const NveSceneFact, count: u32) -> bool {
+    pub(crate) fn matches_empty(&self, facts: *const NvSceneFact, count: u32) -> bool {
         facts == self.table.as_ptr() && count as usize == FACTS
     }
 
     /// `true` while `(facts, count)` is this table and its borrowed per-node entries still point
     /// at `frame`'s live columns for `capacity` slots (the published view's pointer-drift check;
     /// owned columns cannot drift).
-    pub(crate) fn matches(&self, facts: *const NveSceneFact, count: u32, frame: FactFrame<'_>, capacity: usize) -> bool {
+    pub(crate) fn matches(&self, facts: *const NvSceneFact, count: u32, frame: FactFrame<'_>, capacity: usize) -> bool {
         facts == self.table.as_ptr()
             && count as usize == FACTS
             && SceneFact::ALL.into_iter().enumerate().all(|(slot, fact)| match source(fact, frame) {
@@ -167,7 +167,7 @@ impl PublishedFacts {
 }
 
 /// A per-node fact's entry over `column`'s first `capacity * stride` bytes.
-fn per_node(fact: SceneFact, column: &[u8], capacity: usize) -> NveSceneFact {
+fn per_node(fact: SceneFact, column: &[u8], capacity: usize) -> NvSceneFact {
     let (data, count) = per_node_slab(column, capacity, fact.elem().stride() as usize);
     fact.entry(count as u32, data)
 }
@@ -184,7 +184,7 @@ fn per_node_slab(column: &[u8], capacity: usize, stride: usize) -> (*const u8, u
     (slab_ptr(column), capacity)
 }
 
-/// The `focusable` fact over `capacity` slots: `nve_engine::is_focusable_node` (the one rule
+/// The `focusable` fact over `capacity` slots: `nativeview_engine::is_focusable_node` (the one rule
 /// engine focus moves read too) under the scene's cascade, once per slot. Focusability folds
 /// subtree inputs (an ancestor's `display: none`, `disabled`, `visibility: hidden`, a closed
 /// overlay, modal inertness), so a change re-derives every slot.
@@ -193,7 +193,7 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _res
     out.resize(capacity, 0);
     let (store, oracle) = (frame.store, frame.scene.style_cascade());
     for (index, f) in out.iter_mut().enumerate() {
-        *f = store.id_at(index).is_some_and(|id| nve_engine::is_focusable_node(store, &oracle, id)) as u8;
+        *f = store.id_at(index).is_some_and(|id| nativeview_engine::is_focusable_node(store, &oracle, id)) as u8;
     }
 }
 

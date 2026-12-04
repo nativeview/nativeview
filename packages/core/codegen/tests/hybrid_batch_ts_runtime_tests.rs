@@ -14,13 +14,13 @@ mod common;
 use std::path::PathBuf;
 
 use common::rustc::Rustc;
-use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "nve_batch_ts_runtime_{tag}_{}",
+        "nv_batch_ts_runtime_{tag}_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -32,9 +32,9 @@ const WASM_BATCH_PROVIDER_RS: &str = r#"
 use std::collections::HashMap;
 
 use batch_services::{BatchKvHybrid, BatchRecord};
-use nve_abi::NveModStatus;
+use nativeview_abi::NvModStatus;
 
-nve_abi::export_wasm_direct_alloc!();
+nativeview_abi::export_wasm_direct_alloc!();
 
 #[derive(Default)]
 struct KvWasmImpl {
@@ -44,21 +44,21 @@ struct KvWasmImpl {
 }
 
 impl BatchKvHybrid for KvWasmImpl {
-    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NveModStatus> {
+    fn put(&mut self, key: &str, value: &[u8]) -> Result<(), NvModStatus> {
         if key == "GROW_MEM" {
             // Allocate 256 KiB to force `WebAssembly.Memory.grow()` mid-`submit_batch`!
             self.grown.push(vec![0x5Au8; 256 * 1024]);
         } else if key == "GROW_THEN_FAIL" {
             self.grown.push(vec![0xA5u8; 256 * 1024]);
-            return Err(NveModStatus::PermissionDenied);
+            return Err(NvModStatus::PermissionDenied);
         } else if key == "FAIL_NOT_FOUND" {
-            return Err(NveModStatus::NotFound);
+            return Err(NvModStatus::NotFound);
         }
         self.map.insert(key.to_owned(), value.to_vec());
         Ok(())
     }
 
-    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+    fn get(&mut self, key: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         Ok(self.map.get(key).cloned())
     }
 
@@ -73,9 +73,9 @@ impl BatchKvHybrid for KvWasmImpl {
         a + b
     }
 
-    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NveModStatus> {
+    fn echo_record(&mut self, rec: BatchRecord) -> Result<BatchRecord, NvModStatus> {
         if rec.label == "BAD_REC" {
-            return Err(NveModStatus::InvalidArg);
+            return Err(NvModStatus::InvalidArg);
         }
         Ok(rec)
     }
@@ -88,7 +88,7 @@ batch_services::export_batch_kv_direct!(KvWasmImpl);
 "#;
 
 const TS_BATCH_DRIVER: &str = r#"
-import * as _nve from '@nativeview/host';
+import * as _nv from '@nativeview/host';
 import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   BatchKvBatch,
@@ -114,20 +114,20 @@ function assert(cond: boolean, msg: string): void {
 
 function expectBatchErr(
   fn: () => unknown,
-  check: (e: _nve.BatchError) => boolean,
+  check: (e: _nv.BatchError) => boolean,
   msg: string,
 ): void {
   try {
     fn();
   } catch (e) {
-    if (e instanceof _nve.BatchError && check(e)) return;
+    if (e instanceof _nv.BatchError && check(e)) return;
     throw new Error(`${msg}: unexpected error ${String(e)}`);
   }
   throw new Error(`${msg}: did not throw`);
 }
 
 // 1. Live TS -> real WASM32 BatchKvDirectWasmClient.submitBatch
-const sinks = new _nve.DirectWasmSinkTable();
+const sinks = new _nv.DirectWasmSinkTable();
 const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
 const exports = instance.exports as unknown as BatchKvDirectWasmExports;
 const kv = new BatchKvDirectWasmClient(exports, sinks);
@@ -178,19 +178,19 @@ b.put('GROW_THEN_FAIL', Uint8Array.of(8));
 const tUnreached = b.incCounter(999n);
 expectBatchErr(
   () => kv.submitBatch(b),
-  (e) => e.code === _nve.ModStatus.PermissionDenied && e.opIndex === 1,
+  (e) => e.code === _nv.ModStatus.PermissionDenied && e.opIndex === 1,
   'GROW_THEN_FAIL at op 1',
 );
 assert(tUnreached.replyIdx === 0, 'token constructed cleanly');
 assert(sinks.liveCount === 0, `expected 0 live sinks, got ${sinks.liveCount}`);
 
-// OOM (nve_hybrid_alloc returning 0) rejected cleanly with InternalError
+// OOM (nv_hybrid_alloc returning 0) rejected cleanly with InternalError
 const oomExports: BatchKvDirectWasmExports = {
   ...exports,
-  nve_hybrid_alloc: () => 0,
+  nv_hybrid_alloc: () => 0,
 };
 const kvOom = new BatchKvDirectWasmClient(
-  { ...exports, nve_hybrid_alloc: exports.nve_hybrid_alloc },
+  { ...exports, nv_hybrid_alloc: exports.nv_hybrid_alloc },
   sinks,
 );
 (kvOom as unknown as { wasm: BatchKvDirectWasmExports }).wasm = oomExports;
@@ -198,13 +198,13 @@ b.resetBatch();
 b.incCounter(1n);
 expectBatchErr(
   () => kvOom.submitBatch(b),
-  (e) => e.code === _nve.ModStatus.InternalError && e.opIndex === null,
+  (e) => e.code === _nv.ModStatus.InternalError && e.opIndex === null,
   'OOM alloc==0',
 );
 kv.dispose();
 expectBatchErr(
   () => kv.submitBatch(b),
-  (e) => e.code === _nve.ModStatus.NullHandle && e.opIndex === null,
+  (e) => e.code === _nv.ModStatus.NullHandle && e.opIndex === null,
   'disposed client',
 );
 
@@ -218,24 +218,24 @@ const menuHost: HybridDesktopMenuHost = {
     if (failNextMenuBegin) {
       failNextMenuBegin = false;
       // P2-1: even if beginBatch throws BatchError with opIndex != null, dispatcher strips to NO_OP_INDEX!
-      throw new _nve.BatchError(_nve.ModStatus.PermissionDenied, 4, 'begin blocked');
+      throw new _nv.BatchError(_nv.ModStatus.PermissionDenied, 4, 'begin blocked');
     }
   },
   endBatch(committed) {
     menuLog.push(committed ? 'commit' : 'rollback');
   },
   createSubmenu(parentId, submenuId, title) {
-    if (menuIds.has(submenuId)) throw new _nve.DirectError(MenuError.DuplicateId, 'dup');
+    if (menuIds.has(submenuId)) throw new _nv.DirectError(MenuError.DuplicateId, 'dup');
     menuIds.add(submenuId);
     menuLog.push(`sub:${parentId}->${submenuId}:${title}`);
   },
   addItem(menuId, itemId, kind, label) {
-    if (menuIds.has(itemId)) throw new _nve.DirectError(MenuError.DuplicateId, 'dup');
+    if (menuIds.has(itemId)) throw new _nv.DirectError(MenuError.DuplicateId, 'dup');
     menuIds.add(itemId);
     menuLog.push(`item:${menuId}:${itemId}:${kind}:${label}`);
   },
   setItemChecked(itemId, checked) {
-    if (!menuIds.has(itemId)) throw new _nve.DirectError(MenuError.NotFound, 'missing');
+    if (!menuIds.has(itemId)) throw new _nv.DirectError(MenuError.NotFound, 'missing');
     menuLog.push(`chk:${itemId}:${checked}`);
   },
   setRect(menuId, rect) {
@@ -272,7 +272,7 @@ mb.resetBatch();
 mb.createSubmenu(0, 99, 'Never');
 expectBatchErr(
   () => menuClient.submitBatch(mb),
-  (e) => e.code === _nve.ModStatus.PermissionDenied && e.opIndex === null,
+  (e) => e.code === _nv.ModStatus.PermissionDenied && e.opIndex === null,
   'beginBatch failure',
 );
 assert(menuLog.length === logLenBeforeBeginFail + 1 && menuLog[menuLog.length - 1] === 'begin', 'no endBatch after beginBatch fail');
@@ -290,12 +290,12 @@ const vaultHost: HybridNoteVaultHost = {
     vaultLifecycle.push(committed ? 'commit' : 'rollback');
     if (committed && failVaultCommit) {
       // P2-1: endBatch(true) throwing BatchError with opIndex != null must strip to NO_OP_INDEX!
-      throw new _nve.BatchError(_nve.ModStatus.ErrMessage, 2, 'commit-boom');
+      throw new _nv.BatchError(_nv.ModStatus.ErrMessage, 2, 'commit-boom');
     }
   },
   putNote(key, body) {
-    if (key === 'ERR') throw new _nve.DirectError(_nve.ModStatus.ErrMessage, `rejected:${body}`);
-    if (key === 'EMPTY_ERR') throw new _nve.DirectError(_nve.ModStatus.ErrMessage, '');
+    if (key === 'ERR') throw new _nv.DirectError(_nv.ModStatus.ErrMessage, `rejected:${body}`);
+    if (key === 'EMPTY_ERR') throw new _nv.DirectError(_nv.ModStatus.ErrMessage, '');
     if (key === 'PLAIN_ERR') throw new Error('plain-ts-boom');
     if (key === 'COMMIT_FAIL') failVaultCommit = true;
     vaultMap.set(key, body);
@@ -333,7 +333,7 @@ vb.putNote('ok', '1');
 vb.putNote('ERR', 'nope');
 expectBatchErr(
   () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === 1 && e.message === 'rejected:nope',
+  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === 1 && e.message === 'rejected:nope',
   'vault mid-batch string err',
 );
 
@@ -342,7 +342,7 @@ vb.resetBatch();
 vb.putNote('EMPTY_ERR', '');
 expectBatchErr(
   () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === 0 && e.message === '',
+  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === 0 && e.message === '',
   'vault empty string err preserved',
 );
 
@@ -351,7 +351,7 @@ vb.resetBatch();
 vb.putNote('PLAIN_ERR', '');
 expectBatchErr(
   () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === 0 && e.message === 'plain-ts-boom',
+  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === 0 && e.message === 'plain-ts-boom',
   'vault plain JS error mapped to ErrMessage',
 );
 
@@ -361,7 +361,7 @@ vb.putNote('COMMIT_FAIL', '1');
 vb.getNote('COMMIT_FAIL');
 expectBatchErr(
   () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === null && e.message === 'commit-boom',
+  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === null && e.message === 'commit-boom',
   'vault commit fail',
 );
 
@@ -369,34 +369,34 @@ expectBatchErr(
 //    bad opcode, bad enum, trailing bytes, lying Vec count DoS guard).
 const validMenuBytes = new DesktopMenuBatch().createSubmenu(0, 500, 'Fuzz').batchBytes();
 for (let len = 1; len < validMenuBytes.byteLength; len += 1) {
-  const frame = menuDisp.dispatchSync(_nve.NVE_DIRECT_METHOD_SUBMIT_BATCH, validMenuBytes.subarray(0, len));
+  const frame = menuDisp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, validMenuBytes.subarray(0, len));
   assert(frame[0] === 1, `truncation at ${len} must return err tag 1`);
 }
 const wrongHash = validMenuBytes.slice();
 wrongHash[8] = (wrongHash[8]! ^ 0xff) & 0xff;
 expectBatchErr(
-  () => _nve.decodeWireBatchReply(menuDisp.dispatchSync(_nve.NVE_DIRECT_METHOD_SUBMIT_BATCH, wrongHash), false),
-  (e) => e.code === _nve.ModStatus.SchemaMismatch && e.opIndex === null,
+  () => _nv.decodeWireBatchReply(menuDisp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, wrongHash), false),
+  (e) => e.code === _nv.ModStatus.SchemaMismatch && e.opIndex === null,
   'wrong schema hash',
 );
 const trailingBytes = new Uint8Array(validMenuBytes.byteLength + 1);
 trailingBytes.set(validMenuBytes);
 trailingBytes[validMenuBytes.byteLength] = 0x99;
 expectBatchErr(
-  () => _nve.decodeWireBatchReply(menuDisp.dispatchSync(_nve.NVE_DIRECT_METHOD_SUBMIT_BATCH, trailingBytes), false),
-  (e) => e.code === _nve.ModStatus.Codec && e.opIndex === null,
+  () => _nv.decodeWireBatchReply(menuDisp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, trailingBytes), false),
+  (e) => e.code === _nv.ModStatus.Codec && e.opIndex === null,
   'trailing bytes',
 );
 
 // Lying Vec count DoS check (50_000 u32s with 0 bytes remaining -> immediate 'truncated')
-const dosW = new _nve.WireWriter();
+const dosW = new _nv.WireWriter();
 dosW.putStr('dos');
 dosW.putU32(50_000);
 let dosCaught = false;
 try {
-  decodeBatchRecordWire(new _nve.WireReader(dosW.toBytes()));
+  decodeBatchRecordWire(new _nv.WireReader(dosW.toBytes()));
 } catch (e) {
-  dosCaught = e instanceof _nve.WireCodecError && e.kind === 'truncated';
+  dosCaught = e instanceof _nv.WireCodecError && e.kind === 'truncated';
 }
 assert(dosCaught, 'lying Vec count rejected immediately as truncated');
 

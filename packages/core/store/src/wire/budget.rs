@@ -1,4 +1,4 @@
-//! Session-anchored slot-memory budget for `NVE2` wire decoding.
+//! Session-anchored slot-memory budget for `NV02` wire decoding.
 
 use crate::id::NodeId;
 use crate::store::NodeRow;

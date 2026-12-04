@@ -1,0 +1,472 @@
+#if canImport(SwiftUI)
+import Foundation
+import NativeViewDateTextApple
+import NativeViewGaugeApple
+import NativeViewHost
+import NativeViewMediaFit
+import NativeViewProgressApple
+import NativeViewSvgApple
+import NativeViewToggleApple
+import SwiftUI
+#if canImport(ImageIO) && canImport(CoreGraphics)
+import CoreGraphics
+import ImageIO
+#endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+/// Bounded image downsampler for App Group / local file images using `CGImageSourceCreateThumbnailAtIndex`.
+///
+/// Caps maximum thumbnail pixel dimension to `1,430 px` (staying strictly inside WidgetKit's
+/// 30 MB `.appex` Jetsam cap and archived pixel-area limit) and never traps on non-finite or
+/// oversized dimensions.
+public enum NvWidgetImageDownsampler {
+    public static let minPixelCap: CGFloat = 32
+    public static let maxPixelCap: CGFloat = 1_430
+
+    /// Computes a finite, family-bounded target point size for an image node.
+    public static func resolveTargetSizePt(
+        size: NvWidgetSizeConstraint,
+        intrinsicWidth: Int?,
+        intrinsicHeight: Int?,
+        family: NvWidgetFamily
+    ) -> CGSize {
+        let bounds = family.defaultSizePt
+        let rawW: CGFloat
+        if let w = size.width, w.isFinite, w > 0 {
+            rawW = CGFloat(w)
+        } else if size.fillWidth {
+            rawW = bounds.width
+        } else if let iw = intrinsicWidth, iw > 0 {
+            rawW = min(CGFloat(iw), bounds.width)
+        } else {
+            rawW = min(64, bounds.width)
+        }
+
+        let rawH: CGFloat
+        if let h = size.height, h.isFinite, h > 0 {
+            rawH = CGFloat(h)
+        } else if size.fillHeight {
+            rawH = bounds.height
+        } else if let ih = intrinsicHeight, ih > 0 {
+            rawH = min(CGFloat(ih), bounds.height)
+        } else {
+            rawH = min(64, bounds.height)
+        }
+
+        return CGSize(
+            width: min(max(rawW, 1), bounds.width),
+            height: min(max(rawH, 1), bounds.height)
+        )
+    }
+
+    /// Computes the clamped thumbnail pixel cap in `32...1_430` without floating-point overflow traps.
+    public static func boundedMaxPixel(targetSizePt: CGSize, scale: CGFloat) -> Int {
+        let clampedScale = min(max(scale.isFinite ? scale : 1, 1), 4)
+        let w = (targetSizePt.width.isFinite && targetSizePt.width > 0) ? targetSizePt.width : 0
+        let h = (targetSizePt.height.isFinite && targetSizePt.height > 0) ? targetSizePt.height : 0
+        let maxPt = min(max(max(w, h), minPixelCap), maxPixelCap)
+        let rawPixels = ceil(maxPt * clampedScale)
+        let clampedPixels = min(max(rawPixels.isFinite ? rawPixels : minPixelCap, minPixelCap), maxPixelCap)
+        return Int(clampedPixels)
+    }
+
+    public static func resolveLocalFileURL(_ raw: String) -> URL? {
+        if raw.hasPrefix("file://") {
+            return URL(string: raw)
+        }
+        if raw.hasPrefix("/") {
+            return URL(fileURLWithPath: raw)
+        }
+        return nil
+    }
+
+    #if canImport(ImageIO) && canImport(CoreGraphics)
+    public static func downsample(
+        fileURL: URL,
+        targetSizePt: CGSize,
+        scale: CGFloat
+    ) -> CGImage? {
+        let maxPixel = boundedMaxPixel(targetSizePt: targetSizePt, scale: scale)
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+    #endif
+}
+
+/// Concrete root SwiftUI view for an eagerly lowered `NvWidgetScene`.
+///
+/// Hoists `.containerBackground(for: .widget)` and `.widgetURL(_:)` directly onto the concrete
+/// root view to honor WidgetKit's archival requirements.
+public struct NvWidgetRootView: View {
+    public nonisolated let scene: NvWidgetScene
+    public nonisolated let renderInlineContainerBackground: Bool
+
+    public nonisolated init(
+        scene: NvWidgetScene,
+        renderInlineContainerBackground: Bool = false
+    ) {
+        self.scene = scene
+        self.renderInlineContainerBackground = renderInlineContainerBackground
+    }
+
+    public var body: some View {
+        rootContent
+            .applyRootBackground(
+                scene.rootBackground,
+                inlineFallback: renderInlineContainerBackground
+            )
+            .widgetURL(scene.widgetURL)
+    }
+
+    @ViewBuilder
+    private var rootContent: some View {
+        if scene.family.isAccessoryInline, let inline = scene.inlineContent {
+            NvWidgetInlineView(content: inline)
+        } else {
+            let timerSnapshotEpochS: Int64? = scene.root.hasInteractiveControls
+                ? (scene.effectiveEpochS ?? Int64(Date().timeIntervalSince1970))
+                : nil
+            NvWidgetNodeView(
+                node: scene.root,
+                family: scene.family,
+                timerProgressSnapshotEpochS: timerSnapshotEpochS
+            )
+            .applyPadding(scene.rootBackground?.padding ?? .zero)
+        }
+    }
+}
+
+/// Concrete single-line view for `WidgetFamily.accessoryInline` (first icon + first text/dateText).
+public struct NvWidgetInlineView: View {
+    public nonisolated let content: NvWidgetInlineContent
+    @Environment(\.colorScheme) private var colorScheme
+
+    public nonisolated init(content: NvWidgetInlineContent) {
+        self.content = content
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            if let icon = content.icon {
+                NvSvgPathView(
+                    model: icon,
+                    tintOverride: content.iconTint?.swiftUIColor(for: colorScheme)
+                )
+                .frame(width: 14, height: 14)
+            }
+            if let dateText = content.dateText {
+                NvDateTextView(model: dateText)
+            } else if !content.text.isEmpty {
+                Text(content.text)
+            }
+        }
+    }
+}
+
+/// Recursive SwiftUI renderer for `NvWidgetNode`.
+///
+/// Uses `AnyView` at container recursion points (with `.containerBackground(for: .widget)` and
+/// `.widgetURL(_:)` concretely hoisted on `NvWidgetRootView`) so the static SwiftUI type graph
+/// stays O(1) instead of expanding an exponential `4^10` nested `_ConditionalContent` tree
+/// (which breaks `WidgetRenderer_Default`'s interactive control transition diffing on iOS).
+public struct NvWidgetNodeView: View {
+    public nonisolated let node: NvWidgetNode
+    public nonisolated let family: NvWidgetFamily
+    public nonisolated let timerProgressSnapshotEpochS: Int64?
+
+    public nonisolated init(
+        node: NvWidgetNode,
+        family: NvWidgetFamily = .systemMedium,
+        timerProgressSnapshotEpochS: Int64? = nil
+    ) {
+        self.node = node
+        self.family = family
+        self.timerProgressSnapshotEpochS = timerProgressSnapshotEpochS
+    }
+
+    public var body: some View {
+        switch node {
+        case .empty, .spacer, .text, .image, .separator, .leaf:
+            AnyView(NvWidgetLeafNodeView(
+                node: node,
+                family: family,
+                timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+            ))
+        case let .vStack(alignment, spacing, children, overlays, style):
+            AnyView(
+                VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
+                    ForEach(0..<children.count, id: \.self) { idx in
+                        NvWidgetNodeView(
+                            node: children[idx],
+                            family: family,
+                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                        )
+                    }
+                }
+                .applyOptionalOverlay(overlays) { overlayLayer($0) }
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+            )
+        case let .hStack(alignment, spacing, children, overlays, style):
+            AnyView(
+                HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
+                    ForEach(0..<children.count, id: \.self) { idx in
+                        NvWidgetNodeView(
+                            node: children[idx],
+                            family: family,
+                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                        )
+                    }
+                }
+                .applyOptionalOverlay(overlays) { overlayLayer($0) }
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+            )
+        case let .zStack(alignment, children, overlays, style):
+            AnyView(
+                ZStack(alignment: alignment.swiftUI) {
+                    ForEach(0..<children.count, id: \.self) { idx in
+                        NvWidgetNodeView(
+                            node: children[idx],
+                            family: family,
+                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                        )
+                    }
+                }
+                .applyOptionalOverlay(overlays) { overlayLayer($0) }
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func overlayLayer(_ overlays: [NvWidgetOverlayItem]) -> some View {
+        ZStack {
+            ForEach(0..<overlays.count, id: \.self) { idx in
+                let item = overlays[idx]
+                NvWidgetNodeView(
+                    node: item.node,
+                    family: family,
+                    timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                )
+                .applyPadding(item.insets)
+                .frame(
+                    maxWidth: .infinity,
+                    maxHeight: .infinity,
+                    alignment: item.alignment.swiftUI
+                )
+            }
+        }
+    }
+}
+
+/// Concrete terminal leaf renderer for non-container widget nodes.
+public struct NvWidgetLeafNodeView: View {
+    public nonisolated let node: NvWidgetNode
+    public nonisolated let family: NvWidgetFamily
+    public nonisolated let timerProgressSnapshotEpochS: Int64?
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+
+    public nonisolated init(
+        node: NvWidgetNode,
+        family: NvWidgetFamily,
+        timerProgressSnapshotEpochS: Int64? = nil
+    ) {
+        self.node = node
+        self.family = family
+        self.timerProgressSnapshotEpochS = timerProgressSnapshotEpochS
+    }
+
+    public var body: some View {
+        switch node {
+        case .empty:
+            EmptyView()
+        case .spacer(let minLength):
+            Spacer(minLength: minLength.map { CGFloat($0) })
+        case let .text(content, textStyle, style):
+            styledText(content, textStyle: textStyle)
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+        case let .image(model, style):
+            widgetImage(model: model, style: style)
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+        case let .separator(color, thickness, vertical, style):
+            separatorView(color: color, thickness: thickness, vertical: vertical)
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+        case let .leaf(leaf, style):
+            leafView(leaf, style: style)
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style, skipAction: isToggleWithOwnAction(leaf))
+        case .vStack, .hStack, .zStack:
+            EmptyView()
+        }
+    }
+
+    private func isToggleWithOwnAction(_ leaf: NvWidgetLeaf) -> Bool {
+        if case .toggle(_, let action, _) = leaf {
+            return action != nil
+        }
+        return false
+    }
+
+    @ViewBuilder
+    private func styledText(_ content: String, textStyle: NvWidgetTextStyle) -> some View {
+        let base = Text(content)
+            .font(.system(size: CGFloat(textStyle.fontSize), weight: nvWidgetFontWeight(textStyle.fontWeight)))
+            .italic(textStyle.italic)
+            .underline(textStyle.underline)
+            .strikethrough(textStyle.strikethrough)
+            .lineLimit(textStyle.maxLines)
+            .multilineTextAlignment(nvWidgetTextAlignment(textStyle.textAlign))
+        if let color = textStyle.color {
+            base.foregroundStyle(color)
+        } else {
+            base
+        }
+    }
+
+    @ViewBuilder
+    private func separatorView(color: NvWidgetColor?, thickness: Float, vertical: Bool) -> some View {
+        let shape = Rectangle().fill(color ?? .system(.borderSubtle))
+        if vertical {
+            shape.frame(width: CGFloat(thickness))
+        } else {
+            shape.frame(height: CGFloat(thickness))
+        }
+    }
+
+    @ViewBuilder
+    private func leafView(_ leaf: NvWidgetLeaf, style: NvWidgetNodeStyle) -> some View {
+        switch leaf {
+        case let .svg(model, tintOverride):
+            NvSvgPathView(
+                model: model,
+                tintOverride: tintOverride?.swiftUIColor(for: colorScheme)
+            )
+            .applyViewAccentMode(style.imageAccentMode)
+        case let .gauge(model, tintOverride):
+            NvGaugeView(
+                model: model,
+                density: family.isAccessory ? .accessory : .standard,
+                tintOverride: tintOverride?.swiftUIColor(for: colorScheme)
+            )
+        case let .progress(model, tintOverride):
+            NvProgressView(
+                model: model,
+                tintOverride: tintOverride?.swiftUIColor(for: colorScheme),
+                snapshotEpochS: timerProgressSnapshotEpochS
+            )
+        case let .dateText(model, textStyle):
+            let base = NvDateTextView(model: model)
+                .font(.system(size: CGFloat(textStyle.fontSize), weight: nvWidgetFontWeight(textStyle.fontWeight)))
+                .lineLimit(textStyle.maxLines)
+                .multilineTextAlignment(nvWidgetTextAlignment(textStyle.textAlign))
+            if let color = textStyle.color {
+                base.foregroundStyle(color)
+            } else {
+                base
+            }
+        case let .toggle(model, action, tintOverride):
+            let resolvedTint = tintOverride?.swiftUIColor(for: colorScheme)
+            #if canImport(AppIntents)
+            if let action {
+                if action.opensApp {
+                    NvToggleWidgetView(
+                        model: model,
+                        intent: NvWidgetOpenAppActionIntent(
+                            descriptor: action,
+                            toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
+                        ),
+                        tintOverride: resolvedTint
+                    )
+                } else {
+                    NvToggleWidgetView(
+                        model: model,
+                        intent: NvWidgetActionIntent(
+                            descriptor: action,
+                            toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
+                        ),
+                        tintOverride: resolvedTint
+                    )
+                }
+            } else {
+                NvToggleDisplayView(model: model, tintOverride: resolvedTint)
+            }
+            #else
+            NvToggleDisplayView(model: model, tintOverride: resolvedTint)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private func widgetImage(model: NvWidgetImageModel, style: NvWidgetNodeStyle) -> some View {
+        #if canImport(ImageIO) && canImport(CoreGraphics)
+        if let thumb = model.predecodedThumbnail {
+            let img = Image(decorative: thumb.cgImage, scale: CGFloat(thumb.scale))
+                .resizable()
+                .applyImageTint(model.tint)
+            applyImageFit(img, fit: model.fit)
+                .accessibilityLabel(model.alt)
+        } else if let fileURL = NvWidgetImageDownsampler.resolveLocalFileURL(model.sourceUrl),
+                  let cgImage = NvWidgetImageDownsampler.downsample(
+                      fileURL: fileURL,
+                      targetSizePt: NvWidgetImageDownsampler.resolveTargetSizePt(
+                          size: style.size,
+                          intrinsicWidth: model.intrinsicWidth,
+                          intrinsicHeight: model.intrinsicHeight,
+                          family: family
+                      ),
+                      scale: displayScale
+                  )
+        {
+            let img = Image(decorative: cgImage, scale: displayScale)
+                .resizable()
+                .applyImageTint(model.tint)
+            applyImageFit(img, fit: model.fit)
+                .accessibilityLabel(model.alt)
+        } else if !model.sourceUrl.isEmpty,
+                  !model.sourceUrl.contains(":"),
+                  !model.sourceUrl.hasPrefix("/")
+        {
+            let img = Image(model.sourceUrl)
+                .resizable()
+                .applyImageTint(model.tint)
+            applyImageFit(img, fit: model.fit)
+                .accessibilityLabel(model.alt)
+        } else {
+            Color.clear
+                .accessibilityLabel(model.alt)
+        }
+        #else
+        Color.clear
+        #endif
+    }
+
+    @ViewBuilder
+    private func applyImageFit<V: View>(_ image: V, fit: NativeViewMediaFit.NvImageFit) -> some View {
+        switch fit {
+        case .cover:
+            image.aspectRatio(contentMode: .fill).clipped()
+        case .contain, .scaleDown:
+            image.aspectRatio(contentMode: .fit)
+        case .fill, .none_:
+            image
+        }
+    }
+}
+#endif

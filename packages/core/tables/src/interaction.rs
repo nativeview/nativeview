@@ -2,8 +2,8 @@
 //! `:focus-visible`, `:active`, `:disabled`), [`CursorKind`], deterministic cascade resolution,
 //! and an O(1) stateful [`InteractionTracker`] shared by native backends (Headless / Skia).
 
-use nve_abi::define_bitflags;
-use nve_store::{RowPatch, RowPatchView};
+use nativeview_abi::define_bitflags;
+use nativeview_store::{RowPatch, RowPatchView};
 
 use crate::tables::StateRulesView;
 
@@ -67,7 +67,7 @@ impl InteractionState {
 
 /// Strictly typed cross-platform pointer cursor icon (`#[repr(u8)]`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nve_store::WordEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_store::WordEnum)]
 pub enum CursorKind {
     #[default]
     Auto = 0,
@@ -130,7 +130,7 @@ impl CursorKind {
 
 /// Input modality that produced the current focus, driving `:focus` vs `:focus-visible`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum FocusModality {
     #[default]
     Pointer = 0,

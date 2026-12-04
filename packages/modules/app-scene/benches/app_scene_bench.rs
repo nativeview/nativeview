@@ -6,7 +6,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_app_scene::{
+    use nativeview_app_scene::{
         validate_surface_open_spec, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f,
         SurfaceOpenSpec,
     };

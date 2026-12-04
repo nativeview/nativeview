@@ -8,24 +8,24 @@ pub const VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX: f32 = 80.0;
 use core::mem::{align_of, offset_of, size_of};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
-use nve_abi::{
-    NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
-    NVE_KEYBOARD_INSET_FLAG_VISIBLE,
+use nativeview_abi::{
+    NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
+    NV_KEYBOARD_INSET_FLAG_VISIBLE,
 };
 
 /// Packed `u16` state bitflags for [`KeyboardInsets`], eliminating unvalidated FFI `bool` UB.
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_codec::NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::NvCodec)]
 pub struct KeyboardInsetFlags(pub u16);
 
 impl KeyboardInsetFlags {
     pub const NONE: Self = Self(0);
     /// Soft keyboard is currently visible or interactively presenting.
-    pub const VISIBLE: Self = Self(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+    pub const VISIBLE: Self = Self(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16);
     /// Host supports interactive drag-to-dismiss tracking (e.g. iOS scroll dismiss).
-    pub const INTERACTIVE_DISMISS: Self = Self(NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16);
+    pub const INTERACTIVE_DISMISS: Self = Self(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16);
     /// OS has already resized the surface window above the keyboard (e.g. Android `adjustResize`).
-    pub const OS_ADJUSTS_RESIZE: Self = Self(NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE as u16);
+    pub const OS_ADJUSTS_RESIZE: Self = Self(NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE as u16);
     /// Mask of every defined flag bit.
     pub const ALL: Self = Self(
         Self::VISIBLE.0 | Self::INTERACTIVE_DISMISS.0 | Self::OS_ADJUSTS_RESIZE.0,
@@ -85,9 +85,9 @@ impl BitAndAssign for KeyboardInsetFlags {
 /// Soft/virtual keyboard occlusion geometry propagated from mobile and web hosts.
 ///
 /// Compact 8-byte `#[repr(C)]` layout (`f32 + u16 + u16`, zero padding, zero raw FFI `bool` UB)
-/// shared across `nve-abi`, `nve-interop::traits::TraitEnvironment`, `nve-backend-web`, and `nve-ui`.
+/// shared across `nativeview-abi`, `nativeview-interop::traits::TraitEnvironment`, `nativeview-backend-web`, and `nativeview-ui`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Default, nve_codec::NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, nativeview_codec::NvCodec)]
 pub struct KeyboardInsets {
     /// Occluded vertical height at the bottom of the viewport in logical points/dp (`>= 0.0`).
     pub height: f32,
@@ -103,14 +103,14 @@ const _: () = {
     assert!(offset_of!(KeyboardInsets, height) == 0);
     assert!(offset_of!(KeyboardInsets, animation_duration_ms) == 4);
     assert!(offset_of!(KeyboardInsets, flags) == 6);
-    assert!(KeyboardInsetFlags::VISIBLE.bits() as u32 == NVE_KEYBOARD_INSET_FLAG_VISIBLE);
+    assert!(KeyboardInsetFlags::VISIBLE.bits() as u32 == NV_KEYBOARD_INSET_FLAG_VISIBLE);
     assert!(
         KeyboardInsetFlags::INTERACTIVE_DISMISS.bits() as u32
-            == NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS
+            == NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS
     );
     assert!(
         KeyboardInsetFlags::OS_ADJUSTS_RESIZE.bits() as u32
-            == NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE
+            == NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE
     );
 };
 
@@ -168,8 +168,8 @@ impl KeyboardInsets {
     /// Decodes a canonical 8-byte little-endian `SERVICE_WINDOW` wire payload with sanitization.
     #[inline]
     pub fn from_le_bytes(bytes: [u8; 8]) -> Self {
-        let mut reader = nve_codec::ByteReader::new(&bytes);
-        let Ok(raw) = <Self as nve_codec::NveDecode>::decode(&mut reader) else {
+        let mut reader = nativeview_codec::ByteReader::new(&bytes);
+        let Ok(raw) = <Self as nativeview_codec::NvDecode>::decode(&mut reader) else {
             return Self::HIDDEN;
         };
         Self::new(raw.height, raw.animation_duration_ms, raw.flags)

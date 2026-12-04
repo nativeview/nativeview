@@ -1,9 +1,9 @@
-// Swift <-> Rust end-to-end harness: the generated Swift clients of `realistic_hybrid.nve.rs` and
-// `swift_edge_hybrid.nve.rs` (two generated files in one module), linked against the static
-// `NveHost` / `NveHostAbi` runtime and the live Rust provider (`swift_e2e_provider.rs`), through
+// Swift <-> Rust end-to-end harness: the generated Swift clients of `realistic_hybrid.nv.rs` and
+// `swift_edge_hybrid.nv.rs` (two generated files in one module), linked against the static
+// `NativeViewHost` / `NativeViewHostAbi` runtime and the live Rust provider (`swift_e2e_provider.rs`), through
 // every success and error path.
 import Foundation
-import NveHost
+import NativeViewHost
 
 func check(_ ok: Bool, _ what: String, line: UInt = #line) {
     if !ok {
@@ -21,10 +21,10 @@ func expectError<E: Error & Equatable>(_ expected: E, _ what: String, line: UInt
     }
 }
 
-/// Pre-order `NveValue` tags the provider saw for prop `index` in the last `setProps`.
+/// Pre-order `NvValue` tags the provider saw for prop `index` in the last `setProps`.
 func propShape(_ index: UInt32) -> String {
     var buf = [UInt8](repeating: 0, count: 256)
-    let n = buf.withUnsafeMutableBufferPointer { nve_test_prop_shape(index, $0.baseAddress, $0.count) }
+    let n = buf.withUnsafeMutableBufferPointer { nv_test_prop_shape(index, $0.baseAddress, $0.count) }
     return n < 0 ? "<none>" : String(decoding: buf.prefix(n), as: UTF8.self)  // `usize::MAX` imports as -1
 }
 
@@ -40,7 +40,7 @@ func run() throws {
     expectError(HybridError.interfaceNotFound(CryptoHybridClient.interfaceId), "unknown interface") {
         _ = try CryptoHybridClient.resolve(getInterface: { _ in nil })
     }
-    let rawCrypto = nve_get_interface(CryptoHybridClient.interfaceId)!.assumingMemoryBound(to: NveHybridCryptoVTable.self)
+    let rawCrypto = nv_get_interface(CryptoHybridClient.interfaceId)!.assumingMemoryBound(to: NvHybridCryptoVTable.self)
     var stale = rawCrypto.pointee
     stale.schema_hash ^= 1
     expectError(HybridError.schemaMismatch(expected: Key64(CryptoHybridClient.schemaHash), actual: Key64(stale.schema_hash)), "schema") {
@@ -61,11 +61,11 @@ func run() throws {
     try withUnsafePointer(to: &hollow) { vtable in
         let partial = try CryptoHybridClient(vtable: vtable)
         expectError(HybridError.nullFunction("add"), "null vtable entry") { _ = try partial.add(a: 1, b: 2) }
-        check(try partial.version() == "nve-hybrid-1.0", "other entries still work")
+        check(try partial.version() == "nv-hybrid-1.0", "other entries still work")
     }
 
-    let crypto = try CryptoHybridClient.resolve(getInterface: nve_get_interface)
-    check(try crypto.version() == "nve-hybrid-1.0", "version")
+    let crypto = try CryptoHybridClient.resolve(getInterface: nv_get_interface)
+    check(try crypto.version() == "nv-hybrid-1.0", "version")
     check(try crypto.add(a: 19, b: 23) == 42, "add")
     check(try crypto.add(a: .min, b: 0) == .min, "add i64.min")
     check(try crypto.blake3(data: [0x10, 0x20, 0x30]) == [0x4A, 0x7A, 0x6A], "blake3")
@@ -98,7 +98,7 @@ func run() throws {
     expectError(HybridError.remote("empty batch"), "batchSign error") { _ = try crypto.batchSign(inputs: [], algo: .blake3) }
     try crypto.resetCache()
 
-    // Dynamic values cross as `NveValue` trees (true tags) and come back byte-identical.
+    // Dynamic values cross as `NvValue` trees (true tags) and come back byte-identical.
     let meta = try dynamic { w in
         let map = w.beginMap(2)
         try w.writeMapKey("k")
@@ -138,8 +138,8 @@ func run() throws {
         check(try crypto.inspectDynamic(meta: value) == value, "inspectDynamic \(value.bytes)")
     }
 
-    let video = try VideoSurfaceHybridClient.resolve(getInterface: nve_get_interface)
-    var props = VideoSurfaceProps(sourceUrl: "https://nve.dev/clip.mp4", muted: true, quality: .uhd4k)
+    let video = try VideoSurfaceHybridClient.resolve(getInterface: nv_get_interface)
+    var props = VideoSurfaceProps(sourceUrl: "https://nv.dev/clips.mp4", muted: true, quality: .uhd4k)
     try video.setProps(props)
     // source_url, muted, playback_rate, quality, poster_url, focus_point, drm_key, chapters, metadata
     check((0..<9).map(propShape) == ["4", "1", "3", "2", "0", "0", "5", "5", "0"], "default prop tags \((0..<9).map(propShape))")
@@ -147,7 +147,7 @@ func run() throws {
     check(try video.captureFrame(atPoint: FramePoint(x: 5, y: 9)) == [5, 9, 24], "captureFrame")
     expectError(HybridError.remote("bad \u{1F600}"), "captureFrame error") { _ = try video.captureFrame(atPoint: FramePoint(x: -1, y: 0)) }
 
-    // Present options, `Bytes`, `Vec`, and `NveValue` props: the dynamic value keeps its own tags
+    // Present options, `Bytes`, `Vec`, and `NvValue` props: the dynamic value keeps its own tags
     // (`Map` ... never `Bytes`), while `Struct` / `Vec` props stay one `Bytes` payload.
     props.posterUrl = "p.png"
     props.focusPoint = FramePoint(x: 7, y: 0)
@@ -182,7 +182,7 @@ func run() throws {
 }
 
 func runEdge() throws {
-    let edge = try EdgeHybridClient.resolve(getInterface: nve_get_interface)
+    let edge = try EdgeHybridClient.resolve(getInterface: nv_get_interface)
     let meta = try dynamic { w in
         let map = w.beginMap(2)
         try w.writeMapKey("🚀")

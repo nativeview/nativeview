@@ -1,6 +1,6 @@
 //! The document's single child-first `keydown` dispatcher ([`super`]): one `window` listener,
 //! installed by whichever module registers a surface first, routing every key through
-//! [`super::plan_key_route`] over the registered surfaces of `document.__nveHost.surfaces`.
+//! [`super::plan_key_route`] over the registered surfaces of `document.__nvHost.surfaces`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -10,19 +10,19 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::wasm::{document_host, nve_remove, DocumentHost};
+use super::wasm::{document_host, nv_remove, DocumentHost};
 use super::{plan_key_route, KEY_CONSUMED};
 use crate::events::{owned_target, target_to_element, DomListenerGuard};
 
 #[wasm_bindgen(inline_js = "
-export function nve_key_surface(root, key) {
+export function nv_key_surface(root, key) {
   return { root, key };
 }
 ")]
 extern "C" {
     type KeySurface;
 
-    fn nve_key_surface(root: &web_sys::Element, key: &Function) -> KeySurface;
+    fn nv_key_surface(root: &web_sys::Element, key: &Function) -> KeySurface;
 
     #[wasm_bindgen(method, getter)]
     fn root(this: &KeySurface) -> web_sys::Element;
@@ -65,7 +65,7 @@ pub(crate) struct KeySurfaceRegistration {
 
 impl Drop for KeySurfaceRegistration {
     fn drop(&mut self) {
-        nve_remove(&self.host.surfaces(), &self.entry);
+        nv_remove(&self.host.surfaces(), &self.entry);
         if self.host.focus_owner().is_some_and(|o| o.is_same_node(Some(&self.root))) {
             self.host.set_focus_owner(None);
         }
@@ -94,7 +94,7 @@ pub(crate) fn register_key_surface(
         let _guard = RunningGuard(Rc::clone(&running_cb));
         handler(ev, target, bubbled)
     });
-    let entry = nve_key_surface(root, wrapped.as_ref().unchecked_ref());
+    let entry = nv_key_surface(root, wrapped.as_ref().unchecked_ref());
     host.surfaces().push(&entry);
     let focus_host = host.clone();
     let focus_root = root.clone();

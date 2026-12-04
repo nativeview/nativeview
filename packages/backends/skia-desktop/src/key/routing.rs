@@ -1,4 +1,4 @@
-//! Pre-dispatch key routing as registered [`InputInterceptor`]s (X1, `nve_engine::ext::input`),
+//! Pre-dispatch key routing as registered [`InputInterceptor`]s (X1, `nativeview_engine::ext::input`),
 //! in priority order: debug overlay shortcut, a close key cancelling an active drag, a close key
 //! leaving the debug overlay pick/pin mode, and `Tab` / `Shift+Tab` focus traversal. A consumed
 //! key never reaches the app.
@@ -6,8 +6,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_abi::ValidatedEvent;
-use nve_engine::ext::input::{
+use nativeview_abi::ValidatedEvent;
+use nativeview_engine::ext::input::{
     Disposition, InputHookId, InputInterceptor, InputKinds, InterceptorChain, KEY_DOWN,
 };
 

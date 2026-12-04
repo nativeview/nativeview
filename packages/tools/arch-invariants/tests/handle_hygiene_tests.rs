@@ -2,7 +2,7 @@
 //! `StoreNodeId` removal, and bare/wrapped primitive handle parameter scanning), split out of
 //! `unit_tests/` to stay under `[INV:max-650-lines]`.
 
-use nve_arch_invariants::ast_layout;
+use nativeview_arch_invariants::ast_layout;
 
 #[test]
 fn unit_handle_hygiene_and_bare_handle_params_positive_and_negative() {
@@ -102,9 +102,9 @@ fn unit_handle_hygiene_and_bare_handle_params_positive_and_negative() {
         type StoreNodeId = u32;
         enum LocalEnum { NodeId(u32), SurfaceId(u32) }
         fn f() {
-            use nve_abi::NodeId as StoreNodeId;
+            use nativeview_abi::NodeId as StoreNodeId;
             let _a = NodeId(1);
-            let _b = nve_abi::SurfaceId(2);
+            let _b = nativeview_abi::SurfaceId(2);
             let _c = NodeId { 0: 3 };
             let _d = crate::id::SurfaceId { 0: 4 };
             let _ok1 = LocalEnum::NodeId(5);

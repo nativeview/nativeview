@@ -1,13 +1,13 @@
 //! `MotionDriver` driving visual & transform transitions through `SkiaBackend`'s frame hook.
 
-use nve_abi::{ColorRgba, InteractionEvent, SurfaceId};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
+use nativeview_backend_skia::{
     CursorKind, InteractionState, RowPatch, SkiaBackend, StateStyleRule, StylePatchExt,
 };
-use nve_tables::tables::{Interaction, Layout, StateRules, Transform, Visual};
-use nve_engine::{StoreBackend, Viewport};
-use nve_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Interaction, Layout, StateRules, Transform, Visual};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 use crate::MotionDriver;
 
@@ -84,9 +84,9 @@ fn transform_change_animates_from_painted_value() {
 
 #[test]
 fn driver_interpolates_transform_from_previous_target() {
-    use nve_backend_skia::{NodeTargets, SkiaFrameHook};
-    use nve_tables::snapshots::VisualSnapshot;
-    use nve_tables::transform::Transform2D;
+    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_tables::transform::Transform2D;
 
     let mut store = NodeStore::new();
     let (btn, changes) = hover_button(&mut store, true);
@@ -138,7 +138,7 @@ fn set_bg(store: &mut NodeStore, skia: &mut SkiaBackend, btn: NodeId, bg: Rgba) 
 fn set_transitions(store: &mut NodeStore, skia: &mut SkiaBackend, btn: NodeId, specs: &[TransitionSpec]) {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
-    nve_motion::write_transitions(&mut tx, btn, specs);
+    nativeview_motion::write_transitions(&mut tx, btn, specs);
     tx.commit_into(&mut changes);
     skia.commit(store, &changes).expect("commit");
 }
@@ -196,8 +196,8 @@ fn reduced_motion_keeps_transitions_that_opt_out_of_instant() {
 
 #[test]
 fn spring_transition_overshoots_into_the_display_list() {
-    use nve_backend_skia::PaintOp;
-    use nve_motion::SpringSpec;
+    use nativeview_backend_skia::PaintOp;
+    use nativeview_motion::SpringSpec;
 
     let mut store = NodeStore::new();
     let (btn, changes) = hover_button(&mut store, true);
@@ -221,9 +221,9 @@ fn spring_transition_overshoots_into_the_display_list() {
 
 #[test]
 fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
-    use nve_backend_skia::PixelBuffer;
-    use nve_backend_skia::retained::SceneDirtyKind;
-    use nve_tables::tables::{TextContent, Typography};
+    use nativeview_backend_skia::PixelBuffer;
+    use nativeview_backend_skia::retained::SceneDirtyKind;
+    use nativeview_tables::tables::{TextContent, Typography};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -470,11 +470,11 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
     );
 }
 
-fn build_redefine_resource_frame<R: nve_store::FlatResource>(
-    rid: nve_store::ResourceId,
+fn build_redefine_resource_frame<R: nativeview_store::FlatResource>(
+    rid: nativeview_store::ResourceId,
     value: &R,
 ) -> Vec<u8> {
-    use nve_store::wire::{Op, MAGIC, VERSION};
+    use nativeview_store::wire::{Op, MAGIC, VERSION};
     let mut payload_words = Vec::new();
     value.write_words(&mut payload_words);
     let byte_len = (payload_words.len() * 4) as u32;
@@ -505,8 +505,8 @@ fn build_redefine_resource_frame<R: nve_store::FlatResource>(
 
 #[test]
 fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
-    use nve_backend_skia::FocusModality;
-    use nve_store::wire::WireDecoder;
+    use nativeview_backend_skia::FocusModality;
+    use nativeview_store::wire::WireDecoder;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

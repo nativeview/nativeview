@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-system-env-web` Direct-FFI theme query dispatch.
+//! Criterion micro-benchmark for `nativeview-system-env-web` Direct-FFI theme query dispatch.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,10 +9,10 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::SurfaceToken;
-    use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
-    use nve_system_env::{box_system_env_backend_host_ops, DirectSystemEnvClient};
-    use nve_system_env_web::{theme_from_media_flags, WebSystemEnv};
+    use nativeview_abi::SurfaceToken;
+    use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
+    use nativeview_system_env::{box_system_env_backend_host_ops, DirectSystemEnvClient};
+    use nativeview_system_env_web::{theme_from_media_flags, WebSystemEnv};
 
     fn bench_system_env_web(c: &mut Criterion) {
         let env = Arc::new(WebSystemEnv::new());

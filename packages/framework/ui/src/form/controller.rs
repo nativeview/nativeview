@@ -335,7 +335,7 @@ impl FormController {
             Ok(encoded) if encoded.len() <= self.max_draft_bytes => {
                 if let Err(err) = self.storage.save_draft(&key, &encoded) {
                     #[cfg(not(target_arch = "wasm32"))]
-                    eprintln!("[nve-ui] failed to persist form draft `{key}`: {err}");
+                    eprintln!("[nativeview-ui] failed to persist form draft `{key}`: {err}");
                     #[cfg(target_arch = "wasm32")]
                     let _ = err;
                 }
@@ -343,7 +343,7 @@ impl FormController {
             Ok(_) => {}
             Err(err) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                eprintln!("[nve-ui] failed to encode form draft `{key}`: {err}");
+                eprintln!("[nativeview-ui] failed to encode form draft `{key}`: {err}");
                 #[cfg(target_arch = "wasm32")]
                 let _ = err;
             }

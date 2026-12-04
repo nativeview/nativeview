@@ -1,6 +1,6 @@
-#[nve_hybrid_spec(namespace = "dev.nve.flutter.fixture")]
-pub mod nve_fixture_card {
-    #[nve_hybrid_enum]
+#[nativeview_hybrid_spec(namespace = "io.github.nativeview.flutter.fixture")]
+pub mod nv_fixture_card {
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum FixtureVariant {
         Solid = 0,
@@ -8,15 +8,15 @@ pub mod nve_fixture_card {
         Ghost = 2,
     }
 
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct FixtureMeta {
         pub id: i32,
         pub label: String,
     }
 
     /// Exercise props, enums, structs, events, and commands emitted by Flutter export codegen.
-    #[nve_hybrid_view(name = "NveFixtureCard", symbol = "nve_get_interface_fixture_card")]
-    pub trait NveFixtureCardSpec {
+    #[nv_hybrid_view(name = "NvFixtureCard", symbol = "nv_get_interface_fixture_card")]
+    pub trait NvFixtureCardSpec {
         /// Counter value.
         #[prop(default = 3)]
         fn count(&self) -> i32;

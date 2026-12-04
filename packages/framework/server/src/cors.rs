@@ -7,7 +7,7 @@
 //! - Applies ONLY to non-simple `POST /rpc/*` (`application/cbor`) and `OPTIONS` preflights —
 //!   NEVER to `FormRoute` (`application/x-www-form-urlencoded`), which browsers send without
 //!   triggering a CORS preflight.
-//! - Always exposes `nve-error-kind` and `nve-invalidate` so cross-origin `FetchTransport` can
+//! - Always exposes `nv-error-kind` and `nv-invalidate` so cross-origin `FetchTransport` can
 //!   classify domain errors and apply cache invalidations.
 
 use bytes::Bytes;
@@ -17,7 +17,7 @@ use http::header::{
     ACCESS_CONTROL_REQUEST_METHOD, CONTENT_TYPE, COOKIE, ORIGIN, VARY,
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
-use nve_rpc::{RpcStatus, HEADER_ERROR_KIND, HEADER_INVALIDATE};
+use nativeview_rpc::{RpcStatus, HEADER_ERROR_KIND, HEADER_INVALIDATE};
 
 use crate::auth::extract_bearer_token_strict;
 use crate::csrf::{canonicalize_origin, origin_matches_canonical, single_header_str};
@@ -32,10 +32,10 @@ const VARY_PREFLIGHT_VALUE: &str =
     "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
 
 const fn const_expose_headers() -> &'static str {
-    // Keep in sync with `nve_rpc::HEADER_ERROR_KIND` & `nve_rpc::HEADER_INVALIDATE`.
-    assert!(HEADER_ERROR_KIND.len() == 14);
-    assert!(HEADER_INVALIDATE.len() == 14);
-    "nve-error-kind, nve-invalidate"
+    // Keep in sync with `nativeview_rpc::HEADER_ERROR_KIND` & `nativeview_rpc::HEADER_INVALIDATE`.
+    assert!(HEADER_ERROR_KIND.len() == 13);
+    assert!(HEADER_INVALIDATE.len() == 13);
+    "nv-error-kind, nv-invalidate"
 }
 
 /// Opt-in CORS policy for cross-origin browser RPC deployments (e.g. separate dev-server ports).

@@ -14,12 +14,12 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-image-compose"
+rootProject.name = "nativeview-image-compose"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
-    includeBuild("../../media-fit/android") { name = "nve-media-fit-android" }
-    includeBuild("../android") { name = "nve-image-android" }
+    includeBuild("../../media-fit/android") { name = "nativeview-media-fit-android" }
+    includeBuild("../android") { name = "nativeview-image-android" }
 }

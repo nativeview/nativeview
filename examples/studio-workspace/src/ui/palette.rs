@@ -2,9 +2,9 @@
 //! (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`), and click execution across views, tasks,
 //! accent themes, layout engines, and time-travel snapshots.
 
-use nve_dioxus::prelude::*;
-use nve_dioxus::use_direct_host;
-use nve_ui::{
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::use_direct_host;
+use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input, ModFlags,
     NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, Separator, ShortcutSpec,
     use_platform_key_style, use_shortcut,
@@ -252,7 +252,7 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
     // 6. OS & External Host Actions
     items.push(CommandPaletteItem {
         category: "LINK",
-        label: "Open NVE Docs".into(),
+        label: "Open NV Docs".into(),
         subtitle: "Open native-view-engine documentation in external browser".into(),
         action: CommandPaletteAction::OpenExternalUrl(STUDIO_EXTERNAL_DOCS_URL),
     });
@@ -394,7 +394,7 @@ fn PaletteShortcuts() -> Element {
 /// The `Cmd+K` overlay; subscribes to the `palette` domain only.
 #[component]
 pub(crate) fn CommandPalette() -> Element {
-    nve_dioxus::render_probe::record_render("CommandPalette");
+    nativeview_dioxus::render_probe::record_render("CommandPalette");
     let store = use_studio();
     let host = use_direct_host();
     let s = use_studio_style();
@@ -431,24 +431,24 @@ pub(crate) fn CommandPalette() -> Element {
             focusable_ids,
             close_on_escape: true,
             close_on_backdrop: true,
-            nve_style: Some(dialog_style),
+            nv_style: Some(dialog_style),
             on_close: move |_| store.update(|st| st.close_palette()),
 
             PaletteShortcuts {}
 
             view {
-                nve_style: row_between(),
+                nv_style: row_between(),
                 view {
-                    nve_style: row_center(6.0),
-                    text { nve_style: text_style(t.text.link, 11.0), "CMD+K PALETTE" }
-                    text { nve_style: text_style(t.text.tertiary, 10.0), "{total} matches" }
+                    nv_style: row_center(6.0),
+                    text { nv_style: text_style(t.text.link, 11.0), "CMD+K PALETTE" }
+                    text { nv_style: text_style(t.text.tertiary, 10.0), "{total} matches" }
                 }
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     test_id: Some("palette-close".into()),
                     accessibility_label: Some("Close command palette".into()),
-                    nve_style: Some(s.compact_control(fixed_dims(42.0, 20.0), 2, s.m.pill_radius, Some(false))),
+                    nv_style: Some(s.compact_control(fixed_dims(42.0, 20.0), 2, s.m.pill_radius, Some(false))),
                     on_press: move |_| store.update(|st| st.close_palette()),
                     "Esc"
                 }
@@ -486,18 +486,18 @@ pub(crate) fn CommandPalette() -> Element {
             if visible.is_empty() {
                 view {
                     test_id: "palette-empty",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .height_px(26.0)
                         .justify_content(FlexJustify::Center)
                         .align_items(FlexAlign::Center)
                         .bg(t.surface.sunken)
                         .radius(s.m.pill_radius as f32),
-                    text { nve_style: text_style(t.text.tertiary, 10.0), "No matching commands" }
+                    text { nv_style: text_style(t.text.tertiary, 10.0), "No matching commands" }
                 }
             } else {
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col().gap(4.0),
+                    nv_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).flex_col().gap(4.0),
                     for (idx, item) in visible.into_iter().enumerate() {
                         {
                             let is_sel = idx == selected;
@@ -506,7 +506,7 @@ pub(crate) fn CommandPalette() -> Element {
                                 pressable {
                                     key: "pal-{idx}",
                                     test_id: "palette-item-{idx}",
-                                    nve_style: row_between()
+                                    nv_style: row_between()
                                         .height_px(26.0)
                                         .padding_x(8.0)
                                         .bg(bg)
@@ -534,21 +534,21 @@ pub(crate) fn CommandPalette() -> Element {
                                         }
                                     },
                                     view {
-                                        nve_style: row_center(6.0).flex_1(),
+                                        nv_style: row_center(6.0).flex_1(),
                                         Badge {
                                             label: item.category.to_string(),
                                             variant: BadgeVariant::Neutral,
-                                            nve_style: Some(s.compact_control(
+                                            nv_style: Some(s.compact_control(
                                                 badge_dims(badge_min_w(item.category) as f32, 16.0),
                                                 3,
                                                 t.radius.sm as u32,
                                                 None,
                                             )),
                                         }
-                                        text { nve_style: text_style(s.control_fg(is_sel), 10.0), "{item.label}" }
+                                        text { nv_style: text_style(s.control_fg(is_sel), 10.0), "{item.label}" }
                                     }
                                     if is_sel {
-                                        text { nve_style: text_style(t.text.link, 9.0), "Enter" }
+                                        text { nv_style: text_style(t.text.link, 9.0), "Enter" }
                                     }
                                 }
                             }

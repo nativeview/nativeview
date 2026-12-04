@@ -2,10 +2,10 @@
 //! `:hover`/`:active`/`:focus-visible` + `CursorKind` showcase, `IconButton`, `Badge`, `Card`,
 //! `Separator`, and `Row`/`Col`/`Stack`.
 
-use nve_abi::{ColorRgba, FlexAlign};
-use nve_dioxus::prelude::*;
-use nve_motion::{write_transitions, Motion, TransitionSpec};
-use nve_ui::{
+use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_dioxus::prelude::*;
+use nativeview_motion::{write_transitions, Motion, TransitionSpec};
+use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Col,
     IconButton, Orientation, ScaledRow, Separator, Stack,
 };
@@ -72,20 +72,20 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
     rsx! {
         view {
             test_id: "section-overview",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
 
             SectionHeader {
                 title: copy("Overview & Primitives", pseudo),
-                subtitle: copy("Core nve-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, Badges, Cards, Separators, and Flex Stack/Row/Col.", pseudo),
+                subtitle: copy("Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, Badges, Cards, Separators, and Flex Stack/Row/Col.", pseudo),
                 tag: "8 Primitives".to_owned(),
             }
 
             // Interactive Counter + Quick Telemetry Row
             view {
-                nve_style: responsive_two_col(scale),
+                nv_style: responsive_two_col(scale),
 
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-counter-card".to_owned()),
                         variant: CardVariant::Elevated,
@@ -96,7 +96,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                             align: Some("center".to_owned()),
                             stacked_align: Some(FlexAlign::FlexStart),
                             text {
-                                nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(accent_text),
+                                nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(accent_text),
                                 "{copy(\"INTERACTIVE COUNTER\", pseudo)}"
                             }
                             Badge {
@@ -106,12 +106,12 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         }
                         text {
                             test_id: "ks-counter-value",
-                            nve_style: TypedStyle::new().font_size(display_sz).line_height_ratio(display_lh).font_weight(700).color(text_primary),
+                            nv_style: TypedStyle::new().font_size(display_sz).line_height_ratio(display_lh).font_weight(700).color(text_primary),
                             "Count: {snap.counter}"
                         }
                         view {
-                            nve_table: crate::sections::tv_focus_group("ks-counter-shelf"),
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                            nv_table: crate::sections::tv_focus_group("ks-counter-shelf"),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                             Button {
                                 id: Some("ks-counter-inc".to_owned()),
                                 test_id: Some("ks-counter-inc".to_owned()),
@@ -149,20 +149,20 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
 
                 // Interaction States (:hover / :active / :focus-visible) & CursorKind
                 view {
-                    nve_style: responsive_two_col_cell(scale),
+                    nv_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-cursor-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                            nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Pseudo-States & CursorKind\", pseudo)}"
                         }
                         pressable {
                             test_id: "ks-hover-demo",
-                            nve_style: hover_card_style,
-                            nve_table: nve_dioxus::table_attr::<Motion, _>(
+                            nv_style: hover_card_style,
+                            nv_table: nativeview_dioxus::table_attr::<Motion, _>(
                                 [TransitionSpec::all(150)],
                                 |tx, node, specs| write_transitions(tx, node, specs),
                             ),
@@ -170,12 +170,12 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                                 last_action.set("Activated interactive pseudo-state tile".to_owned());
                             },
                             text {
-                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
+                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
                                 "{hover_demo_label}"
                             }
                         }
                         view {
-                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                             for (label, cursor_kind) in CURSOR_DEMOS {
                                 CursorChip {
                                     key: "{label}",
@@ -201,20 +201,20 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     justify: Some("space-between".to_owned()),
                     align: Some("center".to_owned()),
                     text {
-                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Button & IconButton Matrix\", pseudo)}"
                     }
                     text {
                         test_id: "ks-last-action",
-                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                         "{last_action}"
                     }
                 }
 
                 // All 5 ButtonVariants
                 view {
-                    nve_table: crate::sections::tv_focus_group("ks-buttons-shelf"),
-                    nve_style: TypedStyle::new()
+                    nv_table: crate::sections::tv_focus_group("ks-buttons-shelf"),
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(8.0)
@@ -272,8 +272,8 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
 
                 // Sizes + IconButtons
                 view {
-                    nve_table: crate::sections::tv_focus_group("ks-sizes-shelf"),
-                    nve_style: TypedStyle::new()
+                    nv_table: crate::sections::tv_focus_group("ks-sizes-shelf"),
+                    nv_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(10.0)
@@ -339,7 +339,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     align: Some("center".to_owned()),
                     stacked_align: Some(FlexAlign::FlexStart),
                     text {
-                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Dynamic Type & Adaptive Reflow\", pseudo)}"
                     }
                     Badge {
@@ -349,7 +349,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .gap(10.0)
@@ -361,12 +361,12 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         test_id: Some("ks-scaled-row-demo".to_owned()),
                         text {
                             test_id: "ks-scaled-row-label",
-                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
+                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
                             "{copy(\"Preferred Reading Scale\", pseudo)}"
                         }
                         text {
                             test_id: "ks-scaled-row-value",
-                            nve_style: TypedStyle::new().font_size(body_sz).line_height_ratio(body_lh).font_weight(700).color(text_primary),
+                            nv_style: TypedStyle::new().font_size(body_sz).line_height_ratio(body_lh).font_weight(700).color(text_primary),
                             if scale >= 1.5 {
                                 "{scale_pct}% · Body {body_sz:.0}px · Stacked (Column)"
                             } else {
@@ -379,7 +379,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         test_id: Some("ks-scaled-row-action".to_owned()),
                         stacked_align: Some(FlexAlign::FlexStart),
                         text {
-                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "{copy(\"ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.\", pseudo)}"
                         }
                         Badge {
@@ -397,11 +397,11 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                    nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"Badges, Cards & Stack / Row / Col\", pseudo)}"
                 }
                 view {
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                     Badge { label: "Neutral".to_owned(), variant: BadgeVariant::Neutral }
                     Badge { label: "Accent".to_owned(), variant: BadgeVariant::Accent }
                     Badge { label: "Success".to_owned(), variant: BadgeVariant::Success }
@@ -410,35 +410,35 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 }
                 Separator {}
                 view {
-                    nve_style: responsive_two_col(scale),
+                    nv_style: responsive_two_col(scale),
                     view {
-                        nve_style: responsive_two_col_cell(scale),
+                        nv_style: responsive_two_col_cell(scale),
                         Card {
                             variant: CardVariant::Elevated,
                             padding: Some(12.0),
                             gap: Some(6.0),
-                            text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Elevated" }
-                            text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Elevated surface with theme-aware shadow." }
+                            text { nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Elevated" }
+                            text { nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Elevated surface with theme-aware shadow." }
                         }
                     }
                     view {
-                        nve_style: responsive_two_col_cell(scale),
+                        nv_style: responsive_two_col_cell(scale),
                         Card {
                             variant: CardVariant::Outlined,
                             padding: Some(12.0),
                             gap: Some(6.0),
-                            text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Outlined" }
-                            text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Crisp 1px semantic border container." }
+                            text { nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Outlined" }
+                            text { nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Crisp 1px semantic border container." }
                         }
                     }
                     view {
-                        nve_style: responsive_two_col_cell(scale),
+                        nv_style: responsive_two_col_cell(scale),
                         Card {
                             variant: CardVariant::Subtle,
                             padding: Some(12.0),
                             gap: Some(6.0),
-                            text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Subtle" }
-                            text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Low-contrast recessed surface." }
+                            text { nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Subtle" }
+                            text { nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Low-contrast recessed surface." }
                         }
                     }
                 }
@@ -448,11 +448,11 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     Col {
                         gap: Some(6.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
+                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
                             "Row / Col / Stack Flex Primitives"
                         }
                         view {
-                            nve_style: TypedStyle::new()
+                            nv_style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .gap(8.0)
@@ -460,13 +460,13 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                             for idx in 1..=3 {
                                 view {
                                     key: "{idx}",
-                                    nve_style: TypedStyle::new()
+                                    nv_style: TypedStyle::new()
                                         .padding_xy(12.0, 8.0)
                                         .radius(6.0)
                                         .bg(surface_subtle)
                                         .border(1.0, border),
                                     text {
-                                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
+                                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                                         "Stack Item #{idx}"
                                     }
                                 }
@@ -500,9 +500,9 @@ fn CursorChip(
 
     rsx! {
         view {
-            nve_style: chip_style,
+            nv_style: chip_style,
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .font_size(theme.typography.caption.size)
                     .line_height_ratio(theme.typography.caption.line_height)
                     .color(text_color),

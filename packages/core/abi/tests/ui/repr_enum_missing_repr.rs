@@ -1,4 +1,4 @@
-use nve_abi::ReprEnum;
+use nativeview_abi::ReprEnum;
 
 #[derive(ReprEnum)]
 enum NoRepr {

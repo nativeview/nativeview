@@ -1,5 +1,5 @@
 /**
- * Kitchen Sink Vector Graphics section (`nve.svg` on the web backend): every node is a real
+ * Kitchen Sink Vector Graphics section (`nv.svg` on the web backend): every node is a real
  * inline SVG-namespace <svg> with painted paths at its authored size, fill rules reach the
  * markup, and theme tones retint the icon strokes live.
  */
@@ -8,7 +8,7 @@ import { capturePng } from "./kitchen_sink_behavioral.mjs";
 
 const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
 
-export async function runVectorSectionSuite({ cdp, evalJs, waitForCondition, clickElement, qaDir = process.env.NVE_KS_QA_DIR || "" }) {
+export async function runVectorSectionSuite({ cdp, evalJs, waitForCondition, clickElement, qaDir = process.env.NV_KS_QA_DIR || "" }) {
   await clickElement(cdp, findByTestId("ks-nav-vector"), "Navigate to Vector section");
   await waitForCondition(cdp, "Vector section mounted", () => Boolean(document.querySelector('[data-testid="section-vector"]')));
   const report = await evalJs(

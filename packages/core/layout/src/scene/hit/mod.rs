@@ -4,15 +4,15 @@
 //! mapping (with optional animated transform override), `display: contents` flattening, and
 //! DOM ancestor bubbling.
 
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::layout_ext::compute_sticky_offset;
-use nve_tables::snapshots::transform_from_patch_view;
-use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Overflow, Position, Scroll, Transform as TransformTable,
+use nativeview_engine::LayoutRect;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::layout_ext::compute_sticky_offset;
+use nativeview_tables::snapshots::transform_from_patch_view;
+use nativeview_tables::tables::{
+    Interaction, Layout as NvLayout, Overflow, Position, Scroll, Transform as TransformTable,
     generates_box,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -47,18 +47,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     pub(crate) fn sticky_delta_of_box(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
-        let Some(l) = store.try_row::<NveLayout>(id) else {
+        let Some(l) = store.try_row::<NvLayout>(id) else {
             return (0.0, 0.0);
         };
         // Position and insets through the cascade, in one visit.
         let (mut position, mut top, mut right, mut bottom, mut left) =
             (l.position(), l.inset_top(), l.inset_right(), l.inset_bottom(), l.inset_left());
         self.style_cascade().visit(store, id, |_, pv| {
-            position = pv.get_prop(NveLayout::POSITION).unwrap_or(position);
-            top = pv.get_prop(NveLayout::INSET_TOP).unwrap_or(top);
-            right = pv.get_prop(NveLayout::INSET_RIGHT).unwrap_or(right);
-            bottom = pv.get_prop(NveLayout::INSET_BOTTOM).unwrap_or(bottom);
-            left = pv.get_prop(NveLayout::INSET_LEFT).unwrap_or(left);
+            position = pv.get_prop(NvLayout::POSITION).unwrap_or(position);
+            top = pv.get_prop(NvLayout::INSET_TOP).unwrap_or(top);
+            right = pv.get_prop(NvLayout::INSET_RIGHT).unwrap_or(right);
+            bottom = pv.get_prop(NvLayout::INSET_BOTTOM).unwrap_or(bottom);
+            left = pv.get_prop(NvLayout::INSET_LEFT).unwrap_or(left);
         });
         if position != Position::Sticky {
             return (0.0, 0.0);
@@ -105,7 +105,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             width: self.viewport.width,
             height: self.viewport.height,
         });
-        let insets = nve_tables::layout_ext::PositionInsets {
+        let insets = nativeview_tables::layout_ext::PositionInsets {
             top: top.to_dimension(),
             right: right.to_dimension(),
             bottom: bottom.to_dimension(),

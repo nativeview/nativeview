@@ -1,13 +1,13 @@
-//! `nve doctor` & `nve inspect` subcommands.
+//! `nv doctor` & `nv inspect` subcommands.
 
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::{StoreBackend, Viewport};
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{StoreBackend, Viewport};
 
 use crate::build::probe::{format_tier3_doctor_section, SystemProbe};
 
@@ -90,27 +90,27 @@ pub(crate) fn InspectDemo() -> Element {
     let mut count = use_signal(|| 0i32);
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .padding(20.0)
                 .gap(12.0)
                 .bg(ColorRgba::rgb(15, 23, 42)),
             text {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .color(ColorRgba::WHITE)
                     .font_size(24.0),
                 "Counter: {count}"
             }
             pressable {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_px(140.0)
                     .height_px(44.0)
                     .bg(ColorRgba::rgb(37, 99, 235))
                     .radius(10.0),
                 onpress: move |_| count += 1,
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .color(ColorRgba::WHITE)
                         .font_size(16.0),
                     "Tap +1"
@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn probe_tool_and_inspect_demo_work_headlessly() {
         assert!(probe_tool("rustc", &["--version"]).is_some());
-        assert!(probe_tool("__definitely_missing_nve_binary__", &["--version"]).is_none());
+        assert!(probe_tool("__definitely_missing_nv_binary__", &["--version"]).is_none());
         assert!(probe_tool("rustc", &["--definitely-invalid-flag-xyz"]).is_none());
 
         let mut surface = DioxusSurface::new(SurfaceId::ROOT, InspectDemo);

@@ -1,10 +1,10 @@
-//! Live loopback integration tests for `nve-wire`:
-//! - Raw QUIC (`nve-wire-2` ALPN) handshake, `NVE2` `SceneKeyframe` (`XXH64`), `CommandDelta`,
+//! Live loopback integration tests for `nativeview-wire`:
+//! - Raw QUIC (`nv-wire-2` ALPN) handshake, `NV02` `SceneKeyframe` (`XXH64`), `CommandDelta`,
 //!   `EventBatch` backchannel, and RFC 9221 datagram round-trip
 //! - Real HTTP/3 WebTransport (`h3` ALPN) handshake on the SAME UDP socket with 13-day ECDSA P-256
 //!   SHA-256 cert pinning + full stream & datagram round-trip
 //! - Happy-Eyeballs automatic fallback: UDP/QUIC blocked (dead port) -> connects via `wss://`
-//!   within ~250ms and completes full `NveWireFrame` round-trip
+//!   within ~250ms and completes full `NvWireFrame` round-trip
 //! - Constant-time Bearer token rejection & automatic exponential-backoff reconnect + keyframe test
 
 use std::net::SocketAddr;
@@ -12,18 +12,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{register_core_tables, TextContent};
-use nve_wire::{
-    generate_bearer_token, parse_wire_uri, NveWireChannel, NveWireClient, NveWireClientConfig,
-    NveWireFrame, NveWireKind, NveWireServer, NveWireServerConfig, NveWireTransportError,
-    NveWireTransportKind, ReconnectConfig, ReconnectingWireClient, WireInboundItem,
-    NVE_WIRE_FLAG_XXH64,
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{register_core_tables, TextContent};
+use nativeview_wire::{
+    generate_bearer_token, parse_wire_uri, NvWireChannel, NvWireClient, NvWireClientConfig,
+    NvWireFrame, NvWireKind, NvWireServer, NvWireServerConfig, NvWireTransportError,
+    NvWireTransportKind, ReconnectConfig, ReconnectingWireClient, WireInboundItem,
+    NV_WIRE_FLAG_XXH64,
 };
 
-fn build_sample_nve2_keyframe() -> Vec<u8> {
+fn build_sample_nv02_keyframe() -> Vec<u8> {
     register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -38,9 +38,9 @@ fn build_sample_nve2_keyframe() -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn live_quic_nve_wire_2_roundtrip_scene_command_patch_events_and_datagram() {
+async fn live_quic_nv_wire_2_roundtrip_scene_command_patch_events_and_datagram() {
     let token = generate_bearer_token();
-    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token.clone(),
@@ -48,30 +48,30 @@ async fn live_quic_nve_wire_2_roundtrip_scene_command_patch_events_and_datagram(
     .await
     .expect("bind dual-ALPN server");
 
-    let client_cfg = NveWireClientConfig::new(token, "quic-test-client")
+    let client_cfg = NvWireClientConfig::new(token, "quic-test-client")
         .with_cert_sha256(server.cert_sha256());
-    let client = NveWireClient::connect_quic(server.quic_addr(), &client_cfg)
+    let client = NvWireClient::connect_quic(server.quic_addr(), &client_cfg)
         .await
-        .expect("connect raw QUIC nve-wire-2");
-    assert_eq!(client.transport_kind(), NveWireTransportKind::Quic);
+        .expect("connect raw QUIC nv-wire-2");
+    assert_eq!(client.transport_kind(), NvWireTransportKind::Quic);
     assert!(client.is_connected());
     assert!(client.session_id() >= 1);
 
-    // 1. NVE2 SceneKeyframe (`XXH64`-verified by the NveWireFrame v2 trailer).
-    let scene = build_sample_nve2_keyframe();
+    // 1. NV02 SceneKeyframe (`XXH64`-verified by the NvWireFrame v2 trailer).
+    let scene = build_sample_nv02_keyframe();
     assert_eq!(server.broadcast_scene_keyframe(1, &scene).unwrap(), 1);
     let kf = client
         .recv_frame_async(Duration::from_secs(2))
         .await
         .expect("receive SceneKeyframe");
-    assert_eq!(kf.kind, NveWireKind::SceneKeyframe);
-    assert_ne!(kf.flags & NVE_WIRE_FLAG_XXH64, 0);
+    assert_eq!(kf.kind, NvWireKind::SceneKeyframe);
+    assert_ne!(kf.flags & NV_WIRE_FLAG_XXH64, 0);
     let mut replica = NodeStore::replica();
     let mut changes = ChangeSet::default();
     let mut tx = replica.tx();
     WireDecoder::default()
         .apply(&mut tx, &kf.payload)
-        .expect("decode received NVE2 SceneKeyframe");
+        .expect("decode received NV02 SceneKeyframe");
     tx.commit_into(&mut changes);
     let child_id = replica.children(NodeId::ROOT)[0];
     assert_eq!(
@@ -80,13 +80,13 @@ async fn live_quic_nve_wire_2_roundtrip_scene_command_patch_events_and_datagram(
     );
 
     // 2. Direct incremental CommandDelta (zero reverse-parsing).
-    let cmd_bytes = b"NVE_CMD_DELTA_PAYLOAD_SAMPLE".to_vec();
+    let cmd_bytes = b"NV_CMD_DELTA_PAYLOAD_SAMPLE".to_vec();
     server.broadcast_command_delta(2, &cmd_bytes).unwrap();
     let cd = client
         .recv_frame_async(Duration::from_secs(2))
         .await
         .expect("receive CommandDelta");
-    assert_eq!(cd.kind, NveWireKind::CommandDelta);
+    assert_eq!(cd.kind, NvWireKind::CommandDelta);
     assert_eq!(cd.payload, cmd_bytes);
 
     // 3. Upstream EventBatch backchannel.
@@ -98,36 +98,36 @@ async fn live_quic_nve_wire_2_roundtrip_scene_command_patch_events_and_datagram(
         .recv_inbound_async(Duration::from_secs(2))
         .await
         .expect("server receives EventBatch");
-    assert_eq!(inbound.transport, NveWireTransportKind::Quic);
-    assert_eq!(inbound.frame.kind, NveWireKind::EventBatch);
+    assert_eq!(inbound.transport, NvWireTransportKind::Quic);
+    assert_eq!(inbound.frame.kind, NvWireKind::EventBatch);
     assert_eq!(inbound.frame.payload, event_bytes);
 
     // 5. RFC 9221 unreliable datagram round-trip (client -> server AND server -> client).
-    let presence_up = NveWireFrame::new(NveWireKind::Presence, 9, b"cursor:120,240".to_vec())
-        .with_channel(NveWireChannel::Presence);
+    let presence_up = NvWireFrame::new(NvWireKind::Presence, 9, b"cursor:120,240".to_vec())
+        .with_channel(NvWireChannel::Presence);
     client.send_datagram(&presence_up).unwrap();
     let rx_up = server
         .recv_inbound_async(Duration::from_secs(2))
         .await
         .expect("server receives RFC 9221 datagram");
-    assert_eq!(rx_up.frame.kind, NveWireKind::Presence);
+    assert_eq!(rx_up.frame.kind, NvWireKind::Presence);
     assert_eq!(rx_up.frame.payload, b"cursor:120,240");
 
-    let presence_down = NveWireFrame::new(NveWireKind::Presence, 10, b"peer2:50,80".to_vec())
-        .with_channel(NveWireChannel::Presence);
+    let presence_down = NvWireFrame::new(NvWireKind::Presence, 10, b"peer2:50,80".to_vec())
+        .with_channel(NvWireChannel::Presence);
     server.broadcast_datagram(&presence_down).unwrap();
     let rx_down = client
         .recv_frame_async(Duration::from_secs(2))
         .await
         .expect("client receives RFC 9221 datagram");
-    assert_eq!(rx_down.kind, NveWireKind::Presence);
+    assert_eq!(rx_down.kind, NvWireKind::Presence);
     assert_eq!(rx_down.payload, b"peer2:50,80");
 }
 
 #[tokio::test]
 async fn live_http3_webtransport_h3_with_13_day_ecdsa_cert_pinning() {
     let token = generate_bearer_token();
-    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token.clone(),
@@ -136,13 +136,13 @@ async fn live_http3_webtransport_h3_with_13_day_ecdsa_cert_pinning() {
     .expect("bind dual-ALPN server");
 
     // Connect via real HTTP/3 WebTransport (`h3` ALPN) to the EXACT SAME UDP socket!
-    let wt_url = format!("https://127.0.0.1:{}/nve-wire", server.quic_addr().port());
-    let client_cfg = NveWireClientConfig::new(token, "webtransport-test")
+    let wt_url = format!("https://127.0.0.1:{}/nativeview-wire", server.quic_addr().port());
+    let client_cfg = NvWireClientConfig::new(token, "webtransport-test")
         .with_cert_sha256(server.cert_sha256());
-    let wt_client = NveWireClient::connect_webtransport(&wt_url, &client_cfg)
+    let wt_client = NvWireClient::connect_webtransport(&wt_url, &client_cfg)
         .await
         .expect("connect HTTP/3 WebTransport");
-    assert_eq!(wt_client.transport_kind(), NveWireTransportKind::WebTransport);
+    assert_eq!(wt_client.transport_kind(), NvWireTransportKind::WebTransport);
     assert!(wt_client.is_connected());
 
     // Stream round-trip over WebTransport.
@@ -151,23 +151,23 @@ async fn live_http3_webtransport_h3_with_13_day_ecdsa_cert_pinning() {
         .recv_frame_async(Duration::from_secs(2))
         .await
         .expect("WT receives CommandDelta");
-    assert_eq!(rx.kind, NveWireKind::CommandDelta);
+    assert_eq!(rx.kind, NvWireKind::CommandDelta);
     assert_eq!(rx.payload, b"wt-command-delta");
 
     // RFC 9221 datagram over WebTransport!
-    let dgram = NveWireFrame::new(NveWireKind::Presence, 2, b"wt-presence".to_vec());
+    let dgram = NvWireFrame::new(NvWireKind::Presence, 2, b"wt-presence".to_vec());
     wt_client.send_datagram(&dgram).unwrap();
     let inbound = server
         .recv_inbound_async(Duration::from_secs(2))
         .await
         .expect("server receives WT datagram");
-    assert_eq!(inbound.transport, NveWireTransportKind::WebTransport);
+    assert_eq!(inbound.transport, NvWireTransportKind::WebTransport);
     assert_eq!(inbound.frame.payload, b"wt-presence");
 
     // Wrong SHA-256 cert hash must be rejected by TLS verification.
-    let bad_cfg = NveWireClientConfig::new("any-token", "bad-pin")
+    let bad_cfg = NvWireClientConfig::new("any-token", "bad-pin")
         .with_cert_sha256([0xFF; 32]);
-    assert!(NveWireClient::connect_webtransport(&wt_url, &bad_cfg)
+    assert!(NvWireClient::connect_webtransport(&wt_url, &bad_cfg)
         .await
         .is_err());
 }
@@ -175,7 +175,7 @@ async fn live_http3_webtransport_h3_with_13_day_ecdsa_cert_pinning() {
 #[tokio::test]
 async fn live_happy_eyeballs_falls_back_to_wss_when_udp_blocked_and_rejects_bad_token() {
     let token = generate_bearer_token();
-    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token.clone(),
@@ -186,19 +186,19 @@ async fn live_happy_eyeballs_falls_back_to_wss_when_udp_blocked_and_rejects_bad_
     // Allocate a UDP socket and drop/hold it without a QUIC server so UDP QUIC never answers.
     let blackhole_udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let dead_quic_addr: SocketAddr = blackhole_udp.local_addr().unwrap();
-    let wss_url = format!("wss://127.0.0.1:{}/nve-wire", server.wss_addr().port());
+    let wss_url = format!("wss://127.0.0.1:{}/nativeview-wire", server.wss_addr().port());
 
-    let mut cfg = NveWireClientConfig::new(token.clone(), "happy-eyeballs-client")
+    let mut cfg = NvWireClientConfig::new(token.clone(), "happy-eyeballs-client")
         .with_cert_sha256(server.cert_sha256());
     cfg.fallback_delay = Duration::from_millis(250);
 
     let start = Instant::now();
-    let client = NveWireClient::connect_happy_eyeballs(dead_quic_addr, &wss_url, &cfg)
+    let client = NvWireClient::connect_happy_eyeballs(dead_quic_addr, &wss_url, &cfg)
         .await
         .expect("Happy-Eyeballs must fall back to WSS");
     let elapsed = start.elapsed();
 
-    assert_eq!(client.transport_kind(), NveWireTransportKind::Wss);
+    assert_eq!(client.transport_kind(), NvWireTransportKind::Wss);
     assert!(
         elapsed >= Duration::from_millis(200) && elapsed < Duration::from_secs(2),
         "expected ~250ms fallback window, got {elapsed:?}"
@@ -212,13 +212,13 @@ async fn live_happy_eyeballs_falls_back_to_wss_when_udp_blocked_and_rejects_bad_
     assert_eq!(rx.payload, b"wss-fallback-frame");
 
     // Unauthorized Bearer token must fail with Auth error on both QUIC and WSS.
-    let bad_auth = NveWireClientConfig::new("nve_wrong_bearer_token", "intruder")
+    let bad_auth = NvWireClientConfig::new("nv_wrong_bearer_token", "intruder")
         .with_cert_sha256(server.cert_sha256());
-    let err = NveWireClient::connect_ws(&wss_url, &bad_auth)
+    let err = NvWireClient::connect_ws(&wss_url, &bad_auth)
         .await
         .err()
         .expect("bad bearer token must fail");
-    assert!(matches!(err, NveWireTransportError::Auth(_)), "got {err:?}");
+    assert!(matches!(err, NvWireTransportError::Auth(_)), "got {err:?}");
     assert!(server.metrics().rejected_handshakes >= 1);
     drop(blackhole_udp);
 }
@@ -226,20 +226,20 @@ async fn live_happy_eyeballs_falls_back_to_wss_when_udp_blocked_and_rejects_bad_
 #[test]
 fn reconnecting_wire_client_recovers_after_server_restart_with_keyframe() {
     let token = generate_bearer_token();
-    let server1 = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server1 = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token.clone(),
     ))
     .expect("bind server 1");
     let ws_addr = server1.wss_addr();
-    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nve-wire")).expect("parse ws uri");
+    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).expect("parse ws uri");
 
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     let mut client = ReconnectingWireClient::connect_sync(
         uri,
-        NveWireClientConfig::new(token.clone(), "reconnect-test"),
+        NvWireClientConfig::new(token.clone(), "reconnect-test"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(30),
             max_backoff: Duration::from_millis(200),
@@ -257,7 +257,7 @@ fn reconnecting_wire_client_recovers_after_server_restart_with_keyframe() {
     let f1 = client
         .recv_frame_timeout(Duration::from_secs(2))
         .expect("receive frame 1");
-    assert_eq!(f1.kind, NveWireKind::CommandDelta);
+    assert_eq!(f1.kind, NvWireKind::CommandDelta);
     assert_eq!(f1.payload, b"frame-before-drop");
     assert!(wakes.load(Ordering::Acquire) >= 1);
 
@@ -279,7 +279,7 @@ fn reconnecting_wire_client_recovers_after_server_restart_with_keyframe() {
     // 3. Restart server 2 on the EXACT SAME TCP port (retry briefly while OS releases socket).
     let bind_deadline = Instant::now() + Duration::from_secs(3);
     let server2 = loop {
-        match NveWireServer::bind_sync(NveWireServerConfig::new(
+        match NvWireServer::bind_sync(NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             ws_addr,
             token.clone(),
@@ -305,7 +305,7 @@ fn reconnecting_wire_client_recovers_after_server_restart_with_keyframe() {
     let kf_req = server2
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server2 must receive KeyframeRequest on reconnect");
-    assert_eq!(kf_req.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(kf_req.frame.kind, NvWireKind::KeyframeRequest);
 
     // 5. Server 2 pushes recovery keyframe -> client receives it cleanly with cumulative metrics.
     server2
@@ -314,7 +314,7 @@ fn reconnecting_wire_client_recovers_after_server_restart_with_keyframe() {
     let f2 = client
         .recv_frame_timeout(Duration::from_secs(2))
         .expect("receive recovery keyframe");
-    assert_eq!(f2.kind, NveWireKind::SceneKeyframe);
+    assert_eq!(f2.kind, NvWireKind::SceneKeyframe);
     assert_eq!(f2.payload, b"post-reconnect-keyframe");
 
     let metrics = client.metrics();
@@ -333,7 +333,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
     use std::sync::atomic::AtomicBool;
 
     let token = generate_bearer_token();
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         token.clone(),
@@ -347,16 +347,16 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
 
     // Peer A connects directly and stays healthy for the entire test.
     let direct_uri =
-        parse_wire_uri(&format!("ws://{}/nve-wire", server.wss_addr())).expect("direct ws uri");
-    let peer_a = NveWireClient::connect_uri_sync(
+        parse_wire_uri(&format!("ws://{}/nativeview-wire", server.wss_addr())).expect("direct ws uri");
+    let peer_a = NvWireClient::connect_uri_sync(
         &direct_uri,
-        &NveWireClientConfig::new(token.clone(), "healthy-peer-a"),
+        &NvWireClientConfig::new(token.clone(), "healthy-peer-a"),
     )
     .expect("connect peer A");
     let a_init = peer_a
         .recv_frame_timeout(Duration::from_secs(2))
         .expect("peer A initial keyframe");
-    assert_eq!(a_init.kind, NveWireKind::SceneKeyframe);
+    assert_eq!(a_init.kind, NvWireKind::SceneKeyframe);
     assert_eq!(a_init.payload, b"initial-scene-keyframe-v1");
 
     // Minimal loopback TCP proxy so we can drop ONLY Peer B's connection on the same server.
@@ -445,10 +445,10 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
         }
     });
 
-    let proxy_uri = parse_wire_uri(&format!("ws://{proxy_addr}/nve-wire")).expect("proxy uri");
+    let proxy_uri = parse_wire_uri(&format!("ws://{proxy_addr}/nativeview-wire")).expect("proxy uri");
     let mut peer_b = ReconnectingWireClient::connect_sync(
         proxy_uri,
-        NveWireClientConfig::new(token.clone(), "reconnecting-peer-b"),
+        NvWireClientConfig::new(token.clone(), "reconnecting-peer-b"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(40),
             max_backoff: Duration::from_millis(120),
@@ -476,7 +476,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
             session_id: 1,
             frame,
         } => {
-            assert_eq!(frame.kind, NveWireKind::SceneKeyframe);
+            assert_eq!(frame.kind, NvWireKind::SceneKeyframe);
             assert_eq!(frame.payload, b"initial-scene-keyframe-v1");
         }
         other => panic!("expected initial SceneKeyframe, got {other:?}"),
@@ -520,7 +520,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
             WireInboundItem::Frame {
                 session_id: 2,
                 frame,
-            } if frame.kind == NveWireKind::SceneKeyframe => {
+            } if frame.kind == NvWireKind::SceneKeyframe => {
                 assert_ne!(
                     frame.payload, b"initial-scene-keyframe-v1",
                     "stale Frame-1 keyframe must NEVER be replayed after CommandDeltas invalidated it"
@@ -536,7 +536,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
     let kf_req = server
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server receives KeyframeRequest after delta invalidation");
-    assert_eq!(kf_req.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(kf_req.frame.kind, NvWireKind::KeyframeRequest);
     assert!(
         server
             .recv_inbound_timeout(Duration::from_millis(120))
@@ -552,7 +552,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
     while !saw_targeted && Instant::now() < deadline2 {
         if let Some(WireInboundItem::Frame { frame, .. }) =
             peer_b.recv_item_timeout(Duration::from_millis(100))
-            && frame.kind == NveWireKind::SceneKeyframe
+            && frame.kind == NvWireKind::SceneKeyframe
         {
             assert_eq!(
                 frame.payload, b"post-delta3-fresh-kf",
@@ -581,16 +581,16 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
     let _ = peer_a.recv_frame_timeout(Duration::from_secs(2)).unwrap();
     let _ = peer_b.recv_item_timeout(Duration::from_secs(2)).unwrap();
 
-    let direct_uri = parse_wire_uri(&format!("ws://{}/nve-wire", server.wss_addr())).unwrap();
-    let peer_c = NveWireClient::connect_uri_sync(
+    let direct_uri = parse_wire_uri(&format!("ws://{}/nativeview-wire", server.wss_addr())).unwrap();
+    let peer_c = NvWireClient::connect_uri_sync(
         &direct_uri,
-        &NveWireClientConfig::new(token.clone(), "late-peer-c"),
+        &NvWireClientConfig::new(token.clone(), "late-peer-c"),
     )
     .expect("connect peer C");
     let c_init = peer_c
         .recv_frame_timeout(Duration::from_secs(2))
         .expect("peer C cached keyframe");
-    assert_eq!(c_init.kind, NveWireKind::SceneKeyframe);
+    assert_eq!(c_init.kind, NvWireKind::SceneKeyframe);
     assert_eq!(c_init.payload, b"cached-keyframe-v5");
 
     // Explicit recovery KeyframeRequest MUST be served immediately on the FIRST call!
@@ -598,7 +598,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
     let c_resend = peer_c
         .recv_frame_timeout(Duration::from_secs(2))
         .expect("explicit recovery KeyframeRequest must NEVER be swallowed");
-    assert_eq!(c_resend.kind, NveWireKind::SceneKeyframe);
+    assert_eq!(c_resend.kind, NvWireKind::SceneKeyframe);
     assert_eq!(c_resend.payload, b"cached-keyframe-v5");
     assert!(
         server
@@ -609,21 +609,21 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
 
     // CommandDelta invalidates `latest_keyframe` so a late-joining peer triggers a producer
     // KeyframeRequest instead of receiving stale `cached-keyframe-v5`!
-    let delta_frame = NveWireFrame::new(NveWireKind::CommandDelta, 6, b"delta-6".to_vec());
+    let delta_frame = NvWireFrame::new(NvWireKind::CommandDelta, 6, b"delta-6".to_vec());
     assert_eq!(server.broadcast_frame(&delta_frame).unwrap(), 3);
     let _ = peer_a.recv_frame_timeout(Duration::from_secs(2)).unwrap();
     let _ = peer_b.recv_item_timeout(Duration::from_secs(2)).unwrap();
     let _ = peer_c.recv_frame_timeout(Duration::from_secs(2)).unwrap();
 
-    let peer_d = NveWireClient::connect_uri_sync(
+    let peer_d = NvWireClient::connect_uri_sync(
         &direct_uri,
-        &NveWireClientConfig::new(token, "late-peer-d"),
+        &NvWireClientConfig::new(token, "late-peer-d"),
     )
     .expect("connect peer D");
     let d_req = server
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("CommandDelta must invalidate cached keyframe and emit KeyframeRequest for late peer");
-    assert_eq!(d_req.frame.kind, NveWireKind::KeyframeRequest);
+    assert_eq!(d_req.frame.kind, NvWireKind::KeyframeRequest);
     assert!(
         peer_d.recv_frame_timeout(Duration::from_millis(80)).is_none(),
         "stale cached-keyframe-v5 must not be replayed after CommandDelta"
@@ -645,10 +645,10 @@ fn spawn_offline_to_online_drops_offline_and_stale_session_events() {
     let ws_addr = probe.local_addr().unwrap();
     drop(probe);
 
-    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nve-wire")).unwrap();
+    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).unwrap();
     let mut client = ReconnectingWireClient::spawn(
         uri,
-        NveWireClientConfig::new(token.clone(), "offline-spawn-test"),
+        NvWireClientConfig::new(token.clone(), "offline-spawn-test"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(25),
             max_backoff: Duration::from_millis(80),
@@ -665,7 +665,7 @@ fn spawn_offline_to_online_drops_offline_and_stale_session_events() {
     // Start server 1 on the reserved port; client connects automatically without receiving stale events.
     let bind_deadline = Instant::now() + Duration::from_secs(3);
     let server1 = loop {
-        match NveWireServer::bind_sync(NveWireServerConfig::new(
+        match NvWireServer::bind_sync(NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             ws_addr,
             token.clone(),
@@ -705,7 +705,7 @@ fn spawn_offline_to_online_drops_offline_and_stale_session_events() {
 
     let rebind_deadline = Instant::now() + Duration::from_secs(3);
     let server2 = loop {
-        match NveWireServer::bind_sync(NveWireServerConfig::new(
+        match NvWireServer::bind_sync(NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             ws_addr,
             token.clone(),
@@ -735,7 +735,7 @@ fn spawn_offline_to_online_drops_offline_and_stale_session_events() {
             }
             continue;
         };
-        if msg.frame.kind == NveWireKind::EventBatch {
+        if msg.frame.kind == NvWireKind::EventBatch {
             assert_eq!(
                 msg.frame.payload, b"valid-session-2-event",
                 "stale outage event leaked into session 2"
@@ -752,19 +752,19 @@ fn spawn_offline_to_online_drops_offline_and_stale_session_events() {
 
 #[test]
 fn terminal_auth_rejection_stops_retrying_and_surfaces_error() {
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server = NvWireServer::bind_sync(NvWireServerConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         "expected-valid-token",
     ))
     .expect("bind server");
-    let uri = parse_wire_uri(&format!("ws://{}/nve-wire", server.wss_addr())).unwrap();
+    let uri = parse_wire_uri(&format!("ws://{}/nativeview-wire", server.wss_addr())).unwrap();
 
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     let mut client = ReconnectingWireClient::spawn(
         uri,
-        NveWireClientConfig::new("wrong-token", "rejected-client"),
+        NvWireClientConfig::new("wrong-token", "rejected-client"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(20),
             max_backoff: Duration::from_millis(40),
@@ -803,10 +803,10 @@ fn prompt_shutdown_during_backoff_and_stalled_handshake() {
         std::thread::sleep(Duration::from_millis(600));
     });
 
-    let uri_stall = parse_wire_uri(&format!("ws://{blackhole_addr}/nve-wire")).unwrap();
+    let uri_stall = parse_wire_uri(&format!("ws://{blackhole_addr}/nativeview-wire")).unwrap();
     let mut stalled = ReconnectingWireClient::spawn(
         uri_stall,
-        NveWireClientConfig::new("tok", "stalled-client"),
+        NvWireClientConfig::new("tok", "stalled-client"),
         ReconnectConfig {
             initial_backoff: Duration::from_secs(5),
             max_backoff: Duration::from_secs(5),
@@ -828,10 +828,10 @@ fn prompt_shutdown_during_backoff_and_stalled_handshake() {
     let closed_addr = closed_probe.local_addr().unwrap();
     drop(closed_probe);
 
-    let uri_backoff = parse_wire_uri(&format!("ws://{closed_addr}/nve-wire")).unwrap();
+    let uri_backoff = parse_wire_uri(&format!("ws://{closed_addr}/nativeview-wire")).unwrap();
     let mut backing_off = ReconnectingWireClient::spawn(
         uri_backoff,
-        NveWireClientConfig::new("tok", "backoff-client"),
+        NvWireClientConfig::new("tok", "backoff-client"),
         ReconnectConfig {
             initial_backoff: Duration::from_secs(5),
             max_backoff: Duration::from_secs(5),
@@ -887,13 +887,13 @@ fn pre_hello_ack_close_retries_as_connect_not_terminal_auth() {
                 ack_payload.extend_from_slice(&42u32.to_le_bytes());
                 ack_payload.extend_from_slice(&[2u8, 0, 0, 0]);
                 ack_payload.extend_from_slice(&0u32.to_le_bytes());
-                let ack = NveWireFrame::new(NveWireKind::HelloAck, 1, ack_payload)
+                let ack = NvWireFrame::new(NvWireKind::HelloAck, 1, ack_payload)
                     .encode()
                     .unwrap();
                 let _ = ws.send(Message::Binary(ack.into())).await;
 
-                let kf = NveWireFrame::new(
-                    NveWireKind::SceneKeyframe,
+                let kf = NvWireFrame::new(
+                    NvWireKind::SceneKeyframe,
                     2,
                     b"recovered-after-pre-hello-close".to_vec(),
                 )
@@ -908,10 +908,10 @@ fn pre_hello_ack_close_retries_as_connect_not_terminal_auth() {
         });
     });
 
-    let uri = parse_wire_uri(&format!("ws://{addr}/nve-wire")).unwrap();
+    let uri = parse_wire_uri(&format!("ws://{addr}/nativeview-wire")).unwrap();
     let mut client = ReconnectingWireClient::spawn(
         uri,
-        NveWireClientConfig::new("tok", "pre-hello-close-test"),
+        NvWireClientConfig::new("tok", "pre-hello-close-test"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(25),
             max_backoff: Duration::from_millis(60),
@@ -925,7 +925,7 @@ fn pre_hello_ack_close_retries_as_connect_not_terminal_auth() {
     while !saw_kf && Instant::now() < deadline {
         if let Some(WireInboundItem::Frame { frame, .. }) =
             client.recv_item_timeout(Duration::from_millis(100))
-            && frame.kind == NveWireKind::SceneKeyframe
+            && frame.kind == NvWireKind::SceneKeyframe
             && frame.payload == b"recovered-after-pre-hello-close"
         {
             saw_kf = true;
@@ -957,16 +957,16 @@ fn inbound_queue_overflow_emits_overflowed_counts_dropped_and_preserves_control_
 
     // Raise server outbound cap above the 320-frame burst so this test specifically exercises
     // client-side `RECONNECT_INBOUND_CAP` (256) overflow rather than server-side backpressure.
-    let server1 = NveWireServer::bind_sync(
-        NveWireServerConfig::new("127.0.0.1:0".parse().unwrap(), ws_addr, token.clone())
+    let server1 = NvWireServer::bind_sync(
+        NvWireServerConfig::new("127.0.0.1:0".parse().unwrap(), ws_addr, token.clone())
             .with_peer_outbound_cap(1024),
     )
     .expect("bind server1");
 
-    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nve-wire")).unwrap();
+    let uri = parse_wire_uri(&format!("ws://{ws_addr}/nativeview-wire")).unwrap();
     let mut client = ReconnectingWireClient::connect_sync(
         uri,
-        NveWireClientConfig::new(token.clone(), "overflow-test-client"),
+        NvWireClientConfig::new(token.clone(), "overflow-test-client"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(25),
             max_backoff: Duration::from_millis(60),
@@ -1004,7 +1004,7 @@ fn inbound_queue_overflow_emits_overflowed_counts_dropped_and_preserves_control_
             WireInboundItem::Overflowed { session_id: 1 } => saw_overflow = true,
             WireInboundItem::Frame { frame, .. }
                 if saw_overflow
-                    && frame.kind == NveWireKind::SceneKeyframe
+                    && frame.kind == NvWireKind::SceneKeyframe
                     && frame.payload == b"post-overflow-kf" =>
             {
                 saw_kf_after_overflow = true;
@@ -1032,7 +1032,7 @@ fn inbound_queue_overflow_emits_overflowed_counts_dropped_and_preserves_control_
 
     let rebind_deadline = Instant::now() + Duration::from_secs(3);
     let server2 = loop {
-        match NveWireServer::bind_sync(NveWireServerConfig::new(
+        match NvWireServer::bind_sync(NvWireServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             ws_addr,
             token.clone(),
@@ -1075,7 +1075,7 @@ fn inbound_queue_overflow_emits_overflowed_counts_dropped_and_preserves_control_
 #[test]
 fn ipv6_loopback_ws_uri_connect_roundtrip() {
     let token = generate_bearer_token();
-    let server = match NveWireServer::bind_sync(NveWireServerConfig::new(
+    let server = match NvWireServer::bind_sync(NvWireServerConfig::new(
         "[::1]:0".parse().unwrap(),
         "[::1]:0".parse().unwrap(),
         token.clone(),
@@ -1089,11 +1089,11 @@ fn ipv6_loopback_ws_uri_connect_roundtrip() {
     let _ = server.broadcast_scene_keyframe(1, b"ipv6-loopback-ok");
     let port = server.wss_addr().port();
 
-    // 1. Parsed bracketed URI `ws://[::1]:port/nve-wire`.
-    let parsed_uri = parse_wire_uri(&format!("ws://[::1]:{port}/nve-wire")).expect("parse IPv6 URI");
-    let client = NveWireClient::connect_uri_sync(
+    // 1. Parsed bracketed URI `ws://[::1]:port/nativeview-wire`.
+    let parsed_uri = parse_wire_uri(&format!("ws://[::1]:{port}/nativeview-wire")).expect("parse IPv6 URI");
+    let client = NvWireClient::connect_uri_sync(
         &parsed_uri,
-        &NveWireClientConfig::new(token.clone(), "ipv6-parsed"),
+        &NvWireClientConfig::new(token.clone(), "ipv6-parsed"),
     )
     .expect("connect via bracketed IPv6 URI");
     let f = client
@@ -1102,12 +1102,12 @@ fn ipv6_loopback_ws_uri_connect_roundtrip() {
     assert_eq!(f.payload, b"ipv6-loopback-ok");
     client.close();
 
-    // 2. Direct unbracketed `NveWireUri { host: "::1", ... }` via ReconnectingWireClient.
+    // 2. Direct unbracketed `NvWireUri { host: "::1", ... }` via ReconnectingWireClient.
     let mut raw_uri = parsed_uri;
     raw_uri.host = "::1".to_owned();
     let mut reconnecting = ReconnectingWireClient::connect_sync(
         raw_uri,
-        NveWireClientConfig::new(token, "ipv6-raw-host"),
+        NvWireClientConfig::new(token, "ipv6-raw-host"),
         ReconnectConfig::default(),
         None,
     )
@@ -1162,7 +1162,7 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
             ack_payload.extend_from_slice(&7u32.to_le_bytes());
             ack_payload.extend_from_slice(&[2u8, 0, 0, 0]);
             ack_payload.extend_from_slice(&0u32.to_le_bytes());
-            let ack = NveWireFrame::new(NveWireKind::HelloAck, 1, ack_payload)
+            let ack = NvWireFrame::new(NvWireKind::HelloAck, 1, ack_payload)
                 .encode()
                 .unwrap();
             let _ = ws.send(Message::Binary(ack.into())).await;
@@ -1175,8 +1175,8 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
             }
 
             // Resume reading and send a SceneKeyframe proving the SAME session stayed alive!
-            let kf = NveWireFrame::new(
-                NveWireKind::SceneKeyframe,
+            let kf = NvWireFrame::new(
+                NvWireKind::SceneKeyframe,
                 2,
                 b"alive-after-backpressure".to_vec(),
             )
@@ -1197,10 +1197,10 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
         });
     });
 
-    let uri = parse_wire_uri(&format!("ws://{addr}/nve-wire")).unwrap();
+    let uri = parse_wire_uri(&format!("ws://{addr}/nativeview-wire")).unwrap();
     let mut client = ReconnectingWireClient::connect_sync(
         uri,
-        NveWireClientConfig::new("tok", "backpressure-test"),
+        NvWireClientConfig::new("tok", "backpressure-test"),
         ReconnectConfig::default(),
         None,
     )
@@ -1213,7 +1213,7 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
     for _ in 0..2000 {
         match client.send_events(big_event.clone()) {
             Ok(()) => {}
-            Err(NveWireTransportError::Backpressure(_)) => {
+            Err(NvWireTransportError::Backpressure(_)) => {
                 saw_backpressure_err = true;
                 break;
             }
@@ -1247,7 +1247,7 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
         if let Some(WireInboundItem::Frame { session_id, frame }) =
             client.recv_item_timeout(Duration::from_millis(100))
             && session_id == 1
-            && frame.kind == NveWireKind::SceneKeyframe
+            && frame.kind == NvWireKind::SceneKeyframe
             && frame.payload == b"alive-after-backpressure"
         {
             saw_alive_kf = true;
@@ -1263,43 +1263,43 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
 
 #[tokio::test]
 async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_peer_events() {
-    let mut cfg_small = NveWireServerConfig::new(
+    let mut cfg_small = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         "",
     )
     .with_token_verifier(Arc::new(|tok: &str| tok.starts_with("dyn_")));
     cfg_small.max_frame_bytes = 64; // below MIN_WIRE_FRAME_BYTES -> clamped to 1024
-    let server = NveWireServer::bind_async(cfg_small)
+    let server = NvWireServer::bind_async(cfg_small)
         .await
         .expect("bind server with custom token verifier");
-    assert_eq!(server.max_frame_bytes(), nve_wire::MIN_WIRE_FRAME_BYTES);
+    assert_eq!(server.max_frame_bytes(), nativeview_wire::MIN_WIRE_FRAME_BYTES);
 
-    let mut cfg_huge = NveWireServerConfig::new(
+    let mut cfg_huge = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         "static-tok",
     );
     cfg_huge.max_frame_bytes = usize::MAX;
-    let server_huge = NveWireServer::bind_async(cfg_huge)
+    let server_huge = NvWireServer::bind_async(cfg_huge)
         .await
         .expect("bind huge");
-    assert_eq!(server_huge.max_frame_bytes(), nve_wire::MAX_WIRE_FRAME_BYTES);
+    assert_eq!(server_huge.max_frame_bytes(), nativeview_wire::MAX_WIRE_FRAME_BYTES);
     server_huge.shutdown();
 
     let mut peer_events = server.take_peer_events().expect("take peer events once");
     assert!(server.take_peer_events().is_none(), "second take must return None");
 
     // Rejected token fails handshake.
-    let bad_cfg = NveWireClientConfig::new("wrong_tok", "bad")
+    let bad_cfg = NvWireClientConfig::new("wrong_tok", "bad")
         .with_cert_sha256(server.cert_sha256());
-    let bad_res = NveWireClient::connect_quic(server.quic_addr(), &bad_cfg).await;
-    assert!(matches!(bad_res, Err(NveWireTransportError::Auth(_))));
+    let bad_res = NvWireClient::connect_quic(server.quic_addr(), &bad_cfg).await;
+    assert!(matches!(bad_res, Err(NvWireTransportError::Auth(_))));
 
     // Accepted dynamic token connects, negotiates dedicated stream 1, and emits PeerConnected -> Frame -> PeerDisconnected.
-    let good_cfg = NveWireClientConfig::new("dyn_alice", "good")
+    let good_cfg = NvWireClientConfig::new("dyn_alice", "good")
         .with_cert_sha256(server.cert_sha256());
-    let client = NveWireClient::connect_quic(server.quic_addr(), &good_cfg)
+    let client = NvWireClient::connect_quic(server.quic_addr(), &good_cfg)
         .await
         .expect("connect quic with dynamic token");
     assert!(client.has_dedicated_rpc_stream());
@@ -1311,21 +1311,21 @@ async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_pe
         .expect("connected timeout")
         .expect("connected event");
     let sid = match ev1 {
-        nve_wire::NveWirePeerEvent::PeerConnected {
+        nativeview_wire::NvWirePeerEvent::PeerConnected {
             session_id,
             transport,
             bearer_token,
             ..
         } => {
-            assert_eq!(transport, NveWireTransportKind::Quic);
+            assert_eq!(transport, NvWireTransportKind::Quic);
             assert_eq!(bearer_token, "dyn_alice");
             session_id
         }
         other => unreachable!("expected PeerConnected, got {other:?}"),
     };
 
-    let rpc_frame = NveWireFrame::new(NveWireKind::Rpc, 1, b"ping".to_vec())
-        .with_channel(NveWireChannel::Rpc);
+    let rpc_frame = NvWireFrame::new(NvWireKind::Rpc, 1, b"ping".to_vec())
+        .with_channel(NvWireChannel::Rpc);
     lane.sender
         .send(1, bytes::Bytes::from(rpc_frame.encode().expect("enc")))
         .await
@@ -1336,9 +1336,9 @@ async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_pe
         .expect("frame timeout")
         .expect("frame event");
     match ev2 {
-        nve_wire::NveWirePeerEvent::Frame { session_id, frame } => {
+        nativeview_wire::NvWirePeerEvent::Frame { session_id, frame } => {
             assert_eq!(session_id, sid);
-            assert_eq!(frame.channel, NveWireChannel::Rpc);
+            assert_eq!(frame.channel, NvWireChannel::Rpc);
             assert_eq!(frame.payload, b"ping");
         }
         other => unreachable!("expected Frame, got {other:?}"),
@@ -1351,7 +1351,7 @@ async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_pe
         .expect("disconnect event");
     assert!(matches!(
         ev3,
-        nve_wire::NveWirePeerEvent::PeerDisconnected { session_id } if session_id == sid
+        nativeview_wire::NvWirePeerEvent::PeerDisconnected { session_id } if session_id == sid
     ));
 
     server.shutdown();
@@ -1359,7 +1359,7 @@ async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_pe
 
 #[tokio::test]
 async fn webtransport_connect_enforces_ws_upgrade_policy_and_clamps_invalid_reject_status() {
-    use nve_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy};
+    use nativeview_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     struct TestUpgradePolicy;
@@ -1387,20 +1387,20 @@ async fn webtransport_connect_enforces_ws_upgrade_policy_and_clamps_invalid_reje
     }
 
     let token = generate_bearer_token();
-    let cfg = NveWireServerConfig::new(
+    let cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
     )
     .with_ws_upgrade_policy(Arc::new(TestUpgradePolicy));
-    let server = NveWireServer::bind_async(cfg).await.expect("bind server");
+    let server = NvWireServer::bind_async(cfg).await.expect("bind server");
 
     // 1. WebSocket upgrade rejected with invalid status 200 MUST clamp to HTTP 403 Forbidden.
     let mut tcp = tokio::net::TcpStream::connect(server.wss_addr())
         .await
         .expect("connect tcp");
     let raw_req = format!(
-        "GET /nve-wire HTTP/1.1\r\n\
+        "GET /nativeview-wire HTTP/1.1\r\n\
          Host: {}\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
@@ -1424,15 +1424,15 @@ async fn webtransport_connect_enforces_ws_upgrade_policy_and_clamps_invalid_reje
 
     // 2. HTTP/3 WebTransport CONNECT to `/blocked` MUST be rejected by `ws_upgrade_policy` before Hello.
     let bad_wt_url = format!("https://127.0.0.1:{}/blocked", server.quic_addr().port());
-    let client_cfg = NveWireClientConfig::new(token.clone(), "wt-policy-client")
+    let client_cfg = NvWireClientConfig::new(token.clone(), "wt-policy-client")
         .with_cert_sha256(server.cert_sha256());
     let rejected_before = server.metrics().rejected_handshakes;
-    let err = NveWireClient::connect_webtransport(&bad_wt_url, &client_cfg)
+    let err = NvWireClient::connect_webtransport(&bad_wt_url, &client_cfg)
         .await
         .err()
         .expect("WebTransport CONNECT to /blocked must be rejected");
     assert!(
-        matches!(err, NveWireTransportError::Connect(_) | NveWireTransportError::Auth(_) | NveWireTransportError::Io(_)),
+        matches!(err, NvWireTransportError::Connect(_) | NvWireTransportError::Auth(_) | NvWireTransportError::Io(_)),
         "expected transport rejection error, got {err:?}"
     );
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -1445,8 +1445,8 @@ async fn webtransport_connect_enforces_ws_upgrade_policy_and_clamps_invalid_reje
     );
 
     // 3. Permitted HTTP/3 WebTransport CONNECT succeeds normally.
-    let ok_wt_url = format!("https://127.0.0.1:{}/nve-wire", server.quic_addr().port());
-    let ok_client = NveWireClient::connect_webtransport(&ok_wt_url, &client_cfg)
+    let ok_wt_url = format!("https://127.0.0.1:{}/nativeview-wire", server.quic_addr().port());
+    let ok_client = NvWireClient::connect_webtransport(&ok_wt_url, &client_cfg)
         .await
         .expect("permitted WebTransport CONNECT must succeed");
     assert!(ok_client.is_connected());
@@ -1456,10 +1456,10 @@ async fn webtransport_connect_enforces_ws_upgrade_policy_and_clamps_invalid_reje
 
 #[tokio::test]
 async fn server_events_always_deliver_peer_connected_before_first_frame() {
-    use nve_wire::NveWireServerEvent;
+    use nativeview_wire::NvWireServerEvent;
 
     let token = generate_bearer_token();
-    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -1468,16 +1468,16 @@ async fn server_events_always_deliver_peer_connected_before_first_frame() {
     .expect("bind server");
     let mut events_rx = server.take_server_events().expect("take_server_events");
 
-    let client_cfg = NveWireClientConfig::new(token, "ordering-client")
+    let client_cfg = NvWireClientConfig::new(token, "ordering-client")
         .with_cert_sha256(server.cert_sha256());
 
     for round in 0..5u32 {
-        let client = NveWireClient::connect_quic(server.quic_addr(), &client_cfg)
+        let client = NvWireClient::connect_quic(server.quic_addr(), &client_cfg)
             .await
             .expect("connect quic");
         // Immediately blast a CrdtDelta frame before the server consumer polls `events_rx`.
-        let frame = NveWireFrame::new(NveWireKind::CrdtDelta, round + 1, b"immediate-frame".to_vec())
-            .with_channel(NveWireChannel::StateSync);
+        let frame = NvWireFrame::new(NvWireKind::CrdtDelta, round + 1, b"immediate-frame".to_vec())
+            .with_channel(NvWireChannel::StateSync);
         client.send_frame(&frame).expect("send immediate frame");
 
         let ev1 = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
@@ -1485,7 +1485,7 @@ async fn server_events_always_deliver_peer_connected_before_first_frame() {
             .expect("ev1 timeout")
             .expect("ev1");
         let connected_sid = match ev1 {
-            NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+            NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
             other => panic!("round {round}: PeerConnected MUST precede Frame, got {other:?}"),
         };
 
@@ -1494,7 +1494,7 @@ async fn server_events_always_deliver_peer_connected_before_first_frame() {
             .expect("ev2 timeout")
             .expect("ev2");
         match ev2 {
-            NveWireServerEvent::Frame {
+            NvWireServerEvent::Frame {
                 session_id,
                 frame,
                 ..
@@ -1512,7 +1512,7 @@ async fn server_events_always_deliver_peer_connected_before_first_frame() {
             .expect("ev3");
         assert!(matches!(
             ev3,
-            NveWireServerEvent::PeerDisconnected { session_id } if session_id == connected_sid
+            NvWireServerEvent::PeerDisconnected { session_id } if session_id == connected_sid
         ));
     }
 
@@ -1522,12 +1522,12 @@ async fn server_events_always_deliver_peer_connected_before_first_frame() {
 #[tokio::test]
 async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_rpc_stream_bind() {
     use bytes::Bytes;
-    use nve_wire::{
-        NveWireHello, NveWireServerEvent, RpcLaneEvent, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
+    use nativeview_wire::{
+        NvWireHello, NvWireServerEvent, RpcLaneEvent, NV_WIRE_CAP_DEDICATED_RPC_STREAM,
     };
 
     let token = generate_bearer_token();
-    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -1537,11 +1537,11 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
     let mut events_rx = server.take_server_events().expect("take_server_events");
     let rpc_handle = server.rpc_handle();
 
-    // 1. Immediate `send_scene_keyframe_to_peer` + `NveWireRpcHandle::try_send_to_peer` right on
+    // 1. Immediate `send_scene_keyframe_to_peer` + `NvWireRpcHandle::try_send_to_peer` right on
     //    `PeerConnected` must both succeed deterministically (`table.active` already populated).
-    let client_cfg = NveWireClientConfig::new(token.clone(), "immediate-send-client")
+    let client_cfg = NvWireClientConfig::new(token.clone(), "immediate-send-client")
         .with_cert_sha256(server.cert_sha256());
-    let client = NveWireClient::connect_quic(server.quic_addr(), &client_cfg)
+    let client = NvWireClient::connect_quic(server.quic_addr(), &client_cfg)
         .await
         .expect("connect quic");
     let mut rpc_lane = client.take_rpc_lane().expect("rpc lane");
@@ -1551,7 +1551,7 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
         .expect("PeerConnected timeout")
         .expect("PeerConnected")
     {
-        NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+        NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
         other => panic!("expected PeerConnected, got {other:?}"),
     };
 
@@ -1562,20 +1562,20 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
         "send_scene_keyframe_to_peer on PeerConnected must find active peer immediately"
     );
     let rpc_wire = Bytes::from(
-        NveWireFrame::new(NveWireKind::Rpc, 1, b"immediate-rpc".to_vec())
-            .with_channel(NveWireChannel::Rpc)
+        NvWireFrame::new(NvWireKind::Rpc, 1, b"immediate-rpc".to_vec())
+            .with_channel(NvWireChannel::Rpc)
             .encode()
             .expect("encode rpc"),
     );
     rpc_handle
         .try_send_to_peer(connected_sid, rpc_wire)
-        .expect("NveWireRpcHandle::try_send_to_peer on PeerConnected must succeed immediately");
+        .expect("NvWireRpcHandle::try_send_to_peer on PeerConnected must succeed immediately");
 
     let kf = client
         .recv_frame_async(Duration::from_secs(2))
         .await
         .expect("client receives immediate keyframe");
-    assert_eq!(kf.kind, NveWireKind::SceneKeyframe);
+    assert_eq!(kf.kind, NvWireKind::SceneKeyframe);
     assert_eq!(kf.payload, b"immediate-kf");
 
     let mut saw_rpc = false;
@@ -1592,13 +1592,13 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
     client.close_graceful(Duration::from_millis(100)).await;
     let _ = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await;
 
-    // 2. Raw QUIC client advertises `NVE_WIRE_CAP_DEDICATED_RPC_STREAM`, completes Hello/HelloAck,
+    // 2. Raw QUIC client advertises `NV_WIRE_CAP_DEDICATED_RPC_STREAM`, completes Hello/HelloAck,
     //    and intentionally NEVER opens stream 1. Immediate `evict_peer` on `PeerConnected` must
     //    return `true` and emit `PeerDisconnected` quickly (no 5s `RPC_STREAM_BIND_TIMEOUT` stall!).
     let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().expect("udp"))
         .expect("quinn client endpoint");
     let quic_cfg =
-        nve_wire::tls::build_quic_client_config(server.cert_sha256()).expect("quic client cfg");
+        nativeview_wire::tls::build_quic_client_config(server.cert_sha256()).expect("quic client cfg");
     endpoint.set_default_client_config(quic_cfg);
     let conn = endpoint
         .connect(server.quic_addr(), "localhost")
@@ -1606,9 +1606,9 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
         .await
         .expect("quic connect");
     let (mut send0, mut recv0) = conn.open_bi().await.expect("open stream 0");
-    let mut hello = NveWireHello::new(token, "stalled-rpc-bind");
-    hello.capabilities |= NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
-    let hello_wire = NveWireFrame::new(NveWireKind::Hello, 0, hello.encode().expect("enc hello"))
+    let mut hello = NvWireHello::new(token, "stalled-rpc-bind");
+    hello.capabilities |= NV_WIRE_CAP_DEDICATED_RPC_STREAM;
+    let hello_wire = NvWireFrame::new(NvWireKind::Hello, 0, hello.encode().expect("enc hello"))
         .encode()
         .expect("encode hello frame");
     send0.write_all(&hello_wire).await.expect("write hello");
@@ -1624,7 +1624,7 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
         .expect("stalled PeerConnected timeout")
         .expect("stalled PeerConnected")
     {
-        NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+        NvWireServerEvent::PeerConnected { session_id, .. } => session_id,
         other => panic!("expected PeerConnected for stalled peer, got {other:?}"),
     };
 
@@ -1640,7 +1640,7 @@ async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_
     let evict_elapsed = evict_start.elapsed();
     assert!(matches!(
         disc,
-        NveWireServerEvent::PeerDisconnected { session_id } if session_id == stalled_sid
+        NvWireServerEvent::PeerDisconnected { session_id } if session_id == stalled_sid
     ));
     assert!(
         evict_elapsed < Duration::from_millis(750),

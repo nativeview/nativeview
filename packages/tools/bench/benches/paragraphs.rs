@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
-use nve_abi::{FrameId, NodeId, SurfaceId, ValidatedEvents};
-use nve_backend_skia::{CosmicTextEngine, CursorKind, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_layout::{ParagraphStore, TextMeasurer};
-use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
-use nve_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{
+use nativeview_abi::{FrameId, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_backend_skia::{CosmicTextEngine, CursorKind, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_layout::{ParagraphStore, TextMeasurer};
+use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
+use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::tables::{
     Accessibility, AriaRole, Interaction, Layout, StateRules, TextContent, TextDecoration,
     Typography,
 };
@@ -80,7 +80,7 @@ fn bench_paragraph_compile_1run_vs_10run(c: &mut Criterion) {
             b.iter_batched(
                 ParagraphStore::new,
                 |mut ps| {
-                    ps.sync_changes(&store, &init_changes, nve_layout::InheritedText::default(), None, false);
+                    ps.sync_changes(&store, &init_changes, nativeview_layout::InheritedText::default(), None, false);
                     black_box((ps.spans().len(), ps.runs_slab().len(), ps.text_slab().len()))
                 },
                 BatchSize::SmallInput,
@@ -89,7 +89,7 @@ fn bench_paragraph_compile_1run_vs_10run(c: &mut Criterion) {
 
         let (mut store_inc, init_inc, _, target_leaf) = build_paragraphs_store(1_000, runs);
         let mut ps = ParagraphStore::new();
-        ps.sync_changes(&store_inc, &init_inc, nve_layout::InheritedText::default(), None, false);
+        ps.sync_changes(&store_inc, &init_inc, nativeview_layout::InheritedText::default(), None, false);
         let mut delta = ChangeSet::default();
         let mut tick = 0u32;
         let mut s = String::with_capacity(32);
@@ -104,7 +104,7 @@ fn bench_paragraph_compile_1run_vs_10run(c: &mut Criterion) {
                     tx.edit::<TextContent>(target_leaf).text(&s);
                     tx.commit_into(&mut delta);
                 }
-                ps.sync_changes(&store_inc, &delta, nve_layout::InheritedText::default(), None, false);
+                ps.sync_changes(&store_inc, &delta, nativeview_layout::InheritedText::default(), None, false);
                 black_box(ps.dirty_layout_paragraphs().len())
             });
         });
@@ -223,7 +223,7 @@ fn bench_paragraph_bidi_hit_test(c: &mut Criterion) {
             p
         };
         let mut ps = ParagraphStore::new();
-        ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
+        ps.sync_changes(&store, &changes, nativeview_layout::InheritedText::default(), None, false);
         (store, ps, para, box_w)
     };
 

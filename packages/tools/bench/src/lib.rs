@@ -1,7 +1,7 @@
-//! Shared deterministic fixtures for `nve-bench` Criterion benchmarks and WASM bundle
+//! Shared deterministic fixtures for `nativeview-bench` Criterion benchmarks and WASM bundle
 //! size reporting.
 //!
-//! Keeps `NVE2` frames, `NodeStore` fixtures, event batches, Dioxus surfaces, modular FFI
+//! Keeps `NV02` frames, `NodeStore` fixtures, event batches, Dioxus surfaces, modular FFI
 //! modules, and `hosts/web-shell/pkg` size metrics DRY across every benchmark group.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -15,20 +15,20 @@ pub use wasm_bundle_size::{
     DEFAULT_BROTLI_BUDGET_STUDIO, DEFAULT_WEB_SHELL_BUNDLES,
 };
 
-use nve_abi::{
+use nativeview_abi::{
     EventBatchBuf, EventFlags, EventId, EventSet, FrameId, InteractionEvent, InterfaceId, Key64,
-    NodeId, NveGestureDisposition, NveIntrinsicSize, NveSizeConstraints, SurfaceId, TimestampUs,
+    NodeId, NvGestureDisposition, NvIntrinsicSize, NvSizeConstraints, SurfaceId, TimestampUs,
     ValidatedEvents, ROOT_NODE_ID,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     register_core_tables, AlignItems, FlexDirection, Interaction, JustifyContent, Layout,
     TextContent, Typography, Visual,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_engine::{NveApp, Viewport};
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_engine::{NvApp, Viewport};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 
 pub const DEFAULT_VIEWPORT: Viewport = Viewport {
     width: 393.0,
@@ -36,7 +36,7 @@ pub const DEFAULT_VIEWPORT: Viewport = Viewport {
     scale_factor: 2.0,
 };
 
-/// Stateful row-list `NodeStore` + `WireEncoder` fixture for initial + incremental `NVE2` benches.
+/// Stateful row-list `NodeStore` + `WireEncoder` fixture for initial + incremental `NV02` benches.
 pub struct RowFeedFixture {
     store: NodeStore,
     encoder: WireEncoder,
@@ -90,7 +90,7 @@ impl RowFeedFixture {
                 tx.edit::<Interaction>(row_id).listeners(EventSet::one(InteractionEvent::Press));
 
                 tx.create_at(text_id);
-                tx.set_str(text_id, TextContent::TEXT, &format!("Row #{i} — NVE Bench"));
+                tx.set_str(text_id, TextContent::TEXT, &format!("Row #{i} — NV Bench"));
                 tx.set(text_id, Typography::COLOR, Rgba::WHITE);
                 tx.set(text_id, Typography::FONT_SIZE, 14.0f32);
 
@@ -131,7 +131,7 @@ impl RowFeedFixture {
     }
 }
 
-/// Builds a flat row-list `NVE2` frame with `row_count` rows (2 nodes per row: container + text).
+/// Builds a flat row-list `NV02` frame with `row_count` rows (2 nodes per row: container + text).
 pub fn build_row_tree_cmd(row_count: usize, _frame_id: FrameId) -> Vec<u8> {
     let mut feed = RowFeedFixture::new(row_count);
     let mut out = Vec::with_capacity(row_count.saturating_mul(160).max(4096));
@@ -139,7 +139,7 @@ pub fn build_row_tree_cmd(row_count: usize, _frame_id: FrameId) -> Vec<u8> {
     out
 }
 
-/// Builds an `NVE2` frame containing `node_count` created nodes across core word tables.
+/// Builds an `NV02` frame containing `node_count` created nodes across core word tables.
 pub fn build_node_tree_cmd(node_count: usize, _frame_id: FrameId) -> Vec<u8> {
     register_core_tables();
     let mut store = NodeStore::new();
@@ -181,7 +181,7 @@ pub fn build_node_tree_cmd(node_count: usize, _frame_id: FrameId) -> Vec<u8> {
     out
 }
 
-/// Builds a styled multi-element card scene `NVE2` frame suitable for Skia display-list + raster benchmarks.
+/// Builds a styled multi-element card scene `NV02` frame suitable for Skia display-list + raster benchmarks.
 pub fn build_card_scene_cmd(_frame_id: FrameId) -> Vec<u8> {
     register_core_tables();
     let mut store = NodeStore::new();
@@ -258,10 +258,10 @@ pub fn build_card_scene_cmd(_frame_id: FrameId) -> Vec<u8> {
     out
 }
 
-/// Builds a mixed batch of 64-byte [`nve_abi::NveEvent`] payloads for EventBatch benchmarks.
+/// Builds a mixed batch of 64-byte [`nativeview_abi::NvEvent`] payloads for EventBatch benchmarks.
 pub fn build_event_batch(count: usize) -> EventBatchBuf {
     let mut batch = EventBatchBuf::with_capacity(count, count * 16);
-    let gesture_table = Key64::of("nve.gesture");
+    let gesture_table = Key64::of("nv.gesture");
     for i in 0..count {
         let node_id = NodeId::new((i as u32 % 100) + 2, 0);
         let ts = TimestampUs((i as u64 + 1) * 16_000);
@@ -274,7 +274,7 @@ pub fn build_event_batch(count: usize) -> EventBatchBuf {
                 (i % 800) as f32 + 0.25,
             ),
             1 => batch.push_scroll(SurfaceId::ROOT, node_id, ts, 0.0, i as f32 * 12.0, 393.0, 4800.0),
-            2 => nve_text_input::TextInputEventBufExt::push_text_change(
+            2 => nativeview_text_input::TextInputEventBufExt::push_text_change(
                 &mut batch,
                 SurfaceId::ROOT,
                 node_id,
@@ -303,41 +303,41 @@ pub fn BenchCounterApp() -> Element {
 
     rsx! {
         view {
-            nve_style: TypedStyle::new()
+            nv_style: TypedStyle::new()
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .padding(20.0)
                 .gap(12.0)
                 .bg(ColorRgba::rgb(15, 23, 42)),
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_pct(100.0)
                     .padding(16.0)
                     .gap(8.0)
                     .bg(ColorRgba::rgb(30, 41, 59))
                     .radius(12.0),
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .color(ColorRgba::rgb(56, 189, 248))
                         .font_size(14.0),
                     "BENCHMARK SURFACE"
                 }
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .color(ColorRgba::WHITE)
                         .font_size(24.0),
                     "Count: {count}"
                 }
             }
             pressable {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .width_px(160.0)
                     .height_px(48.0)
                     .bg(ColorRgba::rgb(37, 99, 235))
                     .radius(10.0),
                 onpress: move |_| count += 1,
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .color(ColorRgba::WHITE)
                         .font_size(16.0),
                     "Increment"
@@ -351,13 +351,13 @@ pub fn create_bench_dioxus_surface() -> DioxusSurface {
     DioxusSurface::new(SurfaceId::ROOT, BenchCounterApp)
 }
 
-/// Minimal `NveApp` exported via `export_nve_app!` for zero-cost `nve_get_interface` FFI benchmarks.
+/// Minimal `NvApp` exported via `export_nv_app!` for zero-cost `nv_get_interface` FFI benchmarks.
 pub struct BenchFfiApp {
     surface_id: SurfaceId,
     frame_buf: Vec<u8>,
 }
 
-impl NveApp for BenchFfiApp {
+impl NvApp for BenchFfiApp {
     fn create(surface_id: SurfaceId) -> Self {
         register_core_tables();
         let mut store = NodeStore::new();
@@ -381,24 +381,24 @@ impl NveApp for BenchFfiApp {
         !events.is_empty()
     }
 
-    fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
-        NveIntrinsicSize {
+    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
+        NvIntrinsicSize {
             width: constraints.max_w.clamp(constraints.min_w, 400.0),
             height: constraints.max_h.clamp(constraints.min_h, 240.0),
         }
     }
 
-    fn hit_test(&mut self, x: f32, y: f32, _pointer_phase: u8) -> NveGestureDisposition {
+    fn hit_test(&mut self, x: f32, y: f32, _pointer_phase: u8) -> NvGestureDisposition {
         if (0.0..=400.0).contains(&x) && (0.0..=240.0).contains(&y) {
-            NveGestureDisposition::Claim
+            NvGestureDisposition::Claim
         } else {
-            NveGestureDisposition::PassThrough
+            NvGestureDisposition::PassThrough
         }
     }
 }
 
-nve_engine::export_nve_app!(BenchFfiApp, symbol = nve_bench_get_interface);
+nativeview_engine::export_nv_app!(BenchFfiApp, symbol = nv_bench_get_interface);
 
 unsafe extern "C" {
-    pub fn nve_bench_get_interface(interface_id: InterfaceId) -> *const std::ffi::c_void;
+    pub fn nv_bench_get_interface(interface_id: InterfaceId) -> *const std::ffi::c_void;
 }

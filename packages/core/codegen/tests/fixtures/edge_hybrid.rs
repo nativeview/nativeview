@@ -2,23 +2,23 @@
 // it moves to the shared fixtures with commit-5a-rust), fields / parameters named after Kotlin hard
 // keywords (`object`, `val`, `is`, `when`), and boundary integer prop defaults.
 
-#[nve_hybrid_spec]
+#[nativeview_hybrid_spec]
 pub mod ffi {
-    #[nve_hybrid_struct]
+    #[nv_hybrid_struct]
     pub struct Keywords {
         pub object: u32,
         pub val: Option<String>,
         pub is: Vec<bool>,
     }
 
-    #[nve_hybrid_module(name = "Edge", binding = "vtable")]
+    #[nv_hybrid_module(name = "Edge", binding = "vtable")]
     pub trait EdgeSpec {
         fn shift(&self, handle: u32, object: Option<i32>) -> u32;
         fn keywords(&self, when: Keywords) -> Keywords;
     }
 
     /// Boundary integer defaults: each must be a Kotlin `const`-able literal with the exact bits.
-    #[nve_hybrid_view(name = "EdgeView", binding = "vtable")]
+    #[nv_hybrid_view(name = "EdgeView", binding = "vtable")]
     pub trait EdgeViewSpec {
         #[prop(default = -9223372036854775808)]
         fn min_long(&self) -> i64;

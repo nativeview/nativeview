@@ -1,22 +1,22 @@
 //! 0ms Web Instant Snapshot & State Restore (`WebSnapshotPayload`, `WebSnapshotStore`,
 //! quota/size guards, schema invalidation, `?reset=1`, inline bootstrap
-//! `<script data-nve-snapshot-boot>` size budget) and cold SSG document / shell injection
-//! (`</style>` breakout escaping, stable `<style data-nve-ssr>` anchor, idempotent injection).
+//! `<script data-nv-snapshot-boot>` size budget) and cold SSG document / shell injection
+//! (`</style>` breakout escaping, stable `<style data-nv-ssr>` anchor, idempotent injection).
 
 mod support;
 
-use nve_backend_web::snapshot::{
+use nativeview_backend_web::snapshot::{
     MemorySnapshotStorage, SNAPSHOT_BOOTSTRAP_MAX_BYTES, SNAPSHOT_ENVELOPE_MAGIC,
     STATE_ENVELOPE_MAGIC, SnapshotApp, SnapshotError, SnapshotStorage, WebSnapshotPayload, WebSnapshotStore, decode_state_envelope, encode_state_envelope,
     query_has_reset_param, snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag,
     snapshot_storage_key, state_storage_key,
 };
-use nve_backend_web::ssg::{
+use nativeview_backend_web::ssg::{
     WebSsgDocumentOptions, inject_ssg_into_shell_html, inject_ssg_with_scripts_into_shell_html,
 };
-use nve_backend_web::{SsrOutput, StyleSheetCache, WebBackend, WebTableRegistry};
-use nve_tables::tables::{Accessibility, AriaRole, Layout, Scroll, Typography};
-use nve_store::{NodeId, NodeStore, Rgba};
+use nativeview_backend_web::{SsrOutput, StyleSheetCache, WebBackend, WebTableRegistry};
+use nativeview_tables::tables::{Accessibility, AriaRole, Layout, Scroll, Typography};
+use nativeview_store::{NodeId, NodeStore, Rgba};
 use support::*;
 
 const UNICODE_TITLE: &str = "Aether · Studio ⚡ — \"quoted\" & <safe>";
@@ -54,31 +54,31 @@ fn hostile_ssr(style_css: &str) -> SsrOutput {
 }
 
 #[test]
-fn scroll_containers_carry_nve_s_marker_in_ssr_and_live_class_resolution() {
+fn scroll_containers_carry_nv_s_marker_in_ssr_and_live_class_resolution() {
     let (store, web) = sample_ssr_backend();
     let html = web.render_ssr(&store).html;
-    assert_eq!(html.matches("class=\"nve nve-s").count(), 1, "{html}");
-    assert!(html.contains("data-nve-id=\"3\" class=\"nve nve-s"), "{html}");
+    assert_eq!(html.matches("class=\"nv nv-s").count(), 1, "{html}");
+    assert!(html.contains("data-nv-id=\"3\" class=\"nv nv-s"), "{html}");
 
     let mut live = StyleSheetCache::new();
     let systems = WebTableRegistry::new();
-    assert!(live.resolve_node(&store, nid(3), &systems).classes.starts_with("nve nve-s"));
+    assert!(live.resolve_node(&store, nid(3), &systems).classes.starts_with("nv nv-s"));
     let heading = live.resolve_node(&store, nid(2), &systems).classes;
-    assert!(!heading.split(' ').any(|c| c == "nve-s"), "{heading}");
+    assert!(!heading.split(' ').any(|c| c == "nv-s"), "{heading}");
     let root = live.resolve_node(&store, NodeId::ROOT, &systems).classes;
-    assert!(!root.split(' ').any(|c| c == "nve-s"), "{root}");
+    assert!(!root.split(' ').any(|c| c == "nv-s"), "{root}");
 }
 
 #[test]
 fn scroll_axes_classes_restore_automatic_min_size_of_scroll_content() {
-    use nve_backend_web::NVE_BASE_RESET_CSS;
-    use nve_tables::tables::ScrollAxes;
+    use nativeview_backend_web::NV_BASE_RESET_CSS;
+    use nativeview_tables::tables::ScrollAxes;
 
     let cases = [
-        (ScrollAxes::Vertical, &["nve-s", "nve-sy"][..], &["nve-sx"][..]),
-        (ScrollAxes::Horizontal, &["nve-s", "nve-sx"], &["nve-sy"]),
-        (ScrollAxes::Both, &["nve-s", "nve-sy", "nve-sx"], &[]),
-        (ScrollAxes::None, &["nve-s"], &["nve-sy", "nve-sx"]),
+        (ScrollAxes::Vertical, &["nv-s", "nv-sy"][..], &["nv-sx"][..]),
+        (ScrollAxes::Horizontal, &["nv-s", "nv-sx"], &["nv-sy"]),
+        (ScrollAxes::Both, &["nv-s", "nv-sy", "nv-sx"], &[]),
+        (ScrollAxes::None, &["nv-s"], &["nv-sy", "nv-sx"]),
     ];
     let mut web = web();
     let mut store = NodeStore::new();
@@ -107,9 +107,9 @@ fn scroll_axes_classes_restore_automatic_min_size_of_scroll_content() {
         }
     }
     // The axis rules must follow the `min-*:0` reset in the same zero-specificity layer to win.
-    let reset = NVE_BASE_RESET_CSS.find("min-height:0}").expect("reset rule");
-    let sy = NVE_BASE_RESET_CSS.find(":where(.nve-sy>.nve){min-height:auto}").expect("nve-sy rule");
-    let sx = NVE_BASE_RESET_CSS.find(":where(.nve-sx>.nve){min-width:auto}").expect("nve-sx rule");
+    let reset = NV_BASE_RESET_CSS.find("min-height:0}").expect("reset rule");
+    let sy = NV_BASE_RESET_CSS.find(":where(.nv-sy>.nv){min-height:auto}").expect("nv-sy rule");
+    let sx = NV_BASE_RESET_CSS.find(":where(.nv-sx>.nv){min-width:auto}").expect("nv-sx rule");
     assert!(reset < sy && reset < sx);
 }
 
@@ -121,19 +121,19 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
         "{} B",
         boot.len()
     );
-    assert!(boot.starts_with("<script data-nve-snapshot-boot>"));
+    assert!(boot.starts_with("<script data-nv-snapshot-boot>"));
     assert!(boot.ends_with("</script>"));
-    for needle in ["reset", "nveRestored", "nveHashes", "'sync'", "'wt'"] {
+    for needle in ["reset", "nvRestored", "nvHashes", "'sync'", "'wt'"] {
         assert!(boot.contains(needle), "{needle}");
     }
     let quoted_magic = format!("'{SNAPSHOT_ENVELOPE_MAGIC}'");
     assert!(boot.contains(&quoted_magic), "boot script must check {quoted_magic}");
-    assert!(boot.contains("a.dataset.nveApp") && boot.contains("a.dataset.nveSchema"));
+    assert!(boot.contains("a.dataset.nvApp") && boot.contains("a.dataset.nvSchema"));
     assert!(boot.contains("if(!P||!V||"), "no app attributes: no restore");
     assert!(!boot.contains("g('app')") && !boot.contains("studio"), "no host app knowledge");
 
     let single_app = snapshot_bootstrap_script_tag(
-        "nve-root",
+        "nv-root",
         SnapshotApp::Static {
             slug: "studio",
             schema_version: 2,
@@ -145,7 +145,7 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
         single_app.len()
     );
     assert!(single_app.contains(&quoted_magic));
-    assert!(single_app.contains("getElementById('nve-root')"));
+    assert!(single_app.contains("getElementById('nv-root')"));
     assert!(single_app.contains("P='studio',V='2'"));
     assert!(single_app.contains("'sync'") && single_app.contains("'wt'"));
 
@@ -156,8 +156,8 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
             schema_version: 2,
         },
     );
-    assert!(paired.contains("<script data-nve-snapshot-boot>"));
-    assert!(paired.contains("<script data-nve-replay>"));
+    assert!(paired.contains("<script data-nv-snapshot-boot>"));
+    assert!(paired.contains("<script data-nv-replay>"));
     assert!(paired.contains(".replay??={})['app']="));
 }
 
@@ -165,9 +165,9 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
 fn snapshot_payload_roundtrip_handles_unicode_emojis_scrolls_and_rejects_corruption() {
     let payload = WebSnapshotPayload::from_ssr(&sample_ssr(), 2, vec![(0, 240), (2, 1080)]);
     let encoded = payload.encode_envelope();
-    assert!(encoded.starts_with("NVE_WEB_SNAPSHOT|2|"));
+    assert!(encoded.starts_with("NV_WEB_SNAPSHOT|2|"));
     let decoded = WebSnapshotPayload::decode_envelope(&encoded, 2)
-        .expect("valid Unicode/emoji NVE_WEB_SNAPSHOT envelope must decode cleanly");
+        .expect("valid Unicode/emoji NV_WEB_SNAPSHOT envelope must decode cleanly");
     assert_eq!(decoded, payload);
 
     assert!(WebSnapshotPayload::decode_envelope(&encoded, 3).is_none());
@@ -177,9 +177,9 @@ fn snapshot_payload_roundtrip_handles_unicode_emojis_scrolls_and_rejects_corrupt
     for bad in [
         "",
         "{}",
-        "NVE_WEB_SNAPSHOT|",
-        "NVE_WEB_SNAPSHOT|2|bad\n",
-        "NVE_WEB_SNAPSHOT_OLD|2|0|0|0|0|0\nx",
+        "NV_WEB_SNAPSHOT|",
+        "NV_WEB_SNAPSHOT|2|bad\n",
+        "NV_WEB_SNAPSHOT_OLD|2|0|0|0|0|0\nx",
     ] {
         assert!(
             WebSnapshotPayload::decode_envelope(bad, 2).is_none(),
@@ -192,15 +192,15 @@ fn snapshot_payload_roundtrip_handles_unicode_emojis_scrolls_and_rejects_corrupt
 fn binary_state_envelope_roundtrips_arbitrary_bytes_and_rejects_corrupt_or_wrong_version() {
     let sample: Vec<u8> = (0u8..=255).collect();
     let encoded = encode_state_envelope(2, &sample);
-    assert!(encoded.starts_with("NVE_WEB_STATE|2|"));
+    assert!(encoded.starts_with("NV_WEB_STATE|2|"));
     assert_eq!(decode_state_envelope(&encoded, 2), Some(sample));
-    for bytes in [&b""[..], b"A", b"AB", b"ABC", b"NVE_STUDIO_STATE\x03\x00\xff\x00"] {
+    for bytes in [&b""[..], b"A", b"AB", b"ABC", b"NV_STUDIO_STATE\x03\x00\xff\x00"] {
         let env = encode_state_envelope(1, bytes);
         assert_eq!(decode_state_envelope(&env, 1).as_deref(), Some(bytes));
     }
     assert!(decode_state_envelope(&encoded, 3).is_none());
-    assert!(decode_state_envelope("NVE_WEB_STATE|2|!!!not-base64!!!", 2).is_none());
-    assert!(decode_state_envelope("NVE_WEB_STATE|2|abc", 2).is_none());
+    assert!(decode_state_envelope("NV_WEB_STATE|2|!!!not-base64!!!", 2).is_none());
+    assert!(decode_state_envelope("NV_WEB_STATE|2|abc", 2).is_none());
     assert!(decode_state_envelope("bad-header", 2).is_none());
 }
 
@@ -262,7 +262,7 @@ fn snapshot_and_state_envelopes_preallocate_exact_capacity_without_realloc() {
 #[test]
 fn snapshot_store_save_load_schema_invalidation_reset_and_quota_guards() {
     let payload = WebSnapshotPayload::from_ssr(&sample_ssr(), 2, vec![(0, 64)]);
-    let state_bytes = b"NVE_STUDIO_STATE\x03\x00hello-binary-state".to_vec();
+    let state_bytes = b"NV_STUDIO_STATE\x03\x00hello-binary-state".to_vec();
 
     let mut store = WebSnapshotStore::new(MemorySnapshotStorage::new(), "studio", 2);
     let (frame_len, state_len) = store
@@ -328,23 +328,23 @@ fn snapshot_store_save_load_schema_invalidation_reset_and_quota_guards() {
 #[test]
 fn inject_ssg_into_shell_html_populates_cold_styles_mount_root_and_bootstrap_for_any_app() {
     let ssr = sample_ssr();
-    let shell = "<!doctype html><html><head><title>App</title></head><body><main id=\"nve-root\"><div class=\"boot-fallback\">Loading...</div></main><script type=\"module\">console.log('data-nve-ssr');boot()</script></body></html>";
+    let shell = "<!doctype html><html><head><title>App</title></head><body><main id=\"nv-root\"><div class=\"boot-fallback\">Loading...</div></main><script type=\"module\">console.log('data-nv-ssr');boot()</script></body></html>";
 
-    let injected = inject_ssg_into_shell_html(shell, "nve-root", "custom-app", 7, &ssr);
-    assert!(injected.contains("<style data-nve-base>"));
-    assert!(injected.contains("<style data-nve-ssr data-nve-hashes=\""));
-    assert!(injected.contains("data-nve-ssr-hash=\""));
+    let injected = inject_ssg_into_shell_html(shell, "nv-root", "custom-app", 7, &ssr);
+    assert!(injected.contains("<style data-nv-base>"));
+    assert!(injected.contains("<style data-nv-ssr data-nv-hashes=\""));
+    assert!(injected.contains("data-nv-ssr-hash=\""));
     assert!(injected.contains("Aether · Studio ⚡"));
     assert!(!injected.contains("boot-fallback"));
-    assert!(injected.contains("getElementById('nve-root')"));
+    assert!(injected.contains("getElementById('nv-root')"));
     assert!(injected.contains("P='custom-app',V='7'"));
-    let boot_pos = injected.find("<script data-nve-snapshot-boot>").unwrap();
-    let replay_pos = injected.find("<script data-nve-replay>").unwrap();
+    let boot_pos = injected.find("<script data-nv-snapshot-boot>").unwrap();
+    let replay_pos = injected.find("<script data-nv-replay>").unwrap();
     let mod_pos = injected.find("<script type=\"module\">").unwrap();
     assert!(boot_pos < replay_pos && replay_pos < mod_pos);
 
     // Re-injecting an already injected shell is idempotent (no duplicate styles or scripts).
-    let twice = inject_ssg_into_shell_html(&injected, "nve-root", "custom-app", 7, &ssr);
+    let twice = inject_ssg_into_shell_html(&injected, "nv-root", "custom-app", 7, &ssr);
     assert_eq!(twice, injected);
 }
 
@@ -371,9 +371,9 @@ fn inject_ssg_replaces_nested_same_tag_mount_content_and_places_scripts_after_mo
 fn ssg_bootstrap_scripts_follow_the_mount_even_when_head_loads_a_module_script() {
     let ssr = hostile_ssr("");
     let shell = "<!doctype html><html><head><script type=\"module\" src=\"/main.js\"></script></head><body><div id=\"app\"></div></body></html>";
-    let out = inject_ssg_with_scripts_into_shell_html(shell, "app", &ssr, "<script data-nve-snapshot-boot>B</script>");
+    let out = inject_ssg_with_scripts_into_shell_html(shell, "app", &ssr, "<script data-nv-snapshot-boot>B</script>");
     let head_end = out.find("</head>").unwrap();
-    let boot = out.find("<script data-nve-snapshot-boot>").unwrap();
+    let boot = out.find("<script data-nv-snapshot-boot>").unwrap();
     let mount_close = out.find("<p>ok</p></div>").unwrap() + "<p>ok</p></div>".len();
     assert!(boot > head_end && boot >= mount_close, "boot script must follow the mount: {out}");
     assert_eq!(out.matches("<script type=\"module\"").count(), 1, "{out}");
@@ -400,7 +400,7 @@ fn ssg_styles_never_precede_the_doctype_when_the_shell_has_no_head() {
         ("<div id=\"app\"></div>", "", "<div id=\"app\">"),
     ] {
         let out = inject_ssg_with_scripts_into_shell_html(shell, "app", &ssr, "");
-        let style = out.find("<style data-nve-base>").unwrap();
+        let style = out.find("<style data-nv-base>").unwrap();
         assert_eq!(&out[..style], prefix, "styles must sit right after the doctype: {out}");
         assert!(out[style..].contains(before), "{out}");
     }
@@ -411,7 +411,7 @@ fn ssg_script_injection_is_idempotent_for_replay_only_and_custom_scripts() {
     let ssr = hostile_ssr("");
     let shell = "<html><head></head><body><div id=\"app\"></div></body></html>";
     for scripts in [
-        nve_backend_web::pre_hydration_replay_script_tag("app", nve_backend_web::ReplayScope::Page),
+        nativeview_backend_web::pre_hydration_replay_script_tag("app", nativeview_backend_web::ReplayScope::Page),
         "<script>window.custom = 1</script>\n".to_owned(),
     ] {
         let once = inject_ssg_with_scripts_into_shell_html(shell, "app", &ssr, &scripts);
@@ -428,9 +428,9 @@ fn ssg_style_payloads_escape_breakouts_and_always_emit_one_ssr_anchor() {
         let ssr = hostile_ssr(style_css);
         let shell = "<html><head><title>t</title></head><body><div id=\"app\"></div></body></html>";
         let doc = inject_ssg_with_scripts_into_shell_html(shell, "app", &ssr, "");
-        assert_eq!(doc.matches("<style data-nve-ssr").count(), 1, "{doc}");
-        assert_eq!(doc.matches("<style data-nve-base").count(), 1, "{doc}");
-        assert!(doc.contains("data-nve-hashes=\"abc,d&quot;e\""), "{doc}");
+        assert_eq!(doc.matches("<style data-nv-ssr").count(), 1, "{doc}");
+        assert_eq!(doc.matches("<style data-nv-base").count(), 1, "{doc}");
+        assert!(doc.contains("data-nv-hashes=\"abc,d&quot;e\""), "{doc}");
         // Only the two real closers survive: every payload `</style` is escaped as `<\/`, so
         // the `<script>` text stays inert CSS.
         assert!(!doc.contains("</StYlE>"), "{doc}");
@@ -444,22 +444,22 @@ fn ssg_style_payloads_escape_breakouts_and_always_emit_one_ssr_anchor() {
     }
 
     // Shell already carrying both style tags: never duplicated.
-    let pre = "<html><head><style data-nve-base>x</style><style data-nve-ssr data-nve-hashes=\"\"></style></head><body><div id=\"app\"></div></body></html>";
+    let pre = "<html><head><style data-nv-base>x</style><style data-nv-ssr data-nv-hashes=\"\"></style></head><body><div id=\"app\"></div></body></html>";
     let out = inject_ssg_with_scripts_into_shell_html(pre, "app", &hostile_ssr("y{}"), "");
-    assert_eq!(out.matches("<style data-nve-ssr").count(), 1);
-    assert_eq!(out.matches("<style data-nve-base").count(), 1);
+    assert_eq!(out.matches("<style data-nv-ssr").count(), 1);
+    assert_eq!(out.matches("<style data-nv-base").count(), 1);
 
     // Standalone document: anchor present even when the store produced no structural CSS.
     let empty = NodeStore::new();
     let doc = web.render_ssg_app_document(&empty, &WebSsgDocumentOptions::default());
     assert_eq!(
-        doc.matches("<style data-nve-ssr data-nve-hashes=\"")
+        doc.matches("<style data-nv-ssr data-nv-hashes=\"")
             .count(),
         1,
         "{doc}"
     );
     let doc = web.render_ssg_app_document(&store, &WebSsgDocumentOptions::default());
-    assert_eq!(doc.matches("<style data-nve-ssr").count(), 1);
+    assert_eq!(doc.matches("<style data-nv-ssr").count(), 1);
     assert!(
         doc.contains("<div id=\"app\">") && doc.contains("P='app',V='1'"),
         "{doc}"
@@ -472,37 +472,37 @@ fn render_ssg_app_document_emits_generic_standalone_cold_ssg_with_instant_restor
     let doc = web.render_ssg_app_document(
         &store,
         &WebSsgDocumentOptions {
-            title: "Custom NVE App".into(),
+            title: "Custom NV App".into(),
             app_slug: "custom-app".into(),
             schema_version: 4,
-            mount_id: "nve-root".into(),
-            description: Some("Generic NVE SSG document".into()),
+            mount_id: "nv-root".into(),
+            description: Some("Generic NV SSG document".into()),
             canonical_url: Some("https://example.test/a?b=1&c=\"2\"".into()),
             body_scripts: Some("<script type=\"module\" src=\"/app.js\"></script>".into()),
             ..Default::default()
         },
     );
     assert!(doc.starts_with("<!doctype html>"));
-    assert!(doc.contains("<title>Custom NVE App</title>"));
-    assert!(doc.contains("<meta property=\"og:title\" content=\"Custom NVE App\">"));
+    assert!(doc.contains("<title>Custom NV App</title>"));
+    assert!(doc.contains("<meta property=\"og:title\" content=\"Custom NV App\">"));
     assert!(
-        doc.contains("<meta property=\"og:description\" content=\"Generic NVE SSG document\">")
+        doc.contains("<meta property=\"og:description\" content=\"Generic NV SSG document\">")
     );
     assert!(doc.contains(
         "<link rel=\"canonical\" href=\"https://example.test/a?b=1&amp;c=&quot;2&quot;\">"
     ));
     assert!(doc.contains("<meta property=\"og:url\""));
     assert!(!doc.contains("og:image"));
-    assert!(doc.contains("<style data-nve-base>"));
-    assert!(doc.contains("<style data-nve-ssr data-nve-hashes=\""));
-    assert!(doc.contains("<div id=\"nve-root\"><div data-nve-id=\"1\" data-nve-ssr-hash=\""));
+    assert!(doc.contains("<style data-nv-base>"));
+    assert!(doc.contains("<style data-nv-ssr data-nv-hashes=\""));
+    assert!(doc.contains("<div id=\"nv-root\"><div data-nv-id=\"1\" data-nv-ssr-hash=\""));
     assert!(doc.contains("Aether · Studio ⚡"));
-    assert!(doc.contains("<script data-nve-snapshot-boot>"));
-    assert!(doc.contains("getElementById('nve-root')"));
+    assert!(doc.contains("<script data-nv-snapshot-boot>"));
+    assert!(doc.contains("getElementById('nv-root')"));
     assert!(doc.contains("P='custom-app',V='4'"));
-    assert!(doc.contains(".replay??={})['nve-root']="));
-    let root_end = doc.find("</div>\n<script data-nve-snapshot-boot>").unwrap();
-    let replay_pos = doc.find("<script data-nve-replay>").unwrap();
+    assert!(doc.contains(".replay??={})['nv-root']="));
+    let root_end = doc.find("</div>\n<script data-nv-snapshot-boot>").unwrap();
+    let replay_pos = doc.find("<script data-nv-replay>").unwrap();
     let app_js_pos = doc
         .find("<script type=\"module\" src=\"/app.js\"></script>")
         .unwrap();
@@ -511,7 +511,7 @@ fn render_ssg_app_document_emits_generic_standalone_cold_ssg_with_instant_restor
 
 #[test]
 fn pointer_events_emits_css_for_none_and_auto_and_omits_unset() {
-    use nve_tables::tables::{Interaction, PointerEvents};
+    use nativeview_tables::tables::{Interaction, PointerEvents};
 
     let mut web = web();
     let mut store = NodeStore::new();
@@ -528,9 +528,9 @@ fn pointer_events_emits_css_for_none_and_auto_and_omits_unset() {
     let mut css_none = String::new();
     let mut css_auto = String::new();
     let mut css_unset = String::new();
-    nve_backend_web::write_store_node_css(&store, nid(2), false, &mut css_none);
-    nve_backend_web::write_store_node_css(&store, nid(3), false, &mut css_auto);
-    nve_backend_web::write_store_node_css(&store, nid(4), false, &mut css_unset);
+    nativeview_backend_web::write_store_node_css(&store, nid(2), false, &mut css_none);
+    nativeview_backend_web::write_store_node_css(&store, nid(3), false, &mut css_auto);
+    nativeview_backend_web::write_store_node_css(&store, nid(4), false, &mut css_unset);
 
     assert!(
         css_none.contains("pointer-events:none;"),

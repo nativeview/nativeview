@@ -1,6 +1,6 @@
 /**
- * Bounds-checked little-endian `BinReader` / `BinWriter` plus the compact tagged `NveBinValue`
- * format (byte-identical to Rust `nve_abi::encode_bin_value`).
+ * Bounds-checked little-endian `BinReader` / `BinWriter` plus the compact tagged `NvBinValue`
+ * format (byte-identical to Rust `nativeview_abi::encode_bin_value`).
  *
  * Wire layout (little-endian): Null `[0]` | Bool `[1, 0|1]` | I64 `[2, i64]` | F64 `[3, f64]` |
  * Str `[4, len u32, utf8]` | Bytes `[5, len u32, raw]` | Array `[6, payload u32, count u32, ...]` |
@@ -13,11 +13,11 @@
 import { Key64, TWO32 } from './key64.ts';
 import { UTF8_DECODER, isValidUtf8, requireWellFormed } from './utf8.ts';
 
-/** `NveBinValue` tag (Rust `nve_abi::NveValueTag`). */
+/** `NvBinValue` tag (Rust `nativeview_abi::NvValueTag`). */
 export const BinTag = { Null: 0, Bool: 1, I64: 2, F64: 3, Str: 4, Bytes: 5, Array: 6, Map: 7 } as const;
 export type BinTag = (typeof BinTag)[keyof typeof BinTag];
 
-/** Maximum container nesting depth (Rust `NVE_BIN_VALUE_MAX_DEPTH`). */
+/** Maximum container nesting depth (Rust `NV_BIN_VALUE_MAX_DEPTH`). */
 export const BIN_VALUE_MAX_DEPTH = 64;
 
 export type BinErrorKind =
@@ -132,7 +132,7 @@ export class BinReader {
     }
   }
 
-  // ---- tagged NveBinValue ------------------------------------------------------------------
+  // ---- tagged NvBinValue ------------------------------------------------------------------
 
   peekTag(): BinTag {
     if (this.pos >= this.limit) throw this.truncated(1);
@@ -262,7 +262,7 @@ export class BinReader {
   }
 
   /**
-   * Throws unless `bytes` holds exactly one valid `NveBinValue`.
+   * Throws unless `bytes` holds exactly one valid `NvBinValue`.
    * Returns the value's maximum container nesting depth (`0` for scalars).
    */
   static validate(bytes: Uint8Array): number {
@@ -471,7 +471,7 @@ export class BinWriter {
     this.len += b.length;
   }
 
-  // ---- tagged NveBinValue ------------------------------------------------------------------
+  // ---- tagged NvBinValue ------------------------------------------------------------------
 
   writeNull(): void {
     this.u8(BinTag.Null);

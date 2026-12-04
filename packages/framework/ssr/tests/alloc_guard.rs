@@ -1,15 +1,15 @@
-//! Heap-allocation guard verifying bounded allocation budgets on `nve-ssr` hot helpers
+//! Heap-allocation guard verifying bounded allocation budgets on `nativeview-ssr` hot helpers
 //! (`generate_csp_nonce` and `SsrLocalPool` metadata accessors) and on streamed slot deltas
 //! (`SsrStyleTracker` cost independent of how many rules were already sent).
 
 
-use nve_backend_web::WebBackend;
-use nve_tables::tables::Visual;
-use nve_ssr::{generate_csp_nonce, SsrPageOptions, StreamPlan};
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_backend_web::WebBackend;
+use nativeview_tables::tables::Visual;
+use nativeview_ssr::{generate_csp_nonce, SsrPageOptions, StreamPlan};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 fn rgb(i: u32) -> Rgba {
     Rgba::rgb((i % 251) as u8, (i / 251 % 251) as u8, 7)
@@ -56,7 +56,7 @@ fn delta_allocations_after(prior: u32) -> usize {
 
 #[test]
 fn counting_alloc_isolates_current_thread_and_observes_allocations() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

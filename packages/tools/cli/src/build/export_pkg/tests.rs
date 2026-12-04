@@ -1,12 +1,12 @@
 //! Unit tests for thin `web-pkg`, `rn-pkg`, `nitro-ui-pkg` builders, dynamic iOS `.framework`
-//! XCFramework commands, `nve build --kit rn|nitro-ui`, platform selection, safety guards, and
+//! XCFramework commands, `nv build --kit rn|nitro-ui`, platform selection, safety guards, and
 //! generated manifest validity (`package.json`, `.podspec`, `Package.swift`, `build.gradle`, `nitro.json`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nve_cli::manifest::NveManifest;
-use nve_codegen::{IosFrameworkPlistMeta, emit_ios_framework_info_plist};
+use nativeview_cli::manifest::NvManifest;
+use nativeview_codegen::{IosFrameworkPlistMeta, emit_ios_framework_info_plist};
 use serde_json::{Value, json};
 
 use super::manifests::{
@@ -77,10 +77,10 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     .expect("web-pkg dry-run");
     assert!(web_plan.contains("Export Package Plan (web-pkg)"));
     assert!(web_plan.contains("@nativeview/embed-card@0.1.0"));
-    assert!(web_plan.contains("@nve/web (peerDependency)"));
+    assert!(web_plan.contains("@nativeview/web (peerDependency)"));
     assert!(web_plan.contains("views:    EmbedCard"));
     assert!(web_plan.contains("wasm-bindgen --target web --out-name embed_card_web"));
-    assert!(!web_plan.contains("vendor/nve-host"), "web-pkg must not vendor host-ts");
+    assert!(!web_plan.contains("vendor/nv-host"), "web-pkg must not vendor host-ts");
 
     let rn_plan = run_build_command(
         AppBuildOptions {
@@ -98,15 +98,15 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("rn-pkg dry-run");
-    assert!(rn_plan.contains("rn-pkg (React Native Fabric, peer @nve/react-native"));
+    assert!(rn_plan.contains("rn-pkg (React Native Fabric, peer @nativeview/react-native"));
     assert!(rn_plan.contains("src/<Name>NativeComponent.ts"));
-    assert!(rn_plan.contains("NveEmbedCard.podspec (depends on NveReactNative)"));
-    assert!(!rn_plan.contains("NveExportAnchor"), "rn-pkg must not emit dead NveExportAnchor");
+    assert!(rn_plan.contains("NvEmbedCard.podspec (depends on NativeViewReactNative)"));
+    assert!(!rn_plan.contains("NvExportAnchor"), "rn-pkg must not emit dead NvExportAnchor");
     assert!(rn_plan.contains("--crate-type cdylib"));
-    assert!(rn_plan.contains("-Wl,-install_name,@rpath/NveEmbedCardCore.framework/NveEmbedCardCore"));
-    assert!(rn_plan.contains("NveEmbedCardCore.xcframework"));
+    assert!(rn_plan.contains("-Wl,-install_name,@rpath/NvEmbedCardCore.framework/NvEmbedCardCore"));
+    assert!(rn_plan.contains("NvEmbedCardCore.xcframework"));
     assert!(rn_plan.contains("libembed_card.so"));
-    assert!(!rn_plan.contains("libnve_android_shell.so,libembed_card.so"));
+    assert!(!rn_plan.contains("libnv_android_shell.so,libembed_card.so"));
     assert!(!rn_plan.contains("xcf-bridge"), "must use dynamic .framework, not staticlib bridge");
 
     let nitro_plan = run_build_command(
@@ -125,7 +125,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("nitro-ui-pkg dry-run");
-    assert!(nitro_plan.contains("nitro-ui-pkg (margelo/nitro-ui bare, peer @nve/nitro-ui"));
+    assert!(nitro_plan.contains("nitro-ui-pkg (margelo/nitro-ui bare, peer @nativeview/nitro-ui"));
     assert!(nitro_plan.contains("Package.swift (depends on ../app-nvehost)"));
     assert!(nitro_plan.contains("nitro.json (environment: bare)"));
     assert!(nitro_plan.contains("android/src/main/java/com/margelo/nitro/"));
@@ -135,7 +135,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(nitro_plan.contains("aarch64-apple-ios"));
     assert!(nitro_plan.contains("strip=debuginfo"), "release mobile cdylib builds must strip debuginfo");
 
-    // Reject `nve run` on export package targets and `--platforms` on `web-pkg`.
+    // Reject `nv run` on export package targets and `--platforms` on `web-pkg`.
     let run_err = run_run_command(
         AppRunOptions {
             app_path: Some(card_dir.clone()),
@@ -156,8 +156,8 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         },
         &root,
     )
-    .expect_err("nve run must reject web-pkg");
-    assert!(run_err.contains("use `nve build --target web-pkg`"));
+    .expect_err("nv run must reject web-pkg");
+    assert!(run_err.contains("use `nv build --target web-pkg`"));
 
     let plat_err = run_build_command(
         AppBuildOptions {
@@ -185,7 +185,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         None,
     )
     .expect("resolve embed-card");
-    let manifest = NveManifest::load_for_dir(&app.manifest_dir).expect("load embed-card nve.toml");
+    let manifest = NvManifest::load_for_dir(&app.manifest_dir).expect("load embed-card nativeview.toml");
     let ctx = ExportContext::resolve(&app, &manifest).expect("resolve export context");
 
     // Safety guard refuses dangerous `--out` targets.
@@ -197,28 +197,28 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         );
     }
 
-    // 1. Thin `web-pkg` manifests (peer `@nve/web`, zero vendor dir)
+    // 1. Thin `web-pkg` manifests (peer `@nativeview/web`, zero vendor dir)
     let web_pkg_json: Value =
         serde_json::from_str(&emit_web_pkg_package_json(&ctx).unwrap()).expect("web package.json");
     assert_eq!(web_pkg_json["name"], "@nativeview/embed-card");
     assert_eq!(web_pkg_json["type"], "module");
     assert!(web_pkg_json.get("imports").is_none());
     assert!(web_pkg_json.get("dependencies").is_none());
-    assert_eq!(web_pkg_json["peerDependencies"]["@nve/web"], ">=0.1.0");
+    assert_eq!(web_pkg_json["peerDependencies"]["@nativeview/web"], ">=0.1.0");
     assert_eq!(web_pkg_json["peerDependencies"]["react"], ">=19.0.0");
     assert_eq!(web_pkg_json["files"], json!(["src", "pkg"]));
     let web_tsc: Value =
         serde_json::from_str(&emit_web_pkg_tsconfig_json().unwrap()).expect("web tsconfig");
     assert_eq!(web_tsc["compilerOptions"]["moduleResolution"], "Bundler");
     let web_idx = emit_web_pkg_index_ts(&ctx.spec).unwrap();
-    assert!(web_idx.contains("./nve-embed-card.generated.js"));
+    assert!(web_idx.contains("./nv-embed-card.generated.js"));
     assert!(web_idx.contains("export { EmbedCard } from './EmbedCard.generated';"));
     assert!(!web_idx.contains(".tsx"));
 
-    // 2. Thin `rn-pkg` manifests (peer `@nve/react-native`, pod `NveReactNative`, `:nve_react-native`)
+    // 2. Thin `rn-pkg` manifests (peer `@nativeview/react-native`, pod `NativeViewReactNative`, `:nativeview_react-native`)
     let rn_pkg_json: Value =
         serde_json::from_str(&emit_rn_pkg_package_json(&ctx).unwrap()).expect("rn package.json");
-    assert_eq!(rn_pkg_json["peerDependencies"]["@nve/react-native"], ">=0.1.0");
+    assert_eq!(rn_pkg_json["peerDependencies"]["@nativeview/react-native"], ">=0.1.0");
     assert_eq!(rn_pkg_json["peerDependencies"]["react"], ">=19.0.0");
     assert_eq!(rn_pkg_json["peerDependencies"]["react-native"], ">=0.87.0");
     assert_eq!(rn_pkg_json["codegenConfig"]["name"], "EmbedCardSpec");
@@ -228,19 +228,19 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         rn_pkg_json["codegenConfig"]["ios"]["componentProvider"]["EmbedCard"],
         "EmbedCardComponentView"
     );
-    assert_eq!(rn_pkg_json["codegenConfig"]["android"]["javaPackageName"], "dev.nve.embed_card");
+    assert_eq!(rn_pkg_json["codegenConfig"]["android"]["javaPackageName"], "io.github.nativeview.embed_card");
 
     let podspec = emit_rn_podspec(&ctx, &manifest).unwrap();
-    assert!(podspec.contains("s.name         = \"NveEmbedCard\""));
+    assert!(podspec.contains("s.name         = \"NvEmbedCard\""));
     assert!(podspec.contains("s.platforms    = { :ios => \"15.1\" }"));
-    assert!(podspec.contains("s.dependency \"NveReactNative\""));
+    assert!(podspec.contains("s.dependency \"NativeViewReactNative\""));
     assert!(podspec.contains("s.source_files = \"ios/*.{h,mm}\""));
-    assert!(podspec.contains("s.vendored_frameworks = \"ios/NveEmbedCardCore.xcframework\""));
-    assert!(!podspec.contains("ios/nve-host"), "rn-pkg podspec must not vendor shared host");
-    assert!(podspec.contains("NVE_WITH_RN_FABRIC=1"));
+    assert!(podspec.contains("s.vendored_frameworks = \"ios/NvEmbedCardCore.xcframework\""));
+    assert!(!podspec.contains("ios/nv-host"), "rn-pkg podspec must not vendor shared host");
+    assert!(podspec.contains("NV_WITH_RN_FABRIC=1"));
     assert!(podspec.contains("install_modules_dependencies(s)"));
 
-    let explicit_manifest = NveManifest::parse_toml("[apple]\nmin_ios = \"16.4\"\n").unwrap();
+    let explicit_manifest = NvManifest::parse_toml("[apple]\nmin_ios = \"16.4\"\n").unwrap();
     assert!(
         emit_rn_podspec(&ctx, &explicit_manifest)
             .unwrap()
@@ -248,7 +248,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     );
     assert_eq!(manifest.apple.resolved_nitro_min_ios(), "16.0");
     assert_eq!(explicit_manifest.apple.resolved_nitro_min_ios(), "16.0");
-    let lower_ios_manifest = NveManifest::parse_toml("[apple]\nmin_ios = \"15.1\"\n").unwrap();
+    let lower_ios_manifest = NvManifest::parse_toml("[apple]\nmin_ios = \"15.1\"\n").unwrap();
     assert_eq!(lower_ios_manifest.apple.resolved_nitro_min_ios(), "15.1");
     assert_ne!(
         super::native_libs::ios_xcf_target_dir(&root.join("target"), "15.1"),
@@ -258,8 +258,8 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
 
     let rn_gradle = emit_rn_android_build_gradle(&ctx, &manifest).unwrap();
     assert!(rn_gradle.contains("apply plugin: \"com.facebook.react\""));
-    assert!(rn_gradle.contains("namespace \"dev.nve.embed_card\""));
-    assert!(rn_gradle.contains("implementation project(\":nve_react-native\")"));
+    assert!(rn_gradle.contains("namespace \"io.github.nativeview.embed_card\""));
+    assert!(rn_gradle.contains("implementation project(\":nativeview_react-native\")"));
     assert!(rn_gradle.contains("com.facebook.react:react-android"));
     assert!(!rn_gradle.contains("compose"), "rn-pkg must have zero Jetpack Compose");
     let rn_idx = emit_rn_pkg_index_ts(&ctx.spec).unwrap();
@@ -270,7 +270,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n"
     );
 
-    // 3. Thin `nitro-ui-pkg` manifests (peer `@nve/nitro-ui`, sibling `../app-nvehost`)
+    // 3. Thin `nitro-ui-pkg` manifests (peer `@nativeview/nitro-ui`, sibling `../app-nvehost`)
     let nitro_pkg_json: Value = serde_json::from_str(&emit_nitro_pkg_package_json(&ctx).unwrap())
         .expect("nitro package.json");
     assert_eq!(nitro_pkg_json["exports"]["."], "./src/index.ts");
@@ -279,48 +279,48 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "./nitrogen/generated/shared/javascript/*.cjs"
     );
     assert!(nitro_pkg_json.get("dependencies").is_none());
-    assert_eq!(nitro_pkg_json["peerDependencies"]["@nve/nitro-ui"], ">=0.1.0");
+    assert_eq!(nitro_pkg_json["peerDependencies"]["@nativeview/nitro-ui"], ">=0.1.0");
     assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-core"], ">=1.0.0-alpha.0");
     assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-ui-renderer"], ">=0.3.0");
     assert_eq!(nitro_pkg_json["peerDependencies"]["react"], ">=19");
 
     let pkg_swift = emit_nitro_package_swift(&ctx, &manifest).unwrap();
     assert!(pkg_swift.contains("// swift-tools-version: 6.4"));
-    assert!(pkg_swift.contains("let name = \"NveEmbedCard\""));
+    assert!(pkg_swift.contains("let name = \"NvEmbedCard\""));
     assert!(pkg_swift.contains("platforms: [.iOS(.v16)]"), "NitroUIApp requires iOS <= 16");
     assert!(pkg_swift.contains(".package(path: \"../app-nvehost\")"));
-    assert!(pkg_swift.contains(".product(name: \"NveHost\", package: \"app-nvehost\")"));
-    assert!(pkg_swift.contains(".product(name: \"NveAppleHost\", package: \"app-nvehost\")"));
+    assert!(pkg_swift.contains(".product(name: \"NativeViewHost\", package: \"app-nvehost\")"));
+    assert!(pkg_swift.contains(".product(name: \"NativeViewAppleHost\", package: \"app-nvehost\")"));
     assert!(pkg_swift.contains("path: \"ios/\\(name)Core.xcframework\""));
     assert!(pkg_swift.contains("name: \"\\(name)Anchor\""));
     assert!(pkg_swift.contains("path: \"ios/anchor\""));
-    assert!(!pkg_swift.contains("ios/nve-host"), "nitro-ui-pkg must not vendor NveHost/NveAppleHost");
-    assert!(!pkg_swift.contains("NVE_WITH_RN_FABRIC"), "nitro-ui-pkg must use plain UIView mode");
+    assert!(!pkg_swift.contains("ios/nv-host"), "nitro-ui-pkg must not vendor NativeViewHost/NativeViewAppleHost");
+    assert!(!pkg_swift.contains("NV_WITH_RN_FABRIC"), "nitro-ui-pkg must use plain UIView mode");
 
     let anchor_h = emit_apple_export_anchor_h(&ctx).unwrap();
     let anchor_m = emit_apple_export_anchor_m(&ctx).unwrap();
-    assert!(anchor_h.contains("nve_export_interface_embed_card(void)"));
+    assert!(anchor_h.contains("nv_export_interface_embed_card(void)"));
     assert!(anchor_m.contains(
-        "dlopen(\"@rpath/NveEmbedCardCore.framework/NveEmbedCardCore\", RTLD_NOW | RTLD_LOCAL)"
+        "dlopen(\"@rpath/NvEmbedCardCore.framework/NvEmbedCardCore\", RTLD_NOW | RTLD_LOCAL)"
     ));
-    assert!(anchor_m.contains("dlsym(handle, \"nve_get_interface\")"));
+    assert!(anchor_m.contains("dlsym(handle, \"nv_get_interface\")"));
     assert!(!anchor_m.contains("extern const void"), "anchor must use dlopen/dlsym, not bare extern");
     assert!(
-        !anchor_m.contains("nve_runtime_get_interface"),
+        !anchor_m.contains("nv_runtime_get_interface"),
         "component anchor must not anchor runtime symbol"
     );
 
     let plist = emit_ios_framework_info_plist(&IosFrameworkPlistMeta {
-        framework_name: "NveEmbedCardCore",
-        bundle_id: "dev.nve.export.NveEmbedCard",
+        framework_name: "NvEmbedCardCore",
+        bundle_id: "io.github.nativeview.export.NvEmbedCard",
         version: "0.1.0",
         min_ios: "15.1",
         platform_name: "iPhoneSimulator",
     })
     .unwrap();
     assert!(plist.contains("<string>FMWK</string>"));
-    assert!(plist.contains("<string>NveEmbedCardCore</string>"));
-    assert!(plist.contains("<string>dev.nve.export.NveEmbedCard</string>"));
+    assert!(plist.contains("<string>NvEmbedCardCore</string>"));
+    assert!(plist.contains("<string>io.github.nativeview.export.NvEmbedCard</string>"));
     assert!(plist.contains("<string>15.1</string>"));
     assert!(plist.contains("<string>iPhoneSimulator</string>"));
 
@@ -333,17 +333,17 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(emit_nitro_pkg_index_ts(&ctx.spec).unwrap().contains("export * from './EmbedCard';"));
 
     let direct_nitro_json =
-        nve_codegen::emit_nitro_json_with_module_name(&ctx.spec, Some(&ctx.ios_module_name));
+        nativeview_codegen::emit_nitro_json_with_module_name(&ctx.spec, Some(&ctx.ios_module_name));
     let parsed_nitro: Value =
         serde_json::from_str(&direct_nitro_json.content).expect("valid direct nitro.json");
     assert_eq!(parsed_nitro["environment"], "bare");
-    assert_eq!(parsed_nitro["apple"]["moduleName"], "NveEmbedCard");
-    assert_eq!(parsed_nitro["android"]["cxxLibName"], "NveEmbedCard");
-    assert_eq!(parsed_nitro["android"]["namespace"], json!(["dev", "nve", "embed_card"]));
+    assert_eq!(parsed_nitro["apple"]["moduleName"], "NvEmbedCard");
+    assert_eq!(parsed_nitro["android"]["cxxLibName"], "NvEmbedCard");
+    assert_eq!(parsed_nitro["android"]["namespace"], json!(["io", "github", "nativeview", "embed_card"]));
     assert!(parsed_nitro.get("autolinking").is_none());
 
     // 4. Live `--platforms none` thin staging check for rn-pkg & nitro-ui-pkg (ZERO vendoring!).
-    let tmp = std::env::temp_dir().join(format!("nve-export-pkg-test-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("nv-export-pkg-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let rn_out = tmp.join("rn-pkg");
     let nitro_out = tmp.join("nitro-ui-pkg");
@@ -370,48 +370,48 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     let rn_mm = fs::read_to_string(rn_out.join("ios/EmbedCardComponentView.generated.mm"))
         .expect("EmbedCardComponentView.generated.mm");
     assert!(rn_mm.contains(
-        "dlopen(\"@rpath/NveEmbedCardCore.framework/NveEmbedCardCore\", RTLD_NOW | RTLD_LOCAL)"
+        "dlopen(\"@rpath/NvEmbedCardCore.framework/NvEmbedCardCore\", RTLD_NOW | RTLD_LOCAL)"
     ));
-    assert!(!rn_out.join("ios/NveExportAnchor.h").exists(), "rn-pkg must not emit dead NveExportAnchor.h");
-    assert!(!rn_out.join("ios/NveExportAnchor.m").exists(), "rn-pkg must not emit dead NveExportAnchor.m");
-    assert!(!rn_out.join("ios/nve-host").exists(), "rn-pkg must not vendor ios/nve-host");
-    assert!(rn_out.join("NveEmbedCard.podspec").is_file());
+    assert!(!rn_out.join("ios/NvExportAnchor.h").exists(), "rn-pkg must not emit dead NvExportAnchor.h");
+    assert!(!rn_out.join("ios/NvExportAnchor.m").exists(), "rn-pkg must not emit dead NvExportAnchor.m");
+    assert!(!rn_out.join("ios/nv-host").exists(), "rn-pkg must not vendor ios/nv-host");
+    assert!(rn_out.join("NvEmbedCard.podspec").is_file());
     assert!(
         rn_out
-            .join("android/src/main/java/dev/nve/embed_card/EmbedCardViewManager.generated.kt")
+            .join("android/src/main/java/io/github/nativeview/embed_card/EmbedCardViewManager.generated.kt")
             .is_file()
     );
     assert!(
         rn_out
-            .join("android/src/main/java/dev/nve/embed_card/EmbedCardReactPackage.generated.kt")
+            .join("android/src/main/java/io/github/nativeview/embed_card/EmbedCardReactPackage.generated.kt")
             .is_file()
     );
     assert!(
-        !rn_out.join("android/src/main/java/dev/nve/android/NveAndroidViewSurface.java").exists(),
-        "rn-pkg must not vendor NveAndroidViewSurface"
+        !rn_out.join("android/src/main/java/io/github/nativeview/android/NvAndroidViewSurface.java").exists(),
+        "rn-pkg must not vendor NvAndroidViewSurface"
     );
 
     assert!(nitro_out.join("src/specs/NativeEmbedCard.nitro.ts").is_file());
     assert!(nitro_out.join("ios/HybridNativeEmbedCard.swift").is_file());
-    assert!(nitro_out.join("ios/anchor/include/NveExportAnchor.h").is_file());
-    assert!(nitro_out.join("ios/anchor/NveExportAnchor.m").is_file());
-    assert!(!nitro_out.join("ios/nve-host").exists(), "nitro-ui-pkg must not vendor ios/nve-host");
+    assert!(nitro_out.join("ios/anchor/include/NvExportAnchor.h").is_file());
+    assert!(nitro_out.join("ios/anchor/NvExportAnchor.m").is_file());
+    assert!(!nitro_out.join("ios/nv-host").exists(), "nitro-ui-pkg must not vendor ios/nv-host");
     assert!(nitro_out.join("Package.swift").is_file());
     assert!(nitro_out.join("nitro.json").is_file());
     assert!(nitro_out.join("android/build.gradle").is_file());
     assert!(
         nitro_out
-            .join("android/src/main/java/com/margelo/nitro/dev/nve/embed_card/HybridNativeEmbedCard.kt")
+            .join("android/src/main/java/com/margelo/nitro/io/github/nativeview/embed_card/HybridNativeEmbedCard.kt")
             .is_file()
     );
     assert!(
         !nitro_out
-            .join("android/src/main/java/dev/nve/android/NveAndroidViewSurface.java")
+            .join("android/src/main/java/io/github/nativeview/android/NvAndroidViewSurface.java")
             .exists(),
-        "nitro-ui-pkg must not vendor NveAndroidViewSurface"
+        "nitro-ui-pkg must not vendor NvAndroidViewSurface"
     );
 
-    // 5. `nve build --kit rn|nitro-ui` dry-run plans & conflict validation.
+    // 5. `nv build --kit rn|nitro-ui` dry-run plans & conflict validation.
     let rn_kit_plan = run_build_command(
         AppBuildOptions {
             app_path: None,
@@ -428,12 +428,12 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("rn kit dry-run");
-    assert!(rn_kit_plan.contains("Host Kit Runtime Plan (rn, @nve/react-native)"));
-    assert!(rn_kit_plan.contains("android/nve-host/java"));
-    assert!(rn_kit_plan.contains("NveRuntime.xcframework"));
-    assert!(rn_kit_plan.contains("-Wl,-install_name,@rpath/NveRuntime.framework/NveRuntime"));
-    assert!(rn_kit_plan.contains("libnve_android_shell.so") && rn_kit_plan.contains("libnve_image.so"));
-    assert!(rn_kit_plan.contains("-DNVE_IMAGE_CACHE_PREBUILT_LIB=") && rn_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnve_image.so"));
+    assert!(rn_kit_plan.contains("Host Kit Runtime Plan (rn, @nativeview/react-native)"));
+    assert!(rn_kit_plan.contains("android/nv-host/java"));
+    assert!(rn_kit_plan.contains("NvRuntime.xcframework"));
+    assert!(rn_kit_plan.contains("-Wl,-install_name,@rpath/NvRuntime.framework/NvRuntime"));
+    assert!(rn_kit_plan.contains("libnv_android_shell.so") && rn_kit_plan.contains("libnativeview_image.so"));
+    assert!(rn_kit_plan.contains("-DNV_IMAGE_CACHE_PREBUILT_LIB=") && rn_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnativeview_image.so"));
 
     let nitro_kit_plan = run_build_command(
         AppBuildOptions {
@@ -451,20 +451,20 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("nitro-ui kit dry-run");
-    assert!(nitro_kit_plan.contains("Host Kit Runtime Plan (nitro-ui, @nve/nitro-ui)"));
+    assert!(nitro_kit_plan.contains("Host Kit Runtime Plan (nitro-ui, @nativeview/nitro-ui)"));
     assert!(nitro_kit_plan.contains("host-swift"));
-    assert!(nitro_kit_plan.contains("android/nve-host/java"));
-    assert!(nitro_kit_plan.contains("NveRuntime.xcframework"));
-    assert!(nitro_kit_plan.contains("libnve_android_shell.so") && nitro_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnve_image.so"));
+    assert!(nitro_kit_plan.contains("android/nv-host/java"));
+    assert!(nitro_kit_plan.contains("NvRuntime.xcframework"));
+    assert!(nitro_kit_plan.contains("libnv_android_shell.so") && nitro_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnativeview_image.so"));
 
-    // Checked-in `@nve/nitro-ui` kit manifest invariants (must match `../app-nvehost` + bare autolinking).
+    // Checked-in `@nativeview/nitro-ui` kit manifest invariants (must match `../app-nvehost` + bare autolinking).
     let kit_nitro: Value = serde_json::from_str(
         &fs::read_to_string(root.join("hosts/nitro-ui-kit/nitro.json")).expect("read kit nitro.json"),
     )
     .expect("valid kit nitro.json");
     assert_eq!(kit_nitro["environment"], "bare");
-    assert_eq!(kit_nitro["apple"]["moduleName"], "NveHost");
-    assert_eq!(kit_nitro["android"]["cxxLibName"], "NveHost");
+    assert_eq!(kit_nitro["apple"]["moduleName"], "NativeViewHost");
+    assert_eq!(kit_nitro["android"]["cxxLibName"], "NativeViewHost");
     let kit_pkg: Value = serde_json::from_str(
         &fs::read_to_string(root.join("hosts/nitro-ui-kit/package.json")).expect("read kit package.json"),
     )
@@ -492,17 +492,17 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("nitro-ui kit --platforms none staging succeeds");
-    assert!(kit_stage_out.join("ios/nve-host/public-headers/module.modulemap").is_file());
-    assert!(kit_stage_out.join("ios/nve-host/public-headers/NveAppleHost.h").is_file());
-    assert!(kit_stage_out.join("ios/nve-host/public-headers/nve/host/api.h").is_file());
+    assert!(kit_stage_out.join("ios/nv-host/public-headers/module.modulemap").is_file());
+    assert!(kit_stage_out.join("ios/nv-host/public-headers/NativeViewAppleHost.h").is_file());
+    assert!(kit_stage_out.join("ios/nv-host/public-headers/nv/host/api.h").is_file());
     assert!(
         kit_stage_out
-            .join("ios/nve-host/public-headers/nve/generated/nve_runtime_abi.generated.h")
+            .join("ios/nv-host/public-headers/nv/generated/nv_runtime_abi.generated.h")
             .is_file()
     );
     assert!(
         kit_stage_out
-            .join("android/nve-host/java/dev/nve/android/NveAndroidViewSurface.java")
+            .join("android/nv-host/java/io/github/nativeview/android/NvAndroidViewSurface.java")
             .is_file()
     );
 
@@ -527,15 +527,15 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     );
 
     // 6. Multi-view RN index.ts avoids TS2308 collisions on NativeProps/Commands/shared types.
-    let multi_spec = nve_codegen::parse_hybrid_rust_spec(
+    let multi_spec = nativeview_codegen::parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_spec(namespace = "com.acme.widgets")]
+#[nativeview_hybrid_spec(namespace = "com.acme.widgets")]
 pub mod widgets {
-    #[nve_hybrid_enum]
+    #[nv_hybrid_enum]
     #[repr(u32)]
     pub enum SharedTone { Cool = 0, Warm = 1 }
 
-    #[nve_hybrid_view(name = "SparkChart")]
+    #[nv_hybrid_view(name = "SparkChart")]
     pub trait SparkChartSpec {
         #[prop(default = SharedTone::Cool)]
         fn tone(&self) -> SharedTone;
@@ -544,7 +544,7 @@ pub mod widgets {
         fn clear(&self);
     }
 
-    #[nve_hybrid_view(name = "MetricTile")]
+    #[nv_hybrid_view(name = "MetricTile")]
     pub trait MetricTileSpec {
         #[prop(default = SharedTone::Warm)]
         fn tone(&self) -> SharedTone;
@@ -573,26 +573,26 @@ fn rn_kit_podspec_and_android_autolinking_contracts() {
     let root = cargo_env::find_workspace_root();
     let rn_kit = root.join("hosts/rn-kit");
 
-    let podspec = fs::read_to_string(rn_kit.join("NveReactNative.podspec")).expect("podspec");
+    let podspec = fs::read_to_string(rn_kit.join("NativeViewReactNative.podspec")).expect("podspec");
     assert!(
-        podspec.contains(r#"header_mappings_dir = "ios/nve-host/include""#),
-        "NveReactNative.podspec must expose nested C++ headers via header_mappings_dir"
+        podspec.contains(r#"header_mappings_dir = "ios/nv-host/include""#),
+        "NativeViewReactNative.podspec must expose nested C++ headers via header_mappings_dir"
     );
     assert!(
         !podspec.contains("hosts/rn-kit"),
-        "NveReactNative.podspec must not hardcode monorepo-relative hosts/rn-kit paths"
+        "NativeViewReactNative.podspec must not hardcode monorepo-relative hosts/rn-kit paths"
     );
     assert!(
-        !podspec.contains("NveRuntimeAnchor"),
-        "NveReactNative.podspec must not compile dead NveRuntimeAnchor"
+        !podspec.contains("NvRuntimeAnchor"),
+        "NativeViewReactNative.podspec must not compile dead NvRuntimeAnchor"
     );
-    assert!(!rn_kit.join("ios/NveRuntimeAnchor.h").exists());
-    assert!(!rn_kit.join("ios/NveRuntimeAnchor.m").exists());
+    assert!(!rn_kit.join("ios/NvRuntimeAnchor.h").exists());
+    assert!(!rn_kit.join("ios/NvRuntimeAnchor.m").exists());
 
     let rn_pkg_java = fs::read_to_string(
-        rn_kit.join("android/src/main/java/dev/nve/react_native/NveReactNativePackage.java"),
+        rn_kit.join("android/src/main/java/io/github/nativeview/react_native/NvReactNativePackage.java"),
     )
-    .expect("NveReactNativePackage.java for RN Android autolinking");
+    .expect("NvReactNativePackage.java for RN Android autolinking");
     assert!(rn_pkg_java.contains("extends BaseReactPackage"));
 
     let kit_gradle = fs::read_to_string(rn_kit.join("android/build.gradle")).expect("build.gradle");
@@ -601,12 +601,12 @@ fn rn_kit_podspec_and_android_autolinking_contracts() {
         "hosts/rn-kit/android/build.gradle must canonicalize projectDir for symlinked file: deps"
     );
     assert!(
-        kit_gradle.contains(r#"new File(nveKitAndroidDir, "nve-host/java")"#),
-        "hosts/rn-kit/android/build.gradle must prefer staged android/nve-host/java for non-symlinked installs"
+        kit_gradle.contains(r#"new File(nvKitAndroidDir, "nv-host/java")"#),
+        "hosts/rn-kit/android/build.gradle must prefer staged android/nv-host/java for non-symlinked installs"
     );
     assert!(kit_gradle.contains("com.facebook.react:react-android"));
 
-    let rn_kit_stage = std::env::temp_dir().join(format!("nve-rn-kit-stage-{}", std::process::id()));
+    let rn_kit_stage = std::env::temp_dir().join(format!("nv-rn-kit-stage-{}", std::process::id()));
     let _ = fs::remove_dir_all(&rn_kit_stage);
     run_build_command(
         AppBuildOptions {
@@ -626,19 +626,19 @@ fn rn_kit_podspec_and_android_autolinking_contracts() {
     .expect("rn kit --platforms none staging succeeds");
     assert!(
         rn_kit_stage
-            .join("android/nve-host/java/dev/nve/android/NveAndroidViewSurface.java")
+            .join("android/nv-host/java/io/github/nativeview/android/NvAndroidViewSurface.java")
             .is_file()
     );
     let _ = fs::remove_dir_all(&rn_kit_stage);
 
     let example = rn_kit.join("example");
-    assert!(example.join("ios/NveRnKitExample.xcodeproj/project.pbxproj").is_file());
-    assert!(example.join("ios/NveRnKitExample/AppDelegate.swift").is_file());
+    assert!(example.join("ios/NvRnKitExample.xcodeproj/project.pbxproj").is_file());
+    assert!(example.join("ios/NvRnKitExample/AppDelegate.swift").is_file());
     assert!(example.join("android/gradlew").is_file());
     assert!(example.join("android/gradle.properties").is_file());
     assert!(
         example
-            .join("android/app/src/main/java/dev/nve/rn_kit_example/MainApplication.kt")
+            .join("android/app/src/main/java/io/github/nativeview/rn_kit_example/MainApplication.kt")
             .is_file()
     );
     let tsconfig = fs::read_to_string(example.join("tsconfig.json")).expect("tsconfig.json");

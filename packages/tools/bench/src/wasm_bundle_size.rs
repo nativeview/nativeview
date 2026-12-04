@@ -295,7 +295,7 @@ mod tests {
     fn temp_pkg_dir(label: &str) -> PathBuf {
         let id = NEXT_TMP_ID.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "nve_bench_wasm_size_{label}_{}_{id}",
+            "nv_bench_wasm_size_{label}_{}_{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn missing_pkg_root_returns_empty_report_without_panicking() {
         let missing = std::env::temp_dir().join(format!(
-            "nve_bench_nonexistent_pkg_{}",
+            "nv_bench_nonexistent_pkg_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&missing);
@@ -341,28 +341,28 @@ mod tests {
         let root = temp_pkg_dir("aggregate");
         let ks_dir = root.join("kitchen-sink");
 
-        write_bytes(&ks_dir.join("nve_web_shell_bg.wasm"), 200_000);
-        write_bytes(&ks_dir.join("nve_web_shell_bg.wasm.gz"), 95_000);
-        write_bytes(&ks_dir.join("nve_web_shell_bg.wasm.br"), 80_000);
-        write_bytes(&ks_dir.join("nve_web_shell.js"), 12_000);
-        write_bytes(&ks_dir.join("nve_web_shell.js.gz"), 4_200);
-        write_bytes(&ks_dir.join("nve_web_shell.js.br"), 3_500);
+        write_bytes(&ks_dir.join("nativeview_web_shell_bg.wasm"), 200_000);
+        write_bytes(&ks_dir.join("nativeview_web_shell_bg.wasm.gz"), 95_000);
+        write_bytes(&ks_dir.join("nativeview_web_shell_bg.wasm.br"), 80_000);
+        write_bytes(&ks_dir.join("nativeview_web_shell.js"), 12_000);
+        write_bytes(&ks_dir.join("nativeview_web_shell.js.gz"), 4_200);
+        write_bytes(&ks_dir.join("nativeview_web_shell.js.br"), 3_500);
         // Nested wasm-bindgen inline_js snippet.
         write_bytes(
-            &ks_dir.join("snippets/nve-backend-web-abc/inline0.js"),
+            &ks_dir.join("snippets/nv-backend-web-abc/inline0.js"),
             1_024,
         );
         write_bytes(
-            &ks_dir.join("snippets/nve-backend-web-abc/inline0.js.gz"),
+            &ks_dir.join("snippets/nv-backend-web-abc/inline0.js.gz"),
             400,
         );
         write_bytes(
-            &ks_dir.join("snippets/nve-backend-web-abc/inline0.js.br"),
+            &ks_dir.join("snippets/nv-backend-web-abc/inline0.js.br"),
             320,
         );
         // Non-bundle artifacts must be ignored.
         write_bytes(&ks_dir.join("package.json"), 512);
-        write_bytes(&ks_dir.join("nve_web_shell.d.ts"), 2_048);
+        write_bytes(&ks_dir.join("nativeview_web_shell.d.ts"), 2_048);
 
         let m = measure_bundle_dir(
             "kitchen-sink",

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use nve_bench_schema::{
+use nativeview_bench_schema::{
     BenchDirection, BenchMetric, BenchSnapshot, BenchUnit, CompareOptions, CompareStatus,
     CompareVerdict, HistoryStreamKey, MachineInfo, SCHEMA_VERSION, SnapshotKind,
     append_history_entry, compare_snapshots, compare_snapshots_with_options, derive_metric_group,
@@ -21,10 +21,10 @@ fn sample_machine(id: &str) -> MachineInfo {
 fn sample_wall_clock(machine_id: &str, date: &str, wire_ns: f64) -> BenchSnapshot {
     let mut metrics = BTreeMap::new();
     metrics.insert(
-        "rust::abi/nve2_wire_encode/1000".to_owned(),
+        "rust::abi/nv02_wire_encode/1000".to_owned(),
         BenchMetric::latency_ns(
-            "abi/nve2_wire_encode/1000",
-            "abi/nve2_wire_encode",
+            "abi/nv02_wire_encode/1000",
+            "abi/nv02_wire_encode",
             wire_ns,
             Some(120.0),
             None,
@@ -66,10 +66,10 @@ fn sample_deterministic(date: &str, brotli_bytes: f64, budget: Option<f64>) -> B
         ),
     );
     metrics.insert(
-        "runtime::nve2_wire/rows_1000_init_bytes".to_owned(),
+        "runtime::nv02_wire/rows_1000_init_bytes".to_owned(),
         BenchMetric::deterministic(
-            "nve2_wire/rows_1000_init_bytes",
-            "nve2_wire",
+            "nv02_wire/rows_1000_init_bytes",
+            "nv02_wire",
             BenchUnit::Bytes,
             82_400.0,
             None,
@@ -310,7 +310,7 @@ fn comparison_edge_cases_zero_values_missing_unbaselined_and_invalid_inputs() {
     let mut bad_unit = zero_base.clone();
     bad_unit
         .metrics
-        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .get_mut("runtime::nv02_wire/rows_1000_init_bytes")
         .expect("m")
         .unit = BenchUnit::Count;
     assert!(compare_snapshots(&zero_base, &bad_unit, 15.0).is_err());
@@ -318,7 +318,7 @@ fn comparison_edge_cases_zero_values_missing_unbaselined_and_invalid_inputs() {
     let mut bad_dir = zero_base.clone();
     bad_dir
         .metrics
-        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .get_mut("runtime::nv02_wire/rows_1000_init_bytes")
         .expect("m")
         .direction = BenchDirection::HigherIsBetter;
     assert!(compare_snapshots(&zero_base, &bad_dir, 15.0).is_err());
@@ -338,14 +338,14 @@ fn comparison_edge_cases_zero_values_missing_unbaselined_and_invalid_inputs() {
     let mut nan_snap = zero_base.clone();
     nan_snap
         .metrics
-        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .get_mut("runtime::nv02_wire/rows_1000_init_bytes")
         .expect("m")
         .value = f64::NAN;
     assert!(compare_snapshots(&zero_base, &nan_snap, 15.0).is_err());
 
     zero_base
         .metrics
-        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .get_mut("runtime::nv02_wire/rows_1000_init_bytes")
         .expect("m")
         .budget = Some(-1.0);
     assert!(compare_snapshots(&zero_base, &zero_curr, 15.0).is_err());
@@ -369,7 +369,7 @@ fn validator_rejects_retired_command_buffer_and_unknown_rust_prefixes() {
     assert!(issues.iter().any(|i| i.reason.contains("command_buffer_")));
 
     let clean = sample_wall_clock("darwin-arm64-apple-m1-ultra", "2026-12-03", 1000.0);
-    let live = vec!["abi/nve2_wire_encode".to_owned()];
+    let live = vec!["abi/nv02_wire_encode".to_owned()];
     assert!(validate_snapshot(&clean, "benchmarks/baseline.json", Some(&live)).is_empty());
 
     let mismatched_live = vec!["dioxus".to_owned()];
@@ -434,8 +434,8 @@ fn history_jsonl_roundtrip_stream_grouping_and_strict_dates() {
     assert!(!is_valid_iso_date_or_timestamp("+026-12-03"));
     assert!(!is_valid_iso_date_or_timestamp("2026-12-03T+1:00:00Z"));
     assert_eq!(
-        derive_metric_group("rust", "abi/nve2_wire_encode/1000"),
-        "abi/nve2_wire_encode"
+        derive_metric_group("rust", "abi/nv02_wire_encode/1000"),
+        "abi/nv02_wire_encode"
     );
     assert_eq!(
         MachineInfo::slugify_id("Darwin", "arm64", "Apple M1 Ultra"),

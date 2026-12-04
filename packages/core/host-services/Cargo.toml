@@ -1,14 +1,14 @@
 [package]
-name = "nve-host-services"
+name = "nativeview-host-services"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Binary NVE_IFACE_HOST = 5 host-service transport, FFI client, binary codec, and composable handler registry"
+description = "Binary NV_IFACE_HOST = 5 host-service transport, FFI client, binary codec, and composable handler registry"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["channel"] }
+nativeview-abi = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["channel"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -26,7 +26,7 @@ name = "service_slots_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

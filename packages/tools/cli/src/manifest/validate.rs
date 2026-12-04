@@ -1,4 +1,4 @@
-//! Field validation and identifier formatting helpers for `nve.toml` manifests.
+//! Field validation and identifier formatting helpers for `nativeview.toml` manifests.
 
 use std::path::{Component, Path};
 
@@ -161,7 +161,7 @@ pub(crate) fn validate_android_package_id(raw: &str) -> Result<String, ManifestE
         return Err(ManifestError::InvalidField {
             field: "app.id",
             reason: format!(
-                "Android package id '{raw}' must have at least two dot-separated segments (e.g. 'dev.nve.myapp')"
+                "Android package id '{raw}' must have at least two dot-separated segments (e.g. 'io.github.nativeview.myapp')"
             ),
         });
     }
@@ -219,8 +219,8 @@ pub(crate) fn sanitize_android_package_id(raw: &str) -> String {
         clean.push(s);
     }
     match clean.len() {
-        0 => "dev.nve.app".to_owned(),
-        1 => format!("dev.nve.{}", clean[0]),
+        0 => "io.github.nativeview.app".to_owned(),
+        1 => format!("io.github.nativeview.{}", clean[0]),
         _ => clean.join("."),
     }
 }

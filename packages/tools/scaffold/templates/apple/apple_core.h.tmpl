@@ -1,8 +1,8 @@
 /* Canonical Apple (macOS & iOS/tvOS/watchOS/visionOS) C-ABI core for `{{cap}}`.
- * Compiled identically by SwiftPM (`Nve{{pascal}}AppleCore`), CMake (`nve_{{snake}}_apple`),
- * and Cargo (`nve-{{cap}}` `build.rs`). */
-#ifndef NVE_{{upper}}_APPLE_CORE_H
-#define NVE_{{upper}}_APPLE_CORE_H
+ * Compiled identically by SwiftPM (`NativeView{{pascal}}AppleCore`), CMake (`nv_{{snake}}_apple`),
+ * and Cargo (`nativeview-{{cap}}` `build.rs`). */
+#ifndef NV_{{upper}}_APPLE_CORE_H
+#define NV_{{upper}}_APPLE_CORE_H
 
 #include <stdint.h>
 
@@ -11,15 +11,15 @@ extern "C" {
 #endif
 
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
-#ifdef NVE_{{upper}}_APPLE_RUST_BUILD
-#define nve_{{snake}}_apple_is_supported nve_{{snake}}_apple_rs_is_supported
+#ifdef NV_{{upper}}_APPLE_RUST_BUILD
+#define nv_{{snake}}_apple_is_supported nv_{{snake}}_apple_rs_is_supported
 #endif
 
 /* Returns 1 when `{{cap}}` is supported on this Apple platform, else 0. */
-uint8_t nve_{{snake}}_apple_is_supported(void);
+uint8_t nv_{{snake}}_apple_is_supported(void);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* NVE_{{upper}}_APPLE_CORE_H */
+#endif /* NV_{{upper}}_APPLE_CORE_H */

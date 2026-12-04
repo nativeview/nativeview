@@ -1,27 +1,27 @@
 //! Generic, app-agnostic Web SSG + 0ms Instant-Restore document builder & shell injector.
 //!
-//! Works with **any** `nve_engine::NveApp` and **any** `WebBackend` mount container (`#app`,
-//! `#nve-root`, etc.):
-//! - Build-time [`prerender_nve_app_frame0`] renders Frame 0 of any `NveApp` into a caller-built
+//! Works with **any** `nativeview_engine::NvApp` and **any** `WebBackend` mount container (`#app`,
+//! `#nv-root`, etc.):
+//! - Build-time [`prerender_nv_app_frame0`] renders Frame 0 of any `NvApp` into a caller-built
 //!   [`WebBackend`] (with its `WebTableSystem` plugins) and returns the decoded [`NodeStore`].
 //! - [`WebBackend::render_ssg_app_document`] emits a standalone HTML5 document containing:
-//!   1. Build-time Frame-0 `<style data-nve-base>`, `<style data-nve-ssr data-nve-hashes="...">`
+//!   1. Build-time Frame-0 `<style data-nv-base>`, `<style data-nv-ssr data-nv-hashes="...">`
 //!      (always present: the stable hydration anchor), and semantic HTML inside `#<mount_id>` so
 //!      brand-new cold visitors paint at **0ms** while WASM downloads.
-//!   2. Synchronous `<script data-nve-snapshot-boot>` (`< 900` B) right after `#<mount_id>` that
+//!   2. Synchronous `<script data-nv-snapshot-boot>` (`< 900` B) right after `#<mount_id>` that
 //!      clears `localStorage` on `?reset=1` (keeping clean build-time SSG HTML) or swaps in a
 //!      returning user's last cached CSS+HTML from `localStorage` in `< 1ms` before first paint.
-//!   3. `<script data-nve-replay>` arming the mount's replay drain for BOTH cold visitors (SSG)
+//!   3. `<script data-nv-replay>` arming the mount's replay drain for BOTH cold visitors (SSG)
 //!      and returning users (cached snapshot).
 //! - [`inject_ssg_into_shell_html`] / [`inject_ssg_with_scripts_into_shell_html`] inject the exact
 //!   same build-time SSG + bootstrap scripts into any existing host `index.html` shell template.
 //!
 //! All `<style>` payloads go through `</style` breakout escaping.
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nve_tables::tables::core_realization_order;
-use nve_engine::{BackendError, NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_store::NodeStore;
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_tables::tables::core_realization_order;
+use nativeview_engine::{BackendError, NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_store::NodeStore;
 
 use crate::WebBackend;
 use crate::html::{push_attr_escaped, push_text_escaped};
@@ -44,13 +44,13 @@ pub struct WebSsgDocumentOptions {
     pub body_scripts: Option<String>,
 }
 
-/// Runs Frame 0 of **any** [`NveApp`] (`NVE2`) at `viewport` into `backend` and returns the
+/// Runs Frame 0 of **any** [`NvApp`] (`NV02`) at `viewport` into `backend` and returns the
 /// decoded `(NodeStore, WebBackend)` ready for [`WebBackend::render_ssr`] or
 /// [`WebBackend::render_ssg_app_document`].
 ///
 /// `backend` must already carry the app's `WebTableSystem` plugins: tags (`<form>`, semantic
 /// HTML, canvas) and placement checks resolve through them.
-pub fn prerender_nve_app_frame0<A: NveApp>(
+pub fn prerender_nv_app_frame0<A: NvApp>(
     mut backend: WebBackend,
     viewport: Viewport,
 ) -> Result<(NodeStore, WebBackend), BackendError> {
@@ -76,7 +76,7 @@ pub fn prerender_nve_app_frame0<A: NveApp>(
     let mut replica = StoreWireReplica::new(backend, core_realization_order());
     let frame_bytes = app.render(FrameId(1));
     if !frame_bytes.is_empty() {
-        replica.submit_nve2_frame(frame_bytes)?;
+        replica.submit_nv02_frame(frame_bytes)?;
     }
     Ok(replica.into_parts())
 }
@@ -116,12 +116,12 @@ fn push_line(extra: Option<&str>, out: &mut String) {
 }
 
 impl WebBackend {
-    /// Emits a complete standalone HTML5 SSG document for **any** NVE web app with:
-    /// - Build-time Frame-0 `<style data-nve-base>` and `<style data-nve-ssr data-nve-hashes="...">`
+    /// Emits a complete standalone HTML5 SSG document for **any** NV web app with:
+    /// - Build-time Frame-0 `<style data-nv-base>` and `<style data-nv-ssr data-nv-hashes="...">`
     /// - Build-time Frame-0 semantic HTML inside `<div id="{mount_id}">` (0ms paint for cold visitors)
-    /// - Inline `<script data-nve-snapshot-boot>` (`< 900` B) for returning-user 0ms state override
+    /// - Inline `<script data-nv-snapshot-boot>` (`< 900` B) for returning-user 0ms state override
     ///   and `?reset=1` cleanup
-    /// - Inline `<script data-nve-replay>` arming the mount's pre-hydration replay drain before
+    /// - Inline `<script data-nv-replay>` arming the mount's pre-hydration replay drain before
     ///   `body_scripts`
     pub fn render_ssg_app_document(
         &self,
@@ -183,8 +183,8 @@ impl WebBackend {
     }
 }
 
-/// Injects build-time Frame-0 SSG CSS + HTML plus single-app `<script data-nve-snapshot-boot>`
-/// and `<script data-nve-replay>` into any host shell HTML template.
+/// Injects build-time Frame-0 SSG CSS + HTML plus single-app `<script data-nv-snapshot-boot>`
+/// and `<script data-nv-replay>` into any host shell HTML template.
 pub fn inject_ssg_into_shell_html(
     shell_html: &str,
     mount_id: &str,
@@ -233,7 +233,7 @@ fn find_mount_element(html: &str, mount_id: &str) -> Option<(usize, usize, usize
     }
 }
 
-/// Injects build-time Frame-0 SSG `<style data-nve-base>`, `<style data-nve-ssr data-nve-hashes>`,
+/// Injects build-time Frame-0 SSG `<style data-nv-base>`, `<style data-nv-ssr data-nv-hashes>`,
 /// `#<mount_id>` inner HTML, and caller-provided bootstrap `<script>` tags into a host shell HTML
 /// template. Idempotent: style tags and bootstrap scripts already present in the shell are not
 /// duplicated. Styles go before `</head>`, else before `<body`, else right after the doctype
@@ -246,11 +246,11 @@ pub fn inject_ssg_with_scripts_into_shell_html(
     bootstrap_scripts: &str,
 ) -> String {
     let mut style_tags = String::with_capacity(ssr.base_css.len() + ssr.style_css.len() + 128);
-    if !shell_html.contains("<style data-nve-base") {
+    if !shell_html.contains("<style data-nv-base") {
         push_base_style_tag(ssr, None, &mut style_tags);
         style_tags.push('\n');
     }
-    if !shell_html.contains("<style data-nve-ssr") {
+    if !shell_html.contains("<style data-nv-ssr") {
         push_ssr_style_tag(ssr, None, &mut style_tags);
         style_tags.push('\n');
     }
@@ -269,7 +269,7 @@ pub fn inject_ssg_with_scripts_into_shell_html(
 
     let scripts = bootstrap_scripts.trim();
     let already_booted =
-        scripts.contains("data-nve-snapshot-boot") && out.contains("data-nve-snapshot-boot");
+        scripts.contains("data-nv-snapshot-boot") && out.contains("data-nv-snapshot-boot");
     if scripts.is_empty() || already_booted || out.contains(scripts) {
         return out;
     }

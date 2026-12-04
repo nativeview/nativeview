@@ -1,12 +1,12 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 
-use nve_abi::{
-    EventBatchBuf, InterfaceId, NodeId, NveBufferSlice, NveComponentApi, NveDevApi, NveEventBatch,
-    NveGestureDisposition, NveHostApi, NveHostCallbacks, NveIntrinsicSize, NveLayoutApi,
-    NveMapEntry, NvePropsRef, NveSizeConstraints, NveSurfaceApi, NveValue, TimestampUs,
-    ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_HOST, NVE_IFACE_LAYOUT,
-    NVE_IFACE_SURFACE,
+use nativeview_abi::{
+    EventBatchBuf, InterfaceId, NodeId, NvBufferSlice, NvComponentApi, NvDevApi, NvEventBatch,
+    NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi,
+    NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvValue, TimestampUs,
+    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+    NV_IFACE_SURFACE,
 };
 
 use super::*;
@@ -57,7 +57,7 @@ impl Drop for PanickingTestApp {
     }
 }
 
-impl NveApp for PanickingTestApp {
+impl NvApp for PanickingTestApp {
     fn create(surface_id: SurfaceId) -> Self {
         match current_panic_target() {
             PanicTarget::Create => panic!("boom in create"),
@@ -89,24 +89,24 @@ impl NveApp for PanickingTestApp {
         true
     }
 
-    fn measure(&mut self, _constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    fn measure(&mut self, _constraints: NvSizeConstraints) -> NvIntrinsicSize {
         if current_panic_target() == PanicTarget::Measure {
             panic!("boom in measure");
         }
-        NveIntrinsicSize {
+        NvIntrinsicSize {
             width: 123.0,
             height: 45.0,
         }
     }
 
-    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NveGestureDisposition {
+    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
         if current_panic_target() == PanicTarget::HitTest {
             panic!("boom in hit_test");
         }
-        NveGestureDisposition::Claim
+        NvGestureDisposition::Claim
     }
 
-    fn set_props(&mut self, _props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, _props: NvPropsRef<'_>) -> bool {
         if current_panic_target() == PanicTarget::SetProps {
             panic!("boom in set_props");
         }
@@ -141,7 +141,7 @@ impl NveApp for PanickingTestApp {
         self.state_buf = state.to_vec();
     }
 
-    fn bind_host(&mut self, _callbacks: Option<NveHostCallbacks>) {
+    fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) {
         if current_panic_target() == PanicTarget::BindHost {
             panic!("boom in bind_host");
         }
@@ -155,51 +155,51 @@ impl NveApp for PanickingTestApp {
     }
 }
 
-crate::export_nve_app!(PanickingTestApp, symbol = test_panicking_app_get_interface);
+crate::export_nv_app!(PanickingTestApp, symbol = test_panicking_app_get_interface);
 
 unsafe extern "C" {
     fn test_panicking_app_get_interface(interface_id: InterfaceId) -> *const c_void;
 }
 
 #[test]
-fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
+fn export_nv_app_catches_panics_across_all_12_shims_and_null_handles() {
     clear_last_ffi_panic();
     set_panic_target(PanicTarget::None);
 
-    // SAFETY: Tests the locally exported `export_nve_app!` C ABI tables, panic catch-unwind
+    // SAFETY: Tests the locally exported `export_nv_app!` C ABI tables, panic catch-unwind
     // boundaries, null-handle guards, and balanced create/destroy lifecycle.
     unsafe {
         let surface =
-            &*(test_panicking_app_get_interface(NVE_IFACE_SURFACE) as *const NveSurfaceApi);
+            &*(test_panicking_app_get_interface(NV_IFACE_SURFACE) as *const NvSurfaceApi);
         let layout =
-            &*(test_panicking_app_get_interface(NVE_IFACE_LAYOUT) as *const NveLayoutApi);
+            &*(test_panicking_app_get_interface(NV_IFACE_LAYOUT) as *const NvLayoutApi);
         let component =
-            &*(test_panicking_app_get_interface(NVE_IFACE_COMPONENT) as *const NveComponentApi);
-        let dev = &*(test_panicking_app_get_interface(NVE_IFACE_DEV) as *const NveDevApi);
-        let host = &*(test_panicking_app_get_interface(NVE_IFACE_HOST) as *const NveHostApi);
+            &*(test_panicking_app_get_interface(NV_IFACE_COMPONENT) as *const NvComponentApi);
+        let dev = &*(test_panicking_app_get_interface(NV_IFACE_DEV) as *const NvDevApi);
+        let host = &*(test_panicking_app_get_interface(NV_IFACE_HOST) as *const NvHostApi);
 
         // 0. Null handle guards across all 12 handle-taking shims (no dereference, no panic).
         let null_h = std::ptr::null_mut();
         assert_eq!((surface.render)(null_h, FrameId(1)).len, 0);
-        assert_eq!((surface.dispatch_events)(null_h, NveEventBatch::EMPTY), 0);
+        assert_eq!((surface.dispatch_events)(null_h, NvEventBatch::EMPTY), 0);
         assert_eq!(
-            (layout.measure)(null_h, NveSizeConstraints::loose(100.0, 100.0)),
-            NveIntrinsicSize {
+            (layout.measure)(null_h, NvSizeConstraints::loose(100.0, 100.0)),
+            NvIntrinsicSize {
                 width: 0.0,
                 height: 0.0
             }
         );
         assert_eq!(
             (layout.hit_test)(null_h, 0.0, 0.0, 0),
-            NveGestureDisposition::PassThrough as u8
+            NvGestureDisposition::PassThrough as u8
         );
         assert_eq!((component.set_props)(null_h, std::ptr::null(), 0), 0);
         assert_eq!((component.drain_emitted_events)(null_h).event_count, 0);
-        assert_eq!((dev.apply_hot_patch)(null_h, NveBufferSlice::EMPTY), 0);
+        assert_eq!((dev.apply_hot_patch)(null_h, NvBufferSlice::EMPTY), 0);
         assert_eq!((dev.snapshot_state)(null_h).len, 0);
-        (dev.restore_state)(null_h, NveBufferSlice::EMPTY);
+        (dev.restore_state)(null_h, NvBufferSlice::EMPTY);
         (host.bind_host)(null_h, std::ptr::null());
-        assert_eq!((host.dispatch_host_events)(null_h, NveBufferSlice::EMPTY), 0);
+        assert_eq!((host.dispatch_host_events)(null_h, NvBufferSlice::EMPTY), 0);
         (surface.destroy)(null_h);
         assert_eq!(last_ffi_panic(), None);
 
@@ -208,7 +208,7 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         let h_fail = (surface.create)(SurfaceId::new(7, 0));
         assert!(h_fail.is_null());
         let peeked = last_ffi_panic().expect("create panic recorded");
-        assert!(peeked.contains("NveSurfaceApi::create"));
+        assert!(peeked.contains("NvSurfaceApi::create"));
         assert!(peeked.contains("boom in create"));
         assert_eq!(take_last_ffi_panic(), Some(peeked));
         assert_eq!(last_ffi_panic(), None);
@@ -233,15 +233,15 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         assert!(!handle.is_null());
         assert_eq!((surface.render)(handle, FrameId(1)).as_slice(), &[0xAA, 0xBB]);
         assert_eq!(
-            (layout.measure)(handle, NveSizeConstraints::loose(300.0, 200.0)),
-            NveIntrinsicSize {
+            (layout.measure)(handle, NvSizeConstraints::loose(300.0, 200.0)),
+            NvIntrinsicSize {
                 width: 123.0,
                 height: 45.0
             }
         );
         assert_eq!(
             (layout.hit_test)(handle, 1.0, 2.0, 0),
-            NveGestureDisposition::Claim as u8
+            NvGestureDisposition::Claim as u8
         );
         assert_eq!(last_ffi_panic(), None);
 
@@ -250,7 +250,7 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         let r = (surface.render)(handle, FrameId(99));
         assert!(r.ptr.is_null() && r.len == 0);
         let msg = take_last_ffi_panic().unwrap();
-        assert!(msg.contains("NveSurfaceApi::render") && msg.contains("boom in render frame 99"));
+        assert!(msg.contains("NvSurfaceApi::render") && msg.contains("boom in render frame 99"));
 
         set_panic_target(PanicTarget::DispatchEvents);
         let mut ev_buf = EventBatchBuf::new();
@@ -258,44 +258,44 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         assert_eq!((surface.dispatch_events)(handle, ev_buf.as_raw_batch()), 0);
         let msg = take_last_ffi_panic().unwrap();
         assert!(
-            msg.contains("NveSurfaceApi::dispatch_events")
+            msg.contains("NvSurfaceApi::dispatch_events")
                 && msg.contains("boom in dispatch_events")
         );
 
         set_panic_target(PanicTarget::Measure);
         assert_eq!(
-            (layout.measure)(handle, NveSizeConstraints::loose(100.0, 100.0)),
-            NveIntrinsicSize {
+            (layout.measure)(handle, NvSizeConstraints::loose(100.0, 100.0)),
+            NvIntrinsicSize {
                 width: 0.0,
                 height: 0.0
             }
         );
         let msg = take_last_ffi_panic().unwrap();
-        assert!(msg.contains("NveLayoutApi::measure") && msg.contains("boom in measure"));
+        assert!(msg.contains("NvLayoutApi::measure") && msg.contains("boom in measure"));
 
         set_panic_target(PanicTarget::HitTest);
         assert_eq!(
             (layout.hit_test)(handle, 5.0, 6.0, 1),
-            NveGestureDisposition::PassThrough as u8
+            NvGestureDisposition::PassThrough as u8
         );
         let msg = take_last_ffi_panic().unwrap();
-        assert!(msg.contains("NveLayoutApi::hit_test") && msg.contains("boom in hit_test"));
+        assert!(msg.contains("NvLayoutApi::hit_test") && msg.contains("boom in hit_test"));
 
         set_panic_target(PanicTarget::SetProps);
-        let entries = [NveMapEntry::new("k", NveValue::i64(1))];
+        let entries = [NvMapEntry::new("k", NvValue::i64(1))];
         assert_eq!(
             (component.set_props)(handle, entries.as_ptr(), entries.len() as u32),
             0
         );
         let msg = take_last_ffi_panic().unwrap();
-        assert!(msg.contains("NveComponentApi::set_props") && msg.contains("boom in set_props"));
+        assert!(msg.contains("NvComponentApi::set_props") && msg.contains("boom in set_props"));
 
         set_panic_target(PanicTarget::DrainEmittedEvents);
         let drained = (component.drain_emitted_events)(handle);
         assert!(drained.events.is_null() && drained.event_count == 0);
         let msg = take_last_ffi_panic().unwrap();
         assert!(
-            msg.contains("NveComponentApi::drain_emitted_events")
+            msg.contains("NvComponentApi::drain_emitted_events")
                 && msg.contains("boom in drain_emitted_events")
         );
 
@@ -307,12 +307,12 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         .to_bytes()
         .unwrap();
         assert_eq!(
-            (dev.apply_hot_patch)(handle, NveBufferSlice::from_slice(&patch)),
+            (dev.apply_hot_patch)(handle, NvBufferSlice::from_slice(&patch)),
             0
         );
         let msg = take_last_ffi_panic().unwrap();
         assert!(
-            msg.contains("NveDevApi::apply_hot_patch") && msg.contains("boom in apply_hot_patch")
+            msg.contains("NvDevApi::apply_hot_patch") && msg.contains("boom in apply_hot_patch")
         );
 
         set_panic_target(PanicTarget::SnapshotState);
@@ -320,28 +320,28 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         assert!(snap.ptr.is_null() && snap.len == 0);
         let msg = take_last_ffi_panic().unwrap();
         assert!(
-            msg.contains("NveDevApi::snapshot_state") && msg.contains("boom in snapshot_state")
+            msg.contains("NvDevApi::snapshot_state") && msg.contains("boom in snapshot_state")
         );
 
         set_panic_target(PanicTarget::RestoreState);
-        (dev.restore_state)(handle, NveBufferSlice::from_slice(&[9, 8, 7]));
+        (dev.restore_state)(handle, NvBufferSlice::from_slice(&[9, 8, 7]));
         let msg = take_last_ffi_panic().unwrap();
-        assert!(msg.contains("NveDevApi::restore_state") && msg.contains("boom in restore_state"));
+        assert!(msg.contains("NvDevApi::restore_state") && msg.contains("boom in restore_state"));
 
         set_panic_target(PanicTarget::BindHost);
-        let empty_cb = NveHostCallbacks::EMPTY;
+        let empty_cb = NvHostCallbacks::EMPTY;
         (host.bind_host)(handle, &empty_cb);
         let msg = take_last_ffi_panic().unwrap();
-        assert!(msg.contains("NveHostApi::bind_host") && msg.contains("boom in bind_host"));
+        assert!(msg.contains("NvHostApi::bind_host") && msg.contains("boom in bind_host"));
 
         set_panic_target(PanicTarget::DispatchHostEvents);
         assert_eq!(
-            (host.dispatch_host_events)(handle, NveBufferSlice::from_slice(b"host")),
+            (host.dispatch_host_events)(handle, NvBufferSlice::from_slice(b"host")),
             0
         );
         let msg = take_last_ffi_panic().unwrap();
         assert!(
-            msg.contains("NveHostApi::dispatch_host_events")
+            msg.contains("NvHostApi::dispatch_host_events")
                 && msg.contains("boom in dispatch_host_events")
         );
 
@@ -350,7 +350,7 @@ fn export_nve_app_catches_panics_across_all_12_shims_and_null_handles() {
         (surface.destroy)(handle);
         let msg = take_last_ffi_panic().unwrap();
         assert!(
-            msg.contains("NveSurfaceApi::destroy")
+            msg.contains("NvSurfaceApi::destroy")
                 && msg.contains("boom in destroy for surface(42,0)")
         );
         set_panic_target(PanicTarget::None);
@@ -366,7 +366,7 @@ struct DirectOnlyPropsApp {
     tag_count: usize,
 }
 
-impl NveApp for DirectOnlyPropsApp {
+impl NvApp for DirectOnlyPropsApp {
     fn create(_surface_id: SurfaceId) -> Self {
         Self::default()
     }
@@ -379,7 +379,7 @@ impl NveApp for DirectOnlyPropsApp {
         false
     }
 
-    fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         let mut changed = false;
         if let Some(c) = props.get("count").and_then(|v| v.as_i64()) {
             self.count = c;
@@ -408,33 +408,33 @@ impl NveApp for DirectOnlyPropsApp {
 #[test]
 fn direct_set_props_reads_nested_maps_and_arrays_zero_copy() {
     let mut app = DirectOnlyPropsApp::create(SurfaceId::ROOT);
-    let nested_entries = [NveMapEntry::new("active", NveValue::bool(true))];
-    let tag_elems = [NveValue::from_str("a"), NveValue::from_str("b")];
+    let nested_entries = [NvMapEntry::new("active", NvValue::bool(true))];
+    let tag_elems = [NvValue::from_str("a"), NvValue::from_str("b")];
     let entries = [
-        NveMapEntry::new("count", NveValue::i64(77)),
-        NveMapEntry::new("route", NveValue::from_str("/docs/abi")),
-        NveMapEntry::new("meta", NveValue::map(&nested_entries)),
-        NveMapEntry::new("tags", NveValue::array(&tag_elems)),
+        NvMapEntry::new("count", NvValue::i64(77)),
+        NvMapEntry::new("route", NvValue::from_str("/docs/abi")),
+        NvMapEntry::new("meta", NvValue::map(&nested_entries)),
+        NvMapEntry::new("tags", NvValue::array(&tag_elems)),
     ];
 
     // SAFETY: `entries` and its nested backing slices outlive the synchronous `set_props` call.
-    assert!(app.set_props(unsafe { NvePropsRef::from_slice(&entries) }));
+    assert!(app.set_props(unsafe { NvPropsRef::from_slice(&entries) }));
     assert_eq!(app.count, 77);
     assert_eq!(app.route, "/docs/abi");
     assert!(app.nested_flag);
     assert_eq!(app.tag_count, 2);
-    assert!(!app.set_props(NvePropsRef::EMPTY));
+    assert!(!app.set_props(NvPropsRef::EMPTY));
 }
 
 #[deny(unsafe_code)]
 mod deny_unsafe_export_smoke {
-    use nve_abi::{FrameId, SurfaceId, ValidatedEvents};
+    use nativeview_abi::{FrameId, SurfaceId, ValidatedEvents};
 
-    use crate::NveApp;
+    use crate::NvApp;
 
     struct SafeOnlyApp;
 
-    impl NveApp for SafeOnlyApp {
+    impl NvApp for SafeOnlyApp {
         fn create(_surface_id: SurfaceId) -> Self {
             Self
         }
@@ -448,5 +448,5 @@ mod deny_unsafe_export_smoke {
         }
     }
 
-    crate::export_nve_app!(SafeOnlyApp, symbol = test_safe_only_app_get_interface);
+    crate::export_nv_app!(SafeOnlyApp, symbol = test_safe_only_app_get_interface);
 }

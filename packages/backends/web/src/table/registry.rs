@@ -4,10 +4,10 @@
 use std::ops::BitOr;
 use std::sync::Arc;
 
-use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
-use nve_tables::tables::{Accessibility, AriaRole, TextContent};
-use nve_store::{IndexVec, NodeId, NodeIndex, NodeStore, TableSet, TableSlot};
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
+use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_store::{IndexVec, NodeId, NodeIndex, NodeStore, TableSet, TableSlot};
 
 use super::WebSystemCommitCtx;
 use crate::stylesheet::ResolvedNodeStyle;
@@ -48,7 +48,7 @@ impl BitOr for WebTableCaps {
     fn bitor(self, rhs: Self) -> Self { self.union(rhs) }
 }
 
-/// Uniform capability plugin trait for Web DOM + SSR (implemented by `nve-*-web` and 3P modules).
+/// Uniform capability plugin trait for Web DOM + SSR (implemented by `nv-*-web` and 3P modules).
 pub trait WebTableSystem: Send + Sync + 'static {
     /// Table slot handled by this plugin (e.g. `Svg::slot()`, `WebHtml::slot()`).
     fn slot(&self) -> TableSlot;
@@ -89,7 +89,7 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Emits SSR inner HTML into `out`. Returning `true` suppresses normal child traversal.
     fn write_ssr_inner(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool { false }
 
-    /// Emits escaped SSR inner text into `out` (without `data-nve-html-hash`), e.g. for form
+    /// Emits escaped SSR inner text into `out` (without `data-nv-html-hash`), e.g. for form
     /// controls like `<textarea>`. Returning `true` suppresses normal child traversal.
     /// Systems overriding this MUST include [`WebTableCaps::SSR_TEXT`] in [`Self::capabilities`].
     fn write_ssr_text(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool { false }
@@ -184,7 +184,7 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Declarative bitset of other table slots whose changes must re-run [`Self::commit_node`].
     fn watched_slots(&self) -> TableSet { TableSet::EMPTY }
 
-    /// Native DOM events bridged into the NVE event queue as `Custom` events.
+    /// Native DOM events bridged into the NV event queue as `Custom` events.
     #[cfg(target_arch = "wasm32")]
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] { &[] }
 

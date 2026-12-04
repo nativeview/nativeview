@@ -1,19 +1,19 @@
 //! Top-layer floating [`Overlay`] reconciliation and visual-rect queries on [`LaidOutScene`].
 //!
-//! Resolves viewport-space top-layer origins for every hoisted `nve.overlay` root of the layout
+//! Resolves viewport-space top-layer origins for every hoisted `nv.overlay` root of the layout
 //! engine's [`crate::TopLayerIndex`] (anchored via `DebugId::id` through
 //! [`crate::overlay::compute_overlay_position`], or viewport-centered for unanchored modals)
 //! using reusable zero-alloc dense storage.
 
-use nve_abi::hash::HashMap;
-use nve_abi::ColorRgba;
-use nve_abi::xxh64;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
-use nve_tables::tables::{
-    DebugId, Layout as NveLayout, Overlay, OverlayFlags, OverlayLayer,
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::ColorRgba;
+use nativeview_abi::xxh64;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
+use nativeview_tables::tables::{
+    DebugId, Layout as NvLayout, Overlay, OverlayFlags, OverlayLayer,
     Transform as TransformTable,
 };
-use nve_tables::transform::Transform2D;
+use nativeview_tables::transform::Transform2D;
 
 use crate::overlay::{
     PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
@@ -264,7 +264,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             && changes.table(Overlay::slot()).is_none()
             && changes.table(DebugId::slot()).is_none()
             && changes.table(TransformTable::slot()).is_none()
-            && changes.table(NveLayout::slot()).is_none()
+            && changes.table(NvLayout::slot()).is_none()
         {
             return;
         }
@@ -339,7 +339,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &self,
         store: &NodeStore,
         id: NodeId,
-        ov: nve_tables::tables::OverlayRef<'_>,
+        ov: nativeview_tables::tables::OverlayRef<'_>,
         anchor_index: &HashMap<u64, NodeId>,
         resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> ResolvedOverlay {
@@ -430,8 +430,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // Unanchored overlay: center modals when no explicit inset overrides are set; resolve
         // explicit viewport insets (`inset_bottom: 0`, `inset_left: 0`, `inset_right: 0`, …)
         // directly against the viewport so bottom sheets & corner overlays dock identically to Web.
-        let layout = store.try_row::<NveLayout>(id);
-        let resolve_len = |len: nve_store::Length, ref_size: f32| -> Option<f32> {
+        let layout = store.try_row::<NvLayout>(id);
+        let resolve_len = |len: nativeview_store::Length, ref_size: f32| -> Option<f32> {
             let v = len.value();
             if !v.is_finite() {
                 return None;

@@ -1,0 +1,11 @@
+#include "Nv{{pascal}}Linux.hpp"
+
+#include "nv_{{snake}}_linux_core.h"
+
+namespace nv::{{snake}}_linux {
+
+bool Linux{{pascal}}Host::isSupported(NvSurfaceToken /*surface*/) {
+  return nv_{{snake}}_linux_is_supported() != 0u;
+}
+
+}  // namespace nv::{{snake}}_linux

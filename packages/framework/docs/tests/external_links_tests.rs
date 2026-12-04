@@ -1,21 +1,21 @@
-//! End-to-end headless tests verifying external links in `nve-docs` (footer, navbar, sidebar,
+//! End-to-end headless tests verifying external links in `nativeview-docs` (footer, navbar, sidebar,
 //! inline markdown link, and inline autolink) subscribe `InteractionEvent::Press` and open URLs
-//! through `DocsHostServices`'s registered `nve_linking::LinkingBackend`.
+//! through `DocsHostServices`'s registered `nativeview_linking::LinkingBackend`.
 
 use std::sync::Arc;
 
-use nve_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nve_backend_headless::HeadlessBackend;
-use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
-use nve_docs::{
+use nativeview_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
+use nativeview_docs::{
     create_docs_surface_with_viewport, default_component_registry, DocsHostServices,
     DocsSiteConfig, DocsViewport, PlaygroundRegistry,
 };
-use nve_host_services::ServiceSlots;
-use nve_linking::{Link as LinkTable, LinkingBackend, MemoryLinking};
-use nve_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
-use nve_store::NodeStore;
-use nve_tables::tables::Interaction;
+use nativeview_host_services::ServiceSlots;
+use nativeview_linking::{Link as LinkTable, LinkingBackend, MemoryLinking};
+use nativeview_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::Interaction;
 
 fn find_link_by_href(store: &NodeStore, href: &str) -> Option<NodeId> {
     let mut stack = vec![NodeId::ROOT];

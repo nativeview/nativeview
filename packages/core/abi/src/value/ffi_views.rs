@@ -1,20 +1,20 @@
-use super::ffi_types::{guarded_slice, NveMapEntry, NveValue, NveValueTag};
+use super::ffi_types::{guarded_slice, NvMapEntry, NvValue, NvValueTag};
 
-/// Zero-copy, zero-allocation borrowed view of an FFI `NveValue`.
+/// Zero-copy, zero-allocation borrowed view of an FFI `NvValue`.
 #[derive(Clone, Copy)]
-pub struct NveValueRef<'a> {
-    pub(super) raw: &'a NveValue,
+pub struct NvValueRef<'a> {
+    pub(super) raw: &'a NvValue,
 }
 
-impl<'a> NveValueRef<'a> {
+impl<'a> NvValueRef<'a> {
     /// # Safety
     /// All nested pointers reachable from `raw` must remain valid and immutable for `'a`.
-    #[inline] pub const unsafe fn from_raw(raw: &'a NveValue) -> Self { Self { raw } }
-    #[inline] pub const fn raw(&self) -> &'a NveValue { self.raw }
-    #[inline] pub const fn tag(&self) -> Option<NveValueTag> { NveValueTag::try_from_u32(self.raw.tag) }
-    #[inline] pub const fn is_null(&self) -> bool { self.raw.tag == NveValueTag::Null as u32 }
+    #[inline] pub const unsafe fn from_raw(raw: &'a NvValue) -> Self { Self { raw } }
+    #[inline] pub const fn raw(&self) -> &'a NvValue { self.raw }
+    #[inline] pub const fn tag(&self) -> Option<NvValueTag> { NvValueTag::try_from_u32(self.raw.tag) }
+    #[inline] pub const fn is_null(&self) -> bool { self.raw.tag == NvValueTag::Null as u32 }
     #[inline] pub const fn as_bool(&self) -> Option<bool> {
-        if self.raw.tag == NveValueTag::Bool as u32 {
+        if self.raw.tag == NvValueTag::Bool as u32 {
             // SAFETY: Tag checked equal to `Bool`, selecting the active union field.
             Some(unsafe { self.raw.data.bool_val } != 0)
         } else {
@@ -22,7 +22,7 @@ impl<'a> NveValueRef<'a> {
         }
     }
     #[inline] pub const fn as_i64(&self) -> Option<i64> {
-        if self.raw.tag == NveValueTag::I64 as u32 {
+        if self.raw.tag == NvValueTag::I64 as u32 {
             // SAFETY: Tag checked equal to `I64`, selecting the active union field.
             Some(unsafe { self.raw.data.i64_val })
         } else {
@@ -30,7 +30,7 @@ impl<'a> NveValueRef<'a> {
         }
     }
     #[inline] pub const fn as_f64(&self) -> Option<f64> {
-        if self.raw.tag == NveValueTag::F64 as u32 {
+        if self.raw.tag == NvValueTag::F64 as u32 {
             // SAFETY: Tag checked equal to `F64`, selecting the active union field.
             Some(unsafe { self.raw.data.f64_val })
         } else {
@@ -41,16 +41,16 @@ impl<'a> NveValueRef<'a> {
     #[inline] pub const fn as_number(&self) -> Option<f64> {
         match self.tag() {
             // SAFETY: Tag matched as `F64`, selecting the active union field.
-            Some(NveValueTag::F64) => Some(unsafe { self.raw.data.f64_val }),
+            Some(NvValueTag::F64) => Some(unsafe { self.raw.data.f64_val }),
             // SAFETY: Tag matched as `I64`, selecting the active union field.
-            Some(NveValueTag::I64) => Some(unsafe { self.raw.data.i64_val } as f64),
+            Some(NvValueTag::I64) => Some(unsafe { self.raw.data.i64_val } as f64),
             _ => None,
         }
     }
     #[inline] pub fn as_str(&self) -> Option<&'a str> {
-        (self.raw.tag == NveValueTag::Str as u32)
+        (self.raw.tag == NvValueTag::Str as u32)
             .then(|| {
-                // SAFETY: Tag checked equal to `Str` and `NveValueRef` guarantees valid nested pointers for `'a`.
+                // SAFETY: Tag checked equal to `Str` and `NvValueRef` guarantees valid nested pointers for `'a`.
                 unsafe { self.raw.data.str_val.as_str() }.ok()
             })
             .flatten()
@@ -58,43 +58,43 @@ impl<'a> NveValueRef<'a> {
     /// Like [`Self::as_str`], but says why it fails: `UnexpectedTag`, `Truncated` (a null or
     /// oversized pointer), or `InvalidUtf8`.
     #[inline] pub fn try_as_str(&self) -> Result<&'a str, crate::DecodeError> {
-        if self.raw.tag != NveValueTag::Str as u32 {
-            return Err(crate::DecodeError::UnexpectedTag { expected: NveValueTag::Str, found: self.raw.tag });
+        if self.raw.tag != NvValueTag::Str as u32 {
+            return Err(crate::DecodeError::UnexpectedTag { expected: NvValueTag::Str, found: self.raw.tag });
         }
-        // SAFETY: Tag checked equal to `Str` and `NveValueRef` guarantees valid nested pointers for `'a`.
+        // SAFETY: Tag checked equal to `Str` and `NvValueRef` guarantees valid nested pointers for `'a`.
         unsafe { self.raw.data.str_val.as_str() }
     }
     #[inline] pub fn as_bytes(&self) -> Option<&'a [u8]> {
-        (self.raw.tag == NveValueTag::Bytes as u32).then(|| {
-            // SAFETY: Tag checked equal to `Bytes` and `NveValueRef` guarantees valid nested pointers for `'a`.
+        (self.raw.tag == NvValueTag::Bytes as u32).then(|| {
+            // SAFETY: Tag checked equal to `Bytes` and `NvValueRef` guarantees valid nested pointers for `'a`.
             unsafe {
                 let s = self.raw.data.bytes_val;
                 guarded_slice(s.ptr, s.len)
             }
         })?
     }
-    #[inline] pub fn as_array(&self) -> Option<NveArrayRef<'a>> {
-        (self.raw.tag == NveValueTag::Array as u32).then(|| {
-            // SAFETY: Tag checked equal to `Array` and `NveValueRef` guarantees valid nested pointers for `'a`.
+    #[inline] pub fn as_array(&self) -> Option<NvArrayRef<'a>> {
+        (self.raw.tag == NvValueTag::Array as u32).then(|| {
+            // SAFETY: Tag checked equal to `Array` and `NvValueRef` guarantees valid nested pointers for `'a`.
             unsafe {
                 let a = self.raw.data.array_val;
                 guarded_slice(a.ptr, a.len)
             }
-            .map(|elems| NveArrayRef { elems })
+            .map(|elems| NvArrayRef { elems })
         })?
     }
-    #[inline] pub fn as_map(&self) -> Option<NveMapRef<'a>> {
-        (self.raw.tag == NveValueTag::Map as u32).then(|| {
-            // SAFETY: Tag checked equal to `Map` and `NveValueRef` guarantees valid nested pointers for `'a`.
+    #[inline] pub fn as_map(&self) -> Option<NvMapRef<'a>> {
+        (self.raw.tag == NvValueTag::Map as u32).then(|| {
+            // SAFETY: Tag checked equal to `Map` and `NvValueRef` guarantees valid nested pointers for `'a`.
             unsafe {
                 let m = self.raw.data.map_val;
                 guarded_slice(m.ptr, m.len)
             }
-            .map(|entries| NveMapRef { entries })
+            .map(|entries| NvMapRef { entries })
         })?
     }
     /// Zero-copy key lookup when this value is a map.
-    #[inline] pub fn get(&self, key: &str) -> Option<NveValueRef<'a>> { self.as_map()?.get(key) }
+    #[inline] pub fn get(&self, key: &str) -> Option<NvValueRef<'a>> { self.as_map()?.get(key) }
 }
 
 const MAX_DEBUG_DEPTH: usize = 16;
@@ -107,14 +107,14 @@ const MAX_DEBUG_TOTAL_ITEMS: usize = 256;
 /// per-container entries (32), and string/byte previews (64 bytes) so deeply nested, cyclic, or
 /// wide FFI trees and huge buffers never overflow the stack, blow up exponentially, or flood logs;
 /// an invalid pointer or key prints as `Invalid`.
-impl std::fmt::Debug for NveValueRef<'_> {
+impl std::fmt::Debug for NvValueRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut budget = MAX_DEBUG_TOTAL_ITEMS;
         self.fmt_bounded(f, 0, &mut budget)
     }
 }
 
-impl NveValueRef<'_> {
+impl NvValueRef<'_> {
     fn fmt_bounded(
         &self,
         f: &mut std::fmt::Formatter<'_>,
@@ -141,7 +141,7 @@ impl NveValueRef<'_> {
                 self.1.fmt(f)
             }
         }
-        struct Bounded<'a>(NveValueRef<'a>, usize, &'a std::cell::Cell<usize>);
+        struct Bounded<'a>(NvValueRef<'a>, usize, &'a std::cell::Cell<usize>);
         impl std::fmt::Debug for Bounded<'_> {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 let mut rem = self.2.get();
@@ -179,17 +179,17 @@ impl NveValueRef<'_> {
         }
         *budget -= 1;
         match self.tag() {
-            Some(NveValueTag::Null) => f.write_str("Null"),
-            Some(NveValueTag::Bool) => f.debug_tuple("Bool").field(&self.as_bool()).finish(),
-            Some(NveValueTag::I64) => f.debug_tuple("I64").field(&self.as_i64()).finish(),
-            Some(NveValueTag::F64) => f.debug_tuple("F64").field(&self.as_f64()).finish(),
-            Some(NveValueTag::Str) => {
+            Some(NvValueTag::Null) => f.write_str("Null"),
+            Some(NvValueTag::Bool) => f.debug_tuple("Bool").field(&self.as_bool()).finish(),
+            Some(NvValueTag::I64) => f.debug_tuple("I64").field(&self.as_i64()).finish(),
+            Some(NvValueTag::F64) => f.debug_tuple("F64").field(&self.as_f64()).finish(),
+            Some(NvValueTag::Str) => {
                 f.debug_tuple("Str").field(&self.try_as_str().map(StrPreview)).finish()
             }
-            Some(NveValueTag::Bytes) => {
+            Some(NvValueTag::Bytes) => {
                 f.debug_tuple("Bytes").field(&self.as_bytes().map(BytesPreview)).finish()
             }
-            Some(NveValueTag::Array) => {
+            Some(NvValueTag::Array) => {
                 if depth >= MAX_DEBUG_DEPTH {
                     return f.write_str("[...]");
                 }
@@ -215,7 +215,7 @@ impl NveValueRef<'_> {
                     None => f.write_str("Invalid"),
                 }
             }
-            Some(NveValueTag::Map) => {
+            Some(NvValueTag::Map) => {
                 if depth >= MAX_DEBUG_DEPTH {
                     return f.write_str("{...}");
                 }
@@ -260,73 +260,73 @@ impl NveValueRef<'_> {
     }
 }
 
-/// Zero-copy borrowed slice of `NveValue` elements.
+/// Zero-copy borrowed slice of `NvValue` elements.
 #[derive(Clone, Copy)]
-pub struct NveArrayRef<'a> {
-    elems: &'a [NveValue],
+pub struct NvArrayRef<'a> {
+    elems: &'a [NvValue],
 }
 
-impl<'a> NveArrayRef<'a> {
+impl<'a> NvArrayRef<'a> {
     #[inline] pub const fn len(&self) -> usize { self.elems.len() }
     #[inline] pub const fn is_empty(&self) -> bool { self.elems.is_empty() }
-    #[inline] pub fn get(&self, index: usize) -> Option<NveValueRef<'a>> {
-        self.elems.get(index).map(|raw| NveValueRef { raw })
+    #[inline] pub fn get(&self, index: usize) -> Option<NvValueRef<'a>> {
+        self.elems.get(index).map(|raw| NvValueRef { raw })
     }
-    #[inline] pub fn iter(&self) -> impl ExactSizeIterator<Item = NveValueRef<'a>> + 'a {
-        self.elems.iter().map(|raw| NveValueRef { raw })
+    #[inline] pub fn iter(&self) -> impl ExactSizeIterator<Item = NvValueRef<'a>> + 'a {
+        self.elems.iter().map(|raw| NvValueRef { raw })
     }
 }
 
-/// Zero-copy borrowed slice of `NveMapEntry` key/value pairs (also used for direct props).
+/// Zero-copy borrowed slice of `NvMapEntry` key/value pairs (also used for direct props).
 #[derive(Clone, Copy)]
-pub struct NveMapRef<'a> {
-    pub(super) entries: &'a [NveMapEntry],
+pub struct NvMapRef<'a> {
+    pub(super) entries: &'a [NvMapEntry],
 }
 
-pub type NvePropsRef<'a> = NveMapRef<'a>;
+pub type NvPropsRef<'a> = NvMapRef<'a>;
 
-impl<'a> NveMapRef<'a> {
+impl<'a> NvMapRef<'a> {
     pub const EMPTY: Self = Self { entries: &[] };
 
     /// # Safety
-    /// `ptr` must be valid for `count` initialized `NveMapEntry` items and nested pointers for `'a`.
-    #[inline] pub unsafe fn try_from_raw_parts(ptr: *const NveMapEntry, count: u32) -> Option<Self> {
-        // SAFETY: Caller guarantees `ptr` is valid for `count` `NveMapEntry` items for `'a`.
+    /// `ptr` must be valid for `count` initialized `NvMapEntry` items and nested pointers for `'a`.
+    #[inline] pub unsafe fn try_from_raw_parts(ptr: *const NvMapEntry, count: u32) -> Option<Self> {
+        // SAFETY: Caller guarantees `ptr` is valid for `count` `NvMapEntry` items for `'a`.
         Some(Self { entries: unsafe { guarded_slice(ptr, count as usize) }? })
     }
     /// # Safety
-    /// `ptr` must be valid for `count` initialized `NveMapEntry` items and nested pointers for `'a`.
-    #[inline] pub unsafe fn from_raw_parts(ptr: *const NveMapEntry, count: u32) -> Self {
-        // SAFETY: Caller guarantees `ptr` is valid for `count` `NveMapEntry` items for `'a`.
+    /// `ptr` must be valid for `count` initialized `NvMapEntry` items and nested pointers for `'a`.
+    #[inline] pub unsafe fn from_raw_parts(ptr: *const NvMapEntry, count: u32) -> Self {
+        // SAFETY: Caller guarantees `ptr` is valid for `count` `NvMapEntry` items for `'a`.
         unsafe { Self::try_from_raw_parts(ptr, count) }.unwrap_or(Self::EMPTY)
     }
     /// # Safety
     /// All nested pointers inside `entries` must remain valid for `'a`.
-    #[inline] pub const unsafe fn from_slice(entries: &'a [NveMapEntry]) -> Self { Self { entries } }
+    #[inline] pub const unsafe fn from_slice(entries: &'a [NvMapEntry]) -> Self { Self { entries } }
     #[inline] pub const fn len(&self) -> usize { self.entries.len() }
     #[inline] pub const fn is_empty(&self) -> bool { self.entries.is_empty() }
-    /// Raw entries, e.g. to forward across `NveComponentApi::set_props` unchanged.
-    #[inline] pub const fn entries(&self) -> &'a [NveMapEntry] { self.entries }
-    #[inline] pub fn get(&self, key: &str) -> Option<NveValueRef<'a>> {
+    /// Raw entries, e.g. to forward across `NvComponentApi::set_props` unchanged.
+    #[inline] pub const fn entries(&self) -> &'a [NvMapEntry] { self.entries }
+    #[inline] pub fn get(&self, key: &str) -> Option<NvValueRef<'a>> {
         let key_bytes = key.as_bytes();
         self.entries.iter().find_map(|entry| {
-            // SAFETY: `NveMapRef` guarantees entry key pointers remain valid for `'a`.
+            // SAFETY: `NvMapRef` guarantees entry key pointers remain valid for `'a`.
             (unsafe { entry.key.try_as_bytes() } == Some(key_bytes))
-                .then_some(NveValueRef { raw: &entry.value })
+                .then_some(NvValueRef { raw: &entry.value })
         })
     }
-    #[inline] pub fn iter(&self) -> impl Iterator<Item = (&'a str, NveValueRef<'a>)> + 'a {
+    #[inline] pub fn iter(&self) -> impl Iterator<Item = (&'a str, NvValueRef<'a>)> + 'a {
         self.entries.iter().filter_map(|entry| {
-            // SAFETY: `NveMapRef` guarantees entry key pointers remain valid for `'a`.
-            Some((unsafe { entry.key.as_str() }.ok()?, NveValueRef { raw: &entry.value }))
+            // SAFETY: `NvMapRef` guarantees entry key pointers remain valid for `'a`.
+            Some((unsafe { entry.key.as_str() }.ok()?, NvValueRef { raw: &entry.value }))
         })
     }
     /// Like [`Self::iter`], but a key that is not valid UTF-8 (or has an invalid pointer) is an
     /// error instead of being skipped.
-    #[inline] pub fn try_iter(&self) -> impl Iterator<Item = Result<(&'a str, NveValueRef<'a>), crate::DecodeError>> + 'a {
+    #[inline] pub fn try_iter(&self) -> impl Iterator<Item = Result<(&'a str, NvValueRef<'a>), crate::DecodeError>> + 'a {
         self.entries.iter().map(|entry| {
-            // SAFETY: `NveMapRef` guarantees entry key pointers remain valid for `'a`.
-            Ok((unsafe { entry.key.as_str() }?, NveValueRef { raw: &entry.value }))
+            // SAFETY: `NvMapRef` guarantees entry key pointers remain valid for `'a`.
+            Ok((unsafe { entry.key.as_str() }?, NvValueRef { raw: &entry.value }))
         })
     }
 }

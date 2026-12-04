@@ -1,7 +1,7 @@
 //! `svg_picture!` expands to the same picture `SvgPicture::from_markup` parses at run time.
 
-use nve_svg::{Paint, SvgPicture};
-use nve_svg_macros::svg_picture;
+use nativeview_svg::{Paint, SvgPicture};
+use nativeview_svg_macros::svg_picture;
 
 #[test]
 fn baked_picture_equals_the_runtime_parse() {

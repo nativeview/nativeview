@@ -1,4 +1,4 @@
-//! Multi-room registry ([`RoomRegistry`]) coordinating authoritative `nve-sync::Room` instances,
+//! Multi-room registry ([`RoomRegistry`]) coordinating authoritative `nativeview-sync::Room` instances,
 //! zero-allocation 20–30 Hz presence ticks ([`SyncPresenceTickScratch`]), CRDT peer routing,
 //! abrupt disconnect eviction, and presence-isolated subscriptions for server-side `UiHostSession`s.
 
@@ -7,15 +7,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
-use nve_sync::{
+use nativeview_interop::crdt::{CrdtRecord, PeerId, VersionVector, MAX_WIRE_BYTES};
+use nativeview_sync::{
     record_op_id, AllowAllPolicy, OutboundPacket, PresenceFrameView, PresenceTable, Room,
     RoomConfig, RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError, SyncFrame,
     RESERVED_SERVER_PEER_MIN, SYNC_FLAG_FULL_SNAPSHOT,
 };
-use nve_sync_dioxus::RoomHandle;
-use nve_wire_core::{
-    encode_wire_frame_into_vec, NveWireChannel, NveWireHeader, NveWireKind, NVE_WIRE_FLAG_DATAGRAM,
+use nativeview_sync_dioxus::RoomHandle;
+use nativeview_wire_core::{
+    encode_wire_frame_into_vec, NvWireChannel, NvWireHeader, NvWireKind, NV_WIRE_FLAG_DATAGRAM,
 };
 use tokio::sync::mpsc;
 
@@ -105,7 +105,7 @@ impl<P: RoomPolicy + Send + 'static> Drop for UiRoomSubscription<P> {
     fn drop(&mut self) { self.registry.unsubscribe_ui(self.room_id, self.sub_id); }
 }
 
-/// Thread-safe multi-room registry owning authoritative `nve-sync::Room` instances and routing
+/// Thread-safe multi-room registry owning authoritative `nativeview-sync::Room` instances and routing
 /// CRDT mutations, presence ticks, disconnect evictions, and server-side UI subscriptions.
 pub struct RoomRegistry<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
     inner: Arc<Mutex<RegistryInner<P>>>,
@@ -384,7 +384,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         for rec in &records {
             vv.observe(record_op_id(rec));
         }
-        let delta = nve_interop::crdt::NveCrdtDelta::new(host_peer, vv.clone(), records.clone());
+        let delta = nativeview_interop::crdt::NvCrdtDelta::new(host_peer, vv.clone(), records.clone());
         let _ = entry
             .room
             .doc_mut()
@@ -623,10 +623,10 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                     continue;
                 };
                 let seq = self.next_presence_seq.fetch_add(1, Ordering::Relaxed);
-                let header = NveWireHeader {
-                    channel: NveWireChannel::Presence,
-                    kind: NveWireKind::Presence,
-                    flags: NVE_WIRE_FLAG_DATAGRAM,
+                let header = NvWireHeader {
+                    channel: NvWireChannel::Presence,
+                    kind: NvWireKind::Presence,
+                    flags: NV_WIRE_FLAG_DATAGRAM,
                     sequence: seq,
                     payload_len: payload.len() as u32,
                 };

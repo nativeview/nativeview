@@ -1,18 +1,18 @@
 //! Live loopback E2E, concurrency, cancellation, multi-client push invalidation, reconnect
 //! catch-up, backpressure coalescing, authorization, and adversarial wire-codec suites for
-//! `nve-rpc-wire`.
+//! `nativeview-rpc-wire`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nve_http_hyper::{serve_rpc_with_shutdown, HyperTransport};
-use nve_query::{QueryClient, QueryOptions};
-use nve_rpc::{
+use nativeview_http_hyper::{serve_rpc_with_shutdown, HyperTransport};
+use nativeview_query::{QueryClient, QueryOptions};
+use nativeview_rpc::{
     call, procedures, DomainStatus, ProcId, ReplyKind, RpcError, RpcStatus, Tag64,
     TransportErrorKind,
 };
-use nve_rpc_wire::{
+use nativeview_rpc_wire::{
     attach_query_client, encode_push_invalidate_into, encode_push_subscribe_into,
     encode_push_sync_into, encode_rpc_call_into, encode_rpc_cancel, encode_rpc_reply_into,
     CatchUpOutcome, PushInvalidateView, PushMessageView, RpcCallView, RpcMessageView, RpcReplyView,
@@ -22,13 +22,13 @@ use nve_rpc_wire::{
     MAX_RPC_HEADER_NAME_BYTES, MAX_RPC_HEADER_VALUE_BYTES, MAX_RPC_REPLY_TAGS,
     PUSH_INVALIDATE_FLAG_ALL, RPC_REPLY_FLAG_HAS_MORE_CHUNKS, RPC_REPLY_FLAG_INVALIDATE_ALL,
 };
-use nve_server::{
+use nativeview_server::{
     extract_bearer_token_strict, AuthError, AuthResolver, CsrfPolicy, Cx, RpcRegistry, Server,
     ServerConfig,
 };
-use nve_wire::{
-    generate_bearer_token, NveWireChannel, NveWireClient, NveWireClientConfig, NveWireFrame,
-    NveWireKind, NveWireServer, NveWireServerConfig, NveWireTransportKind, NveWireUri,
+use nativeview_wire::{
+    generate_bearer_token, NvWireChannel, NvWireClient, NvWireClientConfig, NvWireFrame,
+    NvWireKind, NvWireServer, NvWireServerConfig, NvWireTransportKind, NvWireUri,
     ReconnectConfig, ReconnectingWireClient, WireInboundItem,
 };
 use tokio::net::TcpListener;
@@ -129,7 +129,7 @@ impl AuthResolver<AppState, String> for BearerPrincipalAuth {
         &'a self,
         state: &'a AppState,
         headers: &'a http::HeaderMap,
-    ) -> nve_rpc::BoxFuture<'a, Result<String, AuthError>> {
+    ) -> nativeview_rpc::BoxFuture<'a, Result<String, AuthError>> {
         let res = self
             .try_resolve_sync(state, headers)
             .unwrap_or_else(|| Err(AuthError::unauthenticated("missing bearer token")));
@@ -210,7 +210,7 @@ async fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
 async fn live_quic_webtransport_wss_roundtrip_out_of_order_auth_override_and_cancel() {
     let state = AppState::default();
     let rpc_server = build_demo_server(state.clone(), ServerConfig::default());
-    let wire_cfg = NveWireServerConfig::new(
+    let wire_cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic addr"),
         "127.0.0.1:0".parse().expect("wss addr"),
         "unused-static",
@@ -218,7 +218,7 @@ async fn live_quic_webtransport_wss_roundtrip_out_of_order_auth_override_and_can
     .with_token_verifier(Arc::new(|tok: &str| {
         tok.starts_with("user_") || tok.starts_with("tok_")
     }));
-    let wire_server = NveWireServer::bind_async(wire_cfg)
+    let wire_server = NvWireServer::bind_async(wire_cfg)
         .await
         .expect("bind wire server");
     let wire_rpc = WireRpcServer::attach(
@@ -232,10 +232,10 @@ async fn live_quic_webtransport_wss_roundtrip_out_of_order_auth_override_and_can
     .expect("attach wire rpc");
 
     let cert = wire_server.cert_sha256();
-    let client_cfg = NveWireClientConfig::new("user_alice", "test-client").with_cert_sha256(cert);
+    let client_cfg = NvWireClientConfig::new("user_alice", "test-client").with_cert_sha256(cert);
 
-    // 1. Raw QUIC (`nve-wire-2` dedicated stream 1)
-    let quic_client = NveWireClient::connect_quic(wire_server.quic_addr(), &client_cfg)
+    // 1. Raw QUIC (`nv-wire-2` dedicated stream 1)
+    let quic_client = NvWireClient::connect_quic(wire_server.quic_addr(), &client_cfg)
         .await
         .expect("connect quic");
     assert!(
@@ -362,8 +362,8 @@ async fn live_quic_webtransport_wss_roundtrip_out_of_order_auth_override_and_can
     }
 
     // 2. HTTP/3 WebTransport (`h3` dedicated stream 1) + per-call `Authorization` override
-    let wt_url = format!("https://127.0.0.1:{}/nve-wire", wire_server.quic_addr().port());
-    let wt_client = NveWireClient::connect_webtransport(&wt_url, &client_cfg)
+    let wt_url = format!("https://127.0.0.1:{}/nativeview-wire", wire_server.quic_addr().port());
+    let wt_client = NvWireClient::connect_webtransport(&wt_url, &client_cfg)
         .await
         .expect("connect webtransport");
     assert!(
@@ -378,8 +378,8 @@ async fn live_quic_webtransport_wss_roundtrip_out_of_order_auth_override_and_can
     assert_eq!(wt_who.value, "user_bob_override");
 
     // 3. TLS WebSocket (`wss://`) + short timeout cancellation
-    let wss_url = format!("wss://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
-    let wss_client = NveWireClient::connect_ws(&wss_url, &client_cfg)
+    let wss_url = format!("wss://127.0.0.1:{}/nativeview-wire", wire_server.wss_addr().port());
+    let wss_client = NvWireClient::connect_ws(&wss_url, &client_cfg)
         .await
         .expect("connect wss");
     assert!(
@@ -421,7 +421,7 @@ async fn live_quic_webtransport_wss_roundtrip_out_of_order_auth_override_and_can
 }
 
 #[tokio::test]
-async fn live_nve2_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream1() {
+async fn live_nv02_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream1() {
     let state = AppState::default();
     let hub = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
     let rpc_server = build_demo_server(
@@ -429,7 +429,7 @@ async fn live_nve2_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream
         ServerConfig::default().with_invalidation_hook(hub.invalidation_hook()),
     );
     let token = format!("tok_{}", generate_bearer_token());
-    let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let wire_server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -444,18 +444,18 @@ async fn live_nve2_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream
     )
     .expect("attach rpc");
 
-    let uri = NveWireUri {
-        transport: NveWireTransportKind::Quic,
+    let uri = NvWireUri {
+        transport: NvWireTransportKind::Quic,
         host: "127.0.0.1".to_owned(),
         quic_port: Some(wire_server.quic_addr().port()),
         wss_port: None,
-        path: "/nve-wire".to_owned(),
+        path: "/nativeview-wire".to_owned(),
         token: token.clone(),
         cert_sha256: Some(wire_server.cert_sha256()),
         width: None,
         height: None,
     };
-    let wire_cfg = NveWireClientConfig::new(token, "flood-client")
+    let wire_cfg = NvWireClientConfig::new(token, "flood-client")
         .with_cert_sha256(wire_server.cert_sha256());
     let reconnecting = tokio::task::spawn_blocking(move || {
         ReconnectingWireClient::connect_sync(uri, wire_cfg, ReconnectConfig::default(), None)
@@ -479,7 +479,7 @@ async fn live_nve2_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream
         "client tag subscription must reach server hub"
     );
 
-    // Flood 700 NVE2 CommandDelta frames (overflowing the combined 256+256=512-slot lossy UI
+    // Flood 700 NV02 CommandDelta frames (overflowing the combined 256+256=512-slot lossy UI
     // pipeline!) while running 32 concurrent RPCs and publishing tag invalidations simultaneously.
     let payload = vec![0x5Au8; 1024];
     let mut rpc_tasks = Vec::with_capacity(32);
@@ -546,7 +546,7 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
         ServerConfig::default().with_invalidation_hook(hub.invalidation_hook()),
     );
 
-    // Start Hyper HTTP/1.1 server sharing the exact same `nve_server::Server` + `hub`.
+    // Start Hyper HTTP/1.1 server sharing the exact same `nativeview_server::Server` + `hub`.
     let http_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind http");
     let http_addr = http_listener.local_addr().expect("http addr");
     let (http_shutdown_tx, http_shutdown_rx) = oneshot::channel::<()>();
@@ -558,9 +558,9 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
         .await;
     });
 
-    // Start `nve-wire` server + `WireRpcServer` sharing `rpc_server` + `hub`.
-    let wire_server = NveWireServer::bind_async(
-        NveWireServerConfig::new(
+    // Start `nativeview-wire` server + `WireRpcServer` sharing `rpc_server` + `hub`.
+    let wire_server = NvWireServer::bind_async(
+        NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("quic"),
             "127.0.0.1:0".parse().expect("wss"),
             "unused",
@@ -578,15 +578,15 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
     .expect("attach wire rpc");
 
     let cert = wire_server.cert_sha256();
-    let client_a = NveWireClient::connect_quic(
+    let client_a = NvWireClient::connect_quic(
         wire_server.quic_addr(),
-        &NveWireClientConfig::new("user_alice", "client-a").with_cert_sha256(cert),
+        &NvWireClientConfig::new("user_alice", "client-a").with_cert_sha256(cert),
     )
     .await
     .expect("connect a");
-    let client_b = NveWireClient::connect_quic(
+    let client_b = NvWireClient::connect_quic(
         wire_server.quic_addr(),
-        &NveWireClientConfig::new("user_bob", "client-b").with_cert_sha256(cert),
+        &NvWireClientConfig::new("user_bob", "client-b").with_cert_sha256(cert),
     )
     .await
     .expect("connect b");
@@ -731,7 +731,7 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
         ServerConfig::default().with_invalidation_hook(hub.invalidation_hook()),
     );
     let token = format!("tok_{}", generate_bearer_token());
-    let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let wire_server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -747,9 +747,9 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
     .expect("attach rpc");
 
     // 1. Test disconnect fail-fast (`TransportErrorKind::Network`) on an in-flight call.
-    let c1 = NveWireClient::connect_quic(
+    let c1 = NvWireClient::connect_quic(
         wire_server.quic_addr(),
-        &NveWireClientConfig::new(token.clone(), "ff-client")
+        &NvWireClientConfig::new(token.clone(), "ff-client")
             .with_cert_sha256(wire_server.cert_sha256()),
     )
     .await
@@ -790,12 +790,12 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
     // 2. Live reconnect catch-up over ReconnectingWireClient using plain loopback `ws://` so a
     //    restarted server can re-bind the same TCP port without changing the TLS cert pin.
     let wss_port = wire_server.wss_addr().port();
-    let ws_uri = NveWireUri {
-        transport: NveWireTransportKind::Ws,
+    let ws_uri = NvWireUri {
+        transport: NvWireTransportKind::Ws,
         host: "127.0.0.1".to_owned(),
         quic_port: None,
         wss_port: Some(wss_port),
-        path: "/nve-wire".to_owned(),
+        path: "/nativeview-wire".to_owned(),
         token: token.clone(),
         cert_sha256: None,
         width: None,
@@ -811,7 +811,7 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
         move || {
             ReconnectingWireClient::connect_sync(
                 uri,
-                NveWireClientConfig::new(tok, "catchup-client"),
+                NvWireClientConfig::new(tok, "catchup-client"),
                 recon_cfg,
                 None,
             )
@@ -905,7 +905,7 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
 
     let hub2 = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
     assert_ne!(hub2.server_epoch(), hub.server_epoch());
-    let wire_server2 = NveWireServer::bind_async(NveWireServerConfig::new(
+    let wire_server2 = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic2"),
         format!("127.0.0.1:{wss_port}").parse().expect("wss2"),
         token.clone(),
@@ -947,7 +947,7 @@ async fn live_reconnect_same_server_in_ring_exact_replay_and_ring_wrap_invalidat
         ServerConfig::default().with_invalidation_hook(hub.invalidation_hook()),
     );
     let token = format!("tok_{}", generate_bearer_token());
-    let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let wire_server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -990,12 +990,12 @@ async fn live_reconnect_same_server_in_ring_exact_replay_and_ring_wrap_invalidat
         }
     });
 
-    let ws_uri = NveWireUri {
-        transport: NveWireTransportKind::Ws,
+    let ws_uri = NvWireUri {
+        transport: NvWireTransportKind::Ws,
         host: "127.0.0.1".to_owned(),
         quic_port: None,
         wss_port: Some(proxy_port),
-        path: "/nve-wire".to_owned(),
+        path: "/nativeview-wire".to_owned(),
         token: token.clone(),
         cert_sha256: None,
         width: None,
@@ -1008,7 +1008,7 @@ async fn live_reconnect_same_server_in_ring_exact_replay_and_ring_wrap_invalidat
     let recon = tokio::task::spawn_blocking(move || {
         ReconnectingWireClient::connect_sync(
             ws_uri,
-            NveWireClientConfig::new(token, "proxy-client"),
+            NvWireClientConfig::new(token, "proxy-client"),
             recon_cfg,
             None,
         )
@@ -1137,7 +1137,7 @@ fn hub_authorizer_tag_cap_and_disconnect_cleanup() {
 #[tokio::test]
 async fn hub_outbound_backpressure_coalesces_into_pending_invalidate_all() {
     let token = format!("tok_{}", generate_bearer_token());
-    let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let wire_server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -1150,9 +1150,9 @@ async fn hub_outbound_backpressure_coalesces_into_pending_invalidate_all() {
 
     // Connect a TCP WSS client that completes handshake and then stops reading so its socket +
     // bounded `PEER_RPC_OUTBOUND_CAP` (512) fills up under heavy push volume.
-    let client = NveWireClient::connect_ws(
-        &format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port()),
-        &NveWireClientConfig::new(token, "slow-peer"),
+    let client = NvWireClient::connect_ws(
+        &format!("ws://127.0.0.1:{}/nativeview-wire", wire_server.wss_addr().port()),
+        &NvWireClientConfig::new(token, "slow-peer"),
     )
     .await
     .expect("connect ws");
@@ -1160,7 +1160,7 @@ async fn hub_outbound_backpressure_coalesces_into_pending_invalidate_all() {
         .await
         .expect("event timeout")
         .expect("event");
-    let nve_wire::NveWirePeerEvent::PeerConnected { session_id, .. } = ev else {
+    let nativeview_wire::NvWirePeerEvent::PeerConnected { session_id, .. } = ev else {
         unreachable!("expected PeerConnected, got {ev:?}");
     };
 
@@ -1192,7 +1192,7 @@ async fn hub_outbound_backpressure_coalesces_into_pending_invalidate_all() {
     let saw_all_bg = Arc::clone(&saw_all);
     let drain_task = tokio::spawn(async move {
         while let Some(ev) = lane.events.recv().await {
-            if let nve_wire::RpcLaneEvent::Frame(f) = ev
+            if let nativeview_wire::RpcLaneEvent::Frame(f) = ev
                 && let Ok(view) = PushInvalidateView::decode(&f.payload)
                 && view.invalidate_all
             {
@@ -1343,9 +1343,9 @@ fn adversarial_malformed_wire_payloads_rejected_cleanly() {
         Err(WireCodecError::UnknownPushOp(99))
     );
 
-    // Confirm `NveWireFrame` channel helpers remain consistent.
-    let f = NveWireFrame::new(NveWireKind::Rpc, 1, encode_rpc_cancel(1).to_vec());
-    assert_eq!(f.channel, NveWireChannel::Rpc);
+    // Confirm `NvWireFrame` channel helpers remain consistent.
+    let f = NvWireFrame::new(NvWireKind::Rpc, 1, encode_rpc_cancel(1).to_vec());
+    assert_eq!(f.channel, NvWireChannel::Rpc);
     assert!(f.channel.is_rpc_lane());
 }
 
@@ -1402,8 +1402,8 @@ async fn closure_authorizer_denies_subscribe_all_bypass_live_and_catchup() {
     // Live wire E2E proof: untrusted WS client sends raw `PushOp::Sync { subscribe_all: true }`.
     let state = AppState::default();
     let rpc_server = build_demo_server(state, ServerConfig::default());
-    let wire_server = NveWireServer::bind_async(
-        NveWireServerConfig::new(
+    let wire_server = NvWireServer::bind_async(
+        NvWireServerConfig::new(
             "127.0.0.1:0".parse().expect("quic"),
             "127.0.0.1:0".parse().expect("wss"),
             "unused".to_owned(),
@@ -1420,9 +1420,9 @@ async fn closure_authorizer_denies_subscribe_all_bypass_live_and_catchup() {
     )
     .expect("attach");
 
-    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
+    let ws_url = format!("ws://127.0.0.1:{}/nativeview-wire", wire_server.wss_addr().port());
     let guest_client =
-        NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new("user_guest", "guest"))
+        NvWireClient::connect_ws(&ws_url, &NvWireClientConfig::new("user_guest", "guest"))
             .await
             .expect("connect guest");
     let mut guest_lane = guest_client.take_rpc_lane().expect("lane");
@@ -1432,7 +1432,7 @@ async fn closure_authorizer_denies_subscribe_all_bypass_live_and_catchup() {
     encode_push_sync_into(0, 0, true, &[public_tag, secret_tag], &mut sync_payload)
         .expect("encode sync");
     let mut sync_frame = Vec::new();
-    nve_rpc_wire::frame_push_payload_into(1, &sync_payload, &mut sync_frame).expect("frame");
+    nativeview_rpc_wire::frame_push_payload_into(1, &sync_payload, &mut sync_frame).expect("frame");
     guest_lane
         .sender
         .send(guest_lane.initial_epoch, bytes::Bytes::from(sync_frame))
@@ -1442,7 +1442,7 @@ async fn closure_authorizer_denies_subscribe_all_bypass_live_and_catchup() {
     // Await baseline watermark from server.
     let baseline_ok = tokio::time::timeout(Duration::from_secs(2), async {
         while let Some(ev) = guest_lane.events.recv().await {
-            if let nve_wire::RpcLaneEvent::Frame(f) = ev
+            if let nativeview_wire::RpcLaneEvent::Frame(f) = ev
                 && PushInvalidateView::decode(&f.payload).is_ok()
             {
                 return true;
@@ -1459,7 +1459,7 @@ async fn closure_authorizer_denies_subscribe_all_bypass_live_and_catchup() {
     let _ = hub.publish(&[public_tag], false, None);
     let got_tags = tokio::time::timeout(Duration::from_secs(2), async {
         while let Some(ev) = guest_lane.events.recv().await {
-            if let nve_wire::RpcLaneEvent::Frame(f) = ev
+            if let nativeview_wire::RpcLaneEvent::Frame(f) = ev
                 && let Ok(view) = PushInvalidateView::decode(&f.payload)
             {
                 assert!(!view.invalidate_all);
@@ -1490,14 +1490,14 @@ async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_a
     let hub = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
     let rpc_server = build_demo_server(state, ServerConfig::default());
     let token = format!("tok_{}", generate_bearer_token());
-    let mut server_cfg = NveWireServerConfig::new(
+    let mut server_cfg = NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
     );
     // Small 2 KiB wire frame cap to test server reply max_frame_bytes enforcement cleanly.
     server_cfg.max_frame_bytes = 2048;
-    let wire_server = NveWireServer::bind_async(server_cfg).await.expect("bind");
+    let wire_server = NvWireServer::bind_async(server_cfg).await.expect("bind");
     let wire_rpc = WireRpcServer::attach_with_hub(
         &wire_server,
         rpc_server,
@@ -1505,13 +1505,13 @@ async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_a
         WireRpcServerConfig::default(),
     )
     .expect("attach");
-    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
+    let ws_url = format!("ws://127.0.0.1:{}/nativeview-wire", wire_server.wss_addr().port());
 
-    // 1. Standalone UI-only NveWireClient (NEVER calls `take_rpc_lane()`): must NOT receive
+    // 1. Standalone UI-only NvWireClient (NEVER calls `take_rpc_lane()`): must NOT receive
     //    unsolicited `invalidate_all` blasts and must NEVER freeze WSS/WS stream 0 even after
     //    1,500 `invalidate_all` publishes!
     let ui_only =
-        NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token.clone(), "ui-only"))
+        NvWireClient::connect_ws(&ws_url, &NvWireClientConfig::new(token.clone(), "ui-only"))
             .await
             .expect("connect ui-only");
     assert!(wait_until(Duration::from_secs(2), || wire_server.peer_count() >= 1).await);
@@ -1534,7 +1534,7 @@ async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_a
 
     // 2. Server reply exceeding `wire.max_frame_bytes()` (2048 B) returns `PayloadTooLarge`
     //    protocol error without killing the connection; follow-up RPC succeeds!
-    let c_rpc = NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token.clone(), "rpc"))
+    let c_rpc = NvWireClient::connect_ws(&ws_url, &NvWireClientConfig::new(token.clone(), "rpc"))
         .await
         .expect("connect rpc");
     let tx_srv_cap = WireTransport::from_owned_wire_client(
@@ -1564,7 +1564,7 @@ async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_a
     // 3. Client `max_reply_body_bytes` exceeded fails fast (<500ms) with `ResponseTooLarge`
     //    instead of hanging for the 30s default timeout!
     let c_cli_cap =
-        NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token.clone(), "cli-cap"))
+        NvWireClient::connect_ws(&ws_url, &NvWireClientConfig::new(token.clone(), "cli-cap"))
             .await
             .expect("connect cli-cap");
     let tx_cli_cap = WireTransport::from_owned_wire_client(
@@ -1594,12 +1594,12 @@ async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_a
 
     // 4. Terminal auth rejection in `ReconnectingWireClient`: calling `take_rpc_lane()` AFTER
     //    auth rejection must return `initial_epoch == 0` and an immediately-closed `events` rx.
-    let bad_uri = NveWireUri {
-        transport: NveWireTransportKind::Ws,
+    let bad_uri = NvWireUri {
+        transport: NvWireTransportKind::Ws,
         host: "127.0.0.1".to_owned(),
         quic_port: None,
         wss_port: Some(wire_server.wss_addr().port()),
-        path: "/nve-wire".to_owned(),
+        path: "/nativeview-wire".to_owned(),
         token: "tok_wrong_secret".to_owned(),
         cert_sha256: None,
         width: None,
@@ -1607,7 +1607,7 @@ async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_a
     };
     let recon_bad = ReconnectingWireClient::spawn(
         bad_uri,
-        NveWireClientConfig::new("tok_wrong_secret", "bad-auth"),
+        NvWireClientConfig::new("tok_wrong_secret", "bad-auth"),
         ReconnectConfig {
             initial_backoff: Duration::from_millis(15),
             max_backoff: Duration::from_millis(30),
@@ -1639,7 +1639,7 @@ async fn invalidation_bridge_promotes_above_4096_tags_without_sync_thrash() {
     let hub = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
     let rpc_server = build_demo_server(state, ServerConfig::default());
     let token = format!("tok_{}", generate_bearer_token());
-    let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+    let wire_server = NvWireServer::bind_async(NvWireServerConfig::new(
         "127.0.0.1:0".parse().expect("quic"),
         "127.0.0.1:0".parse().expect("wss"),
         token.clone(),
@@ -1653,8 +1653,8 @@ async fn invalidation_bridge_promotes_above_4096_tags_without_sync_thrash() {
         WireRpcServerConfig::default(),
     )
     .expect("attach");
-    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
-    let client = NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token, "many-tags"))
+    let ws_url = format!("ws://127.0.0.1:{}/nativeview-wire", wire_server.wss_addr().port());
+    let client = NvWireClient::connect_ws(&ws_url, &NvWireClientConfig::new(token, "many-tags"))
         .await
         .expect("connect");
     let tx = WireTransport::from_owned_wire_client(client, WireTransportConfig::default())

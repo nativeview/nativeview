@@ -7,8 +7,8 @@ use clap::Parser;
 
 use super::apple::tier3::{
     parse_targets, plan_tier3_build, plan_xcframework, ApplePlatformFamily, AppleTier3Target,
-    Tier3BuildRequest, Tier3Error, XcframeworkSlice, NVE_ABI_HEADER_FILE, NVE_INTERFACE_SYMBOL,
-    NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE,
+    Tier3BuildRequest, Tier3Error, XcframeworkSlice, NV_ABI_HEADER_FILE, NV_INTERFACE_SYMBOL,
+    NV_MODULE_MAP_FILE, NV_TABLES_HEADER_FILE,
 };
 use super::apple::xcframework::{
     build_request_from_options_with_env, format_xcframework_plan, run_xcframework_with_probe,
@@ -42,9 +42,9 @@ impl FakeProbe {
         p.toolchains.insert("nightly".into());
         p.rust_src_toolchains.insert("nightly".into());
         p.xcodebuild = true;
-        p.files.insert(headers_dir.join(NVE_ABI_HEADER_FILE));
-        p.files.insert(headers_dir.join(NVE_TABLES_HEADER_FILE));
-        p.files.insert(headers_dir.join(NVE_MODULE_MAP_FILE));
+        p.files.insert(headers_dir.join(NV_ABI_HEADER_FILE));
+        p.files.insert(headers_dir.join(NV_TABLES_HEADER_FILE));
+        p.files.insert(headers_dir.join(NV_MODULE_MAP_FILE));
         p
     }
 }
@@ -147,8 +147,8 @@ fn all_six_tier3_targets_match_swiftui_kit_specs_and_cargo_invocations() {
 
         let req = Tier3BuildRequest {
             targets: vec![target],
-            package: "nve-studio-workspace".into(),
-            lib_name: "nve_studio_workspace".into(),
+            package: "nativeview-studio-workspace".into(),
+            lib_name: "nativeview_studio_workspace".into(),
             release: true,
             toolchain: "nightly".into(),
             target_dir: target_dir.clone(),
@@ -169,7 +169,7 @@ fn all_six_tier3_targets_match_swiftui_kit_specs_and_cargo_invocations() {
                 "--target",
                 triple,
                 "-p",
-                "nve-studio-workspace",
+                "nativeview-studio-workspace",
                 "--lib",
                 "--crate-type",
                 "staticlib",
@@ -189,13 +189,13 @@ fn all_six_tier3_targets_match_swiftui_kit_specs_and_cargo_invocations() {
         );
         assert_eq!(
             step.output_staticlib,
-            PathBuf::from(format!("/repo/target/{triple}/release/libnve_studio_workspace.a"))
+            PathBuf::from(format!("/repo/target/{triple}/release/libnativeview_studio_workspace.a"))
         );
         assert_eq!(step.linkage.crate_type, "staticlib");
         assert_eq!(step.linkage.panic_strategy, "abort");
-        assert_eq!(step.linkage.interface_symbol, NVE_INTERFACE_SYMBOL);
+        assert_eq!(step.linkage.interface_symbol, NV_INTERFACE_SYMBOL);
         assert!(!step.linkage.dlopen_allowed);
-        assert!(step.linkage.swift_registration.contains("NveStaticInterfaceTable"));
+        assert!(step.linkage.swift_registration.contains("NvStaticInterfaceTable"));
     }
 }
 
@@ -205,8 +205,8 @@ fn debug_profile_uses_dev_panic_abort_and_omits_release_flag() {
     let probe = FakeProbe::all_ready(&headers);
     let req = Tier3BuildRequest {
         targets: vec![AppleTier3Target::WatchOsSim],
-        package: "nve-example-kitchen-sink".into(),
-        lib_name: "nve_example_kitchen_sink".into(),
+        package: "nativeview-example-kitchen-sink".into(),
+        lib_name: "nativeview_example_kitchen_sink".into(),
         release: false,
         toolchain: "nightly-2026-10-20".into(),
         target_dir: PathBuf::from("/repo/target"),
@@ -220,7 +220,7 @@ fn debug_profile_uses_dev_panic_abort_and_omits_release_flag() {
     assert!(!step.args.contains(&"--release".to_owned()));
     assert_eq!(
         step.output_staticlib,
-        PathBuf::from("/repo/target/aarch64-apple-watchos-sim/debug/libnve_example_kitchen_sink.a")
+        PathBuf::from("/repo/target/aarch64-apple-watchos-sim/debug/libnativeview_example_kitchen_sink.a")
     );
 }
 
@@ -240,13 +240,13 @@ fn xcframework_pairs_device_and_simulator_slices_with_generated_headers() {
 
         let req = Tier3BuildRequest {
             targets: vec![device, sim],
-            package: "nve-studio-workspace".into(),
-            lib_name: "nve_studio_workspace".into(),
+            package: "nativeview-studio-workspace".into(),
+            lib_name: "nativeview_studio_workspace".into(),
             release: true,
             toolchain: "nightly".into(),
             target_dir: PathBuf::from("/repo/target"),
             headers_dir: headers.clone(),
-            xcframework_out: Some(PathBuf::from("/repo/dist/NveStudio.xcframework")),
+            xcframework_out: Some(PathBuf::from("/repo/dist/NvStudio.xcframework")),
         };
         let plan = plan_tier3_build(&req, &probe).unwrap();
         let xcf = plan.xcframework.expect("xcframework invocation");
@@ -256,14 +256,14 @@ fn xcframework_pairs_device_and_simulator_slices_with_generated_headers() {
             .target_dir
             .join(device.spec().rust_triple)
             .join("release")
-            .join("libnve_studio_workspace.a")
+            .join("libnativeview_studio_workspace.a")
             .display()
             .to_string();
         let expected_sim_lib = req
             .target_dir
             .join(sim.spec().rust_triple)
             .join("release")
-            .join("libnve_studio_workspace.a")
+            .join("libnativeview_studio_workspace.a")
             .display()
             .to_string();
         assert_eq!(
@@ -279,7 +279,7 @@ fn xcframework_pairs_device_and_simulator_slices_with_generated_headers() {
                 "-headers",
                 "/repo/packages/core/host-cxx/include",
                 "-output",
-                "/repo/dist/NveStudio.xcframework",
+                "/repo/dist/NvStudio.xcframework",
             ]
         );
     }
@@ -368,14 +368,14 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
         .any(|i| i.kind == MissingPrerequisite::Xcodebuild));
     assert!(issues.iter().any(|i| {
         i.kind == MissingPrerequisite::AbiHeader
-            && i.summary.contains(NVE_ABI_HEADER_FILE)
+            && i.summary.contains(NV_ABI_HEADER_FILE)
             && i.remediation.contains("codegen abi")
     }));
     assert!(issues.iter().any(|i| {
-        i.kind == MissingPrerequisite::AbiHeader && i.summary.contains(NVE_TABLES_HEADER_FILE)
+        i.kind == MissingPrerequisite::AbiHeader && i.summary.contains(NV_TABLES_HEADER_FILE)
     }));
     assert!(issues.iter().any(|i| {
-        i.kind == MissingPrerequisite::ModuleMap && i.summary.contains(NVE_MODULE_MAP_FILE)
+        i.kind == MissingPrerequisite::ModuleMap && i.summary.contains(NV_MODULE_MAP_FILE)
     }));
 
     // 2. Nightly installed, but rust-src missing and watchos SDK missing.
@@ -406,7 +406,7 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
     let dry_out = run_xcframework_with_probe(
         XcframeworkOptions {
             targets: vec!["visionos".into(), "visionos-sim".into()],
-            package: "nve-studio-workspace".into(),
+            package: "nativeview-studio-workspace".into(),
             lib_name: None,
             release: true,
             toolchain: "nightly".into(),
@@ -428,7 +428,7 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
     let real_err = run_xcframework_with_probe(
         XcframeworkOptions {
             targets: vec!["tvos".into()],
-            package: "nve-studio-workspace".into(),
+            package: "nativeview-studio-workspace".into(),
             lib_name: None,
             release: false,
             toolchain: "nightly".into(),
@@ -472,14 +472,14 @@ fn doctor_tier3_report_lists_all_six_sdks_and_std_readiness() {
 }
 
 #[test]
-fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
+fn cli_parses_nv_xcframework_flags_and_rejects_missing_target() {
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "xcframework",
         "--target",
         "tvos,tvos-sim",
         "--package",
-        "nve-example-kitchen-sink",
+        "nativeview-example-kitchen-sink",
         "--release",
         "--xcframework",
         "dist/KitchenSink.xcframework",
@@ -500,7 +500,7 @@ fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
             dry_run,
         } => {
             assert_eq!(targets, vec!["tvos", "tvos-sim"]);
-            assert_eq!(package, "nve-example-kitchen-sink");
+            assert_eq!(package, "nativeview-example-kitchen-sink");
             assert!(lib_name.is_none());
             assert!(release);
             assert_eq!(toolchain, "nightly");
@@ -517,7 +517,7 @@ fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
 
     // Bare `--xcframework` flag resolves to default `<target_dir>/xcframework/<lib>.xcframework`.
     match Cli::try_parse_from([
-        "nve",
+        "nv",
         "xcframework",
         "--target",
         "watchos",
@@ -565,7 +565,7 @@ fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
             assert_eq!(
                 req.xcframework_out,
                 Some(PathBuf::from(
-                    "/repo/target/xcframework/nve_studio_workspace.xcframework"
+                    "/repo/target/xcframework/nativeview_studio_workspace.xcframework"
                 ))
             );
             let custom_env_req = build_request_from_options_with_env(
@@ -578,7 +578,7 @@ fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
             assert_eq!(
                 custom_env_req.xcframework_out,
                 Some(PathBuf::from(
-                    "/tmp/custom-target/xcframework/nve_studio_workspace.xcframework"
+                    "/tmp/custom-target/xcframework/nativeview_studio_workspace.xcframework"
                 ))
             );
             // Relative CARGO_TARGET_DIR resolves against cwd, matching Cargo's exact rule.
@@ -592,24 +592,24 @@ fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
             assert_eq!(
                 rel_env_req.xcframework_out,
                 Some(PathBuf::from(
-                    "/work/sub/rel-target/xcframework/nve_studio_workspace.xcframework"
+                    "/work/sub/rel-target/xcframework/nativeview_studio_workspace.xcframework"
                 ))
             );
             let plan = plan_tier3_build(&req, &FakeProbe::all_ready(&req.headers_dir)).unwrap();
             let rendered = format_xcframework_plan(&plan, &[]);
-            assert!(rendered.contains("NveStaticInterfaceTable"));
+            assert!(rendered.contains("NvStaticInterfaceTable"));
         }
         _ => panic!("expected Xcframework command"),
     }
 
     // Missing `--target` must fail CLI parsing.
-    assert!(Cli::try_parse_from(["nve", "xcframework"]).is_err());
+    assert!(Cli::try_parse_from(["nv", "xcframework"]).is_err());
 
     // Single-slice xcframework emits a pairing tip for its counterpart slice.
     let single_dry = run_xcframework_with_probe(
         XcframeworkOptions {
             targets: vec!["tvos".into()],
-            package: "nve-studio-workspace".into(),
+            package: "nativeview-studio-workspace".into(),
             lib_name: None,
             release: false,
             toolchain: "nightly".into(),

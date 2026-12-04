@@ -3,10 +3,10 @@
 
 use std::any::Any;
 
-use nve_dioxus::typed_style::{
+use nativeview_dioxus::typed_style::{
     StyleExtension, TypedStyle, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT,
 };
-use nve_store::{NodeId, Rgba, Transaction};
+use nativeview_store::{NodeId, Rgba, Transaction};
 
 use crate::{AdaptiveColor, AdaptivePaint, AdaptivePaintSpec};
 

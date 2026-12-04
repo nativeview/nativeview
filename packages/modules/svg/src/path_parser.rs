@@ -2,7 +2,7 @@
 //! `H/h`, `V/v`, `Q/q`, `T/t`, `C/c`, `S/s`, `A/a`, `Z/z`, implicit repeated commands, compact
 //! signs/decimals/arc flags, scientific notation).
 
-use nve_abi::num::parse_f32;
+use nativeview_abi::num::parse_f32;
 
 use super::VectorPathCmd;
 use crate::arc::push_arc;

@@ -4,15 +4,15 @@
 //! CSS 2.1 Appendix E stacking order, and top-layer overlays directly from `&NodeStore` without
 //! touching [`crate::CompositorScene`], verifying incremental sync pixel-for-pixel.
 
-use nve_abi::{ColorRgba, NodeId};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::LayoutRect;
-use nve_layout::{
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{
     ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingPlan,
     StoreLayoutEngine,
 };
-use nve_store::{NodeStore, Rgba};
-use nve_tables::tables::{
+use nativeview_store::{NodeStore, Rgba};
+use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, Overlay, Scroll, TextContent, Visual,
 };
 
@@ -458,7 +458,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         &mut self,
         id: NodeId,
         rect: LayoutRect,
-        style: &nve_tables::snapshots::VisualSnapshot,
+        style: &nativeview_tables::snapshots::VisualSnapshot,
         hidden: bool,
         clip_bounds: LayoutRect,
         any_tf: bool,

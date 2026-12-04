@@ -9,10 +9,10 @@
 use std::collections::HashMap;
 
 use accesskit::NodeId as AkNodeId;
-use nve_accessibility::{A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge};
-use nve_engine::LayoutRect;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent};
+use nativeview_accessibility::{A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent};
 
 #[derive(Default)]
 struct MockOverlayGeo {

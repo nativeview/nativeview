@@ -101,10 +101,10 @@ fn length_constructors_and_constants() {
     ok("Length::points(8.0)", V::LengthPx(8.0));
     ok("Length::points(-4.5)", V::LengthPx(-4.5));
     ok("Length::points(8.0,)", V::LengthPx(8.0));
-    ok("nve_store::Length::points(8.0)", V::LengthPx(8.0));
+    ok("nativeview_store::Length::points(8.0)", V::LengthPx(8.0));
     ok("Length::percent(25.0)", V::LengthPct(25.0));
     ok("Dimension::Points(3.0)", V::LengthPx(3.0));
-    ok("nve_abi::Dimension::Percent(3.0)", V::LengthPct(3.0));
+    ok("nativeview_abi::Dimension::Percent(3.0)", V::LengthPct(3.0));
     ok("Length::AUTO", V::Auto);
     ok("Length::ZERO", V::LengthPx(0.0));
     ok("Dimension::Auto", V::Auto);
@@ -138,7 +138,7 @@ fn length_constructors_and_constants() {
 fn color_constructors_and_constants() {
     ok("Rgba::rgb(255, 0, 128)", rgba(255, 0, 128, 255));
     ok("Rgba::new(9, 8, 7, 6)", rgba(9, 8, 7, 6));
-    ok("nve_store::Rgba::rgb(0xff, 0b1, 2u8)", rgba(255, 1, 2, 255));
+    ok("nativeview_store::Rgba::rgb(0xff, 0b1, 2u8)", rgba(255, 1, 2, 255));
     ok("ColorRgba::rgb(1, 2, 3)", rgba(1, 2, 3, 255));
     ok("ColorRgba::rgba(0, 0, 0, 0)", rgba(0, 0, 0, 0));
     ok("ColorRgba::WHITE", rgba(255, 255, 255, 255));
@@ -173,7 +173,7 @@ fn enum_paths_and_theme_tokens() {
         enum_v(Some("FlexDirection"), "Column"),
     );
     ok(
-        "nve_tables::tables::FlexDirection::Column",
+        "nativeview_tables::tables::FlexDirection::Column",
         enum_v(Some("FlexDirection"), "Column"),
     );
     ok("Display::None", enum_v(Some("Display"), "None"));
@@ -230,7 +230,7 @@ fn non_constant_expressions_are_rejected() {
         "compute_px()",
         "Some(8.0)",
         "Option::Some(8.0)",
-        "nve::px(8.0)",
+        "nv::px(8.0)",
     ] {
         err(src, E::UnsupportedCall);
     }

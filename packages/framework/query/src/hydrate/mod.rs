@@ -1,14 +1,14 @@
-//! Compact zero-`serde_json` `NVEQ` v2 dehydration, per-boundary delta streaming cursors,
+//! Compact zero-`serde_json` `NV0Q` v2 dehydration, per-boundary delta streaming cursors,
 //! monotonic fill-only hydration, and truncated-stream recovery for [`crate::QueryClient`].
 
 mod codec;
 
 use std::collections::HashMap;
 
-use nve_hash::xxh64;
-use nve_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
+use nativeview_hash::xxh64;
+use nativeview_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
 
-pub use self::codec::{nveq_entry_count, DehydrateError, NVEQ_VERSION};
+pub use self::codec::{nv0q_entry_count, DehydrateError, NV0Q_VERSION};
 use self::codec::{
     decode_hydration_entries, encode_hydration_entries, DehydrateEntryRef, DehydratePayloadRef,
     HydratedPayload,
@@ -201,7 +201,7 @@ impl DehydrateSelection {
 
 impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C> {
     /// Dehydrates all live settled entries (`Ok`, `DomainErr`, `ProtocolErr`) into a compact
-    /// `NVEQ` v2 binary blob for SSR -> client hydration.
+    /// `NV0Q` v2 binary blob for SSR -> client hydration.
     pub fn dehydrate_bytes(&self) -> Result<Vec<u8>, DehydrateError> {
         let now_ms = self.inner.clock.now_ms();
         self.inner.state.with(|s| {
@@ -266,14 +266,14 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         })
     }
 
-    /// Fill-only monotonic hydration from an initial `NVEQ` v2 snapshot (`seq=0`). Never overwrites
+    /// Fill-only monotonic hydration from an initial `NV0Q` v2 snapshot (`seq=0`). Never overwrites
     /// slots that already have committed data/errors or local client activity. Returns the number
     /// of entries actually applied.
     pub fn hydrate_bytes(&self, bytes: &[u8]) -> Result<usize, DehydrateError> {
         self.hydrate_inner(bytes, false)
     }
 
-    /// Fill-only monotonic hydration for an out-of-order streaming `NVEQ` v2 chunk (`seq > 0`).
+    /// Fill-only monotonic hydration for an out-of-order streaming `NV0Q` v2 chunk (`seq > 0`).
     /// In addition to the fill-only slot rule, applies nothing once `wildcard_epoch > 0` (the
     /// client called `invalidate_all()` after boot, so every streamed server snapshot is stale —
     /// for absent and existing slots alike). Returns the number of entries applied.

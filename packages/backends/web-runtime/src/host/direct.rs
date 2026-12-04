@@ -1,5 +1,5 @@
-//! Lightweight `nve-abi`-only Direct-First Hybrid FFI host environment (`NVE_IFACE_DIRECT_HOST = 6`)
-//! for web hosts (zero `nve-runtime` / `nve-layout` dependency so WASM bundles stay lean).
+//! Lightweight `nativeview-abi`-only Direct-First Hybrid FFI host environment (`NV_IFACE_DIRECT_HOST = 6`)
+//! for web hosts (zero `nativeview-runtime` / `nativeview-layout` dependency so WASM bundles stay lean).
 //!
 //! Owns injected capability ops tables scoped to one surface and routes async completions and
 //! retained push events through generation/handle-safe tables (`WEB_DIRECT_TARGETS` +
@@ -10,10 +10,10 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
-use nve_abi::{
+use nativeview_abi::{
     get_direct_host_ops, sink_bytes, DirectOpsHeader, HostServiceId, InterfaceId,
-    NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv, NveModStatus, OwnedHostOps,
-    SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+    NvDirectCancelFn, NvDirectEventSink, NvDirectHostEnv, NvModStatus, OwnedHostOps,
+    SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 const MAX_QUEUED_EVENTS: usize = 1024;
@@ -63,7 +63,7 @@ pub struct WebDirectCompletion {
     pub payload: Vec<u8>,
 }
 
-/// One queued direct push event ready to dispatch via `NveApp::dispatch_direct_event`.
+/// One queued direct push event ready to dispatch via `NvApp::dispatch_direct_event`.
 #[derive(Debug, Clone)]
 pub struct WebDirectEvent {
     pub service_id: HostServiceId,
@@ -76,7 +76,7 @@ struct WebAsyncSlot {
     target_id: usize,
     surface: SurfaceToken,
     local_req_id: u64,
-    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_fn: Option<NvDirectCancelFn>,
     cancel_ctx: *mut c_void,
 }
 
@@ -173,10 +173,10 @@ impl WebDirectState {
         }
     }
 
-    pub fn direct_env(&self) -> NveDirectHostEnv {
-        NveDirectHostEnv {
-            abi_version: NVE_DIRECT_ABI_VERSION,
-            struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+    pub fn direct_env(&self) -> NvDirectHostEnv {
+        NvDirectHostEnv {
+            abi_version: NV_DIRECT_ABI_VERSION,
+            struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
             surface: self.surface,
             env_ctx: self.target_id as *mut c_void,
             get_host_ops: Some(web_direct_get_host_ops),
@@ -187,8 +187,8 @@ impl WebDirectState {
         }
     }
 
-    pub fn event_sink(&self) -> NveDirectEventSink {
-        NveDirectEventSink {
+    pub fn event_sink(&self) -> NvDirectEventSink {
+        NvDirectEventSink {
             sink_ctx: self.target_id as *mut c_void,
             emit_fn: Some(web_direct_event_emit),
         }
@@ -276,10 +276,10 @@ impl WebDirectState {
     fn push_event(&self, item: WebDirectEvent) {
         let wake = {
             let mut guard = lock_unpoisoned(&self.queues);
-            let retained = (item.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0;
+            let retained = (item.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0;
             if retained
                 && let Some(existing) = guard.events.iter_mut().rev().find(|ev| {
-                    (ev.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0
+                    (ev.flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0
                         && ev.service_id == item.service_id
                         && ev.event_id == item.event_id
                 })
@@ -291,7 +291,7 @@ impl WebDirectState {
                     if let Some(idx) = guard
                         .events
                         .iter()
-                        .position(|ev| (ev.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) == 0)
+                        .position(|ev| (ev.flags & NV_DIRECT_EVENT_FLAG_RETAINED) == 0)
                     {
                         let _ = guard.events.remove(idx);
                     } else {
@@ -343,7 +343,7 @@ unsafe extern "C" fn web_direct_alloc_async_slot(
     env_ctx: *mut c_void,
     surface: SurfaceToken,
     local_req_id: u64,
-    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_fn: Option<NvDirectCancelFn>,
     cancel_ctx: *mut c_void,
 ) -> u64 {
     let target_id = env_ctx as usize;
@@ -368,7 +368,7 @@ unsafe extern "C" fn web_direct_alloc_async_slot(
 unsafe extern "C" fn web_direct_cancel_async_slot(env_ctx: *mut c_void, request_id: u64) -> i32 {
     let target_id = env_ctx as usize;
     let Some(_keep_alive) = lookup_target(target_id) else {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     };
     let removed = {
         let mut map = lock_unpoisoned(async_slots_map());
@@ -382,13 +382,13 @@ unsafe extern "C" fn web_direct_cancel_async_slot(env_ctx: *mut c_void, request_
         }
     };
     let Some(slot) = removed else {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     };
     if let Some(cancel) = slot.cancel_fn {
         // SAFETY: `cancel` / `cancel_ctx` remain valid while `_keep_alive` holds `self.ops`.
         unsafe { cancel(slot.cancel_ctx, slot.surface, request_id) };
     }
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }
 
 unsafe extern "C" fn web_direct_async_done(
@@ -410,7 +410,7 @@ unsafe extern "C" fn web_direct_async_done(
     // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
     let (status, payload) = match unsafe { sink_bytes(ptr, len) } {
         Some(bytes) => (status, bytes.to_vec()),
-        None => (NveModStatus::Codec.as_i32(), Vec::new()),
+        None => (NvModStatus::Codec.as_i32(), Vec::new()),
     };
     state.push_completion(WebDirectCompletion {
         local_req_id: slot.local_req_id,
@@ -437,18 +437,18 @@ unsafe extern "C" fn web_direct_event_emit(
     len: usize,
 ) -> i32 {
     let Some(state) = lookup_target(sink_ctx as usize) else {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     };
     if !state.active.load(Ordering::Acquire) {
-        return NveModStatus::Cancelled.as_i32();
+        return NvModStatus::Cancelled.as_i32();
     }
     let target = target.canonicalize();
     if !target.is_null() && target != state.surface {
-        return NveModStatus::NotFound.as_i32();
+        return NvModStatus::NotFound.as_i32();
     }
     // SAFETY: Direct-FFI caller guarantees `(ptr, len)` is readable for the call duration.
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
-        return NveModStatus::Codec.as_i32();
+        return NvModStatus::Codec.as_i32();
     };
     state.push_event(WebDirectEvent {
         service_id,
@@ -456,5 +456,5 @@ unsafe extern "C" fn web_direct_event_emit(
         flags,
         payload: bytes.to_vec(),
     });
-    NveModStatus::Ok.as_i32()
+    NvModStatus::Ok.as_i32()
 }

@@ -1,8 +1,8 @@
 //! `AppSceneBackend` implementation and surface open/close orchestration for [`HostAppScene`].
 
-use nve_abi::SurfaceId;
-use nve_host_services::ServiceError;
-use nve_interop::{FlyoutAnchor, SceneState as InteropSceneState};
+use nativeview_abi::SurfaceId;
+use nativeview_host_services::ServiceError;
+use nativeview_interop::{FlyoutAnchor, SceneState as InteropSceneState};
 
 use crate::convert::{
     map_wm_error, presence_from_interop, presence_to_interop, reanchor_to_interop, rect_to_interop,

@@ -1,6 +1,6 @@
 //! Reusable little-endian binary writers (`ByteWriter`, `SliceWriter`, `ByteSink`, `write_fixed`).
 
-use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NveEncode};
+use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NvEncode};
 
 /// Shared little-endian primitive writing sink implemented by [`ByteWriter`], [`SliceWriter`], and
 /// [`StackWriter`], enabling wire types to share one zero-alloc serialization path.
@@ -469,7 +469,7 @@ impl ByteWriter {
     }
 
     #[inline]
-    pub fn write_value<T: NveEncode>(&mut self, value: &T) -> Result<(), CodecError> {
+    pub fn write_value<T: NvEncode>(&mut self, value: &T) -> Result<(), CodecError> {
         value.encode(self)
     }
 }

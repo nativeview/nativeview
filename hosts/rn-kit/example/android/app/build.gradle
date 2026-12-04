@@ -11,9 +11,9 @@ android {
   buildToolsVersion rootProject.ext.buildToolsVersion
   compileSdk rootProject.ext.compileSdkVersion
 
-  namespace "dev.nve.rn_kit_example"
+  namespace "io.github.nativeview.rn_kit_example"
   defaultConfig {
-    applicationId "dev.nve.rn_kit_example"
+    applicationId "io.github.nativeview.rn_kit_example"
     minSdkVersion rootProject.ext.minSdkVersion
     targetSdkVersion rootProject.ext.targetSdkVersion
     versionCode 1

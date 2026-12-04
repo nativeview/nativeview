@@ -8,7 +8,7 @@ pub struct TempDirGuard(PathBuf);
 impl TempDirGuard {
     pub fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "nve-engine-loader-test-{tag}-{}",
+            "nv-engine-loader-test-{tag}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -68,15 +68,15 @@ use std::ffi::c_void;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveBufferSlice { pub ptr: *const u8, pub len: usize }
+pub struct NvBufferSlice { pub ptr: *const u8, pub len: usize }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveStrSlice { pub ptr: *const u8, pub len: usize }
+pub struct NvStrSlice { pub ptr: *const u8, pub len: usize }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveValue {
+pub struct NvValue {
     pub tag: u32,
     pub _pad: u32,
     pub payload: [u64; 2],
@@ -84,14 +84,14 @@ pub struct NveValue {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveMapEntry {
-    pub key: NveStrSlice,
-    pub value: NveValue,
+pub struct NvMapEntry {
+    pub key: NvStrSlice,
+    pub value: NvValue,
 }
 
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
-pub struct NveEvent {
+pub struct NvEvent {
     pub timestamp_us: u64,
     pub table: u64,
     pub surface: u32,
@@ -105,8 +105,8 @@ pub struct NveEvent {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveEventBatch {
-    pub events: *const NveEvent,
+pub struct NvEventBatch {
+    pub events: *const NvEvent,
     pub bytes: *const u8,
     pub event_count: u32,
     pub bytes_len: u32,
@@ -114,50 +114,50 @@ pub struct NveEventBatch {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveSizeConstraints { pub min_w: f32, pub min_h: f32, pub max_w: f32, pub max_h: f32 }
+pub struct NvSizeConstraints { pub min_w: f32, pub min_h: f32, pub max_w: f32, pub max_h: f32 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveIntrinsicSize { pub width: f32, pub height: f32 }
+pub struct NvIntrinsicSize { pub width: f32, pub height: f32 }
 
 #[repr(C)]
-pub struct NveSurfaceApi {
+pub struct NvSurfaceApi {
     pub create: unsafe extern "C" fn(u32) -> *mut c_void,
     pub destroy: unsafe extern "C" fn(*mut c_void),
-    pub render: unsafe extern "C" fn(*mut c_void, u64) -> NveBufferSlice,
-    pub dispatch_events: unsafe extern "C" fn(*mut c_void, NveEventBatch) -> u32,
+    pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
+    pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
 }
 
 #[repr(C)]
-pub struct NveLayoutApi {
-    pub measure: unsafe extern "C" fn(*mut c_void, NveSizeConstraints) -> NveIntrinsicSize,
+pub struct NvLayoutApi {
+    pub measure: unsafe extern "C" fn(*mut c_void, NvSizeConstraints) -> NvIntrinsicSize,
     pub hit_test: unsafe extern "C" fn(*mut c_void, f32, f32, u8) -> u8,
 }
 
 #[repr(C)]
-pub struct NveComponentApi {
-    pub set_props: unsafe extern "C" fn(*mut c_void, *const NveMapEntry, u32) -> u32,
-    pub drain_emitted_events: unsafe extern "C" fn(*mut c_void) -> NveEventBatch,
+pub struct NvComponentApi {
+    pub set_props: unsafe extern "C" fn(*mut c_void, *const NvMapEntry, u32) -> u32,
+    pub drain_emitted_events: unsafe extern "C" fn(*mut c_void) -> NvEventBatch,
 }
 
 #[repr(C)]
-pub struct NveDevApi {
-    pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
-    pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NveBufferSlice,
-    pub restore_state: unsafe extern "C" fn(*mut c_void, NveBufferSlice),
+pub struct NvDevApi {
+    pub apply_hot_patch: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
+    pub snapshot_state: unsafe extern "C" fn(*mut c_void) -> NvBufferSlice,
+    pub restore_state: unsafe extern "C" fn(*mut c_void, NvBufferSlice),
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct NveHostCallbacks {
+pub struct NvHostCallbacks {
     pub host_ctx: *mut c_void,
-    pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NveBufferSlice, *mut u8, usize, *mut usize) -> i32>,
-    pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NveBufferSlice) -> i32>,
+    pub invoke: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64, NvBufferSlice, *mut u8, usize, *mut usize) -> i32>,
+    pub channel_publish: Option<unsafe extern "C" fn(*mut c_void, u32, u32, NvBufferSlice) -> i32>,
 }
 
 #[repr(C)]
-pub struct NveHostApi {
-    pub bind_host: unsafe extern "C" fn(*mut c_void, *const NveHostCallbacks),
-    pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NveBufferSlice) -> u32,
+pub struct NvHostApi {
+    pub bind_host: unsafe extern "C" fn(*mut c_void, *const NvHostCallbacks),
+    pub dispatch_host_events: unsafe extern "C" fn(*mut c_void, NvBufferSlice) -> u32,
 }
 "#;

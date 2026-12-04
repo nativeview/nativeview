@@ -1,35 +1,35 @@
-# `dev.nve.compose` — Native View Engine Host Kit for Jetpack Compose
+# `io.github.nativeview.compose` — Native View Engine Host Kit for Jetpack Compose
 
-Android Library Gradle module (`dev.nve.compose`) for embedding **Native View Engine (NVE)** apps inside Jetpack Compose and Android `ComponentActivity` hosts through `libnve_runtime`.
+Android Library Gradle module (`io.github.nativeview.compose`) for embedding **Native View Engine (NV)** apps inside Jetpack Compose and Android `ComponentActivity` hosts through `libnv_runtime`.
 
 ## Architecture
 
-Compose binds to `libnve_runtime` through the shared `dev.nve:nve-host-java` runtime (included
-build of `packages/core/host-java`) and `libnve_android_shell` (JNI):
+Compose binds to `libnv_runtime` through the shared `io.github.nativeview:nativeview-host-java` runtime (included
+build of `packages/core/host-java`) and `libnv_android_shell` (JNI):
 
-- **`NveSurfaceController.kt`**: `NveRuntimeHost` (`NativeRuntimeHost` over `RuntimeSurface`; JVM
-  fakes in tests), `NveSource` (app `.so` loaded by the runtime's `load_app_module`, hot-reloadable
-  with `carryState`, or `nve pair` pairing), the observable `NveSceneSnapshot`, and input →
+- **`NvSurfaceController.kt`**: `NvRuntimeHost` (`NativeRuntimeHost` over `RuntimeSurface`; JVM
+  fakes in tests), `NvSource` (app `.so` loaded by the runtime's `load_app_module`, hot-reloadable
+  with `carryState`, or `nv pair` pairing), the observable `NvSceneSnapshot`, and input →
   `EventRing` events (press, text change, submit, focus / blur, scroll — which also syncs the
   runtime's scroll offsets for hit testing).
-- **`NveScene.kt`**: `NveSceneCapture` turns each acquired frame (`SceneReader` over the
-  generated `NveTables` specs) into an immutable snapshot in O(changed): on the frame right after
+- **`NvScene.kt`**: `NvSceneCapture` turns each acquired frame (`SceneReader` over the
+  generated `NvTables` specs) into an immutable snapshot in O(changed): on the frame right after
   the previous one it rebuilds only removed, content-dirty (incl. inherited typography), and moved
-  (geometry only) nodes and reuses every other `NveNode`; a redelivered frame is a no-op; a gap or
+  (geometry only) nodes and reuses every other `NvNode`; a redelivered frame is a no-op; a gap or
   new `scene_epoch` rebuilds all. Kinds come from table presence; rects are parent-relative;
   pluggable component leaves (`image`, `svg`, `canvas`, `toggle`, `gauge`, `progress`, `date-text`,
   `charts` in `packages/modules/*/compose`) capture their own resource-backed state; runtime
   `scroll_offsets` are captured per container.
-- **`NveSurface.kt`** / **`NveText.kt`**: `@Composable fun NveSurface(controller, modifier)` draws the
+- **`NvSurface.kt`** / **`NvText.kt`**: `@Composable fun NvSurface(controller, modifier)` draws the
   snapshot (`BasicText`, `BasicTextField`, pluggable component leaves, scroll
-  containers for every `nve.scroll.axes` value incl. both / none, boxes) and installs
-  `NveComposeTextMeasurer`, so runtime layout measures text with Compose's own `TextMeasurer`.
+  containers for every `nv.scroll.axes` value incl. both / none, boxes) and installs
+  `NvComposeTextMeasurer`, so runtime layout measures text with Compose's own `TextMeasurer`.
   Nodes are keyed by `(scene epoch, node id)`, so no scroll / field / focus state leaks into a new
   epoch; runtime scroll offsets drive scroll-to / restore. `visibility: hidden` nodes keep their
   box but take no clicks, focus, or semantics; disabled inputs are disabled. Text fields are
   controlled: a keystroke the app rejects or rewrites snaps back to the runtime value, and lone
   surrogates are repaired (`Utf8.wellFormed`) before they are sent.
-- Reusable `NveHostActivity` and `NveAndroidDirectHosts` (wiring the 7 Direct-FFI Android OS-module leaves) live in `packages/packs/standard-android` (`dev.nve:nve-standard-android`).
+- Reusable `NvHostActivity` and `NvAndroidDirectHosts` (wiring the 7 Direct-FFI Android OS-module leaves) live in `packages/packs/standard-android` (`io.github.nativeview:nativeview-standard-android`).
 
 Props, commands, and app → host emitted events are not part of the runtime ABI (Model A apps own
 their state); they are tracked in `docs/BACKLOG.md`.
@@ -56,17 +56,17 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
 
 ```kotlin
 class MainActivity : ComponentActivity() {
-    private lateinit var controller: NveSurfaceController
+    private lateinit var controller: NvSurfaceController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val d = resources.displayMetrics.density
         val main = Handler(Looper.getMainLooper())
-        controller = NveSurfaceController(
+        controller = NvSurfaceController(
             NativeRuntimeHost(1, 360f, 800f, d, Executor { main.post(it) }),
         )
-        controller.start(NveSource.App(applicationInfo.nativeLibraryDir + "/libnve_app.so"))
-        setContent { NveSurface(controller, Modifier.fillMaxSize()) }
+        controller.start(NvSource.App(applicationInfo.nativeLibraryDir + "/libnv_app.so"))
+        setContent { NvSurface(controller, Modifier.fillMaxSize()) }
     }
 
     override fun onDestroy() {

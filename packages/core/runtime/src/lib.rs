@@ -1,8 +1,8 @@
 //! Framework-agnostic host runtime for `native-view-engine`.
 //!
 //! Coordinates `NodeStore`, `LaidOutScene<DynLayoutEngine>`, `WakeBridge`, generic
-//! [`FrameTickHook`]s, zero-copy [`nve_abi::NveSceneView`] publication, and the single
-//! versioned C ABI entry point [`nve_runtime_get_interface`].
+//! [`FrameTickHook`]s, zero-copy [`nativeview_abi::NvSceneView`] publication, and the single
+//! versioned C ABI entry point [`nv_runtime_get_interface`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -26,18 +26,18 @@ mod state;
 pub mod surface;
 mod surface_core;
 pub mod wm_c_api;
-pub use nve_engine::wake;
+pub use nativeview_engine::wake;
 
-pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NveAppAdapter, RuntimeApp};
-pub use nve_abi::destroy_boxed_handle;
+pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NvAppAdapter, RuntimeApp};
+pub use nativeview_abi::destroy_boxed_handle;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_files::MODULE_STAGING_DIR;
 pub use builder::{RuntimeBuilder, RuntimeError};
-pub use c_api::nve_runtime_get_interface;
+pub use c_api::nv_runtime_get_interface;
 pub use direct::{
-    next_global_reload_gen, nve_runtime_direct_async_done, nve_runtime_direct_event_emit,
-    nve_runtime_direct_event_sink, nve_runtime_get_host_ops, nve_runtime_register_host_ops,
-    nve_runtime_register_wire_bridge, nve_runtime_unregister_host_ops, DirectAsyncSlab,
+    next_global_reload_gen, nv_runtime_direct_async_done, nv_runtime_direct_event_emit,
+    nv_runtime_direct_event_sink, nv_runtime_get_host_ops, nv_runtime_register_host_ops,
+    nv_runtime_register_wire_bridge, nv_runtime_unregister_host_ops, DirectAsyncSlab,
     DirectDrainScratch, DirectEventHub, DirectSurfaceBinding, DirectSurfaceQueue, SmallBytes,
 };
 pub use hooks::IntrinsicSizeCallback;

@@ -1,15 +1,15 @@
 [package]
-name = "nve-accessibility-web"
+name = "nativeview-accessibility-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Web DOM & SSR WebTableSystem leaf adapter for nve.table_semantics (TableSemanticsWebSystem)"
+description = "Web DOM & SSR WebTableSystem leaf adapter for nv.table_semantics (TableSemanticsWebSystem)"
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-accessibility = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-accessibility = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -19,9 +19,9 @@ name = "accessibility_web_bench"
 harness = false
 
 [dev-dependencies]
-nve-engine = { workspace = true }
-nve-tables = { workspace = true }
-nve-test-support = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

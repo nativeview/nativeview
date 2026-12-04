@@ -2,8 +2,8 @@
 //! `Cards`, `Card`, `LiveDemo`, `Badge`, `Kbd`, `ApiTable`, `CodeGroup`).
 
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-use nve_mdx::{
+use nativeview_dioxus::prelude::*;
+use nativeview_mdx::{
     Block, CalloutKind, CardItem, ComponentNode, IslandTrigger, PropValue, StepItem, TabItem,
 };
 
@@ -180,13 +180,13 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
             }
         }
         "ApiTable" => {
-            let theme = nve_ui::use_theme();
+            let theme = nativeview_ui::use_theme();
             let title = prop_str(&comp, "title").map(str::to_string);
             let caption = prop_str(&comp, "caption").map(str::to_string);
             rsx! {
                 view {
                     test_id: "docs-api-table-{scope_key}",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .min_width_px(0.0)
                         .flex_col()
@@ -197,13 +197,13 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
                         .bg(theme.surface.base),
                     if let Some(t) = title {
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
+                            nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                             "{t}"
                         }
                     }
                     if let Some(c) = caption {
                         text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
+                            nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                             "{c}"
                         }
                     }
@@ -218,11 +218,11 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
             InlineComponentView { comp: comp }
         },
         _ => {
-            let theme = nve_ui::use_theme();
+            let theme = nativeview_ui::use_theme();
             let tag_label = format!("<{}>", comp.name);
             rsx! {
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .gap(8.0)
@@ -231,7 +231,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
                         .border(1.0, theme.border.default)
                         .bg(theme.surface.base),
                     text {
-                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
+                        nv_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
                         "{tag_label}"
                     }
                     BlocksView {
@@ -247,7 +247,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
 /// Renders inline MDX components (`<Badge />`, `<Kbd />`).
 #[component]
 pub fn InlineComponentView(comp: ComponentNode) -> Element {
-    let theme = nve_ui::use_theme();
+    let theme = nativeview_ui::use_theme();
 
     match comp.name.as_str() {
         "Badge" => {
@@ -256,7 +256,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                 .or_else(|| prop_str(&comp, "variant"))
                 .unwrap_or("accent");
             let st = theme.status;
-            let tinted = |t: nve_ui::Tone| (t.subtle, t.border, t.text);
+            let tinted = |t: nativeview_ui::Tone| (t.subtle, t.border, t.text);
             let (bg, border, fg) = match tone {
                 "success" | "tip" => tinted(st.success),
                 "warning" => tinted(st.warning),
@@ -266,7 +266,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
             };
             rsx! {
                 view {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .display(Display::InlineFlex)
                         .align_items(FlexAlign::Center)
                         .padding_xy(7.0, 2.0)
@@ -274,7 +274,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                         .bg(bg)
                         .border(1.0, border),
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .display(Display::Inline)
                             .font_size(theme.typography.caption.size)
                             .font_weight(600)
@@ -289,8 +289,8 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
             let code_font = theme.typography.code.family.css();
             rsx! {
                 view {
-                    nve_table: crate::render::html_semantic(nve_web_html::SemanticElement::Kbd),
-                    nve_style: TypedStyle::new()
+                    nv_table: crate::render::html_semantic(nativeview_web_html::SemanticElement::Kbd),
+                    nv_style: TypedStyle::new()
                         .display(Display::InlineFlex)
                         .align_items(FlexAlign::Center)
                         .padding_xy(6.0, 1.0)
@@ -298,7 +298,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                         .bg(theme.surface.subtle)
                         .border(1.0, theme.border.default),
                     text {
-                        nve_style: TypedStyle::new()
+                        nv_style: TypedStyle::new()
                             .display(Display::Inline)
                             .font_size(theme.typography.caption.size)
                             .font_weight(600)
@@ -313,7 +313,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
             let tag_label = format!("<{} />", comp.name);
             rsx! {
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .display(Display::Inline)
                         .font_size(theme.typography.ui.size)
                         .color(theme.text.secondary),

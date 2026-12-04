@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 
 use dioxus_core::{use_drop, use_hook};
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_sync::{
+use nativeview_sync::{
     MaybeSend, MaybeSync, OpId, Shared, StateKey, SyncCounterKey, SyncError, SyncKey, SyncListKey,
     SyncRejectReason, SyncSlotId, SyncSlotKind, SyncValue,
 };

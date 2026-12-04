@@ -1,4 +1,4 @@
-//! Atomic, zero-allocation coalescing `NveWireKind::FrameAck` outbound slot for
+//! Atomic, zero-allocation coalescing `NvWireKind::FrameAck` outbound slot for
 //! [`crate::ReconnectingWireClient`].
 //!
 //! Coalescing `(session_id, acked_sequence, status)` under one uncontended `Mutex<FrameAckSlot>`
@@ -8,7 +8,7 @@
 
 use std::sync::Mutex;
 
-use nve_wire_core::FRAME_ACK_STATUS_APPLIED;
+use nativeview_wire_core::FRAME_ACK_STATUS_APPLIED;
 use tokio::sync::Notify;
 
 #[derive(Default)]
@@ -97,7 +97,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use nve_wire_core::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
+    use nativeview_wire_core::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 
     use super::FrameAckCoalescer;
 

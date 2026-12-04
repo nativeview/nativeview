@@ -1,14 +1,14 @@
-// VM-only FFI tests for `HybridArena`, `NveValueTree`, `HybridPropsWriter`, `HybridOwnedBytes`,
+// VM-only FFI tests for `HybridArena`, `NvValueTree`, `HybridPropsWriter`, `HybridOwnedBytes`,
 // and multi-Option argument scoping.
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
 
 import 'check.dart';
 
-/// Synthetic POD optional struct matching codegen's `_NveHybridOptU64` layout.
+/// Synthetic POD optional struct matching codegen's `_NvHybridOptU64` layout.
 final class _OptU64 extends ffi.Struct {
   @ffi.Bool()
   external bool isSome;
@@ -17,7 +17,7 @@ final class _OptU64 extends ffi.Struct {
   external int value;
 }
 
-/// Synthetic POD optional struct matching codegen's `_NveHybridOptBool` layout.
+/// Synthetic POD optional struct matching codegen's `_NvHybridOptBool` layout.
 final class _OptBool extends ffi.Struct {
   @ffi.Bool()
   external bool isSome;
@@ -85,7 +85,7 @@ final class _OverflowProps implements HybridPropsEncodable {
   }
 }
 
-String _readNveStr(NveStrSlice s) {
+String _readNvStr(NvStrSlice s) {
   if (s.len == 0) {
     return '';
   }
@@ -142,7 +142,7 @@ void _testArenaLifecycleAndUtf8(Check c) {
     // BOM + emoji UTF-8 encoding preserves leading U+FEFF cleanly.
     const rich = '\uFEFFhéllo 🚀 \u{10FFFF}';
     final s = arena.strSlice(rich);
-    c.eq(_readNveStr(s), rich, 'strSlice preserves BOM and emoji');
+    c.eq(_readNvStr(s), rich, 'strSlice preserves BOM and emoji');
 
     // Lone surrogates are rejected with BinCodecException(invalidUtf8).
     final err = c.throwsA<BinCodecException>(() => arena.strSlice('\uD800'), 'strSlice lone surrogate');
@@ -173,7 +173,7 @@ void _testValueTreeAllTagsAndDepth(Check c) {
   final minI64 = const Key64(0, 0x80000000).toSignedInt();
   final maxI64 = const Key64(0xFFFFFFFF, 0x7FFFFFFF).toSignedInt();
 
-  // Exercise every NveValueTag (null, bool, i64, f64, str, bytes, array, map) + empty collections.
+  // Exercise every NvValueTag (null, bool, i64, f64, str, bytes, array, map) + empty collections.
   final sampleObject = <String, Object?>{
     'null': null,
     'boolTrue': true,
@@ -208,43 +208,43 @@ void _testValueTreeAllTagsAndDepth(Check c) {
   final dv = DynamicValue.fromObject(sampleObject);
 
   HybridArena.using<void>((arena) {
-    final fromDyn = NveValueTree.fromDynamic(arena, dv);
-    final fromObj = NveValueTree.fromObject(arena, sampleObject);
-    final fromRdr = NveValueTree.fromReader(arena, BinReader(dv.bytes));
+    final fromDyn = NvValueTree.fromDynamic(arena, dv);
+    final fromObj = NvValueTree.fromObject(arena, sampleObject);
+    final fromRdr = NvValueTree.fromReader(arena, BinReader(dv.bytes));
 
-    for (final (label, tree) in <(String, NveValueTree)>[
+    for (final (label, tree) in <(String, NvValueTree)>[
       ('fromDynamic', fromDyn),
       ('fromObject', fromObj),
       ('fromReader', fromRdr),
     ]) {
       final root = tree.root;
-      c.eq(root.tag, NveValueTag.map.code, '$label root tag is MAP (never BYTES)');
+      c.eq(root.tag, NvValueTag.map.code, '$label root tag is MAP (never BYTES)');
       final map = root.data.mapVal;
       c.eq(map.len, sampleObject.length, '$label map length');
 
-      // Index entries by key to inspect raw C-ABI NveValue tags directly.
-      final byKey = <String, NveValue>{};
+      // Index entries by key to inspect raw C-ABI NvValue tags directly.
+      final byKey = <String, NvValue>{};
       for (var i = 0; i < map.len; i++) {
-        byKey[_readNveStr(map.ptr[i].key)] = map.ptr[i].value;
+        byKey[_readNvStr(map.ptr[i].key)] = map.ptr[i].value;
       }
-      c.eq(byKey['null']!.tag, NveValueTag.nullValue.code, '$label null tag');
-      c.eq(byKey['boolTrue']!.tag, NveValueTag.boolValue.code, '$label boolTrue tag');
+      c.eq(byKey['null']!.tag, NvValueTag.nullValue.code, '$label null tag');
+      c.eq(byKey['boolTrue']!.tag, NvValueTag.boolValue.code, '$label boolTrue tag');
       c.eq(byKey['boolTrue']!.data.boolVal, 1, '$label boolTrue val');
       c.eq(byKey['boolFalse']!.data.boolVal, 0, '$label boolFalse val');
-      c.eq(byKey['intMin']!.tag, NveValueTag.i64.code, '$label intMin tag');
+      c.eq(byKey['intMin']!.tag, NvValueTag.i64.code, '$label intMin tag');
       c.eq(byKey['intMin']!.data.i64Val, minI64, '$label intMin val');
       c.eq(byKey['intMax']!.data.i64Val, maxI64, '$label intMax val');
-      c.eq(byKey['floatVal']!.tag, NveValueTag.f64.code, '$label floatVal tag');
+      c.eq(byKey['floatVal']!.tag, NvValueTag.f64.code, '$label floatVal tag');
       c.eq(byKey['floatVal']!.data.f64Val, 3.25, '$label floatVal val');
       c.that(byKey['floatNegZero']!.data.f64Val.isNegative, '$label -0.0 sign preserved');
-      c.eq(byKey['strEmpty']!.tag, NveValueTag.str.code, '$label strEmpty tag');
+      c.eq(byKey['strEmpty']!.tag, NvValueTag.str.code, '$label strEmpty tag');
       c.eq(byKey['strEmpty']!.data.strVal.ptr, ffi.nullptr, '$label strEmpty nullptr');
       c.eq(byKey['strEmpty']!.data.strVal.len, 0, '$label strEmpty len');
-      c.eq(byKey['strEmoji']!.tag, NveValueTag.str.code, '$label strEmoji tag');
-      c.eq(_readNveStr(byKey['strEmoji']!.data.strVal), '\uFEFFhéllo 🚀 \u{10FFFF}', '$label strEmoji text');
-      c.eq(byKey['bytesEmpty']!.tag, NveValueTag.bytes.code, '$label bytesEmpty tag');
+      c.eq(byKey['strEmoji']!.tag, NvValueTag.str.code, '$label strEmoji tag');
+      c.eq(_readNvStr(byKey['strEmoji']!.data.strVal), '\uFEFFhéllo 🚀 \u{10FFFF}', '$label strEmoji text');
+      c.eq(byKey['bytesEmpty']!.tag, NvValueTag.bytes.code, '$label bytesEmpty tag');
       c.eq(byKey['bytesEmpty']!.data.bytesVal.ptr, ffi.nullptr, '$label bytesEmpty nullptr');
-      c.eq(byKey['bytesRaw']!.tag, NveValueTag.bytes.code, '$label bytesRaw tag');
+      c.eq(byKey['bytesRaw']!.tag, NvValueTag.bytes.code, '$label bytesRaw tag');
       c.that(
         _sameBytes(
           byKey['bytesRaw']!.data.bytesVal.ptr.asTypedList(byKey['bytesRaw']!.data.bytesVal.len),
@@ -252,18 +252,18 @@ void _testValueTreeAllTagsAndDepth(Check c) {
         ),
         '$label bytesRaw contents',
       );
-      c.eq(byKey['listEmpty']!.tag, NveValueTag.array.code, '$label listEmpty tag');
+      c.eq(byKey['listEmpty']!.tag, NvValueTag.array.code, '$label listEmpty tag');
       c.eq(byKey['listEmpty']!.data.arrayVal.ptr, ffi.nullptr, '$label listEmpty nullptr');
       c.eq(byKey['listEmpty']!.data.arrayVal.len, 0, '$label listEmpty len');
-      c.eq(byKey['mapEmpty']!.tag, NveValueTag.map.code, '$label mapEmpty tag');
+      c.eq(byKey['mapEmpty']!.tag, NvValueTag.map.code, '$label mapEmpty tag');
       c.eq(byKey['mapEmpty']!.data.mapVal.ptr, ffi.nullptr, '$label mapEmpty nullptr');
       c.eq(byKey['mapEmpty']!.data.mapVal.len, 0, '$label mapEmpty len');
-      c.eq(byKey['nestedList']!.tag, NveValueTag.array.code, '$label nestedList tag');
+      c.eq(byKey['nestedList']!.tag, NvValueTag.array.code, '$label nestedList tag');
       c.eq(byKey['nestedList']!.data.arrayVal.len, 8, '$label nestedList len');
-      c.eq(byKey['nestedMap']!.tag, NveValueTag.map.code, '$label nestedMap tag');
+      c.eq(byKey['nestedMap']!.tag, NvValueTag.map.code, '$label nestedMap tag');
 
       // Round-trip back to DynamicValue must be byte-identical to `dv`.
-      final rt = NveValueTree.toDynamicValue(root);
+      final rt = NvValueTree.toDynamicValue(root);
       c.eq(rt, dv, '$label toDynamicValue byte-identical round-trip');
     }
 
@@ -276,33 +276,33 @@ void _testValueTreeAllTagsAndDepth(Check c) {
       return cur;
     }
 
-    final ok64 = NveValueTree.fromObject(arena, nestedList(binValueMaxDepth));
-    c.eq(ok64.root.tag, NveValueTag.array.code, 'NveValueTree depth 64 succeeds');
+    final ok64 = NvValueTree.fromObject(arena, nestedList(binValueMaxDepth));
+    c.eq(ok64.root.tag, NvValueTag.array.code, 'NvValueTree depth 64 succeeds');
 
     final e65Obj = c.throwsA<BinCodecException>(
-      () => NveValueTree.fromObject(arena, nestedList(binValueMaxDepth + 1)),
-      'NveValueTree.fromObject rejects depth 65',
+      () => NvValueTree.fromObject(arena, nestedList(binValueMaxDepth + 1)),
+      'NvValueTree.fromObject rejects depth 65',
     );
     c.eq(e65Obj?.kind, BinErrorKind.maxDepth, 'fromObject depth 65 error kind');
 
     final dv64 = DynamicValue.fromObject(nestedList(binValueMaxDepth));
     final e65Embed = c.throwsA<BinCodecException>(
-      () => NveValueTree.fromObject(arena, <Object?>[dv64]),
-      'NveValueTree.fromObject rejects nested DynamicValue past depth 64',
+      () => NvValueTree.fromObject(arena, <Object?>[dv64]),
+      'NvValueTree.fromObject rejects nested DynamicValue past depth 64',
     );
     c.eq(e65Embed?.kind, BinErrorKind.maxDepth, 'nested DynamicValue depth 65 error kind');
 
     // Malformed reader input rejected by fromReader.
     final badTag = c.throwsA<BinCodecException>(
-      () => NveValueTree.fromReader(arena, BinReader(Uint8List.fromList(<int>[99]))),
+      () => NvValueTree.fromReader(arena, BinReader(Uint8List.fromList(<int>[99]))),
       'fromReader rejects invalid tag',
     );
     c.eq(badTag?.kind, BinErrorKind.invalidTag, 'fromReader invalid tag kind');
 
     // Unsupported object / non-String map key rejected cleanly.
-    c.throwsA<ArgumentError>(() => NveValueTree.fromObject(arena, Object()), 'unsupported object');
+    c.throwsA<ArgumentError>(() => NvValueTree.fromObject(arena, Object()), 'unsupported object');
     c.throwsA<ArgumentError>(
-      () => NveValueTree.fromObject(arena, <Object?, Object?>{42: 'bad'}),
+      () => NvValueTree.fromObject(arena, <Object?, Object?>{42: 'bad'}),
       'non-String map key',
     );
   });
@@ -310,17 +310,17 @@ void _testValueTreeAllTagsAndDepth(Check c) {
 
 void _testPropsNoDoubleWrapping(Check c) {
   // Verify EVERY DynamicValue tag passed through HybridPropsBuilder.writeDynamicValue arrives
-  // with its TRUE NveValueTag (NEVER double-wrapped in NVE_VAL_BYTES), while Struct/Vec props
-  // stay NVE_VAL_BYTES.
-  final tagCases = <(String, DynamicValue, NveValueTag)>[
-    ('null', DynamicValue.nullValue, NveValueTag.nullValue),
-    ('bool', DynamicValue.fromObject(true), NveValueTag.boolValue),
-    ('i64', DynamicValue.fromObject(-77), NveValueTag.i64),
-    ('f64', DynamicValue.fromObject(1.25), NveValueTag.f64),
-    ('str', DynamicValue.fromObject('emoji 🚀'), NveValueTag.str),
-    ('bytes', DynamicValue.fromObject(Uint8List.fromList(<int>[9, 8])), NveValueTag.bytes),
-    ('array', DynamicValue.fromObject(<Object?>[1, 'two']), NveValueTag.array),
-    ('map', DynamicValue.fromObject(<String, Object?>{'a': <Object?>[true, null]}), NveValueTag.map),
+  // with its TRUE NvValueTag (NEVER double-wrapped in NV_VAL_BYTES), while Struct/Vec props
+  // stay NV_VAL_BYTES.
+  final tagCases = <(String, DynamicValue, NvValueTag)>[
+    ('null', DynamicValue.nullValue, NvValueTag.nullValue),
+    ('bool', DynamicValue.fromObject(true), NvValueTag.boolValue),
+    ('i64', DynamicValue.fromObject(-77), NvValueTag.i64),
+    ('f64', DynamicValue.fromObject(1.25), NvValueTag.f64),
+    ('str', DynamicValue.fromObject('emoji 🚀'), NvValueTag.str),
+    ('bytes', DynamicValue.fromObject(Uint8List.fromList(<int>[9, 8])), NvValueTag.bytes),
+    ('array', DynamicValue.fromObject(<Object?>[1, 'two']), NvValueTag.array),
+    ('map', DynamicValue.fromObject(<String, Object?>{'a': <Object?>[true, null]}), NvValueTag.map),
   ];
 
   for (final (name, dv, expectedTag) in tagCases) {
@@ -332,25 +332,25 @@ void _testPropsNoDoubleWrapping(Check c) {
     );
     HybridPropsWriter.withEncodedProps<void>(props, (entries, count) {
       c.eq(count, 4, 'props count for $name');
-      c.eq(_readNveStr(entries[0].key), 'title', '$name key 0');
-      c.eq(entries[0].value.tag, NveValueTag.str.code, '$name title tag');
-      c.eq(_readNveStr(entries[1].key), 'muted', '$name key 1');
+      c.eq(_readNvStr(entries[0].key), 'title', '$name key 0');
+      c.eq(entries[0].value.tag, NvValueTag.str.code, '$name title tag');
+      c.eq(_readNvStr(entries[1].key), 'muted', '$name key 1');
       c.eq(
         entries[1].value.tag,
-        name == 'null' ? NveValueTag.nullValue.code : NveValueTag.boolValue.code,
+        name == 'null' ? NvValueTag.nullValue.code : NvValueTag.boolValue.code,
         '$name muted tag',
       );
-      c.eq(_readNveStr(entries[2].key), 'chapters', '$name key 2');
-      c.eq(entries[2].value.tag, NveValueTag.bytes.code, '$name chapters stays NVE_VAL_BYTES');
-      c.eq(_readNveStr(entries[3].key), 'metadata', '$name key 3');
+      c.eq(_readNvStr(entries[2].key), 'chapters', '$name key 2');
+      c.eq(entries[2].value.tag, NvValueTag.bytes.code, '$name chapters stays NV_VAL_BYTES');
+      c.eq(_readNvStr(entries[3].key), 'metadata', '$name key 3');
       c.eq(entries[3].value.tag, expectedTag.code, '$name metadata arrives with true tag (no double-wrapping)');
-      if (expectedTag != NveValueTag.bytes) {
+      if (expectedTag != NvValueTag.bytes) {
         c.that(
-          entries[3].value.tag != NveValueTag.bytes.code,
-          '$name metadata must NOT be wrapped as NVE_VAL_BYTES',
+          entries[3].value.tag != NvValueTag.bytes.code,
+          '$name metadata must NOT be wrapped as NV_VAL_BYTES',
         );
       }
-      c.eq(NveValueTree.toDynamicValue(entries[3].value), dv, '$name metadata lossless round-trip');
+      c.eq(NvValueTree.toDynamicValue(entries[3].value), dv, '$name metadata lossless round-trip');
     });
   }
 

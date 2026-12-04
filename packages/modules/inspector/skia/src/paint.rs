@@ -1,9 +1,9 @@
 //! Native Skia [`skia_safe::Canvas`] overlay renderer for [`InspectorOverlayList`],
-//! implementing [`nve_backend_skia::PaintLayer`].
+//! implementing [`nativeview_backend_skia::PaintLayer`].
 
-use nve_backend_skia::gpu::sanitize_scale_factor;
-use nve_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
-use nve_backend_skia::{to_skia_color, PaintLayer, TextAlign};
+use nativeview_backend_skia::gpu::sanitize_scale_factor;
+use nativeview_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+use nativeview_backend_skia::{to_skia_color, PaintLayer, TextAlign};
 use skia_safe::{Canvas, Paint, PaintStyle, RRect, Rect};
 
 use crate::state::{layout_label_pill, InspectorOverlayList};
@@ -84,9 +84,9 @@ pub fn paint_inspector_overlays(
             }
         }
 
-        static TEXT_ENGINE: std::sync::OnceLock<nve_backend_skia::CosmicTextEngine> =
+        static TEXT_ENGINE: std::sync::OnceLock<nativeview_backend_skia::CosmicTextEngine> =
             std::sync::OnceLock::new();
-        let text_engine = TEXT_ENGINE.get_or_init(nve_backend_skia::CosmicTextEngine::new);
+        let text_engine = TEXT_ENGINE.get_or_init(nativeview_backend_skia::CosmicTextEngine::new);
         for lbl in &overlays.labels {
             let text = overlays.label_text(lbl);
             let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, text_engine) else {

@@ -1,8 +1,8 @@
 /// Dart Direct-First Hybrid FFI Haptics host leaf (`HybridHapticsHost`).
 library;
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
 
 import 'haptics_hybrid.generated.dart';
 
@@ -51,11 +51,11 @@ final class DartHapticsHost extends HybridHapticsHost {
   }
 
   @override
-  void impact(NveSurfaceToken surface, ImpactStyle style) => _adapter.impact(style);
+  void impact(NvSurfaceToken surface, ImpactStyle style) => _adapter.impact(style);
 
   @override
-  void notification(NveSurfaceToken surface, NotificationHaptic kind) => _adapter.notification(kind);
+  void notification(NvSurfaceToken surface, NotificationHaptic kind) => _adapter.notification(kind);
 
   @override
-  void selection(NveSurfaceToken surface) => _adapter.selection();
+  void selection(NvSurfaceToken surface) => _adapter.selection();
 }

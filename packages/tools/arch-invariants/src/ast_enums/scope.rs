@@ -25,7 +25,7 @@ pub(super) const EXTERNAL_SDK_ROOTS: &[&str] = &[
 /// Canonical identity of an enum type across files and crates.
 ///
 /// Preserves crate/module origin so same-name enums from distinct crates (e.g.
-/// `nve_tables::tables::FlexDirection` vs `nve_abi::FlexDirection`) remain distinct,
+/// `nativeview_tables::tables::FlexDirection` vs `nativeview_abi::FlexDirection`) remain distinct,
 /// while locally defined types get `origin_crate = current_crate` and unresolved single-segment
 /// types (e.g. from `use super::*;` or `prelude::*`) keep `origin_crate = None` so they still
 /// match explicitly qualified workspace imports.
@@ -109,7 +109,7 @@ impl EnumQualifier {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ImportScope {
-    /// Current workspace crate name (snake_case, e.g. `"nve_tables"`), if known.
+    /// Current workspace crate name (snake_case, e.g. `"nativeview_tables"`), if known.
     pub current_crate: Option<String>,
     /// Types defined locally in this file/module (`enum`, `struct`, `type`).
     pub local_types: BTreeSet<String>,
@@ -340,7 +340,7 @@ impl ImportScope {
         }
     }
 
-    /// Resolves a type path (such as `Align`, `Al`, `Self`, `nve_abi::FlexDirection`,
+    /// Resolves a type path (such as `Align`, `Al`, `Self`, `nativeview_abi::FlexDirection`,
     /// `crate::a::Mode`, or `winit::window::Theme`) into its canonical `EnumQualifier`.
     pub fn resolve_type_path(
         &self,

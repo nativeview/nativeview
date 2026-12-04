@@ -1,16 +1,16 @@
 //! Deep unit & edge-case tests for `Transform2D`, `LayoutExt`, CSS Grid tracks/placement,
 //! RTL logical inline edges, `compute_sticky_offset`, and table-generic `RowPatch` overlays.
 
-use nve_abi::{Dimension, EdgeInsets};
-use nve_tables::layout_ext::{
+use nativeview_abi::{Dimension, EdgeInsets};
+use nativeview_tables::layout_ext::{
     compute_sticky_offset, GridTrack,
     LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
 };
-use nve_tables::snapshots::transform_from_patch;
-use nve_tables::tables::{Display, GridLayout, GridTracks};
-use nve_tables::{RowPatch, StylePatchExt};
-use nve_store::NodeStore;
-use nve_tables::transform::{affine_concat, Transform2D};
+use nativeview_tables::snapshots::transform_from_patch;
+use nativeview_tables::tables::{Display, GridLayout, GridTracks};
+use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_store::NodeStore;
+use nativeview_tables::transform::{affine_concat, Transform2D};
 
 fn assert_close(actual: f32, expected: f32, eps: f32, label: &str) {
     assert!(
@@ -72,12 +72,12 @@ fn transform2d_matrix_map_and_inverse_roundtrip_all_modes() {
     let m_outer = Transform2D::translate(30.0, 10.0).to_matrix_2d(100.0, 100.0);
     let m_inner = Transform2D::scale(2.0).to_matrix_2d(100.0, 100.0);
     let m_cat = affine_concat(&m_outer, &m_inner);
-    let p_seq = nve_tables::transform::affine_map_point(
+    let p_seq = nativeview_tables::transform::affine_map_point(
         &m_outer,
-        nve_tables::transform::affine_map_point(&m_inner, 25.0, 40.0).0,
-        nve_tables::transform::affine_map_point(&m_inner, 25.0, 40.0).1,
+        nativeview_tables::transform::affine_map_point(&m_inner, 25.0, 40.0).0,
+        nativeview_tables::transform::affine_map_point(&m_inner, 25.0, 40.0).1,
     );
-    let p_cat = nve_tables::transform::affine_map_point(&m_cat, 25.0, 40.0);
+    let p_cat = nativeview_tables::transform::affine_map_point(&m_cat, 25.0, 40.0);
     assert_close(p_cat.0, p_seq.0, 1e-4, "concat x");
     assert_close(p_cat.1, p_seq.1, 1e-4, "concat y");
 }
@@ -163,7 +163,7 @@ fn row_patch_merges_and_applies_extended_layout_and_transform() {
             .template_columns(Some(GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(1)])));
         tx.edit::<GridLayout>(n3)
             .template_columns(Some(GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(3)])));
-        let mut ch = nve_store::ChangeSet::default();
+        let mut ch = nativeview_store::ChangeSet::default();
         tx.commit_into(&mut ch);
         (
             store.row::<GridLayout>(n1).template_columns(),

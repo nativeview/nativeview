@@ -1,21 +1,21 @@
 //! End-to-end `DesktopSession` tests for top-layer light dismiss on primary pointer DOWN
-//! (`nve_layout::top_layer_press`): modal backdrops, anchored popovers, nested overlays closing
+//! (`nativeview_layout::top_layer_press`): modal backdrops, anchored popovers, nested overlays closing
 //! in one batch, non-interactive interiors, non-light-dismiss alerts, and manual toasts.
 
 use std::path::Path;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{register_core_tables, Interaction, Layout};
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{register_core_tables, Interaction, Layout};
 use winit::keyboard::ModifiersState;
 
 use crate::{DesktopApp, DesktopHostError, DesktopSession};
 
 #[test]
 fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
-    use nve_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, Position};
+    use nativeview_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, Position};
 
     struct OverlayDismissApp {
         store: NodeStore,
@@ -161,7 +161,7 @@ fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
 
 #[test]
 fn top_layer_interior_clicks_keep_overlays_open_and_backdrop_closes_modal_with_nested_popover() {
-    use nve_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, Position};
+    use nativeview_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, Position};
 
     struct NestedOverlayApp {
         store: NodeStore,
@@ -336,7 +336,7 @@ fn top_layer_interior_clicks_keep_overlays_open_and_backdrop_closes_modal_with_n
 
 #[test]
 fn alert_modal_blocks_backdrop_without_closing_and_manual_toast_never_light_dismisses() {
-    use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, Position};
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, Position};
 
     struct AlertAndToastApp {
         store: NodeStore,

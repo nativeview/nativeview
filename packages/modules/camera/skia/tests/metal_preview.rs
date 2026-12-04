@@ -2,24 +2,24 @@
 //!
 //! On macOS (`skia-metal` dev-dependency), allocates real `IOSurface`s (BGRA8 and bi-planar NV12
 //! `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`) with a 4-quadrant color pattern, renders a
-//! rounded-corner `CameraPreviewTable` underneath a translucent NVE badge overlay through real
+//! rounded-corner `CameraPreviewTable` underneath a translucent NV badge overlay through real
 //! Metal Ganesh `GpuSurface`, verifies decoded RGB colors, rounded-corner clipping, overlay
 //! compositing, CPU↔Metal parity, and 3-round context-loss recovery with zero leaked leases.
 
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-use nve_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode};
-use nve_engine::{StoreBackend, Viewport};
-use nve_resources::external_frame::{
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nativeview_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
-    FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, Position, Visual};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Position, Visual};
 
-use nve_camera_skia::{register_camera_skia, CameraFrameHub};
+use nativeview_camera_skia::{register_camera_skia, CameraFrameHub};
 
 const QUAD_TL: (u8, u8, u8) = (230, 35, 35);
 const QUAD_TR: (u8, u8, u8) = (35, 215, 45);
@@ -83,7 +83,7 @@ fn build_camera_preview_scene(session_id: u32) -> (NodeStore, SkiaBackend, Arc<C
         .mirror(CameraMirrorMode::Auto)
         .orientation_lock(CameraOrientationLock::Auto);
 
-    // Translucent NVE badge overlay positioned over the bottom-right quadrant.
+    // Translucent NV badge overlay positioned over the bottom-right quadrant.
     tx.edit::<Layout>(badge)
         .position(Position::Absolute)
         .inset_left(Length::points(100.0))
@@ -130,9 +130,9 @@ fn camera_preview_cpu_fallback_renders_nv12_with_rounded_corners_and_overlay() {
             data[idx + 1] = cr;
         }
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
-    planes[1] = NveFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 2, _pad: 0 };
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
+    planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 2, _pad: 0 };
     let lease = ExternalFrameLease::from_cpu_buffer(
         CpuFrameDesc {
             width: w,
@@ -196,8 +196,8 @@ fn camera_preview_mirror_modes_resolve_without_xor_bug() {
                 data[px + 3] = 255;
             }
         }
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-        planes[0] = NveFramePlane { offset: 0, stride_bytes: w * 4, pixel_stride: 4, _pad: 0 };
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+        planes[0] = NvFramePlane { offset: 0, stride_bytes: w * 4, pixel_stride: 4, _pad: 0 };
         let lease = ExternalFrameLease::from_cpu_buffer(
             CpuFrameDesc {
                 width: w,
@@ -236,16 +236,16 @@ mod macos_metal_e2e {
     use std::sync::atomic::{fence, AtomicIsize, AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use nve_abi::ColorRgba;
-    use nve_backend_skia::{
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::{
         CpuSkiaSurface, GpuBackendKind, GpuContextLossReason, GpuSurface, GpuSurfaceBackend,
         GpuSurfaceConfig, PixelBuffer,
     };
-    use nve_resources::external_frame::{
+    use nativeview_resources::external_frame::{
         ExternalFrame, ExternalFrameLease, FrameBackingKind, FrameColorRange, FrameColorSpace,
-        FramePixelFormat, FrameTransfer, NveFramePlane, NveMappedPlane,
-        NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED, NVE_VIDEO_FRAME_MAX_PLANES,
-        NVE_VIDEO_FRAME_VERSION,
+        FramePixelFormat, FrameTransfer, NvFramePlane, NvMappedPlane,
+        NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_VIDEO_FRAME_MAX_PLANES,
+        NV_VIDEO_FRAME_VERSION,
     };
 
     use super::{
@@ -332,7 +332,7 @@ mod macos_metal_e2e {
 
     unsafe extern "C" fn map_surface_cpu(
         ctx: *mut c_void,
-        out_planes: *mut NveMappedPlane,
+        out_planes: *mut NvMappedPlane,
         max_planes: u32,
         out_plane_count: *mut u32,
     ) -> bool {
@@ -365,7 +365,7 @@ mod macos_metal_e2e {
             };
             // SAFETY: `out_planes` has `max_planes >= count`.
             unsafe {
-                *out_planes.add(i) = NveMappedPlane {
+                *out_planes.add(i) = NvMappedPlane {
                     data: base.cast_const(),
                     len: stride * height,
                     stride_bytes: stride as u32,
@@ -441,7 +441,7 @@ mod macos_metal_e2e {
             (pb, surface)
         };
 
-        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
         // SAFETY: lock IOSurface, write 4-quadrant BGRA8 or bi-planar NV12 pixels, then unlock.
         unsafe {
             assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
@@ -460,7 +460,7 @@ mod macos_metal_e2e {
                             row[px + 3] = 255;
                         }
                     }
-                    planes[0] = NveFramePlane { offset: 0, stride_bytes: stride as u32, pixel_stride: 4, _pad: 0 };
+                    planes[0] = NvFramePlane { offset: 0, stride_bytes: stride as u32, pixel_stride: 4, _pad: 0 };
                 }
                 FramePixelFormat::Nv12 => {
                     let y_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 0);
@@ -484,8 +484,8 @@ mod macos_metal_e2e {
                             row[cx * 2 + 1] = cr;
                         }
                     }
-                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
-                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
+                    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
+                    planes[1] = NvFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
                 }
                 _ => {}
             }
@@ -503,7 +503,7 @@ mod macos_metal_e2e {
         })) as *mut c_void;
 
         let frame = ExternalFrame {
-            version: NVE_VIDEO_FRAME_VERSION,
+            version: NV_VIDEO_FRAME_VERSION,
             plane_count,
             pixel_format: fmt as u8,
             color_space: if fmt == FramePixelFormat::Nv12 {
@@ -513,7 +513,7 @@ mod macos_metal_e2e {
             },
             transfer: FrameTransfer::Srgb as u8,
             color_range: FrameColorRange::Full as u8,
-            flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE,
+            flags: NV_FRAME_FLAG_GPU_BACKED | NV_FRAME_FLAG_CPU_MAPPABLE,
             _pad0: 0,
             width: w,
             height: h,

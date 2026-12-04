@@ -1,19 +1,19 @@
 ---
-title: "Routing (nve-router)"
-description: "Type-safe zero-proc-macro define_routes!, stack/tab/modal navigation, guards, deep links, binary NavPacket channel sync, and nve-router::web History API integration."
+title: "Routing (nativeview-router)"
+description: "Type-safe zero-proc-macro define_routes!, stack/tab/modal navigation, guards, deep links, binary NavPacket channel sync, and nativeview-router::web History API integration."
 order: 3
 ---
 
-# Routing (`nve-router`)
+# Routing (`nativeview-router`)
 
-`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nve-dioxus` with **zero proc-macro compile tax**, a compact binary **`NavPacket`** host bridge on `NveChannelBus`, and a portable **Web History API** adapter (`nve-router::web`).
+`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nativeview-dioxus` with **zero proc-macro compile tax**, a compact binary **`NavPacket`** host bridge on `NvChannelBus`, and a portable **Web History API** adapter (`nativeview-router::web`).
 
 ## Defining Routes With `define_routes!`
 
 `define_routes!` is a pure `macro_rules!` DSL implementing the `Routable` trait — parsing static segments, typed path parameters (`:id`), wildcard tails (`*rest`), and `QueryParams` with zero `syn`/`quote` build overhead:
 
 ```rust title="Declarative route enum with typed params and query strings" highlight="4-11"
-use nve_router::prelude::*;
+use nativeview_router::prelude::*;
 
 define_routes! {
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,12 +72,12 @@ Experiment with stack pushes, pops, modal sheets, guarded redirects, and deep-li
 
 ## Binary `NavPacket` Host Channel Bridge
 
-`RouterChannelBridge` binds `RouterState` / `TabRouterState` onto `nve_interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`, topic `"navigation"`) using the binary **`NavPacket`** wire codec (`packages/framework/router/src/nav_codec.rs`, minimum 24 bytes):
+`RouterChannelBridge` binds `RouterState` / `TabRouterState` onto `nativeview_interop::NvChannelBus` (`CHANNEL_ID_NAVIGATION = 4`, topic `"navigation"`) using the binary **`NavPacket`** wire codec (`packages/framework/router/src/nav_codec.rs`, minimum 24 bytes):
 
-- **Header:** `magic("NVE_NAV\0")` (8 B) + `version(u8 = 1)` + `action(u8)` + `flags(u8: CAN_GO_BACK | CAN_GO_FORWARD | IS_MODAL)` + `reserved(u8 = 0)` + `stack_depth(u32)` + `active_tab_index(u32)` + `uri_len(u16)` + `uri_utf8` + `tab_id_len(u16)` + `tab_id_utf8`.
+- **Header:** `magic("NV_NAV\0")` (8 B) + `version(u8 = 1)` + `action(u8)` + `flags(u8: CAN_GO_BACK | CAN_GO_FORWARD | IS_MODAL)` + `reserved(u8 = 0)` + `stack_depth(u32)` + `active_tab_index(u32)` + `uri_len(u16)` + `uri_utf8` + `tab_id_len(u16)` + `tab_id_utf8`.
 - **Zero-copy decode (`NavPacketRef<'a>`)** — Native hosts (iOS `UINavigationController`, Android predictive back gesture, desktop title bars, or browser shells) inspect `can_go_back` and the current URI without allocating strings, and push inbound hardware-back or deep-link commands back into Rust over the same channel.
 
-## Web History API Adapter (`nve-router::web`)
+## Web History API Adapter (`nativeview-router::web`)
 
 `packages/framework/router/src/web.rs` connects `RouterState<R>` to browser URLs with zero JavaScript glue:
 

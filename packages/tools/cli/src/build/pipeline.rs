@@ -1,4 +1,4 @@
-//! Unified `nve build` and `nve run` pipeline for desktop (macOS, Linux, Windows), iOS Simulator, Android, and Web apps.
+//! Unified `nv build` and `nv run` pipeline for desktop (macOS, Linux, Windows), iOS Simulator, Android, and Web apps.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{AndroidShell, NveManifest};
+use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
 use super::android::bundle::build_android_apk;
 use super::android::run::run_android_apk;
@@ -23,12 +23,12 @@ use super::plan_format::{
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
     absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
-    AppSelector, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
+    AppSelector, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
 };
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
-/// First-class `nve build` / `nve run` target platforms.
+/// First-class `nv build` / `nv run` target platforms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildTarget {
     Macos,
@@ -86,7 +86,7 @@ impl BuildTarget {
     }
 }
 
-/// CLI options for `nve build`.
+/// CLI options for `nv build`.
 #[derive(Debug, Clone)]
 pub(crate) struct AppBuildOptions {
     pub app_path: Option<PathBuf>,
@@ -101,7 +101,7 @@ pub(crate) struct AppBuildOptions {
     pub dry_run: bool,
 }
 
-/// CLI options for `nve run`.
+/// CLI options for `nv run`.
 #[derive(Debug, Clone)]
 pub(crate) struct AppRunOptions {
     pub app_path: Option<PathBuf>,
@@ -148,7 +148,7 @@ pub(crate) struct ResolvedBuildPlan {
     pub release: bool,
 }
 
-/// Concrete artifacts emitted by a live `nve build`.
+/// Concrete artifacts emitted by a live `nv build`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BuiltAppArtifact {
     MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: PathBuf, bundle_id: String },
@@ -163,12 +163,12 @@ pub(crate) enum BuiltAppArtifact {
     AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
 }
 
-/// Resolves the target shell (explicit CLI `--shell` > `nve.toml [app.shell]` > OS default) and
+/// Resolves the target shell (explicit CLI `--shell` > `nativeview.toml [app.shell]` > OS default) and
 /// validates target/shell compatibility.
 pub(crate) fn resolve_target_and_shell(
     target_opt: Option<&str>,
     shell_opt: Option<&str>,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
 ) -> Result<(BuildTarget, Option<HostShell>), String> {
     let target = match target_opt {
         Some(raw) => BuildTarget::parse(raw)?,
@@ -238,7 +238,7 @@ pub(crate) fn resolve_target_and_shell(
     Ok((target, shell))
 }
 
-/// Computes the per-app output directory (`--out` or `<target_dir>/nve-{apps,packages}/<lib_name>/<seg>/`).
+/// Computes the per-app output directory (`--out` or `<target_dir>/nv-{apps,packages}/<lib_name>/<seg>/`).
 pub(crate) fn resolved_out_dir(
     target_dir: &Path,
     lib_name: &str,
@@ -250,7 +250,7 @@ pub(crate) fn resolved_out_dir(
     if let Some(custom) = out_override {
         return absolutize_path_from(custom, cwd);
     }
-    let root = if target.is_export_package() { "nve-packages" } else { "nve-apps" };
+    let root = if target.is_export_package() { "nv-packages" } else { "nv-apps" };
     let seg = match shell {
         Some(s) => format!("{}-{}", target.as_str(), s.as_str()),
         None => target.as_str().to_owned(),
@@ -317,8 +317,8 @@ fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
 
 fn execute_build(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     pair_only: bool,
 ) -> Result<BuiltAppArtifact, String> {
@@ -431,7 +431,7 @@ fn prepare_build_plan(
     out_opt: Option<&Path>,
     release: bool,
     cwd: &Path,
-) -> Result<(AppContext, NveSdkRoot, NveManifest, ResolvedBuildPlan), String> {
+) -> Result<(AppContext, NvSdkRoot, NvManifest, ResolvedBuildPlan), String> {
     let target_pre = match target_opt {
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
@@ -442,7 +442,7 @@ fn prepare_build_plan(
         cwd,
         filter_platform_for_target(target_pre),
     )?;
-    let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
+    let manifest = NvManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
@@ -520,7 +520,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
     };
     if target_pre.is_export_package() {
         return Err(format!(
-            "--target {} builds an embeddable package and cannot be launched with `nve run`; use `nve build --target {}`",
+            "--target {} builds an embeddable package and cannot be launched with `nv run`; use `nv build --target {}`",
             target_pre.as_str(),
             target_pre.as_str()
         ));
@@ -559,7 +559,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             opts.package.as_deref(),
         )?;
         let uri = session.pair_uri.ok_or_else(|| {
-            "live `nve dev` session has no pair_uri; start it with `--pair`".to_owned()
+            "live `nv dev` session has no pair_uri; start it with `--pair`".to_owned()
         })?;
         resolved_pair_uri = Some(uri);
         if opts.app_path.is_none() && opts.package.is_none() {

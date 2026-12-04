@@ -1,6 +1,6 @@
 //! Full-duplex, auto-reconnecting binary WebSocket client on a single dedicated Tokio
-//! `current_thread` runtime. Used by desktop hosts (`nve-skia-shell`, etc.) to receive
-//! binary `NVE_HOT_PATCH` messages and immediately transmit `ReloadAck` / `ClientHello` frames
+//! `current_thread` runtime. Used by desktop hosts (`nativeview-skia-shell`, etc.) to receive
+//! binary `NV_HOT_PATCH` messages and immediately transmit `ReloadAck` / `ClientHello` frames
 //! with `<1 ms` outbound latency (zero read-timeout stalls).
 
 use std::sync::Arc;
@@ -56,7 +56,7 @@ impl<T: Send + 'static> BinaryWsClient<T> {
         let (stop_tx, mut stop_rx) = watch::channel(false);
 
         let worker = thread::Builder::new()
-            .name("nve-binary-ws".to_owned())
+            .name("nv-binary-ws".to_owned())
             .spawn(move || {
                 let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()

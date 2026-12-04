@@ -1,4 +1,4 @@
-//! `cargo nve docs dev` — builds the site binary once, runs static docs (+ optional WASM),
+//! `cargo nv docs dev` — builds the site binary once, runs static docs (+ optional WASM),
 //! serves over a lightweight stdlib HTTP server, and watches `docs/content/` via `notify` for
 //! lock-free staged rebuilds + atomic directory swaps without re-invoking Cargo on edits.
 
@@ -36,7 +36,7 @@ pub(crate) fn run_dev(
         );
     };
 
-    let out_dir = env::temp_dir().join(format!("nve-docs-dev-{}", std::process::id()));
+    let out_dir = env::temp_dir().join(format!("nv-docs-dev-{}", std::process::id()));
     let initial_opts = BuildOptions {
         content: content_dir.to_path_buf(),
         out: out_dir.clone(),
@@ -63,7 +63,7 @@ pub(crate) fn run_dev(
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
     println!(
-        "==> Serving NVE docs at http://127.0.0.1:{port}/ (watching {})",
+        "==> Serving NV docs at http://127.0.0.1:{port}/ (watching {})",
         content_dir.display()
     );
     println!("    Press Ctrl+C to stop.");
@@ -83,7 +83,7 @@ pub(crate) fn swap_staged_docs_dir(
     let parent = out_dir.parent().unwrap_or_else(|| Path::new("."));
     let seq = DOCS_SWAP_SEQ.fetch_add(1, Ordering::Relaxed);
     let prev_dir = parent.join(format!(
-        ".nve-docs-prev-{}-{seq}",
+        ".nv-docs-prev-{}-{seq}",
         std::process::id()
     ));
     if prev_dir.exists() {
@@ -171,7 +171,7 @@ fn watch_and_rebuild(
 
         println!("[docs dev] change detected -> rebuilding static pages...");
         let seq = DOCS_SWAP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let stage_dir = parent.join(format!(".nve-docs-stage-{}-{seq}", std::process::id()));
+        let stage_dir = parent.join(format!(".nv-docs-stage-{}-{seq}", std::process::id()));
         if stage_dir.exists() {
             let _ = fs::remove_dir_all(&stage_dir);
         }
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn swap_staged_docs_dir_replaces_html_and_preserves_assets_atomically() {
         let root = std::env::temp_dir().join(format!(
-            "nve-docs-dev-swap-test-{}",
+            "nv-docs-dev-swap-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -217,7 +217,7 @@ mod tests {
         let stage_dir = root.join(".stage");
         fs::create_dir_all(out_dir.join("assets")).unwrap();
         fs::write(out_dir.join("index.html"), "<h1>v1</h1>").unwrap();
-        fs::write(out_dir.join("assets/nve_docs_site_bg.wasm"), b"\0asm").unwrap();
+        fs::write(out_dir.join("assets/nv_docs_site_bg.wasm"), b"\0asm").unwrap();
 
         fs::create_dir_all(&stage_dir).unwrap();
         fs::write(stage_dir.join("index.html"), "<h1>v2</h1>").unwrap();
@@ -227,7 +227,7 @@ mod tests {
         assert!(!stage_dir.exists(), "stage dir moved into live");
         assert_eq!(fs::read_to_string(out_dir.join("index.html")).unwrap(), "<h1>v2</h1>");
         assert_eq!(
-            fs::read(out_dir.join("assets/nve_docs_site_bg.wasm")).unwrap(),
+            fs::read(out_dir.join("assets/nv_docs_site_bg.wasm")).unwrap(),
             b"\0asm"
         );
 

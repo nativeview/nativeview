@@ -1,18 +1,18 @@
 //! Checked-in SVG goldens (`tests/goldens/*.png`, `assert_golden!`, blessed via
-//! `NVE_UPDATE_GOLDENS=1`): `SvgSkiaSystem` vector pictures replayed through the renderer's
+//! `NV_UPDATE_GOLDENS=1`): `SvgSkiaSystem` vector pictures replayed through the renderer's
 //! plugin picture cache at 1x and 2x ([INV:plugins-native-skia]).
 //!
 //! The icons are integer-aligned rectilinear paths with integer `xMidYMid meet` transforms at both
 //! scales, so no pixel has fractional coverage and the references hold on every OS.
 
-use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-use nve_engine::{StoreBackend, Viewport};
-use nve_golden::{GoldenDiffConfig, RgbaImage, assert_golden};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_svg::{Svg, SvgPicture};
-use nve_svg_skia::SvgSkiaSystem;
-use nve_tables::tables::{FlexDirection, Layout, Visual};
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_golden::{GoldenDiffConfig, RgbaImage, assert_golden};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_svg_skia::SvgSkiaSystem;
+use nativeview_tables::tables::{FlexDirection, Layout, Visual};
 
 const W: f32 = 80.0;
 const H: f32 = 32.0;

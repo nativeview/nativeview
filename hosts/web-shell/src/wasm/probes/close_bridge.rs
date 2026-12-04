@@ -3,31 +3,31 @@
 //! phases:
 //!
 //! 1. `arm`:
-//!    - Raw `WebBackend`: an open modal `<dialog>` holds a nested open NVE `[popover]` and a
-//!      non-NVE `<div popover="manual">`; two modality flips (`close()` + `show()` / `showModal()`)
+//!    - Raw `WebBackend`: an open modal `<dialog>` holds a nested open NV `[popover]` and a
+//!      non-NV `<div popover="manual">`; two modality flips (`close()` + `show()` / `showModal()`)
 //!      queue `close` events that find the dialog reopened.
-//!    - Dioxus `nve-ui::Dialog`: an open modal `Dialog` holds an `onclose`-less nested NVE
+//!    - Dioxus `nativeview-ui::Dialog`: an open modal `Dialog` holds an `onclose`-less nested NV
 //!      `[popover="manual"]`.
-//! 2. `check`: zero bridged events from the modality flips; then hide the raw non-NVE popover,
-//!    hide the NVE popovers, and close the raw `<dialog>`.
+//! 2. `check`: zero bridged events from the modality flips; then hide the raw non-NV popover,
+//!    hide the NV popovers, and close the raw `<dialog>`.
 //! 3. `finish`:
-//!    - Raw `WebBackend`: both NVE closes arrive target-only (`bubbles == false`,
-//!      `NVE_EVENT_FLAG_NO_BUBBLE`), the non-NVE popover emits zero events, and the store stays
+//!    - Raw `WebBackend`: both NV closes arrive target-only (`bubbles == false`,
+//!      `NV_EVENT_FLAG_NO_BUBBLE`), the non-NV popover emits zero events, and the store stays
 //!      open (the bridge never writes app state).
 //!    - Dioxus `Dialog`: the nested `onclose`-less popover's `close` is queued target-only for its
 //!      own node; pumping it renders nothing and leaves the enclosing `Dialog` open and `:modal`.
 
 use std::cell::RefCell;
 
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId};
-use nve_backend_web::WebBackend;
-use nve_dioxus::prelude::*;
-use nve_dioxus::{table_attr_fn, DioxusSurface};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::NodeStore;
-use nve_tables::tables::Accessibility;
-use nve_ui::prelude::*;
-use nve_web_html::{HtmlSemantics, PopoverMode, SemanticElement};
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId};
+use nativeview_backend_web::WebBackend;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{table_attr_fn, DioxusSurface};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::Accessibility;
+use nativeview_ui::prelude::*;
+use nativeview_web_html::{HtmlSemantics, PopoverMode, SemanticElement};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
@@ -37,16 +37,16 @@ use crate::wasm_dom_probe::{
 };
 
 #[wasm_bindgen(inline_js = "
-export function nve_probe_show_popover(el) {
+export function nv_probe_show_popover(el) {
   el.showPopover();
 }
-export function nve_probe_hide_popover(el) {
+export function nv_probe_hide_popover(el) {
   el.hidePopover();
 }
 ")]
 extern "C" {
-    fn nve_probe_show_popover(el: &web_sys::Element);
-    fn nve_probe_hide_popover(el: &web_sys::Element);
+    fn nv_probe_show_popover(el: &web_sys::Element);
+    fn nv_probe_hide_popover(el: &web_sys::Element);
 }
 
 const DIALOG: NodeId = NodeId::new(2, 0);
@@ -70,7 +70,7 @@ fn BareNestedPopoverDialogApp() -> Element {
     let bare_popover = table_attr_fn(move |tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .popover(Some(PopoverMode::Manual))
-            .data_nve_open(true);
+            .data_nv_open(true);
     });
     rsx! {
         ThemeProvider {
@@ -90,7 +90,7 @@ fn BareNestedPopoverDialogApp() -> Element {
                     // bubble into the enclosing `Dialog`'s `onclose`.
                     view {
                         test_id: "cb-bare-popover",
-                        nve_table: bare_popover,
+                        nv_table: bare_popover,
                         text { "bare" }
                     }
                 }
@@ -119,7 +119,7 @@ fn drain_custom_events(web: &mut WebBackend) -> Vec<(NodeId, String, bool)> {
 
 /// Phase 1: mount + modality flips while open + mount Dioxus Dialog with bare nested popover.
 #[wasm_bindgen]
-pub fn nve_probe_close_bridge_arm() -> String {
+pub fn nv_probe_close_bridge_arm() -> String {
     report(arm())
 }
 
@@ -130,7 +130,7 @@ fn arm() -> ProbeResult {
     let host = doc.create_element("div").map_err(|_| "create host")?;
     body_el.append_child(&host).map_err(|_| "append host")?;
     let mut web = WebBackend::mount_into(host.clone());
-    nve_example_issues_client::register_web_systems(web.table_registry_mut());
+    nativeview_example_issues_client::register_web_systems(web.table_registry_mut());
     let mut store = new_store();
     commit(&mut web, &mut store, |tx| {
         let _ = tx.create_at(NodeId::ROOT);
@@ -142,7 +142,7 @@ fn arm() -> ProbeResult {
         tx.edit::<Accessibility>(DIALOG).modal(true);
         tx.edit::<HtmlSemantics>(POPOVER)
             .popover(Some(PopoverMode::Manual))
-            .data_nve_open(true);
+            .data_nv_open(true);
         tx.set_children(DIALOG, &[POPOVER]);
         tx.set_children(NodeId::ROOT, &[DIALOG]);
     })?;
@@ -161,13 +161,13 @@ fn arm() -> ProbeResult {
         matches(&query(&host, "[popover]")?, ":popover-open"),
         "nested popover open",
     )?;
-    // Non-NVE popover inside `dialog` (no `data-nve-id`): closing it must emit zero events.
+    // Non-NV popover inside `dialog` (no `data-nv-id`): closing it must emit zero events.
     let raw_pop = doc.create_element("div").map_err(|_| "create raw pop")?;
     let _ = raw_pop.set_attribute("popover", "manual");
     let _ = raw_pop.set_attribute("data-probe-raw-popover", "1");
     dialog.append_child(&raw_pop).map_err(|_| "append raw pop")?;
-    nve_probe_show_popover(&raw_pop);
-    check(matches(&raw_pop, ":popover-open"), "raw non-NVE popover open")?;
+    nv_probe_show_popover(&raw_pop);
+    check(matches(&raw_pop, ":popover-open"), "raw non-NV popover open")?;
     let _ = drain_custom_events(&mut web);
 
     // Dioxus `Dialog` holding an `onclose`-less nested `[popover="manual"]`.
@@ -214,17 +214,17 @@ fn arm() -> ProbeResult {
 
 /// Phase 2 (after the queued `close` tasks ran): flips bridged nothing; then close natively.
 #[wasm_bindgen]
-pub fn nve_probe_close_bridge_check() -> String {
+pub fn nv_probe_close_bridge_check() -> String {
     report(with_armed(|armed| {
         let customs = drain_custom_events(&mut armed.web);
         check(
             customs.is_empty(),
             &format!("modality flips must bridge zero close events, got {customs:?}"),
         )?;
-        nve_probe_hide_popover(&query(&armed.host, "[data-probe-raw-popover]")?);
-        nve_probe_hide_popover(&query(
+        nv_probe_hide_popover(&query(&armed.host, "[data-probe-raw-popover]")?);
+        nv_probe_hide_popover(&query(
             &armed.host,
-            &format!("[data-nve-id=\"{}\"]", POPOVER.raw()),
+            &format!("[data-nv-id=\"{}\"]", POPOVER.raw()),
         )?);
         let dialog = query(&armed.host, "dialog")?;
         dialog
@@ -232,7 +232,7 @@ pub fn nve_probe_close_bridge_check() -> String {
             .ok_or("not a <dialog>")?
             .close();
         // Hide the bare `onclose`-less popover inside the Dioxus `Dialog`.
-        nve_probe_hide_popover(&query(
+        nv_probe_hide_popover(&query(
             &armed.nested_host,
             "[data-testid=\"cb-bare-popover\"]",
         )?);
@@ -242,7 +242,7 @@ pub fn nve_probe_close_bridge_check() -> String {
 
 /// Phase 3 (after native close / toggle tasks ran): target-only closes + Dioxus Dialog stays open.
 #[wasm_bindgen]
-pub fn nve_probe_close_bridge_finish() -> String {
+pub fn nv_probe_close_bridge_finish() -> String {
     let result = with_armed(|armed| {
         let mut customs = drain_custom_events(&mut armed.web);
         customs.sort_by_key(|(id, _, _)| id.raw());
@@ -253,7 +253,7 @@ pub fn nve_probe_close_bridge_finish() -> String {
         check(
             customs == expected,
             &format!(
-                "expected exact target-only closes for dialog & NVE popover (0 for non-NVE \
+                "expected exact target-only closes for dialog & NV popover (0 for non-NV \
                  popover), got {customs:?}"
             ),
         )?;
@@ -271,9 +271,9 @@ pub fn nve_probe_close_bridge_finish() -> String {
         // (`close_bridge_session_tests` pins that `pump_events` contract natively).
         let bare = query(&armed.nested_host, "[data-testid=\"cb-bare-popover\"]")?;
         let bare_id = bare
-            .get_attribute("data-nve-id")
-            .and_then(|raw| nve_backend_web::parse_dom_node_id(&raw))
-            .ok_or("bare popover has no data-nve-id")?;
+            .get_attribute("data-nv-id")
+            .and_then(|raw| nativeview_backend_web::parse_dom_node_id(&raw))
+            .ok_or("bare popover has no data-nv-id")?;
         let queued: Vec<_> = armed.nested_session.backend_mut().with_pending_events(|q| {
             q.as_validated()
                 .iter()
@@ -306,7 +306,7 @@ pub fn nve_probe_close_bridge_finish() -> String {
                 "onclose-less nested popover toggle must not close enclosing Dialog (state={state:?})"
             ),
         )?;
-        Ok("target-only closes verified; non-NVE ignored; enclosing Dialog stayed open".to_owned())
+        Ok("target-only closes verified; non-NV ignored; enclosing Dialog stayed open".to_owned())
     });
     if let Some(armed) = ARMED.with(|a| a.borrow_mut().take()) {
         armed.host.remove();

@@ -4,20 +4,20 @@
 
 use std::path::Path;
 
-use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nve_engine::Viewport;
-use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{register_core_tables, Display, Interaction, Layout};
-use nve_text_input::{InputKind, TextInput};
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_engine::Viewport;
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{register_core_tables, Display, Interaction, Layout};
+use nativeview_text_input::{InputKind, TextInput};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 mod common;
 
 use common::new_text_session;
-use nve_backend_skia::word_bounds_at;
-use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
-use nve_text_input_skia::TextInputSkiaSystem;
+use nativeview_backend_skia::word_bounds_at;
+use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
+use nativeview_text_input_skia::TextInputSkiaSystem;
 
 #[test]
 fn drag_double_click_shift_selection_and_clipboard_copy_cut_paste_roundtrip() {
@@ -187,7 +187,7 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
                 for id in [10u32, 11, 12, 13] {
                     let _ = tx.create_at(NodeId::new(id, 0));
                 }
-                // Node 10: hidden TextInput (`InputKind::Hidden` + `Display::None`, as emitted by `nve_ui::TextInput`)
+                // Node 10: hidden TextInput (`InputKind::Hidden` + `Display::None`, as emitted by `nativeview_ui::TextInput`)
                 tx.edit::<TextInput>(NodeId::new(10, 0))
                     .input_kind(InputKind::Hidden)
                     .value("secret");
@@ -265,7 +265,7 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
         let r = session.layout_of(id).expect("layout entry");
         assert_eq!((r.width, r.height), (0.0, 0.0), "node {id} must be 0x0");
         assert!(
-            !nve_engine::is_focusable_node(
+            !nativeview_engine::is_focusable_node(
                 session.store(),
                 &session.backend().layout_tree().scene().style_cascade(),
                 id,

@@ -5,7 +5,7 @@ export const TWO32 = 0x1_0000_0000;
 
 /**
  * 64-bit identity key or unsigned 64-bit value as two unsigned 32-bit halves (Rust
- * `nve_hash::Key64`). Exact with plain `number`s (every half < 2^32); converts to `bigint` only on
+ * `nativeview_hash::Key64`). Exact with plain `number`s (every half < 2^32); converts to `bigint` only on
  * request.
  */
 export class Key64 {

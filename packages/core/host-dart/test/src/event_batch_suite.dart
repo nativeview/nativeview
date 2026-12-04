@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 
@@ -21,7 +21,7 @@ void runEventBatch(Check c) {
     const RuntimeEvent.focus(12, focused: true, timestampUs: 102),
     const RuntimeEvent.focus(12, focused: false, timestampUs: 103),
     RuntimeEvent.pointer(
-      NveInteractionEvent.pointerDown,
+      NvInteractionEvent.pointerDown,
       13,
       50.5,
       60.5,
@@ -29,27 +29,27 @@ void runEventBatch(Check c) {
       button: 2,
       pointerButtons: 5,
       pointerType: 2,
-      modifiers: nveEventFlagModShift | nveEventFlagModMeta,
+      modifiers: nvEventFlagModShift | nvEventFlagModMeta,
       capture: true,
       timestampUs: 104,
     ),
-    const RuntimeEvent.wheel(14, -3.5, 4.5, modifiers: nveEventFlagModCtrl, timestampUs: 105),
+    const RuntimeEvent.wheel(14, -3.5, 4.5, modifiers: nvEventFlagModCtrl, timestampUs: 105),
     // Inline key (<= 16 B UTF-8) with BOM and physical code in arena.
     RuntimeEvent.key(
-      NveInteractionEvent.keyDown,
+      NvInteractionEvent.keyDown,
       15,
       '\uFEFFEnter',
       'Enter',
-      modifiers: nveEventFlagModAlt | nveEventFlagModRepeat,
+      modifiers: nvEventFlagModAlt | nvEventFlagModRepeat,
       keyCode: 13,
       composing: true,
       timestampUs: 106,
     ),
     // Exact 16-byte UTF-8 inline key boundary.
-    RuntimeEvent.key(NveInteractionEvent.keyUp, 15, '0123456789abcdef', '', keyCode: 65, timestampUs: 107),
+    RuntimeEvent.key(NvInteractionEvent.keyUp, 15, '0123456789abcdef', '', keyCode: 65, timestampUs: 107),
     // Long key (> 16 B UTF-8) -> KEY_SPLIT_BYTES in arena.
     RuntimeEvent.key(
-      NveInteractionEvent.keyDown,
+      NvInteractionEvent.keyDown,
       15,
       'DeadCircumflexKey123',
       'BracketLeft',
@@ -66,7 +66,7 @@ void runEventBatch(Check c) {
     const RuntimeEvent.custom(
       1,
       'close',
-      flags: nveEventFlagNoBubble | nveEventFlagUtf8Bytes,
+      flags: nvEventFlagNoBubble | nvEventFlagUtf8Bytes,
       timestampUs: 116,
     ),
     RuntimeEvent.table(
@@ -74,7 +74,7 @@ void runEventBatch(Check c) {
       3,
       surfaceId: 9,
       nodeId: 20,
-      flags: nveEventFlagModShift | nveEventFlagUtf8Bytes | nveEventFlagCustomNamed,
+      flags: nvEventFlagModShift | nvEventFlagUtf8Bytes | nvEventFlagCustomNamed,
       payload: const [11, 22, 33, 44, 55, 66],
       data: Uint8List.fromList([1, 2, 3]),
       timestamp: tsBig,
@@ -85,26 +85,26 @@ void runEventBatch(Check c) {
       'status: café 🚀',
       surfaceId: 9,
       nodeId: 21,
-      flags: nveEventFlagNoBubble | nveEventFlagModCtrl | nveEventFlagCustomNamed,
+      flags: nvEventFlagNoBubble | nvEventFlagModCtrl | nvEventFlagCustomNamed,
       payload: const [101, 202, 303, 404, 505, 606],
       timestamp: tsBig,
     ),
     RuntimeEvent.tableText(
-      nveTableScroll,
+      nvTableScroll,
       0,
       'built-in café',
       surfaceId: 9,
       nodeId: 22,
-      flags: nveEventFlagModShift,
+      flags: nvEventFlagModShift,
       payload: const [1, 2, 3, 4, 5, 6],
       timestamp: tsBig,
     ),
     RuntimeEvent.table(
-      nveTableInteraction,
+      nvTableInteraction,
       0,
       surfaceId: 9,
       nodeId: 23,
-      flags: nveEventFlagModAlt,
+      flags: nvEventFlagModAlt,
       payload: const [10, 20, 30, 40, 50, 60],
       data: Uint8List.fromList([0xAA, 0xBB]),
       timestamp: tsBig,
@@ -115,7 +115,7 @@ void runEventBatch(Check c) {
       '',
       surfaceId: 9,
       nodeId: 24,
-      flags: nveEventFlagModAlt,
+      flags: nvEventFlagModAlt,
       payload: const [7, 8, 9, 10, 11, 12],
       timestamp: tsBig,
     ),
@@ -123,14 +123,14 @@ void runEventBatch(Check c) {
 
   final batch = EventBatch.encode(events, defaultSurfaceId: 4);
   c.eq(batch.eventCount, events.length, 'encoded event count');
-  c.eq(batch.records.length, events.length * nveEventSize, '64 bytes per event');
+  c.eq(batch.records.length, events.length * nvEventSize, '64 bytes per event');
 
-  // Wire round-trip (`NVEV` v2).
+  // Wire round-trip (`NV0V` v2).
   final wire = batch.toWireBytes();
-  c.eq(wire.length, nveEventWireHeaderSize + batch.records.length + batch.bytes.length, 'wire length');
+  c.eq(wire.length, nvEventWireHeaderSize + batch.records.length + batch.bytes.length, 'wire length');
   final h = ByteData.sublistView(wire);
-  c.eq(h.getUint32(0, Endian.little), nveEventWireMagic, 'wire magic NVEV');
-  c.eq(h.getUint16(4, Endian.little), nveEventWireVersion, 'wire version 2');
+  c.eq(h.getUint32(0, Endian.little), nvEventWireMagic, 'wire magic NV0V');
+  c.eq(h.getUint16(4, Endian.little), nvEventWireVersion, 'wire version 2');
   c.eq(h.getUint32(6, Endian.little), events.length, 'wire count');
   c.eq(h.getUint32(10, Endian.little), batch.bytes.length, 'wire bytesLen');
 
@@ -138,36 +138,36 @@ void runEventBatch(Check c) {
   c.eq(decoded.length, events.length, 'decoded count');
 
   // Press / longPress / focus / blur.
-  c.eq(decoded[0].interaction, NveInteractionEvent.press, 'press enum');
+  c.eq(decoded[0].interaction, NvInteractionEvent.press, 'press enum');
   c.eq((decoded[0].surfaceId, decoded[0].nodeId, decoded[0].x, decoded[0].y), (4, 10, 12.5, 34.25), 'press fields');
-  c.eq(decoded[1].interaction, NveInteractionEvent.longPress, 'longPress enum');
-  c.eq(decoded[2].interaction, NveInteractionEvent.focus, 'focus enum');
-  c.eq(decoded[3].interaction, NveInteractionEvent.blur, 'blur enum');
+  c.eq(decoded[1].interaction, NvInteractionEvent.longPress, 'longPress enum');
+  c.eq(decoded[2].interaction, NvInteractionEvent.focus, 'focus enum');
+  c.eq(decoded[3].interaction, NvInteractionEvent.blur, 'blur enum');
 
   // Pointer.
   final ptr = decoded[4];
-  c.eq(ptr.interaction, NveInteractionEvent.pointerDown, 'pointerDown');
+  c.eq(ptr.interaction, NvInteractionEvent.pointerDown, 'pointerDown');
   c.eq(
     (ptr.x, ptr.y, ptr.pointerId, ptr.pointerButton, ptr.pointerButtons, ptr.pointerType, ptr.isCapture),
     (50.5, 60.5, 7, 2, 5, 2, true),
     'pointer fields',
   );
-  c.eq(ptr.modifiers, nveEventFlagModShift | nveEventFlagModMeta, 'pointer modifiers');
+  c.eq(ptr.modifiers, nvEventFlagModShift | nvEventFlagModMeta, 'pointer modifiers');
 
   // Wheel.
-  c.eq(decoded[5].interaction, NveInteractionEvent.wheel, 'wheel');
-  c.eq((decoded[5].x, decoded[5].y, decoded[5].modifiers), (-3.5, 4.5, nveEventFlagModCtrl), 'wheel fields');
+  c.eq(decoded[5].interaction, NvInteractionEvent.wheel, 'wheel');
+  c.eq((decoded[5].x, decoded[5].y, decoded[5].modifiers), (-3.5, 4.5, nvEventFlagModCtrl), 'wheel fields');
 
   // Keys: inline (<= 16 B), exact 16 B, and split (> 16 B).
   final kInline = decoded[6];
-  c.that((kInline.flags & nveEventFlagInlineKeyUtf8) != 0, 'inline key flag');
+  c.that((kInline.flags & nvEventFlagInlineKeyUtf8) != 0, 'inline key flag');
   c.eq((kInline.key, kInline.code, kInline.keyCode, kInline.isComposing), ('\uFEFFEnter', 'Enter', 13, true), 'inline key');
   c.eq(kInline.text, '', 'inline key code never leaks into text');
   final k16 = decoded[7];
-  c.that((k16.flags & nveEventFlagInlineKeyUtf8) != 0 && (k16.flags & nveEventFlagUtf8Bytes) == 0, '16 B inline key, empty code');
+  c.that((k16.flags & nvEventFlagInlineKeyUtf8) != 0 && (k16.flags & nvEventFlagUtf8Bytes) == 0, '16 B inline key, empty code');
   c.eq((k16.key, k16.code), ('0123456789abcdef', ''), '16 B key exact');
   final kSplit = decoded[8];
-  c.that((kSplit.flags & nveEventFlagKeySplitBytes) != 0, 'split key flag');
+  c.that((kSplit.flags & nvEventFlagKeySplitBytes) != 0, 'split key flag');
   c.eq((kSplit.key, kSplit.code, kSplit.keyCode), ('DeadCircumflexKey123', 'BracketLeft', 219), 'split key');
 
   // Table UTF-8 text events.
@@ -177,12 +177,12 @@ void runEventBatch(Check c) {
   c.eq((decoded[11].table, decoded[11].event, decoded[11].text), (customTable, 3, '漢'), 'tableText 3');
 
   // Scroll + Layout.
-  c.eq(decoded[12].scrollEvent, NveScrollEvent.scroll, 'scroll');
+  c.eq(decoded[12].scrollEvent, NvScrollEvent.scroll, 'scroll');
   c.eq((decoded[12].x, decoded[12].y, decoded[12].width, decoded[12].height), (10.0, 20.5, 300.0, 900.0), 'scroll fields');
-  c.eq(decoded[13].layoutEvent, NveLayoutEvent.layout, 'layout');
+  c.eq(decoded[13].layoutEvent, NvLayoutEvent.layout, 'layout');
   c.eq((decoded[13].x, decoded[13].y, decoded[13].width, decoded[13].height), (4.0, 8.0, 120.0, 48.0), 'layout fields');
 
-  // Custom: valid NveBinValue and invalid NveBinValue (`[0xFF]`).
+  // Custom: valid NvBinValue and invalid NvBinValue (`[0xFF]`).
   c.that(decoded[14].isCustom && decoded[14].bubbles && decoded[14].name == 'props', 'custom props');
   c.eq((decoded[14].value as Map<String, Object?>)['n'], 2, 'custom BinValue decoded');
   c.that(decoded[15].isCustom && decoded[15].bubbles && decoded[15].name == 'malformed', 'custom malformed');
@@ -192,15 +192,15 @@ void runEventBatch(Check c) {
     decoded[16].isCustom &&
         !decoded[16].bubbles &&
         decoded[16].name == 'close' &&
-        decoded[16].flags == (nveEventFlagNoBubble | nveEventFlagCustomNamed) &&
-        events[16].flags == (nveEventFlagNoBubble | nveEventFlagCustomNamed),
+        decoded[16].flags == (nvEventFlagNoBubble | nvEventFlagCustomNamed) &&
+        events[16].flags == (nvEventFlagNoBubble | nvEventFlagCustomNamed),
     'non-bubbling custom event preserves NO_BUBBLE and strips internal framing bits',
   );
 
   // Generic table event + exact 64-bit timestamp.
   final gen = decoded[17];
   c.eq((gen.table, gen.event, gen.surfaceId, gen.nodeId), (customTable, 3, 9, 20), 'generic table event');
-  c.eq(gen.flags, nveEventFlagModShift, 'generic table event strips internal framing bits');
+  c.eq(gen.flags, nvEventFlagModShift, 'generic table event strips internal framing bits');
   c.eq(gen.timestamp, tsBig, '64-bit timestamp exact above 2^53');
   c.eq(gen.rawPayload?.join(','), '11,22,33,44,55,66', 'raw payload preserved');
   c.eq(gen.data?.join(','), '1,2,3', 'generic data preserved');
@@ -210,7 +210,7 @@ void runEventBatch(Check c) {
   c.eq((genText.table, genText.event, genText.surfaceId, genText.nodeId), (customTable, 4, 9, 21), 'generic tableText');
   c.eq(
     genText.flags,
-    nveEventFlagNoBubble | nveEventFlagModCtrl | nveEventFlagUtf8Bytes,
+    nvEventFlagNoBubble | nvEventFlagModCtrl | nvEventFlagUtf8Bytes,
     'tableText preserves caller flags + sets UTF8_BYTES',
   );
   c.that(genText.hasUtf8Text && !genText.bubbles, 'tableText hasUtf8Text & non-bubbling');
@@ -220,24 +220,24 @@ void runEventBatch(Check c) {
   // Built-in table keys via RuntimeEvent.tableText / RuntimeEvent.table preserve all 6 payload words + text/bytes!
   final builtinText = decoded[19];
   c.eq((builtinText.table, builtinText.event, builtinText.surfaceId, builtinText.nodeId),
-      (nveTableScroll, 0, 9, 22), 'tableText on nveTableScroll');
-  c.eq(builtinText.flags, nveEventFlagModShift | nveEventFlagUtf8Bytes, 'tableText on built-in table flags');
+      (nvTableScroll, 0, 9, 22), 'tableText on nvTableScroll');
+  c.eq(builtinText.flags, nvEventFlagModShift | nvEventFlagUtf8Bytes, 'tableText on built-in table flags');
   c.that(builtinText.hasUtf8Text, 'tableText on built-in table hasUtf8Text');
-  c.eq(builtinText.rawPayload?.join(','), '1,2,3,4,5,6', 'tableText on nveTableScroll preserves all 6 words');
-  c.eq(builtinText.text, 'built-in café', 'tableText on nveTableScroll preserves UTF-8 bytes');
+  c.eq(builtinText.rawPayload?.join(','), '1,2,3,4,5,6', 'tableText on nvTableScroll preserves all 6 words');
+  c.eq(builtinText.text, 'built-in café', 'tableText on nvTableScroll preserves UTF-8 bytes');
 
   final builtinRaw = decoded[20];
   c.eq((builtinRaw.table, builtinRaw.event, builtinRaw.surfaceId, builtinRaw.nodeId),
-      (nveTableInteraction, 0, 9, 23), 'table on nveTableInteraction');
-  c.eq(builtinRaw.flags, nveEventFlagModAlt, 'table on built-in table flags');
-  c.eq(builtinRaw.rawPayload?.join(','), '10,20,30,40,50,60', 'table on nveTableInteraction preserves all 6 words');
-  c.eq(builtinRaw.data?.join(','), '170,187', 'table on nveTableInteraction preserves raw bytes');
+      (nvTableInteraction, 0, 9, 23), 'table on nvTableInteraction');
+  c.eq(builtinRaw.flags, nvEventFlagModAlt, 'table on built-in table flags');
+  c.eq(builtinRaw.rawPayload?.join(','), '10,20,30,40,50,60', 'table on nvTableInteraction preserves all 6 words');
+  c.eq(builtinRaw.data?.join(','), '170,187', 'table on nvTableInteraction preserves raw bytes');
 
   // Empty-string tableText sets UTF8_BYTES, bytesLen == 0, text == ''.
   final emptyText = decoded[21];
-  final emptyRecView = ByteData.sublistView(batch.records, 21 * nveEventSize, 22 * nveEventSize);
+  final emptyRecView = ByteData.sublistView(batch.records, 21 * nvEventSize, 22 * nvEventSize);
   c.eq(emptyRecView.getUint32(60, Endian.little), 0, 'empty tableText bytesLen == 0');
-  c.eq(emptyText.flags, nveEventFlagModAlt | nveEventFlagUtf8Bytes, 'empty tableText sets UTF8_BYTES');
+  c.eq(emptyText.flags, nvEventFlagModAlt | nvEventFlagUtf8Bytes, 'empty tableText sets UTF8_BYTES');
   c.that(emptyText.hasUtf8Text && emptyText.text == '' && emptyText.data == null, 'empty tableText text == ""');
   c.eq(emptyText.rawPayload?.join(','), '7,8,9,10,11,12', 'empty tableText preserves all 6 words');
 
@@ -251,7 +251,7 @@ void runEventBatch(Check c) {
 
   // Lone surrogate rejected on encode.
   c.throwsA<BinCodecException>(() => EventBatch.encode([RuntimeEvent.tableText(customTable, 0, '\uD800', nodeId: 1)]), 'lone surrogate text');
-  c.throwsA<BinCodecException>(() => EventBatch.encode([RuntimeEvent.key(NveInteractionEvent.keyDown, 1, '\uD800', '')]), 'lone surrogate key');
+  c.throwsA<BinCodecException>(() => EventBatch.encode([RuntimeEvent.key(NvInteractionEvent.keyDown, 1, '\uD800', '')]), 'lone surrogate key');
 
   // Wire / validation error cases.
   _expectErr(c, EventBatchErrorKind.truncated, () => EventBatch.fromWireBytes(Uint8List(10)), 'truncated header');
@@ -265,7 +265,7 @@ void runEventBatch(Check c) {
 
   // Record-level validation failures.
   Uint8List oneRecord({int flags = 0, int p0 = 0, int p1 = 0, int off = 0, int len = 0, List<int> inline = const []}) {
-    final rec = Uint8List(nveEventSize);
+    final rec = Uint8List(nvEventSize);
     final v = ByteData.sublistView(rec);
     v
       ..setUint32(28, flags, Endian.little)
@@ -283,32 +283,32 @@ void runEventBatch(Check c) {
   _expectErr(
       c,
       EventBatchErrorKind.conflictingFlags,
-      () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagInlineKeyUtf8 | nveEventFlagKeySplitBytes), Uint8List(0)),
+      () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagInlineKeyUtf8 | nvEventFlagKeySplitBytes), Uint8List(0)),
       'inline+split conflict');
   _expectErr(
       c,
       EventBatchErrorKind.conflictingFlags,
-      () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagCustomNamed | nveEventFlagInlineKeyUtf8), Uint8List(0)),
+      () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagCustomNamed | nvEventFlagInlineKeyUtf8), Uint8List(0)),
       'custom+inline conflict');
   _expectErr(
-      c, EventBatchErrorKind.invalidUtf8, () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagUtf8Bytes, len: 1), Uint8List.fromList([0xFF])), 'bad utf8 bytes');
+      c, EventBatchErrorKind.invalidUtf8, () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagUtf8Bytes, len: 1), Uint8List.fromList([0xFF])), 'bad utf8 bytes');
   _expectErr(
-      c, EventBatchErrorKind.invalidInlineKeyLen, () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagInlineKeyUtf8, p1: 17), Uint8List(0)), 'inline key len 17');
+      c, EventBatchErrorKind.invalidInlineKeyLen, () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagInlineKeyUtf8, p1: 17), Uint8List(0)), 'inline key len 17');
   _expectErr(
       c,
       EventBatchErrorKind.invalidUtf8,
-      () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagInlineKeyUtf8, p1: 2, inline: [0xC0, 0xAF]), Uint8List(0)),
+      () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagInlineKeyUtf8, p1: 2, inline: [0xC0, 0xAF]), Uint8List(0)),
       'bad inline key utf8');
   _expectErr(
-      c, EventBatchErrorKind.invalidSplitKeyLen, () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagKeySplitBytes, p1: 3, len: 2), Uint8List.fromList([65, 66])), 'split key len > len');
+      c, EventBatchErrorKind.invalidSplitKeyLen, () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagKeySplitBytes, p1: 3, len: 2), Uint8List.fromList([65, 66])), 'split key len > len');
   _expectErr(
-      c, EventBatchErrorKind.invalidCustomNameLen, () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagCustomNamed, p0: 5, len: 2), Uint8List.fromList([65, 66])), 'custom name len > len');
+      c, EventBatchErrorKind.invalidCustomNameLen, () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagCustomNamed, p0: 5, len: 2), Uint8List.fromList([65, 66])), 'custom name len > len');
   _expectErr(
-      c, EventBatchErrorKind.invalidUtf8, () => EventBatch.validateRaw(oneRecord(flags: nveEventFlagCustomNamed, p0: 1, len: 1), Uint8List.fromList([0xFF])), 'bad custom name utf8');
+      c, EventBatchErrorKind.invalidUtf8, () => EventBatch.validateRaw(oneRecord(flags: nvEventFlagCustomNamed, p0: 1, len: 1), Uint8List.fromList([0xFF])), 'bad custom name utf8');
 
   // Non-canonical index-0 handles (`0x01000000`) canonicalize to `0`, and `CUSTOM_NAMED | UTF8_BYTES`
   // keeps `text == ''`.
-  final canonRec = oneRecord(flags: nveEventFlagCustomNamed | nveEventFlagUtf8Bytes, p0: 4, len: 8);
+  final canonRec = oneRecord(flags: nvEventFlagCustomNamed | nvEventFlagUtf8Bytes, p0: 4, len: 8);
   ByteData.sublistView(canonRec)
     ..setUint32(16, 0x01000000, Endian.little)
     ..setUint32(20, 0x01000000, Endian.little);
@@ -322,26 +322,26 @@ void runEventBatch(Check c) {
   // even when callers pass negative / `~0` or >32-bit values — test both `const` folding
   // and non-`const` runtime inputs so dart2js exercises runtime constructor codegen too.
   const expectedAll32 =
-      (0xFFFFFFFF & ~(nveEventFlagUtf8Bytes | nveEventFlagInlineKeyUtf8 | nveEventFlagKeySplitBytes)) |
-          nveEventFlagCustomNamed;
+      (0xFFFFFFFF & ~(nvEventFlagUtf8Bytes | nvEventFlagInlineKeyUtf8 | nvEventFlagKeySplitBytes)) |
+          nvEventFlagCustomNamed;
   int rtVal(int v) => v;
   final rtNegOne = rtVal(-1);
   final rtBitNotZero = rtVal(~0);
-  final rtHighBits = rtVal(0x100000000) + nveEventFlagNoBubble + nveEventFlagUtf8Bytes;
+  final rtHighBits = rtVal(0x100000000) + nvEventFlagNoBubble + nvEventFlagUtf8Bytes;
   for (final (label, ev, expected) in [
     ('const ~0', const RuntimeEvent.custom(1, 'clamped', flags: ~0), expectedAll32),
     ('const -1', const RuntimeEvent.custom(1, 'clamped', flags: -1), expectedAll32),
     (
       'const high-bits',
-      const RuntimeEvent.custom(1, 'clamped', flags: 0x100000000 | nveEventFlagNoBubble | nveEventFlagUtf8Bytes),
-      nveEventFlagNoBubble | nveEventFlagCustomNamed,
+      const RuntimeEvent.custom(1, 'clamped', flags: 0x100000000 | nvEventFlagNoBubble | nvEventFlagUtf8Bytes),
+      nvEventFlagNoBubble | nvEventFlagCustomNamed,
     ),
     ('runtime ~0', RuntimeEvent.custom(1, 'clamped', flags: rtBitNotZero), expectedAll32),
     ('runtime -1', RuntimeEvent.custom(1, 'clamped', flags: rtNegOne), expectedAll32),
     (
       'runtime high-bits',
       RuntimeEvent.custom(1, 'clamped', flags: rtHighBits),
-      nveEventFlagNoBubble | nveEventFlagCustomNamed,
+      nvEventFlagNoBubble | nvEventFlagCustomNamed,
     ),
   ]) {
     c.that(ev.flags >= 0 && ev.flags <= 0xFFFFFFFF, 'custom flags ($label) stays unsigned 32-bit');

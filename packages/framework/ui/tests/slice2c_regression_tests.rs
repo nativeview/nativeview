@@ -14,13 +14,13 @@ use std::collections::HashSet;
 
 use common::UiHarness;
 use dioxus_core::Callback;
-use nve_abi::InteractionEvent;
-use nve_dioxus::prelude::*;
-use nve_i18n::CalendarDate;
-use nve_store::NodeId;
-use nve_tables::tables::{DebugId, Overlay};
-use nve_ui::prelude::*;
-use nve_ui::{Orientation, RowHeights, VirtualList};
+use nativeview_abi::InteractionEvent;
+use nativeview_dioxus::prelude::*;
+use nativeview_i18n::CalendarDate;
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{DebugId, Overlay};
+use nativeview_ui::prelude::*;
+use nativeview_ui::{Orientation, RowHeights, VirtualList};
 
 // ---------------------------------------------------------------------------
 // 1. Multi-instance unnamed controls produce distinct DOM / anchor / ARIA IDs
@@ -250,7 +250,7 @@ fn TooltipCoordApp() -> Element {
             Tooltip {
                 test_id: "coord-tip",
                 content: "Coordinated hint",
-                trigger: nve_ui::TooltipTrigger::Wrapper,
+                trigger: nativeview_ui::TooltipTrigger::Wrapper,
                 text { "Target" }
             }
         }
@@ -502,7 +502,7 @@ fn Round2UiRegressionApp() -> Element {
                     Tooltip {
                         test_id: Some("r2-tip".to_owned()),
                         content: "Tip body",
-                        trigger: nve_ui::TooltipTrigger::Wrapper,
+                        trigger: nativeview_ui::TooltipTrigger::Wrapper,
                         // Same-batch semantics need the tooltip visible on enter.
                         open_delay_ms: 0,
                         text { "Trigger" }
@@ -547,10 +547,10 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
     {
         let tip_tid = "r2-tip-trigger";
         let tip_id = h.find(tip_tid);
-        let mut batch = nve_abi::EventBatchBuf::new();
-        let ts1 = nve_abi::TimestampUs(h.next_ts());
+        let mut batch = nativeview_abi::EventBatchBuf::new();
+        let ts1 = nativeview_abi::TimestampUs(h.next_ts());
         batch.push_pointer_ex(
-            nve_abi::SurfaceId::ROOT,
+            nativeview_abi::SurfaceId::ROOT,
             tip_id,
             ts1,
             InteractionEvent::PointerEnter,
@@ -558,8 +558,8 @@ fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id()
             10.0,
             1,
             0,
-            nve_abi::NVE_POINTER_TYPE_MOUSE,
-            nve_abi::EventFlags::NO_BUBBLE,
+            nativeview_abi::NV_POINTER_TYPE_MOUSE,
+            nativeview_abi::EventFlags::NO_BUBBLE,
         );
         h.push_keydown(&mut batch, tip_tid, "Escape", false);
         h.dispatch(&batch);

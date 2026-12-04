@@ -1,10 +1,10 @@
-//! `NVE2`: closed, 4-byte-aligned, table-major wire for one committed frame.
+//! `NV02`: closed, 4-byte-aligned, table-major wire for one committed frame.
 //!
 //! Used only where a frame crosses a process / `dlopen` / network / replay boundary; in-process
 //! backends read `&NodeStore` + `&ChangeSet` directly.
 //!
 //! ```text
-//! header  : magic "NVE2" u32 | version u16 | flags u16 | frame u64 | op_count u32 | words u32
+//! header  : magic "NV02" u32 | version u16 | flags u16 | frame u64 | op_count u32 | words u32
 //! op      : head u32 (opcode u8 | table u8 | count_u16; 0xFFFF => u32 count word follows) | payload_words u32 | payload...
 //! ```
 //! Ops are emitted (and must be applied) in this order: `DeclareTables`, `CreateNodes`,
@@ -20,8 +20,8 @@ mod encode;
 pub use decode::WireDecoder;
 pub use encode::{encode_declare_table_entry, DeclareTableWire, WireEncoder};
 
-/// `"NVE2"` little-endian.
-pub const MAGIC: u32 = u32::from_le_bytes(*b"NVE2");
+/// `"NV02"` little-endian.
+pub const MAGIC: u32 = u32::from_le_bytes(*b"NV02");
 pub const VERSION: u16 = 3;
 /// Header size in words.
 pub const HEADER_WORDS: usize = 6;
@@ -79,7 +79,7 @@ pub enum WireError {
 
 impl core::fmt::Display for WireError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "NVE2: {self:?}")
+        write!(f, "NV02: {self:?}")
     }
 }
 

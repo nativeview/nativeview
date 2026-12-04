@@ -1,15 +1,15 @@
 // swift-tools-version:6.0
 import PackageDescription
 
-// Native Apple leaf for `nve-app-scene` (`NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A`):
-// Swift 6 strict concurrency wrapping the single canonical ARC Objective-C `NveAppSceneAppleCore`
+// Native Apple leaf for `nativeview-app-scene` (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`):
+// Swift 6 strict concurrency wrapping the single canonical ARC Objective-C `NativeViewAppSceneAppleCore`
 // (`NSApp.activationPolicy`, `dockTile.badgeLabel`, `NSScreen`, `NSPanel`/`NSPopover` on macOS).
 let package = Package(
-    name: "NveAppSceneApple",
+    name: "NativeViewAppSceneApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "AppSceneHybridAbi", targets: ["AppSceneHybridAbi"]),
-        .library(name: "NveAppSceneApple", targets: ["NveAppSceneApple"]),
+        .library(name: "NativeViewAppSceneApple", targets: ["NativeViewAppSceneApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -18,14 +18,14 @@ let package = Package(
         .target(
             name: "AppSceneHybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/AppSceneHybridAbi",
             publicHeadersPath: "include"
         ),
         .target(
-            name: "NveAppSceneAppleCore",
-            path: "apple/Sources/NveAppSceneAppleCore",
+            name: "NativeViewAppSceneAppleCore",
+            path: "apple/Sources/NativeViewAppSceneAppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -33,26 +33,26 @@ let package = Package(
             ]
         ),
         .target(
-            name: "NveAppSceneApple",
+            name: "NativeViewAppSceneApple",
             dependencies: [
                 "AppSceneHybridAbi",
-                "NveAppSceneAppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeViewAppSceneAppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NveAppSceneApple"
+            path: "apple/Sources/NativeViewAppSceneApple"
         ),
         .testTarget(
-            name: "NveAppSceneAppleTests",
+            name: "NativeViewAppSceneAppleTests",
             dependencies: [
-                "NveAppSceneApple",
+                "NativeViewAppSceneApple",
                 "AppSceneHybridAbi",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Tests/NveAppSceneAppleTests"
+            path: "apple/Tests/NativeViewAppSceneAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

@@ -1,12 +1,12 @@
 //! Criterion benchmarks for zero-alloc CPU frame decoding (`NV12`, 10-bit `P010` SDR & PQ HDR,
-//! and tri-planar `YUV420_888`) in `nve_resources::external_frame::with_decoded_cpu_frame`.
+//! and tri-planar `YUV420_888`) in `nativeview_resources::external_frame::with_decoded_cpu_frame`.
 
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_resources::external_frame::{
+use nativeview_resources::external_frame::{
     with_decoded_cpu_frame, CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace,
-    FramePixelFormat, FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    FramePixelFormat, FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
 
 fn make_p010_frame(w: u32, h: u32, transfer: FrameTransfer) -> ExternalFrameLease {
@@ -25,9 +25,9 @@ fn make_p010_frame(w: u32, h: u32, transfer: FrameTransfer) -> ExternalFrameLeas
         buf[i] = s[0];
         buf[i + 1] = s[1];
     }
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride, pixel_stride: 2, _pad: 0 };
-    planes[1] = NveFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 4, _pad: 0 };
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: y_stride, pixel_stride: 2, _pad: 0 };
+    planes[1] = NvFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 4, _pad: 0 };
     ExternalFrameLease::from_cpu_buffer(
         CpuFrameDesc {
             width: w,
@@ -55,15 +55,15 @@ fn make_yuv420_frame(w: u32, h: u32, chroma_pixel_stride: u16) -> ExternalFrameL
     let c_stride = (cw - 1) * u32::from(chroma_pixel_stride) + 1;
     let c_len = (c_stride * ch) as usize;
     let buf = vec![128u8; y_len + 2 * c_len];
-    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
-    planes[0] = NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
-    planes[1] = NveFramePlane {
+    let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NvFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
+    planes[1] = NvFramePlane {
         offset: y_len as u32,
         stride_bytes: c_stride,
         pixel_stride: chroma_pixel_stride,
         _pad: 0,
     };
-    planes[2] = NveFramePlane {
+    planes[2] = NvFramePlane {
         offset: (y_len + c_len) as u32,
         stride_bytes: c_stride,
         pixel_stride: chroma_pixel_stride,

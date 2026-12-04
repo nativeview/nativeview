@@ -5,7 +5,7 @@ import 'src/suites.dart';
 void main() {
   final c = runAll();
   final web = identical(0, 0.0);
-  print('nve_host (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
+  print('nativeview_host (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
   if (!web) {
     throw StateError('web_parity_entry must run compiled to JavaScript');
   }

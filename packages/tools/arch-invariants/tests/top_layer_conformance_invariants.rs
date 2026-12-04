@@ -1,11 +1,11 @@
 //! `[INV:top-layer-policy-conformance]`: the top-layer pointer-down / close-key policy has one Rust
-//! reference (`nve_layout::hide_popovers_until`, with `top_layer_press`, the topmost-modal and
-//! close-request facts and `nve_abi::is_close_request_key`) and every port runs the conformance
-//! vectors `nve codegen abi` computes from it, instead of hand-written rule tables.
+//! reference (`nativeview_layout::hide_popovers_until`, with `top_layer_press`, the topmost-modal and
+//! close-request facts and `nativeview_abi::is_close_request_key`) and every port runs the conformance
+//! vectors `nv codegen abi` computes from it, instead of hand-written rule tables.
 
-use nve_arch_invariants::repo_index;
-use nve_layout::PressOutcome;
-use nve_layout::scene::top_layer_conformance::{CLOSE_KEY_PROBES, press_cases};
+use nativeview_arch_invariants::repo_index;
+use nativeview_layout::PressOutcome;
+use nativeview_layout::scene::top_layer_conformance::{CLOSE_KEY_PROBES, press_cases};
 
 /// [INV:top-layer-policy-conformance] the cases cover the scenarios ports drifted on.
 #[test]
@@ -40,7 +40,7 @@ fn conformance_cases_cover_the_drift_prone_scenarios() {
         );
     }
     assert!(
-        CLOSE_KEY_PROBES.iter().filter(|k| nve_abi::is_close_request_key(k)).count() == 2
+        CLOSE_KEY_PROBES.iter().filter(|k| nativeview_abi::is_close_request_key(k)).count() == 2
             && CLOSE_KEY_PROBES.len() > 2,
         "[INV:top-layer-policy-conformance] close-key probes need both keys and near misses"
     );
@@ -54,10 +54,10 @@ fn every_port_runs_the_generated_vectors() {
     let suites = [
         ("packages/core/host-cxx/tests/test_top_layer_policy.cpp", "top_layer_vectors::kPressVectors"),
         ("packages/core/host-cxx/tests/test_top_layer_policy.cpp", "top_layer_vectors::kCloseKeyVectors"),
-        ("packages/core/host-swift/Tests/NveHostTests/TopLayerPolicyTests.swift", "topLayerPressVectors"),
-        ("packages/core/host-swift/Tests/NveHostTests/TopLayerPolicyTests.swift", "closeKeyVectors"),
-        ("packages/core/host-java/src/test/java/dev/nve/host/OverlaySlabTest.java", "TopLayerVectors.press()"),
-        ("packages/core/host-java/src/test/java/dev/nve/host/OverlaySlabTest.java", "TopLayerVectors.closeKeys()"),
+        ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicyTests.swift", "topLayerPressVectors"),
+        ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicyTests.swift", "closeKeyVectors"),
+        ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.press()"),
+        ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.closeKeys()"),
         ("packages/core/host-dart/test/src/overlay_slab_suite.dart", "topLayerPressVectors"),
         ("packages/core/host-dart/test/src/overlay_slab_suite.dart", "closeKeyVectors"),
         ("packages/core/host-ts/test/overlay_slab.test.ts", "TOP_LAYER_PRESS_VECTORS"),

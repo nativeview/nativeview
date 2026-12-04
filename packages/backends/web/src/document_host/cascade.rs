@@ -1,5 +1,5 @@
-//! The document's single NVE cascade on `document.__nveHost` ([`super`]): constructable
-//! `adoptedStyleSheets` (one per tier), else `<style data-nve-tier>` elements. Every rule text is
+//! The document's single NV cascade on `document.__nvHost` ([`super`]): constructable
+//! `adoptedStyleSheets` (one per tier), else `<style data-nv-tier>` elements. Every rule text is
 //! inserted at most once per document, keyed by its 16-hex `xxh64` (never the rule text itself),
 //! whichever surface or module compiled it.
 
@@ -8,7 +8,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::wasm::{document_host, DocumentHost};
-use crate::css::NVE_BASE_RESET_CSS;
+use crate::css::NV_BASE_RESET_CSS;
 use crate::stylesheet::STATE_TIER_COUNT;
 
 /// Base + structural + media + state tiers, in cascade order.
@@ -18,7 +18,7 @@ const FALLBACK_TIERS: [&str; SHEET_COUNT] = [
 ];
 
 #[wasm_bindgen(inline_js = "
-export function nve_adopt_sheets(doc, sheets) {
+export function nv_adopt_sheets(doc, sheets) {
   try {
     if (!('adoptedStyleSheets' in doc)) return false;
     doc.adoptedStyleSheets = [...Array.from(doc.adoptedStyleSheets), ...sheets];
@@ -27,19 +27,19 @@ export function nve_adopt_sheets(doc, sheets) {
     return false;
   }
 }
-export function nve_insert_rule(sheet, cssText) {
+export function nv_insert_rule(sheet, cssText) {
   try { sheet.insertRule(cssText, sheet.cssRules.length); } catch (_) {}
 }
 ")]
 extern "C" {
-    fn nve_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
-    fn nve_insert_rule(sheet: &web_sys::CssStyleSheet, css_text: &str);
+    fn nv_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
+    fn nv_insert_rule(sheet: &web_sys::CssStyleSheet, css_text: &str);
 }
 
 /// 16 lowercase hex digits of `rule`'s `xxh64`: the cascade's dedup key.
 fn rule_key(rule: &str) -> JsValue {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let hash = nve_abi::xxh64(rule.as_bytes(), 0);
+    let hash = nativeview_abi::xxh64(rule.as_bytes(), 0);
     let mut buf = [0u8; 16];
     for (i, b) in buf.iter_mut().enumerate() {
         *b = HEX[((hash >> (60 - 4 * i)) & 0xf) as usize];
@@ -47,7 +47,7 @@ fn rule_key(rule: &str) -> JsValue {
     JsValue::from_str(std::str::from_utf8(&buf).unwrap_or_default())
 }
 
-/// Inserts compiled rules into the document's single NVE cascade, mounting it on first use.
+/// Inserts compiled rules into the document's single NV cascade, mounting it on first use.
 pub(crate) fn flush_document_styles(doc: &web_sys::Document, tiers: [&[String]; SHEET_COUNT - 1]) {
     let host = document_host(doc);
     let mut sheets = host.sheets();
@@ -70,7 +70,7 @@ pub(crate) fn flush_document_styles(doc: &web_sys::Document, tiers: [&[String]; 
             Some(list) => {
                 let sheet: web_sys::CssStyleSheet = list.get(tier as u32).unchecked_into();
                 for rule in fresh {
-                    nve_insert_rule(&sheet, rule);
+                    nv_insert_rule(&sheet, rule);
                 }
             }
             None => append_fallback_rules(doc, &host, FALLBACK_TIERS[tier], fresh),
@@ -79,32 +79,32 @@ pub(crate) fn flush_document_styles(doc: &web_sys::Document, tiers: [&[String]; 
 }
 
 /// Mounts the cascade: an `Array` of [`SHEET_COUNT`] adopted sheets, or `false` for the
-/// `<style>` fallback. An SSR/snapshot page already ships `<style data-nve-base>` before
-/// `<style data-nve-ssr>`; the adopted base stays empty then, because adopted sheets cascade after
+/// `<style>` fallback. An SSR/snapshot page already ships `<style data-nv-base>` before
+/// `<style data-nv-ssr>`; the adopted base stays empty then, because adopted sheets cascade after
 /// every `<style>` and would override equal-specificity SSR structural rules.
 fn mount_cascade(doc: &web_sys::Document, host: &DocumentHost) -> JsValue {
     let has = |sel: &str| doc.query_selector(sel).ok().flatten();
-    let dom_ssr = has("style[data-nve-ssr]");
-    if has("style[data-nve-base]").is_none()
+    let dom_ssr = has("style[data-nv-ssr]");
+    if has("style[data-nv-base]").is_none()
         && let Some(ssr) = dom_ssr.as_ref()
         && let (Some(base), Some(parent)) = (create_style_el(doc, host), ssr.parent_node())
     {
-        let _ = base.set_attribute("data-nve-base", "");
-        base.set_text_content(Some(NVE_BASE_RESET_CSS));
+        let _ = base.set_attribute("data-nv-base", "");
+        base.set_text_content(Some(NV_BASE_RESET_CSS));
         let _ = parent.insert_before(&base, Some(ssr));
     }
-    let fresh_page = has("style[data-nve-base]").is_none() && dom_ssr.is_none();
+    let fresh_page = has("style[data-nv-base]").is_none() && dom_ssr.is_none();
     let list = Array::new();
     for i in 0..SHEET_COUNT {
         let Ok(sheet) = web_sys::CssStyleSheet::new() else {
             return mount_fallback_base(doc, host);
         };
         if i == 0 && fresh_page {
-            let _ = sheet.replace_sync(NVE_BASE_RESET_CSS);
+            let _ = sheet.replace_sync(NV_BASE_RESET_CSS);
         }
         list.push(&sheet);
     }
-    if nve_adopt_sheets(doc, &list) {
+    if nv_adopt_sheets(doc, &list) {
         list.into()
     } else {
         mount_fallback_base(doc, host)
@@ -119,14 +119,14 @@ fn style_parent(doc: &web_sys::Document) -> Option<web_sys::Element> {
 }
 
 fn mount_fallback_base(doc: &web_sys::Document, host: &DocumentHost) -> JsValue {
-    if doc.query_selector("style[data-nve-base]").ok().flatten().is_none()
+    if doc.query_selector("style[data-nv-base]").ok().flatten().is_none()
         && let Some(head) = style_parent(doc)
         && let Some(el) = create_style_el(doc, host)
     {
-        let _ = el.set_attribute("data-nve-base", "");
-        let _ = el.set_attribute("data-nve-tier", "base");
-        el.set_text_content(Some(NVE_BASE_RESET_CSS));
-        match doc.query_selector("style[data-nve-ssr]").ok().flatten() {
+        let _ = el.set_attribute("data-nv-base", "");
+        let _ = el.set_attribute("data-nv-tier", "base");
+        el.set_text_content(Some(NV_BASE_RESET_CSS));
+        match doc.query_selector("style[data-nv-ssr]").ok().flatten() {
             Some(ssr) => {
                 if let Some(parent) = ssr.parent_node() {
                     let _ = parent.insert_before(&el, Some(&ssr));
@@ -141,13 +141,13 @@ fn mount_fallback_base(doc: &web_sys::Document, host: &DocumentHost) -> JsValue 
 }
 
 /// Creates a runtime `<style>` carrying the SSR page's CSP nonce, read once per document from the
-/// server-emitted `<style data-nve-base nonce>` through the `nonce` IDL property (browsers hide
+/// server-emitted `<style data-nv-base nonce>` through the `nonce` IDL property (browsers hide
 /// the attribute) and cached on the document host.
 fn create_style_el(doc: &web_sys::Document, host: &DocumentHost) -> Option<web_sys::Element> {
     let el = doc.create_element("style").ok()?;
     let nonce = host.style_nonce().unwrap_or_else(|| {
         let found = doc
-            .query_selector("style[data-nve-base][nonce]")
+            .query_selector("style[data-nv-base][nonce]")
             .ok()
             .flatten()
             .and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok())
@@ -187,7 +187,7 @@ fn append_fallback_rules<'a>(
     let el = match cached {
         Some(existing) => existing,
         None => {
-            let selector = format!("style[data-nve-tier=\"{tier}\"]");
+            let selector = format!("style[data-nv-tier=\"{tier}\"]");
             let resolved = match doc.query_selector(&selector).ok().flatten() {
                 Some(existing) => existing,
                 None => {
@@ -196,7 +196,7 @@ fn append_fallback_rules<'a>(
                     else {
                         return;
                     };
-                    let _ = created.set_attribute("data-nve-tier", tier);
+                    let _ = created.set_attribute("data-nv-tier", tier);
                     let _ = head.append_child(&created);
                     created
                 }

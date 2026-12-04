@@ -3,12 +3,12 @@
 
 use std::fmt::Write as _;
 
-use nve_abi::ColorScheme;
-use nve_tables::media::{MediaPointer, MediaQuery};
-pub use nve_tables::media::ConditionalTier;
-use nve_tables::container::{ContainerQuery, ContainerRulesView};
-use nve_tables::tables::ResponsiveRulesView;
-use nve_store::{NodeStore, RowPatchView};
+use nativeview_abi::ColorScheme;
+use nativeview_tables::media::{MediaPointer, MediaQuery};
+pub use nativeview_tables::media::ConditionalTier;
+use nativeview_tables::container::{ContainerQuery, ContainerRulesView};
+use nativeview_tables::tables::ResponsiveRulesView;
+use nativeview_store::{NodeStore, RowPatchView};
 
 use crate::css::{format_content_class_with, CssClassNaming};
 pub use crate::patch_css::{write_container_rule_decls, write_row_patch_view_decls};
@@ -134,7 +134,7 @@ pub fn write_negated_media_css_conditions(query: &MediaQuery, out: &mut Vec<Stri
 }
 
 /// CSS formatting of [`ConditionalTier`]: its at-rule, its cascade layer, and its class prefix.
-/// `@container` rules sit in `nve-cq`, declared after `nve-m`, so they beat `@media` exactly like
+/// `@container` rules sit in `nv-cq`, declared after `nv-m`, so they beat `@media` exactly like
 /// the native `base -> @media -> @container -> state` cascade (layer order, not sheet or source
 /// order).
 pub trait ConditionalTierCss: Copy {
@@ -162,16 +162,16 @@ impl ConditionalTierCss for ConditionalTier {
     #[inline]
     fn layer(self) -> &'static str {
         match self {
-            Self::Media => "nve-m",
-            Self::Container => "nve-cq",
+            Self::Media => "nv-m",
+            Self::Container => "nv-cq",
         }
     }
 
     #[inline]
     fn class_prefix(self) -> &'static str {
         match self {
-            Self::Media => "nve-m-",
-            Self::Container => "nve-cq-",
+            Self::Media => "nv-m-",
+            Self::Container => "nv-cq-",
         }
     }
 

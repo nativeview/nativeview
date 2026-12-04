@@ -5,7 +5,7 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use nve_interop::{ChannelPayload, NveChannelBus, PayloadEncoding};
+use nativeview_interop::{ChannelPayload, NvChannelBus, PayloadEncoding};
 
 use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
@@ -35,10 +35,10 @@ impl Drop for InFlightGuard<'_> {
 
 /// Dynamic per-`service_id` dispatcher composing any set of opt-in [`HostServiceHandler`]
 /// modules with zero-serialization in-process typed dispatch, unified [`CompletionSink`] event &
-/// async batching, a shared [`NveChannelBus`], and a zero-serialization [`TypedEventBus`].
+/// async batching, a shared [`NvChannelBus`], and a zero-serialization [`TypedEventBus`].
 pub struct HostServiceRegistry {
     handlers: RwLock<BTreeMap<u32, RegisteredService>>,
-    channel_bus: Arc<Mutex<NveChannelBus>>,
+    channel_bus: Arc<Mutex<NvChannelBus>>,
     typed_events: Arc<TypedEventBus>,
     completion_sink: CompletionSink,
 }
@@ -57,10 +57,10 @@ impl Drop for HostServiceRegistry {
 
 impl HostServiceRegistry {
     pub fn new() -> Self {
-        Self::with_channel_bus(Arc::new(Mutex::new(NveChannelBus::new())))
+        Self::with_channel_bus(Arc::new(Mutex::new(NvChannelBus::new())))
     }
 
-    pub fn with_channel_bus(channel_bus: Arc<Mutex<NveChannelBus>>) -> Self {
+    pub fn with_channel_bus(channel_bus: Arc<Mutex<NvChannelBus>>) -> Self {
         Self {
             handlers: RwLock::new(BTreeMap::new()),
             channel_bus,
@@ -80,7 +80,7 @@ impl HostServiceRegistry {
     }
 
     /// Drains all queued async responses, push events, and channel messages into a canonical
-    /// `NveHostEventBatch` byte buffer ready for `NveHostApi::dispatch_host_events`.
+    /// `NvHostEventBatch` byte buffer ready for `NvHostApi::dispatch_host_events`.
     pub fn drain_host_event_batch(&self) -> Option<Vec<u8>> {
         self.completion_sink.drain_batch()
     }
@@ -141,7 +141,7 @@ impl HostServiceRegistry {
             .collect()
     }
 
-    pub fn channel_bus(&self) -> Arc<Mutex<NveChannelBus>> {
+    pub fn channel_bus(&self) -> Arc<Mutex<NvChannelBus>> {
         Arc::clone(&self.channel_bus)
     }
 

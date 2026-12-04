@@ -1,7 +1,7 @@
-use nve_store::NveTable;
+use nativeview_store::NvTable;
 
-#[derive(NveTable)]
-#[nve_table(name = "ui.bad_split_bool", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "ui.bad_split_bool", storage = "sparse")]
 struct BadSplitBool {
     #[effect(paint)]
     has_color: bool,

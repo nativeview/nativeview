@@ -3,11 +3,11 @@
 
 use std::hint::black_box;
 
-use nve_test_support::{
+use nativeview_test_support::{
     assert_counts_only_this_thread, count_allocs, measure_allocs, measure_process_allocs,
 };
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counts_this_threads_allocs_bytes_live_and_largest() {

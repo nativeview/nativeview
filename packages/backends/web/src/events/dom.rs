@@ -1,5 +1,5 @@
 //! Lazy refcounted `wasm32` DOM root event delegation driven by [`SurfaceEventTracker`]
-//! (`nve_store::SurfaceEventTracker`), plus the DOM side of the [`EventSinks`] every live
+//! (`nativeview_store::SurfaceEventTracker`), plus the DOM side of the [`EventSinks`] every live
 //! listener pushes into.
 
 use std::cell::RefCell;
@@ -7,12 +7,12 @@ use std::rc::Rc;
 
 use std::sync::Arc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::{
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{
     EventBatchBuf, EventFlags, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs,
 };
-use nve_store::TableSlot;
-use nve_tables::tables::{Interaction, Scroll};
+use nativeview_store::TableSlot;
+use nativeview_tables::tables::{Interaction, Scroll};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -139,11 +139,11 @@ impl EventSinks {
     }
 
     /// Queues the bridged custom event `name` at `el`'s own node (target-only unless
-    /// `bubbles`), when `el` IS an NVE node: a non-NVE element's change never reaches an
+    /// `bubbles`), when `el` IS an NV node: a non-NV element's change never reaches an
     /// ancestor. Returns whether it queued.
     pub(crate) fn queue_bridged(&self, el: &web_sys::Element, name: &str, bubbles: bool) -> bool {
         let Some(node) = el
-            .get_attribute("data-nve-id")
+            .get_attribute("data-nv-id")
             .and_then(|raw| parse_dom_node_id(&raw))
         else {
             return false;
@@ -177,10 +177,10 @@ pub(crate) struct RootEventDelegator {
     control_systems: Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
     synced_registry_rev: u32,
     plugin_listeners: HashMap<TableSlot, Vec<DomListenerGuard>>,
-    programmatic_scroll_guard: Rc<RefCell<nve_abi::hash::HashMap<NodeId, (i32, i32)>>>,
+    programmatic_scroll_guard: Rc<RefCell<nativeview_abi::hash::HashMap<NodeId, (i32, i32)>>>,
     active_capture: Rc<RefCell<Option<ActivePointerCapture>>>,
     entered_chain: Rc<RefCell<Vec<NodeId>>>,
-    /// `click` delegate plus the `mousedown` keep-focus guard (`data-nve-keep-focus` press
+    /// `click` delegate plus the `mousedown` keep-focus guard (`data-nv-keep-focus` press
     /// targets are pressable, so both live exactly while any `Press` listener does).
     click: Option<[DomListenerGuard; 2]>,
     focusin: Option<DomListenerGuard>,
@@ -248,7 +248,7 @@ impl RootEventDelegator {
         &mut self,
         suspended: bool,
         st: &WebEventState,
-        live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+        live_elements: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
         registry: &WebTableRegistry,
     ) {
         if self.suspended == suspended {
@@ -279,7 +279,7 @@ impl RootEventDelegator {
     /// release browser pointer capture before detaching the element.
     pub(crate) fn prune_pointer_state(
         &mut self,
-        store: &nve_store::NodeStore,
+        store: &nativeview_store::NodeStore,
         st: &WebEventState,
     ) -> Option<(i32, NodeId)> {
         self.entered_chain.borrow_mut().retain(|&id| store.is_live(id));
@@ -301,7 +301,7 @@ impl RootEventDelegator {
     pub(crate) fn sync_listeners(
         &mut self,
         st: &WebEventState,
-        live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+        live_elements: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
         registry: &WebTableRegistry,
     ) {
         if self.synced_registry_rev != registry.revision() {
@@ -433,13 +433,13 @@ impl RootEventDelegator {
 
     /// A primary press inside an `Interaction::keep_focus_on_press` node keeps focus where it is:
     /// `mousedown` `preventDefault` is the only way to stop the browser's press-focus
-    /// (`pointerdown` cannot), mirroring `nve_engine::press_focus_target` on native hosts.
+    /// (`pointerdown` cannot), mirroring `nativeview_engine::press_focus_target` on native hosts.
     fn attach_keep_focus_mousedown(&self) -> DomListenerGuard {
         let r = self.root.clone();
         self.on_root("mousedown", false, move |ev| {
             if let Some(el) = target_to_element(ev.target())
                 && crate::events::owned_target(&el, &r)
-                && let Ok(Some(keeper)) = el.closest("[data-nve-keep-focus]")
+                && let Ok(Some(keeper)) = el.closest("[data-nv-keep-focus]")
                 && r.contains(Some(&keeper))
             {
                 ev.prevent_default();
@@ -453,7 +453,7 @@ impl RootEventDelegator {
         self.on_root("click", false, move |ev| {
             let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
             let Some(el) = target_to_element(ev.target()) else { return };
-            // `collect_ancestors` stops at any nested `[data-nve-root]` and returns empty for
+            // `collect_ancestors` stops at any nested `[data-nv-root]` and returns empty for
             // unowned targets, so one walk handles both surface ownership and ancestor collection.
             let chain = collect_ancestors(&el, &r);
             let Some((id, press_el)) =
@@ -464,7 +464,7 @@ impl RootEventDelegator {
             let id = *id;
             if let Ok(Some(anchor)) = el.closest("a[href]")
                 && r.contains(Some(&anchor))
-                && !is_hard_nav_anchor(anchor.get_attribute("data-nve-hard-nav").as_deref())
+                && !is_hard_nav_anchor(anchor.get_attribute("data-nv-hard-nav").as_deref())
                 && should_intercept_anchor_click(
                     me.button(),
                     me.meta_key(),
@@ -486,7 +486,7 @@ impl RootEventDelegator {
                     ev.prevent_default();
                 }
             }
-            // A `Press`-listening `<summary>` (e.g. `nve_ui::Disclosure`) owns `<details open>`
+            // A `Press`-listening `<summary>` (e.g. `nativeview_ui::Disclosure`) owns `<details open>`
             // via Rust state; only prevent Chromium's default `<summary>` toggle when the click
             // targets the `<summary>` itself (never nested `<a href>`/`<button>`/`<input>`).
             if let Ok(Some(nearest)) = el.closest("a[href],button,input,select,textarea,summary")
@@ -518,9 +518,9 @@ impl RootEventDelegator {
             {
                 let fv = el.matches(":focus-visible").unwrap_or(false);
                 let flags = if fv {
-                    nve_abi::EventFlags::FOCUS_VISIBLE
+                    nativeview_abi::EventFlags::FOCUS_VISIBLE
                 } else {
-                    nve_abi::EventFlags::EMPTY
+                    nativeview_abi::EventFlags::EMPTY
                 };
                 sinks.emit(|q, sid, ts| q.push_focus_with_flags(sid, id, ts, flags));
             }

@@ -1,6 +1,6 @@
 //! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
 //! (`DirectHapticsClient`), and fenced Zero-Waste Wire (`WireHapticsClient` +
-//! `dispatch_haptics_wire`) for `nve-haptics`.
+//! `dispatch_haptics_wire`) for `nativeview-haptics`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -12,14 +12,14 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, BenchmarkId, Criterion};
-    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
-    use nve_haptics::{
+    use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
+    use nativeview_haptics::{
         box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
         MemoryHaptics, NotificationHaptic,
     };
-    use nve_host_services::ServiceSlotsBuilder;
+    use nativeview_host_services::ServiceSlotsBuilder;
 
     #[derive(Default)]
     struct BenchHaptics {
@@ -28,19 +28,19 @@ mod native {
 
     impl HapticsBackend for BenchHaptics {
         #[inline(never)]
-        fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
+        fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus> {
             self.pulses.fetch_add(style as usize, Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
-        fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
+        fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus> {
             self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
-        fn selection(&self) -> Result<(), NveModStatus> {
+        fn selection(&self) -> Result<(), NvModStatus> {
             self.pulses.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }

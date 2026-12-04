@@ -1,21 +1,21 @@
 import 'dart:typed_data';
 
 import 'package:flutter/painting.dart';
-import 'package:nve_flutter/nve_flutter.dart' show nveColor;
-import 'package:nve_svg_dart/nve_svg_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart' show nvColor;
+import 'package:nativeview_svg_dart/nativeview_svg_dart.dart';
 
-/// Paints `nve.res.svg_picture` bytes (`nve.svg`) through the generated [NveSvgPicture] decoder
+/// Paints `nv.res.svg_picture` bytes (`nv.svg`) through the generated [NvSvgPicture] decoder
 /// onto `dart:ui` [Path]s ([PathFillType.evenOdd] / [PathFillType.nonZero]) and [Canvas.drawPath]
 /// (fill, then round-capped stroke). A tint reaches only `currentColor` paints and never adds one
-/// ([nveSvgResolvePaint]). One painter reuses its [Path] and [Paint]s across shapes and paints.
-final class NveSvgPicturePainter {
+/// ([nvSvgResolvePaint]). One painter reuses its [Path] and [Paint]s across shapes and paints.
+final class NvSvgPicturePainter {
   final _PathSink _sink = _PathSink();
 
   /// Paints [bytes] into [rect] of [canvas]; [tint] (packed `r | g << 8 | b << 16 | a << 24`) is
   /// the CSS `color` of its `currentColor` paints.
   /// Returns `false`, drawing nothing, for empty, malformed, or undrawable pictures.
   bool paint(Canvas canvas, Rect rect, Uint8List bytes, {int? tint, double borderRadius = 0.0}) {
-    if (NveSvgPicture.validate(bytes) != null || !rect.left.isFinite || !rect.top.isFinite) return false;
+    if (NvSvgPicture.validate(bytes) != null || !rect.left.isFinite || !rect.top.isFinite) return false;
     final sink = _sink
       ..reset()
       ..canvas = canvas
@@ -23,7 +23,7 @@ final class NveSvgPicturePainter {
       ..borderRadius = borderRadius
       ..tint = tint;
     try {
-      NveSvgPicture.streamValidated(bytes, sink);
+      NvSvgPicture.streamValidated(bytes, sink);
       return sink.drawable;
     } finally {
       if (sink.drawable) {
@@ -36,7 +36,7 @@ final class NveSvgPicturePainter {
 
 /// One [Path] per shape; segments outside an open figure (path start, after `Close`) start at the
 /// current point, as SVG defines it.
-final class _PathSink implements NveSvgPictureSink {
+final class _PathSink implements NvSvgPictureSink {
   Canvas? canvas;
   Rect rect = Rect.zero;
   double borderRadius = 0.0;
@@ -70,7 +70,7 @@ final class _PathSink implements NveSvgPictureSink {
   void onHeader(int contentHashLo, int contentHashHi, double viewBoxX, double viewBoxY, double viewBoxWidth,
       double viewBoxHeight) {
     _resetPath();
-    final t = nveSvgViewBoxTransform(viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight, rect.width, rect.height);
+    final t = nvSvgViewBoxTransform(viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight, rect.width, rect.height);
     if (t == null) return;
     final c = canvas!;
     drawable = true;
@@ -131,15 +131,15 @@ final class _PathSink implements NveSvgPictureSink {
   @override
   void onPaintPath(int flags, int fillRgba, int strokeRgba, double strokeWidth) {
     final c = canvas;
-    if (c != null && drawable && flags & nveSvgPaintFill != 0) {
-      path.fillType = flags & nveSvgPaintEvenOdd != 0 ? PathFillType.evenOdd : PathFillType.nonZero;
-      final rgba = nveSvgResolvePaint(fillRgba, currentColor: flags & nveSvgPaintFillCurrentColor != 0, tint: tint);
-      c.drawPath(path, fill..color = nveColor(rgba));
+    if (c != null && drawable && flags & nvSvgPaintFill != 0) {
+      path.fillType = flags & nvSvgPaintEvenOdd != 0 ? PathFillType.evenOdd : PathFillType.nonZero;
+      final rgba = nvSvgResolvePaint(fillRgba, currentColor: flags & nvSvgPaintFillCurrentColor != 0, tint: tint);
+      c.drawPath(path, fill..color = nvColor(rgba));
     }
-    if (c != null && drawable && flags & nveSvgPaintStroke != 0 && strokeWidth > 0) {
-      final rgba = nveSvgResolvePaint(strokeRgba, currentColor: flags & nveSvgPaintStrokeCurrentColor != 0, tint: tint);
+    if (c != null && drawable && flags & nvSvgPaintStroke != 0 && strokeWidth > 0) {
+      final rgba = nvSvgResolvePaint(strokeRgba, currentColor: flags & nvSvgPaintStrokeCurrentColor != 0, tint: tint);
       c.drawPath(path, stroke
-        ..color = nveColor(rgba)
+        ..color = nvColor(rgba)
         ..strokeWidth = strokeWidth);
     }
     _resetPath();

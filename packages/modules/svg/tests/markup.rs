@@ -1,8 +1,8 @@
 //! `SvgPicture::from_markup`: real icon files, inheritance, geometry elements, transforms, and
 //! the strict rejection of everything that would render differently than written.
 
-use nve_store::FlatResource;
-use nve_svg::{
+use nativeview_store::FlatResource;
+use nativeview_svg::{
     ColorRgba, FillRule, Paint, SvgMarkupError, SvgPicture, VectorPathCmd, VectorShape,
     MAX_SVG_MARKUP_BYTES, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };

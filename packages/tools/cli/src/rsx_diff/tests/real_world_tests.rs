@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use nve_store::{Length, Rgba};
-use nve_tables::tables::{FlexDirection, Layout, Visual};
+use nativeview_store::{Length, Rgba};
+use nativeview_tables::tables::{FlexDirection, Layout, Visual};
 
 use super::super::DiffOutcome;
 use super::super::cache::Baseline;
@@ -26,12 +26,12 @@ fn real_ui_chrome_text_edits_patch_and_logic_edits_rebuild() {
     let original = ui_chrome_source();
 
     // 1. Static text edit inside `rsx!`.
-    let edited_text = original.replacen("\"LOCAL-FIRST | NVE\"", "\"LOCAL-FIRST | LIVE\"", 1);
+    let edited_text = original.replacen("\"LOCAL-FIRST | NV\"", "\"LOCAL-FIRST | LIVE\"", 1);
     let text_patch = expect_patch(diff_rsx_source(UI_CHROME, &original, &edited_text, 2));
     assert!(text_patch.row_patch_words.is_empty());
     assert_eq!(
         text_patch.text_replacements,
-        vec![("LOCAL-FIRST | NVE".into(), "LOCAL-FIRST | LIVE".into())]
+        vec![("LOCAL-FIRST | NV".into(), "LOCAL-FIRST | LIVE".into())]
     );
 
     // 2. String data outside `rsx!` is Rust logic.

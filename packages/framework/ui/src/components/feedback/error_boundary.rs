@@ -1,9 +1,9 @@
-//! Theme-aware [`ErrorBoundary`] wrapper built directly on `nve_dioxus::ErrorBoundary`.
+//! Theme-aware [`ErrorBoundary`] wrapper built directly on `nativeview_dioxus::ErrorBoundary`.
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
-use nve_dioxus::prelude::*;
-pub use nve_dioxus::{
+use nativeview_dioxus::prelude::*;
+pub use nativeview_dioxus::{
     throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundaryReset, ErrorContext,
     ErrorFallback, UiError, UiErrorReport,
 };
@@ -15,7 +15,7 @@ use crate::theme::use_theme;
 
 /// Theme-aware subtree [`ErrorBoundary`] isolating render `Result` errors and panics.
 ///
-/// Delegates directly to `nve_dioxus::ErrorBoundary` (backed by `dioxus_core::ErrorContext`),
+/// Delegates directly to `nativeview_dioxus::ErrorBoundary` (backed by `dioxus_core::ErrorContext`),
 /// rendering a themed [`Card`] + Retry [`Button`] fallback by default when `fallback` is `None`.
 #[component]
 pub fn ErrorBoundary(
@@ -52,7 +52,7 @@ pub fn ErrorBoundary(
     };
 
     rsx! {
-        nve_dioxus::ErrorBoundary {
+        nativeview_dioxus::ErrorBoundary {
             fallback: resolved_fallback,
             on_error: on_error,
             on_reset: on_reset,
@@ -71,7 +71,7 @@ fn DefaultErrorFallbackView(
     #[props(default)] test_id: Option<String>,
 ) -> Element {
     let theme = use_theme();
-    let base_id = test_id.unwrap_or_else(|| "nve-error-boundary".to_owned());
+    let base_id = test_id.unwrap_or_else(|| "nv-error-boundary".to_owned());
     let title_id = format!("{base_id}-title");
     let msg_id = format!("{base_id}-message");
     let retry_id = format!("{base_id}-retry");
@@ -109,12 +109,12 @@ fn DefaultErrorFallbackView(
                 variant: CardVariant::Outlined,
                 text {
                     test_id: title_id,
-                    nve_style: title_style,
+                    nv_style: title_style,
                     "{title}"
                 }
                 text {
                     test_id: msg_id,
-                    nve_style: message_style,
+                    nv_style: message_style,
                     "{report.message}"
                 }
                 Button {

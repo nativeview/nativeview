@@ -5,8 +5,8 @@
 //! observe exact `0 -> 1` (subscribe) and `1 -> 0` (unsubscribe) transitions per `(TableSlot, EventId)`
 //! for lazy platform listener delegation (e.g. DOM root listeners on Web).
 
-use nve_abi::table::{MAX_TABLE_SLOTS, NO_VAL_WORD};
-use nve_abi::{EventEnum, EventId, EventSet};
+use nativeview_abi::table::{MAX_TABLE_SLOTS, NO_VAL_WORD};
+use nativeview_abi::{EventEnum, EventId, EventSet};
 
 use crate::changes::ChangeSet;
 use crate::id::NodeId;
@@ -33,7 +33,7 @@ impl TrackedTable {
     }
 }
 
-/// Refcounted listener tracker over every `#[nve_table(events = E)]` table in a surface's
+/// Refcounted listener tracker over every `#[nv_table(events = E)]` table in a surface's
 /// [`NodeStore`].
 #[derive(Debug, Clone)]
 pub struct SurfaceEventTracker {
@@ -56,7 +56,7 @@ impl SurfaceEventTracker {
         }
     }
 
-    /// Pre-registers a compiled `#[nve_table(events = E)]` table so the first frame's `sync` does
+    /// Pre-registers a compiled `#[nv_table(events = E)]` table so the first frame's `sync` does
     /// not allocate a table entry.
     pub fn track<T: HasEvents>(&mut self) {
         self.track_slot(T::slot(), T::DESC.events_word);

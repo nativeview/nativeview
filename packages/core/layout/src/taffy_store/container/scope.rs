@@ -7,9 +7,9 @@
 //! cap). Ancestors and out-of-flow boxes find their scope through one flat-tree walk over the
 //! per-container [`ContainerRecord`]s ([`nearest_container_record`]).
 
-use nve_store::{NodeId, NodeStore};
-use nve_tables::container::ContainerEnv;
-use nve_tables::tables::ContainerType;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::container::ContainerEnv;
+use nativeview_tables::tables::ContainerType;
 
 use crate::MAX_TREE_DEPTH;
 
@@ -87,7 +87,7 @@ impl<T: Copy + Default> GenSlots<T> {
 #[cfg(test)]
 mod gen_slots_tests {
     use super::GenSlots;
-    use nve_store::NodeStore;
+    use nativeview_store::NodeStore;
 
     #[test]
     fn unset_and_cleared_slots_never_read_as_generation_zero_values() {
@@ -95,7 +95,7 @@ mod gen_slots_tests {
         let id = {
             let mut tx = store.tx();
             let id = tx.create();
-            tx.commit_into(&mut nve_store::ChangeSet::default());
+            tx.commit_into(&mut nativeview_store::ChangeSet::default());
             id
         };
         assert_eq!(id.generation(), 0, "fresh nodes start at generation 0");

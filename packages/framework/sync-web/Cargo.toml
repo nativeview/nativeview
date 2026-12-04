@@ -1,14 +1,14 @@
 [package]
-name = "nve-sync-web"
+name = "nativeview-sync-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sans-I/O browser WebSocket/WebTransport framing driver and minimal-WASM browser bindings connecting nve-sync + nve-wire-core to nve-sync-dioxus RoomHandle."
+description = "Sans-I/O browser WebSocket/WebTransport framing driver and minimal-WASM browser bindings connecting nativeview-sync + nativeview-wire-core to nativeview-sync-dioxus RoomHandle."
 
 [dependencies]
-nve-sync = { workspace = true }
-nve-sync-dioxus = { workspace = true }
-nve-wire-core = { workspace = true }
+nativeview-sync = { workspace = true }
+nativeview-sync-dioxus = { workspace = true }
+nativeview-wire-core = { workspace = true }
 bytes = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
@@ -24,7 +24,7 @@ name = "sync_web_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

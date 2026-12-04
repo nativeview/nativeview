@@ -1,6 +1,6 @@
 // Cross-platform Windows 11 Adaptive Cards 1.5 Widgets Demo entrypoint.
 //
-// - Portable `--preview` mode (macOS/Linux/Windows): initializes `libnve_widgets_demo`, drives
+// - Portable `--preview` mode (macOS/Linux/Windows): initializes `libnativeview_widgets_demo`, drives
 //   `WidgetProviderCore` through real `create_widget` for `todos`, `focus`, and `status`, prints
 //   the emitted Adaptive Cards 1.5 JSON payloads, and exercises a live `on_action_invoked` toggle.
 // - Windows 11 MSIX COM server mode (`-RegisterProcessAsComServer` when Windows App SDK WinRT
@@ -16,11 +16,11 @@
 #include <string_view>
 #include <vector>
 
-#include <nve/widgets/windows/widget_c_bridge.hpp>
-#include <nve/widgets/windows/widget_provider_core.hpp>
-#include <nve/widgets/windows/winrt_provider.hpp>
+#include <nv/widgets/windows/widget_c_bridge.hpp>
+#include <nv/widgets/windows/widget_provider_core.hpp>
+#include <nv/widgets/windows/winrt_provider.hpp>
 
-extern "C" int32_t nve_widgets_demo_init(void);
+extern "C" int32_t nv_widgets_demo_init(void);
 
 namespace {
 
@@ -37,13 +37,13 @@ uint64_t wall_time_ns() {
 
 std::string resolve_container_dir() {
   std::error_code ec;
-  const auto dir = std::filesystem::temp_directory_path(ec) / "nve-widgets-demo-windows";
+  const auto dir = std::filesystem::temp_directory_path(ec) / "nv-widgets-demo-windows";
   std::filesystem::create_directories(dir, ec);
   return dir.string();
 }
 
 int run_preview_mode() {
-  namespace ww = nve::widgets_windows;
+  namespace ww = nv::widgets_windows;
   std::vector<ww::WidgetUpdatePayload> updates;
 
   ww::WidgetProviderConfig cfg{};
@@ -56,7 +56,7 @@ int run_preview_mode() {
   };
 
   const std::string container = resolve_container_dir();
-  if (nve_widget_configure_container(container.c_str()) != 0) {
+  if (nv_widget_configure_container(container.c_str()) != 0) {
     std::cerr << "error: configure_container failed for " << container << "\n";
     return 1;
   }
@@ -103,7 +103,7 @@ int run_preview_mode() {
   return 0;
 }
 
-#if defined(NVE_WIDGETS_WINRT_PROVIDER_AVAILABLE)
+#if defined(NV_WIDGETS_WINRT_PROVIDER_AVAILABLE)
 #include <unknwn.h>
 
 // {8E42B917-5C60-4A43-9F6A-18E8F43C2001}
@@ -111,7 +111,7 @@ static constexpr GUID kDemoWidgetProviderClsid = {
     0x8e42b917, 0x5c60, 0x4a43, {0x9f, 0x6a, 0x18, 0xe8, 0xf4, 0x3c, 0x20, 0x01}};
 
 struct DemoProviderFactory : winrt::implements<DemoProviderFactory, IClassFactory> {
-  explicit DemoProviderFactory(std::shared_ptr<nve::widgets_windows::WidgetProviderCore> core)
+  explicit DemoProviderFactory(std::shared_ptr<nv::widgets_windows::WidgetProviderCore> core)
       : core_(std::move(core)) {}
 
   HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID riid, void** result) noexcept override {
@@ -119,7 +119,7 @@ struct DemoProviderFactory : winrt::implements<DemoProviderFactory, IClassFactor
     *result = nullptr;
     if (outer != nullptr) return CLASS_E_NOAGGREGATION;
     try {
-      auto provider = winrt::make<nve::widgets_windows::WinRtWidgetProvider>(core_);
+      auto provider = winrt::make<nv::widgets_windows::WinRtWidgetProvider>(core_);
       return provider.as(riid, result);
     } catch (...) {
       return winrt::to_hresult();
@@ -129,22 +129,22 @@ struct DemoProviderFactory : winrt::implements<DemoProviderFactory, IClassFactor
   HRESULT STDMETHODCALLTYPE LockServer(BOOL) noexcept override { return S_OK; }
 
  private:
-  std::shared_ptr<nve::widgets_windows::WidgetProviderCore> core_;
+  std::shared_ptr<nv::widgets_windows::WidgetProviderCore> core_;
 };
 
 int run_com_server() {
-  namespace ww = nve::widgets_windows;
+  namespace ww = nv::widgets_windows;
   winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
   ww::WidgetProviderConfig cfg{};
   cfg.c_api = ww::linked_widget_c_api();
   cfg.update_widget = ww::make_winrt_update_widget_fn();
-  cfg.open_app_route = ww::make_winrt_open_app_route_fn("nve-widgets-demo");
+  cfg.open_app_route = ww::make_winrt_open_app_route_fn("nv-widgets-demo");
   cfg.http_runner = ww::make_winrt_http_runner("https://localhost");
   cfg.now_epoch_s = &wall_epoch_s;
   cfg.now_wall_ns = &wall_time_ns;
 
-  (void)nve_widget_configure_container(resolve_container_dir().c_str());
+  (void)nv_widget_configure_container(resolve_container_dir().c_str());
   auto core = std::make_shared<ww::WidgetProviderCore>(std::move(cfg));
 
   auto factory = winrt::make<DemoProviderFactory>(core);
@@ -156,7 +156,7 @@ int run_com_server() {
     return 1;
   }
 
-  std::cout << "NVE Widgets COM provider registered; waiting for Windows 11 Widgets Board...\n";
+  std::cout << "NV Widgets COM provider registered; waiting for Windows 11 Widgets Board...\n";
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
     TranslateMessage(&msg);
@@ -170,9 +170,9 @@ int run_com_server() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  (void)nve_widgets_demo_init();
+  (void)nv_widgets_demo_init();
 
-#if defined(NVE_WIDGETS_WINRT_PROVIDER_AVAILABLE)
+#if defined(NV_WIDGETS_WINRT_PROVIDER_AVAILABLE)
   for (int i = 1; i < argc; ++i) {
     if (std::string_view(argv[i]) == "-RegisterProcessAsComServer") {
       return run_com_server();

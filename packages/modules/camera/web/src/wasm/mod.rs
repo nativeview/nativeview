@@ -3,12 +3,12 @@
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_camera::{
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_camera::{
     emit_camera_device_list_changed, emit_camera_session_state_changed, CameraCapabilities,
     CameraPermissionState, CameraPosition, CameraSessionConfig, CameraSessionState,
 };
-use nve_host_services::ReentrantSlotSlab;
+use nativeview_host_services::ReentrantSlotSlab;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsValue;
 
@@ -70,7 +70,7 @@ pub(crate) fn schedule_deferred_reap() {
     if REAP_SCHEDULED.with(|f| f.replace(true)) {
         return;
     }
-    REAP_CLOSURE.with(|cb| wasm_js::nve_web_cam_schedule_reap(cb.as_ref()));
+    REAP_CLOSURE.with(|cb| wasm_js::nv_web_cam_schedule_reap(cb.as_ref()));
 }
 
 pub(crate) struct ActiveOpGuard(pub(crate) u64);
@@ -108,7 +108,7 @@ pub(crate) fn reap_settled() {
 }
 
 pub(crate) fn query_capabilities(instance_id: u64, shared: &WebCameraShared) -> CameraCapabilities {
-    let bits = wasm_js::nve_web_cam_capabilities(instance_id as f64);
+    let bits = wasm_js::nv_web_cam_capabilities(instance_id as f64);
     let dev_count = shared
         .devices
         .lock()
@@ -127,7 +127,7 @@ pub(crate) fn query_capabilities(instance_id: u64, shared: &WebCameraShared) -> 
 }
 
 pub(crate) fn check_permission(include_audio: bool) -> CameraPermissionState {
-    CameraPermissionState::try_from_u8(wasm_js::nve_web_cam_check_permission(include_audio))
+    CameraPermissionState::try_from_u8(wasm_js::nv_web_cam_check_permission(include_audio))
         .unwrap_or(CameraPermissionState::NotDetermined)
 }
 
@@ -177,12 +177,12 @@ pub(crate) fn attach_watcher(instance_id: u64, shared: Arc<WebCameraShared>) {
         )
     });
     drop(evicted);
-    wasm_js::nve_web_cam_attach_watcher(instance_id as f64, &dc_js, &devs_js, &int_js, &hide_js);
+    wasm_js::nv_web_cam_attach_watcher(instance_id as f64, &dc_js, &devs_js, &int_js, &hide_js);
 }
 
 pub(crate) fn detach_watcher(instance_id: u64) {
-    wasm_js::nve_web_cam_detach_watcher(instance_id as f64);
-    wasm_js::nve_web_cam_revoke_urls_for_instance(instance_id as f64);
+    wasm_js::nv_web_cam_detach_watcher(instance_id as f64);
+    wasm_js::nv_web_cam_revoke_urls_for_instance(instance_id as f64);
     drop(WATCHERS.with(|s| s.borrow_mut().remove_or_defer(instance_id)));
 }
 
@@ -239,7 +239,7 @@ pub(crate) fn start_request_permission(
         )
     });
     drop(evicted);
-    if wasm_js::nve_web_cam_request_permission(
+    if wasm_js::nv_web_cam_request_permission(
         token as f64,
         instance_id as f64,
         include_audio,
@@ -384,7 +384,7 @@ pub(crate) fn start_open_or_configure_session(
     });
     drop(evicted);
 
-    if wasm_js::nve_web_cam_open_session(
+    if wasm_js::nv_web_cam_open_session(
         token as f64,
         instance_id as f64,
         session_id,
@@ -416,12 +416,12 @@ pub(crate) fn start_open_or_configure_session(
 }
 
 pub(crate) fn set_active(instance_id: u64, session_id: u32, active: bool) -> bool {
-    wasm_js::nve_web_cam_set_active(instance_id as f64, session_id, active)
+    wasm_js::nv_web_cam_set_active(instance_id as f64, session_id, active)
 }
 
 pub(crate) fn close_session(instance_id: u64, session_id: u32) -> bool {
     wasm_capture::remove_recording_closure(session_id);
-    let ok = wasm_js::nve_web_cam_close_session(instance_id as f64, session_id);
+    let ok = wasm_js::nv_web_cam_close_session(instance_id as f64, session_id);
     drop(SESSION_LISTENERS.with(|s| s.borrow_mut().remove_or_defer(session_id)));
     cancel_ops(CancelFilter::InstanceSession(instance_id, session_id));
     ok
@@ -434,16 +434,16 @@ pub(crate) fn apply_control(
     v1: f64,
     v2: f64,
     v3: f64,
-) -> Result<(), NveModStatus> {
-    let entry = wasm_js::nve_web_cam_session_entry(instance_id as f64, session_id);
+) -> Result<(), NvModStatus> {
+    let entry = wasm_js::nv_web_cam_session_entry(instance_id as f64, session_id);
     if entry.is_null() || entry.is_undefined() {
-        return Err(NveModStatus::NotFound);
+        return Err(NvModStatus::NotFound);
     }
-    let rc = wasm_js_controls::nve_web_cam_apply_control_entry(&entry, kind, v1, v2, v3);
+    let rc = wasm_js_controls::nv_web_cam_apply_control_entry(&entry, kind, v1, v2, v3);
     if rc == 0 {
         Ok(())
     } else {
-        Err(NveModStatus::from_i32(rc))
+        Err(NvModStatus::from_i32(rc))
     }
 }
 
@@ -459,7 +459,7 @@ pub(crate) fn cancel_ops(filter: CancelFilter) {
     });
     let mut to_cancel = Vec::with_capacity(targets.len());
     for (tok, on_done) in targets {
-        wasm_js::nve_web_cam_cancel(tok as f64);
+        wasm_js::nv_web_cam_cancel(tok as f64);
         if let Some(cb) = on_done.lock().unwrap_or_else(|e| e.into_inner()).take() {
             to_cancel.push(cb);
         }
@@ -483,27 +483,27 @@ pub(crate) fn close_sessions_for_instance(instance_id: u64) {
 }
 
 pub(crate) fn sync_preview(key: &str, el: &JsValue, session_id: u32, fit: &str, mirror_mode: u8) {
-    wasm_js::nve_web_cam_sync_preview(key, el, session_id, fit, mirror_mode);
+    wasm_js::nv_web_cam_sync_preview(key, el, session_id, fit, mirror_mode);
 }
 
 pub(crate) fn detach_preview(key: &str) {
-    wasm_js::nve_web_cam_detach_preview(key);
+    wasm_js::nv_web_cam_detach_preview(key);
 }
 
 pub(crate) fn detach_previews_for_prefix(prefix: &str) {
-    wasm_js::nve_web_cam_detach_previews_for_prefix(prefix);
+    wasm_js::nv_web_cam_detach_previews_for_prefix(prefix);
 }
 
 pub(crate) fn is_session_front(session_id: u32) -> bool {
-    session_id != 0 && wasm_js::nve_web_cam_is_session_front(session_id)
+    session_id != 0 && wasm_js::nv_web_cam_is_session_front(session_id)
 }
 
 pub(crate) fn revoke_url(url: &str) {
-    wasm_js::nve_web_cam_revoke_url(url);
+    wasm_js::nv_web_cam_revoke_url(url);
 }
 
 pub(crate) fn debug_slab_counts() -> CameraSlabCounts {
-    let js = wasm_js::nve_web_cam_counts();
+    let js = wasm_js::nv_web_cam_counts();
     CameraSlabCounts {
         pending_ops: PENDING_OPS.with(|s| s.borrow().len()),
         session_listeners: SESSION_LISTENERS.with(|s| s.borrow().len()),
@@ -522,7 +522,7 @@ pub(crate) fn debug_slab_counts() -> CameraSlabCounts {
 ///   js_previews, js_watchers, js_blob_urls]`.
 #[cfg(debug_assertions)]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn nve_camera_debug_slab_counts() -> Vec<u32> {
+pub fn nv_camera_debug_slab_counts() -> Vec<u32> {
     reap_settled();
     let c = debug_slab_counts();
     vec![

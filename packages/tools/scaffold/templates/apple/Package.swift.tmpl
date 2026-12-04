@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "Nve{{pascal}}Apple",
+    name: "NativeView{{pascal}}Apple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "Nve{{pascal}}Apple", targets: ["Nve{{pascal}}Apple"]),
+        .library(name: "NativeView{{pascal}}Apple", targets: ["NativeView{{pascal}}Apple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -14,27 +14,27 @@ let package = Package(
         .target(
             name: "{{pascal}}HybridAbi",
             dependencies: [
-                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/{{pascal}}HybridAbi"
         ),
         .target(
-            name: "Nve{{pascal}}AppleCore",
-            path: "apple/Sources/Nve{{pascal}}AppleCore",
+            name: "NativeView{{pascal}}AppleCore",
+            path: "apple/Sources/NativeView{{pascal}}AppleCore",
             linkerSettings: [
                 .linkedFramework("Foundation"),
             ]
         ),
         .target(
-            name: "Nve{{pascal}}Apple",
+            name: "NativeView{{pascal}}Apple",
             dependencies: [
                 "{{pascal}}HybridAbi",
-                "Nve{{pascal}}AppleCore",
-                .product(name: "CNveAbi", package: "host-swift"),
-                .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
+                "NativeView{{pascal}}AppleCore",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/Nve{{pascal}}Apple"
+            path: "apple/Sources/NativeView{{pascal}}Apple"
         ),
     ],
     swiftLanguageModes: [.v6]

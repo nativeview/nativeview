@@ -4,11 +4,11 @@ library;
 
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart';
+import 'generated/nv_abi_const.generated.dart';
 import 'key64.dart';
 import 'wire_codec.dart';
 
-/// Signed status codes of Direct-First Hybrid FFI (Rust `NveModStatus`, `#[repr(i32)]`).
+/// Signed status codes of Direct-First Hybrid FFI (Rust `NvModStatus`, `#[repr(i32)]`).
 enum ModStatus {
   ok(0),
   okNone(1),
@@ -123,7 +123,7 @@ final class BatchReplyTable {
   factory BatchReplyTable.empty(int batchGen) => BatchReplyTable._(Uint8List(0), 0, 0, batchGen);
 
   factory BatchReplyTable.parse(Uint8List bytes, int batchGen, int expectedReplies) {
-    if (bytes.length > nveDirectBatchMaxBytes) {
+    if (bytes.length > nvDirectBatchMaxBytes) {
       throw BatchException(ModStatus.codec.code, null, 'batch reply buffer exceeds max bytes');
     }
     if (bytes.isEmpty) {
@@ -134,7 +134,7 @@ final class BatchReplyTable {
       throw BatchException(ModStatus.codec.code, null, 'unexpected or truncated batch reply buffer');
     }
     final replyCount = _readLeU32At(bytes, bytes.length - 4);
-    if (replyCount == 0 || replyCount > nveDirectBatchMaxOps || replyCount != expectedReplies) {
+    if (replyCount == 0 || replyCount > nvDirectBatchMaxOps || replyCount != expectedReplies) {
       throw BatchException(ModStatus.codec.code, null, 'batch reply count mismatch');
     }
     final trailerBytes = (replyCount + 2) * 4;
@@ -222,11 +222,11 @@ final class BatchReplyWriter {
   int get replyCount => _offsets.length;
 
   void writeReply(int opcode, void Function(WireWriter w) encode) {
-    if (_failed || _finished || _offsets.length >= nveDirectBatchMaxOps) {
+    if (_failed || _finished || _offsets.length >= nvDirectBatchMaxOps) {
       _failed = true;
       throw BatchException(ModStatus.codec.code, null, 'batch reply overflow');
     }
-    if (_writer.length > nveDirectBatchMaxBytes) {
+    if (_writer.length > nvDirectBatchMaxBytes) {
       _failed = true;
       throw BatchException(ModStatus.codec.code, null, 'batch reply exceeds max bytes');
     }
@@ -238,7 +238,7 @@ final class BatchReplyWriter {
       _failed = true;
       rethrow;
     }
-    if (_writer.length > nveDirectBatchMaxBytes) {
+    if (_writer.length > nvDirectBatchMaxBytes) {
       _failed = true;
       throw BatchException(ModStatus.codec.code, null, 'batch reply exceeds max bytes');
     }
@@ -253,8 +253,8 @@ final class BatchReplyWriter {
       if (_offsets.isNotEmpty) {
         final trailerStart = _writer.length;
         final trailerBytes = (_offsets.length + 2) * 4;
-        if (trailerStart > nveDirectBatchMaxBytes ||
-            trailerBytes > nveDirectBatchMaxBytes - trailerStart) {
+        if (trailerStart > nvDirectBatchMaxBytes ||
+            trailerBytes > nvDirectBatchMaxBytes - trailerStart) {
           _failed = true;
           throw BatchException(ModStatus.codec.code, null, 'batch reply trailer exceeds max bytes');
         }
@@ -271,7 +271,7 @@ final class BatchReplyWriter {
 
 /// Writes the 16-byte `#[batchable]` command-buffer header using web-safe [Key64] halves.
 void writeBatchHeader(WireWriter w, int opCount, Key64 schemaHash) {
-  w.putU8(nveDirectBatchVersion);
+  w.putU8(nvDirectBatchVersion);
   w.putU8(0);
   w.putU16(0);
   w.putU32(opCount);
@@ -281,13 +281,13 @@ void writeBatchHeader(WireWriter w, int opCount, Key64 schemaHash) {
 
 /// Validates and parses the 16-byte `#[batchable]` command-buffer header.
 ({int opCount, WireReader reader}) readBatchHeader(Uint8List cmds, Key64 expectedSchemaHash) {
-  if (cmds.length > nveDirectBatchMaxBytes) {
+  if (cmds.length > nvDirectBatchMaxBytes) {
     throw BatchException(ModStatus.codec.code, null, 'batch exceeds max bytes');
   }
   if (cmds.isEmpty) {
     return (opCount: 0, reader: WireReader(Uint8List(0)));
   }
-  if (cmds.length < nveDirectBatchHeaderSize) {
+  if (cmds.length < nvDirectBatchHeaderSize) {
     throw BatchException(ModStatus.codec.code, null, 'truncated batch header');
   }
   final r = WireReader(cmds);
@@ -296,13 +296,13 @@ void writeBatchHeader(WireWriter w, int opCount, Key64 schemaHash) {
   final reserved = r.readU16();
   final opCount = r.readU32();
   final actualHash = Key64(r.readU32(), r.readU32());
-  if (version != nveDirectBatchVersion || flags != 0 || reserved != 0) {
+  if (version != nvDirectBatchVersion || flags != 0 || reserved != 0) {
     throw BatchException(ModStatus.codec.code, null, 'invalid batch header');
   }
   if (actualHash != expectedSchemaHash) {
     throw BatchException(ModStatus.schemaMismatch.code, null, 'batch schema hash mismatch');
   }
-  if (opCount > nveDirectBatchMaxOps || opCount * 2 > r.remaining) {
+  if (opCount > nvDirectBatchMaxOps || opCount * 2 > r.remaining) {
     throw BatchException(ModStatus.codec.code, null, 'invalid batch op count');
   }
   if (opCount == 0 && r.remaining != 0) {

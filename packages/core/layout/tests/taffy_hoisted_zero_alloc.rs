@@ -3,19 +3,19 @@
 //! performs ZERO heap allocations, and dirty out-of-flow relayout allocates the same constant
 //! (Taffy-internal scratch) every frame, so hoisted storage never grows.
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[path = "support/hoisted_tree.rs"]
 mod hoisted_tree;
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 use hoisted_tree::{CARDS, VIEWPORT, build_hoisted_tree, commit_badge_frame, commit_paint_frame};
-use nve_layout::TaffyStoreLayout;
-use nve_tables::tables::core_realization_order;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_layout::TaffyStoreLayout;
+use nativeview_tables::tables::core_realization_order;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

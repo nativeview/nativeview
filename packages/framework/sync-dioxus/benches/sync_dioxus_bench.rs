@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-sync-dioxus`:
+//! Criterion micro-benchmarks for `nativeview-sync-dioxus`:
 //! - `flush_dirty_slots` (1 dirty slot among 256 live mounted slots)
 //! - 30 Hz remote cursor signal isolation (ingest + flush waking ONLY cursor signal, 0 meta wakes)
 //! - Local `set_cursor` + throttled `poll_presence_into` hot path
@@ -15,13 +15,13 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use dioxus_core::{consume_context, use_hook, Element, NoOpMutations, VirtualDom};
     use dioxus_core_macro::component;
-    use nve_dioxus::prelude::dioxus_elements;
-    use nve_dioxus::rsx;
-    use nve_sync::{
+    use nativeview_dioxus::prelude::dioxus_elements;
+    use nativeview_dioxus::rsx;
+    use nativeview_sync::{
         encode_single_presence_into, PeerId, PresenceEntryRef, PresenceOp, RoomId, StateKey,
         SyncKey, SyncSlotKind, PRESENCE_SINGLE_UPDATE_BUF_LEN,
     };
-    use nve_sync_dioxus::{
+    use nativeview_sync_dioxus::{
         use_presence, use_presence_reader, use_synced_state, DioxusSyncBridge, ManualSyncClock,
         RoomHandle, RoomProvider, Shared, UsePresence,
     };

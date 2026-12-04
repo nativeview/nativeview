@@ -1,10 +1,10 @@
 //! Physics-invariant, convergence, variable-dt, retargeting, reduced-motion, easing, color
 //! interpolation, and `MotionClock` unit tests.
 
-use nve_abi::{ColorRgba, NodeId};
-use nve_tables::media::MediaEnv;
-use nve_tables::snapshots::VisualSnapshot as StyleProps;
-use nve_store::{FlatResource, ValidatedWords};
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_tables::media::MediaEnv;
+use nativeview_tables::snapshots::VisualSnapshot as StyleProps;
+use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, resolve_transition_for, EasingCurve,

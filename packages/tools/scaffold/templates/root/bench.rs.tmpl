@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-{{cap}}`.
+//! Criterion micro-benchmarks for `nativeview-{{cap}}`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -12,10 +12,10 @@ fn main() {
     use std::hint::black_box;
 
 {{#table}}
-    use nve_{{snake}}::{{pascal}};
+    use nativeview_{{snake}}::{{pascal}};
 {{/table}}
 {{#direct}}
-    use nve_{{snake}}::{{pascal}}Backend as _;
+    use nativeview_{{snake}}::{{pascal}}Backend as _;
 {{/direct}}
 
     let mut c = criterion::Criterion::default().configure_from_args();

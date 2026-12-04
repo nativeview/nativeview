@@ -1,0 +1,151 @@
+import CNvAbi
+import Foundation
+import NativeViewHost
+import NativeViewHostAbi
+import NativeViewSystemEnvAppleCore
+
+private func readCoreThemeSnapshot() -> RawThemeSnapshot {
+    var raw = NvSystemEnvAppleTheme()
+    nv_system_env_apple_get_theme(&raw)
+    let scheme: RawColorScheme = switch raw.color_scheme {
+    case 2: .dark
+    case 1: .light
+    default: .unspecified
+    }
+    let contrast: RawContrastLevel = raw.contrast == 1 ? .high : .standard
+    return RawThemeSnapshot(
+        colorScheme: scheme,
+        contrast: contrast,
+        reducedMotion: raw.reduced_motion != 0,
+        reducedTransparency: raw.reduced_transparency != 0,
+        accentRgba: raw.accent_rgba,
+        fontScaleX1000: raw.font_scale_x1000,
+        scaleFactorX100: raw.scale_factor_x100
+    )
+}
+
+private func readCoreLocaleSnapshot() -> LocaleSnapshot {
+    final class Box {
+        var value = LocaleSnapshot(
+            tag: "en-US",
+            language: "en",
+            region: "US",
+            textDirection: .ltr,
+            uses24hClock: false,
+            timezone: "UTC"
+        )
+    }
+    let box = Box()
+    let ctx = Unmanaged.passUnretained(box).toOpaque()
+    nv_system_env_apple_get_locale({ ctx, tagPtr, tagLen, langPtr, langLen, regPtr, regLen, isRtl, uses24h, tzPtr, tzLen in
+        guard let ctx else { return }
+        let out = Unmanaged<Box>.fromOpaque(ctx).takeUnretainedValue()
+        let decode = { (p: UnsafePointer<UInt8>?, n: Int) -> String in
+            guard let p, n > 0 else { return "" }
+            return String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
+        }
+        out.value = LocaleSnapshot(
+            tag: decode(tagPtr, tagLen),
+            language: decode(langPtr, langLen),
+            region: decode(regPtr, regLen),
+            textDirection: isRtl != 0 ? .rtl : .ltr,
+            uses24hClock: uses24h != 0,
+            timezone: decode(tzPtr, tzLen)
+        )
+    }, ctx)
+    return box.value
+}
+
+/// Native Apple Direct-FFI system-environment leaf backed by canonical `NativeViewSystemEnvAppleCore`.
+public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
+    private let lock = NSLock()
+    private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+    private var observer: OpaquePointer?
+
+    public init() {}
+
+    deinit {
+        stopObserving()
+        lock.lock()
+        let obs = observer
+        observer = nil
+        lock.unlock()
+        if let obs {
+            nv_system_env_apple_observer_destroy(obs)
+        }
+    }
+
+    public func getTheme(surface _: NvSurfaceToken) throws -> RawThemeSnapshot {
+        readCoreThemeSnapshot()
+    }
+
+    public func getLocale(surface _: NvSurfaceToken) throws -> LocaleSnapshot {
+        readCoreLocaleSnapshot()
+    }
+
+    @discardableResult
+    public func notifyThemeChanged(
+        _ snapshot: RawThemeSnapshot? = nil,
+        target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+    ) -> Int32 {
+        lock.lock()
+        let sink = eventSink
+        lock.unlock()
+        guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
+        let snap = snapshot ?? readCoreThemeSnapshot()
+        return SystemEnvHostRegistration.emitThemeChanged(sink: sink, target: target, snapshot: snap)
+    }
+
+    @discardableResult
+    public func notifyLocaleChanged(
+        _ locale: LocaleSnapshot? = nil,
+        target: NvSurfaceToken = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+    ) -> Int32 {
+        lock.lock()
+        let sink = eventSink
+        lock.unlock()
+        guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
+        let snap = locale ?? readCoreLocaleSnapshot()
+        return SystemEnvHostRegistration.emitLocaleChanged(sink: sink, target: target, locale: snap)
+    }
+
+    public func startObserving(sink: NvDirectEventSink) {
+        lock.lock()
+        eventSink = sink
+        if observer == nil {
+            let ctx = Unmanaged.passUnretained(self).toOpaque()
+            observer = nv_system_env_apple_observer_create(
+                { ctx in
+                    guard let ctx else { return }
+                    let host = Unmanaged<AppleSystemEnvHost>.fromOpaque(ctx).takeUnretainedValue()
+                    _ = host.notifyThemeChanged()
+                },
+                { ctx in
+                    guard let ctx else { return }
+                    let host = Unmanaged<AppleSystemEnvHost>.fromOpaque(ctx).takeUnretainedValue()
+                    _ = host.notifyLocaleChanged()
+                },
+                ctx
+            )
+        }
+        let obs = observer
+        lock.unlock()
+
+        if let obs {
+            nv_system_env_apple_observer_start(obs)
+        }
+        // Seed retained snapshots immediately so newly mounted & hot-reloaded apps receive current state.
+        _ = notifyThemeChanged()
+        _ = notifyLocaleChanged()
+    }
+
+    public func stopObserving() {
+        lock.lock()
+        eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        let obs = observer
+        lock.unlock()
+        if let obs {
+            nv_system_env_apple_observer_stop(obs)
+        }
+    }
+}

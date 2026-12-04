@@ -1,8 +1,8 @@
 //! Host capabilities summary and discovered camera device inventory card.
 
 use dioxus_signals::ReadableExt;
-use nve_dioxus::prelude::*;
-use nve_ui::{use_theme, Badge, BadgeVariant, Card, CardVariant, Separator};
+use nativeview_dioxus::prelude::*;
+use nativeview_ui::{use_theme, Badge, BadgeVariant, Card, CardVariant, Separator};
 
 use crate::state::{format_shutter_ns, lens_label, position_label, CameraDemoSignals};
 
@@ -35,14 +35,14 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
             gap: Some(10.0),
 
             view {
-                nve_style: TypedStyle::new()
+                nv_style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.heading.size)
                         .line_height_ratio(theme.typography.heading.line_height)
                         .font_weight(700)
@@ -58,7 +58,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
 
             if cap_badges.is_empty() {
                 text {
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.caption.size)
                         .line_height_ratio(theme.typography.caption.line_height)
                         .color(theme.text.tertiary),
@@ -66,7 +66,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
                 }
             } else {
                 view {
-                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                     for (name, enabled) in cap_badges {
                         Badge {
                             key: "{name}",
@@ -82,7 +82,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
             if devs.is_empty() {
                 text {
                     test_id: "cam-devices-empty",
-                    nve_style: TypedStyle::new()
+                    nv_style: TypedStyle::new()
                         .font_size(theme.typography.caption.size)
                         .line_height_ratio(theme.typography.caption.line_height)
                         .color(theme.text.tertiary),
@@ -90,7 +90,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
                 }
             } else {
                 view {
-                    nve_style: TypedStyle::new().flex_col().gap(8.0),
+                    nv_style: TypedStyle::new().flex_col().gap(8.0),
                     for (idx, dev) in devs.iter().enumerate() {
                         {
                             let is_selected = idx == (selected_idx % devs.len());
@@ -106,7 +106,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
                                 view {
                                     key: "{dev.id}",
                                     test_id: format!("cam-device-row-{idx}"),
-                                    nve_style: TypedStyle::new()
+                                    nv_style: TypedStyle::new()
                                         .flex_col()
                                         .gap(4.0)
                                         .padding(10.0)
@@ -114,14 +114,14 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
                                         .bg(if is_selected { theme.surface.raised } else { theme.surface.base })
                                         .border(1.0, if is_selected { theme.status.accent.solid } else { theme.border.default }),
                                     view {
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .flex_row()
                                             .flex_wrap(FlexWrap::Wrap)
                                             .align_items(FlexAlign::Center)
                                             .justify_content(FlexJustify::SpaceBetween)
                                             .gap(6.0),
                                         text {
-                                            nve_style: TypedStyle::new()
+                                            nv_style: TypedStyle::new()
                                                 .font_size(theme.typography.ui.size)
                                                 .line_height_ratio(theme.typography.ui.line_height)
                                                 .font_weight(600)
@@ -129,7 +129,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
                                             "{dev.name} ({position_label(dev.position)} · {lens_label(dev.lens_kind)})"
                                         }
                                         view {
-                                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(4.0),
+                                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(4.0),
                                             if is_selected {
                                                 Badge { label: "Selected", variant: BadgeVariant::Accent }
                                             }
@@ -145,7 +145,7 @@ pub fn CapabilitiesAndDevicesCard(signals: CameraDemoSignals) -> Element {
                                         }
                                     }
                                     text {
-                                        nve_style: TypedStyle::new()
+                                        nv_style: TypedStyle::new()
                                             .font_size(theme.typography.caption.size)
                                             .line_height_ratio(theme.typography.caption.line_height)
                                             .color(theme.text.secondary),

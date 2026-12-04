@@ -128,8 +128,8 @@ fn scalar(name: &str) -> HybridType {
         "f32" => HybridType::F32,
         "f64" => HybridType::F64,
         "String" | "str" => HybridType::String,
-        "NveValue" => HybridType::Value,
-        "NveModStatus" => HybridType::ModStatus,
+        "NvValue" => HybridType::Value,
+        "NvModStatus" => HybridType::ModStatus,
         // Enums and handle aliases are resolved once every declaration is known.
         other => HybridType::Struct(other.to_owned()),
     }

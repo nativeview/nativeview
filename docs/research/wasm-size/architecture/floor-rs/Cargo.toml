@@ -1,6 +1,6 @@
 # Standalone (not a workspace member): no_std Rust counter floor with raw imports, no wasm-bindgen.
 [package]
-name = "nve-floor-rs"
+name = "nativeview-floor-rs"
 version = "0.0.0"
 edition = "2024"
 publish = false

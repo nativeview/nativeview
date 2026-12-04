@@ -1,7 +1,7 @@
 //! Shared box-shadow geometry for the Skia renderer: CTM-aware physical blur sigma and CSS inset
 //! `box-shadow` padding-box / cutout-hole resolution.
 
-use nve_engine::LayoutRect;
+use nativeview_engine::LayoutRect;
 
 /// Maximum physical-pixel Gaussian blur sigma used by the Skia shadow mask filters.
 pub(crate) const MAX_BLUR_SIGMA: f32 = 512.0;

@@ -1,4 +1,4 @@
-//! Thread-local `CountingAlloc` zero-allocation hot-path guards for `nve-canvas`:
+//! Thread-local `CountingAlloc` zero-allocation hot-path guards for `nativeview-canvas`:
 //! - positive control probe
 //! - `DrawList::validate` and `DrawListView::ops`
 //! - `DrawListView::replay` into `GuardedPainter<S>` (all 8 ops + 66-deep overflow clip + 64-pt polyline)
@@ -10,16 +10,16 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::ColorRgba;
-use nve_canvas::{
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{
     paint_sparkline, CanvasOp, CanvasOpRef, CanvasPaintSize, CanvasPainter, CanvasSink,
     DirectCanvasRegistry, DrawList, DrawListRecorder, GuardedPainter, PolylinePoints,
     MAX_CLIP_DEPTH,
 };
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
 
@@ -436,7 +436,7 @@ fn record_into_words_ephemeral_with_allocates_zero_when_warm() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<nve_canvas::Canvas>(n)
+        tx.edit::<nativeview_canvas::Canvas>(n)
             .draw_list_ephemeral_with(|out| {
                 DrawList::record_into_words(out, |rec| {
                     rec.clear(ColorRgba::BLACK)
@@ -457,7 +457,7 @@ fn record_into_words_ephemeral_with_allocates_zero_when_warm() {
     // reach steady-state capacity.
     {
         let mut tx = store.tx();
-        tx.edit::<nve_canvas::Canvas>(node)
+        tx.edit::<nativeview_canvas::Canvas>(node)
             .draw_list_ephemeral_with(|out| {
                 DrawList::record_into_words(out, |rec| {
                     rec.clear(ColorRgba::BLACK)
@@ -476,7 +476,7 @@ fn record_into_words_ephemeral_with_allocates_zero_when_warm() {
     let ((), allocs) = count_allocs(|| {
         for gen_num in 3..63u32 {
             let mut tx = store.tx();
-            tx.edit::<nve_canvas::Canvas>(node)
+            tx.edit::<nativeview_canvas::Canvas>(node)
                 .draw_list_ephemeral_with(|out| {
                     DrawList::record_into_words(out, |rec| {
                         rec.clear(ColorRgba::BLACK)
@@ -496,7 +496,7 @@ fn record_into_words_ephemeral_with_allocates_zero_when_warm() {
         allocs, 0,
         "warm DrawList::record_into_words + draw_list_ephemeral_with must allocate 0 bytes"
     );
-    let row = store.try_row::<nve_canvas::Canvas>(node).expect("canvas");
+    let row = store.try_row::<nativeview_canvas::Canvas>(node).expect("canvas");
     assert_eq!(
         store.resource::<DrawList>(row.draw_list()).expect("dl").len(),
         6
@@ -545,7 +545,7 @@ fn direct_registry_paint_allows_reentrant_remove_and_invalidate_without_deadlock
 
 #[test]
 fn draw_list_sink_suppresses_draws_inside_max_draw_ops_skipped_clip() {
-    use nve_canvas::MAX_DRAW_OPS;
+    use nativeview_canvas::MAX_DRAW_OPS;
 
     let dl = DrawList::record_with_capacity(MAX_DRAW_OPS, |rec| {
         // Fill exactly `MAX_DRAW_OPS - 1` draw ops so only 1 op slot remains.

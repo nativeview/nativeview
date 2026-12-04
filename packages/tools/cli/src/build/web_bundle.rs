@@ -1,15 +1,15 @@
-//! Web (PWA + optional Manifest V3 browser extension) bundler for `nve build -t web` and
-//! `nve dev --web`, with lock-free sibling staging, atomic directory publish, and reusable
+//! Web (PWA + optional Manifest V3 browser extension) bundler for `nv build -t web` and
+//! `nv dev --web`, with lock-free sibling staging, atomic directory publish, and reusable
 //! toolchain validation.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_cli::manifest::NveManifest;
+use nativeview_cli::manifest::NvManifest;
 
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
-use crate::cargo_env::{build_artifact, AppContext, NveSdkRoot};
+use crate::cargo_env::{build_artifact, AppContext, NvSdkRoot};
 use crate::web_shell::{self, WebShellToolchain};
 
 static WEB_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -112,7 +112,7 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
 /// Performs one-time `wasm-bindgen` + `wasm32-unknown-unknown` toolchain validation for `app`.
 pub(crate) fn prepare_web_app_toolchain(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
+    sdk_root: &NvSdkRoot,
 ) -> Result<WebShellToolchain, String> {
     let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;
@@ -124,7 +124,7 @@ pub(crate) fn prepare_web_app_toolchain(
 /// touching any existing live `pwa/` or `extension/` directory.
 pub(crate) fn stage_web_app_with_toolchain(
     app: &AppContext,
-    manifest: &NveManifest,
+    manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
     toolchain: &WebShellToolchain,
@@ -262,8 +262,8 @@ pub(crate) fn publish_staged_web_app(
 /// `<out_dir>/pwa/` (plus `<out_dir>/extension/` when `[web.extension]` is present).
 pub(crate) fn build_web_app(
     app: &AppContext,
-    sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
+    sdk_root: &NvSdkRoot,
+    manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
 ) -> Result<BuiltWebBundle, String> {

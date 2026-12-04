@@ -1,11 +1,11 @@
 //! Focus, inline-paragraph queries, and generic [`SkiaEditHandler`] delegation for `SkiaBackend`.
 
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nve_engine::{FocusRecoveryResult, LayoutRect};
-use nve_layout::StoreLayoutEngine;
-use nve_store::NodeStore;
-use nve_tables::interaction::FocusModality;
-use nve_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_engine::{FocusRecoveryResult, LayoutRect};
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_store::NodeStore;
+use nativeview_tables::interaction::FocusModality;
+use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
 
 use crate::text::edit_host::{
     A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
@@ -295,7 +295,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     .style_cascade()
                     .is_subtree_display_none(store, id)
                 && !is_subtree_closed_overlay(store, id)
-                && !nve_engine::is_subtree_disabled(store, id)
+                && !nativeview_engine::is_subtree_disabled(store, id)
         });
         let prev = self.focused_node;
         let prev_tracker = self.layout_tree.interaction_tracker().focused();
@@ -380,7 +380,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> Option<LayoutRect> {
         let para_rect = self.visual_rect_of(store, paragraph_id)?;
         let (cl, ct, cr, _) =
-            nve_layout::paragraph_content_insets(store, paragraph_id, para_rect.width);
+            nativeview_layout::paragraph_content_insets(store, paragraph_id, para_rect.width);
         let content_w = (para_rect.width - cl - cr).max(0.0);
         let paras = self.layout_tree.scene().paragraphs()?;
         let view = paras.paragraph_view(store, paragraph_id)?;

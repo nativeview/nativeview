@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use nve_abi::ColorRgba;
+use nativeview_abi::ColorRgba;
 use skia_safe::{
     gpu::{self, surfaces, DirectContext, SurfaceOrigin, SyncCpu},
     ImageInfo, Surface,
@@ -254,10 +254,10 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.renderer.evict_gpu_caches();
     }
 
-    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(&self, slot: nve_store::TableSlot, f: impl FnOnce(&T) -> R) -> Option<R> {
+    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(&self, slot: nativeview_store::TableSlot, f: impl FnOnce(&T) -> R) -> Option<R> {
         self.renderer.inspect_direct_cache(slot, f)
     }
-    pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(&self, slot: nve_store::TableSlot, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+    pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(&self, slot: nativeview_store::TableSlot, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         self.renderer.inspect_direct_cache_mut(slot, f)
     }
 

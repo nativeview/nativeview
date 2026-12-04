@@ -1,34 +1,34 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_backend_gtk LANGUAGES C CXX)
+project(nv_backend_gtk LANGUAGES C CXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveHostStack.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveDesktopToolkits.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvHostStack.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvDesktopToolkits.cmake")
 
-if(NOT TARGET nve_backend_gtk)
-  nve_find_gtk4()
+if(NOT TARGET nv_backend_gtk)
+  nv_find_gtk4()
 
-  add_library(nve_backend_gtk STATIC
-    NveGtkHost.cpp
-    NveGtkInput.cpp
-    NveGtkStyleA11y.cpp
-    NveGtkReconciler.cpp
-    NveGtkBindings.cpp
-    NveGtkDropTarget.cpp
-    NveGtkTopLayer.cpp
-    NveGtkText.cpp
-    NveGtkWindowManager.cpp
+  add_library(nv_backend_gtk STATIC
+    NvGtkHost.cpp
+    NvGtkInput.cpp
+    NvGtkStyleA11y.cpp
+    NvGtkReconciler.cpp
+    NvGtkBindings.cpp
+    NvGtkDropTarget.cpp
+    NvGtkTopLayer.cpp
+    NvGtkText.cpp
+    NvGtkWindowManager.cpp
   )
-  add_library(nve::backend_gtk ALIAS nve_backend_gtk)
+  add_library(nv::backend_gtk ALIAS nv_backend_gtk)
 
-  set_target_properties(nve_backend_gtk PROPERTIES
+  set_target_properties(nv_backend_gtk PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
   )
-  target_include_directories(nve_backend_gtk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-  nve_set_desktop_warnings(nve_backend_gtk)
-  target_link_libraries(nve_backend_gtk PUBLIC
-    nve::host_cxx
-    nve::runtime
+  target_include_directories(nv_backend_gtk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  nv_set_desktop_warnings(nv_backend_gtk)
+  target_link_libraries(nv_backend_gtk PUBLIC
+    nv::host_cxx
+    nv::runtime
     PkgConfig::GTK4
   )
 endif()

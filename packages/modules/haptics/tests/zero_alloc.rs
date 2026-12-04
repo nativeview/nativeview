@@ -1,21 +1,21 @@
-//! Per-thread `CountingAlloc` zero-allocation guard for `nve-haptics` across
+//! Per-thread `CountingAlloc` zero-allocation guard for `nativeview-haptics` across
 //! `ServiceSlots`, Direct C-ABI (`DirectHapticsClient`), and Zero-Waste Wire dispatch.
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
-use nve_haptics::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
+use nativeview_haptics::{
     box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
     NotificationHaptic,
 };
-use nve_host_services::ServiceSlotsBuilder;
+use nativeview_host_services::ServiceSlotsBuilder;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[derive(Default)]
 struct NoAllocHaptics {
@@ -23,17 +23,17 @@ struct NoAllocHaptics {
 }
 
 impl HapticsBackend for NoAllocHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus> {
         self.pulses.fetch_add(style as usize, Ordering::Relaxed);
         Ok(())
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus> {
         self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
         Ok(())
     }
 
-    fn selection(&self) -> Result<(), NveModStatus> {
+    fn selection(&self) -> Result<(), NvModStatus> {
         self.pulses.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }

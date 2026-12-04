@@ -11,22 +11,22 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dioxus_core::Element;
-use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_EVENT_FLAG_RETAINED,
+use nativeview_abi::{
+    FrameId, HostServiceId, NvDirectHostEnv, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_dioxus::prelude::*;
-use nve_dioxus::{DioxusSurface, DirectEventBus, DirectEventSubscription, DirectHostHandle};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::{DioxusSurface, DirectEventBus, DirectEventSubscription, DirectHostHandle};
 
 const SVC_LINKING_DIRECT: HostServiceId = HostServiceId(0x7200_0001);
 const EVENT_URL_RECEIVED: u32 = 1;
 const SVC_SYSENV_DIRECT: HostServiceId = HostServiceId(0x7200_0002);
 const EVENT_THEME_SNAPSHOT: u32 = 1;
 
-fn make_stub_env(reload_gen: u32, ctx_tag: usize) -> NveDirectHostEnv {
-    NveDirectHostEnv {
-        abi_version: NVE_DIRECT_ABI_VERSION,
-        struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+fn make_stub_env(reload_gen: u32, ctx_tag: usize) -> NvDirectHostEnv {
+    NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
         surface: SurfaceToken::new(SurfaceId::ROOT, reload_gen),
         env_ctx: ctx_tag as *mut c_void,
         get_host_ops: None,
@@ -172,7 +172,7 @@ fn lifecycle_app() -> Element {
     let _ = *drop_counter.read();
     rsx! {
         view {
-            nve_style: TypedStyle::col().width_px(240.0).height_px(60.0),
+            nv_style: TypedStyle::col().width_px(240.0).height_px(60.0),
             text { "gen={current_gen:?} drops={drop_counter}" }
         }
     }
@@ -226,7 +226,7 @@ fn direct_host_bind_unbind_rebind_and_drop_lifecycle_never_freezes_env_or_leaks_
     assert!(!surface.dispatch_direct_event(
         SVC_SYSENV_DIRECT,
         EVENT_THEME_SNAPSHOT,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         b"gen10-theme",
     ));
     assert_eq!(surface.direct_events().retained_count(), 1);
@@ -316,7 +316,7 @@ fn inherit_host_state_from_preserves_insets_text_scale_direct_env_and_retained_e
     let _ = prev.dispatch_direct_event(
         SVC_SYSENV_DIRECT,
         EVENT_THEME_SNAPSHOT,
-        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        NV_DIRECT_EVENT_FLAG_RETAINED,
         b"retained-theme",
     );
     let _ = prev.dispatch_direct_event(SVC_LINKING_DIRECT, EVENT_URL_RECEIVED, 0, b"non-retained");
@@ -348,7 +348,7 @@ fn inherit_host_state_from_preserves_insets_text_scale_direct_env_and_retained_e
     assert_eq!(retained.as_deref(), Some(b"retained-theme".as_slice()));
 }
 
-/// P1-1 regression: dropping a rebuilt `DioxusSurface` while `NveDirectHostEnv` is still bound
+/// P1-1 regression: dropping a rebuilt `DioxusSurface` while `NvDirectHostEnv` is still bound
 /// cancels all bound `slab_req_id`s via `env.cancel_async_slot` AND distinct `LocalAsyncTable`
 /// instances never allocate colliding `local_req_id`s.
 #[test]
@@ -389,7 +389,7 @@ fn rebuilt_surface_drop_cancels_bound_slab_slots_and_avoids_local_req_id_collisi
     assert_ne!(local_a, local_next);
     assert_ne!(local_b, local_next);
 
-    // Drop `prev` WITHOUT calling `bind_direct_host(None)` (simulating `NveApp` surface rebuild).
+    // Drop `prev` WITHOUT calling `bind_direct_host(None)` (simulating `NvApp` surface rebuild).
     drop(prev);
 
     let mut cancelled = spy.cancelled.lock().expect("cancelled").clone();
@@ -549,7 +549,7 @@ fn external_direct_event_subscription_drops_closure_inside_surface_drop_before_v
 fn direct_event_bus_subscribe_panic_in_retained_callback_unsubscribes_cleanly() {
     let bus = DirectEventBus::new();
     let svc = HostServiceId(0x7220_0001);
-    assert!(!bus.dispatch(svc, 1, NVE_DIRECT_EVENT_FLAG_RETAINED, b"seed"));
+    assert!(!bus.dispatch(svc, 1, NV_DIRECT_EVENT_FLAG_RETAINED, b"seed"));
 
     let dropped = Rc::new(Cell::new(false));
     struct DropFlag(Rc<Cell<bool>>);

@@ -8,9 +8,9 @@ use crate::table::{TableKey, Word};
 
 use super::{
     drag_event_forbids_payload_bytes, DragDropEvent, EventEnum, InteractionEvent, LayoutEvent,
-    NveEvent, NveEventBatch, ScrollEvent, MAX_DRAG_PAYLOAD_BYTES, NVE_EVENT_INLINE_KEY_CAP,
-    NVE_EVENT_SIZE, NVE_TABLE_CUSTOM, NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION,
-    NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
+    NvEvent, NvEventBatch, ScrollEvent, MAX_DRAG_PAYLOAD_BYTES, NV_EVENT_INLINE_KEY_CAP,
+    NV_EVENT_SIZE, NV_TABLE_CUSTOM, NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION,
+    NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 
 /// Validation errors returned at [`ValidatedEvents`] FFI/wire ingress.
@@ -71,8 +71,8 @@ impl std::error::Error for EventValidationError {}
 
 #[derive(Clone, Copy)]
 pub(super) enum EventSlice<'a> {
-    Aligned(&'a [NveEvent]),
-    Foreign(&'a [[u8; NVE_EVENT_SIZE]]),
+    Aligned(&'a [NvEvent]),
+    Foreign(&'a [[u8; NV_EVENT_SIZE]]),
 }
 
 impl<'a> EventSlice<'a> {
@@ -95,25 +95,25 @@ impl<'a> EventSlice<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum RawEventRef<'a> {
-    Aligned(&'a NveEvent),
-    Foreign(&'a [u8; NVE_EVENT_SIZE]),
+    Aligned(&'a NvEvent),
+    Foreign(&'a [u8; NV_EVENT_SIZE]),
 }
 
 impl<'a> RawEventRef<'a> {
     #[inline(always)]
-    pub(super) fn read(self) -> NveEvent {
+    pub(super) fn read(self) -> NvEvent {
         match self {
             Self::Aligned(ev) => *ev,
             Self::Foreign(bytes) => {
-                // SAFETY: `NveEvent` is `#[repr(C)]`, exactly 64 bytes, and every field accepts
+                // SAFETY: `NvEvent` is `#[repr(C)]`, exactly 64 bytes, and every field accepts
                 // all bit patterns.
-                unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast::<NveEvent>()) }
+                unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast::<NvEvent>()) }
             }
         }
     }
 
     #[inline(always)]
-    const fn as_bytes(self) -> &'a [u8; NVE_EVENT_SIZE] {
+    const fn as_bytes(self) -> &'a [u8; NV_EVENT_SIZE] {
         match self {
             Self::Aligned(ev) => ev.as_bytes(),
             Self::Foreign(b) => b,
@@ -170,7 +170,7 @@ pub(super) fn validate_one_event(
     }
     if has_inline_key {
         let klen = ev.payload[1];
-        if klen as usize > NVE_EVENT_INLINE_KEY_CAP {
+        if klen as usize > NV_EVENT_INLINE_KEY_CAP {
             return Err(EventValidationError::InvalidInlineKeyLen { index, len: klen });
         }
         let inline_slice = &raw_ref.as_bytes()[40..40 + klen as usize];
@@ -212,7 +212,7 @@ pub(super) fn validate_one_event(
             return Err(EventValidationError::InvalidUtf8 { index });
         }
     }
-    if ev.table == NVE_TABLE_DRAG_DROP {
+    if ev.table == NV_TABLE_DRAG_DROP {
         if slice.len() > MAX_DRAG_PAYLOAD_BYTES {
             return Err(EventValidationError::DragPayloadTooLarge {
                 index,
@@ -234,7 +234,7 @@ pub(super) fn validate_one_event(
     Ok(())
 }
 
-/// Ingress-validated zero-copy view over an [`NveEventBatch`].
+/// Ingress-validated zero-copy view over an [`NvEventBatch`].
 #[derive(Clone, Copy)]
 pub struct ValidatedEvents<'a> {
     events: EventSlice<'a>,
@@ -248,7 +248,7 @@ impl<'a> ValidatedEvents<'a> {
     };
 
     #[inline(always)]
-    pub(super) const fn from_sealed_aligned(events: &'a [NveEvent], bytes: &'a [u8]) -> Self {
+    pub(super) const fn from_sealed_aligned(events: &'a [NvEvent], bytes: &'a [u8]) -> Self {
         Self {
             events: EventSlice::Aligned(events),
             bytes,
@@ -256,7 +256,7 @@ impl<'a> ValidatedEvents<'a> {
     }
 
     /// Validates a Rust slice pair `(events, bytes)` in a single linear pass.
-    pub fn validate(events: &'a [NveEvent], bytes: &'a [u8]) -> Result<Self, EventValidationError> {
+    pub fn validate(events: &'a [NvEvent], bytes: &'a [u8]) -> Result<Self, EventValidationError> {
         for (idx, ev) in events.iter().enumerate() {
             validate_one_event(idx, RawEventRef::Aligned(ev), bytes)?;
         }
@@ -266,14 +266,14 @@ impl<'a> ValidatedEvents<'a> {
         })
     }
 
-    /// Validates an FFI [`NveEventBatch`] in a single linear pass, accepting both 64-byte-aligned
+    /// Validates an FFI [`NvEventBatch`] in a single linear pass, accepting both 64-byte-aligned
     /// Rust slabs and naturally-aligned foreign C/Swift/Dart 64-byte-stride arrays.
     ///
     /// # Safety
     /// When `batch.event_count > 0`, `batch.events` must point to `batch.event_count` initialized
-    /// 64-byte `NveEvent` records valid and immutable for `'a`. When `batch.bytes_len > 0`,
+    /// 64-byte `NvEvent` records valid and immutable for `'a`. When `batch.bytes_len > 0`,
     /// `batch.bytes` must point to `batch.bytes_len` initialized bytes valid and immutable for `'a`.
-    pub unsafe fn try_from_raw(batch: NveEventBatch) -> Result<Self, EventValidationError> {
+    pub unsafe fn try_from_raw(batch: NvEventBatch) -> Result<Self, EventValidationError> {
         let ev_count = batch.event_count as usize;
         let bytes_len = batch.bytes_len.as_usize();
 
@@ -297,19 +297,19 @@ impl<'a> ValidatedEvents<'a> {
                 return Err(EventValidationError::NullEventsPointer);
             }
             let total_bytes = ev_count
-                .checked_mul(size_of::<NveEvent>())
+                .checked_mul(size_of::<NvEvent>())
                 .ok_or(EventValidationError::EventsLengthOverflow)?;
             if total_bytes > isize::MAX as usize {
                 return Err(EventValidationError::EventsLengthOverflow);
             }
-            if (batch.events as usize).is_multiple_of(align_of::<NveEvent>()) {
+            if (batch.events as usize).is_multiple_of(align_of::<NvEvent>()) {
                 // SAFETY: Non-null, 64-byte aligned, and `<= isize::MAX` verified; caller guarantees initialized records.
                 EventSlice::Aligned(unsafe { core::slice::from_raw_parts(batch.events, ev_count) })
             } else {
                 // SAFETY: Non-null and `<= isize::MAX` verified; `[u8; 64]` has alignment 1 and exact stride 64.
                 EventSlice::Foreign(unsafe {
                     core::slice::from_raw_parts(
-                        batch.events.cast::<[u8; NVE_EVENT_SIZE]>(),
+                        batch.events.cast::<[u8; NV_EVENT_SIZE]>(),
                         ev_count,
                     )
                 })
@@ -329,13 +329,13 @@ impl<'a> ValidatedEvents<'a> {
     /// # Safety
     /// Same pointer-validity requirements as [`Self::try_from_raw`].
     #[inline]
-    pub unsafe fn from_raw(batch: NveEventBatch) -> Self {
+    pub unsafe fn from_raw(batch: NvEventBatch) -> Self {
         // SAFETY: Forwarded directly to `try_from_raw`.
         unsafe { Self::try_from_raw(batch) }.unwrap_or(Self::EMPTY)
     }
 
     #[inline(always)]
-    pub const fn as_aligned_slice(&self) -> Option<&'a [NveEvent]> {
+    pub const fn as_aligned_slice(&self) -> Option<&'a [NvEvent]> {
         match self.events {
             EventSlice::Aligned(s) => Some(s),
             EventSlice::Foreign(_) => None,
@@ -348,10 +348,10 @@ impl<'a> ValidatedEvents<'a> {
     }
 
     #[inline]
-    pub const fn as_raw_batch(&self) -> NveEventBatch {
+    pub const fn as_raw_batch(&self) -> NvEventBatch {
         let (ptr, count) = match self.events {
             EventSlice::Aligned(s) => (s.as_ptr(), s.len()),
-            EventSlice::Foreign(s) => (s.as_ptr().cast::<NveEvent>(), s.len()),
+            EventSlice::Foreign(s) => (s.as_ptr().cast::<NvEvent>(), s.len()),
         };
         let event_count = if count > u32::MAX as usize {
             u32::MAX
@@ -363,7 +363,7 @@ impl<'a> ValidatedEvents<'a> {
         } else {
             self.bytes.len() as u32
         };
-        NveEventBatch {
+        NvEventBatch {
             events: if event_count == 0 {
                 core::ptr::null()
             } else {
@@ -475,13 +475,13 @@ impl ExactSizeIterator for ValidatedEventsIter<'_> {}
 /// One pre-validated 64-byte event borrowing its companion slice from [`ValidatedEvents`].
 #[derive(Clone, Copy)]
 pub struct ValidatedEvent<'a> {
-    raw: NveEvent,
+    raw: NvEvent,
     raw_ref: RawEventRef<'a>,
     bytes: &'a [u8],
 }
 
 impl<'a> ValidatedEvent<'a> {
-    #[inline(always)] pub const fn raw(&self) -> NveEvent { self.raw }
+    #[inline(always)] pub const fn raw(&self) -> NvEvent { self.raw }
     #[inline(always)] pub const fn timestamp(&self) -> TimestampUs { self.raw.timestamp }
     #[inline(always)] pub const fn table(&self) -> TableKey { self.raw.table }
     #[inline(always)] pub const fn surface(&self) -> SurfaceId { SurfaceId::from_raw_or_null(self.raw.surface.raw()) }
@@ -496,9 +496,9 @@ impl<'a> ValidatedEvent<'a> {
         if self.raw.table == table { E::from_event_id(self.raw.event) } else { None }
     }
 
-    #[inline(always)] pub fn interaction(&self) -> Option<InteractionEvent> { self.as_event(NVE_TABLE_INTERACTION) }
-    #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NVE_TABLE_SCROLL) }
-    #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NVE_TABLE_LAYOUT) }
+    #[inline(always)] pub fn interaction(&self) -> Option<InteractionEvent> { self.as_event(NV_TABLE_INTERACTION) }
+    #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NV_TABLE_SCROLL) }
+    #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NV_TABLE_LAYOUT) }
     /// A non-composing, non-repeat `KeyDown` of a [`crate::CLOSE_REQUEST_KEYS`] key: left
     /// unconsumed by every listener it is a close request ([INV:close-request-single-path]). An
     /// auto-repeat is never one, so holding Escape closes one overlay, not one per repeat.
@@ -509,7 +509,7 @@ impl<'a> ValidatedEvent<'a> {
             && !self.repeat()
             && crate::is_close_request_key(self.key())
     }
-    #[inline(always)] pub const fn is_custom(&self) -> bool { self.raw.table.0 == NVE_TABLE_CUSTOM.0 && self.raw.flags.contains(EventFlags::CUSTOM_NAMED) }
+    #[inline(always)] pub const fn is_custom(&self) -> bool { self.raw.table.0 == NV_TABLE_CUSTOM.0 && self.raw.flags.contains(EventFlags::CUSTOM_NAMED) }
 
     #[inline(always)] pub const fn payload_f32(&self, idx: usize) -> f32 { self.raw.payload_f32(idx) }
     #[inline(always)] pub const fn payload_u32(&self, idx: usize) -> u32 { self.raw.payload_u32(idx) }
@@ -598,7 +598,7 @@ impl<'a> ValidatedEvent<'a> {
         }
     }
 
-    /// Zero-alloc custom event name (`NVE_TABLE_CUSTOM` + `EventFlags::CUSTOM_NAMED`).
+    /// Zero-alloc custom event name (`NV_TABLE_CUSTOM` + `EventFlags::CUSTOM_NAMED`).
     #[inline(always)]
     pub fn custom_name(&self) -> &'a str {
         if self.raw.flags.contains(EventFlags::CUSTOM_NAMED) {

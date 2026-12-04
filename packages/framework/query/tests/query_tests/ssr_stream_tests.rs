@@ -1,4 +1,4 @@
-//! Slice 1c `NVEQ` v2 codec, raw error capture & sanitization, `DehydrateCursor` delta dedup,
+//! Slice 1c `NV0Q` v2 codec, raw error capture & sanitization, `DehydrateCursor` delta dedup,
 //! monotonic fill-only hydration, `finish_ssr_stream` recovery, `wait_for_settled`, and zero-alloc
 //! hydrated error read guards.
 
@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use nve_query::{
+use nativeview_query::{
     DehydrateCursor, DehydrateError, ManualClock, QueryClient, QueryClientConfig, QueryMeta,
     QueryMode, QueryOptions, Shared,
 };
-use nve_rpc::{
+use nativeview_rpc::{
     BoxFuture, CborCodec, Procedure, RawCall, RawReply, ReplyKind, RpcCodec, RpcError, RpcStatus,
     Tag64, Transport, TransportError,
 };
@@ -105,7 +105,7 @@ impl std::task::Wake for WakeCount {
 }
 
 #[test]
-fn nveq_v2_round_trips_all_four_kinds_sanitizes_errors_and_respects_grace() {
+fn nv0q_v2_round_trips_all_four_kinds_sanitizes_errors_and_respects_grace() {
     assert_eq!(core::mem::size_of::<QueryMeta>(), 64);
     assert_eq!(core::mem::align_of::<QueryMeta>(), 64);
 
@@ -238,9 +238,9 @@ fn nveq_v2_round_trips_all_four_kinds_sanitizes_errors_and_respects_grace() {
     // 7. Zero heap allocations on cached reads for BOTH hydrated Ok and hydrated Errors!
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let (_, ok_allocs) = nve_test_support::count_allocs(|| cli.read::<GetItem>(c_ok));
-        let (_, dom_allocs) = nve_test_support::count_allocs(|| cli.read::<GetItem>(c_dom));
-        let (_, proto_allocs) = nve_test_support::count_allocs(|| cli.read::<GetItem>(c_500));
+        let (_, ok_allocs) = nativeview_test_support::count_allocs(|| cli.read::<GetItem>(c_ok));
+        let (_, dom_allocs) = nativeview_test_support::count_allocs(|| cli.read::<GetItem>(c_dom));
+        let (_, proto_allocs) = nativeview_test_support::count_allocs(|| cli.read::<GetItem>(c_500));
         assert_eq!(ok_allocs, 0, "cached hydrated Ok read must allocate 0 times");
         assert_eq!(dom_allocs, 0, "cached hydrated DomainErr read must allocate 0 times");
         assert_eq!(
@@ -257,13 +257,13 @@ fn nveq_v2_round_trips_all_four_kinds_sanitizes_errors_and_respects_grace() {
 }
 
 #[test]
-fn nveq_v2_rejects_reserved_flags_invalid_status_oversize_msg_and_bad_utf8() {
+fn nv0q_v2_rejects_reserved_flags_invalid_status_oversize_msg_and_bad_utf8() {
     let cli = QueryClient::new(ErrorMatrixTransport);
 
     // Helper: build 1-entry v2 header + prefix with custom flags + payload tail.
     let make_entry = |flags: u8, tail: &[u8]| -> Vec<u8> {
         let mut buf = Vec::new();
-        buf.extend_from_slice(b"NVEQ");
+        buf.extend_from_slice(b"NV0Q");
         buf.push(2); // version 2
         buf.extend_from_slice(&1u32.to_le_bytes());
         buf.extend_from_slice(&GetItem::ID.raw().to_le_bytes());
@@ -346,7 +346,7 @@ fn dehydrate_cursor_deduplicates_shared_handles_and_re_emits_new_revisions() {
     let chunk2 = ssr.dehydrate_handles_delta(&[h1, h3], &mut cursor).unwrap();
     assert_eq!(cursor.len(), 3);
 
-    // Re-calling with already-emitted handles emits 0 entries (9-byte empty NVEQ v2 header).
+    // Re-calling with already-emitted handles emits 0 entries (9-byte empty NV0Q v2 header).
     let empty_chunk = ssr.dehydrate_handles_delta(&[h1, h2, h3], &mut cursor).unwrap();
     assert_eq!(empty_chunk.len(), 9);
 

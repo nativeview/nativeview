@@ -1,15 +1,15 @@
 //! Self-contained pooled multi-run paragraph snapshots for [`super::CompositorScene`] and
 //! zero-allocation in-place inline hover/focus updates.
 
-use nve_abi::{
-    ArenaOffset, ByteLen, ColorRgba, NodeId, NveParagraphSpan, NveStrSlice, NveTextParagraphView,
-    NveTextRun, TextRunFlags, Xxh64Hasher, NVE_BASE_DIR_AUTO, NVE_LINE_HEIGHT_AUTO,
+use nativeview_abi::{
+    ArenaOffset, ByteLen, ColorRgba, NodeId, NvParagraphSpan, NvStrSlice, NvTextParagraphView,
+    NvTextRun, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_AUTO, NV_LINE_HEIGHT_AUTO,
 };
-use nve_layout::{
+use nativeview_layout::{
     StackingNodeRole, StoreLayoutEngine, paragraph_runs, paragraph_text_str, run_font_family,
 };
-use nve_store::NodeStore;
-use nve_tables::tables::{
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
 };
 
@@ -24,10 +24,10 @@ use crate::text_cache::normalize_text_align;
 /// [`super::ChunkArenas`] so `CompositorScene` replays without borrowing `&NodeStore`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneParagraph {
-    pub runs: Vec<NveTextRun>,
+    pub runs: Vec<NvTextRun>,
     pub text: String,
     pub families: String,
-    pub span: NveParagraphSpan,
+    pub span: NvParagraphSpan,
     /// Bitmask of runs (`bit i = run i` for `i < 128`) belonging to the currently focused inline
     /// node (e.g. a keyboard-focused inline `Link`).
     pub focused_run_bits: u128,
@@ -45,8 +45,8 @@ impl SceneParagraph {
         &mut self,
         store: &NodeStore,
         owner_para: NodeId,
-        view: &NveTextParagraphView,
-        span: NveParagraphSpan,
+        view: &NvTextParagraphView,
+        span: NvParagraphSpan,
         focused_node: Option<NodeId>,
         root_color_override: Option<(NodeId, ColorRgba)>,
     ) {
@@ -95,10 +95,10 @@ impl SceneParagraph {
         );
     }
 
-    /// Borrows a zero-copy [`NveTextParagraphView`] backed by this snapshot's buffers.
+    /// Borrows a zero-copy [`NvTextParagraphView`] backed by this snapshot's buffers.
     #[inline]
-    pub fn as_view(&self) -> NveTextParagraphView {
-        NveTextParagraphView {
+    pub fn as_view(&self) -> NvTextParagraphView {
+        NvTextParagraphView {
             max_lines: self.span.max_lines,
             run_count: self.runs.len() as u32,
             text_align: self.span.text_align,
@@ -108,15 +108,15 @@ impl SceneParagraph {
             base_direction: self.span.base_direction,
             flags: self.span.flags,
             _reserved: 0,
-            text: NveStrSlice {
-                ptr: nve_abi::slab_ptr(self.text.as_bytes()),
+            text: NvStrSlice {
+                ptr: nativeview_abi::slab_ptr(self.text.as_bytes()),
                 len: self.text.len(),
             },
-            font_families_slab: NveStrSlice {
-                ptr: nve_abi::slab_ptr(self.families.as_bytes()),
+            font_families_slab: NvStrSlice {
+                ptr: nativeview_abi::slab_ptr(self.families.as_bytes()),
                 len: self.families.len(),
             },
-            runs: nve_abi::slab_ptr(&self.runs),
+            runs: nativeview_abi::slab_ptr(&self.runs),
         }
     }
 
@@ -133,8 +133,8 @@ impl SceneParagraph {
 pub(crate) fn compute_scene_paragraph_hash(
     text: &str,
     families: &str,
-    runs: &[NveTextRun],
-    span: &NveParagraphSpan,
+    runs: &[NvTextRun],
+    span: &NvParagraphSpan,
     focused_run_bits: u128,
     focused_run_extra: &[u32],
 ) -> u64 {
@@ -210,7 +210,7 @@ pub(crate) fn is_same_or_inline_descendant(
 pub(crate) fn compute_focused_runs(
     store: &NodeStore,
     owner_para: NodeId,
-    runs: &[NveTextRun],
+    runs: &[NvTextRun],
     focused_node: Option<NodeId>,
     extra_out: &mut Vec<u32>,
 ) -> u128 {
@@ -240,7 +240,7 @@ pub(crate) fn compute_focused_runs(
 pub(crate) fn has_focused_inline_run(
     store: &NodeStore,
     owner_para: NodeId,
-    runs: &[NveTextRun],
+    runs: &[NvTextRun],
     focused_node: Option<NodeId>,
 ) -> bool {
     let Some(fid) = focused_node else {
@@ -258,7 +258,7 @@ pub(crate) fn has_focused_inline_run(
 pub(crate) fn is_plain_single_run_paragraph(
     store: &NodeStore,
     id: NodeId,
-    view: &NveTextParagraphView,
+    view: &NvTextParagraphView,
     resolved_text: ResolvedChunkText,
     has_focused_inline: bool,
     text_color_hooked: bool,
@@ -270,7 +270,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         || WhiteSpace::from_word(u32::from(view.white_space)) != WhiteSpace::Normal
         || WordBreak::from_word(u32::from(view.word_break)) != WordBreak::Normal
         || OverflowWrap::from_word(u32::from(view.overflow_wrap)) != OverflowWrap::Normal
-        || view.base_direction != NVE_BASE_DIR_AUTO
+        || view.base_direction != NV_BASE_DIR_AUTO
     {
         return false;
     }
@@ -284,7 +284,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         && VerticalAlign::from_word(u32::from(run.vertical_align)) == VerticalAlign::Baseline
         && run.letter_spacing == 0.0
         && run.font_family_len.raw() == 0
-        && run.line_height_unit == NVE_LINE_HEIGHT_AUTO
+        && run.line_height_unit == NV_LINE_HEIGHT_AUTO
         && !run.run_flags.contains(TextRunFlags::HIDDEN)
         && (text_color_hooked || ColorRgba::from_u32(run.color) == resolved_text.text_color)
         && run.font_size.to_bits() == resolved_text.font_size.to_bits()
@@ -323,7 +323,7 @@ pub(crate) fn lift_inline_to_paragraph<L: StoreLayoutEngine>(
 #[cfg(test)]
 pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
     store: &NodeStore,
-    layout_tree: &nve_backend_headless::HeadlessBackend<L>,
+    layout_tree: &nativeview_backend_headless::HeadlessBackend<L>,
     focused_node: Option<NodeId>,
     frame_hooks: &crate::frame_hook::SkiaFrameHooks,
     id: NodeId,
@@ -363,16 +363,16 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
 #[cfg(test)]
 pub(crate) fn build_oracle_paragraph_op<L: StoreLayoutEngine>(
     store: &NodeStore,
-    layout_tree: &nve_backend_headless::HeadlessBackend<L>,
+    layout_tree: &nativeview_backend_headless::HeadlessBackend<L>,
     focused_node: Option<NodeId>,
     frame_hooks: &crate::frame_hook::SkiaFrameHooks,
     id: NodeId,
-    rect: nve_engine::LayoutRect,
+    rect: nativeview_engine::LayoutRect,
     resolved_text: ResolvedChunkText,
 ) -> Option<crate::PaintOp> {
     let para = build_oracle_paragraph(store, layout_tree, focused_node, frame_hooks, id, resolved_text)?;
-    let (cl, ct, cr, cb) = nve_layout::paragraph_content_insets(store, id, rect.width);
-    let content_rect = nve_engine::LayoutRect {
+    let (cl, ct, cr, cb) = nativeview_layout::paragraph_content_insets(store, id, rect.width);
+    let content_rect = nativeview_engine::LayoutRect {
         x: rect.x + cl,
         y: rect.y + ct,
         width: (rect.width - cl - cr).max(0.0),

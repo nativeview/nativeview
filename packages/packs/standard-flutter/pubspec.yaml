@@ -1,9 +1,9 @@
-name: nve_standard_flutter
+name: nativeview_standard_flutter
 description: >-
-  Native View Engine (NVE) standard Flutter pack: composes package:nve_flutter with the
+  Native View Engine (NV) standard Flutter pack: composes package:nativeview_flutter with the
   standard component painter leaves (canvas, svg, toggle, gauge, progress, date-text, charts,
   blur), the 6 Direct-FFI OS module leaves (clipboard, filesystem, haptics, linking,
-  secure-store, system-env), Flutter platform adapters, and optional libnve_os_modules native
+  secure-store, system-env), Flutter platform adapters, and optional libnv_os_modules native
   C-ABI loader.
 version: 0.1.0
 publish_to: none
@@ -15,45 +15,45 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  nve_blur_flutter:
+  nativeview_blur_flutter:
     path: ../../modules/blur/flutter
-  nve_canvas_flutter:
+  nativeview_canvas_flutter:
     path: ../../modules/canvas/flutter
-  nve_charts_flutter:
+  nativeview_charts_flutter:
     path: ../../modules/charts/flutter
-  nve_clipboard_dart:
+  nativeview_clipboard_dart:
     path: ../../modules/clipboard/dart
-  nve_date_text_flutter:
+  nativeview_date_text_flutter:
     path: ../../modules/date-text/flutter
-  nve_filesystem_dart:
+  nativeview_filesystem_dart:
     path: ../../modules/filesystem/dart
-  nve_flutter:
+  nativeview_flutter:
     path: ../../backends/flutter
-  nve_gauge_flutter:
+  nativeview_gauge_flutter:
     path: ../../modules/gauge/flutter
-  nve_haptics_dart:
+  nativeview_haptics_dart:
     path: ../../modules/haptics/dart
-  nve_host:
+  nativeview_host:
     path: ../../core/host-dart
-  nve_image_flutter:
+  nativeview_image_flutter:
     path: ../../modules/image/flutter
-  nve_linking_dart:
+  nativeview_linking_dart:
     path: ../../modules/linking/dart
-  nve_progress_flutter:
+  nativeview_progress_flutter:
     path: ../../modules/progress/flutter
-  nve_secure_store_dart:
+  nativeview_secure_store_dart:
     path: ../../modules/secure-store/dart
-  nve_svg_flutter:
+  nativeview_svg_flutter:
     path: ../../modules/svg/flutter
-  nve_system_env_dart:
+  nativeview_system_env_dart:
     path: ../../modules/system-env/dart
-  nve_text_input_flutter:
+  nativeview_text_input_flutter:
     path: ../../modules/text-input/flutter
-  nve_toggle_flutter:
+  nativeview_toggle_flutter:
     path: ../../modules/toggle/flutter
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nve_flutter_test_support:
+  nativeview_flutter_test_support:
     path: ../../tools/test-support/flutter

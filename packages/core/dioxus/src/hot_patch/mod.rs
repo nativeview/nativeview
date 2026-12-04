@@ -1,8 +1,8 @@
 //! Targeted Tier-1 binary `RowPatch` & text hot-patching directly over `NodeStore` with
 //! collision-free `(template_key, node_path)` resolution and zero steady-state heap allocations.
 //!
-//! - Compile-time `nve_dioxus::rsx!` stamps static `"__nve_tpl": "<rel_file>#<ordinal>@<path>"`
-//!   attributes in debug builds; `NveMutationWriter::instantiate_template_node` strips them before
+//! - Compile-time `nativeview_dioxus::rsx!` stamps static `"__nv_tpl": "<rel_file>#<ordinal>@<path>"`
+//!   attributes in debug builds; `NvMutationWriter::instantiate_template_node` strips them before
 //!   attribute dispatch and registers `(template_key, prefix_path) -> NodeId` in [`HotPatchIndex`].
 //! - Unmounted nodes are evicted in O(1) via the reverse `NodeSlotTable<(u64, u32)>`.
 //! - `RowPatchView::from_words` validates the flat `u32` payload and `Transaction::apply_row_patch`
@@ -12,15 +12,15 @@ mod apply;
 
 use core::ops::Range;
 
-use nve_abi::hash::HashMap;
-use nve_engine::{hot_patch_template_key, HotPatchMsg};
-use nve_store::NodeId;
+use nativeview_abi::hash::HashMap;
+use nativeview_engine::{hot_patch_template_key, HotPatchMsg};
+use nativeview_store::NodeId;
 
 use crate::writer::node_slot_table::NodeSlotTable;
 use crate::writer::StoreMutationTx;
 
-/// Debug-only static attribute injected by `nve_dioxus::rsx!` and stripped during template mount.
-pub const NVE_TEMPLATE_ATTR: &str = "__nve_tpl";
+/// Debug-only static attribute injected by `nativeview_dioxus::rsx!` and stripped during template mount.
+pub const NV_TEMPLATE_ATTR: &str = "__nv_tpl";
 
 /// Maximum inline anchor path length stored without heap allocation in [`AnchorPath`].
 const MAX_ANCHOR_PATH: usize = 8;

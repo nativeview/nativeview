@@ -1,12 +1,12 @@
 //! Single-source policy constants for `app-scene` (`[INV:host-policy-single-source]`).
 //!
-//! Registered in `packages/tools/cli/src/policy_registry.rs` so `nve codegen abi` renders
+//! Registered in `packages/tools/cli/src/policy_registry.rs` so `nv codegen abi` renders
 //! identical constants into host languages with zero hand-copied values.
 
-use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
-nve_abi::nve_policy! {
-    /// Multi-surface flyout geometry, tray debounce, and tray icon caps (`nve_app_scene::policy`).
+nativeview_abi::nv_policy! {
+    /// Multi-surface flyout geometry, tray debounce, and tray icon caps (`nativeview_app_scene::policy`).
     pub policy APP_SCENE_POLICY = "app-scene" in PolicyHome::Core, consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/app-scene/cxx/include/" },
     ];
@@ -22,8 +22,8 @@ nve_abi::nve_policy! {
     pub const MAX_TRAY_ICON_DIM_PX: u32 = 256;
 }
 
-nve_abi::nve_policy! {
-    /// Cross-host ingress validation limits for `app-scene` surfaces (`nve_app_scene::policy`).
+nativeview_abi::nv_policy! {
+    /// Cross-host ingress validation limits for `app-scene` surfaces (`nativeview_app_scene::policy`).
     pub policy APP_SCENE_SURFACE_POLICY = "app-scene-surface" in PolicyHome::Module("app-scene"), consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/app-scene/cxx/include/" },
         PolicyConsumer { lang: PolicyLang::Kotlin, path: "packages/modules/app-scene/android/src/main/kotlin/" },
@@ -40,10 +40,10 @@ nve_abi::nve_policy! {
 
 const _: () = {
     assert!(
-        FLYOUT_SCREEN_MARGIN_PX as f32 == nve_interop::DEFAULT_FLYOUT_SCREEN_MARGIN_PX
+        FLYOUT_SCREEN_MARGIN_PX as f32 == nativeview_interop::DEFAULT_FLYOUT_SCREEN_MARGIN_PX
     );
     assert!(
-        FLYOUT_ANCHOR_GAP_PX as f32 == nve_interop::DEFAULT_FLYOUT_ANCHOR_GAP_PX
+        FLYOUT_ANCHOR_GAP_PX as f32 == nativeview_interop::DEFAULT_FLYOUT_ANCHOR_GAP_PX
     );
-    assert!(TRAY_TOGGLE_DEBOUNCE_MS == nve_interop::DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS);
+    assert!(TRAY_TOGGLE_DEBOUNCE_MS == nativeview_interop::DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS);
 };

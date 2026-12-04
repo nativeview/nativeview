@@ -1,6 +1,6 @@
 //! Platform-agnostic text focus, caret, selection, and IME composition state.
 
-use nve_abi::NodeId;
+use nativeview_abi::NodeId;
 
 
 /// Active focus, caret, range selection, and IME composition state tracked by retained backends.

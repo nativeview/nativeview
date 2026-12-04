@@ -2,10 +2,10 @@
 //! patches, and the exact cascade-then-inherit fold that resolves a paragraph root's effective
 //! [`ResolvedTextStyle`] under a [`ResponsiveTextEnv`].
 
-use nve_store::{NodeId, NodeStore, RowPatchView};
-use nve_tables::container::{ContainerEnv, ContainerRules};
-use nve_tables::media::MediaEnv;
-use nve_tables::tables::{Responsive, ResponsiveRules, Typography};
+use nativeview_store::{NodeId, NodeStore, RowPatchView};
+use nativeview_tables::container::{ContainerEnv, ContainerRules};
+use nativeview_tables::media::MediaEnv;
+use nativeview_tables::tables::{Responsive, ResponsiveRules, Typography};
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
 

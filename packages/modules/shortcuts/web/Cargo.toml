@@ -1,22 +1,22 @@
 [package]
-name = "nve-shortcuts-web"
+name = "nativeview-shortcuts-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Web backend plugin (`WebTableSystem` + `InputInterceptor`) syncing `nve.shortcuts` for synchronous browser `preventDefault()` with zero coupling inside `nve-backend-web`."
+description = "Web backend plugin (`WebTableSystem` + `InputInterceptor`) syncing `nv.shortcuts` for synchronous browser `preventDefault()` with zero coupling inside `nativeview-backend-web`."
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-backend-web = { workspace = true }
-nve-engine = { workspace = true }
-nve-shortcuts = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-shortcuts = { workspace = true }
+nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { workspace = true, features = ["Navigator", "Window"] }
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

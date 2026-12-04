@@ -1,15 +1,15 @@
 //! Standalone source-guard binary: checks placement growth over
-//! `NVE_PLACEMENT_BASE..NVE_PLACEMENT_HEAD` and the backend / host production LOC ratchets.
+//! `NV_PLACEMENT_BASE..NV_PLACEMENT_HEAD` and the backend / host production LOC ratchets.
 //!
 //! The `placement` tests assert the same library checks. A test target links every
-//! dev-dependency (nve-cli, every backend, the UI kit), so building one after a core change
+//! dev-dependency (nativeview-cli, every backend, the UI kit), so building one after a core change
 //! recompiles most of the workspace; this binary links only the crate's own dependencies.
 
 use std::process::ExitCode;
 
-use nve_arch_invariants::placement::growth::{growth_violations, GrowthInputs};
-use nve_arch_invariants::placement::live;
-use nve_arch_invariants::{repo_index, violations_report};
+use nativeview_arch_invariants::placement::growth::{growth_violations, GrowthInputs};
+use nativeview_arch_invariants::placement::live;
+use nativeview_arch_invariants::{repo_index, violations_report};
 
 fn main() -> ExitCode {
     let idx = repo_index();

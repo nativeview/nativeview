@@ -4,8 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
-import 'package:nve_standard_flutter/nve_standard_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
 final _imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
 final _canvasShape = TableShape(CanvasTable.key, CanvasTable.words, !CanvasTable.dense, CanvasTable.defaults);
@@ -33,7 +33,7 @@ final _textInputShape = TableShape(
 Uint8List _solidRedDrawList() {
   final words = <int>[
     1,
-    NveDrawOpcode.fillRect,
+    NvDrawOpcode.fillRect,
     (ByteData(4)..setFloat32(0, 0, Endian.little)).getUint32(0, Endian.little),
     (ByteData(4)..setFloat32(0, 0, Endian.little)).getUint32(0, Endian.little),
     (ByteData(4)..setFloat32(0, 50, Endian.little)).getUint32(0, Endian.little),
@@ -48,22 +48,22 @@ Uint8List _solidRedDrawList() {
   return out;
 }
 
-Uint8List _barChartSpecBytes() => const NveChartSpecData(
-      kind: NveChartKind.bar,
+Uint8List _barChartSpecBytes() => const NvChartSpecData(
+      kind: NvChartKind.bar,
       xLabels: <String>['A', 'B'],
-      series: <NveChartSeries>[
-        NveChartSeries(
+      series: <NvChartSeries>[
+        NvChartSeries(
           name: 'S',
-          colorSlot: NveChartColorSlot.series0,
-          points: <NveChartDataPoint>[
-            NveChartDataPoint(x: 0, y: 40),
-            NveChartDataPoint(x: 1, y: 90),
+          colorSlot: NvChartColorSlot.series0,
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 40),
+            NvChartDataPoint(x: 1, y: 90),
           ],
         ),
       ],
     ).encode();
 
-NveSceneTree _allComponentsScene() {
+NvSceneTree _allComponentsScene() {
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 400, 200));
 
@@ -101,18 +101,18 @@ NveSceneTree _allComponentsScene() {
     ..primarySlot(toggleNode, 23)
     ..f32(_gaugeShape, gaugeNode, GaugeTable.value, 80)
     ..f32(_gaugeShape, gaugeNode, GaugeTable.max, 100)
-    ..bits(_gaugeShape, gaugeNode, GaugeTable.style, NveGaugeStyle.linear)
+    ..bits(_gaugeShape, gaugeNode, GaugeTable.style, NvGaugeStyle.linear)
     ..optBits(_gaugeShape, gaugeNode, GaugeTable.tint, packRgba(16, 185, 129))
     ..primarySlot(gaugeNode, 24)
     ..bits(_imageShape, imageNode, ImageTable.src, 4)
-    ..bits(_imageShape, imageNode, ImageTable.fit, NveImageFit.fill)
+    ..bits(_imageShape, imageNode, ImageTable.fit, NvImageFit.fill)
     ..primarySlot(imageNode, 29)
     ..f32(_progressShape, progressNode, ProgressTable.value, 60)
     ..f32(_progressShape, progressNode, ProgressTable.total, 100)
     ..optBits(_progressShape, progressNode, ProgressTable.tint, packRgba(37, 99, 235))
     ..primarySlot(progressNode, 25)
     ..i64(_dateTextShape, dateNode, DateTextTable.targetEpochS, 1709215509)
-    ..bits(_dateTextShape, dateNode, DateTextTable.mode, NveDateTextMode.date)
+    ..bits(_dateTextShape, dateNode, DateTextTable.mode, NvDateTextMode.date)
     ..bits(typographyShape, dateNode, TypographyTable.color, packRgba(220, 38, 38))
     ..f32(typographyShape, dateNode, TypographyTable.fontSize, 16)
     ..explicit(typographyShape, dateNode, <FieldSpec>[TypographyTable.color, TypographyTable.fontSize])
@@ -121,7 +121,7 @@ NveSceneTree _allComponentsScene() {
     ..primarySlot(chartNode, 27)
     ..bits(visualShape, blurLeft, VisualTable.background, packRgba(255, 0, 0))
     ..bits(visualShape, blurRight, VisualTable.background, packRgba(0, 0, 255))
-    ..bits(_blurShape, blurNode, BlurSurfaceTable.material, NveBlurMaterial.regular)
+    ..bits(_blurShape, blurNode, BlurSurfaceTable.material, NvBlurMaterial.regular)
     ..f32(_blurShape, blurNode, BlurSurfaceTable.intensity, 1.0)
     ..primarySlot(blurNode, 28);
   return b.tree();
@@ -158,7 +158,7 @@ void main() {
     });
 
     final standard = createStandardFlutterScenePainter(nowEpochSeconds: () => 1000);
-    final imagePainter = standard.tablePainters.whereType<NveImageTablePainter>().single;
+    final imagePainter = standard.tablePainters.whereType<NvImageTablePainter>().single;
     var imageDecoded = 0;
     imagePainter.repaint.addListener(() => imageDecoded++);
 
@@ -202,7 +202,7 @@ void main() {
     }
     expect(redGlyphPixels, greaterThan(15), reason: 'date-text painted');
     // 8. Chart (non-bg series0 bars inside 220..320, 110..190)
-    final s0 = NveChartPalette.defaultDark.colorRgba(NveChartColorSlot.series0);
+    final s0 = NvChartPalette.defaultDark.colorRgba(NvChartColorSlot.series0);
     final s0r = s0 & 0xFF, s0g = (s0 >>> 8) & 0xFF, s0b = (s0 >>> 16) & 0xFF;
     var chartSeriesPixels = 0;
     for (var y = 110; y < 190; y++) {
@@ -219,8 +219,8 @@ void main() {
     expect(seam.$1, greaterThan(30), reason: 'blur blended red channel: $seam');
     expect(seam.$3, greaterThan(30), reason: 'blur blended blue channel: $seam');
 
-    // Bare backend NveScenePainter renders none of the 9 module capabilities.
-    final bare = NveScenePainter();
+    // Bare backend NvScenePainter renders none of the 9 module capabilities.
+    final bare = NvScenePainter();
     final emptyPx = await rasterizeWithContext(
       400,
       200,
@@ -241,8 +241,8 @@ void main() {
   test('createStandardFlutterScenePainter asserts when both layerPainters and extraLayerPainters are passed', () {
     expect(
       () => createStandardFlutterScenePainter(
-        layerPainters: <NveTableLayerPainter>[],
-        extraLayerPainters: <NveTableLayerPainter>[NveBlurTableLayerPainter()],
+        layerPainters: <NvTableLayerPainter>[],
+        extraLayerPainters: <NvTableLayerPainter>[NvBlurTableLayerPainter()],
       ),
       throwsAssertionError,
     );
@@ -273,7 +273,7 @@ void main() {
         child: SizedBox(
           width: 300,
           height: 100,
-          child: NveCanvasView(
+          child: NvCanvasView(
             controller: controller,
             tablePainters: standardFlutterTablePainters(),
             layerPainters: standardFlutterLayerPainters(),
@@ -318,7 +318,7 @@ void main() {
   });
 }
 
-final class _PackFakeController extends ChangeNotifier implements NveCanvasController {
+final class _PackFakeController extends ChangeNotifier implements NvCanvasController {
   _PackFakeController(this._scene);
 
   final SceneReader _scene;
@@ -340,9 +340,9 @@ final class _PackFakeController extends ChangeNotifier implements NveCanvasContr
   @override
   String? get defaultFontFamily => null;
   @override
-  NveSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
+  NvSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
   @override
-  T withTree<T>(T Function(NveSceneTree tree) read) => read(NveSceneTree(_scene));
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
   @override
   void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
   @override

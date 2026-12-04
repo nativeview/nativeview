@@ -1,20 +1,20 @@
-//! Per-thread `CountingAlloc` zero-allocation guard for `nve-linking` across
+//! Per-thread `CountingAlloc` zero-allocation guard for `nativeview-linking` across
 //! `ServiceSlots`, Direct C-ABI (`DirectLinkingClient`), and Zero-Waste Wire dispatch.
 
 use std::hint::black_box;
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-use nve_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
-use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
-use nve_linking::{
+use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
+use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+use nativeview_linking::{
     box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 struct NoAllocLinking;
 
@@ -36,14 +36,14 @@ impl LinkingBackend for NoAllocLinking {
 struct GenAdapter(Arc<NoAllocLinking>);
 
 impl GeneratedLinkingBackend for GenAdapter {
-    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
-        self.0.open_url(url).map_err(NveModStatus::from)
+    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
+        self.0.open_url(url).map_err(NvModStatus::from)
     }
-    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
-        self.0.can_open_url(url).map_err(NveModStatus::from)
+    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
+        self.0.can_open_url(url).map_err(NvModStatus::from)
     }
-    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.take_pending_url().map_err(NveModStatus::from)
+    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
+        self.0.take_pending_url().map_err(NvModStatus::from)
     }
 }
 
@@ -91,16 +91,16 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
             let svc = slots.get::<dyn LinkingBackend>().unwrap();
-            assert!(svc.can_open_url(black_box("https://nve.dev/docs")).unwrap());
-            svc.open_url(black_box("https://nve.dev/docs")).unwrap();
+            assert!(svc.can_open_url(black_box("https://nv.dev/docs")).unwrap());
+            svc.open_url(black_box("https://nv.dev/docs")).unwrap();
             assert_eq!(svc.take_pending_url().unwrap(), None);
 
-            assert!(direct.can_open_url(black_box("https://nve.dev/docs")).unwrap());
-            direct.open_url(black_box("https://nve.dev/docs")).unwrap();
+            assert!(direct.can_open_url(black_box("https://nv.dev/docs")).unwrap());
+            direct.open_url(black_box("https://nv.dev/docs")).unwrap();
             assert_eq!(direct.take_pending_url().unwrap(), None);
 
-            assert!(wire.can_open_url(black_box("https://nve.dev/docs")).unwrap());
-            wire.open_url(black_box("https://nve.dev/docs")).unwrap();
+            assert!(wire.can_open_url(black_box("https://nv.dev/docs")).unwrap());
+            wire.open_url(black_box("https://nv.dev/docs")).unwrap();
             assert_eq!(wire.take_pending_url().unwrap(), None);
         }
     });
@@ -112,9 +112,9 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
 #[test]
 fn link_drag_contributor_is_zero_alloc_on_non_link_and_empty_href() {
-    use nve_engine::drag::DragPayloadRegistry;
-    use nve_linking::{register_link_drag_contributor, Link};
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_engine::drag::DragPayloadRegistry;
+    use nativeview_linking::{register_link_drag_contributor, Link};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

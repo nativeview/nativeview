@@ -3,37 +3,37 @@
 //! 2. Unified Environment `TraitKey`s (`SizeClass`, `ColorScheme`, `UiDensity`, `Locale`,
 //!    `StudioAccentTrait`, `StudioCompactModeTrait`, `TraitProvider`, `<TraitScope>`, and
 //!    breakpoint-only `update_viewport` with zero churn on 1px desktop drags),
-//! 3. `nve-host-services` + `nve-clipboard` + `nve-system-env` (`ClipboardClient` Markdown &
+//! 3. `nativeview-host-services` + `nativeview-clipboard` + `nativeview-system-env` (`ClipboardClient` Markdown &
 //!    deep-link copy + `SystemEnvClient` theme & locale sync over both direct zero-serialization
-//!    `MemoryHostServices` fallback (live `NVE_IFACE_HOST = 5` FFI: `studio_host_env_tests`).
+//!    `MemoryHostServices` fallback (live `NV_IFACE_HOST = 5` FFI: `studio_host_env_tests`).
 
-use nve_tables::TestIdExt;
+use nativeview_tables::TestIdExt;
 use std::sync::{Arc, Mutex};
 
 mod common;
 
 use common::{data_attr_in_store, live_node_ids, register_studio_tables};
-use nve_abi::{
-    EventBatchBuf, FrameId, NodeId, NveMapEntry, NvePropsRef, NveValue, SurfaceId, TimestampUs,
+use nativeview_abi::{
+    EventBatchBuf, FrameId, NodeId, NvMapEntry, NvPropsRef, NvValue, SurfaceId, TimestampUs,
     ROOT_NODE_ID,
 };
-use nve_backend_headless::HeadlessBackend;
-use nve_clipboard::{ClipboardBackend, MemoryClipboard};
-use nve_tables::tables::DebugId;
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{ReactiveTraitStore, TraitProvider, TraitScope};
-use nve_engine::{NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_host_services::ServiceSlots;
-use nve_interop::traits::{ColorScheme, Locale, SizeClass, TraitStore, UiDensity};
-use nve_router::Routable;
-use nve_studio_workspace::theme::LayoutMetrics;
-use nve_studio_workspace::{
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_tables::tables::DebugId;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::traits::{ReactiveTraitStore, TraitProvider, TraitScope};
+use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_host_services::ServiceSlots;
+use nativeview_interop::traits::{ColorScheme, Locale, SizeClass, TraitStore, UiDensity};
+use nativeview_router::Routable;
+use nativeview_studio_workspace::theme::LayoutMetrics;
+use nativeview_studio_workspace::{
     AccentTheme, ActiveView, DensityMode, StudioAccentTrait, StudioCompactModeTrait,
     StudioHostServices, StudioRoute, StudioTraitPreviewChip, StudioWorkspaceModule, WorkspaceState,
     create_surface_with_services, resolve_studio_layout, studio_accent_override,
 };
-use nve_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
 
 struct StudioHarness {
     surface: DioxusSurface,
@@ -194,7 +194,7 @@ fn typed_studio_route_deep_links_and_back_forward_navigation_sync() {
             Some(parsed.clone())
         );
 
-        let universal = format!("https://studio.nve.dev{path}");
+        let universal = format!("https://studio.nv.dev{path}");
         assert_eq!(StudioRoute::parse_deep_link(&universal), Some(parsed));
     }
 
@@ -311,17 +311,17 @@ fn typed_studio_route_deep_links_and_back_forward_navigation_sync() {
     // 4. Deep-link navigation via `StudioWorkspaceModule` direct props.
     let mut module = common::headless_module(SurfaceId::ROOT);
     let _ = module.render(FrameId(1));
-    let entries = [NveMapEntry::new("route", NveValue::from_str("aether://studio/doc/2"))];
+    let entries = [NvMapEntry::new("route", NvValue::from_str("aether://studio/doc/2"))];
     // SAFETY: `entries` outlives the synchronous `set_props` call.
-    assert!(module.set_props(unsafe { NvePropsRef::from_slice(&entries) }));
+    assert!(module.set_props(unsafe { NvPropsRef::from_slice(&entries) }));
     let snap = module.state_snapshot();
     assert_eq!(snap.current.active_view, ActiveView::Docs);
     assert_eq!(snap.current.active_doc_id, 2);
     assert_eq!(snap.current_route(), &StudioRoute::Doc { id: 2 });
 
-    let stream_entries = [NveMapEntry::new("route", NveValue::from_str("/stream"))];
+    let stream_entries = [NvMapEntry::new("route", NvValue::from_str("/stream"))];
     // SAFETY: `stream_entries` outlives the synchronous `set_props` call.
-    assert!(module.set_props(unsafe { NvePropsRef::from_slice(&stream_entries) }));
+    assert!(module.set_props(unsafe { NvPropsRef::from_slice(&stream_entries) }));
     let snap2 = module.state_snapshot();
     assert_eq!(snap2.current.active_view, ActiveView::Stream100k);
     assert_eq!(snap2.current_route(), &StudioRoute::Stream);
@@ -406,9 +406,9 @@ fn breakpoint_only_size_class_collapse_and_zero_churn_on_1px_desktop_drags() {
             scale_factor: 1.0,
         },
     );
-    let mut rep = StoreWireReplica::new(host, nve_tables::tables::core_realization_order());
-    rep.submit_nve2_frame(&first_frame).expect("frame 1");
-    rep.submit_nve2_frame(&frame).expect("frame 2");
+    let mut rep = StoreWireReplica::new(host, nativeview_tables::tables::core_realization_order());
+    rep.submit_nv02_frame(&first_frame).expect("frame 1");
+    rep.submit_nv02_frame(&frame).expect("frame 2");
     let root_id = rep.store().find_by_test_id("workspace-root").expect("workspace-root");
     assert_eq!(
         data_attr_in_store(rep.store(), root_id, "size-class").as_deref(),
@@ -444,7 +444,7 @@ fn custom_trait_key_and_trait_scope_override_isolation() {
             TraitProvider {
                 store,
                 view {
-                    nve_style: TypedStyle::col()
+                    nv_style: TypedStyle::col()
                         .width_pct(100.0)
                         .height_pct(100.0)
                         .gap(6.0)

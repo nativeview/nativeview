@@ -4,14 +4,14 @@
 use std::collections::BTreeMap;
 
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::hash::HashSet;
-use nve_engine::{StateFile, StateSaveOutcome};
+use nativeview_abi::hash::HashSet;
+use nativeview_engine::{StateFile, StateSaveOutcome};
 
 use super::codec::{SignalArchive, SignalTableSnapshot};
 use super::handle::{SignalRegistrationId, SignalSlotId};
 use super::signal_codec::SignalCodec;
 use super::{reconcile_signal_entry, signal_slot_id, SignalArchiveError, SignalValue};
-use nve_interop::reconcile::DivergenceKind;
+use nativeview_interop::reconcile::DivergenceKind;
 
 /// Summary returned by [`SignalRegistry::hydrate_from_table`] describing exact schema-evolution
 /// behavior on cold start.
@@ -256,7 +256,7 @@ impl SignalRegistry {
         snap
     }
 
-    /// Encodes a full `NVE_SIG1` snapshot of all registered signals for [`StateFile`].
+    /// Encodes a full `NV_SIG1` snapshot of all registered signals for [`StateFile`].
     pub fn encode_full(&self) -> Result<Vec<u8>, SignalArchiveError> {
         self.capture().encode()
     }
@@ -283,7 +283,7 @@ impl SignalRegistry {
         snap
     }
 
-    /// Encodes a full `NVE_SIG1` snapshot including any unconsumed pre-mount `pending_hydration`
+    /// Encodes a full `NV_SIG1` snapshot including any unconsumed pre-mount `pending_hydration`
     /// slots (used by [`crate::DioxusSurface::snapshot_signals`]).
     pub fn encode_full_including_pending(&self) -> Result<Vec<u8>, SignalArchiveError> {
         self.capture_including_pending().encode()
@@ -431,7 +431,7 @@ impl SignalRegistry {
         report
     }
 
-    /// Decodes a full `NVE_SIG1` byte slice and hydrates matching registered signals.
+    /// Decodes a full `NV_SIG1` byte slice and hydrates matching registered signals.
     pub fn hydrate_from_bytes(
         &mut self,
         bytes: &[u8],

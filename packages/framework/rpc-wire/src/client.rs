@@ -1,7 +1,7 @@
-//! Multiplexed [`WireTransport`] implementing [`nve_rpc::Transport`] over `nve-wire`.
+//! Multiplexed [`WireTransport`] implementing [`nativeview_rpc::Transport`] over `nativeview-wire`.
 //!
-//! Attachable to an existing [`nve_wire::ReconnectingWireClient`] (sharing one connection alongside
-//! `NVE2` UI frames on dedicated stream 1) or standalone via [`WireTransport::connect`].
+//! Attachable to an existing [`nativeview_wire::ReconnectingWireClient`] (sharing one connection alongside
+//! `NV02` UI frames on dedicated stream 1) or standalone via [`WireTransport::connect`].
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -9,15 +9,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use nve_rpc::{
+use nativeview_rpc::{
     validate_bearer_token, BoxFuture, RawCall, RawReply, Transport, TransportError,
 };
-use nve_wire::{
-    NveWireClient, NveWireClientConfig, ReconnectConfig, ReconnectingWireClient, RpcLane,
+use nativeview_wire::{
+    NvWireClient, NvWireClientConfig, ReconnectConfig, ReconnectingWireClient, RpcLane,
     RpcLaneEvent, RpcLaneSender,
 };
-use nve_wire_core::{
-    NveWireChannel, NveWireKind, NveWireUri, DEFAULT_MAX_WIRE_FRAME_BYTES,
+use nativeview_wire_core::{
+    NvWireChannel, NvWireKind, NvWireUri, DEFAULT_MAX_WIRE_FRAME_BYTES,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -154,7 +154,7 @@ impl MuxState {
 
 enum OwnedClient {
     None,
-    Standalone(NveWireClient),
+    Standalone(NvWireClient),
     Reconnecting(ReconnectingWireClient),
 }
 
@@ -192,7 +192,7 @@ impl Drop for WireTransportInner {
     }
 }
 
-/// Cloneable multiplexed binary RPC [`Transport`] over `nve-wire`.
+/// Cloneable multiplexed binary RPC [`Transport`] over `nativeview-wire`.
 #[derive(Clone)]
 pub struct WireTransport {
     inner: Arc<WireTransportInner>,
@@ -200,7 +200,7 @@ pub struct WireTransport {
 
 impl WireTransport {
     /// Attaches to an existing [`ReconnectingWireClient`] so RPC calls and `PushOp::Invalidate`
-    /// traffic share the same QUIC/WebTransport/WSS connection alongside `NVE2` UI frames.
+    /// traffic share the same QUIC/WebTransport/WSS connection alongside `NV02` UI frames.
     pub fn attach(
         wire: &ReconnectingWireClient,
         config: WireTransportConfig,
@@ -211,32 +211,32 @@ impl WireTransport {
         Ok(Self::from_lane(lane, config, OwnedClient::None))
     }
 
-    /// Attaches to a standalone [`NveWireClient`] (caller keeps ownership of `wire`).
+    /// Attaches to a standalone [`NvWireClient`] (caller keeps ownership of `wire`).
     pub fn from_wire_client(
-        wire: &NveWireClient,
+        wire: &NvWireClient,
         config: WireTransportConfig,
     ) -> Result<Self, WireRpcError> {
         let lane = wire
             .take_rpc_lane()
-            .ok_or(WireRpcError::LaneAlreadyTaken("NveWireClient RPC lane"))?;
+            .ok_or(WireRpcError::LaneAlreadyTaken("NvWireClient RPC lane"))?;
         Ok(Self::from_lane(lane, config, OwnedClient::None))
     }
 
-    /// Wraps and owns a connected standalone [`NveWireClient`].
+    /// Wraps and owns a connected standalone [`NvWireClient`].
     pub fn from_owned_wire_client(
-        wire: NveWireClient,
+        wire: NvWireClient,
         config: WireTransportConfig,
     ) -> Result<Self, WireRpcError> {
         let lane = wire
             .take_rpc_lane()
-            .ok_or(WireRpcError::LaneAlreadyTaken("NveWireClient RPC lane"))?;
+            .ok_or(WireRpcError::LaneAlreadyTaken("NvWireClient RPC lane"))?;
         Ok(Self::from_lane(lane, config, OwnedClient::Standalone(wire)))
     }
 
     /// Standalone constructor: connects a dedicated [`ReconnectingWireClient`] and attaches to it.
     pub fn connect(
-        uri: NveWireUri,
-        wire_cfg: NveWireClientConfig,
+        uri: NvWireUri,
+        wire_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         rpc_cfg: WireTransportConfig,
     ) -> Result<Self, WireRpcError> {
@@ -522,7 +522,7 @@ async fn run_client_dispatch(
                 }
             }
             RpcLaneEvent::Frame(frame) => {
-                if frame.channel == NveWireChannel::Rpc || frame.kind == NveWireKind::Rpc {
+                if frame.channel == NvWireChannel::Rpc || frame.kind == NvWireKind::Rpc {
                     let payload = Bytes::from(frame.payload);
                     match RpcReplyView::decode(&payload, max_reply_body_bytes) {
                         Ok(view) => {
@@ -568,7 +568,7 @@ async fn run_client_dispatch(
                             }
                         }
                     }
-                } else if frame.channel == NveWireChannel::Push || frame.kind == NveWireKind::Push {
+                } else if frame.channel == NvWireChannel::Push || frame.kind == NvWireKind::Push {
                     let mailbox = inner
                         .state
                         .lock()

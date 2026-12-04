@@ -1,4 +1,4 @@
-//! Deep end-to-end integration tests rendering all 15 `nve-ui` components through real
+//! Deep end-to-end integration tests rendering all 15 `nativeview-ui` components through real
 //! `DioxusSurface` + `HeadlessBackend`, verifying layout bounds, theme switching, explicit
 //! style resets, interactive events, ARIA attributes, focus trapping, roving focus, toasts,
 //! and 100,000-row virtualized list slicing.
@@ -8,10 +8,10 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::UiHarness;
-use nve_dioxus::prelude::*;
-use nve_interop::{ColorScheme, ContrastLevel, ThemeContext};
-use nve_ui::prelude::*;
-use nve_ui::{Orientation, UiDensity};
+use nativeview_dioxus::prelude::*;
+use nativeview_interop::{ColorScheme, ContrastLevel, ThemeContext};
+use nativeview_ui::prelude::*;
+use nativeview_ui::{Orientation, UiDensity};
 
 fn island_theme() -> Theme {
     Theme::from_theme_context(
@@ -123,7 +123,7 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     assert_eq!(h.raw_str(btn, "tabIndex"), Some("-1"));
     assert!((h.opacity(btn) - 0.5).abs() < 1e-3);
 
-    let mut blocked_batch = nve_abi::EventBatchBuf::new();
+    let mut blocked_batch = nativeview_abi::EventBatchBuf::new();
     h.push_press(&mut blocked_batch, "primary-btn");
     h.push_keydown(&mut blocked_batch, "primary-btn", "Enter", false);
     h.push_keydown(&mut blocked_batch, "primary-btn", " ", false);
@@ -138,11 +138,11 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     assert!((h.opacity(btn) - 1.0).abs() < 1e-3);
 
     // Declarative pseudo-states & cursor replace legacy focus-signal hacks.
-    assert_eq!(h.cursor(btn), Some(nve_tables::interaction::CursorKind::Pointer));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::HOVER));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::ACTIVE));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::FOCUS_VISIBLE));
-    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::DISABLED));
+    assert_eq!(h.cursor(btn), Some(nativeview_tables::interaction::CursorKind::Pointer));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::HOVER));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::ACTIVE));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE));
+    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::DISABLED));
     assert_eq!(h.border_width(btn), 1.0);
 
     // Press, Enter, Space, and IconButton Enter activation.
@@ -154,7 +154,7 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
 
     // Loading blocks activation and sets opacity=0.5; clearing resets opacity=1.0.
     h.press("toggle-loading");
-    let mut loading_batch = nve_abi::EventBatchBuf::new();
+    let mut loading_batch = nativeview_abi::EventBatchBuf::new();
     h.push_press(&mut loading_batch, "primary-btn");
     assert!(!h.dispatch_events(loading_batch.as_validated()));
     assert_eq!(h.text_of("press-count"), "13");
@@ -235,11 +235,11 @@ fn form_controls_aria_events_and_style_resets() {
 
     assert_eq!(h.raw_str(h.find("email-label"), "id"), Some("email-label"));
     assert_eq!(h.raw_str(h.find("email-helper"), "id"), Some("email-helper"));
-    assert_eq!(h.cursor(inp), Some(nve_tables::interaction::CursorKind::Text));
-    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::HOVER));
-    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::FOCUS));
-    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::FOCUS_VISIBLE));
-    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::DISABLED));
+    assert_eq!(h.cursor(inp), Some(nativeview_tables::interaction::CursorKind::Text));
+    assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::HOVER));
+    assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::FOCUS));
+    assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE));
+    assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::DISABLED));
     assert_eq!(h.border_width(inp), 1.0);
 
     h.press("toggle-err");
@@ -249,11 +249,11 @@ fn form_controls_aria_events_and_style_resets() {
     assert_eq!(h.raw_str(inp, "ariaDescribedBy"), Some("email-helper"));
     assert_eq!(h.border_width(inp), 1.0);
 
-    h.text_change("email-input", "ada@nve.dev");
-    assert_eq!(h.text_of("form-state"), "ada@nve.dev|false|false");
+    h.text_change("email-input", "ada@nv.dev");
+    assert_eq!(h.text_of("form-state"), "ada@nv.dev|false|false");
     h.press("toggle-ro");
     h.text_change("email-input", "blocked");
-    assert_eq!(h.text_of("form-state"), "ada@nve.dev|false|false");
+    assert_eq!(h.text_of("form-state"), "ada@nv.dev|false|false");
 
     let cb = h.find("terms-cb");
     assert_eq!(h.raw_str(cb, "accessibilityRole"), Some("checkbox"));
@@ -273,7 +273,7 @@ fn form_controls_aria_events_and_style_resets() {
 
     h.press("toggle-sw-dis");
     assert!((h.opacity(sw) - 0.5).abs() < 1e-3);
-    let mut sw_batch = nve_abi::EventBatchBuf::new();
+    let mut sw_batch = nativeview_abi::EventBatchBuf::new();
     h.push_press(&mut sw_batch, "alerts-sw");
     assert!(!h.dispatch_events(sw_batch.as_validated()));
     assert_eq!(h.raw_str(sw, "ariaChecked"), Some("false"));
@@ -325,7 +325,7 @@ fn NavigationAndOverlaysApp() -> Element {
                         Tooltip {
                             test_id: "help-tip",
                             content: "Helpful hint",
-                            trigger: nve_ui::TooltipTrigger::Wrapper,
+                            trigger: nativeview_ui::TooltipTrigger::Wrapper,
                             text { "Hover me" }
                         }
                         DropdownMenu {
@@ -444,12 +444,12 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
     assert_eq!(
         h.overlay_row(dlg_open),
         Some((
-            nve_tables::tables::OverlayLayer::Modal,
+            nativeview_tables::tables::OverlayLayer::Modal,
             String::new(),
-            nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
-                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
+            nativeview_tables::tables::OverlayFlags::OPEN
+                | nativeview_tables::tables::OverlayFlags::BACKDROP_SCRIM
+                | nativeview_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     assert_eq!(h.raw_str(h.find("confirm-dlg-title"), "id"), Some("confirm-dlg-title"));
@@ -568,13 +568,13 @@ fn WrappedVerticalSeparatorApp() -> Element {
     rsx! {
         view {
             test_id: "wrap-row",
-            nve_style: TypedStyle::row()
+            nv_style: TypedStyle::row()
                 .width_px(100.0)
                 .flex_wrap(FlexWrap::Wrap)
                 .align(FlexAlign::Center),
-            view { nve_style: TypedStyle::new().width_px(80.0).height_px(40.0) }
+            view { nv_style: TypedStyle::new().width_px(80.0).height_px(40.0) }
             Separator { test_id: "sep-v", orientation: Orientation::Vertical }
-            view { nve_style: TypedStyle::new().width_px(80.0).height_px(20.0) }
+            view { nv_style: TypedStyle::new().width_px(80.0).height_px(20.0) }
         }
     }
 }

@@ -1,15 +1,15 @@
-//! Normalized, query/anchor-safe documentation route type implementing `nve_router::Routable`.
+//! Normalized, query/anchor-safe documentation route type implementing `nativeview_router::Routable`.
 
 use std::fmt;
 
-use nve_mdx::normalize_route;
-use nve_router::{QueryParams, Routable};
+use nativeview_mdx::normalize_route;
+use nativeview_router::{QueryParams, Routable};
 
 use crate::config::normalize_base_path;
 
 /// Canonical documentation page route (e.g. `"/"`, `"/getting-started/quickstart"`).
 ///
-/// Paths are normalized via [`nve_mdx::normalize_route`], stripping query parameters,
+/// Paths are normalized via [`nativeview_mdx::normalize_route`], stripping query parameters,
 /// `#fragment` anchors, and trailing slashes while guaranteeing a leading `'/'`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocsRoute(pub String);

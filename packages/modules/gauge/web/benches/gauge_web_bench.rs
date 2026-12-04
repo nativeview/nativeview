@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-gauge-web`: `GaugeWebSystem` SSR emission across mixed
+//! Criterion micro-benchmarks for `nativeview-gauge-web`: `GaugeWebSystem` SSR emission across mixed
 //! linear and circular gauges.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_gauge::{Gauge, GaugeStyle};
-    use nve_gauge_web::GaugeWebSystem;
-    use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+    use nativeview_backend_web::WebBackend;
+    use nativeview_gauge::{Gauge, GaugeStyle};
+    use nativeview_gauge_web::GaugeWebSystem;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_gauge_web_ssr(c: &mut Criterion) {
         let mut store = NodeStore::new();

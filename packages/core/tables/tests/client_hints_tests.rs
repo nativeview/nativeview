@@ -1,10 +1,10 @@
 //! Comprehensive unit & adversarial tests for MDN `Sec-CH-*` Client Hints parsing
-//! (`nve_tables::client_hints` and `nve_tables::media` re-exports).
+//! (`nativeview_tables::client_hints` and `nativeview_tables::media` re-exports).
 
-use nve_tables::client_hints::{
+use nativeview_tables::client_hints::{
     ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
-use nve_tables::media::{
+use nativeview_tables::media::{
     ClientHintsSnapshot as MediaClientHintsSnapshot, MediaEnv,
     SSR_ACCEPT_CH_HEADER as MEDIA_ACCEPT_CH, SSR_CRITICAL_CH_HEADER as MEDIA_CRITICAL_CH,
     SSR_VARY_HEADER as MEDIA_VARY,

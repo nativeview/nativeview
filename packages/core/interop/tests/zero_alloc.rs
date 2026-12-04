@@ -1,16 +1,16 @@
-//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nve-interop`.
+//! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nativeview-interop`.
 
 use std::hint::black_box;
 
-use nve_abi::{SurfaceId, TimestampUs};
-use nve_interop::{
+use nativeview_abi::{SurfaceId, TimestampUs};
+use nativeview_interop::{
     EnvironmentOverrides, FrameworkKind, GestureCapabilities, InteropError, InteropRuntime,
     PointerPhase, PointerSample, SurfaceDescriptor, SurfaceEnvironment, SurfaceOrchestrator,
     ThemeContext,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_steady_state() {
@@ -23,7 +23,7 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
     let mut parent = root;
     for depth in 1..8 {
         let child = runtime
-            .register_child(parent, FrameworkKind::Nve, format!("Child{depth}"))
+            .register_child(parent, FrameworkKind::Nv, format!("Child{depth}"))
             .unwrap();
         ids.push(child);
         parent = child;
@@ -31,7 +31,7 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
     let leaf = *ids.last().unwrap();
 
     for (i, &sid) in ids.iter().enumerate() {
-        let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nve);
+        let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
         if i > 2 {
             caps.scroll_edges.at_bottom = true;
         }
@@ -169,17 +169,17 @@ fn inline_ancestor_cap_boundary_zero_alloc_at_32_and_heap_fallback_above_32() {
         .unwrap();
     runtime
         .gestures
-        .set_capabilities(root, GestureCapabilities::vertical_scroll(FrameworkKind::Nve));
+        .set_capabilities(root, GestureCapabilities::vertical_scroll(FrameworkKind::Nv));
 
     let mut cur = root;
     let mut at_cap = root;
     for depth in 1..(cap + 3) {
         cur = runtime
-            .register_child(cur, FrameworkKind::Nve, format!("D{depth}"))
+            .register_child(cur, FrameworkKind::Nv, format!("D{depth}"))
             .unwrap();
         runtime
             .gestures
-            .set_capabilities(cur, GestureCapabilities::vertical_scroll(FrameworkKind::Nve));
+            .set_capabilities(cur, GestureCapabilities::vertical_scroll(FrameworkKind::Nv));
         if depth == cap - 1 {
             at_cap = cur;
         }
@@ -343,11 +343,11 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
         ..Default::default()
     };
     let root = orch
-        .register_root(FrameworkKind::Nve, "root", root_env.clone())
+        .register_root(FrameworkKind::Nv, "root", root_env.clone())
         .unwrap();
     let ov_child = orch
         .register_surface(
-            SurfaceDescriptor::new(FrameworkKind::Nve, "ov_child")
+            SurfaceDescriptor::new(FrameworkKind::Nv, "ov_child")
                 .with_parent(root)
                 .with_overrides(EnvironmentOverrides {
                     theme: Some(rich_theme.clone()),
@@ -358,7 +358,7 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
         )
         .unwrap();
     let _grandchild = orch
-        .register_child(ov_child, FrameworkKind::Nve, "gc")
+        .register_child(ov_child, FrameworkKind::Nv, "gc")
         .unwrap();
     let ov_child_env = orch.get(ov_child).unwrap().environment.clone();
 
@@ -411,7 +411,7 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
     //    children so pruned override-child + rich BTreeMap theme + grandchild do 0 extra allocations.
     let mut solo = SurfaceOrchestrator::new();
     let solo_root = solo
-        .register_root(FrameworkKind::Nve, "solo", root_env)
+        .register_root(FrameworkKind::Nv, "solo", root_env)
         .unwrap();
     let _ = solo.set_scale_factor(solo_root, 1.5).unwrap();
     let _ = solo.set_scale_factor(solo_root, 1.0).unwrap();
@@ -432,7 +432,7 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
 #[cfg(feature = "crdt")]
 #[test]
 fn rga_list_warm_reads_zero_alloc() {
-    use nve_interop::crdt::{OpId, PeerId, RgaList};
+    use nativeview_interop::crdt::{OpId, PeerId, RgaList};
 
     let mut list = RgaList::<u32>::new();
     for seq in 1..=256u64 {

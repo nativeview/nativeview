@@ -2,10 +2,10 @@
 //! [`crate::DateRangePicker`].
 
 use dioxus_core::EventHandler;
-use nve_abi::{FlexAlign, FlexJustify};
-use nve_dioxus::prelude::*;
-use nve_i18n::{CalendarDate, NameWidth};
-use nve_tables::tables::OverlayLayer;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_dioxus::prelude::*;
+use nativeview_i18n::{CalendarDate, NameWidth};
+use nativeview_tables::tables::OverlayLayer;
 
 use crate::components::date_picker_grid::CalendarMonthGrid;
 use crate::components::html_tables::OverlaySpec;
@@ -194,8 +194,8 @@ pub(crate) fn render_calendar_dialog(
                     key: "{idx}",
                     test_id: "{tid}",
                     accessibility_role: "columnheader",
-                    nve_style: weekday_cell_style.clone(),
-                    text { nve_style: weekday_text_style.clone(), "{lbl}" }
+                    nv_style: weekday_cell_style.clone(),
+                    text { nv_style: weekday_text_style.clone(), "{lbl}" }
                 }
             }
         })
@@ -291,8 +291,8 @@ pub(crate) fn render_calendar_dialog(
                             aria_disabled: "{aria_dis}",
                             disabled: cell_disabled,
                             tab_index: if cell.is_focused && !cell_disabled { 0 } else { -1 },
-                            nve_table: cell_data,
-                            nve_style: cell_style,
+                            nv_table: cell_data,
+                            nv_style: cell_style,
                             onpointerenter: move |_| {
                                 if !cell_disabled && let Some(handler) = on_hover_date {
                                     handler.call(cell_date);
@@ -303,7 +303,7 @@ pub(crate) fn render_calendar_dialog(
                                     on_select.call(cell_date);
                                 }
                             },
-                            text { nve_style: cell_text_style, "{day_num}" }
+                            text { nv_style: cell_text_style, "{day_num}" }
                         }
                     }
                 })
@@ -314,7 +314,7 @@ pub(crate) fn render_calendar_dialog(
                     key: "{week_idx}",
                     test_id: "{week_tid}",
                     accessibility_role: "row",
-                    nve_style: row_style.clone(),
+                    nv_style: row_style.clone(),
                     {rendered_cells.into_iter()}
                 }
             }
@@ -355,29 +355,29 @@ pub(crate) fn render_calendar_dialog(
             accessibility_role: "dialog",
             aria_labelledby: "{month_label_id}",
             tab_index: -1,
-            nve_table: cal_table,
-            nve_style: dialog_style,
+            nv_table: cal_table,
+            nv_style: dialog_style,
             onclose: move |_: CustomEvent| {
                 on_close.call(());
             },
             view {
                 test_id: format!("{base_id}-header"),
-                nve_style: header_style,
+                nv_style: header_style,
                 pressable {
                     test_id: format!("{base_id}-prev-month"),
                     accessibility_role: "button",
                     accessibility_label: "Previous month",
                     disabled: disabled,
                     tab_index: if disabled { -1 } else { 0 },
-                    nve_style: nav_btn_style.clone(),
+                    nv_style: nav_btn_style.clone(),
                     onpress: move |_| if !disabled { on_prev.call(()); },
-                    text { nve_style: nav_text_style.clone(), "<" }
+                    text { nv_style: nav_text_style.clone(), "<" }
                 }
                 text {
                     id: "{month_label_id}",
                     test_id: "{month_label_id}",
                     aria_live: "polite",
-                    nve_style: title_style,
+                    nv_style: title_style,
                     "{month_title}"
                 }
                 pressable {
@@ -386,9 +386,9 @@ pub(crate) fn render_calendar_dialog(
                     accessibility_label: "Next month",
                     disabled: disabled,
                     tab_index: if disabled { -1 } else { 0 },
-                    nve_style: nav_btn_style,
+                    nv_style: nav_btn_style,
                     onpress: move |_| if !disabled { on_next.call(()); },
-                    text { nve_style: nav_text_style, ">" }
+                    text { nv_style: nav_text_style, ">" }
                 }
             }
             view {
@@ -397,7 +397,7 @@ pub(crate) fn render_calendar_dialog(
                 accessibility_role: "grid",
                 aria_labelledby: "{month_label_id}",
                 tab_index: 0,
-                nve_style: grid_style,
+                nv_style: grid_style,
                 onpointerleave: move |_| {
                     if let Some(handler) = on_leave_grid {
                         handler.call(());
@@ -411,7 +411,7 @@ pub(crate) fn render_calendar_dialog(
                 view {
                     test_id: format!("{base_id}-weekdays"),
                     accessibility_role: "row",
-                    nve_style: row_style,
+                    nv_style: row_style,
                     {rendered_weekdays.into_iter()}
                 }
                 {rendered_weeks.into_iter()}

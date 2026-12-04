@@ -1,6 +1,6 @@
-// `nve.svg` C++ driver: replays the shared fixture onto a recording path backend and checks the
+// `nv.svg` C++ driver: replays the shared fixture onto a recording path backend and checks the
 // exact native call stream (curves, fill rules, strokes, tint, unpainted/empty shapes), the
-// `view_box_transform` parity with `nve_svg::view_box_transform`, and that every
+// `view_box_transform` parity with `nativeview_svg::view_box_transform`, and that every
 // hostile payload is rejected before a single backend call.
 #include <array>
 #include <cmath>
@@ -10,8 +10,8 @@
 #include <string>
 #include <vector>
 
-#include <nve/svg/svg.hpp>
-#include <nve_svg_native_fixture.hpp>
+#include <nv/svg/svg.hpp>
+#include <nv_svg_native_fixture.hpp>
 
 namespace {
 
@@ -24,7 +24,7 @@ int g_failures = 0;
     }                                                                             \
   } while (0)
 
-using namespace nve::svg;
+using namespace nv::svg;
 
 struct Recorder {
   std::string log;
@@ -80,7 +80,7 @@ void test_fixture_call_stream() {
   CHECK(tinted.paints[5].fill->to_u32() == r.paints[5].fill->to_u32() && tinted.paints[5].stroke->to_u32() == tint);
 }
 
-/// `resolve_paint` is `nve_svg::Paint::resolve`, exact at both ends of the opacity product.
+/// `resolve_paint` is `nativeview_svg::Paint::resolve`, exact at both ends of the opacity product.
 void test_resolve_paint_rounding() {
   const auto with_alpha = [](uint8_t a) { return SvgColor::from_u32(uint32_t{a} << 24u); };
   for (const auto& [tint_a, alpha, want] : {std::array<uint32_t, 3>{204u, 153u, 122u}, {255u, 153u, 153u},
@@ -134,7 +134,7 @@ void test_view_box_transform_parity() {
   h.view_box_y = -4.0f;
   h.view_box_width = 20.0f;
   h.view_box_height = 10.0f;
-  // Values from `nve_svg::view_box_transform((10, -4, 20, 10), 0, 0, w, h)`.
+  // Values from `nativeview_svg::view_box_transform((10, -4, 20, 10), 0, 0, w, h)`.
   const std::optional<Transform> wide = view_box_transform(h, 100.0f, 30.0f);
   CHECK(wide && same(wide->scale, 3.0f) && same(wide->tx, -10.0f) && same(wide->ty, 12.0f));
   const std::optional<Transform> tall = view_box_transform(h, 40.0f, 400.0f);
@@ -213,23 +213,23 @@ void test_fixture_expectations_parse() {
 }
 
 void test_svg_table_decodes_mirror_directional() {
-  std::array<NveNodeRow, 2> rows{};
-  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  std::array<NvNodeRow, 2> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
-  std::array<NveLayoutRect, 2> rects{};
+  std::array<NvLayoutRect, 2> rects{};
 
-  // `nve.svg` sparse row: picture=7, tint=Some(0xFF112233), mirror_directional=true.
+  // `nv.svg` sparse row: picture=7, tint=Some(0xFF112233), mirror_directional=true.
   std::array<uint32_t, 3> words{7u, 0x3u, 0xFF112233u};
-  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, 1> owners{nv::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
-  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
   page[1] = 1u;
 
-  NveTableView tbl{};
-  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_SVG_KEY & 0xFFFFFFFFULL);
-  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_SVG_KEY >> 32u);
+  NvTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NV_TABLE_SVG_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NV_TABLE_SVG_KEY >> 32u);
   tbl.slot = 0u;
-  tbl.words = NVE_TABLE_SVG_WORDS;
+  tbl.words = NV_TABLE_SVG_WORDS;
   tbl.row_count = 1u;
   tbl.rows = words.data();
   tbl.owners = owners.data();
@@ -238,20 +238,20 @@ void test_svg_table_decodes_mirror_directional() {
   tbl.row_index_pages = page.data();
   tbl.row_index_page_count = 1u;
 
-  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
-  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 5> facts{{
-      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
-      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
-      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
-      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
   }};
 
-  NveSceneView view{};
-  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
   view.frame_id = 1u;
   view.scene_epoch = 1u;
   view.node_capacity = 2u;
@@ -262,7 +262,7 @@ void test_svg_table_decodes_mirror_directional() {
   view.fact_count = static_cast<uint32_t>(facts.size());
   view.facts = facts.data();
 
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  const std::optional<nv::host::SceneReader> scene = nv::host::SceneReader::open(&view);
   CHECK(scene.has_value());
   if (!scene) return;
   SvgTable table;
@@ -289,6 +289,6 @@ int main() {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
   }
-  std::puts("nve_svg_picture: ok");
+  std::puts("nv_svg_picture: ok");
   return 0;
 }

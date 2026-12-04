@@ -1,4 +1,4 @@
-//! Criterion benchmarks for `nve-layout-yoga` (runs live Yoga C++20 layout when built with
+//! Criterion benchmarks for `nativeview-layout-yoga` (runs live Yoga C++20 layout when built with
 //! `RN_REACT_COMMON_DIR`, otherwise falls back to benchmarking the equivalent `TaffyStoreLayout`
 //! baseline over the same 128-node `NodeStore` flexbox tree).
 
@@ -10,11 +10,11 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_tables::tables::{Layout, TextContent};
-    use nve_engine::Viewport;
-    use nve_layout::{StoreLayoutEngine, TaffyStoreLayout};
-    use nve_layout_yoga::YogaLayoutEngine;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Layout, TextContent};
+    use nativeview_engine::Viewport;
+    use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
+    use nativeview_layout_yoga::YogaLayoutEngine;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
     fn build_flex_store(count: usize) -> (NodeStore, ChangeSet, Vec<NodeId>) {
         let mut store = NodeStore::new();

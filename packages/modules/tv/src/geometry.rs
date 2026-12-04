@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use nve_store::NodeId;
+use nativeview_store::NodeId;
 
 use crate::action::FocusDirection;
 

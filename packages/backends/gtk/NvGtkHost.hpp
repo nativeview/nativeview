@@ -1,0 +1,377 @@
+#pragma once
+
+#include <cairo.h>
+#include <gtk/gtk.h>
+
+#include "NvGtkComponent.hpp"
+
+#include <nv/host/core_resources.hpp>
+#include <nv/host/host_session.hpp>
+#include <nv/host/retained_tree.hpp>
+#include <nv/host/glib_helpers.hpp>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <list>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace nv::gtk {
+
+struct GtkNodeView;
+struct GtkScrimSlot;
+enum class WidgetKind : uint32_t;
+
+/// Accessibility semantics applied to one node's widget (from `nv.accessibility`,
+/// `nv.interaction`, node kind, and `GtkNativeViewComponent` plugins).
+struct GtkNodeSemantics {
+  GtkAccessibleRole role = GTK_ACCESSIBLE_ROLE_GENERIC;
+  std::string label;
+  std::string hint;
+  std::string value_text;
+  std::string placeholder;
+  uint8_t level = 0u;
+  std::optional<uint8_t> checked;
+  std::optional<uint8_t> selected;
+  std::optional<uint8_t> expanded;
+  std::optional<uint8_t> pressed;
+  float value_now = NAN;
+  float value_min = NAN;
+  float value_max = NAN;
+  bool disabled = false;
+  bool hidden = false;
+  bool secure = false;
+  bool multiline = false;
+  bool read_only = false;
+  bool modal = false;
+  std::optional<uint8_t> live;
+  bool invalid = false;
+  bool busy = false;
+  bool multiselectable = false;
+  std::optional<uint8_t> orientation;
+  std::optional<uint8_t> autocomplete;
+  std::string controls;
+  std::string labelled_by;
+  std::string described_by;
+  std::string active_descendant;
+
+  friend bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept;
+};
+
+struct GtkHostConfig {
+  uint32_t surface_id = 1u;
+  float width = 640.0f;
+  float height = 420.0f;
+  float scale_factor = 1.0f;
+};
+
+/// Native GTK4 host: one `libnv_runtime` surface (`HostSession`) mirrored into retained GTK
+/// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
+/// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, Scroll →
+/// `GtkScrolledWindow`, plus opt-in
+/// `GtkNativeViewComponent` plugins. Scoped CSS for visuals and inherited typography, GTK
+/// accessible roles/properties/states, Pango text measurement fed to layout, press / focus /
+/// scroll / table events, live resize, and hot-reload / paired / app-state lifecycles.
+class NvGtkHost {
+ public:
+  using EventCallback = host::HostSession::EventSink;
+
+  explicit NvGtkHost(GtkHostConfig config = {});
+  ~NvGtkHost();
+  NvGtkHost(const NvGtkHost&) = delete;
+  NvGtkHost& operator=(const NvGtkHost&) = delete;
+
+  // --- App sources --------------------------------------------------------------------------
+  bool attach_interface(NvGetInterfaceFn get_interface);
+  bool load_dylib(std::string_view path, host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);
+  /// Hot-swaps the app `cdylib`, carrying `NvDevApi` state across the reload.
+  bool reload_dylib(std::string_view path, host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);
+  /// Attaches this surface to a shared ref-counted `NvModuleHandle` (`AppModule`).
+  bool attach_shared_module(NvModuleHandle module, std::string_view surface_key = {},
+                            std::span<const uint8_t> props_bytes = {}, host::ModuleError* out_error = nullptr,
+                            std::string* out_message = nullptr);
+  /// Idle hibernation: removes the frame tick callback and drops cached textures.
+  void hibernate() noexcept;
+  /// Resumes the frame tick callback after hibernation.
+  void resume() noexcept;
+  [[nodiscard]] bool is_hibernated() const noexcept { return tick_id_ == 0u; }
+  /// Thin-client mode against an `nv dev` server (`nv://`, `quic://`, `wt://`, `ws(s)://`).
+  bool connect_paired(std::string_view uri, std::string_view token, std::string* out_error = nullptr);
+  void disconnect_paired();
+  [[nodiscard]] bool is_paired() const noexcept;
+  /// Applies one `NV02` frame directly (C++ apps without an `nv_get_interface` module).
+  bool submit_frame(std::span<const uint8_t> nv02);
+
+  // --- Component plugins (zero-overhead 128-slot dispatch) ----------------------------------
+  bool register_paint_component(std::unique_ptr<GtkPaintComponent> component);
+  bool register_native_view_component(std::unique_ptr<GtkNativeViewComponent> component);
+  bool register_component(std::unique_ptr<GtkPaintComponent> component) {
+    return register_paint_component(std::move(component));
+  }
+  bool register_component(std::unique_ptr<GtkNativeViewComponent> component) {
+    return register_native_view_component(std::move(component));
+  }
+  [[nodiscard]] const GtkComponentRegistry& components() const noexcept { return components_; }
+
+  // --- App state & dev loop -----------------------------------------------------------------
+  /// App-state files are the runtime's crash-atomic, checksummed `StateFile`.
+  bool save_state(std::string_view path, uint32_t schema_version);
+  bool restore_state(std::string_view path, uint32_t schema_version);
+  /// Deletes the state file (cold start, `--reset-state`).
+  bool clear_state(std::string_view path);
+  /// ABI v6 zero-unsafe `Frame0File` (`frame0.nv02`) capture and instant boot.
+  bool save_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
+  bool boot_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
+  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
+  bool apply_props(std::span<const NvMapEntry> props);
+  bool apply_hot_patch(std::span<const uint8_t> patch);
+  void set_event_callback(EventCallback callback);
+
+  /// Ticks the runtime and mirrors the scene into widgets; returns the views created/updated.
+  size_t pump();
+
+  // --- Input --------------------------------------------------------------------------------
+  bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
+  bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u);
+  bool dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                    uint32_t flags = 0u, uint32_t key_code = 0u);
+  /// Processes a GDK key press/release (`GtkEventControllerKey` entry point; also callable in tests).
+  bool handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkModifierType state);
+  /// Moves focus to `node_id` (`0` blurs), syncing GTK focus and dispatching Blur/Focus events.
+  bool set_focused_node(uint32_t node_id);
+  void on_widget_focus_change(GtkNodeView& view, bool focused);
+  bool dispatch_focus(uint32_t node_id, bool focused);
+  /// Queues a callback to run immediately after the current `sync_views` pass releases its guard.
+  void defer_post_sync(std::function<void()> fn);
+  /// Lets a `GtkNativeViewComponent` enrich a mounted node's `GtkNodeSemantics` and re-apply a11y.
+  void update_native_semantics(uint32_t node_id, const std::function<void(GtkNodeSemantics&)>& fn);
+  [[nodiscard]] bool is_syncing() const noexcept { return syncing_; }
+  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
+  bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  bool dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,
+                              uint8_t drop_effect, std::span<const std::string> file_paths, std::string_view text = {});
+  bool simulate_external_file_drop(uint32_t node_id, std::span<const std::string> file_paths, float x = 0.0f,
+                                   float y = 0.0f);
+  [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }
+
+  // --- Surface ------------------------------------------------------------------------------
+  void set_surface_size(float width, float height, float scale_factor = 0.0f);
+  void sync_surface_size_from_widget();
+  void attach_window_resize(GtkWindow* window);
+  /// Pango measurement of an attributed paragraph (`NvTextParagraphView`) with per-run font
+  /// family, size, weight, style, letter spacing, and line height, plus paragraph `white-space` and
+  /// `max_lines`; also the runtime's paragraph measurer. `max_width` is INFINITY when
+  /// unconstrained (`0` measures min-content).
+  [[nodiscard]] NvIntrinsicSize measure_paragraph(const NvTextParagraphView& para,
+                                                   float max_width = std::numeric_limits<float>::infinity()) const;
+  /// Pango hit-test of an attributed paragraph at paragraph-local `(x, y)` inside `box_width`;
+  /// returns the hit run's `NodeId`, or `0` on miss / trailing whitespace / `HIDDEN` run.
+  [[nodiscard]] uint32_t hit_test_paragraph(const NvTextParagraphView& para, float box_width, float x, float y) const;
+
+  // --- Introspection ------------------------------------------------------------------------
+  [[nodiscard]] std::optional<GtkNodeSemantics> accessibility_info_for_node_id(uint32_t node_id) const;
+  [[nodiscard]] std::vector<GtkWidget*> accessible_relation_targets(uint32_t node_id,
+                                                                    GtkAccessibleRelation rel) const;
+  [[nodiscard]] GtkWidget* widget_for_node_id(uint32_t node_id) const noexcept;
+  [[nodiscard]] bool has_drop_target_for_node_id(uint32_t node_id) const noexcept;
+  [[nodiscard]] bool is_composing_node(uint32_t node_id) const noexcept;
+  [[nodiscard]] uint32_t focused_node_id() const noexcept { return focused_node_id_; }
+  [[nodiscard]] uint64_t live_announcement_count() const noexcept { return live_announcement_count_; }
+  [[nodiscard]] const std::string& last_live_announcement() const noexcept { return last_live_announcement_; }
+  [[nodiscard]] GtkWidget* root_widget() const noexcept { return root_widget_; }
+  [[nodiscard]] GtkWidget* host_widget() const noexcept { return overlay_wrapper_; }
+  [[nodiscard]] GtkWidget* viewport_widget() const noexcept { return viewport_widget_; }
+  [[nodiscard]] GtkWidget* overlay_layer_widget() const noexcept { return top_layer_fixed_; }
+  [[nodiscard]] bool has_open_modal_overlay() const noexcept { return tree_.top_layer().topmost_modal() != 0u; }
+  [[nodiscard]] size_t top_layer_count() const noexcept { return tree_.top_layer().overlays().size(); }
+  [[nodiscard]] bool is_background_inert() const noexcept { return background_inert_; }
+  /// Color the `index`-th active scrim paints (`nullopt`: none, or an input-blocking scrim without
+  /// `BACKDROP_SCRIM`).
+  [[nodiscard]] std::optional<host::ScrimColor> scrim_color(size_t index) const noexcept;
+  /// Primary pointer DOWN at host-widget `(x, y)` (the capture-phase gesture; also callable in
+  /// tests): light-dismisses per `host::TopLayerPolicy::press_outcome`; `true` when a modal
+  /// swallows the press.
+  bool press_top_layer(float x, float y);
+  [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }
+  [[nodiscard]] uint32_t surface_id() const noexcept { return config_.surface_id; }
+  [[nodiscard]] uint32_t host_instance_id() const noexcept { return host_instance_id_; }
+  [[nodiscard]] bool is_loaded() const noexcept { return session_->has_app(); }
+  /// The runtime's message for the last failed call on this thread.
+  [[nodiscard]] std::string last_error() const { return session_->last_error(); }
+  [[nodiscard]] uint64_t reconcile_update_count() const noexcept { return reconcile_update_count_; }
+  /// Geometry-only `Adapter::move`s (position, size, scroll extents) since creation.
+  [[nodiscard]] uint64_t reconcile_move_count() const noexcept { return reconcile_move_count_; }
+  /// Paints any active `GtkPaintComponent` on `node_id` into `cr` (`width x height`).
+  [[nodiscard]] bool paint_node_to_cairo(uint32_t node_id, cairo_t* cr, double width, double height,
+                                         host::PaintLayer layer = host::PaintLayer::BeforeBorders) const;
+  /// Redraws scheduled for a node's `GtkPaintComponent`s.
+  [[nodiscard]] uint64_t component_redraw_count_for_node_id(uint32_t node_id) const noexcept;
+  /// Invalidates every live time-varying `GtkPaintComponent` node; returns `true` if any remain live.
+  bool tick_live_paint() noexcept;
+  [[nodiscard]] bool has_live_paint_timer() const noexcept { return live_paint_timer_id_ != 0u; }
+  [[nodiscard]] const std::string& active_css() const noexcept { return active_css_; }
+  [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
+
+  /// `RetainedTree` adapter (NvGtkReconciler.cpp).
+  struct Adapter : host::ComponentBatchAdapterBase<Adapter, GtkNodeView*, GtkWidget*, GtkNativeSyncContext> {
+    NvGtkHost* host = nullptr;
+    explicit Adapter(NvGtkHost* h = nullptr) noexcept : host(h) {}
+    GtkComponentRegistry& paint_registry() const noexcept { return host->components_; }
+    GtkComponentRegistry& native_registry() const noexcept { return host->components_; }
+    const host::RuntimeSceneGuard* active_scene() const noexcept { return host->scene_; }
+    void invalidate_paint_node(uint32_t nid) noexcept { host->invalidate_node_paint(nid); }
+    GtkNativeSyncContext sync_ctx() const noexcept { return GtkNativeSyncContext{host->root_widget_, host}; }
+    static GtkWidget** native_slot(GtkNodeView* view) noexcept;
+    uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
+    Handle adopt_mounted(uint32_t id, uint8_t primary_slot, GtkWidget* widget, GtkNativeViewComponent* native);
+    GtkWidget* detach_unmounted(uint32_t id, Handle& view);
+    void release_unmounted(GtkWidget*& widget) noexcept;
+    void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
+                          uint32_t index);
+    Handle create(const host::NodeData& node);
+    void update(Handle& view, const host::NodeData& node);
+    void move(Handle& view, const host::NodeGeometry& node);
+    void update_root(const host::NodeData& node);
+    void destroy(uint32_t id, Handle& view);
+    void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
+    void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
+  };
+
+ private:
+  friend struct Adapter;
+  friend struct GtkNodeView;
+
+  struct WindowBinding {
+    GtkWindow* window = nullptr;
+    gulong width_handler = 0u;
+    gulong height_handler = 0u;
+    gulong destroy_handler = 0u;
+  };
+
+  bool dispatch(const NvEvent& ev);
+  void install_wake_poster();
+  void sync_views();
+  void update_live_paint_timer() noexcept;
+  static gboolean on_live_paint_tick(gpointer user_data) noexcept;
+  void apply_semantics(GtkNodeView& view, const host::NodeData& node);
+  void apply_css(GtkNodeView& view, const host::NodeData& node);
+  void invalidate_node_paint(uint32_t node_id) noexcept;
+  void apply_chrome(GtkNodeView& view, const host::NodeData& node);
+  /// Position and size from `node`'s geometry; marks the enclosing scroll view's extents dirty.
+  void apply_geometry(GtkNodeView& view, const host::NodeGeometry& node);
+  /// Queues the scroll view owning content `container` (if any) for `update_scroll_extents`.
+  void mark_scroll_extents(GtkWidget* container);
+  void update_scroll(GtkNodeView& view, const host::NodeData& node);
+  void update_press(GtkNodeView& view, const host::NodeData& node);
+  void update_drag_drop(GtkNodeView& view, const host::NodeData& node);
+  void update_scroll_extents();
+  void sync_aria_relations();
+  void announce_live_region(GtkWidget* widget, const GtkNodeSemantics& before, const GtkNodeSemantics& after,
+                            bool initial);
+  [[nodiscard]] bool step_tab_focus(bool reverse);
+  [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NvInteractionEvent kind) const noexcept;
+  // Top layer (NvGtkTopLayer.cpp).
+  void install_top_layer_press();
+  [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
+  void set_overlay_inert(GtkNodeView& view, bool inert);
+  void set_background_inert(bool inert);
+  /// After the outermost sync: the shared `host::settle_overlay_focus` (opener restore, modal trap,
+  /// blur out of a closed modal).
+  void settle_overlay_focus();
+  void clear_top_layer_scrims();
+  void resize_active_scrims();
+  void set_css_rule(uint32_t node_id, std::string rule);
+  void flush_css();
+  void detach_window_resize();
+  void attach_surface_scale();
+  void detach_surface_scale();
+  [[nodiscard]] static double query_widget_scale(GtkWidget* widget) noexcept;
+  [[nodiscard]] std::string scoped_class(uint32_t node_id) const;
+
+  static gboolean on_key_pressed(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
+                                 gpointer user_data);
+  static void on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
+                              gpointer user_data);
+  static gboolean on_tick(GtkWidget* widget, GdkFrameClock* clock, gpointer user_data);
+  static void on_viewport_realize(GtkWidget* widget, gpointer user_data);
+  static void on_viewport_unrealize(GtkWidget* widget, gpointer user_data);
+  static void on_scale_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
+  static void on_window_size_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
+  static void on_window_destroy(GtkWidget* widget, gpointer user_data);
+  static void measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
+                                 float* out_width, float* out_height);
+  static uint32_t hit_test_trampoline(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y);
+  /// Configures `measure_layout_` for `para` at `max_width` (`false` when empty).
+  [[nodiscard]] bool configure_measure_layout(const NvTextParagraphView& para, float max_width) const;
+  /// Builds a `PangoAttrList` for `para` (`for_paint`: includes colors, backgrounds, decorations,
+  /// and `HIDDEN` transparency). Caller owns the returned list via `pango_attr_list_unref`.
+  [[nodiscard]] PangoAttrList* build_paragraph_attrs(PangoContext* ctx, const NvTextParagraphView& para,
+                                                     bool for_paint) const;
+  /// Payload of published resource `id` of `kind` (empty when absent); valid only while
+  /// `sync_views` holds the scene.
+  [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;
+
+  uint32_t host_instance_id_;
+  GtkHostConfig config_;
+  std::unique_ptr<host::HostSession> session_;
+  host::SceneTables tables_;
+  GtkComponentRegistry components_;
+  const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
+  host::RetainedTree<Adapter> tree_;
+  Adapter adapter_{this};
+  std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
+  std::vector<GtkNodeView*> pending_scroll_requests_;
+  std::unordered_map<uint32_t, std::string> css_rules_;
+  std::string active_css_;
+  bool css_dirty_ = false;
+  bool syncing_ = false;
+  uint64_t reconcile_update_count_ = 0u;
+  uint64_t reconcile_move_count_ = 0u;
+
+  GtkWidget* overlay_wrapper_ = nullptr;
+  GtkWidget* viewport_widget_ = nullptr;
+  GtkWidget* top_layer_fixed_ = nullptr;
+  GtkWidget* root_widget_ = nullptr;
+  std::vector<std::unique_ptr<GtkScrimSlot>> scrim_pool_;
+  size_t active_scrim_count_ = 0u;
+  GtkEventController* press_gesture_ = nullptr;  // capture-phase primary pointer down on `overlay_wrapper_`
+  host::OverlayFocusRestore modal_focus_;
+  bool background_inert_ = false;
+  bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
+  GtkEventController* key_controller_ = nullptr;
+  /// Reused by every `measure_text` (created on first use from `root_widget_`'s Pango context).
+  mutable PangoLayout* measure_layout_ = nullptr;
+  GdkDisplay* display_ = nullptr;
+  GtkCssProvider* css_provider_ = nullptr;
+  guint tick_id_ = 0u;
+  guint live_paint_timer_id_ = 0u;
+  uint32_t focused_node_id_ = 0u;
+  uint32_t pending_blur_id_ = 0u;
+  std::vector<uint8_t> focusable_facts_;
+  std::vector<std::function<void()>> post_sync_actions_;
+  uint32_t drag_session_seq_ = 0u;
+  bool relations_dirty_ = false;
+  uint64_t live_announcement_count_ = 0u;
+  std::string last_live_announcement_;
+  int observed_w_ = 0;
+  int observed_h_ = 0;
+  double observed_scale_ = 0.0;
+  gulong viewport_realize_handler_ = 0u;
+  gulong viewport_unrealize_handler_ = 0u;
+  gulong viewport_scale_handler_ = 0u;
+  GdkSurface* observed_surface_ = nullptr;
+  gulong surface_scale_handler_ = 0u;
+  WindowBinding window_binding_;
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+};
+
+}  // namespace nv::gtk

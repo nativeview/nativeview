@@ -3,10 +3,10 @@
 //! either keeps every responsive result ([`Gate::Stable`]) or flips every leaf's kind
 //! ([`Gate::Flip`]). Store-only, so the runtime's own unit tests include it too.
 
-use nve_engine::Viewport;
-use nve_store::{Length, NodeId, Transaction};
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{FlexDirection, Layout, Responsive};
+use nativeview_engine::Viewport;
+use nativeview_store::{Length, NodeId, Transaction};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{FlexDirection, Layout, Responsive};
 
 pub const NARROW: f32 = 800.0;
 pub const WIDE: f32 = 820.0;

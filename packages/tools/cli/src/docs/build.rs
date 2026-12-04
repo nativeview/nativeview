@@ -1,14 +1,14 @@
-//! `cargo nve docs build` — delegates static SSR + WASM site builds to the selected docs site
-//! package binary (`--site-package`, auto-detecting `nve-docs-site` inside the workspace).
+//! `cargo nv docs build` — delegates static SSR + WASM site builds to the selected docs site
+//! package binary (`--site-package`, auto-detecting `nativeview-docs-site` inside the workspace).
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use crate::cargo_env::{self, CargoMetadata, CargoPackageInfo};
 
-const DEFAULT_WORKSPACE_DOCS_SITE_PKG: &str = "nve-docs-site";
+const DEFAULT_WORKSPACE_DOCS_SITE_PKG: &str = "nativeview-docs-site";
 
-/// Build configuration for `cargo nve docs build`.
+/// Build configuration for `cargo nv docs build`.
 #[derive(Debug, Clone)]
 pub(crate) struct BuildOptions {
     pub content: PathBuf,
@@ -21,7 +21,7 @@ pub(crate) struct BuildOptions {
     pub site_package: Option<String>,
 }
 
-/// Pre-built docs site binary resolved once per `nve docs` invocation so `docs dev` never
+/// Pre-built docs site binary resolved once per `nv docs` invocation so `docs dev` never
 /// re-invokes `cargo metadata` or `cargo build` on `.mdx` content edits.
 #[derive(Debug, Clone)]
 pub(crate) struct SitePackageBin {
@@ -33,7 +33,7 @@ pub(crate) struct SitePackageBin {
 /// Selects the binary target name and `--no-default-features` flag for a docs site package:
 /// - Prefers a binary matching `pkg.name`, or auto-selects the single declared binary.
 /// - Passes `--no-default-features` only when the package declares a `cdylib-export` feature
-///   (preventing exported `NveApp` symbols from interposing with dynamically loaded example cdylibs).
+///   (preventing exported `NvApp` symbols from interposing with dynamically loaded example cdylibs).
 pub(crate) fn select_site_bin_target(pkg: &CargoPackageInfo) -> Result<(&str, bool), String> {
     let bin_name = if let Some(exact) = pkg.bin_names.iter().find(|b| b.as_str() == pkg.name) {
         exact.as_str()
@@ -152,7 +152,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<(), String> {
     let Some(site_bin) = resolve_site_package_bin(meta.as_ref(), opts.site_package.as_deref())?
     else {
         return Err(
-            "no docs site package found in workspace; pass `--site-package <cargo-pkg>` (or run `nve docs check --generic --content <dir>` for standalone MDX validation)".to_owned(),
+            "no docs site package found in workspace; pass `--site-package <cargo-pkg>` (or run `nv docs check --generic --content <dir>` for standalone MDX validation)".to_owned(),
         );
     };
     run_build_with_bin(&site_bin, opts)
@@ -179,13 +179,13 @@ mod tests {
     #[test]
     fn select_site_bin_target_auto_selects_matching_or_single_bin_and_gates_cdylib_export() {
         let default_site = pkg(
-            "nve-docs-site",
-            &["helper", "nve-docs-site"],
+            "nativeview-docs-site",
+            &["helper", "nativeview-docs-site"],
             &["cdylib-export", "default"],
         );
         assert_eq!(
             select_site_bin_target(&default_site).unwrap(),
-            ("nve-docs-site", true)
+            ("nativeview-docs-site", true)
         );
 
         let custom_single = pkg("acme-docs", &["build-docs"], &["default"]);

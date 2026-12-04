@@ -1,4 +1,4 @@
-#include "../../../../../../core/host-cxx/include/nve/generated/nve_abi.generated.h"
-#include "../../../../cxx/include/nve/camera/CameraHybridAbi.generated.h"
+#include "../../../../../../core/host-cxx/include/nv/generated/nv_abi.generated.h"
+#include "../../../../cxx/include/nv/camera/CameraHybridAbi.generated.h"
 
-uint32_t nve_mod_camera_swift_abi_service_id(void) { return NVE_MOD_CAMERA_SERVICE_ID; }
+uint32_t nv_mod_camera_swift_abi_service_id(void) { return NV_MOD_CAMERA_SERVICE_ID; }

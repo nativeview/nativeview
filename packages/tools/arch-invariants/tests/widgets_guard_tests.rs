@@ -1,6 +1,6 @@
 //! Integration guards and negative unit tests for `packages/modules/widgets/**`.
 
-use nve_arch_invariants::{assert_no_violations, repo_index, widgets_guard};
+use nativeview_arch_invariants::{assert_no_violations, repo_index, widgets_guard};
 
 /// Enforces `widgets-no-static-init-registry`: zero `inventory`, `linkme`, `ctor`, or
 /// `#[used]` / `#[link_section]` link-section registration in `packages/modules/widgets/**`.
@@ -12,7 +12,7 @@ fn widgets_no_static_init_registry() {
 }
 
 /// Enforces `widgets-appex-lean-dag`:
-/// 1. `nve-widgets` and `nve-widgets-dioxus` (default features) pull zero `skia-safe`, `taffy`,
+/// 1. `nativeview-widgets` and `nativeview-widgets-dioxus` (default features) pull zero `skia-safe`, `taffy`,
 ///    `subsecond`, `memmap2`, `libloading`, `tokio`, `hyper`, or `serde_json` (and zero `web-sys` /
 ///    `wasm-bindgen` / `js-sys` on native targets).
 /// 2. All non-widget capability modules (`svg`, `gauge`, `progress`, `date-text`, `toggle`, ...)

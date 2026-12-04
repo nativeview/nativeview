@@ -12,7 +12,7 @@ use http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use hyper::service::Service;
-use nve_http_hyper::HttpBody;
+use nativeview_http_hyper::HttpBody;
 
 /// Hard cap on any static file read into memory (32 MiB).
 pub(crate) const MAX_STATIC_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn static_reader_blocks_traversal_and_symlink_escape() {
         let base = std::env::temp_dir().join(format!(
-            "nve-studio-static-test-{}",
+            "nv-studio-static-test-{}",
             std::process::id()
         ));
         let root = base.join("web");

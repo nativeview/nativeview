@@ -1,9 +1,9 @@
 //! `[INV:close-request-single-path]`: an unconsumed `Escape` / `GoBack` closes overlays only
-//! through the runtime close request, in `nve-ui` components and in every host shell.
+//! through the runtime close request, in `nativeview-ui` components and in every host shell.
 
-use nve_arch_invariants::{assert_no_violations, close_request_guard, repo_index};
+use nativeview_arch_invariants::{assert_no_violations, close_request_guard, repo_index};
 
-/// Enforces [INV:close-request-single-path]: `nve-ui` components never handle `Escape` /
+/// Enforces [INV:close-request-single-path]: `nativeview-ui` components never handle `Escape` /
 /// `GoBack` themselves (outside the audited widget-internal key policies); overlays close through
 /// the runtime close request and their `onclose`.
 #[test]
@@ -34,7 +34,7 @@ fn hosts_close_overlays_only_on_light_dismiss() {
 }
 
 /// Enforces [INV:close-request-single-path] in `hosts/**`: no shell spells a close-request key;
-/// each uses its generated close-key constants (one list, `nve_abi::CLOSE_REQUEST_KEYS`).
+/// each uses its generated close-key constants (one list, `nativeview_abi::CLOSE_REQUEST_KEYS`).
 #[test]
 fn hosts_never_spell_close_keys() {
     assert_no_violations(

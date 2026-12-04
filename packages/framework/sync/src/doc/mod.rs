@@ -9,8 +9,8 @@ mod snapshot;
 use core::mem::{align_of, offset_of, size_of};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nve_codec::{canonical_f32_bits, canonical_f64_bits, NveCodec};
-use nve_interop::crdt::{
+use nativeview_codec::{canonical_f32_bits, canonical_f64_bits, NvCodec};
+use nativeview_interop::crdt::{
     CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter,
     RgaList, VersionVector,
 };
@@ -46,7 +46,7 @@ pub const SLOT_FLAG_SCOPED_KEY: u8 = 1 << 3;
 
 /// CRDT family stored in a [`SyncDoc`] slot.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum SyncSlotKind {
     Lww = 1,
     RgaList = 2,

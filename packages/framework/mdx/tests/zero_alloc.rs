@@ -1,14 +1,14 @@
-//! Zero-allocation heap-guard and scoring-equivalence suite for `nve-mdx` search queries.
+//! Zero-allocation heap-guard and scoring-equivalence suite for `nativeview-mdx` search queries.
 
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_mdx::{
+use nativeview_mdx::{
     CompileOptions, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource, compile_site,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

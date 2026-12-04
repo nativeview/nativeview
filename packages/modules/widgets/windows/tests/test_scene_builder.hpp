@@ -1,4 +1,4 @@
-// Shared C++20 test scene builder & strict RFC 8259 JSON validator for `nve_widgets_windows`.
+// Shared C++20 test scene builder & strict RFC 8259 JSON validator for `nv_widgets_windows`.
 #pragma once
 
 #include <array>
@@ -12,20 +12,20 @@
 #include <string_view>
 #include <vector>
 
-#include <nve/date_text/nve_date_text_tables.generated.h>
-#include <nve/gauge/nve_gauge_tables.generated.h>
-#include <nve/generated/nve_svg_picture.generated.hpp>
-#include <nve/generated/nve_tables.generated.h>
-#include <nve/host/core_resources.hpp>
-#include <nve/host/scene_reader.hpp>
-#include <nve/host/table_word.h>
-#include <nve/progress/nve_progress_tables.generated.h>
-#include <nve/svg/nve_svg_tables.generated.h>
-#include <nve/toggle/nve_toggle_tables.generated.h>
-#include <nve/widgets/nve_widgets_tables.generated.h>
-#include <nve/widgets/windows/detail/table_adapters.hpp>
+#include <nv/date_text/nv_date_text_tables.generated.h>
+#include <nv/gauge/nv_gauge_tables.generated.h>
+#include <nv/generated/nv_svg_picture.generated.hpp>
+#include <nv/generated/nv_tables.generated.h>
+#include <nv/host/core_resources.hpp>
+#include <nv/host/scene_reader.hpp>
+#include <nv/host/table_word.h>
+#include <nv/progress/nv_progress_tables.generated.h>
+#include <nv/svg/nv_svg_tables.generated.h>
+#include <nv/toggle/nv_toggle_tables.generated.h>
+#include <nv/widgets/nv_widgets_tables.generated.h>
+#include <nv/widgets/windows/detail/table_adapters.hpp>
 
-namespace nve::widgets_windows::test_support {
+namespace nv::widgets_windows::test_support {
 
 /// Strict RFC 8259 JSON validator: escapes (`\uXXXX` 4 hex), no leading zeros, no duplicate keys.
 struct JsonValidator {
@@ -167,7 +167,7 @@ inline std::vector<uint8_t> encode_action_payload_resource(std::span<const uint8
   return out;
 }
 
-/// Encodes a tiny valid `nve.res.svg_picture` triangle (24x24 viewBox).
+/// Encodes a tiny valid `nv.res.svg_picture` triangle (24x24 viewBox).
 inline std::vector<uint8_t> encode_sample_svg_picture() {
   std::vector<uint8_t> out;
   const auto push_u32 = [&](uint32_t v) {
@@ -209,43 +209,43 @@ inline std::vector<uint8_t> encode_sample_svg_picture() {
 }
 
 inline uint32_t encode_length_points(float pts) noexcept {
-  return (std::bit_cast<uint32_t>(pts) & ~uint32_t{3u}) | static_cast<uint32_t>(NVE_LENGTH_POINTS);
+  return (std::bit_cast<uint32_t>(pts) & ~uint32_t{3u}) | static_cast<uint32_t>(NV_LENGTH_POINTS);
 }
 
-inline void set_field(uint32_t* row, NveFieldSpec f, uint32_t val, bool present = true) noexcept {
-  if (f.explicit_bit != NVE_NO_EXPLICIT_BIT && present) {
+inline void set_field(uint32_t* row, NvFieldSpec f, uint32_t val, bool present = true) noexcept {
+  if (f.explicit_bit != NV_NO_EXPLICIT_BIT && present) {
     row[0] |= (uint32_t{1} << f.explicit_bit);
   }
   uint32_t wb = 0u;
   uint32_t vw = 0u;
-  (void)nve_field_opt_encode(f, present ? 1 : 0, val, &wb, &vw);
+  (void)nv_field_opt_encode(f, present ? 1 : 0, val, &wb, &vw);
   const uint32_t mask = f.bits == 32u ? 0xFFFFFFFFu : ((uint32_t{1} << f.bits) - 1u);
   row[f.word] = (row[f.word] & ~(mask << f.shift)) | ((wb & mask) << f.shift);
-  if (f.opt == static_cast<uint8_t>(NVE_OPT_WIDE_BIT)) {
+  if (f.opt == static_cast<uint8_t>(NV_OPT_WIDE_BIT)) {
     row[f.val_word] = vw;
   }
 }
 
-inline void set_u64_field(uint32_t* row, NveFieldSpec f, uint64_t val) noexcept {
+inline void set_u64_field(uint32_t* row, NvFieldSpec f, uint64_t val) noexcept {
   row[f.word] = static_cast<uint32_t>(val & 0xFFFFFFFFu);
   row[f.word + 1u] = static_cast<uint32_t>(val >> 32u);
 }
 
-/// Self-contained in-memory scene builder producing real `NveSceneView`s for `SceneReader::open()`.
+/// Self-contained in-memory scene builder producing real `NvSceneView`s for `SceneReader::open()`.
 class TestSceneBuilder {
  public:
   TestSceneBuilder() {
     // Node 0 = null sentinel, Node 1 = root.
     rows_.resize(2u);
-    rows_[1].flags = NVE_NODE_ROW_FLAG_LIVE;
-    box_kinds_ = {NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
+    rows_[1].flags = NV_NODE_ROW_FLAG_LIVE;
+    box_kinds_ = {NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
   }
 
-  uint32_t add_node(uint32_t parent_idx, uint8_t box_kind = NVE_BOX_KIND_BOX) {
+  uint32_t add_node(uint32_t parent_idx, uint8_t box_kind = NV_BOX_KIND_BOX) {
     const uint32_t idx = static_cast<uint32_t>(rows_.size());
-    NveNodeRow r{};
+    NvNodeRow r{};
     r.parent = host::make_node_id(parent_idx, 0u);
-    r.flags = NVE_NODE_ROW_FLAG_LIVE;
+    r.flags = NV_NODE_ROW_FLAG_LIVE;
     rows_.push_back(r);
     box_kinds_.push_back(box_kind);
     children_map_[parent_idx].push_back(host::make_node_id(idx, 0u));
@@ -264,14 +264,14 @@ class TestSceneBuilder {
     return {off, static_cast<uint32_t>(sv.size())};
   }
 
-  void set_str_field(uint32_t* row, NveFieldSpec f, std::string_view sv) {
+  void set_str_field(uint32_t* row, NvFieldSpec f, std::string_view sv) {
     const auto [off, len] = add_text_str(sv);
-    if (f.explicit_bit != NVE_NO_EXPLICIT_BIT) row[0] |= (uint32_t{1} << f.explicit_bit);
+    if (f.explicit_bit != NV_NO_EXPLICIT_BIT) row[0] |= (uint32_t{1} << f.explicit_bit);
     row[f.word] = off;
     row[f.word + 1u] = len;
   }
 
-  uint32_t* edit_sparse(const NveTableDesc& desc, uint32_t node_idx) {
+  uint32_t* edit_sparse(const NvTableDesc& desc, uint32_t node_idx) {
     SparseTableData& tbl = sparse_tables_[desc.key];
     if (tbl.desc == nullptr) {
       tbl.desc = &desc;
@@ -293,8 +293,8 @@ class TestSceneBuilder {
     return tbl.words.data() + base;
   }
 
-  /// Finalizes internal slabs and returns a valid `NveSceneView` borrowing `*this`.
-  const NveSceneView* build_view(uint64_t frame_id = 1u) {
+  /// Finalizes internal slabs and returns a valid `NvSceneView` borrowing `*this`.
+  const NvSceneView* build_view(uint64_t frame_id = 1u) {
     const uint32_t cap = static_cast<uint32_t>(rows_.size());
     children_slab_.clear();
     for (uint32_t idx = 0u; idx < cap; ++idx) {
@@ -309,8 +309,8 @@ class TestSceneBuilder {
       }
     }
 
-    rects_.assign(cap, NveLayoutRect{});
-    top_layer_states_.assign(cap, NVE_TOP_LAYER_STATE_NONE);
+    rects_.assign(cap, NvLayoutRect{});
+    top_layer_states_.assign(cap, NV_TOP_LAYER_STATE_NONE);
     focusable_.assign(cap, 0u);
 
     facts_ = {{
@@ -322,15 +322,15 @@ class TestSceneBuilder {
     }};
 
     table_views_.clear();
-    const uint32_t pages_needed = (cap + NVE_ROW_INDEX_PAGE_LEN - 1u) / NVE_ROW_INDEX_PAGE_LEN;
+    const uint32_t pages_needed = (cap + NV_ROW_INDEX_PAGE_LEN - 1u) / NV_ROW_INDEX_PAGE_LEN;
     for (auto& [key, tbl] : sparse_tables_) {
       tbl.dir.assign(pages_needed, 0u);
-      tbl.pages.assign(static_cast<size_t>(pages_needed) * NVE_ROW_INDEX_PAGE_LEN, 0u);
+      tbl.pages.assign(static_cast<size_t>(pages_needed) * NV_ROW_INDEX_PAGE_LEN, 0u);
       for (uint32_t p = 0u; p < pages_needed; ++p) tbl.dir[p] = p;
       for (const auto& [node_idx, row_idx] : tbl.node_to_row) {
         tbl.pages[node_idx] = row_idx + 1u;
       }
-      NveTableView v{};
+      NvTableView v{};
       v.key_lo = static_cast<uint32_t>(tbl.desc->key & 0xFFFFFFFFULL);
       v.key_hi = static_cast<uint32_t>(tbl.desc->key >> 32u);
       v.slot = tbl.slot;
@@ -345,8 +345,8 @@ class TestSceneBuilder {
       table_views_.push_back(v);
     }
 
-    view_ = NveSceneView{};
-    view_.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+    view_ = NvSceneView{};
+    view_.schema_hash = NV_RUNTIME_SCHEMA_HASH;
     view_.frame_id = frame_id;
     view_.scene_epoch = 1u;
     view_.node_capacity = cap;
@@ -383,7 +383,7 @@ class TestSceneBuilder {
     std::vector<uint8_t> bytes{};
   };
   struct SparseTableData {
-    const NveTableDesc* desc = nullptr;
+    const NvTableDesc* desc = nullptr;
     uint32_t slot = 0u;
     std::vector<uint32_t> words{};
     std::vector<uint32_t> owners{};
@@ -392,22 +392,22 @@ class TestSceneBuilder {
     std::vector<uint32_t> pages{};
   };
 
-  std::vector<NveNodeRow> rows_;
-  std::vector<NveLayoutRect> rects_;
+  std::vector<NvNodeRow> rows_;
+  std::vector<NvLayoutRect> rects_;
   std::vector<uint8_t> box_kinds_;
   std::vector<uint8_t> top_layer_states_;
   std::vector<uint8_t> focusable_;
   std::array<uint8_t, 4> zero_scalar_{};
-  std::array<NveSceneFact, 5> facts_{};
+  std::array<NvSceneFact, 5> facts_{};
   std::string text_slab_;
   std::vector<uint32_t> children_slab_;
   std::map<uint32_t, std::vector<uint32_t>> children_map_;
   std::map<uint64_t, SparseTableData> sparse_tables_;
-  std::vector<NveTableView> table_views_;
+  std::vector<NvTableView> table_views_;
   std::map<uint32_t, StoredResource> resources_;
   uint32_t next_slot_ = 0u;
   uint32_t next_res_id_ = 1u;
-  NveSceneView view_{};
+  NvSceneView view_{};
 };
 
-}  // namespace nve::widgets_windows::test_support
+}  // namespace nv::widgets_windows::test_support

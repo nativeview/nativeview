@@ -1,19 +1,19 @@
-//! Skia adapter for `nve-motion`: [`MotionDriver`], a zero-idle-CPU [`SkiaFrameHook`] animating
+//! Skia adapter for `nativeview-motion`: [`MotionDriver`], a zero-idle-CPU [`SkiaFrameHook`] animating
 //! declarative [`Motion`] transitions read zero-copy from `&NodeStore`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_abi::hash::{HashMap, HashSet};
-use nve_backend_skia::{SkiaFrameHook, TargetsOf};
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::Interaction;
-use nve_tables::transform::Transform2D;
-use nve_abi::ColorRgba;
-use nve_motion::{
+use nativeview_abi::hash::{HashMap, HashSet};
+use nativeview_backend_skia::{SkiaFrameHook, TargetsOf};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::Interaction;
+use nativeview_tables::transform::Transform2D;
+use nativeview_abi::ColorRgba;
+use nativeview_motion::{
     lerp_color_rgba, lerp_f32, lerp_transform_2d, resolve_transition_for, Motion, MotionPreference,
     TimedTransition, TransitionProperty, Transitions,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, ResourceId};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 
 #[cfg(test)]
 mod tests;
@@ -163,7 +163,7 @@ fn start_timer(
     (!timer.step(0.0, pref)).then_some(timer)
 }
 
-/// Per-node declarative transition driver for `nve_backend_skia::SkiaBackend`.
+/// Per-node declarative transition driver for `nativeview_backend_skia::SkiaBackend`.
 ///
 /// Tracks nodes carrying a [`Motion`] row, remembers each node's last resolved target, and
 /// animates the changed channels from the currently painted value. Work per commit is

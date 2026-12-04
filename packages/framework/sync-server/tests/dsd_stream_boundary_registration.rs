@@ -1,16 +1,16 @@
 //! Regression test verifying `HtmlDsdProjection::with_live_flag` auto-registration of
 //! `StreamBoundaryWebSystem` is idempotent whether the caller passed a bare `WebBackend` or one
-//! that already registered `nve-web-html-web` systems.
+//! that already registered `nativeview-web-html-web` systems.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use nve_backend_web::WebBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_sync_server::{HtmlDsdConfig, HtmlDsdProjection, ProjectionOutput, UiProjection};
-use nve_tables::tables::TextContent;
-use nve_web_html::{StreamBoundary, StreamSlotRole};
-use nve_web_html_web::register_web_html_systems;
+use nativeview_backend_web::WebBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_sync_server::{HtmlDsdConfig, HtmlDsdProjection, ProjectionOutput, UiProjection};
+use nativeview_tables::tables::TextContent;
+use nativeview_web_html::{StreamBoundary, StreamSlotRole};
+use nativeview_web_html_web::register_web_html_systems;
 
 fn build_slot_store() -> NodeStore {
     let mut store = NodeStore::new();
@@ -64,7 +64,7 @@ fn html_dsd_projection_with_live_flag_auto_registration_is_idempotent() {
     let bare_html = std::str::from_utf8(bare_out.as_bytes()).expect("UTF-8 HTML");
     let pre_html = std::str::from_utf8(pre_out.as_bytes()).expect("UTF-8 HTML");
 
-    assert!(bare_html.contains(r#"<slot name="nve-slot-status""#), "{bare_html}");
+    assert!(bare_html.contains(r#"<slot name="nv-slot-status""#), "{bare_html}");
     assert!(bare_html.contains("Ready"), "{bare_html}");
     assert_eq!(bare_html, pre_html);
 }

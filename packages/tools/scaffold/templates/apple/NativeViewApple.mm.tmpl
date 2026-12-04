@@ -1,0 +1,11 @@
+#import "NativeView{{pascal}}Apple.h"
+
+#include "nv_{{snake}}_apple_core.h"
+
+namespace nv::{{snake}}::apple {
+
+bool Apple{{pascal}}Host::isSupported(NvSurfaceToken /*surface*/) {
+  return nv_{{snake}}_apple_is_supported() != 0u;
+}
+
+}  // namespace nv::{{snake}}::apple

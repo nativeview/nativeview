@@ -1,5 +1,5 @@
-//! Procedural attribute macro `#[nve_hybrid_spec(namespace = "...")]` expanding inline
-//! Direct-FFI / Hybrid FFI Rust specification modules directly via [`nve_hybrid_spec`].
+//! Procedural attribute macro `#[nativeview_hybrid_spec(namespace = "...")]` expanding inline
+//! Direct-FFI / Hybrid FFI Rust specification modules directly via [`nativeview_hybrid_spec`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -13,22 +13,22 @@ use syn::{AttrStyle, Attribute, Expr, ItemMod, Lit, MacroDelimiter, Meta, Visibi
 /// Example:
 ///
 /// ```ignore
-/// #[nve_hybrid_macros::nve_hybrid_spec(namespace = "clipboard")]
+/// #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "clipboard")]
 /// pub mod ffi {
-///     #[nve_hybrid_module(name = "Clipboard", binding = "direct", impl = "host")]
+///     #[nv_hybrid_module(name = "Clipboard", binding = "direct", impl = "host")]
 ///     pub trait ClipboardSpec {
-///         fn read_text(&self) -> Result<Option<String>, NveModStatus>;
+///         fn read_text(&self) -> Result<Option<String>, NvModStatus>;
 ///     }
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn nve_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn nativeview_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item_mod = match syn::parse::<ItemMod>(item) {
         Ok(m) => m,
         Err(err) => return err.into_compile_error().into(),
     };
 
-    let spec = match nve_hybrid_spec::parse_hybrid_mod(attr.into(), &item_mod) {
+    let spec = match nativeview_hybrid_spec::parse_hybrid_mod(attr.into(), &item_mod) {
         Ok(s) => s,
         Err(err) => {
             let span = err.span().unwrap_or_else(|| item_mod.ident.span());
@@ -38,7 +38,7 @@ pub fn nve_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
 
-    let body = match nve_hybrid_spec::generate_hybrid_rust_body_validated(&spec) {
+    let body = match nativeview_hybrid_spec::generate_hybrid_rust_body_validated(&spec) {
         Ok(b) => b,
         Err(err) => {
             let span = err.span().unwrap_or_else(|| item_mod.ident.span());
@@ -56,13 +56,13 @@ pub fn nve_hybrid_spec(attr: TokenStream, item: TokenStream) -> TokenStream {
     } else {
         format!("{inner_attrs}{body}")
     };
-    let wrapped = nve_hybrid_spec::wrap_rust_module(&outer_attrs, &vis, &ident, &full_body);
+    let wrapped = nativeview_hybrid_spec::wrap_rust_module(&outer_attrs, &vis, &ident, &full_body);
 
     match parse_at_call_site(&wrapped) {
         Ok(ts) => ts,
         Err(err) => syn::Error::new(
             item_mod.ident.span(),
-            format!("nve_hybrid_spec emit lex error: {err}"),
+            format!("nativeview_hybrid_spec emit lex error: {err}"),
         )
         .into_compile_error()
         .into(),
@@ -76,7 +76,7 @@ fn format_module_attrs(attrs: &[Attribute]) -> (String, String) {
         let Some(ident) = attr.path().get_ident() else {
             continue;
         };
-        if !nve_hybrid_spec::SAFE_MODULE_ATTRS
+        if !nativeview_hybrid_spec::SAFE_MODULE_ATTRS
             .iter()
             .any(|allowed| ident == *allowed)
         {

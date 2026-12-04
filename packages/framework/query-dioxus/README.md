@@ -1,6 +1,6 @@
-# `nve-query-dioxus`
+# `nativeview-query-dioxus`
 
-Dioxus 0.7 reactive integration for `nve-query` and `nve-ui`.
+Dioxus 0.7 reactive integration for `nativeview-query` and `nativeview-ui`.
 
 ## Role & Architecture
 
@@ -12,7 +12,7 @@ Dioxus 0.7 reactive integration for `nve-query` and `nve-ui`.
 ## Verification
 
 ```bash
-cargo test --locked -p nve-query-dioxus
-cargo clippy --locked -p nve-query-dioxus --all-targets -- -D warnings
-cargo clippy --locked --target wasm32-unknown-unknown -p nve-query-dioxus --all-targets -- -D warnings
+cargo test --locked -p nativeview-query-dioxus
+cargo clippy --locked -p nativeview-query-dioxus --all-targets -- -D warnings
+cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-query-dioxus --all-targets -- -D warnings
 ```

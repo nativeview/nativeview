@@ -1,4 +1,4 @@
-//! Mechanical source guards for the Tier-1 Core Controls (`nve-ui` Slice C):
+//! Mechanical source guards for the Tier-1 Core Controls (`nativeview-ui` Slice C):
 //!
 //! - `[INV:slider-no-text-input]`: every `role="slider"` component exposes zero `TextInput` rows
 //!   to assistive tech (no `textinput`, no text change listeners; its form value is the

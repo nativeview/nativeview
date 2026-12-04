@@ -1,0 +1,111 @@
+#pragma once
+
+#import "NvAppleComponentHost.h"
+
+#include <nv/host/close_key_press.hpp>
+#include <nv/host/owned_events.hpp>
+#include <nv/host/host_session.hpp>
+#include <nv/host/top_layer_policy.hpp>
+#include <nv/host/value_tree.hpp>
+
+#include <atomic>
+#include <optional>
+#include <string>
+#include <vector>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Weak host box handed to runtime wake/invalidation callbacks (only dereferenced on main queue).
+@interface NvAppleHostWakeBox : NSObject {
+ @package
+  std::atomic<bool> _intrinsicInvalidationPosted;
+}
+@property (nonatomic, weak) NvAppleComponentHost *host;
+@end
+
+@interface NvAppleComponentHost () {
+ @package
+  __weak id<NvAppleComponentViewAdapter> _adapter;
+  NSString *_errorDomain;
+  NvAppleSceneReconciler *_reconciler;
+  nv::host::RuntimeSession _session;
+  uint32_t _surfaceId;
+  void *_Nullable _wakeCtx;
+  void (^_Nullable _onIntrinsicSizeInvalidated)(void);
+  /// The in-flight close-key press's consumption, decided on its first DOWN.
+  nv::host::CloseKeyPress _closeKeyPress;
+  /// Reused event batches of a forwarded key, light-dismiss closes, and drained outbound events.
+  nv::host::OwnedEvents _keyEvents;
+  nv::host::OwnedEvents _pressCloses;
+  nv::host::OwnedEvents _emittedEvents;
+  BOOL _appAttached;
+  BOOL _pairRequested;
+  BOOL _hasReplayedFrame0;
+  BOOL _pumpScheduled;
+  /// `YES` while views are being reconciled: UIKit / AppKit callbacks fired by view updates
+  /// (scrolling, text, focus) are deferred instead of re-entering the runtime.
+  BOOL _reconciling;
+  /// `YES` once `teardownSession` begins: suppresses deferred events and main-queue pumps.
+  BOOL _tornDown;
+  /// The scene guard held during reconcile (`resource_payload` borrows from it).
+  const nv::host::RuntimeSceneGuard *_Nullable _activeScene;
+  nv::apple::ValueArena _arena;
+  nv::host::NvValueTree _propsTree;
+  uint32_t _trackedFocusedNodeId;
+#if TARGET_OS_OSX
+  dispatch_source_t _memoryPressureSource;
+  /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
+  id _topLayerPressMonitor;
+  id _topLayerTabMonitor;
+#else
+  id<NSObject> _memoryWarningObserver;
+  id<NSObject> _didEnterBackgroundObserver;
+  UIGestureRecognizer *_topLayerPressRecognizer;
+#endif
+  /// Openers focus returns to when their modal closes.
+  nv::host::OverlayFocusRestore _modalFocus;
+  /// The topmost modal focus last settled for (0: none).
+  uint32_t _focusModal;
+  /// `YES` while `_settleOverlayFocusFrom:` moves focus (focus callbacks re-enter a render).
+  BOOL _settlingFocus;
+}
+
+/// Attaches `getInterface` (an in-process app; `NULL` detaches), replacing any app or pairing, and pumps.
+- (BOOL)_attachGetInterface:(NvGetInterfaceFn)getInterface
+                  surfaceId:(uint32_t)surfaceId
+                      error:(NSError *_Nullable *_Nullable)error;
+/// Loads the app `.dylib` at `path` through the runtime (`load_app_module`; `carry` restores the
+/// running app's state into it), replacing any app or pairing, and pumps.
+- (BOOL)_loadAppModule:(NSString *)path carryState:(BOOL)carry error:(NSError *_Nullable *_Nullable)error;
+- (NSError *)_errorWithCode:(NSInteger)code description:(NSString *)description;
+- (NSError *)_runtimeError:(NSString *)what status:(NvRuntimeStatus)status;
+- (NSError *)_frame0Error:(NSString *)what status:(NvRuntimeStatus)status;
+/// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
+/// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
+- (void)_deferToNextTurn:(void (^)(NvAppleComponentHost *host))block;
+- (void)_dispatchBatch:(NvEventBatch)batch;
+
+@end
+
+@interface NvAppleComponentHost (SessionInternal)
+- (void)_syncIntrinsicSizeCallback;
+@end
+
+/// OS memory pressure notifies registered component plugins (`+MemoryPressure`).
+@interface NvAppleComponentHost (MemoryPressure)
+- (void)_installMemoryPressureObservers;
+- (void)_removeMemoryPressureObservers;
+@end
+
+/// Top-layer input and focus hooks, implemented by `NvAppleComponentHost (TopLayer)`.
+@interface NvAppleComponentHost (TopLayerInternal)
+/// Installs / removes the top-layer press and Tab-trap input hooks.
+- (void)_installTopLayerInput;
+- (void)_removeTopLayerInput;
+/// Node id of the focused native view (or its nearest node ancestor), 0 when none.
+- (uint32_t)_focusedNodeId;
+/// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
+- (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
+@end
+
+NS_ASSUME_NONNULL_END

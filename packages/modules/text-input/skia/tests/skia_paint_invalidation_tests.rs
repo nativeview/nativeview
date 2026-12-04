@@ -1,16 +1,16 @@
 //! Skia `TextInputSkiaSystem` inherited-typography alignment, password+multiline rules,
 //! `TextInputPictureCache` invalidation/pruning, and zero-plugin `SkiaBackend` tests.
 
-use nve_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
-use nve_backend_skia::{
+use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_backend_skia::{
     A11yEditOp, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
 };
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Layout, TextContent, Typography, Visual};
-use nve_text_input::{effective_multiline, InputKind, TextInput};
-use nve_text_input_skia::geometry::resolved_typography;
-use nve_text_input_skia::TextInputSkiaSystem;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, TextContent, Typography, Visual};
+use nativeview_text_input::{effective_multiline, InputKind, TextInput};
+use nativeview_text_input_skia::geometry::resolved_typography;
+use nativeview_text_input_skia::TextInputSkiaSystem;
 
 #[test]
 fn password_with_multiline_is_single_line_for_geometry_and_a11y() {

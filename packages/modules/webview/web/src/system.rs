@@ -1,4 +1,4 @@
-//! SSR-bootstrap & zero-reload hydration `WebTableSystem` for [`WebView`] (`nve.web_view`).
+//! SSR-bootstrap & zero-reload hydration `WebTableSystem` for [`WebView`] (`nv.web_view`).
 //!
 //! - `write_ssr_attrs` emits `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`,
 //!   and validated `src` strictly from `initial_url` when `session_id == 0`.
@@ -9,10 +9,10 @@
 
 use std::sync::Arc;
 
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_webview::{validate_webview_url, WebView};
+use nativeview_backend_web::html::write_attr;
+use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_webview::{validate_webview_url, WebView};
 
 use crate::registry::WebWebViewRegistry;
 
@@ -36,7 +36,7 @@ fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
     core::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
-/// `WebTableSystem` plugin for [`WebView`] (`nve.web_view`), sharing a per-surface
+/// `WebTableSystem` plugin for [`WebView`] (`nv.web_view`), sharing a per-surface
 /// [`WebWebViewRegistry`] with [`crate::WebWebView`].
 #[derive(Debug, Clone)]
 pub struct WebViewWebSystem {
@@ -118,7 +118,7 @@ impl WebTableSystem for WebViewWebSystem {
                 }
             } else {
                 let mut buf = [0u8; 10];
-                write_attr("data-nve-webview-session", format_u32_ascii(sid, &mut buf), out);
+                write_attr("data-nv-webview-session", format_u32_ascii(sid, &mut buf), out);
             }
             if !row.scrollable() {
                 write_attr("scrolling", "no", out);
@@ -138,12 +138,12 @@ impl WebTableSystem for WebViewWebSystem {
         if let Some(row) = store.try_row::<WebView>(node) {
             let sid = row.session_id();
             if sid == 0 {
-                ctx.remove_attr(node, "data-nve-webview-session");
+                ctx.remove_attr(node, "data-nv-webview-session");
             } else {
                 let mut buf = [0u8; 10];
                 ctx.set_attr(
                     node,
-                    "data-nve-webview-session",
+                    "data-nv-webview-session",
                     format_u32_ascii(sid, &mut buf),
                 );
             }

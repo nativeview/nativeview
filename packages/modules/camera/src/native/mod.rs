@@ -15,15 +15,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 
-use nve_abi::{NveDirectEventSink, OwnedHostOps};
+use nativeview_abi::{NvDirectEventSink, OwnedHostOps};
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
-use nve_host_services::ServiceError;
+use nativeview_host_services::ServiceError;
 
 use crate::frame::{
     CameraFrameProcessor, ExternalFrameLease, FrameBackpressureGate, FrameLease,
     DEFAULT_MAX_IN_FLIGHT_FRAMES,
 };
-use crate::NveModCameraHostOps;
+use crate::NvModCameraHostOps;
 
 /// Callback receiving ownership of every zero-copy [`ExternalFrameLease`] emitted by a live
 /// native camera session (or deterministic test emitter).
@@ -148,13 +148,13 @@ impl NativeCamera {
     }
 
     #[must_use]
-    pub fn with_event_sink(sink: NveDirectEventSink) -> Self {
+    pub fn with_event_sink(sink: NvDirectEventSink) -> Self {
         let this = Self::new();
         this.set_event_sink(Some(sink));
         this
     }
 
-    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+    pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
         self.inner.set_event_sink(sink);
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
@@ -249,10 +249,10 @@ impl NativeCamera {
         let _ = handler;
     }
 
-    /// Returns a lifetime-safe [`OwnedHostOps<NveModCameraHostOps>`] ready for
+    /// Returns a lifetime-safe [`OwnedHostOps<NvModCameraHostOps>`] ready for
     /// `DirectHostRegistry::global()` registration.
     #[must_use]
-    pub fn to_owned_host_ops(&self) -> OwnedHostOps<NveModCameraHostOps> {
+    pub fn to_owned_host_ops(&self) -> OwnedHostOps<NvModCameraHostOps> {
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux"))]
         {
             self.inner.to_owned_host_ops()

@@ -1,18 +1,18 @@
 //! `examples/kitchen-sink` parity between [`YogaLayoutEngine`] (real React Native Yoga C++20) and
 //! [`TaffyStoreLayout`]: desktop + mobile viewports, responsive `show_on` hiding, and live layout
-//! engine swaps. Skips without `RN_REACT_COMMON_DIR` (fails with `NVE_REQUIRE_YOGA=1`).
+//! engine swaps. Skips without `RN_REACT_COMMON_DIR` (fails with `NV_REQUIRE_YOGA=1`).
 
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::collections::HashSet;
 
-use nve_abi::{FrameId, SurfaceId};
-use nve_backend_headless::HeadlessBackend;
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
-use nve_layout_yoga::YogaLayoutEngine;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{Display, Layout, TextContent};
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Display, Layout, TextContent};
 
 const PARITY_TOLERANCE_PX: f32 = 1.0;
 
@@ -32,8 +32,8 @@ fn require_yoga_or_skip() -> bool {
         return true;
     }
     assert!(
-        std::env::var_os("NVE_REQUIRE_YOGA").is_none(),
-        "NVE_REQUIRE_YOGA is set but real React Native Yoga was not compiled in (set RN_REACT_COMMON_DIR)"
+        std::env::var_os("NV_REQUIRE_YOGA").is_none(),
+        "NV_REQUIRE_YOGA is set but real React Native Yoga was not compiled in (set RN_REACT_COMMON_DIR)"
     );
     false
 }
@@ -79,7 +79,7 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         return;
     }
 
-    let mut surface = nve_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let mut surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
     surface.reconcile(FrameId(1));
     let store = surface.store();
     let changes = surface.last_changes();
@@ -247,7 +247,7 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         taffy_backend.swap_layout_engine(YogaLayoutEngine::new().unwrap());
     let mut incremental_root_touch = ChangeSet::default();
     incremental_root_touch.touched.push(NodeId::ROOT);
-    incremental_root_touch.effects.push(nve_store::effect::LAYOUT);
+    incremental_root_touch.effects.push(nativeview_store::effect::LAYOUT);
     swapped_to_yoga
         .commit(store, &incremental_root_touch)
         .unwrap();
@@ -281,8 +281,8 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         assert_rect_parity("kitchen_sink_after_swap_back_to_taffy", id, tr, fr);
     }
 
-    let mut mobile_surface = nve_example_kitchen_sink::create_surface(SurfaceId::ROOT);
-    mobile_surface.reconcile(nve_abi::FrameId(1));
+    let mut mobile_surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    mobile_surface.reconcile(nativeview_abi::FrameId(1));
     let mut hide_changes = ChangeSet::default();
     let desktop_only: Vec<NodeId> = node_ids
         .iter()

@@ -28,7 +28,7 @@ fn split_attrs(attrs: &[Attribute]) -> (Vec<&Attribute>, Vec<&Attribute>, bool) 
 }
 
 fn synthetic_arg_ident(index: usize, param: &ParsedParam) -> Ident {
-    format_ident!("__nve_arg_{index}", span = param.pat_ident.ident.span())
+    format_ident!("__nv_arg_{index}", span = param.pat_ident.ident.span())
 }
 
 fn build_shared_bodies(
@@ -65,8 +65,8 @@ fn build_shared_bodies(
 
         if p.is_toggle {
             decode_stmts.push(quote! {
-                let #syn_ident: bool = __nve_toggle_value
-                    .ok_or(::nve_widgets::DispatchError::MissingToggleValue)?;
+                let #syn_ident: bool = __nv_toggle_value
+                    .ok_or(::nativeview_widgets::DispatchError::MissingToggleValue)?;
             });
         } else {
             let clean_ident = &p.pat_ident.ident;
@@ -74,28 +74,28 @@ fn build_shared_bodies(
             wrapper_call_idents.push(clean_ident.clone());
             encode_params.push(quote! { #syn_ident: #ty });
             encode_stmts.push(quote! {
-                ::nve_widgets::codec::NveEncode::encode(&#syn_ident, &mut __nve_writer)?;
+                ::nativeview_widgets::codec::NvEncode::encode(&#syn_ident, &mut __nv_writer)?;
             });
             decode_stmts.push(quote! {
-                let #syn_ident: #ty = <#ty as ::nve_widgets::codec::NveDecode>::decode(&mut __nve_reader)
-                    .map_err(|__nve_err| ::nve_widgets::DispatchError::Codec(
-                        ::std::string::ToString::to_string(&__nve_err),
+                let #syn_ident: #ty = <#ty as ::nativeview_widgets::codec::NvDecode>::decode(&mut __nv_reader)
+                    .map_err(|__nv_err| ::nativeview_widgets::DispatchError::Codec(
+                        ::std::string::ToString::to_string(&__nv_err),
                     ))?;
             });
         }
     }
 
     let encode_body = quote! {
-        let mut __nve_writer = ::nve_widgets::codec::ByteWriter::new();
+        let mut __nv_writer = ::nativeview_widgets::codec::ByteWriter::new();
         #(#encode_stmts)*
-        ::core::result::Result::Ok(__nve_writer.into_bytes())
+        ::core::result::Result::Ok(__nv_writer.into_bytes())
     };
 
     let decode_body = quote! {
-        let mut __nve_reader = ::nve_widgets::codec::ByteReader::new(__nve_payload);
+        let mut __nv_reader = ::nativeview_widgets::codec::ByteReader::new(__nv_payload);
         #(#decode_stmts)*
-        if __nve_reader.remaining() != 0 {
-            return ::core::result::Result::Err(::nve_widgets::DispatchError::Codec(
+        if __nv_reader.remaining() != 0 {
+            return ::core::result::Result::Err(::nativeview_widgets::DispatchError::Codec(
                 ::std::string::String::from("trailing bytes in widget action payload"),
             ));
         }
@@ -120,17 +120,17 @@ pub(crate) fn expand_widget_action(
     let parsed = parse_fn(item, "#[widget_action]")?;
 
     let has_toggle = parsed.params.iter().any(|p| p.is_toggle);
-    let action_id = nve_hash::xxh64(attrs.name.as_bytes(), 0);
+    let action_id = nativeview_hash::xxh64(attrs.name.as_bytes(), 0);
     let args_sig = build_args_signature(&parsed.params, &parsed.canonical_ret);
     let schema_hash = compute_action_schema_hash(&attrs.name, &args_sig);
 
     let toggle_flag = if has_toggle {
-        quote! { ::nve_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL }
+        quote! { ::nativeview_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL }
     } else {
         quote! { 0u8 }
     };
     let opens_app_flag = if attrs.opens_app {
-        quote! { ::nve_widgets::WIDGET_ACTION_OPENS_APP }
+        quote! { ::nativeview_widgets::WIDGET_ACTION_OPENS_APP }
     } else {
         quote! { 0u8 }
     };
@@ -139,13 +139,13 @@ pub(crate) fn expand_widget_action(
     let ret_ty = &parsed.ret_ty;
     let (call_ret_ty, call_ctor) = if has_toggle {
         (
-            quote! { ::nve_widgets::WidgetToggleActionCall<#ret_ty> },
-            quote! { ::nve_widgets::WidgetToggleActionCall::new },
+            quote! { ::nativeview_widgets::WidgetToggleActionCall<#ret_ty> },
+            quote! { ::nativeview_widgets::WidgetToggleActionCall::new },
         )
     } else {
         (
-            quote! { ::nve_widgets::WidgetActionCall<#ret_ty> },
-            quote! { ::nve_widgets::WidgetActionCall::new },
+            quote! { ::nativeview_widgets::WidgetActionCall<#ret_ty> },
+            quote! { ::nativeview_widgets::WidgetActionCall::new },
         )
     };
 
@@ -179,11 +179,11 @@ pub(crate) fn expand_widget_action(
             pub const ACTION_ID: u64 = #action_id;
             pub const SCHEMA_HASH: u64 = #schema_hash;
             pub const FLAGS: u8 = #flags_expr;
-            pub const CODEC: ::nve_widgets::WidgetActionCodec =
-                ::nve_widgets::WidgetActionCodec::NveCodec;
+            pub const CODEC: ::nativeview_widgets::WidgetActionCodec =
+                ::nativeview_widgets::WidgetActionCodec::NvCodec;
             pub const ROUTE: &str = #route_lit;
 
-            pub const SPEC: ::nve_widgets::WidgetActionSpec = ::nve_widgets::WidgetActionSpec {
+            pub const SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
                 name: NAME,
                 action_id: ACTION_ID,
                 schema_hash: SCHEMA_HASH,
@@ -200,22 +200,22 @@ pub(crate) fn expand_widget_action(
             #[allow(unused_mut)]
             pub fn encode_args(
                 #(#encode_params),*
-            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nve_widgets::codec::CodecError> {
+            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nativeview_widgets::codec::CodecError> {
                 #encode_body
             }
 
             #[inline]
             #[allow(unused_mut, unused_variables)]
             pub fn decode_and_invoke(
-                __nve_payload: &[u8],
-                __nve_toggle_value: ::core::option::Option<bool>,
-            ) -> ::core::result::Result<#ret_ty, ::nve_widgets::DispatchError> {
+                __nv_payload: &[u8],
+                __nv_toggle_value: ::core::option::Option<bool>,
+            ) -> ::core::result::Result<#ret_ty, ::nativeview_widgets::DispatchError> {
                 #decode_body
             }
 
             #[inline]
-            pub const fn descriptor() -> ::nve_widgets::WidgetActionDescriptor<#ret_ty> {
-                ::nve_widgets::WidgetActionDescriptor::new(SPEC, self::decode_and_invoke)
+            pub const fn descriptor() -> ::nativeview_widgets::WidgetActionDescriptor<#ret_ty> {
+                ::nativeview_widgets::WidgetActionDescriptor::new(SPEC, self::decode_and_invoke)
             }
         }
 
@@ -244,7 +244,7 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
     let args_sig = build_args_signature(&parsed.params, &parsed.canonical_ret);
 
     let flags_expr = if has_toggle {
-        quote! { ::nve_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL }
+        quote! { ::nativeview_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL }
     } else {
         quote! { 0u8 }
     };
@@ -252,13 +252,13 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
     let ret_ty = &parsed.ret_ty;
     let (call_ret_ty, call_ctor) = if has_toggle {
         (
-            quote! { ::nve_widgets::WidgetToggleRpcCall<#ret_ty> },
-            quote! { ::nve_widgets::WidgetToggleRpcCall::new },
+            quote! { ::nativeview_widgets::WidgetToggleRpcCall<#ret_ty> },
+            quote! { ::nativeview_widgets::WidgetToggleRpcCall::new },
         )
     } else {
         (
-            quote! { ::nve_widgets::WidgetRpcCall<#ret_ty> },
-            quote! { ::nve_widgets::WidgetRpcCall::new },
+            quote! { ::nativeview_widgets::WidgetRpcCall<#ret_ty> },
+            quote! { ::nativeview_widgets::WidgetRpcCall::new },
         )
     };
 
@@ -288,27 +288,27 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
 
             // Compile-time check: return type's `IntoRpcIntent::Proc` MUST match `procedure = ...`.
             const _: () = {
-                const fn __nve_assert_rpc_intent<__NveI>()
+                const fn __nv_assert_rpc_intent<__NvI>()
                 where
-                    __NveI: ::nve_widgets::IntoRpcIntent<Proc = #proc_ty>,
+                    __NvI: ::nativeview_widgets::IntoRpcIntent<Proc = #proc_ty>,
                 {
                 }
-                __nve_assert_rpc_intent::<#ret_ty>();
+                __nv_assert_rpc_intent::<#ret_ty>();
             };
 
-            pub const NAME: &str = <#proc_ty as ::nve_widgets::rpc::Procedure>::NAME;
+            pub const NAME: &str = <#proc_ty as ::nativeview_widgets::rpc::Procedure>::NAME;
             pub const RELOAD_KIND: &str = #reload_lit;
             pub const HTTP_PREFIX: &str = #prefix_lit;
-            pub const ACTION_ID: u64 = ::nve_widgets::action_id(NAME);
-            pub const SCHEMA_HASH: u64 = ::nve_widgets::rpc_schema_hash(NAME, #args_sig);
+            pub const ACTION_ID: u64 = ::nativeview_widgets::action_id(NAME);
+            pub const SCHEMA_HASH: u64 = ::nativeview_widgets::rpc_schema_hash(NAME, #args_sig);
             pub const FLAGS: u8 = #flags_expr;
-            /// Scene payload carries `NveCodec`-encoded constructor arguments; `WidgetActionRouter`
+            /// Scene payload carries `NvCodec`-encoded constructor arguments; `WidgetActionRouter`
             /// decodes them and encodes `<Proc as Procedure>::Args` as CBOR for `PerformHttp::body`.
-            pub const CODEC: ::nve_widgets::WidgetActionCodec =
-                ::nve_widgets::WidgetActionCodec::NveCodec;
+            pub const CODEC: ::nativeview_widgets::WidgetActionCodec =
+                ::nativeview_widgets::WidgetActionCodec::NvCodec;
             pub const ROUTE: &str = NAME;
 
-            pub const SPEC: ::nve_widgets::WidgetActionSpec = ::nve_widgets::WidgetActionSpec {
+            pub const SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
                 name: NAME,
                 action_id: ACTION_ID,
                 schema_hash: SCHEMA_HASH,
@@ -325,22 +325,22 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
             #[allow(unused_mut)]
             pub fn encode_args(
                 #(#encode_params),*
-            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nve_widgets::codec::CodecError> {
+            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nativeview_widgets::codec::CodecError> {
                 #encode_body
             }
 
             #[inline]
             #[allow(unused_mut, unused_variables)]
             pub fn decode_and_invoke(
-                __nve_payload: &[u8],
-                __nve_toggle_value: ::core::option::Option<bool>,
-            ) -> ::core::result::Result<#ret_ty, ::nve_widgets::DispatchError> {
+                __nv_payload: &[u8],
+                __nv_toggle_value: ::core::option::Option<bool>,
+            ) -> ::core::result::Result<#ret_ty, ::nativeview_widgets::DispatchError> {
                 #decode_body
             }
 
             #[inline]
-            pub const fn descriptor() -> ::nve_widgets::WidgetRpcDescriptor<#ret_ty> {
-                ::nve_widgets::WidgetRpcDescriptor::new(SPEC, HTTP_PREFIX, self::decode_and_invoke)
+            pub const fn descriptor() -> ::nativeview_widgets::WidgetRpcDescriptor<#ret_ty> {
+                ::nativeview_widgets::WidgetRpcDescriptor::new(SPEC, HTTP_PREFIX, self::decode_and_invoke)
             }
         }
 

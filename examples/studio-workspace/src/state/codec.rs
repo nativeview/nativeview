@@ -1,9 +1,9 @@
-//! Compact little-endian binary snapshot codec (`NVE_STUDIO_STATE`) for [`WorkspaceState`]
+//! Compact little-endian binary snapshot codec (`NV_STUDIO_STATE`) for [`WorkspaceState`]
 //! with trailing XXH64 integrity checksum for Tier-2 hot-swaps and `StateFile`.
 
-use nve_abi::xxh64;
-use nve_router::Routable;
-use nve_system_env::{ColorScheme, ContrastLevel, LocaleSnapshot, TextDirection, ThemeSnapshot};
+use nativeview_abi::xxh64;
+use nativeview_router::Routable;
+use nativeview_system_env::{ColorScheme, ContrastLevel, LocaleSnapshot, TextDirection, ThemeSnapshot};
 
 use crate::routes::{StudioRoute, StudioRouter};
 use crate::sdk::StudioSystemEnv;
@@ -21,10 +21,10 @@ use super::models::{
 };
 
 /// 16-byte ASCII magic identifying a binary [`WorkspaceState`] snapshot.
-pub const WORKSPACE_SNAPSHOT_MAGIC: [u8; 16] = *b"NVE_STUDIO_STATE";
+pub const WORKSPACE_SNAPSHOT_MAGIC: [u8; 16] = *b"NV_STUDIO_STATE\0";
 
 /// Current binary schema version for [`WorkspaceState`] snapshots (v4: Docs + Workbench +
-/// `commit_seq` + `nve-sync` telemetry + trailing XXH64 checksum).
+/// `commit_seq` + `nativeview-sync` telemetry + trailing XXH64 checksum).
 pub const WORKSPACE_SNAPSHOT_VERSION: u16 = 4;
 
 const HEADER_LEN: usize = WORKSPACE_SNAPSHOT_MAGIC.len() + 2;

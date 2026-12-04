@@ -1,5 +1,5 @@
-/// Bounds-checked little-endian `BinReader` / `BinWriter` plus the compact tagged `NveBinValue`
-/// format (byte-identical to Rust `nve_abi::encode_bin_value`).
+/// Bounds-checked little-endian `BinReader` / `BinWriter` plus the compact tagged `NvBinValue`
+/// format (byte-identical to Rust `nativeview_abi::encode_bin_value`).
 ///
 /// Wire layout (little-endian): Null `[0]` | Bool `[1, 0|1]` | I64 `[2, i64]` | F64 `[3, f64]` |
 /// Str `[4, len u32, utf8]` | Bytes `[5, len u32, raw]` | Array `[6, payload u32, count u32, ...]` |
@@ -15,10 +15,10 @@ import 'dart:typed_data';
 import 'key64.dart';
 import 'utf8.dart';
 
-/// `NveBinValue` tag (Rust `nve_abi::NveValueTag`); `index` is the wire byte.
+/// `NvBinValue` tag (Rust `nativeview_abi::NvValueTag`); `index` is the wire byte.
 enum BinTag { nullValue, boolValue, i64, f64, str, bytes, array, map }
 
-/// Maximum container nesting depth (Rust `NVE_BIN_VALUE_MAX_DEPTH`).
+/// Maximum container nesting depth (Rust `NV_BIN_VALUE_MAX_DEPTH`).
 const int binValueMaxDepth = 64;
 
 enum BinErrorKind { truncated, unexpectedTag, invalidTag, invalidBool, invalidUtf8, tooLarge, maxDepth, trailingBytes, invalidMark, invalidAlignment }
@@ -86,7 +86,7 @@ final class BinReader {
     return at;
   }
 
-  // ---- tagged NveBinValue ------------------------------------------------------------------
+  // ---- tagged NvBinValue ------------------------------------------------------------------
 
   BinTag peekTag() {
     if (_pos >= _limit) {
@@ -220,7 +220,7 @@ final class BinReader {
   /// Fully validates and consumes the next value (Rust `BinValueView::parse` rules).
   void checkValue() => _checkValue(0);
 
-  /// Throws unless [bytes] holds exactly one valid `NveBinValue`.
+  /// Throws unless [bytes] holds exactly one valid `NvBinValue`.
   static void validate(Uint8List bytes) {
     final r = BinReader(bytes)..checkValue();
     if (!r.isAtEnd) {
@@ -406,7 +406,7 @@ final class BinWriter {
     _len += b.length;
   }
 
-  // ---- tagged NveBinValue ------------------------------------------------------------------
+  // ---- tagged NvBinValue ------------------------------------------------------------------
 
   void writeNull() => u8(BinTag.nullValue.index);
 

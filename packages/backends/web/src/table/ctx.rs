@@ -1,8 +1,8 @@
 //! Per-commit mutable context ([`WebSystemCommitCtx`]) passed into [`super::WebTableSystem`] hooks.
 
 #[cfg(any(target_arch = "wasm32", test))]
-use nve_abi::hash::HashMap;
-use nve_store::{EventBatchBuf, NodeId, TableSlot};
+use nativeview_abi::hash::HashMap;
+use nativeview_store::{EventBatchBuf, NodeId, TableSlot};
 
 use crate::table_system::WebStoreRenderer;
 use super::registry::{
@@ -13,17 +13,17 @@ use super::registry::{
 /// SSR attribute carrying the 16-hex XXH64 digest of plugin-owned inner HTML so the first
 /// hydrated commit skips clobbering matching server-rendered DOM subtrees.
 #[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
-pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nve-html-hash";
+pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 
 /// Whether `set_inner_html` must write to the live DOM element: skips when non-retagged and
 /// either (a) the Rust `inner_html` mirror already equals `html`, or (b) an adopted SSR element's
-/// `data-nve-html-hash` matches `xxh64(html.as_bytes(), 0)`.
+/// `data-nv-html-hash` matches `xxh64(html.as_bytes(), 0)`.
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash_attr: Option<&str>, html: &str) -> bool {
     is_retagged
         || (mirror != Some(html)
-            && !ssr_hash_attr.is_some_and(|hex| u64::from_str_radix(hex, 16).is_ok_and(|h| h == nve_abi::xxh64(html.as_bytes(), 0))))
+            && !ssr_hash_attr.is_some_and(|hex| u64::from_str_radix(hex, 16).is_ok_and(|h| h == nativeview_abi::xxh64(html.as_bytes(), 0))))
 }
 
 /// Whether placing `cid` via a non-state-preserving insert into a connected parent needs a
@@ -32,8 +32,8 @@ pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, s
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) fn needs_connected_sync_on_place(
-    created: &nve_abi::hash::HashSet<NodeId>,
-    store: &nve_store::NodeStore,
+    created: &nativeview_abi::hash::HashSet<NodeId>,
+    store: &nativeview_store::NodeStore,
     cid: NodeId,
 ) -> bool {
     !(created.contains(&cid) && store.children(cid).is_empty())
@@ -43,7 +43,7 @@ pub(crate) fn needs_connected_sync_on_place(
 impl WebStoreRenderer {
     /// Queues [`super::WebTableSystem::sync_connected`] for every plugin table on `node` (its
     /// element was retagged, so imperative state such as the top layer must be re-applied).
-    pub(crate) fn queue_connected_sync_node(&mut self, store: &nve_store::NodeStore, node: NodeId) {
+    pub(crate) fn queue_connected_sync_node(&mut self, store: &nativeview_store::NodeStore, node: NodeId) {
         let active = self.registry.active_mask(store, node);
         if active == 0 {
             return;
@@ -58,10 +58,10 @@ impl WebStoreRenderer {
     /// this commit: a fallback DOM move of `root` ran the removing steps on its whole subtree (a
     /// `Dialog`'s scrim wrapper moving evicts the `<dialog>` inside it from the top layer). The
     /// reusable per-commit `connected_visited` set ensures $O(N)$ worst-case traversal even on
-    /// top-down `NVE2` child lists, with zero steady-state allocations. Returns newly visited count.
+    /// top-down `NV02` child lists, with zero steady-state allocations. Returns newly visited count.
     pub(crate) fn queue_connected_sync_subtree(
         &mut self,
-        store: &nve_store::NodeStore,
+        store: &nativeview_store::NodeStore,
         root: NodeId,
     ) -> usize {
         if self.registry.is_empty() || !self.connected_visited.insert(root) {
@@ -89,7 +89,7 @@ impl WebStoreRenderer {
     /// (first-queued order, so top-layer stacking follows request order) for still-live nodes.
     pub(crate) fn drain_connected_sync<E>(
         &mut self,
-        store: &nve_store::NodeStore,
+        store: &nativeview_store::NodeStore,
         live: &HashMap<NodeId, E>,
         mut on_sync: impl FnMut(&dyn crate::table_system::WebTableSystem, NodeId, &E),
     ) {
@@ -120,7 +120,7 @@ impl WebStoreRenderer {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn sync_connected_plugins(
         &mut self,
-        store: &nve_store::NodeStore,
+        store: &nativeview_store::NodeStore,
         live: &HashMap<NodeId, web_sys::Element>,
     ) {
         self.drain_connected_sync(store, live, |sys, node, el| {
@@ -216,7 +216,7 @@ impl<'a> WebSystemCommitCtx<'a> {
             Some((fallback, _)) => {
                 #[cfg(target_arch = "wasm32")]
                 if let Some(el) = self.live_element {
-                    let _ = el.set_attribute("data-nve-mod-style", &fallback);
+                    let _ = el.set_attribute("data-nv-mod-style", &fallback);
                 }
                 self.slot_data.entry_mut(node).effective_inline_css = Some(fallback);
             }
@@ -226,14 +226,14 @@ impl<'a> WebSystemCommitCtx<'a> {
                 }
                 #[cfg(target_arch = "wasm32")]
                 if let Some(el) = self.live_element {
-                    let _ = el.remove_attribute("data-nve-mod-style");
+                    let _ = el.remove_attribute("data-nv-mod-style");
                 }
             }
         }
     }
 
     pub fn set_attr(&mut self, node: NodeId, name: &str, value: &str) {
-        // Short-circuit unchanged steady-state writes ONLY for NVE-owned `data-*` attributes on
+        // Short-circuit unchanged steady-state writes ONLY for NV-owned `data-*` attributes on
         // non-retagged elements when this slot already holds the newest `OwnedAttr::seq` for
         // `name` (never skip browser-mutable HTML attributes like `open`, and preserve multi-slot
         // `seq` ordering whenever another slot wrote `name` more recently).
@@ -363,7 +363,7 @@ impl<'a> WebSystemCommitCtx<'a> {
             let seq = self.next_seq();
             #[cfg(target_arch = "wasm32")]
             if let Some(el) = self.live_element {
-                let _ = el.set_attribute("data-nve-mod-style", &css);
+                let _ = el.set_attribute("data-nv-mod-style", &css);
             }
             let d = self.slot_data.entry_mut(node);
             let owned_css = OwnedInlineCss { css: css.clone(), seq };
@@ -427,7 +427,7 @@ impl<'a> WebSystemCommitCtx<'a> {
 
     /// Element tag `node` resolves to across every registered plugin and the core tables.
     #[inline]
-    pub fn resolved_tag<'s>(&self, store: &'s nve_store::NodeStore, node: NodeId) -> &'s str {
+    pub fn resolved_tag<'s>(&self, store: &'s nativeview_store::NodeStore, node: NodeId) -> &'s str {
         self.registry.resolve_tag(store, node).0
     }
 
@@ -494,7 +494,7 @@ impl crate::table_system::WebStoreRenderer {
                 && !css.is_empty()
                 && d.latest_inline_css_seq() <= written_after
             {
-                el.set_attr("data-nve-mod-style", css);
+                el.set_attr("data-nv-mod-style", css);
             }
             if let Some((html, _, seq)) = d.inner_html.as_ref()
                 && *seq <= written_after
@@ -514,7 +514,7 @@ impl crate::table_system::WebStoreRenderer {
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn dispatch_retagged_sync<E>(
     registry: &WebTableRegistry,
-    store: &nve_store::NodeStore,
+    store: &nativeview_store::NodeStore,
     retagged: &[NodeId],
     live: &HashMap<NodeId, E>,
     committed: &HashMap<NodeId, u128>,
@@ -539,8 +539,8 @@ impl WebStoreRenderer {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn commit_resource_changed_plugins(
         &mut self,
-        store: &nve_store::NodeStore,
-        changes: &nve_store::ChangeSet,
+        store: &nativeview_store::NodeStore,
+        changes: &nativeview_store::ChangeSet,
         id_scope: Option<&str>,
         #[cfg(any(target_arch = "wasm32", test))] retagged: &[NodeId],
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,

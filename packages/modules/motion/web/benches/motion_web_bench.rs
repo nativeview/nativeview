@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-motion-web` CSS transition compilation (`cubic-bezier`
+//! Criterion micro-benchmarks for `nativeview-motion-web` CSS transition compilation (`cubic-bezier`
 //! and closed-form spring `linear()` sampling) and `MotionWebSystem` memoized style resolution.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,10 +9,10 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::{ResolvedNodeStyle, WebTableSystem};
-    use nve_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
-    use nve_motion_web::{compile_transitions, MotionWebSystem};
-    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_backend_web::{ResolvedNodeStyle, WebTableSystem};
+    use nativeview_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
+    use nativeview_motion_web::{compile_transitions, MotionWebSystem};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_motion_web(c: &mut Criterion) {
         let keyword_specs = [

@@ -1,11 +1,11 @@
 //! Top-layer policy conformance vectors ([INV:top-layer-policy-conformance]): the pointer-down
 //! "hide popovers until" cases and the close-key probes, with the verdicts the Rust reference
-//! computed, rendered for the C++, Swift, Java, Dart and TS host suites. The caller (`nve-cli`)
-//! evaluates the reference (`nve_layout::scene::top_layer_conformance`) and passes plain data, so
+//! computed, rendered for the C++, Swift, Java, Dart and TS host suites. The caller (`nativeview-cli`)
+//! evaluates the reference (`nativeview_layout::scene::top_layer_conformance`) and passes plain data, so
 //! this crate stays layout-free.
 
 use askama::Template;
-use nve_abi::{NodeId, NveOverlayItem};
+use nativeview_abi::{NodeId, NvOverlayItem};
 
 use super::{CXX, DART, JAVA, SWIFT, TS, render_with_cap};
 use crate::error::CodegenError;
@@ -28,7 +28,7 @@ pub struct PressVector {
     /// Index into [`TopLayerVectors::trees`].
     pub tree: usize,
     /// Open overlays, back to front, as published.
-    pub overlays: Vec<NveOverlayItem>,
+    pub overlays: Vec<NvOverlayItem>,
     pub x: f32,
     pub y: f32,
     /// Hit node (`NULL`: none).
@@ -183,12 +183,12 @@ pub fn generate_top_layer_vector_files(v: &TopLayerVectors) -> Result<Vec<Genera
         )?,
         render_with_cap(
             &SwiftTopLayer { trees, cases, keys },
-            format!("{SWIFT}/Tests/NveHostTests/TopLayerVectors.generated.swift"),
+            format!("{SWIFT}/Tests/NativeViewHostTests/TopLayerVectors.generated.swift"),
             CAP,
         )?,
         render_with_cap(
             &JavaTopLayer { trees, cases, keys },
-            format!("{JAVA}/test/java/dev/nve/host/generated/TopLayerVectors.java"),
+            format!("{JAVA}/test/java/io/github/nativeview/host/generated/TopLayerVectors.java"),
             CAP,
         )?,
         render_with_cap(

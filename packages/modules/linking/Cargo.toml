@@ -1,9 +1,9 @@
 [package]
-name = "nve-linking"
+name = "nativeview-linking"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE deep linking & external URL capability module (NVE_MOD_LINKING_SERVICE_ID = 0x0013)"
+description = "Standalone opt-in NV deep linking & external URL capability module (NV_MOD_LINKING_SERVICE_ID = 0x0013)"
 
 [features]
 default = ["spec"]
@@ -14,14 +14,14 @@ spec = []
 native = []
 
 [dependencies]
-nve-abi = { workspace = true }
-nve-engine = { workspace = true }
-nve-host-services = { workspace = true }
-nve-hybrid-macros = { workspace = true }
-nve-store = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-store = { workspace = true }
 
 [build-dependencies]
-nve-module-build = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -31,19 +31,19 @@ name = "linking_bench"
 harness = false
 
 [dev-dependencies]
-nve-linking = { workspace = true, features = ["native"] }
-nve-test-support = { workspace = true }
+nativeview-linking = { workspace = true, features = ["native"] }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `src/spec.rs` and `nve.link` table mirrors.
-[package.metadata.nve]
-swift_target = "NveLinkingApple"
-java_package = "dev.nve.linking"
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` and `nv.link` table mirrors.
+[package.metadata.nativeview]
+swift_target = "NativeViewLinkingApple"
+java_package = "io.github.nativeview.linking"
 tables = ["Link"]
 
-[package.metadata.nve.direct_host]
+[package.metadata.nativeview.direct_host]
 os_spec = true
 default_os_link = true
 apple_os_target = true

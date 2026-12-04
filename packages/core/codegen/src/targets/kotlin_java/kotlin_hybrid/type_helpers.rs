@@ -294,7 +294,7 @@ pub(super) fn kotlin_default_value(
     }
 }
 
-/// Writes `expr` (of type `ty`) to `dev.nve.host.BinWriter` `w`. Locals carry the nesting `depth`,
+/// Writes `expr` (of type `ty`) to `io.github.nativeview.host.BinWriter` `w`. Locals carry the nesting `depth`,
 /// so nested sequences never shadow each other.
 pub(super) fn emit_kotlin_bin_write(
     out: &mut CodeWriter,
@@ -325,13 +325,13 @@ pub(super) fn emit_kotlin_bin_write(
         HybridType::Value => writeln!(out, "{indent}{expr}.writeTo({w})"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveOv{depth} = {expr}");
-            writeln!(out, "{indent}    if (_nveOv{depth} != null) {{");
+            writeln!(out, "{indent}    val _nvOv{depth} = {expr}");
+            writeln!(out, "{indent}    if (_nvOv{depth} != null) {{");
             emit_kotlin_bin_write(
                 out,
                 &format!("{indent}        "),
                 w,
-                &format!("_nveOv{depth}"),
+                &format!("_nvOv{depth}"),
                 inner,
                 depth + 1,
             );
@@ -342,39 +342,39 @@ pub(super) fn emit_kotlin_bin_write(
         }
         HybridType::Vec(inner) => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveA{depth} = {w}.beginArray({expr}.size)");
-            writeln!(out, "{indent}    for (_nveE{depth} in {expr}) {{");
+            writeln!(out, "{indent}    val _nvA{depth} = {w}.beginArray({expr}.size)");
+            writeln!(out, "{indent}    for (_nvE{depth} in {expr}) {{");
             emit_kotlin_bin_write(
                 out,
                 &format!("{indent}        "),
                 w,
-                &format!("_nveE{depth}"),
+                &format!("_nvE{depth}"),
                 inner,
                 depth + 1,
             );
             writeln!(out, "{indent}    }}");
-            writeln!(out, "{indent}    {w}.end(_nveA{depth})");
+            writeln!(out, "{indent}    {w}.end(_nvA{depth})");
             writeln!(out, "{indent}}}");
         }
         HybridType::FixedArray { elem, len } => {
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveArr{depth} = {expr}");
+            writeln!(out, "{indent}    val _nvArr{depth} = {expr}");
             writeln!(
                 out,
-                "{indent}    if (_nveArr{depth}.size != {len}) throw IllegalArgumentException(\"expected fixed array of length {len}, got ${{_nveArr{depth}.size}}\")"
+                "{indent}    if (_nvArr{depth}.size != {len}) throw IllegalArgumentException(\"expected fixed array of length {len}, got ${{_nvArr{depth}.size}}\")"
             );
-            writeln!(out, "{indent}    val _nveA{depth} = {w}.beginArray({len})");
-            writeln!(out, "{indent}    for (_nveE{depth} in _nveArr{depth}) {{");
+            writeln!(out, "{indent}    val _nvA{depth} = {w}.beginArray({len})");
+            writeln!(out, "{indent}    for (_nvE{depth} in _nvArr{depth}) {{");
             emit_kotlin_bin_write(
                 out,
                 &format!("{indent}        "),
                 w,
-                &format!("_nveE{depth}"),
+                &format!("_nvE{depth}"),
                 elem,
                 depth + 1,
             );
             writeln!(out, "{indent}    }}");
-            writeln!(out, "{indent}    {w}.end(_nveA{depth})");
+            writeln!(out, "{indent}    {w}.end(_nvA{depth})");
             writeln!(out, "{indent}}}");
         }
         // Never values (`Void`, `Result` is unwrapped by callers) or rejected up front by
@@ -387,7 +387,7 @@ pub(super) fn emit_kotlin_bin_write(
     }
 }
 
-/// Reads a `ty` from `dev.nve.host.BinReader` `r` into `dst` (a declared `val` or `var`).
+/// Reads a `ty` from `io.github.nativeview.host.BinReader` `r` into `dst` (a declared `val` or `var`).
 pub(super) fn emit_kotlin_bin_read(
     out: &mut CodeWriter,
     indent: &str,
@@ -413,16 +413,16 @@ pub(super) fn emit_kotlin_bin_read(
         HybridType::Value => writeln!(out, "{indent}{dst} = DynamicValue.read({r})"),
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}{dst} = if ({r}.readNull()) null else {{");
-            writeln!(out, "{indent}    val _nveOv{depth}: {}", kotlin_type(inner));
+            writeln!(out, "{indent}    val _nvOv{depth}: {}", kotlin_type(inner));
             emit_kotlin_bin_read(
                 out,
                 &format!("{indent}    "),
                 r,
-                &format!("_nveOv{depth}"),
+                &format!("_nvOv{depth}"),
                 inner,
                 depth + 1,
             );
-            writeln!(out, "{indent}    _nveOv{depth}");
+            writeln!(out, "{indent}    _nvOv{depth}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
@@ -430,53 +430,53 @@ pub(super) fn emit_kotlin_bin_read(
             // allocation before the payload proves its entries exist.
             let elem = kotlin_type(inner);
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveA{depth} = {r}.beginArray()");
+            writeln!(out, "{indent}    val _nvA{depth} = {r}.beginArray()");
             writeln!(
                 out,
-                "{indent}    val _nveList{depth} = ArrayList<{elem}>(minOf(_nveA{depth}.count, 1024))"
+                "{indent}    val _nvList{depth} = ArrayList<{elem}>(minOf(_nvA{depth}.count, 1024))"
             );
-            writeln!(out, "{indent}    repeat(_nveA{depth}.count) {{");
-            writeln!(out, "{indent}        val _nveEl{depth}: {elem}");
+            writeln!(out, "{indent}    repeat(_nvA{depth}.count) {{");
+            writeln!(out, "{indent}        val _nvEl{depth}: {elem}");
             emit_kotlin_bin_read(
                 out,
                 &format!("{indent}        "),
                 r,
-                &format!("_nveEl{depth}"),
+                &format!("_nvEl{depth}"),
                 inner,
                 depth + 1,
             );
-            writeln!(out, "{indent}        _nveList{depth}.add(_nveEl{depth})");
+            writeln!(out, "{indent}        _nvList{depth}.add(_nvEl{depth})");
             writeln!(out, "{indent}    }}");
-            writeln!(out, "{indent}    {r}.end(_nveA{depth})");
-            writeln!(out, "{indent}    {dst} = _nveList{depth}");
+            writeln!(out, "{indent}    {r}.end(_nvA{depth})");
+            writeln!(out, "{indent}    {dst} = _nvList{depth}");
             writeln!(out, "{indent}}}");
         }
         HybridType::FixedArray { elem, len } => {
             let elem_kt = kotlin_type(elem);
             writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nveA{depth} = {r}.beginArray()");
+            writeln!(out, "{indent}    val _nvA{depth} = {r}.beginArray()");
             writeln!(
                 out,
-                "{indent}    if (_nveA{depth}.count != {len}) throw IllegalArgumentException(\"expected fixed array of length {len}, got ${{_nveA{depth}.count}}\")"
+                "{indent}    if (_nvA{depth}.count != {len}) throw IllegalArgumentException(\"expected fixed array of length {len}, got ${{_nvA{depth}.count}}\")"
             );
             writeln!(
                 out,
-                "{indent}    val _nveList{depth} = ArrayList<{elem_kt}>({len})"
+                "{indent}    val _nvList{depth} = ArrayList<{elem_kt}>({len})"
             );
             writeln!(out, "{indent}    repeat({len}) {{");
-            writeln!(out, "{indent}        val _nveEl{depth}: {elem_kt}");
+            writeln!(out, "{indent}        val _nvEl{depth}: {elem_kt}");
             emit_kotlin_bin_read(
                 out,
                 &format!("{indent}        "),
                 r,
-                &format!("_nveEl{depth}"),
+                &format!("_nvEl{depth}"),
                 elem,
                 depth + 1,
             );
-            writeln!(out, "{indent}        _nveList{depth}.add(_nveEl{depth})");
+            writeln!(out, "{indent}        _nvList{depth}.add(_nvEl{depth})");
             writeln!(out, "{indent}    }}");
-            writeln!(out, "{indent}    {r}.end(_nveA{depth})");
-            writeln!(out, "{indent}    {dst} = _nveList{depth}");
+            writeln!(out, "{indent}    {r}.end(_nvA{depth})");
+            writeln!(out, "{indent}    {dst} = _nvList{depth}");
             writeln!(out, "{indent}}}");
         }
         // Never values, or rejected up front by `check_kotlin_supported`.

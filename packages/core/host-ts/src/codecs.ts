@@ -1,6 +1,6 @@
 /**
  * Pure binary codec and hybrid runtime subset of `@nativeview/host` (zero generated ABI files).
- * Re-exported by `@nve/web` for embeddable `web-pkg` components.
+ * Re-exported by `@nativeview/web` for embeddable `web-pkg` components.
  */
 export * from './bin_codec.ts';
 export * from './hybrid_runtime.ts';

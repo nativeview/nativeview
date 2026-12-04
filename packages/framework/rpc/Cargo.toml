@@ -1,13 +1,13 @@
 [package]
-name = "nve-rpc"
+name = "nativeview-rpc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Composable, transport-agnostic RPC contracts, schema-evolvable CBOR (minicbor) codec, typed cache tags, and form decoding."
 
 [dependencies]
-nve-codec = { workspace = true }
-nve-hash = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-hash = { workspace = true }
 minicbor = { workspace = true }
 bytes = { workspace = true }
 
@@ -21,7 +21,7 @@ name = "rpc_bench"
 harness = false
 
 [dev-dependencies]
-nve-test-support = { workspace = true }
+nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true

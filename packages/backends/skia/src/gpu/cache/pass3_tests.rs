@@ -7,14 +7,14 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, Key64, SurfaceId};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::wire::{Op, WireDecoder, MAGIC, VERSION};
-use nve_store::{
-    ChangeSet, FlatResource, Length, NodeId, NodeStore, NveTable, Res, Rgba, TableSlot,
+use nativeview_abi::{ColorRgba, Key64, SurfaceId};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_store::wire::{Op, WireDecoder, MAGIC, VERSION};
+use nativeview_store::{
+    ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, Res, Rgba, TableSlot,
     TableStorage, ValidatedWords, MAX_STATIC_TABLE_SLOTS,
 };
-use nve_tables::tables::Layout;
+use nativeview_tables::tables::Layout;
 
 use super::cache_parity_tests::{count_lit_ink, ParityPlugin};
 use super::super::*;
@@ -28,8 +28,8 @@ fn partial_multi_run_font_failure_aborts_blob_and_falls_back_to_bitmap() {
     let engine = Arc::new(CosmicTextEngine::new());
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -83,8 +83,8 @@ fn binary_typefaces_respect_heap_byte_cap_while_mmap_faces_charge_zero() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
         assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+            std::env::var_os("NV_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NV_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
         );
         return;
     }
@@ -147,7 +147,7 @@ fn binary_typefaces_respect_heap_byte_cap_while_mmap_faces_charge_zero() {
 struct DynColorPayload(u32);
 
 impl FlatResource for DynColorPayload {
-    const KIND: Key64 = Key64::of("nve.test.pass3.dyn_color");
+    const KIND: Key64 = Key64::of("nv.test.pass3.dyn_color");
     type View<'a> = u32;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
@@ -164,8 +164,8 @@ impl FlatResource for DynColorPayload {
     }
 }
 
-#[derive(NveTable)]
-#[nve_table(name = "nve.test.pass3_res_holder", storage = "sparse")]
+#[derive(NvTable)]
+#[nv_table(name = "nv.test.pass3_res_holder", storage = "sparse")]
 #[allow(dead_code)]
 struct DynResHolder {
     #[effect(paint)]
@@ -190,7 +190,7 @@ impl SkiaTableSystem for DynSlotSystem {
         let Some(pos) = owners[..row_count].iter().position(|&o| o == node) else {
             return false;
         };
-        let rid = nve_store::ResourceId(rows[pos]);
+        let rid = nativeview_store::ResourceId(rows[pos]);
         let rgba = store
             .resource::<DynColorPayload>(rid)
             .unwrap_or(ColorRgba::WHITE.to_u32());
@@ -224,14 +224,14 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
     let mut changes = ChangeSet::default();
 
     // Declare a wire-only 1-word sparse dynamic table with bit 0 marked as a resource word.
-    let dyn_key = Key64::of("nve.test.pass3.dyn_plugin_table");
+    let dyn_key = Key64::of("nv.test.pass3.dyn_plugin_table");
     let wire_slot = 0u8;
     let mut decl_body = Vec::new();
-    nve_store::wire::DeclareTableWire {
+    nativeview_store::wire::DeclareTableWire {
         key: dyn_key,
         schema_hash: 0x5555,
         wire_slot,
-        storage: nve_abi::table::Storage::Sparse as u8,
+        storage: nativeview_abi::table::Storage::Sparse as u8,
         flags: 0,
         words: 1,
         str_words: 0,
@@ -239,7 +239,7 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
         realization_priority: 0,
         defaults: &[0],
         word_effects: &[1], // paint
-        name: "nve.test.pass3.dyn_plugin",
+        name: "nv.test.pass3.dyn_plugin",
     }
     .encode(&mut decl_body);
     let decl_frame = build_single_op_wire_frame(Op::DeclareTables as u8, 0, 1, &decl_body);

@@ -71,20 +71,20 @@ fn attribute_added_removed_renamed_or_unknown_rebuilds() {
     assert_tier2(&el("href: \"/a\","), &el("href: \"/b\","));
     assert_tier2(&el("foo_bar: 1.0,"), &el("foo_bar: 2.0,"));
     assert_tier2(&el("disabled: false,"), &el("disabled: true,"));
-    assert_tier2(&el("nve_style: s1,"), &el("nve_style: s2,"));
+    assert_tier2(&el("nv_style: s1,"), &el("nv_style: s2,"));
 }
 
 #[test]
 fn non_constant_or_ill_typed_values_rebuild_with_a_reason() {
     let cases = [
         (
-            "nve_style: TypedStyle::new().flex_direction_str(\"{c}\"),",
-            "nve_style: TypedStyle::new().flex_direction_str(\"{d}\"),",
+            "nv_style: TypedStyle::new().flex_direction_str(\"{c}\"),",
+            "nv_style: TypedStyle::new().flex_direction_str(\"{d}\"),",
             "baseline value is not a Tier-1 constant: interpolated",
         ),
         (
-            "nve_style: TypedStyle::new().flex_direction_str(\"row\"),",
-            "nve_style: TypedStyle::new().flex_direction_str(\"{d}\"),",
+            "nv_style: TypedStyle::new().flex_direction_str(\"row\"),",
+            "nv_style: TypedStyle::new().flex_direction_str(\"{d}\"),",
             "value is not a Tier-1 constant: interpolated",
         ),
         (
@@ -104,18 +104,18 @@ fn non_constant_or_ill_typed_values_rebuild_with_a_reason() {
         ("padding: 8.0,", "padding: 1e39,", "not finite"),
         ("padding: 8.0,", "padding: ,", "empty value"),
         (
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 3)),",
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 300)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 3)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 300)),",
             "0..=255",
         ),
         (
-            "nve_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 3)),",
-            "nve_style: TypedStyle::new().color(rgb(1, 2, 3)),",
+            "nv_style: TypedStyle::new().color(ColorRgba::rgb(1, 2, 3)),",
+            "nv_style: TypedStyle::new().color(rgb(1, 2, 3)),",
             "constructors",
         ),
         (
-            "nve_style: TypedStyle::new().width(Dimension::Points(1.0)),",
-            "nve_style: TypedStyle::new().width(Dimension::Points(2)),",
+            "nv_style: TypedStyle::new().width(Dimension::Points(1.0)),",
+            "nv_style: TypedStyle::new().width(Dimension::Points(2)),",
             "float literal",
         ),
         (
@@ -125,18 +125,18 @@ fn non_constant_or_ill_typed_values_rebuild_with_a_reason() {
         ),
         ("opacity: 0.5,", "opacity: true,", "value shape changed"),
         (
-            "nve_style: TypedStyle::new().color(ColorRgba::WHITE),",
-            "nve_style: TypedStyle::new().color(4.0),",
+            "nv_style: TypedStyle::new().color(ColorRgba::WHITE),",
+            "nv_style: TypedStyle::new().color(4.0),",
             "value shape changed",
         ),
         (
-            "nve_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
-            "nve_style: TypedStyle::new().flex_direction(AlignItems::Center),",
+            "nv_style: TypedStyle::new().flex_direction(FlexDirection::Row),",
+            "nv_style: TypedStyle::new().flex_direction(AlignItems::Center),",
             "value shape changed",
         ),
         (
-            "nve_style: TypedStyle::new().display(Option::None),",
-            "nve_style: TypedStyle::new().display(Option::Some),",
+            "nv_style: TypedStyle::new().display(Option::None),",
+            "nv_style: TypedStyle::new().display(Option::Some),",
             "baseline value is not a Tier-1 constant",
         ),
     ];

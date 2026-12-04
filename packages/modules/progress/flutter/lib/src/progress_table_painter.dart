@@ -1,5 +1,5 @@
-/// Opt-in [NveTablePainter] for `nve.progress` ([ProgressTable]) painting rounded determinate,
-/// indeterminate, and timer-interval progress bars matching `nve-progress-skia`.
+/// Opt-in [NvTablePainter] for `nv.progress` ([ProgressTable]) painting rounded determinate,
+/// indeterminate, and timer-interval progress bars matching `nativeview-progress-skia`.
 library;
 
 import 'dart:async' show Timer;
@@ -7,8 +7,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:flutter/rendering.dart';
-import 'package:nve_flutter/nve_flutter.dart';
-import 'package:nve_progress_dart/nve_progress_dart.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 
 /// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live timer node is painted while
 /// a render object is listening, stops naturally once no live timer is painted, and cancels
@@ -52,17 +52,17 @@ final class _ProgressRepaintTicker extends ChangeNotifier {
   }
 }
 
-/// `nve.progress` (`packages/modules/progress`): paints a rounded track + filled bar (or centered
+/// `nv.progress` (`packages/modules/progress`): paints a rounded track + filled bar (or centered
 /// indeterminate capsule) using generated [ProgressTable] field specs.
-final class NveProgressTablePainter extends NveTablePainter {
-  NveProgressTablePainter({
+final class NvProgressTablePainter extends NvTablePainter {
+  NvProgressTablePainter({
     int Function()? nowEpochSeconds,
     Duration tickInterval = const Duration(seconds: 1),
   })  : _nowEpochSeconds = nowEpochSeconds,
         _ticker = _ProgressRepaintTicker(tickInterval);
 
   /// Creates a painter pinned to [epochSeconds] for deterministic tests and snapshots (no live timer).
-  NveProgressTablePainter.fixedNow(int epochSeconds)
+  NvProgressTablePainter.fixedNow(int epochSeconds)
       : _nowEpochSeconds = (() => epochSeconds),
         _ticker = null;
 
@@ -107,16 +107,16 @@ final class NveProgressTablePainter extends NveTablePainter {
   int _inheritedTextColor(SceneReader s, int index) {
     final typo = _typographyTable(s);
     final row = s.inheritedRowOf(typo, index, TypographyTable.color);
-    return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nveDefaultTextColor;
+    return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nvDefaultTextColor;
   }
 
   @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+  void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (!rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
       return;
     }
     final fg = table.optColor(row, ProgressTable.tint) ?? Rgba(_inheritedTextColor(ctx.tree.s, index));
-    final fgColor = nveColor(fg.packed);
+    final fgColor = nvColor(fg.packed);
     final bgAlpha = math.max(24, (fg.a * 51 + 127) ~/ 255);
     final bgColor = Color.fromARGB(bgAlpha, fg.r, fg.g, fg.b);
 

@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-motion` hot paths: closed-form spring steps, the
+//! Criterion micro-benchmarks for `nativeview-motion` hot paths: closed-form spring steps, the
 //! `MotionClock` slab tick, and spring easing sampling.
 
 #[cfg(target_arch = "wasm32")]
@@ -9,8 +9,8 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, BatchSize, Criterion};
-    use nve_abi::NodeId;
-    use nve_motion::{
+    use nativeview_abi::NodeId;
+    use nativeview_motion::{
         EasingCurve, MotionClock, MotionPreference, SpringSpec, SpringState, TransitionProperty,
         TransitionSpec,
     };

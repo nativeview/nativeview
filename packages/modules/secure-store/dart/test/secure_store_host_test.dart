@@ -1,24 +1,24 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
-import 'package:nve_secure_store_dart/nve_secure_store_dart.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_secure_store_dart/nativeview_secure_store_dart.dart';
 import 'package:test/test.dart';
 
 typedef _GetDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   ffi.Pointer<ffi.Uint8>,
   int,
   ffi.Pointer<ffi.Uint8>,
   int,
-  ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>,
+  ffi.Pointer<ffi.NativeFunction<NvBytesSinkNative>>,
   ffi.Pointer<ffi.Void>,
 );
 typedef _SetDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   ffi.Pointer<ffi.Uint8>,
   int,
   ffi.Pointer<ffi.Uint8>,
@@ -28,7 +28,7 @@ typedef _SetDart = int Function(
 );
 typedef _DeleteDart = int Function(
   ffi.Pointer<ffi.Void>,
-  NveSurfaceToken,
+  NvSurfaceToken,
   ffi.Pointer<ffi.Uint8>,
   int,
   ffi.Pointer<ffi.Uint8>,
@@ -40,24 +40,24 @@ void main() {
   test('default DartSecureStoreHost fails with Unsupported and never falls back to plaintext', () {
     final host = DartSecureStoreHost();
     expect(
-      () => host.getValue(nveSurfaceToken(), 'svc', 'acct'),
+      () => host.getValue(nvSurfaceToken(), 'svc', 'acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.setValue(nveSurfaceToken(), 'svc', 'acct', Uint8List.fromList(<int>[1, 2, 3])),
+      () => host.setValue(nvSurfaceToken(), 'svc', 'acct', Uint8List.fromList(<int>[1, 2, 3])),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.delete(nveSurfaceToken(), 'svc', 'acct'),
+      () => host.delete(nvSurfaceToken(), 'svc', 'acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     // Validation runs before backend check.
     expect(
-      () => host.setValue(nveSurfaceToken(), '', 'acct', Uint8List(1)),
+      () => host.setValue(nvSurfaceToken(), '', 'acct', Uint8List(1)),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     expect(
-      () => host.getValue(nveSurfaceToken(), 'svc', 'bad\u0000acct'),
+      () => host.getValue(nvSurfaceToken(), 'svc', 'bad\u0000acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
   });
@@ -72,12 +72,12 @@ void main() {
       final getFn = ops.getValue.asFunction<_GetDart>();
       final setFn = ops.setValue.asFunction<_SetDart>();
       final delFn = ops.delete.asFunction<_DeleteDart>();
-      final surface = nveSurfaceToken(surfaceId: 5, reloadGen: 1);
+      final surface = nvSurfaceToken(surfaceId: 5, reloadGen: 1);
 
       final secret = Uint8List.fromList(List<int>.generate(18432, (i) => (i * 29 + 13) & 0xFF));
 
       HybridArena.using<void>((arena) {
-        final svc = arena.strSlice('dev.nve.dart.test');
+        final svc = arena.strSlice('io.github.nativeview.dart.test');
         final acct = arena.strSlice('master-key');
         final secSlice = arena.bufferSlice(secret);
 

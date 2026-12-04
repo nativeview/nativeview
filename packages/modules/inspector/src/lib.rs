@@ -1,10 +1,10 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Pure-spec visual layout inspector capability (`nve-inspector`).
+//! Pure-spec visual layout inspector capability (`nativeview-inspector`).
 //!
 //! Re-exports the platform-agnostic inspector flags, node snapshot, and heat-tracker types
-//! shared by the Skia (`nve-inspector-skia`) and Web (`nve-inspector-web`) leaf crates.
+//! shared by the Skia (`nativeview-inspector-skia`) and Web (`nativeview-inspector-web`) leaf crates.
 
-pub use nve_layout::{
+pub use nativeview_layout::{
     CompactEdges, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, LayoutWarningFlags,
     NodeHeat, DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };

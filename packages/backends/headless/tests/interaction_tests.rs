@@ -1,14 +1,14 @@
 //! Deep integration tests for `:hover`, `:focus`, `:focus-visible`, `:active`, `:disabled`,
 //! and [`CursorKind`] resolution inside [`HeadlessBackend`] over `NodeStore` word tables.
 
-use nve_abi::{ColorRgba, InteractionEvent, SurfaceId};
-use nve_backend_headless::{
+use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
+use nativeview_backend_headless::{
     CursorKind, FocusModality, HeadlessBackend, InteractionState, RowPatch, StateStyleRule,
     StylePatchExt,
 };
-use nve_tables::tables::{Interaction, Layout, StateRules, Visual};
-use nve_engine::{StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::tables::{Interaction, Layout, StateRules, Visual};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 #[test]
 fn headless_interaction_hover_active_focus_disabled_and_cursor() {

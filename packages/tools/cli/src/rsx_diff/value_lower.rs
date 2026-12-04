@@ -1,9 +1,9 @@
-//! Typed attribute-value evaluators lowering [`TypedAttrValue`] directly to `nve-store` /
-//! `nve-tables` binary scalars (`Length`, `f32`, `i32`, `u16`, `Rgba`, `TextDecoration`).
+//! Typed attribute-value evaluators lowering [`TypedAttrValue`] directly to `nativeview-store` /
+//! `nativeview-tables` binary scalars (`Length`, `f32`, `i32`, `u16`, `Rgba`, `TextDecoration`).
 
-use nve_abi::num::{is_valid_style_scalar, MAX_STYLE_SCALAR};
-use nve_store::{Length, Rgba};
-use nve_tables::tables::TextDecoration;
+use nativeview_abi::num::{is_valid_style_scalar, MAX_STYLE_SCALAR};
+use nativeview_store::{Length, Rgba};
+use nativeview_tables::tables::TextDecoration;
 
 use super::attrs::{AttrKind, AttrSpec, NumberRule};
 use super::eval::TypedAttrValue;

@@ -1,16 +1,16 @@
-//! Single-source pure-Rust media URI and playback control validation policy for `nve-video`.
+//! Single-source pure-Rust media URI and playback control validation policy for `nativeview-video`.
 //!
-//! Shared across [`crate::MemoryVideo`], `nve-video-web`, and native hosts via [`VIDEO_POLICY`].
+//! Shared across [`crate::MemoryVideo`], `nativeview-video-web`, and native hosts via [`VIDEO_POLICY`].
 
-use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-use nve_abi::NveModStatus;
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_abi::NvModStatus;
 
-nve_abi::nve_policy! {
-    /// Video media URI and playback-rate bounds (`nve_video::policy`).
+nativeview_abi::nv_policy! {
+    /// Video media URI and playback-rate bounds (`nativeview_video::policy`).
     pub policy VIDEO_POLICY = "video" in PolicyHome::Module("video"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
-            path: "packages/modules/video/apple/Sources/NveVideoAppleCore/",
+            path: "packages/modules/video/apple/Sources/NativeViewVideoAppleCore/",
         },
     ];
     /// Maximum accepted media URI byte length (before trimming optional leading ASCII spaces).
@@ -45,7 +45,7 @@ fn has_valid_authority(rest: &str) -> bool {
     !auth.is_empty()
 }
 
-/// Validates a media URI against NVE's security policy, returning the trimmed slice on success.
+/// Validates a media URI against NV's security policy, returning the trimmed slice on success.
 ///
 /// Rules (enforced identically in Rust and Apple C Core):
 /// - Rejects raw inputs exceeding [`MAX_MEDIA_URI_BYTES`] before trimming leading ASCII spaces.
@@ -56,26 +56,26 @@ fn has_valid_authority(rest: &str) -> bool {
 ///   `file://<path>` (non-empty path), plus `blob:<rest>` when `policy == MediaUriSchemePolicy::Web`.
 /// - Rejects `javascript:`, `data:`, `about:`, protocol-relative `//`, and all other schemes.
 #[inline]
-pub fn validate_media_uri(uri: &str, policy: MediaUriSchemePolicy) -> Result<&str, NveModStatus> {
+pub fn validate_media_uri(uri: &str, policy: MediaUriSchemePolicy) -> Result<&str, NvModStatus> {
     if uri.is_empty() || uri.len() > MAX_MEDIA_URI_BYTES {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     let trimmed = uri.trim_start_matches(' ');
     if trimmed.is_empty() {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     if has_ascii_prefix_with_tail(trimmed, b"https://") {
         return has_valid_authority(&trimmed["https://".len()..])
             .then_some(trimmed)
-            .ok_or(NveModStatus::InvalidArg);
+            .ok_or(NvModStatus::InvalidArg);
     }
     if has_ascii_prefix_with_tail(trimmed, b"http://") {
         return has_valid_authority(&trimmed["http://".len()..])
             .then_some(trimmed)
-            .ok_or(NveModStatus::InvalidArg);
+            .ok_or(NvModStatus::InvalidArg);
     }
     if has_ascii_prefix_with_tail(trimmed, b"file://") {
         return Ok(trimmed);
@@ -83,7 +83,7 @@ pub fn validate_media_uri(uri: &str, policy: MediaUriSchemePolicy) -> Result<&st
     if policy == MediaUriSchemePolicy::Web && has_ascii_prefix_with_tail(trimmed, b"blob:") {
         return Ok(trimmed);
     }
-    Err(NveModStatus::InvalidArg)
+    Err(NvModStatus::InvalidArg)
 }
 
 /// Convenience boolean predicate for [`validate_media_uri`].
@@ -95,18 +95,18 @@ pub fn is_safe_media_uri(uri: &str, policy: MediaUriSchemePolicy) -> bool {
 
 /// Validates and clamps linear output volume (`0.0..=1.0`), rejecting `NaN` and infinities.
 #[inline]
-pub fn validate_volume(volume: f32) -> Result<f32, NveModStatus> {
+pub fn validate_volume(volume: f32) -> Result<f32, NvModStatus> {
     if !volume.is_finite() {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     Ok(volume.clamp(0.0, 1.0))
 }
 
 /// Validates and clamps playback speed (`> 0.0`, finite) to [`MIN_PLAYBACK_RATE`]..=[`MAX_PLAYBACK_RATE`].
 #[inline]
-pub fn validate_playback_rate(rate: f32) -> Result<f32, NveModStatus> {
+pub fn validate_playback_rate(rate: f32) -> Result<f32, NvModStatus> {
     if !rate.is_finite() || rate <= 0.0 {
-        return Err(NveModStatus::InvalidArg);
+        return Err(NvModStatus::InvalidArg);
     }
     Ok(rate.clamp(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE))
 }
@@ -156,21 +156,21 @@ mod tests {
         assert!(validate_media_uri("blob:https://example.com/123", MediaUriSchemePolicy::Web).is_ok());
         assert_eq!(
             validate_media_uri("blob:https://example.com/123", MediaUriSchemePolicy::Native),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
         assert_eq!(
             validate_media_uri("blob:", MediaUriSchemePolicy::Web),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
 
         let oversized = format!("https://example.com/{}", "a".repeat(MAX_MEDIA_URI_BYTES));
         assert_eq!(
             validate_media_uri(&oversized, MediaUriSchemePolicy::Native),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
         assert_eq!(
             validate_media_uri(&oversized, MediaUriSchemePolicy::Web),
-            Err(NveModStatus::InvalidArg)
+            Err(NvModStatus::InvalidArg)
         );
 
         for bad in [
@@ -201,12 +201,12 @@ mod tests {
         ] {
             assert_eq!(
                 validate_media_uri(bad, MediaUriSchemePolicy::Native),
-                Err(NveModStatus::InvalidArg),
+                Err(NvModStatus::InvalidArg),
                 "native should reject {bad:?}"
             );
             assert_eq!(
                 validate_media_uri(bad, MediaUriSchemePolicy::Web),
-                Err(NveModStatus::InvalidArg),
+                Err(NvModStatus::InvalidArg),
                 "web should reject {bad:?}"
             );
         }
@@ -217,16 +217,16 @@ mod tests {
         assert_eq!(validate_volume(0.5), Ok(0.5));
         assert_eq!(validate_volume(-1.0), Ok(0.0));
         assert_eq!(validate_volume(2.5), Ok(1.0));
-        assert_eq!(validate_volume(f32::NAN), Err(NveModStatus::InvalidArg));
-        assert_eq!(validate_volume(f32::INFINITY), Err(NveModStatus::InvalidArg));
-        assert_eq!(validate_volume(f32::NEG_INFINITY), Err(NveModStatus::InvalidArg));
+        assert_eq!(validate_volume(f32::NAN), Err(NvModStatus::InvalidArg));
+        assert_eq!(validate_volume(f32::INFINITY), Err(NvModStatus::InvalidArg));
+        assert_eq!(validate_volume(f32::NEG_INFINITY), Err(NvModStatus::InvalidArg));
 
         assert_eq!(validate_playback_rate(1.0), Ok(1.0));
         assert_eq!(validate_playback_rate(0.01), Ok(MIN_PLAYBACK_RATE));
         assert_eq!(validate_playback_rate(32.0), Ok(MAX_PLAYBACK_RATE));
-        assert_eq!(validate_playback_rate(0.0), Err(NveModStatus::InvalidArg));
-        assert_eq!(validate_playback_rate(-1.0), Err(NveModStatus::InvalidArg));
-        assert_eq!(validate_playback_rate(f32::NAN), Err(NveModStatus::InvalidArg));
-        assert_eq!(validate_playback_rate(f32::INFINITY), Err(NveModStatus::InvalidArg));
+        assert_eq!(validate_playback_rate(0.0), Err(NvModStatus::InvalidArg));
+        assert_eq!(validate_playback_rate(-1.0), Err(NvModStatus::InvalidArg));
+        assert_eq!(validate_playback_rate(f32::NAN), Err(NvModStatus::InvalidArg));
+        assert_eq!(validate_playback_rate(f32::INFINITY), Err(NvModStatus::InvalidArg));
     }
 }

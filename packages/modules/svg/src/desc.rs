@@ -1,8 +1,8 @@
-//! Canonical `nve-codec` schema descriptor ([`SVG_PICTURE_CODEC_DESC`]) for flat
-//! `nve.res.svg_picture` streams: `nve-cli codegen abi` renders it into the zero-allocation C++,
-//! Swift, Java, Dart, and TypeScript readers every native host draws `nve.svg` with.
+//! Canonical `nativeview-codec` schema descriptor ([`SVG_PICTURE_CODEC_DESC`]) for flat
+//! `nv.res.svg_picture` streams: `nativeview-cli codegen abi` renders it into the zero-allocation C++,
+//! Swift, Java, Dart, and TypeScript readers every native host draws `nv.svg` with.
 
-use nve_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
+use nativeview_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
 
 use crate::MAX_SVG_OPS;
 
@@ -36,7 +36,7 @@ const fn coord(name: &'static str) -> FlatOpFieldDesc {
     }
 }
 
-/// Canonical descriptor for `nve.res.svg_picture`.
+/// Canonical descriptor for `nv.res.svg_picture`.
 ///
 /// The header carries the picture identity (`content_hash`, XXH64 over every word after it) and
 /// its `viewBox`. Path commands accumulate one path; `PaintPath` paints it (fill and/or stroke per
@@ -45,7 +45,7 @@ const fn coord(name: &'static str) -> FlatOpFieldDesc {
 /// path API (CoreGraphics, SwiftUI, android.graphics, Compose, dart:ui, cairo, Qt, Direct2D).
 pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "SvgPicture",
-    kind_name: "nve.res.svg_picture",
+    kind_name: "nv.res.svg_picture",
     max_ops_const_name: "MAX_SVG_OPS",
     max_ops: MAX_SVG_OPS as u32,
     header: &[

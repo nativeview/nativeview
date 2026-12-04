@@ -5,16 +5,16 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_abi::{
-    NveTextParagraphView, SurfaceId, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
+use nativeview_abi::{
+    NvTextParagraphView, SurfaceId, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
 };
-use nve_tables::tables::{
+use nativeview_tables::tables::{
     FontStyle, Layout, OverflowWrap, TextContent, Typography, WhiteSpace, WordBreak,
 };
-use nve_engine::Viewport;
-use nve_layout::{TextMeasurer, TextStyle, paragraph_runs, paragraph_text_str, run_font_family};
-use nve_runtime::SurfaceRuntime;
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction, wire::WireEncoder};
+use nativeview_engine::Viewport;
+use nativeview_layout::{TextMeasurer, TextStyle, paragraph_runs, paragraph_text_str, run_font_family};
+use nv_runtime::SurfaceRuntime;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction, wire::WireEncoder};
 
 mod common;
 use common::*;
@@ -23,7 +23,7 @@ static MEASURE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "C" fn fixed_measure(
     ctx: *mut c_void,
-    paragraph: *const NveTextParagraphView,
+    paragraph: *const NvTextParagraphView,
     max_width: f32,
     out_width: *mut f32,
     out_height: *mut f32,
@@ -45,7 +45,7 @@ unsafe extern "C" fn fixed_measure(
 
 unsafe extern "C" fn nan_measure(
     _ctx: *mut c_void,
-    _paragraph: *const NveTextParagraphView,
+    _paragraph: *const NvTextParagraphView,
     _max_width: f32,
     out_width: *mut f32,
     out_height: *mut f32,
@@ -120,7 +120,7 @@ struct Measured {
 
 unsafe extern "C" fn recording_measure(
     ctx: *mut c_void,
-    paragraph: *const NveTextParagraphView,
+    paragraph: *const NvTextParagraphView,
     max_width: f32,
     out_width: *mut f32,
     out_height: *mut f32,
@@ -199,7 +199,7 @@ fn c_abi_paragraph_measurer_receives_the_resolved_inherited_typography() {
         weight: 400,
         font_style: FontStyle::Italic as u8,
         letter_spacing: 1.5,
-        line_height: (150.0, NVE_LINE_HEIGHT_PERCENT),
+        line_height: (150.0, NV_LINE_HEIGHT_PERCENT),
         white_space: WhiteSpace::NoWrap as u8,
         word_break: 0,
         overflow_wrap: 0,
@@ -215,7 +215,7 @@ fn c_abi_paragraph_measurer_receives_the_resolved_inherited_typography() {
             Measured {
                 text: "overrides".into(),
                 weight: 700,
-                line_height: (22.0, NVE_LINE_HEIGHT_POINTS),
+                line_height: (22.0, NV_LINE_HEIGHT_POINTS),
                 white_space: WhiteSpace::Normal as u8,
                 max_width: 0.0,
                 ..expected_inherits.clone()
@@ -265,7 +265,7 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
     let edits: [(&str, Edit, Check); 8] = [
         ("line_height", |tx, c| {
             tx.edit::<Typography>(c).line_height(Length::points(30.0));
-        }, |m| m.line_height == (30.0, NVE_LINE_HEIGHT_POINTS)),
+        }, |m| m.line_height == (30.0, NV_LINE_HEIGHT_POINTS)),
         ("letter_spacing", |tx, c| {
             tx.edit::<Typography>(c).letter_spacing(2.5);
         }, |m| m.letter_spacing == 2.5),
@@ -318,7 +318,7 @@ impl TextMeasurer for HalfMeasurer {
 fn rust_text_measurer_swaps_and_resets() {
     let mut rt = SurfaceRuntime::new(SurfaceId::ROOT, Viewport::default());
     let (frame, text) = text_frame();
-    rt.submit_nve2(&frame).unwrap();
+    rt.submit_nv02(&frame).unwrap();
     rt.tick(0.0).unwrap();
     rt.set_text_measurer(Some(Arc::new(HalfMeasurer))).unwrap();
     rt.tick(0.0).unwrap();

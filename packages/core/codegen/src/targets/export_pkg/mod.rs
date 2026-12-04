@@ -122,7 +122,7 @@ pub struct IosFrameworkPlistMeta<'a> {
 }
 
 // ===========================================================================
-// `web-pkg` manifests (thin package; depends on peer `@nve/web`)
+// `web-pkg` manifests (thin package; depends on peer `@nativeview/web`)
 // ===========================================================================
 
 struct WebSingleViewEntry<'a> {
@@ -215,10 +215,10 @@ pub fn emit_web_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenErr
     )
 }
 
-/// Emits `<pkg>/package.json` for `--target web-pkg` declaring `@nve/web` as a peerDependency.
+/// Emits `<pkg>/package.json` for `--target web-pkg` declaring `@nativeview/web` as a peerDependency.
 pub fn emit_web_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<String, CodegenError> {
     let description = format!(
-        "Embeddable NVE Web Component & React package for {}",
+        "Embeddable NV Web Component & React package for {}",
         meta.primary_view_name
     );
     render_template(
@@ -237,7 +237,7 @@ pub fn emit_web_pkg_tsconfig_json() -> Result<String, CodegenError> {
 }
 
 // ===========================================================================
-// `rn-pkg` manifests (thin Fabric package; depends on `@nve/react-native`)
+// `rn-pkg` manifests (thin Fabric package; depends on `@nativeview/react-native`)
 // ===========================================================================
 
 struct RnIndexViewEntry<'a> {
@@ -339,7 +339,7 @@ pub fn emit_rn_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenErro
     )
 }
 
-/// Emits `<pkg>/package.json` with React Native Fabric `codegenConfig` and `@nve/react-native` peer.
+/// Emits `<pkg>/package.json` with React Native Fabric `codegenConfig` and `@nativeview/react-native` peer.
 pub fn emit_rn_pkg_package_json(
     spec: &HybridFileSpec,
     meta: &ExportPackageMeta<'_>,
@@ -354,7 +354,7 @@ pub fn emit_rn_pkg_package_json(
         })
         .collect();
     let description = format!(
-        "Embeddable NVE React Native Fabric package for {}",
+        "Embeddable NV React Native Fabric package for {}",
         meta.primary_view_name
     );
     let podspec_file = format!("{}.podspec", meta.ios_module_name);
@@ -372,7 +372,7 @@ pub fn emit_rn_pkg_package_json(
     )
 }
 
-/// Emits thin `<pkg>/<IosModuleName>.podspec` depending on `NveReactNative`.
+/// Emits thin `<pkg>/<IosModuleName>.podspec` depending on `NativeViewReactNative`.
 pub fn emit_rn_podspec(ios_module_name: &str, min_ios: &str) -> Result<String, CodegenError> {
     render_template(
         &RnPodspecTemplate {
@@ -383,7 +383,7 @@ pub fn emit_rn_podspec(ios_module_name: &str, min_ios: &str) -> Result<String, C
     )
 }
 
-/// Emits thin `<pkg>/android/build.gradle` depending on `:nve_react-native` (zero Compose).
+/// Emits thin `<pkg>/android/build.gradle` depending on `:nativeview_react-native` (zero Compose).
 pub fn emit_rn_android_build_gradle(
     android_package: &str,
     min_sdk: u32,
@@ -408,7 +408,7 @@ pub fn emit_android_library_manifest_xml() -> Result<String, CodegenError> {
 }
 
 // ===========================================================================
-// `nitro-ui-pkg` manifests (thin bare package; depends on `@nve/nitro-ui`)
+// `nitro-ui-pkg` manifests (thin bare package; depends on `@nativeview/nitro-ui`)
 // ===========================================================================
 
 struct NitroMultiViewEntry<'a> {
@@ -492,10 +492,10 @@ pub fn emit_nitro_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenE
     )
 }
 
-/// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.3.0 bare packages with `@nve/nitro-ui` peer.
+/// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.3.0 bare packages with `@nativeview/nitro-ui` peer.
 pub fn emit_nitro_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<String, CodegenError> {
     let description = format!(
-        "Embeddable NVE Nitro UI bare package for {}",
+        "Embeddable NV Nitro UI bare package for {}",
         meta.primary_view_name
     );
     render_template(
@@ -520,7 +520,7 @@ fn swift_ios_platform_spec(min_ios: &str) -> String {
     format!(".iOS(.v{major})")
 }
 
-/// Emits thin `<pkg>/Package.swift` depending on sibling `../app-nvehost` (`NveHost`, `NveAppleHost`)
+/// Emits thin `<pkg>/Package.swift` depending on sibling `../app-nvehost` (`NativeViewHost`, `NativeViewAppleHost`)
 /// plus this component's dynamic `<Mod>Core.xcframework` and `<Mod>Anchor` C target.
 pub fn emit_nitro_package_swift(
     spec: &HybridFileSpec,
@@ -551,7 +551,7 @@ pub fn emit_nitro_android_build_gradle() -> Result<String, CodegenError> {
 // ===========================================================================
 
 #[derive(Template)]
-#[template(path = "export_pkg/apple/NveExportAnchor.h", escape = "none")]
+#[template(path = "export_pkg/apple/NvExportAnchor.h", escape = "none")]
 struct AppleExportAnchorHTemplate {
     anchors: Vec<String>,
 }
@@ -562,7 +562,7 @@ struct ExportAnchorEntry {
 }
 
 #[derive(Template)]
-#[template(path = "export_pkg/apple/NveExportAnchor.m", escape = "none")]
+#[template(path = "export_pkg/apple/NvExportAnchor.m", escape = "none")]
 struct AppleExportAnchorMTemplate {
     framework_name: String,
     entries: Vec<ExportAnchorEntry>,
@@ -578,17 +578,17 @@ struct IosFrameworkInfoPlistTemplate {
     platform_name: String,
 }
 
-/// Emits `NveExportAnchor.h` declaring C anchor functions returning each view's `nve_get_interface*`
-/// function pointer (never anchors `nve_runtime_get_interface`).
+/// Emits `NvExportAnchor.h` declaring C anchor functions returning each view's `nv_get_interface*`
+/// function pointer (never anchors `nv_runtime_get_interface`).
 pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, CodegenError> {
     let anchors = spec.views.iter().map(|v| nitro_ios_anchor_fn(&v.name)).collect();
     render_template(
         &AppleExportAnchorHTemplate { anchors },
-        "export_pkg/apple/NveExportAnchor.h",
+        "export_pkg/apple/NvExportAnchor.h",
     )
 }
 
-/// Emits `NveExportAnchor.m` resolving each view's `<vtable_sym>` from its own isolated dynamic
+/// Emits `NvExportAnchor.m` resolving each view's `<vtable_sym>` from its own isolated dynamic
 /// `<Mod>Core.framework` via `dlopen(RTLD_NOW | RTLD_LOCAL)` + `dlsym` (cached with `dispatch_once`).
 pub fn emit_apple_export_anchor_m(
     spec: &HybridFileSpec,
@@ -608,7 +608,7 @@ pub fn emit_apple_export_anchor_m(
             framework_name,
             entries,
         },
-        "export_pkg/apple/NveExportAnchor.m",
+        "export_pkg/apple/NvExportAnchor.m",
     )
 }
 

@@ -4,12 +4,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nve_abi::hash::HashMap;
-use nve_abi::{EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nve_tables::tables::{DragDrop, Interaction, Layout, PointerCaptureMode, Scroll};
-use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
+use nativeview_tables::tables::{DragDrop, Interaction, Layout, PointerCaptureMode, Scroll};
+use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
-use nve_engine::drag::DragNodeMeta;
+use nativeview_engine::drag::DragNodeMeta;
 use crate::RenderCallback;
 
 #[cfg(target_arch = "wasm32")]
@@ -311,17 +311,17 @@ impl WebEventState {
         self.draggable_count > 0
             || self
                 .tracker
-                .has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragStart)
+                .has_active_of::<nativeview_tables::tables::DragDrop>(nativeview_abi::DragDropEvent::DragStart)
             || self
                 .tracker
-                .has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragEnd)
+                .has_active_of::<nativeview_tables::tables::DragDrop>(nativeview_abi::DragDropEvent::DragEnd)
     }
 
     /// Whether any live node has an active `DragMove` listener.
     #[inline]
     pub fn want_drag_move_listener(&self) -> bool {
         self.tracker
-            .has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragMove)
+            .has_active_of::<nativeview_tables::tables::DragDrop>(nativeview_abi::DragDropEvent::DragMove)
     }
 
     /// Whether any live node is a drop target (`[INV:drag-drop-zero-idle-listeners]`).
@@ -346,7 +346,7 @@ impl WebEventState {
 /// Returns `true` if `id` or any ancestor up to the root has `Interaction::disabled() == true`.
 pub fn is_ancestor_disabled(store: &NodeStore, id: NodeId) -> bool {
     let mut cur = Some(id);
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
         let Some(nid) = cur else {
             break;
         };
@@ -414,7 +414,7 @@ pub fn resolve_pointerdown_dispatch(
 }
 
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception
-/// via `data-nve-hard-nav="true"`.
+/// via `data-nv-hard-nav="true"`.
 #[inline]
 pub fn is_hard_nav_anchor(hard_nav_attr: Option<&str>) -> bool {
     hard_nav_attr.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
@@ -532,7 +532,7 @@ pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys
 #[cfg(target_arch = "wasm32")]
 pub use crate::document_host::{find_owned_by_id, owned_target};
 
-/// `data-nve-id` chain from `start` up to the surface mount `root`, innermost first. Empty when
+/// `data-nv-id` chain from `start` up to the surface mount `root`, innermost first. Empty when
 /// `start` lies inside a nested surface (the walk meets another mount root first) or outside
 /// `root`: every root listener resolves targets through here, so a surface never attributes a
 /// nested island's events to its own nodes ([INV:web-surface-event-ownership]).
@@ -550,7 +550,7 @@ pub fn collect_ancestors(
             return out;
         }
         if let Some(id) = el
-            .get_attribute("data-nve-id")
+            .get_attribute("data-nv-id")
             .and_then(|raw| crate::key_events::parse_dom_node_id(&raw))
         {
             out.push((id, el.clone()));

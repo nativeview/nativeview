@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nve-text-input-android"
+rootProject.name = "nativeview-text-input-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")

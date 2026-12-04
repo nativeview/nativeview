@@ -1,18 +1,18 @@
-//! Binary navigation packet fuzz tests, `NveChannelBus` bidirectional sync tests, and live Dioxus + `NVE2`
-//! wire scene E2E tests for `nve-router`.
+//! Binary navigation packet fuzz tests, `NvChannelBus` bidirectional sync tests, and live Dioxus + `NV02`
+//! wire scene E2E tests for `nativeview-router`.
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_tables::TestIdExt;
-use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
-use nve_dioxus::prelude::*;
-use nve_dioxus::DioxusSurface;
-use nve_store::wire::WireDecoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_interop::{
-    ChannelPayload, NveChannelBus, PayloadEncoding, CHANNEL_ID_NAVIGATION, TOPIC_NAVIGATION,
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
+use nativeview_dioxus::prelude::*;
+use nativeview_dioxus::DioxusSurface;
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_interop::{
+    ChannelPayload, NvChannelBus, PayloadEncoding, CHANNEL_ID_NAVIGATION, TOPIC_NAVIGATION,
 };
-use nve_router::prelude::*;
-use nve_router::{
+use nativeview_router::prelude::*;
+use nativeview_router::{
     decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, InboundApplyOutcome,
     NavDecodeError, NavEncodeError, NavPacketRef, NAV_FLAG_CAN_GO_BACK, NAV_FLAG_CAN_GO_FORWARD,
     NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_VERSION,
@@ -152,12 +152,12 @@ fn nav_packet_wire_layout_roundtrip_and_adversarial_fuzz() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Live NveChannelBus bidirectional sync + loop prevention
+// 2. Live NvChannelBus bidirectional sync + loop prevention
 // ---------------------------------------------------------------------------
 
 #[test]
 fn channel_bus_bidirectional_sync_retain_and_loop_prevention() {
-    let mut bus = NveChannelBus::new();
+    let mut bus = NvChannelBus::new();
     assert_eq!(bus.channel_id(TOPIC_NAVIGATION), Some(CHANNEL_ID_NAVIGATION));
 
     let mut router_a = RouterState::new(E2eRoute::Home);
@@ -184,7 +184,7 @@ fn channel_bus_bidirectional_sync_retain_and_loop_prevention() {
 
     // External OS deep-link command + malformed packet resilience.
     let dl_cfg = DeepLinkConfig::new()
-        .with_scheme("nve")
+        .with_scheme("nv")
         .with_base_prefix("/app");
     let os_pkt = NavPacket {
         action: NavigationAction::DeepLink,
@@ -193,7 +193,7 @@ fn channel_bus_bidirectional_sync_retain_and_loop_prevention() {
         is_modal: false,
         stack_depth: 1,
         active_tab_index: 0,
-        uri: "nve://app/issues/77?tab=files".into(),
+        uri: "nv://app/issues/77?tab=files".into(),
         tab_id: String::new(),
     };
     bus.publish_by_id(
@@ -261,16 +261,16 @@ fn channel_bus_bidirectional_sync_retain_and_loop_prevention() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Live Dioxus + NVE2 NodeStore wire replica E2E tests
+// 3. Live Dioxus + NV02 NodeStore wire replica E2E tests
 // ---------------------------------------------------------------------------
 
-struct Nve2Replica {
+struct Nv02Replica {
     store: NodeStore,
     decoder: WireDecoder,
     changes: ChangeSet,
 }
 
-impl Nve2Replica {
+impl Nv02Replica {
     fn new() -> Self {
         Self {
             store: NodeStore::replica(),
@@ -280,9 +280,9 @@ impl Nve2Replica {
     }
 
     fn apply(&mut self, bytes: &[u8]) {
-        assert!(bytes.len() >= 24 && &bytes[0..4] == b"NVE2");
+        assert!(bytes.len() >= 24 && &bytes[0..4] == b"NV02");
         let mut tx = self.store.tx();
-        self.decoder.apply(&mut tx, bytes).expect("valid NVE2 frame");
+        self.decoder.apply(&mut tx, bytes).expect("valid NV02 frame");
         tx.commit_into(&mut self.changes);
     }
 
@@ -372,7 +372,7 @@ fn RouterE2eApp() -> Element {
     }
 }
 
-fn press_test_id(surface: &mut DioxusSurface, scene: &mut Nve2Replica, test_id: &str, frame_id: u64) {
+fn press_test_id(surface: &mut DioxusSurface, scene: &mut Nv02Replica, test_id: &str, frame_id: u64) {
     let node_id = scene.find_by_test_id(test_id);
     assert!(node_id.is_some(), "missing test_id {test_id}");
     let node_id = node_id.expect("checked above");
@@ -380,16 +380,16 @@ fn press_test_id(surface: &mut DioxusSurface, scene: &mut Nve2Replica, test_id: 
     batch.push_press(SurfaceId::ROOT, node_id, TimestampUs(frame_id * 16_000), 10.0, 10.0);
     assert!(surface.dispatch_events(batch.as_validated()));
     let mut wire = Vec::new();
-    surface.render_nve2(FrameId(frame_id), &mut wire);
+    surface.render_nv02(FrameId(frame_id), &mut wire);
     scene.apply(&wire);
 }
 
 #[test]
 fn dioxus_e2e_router_provider_link_outlet_press_navigation_and_modal() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, RouterE2eApp);
-    let mut scene = Nve2Replica::new();
+    let mut scene = Nv02Replica::new();
     let mut wire = Vec::new();
-    surface.render_nve2(FrameId(1), &mut wire);
+    surface.render_nv02(FrameId(1), &mut wire);
     scene.apply(&wire);
     assert!(scene.collect_texts().contains("Screen: Home (/)"));
 
@@ -462,9 +462,9 @@ fn TabRouterE2eApp() -> Element {
 #[test]
 fn dioxus_e2e_tab_router_provider_preserves_stack_and_retap_pops_to_root() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, TabRouterE2eApp);
-    let mut scene = Nve2Replica::new();
+    let mut scene = Nv02Replica::new();
     let mut wire = Vec::new();
-    surface.render_nve2(FrameId(1), &mut wire);
+    surface.render_nv02(FrameId(1), &mut wire);
     scene.apply(&wire);
     assert!(scene.collect_texts().contains("ActiveTab: Home"));
     assert!(scene.collect_texts().contains("Screen: Home (/)"));

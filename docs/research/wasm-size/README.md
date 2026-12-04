@@ -1,4 +1,4 @@
-# WASM bundle size: how close can NVE get to hand-written WAT?
+# WASM bundle size: how close can NV get to hand-written WAT?
 
 Synthesis of four parallel research tracks (2026-11-25, baseline HEAD `4e046ca`, stable rustc 1.98.1,
 wasm-bindgen 0.2.130, binaryen 133). Every number is **brotli q11 of the shipped files, wasm + JS
@@ -8,8 +8,8 @@ measurements.
 | Track | Question | Report | Prototype |
 |---|---|---|---|
 | toolchain | compiler, std, flags, post-link, compression | [toolchain.md](toolchain.md) | **landed** on `main` (`2106b57`) |
-| boundary | wasm-bindgen / web-sys vs a raw ABI + JS interpreter | [boundary.md](boundary.md) | branch `t3/reduce-wasm-js-boundary` @ `149f654` (`hosts/web-raw`, `nve_dom.js`, subsecond patch) |
-| runtime | Rust code and crates inside the wasm | [runtime.md](runtime.md) | branch `t3/wasm-runtime-size-research` @ `3c91e58` (web-shell features, `nve_abi::{num,hash}`, dioxus patches, talc) |
+| boundary | wasm-bindgen / web-sys vs a raw ABI + JS interpreter | [boundary.md](boundary.md) | branch `t3/reduce-wasm-js-boundary` @ `149f654` (`hosts/web-raw`, `nv_dom.js`, subsecond patch) |
+| runtime | Rust code and crates inside the wasm | [runtime.md](runtime.md) | branch `t3/wasm-runtime-size-research` @ `3c91e58` (web-shell features, `nativeview_abi::{num,hash}`, dioxus patches, talc) |
 | architecture | theoretical floor, templates, splitting, other languages | [architecture.md](architecture.md) | branch `t3/wasm-size-architecture` @ `27d5cc3` (`hosts/web-min`); floors in [architecture/](architecture/) |
 
 ## Answer
@@ -22,7 +22,7 @@ measurements.
 | `no_std` Rust, raw imports, CommandBuffer handed to a JS interpreter ([floor-rs](architecture/floor-rs/src/lib.rs)) | **1,025 B** *m* |
 | Leptos 0.8 CSR (fine-grained) | 33.7 KB *m* |
 | dioxus-web 0.7 (VDOM) | 108.5 KB *m* |
-| NVE today (`nve-web-shell`, both apps + dev infra) | **260.1 KB** *m* |
+| NV today (`nativeview-web-shell`, both apps + dev infra) | **260.1 KB** *m* |
 
 Rust costs about 400 B over hand-written WAT for the same design. The 250× gap comes from what we
 ship, not from how it is compiled:
@@ -45,7 +45,7 @@ ship, not from how it is compiled:
 **Changing compiler or language would not help.** LLVM is the only wasm backend for Rust:
 Cranelift and GCC emit no wasm, and there is no WasmGC codegen on the 2026 roadmap. C and Zig give
 the same floor with less safety. MoonBit and AssemblyScript give a similar floor but lose the engine
-and ABI that NVE shares with every native host. Go, Kotlin, Dart and C# are strictly larger. Every
+and ABI that NV shares with every native host. Go, Kotlin, Dart and C# are strictly larger. Every
 size lever those languages have (no runtime, no fmt, templates, fine-grained updates) is also
 available in Rust.
 
@@ -53,9 +53,9 @@ available in Rust.
 
 | Library | Today | Needed for a minimal bundle |
 |---|---|---|
-| wasm-bindgen + web-sys | 120 imports, a closure per listener, 64 KB glue | none in production: 0 imports and 5 raw exports, plus a 3.5 KB br `nve_dom.js` (*m*, byte-identical DOM) |
+| wasm-bindgen + web-sys | 120 imports, a closure per listener, 64 KB glue | none in production: 0 imports and 5 raw exports, plus a 3.5 KB br `nv_dom.js` (*m*, byte-identical DOM) |
 | dioxus-core / -signals | VDOM, `anyhow` std, SipHash sets | short term: patch (`anyhow` without std, `FxHashSet`, subsecond's wasm deps opt-in). Long term: replace it with a compiled fine-grained runtime |
-| serde_json | hot-reload fallback, island/channel payloads | removed from wasm; binary `NVE_HOT_PATCH` only, which the binary-wire invariant already requires |
+| serde_json | hot-reload fallback, island/channel payloads | removed from wasm; binary `NV_HOT_PATCH` only, which the binary-wire invariant already requires |
 | std | panic/fmt/backtrace | keep std, rebuilt with `-Zbuild-std` (`optimize_for_size`); immediate-abort was reverted, so panic messages and locations ship (~23 KB) |
 | dlmalloc | 7 KB | talc (−2.5 KB), later a per-frame arena |
 | HashMap / BTreeMap | 23 KB hashbrown + ~37 KB of BTree instantiations (studio) | dense `NodeId` slabs plus one shared sorted `VecMap` |
@@ -67,11 +67,11 @@ available in Rust.
 |---|---|---:|---:|---|---|
 | 0 | today | 260.1 *m* | 260.1 *m* | — | — |
 | 1 | **toolchain pipeline**: nightly `-Zbuild-std` + immediate-abort + `optimize_for_size`, fmt/location flags, compression-tuned wasm-opt list, size-sorted functions, terser, `strip="debuginfo"`, no Wizer | 218.9 *m* (one shared bundle) | 218.9 *m* | done | low |
-| 2 | **one app per production bundle**; `dev`/`multi-window`/`scene-view` features; `anyhow` without std; `nve_abi::num` fixed-point codec; binary hot reload only; talc; FxHash | **105.1** *m* | **277.0** *m* (app grew ~105 KB on `main` meanwhile) | done | low |
-| 3 | **raw boundary**: 0 imports, `nve_dom.js` interprets the CommandBuffer from linear memory, delegated events written into the EventRing; subsecond patch | ~66–70 *est.* (−19.1 *m* on a stable counter) | ~140 *est.* (−16.5 *m*) | L | medium |
+| 2 | **one app per production bundle**; `dev`/`multi-window`/`scene-view` features; `anyhow` without std; `nativeview_abi::num` fixed-point codec; binary hot reload only; talc; FxHash | **105.1** *m* | **277.0** *m* (app grew ~105 KB on `main` meanwhile) | done | low |
+| 3 | **raw boundary**: 0 imports, `nv_dom.js` interprets the CommandBuffer from linear memory, delegated events written into the EventRing; subsecond patch | ~66–70 *est.* (−19.1 *m* on a stable counter) | ~140 *est.* (−16.5 *m*) | L | medium |
 | 4 | no JSON in production (channel bus, island props); dense slabs; `VecMap`; one sort instantiation; compile-time typed styles and pre-encoded templates | ~55 *est.* | ~120–125 *est.* | M–L | low–medium |
 | 5 | per-panel lazy split of studio (needs a working split tool) | ~55 | ~85–95 initial *est.* | L | high |
-| 6 | **NVE-native compiled fine-grained runtime** instead of dioxus-core: static parts are template bytes, slots are signal effects that emit CommandBuffer ops, LIS only for keyed lists | ~15–25 *est.* | ~70–80 total, ~40–50 initial *est.* | XL | high |
+| 6 | **NV-native compiled fine-grained runtime** instead of dioxus-core: static parts are template bytes, slots are signal effects that emit CommandBuffer ops, LIS only for keyed lists | ~15–25 *est.* | ~70–80 total, ~40–50 initial *est.* | XL | high |
 | 7 | `no_std` runtime layer, frame arena, no `core::fmt` | ~3–6 *est.* (floor 1.0 *m*) | ~40–60 total, ~25–40 initial *est.* | XL | high |
 
 How to read it:
@@ -83,7 +83,7 @@ How to read it:
 - **Stage 6 is the real decision.** It is the only step that gets within an order of magnitude of
   hand-written WAT for non-trivial apps. Native hosts benefit too, because they consume the same
   CommandBuffer. The cost is the Dioxus API: rsx, hooks, router, subsecond, and every example.
-  Tier-1 `NVE_HOT_PATCH` patching maps directly onto a template table, and Tier-2 state onto the existing
+  Tier-1 `NV_HOT_PATCH` patching maps directly onto a template table, and Tier-2 state onto the existing
   `signal_archive`.
 - **Hand-written-WAT size is reachable only for trivial apps.** For studio the floor is the app's
   own logic: workspace state, CRDT codec, virtual list and palette search.
@@ -105,7 +105,7 @@ Stage 2 (branch `t3/wasm-bundle-size-stage-two`): `hosts/web-shell/build.sh` now
 production bundle per app plus a dev bundle. All 7 e2e suites pass on the release bundles; the
 production suites also assert that the other app, the dev probe and the scene view are absent.
 
-Main kept growing while stage 2 was in flight (CRDT peer transport, the nve-ui studio chrome,
+Main kept growing while stage 2 was in flight (CRDT peer transport, the nativeview-ui studio chrome,
 TypedStyle props). The same shared bundle went from 240,304 B (`83d2f82`) to 290,960 B (`64024e5`).
 The stage-2 rows below are measured after merging `17be096` (which adds the web NativeView mount
 adapters and the studio router/sdk/traits work on top of `64024e5`).
@@ -137,12 +137,12 @@ channel payloads, the counter's JSON props and snapshots) and `anyhow`'s error c
 JSON is stage 4.
 
 The snip step is gone. dioxus-core's `anyhow` lost `std` in the fork
-`nativeview/dioxus@nve/v0.7.10-wasm-size`, which is the root fix, so nothing has to be trapped.
+`nativeview/dioxus@nativeview/v0.7.10-wasm-size`, which is the root fix, so nothing has to be trapped.
 
 Panic messages and caching (branch `t3/web-host-fixes`, on `main` `851eb4b`): release bundles keep
 panic messages and `file:line` again. `-Cpanic=immediate-abort -Zfmt-debug=shallow
 -Zlocation-detail=none` are dropped; the pinned nightly stays for `-Zbuild-std` with
-`optimize_for_size`. A start-time hook logs `[NVE Web Panic] ...` in every bundle, and the e2e proves
+`optimize_for_size`. A start-time hook logs `[NV Web Panic] ...` in every bundle, and the e2e proves
 it with a real panic in the release dev bundle. Every bundle is also published content-hashed
 (`pkg/<bundle>/<hash>/` + `manifest.json`, see `hosts/web-shell/README.md` "Caching").
 
@@ -152,7 +152,7 @@ it with a real panic in the release dev bundle. Every bundle is also published c
 | `pkg/counter` | 363,641 | 147,144 | 123,263 | 7,617 | **130,880** | 114,514 (+16,366) | 135,168 |
 | `pkg/dev` | 1,152,451 | 421,842 | 333,431 | 9,280 | **342,711** | 319,827 (+22,884) | 353,280 |
 
-The rest of the growth over the stage-2 rows above comes from `main` itself (camera adapters, nve-ui,
+The rest of the growth over the stage-2 rows above comes from `main` itself (camera adapters, nativeview-ui,
 TV/spatial focus) between `17be096` and `851eb4b`.
 
 The upstream bugs and quirks found by all tracks are consolidated in

@@ -1,13 +1,13 @@
-//! Zero-allocation heap-guard suite for `nve-http-web` hot paths.
+//! Zero-allocation heap-guard suite for `nativeview-http-web` hot paths.
 
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_http_web::{BrowserClock, CredentialsMode, FetchConfig};
-use nve_query::Clock;
+use nativeview_http_web::{BrowserClock, CredentialsMode, FetchConfig};
+use nativeview_query::Clock;
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

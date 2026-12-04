@@ -1,4 +1,4 @@
-//! Criterion micro-benchmarks for `nve-web-html-web`: full `register_web_html_systems` SSR pass.
+//! Criterion micro-benchmarks for `nativeview-web-html-web`: full `register_web_html_systems` SSR pass.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,13 +8,13 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::WebBackend;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_web_html::{
+    use nativeview_backend_web::WebBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_web_html::{
         ClosedBy, DataAttrList, HtmlDataAttrs, HtmlInvoker, HtmlSemantics, PopoverMode,
         SemanticElement, WebHtml,
     };
-    use nve_web_html_web::register_web_html_systems;
+    use nativeview_web_html_web::register_web_html_systems;
 
     fn bench_web_html_web_ssr(c: &mut Criterion) {
         let data_attrs = DataAttrList::from_pairs(vec![

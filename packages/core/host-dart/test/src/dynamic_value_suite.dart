@@ -2,7 +2,7 @@
 // scoped container readers, `readStrUtf8`/`readMapKeyUtf8`, and `Cursor`-shape binary round-trips.
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_host.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 import 'bin_codec_suite.dart' show expectKind, sameBytes;
 import 'check.dart';

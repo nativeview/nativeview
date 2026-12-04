@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use nve_codec::hex_nibble;
+use nativeview_codec::hex_nibble;
 
 /// Standard HTML form media type accepted by progressive `<ActionForm>` submissions.
 pub const CONTENT_TYPE_FORM_URLENCODED: &str = "application/x-www-form-urlencoded";

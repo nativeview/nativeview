@@ -1,16 +1,16 @@
-//! Zero-allocation heap-guard suite for `nve-wire` hot paths.
+//! Zero-allocation heap-guard suite for `nativeview-wire` hot paths.
 
 use std::hint::black_box;
 use std::sync::Mutex;
 
 #[cfg(feature = "client")]
-use nve_wire::{is_valid_pair_host, WireResyncState};
-use nve_wire::{
-    verify_bearer_token, NveWireFrame, NveWireFrameRef, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+use nativeview_wire::{is_valid_pair_host, WireResyncState};
+use nativeview_wire::{
+    verify_bearer_token, NvWireFrame, NvWireFrameRef, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
 };
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -30,9 +30,9 @@ fn counting_alloc_positive_probe() {
 fn bearer_token_verification_is_zero_alloc() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let expected = "nve-secret-token-0123456789abcdef0123456789abcdef";
-    let wrong_same_len = "nve-secret-token-0123456789abcdef0123456789abcde0";
-    let wrong_short = "nve-secret-token";
+    let expected = "nv-secret-token-0123456789abcdef0123456789abcdef";
+    let wrong_same_len = "nv-secret-token-0123456789abcdef0123456789abcde0";
+    let wrong_short = "nv-secret-token";
 
     let (results, allocs) = count_allocs(|| {
         let a = verify_bearer_token(black_box(expected), black_box(expected));
@@ -102,7 +102,7 @@ fn pair_host_validation_and_resync_state_are_zero_alloc() {
 fn wire_frame_xxh64_roundtrip_into_reused_buffer_is_zero_alloc() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let frame = NveWireFrame::new(NveWireKind::CommandDelta, 42, vec![0xA5u8; 1024]);
+    let frame = NvWireFrame::new(NvWireKind::CommandDelta, 42, vec![0xA5u8; 1024]);
     let mut buf = Vec::with_capacity(2048);
 
     // Warm up capacity once.
@@ -114,7 +114,7 @@ fn wire_frame_xxh64_roundtrip_into_reused_buffer_is_zero_alloc() {
             black_box(&frame)
                 .encode_into(&mut buf)
                 .expect("zero-alloc encode_into");
-            let decoded = NveWireFrameRef::decode(&buf, DEFAULT_MAX_WIRE_FRAME_BYTES)
+            let decoded = NvWireFrameRef::decode(&buf, DEFAULT_MAX_WIRE_FRAME_BYTES)
                 .expect("zero-alloc decode");
             total += decoded.payload.len();
         }
@@ -124,6 +124,6 @@ fn wire_frame_xxh64_roundtrip_into_reused_buffer_is_zero_alloc() {
     assert_eq!(payload_len, 16 * 1024);
     assert_eq!(
         allocs, 0,
-        "NveWireFrame::encode_into + NveWireFrameRef::decode hot path must allocate 0 bytes (got {allocs})"
+        "NvWireFrame::encode_into + NvWireFrameRef::decode hot path must allocate 0 bytes (got {allocs})"
     );
 }

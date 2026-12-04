@@ -1,5 +1,5 @@
-//! Shared typed procedures, controllable RPC transport, and HTML/NVEQ helpers for the
-//! `nve-ssr` integration suites.
+//! Shared typed procedures, controllable RPC transport, and HTML/NV0Q helpers for the
+//! `nativeview-ssr` integration suites.
 
 #![allow(dead_code)]
 
@@ -19,15 +19,15 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use bytes::Bytes;
 use http_body_util::BodyExt as _;
 use minicbor::{Decode, Encode};
-use nve_abi::{FrameId, SurfaceId};
-use nve_backend_web::{WebBackend, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, Str, TableSlot};
-use nve_dioxus::DioxusSurface;
-use nve_dioxus::prelude::*;
-use nve_http_hyper::HttpBody;
-use nve_query::{QueryOptions, nveq_entry_count};
-use nve_query_dioxus::prelude::*;
-use nve_rpc::{
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_backend_web::{WebBackend, WebTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, Str, TableSlot};
+use nativeview_dioxus::DioxusSurface;
+use nativeview_dioxus::prelude::*;
+use nativeview_http_hyper::HttpBody;
+use nativeview_query::{QueryOptions, nv0q_entry_count};
+use nativeview_query_dioxus::prelude::*;
+use nativeview_rpc::{
     BoxFuture, CborCodec, DomainStatus, Procedure, RawCall, RawReply, ReplyKind, RpcCodec,
     RpcStatus, Transport, TransportError, procedures,
 };
@@ -36,8 +36,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, oneshot};
 use http::{Request, Response};
 use hyper::body::Incoming;
-use nve_http_hyper::serve_service_with_shutdown;
-use nve_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+use nativeview_http_hyper::serve_service_with_shutdown;
+use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
 
 // ---------------------------------------------------------------------------
 // Shared typed procedures & test helpers
@@ -92,52 +92,52 @@ pub fn cbor_encode<T: Encode<()> + for<'b> Decode<'b, ()>>(val: &T) -> Bytes {
     Bytes::from(buf)
 }
 
-/// Extracts all `(seq, decoded_nveq_bytes)` chunks from HTML in document order, also verifying
-/// that every `<script type="application/x-nve-query" data-nve-seq="N">` is immediately followed
-/// by `<template data-nve-q-ack="N"></template>`.
-pub fn extract_nveq_chunks(html: &str) -> Vec<(u64, Vec<u8>)> {
+/// Extracts all `(seq, decoded_nv0q_bytes)` chunks from HTML in document order, also verifying
+/// that every `<script type="application/x-nv-query" data-nv-seq="N">` is immediately followed
+/// by `<template data-nv-q-ack="N"></template>`.
+pub fn extract_nv0q_chunks(html: &str) -> Vec<(u64, Vec<u8>)> {
     let mut out = Vec::new();
     let mut rest = html;
-    let marker = "<script type=\"application/x-nve-query\" data-nve-seq=\"";
+    let marker = "<script type=\"application/x-nv-query\" data-nv-seq=\"";
     while let Some(pos) = rest.find(marker) {
         let after = &rest[pos + marker.len()..];
-        let q_end = after.find('"').expect("closing attr quote on data-nve-seq");
-        let seq: u64 = after[..q_end].parse().expect("numeric data-nve-seq");
-        // Slot chunk payloads carry `data-nve-slot-for="{id}"` binding them to their markup.
-        let tag_end = after.find('>').expect("end of nve-query start tag");
+        let q_end = after.find('"').expect("closing attr quote on data-nv-seq");
+        let seq: u64 = after[..q_end].parse().expect("numeric data-nv-seq");
+        // Slot chunk payloads carry `data-nv-slot-for="{id}"` binding them to their markup.
+        let tag_end = after.find('>').expect("end of nativeview-query start tag");
         let attrs = &after[q_end + 1..tag_end];
         assert!(
-            attrs.is_empty() || (attrs.starts_with(" data-nve-slot-for=\"") && attrs.ends_with('"')),
-            "unexpected nve-query attrs {attrs:?}"
+            attrs.is_empty() || (attrs.starts_with(" data-nv-slot-for=\"") && attrs.ends_with('"')),
+            "unexpected nativeview-query attrs {attrs:?}"
         );
         let payload_start = &after[tag_end + 1..];
         let close = "</script>";
         let close_pos = payload_start
             .find(close)
-            .expect("closing </script> on nve-query");
+            .expect("closing </script> on nativeview-query");
         let b64 = &payload_start[..close_pos];
         let after_close = &payload_start[close_pos + close.len()..];
-        let expected_ack = format!("<template data-nve-q-ack=\"{seq}\"></template>");
+        let expected_ack = format!("<template data-nv-q-ack=\"{seq}\"></template>");
         assert!(
             after_close.starts_with(&expected_ack),
             "missing immediate ack for seq={seq}: {after_close}"
         );
         let decoded = BASE64_STANDARD
             .decode(b64)
-            .expect("valid base64 NVEQ payload");
+            .expect("valid base64 NV0Q payload");
         out.push((seq, decoded));
         rest = &after_close[expected_ack.len()..];
     }
     out
 }
 
-/// Hydrates all extracted `NVEQ` chunks (`seq=0` via `hydrate_bytes`, `seq>0` via
+/// Hydrates all extracted `NV0Q` chunks (`seq=0` via `hydrate_bytes`, `seq>0` via
 /// `hydrate_stream_chunk_bytes`) into a client `ErasedQueryClient`.
 pub fn hydrate_client_from_html(client: &ErasedQueryClient, html: &str) -> Vec<(u64, usize, u32)> {
-    let chunks = extract_nveq_chunks(html);
+    let chunks = extract_nv0q_chunks(html);
     let mut stats = Vec::with_capacity(chunks.len());
     for (seq, bytes) in chunks {
-        let entry_count = nveq_entry_count(&bytes).expect("valid NVEQ v2 header");
+        let entry_count = nv0q_entry_count(&bytes).expect("valid NV0Q v2 header");
         let applied = if seq == 0 {
             client.hydrate_bytes(&bytes).expect("hydrate seq=0")
         } else {
@@ -396,10 +396,10 @@ pub fn SlowPanelInner() -> Element {
     rsx! { text { "{data.body}" } }
 }
 
-/// 3P semantic-tag override for tags no `nve-web-html` element covers (`<select>`): the
+/// 3P semantic-tag override for tags no `nativeview-web-html` element covers (`<select>`): the
 /// streaming placement hygiene must honor tags supplied by any `WebTableSystem`.
-#[derive(NveTable)]
-#[nve_table(name = "test.ssr_tag_override", storage = "sparse", flags = "publish")]
+#[derive(NvTable)]
+#[nv_table(name = "test.ssr_tag_override", storage = "sparse", flags = "publish")]
 pub struct TagOverride {
     #[effect(realize)]
     tag: Str,
@@ -424,11 +424,11 @@ pub fn web_backend_with_tag_override() -> WebBackend {
     backend
 }
 
-/// The app's per-request SSR backend: core tables plus `nve-web-html` plugins (`<form>` from
+/// The app's per-request SSR backend: core tables plus `nativeview-web-html` plugins (`<form>` from
 /// `HtmlForm`, semantic tags), matching what the client registers.
 pub fn web_backend() -> WebBackend {
     let mut backend = WebBackend::new();
-    nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
+    nativeview_web_html_web::register_web_html_systems(backend.table_registry_mut());
     backend
 }
 
@@ -499,7 +499,7 @@ pub async fn assert_tcp_disconnect_cancels_in_flight_rpc(keepalive: Duration) {
 
     // Read until initial shell + seq=0 ack arrives over real HTTP/1.1 chunked TCP stream.
     let mut acc = Vec::new();
-    let needle = b"data-nve-q-ack=\"0\"";
+    let needle = b"data-nv-q-ack=\"0\"";
     tokio::time::timeout(Duration::from_secs(2), async {
         let mut buf = [0u8; 1024];
         while !acc.windows(needle.len()).any(|w| w == needle) {

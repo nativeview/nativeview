@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use nve_abi::Dimension;
-use nve_store::{Length, NodeId, Rgba, RowPatch, TempResources, Transaction, TxCore};
-use nve_tables::container::{ContainerRule, ContainerRules};
-use nve_tables::interaction::StateStyleRule;
-use nve_tables::layout_ext::LayoutDirection;
-use nve_tables::media::ResponsiveRule;
-use nve_tables::tables::{
+use nativeview_abi::Dimension;
+use nativeview_store::{Length, NodeId, Rgba, RowPatch, TempResources, Transaction, TxCore};
+use nativeview_tables::container::{ContainerRule, ContainerRules};
+use nativeview_tables::interaction::StateStyleRule;
+use nativeview_tables::layout_ext::LayoutDirection;
+use nativeview_tables::media::ResponsiveRule;
+use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Interaction,
     Layout, Overflow, Responsive, ResponsiveRules, Scroll, ScrollAxes, StateRules, Transform,
     Typography, Visual,
@@ -42,13 +42,13 @@ impl TypedStyle {
         node: NodeId,
         layers: u8,
     ) {
-        if layers & nve_tables::STYLE_LAYER_LAYOUT != 0 {
+        if layers & nativeview_tables::STYLE_LAYER_LAYOUT != 0 {
             self.apply_layout_layer(tx, node);
         }
-        if layers & nve_tables::STYLE_LAYER_VISUAL != 0 {
+        if layers & nativeview_tables::STYLE_LAYER_VISUAL != 0 {
             self.apply_visual_layer(prev, tx, node);
         }
-        if layers & nve_tables::STYLE_LAYER_TYPOGRAPHY != 0 {
+        if layers & nativeview_tables::STYLE_LAYER_TYPOGRAPHY != 0 {
             self.apply_typography_layer(prev, tx, node);
         }
     }
@@ -268,7 +268,7 @@ impl TypedStyle {
         tx: &mut Transaction<'_>,
         node: NodeId,
     ) {
-        self.apply_style_layers_with_prev(prev, tx, node, nve_tables::STYLE_LAYER_ALL);
+        self.apply_style_layers_with_prev(prev, tx, node, nativeview_tables::STYLE_LAYER_ALL);
 
         let em = self.layout_ext_mask.bits();
         if let Some(ref ext) = self.layout_ext {

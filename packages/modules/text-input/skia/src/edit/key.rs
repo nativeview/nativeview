@@ -1,9 +1,9 @@
 //! Focused keyboard editing handler for [`crate::TextInputSkiaSystem`].
 
-use nve_abi::NodeId;
-use nve_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, SkiaEditCtx};
-use nve_engine::editing::clamp_grapheme_boundary;
-use nve_text_input::{TextInputEvent, TextInputEventBufExt};
+use nativeview_abi::NodeId;
+use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, SkiaEditCtx};
+use nativeview_engine::editing::clamp_grapheme_boundary;
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
 
 use super::ops::{
     apply_text_change, classify_edit_key, delete_backward, delete_forward, effective_value,

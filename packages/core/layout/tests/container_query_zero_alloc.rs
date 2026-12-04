@@ -5,13 +5,13 @@
 //! the 480px breakpoint, a viewport resize crossing none, and a container-only resize (a store
 //! edit of the column width with a fixed viewport, like a SplitPane drag).
 
-nve_test_support::install_counting_allocator!();
+nativeview_test_support::install_counting_allocator!();
 #[path = "support/cq_harness.rs"]
 mod cq_harness;
 
-use nve_test_support::count_allocs;
+use nativeview_test_support::count_allocs;
 use cq_harness::{CardGrid, Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
-use nve_engine::Viewport;
+use nativeview_engine::Viewport;
 
 #[derive(Clone, Copy, Debug)]
 enum Stimulus {
@@ -81,7 +81,7 @@ fn assert_parity(stimulus: Stimulus, (c, l): (bool, Leaves), (tc, tl): (bool, Le
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    nve_test_support::assert_counts_only_this_thread();
+    nativeview_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

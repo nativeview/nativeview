@@ -9,12 +9,12 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/resource_users.hpp"
-#include "nve/host/retained_tree_batch.hpp"
+#include "nv/host/resource_users.hpp"
+#include "nv/host/retained_tree_batch.hpp"
 
 namespace {
 
-using nve::host::ResourceUsers;
+using nv::host::ResourceUsers;
 
 std::vector<uint32_t> users_of(const ResourceUsers& u, uint32_t id) {
   std::vector<uint32_t> out;
@@ -189,7 +189,7 @@ void test_reset_overflow_capacity_scaling_and_binder_safety() {
   // `ResourceBinder` accepts packed `NodeId` (non-zero generation in top 8 bits) and bounds-checks OOB.
   ResourceUsers bounded;
   bounded.reserve_views(8u);
-  nve::host::ResourceBinder binder(bounded, 5u);
+  nv::host::ResourceBinder binder(bounded, 5u);
   const uint32_t packed_id = (7u << 24u) | 3u;
   const uint32_t ids[] = {701u, 702u};
   binder.set(packed_id, ids);
@@ -315,9 +315,9 @@ int main() {
   test_reset_overflow_capacity_scaling_and_binder_safety();
   test_random_overflow_ops_match_an_oracle();
   if (g_failures != 0) {
-    fprintf(stderr, "nve_host_resource_users_test: %d failure(s)\n", g_failures);
+    fprintf(stderr, "nv_host_resource_users_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  printf("nve_host_resource_users_test: ok\n");
+  printf("nv_host_resource_users_test: ok\n");
   return 0;
 }

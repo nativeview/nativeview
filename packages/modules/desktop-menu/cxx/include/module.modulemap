@@ -1,5 +1,5 @@
 module DesktopMenuHybridAbi [system] {
-  header "nve/desktop_menu/DesktopMenuHybridAbi.generated.h"
-  header "nve/desktop_menu/DesktopMenuHybridWire.generated.h"
+  header "nv/desktop_menu/DesktopMenuHybridAbi.generated.h"
+  header "nv/desktop_menu/DesktopMenuHybridWire.generated.h"
   export *
 }

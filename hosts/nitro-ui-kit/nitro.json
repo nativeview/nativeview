@@ -1,13 +1,13 @@
 {
   "$schema": "https://nitro.margelo.com/nitro.schema.json",
   "environment": "bare",
-  "cxxNamespace": ["nve", "kit"],
+  "cxxNamespace": ["nv", "kit"],
   "apple": {
-    "moduleName": "NveHost"
+    "moduleName": "NativeViewHost"
   },
   "android": {
-    "namespace": ["nve", "kit"],
-    "cxxLibName": "NveHost"
+    "namespace": ["nv", "kit"],
+    "cxxLibName": "NativeViewHost"
   },
   "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "example"]
 }

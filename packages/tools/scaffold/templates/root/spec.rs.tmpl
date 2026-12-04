@@ -1,9 +1,9 @@
-//! Direct-FFI host interface spec for `nve-{{cap}}`.
+//! Direct-FFI host interface spec for `nativeview-{{cap}}`.
 
-#[nve_hybrid_macros::nve_hybrid_spec(namespace = "{{snake}}")]
+#[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "{{snake}}")]
 pub mod ffi {
     /// {{summary}} (`interface_id = {{iid}}`).
-    #[nve_hybrid_module(
+    #[nv_hybrid_module(
         name = "{{pascal}}",
         binding = "direct",
         impl = "host",
@@ -11,7 +11,7 @@ pub mod ffi {
     )]
     pub trait {{pascal}}Spec {
         /// Returns whether the host platform supports this capability.
-        fn is_supported(&self) -> Result<bool, NveModStatus>;
+        fn is_supported(&self) -> Result<bool, NvModStatus>;
     }
 }
 

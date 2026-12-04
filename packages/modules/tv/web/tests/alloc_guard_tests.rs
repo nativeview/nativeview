@@ -1,14 +1,14 @@
-//! Zero-heap guards for `nve-tv-web` (its key hooks through `WebBackend::run_key_down`, on warm spatial nav and
+//! Zero-heap guards for `nativeview-tv-web` (its key hooks through `WebBackend::run_key_down`, on warm spatial nav and
 //! Tizen/webOS remote action dispatch), counted per thread so parallel tests never skew results.
 
 
-use nve_backend_web::{WebKeyDown, WebBackend};
-use nve_engine::ext::input::Disposition;
-use nve_tv::{NodeId, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, WebTvPlatform};
-use nve_tv_web::{WebTvConfig, WebTvController};
+use nativeview_backend_web::{WebKeyDown, WebBackend};
+use nativeview_engine::ext::input::Disposition;
+use nativeview_tv::{NodeId, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, WebTvPlatform};
+use nativeview_tv_web::{WebTvConfig, WebTvController};
 
-use nve_test_support::count_allocs;
-nve_test_support::install_counting_allocator!();
+use nativeview_test_support::count_allocs;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn counter_observes_allocations_on_this_thread() {
